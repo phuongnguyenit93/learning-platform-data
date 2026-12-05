@@ -378,5 +378,5 @@ Native image và AOT có thể cải thiện đặc tính triển khai, nhưng c
 - [Spring Boot — Advanced Native Image Topics and Custom Hints](https://docs.spring.io/spring-boot/reference/packaging/native-image/advanced-topics.html)
 - [Spring Boot — Ahead-of-Time Processing](https://docs.spring.io/spring-boot/maven-plugin/aot.html)
 - [Spring Framework — Runtime Hints and AOT](https://docs.spring.io/spring-framework/reference/core/aot.html)
-- [Hibernate ORM — Getting Started and Modules](https://docs.hibernate.org/orm/7.2/quickstart/html_single/)
+- [Hibernate ORM — Getting Started and Modules](https://docs.hibernate.org/orm/current/quickstart/html_single/)
 - [Hibernate ORM — Documentation and Version Support](https://hibernate.org/orm/documentation/)

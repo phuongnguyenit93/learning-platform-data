@@ -1,666 +1,489 @@
 # Hàm đồng nhất và hàm ngược
 
-Một phép biến đổi có thể được hoàn tác hay không? Nếu có, phép hoàn tác phải đưa mọi kết quả hợp lệ về đúng đầu vào ban đầu. Để diễn đạt chính xác điều đó, ta dùng **hàm đồng nhất** và **hàm ngược**.
+Hàm số mô tả một quy tắc gán cho mỗi đầu vào đúng một đầu ra. Trong khoa học máy tính, hàm xuất hiện trong phép biến đổi dữ liệu, ánh xạ mã định danh, chuyển đổi trạng thái và cấu trúc chương trình. Hai khái niệm cơ bản giúp hiểu cách các phép biến đổi tương tác với nhau là **hàm đồng nhất** và **hàm ngược**.
 
-Hàm đồng nhất giữ nguyên mỗi phần tử. Hàm ngược của $f$ phải hoàn tác $f$ theo cả hai hướng: áp dụng $f$ rồi hàm ngược trả lại đầu vào, và áp dụng hàm ngược rồi $f$ trả lại phần tử đích.
+Hàm đồng nhất giữ nguyên mọi phần tử. Hàm ngược thực hiện phép biến đổi theo chiều ngược lại để khôi phục đầu vào từ đầu ra. Tuy nhiên, không phải hàm nào cũng có hàm ngược: để khôi phục duy nhất đầu vào từ đầu ra trên toàn bộ miền và đối miền đã chọn, hàm phải là song ánh.
 
-Các khái niệm này xuất hiện trong phép đổi biến, mã hóa và giải mã, sắp xếp lại dữ liệu, cũng như kiểm tra các phép chuyển đổi có thể khôi phục chính xác.
+## 1. Nhắc lại miền xác định, đối miền và ảnh
 
-## 1. Nhắc lại hợp thành và kiểu của hàm
+Một hàm \(f:A\rightarrow B\) gồm:
 
-Cho:
+- **Miền xác định** \(A\): tập các đầu vào được phép.
+- **Đối miền** \(B\): tập mà các giá trị đầu ra được quy định thuộc về.
+- **Quy tắc gán**: mỗi \(a\in A\) được gán đúng một phần tử \(f(a)\in B\).
 
-$$
-f:A\to B,
+**Ảnh** của hàm \(f\), ký hiệu \(\operatorname{Im}(f)\) hoặc \(f(A)\), là tập các giá trị thực sự được nhận:
+
+\[
+f(A)=\{f(a)\mid a\in A\}\subseteq B.
+\]
+
+Ảnh có thể nhỏ hơn đối miền. Chẳng hạn, với \(f:\mathbb R\rightarrow\mathbb R\), \(f(x)=x^2\), ta có:
+
+\[
+f(\mathbb R)=[0,\infty)\subsetneq\mathbb R.
+\]
+
+Việc phân biệt đối miền với ảnh rất quan trọng khi xét tính toàn ánh và sự tồn tại của hàm ngược.
+
+## 2. Hàm đồng nhất
+
+Với một tập hợp \(A\), **hàm đồng nhất trên \(A\)** là hàm:
+
+\[
+\operatorname{id}_A:A\rightarrow A
+\]
+
+được định nghĩa bởi:
+
+\[
+\operatorname{id}_A(a)=a\qquad\forall a\in A.
+\]
+
+Nghĩa là hàm trả lại chính phần tử đầu vào, không thay đổi nó.
+
+Ví dụ, nếu \(A=\{a,b,c\}\), thì:
+
+\[
+\operatorname{id}_A(a)=a,\quad
+\operatorname{id}_A(b)=b,\quad
+\operatorname{id}_A(c)=c.
+\]
+
+Đồ thị của hàm là:
+
+\[
+\{(a,a)\mid a\in A\}.
+\]
+
+Với tập số thực, hàm đồng nhất có dạng \(f(x)=x\), đồ thị là đường thẳng \(y=x\).
+
+### 2.1. Hàm đồng nhất không phải hàm hằng
+
+Hàm đồng nhất giữ nguyên từng đầu vào:
+
+\[
+\operatorname{id}_A(x)=x.
+\]
+
+Hàm hằng với một giá trị cố định \(c\) trả về cùng một kết quả cho mọi đầu vào:
+
+\[
+g(x)=c.
+\]
+
+Hai hàm này chỉ trùng nhau trong những trường hợp đặc biệt. Ví dụ trên tập \(A=\{1,2,3\}\), hàm đồng nhất trả về lần lượt 1, 2, 3; hàm hằng \(g(x)=1\) luôn trả về 1.
+
+### 2.2. Vai trò trong phép hợp thành
+
+Cho \(f:A\rightarrow B\). Khi hợp thành với hàm đồng nhất ở đầu ra hoặc đầu vào, ta không làm thay đổi \(f\):
+
+\[
+\operatorname{id}_B\circ f=f,
 \qquad
-g:B\to C.
-$$
+f\circ\operatorname{id}_A=f.
+\]
 
-Hợp thành $g\circ f:A\to C$ được định nghĩa:
+Giải thích theo từng phần tử:
 
-$$
-(g\circ f)(x)=g(f(x)).
-$$
+\[
+(\operatorname{id}_B\circ f)(a)
+=\operatorname{id}_B(f(a))=f(a),
+\]
 
-Hàm ở bên phải được áp dụng trước. Đầu ra của $f$ phải nằm trong miền mà $g$ nhận được.
+\[
+(f\circ\operatorname{id}_A)(a)
+=f(\operatorname{id}_A(a))=f(a).
+\]
 
-Ví dụ, nếu $f(x)=x+3$ và $g(x)=2x$ trên số thực, thì:
+Vì vậy, hàm đồng nhất đóng vai trò phần tử trung hòa đối với phép hợp thành hàm, với điều kiện miền và đối miền khớp nhau.
 
-$$
-(g\circ f)(x)=2(x+3)=2x+6.
-$$
+## 3. Hàm một-một, toàn ánh và song ánh
 
-Theo chiều ngược lại:
+Muốn có hàm ngược từ \(B\) về \(A\), mỗi đầu ra phải xác định được đúng một đầu vào. Điều này liên quan đến ba tính chất.
 
-$$
-(f\circ g)(x)=2x+3.
-$$
+### 3.1. Hàm đơn ánh (một-một)
 
-Hai kết quả khác nhau. Vì vậy thứ tự hợp thành phải được giữ rõ khi nói về hoàn tác.
+Hàm \(f:A\rightarrow B\) là **đơn ánh** (injective) nếu hai đầu vào khác nhau không thể cho cùng một đầu ra. Viết hình thức:
 
-## 2. Hàm đồng nhất trên một tập
+\[
+\forall x_1,x_2\in A,\quad
+f(x_1)=f(x_2)\Rightarrow x_1=x_2.
+\]
 
-Với tập $A$, hàm đồng nhất là:
+Tương đương, nếu \(x_1\ne x_2\) thì \(f(x_1)\ne f(x_2)\).
 
-$$
-id_A:A\to A,
-\qquad id_A(x)=x.
-$$
+Ví dụ \(f:\mathbb R\rightarrow\mathbb R\), \(f(x)=2x+1\), là đơn ánh. Nếu \(2x_1+1=2x_2+1\), suy ra \(x_1=x_2\).
 
-Mỗi phần tử được đưa về chính nó.
+Ngược lại, \(g:\mathbb R\rightarrow\mathbb R\), \(g(x)=x^2\), không đơn ánh vì \(g(2)=g(-2)=4\).
 
-Ví dụ, trên $A=\{a,b,c\}$:
+### 3.2. Hàm toàn ánh
 
-$$
-id_A(a)=a,\qquad id_A(b)=b,\qquad id_A(c)=c.
-$$
+Hàm \(f:A\rightarrow B\) là **toàn ánh** (surjective) nếu mọi phần tử của đối miền đều là ảnh của ít nhất một phần tử trong miền:
 
-Đồ thị của hàm đồng nhất là quan hệ đường chéo:
+\[
+\forall y\in B,\quad\exists x\in A:\ f(x)=y.
+\]
 
-$$
-\{(x,x)\mid x\in A\}.
-$$
+Ví dụ, \(f:\mathbb R\rightarrow[0,\infty)\), \(f(x)=x^2\), là toàn ánh: với mỗi \(y\ge0\), chọn \(x=\sqrt y\) thì \(f(x)=y\).
 
-### 2.1. Hàm đồng nhất khác hàm hằng
+Nhưng hàm \(g:\mathbb R\rightarrow\mathbb R\), \(g(x)=x^2\), không toàn ánh vì không có \(x\in\mathbb R\) nào để \(x^2=-1\).
 
-Hàm hằng gửi mọi đầu vào về cùng một giá trị cố định. Hàm đồng nhất gửi mỗi đầu vào về chính đầu vào đó.
+### 3.3. Hàm song ánh
 
-Trên một tập có ít nhất hai phần tử, hai loại hàm này khác nhau. Ký hiệu $id$ không có nghĩa là hàm luôn trả 1 hay trả một mã cố định.
+Hàm \(f:A\rightarrow B\) là **song ánh** (bijective) nếu vừa đơn ánh vừa toàn ánh:
 
-### 2.2. Vai trò trung hòa đối với hợp thành
+- Mỗi đầu ra trong \(B\) được đạt tới bởi ít nhất một đầu vào.
+- Mỗi đầu ra trong \(B\) được đạt tới bởi không quá một đầu vào.
 
-Với $f:A\to B$:
+Kết hợp hai điều kiện, mỗi \(y\in B\) có đúng một \(x\in A\) sao cho \(f(x)=y\).
 
-$$
-f\circ id_A=f,
-$$
+Chính tính chất này cho phép xác định hàm ngược \(f^{-1}:B\rightarrow A\).
+
+## 4. Định nghĩa hàm ngược
+
+Cho hàm song ánh \(f:A\rightarrow B\). **Hàm ngược** của \(f\), ký hiệu \(f^{-1}\), là hàm:
+
+\[
+f^{-1}:B\rightarrow A
+\]
+
+sao cho:
+
+\[
+f^{-1}(f(a))=a\qquad\forall a\in A,
+\]
 
 và:
 
-$$
-id_B\circ f=f.
-$$
+\[
+f(f^{-1}(b))=b\qquad\forall b\in B.
+\]
 
-Kiểm tra tại $x\in A$:
+Nói cách khác, \(f\) biến đầu vào \(a\) thành đầu ra \(b\), còn \(f^{-1}\) nhận \(b\) và khôi phục \(a\).
 
-$$
-(f\circ id_A)(x)=f(id_A(x))=f(x),
-$$
+Hai đẳng thức có thể viết bằng phép hợp thành:
 
-$$
-(id_B\circ f)(x)=id_B(f(x))=f(x).
-$$
+\[
+f^{-1}\circ f=\operatorname{id}_A,
+\qquad
+f\circ f^{-1}=\operatorname{id}_B.
+\]
 
-Chỉ số $A,B$ giúp giữ đúng miền và tập đích. Trước $f$ dùng đồng nhất trên $A$; sau $f$ dùng đồng nhất trên $B$.
+Đây là hai điều kiện quan trọng để xác nhận một hàm đã cho thực sự là hàm ngược của \(f\).
 
-## 3. Định nghĩa hàm ngược hai phía
+Ký hiệu \(f^{-1}\) ở đây chỉ **hàm ngược**. Nó không có nghĩa là lấy \(1/f(x)\). Hai ký hiệu này mô tả hai phép toán khác nhau: hàm ngược đổi đầu ra trở lại đầu vào, còn \(1/f(x)\) là nghịch đảo nhân của một giá trị số khi \(f(x)\ne0\).
+
+### 4.1. Ví dụ: hàm tuyến tính
 
 Cho:
 
-$$
-f:A\to B.
-$$
+\[
+f:\mathbb R\rightarrow\mathbb R,\qquad f(x)=3x-2.
+\]
 
-Một hàm:
+Để tìm hàm ngược, đặt \(y=3x-2\), rồi giải phương trình theo \(x\):
 
-$$
-g:B\to A
-$$
-
-là hàm ngược của $f$ nếu:
-
-$$
-g\circ f=id_A
-$$
-
-và:
-
-$$
-f\circ g=id_B.
-$$
-
-Theo từng phần tử:
-
-$$
-g(f(x))=x\quad\text{với mọi }x\in A,
-$$
-
-$$
-f(g(y))=y\quad\text{với mọi }y\in B.
-$$
-
-Khi hàm ngược tồn tại, nó được ký hiệu $f^{-1}$.
-
-### Hai đẳng thức trả lời hai câu hỏi
-
-| Đẳng thức | Ý nghĩa |
-|---|---|
-| $f^{-1}(f(x))=x$ | Biến đổi đầu vào rồi hoàn tác sẽ khôi phục đầu vào |
-| $f(f^{-1}(y))=y$ | Mọi phần tử đích được đưa về một đầu vào thật sự tạo ra nó |
-
-Cần cả hai đẳng thức trên đúng toàn bộ miền tương ứng. Kiểm tra một vài giá trị hoặc chỉ một phía chưa đủ để khẳng định có hàm ngược hai phía.
-
-## 4. Khi nào một hàm có hàm ngược?
-
-Một hàm $f:A\to B$ có hàm ngược hai phía khi và chỉ khi nó **song ánh**.
-
-Song ánh gồm:
-
-- Đơn ánh: hai đầu vào phân biệt không cho cùng đầu ra.
-- Toàn ánh: mọi phần tử của $B$ đều được đạt tới.
-
-### 4.1. Có hàm ngược thì phải đơn ánh
-
-Giả sử $g$ là hàm ngược và $f(x_1)=f(x_2)$. Áp dụng $g$ vào hai vế:
-
-$$
-g(f(x_1))=g(f(x_2)).
-$$
-
-Vì $g\circ f=id_A$, suy ra $x_1=x_2$. Vậy $f$ đơn ánh.
-
-Nếu hai đầu vào khác nhau đã thành cùng một đầu ra, một hàm chỉ nhận đầu ra đó không thể biết phải trả lại đầu vào nào.
-
-### 4.2. Có hàm ngược thì phải toàn ánh
-
-Lấy $y\in B$ tùy ý. Giá trị $g(y)$ thuộc $A$, và:
-
-$$
-f(g(y))=y.
-$$
-
-Vậy $y$ có một đầu vào tạo ra nó. Do $y$ tùy ý, $f$ toàn ánh.
-
-### 4.3. Song ánh thì xây dựng được hàm ngược
-
-Nếu $f$ song ánh, với mỗi $y\in B$ có đúng một $x\in A$ sao cho $f(x)=y$.
-
-Định nghĩa:
-
-$$
-g(y)=\text{đầu vào duy nhất }x\text{ thỏa }f(x)=y.
-$$
-
-Tính toàn ánh bảo đảm có đầu vào. Tính đơn ánh bảo đảm lựa chọn đó duy nhất, nên $g$ thật sự là một hàm.
-
-Theo định nghĩa, $f(g(y))=y$. Với $x\in A$, chính $x$ là đầu vào duy nhất của $f(x)$, nên $g(f(x))=x$.
-
-Vậy $g$ là hàm ngược hai phía.
-
-## 5. Tìm hàm ngược bằng giải phương trình
-
-Xét:
-
-$$
-f:\mathbb R\to\mathbb R,
-\qquad f(x)=5x-7.
-$$
-
-### 5.1. Tìm ứng viên
-
-Đặt:
-
-$$
-y=5x-7.
-$$
-
-Giải theo $x$:
-
-$$
-x=\frac{y+7}{5}.
-$$
-
-Đề xuất:
-
-$$
-g(y)=\frac{y+7}{5}.
-$$
-
-Với mọi $y\in\mathbb R$, biểu thức này được xác định và thuộc $\mathbb R$.
-
-### 5.2. Kiểm tra hai hợp thành
-
-Với $x\in\mathbb R$:
-
-$$
-g(f(x))
-=\frac{(5x-7)+7}{5}
-=x.
-$$
-
-Với $y\in\mathbb R$:
-
-$$
-f(g(y))
-=5\cdot\frac{y+7}{5}-7
-=y.
-$$
+\[
+y=3x-2
+\quad\Rightarrow\quad
+x=\frac{y+2}{3}.
+\]
 
 Do đó:
 
-$$
-f^{-1}(y)=\frac{y+7}{5}.
-$$
+\[
+f^{-1}(y)=\frac{y+2}{3}.
+\]
 
-Tìm công thức là bước đề xuất. Kiểm tra miền và hai đẳng thức là phần xác nhận công thức đó thật sự là hàm ngược trên miền, tập đích đã nêu.
+Kiểm tra hợp thành:
 
-## 6. Giới hạn miền có thể tạo hàm ngược
+\[
+f^{-1}(f(x))
+=\frac{(3x-2)+2}{3}=x,
+\]
 
-Xét hàm bình phương trên toàn bộ số thực:
+\[
+f(f^{-1}(y))
+=3\left(\frac{y+2}{3}\right)-2=y.
+\]
 
-$$
-f:\mathbb R\to[0,+\infty),\qquad f(x)=x^2.
-$$
+Vậy hàm đã tìm đúng là hàm ngược.
 
-Hàm toàn ánh nhưng không đơn ánh vì $f(1)=f(-1)$. Vì vậy không có hàm ngược hai phía với miền và tập đích này.
+### 4.2. Ví dụ: bình phương trên miền không âm
 
-### 6.1. Nhánh không âm
+Xét:
 
-Nếu xét:
+\[
+f:[0,\infty)\rightarrow[0,\infty),\qquad f(x)=x^2.
+\]
 
-$$
-f_+:[0,+\infty)\to[0,+\infty),
-\qquad f_+(x)=x^2,
-$$
+Trên miền này, hàm đơn ánh vì nếu \(x_1^2=x_2^2\) và \(x_1,x_2\ge0\), thì \(x_1=x_2\). Hàm cũng toàn ánh vì với mọi \(y\ge0\), tồn tại \(x=\sqrt y\ge0\) sao cho \(x^2=y\).
 
-thì:
+Do đó hàm song ánh và có hàm ngược:
 
-$$
-f_+^{-1}(y)=\sqrt y.
-$$
+\[
+f^{-1}:[0,\infty)\rightarrow[0,\infty),
+\qquad f^{-1}(y)=\sqrt y.
+\]
 
-Ta có $\sqrt{x^2}=x$ khi $x\ge0$, và $(\sqrt y)^2=y$ khi $y\ge0$.
+Nếu giữ miền là toàn bộ \(\mathbb R\), hàm \(x^2\) không đơn ánh, nên không có hàm ngược là một hàm \(\mathbb R\rightarrow\mathbb R\). Việc giới hạn miền đã loại bỏ sự trùng lặp giữa \(x\) và \(-x\).
 
-### 6.2. Nhánh không dương
+## 5. Vì sao hàm ngược tồn tại khi và chỉ khi hàm song ánh?
 
-Nếu xét:
+Ta chứng minh hai chiều.
 
-$$
-f_-:(-\infty,0]\to[0,+\infty),
-\qquad f_-(x)=x^2,
-$$
+**Chiều 1: Nếu \(f\) có hàm ngược thì \(f\) là song ánh.**
 
-thì:
+Giả sử có \(g:B\rightarrow A\) sao cho:
 
-$$
-f_-^{-1}(y)=-\sqrt y.
-$$
+\[
+g\circ f=\operatorname{id}_A,\qquad
+f\circ g=\operatorname{id}_B.
+\]
 
-Dấu âm đưa giá trị trở lại đúng miền không dương.
+Để chứng minh đơn ánh, giả sử \(f(x_1)=f(x_2)\). Áp dụng \(g\) vào hai vế:
 
-Hai nhánh có cùng công thức bình phương nhưng khác miền xác định, nên có các hàm ngược khác nhau.
+\[
+g(f(x_1))=g(f(x_2))
+\Rightarrow x_1=x_2.
+\]
 
-### 6.3. Viết cộng trừ căn chưa tạo một hàm ngược
+Vậy \(f\) đơn ánh.
 
-Biểu thức “$\pm\sqrt y$” mô tả hai khả năng khi $y>0$. Nó chưa gán đúng một giá trị cho mỗi $y$, nên chưa định nghĩa một hàm ngược của bình phương trên toàn $\mathbb R$.
+Để chứng minh toàn ánh, lấy bất kỳ \(y\in B\). Chọn \(x=g(y)\in A\). Khi đó:
 
-Chọn một nhánh phải đi cùng thay đổi miền phù hợp, không phải tự ý bỏ một trong hai đầu vào của hàm ban đầu.
+\[
+f(x)=f(g(y))=y.
+\]
 
-## 7. Ngược trái và ngược phải
+Vậy mọi \(y\in B\) đều có tiền ảnh, nên \(f\) toàn ánh.
 
-Có thể chỉ một trong hai đẳng thức đồng nhất đúng.
+**Chiều 2: Nếu \(f\) song ánh thì có hàm ngược.**
 
-Với $f:A\to B$ và $g:B\to A$:
+Vì \(f\) toàn ánh, với mỗi \(y\in B\) tồn tại ít nhất một \(x\in A\) sao cho \(f(x)=y\). Vì \(f\) đơn ánh, \(x\) đó là duy nhất. Ta định nghĩa:
 
-- $g$ là ngược trái nếu $g\circ f=id_A$.
-- $g$ là ngược phải nếu $f\circ g=id_B$.
+\[
+f^{-1}(y)=\text{phần tử duy nhất }x\in A
+\text{ sao cho }f(x)=y.
+\]
 
-Tên gọi chỉ vị trí của $g$ trong hợp thành.
+Định nghĩa này cho đúng một đầu ra trong \(A\) với mỗi \(y\in B\), nên \(f^{-1}\) là hàm. Theo cách định nghĩa, hai đẳng thức hợp thành ở phần 4 đều đúng.
 
-### 7.1. Ngược trái nhưng không ngược phải
+Kết luận:
 
-Trên $\mathbb N=\{0,1,2,\ldots\}$, đặt:
+\[
+f:A\rightarrow B\text{ có hàm ngược}
+\iff f\text{ là song ánh}.
+\]
 
-$$
-f(n)=n+1,
-$$
+## 6. Hàm ngược trái và hàm ngược phải
 
-$$
-g(n)=\max(n-1,0).
-$$
+Đôi khi ta gặp một hàm có một phép khôi phục chỉ đúng theo một chiều. Với \(f:A\rightarrow B\) và \(g:B\rightarrow A\):
 
-Với mọi $n\in\mathbb N$:
+- Nếu \(g\circ f=\operatorname{id}_A\), ta gọi \(g\) là **hàm ngược trái** của \(f\). Điều kiện này kéo theo \(f\) đơn ánh.
+- Nếu \(f\circ g=\operatorname{id}_B\), ta gọi \(g\) là **hàm ngược phải** của \(f\). Điều kiện này kéo theo \(f\) toàn ánh.
+- Nếu cả hai đẳng thức đều đúng, \(g\) là hàm ngược hai phía và \(f\) là song ánh.
 
-$$
-g(f(n))=g(n+1)=n.
-$$
+Ví dụ về suy ra đơn ánh từ hàm ngược trái: nếu \(f(x_1)=f(x_2)\), áp dụng \(g\) cho hai vế:
 
-Vậy $g\circ f=id_{\mathbb N}$.
+\[
+x_1=g(f(x_1))=g(f(x_2))=x_2.
+\]
 
-Nhưng tại 0:
+Ví dụ về suy ra toàn ánh từ hàm ngược phải: với mỗi \(y\in B\), chọn \(x=g(y)\). Khi đó \(f(x)=f(g(y))=y\).
 
-$$
-f(g(0))=f(0)=1\ne0.
-$$
+Hai khái niệm này giúp phân tích các phép biến đổi chỉ khôi phục được một phần thông tin hoặc chỉ bảo đảm một phía của điều kiện.
 
-Không có đầu vào nào của $f$ tạo ra 0. $g$ hoàn tác được các đầu ra thật sự của $f$, nhưng không làm cho $f$ phủ hết tập đích đã chọn.
+## 7. Hàm ngược và quan hệ ngược
 
-### 7.2. Ngược phải nhưng không ngược trái
+Với quan hệ \(R\subseteq A\times B\), **quan hệ ngược** được định nghĩa:
 
-Với $f:\mathbb R\to[0,+\infty)$, $f(x)=x^2$, đặt $g(y)=\sqrt y$.
+\[
+R^{-1}=\{(b,a)\mid(a,b)\in R\}\subseteq B\times A.
+\]
 
-Ta có:
+Quan hệ ngược đổi chỗ hai thành phần của từng cặp.
 
-$$
-f(g(y))=y\quad\text{với mọi }y\ge0.
-$$
+Nếu \(f:A\rightarrow B\) là một hàm, đồ thị của nó là:
 
-Nhưng:
+\[
+G_f=\{(a,f(a))\mid a\in A\}.
+\]
 
-$$
-g(f(-1))=1\ne-1.
-$$
+Đổi chỗ các thành phần trong đồ thị tạo ra:
 
-$g$ chọn được một đầu vào cho mỗi phần tử đích, nhưng không khôi phục mọi đầu vào ban đầu.
+\[
+G_f^{-1}=\{(f(a),a)\mid a\in A\}.
+\]
 
-### 7.3. Mỗi phía bảo đảm điều gì?
+Tập cặp này luôn là một quan hệ từ \(B\) đến \(A\), nhưng chưa chắc là đồ thị của một hàm. Nếu \(f\) không đơn ánh, một giá trị đầu ra có thể ghép với nhiều đầu vào, khiến quan hệ ngược không còn là hàm.
 
-| Điều đã có | Kết luận về $f$ |
-|---|---|
-| Có $g$ với $g\circ f=id_A$ | $f$ đơn ánh |
-| Có $g$ với $f\circ g=id_B$ | $f$ toàn ánh |
-| Cùng một $g$ thỏa cả hai phía | $f$ song ánh và $g=f^{-1}$ |
+Nếu \(f\) đơn ánh, quan hệ ngược là hàm từ \(f(A)\) về \(A\). Nếu muốn quan hệ ngược là hàm xác định trên toàn bộ \(B\), cần thêm điều kiện \(f\) toàn ánh. Vì vậy, hàm ngược \(f^{-1}:B\rightarrow A\) tồn tại đúng khi \(f\) song ánh.
 
-Các kết luận đi theo những chứng minh đơn ánh và toàn ánh ở phần trước. Không nên tự ghép một đẳng thức một phía thành khẳng định nghịch đảo hai phía.
+## 8. Tính chất của hàm ngược
 
-## 8. Hàm ngược là duy nhất
+Khi \(f:A\rightarrow B\) là song ánh, một số tính chất quan trọng là:
 
-Giả sử $g,h:B\to A$ đều là hàm ngược hai phía của $f:A\to B$.
+### 8.1. Hàm ngược của hàm ngược
 
-Dùng tính kết hợp của hợp thành và các đẳng thức đồng nhất:
+\[
+(f^{-1})^{-1}=f.
+\]
 
-$$
-\begin{aligned}
-g
-&=g\circ id_B\\
-&=g\circ(f\circ h)\\
-&=(g\circ f)\circ h\\
-&=id_A\circ h\\
-&=h.
-\end{aligned}
-$$
+Đảo chiều hai lần sẽ trở lại phép biến đổi ban đầu.
 
-Vậy hai hàm ngược bất kỳ phải bằng nhau. Khi đã tồn tại hàm ngược hai phía, ta có thể gọi là **hàm ngược** của $f$ mà không cần chọn giữa nhiều ứng viên.
+### 8.2. Hàm đồng nhất tự nghịch đảo
 
-Ngoài ra:
+\[
+(\operatorname{id}_A)^{-1}=\operatorname{id}_A.
+\]
 
-$$
-(f^{-1})^{-1}=f,
-$$
+Vì hàm đồng nhất đã giữ nguyên mọi phần tử, áp dụng nó theo chiều ngược vẫn không thay đổi phần tử.
 
-vì hai đẳng thức hợp thành trong định nghĩa có vai trò đối xứng giữa $f$ và $f^{-1}$.
+### 8.3. Hàm ngược của hợp thành
 
-## 9. Hàm ngược của một chuỗi biến đổi
+Cho \(f:A\rightarrow B\) và \(g:B\rightarrow C\) đều song ánh. Khi đó:
 
-Cho các song ánh:
-
-$$
-f:A\to B,
-\qquad g:B\to C.
-$$
-
-Khi đó:
-
-$$
+\[
 (g\circ f)^{-1}=f^{-1}\circ g^{-1}.
-$$
+\]
 
-Thứ tự hoàn tác đảo ngược thứ tự thực hiện: từ $C$ dùng $g^{-1}$ về $B$, rồi dùng $f^{-1}$ về $A$.
+Thứ tự bị đảo ngược. Muốn khôi phục đầu vào ban đầu, trước tiên phải đảo phép biến đổi được thực hiện sau cùng, rồi mới đảo phép biến đổi trước đó.
 
-### 9.1. Kiểm tra hai phía
+Kiểm tra:
 
-Đặt $h=f^{-1}\circ g^{-1}$. Ta có:
-
-$$
+\[
 \begin{aligned}
-h\circ(g\circ f)
+(f^{-1}\circ g^{-1})\circ(g\circ f)
 &=f^{-1}\circ(g^{-1}\circ g)\circ f\\
-&=f^{-1}\circ id_B\circ f\\
-&=id_A.
+&=f^{-1}\circ\operatorname{id}_B\circ f\\
+&=\operatorname{id}_A.
 \end{aligned}
-$$
+\]
 
-Chiều còn lại:
+Tương tự, hợp thành theo chiều còn lại bằng \(\operatorname{id}_C\).
 
-$$
-\begin{aligned}
-(g\circ f)\circ h
-&=g\circ(f\circ f^{-1})\circ g^{-1}\\
-&=g\circ id_B\circ g^{-1}\\
-&=id_C.
-\end{aligned}
-$$
+### 8.4. Tính duy nhất
 
-Vậy công thức đúng.
+Nếu \(g,h:B\rightarrow A\) đều là hàm ngược của \(f:A\rightarrow B\), thì:
 
-### 9.2. Ví dụ số
+\[
+g=g\circ\operatorname{id}_B
+=g\circ(f\circ h)
+=(g\circ f)\circ h
+=\operatorname{id}_A\circ h=h.
+\]
 
-Thực hiện hai bước:
+Vì vậy, một hàm song ánh có đúng một hàm ngược.
 
-1. $f(x)=x+3$.
-2. $g(x)=2x$.
+## 9. Cách tìm và kiểm tra hàm ngược
 
-Kết quả chung là $2x+6$. Muốn khôi phục $x$ từ $y$, phải chia 2 trước rồi trừ 3:
+Với hàm số thực được cho bằng công thức, có thể thực hiện theo quy trình:
 
-$$
-x=\frac y2-3.
-$$
+1. Ghi rõ miền xác định và đối miền.
+2. Kiểm tra hàm có đơn ánh và toàn ánh trên hai tập đã chọn hay không.
+3. Viết \(y=f(x)\).
+4. Giải phương trình theo \(x\) để biểu diễn \(x\) theo \(y\).
+5. Đổi tên biến đầu ra để viết công thức \(f^{-1}(x)\).
+6. Kiểm tra cả hai hợp thành \(f^{-1}(f(x))=x\) và \(f(f^{-1}(y))=y\) trên đúng miền tương ứng.
 
-Với $x=2$, kết quả là $y=10$, và $10/2-3=2$.
+Không nên chỉ biến đổi đại số rồi kết luận có hàm ngược. Phương trình có thể cho nhiều giá trị \(x\) với cùng \(y\), hoặc một số giá trị trong đối miền không có tiền ảnh.
 
-Nếu trừ 3 trước rồi chia 2, ta được $(10-3)/2=3{,}5$, không khôi phục đầu vào. Việc hai bước đều có hàm ngược không cho phép giữ nguyên thứ tự khi hoàn tác.
+**Ví dụ.** Xét \(f(x)=x^2+1\) với miền và đối miền đều là \(\mathbb R\). Giải \(y=x^2+1\) cho:
 
-## 10. Ví dụ trên tập hữu hạn và hàm tự ngược
+\[
+x=\pm\sqrt{y-1}.
+\]
 
-Cho $A=\{a,b,c\}$ và phép hoán vị:
+Với \(y>1\), có hai giá trị \(x\) đối nhau; với \(y<1\), không có giá trị thực \(x\). Vì vậy hàm không song ánh và không có hàm ngược \(\mathbb R\rightarrow\mathbb R\).
 
-$$
-f(a)=b,\qquad f(b)=c,\qquad f(c)=a.
-$$
+Nếu giới hạn thành:
 
-Hàm ngược đảo chiều từng phép gán:
+\[
+f:[0,\infty)\rightarrow[1,\infty),\qquad f(x)=x^2+1,
+\]
 
-| $x$ | $f(x)$ | $f^{-1}(x)$ |
+thì hàm song ánh và:
+
+\[
+f^{-1}(y)=\sqrt{y-1},\qquad y\ge1.
+\]
+
+## 10. Ứng dụng trong khoa học máy tính
+
+### 10.1. Mã hóa và giải mã
+
+Một phép mã hóa có thể mô hình hóa bằng hàm \(E:A\rightarrow B\), ánh xạ dữ liệu gốc sang dạng mã. Nếu cần giải mã duy nhất cho mọi mã hợp lệ, phép mã hóa phải đơn ánh trên miền dữ liệu; nếu muốn mọi phần tử của \(B\) đều là mã hợp lệ, cần toàn ánh lên \(B\). Khi cả hai điều kiện đúng, hàm giải mã là hàm ngược:
+
+\[
+D=E^{-1},\qquad D(E(x))=x.
+\]
+
+Nếu hai dữ liệu khác nhau bị ánh xạ thành cùng một mã, không thể giải mã duy nhất chỉ từ mã đó.
+
+### 10.2. Chuyển đổi đơn vị
+
+Đổi nhiệt độ Celsius sang Fahrenheit bằng:
+
+\[
+F(C)=\frac95C+32.
+\]
+
+Hàm này là song ánh trên \(\mathbb R\), và phép đổi ngược là:
+
+\[
+C(F)=\frac59(F-32).
+\]
+
+Áp dụng hai phép biến đổi liên tiếp theo hai chiều sẽ khôi phục giá trị ban đầu.
+
+### 10.3. Ánh xạ định danh
+
+Khi hệ thống gán mã định danh cho đối tượng, nếu yêu cầu mỗi mã xác định duy nhất một đối tượng và mọi đối tượng đều có mã, ánh xạ giữa tập đối tượng và tập mã phải là song ánh. Nếu mã có thể được chia sẻ, ánh xạ không đơn ánh; nếu có mã không được sử dụng, ánh xạ không toàn ánh lên tập mã đã khai báo.
+
+### 10.4. Phép biến đổi dữ liệu
+
+Một phép biến đổi có hàm ngược giúp khôi phục trạng thái trước đó. Trong thiết kế hệ thống, cần xác định thông tin nào được giữ lại. Nếu phép biến đổi loại bỏ dữ liệu hoặc gộp nhiều đầu vào thành cùng một đầu ra, nó không thể có hàm ngược trên miền ban đầu.
+
+Ví dụ, chuyển danh sách số thành tập hợp các giá trị khác nhau làm mất thứ tự và số lần lặp. Nhiều danh sách có thể tạo ra cùng một tập hợp, nên không thể khôi phục chính xác danh sách ban đầu chỉ từ tập hợp kết quả.
+
+## 11. Những lỗi thường gặp
+
+| Lỗi | Vì sao sai | Cách kiểm tra |
 |---|---|---|
-| $a$ | $b$ | $c$ |
-| $b$ | $c$ | $a$ |
-| $c$ | $a$ | $b$ |
+| Cho rằng mọi hàm đều có hàm ngược | Hàm có thể không đơn ánh hoặc không toàn ánh | Kiểm tra cả hai điều kiện trên miền và đối miền |
+| Chỉ kiểm tra đơn ánh | Đầu ra trong đối miền có thể không có tiền ảnh | Kiểm tra tính toàn ánh |
+| Nhầm ảnh với đối miền | Ảnh có thể là tập con thực sự của đối miền | Viết rõ \(f(A)\subseteq B\) |
+| Đổi tên \(f^{-1}\) thành \(1/f\) | Hàm ngược là phép đảo ánh xạ, không phải nghịch đảo số học | Kiểm tra công thức hợp thành với hàm đồng nhất |
+| Quên đổi thứ tự khi lấy ngược hợp thành | Phép biến đổi sau cùng phải được đảo trước | Dùng \((g\circ f)^{-1}=f^{-1}\circ g^{-1}\) |
+| Chỉ kiểm tra một chiều hợp thành | Có thể mới chứng minh được một hàm ngược trái hoặc phải | Kiểm tra cả hai đẳng thức |
+| Không nêu miền và đối miền | Tính song ánh phụ thuộc vào hai tập đã chọn | Ghi miền, đối miền trước khi tìm hàm ngược |
+| Dùng công thức căn mà bỏ nghiệm hoặc miền | Có thể tạo nhiều giá trị hoặc giá trị không hợp lệ | Xét tính đơn ánh và điều kiện của căn |
 
-Không phải lúc nào $f^{-1}=f$.
+## 12. Bài tập tự kiểm tra
 
-### Một số hàm là ngược của chính nó
+**Câu 1.** Định nghĩa hàm đồng nhất trên tập \(A\). Vì sao hàm đồng nhất là phần tử trung hòa của phép hợp thành?
 
-Trên $\mathbb R$, đặt $h(x)=-x$. Khi đó:
+**Câu 2.** Cho \(f:\mathbb R\rightarrow\mathbb R\), \(f(x)=5x+10\). Hãy tìm \(f^{-1}\) và kiểm tra hai hợp thành.
 
-$$
-h(h(x))=-(-x)=x.
-$$
+**Câu 3.** Hàm \(g:\mathbb R\rightarrow\mathbb R\), \(g(x)=x^2\), có hàm ngược không? Giải thích bằng tính đơn ánh và toàn ánh.
 
-Vậy $h^{-1}=h$.
+**Câu 4.** Giới hạn miền và đối miền nào để \(g(x)=x^2\) có hàm ngược là căn bậc hai chính?
 
-Nhưng $h$ không phải hàm đồng nhất vì chẳng hạn $h(1)=-1\ne1$. Đẳng thức $h\circ h=id$ nói hai lần áp dụng triệt tiêu nhau, không nói một lần áp dụng đã giữ nguyên mọi phần tử.
+**Câu 5.** Với \(f:A\rightarrow B\) và \(g:B\rightarrow A\), nếu \(g\circ f=\operatorname{id}_A\), có thể kết luận điều gì về \(f\)? Nếu \(f\circ g=\operatorname{id}_B\), có thể kết luận điều gì?
 
-Hàm đồng nhất cũng tự ngược:
+**Câu 6.** Nếu \(f\) và \(g\) đều song ánh, hãy viết công thức hàm ngược của \(g\circ f\) và giải thích vì sao thứ tự bị đảo.
 
-$$
-id_A^{-1}=id_A.
-$$
+### Gợi ý đáp án
 
-Điều này đúng cả khi $A$ rỗng: khi đó hàm đồng nhất và hàm ngược đều là hàm rỗng từ $\varnothing$ đến $\varnothing$.
+1. \(\operatorname{id}_A(a)=a\) với mọi \(a\in A\). Ta có \(\operatorname{id}_B\circ f=f\) và \(f\circ\operatorname{id}_A=f\).
+2. \(y=5x+10\Rightarrow x=(y-10)/5\). Do đó \(f^{-1}(y)=(y-10)/5\); thay vào hai hợp thành đều thu được biến ban đầu.
+3. Không. Hàm không đơn ánh vì \(g(1)=g(-1)\), và không toàn ánh lên \(\mathbb R\) vì không nhận giá trị âm.
+4. Chọn \(g:[0,\infty)\rightarrow[0,\infty)\). Khi đó \(g^{-1}(y)=\sqrt y\).
+5. \(g\circ f=\operatorname{id}_A\) kéo theo \(f\) đơn ánh; \(f\circ g=\operatorname{id}_B\) kéo theo \(f\) toàn ánh.
+6. \((g\circ f)^{-1}=f^{-1}\circ g^{-1}\). Khi đảo một chuỗi phép biến đổi, phải đảo phép thực hiện sau cùng trước.
 
-## 11. Mã hóa, giải mã và khác biệt giữa giá trị với biểu diễn
+## Kết luận
 
-Gọi $S$ là tập các chuỗi thập phân không âm hợp lệ, cho phép số 0 ở đầu, ví dụ:
-
-```text
-"7", "007", "0", "000"
-```
-
-Xét các hàm toán học:
-
-$$
-parse:S\to\mathbb N,
-$$
-
-$$
-format:\mathbb N\to S,
-$$
-
-trong đó `format` luôn tạo dạng chuẩn không có số 0 thừa ở đầu, ngoại trừ số 0 được viết là `"0"`.
-
-Ta có:
-
-$$
-parse(format(n))=n
-\quad\text{với mọi }n\in\mathbb N.
-$$
-
-Nhưng:
-
-$$
-format(parse(\texttt{"007"}))
-=\texttt{"7"}
-\ne\texttt{"007"}.
-$$
-
-Vì vậy hai hàm không ngược hai phía trên toàn bộ $S$. Hàm `parse` gộp nhiều biểu diễn khác nhau thành cùng một số.
-
-### 11.1. Giới hạn về chuỗi chuẩn
-
-Gọi $S_{canonical}$ là tập các chuỗi chuẩn do `format` tạo ra. Trên miền này:
-
-$$
-parse:S_{canonical}\to\mathbb N
-$$
-
-và:
-
-$$
-format:\mathbb N\to S_{canonical}
-$$
-
-là hai hàm ngược của nhau.
-
-Việc chọn miền làm rõ ta muốn khôi phục giá trị số hay khôi phục chính xác biểu diễn chuỗi ban đầu.
-
-### 11.2. Chuẩn hóa khác hàm đồng nhất
-
-Đặt:
-
-$$
-normalize=format\circ parse:S\to S.
-$$
-
-Chuẩn hóa hai lần cho cùng kết quả như một lần:
-
-$$
-normalize(normalize(s))=normalize(s).
-$$
-
-Đây là tính lũy đẳng. Nó không làm `normalize` thành hàm đồng nhất trên $S$, vì `"007"` vẫn bị đổi thành `"7"` ở lần đầu.
-
-Cần phân biệt giữ nguyên mọi phần tử, khôi phục sau hai phép ngược nhau và ổn định sau một lần chuẩn hóa.
-
-## 12. Hàm ngược không phải nghịch đảo số học hoặc nghịch ảnh tập hợp
-
-### 12.1. f mũ trừ một khác một chia f
-
-Với $f(x)=2x$ trên $\mathbb R$:
-
-$$
-f^{-1}(x)=\frac x2.
-$$
-
-Trong khi:
-
-$$
-\frac1{f(x)}=\frac1{2x}
-$$
-
-là một biểu thức khác, còn không xác định tại $x=0$.
-
-Tại $x=4$, hai giá trị lần lượt là 2 và $1/8$.
-
-### 12.2. Nghịch ảnh của một tập vẫn có nghĩa khi không có hàm ngược
-
-Với một hàm $f:A\to B$ và tập $Y\subseteq B$, nghịch ảnh là:
-
-$$
-f^{-1}(Y)=\{x\in A\mid f(x)\in Y\}.
-$$
-
-Đây là một tập, không yêu cầu $f$ song ánh.
-
-Ví dụ, với $f(x)=x^2$ trên $\mathbb R$:
-
-$$
-f^{-1}(\{4\})=\{-2,2\}.
-$$
-
-Ký hiệu này không nói rằng bình phương trên toàn $\mathbb R$ có một hàm ngược nhận đầu vào 4 và trả cùng lúc hai giá trị. Phải đọc theo kiểu đối tượng và ngữ cảnh của biểu thức.
-
-## 13. Những lỗi thường gặp
-
-| Lỗi | Vấn đề | Cách sửa |
-|---|---|---|
-| Chỉ kiểm tra $g(f(x))=x$ rồi kết luận ngược hai phía | Có thể chỉ có ngược trái | Kiểm tra thêm $f(g(y))=y$ trên toàn tập đích |
-| Giải phương trình ra nhiều giá trị rồi gọi là một hàm | Chưa có đầu ra duy nhất | Kiểm tra đơn ánh hoặc giới hạn miền hợp lệ |
-| Viết $\sqrt{x^2}=x$ với mọi số thực | Giá trị đúng là $|x|$ | Giữ điều kiện $x\ge0$ hoặc chọn đúng nhánh |
-| Hoàn tác chuỗi theo cùng thứ tự | Hợp thành không giao hoán nói chung | Đảo thứ tự các hàm ngược |
-| Coi $f^{-1}(x)$ là $1/f(x)$ | Nhầm hàm ngược với nghịch đảo số | Dùng định nghĩa hai hợp thành đồng nhất |
-| Coi một hàm tự ngược là hàm đồng nhất | Hai lần giữ nguyên không suy ra một lần giữ nguyên | Kiểm tra trực tiếp $f(x)=x$ nếu cần đồng nhất |
-| Khôi phục giá trị rồi kết luận khôi phục nguyên biểu diễn | Có thể mất định dạng hoặc thông tin thừa | Xác định đối tượng cần khôi phục và miền mã hợp lệ |
-| Có ứng viên công thức nhưng bỏ kiểm tra miền | Hàm có thể không xác định ở một số đầu vào | Ghi kiểu $B\to A$ và kiểm tra mọi phần tử của $B$ |
-
-## 14. Bài tập tự kiểm tra
-
-### Bài 1: Tìm hàm ngược tuyến tính
-
-Cho $f:\mathbb R\to\mathbb R$, $f(x)=7x+1$. Tìm hàm ngược và kiểm tra hai phía.
-
-**Gợi ý đáp án:** $f^{-1}(y)=(y-1)/7$. Thay vào $f^{-1}(f(x))$ và $f(f^{-1}(y))$ lần lượt được $x$ và $y$.
-
-### Bài 2: Nhánh bình phương không dương
-
-Với $f:(-\infty,0]\to[0,+\infty)$, $f(x)=x^2$, vì sao hàm ngược là $-\sqrt y$ thay vì $\sqrt y$?
-
-**Gợi ý đáp án:** đầu ra của hàm ngược phải thuộc miền gốc không dương. Với $x\le0$, ta có $-\sqrt{x^2}=-|x|=x$.
-
-### Bài 3: Thứ tự hoàn tác
-
-Cho $f(x)=2x+5$, $g(x)=x-1$ trên $\mathbb R$. Tìm $(g\circ f)^{-1}$.
-
-**Gợi ý đáp án:** $g\circ f(x)=2x+4$. Theo thứ tự hoàn tác:
-
-$$
-(g\circ f)^{-1}(y)
-=f^{-1}(g^{-1}(y))
-=\frac{(y+1)-5}{2}
-=\frac{y-4}{2}.
-$$
-
-### Bài 4: Đọc và ghi số
-
-Nếu bộ đọc coi `"12"` và `"0012"` là cùng số 12, còn bộ ghi chỉ tạo `"12"`, hai hàm có ngược hai phía trên mọi chuỗi hợp lệ không?
-
-**Gợi ý đáp án:** không. Đọc rồi ghi `"0012"` cho `"12"`, nên không giữ nguyên biểu diễn ban đầu. Có thể có ngược hai phía khi giới hạn về các chuỗi chuẩn.
-
-### Bài 5: Lũy đẳng và song ánh
-
-Giả sử $h:A\to A$ song ánh và $h(h(x))=h(x)$ với mọi $x\in A$. Chứng minh $h=id_A$.
-
-**Gợi ý đáp án:** vì $h$ đơn ánh, từ $h(h(x))=h(x)$ suy ra $h(x)=x$. Do điều này đúng với mọi $x$, $h$ là hàm đồng nhất. Tính lũy đẳng một mình không đủ nếu thiếu đơn ánh.
-
-## 15. Quy trình xác định một hàm ngược
-
-Có thể làm theo thứ tự:
-
-1. Ghi rõ $f:A\to B$ và kiểm tra đây là một hàm hợp lệ.
-2. Xem tính đơn ánh, toàn ánh hoặc lý do phải giới hạn miền.
-3. Giải $y=f(x)$ để đề xuất công thức theo $y$.
-4. Kiểm tra ứng viên là hàm từ toàn bộ $B$ về $A$.
-5. Chứng minh hai hợp thành lần lượt là $id_A$ và $id_B$.
-6. Với một chuỗi biến đổi, đảo thứ tự hoàn tác.
-7. Phân biệt hàm ngược với nghịch ảnh tập hợp và nghịch đảo số học.
-
-Hàm đồng nhất là chuẩn để phát biểu việc không làm thay đổi đối tượng. Hàm ngược được xác nhận khi cả hai cách ghép với hàm ban đầu đều đạt chuẩn đó trên đúng miền và tập đích đã chọn.
+Hàm đồng nhất trên \(A\) giữ nguyên mọi phần tử và đóng vai trò phần tử trung hòa của phép hợp thành. Hàm ngược đảo chiều một phép ánh xạ và khôi phục đầu vào từ đầu ra. Một hàm \(f:A\rightarrow B\) có hàm ngược trên toàn bộ \(B\) khi và chỉ khi nó song ánh: đơn ánh bảo đảm mỗi đầu ra có nhiều nhất một tiền ảnh, còn toàn ánh bảo đảm mỗi đầu ra có ít nhất một tiền ảnh. Khi áp dụng vào khoa học máy tính, cần xét miền và đối miền rõ ràng, kiểm tra khả năng khôi phục dữ liệu và xác minh cả hai phép hợp thành.

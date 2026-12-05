@@ -1,631 +1,800 @@
 # Tập giá trị Boolean và các tiên đề đại số
 
-Các điều kiện trong chương trình thường nhận hai giá trị: đúng hoặc sai. Đại số Boolean mô tả những phép toán trên các giá trị ấy bằng các luật đại số, cho phép chứng minh hai điều kiện tương đương mà không cần thử từng tình huống cụ thể.
+Đại số Boolean là một cấu trúc đại số dùng để mô tả các phép kết hợp, giao và phủ định trên những giá trị chỉ có hai trạng thái logic. Trong mô hình cơ bản, hai giá trị là \(0\) và \(1\), tương ứng với sai và đúng. Tuy nhiên, đại số Boolean không chỉ là bảng chân trị của hai giá trị; nó là một hệ thống tiên đề tổng quát có thể được xây dựng trên tập hợp, tập con, điều kiện logic và mạch số.
 
-Tuy nhiên, đại số Boolean tổng quát không chỉ có đúng hai phần tử. Tập các tập con của một vũ trụ và tập các vectơ bit cố định độ dài cũng là các mô hình quan trọng. Mục tiêu của bài là phân biệt mô hình hai giá trị quen thuộc với cấu trúc đại số tổng quát, đồng thời xác định rõ các tiên đề mà phép biến đổi Boolean dựa vào.
+Một đại số Boolean gồm một tập \(B\), hai phép toán hai ngôi thường ký hiệu \(\vee\) và \(\wedge\), một phép bù một ngôi ký hiệu \(\neg\), cùng hai phần tử đặc biệt \(0\) và \(1\). Các tiên đề quy định cách những phép toán này tương tác. Từ đó ta suy ra các luật như hấp thụ, De Morgan, lũy đẳng và đối ngẫu.
 
-## 1. Mô hình hai giá trị
+Trong module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, đại số Boolean giúp biểu diễn điều kiện trong chương trình, đơn giản hóa biểu thức logic và mô hình hóa mạch số. Bài học này xác định tập giá trị Boolean, phát biểu các tiên đề đại số, xây dựng ví dụ trên hai giá trị và tập hợp, rồi giải thích những tính chất được suy ra từ hệ tiên đề.
 
-Tập giá trị Boolean cơ bản là
+## 1. Tập giá trị Boolean
 
-$$
-\mathbb B_2=\{0,1\},
-$$
+Trong mô hình Boolean cơ bản, tập giá trị là:
 
-trong đó $0$ biểu diễn sai và $1$ biểu diễn đúng.
+\[
+\mathbb{B}=\{0,1\}
+\]
 
-Ba phép toán nền tảng là:
+Ta quy ước:
 
-- $\neg x$: phủ định, hay NOT.
-- $x\wedge y$: hội, hay AND.
-- $x\vee y$: tuyển, hay OR bao hàm.
+- \(0\): sai (false).
+- \(1\): đúng (true).
 
-OR bao hàm có kết quả đúng nếu ít nhất một đầu vào đúng, bao gồm trường hợp cả hai cùng đúng.
+Đây là ký hiệu đại số. Trong chương trình, hai giá trị này có thể được biểu diễn bằng false và true, hoặc bằng bit 0 và bit 1.
 
-### 1.1. Bảng giá trị
+Ba phép toán cơ bản:
 
-| $x$ | $y$ | $x\wedge y$ | $x\vee y$ |
-|---|---|---|---|
-| $0$ | $0$ | $0$ | $0$ |
-| $0$ | $1$ | $0$ | $1$ |
-| $1$ | $0$ | $0$ | $1$ |
-| $1$ | $1$ | $1$ | $1$ |
+**Phép OR**, ký hiệu \(\vee\):
 
-| $x$ | $\neg x$ |
-|---|---|
-| $0$ | $1$ |
-| $1$ | $0$ |
+\[
+x\vee y
+\]
 
-Các bảng này định nghĩa đầy đủ phép toán trên mô hình hai phần tử.
+cho kết quả 1 nếu ít nhất một trong hai đầu vào bằng 1.
 
-### 1.2. Ký hiệu $0,1$ không biến phép toán thành số học thông thường
+**Phép AND**, ký hiệu \(\wedge\):
 
-Trong đại số Boolean hai giá trị:
+\[
+x\wedge y
+\]
 
-$$
-1\vee1=1,
-$$
+cho kết quả 1 chỉ khi cả hai đầu vào đều bằng 1.
 
-không phải $2$. Phủ định của $1$ là $0$, không phải số nguyên $-1$.
+**Phép NOT**, ký hiệu \(\neg x\):
 
-Một số tài liệu dùng $+$ cho OR và phép nhân cho AND. Khi đó $1+1=1$ phải được đọc theo phép toán Boolean đã định nghĩa. Trong bài, ta dùng $\vee,\wedge$ để tránh nhầm với cộng và nhân số nguyên.
+đảo giá trị Boolean: \(\neg0=1\) và \(\neg1=0\).
 
-OR cũng khác XOR: XOR cho $1\mathbin{\oplus}1=0$, còn OR cho $1\vee1=1$.
+### 1.1. Bảng chân trị của các phép toán
 
-## 2. Từ mô hình cụ thể đến đại số Boolean tổng quát
+| \(x\) | \(y\) | \(x\vee y\) | \(x\wedge y\) |
+|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 |
+| 0 | 1 | 1 | 0 |
+| 1 | 0 | 1 | 0 |
+| 1 | 1 | 1 | 1 |
 
-Một đại số Boolean được mô tả bởi
+| \(x\) | \(\neg x\) |
+|---:|---:|
+| 0 | 1 |
+| 1 | 0 |
 
-$$
-(B,\vee,\wedge,\neg,0,1),
-$$
+Bảng chân trị xác định đầy đủ các phép toán trên tập \(\mathbb{B}\). Với các biểu thức có nhiều biến, ta có thể áp dụng các phép toán từng bước hoặc lập bảng chân trị gồm mọi tổ hợp giá trị đầu vào.
+
+### 1.2. Các hằng Boolean
+
+Hai hằng \(0\) và \(1\) có vai trò riêng trong đại số Boolean:
+
+- \(0\) là phần tử trung hòa của phép OR: \(x\vee0=x\).
+- \(1\) là phần tử trung hòa của phép AND: \(x\wedge1=x\).
+- \(1\) thống trị phép OR: \(x\vee1=1\).
+- \(0\) thống trị phép AND: \(x\wedge0=0\).
+
+Không nên nhầm hằng \(0,1\) với biến Boolean. Biến \(x\) có thể nhận một trong hai giá trị; còn \(0\) và \(1\) là hai phần tử cố định của cấu trúc.
+
+## 2. Định nghĩa đại số Boolean
+
+Một **đại số Boolean** là một cấu trúc:
+
+\[
+(B,\vee,\wedge,\neg,0,1)
+\]
 
 trong đó:
 
-- $B$ là một tập không rỗng.
-- $\vee,\wedge:B\times B\to B$ là hai phép toán hai ngôi.
-- $\neg:B\to B$ là phép toán một ngôi.
-- $0,1\in B$ là hai phần tử phân biệt.
-- Các phép toán thỏa những luật được nêu ở phần tiếp theo.
+- \(B\) là tập không rỗng.
+- \(\vee:B\times B\to B\) là phép join.
+- \(\wedge:B\times B\to B\) là phép meet.
+- \(\neg:B\to B\) là phép bù.
+- \(0,1\in B\) là hai phần tử đặc biệt.
 
-Ta dùng quy ước $0\ne1$, tức chỉ xét đại số Boolean không suy biến. Một số cách trình bày cho phép cấu trúc một phần tử có $0=1$; trường hợp ấy không thuộc phạm vi quy ước ở đây.
+Các phép toán phải thỏa mãn những tiên đề dưới đây với mọi \(x,y,z\in B\). Cách định nghĩa tương đương là một đại số Boolean chính là một dàn phân phối bị chặn mà mỗi phần tử có phần tử bù. Một số giáo trình yêu cầu thêm \(0\ne1\) để loại trường hợp đại số chỉ có một phần tử; khi không thêm điều kiện này, cấu trúc suy biến một phần tử vẫn được chấp nhận.
 
-Các ký hiệu $0$ và $1$ trong mô hình tổng quát có thể là một tập rỗng và một tập vũ trụ, chứ không phải hai số nguyên. Chúng được xác định bằng vai trò đại số.
+### 2.1. Tính đóng
 
-Một cách định nghĩa gọn là: đại số Boolean là một **dàn phân phối có đáy, có đỉnh và mỗi phần tử có phần bù**. Ta sẽ viết đầy đủ các luật để có thể làm việc mà không cần giả sử đã nhớ định nghĩa dàn.
+Với mọi \(x,y\in B\):
 
-## 3. Một hệ tiên đề thuận tiện
+\[
+x\vee y\in B,\qquad x\wedge y\in B
+\]
 
-Trong các luật dưới đây, $x,y,z$ là những phần tử tùy ý của $B$. Các đẳng thức phải đúng với **mọi** cách chọn chúng.
+Với mọi \(x\in B\):
 
-Hệ luật được viết theo dạng thuận tiện cho học và chứng minh; không đặt mục tiêu tìm một danh sách tiên đề độc lập ngắn nhất.
+\[
+\neg x\in B
+\]
 
-### 3.1. Giao hoán
+Kết quả của mỗi phép toán vẫn nằm trong tập \(B\). Đây là điều kiện để các phép toán có thể được áp dụng lặp lại trong cùng một cấu trúc.
 
-$$
-x\vee y=y\vee x,
-$$
+### 2.2. Tính giao hoán
 
-$$
-x\wedge y=y\wedge x.
-$$
+\[
+x\vee y=y\vee x
+\]
 
-Ta có thể đổi thứ tự hai đối số của từng phép toán.
+\[
+x\wedge y=y\wedge x
+\]
 
-### 3.2. Kết hợp
+Đổi thứ tự hai toán hạng không làm thay đổi kết quả của OR hoặc AND.
 
-$$
-(x\vee y)\vee z=x\vee(y\vee z),
-$$
+### 2.3. Tính kết hợp
 
-$$
-(x\wedge y)\wedge z=x\wedge(y\wedge z).
-$$
+\[
+(x\vee y)\vee z=x\vee(y\vee z)
+\]
 
-Ta có thể đổi cách đặt ngoặc khi chỉ dùng cùng một phép toán. Điều này cho phép viết $x\vee y\vee z$ hoặc $x\wedge y\wedge z$ mà không chỉ rõ ngoặc.
+\[
+(x\wedge y)\wedge z=x\wedge(y\wedge z)
+\]
 
-### 3.3. Hấp thụ
+Có thể thay đổi cách đặt ngoặc trong chuỗi OR hoặc chuỗi AND mà không làm thay đổi kết quả.
 
-$$
-x\vee(x\wedge y)=x,
-$$
+### 2.4. Tính phân phối
 
-$$
-x\wedge(x\vee y)=x.
-$$
+Hai phép toán phân phối đối với nhau:
 
-Hai phép toán không hoạt động độc lập hoàn toàn: luật hấp thụ liên kết chúng với nhau.
-
-### 3.4. Luật của đáy và đỉnh
-
-$$
-x\vee0=x,\qquad x\wedge1=x,
-$$
-
-$$
-x\wedge0=0,\qquad x\vee1=1.
-$$
-
-Theo giao hoán, các luật tương ứng cũng đúng khi $0$ hoặc $1$ nằm ở phía trái.
-
-- $0$ là đơn vị của OR và là phần tử hấp thụ của AND.
-- $1$ là đơn vị của AND và là phần tử hấp thụ của OR.
-
-### 3.5. Phân phối
-
-$$
+\[
 x\wedge(y\vee z)
-=(x\wedge y)\vee(x\wedge z),
-$$
+=(x\wedge y)\vee(x\wedge z)
+\]
 
-$$
+\[
 x\vee(y\wedge z)
-=(x\vee y)\wedge(x\vee z).
-$$
+=(x\vee y)\wedge(x\vee z)
+\]
 
-Cả hai hướng phân phối đều đúng trong đại số Boolean. Không nên chỉ mang theo trực giác từ số học, nơi phép cộng không phân phối đối với phép nhân theo cùng hình thức này.
+Đại số Boolean có cả hai luật phân phối. Đây là điểm quan trọng khi biến đổi biểu thức logic và rút gọn mạch số.
 
-### 3.6. Phần bù
+### 2.5. Phần tử trung hòa
 
-$$
-x\vee\neg x=1,
-$$
+Với mọi \(x\in B\):
 
-$$
-x\wedge\neg x=0.
-$$
+\[
+x\vee0=x
+\]
 
-Trong mô hình hai giá trị, đây lần lượt là luật một mệnh đề hoặc phủ định của nó luôn đúng, và một mệnh đề đồng thời với phủ định của nó luôn sai.
+\[
+x\wedge1=x
+\]
 
-Trong mô hình tổng quát, $\neg x$ được gọi là phần bù của $x$ đối với đáy $0$ và đỉnh $1$.
+Phần tử \(0\) là đơn vị của phép OR, còn \(1\) là đơn vị của phép AND.
 
-## 4. Kiểm tra mô hình hai giá trị thỏa các luật
+### 2.6. Phần tử bù
 
-Các bảng giá trị cho thấy phép toán đóng trên $\mathbb B_2$, có tính giao hoán và có các đơn vị, phần tử hấp thụ, phần bù đúng như yêu cầu.
+Với mọi \(x\in B\):
 
-Tính kết hợp có thể hiểu trực tiếp:
+\[
+x\vee\neg x=1
+\]
 
-- AND của ba đầu vào bằng $1$ đúng khi cả ba đều bằng $1$, không phụ thuộc ngoặc.
-- OR của ba đầu vào bằng $1$ đúng khi ít nhất một đầu vào bằng $1$, không phụ thuộc ngoặc.
+\[
+x\wedge\neg x=0
+\]
 
-Luật hấp thụ thứ hai có thể kiểm tra bằng bảng:
+Phần tử \(\neg x\) được gọi là phần bù của \(x\). Kết hợp \(x\) với phần bù bằng OR cho giá trị lớn nhất \(1\); kết hợp bằng AND cho giá trị nhỏ nhất \(0\).
 
-| $x$ | $y$ | $x\vee y$ | $x\wedge(x\vee y)$ |
-|---|---|---|---|
-| $0$ | $0$ | $0$ | $0$ |
-| $0$ | $1$ | $1$ | $0$ |
-| $1$ | $0$ | $1$ | $1$ |
-| $1$ | $1$ | $1$ | $1$ |
+Các tiên đề này cùng xác định cấu trúc Boolean. Từ chúng có thể suy ra những luật đại số quen thuộc, thay vì phải lập bảng chân trị lại cho từng phép biến đổi.
 
-Cột cuối luôn bằng $x$.
+## 3. Hấp thụ và các luật cơ bản được suy ra
 
-Với luật phân phối
+Ngoài các tiên đề, một số đẳng thức quan trọng có thể được chứng minh từ chúng.
 
-$$
-x\wedge(y\vee z)=(x\wedge y)\vee(x\wedge z),
-$$
+### 3.1. Luật hấp thụ
 
-chỉ cần xét hai trường hợp của $x$:
+\[
+x\vee(x\wedge y)=x
+\]
 
-- Nếu $x=0$, hai vế đều bằng $0$.
-- Nếu $x=1$, hai vế đều bằng $y\vee z$.
+\[
+x\wedge(x\vee y)=x
+\]
 
-Luật phân phối còn lại được kiểm tra tương tự. Như vậy $\mathbb B_2$ thật sự là một mô hình của hệ tiên đề, chứ không chỉ là một tập được gắn ba tên phép toán.
+Trong cách hiểu logic, \(x\) OR với điều kiện \(x\) AND \(y\) vẫn tương đương \(x\). Tương tự, \(x\) AND với điều kiện \(x\) OR \(y\) cũng tương đương \(x\).
 
-## 5. Suy ra các luật mới từ tiên đề
+### 3.2. Luật lũy đẳng
 
-Tiên đề là điểm xuất phát cho chứng minh. Khi một luật đã được suy ra, có thể dùng nó trong các biến đổi tiếp theo.
+\[
+x\vee x=x
+\]
 
-### 5.1. Lũy đẳng
+\[
+x\wedge x=x
+\]
 
-Ta có
+Lặp lại cùng một điều kiện không làm thay đổi kết quả. Chẳng hạn, \(x\land x\) tương đương \(x\).
 
-$$
-x\vee x=x,\qquad x\wedge x=x.
-$$
+### 3.3. Luật thống trị
 
-Chứng minh luật OR bằng hấp thụ với $y=1$:
+\[
+x\vee1=1
+\]
 
-$$
-x\vee x=x\vee(x\wedge1)=x.
-$$
+\[
+x\wedge0=0
+\]
 
-Chứng minh luật AND bằng hấp thụ với $y=0$:
+Chỉ cần một toán hạng của OR là đúng thì toàn biểu thức đúng. Chỉ cần một toán hạng của AND là sai thì toàn biểu thức sai.
 
-$$
-x\wedge x=x\wedge(x\vee0)=x.
-$$
+### 3.4. Luật bù của các hằng
 
-Do đó lặp lại cùng một điều kiện trong OR hoặc AND không làm thay đổi giá trị.
+\[
+\neg0=1,\qquad\neg1=0
+\]
 
-### 5.2. Phần bù là duy nhất
+Điều này cũng phù hợp với bảng chân trị của NOT.
 
-Giả sử $y,z$ cùng là phần bù của $x$, nghĩa là
+### 3.5. Luật phủ định kép
 
-$$
-x\vee y=1,\quad x\wedge y=0,
-$$
+\[
+\neg(\neg x)=x
+\]
 
-$$
-x\vee z=1,\quad x\wedge z=0.
-$$
+Phủ định hai lần đưa giá trị trở về trạng thái ban đầu.
 
-Dùng phân phối:
+### 3.6. Tính duy nhất của phần bù
 
-$$
+Trong một đại số Boolean, mỗi phần tử chỉ có một phần bù. Giả sử \(y\) và \(z\) đều là phần bù của \(x\), tức:
+
+\[
+x\vee y=1,\quad x\wedge y=0
+\]
+
+\[
+x\vee z=1,\quad x\wedge z=0
+\]
+
+Khi đó:
+
+\[
 \begin{aligned}
-y&=y\wedge1\\
- &=y\wedge(x\vee z)\\
- &=(y\wedge x)\vee(y\wedge z)\\
- &=0\vee(y\wedge z)\\
- &=y\wedge z.
+y
+&=y\wedge1\\
+&=y\wedge(x\vee z)\\
+&=(y\wedge x)\vee(y\wedge z)\\
+&=0\vee(y\wedge z)\\
+&=y\wedge z
 \end{aligned}
-$$
+\]
 
-Tương tự $z=y\wedge z$, nên $y=z$.
+Tương tự, \(z=y\wedge z\). Do đó \(y=z\). Vì vậy ký hiệu \(\neg x\) xác định duy nhất phần bù của \(x\).
 
-Vì vậy ký hiệu $\neg x$ không phải một lựa chọn mơ hồ giữa nhiều phần bù. Tính phân phối là một thành phần quan trọng của chứng minh duy nhất này.
+## 4. Luật De Morgan
 
-### 5.3. Phủ định kép và phủ định các hằng
+Hai luật De Morgan trong đại số Boolean là:
 
-Vì $x$ là phần bù của $\neg x$, tính duy nhất cho
+\[
+\boxed{\neg(x\vee y)=\neg x\wedge\neg y}
+\]
 
-$$
-\neg\neg x=x.
-$$
+\[
+\boxed{\neg(x\wedge y)=\neg x\vee\neg y}
+\]
 
-Ngoài ra:
+Phủ định của OR trở thành AND của các phủ định; phủ định của AND trở thành OR của các phủ định.
 
-$$
-\neg0=1,\qquad\neg1=0.
-$$
+Có thể chứng minh luật thứ nhất bằng tính duy nhất của phần bù. Đặt \(z=\neg x\wedge\neg y\). Theo tính phân phối và các tiên đề phần bù:
 
-Chẳng hạn, $1$ là phần bù của $0$ vì $0\vee1=1$ và $0\wedge1=0$.
-
-### 5.4. Hai luật De Morgan
-
-$$
-\neg(x\vee y)=\neg x\wedge\neg y,
-$$
-
-$$
-\neg(x\wedge y)=\neg x\vee\neg y.
-$$
-
-Để thấy luật thứ nhất, đặt $c=\neg x\wedge\neg y$. Ta kiểm tra $c$ là phần bù của $x\vee y$.
-
-Một mặt, phân phối cho
-
-$$
-(x\vee y)\wedge c
-=(x\wedge\neg x\wedge\neg y)
-\vee(y\wedge\neg x\wedge\neg y)=0.
-$$
-
-Mặt khác:
-
-$$
+\[
 \begin{aligned}
-(x\vee y)\vee c
-&=((x\vee y)\vee\neg x)
-\wedge((x\vee y)\vee\neg y)\\
-&=1\wedge1=1.
+(x\vee y)\wedge z
+&=(x\vee y)\wedge(\neg x\wedge\neg y)\\
+&=(x\wedge\neg x\wedge\neg y)\vee
+  (y\wedge\neg x\wedge\neg y)\\
+&=0
 \end{aligned}
-$$
+\]
 
-Do phần bù duy nhất, $c=\neg(x\vee y)$. Luật thứ hai có chứng minh đối ngẫu.
+Mặt khác, dùng tính phân phối:
 
-Những luật này cho phép đưa phủ định qua một biểu thức, đồng thời đổi AND thành OR hoặc OR thành AND.
+\[
+\begin{aligned}
+(x\vee y)\vee z
+&=(x\vee y)\vee(\neg x\wedge\neg y)\\
+&=(x\vee y\vee\neg x)\wedge
+  (x\vee y\vee\neg y)\\
+&=1\wedge1=1
+\end{aligned}
+\]
 
-## 6. Thứ tự được xác định bởi phép toán
+Vậy \(z\) là phần bù của \(x\vee y\). Do phần bù là duy nhất, \(\neg(x\vee y)=\neg x\wedge\neg y\). Luật thứ hai là đẳng thức đối ngẫu của luật thứ nhất.
 
-Đại số Boolean còn mang một thứ tự bộ phận tự nhiên:
+Ví dụ, nếu \(x\) là điều kiện “người dùng đang hoạt động” và \(y\) là điều kiện “người dùng đã xác thực”, thì:
 
-$$
-\boxed{x\preceq y\quad\Longleftrightarrow\quad x\wedge y=x.}
-$$
+\[
+\neg(x\vee y)=\neg x\wedge\neg y
+\]
 
-Một mô tả tương đương là
+có nghĩa là người dùng vừa không hoạt động, vừa chưa xác thực.
 
-$$
-x\preceq y\quad\Longleftrightarrow\quad x\vee y=y.
-$$
+Còn:
 
-Sự tương đương có thể suy ra bằng hấp thụ. Ví dụ, nếu $x\wedge y=x$ thì
+\[
+\neg(x\wedge y)=\neg x\vee\neg y
+\]
 
-$$
-x\vee y=(x\wedge y)\vee y=y.
-$$
+có nghĩa là ít nhất một trong hai điều kiện không đúng.
 
-### 6.1. Vì sao đây là thứ tự bộ phận?
+Các luật De Morgan đặc biệt hữu ích khi đẩy phép phủ định vào bên trong biểu thức, chuẩn hóa điều kiện và chuyển đổi giữa cổng logic.
 
-- Phản xạ: $x\wedge x=x$ nhờ lũy đẳng.
-- Phản đối xứng: nếu $x\wedge y=x$ và $y\wedge x=y$, giao hoán cho $x=y$.
-- Bắc cầu: nếu $x\wedge y=x$ và $y\wedge z=y$, thì
-  $$
-  x\wedge z=(x\wedge y)\wedge z
-  =x\wedge(y\wedge z)=x\wedge y=x.
-  $$
+## 5. Nguyên lý đối ngẫu
 
-Theo thứ tự này, $0$ là đáy và $1$ là đỉnh. Hai phép $\wedge,\vee$ chính là cận dưới lớn nhất và cận trên nhỏ nhất của một cặp.
+Đại số Boolean có **nguyên lý đối ngẫu**. Nếu một đẳng thức đúng trong mọi đại số Boolean, ta có thể tạo ra đẳng thức đối ngẫu bằng cách:
 
-Trên $\mathbb B_2$, thứ tự là $0\preceq1$. Nhưng trong đại số Boolean lớn hơn, hai phần tử có thể không so sánh được. Việc gán một mã số cho phần tử không có nghĩa thứ tự Boolean là thứ tự số học của các mã.
+- Đổi \(\vee\) thành \(\wedge\).
+- Đổi \(\wedge\) thành \(\vee\).
+- Đổi \(0\) thành \(1\).
+- Đổi \(1\) thành \(0\).
+- Giữ nguyên biến và phép bù.
 
-## 7. Mô hình tập hợp: một đại số Boolean có nhiều hơn hai phần tử
+Đẳng thức đối ngẫu cũng đúng.
 
-Cho một vũ trụ $U\ne\varnothing$. Tập các tập con $\mathcal P(U)$ trở thành một đại số Boolean với:
+Ví dụ, từ luật trung hòa:
 
-$$
-A\vee B=A\cup B,
-$$
+\[
+x\vee0=x
+\]
 
-$$
-A\wedge B=A\cap B,
-$$
+ta đổi \(\vee\leftrightarrow\wedge\) và \(0\leftrightarrow1\), thu được:
 
-$$
-\neg A=U\setminus A,
-$$
+\[
+x\wedge1=x
+\]
 
-$$
-0=\varnothing,\qquad1=U.
-$$
+Từ luật thống trị:
 
-Các luật Boolean trở thành các luật quen thuộc về tập hợp. Ví dụ:
+\[
+x\vee1=1
+\]
 
-$$
-A\cap(B\cup C)=(A\cap B)\cup(A\cap C),
-$$
+ta thu được luật đối ngẫu:
 
-$$
-A\cup(U\setminus A)=U,
-$$
+\[
+x\wedge0=0
+\]
 
-$$
-A\cap(U\setminus A)=\varnothing.
-$$
+Nguyên lý đối ngẫu giúp ghi nhớ các luật theo cặp và kiểm tra một số phép biến đổi. Khi áp dụng, phải thay thế đồng bộ toàn bộ biểu thức. Đối ngẫu không phải là phép phủ định: nó đổi hai phép toán và hai hằng, còn phép bù vẫn được giữ nguyên.
 
-Với $U=\{r,w\}$, đại số có bốn phần tử:
+## 6. Đại số Boolean hai phần tử
 
-$$
-\varnothing,\quad\{r\},\quad\{w\},\quad\{r,w\}.
-$$
+Ví dụ cơ bản nhất là:
 
-Phần tử $\{r\}$ không bằng đáy hoặc đỉnh. Vì vậy một phần tử trong đại số Boolean tổng quát không bắt buộc chỉ là “sai” hoặc “đúng” theo cách diễn giải của mô hình hai giá trị.
+\[
+B=\{0,1\}
+\]
 
-Thứ tự được suy ra ở phần trước chính là quan hệ bao hàm:
+với \(\vee,\wedge,\neg\) được xác định bởi bảng chân trị ở phần đầu.
 
-$$
-A\preceq B\quad\Longleftrightarrow\quad A\subseteq B.
-$$
+Ta kiểm tra các tiên đề:
 
-Hai tập $\{r\}$ và $\{w\}$ không so sánh được.
+- OR và AND luôn trả về 0 hoặc 1, nên có tính đóng.
+- Hai phép toán đều giao hoán và kết hợp.
+- Hai phép toán phân phối đối với nhau theo bảng chân trị.
+- \(x\vee0=x\) và \(x\wedge1=x\).
+- \(x\vee\neg x=1\) và \(x\wedge\neg x=0\).
 
-### Phần bù luôn phụ thuộc vũ trụ
+Do đó \(\{0,1\}\) với ba phép toán trên là một đại số Boolean.
 
-Nếu đổi $U$, phần bù của cùng một tập $A$ có thể đổi. Với $A=\{r\}$:
+Đây là mô hình được dùng trực tiếp trong logic mệnh đề và mạch số. Tuy nhiên, đại số Boolean tổng quát có thể có nhiều hơn hai phần tử; các tiên đề không yêu cầu tập \(B\) chỉ gồm 0 và 1.
 
-- Trong vũ trụ $\{r,w\}$, phần bù là $\{w\}$.
-- Trong vũ trụ $\{r,w,x\}$, phần bù là $\{w,x\}$.
+## 7. Đại số Boolean của các tập con
 
-Do đó cần biết phần tử đỉnh của cấu trúc khi nói đến phép bù.
+Cho tập nền \(U\). Tập tất cả các tập con của \(U\), ký hiệu \(\mathcal{P}(U)\), tạo thành một đại số Boolean với các phép toán:
 
-## 8. Mô hình vectơ bit
+\[
+A\vee B=A\cup B
+\]
 
-Với độ dài cố định $n\ge1$, tập
+\[
+A\wedge B=A\cap B
+\]
 
-$$
-\mathbb B_2^n
-$$
+\[
+\neg A=U\setminus A
+\]
 
-có $2^n$ phần tử. Định nghĩa AND, OR và NOT theo từng tọa độ.
+\[
+0=\varnothing,\qquad1=U
+\]
 
-Ví dụ với ba bit:
+Ở đây \(0\) và \(1\) là tên gọi trừu tượng cho phần tử nhỏ nhất và lớn nhất của đại số; chúng tương ứng với tập rỗng và tập nền.
 
-```text
-101 AND 110 = 100
-101 OR  110 = 111
-NOT 101     = 010
-```
+### 7.1. Kiểm tra các tiên đề qua tập hợp
 
-Đáy là chuỗi toàn $0$, đỉnh là chuỗi toàn $1$:
+Với mọi \(A,B,C\subseteq U\):
 
-$$
-0=(0,\ldots,0),\qquad1=(1,\ldots,1).
-$$
+- Hợp và giao vẫn là tập con của \(U\), nên có tính đóng.
+- Hợp và giao có tính giao hoán và kết hợp.
+- Hợp phân phối đối với giao, giao phân phối đối với hợp.
+- \(A\cup\varnothing=A\), \(A\cap U=A\).
+- \(A\cup(U\setminus A)=U\), \(A\cap(U\setminus A)=\varnothing\).
 
-Các tiên đề đúng vì chúng đúng ở từng tọa độ trong $\mathbb B_2$. Đây là một ví dụ về việc kết hợp nhiều mô hình Boolean hai giá trị thành một mô hình tích.
+Vì vậy \((\mathcal{P}(U),\cup,\cap,\text{phần bù},\varnothing,U)\) là đại số Boolean.
 
-Nếu đánh số các phần tử của một vũ trụ hữu hạn, mỗi tập con có thể được biểu diễn bằng vectơ bit đặc trưng. Bit tại vị trí $i$ bằng $1$ đúng khi phần tử thứ $i$ thuộc tập. Khi ấy:
+Ví dụ, cho:
 
-- Hợp tập hợp tương ứng OR.
-- Giao tập hợp tương ứng AND.
-- Phần bù tương ứng NOT trong đúng độ dài đã chọn.
+\[
+U=\{a,b,c\}
+\]
 
-### Mặt nạ xác định phạm vi phần bù
+và:
 
-Giả sử chỉ có ba cờ hợp lệ, nên mặt nạ vũ trụ là `111`. Với số nguyên trong chương trình, phép đảo bit có thể đảo cả những bit nằm ngoài ba cờ ấy.
+\[
+A=\{a,b\},\qquad B=\{b,c\}
+\]
 
-Trong Java, nếu `flags` là mặt nạ của ba cờ, phần bù trong vũ trụ ba bit có thể viết:
+Ta có:
 
-```java
-int universeMask = 0b111;
-int complement = (~flags) & universeMask;
-```
+\[
+A\vee B=A\cup B=\{a,b,c\}=U
+\]
 
-Mặt nạ cuối giữ kết quả trong đúng mô hình $\mathbb B_2^3$. Bỏ thông tin về độ rộng hoặc vũ trụ có thể khiến “phần bù” trong mã khác với phần bù của mô hình mong muốn.
+\[
+A\wedge B=A\cap B=\{b\}
+\]
 
-## 9. Vì sao từng nhóm tiên đề có ý nghĩa?
+\[
+\neg A=U\setminus A=\{c\}
+\]
 
-Một cấu trúc có vài luật giống Boolean chưa chắc là đại số Boolean.
+Khi đó:
 
-### 9.1. Có đáy, đỉnh và phân phối nhưng thiếu phần bù
+\[
+A\vee\neg A=U,\qquad A\wedge\neg A=\varnothing
+\]
 
-Xét chuỗi ba phần tử
+Đây chính là hai tiên đề phần bù được thể hiện bằng tập hợp.
 
-$$
-0\prec u\prec1,
-$$
+### 7.2. Số phần tử của đại số tập con hữu hạn
 
-với $\wedge=\min$ và $\vee=\max$. Đây là một dàn có đáy, đỉnh và phân phối.
+Nếu \(U\) có \(n\) phần tử, thì \(\mathcal{P}(U)\) có \(2^n\) tập con. Vì vậy đại số Boolean này có \(2^n\) phần tử.
 
-Nhưng $u$ không có phần bù. Điều kiện $u\wedge v=0$ buộc $v=0$, còn khi ấy $u\vee v=u\ne1$.
+Ví dụ, nếu \(U=\{a,b,c\}\), tập lũy thừa có \(2^3=8\) phần tử. Mỗi tập con tương ứng với một cách gán \(n\) bit: bit bằng 1 nếu phần tử tương ứng được chọn, và bằng 0 nếu không được chọn.
 
-Vì vậy cấu trúc này không là đại số Boolean.
+Điều này tạo mối liên hệ trực tiếp giữa đại số Boolean, vector bit và biểu diễn tập hợp trong máy tính.
 
-### 9.2. Có phần bù nhưng thiếu phân phối
+## 8. Thứ tự trong đại số Boolean
 
-Xét dàn có đáy $0$, đỉnh $1$ và ba phần tử trung gian $a,b,c$ đôi một không so sánh được. Với hai phần tử trung gian khác nhau, meet bằng $0$ và join bằng $1$.
+Các phép toán Boolean xác định một quan hệ thứ tự tự nhiên. Ta định nghĩa:
 
-Mỗi phần tử trung gian có phần bù, nhưng:
+\[
+x\le y\iff x\wedge y=x
+\]
 
-$$
-a\wedge(b\vee c)=a\wedge1=a,
-$$
+Điều này tương đương với:
 
-trong khi
+\[
+x\le y\iff x\vee y=y
+\]
 
-$$
-(a\wedge b)\vee(a\wedge c)=0\vee0=0.
-$$
+Trong đại số Boolean hai phần tử, thứ tự là \(0\le1\).
 
-Luật phân phối sai, nên đây cũng không là đại số Boolean.
+Trong đại số tập con:
 
-Hai ví dụ cho thấy không thể chỉ kiểm tra có hai hằng và có một phép phủ định rồi bỏ qua các luật liên kết phép toán.
+\[
+A\le B\iff A\subseteq B
+\]
 
-## 10. Biểu thức, phép gán và đồng nhất thức
+Vì:
 
-Một biểu thức Boolean được tạo từ biến, hằng $0,1$ và các phép toán. Ví dụ:
+\[
+A\cap B=A\iff A\subseteq B
+\]
 
-$$
-E(p,q,r)=(p\wedge q)\vee(p\wedge r).
-$$
+và:
 
-Trong mô hình hai giá trị, một phép gán chọn giá trị $0$ hoặc $1$ cho từng biến. Sau đó các bảng phép toán xác định giá trị của biểu thức.
+\[
+A\cup B=B\iff A\subseteq B
+\]
 
-Một **đồng nhất thức** là đẳng thức đúng với mọi cách chọn giá trị của các biến trong cấu trúc đang xét. Ví dụ:
+Theo quan hệ này:
 
-$$
-(p\wedge q)\vee(p\wedge r)=p\wedge(q\vee r)
-$$
+- \(0\) là phần tử nhỏ nhất: \(0\le x\).
+- \(1\) là phần tử lớn nhất: \(x\le1\).
+- \(x\wedge y\) là cận dưới lớn nhất của \(x,y\).
+- \(x\vee y\) là cận trên bé nhất của \(x,y\).
 
-là luật phân phối được dùng theo chiều ngược lại.
+Do đó, một đại số Boolean cũng là một dàn phân phối bị chặn, trong đó mỗi phần tử có phần bù.
 
-Đẳng thức của hai biểu thức phải được phân biệt với phép gán trong chương trình. Trong ký hiệu toán học, dấu $=$ nói hai biểu thức có cùng giá trị; nó không yêu cầu thay đổi trạng thái của một biến.
+### 8.1. Ý nghĩa theo thông tin và tập quyền
 
-### Hai cách kiểm tra thường dùng
+Nếu \(A\le B\) biểu thị \(A\subseteq B\), ta có thể hiểu \(B\) chứa ít nhất các phần tử mà \(A\) có. Join kết hợp hai tập bằng hợp; meet giữ lại phần chung. Trong mô hình quyền truy cập, join có thể biểu diễn việc gộp quyền, còn meet biểu diễn các quyền chung.
 
-Với $n$ biến trên $\mathbb B_2$, có $2^n$ phép gán. Có thể lập bảng chân trị để so sánh hai biểu thức ở mọi hàng.
+Ý nghĩa cụ thể của thứ tự phụ thuộc vào mô hình. Điều quan trọng là định nghĩa thứ tự nhất quán với phép meet hoặc join đang dùng.
 
-Một cách khác là biến đổi bằng các tiên đề và các luật đã chứng minh. Cách này cho một lập luận theo cấu trúc và có thể áp dụng trong các mô hình đại số Boolean tổng quát như tập hợp hoặc vectơ bit.
+## 9. Rút gọn biểu thức Boolean
 
-Khi kiểm tra một cấu trúc mới có phải đại số Boolean không, cần xác định toàn bộ tập, phép toán, hằng và chứng minh các tiên đề trên chính cấu trúc ấy.
+Các tiên đề và luật suy ra cho phép rút gọn biểu thức mà không cần lập bảng chân trị cho mọi trường hợp.
 
-## 11. Một ví dụ biến đổi có giải thích
+### 9.1. Ví dụ dùng luật hấp thụ
 
-Xét
+Rút gọn:
 
-$$
-E=(p\wedge q)\vee(p\wedge\neg q).
-$$
+\[
+x\vee(x\wedge y)
+\]
 
-Dùng phân phối theo chiều gom nhân tử chung:
+Theo luật hấp thụ:
 
-$$
-E=p\wedge(q\vee\neg q).
-$$
+\[
+x\vee(x\wedge y)=x
+\]
+
+Vì vậy điều kiện ban đầu tương đương chỉ với \(x\).
+
+### 9.2. Ví dụ dùng phân phối và phần bù
+
+Rút gọn:
+
+\[
+(x\wedge y)\vee(x\wedge\neg y)
+\]
+
+Dùng luật phân phối ngược:
+
+\[
+=x\wedge(y\vee\neg y)
+\]
 
 Dùng luật phần bù:
 
-$$
-E=p\wedge1.
-$$
+\[
+=x\wedge1
+\]
 
-Dùng luật đơn vị của AND:
+Dùng luật trung hòa:
 
-$$
-E=p.
-$$
+\[
+=x
+\]
 
-Mỗi bước có một lý do đại số. Trực giác trên mô hình hai giá trị cũng phù hợp: nếu $p$ sai thì cả hai nhánh sai; nếu $p$ đúng thì trong hai trường hợp $q$ và $\neg q$, luôn có một nhánh đúng.
+Vậy:
 
-Trong mô hình tập hợp, cùng một phép chứng minh trở thành
+\[
+(x\wedge y)\vee(x\wedge\neg y)=x
+\]
 
-$$
-(P\cap Q)\cup(P\cap(U\setminus Q))=P.
-$$
+Diễn giải: nếu \(x\) đúng, thì \(y\) hoặc phủ định của \(y\) luôn đúng; do đó biểu thức chỉ còn phụ thuộc vào \(x\).
 
-Một chuỗi biến đổi có thể phục vụ nhiều mô hình vì nó chỉ sử dụng các luật chung của cấu trúc.
+### 9.3. Ví dụ phủ định điều kiện
 
-## 12. Khi chuyển từ đại số sang điều kiện trong mã
+Xét:
 
-Trong Java, với các biến Boolean đã có giá trị:
+\[
+\neg((x\wedge y)\vee z)
+\]
 
-- `!p` biểu diễn NOT.
-- `p && q` có giá trị của AND.
-- `p || q` có giá trị của OR.
+Dùng De Morgan:
 
-Có thể dùng các luật Boolean để chứng minh giá trị của những biểu thức thuần túy. Nhưng các luật đại số chỉ nói về giá trị, còn việc thực thi biểu thức có thể chứa thứ tự đánh giá và tác dụng phụ.
+\[
+=\neg(x\wedge y)\wedge\neg z
+\]
 
-Ví dụ, `f() || g()` và `g() || f()` có thể gọi những hàm khác nhau do đánh giá ngắn mạch, dù OR trên hai giá trị có tính giao hoán. Nếu các hàm thay đổi trạng thái hoặc có thể phát sinh lỗi, đổi biểu thức cần xét thêm ngữ nghĩa thực thi.
+Tiếp tục dùng De Morgan:
 
-Cũng cần xác nhận miền chân trị. Một hệ thống có giá trị “không biết” hoặc `NULL` không tự là mô hình hai giá trị của bài. Chẳng hạn, nếu phủ định của “không biết” vẫn là “không biết”, biểu thức $p\vee\neg p$ có thể không nhận giá trị đúng như trong $\mathbb B_2$.
+\[
+=(\neg x\vee\neg y)\wedge\neg z
+\]
 
-Khi áp dụng đại số Boolean, hãy xác định rõ các biến đang đại diện cho giá trị Boolean ổn định, các bit hay các tập hợp nào, và các phép toán của hệ thống có đúng với mô hình đã chọn hay không.
+Biểu thức cuối tương đương với điều kiện: \(z\) sai, đồng thời \(x\) sai hoặc \(y\) sai.
 
-## 13. Các lỗi nhận thức thường gặp
+Khi rút gọn, nên ghi rõ luật ở từng bước để người đọc kiểm tra được phép biến đổi.
 
-| Nhầm lẫn | Cách hiểu đúng |
+## 10. Biểu thức Boolean và mạch logic
+
+Trong mạch số, các giá trị Boolean được biểu diễn bằng mức logic thấp và cao, thường tương ứng với bit 0 và bit 1. Các phép toán đại số Boolean được hiện thực bằng cổng logic:
+
+- Cổng OR thực hiện \(x\vee y\).
+- Cổng AND thực hiện \(x\wedge y\).
+- Cổng NOT thực hiện \(\neg x\).
+
+Một biểu thức Boolean mô tả hàm đầu ra của mạch. Ví dụ:
+
+\[
+F=(A\wedge B)\vee C
+\]
+
+có thể được thực hiện bằng cách đưa \(A,B\) vào cổng AND, rồi đưa kết quả cùng \(C\) vào cổng OR.
+
+~~~text
+A ----\
+       AND ----\
+B ----/         OR ---- F
+C --------------/
+~~~
+
+Nếu rút gọn biểu thức thành dạng tương đương, ta có thể thay mạch bằng một cấu trúc khác nhưng vẫn giữ nguyên đầu ra với mọi tổ hợp đầu vào.
+
+Chẳng hạn:
+
+\[
+F=(A\wedge B)\vee(A\wedge\neg B)
+\]
+
+rút gọn thành:
+
+\[
+F=A
+\]
+
+Mạch phức tạp gồm AND, NOT và OR có thể được thay bằng đường nối trực tiếp từ \(A\) đến đầu ra, vì hai biểu thức có cùng giá trị trong mọi trường hợp.
+
+Trong thiết kế thực tế, số lượng cổng, độ sâu logic, độ trễ, công suất và khả năng triển khai trên công nghệ cụ thể còn ảnh hưởng đến lựa chọn mạch. Tương đương đại số là điều kiện để thay thế biểu thức mà vẫn bảo toàn chức năng logic.
+
+## 11. Đại số Boolean trong điều kiện chương trình
+
+Một điều kiện trong chương trình thường được cấu tạo từ các biểu thức đúng/sai. Ví dụ:
+
+~~~text
+canAccess = isActive AND (isOwner OR isAdmin)
+~~~
+
+Gọi:
+
+- \(A\): tài khoản đang hoạt động.
+- \(O\): người dùng là chủ sở hữu.
+- \(D\): người dùng là quản trị viên.
+
+Điều kiện được biểu diễn:
+
+\[
+Access=A\wedge(O\vee D)
+\]
+
+Dùng luật phân phối:
+
+\[
+Access=(A\wedge O)\vee(A\wedge D)
+\]
+
+Hai biểu thức tương đương. Dạng đầu thể hiện điều kiện chung “đang hoạt động” và một trong hai vai trò; dạng sau tách thành hai nhánh.
+
+Phủ định điều kiện truy cập:
+
+\[
+\neg Access=\neg(A\wedge(O\vee D))
+\]
+
+Dùng De Morgan:
+
+\[
+\neg Access=\neg A\vee\neg(O\vee D)
+\]
+
+Tiếp tục:
+
+\[
+\neg Access=\neg A\vee(\neg O\wedge\neg D)
+\]
+
+Nghĩa là tài khoản không hoạt động, hoặc người dùng vừa không phải chủ sở hữu vừa không phải quản trị viên.
+
+Khi chuyển biểu thức sang mã, cần giữ ngoặc theo cấu trúc đại số. Không nên dựa hoàn toàn vào độ ưu tiên toán tử nếu biểu thức có thể gây hiểu nhầm.
+
+## 12. Biểu diễn chuẩn của biểu thức Boolean
+
+Một hàm Boolean nhiều biến có thể được biểu diễn bằng các dạng chuẩn để hỗ trợ phân tích và thiết kế mạch.
+
+### 12.1. Tổng của tích (Sum of Products)
+
+Dạng tổng của tích là phép OR của các hạng tử AND. Ví dụ:
+
+\[
+F=(x\wedge y)\vee(\neg x\wedge z)
+\]
+
+Mỗi hạng tử AND được gọi là một tích. Dạng này tương ứng với mạch gồm các cổng AND ở tầng đầu và OR ở tầng sau, nếu triển khai trực tiếp.
+
+### 12.2. Tích của tổng (Product of Sums)
+
+Dạng tích của tổng là phép AND của các hạng tử OR. Ví dụ:
+
+\[
+F=(x\vee y)\wedge(\neg x\vee z)
+\]
+
+Dạng này tương ứng với các cổng OR ở tầng đầu và AND ở tầng sau.
+
+### 12.3. Dạng chuẩn theo bảng chân trị
+
+Với một hàm Boolean \(F(x_1,\ldots,x_n)\), ta có thể lập bảng chân trị gồm \(2^n\) dòng. Mỗi dòng có một **minterm** là phép AND của tất cả biến: biến xuất hiện trực tiếp nếu giá trị dòng là 1 và xuất hiện dưới dạng phủ định nếu giá trị dòng là 0. Minterm chỉ nhận giá trị 1 tại đúng dòng tương ứng. Dạng tổng các minterm được tạo bằng cách OR các dòng làm \(F=1\).
+
+Tương tự, mỗi dòng có một **maxterm** là phép OR của tất cả biến: biến xuất hiện trực tiếp nếu giá trị dòng là 0 và xuất hiện dưới dạng phủ định nếu giá trị dòng là 1. Maxterm chỉ nhận giá trị 0 tại đúng dòng tương ứng. Dạng tích các maxterm được tạo bằng cách AND các dòng làm \(F=0\).
+
+Ví dụ:
+
+| \(x\) | \(y\) | \(F=x\wedge y\) |
+|---:|---:|---:|
+| 0 | 0 | 0 |
+| 0 | 1 | 0 |
+| 1 | 0 | 0 |
+| 1 | 1 | 1 |
+
+Chỉ có dòng \(x=1,y=1\) làm đầu ra bằng 1, nên dạng tổng minterm ở đây chỉ có một hạng tử:
+
+\[
+F=x\wedge y
+\]
+
+Bảng chân trị xác định duy nhất hàm Boolean trên miền hai giá trị. Hai biểu thức có cùng cột đầu ra với mọi dòng là tương đương logic và đại số.
+
+## 13. Đại số Boolean hữu hạn và cấu trúc tập con
+
+Mọi đại số Boolean hữu hạn không tầm thường đều có thể được biểu diễn, đến đẳng cấu, như đại số tập con của một tập hữu hạn. Nếu đại số có \(n\) nguyên tử, nó có \(2^n\) phần tử.
+
+Ở đây, **nguyên tử** là phần tử khác 0 nhỏ nhất theo thứ tự Boolean: không có phần tử \(y\) thỏa \(0<y<x\). Có thể hình dung các nguyên tử là những thành phần cơ bản không thể chia nhỏ hơn trong cấu trúc.
+
+Ví dụ, với tập nền \(U=\{a,b\}\), các nguyên tử của \(\mathcal{P}(U)\) là \(\{a\}\) và \(\{b\}\). Mọi tập con đều là hợp của một số nguyên tử:
+
+\[
+\varnothing,\quad
+\{a\},\quad
+\{b\},\quad
+\{a,b\}
+\]
+
+Có hai nguyên tử nên đại số có \(2^2=4\) phần tử.
+
+Kết quả này giải thích vì sao các đại số Boolean hữu hạn có số phần tử là lũy thừa của 2. Đây là một đặc điểm hữu ích khi phân tích cấu trúc Boolean hữu hạn và các biểu diễn bằng bit.
+
+## 14. Phân biệt đại số Boolean với các cấu trúc gần giống
+
+Không phải mọi cấu trúc có hai phép toán giống AND/OR đều là đại số Boolean. Cần kiểm tra đầy đủ tính phân phối, phần tử bị chặn và phần bù.
+
+Ví dụ, xét đoạn \([0,1]\) với:
+
+\[
+x\vee y=\max(x,y),\qquad
+x\wedge y=\min(x,y)
+\]
+
+Đây là một dàn phân phối bị chặn với phần tử nhỏ nhất 0 và lớn nhất 1. Tuy nhiên, một phần tử \(x\) nằm giữa 0 và 1 không có phần bù \(y\) thỏa đồng thời:
+
+\[
+\max(x,y)=1,\qquad\min(x,y)=0
+\]
+
+Vì vậy dàn này không phải đại số Boolean.
+
+Tương tự, một cấu trúc có phần tử bù nhưng thiếu tính phân phối cũng không phải đại số Boolean. Các tiên đề phải được thỏa mãn đồng thời.
+
+Cần phân biệt đại số Boolean với một hệ logic nhiều giá trị. Nếu tập giá trị có thêm trạng thái “không xác định” hoặc “không biết”, các phép toán phải được định nghĩa lại và có thể không còn tuân theo các tiên đề Boolean cổ điển.
+
+## 15. Quy trình kiểm tra một cấu trúc có phải đại số Boolean
+
+Khi được cho tập \(B\), các phép toán \(\vee,\wedge,\neg\) và hai hằng \(0,1\), hãy kiểm tra:
+
+1. **Tập và kiểu phép toán:** \(B\) không rỗng; hai phép toán hai ngôi và phép bù có miền, đối miền đúng là \(B\).
+2. **Tính đóng:** kết quả của các phép toán luôn thuộc \(B\).
+3. **Giao hoán:** kiểm tra \(x\vee y=y\vee x\) và \(x\wedge y=y\wedge x\).
+4. **Kết hợp:** kiểm tra hai luật kết hợp cho mọi bộ ba phần tử.
+5. **Phân phối:** kiểm tra cả hai luật phân phối.
+6. **Trung hòa:** xác nhận \(x\vee0=x\) và \(x\wedge1=x\).
+7. **Phần bù:** với mỗi \(x\), xác nhận \(x\vee\neg x=1\) và \(x\wedge\neg x=0\).
+8. **Không suy luận từ một vài ví dụ:** bảng chân trị hữu hạn có thể kiểm tra toàn bộ trường hợp khi \(B\) hữu hạn nhỏ; với cấu trúc vô hạn, cần chứng minh tổng quát.
+
+Một bảng kiểm ngắn:
+
+| Nhóm điều kiện | Các đẳng thức cần xác nhận |
 |---|---|
-| “Đại số Boolean luôn chỉ có hai phần tử.” | Mô hình hai giá trị có hai phần tử; tập các tập con và vectơ bit cũng là các đại số Boolean. |
-| “$0,1$ phải là hai số nguyên.” | Trong mô hình tổng quát, chúng là đáy và đỉnh, chẳng hạn $\varnothing,U$. |
-| “OR chính là cộng số nguyên hoặc XOR.” | OR có $1\vee1=1$, khác hai phép cộng được nhắc đến. |
-| “Đơn vị của OR và AND giống nhau.” | OR có đơn vị $0$; AND có đơn vị $1$. |
-| “Có phần bù thì tự động là Boolean.” | Cần cả các luật dàn và tính phân phối. |
-| “NOT không phụ thuộc phạm vi dữ liệu.” | Trong mô hình tập hợp hoặc mặt nạ bit, phần bù phụ thuộc vũ trụ hoặc độ rộng. |
-| “Một vài phép gán đúng chứng minh được đồng nhất thức.” | Cần mọi phép gán hoặc một chứng minh từ luật tổng quát. |
-| “Giao hoán cho phép đổi mọi lệnh gọi hàm trong mã.” | Luật nói về giá trị; tác dụng phụ và thứ tự đánh giá cần được xét riêng. |
+| Giao hoán | \(x\vee y=y\vee x\), \(x\wedge y=y\wedge x\) |
+| Kết hợp | \((x\vee y)\vee z=x\vee(y\vee z)\), tương tự với \(\wedge\) |
+| Phân phối | \(x\wedge(y\vee z)\), \(x\vee(y\wedge z)\) phân phối |
+| Trung hòa | \(x\vee0=x\), \(x\wedge1=x\) |
+| Phần bù | \(x\vee\neg x=1\), \(x\wedge\neg x=0\) |
 
-## 14. Bài tập tự kiểm tra
+## 16. Những lỗi thường gặp
 
-### Bài 1: Tính giá trị
+1. **Nhầm đại số Boolean chỉ có hai phần tử:** \(\{0,1\}\) là ví dụ cơ bản; các đại số Boolean khác có thể có nhiều phần tử.
+2. **Nhầm \(0,1\) với giá trị số học thông thường:** chúng là phần tử nhỏ nhất/lớn nhất và phần tử trung hòa tương ứng của các phép toán Boolean.
+3. **Cho rằng OR và AND là phép cộng, nhân số học:** chúng là các phép toán Boolean với bảng chân trị riêng.
+4. **Chỉ kiểm tra một luật phân phối:** định nghĩa yêu cầu cả hai luật phân phối.
+5. **Nhầm đối ngẫu với phủ định:** đối ngẫu đổi \(\vee,\wedge\) và \(0,1\); phủ định là phép \(\neg\).
+6. **Quên phần bù phụ thuộc cấu trúc:** trong đại số tập con, phần bù được xác định tương đối theo tập nền \(U\).
+7. **Cho rằng mọi dàn phân phối bị chặn đều là Boolean:** còn cần mỗi phần tử có phần bù.
+8. **Áp dụng luật Boolean cho logic nhiều giá trị:** các luật cổ điển có thể không còn đúng khi thêm trạng thái thứ ba hoặc trạng thái chưa biết.
+9. **Bỏ ngoặc khi chuyển sang mã:** thứ tự ưu tiên toán tử có thể khiến biểu thức thực thi khác ý định.
 
-Với $p=1,q=0,r=1$, tính
+## Kết luận
 
-$$
-(p\wedge\neg q)\vee(q\wedge r).
-$$
+Đại số Boolean là cấu trúc \((B,\vee,\wedge,\neg,0,1)\) gồm hai phép toán hai ngôi, phép bù và hai phần tử đặc biệt. Các tiên đề về giao hoán, kết hợp, phân phối, trung hòa và phần bù xác định cách những phép toán tương tác. Từ đó suy ra các luật hấp thụ, lũy đẳng, thống trị, phủ định kép, De Morgan và nguyên lý đối ngẫu.
 
-**Lời giải:** $\neg q=1$, nên nhánh đầu bằng $1\wedge1=1$, nhánh sau bằng $0\wedge1=0$. Kết quả là $1$.
-
-### Bài 2: Xác định đơn vị và phần tử hấp thụ
-
-Điền đơn vị và phần tử hấp thụ của OR, AND.
-
-**Lời giải:** OR có đơn vị $0$ và hấp thụ $1$. AND có đơn vị $1$ và hấp thụ $0$.
-
-### Bài 3: Rút gọn bằng luật
-
-Rút gọn
-
-$$
-(p\vee0)\wedge(p\vee\neg p).
-$$
-
-**Lời giải:** Dùng đơn vị OR cho $p\vee0=p$, dùng phần bù cho $p\vee\neg p=1$, rồi $p\wedge1=p$.
-
-### Bài 4: Mô hình tập hợp
-
-Cho $U=\{a,b,c\}$, $A=\{a,c\}$ và $B=\{b,c\}$. Tính $A\wedge B$, $A\vee B$, $\neg A$ trong đại số $\mathcal P(U)$.
-
-**Lời giải:** Các kết quả là $\{c\}$, $U$, $\{b\}$.
-
-### Bài 5: Tính trên vectơ bit
-
-Trong đại số bốn bit, tính NOT của `1010` và OR của `1010` với `0110`.
-
-**Lời giải:** NOT cho `0101`; OR cho `1110`. Độ rộng bốn bit là một phần của mô hình.
-
-### Bài 6: Nhận diện thiếu tiên đề
-
-Một cấu trúc có ba phần tử $0\prec u\prec1$, với AND là min và OR là max. Vì sao không thể chọn một giá trị cho $\neg u$ để biến nó thành đại số Boolean?
-
-**Lời giải:** Muốn $u\wedge\neg u=0$ phải chọn $\neg u=0$. Nhưng khi đó $u\vee\neg u=u\ne1$. Không phần tử nào đồng thời thỏa cả hai luật phần bù.
-
-### Bài 7: Phủ định một biểu thức
-
-Viết $\neg(p\vee q)$ chỉ bằng phủ định từng biến và một phép AND hoặc OR.
-
-**Lời giải:** Theo De Morgan,
-
-$$
-\neg(p\vee q)=\neg p\wedge\neg q.
-$$
-
-Không được giữ nguyên OR khi đưa phủ định vào trong.
-
-## 15. Cách sử dụng hệ tiên đề
-
-Khi làm việc với Boolean, trước hết xác định mô hình: hai giá trị, tập hợp hay vectơ bit. Sau đó ghi rõ hai hằng, các phép toán và phạm vi phần bù. Các tiên đề cung cấp cơ sở để biến đổi biểu thức, suy ra thứ tự và chứng minh những luật như lũy đẳng, phủ định kép và De Morgan.
-
-Điểm chung giữa các mô hình là cấu trúc phép toán. Nhờ vậy, một chứng minh đại số có thể diễn đạt đồng thời một quy tắc logic, một đẳng thức tập hợp hoặc một phép xử lý mặt nạ bit, miễn là các thành phần đều được hiểu theo đúng mô hình đã chọn.
+Mô hình hai phần tử \(\{0,1\}\) thể hiện trực tiếp logic đúng/sai, còn tập lũy thừa \(\mathcal{P}(U)\) cho thấy đại số Boolean có thể được xây dựng bằng hợp, giao và phần bù. Những cấu trúc này cung cấp nền tảng toán học cho biểu thức điều kiện, biểu diễn tập quyền, bảng chân trị và mạch số. Khi kiểm tra một cấu trúc Boolean, cần xác nhận đầy đủ mọi tiên đề thay vì chỉ dựa vào một vài phép tính minh họa.

@@ -635,7 +635,7 @@ Mapped superclass chỉ chia sẻ mapping; bảng được tạo cho các Entity
 
 **AuditorAware có generic type không khớp trường @CreatedBy**
 
-Ví dụ AuditorAware<Long> nhưng createdBy là String có thể gây lỗi chuyển đổi hoặc mapping. Dùng cùng kiểu dữ liệu.
+Ví dụ `AuditorAware<Long>` nhưng `createdBy` là `String` có thể gây lỗi chuyển đổi hoặc mapping. Dùng cùng kiểu dữ liệu.
 
 **SecurityContext không tồn tại trong batch hoặc async**
 

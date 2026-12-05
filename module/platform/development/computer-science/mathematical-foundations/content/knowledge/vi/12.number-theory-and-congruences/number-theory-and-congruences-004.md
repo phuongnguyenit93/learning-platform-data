@@ -1,314 +1,160 @@
 # Ước chung lớn nhất và bội chung nhỏ nhất
 
-Có hai loại câu hỏi thường gặp khi làm việc với số nguyên. Nếu muốn chia nhiều lượng dữ liệu thành các phần đều nhau, ta cần một kích thước chia hết được mọi lượng dữ liệu. Nếu muốn tìm thời điểm nhiều chu kỳ cùng lặp lại, ta cần một thời điểm chia hết cho mọi chu kỳ. Ước chung lớn nhất và bội chung nhỏ nhất lần lượt cung cấp hai lựa chọn tối ưu đó.
+Khi rút gọn một phân số, chia các đối tượng thành những nhóm có kích thước bằng nhau hoặc tìm thời điểm nhiều chu kỳ cùng lặp lại, ta thường cần hai khái niệm cơ bản của số học: **ước chung lớn nhất** và **bội chung nhỏ nhất**. Ước chung lớn nhất giúp tìm đơn vị chia chung lớn nhất; bội chung nhỏ nhất giúp tìm số dương nhỏ nhất là bội của tất cả các số đang xét.
 
-Bài học trình bày định nghĩa, tính chất và cách tính hai đại lượng này, đồng thời giải thích vì sao phải xử lý rõ dấu âm, số 0 và khả năng tràn số khi chuyển công thức toán học thành chương trình.
+Trong module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, số học cung cấp công cụ để lập luận về chia hết, đồng dư, tính đúng đắn của thuật toán và cấu trúc số nguyên. Bài học thuộc chương **Số học và đồng dư**, tập trung vào định nghĩa UCLN và BCNN, mối liên hệ giữa chúng, thuật toán Euclid, cách tính bằng phân tích thừa số nguyên tố và các ứng dụng trong khoa học máy tính.
 
-## 1. Từ chia hết đến hai bài toán tối ưu
+Sau bài học, bạn có thể:
 
-Với \(d,n\in\mathbb Z\), ký hiệu \(d\mid n\) nghĩa là tồn tại \(k\in\mathbb Z\) sao cho \(n=dk\).
+- Xác định ước chung, bội chung, UCLN và BCNN của các số nguyên.
+- Tính UCLN hiệu quả bằng thuật toán Euclid và giải thích vì sao thuật toán đúng.
+- Tính BCNN từ UCLN hoặc từ phân tích thừa số nguyên tố.
+- Sử dụng tính chất nguyên tố cùng nhau và đẳng thức Bézout trong các bài toán chia hết.
+- Phân biệt khi nào dùng UCLN và khi nào dùng BCNN trong một bài toán thực tế.
+- Viết mã giả tính UCLN, BCNN và phân tích độ phức tạp cơ bản.
 
-Cho hai số nguyên dương \(a,b\):
+## 1. Ước chung và ước chung lớn nhất
 
-- Một **ước chung dương** là \(d>0\) thỏa \(d\mid a\) và \(d\mid b\).
-- Một **bội chung dương** là \(m>0\) thỏa \(a\mid m\) và \(b\mid m\).
-
-Ví dụ với \(a=12,b=18\):
-
-\[
-\text{Các ước chung dương: }1,2,3,6.
-\]
+Với số nguyên dương a và b, một số nguyên dương d được gọi là **ước chung** của a và b nếu d chia hết cả a và b:
 
 \[
-\text{Các bội chung dương: }36,72,108,144,\ldots
+d\mid a\quad\text{và}\quad d\mid b.
 \]
 
-Trong tập thứ nhất, ta chọn số lớn nhất là \(6\). Trong tập thứ hai, ta chọn số nhỏ nhất là \(36\).
+Tập các ước chung của a và b là tập những số chia hết cả hai số. **Ước chung lớn nhất** (greatest common divisor, viết tắt GCD; tiếng Việt thường viết UCLN) là ước chung dương lớn nhất:
 
-| Đại lượng | Yêu cầu chia hết | Yêu cầu tối ưu |
+\[
+\boxed{\gcd(a,b)=\max\{d\in\mathbb{Z}_{>0}\mid d\mid a\text{ và }d\mid b\}.}
+\]
+
+Ví dụ, các ước dương của 18 là `1, 2, 3, 6, 9, 18`; các ước dương của 30 là `1, 2, 3, 5, 6, 10, 15, 30`. Các ước chung là `1, 2, 3, 6`, nên:
+
+\[
+\gcd(18,30)=6.
+\]
+
+UCLN là ước chung lớn nhất, không phải tổng hay tích của các ước chung.
+
+### UCLN của số nguyên âm và số 0
+
+Với số nguyên a, b không đồng thời bằng 0, ta quy ước:
+
+\[
+\gcd(a,b)=\gcd(|a|,|b|)\ge0.
+\]
+
+Do đó dấu của các số không ảnh hưởng đến UCLN. Chẳng hạn:
+
+\[
+\gcd(-18,30)=\gcd(18,30)=6.
+\]
+
+Với `a≠0`:
+
+\[
+\gcd(a,0)=|a|.
+\]
+
+Vì mọi ước của 0 đều chia hết 0, các ước chung của a và 0 chính là các ước của a. Trong một số tài liệu đại số, người ta đặt thêm quy ước `gcd(0,0)=0`; bài học này không cần dùng trường hợp hai đầu vào cùng bằng 0.
+
+## 2. Bội chung và bội chung nhỏ nhất
+
+Với số nguyên dương a và b, số nguyên dương m được gọi là **bội chung** nếu cả a và b đều chia hết m:
+
+\[
+a\mid m\quad\text{và}\quad b\mid m.
+\]
+
+**Bội chung nhỏ nhất** (least common multiple, viết tắt LCM; tiếng Việt thường viết BCNN) là bội chung dương nhỏ nhất:
+
+\[
+\boxed{\operatorname{lcm}(a,b)=\min\{m\in\mathbb{Z}_{>0}\mid a\mid m\text{ và }b\mid m\}.}
+\]
+
+Ví dụ, các bội dương của 4 là `4, 8, 12, 16, 20, 24,...`; các bội dương của 6 là `6, 12, 18, 24,...`. Bội chung dương nhỏ nhất là 12, nên:
+
+\[
+\operatorname{lcm}(4,6)=12.
+\]
+
+Với các số nguyên khác 0, ta lấy trị tuyệt đối khi tính BCNN. Nếu một đầu vào bằng 0, quy ước thông dụng là `lcm(a,0)=0`, vì 0 là bội chung duy nhất không âm của a và 0. Trong các ví dụ cơ bản, ta chủ yếu xét hai số nguyên dương để BCNN là một số dương.
+
+## 3. Phân biệt UCLN và BCNN
+
+UCLN và BCNN đều liên quan đến quan hệ chia hết nhưng giải quyết hai câu hỏi khác nhau.
+
+| Khái niệm | Câu hỏi cần trả lời | Giá trị được chọn |
 |---|---|---|
-| Ước chung lớn nhất | Chia hết được cả hai đầu vào | Lớn nhất trong các ước chung dương |
-| Bội chung nhỏ nhất | Được cả hai đầu vào chia hết | Nhỏ nhất trong các bội chung dương |
+| UCLN | Số lớn nhất chia hết cả a và b là bao nhiêu? | Ước chung dương lớn nhất |
+| BCNN | Số dương nhỏ nhất chia hết cho cả a và b là bao nhiêu? | Bội chung dương nhỏ nhất |
 
-Hai chiều chia hết là ngược nhau. Việc xác định đúng chiều là bước đầu tiên khi mô hình hóa bài toán.
+Ví dụ với `a=12`, `b=18`:
 
-## 2. Định nghĩa ước chung lớn nhất
+- Các ước chung dương là `1, 2, 3, 6`, nên UCLN là 6.
+- Các bội chung dương bắt đầu bằng `36, 72, 108,...`, nên BCNN là 36.
 
-Với \(a,b\in\mathbb Z\), không đồng thời bằng 0, **ước chung lớn nhất** của \(a,b\), ký hiệu \(\gcd(a,b)\) hoặc ƯCLN\((a,b)\), là số nguyên dương \(g\) sao cho:
+Không nên nhầm “ước chung lớn nhất” với “bội chung lớn nhất”. Với hai số nguyên dương, tập bội chung có vô hạn phần tử nên không có bội chung lớn nhất; điều cần tìm là bội chung nhỏ nhất.
 
-\[
-g\mid a,\qquad g\mid b,
-\]
+## 4. Thuật toán Euclid tính UCLN
 
-và với mọi ước chung dương \(d\) của \(a,b\):
+Liệt kê tất cả ước của hai số có thể tốn thời gian khi số đầu vào lớn. **Thuật toán Euclid** tính UCLN bằng phép chia có dư và thường hiệu quả hơn rất nhiều.
 
-\[
-d\le g.
-\]
-
-Ví dụ:
+Với `a≥b>0`, theo phép chia có dư, tồn tại q và r sao cho:
 
 \[
-\gcd(12,18)=6,\qquad\gcd(8,15)=1.
-\]
-
-### 2.1. Vì sao ƯCLN tồn tại và duy nhất?
-
-Số 1 luôn là ước chung dương, nên tập ước chung không rỗng. Vì ít nhất một trong hai số khác 0, mọi ước chung dương đều không vượt quá trị tuyệt đối của số đó. Tập này hữu hạn, nên có phần tử lớn nhất duy nhất.
-
-### 2.2. Đặc trưng mạnh hơn bằng chia hết
-
-ƯCLN còn có tính chất:
-
-\[
-\boxed{d\mid a\text{ và }d\mid b\quad\Longrightarrow\quad d\mid\gcd(a,b)}.
-\]
-
-Như vậy, mọi ước chung không chỉ nhỏ hơn hoặc bằng ƯCLN khi xét các số dương; nó còn chia hết được ƯCLN. Tính chất này sẽ được giải thích qua phân tích thừa số và thuật toán Euclid.
-
-Một cách nhận diện \(g\) là ƯCLN gồm hai điều kiện:
-
-1. \(g\) là một ước chung không âm, với \(g>0\) nếu hai đầu vào không đồng thời bằng 0.
-2. Mọi ước chung đều chia hết được \(g\).
-
-Điều kiện thứ hai rất hữu ích trong chứng minh vì không cần liệt kê hoặc so sánh từng ước bằng giá trị số.
-
-## 3. Định nghĩa bội chung nhỏ nhất
-
-Với \(a,b\in\mathbb Z\) đều khác 0, **bội chung nhỏ nhất**, ký hiệu \(\operatorname{lcm}(a,b)\) hoặc BCNN\((a,b)\), là số nguyên dương \(m\) sao cho:
-
-\[
-a\mid m,\qquad b\mid m,
-\]
-
-và với mọi bội chung dương \(c\):
-
-\[
-m\le c.
-\]
-
-Ví dụ:
-
-\[
-\operatorname{lcm}(12,18)=36,
-\qquad
-\operatorname{lcm}(8,15)=120.
-\]
-
-Tập bội chung dương không rỗng vì chứa \(|ab|\). Theo nguyên lý số nguyên dương nhỏ nhất, tập đó có một phần tử nhỏ nhất duy nhất.
-
-BCNN có đặc trưng mạnh hơn:
-
-\[
-\boxed{a\mid c\text{ và }b\mid c\quad\Longrightarrow\quad\operatorname{lcm}(a,b)\mid c}.
-\]
-
-Tức là mọi bội chung là một bội của BCNN. Đối với các đầu vào dương, các bội chung dương chính là:
-
-\[
-\operatorname{lcm}(a,b),\ 2\operatorname{lcm}(a,b),\ 3\operatorname{lcm}(a,b),\ldots
-\]
-
-## 4. Dấu âm và số 0
-
-### 4.1. Kết quả được chuẩn hóa không âm
-
-Khả năng chia hết không phụ thuộc dấu của một số khác 0. Vì vậy:
-
-\[
-\gcd(a,b)=\gcd(|a|,|b|),
-\]
-
-\[
-\operatorname{lcm}(a,b)=\operatorname{lcm}(|a|,|b|).
-\]
-
-Ví dụ:
-
-\[
-\gcd(-12,18)=6,
-\qquad
-\operatorname{lcm}(-12,18)=36.
-\]
-
-Không trả về \(-6\) hay \(-36\) khi dùng các quy ước chuẩn trong bài.
-
-### 4.2. ƯCLN khi một đầu vào bằng 0
-
-Với \(a\ne0\):
-
-\[
-\boxed{\gcd(a,0)=|a|}.
-\]
-
-Mọi số nguyên đều chia hết số 0, nên các ước chung của \(a,0\) chính là các ước của \(a\). Ước dương lớn nhất là \(|a|\).
-
-Với \((0,0)\), mọi số nguyên dương đều là ước chung, nên không có số lớn nhất theo định nghĩa thông thường. Trong thuật toán và nhiều quy ước đại số, ta **mở rộng định nghĩa** bằng:
-
-\[
-\boxed{\gcd(0,0)=0}.
-\]
-
-Quy ước này làm các công thức và thao tác gộp hoạt động thống nhất. Nó không có nghĩa 0 là số lớn nhất trong các ước chung dương của 0 và 0.
-
-### 4.3. BCNN khi có đầu vào bằng 0
-
-Nếu \(a=0\) hoặc \(b=0\), không có bội chung **dương**, vì điều kiện \(0\mid m\) chỉ đúng khi \(m=0\).
-
-Ta mở rộng BCNN theo quy ước:
-
-\[
-\boxed{\operatorname{lcm}(a,0)=0},
-\]
-
-bao gồm \(\operatorname{lcm}(0,0)=0\).
-
-| Đầu vào | ƯCLN | BCNN |
-|---|---:|---:|
-| \(12,18\) | 6 | 36 |
-| \(-12,18\) | 6 | 36 |
-| \(7,0\) | 7 | 0 |
-| \(0,0\) | 0 theo quy ước | 0 theo quy ước |
-| \(1,9\) | 1 | 9 |
-
-Khi một bài toán chỉ cho đầu vào dương, các trường hợp mở rộng không phát sinh. Khi thiết kế hàm nhận số nguyên tổng quát, cần công bố và triển khai nhất quán quy ước.
-
-## 5. Tính bằng phân tích thừa số nguyên tố
-
-Với hai số nguyên dương, viết chúng theo cùng một danh sách các số nguyên tố:
-
-\[
-a=\prod_p p^{\alpha_p},\qquad b=\prod_p p^{\beta_p},
-\]
-
-trong đó số mũ bằng 0 nếu một số nguyên tố không xuất hiện. Chỉ hữu hạn số mũ khác 0.
-
-Dựa vào tính duy nhất của phân tích thừa số nguyên tố:
-
-\[
-\boxed{\gcd(a,b)=\prod_p p^{\min(\alpha_p,\beta_p)}},
-\]
-
-\[
-\boxed{\operatorname{lcm}(a,b)=\prod_p p^{\max(\alpha_p,\beta_p)}}.
-\]
-
-### 5.1. Vì sao lấy số mũ nhỏ nhất cho ƯCLN?
-
-Một ước chung không thể chứa số mũ của \(p\) lớn hơn số mũ của \(p\) trong bất kỳ đầu vào nào. Giới hạn là \(\min(\alpha_p,\beta_p)\).
-
-Chọn đúng giới hạn này cho mọi số nguyên tố tạo được một ước chung, và mọi ước chung khác đều chia hết được nó. Đây là đặc trưng của ƯCLN.
-
-### 5.2. Vì sao lấy số mũ lớn nhất cho BCNN?
-
-Một bội chung phải chứa đủ số mũ để được cả \(a\) và \(b\) chia hết. Vì vậy số mũ của \(p\) phải ít nhất là \(\max(\alpha_p,\beta_p)\).
-
-Chọn đúng các mức nhỏ nhất cần thiết tạo được BCNN. Mọi bội chung khác có số mũ ít nhất bằng các mức đó, nên là bội của BCNN.
-
-### 5.3. Ví dụ
-
-Cho:
-
-\[
-a=84=2^2\cdot3\cdot7,
-\qquad
-b=30=2\cdot3\cdot5.
-\]
-
-| Số nguyên tố | Số mũ trong 84 | Số mũ trong 30 | Nhỏ nhất | Lớn nhất |
-|---|---:|---:|---:|---:|
-| 2 | 2 | 1 | 1 | 2 |
-| 3 | 1 | 1 | 1 | 1 |
-| 5 | 0 | 1 | 0 | 1 |
-| 7 | 1 | 0 | 0 | 1 |
-
-Suy ra:
-
-\[
-\gcd(84,30)=2\cdot3=6,
-\]
-
-\[
-\operatorname{lcm}(84,30)=2^2\cdot3\cdot5\cdot7=420.
-\]
-
-Phân tích thừa số làm rõ cấu trúc, nhưng không cần phân tích thừa số để tính ƯCLN hiệu quả. Thuật toán Euclid làm việc trực tiếp với phép chia có dư.
-
-## 6. Quan hệ tích giữa ƯCLN và BCNN
-
-Với hai số nguyên dương \(a,b\):
-
-\[
-\boxed{\gcd(a,b)\operatorname{lcm}(a,b)=ab}.
-\]
-
-Trong mỗi số nguyên tố \(p\), số mũ ở vế trái là:
-
-\[
-\min(\alpha_p,\beta_p)+\max(\alpha_p,\beta_p)
-=\alpha_p+\beta_p,
-\]
-
-đúng bằng số mũ của \(p\) trong \(ab\). Vì vậy hai số bằng nhau.
-
-Với đầu vào nguyên có thể âm và các quy ước số 0 đã nêu, công thức là:
-
-\[
-\boxed{\gcd(a,b)\operatorname{lcm}(a,b)=|ab|}.
-\]
-
-Đối với \(a,b\ne0\), có thể suy ra:
-
-\[
-\operatorname{lcm}(a,b)=\frac{|ab|}{\gcd(a,b)}.
-\]
-
-Trong chương trình, nên chia trước rồi nhân:
-
-\[
-\operatorname{lcm}(a,b)
-=\left|\left(\frac{a}{\gcd(a,b)}\right)b\right|.
-\]
-
-Phép chia là chia hết. Cách viết này giảm kích thước trung gian khi dùng kiểu số nguyên cố định, nhưng kết quả cuối vẫn có thể vượt miền biểu diễn của kiểu đó. Nếu cả hai đầu vào bằng 0, phải xử lý riêng để tránh chia cho \(\gcd(0,0)=0\).
-
-Ví dụ:
-
-\[
-\operatorname{lcm}(84,30)=(84/6)\cdot30=420.
-\]
-
-Lấy tích \(84\cdot30=2520\) luôn cho một bội chung, nhưng chưa phải bội chung nhỏ nhất vì hai số có thừa số chung đã bị tính lặp trong tích.
-
-## 7. Thuật toán Euclid để tính ƯCLN
-
-### 7.1. Đẳng thức cốt lõi
-
-Với \(a\ge0\), \(b>0\), viết:
-
-\[
-a=bq+r,\qquad0\le r<b.
+a=bq+r,\qquad 0\le r<b.
 \]
 
 Khi đó:
 
 \[
-\boxed{\gcd(a,b)=\gcd(b,r)}.
+\boxed{\gcd(a,b)=\gcd(b,r).}
 \]
 
-**Chứng minh:**
+Ta lặp lại phép chia cho đến khi số dư bằng 0. Số chia ở bước cuối cùng khác 0 chính là UCLN.
 
-- Nếu \(d\mid a\) và \(d\mid b\), thì \(d\mid(a-bq)=r\).
-- Nếu \(d\mid b\) và \(d\mid r\), thì \(d\mid(bq+r)=a\).
+### Vì sao phép chia có dư bảo toàn UCLN?
 
-Do đó hai cặp \((a,b)\) và \((b,r)\) có cùng tập ước chung dương, nên có cùng ƯCLN.
+Giả sử `a=bq+r`.
 
-Đây là một phép biến đổi bảo toàn bài toán: thay cặp số bằng cặp nhỏ hơn nhưng không thay đáp án.
+- Nếu d chia hết cả a và b, thì d cũng chia hết `a−bq=r`.
+- Nếu d chia hết cả b và r, thì d cũng chia hết `bq+r=a`.
 
-### 7.2. Các bước thực hiện
+Vì vậy tập ước chung của `(a,b)` giống tập ước chung của `(b,r)`. Hai cặp có cùng UCLN. Đây là cơ sở đúng đắn của thuật toán Euclid.
+
+### Ví dụ: tính `gcd(252,105)`
+
+Thực hiện phép chia liên tiếp:
+
+\[
+252=2\cdot105+42,
+\]
+
+\[
+105=2\cdot42+21,
+\]
+
+\[
+42=2\cdot21+0.
+\]
+
+Số dư cuối cùng khác 0 là 21. Do đó:
+
+\[
+\gcd(252,105)=21.
+\]
+
+Ta có thể trình bày ngắn gọn chuỗi UCLN tương đương:
+
+\[
+\gcd(252,105)=\gcd(105,42)
+=\gcd(42,21)=21.
+\]
+
+### Mã giả thuật toán Euclid
 
 ```text
-function gcd(a, b):
+gcd(a, b):
     a = abs(a)
     b = abs(b)
 
@@ -320,418 +166,399 @@ function gcd(a, b):
     return a
 ```
 
-Ở đây `mod` dùng với \(a\ge0,b>0\), nên dư nằm trong \([0,b)\).
+Ở mỗi vòng lặp, cặp `(a,b)` được thay bằng `(b, a mod b)`. Số thứ hai luôn nhỏ hơn số thứ nhất và không âm, nên dãy số dư giảm nghiêm ngặt khi còn dương. Cuối cùng b bằng 0 và thuật toán dừng.
 
-### 7.3. Ví dụ từng bước
+Với đầu vào không đồng thời bằng 0, kết quả trả về là UCLN không âm. Nếu cho phép cả hai đầu vào bằng 0, đoạn mã trả về 0 theo quy ước đã nêu.
 
-Tìm \(\gcd(84,30)\):
+## 5. Thuật toán Euclid mở rộng và đẳng thức Bézout
 
-\[
-84=30\cdot2+24,
-\]
+Một tính chất sâu hơn của UCLN là **đẳng thức Bézout**: với hai số nguyên a, b không đồng thời bằng 0, tồn tại các số nguyên x, y sao cho:
 
 \[
-30=24\cdot1+6,
+\boxed{ax+by=\gcd(a,b).}
 \]
+
+Các hệ số x và y được gọi là hệ số Bézout. Thuật toán Euclid mở rộng tìm được cả UCLN và hai hệ số này.
+
+### Ví dụ với 252 và 105
+
+Từ chuỗi phép chia:
 
 \[
-24=6\cdot4+0.
+252=2\cdot105+42,
+\qquad 105=2\cdot42+21,
 \]
 
-Suy ra:
+ta có:
 
 \[
-\gcd(84,30)=\gcd(30,24)=\gcd(24,6)=\gcd(6,0)=6.
+21=105-2\cdot42.
 \]
 
-**Số dư khác 0 cuối cùng** là đáp án trong ví dụ này. Trong mã giả, khi kết thúc, biến `a` giữ đáp án; `b` bằng 0.
-
-### 7.4. Vì sao thuật toán đúng và kết thúc?
-
-Bất biến là:
+Thay `42=252−2·105`:
 
 \[
-\gcd(a,b)=\gcd(|a_0|,|b_0|),
+\begin{aligned}
+21&=105-2(252-2\cdot105)\\
+&=5\cdot105-2\cdot252.
+\end{aligned}
 \]
 
-trong đó \(a_0,b_0\) là đầu vào ban đầu. Đẳng thức cốt lõi bảo toàn bất biến sau mỗi vòng lặp.
+Vậy:
 
-Khi `b` khác 0, giá trị mới của nó là dư \(r\), thỏa \(0\le r<b\). Vì một dãy số nguyên không âm giảm nghiêm ngặt không thể kéo dài vô hạn, vòng lặp kết thúc.
+\[
+252(-2)+105(5)=21.
+\]
 
-Khi dừng, cặp hiện tại là \((a,0)\). Theo định nghĩa và quy ước đã nêu, \(\gcd(a,0)=a\), nên trả về `a` là đúng, kể cả trường hợp đầu vào \((0,0)\).
+Đây là một biểu diễn Bézout của UCLN.
 
-Ngoài ra, mọi ước chung của đầu vào đều được bảo toàn qua các cặp và cuối cùng phải chia hết được `a`. Điều này giải thích trực tiếp tính chất “mọi ước chung đều chia hết được ƯCLN”.
+### Vì sao đẳng thức Bézout hữu ích?
 
-### 7.5. Độ phức tạp cần hiểu đúng
+Nếu `gcd(a,b)=1`, tồn tại x, y sao cho:
 
-Với hai đầu vào dương, số bước lấy dư tăng theo \(O(1+\log\min(a,b))\). Có thể thấy tiến triển nhanh vì sau tối đa hai bước, thang kích thước của số đang giảm hạ xuống ít nhất một nửa.
+\[
+ax+by=1.
+\]
 
-Đây là số **phép chia lấy dư**, không phải khẳng định mỗi phép đó luôn có thời gian hằng số trên số nguyên dài tùy ý. Khi dùng số lớn, chi phí một phép chia còn phụ thuộc số bit của các toán hạng và thuật toán số học của thư viện.
+Đẳng thức này cho thấy hai số nguyên tố cùng nhau có thể kết hợp tuyến tính để tạo ra 1. Trong số học modulo, nó là nền tảng để tìm nghịch đảo modulo: nếu `gcd(a,m)=1`, từ `ax+my=1` suy ra `ax≡1 (mod m)`, nên x là nghịch đảo của a modulo m.
 
-## 8. Ví dụ Java với số nguyên lớn
+Ví dụ, `gcd(7,26)=1` và:
 
-Dùng `BigInteger` cho phép diễn tả công thức mà không bị giới hạn bởi miền giá trị của `int` hoặc `long`:
+\[
+7\cdot15-26\cdot4=1.
+\]
 
-```java
-import java.math.BigInteger;
+Do đó `7·15≡1 (mod 26)`, nghĩa là 15 là nghịch đảo của 7 modulo 26.
 
-public class GcdLcm {
-    public static BigInteger gcd(BigInteger a, BigInteger b) {
-        a = a.abs();
-        b = b.abs();
+## 6. Hai số nguyên tố cùng nhau
 
-        while (b.signum() != 0) {
-            BigInteger remainder = a.remainder(b);
-            a = b;
-            b = remainder;
-        }
-        return a;
-    }
-
-    public static BigInteger lcm(BigInteger a, BigInteger b) {
-        if (a.signum() == 0 || b.signum() == 0) {
-            return BigInteger.ZERO;
-        }
-
-        BigInteger g = gcd(a, b);
-        return a.divide(g).multiply(b).abs();
-    }
-}
-```
-
-Các hàm giả sử hai đối số khác `null`. Đầu ra không âm; các trường hợp âm và 0 được xử lý theo quy ước trong bài.
-
-| Đầu vào | `gcd` | `lcm` |
-|---|---:|---:|
-| 84, 30 | 6 | 420 |
-| 15, 28 | 1 | 420 |
-| -12, 18 | 6 | 36 |
-| 0, 7 | 7 | 0 |
-| 0, 0 | 0 | 0 |
-
-Nếu viết phiên bản dùng `long`, cần lưu ý hai vấn đề riêng: tích trong BCNN có thể tràn, và `Math.abs(Long.MIN_VALUE)` không biểu diễn được trị tuyệt đối toán học bằng một số `long` dương. Việc chọn `BigInteger` trong ví dụ xử lý cả hai vấn đề miền giá trị đó.
-
-## 9. Nguyên tố cùng nhau và các tính chất hữu ích
-
-### 9.1. Nguyên tố cùng nhau
-
-Hai số nguyên \(a,b\) gọi là **nguyên tố cùng nhau** khi:
+Hai số nguyên dương a và b được gọi là **nguyên tố cùng nhau** (coprime) nếu:
 
 \[
 \gcd(a,b)=1.
 \]
 
-Điều này không yêu cầu từng số phải là số nguyên tố. Chẳng hạn \(8\) và \(15\) đều là hợp số nhưng nguyên tố cùng nhau.
+Điều này không có nghĩa cả a và b đều là số nguyên tố. Ví dụ 8 và 15 không phải số nguyên tố, nhưng chúng nguyên tố cùng nhau vì không có ước chung dương nào lớn hơn 1.
 
-Với hai số nguyên dương:
+Một số tính chất hữu ích:
+
+- Nếu a và b nguyên tố cùng nhau, không có số nguyên tố nào chia hết cả hai.
+- Nếu `gcd(a,b)=1` và `a|bc`, thì `a|c` (bổ đề Euclid).
+- Nếu `gcd(a,b)=1`, thì `gcd(a,b^k)=1` với mọi số nguyên dương k.
+- Nếu `gcd(a,b)=1` và `gcd(a,c)=1`, thì `gcd(a,bc)=1`.
+
+Các tính chất này thường được dùng để rút gọn phân số, chứng minh chia hết và giải phương trình đồng dư.
+
+### Bổ đề Euclid
+
+Nếu `gcd(a,b)=1` và `a|bc`, thì `a|c`.
+
+Một cách chứng minh dùng Bézout: vì a và b nguyên tố cùng nhau, tồn tại x,y sao cho `ax+by=1`. Nhân hai vế với c:
 
 \[
-\gcd(a,b)=1
-\quad\Longleftrightarrow\quad
-\operatorname{lcm}(a,b)=ab.
+acx+bcy=c.
 \]
 
-Đây là hệ quả của công thức tích.
+Hai số hạng bên trái đều chia hết cho a: `a|acx` hiển nhiên và `a|bcy` vì `a|bc`. Do đó `a|c`.
 
-### 9.2. Khi một số chia hết số còn lại
+## 7. Tính BCNN bằng UCLN
 
-Nếu \(a,b>0\) và \(a\mid b\), thì:
+Với hai số nguyên dương a và b, ta có đẳng thức quan trọng:
 
 \[
-\gcd(a,b)=a,\qquad\operatorname{lcm}(a,b)=b.
+\boxed{\gcd(a,b)\cdot\operatorname{lcm}(a,b)=a\cdot b.}
 \]
 
-Mọi ước chung phải là ước của \(a\), và \(a\) tự nó đã là ước chung. Mọi bội chung phải là bội của \(b\), và \(b\) tự nó đã là bội chung.
+Do đó:
+
+\[
+\boxed{\operatorname{lcm}(a,b)=\frac{a\cdot b}{\gcd(a,b)}.}
+\]
+
+Để tránh tràn số trong chương trình, thường tính `a / gcd(a,b) * b` thay vì `a*b / gcd(a,b)`, vì phép chia trước có thể làm tích trung gian nhỏ hơn. Dù vậy, tích cuối vẫn có thể vượt phạm vi kiểu số; cài đặt thực tế cần chọn kiểu số đủ rộng hoặc kiểm tra tràn.
+
+### Vì sao công thức đúng?
+
+Có thể thấy công thức qua phân tích thừa số nguyên tố. Giả sử:
+
+\[
+a=\prod_p p^{\alpha_p},\qquad
+b=\prod_p p^{\beta_p},
+\]
+
+trong đó chỉ hữu hạn số mũ khác 0.
+
+UCLN lấy số mũ nhỏ hơn ở từng thừa số nguyên tố:
+
+\[
+\gcd(a,b)=\prod_p p^{\min(\alpha_p,\beta_p)}.
+\]
+
+BCNN lấy số mũ lớn hơn:
+
+\[
+\operatorname{lcm}(a,b)=\prod_p p^{\max(\alpha_p,\beta_p)}.
+\]
+
+Vì với mọi hai số mũ:
+
+\[
+\min(\alpha,\beta)+\max(\alpha,\beta)=\alpha+\beta,
+\]
+
+nhân hai biểu thức trên cho ta:
+
+\[
+\gcd(a,b)\cdot\operatorname{lcm}(a,b)
+=\prod_p p^{\alpha_p+\beta_p}=ab.
+\]
+
+### Ví dụ: tính `lcm(84,120)`
+
+Ta có:
+
+\[
+84=2^2\cdot3\cdot7,
+\qquad
+120=2^3\cdot3\cdot5.
+\]
+
+UCLN lấy số mũ nhỏ nhất:
+
+\[
+\gcd(84,120)=2^2\cdot3=12.
+\]
+
+BCNN lấy số mũ lớn nhất:
+
+\[
+\operatorname{lcm}(84,120)=2^3\cdot3\cdot5\cdot7=840.
+\]
+
+Kiểm tra bằng công thức tích:
+
+\[
+12\cdot840=10080=84\cdot120.
+\]
+
+## 8. Tính UCLN và BCNN bằng phân tích thừa số nguyên tố
+
+Nếu đã biết phân tích thừa số nguyên tố của các số, có thể tính UCLN và BCNN theo quy tắc:
+
+- UCLN: lấy các thừa số nguyên tố xuất hiện ở cả hai số, với số mũ nhỏ nhất.
+- BCNN: lấy tất cả thừa số nguyên tố xuất hiện ở ít nhất một số, với số mũ lớn nhất.
 
 Ví dụ:
 
 \[
-\gcd(6,24)=6,\qquad\operatorname{lcm}(6,24)=24.
+a=2^4\cdot3^2\cdot5,
+\qquad b=2^2\cdot3\cdot7^2.
 \]
 
-Không thể dùng quy tắc “lấy số nhỏ hơn làm ƯCLN, số lớn hơn làm BCNN” nếu thiếu điều kiện chia hết.
-
-### 9.3. Tính đối xứng
+Suy ra:
 
 \[
-\gcd(a,b)=\gcd(b,a),
-\]
-
-\[
-\operatorname{lcm}(a,b)=\operatorname{lcm}(b,a).
-\]
-
-Định nghĩa ước chung và bội chung không phụ thuộc thứ tự hai đầu vào.
-
-### 9.4. Nhân chung một hệ số
-
-Với số nguyên \(k\), theo các quy ước đã nêu:
-
-\[
-\gcd(ka,kb)=|k|\gcd(a,b),
+\gcd(a,b)=2^2\cdot3=12,
 \]
 
 \[
-\operatorname{lcm}(ka,kb)=|k|\operatorname{lcm}(a,b).
+\operatorname{lcm}(a,b)=2^4\cdot3^2\cdot5\cdot7^2.
 \]
 
-Với \(k\ne0\), có thể thấy qua các số mũ nguyên tố hoặc tách hệ số chung. Với \(k=0\), hai vế đều bằng 0 theo quy ước.
+Phương pháp phân tích thừa số hữu ích khi các thừa số đã biết hoặc số không quá lớn. Với số nguyên lớn, việc phân tích thừa số có thể khó; thuật toán Euclid thường là cách hiệu quả hơn để tính UCLN, rồi dùng công thức tích để tính BCNN.
 
-Ví dụ từ \(\gcd(8,15)=1\), nhân cả hai số với 3 được \(\gcd(24,45)=3\).
+## 9. Tính UCLN và BCNN của nhiều số
 
-## 10. Nhiều hơn hai số
-
-ƯCLN và BCNN có tính kết hợp:
+Ta có thể mở rộng theo từng cặp:
 
 \[
 \gcd(a,b,c)=\gcd(\gcd(a,b),c),
 \]
 
 \[
-\operatorname{lcm}(a,b,c)
-=\operatorname{lcm}(\operatorname{lcm}(a,b),c).
+\operatorname{lcm}(a,b,c)=\operatorname{lcm}(\operatorname{lcm}(a,b),c).
 \]
 
-Với ƯCLN, lý do là một số chia hết được cả \(a,b,c\) khi và chỉ khi nó chia hết được \(\gcd(a,b)\) và \(c\). Với BCNN, một số là bội chung của cả ba khi và chỉ khi nó là bội của \(\operatorname{lcm}(a,b)\) và \(c\).
+Do đó, để tính UCLN hoặc BCNN của một dãy số, ta có thể gộp lần lượt từ trái sang phải. Phép gộp có tính kết hợp, nên có thể thay đổi cách đặt ngoặc mà kết quả không đổi.
+
+Ví dụ, với 24, 36 và 54:
+
+\[
+\gcd(24,36)=12,\qquad \gcd(12,54)=6,
+\]
+
+nên `gcd(24,36,54)=6`.
+
+Với BCNN:
+
+\[
+\operatorname{lcm}(24,36)=72,
+\]
+
+\[
+\operatorname{lcm}(72,54)=216,
+\]
+
+nên `lcm(24,36,54)=216`.
+
+Không nên áp dụng trực tiếp công thức `gcd(a,b)·lcm(a,b)=ab` cho ba số theo cùng cách nhân một lần. Công thức cơ bản nêu ở đây dành cho hai số; với nhiều số, ta gộp từng cặp hoặc dùng số mũ nguyên tố nhỏ nhất/lớn nhất trên toàn bộ các số.
+
+## 10. Ứng dụng trong khoa học máy tính và đời sống
+
+### Rút gọn phân số
+
+Để rút gọn phân số `a/b` với b khác 0, chia cả tử và mẫu cho UCLN của `|a|` và `|b|`:
+
+\[
+\frac{a}{b}=\frac{a/d}{b/d},\qquad d=\gcd(|a|,|b|).
+\]
 
 Ví dụ:
 
 \[
-\gcd(84,126,210)=\gcd(42,210)=42,
+\frac{84}{120}=\frac{84/12}{120/12}=\frac7{10}.
 \]
 
+Kết quả có tử và mẫu nguyên tố cùng nhau, nên phân số đã tối giản.
+
+### Chia vật liệu thành các đoạn bằng nhau lớn nhất
+
+Có hai thanh dài 84 cm và 120 cm. Muốn cắt cả hai thanh thành các đoạn bằng nhau, dài nhất có thể và không thừa vật liệu, độ dài mỗi đoạn phải là ước chung của 84 và 120. Độ dài lớn nhất là:
+
 \[
-\operatorname{lcm}(4,6,10)=\operatorname{lcm}(12,10)=60.
+\gcd(84,120)=12\text{ cm}.
 \]
 
-Có thể gộp một dãy bằng:
+Thanh thứ nhất được 7 đoạn, thanh thứ hai được 10 đoạn.
 
-```text
-g = 0
-for each x in values:
-    g = gcd(g, x)
+### Tìm thời điểm các chu kỳ cùng lặp lại
 
-m = 1
-for each x in values:
-    m = lcm(m, x)
-```
-
-Giá trị khởi tạo dựa trên:
+Một tác vụ chạy mỗi 12 phút, một tác vụ khác chạy mỗi 18 phút. Nếu cả hai vừa chạy cùng lúc, lần tiếp theo chúng cùng chạy lại sau số phút nhỏ nhất là bội chung dương nhỏ nhất:
 
 \[
-\gcd(0,x)=|x|,\qquad\operatorname{lcm}(1,x)=|x|.
+\operatorname{lcm}(12,18)=36\text{ phút}.
 \]
 
-Nếu dãy rỗng, hai đoạn gộp trả về 0 và 1. Một API cần nêu rõ có chấp nhận các giá trị này cho đầu vào rỗng hay yêu cầu dãy không rỗng.
+UCLN thường phù hợp với bài toán chia thành nhóm hoặc đơn vị bằng nhau lớn nhất; BCNN thường phù hợp với bài toán đồng bộ các chu kỳ.
 
-Công thức \(\gcd(a,b)\operatorname{lcm}(a,b)=ab\) chỉ có dạng đơn giản như trên cho **hai** số dương. Không được thay trực tiếp bằng tích ba số. Chẳng hạn:
+### Mẫu số chung trong phép cộng phân số
 
-\[
-\gcd(2,3,6)\operatorname{lcm}(2,3,6)=1\cdot6\ne2\cdot3\cdot6.
-\]
-
-## 11. Ứng dụng: chia thành nhiều gói giống nhau
-
-Có 84 phần tử loại A và 126 phần tử loại B. Muốn tạo nhiều gói nhất, các gói có cùng số phần tử loại A, cùng số phần tử loại B, và sử dụng hết dữ liệu.
-
-Gọi \(k>0\) là số gói. Khi đó cần:
+Để cộng `1/6` và `1/8`, có thể chọn mẫu số chung nhỏ nhất là:
 
 \[
-k\mid84,\qquad k\mid126.
-\]
-
-Số gói lớn nhất là:
-
-\[
-k=\gcd(84,126)=42.
-\]
-
-Mỗi gói chứa:
-
-\[
-84/42=2\text{ phần tử loại A},
-\]
-
-\[
-126/42=3\text{ phần tử loại B}.
-\]
-
-Điểm cần xác định là đại lượng đang tối ưu: trong ví dụ này là **số gói**, không phải số phần tử trong mỗi gói. Nếu đổi yêu cầu tối ưu, không thể tự động dùng cùng phép tính.
-
-Trong mô hình dữ liệu, lập luận tương tự giúp tìm kích thước đơn vị cơ sở lớn nhất chia đều được nhiều độ dài khối.
-
-## 12. Ứng dụng: đồng bộ các chu kỳ
-
-Hai tác vụ cùng chạy tại thời điểm 0, sau đó lần lượt lặp sau mỗi 12 và 18 đơn vị thời gian. Một thời điểm \(t>0\) cả hai cùng chạy phải thỏa:
-
-\[
-12\mid t,\qquad18\mid t.
-\]
-
-Thời điểm dương sớm nhất là:
-
-\[
-t=\operatorname{lcm}(12,18)=36.
-\]
-
-Các lần cùng chạy tiếp theo là 72, 108, 144, ...
-
-Trong khoảng thời gian dương từ 1 đến \(T\), số lần cùng chạy là:
-
-\[
-\left\lfloor\frac{T}{36}\right\rfloor.
-\]
-
-Nếu \(T=100\), hai lần đó là 36 và 72. Mốc 0 không được tính trong khoảng này.
-
-Nếu cần đếm số thời điểm ít nhất một trong hai tác vụ chạy từ 1 đến 100, áp dụng nguyên lý cộng trừ:
-
-\[
-\left\lfloor\frac{100}{12}\right\rfloor
-+\left\lfloor\frac{100}{18}\right\rfloor
--\left\lfloor\frac{100}{36}\right\rfloor
-=8+5-2=11.
-\]
-
-Việc hai tác vụ có cùng mốc khởi đầu là một giả thiết quan trọng. Nếu chúng bắt đầu ở các pha khác nhau, tìm lần gặp đầu tiên cần xét các điều kiện đồng dư; chỉ lấy BCNN hai chu kỳ chưa đủ xác định lần gặp đó.
-
-## 13. Ứng dụng: rút gọn phân số
-
-Với phân số \(a/b\), \(b\ne0\), đặt:
-
-\[
-g=\gcd(a,b).
+\operatorname{lcm}(6,8)=24.
 \]
 
 Khi đó:
 
 \[
-\frac ab=\frac{a/g}{b/g}.
+\frac16+\frac18=\frac4{24}+\frac3{24}=\frac7{24}.
 \]
 
-Tử và mẫu mới nguyên tố cùng nhau. Nếu chúng còn có một ước chung dương \(d>1\), thì \(gd\) sẽ là một ước chung của \(a,b\) lớn hơn \(g\), mâu thuẫn định nghĩa ƯCLN.
+Chọn BCNN giúp mẫu số chung nhỏ nhất, thường tránh tạo ra phân số trung gian có tử và mẫu quá lớn.
 
-Ví dụ:
+### Đồng dư và phương trình tuyến tính modulo
+
+UCLN còn quyết định một phương trình đồng dư tuyến tính có nghiệm hay không. Với số nguyên a, b và số nguyên dương m:
 
 \[
-\frac{84}{126}=\frac{2}{3}.
+ax\equiv b\pmod m
 \]
 
-Nếu mẫu âm, có thể đổi dấu cả tử và mẫu để chuẩn hóa mẫu dương. Với tử bằng 0, \(\gcd(0,b)=|b|\), nên kết quả chuẩn hóa là \(0/1\).
-
-Đây là một ví dụ về dùng ƯCLN để xây dựng biểu diễn chuẩn: nhiều cặp tử–mẫu biểu diễn cùng một số hữu tỉ được đưa về cùng một dạng sau khi cố định quy tắc dấu.
-
-## 14. Liên hệ với thứ tự chia hết
-
-Trên các số nguyên dương, đặt:
+có nghiệm khi và chỉ khi:
 
 \[
-a\preceq b\iff a\mid b.
+\gcd(a,m)\mid b.
 \]
 
-Một cận dưới của \(\{a,b\}\) chính là một ước chung. ƯCLN là cận dưới đúng vì nó là ước chung và mọi ước chung đều chia hết được nó.
-
-Một cận trên của \(\{a,b\}\) chính là một bội chung. BCNN là cận trên đúng vì nó là bội chung và nó chia hết được mọi bội chung.
-
-Vì vậy:
+Ví dụ, phương trình:
 
 \[
-a\wedge b=\gcd(a,b),\qquad a\vee b=\operatorname{lcm}(a,b).
+6x\equiv8\pmod{14}
 \]
 
-Từ “lớn nhất” và “nhỏ nhất” trong tên gọi số học phù hợp với các tính chất mạnh hơn theo quan hệ chia hết. Mối liên hệ này giúp nhìn ƯCLN và BCNN như các phép toán có cấu trúc, thay vì hai công thức tách rời.
-
-## 15. Những lỗi thường gặp
-
-| Lỗi | Cách kiểm tra |
-|---|---|
-| Lấy \(\min(a,b)\) làm ƯCLN | Kiểm tra nó có chia hết số còn lại hay không. |
-| Lấy \(ab\) làm BCNN cho mọi cặp | Chỉ đúng với hai số dương nguyên tố cùng nhau. |
-| Đổi chỗ số mũ nhỏ nhất/lớn nhất | Ước phải dùng không quá thừa số đầu vào; bội phải có đủ thừa số của cả hai. |
-| Trả về số dư 0 cuối cùng trong Euclid | Trả về số đang ghép cặp với 0, tức biến `a` khi dừng. |
-| Bỏ qua số 0 trong công thức chia cho ƯCLN | Xử lý trường hợp có đầu vào bằng 0 trước khi tính BCNN. |
-| Tính `a * b / gcd(a, b)` bằng kiểu số nguyên cố định | Tích trung gian có thể tràn; chia trước và kiểm tra miền giá trị, hoặc dùng số nguyên lớn. |
-| Cho rằng nguyên tố cùng nhau nghĩa là cả hai số đều nguyên tố | Chỉ cần ƯCLN bằng 1, ví dụ 8 và 15. |
-| Dùng công thức tích của hai số cho ba số | Tính gộp bằng phép hai ngôi; công thức tích đó không mở rộng trực tiếp. |
-| Lấy BCNN để tìm lần gặp đầu tiên của hai chu kỳ lệch pha | Cần mô hình hóa thêm thời điểm khởi đầu bằng đồng dư. |
-
-## 16. Bài tập tự luyện có hướng dẫn
-
-### Bài 1: Tính qua phân tích thừa số
-
-Cho:
+có `gcd(6,14)=2`, và 2 chia hết 8, nên phương trình có nghiệm. Chia cả hệ số và vế phải cho 2, ta được:
 
 \[
-a=72=2^3\cdot3^2,
-\qquad b=120=2^3\cdot3\cdot5.
+3x\equiv4\pmod7.
 \]
 
-Tìm ƯCLN và BCNN.
-
-**Hướng dẫn:**
+Vì 3 có nghịch đảo 5 modulo 7 (`3·5=15≡1 mod 7`), nhân hai vế với 5:
 
 \[
-\gcd(72,120)=2^3\cdot3=24,
+x\equiv20\equiv6\pmod7.
 \]
 
-\[
-\operatorname{lcm}(72,120)=2^3\cdot3^2\cdot5=360.
-\]
+Các nghiệm modulo 14 là `x≡6` và `x≡13 (mod 14)`. Ví dụ này cho thấy UCLN là bước kiểm tra điều kiện tồn tại trước khi tìm nghiệm.
 
-Kiểm tra: \(24\cdot360=72\cdot120\).
+## 11. Độ phức tạp của thuật toán Euclid
 
-### Bài 2: Theo dõi thuật toán Euclid
+Thuật toán Euclid sử dụng một số phép chia có dư. Ở mỗi bước, số dư mới nhỏ hơn số chia trước đó. Vì vậy các giá trị giảm và thuật toán chắc chắn kết thúc.
 
-Tính \(\gcd(252,105)\) bằng các phép chia có dư.
+Số vòng lặp của thuật toán Euclid tăng theo logarit của đầu vào nhỏ hơn. Một kết quả cổ điển cho biết trường hợp cần nhiều bước nhất xuất hiện với các cặp số liên tiếp trong dãy Fibonacci. Do đó số phép chia là `O(log min(a,b))` với a,b dương.
 
-**Hướng dẫn:**
+Điều này giải thích vì sao thuật toán Euclid có thể tính UCLN của các số nguyên rất lớn mà không cần liệt kê ước hoặc phân tích đầy đủ thành thừa số nguyên tố.
 
-\[
-252=105\cdot2+42,
-\]
+Mã giả tính cả UCLN và BCNN:
 
-\[
-105=42\cdot2+21,
-\]
+```text
+gcd(a, b):
+    a = abs(a)
+    b = abs(b)
+    while b != 0:
+        a, b = b, a mod b
+    return a
 
-\[
-42=21\cdot2+0.
-\]
+lcm(a, b):
+    if a == 0 or b == 0:
+        return 0
+    return abs((a / gcd(a, b)) * b)
+```
 
-Vậy ƯCLN bằng 21; BCNN bằng \((252/21)\cdot105=1260\).
+Trong mã thực tế, phép chia `a / gcd(a,b)` ở hàm lcm là phép chia nguyên chính xác vì UCLN luôn chia hết a. Nếu dùng kiểu số có giới hạn, vẫn cần kiểm tra tràn khi nhân kết quả với b.
 
-### Bài 3: Kiểm tra dấu và số 0
+## 12. Những lỗi thường gặp
 
-Tính \(\gcd(-18,0)\), \(\operatorname{lcm}(-18,0)\), \(\gcd(0,0)\) theo quy ước trong bài.
+- **Nhầm UCLN với BCNN:** UCLN là ước chung lớn nhất; BCNN là bội chung dương nhỏ nhất.
+- **Chỉ xét số dương mà quên dấu:** với số nguyên âm, UCLN và BCNN thường được tính trên trị tuyệt đối.
+- **Dừng thuật toán Euclid quá sớm:** phải tiếp tục cho đến khi số dư bằng 0; số chia khác 0 ở bước cuối là UCLN.
+- **Đổi thứ tự phép chia sai:** từ `gcd(a,b)` chuyển thành `gcd(b,a mod b)`, không phải `gcd(a mod b,a mod b)`.
+- **Tính BCNN bằng tích trực tiếp:** `a*b` có thể tràn trước khi chia cho UCLN; nên chia một thừa số cho UCLN trước.
+- **Nhầm nguyên tố cùng nhau với đều là số nguyên tố:** `8` và `15` nguyên tố cùng nhau dù cả hai đều là hợp số.
+- **Dùng công thức tích cho nhiều số như công thức hai số:** phải gộp lần lượt hoặc xét số mũ nguyên tố trên tất cả các số.
+- **Bỏ qua trường hợp đầu vào bằng 0:** cần thống nhất quy ước và xử lý trước khi chia cho UCLN trong công thức BCNN.
+- **Dùng UCLN khi bài toán hỏi thời điểm trùng chu kỳ:** bài toán đồng bộ chu kỳ thường cần BCNN.
+- **Dùng BCNN khi bài toán hỏi kích thước nhóm lớn nhất:** bài toán chia đều thành các phần bằng nhau lớn nhất thường cần UCLN.
 
-**Hướng dẫn:** Các kết quả lần lượt là 18, 0, 0. Kết quả cuối là một quy ước mở rộng, không phải maximum của các ước chung dương.
+## 13. Quy trình giải bài toán UCLN và BCNN
 
-### Bài 4: Chia gói
+Khi gặp một bài toán, hãy thực hiện theo thứ tự:
 
-Có 90 bản ghi loại A và 150 bản ghi loại B. Tạo nhiều gói giống nhau nhất và dùng hết các bản ghi. Tìm số gói và thành phần mỗi gói.
+1. **Xác định các số đầu vào:** chúng là số nguyên dương, số nguyên bất kỳ hay có thể bằng 0?
+2. **Diễn giải yêu cầu:** cần tìm một số chia chung lớn nhất hay một bội chung dương nhỏ nhất?
+3. **Chọn phương pháp:** dùng thuật toán Euclid để tính UCLN; dùng công thức tích để suy ra BCNN; dùng phân tích thừa số nếu các phân tích đã có.
+4. **Tính toán:** ghi lại từng phép chia có dư hoặc số mũ nguyên tố được chọn.
+5. **Kiểm tra kết quả:** UCLN phải chia hết cả hai đầu vào; BCNN phải là bội của cả hai.
+6. **Đối chiếu ngữ cảnh:** kiểm tra đơn vị, dấu và các trường hợp đặc biệt như số 0.
 
-**Hướng dẫn:** \(\gcd(90,150)=30\), nên có 30 gói, mỗi gói gồm 3 bản ghi loại A và 5 bản ghi loại B.
+## 14. Bài tập tự kiểm tra
 
-### Bài 5: Đồng bộ ba chu kỳ
+**Bài 1 – Tìm UCLN.** Tính `gcd(48,180)` bằng cách liệt kê ước chung, sau đó kiểm tra lại bằng thuật toán Euclid.
 
-Ba tác vụ cùng chạy tại thời điểm 0, sau đó lặp sau mỗi 4, 6 và 10 đơn vị thời gian. Khi nào cả ba cùng chạy lần đầu sau mốc 0?
+**Bài 2 – Thuật toán Euclid.** Tìm `gcd(414,662)` bằng các phép chia có dư. Ghi đầy đủ chuỗi số dư và giải thích vì sao số dư cuối cùng khác 0 là UCLN.
 
-**Hướng dẫn:** \(\operatorname{lcm}(4,6,10)=60\). Giả thiết chung mốc khởi đầu cho phép mô hình hóa thời điểm gặp bằng bội chung.
+**Bài 3 – Tìm BCNN.** Tính `lcm(84,120)` bằng công thức liên hệ với UCLN. Kiểm tra kết quả có chia hết cho cả 84 và 120 không.
 
-### Bài 6: Bác bỏ một công thức sai
+**Bài 4 – Phân tích thừa số.** Cho `a=2^3·3^2·5` và `b=2^2·3·7`. Tìm UCLN và BCNN bằng cách chọn số mũ nhỏ nhất/lớn nhất.
 
-Có đúng là \(\gcd(a,b)=1\) thì \(a+b\) luôn là số nguyên tố, với \(a,b>0\)?
+**Bài 5 – Nguyên tố cùng nhau.** Xác định các cặp `(14,25)`, `(21,35)` và `(16,27)` có nguyên tố cùng nhau không. Giải thích vì sao một cặp gồm hai hợp số vẫn có thể nguyên tố cùng nhau.
 
-**Hướng dẫn:** Không. Chọn \(a=8,b=1\), có ƯCLN bằng 1 nhưng tổng là 9. Nguyên tố cùng nhau chỉ ràng buộc các ước chung của hai số, không tự quyết định tính nguyên tố của tổng.
+**Bài 6 – Bézout.** Dùng thuật toán Euclid mở rộng để tìm các số nguyên x,y sao cho `30x+18y=gcd(30,18)`.
 
-### Bài 7: Chứng minh tính chất chia hết
+**Bài 7 – Chu kỳ.** Hai cảm biến gửi dữ liệu lần lượt sau mỗi 20 giây và 30 giây. Nếu chúng vừa gửi cùng lúc, sau bao lâu chúng lại gửi cùng lúc? Dùng BCNN và giải thích.
 
-Với \(a,b>0\), chứng minh:
+**Bài 8 – Đồng dư.** Xác định phương trình `8x≡6 (mod 14)` có nghiệm không. Dựa vào điều kiện UCLN chia hết vế phải trước khi giải.
 
-\[
-a\mid b\quad\Longleftrightarrow\quad\gcd(a,b)=a.
-\]
+**Bài tập tổng hợp:** Một xưởng có hai cuộn dây dài 168 m và 210 m. Xưởng muốn cắt cả hai cuộn thành các đoạn bằng nhau, dài nhất có thể, không thừa dây. Hãy tìm độ dài mỗi đoạn, số đoạn từ mỗi cuộn và tổng số đoạn. Sau đó, nếu hai máy kiểm tra chạy theo chu kỳ 14 phút và 21 phút, hãy tính thời gian ngắn nhất để chúng đồng thời hoàn thành một chu kỳ lần nữa. Giải thích vì sao hai câu hỏi dùng hai khái niệm khác nhau.
 
-**Hướng dẫn:** Chiều thuận dùng việc \(a\) đã là ước chung và mọi ước chung chia hết được \(a\). Chiều ngược dùng trực tiếp tính chất \(\gcd(a,b)\mid b\).
-
-Khi lựa chọn giữa ƯCLN và BCNN, hãy viết trước điều kiện chia hết của đại lượng cần tìm. Nếu đại lượng phải chia hết được tất cả đầu vào, đó là bài toán ước chung; nếu phải được tất cả đầu vào chia hết, đó là bài toán bội chung. Điều kiện tối ưu và các quy ước miền giá trị sau đó xác định phép toán phù hợp.
+UCLN giúp tìm đơn vị chung lớn nhất để chia đều; BCNN giúp tìm bội chung nhỏ nhất để đồng bộ các chu kỳ. Thuật toán Euclid biến việc tìm UCLN thành một chuỗi phép chia có dư ngắn gọn, còn công thức `gcd(a,b)·lcm(a,b)=a·b` cho phép tính BCNN hiệu quả. Hãy xác định đúng câu hỏi của bài toán trước khi chọn công cụ.

@@ -1,311 +1,507 @@
-# Kết hợp kiểu trả về đồng biến với giao diện
+# Kết hợp kiểu trả về đồng biến với giao diện trong Java
 
-## 1. Interface chung và interface chuyên biệt
+## 1. Bối cảnh và mục tiêu
 
-Một interface chung có thể hứa trả về một kiểu tổng quát, trong khi interface chuyên biệt biết chắc kết quả thuộc một kiểu con. Java cho phép khai báo lại phương thức trong interface con với kiểu trả về cụ thể hơn, nếu kiểu đó thay thế được kiểu trả về của hợp đồng cha.
+**Kiểu trả về đồng biến (covariant return type)** cho phép phương thức ghi đè (*override*) trả về một **kiểu tham chiếu cụ thể hơn** kiểu trả về đã khai báo ở phương thức gốc. Java hỗ trợ khả năng này từ Java 5 và nó vẫn đặc biệt hữu ích khi một lớp triển khai `interface`, khi các interface có quan hệ kế thừa hoặc khi xây dựng API hướng đối tượng trong Java hiện đại.
 
-Ví dụ ý tưởng:
+Giả sử một giao diện chỉ hứa trả về một `Animal`. Lớp chuyên dùng cho chó có thể triển khai giao diện đó bằng phương thức trả về `Dog`, miễn là `Dog` là kiểu con của `Animal`. Người sử dụng giao diện vẫn nhận được một `Animal` theo hợp đồng; người sử dụng lớp cụ thể có thể nhận trực tiếp `Dog` mà không cần ép kiểu.
 
-```text
-MessageFactory.create(text) → Message
-           ↑
-EmailFactory.create(text)   → EmailMessage
+Kết thúc bài học, bạn cần:
 
-EmailMessage triển khai Message
-EmailFactory mở rộng MessageFactory
-```
+- Hiểu điều kiện ghi đè hợp lệ khi thay đổi kiểu trả về của phương thức interface.
+- Phân biệt **kiểu trả về được nhìn thấy khi biên dịch** và **đối tượng được trả về khi chạy**.
+- Kết hợp nhiều interface có phương thức cùng tên, cùng danh sách tham số nhưng kiểu trả về khác nhau.
+- Nhận diện giới hạn với kiểu nguyên thủy, generic bất biến (`List<Dog>` và `List<Animal>`), và các xung đột không thể giải quyết.
+- Hiểu vai trò của phương thức cầu nối (*bridge method*) do trình biên dịch tạo ra để tương thích trên JVM.
 
-Bên cần một MessageFactory vẫn dùng được EmailFactory: kết quả EmailMessage cũng là Message. Bên cần thông tin dành riêng cho email có thể phụ thuộc EmailFactory và nhận kiểu EmailMessage ngay khi biên dịch. [JLS: yêu cầu ghi đè trong interface](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1.2)
+## 2. Quy tắc nền tảng khi triển khai interface
 
-Đây là **kiểu trả về đồng biến (covariant return type)** kết hợp với quan hệ mở rộng interface. Nó làm mạnh thêm cam kết về kiểu kết quả; không yêu cầu phương thức có một tên mới.
-
-## 2. Hai nơi có thể thu hẹp kiểu trả về
-
-| Nơi khai báo | Cách áp dụng |
-| --- | --- |
-| Interface con mở rộng interface cha | Khai báo lại cùng phương thức, trả kiểu con phù hợp |
-| Lớp triển khai interface | Cung cấp phương thức public, trả cùng kiểu hoặc kiểu con phù hợp |
-
-Nếu chỉ lớp triển khai thu hẹp kết quả, bên gọi qua interface chung vẫn chỉ thấy kiểu kết quả chung. Nếu muốn API chuyên biệt được công bố qua một interface, hãy đưa lời hứa cụ thể vào interface chuyên biệt ấy.
-
-Phương thức ghi đè phải có chữ ký phù hợp. Đổi danh sách kiểu tham số để nhận một kiểu hẹp hơn không phải cơ chế đồng biến kết quả; điều đó có thể tạo một phương thức nạp chồng khác.
-
-## 3. Chương trình đầy đủ: nhà máy tạo thông điệp email
-
-Lưu vào **InterfaceCovarianceDemo.java**:
+Xét khai báo:
 
 ```java
-import java.util.Objects;
+interface Animal {
+    String sound();
+}
 
-public class InterfaceCovarianceDemo {
-    interface Message {
-        String text();
+final class Dog implements Animal {
+    @Override
+    public String sound() {
+        return "gâu";
     }
 
-    record EmailMessage(String text, String recipient)
-            implements Message {
-        EmailMessage {
-            Objects.requireNonNull(text, "text");
-            Objects.requireNonNull(recipient, "recipient");
-        }
+    public void bark() {
+        System.out.println("Woof!");
     }
+}
 
-    interface MessageFactory {
-        Message create(String text);
-    }
+interface AnimalFactory {
+    Animal create();
+}
+```
 
-    interface EmailFactory extends MessageFactory {
-        @Override
-        EmailMessage create(String text);
-    }
+Lớp triển khai có thể trả về `Dog`:
 
-    static class DefaultEmailFactory implements EmailFactory {
-        private final String recipient;
-
-        DefaultEmailFactory(String recipient) {
-            this.recipient =
-                    Objects.requireNonNull(recipient, "recipient");
-        }
-
-        @Override
-        public EmailMessage create(String text) {
-            return new EmailMessage(text, recipient);
-        }
-    }
-
-    public static void main(String[] args) {
-        EmailFactory specific =
-                new DefaultEmailFactory("lan@example.com");
-        EmailMessage email = specific.create("Ready");
-
-        System.out.println("specificText=" + email.text());
-        System.out.println("recipient=" + email.recipient());
-
-        MessageFactory general = specific;
-        Message message = general.create("Queued");
-
-        System.out.println("generalText=" + message.text());
-        System.out.println("runtimeType="
-                + message.getClass().getSimpleName());
-
-        printText(general);
-
-        if (message instanceof EmailMessage detailed) {
-            System.out.println("checkedRecipient="
-                    + detailed.recipient());
-        }
-    }
-
-    private static void printText(MessageFactory factory) {
-        Message result = factory.create("Shared");
-        System.out.println("sharedText=" + result.text());
+```java
+final class DefaultDogFactory implements AnimalFactory {
+    @Override
+    public Dog create() {
+        return new Dog();
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK hỗ trợ Java 17:
+`DefaultDogFactory.create()` **ghi đè** `AnimalFactory.create()` một cách hợp lệ vì:
 
-```shell
-javac --release 17 -encoding UTF-8 InterfaceCovarianceDemo.java
-java InterfaceCovarianceDemo
-```
+1. Hai phương thức cùng tên `create` và không có tham số; chúng có chữ ký tương ứng để override.
+2. Kiểu `Dog` triển khai `Animal`, vì vậy `Dog` là kiểu con của `Animal`.
+3. Phương thức triển khai là `public`, đáp ứng quyền truy cập của phương thức trong interface.
 
-Kết quả:
+Kiểu trả về thay thế phải thỏa quy tắc *return-type-substitutability* của Java. Với những kiểu tham chiếu thông thường, điều quan trọng nhất là kiểu trả về mới phải là kiểu con của kiểu trả về cũ (hoặc chính kiểu đó). Đây là điều kiện về **quan hệ kiểu**, không phải yêu cầu hai lớp có tên giống nhau hay cùng cấu trúc dữ liệu.
+
+### Sơ đồ quan hệ
 
 ```text
-specificText=Ready
-recipient=lan@example.com
-generalText=Queued
-runtimeType=EmailMessage
-sharedText=Shared
-checkedRecipient=lan@example.com
+Animal <---------------- Dog implements Animal
+  ^                              ^
+  | returns                      | returns
+AnimalFactory.create()    DefaultDogFactory.create()
+    : Animal                      : Dog
+          \_______ override _______/
 ```
 
-Chương trình chỉ tạo dữ liệu thông điệp để học quan hệ kiểu, không thực hiện gửi email.
+Trong ví dụ trên, không cần khai báo hai phương thức `create()` với hai kiểu trả về khác nhau ở lớp triển khai. **Một phương thức `public Dog create()` đáp ứng được hợp đồng trả `Animal`.**
 
-### Theo dõi ba tầng hợp đồng
+## 3. Ví dụ tự chứa: một lớp triển khai hai giao diện
 
-1. MessageFactory công bố kết quả Message.
-2. EmailFactory thu hẹp kết quả thành EmailMessage.
-3. DefaultEmailFactory thực hiện đúng cam kết của EmailFactory.
-
-Phương thức `printText` chỉ cần MessageFactory và Message, nên vẫn dùng được cùng đối tượng nhà máy. Nó không cần biết trường recipient của EmailMessage.
-
-Trong record EmailMessage, phương thức truy cập `text()` do record cung cấp đáp ứng Message. Việc kiểm tra null là quy tắc của dữ liệu trong ví dụ; bản thân đồng biến kiểu trả về không tự thêm kiểm tra đó.
-
-## 4. Kiểu biến ở bên gọi vẫn quan trọng
-
-Cùng một đối tượng nhà máy có thể được tham chiếu qua hai interface:
+Một trường hợp thực tế hơn là hai interface cùng cung cấp cách truy cập một đối tượng nhưng có mức độ cụ thể khác nhau. Đặt đoạn mã sau trong tệp `CovariantInterfaceDemo.java`:
 
 ```java
-EmailMessage first = specific.create("First");
-Message second = general.create("Second");
+public class CovariantInterfaceDemo {
+
+    interface Animal {
+        String sound();
+    }
+
+    static final class Dog implements Animal {
+        @Override
+        public String sound() {
+            return "gâu";
+        }
+
+        public void bark() {
+            System.out.println("Woof!");
+        }
+    }
+
+    interface AnimalFactory {
+        Animal create();
+    }
+
+    interface DogFactory {
+        Dog create();
+    }
+
+    static final class Factory implements AnimalFactory, DogFactory {
+        @Override
+        public Dog create() {
+            return new Dog();
+        }
+    }
+
+    public static void main(String[] args) {
+        Factory concreteFactory = new Factory();
+        Dog directDog = concreteFactory.create();
+        directDog.bark(); // Woof!
+
+        AnimalFactory generalFactory = concreteFactory;
+        Animal animal = generalFactory.create();
+        System.out.println(animal.sound()); // gâu
+
+        DogFactory specificFactory = concreteFactory;
+        Dog dog = specificFactory.create();
+        dog.bark(); // Woof!
+    }
+}
 ```
 
-Đây là đoạn minh họa để đặt trong `main` của chương trình trên.
+Ở đây, `AnimalFactory` và `DogFactory` là **hai giao diện độc lập** nhưng khai báo phương thức `create()` cùng danh sách tham số. Lớp `Factory` dùng **một bản triển khai** trả `Dog` để đáp ứng cả hai: `Dog` vừa là kiểu trả về đúng theo `DogFactory`, vừa là kiểu con được chấp nhận cho `AnimalFactory`.
 
-Kiểu tĩnh EmailFactory cho biết `create` trả EmailMessage. Kiểu tĩnh MessageFactory chỉ công bố Message. Việc đối tượng thực tế là DefaultEmailFactory không làm mọi lời gọi qua interface cha tự có kiểu kết quả chuyên biệt.
+Ba lời gọi `create()` trong ví dụ đều tạo đối tượng `Dog` khi chạy. Tuy nhiên, kiểu của **biểu thức gọi phương thức** phụ thuộc vào **kiểu tham chiếu tại vị trí gọi**:
 
-Nếu thêm dòng sau vào `main`, nó không biên dịch:
+| Biến giữ factory | Kiểu biểu thức `create()` khi biên dịch | Có gọi được `bark()` ngay không? |
+| --- | --- | --- |
+| `Factory concreteFactory` | `Dog` | Có. |
+| `AnimalFactory generalFactory` | `Animal` | Không; `Animal` chỉ khai báo `sound()`. |
+| `DogFactory specificFactory` | `Dog` | Có. |
+
+Trình biên dịch dựa trên hợp đồng của kiểu tham chiếu; JVM thực hiện **dynamic dispatch** để chọn phần triển khai tương ứng với đối tượng `Factory`. Kiểu trả về đồng biến không biến mọi tham chiếu `AnimalFactory` thành tham chiếu kiểu `DogFactory`.
+
+Ví dụ sau không hợp lệ tại thời điểm biên dịch:
 
 ```java
-EmailMessage wrong = general.create("Wrong");
+AnimalFactory factory = new Factory();
+// Dog dog = factory.create(); // Lỗi: biểu thức có kiểu Animal
+Animal animal = factory.create(); // Hợp lệ
 ```
 
-Đây là đoạn cố ý không hợp lệ: thông tin ở interface cha chưa đủ để gán trực tiếp sang EmailMessage. Nếu chỉ cần đọc text, giữ Message là phù hợp. Nếu thực sự cần khả năng email, dùng interface chuyên biệt từ đầu hoặc kiểm tra kiểu kết quả tại một ranh giới hợp lý.
+Các khai báo `AnimalFactory`, `Dog` và `Factory` trong đoạn ngắn trên là những kiểu đã định nghĩa trong ví dụ hoàn chỉnh. Nếu muốn truy cập tính năng riêng của `Dog`, nên nhận `DogFactory` hoặc `Factory` qua một API có kiểu phù hợp. Ép kiểu kết quả từ `Animal` sang `Dog` chỉ an toàn khi thực sự xác nhận được kiểu đối tượng lúc chạy.
 
-### Vì sao không giữ kiểu trả về rộng ở lớp triển khai?
+## 4. Interface con thu hẹp kiểu trả về của interface cha
 
-Nếu DefaultEmailFactory khai báo `public Message create(String text)`, nó chưa đáp ứng hợp đồng EmailFactory yêu cầu EmailMessage, dù thân phương thức thực tế luôn tạo EmailMessage.
+Không chỉ lớp triển khai, **interface mở rộng interface khác** cũng có thể khai báo lại phương thức với kiểu trả về cụ thể hơn:
 
-Trình biên dịch kiểm tra **khai báo**, không dùng mọi chi tiết trong thân để suy luận rằng phương thức đã hứa kiểu hẹp hơn. Việc viết `return new EmailMessage(...)` không sửa kiểu trả về đã khai báo.
+```java
+interface Document {
+    String text();
+}
 
-## 5. Một phương thức đáp ứng nhiều interface
+final class PdfDocument implements Document {
+    @Override
+    public String text() {
+        return "Nội dung PDF";
+    }
 
-Khi hai interface có cùng chữ ký phương thức, lớp triển khai không viết hai phương thức chỉ khác kiểu trả về. Một phương thức duy nhất có thể đáp ứng cả hai nếu kiểu trả về của nó phù hợp với cả hai hợp đồng.
+    public int pageCount() {
+        return 3;
+    }
+}
 
-Ví dụ:
+interface DocumentLoader {
+    Document load();
+}
 
-- Một interface cần `CharSequence read()`.
-- Interface khác cần `Serializable read()`.
-- String triển khai cả CharSequence và Serializable.
-- Phương thức `String read()` có thể đáp ứng cả hai.
+interface PdfLoader extends DocumentLoader {
+    @Override
+    PdfDocument load();
+}
 
-String không cần nằm trong một quan hệ cha–con duy nhất giữa hai interface kết quả; nó phải là kiểu đáp ứng được **cả hai**. [API String: các interface triển khai](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html)
+final class LocalPdfLoader implements PdfLoader {
+    @Override
+    public PdfDocument load() {
+        return new PdfDocument();
+    }
+}
+```
 
-### Chương trình kết hợp hai hợp đồng
+`PdfLoader` kế thừa hợp đồng của `DocumentLoader`, đồng thời cam kết rõ hơn rằng kết quả `load()` là `PdfDocument`. Một triển khai `LocalPdfLoader` đáp ứng cả hai mức hợp đồng. Điều này có ích khi xây dựng các **giao diện chuyên biệt** mà vẫn cho phép truyền đối tượng qua API tổng quát.
 
-Lưu thành **CombinedInterfaceReturnDemo.java**:
+```java
+PdfLoader pdfLoader = new LocalPdfLoader();
+int pages = pdfLoader.load().pageCount(); // 3
+
+DocumentLoader genericLoader = pdfLoader;
+String content = genericLoader.load().text(); // "Nội dung PDF"
+```
+
+Trong cách thiết kế này, hãy cân nhắc phạm vi cam kết của interface: chỉ khai báo kiểu `PdfDocument` khi người triển khai **thực sự luôn trả được một đối tượng đáp ứng kiểu đó**. Kiểu trả về cụ thể hơn cũng là một phần của API mà client có thể dựa vào.
+
+## 5. Nhiều interface có kiểu trả về khác nhau
+
+Khi hai interface có phương thức cùng chữ ký, phải xét liệu **có một kiểu trả về đáp ứng được cả hai** hay không.
+
+### 5.1. Hai kiểu trả về có quan hệ cha con
+
+```java
+interface NumberSource {
+    Number get();
+}
+
+interface IntegerSource {
+    Integer get();
+}
+
+final class FixedSource implements NumberSource, IntegerSource {
+    @Override
+    public Integer get() {
+        return 42;
+    }
+}
+```
+
+`Integer` là kiểu con của `Number`, vì vậy `Integer get()` là một triển khai hợp lệ của cả hai interface. Không cần một overload riêng trả `Number`.
+
+### 5.2. Hai kiểu trả về là các interface không liên quan trực tiếp
+
+Các kiểu trả về không nhất thiết phải có quan hệ kế thừa với nhau. Miễn có **một kiểu cụ thể** là kiểu con của cả hai, một phương thức có thể đáp ứng cả hai hợp đồng:
 
 ```java
 import java.io.Serializable;
 
-public class CombinedInterfaceReturnDemo {
-    interface TextSource {
-        CharSequence read();
-    }
+interface TextSupplier {
+    CharSequence value();
+}
 
-    interface SerializableSource {
-        Serializable read();
-    }
+interface SerializableSupplier {
+    Serializable value();
+}
 
-    interface StringSource
-            extends TextSource, SerializableSource {
-        @Override
-        String read();
-    }
-
-    static class FixedSource implements StringSource {
-        @Override
-        public String read() {
-            return "Ready";
-        }
-    }
-
-    public static void main(String[] args) {
-        StringSource specific = new FixedSource();
-        String text = specific.read();
-        System.out.println("specificLength=" + text.length());
-
-        TextSource asText = specific;
-        CharSequence sequence = asText.read();
-        System.out.println("textView=" + sequence);
-
-        SerializableSource asSerializable = specific;
-        Serializable serializable = asSerializable.read();
-        System.out.println("serializableType="
-                + serializable.getClass().getSimpleName());
+final class MessageSupplier
+        implements TextSupplier, SerializableSupplier {
+    @Override
+    public String value() {
+        return "hello";
     }
 }
 ```
 
-Chạy:
+`String` triển khai cả `CharSequence` và `Serializable`, nên `String value()` được chấp nhận. Đây là một trường hợp cho thấy điều cần xác định là **kiểu trả về cụ thể có thỏa tất cả hợp đồng hay không**, không chỉ xét hai kiểu trả về gốc có phải cha con hay không.
 
-```shell
-javac --release 17 -encoding UTF-8 CombinedInterfaceReturnDemo.java
-java CombinedInterfaceReturnDemo
-```
-
-Kết quả:
-
-```text
-specificLength=5
-textView=Ready
-serializableType=String
-```
-
-StringSource khai báo rõ kết quả String để thống nhất hai hợp đồng. FixedSource chỉ cần một thân `read()`. Bên gọi qua từng interface vẫn thấy kiểu kết quả mà interface ấy công bố. [JLS: phương thức kế thừa có chữ ký tương đương ghi đè](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1.3)
-
-Nếu hai hợp đồng yêu cầu các kiểu trả về không thể cùng được đáp ứng, không thể chọn một phương thức bất kỳ rồi hy vọng trình biên dịch dựa vào đối tượng thực tế. Ví dụ, hai yêu cầu `String read()` và `Integer read()` không thể được thống nhất bằng một kiểu con chung trong Java vì String và Integer là các lớp final khác nhau.
-
-## 6. Những quy tắc không được bỏ qua
-
-### Phương thức triển khai phải có quyền truy cập phù hợp
-
-Các phương thức abstract trong các interface ví dụ là public. Phương thức của lớp triển khai phải public; bỏ từ khóa public sẽ làm quyền truy cập hẹp hơn, gây lỗi. Kiểu trả về hẹp hơn không cho phép thu hẹp quyền truy cập.
-
-### Giữ đúng chữ ký, không chỉ tên
-
-Nếu interface có `Message create(String text)`, một phương thức `EmailMessage create(Object text)` hay `EmailMessage create()` không trực tiếp thực hiện hợp đồng đó. Dùng `@Override` để trình biên dịch phát hiện nhầm lẫn. [API Override](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Override.html)
-
-### Không phân biệt hai overload chỉ bằng kết quả
-
-Không đặt hai phương thức `Message create(String)` và `EmailMessage create(String)` làm hai overload độc lập trong cùng lớp. Tác giả chỉ khai báo phương thức thực hiện với kết quả hẹp phù hợp; cơ chế ngôn ngữ chịu trách nhiệm duy trì hợp đồng ghi đè.
-
-### Checked exception vẫn theo quy tắc riêng
-
-Nếu interface không cho phép một checked exception, lớp triển khai không tự thêm nó chỉ vì đã thu hẹp kiểu kết quả. Cần đồng thời xét chữ ký, quyền truy cập và các ngoại lệ. [JLS: yêu cầu khi ghi đè](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3)
-
-### Không tự giải quyết xung đột default method
-
-Hai ví dụ ở bài dùng các phương thức hợp đồng abstract. Nếu hai interface mang các default method xung đột, chỉ kiểm tra quan hệ kiểu trả về là chưa đủ; lớp/interface kết hợp còn phải giải quyết quy tắc lựa chọn phần thực hiện. Đừng coi đồng biến kết quả là cơ chế chọn tùy ý một thân default.
-
-## 7. Phân biệt với tham số hóa interface bằng generic
-
-Một thiết kế khác có thể viết hợp đồng như:
+### 5.3. Hai kiểu trả về không thể thay thế lẫn nhau
 
 ```java
-interface Factory<T> {
-    T create();
+interface StringSource {
+    String read();
 }
 
-final class StringFactory implements Factory<String> {
+interface IntegerSource {
+    Integer read();
+}
+
+// Không biên dịch:
+// final class InvalidSource implements StringSource, IntegerSource {
+//     @Override
+//     public String read() { return "data"; }
+// }
+```
+
+`String` không phải kiểu con của `Integer` và ngược lại; cả hai là lớp `final` nên không tồn tại một lớp con chung để trả về. Vì vậy, một lớp không thể đáp ứng đồng thời hai hợp đồng `read()` như trên.
+
+Không thể sửa bằng cách khai báo thêm một phương thức `Integer read()` ở cùng lớp:
+
+```java
+// Cũng không biên dịch vì Java không overload chỉ theo kiểu trả về:
+// String read() { return "x"; }
+// Integer read() { return 1; }
+```
+
+Khi hai API có hợp đồng trả về không tương thích, hãy đổi thiết kế: phân biệt tên phương thức, dùng adapter riêng hoặc xây abstraction rõ ràng, thay vì cố ép kiểu trả về cho thỏa cú pháp.
+
+## 6. Kết hợp với generics: cẩn thận tính bất biến
+
+Generics cũng xuất hiện từ Java 5, nhưng **các kiểu generic có tham số khác nhau không mặc nhiên có quan hệ cha con**.
+
+Xét `Dog implements Animal`:
+
+```java
+import java.util.List;
+
+interface AnimalCatalog {
+    List<Animal> findAll();
+}
+
+// Không biên dịch:
+// final class DogCatalog implements AnimalCatalog {
+//     @Override
+//     public List<Dog> findAll() {
+//         return List.of(new Dog());
+//     }
+// }
+```
+
+Lý do: `List<Dog>` **không phải** kiểu con của `List<Animal>`. Nếu cho phép thay thế như vậy, mã giữ `List<Animal>` có thể thêm một `Cat` khác vào danh sách vốn chỉ dành cho `Dog`, làm mất an toàn kiểu.
+
+Không nên suy ra `Dog <: Animal` đồng nghĩa với `List<Dog> <: List<Animal>`. Đây là sự khác nhau giữa **covariant return** và **invariance của generic type argument**.
+
+### Dùng wildcard khi hợp đồng chỉ cần đọc từ collection
+
+Nếu chức năng trả về là cung cấp các đối tượng `Animal` để đọc, giao diện có thể khai báo:
+
+```java
+import java.util.List;
+
+interface ReadOnlyAnimalCatalog {
+    List<? extends Animal> findAll();
+}
+
+final class DogCatalog implements ReadOnlyAnimalCatalog {
     @Override
-    public String create() {
-        return "Ready";
+    public List<Dog> findAll() {
+        return List.of(new Dog());
     }
 }
 ```
 
-Đây là các khai báo độc lập có thể biên dịch, không có `main`.
+`List<Dog>` là kiểu con của `List<? extends Animal>` theo hệ thống kiểu của Java, nên override này hợp lệ. Client có thể duyệt phần tử như `Animal`:
 
-Trong ngữ cảnh `Factory<String>`, T đã được liên kết với String. Vì vậy việc phương thức triển khai trả String trước hết thể hiện phép thay thế đối số kiểu trong hợp đồng generic. Không nên giải thích mọi kiểu trả về cụ thể trong một implementation như thể nó luôn xuất phát từ một interface con thu hẹp kiểu.
+```java
+ReadOnlyAnimalCatalog catalog = new DogCatalog();
+for (Animal animal : catalog.findAll()) {
+    System.out.println(animal.sound());
+}
+```
 
-Có thể kết hợp hai kỹ thuật, nhưng cần hiểu riêng:
+Lưu ý `List<? extends Animal>` **không đảm bảo bản thân danh sách là bất biến**; nó chỉ giới hạn những phần tử có thể thêm qua tham chiếu với wildcard (ngoại trừ `null`). `List.of(...)` được dùng trong ví dụ trả về một danh sách không sửa được; đây là API từ Java 9, phù hợp với cách viết Java hiện đại.
 
-- Generic biểu đạt một họ hợp đồng theo đối số kiểu.
-- Interface chuyên biệt với kết quả đồng biến biểu đạt một cam kết kết quả cụ thể hơn trong quan hệ mở rộng.
+### Type parameter của interface và kiểu trả về đồng biến
 
-Nếu kết quả là collection, phải xét quan hệ kiểu của toàn bộ collection. Ví dụ, Dog là Animal không làm List<Dog> thành kiểu con của List<Animal>. Không dùng đồng biến phương thức để bỏ qua tính chất của kiểu generic.
+```java
+interface Provider<T> {
+    T get();
+}
 
-## 8. Chọn thiết kế theo nhu cầu bên sử dụng
+final class DogProvider implements Provider<Animal> {
+    @Override
+    public Dog get() {
+        return new Dog();
+    }
+}
+```
 
-Hãy công bố interface chung khi bên sử dụng chỉ cần năng lực chung. Tạo interface chuyên biệt khi có một nhóm bên sử dụng cần dựa vào cam kết kết quả cụ thể và cam kết đó ổn định trong miền bài toán.
+Trong `Provider<Animal>`, phương thức `get()` có kiểu trả về theo hợp đồng là `Animal`. `DogProvider.get()` vẫn có thể trả `Dog`. Generics tạo sự ràng buộc kiểu `T`, còn tính đồng biến cho phép lớp triển khai thu hẹp từ kiểu hiệu dụng `Animal` về `Dog`.
 
-Cần giữ ý nghĩa hành vi nhất quán. Nếu `create(text)` của hợp đồng chung hứa giữ nguyên text, implementation chuyên biệt vẫn phải giữ lời hứa đó; kiểu trả về đúng chưa đủ để chứng minh hành vi đúng. Cũng không tự thay đổi quy tắc null, tài nguyên hay tác dụng phụ chỉ vì đổi kiểu kết quả.
+## 7. Phương thức mặc định của interface và kiểu trả về đồng biến
 
-Khi đọc hoặc thiết kế API, đặt bốn câu hỏi:
+Interface hiện đại có thể khai báo phương thức `default` có phần thân. Lớp triển khai vẫn có thể ghi đè phương thức đó với kiểu trả về cụ thể hơn:
 
-1. Interface cha hứa kiểu và hành vi gì?
-2. Kiểu kết quả của interface/lớp con có đáp ứng lời hứa ấy không?
-3. Bên gọi sẽ sử dụng interface chung hay interface chuyên biệt?
-4. Có nhiều hợp đồng, generic hoặc default method cần xét thêm không?
+```java
+interface LabelProvider {
+    default CharSequence label() {
+        return "unknown";
+    }
+}
 
-### Tự thực hành
+final class ProductLabel implements LabelProvider {
+    @Override
+    public String label() {
+        return "product-001";
+    }
+}
+```
 
-1. Bỏ khai báo `create` khỏi EmailFactory nhưng giữ implementation trả EmailMessage. Biến có kiểu EmailFactory còn thấy kiểu trả về nào? Vì sao?
-2. Giữ EmailFactory như cũ, đổi implementation thành trả Message. Giải thích lỗi dù thân vẫn tạo EmailMessage.
-3. Trong ví dụ thứ hai, đổi `String read()` ở FixedSource thành `CharSequence read()`. Vì sao chưa đáp ứng StringSource?
-4. Bỏ public ở một phương thức triển khai và kiểm tra lỗi truy cập.
-5. Thiết kế một interface nhà máy tài liệu chung và interface chuyên tạo báo cáo. Viết lời gọi qua cả hai kiểu, không dùng ép kiểu để thay cho khai báo hợp đồng đúng.
-6. Chỉ ra trong hai chương trình đâu là quan hệ kiểu của kết quả và đâu là kiểu tĩnh của biến giữ nhà cung cấp.
+`String` triển khai `CharSequence` nên override hợp lệ. Khi gọi qua tham chiếu `LabelProvider`, kiểu biểu thức là `CharSequence`; khi gọi qua `ProductLabel`, kiểu biểu thức là `String`.
+
+Nếu hai interface cung cấp **hai default method** cùng chữ ký, lớp triển khai phải giải quyết xung đột default method theo quy tắc Java; việc hai kiểu trả về tương thích **không tự quyết định dùng phần thân mặc định nào**. Một lớp có thể ghi đè bằng một phương thức duy nhất có kiểu trả về hợp lệ và tự định nghĩa hành vi:
+
+```java
+interface BaseText {
+    default CharSequence text() {
+        return "base";
+    }
+}
+
+interface SpecificText {
+    default String text() {
+        return "specific";
+    }
+}
+
+final class CombinedText implements BaseText, SpecificText {
+    @Override
+    public String text() {
+        return "combined";
+    }
+}
+```
+
+`CombinedText.text()` trả `String` và ghi đè cả hai default method; phần thân cụ thể được xác định rõ. Quy tắc override của **phương thức instance** áp dụng ở đây. Phương thức `static` trong interface không được override theo cùng cơ chế.
+
+## 8. Vì sao JVM có thể cần bridge method?
+
+Trong Java, lời gọi phương thức ở mức bytecode gắn với mô tả kiểu của phương thức. Khi kiểu trả về của phương thức ghi đè khác kiểu được khai báo ở interface hoặc khi generic bị xóa kiểu, trình biên dịch có thể sinh **bridge method** để duy trì tính đa hình và tương thích nhị phân.
+
+Ví dụ:
+
+```java
+interface ResultSource {
+    Object result();
+}
+
+final class StringSource implements ResultSource {
+    @Override
+    public String result() {
+        return "done";
+    }
+}
+```
+
+Trong mô hình Java nguồn, `StringSource` chỉ khai báo một phương thức `String result()`. Trình biên dịch có thể sinh thêm một phương thức tổng hợp có chữ ký JVM thích hợp cho `Object result()`, chuyển tiếp tới phần triển khai trả `String`. Người lập trình **không tự viết** phương thức cầu nối này.
+
+Khi xây công cụ reflection quét `getDeclaredMethods()`, đôi khi bạn sẽ gặp cả phương thức do lập trình viên khai báo và phương thức tổng hợp:
+
+```java
+for (java.lang.reflect.Method method
+        : StringSource.class.getDeclaredMethods()) {
+    if (method.isBridge() || method.isSynthetic()) {
+        continue; // Ví dụ: bỏ qua phương thức do compiler sinh
+    }
+    System.out.println(method.getName());
+}
+```
+
+Không phải mọi trường hợp override đều cần bridge method. Hãy sử dụng `Method.isBridge()` và `isSynthetic()` khi công cụ của bạn cần phân biệt phương thức trong API nguồn với những chi tiết triển khai của trình biên dịch, thay vì suy luận đơn giản từ tên phương thức.
+
+## 9. Các giới hạn và lỗi hay gặp
+
+| Tình huống | Kết quả | Giải thích |
+| --- | --- | --- |
+| Interface trả `Animal`, lớp triển khai trả `Dog extends/implements Animal` | Hợp lệ. | Kiểu tham chiếu trả về được thu hẹp. |
+| Interface trả `Dog`, lớp triển khai trả `Animal` | Lỗi biên dịch. | Kiểu trả về bị mở rộng, không đáp ứng hợp đồng cụ thể. |
+| Interface trả `int`, lớp triển khai trả `long` | Lỗi biên dịch. | Kiểu nguyên thủy không áp dụng đồng biến như kiểu tham chiếu. |
+| Interface trả `void`, lớp triển khai trả `Dog` | Lỗi biên dịch. | Không thể thay `void` bằng kiểu có giá trị. |
+| Interface trả `List<Animal>`, lớp triển khai trả `List<Dog>` | Lỗi biên dịch. | Generic bất biến, không có quan hệ subtype giữa hai kiểu đó. |
+| Interface trả `List<? extends Animal>`, lớp triển khai trả `List<Dog>` | Hợp lệ. | Wildcard cho phép mối quan hệ subtype cần thiết. |
+| Hai interface trả `String` và `Integer` cho cùng chữ ký | Không thể cùng được thực thi bởi một lớp theo chữ ký đó. | Không có kiểu trả về phù hợp cả hai. |
+| Lớp triển khai interface bằng phương thức `protected` | Lỗi biên dịch. | Phương thức interface `public` đòi triển khai vẫn `public`. |
+| Phương thức ghi đè đổi danh sách tham số và vẫn ghi `@Override` | Lỗi biên dịch nếu không override được một phương thức gốc. | Đây là thay đổi chữ ký, không chỉ thay kiểu trả về. |
+| Phương thức ghi đè mở rộng tập checked exception | Có thể lỗi biên dịch. | Tính đồng biến của kiểu trả về không miễn trừ ràng buộc `throws` khi override. |
+
+### Kiểu trả về đồng biến không bảo đảm khác ngoài quan hệ kiểu
+
+- **Không bảo đảm non-null:** phương thức khai báo `Dog create()` vẫn có thể trả `null` nếu không có hợp đồng riêng cấm điều đó.
+- **Không thay đổi kiểu của interface ở phía gọi:** biến có kiểu `AnimalFactory` vẫn thấy `create()` trả `Animal`.
+- **Không phải overload theo kiểu trả về:** không thể khai báo hai phương thức cùng tên và tham số chỉ khác kiểu trả về trong cùng lớp.
+- **Không tự chuyển collection generic:** `List<Dog>` không biến thành `List<Animal>` chỉ vì `Dog` là kiểu con của `Animal`.
+
+## 10. Hướng dẫn thiết kế và kiểm tra
+
+Khi có nhu cầu kết hợp interface với kiểu trả về đồng biến trong một API, áp dụng quy trình sau:
+
+1. **Xác định hợp đồng tối thiểu của interface.** Ví dụ, mọi factory đều trả về `Animal`, còn factory chuyên biệt mới cần cam kết `Dog`.
+2. **Kiểm tra quan hệ subtype của kiểu trả về.** Với hai interface độc lập, chọn một kiểu trả về thỏa cả hai; nếu không có, chỉnh lại tên hoặc cấu trúc API.
+3. **Sử dụng `@Override` và đúng phạm vi `public`.** Trình biên dịch sẽ kiểm tra phương thức triển khai có thực sự override hợp lệ không.
+4. **Tách quyền truy cập tổng quát và chuyên biệt.** Client làm việc với `AnimalFactory` chỉ được yêu cầu những gì `Animal` cung cấp; client cần `Dog` có thể sử dụng `DogFactory`.
+5. **Rà soát generic và wildcard.** Đặc biệt chú ý khi kiểu trả về là `List<T>`, `Map<K,V>`, `Optional<T>` hoặc các cấu trúc có tham số kiểu.
+6. **Xem xét phương thức cầu nối nếu viết công cụ reflection.** Bỏ qua hoặc xử lý riêng bridge method theo mục đích công cụ, tránh coi nó là một API nghiệp vụ độc lập.
+
+Một thiết kế có thể hoạt động đúng về mặt ngôn ngữ nhưng vẫn quá cụ thể với yêu cầu tương lai. Khi chọn kiểu trả về của interface công khai, hãy cân bằng giữa **độ chính xác mà client cần** và **khả năng của các bản triển khai**. Dùng kiểu đồng biến để hỗ trợ tính chuyên biệt, không buộc các bản triển khai khác phải trả về kiểu mà chúng không thể cung cấp.
+
+## 11. Bài tập kiểm tra
+
+**Câu 1.** `interface A { Number get(); }` và `class B implements A { public Integer get() { return 1; } }` có hợp lệ không?
+
+**Đáp án:** Có. `Integer` là kiểu con của `Number`. `B.get()` là override hợp lệ, và `B` chỉ cần một phương thức triển khai.
+
+**Câu 2.** Nếu `A a = new B();`, biểu thức `a.get()` có kiểu `Integer` hay `Number` tại thời điểm biên dịch?
+
+**Đáp án:** `Number` theo khai báo của `A`. Khi chạy, bản triển khai trong `B` trả đối tượng `Integer`; dynamic dispatch không thay đổi kiểu tĩnh của biểu thức.
+
+**Câu 3.** Vì sao `List<Dog> findAll()` không override hợp lệ `List<Animal> findAll()` dù `Dog` triển khai `Animal`?
+
+**Đáp án:** Vì generics của Java bất biến. `List<Dog>` không phải kiểu con của `List<Animal>`. Nếu phù hợp với mục đích chỉ đọc, interface có thể trả `List<? extends Animal>`.
+
+**Câu 4.** Có thể viết một lớp triển khai hai interface với `CharSequence value()` và `Serializable value()` bằng một phương thức `String value()` không?
+
+**Đáp án:** Có. `String` triển khai cả `CharSequence` và `Serializable`, nên đáp ứng cả hai hợp đồng.
+
+**Câu 5.** Vì sao một lớp không thể triển khai cùng lúc `String read()` và `Integer read()` từ hai interface bằng hai phương thức `read()` khác kiểu trả về?
+
+**Đáp án:** Java không cho overload chỉ khác kiểu trả về; không có một kiểu trả về cụ thể phù hợp cả hai lớp `final` không liên quan.
+
+**Câu 6.** Một interface khai báo `default CharSequence label()`. Lớp triển khai có thể ghi đè thành `public String label()` không?
+
+**Đáp án:** Có, vì `String` là kiểu con của `CharSequence`. Phương thức `default` vẫn là phương thức instance có thể được override.
+
+**Câu 7.** Reflection liệt kê hai phương thức tên `result` không tham số trên lớp có override đồng biến. Có chắc lập trình viên đã viết hai phương thức không?
+
+**Đáp án:** Không. Trình biên dịch có thể tạo bridge method. Kiểm tra `Method.isBridge()` và `Method.isSynthetic()` trước khi xem đó là hai thành viên nghiệp vụ độc lập.
+
+## Ghi nhớ
+
+Kiểu trả về đồng biến cho phép lớp triển khai hoặc interface con **thu hẹp kiểu trả về tham chiếu** trong một phương thức override mà vẫn tuân thủ hợp đồng của interface cha. Một bản triển khai trả `Dog` có thể đáp ứng interface trả `Animal` và interface trả `Dog`, nhưng client gọi qua interface tổng quát vẫn nhìn thấy kiểu trả về tổng quát tại thời điểm biên dịch. Hãy phân biệt tính đồng biến này với **tính bất biến của generic** và luôn kiểm tra trường hợp nhiều interface có chữ ký giống nhau. Đây là nền tảng từ Java 5 vẫn thiết thực khi thiết kế API, dùng `@Override`, wildcard và reflection trong Java hiện đại.
+
+### Tài liệu tham khảo
+
+- [Java Language Specification, mục 8.4.5 — Method Result](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.5): quy tắc return-type-substitutability và kiểu trả về của phương thức.
+- [Java Language Specification, mục 8.4.8.3 — Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3): yêu cầu đối với phương thức override.
+- [Java Language Specification, mục 9.4.1 — Inheritance and Overriding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1): phương thức của interface và quan hệ kế thừa.
+- [Java SE API — `java.lang.reflect.Method.isBridge()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html#isBridge()): nhận biết bridge method do compiler tạo.

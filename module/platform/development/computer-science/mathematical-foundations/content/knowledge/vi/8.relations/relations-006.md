@@ -1,471 +1,330 @@
 # Tính bắc cầu và cách kiểm tra
 
-Nếu một tác vụ phải hoàn thành trước tác vụ thứ hai, và tác vụ thứ hai phải hoàn thành trước tác vụ thứ ba, ta thường muốn suy ra quan hệ trước–sau giữa tác vụ đầu và tác vụ cuối. Nhưng không phải mọi quan hệ đều cho phép suy luận kiểu này. Hai người có một người quen chung chưa chắc quen nhau.
+Quan hệ giúp mô tả cách các đối tượng liên kết với nhau: một số chia hết cho số khác, một người là tổ tiên của người khác, một đỉnh có đường đi đến đỉnh khác, hoặc một tập hợp là tập con của tập hợp khác. Trong nhiều bài toán, ta cần biết liệu một quan hệ có giữ được tính chất khi ghép hai liên kết liên tiếp hay không. Tính chất đó được gọi là **tính bắc cầu**.
 
-Bài học thuộc chương **Quan hệ**, trong nền tảng toán học cho khoa học máy tính. Mục tiêu là định nghĩa chính xác tính bắc cầu, chứng minh hoặc bác bỏ nó và kiểm tra trên các quan hệ hữu hạn. Ta sẽ nối cách nhìn bằng lượng từ, tập cặp, đường đi và ma trận để làm rõ điều kiện đang được kiểm tra.
+Tính bắc cầu là một trong những thuộc tính cơ bản của quan hệ. Nó xuất hiện trong quan hệ thứ tự, quan hệ tương đương, quan hệ bao hàm, quan hệ chia hết và quan hệ đạt được trong đồ thị. Biết cách kiểm tra tính bắc cầu giúp ta xác minh một mô hình quan hệ, phát hiện thiếu liên kết và hiểu cấu trúc của dữ liệu.
 
-## 1. Định nghĩa tính bắc cầu
+## 1. Quan hệ trên một tập hợp
 
-Cho một quan hệ trên tập \(A\):
+Cho tập hợp \(A\). Một **quan hệ hai ngôi trên \(A\)** là một tập con của tích Descartes \(A\times A\):
 
 \[
 R\subseteq A\times A.
 \]
 
-Quan hệ \(R\) có **tính bắc cầu** khi:
+Nếu \((a,b)\in R\), ta có thể viết \(aRb\), nghĩa là \(a\) có quan hệ \(R\) với \(b\).
+
+Ví dụ, với \(A=\{1,2,3\}\), quan hệ nhỏ hơn có thể viết:
 
 \[
-\boxed{
+R=\{(1,2),(1,3),(2,3)\}.
+\]
+
+Ta có \(1R2\), \(1R3\), \(2R3\), nhưng không có \(3R1\). Mỗi cặp có thứ tự cho biết một liên kết có hướng từ đối tượng thứ nhất đến đối tượng thứ hai.
+
+Tính bắc cầu được xét cho quan hệ trên cùng một tập, vì kết quả của liên kết thứ nhất phải là đầu vào của liên kết thứ hai. Với quan hệ từ \(A\) đến \(B\), tức \(R\subseteq A\times B\), không thể mặc nhiên ghép hai cặp thành một chuỗi nếu chưa xác định thêm cấu trúc cho phép ghép.
+
+## 2. Định nghĩa tính bắc cầu
+
+Quan hệ \(R\) trên \(A\) được gọi là **bắc cầu** (transitive) nếu với mọi \(a,b,c\in A\):
+
+\[
+(aRb\land bRc)\rightarrow aRc.
+\]
+
+Viết bằng ký hiệu tập hợp:
+
+\[
 \forall a,b,c\in A,\quad
-(aRb\land bRc)\to aRc.
-}
+((a,b)\in R\land(b,c)\in R)\Rightarrow(a,c)\in R.
 \]
 
-Viết bằng tập cặp:
+Ý nghĩa: nếu \(a\) liên hệ với \(b\), và \(b\) liên hệ với \(c\), thì \(a\) phải liên hệ với \(c\).
+
+Có thể đọc định nghĩa theo ba bước:
+
+1. Chọn bất kỳ ba phần tử \(a,b,c\) trong \(A\).
+2. Nếu cả hai cặp \((a,b)\) và \((b,c)\) đều thuộc \(R\),
+3. thì cặp \((a,c)\) cũng phải thuộc \(R\).
+
+Điều kiện “nếu ... thì ...” rất quan trọng. Nếu không có hai cặp liên tiếp \((a,b)\) và \((b,c)\), trường hợp đó không vi phạm tính bắc cầu.
+
+## 3. Ví dụ về quan hệ bắc cầu
+
+### 3.1. Quan hệ nhỏ hơn hoặc bằng
+
+Trên tập số nguyên, xét quan hệ \(aRb\) khi \(a\le b\). Nếu:
 
 \[
-(a,b)\in R\land(b,c)\in R
-\quad\Longrightarrow\quad
-(a,c)\in R.
+a\le b\quad\text{và}\quad b\le c,
 \]
 
-Ý nghĩa: mỗi đường gồm hai bước liên tiếp trong quan hệ phải có liên hệ trực tiếp từ đầu đến cuối.
-
-```text
-a --R--> b --R--> c
-
-Tính bắc cầu yêu cầu: a --R--> c
-```
-
-Cả hai cạnh tiền đề phải nối qua **cùng một đối tượng \(b\)**. Có hai cặp bất kỳ trong quan hệ chưa đủ tạo nghĩa vụ bắc cầu.
-
-### 1.1. Đây là yêu cầu cho mọi bộ ba
-
-Không chỉ kiểm tra một bộ ba thuận tiện. Nếu có bất kỳ \((a,b,c)\) nào làm hai tiền đề đúng và kết luận sai, quan hệ không bắc cầu.
-
-Định nghĩa cũng không yêu cầu phải có đường hai bước. Khi không có bộ ba thỏa hai tiền đề, điều kiện kéo theo đúng do không có trường hợp vi phạm.
-
-## 2. Một ví dụ hữu hạn và một phản ví dụ
-
-Cho \(A=\{1,2,3\}\).
-
-### 2.1. Quan hệ bắc cầu
+thì theo tính chất bắc cầu của thứ tự số:
 
 \[
-R=\{(1,2),(2,3),(1,3)\}.
+a\le c.
 \]
 
-Đường hai bước duy nhất là \(1\to2\to3\), và cặp đầu–cuối \((1,3)\) đã có trong \(R\). Không có đường hai bước khác vì không cạnh nào đi ra từ \(3\) hoặc đi vào \(1\).
+Vì điều này đúng với mọi số nguyên \(a,b,c\), quan hệ \(\le\) là bắc cầu.
 
-Vậy \(R\) bắc cầu.
+### 3.2. Quan hệ chia hết
 
-### 2.2. Quan hệ không bắc cầu
+Trên tập số nguyên dương, định nghĩa \(aRb\) khi \(a\mid b\), nghĩa là tồn tại số nguyên \(k\) sao cho \(b=ak\).
+
+Giả sử \(a\mid b\) và \(b\mid c\). Khi đó tồn tại \(k,l\) sao cho:
 
 \[
-S=\{(1,2),(2,3)\}.
+b=ak,\qquad c=bl.
 \]
 
-Ta có:
+Thay biểu thức thứ nhất vào biểu thức thứ hai:
 
 \[
-(1,2)\in S,
-\qquad
-(2,3)\in S,
+c=(ak)l=a(kl).
 \]
 
-nhưng:
+Vì \(kl\) là số nguyên, suy ra \(a\mid c\). Do đó quan hệ chia hết trên các số nguyên dương là bắc cầu.
+
+### 3.3. Quan hệ tập con
+
+Trên một họ các tập hợp, xét quan hệ \(XRY\) khi \(X\subseteq Y\). Nếu:
 
 \[
-(1,3)\notin S.
+X\subseteq Y\quad\text{và}\quad Y\subseteq Z,
 \]
 
-Bộ ba \((1,2,3)\) là một **nhân chứng vi phạm tính bắc cầu**.
+thì mọi phần tử của \(X\) đều thuộc \(Y\), và mọi phần tử của \(Y\) đều thuộc \(Z\). Vì vậy \(X\subseteq Z\), nên quan hệ tập con là bắc cầu.
 
-Khi báo một quan hệ không bắc cầu, nên nêu đủ ba điều này. Chỉ nói “thiếu cặp \((1,3)\)” chưa đủ nếu chưa có hai cạnh tiền đề đòi hỏi cặp đó.
+### 3.4. Quan hệ “là tổ tiên của”
 
-## 3. Không được yêu cầu ba đối tượng phân biệt
+Nếu \(a\) là tổ tiên của \(b\), và \(b\) là tổ tiên của \(c\), thì \(a\) cũng là tổ tiên của \(c\). Vì vậy quan hệ tổ tiên (không tính một người là tổ tiên của chính mình) có tính bắc cầu.
 
-Định nghĩa lượng hóa mọi \(a,b,c\in A\), nên các đối tượng có thể trùng nhau.
+Ví dụ này thường hữu ích khi mô hình hóa cây phân cấp, cây thư mục hoặc cấu trúc phân cấp tổ chức.
+
+## 4. Phản ví dụ: quan hệ không bắc cầu
+
+Để chứng minh một quan hệ không bắc cầu, chỉ cần tìm một bộ ba \(a,b,c\) sao cho:
+
+\[
+aRb,\qquad bRc,\qquad \neg(aRc).
+\]
+
+Bộ ba như vậy là **phản ví dụ** đối với tính bắc cầu.
 
 Xét:
 
 \[
-A=\{1,2\},
-\qquad
-R=\{(1,2),(2,1)\}.
+A=\{1,2,3\},\qquad
+R=\{(1,2),(2,3)\}.
 \]
 
-Một người chỉ xét các bộ ba phân biệt có thể nghĩ không có gì cần kiểm tra. Nhưng:
+Ta có \(1R2\) và \(2R3\), nhưng \((1,3)\notin R\), tức không có \(1R3\). Vì vậy \(R\) không bắc cầu.
+
+Một ví dụ thực tế là quan hệ “đứng ngay trước” trong một hàng người. Nếu A đứng ngay trước B và B đứng ngay trước C, thì A không đứng ngay trước C. Quan hệ này không bắc cầu.
+
+Không cần kiểm tra mọi bộ ba để bác bỏ tính bắc cầu: một phản ví dụ là đủ. Ngược lại, muốn chứng minh một quan hệ bắc cầu, phải chứng minh điều kiện đúng với mọi bộ ba thuộc miền.
+
+## 5. Tính bắc cầu khác với các tính chất quan hệ khác
+
+Không nên nhầm tính bắc cầu với phản xạ hoặc đối xứng.
+
+| Tính chất | Điều kiện | Cách hiểu |
+|---|---|---|
+| Phản xạ | \(\forall a\in A,\ aRa\) | Mỗi phần tử liên hệ với chính nó |
+| Đối xứng | \(aRb\Rightarrow bRa\) | Đổi chỗ hai phần tử vẫn giữ quan hệ |
+| Phản đối xứng | \((aRb\land bRa)\Rightarrow a=b\) | Hai chiều cùng đúng chỉ khi hai phần tử bằng nhau |
+| Bắc cầu | \((aRb\land bRc)\Rightarrow aRc\) | Ghép hai liên kết liên tiếp vẫn có liên kết trực tiếp |
+
+Một quan hệ có thể bắc cầu mà không phản xạ. Chẳng hạn quan hệ nhỏ hơn nghiêm ngặt \(<\) trên số nguyên là bắc cầu, nhưng không có \(a<a\), nên không phản xạ.
+
+Một quan hệ có thể phản xạ và đối xứng nhưng không bắc cầu. Ví dụ trên \(A=\{1,2,3\}\), lấy:
 
 \[
-1R2\land2R1
+R=\{(1,1),(2,2),(3,3),(1,2),(2,1),(2,3),(3,2)\}.
 \]
 
-đòi \(1R1\), trong khi \((1,1)\notin R\). Vậy \(R\) không bắc cầu.
+Quan hệ này phản xạ và đối xứng, nhưng \(1R2\), \(2R3\) mà không có \(1R3\), nên không bắc cầu.
 
-Tương tự, đường \(2\to1\to2\) đòi \((2,2)\).
+Ngược lại, một quan hệ bắc cầu không nhất thiết đối xứng. Quan hệ \(\le\) là bắc cầu, nhưng \(2\le3\) không kéo theo \(3\le2\).
 
-### 3.1. Tính bắc cầu không mặc nhiên yêu cầu mọi vòng tự nối
+## 6. Cách kiểm tra một quan hệ hữu hạn
 
-Quan hệ ở mục 2.1 bắc cầu nhưng không chứa cặp \((1,1)\), \((2,2)\), \((3,3)\).
+Giả sử \(A\) hữu hạn và quan hệ \(R\subseteq A\times A\) được cho dưới dạng danh sách các cặp. Có thể kiểm tra tính bắc cầu bằng cách xét mọi bộ ba phần tử.
 
-Một cặp tự nối chỉ bị đòi bởi tính bắc cầu khi có hai cạnh tiền đề phù hợp, chẳng hạn chu trình hai bước. Yêu cầu mọi \((a,a)\) phải có mặt thuộc tính phản xạ, là một tính chất riêng.
+### 6.1. Thuật toán duyệt bộ ba
 
-## 4. Ví dụ chứng minh trên miền vô hạn
+Với mỗi cặp \((a,b)\in R\), tìm mọi cặp \((b,c)\in R\). Mỗi khi tìm thấy một cặp liên tiếp, kiểm tra xem \((a,c)\) có thuộc \(R\) hay không. Nếu thiếu, quan hệ không bắc cầu.
 
-### 4.1. Quan hệ không lớn hơn
-
-Trên \(\mathbb R\), định nghĩa \(aRb\iff a\le b\).
-
-Lấy \(a,b,c\in\mathbb R\) tùy ý. Nếu \(a\le b\) và \(b\le c\), tính chất thứ tự của số thực cho \(a\le c\). Do đó quan hệ bắc cầu.
-
-Quan hệ nhỏ hơn \(<\) cũng bắc cầu: \(a<b\) và \(b<c\) kéo theo \(a<c\). Điều đó không làm nó phản xạ, vì \(a<a\) luôn sai.
-
-### 4.2. Quan hệ chia hết trên số nguyên dương
-
-Định nghĩa \(aRb\) khi \(a\mid b\). Nếu \(a\mid b\), có \(k\in\mathbb Z\) sao cho \(b=ak\). Nếu \(b\mid c\), có \(\ell\in\mathbb Z\) sao cho \(c=b\ell\).
-
-Suy ra:
-
-\[
-c=b\ell=(ak)\ell=a(k\ell).
-\]
-
-Vì \(k\ell\in\mathbb Z\), ta có \(a\mid c\). Vậy quan hệ chia hết bắc cầu.
-
-Chứng minh dùng các phần tử tùy ý và định nghĩa chia hết. Không cần thử mọi bộ ba số, điều không thể hoàn thành bằng một phép liệt kê hữu hạn trên miền vô hạn.
-
-## 5. Những quan hệ trông gần nhau nhưng không bắc cầu
-
-### 5.1. Khoảng cách không quá một đơn vị
-
-Trên \(\mathbb Z\), đặt:
-
-\[
-aRb\iff |a-b|\le1.
-\]
-
-Ta có \(0R1\) và \(1R2\), nhưng \(0R2\) sai vì \(|0-2|=2>1\). Quan hệ không bắc cầu.
-
-Việc mỗi bước chỉ thay đổi ít không bảo đảm đầu và cuối vẫn đủ gần.
-
-### 5.2. Có kỹ năng chung
-
-Giả sử:
-
-- An chỉ có kỹ năng Java.
-- Bình có Java và Python.
-- Chi chỉ có Python.
-
-Nếu \(xRy\) nghĩa là hai người có ít nhất một kỹ năng chung, thì An liên hệ với Bình, Bình liên hệ với Chi, nhưng An không liên hệ với Chi.
-
-Hai liên hệ tiền đề có thể dựa trên hai kỹ năng khác nhau. Chúng không tạo được một kỹ năng chung cho hai đầu.
-
-### 5.3. Khác nhau
-
-Trên tập có ít nhất hai phần tử, quan hệ \(aRb\iff a\ne b\) không bắc cầu. Chọn \(a\ne b\):
-
-\[
-aRb\land bRa
-\]
-
-nhưng \(aRa\) sai. Phản ví dụ dùng đối tượng đầu và cuối trùng nhau.
-
-## 6. Tiêu chuẩn bằng phép hợp thành: R² nằm trong R
-
-Với quy ước đi quan hệ bên phải trước, đặt:
-
-\[
-R^2=R\circ R.
-\]
-
-Theo định nghĩa hợp thành:
-
-\[
-(a,c)\in R^2
-\iff
-\exists b\in A,\quad aRb\land bRc.
-\]
-
-Vì vậy:
-
-\[
-\boxed{R\text{ bắc cầu}\iff R^2\subseteq R.}
-\]
-
-**Chiều thuận:** nếu \((a,c)\in R^2\), có nhân chứng \(b\) tạo hai bước; tính bắc cầu cho \((a,c)\in R\).
-
-**Chiều ngược:** nếu \(aRb\) và \(bRc\), thì \((a,c)\in R^2\); bao hàm \(R^2\subseteq R\) cho \(aRc\).
-
-### 6.1. Không được thay bao hàm bằng đẳng thức
-
-Tính bắc cầu chỉ cần:
-
-\[
-R^2\subseteq R,
-\]
-
-không yêu cầu \(R^2=R\).
-
-Ví dụ, trên \(A=\{1,2\}\), quan hệ \(R=\{(1,2)\}\) không có đường hai bước, nên:
-
-\[
-R^2=\varnothing\subseteq R.
-\]
-
-Quan hệ bắc cầu nhưng \(R^2\ne R\).
-
-Nếu \(R\) vừa phản xạ vừa bắc cầu, khi đó có thêm \(R\subseteq R^2\): với \(aRc\), dùng \(aRa\) làm bước đầu rồi \(aRc\) làm bước sau. Khi ấy mới suy ra \(R^2=R\).
-
-## 7. Kiểm tra trực tiếp trên quan hệ hữu hạn
-
-Với tập \(A\) hữu hạn và tập cặp \(R\), có thể duyệt mọi bộ ba:
-
-```text
-function check_transitive(A, R):
+~~~text
+isTransitive(A, R):
     for each a in A:
         for each b in A:
             if (a, b) is in R:
                 for each c in A:
                     if (b, c) is in R and (a, c) is not in R:
-                        return false, (a, b, c)
+                        return false
+    return true
+~~~
 
-    return true, no_witness
-```
+Thuật toán trả về false ngay khi tìm thấy phản ví dụ. Nếu duyệt hết mà không tìm thấy trường hợp vi phạm, quan hệ là bắc cầu.
 
-Thuật toán không loại các trường hợp \(a=b\), \(b=c\) hoặc \(a=c\).
+Nếu \(n=|A|\), thuật toán duyệt tối đa \(n^3\) bộ ba. Khi kiểm tra thành viên của \(R\) có thời gian \(O(1)\) trung bình bằng tập băm, thời gian chạy là \(O(n^3)\). Nếu dùng danh sách tuyến tính để kiểm tra một cặp có thuộc \(R\) hay không, chi phí thành viên sẽ lớn hơn và cần tính thêm vào độ phức tạp.
 
-### 7.1. Vì sao kết quả Sai đáng tin cậy?
+### 6.2. Kiểm tra bằng các cặp trong quan hệ
 
-Chỉ trả Sai khi đã có:
+Có thể viết thuật toán trực tiếp hơn:
 
-\[
-(a,b)\in R,
-\quad(b,c)\in R,
-\quad(a,c)\notin R.
-\]
+~~~text
+isTransitive(R):
+    for each (a, b) in R:
+        for each (u, c) in R:
+            if u == b and (a, c) is not in R:
+                return false
+    return true
+~~~
 
-Bộ ba trả kèm chính là nhân chứng làm định nghĩa bắc cầu thất bại.
+Thuật toán chỉ xét các cặp thực sự thuộc \(R\). Nếu biểu diễn \(R\) bằng tập băm để kiểm tra \((a,c)\in R\), số phép kiểm tra cặp liên tiếp là tối đa \(|R|^2\). Cách này có thể hữu ích khi quan hệ thưa, tức có ít cặp so với \(|A|^2\).
 
-### 7.2. Vì sao kết quả Đúng đủ kết luận?
+Điều kiện \(u=b\) đảm bảo cặp thứ hai bắt đầu tại phần tử kết thúc của cặp thứ nhất. Khi đó hai cặp có dạng \((a,b)\) và \((b,c)\).
 
-Nếu thuật toán đi hết, mọi bộ ba trong \(A^3\) đã được xem xét. Không bộ ba nào có hai tiền đề đúng và kết luận sai. Do đó, điều kiện phổ dụng của tính bắc cầu đúng.
+## 7. Kiểm tra bằng ma trận quan hệ
 
-Đây là kiểm tra đầy đủ vì miền hữu hạn đã được duyệt hết. Chỉ kiểm tra một số bộ ba mẫu không có bảo đảm tương tự.
-
-### 7.3. Số trường hợp phải xét
-
-Nếu \(|A|=n\), có \(n^3\) bộ ba. Với phép kiểm tra thành viên có chi phí hằng số, cách duyệt này có thời gian chặn trên \(O(n^3)\); có thể dừng sớm khi gặp vi phạm.
-
-Một cách khác là duyệt các cặp cạnh có thể nối nhau và kiểm tra cạnh đầu–cuối. Dù chọn cách tổ chức nào, điều kiện toán học vẫn là \(R^2\subseteq R\).
-
-## 8. Kiểm tra bằng ma trận Boolean
-
-Đánh số các phần tử \(A=\{a_1,\ldots,a_n\}\). Ma trận quan hệ \(M\) được định nghĩa:
+Với \(A=\{a_1,\ldots,a_n\}\), biểu diễn quan hệ \(R\) bằng ma trận Boolean \(M\):
 
 \[
-M[i,j]=1\iff(a_i,a_j)\in R.
+M_{ij}=
+\begin{cases}
+1,&(a_i,a_j)\in R,\\
+0,&(a_i,a_j)\notin R.
+\end{cases}
 \]
 
-Ma trận Boolean của đường hai bước có ô:
+Ma trận cho biết có hay không một liên kết trực tiếp từ \(a_i\) đến \(a_j\).
+
+Tích Boolean của \(M\) với chính nó được định nghĩa:
 
 \[
-M^{[2]}[i,k]
-=\bigvee_{j=1}^{n}(M[i,j]\land M[j,k]).
+(M^2)_{ij}
+=\bigvee_{k=1}^{n}(M_{ik}\land M_{kj}).
 \]
 
-Ký hiệu \(M^{[2]}\) ở đây nhấn mạnh dùng phép nhân Boolean: “và” để nối cạnh, “hoặc” để chọn một trung gian.
+Phần tử \((M^2)_{ij}=1\) khi tồn tại ít nhất một \(a_k\) sao cho \(a_iRa_k\) và \(a_kRa_j\). Nói cách khác, \(M^2\) biểu diễn khả năng đi từ \(a_i\) đến \(a_j\) qua đúng hai liên kết.
 
-Quan hệ bắc cầu khi và chỉ khi:
+Do đó, quan hệ \(R\) bắc cầu khi và chỉ khi:
 
 \[
-\forall i,k,\quad M^{[2]}[i,k]\le M[i,k],
+M^2\le M
 \]
 
-với thứ tự \(0<1\). Mọi ô có đường hai bước phải đã là ô \(1\) trong ma trận quan hệ.
+theo từng phần tử, tức mọi vị trí bằng 1 trong \(M^2\) cũng phải bằng 1 trong \(M\). Có thể viết tương đương \(R\circ R\subseteq R\).
 
-### Ví dụ
+### 7.1. Ví dụ ma trận
 
-Với \(R=\{(1,2),(2,3),(1,3)\}\):
+Với \(A=\{1,2,3\}\) và \(R=\{(1,2),(2,3),(1,3)\}\), ma trận quan hệ là:
 
 \[
 M=
-\begin{pmatrix}
+\begin{bmatrix}
 0&1&1\\
 0&0&1\\
 0&0&0
-\end{pmatrix},
-\qquad
-M^{[2]}=
-\begin{pmatrix}
-0&0&1\\
-0&0&0\\
-0&0&0
-\end{pmatrix}.
+\end{bmatrix}.
 \]
 
-Ô \((1,3)\) của ma trận hai bước bằng \(1\), và ô tương ứng trong \(M\) đã bằng \(1\). Không có vi phạm.
+Liên kết hai bước \(1R2\) và \(2R3\) tạo ra đường đi hai bước từ 1 đến 3. Ma trận Boolean \(M^2\) có giá trị 1 tại vị trí \((1,3)\), và vị trí đó đã là 1 trong \(M\). Không có liên kết hai bước nào khác cần bổ sung, nên \(M^2\le M\) và quan hệ bắc cầu.
 
-Nếu bỏ cặp \((1,3)\) khỏi \(R\), ô này trong \(M\) trở thành \(0\), trong khi đường \(1\to2\to3\) vẫn tồn tại. Điều kiện bắc cầu thất bại.
+Nếu bỏ cặp \((1,3)\), phần tử \((M^2)_{13}\) vẫn bằng 1 nhưng \(M_{13}=0\). Điều kiện \(M^2\le M\) không còn đúng, đúng với phản ví dụ đã nêu.
 
-Nếu dùng phép nhân ma trận số nguyên thông thường trên ma trận \(0,1\), ô kết quả đếm số trung gian nối được. Chỉ cần ô đó dương để biết có đường hai bước; giá trị đếm không phải trực tiếp giá trị Boolean của quan hệ.
+## 8. Tính bắc cầu và đường đi trong đồ thị
 
-## 9. Cách nhìn bằng đường đi dài hơn
-
-Nếu \(R\) bắc cầu và có một đường gồm \(k\ge1\) cạnh:
+Xem quan hệ \(R\) như tập cạnh có hướng của một đồ thị. Cặp \((a,b)\in R\) là một cạnh từ \(a\) đến \(b\). Khi có hai cạnh liên tiếp:
 
 \[
-a_0Ra_1,
-\quad a_1Ra_2,
-\quad\ldots,
-\quad a_{k-1}Ra_k,
+a\rightarrow b\rightarrow c,
 \]
 
-thì:
+tính bắc cầu yêu cầu phải có cạnh trực tiếp:
 
 \[
-a_0Ra_k.
+a\rightarrow c.
 \]
 
-Có thể chứng minh theo độ dài đường:
+Điều này khác với khả năng đạt được bằng đường đi. Một đồ thị có thể có đường đi từ \(a\) đến \(c\) qua \(b\) mà không có cạnh trực tiếp \((a,c)\). Quan hệ “có đường đi từ \(a\) đến \(c\)” thường là bắc cầu, vì có thể ghép hai đường đi thành một đường đi dài hơn.
 
-- \(k=1\): cạnh đầu–cuối đã có trong giả thiết.
-- Nếu kết quả đúng với \(k\) cạnh, đường \(k+1\) cạnh cho \(a_0Ra_k\) theo giả thiết quy nạp và \(a_kRa_{k+1}\) ở cạnh cuối. Tính bắc cầu cho \(a_0Ra_{k+1}\).
+Ví dụ, nếu \(Reachable(a,b)\) nghĩa là tồn tại đường đi từ \(a\) đến \(b\), và \(Reachable(b,c)\), ta nối hai đường đi tại \(b\) để có đường đi từ \(a\) đến \(c\). Nếu quy ước đường đi có độ dài 0, quan hệ đạt được còn có tính phản xạ.
 
-Vì vậy, kiểm tra điều kiện hai bước là đủ để bảo đảm có cạnh rút gọn cho mọi đường hữu hạn có độ dài dương.
+Trong khi đó, quan hệ “có cạnh trực tiếp” không nhất thiết bắc cầu. Cạnh \(a\to b\) và \(b\to c\) không bắt buộc kéo theo cạnh \(a\to c\).
 
-### 9.1. Cạnh trực tiếp khác khả năng đi đến
+## 9. Bao đóng bắc cầu
 
-Trong đồ thị có các cạnh \(1\to2\), \(2\to3\), quan hệ “có cạnh trực tiếp” không bắc cầu nếu thiếu \(1\to3\).
+Nếu một quan hệ chưa bắc cầu, ta có thể thêm các cặp còn thiếu để thu được một quan hệ bắc cầu nhỏ nhất chứa quan hệ ban đầu. Quan hệ đó được gọi là **bao đóng bắc cầu** (transitive closure).
 
-Quan hệ “có đường đi độ dài ít nhất một” lại bắc cầu: ghép hai đường hữu hạn tạo một đường hữu hạn. Hai quan hệ mô tả hai loại thông tin khác nhau.
+Với quan hệ cạnh của đồ thị, bao đóng bắc cầu biểu diễn quan hệ có đường đi giữa các đỉnh. Nếu \(R\) là quan hệ cạnh trực tiếp, bao đóng bắc cầu chứa \((a,c)\) khi có một đường đi có độ dài ít nhất 1 từ \(a\) đến \(c\).
 
-Không nên kết luận quan hệ cạnh đã bắc cầu chỉ vì có thể đi qua nhiều cạnh để tới đích. Tính bắc cầu yêu cầu cặp đầu–cuối nằm trong chính quan hệ đang xét.
+Một thuật toán phổ biến để tính bao đóng bắc cầu là Warshall. Ý tưởng là lần lượt cho phép các đỉnh trung gian \(k\) được dùng trên đường đi:
 
-## 10. Kiểm tra tính chất khác với tạo bao đóng
+~~~text
+reach = adjacencyMatrix
+for k = 1 to n:
+    for i = 1 to n:
+        for j = 1 to n:
+            reach[i][j] =
+                reach[i][j] OR (reach[i][k] AND reach[k][j])
+~~~
 
-Kiểm tra bắc cầu trả lời:
+Sau khi xử lý hết các đỉnh trung gian, reach[i][j] cho biết có đường đi từ \(i\) đến \(j\) theo quy ước khởi tạo. Nếu muốn quan hệ đạt được phản xạ, khởi tạo thêm reach[i][i] = true cho mọi \(i\). Nếu chỉ muốn đường đi có ít nhất một cạnh, cần khởi tạo theo cạnh ban đầu và giữ đúng cách xử lý chu trình.
 
-> Quan hệ hiện tại đã có mọi cặp đầu–cuối bắt buộc chưa?
+Thuật toán Warshall có độ phức tạp thời gian \(O(n^3)\) và dùng ma trận \(O(n^2)\). Bao đóng bắc cầu hữu ích khi cần truy vấn lặp lại khả năng đạt được giữa nhiều cặp đỉnh.
 
-Tạo **bao đóng bắc cầu** trả lời:
+## 10. Tính bắc cầu trong các cấu trúc toán học
 
-> Cần bổ sung những cặp nào để có một quan hệ bắc cầu chứa quan hệ ban đầu và không thêm quá mức cần thiết?
+### 10.1. Quan hệ tương đương
 
-Một cách mô tả bao đóng là quan hệ chứa các cặp nối được bằng một đường độ dài ít nhất một.
+Một quan hệ tương đương phải đồng thời phản xạ, đối xứng và bắc cầu. Tính bắc cầu đảm bảo nếu \(a\) tương đương với \(b\), và \(b\) tương đương với \(c\), thì \(a\) và \(c\) cũng thuộc cùng lớp tương đương.
 
-Ví dụ, từ:
+Ví dụ, quan hệ “có cùng số dư khi chia cho 3” trên số nguyên là quan hệ tương đương. Nếu \(a\) có cùng số dư với \(b\), và \(b\) có cùng số dư với \(c\), thì \(a\) cũng có cùng số dư với \(c\).
 
-\[
-1\to2,\qquad2\to3,\qquad3\to4,
-\]
+### 10.2. Quan hệ thứ tự
 
-cần thêm:
+Quan hệ thứ tự bộ phận thường phải phản xạ, phản đối xứng và bắc cầu. Quan hệ \(\subseteq\) trên tập hợp là một ví dụ. Nếu \(A\subseteq B\) và \(B\subseteq C\), thì \(A\subseteq C\).
 
-\[
-1\to3,\qquad2\to4,\qquad1\to4.
-\]
+Tính bắc cầu giúp suy ra quan hệ giữa hai phần tử dù ta chỉ biết các liên kết qua một phần tử trung gian.
 
-Chỉ thêm một cặp vi phạm đầu tiên chưa chắc đã sửa xong toàn bộ quan hệ. Những cặp mới có thể tạo thêm đường hai bước cần xem xét.
+## 11. Những lỗi thường gặp
 
-Nếu còn muốn tính phản xạ, phải bổ sung các cặp \((a,a)\) cho mọi \(a\in A\). Bao đóng bắc cầu theo đường độ dài dương không tự chứa vòng tự nối cho một đỉnh không nằm trên chu trình.
+| Lỗi | Vì sao sai | Cách khắc phục |
+|---|---|---|
+| Chỉ kiểm tra một vài bộ ba rồi kết luận quan hệ bắc cầu | Tính bắc cầu yêu cầu đúng với mọi bộ ba | Dùng chứng minh tổng quát hoặc duyệt hết các bộ ba hữu hạn |
+| Cho rằng quan hệ có tính bắc cầu vì có đường đi | Đường đi hai bước không đồng nghĩa có cạnh trực tiếp | Phân biệt quan hệ cạnh trực tiếp với quan hệ đạt được |
+| Nhầm bắc cầu với phản xạ | Một tính chất xét chuỗi hai liên kết, tính chất kia xét \(aRa\) | Viết riêng công thức định nghĩa |
+| Bỏ sót cặp \((a,c)\) khi ghép \((a,b)\) và \((b,c)\) | Không kiểm tra kết luận của định nghĩa | Tìm cặp đầu và cuối tương ứng |
+| Kiểm tra thành viên bằng danh sách nhưng tính độ phức tạp như tập băm | Tra cứu tuyến tính không có chi phí \(O(1)\) | Nêu rõ cấu trúc dữ liệu biểu diễn \(R\) |
+| Dùng ma trận số học thông thường thay cho tích Boolean | Phép nhân/cộng số học không biểu diễn đúng điều kiện tồn tại trung gian | Dùng AND cho phép nhân và OR cho phép cộng |
+| Thêm cặp vào quan hệ mà không kiểm tra mục tiêu | Có thể thêm thừa hoặc chưa tạo bao đóng nhỏ nhất | Chỉ thêm các cặp được suy ra từ các đường đi cần thiết |
 
-## 11. Các trường hợp biên và tính chất độc lập
+## 12. Bài tập tự kiểm tra
 
-### 11.1. Quan hệ rỗng luôn bắc cầu
+**Câu 1.** Phát biểu định nghĩa tính bắc cầu bằng ký hiệu lượng từ và phép kéo theo.
 
-Không có hai cạnh tiền đề, nên không có bộ ba vi phạm:
+**Câu 2.** Cho \(A=\{1,2,3,4\}\) và \(R=\{(1,2),(2,3),(1,3),(3,4),(2,4)\}\). Quan hệ có bắc cầu không? Hãy kiểm tra các chuỗi liên kết có thể có.
 
-\[
-\varnothing^2=\varnothing\subseteq\varnothing.
-\]
+**Câu 3.** Cho \(R=\{(a,b),(b,c)\}\) trên tập \(\{a,b,c\}\). Cần thêm cặp nào để quan hệ bắc cầu? Sau khi thêm, quan hệ đã bắc cầu chưa?
 
-Điều này đúng trên mọi tập \(A\), kể cả \(A=\varnothing\).
+**Câu 4.** Vì sao quan hệ nhỏ hơn nghiêm ngặt \(<\) trên số nguyên là bắc cầu nhưng không phản xạ?
 
-### 11.2. Quan hệ chỉ có các cặp tự nối bắc cầu
+**Câu 5.** Một đồ thị có cạnh \(u\to v\) và \(v\to w\), nhưng không có cạnh \(u\to w\). Quan hệ cạnh trực tiếp có bắc cầu không? Quan hệ có đường đi có bắc cầu không?
 
-Với \(R\subseteq\{(a,a)\mid a\in A\}\), hai cạnh nối nhau nếu có chỉ đi qua cùng một phần tử. Cạnh đầu–cuối đã có. Tuy nhiên, \(R\) không nhất thiết phản xạ trên toàn \(A\) nếu thiếu vòng tại một phần tử.
+**Câu 6.** Với ma trận Boolean \(M\), điều kiện nào tương đương với tính bắc cầu của quan hệ?
 
-### 11.3. Quan hệ đầy đủ bắc cầu
+### Gợi ý đáp án
 
-Với \(R=A\times A\), mọi cặp đầu–cuối đều có mặt, nên mọi nghĩa vụ bắc cầu được đáp ứng.
+1. \(\forall a,b,c\in A,\ ((aRb\land bRc)\rightarrow aRc)\).
+2. Quan hệ bắc cầu: \(1R2\) và \(2R3\) cần \(1R3\), đã có; \(2R3\) và \(3R4\) cần \(2R4\), đã có; \(1R3\) và \(3R4\) cần \(1R4\), nhưng chưa có. Vì vậy quan hệ không bắc cầu.
+3. Cần thêm \((a,c)\). Khi đó không còn chuỗi hai liên kết nào thiếu cặp nối trực tiếp, nên quan hệ bắc cầu.
+4. Nếu \(a<b\) và \(b<c\), thì \(a<c\); nhưng không có số nguyên nào thỏa \(a<a\), nên quan hệ không phản xạ.
+5. Quan hệ cạnh trực tiếp không bắc cầu vì thiếu \((u,w)\). Quan hệ có đường đi là bắc cầu vì ghép hai đường đi tại \(v\) tạo đường đi từ \(u\) đến \(w\).
+6. \(M^2\le M\) theo từng phần tử, trong đó phép nhân ma trận là phép nhân Boolean.
 
-### 11.4. Thêm cạnh có thể làm mất tính bắc cầu
+## Kết luận
 
-Từ quan hệ rỗng bắc cầu trên \(\{1,2,3\}\), thêm hai cặp \((1,2),(2,3)\) nhưng chưa thêm \((1,3)\) sẽ tạo một quan hệ không bắc cầu.
-
-Ngược lại, thêm \((1,3)\) vào quan hệ hai cặp đó lại làm nó bắc cầu. Vì vậy, không thể suy tính bắc cầu chỉ từ việc một quan hệ lớn hơn hay nhỏ hơn quan hệ khác.
-
-### 11.5. Bắc cầu khác phản xạ và đối xứng
-
-Một quan hệ có thể bắc cầu mà không phản xạ, như \(<\). Một quan hệ có thể phản xạ và đối xứng mà không bắc cầu, như \(|a-b|\le1\) trên số nguyên.
-
-Muốn kết luận quan hệ tương đương, cần kiểm tra đầy đủ phản xạ, đối xứng và bắc cầu. Một hoặc hai tính chất không tự bảo đảm tính chất còn lại.
-
-## 12. Quy trình kiểm tra một quan hệ cụ thể
-
-1. Xác định tập \(A\) và toàn bộ định nghĩa của \(R\).
-2. Viết đúng điều kiện \((aRb\land bRc)\to aRc\).
-3. Nếu muốn chứng minh, lấy bộ ba tùy ý và dùng các giả thiết để suy ra cặp đầu–cuối.
-4. Nếu muốn bác bỏ, tìm hai cạnh nối nhau nhưng thiếu cạnh đầu–cuối.
-5. Với quan hệ hữu hạn, duyệt đủ các bộ ba hoặc tính \(R^2\) rồi kiểm tra bao hàm.
-6. Bao gồm các bộ ba có đối tượng lặp và các trường hợp rỗng.
-7. Nếu phát hiện vi phạm, báo bộ ba cụ thể để có thể kiểm chứng.
-
-Với miền vô hạn, kiểm tra một phần hữu hạn có thể tìm được phản ví dụ nhưng không đủ tự chứng minh tính bắc cầu trên toàn miền. Khi không có phản ví dụ, vẫn cần một lập luận tổng quát hoặc một cách kiểm tra đầy đủ được chứng minh phù hợp.
-
-## 13. Bài tập có lời giải
-
-### Bài 1: Tìm nhân chứng vi phạm
-
-Trên \(A=\{a,b,c\}\), cho \(R=\{(a,b),(b,c)\}\). Vì sao \(R\) không bắc cầu?
-
-**Lời giải:** \((a,b)\) và \((b,c)\) có mặt, nhưng \((a,c)\) không có. Bộ ba \((a,b,c)\) làm hai tiền đề đúng và kết luận sai.
-
-### Bài 2: Bộ ba có lặp
-
-Trên \(A=\{a,b\}\), cho \(R=\{(a,b),(b,a)\}\). Chỉ xét ba đối tượng phân biệt có đủ không?
-
-**Lời giải:** không. Bộ ba \((a,b,a)\) đòi \((a,a)\), nhưng cặp ấy thiếu. Quan hệ không bắc cầu dù miền chỉ có hai phần tử.
-
-### Bài 3: Quan hệ không có đường hai bước
-
-Trên \(A=\{1,2,3\}\), cho \(R=\{(1,2)\}\). Quan hệ có bắc cầu không?
-
-**Lời giải:** có. Không có cạnh bắt đầu từ \(2\), nên không có hai cạnh nối nhau. Ta có \(R^2=\varnothing\subseteq R\).
-
-### Bài 4: Có cần R² = R không?
-
-Một người cho rằng \(R^2\ne R\) đủ kết luận \(R\) không bắc cầu. Hãy bác bỏ.
-
-**Lời giải:** quan hệ ở bài 3 có \(R^2=\varnothing\ne R\) nhưng vẫn bắc cầu. Tiêu chuẩn đúng là \(R^2\subseteq R\).
-
-### Bài 5: Một phần tử cô lập
-
-Trên \(A=\{1,2,3\}\), cho \(R=\{(1,1),(1,2),(2,2)\}\). Quan hệ có bắc cầu không? Có phản xạ trên \(A\) không?
-
-**Lời giải:** có bắc cầu: các đường nối trong \(\{1,2\}\) đều có cạnh đầu–cuối, còn \(3\) không tạo đường nào. Không phản xạ trên toàn \(A\) vì thiếu \((3,3)\).
-
-### Bài 6: Khoảng cách giới hạn
-
-Trên \(\mathbb Z\), đặt \(aRb\iff |a-b|\le2\). Tìm một phản ví dụ cho tính bắc cầu.
-
-**Lời giải:** \(0R2\) và \(2R4\), nhưng \(0R4\) sai vì \(4>2\). Bộ ba \((0,2,4)\) là nhân chứng.
-
-### Bài 7: Thêm một cặp đã đủ chưa?
-
-Từ các cạnh \(1\to2\), \(2\to3\), \(3\to4\), thêm \(1\to3\) đã bảo đảm bắc cầu chưa?
-
-**Lời giải:** chưa. Đường \(2\to3\to4\) vẫn đòi \(2\to4\), và đường \(1\to3\to4\) đòi \(1\to4\). Phải kiểm tra toàn bộ quan hệ sau khi thêm.
-
-### Bài 8: Chi phí kiểm tra
-
-Nếu quan hệ được lưu bằng ma trận Boolean trên tập \(n\) phần tử, tại sao cách duyệt mọi bộ ba có chặn thời gian \(O(n^3)\)?
-
-**Lời giải:** có \(n^3\) bộ ba chỉ số và mỗi lần kiểm tra đọc một số cố định các ô ma trận. Dừng sớm có thể giúp một đầu vào cụ thể, nhưng chặn trên của cách duyệt vẫn là bậc ba.
-
-## 14. Điều cần giữ khi kiểm tra bắc cầu
-
-Tính bắc cầu yêu cầu mọi đường hai bước trong quan hệ có cặp đầu–cuối ngay trong chính quan hệ đó. Tiêu chuẩn tương đương là \(R^2\subseteq R\), và một phản ví dụ phải chỉ rõ hai cặp có mặt cùng một cặp bắt buộc bị thiếu.
-
-Hãy xét cả đối tượng trùng nhau và các trường hợp không có đường nối. Với quan hệ hữu hạn, kiểm tra đầy đủ có thể trả một nhân chứng vi phạm; với miền vô hạn, chứng minh tổng quát cần đi từ bộ ba tùy ý và định nghĩa của quan hệ. Cách phân biệt này giúp tránh nhầm sự gần nhau, có liên hệ gián tiếp và tính bắc cầu thực sự.
+Quan hệ \(R\) trên \(A\) bắc cầu khi mọi chuỗi \(aRb\) và \(bRc\) đều kéo theo \(aRc\). Ta có thể chứng minh tính chất này bằng lập luận tổng quát, bác bỏ nó bằng một phản ví dụ, hoặc kiểm tra một quan hệ hữu hạn bằng cách duyệt các bộ ba hay dùng tích Boolean của ma trận quan hệ. Tính bắc cầu là nền tảng của quan hệ tương đương, quan hệ thứ tự và khả năng đạt được trong đồ thị; phân biệt cạnh trực tiếp với đường đi giúp tránh nhiều nhầm lẫn khi mô hình hóa thuật toán.

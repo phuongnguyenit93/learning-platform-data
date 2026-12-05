@@ -1,292 +1,574 @@
 # Cây đệ quy không cân bằng và các đường đi có độ sâu khác nhau
 
-Khi phân tích thuật toán chia để trị, ta thường vẽ cây đệ quy: mỗi nút là một lời gọi, các nút con là những bài toán nhỏ hơn được tạo ra từ lời gọi đó. Với phép chia cân bằng, các nhánh thường có độ sâu gần bằng nhau. Nhưng nhiều thuật toán tạo ra các bài toán con có kích thước khác nhau; một số nhánh kết thúc sớm, trong khi nhánh khác tiếp tục sâu hơn.
+Khi giải một hệ thức truy hồi bằng cây đệ quy, ta thường vẽ các lời gọi con thành những nhánh xuất phát từ một lời gọi gốc. Với cây cân bằng, các nhánh thường có kích thước và độ sâu gần nhau nên việc cộng chi phí theo từng mức khá trực quan. Nhưng nhiều thuật toán tạo ra cây không cân bằng: một nhánh có thể tiếp tục rất sâu trong khi nhánh khác dừng sớm; các bài toán con cũng có thể có kích thước khác nhau. Khi đó, không thể giả định mọi lá nằm ở cùng một mức hoặc nhân chi phí của một nhánh với số nhánh một cách máy móc.
 
-Trong trường hợp này, chỉ biết độ sâu của một đường đi hoặc chỉ đếm số mức của cây là chưa đủ để kết luận thời gian chạy. Cần xem **chi phí tại mỗi nút, số nút ở từng mức, kích thước các bài toán con và độ sâu của mọi đường đi**. Bài học này trình bày cách đọc cây đệ quy không cân bằng, cộng chi phí theo mức và phân tích các thuật toán có đường đi dài ngắn khác nhau.
+Bài học này thuộc chương **Giải truy hồi** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module học cách phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Việc đánh giá còn kết hợp cận dưới, độ khó bài toán, thuật toán song song, chi phí vào/ra và đo thực nghiệm. Bài học tập trung vào cách đọc cây đệ quy không cân bằng, xác định đường ngắn nhất và dài nhất, cộng chi phí ở các mức có độ sâu khác nhau, rồi phân biệt tổng thời gian tuần tự với đường găng trong tính toán song song.
 
 ## 1. Cây đệ quy biểu diễn điều gì?
 
-Xét một thuật toán giải bài toán kích thước \(n\). Mỗi lời gọi có thể:
+Một hệ thức truy hồi mô tả chi phí của một bài toán thông qua chi phí của các bài toán con. Cây đệ quy biểu diễn quá trình khai triển đó:
 
-- Thực hiện một lượng công việc trực tiếp \(g(n)\).
-- Sinh ra một hoặc nhiều lời gọi con có kích thước \(n_1,n_2,\ldots,n_k\).
-- Dừng tại trường hợp cơ sở khi kích thước đủ nhỏ.
+- Gốc biểu diễn bài toán ban đầu có kích thước \(n\).
+- Mỗi nút biểu diễn một lời gọi hoặc một bài toán con.
+- Các nút con biểu diễn những bài toán được tạo ra từ nút cha.
+- Mỗi nút có một chi phí cục bộ, tức công việc thực hiện tại nút đó ngoài các lời gọi con.
+- Lá biểu diễn các bài toán dừng ở điều kiện cơ sở.
 
-Hệ thức truy hồi tổng quát có dạng:
+Nếu lời gọi kích thước \(n\) tạo ra các bài toán con kích thước \(n_1,\ldots,n_k\) và thực hiện chi phí cục bộ \(g(n)\), truy hồi thời gian tuần tự có dạng:
 
 \[
-T(n)=\sum_{i=1}^{k}T(n_i)+g(n)
+T(n)=g(n)+\sum_{i=1}^{k}T(n_i).
 \]
 
-với các điều kiện cơ sở được xác định riêng. Nếu số nhánh hoặc kích thước bài toán con thay đổi theo dữ liệu, số \(k\) và các \(n_i\) cũng có thể thay đổi.
-
-Trong cây đệ quy:
-
-- Gốc là lời gọi ban đầu với kích thước \(n\).
-- Mỗi nút trong biểu diễn một lời gọi chưa kết thúc.
-- Cạnh nối một lời gọi với lời gọi con do nó tạo ra.
-- Nút lá là lời gọi đạt trường hợp cơ sở.
-- Độ sâu của nút là số cạnh từ gốc đến nút đó.
-- Độ cao của cây là độ sâu lớn nhất của một nút lá.
-
-Nếu \(g(m)\) là chi phí trực tiếp tại nút có kích thước \(m\), tổng thời gian có thể được tính bằng:
+Trong cây, tổng thời gian chính là tổng chi phí cục bộ của tất cả nút, cộng chi phí tại các lá:
 
 \[
-T(n)=\sum_{v\in\text{nút trong}}g(\operatorname{size}(v))
-+\sum_{v\in\text{lá}}T_{\mathrm{base}}(v)
+T(n)=\sum_{v\in\mathcal{T}(n)}g(\operatorname{size}(v))
++\sum_{\ell\in\operatorname{Leaves}(\mathcal{T}(n))}T_{\mathrm{base}}(\ell).
 \]
 
-Công thức nhắc ta rằng tổng chi phí phụ thuộc toàn bộ nút của cây, không chỉ nhánh sâu nhất.
+Ở đây \(\mathcal{T}(n)\) là cây lời gọi được tạo từ đầu vào kích thước \(n\). Nếu chi phí lá đã được tính trong \(g\), không cộng lần thứ hai.
 
-## 2. Độ sâu các đường đi có thể khác nhau
+Điểm quan trọng là **các nút không nhất thiết có cùng độ sâu**. Một nhánh có thể dừng sớm trong khi nhánh khác tiếp tục chia nhỏ. Ta cần cộng chi phí của mọi nút thực sự xuất hiện, thay vì giả định tất cả nhánh kéo dài đến cùng một mức.
 
-Một cây đệ quy không cân bằng có thể có các đường đi từ gốc đến lá dài ngắn khác nhau. Một nhánh có thể nhanh chóng chạm trường hợp cơ sở, trong khi nhánh khác tiếp tục tạo bài toán con.
+## 2. Cây cân bằng và cây không cân bằng
 
-Có ba đại lượng cần phân biệt:
-
-- **Độ sâu nhỏ nhất:** số bước ít nhất từ gốc đến một lá.
-- **Độ sâu lớn nhất:** số bước nhiều nhất từ gốc đến một lá, cũng là độ cao của cây.
-- **Độ sâu trung bình có trọng số:** trung bình độ sâu của lá theo trọng số hoặc xác suất gắn với chúng, nếu bài toán cần đại lượng trung bình.
-
-Độ sâu lớn nhất thường quyết định số khung lời gọi đệ quy có thể đồng thời tồn tại trên một luồng thực thi tuần tự. Nhưng nó không tự quyết định tổng thời gian. Một cây có độ sâu \(O(\log n)\) vẫn có thể có \(\Theta(n)\) hoặc nhiều nút; một cây có độ sâu \(\Theta(n)\) cũng có thể chỉ là một chuỗi gồm \(\Theta(n)\) nút.
-
-Ví dụ đơn giản:
-
-- Một cây chỉ có một nhánh con ở mỗi nút, dài \(n\), có độ sâu \(\Theta(n)\) và \(\Theta(n)\) nút.
-- Một cây nhị phân cân bằng có độ sâu \(\Theta(\log n)\) nhưng có thể có \(\Theta(n)\) nút nếu có \(\Theta(n)\) lá.
-
-Do đó, hãy tính tổng công việc của cây sau khi xác định độ sâu và cấu trúc phân nhánh.
-
-## 3. Cộng chi phí theo từng mức
-
-Gọi \(W_d\) là tổng chi phí trực tiếp của tất cả nút ở độ sâu \(d\):
+Một cây đệ quy cân bằng thường có các bài toán con ở mỗi mức có kích thước gần nhau. Ví dụ:
 
 \[
-W_d=\sum_{\substack{v:\operatorname{depth}(v)=d}}g(\operatorname{size}(v))
+T(n)=2T(n/2)+\Theta(n).
 \]
 
-Nếu độ sâu lớn nhất là \(H\), tổng chi phí là:
+Mỗi nút không phải lá tạo hai bài toán con có kích thước xấp xỉ một nửa. Các đường từ gốc đến lá có độ dài gần bằng nhau, khoảng \(\log_2 n\).
+
+Một cây không cân bằng có thể có:
+
+- Các bài toán con với kích thước rất khác nhau.
+- Các nhánh kết thúc ở những mức khác nhau.
+- Một đường đi sâu hơn nhiều so với những đường còn lại.
+- Chi phí cục bộ khác nhau theo kích thước từng nút.
+
+Ví dụ:
 
 \[
-T(n)=\sum_{d=0}^{H}W_d
+T(n)=T(n-1)+T(1)+\Theta(n).
 \]
 
-Cách tính này thường dễ hơn việc khai triển từng nhánh riêng lẻ. Quy trình là:
+Một nhánh tiếp tục với kích thước \(n-1\), nhánh còn lại dừng ngay ở kích thước 1. Cây có dạng một nhánh dài kèm theo nhiều lá ngắn ở các mức khác nhau.
 
-1. Xác định kích thước bài toán ở mỗi nút.
-2. Tính chi phí trực tiếp của nút.
-3. Cộng chi phí của các nút cùng độ sâu.
-4. Tìm số mức và xử lý những nhánh đã kết thúc sớm.
-5. Cộng chi phí các mức để được tổng thời gian.
+Không cân bằng không đồng nghĩa luôn có thời gian lớn hơn cây cân bằng. Kết quả còn phụ thuộc số nhánh, kích thước bài toán con, chi phí cục bộ và số mức mà các nhánh tiếp tục.
 
-Nếu mỗi mức có chi phí không vượt quá \(O(n)\) và có \(O(\log n)\) mức, tổng thời gian không vượt quá \(O(n\log n)\). Để kết luận \(\Theta(n\log n)\), còn cần chứng minh có \(\Omega(\log n)\) mức mà tổng chi phí ở mỗi mức đủ lớn, hoặc đưa ra một cận dưới tương đương.
+## 3. Độ sâu nhỏ nhất và lớn nhất
 
-Không được mặc định mỗi mức luôn có chi phí bằng nhau. Trong cây không cân bằng, một số nhánh có thể đã dừng, nên tổng chi phí ở các mức gần đáy có thể giảm.
+Trong cây có các lá ở nhiều mức, cần phân biệt:
 
-## 4. Ví dụ: chia thành hai phần có tỷ lệ khác nhau
+- **Độ sâu nhỏ nhất của lá:** số cạnh ít nhất từ gốc đến một lá.
+- **Độ sâu lớn nhất của lá:** số cạnh nhiều nhất từ gốc đến một lá, cũng là chiều cao của cây.
+- **Độ sâu của một nút:** số cạnh từ gốc đến nút đó.
 
-Xét thuật toán chia bài toán kích thước \(n\) thành hai bài toán con gần bằng \(n/3\) và \(2n/3\), sau đó thực hiện công việc tuyến tính để kết hợp kết quả:
+Nếu đếm số nút thay vì số cạnh, mọi độ sâu tăng thêm 1; khác biệt hằng số này không làm thay đổi lớp tiệm cận.
+
+Độ sâu lớn nhất thường chi phối số khung ngăn xếp cực đại trong đệ quy tuần tự, nếu mỗi khung có kích thước hằng số. Độ sâu nhỏ nhất cho biết có nhánh kết thúc sớm đến mức nào. Cả hai không thay thế được việc đếm tổng số nút.
+
+### 3.1. Độ sâu theo tỉ lệ giảm kích thước
+
+Nếu một nhánh từ kích thước \(n\) chuyển sang kích thước gần \(an\), với hằng số \(0<a<1\), sau \(k\) bước kích thước xấp xỉ:
 
 \[
-T(n)=T(\lfloor n/3\rfloor)
-+T(n-\lfloor n/3\rfloor)+\Theta(n)
+na^k.
 \]
 
-Giả sử các lời gọi có kích thước không quá 2 là trường hợp cơ sở. Hai kích thước con có tổng bằng \(n\), nhưng không bằng nhau khi \(n\) không chia hết cho 3 hoặc khi tỷ lệ chia khác nhau.
-
-### 4.1. Độ sâu của nhánh ngắn và nhánh dài
-
-Nếu luôn đi theo nhánh nhỏ hơn, kích thước giảm gần theo hệ số \(1/3\). Đường đi này chạm trường hợp cơ sở sau \(\Theta(\log_3 n)\) bước.
-
-Nếu luôn đi theo nhánh lớn hơn, kích thước giảm gần theo hệ số \(2/3\). Đường đi này cần \(\Theta(\log_{3/2}n)\) bước.
-
-Hai độ sâu có hằng số khác nhau, nhưng đều thuộc \(\Theta(\log n)\). Vì vậy cây không cân bằng ở từng nút, nhưng chiều cao tổng thể vẫn là logarithmic.
-
-### 4.2. Chi phí ở một mức
-
-Ở một mức mà tất cả các nút vẫn còn lớn hơn trường hợp cơ sở, tổng kích thước bài toán của các nút ở mức đó vẫn là \(n\). Lý do là mỗi nút chia kích thước \(m\) thành hai phần có tổng đúng \(m\).
-
-Nếu chi phí trực tiếp tại mỗi nút là \(\Theta(m)\), tổng chi phí ở mức đó là:
+Nhánh dừng khi kích thước không vượt quá hằng số \(c\):
 
 \[
-W_d=\Theta\left(\sum_{v\text{ ở mức }d}\operatorname{size}(v)\right)
-=\Theta(n)
-\]
-
-Trước khi nhánh ngắn nhất chạm trường hợp cơ sở, có \(\Theta(\log n)\) mức như vậy. Do đó tổng chi phí có cận dưới \(\Omega(n\log n)\).
-
-Mặt khác, mọi nhánh đều giảm kích thước ít nhất theo một tỷ lệ hằng số khi \(n\) đủ lớn, nên chiều cao cây là \(O(\log n)\). Tổng kích thước các nút ở bất kỳ mức nào không vượt quá \(n\), vì những nhánh đã dừng không sinh thêm nút. Chi phí mỗi mức là \(O(n)\), do đó tổng chi phí là \(O(n\log n)\).
-
-Kết hợp hai cận:
-
-\[
-T(n)=\Theta(n\log n)
-\]
-
-Ví dụ cho thấy các đường đi có thể dài khác nhau mà tổng thời gian vẫn có cùng bậc với cây cân bằng.
-
-## 5. Ví dụ: quicksort và các mức độ lệch khác nhau
-
-Quicksort chọn một phần tử làm chốt, phân hoạch các phần tử còn lại thành hai nhóm rồi sắp xếp đệ quy hai nhóm. Gọi \(k\) là số phần tử ở một phía của chốt. Kích thước hai bài toán con là \(k\) và \(n-k-1\).
-
-Hệ thức cho một lần phân hoạch là:
-
-\[
-T(n)=T(k)+T(n-k-1)+\Theta(n)
-\]
-
-với \(0\leq k\leq n-1\) và trường hợp cơ sở kích thước 0 hoặc 1.
-
-### 5.1. Phân hoạch gần cân bằng
-
-Nếu chốt thường chia dãy thành hai phần gần bằng nhau, cây đệ quy có độ sâu \(\Theta(\log n)\). Tổng kích thước các đoạn ở một mức không vượt quá \(n\), và chi phí phân hoạch của các đoạn đang hoạt động có tổng \(O(n)\).
-
-Có \(\Theta(\log n)\) mức, do đó:
-
-\[
-T(n)=\Theta(n\log n)
-\]
-
-### 5.2. Phân hoạch lệch cực đại
-
-Nếu chốt luôn là phần tử nhỏ nhất hoặc lớn nhất, một phía có 0 phần tử và phía kia có \(n-1\) phần tử:
-
-\[
-T(n)=T(0)+T(n-1)+\Theta(n)
-\]
-
-Bỏ qua chi phí hằng của nhánh rỗng:
-
-\[
-T(n)=T(n-1)+\Theta(n)
-\]
-
-Khai triển:
-
-\[
-T(n)=\Theta(n)+\Theta(n-1)+\cdots+\Theta(1)
+na^k\leq c.
 \]
 
 Suy ra:
 
 \[
-T(n)=\Theta(n^2)
+k\geq\frac{\log(n/c)}{\log(1/a)}
+=\Theta(\log n).
 \]
 
-Cây lúc này gần như một đường thẳng: mỗi mức chỉ có một bài toán lớn tiếp tục, nhưng kích thước giảm một đơn vị. Độ sâu là \(\Theta(n)\), và chi phí ở các mức giảm dần từ \(n\) xuống 1.
+Hằng số \(a\) càng gần 1 thì đường đi có thể càng dài, dù vẫn thuộc \(\Theta(\log n)\) khi \(a\) là hằng số nhỏ hơn 1.
 
-### 5.3. Cây có nhánh nông và nhánh sâu
+### 3.2. Độ sâu khi giảm một lượng cố định
 
-Trong thực tế, các lần phân hoạch không nhất thiết đều cân bằng hoặc đều lệch cực đại. Một số nhánh có thể kết thúc sớm, trong khi các nhánh khác tiếp tục sâu. Cây có thể chứa cả lá ở độ sâu nhỏ và lá ở độ sâu lớn.
-
-Để phân tích một lần chạy cụ thể, cần xem các giá trị \(k\) ở từng nút. Để phân tích trường hợp xấu nhất, lấy cách phân hoạch gây tổng chi phí lớn nhất. Để phân tích kỳ vọng của quicksort ngẫu nhiên, phải tính kỳ vọng theo cách chọn chốt hoặc theo phân bố thứ tự đầu vào đã nêu. Không thể lấy một cây bất kỳ rồi gọi nó là cây trung bình.
-
-## 6. Một đường đi dài không luôn đồng nghĩa với tổng thời gian lớn
-
-Độ sâu lớn nhất cho biết số lời gọi lồng nhau tối đa, nhưng tổng thời gian còn phụ thuộc số lượng nút và chi phí tại từng nút.
-
-Xét hai cây có cùng độ sâu \(H\):
-
-- Cây A chỉ có một nút con tiếp tục ở mỗi mức. Tổng số nút là \(\Theta(H)\).
-- Cây B có nhiều nhánh ở mỗi mức. Tổng số nút có thể lớn hơn rất nhiều, thậm chí theo hàm mũ của \(H\) nếu mỗi nút liên tục sinh hai con và không có nhánh nào dừng sớm.
-
-Ngược lại, một cây có nhiều lá nông có thể chứa nhiều nút dù không có đường đi quá dài.
-
-Vì vậy, không nên suy ra tổng thời gian chỉ từ độ sâu lớn nhất. Cần biết số nút ở mỗi mức hoặc tổng chi phí của tất cả nút.
-
-Một cận tổng quát hữu ích là:
+Nếu nhánh tiếp tục với kích thước \(n-c\), trong đó \(c>0\) là hằng số, số bước đến kích thước cơ sở là:
 
 \[
-T(n)\leq (H+1)\cdot \max_{0\leq d\leq H}W_d
+\frac{n}{c}+O(1)=\Theta(n).
 \]
 
-Nếu \(H=O(\log n)\) và mỗi \(W_d=O(n)\), suy ra \(T(n)=O(n\log n)\). Cận này là cận trên; muốn có cận dưới, phải chứng minh đủ nhiều mức có chi phí ít nhất \(\Omega(n)\) hoặc tính trực tiếp một phần cây có tổng chi phí tương ứng.
+Vì vậy, trong một cây không cân bằng, một nhánh giảm theo tỉ lệ có thể có độ sâu logarit, trong khi một nhánh khác giảm theo lượng cố định có thể có độ sâu tuyến tính.
 
-## 7. Đếm số nút và số lá
+## 4. Ví dụ 1: cây dạng lược có một nhánh dài
 
-Trong cây đệ quy, số lá giúp hiểu có bao nhiêu bài toán cơ sở được giải. Tuy nhiên, số lá không luôn bằng kích thước đầu vào; quan hệ đó phụ thuộc cách chia.
-
-Nếu mỗi nút trong là nút nhị phân có đúng hai con, cây nhị phân đầy đủ thỏa:
+Xét truy hồi:
 
 \[
-L=I+1
+T(n)=T(n-1)+T(1)+\Theta(n),\qquad T(1)=\Theta(1).
 \]
 
-Trong đó \(L\) là số lá và \(I\) là số nút trong. Tổng số nút là:
+Mỗi lời gọi kích thước \(n>1\) tạo:
+
+1. Một lời gọi con kích thước \(n-1\).
+2. Một lời gọi con kích thước 1, dừng ngay.
+3. Chi phí cục bộ \(\Theta(n)\).
+
+Ta có thể hình dung cây:
+
+~~~text
+T(n)
+├── T(1)          lá ở độ sâu 1
+└── T(n - 1)
+    ├── T(1)      lá ở độ sâu 2
+    └── T(n - 2)
+        ├── T(1)  lá ở độ sâu 3
+        └── ...
+            └── T(1)
+~~~
+
+Các lá không nằm cùng một mức. Một lá dừng sau một cạnh; nhánh lớn nhất tiếp tục đến kích thước 1 sau \(\Theta(n)\) bước.
+
+### 4.1. Đếm số nút
+
+Mỗi mức không phải lá tạo thêm hai lời gọi: một lời gọi cơ sở và một lời gọi tiếp tục. Có khoảng \(n\) mức tiếp tục, nên tổng số nút là \(\Theta(n)\).
+
+Có thể lập truy hồi cho số lời gọi \(C(n)\):
 
 \[
-N=I+L=2L-1
+C(n)=C(n-1)+C(1)+1.
 \]
 
-Do đó, nếu có \(\Theta(n)\) lá, số nút cũng là \(\Theta(n)\). Nếu mỗi nút có chi phí hằng số, tổng chi phí là \(\Theta(n)\).
-
-Nếu cây có nút chỉ sinh một con, hoặc số con thay đổi, công thức trên không còn áp dụng trực tiếp. Khi đó, hãy đếm số cạnh: với một cây có \(N\) nút, tổng số cạnh luôn là \(N-1\). Nếu \(d(v)\) là số con của nút \(v\), ta có:
+Vì \(C(1)=1\), ta có:
 
 \[
-\sum_{v\text{ là nút trong}}d(v)=N-1
+C(n)=C(n-1)+2=\Theta(n).
 \]
 
-Quan hệ này giúp kiểm tra số nút và cấu trúc cây, nhưng để tính thời gian vẫn cần cộng chi phí tại các nút.
+### 4.2. Cộng chi phí theo đường dài
 
-## 8. Định lý Master và giới hạn của nó
-
-Định lý Master cổ điển thường áp dụng cho truy hồi có dạng:
+Chi phí cục bộ tại các nút trên nhánh dài lần lượt là:
 
 \[
-T(n)=aT(n/b)+f(n)
+\Theta(n),\Theta(n-1),\ldots,\Theta(2).
 \]
 
-với số nhánh \(a\), tỷ lệ chia \(b\) và kích thước các bài toán con bằng nhau hoặc có dạng tương đương theo giả định của định lý.
-
-Với cây không cân bằng như:
+Các lá cơ sở có tổng chi phí \(\Theta(n)\), vì có \(\Theta(n)\) lá và mỗi lá tốn hằng số. Tổng thời gian:
 
 \[
-T(n)=T(n/3)+T(2n/3)+\Theta(n)
+T(n)=\Theta\left(
+n+(n-1)+\cdots+2+n
+\right).
 \]
 
-các bài toán con có kích thước khác nhau. Không nên áp dụng máy móc định lý Master bằng cách thay cả hai nhánh thành \(T(n/2)\). Có thể giải bằng cây đệ quy như phần trước hoặc dùng một định lý tổng quát hơn, chẳng hạn Akra–Bazzi, khi các điều kiện của định lý được thỏa mãn.
+Do:
 
-Với truy hồi có phân hoạch phụ thuộc dữ liệu như quicksort, cần xác định đang xét trường hợp xấu nhất, tốt nhất hay kỳ vọng. Một công thức duy nhất có thể cần phép cực đại, cực tiểu hoặc kỳ vọng trên các kích thước phân hoạch.
+\[
+\sum_{i=1}^{n}i=\frac{n(n+1)}{2}=\Theta(n^2),
+\]
 
-## 9. Phân tích bộ nhớ của cây không cân bằng
+nên:
 
-Cây đệ quy cũng giúp phân tích bộ nhớ, nhưng cần phân biệt bộ nhớ của toàn bộ cây với số khung lời gọi đồng thời.
+\[
+\boxed{T(n)=\Theta(n^2).}
+\]
 
-Trong thực thi đệ quy tuần tự:
+Độ sâu lớn nhất là \(\Theta(n)\), còn các lá phụ có độ sâu từ 1 đến \(\Theta(n)\). Ví dụ này cho thấy phải cộng chi phí của các nút trên nhánh dài và các nhánh ngắn, chứ không thể giả định toàn bộ cây có cùng độ sâu.
 
-- Stack giữ các lời gọi trên một đường đi hiện tại.
-- Khi một lời gọi con kết thúc, khung của nó có thể được giải phóng trước khi xử lý nhánh tiếp theo.
-- Vì vậy, bộ nhớ stack thường tỷ lệ với độ sâu lớn nhất, không phải tổng số nút của cây.
+## 5. Ví dụ 2: chia thành hai phần không bằng nhau
 
-Nếu mỗi khung lời gọi dùng \(O(1)\) bộ nhớ, stack là \(O(H)\). Cây có độ sâu \(O(\log n)\) thường cần stack \(O(\log n)\); cây lệch thành chuỗi độ sâu \(O(n)\) có thể cần stack \(O(n)\).
+Xét truy hồi:
 
-Với thực thi song song, nhiều nhánh có thể chạy đồng thời. Khi đó, bộ nhớ đỉnh có thể bao gồm khung lời gọi và dữ liệu tạm của nhiều nhánh cùng lúc. Nếu mỗi nhánh cấp phát một vùng dữ liệu riêng, tổng bộ nhớ có thể phụ thuộc số nhánh đang hoạt động và chính sách lập lịch.
+\[
+T(n)=T(\lfloor n/3\rfloor)
++T(n-\lfloor n/3\rfloor)+\Theta(n),
+\]
 
-Ngoài stack, phải tính các mảng phụ, bản sao đầu vào, bộ đệm và kết quả trung gian. Độ sâu cây chỉ là một phần của phân tích không gian.
+với các bài toán kích thước nhỏ hơn một ngưỡng cố định là trường hợp cơ sở.
 
-## 10. Quy trình giải truy hồi bằng cây không cân bằng
+Để đơn giản, giả sử với \(n\) đủ lớn, mỗi nút chia thành hai phần có kích thước gần \(n/3\) và \(2n/3\). Các kích thước con cộng lại bằng kích thước cha.
 
-Khi gặp một truy hồi có các bài toán con không cùng kích thước, hãy làm theo các bước:
+### 5.1. Độ sâu của các đường đi
 
-1. **Viết đầy đủ truy hồi.** Liệt kê từng kích thước con, chi phí tại nút và trường hợp cơ sở.
-2. **Kiểm tra tiến triển.** Mỗi bài toán con phải nhỏ hơn bài toán cha đủ để cuối cùng đạt trường hợp cơ sở.
-3. **Vẽ vài mức đầu.** Ghi kích thước tại từng nút để nhận ra nhánh nông, nhánh sâu và số nhánh.
-4. **Tìm cận chiều cao.** Dùng tỷ lệ giảm của nhánh lớn nhất để chặn độ sâu tối đa.
-5. **Tìm cận cho chi phí mỗi mức.** Cộng \(g(m)\) của các nút cùng độ sâu; chú ý những nhánh đã kết thúc.
-6. **Đếm nút hoặc lá nếu cần.** Dùng cấu trúc cây để tính số lời gọi và chi phí trường hợp cơ sở.
-7. **Cộng chi phí toàn cây.** Tính \(\sum_d W_d\), không chỉ lấy chi phí của một đường đi.
-8. **Chứng minh cả cận trên và cận dưới.** Cận trên giới hạn mọi mức; cận dưới xác định đủ mức hoặc đủ nút có chi phí đáng kể.
-9. **Phân tích riêng bộ nhớ.** Dùng độ sâu để ước lượng stack và tính thêm dữ liệu tạm hoặc nhánh chạy đồng thời.
-10. **Xác định loại bảo đảm.** Nêu rõ kết quả là tốt nhất, xấu nhất, trung bình hay kỳ vọng theo lựa chọn ngẫu nhiên.
+Đường ngắn hơn liên tục chọn nhánh nhỏ, kích thước giảm gần theo:
 
-## 11. Bài tập tự luyện
+\[
+n,\frac n3,\frac n9,\ldots
+\]
 
-1. Một thuật toán chia \(n\) thành hai bài toán con kích thước gần \(n/3\) và \(2n/3\), rồi thực hiện \(\Theta(n)\) thao tác kết hợp. Hãy xác định cận độ sâu của nhánh ngắn nhất và dài nhất.
-2. Với truy hồi \(T(n)=T(\lfloor n/3\rfloor)+T(n-\lfloor n/3\rfloor)+\Theta(n)\), hãy giải thích vì sao tổng kích thước các nút ở một mức chưa kết thúc vẫn không vượt quá \(n\).
-3. Quicksort luôn chọn chốt nhỏ nhất. Hãy viết truy hồi, mô tả cây và tính tổng chi phí.
-4. Một cây đệ quy có độ sâu \(O(\log n)\), mỗi nút có chi phí hằng số. Vì sao chưa thể kết luận tổng thời gian là \(O(\log n)\)?
-5. Một cây có nhiều lá ở độ sâu nhỏ và một số lá ở độ sâu lớn. Đại lượng nào quyết định stack của thực thi đệ quy tuần tự? Đại lượng nào quyết định tổng thời gian?
-6. Giải thích vì sao định lý Master cổ điển không áp dụng trực tiếp cho truy hồi có hai nhánh kích thước \(n/3\) và \(2n/3\).
-7. So sánh bộ nhớ đỉnh khi hai nhánh được chạy tuần tự và khi chúng được chạy đồng thời.
+Số bước đến kích thước hằng số là khoảng:
 
-Cây đệ quy không cân bằng cần được phân tích bằng toàn bộ cấu trúc của nó. Độ sâu lớn nhất cho biết đường đi dài nhất và thường giúp ước lượng stack; tổng thời gian được xác định bằng cách cộng chi phí tại mọi nút hoặc theo từng mức. Khi các đường đi có độ sâu khác nhau, việc xác định rõ kích thước nhánh, số nút, chi phí cục bộ và những nhánh đã kết thúc giúp ta giải truy hồi chính xác và chọn đúng loại bảo đảm.
+\[
+\log_3 n=\Theta(\log n).
+\]
+
+Đường dài hơn liên tục chọn nhánh lớn:
+
+\[
+n,\frac{2n}{3},\left(\frac23\right)^2n,\ldots
+\]
+
+Số bước đến kích thước hằng số là khoảng:
+
+\[
+\log_{3/2}n=\Theta(\log n).
+\]
+
+Hai đường có độ sâu khác nhau về hệ số, nhưng cùng bậc \(\Theta(\log n)\). Các lá vẫn có thể xuất hiện ở nhiều mức khác nhau vì nhánh nhỏ đạt ngưỡng cơ sở sớm hơn nhánh lớn.
+
+### 5.2. Chi phí tại một mức
+
+Ở mỗi nút kích thước \(x\), hai bài toán con có kích thước cộng lại xấp xỉ \(x\). Vì vậy, trước khi các nhánh kết thúc, tổng kích thước các bài toán ở cùng một mức được bảo toàn gần bằng \(n\).
+
+Chi phí cục bộ của một nút kích thước \(x\) là \(\Theta(x)\). Tổng chi phí của các nút ở một mức đầy đủ là:
+
+\[
+\sum_{\text{nút }v\text{ ở mức }d}\Theta(\operatorname{size}(v))
+=\Theta(n).
+\]
+
+Ta có \(\Theta(\log n)\) mức mà mọi nhánh còn lớn hơn ngưỡng cơ sở. Vì vậy, chỉ riêng các mức này đã đóng góp:
+
+\[
+\Omega(n\log n).
+\]
+
+Mặt khác, tổng kích thước các nút đang hoạt động ở bất kỳ mức nào không vượt quá \(n\), do các bài toán con phân hoạch dữ liệu cha. Chi phí mỗi mức là \(O(n)\), và chiều cao cây là \(O(\log n)\). Do đó tổng chi phí không vượt quá \(O(n\log n)\).
+
+Kết hợp hai phía:
+
+\[
+\boxed{T(n)=\Theta(n\log n).}
+\]
+
+Phân tích này dựa trên giả định công việc cục bộ tại mỗi nút là tuyến tính theo kích thước và hai bài toán con phân hoạch kích thước của cha. Nếu thuật toán sao chép dữ liệu, tạo phần giao nhau hoặc có chi phí cục bộ khác, phải điều chỉnh tổng kích thước theo đúng mô hình.
+
+## 6. Ví dụ 3: cây có độ sâu tuyến tính và các lá ở nhiều mức
+
+Một dạng tổng quát của cây lược có thể được mô tả bằng:
+
+\[
+T(n)=T(n-1)+T(1)+g(n).
+\]
+
+Khai triển:
+
+\[
+T(n)=T(1)+\sum_{i=2}^{n}\bigl(T(1)+g(i)\bigr).
+\]
+
+Nếu \(T(1)=\Theta(1)\), ta có:
+
+\[
+T(n)=\Theta\left(n+\sum_{i=2}^{n}g(i)\right).
+\]
+
+Kết quả phụ thuộc vào chi phí cục bộ \(g(i)\):
+
+| Chi phí tại nút \(g(i)\) | Tổng thời gian |
+|---|---:|
+| \(\Theta(1)\) | \(\Theta(n)\) |
+| \(\Theta(i)\) | \(\Theta(n^2)\) |
+| \(\Theta(i\log i)\) | \(\Theta(n^2\log n)\) |
+| \(\Theta(i^2)\) | \(\Theta(n^3)\) |
+
+Số nhánh và chiều cao cây không đủ để xác định thời gian. Cần cộng chi phí cục bộ ở tất cả các nút.
+
+## 7. Không được lấy độ sâu trung bình thay cho tổng chi phí
+
+Một cây có thể có nhiều lá nông và một số lá rất sâu. Độ sâu trung bình của lá có thể nhỏ hơn nhiều so với độ sâu cực đại. Tuy nhiên:
+
+- Thời gian tuần tự tính cả công việc của mọi nút, không chỉ đường trung bình.
+- Bộ nhớ ngăn xếp tuần tự thường phụ thuộc độ sâu cực đại, không phụ thuộc độ sâu trung bình.
+- Nếu đầu vào hoặc cách rẽ nhánh là ngẫu nhiên, độ sâu kỳ vọng cần được tính theo phân phối xác suất cụ thể.
+
+Ví dụ cây lược ở phần trước có nhiều lá xuất hiện dọc theo một nhánh dài. Một số lá rất nông, nhưng thuật toán vẫn phải xử lý nhánh dài để hoàn thành toàn bộ công việc. Lấy độ sâu trung bình của lá rồi nhân với một chi phí đại diện có thể không cho đúng tổng thời gian.
+
+## 8. Cộng chi phí theo mức khi các nhánh kết thúc khác thời điểm
+
+Đặt \(W_d\) là tổng chi phí cục bộ của các nút ở độ sâu \(d\):
+
+\[
+W_d=\sum_{v:\operatorname{depth}(v)=d}g(\operatorname{size}(v)).
+\]
+
+Tổng chi phí của cây là:
+
+\[
+T(n)=\sum_{d=0}^{H}W_d+T_{\mathrm{leaves}},
+\]
+
+trong đó \(H\) là độ sâu lớn nhất và \(T_{\mathrm{leaves}}\) là chi phí của các lời gọi cơ sở nếu chưa tính vào \(W_d\).
+
+Ở cây cân bằng, nhiều mức có cấu trúc gần giống nhau nên \(W_d\) thường có dạng dễ nhận diện. Ở cây không cân bằng:
+
+- Một số nhánh đã trở thành lá, nên không còn đóng góp chi phí đệ quy ở các mức sau.
+- Các nhánh chưa kết thúc vẫn tiếp tục tạo nút.
+- Số nút ở một mức có thể giảm hoặc tăng theo cách không đều.
+- Kích thước bài toán tại cùng một mức có thể rất khác nhau.
+
+Không nên giả định \(W_d\) giống nhau ở mọi mức. Hãy viết biểu thức cho tổng kích thước hoặc tổng chi phí ở mức đó rồi chặn trên và dưới.
+
+### 8.1. Cận trên theo chi phí lớn nhất mỗi mức
+
+Nếu có tối đa \(N_d\) nút ở mức \(d\), và chi phí cục bộ mỗi nút không vượt quá \(G_d\), thì:
+
+\[
+W_d\leq N_dG_d.
+\]
+
+Đây là một cận trên có thể hữu ích, nhưng thường còn thô. Nếu biết tổng kích thước các bài toán con ở mức đó, có thể chặn trực tiếp tổng chi phí chặt hơn.
+
+### 8.2. Cận dưới theo các mức còn đầy đủ
+
+Nếu mọi đường đi còn hoạt động đến mức \(d_0\), và tổng chi phí tại mỗi mức từ 0 đến \(d_0\) ít nhất là \(L(n)\), thì:
+
+\[
+T(n)\geq(d_0+1)L(n).
+\]
+
+Đây là cách chứng minh cận dưới thường dùng cho cây không cân bằng: tìm một đoạn các mức mà mọi nhánh chưa dừng và mỗi mức phải thực hiện một lượng công việc đáng kể.
+
+## 9. Độ sâu lớn nhất từ nhánh lớn nhất
+
+Giả sử mọi nút kích thước \(x\) tạo các bài toán con có kích thước không vượt quá \(\rho x\), với hằng số \(0<\rho<1\). Sau \(d\) mức, kích thước trên bất kỳ đường đi nào không vượt quá:
+
+\[
+n\rho^d.
+\]
+
+Khi \(n\rho^d\leq c\), mọi đường đi đã đến ngưỡng cơ sở. Suy ra:
+
+\[
+d\geq\frac{\log(n/c)}{\log(1/\rho)}.
+\]
+
+Vì vậy chiều cao là \(O(\log n)\).
+
+Ngược lại, nếu có một đường đi mà mỗi bước giữ lại ít nhất \(\sigma x\), với \(0<\sigma<1\), thì đường đó có thể kéo dài đến ít nhất \(\Omega(\log n)\) mức trước khi kích thước giảm xuống hằng số. Kết hợp hai lập luận có thể chứng minh chiều cao \(\Theta(\log n)\).
+
+Nếu nhánh lớn nhất chỉ giảm một lượng hằng số, chẳng hạn \(x-1\), chiều cao có thể là \(\Theta(n)\). Do đó, để tìm chiều cao, hãy theo dõi nhánh giữ lại bài toán lớn nhất qua mỗi bước.
+
+## 10. Số lá và số nút không quyết định riêng độ sâu
+
+Với một cây nhị phân đầy đủ, mỗi nút trong có đúng hai con, số nút trong \(I\) và số lá \(L\) thỏa:
+
+\[
+L=I+1.
+\]
+
+Do đó tổng số nút là:
+
+\[
+N=I+L=2L-1.
+\]
+
+Quan hệ này cho biết số nút khi biết số lá, nhưng không xác định chiều cao. Cùng một số lá có thể được sắp xếp thành cây gần cân bằng hoặc cây rất lệch.
+
+Ví dụ, cây nhị phân có \(L\) lá:
+
+- Nếu gần cân bằng, chiều cao có thể là \(\Theta(\log L)\).
+- Nếu có dạng lược, chiều cao có thể là \(\Theta(L)\).
+
+Vì vậy, khi phân tích thời gian bằng tổng số nút và bộ nhớ stack bằng chiều cao, không được suy ra một đại lượng từ đại lượng kia nếu chưa có điều kiện về hình dạng cây.
+
+## 11. Phân biệt tổng thời gian tuần tự và đường găng song song
+
+Trong thực thi tuần tự, nếu mọi lời gọi con đều được thực hiện, thời gian là tổng công việc của tất cả các nhánh:
+
+\[
+T_{\mathrm{seq}}(n)=g(n)+\sum_iT_{\mathrm{seq}}(n_i).
+\]
+
+Trong tính toán song song, nếu các lời gọi con độc lập và được chạy đồng thời, đường găng có truy hồi dạng:
+
+\[
+S(n)=s(n)+\max_iS(n_i),
+\]
+
+trong đó \(s(n)\) là phần công việc bắt buộc tuần tự tại nút hiện tại. Span \(S(n)\) đo thời gian tối thiểu theo phụ thuộc trong mô hình song song lý tưởng.
+
+Với \(p\) bộ xử lý, thời gian chạy có cận dưới:
+
+\[
+T_p(n)\geq
+\max\left(\frac{W(n)}{p},S(n)\right),
+\]
+
+trong đó \(W(n)\) là tổng công việc.
+
+Với cây không cân bằng, nhánh sâu nhất có thể trở thành đường găng và giới hạn mức tăng tốc. Dù các nhánh nông có thể hoàn tất sớm, bộ xử lý vẫn phải chờ nhánh dài nếu kết quả cuối cần tất cả nhánh.
+
+Đệ quy nhiều nhánh không tự động có nghĩa là chạy song song. Nếu mã gọi con thứ nhất và đợi trả về rồi mới gọi con thứ hai, thời gian tuần tự vẫn cộng hai chi phí con. Chỉ khi hệ thống thực sự tạo các tác vụ đồng thời mới dùng mô hình span với phép cực đại.
+
+## 12. Bộ nhớ ngăn xếp trong cây không cân bằng
+
+Với lời gọi con được thực hiện tuần tự, khung của lời gọi cha còn tồn tại trong khi một nhánh con chạy. Sau khi nhánh đó trả về, khung con được giải phóng trước khi nhánh kế tiếp đi sâu.
+
+Vì vậy, số khung ngăn xếp cực đại đi theo đường gốc đến lá sâu nhất:
+
+\[
+S_{\mathrm{stack}}(n)=\Theta(H(n))
+\]
+
+nếu mỗi khung có kích thước hằng số và \(H(n)\) là chiều cao cây.
+
+Ví dụ:
+
+- Cây chia \(n/3\) và \(2n/3\): chiều cao \(\Theta(\log n)\).
+- Cây lược có nhánh \(n-1\): chiều cao \(\Theta(n)\).
+- Cây duyệt dữ liệu dạng cây: chiều cao phụ thuộc hình dạng cây đầu vào.
+
+Nếu các nhánh được chạy song song, nhiều nhánh có thể cùng giữ trạng thái hoạt động. Khi đó bộ nhớ còn phụ thuộc số tác vụ đồng thời và dữ liệu trung gian, không chỉ chiều cao.
+
+## 13. Khi chi phí cục bộ không tỉ lệ với kích thước
+
+Không phải truy hồi nào cũng có \(g(n)=\Theta(n)\). Có thể gặp:
+
+\[
+T(n)=T(n_1)+T(n_2)+\Theta(1),
+\]
+
+hoặc:
+
+\[
+T(n)=T(n_1)+T(n_2)+\Theta(n\log n).
+\]
+
+Trong trường hợp đầu, chi phí ở mỗi nút là hằng số; tổng thời gian gần với số nút của cây. Trong trường hợp sau, nút gốc có thể tốn nhiều hơn các nút con, và tổng chi phí cần được tính theo kích thước từng nút.
+
+Một cây có chiều cao \(H\) và hệ số phân nhánh tối đa \(b\) có nhiều nhất:
+
+\[
+1+b+\cdots+b^H=O(b^H)
+\]
+
+nút. Đây chỉ là cận trên số nút. Nếu nhiều nhánh dừng sớm hoặc không tạo đủ \(b\) con, số nút thực tế có thể nhỏ hơn đáng kể.
+
+Để giải truy hồi, hãy xác định rõ:
+
+1. Chi phí cục bộ tại mỗi nút.
+2. Số lượng và kích thước các nút con.
+3. Số nút ở mỗi mức hoặc tổng số nút.
+4. Độ sâu lớn nhất và vị trí các lá.
+5. Chi phí cơ sở tại các lá.
+
+## 14. Làm tròn kích thước bài toán con
+
+Trong thuật toán thực tế, kích thước bài toán con thường là số nguyên. Công thức có thể chứa:
+
+\[
+\lfloor n/3\rfloor,\qquad
+\lceil2n/3\rceil.
+\]
+
+Các phép làm tròn làm thay đổi kích thước một lượng nhỏ. Khi \(n\) đủ lớn, nếu các tỉ lệ vẫn bị chặn bởi những hằng số nhỏ hơn 1, bậc tăng trưởng của chiều cao thường không thay đổi.
+
+Tuy nhiên, điều kiện cơ sở phải được chọn để mọi bài toán con thật sự nhỏ hơn bài toán cha. Ví dụ, nếu dùng phép làm tròn không phù hợp ở kích thước nhỏ, một nhánh có thể giữ nguyên kích thước và không kết thúc. Cần kiểm tra riêng các giá trị biên trước khi áp dụng lập luận tiệm cận.
+
+## 15. Cây đệ quy có chia sẻ bài toán con
+
+Một cây lời gọi giả định mỗi lần xuất hiện của bài toán con tạo ra một nút riêng. Nếu thuật toán dùng memoization, nhiều lời gọi có cùng trạng thái có thể dùng chung một kết quả đã tính. Khi đó cấu trúc tính toán thực tế gần với đồ thị có hướng không chu trình (DAG) hơn là cây đầy đủ.
+
+Ví dụ Fibonacci ngây thơ tạo nhiều nút tương ứng với cùng một giá trị fib(k). Khi lưu kết quả, mỗi trạng thái chỉ cần tính mới một lần. Số lần truy cập trạng thái vẫn có thể nhiều, nhưng số phép tính mới giảm.
+
+Khi phân tích thuật toán có memoization:
+
+- Đếm số trạng thái khác nhau cần tính.
+- Đếm số cạnh hoặc lần tra cứu giữa các trạng thái nếu chúng có chi phí đáng kể.
+- Tính bộ nhớ lưu bảng kết quả.
+- Phân tích độ sâu của đường gọi còn lại nếu vẫn dùng đệ quy.
+
+Không được cộng lặp chi phí của một trạng thái đã tính và tái sử dụng như thể nó được giải lại từ đầu.
+
+## 16. Chi phí vào/ra và phép đo thực nghiệm
+
+Chi phí tại mỗi nút của cây đệ quy có thể bao gồm đọc dữ liệu, ghi kết quả, cấp phát bộ nhớ hoặc trao đổi dữ liệu. Nếu một nút xử lý \(x\) phần tử nhưng phải đọc theo từng khối kích thước \(B\), số lần I/O có thể phụ thuộc vào:
+
+\[
+\left\lceil\frac{x}{B}\right\rceil.
+\]
+
+Trong mô hình RAM, thao tác đọc một phần tử thường được xem là hằng số. Trong mô hình I/O, số khối đọc/ghi mới là đại lượng quan trọng. Một cây đệ quy không cân bằng có thể tạo nhiều bài toán con nhỏ gây truy cập dữ liệu rời rạc; tổng số phép toán CPU không phản ánh đầy đủ chi phí I/O.
+
+Khi đo thực nghiệm, có thể ghi nhận:
+
+- Số lời gọi ở từng kích thước.
+- Số nút và số lá của cây lời gọi.
+- Độ sâu nhỏ nhất và lớn nhất của lá.
+- Tổng chi phí cục bộ theo từng mức.
+- Đỉnh stack, heap và lượng dữ liệu đang sống.
+- Số lần đọc/ghi khối nếu hệ thống cung cấp bộ đếm phù hợp.
+
+Đo lường giúp kiểm tra giả định về phân hoạch và chi phí nút. Tuy nhiên, dữ liệu thực nghiệm trên một số đầu vào không thay thế chứng minh cận cho mọi đầu vào hợp lệ.
+
+## 17. Quy trình giải một truy hồi bằng cây không cân bằng
+
+Khi cây có các đường đi khác độ sâu, hãy làm theo trình tự:
+
+1. **Viết truy hồi chính xác:** nêu kích thước từng bài toán con và chi phí cục bộ.
+2. **Xác định trường hợp cơ sở:** bảo đảm mọi nhánh đều tiến đến điều kiện dừng.
+3. **Vẽ vài mức đầu:** giữ riêng nhánh lớn, nhánh nhỏ và các nhánh kết thúc sớm.
+4. **Tìm đường ngắn nhất và dài nhất:** theo dõi quy tắc giảm kích thước trên từng đường.
+5. **Đếm số nút hoặc số lá:** nếu cần, dùng truy hồi số lời gọi hoặc quan hệ cây.
+6. **Tính chi phí theo mức:** đặt \(W_d\) là tổng chi phí các nút ở độ sâu \(d\).
+7. **Chứng minh cận trên:** chặn chi phí mỗi mức và chiều cao, hoặc chặn tổng chi phí trực tiếp.
+8. **Chứng minh cận dưới:** tìm nhiều mức mà mọi nhánh còn hoạt động, hoặc một tập nút bắt buộc có tổng chi phí lớn.
+9. **Cộng chi phí lá:** không bỏ các lời gọi cơ sở nếu chúng chưa được tính trong chi phí mức.
+10. **Tách thời gian và bộ nhớ:** thời gian tuần tự cộng mọi nút; stack đi theo đường sâu nhất; song song cần thêm work và span.
+11. **Kiểm tra giả định:** xác nhận kích thước con thật sự nhỏ hơn, các phần có phân hoạch hay chồng lấp, và chi phí cục bộ đúng với mô hình.
+
+## 18. Những lỗi thường gặp
+
+- **Giả định mọi lá ở cùng độ sâu:** cây không cân bằng có thể kết thúc ở nhiều mức.
+- **Lấy độ sâu lớn nhất nhân với chi phí gốc:** chi phí tại các nút con có thể giảm theo kích thước; cần cộng đúng chi phí từng nút.
+- **Chỉ phân tích nhánh dài nhất để suy ra tổng thời gian:** nhánh ngắn và các nhánh còn lại vẫn đóng góp công việc.
+- **Chỉ đếm số lá:** số lá không xác định chiều cao nếu không biết hình dạng cây.
+- **Dùng độ sâu trung bình để tính stack:** bộ nhớ ngăn xếp phụ thuộc độ sâu cực đại trong thực thi tuần tự.
+- **Cộng độ sâu các nhánh tuần tự:** các nhánh con không nhất thiết cùng tồn tại trên stack; stack đi theo một đường sâu nhất.
+- **Dùng phép cực đại cho thời gian tuần tự:** nếu mọi nhánh đều phải thực hiện, thời gian phải cộng chi phí của tất cả nhánh.
+- **Dùng phép cộng cho span của các nhánh chạy song song:** nếu các nhánh độc lập chạy đồng thời, span thường theo nhánh dài nhất cộng phần tuần tự tại nút.
+- **Bỏ qua chi phí cục bộ:** cùng một cây có thể có thời gian khác nhau khi \(g(n)\) thay đổi.
+- **Quên làm tròn và điều kiện cơ sở:** một bài toán con có thể không giảm ở kích thước nhỏ nếu công thức không được kiểm tra.
+- **Không xét bài toán con trùng lặp:** memoization có thể biến cây tính toán thành DAG và giảm số lần giải mới.
+
+## 19. Tự kiểm tra
+
+**Câu 1.** Cây đệ quy không cân bằng có đặc điểm gì?
+
+**Đáp án:** Các bài toán con có thể khác kích thước, các nhánh có thể dừng ở những mức khác nhau và độ sâu các đường từ gốc đến lá không nhất thiết bằng nhau.
+
+**Câu 2.** Trong truy hồi \(T(n)=T(n-1)+T(1)+\Theta(n)\), độ sâu lớn nhất là bao nhiêu?
+
+**Đáp án:** \(\Theta(n)\), vì nhánh kích thước \(n-1\) tiếp tục giảm từng đơn vị cho đến trường hợp cơ sở.
+
+**Câu 3.** Với truy hồi dạng \(T(n)=T(n/3)+T(2n/3)+\Theta(n)\), đường đi theo nhánh nhỏ và nhánh lớn có độ sâu thuộc bậc nào?
+
+**Đáp án:** Cả hai đều có độ sâu \(\Theta(\log n)\), nhưng hằng số khác nhau vì tỉ lệ giảm của hai nhánh khác nhau.
+
+**Câu 4.** Vì sao không thể chỉ lấy nhánh sâu nhất để tính tổng thời gian tuần tự?
+
+**Đáp án:** Vì mọi nhánh được thực hiện đều đóng góp công việc. Nhánh sâu nhất giúp xác định độ sâu hoặc stack, còn thời gian tuần tự phải cộng chi phí của tất cả nút.
+
+**Câu 5.** Nếu chi phí cục bộ ở nút kích thước \(i\) là \(\Theta(i)\) và các kích thước trên nhánh lược lần lượt là \(n,n-1,\ldots,1\), tổng chi phí trên nhánh là bao nhiêu?
+
+**Đáp án:** \(\Theta(n+(n-1)+\cdots+1)=\Theta(n^2)\).
+
+**Câu 6.** Trong thực thi tuần tự, bộ nhớ stack của cây lời gọi phụ thuộc đại lượng nào?
+
+**Đáp án:** Độ sâu lớn nhất của một đường gọi, nếu mỗi khung có kích thước hằng số. Nếu khung có kích thước thay đổi, phải cộng kích thước các khung trên đường đang hoạt động.
+
+**Câu 7.** Khi hai nhánh đệ quy chạy song song, cận dưới thời gian trên \(p\) bộ xử lý thường dùng những đại lượng nào?
+
+**Đáp án:** Tổng công việc \(W(n)\) và span \(S(n)\): \(T_p(n)\geq\max(W(n)/p,S(n))\).
+
+**Câu 8.** Memoization có thể thay đổi cây đệ quy như thế nào?
+
+**Đáp án:** Những trạng thái trùng lặp có thể dùng chung kết quả đã lưu, nên cấu trúc tính toán gần với DAG và mỗi trạng thái chỉ cần tính mới một lần; phải tính thêm chi phí tra cứu và bộ nhớ bảng.
+
+## Kết luận
+
+Cây đệ quy không cân bằng có thể chứa các đường đi với độ sâu khác nhau, vì kích thước các bài toán con và tốc độ giảm trên mỗi nhánh không giống nhau. Để giải truy hồi, cần tìm độ sâu nhỏ nhất và lớn nhất, đếm số nút, rồi cộng chi phí cục bộ của mọi nút theo từng mức. Nhánh sâu nhất thường quyết định stack của đệ quy tuần tự, nhưng không tự quyết định tổng thời gian; tổng thời gian phải tính mọi nhánh được thực hiện. Khi chuyển sang thực thi song song, cần phân biệt tổng công việc với span và tính thêm chi phí lập lịch, giao tiếp cùng bộ nhớ của các tác vụ đang sống. Cách phân tích theo nút, mức và đường đi giúp xử lý chính xác các truy hồi lệch, các nhánh dừng sớm và các thuật toán có phân hoạch không đều.

@@ -1,490 +1,402 @@
 # Ứng dụng logic vào điều kiện và đặc tả chương trình
 
-Điều kiện trong chương trình quyết định nhánh nào được thực hiện, đầu vào nào được chấp nhận và trạng thái nào được coi là hợp lệ. Đặc tả chương trình diễn đạt những bảo đảm mà mã nguồn phải đáp ứng. Logic giúp ta viết các điều kiện ấy chính xác và kiểm tra xem chúng có thật sự thể hiện ý định ban đầu hay không.
+Một yêu cầu phần mềm thường được diễn đạt bằng ngôn ngữ tự nhiên: “chỉ cho phép người dùng đã đăng nhập và có quyền truy cập”, “từ chối nếu tài khoản bị khóa hoặc số dư không đủ”, hay “kết quả phải không âm”. Nếu chuyển trực tiếp những câu này thành mã mà chưa phân tích logic, ta dễ đảo chiều điều kiện, bỏ sót trường hợp biên hoặc tạo ra yêu cầu mâu thuẫn.
 
-Một biểu thức điều kiện ngắn vẫn có thể sai vì đặt ngoặc không đúng, đảo điều kiện cần và đủ, thiếu một trường hợp hoặc đánh giá một phép toán ngoài miền. Ngược lại, một đặc tả có thể quá yếu: chương trình đáp ứng đúng câu đã viết nhưng hành vi vẫn không phù hợp nhu cầu.
+Logic mệnh đề cung cấp cách biểu diễn các điều kiện đúng hoặc sai và kết hợp chúng bằng những phép toán có quy tắc rõ ràng. Bài học này thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây dựng nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Việc vận dụng logic vào điều kiện và đặc tả chương trình giúp diễn đạt yêu cầu chính xác, kiểm tra tính nhất quán, lập luận về hành vi chương trình và hỗ trợ chứng minh tính đúng đắn.
 
-Bài học thuộc chương **Logic mệnh đề**, kết nối các phép phủ định, hội, tuyển, kéo theo và tương đương với điều kiện, tiền điều kiện, hậu điều kiện và bất biến. Mục tiêu là dùng logic để diễn đạt và lập luận, đồng thời hiểu những gì phải kiểm tra thêm khi chuyển công thức sang mã thực thi.
+## 1. Từ yêu cầu chương trình đến mệnh đề logic
 
-## 1. Từ trạng thái chương trình đến mệnh đề đúng/sai
+Trong logic mệnh đề, một **mệnh đề** là câu khẳng định có giá trị đúng hoặc sai. Ta thường đặt tên cho các mệnh đề đơn bằng các chữ \(P,Q,R\).
 
-Một điều kiện như:
+Trong chương trình, một phép so sánh như \(age\geq 18\) hoặc \(balance\geq amount\) có thể được xem là một mệnh đề nguyên tử sau khi trạng thái và các giá trị liên quan đã được xác định. Nếu muốn phát biểu tính chất cho mọi giá trị của một biến, chẳng hạn “mọi phần tử trong mảng đều không âm”, ta cần thêm vị từ và lượng từ của logic vị từ; không nên nhầm phát biểu đó với một mệnh đề đơn không có biến.
 
-```text
-x > 0
-```
+Ví dụ trong một hệ thống quản lý tài khoản:
 
-phụ thuộc vào giá trị x. Trước khi cố định x, nó là một điều kiện theo biến. Khi chương trình ở một trạng thái cụ thể có x đã xác định, điều kiện cho một kết quả đúng hoặc sai, miễn là phép so sánh có nghĩa trong kiểu và miền đang xét.
+- \(A\): người dùng đã xác thực.
+- \(R\): người dùng có quyền thực hiện thao tác.
+- \(E\): tài nguyên đang được bật.
 
-Ta có thể đặt tên cho các tính chất của trạng thái:
+Với một trạng thái cụ thể của hệ thống, mỗi mệnh đề trên có giá trị đúng hoặc sai. Yêu cầu “chỉ thực hiện thao tác khi người dùng đã xác thực, có quyền và tài nguyên đang bật” được biểu diễn:
 
-```text
-V: Dữ liệu yêu cầu hợp lệ.
-C: Hệ thống còn đủ sức chứa cho yêu cầu.
-O: Yêu cầu có quyền dùng ngoại lệ về sức chứa.
-P: Hệ thống đang tạm dừng tiếp nhận.
-```
+\[
+Allow = A \land R \land E.
+\]
 
-Các ký hiệu V, C, O, P là những mệnh đề về trạng thái và yêu cầu đang xét. Khi dữ liệu hoặc trạng thái thay đổi, các mệnh đề tương ứng có thể nhận giá trị khác.
+Biểu thức này đúng khi và chỉ khi cả ba điều kiện đều đúng. Nếu một điều kiện sai, thao tác không được cho phép.
 
-Trước khi kết hợp chúng, cần xác định ý nghĩa đủ rõ. Ví dụ, “hợp lệ” phải được định nghĩa bằng các tiêu chí cụ thể; chỉ đặt tên V không tự giải quyết việc kiểm tra dữ liệu.
+Phân rã yêu cầu thành các mệnh đề nguyên tử có hai lợi ích. Thứ nhất, mỗi điều kiện có thể được đặt tên và kiểm tra độc lập. Thứ hai, ta có thể dùng bảng chân trị và các luật tương đương để xem biểu thức có diễn đạt đúng yêu cầu hay không.
 
-## 2. Viết một chính sách bằng công thức có ngoặc rõ ràng
+## 2. Các phép toán logic thường dùng trong điều kiện
 
-Giả sử chính sách tiếp nhận là:
+Các phép toán logic kết hợp hoặc biến đổi giá trị đúng/sai. Trong mã nguồn, chúng thường tương ứng với các toán tử Boolean.
 
-> Chỉ tiếp nhận dữ liệu hợp lệ khi hệ thống không tạm dừng. Ngoài ra, yêu cầu phải có đủ sức chứa hoặc có quyền ngoại lệ về sức chứa. Quyền ngoại lệ không bỏ qua kiểm tra dữ liệu và không bỏ qua trạng thái tạm dừng.
+| Phép toán | Ký hiệu logic | Ý nghĩa | Cú pháp thường gặp |
+|---|---|---|---|
+| Phủ định | \(\neg P\) | Không \(P\) | **!p**, **not p** |
+| Hội | \(P \land Q\) | \(P\) và \(Q\) cùng đúng | **p && q**, **p and q** |
+| Tuyển | \(P \lor Q\) | Ít nhất một trong \(P,Q\) đúng | **p || q**, **p or q** |
+| Kéo theo | \(P \rightarrow Q\) | Nếu \(P\) đúng thì \(Q\) đúng | Thường biểu diễn bằng điều kiện hoặc kiểm tra hợp đồng |
+| Tương đương | \(P \leftrightarrow Q\) | \(P,Q\) có cùng giá trị chân trị | So sánh Boolean, hoặc hai phép kéo theo |
+
+### Bảng chân trị
+
+Bảng sau liệt kê kết quả của các phép hội, tuyển, kéo theo và tương đương với mọi tổ hợp giá trị của \(P\) và \(Q\).
+
+| \(P\) | \(Q\) | \(P\land Q\) | \(P\lor Q\) | \(P\rightarrow Q\) | \(P\leftrightarrow Q\) |
+|---|---|---|---|---|---|
+| Đúng | Đúng | Đúng | Đúng | Đúng | Đúng |
+| Đúng | Sai | Sai | Đúng | Sai | Sai |
+| Sai | Đúng | Sai | Đúng | Đúng | Sai |
+| Sai | Sai | Sai | Sai | Đúng | Đúng |
+
+Phủ định đảo giá trị chân trị: nếu \(P\) đúng thì \(\neg P\) sai, và ngược lại.
+
+Một điểm dễ nhầm là phép tuyển \(\lor\) trong logic thông thường mang nghĩa **bao hàm**: \(P\lor Q\) đúng khi một hoặc cả hai mệnh đề đúng. Nếu yêu cầu là “chính xác một trong hai”, cần dùng tuyển loại trừ:
+
+\[
+P \oplus Q = (P\lor Q)\land\neg(P\land Q).
+\]
+
+Ví dụ, “người dùng chọn thanh toán bằng thẻ hoặc ví điện tử” có thể cho phép chọn cả hai nếu hệ thống hỗ trợ kết hợp; nếu giao diện yêu cầu chỉ chọn đúng một phương thức, điều kiện phải diễn đạt bằng tuyển loại trừ \(P\oplus Q\).
+
+### Kéo theo và tương đương
+
+Mệnh đề \(P\rightarrow Q\) chỉ sai trong trường hợp \(P\) đúng nhưng \(Q\) sai. Khi \(P\) sai, mệnh đề kéo theo vẫn đúng theo định nghĩa logic. Đây là điểm quan trọng khi dùng kéo theo để diễn đạt hợp đồng.
+
+Ví dụ: “Nếu một giao dịch được chấp nhận thì số tiền phải dương”:
+
+\[
+Accepted \rightarrow AmountPositive.
+\]
+
+Phát biểu này không khẳng định rằng mọi giao dịch có số tiền dương đều được chấp nhận. Điều ngược lại là một mệnh đề khác:
+
+\[
+AmountPositive \rightarrow Accepted.
+\]
+
+Hai chiều kết hợp thành tương đương:
+
+\[
+Accepted \leftrightarrow AmountPositive.
+\]
+
+Chỉ dùng tương đương khi hai điều kiện thực sự cần bảo đảm lẫn nhau.
+
+## 3. Chuyển câu tiếng Việt thành biểu thức logic
+
+Khi đọc một yêu cầu, trước hết hãy xác định chính xác điều kiện nguyên tử và quan hệ giữa chúng. Một số cấu trúc ngôn ngữ thường gặp:
+
+| Cách diễn đạt | Biểu thức | Cách đọc |
+|---|---|---|
+| \(P\) và \(Q\) | \(P\land Q\) | Cả hai cùng phải đúng |
+| \(P\) hoặc \(Q\) | \(P\lor Q\) | Ít nhất một điều kiện đúng |
+| Không \(P\) | \(\neg P\) | \(P\) sai |
+| Nếu \(P\) thì \(Q\) | \(P\rightarrow Q\) | \(P\) là điều kiện đủ để yêu cầu \(Q\) |
+| \(P\) chỉ khi \(Q\) | \(P\rightarrow Q\) | \(Q\) là điều kiện cần của \(P\) |
+| \(P\) khi \(Q\) | \(Q\rightarrow P\) | \(Q\) xảy ra thì \(P\) phải đúng |
+| \(P\) khi và chỉ khi \(Q\) | \(P\leftrightarrow Q\) | Hai điều kiện tương đương |
+| Không \(P\) cũng không \(Q\) | \(\neg P\land\neg Q\) | Cả hai đều sai |
+
+Hai cụm “\(P\) chỉ khi \(Q\)” và “\(P\) khi \(Q\)” rất dễ bị đảo. Hãy thử kiểm tra bằng câu hỏi: nếu \(P\) xảy ra thì \(Q\) có bắt buộc phải xảy ra không? Nếu có, biểu thức là \(P\rightarrow Q\).
+
+Ví dụ:
+
+- “Chỉ người dùng đã xác thực mới được tải báo cáo” đặt \(D\) là “người dùng tải báo cáo” và \(A\) là “người dùng đã xác thực”. Điều kiện cần là \(D\rightarrow A\).
+- “Người dùng có thể tải báo cáo nếu đã xác thực và có quyền” có thể được mô tả bằng điều kiện cho phép \(A\land R\), nếu yêu cầu định nghĩa rằng hai điều kiện đó đủ để cấp quyền tải.
+- “Tài khoản bị khóa hoặc mật khẩu sai thì từ chối đăng nhập” với \(L\) là tài khoản bị khóa và \(W\) là mật khẩu sai, điều kiện từ chối là \(L\lor W\).
+
+Nếu câu yêu cầu có từ mơ hồ như “hoặc”, “được phép”, “có thể” hay “chỉ khi”, cần xác định ý nghĩa nghiệp vụ trước khi viết biểu thức. Ký hiệu toán học làm rõ một cách hiểu đã chọn; nó không tự quyết định thay người viết yêu cầu.
+
+## 4. Biểu thức logic trong mã điều kiện
+
+Trong nhiều ngôn ngữ lập trình, điều kiện của **if**, **while**, toán tử điều kiện và các phép kiểm tra hợp lệ đều được tính thành giá trị Boolean.
+
+| Logic | Ví dụ mã | Ý nghĩa |
+|---|---|---|
+| \(P\land Q\) | **p && q** | Chỉ đúng khi cả **p** và **q** đúng |
+| \(P\lor Q\) | **p || q** | Đúng khi ít nhất một điều kiện đúng |
+| \(\neg P\) | **!p** | Đảo giá trị Boolean |
+| \(P\rightarrow Q\) | **if (p) { assert(q); }** | Khi **p** đúng, kiểm tra hoặc bảo đảm **q** |
+| \(P\leftrightarrow Q\) | **p == q** với hai toán hạng Boolean | Hai giá trị Boolean bằng nhau |
+
+Ví dụ kiểm tra điều kiện rút tiền:
+
+~~~java
+boolean canWithdraw =
+    accountIsActive
+    && userIsAuthenticated
+    && amount > 0
+    && balance >= amount;
+
+if (canWithdraw) {
+    withdraw(amount);
+}
+~~~
+
+Gọi:
+
+- \(A\): tài khoản đang hoạt động.
+- \(U\): người dùng đã xác thực.
+- \(M\): số tiền rút dương.
+- \(B\): số dư đủ để rút.
 
 Điều kiện cho phép là:
 
-```text
-Allowed = V ∧ ¬P ∧ (C ∨ O)
-```
+\[
+CanWithdraw = A\land U\land M\land B.
+\]
 
-Ngoặc thể hiện phạm vi của ngoại lệ. Chỉ C và O là các lựa chọn thay thế; V và ¬P vẫn bắt buộc.
+Nếu bất kỳ mệnh đề nào sai, biểu thức hội sai và nhánh rút tiền không được thực hiện. Đặc tả này vẫn cần những quy tắc khác như cập nhật số dư nguyên tử và xử lý lỗi giao dịch; biểu thức Boolean chỉ mô tả điều kiện cho phép ở mức đã nêu.
 
-### 2.1. Một cách nhóm sai có thể mở rộng điều kiện
+### Thứ tự ưu tiên và dấu ngoặc
 
-Nếu viết:
+Các ngôn ngữ lập trình có quy tắc ưu tiên toán tử riêng. Trong nhiều ngôn ngữ, phủ định được tính trước hội, hội trước tuyển. Dù vậy, khi biểu thức có nhiều phép toán, nên dùng dấu ngoặc để thể hiện nhóm điều kiện theo ý nghĩa nghiệp vụ.
 
-```text
-(V ∧ ¬P ∧ C) ∨ O
-```
+Hai biểu thức sau không tương đương:
 
-thì O đúng đủ để toàn bộ điều kiện đúng, kể cả khi V sai hoặc P đúng. Công thức đã cho quyền ngoại lệ vượt ra ngoài sức chứa.
+\[
+P\land(Q\lor R)
+\]
 
-Một trường hợp phân biệt hai công thức:
+và
 
-```text
-V sai, P sai, C sai, O đúng
-```
+\[
+(P\land Q)\lor R.
+\]
 
-- Công thức đúng theo chính sách trả sai vì dữ liệu không hợp lệ.
-- Công thức nhóm sai trả đúng vì O đúng.
+Chẳng hạn, “được truy cập nếu người dùng là quản trị viên, hoặc là chủ sở hữu và tài nguyên đang mở” có thể mang hai cách hiểu khác nhau tùy vị trí của từ “hoặc”. Viết ngoặc và đặt tên điều kiện sẽ giúp người đọc kiểm tra đúng nhóm.
 
-Một phản ví dụ cụ thể như vậy thường giúp giải thích lỗi điều kiện rõ hơn việc chỉ nói “cần thêm ngoặc”.
+### Đánh giá ngắn mạch
 
-### 2.2. Kiểm tra các trường hợp có ý nghĩa
+Một số ngôn ngữ dùng đánh giá ngắn mạch cho **&&** và **||**: toán hạng thứ hai chỉ được đánh giá khi cần thiết để xác định kết quả. Ví dụ:
 
-| V | P | C | O | Allowed |
-|---|---|---|---|---|
-| Đúng | Sai | Đúng | Sai | Đúng |
-| Đúng | Sai | Sai | Đúng | Đúng |
-| Đúng | Sai | Sai | Sai | Sai |
-| Sai | Sai | Đúng | Đúng | Sai |
-| Đúng | Đúng | Đúng | Đúng | Sai |
+~~~java
+if (items != null && index >= 0 && index < items.length) {
+    use(items[index]);
+}
+~~~
 
-Bảng này là một số trường hợp đại diện, không phải toàn bộ 16 phép gán của bốn biến. Muốn kiểm tra mọi phép gán bằng liệt kê phải có đủ các hàng, hoặc dùng lập luận tương đương khác.
+Điều kiện **items != null** đứng trước để bảo đảm có thể kiểm tra độ dài mảng ở bước sau. Với phép hội, nếu một vế sai thì toàn biểu thức đã sai; các vế còn lại không cần được đánh giá trong cơ chế ngắn mạch.
 
-## 3. Phủ định điều kiện để mô tả lý do từ chối
+Tính tương đương logic chỉ xét giá trị đúng/sai. Nếu một biểu thức có lời gọi hàm gây tác dụng phụ, ném ngoại lệ hoặc phụ thuộc trạng thái, thay đổi thứ tự đánh giá có thể làm thay đổi hành vi chương trình dù biểu thức Boolean có vẻ tương đương. Vì vậy, nên giữ các điều kiện thuần kiểm tra và tách tác dụng phụ thành câu lệnh riêng.
 
-Từ:
+## 5. Dùng luật logic để biến đổi và đơn giản hóa điều kiện
 
-```text
-Allowed = V ∧ ¬P ∧ (C ∨ O)
-```
+Các luật tương đương cho phép viết lại điều kiện dễ đọc hơn hoặc thể hiện trực tiếp lý do từ chối. Hai biểu thức tương đương khi chúng có cùng giá trị chân trị với mọi cách gán giá trị cho các mệnh đề thành phần.
 
-dùng De Morgan:
+Một số luật quan trọng:
 
-```text
-¬Allowed
-≡ ¬V ∨ P ∨ ¬(C ∨ O)
-≡ ¬V ∨ P ∨ (¬C ∧ ¬O)
-```
+| Luật | Tương đương |
+|---|---|
+| Phủ định kép | \(\neg(\neg P)\equiv P\) |
+| Giao hoán | \(P\land Q\equiv Q\land P\); \(P\lor Q\equiv Q\lor P\) |
+| Kết hợp | \((P\land Q)\land R\equiv P\land(Q\land R)\) |
+| Phân phối | \(P\land(Q\lor R)\equiv(P\land Q)\lor(P\land R)\) |
+| De Morgan | \(\neg(P\land Q)\equiv\neg P\lor\neg Q\) |
+| De Morgan | \(\neg(P\lor Q)\equiv\neg P\land\neg Q\) |
+| Kéo theo | \(P\rightarrow Q\equiv\neg P\lor Q\) |
 
-Như vậy không được phép tiếp nhận nếu:
+Với ví dụ quyền truy cập, điều kiện cho phép là:
 
-- Dữ liệu không hợp lệ; hoặc
-- Hệ thống tạm dừng; hoặc
-- Vừa thiếu sức chứa vừa không có quyền ngoại lệ.
+\[
+Allow=A\land R\land E.
+\]
 
-Chỉ nói “thiếu sức chứa hoặc không có ngoại lệ” sẽ sai, vì một trong hai điều kiện C hoặc O đúng đã đủ cho nhóm cuối của chính sách.
+Phủ định của điều kiện này là:
 
-### 3.1. Phủ định công thức không tự chọn thông báo lỗi
+\[
+\neg Allow=\neg A\lor\neg R\lor\neg E.
+\]
 
-Nhiều lý do từ chối có thể cùng đúng. Công thức ¬Allowed xác định có bị từ chối hay không, nhưng chưa quy định:
+Do đó, điều kiện từ chối là “chưa xác thực hoặc không có quyền hoặc tài nguyên chưa bật”. Cách viết này có thể dùng để tạo thông báo lỗi cụ thể, nhưng để biết nguyên nhân nào xảy ra, chương trình cần kiểm tra từng điều kiện riêng.
 
-- Trả tất cả lý do hay chỉ một lý do.
-- Nếu chỉ một lý do thì ưu tiên lý do nào.
-- Có được tiết lộ mọi trạng thái liên quan cho người gọi hay không.
+Ví dụ chuyển điều kiện:
 
-Nếu giao diện cần một thông báo cụ thể, quy tắc chọn thông báo phải được đặc tả thêm. Một công thức đúng/sai không tự xác định toàn bộ thiết kế kết quả.
+~~~java
+if (!(authenticated && authorized)) {
+    deny();
+}
+~~~
 
-## 4. Điều kiện cần, điều kiện đủ và đặc tả hai chiều
+có cùng giá trị Boolean với:
 
-Đặt A là “yêu cầu được tiếp nhận”, R là điều kiện chính sách đã định nghĩa.
+~~~java
+if (!authenticated || !authorized) {
+    deny();
+}
+~~~
 
-Hai mệnh đề:
+Phép biến đổi dựa trên luật De Morgan. Nếu các toán hạng có tác dụng phụ, cần xem xét thứ tự và số lần đánh giá trước khi coi hai đoạn mã là thay thế an toàn.
 
-```text
-A ⇒ R
-R ⇒ A
-```
+## 6. Đặc tả chương trình bằng điều kiện
 
-bảo đảm những việc khác nhau.
+Một **đặc tả chương trình** mô tả chương trình phải thỏa mãn điều gì. Đặc tả tốt nêu rõ điều kiện đầu vào, kết quả mong muốn và những thuộc tính phải luôn được duy trì.
 
-- `A ⇒ R`: mọi yêu cầu được tiếp nhận đều thỏa chính sách.
-- `R ⇒ A`: mọi yêu cầu thỏa chính sách đều được tiếp nhận trong mô hình thao tác đang xét.
+### Tiền điều kiện và hậu điều kiện
 
-Nếu chỉ viết chiều đầu, một chương trình luôn từ chối có thể không vi phạm điều kiện đó. Nó không tiếp nhận yêu cầu trái chính sách, nhưng cũng không thực hiện chức năng tiếp nhận mong muốn.
+- **Tiền điều kiện** (precondition) là điều phải đúng trước khi thực hiện thao tác.
+- **Hậu điều kiện** (postcondition) là điều phải đúng sau khi thao tác hoàn tất, với giả định tiền điều kiện được thỏa mãn.
 
-Nếu ý định là phân loại chính xác theo R, cần:
+Ký hiệu bộ ba Hoare:
 
-```text
-A ⇔ R
-```
+\[
+\{P\}\ C\ \{Q\}
+\]
 
-Điều này phải được hiểu trong phạm vi đã xác định, chẳng hạn thao tác đánh giá chính sách đã hoàn tất và các dữ liệu liên quan được cung cấp. Những vấn đề như lỗi vận hành hoặc kết quả chưa hoàn tất cần được mô hình riêng nếu nằm trong phạm vi hệ thống.
+được đọc là: nếu tiền điều kiện \(P\) đúng trước khi chạy câu lệnh \(C\), và \(C\) kết thúc, thì hậu điều kiện \(Q\) đúng sau khi chạy. Đây là cách diễn đạt tính đúng đắn từng phần; để kết luận tính đúng đắn toàn phần còn phải chứng minh chương trình kết thúc.
 
-Khi đọc hợp đồng, hãy phân biệt “không được trả kết quả sai” với “phải trả được mọi kết quả đúng cần thiết”. Một chiều kéo theo có thể chỉ đảm nhiệm một phần nghĩa vụ.
+Ví dụ phép chia trên số thực:
 
-## 5. Tiền điều kiện và hậu điều kiện
+\[
+\{d\neq 0\}\ q:=a/d\ \{q=a/d\}.
+\]
 
-### 5.1. Hợp đồng của một thao tác
+Tiền điều kiện loại trường hợp mẫu số bằng không. Hậu điều kiện mô tả kết quả theo phép chia trên số thực. Nếu triển khai phép chia số nguyên, cần đặc tả riêng quy tắc làm tròn và kiểu dữ liệu.
 
-Một mô tả thường có dạng:
+### Ví dụ: truy cập phần tử mảng
 
-```text
-Nếu tiền điều kiện Pre đúng trước thao tác,
-thì khi thao tác kết thúc thành công, hậu điều kiện Post đúng.
-```
+Giả sử **items** là mảng không rỗng hoặc có thể rỗng, và **index** là số nguyên. Để truy cập **items[index]** an toàn, tiền điều kiện cần là:
 
-Ta có thể ghi bằng bộ ba Hoare:
+\[
+items\neq null
+\land 0\leq index
+\land index<length(items).
+\]
 
-```text
-{Pre} Command {Post}
-```
+Mã tương ứng:
 
-Pre và Post là điều kiện về trạng thái; Command là phần chương trình. Dấu ngoặc ở đây là quy ước đặc tả, không phải ký hiệu tập hợp.
+~~~java
+if (items != null && index >= 0 && index < items.length) {
+    Object value = items[index];
+    process(value);
+}
+~~~
 
-Theo cách hiểu về **tính đúng đắn bộ phận**, bộ ba nói: nếu bắt đầu từ trạng thái thỏa Pre và chương trình kết thúc, trạng thái kết thúc thỏa Post. Nó chưa tự bảo đảm chương trình chắc chắn kết thúc.
+Mỗi vế có vai trò riêng: kiểm tra tham chiếu khác **null**, kiểm tra chỉ số không âm và kiểm tra chỉ số nhỏ hơn độ dài. Nếu thiếu một trong các điều kiện này, có thể xảy ra lỗi truy cập.
 
-Muốn có **tính đúng đắn toàn phần**, cần thêm lập luận về sự kết thúc.
+### Ví dụ: chứng minh kết quả của nhánh điều kiện
 
-### 5.2. Tiền điều kiện sai không có nghĩa hậu điều kiện chắc chắn sai
+Xét đoạn giả mã trên số nguyên toán học:
 
-Nếu đầu vào không thỏa Pre, hợp đồng này thường không đưa ra bảo đảm cho trường hợp ấy. Chương trình có thể báo lỗi, vẫn tình cờ tính đúng hoặc có hành vi ngoài phạm vi đặc tả.
-
-Không nên suy từ `Pre ⇒ Post` sang `¬Pre ⇒ ¬Post`. Đó là phép suy luận không hợp lệ của logic mệnh đề.
-
-Nếu yêu cầu người dùng nhận được lỗi rõ ràng cho đầu vào không hợp lệ, phải bổ sung nhánh xử lý lỗi vào hợp đồng. Không coi “ngoài tiền điều kiện” là một cách mô tả lỗi đầy đủ.
-
-### 5.3. Hậu điều kiện phải mô tả đủ kết quả
-
-Với thao tác thêm phần tử x vào tập S, chỉ viết:
-
-```text
-x ∈ S'
-```
-
-là chưa đủ nếu ý định giữ mọi phần tử cũ. Một chương trình thay S bằng tập chỉ chứa x vẫn đáp ứng câu đó.
-
-Đặc tả mạnh hơn:
-
-```text
-S' = S ∪ {x}
-```
-
-vừa bảo đảm x có mặt, vừa giữ các phần tử đã tồn tại, đồng thời không thêm phần tử khác. Dấu phẩy trên chỉ trạng thái sau; S không có dấu là trạng thái trước.
-
-Phần dữ liệu không được thay đổi cũng cần được nêu khi nó ảnh hưởng đến hành vi mà người gọi dựa vào.
-
-## 6. Ví dụ hợp đồng đầy đủ cho hàm giới hạn giá trị
-
-Ta muốn đưa một số nguyên x về trong đoạn từ l đến u:
-
-- Nếu x nhỏ hơn l, trả l.
-- Nếu x lớn hơn u, trả u.
-- Nếu x nằm trong đoạn, giữ x.
-
-### 6.1. Miền và tiền điều kiện
-
-```text
-x, l, u là số nguyên
-l ≤ u
-```
-
-Nếu l lớn hơn u, “đoạn từ l đến u” không đáp ứng mô hình đang dùng. Có thể thiết kế giao diện trả lỗi trong trường hợp đó, nhưng phải mô tả riêng.
-
-### 6.2. Hậu điều kiện theo các trường hợp
-
-Gọi r là kết quả:
-
-```text
-(x < l ∧ r = l)
-∨ (l ≤ x ≤ u ∧ r = x)
-∨ (x > u ∧ r = u)
-```
-
-Ba trường hợp bao phủ mọi số nguyên x khi `l ≤ u`. Chúng cũng xác định duy nhất r cho mỗi đầu vào hợp lệ.
-
-Hậu điều kiện yếu hơn:
-
-```text
-l ≤ r ≤ u
-```
-
-là đúng với kết quả mong muốn nhưng chưa đủ mô tả hàm: chương trình luôn trả l cũng thỏa nó. Muốn giữ nguyên x khi x đã trong đoạn, phải có điều kiện cụ thể tương ứng.
-
-### 6.3. Mã giả và lập luận theo nhánh
-
-```text
-function clamp(x, l, u):
-    require l <= u
-
-    if x < l:
-        return l
-    else if x > u:
-        return u
-    else:
-        return x
-```
-
-Ở nhánh cuối, ta biết cả `¬(x < l)` và `¬(x > u)`. Với thứ tự số nguyên, suy ra `l ≤ x ≤ u`, nên trả x đáp ứng trường hợp giữa của hậu điều kiện.
-
-Ở nhánh đầu, tiền điều kiện `l ≤ u` bảo đảm r bằng l nằm trong đoạn. Nhánh thứ hai tương tự với u. Đây là cách kết hợp giả thiết chung với điều kiện của nhánh để chứng minh kết quả.
-
-## 7. Logic của các nhánh chương trình
-
-Với cấu trúc:
-
-```text
-if B:
-    C₁
+~~~text
+if x >= 0:
+    y := x
 else:
-    C₂
-```
+    y := -x
+~~~
 
-nếu điều kiện trước chung là P, ta phân tích:
+Ta muốn hậu điều kiện \(y=|x|\). Xét hai trường hợp:
 
-```text
-Nhánh đúng: P ∧ B
-Nhánh sai: P ∧ ¬B
-```
+1. Nếu \(x\geq 0\), nhánh đầu gán \(y=x\), nên \(y=|x|\).
+2. Nếu \(x<0\), nhánh sau gán \(y=-x\), nên \(y=|x|\).
 
-Để cả cấu trúc bảo đảm Q khi kết thúc, cần chứng minh mỗi nhánh đạt Q dưới giả thiết tương ứng.
+Hai trường hợp bao phủ mọi số nguyên \(x\), vì \(x\geq 0\lor x<0\) luôn đúng. Do đó, đoạn lệnh thỏa mãn:
 
-### 7.1. Nhánh sau còn thừa hưởng các lần kiểm tra trước
+\[
+\{true\}\ C\ \{y=|x|\}.
+\]
 
-Trong chuỗi:
+Trong một ngôn ngữ có số nguyên độ rộng cố định, phép đổi dấu có thể tràn tại giá trị nhỏ nhất của kiểu số. Khi đặc tả cho mã thực thi, phải bổ sung giới hạn kiểu dữ liệu hoặc xử lý trường hợp tràn.
 
-```text
-if B₁:
-    ...
-else if B₂:
-    ...
-else:
-    ...
-```
+## 7. Bất biến và điều kiện của vòng lặp
 
-điều kiện vào nhánh thứ hai là `¬B₁ ∧ B₂`, không chỉ B₂. Nhánh cuối có `¬B₁ ∧ ¬B₂`.
+Một **bất biến vòng lặp** là mệnh đề phải đúng trước lần lặp đầu tiên và tiếp tục đúng sau mỗi lần lặp. Nó giúp mô tả trạng thái trung gian và chứng minh vòng lặp duy trì tính chất cần thiết.
 
-Điều này giải thích vì sao cùng một kiểm tra có thể dư trong một nhánh nhưng cần ở nơi khác. Khi rút gọn, phải giữ ngữ cảnh giả thiết của nhánh.
+Xét giả mã tính tổng các số từ \(1\) đến \(n\), với \(n\geq 0\):
 
-### 7.2. Nhiều lệnh if độc lập có thể cho nhiều hành động
+~~~text
+sum := 0
+i := 0
+while i < n:
+    i := i + 1
+    sum := sum + i
+~~~
 
-```text
-if B₁:
-    action1()
-if B₂:
-    action2()
-```
+Một bất biến phù hợp là:
 
-không giống chuỗi `if ... else if ...`. Nếu B₁ và B₂ cùng đúng và không có thay đổi làm khác cách đánh giá, cả hai hành động có thể chạy. Với `else if`, chỉ nhánh được chọn theo thứ tự mới chạy.
+\[
+0\leq i\leq n
+\quad\land\quad
+sum=\sum_{k=1}^{i}k.
+\]
 
-Logic giúp kiểm tra các điều kiện có loại trừ nhau không; cấu trúc điều khiển còn quyết định hành động nào được thực thi.
+Ta kiểm tra ba phần:
 
-## 8. Điều kiện xác định và đánh giá ngắn mạch
+- **Khởi tạo:** ban đầu \(i=0\), \(sum=0\); tổng rỗng bằng \(0\), nên bất biến đúng.
+- **Duy trì:** nếu bất biến đúng và điều kiện vòng lặp \(i<n\) đúng, sau khi tăng \(i\) thêm \(1\) và cộng giá trị mới vào **sum**, tổng vẫn bằng tổng từ \(1\) đến \(i\) mới.
+- **Kết thúc:** khi vòng lặp dừng, điều kiện \(i<n\) sai, tức \(i\geq n\). Kết hợp với bất biến \(i\leq n\), suy ra \(i=n\), do đó **sum** là tổng từ \(1\) đến \(n\).
 
-### 8.1. Kiểm tra miền trước khi truy cập
+Bất biến là một mệnh đề về trạng thái chương trình. Các biểu thức so sánh và phép hội trong bất biến cho biết điều kiện nào phải cùng đúng ở mọi thời điểm được quy định.
 
-Với dãy a có độ dài n, đánh số từ 0, `a[i]` chỉ có nghĩa nếu i nguyên và `0 ≤ i < n`.
+## 8. Kiểm tra tính nhất quán của đặc tả
 
-Mã giả rõ ràng có thể tách kiểm tra:
+Một biểu thức điều kiện có thể là:
 
-```text
-function matches(a, i, target):
-    require a is a finite sequence
-    require i is an integer
+- **Đúng với mọi trường hợp** (hằng đúng), ví dụ \(P\lor\neg P\).
+- **Sai với mọi trường hợp** (mâu thuẫn), ví dụ \(P\land\neg P\).
+- **Đúng với ít nhất một cách gán** (thỏa được).
 
-    n = length(a)
-    if i < 0 or i >= n:
-        return false
-    return a[i] == target
-```
+Khi kiểm tra yêu cầu, cần phát hiện cả đặc tả không thể thỏa mãn. Ví dụ:
 
-Sau nhánh trả về sớm, phần còn lại có giả thiết chỉ số hợp lệ. Nhờ vậy phép truy cập được xác định.
+\[
+(age\geq 18)\land(age<18)
+\]
 
-### 8.2. Phép hội toán học và cách thực thi biểu thức
+không thể đúng với cùng một giá trị **age**. Nếu đây là điều kiện bắt buộc để hoàn thành một thao tác, không trạng thái nào có thể được chấp nhận.
 
-Một ngôn ngữ có thể cung cấp toán tử đánh giá ngắn mạch: ở phép “và”, khi vế trái sai thì không đánh giá vế phải. Khi có quy tắc đó, một kiểm tra miền đặt trước có thể bảo vệ phép tính ở phía sau.
+Ngược lại, điều kiện:
 
-Ví dụ mã giả, với quy ước đánh giá từ trái sang phải và ngắn mạch:
+\[
+(age\geq 18)\lor(age<18)
+\]
 
-```text
-array_is_present
-and 0 <= i
-and i < length(array)
-and array[i] == target
-```
+đúng với mọi số tuổi thực; nó không giới hạn tuổi. Hai biểu thức trông gần giống nhau nhưng có ý nghĩa hoàn toàn khác.
 
-Nếu array không tồn tại, các phần cần truy cập nó không được thực thi. Phải đọc đúng quy tắc của ngôn ngữ và toán tử; không thể tự áp dụng cho mọi cách viết có hình thức giống phép hội.
+Với số lượng mệnh đề nguyên tử nhỏ, có thể lập bảng chân trị để kiểm tra mọi tổ hợp. Với biểu thức lớn hơn, có thể phân tích theo nhóm, dùng các luật tương đương hoặc công cụ kiểm tra logic. Dù dùng cách nào, phải bảo đảm các mệnh đề nguyên tử và miền giá trị của chúng được định nghĩa rõ.
 
-Trong logic mệnh đề thuần túy, mọi mệnh đề thành phần phải có giá trị chân lý được xác định. Logic không tự đánh giá một phép truy cập ngoài miền rồi biến lỗi ấy thành sai. Khi dùng điều kiện bảo vệ trong mã, ta còn đang dựa vào ngữ nghĩa thực thi của ngôn ngữ.
+## 9. Từ đặc tả đến kiểm thử
 
-### 8.3. Tác dụng phụ có thể làm phép đổi thứ tự không còn phù hợp
+Logic cũng giúp thiết kế ca kiểm thử. Mỗi mệnh đề nguyên tử đại diện cho một điều kiện có thể đúng hoặc sai; bảng chân trị cho biết những tổ hợp nào làm biểu thức tổng thể đúng.
 
-Về logic, `p ∧ q` tương đương `q ∧ p`. Nhưng nếu p và q trong mã là các lời gọi có thay đổi trạng thái, phát sinh lỗi hoặc phụ thuộc vào trạng thái bị thay đổi, đổi thứ tự có thể đổi hành vi.
+Với điều kiện rút tiền \(A\land U\land M\land B\), ca kiểm thử cần bao phủ:
 
-Ví dụ, một kiểm tra vừa lấy phần tử ra khỏi hàng đợi không phải một tính chất thuần túy được đánh giá mà không thay đổi gì. Hai lần gọi cũng chưa chắc trả cùng kết quả.
+- Tất cả điều kiện đều đúng: thao tác được phép.
+- Lần lượt từng điều kiện sai trong khi các điều kiện còn lại đúng: thao tác bị từ chối.
+- Các trường hợp biên của từng điều kiện, ví dụ **amount = 0**, **balance = amount**, tài khoản vừa bị khóa hoặc quyền vừa bị thu hồi.
 
-Khi áp dụng phép biến đổi logic để sửa mã, cần kiểm tra:
+Với \(k\) mệnh đề Boolean độc lập, bảng chân trị đầy đủ có \(2^k\) dòng. Khi \(k\) lớn, kiểm thử tất cả tổ hợp có thể tốn kém; ta có thể ưu tiên các trường hợp biên, từng điều kiện độc lập và những tổ hợp có rủi ro cao. Cần nhớ rằng kiểm thử không thay thế chứng minh, nhưng nó giúp phát hiện nhiều lỗi triển khai và hiểu sai đặc tả.
 
-- Các biểu thức có cùng nói về một trạng thái không?
-- Việc đánh giá có thay đổi dữ liệu không?
-- Có phần nào chỉ được phép đánh giá sau kiểm tra bảo vệ không?
+Một quy trình thực hành hữu ích:
 
-Tương đương giá trị chân lý là cơ sở tốt cho các điều kiện thuần túy, nhưng chưa bao quát mọi khía cạnh của việc thực thi biểu thức.
+1. Viết yêu cầu bằng câu ngắn, xác định chủ thể và hành động.
+2. Đặt tên cho từng điều kiện nguyên tử và xác định khi nào điều kiện đó đúng.
+3. Chuyển các từ “và”, “hoặc”, “không”, “nếu”, “chỉ khi” thành phép toán logic thích hợp.
+4. Thêm dấu ngoặc để thể hiện nhóm điều kiện.
+5. Kiểm tra bảng chân trị, trường hợp biên và khả năng mâu thuẫn.
+6. Chuyển biểu thức thành điều kiện mã và đặc tả tiền điều kiện/hậu điều kiện.
+7. Tạo ca kiểm thử cho trường hợp chấp nhận, từ chối và các giá trị biên.
 
-## 9. Bất biến vòng lặp: kết hợp điều kiện qua nhiều bước
+## 10. Bài tập tự kiểm tra
 
-Xét thuật toán tính tổng một dãy số nguyên. Ta dùng số nguyên toán học trong mô hình; a không bị sửa trong quá trình tính.
+**Bài 1.** Một tài liệu được tải xuống khi người dùng đã đăng nhập (\(A\)), có quyền đọc (\(R\)) và tài liệu được công khai (\(P\)). Hãy viết điều kiện cho phép tải.
 
-```text
-function sum(a):
-    n = length(a)
-    s = 0
-    i = 0
+**Bài 2.** Gọi \(L\) là “tài khoản bị khóa”, \(W\) là “mật khẩu sai”. Hãy viết điều kiện từ chối đăng nhập và biến đổi nó bằng luật De Morgan từ điều kiện cho phép đăng nhập.
 
-    while i < n:
-        s = s + a[i]
-        i = i + 1
+**Bài 3.** Diễn đạt “một giao dịch được chấp nhận chỉ khi số tiền dương” bằng phép kéo theo. Giải thích vì sao không thể tự động đảo chiều mệnh đề.
 
-    return s
-```
+**Bài 4.** Tìm xem điều kiện \((x>10)\land(x\leq 10)\) có thỏa được hay không.
 
-### 9.1. Chọn bất biến
+**Bài 5.** Với đoạn lệnh **if x >= 0 then y := x else y := -x**, nêu tiền đề và hậu đề đủ để đặc tả việc tính giá trị tuyệt đối trên số nguyên toán học.
 
-Ở đầu mỗi lượt kiểm tra vòng lặp, đặt:
+### Đáp án gợi ý
 
-```text
-I:
-    0 ≤ i ≤ n
-    và s bằng tổng các phần tử của a trong đoạn [0, i)
-```
+1. \(Allow=A\land R\land P\).
+2. Điều kiện cho phép là \(\neg L\land\neg W\). Phủ định của nó là \(L\lor W\), nên từ chối khi tài khoản bị khóa hoặc mật khẩu sai.
+3. Gọi \(T\) là giao dịch được chấp nhận và \(M\) là số tiền dương. Mệnh đề là \(T\rightarrow M\). Nó không khẳng định \(M\rightarrow T\); số tiền dương có thể chưa đủ vì còn những điều kiện khác.
+4. Không thỏa được: không có giá trị \(x\) nào vừa lớn hơn \(10\) vừa nhỏ hơn hoặc bằng \(10\).
+5. Có thể dùng \(\{true\}\ C\ \{y=|x|\}\), với giả định số nguyên toán học và phép đổi dấu không tràn.
 
-Đoạn `[0, i)` lấy các chỉ số từ 0 đến i − 1, không lấy i. Tổng của đoạn rỗng được quy ước bằng 0.
+## Kết luận
 
-Bất biến không chỉ nói i hợp lệ với vai trò biến đếm; nó còn nói chính xác s đại diện cho phần dữ liệu nào đã xử lý.
-
-### 9.2. Khởi tạo
-
-Ban đầu i bằng 0, nên đoạn đã xử lý rỗng. s bằng 0 đúng bằng tổng đoạn đó. Vì n là độ dài không âm, `0 ≤ i ≤ n` cũng đúng.
-
-Do đó bất biến đúng trước lượt đầu.
-
-### 9.3. Bảo toàn
-
-Giả sử I đúng và điều kiện lặp `i < n` đúng. Ta có `0 ≤ i < n`, nên `a[i]` là truy cập hợp lệ.
-
-Sau khi cộng `a[i]`, s mới bằng tổng đoạn `[0, i + 1)`. Sau khi tăng i lên một, cách mô tả bất biến lại đúng với i mới. Đồng thời `i + 1 ≤ n`.
-
-Như vậy thân vòng lặp giữ bất biến cho lượt tiếp theo.
-
-### 9.4. Kết thúc và hậu điều kiện
-
-Khi thoát vòng lặp, ta có I và `¬(i < n)`, tức i không nhỏ hơn n. Kết hợp với `i ≤ n` từ I, suy ra `i = n`.
-
-Do đó s bằng tổng toàn bộ đoạn `[0, n)`, đúng với kết quả mong muốn.
-
-Lập luận này bao gồm dãy rỗng: khi n bằng 0, vòng lặp không chạy và trả 0, phù hợp quy ước tổng rỗng.
-
-### 9.5. Chứng minh vòng lặp kết thúc
-
-Đại lượng `n − i` là số nguyên không âm ở đầu mỗi lượt. Nếu còn vào thân vòng lặp, nó dương và giảm đúng một sau bước tăng i. Nó không thể giảm mãi trong các số nguyên không âm, nên vòng lặp kết thúc theo mô hình này.
-
-Đây là phần bổ sung cho lập luận về tính đúng đắn bộ phận. Khi cài đặt bằng kiểu số nguyên hữu hạn, còn cần bảo đảm các phép cộng và chỉ số đáp ứng giả thiết biểu diễn của mô hình, hoặc mô tả rõ chính sách khi vượt giới hạn.
-
-## 10. Đọc độ mạnh của hợp đồng
-
-### 10.1. Giả thiết mạnh hơn thu hẹp lớp đầu vào
-
-Nếu một chương trình được chứng minh đúng khi Pre đúng, thì nó cũng được bảo đảm trên một điều kiện PreStrong kéo theo Pre:
-
-```text
-PreStrong ⇒ Pre
-```
-
-Vì mọi đầu vào thỏa PreStrong đều nằm trong lớp đã được chứng minh.
-
-Nhưng không thể tùy tiện làm tiền điều kiện yếu hơn rồi giữ nguyên bảo đảm. Lớp mới có thêm đầu vào cần được phân tích.
-
-### 10.2. Kết luận yếu hơn dễ được bảo đảm hơn
-
-Nếu chương trình bảo đảm Post và `Post ⇒ PostWeak`, ta có thể kết luận nó cũng bảo đảm PostWeak.
-
-Ví dụ, hàm clamp với hậu điều kiện theo ba trường hợp bảo đảm `l ≤ r ≤ u`. Chiều ngược lại không đúng: chỉ biết r trong đoạn chưa đủ để suy ra r được chọn đúng theo x.
-
-Khi xem một đặc tả có đủ hay không, hãy thử hỏi: một cài đặt quá đơn giản nhưng không đáp ứng ý định có vẫn thỏa các câu đã viết không? Nếu có, hậu điều kiện có thể quá yếu.
-
-### 10.3. Hợp đồng mâu thuẫn có thể không có đầu vào hợp lệ
-
-Một tiền điều kiện yêu cầu đồng thời `n ≥ 0` và `n < 0` không thể được đáp ứng. Khi không có trạng thái ban đầu hợp lệ, một bảo đảm điều kiện có thể đúng theo logic nhưng không mô tả chức năng hữu ích nào trên lớp đầu vào đó.
-
-Vì vậy, cần kiểm tra tính nhất quán và tính thỏa được của các giả thiết. Đừng chỉ kiểm tra rằng lập luận không có phản ví dụ rồi bỏ qua việc không có trường hợp nào đáp ứng giả thiết.
-
-## 11. Dùng logic để thiết kế các kiểm tra có ý nghĩa
-
-Một số cách xây dựng tình huống kiểm tra từ điều kiện:
-
-- Với phép hội, cho tất cả điều kiện đúng rồi lần lượt tạo trường hợp một điều kiện sai.
-- Với phép tuyển, kiểm tra từng lựa chọn đủ và trường hợp không có lựa chọn nào đúng.
-- Với ngoại lệ, kiểm tra xem nó có vô tình vượt qua các yêu cầu vẫn bắt buộc không.
-- Với cận chỉ số, kiểm tra đầu đoạn, cuối đoạn được lấy, vị trí ngay ngoài đoạn và đoạn rỗng.
-- Với kết quả có nhiều nhánh, kiểm tra mỗi nhánh được mô tả trong hậu điều kiện.
-
-Những tình huống này có thể tìm phản ví dụ cho công thức hoặc mã. Chúng không tự thay thế một chứng minh trên mọi đầu vào, trừ khi đã thực sự bao quát toàn bộ miền hữu hạn liên quan.
-
-Với điều kiện thuần túy ít biến logic, có thể lập đủ bảng chân lý để kiểm tra công thức cũ và mới. Với biểu thức phụ thuộc dữ liệu, còn phải bảo đảm mỗi hàng tương ứng được với một trạng thái hợp lệ hoặc ghi rõ các quan hệ nền giữa các điều kiện.
-
-## 12. Bài tập tự kiểm tra
-
-### Bài 1: Công thức chính sách
-
-Một tác vụ được phép chạy khi dữ liệu hợp lệ V, hệ thống không tạm dừng P, và có tài nguyên R hoặc quyền ngoại lệ O. Ngoại lệ chỉ thay thế yêu cầu về tài nguyên. Viết điều kiện được phép và phủ định của nó.
-
-### Bài 2: Một chiều có đủ không?
-
-Đặc tả chỉ nói “nếu hàm trả thành công thì đầu vào hợp lệ”. Hàm luôn trả thất bại có vi phạm riêng câu đó không? Nếu ý định là phân loại chính xác theo tính hợp lệ, cần thêm chiều nào?
-
-### Bài 3: Hậu điều kiện của clamp
-
-Với `l = 2`, `u = 5`, xác định kết quả mong muốn khi x lần lượt bằng 0, 3 và 8. Một hàm luôn trả 2 có thỏa điều kiện “kết quả nằm trong đoạn” không? Có thỏa đầy đủ đặc tả clamp không?
-
-### Bài 4: Giả thiết trong nhánh cuối
-
-Trong hàm clamp, khi đi đến nhánh cuối sau hai kiểm tra `x < l` và `x > u` đều không được chọn, ta biết những điều kiện nào? Chúng giúp chứng minh gì về việc trả x?
-
-### Bài 5: Bất biến tổng dãy
-
-Trong vòng lặp tính tổng, tại đầu một lượt có `i = 3`. Bất biến nói s bằng tổng những phần tử nào? Khi thoát vòng lặp, vì sao kết hợp `i ≤ n` với `¬(i < n)` cho phép kết luận đã xử lý toàn bộ dãy?
-
-### Bài 6: Tương đương logic và mã thực thi
-
-Về logic, `p ∧ q` tương đương `q ∧ p`. Nếu p kiểm tra chỉ số hợp lệ còn q truy cập phần tử tại chỉ số đó, vì sao không thể đổi thứ tự trong mã một cách máy móc?
-
-## 13. Gợi ý lời giải
-
-**Bài 1.** Điều kiện là `V ∧ ¬P ∧ (R ∨ O)`. Phủ định là `¬V ∨ P ∨ (¬R ∧ ¬O)`. O không được tách thành một lựa chọn thay thế cho toàn bộ công thức.
-
-**Bài 2.** Không vi phạm riêng điều kiện một chiều, vì không có trường hợp trả thành công với đầu vào sai. Để phân loại chính xác cần thêm “nếu đầu vào hợp lệ thì hàm trả thành công”, dưới phạm vi hoạt động đã xác định, hoặc gộp thành tương đương hai chiều.
-
-**Bài 3.** Kết quả lần lượt là 2, 3 và 5. Hàm luôn trả 2 đáp ứng điều kiện yếu “nằm trong đoạn”, nhưng sai khi x bằng 3 hoặc 8 so với đặc tả đầy đủ.
-
-**Bài 4.** Biết `¬(x < l)` và `¬(x > u)`, suy ra `l ≤ x ≤ u` trên số nguyên. Vì thế trả x thỏa trường hợp x đã nằm trong đoạn.
-
-**Bài 5.** Khi i bằng 3, s là `a[0] + a[1] + a[2]`. Khi thoát, phủ định điều kiện cho `i ≥ n`, còn bất biến cho `i ≤ n`, nên i bằng n. Phần đã xử lý `[0, i)` lúc đó chính là `[0, n)`.
-
-**Bài 6.** Phép truy cập trong q có thể chưa được xác định nếu chưa biết p đúng. Trong ngôn ngữ đánh giá từ trái sang phải và ngắn mạch, đặt p trước có thể bảo vệ q; đổi thứ tự có thể làm phát sinh truy cập sai trước khi kịp kiểm tra. Tương đương logic không thay thế các điều kiện về miền và quy tắc thực thi.
-
-Logic làm rõ điều kiện nào là bắt buộc, ngoại lệ có phạm vi ra sao và kết quả phải được bảo đảm đến mức nào. Khi những công thức đó được gắn với miền dữ liệu, trạng thái và cách thực thi cụ thể, chúng trở thành công cụ để viết đặc tả có thể kiểm tra, tìm phản ví dụ và chứng minh các bước của chương trình.
+Logic mệnh đề biến những yêu cầu điều kiện thành biểu thức có thể phân tích và kiểm tra. Phép hội, tuyển, phủ định, kéo theo và tương đương giúp diễn đạt chính xác các quy tắc nghiệp vụ; bảng chân trị và luật tương đương hỗ trợ phát hiện lỗi, đơn giản hóa điều kiện và kiểm tra tính nhất quán. Khi kết hợp tiền điều kiện, hậu điều kiện và bất biến, ta có cơ sở toán học để mô tả hành vi chương trình và lập luận về tính đúng đắn của nó.

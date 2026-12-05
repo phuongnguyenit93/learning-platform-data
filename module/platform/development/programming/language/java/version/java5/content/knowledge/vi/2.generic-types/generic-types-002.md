@@ -1,247 +1,313 @@
-# Khai báo lớp generic và tham số kiểu T, E, K, V
+# Khai báo lớp generic và tham số kiểu `T`, `E`, `K`, `V`
 
-## 1. Một cấu trúc dữ liệu, nhiều kiểu giá trị
+Generics (kiểu tổng quát) được bổ sung vào Java 5 và vẫn là nền tảng của Java hiện đại. Khi khai báo một lớp generic, ta mô tả **cấu trúc và hành vi chung** của lớp một lần, rồi chỉ định kiểu dữ liệu cụ thể khi sử dụng. Trình biên dịch kiểm tra việc sử dụng kiểu đó, nhờ vậy giảm ép kiểu thủ công và phát hiện nhiều lỗi ngay khi biên dịch.
 
-Giả sử cần một đối tượng giữ một giá trị và cho phép đọc/thay giá trị đó. Viết riêng một lớp cho chuỗi rồi một lớp gần giống cho số sẽ lặp lại cùng cấu trúc. Lớp generic cho phép **tham số hóa kiểu dữ liệu** mà vẫn giữ cùng cách tổ chức và cùng thuật toán.
+Bài học tập trung vào cách khai báo lớp generic, ý nghĩa của các tên tham số kiểu `T`, `E`, `K`, `V`, cách kết hợp nhiều tham số kiểu và các giới hạn cần biết khi áp dụng vào chương trình thực tế.
+
+## 1. Tham số kiểu và đối số kiểu
+
+Xét lớp lưu trữ một giá trị:
 
 ```java
-final class Box<T> {
+public class Box<T> {
     private T value;
 
-    Box(T value) {
+    public Box(T value) {
         this.value = value;
     }
 
-    T get() {
+    public T getValue() {
         return value;
     }
 
-    void set(T value) {
+    public void setValue(T value) {
         this.value = value;
     }
 }
 ```
 
-`T` là một **tham số kiểu** được khai báo ngay sau tên lớp. Trong phần thân lớp, nó đại diện kiểu mà mã sử dụng sẽ cung cấp. Khi dùng `Box<String>`, hợp đồng của `get` cho phía gọi là `String`, còn `set` nhận giá trị tương thích với `String`.
+- `Box<T>` là **lớp generic**; phần `<T>` khai báo **tham số kiểu** (*type parameter*) mang tên `T`.
+- Trong thân lớp, `T` được dùng ở những vị trí cần một kiểu dữ liệu: trường `value`, tham số phương thức và kiểu trả về.
+- `Box<String>` và `Box<Integer>` là những **kiểu được tham số hóa** (*parameterized types*). `String` và `Integer` là **đối số kiểu** (*type arguments*) truyền vào vị trí `T`.
+- `T` chỉ là tên đại diện cho kiểu; không phải một lớp có tên `T`, cũng không phải một từ khóa của Java.
 
-Lợi ích không chỉ là bớt mã lặp: trình biên dịch có thể từ chối việc đặt một số vào hộp đã được khai báo giữ chuỗi. Không cần tự trả `Object` rồi bắt mọi nơi gọi ép kiểu lại.
-
-## 2. Tham số kiểu khác với đối số kiểu
-
-| Vị trí | Ví dụ | Vai trò |
-| --- | --- | --- |
-| Khai báo lớp | `class Box<T>` | Khai báo tham số kiểu `T` |
-| Sử dụng kiểu | `Box<String>` | Cung cấp đối số kiểu `String` |
-| Biến thông thường | `Box<String> name` | Biến tham chiếu đến một đối tượng theo hợp đồng kiểu |
-| Tạo đối tượng | `new Box<>("Lan")` | Suy luận đối số kiểu từ ngữ cảnh và đối số constructor |
-
-`T` không phải một biến chứa tên lớp dưới dạng chuỗi, cũng không phải giá trị được truyền như tham số constructor. `new Box<String>("Lan")` cung cấp cả đối số kiểu `String` và giá trị `"Lan"`; hai phần này có vai trò khác nhau.
-
-`Box<String>` và `Box<Integer>` là hai kiểu tham số hóa khác nhau trong kiểm tra kiểu. Compiler không tạo một bản mã lớp riêng theo kiểu chuyên biệt cho từng đối số như thể người viết đã nhân bản toàn bộ lớp. [JLS: lớp generic](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.1.2)
-
-## 3. T, E, K, V là quy ước đặt tên
-
-Các chữ này không phải từ khóa hoặc các kiểu đặc biệt có sẵn. Người viết khai báo tên nào thì tên đó có hiệu lực trong phạm vi tương ứng.
-
-| Tên thường dùng | Cách đọc | Ngữ cảnh |
-| --- | --- | --- |
-| `T` | Type, kiểu tổng quát | Một giá trị hoặc đối tượng chưa chốt kiểu |
-| `E` | Element, phần tử | Collection hoặc cấu trúc chứa phần tử |
-| `K` | Key, khóa | Tra cứu/ánh xạ |
-| `V` | Value, giá trị | Giá trị tương ứng với khóa |
-| `R` | Result, kết quả | Kiểu kết quả trong một số hợp đồng |
-
-Ví dụ `Box<E>` vẫn hợp lệ về ngôn ngữ nếu khai báo và dùng nhất quán; đổi chữ không tự đổi hành vi. Chọn tên theo vai trò để người đọc hiểu ý định.
-
-`Map<K,V>` của JDK dùng `K` cho kiểu khóa và `V` cho kiểu giá trị. Đây là ví dụ của quy ước có ý nghĩa, không phải yêu cầu mọi lớp có hai tham số đều phải đặt tên `K,V`. [Map](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html)
-
-Nếu nhiều chữ đơn trở nên khó theo dõi, có thể chọn tên có nghĩa như `Input` và `Output`, hoặc giải thích rõ trong tài liệu. Tên tham số kiểu không cần là một chữ, nhưng nên khác tên lớp quen thuộc để tránh che khuất hoặc gây hiểu nhầm.
-
-## 4. Nhiều tham số kiểu giữ quan hệ giữa các thành phần
-
-Một lớp giữ cặp khóa/giá trị có thể có hai tham số độc lập:
+Sử dụng lớp vừa khai báo:
 
 ```java
-final class Entry<K, V> {
+Box<String> title = new Box<String>("Java Generics");
+String text = title.getValue();
+title.setValue("Java 5");
+
+Box<Integer> quantity = new Box<Integer>(5);
+Integer count = quantity.getValue();
+quantity.setValue(10);
+```
+
+Khi thao tác với `title`, trình biên dịch yêu cầu giá trị gán qua `setValue` phải tương thích với `String` và biết `getValue()` trả về `String`. Do đó, câu lệnh `title.setValue(123)` sẽ bị từ chối ngay khi biên dịch. Không cần tự ép kiểu `(String)` sau mỗi lần đọc dữ liệu.
+
+**Phân biệt hai vị trí:** `<T>` trong `class Box<T>` là nơi *khai báo* tham số kiểu; `<String>` trong `Box<String>` là nơi *truyền* đối số kiểu. Mỗi lần dùng `Box` có thể chọn kiểu khác nhau, nhưng trong cùng một biến `Box<String>`, mọi thao tác liên quan đến `T` đều tuân theo `String`.
+
+## 2. Vì sao thường đặt tên `T`, `E`, `K`, `V`?
+
+Đây là các **quy ước đặt tên**, không phải bốn loại generic khác nhau:
+
+| Tên | Ý nghĩa thường gặp | Ngữ cảnh điển hình |
+| --- | --- | --- |
+| `T` | *Type* — một kiểu bất kỳ | `Box<T>`, `Result<T>` |
+| `E` | *Element* — kiểu phần tử | `List<E>`, `Set<E>` |
+| `K` | *Key* — kiểu khóa | `Map<K, V>` |
+| `V` | *Value* — kiểu giá trị ứng với khóa | `Map<K, V>` |
+
+Ví dụ, `List<String>` là danh sách có phần tử `String`; `Map<String, Integer>` là ánh xạ từ khóa `String` tới giá trị `Integer`. Các lớp này dùng cùng cơ chế generic như `Box<T>`.
+
+Có thể đặt tên rõ nghĩa hơn khi lớp có nhiều vai trò kiểu:
+
+```java
+public abstract class Converter<SOURCE, TARGET> {
+    public abstract TARGET convert(SOURCE input);
+}
+```
+
+Ví dụ này minh họa rằng Java cho phép tên tham số kiểu nhiều ký tự: `SOURCE` đại diện cho kiểu đầu vào và `TARGET` cho kiểu đầu ra. **Chỉ khai báo các tham số thực sự sử dụng** trong API. Trong thư viện Java, tên ngắn như `T`, `E`, `K`, `V` đặc biệt phổ biến; ở API có nhiều kiểu dễ nhầm lẫn, tên mô tả rõ hơn có thể giúp dễ đọc.
+
+## 3. Lớp generic có nhiều tham số kiểu
+
+Các tham số kiểu được khai báo trong cùng một cặp dấu `<>`, ngăn cách bằng dấu phẩy:
+
+```java
+public final class KeyValue<K, V> {
     private final K key;
     private final V value;
 
-    Entry(K key, V value) {
+    public KeyValue(K key, V value) {
         this.key = key;
         this.value = value;
     }
 
-    K key() { return key; }
-    V value() { return value; }
+    public K getKey() {
+        return key;
+    }
+
+    public V getValue() {
+        return value;
+    }
 }
 ```
 
-`Entry<String, Integer>` giữ quan hệ khóa chuỗi và giá trị số nguyên trong một kiểu. Không cần cả hai có cùng kiểu; `Entry<String, String>` cũng hợp lệ.
-
-Cấu trúc này chỉ là cặp dữ liệu, không tự có hành vi ánh xạ duy nhất của `Map`. Dấu `<K,V>` không tạo thuật toán tra cứu, không cấm khóa trùng và không tự cung cấp `equals`/`hashCode` theo giá trị. Những hành vi đó phải có trong hợp đồng và triển khai của lớp.
-
-## 5. Compiler kiểm tra cách dùng kiểu
-
-Đoạn minh họa trong một phương thức với lớp `Box` đã khai báo:
+Khi tạo đối tượng, mỗi vị trí kiểu được xác định độc lập:
 
 ```java
-Box<String> text = new Box<>("Lan");
-String name = text.get();
-text.set("Mai");
-// text.set(10); // Không biên dịch: không tương thích với String.
+KeyValue<String, Integer> stock =
+        new KeyValue<String, Integer>("BOOK-001", 25);
 
-Box<Integer> count = new Box<>(3);
-int next = count.get() + 1;
+String productCode = stock.getKey();
+Integer available = stock.getValue();
+
+KeyValue<Long, String> user =
+        new KeyValue<Long, String>(1001L, "An");
 ```
 
-`Integer` là kiểu tham chiếu dùng làm đối số kiểu. Giá trị `3` được boxing khi cần; kết quả `get()` được unboxing khi cộng vào `int`. Không viết `Box<int>` trong mô hình generics Java của ví dụ này.
+Trong `stock`, `K` tương ứng với `String` và `V` tương ứng với `Integer`; trong `user`, `K` tương ứng với `Long` và `V` tương ứng với `String`. Đừng suy diễn rằng `K` buộc phải là chuỗi hoặc `V` buộc phải là số — các tên này chỉ gợi ý vai trò sử dụng.
 
-`<>` ở biểu thức tạo đối tượng là diamond, yêu cầu compiler suy luận; nó không có nghĩa “bỏ mọi thông tin kiểu”. Ví dụ `Box<String> text = new Box<>("Lan")` vẫn giữ ràng buộc `String` qua kiểu biến.
-
-Nếu dùng `var`, kiểu được suy từ biểu thức khởi tạo: `var box = new Box<>("Lan")` cho kiểu tham số hóa theo đối số đó. Nhưng `var box = new Box<>(null)` không có thông tin cụ thể như `String` để suy ra; nên viết ngữ cảnh kiểu rõ khi nó là một phần quan trọng của hợp đồng.
-
-## 6. Chương trình hoàn chỉnh
-
-Lưu thành `GenericClassDemo.java`. Lớp `Shelf<E>` minh họa quy ước phần tử; `Entry<K,V>` minh họa hai vai trò độc lập.
+Một lớp cũng có thể nhận một **kiểu đã được tham số hóa** làm đối số kiểu:
 
 ```java
-import java.util.ArrayList;
 import java.util.List;
 
-public class GenericClassDemo {
-    static final class Box<T> {
-        private T value;
-
-        Box(T value) {
-            this.value = value;
-        }
-
-        T get() { return value; }
-        void set(T value) { this.value = value; }
-    }
-
-    static final class Shelf<E> {
-        private final List<E> elements = new ArrayList<>();
-
-        void add(E element) { elements.add(element); }
-        E first() { return elements.get(0); }
-        int size() { return elements.size(); }
-    }
-
-    static final class Entry<K, V> {
-        private final K key;
-        private final V value;
-
-        Entry(K key, V value) {
-            this.key = key;
-            this.value = value;
-        }
-
-        K key() { return key; }
-        V value() { return value; }
-    }
-
-    public static void main(String[] args) {
-        Box<String> name = new Box<>("Lan");
-        name.set("Mai");
-        System.out.println("name=" + name.get());
-
-        Box<Integer> count = new Box<>(3);
-        count.set(count.get() + 2);
-        System.out.println("count=" + count.get());
-
-        Shelf<String> titles = new Shelf<>();
-        titles.add("Generics");
-        titles.add("Collections");
-        String first = titles.first();
-        System.out.println("first=" + first);
-        System.out.println("size=" + titles.size());
-
-        Entry<String, Integer> stock = new Entry<>("book", 12);
-        String key = stock.key();
-        int quantity = stock.value();
-        System.out.println("entry=" + key + ":" + quantity);
-
-        Box<String> another = new Box<>("An");
-        System.out.println("separateValue=" + another.get());
-        System.out.println("sameRuntimeClass="
-                + (name.getClass() == count.getClass()));
-    }
-}
+Box<List<String>> tags;  // T là List<String>, không chỉ là String
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+## 4. Ví dụ ứng dụng: kho lưu trữ đơn giản với `K` và `V`
 
-```shell
-javac --release 17 GenericClassDemo.java
-java GenericClassDemo
-```
-
-Stdout chính xác:
-
-```text
-name=Mai
-count=5
-first=Generics
-size=2
-entry=book:12
-separateValue=An
-sameRuntimeClass=true
-```
-
-`name` và `another` là hai đối tượng khác nhau nên giữ giá trị độc lập. Việc cả hai có `Box<String>` không làm chúng chia sẻ trường `value`. Hai hộp khác đối số kiểu vẫn có cùng lớp lúc chạy theo cơ chế xóa kiểu của generics; thông tin đó không biến `Box<String>` thành `Box<Integer>` ở mã nguồn.
-
-`Shelf.first()` trong ví dụ chỉ hợp lệ khi có phần tử; generics không làm danh sách rỗng tự có phần tử đầu. Thiết kế API thực tế có thể dùng `Optional<E>`, báo lỗi có nghĩa hoặc ghi rõ điều kiện, tùy yêu cầu.
-
-## 7. Phạm vi và giới hạn của một tham số kiểu
-
-`T` khai báo trên lớp thuộc ngữ cảnh của các thành viên đối tượng. Không dùng trực tiếp nó như kiểu cho một trường `static` của lớp:
+Giả sử cần tra cứu dữ liệu theo mã. Thay vì tạo riêng lớp lưu trữ cho mã sản phẩm, mã người dùng và các kiểu giá trị khác nhau, ta viết một lớp generic:
 
 ```java
-class Box<T> {
-    // static T shared; // Không hợp lệ.
+import java.util.HashMap;
+import java.util.Map;
+
+public class SimpleStore<K, V> {
+    private final Map<K, V> items = new HashMap<K, V>();
+
+    public void put(K key, V value) {
+        items.put(key, value);
+    }
+
+    public V get(K key) {
+        return items.get(key);
+    }
+
+    public boolean containsKey(K key) {
+        return items.containsKey(key);
+    }
 }
 ```
 
-Thành viên static gắn với lớp, không có một bộ giá trị riêng cho mỗi `Box<String>` hay `Box<Integer>`. Nếu một phương thức static thực sự cần kiểu tổng quát, nó có thể khai báo **tham số kiểu riêng**; đó là generic method, khác với việc dùng `T` của đối tượng.
+Sử dụng cùng một lớp cho các trường hợp khác nhau:
 
-Khi không khai báo giới hạn, `T` có giới hạn trên ngầm định là `Object`. Bên trong lớp, không thể gọi phương thức đặc thù như `value.length()` chỉ vì một nơi sử dụng đã chọn `String`; lớp phải đúng cho mọi đối số kiểu mà khai báo cho phép.
+```java
+SimpleStore<String, Integer> inventory =
+        new SimpleStore<String, Integer>();
+inventory.put("BOOK-001", 25);
+Integer count = inventory.get("BOOK-001");
 
-Nếu thuật toán cần một khả năng cụ thể, có thể khai báo giới hạn như `T extends Number`; chữ `extends` trong giới hạn cũng được dùng cho interface. Cần chọn giới hạn theo khả năng thật sự sử dụng, không thêm tùy ý để làm tên kiểu có vẻ chặt chẽ. [JLS: biến kiểu](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.4)
+SimpleStore<Long, String> userNames =
+        new SimpleStore<Long, String>();
+userNames.put(1001L, "An");
+String name = userNames.get(1001L);
+```
 
-## 8. Những điều lớp generic không tự bảo đảm
+Trong mỗi đối tượng `SimpleStore<K, V>`, cả tham số và kiểu trả về của các phương thức được kiểm tra nhất quán. Ví dụ `inventory.put("BOOK-001", "25")` không hợp lệ vì giá trị phải là `Integer`.
 
-### Không tự cho phép chuyển kiểu theo quan hệ của phần tử
+Đây là ví dụ phục vụ việc học kiểu generic: `get` trả về `null` nếu không có khóa (hoặc nếu khóa được ánh xạ tới `null`), nên có thể dùng `containsKey` để phân biệt hai trường hợp. `HashMap` trong ví dụ cũng không tự bảo đảm an toàn khi nhiều luồng cùng sửa dữ liệu.
 
-`Integer` là kiểu con của `Number`, nhưng `Box<Integer>` không tự là kiểu con của `Box<Number>`. Nếu được gán như vậy, mã qua tham chiếu `Box<Number>` có thể đặt một `Double` vào hộp được coi là chỉ giữ `Integer`.
+## 5. Giới hạn kiểu bằng `extends`
 
-Đây là lý do cần hiểu wildcard hoặc thiết kế phương thức đọc/ghi ở bước phù hợp, thay vì ép kiểu bỏ qua compiler. [JLS: kiểu tham số hóa](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.5)
+Mặc định, tham số `T` có thể đại diện cho bất kỳ **kiểu tham chiếu** phù hợp nào. Nếu thân lớp cần gọi một hành vi thuộc một kiểu cụ thể, hãy khai báo **cận trên** (*upper bound*):
 
-### Không tự cấm null
+```java
+public class NumericBox<T extends Number> {
+    private final T value;
 
-`new Box<String>(null)` vẫn phù hợp với kiểu tham chiếu. Nếu lớp cấm thiếu giá trị, constructor và `set` cần kiểm tra như `Objects.requireNonNull`. Generics kiểm tra quan hệ kiểu, không thay mọi điều kiện dữ liệu.
+    public NumericBox(T value) {
+        this.value = value;
+    }
 
-### Không cung cấp một constructor chung cho T
+    public double asDouble() {
+        return value.doubleValue();
+    }
 
-Không viết `new T()`: khai báo `T` không cam kết có constructor không tham số. Nếu cần tạo giá trị, nhận giá trị từ bên ngoài hoặc thiết kế một factory được truyền vào, thay vì tự đoán cách tạo mọi kiểu.
+    public T getValue() {
+        return value;
+    }
+}
+```
 
-### Không tự bảo đảm bất biến hoặc an toàn nhiều luồng
+Ví dụ:
 
-Ví dụ `Box` cho phép thay giá trị; dấu `<T>` không thêm khóa đồng bộ hoặc tạo bản sao sâu. Những thuộc tính đó thuộc thiết kế lớp và kiểu giá trị chứa bên trong.
+```java
+NumericBox<Integer> a = new NumericBox<Integer>(12);
+NumericBox<Double> b = new NumericBox<Double>(3.5);
 
-## 9. Đặt tên và dùng lớp generic có mục đích
+double x = a.asDouble(); // 12.0
+double y = b.asDouble(); // 3.5
+```
 
-Một lớp nên generic khi cấu trúc hoặc thuật toán có thể áp dụng cho nhiều kiểu và cần bảo toàn quan hệ kiểu qua API. Nếu lớp chỉ xử lý một kiểu nghiệp vụ cố định, thêm `<T>` nhưng luôn ép nó về kiểu đó làm hợp đồng kém rõ.
+`NumericBox<String>` không hợp lệ vì `String` không mở rộng `Number`. Trong ràng buộc generic, `extends` được dùng **cả với lớp lẫn interface**: `class SortedItem<T extends Comparable<T>>` là cú pháp hợp lệ dù `Comparable<T>` là interface.
 
-Chọn tên theo vai trò, dùng kiểu tham số hóa nhất quán tại ranh giới và để compiler giúp kiểm tra. Tài liệu lớp nên nói tham số biểu diễn gì, có cho `null` không, giá trị có bị giữ/sao chép hay sửa không.
+Có thể kết hợp các cận bằng dấu `&`, chẳng hạn `<T extends Number & Comparable<T>>`. Nếu có cận là lớp, lớp phải đứng đầu; các cận còn lại là interface. Chỉ dùng ràng buộc khi lớp thực sự cần khả năng do ràng buộc đó cung cấp, tránh giới hạn API một cách không cần thiết.
 
-Nếu hai tham số có quan hệ với nhau, biểu đạt quan hệ đó trong khai báo và phương thức khi cần. Đừng đặt hai chữ khác nhau rồi mặc định compiler hiểu rằng chúng phải cùng kiểu hoặc có khả năng chuyển đổi.
+## 6. Phạm vi tham số kiểu và phương thức `static`
 
-## 10. Tự thực hành
+`T` được khai báo tại `class Box<T>` thuộc về **ngữ cảnh kiểu của đối tượng**. Các trường và phương thức của thể hiện có thể dùng `T`, nhưng thành viên `static` không được tham chiếu trực tiếp đến `T`, vì một thành viên `static` được chia sẻ cho mọi cách tham số hóa của lớp.
 
-1. Tạo `Box<LocalDate>` và đọc kết quả vào biến `LocalDate` mà không ép kiểu.
-2. Đổi `Box<T>` thành `Box<Item>` nhất quán để thấy tên tham số không phải từ khóa.
-3. Tạo `Entry<Long, String>` rồi kiểm tra compiler từ chối một giá trị không đúng kiểu khóa.
-4. Thêm chính sách cấm `null` vào constructor và `set`, phân biệt lỗi dữ liệu với lỗi kiểu.
+Nếu cần phương thức `static` làm việc với generic, khai báo **tham số kiểu riêng cho phương thức**. Đoạn sau là một phiên bản độc lập của `Box<T>` để minh họa cách tạo đối tượng qua phương thức `of`:
 
-Đối chiếu: khai báo lớp tạo tham số kiểu, nơi sử dụng cung cấp đối số kiểu, còn T/E/K/V chỉ là tên giúp mô tả vai trò của các kiểu đó.
+```java
+public class Box<T> {
+    private final T value;
+
+    public Box(T value) {
+        this.value = value;
+    }
+
+    public T getValue() {
+        return value;
+    }
+
+    public static <U> Box<U> of(U value) {
+        return new Box<U>(value);
+    }
+}
+```
+
+Sử dụng:
+
+```java
+Box<String> text = Box.of("Generics");
+Box<Integer> number = Box.of(42);
+```
+
+Ở đây `<U>` trước kiểu trả về `Box<U>` là **khai báo tham số kiểu của phương thức `of`**; trình biên dịch suy ra `U` từ đối số truyền vào. Phương thức này hoạt động độc lập với `T` của một thể hiện `Box<T>`. Một khai báo như `private static T sharedValue;` trong lớp generic sẽ gây lỗi biên dịch.
+
+## 7. Những giới hạn quan trọng khi sử dụng lớp generic
+
+### 7.1. Không truyền kiểu nguyên thủy trực tiếp
+
+Đối số kiểu phải là kiểu tham chiếu; `Box<int>` và `Box<double>` không hợp lệ. Dùng kiểu bao (*wrapper*) tương ứng:
+
+```java
+Box<Integer> age = new Box<Integer>(20);
+Box<Double> score = new Box<Double>(9.5);
+```
+
+Java 5 cũng đưa vào *autoboxing/unboxing*, nên trong các ví dụ trên, giá trị `int` hoặc `double` được chuyển đổi sang lớp bao tương ứng khi cần. Điều này không biến `int` hay `double` thành đối số kiểu generic hợp lệ.
+
+### 7.2. Hai kiểu tham số hóa không tự động kế thừa nhau
+
+Mặc dù `Integer` là lớp con của `Number`, **`Box<Integer>` không phải là lớp con của `Box<Number>`**:
+
+```java
+Box<Integer> integers = new Box<Integer>(10);
+
+// KHÔNG hợp lệ:
+// Box<Number> numbers = integers;
+```
+
+Quy tắc này giúp tránh việc gán một `Double` vào `Box<Integer>` qua một biến tham chiếu rộng hơn. Khi chỉ cần đọc giá trị số từ nhiều kiểu hộp khác nhau, có thể dùng wildcard:
+
+```java
+Box<? extends Number> numbers = integers;
+Number current = numbers.getValue();
+
+// Không thể gọi numbers.setValue(3.14) ở đây.
+```
+
+`? extends Number` cho phép nhận các hộp chứa một kiểu con chưa xác định của `Number`, nhưng không cho phép tùy ý thêm giá trị vào hộp đó. Wildcard là cơ chế riêng để diễn đạt tính linh hoạt của kiểu, không thay đổi tính bất biến (*invariance*) của `Box<T>`.
+
+### 7.3. Generic sử dụng cơ chế *type erasure*
+
+Java kiểm tra thông tin kiểu generic chủ yếu tại lúc biên dịch và dùng cơ chế **xóa kiểu** (*type erasure*) để duy trì khả năng tương thích ở mức bytecode. Vì vậy, ta không thể dùng trực tiếp một tham số kiểu như một lớp cụ thể tại thời điểm chạy:
+
+```java
+public class Example<T> {
+    // Không hợp lệ:
+    // T item = new T();
+    // T[] items = new T[10];
+}
+```
+
+Tương tự, không thể kiểm tra `obj instanceof Box<String>`; nếu muốn kiểm tra đối tượng có phải một `Box` với đối số kiểu bất kỳ hay không, có thể dùng `obj instanceof Box<?>`. Thông tin về một số khai báo generic vẫn có thể được lưu trong metadata để phục vụ reflection, nhưng đối tượng `Box<String>` và `Box<Integer>` không tạo thành hai lớp runtime riêng.
+
+### 7.4. Tránh sử dụng *raw type*
+
+`Box` đứng một mình, không có `<...>`, là *raw type*. Cú pháp này tồn tại để tương thích với mã cũ, nhưng làm mất phần lớn kiểm tra kiểu hữu ích của generics và dễ phát sinh cảnh báo biên dịch. Với mã mới, hãy viết `Box<String>`, `Box<Integer>` hoặc một kiểu tham số hóa thích hợp; nếu thực sự không cần biết đối số kiểu, cân nhắc `Box<?>`.
+
+## 8. Cú pháp Java 5 và cách viết trên Java hiện đại
+
+Các ví dụ chính trong bài dùng cú pháp khởi tạo tương thích Java 5:
+
+```java
+Box<String> a = new Box<String>("hello");
+SimpleStore<String, Integer> b =
+        new SimpleStore<String, Integer>();
+```
+
+Từ **Java 7**, toán tử kim cương (`<>`) cho phép trình biên dịch suy ra đối số kiểu ở vế tạo đối tượng:
+
+```java
+Box<String> a = new Box<>("hello");
+SimpleStore<String, Integer> b = new SimpleStore<>();
+```
+
+Cú pháp ngắn hơn rất phổ biến trong Java hiện đại, nhưng **không có trong Java 5**. Cả hai cách đều dựa trên cùng một khái niệm lớp generic và tham số kiểu; học cách viết đầy đủ giúp hiểu chính xác mỗi tham số đến từ đâu.
+
+## 9. Ghi nhớ khi tự thiết kế lớp generic
+
+1. Đặt `<T>` hoặc `<K, V>` **ngay sau tên lớp** khi khai báo; dùng tên tham số ấy nhất quán trong trường, constructor và phương thức của thể hiện.
+2. Chọn tên theo vai trò (`T`, `E`, `K`, `V`) hoặc tên rõ nghĩa nếu có nhiều tham số dễ nhầm. Mỗi tham số phải có mục đích cụ thể.
+3. Truyền **kiểu tham chiếu** làm đối số kiểu (`String`, `Integer`, `List<String>`...), không truyền trực tiếp `int` hay `double`.
+4. Thêm `extends` khi cần bảo đảm khả năng của đối số kiểu; đừng mặc định rằng hai lớp generic có quan hệ kế thừa chỉ vì đối số kiểu của chúng có quan hệ kế thừa.
+5. Phân biệt tham số kiểu của **lớp** với tham số kiểu riêng của **phương thức generic**; `static` không thể dùng trực tiếp tham số kiểu của lớp.
+6. Ưu tiên dùng kiểu có tham số đầy đủ thay cho *raw type*, đồng thời nhớ rằng generics được kiểm tra chủ yếu ở thời điểm biên dịch.
+
+**Tự thực hành:** Hãy thiết kế lớp `Result<T>` với hai trường `boolean success` và `T data`, cùng phương thức `getData()`. Sau đó thử sử dụng `Result<String>` và `Result<Integer>` để quan sát cách trình biên dịch ràng buộc kiểu trả về. Khi đã quen, mở rộng thành `Result<T, E>` để tách kiểu dữ liệu thành công và kiểu thông tin lỗi; đặt lại tên tham số nếu cần để ý nghĩa hai vai trò rõ ràng hơn.

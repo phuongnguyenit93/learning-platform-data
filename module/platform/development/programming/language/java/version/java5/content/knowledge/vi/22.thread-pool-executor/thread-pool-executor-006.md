@@ -1,278 +1,431 @@
 # ThreadFactory trong bộ luồng tùy chỉnh
 
-## 1. Vì sao cần tách cách tạo luồng khỏi cách chạy công việc?
+## 1. ThreadFactory giải quyết việc gì?
 
-Một `ThreadPoolExecutor` phải quyết định khi nào cần thêm luồng và luồng đó sẽ xử lý những công việc nào. Ứng dụng lại có nhu cầu riêng về tên luồng, trạng thái daemon, độ ưu tiên hoặc nơi ghi nhận lỗi chưa được bắt.
+`ThreadPoolExecutor` quản lý số worker, hàng đợi công việc, thời gian sống của worker và chính sách từ chối tác vụ. Nhưng khi cần tạo một worker thread mới, executor cần biết thread đó được tạo với tên, daemon status, priority và cách xử lý lỗi chưa được bắt như thế nào. Giao diện `java.util.concurrent.ThreadFactory` cung cấp điểm mở rộng cho việc đó.
 
-`ThreadFactory` là điểm tách hai trách nhiệm đó:
+`ThreadFactory` được giới thiệu cùng hệ API đồng thời từ Java 5 và vẫn được dùng trong Java hiện đại. Một factory tùy chỉnh thường đảm nhiệm:
 
-- Executor quản lý kích thước nhóm, hàng đợi, giao việc và vòng đời thực thi.
-- Factory tạo một đối tượng Thread mới theo cấu hình cần thiết khi executor yêu cầu.
+- Đặt tên thread để log và thread dump dễ nhận diện.
+- Chọn daemon hay non-daemon theo vòng đời ứng dụng.
+- Thiết lập priority trong giới hạn hợp lý.
+- Gắn `UncaughtExceptionHandler` để ghi nhận lỗi thoát khỏi `run()`.
+- Thiết lập context class loader khi ứng dụng có yêu cầu rõ ràng.
+- Áp dụng quy ước tạo thread thống nhất cho một pool hoặc một nhóm dịch vụ.
 
-Nhờ đó, có thể nhận diện luồng của từng nhóm trong log hoặc thread dump mà không tự viết lại cơ chế quản lý nhóm luồng.
+Điều cần nhớ: **ThreadFactory tạo worker thread, không tạo một thread mới cho từng task trong một thread pool thông thường**. Một worker thường được tái sử dụng để chạy nhiều tác vụ.
 
-ThreadFactory vẫn là API được dùng trong Java hiện nay. Ví dụ chính dùng luồng nền tảng (platform thread) và chạy bằng Java 17 trở lên.
+## 2. Hợp đồng của ThreadFactory
 
-## 2. Hợp đồng newThread: trả luồng mới chưa khởi động
-
-ThreadFactory có phương thức:
-
-```java
-Thread newThread(Runnable task);
-```
-
-Đối tượng trả về phải là một luồng **chưa khởi động** để chạy Runnable được cung cấp. Executor sẽ chịu trách nhiệm khởi động nó tại thời điểm thích hợp. [ThreadFactory.newThread](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadFactory.html).
-
-Đoạn minh họa hợp lệ về ý tưởng:
+Giao diện có một phương thức:
 
 ```java
-ThreadFactory factory = task -> new Thread(task, "background-worker");
+public interface ThreadFactory {
+    Thread newThread(Runnable r);
+}
 ```
 
-Đoạn này cần import `ThreadFactory`. Trong ứng dụng thực tế cần tên có số thứ tự thay vì đặt mọi luồng cùng một tên.
+Phương thức nhận một `Runnable` và trả về thread sẽ chạy nó. Đối với executor, `Runnable` được truyền vào thường là đối tượng worker nội bộ của pool; worker đó tiếp tục lấy và thực thi nhiều task từ hàng đợi.
 
-Các việc không được làm trong factory dùng cho ThreadPoolExecutor:
+Một factory đúng cần tuân thủ các điểm sau:
 
-- Không gọi `thread.start()` trước khi trả luồng về.
-- Không gọi trực tiếp `task.run()` rồi trả một Thread không thực hiện công việc được giao.
-- Không trả lại cùng một Thread cũ cho nhiều lần yêu cầu; một đối tượng Thread không thể được khởi động nhiều lần.
-- Không bỏ Runnable được cung cấp và thay bằng công việc không liên quan.
+1. Trả về một đối tượng `Thread` mới cho mỗi lần tạo worker.
+2. Thread được trả về phải **chưa được start**. Executor chịu trách nhiệm gọi `start()`.
+3. Không tự gọi `r.run()` bên trong `newThread()`.
+4. Không trả lại một thread đã chạy hoặc một thread đang được dùng cho worker khác.
+5. Không trả `null`; nếu không tạo được thread, executor không thể khởi chạy worker tương ứng.
 
-Hợp đồng cho phép trả `null` khi từ chối tạo luồng. Tuy nhiên, với ThreadPoolExecutor, việc không tạo được luồng có thể làm công việc không tiến triển. Đây không phải một cơ chế giới hạn tải nên lạm dụng; giới hạn nhóm/hàng đợi và chính sách từ chối là các công cụ cần thiết kế ở đúng tầng.
+Nếu factory trả về `null`, executor có thể không tạo được worker và task trong queue có thể không được thực thi. Nếu factory tự start thread trước khi trả về, executor có thể gọi `start()` lần nữa và gặp `IllegalThreadStateException`. Nếu dùng lại cùng một đối tượng `Thread`, một thread không thể được start lần thứ hai.
 
-## 3. Runnable mà factory nhận thường không phải một yêu cầu nghiệp vụ
+## 3. Dùng factory mặc định
 
-Một luồng trong nhóm có thể xử lý nhiều tác vụ liên tiếp. Runnable được ThreadPoolExecutor đưa cho ThreadFactory là phần thực thi của luồng trong nhóm, bao gồm vòng nhận công việc; nó không nhất thiết là chính Runnable do một người dùng vừa submit.
+`Executors.defaultThreadFactory()` trả về factory mặc định thường được dùng bởi các phương thức tạo executor trong `Executors`. Factory mặc định tạo các thread:
 
-```text
-Executor cần thêm một luồng
-    → factory.newThread(Runnable của luồng thực thi)
-    → nhận Thread chưa start
-    → executor khởi động Thread
-    → luồng xử lý tác vụ A, rồi B, rồi C...
-```
+- Có tên theo dạng `pool-N-thread-M`.
+- Không phải daemon.
+- Có priority chuẩn `Thread.NORM_PRIORITY`.
+- Thuộc thread group tương ứng với factory mặc định.
 
-Vì thế factory được gọi **theo nhu cầu tạo luồng**, không phải được gọi cho từng tác vụ. Một nhóm đã có đủ luồng có thể nhận hàng nghìn công việc mà không gọi factory thêm lần nào.
-
-Điều này giải thích hai hệ quả quan trọng:
-
-1. Số lần factory tạo luồng không bằng số tác vụ đã thực hiện.
-2. Bọc Runnable ở factory bằng `try/finally` chỉ bọc vòng đời của luồng thực thi; phần finally đó không tự chạy sau từng tác vụ nghiệp vụ.
-
-Nếu cần gán hoặc thu dọn dữ liệu cho mỗi yêu cầu, hãy đặt nó quanh chính tác vụ hoặc ở các điểm móc phù hợp của executor, thay vì nhầm factory là bộ chặn từng tác vụ. [ThreadPoolExecutor: Creating new threads và Hook methods](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html).
-
-## 4. Những thuộc tính thường cấu hình
-
-| Thuộc tính | Mục đích | Giới hạn cần hiểu |
-|---|---|---|
-| Tên luồng | Nhận diện nhóm và số thứ tự trong log/thread dump | Không dùng tên như mã định danh bảo mật hoặc định danh tác vụ |
-| Daemon | Chọn việc luồng có giữ JVM tiếp tục sống hay không | Không thay thế shutdown hoặc bảo đảm ghi xong dữ liệu |
-| Độ ưu tiên | Đặt mức ưu tiên của luồng nền tảng khi có nhu cầu cụ thể | Không bảo đảm thứ tự, công bằng hay thời gian hoàn thành |
-| UncaughtExceptionHandler | Nhận lỗi thoát ra khỏi luồng mà không được bắt | Không quan sát được mọi lỗi do FutureTask giữ bên trong |
-| Ngữ cảnh lớp/trạng thái kế thừa | Phù hợp môi trường chạy hoặc lớp thư viện | Dễ giữ dữ liệu/ngữ cảnh lâu hơn vòng đời yêu cầu nếu không quản lý |
-
-Tên nên thể hiện nhóm trách nhiệm, chẳng hạn `report-worker-1`, thay vì tên chung `Thread-0`. Nếu một ứng dụng có nhiều nhóm cùng loại, có thể thêm một mã nhóm cấu hình ổn định để phân biệt chúng. Không đưa mật khẩu, token hoặc dữ liệu người dùng nhạy cảm vào tên luồng.
-
-### Daemon không phải “luồng chạy nhẹ hơn”
-
-Luồng daemon khác ở điều kiện giữ tiến trình JVM hoạt động. Khi không còn luồng non-daemon đang chạy, JVM có thể bắt đầu kết thúc; công việc daemon không được bảo đảm sẽ ghi xong dữ liệu trước đó.
-
-Chuyển nhóm sang daemon chỉ để chương trình thoát mà không cần dừng executor là đang bỏ qua quản lý vòng đời. Với công việc cần hoàn tất, chủ sở hữu vẫn phải shutdown và chờ theo chính sách. [Thread: Platform threads và vòng đời JVM](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html).
-
-### Ưu tiên không thay lịch nghiệp vụ
-
-`Thread.NORM_PRIORITY` là lựa chọn nền tảng dễ hiểu. Không tăng lên MAX_PRIORITY rồi kỳ vọng mọi tác vụ quan trọng được chạy đúng thứ tự hoặc nhanh hơn. Giới hạn đồng thời, hàng đợi và phân chia tài nguyên mới là các phần cần thiết kế để thể hiện yêu cầu phục vụ.
-
-## 5. Bắt đầu từ defaultThreadFactory
-
-`Executors.defaultThreadFactory()` cung cấp cấu hình nền rõ ràng: tạo luồng non-daemon, có quy tắc đặt tên và độ ưu tiên mặc định theo hợp đồng của factory. Có thể ủy quyền tạo Thread rồi chỉ sửa những thuộc tính ứng dụng cần. [Executors.defaultThreadFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executors.html#defaultThreadFactory()).
-
-Ví dụ minh họa trong một phương thức:
+Ví dụ:
 
 ```java
-AtomicInteger sequence = new AtomicInteger();
-ThreadFactory base = Executors.defaultThreadFactory();
-ThreadFactory named = task -> {
-    Thread thread = base.newThread(task);
-    thread.setName("report-worker-" + sequence.incrementAndGet());
-    thread.setDaemon(false);
-    return thread;
-};
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
+
+public class DefaultFactoryDemo {
+    public static void main(String[] args) {
+        ThreadFactory factory = Executors.defaultThreadFactory();
+        ExecutorService executor = Executors.newFixedThreadPool(2, factory);
+
+        try {
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    System.out.println(Thread.currentThread().getName());
+                }
+            });
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
 ```
 
-Đoạn cần import các kiểu tương ứng. `AtomicInteger` giúp việc phát số thứ tự an toàn khi factory bị gọi đồng thời. Nếu có thể dùng cùng factory từ nhiều nhóm, không giả định mọi lời gọi đều đã được một executor tuần tự hóa.
+Với ứng dụng thông thường, factory mặc định thường đã đủ. Chỉ tạo factory riêng khi có yêu cầu vận hành rõ ràng như quy ước tên thread, daemon policy hoặc handler ghi nhận lỗi.
 
-Ủy quyền cho default factory không có nghĩa mọi ngữ cảnh tự động sạch cho mọi yêu cầu. Cần phân tích riêng trạng thái theo luồng và việc kế thừa từ luồng tạo.
+## 4. Tạo NamedThreadFactory
 
-## 6. Chương trình đầy đủ: luồng được cấu hình và tái sử dụng
+Một factory phổ biến là factory đặt tên thread theo prefix và số thứ tự. Dùng `AtomicInteger` để cấp số an toàn khi nhiều luồng có thể đồng thời yêu cầu tạo worker.
 
-Ví dụ dùng một nhóm chỉ có một luồng và hai tác vụ trả ảnh chụp thông tin của luồng đang chạy. Do không có lỗi hoặc timeout luồng, hai tác vụ dùng lại cùng luồng. Thí nghiệm còn kiểm tra factory đã tạo luồng ở trạng thái NEW trước khi executor khởi động.
+```java
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
 
-Lưu thành `ThreadFactoryDemo.java`:
+public final class NamedThreadFactory implements ThreadFactory {
+    private final AtomicInteger sequence = new AtomicInteger(1);
+    private final String namePrefix;
+    private final boolean daemon;
+
+    public NamedThreadFactory(String namePrefix, boolean daemon) {
+        if (namePrefix == null) {
+            throw new NullPointerException("namePrefix");
+        }
+        this.namePrefix = namePrefix;
+        this.daemon = daemon;
+    }
+
+    @Override
+    public Thread newThread(Runnable task) {
+        if (task == null) {
+            throw new NullPointerException("task");
+        }
+
+        Thread thread = new Thread(
+                task, namePrefix + sequence.getAndIncrement());
+        thread.setDaemon(daemon);
+        thread.setPriority(Thread.NORM_PRIORITY);
+        return thread;
+    }
+}
+```
+
+Ví dụ:
+
+```java
+ThreadFactory factory = new NamedThreadFactory("payment-worker-", false);
+Thread thread = factory.newThread(new Runnable() {
+    @Override
+    public void run() {
+        System.out.println("Processing on "
+                + Thread.currentThread().getName());
+    }
+});
+
+// Thread chưa chạy; caller sở hữu việc start trong ví dụ độc lập.
+thread.start();
+```
+
+Kết quả có tên dạng `payment-worker-1`. Khi dùng factory này trong `ThreadPoolExecutor`, không tự gọi `start()` trên thread do factory trả về; executor sẽ start worker.
+
+### 4.1. Vì sao bộ đếm tên cần an toàn luồng?
+
+Pool có thể cần tạo nhiều worker gần như đồng thời. Nếu dùng `int sequence++` không đồng bộ, hai lần gọi `newThread()` có thể nhận cùng một số. `AtomicInteger.getAndIncrement()` thực hiện cấp số nguyên tử, tránh trùng số do race condition.
+
+Tên thread là công cụ quan sát và chẩn đoán. Nó không phải định danh nghiệp vụ của task; một worker có thể xử lý nhiều task khác nhau trong suốt vòng đời của nó.
+
+## 5. Tùy chỉnh UncaughtExceptionHandler
+
+Thread có thể gắn `Thread.UncaughtExceptionHandler` để xử lý một exception thoát khỏi phương thức `run()` mà không được bắt. Factory là nơi thuận tiện để gắn cùng một handler cho các worker mới.
+
+```java
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class LoggingThreadFactory implements ThreadFactory {
+    private final AtomicInteger sequence = new AtomicInteger();
+
+    @Override
+    public Thread newThread(Runnable task) {
+        Thread thread = new Thread(
+                task, "report-worker-" + sequence.incrementAndGet());
+
+        thread.setUncaughtExceptionHandler(
+                new Thread.UncaughtExceptionHandler() {
+                    @Override
+                    public void uncaughtException(Thread failed, Throwable error) {
+                        System.err.println("Uncaught in "
+                                + failed.getName() + ": " + error);
+                    }
+                });
+
+        return thread;
+    }
+}
+```
+
+Handler này chỉ xử lý lỗi thực sự thoát khỏi `run()` của thread. Cần phân biệt cách gửi task:
+
+| Cách gửi | Cách exception thường được xử lý |
+| --- | --- |
+| `executor.execute(runnable)` | Nếu `run()` ném unchecked exception và không tự bắt, exception có thể thoát khỏi worker; uncaught exception handler của thread được gọi |
+| `executor.submit(runnable)` | Executor thường bọc task trong `FutureTask`; exception được lưu trong Future, nên thường không thoát khỏi `run()` của worker |
+| `executor.submit(callable)` | Exception của Callable được lưu trong Future; caller nhận qua `Future.get()` dưới dạng `ExecutionException` |
+
+Vì vậy, **gắn UncaughtExceptionHandler không phải cách ghi log đầy đủ mọi lỗi của task submit**. Với task được gửi qua `submit()`, hãy giữ Future và quan sát `get()`, hoặc triển khai chính sách giám sát phù hợp trong tầng executor.
+
+Ví dụ với `submit()`:
+
+```java
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+ExecutorService executor = Executors.newSingleThreadExecutor(
+        new LoggingThreadFactory());
+
+try {
+    Future<?> future = executor.submit(new Runnable() {
+        @Override
+        public void run() {
+            throw new IllegalStateException("report failed");
+        }
+    });
+
+    try {
+        future.get();
+    } catch (ExecutionException ex) {
+        System.err.println("Task failed: " + ex.getCause());
+    }
+} finally {
+    executor.shutdown();
+}
+```
+
+Đây là các câu lệnh minh họa đặt trong một phương thức có xử lý `InterruptedException` hoặc khai báo `throws InterruptedException`. Nếu không gọi `get()` hay quan sát Future bằng cách khác, exception đã lưu trong Future có thể không được tầng ứng dụng ghi nhận.
+
+## 6. Kết hợp ThreadFactory với ThreadPoolExecutor
+
+Constructor của `ThreadPoolExecutor` cho phép truyền factory cùng các thông số pool:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+public class CustomPoolDemo {
+    public static void main(String[] args) {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                2,                              // corePoolSize
+                4,                              // maximumPoolSize
+                60L, TimeUnit.SECONDS,          // keepAliveTime
+                new ArrayBlockingQueue<Runnable>(100),
+                new NamedThreadFactory("invoice-worker-", false),
+                new ThreadPoolExecutor.AbortPolicy());
+
+        try {
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    System.out.println("Handled by "
+                            + Thread.currentThread().getName());
+                }
+            });
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+Factory ở vị trí tham số thứ sáu chịu trách nhiệm tạo thread khi pool cần worker mới. Các tham số khác vẫn quyết định số worker, hàng đợi, thời gian nhàn rỗi và chính sách từ chối. **ThreadFactory không quyết định dung lượng queue, số task được nhận hoặc cách backpressure hoạt động.**
+
+### 6.1. Factory được gọi khi nào?
+
+`ThreadPoolExecutor` không nhất thiết tạo đủ mọi worker ngay khi constructor chạy. Worker có thể được tạo khi:
+
+- Có task được gửi và số worker đang chạy thấp hơn `corePoolSize`.
+- Queue đã nhận task nhưng pool cần tạo worker đầu tiên để xử lý queue.
+- Một worker kết thúc bất thường và pool cần thay thế để tiếp tục xử lý công việc còn lại.
+- Ứng dụng chủ động gọi `prestartCoreThread()` hoặc `prestartAllCoreThreads()`.
+
+Do đó, `newThread()` thường không được gọi cho từng task. Một worker thread có thể chạy nhiều `Runnable` liên tiếp.
+
+### 6.2. Không làm công việc nặng trong newThread()
+
+`newThread()` nằm trên đường tạo worker. Tránh thực hiện I/O, gọi mạng, chờ khóa dài, khởi tạo hệ thống nặng hoặc chờ một dịch vụ bên ngoài trong phương thức này. Factory nên tạo và cấu hình thread nhanh chóng; nếu khởi tạo tài nguyên nghiệp vụ cần thời gian, hãy thực hiện trong task hoặc một lifecycle riêng có quản lý lỗi.
+
+## 7. Daemon thread và vòng đời ứng dụng
+
+Thread daemon là thread nền không ngăn JVM kết thúc khi chỉ còn daemon thread. Khi tất cả non-daemon thread kết thúc, JVM có thể thoát dù daemon thread còn đang chạy. Vì vậy:
+
+- Dùng non-daemon cho công việc cần được hoàn tất hoặc dọn dẹp có kiểm soát trước khi ứng dụng thoát.
+- Chỉ dùng daemon cho công việc nền có thể bị bỏ dở khi JVM kết thúc.
+- Không dựa vào `finally` của daemon thread để bảo đảm ghi dữ liệu hoặc đóng tài nguyên khi JVM thoát.
+- Luôn có quy trình shutdown rõ ràng cho executor sở hữu worker non-daemon.
+
+`Executors.defaultThreadFactory()` tạo worker non-daemon. Nếu tự đặt daemon thành `true`, phải hiểu rằng JVM không đợi các worker đó hoàn tất chỉ vì chúng còn chạy.
+
+Ví dụ cấu hình daemon:
+
+```java
+ThreadFactory backgroundFactory =
+        new NamedThreadFactory("metrics-background-", true);
+
+ThreadPoolExecutor backgroundPool = new ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<Runnable>(50),
+        backgroundFactory);
+```
+
+Đây chỉ phù hợp nếu tác vụ đo lường có thể bị bỏ dở theo chính sách ứng dụng. Không áp dụng daemon cho giao dịch thanh toán, ghi dữ liệu quan trọng hoặc tác vụ cần bảo đảm hoàn tất.
+
+## 8. Priority và các thuộc tính thread
+
+`ThreadFactory` có thể đặt priority, nhưng priority chỉ là gợi ý lập lịch phụ thuộc JVM và hệ điều hành. Không dùng priority để bảo đảm thứ tự xử lý, fairness hoặc SLA.
+
+Trong phần lớn thread pool ứng dụng:
+
+- Giữ `Thread.NORM_PRIORITY` trừ khi có lý do đo lường rõ ràng.
+- Không đặt priority tối đa để “làm task quan trọng chạy trước”; dùng hàng đợi ưu tiên hoặc tách pool theo lớp công việc nếu cần chính sách ưu tiên.
+- Không dựa vào priority để thay thế đồng bộ hoặc giới hạn tài nguyên.
+
+Factory cũng có thể thiết lập context class loader. Thread mới thường kế thừa context class loader, daemon status, priority và một số ngữ cảnh từ thread tạo ra nó. Với pool tái sử dụng worker, ngữ cảnh được kế thừa khi worker được tạo **không tự cập nhật theo từng task**.
+
+Trong ứng dụng plugin, container hoặc máy chủ ứng dụng, context class loader cần được đặt theo hợp đồng của nền tảng. Nếu cần context riêng theo từng request/task, hãy bọc task để thiết lập và khôi phục context trong `try/finally`; không kỳ vọng ThreadFactory xử lý riêng từng task.
+
+`InheritableThreadLocal` cũng có thể được kế thừa lúc worker thread được tạo. Vì worker được tái sử dụng, giá trị kế thừa không tự thay đổi theo thread gửi từng task. Không dùng cơ chế kế thừa này như một giải pháp truyền request context tổng quát cho thread pool.
+
+## 9. Giới hạn và lỗi thường gặp
+
+| Lỗi hoặc giả định | Hậu quả | Cách làm đúng |
+| --- | --- | --- |
+| Trả về `null` từ `newThread()` | Executor không tạo được worker; task có thể không tiến triển | Luôn trả thread hợp lệ hoặc báo lỗi tạo thread rõ ràng |
+| Gọi `thread.start()` bên trong factory | Executor có thể start lần nữa và ném `IllegalThreadStateException` | Trả thread ở trạng thái NEW |
+| Trả lại cùng một Thread cho nhiều lần gọi | Thread không thể được start lại; worker mới không khởi chạy | Tạo Thread mới mỗi lần |
+| Gọi `r.run()` thay vì tạo Thread | Task chạy ngay trên luồng gọi factory, phá vỡ mô hình worker | Đưa `r` vào constructor Thread |
+| Nghĩ factory được gọi cho mỗi task | Sai giả định về số lượng thread và vòng đời | Factory được gọi khi pool cần worker |
+| Đặt daemon cho mọi pool | JVM có thể thoát khi công việc quan trọng còn chạy | Chọn daemon theo vòng đời và shutdown policy |
+| Nghĩ UncaughtExceptionHandler bắt lỗi từ mọi submit | Exception của FutureTask thường được giữ trong Future | Quan sát Future hoặc thiết kế hook giám sát |
+| Dùng priority để sắp thứ tự nghiệp vụ | Không có bảo đảm thứ tự mong muốn | Dùng queue/pool và chính sách điều phối phù hợp |
+| Kế thừa request context từ thread tạo worker | Worker tái sử dụng có thể giữ context cũ | Truyền context rõ ràng và khôi phục sau task |
+| Thực hiện I/O trong newThread() | Làm chậm quá trình tạo worker, có thể gây nghẽn submit | Giữ factory nhanh và ít side effect |
+
+## 10. Lưu ý khi dùng ThreadFactory trong Java hiện đại
+
+`ThreadFactory` vẫn là giao diện hữu ích cho các executor dùng platform thread, đặc biệt khi cần đặt tên, daemon policy và handler thống nhất. Tuy nhiên, Java hiện đại còn có virtual thread từ Java 21:
+
+- Có thể tạo virtual thread factory bằng `Thread.ofVirtual().factory()`.
+- Có thể dùng `Executors.newThreadPerTaskExecutor(ThreadFactory)` để tạo executor chạy mỗi task trên một thread được factory cung cấp.
+- Với nhiều workload blocking, virtual thread thường được dùng theo mô hình một thread cho mỗi task thay vì gom virtual thread vào một pool cố định để tái sử dụng.
+
+Đây là lựa chọn kiến trúc khác với `ThreadPoolExecutor` quản lý một số lượng platform worker cố định. Khi sử dụng virtual thread, cần đọc đúng hợp đồng API của executor và factory; không mang nguyên các giả định về daemon, priority hoặc pool sizing của platform thread sang mọi loại thread.
+
+Đối với bài toán cần `ThreadPoolExecutor` và platform worker, custom `ThreadFactory` vẫn là điểm cấu hình phù hợp. Nếu chỉ cần tên thread hoặc handler cơ bản, hãy giữ factory đơn giản; nếu cần truyền context theo task, hãy triển khai ở lớp bọc task thay vì nhồi toàn bộ logic vào factory.
+
+## 11. Ví dụ tổng hợp: pool có tên thread và ghi nhận lỗi
+
+Ví dụ sau dùng factory tùy chỉnh, hàng đợi giới hạn và chính sách từ chối rõ ràng:
+
+```java
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class ThreadFactoryDemo {
-    record WorkerInfo(String name, boolean daemon, int priority) { }
-
-    static final class NamedFactory implements ThreadFactory {
-        private final ThreadFactory base = Executors.defaultThreadFactory();
-        private final AtomicInteger created = new AtomicInteger();
+public class ReportingPool {
+    static final class ReportingThreadFactory implements ThreadFactory {
+        private final AtomicInteger sequence = new AtomicInteger(1);
 
         @Override
         public Thread newThread(Runnable task) {
-            Thread thread = base.newThread(task);
-            int number = created.incrementAndGet();
-            thread.setName("report-worker-" + number);
+            Thread thread = new Thread(
+                    task, "reporting-" + sequence.getAndIncrement());
             thread.setDaemon(false);
             thread.setPriority(Thread.NORM_PRIORITY);
-            thread.setUncaughtExceptionHandler((failed, error) ->
-                    System.err.println("uncaught in " + failed.getName()
-                            + ": " + error.getClass().getSimpleName()));
-            if (thread.getState() != Thread.State.NEW) {
-                throw new IllegalStateException("Factory must return a new thread");
-            }
+            thread.setUncaughtExceptionHandler(
+                    new Thread.UncaughtExceptionHandler() {
+                        @Override
+                        public void uncaughtException(
+                                Thread failed, Throwable error) {
+                            System.err.println("Worker terminated: "
+                                    + failed.getName() + ", cause=" + error);
+                        }
+                    });
             return thread;
         }
-
-        int createdCount() {
-            return created.get();
-        }
     }
 
-    private static WorkerInfo currentInfo() {
-        Thread thread = Thread.currentThread();
-        return new WorkerInfo(thread.getName(), thread.isDaemon(),
-                thread.getPriority());
-    }
-
-    public static void main(String[] args) throws Exception {
-        NamedFactory factory = new NamedFactory();
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(
-                1, 1, 0, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<Runnable>(4),
-                factory,
+    public static void main(String[] args) throws InterruptedException {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                2,
+                4,
+                30L,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<Runnable>(100),
+                new ReportingThreadFactory(),
                 new ThreadPoolExecutor.AbortPolicy());
 
         try {
-            Future<WorkerInfo> first = pool.submit(ThreadFactoryDemo::currentInfo);
-            WorkerInfo a = first.get(10, TimeUnit.SECONDS);
-            Future<WorkerInfo> second = pool.submit(ThreadFactoryDemo::currentInfo);
-            WorkerInfo b = second.get(10, TimeUnit.SECONDS);
-
-            System.out.println("first worker: " + a.name());
-            System.out.println("second worker: " + b.name());
-            System.out.println("daemon: " + a.daemon());
-            System.out.println("priority: " + a.priority());
-            System.out.println("threads created: " + factory.createdCount());
-        } finally {
-            pool.shutdown();
-            try {
-                if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                    pool.shutdownNow();
-                    if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException("Executor did not terminate");
-                    }
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    System.out.println("Running on "
+                            + Thread.currentThread().getName());
                 }
-            } catch (InterruptedException ex) {
-                pool.shutdownNow();
-                Thread.currentThread().interrupt();
+            });
+        } finally {
+            executor.shutdown();
+            if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
             }
         }
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Trong ví dụ:
 
-```shell
-javac --release 17 ThreadFactoryDemo.java
-java ThreadFactoryDemo
-```
+- Mỗi worker có tên `reporting-N`.
+- Worker là non-daemon để vòng đời ứng dụng phải quản lý shutdown rõ ràng.
+- Priority giữ ở mức chuẩn.
+- Uncaught handler ghi nhận exception thoát khỏi `run()` của worker.
+- Queue có giới hạn để tránh tích lũy công việc vô hạn.
+- `AbortPolicy` báo từ chối bằng `RejectedExecutionException` khi pool không thể nhận task theo cấu hình.
 
-Stdout trên môi trường chạy thông thường cho phép ưu tiên NORM_PRIORITY:
+Nếu đổi `execute()` thành `submit()`, exception của tác vụ thường được giữ trong Future. Khi đó cần giữ Future và gọi `get()` để quan sát lỗi; handler không tự nhận tất cả lỗi nghiệp vụ.
 
-```text
-first worker: report-worker-1
-second worker: report-worker-1
-daemon: false
-priority: 5
-threads created: 1
-```
+## 12. Bài tập tự kiểm tra
 
-Nếu môi trường giới hạn ưu tiên của nhóm luồng thấp hơn mức yêu cầu, giá trị ưu tiên thực có thể thấp hơn; không coi việc đặt ưu tiên là cam kết vượt giới hạn của môi trường. Ví dụ được thiết kế cho môi trường JDK thông thường, không phụ thuộc việc tăng ưu tiên để đúng.
+1. Viết một `ThreadFactory` đặt tên `search-worker-1`, `search-worker-2`, ... bằng `AtomicInteger`. Giải thích vì sao không nên dùng `int++` không đồng bộ.
+2. Dùng factory đó với `ThreadPoolExecutor`. Gửi nhiều task và quan sát một worker xử lý nhiều task khác nhau.
+3. Tạo một task ném `RuntimeException`, chạy bằng `execute()`, rồi chạy bằng `submit()`. So sánh hành vi của `UncaughtExceptionHandler` và `Future.get()`.
+4. Thử factory trả `null` và giải thích vì sao executor không tạo được worker để xử lý queue.
+5. Thử gọi `start()` trước khi trả thread từ factory. Quan sát vì sao executor không thể khởi động cùng thread lần thứ hai.
+6. So sánh daemon và non-daemon. Vì sao tác vụ ghi dữ liệu quan trọng không nên phụ thuộc vào daemon thread?
+7. Một ứng dụng cần truyền request ID theo từng task. Vì sao chỉ thiết lập `InheritableThreadLocal` trong ThreadFactory không đủ khi worker được tái sử dụng?
+8. Nêu trường hợp nên dùng virtual-thread-per-task executor thay cho pool platform thread cố định; giải thích vai trò của ThreadFactory trong lựa chọn đó.
 
-Cách đọc bằng chứng:
+## 13. Nguyên tắc áp dụng
 
-1. Factory trả Thread ở trạng thái NEW; executor mới là bên khởi động nó.
-2. Tên và thuộc tính được đặt trước khi tác vụ quan sát luồng đang chạy.
-3. Hai tác vụ được gửi nhưng factory chỉ tạo một luồng; nó không phải factory cho từng công việc.
-4. Phần cuối vẫn dừng executor dù luồng đã được cấu hình non-daemon rõ ràng.
-5. Handler được cài để nhận lỗi chưa bắt, nhưng ví dụ không cố tạo lỗi nên không có stderr dự kiến.
+- Dùng `Executors.defaultThreadFactory()` khi không có yêu cầu cấu hình riêng.
+- Dùng custom factory để chuẩn hóa tên, daemon status, priority hợp lý và uncaught exception handler.
+- Trả về một Thread mới, chưa start; để executor quản lý việc start và vòng đời worker.
+- Giữ `newThread()` nhanh, không thực hiện công việc nghiệp vụ hoặc I/O dài.
+- Phân biệt exception thoát khỏi worker với exception được giữ trong Future khi dùng `submit()`.
+- Không xem daemon, priority hoặc tên thread là cơ chế đồng bộ hay chính sách ưu tiên task.
+- Truyền request context theo task một cách tường minh, không dựa vào ngữ cảnh kế thừa khi worker được tạo.
+- Quản lý shutdown của executor theo quyền sở hữu vòng đời; ThreadFactory không thay thế quy trình dừng pool.
 
-## 7. UncaughtExceptionHandler không phải nơi thu mọi lỗi tác vụ
+`ThreadFactory` là một điểm mở rộng nhỏ nhưng có ảnh hưởng trực tiếp đến khả năng quan sát và vận hành thread pool. Một factory đơn giản, tuân thủ hợp đồng tạo thread và thống nhất chính sách vòng đời sẽ giúp worker dễ theo dõi, lỗi dễ chẩn đoán và cấu hình pool dễ bảo trì.
 
-Handler được gọi khi luồng kết thúc do một lỗi không được bắt thoát khỏi phần chạy của luồng. Trong ThreadPoolExecutor thông thường, một Runnable được giao trực tiếp bằng execute và không tự bắt lỗi có thể gây ra đường này; executor có thể tạo luồng thay thế khi còn cần phục vụ công việc.
+## Tài liệu tham khảo
 
-Nhưng khi gửi bằng submit, lỗi tính toán thường được lớp bọc FutureTask giữ lại. Khi đó nó không nhất thiết thoát ra làm luồng chết, nên handler không được gọi chỉ vì tác vụ thất bại. Nơi gọi cần quan sát Future bằng get hoặc có cơ chế giám sát kết quả rõ ràng.
-
-Điểm này cũng áp dụng khi dùng execute với một FutureTask tự tạo: phương thức giao việc là execute nhưng chính đối tượng công việc giữ lỗi. Đừng kết luận dựa riêng vào tên phương thức.
-
-Handler nên làm công việc ngắn và đáng tin: ghi nhận lỗi, thông tin nhận diện nhóm/luồng, rồi trả về. Không chạy một quy trình nghiệp vụ dài hoặc tự tạo tác vụ thử lại vô hạn ngay trong handler. Tên luồng giúp chẩn đoán; nó không thay mã công việc để xác định tác vụ nào thất bại.
-
-## 8. Trạng thái theo luồng và bẫy kế thừa ngữ cảnh
-
-Luồng nhóm thường tồn tại qua nhiều yêu cầu. Dữ liệu lưu trong ThreadLocal có thể theo luồng đến công việc tiếp theo nếu không được thu dọn.
-
-Một factory có thể cấu hình thuộc tính lúc tạo luồng, nhưng không tự cập nhật ngữ cảnh theo từng tác vụ được gửi về sau. Với `InheritableThreadLocal`, việc kế thừa gắn với thời điểm tạo luồng; trong nhóm luồng, thời điểm đó có thể là lúc yêu cầu đầu tiên khiến executor bổ sung luồng, không phải thời điểm mỗi công việc được thực hiện.
-
-Vì vậy:
-
-- Không dựa vào factory để tự truyền người dùng hoặc mã theo dõi mới cho từng tác vụ.
-- Nếu cần ngữ cảnh theo yêu cầu, chụp dữ liệu được phép truyền ở ranh giới giao việc và gán/thu dọn quanh tác vụ.
-- Dùng `finally` để khôi phục hoặc remove trạng thái đúng cách sau mỗi công việc.
-- Không đưa dữ liệu riêng của yêu cầu vào một cấu hình giữ suốt vòng đời luồng.
-
-Nếu cần tùy chỉnh context class loader trong môi trường có nhiều bộ nạp lớp, phải có mục đích và quyền sở hữu rõ ràng. Giữ một bộ nạp lớp hoặc đối tượng gắn với một mô-đun đã hết vòng đời qua luồng sống lâu có thể cản giải phóng tài nguyên. Không tùy tiện thay ngữ cảnh chỉ vì factory cho phép.
-
-## 9. Khi factory thay đổi hoặc không tạo được luồng
-
-`setThreadFactory` của ThreadPoolExecutor ảnh hưởng các luồng được tạo về sau; nó không tự đổi tên/thuộc tính những luồng đang tồn tại. Muốn hiểu log sau thay đổi phải biết có thể có luồng cũ và mới cùng tồn tại.
-
-Nếu factory trả null hoặc tạo luồng sai hợp đồng, việc xử lý có thể không tiến triển như dự kiến. Nếu nó ném lỗi hoặc hệ điều hành không cấp thêm tài nguyên, không thể chỉ nhìn queue còn chỗ rồi kết luận chắc chắn tác vụ sẽ chạy. Factory nên nhẹ, dễ dự đoán và được kiểm tra tại cấu hình ứng dụng.
-
-Không dùng factory để giả vờ đặt trần số luồng bằng cách “từ lần tạo thứ n trở đi trả null”. `corePoolSize`, `maximumPoolSize`, workQueue và chính sách từ chối mới là nơi mô tả giới hạn thực thi. Bộ đếm trong factory nên là thông tin đặt tên/đo lường, không thay cơ chế nhận việc.
-
-## 10. Java mới: Thread.Builder tạo factory, nhưng mô hình vẫn cần rõ
-
-Trên Java 21 trở lên, có thể tạo factory cho platform thread qua builder, chẳng hạn một nhóm tên có số thứ tự. Đây là một cách biểu đạt mới hơn cho cùng trách nhiệm cấu hình luồng; ví dụ Java 17 của bài vẫn dùng hợp đồng ThreadFactory thông thường.
-
-Java mới còn có factory cho virtual thread và executor một virtual thread mỗi tác vụ. Không nên tự thay ThreadFactory của một nhóm platform thread bằng factory virtual thread rồi coi đó là thiết kế tương đương. Virtual thread hướng tới mô hình dùng theo từng tác vụ; giới hạn truy cập tài nguyên phía sau cần được quản lý đúng với tài nguyên đó. Bài tập trung ThreadFactory trong nhóm luồng tùy chỉnh, không yêu cầu chuyển mô hình thực thi. [Thread.Builder và các loại luồng](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html).
-
-## 11. Tự kiểm tra và thực hành
-
-| Ngộ nhận | Cách hiểu đúng |
-|---|---|
-| Factory vừa tạo vừa phải start luồng | Trả luồng mới chưa khởi động; executor start |
-| Mỗi submit gọi factory một lần | Chỉ khi cần tạo luồng |
-| Runnable truyền vào factory là đúng một yêu cầu người dùng | Nó thường là phần thực thi của luồng nhóm, có thể xử lý nhiều tác vụ |
-| Đặt handler là thấy mọi lỗi submit | Cần quan sát Future vì lớp bọc có thể giữ lỗi |
-| Daemon giúp tự hoàn thành công việc khi JVM thoát | Không bảo đảm công việc hoàn tất |
-| Đổi factory sẽ sửa mọi luồng đang chạy | Thường chỉ ảnh hưởng luồng tạo sau đó |
-| Dùng biến int tăng đơn giản luôn đủ đặt tên | Factory dùng chung/đồng thời cần phát số an toàn |
-
-Tự trả lời:
-
-1. Vì sao không gọi start trong newThread? **Executor cần nhận Thread chưa khởi động để quản lý việc chạy.**
-2. Hai tác vụ trong ví dụ dùng cùng tên luồng có nghĩa chúng là cùng tác vụ không? **Không.** Một luồng xử lý hai công việc riêng.
-3. Gắn finally quanh Runnable ở factory có tự thu dọn ThreadLocal sau mỗi tác vụ không? **Không**, vì đó thường là vòng đời luồng nhóm; phải thu dọn ở ranh giới tác vụ.
-4. Có nên chọn daemon chỉ để khỏi viết shutdown không? **Không.** Đây là hai quyết định khác nhau về vòng đời.
-
-Thực hành: đổi tiền tố tên thành `invoice-worker-` và kiểm tra hai tác vụ vẫn dùng lại cùng một luồng. Sau đó tạo một executor thứ hai dùng cùng factory, thu kết quả từ mỗi nhóm để thấy số thứ tự do factory quản lý chung. Dừng cả hai executor trong mọi đường thoát; không dựa vào giá trị ưu tiên hay thời gian chạy để dự đoán thứ tự công việc giữa hai nhóm.
+- [Java SE 25 API – ThreadFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadFactory.html) — hợp đồng tạo thread mới cho executor.
+- [Java SE 25 API – ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — constructor nhận ThreadFactory, quản lý worker và chính sách từ chối.
+- [Java SE 25 API – Executors.defaultThreadFactory()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executors.html#defaultThreadFactory()) — cấu hình factory mặc định.
+- [Java SE 25 API – Thread.UncaughtExceptionHandler](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.UncaughtExceptionHandler.html) — xử lý exception không được bắt khi thread kết thúc.
+- [Java SE 25 API – Thread](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html) — daemon, priority, context class loader và virtual thread.
+- [Java SE 25 API – Executors.newThreadPerTaskExecutor(ThreadFactory)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executors.html#newThreadPerTaskExecutor(java.util.concurrent.ThreadFactory)) — executor tạo thread riêng cho từng task.

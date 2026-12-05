@@ -448,7 +448,7 @@ class LimitsHolder {
 
 ## Tài liệu tham khảo chính thức
 
-- Java Language Specification, `17 — Threads and Locks, đặc biệt `17.4.5 về happens-before: https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html
+- Java Language Specification, Chapter 17 — Threads and Locks, đặc biệt mục 17.4.5 về happens-before: https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html
 - Java SE 17, `java.util.concurrent` và các memory consistency properties: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/package-summary.html
 - Java SE 17, `AtomicInteger` API: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html
 - Spring Framework, Bean Scopes: https://docs.spring.io/spring-framework/reference/core/beans/factory-scopes.html

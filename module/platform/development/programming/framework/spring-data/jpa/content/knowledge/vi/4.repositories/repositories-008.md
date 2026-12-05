@@ -56,16 +56,16 @@ Không cần khai báo lại save, findById, findAll hoặc deleteById nếu ch�
 |---|---|---|
 | save(entity) | Lưu entity mới hoặc cập nhật entity | Entity đã lưu |
 | saveAll(entities) | Lưu một tập entity | Danh sách entity |
-| findById(id) | Tìm một entity theo khóa chính | Optional<T> |
-| existsById(id) | Kiểm tra khóa chính có tồn tại | boolean |
-| findAll() | Lấy tất cả entity | List<T> khi dùng JpaRepository |
-| findAllById(ids) | Lấy entity theo danh sách khóa chính | List<T> |
+| `findById(id)` | Tìm một entity theo khóa chính | `Optional<T>` |
+| `existsById(id)` | Kiểm tra khóa chính có tồn tại | `boolean` |
+| `findAll()` | Lấy tất cả entity | `List<T>` khi dùng `JpaRepository` |
+| `findAllById(ids)` | Lấy entity theo danh sách khóa chính | `List<T>` |
 | count() | Đếm số entity | long |
 | deleteById(id) | Xóa entity theo khóa chính | void |
 | delete(entity) | Xóa entity được truyền vào | void |
 | deleteAll() | Xóa tất cả entity | void |
 
-Kiểu trả về phụ thuộc interface nền tảng. Nếu kế thừa CrudRepository trực tiếp, findAll() và findAllById() trả về Iterable<T>. Với JpaRepository trong các phiên bản Spring Data hiện đại, các hợp đồng CRUD dạng List được sử dụng nên findAll() trả về List<T>.
+Kiểu trả về phụ thuộc interface nền tảng. Nếu kế thừa `CrudRepository` trực tiếp, `findAll()` và `findAllById()` trả về `Iterable<T>`. Với `JpaRepository` trong các phiên bản Spring Data hiện đại, các hợp đồng CRUD dạng `List` được sử dụng nên `findAll()` trả về `List<T>`.
 
 JpaRepository còn cung cấp các chức năng liên quan đến JPA và phân trang/sắp xếp:
 
@@ -129,7 +129,7 @@ Không nên giả định gọi save() sẽ luôn phát sinh SQL ngay tại dòn
 
 ### Lưu ý về findById() và getReferenceById()
 
-findById(id) thực hiện thao tác tìm kiếm và trả về Optional<T>, phù hợp khi cần biết entity có tồn tại hay không.
+`findById(id)` thực hiện thao tác tìm kiếm và trả về `Optional<T>`, phù hợp khi cần biết entity có tồn tại hay không.
 
 getReferenceById(id) lấy một tham chiếu entity và có thể trả về proxy chưa tải dữ liệu ngay. Nếu khóa không tồn tại, lỗi có thể chỉ xuất hiện khi proxy được truy cập. Hai phương thức không thay thế cho nhau.
 
@@ -251,13 +251,13 @@ boolean existsByIsbn(String isbn);
 long countByAuthor(String author);
 ~~~
 
-- Dùng Optional<T> khi dự kiến có tối đa một kết quả và muốn thể hiện khả năng không tìm thấy.
-- Dùng List<T> khi cần danh sách kết quả và chấp nhận tải toàn bộ danh sách.
-- Dùng Page<T> khi cần dữ liệu một trang cùng thông tin tổng số phần tử/trang; thường có thêm truy vấn đếm.
-- Dùng Slice<T> khi chỉ cần biết còn trang tiếp theo hay không, có thể tránh truy vấn tổng số bản ghi.
-- Dùng boolean cho truy vấn tồn tại và long cho truy vấn đếm.
+- Dùng `Optional<T>` khi dự kiến có tối đa một kết quả và muốn thể hiện khả năng không tìm thấy.
+- Dùng `List<T>` khi cần danh sách kết quả và chấp nhận tải toàn bộ danh sách.
+- Dùng `Page<T>` khi cần dữ liệu một trang cùng thông tin tổng số phần tử/trang; thường có thêm truy vấn đếm.
+- Dùng `Slice<T>` khi chỉ cần biết còn trang tiếp theo hay không, có thể tránh truy vấn tổng số bản ghi.
+- Dùng `boolean` cho truy vấn tồn tại và `long` cho truy vấn đếm.
 
-Nếu truy vấn có thể trả nhiều bản ghi, không nên khai báo Optional<T> hoặc một entity đơn lẻ trừ khi điều kiện được bảo đảm duy nhất. Nếu không, Spring Data có thể ném lỗi khi kết quả có nhiều hơn một dòng.
+Nếu truy vấn có thể trả nhiều bản ghi, không nên khai báo `Optional<T>` hoặc một entity đơn lẻ trừ khi điều kiện được bảo đảm duy nhất. Nếu không, Spring Data có thể ném lỗi khi kết quả có nhiều hơn một dòng.
 
 ### Phân trang và sắp xếp
 

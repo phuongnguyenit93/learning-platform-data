@@ -1,339 +1,582 @@
 # AtomicStampedReference và AtomicMarkableReference
 
-## 1. Khi một tham chiếu chưa mô tả đủ trạng thái
+## 1. Vì sao CAS đôi khi cần thêm stamp hoặc mark?
 
-Một `AtomicReference<V>` cho phép cập nhật tham chiếu bằng thao tác so sánh và đặt (compare-and-set, CAS). Nhưng đôi khi câu hỏi của thuật toán không chỉ là “hiện đang trỏ tới đối tượng nào?”.
+`AtomicReference<V>` cho phép thay một tham chiếu bằng CAS: cập nhật chỉ thành công khi tham chiếu hiện tại vẫn là đúng object đã quan sát. Cách này giải quyết nhiều race condition, nhưng có một giới hạn: CAS chỉ nhìn trạng thái hiện tại của tham chiếu.
 
-Ví dụ:
+Một tình huống có thể xảy ra:
 
-- “Tham chiếu có còn ở đúng phiên bản mà tôi đã đọc không?”
-- “Liên kết này đã được đánh dấu xóa về mặt logic chưa?”
-- “Tôi có thể đổi tham chiếu và thông tin đi kèm như một đơn vị không?”
+1. Thread A đọc tham chiếu A.
+2. Thread B thay A thành B.
+3. Thread B thay B trở lại A.
+4. Thread A CAS với expected A và có thể thành công.
 
-Nếu đặt thông tin đi kèm vào một biến nguyên tử riêng, hai biến vẫn có thể bị đọc hoặc cập nhật xen kẽ. `AtomicStampedReference<V>` và `AtomicMarkableReference<V>` cung cấp hai dạng cặp trạng thái:
+Tham chiếu hiện tại đã quay lại đúng object A, nhưng trạng thái từng thay đổi trong khoảng giữa. Đây là vấn đề **ABA**. Nếu tính đúng đắn của thuật toán phụ thuộc vào việc trạng thái chưa từng thay đổi, chỉ so sánh reference là chưa đủ.
 
-| Lớp | Trạng thái chung | Ý nghĩa thường dùng |
-| --- | --- | --- |
-| `AtomicStampedReference<V>` | `(reference, int stamp)` | Tham chiếu kèm dấu phiên bản |
-| `AtomicMarkableReference<V>` | `(reference, boolean mark)` | Tham chiếu kèm cờ trạng thái |
+Java cung cấp hai kiểu atomic reference có metadata:
 
-Điểm quan trọng là **cặp được quản lý như một đơn vị nguyên tử**. Bản thân thư viện không quyết định stamp phải tăng thế nào hoặc mark mang nghĩa gì; đó là quy ước của thuật toán sử dụng.
+- `AtomicStampedReference<V>` ghép tham chiếu với một stamp kiểu `int`. CAS kiểm tra cả identity của tham chiếu và stamp.
+- `AtomicMarkableReference<V>` ghép tham chiếu với một mark kiểu `boolean`. CAS kiểm tra cả identity của tham chiếu và trạng thái đánh dấu.
 
-Hai lớp xuất hiện từ Java 5 và vẫn là API dùng được trong Java hiện đại. Bài dùng Java 17 trở lên, tập trung vào các thao tác rõ hợp đồng: đọc cặp và `compareAndSet`.
+Cả hai thuộc `java.util.concurrent.atomic`, có từ Java 5 và vẫn được dùng trong Java hiện đại. Chúng hữu ích cho state machine và thuật toán đồng thời cần gắn version hoặc cờ trạng thái với một tham chiếu.
 
-## 2. Vì sao ABA gây vấn đề?
+## 2. Cặp trạng thái được cập nhật nguyên tử
 
-Giả sử một luồng đọc tham chiếu `A`, tính toán dựa trên nó rồi chuẩn bị CAS. Trong lúc đó, luồng khác đổi tham chiếu:
-
-```text
-A → B → A
-```
-
-Khi luồng đầu thử CAS với kỳ vọng `A`, tham chiếu hiện tại lại chính là `A`. CAS trên tham chiếu đơn có thể thành công dù đã có thay đổi trung gian.
-
-Không phải mọi lần xuất hiện ABA đều làm thuật toán sai. Vấn đề chỉ xuất hiện khi tính đúng của phép tính cũ còn phụ thuộc vào lịch sử đó: chẳng hạn một nút đã bị gỡ ra rồi tái sử dụng, hoặc phiên bản cấu hình đã đổi rồi quay lại đối tượng trước.
-
-CAS so sánh trạng thái hiện tại với kỳ vọng; nó không tự lưu lịch sử. Nếu lịch sử liên quan đến tính đúng, cần mã hóa đủ thông tin đó vào trạng thái được so sánh.
-
-Với stamp được cập nhật đúng quy ước:
+Hai lớp đều quản lý một cặp logic:
 
 ```text
-(A, 0) → (B, 1) → (A, 2)
+AtomicStampedReference<V>
+    (reference, stamp:int)
+
+AtomicMarkableReference<V>
+    (reference, mark:boolean)
 ```
 
-Một CAS kỳ vọng `(A, 0)` sẽ thất bại khi trạng thái hiện tại là `(A, 2)`, dù phần tham chiếu giống nhau.
+Điểm cốt lõi là CAS thao tác trên **cả cặp**:
 
-## 3. AtomicStampedReference: tham chiếu và dấu phiên bản
+- Với stamped reference, expected reference và expected stamp phải cùng khớp.
+- Với markable reference, expected reference và expected mark phải cùng khớp.
+- Nếu một thành phần không khớp, thao tác thất bại và không cập nhật cặp trạng thái.
+- Reference được so sánh theo identity, không theo `equals()`.
+
+Metadata đi kèm tham chiếu cho phép thuật toán phát hiện một số thay đổi trung gian mà `AtomicReference` đơn thuần không phát hiện được.
+
+Không nên hiểu stamp hoặc mark là cơ chế tự động khóa object. Chúng chỉ mở rộng điều kiện CAS của một ô tham chiếu; ứng dụng vẫn phải thiết kế quy tắc chuyển trạng thái, vòng đời object và xử lý contention.
+
+## 3. AtomicStampedReference: reference kèm version stamp
+
+`AtomicStampedReference<V>` lưu một tham chiếu và một số nguyên stamp. Stamp thường được dùng như version hoặc generation của tham chiếu.
 
 Khởi tạo:
 
 ```java
+import java.util.concurrent.atomic.AtomicStampedReference;
+
+String initial = "state-A";
+
 AtomicStampedReference<String> state =
-        new AtomicStampedReference<>("initial", 0);
+        new AtomicStampedReference<String>(initial, 0);
 ```
 
-Đọc một cặp nhất quán:
+Hai thành phần ban đầu là:
+
+- Reference: object `initial`.
+- Stamp: `0`.
+
+Khi trạng thái thay đổi, ứng dụng thường tăng stamp theo một quy ước nhất quán:
+
+```java
+state.set("state-B", 1);
+```
+
+`set(reference, stamp)` thay cặp trạng thái một cách nguyên tử. Nó không kiểm tra expected state; nếu nhiều thread cần cập nhật có điều kiện, hãy dùng `compareAndSet`.
+
+Stamp không tự tăng. Chính code ứng dụng quyết định giá trị stamp tiếp theo và phải bảo đảm mọi đường cập nhật tuân thủ cùng quy tắc.
+
+## 4. Đọc reference và stamp nhất quán bằng get(holder)
+
+API cung cấp phương thức:
+
+```java
+V get(int[] stampHolder)
+```
+
+Phương thức trả reference hiện tại và ghi stamp tương ứng vào phần tử đầu tiên của mảng được truyền vào.
 
 ```java
 int[] stampHolder = new int[1];
-String observed = state.get(stampHolder);
-int observedStamp = stampHolder[0];
+
+String reference = state.get(stampHolder);
+int stamp = stampHolder[0];
 ```
 
-`get` trả tham chiếu và ghi stamp tương ứng vào phần tử số 0 của mảng. Mảng phải có ít nhất một phần tử. Nên để mảng này cục bộ cho từng luồng hoặc từng lời gọi; bản thân mảng chứa kết quả không phải một biến nguyên tử dùng chung.
-
-Không thay cách đọc trên bằng:
+Đây là cách đọc cặp reference/stamp trong cùng một thao tác nhất quán. Tránh đọc riêng:
 
 ```java
-// Hai lần đọc riêng: không bảo đảm một ảnh chụp chung.
-String observed = state.getReference();
-int observedStamp = state.getStamp();
+String reference = state.getReference();
+int stamp = state.getStamp();
 ```
 
-Giữa hai lời gọi, một luồng khác có thể đổi cả cặp. Bạn có thể lấy tham chiếu của phiên bản trước và stamp của phiên bản sau. Từng phương thức có ích khi chỉ cần một thành phần, nhưng ghép kết quả của chúng không tạo ảnh chụp nguyên tử.
+Nếu thread khác thay cặp giữa hai lời gọi, reference có thể thuộc version này còn stamp thuộc version khác. Khi cần một cặp dùng làm expected cho CAS, dùng `get(stampHolder)`.
 
-Cập nhật có điều kiện:
+`getReference()` và `getStamp()` vẫn hữu ích khi chỉ cần một thành phần riêng lẻ; chúng không nên được ghép thành snapshot logic bằng hai lần đọc độc lập dưới concurrent updates.
+
+## 5. compareAndSet kiểm tra cả reference và stamp
+
+Chữ ký khái quát:
 
 ```java
-boolean changed = state.compareAndSet(
-        observed,
-        replacement,
-        observedStamp,
-        observedStamp + 1);
+boolean compareAndSet(
+        V expectedReference,
+        V newReference,
+        int expectedStamp,
+        int newStamp)
 ```
 
-Đoạn trên minh họa cách gọi; `replacement` là tham chiếu đề xuất đã có. Thứ tự tham số là:
+CAS chỉ thành công khi:
 
-```text
-expectedReference, newReference, expectedStamp, newStamp
-```
+1. Reference hiện tại đúng là `expectedReference` theo identity.
+2. Stamp hiện tại bằng `expectedStamp`.
+3. Thao tác thay cặp sang `(newReference, newStamp)` được thực hiện nguyên tử.
 
-Đừng nhầm thành thứ tự hai cặp `(expectedReference, expectedStamp)`, `(newReference, newStamp)`.
-
-CAS thành công khi đồng thời khớp tham chiếu và stamp kỳ vọng. Tham chiếu được so bằng `==`, không bằng `equals`. Hai đối tượng có nội dung bằng nhau vẫn có thể là hai kỳ vọng khác nhau.
-
-Stamp không tự tăng. Thư viện cũng không cấm giảm stamp hay đặt lại về giá trị cũ. Nếu một đường cập nhật làm `(A, 0) → (B, 0) → (A, 0)`, lợi ích phát hiện phiên bản đã bị bỏ qua bởi chính quy ước sử dụng.
-
-## 4. AtomicMarkableReference: cờ trạng thái gắn với tham chiếu
-
-Khởi tạo và đọc:
+Ví dụ:
 
 ```java
-AtomicMarkableReference<String> link =
-        new AtomicMarkableReference<>("node", false);
+Object first = new Object();
+Object second = new Object();
 
+AtomicStampedReference<Object> ref =
+        new AtomicStampedReference<Object>(first, 10);
+
+boolean changed = ref.compareAndSet(
+        first,
+        second,
+        10,
+        11);
+```
+
+Nếu thread khác đã đổi stamp thành 12, dù reference vẫn là `first`, CAS trên vẫn thất bại. Nếu reference đổi sang object khác nhưng stamp vẫn là 10, CAS cũng thất bại.
+
+Điều này cho phép phân biệt hai trạng thái có cùng reference nhưng khác generation.
+
+## 6. Ví dụ ABA: reference quay lại nhưng stamp đã đổi
+
+Đoạn code sau minh họa một chuỗi chuyển trạng thái xác định:
+
+```java
+import java.util.concurrent.atomic.AtomicStampedReference;
+
+public class StampedAbaDemo {
+    public static void main(String[] args) {
+        Object a = new Object();
+        Object b = new Object();
+
+        AtomicStampedReference<Object> ref =
+                new AtomicStampedReference<Object>(a, 0);
+
+        int[] holder = new int[1];
+        Object observedReference = ref.get(holder);
+        int observedStamp = holder[0];
+
+        // Mô phỏng thread khác thực hiện A -> B -> A.
+        boolean firstChange = ref.compareAndSet(a, b, 0, 1);
+        boolean secondChange = ref.compareAndSet(b, a, 1, 2);
+
+        // Thread cũ dùng cặp đã đọc trước khi có hai thay đổi.
+        boolean staleUpdate = ref.compareAndSet(
+                observedReference,
+                new Object(),
+                observedStamp,
+                3);
+
+        System.out.println(firstChange);  // true
+        System.out.println(secondChange); // true
+        System.out.println(staleUpdate);  // false
+    }
+}
+```
+
+Thread cũ đọc cặp `(a, 0)`. Sau chuỗi cập nhật, trạng thái hiện tại là `(a, 2)`. Reference đã quay lại cùng object `a`, nhưng stamp khác nên CAS cũ thất bại.
+
+Nếu chỉ dùng `AtomicReference`, CAS với expected `a` có thể thành công sau khi reference quay lại A. Stamp giúp phát hiện chuỗi chuyển trạng thái trong ví dụ này.
+
+## 7. Stamp phải được quản lý như version của giao thức
+
+`AtomicStampedReference` không tự tăng stamp khi reference đổi. Ứng dụng cần quy định:
+
+- Khi nào stamp tăng.
+- Có cho phép giữ nguyên stamp khi reference thay đổi hay không.
+- Những trạng thái nào được coi là một generation mới.
+- Thread nào có quyền tạo version tiếp theo.
+- Cách xử lý overflow và wrap-around.
+
+Một quy ước phổ biến là mỗi lần chuyển trạng thái có ý nghĩa đều tăng stamp:
+
+```java
+for (;;) {
+    int[] holder = new int[1];
+    Config current = configRef.get(holder);
+    int oldStamp = holder[0];
+
+    Config updated = current.withNewOption();
+
+    if (configRef.compareAndSet(
+            current, updated, oldStamp, oldStamp + 1)) {
+        break;
+    }
+}
+```
+
+Nếu CAS thất bại, phải đọc lại cả reference lẫn stamp rồi tính lại. Không tái sử dụng stamp cũ với reference mới.
+
+Đoạn code trên giả định `Config` có thể tạo phiên bản mới bằng `withNewOption()` và thao tác này không có side effect không thể lặp lại.
+
+## 8. Giới hạn của stamp kiểu int
+
+Stamp là `int` có dấu 32-bit. Nếu ứng dụng tăng stamp liên tục, nó có thể wrap từ giá trị lớn nhất sang giá trị nhỏ nhất rồi cuối cùng quay lại một giá trị cũ.
+
+Vì vậy, stamp không phải version vô hạn. Cơ chế này giảm nguy cơ ABA khi giao thức bảo đảm stamp không thể quay lại cùng giá trị trong khoảng sống của một thao tác CAS đang giữ expected state.
+
+Nếu wrap-around có thể xảy ra trong khoảng thời gian một thread giữ snapshot cũ, cặp reference/stamp cũ có thể xuất hiện lại và ABA vẫn có thể xảy ra.
+
+Một số lựa chọn thiết kế:
+
+- Đánh giá tốc độ thay đổi và khoảng thời gian tối đa một thao tác có thể giữ expected state.
+- Dùng generation có phạm vi đủ lớn và quy tắc tăng nhất quán.
+- Nếu cần version rộng hơn, có thể lưu một object version bất biến chứa `long generation` bên trong `AtomicReference`; vẫn phải tính tới overflow về mặt lý thuyết.
+- Giảm thời gian giữ snapshot cũ và không để thao tác CAS bị treo lâu.
+
+Đừng dùng stamp như timestamp lịch. Nó là metadata version của state, không phải thời gian thực.
+
+## 9. attemptStamp: đổi stamp khi reference vẫn khớp
+
+`attemptStamp(expectedReference, newStamp)` thử thay stamp nếu reference hiện tại vẫn là expected reference:
+
+```java
+boolean stamped = ref.attemptStamp(currentReference, nextStamp);
+```
+
+Phương thức này không thay reference. Nó hữu ích khi giao thức cần đánh dấu generation mới cho cùng một object reference.
+
+Tuy nhiên, `attemptStamp` chỉ kiểm tra reference, không nhận expected stamp. Nếu nhiều thread có thể cập nhật stamp cạnh tranh, cần hiểu rằng thao tác không xác nhận stamp cũ mà caller đã quan sát. Khi phải xác nhận cả cặp state trước khi chuyển, dùng `compareAndSet(expectedReference, newReference, expectedStamp, newStamp)`.
+
+Ví dụ:
+
+```java
+int[] holder = new int[1];
+Config current = ref.get(holder);
+int currentStamp = holder[0];
+
+boolean changed = ref.compareAndSet(
+        current, current, currentStamp, currentStamp + 1);
+```
+
+Ở đây CAS kiểm tra cả reference lẫn stamp, rồi giữ nguyên reference nhưng tăng version.
+
+## 10. AtomicMarkableReference: reference kèm một bit mark
+
+`AtomicMarkableReference<V>` lưu một tham chiếu cùng một cờ boolean. Mark thường biểu diễn một trạng thái nhị phân như:
+
+- Chưa đánh dấu / đã đánh dấu.
+- Còn hợp lệ / đã bị đánh dấu loại bỏ.
+- Chưa logically deleted / đã logically deleted.
+
+Khởi tạo:
+
+```java
+import java.util.concurrent.atomic.AtomicMarkableReference;
+
+Node node = new Node();
+
+AtomicMarkableReference<Node> next =
+        new AtomicMarkableReference<Node>(node, false);
+```
+
+Trong ví dụ, cặp trạng thái là `(node, false)`. Khi cần đánh dấu:
+
+```java
+next.set(node, true);
+```
+
+`set` thay cả reference và mark một cách nguyên tử. Nếu cần cập nhật có điều kiện, dùng `compareAndSet` hoặc `attemptMark`.
+
+Khác với stamp, mark chỉ có hai giá trị. Nó biểu diễn một cờ trạng thái, không phải generation counter.
+
+## 11. Đọc reference và mark nhất quán bằng get(holder)
+
+API có phương thức:
+
+```java
+V get(boolean[] markHolder)
+```
+
+Cách đọc cặp:
+
+```java
 boolean[] markHolder = new boolean[1];
-String observed = link.get(markHolder);
-boolean observedMark = markHolder[0];
+
+Node reference = next.get(markHolder);
+boolean marked = markHolder[0];
 ```
 
-Cập nhật có điều kiện:
+Phương thức trả reference và ghi mark tương ứng vào phần tử đầu tiên của mảng.
+
+Nếu đọc riêng `getReference()` rồi `isMarked()`, một thread khác có thể thay cặp giữa hai lần gọi. Khi cần một snapshot nhất quán của cặp reference/mark để ra quyết định CAS, dùng `get(markHolder)`.
+
+`getReference()` và `isMarked()` phù hợp khi chỉ cần quan sát một thành phần; không ghép chúng thành cặp state nguyên tử bằng hai lần đọc riêng.
+
+## 12. compareAndSet kiểm tra reference và mark
+
+Chữ ký khái quát:
 
 ```java
-boolean marked = link.compareAndSet(
-        observed,
-        observed,
+boolean compareAndSet(
+        V expectedReference,
+        V newReference,
+        boolean expectedMark,
+        boolean newMark)
+```
+
+Thao tác thành công khi reference hiện tại đúng identity với expected reference và mark hiện tại bằng expected mark. Cặp mới được công bố nguyên tử.
+
+Ví dụ:
+
+```java
+Node node = new Node();
+
+AtomicMarkableReference<Node> ref =
+        new AtomicMarkableReference<Node>(node, false);
+
+boolean marked = ref.compareAndSet(
+        node,
+        node,
         false,
         true);
 ```
 
-Ở đây giữ nguyên tham chiếu và đổi cờ từ `false` sang `true`. Một quy ước thường gặp là `false` nghĩa là liên kết đang hoạt động, `true` nghĩa là đã bị xóa về mặt logic.
+Reference vẫn là cùng object `node`, nhưng mark chuyển từ false sang true. CAS chỉ thành công nếu trạng thái trước đó đúng là `(node, false)`.
 
-Cờ này không tự xóa nút, không tự ngắt liên kết và không tự giải phóng tài nguyên. Trong một cấu trúc dữ liệu không dùng khóa, xóa logic có thể là bước đầu, còn việc gỡ nút khỏi chuỗi là một bước riêng do thuật toán thực hiện.
+Nếu thread khác đã đánh dấu trước, CAS với expected mark false thất bại. Nếu reference đã đổi sang node khác, CAS cũng thất bại.
 
-Ngoài ra, mark thuộc về **cặp tham chiếu do đối tượng AtomicMarkableReference quản lý**. Nó không phải trường boolean được tự động thêm vào đối tượng được trỏ tới. Nếu có nhiều liên kết cùng trỏ một nút, đánh dấu một liên kết không tự đánh dấu các liên kết còn lại.
+## 13. attemptMark: chỉ cập nhật cờ khi reference còn khớp
 
-Tương tự stamp, muốn đọc cả tham chiếu lẫn cờ phải dùng `get(markHolder)`. Gọi riêng `getReference()` và `isMarked()` không bảo đảm hai kết quả cùng một ảnh chụp.
+`attemptMark(expectedReference, newMark)` thử cập nhật mark nếu reference hiện tại vẫn là expected reference:
 
-## 5. Ví dụ chạy được: phiên bản, đánh dấu và giới hạn của một bit
+```java
+boolean changed = ref.attemptMark(node, true);
+```
 
-Chương trình sau mô phỏng một lịch xen kẽ bằng thứ tự thao tác cố định. Nó không cần tạo nhiều luồng: mục tiêu là kiểm chứng điều kiện CAS bằng các trạng thái đã biết, không đo hiệu năng hay phụ thuộc lịch của bộ lập lịch.
+Nó không thay reference và không nhận expected mark. Do đó, phương thức phù hợp khi mục tiêu chỉ là thử gắn cờ cho đúng reference hiện tại.
 
-Lưu thành `StampedAndMarkableDemo.java`:
+Nếu logic yêu cầu xác nhận rằng cặp cũ vẫn là `(node, false)` trước khi chuyển thành `(node, true)`, hãy dùng `compareAndSet(node, node, false, true)`.
+
+Đây là khác biệt quan trọng khi nhiều thread cùng đánh dấu, bỏ đánh dấu hoặc thay reference.
+
+## 14. Ví dụ logically delete trong cấu trúc liên kết
+
+Trong một số cấu trúc dữ liệu lock-free, một node có thể được **đánh dấu xóa về mặt logic** trước khi bị gỡ khỏi cấu trúc vật lý. Mark được gắn vào tham chiếu next để các thread khác biết node không còn hợp lệ.
+
+Ví dụ mô hình đơn giản:
 
 ```java
 import java.util.concurrent.atomic.AtomicMarkableReference;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.atomic.AtomicStampedReference;
 
-public class StampedAndMarkableDemo {
-    private static void require(boolean success) {
-        if (!success) {
-            throw new AssertionError("Unexpected CAS failure");
-        }
+final class Node {
+    final String value;
+    final AtomicMarkableReference<Node> next;
+
+    Node(String value, Node successor) {
+        this.value = value;
+        this.next = new AtomicMarkableReference<Node>(
+                successor, false);
     }
+}
 
+public final class MarkNodeDemo {
     public static void main(String[] args) {
-        Object a = new Object();
-        Object b = new Object();
-        Object c = new Object();
+        Node successor = new Node("B", null);
+        Node current = new Node("A", successor);
 
-        AtomicReference<Object> plain = new AtomicReference<>(a);
-        Object oldPlain = plain.get();
-        require(plain.compareAndSet(a, b));
-        require(plain.compareAndSet(b, a));
-        System.out.println("plainStaleCas="
-                + plain.compareAndSet(oldPlain, c));
-
-        AtomicStampedReference<Object> stamped =
-                new AtomicStampedReference<>(a, 0);
-        int[] stampHolder = new int[1];
-        Object oldStamped = stamped.get(stampHolder);
-        int oldStamp = stampHolder[0];
-
-        require(stamped.compareAndSet(a, b, 0, 1));
-        require(stamped.compareAndSet(b, a, 1, 2));
-        System.out.println("stampedStaleCas="
-                + stamped.compareAndSet(oldStamped, c, oldStamp, 3));
-        System.out.println("stamp=" + stamped.getStamp());
-
-        AtomicMarkableReference<Object> marked =
-                new AtomicMarkableReference<>(a, false);
         boolean[] markHolder = new boolean[1];
-        Object oldMarked = marked.get(markHolder);
-        boolean oldMark = markHolder[0];
+        Node observedNext = current.next.get(markHolder);
+        boolean observedMark = markHolder[0];
 
-        require(marked.compareAndSet(a, a, false, true));
-        System.out.println("markedStaleCas="
-                + marked.compareAndSet(oldMarked, b, oldMark, false));
-        System.out.println("marked=" + marked.isMarked());
+        // Đánh dấu liên kết của node A là logically deleted.
+        boolean deleted = current.next.compareAndSet(
+                observedNext,
+                observedNext,
+                observedMark,
+                true);
 
-        AtomicMarkableReference<Object> cycled =
-                new AtomicMarkableReference<>(a, false);
-        Object oldCycled = cycled.get(markHolder);
-        boolean oldCycleMark = markHolder[0];
-        require(cycled.compareAndSet(a, b, false, true));
-        require(cycled.compareAndSet(b, a, true, false));
-        System.out.println("markCycleStaleCas="
-                + cycled.compareAndSet(oldCycled, c, oldCycleMark, false));
+        System.out.println(deleted);
+        System.out.println(current.next.isMarked());
     }
 }
 ```
 
-Chạy bằng JDK 17 trở lên:
+Ví dụ chỉ minh họa việc gắn mark vào liên kết. Một thuật toán linked list lock-free hoàn chỉnh còn phải xử lý việc predecessor bỏ qua node đã đánh dấu, nhiều thread cùng unlink, retry khi CAS thất bại và quản lý vòng đời node. Không thể coi hai dòng đánh dấu là toàn bộ thuật toán xóa an toàn.
 
-```shell
-javac --release 17 StampedAndMarkableDemo.java
-java StampedAndMarkableDemo
-```
+## 15. Mark không phải version: giới hạn với ABA
 
-Stdout chính xác:
+Markable reference có một bit, vì vậy nó chỉ phân biệt hai trạng thái. Nếu mark chuyển false → true → false trong khi reference vẫn là A, một thread giữ snapshot `(A, false)` cũ có thể lại CAS thành công khi cặp hiện tại quay về `(A, false)`.
+
+Tương tự, nếu giao thức thay reference A → B → A và đồng thời đưa mark trở lại giá trị ban đầu, cặp có thể lặp lại.
 
 ```text
-plainStaleCas=true
-stampedStaleCas=false
-stamp=2
-markedStaleCas=false
-marked=true
-markCycleStaleCas=true
+Thread A: read (A, false) ---------------- CAS
+Thread B:             (A,false)
+                           |
+                           v
+                       (A,true)
+                           |
+                           v
+                       (A,false)
+
+Cặp quay lại trạng thái cũ:
+CAS của A có thể thành công.
 ```
 
-Diễn giải:
+Vì vậy:
 
-1. Tham chiếu đơn trở lại đúng đối tượng `a`, nên kỳ vọng cũ vẫn được chấp nhận.
-2. Cặp stamped trở lại `a` nhưng stamp đã là `2`, nên kỳ vọng stamp `0` bị từ chối.
-3. Cặp marked vẫn trỏ `a` nhưng cờ đã thành `true`, nên phép đổi dựa trên cờ cũ `false` thất bại.
-4. Cặp cuối cùng đi một vòng rồi trở lại đúng `(a, false)`; kỳ vọng cũ lại hợp lệ theo phép so sánh của API.
+- MarkableReference hữu ích khi cần một cờ logical state.
+- StampedReference phù hợp hơn khi cần phân biệt các generation liên tiếp.
+- MarkableReference không phải cách thay thế đầy đủ cho version counter.
+- Cả hai chỉ giúp phát hiện ABA nếu metadata được cập nhật theo giao thức không cho phép cặp cũ quay lại trong cửa sổ thao tác cần bảo vệ.
 
-Dòng cuối chỉ ra rằng **một bit mark không phải bộ đếm phiên bản và không phát hiện được mọi lịch ABA**. Một thuật toán dùng mark cho xóa logic thường cần quy tắc vòng đời, chẳng hạn không “hồi sinh” cùng liên kết sau khi đã đánh dấu xóa. Quy tắc này do thuật toán thực hiện; lớp thư viện không tự áp đặt.
+## 16. Đọc cặp state và kiểm tra mark trước khi xử lý
 
-## 6. Viết vòng lặp stamped đúng cách
-
-Đoạn dưới là các thành phần để đặt trong một lớp có sẵn. Mô hình dùng giá trị bất biến để không sửa dữ liệu của ảnh chụp cũ:
+Một consumer có thể lấy cặp reference/mark bằng một thao tác:
 
 ```java
-record Settings(String mode) {}
+boolean[] markHolder = new boolean[1];
+Node node = ref.get(markHolder);
 
-static boolean replaceIfMode(
-        AtomicStampedReference<Settings> state,
-        String requiredMode,
-        String nextMode) {
-    int[] stampHolder = new int[1];
-
-    for (;;) {
-        Settings observed = state.get(stampHolder);
-        int observedStamp = stampHolder[0];
-
-        if (!observed.mode().equals(requiredMode)) {
-            return false;
-        }
-
-        Settings next = new Settings(nextMode);
-        int nextStamp = Math.addExact(observedStamp, 1);
-
-        if (state.compareAndSet(
-                observed, next, observedStamp, nextStamp)) {
-            return true;
-        }
-    }
+if (node != null && !markHolder[0]) {
+    process(node);
 }
 ```
 
-Giả định: tham chiếu ban đầu và các chuỗi `mode` khác null; mọi nơi cập nhật đều theo cùng quy ước stamp. Có thể bổ sung kiểm tra đầu vào tại ranh giới gọi nếu cần.
+Tuy nhiên, sau khi đọc và trước khi xử lý, thread khác vẫn có thể đánh dấu hoặc thay reference. Snapshot chỉ nhất quán tại thời điểm đọc; nó không khóa object hay ngăn thay đổi sau đó.
 
-Sau thất bại, đọc lại **cả cặp**, kiểm tra lại điều kiện và tạo lại đề xuất. Không chỉ đọc stamp mới rồi ghép với tham chiếu cũ. Không giữ đề xuất được tính từ một ảnh chụp không còn hợp lệ.
+Nếu việc xử lý chỉ được phép khi node vẫn chưa bị đánh dấu, cần một giao thức claim hoặc CAS chuyển state để giành quyền xử lý. Chỉ kiểm tra mark rồi gọi process không tạo ra quyền sở hữu độc quyền.
 
-`Math.addExact` giúp ví dụ từ chối tràn stamp bằng ngoại lệ, thay vì âm thầm quay vòng số nguyên. Trong hệ thống thực tế, cần xác định rõ chính sách khi hết miền phiên bản. Ném ngoại lệ là một chính sách minh họa, không phải khả năng tự mở rộng stamp của thư viện.
+Ví dụ, một trạng thái có thể chuyển từ unclaimed sang claimed bằng CAS mark false → true. Nhưng ý nghĩa của mark phải được định nghĩa rõ: nếu mark có nghĩa deleted thì không thể đồng thời dùng nó làm claimed. Với nhiều trạng thái, dùng một state object/version riêng thay vì cố nhồi nhiều ý nghĩa vào một bit.
 
-Phần có thể thử lại không nên gửi email, trừ tiền hoặc sửa đối tượng dùng chung. CAS thất bại chỉ có nghĩa cặp nguyên tử chưa được cập nhật bởi lần thử đó; nó không hoàn tác những tác dụng phụ đã thực hiện trước CAS.
+## 17. Memory visibility và công bố state
 
-Một CAS thành công là điểm ghi nhận phép chuyển cặp trạng thái. Giá trị có thể bị đổi tiếp ngay sau đó; thành công không cho luồng quyền sở hữu độc quyền đối tượng.
+Hai lớp atomic reference cung cấp memory consistency effects theo hợp đồng của package atomic. Khi thread tạo object, khởi tạo state rồi công bố tham chiếu qua thao tác atomic, thread đọc qua atomic reference có thể nhìn thấy trạng thái được công bố theo quan hệ bộ nhớ tương ứng.
 
-## 7. Những phương thức dễ bị hiểu nhầm
+Ví dụ:
 
-### set không kiểm tra phiên bản trước
+```java
+final class Config {
+    final String endpoint;
+    final int timeoutMillis;
 
-`set(newReference, newStamp)` hoặc `set(newReference, newMark)` đặt cặp mới vô điều kiện. Chúng hữu ích khi hợp đồng cho phép đặt lại toàn bộ trạng thái, nhưng không thay được CAS khi phép cập nhật phải dựa trên một ảnh chụp cụ thể.
+    Config(String endpoint, int timeoutMillis) {
+        this.endpoint = endpoint;
+        this.timeoutMillis = timeoutMillis;
+    }
+}
 
-Nếu mọi luồng đều dùng CAS tăng stamp nhưng một đường khác dùng `set` khôi phục stamp cũ, cơ chế phát hiện phiên bản có thể bị phá vỡ.
+AtomicStampedReference<Config> configRef =
+        new AtomicStampedReference<Config>(
+                new Config("https://old", 1000), 0);
 
-### attemptStamp và attemptMark không so sánh metadata cũ
+// Writer
+Config next = new Config("https://new", 1500);
+configRef.set(next, 1);
 
-`attemptStamp(expectedReference, newStamp)` và `attemptMark(expectedReference, newMark)` yêu cầu tham chiếu hiện tại khớp kỳ vọng, nhưng không nhận stamp hoặc mark kỳ vọng làm đối số.
+// Reader
+int[] stampHolder = new int[1];
+Config observed = configRef.get(stampHolder);
+int version = stampHolder[0];
+```
 
-Vì vậy, chúng không diễn đạt điều kiện “cả tham chiếu và metadata vẫn đúng như lúc tôi đọc”. Khi thuật toán cần điều kiện đó, dùng `compareAndSet`.
+Reader nhận một cặp reference/version nhất quán. Các field final của Config được khởi tạo trong constructor và object không bị sửa sau khi công bố.
 
-Hợp đồng các phương thức `attempt...` cũng cho phép thất bại giả. Không kết luận rằng mỗi kết quả `false` của chúng chứng minh tham chiếu đã bị thay đổi.
+Nếu object được tham chiếu tiếp tục bị mutate sau publication, stamp/mark không tự đồng bộ các field đó. Hãy dùng immutable state hoặc đồng bộ riêng cho mutable data.
 
-### weakCompareAndSet không phải thay thế máy móc
+## 18. So sánh AtomicReference, StampedReference và MarkableReference
 
-Hai lớp có `weakCompareAndSet`, với những khác biệt về khả năng thất bại giả và bảo đảm thứ tự theo tài liệu API. Bài dùng `compareAndSet` để tránh đưa các giả định đó vào thuật toán của người mới. Không đổi tên phương thức trong một vòng lặp rồi cho rằng tính đúng được giữ nguyên mà không phân tích hợp đồng bộ nhớ.
+| Cơ chế | Metadata | CAS kiểm tra | Mục tiêu điển hình |
+|---|---|---|---|
+| `AtomicReference<V>` | Không có | Reference identity | Thay một tham chiếu có điều kiện |
+| `AtomicStampedReference<V>` | `int stamp` | Reference identity + stamp | Theo dõi generation/version, giảm ABA |
+| `AtomicMarkableReference<V>` | `boolean mark` | Reference identity + mark | Cờ trạng thái, logical deletion |
 
-## 8. Giới hạn của stamped và markable
+Chọn theo ý nghĩa nghiệp vụ:
 
-### Stamp có miền hữu hạn
+- Chỉ cần thay reference nếu nó chưa đổi: AtomicReference.
+- Cần phát hiện một hoặc nhiều lần chuyển generation: AtomicStampedReference.
+- Chỉ cần một bit đánh dấu trạng thái: AtomicMarkableReference.
+- Cần nhiều trường trạng thái hoặc transition phức tạp: cân nhắc immutable state object với AtomicReference hoặc lock.
 
-Stamp là `int`, không phải số phiên bản vô hạn. Nếu để nó quay vòng hoặc chủ động tái sử dụng stamp, một ảnh chụp rất cũ có thể lại trùng cặp hiện tại. Do đó, phát biểu “AtomicStampedReference loại bỏ hoàn toàn ABA trong mọi chương trình” là quá mạnh.
+Đừng dùng stamp cho mọi trường hợp. Metadata bổ sung làm giao thức phức tạp hơn và đòi hỏi mọi writer cập nhật đúng quy tắc.
 
-Điều cần chứng minh là quy ước phiên bản không bị lặp lại trong khoảng thời gian một ảnh chụp cũ còn có thể được sử dụng. Trong ứng dụng có vòng đời phức tạp, cần thiết kế chính sách phiên bản hoặc cấu trúc trạng thái khác phù hợp.
+## 19. Các lỗi thiết kế thường gặp
 
-### Đối tượng bên trong vẫn có thể khả biến
+| Lỗi | Hậu quả | Cách xử lý |
+|---|---|---|
+| Đọc reference và stamp bằng hai getter riêng | Có thể ghép hai version khác nhau | Dùng get(stampHolder) |
+| Đọc reference và mark bằng hai getter riêng | Có thể quan sát cặp không đồng nhất | Dùng get(markHolder) |
+| Nghĩ stamp tự tăng | Các lần cập nhật có thể giữ nguyên version | Tự định nghĩa và cập nhật stamp nhất quán |
+| Tái sử dụng stamp cũ | ABA vẫn có thể xảy ra | Tăng generation mỗi transition cần phân biệt |
+| Bỏ qua int wrap-around | Version có thể quay về giá trị cũ | Phân tích tốc độ cập nhật và cửa sổ CAS |
+| Dùng mark như version counter | false → true → false có thể lặp cặp state | Dùng stamped reference khi cần generation |
+| Nghĩ mark tự xóa node khỏi linked list | Node vẫn còn trong cấu trúc vật lý | Thực hiện logical deletion và physical unlink theo thuật toán |
+| Chỉ đọc mark rồi xử lý | Thread khác có thể đổi state sau lần đọc | Dùng CAS claim hoặc giao thức đồng bộ |
+| Dùng attemptStamp/attemptMark khi cần xác nhận metadata cũ | Chỉ reference được kiểm tra | Dùng compareAndSet để kiểm tra cả cặp |
+| Nghĩ atomic reference làm object thread-safe | Mutable fields vẫn có data race | Immutable object hoặc đồng bộ riêng |
+| Nhiều writer cập nhật metadata không cùng quy tắc | Stamp/mark mất ý nghĩa | Chuẩn hóa mọi đường transition |
 
-Cặp nguyên tử bảo vệ việc công bố tham chiếu và metadata. Nó không tự làm các trường của đối tượng được tham chiếu an toàn khi nhiều luồng cùng sửa.
+## 20. Bài thực hành
 
-Nếu luồng A sửa `observed.field` trước CAS rồi CAS thất bại, sửa đổi trên đối tượng vẫn đã xảy ra. Dùng dữ liệu bất biến và tạo đối tượng đề xuất mới thường giúp lập luận rõ ràng hơn.
+**Bối cảnh:** Một cấu trúc dữ liệu đồng thời giữ tham chiếu tới phiên bản cấu hình hoặc node. Thread có thể thay state trong khi thread khác đang chuẩn bị CAS.
 
-### Mark không thay thế cơ chế quản lý vòng đời
+### Bài A — Phát hiện ABA bằng stamp
 
-Đánh dấu xóa không làm đối tượng biến mất tức thời. Luồng khác có thể vẫn giữ tham chiếu đã đọc. Bộ thu gom rác của Java và các quy tắc cấu trúc dữ liệu giải quyết những vấn đề khác nhau: có tham chiếu còn sống không đồng nghĩa nút vẫn thuộc cấu trúc về mặt logic.
+1. Tạo một object A và B.
+2. Đặt AtomicStampedReference ở (A, 0).
+3. Thread quan sát đọc cả reference và stamp.
+4. Mô phỏng A → B → A với stamp tăng mỗi lần.
+5. Dùng expected pair cũ để CAS và xác minh thất bại.
 
-Nếu đối tượng giữ tài nguyên bên ngoài như tệp hoặc kết nối, cờ mark cũng không tự quyết định khi nào đóng tài nguyên là an toàn.
+### Bài B — Mark cho logical deletion
 
-### Không có bảo đảm công bằng từ riêng lớp nguyên tử
+1. Tạo node có AtomicMarkableReference tới successor.
+2. Đọc cặp reference/mark bằng get(boolean[]).
+3. CAS mark false → true mà giữ nguyên reference.
+4. Cho hai thread cùng thử đánh dấu; chỉ một thread có thể chuyển từ false sang true.
+5. Phân biệt logical deletion với physical unlink.
 
-Một luồng có thể CAS thất bại nhiều lần. Mức tiến triển và tính đúng của toàn bộ cấu trúc dữ liệu phụ thuộc thuật toán xung quanh, không chỉ tên lớp. Cặp nguyên tử cũng có chi phí quản lý bổ sung; không mặc định nó nhanh hơn khóa trong mọi mức tranh chấp.
+### Bài C — So sánh attempt và compare
 
-## 9. Chọn công cụ theo điều kiện cần bảo vệ
+1. Thử attemptStamp với expected reference.
+2. Cho thread khác đổi stamp trước thao tác.
+3. Quan sát attemptStamp không xác nhận stamp cũ.
+4. Lặp lại bằng compareAndSet với expected stamp.
+5. Giải thích khi nào cần xác nhận toàn bộ cặp state.
 
-| Nhu cầu | Điểm bắt đầu phù hợp |
-| --- | --- |
-| Chỉ cần thay một tham chiếu nếu nó còn đúng đối tượng cũ | `AtomicReference` |
-| Cần kiểm tra thêm dấu phiên bản cùng tham chiếu | `AtomicStampedReference` với quy ước phiên bản rõ ràng |
-| Cần một cờ trạng thái nguyên tử đi cùng tham chiếu | `AtomicMarkableReference` với quy tắc vòng đời rõ ràng |
-| Cần nhiều trường tạo thành một trạng thái nhất quán | Cân nhắc một đối tượng bất biến được công bố nguyên tử, hoặc khóa chung |
-| Cần giao dịch với cơ sở dữ liệu hoặc dịch vụ ngoài | Cơ chế giao dịch/phối hợp phù hợp; CAS bộ nhớ không bao trùm thao tác ngoài |
+### Bài D — Giới hạn mark một bit
 
-Không dùng stamp chỉ vì dữ liệu “có thể thay đổi”; hãy xác định lịch sử thay đổi có ảnh hưởng tính đúng hay không. Không dùng mark như số phiên bản rút gọn nếu thuật toán cần phân biệt nhiều lần chuyển trạng thái.
+1. Đọc cặp (A, false).
+2. Thay mark false → true → false.
+3. Thử CAS với expected pair ban đầu.
+4. Giải thích vì sao cặp có thể lặp lại.
+5. Thay markable reference bằng stamped reference và tăng generation.
 
-## 10. Tự kiểm tra
+### Bài E — Thiết kế protocol
 
-1. Vì sao `getReference()` rồi `getStamp()` không thay được `get(holder)` khi cần ảnh chụp cặp?
-2. Nếu stamp không thay đổi trong chuỗi `A → B → A`, CAS cũ có được chặn chắc chắn không?
-3. Hai đối tượng `String` có `equals` bằng nhau có tự được coi là cùng tham chiếu kỳ vọng không?
-4. Mark chuyển `false → true → false` có lưu được số lần chuyển không?
-5. Sau khi đánh dấu xóa logic, nút có tự bị gỡ khỏi mọi liên kết không?
+Chọn một use case như session state, node deletion hoặc cấu hình runtime. Xác định:
 
-Đáp án:
+- Reference đại diện cho object nào.
+- Stamp hoặc mark có ý nghĩa gì.
+- Mọi transition nào phải cập nhật metadata.
+- Cách xử lý CAS thất bại.
+- Điều gì ngăn cặp state cũ quay lại trong khoảng thao tác.
+- Ai chịu trách nhiệm cleanup resource hoặc unlink node.
 
-1. Hai lần đọc có thể bị một cập nhật chen giữa.
-2. Không; cặp hiện tại có thể trùng cặp kỳ vọng cũ.
-3. Không; CAS so sánh tham chiếu bằng `==`.
-4. Không; nó chỉ lưu một trạng thái boolean hiện tại.
-5. Không; việc gỡ liên kết thuộc thuật toán cấu trúc dữ liệu.
+**Tiêu chí hoàn thành:** giải thích đúng CAS trên cặp reference/metadata, đọc cặp nhất quán, phân biệt stamp với mark, nhận diện giới hạn ABA và thiết kế được giao thức cập nhật metadata nhất quán.
 
-Trước khi dùng một trong hai lớp, cần viết rõ ba điều: cặp trạng thái biểu diễn điều gì, mọi đường cập nhật phải tuân theo quy ước nào, và ảnh chụp cũ bị loại bỏ bằng điều kiện nào.
+## 21. Ghi nhớ trọng tâm
 
-## Tài liệu đối chiếu
+- AtomicStampedReference lưu cặp (reference, int stamp); CAS kiểm tra cả reference identity và stamp.
+- AtomicMarkableReference lưu cặp (reference, boolean mark); CAS kiểm tra cả reference identity và mark.
+- Dùng get(int[]) hoặc get(boolean[]) để đọc cặp trạng thái trong một thao tác; không ghép hai getter riêng khi cần snapshot nhất quán.
+- Stamp là version do ứng dụng quản lý; nó không tự tăng và có giới hạn wrap-around của int.
+- Mark là một bit trạng thái, không phải generation counter; false → true → false có thể tạo lại cặp cũ.
+- StampedReference phù hợp khi cần phân biệt các lần chuyển generation; MarkableReference phù hợp với cờ logical state như đánh dấu node.
+- attemptStamp và attemptMark chỉ xác nhận expected reference; dùng compareAndSet khi cần kiểm tra cả metadata cũ.
+- Metadata chỉ giúp phát hiện ABA khi mọi đường cập nhật tuân thủ cùng quy tắc và cặp state cũ không quay lại trong cửa sổ CAS.
+- Atomic reference không khóa object được tham chiếu; immutable state giúp đơn giản hóa visibility và reasoning.
+- Marking một node không đồng nghĩa đã unlink node khỏi cấu trúc; thuật toán phải hoàn thành các bước cấu trúc và cleanup cần thiết.
+- Khi chỉ cần cập nhật một tham chiếu, AtomicReference đơn giản hơn; chỉ thêm stamp/mark khi semantics nghiệp vụ thực sự cần metadata.
 
-- [AtomicStampedReference — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicStampedReference.html).
-- [AtomicMarkableReference — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicMarkableReference.html).
+### Tài liệu tham khảo chuẩn
+
+- [Java SE API — AtomicStampedReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicStampedReference.html)
+- [Java SE API — AtomicMarkableReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicMarkableReference.html)
+- [Java SE API — AtomicReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html)
+- [Java SE API — java.util.concurrent.atomic package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/package-summary.html)
+- [Java Language Specification — mục 17.4.5, Happens-before Order](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5)

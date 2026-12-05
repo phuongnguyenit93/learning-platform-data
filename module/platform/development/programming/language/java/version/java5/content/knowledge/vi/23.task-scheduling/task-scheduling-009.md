@@ -1,275 +1,517 @@
 # Giới hạn chính xác của lịch chạy và hệ điều hành
 
-## 1. Đến hạn không đồng nghĩa bắt đầu đúng ngay thời điểm đó
+## 1. Lịch chạy đúng hạn không có nghĩa thread bắt đầu đúng từng mili giây
 
-Khi viết `schedule(task, 100, MILLISECONDS)`, ta yêu cầu công việc trở thành đủ điều kiện thực thi sau một khoảng chờ. Không thể từ đó suy ra hệ điều hành chắc chắn cho luồng chạy đúng tại mốc 100 mili giây, hoặc công việc chắc chắn hoàn thành trong 100 mili giây.
+Một ứng dụng có thể yêu cầu chạy tác vụ sau 100 mili giây, lặp lại mỗi giây hoặc bắt đầu vào một thời điểm cụ thể. API lập lịch của Java cho phép khai báo những yêu cầu đó, nhưng **thời điểm task thực sự bắt đầu không được bảo đảm chính xác tuyệt đối**.
 
-Cần phân biệt ba mốc:
+`ScheduledExecutorService` quản lý thời điểm một tác vụ đủ điều kiện được thực thi. Khi thời hạn đến, task vẫn cần một worker thread, CPU và cơ hội được hệ điều hành lập lịch. Nếu máy đang tải cao, worker đang bận, JVM đang thực hiện garbage collection hoặc thread bị chặn bởi I/O/monitor, task có thể bắt đầu muộn hơn thời điểm dự kiến.
 
-```text
-đăng ký lịch → đến hạn → thực sự bắt đầu → thực sự hoàn thành
-```
+Vì vậy cần phân biệt:
 
-Lịch quản lý mốc đến hạn và thứ tự xét công việc theo hợp đồng. Mốc bắt đầu còn phụ thuộc luồng, CPU, khóa và môi trường. Mốc hoàn thành còn phụ thuộc phần việc và các tài nguyên nó sử dụng.
+- **Scheduled time:** thời điểm dự kiến task đủ điều kiện chạy.
+- **Start time:** thời điểm worker thực sự bắt đầu thực thi task.
+- **Completion time:** thời điểm task hoàn tất.
+- **Lateness:** độ trễ giữa thời điểm bắt đầu thực tế và thời điểm dự kiến.
+- **Execution duration:** thời gian task chiếm worker để hoàn tất.
 
-Với ScheduledThreadPoolExecutor, tác vụ chờ không chạy sớm hơn khi nó đủ điều kiện, nhưng không có bảo đảm thời gian thực về lúc nó sẽ bắt đầu sau đó. [ScheduledThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html).
+Executor chuẩn của Java chạy trên hệ điều hành đa dụng cung cấp cơ chế lập lịch *best-effort*, không phải hệ thống hard real-time có giới hạn worst-case latency được bảo đảm. Bài học này thuộc chương `Lập lịch tác vụ` của module `JAVA_VERSION_JAVA5`. Các API `ScheduledExecutorService`, `ScheduledThreadPoolExecutor`, `System.nanoTime()` và `java.time` vẫn thiết thực trong Java hiện đại.
 
-Bài nói về các API Java chuẩn đang áp dụng hiện nay, không gắn một giá trị độ phân giải cố định cho mọi hệ điều hành hoặc mọi JVM. Ví dụ chính tương thích Java 17 trở lên.
+Sau bài học, bạn có thể:
 
-## 2. Đơn vị nhỏ không tự tạo độ chính xác tương ứng
+- Giải thích vì sao delay và period là yêu cầu thời gian, không phải cam kết bắt đầu chính xác.
+- Phân biệt `scheduleAtFixedRate` với `scheduleWithFixedDelay`.
+- Hiểu ảnh hưởng của hệ điều hành, CPU, GC, JIT, blocking và container quota.
+- Dùng đồng hồ monotonic để đo elapsed time và lateness.
+- Phân biệt lịch tương đối với lịch theo giờ/ngày trên wall clock.
+- Thiết kế tác vụ ngắn, không chặn scheduler thread và có chính sách xử lý trễ.
+- Hiểu việc exception, cancellation và shutdown ảnh hưởng đến lịch định kỳ.
+- Đo lường độ trễ bằng metrics thay vì giả định task luôn chạy đúng giờ.
 
-Một phương thức nhận `TimeUnit.NANOSECONDS` không có nghĩa công việc sẽ được bắt đầu với sai số tối đa một nano giây.
+## 2. ScheduledExecutorService hứa điều gì?
 
-| Khái niệm | Ý nghĩa | Điều không nên suy ra |
-|---|---|---|
-| Đơn vị biểu diễn | Một con số được diễn đạt bằng ms, µs hay ns | Đơn vị ns không chứng minh lịch đạt độ chính xác ns |
-| Độ phân giải đồng hồ | Khoảng thay đổi nhỏ mà nguồn thời gian có thể thể hiện | Không tự là giới hạn trễ đánh thức luồng |
-| Độ chính xác phép đo | Mức phù hợp của phép đo với khoảng thời gian cần biết | Không tự cung cấp CPU đúng lúc |
-| Độ trễ bắt đầu | Khoảng từ mốc đến hạn đến khi phần việc thật bắt đầu | Không bằng thời lượng task.run |
-| Độ trễ biến động (jitter) | Sự thay đổi của thời điểm/độ trễ qua nhiều lượt | Không thể kết luận từ một mẫu trung bình |
-| Hạn chót hoàn thành | Thời điểm nghiệp vụ cần công việc xong | Không được bảo đảm chỉ bằng delay đăng ký |
+`ScheduledExecutorService` mở rộng `ExecutorService` và cung cấp các thao tác lập lịch:
 
-`System.nanoTime()` trả giá trị theo nano giây nhưng tài liệu không bảo đảm độ phân giải nano giây. Nó dùng để đo khoảng thời gian trôi trong cùng JVM, không phải timestamp ngày giờ. [System.nanoTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()).
+~~~java
+public interface ScheduledExecutorService {
+    ScheduledFuture<?> schedule(
+            Runnable command, long delay, TimeUnit unit);
 
-Đừng dùng việc in nhiều chữ số sau dấu thập phân làm bằng chứng phép đo hoặc lịch chạy chính xác tới những chữ số đó.
+    <V> ScheduledFuture<V> schedule(
+            Callable<V> callable, long delay, TimeUnit unit);
 
-## 3. Những tầng có thể làm công việc bắt đầu trễ
+    ScheduledFuture<?> scheduleAtFixedRate(
+            Runnable command, long initialDelay,
+            long period, TimeUnit unit);
 
-Một tác vụ đủ điều kiện vẫn phải đi qua các tài nguyên hữu hạn:
+    ScheduledFuture<?> scheduleWithFixedDelay(
+            Runnable command, long initialDelay,
+            long delay, TimeUnit unit);
+}
+~~~
 
-```text
-đã đến hạn trong hàng đợi lịch
-    → có luồng scheduler rảnh?
-    → luồng có được cấp CPU?
-    → có bị chặn bởi khóa hoặc thao tác chuẩn bị?
-    → phần việc bắt đầu
-```
+Ý nghĩa của các phương thức:
 
-Các nguyên nhân cần xem xét gồm:
+| API | Ý nghĩa |
+| --- | --- |
+| `schedule(Runnable, delay, unit)` | Chạy một lần sau khoảng delay tương đối |
+| `schedule(Callable, delay, unit)` | Chạy một lần sau delay và có kết quả qua Future |
+| `scheduleAtFixedRate(...)` | Lập lịch định kỳ theo mốc thời gian danh nghĩa cách đều |
+| `scheduleWithFixedDelay(...)` | Lập lịch lần tiếp theo sau một khoảng delay tính từ khi lần trước kết thúc |
 
-- Luồng scheduler đang chạy một tác vụ dài, chờ I/O hoặc chờ khóa.
-- CPU bị nhiều luồng/tiến trình cạnh tranh, hoặc ngân sách CPU của môi trường triển khai bị hạn chế.
-- Một số giai đoạn của JVM hoặc hoạt động bộ nhớ làm các luồng không tiến triển liên tục.
-- Hệ điều hành đánh thức và lập lịch luồng với độ trễ biến động.
-- Máy ảo, môi trường chia sẻ hoặc hệ thống tiết kiệm năng lượng có những đặc tính ảnh hưởng thời điểm tiến triển.
-- Phần đầu tác vụ tự tạo độ trễ bằng log, lấy khóa, cấp phát hoặc gọi dịch vụ khác.
+Các API này cho phép task chạy **không sớm hơn thời điểm đủ điều kiện theo lịch** trong điều kiện triển khai bình thường, nhưng không đặt ra giới hạn trên cho độ trễ bắt đầu. Ví dụ, lịch đặt 10:00:00 không có nghĩa worker chắc chắn bắt đầu đúng 10:00:00.000.
 
-Không quy mọi độ trễ cho “timer của hệ điều hành quá thô”. Một scheduler chỉ có một luồng đang bị giữ ở một lời đọc mạng có thể trễ dù nguồn thời gian rất tốt.
+Thời hạn đến chỉ làm task đủ điều kiện được thực thi. Executor vẫn phải chọn worker và worker phải được hệ điều hành cấp CPU. Nếu mọi worker đều đang bận, task có thể phải chờ thêm. Nếu máy bị pause hoặc JVM bị dừng tạm thời, lịch chạy cũng bị ảnh hưởng.
 
-Cũng không suy một con số cố định như “mọi lịch Java chỉ chính xác tới X ms” từ trải nghiệm một máy. Nó phụ thuộc nền tảng, JVM, tải và cách đo; API chuẩn không cam kết một biên trễ thời gian thực chung như vậy.
+Đừng dùng từ “chính xác” để mô tả thời điểm bắt đầu nếu hệ thống chưa đo và chưa xác định rõ mức sai lệch cho phép. Với đa số ứng dụng doanh nghiệp, điều cần thiết là một **SLO về độ trễ** (ví dụ p99 lateness dưới một ngưỡng trong điều kiện tải xác định), không phải lời hứa thời gian tuyệt đối.
 
-## 4. Ví dụ đầy đủ: đến hạn nhưng luồng vẫn chưa rảnh
+## 3. Fixed-rate và fixed-delay có mục tiêu khác nhau
 
-Thí nghiệm dùng hai scheduler riêng:
+Hai API định kỳ dễ bị nhầm vì đều nhận một khoảng thời gian. Khác biệt nằm ở mốc tính lần tiếp theo.
 
-- Scheduler công việc chỉ có một luồng, bị một công việc đầu giữ ở latch.
-- Scheduler quan sát chạy một marker sau 100 ms, để main có một điểm kiểm chứng trong khi luồng công việc vẫn bị giữ.
+### 3.1. scheduleAtFixedRate: bám theo mốc danh nghĩa
 
-Một tác vụ khác được hẹn sau 20 ms trên scheduler công việc. Dù đã qua mốc chờ của nó, nó chưa chạy được vì không còn luồng rảnh. Sau khi main mở latch, tác vụ mới bắt đầu.
+Với `scheduleAtFixedRate(task, initialDelay, period, unit)`, các lần thực thi được lên lịch tại những mốc danh nghĩa:
 
-Lưu thành `SchedulingLimitDemo.java`:
+~~~text
+Mốc danh nghĩa:
+T0 -------- T0 + P -------- T0 + 2P -------- T0 + 3P
+ |              |               |               |
+ task 1         task 2          task 3          task 4
+~~~
 
-```java
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Future;
+Ví dụ period là 5 giây, các mốc dự kiến là T0, T0+5s, T0+10s... Nếu task lần đầu chạy lâu 7 giây, lần kế tiếp đã đến hạn trong lúc lần trước còn chạy. Tuy nhiên, **các lần thực thi của cùng một periodic task không chồng lấn**; lần sau chỉ bắt đầu sau khi lần trước kết thúc. Nó có thể bắt đầu muộn so với mốc danh nghĩa để bắt kịp lịch.
+
+Một periodic task đơn lẻ không chạy đồng thời chính nó trên nhiều worker chỉ vì period ngắn hơn thời gian xử lý. Các lần chạy trước có quan hệ happens-before với các lần chạy sau của cùng periodic task theo hợp đồng ScheduledExecutorService.
+
+### 3.2. scheduleWithFixedDelay: giữ khoảng nghỉ sau mỗi lần chạy
+
+Với `scheduleWithFixedDelay(task, initialDelay, delay, unit)`, khoảng delay được tính từ **khi lần chạy trước kết thúc** đến khi lần tiếp theo bắt đầu:
+
+~~~text
+Bắt đầu       Kết thúc        Chờ delay        Bắt đầu lần sau
+   |-------------|----------------|----------------|
+       task 1          delay             task 2
+~~~
+
+Nếu task mất 7 giây và delay là 5 giây, lần tiếp theo bắt đầu sau khoảng 12 giây kể từ lúc task đầu bắt đầu (7 giây thực thi + 5 giây nghỉ), chưa kể độ trễ lập lịch của hệ thống.
+
+### 3.3. Bảng so sánh
+
+| Tiêu chí | Fixed-rate | Fixed-delay |
+| --- | --- | --- |
+| Mốc tính lần tiếp theo | Mốc danh nghĩa ban đầu + bội số period | Thời điểm hoàn tất lần trước + delay |
+| Task chạy lâu hơn period/delay | Lịch fixed-rate có thể bị trễ, không chồng lấn | Khoảng nghỉ bắt đầu sau khi task kết thúc |
+| Nhịp thực tế | Cố gắng bám nhịp danh nghĩa | Nhịp bằng thời gian chạy + delay + scheduler lateness |
+| Phù hợp | Lấy mẫu định kỳ, phát heartbeat theo nhịp, tác vụ cần nhịp danh nghĩa | Polling cần nghỉ sau mỗi lần xử lý, tác vụ tránh chạy dồn |
+| Có bảo đảm bắt đầu chính xác? | Không | Không |
+
+Ví dụ chọn API:
+
+- Đo metric định kỳ mỗi phút theo nhịp danh nghĩa: cân nhắc fixed-rate nếu việc chạy muộn và các lần sau cần bám mốc cũ.
+- Poll dịch vụ từ xa, mỗi lần poll có thể tốn thời gian: fixed-delay thường dễ kiểm soát khoảng nghỉ và tránh tạo nhịp gọi dồn.
+- Nếu cần thực thi đúng thời điểm lịch dân sự như 09:00 theo múi giờ, phải tính lịch từ wall clock; period 24 giờ không tự thể hiện đầy đủ ngữ nghĩa lịch ngày.
+
+## 4. Ví dụ chạy định kỳ và quan sát thời gian thực tế
+
+Ví dụ sau ghi lại thời điểm bắt đầu và thời lượng thực thi. Nó không khẳng định output sẽ có khoảng cách chính xác một giây; mục đích là quan sát độ trễ và thời gian xử lý.
+
+~~~java
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
 
-public class SchedulingLimitDemo {
+public final class SchedulingObservationDemo {
     public static void main(String[] args) throws Exception {
-        ScheduledThreadPoolExecutor worker =
-                new ScheduledThreadPoolExecutor(1);
-        ScheduledThreadPoolExecutor observer =
-                new ScheduledThreadPoolExecutor(1);
-        CountDownLatch blockerStarted = new CountDownLatch(1);
-        CountDownLatch releaseBlocker = new CountDownLatch(1);
-        AtomicLong observedDelay = new AtomicLong();
-        long requestedDelayNanos = TimeUnit.MILLISECONDS.toNanos(20);
+        ScheduledExecutorService scheduler =
+                Executors.newScheduledThreadPool(1);
+
+        AtomicInteger runNumber = new AtomicInteger();
+
+        Runnable task = () -> {
+            int number = runNumber.incrementAndGet();
+            long startedAt = System.nanoTime();
+
+            try {
+                System.out.printf(
+                        "run=%d start=%d thread=%s%n",
+                        number,
+                        startedAt,
+                        Thread.currentThread().getName());
+
+                // Đại diện cho công việc có thời lượng thay đổi.
+                TimeUnit.MILLISECONDS.sleep(350);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } finally {
+                long duration = System.nanoTime() - startedAt;
+                System.out.printf("run=%d duration=%d ms%n",
+                        number, TimeUnit.NANOSECONDS.toMillis(duration));
+            }
+        };
+
+        ScheduledFuture<?> periodic = scheduler.scheduleAtFixedRate(
+                task, 0, 1, TimeUnit.SECONDS);
 
         try {
-            Future<?> blocker = worker.submit(() -> {
-                blockerStarted.countDown();
-                try {
-                    releaseBlocker.await();
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException("Blocker interrupted", ex);
-                }
-            });
-            if (!blockerStarted.await(10, TimeUnit.SECONDS)) {
-                throw new AssertionError("Blocker did not start");
-            }
-
-            long registeredAt = System.nanoTime();
-            ScheduledFuture<Integer> target = worker.schedule(() -> {
-                observedDelay.set(System.nanoTime() - registeredAt);
-                return 42;
-            }, 20, TimeUnit.MILLISECONDS);
-
-            ScheduledFuture<?> marker = observer.schedule(
-                    () -> { }, 100, TimeUnit.MILLISECONDS);
-            marker.get(10, TimeUnit.SECONDS);
-            System.out.println("target done while worker occupied: "
-                    + target.isDone());
-
-            releaseBlocker.countDown();
-            blocker.get(10, TimeUnit.SECONDS);
-            System.out.println("target result: "
-                    + target.get(10, TimeUnit.SECONDS));
-            System.out.println("observed delay exceeded request: "
-                    + (observedDelay.get() > requestedDelayNanos));
+            TimeUnit.SECONDS.sleep(5);
         } finally {
-            releaseBlocker.countDown();
-            worker.shutdownNow();
-            observer.shutdownNow();
-            try {
-                boolean workerStopped = worker.awaitTermination(
-                        10, TimeUnit.SECONDS);
-                boolean observerStopped = observer.awaitTermination(
-                        10, TimeUnit.SECONDS);
-                if (!workerStopped || !observerStopped) {
-                    throw new IllegalStateException("Schedulers did not terminate");
-                }
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-            }
+            periodic.cancel(false);
+            scheduler.shutdown();
+            scheduler.awaitTermination(5, TimeUnit.SECONDS);
         }
     }
 }
-```
+~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Task ngủ 350 ms chỉ để tạo thời lượng dễ quan sát. Trong ứng dụng thật, công việc có thể mất thời gian khác nhau tùy I/O, lock contention, GC và tải CPU. Không nên dùng sleep như kỹ thuật căn thời gian chính xác cho production.
 
-```shell
-javac --release 17 SchedulingLimitDemo.java
-java SchedulingLimitDemo
-```
+Nếu thời gian xử lý vượt period, fixed-rate không chạy chồng lấn cùng periodic task. Các lần kế tiếp có thể bắt đầu sát nhau hơn sau khi task trước kết thúc để xử lý độ trễ tích lũy; nếu ứng dụng không muốn hành vi bắt kịp như vậy, cân nhắc fixed-delay hoặc bỏ qua các tick đã lỡ theo chính sách nghiệp vụ riêng.
 
-Stdout khi thí nghiệm hoàn thành bình thường:
+## 5. Hệ điều hành quyết định khi nào worker thực sự có CPU
 
-```text
-target done while worker occupied: false
-target result: 42
-observed delay exceeded request: true
-```
+Scheduled executor chạy task bằng thread của JVM. Khi một task đã đến hạn, thread thực thi vẫn cần được hệ điều hành lập lịch. Thời điểm bắt đầu chịu ảnh hưởng của nhiều yếu tố:
 
-### Thí nghiệm chứng minh gì?
+- **CPU contention:** nhiều thread/process cùng cần CPU khiến worker phải chờ lượt.
+- **OS scheduler:** hệ điều hành đa dụng tối ưu thông lượng và độ phản hồi tổng thể, không cam kết deadline cứng cho một Java thread.
+- **Thread priority:** ưu tiên thread là gợi ý cho scheduler và phụ thuộc nền tảng; không phải cơ chế deadline hoặc bảo đảm task chạy trước.
+- **CPU quota/container throttling:** container có thể bị giới hạn thời gian CPU; khi dùng hết quota trong chu kỳ, tiến trình có thể bị throttled dù host còn CPU.
+- **Virtualization và host load:** VM có thể bị deschedule bởi hypervisor hoặc cạnh tranh tài nguyên với workload khác.
+- **Power management:** thay đổi tần số CPU, trạng thái tiết kiệm năng lượng và chuyển trạng thái thiết bị có thể ảnh hưởng latency.
 
-Trong lúc worker bị giữ, target không có cơ hội chạy. Marker ở scheduler độc lập không giải phóng luồng worker; nó chỉ tạo một điểm quan sát sau một khoảng chờ lớn hơn delay của target. Khi mở latch, target mới tiến triển và trả kết quả.
+Vì thế, cùng một chương trình và cùng period có thể có độ trễ khác nhau giữa máy phát triển, máy ảo, container và production. Tăng thread priority không biến hệ điều hành đa dụng thành bộ lập lịch real-time.
 
-Không in một giá trị như “target chắc chắn chạy sau đúng 100 ms”. Observer cũng chịu tác động lập lịch, nên marker có thể đến muộn. Mốc `registeredAt` ở phía ứng dụng còn bao gồm phần chi phí gọi đăng ký; phép đo là độ trễ quan sát từ trước lời schedule đến đầu Callable, không phải đọc trực tiếp thời điểm nội bộ của scheduler.
+Nếu cần latency thấp và ổn định hơn, phải đo trong môi trường triển khai thực tế, kiểm soát CPU quota và mức tải, giới hạn concurrency, giảm blocking và xác định SLO có thể đạt. Không thể giải quyết tất cả bằng cách giảm period xuống thật nhỏ.
 
-Ví dụ cho thấy rõ một nguồn gây trễ là luồng bận. Nó không đo biên trễ lớn nhất của hệ điều hành hoặc chứng minh một cam kết thời gian thực trên máy đó.
+## 6. JVM cũng có thể làm task bắt đầu muộn
 
-## 5. Sleep cũng không bảo đảm thức dậy và chạy đúng mốc
+Ngay cả khi hệ điều hành có CPU rảnh, JVM có những hoạt động ảnh hưởng đến thời điểm worker tiếp tục chạy:
 
-`Thread.sleep` làm luồng tạm ngừng thực thi, nhưng thời gian thực tế còn phụ thuộc độ chính xác/độ phân giải của timer và scheduler hệ thống. Hết thời gian ngủ không đồng nghĩa CPU lập tức chạy câu lệnh tiếp theo. [Thread.sleep](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#sleep(long)).
+| Yếu tố JVM | Tác động có thể có |
+| --- | --- |
+| Garbage collection | Một số pha GC có thể tạm dừng ứng dụng hoặc làm tăng cạnh tranh CPU |
+| Safepoint | Thread có thể cần đi đến safepoint để JVM thực hiện một số thao tác quản lý |
+| JIT compilation | Biên dịch mã nóng tiêu thụ CPU; giai đoạn warm-up có hiệu năng khác giai đoạn ổn định |
+| Class loading/initialization | Lần chạy đầu có thể phát sinh chi phí nạp và khởi tạo class |
+| Lock contention | Worker đủ điều kiện chạy nhưng phải đợi monitor hoặc lock do task khác giữ |
+| Blocking I/O | Task hoặc worker có thể chờ network, file, database hoặc thao tác blocking |
+| CPU/heap pressure | Allocation, paging, memory pressure và GC có thể làm thời gian xử lý biến động |
 
-Vì vậy, một vòng kiểu:
+Không phải mọi lần GC đều dừng toàn bộ ứng dụng; collector hiện đại có nhiều pha concurrent. Tuy vậy, vẫn có thể có pause và các hiệu ứng gián tiếp lên latency. Hãy đo GC pause, allocation rate, safepoint và CPU cùng với lateness của scheduler nếu yêu cầu thời gian quan trọng.
 
-```text
-làm công việc → sleep(100 ms) → làm công việc tiếp
-```
+JIT cũng khiến lần chạy đầu và các lần chạy sau có thể khác nhau. Benchmark scheduler ngay sau khi JVM khởi động có thể đo cả class loading và warm-up, không phản ánh latency ổn định. Nếu có SLO thời gian, hãy xác định rõ có tính giai đoạn khởi động vào SLO hay không.
 
-có khoảng giữa hai lần bắt đầu bao gồm cả thời gian công việc, thời gian ngủ và trễ đánh thức. Nó không tự tương đương scheduleAtFixedRate 100 ms.
+## 7. Delay tương đối không phải lịch theo giờ trên đồng hồ dân sự
 
-Không thay sleep bằng vòng lặp bận đọc nanoTime rồi mặc định sẽ có bảo đảm thời gian thực. Nó có thể tiêu tốn CPU, tăng cạnh tranh và làm các phần việc khác trễ hơn, trong khi luồng vẫn có thể bị hệ điều hành hoặc JVM tạm ngừng. Nếu một cơ chế quay chờ có mục đích chuyên biệt, cần đo và phân tích ở cấp hệ thống; không dùng làm sửa chữa mặc định cho lịch ứng dụng.
+Các phương thức của `ScheduledExecutorService` nhận delay/period tương đối. Ví dụ:
 
-Độ ưu tiên luồng cũng không phải công cụ bảo đảm hạn chót. Đặt ưu tiên cao không làm biến mất GC, khóa, I/O hoặc giới hạn tài nguyên và không bảo đảm mọi nền tảng cho thứ tự như người viết mong muốn.
+~~~java
+scheduler.schedule(task, 30, TimeUnit.SECONDS);
+~~~
 
-## 6. Thời gian tương đối khác giờ trên lịch
+Nghĩa là yêu cầu chạy sau khoảng 30 giây kể từ lúc schedule được chấp nhận, không phải “chạy lúc 14:30 theo giờ địa phương”. Các API delay không tự cung cấp biểu thức lịch như “mỗi ngày lúc 09:00 tại một múi giờ”.
 
-Các phương thức ScheduledExecutorService nhận delay và period tương đối, không nhận trực tiếp một lịch ngày/giờ theo múi giờ. [ScheduledExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html).
+Cần phân biệt hai loại thời gian:
 
-Cần phân biệt hai mục tiêu:
+| Loại thời gian | API/khái niệm | Dùng cho |
+| --- | --- | --- |
+| Elapsed/monotonic time | `System.nanoTime()` | Đo thời lượng, timeout nội bộ, độ trễ tương đối |
+| Wall-clock time | `Instant.now()`, `Clock`, `ZonedDateTime` | Thời điểm thực tế, lịch dân sự, timestamp |
+| Local calendar time | `LocalDateTime` kết hợp `ZoneId` | Lịch theo giờ địa phương, cần quy tắc múi giờ |
 
-| Mục tiêu | Mô hình thời gian cần suy nghĩ |
-|---|---|
-| Chạy sau khoảng 5 giây | Khoảng thời gian trôi |
-| Lấy mẫu theo nhịp mỗi 100 ms | Dãy mốc tương đối và chính sách khi trễ |
-| Chạy mỗi ngày lúc 08:00 theo một múi giờ | Lịch ngày/giờ, múi giờ và thay đổi lịch |
-| Hết hạn một yêu cầu sau 2 giây | Hạn chót đầu-cuối và ngân sách còn lại |
+Đồng hồ wall clock có thể được điều chỉnh bởi đồng bộ NTP, quản trị viên hoặc thay đổi cấu hình thời gian. Vì vậy, không nên dùng phép trừ `System.currentTimeMillis()` để đo thời lượng chính xác. `System.nanoTime()` được thiết kế cho đo elapsed time; giá trị của nó không phải timestamp và không có ý nghĩa chuyển trực tiếp sang ngày/giờ.
 
-Dùng `Instant.now()` hoặc đồng hồ lịch để gắn thời điểm có nghĩa với người dùng/log. Dùng nanoTime để đo khoảng thời gian trong cùng JVM. Không trừ nanoTime của hai tiến trình/máy, không biến nanoTime thành một thời điểm UTC, và không lưu mốc nanoTime để khôi phục lịch sau khi JVM khởi động lại.
+Javadoc của ScheduledExecutorService cũng lưu ý thời điểm hết delay tương đối không nhất thiết trùng với một thời điểm Date cụ thể do clock drift, đồng bộ đồng hồ và các yếu tố khác.
 
-Nếu tính một delay từ một thời điểm lịch rồi gọi schedule, đó là quyết định dựa trên quan hệ đồng hồ ở thời điểm tính. Không mặc định mọi điều chỉnh đồng hồ hoặc lịch địa phương về sau đều tự được phản ánh đúng ý định “chạy theo giờ lịch” ban đầu.
+## 8. Dùng nanoTime để đo lateness và duration
 
-## 7. Đo độ trễ và jitter mà không tự làm sai kết quả
+Để đo task bắt đầu muộn bao nhiêu, cần so thời điểm bắt đầu thực tế với deadline monotonic đã tính. Không dùng currentTimeMillis() cho phép đo elapsed vì wall clock có thể nhảy.
 
-Một bộ đo có ý nghĩa nên định nghĩa:
+Ví dụ minh họa một lịch tick có period cố định:
 
-```text
-mốc dự kiến                  d
-thời điểm bắt đầu quan sát    s
-thời điểm hoàn thành          f
+~~~java
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
-trễ bắt đầu  = s - d
-thời lượng   = f - s
-trễ hoàn tất = f - hạn chót hoàn thành, nếu có hạn chót
-```
+public final class SchedulerLatenessDemo {
+    public static void main(String[] args) {
+        long periodNanos = TimeUnit.SECONDS.toNanos(1);
+        long firstDeadline = System.nanoTime() + periodNanos;
+        AtomicLong expectedStart = new AtomicLong(firstDeadline);
 
-Với fixed rate, mốc dự kiến cần giữ theo dãy ban đầu. Nếu cứ lấy “lần bắt đầu trước + period” làm chuẩn mới, một phần lệch tích lũy có thể bị che. Với fixed delay, mốc lại có quan hệ với lúc kết thúc lượt trước; không dùng cùng một phép diễn giải cho hai ý định khác nhau.
+        ScheduledExecutorService scheduler =
+                Executors.newSingleThreadScheduledExecutor();
 
-Các lưu ý khi đo:
+        ScheduledFuture<?> observation = scheduler.scheduleAtFixedRate(() -> {
+            long expected = expectedStart.getAndAdd(periodNanos);
+            long actual = System.nanoTime();
+            long latenessNanos = actual - expected;
 
-- Thu nhiều mẫu dưới tải đại diện và quan sát phân vị/đỉnh, không chỉ trung bình.
-- Tách chi phí quan sát như log đồng bộ hoặc ghi đĩa ra khỏi phần đo nếu mục tiêu không bao gồm chi phí đó.
-- Nhận diện thời gian khởi động, nạp lớp và giai đoạn hệ thống chưa ổn định.
-- Ghi cùng bối cảnh CPU, số lịch đang hoạt động và độ trễ phụ thuộc.
-- Giữ đơn vị và quy tắc làm tròn rõ; chuyển về mili giây nguyên có thể làm mất chi tiết nhỏ hoặc cho vẻ ngoài “đúng 0 ms”.
+            System.out.printf(
+                    "lateness=%.3f ms%n",
+                    latenessNanos / 1_000_000.0);
+        }, 1, 1, TimeUnit.SECONDS);
 
-Một lần không trễ không tạo ra bảo đảm không bao giờ trễ. Một lần trễ rất lớn cũng cần bối cảnh trước khi quy lỗi cho API. Đo giúp hiểu phân bố hành vi của cấu hình/môi trường đã thử, còn hợp đồng API xác định những điều có thể dựa vào khi viết mã.
+        try {
+            TimeUnit.SECONDS.sleep(5);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            observation.cancel(false);
+            scheduler.shutdown();
+        }
+    }
+}
+~~~
 
-## 8. Chọn cửa sổ chấp nhận thay vì kiểm tra bằng timestamp bằng nhau
+Ví dụ chỉ minh họa cách đo; trong production cần quản lý shutdown và xử lý sai lệch ban đầu giữa lúc tính firstDeadline và lúc executor nhận lịch. Với khoảng thời gian nhỏ hơn giới hạn nửa miền long, phép trừ các giá trị nanoTime được thiết kế để dùng so sánh elapsed time an toàn qua hiện tượng wrap-around.
 
-Một yêu cầu thực tế nên nói rõ dung sai, chẳng hạn công việc phải bắt đầu trong một cửa sổ cho phép và phần lớn lượt đáp ứng một mục tiêu độ trễ. Cần đồng thời xác định điều gì xảy ra khi lệch cửa sổ: bỏ lượt, gộp việc, chạy trễ, báo lỗi hay thử lại.
+Nên thu thập ít nhất:
 
-Không viết kiểm tra kiểu “delay 100 ms thì elapsed phải bằng đúng 100 ms”. Cũng không dùng một ngưỡng trên quá sát làm bài kiểm tra phụ thuộc tải máy CI. Khi kiểm chứng thứ tự/trạng thái, ưu tiên latch và điều kiện có thể quan sát; dùng một timeout rộng hơn chỉ để phát hiện không tiến triển.
+- **Scheduled deadline:** mốc dự kiến.
+- **Actual start:** thời điểm worker bắt đầu.
+- **Lateness:** actual start trừ deadline.
+- **Execution duration:** thời điểm kết thúc trừ actual start.
+- **Missed/overdue ticks:** số mốc lịch đã trôi qua trước khi task được chạy, nếu nghiệp vụ cần biết.
+- **Queue delay/active workers:** tình trạng pool tại thời điểm task bị trễ.
 
-Ví dụ trong bài không chấm lịch bằng equality của timestamp. Nó kiểm chứng sự phụ thuộc tài nguyên: còn một công việc giữ luồng thì tác vụ khác chưa chạy, sau khi giải phóng thì có kết quả.
+Đo cả p50, p95, p99 và maximum trong một khoảng quan sát đủ dài. Average thấp không loại trừ các lần trễ nghiêm trọng. Không log từng tick ở tần suất cao nếu logging tự tạo thêm tải; ưu tiên metrics hoặc sampling.
 
-Nếu yêu cầu có hạn chót cứng mà vi phạm có hậu quả quan trọng, không suy rằng chỉ cần ScheduledThreadPoolExecutor là đủ. Phải đánh giá cả runtime, hệ điều hành, phần cứng, phụ thuộc và cơ chế khi vi phạm hạn chót. API Java chuẩn này tự nó không đưa ra cam kết thời gian thực cứng.
+## 9. Lịch theo ngày/giờ cần java.time và múi giờ rõ ràng
 
-## 9. Thiết kế để xử lý việc trễ
+Nếu nghiệp vụ yêu cầu “mỗi ngày lúc 09:00 theo giờ địa phương”, không nên đơn giản đặt period 24 giờ rồi giả định nó luôn tương đương một ngày lịch. Ngày dân sự có thể dài/ngắn khác 24 giờ khi quy tắc múi giờ đổi theo DST; một số địa phương có giờ không tồn tại hoặc lặp lại khi chuyển DST.
 
-Trước khi tối ưu độ chính xác, quyết định ý nghĩa của một lượt đã trễ:
+Hãy mô tả lịch bằng `ZonedDateTime`, `ZoneId` và quy tắc xử lý giờ trùng/giờ thiếu. Sau khi xác định instant kế tiếp, chuyển khoảng cách đến instant đó thành delay tương đối rồi schedule. Sau mỗi lần chạy, tính lại lần kế tiếp để thích ứng với thay đổi wall clock và quy tắc lịch.
 
-- Nếu chỉ cần trạng thái mới nhất, có thể gộp hoặc bỏ qua một số lượt theo chính sách rõ ràng.
-- Nếu mỗi kỳ là công việc bắt buộc, cần nhận dạng kỳ và theo dõi hoàn thành; lịch trong bộ nhớ không thay lưu trữ công việc bền vững.
-- Nếu một lượt chậm do dịch vụ phía sau, cân nhắc giảm tốc hoặc backoff thay vì chạy sát các lượt để đuổi nhịp.
-- Nếu cần phản hồi sau một sự kiện, dùng điều kiện/sự kiện thực thay vì chỉ ngủ rồi đoán công việc trước đã xong.
+Ví dụ tính khoảng delay đến 09:00 ngày kế tiếp:
 
-Giữ phần việc trên scheduler ngắn khi phù hợp, nhưng nếu chuyển công việc sang executor khác, vẫn cần giới hạn đồng thời và theo dõi hoàn tất. Việc tick lịch trở nên nhanh không chứng minh phần nghiệp vụ đã đáp ứng thời hạn; phần đó có thể chỉ chuyển sang một queue khác.
+~~~java
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 
-Tăng số luồng scheduler có thể giảm một loại chờ tài nguyên, nhưng không giải quyết mọi nguyên nhân trễ. Với cùng đăng ký định kỳ, các lượt không chồng; thêm luồng không tự làm một chuỗi chậm chạy song song. Tải, trạng thái và ranh giới hoàn thành phải được thiết kế cùng nhau.
+public final class NextDailyRun {
+    static Duration delayUntilNextRun(Instant now, ZoneId zone) {
+        ZonedDateTime current = now.atZone(zone);
+        ZonedDateTime next = current.toLocalDate()
+                .plusDays(1)
+                .atTime(LocalTime.of(9, 0))
+                .atZone(zone);
 
-## 10. Ngoại lệ, timeout và hủy không phải chỉ số chính xác thời gian
+        return Duration.between(now, next.toInstant());
+    }
+}
+~~~
 
-Một chuỗi định kỳ có thể ngừng vì ngoại lệ thoát khỏi một lượt. Khi đó việc không thấy tick không đơn giản là jitter lớn; cần quan sát ScheduledFuture và trạng thái nghiệp vụ.
+Đoạn code minh họa quy tắc chọn lần chạy 09:00 vào ngày lịch tiếp theo. Khi thiết kế hệ thống đa múi giờ, cần quyết định rõ xử lý trường hợp giờ 09:00 rơi vào khoảng DST bất thường (nếu zone có quy tắc đó), giờ bị lặp, ngày nghỉ và thời điểm thay đổi cấu hình. `ZonedDateTime` áp dụng quy tắc của `ZoneRules`; nghiệp vụ vẫn cần xác định lựa chọn mong muốn khi giờ địa phương bị thiếu hoặc trùng.
 
-`get(timeout, unit)` hết hạn chỉ kết thúc khoảng chờ của nơi gọi. Nó không tự hủy tác vụ lịch hoặc bảo đảm phần việc đang chạy đã dừng ở mốc đó. `cancel(true)` cũng chỉ cố yêu cầu ngắt khi hỗ trợ; tác dụng phụ và phần dọn dẹp có thể cần thêm thời gian.
+Không nên lưu duy nhất “09:00” mà không lưu `ZoneId` nếu tác vụ phải chạy nhất quán ở một khu vực. Cũng cần quyết định lịch bám theo wall clock hiện tại hay theo instant đã chốt. Nếu đồng hồ hệ thống được chỉnh sau khi đã tính delay, scheduled delay đang chờ không tự biến thành lịch calendar có khả năng tự tính lại.
 
-Dừng scheduler có chính sách riêng cho công việc định kỳ và công việc trễ đã đăng ký. Chủ sở hữu cần cancel/shutdown/awaitTermination phù hợp, không lấy việc hết thời gian chờ ở main làm bằng chứng mọi luồng đã kết thúc.
+Với lịch nghiệp vụ phức tạp, cân nhắc một scheduler chuyên dụng có lưu lịch và khả năng phục hồi sau restart. `ScheduledExecutorService` là công cụ lập lịch trong tiến trình; nó không phải durable scheduler, cron service hay hệ thống phân tán bảo đảm exactly-once.
 
-## 11. Tự kiểm tra và thực hành
+## 10. Task dài hoặc blocking làm giảm độ chính xác của scheduler
 
-| Ngộ nhận | Cách hiểu đúng |
-|---|---|
-| Delay 100 ms nghĩa task bắt đầu đúng 100 ms | Nó trở thành đủ điều kiện; còn trễ thực thi |
-| TimeUnit.NANOSECONDS tạo lịch chính xác nano giây | Đơn vị biểu diễn khác độ phân giải/độ trễ lập lịch |
-| nanoTime là giờ UTC chính xác hơn currentTimeMillis | Nó dùng để đo khoảng thời gian trong cùng JVM |
-| Sleep đủ lâu thì câu lệnh sau chắc chạy đúng lúc | Còn phụ thuộc đánh thức và cấp CPU |
-| Tăng priority hoặc quay chờ là có hạn chót cứng | Không loại bỏ các nguồn trễ của toàn hệ thống |
-| Một lần chạy đúng giờ chứng minh lịch chính xác | Cần hợp đồng API và đo phân bố dưới điều kiện phù hợp |
-| Không có tick nghĩa chắc chắn hệ điều hành trễ | Có thể chuỗi đã lỗi, bị hủy, bị chặn hoặc scheduler đã dừng |
+`ScheduledThreadPoolExecutor` dùng một nhóm worker để thực hiện các task đã đến hạn. Nếu mọi worker đều bị chiếm bởi task dài hoặc blocking, task khác dù đã đến hạn vẫn phải chờ.
 
-Tự kiểm tra:
+Ví dụ, một scheduler chỉ có một worker:
 
-1. Vì sao target trong ví dụ chưa done dù delay 20 ms đã qua? **Luồng duy nhất của scheduler công việc vẫn bị giữ ở tác vụ trước.**
-2. Vì sao observer phải độc lập trong thí nghiệm? **Marker phải có thể tiến triển trong khi worker đang bận; cùng nhóm một luồng sẽ tự chờ nhau.**
-3. `observedDelay` đo chính xác thời điểm nội bộ nào không? **Không.** Nó đo từ mốc ứng dụng trước đăng ký đến đầu Callable, có cả chi phí ranh giới gọi.
-4. Vì sao không kiểm thử output bằng một số mili giây cố định? **Thời điểm thực phụ thuộc môi trường; bài kiểm chứng điều kiện và quan hệ trước-sau có cơ sở.**
+~~~java
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(1);
 
-Thực hành: đổi scheduler công việc từ một thành hai luồng. Dự đoán việc giữ một luồng còn bảo đảm target chưa chạy không; sửa kiểm tra để không yêu cầu output false cố định trong cấu hình mới. Sau đó thu một tập mẫu độ trễ trên tải đại diện, nêu rõ ranh giới đo và cửa sổ chấp nhận trước khi kết luận cấu hình có phù hợp yêu cầu hay không.
+scheduler.scheduleAtFixedRate(
+        () -> callSlowRemoteService(),
+        0, 1, TimeUnit.SECONDS);
+
+scheduler.schedule(
+        () -> refreshLocalStatus(),
+        2, TimeUnit.SECONDS);
+~~~
+
+Nếu `callSlowRemoteService()` mất 10 giây, task refresh ở giây thứ hai không thể bắt đầu trên worker duy nhất. Deadline đã đến nhưng worker chưa sẵn sàng.
+
+Một thiết kế thường tốt hơn là để scheduler thực hiện **công việc kích hoạt ngắn**, sau đó giao phần xử lý nặng cho executor khác:
+
+~~~java
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(1);
+
+ExecutorService workers =
+        Executors.newFixedThreadPool(4);
+
+scheduler.scheduleAtFixedRate(
+        () -> workers.execute(this::performSlowWork),
+        0, 1, TimeUnit.SECONDS);
+~~~
+
+Tuy nhiên, ví dụ này có thể tạo backlog không giới hạn ở workers nếu công việc chậm hơn nhịp phát. Tách scheduler và worker không tự tạo backpressure. Cần giới hạn số công việc đang chạy/chờ bằng bounded queue, semaphore, cờ chống overlap hoặc chính sách bỏ tick.
+
+Nếu nghiệp vụ không cho phép hai lần xử lý chồng nhau, có thể dùng fixed-delay trực tiếp hoặc kiểm soát một cờ/permit. Nếu muốn bỏ qua tick khi lần trước chưa xong, hãy mô tả chính sách đó rõ ràng thay vì âm thầm enqueue mọi tick.
+
+## 11. Số worker và queue của ScheduledThreadPoolExecutor
+
+`Executors.newScheduledThreadPool(n)` tạo scheduler có số core worker cấu hình được. Trong `ScheduledThreadPoolExecutor`:
+
+- `corePoolSize` là số worker cốt lõi để thực thi task.
+- Work queue là delayed queue nội bộ, giữ các task cho đến khi đủ hạn.
+- `maximumPoolSize` không phải cách điều chỉnh concurrency hữu ích cho implementation này; pool hoạt động như một pool có kích thước core cố định.
+- Queue delayed không có capacity hữu hạn do constructor chuẩn cung cấp; lượng task schedule quá lớn có thể giữ nhiều object và tiêu thụ bộ nhớ.
+- Task cùng thời điểm kích hoạt được xử lý theo quy tắc queue của implementation; không nên dựa vào thứ tự hoàn tất của các task độc lập.
+
+Vì queue delay không phải bounded work queue thông thường, hãy kiểm soát số lịch được đăng ký và hủy lịch khi không còn cần thiết. Nếu một ứng dụng tạo lịch mới cho từng request rồi quên hủy, các delayed task có thể giữ tham chiếu đến object và context lâu hơn dự kiến.
+
+Đừng tăng `maximumPoolSize` với kỳ vọng ScheduledThreadPoolExecutor sẽ tự mở rộng như ThreadPoolExecutor với ArrayBlockingQueue. Muốn tăng khả năng chạy song song, cấu hình core pool size phù hợp hoặc tách loại công việc sang executor riêng; đồng thời đo contention và chi phí CPU.
+
+## 12. Exception có thể chấm dứt lịch định kỳ
+
+Một periodic task được lập lịch bằng fixed-rate hoặc fixed-delay sẽ không tiếp tục các lần chạy sau nếu một lần thực thi kết thúc bằng exception. `ScheduledFuture` của task đó chuyển sang trạng thái hoàn tất bất thường; các lần chạy định kỳ tiếp theo bị suppressed.
+
+~~~java
+ScheduledFuture<?> future = scheduler.scheduleAtFixedRate(() -> {
+    updateMetrics(); // Nếu ném exception thoát ra, chu kỳ sau bị dừng.
+}, 0, 10, TimeUnit.SECONDS);
+~~~
+
+Nếu lỗi có thể phục hồi và nghiệp vụ yêu cầu tiếp tục lịch, hãy xử lý exception bên trong task với logging/metrics và chính sách retry có giới hạn:
+
+~~~java
+Runnable guardedTask = () -> {
+    try {
+        updateMetrics();
+    } catch (RecoverableException e) {
+        recordFailure(e);
+        // Có thể để lần lịch tiếp theo thử lại theo chính sách.
+    }
+};
+~~~
+
+Không bắt `Throwable` rồi bỏ qua. Lỗi nghiêm trọng như `OutOfMemoryError` không nên bị che giấu để cố tiếp tục chạy scheduler. Cần phân loại lỗi có thể phục hồi, lỗi cấu hình và lỗi nghiêm trọng; nếu retry, tránh retry dồn dập hoặc tạo hiệu ứng phụ lặp.
+
+Có thể kiểm tra `future.isDone()` và gọi `get()` sau khi periodic task dừng để quan sát exception. Với periodic Future, `get()` không trả về bình thường sau từng lần chạy; nó chờ đến khi lịch bị hủy hoặc kết thúc bất thường.
+
+## 13. Cancellation, shutdown và chính sách task đã lên lịch
+
+`ScheduledFuture.cancel(...)` hủy lịch tương lai và có thể yêu cầu interrupt lần chạy hiện tại nếu dùng `true`. Nó không rollback side effect đã xảy ra và không bảo đảm task đang chạy dừng ngay.
+
+~~~java
+ScheduledFuture<?> periodic = scheduler.scheduleAtFixedRate(
+        this::refresh,
+        0, 30, TimeUnit.SECONDS);
+
+// Không tiếp tục các lần chạy định kỳ:
+periodic.cancel(false);
+~~~
+
+`ScheduledThreadPoolExecutor` còn có chính sách xử lý task sau shutdown:
+
+| Chính sách | Mặc định của ScheduledThreadPoolExecutor | Ý nghĩa |
+| --- | --- | --- |
+| `executeExistingDelayedTasksAfterShutdownPolicy` | `true` | Delayed one-shot task đã lên lịch có thể tiếp tục sau shutdown |
+| `continueExistingPeriodicTasksAfterShutdownPolicy` | `false` | Periodic task không tiếp tục sau shutdown |
+
+Nếu yêu cầu ứng dụng muốn shutdown thì bỏ các delayed task chưa đến hạn, có thể cấu hình `setExecuteExistingDelayedTasksAfterShutdownPolicy(false)`. Nếu cần tiếp tục periodic task qua shutdown theo một quy trình đặc biệt, phải chủ động bật policy tương ứng và hiểu vòng đời executor. Không dựa vào mặc định nếu hợp đồng shutdown của ứng dụng cần hành vi khác.
+
+`shutdown()` ngừng nhận task mới; `shutdownNow()` yêu cầu interrupt worker và trả các task chưa bắt đầu. Với ScheduledThreadPoolExecutor, hãy quản lý Future của các lịch đã tạo, cancel chúng khi chủ sở hữu không còn cần và chờ termination có giới hạn. Scheduler trong tiến trình không tự lưu lịch qua lần JVM restart.
+
+## 14. Vì sao Thread.sleep không phải scheduler chính xác?
+
+`Thread.sleep(duration)` chỉ yêu cầu thread hiện tại tạm ngừng ít nhất khoảng thời gian chỉ định theo ngữ nghĩa API. Khi thời gian ngủ kết thúc, thread vẫn cần được hệ điều hành lập lịch lại. Vì vậy, sleep cũng không bảo đảm thread tiếp tục đúng mili giây mong muốn.
+
+Vòng lặp kiểu:
+
+~~~java
+while (running) {
+    doWork();
+    Thread.sleep(1_000);
+}
+~~~
+
+thực tế tạo nhịp bằng **thời gian chạy của doWork cộng thời gian sleep**. Nếu công việc mất 200 ms, chu kỳ bắt đầu có thể khoảng 1.2 giây cộng scheduler latency, chứ không phải đúng một giây. Nếu cần bám mốc định kỳ, hãy dùng `scheduleAtFixedRate`; nếu cần khoảng nghỉ sau xử lý, dùng `scheduleWithFixedDelay`.
+
+Cũng không nên dùng busy-wait để chờ đến deadline bằng cách liên tục đọc `nanoTime()`: cách đó tiêu thụ CPU, gây contention và vẫn không bảo đảm OS sẽ chạy thread đúng thời điểm. Scheduler giúp quản lý thời hạn mà không bắt ứng dụng tự quay vòng tiêu tốn CPU.
+
+## 15. Đo và cải thiện độ trễ trong production
+
+Nếu tác vụ có yêu cầu thời gian, hãy định nghĩa chỉ số đo trước:
+
+| Chỉ số | Cách hiểu |
+| --- | --- |
+| Schedule-to-start latency | Thời gian từ deadline đến lúc task thực sự bắt đầu |
+| Execution duration | Thời gian task chạy |
+| End-to-end latency | Thời gian từ lúc yêu cầu được tạo đến khi xử lý hoàn tất |
+| Missed deadline count | Số lần vượt ngưỡng trễ do nghiệp vụ đặt |
+| Queue/backlog | Số task đang chờ hoặc số lịch bị dồn |
+| Active worker count | Số worker đang thực thi |
+| Rejection/cancellation count | Số task bị từ chối hoặc hủy |
+
+Các biện pháp cải thiện:
+
+1. Giữ task trên scheduler ngắn; chuyển I/O dài sang executor chuyên trách.
+2. Đặt giới hạn concurrency và backlog, tránh enqueue không giới hạn.
+3. Tránh lock contention và không giữ monitor lâu trong task định kỳ.
+4. Theo dõi GC pause, safepoint, CPU utilization, CPU throttling và thread contention.
+5. Dùng `nanoTime()` để đo elapsed/lateness; dùng `Instant`/`ZonedDateTime` cho thời gian lịch.
+6. Xác định rõ cách xử lý tick bị lỡ: chạy bù, gộp, bỏ qua hay chỉ chạy trạng thái mới nhất.
+7. Đặt timeout cho I/O và cancellation hợp tác để worker không bị giữ vô hạn.
+8. Tách scheduler theo nhóm công việc có yêu cầu latency khác nhau.
+9. Đo percentile trong môi trường production tương tự tải thật.
+10. Đặt SLO thực tế thay vì hứa “đúng từng mili giây”.
+
+Nếu tác vụ điều khiển thiết bị, giao dịch tài chính hoặc phát lệnh có deadline nghiêm ngặt, cần đánh giá toàn bộ đường đi từ scheduler, mạng, hệ điều hành, thiết bị đến xác nhận hoàn tất. Một Java timer chỉ là một thành phần trong chuỗi đó.
+
+## 16. Bài tập tình huống
+
+Một dịch vụ cần cập nhật trạng thái cache mỗi 5 giây. Mỗi lần cập nhật mất từ 1 đến 8 giây tùy tải. Nhóm phát triển chọn:
+
+~~~java
+scheduler.scheduleAtFixedRate(
+        this::refreshCache, 0, 5, TimeUnit.SECONDS);
+~~~
+
+**Câu hỏi:**
+
+1. Nếu một lần refresh mất 8 giây, lần kế tiếp có bắt đầu đồng thời trên worker khác không?
+2. Khi lần trước kết thúc, lịch fixed-rate có thể bắt đầu lần kế tiếp muộn so với mốc danh nghĩa không?
+3. Nếu muốn nghỉ 5 giây sau khi mỗi lần refresh hoàn tất, nên chọn API nào?
+4. Nếu mọi worker scheduler đều bị chặn bởi I/O, task khác đã đến hạn có bắt đầu đúng giờ không?
+5. Dùng `System.currentTimeMillis()` hay `System.nanoTime()` để đo lateness?
+6. Nếu refresh ném exception thoát khỏi Runnable, các lần định kỳ tiếp theo có tiếp tục không?
+7. Nếu chuyển công việc I/O sang worker executor khác, cần kiểm soát vấn đề gì để tránh backlog?
+
+### Đáp án định hướng
+
+1. Không. Các lần thực thi của cùng periodic task không chồng lấn.
+2. Có. Mốc danh nghĩa đã đến trong lúc lần trước chạy; lần kế tiếp có thể bắt đầu muộn sau khi worker sẵn sàng.
+3. `scheduleWithFixedDelay(...)`.
+4. Không có bảo đảm. Task đủ hạn vẫn phải chờ worker và CPU.
+5. Dùng `System.nanoTime()` để đo khoảng thời gian/lateness.
+6. Không. Exception thoát ra làm periodic execution kết thúc bất thường và các lần sau bị suppressed.
+7. Giới hạn số task đang chạy/chờ, xác định chính sách bỏ tick hoặc gộp tick, và tránh tạo backlog không giới hạn.
+
+## 17. Checklist thiết kế lịch chạy
+
+Trước khi triển khai scheduler, hãy trả lời:
+
+1. **Loại lịch:** Chạy một lần, fixed-rate, fixed-delay hay theo giờ lịch?
+2. **Định nghĩa deadline:** Mốc dự kiến là relative delay hay thời gian dân sự có múi giờ?
+3. **Độ trễ chấp nhận:** p95/p99/max lateness được phép là bao nhiêu?
+4. **Thời lượng task:** Task có thể lâu hơn period không? Nếu có, xử lý tick bị lỡ thế nào?
+5. **Không overlap:** Có cần bảo đảm một lần chạy kết thúc trước lần sau không?
+6. **Worker capacity:** Scheduler có đủ worker cho các nhóm task khác nhau không?
+7. **Blocking:** Task có I/O hoặc chờ lock lâu không? Có nên chuyển phần nặng sang worker pool khác?
+8. **Backpressure:** Queue/backlog có giới hạn không? Khi quá tải sẽ bỏ, gộp hay từ chối?
+9. **Clock:** Dùng nanoTime cho elapsed time và java.time cho calendar time chưa?
+10. **Failure:** Exception có thể làm lịch định kỳ dừng; ai giám sát và khởi động lại?
+11. **Lifecycle:** Future có được cancel và executor có được shutdown đúng lúc?
+12. **Observability:** Có metrics lateness, duration, queue, worker, rejection và missed deadline không?
+13. **Môi trường:** Đã đo dưới CPU quota, GC, tải mạng và cấu hình production thực tế chưa?
+14. **Giới hạn bảo đảm:** Hợp đồng có nói rõ scheduler là best-effort thay vì hard real-time không?
+
+`ScheduledExecutorService` giúp mô tả thời điểm và nhịp chạy một cách rõ ràng, nhưng không điều khiển độc quyền CPU hay scheduler của hệ điều hành. Fixed-rate bám mốc danh nghĩa; fixed-delay tính khoảng nghỉ sau khi lần trước kết thúc. Cả hai đều chịu độ trễ do worker, OS, JVM, GC, JIT, I/O và tải hệ thống. Khi cần lịch đáng tin cậy, hãy chọn đúng loại thời gian, đo lateness bằng đồng hồ monotonic, giữ scheduler task ngắn, kiểm soát backlog và định nghĩa cách xử lý tick bị lỡ. Đây là cách dùng API lập lịch Java hiện đại với kỳ vọng thực tế và có thể vận hành.

@@ -1,241 +1,317 @@
 # Cơ chế xóa kiểu và dạng kiểu sau biên dịch
 
-## 1. Xóa kiểu là gì?
+> **Chương:** Xóa kiểu  
+> **Phạm vi:** Type erasure là cơ chế cốt lõi của Java Generics từ Java 5 và vẫn được Java hiện đại sử dụng. Bài học tập trung vào cách trình biên dịch xử lý tham số kiểu, hình dạng kiểu trong mã đã biên dịch, các phép ép kiểu và bridge method, cùng những giới hạn có tác động trực tiếp đến thiết kế ứng dụng.
 
-Xóa kiểu (type erasure) là cách Java ánh xạ các kiểu có tham số trong mã nguồn sang dạng kiểu dùng trong mã thực thi. Trình biên dịch kiểm tra các ràng buộc generics trước, rồi tạo bytecode với các kiểu đã xóa và những lệnh chuyển kiểu cần thiết.
+## 1. Vì sao cần hiểu type erasure?
 
-Ví dụ, ở mã nguồn:
+Xét một lớp lưu một giá trị có kiểu:
 
 ```java
-List<String> names = new ArrayList<>();
-names.add("Java");
-String first = names.get(0);
+final class Box<T> {
+    private final T value;
+
+    Box(T value) {
+        this.value = value;
+    }
+
+    T get() {
+        return value;
+    }
+}
+
+Box<String> text = new Box<String>("Java");
+Box<Integer> count = new Box<Integer>(5);
+
+String name = text.get();
+Integer number = count.get();
 ```
 
-Trình biên dịch biết `names` chứa `String`, nên chặn `names.add(123)`. Trong bytecode, phương thức `List.get` trả về `Object`; tại nơi dùng cần `String`, trình biên dịch chèn lệnh `checkcast` tương ứng.
+Tại thời điểm **biên dịch**, Java sử dụng `T`, `Box<String>` và `Box<Integer>` để kiểm tra kiểu. Nhờ đó, việc gán kết quả `text.get()` cho một biến `String` là hợp lệ; gán nó cho một biến `Integer` sẽ bị từ chối.
 
-Có ba lớp thông tin cần tách:
+Tại thời điểm **chạy**, JVM không cần có hai lớp riêng biệt `Box<String>` và `Box<Integer>`. Thông thường, cả hai là đối tượng của cùng một lớp runtime `Box`.
 
-| Lớp thông tin | Điều cần hiểu |
-| --- | --- |
-| Kiểu trong mã nguồn | Trình biên dịch dùng `List<String>`, `T`, cận kiểu… để kiểm tra chương trình |
-| Kiểu trong descriptor của class file | Các trường và phương thức dùng dạng sau xóa kiểu, chẳng hạn `List`, `Object` hoặc cận đầu tiên |
-| Metadata khai báo tổng quát | Class file có thể giữ thông tin generics trong thuộc tính `Signature` để công cụ và reflection đọc |
+Cơ chế giúp kết hợp hai điều này gọi là **type erasure** (*xóa kiểu*): trình biên dịch ánh xạ các tham số kiểu và những kiểu có chứa tham số kiểu sang dạng phù hợp để chạy trên JVM, chèn các phép chuyển kiểu khi cần và có thể sinh **bridge method** để bảo toàn đa hình.
 
-Vì vậy, “xóa kiểu” không có nghĩa mọi thông tin liên quan đến generics đều biến mất khỏi tệp `.class`. Nó cũng không có nghĩa các đối tượng `String` trong danh sách bị biến thành đối tượng có lớp thực tế là `Object`.
+Điểm mấu chốt:
 
-Các quy tắc dưới đây vẫn áp dụng cho Java hiện đại. Ví dụ chạy độc lập dùng Java 17+.
+- **Generics thực sự được trình biên dịch kiểm tra.** Xóa kiểu không có nghĩa generics chỉ là cách viết trang trí.
+- **Thông tin đối số kiểu của một đối tượng thông thường không được lưu thành một lớp runtime riêng.** Không thể chỉ nhìn vào `getClass()` mà biết một `ArrayList` được tạo với `String` hay `Integer`.
+- **Một phần metadata generic của khai báo vẫn có thể tồn tại trong class file.** Reflection có API đọc metadata đó; vì vậy không nên hiểu “xóa kiểu” là mọi dấu vết generic hoàn toàn biến mất.
 
-## 2. Vì sao Java dùng cơ chế này?
-
-Generics cho phép diễn đạt quan hệ kiểu ngay trong API: hộp chứa kiểu gì, danh sách trả về phần tử kiểu gì, hay đầu vào và đầu ra của một phương thức liên hệ thế nào.
-
-Xóa kiểu cho phép lớp tổng quát dùng một biểu diễn thực thi chung, thay vì tạo một lớp riêng cho từng đối số kiểu như `Box<String>` và `Box<Integer>`. Điều này cũng gắn với mục tiêu tương thích khi generics được đưa vào hệ sinh thái Java.
-
-Điều người học cần áp dụng hôm nay là: **giữ hợp đồng kiểu chặt chẽ ở mã nguồn, hiểu dạng thực thi chung khi đọc bytecode hoặc phân tích lỗi**. Không cần dùng raw type trong mã nguồn để làm việc với cơ chế xóa kiểu.
-
-Đường đi khái quát:
+## 2. Ba giai đoạn cần phân biệt
 
 ```text
-Mã nguồn có generics
-        ↓
-Kiểm tra quan hệ kiểu và các cận
-        ↓
-Ánh xạ sang kiểu đã xóa
-        ↓
-Chèn chuyển kiểu / phương thức cầu nối khi cần
-        ↓
-Class file: descriptor + bytecode + metadata khai báo
+Mã nguồn:
+Box<String> words = new Box<String>("Java");
+String result = words.get();
+                       |
+                       v
+Trình biên dịch:
+- Kiểm tra Box<String> và kiểu trả về String
+- Xóa T không giới hạn thành Object
+- Chèn kiểm tra ép kiểu khi cần
+- Ghi metadata chữ ký generic của khai báo (nếu có)
+                       |
+                       v
+Dạng chạy (minh họa tương đương về ý nghĩa):
+Box words = new Box("Java");
+String result = (String) words.get();
+                       |
+                       v
+JVM:
+- Làm việc với lớp Box và phương thức trả Object
+- Thực hiện phép cast String tại vị trí sử dụng
 ```
 
-Sơ đồ mô tả các trách nhiệm về mặt khái niệm, không phải cam kết về thứ tự nội bộ từng bước của mọi trình biên dịch.
+Sơ đồ là **mô hình khái niệm**, không phải bản giải biên dịch bytecode chính xác. Trong bytecode, các phép chuyển kiểu có chỉ thị riêng như `checkcast`; generic signature có thể được biểu diễn bằng thuộc tính `Signature` của class file.
 
-## 3. Các quy tắc ánh xạ cơ bản
+Việc kiểm tra kiểu ở compile time và kiểm tra ép kiểu ở runtime có vai trò khác nhau. Nếu mã chỉ dùng các tham chiếu generic đúng kiểu, trình biên dịch bảo đảm nhiều phép gán an toàn mà người viết không cần viết cast. Tuy nhiên, trong những tình huống có raw type hoặc phép ép kiểu unchecked, lỗi `ClassCastException` vẫn có thể xuất hiện khi giá trị được lấy ra.
 
-### 3.1. Kiểu có đối số kiểu mất danh sách đối số trong dạng đã xóa
+## 3. Các quy tắc xóa kiểu nền tảng
 
-| Kiểu trong mã nguồn | Dạng xóa kiểu |
-| --- | --- |
-| `List<String>` | `List` |
-| `List<Integer>` | `List` |
-| `Map<String, Integer>` | `Map` |
-| `List<? extends Number>` | `List` |
-| `List<? super Integer>` | `List` |
-| `List<Map<String, Integer>>` | `List` |
+### 3.1. Tham số kiểu không giới hạn: thành `Object`
 
-Cột thứ hai diễn tả kết quả ánh xạ kiểu, không khuyến khích khai báo raw type trong mã nguồn.
-
-Chẳng hạn, một trường `List<String> names` có descriptor chỉ nhắc đến `java.util.List`. Nó không trở thành một trường `Object`, và cũng không trở thành `List<Object>` theo nghĩa hợp đồng kiểu của mã nguồn.
-
-### 3.2. Biến kiểu được thay bằng dạng xóa của cận đầu tiên
-
-Nếu không viết cận, biến kiểu có cận ngầm định là `Object`:
+Với `T` không có bound:
 
 ```java
 class Box<T> {
-    private T value;
+    T value;
 
     T get() {
         return value;
     }
-}
-```
 
-Trong dạng thực thi, trường `value` và kiểu trả về của `get` dùng `Object`.
-
-Nếu có cận:
-
-```java
-class NumberBox<T extends Number> {
-    private T value;
-
-    T get() {
-        return value;
-    }
-}
-```
-
-thì dạng xóa của `T` là `Number`, không phải `Object`.
-
-Với nhiều cận:
-
-```java
-class RankedBox<T extends Number & Comparable<T>> {
-    private T value;
-
-    T get() {
-        return value;
-    }
-}
-```
-
-dạng xóa của `T` vẫn là `Number`, vì đó là cận đầu tiên. Ràng buộc `Comparable<T>` vẫn tham gia kiểm tra mã nguồn; “không phải kiểu trong descriptor của trường” không đồng nghĩa với “không có tác dụng”.
-
-Cận đầu tiên cũng có thể là một interface khi không có cận lớp, ví dụ `<T extends CharSequence>` có dạng xóa là `CharSequence`. Quy tắc chính xác là lấy dạng xóa của cận bên trái nhất, không phải “lúc nào cũng lấy lớp cha gần nhất”.
-
-### 3.3. Mảng xóa kiểu theo kiểu thành phần
-
-| Kiểu khai báo | Điều kiện | Dạng xóa kiểu |
-| --- | --- | --- |
-| `T[]` | `T` không có cận tường minh | `Object[]` |
-| `T[]` | `T extends Number` | `Number[]` |
-| `T[][]` | `T extends Number` | `Number[][]` |
-| `String[]` | Không có biến kiểu cần xóa | `String[]` |
-
-Đây là quy tắc cho kiểu khai báo. Nó không nói rằng một đối tượng mảng thực tế bị đổi lớp lúc chạy. Nếu một giá trị `String[]` được truyền vào phương thức có tham số `T[]`, đối tượng đó vẫn là mảng `String`.
-
-### 3.4. Kiểu không tổng quát không tự biến thành Object
-
-Các kiểu như `String`, `Number`, `int` vẫn giữ nguyên. Xóa kiểu không phải thao tác thay mọi kiểu tham chiếu bằng `Object`.
-
-Ví dụ:
-
-```java
-static String head(List<String> values) {
-    return values.get(0);
-}
-```
-
-Tham số có dạng xóa `List`, nhưng kiểu trả về của chính `head` vẫn là `String`, vì nó được khai báo trực tiếp như vậy.
-
-## 4. Dạng lớp và phương thức sau biên dịch
-
-### 4.1. Lớp tổng quát dùng một biểu diễn chung
-
-Với `Box<T>`, có thể hình dung phần thực thi đã xóa bằng mã sau:
-
-```java
-// Mô hình giải thích, không phải mã nguồn do javac xuất ra.
-class BoxErased {
-    private Object value;
-
-    BoxErased(Object value) {
+    void set(T value) {
         this.value = value;
     }
+}
+```
+
+Dạng sau erasure có thể hình dung như:
+
+```java
+// Minh họa, không phải mã nguồn do Java tự ghi ra.
+class Box {
+    Object value;
 
     Object get() {
         return value;
     }
+
+    void set(Object value) {
+        this.value = value;
+    }
 }
 ```
 
-Trình biên dịch không tạo thêm một lớp tên `BoxErased`; tên này chỉ giúp tách mô hình giải thích khỏi lớp gốc.
+Trong bytecode của lớp `Box`, kiểu của trường `value` và các kiểu tương ứng trong descriptor của phương thức là `Object`. Thông tin generic của khai báo `Box<T>` và phương thức có thể được giữ trong metadata, nhưng descriptor dùng để liên kết phương thức ở JVM vẫn dựa trên dạng đã xóa.
 
-Khi dùng:
+### 3.2. Tham số kiểu có bound: thành bound bên trái nhất
 
-```java
-Box<String> box = new Box<>("Java");
-String value = box.get();
-```
-
-có thể hình dung lời gọi thành:
+Nếu `T` có giới hạn trên, erasure của `T` là erasure của **bound đầu tiên**:
 
 ```java
-// Chỉ minh họa ý nghĩa của mã thực thi:
-String value = (String) erasedBox.get();
-```
+class NumericBox<T extends Number> {
+    private final T value;
 
-Trong bytecode, bước chuyển sang `String` được biểu diễn bằng `checkcast`. Lệnh này kiểm tra đối tượng khi chạy; nó không tạo một `String` mới.
+    NumericBox(T value) {
+        this.value = value;
+    }
 
-Nếu nơi dùng chỉ cần `Object`, không nhất thiết cần phép cast đó:
+    T get() {
+        return value;
+    }
 
-```java
-Object value = box.get();
-```
-
-Trình biên dịch chèn chuyển kiểu theo nhu cầu của nơi sử dụng, không chèn một cast giống nhau sau mọi lời gọi tổng quát.
-
-### 4.2. Phương thức tổng quát cũng được xóa kiểu
-
-```java
-static <T> T identity(T value) {
-    return value;
+    double doubleValue() {
+        return value.doubleValue();
+    }
 }
 ```
 
-Dạng descriptor dùng `Object` cho tham số và kiểu trả về:
-
-```text
-(Ljava/lang/Object;)Ljava/lang/Object;
-```
-
-Với:
+Dạng tương đương sau xóa kiểu:
 
 ```java
-static <T extends Number> T identityNumber(T value) {
-    return value;
+// Minh họa:
+class NumericBox {
+    private final Number value;
+
+    NumericBox(Number value) {
+        this.value = value;
+    }
+
+    Number get() {
+        return value;
+    }
+
+    double doubleValue() {
+        return value.doubleValue();
+    }
 }
 ```
 
-descriptor dùng `Number`:
+Việc dùng `Number` làm kiểu đại diện cho `T` vẫn cho phép gọi `doubleValue()` trên giá trị đó.
 
-```text
-(Ljava/lang/Number;)Ljava/lang/Number;
+Khi có nhiều bound:
+
+```java
+interface Identifiable {
+    String id();
+}
+
+class Indexed<T extends Number & Identifiable> {
+    T current;
+}
 ```
 
-Không có một bản bytecode riêng của `identity` cho `String`, một bản cho `Integer`, rồi một bản cho mỗi kiểu khác. Thông tin mà nơi gọi cần được kiểm tra trước biên dịch và chuyển thành những thao tác thực thi thích hợp.
+`T` xóa thành `Number` vì `Number` đứng đầu danh sách bound. Các bound bổ sung vẫn có ý nghĩa đối với kiểm tra kiểu của trình biên dịch, nhưng không khiến `T` biến thành một kiểu runtime kết hợp “`Number & Identifiable`”. Compiler có thể chèn chuyển kiểu khi truy cập những thành phần chỉ có ở bound khác.
 
-### 4.3. Vai trò của phương thức cầu nối
+Nếu bound đầu tiên là interface, erasure sẽ là interface ấy. Ví dụ `<T extends Comparable<T>>` có erasure là `Comparable`.
 
-Khi lớp con ghi đè phương thức gắn với tham số kiểu của lớp cha, dạng đã xóa của phương thức cha có thể khác descriptor của phương thức mà lớp con khai báo. Trình biên dịch có thể sinh phương thức cầu nối (bridge method) để giữ đúng hành vi đa hình.
+### 3.3. Kiểu tham số hóa: thành kiểu gốc tương ứng
 
-Ví dụ quan hệ `StringBox extends Box<String>` với phương thức `String get()` có thể cần thêm một phương thức cầu nối trả `Object`, chuyển tiếp tới `get()` trả `String`.
+Đối số kiểu được bỏ khỏi kiểu tham số hóa trong dạng xóa:
 
-Đây là một phần của cơ chế bảo toàn hợp đồng mã nguồn khi chuyển sang dạng thực thi. Không cần tự viết các phương thức cầu nối trong mã ứng dụng; khi đọc `javap -v` hoặc reflection, cần biết vì sao có thành viên do trình biên dịch sinh thêm.
+| Kiểu trong mã nguồn | Dạng kiểu sau erasure |
+|---|---|
+| `List<String>` | `List` |
+| `List<Integer>` | `List` |
+| `Map<String, Integer>` | `Map` |
+| `List<? extends Number>` | `List` |
+| `List<?>` | `List` |
+| `Box<String>` | `Box` |
+| `T` (không bound) | `Object` |
+| `T extends Number` | `Number` |
+| `T extends Comparable<T>` | `Comparable` |
 
-## 5. Chương trình hoàn chỉnh để kiểm chứng
+Ở bảng này, `List`/`Map`/`Box` mô tả **erasure của kiểu**. Nó không phải lời khuyên khai báo biến bằng raw type trong mã Java hiện đại. Trong mã nguồn ứng dụng, vẫn nên viết `List<String>`, `Map<String, Integer>` và các đối số kiểu thích hợp để compiler kiểm tra.
 
-Lưu thành `ErasureDemo.java`:
+Một ví dụ phương thức:
+
+```java
+static <T> void print(List<T> values) {
+    for (T value : values) {
+        System.out.println(value);
+    }
+}
+```
+
+Dạng tương đương sau erasure của chữ ký và những chỗ dùng `T`:
+
+```java
+// Minh họa:
+static void print(List values) {
+    for (Object value : values) {
+        System.out.println(value);
+    }
+}
+```
+
+Dấu `<T>` không tạo ra một phương thức runtime mới cho mỗi kiểu được truyền. Trình biên dịch có thể dùng cùng một dạng phương thức runtime cho nhiều lời gọi có đối số kiểu khác nhau.
+
+## 4. Compiler chèn phép cast ở nơi dùng kết quả
+
+Xét lời gọi:
+
+```java
+Box<String> box = new Box<String>("hello");
+String message = box.get();
+```
+
+Trong mã nguồn, `box.get()` có kiểu `String`, nên không cần tự viết cast. Nhưng `get()` của `Box<T>` không bound có dạng trả về `Object` sau erasure. Vì vậy, trình biên dịch phát sinh một phép cast cần thiết ở phía nhận kết quả, có thể hiểu tương đương:
+
+```java
+// Minh họa ý tưởng tại vị trí sử dụng:
+Box box = new Box("hello");
+String message = (String) box.get();
+```
+
+Điều này giải thích vì sao **unchecked operation** là rủi ro:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+List<String> names = new ArrayList<String>();
+names.add("Lan");
+
+// Cố ý dùng raw type để mô tả lỗi: không dùng cách này trong ứng dụng.
+List unsafe = names;
+unsafe.add(Integer.valueOf(9)); // Có thể phát sinh cảnh báo unchecked.
+
+String name = names.get(1); // Có thể ném ClassCastException.
+```
+
+`ArrayList` vẫn chứa `Integer`, nhưng mã đọc qua `List<String>` giả định kết quả là `String`. Cast do compiler chèn thất bại tại runtime. Đây là ví dụ về **heap pollution**: một biến có kiểu tham số hóa đang tham chiếu đến dữ liệu không tuân thủ kiểu phần tử đã khai báo.
+
+Cần lưu ý: erasure **không có nghĩa JVM tự động kiểm tra từng phần tử của `List<String>`** mỗi khi gọi `add`. Ở dạng runtime, chữ ký của `List.add(E)` có tham số kiểu bị xóa; an toàn kiểu được đảm bảo chủ yếu nhờ kiểm tra ở compiler và các phép cast liên quan.
+
+## 5. Bridge method: giữ đa hình sau khi xóa kiểu
+
+Type erasure có thể khiến chữ ký phương thức của lớp cha và lớp con không còn khớp trực tiếp ở mức bytecode. Compiler có thể sinh **bridge method** để lời gọi đa hình vẫn hoạt động đúng.
+
+Xét hai lớp:
+
+```java
+class Processor<T> {
+    public T process(T input) {
+        return input;
+    }
+}
+
+class UppercaseProcessor extends Processor<String> {
+    @Override
+    public String process(String input) {
+        return input.toUpperCase();
+    }
+}
+```
+
+Trong mã nguồn, `UppercaseProcessor.process(String)` override `Processor<String>.process(String)`.
+
+Nhưng sau erasure:
+
+- `Processor<T>.process(T)` có dạng method descriptor nhận `Object`, trả `Object`.
+- `UppercaseProcessor.process(String)` có dạng nhận `String`, trả `String`.
+
+Nếu chỉ có hai descriptor này, cơ chế dispatch thông thường sẽ không tìm thấy đúng override theo chữ ký đã xóa của lớp cha. Compiler giải quyết bằng một phương thức bridge tổng hợp, có ý nghĩa tương đương:
+
+```java
+// Minh họa phương thức do compiler sinh trong UppercaseProcessor:
+public Object process(Object input) {
+    return process((String) input);
+}
+```
+
+Phương thức bridge chuyển lời gọi qua chữ ký đã xóa tới implementation nhận `String`. Nó còn có thể giúp đảm bảo hành vi override đúng khi bytecode chạy qua các kiểu tham chiếu khác nhau.
+
+```java
+Processor<String> p = new UppercaseProcessor();
+String result = p.process("java");
+
+System.out.println(result); // JAVA
+```
+
+Không cần viết bridge method thủ công. Khi cần phân tích code reflection, có thể nhận diện phương thức này bằng `Method.isBridge()`; bridge method do compiler sinh thường cũng được đánh dấu `synthetic`.
+
+**Đừng hiểu bridge method là mỗi `T` tạo ra một lớp hay một method overload.** Nó được sinh ở những trường hợp cần giữ tính tương thích của override sau erasure, không phải cho mọi phương thức generic.
+
+## 6. Ví dụ tự chạy: erasure, reflection và bridge method
+
+Tạo tệp `TypeErasureDemo.java` với nội dung sau. Mã dùng các API/cú pháp có từ Java 5 và tiếp tục hoạt động trên JDK hiện đại.
 
 ```java
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 
-public class ErasureDemo {
-    static class Box<T> {
+public final class TypeErasureDemo {
+
+    private static final class Box<T> {
         private final T value;
 
-        Box(T value) {
+        private Box(T value) {
             this.value = value;
         }
 
@@ -244,10 +320,10 @@ public class ErasureDemo {
         }
     }
 
-    static class NumberBox<T extends Number> {
+    private static final class NumericBox<T extends Number> {
         private final T value;
 
-        NumberBox(T value) {
+        private NumericBox(T value) {
             this.value = value;
         }
 
@@ -256,162 +332,376 @@ public class ErasureDemo {
         }
     }
 
-    private List<String> names = List.of();
-
-    static String head(List<String> values) {
-        return values.get(0);
+    private static class Processor<T> {
+        public T process(T value) {
+            return value;
+        }
     }
 
-    public static void main(String[] args)
-            throws ReflectiveOperationException {
-        Box<String> text = new Box<>("Java");
-        Box<Integer> number = new Box<>(21);
+    private static final class UppercaseProcessor extends Processor<String> {
+        @Override
+        public String process(String value) {
+            return value.toUpperCase();
+        }
+    }
 
-        System.out.println("head = " + head(List.of("Java")));
-        System.out.println("same Box class = "
-                + (text.getClass() == number.getClass()));
-        System.out.println("stored class = "
-                + text.get().getClass().getTypeName());
+    private static final class Data {
+        List<String> names;
+    }
 
-        System.out.println("Box.get return = "
-                + Box.class.getDeclaredMethod("get")
-                        .getReturnType().getTypeName());
-        System.out.println("NumberBox.get return = "
-                + NumberBox.class.getDeclaredMethod("get")
-                        .getReturnType().getTypeName());
+    public static void main(String[] args) throws NoSuchFieldException {
+        Box<String> text = new Box<String>("Java");
+        Box<Integer> number = new Box<Integer>(42);
+        System.out.println("text = " + text.get());
+        System.out.println("number = " + number.get());
+        System.out.println(
+                "same Box runtime class = "
+                        + (text.getClass() == number.getClass()));
 
-        Field field = ErasureDemo.class.getDeclaredField("names");
-        System.out.println("names type = "
-                + field.getType().getTypeName());
-        System.out.println("names generic type = "
-                + field.getGenericType().getTypeName());
+        NumericBox<Integer> numeric = new NumericBox<Integer>(7);
+        System.out.println("bounded value = " + numeric.get());
+
+        List<String> a = new ArrayList<String>();
+        List<Integer> b = new ArrayList<Integer>();
+        System.out.println(
+                "same ArrayList runtime class = "
+                        + (a.getClass() == b.getClass()));
+
+        Field field = Data.class.getDeclaredField("names");
+        System.out.println("raw field type = " + field.getType());
+        System.out.println("generic field type = " + field.getGenericType());
+
+        Processor<String> processor = new UppercaseProcessor();
+        System.out.println("processed = " + processor.process("java"));
+
+        boolean bridgeFound = false;
+        for (Method method : UppercaseProcessor.class.getDeclaredMethods()) {
+            if (method.isBridge()) {
+                bridgeFound = true;
+                System.out.println("bridge name = " + method.getName());
+            }
+        }
+        System.out.println("bridge found = " + bridgeFound);
     }
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
-
-```shell
-javac --release 17 -Xlint:all ErasureDemo.java
-java ErasureDemo
-```
-
-Stdout chính xác:
+Kết quả dự kiến:
 
 ```text
-head = Java
-same Box class = true
-stored class = java.lang.String
-Box.get return = java.lang.Object
-NumberBox.get return = java.lang.Number
-names type = java.util.List
-names generic type = java.util.List<java.lang.String>
+text = Java
+number = 42
+same Box runtime class = true
+bounded value = 7
+same ArrayList runtime class = true
+raw field type = interface java.util.List
+generic field type = java.util.List<java.lang.String>
+processed = JAVA
+bridge name = process
+bridge found = true
 ```
 
-Giải thích các bằng chứng:
+Đọc kết quả:
 
-- `same Box class = true`: hai đối số kiểu không tạo hai lớp thực thi khác nhau. Hai đối tượng hộp vẫn là hai đối tượng riêng.
-- `stored class = java.lang.String`: đối tượng nằm trong hộp vẫn giữ lớp thực tế.
-- Hai dòng `get return` phản ánh cận dùng cho kiểu trả về đã xóa.
-- `getType()` đọc kiểu trường theo biểu diễn lớp thông thường; `getGenericType()` đọc mô tả kiểu tổng quát của khai báo trường.
+1. `Box<String>` và `Box<Integer>` dùng cùng lớp runtime `Box`, cũng như hai `ArrayList` có đối số kiểu khác nhau.
+2. `NumericBox<Integer>` là cách dùng `T extends Number`: tại dạng đã xóa, phần tử và chữ ký tương ứng dùng `Number` làm bound đại diện.
+3. `field.getType()` trả kiểu thông thường của khai báo trường, ở đây là `List.class`; `field.getGenericType()` có thể trả thông tin `List<String>` từ metadata của **khai báo trường**.
+4. `Processor<String>` gọi đúng logic ở `UppercaseProcessor`. Compiler sinh bridge method vì override cần giữ đa hình sau erasure.
+5. `getDeclaredMethods()` chỉ đọc những phương thức được khai báo trên lớp `UppercaseProcessor`; `isBridge()` giúp nhận diện phương thức bridge. Không nên dựa vào thứ tự các phương thức reflection trả về.
 
-Dòng cuối không có nghĩa mọi đối tượng `List` tự biết đối số kiểu của chính nó. Reflection đang đọc **khai báo của trường `names` trong lớp `ErasureDemo`**, không suy ra kiểu phần tử từ một danh sách tùy ý.
+Nếu chạy trong môi trường Java có cơ chế sửa đổi/instrumentation bytecode, nội dung reflection có thể khác. Trong một bản biên dịch Java thông thường, lớp con của ví dụ trên có bridge method.
 
-## 6. Quan sát class file bằng javap
+## 7. Type erasure và chữ ký phương thức: vì sao một số overload bị cấm?
 
-Sau khi biên dịch, chạy:
+Java không cho phép hai phương thức có cùng **erasure của chữ ký** được overload chỉ bằng cách thay đổi đối số kiểu generic.
 
-```shell
-javap -p -s ErasureDemo
-javap -p -c ErasureDemo
-javap -p -s 'ErasureDemo$Box'
-javap -p -s 'ErasureDemo$NumberBox'
-javap -p -v ErasureDemo
-```
-
-Hai tên lớp lồng nhau được đặt trong nháy đơn để lệnh dùng được với PowerShell và các shell có mở rộng ký tự `$`. Nếu dùng Windows Command Prompt, dùng nháy kép cho tên lớp thay thế.
-
-Các tùy chọn cần chú ý:
-
-| Tùy chọn | Mục đích |
-| --- | --- |
-| `-p` | Hiển thị cả thành viên private |
-| `-s` | Hiển thị descriptor |
-| `-c` | Hiển thị lệnh bytecode |
-| `-v` | Hiển thị thêm metadata, gồm các thuộc tính như `Signature` |
-
-Những descriptor quan trọng có thể tìm thấy:
-
-| Thành viên | Descriptor sau xóa kiểu |
-| --- | --- |
-| `ErasureDemo.names` | `Ljava/util/List;` |
-| `ErasureDemo.head(List<String>)` | `(Ljava/util/List;)Ljava/lang/String;` |
-| `ErasureDemo$Box.value` | `Ljava/lang/Object;` |
-| `ErasureDemo$Box.get()` | `()Ljava/lang/Object;` |
-| `ErasureDemo$NumberBox.value` | `Ljava/lang/Number;` |
-| `ErasureDemo$NumberBox.get()` | `()Ljava/lang/Number;` |
-
-Trong bytecode của `head`, tìm lời gọi `List.get` với kiểu trả về `Object`, rồi lệnh `checkcast java/lang/String`. Chúng chứng minh cách trình biên dịch nối hợp đồng `List<String>` trong mã nguồn với phương thức đã xóa kiểu trong lúc chạy.
-
-Khi xem `-v`, trường `names` có thể hiện đồng thời:
-
-```text
-descriptor: Ljava/util/List;
-Signature: ... // Ljava/util/List<Ljava/lang/String;>;
-```
-
-Đây là trích đoạn giải thích đã lược số hiệu constant pool, không phải toàn bộ stdout. Descriptor và `Signature` phục vụ hai mục đích khác nhau. Đừng chỉ đọc dòng hiển thị đẹp `List<String>` của `javap` rồi kết luận descriptor vẫn mang đối số kiểu.
-
-## 7. Những hệ quả cần nhận ra
-
-### 7.1. Không thể kiểm tra List<String> tùy ý bằng instanceof
-
-Với `Object value`, phép kiểm tra sau không hợp lệ:
+Đoạn sau **không biên dịch**:
 
 ```java
-// if (value instanceof List<String>) { } // Không biên dịch.
+class Reporter {
+    void report(List<String> names) {
+        System.out.println("strings");
+    }
+
+    // Lỗi name clash: cùng erasure với report(List<String>).
+    void report(List<Integer> scores) {
+        System.out.println("integers");
+    }
+}
 ```
 
-Kiểm tra lớp thực thi không đủ để khẳng định mọi phần tử của một danh sách tùy ý là `String`. Có thể dùng `value instanceof List<?>` để xác nhận nó là danh sách mà chưa cam kết kiểu phần tử.
+Cả hai tham số `List<String>` và `List<Integer>` đều xóa thành `List`, nên hai khai báo sẽ va chạm ở cấp chữ ký sau erasure. Kiểu trả về khác cũng không phải giải pháp cho một va chạm chữ ký.
 
-Nếu cần xác thực dữ liệu từ bên ngoài, phải kiểm tra nội dung hoặc dùng cơ chế chuyển đổi có hợp đồng rõ ràng. Ép kiểu không được kiểm tra không cung cấp phép xác thực đó.
+Cách thiết kế phù hợp phụ thuộc mục đích:
 
-### 7.2. Không thể tạo trực tiếp đối tượng của T
-
-Trong một phương thức tổng quát, `new T()` không hợp lệ. Một biến kiểu không cung cấp trực tiếp lớp thực thi và hàm tạo cần gọi. Khi thuật toán cần tạo giá trị, thường truyền một hàm tạo dữ liệu như `Supplier<T>` hoặc một đối tượng mô tả kiểu phù hợp với bài toán.
-
-Tương tự, `new T[n]` và `new List<String>[n]` không phải các cách tạo mảng tổng quát hợp lệ. Đây là những giới hạn cần hiểu từ việc đối số kiểu không được giữ như một lớp thực thi riêng cho mỗi trường hợp.
-
-### 7.3. Hai overload không thể chỉ khác đối số kiểu bị xóa
+- Nếu xử lý giống nhau với mọi kiểu phần tử, dùng một phương thức `report(List<?>)`.
+- Nếu hai thao tác khác nhau về nghiệp vụ, đặt tên rõ: `reportNames(List<String>)` và `reportScores(List<Integer>)`.
+- Nếu thực sự muốn overload, thay đổi những kiểu tham số được phân biệt ở runtime (không phụ thuộc riêng vào đối số generic) và chỉ làm khi API vẫn rõ ràng.
 
 ```java
-// Không thể cùng khai báo trong một lớp:
-// void print(List<String> values) { }
-// void print(List<Integer> values) { }
+static void printSize(List<?> data) {
+    System.out.println(data.size());
+}
 ```
 
-Cả hai cùng có tham số `List` sau xóa kiểu, nên xảy ra xung đột. Có thể đổi tên thao tác hoặc thiết kế một phương thức chung nếu hành vi thực sự giống nhau.
+Phương thức trên có thể nhận danh sách của nhiều kiểu mà không tạo các overload va chạm.
 
-### 7.4. Xóa kiểu không vô hiệu hóa kiểm tra biên dịch
+## 8. Những điều runtime có thể và không thể biết
+
+### 8.1. `getClass()` không biết đối số kiểu của một thể hiện thông thường
 
 ```java
-List<String> names = new ArrayList<>();
-// names.add(42); // Vẫn bị trình biên dịch chặn.
+List<String> names = new ArrayList<String>();
+List<Integer> ages = new ArrayList<Integer>();
+
+System.out.println(names.getClass() == ages.getClass()); // true
 ```
 
-Không nên lý luận “runtime chỉ thấy List nên thêm gì cũng được”. Trình biên dịch kiểm tra hợp đồng `List<String>` trước khi tạo bytecode. Những đường vượt qua kiểm tra như raw type hoặc cast không được kiểm tra có thể dẫn tới lỗi chuyển kiểu lúc đọc; chúng không phải cách sử dụng được khuyến nghị.
+Hai đối tượng đều là `ArrayList`. Điều này không có nghĩa mọi danh sách đều chung lớp runtime: `ArrayList<String>` và `LinkedList<Integer>` là hai lớp triển khai khác nhau.
 
-## 8. Tự kiểm tra cách hiểu
+Không có biểu thức `List<String>.class` để lấy riêng “đối tượng Class của List<String>”. `List.class` đại diện cho kiểu runtime `List`.
 
-1. `T extends CharSequence` bị xóa thành gì? **`CharSequence`**.
-2. Trường `Map<String, List<Integer>>` có descriptor mang cả hai tầng đối số kiểu không? **Không; dạng trường là `Map`, thông tin khai báo tổng quát được biểu diễn riêng nếu có.**
-3. `Box<String>` và `Box<Integer>` có cần hai lớp được sinh riêng không? **Không.**
-4. Một `String` lấy từ `Box<String>` có bị đổi thành đối tượng lớp `Object` không? **Không; chỉ kiểu biểu diễn tại một số vị trí đã được xóa.**
-5. Vì sao reflection vẫn có thể thấy `List<String>` trên một trường? **Nó đọc metadata của khai báo, không chứng minh rằng mọi đối tượng danh sách giữ đối số kiểu khi chạy.**
-6. Vì sao có `checkcast` dù mã nguồn không viết cast? **Trình biên dịch khôi phục yêu cầu kiểu tại nơi dùng từ một phương thức trả về kiểu đã xóa.**
+### 8.2. Reflection vẫn đọc được một số metadata generic của khai báo
 
-## Tài liệu đối chiếu
+Ví dụ:
 
-- [JLS §4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): quy tắc ánh xạ dạng kiểu.
-- [JVMS §4.3 — Descriptors](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.3) và [§4.7.9 — Signature](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7.9): phân biệt dạng thực thi với metadata khai báo.
-- [Tài liệu lệnh javap](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html): cách đọc descriptor, bytecode và thuộc tính class file.
+```java
+class UserRepository {
+    List<String> userNames;
+}
+```
+
+`getDeclaredField("userNames").getGenericType()` có thể trả về một `ParameterizedType` biểu diễn `List<String>`, do class file có thể lưu generic signature của **khai báo trường**.
+
+Tương tự, reflection có:
+
+- `Field.getGenericType()`: kiểu generic được khai báo cho trường.
+- `Method.getGenericReturnType()`: kiểu trả về generic của phương thức.
+- `Method.getGenericParameterTypes()`: các kiểu tham số generic.
+- `Class.getGenericSuperclass()` và `Class.getGenericInterfaces()`: thông tin generic được khai báo trong quan hệ kế thừa/triển khai.
+
+Những API này có thể tái tạo thông tin **khai báo đã được lưu lại**, nhưng không tự phát hiện kiểu phần tử của một `ArrayList` bất kỳ chỉ dựa vào nội dung hiện có. Có thể một lớp con khai báo cố định một kiểu, như `class StringList extends ArrayList<String>`, và reflection đọc được kiểu `String` trên khai báo lớp con; trường hợp đó vẫn là metadata của **quan hệ kế thừa đã viết trong mã**, không phải cách JVM chuyên biệt hóa từng đối tượng generic.
+
+### 8.3. Những kiểu kiểm tra được bằng `instanceof`
+
+Sau erasure, `List<String>` không có kiểm tra runtime đủ chính xác để phân biệt mọi phần tử là `String`. Vì vậy:
+
+```java
+Object candidate = new ArrayList<String>();
+
+// if (candidate instanceof List<String>) { } // Không biên dịch
+
+if (candidate instanceof List<?>) {
+    List<?> list = (List<?>) candidate;
+    System.out.println(list.size());
+}
+```
+
+`List<?>` được phép trong kiểm tra `instanceof` vì đây là kiểu **reifiable** (một dạng generic mà các đối số đều là wildcard không giới hạn). Kiểm tra chỉ xác nhận đối tượng là `List`, **không** chứng minh danh sách chứa kiểu phần tử cụ thể.
+
+### 8.4. Type token chỉ cung cấp một phần thông tin
+
+Một cách thiết kế hữu ích là truyền `Class<T>` vào API cần biết kiểu runtime:
+
+```java
+final class TypedBox<T> {
+    private final Class<T> type;
+
+    TypedBox(Class<T> type) {
+        this.type = type;
+    }
+
+    T parse(Object input) {
+        return type.cast(input);
+    }
+}
+
+TypedBox<String> box = new TypedBox<String>(String.class);
+String text = box.parse("hello");
+```
+
+`Class<T>.cast` thực hiện kiểm tra runtime theo đối tượng `Class` đã truyền. Đây là cách hợp lệ để biết một **lớp cụ thể** như `String.class`. Nó không mang đầy đủ cấu trúc tham số hóa như `List<String>`: không tồn tại `List<String>.class`.
+
+## 9. Các hạn chế liên quan trực tiếp đến type erasure
+
+Một số biểu thức không thể dùng vì Java không có thông tin kiểu đủ cụ thể ở runtime hoặc phải bảo toàn an toàn kiểu:
+
+| Biểu thức | Hợp lệ? | Giải thích |
+|---|---:|---|
+| `new T()` | Không | `T` không cho biết constructor cụ thể cần gọi |
+| `T.class` | Không | Type variable không có class literal riêng |
+| `new T[10]` | Không | Không thể tạo array với component type là type variable |
+| `new List<String>[10]` | Không | Không được tạo array của kiểu tham số hóa không reifiable |
+| `value instanceof T` | Không | `T` không là kiểu có thể kiểm tra chính xác ở runtime |
+| `value instanceof List<String>` | Không | `List<String>` không reifiable |
+| `value instanceof List<?>` | Có | Chỉ kiểm tra dạng List tại runtime |
+| `new ArrayList<String>()` | Có | Khởi tạo lớp generic với type argument ở compile time |
+| `Class<String> c = String.class` | Có | Token cho một lớp runtime cụ thể |
+
+Một phương pháp tránh tạo `new T()` là nhận một factory hoặc đối tượng xây dựng từ bên gọi. Với Java hiện đại, `Supplier<T>` là giao diện phù hợp khi cần một hàm tạo giá trị không đối số; `Supplier` xuất hiện từ Java 8, trong khi nguyên tắc “không gọi `new T()`” đã áp dụng từ Java 5.
+
+Ví dụ:
+
+```java
+import java.util.function.Supplier;
+
+static <T> T create(Supplier<? extends T> factory) {
+    return factory.get();
+}
+```
+
+Nếu cần hỗ trợ các ràng buộc xây dựng phức tạp hơn, thiết kế factory nhận tham số rõ ràng sẽ dễ kiểm thử và an toàn kiểu hơn việc ép kiểu từ `Object`.
+
+Với generic array, nhiều API có thể dùng `List<T>` thay cho mảng `T[]` khi không có yêu cầu kỹ thuật phải dùng mảng. Nếu phải tạo mảng theo kiểu runtime, cần một cách tiếp cận có kiểm soát như truyền `Class<T>` và sử dụng API reflection phù hợp, đồng thời hiểu giới hạn của thông tin generic lồng nhau.
+
+## 10. Vì sao không nên viết raw type hoặc cast unchecked để né erasure?
+
+Raw type như `List` vẫn tồn tại để tương thích nguồn mã, nhưng sử dụng nó trong mã ứng dụng mới làm suy yếu kiểm tra generic:
+
+```java
+List<String> safe = new ArrayList<String>();
+
+// Ví dụ dưới đây cố ý không an toàn:
+List raw = safe;
+raw.add(Integer.valueOf(100)); // Có thể sinh cảnh báo unchecked.
+```
+
+Khi đọc, compiler tin rằng `safe.get(0)` có kiểu `String` và có thể chèn cast. Lỗi xuất hiện muộn hơn lúc chạy, ở vị trí xa dòng đã gây ô nhiễm kiểu.
+
+**Giải pháp hiện đại:**
+
+- Khai báo chính xác các tham số kiểu, chẳng hạn `List<String>` và `Map<String, Integer>`.
+- Dùng `List<?>` khi chỉ cần đọc danh sách có kiểu phần tử bất kỳ.
+- Dùng `<? extends T>` hoặc `<? super T>` khi API cần quan hệ đọc/ghi phù hợp.
+- Dùng phương thức generic `<T>` khi cần liên kết kiểu giữa tham số và kết quả.
+- Cô lập tương tác bắt buộc với API không định kiểu, kiểm tra giá trị tại ranh giới và tránh lan truyền cảnh báo unchecked vào toàn bộ hệ thống.
+
+Type erasure là quy tắc biên dịch ổn định; một lời giải tốt thường tận dụng generics để tăng an toàn kiểu **trước** khi chạy, thay vì cố “khôi phục” mọi đối số kiểu từ đối tượng runtime.
+
+## 11. Ba tình huống thực tế cần áp dụng
+
+### 11.1. Thiết kế tiện ích xử lý collection
+
+Một phương thức chỉ in hoặc đếm các phần tử không cần biết đối số kiểu chính xác:
+
+```java
+static int nonNullCount(List<?> values) {
+    int count = 0;
+    for (Object value : values) {
+        if (value != null) {
+            count++;
+        }
+    }
+    return count;
+}
+```
+
+`List<?>` vẫn được compiler kiểm tra an toàn kiểu. Việc runtime xóa đối số kiểu không làm wildcard thành raw type.
+
+### 11.2. Giữ kiểu trả về của API
+
+Nếu giá trị trả về phải mang đúng kiểu phần tử danh sách, dùng tham số kiểu có tên:
+
+```java
+static <T> T first(List<T> values) {
+    if (values.isEmpty()) {
+        throw new IllegalArgumentException("Danh sách rỗng");
+    }
+    return values.get(0);
+}
+
+String name = first(java.util.Arrays.asList("Lan", "Minh"));
+```
+
+Dù phương thức sẽ có erasure dựa trên `Object` và `List`, compiler vẫn biết rằng kết quả của `first(List<String>)` là `String` ở mã nguồn.
+
+### 11.3. Viết framework đọc metadata generic
+
+Khi cần kiểm tra kiểu trường của một lớp cấu hình, reflection có thể dùng `Field.getGenericType()` để đọc metadata khai báo và phân tích `ParameterizedType` nếu thích hợp. Tuy nhiên, nếu ứng dụng cần biết loại dữ liệu của từng giá trị runtime, thiết kế nên truyền type token hoặc metadata tường minh từ biên giới API. Không nên dựa vào `getClass()` của một instance generic để tự đoán đối số kiểu.
+
+## 12. Câu hỏi kiểm tra và bài tập
+
+### Bài 1: Dự đoán erasure
+
+Cho:
+
+```java
+interface Keyed {
+    String key();
+}
+
+class Cache<K, V extends Number> {
+    K key;
+    V value;
+
+    V getValue() {
+        return value;
+    }
+}
+
+class Data<T extends Keyed & java.io.Serializable> {
+    T entry;
+}
+```
+
+Hãy dự đoán kiểu runtime trong descriptor tương ứng của `Cache.key`, `Cache.value`, `Cache.getValue()` và `Data.entry`.
+
+**Gợi ý:** `K` không có bound; `V` có bound đầu tiên là `Number`; `T` của `Data` có bound đầu tiên là `Keyed`.
+
+### Bài 2: Giải thích lỗi overload
+
+Vì sao hai phương thức dưới đây không thể nằm cùng một lớp?
+
+```java
+void save(List<String> values) { }
+void save(List<Integer> values) { }
+```
+
+Hãy viết lại thành một API duy nhất nếu cả hai thao tác chỉ cần đếm phần tử.
+
+### Bài 3: Khi nào bridge method xuất hiện?
+
+Cho:
+
+```java
+class Mapper<T> {
+    T map(T value) {
+        return value;
+    }
+}
+
+class StringMapper extends Mapper<String> {
+    @Override
+    String map(String value) {
+        return value.trim();
+    }
+}
+```
+
+Hãy xác định descriptor tương đương của `Mapper.map` sau erasure, rồi giải thích vì sao compiler cần bridge method trong `StringMapper` để bảo toàn override.
+
+### Bài 4: Metadata nào đọc được?
+
+Viết một lớp có trường `Map<String, Integer> totals`. Dùng reflection lấy `getType()` và `getGenericType()` cho trường này, rồi giải thích vì sao kết quả không chứng minh rằng *mọi instance `Map` bất kỳ* đều lưu được đúng cặp khóa/giá trị đó.
+
+### Đáp án tham khảo ngắn
+
+- **Bài 1:** `Cache.key` có dạng `Object`; `Cache.value` và `Cache.getValue()` có dạng `Number`; `Data.entry` có dạng `Keyed`.
+- **Bài 2:** Cả hai phương thức cùng có erasure của tham số là `List`, gây va chạm chữ ký. Nếu chỉ cần số phần tử, dùng một phương thức nhận `List<?>`.
+- **Bài 3:** `Mapper.map(T)` trở thành phương thức nhận và trả `Object`. Phương thức bridge có dạng nhận `Object`, chuyển nó thành `String` rồi gọi `StringMapper.map(String)`.
+- **Bài 4:** `getType()` cho biết kiểu runtime `Map`, trong khi `getGenericType()` có thể cho biết `Map<String, Integer>` đã được khai báo trên trường; thông tin đó thuộc **khai báo trường**, không phải kết quả kiểm tra cấu trúc generic của từng object runtime.
+
+## 13. Tóm tắt kiến thức áp dụng lâu dài
+
+- **Erasure của type variable không bound là `Object`; có bound thì là erasure của bound đầu tiên.** Kiểu tham số hóa như `List<String>` xóa về kiểu gốc `List`.
+- **Compiler kiểm tra generics ở nguồn**, sau đó sinh dạng bytecode tương thích, chèn cast khi cần và tạo bridge method cho trường hợp override cần bảo toàn đa hình.
+- **Một lớp generic thường có một lớp runtime chung** cho các tham số hóa khác nhau. Không có `List<String>.class` và không dùng `instanceof List<String>` để kiểm tra từng phần tử.
+- **Metadata về khai báo vẫn có thể được giữ**, đọc được bằng những phương thức reflection như `getGenericType()`. Đây không phải sự chuyên biệt hóa đối số kiểu của từng đối tượng.
+- **Type erasure vẫn là nền tảng của generics trong Java hiện đại.** Thiết kế API tốt sử dụng kiểu generic đúng, wildcard và helper generic khi cần, đồng thời chỉ dùng type token/factory khi runtime thực sự cần thông tin bổ sung.
+
+### Tài liệu tra cứu
+
+- [Java Language Specification — Erasure of a Type (mục 4.6)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6).
+- [Java Language Specification — Reifiable Types (mục 4.7)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7).
+- [Java Language Specification — Method Signature và Erasure (mục 8.4.2)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.2).
+- [Java API — `Field.getGenericType()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html#getGenericType()) và [`Method.isBridge()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html#isBridge()).

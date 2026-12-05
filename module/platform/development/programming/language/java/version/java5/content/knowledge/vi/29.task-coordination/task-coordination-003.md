@@ -1,323 +1,524 @@
 # await, countDown và quan hệ bộ nhớ của latch
 
-## 1. Latch vừa phối hợp thời điểm vừa công bố dữ liệu
+## 1. CountDownLatch dùng để phối hợp điều gì?
 
-`CountDownLatch` là chốt đếm dùng một lần. Nó giúp một hoặc nhiều luồng chờ cho đến khi một số sự kiện đã được báo hoàn tất.
+Trong một chương trình đa luồng, có lúc một luồng cần chờ một nhóm công việc hoặc một sự kiện hoàn tất trước khi tiếp tục. Ví dụ:
 
-Hai thao tác chính là:
+- Luồng chính chờ ba worker hoàn tất xử lý dữ liệu.
+- Các worker chờ ứng dụng chuẩn bị cấu hình xong rồi mới bắt đầu.
+- Một bước tổng hợp chờ tất cả tác vụ con hoàn thành.
+- Một bài kiểm thử chờ các luồng đi đến một điểm xác định trước khi tiếp tục.
 
-- `countDown()`: báo một sự kiện đã đạt tới mốc đã quy ước.
-- `await()`: chờ đến khi đủ số lần báo đó.
+`CountDownLatch` trong `java.util.concurrent` cung cấp cơ chế phối hợp bằng một bộ đếm giảm dần. Latch được tạo với một số đếm ban đầu. Mỗi lần gọi `countDown()` giảm bộ đếm một đơn vị; các luồng gọi `await()` chờ cho đến khi bộ đếm về 0.
 
-Ngoài việc chờ, latch còn thiết lập quan hệ bộ nhớ giữa phía báo và phía đợi. Nhờ vậy, dữ liệu được tạo **trước khi báo** có thể được phía đợi sử dụng an toàn **sau khi chờ thành công**, nếu toàn bộ giao thức truy cập dữ liệu cũng đúng.
+Hai thao tác chính:
 
-Ví dụ điển hình: chia phép tính thành hai tác vụ, mỗi tác vụ ghi một phần kết quả, rồi luồng tổng hợp đợi cả hai phần trước khi cộng.
+- **`countDown()`:** báo một phần công việc hoặc một sự kiện đã hoàn tất; thao tác không chờ.
+- **`await()`:** chặn luồng gọi cho đến khi bộ đếm về 0, hoặc luồng bị interrupt.
 
-API này được giới thiệu từ Java 5 và vẫn còn phù hợp trong Java hiện đại. Những ví dụ dưới đây chạy trên Java 17 trở lên và không dựa vào ngủ một khoảng thời gian để đoán tác vụ đã xong.
+CountDownLatch được giới thiệu trong Java 5 và vẫn là công cụ chuẩn, hữu ích để phối hợp tác vụ trong Java hiện đại. Đây là latch một lần: khi về 0, nó không thể được reset để dùng cho vòng tiếp theo.
 
-## 2. Vòng đời của bộ đếm
+## 2. Cách hoạt động của bộ đếm
 
-```java
-CountDownLatch done = new CountDownLatch(2);
-```
+Giả sử tạo latch với count bằng 3:
 
-Diễn biến thông thường:
+~~~text
+Khởi tạo: count = 3
 
-```text
-count = 2
-    countDown()
-count = 1
-    countDown()
-count = 0  → mở chốt
-```
+Worker A gọi countDown()  -> count = 2
+Worker B gọi countDown()  -> count = 1
+Worker C gọi countDown()  -> count = 0
 
-Mỗi lần `countDown()` khi bộ đếm còn dương làm nó giảm một. Lời gọi khiến bộ đếm về không mở chốt cho tất cả các luồng đang đợi. Chúng trở lại trạng thái có thể được lập lịch; không có cam kết mọi luồng sẽ chạy ngay lập tức hay theo thứ tự gọi `await`.
+Các luồng đang await() được phép tiếp tục.
+~~~
 
-Một số tính chất cần phân biệt:
+Một số quy tắc:
 
-- `countDown()` không chờ các bên khác giảm tiếp bộ đếm.
-- Latch đếm **lần báo**, không đăng ký danh tính luồng. Một luồng có thể báo nhiều lần nếu mã cho phép.
-- Sau khi về không, các lần giảm tiếp không có tác dụng.
-- Chốt không đóng lại và không có thao tác reset.
-- Khởi tạo bằng không tạo chốt đã mở; số âm bị từ chối bằng `IllegalArgumentException`.
+- Count ban đầu phải không âm; truyền số âm cho constructor sẽ gây `IllegalArgumentException`.
+- Count bằng 0 nghĩa là latch mở ngay từ đầu; `await()` trả về ngay.
+- `countDown()` giảm count nếu count còn lớn hơn 0.
+- Khi count đã bằng 0, các lần `countDown()` tiếp theo không làm thay đổi trạng thái.
+- `countDown()` không chờ các luồng khác và không yêu cầu luồng gọi phải sở hữu lock.
+- Bất kỳ luồng nào cũng có thể gọi `countDown()`; latch không gắn một count cụ thể với một thread cụ thể.
 
-Vì latch không tự biết công việc nào tương ứng mỗi lần giảm, ứng dụng phải quy định rõ “mỗi tín hiệu nghĩa là gì” và tránh báo thiếu hoặc báo hai lần.
+CountDownLatch chỉ biết số lần giảm bộ đếm, không biết danh tính worker nào đã hoàn tất và cũng không xác minh công việc có thành công hay không.
 
-## 3. Ba kết quả cần phân biệt khi chờ
+## 3. await() chờ đến khi count bằng 0
 
-### await() thành công
+Phương thức cơ bản:
 
-```java
+~~~java
+CountDownLatch done = new CountDownLatch(3);
+
+// Luồng điều phối:
 done.await();
-usePublishedResults();
-```
+System.out.println("Tất cả tín hiệu hoàn tất đã đến");
+~~~
 
-Đây là mã minh họa trong một phương thức có thể ném `InterruptedException`; `usePublishedResults` đại diện cho bước xử lý kết quả của ứng dụng.
+`await()` có thể chờ vô thời hạn nếu không đủ số lần `countDown()`. Nó trả về bình thường khi count về 0.
 
-Nếu `await()` trở về bình thường, chốt đã mở. Nếu chốt mở trước khi bắt đầu chờ, phương thức cũng có thể trở về ngay; không cần phía đợi phải “đợi sẵn” để nhận tín hiệu.
+Nếu luồng đang chờ bị interrupt, `await()` ném `InterruptedException`. Khi đó luồng gọi không tiếp tục như thể latch đã mở; caller cần xử lý yêu cầu hủy hoặc shutdown theo chính sách ứng dụng.
 
-Không có tín hiệu bị mất theo kiểu một thông báo thoáng qua: trạng thái về không được giữ lại.
+Một latch có thể có nhiều waiter. Khi count về 0, tất cả waiter đang chờ đều được mở khóa để tiếp tục. Các waiter vẫn cần được scheduler cấp CPU; latch không bảo đảm tất cả chạy ngay cùng một thời điểm.
 
-### await có giới hạn thời gian
+## 4. countDown() báo hoàn tất mà không chờ
 
-```java
-boolean completed = done.await(2, TimeUnit.SECONDS);
-if (!completed) {
-    throw new IllegalStateException("Tasks did not finish in time");
-}
-usePublishedResults();
-```
+`countDown()` không block để chờ latch mở. Worker chỉ báo rằng một phần công việc đã đến điểm hoàn tất:
 
-Cần import `java.util.concurrent.TimeUnit`. Kết quả `true` cho biết chốt đã mở; `false` cho biết lần chờ hết thời gian trước khi quan sát được việc mở chốt.
+~~~java
+final CountDownLatch done = new CountDownLatch(2);
 
-Khi trả `false`, không được tiếp tục dùng toàn bộ kết quả như thể mọi tác vụ đã báo xong. Một số tác vụ có thể đã hoàn tất và một số khác chưa; giao thức công bố “tất cả phần” chưa được xác nhận.
+Runnable worker = new Runnable() {
+    @Override
+    public void run() {
+        try {
+            performWork();
+        } finally {
+            done.countDown();
+        }
+    }
+};
+~~~
 
-Hết thời gian chờ không tự hủy tác vụ và không tự giảm bộ đếm. Nếu cần hủy, phải có cơ chế riêng, chẳng hạn giữ `Future` và thực hiện chính sách hủy phù hợp.
+Nếu count ban đầu là 2, hai lần gọi `countDown()` sẽ mở latch. Worker thứ nhất không phải đợi worker thứ hai gọi `countDown()`.
 
-### Chờ bị ngắt
+Đặt `countDown()` ở `finally` khi ý nghĩa của count là “task đã kết thúc”, bất kể thành công hay thất bại. Nếu chỉ gọi khi thành công, một task lỗi có thể khiến latch không bao giờ về 0 và luồng điều phối chờ mãi.
 
-`await` có thể ném `InterruptedException`. Đây là đường kết thúc riêng, không phải chờ thành công và cũng không phải kết quả `false` của thời gian chờ.
+Nếu nghiệp vụ cần đếm riêng số task thành công, hãy lưu kết quả hoặc bộ đếm thành công riêng; đừng dùng latch completion như bộ đếm success.
 
-Cách đơn giản là cho phương thức gọi truyền ngoại lệ lên. Nếu ở ranh giới không thể truyền ngoại lệ đã kiểm tra, có thể khôi phục trạng thái ngắt rồi dừng đường xử lý phụ thuộc kết quả:
+## 5. Mẫu fan-out / fan-in
 
-```java
-// Đoạn mã bên trong một phương thức trả về void.
-try {
-    done.await();
-} catch (InterruptedException e) {
-    Thread.currentThread().interrupt();
-    return;
-}
-usePublishedResults();
-```
+Một mẫu phổ biến:
 
-Khi ném ngoại lệ ngắt, thao tác chờ xóa cờ ngắt của luồng. Việc khôi phục cho phép tầng gọi phía trên nhận biết yêu cầu ngắt. Đừng nuốt ngoại lệ rồi tiếp tục xử lý như thể chốt đã mở.
+1. Luồng điều phối tạo nhiều task.
+2. Các task chạy độc lập.
+3. Mỗi task gọi `countDown()` khi kết thúc.
+4. Luồng điều phối gọi `await()` để chờ toàn bộ nhóm.
 
-## 4. Quan hệ happens-before thực sự bảo đảm điều gì?
+~~~text
+                 Coordinator
+                      |
+          +-----------+-----------+
+          |           |           |
+          v           v           v
+        Task A      Task B      Task C
+          |           |           |
+       countDown  countDown   countDown
+          |           |           |
+          +-----------+-----------+
+                      |
+                  count = 0
+                      |
+                      v
+              Coordinator tiếp tục
+~~~
 
-Happens-before là quan hệ thứ tự trong mô hình bộ nhớ Java. Nó giúp lập luận rằng một thao tác ghi phải được nhìn thấy bởi thao tác đọc nằm sau điểm đồng bộ thích hợp; không phải chỉ dựa vào việc “trên đồng hồ có vẻ đã chạy trước”.
+Đây là fan-out/fan-in: chia công việc ra nhiều nhánh rồi hội tụ tại một điểm đồng bộ.
 
-Đối với latch, có thể hình dung:
+CountDownLatch không tự tạo thread hoặc submit task. Nó chỉ phối hợp các luồng đã được khởi chạy bằng Thread, ExecutorService hoặc cơ chế khác.
 
-```text
-Luồng tạo kết quả                     Luồng sử dụng
-ghi dữ liệu
-    ↓ theo thứ tự chương trình
-countDown()  ── quan hệ đồng bộ ──→  await() thành công
-                                         ↓
-                                     đọc dữ liệu
-```
+## 6. Ví dụ chờ nhiều worker hoàn tất
 
-Hợp đồng này áp dụng cho các hành động trước những lần giảm bộ đếm đóng góp vào việc mở chốt, và các hành động sau lần `await` tương ứng trở về thành công.
+Ví dụ dùng ExecutorService để chạy ba tác vụ độc lập. Mỗi task ghi kết quả vào vị trí riêng rồi giảm latch trong `finally`.
 
-Khi có nhiều tác vụ, tác vụ A giảm từ `2` xuống `1` vẫn đóng góp quan hệ công bố; không chỉ dữ liệu của tác vụ cuối cùng giảm từ `1` xuống `0` mới được nhìn thấy.
-
-Điều này giải thích vì sao một mẫu “mỗi tác vụ ghi một ô riêng, rồi giảm latch; phía tổng hợp đợi latch rồi đọc các ô” không cần biến mỗi ô thành một biến volatile.
-
-Nhưng latch không tự làm mọi thao tác trong các tác vụ an toàn. Nếu hai tác vụ cùng thực hiện `sum++` trên một biến thường, chúng vẫn có thể ghi đè kết quả của nhau trước khi báo xong. Chờ sau cùng không khôi phục những lần tăng đã bị mất.
-
-Phải phân biệt:
-
-- **Công bố kết quả đã tạo:** latch có thể cung cấp quan hệ cần thiết.
-- **Phối hợp các tác vụ cùng sửa dữ liệu:** cần phân vùng dữ liệu, khóa, biến nguyên tử hoặc cơ chế khác phù hợp.
-
-## 5. Ví dụ chạy được: công bố hai phần kết quả
-
-Lưu thành `LatchMemoryDemo.java`:
-
-```java
+~~~java
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
-public class LatchMemoryDemo {
-    private static Thread worker(
-            int index,
-            int input,
-            int[] results,
-            RuntimeException[] failures,
-            CountDownLatch done) {
-        return new Thread(() -> {
-            try {
-                results[index] = Math.multiplyExact(input, input);
-            } catch (RuntimeException e) {
-                failures[index] = e;
-            } finally {
-                done.countDown();
-            }
-        });
+public class WorkerCompletionDemo {
+    private static String compute(int index) throws Exception {
+        return "result-" + index;
     }
 
     public static void main(String[] args) throws InterruptedException {
-        int[] results = new int[2];
-        RuntimeException[] failures = new RuntimeException[2];
-        CountDownLatch done = new CountDownLatch(2);
+        final int taskCount = 3;
+        final CountDownLatch done = new CountDownLatch(taskCount);
+        final String[] results = new String[taskCount];
+        final Exception[] failures = new Exception[taskCount];
 
-        Thread first = worker(0, 3, results, failures, done);
-        Thread second = worker(1, 4, results, failures, done);
+        ExecutorService pool = Executors.newFixedThreadPool(taskCount);
+
+        try {
+            for (int i = 0; i < taskCount; i++) {
+                final int index = i;
+
+                pool.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            results[index] = compute(index);
+                        } catch (Exception ex) {
+                            failures[index] = ex;
+                        } finally {
+                            done.countDown();
+                        }
+                    }
+                });
+            }
+
+            pool.shutdown();
+
+            boolean completed = done.await(30, TimeUnit.SECONDS);
+            if (!completed) {
+                pool.shutdownNow();
+                throw new IllegalStateException("Timed out waiting for workers");
+            }
+
+            // Chỉ đọc sau khi latch đã về 0.
+            for (int i = 0; i < taskCount; i++) {
+                if (failures[i] != null) {
+                    System.err.println("Task " + i + " failed: " + failures[i]);
+                } else {
+                    System.out.println(results[i]);
+                }
+            }
+        } catch (InterruptedException ex) {
+            pool.shutdownNow();
+            Thread.currentThread().interrupt();
+            throw ex;
+        } finally {
+            pool.shutdown();
+        }
+    }
+}
+~~~
+
+Trong ví dụ, mỗi task ghi vào index riêng nên không có hai worker cùng sửa một phần tử mảng. Worker ghi kết quả hoặc lỗi trước khi gọi `countDown()`. Coordinator chỉ đọc các mảng sau khi `await()` trả về thành công vì count đã về 0.
+
+Trong hệ thống thực tế, cần xử lý cả trường hợp task bị từ chối khi submit. Nếu một task không được tiếp nhận nhưng latch vẫn tính task đó, count sẽ không về 0. Khi việc submit thất bại, caller phải dừng quy trình chờ, xử lý phần task đã nhận và đóng executor theo chính sách rõ ràng.
+
+## 7. Dùng latch làm start gate
+
+CountDownLatch cũng có thể giữ các worker ở trạng thái chờ cho đến khi luồng điều phối phát tín hiệu bắt đầu.
+
+~~~java
+final CountDownLatch start = new CountDownLatch(1);
+
+Runnable worker = new Runnable() {
+    @Override
+    public void run() {
+        try {
+            start.await();
+            performWork();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+};
+
+// Khởi chạy các worker trước.
+// Sau khi chuẩn bị xong tài nguyên:
+start.countDown();
+~~~
+
+Vì count ban đầu là 1, mọi worker gọi `await()` đều chờ. Một lần `countDown()` của coordinator đưa count về 0 và mở latch cho tất cả waiter.
+
+Start gate hữu ích để:
+
+- Khởi động đồng thời một nhóm worker sau bước chuẩn bị.
+- Trong benchmark, bảo đảm các thread đã sẵn sàng trước khi bắt đầu đo.
+- Trong kiểm thử, điều phối các luồng đến cùng một điểm trước khi kích hoạt hành động cạnh tranh.
+
+Đây vẫn là tín hiệu một lần. Nếu cần nhiều vòng start/stop có thể tái sử dụng, hãy chọn công cụ đồng bộ có chu kỳ hoặc tạo latch mới cho mỗi vòng.
+
+## 8. Quan hệ bộ nhớ: happens-before qua countDown và await
+
+CountDownLatch không chỉ đếm. Nó còn cung cấp bảo đảm memory consistency quan trọng:
+
+**Các hành động trong một luồng trước khi gọi `countDown()` happen-before các hành động sau khi một luồng khác `await()` thành công sau khi count về 0.**
+
+Điều này có nghĩa dữ liệu được worker ghi trước `countDown()` được công bố cho luồng điều phối sau khi luồng đó thoát khỏi `await()` thành công.
+
+Ví dụ:
+
+~~~java
+final String[] result = new String[1];
+final CountDownLatch done = new CountDownLatch(1);
+
+Thread worker = new Thread(new Runnable() {
+    @Override
+    public void run() {
+        result[0] = "ready";
+        done.countDown();
+    }
+});
+
+worker.start();
+done.await();
+
+System.out.println(result[0]); // ready
+~~~
+
+Worker ghi `result[0]` trước khi gọi `countDown()`. Main thread chỉ đọc sau khi `await()` trả về thành công. Quan hệ happens-before bảo đảm main thread nhìn thấy thao tác ghi trước đó theo Java Memory Model.
+
+Với một latch đếm nhiều worker, mỗi worker cần ghi dữ liệu của mình trước lần `countDown()` tương ứng. Khi count về 0 và await thành công, luồng điều phối có thể đọc các kết quả đã được công bố theo giao thức này.
+
+## 9. Latch công bố dữ liệu, không biến mọi dữ liệu thành thread-safe
+
+Bảo đảm happens-before có phạm vi rõ ràng: các hành động trước `countDown()` được công bố tới các hành động sau một `await()` thành công tương ứng.
+
+Nó không có nghĩa:
+
+- Object mutable tự trở thành thread-safe.
+- Hai worker có thể cùng sửa một object mà không đồng bộ.
+- Dữ liệu được sửa sau `countDown()` cũng tự động an toàn.
+- Luồng điều phối được phép đọc kết quả trước khi latch về 0.
+- Latch tạo transaction cho nhiều thao tác hoặc nhiều hệ thống bên ngoài.
+
+Ví dụ không an toàn:
+
+~~~java
+final List<String> shared = new ArrayList<String>();
+final CountDownLatch done = new CountDownLatch(2);
+
+// Hai worker cùng gọi shared.add(...) mà không có đồng bộ.
+~~~
+
+CountDownLatch không bảo vệ cấu trúc ArrayList trong lúc hai worker cùng sửa. Việc mỗi worker gọi `countDown()` sau đó không thể sửa chữa race đã xảy ra trong quá trình `add`.
+
+Hãy bảo vệ dữ liệu trong lúc các worker cùng truy cập bằng lock, concurrent collection hoặc thiết kế ownership riêng. Latch chỉ là điểm hội tụ và công bố kết quả sau khi công việc hoàn tất.
+
+## 10. await(timeout, unit): chờ có giới hạn
+
+Overload có timeout:
+
+~~~java
+boolean completed = done.await(5, TimeUnit.SECONDS);
+
+if (completed) {
+    System.out.println("Latch đã mở");
+} else {
+    System.out.println("Hết thời gian chờ, count có thể vẫn lớn hơn 0");
+}
+~~~
+
+Giá trị trả về:
+
+- `true`: count đã về 0 trước khi timeout.
+- `false`: hết thời hạn mà latch chưa mở.
+
+Timed await giúp luồng điều phối tránh chờ vô hạn. Tuy nhiên, timeout chỉ kết thúc lần chờ của caller; nó **không tự hủy worker**, không gọi `shutdownNow()` và không giảm count thay cho các task chưa xong.
+
+Sau khi timeout, worker vẫn có thể tiếp tục chạy và gọi `countDown()` về sau. Nếu caller muốn dừng công việc, phải gửi yêu cầu hủy riêng qua Future.cancel, interrupt, shutdownNow hoặc cơ chế hủy của ứng dụng.
+
+Không đọc kết quả mutable mà worker vẫn đang ghi chỉ vì timed await đã trả về false. Khi chưa có latch completion, chưa có bảo đảm rằng toàn bộ worker đã công bố dữ liệu.
+
+## 11. Interrupt khi gọi await
+
+`await()` và `await(timeout, unit)` đều có thể ném `InterruptedException`. Điều này cho phép luồng chờ phản hồi yêu cầu dừng.
+
+~~~java
+try {
+    done.await();
+    continueAfterWorkers();
+} catch (InterruptedException ex) {
+    // Chọn một chính sách: truyền tiếp, hủy công việc hoặc khôi phục cờ.
+    Thread.currentThread().interrupt();
+    cancelRemainingWork();
+}
+~~~
+
+Khi `InterruptedException` được ném, trạng thái interrupt thường đã được xóa. Nếu tầng hiện tại không truyền ngoại lệ lên và muốn giữ tín hiệu cho tầng gọi, khôi phục bằng `Thread.currentThread().interrupt()`.
+
+Trong phương thức có thể khai báo `throws InterruptedException`, thường nên truyền ngoại lệ để caller quyết định chính sách hủy. Không bắt rồi bỏ qua, sau đó tiếp tục chờ vô hạn.
+
+Khác với `Condition.await()`, CountDownLatch không gắn với một Lock mà caller phải giành lại trước khi xử lý interrupt. Latch là synchronizer độc lập; không cần acquire/unlock một lock bên ngoài để gọi `await()`.
+
+## 12. Đếm hoàn tất khác với đếm thành công
+
+Một lỗi thiết kế thường gặp là chỉ gọi `countDown()` khi task thành công:
+
+~~~java
+try {
+    performWork();
+    done.countDown(); // Nếu performWork ném exception, dòng này không chạy.
+} catch (Exception ex) {
+    logFailure(ex);
+}
+~~~
+
+Nếu task lỗi, latch không nhận được tín hiệu và luồng điều phối có thể chờ mãi.
+
+Nếu ý nghĩa latch là “mọi task đã kết thúc”, hãy giảm count trong finally:
+
+~~~java
+try {
+    performWork();
+    successes.incrementAndGet();
+} catch (Exception ex) {
+    failures.add(ex);
+} finally {
+    done.countDown();
+}
+~~~
+
+Trong mẫu này, latch báo mọi task đã kết thúc; bộ đếm hoặc danh sách riêng mô tả số task thành công và lỗi. Khi await trả về, coordinator kiểm tra outcome rồi quyết định bước tiếp theo.
+
+Nếu nghiệp vụ muốn chờ “đủ N task thành công”, cần thiết kế điều kiện và chính sách retry/failure riêng. CountDownLatch không tự hiểu thành công hay thất bại.
+
+## 13. countDown phải tương ứng với count ban đầu
+
+Giả sử latch được tạo với count 5 nhưng chỉ có bốn task thực sự được submit. Nếu không có đường xử lý cho task thứ năm, latch không bao giờ về 0.
+
+Ngược lại, nếu một task gọi `countDown()` hai lần, latch có thể mở trước khi mọi công việc hoàn tất.
+
+Hãy thiết lập invariant rõ ràng:
+
+- Mỗi đơn vị công việc được tính vào count phải có đúng một đường giảm count.
+- Mọi đường kết thúc của đơn vị đó, kể cả lỗi hoặc hủy, phải được xử lý theo chính sách.
+- Không giảm count cho task chưa được đăng ký nếu điều đó làm sai ý nghĩa của latch.
+- Nếu submit thất bại, không tiếp tục await như thể mọi task đã được tiếp nhận.
+
+Ví dụ, với N task được submit thành công, count ban đầu là N và mỗi task giảm đúng một lần trong finally. Nếu submit một task thất bại, caller cần chuyển sang nhánh lỗi/hủy thay vì chờ N lần countdown không thể xảy ra.
+
+CountDownLatch không phát hiện countdown thừa hoặc thiếu theo danh tính task. Đây là trách nhiệm của giao thức ứng dụng.
+
+## 14. getCount chỉ để quan sát
+
+`getCount()` trả về số đếm hiện tại dưới dạng long:
+
+~~~java
+long remaining = done.getCount();
+System.out.println("Còn " + remaining + " tín hiệu");
+~~~
+
+Phương thức hữu ích cho logging, metric và chẩn đoán. Tuy nhiên, không nên dùng nó như một cơ chế kiểm tra rồi hành động:
+
+~~~java
+if (done.getCount() > 0) {
+    // Không thể suy ra trạng thái sẽ giữ nguyên sau lần đọc này.
+}
+~~~
+
+Một luồng khác có thể gọi `countDown()` ngay sau khi `getCount()` trả về. Vì vậy, giá trị chỉ phản ánh quan sát tại một thời điểm, không thay thế `await()` và không tạo một điều kiện nguyên tử với hành động tiếp theo.
+
+Dùng `await()` nếu cần đồng bộ; dùng `getCount()` để quan sát tiến độ.
+
+## 15. CountDownLatch không thể reset
+
+Sau khi count về 0, latch luôn ở trạng thái mở. Gọi `countDown()` thêm không đóng latch lại và không thể đặt count về số ban đầu.
+
+Nếu cần một cơ chế có thể dùng qua nhiều vòng:
+
+| Nhu cầu | Công cụ phù hợp |
+| --- | --- |
+| Chờ một nhóm công việc hoàn tất đúng một lần | CountDownLatch |
+| Một nhóm thread cố định gặp nhau tại từng phase và tái sử dụng barrier | CyclicBarrier |
+| Phối hợp nhiều phase, có thể đăng ký hoặc deregister party | Phaser |
+| Chờ kết quả của một task cụ thể | Future |
+| Kết hợp nhiều stage bất đồng bộ và kết quả | CompletableFuture (Java 8+) |
+
+Không tạo một CountDownLatch dùng chung rồi mong nó tự reset sau mỗi request. Tạo latch mới cho mỗi đợt công việc hoặc dùng synchronizer có chu kỳ phù hợp.
+
+CyclicBarrier và Phaser không phải bản thay thế tự động cho mọi latch; mỗi công cụ có semantics khác nhau về số party, phase và hành vi khi một bên lỗi.
+
+## 16. CountDownLatch so với Future và ExecutorService
+
+CountDownLatch chỉ báo một điều kiện đếm đã hoàn tất. Nó không mang kết quả của task và không tự lưu exception của task.
+
+| Khả năng | CountDownLatch | Future |
+| --- | --- | --- |
+| Chờ hoàn tất | Có | Có |
+| Lấy kết quả trả về | Không | Có qua get() |
+| Quan sát exception của task | Không tự động | Có qua ExecutionException |
+| Hủy task | Không | Có cancel() |
+| Chờ nhóm task | Có thể bằng count | Cần kết hợp nhiều Future hoặc API khác |
+| Báo hiệu một sự kiện chung | Phù hợp | Không phải mục tiêu chính |
+
+Có thể dùng CountDownLatch để chờ nhiều task trong khi lưu kết quả/lỗi vào cấu trúc riêng. Nếu mỗi task có kết quả độc lập và caller cần xử lý cancellation hoặc exception theo từng task, Future thường là abstraction phù hợp hơn.
+
+Java 8+ có `CompletableFuture.allOf(...)` để phối hợp completion của nhiều stage và tiếp tục bằng callback/stage. Đây là lựa chọn hữu ích trong pipeline bất đồng bộ; CountDownLatch vẫn phù hợp khi cần một điểm chặn đồng bộ đơn giản.
+
+## 17. Ví dụ kiểm thử phối hợp hai luồng
+
+CountDownLatch giúp viết kiểm thử có thứ tự xác định thay vì dùng `Thread.sleep()` để hy vọng các luồng chạy đúng lúc.
+
+~~~java
+import java.util.concurrent.CountDownLatch;
+
+public class LatchCoordinationTest {
+    public static void main(String[] args) throws InterruptedException {
+        final CountDownLatch ready = new CountDownLatch(2);
+        final CountDownLatch start = new CountDownLatch(1);
+
+        Runnable worker = new Runnable() {
+            @Override
+            public void run() {
+                ready.countDown();
+
+                try {
+                    start.await();
+                    performConcurrentStep();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+
+        Thread first = new Thread(worker, "worker-1");
+        Thread second = new Thread(worker, "worker-2");
+
         first.start();
         second.start();
 
-        done.await();
+        ready.await();   // Cả hai worker đã đến điểm chờ.
+        start.countDown(); // Mở cổng để cả hai tiếp tục.
 
-        for (RuntimeException failure : failures) {
-            if (failure != null) {
-                throw new IllegalStateException("Worker failed", failure);
-            }
-        }
-
-        System.out.println("first=" + results[0]);
-        System.out.println("second=" + results[1]);
-        System.out.println("total=" + (results[0] + results[1]));
-        System.out.println("count=" + done.getCount());
+        first.join();
+        second.join();
     }
 }
-```
+~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Latch `ready` xác nhận hai worker đã tới điểm sẵn sàng. Latch `start` giữ cả hai lại cho đến khi main phát tín hiệu. `join()` chờ hai thread kết thúc hoàn toàn.
 
-```shell
-javac --release 17 LatchMemoryDemo.java
-java LatchMemoryDemo
-```
+Trong test thực tế, nên có timeout cho các điểm chờ để lỗi không làm suite treo vô hạn. CountDownLatch hỗ trợ điều phối, nhưng test vẫn cần thu thập lỗi từ worker và báo về luồng test chính.
 
-Stdout:
+## 18. Những lỗi thường gặp
 
-```text
-first=9
-second=16
-total=25
-count=0
-```
+| Sai lầm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Tạo count lớn hơn số task có thể hoàn tất | await có thể chờ mãi | Count đúng số đơn vị được đăng ký |
+| Chỉ countDown khi thành công | Task lỗi làm latch không về 0 | Đặt countdown trong finally nếu đếm completion |
+| Gọi countDown nhiều lần cho một task | Latch có thể mở quá sớm | Mỗi đơn vị công việc chỉ giảm một lần |
+| Nghĩ countDown chờ các worker khác | Hiểu sai luồng thực thi | countDown chỉ giảm count, không block |
+| Nghĩ latch tự tạo hoặc quản lý thread | Task không tự chạy | Submit task qua executor hoặc khởi chạy thread riêng |
+| Nghĩ await timeout sẽ hủy worker | Worker tiếp tục chạy sau timeout | Gửi cancellation/interrupt riêng |
+| Đọc kết quả khi timed await trả false | Worker khác có thể còn đang ghi | Chỉ đọc snapshot hoàn tất sau khi có đồng bộ phù hợp |
+| Dùng latch để biết task thành công | Count chỉ biểu thị số countdown | Lưu kết quả và lỗi riêng |
+| Dùng getCount như điều kiện đồng bộ | Giá trị có thể thay đổi ngay sau khi đọc | Dùng await để chờ |
+| Mong latch reset sau khi mở | Các vòng sau không còn chờ | Tạo latch mới hoặc dùng CyclicBarrier/Phaser |
+| Nghĩ latch làm mọi object thread-safe | Race trong object vẫn có thể xảy ra | Bảo vệ dữ liệu khi đang được chia sẻ |
+| Không xử lý interrupt | Luồng chờ khó dừng theo yêu cầu | Truyền tiếp hoặc khôi phục interrupt |
 
-Lập luận về tính đúng:
+## 19. Bài tập thực hành
 
-1. Mỗi tác vụ ghi một phần tử riêng của mảng `results`; không có hai phép ghi đồng thời vào cùng phần tử.
-2. Nếu phép tính ném `RuntimeException`, lỗi được lưu ở ô riêng trước khi báo hoàn tất.
-3. Cả ghi kết quả lẫn ghi lỗi đều xảy ra trước `countDown()` của tác vụ tương ứng.
-4. Luồng chính chỉ đọc mảng sau `done.await()` thành công.
-5. Các quan hệ bộ nhớ của latch công bố những ghi đó cho luồng chính.
+**Bài tập 1 — Fan-out/fan-in.** Tạo latch count 4, chạy bốn task bằng ExecutorService. Mỗi task ghi kết quả vào index riêng rồi gọi countDown trong finally. Luồng chính await và tổng hợp kết quả sau khi latch mở.
 
-Không có `join()` trước khi đọc kết quả: ví dụ chủ ý dùng latch làm điểm phối hợp và công bố dữ liệu. Latch bảo đảm mốc trước `countDown` đã xảy ra, không phải toàn bộ luồng đã kết thúc. Nếu cần chờ cả phần việc sau mốc đó hoặc cần bảo đảm luồng kết thúc, phải chọn mốc khác hoặc dùng `join`.
+**Bài tập 2 — Start gate.** Tạo latch count 1, khởi chạy nhiều worker và cho tất cả gọi await. Sau khi ghi nhận chúng đã sẵn sàng, main gọi countDown một lần. Quan sát các worker cùng được giải phóng.
 
-Ví dụ chỉ thu nhận `RuntimeException` để làm rõ đường lỗi thông thường; nó không phải khuôn quản lý mọi lỗi nghiêm trọng của JVM.
+**Bài tập 3 — Memory visibility.** Worker ghi một phần tử mảng trước countDown. Main chỉ đọc sau await thành công. Giải thích quan hệ happens-before và vì sao không cần volatile riêng cho phần tử đó trong giao thức này nếu không có ghi đồng thời khác.
 
-Dòng in `getCount()` dùng để minh họa trạng thái sau khi đã chờ thành công. Nó không phải cơ chế thay thế cho `await`.
+**Bài tập 4 — Task thất bại.** Cho một task ném exception. So sánh countdown đặt sau câu lệnh xử lý với countdown đặt trong finally. Thiết kế cách lưu lỗi để main biết task kết thúc nhưng thất bại.
 
-## 6. Vị trí countDown là ranh giới công bố
+**Bài tập 5 — Timed await.** Tạo latch count 2 nhưng chỉ cho một worker countdown. Gọi await với timeout, xác minh trả false. Sau đó cho worker còn lại countdown và gọi await lại.
 
-Xét đoạn sai:
+**Bài tập 6 — Interrupt.** Cho main chờ latch rồi interrupt main từ thread khác. Xử lý InterruptedException theo hai cách: truyền tiếp và khôi phục interrupt khi chuyển thành trạng thái hủy.
 
-```java
-// SAI nếu phía đợi cần results[index] sau await.
-done.countDown();
-results[index] = computeResult();
-```
+**Bài tập 7 — Chọn synchronizer.** Với các bài toán chờ một nhóm task hoàn tất một lần, nhiều thread đồng bộ tại nhiều phase và chờ kết quả task riêng lẻ, chọn CountDownLatch, Phaser/CyclicBarrier hoặc Future. Giải thích khác biệt về lifecycle và kết quả.
 
-Phía đợi có thể đi qua `await()` ngay sau tín hiệu cuối cùng, trong khi kết quả chưa được ghi. Bảo đảm bộ nhớ của latch không kéo một phép ghi ở sau `countDown` trở thành dữ liệu đã công bố trước đó.
+## 20. Ghi nhớ
 
-Đặt lại đúng thứ tự:
+- CountDownLatch khởi tạo với một count không âm; mỗi `countDown()` giảm count nếu nó còn lớn hơn 0.
+- `await()` chặn đến khi count về 0; khi mở, tất cả waiter có thể tiếp tục.
+- `countDown()` không block và không cần sở hữu lock; nó chỉ báo một đơn vị sự kiện đã đến điểm countdown.
+- CountDownLatch là one-shot, không reset được; tạo latch mới cho vòng công việc mới.
+- Đặt `countDown()` trong finally nếu latch biểu diễn task đã kết thúc, đồng thời lưu thành công/thất bại riêng.
+- Timed `await` trả false khi hết hạn; timeout không tự hủy worker và không cho phép coi toàn bộ kết quả đã hoàn tất.
+- Hành động trước `countDown()` happens-before hành động sau một `await()` thành công khi count về 0; đây là bảo đảm công bố dữ liệu quan trọng của latch.
+- Latch không làm object mutable thread-safe và không bảo vệ các lần cập nhật đồng thời diễn ra trước khi countdown.
+- `getCount()` dành cho quan sát, không thay thế await như cơ chế đồng bộ.
+- Dùng CountDownLatch cho phối hợp một lần; dùng Future để lấy kết quả/hủy task và CyclicBarrier hoặc Phaser khi cần nhiều phase.
 
-```java
-results[index] = computeResult();
-done.countDown();
-```
-
-Nếu báo hoàn tất phải luôn xảy ra khi tác vụ kết thúc một lần thử, dùng `finally` và một kênh kết quả/lỗi như ví dụ trên. Đây là quyết định về nghĩa của tín hiệu:
-
-- Tín hiệu “đã kết thúc lần thử” có thể xuất hiện cả khi thành công lẫn thất bại.
-- Tín hiệu “đã khởi tạo thành công” không nên được hiểu như vậy nếu chỉ đơn giản giảm latch trong mọi trường hợp.
-
-Latch không mang giá trị kết quả và không truyền ngoại lệ tự động. Nếu một tác vụ thất bại nhưng vẫn báo, người đợi cần xem dữ liệu lỗi trước khi coi toàn bộ công việc thành công.
-
-Ngược lại, nếu chỉ giảm latch ở đường thành công mà không có chính sách thất bại, một ngoại lệ có thể khiến người đợi chờ mãi.
-
-Đối với tác vụ chưa từng chạy do bị từ chối nộp hoặc bị hủy trước khi bắt đầu, khối `finally` bên trong tác vụ cũng không chạy. Người tổ chức công việc phải xử lý trường hợp đó; không thể chỉ thêm `finally` rồi mặc định đủ mọi tín hiệu.
-
-## 7. Hai kiểu chốt thường gặp và chiều công bố
-
-### Chốt báo xong
-
-```text
-Tác vụ: ghi kết quả → countDown(done)
-Điều phối: await(done) → đọc kết quả
-```
-
-Số đếm thường bằng số phần việc cần báo. Phía đợi nhận dữ liệu được các tác vụ công bố trước tín hiệu.
-
-### Chốt cho phép bắt đầu
-
-```text
-Điều phối: chuẩn bị dữ liệu → countDown(start)
-Tác vụ: await(start) → dùng dữ liệu đã chuẩn bị
-```
-
-`start` thường bắt đầu bằng `1`. Chiều công bố đi từ luồng điều phối sang các tác vụ qua chốt này.
-
-Nếu cần cả “bắt đầu” và “hoàn tất”, dùng hai latch với vai trò khác nhau. Một chốt đã mở không thể dùng lại làm chốt cho giai đoạn tiếp theo.
-
-Cũng đừng suy luận rằng hai tác vụ cùng đi qua một start latch sẽ tự có thứ tự nhìn thấy dữ liệu chúng ghi **sau** lúc đi qua chốt. Chúng được mở cổng, nhưng vẫn chạy đồng thời; dữ liệu chung sau đó cần giao thức riêng.
-
-## 8. Những nhầm lẫn và tình huống chờ mãi
-
-### Đếm nhầm số sự kiện
-
-Khởi tạo bằng `3` nhưng chỉ có hai đường gọi `countDown` thì chốt không mở. Khởi tạo quá nhỏ hoặc giảm hai lần có thể mở chốt trước khi đủ kết quả.
-
-Hãy gắn mỗi tín hiệu với một sự kiện xác định, thay vì chỉ nhìn số lượng luồng trong chương trình.
-
-### Chờ trong khi giữ tài nguyên mà bên báo cần
-
-```text
-Luồng A giữ khóa L rồi await(done)
-Luồng B cần khóa L để hoàn tất và countDown(done)
-```
-
-B không hoàn tất được vì thiếu khóa; A không nhả khóa vì đang chờ B. `await` trên latch không tự nhả các monitor hoặc khóa khác mà luồng đang giữ.
-
-Một tình huống tương tự là nhóm luồng cố định bị chiếm hết bởi những tác vụ đang đợi, trong khi các tác vụ cần giảm latch vẫn nằm trong hàng chờ của chính nhóm đó.
-
-### Dùng ngủ thay chờ
-
-`Thread.sleep` không chứng minh tác vụ đã hoàn tất và không thiết lập quan hệ đồng bộ bộ nhớ cần thiết. Ngủ lâu hơn chỉ thay đổi xác suất quan sát lỗi, không sửa giao thức.
-
-### Dùng getCount làm giao thức chờ
-
-`getCount` thích hợp cho quan sát/chẩn đoán. Không viết vòng quay đọc bộ đếm để tự thay thế `await`; dùng API chờ có hợp đồng hoàn tất, ngắt và thời gian chờ rõ ràng.
-
-### Hiểu tín hiệu là thành công nghiệp vụ
-
-Bộ đếm về không chỉ chứng minh đủ tín hiệu theo những gì mã đã gọi. Nó không chứng minh thanh toán thành công, dữ liệu hợp lệ hoặc mọi tác vụ không có ngoại lệ. Những điều kiện đó phải được biểu diễn trong kết quả riêng.
-
-## 9. Ranh giới của bảo đảm bộ nhớ
-
-Một latch đã mở không tiếp tục là kênh công bố cho mọi thay đổi tương lai.
-
-Ví dụ: tác vụ báo xong, sau đó tiếp tục sửa cùng đối tượng; phía đợi đọc đối tượng sau khi qua chốt. Những sửa đổi sau tín hiệu không được bảo vệ chỉ nhờ lần báo trước. Nếu hai bên tiếp tục truy cập đồng thời, cần cơ chế mới cho giai đoạn đó.
-
-Tương tự, latch khởi tạo bằng không không tạo ra tín hiệu công bố từ một tác vụ chưa thực hiện `countDown`. Gọi giảm thêm trên chốt đã bằng không không được dùng như thông điệp cho một thế hệ dữ liệu mới.
-
-Happens-before cũng không có nghĩa mọi dữ liệu trong chương trình tự trở thành một ảnh chụp nguyên tử. Ví dụ dùng latch an toàn vì mỗi tác vụ sở hữu một ô kết quả đến mốc công bố và không sửa tiếp ô đó sau mốc. Khi quyền sở hữu hoặc vòng đời thay đổi, phải phân tích lại các lần truy cập.
-
-## 10. Tự kiểm tra
-
-1. Tác vụ ghi kết quả sau `countDown`; phía đợi có được bảo đảm thấy kết quả đó sau `await` không?
-2. `await(timeout)` trả `false` có tự hủy tác vụ không?
-3. Hai tác vụ cùng `sum++` rồi báo latch; việc chờ có sửa được mất cập nhật không?
-4. Khi `countDown` nằm trong `finally`, bộ đếm về không có chứng minh mọi tác vụ thành công không?
-5. Có thể dùng lại latch đã mở cho một đợt tính toán mới không?
-6. Có cần phía đợi gọi `await` trước lần giảm cuối cùng để không mất tín hiệu không?
-
-Đáp án:
-
-1. Không; thứ tự công bố đang bị đảo.
-2. Không; phải có chính sách hủy riêng.
-3. Không; cần bảo vệ phép cập nhật dùng chung từ đầu.
-4. Không; còn phải đọc kết quả hoặc lỗi.
-5. Không; tạo latch mới hoặc chọn công cụ dành cho nhiều giai đoạn.
-6. Không; trạng thái mở được giữ lại.
-
-Khi dùng latch, hãy xác định chính xác dữ liệu nào được ghi trước tín hiệu, ai được đọc sau khi chờ thành công, và điều gì xảy ra khi một tác vụ không thể gửi tín hiệu.
-
-## Tài liệu đối chiếu
-
-- [CountDownLatch — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html): vòng đời, thao tác chờ và hiệu ứng nhất quán bộ nhớ.
-- [Java Language Specification 17.4.5 — Happens-before Order](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5): cơ sở để lập luận về hiển thị dữ liệu giữa các luồng.

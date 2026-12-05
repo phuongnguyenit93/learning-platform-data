@@ -296,7 +296,7 @@ Không dùng Page chỉ vì API có phân trang. Hãy cân nhắc chi phí count
 
 ## 6. Specification: ghép điều kiện động bằng Criteria API
 
-**Specification<T>** biểu diễn một predicate trên entity. Repository cần kế thừa **JpaSpecificationExecutor<T>**:
+`Specification<T>` biểu diễn một predicate trên entity. Repository cần kế thừa `JpaSpecificationExecutor<T>`:
 
 ~~~java
 public interface ProductRepository

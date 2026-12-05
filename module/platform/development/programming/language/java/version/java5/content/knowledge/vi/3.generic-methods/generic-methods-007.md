@@ -1,317 +1,495 @@
 # Nhiều giới hạn và thứ tự lớp, giao diện trong intersection bound
 
-## 1. Một tham số kiểu cần đồng thời nhiều khả năng
+> **Chương:** Phương thức generic  
+> **Bối cảnh:** Kiến thức generics được đưa vào Java 5 vẫn là nền tảng của Java hiện đại. Bài học tập trung vào **generic method** có nhiều ràng buộc kiểu, cách viết `T extends Class & Interface1 & Interface2` và tác động của thứ tự các giới hạn. Các ví dụ sử dụng API và cú pháp còn phù hợp trên JDK đang được hỗ trợ.
 
-Một phương thức generic có thể cần nhiều hơn một khả năng từ cùng đối tượng: đọc thông tin do lớp cơ sở cung cấp, thực hiện công việc qua `Runnable` và đóng tài nguyên qua `Closeable`. Chỉ một giới hạn riêng lẻ không diễn đạt đủ hợp đồng đó.
+## 1. Vấn đề: một tham số kiểu phải đáp ứng nhiều khả năng
 
-**Giới hạn giao (intersection bound)** kết hợp nhiều giới hạn trên bằng dấu `&`:
+Giả sử hệ thống xử lý một chứng từ cần đồng thời:
+
+- Kế thừa lớp `BaseDocument` để có mã định danh.
+- Triển khai `Describable` để cung cấp mô tả.
+- Triển khai `Validatable` để tự kiểm tra dữ liệu.
+
+Một tham số kiểu chỉ bị ràng buộc bởi `BaseDocument` có thể dùng `id()`, nhưng trình biên dịch **không thể suy ra** đối tượng đó cũng có `description()` và `isValid()`. Java giải quyết bằng **multiple bounds**: dùng toán tử `&` nối nhiều giới hạn sau `extends`.
 
 ```java
-static <T extends NamedResource & Runnable & java.io.Closeable>
-void process(T resource) throws java.io.IOException {
-    try (resource) {
-        System.out.println(resource.name());
-        resource.run();
+static <T extends BaseDocument & Describable & Validatable>
+String summarize(T document) {
+    if (!document.isValid()) {
+        throw new IllegalArgumentException("Invalid document");
     }
+    return document.id() + ": " + document.description();
 }
 ```
 
-Đoạn khai báo minh họa này cần một lớp `NamedResource` có phương thức `name()` phù hợp; chương trình đầy đủ xuất hiện ở phần sau. `T` phải đồng thời là kiểu con của `NamedResource`, `Runnable` và `Closeable`. Cùng một đối tượng đáp ứng cả ba yêu cầu.
+Ở đây, mọi đối số kiểu thực tế thay cho `T` phải đồng thời thỏa mãn cả ba điều kiện. Nhờ vậy, phương thức gọi an toàn các phương thức từ lớp cha và hai giao diện **ngay trong thân hàm**, không cần ép kiểu thủ công.
+
+Tính năng này thường được gọi là *intersection bound* vì có thể hiểu giới hạn của `T` là giao của các tập kiểu:
 
 ```text
-                 T
-               / | \
-              /  |  \
- NamedResource Runnable Closeable
-    name()       run()   close()
+                     T
+                     |
+             phải đáp ứng đồng thời
+                     |
+     +---------------+---------------+
+     |               |               |
+ BaseDocument     Describable     Validatable
+ (lớp)            (giao diện)     (giao diện)
 ```
 
-Dấu `&` ở đây mang nghĩa **đồng thời thỏa tất cả**, không phải chọn một trong các kiểu. Đó là ràng buộc ở thời điểm biên dịch, không phải một chuỗi thao tác thử kiểu khi chạy.
+**Lưu ý:** `T` vẫn là **một biến kiểu**. Dấu `&` nối các yêu cầu phải cùng đúng; nó không tạo nhiều tham số kiểu và không có nghĩa `T` được chọn một trong các giới hạn.
 
-Bài này dùng kiến thức còn áp dụng trong Java hiện hành. Các ví dụ hoàn chỉnh chạy với Java 17 trở lên; `Closeable` là giao diện hiện hành dành cho tài nguyên có thao tác đóng, với `close()` có thể ném `IOException`.
+## 2. Cú pháp chuẩn của generic method có nhiều giới hạn
 
-## 2. Cú pháp: một extends, nhiều giới hạn nối bằng &
-
-Dạng thường gặp:
-
-```text
-<T extends LớpCơSở & GiaoDiện1 & GiaoDiện2>
-```
-
-Hoặc chỉ có các giao diện:
-
-```text
-<T extends GiaoDiện1 & GiaoDiện2>
-```
-
-Hai dòng trên là sơ đồ cú pháp, không phải mã Java có thể chạy. Các điểm cần phân biệt:
-
-- Dùng **một** từ khóa `extends` để bắt đầu giới hạn.
-- Dùng `&` để nối các giới hạn của **cùng một tham số kiểu**.
-- Dùng dấu phẩy để phân cách **các tham số kiểu khác nhau**.
-- Trong khai báo giới hạn, vẫn dùng `extends` khi các giới hạn là giao diện; không dùng `implements`.
-
-Ví dụ sau là các dạng khai báo minh họa:
+Cú pháp tổng quát:
 
 ```java
-// Một tham số kiểu, hai khả năng:
-// <T extends Runnable & java.io.Closeable>
-
-// Hai tham số kiểu độc lập, mỗi tham số có giới hạn riêng:
-// <A extends Runnable, B extends java.io.Closeable>
+[modifiers] <T extends FirstBound & InterfaceA & InterfaceB> ReturnType method(T value)
 ```
 
-Dạng thứ hai không khẳng định một đối tượng duy nhất vừa chạy vừa đóng được. Nó khai báo `A` và `B` độc lập; các đối số có thể thuộc hai kiểu khác nhau.
+Trong mã Java thực tế, `modifiers` là những từ khóa như `public` hoặc `static`; `ReturnType` có thể là `T` hoặc một kiểu khác. Danh sách tham số kiểu của **phương thức** được đặt **trước kiểu trả về**:
 
-Không dùng `|` thay `&`. Dấu `|` trong multi-catch biểu thị lựa chọn giữa loại ngoại lệ; nó không phải cú pháp giới hạn trên cho tham số kiểu.
+```java
+public static <T extends Runnable & java.io.Serializable> T keep(T task) {
+    return task;
+}
+```
 
-## 3. Nếu có lớp, lớp phải đứng đầu
+Các quy tắc quan trọng:
 
-Các giới hạn sau dấu `&` phải là kiểu giao diện. Vì vậy, nếu giới hạn chứa một lớp thì lớp đó phải đứng trước mọi giao diện, và chỉ có tối đa một lớp.
-
-| Dạng | Hợp lệ? | Lý do |
+| Trường hợp | Hợp lệ? | Lý do |
 | --- | --- | --- |
-| `<T extends Number & Comparable<T>>` | Có | Lớp `Number` đứng đầu; tiếp theo là giao diện |
-| `<T extends Runnable & java.io.Closeable>` | Có | Cả hai đều là giao diện |
-| `<T extends java.io.Closeable & Runnable>` | Có | Đổi thứ tự hai giao diện vẫn hợp lệ |
-| `<T extends Comparable<T> & Number>` | Không | Lớp `Number` không được đứng sau `&` |
-| `<T extends Number & String>` | Không | Không được có hai giới hạn lớp |
-| `<T extends Runnable implements java.io.Closeable>` | Không | Không dùng `implements` trong giới hạn tham số kiểu |
+| `<T extends A>` | Có | Một giới hạn là lớp hoặc giao diện. |
+| `<T extends A & B>`, cả `A` và `B` là giao diện | Có | Một kiểu phải triển khai cả hai giao diện. |
+| `<T extends Base & A & B>`, `Base` là lớp, `A`/`B` là giao diện | Có | Một lớp tối đa ở **vị trí đầu tiên**, sau đó là các giao diện. |
+| `<T extends A & Base & B>`, `Base` là lớp | Không | Không được đặt lớp sau giao diện. |
+| `<T extends Base1 & Base2>`, cả hai đều là lớp | Không | Java không cho một lớp kế thừa trực tiếp nhiều lớp. |
+| `<T implements A & B>` | Không | Trong khai báo tham số kiểu phải dùng `extends`, kể cả khi chỉ có giao diện. |
+| `<T extends A, B>` nếu muốn ràng buộc chung cho `T` | Không đúng ý định | Dấu phẩy bắt đầu khai báo một **tham số kiểu khác**; dùng `&` để thêm giới hạn cho cùng `T`. |
 
-Quy tắc này áp dụng cho **vị trí của kiểu trong danh sách giới hạn**, không phụ thuộc lớp đứng đầu có phải lớp trừu tượng hay không. `Number` là lớp trừu tượng nhưng vẫn là một kiểu lớp.
+### Vì sao luôn dùng `extends` với giao diện?
 
-Không cần thêm `Object` chỉ để “có lớp đứng đầu”. `<T extends Runnable & Closeable>` đã diễn đạt đầy đủ hai khả năng. Thêm `Object &` còn có thể thay đổi kiểu sau xóa kiểu, nên không nên xem đó là phần trang trí vô hại.
+Trong ngữ cảnh **khai báo tham số kiểu** (`<T extends ...>`), `extends` có nghĩa “`T` là subtype của ...”. Nó áp dụng cho cả lớp và giao diện. Từ khóa `implements` chỉ dùng ở phần khai báo một **lớp** triển khai giao diện, ví dụ `class Invoice implements Describable`.
 
-## 4. Phần thân phương thức thấy được gì?
+### Có bắt buộc phải có một lớp hay không?
 
-Một biến kiểu có nhiều giới hạn cho phép dùng các thành viên có thể truy cập thông qua giao của những giới hạn đó. Trong ví dụ đầu bài:
-
-- `NamedResource` cung cấp `name()`.
-- `Runnable` cung cấp `run()`.
-- `Closeable` cung cấp `close()`, vì thế đối tượng dùng được trong try-with-resources.
-
-Không cần ép `resource` riêng sang `Runnable` để gọi `run()`. Trình biên dịch đã có bảo đảm về khả năng ấy từ giới hạn khai báo.
-
-Giới hạn không bỏ qua mức truy cập: không thể gọi một phương thức `private` của lớp cơ sở chỉ vì lớp đó xuất hiện trong bound. Các quy tắc truy cập vẫn áp dụng tại nơi khai báo phương thức generic.
-
-Giới hạn cũng không loại bỏ ngoại lệ có kiểm tra. `Closeable.close()` có thể ném `IOException`; phương thức `process` cần bắt hoặc khai báo ngoại lệ phù hợp. Nếu dùng `AutoCloseable` trực tiếp, hợp đồng `close()` rộng hơn và có thể yêu cầu xử lý `Exception`, không mặc nhiên chỉ là `IOException`.
-
-## 5. Chương trình chạy đầy đủ
-
-Lưu toàn bộ mã sau thành **`IntersectionBoundsDemo.java`**. Tài nguyên trong ví dụ là mô hình giả lập ghi ra stdout; nó không mở tệp hay kết nối mạng.
+Không. Hai cách sau đều hợp lệ:
 
 ```java
-import java.io.Closeable;
-import java.io.IOException;
+static <T extends CharSequence & Comparable<T>> T choose(T a, T b) {
+    return a.compareTo(b) >= 0 ? a : b;
+}
+```
 
-abstract class NamedResource {
-    private final String name;
+```java
+static <T extends Number & Comparable<T>> T bigger(T a, T b) {
+    return a.compareTo(b) >= 0 ? a : b;
+}
+```
 
-    protected NamedResource(String name) {
-        this.name = name;
-    }
+Ví dụ đầu có **hai giao diện**, ví dụ sau có lớp `Number` đứng trước giao diện `Comparable<T>`. `String` phù hợp ví dụ đầu, còn `java.math.BigDecimal` phù hợp ví dụ sau.
 
-    public final String name() {
-        return name;
-    }
+Khi không khai báo bất kỳ class bound nào, lớp cha ngầm định của đối tượng vẫn là `Object`. Bạn không cần ghi thêm `Object` ở đầu để khai báo chỉ gồm các giao diện.
+
+## 3. Thứ tự giới hạn: lớp luôn đầu tiên, giao diện có thể hoán đổi
+
+Hai quy tắc cần tách riêng:
+
+1. **Nếu có lớp làm giới hạn, lớp phải ở vị trí đầu tiên.** Sau đó mới đến những giao diện. Viết `<T extends A & Base>` khi `Base` là lớp sẽ không biên dịch.
+2. **Nếu phần còn lại đều là giao diện, về mặt điều kiện thỏa kiểu, thứ tự giao diện thường không làm thay đổi tập đối tượng được chấp nhận.** Ví dụ `<T extends Describable & Validatable>` và `<T extends Validatable & Describable>` đều đòi hỏi `T` triển khai cả hai.
+
+Tuy nhiên, thứ tự **không phải chi tiết thuần túy trình bày**. Trong Java, *type erasure* của một biến kiểu có nhiều giới hạn là **giới hạn đầu tiên** (*leftmost bound*):
+
+| Khai báo | Giới hạn đầu tiên | Erasure của `T` |
+| --- | --- | --- |
+| `<T extends BaseDocument & Describable & Validatable>` | `BaseDocument` | `BaseDocument` |
+| `<T extends Describable & Validatable>` | `Describable` | `Describable` |
+| `<T extends Validatable & Describable>` | `Validatable` | `Validatable` |
+| `<T extends CharSequence & Comparable<T>>` | `CharSequence` | `CharSequence` |
+
+**Hệ quả trong một public API:** thay đổi thứ tự hai interface bounds có thể thay đổi chữ ký JVM (*method descriptor*) sau khi xóa thông tin generic, từ đó ảnh hưởng tương thích nhị phân với mã đã biên dịch.
+
+Ví dụ:
+
+```java
+interface Describable {
+    String description();
 }
 
-final class ReportResource extends NamedResource
-        implements Runnable, Closeable {
-    ReportResource(String name) {
-        super(name);
-    }
-
-    @Override
-    public void run() {
-        System.out.println("run=" + name());
-    }
-
-    @Override
-    public void close() {
-        System.out.println("close=" + name());
-    }
+interface Validatable {
+    boolean isValid();
 }
 
+// Bản đầu:
+static <T extends Describable & Validatable> void inspect(T value) {
+    // ...
+}
+
+// Nếu sửa chữ ký sang:
+// static <T extends Validatable & Describable> void inspect(T value) { ... }
+```
+
+Bản đầu có tham số sau erasure là `Describable`; bản sau là `Validatable`. Dù cùng chấp nhận các lớp triển khai cả hai giao diện, đây **không nhất thiết là thay đổi an toàn về ABI**. Khi đã phát hành thư viện, nên ổn định thứ tự các bound, kiểm tra tương thích nhị phân và tránh coi việc đổi thứ tự là một lần chỉnh định dạng vô hại.
+
+Thứ tự giao diện cũng xuất hiện trong metadata generic của class file và có thể được quan sát bằng reflection (`TypeVariable.getBounds()`). Đặt interface có vai trò chính ở trước là một quy ước dễ đọc khi không bị ràng buộc bởi API có sẵn; sau khi đã công bố API, ưu tiên duy trì chữ ký ổn định.
+
+## 4. Ví dụ hoàn chỉnh: kết hợp một lớp và hai giao diện
+
+Lưu đoạn mã sau vào **`IntersectionBoundsDemo.java`**. Đây là một chương trình độc lập; toàn bộ các lớp/giao diện minh họa được đặt bên trong lớp chính để dễ biên dịch.
+
+```java
 public class IntersectionBoundsDemo {
-    static <T extends NamedResource & Runnable & Closeable>
-    void process(T resource) throws IOException {
-        try (resource) {
-            System.out.println("name=" + resource.name());
-            resource.run();
+
+    interface Describable {
+        String description();
+    }
+
+    interface Validatable {
+        boolean isValid();
+    }
+
+    static abstract class BaseDocument {
+        private final long id;
+
+        protected BaseDocument(long id) {
+            this.id = id;
+        }
+
+        public long id() {
+            return id;
         }
     }
 
-    static <T extends Number & Comparable<T>> T larger(T first, T second) {
+    static final class Invoice extends BaseDocument
+            implements Describable, Validatable {
+
+        private final String code;
+
+        Invoice(long id, String code) {
+            super(id);
+            this.code = code;
+        }
+
+        @Override
+        public String description() {
+            return "Hoa don " + code;
+        }
+
+        @Override
+        public boolean isValid() {
+            return code != null && !code.trim().isEmpty();
+        }
+    }
+
+    // T phải kế thừa BaseDocument và triển khai cả hai giao diện.
+    static <T extends BaseDocument & Describable & Validatable>
+    String summarize(T document) {
+        if (!document.isValid()) {
+            throw new IllegalArgumentException("Invalid document");
+        }
+
+        return "Ho so #" + document.id()
+                + ": " + document.description();
+    }
+
+    // Không có lớp làm bound; T phải thỏa cả hai giao diện.
+    static <T extends CharSequence & Comparable<? super T>>
+    T choose(T first, T second) {
+        if (first.length() != second.length()) {
+            return first.length() > second.length() ? first : second;
+        }
+
         return first.compareTo(second) >= 0 ? first : second;
     }
 
-    public static void main(String[] args) throws IOException {
-        process(new ReportResource("monthly"));
-        Integer result = larger(4, 9);
-        System.out.println("larger=" + result);
+    public static void main(String[] args) {
+        Invoice invoice = new Invoice(42L, "INV-42");
+
+        System.out.println(summarize(invoice));
+        System.out.println(choose("java", "kotlin"));
+
+        try {
+            summarize(new Invoice(43L, ""));
+        } catch (IllegalArgumentException ex) {
+            System.out.println("Rejected invalid invoice");
+        }
     }
 }
 ```
 
-Biên dịch và chạy:
+**Biên dịch bằng một JDK đang được hỗ trợ**, ví dụ JDK 21 hoặc 25; không cần cài JDK 5:
 
-```shell
-javac --release 17 -Xlint:all IntersectionBoundsDemo.java
+```sh
+javac -encoding UTF-8 --release 8 -Xlint:all IntersectionBoundsDemo.java
 java IntersectionBoundsDemo
 ```
 
-Stdout chính xác:
+`--release 8` dùng ở đây để minh họa mức tương thích có thể biên dịch trên JDK hiện đại; các cú pháp generic và multiple bounds đang học đã có từ Java 5. Nếu công cụ `javac` của bạn không hỗ trợ `--release 8`, kiểm tra `javac --help` và chính sách phiên bản đích của dự án. Không dùng `--release 5` trên JDK hiện đại.
+
+**Kết quả dự kiến:**
 
 ```text
-name=monthly
-run=monthly
-close=monthly
-larger=9
+Ho so #42: Hoa don INV-42
+kotlin
+Rejected invalid invoice
 ```
 
-`ReportResource` đáp ứng đủ ba giới hạn của `process` thông qua lớp cơ sở và các giao diện được triển khai. Try-with-resources gọi `close()` khi kết thúc khối. Giới hạn kiểu không tự gọi `close`; chính cấu trúc try-with-resources tạo ra hành vi quản lý tài nguyên.
+### Giải thích hoạt động
 
-Phương thức `larger` minh họa một giới hạn chứa giao diện generic: `Comparable<T>` cho phép so sánh với giá trị cùng kiểu `T`, còn kiểu trả về `T` giữ thông tin kiểu ở bên gọi. Với hai đối số `Integer`, kết quả được nhận trực tiếp bằng biến `Integer`.
+- `summarize(invoice)`: trình biên dịch suy luận `T = Invoice`. Vì `Invoice extends BaseDocument` và `implements Describable, Validatable`, cả ba điều kiện được thỏa mãn.
+- Bên trong `summarize`: lời gọi `document.id()` đến từ `BaseDocument`, `description()` từ `Describable`, `isValid()` từ `Validatable`. Không cần cast.
+- `choose("java", "kotlin")`: `String` triển khai `CharSequence` và `Comparable<String>` nên thỏa hai giới hạn; `kotlin` dài hơn `java`.
+- `Comparable<? super T>`: cho phép kiểu có khả năng so sánh với `T` hoặc một supertype của `T`. Trong thư viện tổng quát, giới hạn này thường linh hoạt hơn `Comparable<T>`, đồng thời vẫn cho phép gọi `compareTo(second)` an toàn.
+- `new Invoice(43L, "")`: chứng từ thỏa yêu cầu **kiểu** nhưng không vượt qua yêu cầu **dữ liệu** `isValid()`. Generic bounds đảm bảo khả năng gọi phương thức, không thể tự đảm bảo mọi giá trị nghiệp vụ đều hợp lệ.
 
-`Number` có mặt vì hợp đồng minh họa này cố ý chỉ nhận miền số. Nếu thuật toán chỉ cần so sánh các giá trị bất kỳ, không nên yêu cầu thêm `Number` khi không có lý do nghiệp vụ. Một API so sánh tổng quát hơn cũng thường cân nhắc `Comparable<? super T>` để chấp nhận thêm các quan hệ kế thừa phù hợp; việc chọn dạng đó độc lập với quy tắc lớp đứng đầu.
+### Kiểu của biến tại chỗ gọi cũng quyết định khả năng biên dịch
 
-## 6. Đáp ứng giới hạn phải được chứng minh từ kiểu tĩnh
-
-Giả sử có đối tượng đúng lớp như trong chương trình:
+Xét:
 
 ```java
-ReportResource report = new ReportResource("daily");
-process(report); // Hợp lệ trong lớp có phương thức process.
+Invoice invoice = new Invoice(42L, "INV-42");
+summarize(invoice); // Hợp lệ: kiểu khai báo là Invoice.
+
+BaseDocument asBase = invoice;
+// summarize(asBase); // Lỗi biên dịch: BaseDocument không cam kết
+                       // triển khai Describable và Validatable.
 ```
 
-Nếu cùng đối tượng được giữ qua một biến chỉ có kiểu `Runnable`, lời gọi không còn đủ dữ kiện:
+Dù đối tượng runtime vẫn là `Invoice`, compiler chỉ có thể dựa vào **kiểu tĩnh** `BaseDocument` của biến `asBase`. Tránh dùng cast vội vàng để vượt qua lỗi này; cách thiết kế đúng thường là giữ tham số có kiểu đủ cụ thể hoặc khai báo một subtype/contract kết hợp phù hợp.
+
+Một ví dụ tương tự:
 
 ```java
-Runnable runnable = new ReportResource("daily");
-// process(runnable); // Lỗi biên dịch.
+CharSequence text = "java";
+// choose(text, text); // Không hợp lệ: CharSequence không extends Comparable.
+
+String string = "java";
+choose(string, string); // Hợp lệ.
 ```
 
-Lớp thực tế vẫn có thể đóng được và có `name()`, nhưng kiểu tĩnh `Runnable` không chứng minh được hai khả năng còn lại. Suy luận kiểu không tự kiểm tra đối tượng khi chạy để bổ sung giới hạn còn thiếu.
+## 5. Phân biệt nhiều giới hạn với nhiều tham số kiểu
 
-Ngược lại, một lớp đáp ứng một giới hạn nhưng thiếu giới hạn khác không thể được truyền vào chỉ vì phương thức trong một nhánh thực thi không dùng tới khả năng bị thiếu. Giới hạn là hợp đồng của toàn bộ lời gọi.
-
-`null` vẫn có thể phù hợp về kiểu với tham số tham chiếu có nhiều giới hạn. Bound không bảo đảm khác `null`; chương trình cần chính sách kiểm tra dữ liệu riêng. Không dùng một lời gọi với `null` làm bằng chứng rằng đã có một đối tượng đáp ứng và thực hiện được mọi thao tác.
-
-## 7. Thứ tự các giao diện ảnh hưởng đến xóa kiểu
-
-Khi chỉ có các giao diện, có thể đảo thứ tự nếu các giới hạn khác vẫn hợp lệ:
+Hai kiểu khai báo sau giải quyết **hai vấn đề khác nhau**:
 
 ```java
-class ErasureOrder {
-    static <T extends Runnable & java.io.Closeable>
-    void runnableFirst(T resource) {
-        resource.run();
+// Một T phải thỏa đồng thời A và B.
+static <T extends A & B> void first(T value) {
+    // ...
+}
+
+// Hai kiểu T, U độc lập: T thỏa A, U thỏa B.
+static <T extends A, U extends B> void second(T a, U b) {
+    // ...
+}
+```
+
+Giả sử `A` và `B` đều là giao diện. `first(...)` chỉ nhận một đối tượng có **cả hai năng lực**. `second(...)` nhận hai đối tượng, mỗi đối tượng chỉ phải đáp ứng yêu cầu riêng. Dấu `&` không thể thay cho dấu phẩy và ngược lại.
+
+Nhiều bound trong **khai báo lớp generic** cũng tuân thủ quy tắc tương tự:
+
+```java
+final class Registry<T extends BaseDocument & Describable & Validatable> {
+    private final T current;
+
+    Registry(T current) {
+        this.current = current;
     }
 
-    static <T extends java.io.Closeable & Runnable>
-    void closeableFirst(T resource) {
-        resource.run();
+    T current() {
+        return current;
     }
 }
 ```
 
-Đây là một tệp độc lập tên **`ErasureOrder.java`**. Cả hai phương thức đều yêu cầu cùng hai khả năng, và cả hai đều gọi được `run()` mà không ép kiểu trong mã nguồn.
+Khác biệt là `T` của `Registry` thuộc về **lớp**, còn `T` của `summarize` được khai báo mỗi khi định nghĩa **phương thức**. Một phương thức `static` có thể tự khai báo `<T ...>` mà không phụ thuộc vào type parameter của lớp chứa nó.
 
-Tuy nhiên, **kiểu sau xóa kiểu (erasure) của tham số kiểu được quyết định bởi giới hạn đứng đầu**:
+## 6. Những giới hạn và lỗi cần tránh
 
-| Tham số kiểu | Kiểu sau xóa kiểu của `T` |
+### 6.1. Không được có hai class bounds hoặc đặt lớp sau interface
+
+```java
+// Sai: hai giới hạn là lớp.
+static <T extends Number & Thread> void bad1(T value) { }
+
+// Sai: Number là lớp nhưng không nằm đầu danh sách.
+static <T extends Comparable<T> & Number> void bad2(T value) { }
+
+// Đúng về mặt thứ tự: lớp đứng đầu, sau đó là giao diện.
+static <T extends Number & Comparable<T>> void good(T value) { }
+```
+
+Đây là các dòng **minh họa lỗi**: chỉ chép phiên bản `good` vào mã cần biên dịch. Ngay cả khi thứ tự đúng, các kiểu thực tế vẫn phải tồn tại một subtype có thể thỏa mọi giới hạn.
+
+### 6.2. Các giao diện phải tương thích
+
+Một kiểu không thể đồng thời triển khai cùng giao diện generic bằng **hai đối số kiểu không tương thích**, chẳng hạn:
+
+```java
+// Sai: hai cách triển khai Comparable có cùng erasure.
+static <T extends Comparable<String> & Comparable<Integer>>
+void invalid(T value) { }
+```
+
+Tương tự, nếu hai bound yêu cầu những phương thức cùng tên và cùng danh sách tham số nhưng có kiểu trả về không thể tương thích, khai báo giao kiểu sẽ không hợp lệ. Hãy thiết kế contract nhất quán; nhiều bounds không thể làm cho hai giao diện mâu thuẫn trở nên tương thích.
+
+### 6.3. Không dùng intersection trực tiếp ở mọi vị trí chứa kiểu
+
+Java cho phép `&` trong **type parameter bounds**, ví dụ `<T extends A & B>`. Nhưng không thể tự do đưa `A & B` vào mọi vị trí khai báo kiểu:
+
+```java
+// Sai: không thể khai báo tham số phương thức trực tiếp bằng A & B.
+// static void inspect(A & B item) { }
+
+// Sai: wildcard không chấp nhận cú pháp này.
+// List<? extends A & B> values;
+```
+
+Nếu cần làm việc với các phần tử của một danh sách và gọi phương thức từ cả hai giao diện, hãy dùng tham số kiểu được khai báo rõ:
+
+```java
+import java.util.List;
+
+static <T extends Describable & Validatable>
+void inspectAll(List<T> values) {
+    for (T value : values) {
+        if (value.isValid()) {
+            System.out.println(value.description());
+        }
+    }
+}
+```
+
+`Describable` và `Validatable` ở ví dụ ngắn này là các giao diện trong phần trước. Đoạn mã thể hiện **mẫu phương thức**; khi áp dụng, đặt nó trong lớp chứa đúng khai báo và các import cần thiết.
+
+Từ Java 8 còn có **intersection cast** như `(A & B) object` trong những trường hợp hợp lệ, nhưng đó là một cấu trúc khác và có thể thất bại lúc chạy nếu đối tượng không thỏa các giới hạn. Generic bound được trình biên dịch kiểm tra ngay khi gọi phương thức thường an toàn và dễ duy trì hơn.
+
+### 6.4. Erasure không biến mất chỉ vì có nhiều giới hạn
+
+Trong JVM, generic type variable không trở thành một kiểu runtime mới có tên `A & B`. Kiểu `T` trong khai báo phương thức được xóa về bound đầu tiên; trình biên dịch có thể chèn các phép chuyển kiểu thích hợp khi truy cập thành viên của bound khác.
+
+Ví dụ:
+
+```java
+static <T extends Runnable & java.io.Serializable> void run(T task) {
+    task.run();
+}
+```
+
+Tham số của phương thức trong descriptor sau erasure là `Runnable`. `java.io.Serializable` vẫn là điều kiện kiểm tra kiểu lúc biên dịch, nhưng không tạo thêm tham số runtime riêng.
+
+Vì vậy, **không thể overload** hai phương thức chỉ khác nhau ở generic declaration nếu erasure của chúng dẫn đến cùng chữ ký. Chẳng hạn, phiên bản `run(Runnable)` thông thường sẽ xung đột với generic method ở ví dụ trên.
+
+### 6.5. Không thể thay thế kiểm tra null hoặc hợp lệ dữ liệu
+
+Multiple bounds chỉ xác nhận quan hệ subtype. Lệnh gọi `summarize(null)` về nguyên tắc vẫn có thể biên dịch khi compiler suy luận được `T`; nếu không kiểm tra null, lời gọi `document.isValid()` sẽ gây `NullPointerException`. Trong API thực tế, hãy xác định chính sách null rõ ràng, dùng kiểm tra dữ liệu đầu vào thích hợp và giữ các bất biến nghiệp vụ.
+
+## 7. Cách chọn thứ tự và thiết kế API hiện đại
+
+Khi viết hoặc rà soát một phương thức có nhiều ràng buộc:
+
+1. **Chọn khả năng thực sự được dùng.** Nếu phương thức chỉ cần `description()`, `<T extends Describable>` đã đủ; đừng thêm `BaseDocument` hay `Validatable` không cần thiết.
+2. **Đặt class bound trước**, nếu có. Sau đó sắp interface bounds theo vai trò chính, dễ đọc và ý nghĩa với API.
+3. **Giữ ổn định bound đầu tiên** của các phương thức public trong thư viện, vì nó quyết định erasure và có thể ảnh hưởng tương thích nhị phân.
+4. **Ưu tiên interface nhỏ, có trách nhiệm rõ** để phối hợp nhiều hành vi độc lập. Nếu một tổ hợp bound xuất hiện lặp lại nhiều lần và thực sự biểu đạt một abstraction ổn định, cân nhắc tạo interface tổng hợp chuyên biệt.
+5. **Để compiler suy luận `T`** khi có thể. Chỉ dùng type argument tường minh khi suy luận không đáp ứng mục tiêu, đồng thời giữ ý nghĩa kiểu nhất quán.
+6. **Kiểm tra tính tương thích của các interface** trước khi áp thêm nhiều bound, đặc biệt khi chúng kế thừa giao diện generic hoặc khai báo những method có chữ ký trùng nhau.
+
+Ví dụ, nếu rất nhiều phương thức yêu cầu cùng hai hành vi:
+
+```java
+interface Processable extends Describable, Validatable {
+}
+```
+
+Khi một kiểu triển khai `Processable`, phương thức có thể dùng `<T extends Processable>`. Cách này hữu ích **khi tổ hợp là một khái niệm miền nghiệp vụ được tái sử dụng**; không cần tạo interface mới chỉ vì một phương thức sử dụng đồng thời hai năng lực.
+
+Intersection bounds là công cụ phù hợp để kết hợp nhiều **contract có sẵn** mà không buộc toàn bộ mô hình lớp phải phụ thuộc một interface tổng hợp mới.
+
+## 8. Bài tập thực hành
+
+### Bài 1 — Sửa lỗi thứ tự bound
+
+Các khai báo dưới đây có vấn đề gì? Hãy chỉ ra lớp/giao diện và viết lại cú pháp đúng:
+
+```java
+interface Named { String name(); }
+interface Tagged { String tag(); }
+class Entity { long id() { return 1L; } }
+
+// A: sai thứ tự lớp.
+// static <T extends Named & Entity & Tagged> void show(T value) { }
+
+// B: sai từ khóa.
+// static <T implements Named & Tagged> void print(T value) { }
+
+// C: một T, hai interface.
+// static <T extends Named & Tagged> void check(T value) { }
+```
+
+**Gợi ý:** Phiên bản đúng của A phải bắt đầu bằng `Entity`; B dùng `extends`; C đã đúng cú pháp.
+
+### Bài 2 — Bổ sung một interface bắt buộc
+
+Thêm interface:
+
+```java
+interface AuditEnabled {
+    String auditCode();
+}
+```
+
+Sửa `summarize` ở ví dụ hoàn chỉnh để cũng yêu cầu `AuditEnabled`, đồng thời bổ sung cách triển khai cho `Invoice`. In `auditCode()` trong chuỗi kết quả.
+
+**Tiêu chí đạt:** không cast thủ công, lời gọi với `Invoice` biên dịch, lớp không triển khai `AuditEnabled` bị từ chối ở thời điểm biên dịch.
+
+### Bài 3 — Quan sát erasure
+
+So sánh hai chữ ký giả định:
+
+```java
+static <T extends CharSequence & Comparable<T>> T pickA(T value) {
+    return value;
+}
+
+static <T extends Comparable<T> & CharSequence> T pickB(T value) {
+    return value;
+}
+```
+
+Hãy cho biết kiểu erasure của `T` trong từng phương thức. Sau khi biên dịch trong một lớp thử nghiệm, dùng `javap -s` để kiểm tra descriptor:
+
+```sh
+javac -encoding UTF-8 --release 8 -Xlint:all BoundsExperiment.java
+javap -s BoundsExperiment
+```
+
+**Đáp án định hướng:** `pickA` xóa về `CharSequence`; `pickB` xóa về `Comparable`. Hai khai báo tương đương về yêu cầu triển khai cả hai interface nhưng có descriptor khác nhau. Nếu đưa hai phương thức vào cùng lớp, giữ tên `pickA` và `pickB` như trên để tránh nhầm với phép đổi chữ ký của cùng một API.
+
+### Bài 4 — Chọn đúng phạm vi ràng buộc
+
+Bạn cần viết phương thức chỉ gọi `description()` trên đối số; hãy cân nhắc có nên khai báo `<T extends BaseDocument & Describable & Validatable>` không. Sau đó thêm yêu cầu gọi `id()` và `isValid()` rồi nâng giới hạn tới mức đủ dùng.
+
+**Tiêu chí đạt:** mọi bound đều có mục đích, không ép kiểu không kiểm soát, giải thích được vì sao thêm hoặc bỏ một bound làm thay đổi những kiểu được chấp nhận.
+
+## 9. Tự kiểm tra kiến thức
+
+| Câu hỏi | Câu trả lời cần nắm |
 | --- | --- |
-| `<T extends Runnable & Closeable>` | `Runnable` |
-| `<T extends Closeable & Runnable>` | `Closeable` |
-| `<T extends NamedResource & Runnable & Closeable>` | `NamedResource` |
-| `<T extends Number & Comparable<T>>` | `Number` |
+| `<T extends A & B>` nói gì? | Cùng một `T` phải là subtype của cả `A` và `B`. |
+| Có thể đặt hai lớp trong nhiều bound? | Không. Chỉ tối đa một lớp và nếu xuất hiện thì phải đứng đầu. |
+| Chỉ có các giao diện thì sao? | Có thể khai báo `<T extends A & B & C>`. |
+| Đổi thứ tự interface bounds có luôn vô hại? | Không. Bound đầu tiên quyết định erasure, nên có thể thay đổi descriptor và ABI. |
+| Tại sao `<T extends A, U extends B>` không tương đương `<T extends A & B>`? | Cách đầu là hai biến kiểu độc lập; cách sau là một biến kiểu có hai ràng buộc. |
+| Có thể viết `List<? extends A & B>`? | Không. Dùng một tham số kiểu `<T extends A & B>` trong chữ ký phương thức nếu cần tổ hợp yêu cầu này. |
+| Chương trình có cần Java 5 để thực hành không? | Không. Generics và multiple bounds vẫn được hỗ trợ trong JDK hiện đại. |
 
-Có thể kiểm tra descriptor của bytecode bằng các công cụ trong JDK:
+### Tài liệu chuẩn để đào sâu
 
-```shell
-javac --release 17 ErasureOrder.java
-javap -s ErasureOrder
-```
+- [Java Language Specification — `4.4 Type Variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4): cú pháp và tính hợp lệ của các bound.
+- [Java Language Specification — `4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): quy tắc xóa kiểu về bound đầu tiên.
+- [Java Language Specification — `4.9 Intersection Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.9): tính chất của giao nhiều kiểu.
+- [Java Language Specification — `8.4.4 Generic Methods](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4): khai báo tham số kiểu tại phương thức.
+- [`javac` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): tùy chọn biên dịch và mức `--release`.
 
-Các descriptor đáng chú ý trong kết quả:
-
-```text
-runnableFirst: (Ljava/lang/Runnable;)V
-closeableFirst: (Ljava/io/Closeable;)V
-```
-
-Hai dòng trên ghép tên phương thức với descriptor để dễ đối chiếu; `javap` thực tế in khai báo phương thức và dòng `descriptor:` riêng. `V` trong descriptor biểu thị `void`.
-
-Giới hạn đứng đầu không phải “khả năng được ưu tiên” và không làm các giới hạn khác mất hiệu lực khi kiểm tra mã nguồn. Nhưng thay đổi thứ tự trong API đã biên dịch có thể thay đổi descriptor của phương thức, ảnh hưởng đến mã gọi đã được biên dịch trước đó. Vì vậy, không đổi thứ tự bound trong thư viện công khai chỉ vì xem nó là chỉnh định dạng.
-
-## 8. Các giới hạn kết hợp phải tương thích
-
-### Không lặp cùng một giao diện theo các đối số kiểu khác nhau
-
-```java
-// Không hợp lệ:
-// <T extends Comparable<String> & Comparable<Integer>>
-```
-
-Hai thành phần có cùng kiểu sau xóa kiểu là `Comparable`. Một biến kiểu cũng không được đồng thời là kiểu con của hai cách tham số hóa khác nhau của cùng một giao diện generic, kể cả xung đột xuất hiện qua các nhánh kế thừa.
-
-Ví dụ minh họa gián tiếp:
-
-```java
-interface TextComparable extends Comparable<String> {
-}
-
-interface NumberComparable extends Comparable<Integer> {
-}
-
-// Không hợp lệ dù hai tên giao diện trực tiếp khác nhau:
-// <T extends TextComparable & NumberComparable>
-```
-
-Hai giao diện riêng lẻ có thể khai báo được, nhưng kết hợp chúng làm một bound dẫn đến yêu cầu `Comparable` mâu thuẫn. Đừng sửa bằng cách bỏ đối số kiểu hoặc ép kiểu không được kiểm tra.
-
-### Thành viên được thừa kế không được tạo mâu thuẫn
-
-Nếu hai giao diện yêu cầu cùng một chữ ký phương thức nhưng có kiểu trả về không tương thích, việc kết hợp có thể không hợp lệ. Dấu `&` không tự giải quyết xung đột hợp đồng. Cần sửa thiết kế các giao diện hoặc chọn các khả năng thực sự kết hợp được.
-
-### Không nối thêm giới hạn sau một biến kiểu
-
-Một giới hạn có thể là một biến kiểu khác đứng riêng:
-
-```java
-// Hợp lệ về dạng khai báo:
-// <U, T extends U>
-
-// Không hợp lệ:
-// <U, T extends U & Runnable>
-```
-
-Trong cú pháp bound của tham số kiểu, nếu giới hạn bắt đầu bằng một **biến kiểu** như `U`, đó là dạng giới hạn đơn; không được nối thêm các giao diện bằng `&` ở sau. Quy tắc “lớp hoặc biến kiểu chỉ đứng đầu” không nên bị diễn giải thành việc luôn có thể thêm `&` sau mọi biến kiểu.
-
-## 9. Những điều intersection bound không làm
-
-- Không tạo một lớp mới tên `NamedResource & Runnable & Closeable` để khởi tạo bằng `new`.
-- Không cho phép Java kế thừa nhiều lớp. Lớp thực tế vẫn tuân theo quy tắc một lớp cha trực tiếp.
-- Không tự cấp quyền truy cập thành viên `private`, không tự bắt ngoại lệ, không tự kiểm tra `null`.
-- Không phải cú pháp tùy ý dùng được ở mọi vị trí ghi kiểu: không viết `List<? extends Number & Runnable>` để ghép nhiều giới hạn wildcard trực tiếp theo cách này.
-- Không tự làm dữ liệu bất biến hoặc an toàn đa luồng; các giới hạn chỉ bảo đảm những quan hệ kiểu đã khai báo.
-
-Khi nhiều nơi đều cần cùng một bộ giao diện và bộ khả năng đó có tên nghiệp vụ rõ ràng, có thể khai báo một giao diện chung kế thừa các giao diện thành phần. Intersection bound hữu ích khi cần diễn đạt các yêu cầu kết hợp ngay tại thao tác generic, đặc biệt khi các kiểu có sẵn không cùng một giao diện nghiệp vụ được đặt tên trước.
-
-## 10. Tự thực hành
-
-1. Trong chương trình đầy đủ, thử đổi thành `Runnable & NamedResource & Closeable` và quan sát lỗi vì lớp không đứng đầu. Khôi phục trước khi chạy.
-2. Tạo một lớp chỉ kế thừa `NamedResource` và thực hiện `Runnable`, nhưng không thực hiện `Closeable`. Giải thích vì sao không gọi được `process` với nó.
-3. Biên dịch `ErasureOrder.java`, chạy `javap -s` và đối chiếu hai descriptor. Phân biệt yêu cầu ở mã nguồn với biểu diễn tham số sau xóa kiểu.
-4. Truyền hai `Double` vào `larger`; xác nhận kiểu kết quả có thể là `Double`. Thử hai chuỗi và giải thích giới hạn `Number` khiến lời gọi bị từ chối.
-5. Phân biệt `<A extends Runnable, B extends Closeable>` với `<T extends Runnable & Closeable>` bằng số tham số kiểu và số khả năng mà một kiểu cụ thể phải đáp ứng.
-
-Khi đọc một intersection bound, hãy xác định: các khả năng nào phải có đồng thời, có lớp nào cần đứng đầu, các giao diện có tương thích nhau không và giới hạn đầu tiên sẽ trở thành kiểu gì sau xóa kiểu. Bốn câu hỏi đó giúp kiểm tra cả tính hợp lệ của mã nguồn lẫn tác động khi thay đổi API.
-
-## Tài liệu đối chiếu
-
-- [JLS §4.4 — Type Variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4): dạng giới hạn, thứ tự, thành viên và các điều kiện hợp lệ.
-- [JLS §4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): xóa kiểu theo giới hạn đứng đầu.
-- [JLS §4.9 — Intersection Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.9): quan hệ với kiểu giao.
-- [AutoCloseable — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng đóng tài nguyên và try-with-resources.
+Trong công việc hiện nay, khả năng diễn đạt **một kiểu phải đồng thời thỏa nhiều contract** vẫn là lý do cốt lõi để dùng intersection bounds. Ghi nhớ ba điểm kỹ thuật: **dùng `&` để nối bound, đặt lớp trước giao diện, và giữ ổn định bound đầu tiên trong API công khai vì ảnh hưởng của type erasure**.

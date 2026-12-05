@@ -1,385 +1,329 @@
 # Truy hồi giảm một đơn vị và giảm theo hệ số
 
-Khi phân tích một thuật toán đệ quy, ta thường mô tả thời gian chạy bằng một hệ thức truy hồi. Hệ thức này cho biết chi phí ở kích thước đầu vào hiện tại phụ thuộc vào chi phí của một hoặc nhiều bài toán con nhỏ hơn như thế nào. Hai kiểu giảm kích thước rất phổ biến là **giảm một đơn vị**, chẳng hạn \(n\) thành \(n-1\), và **giảm theo hệ số**, chẳng hạn \(n\) thành \(n/2\) hoặc \(n/b\) với \(b>1\).
+*Chương: Đệ quy và truy hồi*
 
-Hai kiểu giảm này tạo ra độ sâu đệ quy khác nhau. Nếu mỗi lời gọi chỉ giảm đầu vào đi một đơn vị, có thể cần khoảng \(n\) bước để chạm trường hợp cơ sở. Nếu mỗi lời gọi chia kích thước cho một hệ số cố định, số bước thường chỉ tỷ lệ với \(\log n\). Tuy nhiên, thời gian chạy còn phụ thuộc vào số lời gọi con và công việc thực hiện ở mỗi mức. Vì thế, chỉ nhìn độ sâu đệ quy chưa đủ để kết luận độ phức tạp.
+Khi một thuật toán gọi lại chính nó trên một đầu vào nhỏ hơn, thời gian chạy thường được mô tả bằng một hệ thức truy hồi. Hai kiểu giảm kích thước rất phổ biến là:
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, hệ thức truy hồi giúp chuyển cấu trúc đệ quy thành mô hình chi phí để đánh giá thời gian và bộ nhớ. Bài này so sánh hai kiểu giảm kích thước, giải truy hồi bằng khai triển và tổng, dùng cây đệ quy để cộng chi phí theo mức, và liên hệ kết quả với tìm kiếm, duyệt và chia để trị.
+- **Giảm một đơn vị:** bài toán kích thước \(n\) gọi một bài toán kích thước \(n-1\).
+- **Giảm theo hệ số:** bài toán kích thước \(n\) gọi một bài toán có kích thước xấp xỉ \(n/b\), với \(b>1\) là hằng số.
 
-Sau bài học, người học có thể:
+Hai kiểu này đều chỉ tạo ra một bài toán con ở mỗi mức đệ quy. Tuy nhiên, độ sâu đệ quy và cách cộng chi phí qua các mức khác nhau rõ rệt. Giảm một đơn vị thường tạo ra khoảng \(n\) mức; giảm theo hệ số thường chỉ tạo ra khoảng \(\log_b n\) mức.
 
-- Lập hệ thức truy hồi từ cấu trúc của một thuật toán đệ quy.
-- Giải truy hồi giảm một đơn vị bằng cách khai triển và tính tổng.
-- Giải truy hồi giảm theo hệ số bằng cách đếm số mức đệ quy.
-- Dùng cây đệ quy để phân tích thuật toán có nhiều lời gọi con.
-- Phân biệt độ sâu đệ quy với tổng thời gian chạy.
-- Xác định trường hợp cơ sở, điều kiện trên kích thước và các giả định cần thiết khi rút gọn.
+Bài học thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời kết hợp cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào. Phân tích hai kiểu truy hồi này giúp chuyển cấu trúc lời gọi đệ quy thành cận thời gian và bộ nhớ có thể kiểm chứng.
 
 ## 1. Hệ thức truy hồi mô tả điều gì?
 
-Một hệ thức truy hồi cho hàm chi phí \(T(n)\) thường có hai phần:
+Hệ thức truy hồi biểu diễn một đại lượng theo chính đại lượng đó ở kích thước nhỏ hơn. Trong phân tích thuật toán, đại lượng thường là thời gian chạy \(T(n)\), nhưng cũng có thể là số phép toán, số nút đệ quy hoặc bộ nhớ.
 
-- **Chi phí tại lời gọi hiện tại**: công việc thực hiện ngoài các lời gọi đệ quy, ký hiệu chẳng hạn \(f(n)\).
-- **Chi phí của bài toán con**: một hoặc nhiều lời gọi trên đầu vào nhỏ hơn.
+Một truy hồi thời gian thường có hai thành phần:
 
-Ví dụ:
+1. Chi phí thực hiện ở lời gọi hiện tại, không tính lời gọi đệ quy.
+2. Chi phí của bài toán con được gọi.
 
-\[
-T(n)=T(n-1)+c,\qquad T(1)=d
-\]
-
-mô tả một lời gọi đệ quy trên đầu vào nhỏ hơn một đơn vị và một lượng công việc hằng số \(c\) ở mỗi lời gọi.
-
-Trong khi đó:
+Nếu mỗi lời gọi chỉ tạo một bài toán con, hai dạng cơ bản là:
 
 \[
-T(n)=T(\lfloor n/2\rfloor)+c,\qquad T(1)=d
+T(n)=T(n-1)+f(n)
 \]
 
-mô tả một lời gọi trên bài toán có kích thước xấp xỉ một nửa, cùng một lượng công việc hằng số ở mỗi bước.
-
-Ký hiệu \(T(n)\) có thể đại diện cho số phép toán, thời gian theo một mô hình chi phí hoặc một đại lượng khác. Khi phân tích, cần nêu rõ đang đo đại lượng nào. Bài này giả sử chi phí ở các trường hợp cơ sở là hằng số và \(n\) là số nguyên dương.
-
-Một truy hồi cần đi đến trường hợp cơ sở. Nếu kích thước không giảm hoặc giảm không đủ để cuối cùng chạm trường hợp cơ sở, thuật toán có thể không kết thúc. Việc xác định miền \(n\), phép làm tròn và trường hợp cơ sở là một phần của mô hình, không phải chi tiết có thể bỏ qua.
-
-## 2. Truy hồi giảm một đơn vị
-
-Kiểu truy hồi giảm một đơn vị thường có dạng:
+và:
 
 \[
-T(n)=T(n-1)+f(n),\qquad T(1)=\Theta(1).
+T(n)=T(\lceil n/b\rceil)+f(n),\qquad b>1.
 \]
 
-Mỗi lần gọi đệ quy, kích thước giảm từ \(n\) xuống \(n-1\). Sau khoảng \(n-1\) lần giảm, thuật toán đến đầu vào kích thước 1. Vì vậy, độ sâu đệ quy là \(\Theta(n)\).
+Ở đây \(f(n)\) là chi phí tại lời gọi hiện tại. Nó có thể là hằng số, tuyến tính, logarit hoặc một hàm khác tùy thao tác trước và sau lời gọi đệ quy.
 
-Khai triển truy hồi:
+Truy hồi phải đi kèm điều kiện cơ sở. Ví dụ:
+
+\[
+T(n)=
+\begin{cases}
+c_0,&n\le1,\\
+T(n-1)+f(n),&n>1.
+\end{cases}
+\]
+
+Nếu không có điều kiện cơ sở hoặc không chứng minh kích thước giảm đến điều kiện đó, ta chưa chứng minh thuật toán kết thúc.
+
+## 2. Xác định kích thước bài toán trước khi lập truy hồi
+
+Tham số \(n\) cần đo một đại lượng giảm qua các lời gọi. Tùy bài toán, nó có thể là:
+
+- Số phần tử còn phải xử lý.
+- Độ dài đoạn tìm kiếm.
+- Số chữ số hoặc số bit còn lại.
+- Số đỉnh hoặc cạnh trong cấu trúc con.
+- Giá trị nguyên của một tham số, nếu thuật toán giảm trực tiếp giá trị đó.
+
+Không phải lúc nào giá trị số của đầu vào cũng là thước đo phù hợp. Ví dụ, một số nguyên \(N\) được mã hóa nhị phân cần \(\Theta(\log N)\) bit. Thuật toán giảm giá trị \(N\) đi 1 có thể có \(N\) mức đệ quy, trong khi thuật toán chia đôi giá trị \(N\) có khoảng \(\log N\) mức. Nếu đo theo độ dài biểu diễn \(L=\Theta(\log N)\), hai kết luận phải được diễn đạt lại theo \(L\).
+
+Khi phân tích, hãy ghi rõ \(n\) là số phần tử, giá trị số hay độ dài mã hóa. Điều này tránh nhầm giữa thời gian đa thức theo giá trị và thời gian đa thức theo kích thước đầu vào thực sự.
+
+## 3. Truy hồi giảm một đơn vị
+
+Xét:
+
+\[
+T(n)=T(n-1)+f(n),\qquad n>1,
+\]
+
+với \(T(1)=\Theta(1)\).
+
+Khai triển vài bước:
 
 \[
 \begin{aligned}
-T(n)
-&=T(n-1)+f(n)\\
+T(n)&=T(n-1)+f(n)\\
 &=T(n-2)+f(n-1)+f(n)\\
 &=T(n-3)+f(n-2)+f(n-1)+f(n)\\
-&\ \vdots\\
+&\ \ \vdots\\
 &=T(1)+\sum_{i=2}^{n}f(i).
 \end{aligned}
 \]
 
-Như vậy, giải truy hồi giảm một đơn vị thường đưa ta về bài toán tính tổng các chi phí theo từng kích thước. Độ sâu là tuyến tính, nhưng tổng thời gian có thể là tuyến tính, bậc hai hoặc một mức khác tùy \(f(i)\).
+Do đó, giải truy hồi giảm một đơn vị tương đương với tính tổng chi phí của mọi kích thước từ 2 đến \(n\):
 
-### Ví dụ 1: mỗi bước làm công việc hằng số
+\[
+\boxed{T(n)=\Theta(1)+\sum_{i=2}^{n}f(i).}
+\]
+
+Nếu \(f(i)\) không âm và cận tổng được xác định, ta có thể dùng các công thức tổng quen thuộc để suy ra tốc độ tăng trưởng.
+
+### 3.1. Chi phí mỗi mức là hằng số
+
+Nếu:
+
+\[
+T(n)=T(n-1)+\Theta(1),
+\]
+
+thì có \(n-1\) mức đệ quy không phải cơ sở, mỗi mức tốn chi phí hằng số:
+
+\[
+T(n)=\Theta(1)+\sum_{i=2}^{n}\Theta(1)
+=\Theta(n).
+\]
+
+Ví dụ, tính tổng các phần tử bằng đệ quy:
+
+~~~python
+def tong(a, n):
+    if n == 0:
+        return 0
+    return tong(a, n - 1) + a[n - 1]
+~~~
+
+Mỗi lời gọi xử lý một phần tử rồi gọi bài toán có kích thước nhỏ hơn 1. Nếu phép truy cập và phép cộng có chi phí hằng số, thời gian là \(\Theta(n)\).
+
+### 3.2. Chi phí mỗi mức tuyến tính theo kích thước
+
+Nếu:
+
+\[
+T(n)=T(n-1)+\Theta(n),
+\]
+
+thì:
+
+\[
+T(n)=\Theta(1)+\sum_{i=2}^{n}\Theta(i)
+=\Theta\left(\frac{n(n+1)}2\right)
+=\Theta(n^2).
+\]
+
+Đây là dạng truy hồi của insertion sort trong trường hợp xấu nhất: khi chèn phần tử mới, thuật toán có thể phải dịch chuyển một số phần tử tỷ lệ với kích thước phần đã sắp xếp.
+
+~~~python
+def insertion_sort(a):
+    for i in range(1, len(a)):
+        x = a[i]
+        j = i - 1
+        while j >= 0 and a[j] > x:
+            a[j + 1] = a[j]
+            j -= 1
+        a[j + 1] = x
+~~~
+
+Ở lượt xử lý phần tử thứ \(i\), số phép so sánh và dịch chuyển trong trường hợp xấu nhất là \(O(i)\). Tổng qua các lượt là:
+
+\[
+\sum_{i=1}^{n-1}O(i)=O(n^2).
+\]
+
+Với đầu vào đảo ngược, số dịch chuyển có cận dưới cùng bậc, nên thời gian xấu nhất là \(\Theta(n^2)\).
+
+### 3.3. Chi phí mỗi mức là logarit
+
+Nếu:
+
+\[
+T(n)=T(n-1)+\Theta(\log n),
+\]
+
+thì:
+
+\[
+T(n)=\Theta\left(\sum_{i=2}^{n}\log i\right)
+=\Theta(n\log n).
+\]
+
+Vì mỗi số hạng không vượt \(\log n\), tổng có cận trên \(O(n\log n)\). Với ít nhất một nửa số chỉ số \(i\) nằm trong đoạn từ \(n/2\) đến \(n\), mỗi số hạng có giá trị \(\Omega(\log n)\), nên tổng cũng có cận dưới \(\Omega(n\log n)\).
+
+### 3.4. Chi phí mỗi mức là lũy thừa
+
+Với \(k\ge0\) là hằng số:
+
+\[
+T(n)=T(n-1)+\Theta(n^k)
+\]
+
+cho:
+
+\[
+T(n)=\Theta\left(\sum_{i=1}^{n}i^k\right)
+=\Theta(n^{k+1}).
+\]
+
+Ví dụ:
+
+| Chi phí mỗi mức \(f(n)\) | Tổng qua \(n\) mức | Thời gian |
+|---|---|---|
+| \(\Theta(1)\) | \(\sum 1\) | \(\Theta(n)\) |
+| \(\Theta(n)\) | \(\sum i\) | \(\Theta(n^2)\) |
+| \(\Theta(n^2)\) | \(\sum i^2\) | \(\Theta(n^3)\) |
+| \(\Theta(n^k)\), \(k\ge0\) | \(\sum i^k\) | \(\Theta(n^{k+1})\) |
+
+### 3.5. Chi phí mỗi mức là nghịch đảo
+
+Nếu:
+
+\[
+T(n)=T(n-1)+\Theta(1/n),
+\]
+
+thì:
+
+\[
+T(n)=\Theta\left(\sum_{i=1}^{n}\frac1i\right)
+=\Theta(\log n).
+\]
+
+Tổng \(\sum_{i=1}^{n}1/i\) là số điều hòa. Đây là ví dụ cho thấy giảm một đơn vị không nhất thiết dẫn đến thời gian tuyến tính; kết quả phụ thuộc tổng chi phí của các mức.
+
+## 4. Truy hồi giảm theo hệ số
 
 Xét:
 
 \[
-T(n)=T(n-1)+c,\qquad T(1)=d.
+T(n)=T(\lceil n/b\rceil)+f(n),\qquad b>1,
 \]
 
-Khai triển:
+với \(b\) là hằng số và điều kiện cơ sở khi \(n\) đủ nhỏ.
+
+Ngưỡng cơ sở phải được chọn sao cho mọi kích thước lớn hơn ngưỡng đều thật sự giảm sau một lời gọi. Chẳng hạn, với phép làm tròn lên, khi \(n\) còn nhỏ thì \(\lceil n/b\rceil\) có thể bằng \(n\) nếu \(b\) gần 1. Chọn một ngưỡng hằng đủ lớn để bảo đảm \(\lceil n/b\rceil<n\) ở mọi bước chưa phải cơ sở.
+
+Sau một lời gọi, kích thước giảm xấp xỉ còn \(n/b\). Sau hai lời gọi, còn khoảng \(n/b^2\). Sau \(j\) lời gọi:
 
 \[
-T(n)=d+c(n-1).
+n_j\approx\frac{n}{b^j}.
 \]
 
-Do đó:
+Quá trình dừng khi:
 
 \[
-T(n)\in\Theta(n).
+\frac{n}{b^j}\le1.
 \]
 
-Đây là mô hình thường gặp khi thuật toán xử lý một phần tử rồi gọi đệ quy cho \(n-1\) phần tử còn lại. Ví dụ, tính giai thừa bằng đệ quy thực hiện một phép nhân ở mỗi lời gọi:
-
-    function factorial(n):
-        if n <= 1:
-            return 1
-        return n * factorial(n - 1)
-
-Có \(n\) lời gọi theo một nhánh, mỗi lời gọi làm công việc hằng số ngoài lời gọi con. Thời gian là \(\Theta(n)\). Nếu mỗi khung lời gọi dùng bộ nhớ hằng số và không có tối ưu hóa đệ quy đuôi, ngăn xếp lời gọi chiếm \(\Theta(n)\) bộ nhớ.
-
-### Ví dụ 2: chi phí mỗi bước tỷ lệ với kích thước
-
-Xét:
+Suy ra:
 
 \[
-T(n)=T(n-1)+n,\qquad T(1)=\Theta(1).
+j\ge\log_b n.
 \]
 
-Khai triển cho ta:
-
-\[
-T(n)=T(1)+2+3+\cdots+n.
-\]
-
-Dùng công thức tổng:
-
-\[
-2+3+\cdots+n
-=\frac{n(n+1)}2-1.
-\]
-
-Vì vậy:
-
-\[
-T(n)\in\Theta(n^2).
-\]
-
-Một ví dụ tương tự là thuật toán chèn phần tử vào đúng vị trí trong phần đầu mảng đã sắp xếp: ở bước thứ \(i\), có thể phải dịch chuyển hoặc so sánh với \(O(i)\) phần tử. Nếu mỗi bước xử lý gần như toàn bộ phần đã có, tổng chi phí là bậc hai.
-
-### Ví dụ 3: chi phí mỗi bước là logarit
-
-Xét:
-
-\[
-T(n)=T(n-1)+\log n.
-\]
-
-Khai triển:
-
-\[
-T(n)=T(1)+\sum_{i=2}^{n}\log i
-=T(1)+\log(n!).
-\]
-
-Theo công thức Stirling, \(\log(n!)=\Theta(n\log n)\) với cơ số logarit cố định lớn hơn 1. Do đó:
-
-\[
-T(n)\in\Theta(n\log n).
-\]
-
-Ví dụ này cho thấy truy hồi giảm một đơn vị không nhất thiết có thời gian \(\Theta(n)\). Độ sâu có thể là \(\Theta(n)\), nhưng nếu mỗi mức làm công việc tăng theo \(n\), tổng chi phí sẽ lớn hơn.
-
-## 3. Truy hồi giảm theo hệ số
-
-Một truy hồi giảm theo hệ số thường có dạng:
-
-\[
-T(n)=T(\lfloor n/b\rfloor)+f(n),
-\qquad b>1,
-\]
-
-với trường hợp cơ sở tại một kích thước hằng số. Mỗi lời gọi giảm kích thước khoảng \(b\) lần.
-
-Sau \(k\) lần gọi, kích thước xấp xỉ:
-
-\[
-\frac{n}{b^k}.
-\]
-
-Ta dừng khi kích thước không vượt quá một hằng số, tức:
-
-\[
-\frac{n}{b^k}\le c
-\]
-
-với \(c\) là hằng số. Suy ra:
-
-\[
-k\ge\log_b(n/c).
-\]
-
-Vì bỏ qua hằng số trong phân tích tiệm cận, độ sâu đệ quy là:
-
-\[
-\Theta(\log n).
-\]
+Vì vậy độ sâu đệ quy là \(\Theta(\log_b n)=\Theta(\log n)\), khi \(b>1\) cố định.
 
 Khai triển truy hồi cho ta:
 
 \[
-T(n)=T(1)+
-f(n)+f(n/b)+f(n/b^2)+\cdots
+T(n)=f(n)+f(n/b)+f(n/b^2)+\cdots+\Theta(1),
 \]
 
-cho đến khi đối số đạt kích thước cơ sở. Tổng thời gian phụ thuộc vào tổng chi phí trên các mức, không chỉ số mức.
+với cách viết bỏ qua làm tròn để nhìn rõ xu hướng. Cận chính xác dùng \(\lceil n/b\rceil\) hoặc \(\lfloor n/b\rfloor\), nhưng số mức vẫn có bậc logarit.
 
-### Ví dụ 1: mỗi bước làm công việc hằng số
+Điểm cần nhớ: chỉ có **một** bài toán con ở mỗi mức, nên ta cộng chi phí các mức. Không nhân chi phí mỗi mức với số nhánh như trong truy hồi chia để trị nhiều nhánh.
 
-Xét:
+## 5. Chi phí mỗi mức là hằng số: logarit
+
+Nếu:
 
 \[
-T(n)=T(\lfloor n/2\rfloor)+c,\qquad T(1)=d.
+T(n)=T(\lceil n/b\rceil)+\Theta(1),
 \]
 
-Mỗi lần gọi, đầu vào giảm một nửa. Số mức là khoảng \(\log_2 n\), mỗi mức làm công việc hằng số. Do đó:
+thì có \(\Theta(\log_b n)\) mức, mỗi mức tốn hằng số:
 
 \[
-T(n)=d+c\lfloor\log_2 n\rfloor
-\in\Theta(\log n).
+T(n)=\Theta(\log_b n)=\Theta(\log n).
 \]
 
-Tìm kiếm nhị phân có cấu trúc này: sau mỗi phép so sánh, thuật toán loại bỏ một nửa đoạn tìm kiếm còn lại. Mỗi bước chỉ cần một lượng công việc hằng số để so sánh và chọn nửa tiếp theo, nên thời gian xấu nhất là \(\Theta(\log n)\).
+Ví dụ điển hình là tìm kiếm nhị phân. Mỗi bước so sánh phần tử giữa rồi loại bỏ một nửa đoạn tìm kiếm:
 
-### Ví dụ 2: chi phí mỗi bước tỷ lệ với kích thước hiện tại
+~~~python
+def binary_search(a, x):
+    left = 0
+    right = len(a) - 1
+    while left <= right:
+        mid = (left + right) // 2
+        if a[mid] == x:
+            return mid
+        if a[mid] < x:
+            left = mid + 1
+        else:
+            right = mid - 1
+    return -1
+~~~
 
-Xét:
+Mỗi bước chỉ giữ lại tối đa một nửa số phần tử ứng viên. Nếu \(n\) là số phần tử ban đầu, số bước trong trường hợp xấu nhất là \(O(\log_2 n)\). Cận dưới cùng bậc đạt được khi thuật toán tiếp tục chia đôi cho đến khi đoạn rỗng hoặc còn một phần tử, nên thời gian xấu nhất là \(\Theta(\log n)\).
 
-\[
-T(n)=T(n/2)+n,\qquad T(1)=\Theta(1)
-\]
+## 6. Chi phí mỗi mức tuyến tính: tổng hình học
 
-và giả sử \(n\) là lũy thừa của 2 để viết gọn. Khai triển:
-
-\[
-\begin{aligned}
-T(n)
-&=n+T(n/2)\\
-&=n+\frac n2+T(n/4)\\
-&=n+\frac n2+\frac n4+\cdots+1+T(1).
-\end{aligned}
-\]
-
-Tổng các số hạng tạo thành cấp số nhân:
-
-\[
-n+\frac n2+\frac n4+\cdots+1<2n.
-\]
-
-Do đó:
+Một truy hồi quan trọng là:
 
 \[
-T(n)\in\Theta(n).
-\]
-
-Số mức là \(\Theta(\log n)\), nhưng tổng công việc không phải \(n\log n\), vì chi phí mỗi mức giảm theo cấp số nhân. Mức đầu tiên có chi phí lớn nhất và tổng các mức còn lại bị chặn bởi một bội hằng số của \(n\).
-
-### Ví dụ 3: chi phí mỗi bước tỷ lệ với bình phương kích thước
-
-Xét:
-
-\[
-T(n)=T(n/2)+n^2.
+T(n)=T(n/b)+\Theta(n).
 \]
 
 Khai triển:
 
 \[
-T(n)=n^2+\frac{n^2}{4}+\frac{n^2}{16}+\cdots+\Theta(1).
+T(n)=\Theta(n)+\Theta(n/b)+\Theta(n/b^2)+\cdots+\Theta(1).
 \]
 
-Đây là cấp số nhân có công bội \(1/4\), nên tổng nhỏ hơn một hằng số nhân \(n^2\). Do đó:
+Các chi phí tạo thành cấp số nhân có công bội \(1/b<1\). Tổng:
 
 \[
-T(n)\in\Theta(n^2).
+n+\frac nb+\frac n{b^2}+\cdots
+\le n\left(1+\frac1b+\frac1{b^2}+\cdots\right).
 \]
 
-Kết quả vẫn cùng bậc với chi phí ở mức đầu tiên vì các mức sau nhỏ nhanh.
-
-## 4. So sánh trực tiếp hai kiểu giảm
-
-| Đặc điểm | Giảm một đơn vị | Giảm theo hệ số cố định |
-|---|---|---|
-| Kích thước bài toán con | \(n-1\) | \(\lfloor n/b\rfloor\), với \(b>1\) |
-| Số mức đệ quy | \(\Theta(n)\) | \(\Theta(\log n)\) |
-| Chi phí mỗi mức hằng số | \(\Theta(n)\) | \(\Theta(\log n)\) |
-| Tổng chi phí nếu mỗi mức có chi phí tỷ lệ kích thước hiện tại | \(\Theta(n^2)\) | \(\Theta(n)\) với một lời gọi con |
-| Ví dụ điển hình | Tính giai thừa đệ quy, xử lý từng phần tử | Tìm kiếm nhị phân |
-| Bộ nhớ ngăn xếp nếu mỗi frame có kích thước hằng số | \(\Theta(n)\) | \(\Theta(\log n)\) |
-
-Bảng giả sử mỗi lời gọi chỉ tạo một lời gọi con và các chi phí được nêu tương ứng với mô hình đơn giản. Nếu có nhiều lời gọi con, tổng thời gian có thể tăng mạnh dù mỗi nhánh đều giảm theo hệ số.
-
-Điểm cần nhớ là **độ sâu đệ quy đo số lời gọi đồng thời trên một nhánh**, còn **thời gian chạy đo tổng công việc của tất cả các lời gọi**. Một cây đệ quy có thể nông nhưng rất rộng; khi đó độ sâu nhỏ không có nghĩa tổng thời gian nhỏ.
-
-## 5. Dùng cây đệ quy khi có nhiều lời gọi con
-
-Khi một lời gọi tạo ra nhiều bài toán con, ta có thể biểu diễn các lời gọi bằng cây đệ quy. Mỗi nút là một lời gọi; chi phí tại nút là phần công việc ngoài các lời gọi con. Tổng thời gian là tổng chi phí của tất cả nút.
-
-Xét:
+Với \(b>1\):
 
 \[
-T(n)=2T(n/2)+1.
+1+\frac1b+\frac1{b^2}+\cdots
+=\frac{1}{1-1/b}
+=\frac b{b-1}.
 \]
 
-Mỗi nút tạo hai bài toán con có kích thước một nửa và làm thêm công việc hằng số. Ở mức \(i\):
-
-- Có \(2^i\) nút.
-- Mỗi nút có kích thước \(n/2^i\).
-- Tổng chi phí tại mức là \(2^i\), vì mỗi nút tốn hằng số.
-
-Cây có khoảng \(\log_2 n\) mức và khoảng \(n\) lá. Tổng số nút của cây nhị phân đầy đủ này là \(\Theta(n)\), nên:
+Do đó tổng không vượt một hằng số nhân với \(n\). Vì mức đầu tiên đã tốn \(\Theta(n)\), ta có:
 
 \[
-T(n)\in\Theta(n).
+\boxed{T(n)=\Theta(n).}
 \]
 
-So sánh với:
+Đây là ví dụ quan trọng: dù có \(\Theta(\log n)\) mức đệ quy, tổng chi phí không phải \(n\log n\), vì chi phí mỗi mức giảm theo cấp số nhân.
 
-\[
-T(n)=T(n/2)+1,
-\]
-
-truy hồi chỉ có một nhánh, số nút là \(\Theta(\log n)\), nên thời gian là \(\Theta(\log n)\). Cùng giảm kích thước theo hệ số, nhưng số lời gọi con khác nhau dẫn đến tổng thời gian khác nhau.
-
-### Ví dụ: Merge Sort
-
-Merge Sort chia mảng thành hai nửa, sắp xếp từng nửa rồi trộn hai nửa đã sắp xếp. Truy hồi thời gian là:
-
-\[
-T(n)=2T(n/2)+\Theta(n).
-\]
-
-Ở mỗi mức của cây đệ quy, tổng kích thước các mảng con vẫn là \(n\), nên tổng công việc trộn ở mỗi mức là \(\Theta(n)\). Có \(\Theta(\log n)\) mức trước khi đến các mảng kích thước 1. Vì vậy:
-
-\[
-T(n)\in\Theta(n\log n).
-\]
-
-Cây đệ quy giải thích trực quan vì sao kết quả là \(n\log n\): mỗi mức tốn tuyến tính và có logarit số mức.
-
-## 6. Phân biệt độ sâu, số lời gọi và bộ nhớ ngăn xếp
-
-Ba đại lượng thường bị nhầm lẫn:
-
-- **Độ sâu đệ quy**: số lời gọi tối đa đang hoạt động đồng thời trên một nhánh từ lời gọi ban đầu đến trường hợp cơ sở.
-- **Tổng số lời gọi**: số nút trong toàn bộ cây đệ quy.
-- **Bộ nhớ ngăn xếp cực đại**: tổng dung lượng các khung lời gọi còn sống đồng thời trên nhánh sâu nhất, cộng thêm phần quản lý cần thiết.
-
-Nếu mỗi khung lời gọi dùng \(O(1)\) bộ nhớ và chỉ có một nhánh thực thi tuần tự, bộ nhớ ngăn xếp thường cùng bậc với độ sâu. Nhưng tổng số lời gọi có thể lớn hơn nhiều.
-
-Ví dụ, với:
-
-\[
-T(n)=2T(n/2)+1,
-\]
-
-tổng số lời gọi là \(\Theta(n)\), nhưng độ sâu chỉ \(\Theta(\log n)\). Nếu hai lời gọi con được thực thi lần lượt và sau khi một lời gọi con kết thúc, khung của nó được giải phóng trước khi lời gọi còn lại chạy, bộ nhớ ngăn xếp có thể là \(O(\log n)\), không phải \(O(n)\).
-
-Nếu hai nhánh được thực thi song song, các khung và dữ liệu trung gian của nhiều nhánh có thể cùng tồn tại. Khi đó bộ nhớ đỉnh có thể lớn hơn đáng kể và cần phân tích theo lịch thực thi cũng như cách quản lý công việc.
-
-## 7. Cách giải truy hồi bằng khai triển
-
-Phương pháp khai triển (iteration hoặc expansion) thay thế truy hồi lặp đi lặp lại cho đến khi nhìn thấy một tổng quen thuộc.
-
-### Các bước
-
-1. Viết truy hồi và điều kiện cơ sở.
-2. Thay \(T(n-1)\) hoặc \(T(n/b)\) bằng biểu thức truy hồi tương ứng.
-3. Khai triển vài bước để nhận ra quy luật.
-4. Viết tổng tổng quát.
-5. Xác định số hạng cuối cùng hoặc số mức.
-6. Tính tổng hoặc chặn tổng bằng bất đẳng thức.
-7. Kết hợp cận trên và cận dưới để kết luận \(\Theta\) khi có đủ cơ sở.
-
-### Mẫu giảm một đơn vị
-
-Với:
-
-\[
-T(n)=T(n-1)+f(n),
-\]
-
-sau \(k\) lần khai triển:
-
-\[
-T(n)=T(n-k)+\sum_{i=0}^{k-1}f(n-i).
-\]
-
-Chọn \(k=n-1\) để đối số về 1:
-
-\[
-T(n)=T(1)+\sum_{j=2}^{n}f(j).
-\]
-
-### Mẫu giảm theo hệ số
+## 7. Các dạng chi phí khác trong truy hồi giảm theo hệ số
 
 Với:
 
@@ -387,184 +331,345 @@ Với:
 T(n)=T(n/b)+f(n),
 \]
 
-sau \(k\) lần khai triển:
+hãy cộng \(f\) trên các kích thước \(n,n/b,n/b^2,\ldots\).
+
+### 7.1. \(f(n)=\Theta(1)\)
 
 \[
-T(n)=T(n/b^k)+\sum_{i=0}^{k-1}f(n/b^i).
+T(n)=\Theta(1)+\Theta(1)+\cdots
 \]
 
-Chọn \(k\) sao cho \(n/b^k\) đạt kích thước cơ sở. Khi đó \(k=\Theta(\log_b n)\), và ta cần tính tổng các chi phí theo cấp số nhân hoặc theo dạng khác.
-
-Nếu có phép làm tròn, đối số thực tế là \(\lfloor n/b\rfloor\) hoặc \(\lceil n/b\rceil\). Các phép làm tròn thường không thay đổi bậc tiệm cận trong những truy hồi chuẩn này, nhưng phải giữ chúng khi chứng minh chính xác trường hợp cơ sở hoặc tính số bước.
-
-## 8. Cận trên và cận dưới của tổng
-
-Khi khai triển, đôi khi ta không cần tính chính xác tổng mà chỉ cần chặn nó.
-
-Với cấp số nhân có công bội \(r\), \(0<r<1\):
+Có \(\Theta(\log n)\) mức, nên:
 
 \[
-1+r+r^2+\cdots+r^k
-\le\frac{1}{1-r}.
+T(n)=\Theta(\log n).
 \]
 
-Vì tổng bị chặn bởi một hằng số, ta có thể suy ra:
+### 7.2. \(f(n)=\Theta(n^k)\), với \(k>0\)
 
 \[
-n+nr+nr^2+\cdots+nr^k=O(n).
+T(n)=\Theta(n^k)+\Theta((n/b)^k)+\cdots.
 \]
 
-Để chứng minh cận dưới \(\Omega(n)\), chỉ cần nhận thấy số hạng đầu tiên đã là \(n\). Kết hợp hai phía:
+Tổng là cấp số nhân với công bội \(1/b^k<1\), nên mức đầu tiên chi phối:
 
 \[
-n+nr+\cdots=\Theta(n).
+T(n)=\Theta(n^k).
 \]
 
-Với tổng tăng dần như:
+### 7.3. \(f(n)=\Theta(\log n)\)
+
+Ở mức \(j\), kích thước xấp xỉ \(n/b^j\), nên chi phí:
 
 \[
-1+2+\cdots+n,
+\log(n/b^j)=\log n-j\log b.
 \]
 
-ta có công thức chính xác \(n(n+1)/2\), nên tổng thuộc \(\Theta(n^2)\). Với tổng logarit:
+Các chi phí giảm dần gần như:
 
 \[
-\sum_{i=2}^{n}\log i=\log(n!),
+\log n,\ \log n-\log b,\ \log n-2\log b,\ldots, O(1).
 \]
 
-công thức Stirling cho cận \(\Theta(n\log n)\).
+Có \(\Theta(\log n)\) mức và giá trị trung bình của các số hạng có bậc \(\Theta(\log n)\). Vì vậy:
 
-Hãy chọn công cụ phù hợp với dạng tổng: công thức tổng số học, cấp số nhân, tích phân, hoặc cận từng nhóm. Sau khi tìm được \(O\), nếu cần kết luận \(\Theta\), đừng quên chứng minh thêm một cận dưới cùng bậc.
+\[
+T(n)=\Theta((\log n)^2).
+\]
 
-## 9. Liên hệ với thuật toán cụ thể
+### 7.4. Bảng tổng hợp
 
-| Thuật toán hoặc cấu trúc | Truy hồi/mô hình | Thời gian điển hình |
+| Truy hồi | Cách cộng | Kết quả |
 |---|---|---|
-| Tính giai thừa đệ quy | \(T(n)=T(n-1)+\Theta(1)\) | \(\Theta(n)\) |
-| Tìm kiếm nhị phân | \(T(n)=T(n/2)+\Theta(1)\) | \(\Theta(\log n)\) |
-| Tính tổng bằng cách cộng từng phần tử theo đệ quy | \(T(n)=T(n-1)+\Theta(1)\) | \(\Theta(n)\) |
-| Duyệt và xử lý phần còn lại với chi phí tuyến tính mỗi bước | \(T(n)=T(n-1)+\Theta(n)\) | \(\Theta(n^2)\) |
-| Merge Sort | \(T(n)=2T(n/2)+\Theta(n)\) | \(\Theta(n\log n)\) |
-| Chia đôi, mỗi nút chỉ làm việc hằng số và có hai nhánh | \(T(n)=2T(n/2)+\Theta(1)\) | \(\Theta(n)\) |
+| \(T(n)=T(n/b)+\Theta(1)\) | Hằng số qua \(\log n\) mức | \(\Theta(\log n)\) |
+| \(T(n)=T(n/b)+\Theta(\log n)\) | Tổng giảm tuyến tính theo số mức | \(\Theta((\log n)^2)\) |
+| \(T(n)=T(n/b)+\Theta(n)\) | Tổng hình học \(n+n/b+\cdots\) | \(\Theta(n)\) |
+| \(T(n)=T(n/b)+\Theta(n^k)\), \(k>0\) | Tổng hình học bị mức đầu chi phối | \(\Theta(n^k)\) |
 
-Các truy hồi trong bảng là mô hình hóa đơn giản. Một cài đặt cụ thể có thể có chi phí cấp phát, sao chép, kiểm tra điều kiện hoặc xử lý đầu ra khác. Cần lập truy hồi từ chính cấu trúc thuật toán đang phân tích.
+Các kết quả này giả sử \(b>1\) cố định, mỗi mức chỉ có một lời gọi đệ quy và điều kiện cơ sở có chi phí hằng số.
 
-### Ví dụ: tìm kiếm nhị phân
+## 8. Ví dụ: lũy thừa nhanh
 
-Giả sử mảng đã được sắp xếp. Mỗi bước so sánh phần tử giữa với khóa cần tìm và loại bỏ một nửa miền tìm kiếm. Mã giả:
+Giả sử \(n\) là số nguyên không âm. Để tính \(a^n\), cách nhân lặp đơn giản cần tối đa \(n-1\) phép nhân. Có thể giảm số mũ theo hệ số bằng cách bình phương liên tiếp:
 
-    function binary_search(A, target, left, right):
-        if left > right:
-            return NOT_FOUND
+\[
+a^n=
+\begin{cases}
+(a^{n/2})^2,&n\text{ chẵn},\\
+a(a^{(n-1)/2})^2,&n\text{ lẻ}.
+\end{cases}
+\]
 
-        mid = floor((left + right) / 2)
+Mã giả:
 
-        if A[mid] == target:
-            return mid
-        if target < A[mid]:
-            return binary_search(A, target, left, mid - 1)
-        return binary_search(A, target, mid + 1, right)
+~~~python
+def power(a, n):
+    if n == 0:
+        return 1
+    half = power(a, n // 2)
+    if n % 2 == 0:
+        return half * half
+    return a * half * half
+~~~
 
-Ở mỗi lời gọi, chỉ có tối đa một lời gọi đệ quy tiếp theo và kích thước miền còn lại giảm khoảng một nửa. Do đó:
+Mỗi lời gọi tạo đúng một lời gọi đệ quy với số mũ giảm còn \(\lfloor n/2\rfloor\), rồi thực hiện số phép nhân hằng số. Do đó:
+
+\[
+T(n)=T(\lfloor n/2\rfloor)+\Theta(1)
+=\Theta(\log n)
+\]
+
+theo số phép nhân trong mô hình số học có chi phí hằng số.
+
+Nếu \(n\) là số mũ có giá trị lớn, độ sâu là \(O(\log n)\). Nếu đầu vào biểu diễn \(n\) bằng nhị phân với \(L=\Theta(\log n)\) bit, số phép nhân là \(O(L)\).
+
+Lưu ý: khi \(a\) là số nguyên lớn hoặc phân số chính xác, kích thước các số trung gian có thể tăng. Khi đó phép nhân không còn có chi phí hằng số; cần kết hợp số phép nhân với chi phí nhân các số có \(B\) bit.
+
+## 9. Ví dụ: tìm kiếm nhị phân bằng truy hồi
+
+Phiên bản đệ quy của tìm kiếm nhị phân có thể được mô tả:
+
+~~~python
+def binary_search_recursive(a, x, left, right):
+    if left > right:
+        return -1
+
+    mid = (left + right) // 2
+    if a[mid] == x:
+        return mid
+    if a[mid] < x:
+        return binary_search_recursive(a, x, mid + 1, right)
+    return binary_search_recursive(a, x, left, mid - 1)
+~~~
+
+Ở mỗi lời gọi, thuật toán chỉ tiếp tục trên một nửa đoạn. Trong trường hợp xấu nhất:
+
+\[
+T(n)=T(\lfloor n/2\rfloor)+\Theta(1).
+\]
+
+Suy ra \(T(n)=\Theta(\log n)\). Độ sâu ngăn xếp đệ quy cũng là \(O(\log n)\), vì mỗi lời gọi chỉ có một lời gọi con và chuỗi lời gọi dài bằng số lần chia đôi.
+
+Nếu dùng phiên bản lặp, thời gian vẫn là \(O(\log n)\) nhưng bộ nhớ phụ trợ có thể là \(O(1)\), không cần ngăn xếp đệ quy.
+
+## 10. So sánh giảm một đơn vị và giảm theo hệ số
+
+Hai truy hồi có cùng chi phí hằng số mỗi lời gọi:
+
+\[
+T_1(n)=T_1(n-1)+\Theta(1)
+\]
+
+và:
+
+\[
+T_2(n)=T_2(n/2)+\Theta(1).
+\]
+
+Nhưng số mức khác nhau:
+
+- \(T_1\) có \(\Theta(n)\) mức, nên \(T_1(n)=\Theta(n)\).
+- \(T_2\) có \(\Theta(\log n)\) mức, nên \(T_2(n)=\Theta(\log n)\).
+
+| Đặc điểm | Giảm một đơn vị | Giảm theo hệ số |
+|---|---|---|
+| Kích thước bài toán con | \(n-1\) | \(n/b\) hoặc \(\lceil n/b\rceil\) |
+| Số mức | \(\Theta(n)\) | \(\Theta(\log n)\) |
+| Tổng chi phí nếu mỗi mức \(O(1)\) | \(\Theta(n)\) | \(\Theta(\log n)\) |
+| Ví dụ | Đệ quy tính tổng từng phần tử | Tìm kiếm nhị phân |
+| Ngăn xếp nếu không tối ưu đuôi | \(O(n)\) | \(O(\log n)\) |
+
+Không thể chỉ nhìn thấy “một lời gọi đệ quy” rồi kết luận thời gian tuyến tính hoặc logarit. Phải xem kích thước giảm bao nhiêu sau mỗi lời gọi và chi phí tại từng mức.
+
+## 11. Giảm theo một lượng cố định lớn hơn 1
+
+Một biến thể của giảm một đơn vị là:
+
+\[
+T(n)=T(n-d)+f(n),
+\]
+
+với \(d\ge1\) là hằng số. Số mức xấp xỉ \(n/d\), nên vẫn là \(\Theta(n)\) khi \(d\) cố định.
+
+Nếu \(f(n)=\Theta(1)\), thời gian là \(\Theta(n)\). Nếu \(f(n)=\Theta(n^k)\) với \(k\ge0\), tổng chi phí có bậc \(\Theta(n^{k+1})\), giống trường hợp giảm một đơn vị.
+
+Điều kiện cơ sở cần xử lý các giá trị còn lại trong một khoảng có độ dài tối đa \(d\). Nếu \(n\) không chia hết cho \(d\), chuỗi kích thước sẽ đi qua một lớp dư cụ thể; điều đó không đổi bậc tiệm cận khi \(d\) cố định.
+
+## 12. Làm tròn và kích thước nguyên
+
+Kích thước bài toán thường là số nguyên, nên truy hồi giảm theo hệ số có thể dùng:
+
+\[
+T(n)=T(\lfloor n/b\rfloor)+f(n)
+\]
+
+hoặc:
+
+\[
+T(n)=T(\lceil n/b\rceil)+f(n).
+\]
+
+Hai dạng này có cùng bậc số mức khi \(b>1\) là hằng số. Phép làm tròn có thể thay đổi một số mức cuối và hằng số trong cận, nhưng không làm thay đổi \(\Theta(\log n)\) mức.
+
+Để tránh vấn đề \(n/b\) không nguyên, có thể đặt điều kiện cơ sở \(n\le n_0\), với \(n_0\) là hằng số đủ lớn. Khi đó các giá trị nguyên nhỏ hơn được xử lý trực tiếp.
+
+### 12.1. Cận số mức bằng bất đẳng thức
+
+Với truy hồi \(n_{j+1}=\lfloor n_j/b\rfloor\), ta có \(n_j\le n/b^j\). Nếu chọn \(j=\lceil\log_b n\rceil\), thì \(n/b^j\le1\), nên kích thước đã đạt điều kiện cơ sở. Vì vậy số mức không vượt \(O(\log_b n)\).
+
+Ngược lại, khi \(n_j\) còn lớn hơn hằng số, mỗi bước chỉ giảm theo một hệ số cố định, nên cần \(\Omega(\log n)\) bước để đi từ \(n\) xuống hằng số. Do đó độ sâu là \(\Theta(\log n)\).
+
+## 13. Truy hồi một nhánh khác với chia để trị nhiều nhánh
+
+Không được nhầm:
+
+\[
+T(n)=T(n/2)+\Theta(n)
+\]
+
+với:
+
+\[
+T(n)=2T(n/2)+\Theta(n).
+\]
+
+Ở truy hồi thứ nhất, mỗi mức chỉ có một bài toán con. Chi phí là:
+
+\[
+n+\frac n2+\frac n4+\cdots=\Theta(n).
+\]
+
+Ở truy hồi thứ hai, mỗi mức có hai bài toán con. Tổng kích thước công việc ở mỗi mức là \(\Theta(n)\), và có \(\Theta(\log n)\) mức:
+
+\[
+T(n)=\Theta(n\log n).
+\]
+
+Đây là khác biệt giữa một chuỗi lời gọi đệ quy và một cây đệ quy phân nhánh. Hệ số đứng trước \(T(n/b)\) biểu thị số bài toán con; nếu hệ số là 2, ta không thể bỏ nó khi khai triển.
+
+### 13.1. Ví dụ merge sort
+
+Merge sort chia mảng thành hai nửa, sắp xếp cả hai nửa rồi trộn kết quả:
+
+\[
+T(n)=2T(n/2)+\Theta(n)=\Theta(n\log n).
+\]
+
+Binary search chỉ giữ lại một nửa có thể chứa mục tiêu:
 
 \[
 T(n)=T(n/2)+\Theta(1)=\Theta(\log n).
 \]
 
-Nếu cài đặt đệ quy, độ sâu ngăn xếp là \(O(\log n)\). Nếu cài đặt lặp bằng vòng lặp, thuật toán có thể dùng \(O(1)\) bộ nhớ phụ ngoài mảng đầu vào.
+Hai thuật toán đều giảm kích thước mỗi bài toán con theo hệ số 2, nhưng số bài toán con khác nhau, nên tổng thời gian khác nhau.
 
-### Ví dụ: xử lý tuần tự từng phần tử
+## 14. Độ sâu đệ quy và bộ nhớ ngăn xếp
 
-Một hàm đệ quy có thể xử lý phần tử hiện tại rồi gọi chính nó với phần còn lại:
+Nếu mỗi lời gọi tạo đúng một lời gọi con và các khung lời gọi còn sống cho đến khi lời gọi con trả về, bộ nhớ ngăn xếp tỷ lệ với độ sâu đệ quy.
 
-    function process(A, n):
-        if n == 0:
-            return
-        handle(A[n - 1])
-        process(A, n - 1)
+- Giảm một đơn vị: độ sâu \(\Theta(n)\), nên ngăn xếp thường là \(O(n)\).
+- Giảm theo hệ số \(b>1\): độ sâu \(\Theta(\log n)\), nên ngăn xếp thường là \(O(\log n)\).
 
-Nếu hàm xử lý phần tử tốn thời gian hằng số, ta có:
+Đây là bộ nhớ cho các khung lời gọi, chưa tính mảng đầu vào, bộ đệm hoặc vùng cấp phát khác.
+
+Một số ngôn ngữ hoặc trình biên dịch có tối ưu hóa lời gọi đuôi (tail-call optimization). Nếu được bảo đảm và áp dụng, một dạng đệ quy đuôi có thể dùng ngăn xếp hằng số. Không nên giả định tối ưu này tồn tại nếu môi trường chạy không cam kết.
+
+Ví dụ, phiên bản đệ quy tính tổng có thể giữ một biến tích lũy:
+
+~~~python
+def tong_duoi(a, n, acc=0):
+    if n == 0:
+        return acc
+    return tong_duoi(a, n - 1, acc + a[n - 1])
+~~~
+
+Đây là dạng đệ quy đuôi về mặt cấu trúc, nhưng Python không tối ưu lời gọi đuôi; độ sâu và bộ nhớ ngăn xếp vẫn là \(O(n)\).
+
+## 15. Phương pháp giải truy hồi theo tổng chi phí
+
+Với truy hồi một nhánh, có thể dùng quy trình thống nhất:
+
+1. **Xác định kích thước.** Ghi rõ \(n\) đo gì và có phải số nguyên không.
+2. **Xác định điều kiện cơ sở.** Nêu ngưỡng dừng và chi phí tại đó.
+3. **Viết kích thước bài toán con.** Là \(n-1\), \(n-d\), \(\lfloor n/b\rfloor\) hay \(\lceil n/b\rceil\)?
+4. **Đếm số lời gọi.** Tìm số mức trước khi đạt điều kiện cơ sở.
+5. **Tính chi phí mỗi mức.** Xác định \(f(n_i)\) tại kích thước \(n_i\).
+6. **Khai triển truy hồi.** Gọi \(n_0=n\) là kích thước ban đầu và \(n_1,n_2,\ldots,n_L\) là kích thước sau mỗi lời gọi, trong đó \(n_L\) đã đạt điều kiện cơ sở. Khi đó viết \(T(n)=f(n_0)+f(n_1)+\cdots+f(n_{L-1})+T(n_L)\).
+7. **Tính tổng.** Dùng tổng số học, tổng lũy thừa, tổng hình học hoặc số điều hòa.
+8. **Kiểm tra cận dưới.** Nếu muốn kết luận \(\Theta\), phải chứng minh tổng không chỉ bị chặn trên mà còn có cận dưới cùng bậc.
+9. **Phân tích ngăn xếp.** Dùng độ sâu đệ quy, không tự động đồng nhất với tổng thời gian.
+10. **Kiểm tra mô hình phép toán.** Nếu thao tác trên số lớn hoặc chuỗi có chi phí tăng theo kích thước, đưa chi phí đó vào \(f(n)\).
+
+## 16. Những lỗi thường gặp
+
+| Lỗi | Vì sao sai | Cách sửa |
+|---|---|---|
+| Thấy một lời gọi đệ quy nên kết luận \(O(n)\) | Số mức còn phụ thuộc cách giảm kích thước | Tính độ sâu và tổng chi phí |
+| Với \(T(n)=T(n-1)+f(n)\), chỉ lấy \(f(n)\) | Bỏ qua chi phí của mọi lời gọi trước | Khai triển thành \(\sum_{i=1}^{n}f(i)\) |
+| Với \(T(n)=T(n/2)+n\), kết luận \(O(n\log n)\) | Đã nhân chi phí mức đầu với số mức dù chi phí giảm hình học | Cộng \(n+n/2+n/4+\cdots=\Theta(n)\) |
+| Với \(T(n)=2T(n/2)+n\), bỏ hệ số 2 | Bỏ mất một nhánh đệ quy | Giữ số bài toán con khi dựng cây truy hồi |
+| Quên điều kiện cơ sở | Không chứng minh chuỗi lời gọi dừng | Ghi ngưỡng dừng và chứng minh kích thước tiến đến ngưỡng |
+| Bỏ qua floor/ceil mà không giải thích | Có thể không xác định đúng miền kích thước | Nêu rằng làm tròn không đổi bậc khi hệ số giảm cố định |
+| Đồng nhất thời gian với bộ nhớ ngăn xếp | Tổng chi phí và độ sâu là hai đại lượng khác nhau | Tính tổng \(f(n_i)\) và độ sâu riêng |
+| Giả định đệ quy đuôi luôn dùng \(O(1)\) stack | Nhiều runtime không tối ưu lời gọi đuôi | Dựa vào bảo đảm của ngôn ngữ hoặc phân tích stack thực tế |
+| Xem phép nhân số lớn là \(O(1)\) | Chi phí phụ thuộc số bit của toán hạng | Chuyển sang mô hình bit khi cần |
+
+## 17. Bài tập tự kiểm tra
+
+### Bài 1
+
+Giải truy hồi:
 
 \[
-T(n)=T(n-1)+\Theta(1)=\Theta(n).
+T(n)=T(n-1)+3,\qquad T(1)=2.
 \]
 
-Nếu mỗi lời gọi xử lý thêm một đoạn có độ dài tỷ lệ với \(n\), truy hồi có thể thành \(T(n)=T(n-1)+\Theta(n)\), dẫn đến \(\Theta(n^2)\). Cấu trúc lời gọi giống nhau nhưng chi phí tại mỗi mức khác nhau sẽ tạo ra kết quả khác nhau.
+**Đáp án:** Có \(n-1\) bước cộng 3, nên \(T(n)=2+3(n-1)=\Theta(n)\).
 
-## 10. Những biến thể cần chú ý
+### Bài 2
 
-### Giảm một đơn vị nhưng có nhiều nhánh
-
-Một truy hồi như:
+Giải truy hồi:
 
 \[
-T(n)=T(n-1)+T(n-2)+\Theta(1)
+T(n)=T(n-1)+n,\qquad T(1)=1.
 \]
 
-khác với \(T(n)=T(n-1)+f(n)\), vì mỗi lời gọi tạo ra hai nhánh có thể lặp lại nhiều trạng thái. Nếu không lưu kết quả đã tính, số lời gọi có thể tăng theo cấp số nhân. Memoization hoặc quy hoạch động có thể giảm số lần giải lặp lại các trạng thái.
+**Đáp án:** \(T(n)=1+\sum_{i=2}^{n}i=\Theta(n^2)\).
 
-### Giảm theo hệ số nhưng có nhiều nhánh
+### Bài 3
 
-Truy hồi:
+Giải truy hồi:
 
 \[
-T(n)=2T(n/2)+\Theta(n)
+T(n)=T(\lfloor n/2\rfloor)+1,\qquad T(1)=1.
 \]
 
-có hai bài toán con ở mỗi nút. Không thể kết luận \(\Theta(\log n)\) chỉ vì mỗi nhánh giảm một nửa. Cần cộng chi phí của mọi nút ở mỗi mức. Với Merge Sort, tổng chi phí mỗi mức là \(\Theta(n)\) và có \(\Theta(\log n)\) mức, nên tổng thời gian là \(\Theta(n\log n)\).
+**Đáp án:** Kích thước giảm một nửa mỗi mức, có \(\Theta(\log n)\) mức, mỗi mức tốn hằng số. Do đó \(T(n)=\Theta(\log n)\).
 
-### Kích thước con không giảm đều
+### Bài 4
 
-Một thuật toán có thể giảm kích thước theo các bước không cố định, chẳng hạn \(n\) thành \(n-1\) ở một số lần gọi và thành \(n/2\) ở lần khác. Khi đó cần mô tả chính xác quan hệ kích thước và phân tích số bước tối đa hoặc tổng chi phí trên đường đi bất lợi.
+Giải truy hồi:
 
-### Trường hợp tốt nhất và xấu nhất
+\[
+T(n)=T(n/2)+n,\qquad T(1)=1.
+\]
 
-Nếu số bước giảm phụ thuộc dữ liệu, độ sâu đệ quy có thể khác nhau giữa các đầu vào cùng kích thước. Ví dụ, Quicksort có thể chia mảng khá cân bằng hoặc rất lệch tùy chốt và dữ liệu. Khi đó phải lập truy hồi cho trường hợp đang xét, hoặc phân tích kỳ vọng nếu chọn chốt ngẫu nhiên.
+**Đáp án:** Tổng chi phí là \(n+n/2+n/4+\cdots=\Theta(n)\), nên \(T(n)=\Theta(n)\).
 
-## 11. Các lỗi thường gặp
+### Bài 5
 
-**Nhầm số mức với tổng thời gian.** Truy hồi \(T(n)=2T(n/2)+1\) có độ sâu \(\Theta(\log n)\), nhưng tổng số lời gọi là \(\Theta(n)\). Cần tính tất cả các nhánh.
+Một thuật toán có truy hồi \(T(n)=2T(n/2)+n\). Vì sao kết quả khác \(T(n)=T(n/2)+n\)?
 
-**Cho rằng giảm theo hệ số luôn là \(O(\log n)\).** Chỉ truy hồi một nhánh với chi phí hằng số mỗi mức mới có tổng thời gian \(\Theta(\log n)\). Chi phí mỗi mức hoặc số nhánh có thể làm tổng tăng cao hơn.
+**Đáp án:** Truy hồi đầu có hai bài toán con ở mỗi mức; truy hồi sau chỉ có một. Tổng công việc mỗi mức của truy hồi đầu là \(\Theta(n)\) qua \(\Theta(\log n)\) mức, nên \(\Theta(n\log n)\). Truy hồi sau có tổng hình học \(\Theta(n)\).
 
-**Cho rằng giảm một đơn vị luôn là \(O(n)\).** Nếu chi phí ở bước \(n\) là \(\Theta(n)\), tổng là \(\Theta(n^2)\); nếu là \(\Theta(\log n)\), tổng là \(\Theta(n\log n)\).
+### Bài 6
 
-**Bỏ qua điều kiện cơ sở.** Truy hồi cần giá trị ban đầu để xác định hàm. Nếu không nêu điều kiện cơ sở, lời giải thường chưa hoàn chỉnh.
+Một lời gọi đệ quy giảm kích thước từ \(n\) xuống \(\lfloor n/3\rfloor\), và mỗi lời gọi dùng \(O(\log n)\) thời gian ngoài lời gọi con. Cận thời gian là gì?
 
-**Không xử lý phép làm tròn.** Kích thước bài toán là số nguyên. Dùng \(\lfloor n/2\rfloor\) hoặc \(\lceil n/2\rceil\) khi mô tả chính xác, rồi giải thích vì sao phép làm tròn không làm đổi bậc tiệm cận nếu áp dụng được.
+**Đáp án:** Có \(\Theta(\log n)\) mức. Chi phí mức \(j\) là \(O(\log(n/3^j))\), giảm gần tuyến tính theo \(j\). Tổng là \(O((\log n)^2)\); nếu mỗi mức thực sự tốn \(\Theta(\log n_j)\), tổng có cận dưới cùng bậc và là \(\Theta((\log n)^2)\).
 
-**Bỏ qua chi phí ngoài lời gọi đệ quy.** So sánh, sao chép mảng, trộn, cấp phát hoặc ghi kết quả có thể chi phối \(f(n)\). Hãy đếm chúng trước khi lập truy hồi.
+## 18. Kết luận
 
-**Nhầm bộ nhớ ngăn xếp với tổng số lời gọi.** Các lời gọi con chạy tuần tự có thể tái sử dụng phần lớn ngăn xếp; tổng số lời gọi lớn không nhất thiết đồng nghĩa với bộ nhớ ngăn xếp lớn cùng bậc.
+Truy hồi giảm một đơn vị tạo ra một chuỗi kích thước \(n,n-1,\ldots\), nên thời gian là tổng chi phí tại khoảng \(n\) mức. Nếu mỗi mức tốn hằng số, kết quả là \(\Theta(n)\); nếu mỗi mức tốn \(\Theta(n^k)\), tổng có bậc \(\Theta(n^{k+1})\) với \(k\ge0\).
 
-## 12. Quy trình lập và giải truy hồi
-
-Khi phân tích thuật toán đệ quy, hãy thực hiện theo thứ tự:
-
-1. **Xác định kích thước đầu vào.** \(n\) là số phần tử, số đỉnh, độ dài chuỗi hay một đại lượng khác?
-2. **Đếm lời gọi con.** Mỗi lời gọi tạo một hay nhiều bài toán con?
-3. **Xác định kích thước con.** Giảm một đơn vị, giảm theo hệ số hay thay đổi theo dữ liệu?
-4. **Đếm công việc tại nút hiện tại.** Bao gồm so sánh, sao chép, trộn, cấp phát và thao tác đầu ra.
-5. **Viết điều kiện cơ sở.** Xác định chi phí khi kích thước đạt ngưỡng nhỏ.
-6. **Khai triển truy hồi.** Viết vài bước, nhận dạng tổng hoặc cây đệ quy.
-7. **Tính tổng chi phí.** Dùng tổng số học, cấp số nhân, cận hoặc công thức phù hợp.
-8. **Phân tích bộ nhớ riêng.** Đếm độ sâu nhánh, kích thước khung lời gọi và dữ liệu tạm còn sống đồng thời.
-9. **Nêu rõ trường hợp.** Tốt nhất, xấu nhất, trung bình hay kỳ vọng nếu cấu trúc đệ quy phụ thuộc đầu vào hoặc ngẫu nhiên.
-
-## 13. Tự kiểm tra cách hiểu
-
-**Tình huống 1.** Với \(T(n)=T(n-1)+3\) và \(T(1)=2\), thời gian có bậc nào? Khai triển cho \(T(n)=2+3(n-1)\), nên \(T(n)\in\Theta(n)\).
-
-**Tình huống 2.** Với \(T(n)=T(n-1)+n\), vì sao kết quả là \(\Theta(n^2)\)? Vì tổng chi phí là \(1+2+\cdots+n=n(n+1)/2\), có bậc hai.
-
-**Tình huống 3.** Với \(T(n)=T(n/2)+1\), cần khoảng bao nhiêu lời gọi để đến trường hợp cơ sở? Khoảng \(\log_2 n\), nên thời gian là \(\Theta(\log n)\).
-
-**Tình huống 4.** Với \(T(n)=T(n/2)+n\), tại sao thời gian là \(\Theta(n)\) chứ không phải \(\Theta(n\log n)\)? Vì chi phí mỗi mức là \(n,n/2,n/4,\ldots\), tổng cấp số nhân bị chặn bởi \(2n\).
-
-**Tình huống 5.** Với \(T(n)=2T(n/2)+1\), độ sâu là \(\Theta(\log n)\) nhưng thời gian là \(\Theta(n)\). Điều gì tạo ra khác biệt? Có hai nhánh ở mỗi nút, nên số nút toàn cây tăng theo số lá, xấp xỉ \(n\).
-
-**Tình huống 6.** Một thuật toán có độ sâu đệ quy \(\Theta(n)\), mỗi khung lời gọi dùng \(O(1)\) byte theo mô hình đơn giản. Bộ nhớ ngăn xếp có thể là bao nhiêu? \(\Theta(n)\), vì có tuyến tính số khung lời gọi cùng tồn tại trên nhánh sâu nhất.
-
-## Kết luận
-
-Truy hồi giảm một đơn vị thường tạo ra \(\Theta(n)\) mức, còn truy hồi giảm theo hệ số cố định thường tạo ra \(\Theta(\log n)\) mức. Tổng thời gian được quyết định bởi cả số nhánh và chi phí tại từng mức: giảm một đơn vị với chi phí hằng số cho \(\Theta(n)\), giảm theo hệ số với một nhánh và chi phí hằng số cho \(\Theta(\log n)\), còn chia đôi thành hai nhánh với chi phí tuyến tính mỗi mức có thể cho \(\Theta(n\log n)\). Hãy lập truy hồi từ cấu trúc thuật toán, khai triển thành tổng hoặc cây đệ quy, rồi phân tích bộ nhớ ngăn xếp riêng với tổng số lời gọi.
+Truy hồi giảm theo hệ số tạo ra chuỗi kích thước \(n,n/b,n/b^2,\ldots\), nên có \(\Theta(\log n)\) mức. Tổng thời gian phụ thuộc cách chi phí mỗi mức thay đổi: chi phí hằng số cho \(\Theta(\log n)\), chi phí tuyến tính tạo tổng hình học \(\Theta(n)\), còn chi phí logarit tạo \(\Theta((\log n)^2)\). Luôn phân biệt một bài toán con với nhiều bài toán con, tính cả chi phí mỗi mức, và phân tích độ sâu ngăn xếp riêng với thời gian chạy.

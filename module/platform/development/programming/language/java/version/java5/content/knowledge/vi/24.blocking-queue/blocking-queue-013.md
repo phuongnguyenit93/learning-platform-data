@@ -1,223 +1,694 @@
 # Quan hệ bộ nhớ khi chuyển dữ liệu qua hàng đợi
 
-Một luồng tạo đối tượng, gán đầy đủ dữ liệu rồi chuyển cho một luồng khác. Câu hỏi không chỉ là “luồng nào lấy được phần tử?”, mà còn là: **bên nhận có được bảo đảm nhìn thấy những giá trị bên gửi đã ghi không?**
+## 1. Vì sao đưa object vào BlockingQueue có thể công bố dữ liệu an toàn?
 
-`BlockingQueue` vừa phối hợp việc gửi/nhận phần tử, vừa cung cấp một quan hệ bộ nhớ giúp chuyển dữ liệu giữa các luồng. Hiểu đúng quan hệ này giúp tránh hai sai lầm ngược nhau: thêm `volatile` vào mọi trường không cần thiết, hoặc cho rằng đối tượng đã vào hàng đợi thì mọi lần sửa sau đó đều an toàn.
+Trong chương trình nhiều luồng, producer thường tạo một object, điền dữ liệu vào object đó rồi đưa vào hàng đợi. Consumer lấy object ra và xử lý. Câu hỏi quan trọng là: consumer có nhìn thấy những giá trị mà producer đã ghi trước khi đưa object vào queue không?
 
-## 1. Vì sao cần một quan hệ bộ nhớ?
+Java Memory Model (JMM) định nghĩa một bảo đảm bộ nhớ rõ ràng cho `BlockingQueue`:
 
-Trong chương trình nhiều luồng, việc một phép ghi “đã chạy trước theo đồng hồ” chưa đủ để chứng minh một phép đọc ở luồng khác được đồng bộ hóa với phép ghi đó. Mô hình bộ nhớ Java (Java Memory Model, JMM) quy định các giá trị mà phép đọc có thể quan sát.
+> Các hành động trong một thread xảy ra trước khi đặt một object vào `BlockingQueue` happens-before các hành động tiếp theo của thread khác khi truy cập hoặc lấy chính object đó ra khỏi queue.
 
-Quan hệ **happens-before** mô tả một thứ tự có ý nghĩa đối với khả năng nhìn thấy dữ liệu và các ràng buộc sắp xếp thao tác. Nó không phải yêu cầu mọi câu lệnh phải thực thi tuần tự trên một bộ xử lý. Định nghĩa và tính bắc cầu nằm trong [JLS 17.4.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5).
+Nói cách khác, queue không chỉ là nơi chuyển một tham chiếu giữa producer và consumer. Hợp đồng của API còn cung cấp một cạnh **happens-before** để công bố những thay đổi đã thực hiện trước thao tác đưa phần tử vào queue.
 
-Ví dụ không an toàn dưới đây chỉ để phân tích, không phải mã nên đưa vào ứng dụng:
+Điều này rất hữu ích khi truyền object có các trường thông thường, không cần đánh dấu từng trường là `volatile` chỉ để consumer nhìn thấy trạng thái đã được thiết lập trước khi enqueue.
 
-```java
-// Hai trường dùng chung thông thường, không có cơ chế đồng bộ hóa.
-Message shared;
-boolean ready;
+Tuy nhiên, bảo đảm này có ranh giới rõ ràng: nó công bố trạng thái được thiết lập **trước khi đưa object vào queue**. Nếu producer tiếp tục sửa object sau khi enqueue trong khi consumer đang đọc, queue không tự đồng bộ những lần sửa sau đó.
 
-// Luồng gửi:
-shared = new Message();
-shared.text = "ready";
-ready = true;
+Bài học thuộc chương **BlockingQueue** của module `JAVA_VERSION_JAVA5`. Các quy tắc memory consistency này vẫn áp dụng trong Java hiện đại, bất kể ứng dụng sử dụng `ArrayBlockingQueue`, `LinkedBlockingQueue`, `PriorityBlockingQueue` hay `SynchronousQueue`.
 
-// Luồng nhận:
-while (!ready) {
-    // Chờ bằng cách đọc một biến thông thường.
-}
-System.out.println(shared.text);
-```
+Sau bài học, bạn có thể:
 
-Giả sử các đoạn trên nằm ở hai luồng cùng truy cập các trường của một đối tượng dùng chung. Không có quan hệ đồng bộ hóa phù hợp: vòng chờ có thể không quan sát được cập nhật, và cờ thông thường không phải cơ chế công bố dữ liệu. Thêm `sleep()` hoặc `yield()` không sửa được lập luận bộ nhớ này.
+1. Phát biểu chính xác memory consistency effect của `BlockingQueue`.
+2. Dùng quan hệ `happens-before` để giải thích safe publication qua queue.
+3. Hiểu vì sao consumer đọc được các trường đã ghi trước `put()` hoặc `offer()`.
+4. Nhận diện giới hạn khi producer tiếp tục sửa object sau khi enqueue.
+5. Thiết kế ownership và immutable message để tránh data race.
+6. Nối nhiều chặng producer–consumer bằng tính bắc cầu của `happens-before`.
+7. Phân biệt visibility, atomicity, FIFO ordering và backpressure.
 
-Giải pháp là dùng một cơ chế có hợp đồng bộ nhớ rõ ràng; với mô hình gửi công việc, hàng đợi thường là cơ chế tự nhiên.
+## 2. Memory consistency effect của BlockingQueue
 
-## 2. Quy tắc của BlockingQueue
+Tài liệu API của `BlockingQueue` công bố memory consistency effect:
 
-Những hành động trong một luồng **trước khi đưa đối tượng vào hàng đợi** happens-before những hành động trong luồng khác **sau khi truy cập hoặc lấy đối tượng đó từ hàng đợi**. Đây là hợp đồng ở cấp API, không yêu cầu người dùng biết lớp cụ thể dùng khóa hay cơ chế nội bộ nào. Xem [BlockingQueue — Memory consistency effects](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
+- Các hành động trong một thread **trước khi đặt một object** vào `BlockingQueue`.
+- Happens-before các hành động **sau khi một thread khác truy cập hoặc lấy object đó** khỏi `BlockingQueue`.
 
-Với một lần bàn giao bằng `put` và `take`, có thể lập luận:
+Chuỗi cơ bản:
 
 ```text
-Luồng gửi                               Luồng nhận
-1. Ghi message.id = 1
-2. Ghi message.text = "ready"
-3. Ghi message.values[0] = 7
-4. queue.put(message)  ───────────────►  5. message = queue.take()
-                                         6. Đọc các trường của message
+Producer thread                         Consumer thread
 
-Các phép ghi 1–3 happens-before các phép đọc ở bước 6.
-Điều kiện thiết kế: không có luồng khác đồng thời sửa các dữ liệu đó.
+ghi các trường của message
+        |
+        v
+queue.put(message)  ------------------> queue.take()
+        |                                  |
+        |        happens-before            v
+        +--------------------------------> đọc các trường message
 ```
 
-Đây là **công bố an toàn (safe publication)** qua hàng đợi. Các trường của thông điệp không phải tự mang `volatile` chỉ để truyền trạng thái đã chuẩn bị trước lần gửi này.
+Có thể biểu diễn bằng ký hiệu:
 
-Quy tắc cũng áp dụng cho dữ liệu đã chuẩn bị trong những đối tượng mà thông điệp tham chiếu tới, chẳng hạn phần tử của mảng. Phạm vi không bị giới hạn ở giá trị tham chiếu của chính phần tử hàng đợi. Tuy nhiên, các đối tượng con không được có bên khác tiếp tục sửa thiếu đồng bộ.
+```text
+Producer:
+    W1: message.id = 42
+    W2: message.description = "created"
+    P : queue.put(message)
 
-Phép chuyển bằng `offer` chỉ tạo lần bàn giao khi thật sự thêm thành công. Nếu `offer` trả `false`, chưa có thông điệp được chuyển từ lần gọi đó. Tương tự, `poll` trả `null` không cho bên nhận một phần tử để dựa vào quan hệ bàn giao của phần tử ấy.
+Consumer:
+    T : message = queue.take()
+    R1: đọc message.id
+    R2: đọc message.description
 
-## 3. Chương trình chạy đầy đủ: bàn giao rồi nhận phản hồi
+W1 hb P
+W2 hb P
+P hb T
+T hb R1
+T hb R2
 
-Lưu thành `QueueMemoryDemo.java`. Các trường trong `Message` cố ý là trường thông thường để làm rõ tác dụng của hàng đợi.
+Suy ra:
+W1 hb R1
+W2 hb R2
+```
+
+Trong đó:
+
+- `W1` và `W2` là các thao tác ghi dữ liệu.
+- `P` là thao tác đưa phần tử vào queue.
+- `T` là thao tác lấy phần tử ra.
+- `R1` và `R2` là thao tác đọc ở consumer.
+
+Các cạnh trong cùng thread đến từ program order; cạnh nối producer với consumer đến từ memory consistency effect của `BlockingQueue`. Tính bắc cầu của `happens-before` nối thao tác ghi ban đầu tới thao tác đọc cuối.
+
+### 2.1. Không cần volatile cho mọi trường được công bố qua queue
+
+Ví dụ:
+
+```java
+final class Message {
+    int id;
+    String text;
+}
+
+// Producer:
+Message message = new Message();
+message.id = 42;
+message.text = "created";
+queue.put(message);
+
+// Consumer:
+Message received = queue.take();
+System.out.println(received.id);
+System.out.println(received.text);
+```
+
+Nếu consumer lấy đúng object mà producer đã đặt vào queue, nó được bảo đảm nhìn thấy các giá trị đã được ghi trước thao tác enqueue. Các trường `id` và `text` không cần khai báo volatile chỉ để phục vụ việc công bố này.
+
+Điều đó không có nghĩa mọi truy cập tới các trường ấy trong toàn bộ vòng đời object đều tự an toàn. Bất kỳ lần ghi nào xảy ra sau enqueue hoặc từ một thread khác vẫn cần được sắp thứ tự bằng một cơ chế phù hợp.
+
+### 2.2. Hợp đồng áp dụng cho thao tác queue, không phụ thuộc một implementation cụ thể
+
+`BlockingQueue` là interface. Memory consistency effect là một phần hợp đồng API mà các implementation tuân theo.
+
+Các implementation phổ biến:
+
+| Implementation | Đặc điểm chính | Memory consistency khi chuyển phần tử |
+| --- | --- | --- |
+| `ArrayBlockingQueue` | FIFO, bounded, dựa trên mảng | Có |
+| `LinkedBlockingQueue` | FIFO, có thể bounded hoặc capacity mặc định rất lớn | Có |
+| `PriorityBlockingQueue` | Lấy phần tử theo comparator/natural order | Có |
+| `DelayQueue` | Chỉ lấy phần tử khi delay đã đến hạn | Có |
+| `SynchronousQueue` | Chuyển giao trực tiếp, không lưu phần tử chờ | Có |
+| `LinkedTransferQueue` | Hỗ trợ transfer và các thao tác queue đồng thời | Có |
+
+Thứ tự lấy phần tử khác nhau tùy implementation, nhưng bảo đảm công bố dữ liệu của queue vẫn tồn tại. Với `PriorityBlockingQueue`, ví dụ, consumer lấy phần tử theo thứ tự ưu tiên; điều đó không làm mất quan hệ bộ nhớ khi phần tử được chuyển giao.
+
+## 3. Ví dụ hoàn chỉnh: producer tạo message, consumer đọc dữ liệu
+
+Ví dụ sau dùng các trường thông thường. Producer tạo message, điền dữ liệu rồi gọi `put()`. Consumer gọi `take()` và đọc các trường.
+
+Lưu trong `BlockingQueuePublicationDemo.java`:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 
-public class QueueMemoryDemo {
-    static class Message {
+public final class BlockingQueuePublicationDemo {
+
+    static final class Message {
         int id;
-        String text;
-        int[] values;
+        String description;
+        boolean validated;
     }
 
     public static void main(String[] args) throws InterruptedException {
-        BlockingQueue<Message> requests = new ArrayBlockingQueue<>(1);
-        BlockingQueue<Message> replies = new ArrayBlockingQueue<>(1);
+        BlockingQueue<Message> queue = new ArrayBlockingQueue<>(4);
+
+        Thread producer = new Thread(() -> {
+            Message message = new Message();
+            message.id = 42;
+            message.description = "order-created";
+            message.validated = true;
+
+            try {
+                queue.put(message);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }, "producer");
 
         Thread consumer = new Thread(() -> {
             try {
-                Message received = requests.take();
-                System.out.println("consumer: " + received.id + ", "
-                        + received.text + ", " + received.values[0]);
+                Message message = queue.take();
 
-                received.text = "handled";
-                received.values[0] += 10;
-                replies.put(received);
-                // No further access to the message after handoff.
-            } catch (InterruptedException e) {
+                System.out.println("id=" + message.id);
+                System.out.println("description=" + message.description);
+                System.out.println("validated=" + message.validated);
+            } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             }
         }, "consumer");
+
+        producer.start();
         consumer.start();
 
-        // Create and populate the message after starting the consumer.
-        Message sent = new Message();
-        sent.id = 1;
-        sent.text = "ready";
-        sent.values = new int[] {7};
-        requests.put(sent);
-
-        // Do not inspect or modify sent while the consumer owns it.
-        Message returned = replies.take();
-        System.out.println("same reference: " + (returned == sent));
-        System.out.println("producer sees: " + returned.text + ", "
-                + returned.values[0]);
-
+        producer.join();
         consumer.join();
     }
 }
 ```
 
-Biên dịch và chạy:
-
-```shell
-javac -encoding UTF-8 --release 17 QueueMemoryDemo.java
-java QueueMemoryDemo
-```
-
-Stdout của lượt chạy bình thường, không có tác nhân bên ngoài ngắt luồng:
+Kết quả khi producer enqueue thành công và consumer lấy message:
 
 ```text
-consumer: 1, ready, 7
-same reference: true
-producer sees: handled, 17
+id=42
+description=order-created
+validated=true
 ```
 
-Phân tích hai chiều:
+Các trường không được khai báo volatile. Consumer vẫn nhìn thấy dữ liệu vì mọi phép ghi xảy ra trước `queue.put(message)` và consumer đọc sau khi `queue.take()` trả về.
 
-1. Luồng gửi tạo và điền `sent` **sau** khi đã gọi `consumer.start()`. Vì vậy, không thể dùng riêng bảo đảm bộ nhớ của `Thread.start()` để giải thích các giá trị thông điệp này.
-2. Việc chuẩn bị `sent` xảy ra trước `requests.put(sent)`; bên tiêu thụ đọc sau `requests.take()`. Đây là chiều công bố thứ nhất.
-3. Sau khi nhận, bên tiêu thụ là bên duy nhất được phép sửa thông điệp: đổi `text`, tăng phần tử mảng, rồi đưa vào `replies`.
-4. Luồng gửi không đọc hoặc sửa thông điệp trong lúc bên tiêu thụ sở hữu nó. Sau `replies.take()`, nó nhận lại quyền sử dụng và quan sát các cập nhật trước `replies.put`.
-5. `consumer.join()` nằm sau các phép đọc kết quả. Nó phục vụ chờ kết thúc luồng trong ví dụ, không phải lý do các phép đọc kết quả trước đó được bảo đảm.
+### 3.1. Vì sao ví dụ này không chỉ dựa vào thread start?
 
-Dòng `same reference: true` cho thấy hàng đợi chuyển **tham chiếu tới cùng đối tượng**, không tự sao chép đối tượng hay mảng bên trong.
+Queue được tạo trước khi hai thread được start. Nhưng message được tạo và điền dữ liệu **bên trong producer**, sau khi producer đã được khởi chạy. Consumer không thể dựa vào program order của main để nhìn thấy các phép ghi đó.
 
-Trong ví dụ có đúng một yêu cầu và một phản hồi nên kết quả khớp nhau. Hệ thống có nhiều yêu cầu đồng thời cần thêm định danh để ghép phản hồi với yêu cầu, cùng chính sách thời hạn và xử lý hủy; quan hệ bộ nhớ không tự cung cấp giao thức đó.
+Cạnh nối hai thread là memory consistency effect của queue: thao tác ghi trước khi enqueue happens-before thao tác đọc sau khi consumer lấy phần tử.
 
-## 4. Vì sao không được sửa tùy ý sau khi gửi?
+Điều này làm cho ví dụ thể hiện đúng mục tiêu: queue là phương tiện công bố dữ liệu giữa các thread.
 
-Đoạn sau chỉ minh họa lỗi quyền sở hữu:
+### 3.2. put, offer và add
+
+Các thao tác thêm phần tử có hành vi chờ khác nhau:
+
+| Phương thức | Hành vi khi queue đầy | Dùng khi |
+| --- | --- | --- |
+| `put(e)` | Chờ cho tới khi có chỗ hoặc thread bị interrupt | Producer chấp nhận chờ |
+| `offer(e)` | Trả `false` ngay nếu không có chỗ | Muốn quyết định nhanh khi đầy |
+| `offer(e, timeout, unit)` | Chờ tối đa thời gian chỉ định rồi trả `false` | Cần giới hạn thời gian chờ |
+| `add(e)` | Thêm hoặc ném `IllegalStateException` nếu không thể thêm | Muốn biểu diễn thất bại bằng exception |
+
+Khi thao tác thêm thành công, memory consistency effect của queue áp dụng cho phần tử được đặt vào queue. Nếu `offer` trả false hoặc thao tác thêm thất bại, không có lần enqueue thành công để công bố object qua queue.
+
+Tương ứng, consumer thường dùng `take()` để chờ phần tử hoặc `poll()` để lấy ngay khi có phần tử. Quan hệ bộ nhớ gắn với việc consumer truy cập/lấy đúng phần tử đã được producer đưa vào.
+
+## 4. Safe publication qua queue
+
+**Safe publication** là việc công bố một object tới thread khác bằng một cơ chế có bảo đảm bộ nhớ, để thread nhận nhìn thấy trạng thái đã khởi tạo trước publication.
+
+`BlockingQueue` là một cách công bố an toàn tự nhiên:
+
+1. Producer tạo object.
+2. Producer thiết lập các trường và cấu trúc dữ liệu cần thiết.
+3. Producer đặt object vào queue.
+4. Consumer lấy object ra.
+5. Consumer sử dụng trạng thái được công bố.
+
+Ví dụ object có một collection con:
 
 ```java
-message.text = "before";
+final class Batch {
+    int batchId;
+    List<String> recordIds;
+}
+
+Batch batch = new Batch();
+batch.batchId = 7;
+batch.recordIds = new ArrayList<>();
+batch.recordIds.add("r-1");
+batch.recordIds.add("r-2");
+
+queue.put(batch);
+```
+
+Nếu consumer lấy batch sau đó, nó nhìn thấy trạng thái của batch và các phần tử đã được thêm vào list trước khi enqueue. Memory consistency effect áp dụng tới những hành động trước thao tác đặt object vào queue, không chỉ riêng các trường primitive của object ngoài cùng.
+
+Tuy nhiên, producer không được tiếp tục sửa list trong khi consumer đang duyệt nếu không có đồng bộ bổ sung. Publication ban đầu không tự làm collection mutable trở thành thread-safe.
+
+### 4.1. Object graph cũng cần ownership rõ ràng
+
+Một message có thể tham chiếu tới nhiều object con: list, map, mảng, buffer hoặc object domain khác. Queue chuyển tham chiếu message, không sao chép toàn bộ object graph.
+
+Nếu producer đã thiết lập các object con trước enqueue và sau đó không sửa chúng, consumer có thể đọc trạng thái đã công bố theo quan hệ happens-before. Nếu producer giữ alias và tiếp tục mutate các object con sau enqueue, các lần mutate đó không nằm trong chuỗi công bố ban đầu.
+
+Thiết kế tốt thường dùng:
+
+- Immutable message hoặc record.
+- Defensive copy cho collection/mảng đầu vào.
+- Quy ước chuyển quyền sở hữu: sau enqueue, producer không sửa object nữa.
+- Consumer tạo object mới cho kết quả thay vì sửa object đang được nhiều bên chia sẻ.
+
+## 5. Giới hạn quan trọng: queue không đồng bộ các lần sửa sau enqueue
+
+Xét ví dụ:
+
+```java
+final class MutableMessage {
+    int status;
+}
+
+MutableMessage message = new MutableMessage();
+message.status = 1;
+
 queue.put(message);
-message.text = "after";  // Không an toàn nếu bên nhận đang đọc text.
+
+// Producer tiếp tục sửa sau khi enqueue:
+message.status = 2;
 ```
 
-Phép ghi `"after"` nằm sau lần gửi, nên không được bao phủ bởi quan hệ công bố trước lần gửi đó. Nếu bên nhận cũng đọc mà không có cơ chế đồng bộ hóa bổ sung, xuất hiện truy cập xung đột không được sắp thứ tự bởi happens-before, tức tranh chấp dữ liệu (data race). Không được khẳng định bên nhận chắc chắn thấy `"before"` hoặc chắc chắn thấy `"after"`.
+Consumer lấy message và đọc `status`. Bảo đảm queue công bố `status = 1` vì đó là giá trị được ghi trước enqueue. Nhưng phép ghi `status = 2` xảy ra sau enqueue, nên không được bảo đảm bởi cạnh publication đó.
 
-Ngay cả khi lần gửi đã trả về, bên nhận có thể đã bắt đầu xử lý. `put()` thành công không hứa rằng bên tiêu thụ vẫn chưa chạy, cũng không hứa rằng nó đã xử lý xong.
+Nếu producer và consumer truy cập đồng thời, có thể hình thành data race. Consumer có thể đọc giá trị khác nhau tùy lịch chạy và các quan hệ đồng bộ khác trong chương trình.
 
-Ba cách thiết kế phổ biến:
+**Không được hiểu rằng “đã đưa object vào BlockingQueue thì mọi lần sửa về sau đều an toàn”.**
 
-| Thiết kế | Quy tắc cần giữ |
-|---|---|
-| Thông điệp bất biến | Khởi tạo đầy đủ, gửi rồi không sửa; dữ liệu tham chiếu bên trong cũng cần được bảo vệ khỏi thay đổi |
-| Bàn giao quyền sở hữu | Bên gửi ngừng truy cập dữ liệu có thể thay đổi sau khi gửi; bên nhận sở hữu cho tới lần bàn giao tiếp theo |
-| Trạng thái thực sự dùng chung | Mọi bên phối hợp bằng khóa, trường `volatile`, kiểu nguyên tử hoặc cơ chế phù hợp với từng bất biến |
-
-Ví dụ chọn cách thứ hai để thấy việc sửa có kiểm soát qua hai lượt bàn giao. Khi có thể, thông điệp bất biến thường giảm số quy tắc mà người đọc cần theo dõi.
-
-Một `record` có trường là `List` hoặc mảng chưa tự là bất biến sâu: thành phần tham chiếu không bị gán lại không có nghĩa nội dung đối tượng được tham chiếu không thể đổi. Khi thiết kế thông điệp bất biến, cần cân nhắc sao chép phòng vệ và tính bất biến của các phần tử con.
-
-## 5. Nhìn thấy dữ liệu khác với thao tác nguyên tử
-
-Quan hệ bộ nhớ của hàng đợi không làm một chuỗi thao tác trên đối tượng trở thành không thể xen kẽ.
-
-Giả sử cùng một đối tượng `Counter` bị gửi cho hai bên nhận bằng hai lần thêm vào hàng đợi. Cả hai cùng thực hiện:
+### 5.1. Một ví dụ có data race
 
 ```java
-counter.value++;
+final class MutableMessage {
+    int status;
+}
+
+// Producer:
+MutableMessage message = new MutableMessage();
+message.status = 1;
+queue.put(message);
+message.status = 2; // Ghi sau enqueue.
+
+// Consumer:
+MutableMessage received = queue.take();
+System.out.println(received.status);
 ```
 
-Phép tăng gồm đọc, tính và ghi; hai luồng có thể ghi đè kết quả của nhau. Việc công bố ban đầu an toàn không làm phép tăng sau đó trở thành nguyên tử. Ngay cả khai báo riêng `value` là `volatile` cũng không biến `value++` thành một phép cập nhật nguyên tử; cần kiểu nguyên tử hoặc khóa nếu muốn cùng sửa.
+Quan hệ queue bảo đảm phép ghi `status = 1` trước enqueue được công bố. Nó không tự tạo cạnh happens-before từ phép ghi `status = 2` tới phép đọc của consumer.
 
-Cách tránh trong mô hình bàn giao là không phát cùng một đối tượng có thể thay đổi cho nhiều bên như thể mỗi bên đều sở hữu độc quyền. Nếu cần phát cho nhiều bên, dùng dữ liệu bất biến hoặc bản sao độc lập.
+Nếu cần consumer thấy cập nhật sau enqueue, hãy chọn một giao thức bổ sung:
 
-Tương tự, việc `queue.isEmpty()` trả về một kết quả không phải tín hiệu hoàn thành nghiệp vụ. Nó không chứng minh dữ liệu trong một biến dùng chung khác đã sẵn sàng, và hàng đợi rỗng vẫn có thể có công việc đang được xử lý bên ngoài hàng đợi. Dựa vào phần tử hoặc cơ chế xác nhận cụ thể thay vì suy diễn từ kích thước.
+- Producer chỉ enqueue sau khi object hoàn tất và không sửa tiếp.
+- Gửi một message mới thể hiện trạng thái cập nhật.
+- Dùng field volatile/atomic khi cần công bố một trạng thái đơn giản.
+- Dùng lock hoặc một concurrent abstraction phù hợp cho nhiều trường có invariant chung.
+- Chuyển quyền sở hữu rõ ràng để chỉ một thread mutate tại một thời điểm.
 
-## 6. Quan hệ có hướng và có tính bắc cầu
+### 5.2. Volatile không tự bảo vệ object graph
 
-Chiều gửi yêu cầu không tự tạo chiều công bố kết quả:
+Có thể khai báo một field volatile, nhưng volatile chỉ tạo semantics cho chính biến đó và quan hệ thứ tự liên quan. Nó không tự làm mọi collection hoặc object con mutable trở thành thread-safe.
+
+Ví dụ `volatile boolean ready` có thể dùng làm cờ công bố một trạng thái đã hoàn tất nếu producer ghi dữ liệu trước volatile write và consumer đọc volatile flag trước khi đọc dữ liệu. Nhưng nếu nhiều thread tiếp tục cập nhật list đồng thời, cần đồng bộ riêng cho các thao tác đó.
+
+## 6. Ownership transfer: quy ước producer ngừng sửa sau enqueue
+
+Một mô hình đơn giản và dễ kiểm chứng là **chuyển quyền sở hữu**:
 
 ```text
-Gửi → nhận yêu cầu: bảo đảm dữ liệu chuẩn bị trước khi gửi.
-Xử lý → bên gửi đọc kết quả: cần một quan hệ tiếp theo.
+Producer owns message
+       |
+       v
+Producer builds complete state
+       |
+       v
+queue.put(message)
+       |
+       v
+Consumer receives message
+       |
+       v
+Consumer owns message for processing
 ```
 
-Trong ví dụ, hàng đợi `replies` cung cấp quan hệ tiếp theo. Các lựa chọn khác tùy mô hình có thể là `Future.get()`, một chốt đếm được dùng đúng giao thức, hoặc `join()` khi muốn chờ cả luồng kết thúc. Tổng quan các bảo đảm này có trong [java.util.concurrent — Memory Consistency Properties](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html#MemoryVisibility).
+Sau khi enqueue, producer không sửa message nữa. Consumer là bên chịu trách nhiệm xử lý và có thể thay đổi nội bộ nếu không còn alias khác cùng truy cập.
 
-Tính bắc cầu hữu ích với dây chuyền xử lý:
+Java không tự áp đặt ownership transfer ở mức ngôn ngữ; đây là quy ước kiến trúc. Queue chuyển tham chiếu, không vô hiệu hóa tham chiếu producer. Vì vậy, code review và API cần làm rõ ai được quyền mutate object ở từng giai đoạn.
+
+### 6.1. Immutable message giúp giảm rủi ro
+
+Ví dụ:
+
+```java
+import java.util.List;
+
+final class OrderCreated {
+    private final String orderId;
+    private final List<String> itemIds;
+
+    OrderCreated(String orderId, List<String> itemIds) {
+        this.orderId = orderId;
+        this.itemIds = List.copyOf(itemIds);
+    }
+
+    String orderId() {
+        return orderId;
+    }
+
+    List<String> itemIds() {
+        return itemIds;
+    }
+}
+```
+
+`List.copyOf` tạo snapshot không sửa được của danh sách đầu vào. Khi message được enqueue, consumer nhận một object có trạng thái ổn định hơn; producer sửa list đầu vào ban đầu không làm thay đổi list bên trong message.
+
+Immutable message kết hợp với queue giúp giảm nhu cầu đồng bộ cho dữ liệu được truyền. Với object con cũng mutable, cần copy sâu hoặc áp dụng ownership rõ; `List.copyOf` chỉ sao chép cấu trúc list, không clone các object nằm trong list.
+
+## 7. Tính bắc cầu qua nhiều queue và nhiều consumer
+
+Memory consistency effect của queue có thể được nối với các quan hệ program order và các cơ chế đồng bộ khác.
+
+Ví dụ pipeline có hai queue:
 
 ```text
-A chuẩn bị dữ liệu
-  → A gửi cho B qua queue1
-  → B nhận và biến đổi dữ liệu
-  → B gửi cho C qua queue2
-  → C nhận và đọc dữ liệu
+Producer A             Worker B                Worker C
+
+tạo Message
+     |
+queue1.put(message)
+     |
+     +---------------> queue1.take()
+                              |
+                         xử lý dữ liệu
+                              |
+                       queue2.put(result)
+                              |
+                              +---------------> queue2.take()
+                                                     |
+                                                đọc result
 ```
 
-Nếu mỗi ranh giới được bàn giao đúng cách và không có bên ngoài sửa thiếu đồng bộ, các phép ghi trước đó được nối qua các quan hệ happens-before tới phép đọc cuối. C không cần biết chi tiết triển khai của hai hàng đợi.
+Nếu Worker B đọc message, xử lý rồi đặt kết quả vào queue thứ hai, các thao tác ở B trước khi enqueue kết quả happens-before thao tác C truy cập/lấy kết quả. Kết hợp với cạnh từ queue thứ nhất và program order trong B, dữ liệu từ A có thể được công bố xuyên suốt pipeline.
 
-Nhưng một đường đi an toàn không sửa được một đường truy cập khác thiếu đồng bộ. Nếu một biến toàn cục vẫn trỏ tới cùng mảng và một luồng ngoài dây chuyền sửa mảng tùy ý, giao thức bàn giao trong dây chuyền không đủ bảo vệ dữ liệu.
+### 7.1. Ví dụ chuỗi hai chặng
 
-## 7. Những suy luận cần tránh
+```java
+BlockingQueue<Input> inputQueue = new ArrayBlockingQueue<>(10);
+BlockingQueue<Result> resultQueue = new ArrayBlockingQueue<>(10);
 
-- **“Chỉ an toàn khi bên nhận thật sự bị block.”** Sai. Hợp đồng công bố vẫn áp dụng khi phần tử đã sẵn có và `take()` lấy ngay; nó không phụ thuộc việc luồng có phải ngủ chờ hay không.
-- **“Đã đọc bằng `peek()` thì tôi sở hữu phần tử.”** Sai. Truy cập phần tử qua hàng đợi có bảo đảm bộ nhớ tương ứng, nhưng `peek()` không lấy nó ra; bên tiêu thụ khác vẫn có thể nhận và sửa theo giao thức của ứng dụng. Nhìn thấy dữ liệu không đồng nghĩa quyền truy cập độc quyền.
-- **“Hàng đợi bảo vệ toàn bộ đối tượng mãi về sau.”** Sai. Nó bảo vệ thao tác hàng đợi và lần công bố liên quan, không tự đồng bộ mọi phương thức trên đối tượng.
-- **“Gửi lần thứ hai cùng tham chiếu sẽ sửa lần đầu.”** Sai. Lần gửi sau không làm các truy cập trước đó ở bên nhận trở thành an toàn hồi tố.
-- **“Chạy thử nhiều lần đúng là đã chứng minh không có data race.”** Sai. Kết quả chạy là bằng chứng thực nghiệm hữu ích; chứng minh bộ nhớ phải dựa vào quan hệ và hợp đồng đồng bộ hóa.
+// Producer A
+Input input = new Input();
+input.value = 21;
+inputQueue.put(input);
 
-Không mô tả cơ chế này đơn giản là “đẩy hết cache về RAM”. JMM quy định hành vi quan sát được; JVM và phần cứng có thể dùng nhiều cách hiện thực khác nhau miễn đáp ứng hợp đồng.
+// Worker B
+Input received = inputQueue.take();
+Result result = new Result();
+result.value = received.value * 2;
+resultQueue.put(result);
 
-## 8. Tự kiểm tra
+// Worker C
+Result completed = resultQueue.take();
+System.out.println(completed.value); // 42
+```
 
-1. Trường `message.text` không `volatile`, được ghi trước `put`, đọc sau `take` và không ai sửa thêm: có cần thêm `volatile` chỉ cho lần bàn giao này không? — Không; hàng đợi đã cung cấp quan hệ bộ nhớ.
-2. Bên gửi sửa mảng sau `put`, trong lúc bên nhận đọc: hàng đợi có tự bảo vệ không? — Không.
-3. Bên nhận ghi kết quả vào đối tượng, bên gửi đọc ngay sau `put` trả về: đã đủ chưa? — Chưa; cần cơ chế báo hoàn tất có quan hệ bộ nhớ phù hợp.
-4. Hai bên nhận cùng tăng một trường thông thường có an toàn chỉ vì đã nhận qua hàng đợi không? — Không; công bố an toàn khác với cập nhật nguyên tử.
-5. Trong ví dụ, điều gì bảo đảm bên gửi thấy 17 trước khi gọi `join()`? — Chuỗi ghi ở bên tiêu thụ → `replies.put` → `replies.take` → đọc kết quả.
+Lập luận:
+
+1. A ghi `input.value` trước `inputQueue.put`.
+2. Thao tác put của A happens-before B lấy/truy cập phần tử đó.
+3. B đọc input và tính kết quả trước `resultQueue.put`.
+4. Thao tác put kết quả của B happens-before C lấy/truy cập kết quả.
+5. Program order trong B nối thao tác nhận input với thao tác tạo và enqueue result.
+6. Tính bắc cầu nối thao tác ghi đầu vào của A tới thao tác đọc kết quả của C.
+
+Không cần C biết producer A hoặc chia sẻ cùng monitor với A. Hai queue tạo các chặng công bố riêng, còn happens-before nối toàn bộ chuỗi.
+
+### 7.2. Nhiều producer và consumer
+
+Với nhiều producer, mỗi object được công bố qua lần enqueue tương ứng. Consumer lấy phần tử nào thì nhận bảo đảm cho các hành động trước lần đặt chính phần tử đó.
+
+Không được suy ra rằng mọi thao tác của producer A luôn happens-before mọi thao tác của producer B. Nếu hai producer không có quan hệ đồng bộ khác, thứ tự giữa các thao tác độc lập của chúng có thể không được xác định.
+
+Với nhiều consumer, chỉ consumer thực sự truy cập/lấy phần tử mới nhận cạnh công bố của phần tử đó. Nếu một consumer lấy object rồi chuyển tiếp cho consumer khác qua queue thứ hai, cần cạnh publication thứ hai.
+
+## 8. BlockingQueue và các cơ chế đồng bộ khác
+
+`BlockingQueue` cung cấp thread safety cho các thao tác queue và memory consistency khi truyền phần tử. Không nên thêm `synchronized(queue)` chỉ để consumer nhìn thấy dữ liệu đã enqueue; hợp đồng queue đã cung cấp bảo đảm publication đó.
+
+Tuy nhiên, queue không thay thế mọi cơ chế đồng bộ.
+
+| Nhu cầu | Cơ chế phù hợp |
+| --- | --- |
+| Chuyển message giữa producer và consumer | `BlockingQueue` |
+| Công bố object đã khởi tạo | Queue insertion/removal theo memory consistency effect |
+| Bảo vệ nhiều thao tác trên shared mutable state | `synchronized` hoặc `Lock` |
+| Cập nhật một biến nguyên tử | `AtomicInteger`, `AtomicReference` hoặc kiểu atomic phù hợp |
+| Chờ một nhóm thread hoàn tất | `CountDownLatch`, `Phaser` hoặc `Future` |
+| Giới hạn số truy cập đồng thời | `Semaphore` |
+| Truyền một trạng thái immutable | Immutable object + cơ chế publication phù hợp |
+
+### 8.1. Queue không làm compound operation trở thành atomic
+
+Ví dụ:
+
+```java
+if (!queue.isEmpty()) {
+    Message message = queue.peek();
+    process(message);
+    queue.poll();
+}
+```
+
+Chuỗi `isEmpty()`, `peek()`, `poll()` là nhiều thao tác riêng. Consumer khác có thể lấy phần tử giữa các lời gọi; producer cũng có thể thay đổi queue. Không dùng check-then-act như thể cả chuỗi là một transaction.
+
+Nếu cần nhận một phần tử, dùng trực tiếp `take()` hoặc `poll()`. Nếu cần xử lý và xác nhận hoàn tất, hãy xây giao thức acknowledgement riêng; queue removal không có nghĩa xử lý nghiệp vụ đã thành công.
+
+### 8.2. Queue không tự tạo transaction nghiệp vụ
+
+Khi producer enqueue thành công, queue bảo đảm việc chuyển phần tử và visibility theo hợp đồng. Nó không bảo đảm:
+
+- Consumer sẽ xử lý thành công.
+- Message được lưu bền vững khi JVM dừng.
+- Side effect của consumer được commit đúng một lần.
+- Retry không tạo xử lý trùng.
+- Một chuỗi nhiều queue và database update là transaction nguyên tử.
+
+Nếu cần durability hoặc exactly-once effect, cần lưu trữ bền vững, idempotency, acknowledgement và transaction/outbox theo kiến trúc hệ thống.
+
+## 9. Bounded queue, backpressure và visibility là hai vấn đề khác nhau
+
+`BlockingQueue` có thể bounded hoặc unbounded. Capacity điều khiển việc producer phải chờ hay bị từ chối khi queue đầy; nó không thay đổi nguyên tắc memory consistency khi phần tử được enqueue thành công.
+
+| Thao tác | Ý nghĩa về admission | Memory publication |
+| --- | --- | --- |
+| `put(e)` | Chờ đến khi có chỗ | Khi đặt thành công, công bố các hành động trước enqueue |
+| `offer(e)` trả true | Đặt được ngay | Có publication effect |
+| `offer(e)` trả false | Không đặt được | Không có lần enqueue thành công |
+| `offer(e, timeout, unit)` trả true | Đặt được trong thời hạn | Có publication effect |
+| `offer(e, timeout, unit)` trả false | Hết thời gian mà không đặt được | Không có lần enqueue thành công |
+
+Backpressure bảo vệ hệ thống khỏi nhận nhiều việc hơn khả năng xử lý. Visibility bảo đảm consumer nhìn thấy trạng thái được công bố của phần tử đã chuyển. Đây là hai hợp đồng khác nhau.
+
+### 9.1. Null không phải message hợp lệ
+
+`BlockingQueue` không cho phép `null`. `null` thường được dùng làm giá trị đặc biệt của `poll()` để biểu thị queue rỗng, vì vậy không thể dùng `null` làm poison pill hoặc payload.
+
+Nếu cần một tín hiệu dừng, hãy định nghĩa một object message riêng, enum sentinel hoặc loại message có trường type rõ ràng.
+
+## 10. Ví dụ nhiều consumer và poison pill
+
+Một mẫu producer–consumer phổ biến dùng một sentinel để báo dừng. Với nhiều consumer, cần gửi đủ số sentinel theo quy ước để mỗi consumer có thể nhận tín hiệu dừng.
+
+```java
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+
+public final class WorkerQueueDemo {
+
+    static final class Message {
+        final int id;
+        final String text;
+        final boolean stop;
+
+        Message(int id, String text, boolean stop) {
+            this.id = id;
+            this.text = text;
+            this.stop = stop;
+        }
+
+        static Message data(int id, String text) {
+            return new Message(id, text, false);
+        }
+
+        static Message poison() {
+            return new Message(-1, "stop", true);
+        }
+    }
+
+    public static void main(String[] args) throws InterruptedException {
+        BlockingQueue<Message> queue = new ArrayBlockingQueue<>(16);
+
+        Runnable consumer = () -> {
+            try {
+                while (true) {
+                    Message message = queue.take();
+
+                    if (message.stop) {
+                        break;
+                    }
+
+                    System.out.printf(
+                            "%s processed %d: %s%n",
+                            Thread.currentThread().getName(),
+                            message.id,
+                            message.text);
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        };
+
+        Thread c1 = new Thread(consumer, "consumer-1");
+        Thread c2 = new Thread(consumer, "consumer-2");
+        c1.start();
+        c2.start();
+
+        for (int i = 1; i <= 5; i++) {
+            queue.put(Message.data(i, "event-" + i));
+        }
+
+        // Mỗi consumer cần nhận một sentinel.
+        queue.put(Message.poison());
+        queue.put(Message.poison());
+
+        c1.join();
+        c2.join();
+    }
+}
+```
+
+Các message dữ liệu được tạo hoàn chỉnh trước khi enqueue. Consumer lấy message và đọc các trường final đã công bố. Sentinel cũng là một message bình thường theo kiểu dữ liệu, không dùng `null`.
+
+Trong ứng dụng thực tế, việc gửi sentinel phải phối hợp với producer lifecycle: ngừng producer trước, bảo đảm không còn message mới được gửi sau sentinel, và chọn thứ tự sentinel phù hợp với queue semantics. Với queue ưu tiên, không giả định sentinel sẽ được lấy cuối nếu comparator không quy định điều đó.
+
+## 11. Những ngộ nhận thường gặp
+
+| Ngộ nhận | Cách hiểu đúng |
+| --- | --- |
+| Queue chỉ chuyển tham chiếu, không có bảo đảm visibility | BlockingQueue có memory consistency effect được quy định trong API |
+| Mọi trường của message phải là volatile | Không cần volatile chỉ để công bố các ghi trước enqueue |
+| Consumer lấy object thì mọi lần sửa sau enqueue cũng visible | Chỉ các hành động trước lần enqueue được nối bởi cạnh publication đó |
+| Queue sao chép object | Queue chuyển tham chiếu, không clone object graph |
+| Object mutable trở thành thread-safe sau put | Mutation đồng thời sau publication vẫn cần đồng bộ |
+| Mọi producer đều có thứ tự toàn cục | Các producer độc lập không tự có thứ tự happens-before với nhau |
+| Bounded queue tạo visibility tốt hơn unbounded queue | Capacity ảnh hưởng admission/backpressure, không thay memory consistency contract |
+| Queue thread-safe nghĩa là check-then-act an toàn | Nhiều lời gọi riêng lẻ không tự thành một transaction |
+| Lấy phần tử ra nghĩa là xử lý nghiệp vụ đã thành công | Removal chỉ là nhận message; cần acknowledgement nếu nghiệp vụ yêu cầu |
+| Queue trong bộ nhớ bảo đảm message tồn tại sau restart | BlockingQueue không phải persistent message broker |
+| Dùng synchronized(queue) là bắt buộc để consumer thấy dữ liệu | Queue đã có publication semantics; khóa ngoài không cần thiết cho mục đích đó |
+| Một poison pill có thể dừng mọi consumer | Thường cần một sentinel cho mỗi consumer hoặc giao thức dừng khác |
+
+## 12. Cách review một luồng dữ liệu qua BlockingQueue
+
+Khi kiểm tra code producer–consumer, hãy lập luận theo các bước:
+
+1. Xác định object được tạo ở thread nào.
+2. Liệt kê các trường và object con được ghi trước thao tác enqueue.
+3. Xác định thao tác đặt phần tử thành công: `put`, `offer` hoặc `add`.
+4. Xác định thread nào truy cập hoặc lấy chính phần tử đó.
+5. Nối cạnh memory consistency của queue với program order trong hai thread.
+6. Tìm các lần mutate sau enqueue và kiểm tra chúng có được đồng bộ không.
+7. Kiểm tra alias: producer có giữ tham chiếu và tiếp tục sửa object không?
+8. Kiểm tra consumer có chuyển tiếp object qua queue khác không; nếu có, thêm cạnh publication cho chặng tiếp theo.
+9. Phân biệt visibility với atomicity của các thao tác cập nhật.
+10. Kiểm tra retry, acknowledgement và durability nếu queue tham gia xử lý nghiệp vụ quan trọng.
+
+Ví dụ bảng review:
+
+| Hành động | Thread | Quan hệ cần chứng minh |
+| --- | --- | --- |
+| Thiết lập message fields | Producer | Program order trước enqueue |
+| Đặt message vào queue | Producer | Cạnh publication tới consumer truy cập/lấy message |
+| Lấy message | Consumer | Program order trước các lần đọc |
+| Sửa message sau khi lấy | Consumer | Ownership hoặc đồng bộ với mọi thread khác |
+| Đặt kết quả vào queue tiếp theo | Consumer/worker | Cạnh publication cho chặng kế tiếp |
+
+Nếu có một lần ghi sau enqueue nhưng trước khi consumer đọc, đừng tự động đưa nó vào chuỗi happens-before. Hãy tìm một cạnh đồng bộ khác hoặc thay đổi ownership.
+
+## 13. Bài tập tự đánh giá
+
+### Bài 1. Trường thường được công bố
+
+Producer gán `message.id = 10` rồi gọi `queue.put(message)`. Consumer lấy message bằng `take()` và đọc id. Có cần khai báo id là volatile không?
+
+**Đáp án:** Không chỉ để công bố lần ghi trước enqueue. Memory consistency effect của BlockingQueue nối thao tác ghi trước put với thao tác đọc sau khi consumer lấy phần tử.
+
+### Bài 2. Mutation sau enqueue
+
+Producer đặt `message.status = 1`, enqueue, rồi gán `message.status = 2`. Consumer lấy message và đọc status. Queue bảo đảm consumer thấy 2 không?
+
+**Đáp án:** Không. Cạnh publication bảo đảm các hành động trước enqueue; phép ghi 2 xảy ra sau enqueue nên cần một cơ chế đồng bộ bổ sung nếu consumer phải thấy nó.
+
+### Bài 3. Object graph
+
+Message có một list chứa hai phần tử được thêm trước enqueue. Consumer lấy message rồi đọc list. Nó có nhìn thấy hai phần tử đó không?
+
+**Đáp án:** Có, nếu các phép thêm xảy ra trước enqueue và consumer đọc sau khi lấy message. Các hành động trước publication được nối qua happens-before. Nếu producer tiếp tục sửa list đồng thời sau enqueue, cần đồng bộ riêng.
+
+### Bài 4. Hai queue
+
+Producer A enqueue input vào queue 1; Worker B lấy input, tạo result và enqueue vào queue 2; Worker C lấy result. Vì sao C nhìn thấy dữ liệu được A khởi tạo?
+
+**Đáp án:** Queue 1 công bố dữ liệu từ A tới B; program order nối việc B đọc input với việc tạo result; queue 2 công bố result từ B tới C. Tính bắc cầu nối hai chặng.
+
+### Bài 5. offer trả false
+
+Producer gọi `queue.offer(message)` nhưng nhận false. Consumer có nhận được publication effect từ lần gọi đó không?
+
+**Đáp án:** Không có phần tử nào được đặt vào queue trong lần gọi đó, nên không có cạnh publication qua lần enqueue này. Producer cần retry, chờ hoặc xử lý từ chối theo chính sách.
+
+### Bài 6. Nhiều producer
+
+Hai producer độc lập cùng enqueue hai message. Có thể khẳng định mọi thao tác ghi của producer A happens-before mọi thao tác đọc message do producer B tạo không?
+
+**Đáp án:** Không. Mỗi message có cạnh publication riêng từ producer tương ứng tới consumer truy cập/lấy message đó. Không có quan hệ toàn cục giữa hai producer nếu không có cơ chế đồng bộ khác.
+
+### Bài 7. Queue thread-safe
+
+Một consumer gọi `isEmpty()`, sau đó `peek()`, xử lý phần tử rồi `poll()`. Vì sao chuỗi này không phải một thao tác nguyên tử?
+
+**Đáp án:** Mỗi lời gọi là thao tác riêng; consumer khác có thể lấy phần tử giữa các bước. Dùng `take()` hoặc `poll()` để nhận phần tử trong một thao tác queue, rồi xử lý object đã nhận.
+
+## 14. Checklist áp dụng trong ứng dụng Java hiện đại
+
+Trước khi dùng BlockingQueue làm kênh truyền dữ liệu:
+
+1. Message có được khởi tạo đầy đủ trước khi enqueue không?
+2. Thao tác enqueue có thành công không?
+3. Consumer có lấy/truy cập đúng phần tử đã được công bố không?
+4. Có trường nào bị producer sửa sau enqueue không?
+5. Có object con mutable hoặc alias bên ngoài tiếp tục thay đổi không?
+6. Có thể dùng immutable message hoặc defensive copy không?
+7. Nếu chuyển qua nhiều queue, đã xác định từng cạnh publication chưa?
+8. Có nhầm memory visibility với atomicity hoặc transaction không?
+9. Có hiểu queue capacity và backpressure là vấn đề khác visibility không?
+10. Có chính sách rõ khi offer thất bại, timeout hoặc thread bị interrupt không?
+11. Nếu có nhiều consumer, shutdown/poison pill có phù hợp queue ordering không?
+12. Có cần persistence, acknowledgement, retry hoặc idempotency ngoài BlockingQueue không?
+
+## 15. Tài liệu tham khảo
+
+- [Java SE 25 API — `BlockingQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html): memory consistency effects, hợp đồng put/offer/take/poll và giới hạn null.
+- [Java SE 25 API — `ArrayBlockingQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): bounded FIFO queue.
+- [Java SE 25 API — `LinkedBlockingQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingQueue.html): linked blocking queue và capacity.
+- [Java SE 25 API — `PriorityBlockingQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/PriorityBlockingQueue.html): hàng đợi ưu tiên đồng thời.
+- [Java SE 25 API — `SynchronousQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/SynchronousQueue.html): chuyển giao trực tiếp không lưu phần tử.
+- [Java Language Specification `17.4.5 — Happens-before Order](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5): quan hệ happens-before và tính bắc cầu.
+- [Java SE 25 API — `java.util.concurrent` package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html): memory consistency effects của các API đồng thời.
+
+**Ghi nhớ:** Khi producer đặt một object thành công vào BlockingQueue, các hành động trước thao tác đó happens-before những hành động tiếp theo của consumer khi truy cập hoặc lấy object. Đây là cơ chế safe publication hữu ích cho message và pipeline nhiều chặng. Queue không sao chép object, không làm các lần mutate sau enqueue tự an toàn và không biến việc chuyển message thành transaction nghiệp vụ. Hãy công bố trạng thái hoàn chỉnh, quản lý ownership và đồng bộ riêng cho mọi cập nhật tiếp theo.

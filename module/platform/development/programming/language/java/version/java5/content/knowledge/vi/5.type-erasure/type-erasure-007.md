@@ -1,364 +1,552 @@
-# Giới hạn tạo đối tượng bằng new T()
+# Giới hạn tạo đối tượng bằng `new T()`
 
-## 1. Vì sao new T() không hợp lệ?
+## 1. Mục tiêu và bối cảnh
 
-Trong Java, một tham số kiểu như `T` mô tả quan hệ kiểu của dữ liệu; nó không phải tên một lớp cụ thể để trình biên dịch chọn hàm tạo.
+Trong Java, **generic** cho phép viết một lớp hoặc phương thức làm việc với nhiều kiểu mà vẫn được trình biên dịch kiểm tra. Tuy nhiên, tham số kiểu như `T` **không phải tên một lớp cụ thể có thể khởi tạo**. Vì thế, dù mã bên dưới trông hợp lý, `new T()` là **lỗi biên dịch**:
 
-Ví dụ sau không biên dịch:
+~~~java
+class Box<T> {
+    // T value = new T(); // Lỗi: không thể tạo đối tượng bằng tham số kiểu T.
+}
+~~~
 
-```java
-// Ví dụ cố ý không biên dịch.
-class Maker<T> {
-    T create() {
-        return new T(); // Không hợp lệ.
+Giới hạn này gắn với cơ chế **xóa kiểu (*type erasure*)**, một phần cốt lõi của generics từ Java 5 và vẫn còn nguyên ý nghĩa trong Java hiện đại. Bài học thuộc chương **Xóa kiểu** của module `JAVA_VERSION_JAVA5`, tập trung vào lý do và những giải pháp nên sử dụng hiện nay.
+
+Sau khi học, bạn có thể:
+
+- Giải thích tại sao `new T()` bị cấm ở cả lớp generic lẫn phương thức generic.
+- Phân biệt **tham số kiểu** với **lớp cụ thể** dùng trong biểu thức `new`.
+- Hiểu vì sao ràng buộc `T extends SomeClass` không giải quyết được vấn đề.
+- Khởi tạo đối tượng đúng kiểu bằng `Supplier<? extends T>`, `Function<? super A, ? extends T>` hoặc `Class<T>` khi thực sự cần reflection.
+- Chọn cách thiết kế an toàn kiểu, kiểm soát lỗi khởi tạo và tránh ép kiểu không được kiểm chứng.
+
+## 2. Hiện tượng: trình biên dịch không chấp nhận `new T()`
+
+### 2.1. Trong lớp generic
+
+~~~java
+final class Container<T> {
+    private T value;
+
+    // Container() {
+    //     value = new T(); // KHÔNG BIÊN DỊCH.
+    // }
+
+    Container(T value) {
+        this.value = value; // Hợp lệ: nhận một T đã được tạo.
+    }
+
+    T get() {
+        return value;
     }
 }
-```
+~~~
 
-Đoạn trên cố ý giữ nguyên lỗi để chỉ rõ biểu thức bị cấm; đây không phải chương trình chạy độc lập.
+`T` có thể là `String`, `User`, một interface, lớp trừu tượng, hoặc lớp không có hàm tạo không tham số. Trình biên dịch không có cơ sở để tạo một đối tượng `T` chỉ từ tên tham số kiểu.
 
-Khi gặp `new SomeClass(...)`, Java cần xác định:
+### 2.2. Trong phương thức generic
 
-- Lớp cụ thể cần tạo có thể được khởi tạo hay không.
-- Hàm tạo nào phù hợp với các đối số.
-- Hàm tạo đó có được phép truy cập từ nơi gọi hay không.
-- Những ngoại lệ nào cần được xử lý.
+~~~java
+final class Helpers {
+    // static <T> T create() {
+    //     return new T(); // KHÔNG BIÊN DỊCH.
+    // }
 
-Một `T` tổng quát không cung cấp đủ các cam kết đó. Nó có thể là một lớp cần tham số khởi tạo, một lớp trừu tượng hoặc một interface.
-
-Xóa kiểu (type erasure) là bối cảnh quan trọng: Java không tự tạo một bản mã riêng cho từng `T` với hàm tạo tương ứng. Nhưng đừng chỉ ghi nhớ “vì T thành Object”. **Vấn đề còn là hợp đồng generics không có ràng buộc hàm tạo kiểu `new()`.**
-
-Cách giải quyết là truyền thêm **hành vi tạo đối tượng** hoặc **thông tin lớp và hàm tạo thực thi** một cách tường minh.
-
-Các giải pháp trong bài dùng API hiện hành trên Java 17+. Không cần dùng raw type hoặc API reflection đã bị khuyến cáo ngừng sử dụng.
-
-## 2. Cận kiểu không cam kết có hàm tạo không tham số
-
-Một suy luận thường gặp là:
-
-```java
-class Maker<T extends Object> {
-    // T create() { return new T(); } // Vẫn không hợp lệ.
-}
-```
-
-`extends Object` không có nghĩa mọi lớp cụ thể thay cho `T` đều có hàm tạo không tham số truy cập được.
-
-Ngay cả cận là một lớp do ta kiểm soát cũng không giải quyết điều đó:
-
-```java
-abstract class Shape {
-    public Shape() {
+    static <T> T identity(T value) {
+        return value; // Hợp lệ: trả lại đối tượng đã có.
     }
 }
+~~~
 
-final class Circle extends Shape {
-    Circle(double radius) {
+Việc viết `Helpers.<User>create()` ở nơi gọi **không biến** `T` thành tên một lớp mà biểu thức `new T()` có thể sử dụng. Tham số kiểu tường minh chỉ hỗ trợ kiểm tra kiểu tại thời điểm biên dịch.
+
+### 2.3. Trong constructor của lớp generic
+
+Hàm tạo có thể dùng `T` để khai báo tham số hoặc field, nhưng không thể khởi tạo `T` bằng `new T()`:
+
+~~~java
+final class Holder<T> {
+    private final T value;
+
+    Holder(T value) {
+        this.value = value; // Đúng.
+    }
+
+    // Holder() {
+    //     this.value = new T(); // Sai.
+    // }
+}
+~~~
+
+**Điểm cần nhớ:** Câu hỏi “phương thức có nhận/trả về kiểu `T` không?” khác hoàn toàn với câu hỏi “runtime phải gọi constructor của lớp nào để tạo `T`?”.
+
+## 3. Type erasure giải thích giới hạn này như thế nào?
+
+Khi biên dịch generics, Java sử dụng **type erasure**:
+
+1. Trình biên dịch kiểm tra ràng buộc kiểu tại nơi khai báo và sử dụng.
+2. Trong bytecode, tham số kiểu thường được thay bằng **giới hạn trên đầu tiên** của nó, hoặc `Object` nếu không có giới hạn.
+3. Trình biên dịch có thể chèn các phép chuyển kiểu cần thiết để giữ hợp đồng kiểu tại nơi gọi và tạo *bridge method* cho tính đa hình khi cần.
+
+Ví dụ mã nguồn:
+
+~~~java
+final class Slot<T> {
+    private T value;
+
+    Slot(T value) {
+        this.value = value;
+    }
+
+    T get() {
+        return value;
     }
 }
-```
+~~~
 
-`Circle` là một kiểu phù hợp với `T extends Shape`, nhưng không có hàm tạo `Circle()`. Hàm tạo không được kế thừa từ lớp cha. Bản thân `Shape` còn là lớp trừu tượng.
+Với `T` không có ràng buộc, kiểu lưu trữ và kiểu trả về trong phần mô tả mức bytecode tương ứng với `Object`. Người gọi vẫn có thể viết `Slot<String>` và được trình biên dịch kiểm tra:
 
-Vì vậy:
+~~~java
+Slot<String> slot = new Slot<>("Java");
+String text = slot.get(); // Kiểu tĩnh của biểu thức là String.
+~~~
 
-```java
-// <T extends Shape> T createShape() { return new T(); }
-// Không biên dịch dù Shape có constructor public không tham số.
-```
+Nhưng bản thân đối tượng `Slot` không tự mang một “constructor của `String`” để có thể gọi `new T()`. Java có thể giữ **thông tin generic trong metadata của khai báo** để các API reflection đọc chữ ký generic; điều đó không có nghĩa mỗi instance đều biết chính xác các đối số kiểu để tạo đối tượng mới.
 
-Cận `extends` cho phép sử dụng những thành viên thích hợp của kiểu cận trên giá trị `T`; nó không đặt ra một giao diện hàm tạo cho mọi kiểu con.
+Nếu có ràng buộc:
 
-Thêm các cận interface cũng không tạo ra cam kết hàm tạo. Java không có cú pháp `<T extends Shape & new()>`.
+~~~java
+class Animal {
+    public Animal() {}
+}
 
-## 3. Giải pháp thường dùng: truyền một Supplier
+class Dog extends Animal {
+    public Dog(String name) {}
+}
 
-Nếu thuật toán cần “hãy cung cấp cho tôi một giá trị dùng được như `T`”, có thể nhận `Supplier<? extends T>`:
+class AnimalBox<T extends Animal> {
+    // T create() {
+    //     return new T(); // Vẫn không biên dịch.
+    // }
+}
+~~~
 
-```java
+Giới hạn trên cho phép trình biên dịch biết `T` có các thành viên dùng được từ `Animal`; sau erasure, `T` có giới hạn trên là `Animal`. **Nó không đảm bảo** `T` luôn chính xác là `Animal`: đối tượng `AnimalBox<Dog>` phải xử lý `Dog`, nhưng `Dog` chỉ có constructor nhận `String`. Ngay cả khi `Animal` có constructor công khai không tham số, không có cơ chế `new T()` tự chọn constructor đúng của mọi lớp con.
+
+| Biểu thức | Hợp lệ? | Vì sao |
+| --- | --- | --- |
+| `new Animal()` | Có | `Animal` là tên lớp cụ thể, có constructor dùng được |
+| `new Dog("Bông")` | Có | Biết chính xác lớp và đối số constructor |
+| `new T()` | Không | `T` là tham số kiểu, chưa biết lớp cụ thể cần khởi tạo |
+| `new ArrayList<T>()` | Có | Khởi tạo lớp cụ thể `ArrayList`; `T` chỉ là đối số kiểu |
+| `new ArrayList<>()` | Có | Toán tử diamond giúp suy luận đối số kiểu của `ArrayList` |
+
+## 4. Giải pháp ưu tiên: truyền `Supplier<? extends T>`
+
+Khi cần tạo một `T` mà **không cần đối số khởi tạo ngay tại điểm gọi**, hãy nhận một **factory** qua `Supplier`. `Supplier<T>` là functional interface có phương thức `T get()`, được bổ sung trong Java 8 và vẫn được sử dụng rộng rãi.
+
+~~~java
+import java.util.Objects;
+import java.util.function.Supplier;
+
 static <T> T create(Supplier<? extends T> factory) {
     Objects.requireNonNull(factory, "factory");
-    return Objects.requireNonNull(factory.get(), "created value");
+    return Objects.requireNonNull(factory.get(), "factory result");
 }
-```
+~~~
 
-Đoạn này giả định đã import `java.util.Objects` và `java.util.function.Supplier`.
+Lời gọi minh họa:
 
-Nơi gọi chọn cách tạo đối tượng:
+~~~java
+User a = create(User::new);
+User b = create(() -> new User("Lan"));
+~~~
 
-```java
-StringBuilder buffer = create(StringBuilder::new);
-List<String> names = create(ArrayList<String>::new);
-```
+Giả sử `User` có cả constructor không tham số và constructor nhận `String`. Khi đó:
 
-`StringBuilder::new` là tham chiếu hàm tạo (constructor reference). Trình biên dịch kiểm tra hàm tạo thật tại nơi viết tham chiếu; phương thức `create` chỉ cần biết cách gọi `get()`.
+- `User::new` cung cấp cách gọi constructor không tham số.
+- `() -> new User("Lan")` là lambda tự tạo đối tượng bằng constructor có đối số cố định.
+- `factory.get()` trả về một đối tượng có kiểu tương thích với `T`; phương thức không phải đoán tên lớp từ `T`.
+- `? extends T` cho phép truyền factory tạo một lớp con của `T` khi thích hợp, vì factory đóng vai trò **nguồn cung cấp** giá trị.
 
-`? extends T` diễn tả factory cung cấp kết quả là `T` hoặc một kiểu con. Ta không truyền giá trị `T` vào factory, nên cận trên phù hợp với vai trò nguồn cung cấp.
+Ví dụ trong một lớp generic:
 
-Trong phiên bản này, `Objects.requireNonNull` là một quyết định hợp đồng: không nhận factory `null` và không chấp nhận kết quả `null`. Nếu bài toán cho phép kết quả `null`, có thể thiết kế hợp đồng khác; bản thân `Supplier` không tự cấm điều đó.
+~~~java
+import java.util.Objects;
+import java.util.function.Supplier;
 
-### 3.1. Khởi tạo cần cấu hình: dùng lambda
+final class ObjectPool<T> {
+    private final Supplier<? extends T> factory;
 
-Một factory không bắt buộc phải gọi hàm tạo không tham số:
+    ObjectPool(Supplier<? extends T> factory) {
+        this.factory = Objects.requireNonNull(factory, "factory");
+    }
 
-```java
-Ticket ticket = create(() -> new Ticket("priority"));
-```
-
-Ở đây `Ticket` là lớp có hàm tạo nhận `String`, được định nghĩa trong ví dụ hoàn chỉnh bên dưới. Lambda giữ thông tin khởi tạo mà thuật toán tổng quát không cần biết.
-
-Mẫu này giúp tách hai trách nhiệm:
-
-```text
-Nơi gọi: biết lớp cụ thể và cách tạo đúng
-        ↓ truyền factory
-Thuật toán tổng quát: biết lúc nào cần một giá trị T
-```
-
-Factory cũng có thể gọi một phương thức tạo đối tượng có tên, lấy đối tượng từ một thành phần khác, hoặc áp dụng logic khởi tạo riêng. Generics giữ quan hệ kiểu giữa kết quả factory và nơi sử dụng.
-
-### 3.2. Dữ liệu thay đổi theo từng lần gọi: truyền Function
-
-Nếu thuật toán cần truyền một đối số đầu vào cho thao tác tạo, có thể dùng `Function<A, T>` thay cho `Supplier<T>`:
-
-```java
-Function<String, Ticket> byLabel = Ticket::new;
-Ticket ticket = byLabel.apply("custom");
-```
-
-Cần import `java.util.function.Function`.
-
-Một `Supplier` không có tham số của `get()`; một `Function` nhận một tham số của `apply`. Hãy chọn theo thông tin mà thuật toán thực sự cần cung cấp, thay vì ép mọi quy trình tạo đối tượng vào một hàm không tham số.
-
-Nếu hàm tạo ném ngoại lệ được kiểm tra (checked exception), tham chiếu hàm tạo phải phù hợp với kiểu hàm được chọn. `Supplier.get()` không khai báo ngoại lệ được kiểm tra; khi cần giữ hợp đồng ngoại lệ đó, hãy thiết kế một interface hàm có `throws` phù hợp hoặc xử lý ngoại lệ ở một nơi có đủ ngữ cảnh.
-
-## 4. Supplier không tự bảo đảm đối tượng mới
-
-Tên biến `factory` không thay đổi hợp đồng của `Supplier`. Một supplier có thể trả lại cùng một đối tượng qua nhiều lần gọi:
-
-```java
-StringBuilder shared = new StringBuilder();
-Supplier<StringBuilder> reuse = () -> shared;
-
-StringBuilder first = reuse.get();
-StringBuilder second = reuse.get();
-
-System.out.println(first == second); // true
-```
-
-Ngược lại:
-
-```java
-Supplier<StringBuilder> fresh = StringBuilder::new;
-
-StringBuilder first = fresh.get();
-StringBuilder second = fresh.get();
-
-System.out.println(first == second); // false
-```
-
-Đây là hai đoạn minh họa độc lập.
-
-Nếu thuật toán cần các phần tử có trạng thái độc lập, phải yêu cầu rõ factory trả đối tượng mới hoặc có cơ chế bảo đảm tương đương. Chỉ dùng `Supplier<T>` không thể chứng minh tính độc lập đó bằng hệ thống kiểu.
-
-Một lỗi thực tế là tạo danh sách các bộ đệm nhưng mọi vị trí cùng trỏ vào một `StringBuilder`. Khi sửa phần tử đầu, các vị trí khác cũng phản ánh cùng thay đổi. Hãy phân biệt “gọi supplier nhiều lần” với “tạo đối tượng khác nhau nhiều lần”.
-
-## 5. Khi cần thông tin lớp lúc chạy: truyền Class<T>
-
-Một số hạ tầng phải chọn lớp theo cấu hình hoặc metadata và tìm hàm tạo lúc chạy. Khi đó có thể nhận một đối tượng `Class<T>`:
-
-```java
-static <T> T createFromClass(Class<T> type)
-        throws ReflectiveOperationException {
-    return type.getConstructor().newInstance();
+    T createOne() {
+        return Objects.requireNonNull(factory.get(), "factory result");
+    }
 }
-```
+~~~
 
-Lời gọi:
+Sử dụng:
 
-```java
-Ticket ticket = createFromClass(Ticket.class);
-```
+~~~java
+ObjectPool<User> pool = new ObjectPool<>(User::new);
+User user = pool.createOne();
+~~~
 
-Ở đây `Ticket.class` cung cấp thông tin lớp thực thi thật. Đây là một đối số riêng do nơi gọi truyền vào; Java không tự biến biến kiểu `T` thành đối tượng lớp đó.
+Lớp `ObjectPool<T>` có thể tạo `T` nhiều lần vì **người khởi tạo pool đã cung cấp cách tạo đối tượng**. `Supplier` chỉ cung cấp khả năng khởi tạo; nó không tự đảm bảo đối tượng mới mỗi lần gọi. Nếu factory trả về một singleton hoặc đối tượng được tái sử dụng, `createOne()` có thể nhận lại cùng một tham chiếu. Hợp đồng này phải được xác định theo nhu cầu.
 
-Hai bước có ý nghĩa khác nhau:
+### Ưu điểm và giới hạn của `Supplier`
 
-1. `getConstructor()` tìm hàm tạo **public không tham số**.
-2. `newInstance()` trên đối tượng `Constructor` gọi hàm tạo vừa tìm được.
+**Ưu điểm:** An toàn kiểu tại compile time; không cần reflection; constructor được chọn rõ ở nơi cấu hình; hỗ trợ lambda, method reference và injection từ bên ngoài.
 
-Đây không phải lời cam kết rằng mọi `Class<T>` đều tạo được `T`. Kiểm tra hàm tạo diễn ra lúc chạy.
+**Giới hạn:** Factory có thể trả về `null` hoặc ném ngoại lệ; ví dụ dùng `requireNonNull` để đặt hợp đồng không nhận giá trị `null`. Nếu khởi tạo cần dữ liệu thay đổi theo từng lần gọi, hãy truyền đầu vào qua một hàm chuyển đổi như `Function` ở mục tiếp theo.
 
-| Tình huống | Kết quả thường gặp của đường gọi này |
+## 5. Khi constructor cần đối số: dùng `Function` hoặc `BiFunction`
+
+Nếu mỗi đối tượng được tạo từ một đầu vào khác nhau, một `Supplier` không có tham số thường kém rõ ràng. Hãy truyền factory có tham số:
+
+~~~java
+import java.util.Objects;
+import java.util.function.Function;
+
+static <A, T> T createFrom(
+        A input,
+        Function<? super A, ? extends T> constructor) {
+    Objects.requireNonNull(constructor, "constructor");
+    return Objects.requireNonNull(
+            constructor.apply(input), "constructor result");
+}
+~~~
+
+Sử dụng constructor reference:
+
+~~~java
+User user = createFrom("Lan", User::new);
+Invoice invoice = createFrom(123L, Invoice::new);
+~~~
+
+Ở đây giả sử `User(String)` và `Invoice(long)` tồn tại. Trong chữ ký `Function<? super A, ? extends T>`:
+
+- `A` là kiểu dữ liệu nguồn; factory có thể **nhận** một `A` hoặc kiểu cha của `A` (`? super A`).
+- `T` là kiểu đối tượng đầu ra; factory có thể **trả về** `T` hoặc lớp con (`? extends T`).
+- Đây là ứng dụng của quy tắc **PECS**: *Consumer Super, Producer Extends* theo vai trò nhận và cung cấp giá trị.
+
+Nếu constructor có hai đối số, có thể dùng `BiFunction<A, B, T>`:
+
+~~~java
+import java.util.function.BiFunction;
+
+static <A, B, T> T createFromTwo(
+        A first,
+        B second,
+        BiFunction<? super A, ? super B, ? extends T> constructor) {
+    Objects.requireNonNull(constructor, "constructor");
+    return Objects.requireNonNull(
+            constructor.apply(first, second), "constructor result");
+}
+~~~
+
+Chẳng hạn, với `Order(String code, int quantity)`:
+
+~~~java
+Order order = createFromTwo("DH-01", 3, Order::new);
+~~~
+
+Những ví dụ này cần các lớp `User`, `Invoice` và `Order` có constructor tương ứng; ví dụ chạy độc lập ở mục 7 sẽ khai báo đầy đủ hai lớp đầu.
+
+## 6. Khi chỉ có thông tin lớp lúc chạy: `Class<T>` và reflection
+
+Trong một số ứng dụng, lớp cần tạo được xác định **lúc runtime**, chẳng hạn qua cấu hình, một loại plugin đã được xác thực, hoặc factory registry. Khi đó, có thể truyền `Class<T>` để cung cấp thông tin lớp cụ thể:
+
+~~~java
+import java.util.Objects;
+
+static <T> T createWithPublicNoArg(Class<T> type) {
+    Objects.requireNonNull(type, "type");
+    try {
+        return type.getConstructor().newInstance();
+    } catch (ReflectiveOperationException e) {
+        throw new IllegalArgumentException(
+                "Không tạo được đối tượng " + type.getName(), e);
+    }
+}
+~~~
+
+Sử dụng:
+
+~~~java
+User user = createWithPublicNoArg(User.class);
+~~~
+
+**Cơ chế:** `User.class` là *class token* được truyền từ bên ngoài. `getConstructor()` tìm một constructor **công khai, không có đối số**, và `newInstance()` gọi constructor đó. Giá trị trả về từ `Constructor<T>.newInstance()` có kiểu `T` theo chữ ký generic của reflection API.
+
+### Những điều kiện và lỗi cần hiểu
+
+| Tình huống | Kết quả/điểm cần xử lý |
 | --- | --- |
-| Không có hàm tạo public không tham số | `NoSuchMethodException` |
-| Lớp là abstract nhưng tìm được hàm tạo | `InstantiationException` khi khởi tạo |
-| Quyền truy cập không cho phép gọi | `IllegalAccessException` |
-| Thân hàm tạo ném ngoại lệ | `InvocationTargetException`, nguyên nhân nằm trong `getCause()` |
+| Lớp concrete có constructor `public User()` khả dụng | Có thể tạo đối tượng |
+| Lớp chỉ có constructor nhận tham số | `getConstructor()` không tìm thấy constructor không tham số |
+| Constructor không công khai | `getConstructor()` không nhìn thấy constructor đó |
+| Kiểu là interface hoặc abstract class | Không thể tạo instance trực tiếp |
+| Constructor ném ngoại lệ | Lỗi từ constructor có thể được bọc trong `InvocationTargetException` |
+| Constructor không truy cập được do giới hạn truy cập/module | Có thể phát sinh lỗi truy cập |
 
-Khởi tạo lớp cũng có thể làm phát sinh các lỗi khác, chẳng hạn lỗi từ quá trình khởi tạo static. Bảng tập trung vào các tình huống reflection thường cần xử lý, không phải danh sách mọi lỗi có thể xảy ra.
+`ReflectiveOperationException` bao gồm nhiều lỗi reflection cần xử lý, như không tìm thấy constructor, lỗi truy cập, lỗi khởi tạo và lỗi từ constructor được bọc lại. Những lỗi unchecked, lỗi khởi tạo lớp hoặc vấn đề môi trường khác cũng có thể xảy ra; phương thức ví dụ chỉ chuyển nhóm lỗi reflection sang `IllegalArgumentException` để báo không thể tạo instance.
 
-`getDeclaredConstructor()` có thể tìm hàm tạo được khai báo trong lớp với các mức truy cập khác nhau, nhưng việc tìm thấy không tự cấp quyền gọi. Không nên coi việc vô hiệu hóa kiểm tra truy cập là giải pháp mặc định; cần thiết kế API và ranh giới module phù hợp.
+Không cần tự ý vượt kiểm tra truy cập bằng `setAccessible(true)`. Trong ứng dụng Java có module, quyền truy cập phản chiếu còn phụ thuộc cấu hình module và khả năng mở package. Với kiểu đã biết lúc biên dịch, **constructor reference hoặc factory rõ ràng thường dễ bảo trì hơn reflection**.
 
-### 5.1. Class<T> không phải T.class
+Một điểm quan trọng: `Class<T>` cho biết **lớp runtime** nhưng không biểu diễn đầy đủ kiểu tham số hóa như `List<String>`. Bạn có thể dùng `ArrayList.class`, nhưng không có biểu thức `List<String>.class` hợp lệ. Nếu yêu cầu lưu kiểu generic lồng nhau để giải mã dữ liệu, cần một mô hình biểu diễn `Type` phù hợp; truyền `Class<T>` không tự giải quyết việc đó.
 
-Trong một phương thức tổng quát, không thể viết:
+## 7. Ví dụ Java hoàn chỉnh, có thể chạy
 
-```java
-// Class<T> type = T.class; // Không biên dịch.
-```
+Ví dụ dưới đây đặt ba cách tạo đối tượng cạnh nhau, từ trường hợp đơn giản đến trường hợp cần class token. Đây là chương trình độc lập và không yêu cầu thư viện ngoài JDK.
 
-Phải nhận `Class<T>` từ nơi biết lớp cụ thể, ví dụ `Ticket.class`.
-
-Cũng không có `List<String>.class`. Đối tượng lớp không biểu diễn đầy đủ mọi đối số kiểu của một kiểu có tham số. Nếu bài toán cần mô tả kiểu phức tạp như `List<String>`, một `Class<T>` đơn giản chưa đủ; không nên dùng cast để giả vờ rằng nó có thông tin đó.
-
-### 5.2. Cần tham số hàm tạo thì phải chọn đúng chữ ký
-
-Ví dụ hiện hành:
-
-```java
-Ticket ticket = Ticket.class
-        .getConstructor(String.class)
-        .newInstance("configured");
-```
-
-Không có bước tự động tìm một hàm tạo “gần đúng” theo mọi quy tắc nạp chồng như một lời gọi `new` trong mã nguồn. Khi tìm hàm tạo bằng `getConstructor`, cần cung cấp đúng các lớp tham số khai báo; `int.class` và `Integer.class` không phải cùng một chữ ký.
-
-Khi lớp cụ thể và cách tạo đã biết ở thời điểm biên dịch, constructor reference hoặc lambda thường diễn đạt hợp đồng rõ hơn và được kiểm tra sớm hơn reflection.
-
-## 6. Chương trình hoàn chỉnh
-
-Lưu thành `GenericCreationDemo.java`:
-
-```java
-import java.util.ArrayList;
-import java.util.List;
+~~~java
 import java.util.Objects;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-public class GenericCreationDemo {
-    public static final class Ticket {
-        private final String label;
-
-        public Ticket() {
-            this("default");
-        }
-
-        public Ticket(String label) {
-            this.label = Objects.requireNonNull(label, "label");
-        }
-
-        public String label() {
-            return label;
-        }
-    }
+public class TypeErasureInstantiationDemo {
 
     static <T> T create(Supplier<? extends T> factory) {
         Objects.requireNonNull(factory, "factory");
-        return Objects.requireNonNull(factory.get(), "created value");
+        return Objects.requireNonNull(factory.get(), "factory result");
     }
 
-    static <T> List<T> repeat(int count, Supplier<? extends T> factory) {
-        if (count < 0) {
-            throw new IllegalArgumentException("count must be non-negative");
+    static <A, T> T createFrom(
+            A input,
+            Function<? super A, ? extends T> constructor) {
+        Objects.requireNonNull(constructor, "constructor");
+        return Objects.requireNonNull(
+                constructor.apply(input), "constructor result");
+    }
+
+    static <T> T createWithPublicNoArg(Class<T> type) {
+        Objects.requireNonNull(type, "type");
+        try {
+            return type.getConstructor().newInstance();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalArgumentException(
+                    "Không tạo được đối tượng " + type.getName(), e);
         }
-        Objects.requireNonNull(factory, "factory");
+    }
 
-        List<T> result = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) {
-            result.add(create(factory));
+    public static final class User {
+        private final String name;
+
+        public User() {
+            this("anonymous");
         }
-        return result;
+
+        public User(String name) {
+            this.name = Objects.requireNonNull(name, "name");
+        }
+
+        public String name() {
+            return name;
+        }
     }
 
-    static <T> T createFromClass(Class<T> type)
-            throws ReflectiveOperationException {
-        return type.getConstructor().newInstance();
+    public static final class Invoice {
+        private final long number;
+
+        public Invoice(long number) {
+            this.number = number;
+        }
+
+        public long number() {
+            return number;
+        }
     }
 
-    public static void main(String[] args)
-            throws ReflectiveOperationException {
-        List<StringBuilder> buffers = repeat(2, StringBuilder::new);
-        buffers.get(0).append("first");
+    public static void main(String[] args) {
+        // Không cần biết T là User như thế nào ở trong create().
+        User first = create(User::new);
+        User second = create(() -> new User("Lan"));
 
-        Ticket byFactory = create(() -> new Ticket("priority"));
-        Function<String, Ticket> byLabel = Ticket::new;
-        Ticket byFunction = byLabel.apply("custom");
-        Ticket byReflection = createFromClass(Ticket.class);
+        // Constructor có tham số: ánh xạ từ nguồn sang đối tượng đích.
+        User third = createFrom("Minh", User::new);
+        Invoice invoice = createFrom(123L, Invoice::new);
 
-        System.out.println("first buffer = " + buffers.get(0));
-        System.out.println("second empty = "
-                + (buffers.get(1).length() == 0));
-        System.out.println("distinct buffers = "
-                + (buffers.get(0) != buffers.get(1)));
-        System.out.println("factory = " + byFactory.label());
-        System.out.println("function = " + byFunction.label());
-        System.out.println("reflection = " + byReflection.label());
+        // Class token: yêu cầu constructor public không tham số.
+        User fourth = createWithPublicNoArg(User.class);
+
+        System.out.println(first.name());    // anonymous
+        System.out.println(second.name());   // Lan
+        System.out.println(third.name());    // Minh
+        System.out.println(invoice.number()); // 123
+        System.out.println(fourth.name());   // anonymous
+
+        // createWithPublicNoArg(Invoice.class);
+        // Dòng trên biên dịch được nhưng sẽ ném IllegalArgumentException
+        // do Invoice không có constructor public không tham số.
     }
 }
-```
+~~~
 
-Biên dịch và chạy bằng JDK 17+:
+Lưu vào `TypeErasureInstantiationDemo.java`, biên dịch và chạy bằng JDK hiện đại:
 
-```shell
-javac --release 17 -Xlint:all GenericCreationDemo.java
-java GenericCreationDemo
-```
+~~~bash
+javac TypeErasureInstantiationDemo.java
+java TypeErasureInstantiationDemo
+~~~
 
-Stdout chính xác:
+Kết quả:
 
-```text
-first buffer = first
-second empty = true
-distinct buffers = true
-factory = priority
-function = custom
-reflection = default
-```
+~~~text
+anonymous
+Lan
+Minh
+123
+anonymous
+~~~
 
-`repeat` không biết hàm tạo của `StringBuilder`; nó biết cách gọi factory. Các bộ đệm độc lập trong lần chạy này vì `StringBuilder::new` thực sự tạo đối tượng mới mỗi lần.
+Phân tích nhanh:
 
-Với `Ticket`, lambda giữ cấu hình cố định, `Function` nhận cấu hình từ đối số mỗi lần gọi, còn reflection tìm một hàm tạo public không tham số dựa trên `Ticket.class`. Ba cách cung cấp ba hợp đồng khởi tạo khác nhau, không làm `new T()` trở thành hợp lệ.
+1. Trong `create(User::new)`, Java suy luận `T` là `User` từ factory và kiểu kết quả mong muốn.
+2. Trong `createFrom("Minh", User::new)`, kiểu nguồn `A` là `String`, kiểu kết quả `T` là `User`.
+3. Trong `createFrom(123L, Invoice::new)`, method reference trỏ đến constructor nhận `long`. Đối số `Long` được unboxing khi cần, còn đối tượng trả về là `Invoice`.
+4. Trong `createWithPublicNoArg(User.class)`, `Class<User>` cung cấp thông tin class thật ở runtime, nên reflection tìm được constructor phù hợp.
+5. Với `Invoice.class`, trình biên dịch vẫn chấp nhận lời gọi nhưng **runtime có thể thất bại** do không có public no-arg constructor. `Class<T>` bảo toàn kiểu trả về, không bảo đảm constructor cần thiết tồn tại.
 
-## 7. Những cách sửa sai cần tránh
+## 8. Những điều `new T()` không làm được và những điều vẫn hợp lệ
 
-### 7.1. Tạo Object rồi ép sang T
+Một số biểu thức khác chịu ảnh hưởng của giới hạn đối với tham số kiểu:
 
-Việc viết một cast như `(T) new Object()` không tạo ra một đối tượng có lớp cụ thể mà nơi gọi mong muốn. Nó chỉ cố vượt qua kiểm tra kiểu, thường kéo theo cảnh báo chuyển kiểu không được kiểm tra và lỗi khi giá trị được dùng như kiểu cụ thể.
+~~~java
+final class GenericRules<T> {
+    // T value = new T();                // Sai.
+    // Class<T> type = T.class;          // Sai.
+    // T[] elements = new T[10];        // Sai.
 
-Nếu nơi gọi cần `Ticket`, hãy truyền một thao tác tạo `Ticket`; đừng dùng một `Object` làm giá trị thay thế giả.
+    java.util.List<T> list = new java.util.ArrayList<>(); // Đúng.
 
-### 7.2. Dùng lớp của một đối tượng mẫu để sao chép
+    T keep(T value) {                    // Đúng.
+        return value;
+    }
 
-`sample.getClass()` cho biết lớp thực tế của mẫu, nhưng không bảo đảm lớp đó có hàm tạo phù hợp. Nó cũng không tự cung cấp dữ liệu cần thiết để tạo một bản sao có cùng trạng thái.
+    void describe(T value) {             // Đúng.
+        System.out.println(value);
+    }
+}
+~~~
 
-Nếu cần sao chép, hãy dùng hợp đồng sao chép rõ ràng, chẳng hạn một hàm `Function<T, T>`, hàm tạo sao chép của lớp cụ thể hoặc phương thức sao chép có tên. Tạo đối tượng mới và sao chép trạng thái là hai yêu cầu khác nhau.
+Giải thích:
 
-### 7.3. Thêm cận chỉ để “ép có constructor”
+- `new T()` cần một lớp thực để khởi tạo; `T` không đáp ứng yêu cầu này.
+- `T.class` không hợp lệ vì `T` là tham số kiểu, không phải class literal.
+- `new T[10]` không hợp lệ vì Java không cho phép tạo trực tiếp mảng có kiểu thành phần là tham số kiểu. Mảng và generic có cơ chế kiểm tra kiểu khác nhau; với nhu cầu lưu tập phần tử `T`, `List<T>` thường là lựa chọn phù hợp.
+- `new ArrayList<>()` **hợp lệ** vì lớp cần khởi tạo là `ArrayList`, một lớp cụ thể có constructor hợp lệ. Tham số kiểu của danh sách được suy luận từ ngữ cảnh.
+- Khai báo field, tham số và kiểu trả về là `T` vẫn hợp lệ: đó là chức năng chính của generic.
 
-`T extends Runnable` hay `T extends SomeBase` ràng buộc quan hệ kiểu. Nó không buộc mọi kiểu phù hợp cung cấp một hàm tạo nhất định, cũng không biến interface hay lớp trừu tượng thành đối tượng có thể tạo trực tiếp.
+### Đừng sửa lỗi bằng ép kiểu vô căn cứ
 
-### 7.4. Đổi tất cả sang reflection khi không cần
+~~~java
+// Ví dụ cần tránh:
+// @SuppressWarnings("unchecked")
+// static <T> T fakeCreate() {
+//     return (T) new Object();
+// }
+~~~
 
-Reflection hữu ích khi lớp chỉ được biết lúc chạy. Nếu nơi gọi đã biết `Ticket::new` hoặc một lambda tạo đúng đối tượng, truyền factory thường giảm việc kiểm tra lúc chạy và tránh buộc API tổng quát phụ thuộc vào cấu trúc hàm tạo.
+Phép cast `(T)` với tham số kiểu không có bound có thể chỉ là ép kiểu không được kiểm chứng. Nó **không biến** một `Object` thành loại đối tượng mà người gọi yêu cầu:
 
-Nếu thuật toán chỉ cần dùng một đối tượng đã có, thậm chí không cần factory: nhận trực tiếp giá trị `T`. Đừng thêm trách nhiệm tạo mới khi bài toán không yêu cầu.
+~~~java
+// String s = fakeCreate();
+// Có thể biên dịch nhưng gây ClassCastException tại điểm sử dụng.
+~~~
 
-## 8. Chọn hợp đồng theo nhu cầu
+Để tạo đúng `T`, hãy lấy một cách khởi tạo có thể kiểm chứng: factory, constructor reference, hoặc class token trong phạm vi reflection được phép.
 
-| Nhu cầu thật | Hợp đồng phù hợp |
-| --- | --- |
-| Dùng một đối tượng đã tồn tại | Nhận trực tiếp `T` |
-| Yêu cầu một kết quả không có đối số đầu vào | `Supplier<? extends T>` |
-| Tạo kết quả từ một đầu vào kiểu `A` | `Function<? super A, ? extends T>` |
-| Tạo bằng quy trình riêng hoặc có ngoại lệ được kiểm tra | Interface factory có hợp đồng rõ ràng |
-| Tìm và gọi hàm tạo từ thông tin lớp lúc chạy | `Class<T>` kết hợp `Constructor<T>` |
+## 9. Chọn giải pháp nào trong dự án thực tế?
 
-Trước khi chọn, hãy trả lời ba câu: ai biết cách tạo đối tượng, thông tin khởi tạo đến từ đâu, và mỗi lần yêu cầu có cần một đối tượng mới độc lập hay không. Những câu trả lời đó quyết định chữ ký API tốt hơn việc tìm một mẹo thay thế `new T()`.
+| Nhu cầu | Lựa chọn nên ưu tiên | Lý do |
+| --- | --- | --- |
+| Đối tượng đã có, chỉ cần lưu và trả lại | Nhận `T value` trực tiếp | Không cần khởi tạo thêm |
+| Tạo mới không có dữ liệu đầu vào mỗi lần | `Supplier<? extends T>` | Hợp đồng rõ, kiểm tra kiểu ở compile time |
+| Tạo từ một đầu vào | `Function<? super A, ? extends T>` | Mô tả quan hệ kiểu nguồn – đích |
+| Tạo từ hai đầu vào | `BiFunction<? super A, ? super B, ? extends T>` | Gắn trực tiếp với hai tham số constructor |
+| Nhiều lựa chọn khởi tạo tùy cấu hình | Bản đồ factory hoặc dependency injection | Không buộc mã generic tự đoán constructor |
+| Chỉ biết class lúc runtime và yêu cầu constructor không tham số công khai | `Class<T>` + `getConstructor().newInstance()` | Có thông tin lớp tại runtime, cần xử lý lỗi reflection |
+| Tạo collection lưu `T` | `new ArrayList<T>()` hoặc `new ArrayList<>()` | Khởi tạo lớp collection cụ thể; kiểu phần tử vẫn được kiểm tra |
 
-## Tài liệu đối chiếu
+Một số nguyên tắc áp dụng:
 
-- [JLS §15.9 — Class Instance Creation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.9): xác định lớp và hàm tạo của biểu thức `new`.
-- [Java Supplier API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Supplier.html): hợp đồng cung cấp kết quả, không tự bảo đảm kết quả mới mỗi lần.
-- [Java Class API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html) và [Constructor API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Constructor.html): tìm hàm tạo và khởi tạo đối tượng bằng reflection.
+- **Để mã gọi quyết định cách tạo đối tượng.** Mã generic nhận factory hoặc đối tượng sẵn có, từ đó không phụ thuộc constructor của từng loại `T`.
+- **Tách việc khởi tạo khỏi xử lý nghiệp vụ.** Ví dụ repository không nhất thiết cần tạo entity mới; có thể nhận entity do factory hoặc tầng ứng dụng tạo.
+- **Không suy ra constructor từ bound.** `T extends Base` chỉ nói về kiểu và các thao tác được phép, không yêu cầu constructor cụ thể của lớp con.
+- **Nêu rõ hợp đồng lỗi.** Factory có thể ném ngoại lệ hoặc trả `null`; reflection có thêm lỗi truy cập, thiếu constructor và lỗi gọi constructor.
+- **Dùng reflection khi thật sự cần chọn class lúc runtime.** Truyền factory trực tiếp thường dễ đọc, dễ kiểm thử và ít phụ thuộc cấu hình truy cập module hơn.
+
+## 10. Những hiểu lầm thường gặp
+
+### “Đã viết `<T extends User>` thì `new T()` phải hợp lệ”
+
+Không đúng. Giới hạn trên chỉ cho phép dùng API của `User` trên giá trị kiểu `T`. `T` vẫn có thể là lớp con có tập constructor khác. Java không có ràng buộc kiểu chung kiểu “`T` buộc phải có public no-arg constructor” trong cú pháp generics.
+
+### “Tham số kiểu do nơi gọi cung cấp sẽ tồn tại đầy đủ ở runtime”
+
+Không đúng theo cách cần cho `new T()`. Trình biên dịch có thể lưu chữ ký generic trong metadata của khai báo, nhưng một instance của lớp generic không tự mang class token cho từng đối số kiểu. Nếu runtime cần biết class, hãy truyền `Class<T>` hoặc factory.
+
+### “`Class<T>` luôn tạo được một `T`”
+
+Không. `Class<T>` biểu diễn lớp, nhưng lớp có thể abstract, là interface, không có constructor phù hợp, hoặc không được phép truy cập. Reflection còn có thể thất bại do constructor ném ngoại lệ.
+
+### “Dùng reflection là cách duy nhất để khởi tạo kiểu generic”
+
+Không. `Supplier`, `Function`, `BiFunction` và factory method truyền cách khởi tạo từ bên ngoài vào một cách an toàn kiểu. Với class được biết lúc biên dịch, chúng thường đơn giản hơn.
+
+### “`new ArrayList<T>()` cũng sẽ lỗi vì có `T`”
+
+Không. Biểu thức tạo **`ArrayList`**, không tạo trực tiếp `T`. Tham số kiểu `T` chỉ mô tả loại phần tử mà danh sách sẽ chứa theo kiểm tra của trình biên dịch.
+
+## 11. Bài tập thực hành
+
+### Bài 1 — Phát hiện lỗi biên dịch
+
+Cho lớp:
+
+~~~java
+final class Holder<T> {
+    // T item = new T();                    // (1)
+    java.util.List<T> items = new java.util.ArrayList<>(); // (2)
+    // Class<T> runtimeType = T.class;      // (3)
+    // T[] buffer = new T[5];               // (4)
+}
+~~~
+
+**Đáp án:** (1), (3), (4) không hợp lệ; (2) hợp lệ vì biết chính xác lớp collection được khởi tạo.
+
+### Bài 2 — Chọn factory phù hợp
+
+Viết `static <T> T make(Supplier<? extends T> factory)`; gọi được với `User::new` và `() -> new User("Hà")`. Giải thích vì sao trường hợp thứ hai có thể dùng `Supplier` dù constructor `User(String)` cần tham số: lambda đã **đóng gói** dữ liệu `"Hà"` từ ngữ cảnh.
+
+### Bài 3 — Tạo đối tượng từ một giá trị
+
+Viết `static <A, T> T from(A input, Function<? super A, ? extends T> factory)`. Tạo `User` từ `String` và `Invoice` từ `Long`. Vì sao kiểu đầu vào và đầu ra phải là hai tham số kiểu độc lập?
+
+### Bài 4 — Phân tích lỗi runtime
+
+~~~java
+// Invoice chỉ có constructor public Invoice(long number).
+// Invoice invoice = createWithPublicNoArg(Invoice.class);
+~~~
+
+Lời gọi trên có biên dịch không? Nếu có, lỗi xảy ra ở đâu? **Đáp án:** Biên dịch được, vì phương thức nhận `Class<Invoice>`. Khi chạy, `getConstructor()` không tìm được constructor public không tham số và gây `NoSuchMethodException`, được đoạn mã ví dụ bọc trong `IllegalArgumentException`. Nếu đã biết dữ liệu đầu vào, `createFrom(123L, Invoice::new)` rõ ràng hơn.
+
+### Bài 5 — Thiết kế component generic
+
+Thiết kế `MessageFactory<T>` giữ một `Supplier<? extends T>` trong field, có phương thức `T newMessage()`. Giải thích cách xử lý khi factory trả `null` hoặc ném ngoại lệ. Sau đó thử thay `Supplier` bằng `Function<String, ? extends T>` nếu mỗi lần tạo cần một mã thông điệp.
+
+## 12. Ghi nhớ
+
+- `new T()` **không hợp lệ**: `T` chỉ là tham số kiểu, không xác định một constructor có thể gọi tại runtime.
+- Type erasure khiến các thao tác dựa vào lớp thực không thể chỉ trông cậy vào `T`. Ràng buộc `extends` vẫn không xác lập constructor cần dùng.
+- **`Supplier<? extends T>`** thích hợp khi muốn nhận cách tạo một đối tượng không cần đối số tại lần gọi `get()`.
+- **`Function<? super A, ? extends T>`** (hoặc `BiFunction`) thích hợp khi cách tạo phụ thuộc dữ liệu đầu vào.
+- **`Class<T>` cùng reflection** phù hợp khi thực sự có class token lúc runtime; luôn xử lý trường hợp constructor không tồn tại hoặc không thể gọi.
+- `new SomeConcreteClass<T>()` hợp lệ vì `SomeConcreteClass` là lớp cụ thể; điều bị cấm là cố khởi tạo trực tiếp tham số kiểu `T`.
+
+Thiết kế Java hiện đại thường giải quyết nhu cầu tạo đối tượng bằng **factory được truyền rõ ràng**, giữ kiểm tra kiểu ở compile time và giúp mã generic độc lập với chi tiết constructor của từng lớp cụ thể.

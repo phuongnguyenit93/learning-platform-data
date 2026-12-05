@@ -1,486 +1,363 @@
 # Hằng đúng, hằng sai và tính thỏa được
 
-Một công thức logic có thể đúng trong trường hợp này và sai trong trường hợp khác. Cũng có những công thức luôn đúng hoặc luôn sai, bất kể giá trị của các mệnh đề thành phần. Phân biệt các khả năng đó giúp ta kiểm tra quy tắc suy luận, phát hiện bộ ràng buộc mâu thuẫn và tìm cấu hình hợp lệ cho một hệ thống.
+Khi đọc một công thức logic, ta cần biết công thức đó đúng trong mọi trường hợp, sai trong mọi trường hợp hay chỉ đúng với một số cách gán giá trị chân lý. Ba khả năng này tương ứng với **hằng đúng**, **hằng sai** và **công thức thỏa được**. Chúng giúp phân loại công thức một cách chính xác và là nền tảng cho việc kiểm tra ràng buộc, suy luận về chương trình và giải bài toán SAT trong khoa học máy tính.
 
-Ba khái niệm trọng tâm là **hằng đúng**, **hằng sai** và **thỏa được**. Chúng không chỉ mô tả giá trị đúng/sai của công thức tại một lần đánh giá; chúng nói về tập các phép gán chân lý được xét.
+Trong module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, logic mệnh đề cung cấp ngôn ngữ để diễn đạt điều kiện và kiểm tra tính đúng đắn. Bài học thuộc chương **Logic mệnh đề**, tập trung vào cách xác định một công thức có thỏa được hay không và cách phân biệt công thức đúng với mọi phép gán với công thức chỉ đúng trong một số trường hợp.
 
-Bài học thuộc chương **Logic mệnh đề**, sử dụng logic cổ điển hai giá trị. Các công thức trong bài được tạo từ những biến mệnh đề đã có ý nghĩa và các phép phủ định, hội, tuyển, kéo theo, tương đương.
+Sau bài học, bạn có thể:
 
-## 1. Từ một lần đánh giá đến mọi phép gán
+- Xác định phép gán giá trị chân lý và giá trị của công thức dưới phép gán đó.
+- Phân biệt hằng đúng, hằng sai và công thức thỏa được nhưng không phải hằng đúng.
+- Dùng bảng chân trị hoặc lập luận tương đương để phân loại công thức.
+- Giải thích mối liên hệ giữa tính thỏa được, phủ định và tính hằng đúng.
+- Mô hình hóa một nhóm điều kiện thành công thức và nhận biết khi nào các điều kiện không thể đồng thời đúng.
 
-### 1.1. Phép gán chân lý
+## 1. Công thức mệnh đề và phép gán chân lý
 
-Cho công thức có các biến mệnh đề p và q. Một **phép gán chân lý** chọn đúng hoặc sai cho mỗi biến:
+Một **biến mệnh đề** là ký hiệu đại diện cho một mệnh đề có giá trị chân lý đúng hoặc sai. Ta thường dùng `p`, `q`, `r` để đặt tên cho các biến này. Một **công thức mệnh đề** được tạo từ các biến mệnh đề, hằng chân lý và các phép nối logic như phủ định `¬`, hội `∧`, tuyển `∨`, kéo theo `⇒` và tương đương `⇔`.
 
-```text
-v₁: p đúng, q đúng
-v₂: p đúng, q sai
-v₃: p sai, q đúng
-v₄: p sai, q sai
-```
+Trong logic cổ điển hai giá trị, mỗi biến mệnh đề nhận một trong hai giá trị:
 
-Với n biến mệnh đề phân biệt, có `2^n` phép gán. Mỗi biến có hai lựa chọn và mọi lần xuất hiện của cùng một biến phải nhận cùng giá trị trong một phép gán.
+- `T` (True): đúng.
+- `F` (False): sai.
 
-Ví dụ, trong `p ∧ ¬p`, không thể cho p ở bên trái đúng nhưng p bên trong phủ định sai. Đó là cùng một biến; phủ định mới là phép làm đổi giá trị.
+Một **phép gán chân lý** (truth assignment) chỉ định giá trị T hoặc F cho mỗi biến xuất hiện trong công thức. Khi đã có phép gán, giá trị của toàn bộ công thức được xác định theo bảng chân trị của các phép nối.
 
-### 1.2. Giá trị công thức phụ thuộc phép gán
+| p | q | `¬p` | `p ∧ q` | `p ∨ q` | `p ⇒ q` | `p ⇔ q` |
+|---|---|---|---|---|---|---|
+| T | T | F | T | T | T | T |
+| T | F | F | F | T | F | F |
+| F | T | T | F | T | T | F |
+| F | F | T | F | F | T | T |
 
-Với `F = p ∧ q`:
+Đặc biệt, mệnh đề kéo theo `p ⇒ q` chỉ sai khi p đúng và q sai. Nếu p sai, kéo theo được xem là đúng trong logic cổ điển, bất kể q nhận giá trị nào. Đây là quy ước quan trọng khi phân loại công thức có chứa phép kéo theo.
 
-| p | q | F |
+Ví dụ, với công thức `p ∨ q`, phép gán `p=T, q=F` làm công thức đúng; phép gán `p=F, q=F` làm công thức sai. Do đó chỉ nhìn vào tên công thức hoặc một phép gán đơn lẻ chưa đủ để kết luận nó là hằng đúng hay hằng sai.
+
+## 2. Hằng đúng (tautology)
+
+Một công thức `φ` là **hằng đúng** nếu nó đúng dưới mọi phép gán chân lý cho các biến mệnh đề của nó. Ta viết:
+
+\[
+\models \varphi
+\]
+
+Ký hiệu này đọc là “φ là đúng một cách hiển nhiên theo ngữ nghĩa” hoặc “φ đúng với mọi phép gán”. Một phép gán bất kỳ cũng không thể làm công thức hằng đúng trở thành sai.
+
+### Ví dụ cơ bản
+
+Xét công thức:
+
+\[
+p\lor\neg p.
+\]
+
+| p | `¬p` | `p ∨ ¬p` |
 |---|---|---|
-| Đúng | Đúng | Đúng |
-| Đúng | Sai | Sai |
-| Sai | Đúng | Sai |
-| Sai | Sai | Sai |
+| T | F | T |
+| F | T | T |
 
-Câu “F đúng” cần được hiểu theo ngữ cảnh: đúng tại phép gán nào, hay đúng tại mọi phép gán? Hai khẳng định có mức bảo đảm khác nhau.
+Khi p đúng, vế `p` đúng. Khi p sai, vế `¬p` đúng. Vì ít nhất một trong hai vế luôn đúng, công thức `p ∨ ¬p` là hằng đúng. Đây là luật bài trung (law of excluded middle) trong logic cổ điển.
 
-Ta có thể dùng `v(F)` để chỉ giá trị của F dưới phép gán v. Nếu `v(F)` đúng, ta nói v **thỏa** F hoặc v là một **mô hình** của F.
+Một ví dụ khác là:
 
-Ở đây “mô hình” là tên cho một phép gán làm công thức đúng, không nhất thiết là một mô hình phần mềm hoàn chỉnh.
+\[
+(p\land q)\Rightarrow p.
+\]
 
-## 2. Hằng đúng: đúng tại mọi phép gán
+Nếu `p ∧ q` đúng thì p chắc chắn đúng; nếu `p ∧ q` sai thì phép kéo theo cũng đúng. Vì vậy công thức đúng dưới mọi phép gán.
 
-Một công thức là **hằng đúng**, còn gọi là tautology, nếu nó đúng dưới mọi phép gán chân lý của các biến xuất hiện trong công thức.
+### Cách chứng minh một công thức là hằng đúng
 
-Ví dụ:
+Có thể dùng một trong các cách sau:
 
-```text
-p ∨ ¬p
-```
+1. **Lập bảng chân trị:** liệt kê tất cả phép gán của các biến và kiểm tra cột kết quả luôn là T.
+2. **Biến đổi tương đương:** dùng các luật logic đã biết để biến công thức thành một hằng đúng hiển nhiên, chẳng hạn `T`.
+3. **Lập luận theo trường hợp:** xét các khả năng của biến hoặc biểu thức con, rồi chứng minh kết quả luôn đúng.
 
-| p | ¬p | p ∨ ¬p |
+Nếu công thức có n biến mệnh đề khác nhau, bảng chân trị đầy đủ có `2^n` hàng. Mỗi hàng tương ứng với một phép gán. Với số biến nhỏ, đây là cách trực quan; với số biến lớn, việc liệt kê toàn bộ hàng có thể tốn nhiều thời gian.
+
+## 3. Hằng sai (contradiction)
+
+Một công thức `φ` là **hằng sai** (còn gọi là mâu thuẫn, contradiction) nếu nó sai dưới mọi phép gán chân lý. Không tồn tại phép gán nào làm công thức đúng. Ta có thể diễn đạt bằng:
+
+\[
+\models \neg\varphi.
+\]
+
+Điều này có nghĩa phủ định của φ là hằng đúng.
+
+### Ví dụ cơ bản
+
+Xét công thức:
+
+\[
+p\land\neg p.
+\]
+
+| p | `¬p` | `p ∧ ¬p` |
 |---|---|---|
-| Đúng | Sai | Đúng |
-| Sai | Đúng | Đúng |
+| T | F | F |
+| F | T | F |
 
-Công thức đúng ở cả hai trường hợp. Đây là một hằng đúng trong logic cổ điển.
+Không thể có một phép gán khiến p và `¬p` cùng đúng. Vì vậy `p ∧ ¬p` là hằng sai. Đây là luật không mâu thuẫn (law of non-contradiction).
 
-Một ví dụ khác:
+Ví dụ khác:
 
-```text
-p ⇒ p
-```
+\[
+(p\Rightarrow q)\land p\land\neg q.
+\]
 
-Khi p đúng, hệ quả cũng đúng. Khi p sai, phép kéo theo vẫn đúng. Vì thế công thức đúng tại mọi phép gán.
+Phần `p ∧ ¬q` chỉ đúng khi p đúng và q sai; đúng ở trường hợp đó thì `p ⇒ q` lại sai. Với mọi phép gán khác, ít nhất một trong hai thành phần p hoặc `¬q` sai nên toàn bộ hội sai. Vì vậy không có phép gán nào làm cả ba thành phần cùng đúng, và công thức là hằng sai.
 
-### 2.1. Một lần đúng chưa đủ để là hằng đúng
+Một công thức có chứa cả `p` và `¬p` chưa chắc đã là hằng sai. Chẳng hạn `p ∨ ¬p` là hằng đúng. Cần xem cách các thành phần được kết hợp bởi phép nối logic, không chỉ đếm sự xuất hiện của biến và phủ định của nó.
 
-`p ∧ q` đúng khi cả hai biến đúng, nhưng sai ở những hàng khác. Nó không phải hằng đúng.
+## 4. Công thức thỏa được (satisfiable)
 
-Muốn chứng minh hằng đúng, cần kiểm tra toàn bộ các phép gán hoặc dùng một lập luận tổng quát, phép biến đổi tương đương hay quy tắc đã được thiết lập. Một ví dụ làm công thức đúng chỉ cho biết công thức có thể đúng.
+Một công thức `φ` là **thỏa được** nếu tồn tại ít nhất một phép gán chân lý làm cho nó đúng. Ta viết:
 
-### 2.2. Hằng đúng không phụ thuộc nội dung cụ thể của các biến
+\[
+\exists v:\;v(\varphi)=T,
+\]
 
-Trong công thức `p ∨ ¬p`, p có thể đại diện cho “dãy a rỗng” hoặc “n chia hết cho 4”, miễn là tại trường hợp đang xét p có giá trị chân lý hợp lệ. Cấu trúc công thức bảo đảm kết quả đúng.
+trong đó `v` là một phép gán chân lý và `v(φ)` là giá trị của φ dưới phép gán đó. Phép gán làm công thức đúng được gọi là **mô hình** (model) của công thức.
 
-Điều này khác với một khẳng định đúng nhờ tính chất chuyên biệt của số học hoặc của dữ liệu. Hằng đúng mệnh đề được xác định bởi cấu trúc các phép nối dưới mọi phép gán cho các biến trừu tượng.
+Ví dụ, công thức:
 
-## 3. Hằng sai: không phép gán nào làm đúng
+\[
+p\land q
+\]
 
-Một công thức là **hằng sai**, hay contradiction, nếu nó sai dưới mọi phép gán chân lý.
+thỏa được vì phép gán `p=T, q=T` làm công thức đúng. Công thức này không phải hằng đúng vì các phép gán khác, chẳng hạn `p=T, q=F`, làm nó sai.
 
-Ví dụ:
+Một công thức thỏa được không nhất thiết đúng trong mọi trường hợp. Điều kiện “có ít nhất một phép gán đúng” yếu hơn điều kiện “mọi phép gán đều đúng”.
 
-```text
-p ∧ ¬p
-```
-
-| p | ¬p | p ∧ ¬p |
-|---|---|---|
-| Đúng | Sai | Sai |
-| Sai | Đúng | Sai |
-
-Không thể đồng thời yêu cầu p đúng và phủ định của p đúng trong cùng một phép gán cổ điển.
-
-### 3.1. Một lần sai chưa đủ để là hằng sai
-
-`p ∧ q` sai trong ba hàng của bảng chân lý, nhưng vẫn đúng khi p và q cùng đúng. Vì thế nó không phải hằng sai.
-
-Để kết luận một công thức hằng sai, cần loại được mọi khả năng làm nó đúng. Việc chưa tìm thấy một phép gán phù hợp trong vài lần thử chưa phải chứng minh không có phép gán nào.
-
-### 3.2. Hằng sai khác với một mệnh đề cụ thể đang sai
-
-Nếu p được diễn giải là “2 + 3 = 6”, p sai trong số học thông thường. Nhưng công thức chỉ gồm biến trừu tượng p không phải một hằng sai của logic mệnh đề: nó có thể nhận đúng trong một phép gán hình thức khác.
-
-Ta cần tách:
-
-- Giá trị của một khẳng định cụ thể theo cách diễn giải đã cố định.
-- Tính chất của một công thức khi cho các biến mệnh đề trừu tượng chạy qua mọi phép gán.
-
-Hằng đúng và hằng sai trong bài thuộc mức thứ hai.
-
-## 4. Thỏa được: có ít nhất một phép gán làm đúng
-
-Một công thức là **thỏa được**, hay satisfiable, nếu tồn tại ít nhất một phép gán chân lý làm nó đúng.
-
-Ví dụ:
-
-```text
-F = p ∧ q
-```
-
-Phép gán p đúng, q đúng thỏa F. Vì thế F thỏa được, dù không hằng đúng.
-
-Một công thức **không thỏa được**, hay unsatisfiable, nếu không có phép gán nào làm nó đúng. Trong logic hai giá trị, đó chính là một công thức hằng sai.
-
-### 4.1. Hằng đúng cũng thỏa được
-
-“Thỏa được” chỉ yêu cầu có ít nhất một mô hình. Hằng đúng có mọi phép gán là mô hình, nên tất nhiên thỏa được.
-
-Vì vậy, không được chia công thức thành ba nhóm tách rời “hằng đúng, hằng sai, thỏa được”. Nhóm thỏa được bao gồm hằng đúng và cả những công thức có lúc đúng, có lúc sai.
-
-### 4.2. Công thức có lúc đúng, có lúc sai
-
-Một công thức **phụ thuộc phép gán**, còn gọi là contingent, có ít nhất một phép gán làm đúng và ít nhất một phép gán làm sai.
-
-Ba loại tách rời bao phủ mọi công thức là:
-
-| Loại | Có phép gán làm đúng? | Có phép gán làm sai? | Thỏa được? |
-|---|---|---|---|
-| Hằng đúng | Có, mọi phép gán | Không | Có |
-| Hằng sai | Không | Có, mọi phép gán | Không |
-| Phụ thuộc phép gán | Có | Có | Có |
-
-Với công thức có biến mệnh đề, các phép gán luôn tồn tại. Nếu dùng các hằng logic `⊤` và `⊥`, chúng lần lượt biểu diễn giá trị luôn đúng và luôn sai; công thức không có biến vẫn được đánh giá theo các hằng và phép nối của nó.
-
-### 4.3. “Không hằng đúng” không đồng nghĩa “hằng sai”
-
-Để không hằng đúng, chỉ cần một hàng sai. Công thức vẫn có thể đúng ở các hàng khác.
-
-Chẳng hạn `p ⇒ q` sai khi p đúng, q sai, nhưng đúng ở ba hàng còn lại. Nó không hằng đúng, không hằng sai và thỏa được.
-
-## 5. Phân loại bằng bảng chân lý
-
-Xét ba công thức:
-
-```text
-A = p ∨ ¬p
-B = p ∧ ¬p
-C = p ⇒ q
-```
-
-| p | q | A | B | C |
-|---|---|---|---|---|
-| Đúng | Đúng | Đúng | Sai | Đúng |
-| Đúng | Sai | Đúng | Sai | Sai |
-| Sai | Đúng | Đúng | Sai | Đúng |
-| Sai | Sai | Đúng | Sai | Đúng |
-
-Đọc cột kết quả:
-
-- A toàn đúng: hằng đúng và thỏa được.
-- B toàn sai: hằng sai và không thỏa được.
-- C có cả đúng và sai: phụ thuộc phép gán và thỏa được.
-
-### 5.1. Khi nào có thể dừng sớm?
-
-| Câu hỏi | Chứng cứ đủ để trả lời ngay |
-|---|---|
-| Công thức có thỏa được không? | Tìm được một phép gán làm đúng ⇒ có |
-| Công thức có hằng đúng không? | Tìm được một phép gán làm sai ⇒ không |
-| Công thức có hằng sai không? | Tìm được một phép gán làm đúng ⇒ không |
-| Công thức có phụ thuộc phép gán không? | Tìm được ít nhất một hàng đúng và một hàng sai ⇒ có |
-
-Ngược lại, nếu dùng cách liệt kê trực tiếp, muốn chứng minh không thỏa được phải kiểm tra hết các phép gán và không có hàng đúng. Muốn chứng minh hằng đúng phải kiểm tra hết và không có hàng sai.
-
-### 5.2. Bảng phải đầy đủ và nhất quán
-
-Với n biến phân biệt, cần đủ `2^n` hàng nếu mục tiêu là liệt kê toàn bộ. Không nên đếm số lần chữ xuất hiện rồi coi mỗi lần là một biến độc lập.
-
-Ví dụ `p ∧ (p ∨ q)` chỉ có hai biến p và q, nên có bốn phép gán, dù p xuất hiện hai lần.
-
-Với 20 biến, có 1.048.576 phép gán. Bảng chân lý rất rõ về mặt nguyên tắc nhưng việc liệt kê có thể lớn. Các phương pháp suy luận và giải bài toán thỏa được giúp xử lý mà không nhất thiết viết ra toàn bộ bảng.
-
-## 6. Dùng phủ định để chuyển câu hỏi
-
-Phủ định đổi đúng thành sai và sai thành đúng, nên:
-
-| Tính chất của F | Tính chất tương ứng của ¬F |
-|---|---|
-| F hằng đúng | ¬F không thỏa được |
-| F không thỏa được | ¬F hằng đúng |
-| F phụ thuộc phép gán | ¬F cũng phụ thuộc phép gán |
-| F không hằng đúng | ¬F thỏa được |
-
-Một hệ quả quan trọng:
-
-```text
-F hằng đúng ⇔ ¬F không thỏa được
-```
-
-Muốn kiểm tra một công thức có luôn đúng hay không, có thể thử tìm một phép gán làm phủ định của nó đúng. Nếu tìm được, đó là phản ví dụ cho tính hằng đúng. Nếu chứng minh không thể có, công thức gốc hằng đúng.
-
-Ví dụ:
-
-```text
-F = p ∨ ¬p
-¬F = ¬(p ∨ ¬p)
-```
-
-Phủ định này tương đương `¬p ∧ p`, không thỏa được. Vì thế F hằng đúng.
-
-Khi dùng các phép biến đổi tương đương, cần bảo đảm chúng giữ giá trị trên mọi phép gán; chỉ một chiều suy ra chưa đủ để thay thế tùy ý trong quá trình phân loại.
-
-## 7. Nhiều ràng buộc phải được thỏa cùng lúc
-
-### 7.1. Một bộ ràng buộc là một phép hội
-
-Nếu hệ thống có các ràng buộc `C₁, C₂, ..., C_k` và yêu cầu mọi ràng buộc cùng đúng, ta xét:
-
-```text
-F = C₁ ∧ C₂ ∧ ... ∧ C_k
-```
-
-Bộ ràng buộc thỏa được khi có một phép gán chung thỏa toàn bộ. Không được dùng một phép gán cho C₁, một phép gán khác cho C₂ rồi kết luận chúng có thể đồng thời được đáp ứng.
-
-Ví dụ:
-
-```text
-C₁ = p
-C₂ = ¬p
-```
-
-Mỗi ràng buộc riêng lẻ đều thỏa được. Nhưng `C₁ ∧ C₂` hằng sai. Hai yêu cầu riêng lẻ có thể hợp lý nhưng không tương thích khi áp dụng cùng lúc.
-
-### 7.2. Ví dụ cấu hình tính năng
-
-Đặt:
-
-```text
-F: Bật chế độ xử lý nhanh.
-M: Có đủ bộ nhớ cho chế độ nhanh.
-L: Bật chế độ ghi nhật ký chi tiết.
-```
-
-Một mô hình cấu hình giả định có các quy tắc:
-
-```text
-C₁: F ⇒ M
-C₂: L ⇒ ¬F
-C₃: F ∨ L
-```
-
-Ý nghĩa là chế độ nhanh cần đủ bộ nhớ, nhật ký chi tiết không được bật đồng thời với chế độ nhanh, và ít nhất một trong hai chế độ F hoặc L phải được bật. Đây là các quy tắc của mô hình minh họa, không phải quy luật chung của mọi hệ thống.
-
-Ta cần tìm phép gán thỏa:
-
-```text
-C = (F ⇒ M) ∧ (L ⇒ ¬F) ∧ (F ∨ L)
-```
-
-Một mô hình là:
-
-```text
-F đúng, M đúng, L sai.
-```
-
-Kiểm tra từng ràng buộc:
-
-- F đúng và M đúng nên C₁ đúng.
-- L sai nên C₂ đúng.
-- F đúng nên C₃ đúng.
-
-Một mô hình khác là F sai, M sai, L đúng. Vì vậy cấu hình hợp lệ không nhất thiết duy nhất.
-
-### 7.3. Thêm yêu cầu có thể làm bộ ràng buộc vô nghiệm
-
-Nếu thêm hai yêu cầu:
-
-```text
-F phải đúng.
-L phải đúng.
-```
-
-thì C₂ buộc ¬F đúng, mâu thuẫn với yêu cầu F đúng. Bộ mới không thỏa được.
-
-Trong việc giải thích lỗi cấu hình, có thể chỉ ra nhóm yêu cầu đã đủ gây mâu thuẫn:
-
-```text
-F
-L
-L ⇒ ¬F
-```
-
-Những ràng buộc còn lại không cần tham gia để chứng minh nhóm này không thể cùng đúng. Việc nhận diện một nhóm mâu thuẫn giúp hiểu tại sao không tìm được cấu hình, thay vì chỉ báo “không có kết quả”.
-
-## 8. Một ví dụ tìm mô hình bằng suy luận từng bước
+### Công thức thỏa được nhưng không phải hằng đúng
 
 Xét:
 
-```text
-G = (p ∨ q) ∧ (¬p ∨ r) ∧ ¬r
+\[
+p\lor q.
+\]
+
+| p | q | `p ∨ q` |
+|---|---|---|
+| T | T | T |
+| T | F | T |
+| F | T | T |
+| F | F | F |
+
+Có ba phép gán làm công thức đúng nên công thức thỏa được. Tuy nhiên, hàng cuối làm nó sai, do đó nó không phải hằng đúng. Một công thức vừa thỏa được vừa không phải hằng đúng thường được gọi là **công thức khả biến** (contingency): giá trị của nó phụ thuộc vào phép gán.
+
+### Quan hệ giữa ba khái niệm
+
+Ba khái niệm có quan hệ như sau:
+
+| Loại công thức | Số phép gán làm công thức đúng | Số phép gán làm công thức sai |
+|---|---:|---:|
+| Hằng đúng | Tất cả | 0 |
+| Hằng sai | 0 | Tất cả |
+| Thỏa được nhưng không hằng đúng | Ít nhất 1 | Ít nhất 1 |
+
+Theo định nghĩa, mọi hằng đúng đều thỏa được trong logic mệnh đề cổ điển. Một hằng sai thì không thỏa được. Vì vậy, “thỏa được” bao gồm hai trường hợp: hằng đúng và công thức khả biến.
+
+Có thể hình dung quan hệ phân loại bằng sơ đồ:
+
+```mermaid
+flowchart TD
+    A[Công thức mệnh đề] --> B{Có phép gán làm công thức đúng?}
+    B -->|Không| C[Hằng sai / Không thỏa được]
+    B -->|Có| D{Mọi phép gán đều đúng?}
+    D -->|Có| E[Hằng đúng]
+    D -->|Không| F[Thỏa được nhưng không hằng đúng]
 ```
 
-Muốn G đúng, mọi thành phần của phép hội phải đúng.
+## 5. Mối liên hệ giữa công thức và phủ định
 
-1. Từ `¬r`, r phải sai.
-2. Khi r sai, để `¬p ∨ r` đúng thì ¬p phải đúng, tức p sai.
-3. Khi p sai, để `p ∨ q` đúng thì q phải đúng.
+Phủ định giúp chuyển việc kiểm tra một loại công thức thành việc kiểm tra loại còn lại:
 
-Ta tìm được:
+- `φ` là hằng đúng khi và chỉ khi `¬φ` là hằng sai.
+- `φ` là hằng sai khi và chỉ khi `¬φ` là hằng đúng.
+- `φ` thỏa được khi và chỉ khi `¬φ` không phải hằng đúng.
+- `φ` không thỏa được khi và chỉ khi `¬φ` là hằng đúng.
+
+Đặc biệt, để chứng minh φ không phải hằng đúng, chỉ cần tìm một phép gán làm φ sai. Để chứng minh φ không thỏa được, phải chỉ ra rằng mọi phép gán đều làm φ sai, hoặc chứng minh phủ định của φ là hằng đúng.
+
+### Ví dụ dùng phủ định
+
+Cho:
+
+\[
+\varphi=(p\Rightarrow q)\land p\land\neg q.
+\]
+
+Ta biến đổi:
+
+\[
+\begin{aligned}
+\neg\varphi
+&=\neg\big((p\Rightarrow q)\land p\land\neg q\big)\\
+&=\neg(p\Rightarrow q)\lor\neg p\lor q\\
+&=(p\land\neg q)\lor\neg p\lor q.
+\end{aligned}
+\]
+
+Biểu thức cuối luôn đúng: nếu p sai thì `¬p` đúng; nếu p đúng và q sai thì `p ∧ ¬q` đúng; nếu p đúng và q đúng thì q đúng. Do đó `¬φ` là hằng đúng và φ là hằng sai.
+
+## 6. Phân loại công thức bằng bảng chân trị
+
+Bảng chân trị là phương pháp có hệ thống để kiểm tra mọi phép gán. Quy trình cơ bản:
+
+1. Liệt kê tất cả biến mệnh đề khác nhau trong công thức.
+2. Tạo tất cả tổ hợp T/F cho các biến. Với n biến, có `2^n` tổ hợp.
+3. Tạo cột cho các biểu thức con theo thứ tự ưu tiên hoặc theo cấu trúc ngoặc.
+4. Tính giá trị từng cột từ trong ra ngoài.
+5. Đọc cột cuối: toàn T là hằng đúng; toàn F là hằng sai; có cả T và F là công thức khả biến và do đó thỏa được.
+
+### Ví dụ: kiểm tra luật kéo theo
+
+Ta muốn phân loại công thức:
+
+\[
+\varphi=(p\Rightarrow q)\Leftrightarrow(\neg p\lor q).
+\]
+
+| p | q | `p ⇒ q` | `¬p` | `¬p ∨ q` | `φ` |
+|---|---|---|---|---|---|
+| T | T | T | F | T | T |
+| T | F | F | F | F | T |
+| F | T | T | T | T | T |
+| F | F | T | T | T | T |
+
+Cột cuối toàn T, vì vậy công thức là hằng đúng. Kết quả cũng cho thấy phép kéo theo tương đương với `¬p ∨ q` trong logic mệnh đề cổ điển.
+
+### Đọc bảng chân trị để tìm mô hình
+
+Nếu công thức thỏa được, bất kỳ hàng nào có giá trị cuối T đều là một mô hình. Ví dụ, với `p ∨ q`, các hàng `(T,T)`, `(T,F)` và `(F,T)` là ba mô hình. Hàng `(F,F)` không phải mô hình vì công thức sai.
+
+Khi cần chứng minh công thức không thỏa được, cột cuối không được có hàng T. Nếu có dù chỉ một hàng T, công thức đã có mô hình và do đó thỏa được.
+
+## 7. Kiểm tra tính thỏa được bằng cách tìm kiếm
+
+Với một công thức có ít biến, có thể liệt kê mọi phép gán. Đây là cách làm rõ định nghĩa và hữu ích khi kiểm tra ví dụ nhỏ.
 
 ```text
-p sai, q đúng, r sai.
+function isSatisfiable(formula, variables):
+    for each assignment in all T/F assignments of variables:
+        if evaluate(formula, assignment) == T:
+            return true, assignment
+    return false, none
 ```
 
-Thế lại:
+Nếu hàm tìm thấy một phép gán làm công thức đúng, nó trả về `true` cùng phép gán đó. Phép gán này là chứng cứ trực tiếp rằng công thức thỏa được. Nếu đã duyệt hết mọi phép gán mà không tìm thấy, công thức không thỏa được.
 
-```text
-(sai ∨ đúng) ∧ (đúng ∨ sai) ∧ đúng
-= đúng ∧ đúng ∧ đúng
-= đúng
-```
+Với n biến, số phép gán là `2^n`. Do đó, thuật toán vét cạn có số lần đánh giá tăng theo hàm mũ của số biến. Cách này phù hợp cho công thức nhỏ, bài tập và kiểm chứng các ví dụ; với công thức lớn, cần các thuật toán SAT chuyên dụng và cấu trúc dữ liệu hỗ trợ tìm kiếm hiệu quả hơn.
 
-Do đó G thỏa được. G không hằng đúng vì chẳng hạn r đúng làm `¬r` sai.
+### Bài toán SAT
 
-Nếu thêm yêu cầu `¬q`, bước 3 yêu cầu q đúng trong khi yêu cầu mới buộc q sai. Khi đó toàn bộ công thức không thỏa được.
+**SAT (Boolean satisfiability problem)** hỏi liệu một công thức Boolean có ít nhất một phép gán làm nó đúng hay không. Một SAT solver có thể trả lời:
 
-Ví dụ này cho thấy có thể dùng các ràng buộc bắt buộc để thu hẹp phép gán. Nó không có nghĩa mọi công thức đều giải được chỉ bằng chuỗi suy luận đơn giản như vậy; đôi khi cần xét nhiều nhánh hoặc dùng phương pháp có hệ thống hơn.
+- `SAT` và cung cấp một mô hình thỏa mãn nếu tìm thấy phép gán phù hợp.
+- `UNSAT` nếu chứng minh được không tồn tại phép gán nào thỏa mãn công thức.
 
-## 9. Liên hệ với tương đương và suy luận đúng
+Một mô hình thỏa mãn là chứng cứ dễ kiểm tra: chỉ cần thay các giá trị vào công thức và đánh giá. Kết quả UNSAT cần một quá trình chứng minh rằng không có phép gán nào tồn tại; các bộ giải SAT hiện đại có thể tạo chứng chỉ để công cụ kiểm tra độc lập xác minh.
 
-### 9.1. Kiểm tra hai công thức có tương đương
+SAT là một bài toán nền tảng trong khoa học máy tính lý thuyết. Phiên bản tổng quát của SAT là NP-đầy đủ. Điều đó không có nghĩa mọi trường hợp đều khó như nhau: cấu trúc công thức, số biến, số mệnh đề và các ràng buộc có thể khiến một bộ giải xử lý được nhiều bài toán thực tế rất lớn.
 
-Hai công thức A và B tương đương logic khi chúng có cùng giá trị ở mọi phép gán. Tương ứng:
+## 8. Ứng dụng: kiểm tra một nhóm điều kiện có thể cùng đúng không
 
-```text
-A tương đương B ⇔ (A ⇔ B) là hằng đúng
-```
+Trong phần mềm, nhiều quy tắc được biểu diễn thành các điều kiện Boolean. Tính thỏa được giúp trả lời liệu có tồn tại một trạng thái dữ liệu đáp ứng tất cả quy tắc hay không.
 
-Ở vế phải, ký hiệu `⇔` bên trong công thức là phép tương đương hai chiều, đúng khi hai vế có cùng giá trị chân lý.
-
-Một cách tìm phản ví dụ là tìm phép gán khiến A và B khác nhau:
-
-```text
-(A ∧ ¬B) ∨ (¬A ∧ B)
-```
-
-Nếu công thức này thỏa được, hai công thức không tương đương. Nếu nó không thỏa được, không có phép gán nào làm hai vế khác nhau.
-
-### 9.2. Kiểm tra kết luận có được suy ra từ giả thiết
-
-Giả sử các giả thiết là `H₁, ..., H_k`, kết luận là Q. Một phản ví dụ cho suy luận là một phép gán làm mọi giả thiết đúng nhưng Q sai:
-
-```text
-H₁ ∧ ... ∧ H_k ∧ ¬Q
-```
-
-Nếu công thức đó không thỏa được, không có phản ví dụ kiểu này và Q là hệ quả logic của các giả thiết.
-
-Ví dụ với quy tắc khẳng định tiền đề:
-
-```text
-Giả thiết: p và p ⇒ q
-Kết luận: q
-```
-
-Muốn bác bỏ cần thỏa:
-
-```text
-p ∧ (p ⇒ q) ∧ ¬q
-```
-
-p và ¬q cùng đúng làm `p ⇒ q` sai, nên không thể thỏa toàn bộ. Vì vậy suy luận hợp lệ.
-
-### 9.3. Giả thiết mâu thuẫn cần được phát hiện riêng
-
-Nếu bản thân các giả thiết không thỏa được, không có phép gán nào làm chúng đồng thời đúng. Khi đó cũng không có phản ví dụ “mọi giả thiết đúng, kết luận sai”, bất kể kết luận là gì.
-
-Đây là một tính chất của hệ quả logic cổ điển, nhưng trong đặc tả phần mềm nó có thể chỉ ra một vấn đề: lớp đầu vào hoặc cấu hình hợp lệ đã bị làm rỗng. Vì vậy nên kiểm tra tính thỏa được của các giả thiết trước khi coi một bảo đảm là có ích cho những trường hợp thực tế.
-
-## 10. Tính hằng đúng mệnh đề và các quan hệ từ miền cụ thể
+### Ví dụ: điều kiện truy cập
 
 Giả sử:
 
-```text
-p: n > 5
-q: n > 0
-n là số nguyên
-```
+- `a`: người dùng đã đăng nhập.
+- `m`: người dùng có vai trò quản trị.
+- `r`: người dùng được cấp quyền đọc tài liệu.
 
-Với mọi n nguyên, nếu p đúng thì q đúng nhờ quan hệ thứ tự số học. Nhưng công thức trừu tượng `p ⇒ q` không phải hằng đúng của logic mệnh đề, vì phép gán p đúng, q sai vẫn làm nó sai về mặt cấu trúc.
+Một quy tắc có thể là: người dùng được đọc nếu đã đăng nhập và là quản trị viên, hoặc được cấp quyền đọc:
 
-Điểm khác nhau là:
+\[
+R=(a\land m)\lor r.
+\]
 
-- Logic mệnh đề thuần túy cho p và q chạy qua mọi phép gán.
-- Cách diễn giải số học này chỉ tạo ra một số kết hợp chân lý; không số nguyên n nào làm p đúng và q sai.
+Công thức thỏa được, ví dụ phép gán `a=T, m=T, r=F` làm R đúng. Công thức không phải hằng đúng vì phép gán cả ba biến đều F làm R sai. Như vậy hệ thống có một số trạng thái cho phép đọc và một số trạng thái không cho phép đọc.
 
-Nếu bài toán có những quan hệ nền giữa các biến mệnh đề, cần đưa chúng vào mô hình hoặc ghi rõ miền các trạng thái được xét. Không nên lặng lẽ dùng kiến thức ngoài công thức rồi gọi một công thức bất kỳ là hằng đúng mệnh đề.
+Giả sử một yêu cầu khác vô tình áp dụng đồng thời hai quy tắc:
 
-Ngược lại, một bộ ràng buộc thỏa được ở mức các biến trừu tượng chưa chắc tương ứng một dữ liệu thực tế nếu còn các ràng buộc nền chưa được mô hình hóa. Chất lượng mô hình quyết định ý nghĩa của mô hình thỏa được mà ta tìm thấy.
+- Chỉ tài khoản đã đăng nhập mới được truy cập: `a`.
+- Tài khoản chưa đăng nhập mới được truy cập: `¬a`.
 
-## 11. Tính thỏa được trả lời điều gì và chưa trả lời điều gì?
+Nhóm điều kiện là:
 
-Tính thỏa được trả lời câu hỏi tồn tại:
+\[
+C=a\land\neg a.
+\]
 
-> Có ít nhất một phép gán làm tất cả yêu cầu đã mã hóa đúng hay không?
+`C` là hằng sai nên không tồn tại trạng thái nào thỏa mãn cả hai quy tắc. Đây là dấu hiệu của một cấu hình mâu thuẫn hoặc yêu cầu không thể thực hiện đồng thời.
 
-Nó chưa tự trả lời:
+### Kiểm tra tính tương thích của nhiều ràng buộc
 
-- Có bao nhiêu phép gán phù hợp?
-- Phép gán phù hợp có duy nhất không?
-- Phép gán nào có chi phí nhỏ nhất?
-- Các ràng buộc đã mô tả đầy đủ yêu cầu thực tế chưa?
-- Một chương trình cụ thể có thực hiện đúng phép gán hoặc hành vi đó không?
+Giả sử một cấu hình cần thỏa các điều kiện `C_1`, `C_2`, ..., `C_k`. Ta ghép chúng bằng phép hội:
 
-Ví dụ, tìm được một cấu hình tính năng hợp lệ chưa có nghĩa cấu hình đó dùng ít bộ nhớ nhất. Muốn tối ưu, phải bổ sung mục tiêu và phương pháp chọn giữa các mô hình hợp lệ.
+\[
+C=C_1\land C_2\land\cdots\land C_k.
+\]
 
-Trong khoa học máy tính, bài toán tìm phép gán thỏa một công thức mệnh đề thường gọi là bài toán SAT. Các bộ giải SAT làm việc trên mô hình được mã hóa; một kết quả có ý nghĩa thực tế cần được đọc lại theo định nghĩa của các biến và ràng buộc ban đầu.
+Nếu C thỏa được, tồn tại ít nhất một cấu hình đáp ứng mọi điều kiện. Nếu C không thỏa được, nhóm ràng buộc có xung đột. Trong thực tế, cần xem lại giả định, quy tắc ưu tiên hoặc dữ liệu đầu vào để xác định nguyên nhân.
 
-## 12. Bài tập tự kiểm tra
+### Liên hệ với kiểm thử và xác minh chương trình
 
-### Bài 1: Phân loại công thức
+Một công thức điều kiện có thể mô tả trạng thái đầu vào cần kiểm tra. Nếu công thức thỏa được, mô hình tìm được có thể chuyển thành một ca kiểm thử. Nếu công thức biểu diễn một trạng thái lỗi mà ta muốn chứng minh không thể xảy ra, tính không thỏa được của công thức là bằng chứng logic rằng trạng thái đó không thể xuất hiện theo mô hình đã xây dựng.
 
-Phân loại mỗi công thức thành hằng đúng, hằng sai hoặc phụ thuộc phép gán. Đồng thời cho biết nó có thỏa được không.
+Ví dụ, để kiểm tra một nhánh chương trình có thể chạy hay không, ta kết hợp điều kiện đường đi từ đầu hàm đến nhánh đó. Nếu công thức điều kiện đường đi không thỏa được, nhánh đó không thể được đi tới dưới các giả định đã mã hóa. Kết luận chỉ chính xác khi mô hình đã mô tả đầy đủ điều kiện liên quan; bỏ sót ràng buộc có thể tạo ra mô hình giả hoặc bỏ qua lỗi thật.
 
-```text
-A. p ∨ ¬p
-B. p ∧ ¬p
-C. p ∧ q
-D. p ⇒ q
-E. (p ∧ q) ⇒ p
-```
+## 9. Một số lỗi thường gặp
 
-### Bài 2: Một mô hình có đủ không?
+- **Nhầm thỏa được với hằng đúng:** một phép gán làm công thức đúng chỉ chứng minh nó thỏa được. Muốn kết luận hằng đúng phải kiểm tra tất cả phép gán.
+- **Nhầm hằng sai với công thức đang sai ở một trường hợp:** hằng sai phải sai dưới mọi phép gán. Một hàng F không đủ để kết luận như vậy.
+- **Chỉ tìm mô hình nhưng kết luận công thức là hằng đúng:** mô hình chỉ cho thấy có ít nhất một phép gán đúng.
+- **Bỏ sót biến khi lập bảng:** mỗi biến mệnh đề khác nhau cần có cột giá trị; số hàng phải là `2^n`.
+- **Tính sai phép kéo theo:** `p ⇒ q` sai duy nhất khi p=T và q=F.
+- **Không giữ ngoặc và thứ tự phép toán:** hãy xác định cấu trúc công thức trước khi lập cột trung gian.
+- **Coi một kết quả thử là chứng minh UNSAT:** muốn kết luận không thỏa được, phải loại trừ toàn bộ phép gán hoặc dùng một chứng minh hợp lệ.
 
-Tìm được một phép gán làm F đúng. Có thể kết luận F thỏa được không? Có thể kết luận F hằng đúng không? Cần thêm loại chứng cứ nào để khẳng định F phụ thuộc phép gán?
+## 10. Quy trình thực hành
 
-### Bài 3: Ràng buộc riêng và ràng buộc chung
+Khi được giao phân loại một công thức, hãy làm theo quy trình:
 
-Hai công thức p và ¬p đều thỏa được. Vì sao tập yêu cầu “p phải đúng và ¬p phải đúng” vẫn không thỏa được?
+1. Liệt kê các biến mệnh đề và xác định công thức cần đánh giá.
+2. Viết lại công thức với ngoặc rõ ràng nếu có nguy cơ nhầm thứ tự phép nối.
+3. Chọn cách làm: bảng chân trị cho công thức nhỏ; biến đổi tương đương hoặc bộ giải SAT cho trường hợp phù hợp.
+4. Nếu tìm thấy một phép gán đúng, ghi lại mô hình và kết luận công thức thỏa được.
+5. Nếu tất cả phép gán đều đúng, kết luận hằng đúng; nếu tất cả đều sai, kết luận hằng sai.
+6. Nếu có cả hàng đúng và hàng sai, kết luận công thức khả biến: nó thỏa được nhưng không phải hằng đúng.
+7. Kiểm tra lại kết luận bằng quan hệ giữa công thức và phủ định của nó.
 
-### Bài 4: Tìm phép gán
+## 11. Bài tập tự kiểm tra
 
-Tìm một phép gán thỏa:
+**Bài 1 – Phân loại trực tiếp.** Phân loại các công thức sau thành hằng đúng, hằng sai hoặc thỏa được nhưng không phải hằng đúng:
 
-```text
-(p ∨ q) ∧ (¬p ∨ r) ∧ ¬r
-```
+\[
+\begin{aligned}
+\varphi_1&=p\lor\neg p,\\
+\varphi_2&=p\land\neg p,\\
+\varphi_3&=p\land q,\\
+\varphi_4&=(p\land q)\Rightarrow p.
+\end{aligned}
+\]
 
-Nếu thêm ¬q thì có còn mô hình không? Giải thích bằng các giá trị bị bắt buộc.
+Với mỗi công thức, nêu một phép gán làm nó đúng nếu có thể; nếu là hằng sai, giải thích vì sao không có phép gán như vậy.
 
-### Bài 5: Đổi câu hỏi bằng phủ định
+**Bài 2 – Tìm mô hình.** Với công thức `(p ∨ q) ∧ ¬r`, hãy tìm tất cả phép gán làm công thức đúng và chỉ ra một phép gán làm nó sai.
 
-Muốn kiểm tra F có hằng đúng hay không bằng cách xét ¬F, ta phải hỏi ¬F có tính chất nào? Nếu tìm được một mô hình của ¬F, kết luận gì về F?
+**Bài 3 – Dùng phủ định.** Giải thích vì sao chứng minh `¬φ` là hằng đúng đủ để kết luận φ là hằng sai. Áp dụng với `φ=(p ⇒ q) ∧ p ∧ ¬q`.
 
-### Bài 6: Hệ quả logic
+**Bài 4 – Bảng chân trị.** Lập bảng chân trị cho `(p ⇒ q) ⇔ (¬p ∨ q)` và phân loại công thức.
 
-Để kiểm tra từ các giả thiết p và `p ⇒ q` có suy ra q không, hãy viết công thức mô tả một phản ví dụ. Công thức đó thỏa được hay không?
+**Bài 5 – Ràng buộc mâu thuẫn.** Một hệ thống yêu cầu `x` đúng và đồng thời yêu cầu `x` sai. Viết công thức biểu diễn, phân loại và giải thích ý nghĩa đối với cấu hình hệ thống.
 
-## 13. Gợi ý lời giải
+**Bài tập tổng hợp:** Một hệ thống phân quyền có các biến `l` (đã đăng nhập), `a` (là quản trị viên), `o` (chủ sở hữu tài nguyên) và `g` (được cấp quyền theo nhóm). Quy tắc cho phép truy cập là `l ∧ (a ∨ o ∨ g)`. Hãy tìm một mô hình cho phép truy cập và một phép gán bị từ chối. Sau đó bổ sung yêu cầu “chỉ người chưa đăng nhập mới được truy cập” (`¬l`) vào nhóm ràng buộc và chứng minh nhóm điều kiện mới có thỏa được hay không. Giải thích điều gì cần xem lại trong đặc tả nếu hệ thống cần có ít nhất một trạng thái truy cập hợp lệ.
 
-**Bài 1.** A hằng đúng và thỏa được. B hằng sai và không thỏa được. C phụ thuộc phép gán: đúng khi cả p và q đúng, sai ở những hàng còn lại, nên thỏa được. D phụ thuộc phép gán và thỏa được. E hằng đúng: nếu p và q cùng đúng thì p đúng; nếu tiền đề sai thì kéo theo vẫn đúng.
-
-**Bài 2.** Một mô hình đủ để kết luận thỏa được nhưng chưa đủ để kết luận hằng đúng. Muốn khẳng định phụ thuộc phép gán, cần thêm ít nhất một phép gán làm F sai.
-
-**Bài 3.** Mỗi công thức riêng dùng được một phép gán khác nhau. Khi yêu cầu đồng thời, cần một phép gán chung vừa làm p đúng vừa làm p sai, điều không thể xảy ra trong logic cổ điển hai giá trị.
-
-**Bài 4.** ¬r buộc r sai; `¬p ∨ r` buộc p sai; `p ∨ q` buộc q đúng. Phép gán đó thỏa công thức. Thêm ¬q tạo yêu cầu q vừa đúng vừa sai, nên bộ mới không thỏa được.
-
-**Bài 5.** Hỏi ¬F có không thỏa được hay không. Nếu ¬F không thỏa được thì F hằng đúng. Nếu tìm được một mô hình của ¬F, chính phép gán đó làm F sai, nên F không hằng đúng; chưa thể chỉ từ đó kết luận F hằng sai.
-
-**Bài 6.** Công thức phản ví dụ là `p ∧ (p ⇒ q) ∧ ¬q`. Nó không thỏa được: p đúng và q sai làm phép kéo theo sai. Vì không có phép gán làm mọi giả thiết đúng mà kết luận sai, suy luận hợp lệ.
-
-Hằng đúng đòi hỏi mọi phép gán đều thành công, còn thỏa được chỉ cần một phép gán phù hợp. Hằng sai loại mọi khả năng phù hợp. Giữ rõ các lượng từ “mọi”, “có ít nhất một” và “không có” giúp ta đọc đúng kết quả kiểm tra công thức, nhận ra mâu thuẫn và chuyển các câu hỏi về suy luận thành câu hỏi có hay không một mô hình phản ví dụ.
+Khi đã phân biệt được “mọi phép gán”, “ít nhất một phép gán” và “không có phép gán nào”, bạn có thể đọc chính xác các kết luận logic trong bài toán và chương trình. Hãy luôn ghi rõ mô hình hoặc lập luận loại trừ các mô hình trước khi kết luận một công thức thỏa được hay không thỏa được.

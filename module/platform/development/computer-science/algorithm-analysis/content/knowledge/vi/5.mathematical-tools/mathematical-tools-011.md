@@ -1,355 +1,534 @@
 # Quy nạp thường, quy nạp mạnh và chọn giả thuyết đủ mạnh
 
-Quy nạp toán học là một phương pháp chứng minh các mệnh đề đúng với mọi số nguyên trong một miền xác định. Trong phân tích thuật toán, phương pháp này xuất hiện khi chứng minh công thức tổng, bất đẳng thức, tính chất của dãy truy hồi, độ đúng của thuật toán đệ quy và các cận thời gian hoặc bộ nhớ. Một chứng minh quy nạp tốt phải xác định rõ mệnh đề cần chứng minh, điểm bắt đầu, giả thuyết quy nạp và cách dùng giả thuyết đó để đi đến trường hợp tiếp theo.
+Quy nạp toán học là phương pháp chứng minh một mệnh đề đúng với mọi số nguyên trong một miền bắt đầu từ một giá trị xác định. Trong phân tích thuật toán, quy nạp được dùng để chứng minh công thức, cận thời gian và bộ nhớ, tính đúng đắn của thuật toán đệ quy, cũng như các thuộc tính được duy trì khi kích thước bài toán tăng.
 
-Có hai hình thức thường gặp. **Quy nạp thường** giả sử mệnh đề đúng tại một chỉ số rồi chứng minh nó đúng ở chỉ số kế tiếp. **Quy nạp mạnh** cho phép giả sử mệnh đề đúng ở tất cả các chỉ số trước đó trong miền đang xét. Hai hình thức có sức mạnh logic tương đương, nhưng quy nạp mạnh thuận tiện hơn khi một bước chứng minh phụ thuộc vào nhiều trường hợp nhỏ hơn hoặc vào một kích thước con không cố định.
+Có hai cách trình bày thường gặp là **quy nạp thường** và **quy nạp mạnh**. Hai phương pháp có sức chứng minh tương đương trên tập số nguyên không âm, nhưng cách giả thiết trong bước quy nạp khác nhau. Một kỹ năng quan trọng là chọn mệnh đề quy nạp đủ mạnh: nếu giả thuyết chỉ mô tả một phần thông tin cần thiết, bước quy nạp có thể không chứng minh được kết luận dù kết luận vẫn đúng.
 
-Một lựa chọn quan trọng khác là phát biểu giả thuyết quy nạp đủ mạnh. Đôi khi mệnh đề cuối cùng đúng nhưng quá yếu để suy ra chính nó ở bước tiếp theo. Khi đó, ta có thể bổ sung điều kiện phụ, chứng minh đồng thời nhiều tính chất hoặc dùng quy nạp mạnh. Bài học này trình bày cách chọn giữa các cách đó và cách tránh những lỗi thường gặp.
+Bài học thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, nơi người học phân tích tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Phạm vi học tập còn kết hợp cận dưới, độ khó tính toán, thuật toán song song, chi phí I/O và đo thực nghiệm. Quy nạp là công cụ nền tảng để lập luận về các thuộc tính này theo kích thước đầu vào.
 
-Sau bài học, người học có thể:
+## 1. Ý tưởng của quy nạp toán học
 
-- Phát biểu và áp dụng nguyên lý quy nạp thường, quy nạp mạnh.
-- Xác định miền chỉ số và các trường hợp cơ sở cần chứng minh.
-- Chọn giả thuyết quy nạp đủ mạnh để hỗ trợ bước quy nạp.
-- Dùng quy nạp mạnh cho bài toán phân rã thành các trường hợp nhỏ hơn.
-- Chứng minh một cận của dãy truy hồi và tính đúng đắn của thuật toán đệ quy.
-- Kiểm tra một chứng minh để phát hiện giả định thiếu, bước suy luận vòng tròn hoặc trường hợp cơ sở chưa đủ.
+Giả sử cần chứng minh mệnh đề \(P(n)\) đúng với mọi số nguyên \(n\ge n_0\). Ý tưởng của quy nạp là chứng minh hai điều:
 
-## 1. Cấu trúc của một chứng minh quy nạp
+1. Mệnh đề đúng tại điểm bắt đầu \(n_0\).
+2. Mỗi khi mệnh đề đúng tại một giá trị \(k\), nó cũng đúng tại giá trị kế tiếp \(k+1\).
 
-Giả sử cần chứng minh mệnh đề \(P(n)\) đúng với mọi số nguyên \(n\ge n_0\). Một chứng minh quy nạp thường gồm hai phần.
+Nếu hai điều này được chứng minh, ta suy ra \(P(n)\) đúng với mọi \(n\ge n_0\).
 
-**Bước cơ sở (base case).** Chứng minh \(P(n_0)\) đúng. Nếu bước quy nạp cần nhiều giá trị trước đó, phải chứng minh đủ các trường hợp cơ sở tương ứng.
+Có thể hình dung các mệnh đề như những mắt xích liên tiếp. Bước cơ sở xác nhận mắt xích đầu tiên; bước quy nạp cho biết mỗi mắt xích kéo theo mắt xích tiếp theo. Vì vậy, không có vị trí đầu tiên nào mà mệnh đề sai.
 
-**Bước quy nạp (inductive step).** Chọn một số nguyên \(k\ge n_0\), giả sử \(P(k)\) đúng và từ giả thiết đó suy ra \(P(k+1)\) đúng:
+Điều quan trọng là quy nạp chứng minh một phát biểu có lượng từ “với mọi” trên một miền số nguyên. Nó không chỉ kiểm tra vài giá trị đầu. Việc thử nghiệm các trường hợp nhỏ có thể giúp tìm quy luật hoặc phát hiện phản ví dụ, nhưng không thay thế được chứng minh quy nạp.
+
+## 2. Quy nạp thường
+
+### 2.1. Cấu trúc chứng minh
+
+Để chứng minh \(P(n)\) đúng với mọi \(n\ge n_0\), quy nạp thường gồm hai phần.
+
+**Bước cơ sở (base case):**
+
+Chứng minh:
+
+\[
+P(n_0).
+\]
+
+**Bước quy nạp (inductive step):**
+
+Lấy một số nguyên \(k\ge n_0\) tùy ý. Giả sử \(P(k)\) đúng, rồi chứng minh:
 
 \[
 P(k)\Longrightarrow P(k+1).
 \]
 
-Giả thiết \(P(k)\) được gọi là **giả thuyết quy nạp**. Sau khi đã chứng minh bước cơ sở và bước quy nạp, ta kết luận \(P(n)\) đúng với mọi \(n\ge n_0\).
+Giả thiết \(P(k)\) được gọi là **giả thuyết quy nạp**. Trong bước quy nạp, ta được phép sử dụng giả thuyết này để chứng minh trường hợp kế tiếp. Không được giả định ngay \(P(k+1)\), vì đó chính là điều cần chứng minh.
 
-Có thể hình dung chuỗi suy luận như sau:
-
-\[
-P(n_0)\Rightarrow P(n_0+1)\Rightarrow
-P(n_0+2)\Rightarrow\cdots
-\]
-
-Bước cơ sở xác nhận mắt xích đầu tiên. Bước quy nạp bảo đảm mỗi mắt xích kéo theo mắt xích kế tiếp. Vì thế không có khoảng trống trong miền chỉ số.
-
-### Mẫu trình bày
-
-Khi viết chứng minh, hãy nêu rõ:
-
-1. Mệnh đề \(P(n)\) và miền giá trị của \(n\).
-2. Bước cơ sở: thay giá trị bắt đầu vào mệnh đề và kiểm tra.
-3. Giả thuyết quy nạp: giả sử \(P(k)\) đúng với một \(k\) tùy ý trong miền.
-4. Bước suy ra: biến đổi biểu thức hoặc dùng định nghĩa để chứng minh \(P(k+1)\).
-5. Kết luận: viện dẫn nguyên lý quy nạp để khẳng định mệnh đề đúng trên toàn miền.
-
-Không được giả sử \(P(k+1)\) trong bước quy nạp. Mục tiêu của bước đó chính là chứng minh \(P(k+1)\) từ các giả thiết đã được phép sử dụng.
-
-## 2. Ví dụ quy nạp thường: tổng các số lẻ đầu tiên
-
-Ta chứng minh với mọi \(n\ge1\):
+Khi cả hai phần hoàn tất, kết luận:
 
 \[
-1+3+5+\cdots+(2n-1)=n^2.
+\forall n\ge n_0,\quad P(n).
 \]
 
-Đặt \(P(n)\) là mệnh đề trên.
+### 2.2. Ví dụ: tổng các số nguyên dương đầu tiên
 
-**Bước cơ sở.** Với \(n=1\), vế trái bằng 1 và vế phải bằng \(1^2=1\). Do đó \(P(1)\) đúng.
-
-**Bước quy nạp.** Giả sử \(P(k)\) đúng với một \(k\ge1\), tức là:
+Chứng minh:
 
 \[
-1+3+\cdots+(2k-1)=k^2.
+1+2+\cdots+n=\frac{n(n+1)}{2},
+\qquad n\ge1.
 \]
 
-Ta cần chứng minh:
+Đặt:
 
 \[
-1+3+\cdots+(2k-1)+(2(k+1)-1)=(k+1)^2.
+P(n):\quad \sum_{i=1}^{n}i=\frac{n(n+1)}{2}.
 \]
 
-Dùng giả thuyết quy nạp, vế trái bằng:
+**Bước cơ sở.** Với \(n=1\):
+
+\[
+1=\frac{1(1+1)}{2}=1.
+\]
+
+Vậy \(P(1)\) đúng.
+
+**Bước quy nạp.** Giả sử \(P(k)\) đúng, tức là:
+
+\[
+1+2+\cdots+k=\frac{k(k+1)}{2}.
+\]
+
+Ta cần chứng minh công thức với \(k+1\):
 
 \[
 \begin{aligned}
-k^2+2(k+1)-1
-&=k^2+2k+1\\
-&=(k+1)^2.
+1+2+\cdots+k+(k+1)
+&=\frac{k(k+1)}{2}+(k+1)\\
+&=\frac{(k+1)(k+2)}{2}.
 \end{aligned}
 \]
 
-Vậy \(P(k+1)\) đúng. Kết hợp với bước cơ sở, đẳng thức đúng với mọi \(n\ge1\).
+Đây chính là công thức cần có khi thay \(n=k+1\). Do đó \(P(k)\Rightarrow P(k+1)\).
 
-Ví dụ này cho thấy cách chọn mệnh đề phù hợp: tổng ở trường hợp \(k+1\) gồm tổng ở trường hợp \(k\) cộng thêm số lẻ kế tiếp. Giả thuyết quy nạp cung cấp chính xác phần tổng cần thay thế.
+Từ bước cơ sở và bước quy nạp, công thức đúng với mọi \(n\ge1\).
+
+### 2.3. Ví dụ: tổng cấp số nhân
+
+Chứng minh:
+
+\[
+1+2+4+\cdots+2^{n-1}=2^n-1,
+\qquad n\ge1.
+\]
+
+Đặt \(P(n)\) là đẳng thức trên.
+
+Với \(n=1\), vế trái bằng 1 và vế phải bằng \(2-1=1\), nên cơ sở đúng.
+
+Giả sử:
+
+\[
+1+2+\cdots+2^{k-1}=2^k-1.
+\]
+
+Thêm số hạng kế tiếp \(2^k\) vào hai vế của tổng:
+
+\[
+1+2+\cdots+2^{k-1}+2^k
+=(2^k-1)+2^k
+=2^{k+1}-1.
+\]
+
+Vậy \(P(k+1)\) đúng. Đẳng thức được chứng minh.
+
+### 2.4. Quy nạp với nhiều trường hợp cơ sở
+
+Không phải lúc nào chỉ cần một trường hợp cơ sở. Nếu công thức hoặc thuật toán ở bước \(k+1\) phụ thuộc vào hai trường hợp trước đó, ta thường phải chứng minh hai trường hợp đầu.
+
+Ví dụ, dãy Fibonacci có:
+
+\[
+F_0=0,\qquad F_1=1,\qquad
+F_n=F_{n-1}+F_{n-2}\quad(n\ge2).
+\]
+
+Nếu chứng minh một thuộc tính của mọi \(F_n\), cần xử lý cả \(F_0\) và \(F_1\) trước khi dùng quan hệ truy hồi. Việc chỉ chứng minh một cơ sở rồi áp dụng bước \(k\to k+1\) không đủ nếu bước đó cần thông tin ở \(k-1\).
+
+Có thể dùng quy nạp thường với một mệnh đề được thiết kế để chứa thông tin của hai chỉ số liên tiếp. Đây là một cách làm quan trọng khi chọn giả thuyết đủ mạnh, được trình bày ở mục 5.
 
 ## 3. Quy nạp mạnh
 
-Trong quy nạp mạnh, khi chứng minh \(P(k+1)\), ta được phép giả sử:
+### 3.1. Cấu trúc chứng minh
+
+Quy nạp mạnh cũng chứng minh \(P(n)\) trên các số nguyên từ \(n_0\) trở đi. Khác biệt nằm ở giả thuyết quy nạp.
+
+**Bước cơ sở:** chứng minh các trường hợp đầu cần thiết, bắt đầu từ \(P(n_0)\).
+
+**Bước quy nạp mạnh:** lấy \(k\ge n_0\), giả sử tất cả các mệnh đề trước hoặc bằng \(k\) đều đúng:
 
 \[
-P(n_0),P(n_0+1),\ldots,P(k)
+P(n_0),P(n_0+1),\ldots,P(k).
 \]
 
-đều đúng. Đây là giả thuyết quy nạp mạnh. Nguyên lý có dạng:
+Dùng toàn bộ các giả thiết đó để chứng minh \(P(k+1)\).
 
-- Chứng minh các trường hợp cơ sở cần thiết.
-- Với mọi \(k\ge n_0\), giả sử \(P(j)\) đúng với mọi \(j\) thỏa \(n_0\le j\le k\), rồi chứng minh \(P(k+1)\).
+Nói cách khác, quy nạp mạnh cho phép sử dụng mọi trường hợp nhỏ hơn trường hợp đang chứng minh, thay vì chỉ sử dụng trường hợp ngay trước nó.
 
-Quy nạp mạnh phù hợp khi trường hợp kích thước \(k+1\) được phân rã thành các trường hợp có kích thước nhỏ hơn \(k+1\), nhưng không nhất thiết là đúng \(k\). Ví dụ, một bài toán có thể tách thành hai bài toán con kích thước \(a\) và \(b\), với \(a,b<k+1\), hoặc một số nguyên có thể được phân tích thành các thừa số nhỏ hơn nó.
+### 3.2. Ví dụ: mọi số nguyên lớn hơn 1 đều có thừa số nguyên tố
 
-### Ví dụ: mọi số nguyên lớn hơn 1 đều có thể phân tích thành tích các số nguyên tố
+Ta chứng minh rằng mọi số nguyên \(n>1\) đều là số nguyên tố hoặc có thể viết thành tích các số nguyên tố.
 
-Ta chứng minh mọi số nguyên \(n\ge2\) có thể viết thành tích của một hoặc nhiều số nguyên tố.
-
-Đặt \(P(n)\) là mệnh đề: “\(n\) là số nguyên tố hoặc \(n\) có thể viết thành tích các số nguyên tố”.
+Đặt \(P(n)\) là phát biểu: “\(n\) là số nguyên tố hoặc \(n\) có một phân tích thành tích các số nguyên tố”.
 
 **Bước cơ sở.** Với \(n=2\), số 2 là số nguyên tố, nên \(P(2)\) đúng.
 
-**Bước quy nạp mạnh.** Giả sử \(P(j)\) đúng với mọi số nguyên \(j\) thỏa \(2\le j\le k\). Xét \(k+1\):
+**Bước quy nạp mạnh.** Giả sử \(P(j)\) đúng với mọi số nguyên \(j\) thỏa \(2\le j\le k\). Xét \(k+1\).
 
-- Nếu \(k+1\) là số nguyên tố, mệnh đề đúng ngay.
-- Nếu \(k+1\) là hợp số, tồn tại hai số nguyên \(a,b\) sao cho
+- Nếu \(k+1\) là số nguyên tố, kết luận đúng ngay.
+- Nếu \(k+1\) không phải số nguyên tố, theo định nghĩa số hợp, tồn tại hai số nguyên \(a,b\) sao cho:
   \[
-  k+1=ab,\qquad 2\le a,b<k+1.
+  k+1=ab,\qquad 1<a<k+1,\quad 1<b<k+1.
   \]
-  Vì \(a,b\le k\), giả thuyết quy nạp mạnh cho biết mỗi số trong hai số đó là số nguyên tố hoặc là tích của các số nguyên tố. Thay hai biểu diễn vào \(k+1=ab\), ta thu được biểu diễn \(k+1\) thành tích các số nguyên tố.
+  Vì \(a,b\) đều nằm trong khoảng từ 2 đến \(k\), giả thuyết quy nạp mạnh cho biết mỗi số có thể được phân tích thành tích các số nguyên tố. Thay các phân tích đó vào \(ab\), ta thu được phân tích của \(k+1\) thành tích các số nguyên tố.
 
-Vậy \(P(k+1)\) đúng. Theo quy nạp mạnh, mọi số nguyên \(n\ge2\) đều có biểu diễn như vậy.
+Vậy \(P(k+1)\) đúng. Theo quy nạp mạnh, mọi số nguyên lớn hơn 1 đều có phân tích thành tích các số nguyên tố.
 
-Chứng minh này chỉ khẳng định sự tồn tại của cách phân tích. Tính duy nhất của phân tích thừa số nguyên tố là một mệnh đề khác và cần chứng minh riêng.
+Điểm mấu chốt là hai thừa số \(a,b\) có thể nhỏ hơn \(k\) nhiều đơn vị. Giả thiết chỉ biết \(P(k)\) không cung cấp trực tiếp thông tin về \(P(a)\) và \(P(b)\). Quy nạp mạnh phù hợp vì nó cho phép sử dụng tất cả các trường hợp nhỏ hơn.
 
-## 4. Quy nạp thường và quy nạp mạnh tương đương về sức mạnh
+### 3.3. Ví dụ: chứng minh tính đúng đắn của Merge Sort
 
-Quy nạp mạnh có giả thuyết phong phú hơn ở mỗi bước, nhưng không chứng minh được nhiều mệnh đề hơn quy nạp thường. Hai nguyên lý tương đương về mặt logic.
+Merge Sort chia một mảng thành hai nửa, sắp xếp đệ quy từng nửa rồi trộn hai nửa đã sắp xếp.
 
-**Từ quy nạp mạnh về quy nạp thường.** Nếu giả thuyết mạnh cho phép dùng mọi \(P(j)\) với \(n_0\le j\le k\), ta chỉ cần dùng riêng \(P(k)\) để chứng minh \(P(k+1)\). Vì vậy quy nạp thường là một trường hợp đặc biệt của quy nạp mạnh.
-
-**Từ quy nạp thường về quy nạp mạnh.** Giả sử ta muốn chứng minh \(P(n)\) bằng quy nạp mạnh. Hãy định nghĩa một mệnh đề mới:
+Ta cần chứng minh mệnh đề:
 
 \[
-Q(n): P(n_0)\land P(n_0+1)\land\cdots\land P(n).
+P(n):\quad
+\text{MergeSort sắp xếp đúng mọi mảng có }n\text{ phần tử.}
 \]
 
-Chứng minh \(Q(n)\) bằng quy nạp thường:
+Ở đây “sắp xếp đúng” có hai yêu cầu:
 
-- Cơ sở: \(Q(n_0)\) chính là \(P(n_0)\), đã được chứng minh.
-- Bước quy nạp: giả sử \(Q(k)\) đúng. Khi đó mọi \(P(j)\) từ \(n_0\) đến \(k\) đều đúng. Theo bước quy nạp mạnh đã cho, suy ra \(P(k+1)\). Kết hợp với các mệnh đề đã có trong \(Q(k)\), ta được \(Q(k+1)\).
+1. Kết quả có thứ tự không giảm.
+2. Kết quả chứa đúng các phần tử ban đầu, kể cả số lần xuất hiện của từng giá trị.
 
-Vậy \(Q(n)\) đúng với mọi \(n\ge n_0\), và do \(Q(n)\) chứa \(P(n)\), mệnh đề \(P(n)\) cũng đúng.
+**Bước cơ sở.** Mảng có 0 hoặc 1 phần tử đã được sắp xếp và không thay đổi tập phần tử. Vì vậy \(P(0)\) và \(P(1)\) đúng.
 
-Sự tương đương này có ý nghĩa thực hành: hãy chọn hình thức giúp chứng minh ngắn và tự nhiên hơn. Quy nạp mạnh không phải một nguyên lý “mạnh hơn” về kết quả; nó chỉ cung cấp giả thiết tiện dùng hơn khi cấu trúc bài toán cần nhiều trường hợp trước đó.
+**Bước quy nạp mạnh.** Giả sử \(P(j)\) đúng với mọi \(0\le j<n\). Xét mảng có \(n\ge2\) phần tử.
 
-## 5. Chọn giả thuyết đủ mạnh: ví dụ với dãy Fibonacci
+Merge Sort chia mảng thành hai mảng con có kích thước nhỏ hơn \(n\). Theo giả thuyết quy nạp mạnh, hai lời gọi đệ quy sắp xếp đúng hai mảng con. Bước trộn hai dãy đã sắp xếp tạo ra một dãy có thứ tự không giảm và giữ nguyên toàn bộ phần tử của cả hai dãy. Do đó, kết quả là một hoán vị của mảng ban đầu và được sắp xếp đúng.
 
-Dãy Fibonacci được xác định bởi:
+Suy ra \(P(n)\) đúng. Theo quy nạp mạnh, Merge Sort đúng với mọi kích thước mảng không âm.
+
+Ví dụ này cho thấy quy nạp mạnh tự nhiên đối với thuật toán đệ quy có các bài toán con nhỏ hơn nhưng kích thước không nhất thiết là \(n-1\). Mỗi lời gọi chỉ cần giảm kích thước; giả thuyết mạnh bao phủ mọi kích thước nhỏ hơn.
+
+## 4. Quan hệ giữa quy nạp thường và quy nạp mạnh
+
+Quy nạp thường và quy nạp mạnh có cùng sức chứng minh đối với các mệnh đề trên một miền số nguyên bắt đầu từ \(n_0\). Quy nạp mạnh không chứng minh được một lớp mệnh đề mà quy nạp thường không thể chứng minh; nó chỉ tổ chức giả thiết theo cách thuận tiện hơn.
+
+Có thể chuyển quy nạp mạnh thành quy nạp thường bằng cách định nghĩa một mệnh đề tích lũy:
 
 \[
-F_1=1,\qquad F_2=1,\qquad
-F_n=F_{n-1}+F_{n-2}\quad(n\ge3).
+Q(k):\quad P(n_0)\land P(n_0+1)\land\cdots\land P(k).
 \]
 
-Ta muốn chứng minh cận:
+Bước cơ sở là \(Q(n_0)\), tương ứng với \(P(n_0)\).
+
+Giả sử \(Q(k)\) đúng. Điều này có nghĩa mọi mệnh đề từ \(P(n_0)\) đến \(P(k)\) đều đúng. Nếu bước quy nạp mạnh cho biết các mệnh đề đó kéo theo \(P(k+1)\), ta suy ra:
 
 \[
-F_n\le 2^{n-1}\qquad\text{với mọi }n\ge1.
+Q(k+1)=Q(k)\land P(k+1).
 \]
 
-Ở bước \(n\), công thức truy hồi dùng cả \(F_{n-1}\) và \(F_{n-2}\). Vì thế, khi chứng minh trường hợp \(n\) bằng quy nạp mạnh, ta có thể sử dụng trực tiếp cả hai trường hợp nhỏ hơn.
+Như vậy \(Q(k)\Rightarrow Q(k+1)\), và có thể áp dụng quy nạp thường cho \(Q\). Khi \(Q(k)\) đúng, riêng thành phần cuối cũng cho \(P(k)\).
 
-**Bước cơ sở.**
+Ngược lại, quy nạp thường là trường hợp đặc biệt của quy nạp mạnh: trong bước quy nạp mạnh, ta chỉ cần sử dụng giả thiết \(P(k)\) trong số các giả thiết \(P(n_0),\ldots,P(k)\).
+
+### 4.1. Chọn phương pháp nào?
+
+| Tình huống | Cách thường thuận tiện |
+|---|---|
+| Bước kế tiếp chỉ phụ thuộc trường hợp ngay trước | Quy nạp thường |
+| Bước kế tiếp phụ thuộc nhiều trường hợp trước | Quy nạp mạnh hoặc mệnh đề ghép |
+| Bài toán đệ quy chia thành các kích thước nhỏ hơn khác nhau | Quy nạp mạnh |
+| Cần chứng minh công thức tổng hoặc bất đẳng thức tuần tự | Quy nạp thường |
+| Cần phân tích một cấu trúc được xây từ các cấu trúc nhỏ hơn | Quy nạp mạnh hoặc quy nạp cấu trúc |
+
+Không cần dùng quy nạp mạnh chỉ vì nó có vẻ tổng quát hơn. Hãy chọn cách làm cho giả thiết quy nạp khớp trực tiếp với những gì bước chứng minh cần sử dụng.
+
+## 5. Chọn giả thuyết quy nạp đủ mạnh
+
+Một trong những nguyên nhân phổ biến khiến chứng minh quy nạp bị bế tắc là mệnh đề được chọn quá yếu. Mệnh đề có thể đúng với mọi trường hợp, nhưng giả thiết của nó không cung cấp đủ thông tin để chứng minh trường hợp tiếp theo.
+
+Cách khắc phục là **tăng cường mệnh đề**: bổ sung những thuộc tính liên quan mà ta có thể chứng minh đồng thời và cần dùng trong bước quy nạp.
+
+### 5.1. Ví dụ: cận trên cho dãy Fibonacci
+
+Xét dãy:
 
 \[
-F_1=1\le1=2^0,\qquad
-F_2=1\le2=2^1.
+F_0=0,\qquad F_1=1,\qquad
+F_n=F_{n-1}+F_{n-2}.
 \]
 
-**Bước quy nạp mạnh.** Giả sử với một \(k\ge2\), ta có:
+Ta muốn chứng minh:
 
 \[
-F_j\le2^{j-1}
-\qquad\text{với mọi }1\le j\le k.
+F_n\le 2^n,\qquad n\ge0.
 \]
 
-Áp dụng cho \(j=k\) và \(j=k-1\):
+Nếu chỉ đặt \(P(n):F_n\le2^n\), bước quy nạp thường từ \(k\) sang \(k+1\) sẽ cần:
+
+\[
+F_{k+1}=F_k+F_{k-1}.
+\]
+
+Giả thiết \(P(k)\) chỉ cung cấp cận cho \(F_k\), chưa cung cấp cận cho \(F_{k-1}\). Vì vậy, phép chứng minh bị thiếu một thông tin.
+
+Có hai cách xử lý.
+
+**Cách 1 — Dùng quy nạp mạnh.**
+
+Giả sử \(F_j\le2^j\) với mọi \(0\le j\le k\). Khi đó:
 
 \[
 \begin{aligned}
 F_{k+1}
 &=F_k+F_{k-1}\\
-&\le2^{k-1}+2^{k-2}\\
-&=3\cdot2^{k-2}\\
-&\le4\cdot2^{k-2}=2^k.
-\end{aligned}
-\]
-
-Do đó \(F_{k+1}\le2^k\), đúng với mệnh đề cần chứng minh ở chỉ số \(k+1\). Suy ra cận đã cho đúng với mọi \(n\ge1\).
-
-### Có thể dùng quy nạp thường bằng cách phát biểu mạnh hơn
-
-Nếu chỉ đặt \(P(n):F_n\le2^{n-1}\), bước quy nạp từ \(P(k)\) sang \(P(k+1)\) không cung cấp trực tiếp cận cho \(F_{k-1}\). Ta có thể bổ sung điều kiện về hai số hạng liên tiếp:
-
-\[
-Q(n):
-\begin{cases}
-F_n\le2^{n-1},\\
-F_{n+1}\le2^n.
-\end{cases}
-\]
-
-**Cơ sở.** Với \(n=1\), \(F_1=1\le1\) và \(F_2=1\le2\), nên \(Q(1)\) đúng.
-
-**Bước quy nạp thường.** Giả sử \(Q(k)\) đúng. Khi đó:
-
-\[
-F_k\le2^{k-1},\qquad F_{k+1}\le2^k.
-\]
-
-Theo truy hồi:
-
-\[
-\begin{aligned}
-F_{k+2}
-&=F_{k+1}+F_k\\
 &\le2^k+2^{k-1}\\
-&=3\cdot2^{k-1}\\
 &\le2^{k+1}.
 \end{aligned}
 \]
 
-Ta đã có \(F_{k+1}\le2^k\) từ giả thuyết, nên cả hai phần của \(Q(k+1)\) đều đúng. Quy nạp thường trên \(Q(n)\) hoàn tất chứng minh.
+Các trường hợp cơ sở \(F_0=0\le1\) và \(F_1=1\le2\) đều đúng. Do đó cận được chứng minh.
 
-Đây là kỹ thuật **tăng cường giả thuyết quy nạp**: thay vì cố chứng minh một kết luận đơn lẻ, ta phát biểu thêm một tính chất có ích để bước quy nạp có đủ thông tin. Cách này đặc biệt hữu ích khi muốn dùng quy nạp thường cho một truy hồi cần nhiều số hạng trước đó.
+**Cách 2 — Tăng cường mệnh đề để dùng quy nạp thường.**
 
-## 6. Chọn giả thuyết đủ mạnh trong phân tích thuật toán
-
-Khi chứng minh cận thời gian hoặc bộ nhớ, giả thuyết quy nạp cần khớp với công thức truy hồi. Xét một thuật toán đệ quy có thời gian:
+Đặt:
 
 \[
-T(n)=2T(n/2)+n
+Q(k):\quad
+F_k\le2^k
+\quad\land\quad
+F_{k-1}\le2^{k-1},
+\qquad k\ge1.
 \]
 
-với \(n\) là lũy thừa của 2 và \(T(1)=1\). Ta muốn chứng minh một cận:
+Với \(k=1\), ta có \(F_1=1\le2\) và \(F_0=0\le1\), nên \(Q(1)\) đúng.
+
+Giả sử \(Q(k)\) đúng. Khi đó:
 
 \[
-T(n)\le c n\log_2 n+d n
+F_{k+1}=F_k+F_{k-1}
+\le2^k+2^{k-1}
+\le2^{k+1}.
 \]
 
-với các hằng số phù hợp. Việc thêm số hạng \(dn\) là một cách nới giả thuyết khi cận ban đầu chưa đủ để xử lý điều kiện cơ sở hoặc các phần chi phí tuyến tính. Trong ví dụ này, ta có thể chứng minh trực tiếp cận gọn hơn \(T(n)\le c n\log_2 n\) trên miền \(n\ge2\), với \(c\) đủ lớn.
+Đồng thời, thành phần thứ hai của \(Q(k+1)\) chính là \(F_k\le2^k\), đã có từ giả thiết. Vì vậy \(Q(k+1)\) đúng.
 
-Đặt \(P(n):T(n)\le c n\log_2 n\), với \(n\ge2\) là lũy thừa của 2. **Cơ sở.** Từ truy hồi, \(T(2)=2T(1)+2=4\), nên \(P(2)\) đúng nếu chọn \(c\ge2\). **Bước quy nạp.** Với \(n\ge4\), ta có \(n/2\ge2\), nên giả thuyết cho \(T(n/2)\le c(n/2)\log_2(n/2)\). Thay vào truy hồi:
+Theo quy nạp thường, \(Q(k)\) đúng với mọi \(k\ge1\), suy ra \(F_n\le2^n\).
+
+Hai cách đều hợp lệ. Cách thứ nhất mở rộng giả thiết cho tất cả trường hợp trước; cách thứ hai gộp thông tin cần thiết vào một mệnh đề duy nhất.
+
+### 5.2. Ví dụ: chứng minh kết quả sắp xếp là hoán vị của đầu vào
+
+Giả sử muốn chứng minh một thuật toán sắp xếp trả về một dãy tăng dần. Nếu mệnh đề chỉ nói “kết quả được sắp xếp”, nó không ngăn thuật toán trả về một dãy rỗng hoặc một dãy chỉ chứa một phần tử nhỏ nhất.
+
+Đặc tả đúng phải có cả hai thuộc tính:
+
+- Kết quả được sắp xếp.
+- Kết quả là hoán vị của đầu vào, tức mỗi giá trị xuất hiện đúng số lần như ban đầu.
+
+Khi chứng minh một thuật toán chia để trị, hai thuộc tính này cần được duy trì qua bước kết hợp. Việc thêm điều kiện hoán vị làm giả thuyết mạnh hơn, nhưng cũng làm kết luận đủ mạnh để chứng minh thuật toán giải đúng bài toán sắp xếp.
+
+Đây là nguyên tắc tổng quát: **giả thuyết đủ mạnh phải bao gồm những thuộc tính trung gian cần thiết để suy ra toàn bộ hậu điều kiện**, không chỉ một phần dễ chứng minh.
+
+### 5.3. Ví dụ: thêm một số hạng phụ vào cận truy hồi
+
+Khi chứng minh cận cho một hệ thức truy hồi, giả thuyết có thể cần một số hạng phụ để hấp thụ chi phí phát sinh.
+
+Xét truy hồi trên các lũy thừa của 2:
+
+\[
+T(1)=1,\qquad
+T(n)=2T(n/2)+n,\quad n\ge2.
+\]
+
+Ta muốn chứng minh \(T(n)=O(n\log_2 n)\). Có thể đặt mệnh đề cụ thể:
+
+\[
+P(n):\quad T(n)\le2n\log_2 n,
+\qquad n\ge2.
+\]
+
+Với \(n=2\), ta có \(T(2)=2T(1)+2=4\), đúng bằng \(2\cdot2\cdot1=4\).
+
+Giả sử \(P(n/2)\) đúng, với \(n\ge4\) là lũy thừa của 2. Khi đó:
 
 \[
 \begin{aligned}
 T(n)
 &=2T(n/2)+n\\
-&\le c n\log_2(n/2)+n\\
-&=c n(\log_2 n-1)+n\\
-&=c n\log_2 n-(c-1)n\\
-&\le c n\log_2 n
+&\le2\left(2\frac n2\log_2\frac n2\right)+n\\
+&=2n(\log_2 n-1)+n\\
+&=2n\log_2 n-n\\
+&\le2n\log_2 n.
 \end{aligned}
 \]
 
-nếu \(c\ge1\). Kết hợp với cơ sở \(P(2)\) (đã được bảo đảm bởi \(c\ge2\)), quy nạp trên các lũy thừa của 2 chứng minh cận cho mọi \(n\ge2\) trong miền này.
+Vậy cận được duy trì và \(T(n)=O(n\log n)\).
 
-Điều cần học từ ví dụ không phải chỉ là một công thức cụ thể. Khi chứng minh một cận, hãy thử thay giả thuyết vào truy hồi và xem các số hạng có đủ để đóng bất đẳng thức hay không. Nếu không đủ, có thể cần:
+Trong những truy hồi khác, một giả thuyết chỉ có dạng \(T(n)\le c f(n)\) có thể chưa đủ do số hạng phụ hoặc hiệu ứng làm tròn. Khi đó có thể cần một cận mạnh hơn, chẳng hạn:
 
-- Tăng hằng số trong cận.
-- Thêm số hạng phụ, chẳng hạn \(+dn\) hoặc \(+d\).
-- Chứng minh đồng thời một số bất đẳng thức phụ.
-- Chuyển sang quy nạp mạnh nếu bước hiện tại cần nhiều kích thước con.
-- Điều chỉnh miền bắt đầu và chứng minh thêm các trường hợp cơ sở.
+\[
+T(n)\le c f(n)-d g(n)
+\]
 
-Không nên chọn một cận chỉ vì nó có vẻ đúng ở vài giá trị đầu. Bước quy nạp phải được kiểm tra bằng đại số và các điều kiện trên \(n\).
+hoặc:
 
-## 7. Quy nạp trong chứng minh tính đúng đắn của thuật toán
+\[
+T(n)\le c f(n)+d h(n),
+\]
 
-Quy nạp thường xuất hiện tự nhiên khi chứng minh vòng lặp. Ta thường dùng **bất biến vòng lặp**: một mệnh đề phải đúng trước và sau mỗi lần lặp.
+với các hằng số được chọn để bước quy nạp đóng lại. Việc thêm số hạng không phải thủ thuật tùy ý; phải chứng minh cận mới đúng ở cơ sở và được duy trì.
 
-Một bất biến vòng lặp được chứng minh qua ba bước:
+## 6. Quy nạp trong chứng minh tính đúng đắn của thuật toán
 
-1. **Khởi tạo**: bất biến đúng trước lần lặp đầu tiên.
-2. **Duy trì**: nếu bất biến đúng trước một lần lặp và vòng lặp thực hiện đúng theo thiết kế, nó vẫn đúng sau lần lặp đó.
-3. **Kết thúc**: khi vòng lặp dừng, kết hợp bất biến với điều kiện dừng để suy ra kết quả thuật toán đúng.
+Quy nạp xuất hiện tự nhiên khi kích thước đầu vào giảm qua các lời gọi đệ quy hoặc khi thuật toán xây dựng kết quả từng phần.
 
-Hai bước đầu chính là quy nạp trên số lần lặp. Bước kết thúc nối mệnh đề bất biến với mục tiêu của chương trình.
+### 6.1. Thuật toán đệ quy
 
-Ví dụ, xét thuật toán tìm giá trị lớn nhất trong một mảng không rỗng:
+Để chứng minh một thuật toán đệ quy đúng, thường thực hiện:
 
-    max_value = A[0]
-    for i = 1 .. n - 1:
-        if A[i] > max_value:
-            max_value = A[i]
-    return max_value
+1. Xác định tham số đo kích thước bài toán.
+2. Chọn mệnh đề \(P(n)\) mô tả kết quả đúng với mọi đầu vào có kích thước \(n\).
+3. Chứng minh trường hợp cơ sở tương ứng với nhánh dừng của thuật toán.
+4. Giả sử các lời gọi đệ quy trên bài toán nhỏ hơn trả kết quả đúng.
+5. Chứng minh bước kết hợp biến các kết quả con thành kết quả đúng cho bài toán hiện tại.
 
-Có thể chọn bất biến: sau khi đã xử lý các phần tử từ \(A[0]\) đến \(A[i]\), biến max_value bằng giá trị lớn nhất trong đoạn đã xử lý.
+Nếu lời gọi đệ quy có thể tạo ra nhiều kích thước con khác nhau, quy nạp mạnh thường thuận tiện. Cần xác nhận mỗi kích thước con thực sự nhỏ hơn kích thước hiện tại để giả thuyết áp dụng được.
 
-- Khởi tạo: trước vòng lặp, đoạn đã xử lý chỉ có \(A[0]\), nên max_value = A[0] là giá trị lớn nhất.
-- Duy trì: khi xử lý \(A[i]\), nếu nó lớn hơn giá trị lớn nhất hiện tại thì cập nhật; nếu không, giá trị hiện tại vẫn là lớn nhất. Bất biến tiếp tục đúng cho đoạn mở rộng thêm một phần tử.
-- Kết thúc: khi đã xử lý đến \(A[n-1]\), bất biến nói max_value là phần tử lớn nhất của toàn mảng. Thuật toán trả về đúng kết quả.
+### 6.2. Vòng lặp và quy nạp trên số lượt
 
-Với thuật toán đệ quy, quy nạp thường hoặc mạnh được áp dụng trên kích thước bài toán. Ví dụ, để chứng minh MergeSort sắp xếp đúng mảng có \(n\) phần tử, ta xét mảng có kích thước nhỏ hơn sau khi chia đôi, dùng giả thuyết quy nạp cho hai lời gọi đệ quy, rồi chứng minh thao tác trộn tạo ra mảng đã sắp xếp chứa đúng các phần tử ban đầu. Vì kích thước hai nửa nhỏ hơn \(n\), quy nạp mạnh là cách trình bày tự nhiên.
+Tính đúng đắn của vòng lặp thường được chứng minh bằng bất biến vòng lặp. Bản thân việc chứng minh bất biến cũng có cấu trúc quy nạp:
 
-## 8. Khi nào chọn quy nạp thường, quy nạp mạnh hoặc tăng cường giả thuyết?
+- Cơ sở: bất biến đúng trước lượt đầu.
+- Bước quy nạp: nếu đúng trước một lượt, nó vẫn đúng sau lượt đó.
+- Kết thúc: khi điều kiện lặp sai, bất biến cùng điều kiện dừng suy ra hậu điều kiện.
 
-| Dấu hiệu trong bài toán | Cách thường thuận tiện | Lý do |
-|---|---|---|
-| Trường hợp \(k+1\) chỉ cần tính chất ở \(k\) | Quy nạp thường | Một trường hợp trước là đủ |
-| Truy hồi dùng \(n-1\), \(n-2\) hoặc nhiều số hạng trước | Quy nạp mạnh hoặc giả thuyết ghép | Bước mới cần nhiều kết quả trước đó |
-| Bài toán con có kích thước bất kỳ nhỏ hơn \(n\) | Quy nạp mạnh | Giả thuyết bao phủ mọi kích thước nhỏ hơn |
-| Bất đẳng thức cần thêm một cận phụ để biến đổi | Tăng cường giả thuyết | Mệnh đề ban đầu không cung cấp đủ thông tin |
-| Muốn chứng minh nhiều tính chất liên quan cùng lúc | Quy nạp trên mệnh đề kết hợp | Các tính chất hỗ trợ lẫn nhau |
-| Vòng lặp tiến từng bước và có bất biến | Quy nạp thường trên số vòng lặp | Mỗi bước duy trì trạng thái đúng |
+Có thể xem đây là quy nạp theo số lượt đã thực hiện. Tuy nhiên, cần phân biệt vai trò của bất biến với đại lượng biến thiên: bất biến chứng minh tính đúng đắn từng phần, còn đại lượng biến thiên giảm nghiêm ngặt được dùng để chứng minh vòng lặp dừng.
 
-Đây là hướng dẫn chọn cách chứng minh, không phải quy tắc cứng. Có thể biến một chứng minh quy nạp mạnh thành quy nạp thường bằng cách định nghĩa một mệnh đề kết hợp. Ngược lại, nếu quy nạp thường trở nên rườm rà vì phải mang theo nhiều điều kiện, quy nạp mạnh thường làm lập luận dễ đọc hơn.
+### 6.3. Cấu trúc dữ liệu đệ quy
 
-## 9. Các lỗi thường gặp
+Với cây, danh sách liên kết hoặc biểu thức đệ quy, quy nạp có thể được thực hiện trên cấu trúc:
 
-**Bỏ sót trường hợp cơ sở.** Nếu truy hồi cần \(P(n-1)\) và \(P(n-2)\), chỉ chứng minh một trường hợp đầu có thể không đủ. Hãy xác định chính xác những chỉ số được dùng khi bắt đầu bước quy nạp.
+- Cấu trúc rỗng là trường hợp cơ sở.
+- Nếu thuộc tính đúng với các cấu trúc con, chứng minh thuộc tính đúng với cấu trúc được tạo từ chúng.
 
-**Dùng sai miền chỉ số.** Nếu mệnh đề chỉ được phát biểu cho \(n\ge1\), không thể tự ý dùng \(P(0)\). Nếu thuật toán có trường hợp rỗng, có thể cần mở rộng miền để bao gồm \(n=0\) và định nghĩa rõ trường hợp đó.
+Đây là quy nạp cấu trúc. Nó có cùng tinh thần với quy nạp mạnh: chứng minh một đối tượng lớn từ những đối tượng nhỏ hơn đã được xử lý.
 
-**Giả sử điều cần chứng minh.** Trong bước quy nạp, được giả sử \(P(k)\) hoặc các mệnh đề trước đó theo nguyên lý đang dùng. Không được dùng \(P(k+1)\) như một giả thiết ẩn.
+## 7. Quy nạp để chứng minh cận thời gian và bộ nhớ
 
-**Giả thuyết quá yếu.** Với truy hồi Fibonacci, giả sử chỉ biết cận của \(F_k\) không cung cấp cận cho \(F_{k-1}\). Hãy dùng quy nạp mạnh hoặc bổ sung điều kiện về các số hạng liên tiếp.
+Ngoài tính đúng đắn, quy nạp còn dùng để chứng minh một hàm là cận trên hoặc cận dưới của hệ thức truy hồi.
 
-**Bước quy nạp không bao phủ mọi trường hợp.** Nếu một số \(n\) có thể được tách thành nhiều kích thước con khác nhau, cần chứng minh giả thuyết áp dụng được cho từng kích thước con đó.
+Quy trình cơ bản:
 
-**Nhầm chứng minh tồn tại với chứng minh duy nhất.** Quy nạp có thể chứng minh mỗi đối tượng có ít nhất một cách biểu diễn. Muốn kết luận cách biểu diễn duy nhất, cần thêm lập luận về tính duy nhất.
+1. Đề xuất cận \(T(n)\le f(n)\) hoặc \(T(n)\ge f(n)\).
+2. Kiểm tra các trường hợp cơ sở.
+3. Thay giả thuyết quy nạp vào hệ thức truy hồi.
+4. Biến đổi để thu được cận cần chứng minh.
+5. Chọn hằng số đủ lớn hoặc bổ sung số hạng phụ nếu cần.
 
-**Không kiểm tra hằng số và ngưỡng.** Khi chứng minh \(T(n)\le cn\log n\), phải chọn \(c\) đủ lớn để xử lý các trường hợp cơ sở và kiểm tra bất đẳng thức ở bước quy nạp. Một phép biến đổi chỉ đúng khi \(n\) thỏa điều kiện nhất định không thể áp dụng cho mọi \(n\).
+Ví dụ ở mục 5.3 đã chứng minh cận \(O(n\log n)\) cho một truy hồi chia đôi. Một chứng minh tương tự có thể dùng cho bộ nhớ đệ quy, số lần gọi hàm, số nút trong cây đệ quy hoặc tổng chi phí qua các mức.
 
-## 10. Quy trình viết một chứng minh quy nạp
+Cần lưu ý rằng một cận trên không tự động là cận chặt. Chứng minh \(T(n)=O(n\log n)\) chưa đủ để kết luận \(T(n)=\Theta(n\log n)\); muốn có \(\Theta\), cần chứng minh thêm cận dưới \(\Omega(n\log n)\).
 
-Khi gặp yêu cầu chứng minh một công thức, cận hoặc tính chất thuật toán, hãy làm theo quy trình:
+## 8. Chọn miền quy nạp và các trường hợp cơ sở
 
-1. **Viết rõ mệnh đề.** Đặt tên \(P(n)\) và xác định chính xác miền chỉ số.
-2. **Tìm quan hệ giữa các trường hợp.** Công thức ở \(n+1\) phụ thuộc vào \(n\), nhiều chỉ số trước đó hay các bài toán con có kích thước bất kỳ nhỏ hơn?
-3. **Chọn kiểu quy nạp.** Dùng quy nạp thường nếu một trường hợp trước là đủ; dùng quy nạp mạnh nếu cần nhiều trường hợp.
-4. **Kiểm tra giả thuyết có đủ mạnh không.** Thử thay các giả thiết vào công thức cần chứng minh. Nếu thiếu thông tin, bổ sung điều kiện hoặc chứng minh một mệnh đề kết hợp.
-5. **Xác định đủ trường hợp cơ sở.** Bao phủ mọi chỉ số mà bước quy nạp cần dùng trực tiếp.
-6. **Viết bước suy luận tường minh.** Nêu rõ dòng nào dùng giả thuyết quy nạp, dòng nào dùng định nghĩa hoặc bất đẳng thức đã biết.
-7. **Kết luận đúng phạm vi.** Nêu rõ mệnh đề được chứng minh cho mọi chỉ số trong miền nào và điều kiện nào đã được sử dụng.
+Một chứng minh đúng phải xác định rõ miền giá trị của tham số.
 
-Với chứng minh thuật toán, hãy xác định biến quy nạp là kích thước đầu vào, số bước lặp, chiều cao cây đệ quy hay một tham số khác. Chọn biến phù hợp giúp mỗi lời gọi con hoặc mỗi trạng thái tiếp theo tiến gần đến trường hợp cơ sở.
+### 8.1. Bắt đầu từ giá trị phù hợp
 
-## 11. Tự kiểm tra cách hiểu
+Nếu đầu vào có kích thước tối thiểu là 0, mệnh đề có thể cần chứng minh từ \(n=0\). Nếu thuật toán chỉ nhận kích thước dương, có thể bắt đầu từ \(n=1\). Không nên tự ý bỏ qua trường hợp nhỏ vì đó có thể là đầu vào hợp lệ.
 
-**Tình huống 1.** Muốn chứng minh \(P(n)\) cho mọi \(n\ge5\), ta cần bắt đầu từ \(P(0)\) không? Không. Trường hợp cơ sở cần là \(P(5)\), trừ khi bài toán còn yêu cầu một miền khác.
+### 8.2. Nhiều trường hợp cơ sở
 
-**Tình huống 2.** Một truy hồi có \(T(n)=T(n-1)+T(n-2)+1\). Nếu dùng quy nạp mạnh để chứng minh cận cho \(T(n)\), cần chuẩn bị những trường hợp cơ sở nào? Ít nhất cần hai trường hợp đầu phù hợp với miền truy hồi, thường là \(T(0)\) và \(T(1)\), hoặc \(T(1)\) và \(T(2)\) tùy định nghĩa.
+Nếu truy hồi phụ thuộc vào hai trường hợp trước, chứng minh hai cơ sở. Nếu thuật toán có nhiều nhánh dừng, mỗi nhánh cần được bao phủ bởi một trường hợp cơ sở thích hợp.
 
-**Tình huống 3.** Trong bước quy nạp mạnh, muốn chứng minh \(P(k+1)\), có được dùng \(P(k-3)\) không? Có, nếu \(k-3\) nằm trong miền đã được giả sử, tức \(k-3\ge n_0\). Nếu chỉ số đó nằm ngoài miền, cần một trường hợp cơ sở riêng.
+Ví dụ, với truy hồi:
 
-**Tình huống 4.** Quy nạp mạnh có chứng minh được mệnh đề mà quy nạp thường không chứng minh được không? Không. Hai nguyên lý tương đương về sức mạnh logic; quy nạp mạnh chỉ cung cấp giả thuyết thuận tiện hơn.
+\[
+T(n)=T(n-1)+T(n-2)+1,
+\]
 
-**Tình huống 5.** Một chứng minh cận truy hồi bị kẹt vì giả thuyết hiện tại chỉ cho cận của \(T(k)\), trong khi bước mới cần cả \(T(k)\) và \(T(k-1)\). Có thể làm gì? Dùng quy nạp mạnh hoặc phát biểu một mệnh đề kết hợp chứa cả hai cận để giả thuyết cung cấp đủ thông tin.
+cần xử lý ít nhất hai giá trị đầu trước khi áp dụng bước quy nạp cho \(n\ge2\).
 
-## Kết luận
+### 8.3. Quy nạp trên các giá trị không liên tiếp
 
-Quy nạp thường chứng minh một mệnh đề bằng cách nối trường hợp cơ sở với trường hợp kế tiếp. Quy nạp mạnh cho phép dùng tất cả trường hợp trước đó và đặc biệt tự nhiên với truy hồi nhiều nhánh hoặc bài toán con có kích thước nhỏ hơn tùy ý. Hai phương pháp tương đương về sức mạnh logic. Chất lượng của chứng minh phụ thuộc nhiều vào việc chọn đúng mệnh đề: giả thuyết phải đủ mạnh để bước suy luận thực hiện được, nhưng vẫn phải được chứng minh từ các trường hợp cơ sở và quy tắc quy nạp hợp lệ.
+Một số thuật toán chỉ xử lý kích thước là lũy thừa của 2. Khi đó, có thể đặt \(n=2^k\) và quy nạp theo \(k\), thay vì quy nạp trực tiếp theo mọi số nguyên \(n\).
+
+Tương tự, nếu tham số thay đổi theo bội của một hằng số hoặc theo một dãy tăng, hãy chọn chỉ số quy nạp sao cho bước chuyển phản ánh đúng cách thuật toán tiến triển.
+
+## 9. Cách tránh các lỗi lập luận
+
+### 9.1. Không kiểm tra bước cơ sở
+
+Bước quy nạp có thể đúng nhưng mệnh đề vẫn sai nếu trường hợp bắt đầu không đúng. Luôn kiểm tra giá trị đầu tiên và mọi cơ sở cần thiết.
+
+### 9.2. Dùng giả thuyết sai phạm vi
+
+Trong quy nạp thường, chỉ được giả sử \(P(k)\) trong bước từ \(k\) sang \(k+1\). Trong quy nạp mạnh, được giả sử \(P(j)\) với mọi chỉ số trong miền đã nêu đến \(k\). Không được sử dụng một trường hợp lớn hơn \(k\) hoặc một kết luận chưa chứng minh.
+
+### 9.3. Không chứng minh trường hợp kế tiếp
+
+Việc kiểm tra \(P(k)\) đúng không chứng minh \(P(k+1)\). Phải viết rõ phép biến đổi từ giả thuyết quy nạp đến kết luận.
+
+### 9.4. Giả thuyết quá yếu
+
+Nếu công thức truy hồi cần hai giá trị trước mà giả thuyết chỉ cho một, hoặc bước kết hợp cần bảo toàn thêm một thuộc tính mà mệnh đề không nêu, hãy tăng cường mệnh đề hoặc dùng quy nạp mạnh.
+
+### 9.5. Giả thuyết quá mạnh nhưng không đúng ở cơ sở
+
+Bổ sung thuộc tính có thể giúp bước quy nạp, nhưng mệnh đề mới vẫn phải đúng ở mọi trường hợp cơ sở. Nếu không, cần điều chỉnh miền quy nạp hoặc chọn một thuộc tính mạnh khác.
+
+### 9.6. Nhầm kết quả thử nghiệm với chứng minh
+
+Kiểm tra nhiều giá trị nhỏ có thể phát hiện lỗi, nhưng không chứng minh một phát biểu đúng với mọi \(n\). Quy nạp phải lập luận cho một chỉ số \(k\) tùy ý trong miền, không chỉ cho một danh sách ví dụ.
+
+### 9.7. Không xác định rõ biến quy nạp
+
+Khi thuật toán có nhiều tham số như số phần tử, số đỉnh và độ sâu cây, cần chọn biến quy nạp phù hợp. Nếu chứng minh theo số phần tử nhưng lời gọi đệ quy chỉ giảm độ sâu, bước quy nạp có thể không khớp. Có thể cần dùng một đại lượng đo khác hoặc kết hợp nhiều tham số.
+
+## 10. Mẫu viết chứng minh quy nạp
+
+Có thể dùng mẫu sau để trình bày rõ ràng và dễ kiểm tra.
+
+**Mệnh đề cần chứng minh**
+
+\[
+P(n):\quad \text{[phát biểu chính xác]}
+\]
+
+**Miền áp dụng:** \(n\ge n_0\), với \(n\) là số nguyên.
+
+**Bước cơ sở:** Thay \(n=n_0\) vào \(P(n)\), tính hoặc lập luận để chứng minh mệnh đề đúng. Nếu cần nhiều cơ sở, liệt kê đầy đủ.
+
+**Giả thuyết quy nạp:** Giả sử \(P(k)\) đúng với \(k\ge n_0\). Nếu dùng quy nạp mạnh, ghi rõ \(P(j)\) đúng với mọi \(n_0\le j\le k\).
+
+**Bước quy nạp:** Dùng đúng các giả thiết đã nêu để chứng minh \(P(k+1)\). Giải thích từng bước biến đổi và chỉ ra nơi sử dụng giả thuyết.
+
+**Kết luận:** Theo nguyên lý quy nạp tương ứng, \(P(n)\) đúng với mọi \(n\) trong miền đã xác định.
+
+Với bài toán thuật toán, nên bổ sung:
+
+- Tiền điều kiện và hậu điều kiện.
+- Ý nghĩa của mệnh đề quy nạp đối với trạng thái hoặc kết quả thuật toán.
+- Mối liên hệ giữa kích thước bài toán hiện tại và kích thước các bài toán con.
+- Cơ sở dừng của thuật toán và lý do mỗi lời gọi tiến gần đến cơ sở.
+
+## 11. Bài tập tự kiểm tra
+
+1. Nêu hai nghĩa vụ chứng minh của quy nạp thường.
+2. Trong quy nạp mạnh, giả thuyết quy nạp ở bước chứng minh \(P(k+1)\) gồm những mệnh đề nào?
+3. Vì sao chứng minh tính chất của dãy Fibonacci thường cần hai trường hợp cơ sở?
+4. Trong chứng minh mọi số nguyên lớn hơn 1 có phân tích thành tích số nguyên tố, vì sao quy nạp mạnh phù hợp?
+5. Nếu bước quy nạp cần cả \(P(k)\) và \(P(k-1)\), có thể xử lý bằng cách nào?
+6. Khi chứng minh Merge Sort đúng với mảng có \(n\) phần tử, vì sao giả thuyết về mọi kích thước nhỏ hơn \(n\) thuận tiện?
+7. Một chứng minh đã có bước quy nạp đúng nhưng bỏ qua cơ sở. Có thể kết luận mệnh đề đúng với mọi \(n\) không?
+8. Chứng minh cận trên \(O(f(n))\) cho một truy hồi có tự động chứng minh cận chặt \(\Theta(f(n))\) không?
+
+**Đáp án gợi ý**
+
+1. Chứng minh mệnh đề đúng ở cơ sở và chứng minh \(P(k)\Rightarrow P(k+1)\) với \(k\) tùy ý trong miền.
+2. Giả sử \(P(n_0),P(n_0+1),\ldots,P(k)\) đều đúng, rồi dùng chúng để chứng minh \(P(k+1)\).
+3. Vì công thức Fibonacci dùng hai giá trị trước đó, nên cần có đủ hai giá trị ban đầu để bắt đầu lập luận.
+4. Một số hợp có thể tách thành hai thừa số bất kỳ nhỏ hơn nó, không nhất thiết là số ngay trước đó; giả thuyết mạnh cung cấp tính chất cho cả hai thừa số.
+5. Dùng quy nạp mạnh hoặc tăng cường mệnh đề để chứa đồng thời thuộc tính của hai chỉ số liên tiếp.
+6. Hai mảng con sau khi chia đều có kích thước nhỏ hơn \(n\), nên giả thuyết mạnh áp dụng cho cả hai lời gọi.
+7. Không. Nếu cơ sở không đúng hoặc chưa được chứng minh, chuỗi suy luận không có điểm bắt đầu được xác nhận.
+8. Không. Cận trên chỉ chứng minh \(T(n)=O(f(n))\); cần thêm cận dưới \(\Omega(f(n))\) để kết luận \(\Theta(f(n))\).
+
+## 12. Ghi nhớ
+
+Quy nạp thường sử dụng một giả thiết ở chỉ số hiện tại để chứng minh chỉ số kế tiếp. Quy nạp mạnh sử dụng tất cả các trường hợp nhỏ hơn hoặc bằng chỉ số hiện tại, nên phù hợp với truy hồi nhiều nhánh và thuật toán đệ quy chia bài toán thành các kích thước con khác nhau. Hai phương pháp tương đương về sức chứng minh, nhưng cách chọn giả thuyết ảnh hưởng lớn đến độ rõ ràng của lời giải.
+
+Khi bước quy nạp không khép lại, hãy kiểm tra xem mệnh đề đã nêu có chứa đủ thông tin cần thiết chưa. Có thể chuyển sang quy nạp mạnh hoặc bổ sung thuộc tính trung gian để tạo một giả thuyết đủ mạnh. Sau đó, vẫn phải kiểm tra đầy đủ cơ sở, phạm vi giả thiết và bước suy ra trường hợp kế tiếp.

@@ -1,463 +1,341 @@
 # Chứng minh bằng phản chứng
 
-Chứng minh bằng phản chứng bắt đầu bằng việc giả sử điều cần chứng minh là sai. Nếu giả sử ấy, kết hợp với những dữ kiện hợp lệ, dẫn đến một điều không thể xảy ra, ta loại bỏ giả sử và kết luận phát biểu ban đầu đúng.
+Có những kết luận khó chứng minh trực tiếp vì ta chưa biết phải bắt đầu từ đâu. Trong trường hợp đó, ta có thể tạm giả sử kết luận cần chứng minh là sai, rồi dùng các giả thiết và định nghĩa đã biết để suy ra một điều không thể xảy ra. Khi giả thiết phủ định dẫn đến mâu thuẫn, ta kết luận giả thiết ấy sai và kết luận ban đầu phải đúng. Cách lập luận này được gọi là **chứng minh bằng phản chứng**.
 
-Ví dụ, muốn chứng minh không tồn tại số thực dương nhỏ nhất, ta có thể giả sử có một số như vậy, gọi là \(a\). Nhưng \(a/2\) vẫn dương và nhỏ hơn \(a\), trái với tính nhỏ nhất. Mâu thuẫn không nằm ở phép chia; nó nằm ở việc giả sử có một phần tử nhỏ nhất trong tập các số thực dương.
+Trong module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, chứng minh bằng phản chứng rèn cách kiểm tra tính nhất quán của giả thiết, phát hiện điều kiện bất khả thi và lập luận về tính đúng đắn. Bài học thuộc chương **Phương pháp chứng minh**, tập trung vào cấu trúc của một chứng minh phản chứng, cách chọn giả định phủ định, các ví dụ số học và ứng dụng khi phân tích mô hình hoặc thuật toán.
 
-Trong chương **Phương pháp chứng minh**, phản chứng giúp xử lý các khẳng định về sự không tồn tại, tính vô hạn, tính duy nhất và giới hạn của thuật toán. Đây là một công cụ quan trọng để lập luận chặt chẽ về cấu trúc toán học và tính đúng đắn trong khoa học máy tính.
+Sau bài học, bạn có thể:
 
-## 1. Khuôn logic của phản chứng
+- Viết đúng phủ định của kết luận cần chứng minh.
+- Dùng giả thiết phủ định cùng các định nghĩa và định lý đã biết để suy ra mâu thuẫn.
+- Phân biệt chứng minh phản chứng với chứng minh trực tiếp và chứng minh phản đảo.
+- Áp dụng phản chứng cho mệnh đề tồn tại, phổ quát, tính duy nhất và các bài toán số học.
+- Nhận diện lập luận vòng quanh, giả định thiếu căn cứ và mâu thuẫn không liên quan.
 
-Gọi \(T\) là phát biểu cần chứng minh. Trong logic cổ điển, khuôn phản chứng là:
+## 1. Ý tưởng cốt lõi
 
-\[
-\begin{array}{l}
-\text{Giả sử }\neg T.\\
-\text{Từ giả thiết đó và các dữ kiện hợp lệ, suy ra mâu thuẫn }\bot.\\
-\text{Vậy }T\text{ đúng.}
-\end{array}
-\]
+Một chứng minh toán học bắt đầu từ những giả thiết được chấp nhận và phải đi đến kết luận bằng các bước suy luận hợp lệ. Với chứng minh phản chứng, ta thêm một giả thiết tạm thời: **phủ định của kết luận**. Nếu từ các giả thiết ban đầu và giả thiết tạm thời suy ra mâu thuẫn, thì không thể có trường hợp kết luận sai.
 
-Ký hiệu \(\bot\) biểu thị một điều không thể đúng. Chẳng hạn, ta suy ra đồng thời \(A\) và \(\neg A\), suy ra \(0=1\), hoặc suy ra \(x<x\) trong một miền có thứ tự nghiêm ngặt.
-
-Có thể tóm tắt nguyên tắc bằng:
+Ký hiệu `Γ` là tập giả thiết và `Q` là kết luận. Ta muốn chứng minh `Q` từ `Γ`. Chứng minh phản chứng có cấu trúc:
 
 \[
-(\neg T\rightarrow\bot)\rightarrow T.
+\Gamma,\;\neg Q\;\vdash\;\bot
+\qquad\Longrightarrow\qquad
+\Gamma\;\vdash\;Q.
 \]
 
-Điểm quyết định là **mâu thuẫn phải được suy ra hợp lệ**. Một phép biến đổi sai cũng có thể tạo ra điều vô lý, nhưng điều đó chỉ cho thấy lập luận có lỗi, không chứng minh được \(T\).
+Trong đó:
 
-Trong một số hệ logic khác, bước từ phủ định kép sang khẳng định cần được xem xét riêng. Bài này sử dụng logic cổ điển, là phạm vi thông thường của các chứng minh toán học nhập môn đang xét.
+- `¬Q` là phủ định của kết luận Q.
+- `⊥` là ký hiệu biểu diễn mâu thuẫn, tức một điều không thể đúng trong hệ tiên đề đang sử dụng.
+- `⊢` biểu thị rằng kết luận ở bên phải được suy ra bằng một chuỗi lập luận hợp lệ từ các giả thiết ở bên trái.
 
-## 2. Với mệnh đề điều kiện, phải giữ giả thiết và phủ định kết luận
+Mâu thuẫn có thể xuất hiện dưới dạng `P ∧ ¬P`, hai kết quả trái ngược như `a < b` và `a ≥ b`, một số vừa chẵn vừa lẻ, hoặc một đẳng thức không thể đúng như `0 = 1` trong số học thông thường.
 
-Giả sử mục tiêu là:
+### Các bước thực hiện
 
-\[
-P\rightarrow Q.
-\]
+1. **Nêu rõ điều cần chứng minh:** viết kết luận thành một mệnh đề Q.
+2. **Phủ định kết luận:** xác định chính xác `¬Q`, chú ý đến lượng từ và điều kiện của mệnh đề.
+3. **Giả sử phủ định đúng:** tạm thêm `¬Q` vào các giả thiết đã cho.
+4. **Suy luận:** dùng định nghĩa, giả thiết, định lý đã biết và phép biến đổi hợp lệ để phát triển hệ quả.
+5. **Chỉ ra mâu thuẫn:** nêu rõ hai điều không thể đồng thời đúng hoặc kết quả trái với giả thiết đã được chấp nhận.
+6. **Kết luận:** giả thiết `¬Q` không thể đúng; do đó Q đúng.
 
-Phủ định của toàn bộ phát biểu là:
+Điểm quan trọng là phải chỉ ra được mâu thuẫn cụ thể. Cảm giác rằng giả thiết “có vẻ vô lý” chưa phải là một chứng minh.
 
-\[
-\neg(P\rightarrow Q)\equiv P\land\neg Q.
-\]
+## 2. Phủ định đúng mệnh đề cần chứng minh
 
-Vì thế, để phản chứng, ta giả sử đồng thời:
+Một lỗi thường gặp là phủ định sai kết luận. Trước khi bắt đầu phản chứng, hãy xác định cấu trúc logic của mệnh đề.
 
-- \(P\) đúng: giữ lại điều kiện của đề bài.
-- \(Q\) sai: phủ định điều cần suy ra.
-
-Rồi từ hai điều đó suy ra mâu thuẫn.
-
-Ví dụ, để chứng minh “Nếu \(n\) là số nguyên chẵn thì \(n^2\) chẵn”, giả sử \(n\) chẵn nhưng \(n^2\) không chẵn. Từ \(n=2k\) với \(k\in\mathbb Z\), suy ra \(n^2=2(2k^2)\), nên \(n^2\) chẵn. Điều này mâu thuẫn với giả sử \(n^2\) không chẵn.
-
-Không nên bắt đầu bằng việc giả sử “\(n\) không chẵn” rồi xem đó là phủ định của cả mệnh đề điều kiện. Đầu vào không thỏa tiền đề không phải trường hợp vi phạm một khẳng định dạng “nếu… thì…”.
-
-## 3. Phủ định đúng phát biểu có lượng từ
-
-Một phản chứng có thể đi sai ngay từ câu mở đầu nếu phủ định sai mục tiêu.
-
-| Điều cần chứng minh | Giả sử dùng để phản chứng |
+| Kết luận cần chứng minh | Phủ định cần giả sử |
 |---|---|
-| \(\forall x\in D,\ P(x)\) | Có \(a\in D\) sao cho \(\neg P(a)\) |
-| \(\exists x\in D,\ P(x)\) | \(\forall x\in D,\ \neg P(x)\) |
-| Không tồn tại \(x\in D\) thỏa \(P(x)\) | Tồn tại \(a\in D\) thỏa \(P(a)\) |
-| \(\forall x\in A,\exists y\in B,\ R(x,y)\) | Có \(a\in A\) sao cho mọi \(y\in B\) đều không thỏa \(R(a,y)\) |
-| Có nhiều nhất một đối tượng thỏa \(P\) | Có hai đối tượng khác nhau cùng thỏa \(P\) |
+| `Q` | `¬Q` |
+| `P ⇒ Q` | `P ∧ ¬Q` (phủ định của kéo theo) |
+| `∀x∈D, P(x)` | `∃x∈D, ¬P(x)` |
+| `∃x∈D, P(x)` | `∀x∈D, ¬P(x)` |
+| `¬∃x∈D, P(x)` | `∃x∈D, P(x)` |
+| `∃!x∈D, P(x)` | Không tồn tại duy nhất: không có nghiệm hoặc có ít nhất hai nghiệm phân biệt |
 
-Hai quy tắc cơ bản là:
+Hai quy tắc phủ định lượng từ đặc biệt quan trọng:
 
 \[
-\neg(\forall x\in D,\ P(x))
-\equiv
-\exists x\in D,\ \neg P(x),
+\neg\forall x\in D\;P(x)
+\;\equiv\;
+\exists x\in D\;\neg P(x),
 \]
 
 \[
-\neg(\exists x\in D,\ P(x))
-\equiv
-\forall x\in D,\ \neg P(x).
+\neg\exists x\in D\;P(x)
+\;\equiv\;
+\forall x\in D\;\neg P(x).
 \]
 
-Thứ tự các lượng từ được giữ nguyên khi đưa phủ định vào trong; mỗi lượng từ đổi loại. Ví dụ:
+Ví dụ, phủ định của câu “mọi số nguyên n đều có `n² ≥ 0`” là “tồn tại một số nguyên n sao cho `n² < 0`”. Không phải “mọi số nguyên n đều có `n² < 0`”.
+
+Với kết luận “tồn tại duy nhất x thỏa P(x)”, phủ định có hai khả năng: không có đối tượng nào thỏa P, hoặc có ít nhất hai đối tượng phân biệt cùng thỏa P. Do đó:
 
 \[
-\neg\bigl(\forall x\in A,\exists y\in B,\ R(x,y)\bigr)
-\equiv
-\exists x\in A,\forall y\in B,\neg R(x,y).
+\neg\exists!x\;P(x)
+\;\equiv\;
+\big(\forall x\;\neg P(x)\big)
+\;\lor\;
+\exists x\exists y\;\big(P(x)\land P(y)\land x\ne y\big).
 \]
 
-Với phát biểu “có đúng một”, phủ định có hai khả năng: không có đối tượng nào, hoặc có ít nhất hai đối tượng khác nhau. Vì vậy, nếu muốn chứng minh đúng một, thường nên tách phần tồn tại và phần duy nhất; phản chứng có thể được dùng riêng cho phần duy nhất.
+Viết đúng phủ định giúp ta chọn được giả thiết tạm thời có ý nghĩa và tránh chứng minh một mệnh đề khác với đề bài.
 
-## 4. Một quy trình thực hành
+## 3. Ví dụ đơn giản: không có số nguyên lớn nhất
 
-Có thể tổ chức phản chứng theo năm bước.
+Ta chứng minh không tồn tại số nguyên lớn nhất.
 
-1. **Viết rõ mục tiêu và miền xét.** Xác định điều kiện nào là giả thiết cố định của bài.
-2. **Phủ định đúng mục tiêu.** Với một mệnh đề điều kiện, giữ tiền đề và phủ định hậu quả.
-3. **Khai triển giả sử thành dữ kiện dùng được.** Đặt tên nhân chứng, viết định nghĩa, ghi các giới hạn của đối tượng.
-4. **Suy luận đến một mâu thuẫn cụ thể.** Nêu rõ hai điều không thể đồng thời đúng.
-5. **Đóng giả sử tạm thời.** Kết luận rằng phủ định bị loại bỏ, nên mục tiêu ban đầu đúng.
-
-Khi tìm hướng giải, có thể làm việc nháp từ nhiều phía. Trong bản chứng minh cuối, cần thể hiện rõ dữ kiện nào đã được phép dùng và mâu thuẫn được suy ra bằng cách nào.
-
-## 5. Ví dụ 1: Không có số thực dương nhỏ nhất
-
-**Mệnh đề.** Tập số thực dương không có phần tử nhỏ nhất.
-
-**Chứng minh.** Giả sử ngược lại rằng có một số thực dương nhỏ nhất, gọi là \(a\). Khi đó:
+**Mệnh đề:** Với mọi số nguyên `n`, tồn tại một số nguyên lớn hơn n.
 
 \[
-a>0
-\quad\text{và}\quad
-\forall x\in\mathbb R,\ x>0\rightarrow a\le x.
+\forall n\in\mathbb{Z}\;\exists m\in\mathbb{Z}\;(m>n).
 \]
 
-Xét \(b=a/2\). Vì \(a>0\), ta có:
+**Chứng minh bằng phản chứng:** Giả sử kết luận sai. Khi đó tồn tại một số nguyên `N` là số nguyên lớn nhất, nghĩa là:
 
 \[
-0<b<a.
+\forall m\in\mathbb{Z},\quad m\le N.
 \]
 
-Do \(b\) là số thực dương, tính nhỏ nhất của \(a\) đòi hỏi \(a\le b\). Nhưng ta vừa có \(b<a\), mâu thuẫn.
+Nhưng `N+1` cũng là số nguyên và `N+1>N`. Điều này trái với giả thiết rằng mọi số nguyên đều không lớn hơn N. Ta có mâu thuẫn. Vậy không có số nguyên lớn nhất. `□`
 
-Vậy không tồn tại số thực dương nhỏ nhất. \(\square\)
+Ví dụ này cho thấy cách dùng phản chứng với mệnh đề phủ định một câu phổ quát: ta giả sử có một đối tượng vi phạm kết luận tổng quát, rồi tạo ra một đối tượng còn lớn hơn nó.
 
-### Vì sao miền quan trọng?
+## 4. Ví dụ kinh điển: căn bậc hai của 2 là số vô tỉ
 
-Chứng minh này không áp dụng nguyên vẹn cho tập số nguyên dương. Nếu \(a=1\), số \(a/2\) không phải số nguyên dương, nên không nằm trong miền để phản bác tính nhỏ nhất. Tập số nguyên dương thực sự có phần tử nhỏ nhất là 1.
+Ta chứng minh `√2` không phải số hữu tỉ. Một số hữu tỉ có thể viết dưới dạng phân số `p/q`, trong đó p, q là số nguyên, `q ≠ 0`. Ta luôn có thể rút gọn phân số để `p` và `q` nguyên tố cùng nhau.
 
-Đối tượng tạo ra trong phản chứng phải thuộc đúng miền. Việc tìm một giá trị nhỏ hơn nhưng nằm ngoài miền chưa tạo thành mâu thuẫn.
+**Mệnh đề:** `√2` là số vô tỉ.
 
-## 6. Ví dụ 2: Căn bậc hai của 2 là số vô tỉ
-
-**Mệnh đề.** \(\sqrt2\notin\mathbb Q\).
-
-Một số hữu tỉ có thể viết dưới dạng \(p/q\), trong đó \(p,q\in\mathbb Z\), \(q\ne0\). Có thể rút gọn để tử và mẫu không có ước chung lớn hơn 1; chọn thêm \(q>0\).
-
-### 6.1. Bổ đề về tính chẵn
-
-Nếu bình phương của một số nguyên là chẵn thì số nguyên đó chẵn.
-
-Để thấy điều này, nếu một số nguyên \(r\) lẻ thì \(r=2k+1\) với \(k\in\mathbb Z\), và:
+**Chứng minh bằng phản chứng:** Giả sử ngược lại rằng `√2` là số hữu tỉ. Khi đó tồn tại hai số nguyên p, q sao cho:
 
 \[
-r^2=(2k+1)^2=4k^2+4k+1=2(2k^2+2k)+1,
+\sqrt{2}=\frac{p}{q},\qquad q\ne 0,
 \]
 
-nên \(r^2\) lẻ. Do mỗi số nguyên hoặc chẵn hoặc lẻ, \(r^2\) chẵn không thể xảy ra khi \(r\) lẻ. Vậy \(r\) chẵn.
-
-Bổ đề này được giải thích trước để tránh dùng một tính chất chưa có căn cứ trong chứng minh chính.
-
-### 6.2. Chứng minh chính
-
-Giả sử ngược lại rằng \(\sqrt2\) là số hữu tỉ. Khi đó có thể viết:
-
-\[
-\sqrt2=\frac pq,
-\qquad p,q\in\mathbb Z,
-\qquad q>0,
-\qquad \gcd(p,q)=1.
-\]
-
-Bình phương hai vế rồi nhân với \(q^2\), ta được:
+và phân số đã được rút gọn, tức là `gcd(p,q)=1`. Bình phương hai vế:
 
 \[
 p^2=2q^2.
 \]
 
-Do đó \(p^2\) chẵn, nên theo bổ đề, \(p\) chẵn. Viết \(p=2k\) với \(k\in\mathbb Z\). Thay vào đẳng thức:
+Vì `p²` bằng hai lần một số nguyên nên `p²` chẵn. Nếu p lẻ thì có dạng `p=2k+1`; khi đó:
 
 \[
-4k^2=2q^2,
+p^2=(2k+1)^2=4k^2+4k+1=2(2k^2+2k)+1,
 \]
 
-suy ra:
+đây là số lẻ. Vì vậy p phải chẵn. Đặt `p=2k`. Thay vào đẳng thức trên:
 
 \[
+4k^2=2q^2
+\quad\Longrightarrow\quad
 q^2=2k^2.
 \]
 
-Vậy \(q^2\) chẵn và \(q\) chẵn. Cả \(p\) và \(q\) đều chia hết cho 2, trái với \(\gcd(p,q)=1\).
+Lập luận tương tự cho thấy `q²` chẵn nên q cũng chẵn. Như vậy cả p và q đều chia hết cho 2, trái với điều kiện `gcd(p,q)=1` rằng phân số đã rút gọn.
 
-Giả sử \(\sqrt2\in\mathbb Q\) dẫn đến mâu thuẫn, nên \(\sqrt2\) là số vô tỉ. \(\square\)
+Giả thiết `√2` là số hữu tỉ dẫn đến mâu thuẫn. Do đó `√2` là số vô tỉ. `□`
 
-### 6.3. Điểm làm chứng minh khép kín
+Trong chứng minh này, mâu thuẫn không nằm ở riêng đẳng thức `p²=2q²`; đẳng thức đó hoàn toàn có thể đúng với một số nguyên p, q. Mâu thuẫn xuất hiện khi ta đồng thời yêu cầu phân số đã tối giản và chứng minh được cả tử lẫn mẫu đều chẵn.
 
-Không phải việc “tử và mẫu đều chẵn” tự nó luôn vô lý. Chẳng hạn, phân số \(2/4\) có cả tử và mẫu chẵn hoàn toàn hợp lệ. Mâu thuẫn chỉ xuất hiện vì ta đã chọn biểu diễn **tối giản** ngay từ đầu.
+## 5. Ví dụ: có vô hạn số nguyên tố
 
-Ngoài ra, bổ đề về tính chẵn được áp dụng cho các số nguyên \(p,q\), đúng miền của bổ đề. Từng điều kiện ban đầu đều có vai trò trong chuỗi suy luận.
+Phản chứng cũng hữu ích khi chứng minh một tập hợp không thể hữu hạn.
 
-## 7. Ví dụ 3: Có vô hạn số nguyên tố
+**Mệnh đề:** Có vô hạn số nguyên tố.
 
-**Mệnh đề.** Tập các số nguyên tố là vô hạn.
-
-Ta dùng tính chất: mọi số nguyên \(N>1\) có ít nhất một ước nguyên tố. Có thể giải thích ngắn gọn bằng cách chọn ước nhỏ nhất \(d>1\) của \(N\). Nếu \(d\) hợp số, nó có một ước nằm nghiêm ngặt giữa 1 và \(d\), cũng là ước của \(N\), trái với cách chọn \(d\). Do đó \(d\) nguyên tố.
-
-**Chứng minh.** Giả sử chỉ có hữu hạn số nguyên tố, liệt kê đầy đủ là:
+**Chứng minh bằng phản chứng:** Giả sử chỉ có hữu hạn số nguyên tố. Liệt kê tất cả chúng là:
 
 \[
-p_1,p_2,\ldots,p_k.
+p_1,p_2,\ldots,p_n.
 \]
 
-Vì 2 là số nguyên tố, danh sách không rỗng. Xét số nguyên:
+Xét số nguyên:
 
 \[
-N=p_1p_2\cdots p_k+1.
+N=p_1p_2\cdots p_n+1.
 \]
 
-Ta có \(N>1\), nên \(N\) có một ước nguyên tố \(q\). Theo giả sử danh sách đã đầy đủ, \(q\) phải bằng một \(p_i\) nào đó. Khi ấy \(q\) chia hết tích \(p_1p_2\cdots p_k\), đồng thời chia hết \(N\). Vì vậy \(q\) phải chia hết hiệu:
+Vì `N>1`, N có ít nhất một ước nguyên tố, gọi là q. Theo giả thiết, q phải nằm trong danh sách `p_1,...,p_n`. Do đó q chia hết tích `p_1p_2...p_n`.
+
+Mặt khác, q cũng chia N. Vì vậy q phải chia hiệu:
 
 \[
-N-p_1p_2\cdots p_k=1.
+N-p_1p_2\cdots p_n=1.
 \]
 
-Điều này không thể xảy ra vì số nguyên tố \(q\ge2\) không chia hết 1. Mâu thuẫn với giả sử có một danh sách hữu hạn chứa mọi số nguyên tố.
+Không có số nguyên tố nào chia hết 1. Mâu thuẫn này cho thấy giả thiết chỉ có hữu hạn số nguyên tố là sai. Vậy có vô hạn số nguyên tố. `□`
 
-Vậy có vô hạn số nguyên tố. \(\square\)
+Điểm cần chú ý: số N được tạo ra không nhất thiết là số nguyên tố. Ta chỉ cần biết N lớn hơn 1 nên có một ước nguyên tố q; ước nguyên tố ấy không thể nằm trong danh sách đã giả sử là đầy đủ.
 
-### Không cần khẳng định N nguyên tố
+## 6. Phản chứng để chứng minh tính duy nhất
 
-Số \(N\) có thể là nguyên tố hoặc hợp số. Chứng minh chỉ cần một ước nguyên tố của \(N\), và chứng minh rằng ước đó không thể nằm trong danh sách ban đầu.
+Muốn chứng minh một đối tượng thỏa điều kiện là duy nhất, ta cần chứng minh không thể có hai đối tượng khác nhau cùng thỏa điều kiện. Phản chứng thường được dùng bằng cách giả sử tồn tại hai nghiệm phân biệt rồi suy ra chúng thực ra bằng nhau.
 
-Đổi bước này thành “\(N\) chắc chắn nguyên tố” là thêm một khẳng định không được bảo đảm. Tính đúng của một chứng minh phụ thuộc vào điều nó thực sự cần và đã lập luận được, không phụ thuộc vào việc kết quả cuối cùng vốn là một định lý đúng.
-
-## 8. Ví dụ 4: Không thể gán mã khác nhau khi thiếu mã
-
-Giả sử có \(n+1\) đối tượng cần được gán mã, nhưng chỉ có \(n\) mã, với \(n\) là số nguyên không âm. Mỗi đối tượng phải nhận đúng một mã.
-
-**Mệnh đề.** Không thể gán sao cho mọi đối tượng đều có mã khác nhau.
-
-Đây là một dạng của nguyên lý Dirichlet, còn gọi là nguyên lý chuồng bồ câu.
-
-**Chứng minh.** Giả sử có cách gán mã mà không có hai đối tượng khác nhau nhận cùng mã. Khi đó mỗi mã được dùng cho nhiều nhất một đối tượng. Vì có \(n\) mã, tổng số đối tượng được gán mã nhiều nhất là \(n\).
-
-Nhưng giả thiết yêu cầu gán mã cho toàn bộ \(n+1\) đối tượng, nên phải có:
+Giả sử cần chứng minh phương trình:
 
 \[
-n+1\le n,
+2x+3=7
 \]
 
-mâu thuẫn. Vậy phải có hai đối tượng khác nhau nhận cùng mã, hoặc không thể hoàn thành việc gán theo yêu cầu. \(\square\)
+có nhiều nhất một nghiệm thực.
 
-Trong phần mềm, lập luận này giúp nhận diện giới hạn của không gian định danh, số trạng thái hoặc số ô lưu trữ. Điều kiện “mỗi đối tượng nhận đúng một mã” và “chỉ có \(n\) mã” phải được giữ rõ; thay đổi một trong hai sẽ thay đổi kết luận.
-
-Với \(n=0\), không có mã để gán cho một đối tượng, nên yêu cầu đã không thể thực hiện. Trường hợp này phù hợp với kết luận, dù không có một phép gán hoàn chỉnh nào để xét va chạm.
-
-## 9. Dùng phản chứng để chứng minh một bước của thuật toán
-
-Xét tìm kiếm nhị phân trên mảng số nguyên được sắp xếp không giảm:
+**Chứng minh:** Giả sử có hai nghiệm thực x và y khác nhau. Vì cả hai đều là nghiệm nên:
 
 \[
-a[0]\le a[1]\le\cdots\le a[n-1].
+2x+3=7,\qquad 2y+3=7.
 \]
 
-Giả sử khoảng đang xét là \([L,R]\), chọn chỉ số giữa \(m\) với \(L\le m\le R\), và thấy:
+Lấy hai đẳng thức trừ nhau, ta được `2x-2y=0`, suy ra `x=y`. Điều này trái với giả thiết `x≠y`. Vậy phương trình có nhiều nhất một nghiệm.
 
-\[
-a[m]<target.
-\]
+Để kết luận phương trình có **đúng một** nghiệm, còn phải chứng minh tồn tại nghiệm. Thay `x=2` vào phương trình cho `2·2+3=7`, nên x=2 là nghiệm. Kết hợp tồn tại và duy nhất, phương trình có đúng một nghiệm thực.
 
-Thuật toán loại các vị trí từ \(L\) đến \(m\). Vì sao việc loại này an toàn?
+Mẫu lập luận tổng quát để chứng minh tính duy nhất của nghiệm là:
 
-**Lập luận phản chứng.** Giả sử có một chỉ số \(j\) với \(L\le j\le m\) và \(a[j]=target\). Do mảng sắp xếp không giảm và \(j\le m\), ta có:
+1. Giả sử x và y đều thỏa mãn điều kiện P.
+2. Giả sử thêm `x≠y` (phủ định của tính duy nhất).
+3. Dùng P(x), P(y) và các giả thiết để suy ra `x=y`.
+4. Mâu thuẫn với `x≠y`, nên không thể có hai nghiệm phân biệt.
 
-\[
-a[j]\le a[m]<target.
-\]
+## 7. Phản chứng và chứng minh phản đảo khác nhau thế nào?
 
-Nhưng \(a[j]=target\), nên suy ra \(target<target\), mâu thuẫn. Vậy không có vị trí nào trong đoạn bị loại chứa giá trị cần tìm.
+Hai phương pháp này thường bị nhầm vì đều sử dụng phủ định của một mệnh đề. Tuy nhiên, mục tiêu và cấu trúc suy luận khác nhau.
 
-Nhánh \(a[m]>target\) được lập luận tương tự cho đoạn từ \(m\) đến \(R\).
+Giả sử cần chứng minh `P ⇒ Q`:
 
-Phản chứng ở đây hoàn thành một nghĩa vụ: chứng minh việc loại một đoạn không bỏ sót nghiệm. Để chứng minh toàn bộ tìm kiếm nhị phân, còn phải kiểm tra bất biến của khoảng tìm kiếm, chỉ số hợp lệ, các đường trả về và sự kết thúc. Một bước loại đoạn đúng chưa tự bao trùm toàn bộ thuật toán.
-
-Nếu bỏ giả thiết mảng đã sắp xếp, bất đẳng thức \(a[j]\le a[m]\) không còn được bảo đảm. Khi đó chứng minh không dùng được và việc loại đoạn có thể sai.
-
-## 10. Dùng phản chứng để lập luận về giới hạn thuật toán
-
-Phản chứng không chỉ chứng minh một chương trình đúng; nó còn có thể chứng minh một công việc không thể được bảo đảm với quá ít thông tin.
-
-### 10.1. Mô hình bài toán
-
-Xét một thuật toán xác định có nhiệm vụ trả lời liệu mảng độ dài \(n\ge1\) có chứa số 0 hay không. Giả sử:
-
-- Mảng không có thông tin thứ tự hoặc tóm tắt bổ sung.
-- Các phần tử có thể là 0 hoặc 1.
-- Thuật toán chỉ biết giá trị phần tử bằng cách đọc vị trí đó.
-- Thuật toán phải trả lời đúng với mọi mảng trong miền.
-
-Cần chứng minh: trong trường hợp xấu nhất, thuật toán phải đọc ít nhất \(n\) vị trí. Điều đó tạo một cận dưới tuyến tính theo số lần đọc phần tử.
-
-### 10.2. Giả sử có cách tránh đọc một vị trí
-
-Chạy thuật toán trên mảng toàn số 1. Vì thuật toán đúng, nó phải kết luận không có số 0.
-
-Giả sử thuật toán kết luận như vậy mà chưa đọc hết \(n\) vị trí. Chọn một vị trí chưa đọc, gọi là \(j\). Tạo mảng khác giống mảng ban đầu ở mọi vị trí, trừ:
-
-\[
-a[j]=0.
-\]
-
-Trên mảng mới, mọi giá trị thuật toán đã đọc trong lần chạy trước vẫn là 1. Vì thuật toán xác định và nhận cùng thông tin qua từng bước, nó thực hiện cùng các lựa chọn đọc và trả về cùng kết quả như trước. Đặc biệt, nó vẫn không đọc vị trí \(j\).
-
-Nhưng mảng mới có số 0. Kết quả “không có số 0” sai, mâu thuẫn với yêu cầu thuật toán đúng trên mọi mảng.
-
-Vậy trên mảng toàn số 1, thuật toán phải đọc mọi vị trí trước khi kết luận. Do đó trường hợp xấu nhất cần ít nhất \(n\) lần đọc vị trí khác nhau. \(\square\)
-
-### 10.3. Điều gì tạo ra mâu thuẫn?
-
-Hai đầu vào khác nhau về đáp án đúng nhưng không khác nhau về những gì thuật toán đã quan sát. Nếu thuật toán dừng quá sớm, nó không có đủ thông tin để phân biệt hai đầu vào và sẽ sai ở ít nhất một đầu vào.
-
-Kết luận phụ thuộc vào mô hình. Nếu có chỉ mục, dữ liệu tóm tắt đã được tính trước hoặc một điều kiện đặc biệt về đầu vào, có thể xuất hiện cách giải khác. Lập luận không được tự mở rộng sang các bài toán có nguồn thông tin bổ sung.
-
-## 11. Phản chứng, phản đảo và phản ví dụ khác nhau thế nào?
-
-### 11.1. Phản chứng
-
-Để chứng minh \(P\rightarrow Q\), giả sử \(P\land\neg Q\), rồi suy ra mâu thuẫn.
-
-Điểm cuối của lập luận là một cặp dữ kiện không thể cùng đúng hoặc một điều bất khả khác.
-
-### 11.2. Phản đảo
-
-Để chứng minh \(P\rightarrow Q\), có thể chứng minh mệnh đề tương đương:
-
-\[
-\neg Q\rightarrow\neg P.
-\]
-
-Ta bắt đầu từ \(\neg Q\) và đi đến \(\neg P\). Không nhất thiết phải thêm giả thiết \(P\) và trình bày một mâu thuẫn riêng.
-
-Ví dụ, để chứng minh “\(n^2\) chẵn thì \(n\) chẵn”, có thể chứng minh “\(n\) lẻ thì \(n^2\) lẻ”. Đây là phản đảo. Cũng có thể trình bày bằng phản chứng: giả sử \(n^2\) chẵn và \(n\) lẻ, rồi suy ra \(n^2\) vừa chẵn vừa lẻ.
-
-Hai phương pháp có thể dùng chung phép biến đổi, nhưng cách tổ chức giả thiết và mục tiêu khác nhau.
-
-### 11.3. Phản ví dụ
-
-Để bác bỏ \(\forall x\in D,\ P(x)\), chỉ cần chỉ ra một \(a\in D\) làm \(P(a)\) sai. Đây là chứng minh rằng khẳng định phổ quát sai, không phải chứng minh nó đúng bằng phản chứng.
-
-Ví dụ, câu “mọi số nguyên tố đều lẻ” bị bác bỏ bởi số 2. Không cần giả sử ngược lại để chứng minh một định lý đúng ở đây; chính câu đã cho là sai.
-
-### 11.4. Chứng minh một phủ định
-
-Muốn chứng minh \(\neg P\), ta có thể giả sử \(P\) rồi suy ra mâu thuẫn. Cấu trúc này thường được gọi là phản chứng trong trình bày nhập môn. Về mặt logic, nó cũng trực tiếp thể hiện nội dung “\(P\) dẫn đến điều không thể xảy ra”.
-
-Nhận biết mục tiêu cụ thể giúp tránh nhầm việc “giả sử \(P\)” đang phục vụ chứng minh \(P\), \(\neg P\) hay một mệnh đề điều kiện.
-
-## 12. Thế nào là một mâu thuẫn đủ rõ?
-
-Các dạng thường gặp gồm:
-
-| Dữ kiện đang có | Kết quả suy ra | Mâu thuẫn |
+| Phương pháp | Giả thiết bắt đầu | Việc cần suy ra |
 |---|---|---|
-| \(x>0\) | \(x\le0\) | Hai điều kiện loại trừ nhau |
-| \(a\) nhỏ nhất trong \(D\) | Có \(b\in D\), \(b<a\) | Vi phạm định nghĩa nhỏ nhất |
-| \(p/q\) tối giản | \(p,q\) cùng chia hết cho 2 | Vi phạm tính tối giản |
-| Danh sách chứa mọi phần tử cần xét | Tạo được phần tử cần xét nằm ngoài danh sách | Vi phạm tính đầy đủ |
-| Thuật toán đúng trên mọi đầu vào | Có đầu vào hợp lệ mà thuật toán trả lời sai | Vi phạm giả thiết đúng đắn |
+| Trực tiếp | P | Q |
+| Phản đảo | `¬Q` | `¬P` |
+| Phản chứng | P và `¬Q` | Mâu thuẫn `⊥` |
 
-“Không hợp lý”, “khó tin” hoặc “không tìm được ví dụ” chưa phải mâu thuẫn toán học. Cần chỉ ra chính xác điều kiện nào không thể đồng thời được thỏa mãn.
+**Chứng minh phản đảo** chứng minh mệnh đề tương đương về logic: `¬Q ⇒ ¬P`. Không cần giả sử đồng thời P. **Chứng minh phản chứng** giả sử cả P (điều kiện của kéo theo) và `¬Q` (phủ định kết luận), rồi chứng minh hai giả thiết đó không thể đồng thời đúng.
 
-Trong một miền khác, cùng một ký hiệu có thể có quy tắc khác. Chẳng hạn, suy luận dùng thứ tự của số thực cần được thực hiện trong miền có thứ tự thích hợp. Không nên dựa vào trực giác ngoài mô hình đã chọn.
+Ví dụ, mệnh đề “nếu n² chẵn thì n chẵn” có thể chứng minh bằng phản đảo:
 
-## 13. Những lỗi thường gặp
+- Giả sử n lẻ, tức `n=2k+1`.
+- Khi đó `n²=4k²+4k+1` là số lẻ.
+- Vậy nếu n² chẵn thì n không thể lẻ; do đó n chẵn.
 
-### 13.1. Phủ định quá mạnh
+Nếu dùng phản chứng, ta giả sử `n²` chẵn nhưng n lẻ, rồi khai triển n² để thấy nó vừa chẵn theo giả thiết vừa lẻ theo phép tính. Cả hai cách đều hợp lệ; hãy chọn cách làm cho lập luận rõ nhất.
 
-Phủ định của “mọi phần tử có tính chất \(P\)” là “có ít nhất một phần tử không có \(P\)”, không phải “mọi phần tử đều không có \(P\)”. Nếu giả sử điều mạnh hơn mức phủ định thật sự, mâu thuẫn thu được có thể chỉ bác bỏ giả sử mạnh ấy.
+## 8. Dùng phản chứng với các lượng từ
 
-### 13.2. Dùng kết luận cần chứng minh làm dữ kiện
+Phản chứng đặc biệt hữu ích khi phủ định của kết luận tạo ra một đối tượng cụ thể để ta phân tích.
 
-Trong chứng minh \(\sqrt2\) vô tỉ, không được dùng ngay câu “\(\sqrt2\) không thể viết thành phân số” để tạo mâu thuẫn với giả sử hữu tỉ. Đó chính là điều cần chứng minh, nên lập luận sẽ vòng tròn.
+### Chứng minh mệnh đề phổ quát
 
-Cần suy ra mâu thuẫn từ tính nguyên, phương trình, tính chẵn và điều kiện tối giản như ở chứng minh đầy đủ.
+Để chứng minh `∀x∈D P(x)`, giả sử phủ định:
 
-### 13.3. Tạo mâu thuẫn bằng phép biến đổi không hợp lệ
+\[
+\exists x\in D\;\neg P(x).
+\]
 
-Chia cho 0, khử một biểu thức chưa biết khác 0 hoặc đảo chiều bất đẳng thức sai có thể tạo ra \(0=1\). Mâu thuẫn đó không có giá trị vì chuỗi suy luận đã hỏng trước khi đến đích.
+Chọn một phần tử `x₀` thỏa `¬P(x₀)` và dùng giả thiết để suy ra mâu thuẫn. Khi không thể tồn tại phản ví dụ, mệnh đề P đúng với mọi x trong D.
 
-### 13.4. Quên một giả thiết cần thiết
+### Chứng minh không tồn tại đối tượng
 
-Trong ví dụ căn bậc hai của 2, nếu không chọn phân số tối giản, việc tử và mẫu cùng chẵn không gây mâu thuẫn. Trong ví dụ tìm kiếm nhị phân, nếu không có thứ tự mảng, không thể so sánh phần tử ở bên trái với phần tử giữa.
+Để chứng minh `¬∃x∈D P(x)`, giả sử có một `x₀∈D` thỏa P(x₀). Từ đặc điểm của x₀ và các giả thiết, suy ra điều bất khả thi. Khi đó không có đối tượng nào thỏa P.
 
-Một giả thiết cần được nêu trước khi sử dụng, không bổ sung sau khi đã thấy chứng minh thiếu căn cứ.
+### Chứng minh tồn tại
 
-### 13.5. Chưa tìm được mâu thuẫn nhưng vẫn kết luận
+Để chứng minh `∃x∈D P(x)` bằng phản chứng trong logic cổ điển, giả sử không có đối tượng nào thỏa P:
 
-Nếu giả sử phủ định rồi suy luận một lúc mà không thấy vô lý, chưa thể kết luận phát biểu đúng hoặc sai. Có thể cần một ý tưởng khác, cần bổ đề, hoặc phát biểu ban đầu thực sự sai.
+\[
+\forall x\in D\;\neg P(x).
+\]
 
-Phản chứng là một nghĩa vụ suy luận, không phải một nghi thức chỉ cần mở đầu bằng “giả sử ngược lại”.
+Nếu giả thiết này dẫn đến mâu thuẫn, ta kết luận phải tồn tại ít nhất một đối tượng thỏa P. Cách chứng minh này có thể xác lập sự tồn tại mà không trực tiếp chỉ ra đối tượng cụ thể. Nếu bài toán yêu cầu xây dựng hoặc tính ra một nghiệm, nên cung cấp nghiệm tường minh khi có thể.
 
-### 13.6. Không xác định giả sử nào bị bác bỏ
+### Chứng minh tồn tại duy nhất
 
-Khi mâu thuẫn được suy ra từ giả thiết bài toán, các định lý hợp lệ và giả sử tạm thời \(\neg T\), ta loại bỏ \(\neg T\). Nếu còn đưa vào một giả sử tùy tiện không được bảo đảm, mâu thuẫn chưa nhất thiết bác bỏ \(\neg T\) riêng lẻ.
+Để chứng minh `∃!x∈D P(x)`, thường tách thành hai phần:
 
-Ví dụ, từ “\(x>0\)” và giả sử thêm “\(x<0\)” ta dễ suy ra mâu thuẫn, nhưng điều đó chỉ cho thấy hai giả sử không thể cùng đúng. Không thể dùng một giả sử thêm tùy ý để chứng minh bất kỳ mục tiêu nào mình muốn.
+- **Tồn tại:** tìm một đối tượng `x₀∈D` thỏa P(x₀), có thể dùng phản chứng nếu phù hợp.
+- **Duy nhất:** giả sử có hai đối tượng x, y cùng thỏa P và `x≠y`; suy ra mâu thuẫn.
 
-## 14. Khi nào nên thử phản chứng?
+Không được chỉ chứng minh phần duy nhất rồi kết luận có đúng một đối tượng, vì “nhiều nhất một” vẫn cho phép không có đối tượng nào.
 
-Phản chứng thường thuận lợi khi:
+## 9. Ứng dụng trong khoa học máy tính
 
-- Phủ định của kết luận cung cấp một đối tượng cụ thể để phân tích, như một phản ví dụ, một phần tử nhỏ nhất hoặc một danh sách hữu hạn.
-- Có một tính chất cực trị hoặc tối giản dễ bị phá vỡ bằng cách tạo một đối tượng tốt hơn.
-- Cần chứng minh không thể tồn tại một cấu hình thỏa tất cả điều kiện.
-- Cần chứng minh một thuật toán không thể luôn đúng nếu dùng quá ít thông tin.
-- Lập luận trực tiếp khó bắt đầu, nhưng giả sử thất bại làm xuất hiện các ràng buộc mạnh.
+Trong khoa học máy tính, nhiều lập luận có dạng “không thể có trạng thái như vậy”, “không thể có hai kết quả khác nhau” hoặc “không tồn tại đầu vào vi phạm tính chất”. Đây là những tình huống tự nhiên để dùng phản chứng.
 
-Nếu đã có một lập luận trực tiếp ngắn, rõ và đầy đủ, có thể dùng lập luận đó. Chẳng hạn, tính chẵn của tổng hai số chẵn đi ngay từ định nghĩa; bọc thêm một giả sử phản chứng không tạo thêm nội dung cần thiết.
+### Kiểm tra tính nhất quán của ràng buộc
 
-## 15. Bài tập có lời giải
+Giả sử hệ thống yêu cầu một tài khoản vừa phải đang hoạt động (`Active(u)`) vừa không được hoạt động (`¬Active(u)`). Để chứng minh không có tài khoản nào thỏa đồng thời hai điều kiện, giả sử tồn tại u như vậy. Khi đó ta có `Active(u) ∧ ¬Active(u)`, là mâu thuẫn. Điều này cho thấy tập điều kiện không thể đồng thời thỏa mãn.
 
-### Bài 1: Không có số nguyên lớn nhất
+Trong mô hình hóa dữ liệu, cách làm tương tự giúp chứng minh một tập ràng buộc không có nghiệm. Cần phân biệt việc phát hiện mâu thuẫn trong mô hình với việc khẳng định toàn bộ phần mềm không thể chạy: kết luận chỉ áp dụng cho miền và các điều kiện đã đưa vào mô hình.
 
-Chứng minh tập số nguyên không có phần tử lớn nhất bằng phản chứng.
+### Lập luận về tính đúng đắn của thuật toán
 
-**Lời giải:** Giả sử có số nguyên lớn nhất \(M\). Khi đó \(M+1\in\mathbb Z\) và \(M+1>M\), trái với tính lớn nhất của \(M\). Vậy không có số nguyên lớn nhất.
+Để chứng minh một thuật toán luôn trả kết quả đúng, ta có thể giả sử tồn tại một đầu vào hợp lệ mà thuật toán trả kết quả sai. Sau đó dùng đặc tả, bất biến vòng lặp, cấu trúc dữ liệu và các bước thực thi để suy ra rằng đầu ra vừa phải thỏa điều kiện đúng theo chứng minh, vừa vi phạm điều kiện ấy theo giả thiết. Mâu thuẫn cho thấy không thể có đầu vào phản ví dụ như vậy.
 
-### Bài 2: Tính duy nhất
+Ví dụ về cấu trúc lập luận:
 
-Cho \(a\in\mathbb R\) và \(a\ne0\). Chứng minh phương trình \(ax=b\) có nhiều nhất một nghiệm thực bằng phản chứng.
+1. Giả sử có một đầu vào hợp lệ khiến thuật toán trả về phần tử không phải phần tử cần tìm.
+2. Dùng bất biến để chứng minh phần tử được trả về phải nằm trong tập ứng viên hợp lệ.
+3. Dùng điều kiện kết thúc để chứng minh mọi ứng viên khác đã bị loại trừ hoặc phần tử trả về thỏa đặc tả.
+4. Kết quả này trái với giả thiết rằng thuật toán trả về phần tử sai.
 
-**Lời giải:** Giả sử có hai nghiệm thực khác nhau \(x,y\). Khi đó \(ax=b=ay\), nên \(a(x-y)=0\). Do \(a\ne0\), suy ra \(x-y=0\), tức \(x=y\), mâu thuẫn. Vậy có nhiều nhất một nghiệm.
+Phản chứng không thay thế việc xây dựng bất biến hoặc chứng minh các bước của thuật toán. Nó là cách tổ chức lập luận: giả sử có phản ví dụ rồi loại trừ khả năng đó bằng các thuộc tính đã chứng minh.
 
-Lời giải này chỉ chứng minh duy nhất theo nghĩa nhiều nhất một. Nếu cần đúng một nghiệm, phải thêm tồn tại, chẳng hạn chọn \(x=b/a\) và kiểm tra.
+### Phân biệt chứng minh không tồn tại với chưa tìm thấy
 
-### Bài 3: Phủ định mệnh đề phổ quát
+Một chương trình chạy thử không tìm thấy phản ví dụ chỉ cho thấy chưa phát hiện được trường hợp sai trong những đầu vào đã thử. Để chứng minh không có phản ví dụ, cần một lập luận bao phủ toàn bộ miền đầu vào hoặc một phương pháp xác minh có cơ sở toán học. Phản chứng cung cấp cấu trúc cho lập luận đó khi ta có thể suy ra mâu thuẫn từ giả thiết rằng phản ví dụ tồn tại.
 
-Muốn chứng minh “mọi phần tử của tập \(D\) đều có tính chất \(P\)” bằng phản chứng, một người giả sử “không phần tử nào của \(D\) có \(P\)”. Cách mở đầu đó có đúng không?
+## 10. Những lỗi thường gặp
 
-**Lời giải:** Không phải phủ định chính xác. Cần giả sử tồn tại ít nhất một \(a\in D\) sao cho \(\neg P(a)\). Giả sử không phần tử nào có \(P\) mạnh hơn trong nhiều trường hợp; bác bỏ nó chưa loại được khả năng chỉ một số phần tử không có \(P\).
+- **Phủ định sai kết luận:** đặc biệt dễ xảy ra với mệnh đề chứa `∀`, `∃` hoặc kéo theo. Hãy viết phủ định thành công thức trước khi suy luận.
+- **Quên giữ các giả thiết ban đầu:** trong phản chứng, chỉ phủ định kết luận là giả thiết tạm thời; các giả thiết của đề bài vẫn phải được sử dụng.
+- **Không nêu rõ mâu thuẫn:** cần chỉ ra hai điều trái nhau hoặc một kết quả vi phạm định nghĩa/giả thiết cụ thể.
+- **Dùng một kết quả không được chứng minh:** không thể gọi một bước là “hiển nhiên” nếu nó chính là điều cần chứng minh.
+- **Lập luận vòng quanh:** không được dùng kết luận Q để suy ra mâu thuẫn sau khi giả sử `¬Q`, trừ khi Q đã được chứng minh độc lập.
+- **Đưa thêm giả thiết không có trong đề:** ví dụ tự giả sử một phân số tối giản mà chưa giải thích rằng mọi số hữu tỉ đều có thể viết ở dạng tối giản.
+- **Nhầm phản chứng với phản đảo:** kiểm tra xem ta đang giả sử `P ∧ ¬Q` hay chỉ `¬Q`.
+- **Kết luận quá rộng:** nếu mâu thuẫn chỉ xuất hiện dưới các giả thiết cụ thể, kết luận chỉ áp dụng trong phạm vi đó.
 
-### Bài 4: Tạo một đối tượng cùng miền
+Một chứng minh phản chứng tốt cho người đọc thấy rõ: giả sử điều gì, dùng kết quả nào, mâu thuẫn nằm ở đâu và vì sao mâu thuẫn đó buộc kết luận ban đầu phải đúng.
 
-Một người muốn chứng minh “không có số nguyên dương nhỏ nhất” bằng cách giả sử \(m\) nhỏ nhất rồi lấy \(m/2\). Sai sót ở đâu?
+## 11. Quy trình viết một chứng minh phản chứng
 
-**Lời giải:** \(m/2\) không nhất thiết là số nguyên. Với \(m=1\), giá trị \(1/2\) nằm ngoài miền số nguyên dương. Không có phản bác hợp lệ nào đối với tính nhỏ nhất của 1; phát biểu cần chứng minh thực tế sai.
+Khi trình bày lời giải, có thể dùng mẫu sau:
 
-### Bài 5: Kiểm tra số nguyên tố
+```text
+Ta cần chứng minh: [kết luận Q].
 
-Trong chứng minh có vô hạn số nguyên tố, có cần chứng minh \(p_1p_2\cdots p_k+1\) là số nguyên tố không?
+Giả sử ngược lại rằng [phủ định của Q].
+Từ giả thiết ..., theo định nghĩa/định lý ..., suy ra ...
+Mặt khác, từ ..., ta có ...
+Hai kết quả này mâu thuẫn vì ...
+Vậy giả sử ngược lại là sai. Do đó [kết luận Q] đúng.
+```
 
-**Lời giải:** Không. Chỉ cần số đó lớn hơn 1 nên có một ước nguyên tố. Ước ấy không thể nằm trong danh sách, vì nếu có thì nó chia cả tích lẫn tích cộng 1, nên chia 1, điều không thể xảy ra.
+Trước khi hoàn thành, hãy kiểm tra:
 
-### Bài 6: Phát hiện thiếu giả thiết thuật toán
+1. Phủ định đã đúng về mặt logic chưa?
+2. Các biến và miền xét có được xác định rõ không?
+3. Mỗi bước suy luận có căn cứ không?
+4. Mâu thuẫn có thật sự trái với một giả thiết, định nghĩa hoặc định lý đã biết không?
+5. Kết luận cuối cùng có đúng là mệnh đề ban đầu không?
 
-Một người nói: “Nếu phần tử giữa nhỏ hơn `target`, mọi phần tử bên trái cũng nhỏ hơn `target`”. Lập luận này cần giả thiết nào?
+## 12. Bài tập tự kiểm tra
 
-**Lời giải:** Cần mảng sắp xếp không giảm theo chỉ số, hoặc một điều kiện tương đương bảo đảm phần tử bên trái không lớn hơn phần tử giữa. Không có giả thiết đó, một phần tử bằng `target` vẫn có thể nằm bên trái.
+**Bài 1 – Không có số nguyên lớn nhất.** Viết phủ định của mệnh đề “với mọi số nguyên n, tồn tại số nguyên m lớn hơn n”. Dùng phản chứng để chứng minh mệnh đề ban đầu.
 
-## 16. Kiểm tra một chứng minh phản chứng trước khi kết thúc
+**Bài 2 – Số vô tỉ.** Trong chứng minh `√2` là số vô tỉ, vì sao phải chọn phân số `p/q` ở dạng tối giản? Mâu thuẫn xuất hiện ở bước nào?
 
-Trước khi đặt dấu kết thúc, cần xác định được:
+**Bài 3 – Số nguyên tố.** Trình bày lại chứng minh có vô hạn số nguyên tố. Giải thích vì sao số `N=p_1p_2...p_n+1` không nhất thiết phải là số nguyên tố để lập luận vẫn đúng.
 
-- Phát biểu gốc và phủ định được giả sử có đúng là hai mặt đối lập logic không?
-- Những đối tượng được tạo ra có nằm trong miền và thỏa các điều kiện cần dùng không?
-- Các định lý, phép chia và phép biến đổi đã đủ điều kiện áp dụng chưa?
-- Mâu thuẫn cụ thể là gì, và nó đối lập với giả thiết nào?
-- Có giả sử phụ tùy tiện hoặc việc dùng trước kết luận cần chứng minh không?
-- Sau khi loại bỏ giả sử tạm thời, kết luận có khớp toàn bộ mục tiêu không?
+**Bài 4 – Tính duy nhất.** Giả sử x và y đều là nghiệm của phương trình `5x-4=11`. Hãy dùng phản chứng để chứng minh phương trình có nhiều nhất một nghiệm, sau đó chứng minh có đúng một nghiệm.
 
-Một phản chứng hoàn chỉnh cho thấy một tình huống giả định không thể tồn tại trong mô hình đang xét. Sức thuyết phục nằm ở phủ định đúng, chuỗi suy luận hợp lệ và mâu thuẫn được chỉ rõ.
+**Bài 5 – Phủ định lượng từ.** Viết phủ định chính xác của các mệnh đề: “mọi người dùng đều có email”, “có một tài liệu được công khai”, và “mỗi sinh viên có đúng một cố vấn”.
+
+**Bài 6 – Phản chứng hay phản đảo?** Với mệnh đề “nếu n² chia hết cho 3 thì n chia hết cho 3”, hãy nêu cách chứng minh bằng phản đảo và cách chứng minh bằng phản chứng. Chỉ ra giả thiết tạm thời của mỗi cách.
+
+**Bài tập tổng hợp:** Một thuật toán nhận danh sách số nguyên không rỗng và được mô tả là luôn trả về một phần tử nhỏ nhất. Hãy phác thảo chứng minh phản chứng cho tính đúng đắn của kết quả: giả sử thuật toán trả về phần tử không nhỏ nhất, dùng đặc tả “phần tử nhỏ nhất” để xác định một phần tử khác nhỏ hơn, rồi chỉ ra mâu thuẫn với điều kiện mà thuật toán đã chứng minh khi kết thúc. Nêu rõ bất biến hoặc điều kiện kết thúc cần có để lập luận này hoàn chỉnh.
+
+Chứng minh bằng phản chứng đặc biệt hữu ích khi kết luận nói rằng không có phản ví dụ, không có hai đối tượng khác nhau cùng thỏa điều kiện, hoặc một trạng thái không thể tồn tại. Hãy bắt đầu bằng phủ định chính xác, phát triển hệ quả từ các giả thiết và chỉ kết luận khi đã chỉ ra mâu thuẫn cụ thể.

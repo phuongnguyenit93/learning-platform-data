@@ -295,7 +295,7 @@ Ngoài thời gian, Spring Data Auditing còn hỗ trợ lưu người tạo và
 - **@CreatedBy**: người tạo entity.
 - **@LastModifiedBy**: người sửa entity gần nhất.
 
-Để điền các trường này, cần cung cấp **AuditorAware<T>**. Ví dụ, ứng dụng có thể lấy username từ Spring Security:
+Để điền các trường này, cần cung cấp **`AuditorAware<T>`**. Ví dụ, ứng dụng có thể lấy username từ Spring Security:
 
 ~~~java
 @Bean

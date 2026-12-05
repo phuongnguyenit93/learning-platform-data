@@ -1,279 +1,296 @@
 # Bộ nhớ đệm lớp bao và giới hạn bảo đảm về định danh
 
-## 1. Cùng giá trị không nhất thiết là cùng đối tượng
+## 1. Bối cảnh và mục tiêu
 
-Hai tham chiếu `Integer` có thể biểu diễn cùng số nhưng không nhất thiết trỏ tới cùng một đối tượng. Ngược lại, các thao tác boxing hoặc gọi factory có thể dùng lại một đối tượng đã có trong **bộ nhớ đệm (cache)**.
+Từ Java 5, **autoboxing** cho phép trình biên dịch chuyển giá trị nguyên thủy (primitive) sang đối tượng của lớp bao (wrapper) trong các ngữ cảnh thích hợp; **unboxing** thực hiện chiều ngược lại. Ví dụ, `int` có lớp bao `Integer`, `long` có `Long`, `boolean` có `Boolean`. Các cơ chế này vẫn xuất hiện thường xuyên trong Java hiện đại, đặc biệt khi làm việc với `List<Integer>`, `Map<Long, String>` và API dùng kiểu tham chiếu.
 
-```java
-Integer first = 42;
-Integer second = 42;
-boolean sameReference = first == second;
-boolean sameValue = first.equals(second);
-```
+Một số lớp bao **tái sử dụng đối tượng đại diện cho các giá trị thông dụng**. Cơ chế thường được gọi là *wrapper cache* này giúp giảm số đối tượng cần tạo. Tuy nhiên, việc hai biến tham chiếu tới **cùng một đối tượng** không đồng nghĩa với việc chúng chỉ đơn thuần chứa **cùng giá trị**.
 
-Trong ví dụ hằng số nhỏ này, cả hai kết quả đều là `true`, nhưng vì hai lý do khác nhau:
+Sau bài này, người học có thể:
 
-- `==` giữa hai tham chiếu `Integer` kiểm tra **định danh đối tượng**: chúng có phải cùng đối tượng không?
-- `equals` của `Integer` kiểm tra **giá trị**: đối số có phải `Integer` mang cùng giá trị số không?
+- Phân biệt so sánh định danh bằng `==` với so sánh giá trị bằng `equals()`.
+- Xác định giới hạn được bảo đảm bởi Java Language Specification (JLS) và bởi hợp đồng API `valueOf()`.
+- Nhận ra những phép so sánh có kết quả phụ thuộc vào cache hoặc vô tình thực hiện unboxing.
+- Viết mã với lớp bao đúng về mặt ngữ nghĩa, an toàn trước `null` và phù hợp với Java hiện đại.
 
-Cache giải thích vì sao một số phép so sánh tham chiếu tình cờ cũng giống so sánh số. Nó không biến `==` giữa hai wrapper thành toán tử bằng nhau về giá trị.
+## 2. Định danh đối tượng khác với giá trị
 
-Bài này chỉ dùng kiến thức và API còn áp dụng trong Java hiện hành. Ví dụ chạy với Java 17 trở lên và không dùng constructor wrapper đã bị deprecated để ép tạo đối tượng riêng.
-
-## 2. Vì sao wrapper có thể được dùng chung?
-
-Các wrapper như `Integer` và `Long` không cho sửa giá trị được chứa trong một đối tượng sau khi tạo. Vì thế, nhiều nơi có thể dùng chung một đối tượng biểu diễn một giá trị mà không có thao tác “đổi số ở bên trong” làm ảnh hưởng tới nhau.
-
-Một cách hình dung cache:
-
-```text
-tham chiếu a ──┐
-              ├──> Integer biểu diễn 42
-tham chiếu b ──┘
-```
-
-Dùng lại đối tượng có thể giảm việc tạo wrapper cho các giá trị thường gặp. Nhưng không được từ đó suy ra rằng mọi lần boxing đều tránh cấp phát, hoặc mọi số ngoài một vùng nhỏ đều chắc chắn tạo đối tượng mới. Đó là những khẳng định cần hợp đồng cụ thể hoặc bằng chứng về implementation và tối ưu hóa khi chạy.
-
-Biến tham chiếu vẫn có thể được gán sang đối tượng khác. Ví dụ, `Integer x = 42; x++;` không sửa đối tượng trong cache thành `43`; phép toán lấy giá trị số, tăng và gán lại một tham chiếu kết quả.
-
-## 3. Bảo đảm của ngôn ngữ khi boxing hằng số
-
-Theo quy tắc boxing trong đặc tả Java, khi giá trị được boxing là kết quả của một **biểu thức hằng** thuộc các kiểu được nêu và nằm trong vùng tương ứng, các lần boxing của cùng giá trị phải có cùng tham chiếu.
-
-| Kiểu primitive của giá trị hằng được boxing | Vùng giá trị được bảo đảm định danh |
-| --- | --- |
-| `boolean` | `true`, `false` |
-| `byte` | Toàn bộ miền giá trị `byte`, tức -128 đến 127 |
-| `short` | -128 đến 127 |
-| `int` | -128 đến 127 |
-| `long` | -128 đến 127 |
-| `char` | U+0000 đến U+007F, tức giá trị 0 đến 127 |
-
-Các đầu mút đều được tính trong vùng. Quy tắc này không có một bảo đảm tương tự cho boxing `float` và `double`.
-
-Ví dụ với biểu thức hằng:
+Xét hai biến `Integer`:
 
 ```java
-Integer a = 100;
-Integer b = 100;
-Long c = 100L;
-Long d = 100L;
-Character e = 'A';
-Character f = 'A';
+Integer first = Integer.valueOf(42);
+Integer second = Integer.valueOf(42);
 
-System.out.println(a == b); // true
-System.out.println(c == d); // true
-System.out.println(e == f); // true
+System.out.println(first.equals(second)); // true: cùng giá trị 42
+System.out.println(first == second);      // true: valueOf(42) dùng đối tượng được cache
 ```
 
-Một biến hằng nguyên thủy cũng có thể tham gia biểu thức hằng:
+Khi **cả hai toán hạng đều là tham chiếu** `Integer`, toán tử `==` kiểm tra chúng có tham chiếu tới cùng đối tượng hay không. Ngược lại, `Integer.equals(Object)` kiểm tra giá trị số nguyên và yêu cầu đối tượng còn lại cũng là `Integer`. Cơ chế cache lý giải vì sao `first == second` ở ví dụ trên là `true`; nó **không biến `==` thành phép so sánh giá trị tổng quát**.
+
+Với primitive, `==` có ý nghĩa khác:
 
 ```java
-final int SMALL = 100;
-Integer first = SMALL;
-Integer second = SMALL;
-System.out.println(first == second); // true
+int a = 1000;
+int b = 1000;
+System.out.println(a == b); // true: so sánh hai giá trị int
 ```
 
-Không phải mọi biến `final` đều là biến hằng theo nghĩa này. Một giá trị lấy từ đầu vào lúc chạy không trở thành biểu thức hằng chỉ vì biến sau đó không được gán lại.
+Một nguyên tắc xuyên suốt: **giá trị nghiệp vụ dùng `equals()` hoặc phép so sánh primitive; định danh tham chiếu chỉ dùng khi thực sự cần phân biệt đối tượng**.
 
-Điểm cần giữ chính xác là **điều kiện biểu thức hằng** của bảo đảm ngôn ngữ. Không rút gọn thành khẳng định rằng ngôn ngữ luôn bảo đảm định danh cho mọi cách sản sinh một giá trị nhỏ trong mọi chương trình. Các API factory có thể đưa ra bảo đảm riêng rộng hơn cho những lời gọi cụ thể, như mục tiếp theo.
+## 3. Những giá trị nào được dùng chung?
 
-## 4. Bảo đảm riêng của valueOf với đối số primitive
+Cần phân biệt hai tầng cam kết:
 
-Hợp đồng của một số phương thức factory nói rõ việc dùng cache, không yêu cầu đối số truyền vào phải là biểu thức hằng.
+1. **JLS §5.1.7 – boxing conversion:** theo đặc tả Java hiện hành, khi giá trị được boxing là kết quả của một **biểu thức hằng** (*constant expression*) có kiểu `boolean`, `byte`, `char`, `short`, `int` hoặc `long`, những giá trị trong phạm vi xác định bên dưới phải cho kết quả boxing có cùng định danh (`==`). Đây là bảo đảm ở cấp ngôn ngữ cho trường hợp nêu trong điều kiện, không phải lời hứa rằng mọi giá trị đều được cache.
+2. **Java API – `valueOf(...)`:** một số lớp bao còn quy định rõ phạm vi cache của phương thức factory. Cam kết này áp dụng cả khi đối số là giá trị tính được ở thời điểm chạy, miễn nằm trong phạm vi mà API công bố.
 
-| Phương thức | Phần bảo đảm của hợp đồng API |
-| --- | --- |
-| `Boolean.valueOf(boolean)` | Trả `Boolean.TRUE` hoặc `Boolean.FALSE` tương ứng |
-| `Byte.valueOf(byte)` | Cache toàn bộ miền giá trị `byte` |
-| `Short.valueOf(short)` | Luôn cache -128 đến 127; có thể cache thêm |
-| `Integer.valueOf(int)` | Luôn cache -128 đến 127; có thể cache thêm |
-| `Long.valueOf(long)` | Luôn cache -128 đến 127; có thể cache thêm |
-| `Character.valueOf(char)` | Luôn cache 0 đến 127; có thể cache thêm |
+| Lớp bao | Phạm vi thường dùng chung được bảo đảm với `valueOf` | Điều cần hiểu |
+| --- | --- | --- |
+| `Boolean` | `true`, `false` | `Boolean.valueOf(boolean)` dùng các giá trị đại diện cho hai trạng thái. |
+| `Byte` | Toàn bộ miền `byte`: `-128` đến `127` | Không có giá trị `byte` nào nằm ngoài miền này. |
+| `Short` | `-128` đến `127` | Ngoài khoảng này có thể được cache thêm, nhưng không được giả định. |
+| `Integer` | `-128` đến `127` | Đây là khoảng được API `Integer.valueOf(int)` cam kết. |
+| `Long` | `-128` đến `127` | Cam kết tương tự `Long.valueOf(long)`. |
+| `Character` | `'\u0000'` đến `'\u007F'` (`0` đến `127`) | Ngoài khoảng này không có bảo đảm dùng chung. |
+| `Float`, `Double` | Không có khoảng cache định danh tương đương được cam kết | Không suy diễn định danh từ việc hai giá trị số thực bằng nhau. |
 
-Ví dụ:
+> **Giới hạn quan trọng:** đoạn `-128..127` và `0..127` là **phạm vi được bảo đảm tối thiểu**, không phải giới hạn tối đa của mọi JVM. Một triển khai có thể cache thêm một số giá trị. Kết quả thực nghiệm trên máy của bạn không tạo thành bảo đảm để áp dụng cho JVM khác.
+
+### 3.1. Boxing một biểu thức hằng
 
 ```java
-int input = Integer.parseInt("100");
-Integer first = Integer.valueOf(input);
-Integer second = Integer.valueOf(input);
-System.out.println(first == second); // true theo hợp đồng valueOf(int).
+Integer p = 127;
+Integer q = 127;
+System.out.println(p == q); // true
+
+Long longP = 127L;
+Long longQ = 127L;
+System.out.println(longP == longQ); // true
+
+Character charP = 'A';
+Character charQ = 'A';
+System.out.println(charP == charQ); // true
+
+Integer outsideP = 128;
+Integer outsideQ = 128;
+System.out.println(outsideP == outsideQ); // Không được bảo đảm true/false
 ```
 
-`input` không phải biểu thức hằng, nhưng lời gọi ở đây nêu rõ `Integer.valueOf(int)` và giá trị nằm trong vùng mà API cam kết cache. Không cần dựa vào suy đoán về cách compiler hạ boxing thành bytecode.
+Ba cặp đầu nằm trong phạm vi bảo đảm cho boxing của biểu thức hằng theo JLS hiện hành. Riêng cặp `128`, đừng ghi chú cố định là `false`: JVM có thể dùng chung đối tượng hoặc không. Đó là điểm khiến cách viết `Integer x = 128; Integer y = 128; x == y` trở thành một bài kiểm tra kém cho logic ứng dụng.
 
-Cũng cần đọc đúng overload: bảng nói về các factory nhận primitive như `valueOf(int)`, không phải một quy tắc tự động áp cho mọi phương thức có tên `valueOf`, `parse`, `decode` hoặc mọi đường tạo wrapper khác. Muốn kết luận về một đường đi cụ thể, đọc hợp đồng của chính đường đi đó.
-
-`Integer.parseInt` trả về primitive `int`, không phải một đối tượng `Integer` được lấy từ cache. Ở ví dụ, bước tạo/lấy wrapper diễn ra trong `Integer.valueOf` sau bước parse.
-
-## 5. Ngoài vùng bảo đảm: không được khẳng định luôn khác nhau
+### 3.2. Giá trị được tính ở thời điểm chạy
 
 ```java
-Integer left = Integer.valueOf(1000);
-Integer right = Integer.valueOf(1000);
-boolean identityObserved = left == right;
-boolean equalValue = left.equals(right);
+int runtimeNumber = Integer.parseInt("127");
+
+Integer x = Integer.valueOf(runtimeNumber);
+Integer y = Integer.valueOf(runtimeNumber);
+System.out.println(x == y); // true: hợp đồng Integer.valueOf(127)
+
+int largerNumber = Integer.parseInt("1000");
+Integer m = Integer.valueOf(largerNumber);
+Integer n = Integer.valueOf(largerNumber);
+System.out.println(m == n); // Không được bảo đảm
 ```
 
-`equalValue` là `true`. Còn kết quả định danh nằm ngoài vùng bắt buộc cache của `Integer.valueOf(int)`: một implementation có thể dùng lại đối tượng, cũng có thể không dùng lại.
+`runtimeNumber` không phải biểu thức hằng tại vị trí gọi `valueOf`. Kết quả `true` ở cặp `x/y` được giải thích bằng **hợp đồng API** `Integer.valueOf(int)`, vốn bảo đảm cache toàn bộ `-128..127`. Đây là một cơ sở khác với quy tắc JLS dành riêng cho boxing biểu thức hằng.
 
-Vì vậy, cả hai phát biểu sau đều không phải quy tắc portable:
+Với autoboxing thông thường, trình biên dịch Java thường phát sinh lời gọi `valueOf`. Dù vậy, khi thiết kế API hay nghiệp vụ, cách viết `x.equals(y)` vẫn chính xác và dễ hiểu hơn vì thể hiện trực tiếp chủ đích so sánh giá trị.
 
-- “Mọi số ngoài -128 đến 127 đều làm `==` trả về `false`.”
-- “Máy của tôi cho `true` với 1000, nên mọi môi trường cũng phải như vậy.”
+## 4. `==` có thể đổi ý nghĩa khi một vế là primitive
 
-Một cache mở rộng, cấu hình hoặc implementation khác có thể làm một thí nghiệm định danh cho kết quả khác mà vẫn tuân thủ hợp đồng. Không đưa giới hạn mở rộng quan sát được vào logic nghiệp vụ.
-
-Tương tự, việc không có bảo đảm cache cho `Float` hoặc `Double` không phải một lời hứa rằng mọi factory của chúng luôn tạo một định danh mới. Thiếu bảo đảm dùng chung không đồng nghĩa với bảo đảm khác nhau.
-
-## 6. Định danh và giá trị phải được kiểm tra bằng đúng phép toán
-
-### Hai wrapper: == là định danh
+Xét cùng một giá trị số nhưng thay đổi kiểu biến:
 
 ```java
-Integer a = Integer.valueOf(500);
-Integer b = Integer.valueOf(500);
-boolean sameObject = a == b;
-boolean sameNumber = java.util.Objects.equals(a, b);
+Integer objectA = Integer.valueOf(1000);
+Integer objectB = Integer.valueOf(1000);
+int primitive = 1000;
+
+System.out.println(objectA.equals(objectB)); // true
+System.out.println(objectA == objectB);      // Không được bảo đảm
+System.out.println(objectA == primitive);    // true
 ```
 
-`Objects.equals` xử lý được cả trường hợp tham chiếu `null`, nhưng nó vẫn dùng quan hệ `equals` của các đối tượng. Nó không tự chuẩn hóa `Integer` và `Long` thành một kiểu số chung.
+Ở dòng cuối, `objectA` bị **unbox** thành `int`, sau đó hai giá trị số nguyên được so sánh. Dòng này có `true` vì phép so sánh primitive, **không liên quan đến cache**.
 
-Ví dụ `Objects.equals(Integer.valueOf(5), Long.valueOf(5L))` là `false` vì hai wrapper khác lớp. Nếu nghiệp vụ cần so sánh số giữa các kiểu khác nhau, chọn phép chuyển đổi số rõ ràng, phù hợp với độ chính xác cần giữ.
-
-### Wrapper với primitive: có thể là unboxing
+Unboxing cũng giải thích một lỗi nguy hiểm:
 
 ```java
-Integer boxed = Integer.valueOf(1000);
-boolean sameNumericValue = boxed == 1000; // true.
+Integer maybeCount = null;
+
+// boolean enough = maybeCount > 0; // NullPointerException do unboxing
+boolean enough = maybeCount != null && maybeCount.intValue() > 0;
 ```
 
-Bên phải là `int`, nên biểu thức unbox bên trái để so sánh số. Kết quả này không phải bằng chứng rằng `1000` được cache. Nếu `boxed` là `null`, phép so sánh ấy gây `NullPointerException`.
+Khi tham chiếu có thể `null`, cần kiểm tra trước khi unboxing. Trường hợp `null` mang ý nghĩa nghiệp vụ riêng, chẳng hạn “chưa có kết quả”, đừng âm thầm thay nó bằng `0` nếu chưa có quy tắc rõ ràng.
 
-### Gán cùng một tham chiếu: không liên quan tới cache
+## 5. Cách so sánh đúng trong mã ứng dụng
+
+### 5.1. So sánh hai lớp bao cùng kiểu
 
 ```java
-Integer original = Integer.valueOf(1000);
-Integer alias = original;
-System.out.println(original == alias); // true.
+Integer expected = Integer.valueOf(1000);
+Integer actual = Integer.valueOf(1000);
+
+boolean matches = expected.equals(actual); // true
 ```
 
-Hai biến giữ cùng tham chiếu do phép gán. Không có hai lời gọi factory độc lập để kiểm tra chuyện dùng chung đối tượng. Mọi giá trị đều có thể tạo tình huống alias như vậy, kể cả ngoài vùng cache bắt buộc.
+Điều này hoạt động ổn định cả trong và ngoài cache. `equals()` của các lớp bao số nguyên cũng yêu cầu **cùng loại lớp bao**:
 
-## 7. Chương trình chạy đầy đủ với stdout có thể dựa vào hợp đồng
+```java
+Integer intValue = Integer.valueOf(42);
+Long longValue = Long.valueOf(42L);
 
-Lưu thành **`WrapperIdentityGuaranteesDemo.java`**:
+System.out.println(intValue.equals(longValue)); // false
+```
+
+Hai đối tượng có cùng trị số toán học nhưng khác kiểu (`Integer` và `Long`). Nếu ứng dụng cần so sánh chúng như các số nguyên cùng miền giá trị, hãy xác định rõ kiểu đích và chuyển về primitive thích hợp trước khi so sánh.
+
+### 5.2. So sánh khi có thể `null`
+
+Trong Java hiện đại, `Objects.equals(a, b)` so sánh an toàn khi một hoặc cả hai biến là `null`:
+
+```java
+import java.util.Objects;
+
+Integer a = null;
+Integer b = null;
+Integer c = Integer.valueOf(42);
+
+System.out.println(Objects.equals(a, b)); // true
+System.out.println(Objects.equals(a, c)); // false
+```
+
+`Objects.equals` có từ Java 7, nhưng vẫn là lựa chọn phù hợp ngày nay. Khi đang viết thư viện tương thích đúng Java 5, có thể dùng `a == null ? b == null : a.equals(b)`.
+
+### 5.3. Dùng lớp bao làm khóa `Map`
+
+```java
+import java.util.HashMap;
+import java.util.Map;
+
+Map<Integer, String> labels = new HashMap<Integer, String>();
+labels.put(Integer.valueOf(1000), "Đã xử lý");
+
+String label = labels.get(Integer.valueOf(1000));
+System.out.println(label); // Đã xử lý
+```
+
+`HashMap` dựa vào `hashCode()` và `equals()` của khóa. Vì vậy, việc tra cứu không phụ thuộc hai lời gọi `Integer.valueOf(1000)` có trả về cùng tham chiếu hay không. Đây là cách mong muốn khi làm việc với mã định danh số, trạng thái hoặc thống kê.
+
+## 6. Không dựa vào wrapper cache để quản lý đồng bộ hay định danh
+
+Các lớp bao số và `Boolean` được tài liệu Java hiện đại xem là **value-based classes**: chương trình nên đối xử với hai đối tượng bằng nhau về giá trị như các giá trị có thể thay thế cho nhau. Chúng không phù hợp làm đối tượng khóa cho `synchronized` hoặc làm cơ sở cho thuật toán dựa trên định danh.
+
+Ví dụ có vấn đề:
+
+```java
+Integer lock = Integer.valueOf(42);
+
+// Không nên làm:
+// synchronized (lock) {
+//     updateSharedState();
+// }
+```
+
+Cache có thể khiến hai phần mã tưởng dùng “khóa riêng” lại đồng bộ trên cùng đối tượng. Những thay đổi về cách biểu diễn lớp bao trong các phiên bản Java tương lai còn có thể làm giả định về định danh kém tin cậy hơn. Trình biên dịch Java hiện đại cũng cảnh báo việc đồng bộ trên nhiều kiểu value-based.
+
+Hãy sở hữu một khóa rõ ràng cho trạng thái cần bảo vệ:
+
+```java
+public final class Counter {
+    private final Object lock = new Object();
+    private int count;
+
+    public void increment() {
+        synchronized (lock) {
+            count++;
+        }
+    }
+
+    public int get() {
+        synchronized (lock) {
+            return count;
+        }
+    }
+}
+```
+
+Nếu chỉ cần bộ đếm nguyên tử, `AtomicInteger` (xuất hiện từ Java 5 và vẫn dùng rộng rãi) thường phù hợp hơn một bộ đếm với khóa tự quản:
+
+```java
+import java.util.concurrent.atomic.AtomicInteger;
+
+AtomicInteger count = new AtomicInteger();
+int updated = count.incrementAndGet();
+```
+
+Tương tự, không dùng `System.identityHashCode(wrapper)`, `IdentityHashMap` hay phép `==` làm cơ chế nhận diện *giá trị* số. Những công cụ này có mục đích liên quan đến định danh đối tượng, khác với việc so sánh giá trị nghiệp vụ.
+
+## 7. Hạn chế phát sinh đối tượng không cần thiết
+
+Khi cần một đối tượng lớp bao, dùng autoboxing hoặc `valueOf()`:
+
+```java
+Integer viaBoxing = 250;
+Integer viaFactory = Integer.valueOf(250);
+```
+
+Các constructor kiểu `new Integer(250)` đã bị đánh dấu deprecated và deprecated for removal trong Java hiện đại. Không dùng constructor để “ép” hai giá trị bằng nhau có định danh khác nhau; cách làm này vừa đi ngược mục đích của lớp bao, vừa kém phù hợp với hướng phát triển của nền tảng.
+
+Cache cũng không có nghĩa autoboxing là miễn phí. Một vòng lặp tạo nhiều giá trị được boxing có thể phát sinh chi phí chuyển đổi và cấp phát khi giá trị không được tái sử dụng. Khi không cần tính chất của kiểu tham chiếu, giữ dữ liệu ở primitive (`int`, `long`, `double`...) là lựa chọn tự nhiên. Khi API yêu cầu wrapper, để mã nguồn thể hiện đúng giá trị trước; chỉ đánh giá tối ưu hóa sau khi đo đạc thực tế.
+
+Đối với `Float` và `Double`, hãy chú ý thêm rằng phép `equals()` của lớp bao có quy tắc cho `NaN` và số `+0.0/-0.0` khác với `==` trên primitive. Vì vậy, chọn cách so sánh cần phù hợp cả kiểu dữ liệu lẫn ngữ nghĩa bài toán, không chỉ dựa vào cache.
+
+## 8. Ví dụ tổng hợp có thể chạy
 
 ```java
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-public class WrapperIdentityGuaranteesDemo {
+public class WrapperIdentityDemo {
     public static void main(String[] args) {
-        Integer literalA = 42;
-        Integer literalB = 42;
-        System.out.println("literal identity=" + (literalA == literalB));
+        Integer small1 = Integer.valueOf(127);
+        Integer small2 = Integer.valueOf(127);
+        System.out.println(small1 == small2);       // true
 
-        int input = Integer.parseInt("42");
-        Integer factoryA = Integer.valueOf(input);
-        Integer factoryB = Integer.valueOf(input);
-        System.out.println("factory identity=" + (factoryA == factoryB));
+        Integer large1 = Integer.valueOf(1000);
+        Integer large2 = Integer.valueOf(1000);
+        System.out.println(large1.equals(large2));  // true
+        // Không giả định large1 == large2 là true hay false.
 
-        Long longA = Long.valueOf(127L);
-        Long longB = Long.valueOf(127L);
-        System.out.println("long identity=" + (longA == longB));
+        int primitive = 1000;
+        System.out.println(large1 == primitive);    // true (unboxing)
 
-        Character charA = Character.valueOf('A');
-        Character charB = Character.valueOf('A');
-        System.out.println("character identity=" + (charA == charB));
+        Map<Integer, String> names = new HashMap<Integer, String>();
+        names.put(large1, "Mã đơn hàng");
+        System.out.println(names.get(large2));      // Mã đơn hàng
 
-        Boolean truth = Boolean.valueOf(true);
-        System.out.println("boolean singleton=" + (truth == Boolean.TRUE));
-
-        Integer largeA = Integer.valueOf(1000);
-        Integer largeB = Integer.valueOf(1000);
-        System.out.println("large value equal=" + Objects.equals(largeA, largeB));
-        System.out.println("large primitive equal=" + (largeA == 1000));
-
-        Integer alias = largeA;
-        System.out.println("alias identity=" + (largeA == alias));
-
-        Map<Integer, String> labels = new HashMap<>();
-        labels.put(1000, "ready");
-        System.out.println("map lookup=" + labels.get(Integer.valueOf(1000)));
+        Integer missing = null;
+        System.out.println(Objects.equals(missing, large1)); // false
     }
 }
 ```
 
-Biên dịch và chạy:
+Ví dụ dùng `Objects.equals` nên biên dịch trên Java 7 trở lên; các quy tắc boxing, `valueOf`, `equals` và `Map` trong bài vẫn là kiến thức cốt lõi từ Java 5 còn áp dụng hiện nay.
 
-```shell
-javac --release 17 -Xlint:all WrapperIdentityGuaranteesDemo.java
-java WrapperIdentityGuaranteesDemo
-```
+## 9. Những ngộ nhận cần tránh
 
-Stdout chính xác:
+| Ngộ nhận | Cách hiểu đúng |
+| --- | --- |
+| “Hai `Integer` có cùng số thì `==` luôn `true`.” | `==` trên hai tham chiếu kiểm tra định danh; dùng `equals()` để so sánh giá trị. |
+| “`Integer` ngoài `-128..127` thì `==` luôn `false`.” | Ngoài khoảng bảo đảm, việc tái sử dụng đối tượng có thể khác theo triển khai. |
+| “JLS bảo đảm tất cả đối tượng `Integer` bằng nhau đều có cùng tham chiếu.” | JLS chỉ bảo đảm định danh trong điều kiện boxing cụ thể; `valueOf` có hợp đồng cache riêng. |
+| “So sánh wrapper với primitive bằng `==` vẫn là so sánh tham chiếu.” | Wrapper thường bị unbox; phép so sánh trở thành so sánh giá trị primitive và có thể gây `NullPointerException`. |
+| “Cache là cách tốt để tạo khóa dùng chung cho thread.” | Cache là chi tiết tái sử dụng giá trị. Dùng một đối tượng khóa do ứng dụng sở hữu hoặc công cụ đồng bộ chuyên dụng. |
+| “Kết quả in ra trên một JVM là quy tắc chuẩn cho mọi JVM.” | Chỉ phụ thuộc vào những cam kết rõ ràng của JLS hoặc API; phần mở rộng cache có thể thay đổi. |
 
-```text
-literal identity=true
-factory identity=true
-long identity=true
-character identity=true
-boolean singleton=true
-large value equal=true
-large primitive equal=true
-alias identity=true
-map lookup=ready
-```
+**Quy tắc áp dụng trong code review:** nếu mục đích là kiểm tra hai số hoặc hai trạng thái có **cùng giá trị**, tránh `==` giữa hai lớp bao. Kiểm tra `null` trước unboxing; dùng `equals()` hoặc `Objects.equals()` khi cần. Không dựa vào định danh của wrapper trong thuật toán, đồng bộ hay cấu trúc dữ liệu.
 
-Các dòng định danh trong vùng bảo đảm dùng đúng điều kiện đã nêu. Với số 1000, chương trình kiểm tra giá trị, so sánh với primitive hoặc gán alias, nên không phụ thuộc việc cache có được mở rộng hay không.
+## Tài liệu tham khảo
 
-`HashMap` dùng `equals` và `hashCode` theo hợp đồng của khóa, không dùng định danh đối tượng như tiêu chí bằng nhau của các khóa `Integer`. Việc tra khóa 1000 vì vậy không cần hai lần lấy wrapper phải trỏ tới cùng đối tượng.
-
-Nếu muốn làm thí nghiệm riêng về môi trường, có thể in thêm `largeA == largeB`, nhưng kết quả đó cần được ghi rõ là **quan sát implementation của lần chạy**, không gắn một stdout cố định như thể được đặc tả bắt buộc.
-
-## 8. Không dùng cache như một cơ chế định danh của ứng dụng
-
-Các wrapper được tài liệu Java hiện hành xem là các lớp dựa trên giá trị (value-based classes). Hãy coi các thể hiện bằng nhau về giá trị là thay thế được cho nhau, thay vì thiết kế logic phụ thuộc vào việc chúng có dùng chung một định danh hay không.
-
-Một số hệ quả thực tế:
-
-- Không dùng `Integer` làm token “mỗi lần tạo phải khác nhau” để nhận diện một sự kiện hoặc yêu cầu.
-- Không dùng wrapper làm monitor đồng bộ hóa. Các nơi không liên quan có thể dùng chung một đối tượng cache, và API hiện hành cũng không khuyến nghị dựa vào định danh của các lớp này cho đồng bộ hóa.
-- Không dùng `System.identityHashCode` như một phép so sánh giá trị số hoặc như mã định danh nghiệp vụ duy nhất; nó không thay thế `equals`, và giá trị hash có thể trùng nhau.
-- Không đổi sang cơ chế khóa dùng định danh đối tượng chỉ để phân biệt các wrapper đang bằng nhau về số nếu yêu cầu thật sự là nhóm theo giá trị.
-
-Nếu cần khóa đồng bộ hóa riêng cho một đối tượng dịch vụ, tạo và sở hữu một đối tượng khóa chuyên biệt. Nếu cần định danh nghiệp vụ, mô hình hóa định danh ấy như dữ liệu, không dựa vào lựa chọn cache của wrapper.
-
-Đây là giới hạn sử dụng của API hiện hành, không phải một mẹo để dự đoán địa chỉ bộ nhớ của đối tượng. Java không cung cấp cam kết rằng định danh quan sát được cho biết một đối tượng nằm ở địa chỉ cố định nào trong heap.
-
-## 9. Cách phân loại một kết luận về ==
-
-Khi gặp một câu hỏi “hai wrapper này có `==` nhau không?”, kiểm tra theo thứ tự:
-
-1. Hai toán hạng đều là tham chiếu wrapper, hay một bên là primitive làm phát sinh unboxing?
-2. Hai biến có được gán cùng một tham chiếu ngay từ đầu không? Nếu có, không cần viện đến cache.
-3. Nếu là hai lần boxing độc lập, điều kiện biểu thức hằng và vùng bảo đảm của ngôn ngữ có được đáp ứng không?
-4. Nếu là lời gọi factory, hợp đồng của đúng overload có cam kết dùng chung đối tượng cho giá trị ấy không?
-5. Nếu không có bảo đảm, đánh dấu kết quả định danh là phụ thuộc implementation; dùng phép so sánh giá trị cho logic cần giá trị.
-
-Kiểm tra ranh giới `127`/`128` hữu ích để thấy sự khác nhau giữa bảo đảm và quan sát, nhưng không phải một chứng minh rằng `128` luôn phải cho định danh khác nhau. Bài kiểm thử portable chỉ nên chốt những điều mà hợp đồng hoặc chính quan hệ alias bảo đảm.
-
-## 10. Tự thực hành
-
-1. Thay literal 42 trong chương trình thành 127 rồi -128. Giải thích vì sao hai đầu mút vẫn thuộc vùng bảo đảm.
-2. Tạo hai lần `Integer.valueOf` với một giá trị nhận từ chuỗi đầu vào là 100. Xác định bảo đảm đang viện dẫn từ API nào, khác gì với điều kiện biểu thức hằng.
-3. Thử in `Integer.valueOf(128) == Integer.valueOf(128)` và ghi lại môi trường chạy. Không viết một assertion bắt buộc `false` cho mọi JVM.
-4. So sánh `Integer` 1000 với primitive 1000 và với một wrapper 1000 khác. Nêu cơ chế của từng biểu thức thay vì chỉ ghi kết quả quan sát.
-5. Đặt một khóa `Integer` 1000 vào `HashMap` rồi tra bằng một giá trị `Integer` bằng nhau. Giải thích vì sao logic không cần cache mở rộng.
-
-Cache của wrapper có thể làm nhiều tham chiếu dùng chung một đối tượng, nhưng quan hệ bằng nhau về giá trị vẫn là hợp đồng cần dùng cho dữ liệu số thông thường. Phân biệt bảo đảm ngôn ngữ, hợp đồng factory và quan sát implementation giúp tránh biến một tối ưu hóa thành giả định sai trong chương trình.
-
-## Tài liệu đối chiếu
-
-- [JLS §5.1.7 — Boxing Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.7): điều kiện biểu thức hằng và vùng bảo đảm định danh khi boxing.
-- [Integer.valueOf(int)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html#valueOf(int)), [Long.valueOf(long)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Long.html#valueOf(long)), [Short.valueOf(short)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Short.html#valueOf(short)): vùng cache bắt buộc của các factory số tương ứng.
-- [Byte.valueOf(byte)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Byte.html#valueOf(byte)), [Character.valueOf(char)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html#valueOf(char)), [Boolean.valueOf(boolean)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Boolean.html#valueOf(boolean)): hợp đồng factory cụ thể cho từng wrapper.
-- [Value-based Classes](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/doc-files/ValueBased.html): giới hạn của các thao tác nhạy cảm với định danh.
+- [Java Language Specification, Java SE 25, §5.1.7 Boxing Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.7) — điều kiện bảo đảm định danh khi boxing.
+- [Java SE 25 API: Integer.valueOf(int)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html#valueOf(int)) — phạm vi cache được API cam kết.
+- [Java SE 25 API: Long](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Long.html), [Short](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Short.html), [Character](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Character.html) — các hợp đồng `valueOf` tương ứng.
+- [JEP 390: Warnings for Value-Based Classes](https://openjdk.org/jeps/390) — vì sao nên tránh đồng bộ và dựa vào định danh của các lớp bao.

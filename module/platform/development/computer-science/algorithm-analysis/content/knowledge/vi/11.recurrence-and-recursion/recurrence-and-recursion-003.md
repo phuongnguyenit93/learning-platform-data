@@ -1,79 +1,136 @@
 # Điều kiện cơ sở và ảnh hưởng đến nghiệm truy hồi
 
-Một hệ thức truy hồi mô tả giá trị của một hàm hoặc chi phí của một thuật toán thông qua những trường hợp có kích thước nhỏ hơn. Tuy nhiên, chỉ có quy tắc truy hồi thường chưa đủ để xác định duy nhất một dãy giá trị. Ta còn cần biết giá trị ở một số trường hợp ban đầu. Những giá trị này là **điều kiện cơ sở** (*base cases*) hoặc **điều kiện đầu** (*initial conditions*).
+Một thuật toán đệ quy giải bài toán lớn bằng cách gọi lại chính nó trên những bài toán nhỏ hơn. Để quá trình đó dừng, phải có trường hợp mà thuật toán trả lời trực tiếp thay vì tiếp tục gọi đệ quy. Trường hợp này được gọi là **điều kiện cơ sở**. Trong phân tích thời gian, điều kiện cơ sở cung cấp giá trị ban đầu cho hệ thức truy hồi; trong chứng minh tính đúng đắn, nó là điểm bắt đầu của quy nạp; trong phân tích bộ nhớ, nó xác định khi nào ngăn xếp lời gọi ngừng tăng.
 
-Điều kiện cơ sở có hai vai trò gắn liền với nhau. Trong chương trình đệ quy, nó xác định lúc nào dừng gọi hàm và trả lời trực tiếp. Trong mô hình toán học, nó cung cấp giá trị ban đầu để chọn một nghiệm cụ thể của hệ thức truy hồi. Khi phân tích thuật toán, điều kiện cơ sở ảnh hưởng đến giá trị chính xác, hằng số và đôi khi cả bậc tăng trưởng của nghiệm, tùy cấu trúc truy hồi và các giá trị được gán.
+Một hệ thức truy hồi không chỉ là công thức mô tả chi phí của bước đệ quy. Nó cần miền áp dụng, các điều kiện cơ sở và mô hình chi phí cho từng bước. Thiếu điều kiện cơ sở, ta thường chưa xác định được một nghiệm duy nhất; chọn điều kiện sai có thể khiến thuật toán không dừng hoặc trả kết quả sai. Bài học này trình bày cách thiết kế điều kiện cơ sở, cách nó đi vào nghiệm truy hồi, và cách đánh giá ảnh hưởng của nó đến thời gian, bộ nhớ cùng tính đúng đắn của thuật toán.
 
-Trong module `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, ta dùng hệ thức truy hồi để biểu diễn thời gian chạy của thuật toán chia để trị, đệ quy tuyến tính và nhiều quy trình lặp lại. Bài học này giải thích cách điều kiện cơ sở xác định nghiệm, khi nào thay đổi điều kiện cơ sở chỉ làm thay đổi hằng số và khi nào nó có thể làm thay đổi tốc độ tăng trưởng.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, các hệ thức truy hồi được dùng cùng phân tích vòng lặp, ký pháp tiệm cận, phân tích khấu hao và xác suất để đánh giá thuật toán theo quy mô đầu vào. Vì vậy, ta sẽ phân biệt giá trị cơ sở với chi phí cơ sở, xét số lượng lời gọi cơ sở trong cây đệ quy, xử lý ngưỡng dừng và các kích thước không phải lũy thừa của hai, rồi kết nối kết quả với độ sâu ngăn xếp và thực nghiệm.
 
-## 1. Hệ thức truy hồi cần điều kiện cơ sở
+## 1. Điều kiện cơ sở trong thuật toán đệ quy
 
-Một hệ thức truy hồi định nghĩa một giá trị dựa trên các giá trị trước đó. Ví dụ:
+Điều kiện cơ sở là trường hợp nhỏ nhất mà thuật toán có thể giải trực tiếp. Ví dụ, với giai thừa:
 
-\[
-T(n)=T(n-1)+1,\qquad n\ge1.
-\]
+~~~text
+factorial(n):
+    if n == 0:
+        return 1
+    return n * factorial(n - 1)
+~~~
 
-Quy tắc này nói rằng mỗi khi tăng kích thước đầu vào thêm một đơn vị, giá trị `T` tăng thêm `1`. Nhưng nó chưa cho biết `T(0)` bằng bao nhiêu. Nếu chọn `T(0)=0`, ta nhận được:
+Điều kiện cơ sở là \(n=0\), với kết quả \(0!=1\). Mỗi lời gọi khác chuyển bài toán từ \(n\) sang \(n-1\). Khi \(n\) là số nguyên không âm, sau đúng \(n\) lần giảm, thuật toán đạt trường hợp cơ sở.
 
-\[
-T(n)=n.
-\]
+Một điều kiện cơ sở cần đáp ứng ba yêu cầu:
 
-Nếu chọn `T(0)=7`, ta nhận được:
+1. **Bao phủ miền đầu vào nhỏ nhất hợp lệ.** Thuật toán phải có câu trả lời cho mọi trường hợp nhỏ được phép.
+2. **Đảm bảo tiến triển đến điểm dừng.** Mỗi lời gọi đệ quy phải làm giảm một thước đo thích hợp hoặc tiến gần hơn đến một trường hợp cơ sở.
+3. **Trả kết quả đúng cho trường hợp cơ sở.** Đây là điểm xuất phát để chứng minh các lời gọi lớn hơn cũng đúng.
 
-\[
-T(n)=n+7.
-\]
+Điều kiện cơ sở không phải chi tiết phụ để tránh lỗi tràn ngăn xếp. Nó là một phần của định nghĩa thuật toán và của bài toán toán học mà hệ thức truy hồi mô tả.
 
-Hai dãy đều tuân theo cùng một quy tắc truy hồi nhưng có giá trị khác nhau. Vì vậy, một hệ thức truy hồi cùng với các điều kiện cơ sở mới xác định bài toán đầy đủ.
+## 2. Hệ thức truy hồi cần điều kiện cơ sở
 
-Với một truy hồi bậc `k` cần các giá trị trước đó `k` bước, thông thường phải cung cấp đủ `k` giá trị ban đầu để xác định duy nhất nghiệm. Ví dụ, truy hồi Fibonacci cần hai điều kiện đầu vì mỗi giá trị phụ thuộc hai giá trị đứng trước.
-
-## 2. Điều kiện cơ sở trong thuật toán đệ quy
-
-Một thuật toán đệ quy thường có cấu trúc:
-
-```text
-SOLVE(problem):
-    if BASE_CASE(problem):
-        return DIRECT_ANSWER(problem)
-
-    smaller = REDUCE(problem)
-    result = SOLVE(smaller)
-    return COMBINE(problem, result)
-```
-
-Điều kiện cơ sở phải đáp ứng hai yêu cầu:
-
-1. **Đúng theo đặc tả:** Kết quả trả về cho trường hợp cơ sở phải là đáp án đúng của bài toán đó.
-2. **Có thể đạt tới:** Mỗi chuỗi lời gọi đệ quy từ đầu vào hợp lệ phải tiến triển đến một trường hợp cơ sở.
-
-Nếu cơ sở trả kết quả sai, thuật toán có thể dừng nhưng vẫn sai. Nếu không có cơ sở phù hợp hoặc phép giảm không đưa đầu vào đến cơ sở, thuật toán có thể gọi vô hạn hoặc tràn ngăn xếp.
-
-### 2.1. Kích thước cơ sở và miền đầu vào
-
-Điều kiện cơ sở thường được mô tả theo kích thước `n`, chẳng hạn `n=0`, `n=1` hoặc `n≤n₀`. Cần xác định rõ miền đầu vào. Một hàm tính giai thừa trên số nguyên không âm có thể dùng cơ sở `n=0`; nếu hàm nhận số âm mà không định nghĩa cách xử lý, lập luận kết thúc không còn hợp lệ.
-
-Với thuật toán chia để trị, ta thường chọn một ngưỡng nhỏ `n₀` và giải trực tiếp mọi bài toán có kích thước không vượt quá ngưỡng đó. Khi `n>n₀`, thuật toán chia thành các bài toán con. Khi đó, hệ thức truy hồi chỉ áp dụng trên miền `n>n₀`, còn các giá trị `T(0), T(1), ..., T(n₀)` được xác định trực tiếp.
-
-## 3. Điều kiện cơ sở chọn nghiệm cụ thể như thế nào?
-
-Một hệ thức truy hồi có thể có cả một họ nghiệm. Điều kiện cơ sở xác định thành viên nào trong họ nghiệm tương ứng với dãy cần mô tả.
-
-### 3.1. Truy hồi cộng một hằng số
-
-Xét:
+Một hệ thức truy hồi mô tả giá trị của hàm thông qua các giá trị ở đối số nhỏ hơn. Ví dụ:
 
 \[
-T(n)=T(n-1)+c,\qquad n\ge1,
+T(n)=T(n-1)+c,\qquad n>0.
 \]
 
-với `c` là hằng số và điều kiện cơ sở `T(0)=d`. Khai triển:
+Chỉ riêng công thức này chưa xác định một hàm \(T\) duy nhất. Ta còn cần một giá trị ban đầu, chẳng hạn:
+
+\[
+T(0)=d.
+\]
+
+Khi đó:
 
 \[
 \begin{aligned}
-T(n)&=T(n-1)+c\\
+T(1)&=d+c,\\
+T(2)&=d+2c,\\
+T(3)&=d+3c.
+\end{aligned}
+\]
+
+Suy ra:
+
+\[
+T(n)=d+cn.
+\]
+
+Nếu \(c>0\) và \(d\) là hằng số, thì \(T(n)=\Theta(n)\). Thay đổi giá trị cơ sở \(d\) làm thay đổi phần hằng số của nghiệm, nhưng không làm thay đổi bậc tăng trưởng trong ví dụ này.
+
+### 2.1. Vì sao một truy hồi có thể có nhiều nghiệm?
+
+Nếu chỉ biết:
+
+\[
+T(n)=T(n-1)+1,
+\]
+
+thì các hàm \(T(n)=n\), \(T(n)=n+5\) và \(T(n)=n-20\) đều thỏa công thức trên ở miền thích hợp. Giá trị cơ sở phân biệt các nghiệm này.
+
+Tổng quát, để xác định nghiệm, cần:
+
+- Miền chỉ số \(n\) và các giá trị đầu vào hợp lệ.
+- Công thức truy hồi áp dụng từ ngưỡng nào.
+- Một hoặc nhiều giá trị cơ sở tương ứng.
+- Quy ước làm tròn nếu kích thước bài toán bị chia thành các phần không nguyên.
+
+Với truy hồi bậc \(k\), thường cần đủ \(k\) điều kiện ban đầu độc lập để xác định nghiệm, tùy dạng truy hồi và miền xét.
+
+## 3. Phân biệt giá trị cơ sở và chi phí cơ sở
+
+Khi phân tích thuật toán, ký hiệu \(T(n)\) thường là thời gian chạy. Nếu thuật toán xử lý trực tiếp trường hợp cơ sở, thời gian của trường hợp đó cũng phải được mô tả.
+
+Ta có thể viết một truy hồi dạng từng đoạn:
+
+\[
+T(n)=
+\begin{cases}
+g(n),&0\le n\le n_0,\\
+F(T(n_1),\ldots,T(n_k))+h(n),&n>n_0.
+\end{cases}
+\]
+
+Trong đó:
+
+- \(n_0\) là ngưỡng dừng.
+- \(g(n)\) là chi phí xử lý trực tiếp ở trường hợp cơ sở.
+- \(n_1,\ldots,n_k\) là kích thước các bài toán con.
+- \(F\) mô tả cách kết hợp chi phí đệ quy.
+- \(h(n)\) là chi phí ngoài các lời gọi đệ quy, như chia dữ liệu hoặc ghép kết quả.
+
+**Giá trị cơ sở** là dữ liệu ban đầu cần để xác định nghiệm, ví dụ \(T(1)=3\). **Chi phí cơ sở** là lượng công việc thật sự được thực hiện khi thuật toán chạm trường hợp dừng, ví dụ một phép so sánh hoặc việc xử lý trực tiếp tối đa \(n_0\) phần tử.
+
+Trong một số bài toán, các giá trị này đều là hằng số. Nhưng không nên đồng nhất chúng: một trường hợp cơ sở có thể xử lý một mảng nhỏ bằng thuật toán bậc hai; nếu ngưỡng \(n_0\) cố định, chi phí đó vẫn là hằng số đối với \(n\), còn nếu ngưỡng thay đổi theo \(n\), nó có thể ảnh hưởng đến bậc tiệm cận.
+
+## 4. Ví dụ 1: Đệ quy giảm một đơn vị
+
+Xét hàm đếm số lần gọi:
+
+~~~text
+countDown(n):
+    if n <= 0:
+        return
+    countDown(n - 1)
+~~~
+
+Giả sử mỗi lời gọi có chi phí hằng số \(c\), kể cả lời gọi cơ sở. Ta có:
+
+\[
+T(n)=
+\begin{cases}
+d,&n\le0,\\
+T(n-1)+c,&n>0.
+\end{cases}
+\]
+
+Khai triển:
+
+\[
+\begin{aligned}
+T(n)
+&=T(n-1)+c\\
 &=T(n-2)+2c\\
 &=\cdots\\
 &=T(0)+nc\\
@@ -84,39 +141,73 @@ T(n)&=T(n-1)+c\\
 Do đó:
 
 \[
-T(n)=d+cn.
+T(n)=\Theta(n).
 \]
 
-Nếu `c>0`, nghiệm có bậc `Θ(n)` với mọi `d` cố định. Thay đổi điều kiện cơ sở `d` làm thay đổi giá trị và số hạng hằng, nhưng không đổi bậc tiệm cận.
+Độ sâu đệ quy cũng là \(\Theta(n)\), vì có một chuỗi khoảng \(n+1\) lời gọi đang chờ nhau. Nếu mỗi khung ngăn xếp dùng \(O(1)\) bộ nhớ, bộ nhớ ngăn xếp là \(\Theta(n)\).
 
-### 3.2. Truy hồi cộng kích thước hiện tại
+Giá trị \(d\) ảnh hưởng thời gian cố định ở điểm dừng. Với \(c>0\), thay đổi \(d\) không làm đổi bậc \(\Theta(n)\).
 
-Xét:
+## 5. Ví dụ 2: Đệ quy chia đôi
+
+Xét một hàm giảm kích thước bài toán một nửa:
+
+~~~text
+halve(n):
+    if n <= 1:
+        return
+    halve(floor(n / 2))
+~~~
+
+Nếu mỗi lời gọi có chi phí hằng số:
 
 \[
-T(n)=T(n-1)+n,\qquad n\ge1,
+T(n)=
+\begin{cases}
+d,&n\le1,\\
+T(\lfloor n/2\rfloor)+c,&n>1.
+\end{cases}
 \]
 
-và `T(0)=d`. Khai triển:
+Sau \(k\) lần chia đôi, kích thước không vượt quá \(n/2^k\). Để đạt kích thước không lớn hơn 1, cần:
 
 \[
-T(n)=d+1+2+\cdots+n
-=d+\frac{n(n+1)}2.
+\frac{n}{2^k}\le1
+\quad\Longleftrightarrow\quad
+k\ge\log_2 n.
 \]
 
-Vì vậy:
+Số mức đệ quy là \(\Theta(\log n)\), vì vậy:
 
 \[
-T(n)=\Theta(n^2).
+T(n)=\Theta(\log n).
 \]
 
-Giá trị cơ sở `d` chỉ cộng thêm một hằng số. Bậc hai đến từ tổng các chi phí `1+2+...+n`, không phải từ giá trị cơ sở.
+Độ sâu ngăn xếp cũng là \(\Theta(\log n)\). Nếu mỗi khung dùng bộ nhớ hằng số, bộ nhớ ngăn xếp là \(\Theta(\log n)\).
 
-## 4. Điều kiện cơ sở trong truy hồi chia để trị
+Điều kiện cơ sở \(n\le1\) bảo đảm dừng cho cả \(n=0\) và \(n=1\). Nếu chỉ kiểm tra \(n=1\), đầu vào \(n=0\) có thể tiếp tục tạo lời gọi với giá trị không tiến đến 1; vì thế miền đầu vào và điều kiện dừng phải khớp nhau.
 
-Với thuật toán chia để trị, số lượng bài toán con và kích thước của chúng quyết định cấu trúc truy hồi. Điều kiện cơ sở xác định chi phí ở các lá của cây đệ quy.
+## 6. Điều kiện cơ sở có thể làm thay đổi hằng số hoặc bậc tiệm cận
 
-### 4.1. Hai bài toán con, không có chi phí kết hợp đáng kể
+Trong nhiều truy hồi, thay đổi một giá trị cơ sở hữu hạn chỉ làm thay đổi hằng số trong nghiệm. Tuy nhiên, chi phí của các trường hợp cơ sở được lặp lại ở nhiều lá của cây đệ quy. Tổng chi phí tại mức lá có thể phụ thuộc số lượng bài toán con, và do đó có thể có bậc tăng trưởng đáng kể.
+
+### 6.1. Một nhánh đệ quy, số lá bằng một
+
+Với:
+
+\[
+T(n)=T(n/2)+1,\qquad T(1)=d,
+\]
+
+chỉ có một bài toán con ở mỗi mức. Có \(\Theta(\log n)\) mức và một lá:
+
+\[
+T(n)=d+\Theta(\log n)=\Theta(\log n).
+\]
+
+Chi phí cơ sở \(d\) chỉ được trả một lần.
+
+### 6.2. Hai nhánh đệ quy, số lá tăng theo \(n\)
 
 Xét:
 
@@ -124,255 +215,350 @@ Xét:
 T(n)=2T(n/2),\qquad T(1)=d,
 \]
 
-giả sử `n` là lũy thừa của `2`. Đặt `n=2^k`. Sau `k=log₂ n` lần chia đôi, ta có `n` bài toán cơ sở kích thước `1`. Mỗi lá tốn `d`, nên:
+với \(n\) là lũy thừa của 2. Ở mỗi mức, số bài toán con tăng gấp đôi. Cây có \(n\) lá, mỗi lá tốn \(d\), nên:
 
 \[
-T(n)=n d.
+T(n)=dn=\Theta(n)
 \]
 
-Nếu `d>0` là hằng số, `T(n)=Θ(n)`. Thay `d=1` thành `d=10` làm chi phí tăng gấp mười trong mô hình này, nhưng không đổi lớp `Θ(n)`.
+nếu \(d>0\). Ở đây không có chi phí kết hợp tại các nút trong, nên toàn bộ công việc đến từ việc xử lý các trường hợp cơ sở. Giá trị cơ sở tuy là hằng số cho mỗi lá, nhưng có \(\Theta(n)\) lá.
 
-### 4.2. Hai bài toán con và chi phí tuyến tính để kết hợp
+Điều này cho thấy câu “chi phí cơ sở là hằng số nên không ảnh hưởng đến độ phức tạp” là sai nếu số lần gặp trường hợp cơ sở tăng theo \(n\). Cần nhân chi phí mỗi lá với số lá, hoặc tính tổng ở mức lá trong cây đệ quy.
 
-Xét truy hồi của một dạng chia để trị:
-
-\[
-T(n)=2T(n/2)+n,\qquad T(1)=d,
-\]
-
-với `n=2^k`. Ở mỗi mức trước mức lá, tổng chi phí kết hợp là `n`: có nhiều lời gọi nhưng tổng kích thước dữ liệu được xử lý ở mức đó vẫn là `n`. Có `log₂ n` mức như vậy. Ở mức lá có `n` lời gọi, mỗi lời gọi tốn `d`. Do đó:
-
-\[
-T(n)=n\log_2 n+dn.
-\]
-
-Với `d` cố định:
-
-\[
-T(n)=\Theta(n\log n).
-\]
-
-Điều kiện cơ sở ảnh hưởng đến số hạng `dn`, nhưng số hạng `n log n` chi phối khi `n` đủ lớn. Đây là lý do nhiều thay đổi nhỏ trong chi phí xử lý một trường hợp cơ sở không làm thay đổi bậc tiệm cận của thuật toán chia để trị.
-
-### 4.3. Chi phí cơ sở không phải lúc nào cũng là hằng số
-
-Một phân tích thường giả định mọi bài toán có kích thước dưới ngưỡng `n₀` được giải trong thời gian hằng số, vì `n₀` là hằng số cố định. Nếu ngưỡng cơ sở hoặc cách giải trực tiếp phụ thuộc vào `n`, chi phí lá có thể không còn là hằng số.
-
-Ví dụ, gọi `N` là kích thước đầu vào ban đầu. Một thuật toán có thể tiếp tục chia đôi các đoạn cho đến khi mỗi đoạn có kích thước không vượt quá `√N`. Nếu xử lý trực tiếp từng đoạn bằng một thuật toán tuyến tính, chi phí ở mỗi lá có thể là `Θ(√N)`, không phải `Θ(1)`. Khi lập truy hồi theo `N`, phải giữ chi phí lá và số lá tương ứng; không thể thay chúng bằng điều kiện `T(1)=Θ(1)` như trường hợp ngưỡng cơ sở cố định.
-
-## 5. Số lượng điều kiện cơ sở phải phù hợp với truy hồi
-
-Số điều kiện cơ sở cần có phụ thuộc vào số giá trị trước mà công thức truy hồi sử dụng.
-
-### 5.1. Truy hồi bậc một
-
-Với:
-
-\[
-T(n)=T(n-1)+f(n),
-\]
-
-ta cần một giá trị ban đầu, chẳng hạn `T(0)`. Khi khai triển, mọi giá trị tiếp theo được xác định từ giá trị trước đó.
-
-### 5.2. Truy hồi bậc hai
-
-Với:
-
-\[
-F(n)=F(n-1)+F(n-2),\qquad n\ge2,
-\]
-
-ta cần hai điều kiện đầu, ví dụ:
-
-\[
-F(0)=0,\qquad F(1)=1.
-\]
-
-Khi đó dãy bắt đầu `0, 1, 1, 2, 3, 5, 8, ...`. Nếu chỉ cung cấp `F(0)` mà không cung cấp `F(1)`, giá trị `F(2)` chưa xác định duy nhất.
-
-### 5.3. Truy hồi với nhiều nhánh kích thước khác nhau
-
-Một công thức như:
-
-\[
-T(n)=T(n-1)+T(n-2)+1
-\]
-
-cần đủ điều kiện cho các trường hợp nhỏ nhất có thể được truy cập, chẳng hạn `T(0)` và `T(1)`. Nếu thuật toán có nhiều nhánh và kích thước bài toán con có thể giảm theo các mức khác nhau, hãy xác định toàn bộ miền cơ sở để mọi nhánh đều được xử lý.
-
-## 6. Điều kiện cơ sở có thể làm thay đổi bậc tăng trưởng không?
-
-Trong phân tích thuật toán, điều kiện cơ sở thường là các giá trị hữu hạn và cố định. Khi thay đổi chúng bằng các hằng số hữu hạn, dương, nghiệm thường chỉ thay đổi hằng số hoặc số hạng bậc thấp, nên lớp `Θ` không đổi. Tuy nhiên, đây không phải quy tắc đúng cho mọi hệ thức truy hồi và mọi điều kiện đầu.
-
-### 6.1. Trường hợp thường gặp: chi phí cơ sở dương và cố định
-
-Với truy hồi chia để trị có hệ số dương, chẳng hạn:
-
-\[
-T(n)=2T(n/2)+n,
-\]
-
-và `T(1)=d` với `d>0` cố định, ta có `T(n)=n log₂ n+dn=Θ(n log n)`. Mọi giá trị `d` dương cố định đều cho cùng bậc tiệm cận.
-
-Điều này giải thích vì sao trong nhiều bài phân tích, ta chỉ cần biết chi phí cơ sở là `Θ(1)` mà không cần giá trị chính xác.
-
-### 6.2. Trường hợp suy biến: điều kiện đầu bằng không
+### 6.3. Có chi phí kết hợp ở mỗi mức
 
 Xét:
 
 \[
-T(n)=2T(n/2),\qquad T(1)=0.
+T(n)=2T(n/2)+n,\qquad T(1)=d.
 \]
 
-Khi đó mọi giá trị `T(n)` đều bằng `0`. Không thể kết luận `T(n)=Θ(n)` như khi `T(1)>0`. Trong mô hình đếm thời gian thực tế, một thuật toán thường có ít nhất chi phí điều khiển hoặc chi phí cơ sở dương; nhưng nếu công thức toán học cho phép chi phí bằng không, phải giải đúng truy hồi thay vì mặc định điều kiện cơ sở là dương.
+Với \(n=2^k\), ở độ sâu \(i\):
 
-### 6.3. Truy hồi tuyến tính có thể triệt tiêu nghiệm tăng nhanh
+- Có \(2^i\) bài toán con.
+- Mỗi bài toán có kích thước \(n/2^i\).
+- Chi phí ngoài đệ quy ở mỗi nút là tỷ lệ với kích thước bài toán con.
 
-Với truy hồi tuyến tính, điều kiện đầu quyết định hệ số của từng nghiệm đặc trưng. Xét:
+Tổng chi phí của một mức là:
 
 \[
-X(n)=X(n-1)+X(n-2).
+2^i\cdot\frac{n}{2^i}=n.
 \]
 
-Phương trình đặc trưng là:
+Có \(\log_2 n\) mức trong, nên chi phí kết hợp là \(\Theta(n\log n)\). Mức lá có \(n\) trường hợp cơ sở, tổng chi phí lá là \(\Theta(n)\). Do đó:
 
 \[
-r^2-r-1=0,
+T(n)=\Theta(n\log n)+\Theta(n)=\Theta(n\log n).
 \]
 
-có hai nghiệm:
+Trong ví dụ này, chi phí cơ sở vẫn có đóng góp tuyến tính, nhưng chi phí kết hợp qua các mức lớn hơn và chi phối tổng.
+
+## 7. Ngưỡng dừng lớn hơn một
+
+Một thuật toán không nhất thiết phải đệ quy đến kích thước 1. Nó có thể chuyển sang xử lý trực tiếp khi \(n\le n_0\), với \(n_0\) là một ngưỡng cố định.
+
+Ví dụ, một thuật toán chia để trị có thể dùng sắp xếp chèn cho mảng nhỏ:
+
+~~~text
+hybridSort(A):
+    n = length(A)
+    if n <= threshold:
+        insertionSort(A)
+        return
+    split A into two parts
+    hybridSort(left)
+    hybridSort(right)
+    merge(left, right)
+~~~
+
+Với ngưỡng \(n_0\) cố định, chi phí sắp xếp chèn ở mỗi lá bị chặn bởi một hằng số theo \(n\), cụ thể tối đa tỷ lệ với \(n_0^2\). Vì \(n_0\) không tăng cùng đầu vào, chi phí ở mỗi lá là \(O(1)\) trong phân tích tiệm cận theo \(n\).
+
+Tuy nhiên, số lá có thể tăng theo \(n\). Nếu cây chia đôi cho đến khi các đoạn có kích thước xấp xỉ \(n_0\), số lá là \(\Theta(n/n_0)=\Theta(n)\) khi \(n_0\) cố định. Tổng chi phí cơ sở khi đó có thể là \(\Theta(n)\), dù mỗi lá chỉ xử lý một đoạn nhỏ.
+
+Nếu ngưỡng được chọn là một hàm \(n_0(n)\) tăng theo kích thước đầu vào, chi phí xử lý trực tiếp ở lá không còn là hằng số. Khi đó phải đưa ngưỡng và chi phí xử lý lá vào truy hồi.
+
+## 8. Ngưỡng cơ sở và số mức đệ quy
+
+Với truy hồi chia đôi:
 
 \[
-\varphi=\frac{1+\sqrt5}{2},\qquad
-\psi=\frac{1-\sqrt5}{2}=-\frac1\varphi.
+T(n)=aT(n/b)+f(n),
 \]
 
-Nghiệm tổng quát có dạng:
+giả sử dừng khi kích thước không vượt ngưỡng cố định \(n_0\). Độ sâu \(L\) xấp xỉ nghiệm của:
 
 \[
-X(n)=A\varphi^n+B\psi^n.
+\frac{n}{b^L}\le n_0.
 \]
 
-Với điều kiện Fibonacci `X(0)=0`, `X(1)=1`, hệ số `A` khác `0`, nên thành phần `\varphi^n` chi phối và `X(n)=Θ(\varphi^n)`. Nhưng nếu chọn `X(0)=1`, `X(1)=\psi`, ta có nghiệm `X(n)=\psi^n`; vì `|\psi|<1`, dãy giảm về `0` theo trị tuyệt đối. Cùng một quy tắc truy hồi nhưng điều kiện đầu khác nhau đã chọn những thành phần nghiệm khác nhau và tạo tốc độ tăng trưởng khác nhau.
-
-Điều kiện đầu có giá trị âm hoặc không phản ánh chi phí thực tế có thể tạo ra sự triệt tiêu như vậy. Với truy hồi mô tả số phép toán, các chi phí thường không âm; do đó cần xét tính chất của bài toán trước khi áp dụng kết luận từ ví dụ truy hồi tổng quát.
-
-## 7. Ngưỡng cơ sở và cách chia bài toán ảnh hưởng đến nghiệm
-
-Một thuật toán có thể dùng nhiều ngưỡng cơ sở khác nhau. Ví dụ, thay vì đệ quy đến `n=1`, thuật toán dừng khi `n≤k` và dùng thuật toán trực tiếp để xử lý đoạn nhỏ.
-
-Nếu `k` là hằng số độc lập với `n`, thay đổi `k` thường làm thay đổi:
-
-- Số mức đệ quy.
-- Số lượng bài toán con ở mức lá.
-- Chi phí xử lý trực tiếp tại lá.
-- Hằng số ẩn trong thời gian và bộ nhớ.
-
-Với một thuật toán chia để trị có cấu trúc không đổi khi `n>k`, các thay đổi ngưỡng cố định thường không đổi bậc tiệm cận. Tuy nhiên, chúng có thể ảnh hưởng đáng kể đến hiệu năng thực tế và điểm chuyển giữa hai chiến lược xử lý.
-
-Ví dụ, một thuật toán sắp xếp có thể dùng insertion sort cho các đoạn có kích thước không vượt quá `k`, rồi dùng merge sort cho đoạn lớn. Nếu `k` là hằng số, phần xử lý trực tiếp ở lá có chi phí bị chặn bởi hằng số trên mỗi lá; thời gian tổng thể vẫn có thể là `Θ(n log n)`. Việc chọn `k` hợp lý có thể giảm chi phí thực nghiệm dù không đổi lớp tiệm cận.
-
-Nếu `k` phụ thuộc vào `n`, chẳng hạn `k=√n`, cấu trúc cây đệ quy và chi phí lá có thể thay đổi theo `n`. Khi đó phải lập lại hệ thức và phân tích, không được dùng kết luận dành cho ngưỡng cố định.
-
-## 8. Từ mã đệ quy đến hệ thức thời gian
-
-Khi chuyển một thuật toán đệ quy thành hệ thức truy hồi thời gian, cần xác định ba thành phần:
-
-1. **Chi phí ngoài lời gọi con:** So sánh, chia dữ liệu, tạo chỉ số, kết hợp kết quả hoặc sao chép.
-2. **Các lời gọi con:** Số lượng và kích thước của từng bài toán con.
-3. **Điều kiện cơ sở:** Chi phí khi kích thước đạt ngưỡng dừng.
-
-Ví dụ tìm kiếm nhị phân trên mảng đã sắp xếp có thể được mô tả bằng:
+Suy ra:
 
 \[
-T(n)=T(\lfloor n/2\rfloor)+c,\qquad n>1,
+L\ge\log_b\left(\frac{n}{n_0}\right).
 \]
 
-với `T(1)=d` và `c,d` là các hằng số. Mỗi bước chỉ tạo một lời gọi trên khoảng một nửa kích thước và thực hiện một số thao tác hằng số. Độ sâu là `Θ(log n)`, nên:
+Với \(b>1\) và \(n_0\) cố định:
+
+\[
+L=\Theta(\log n).
+\]
+
+Thay đổi ngưỡng từ 1 lên 16 hoặc 32 làm giảm một số mức đệ quy và thay đổi hằng số, nhưng không đổi bậc \(\Theta(\log n)\). Trong cài đặt thực tế, ngưỡng có thể ảnh hưởng đáng kể đến thời gian do chi phí gọi hàm, cache và hiệu quả của thuật toán xử lý đoạn nhỏ.
+
+Nếu \(n_0\) tăng theo \(n\), kết luận có thể khác. Ví dụ \(n_0=n/2\) khiến số mức chỉ là hằng số; nhưng khi đó mỗi trường hợp cơ sở xử lý một bài toán có kích thước tăng theo \(n\), nên chi phí cơ sở không thể xem là hằng số.
+
+## 9. Điều kiện cơ sở và chứng minh tính đúng đắn bằng quy nạp
+
+Đệ quy thường được chứng minh đúng bằng quy nạp trên kích thước đầu vào hoặc một thước đo giảm.
+
+Một chứng minh có hai phần:
+
+1. **Cơ sở quy nạp:** thuật toán trả kết quả đúng cho mọi đầu vào ở trường hợp cơ sở.
+2. **Bước quy nạp:** giả sử lời gọi trên các bài toán nhỏ hơn trả kết quả đúng; chứng minh cách kết hợp kết quả tạo ra đáp án đúng cho bài toán hiện tại.
+
+Ví dụ với giai thừa:
+
+\[
+0!=1,\qquad n!=n\cdot(n-1)!\quad(n>0).
+\]
+
+Ở cơ sở \(n=0\), hàm trả về 1, đúng theo định nghĩa. Giả sử hàm trả đúng \((n-1)!\) cho đầu vào \(n-1\). Khi đó hàm trả:
+
+\[
+n\cdot(n-1)!=n!,
+\]
+
+đúng theo định nghĩa giai thừa.
+
+Nếu điều kiện cơ sở trả sai, bước quy nạp dù đúng cũng chỉ chứng minh thuật toán duy trì một kết quả sai. Vì vậy, điều kiện cơ sở là nền móng của chứng minh tính đúng đắn, không chỉ là cơ chế kết thúc.
+
+## 10. Điều kiện cơ sở và tính kết thúc
+
+Muốn chứng minh thuật toán đệ quy dừng, ta thường xây dựng một hàm đo (variant) nhận giá trị trong tập có thứ tự tốt, chẳng hạn số nguyên không âm. Mỗi lời gọi phải làm giảm giá trị đo và cuối cùng đạt miền cơ sở.
+
+Ví dụ:
+
+~~~text
+gcd(a, b):
+    if b == 0:
+        return a
+    return gcd(b, a mod b)
+~~~
+
+Với \(a,b\) là số nguyên không âm và \(b>0\), lời gọi tiếp theo có đối số thứ hai là \(a\bmod b\), thỏa:
+
+\[
+0\le a\bmod b<b.
+\]
+
+Do đó đối số thứ hai giảm nghiêm ngặt. Khi nó bằng 0, thuật toán đạt điều kiện cơ sở và dừng.
+
+Nếu điều kiện cơ sở chỉ là \(b=1\), đầu vào \((a,0)\) không được xử lý trực tiếp. Lời gọi có thể không tiến triển theo cách dự kiến hoặc trả kết quả không đúng. Cần chọn miền đầu vào và điều kiện cơ sở tương thích với phép chuyển trạng thái.
+
+## 11. Nhiều điều kiện cơ sở
+
+Một thuật toán có thể cần nhiều trường hợp cơ sở. Ví dụ, đệ quy Fibonacci:
+
+~~~text
+fib(n):
+    if n == 0:
+        return 0
+    if n == 1:
+        return 1
+    return fib(n - 1) + fib(n - 2)
+~~~
+
+Hai giá trị ban đầu:
+
+\[
+F(0)=0,\qquad F(1)=1
+\]
+
+được dùng để xác định dãy Fibonacci:
+
+\[
+F(n)=F(n-1)+F(n-2),\qquad n\ge2.
+\]
+
+Với phân tích số lời gọi của cách cài đặt đệ quy trực tiếp, ta có:
+
+\[
+C(n)=
+\begin{cases}
+1,&n\le1,\\
+C(n-1)+C(n-2)+1,&n\ge2.
+\end{cases}
+\]
+
+Số lời gọi tăng theo hàm mũ, có bậc \(\Theta(\varphi^n)\), với \(\varphi=(1+\sqrt5)/2\). Điều kiện cơ sở làm cây đệ quy kết thúc, nhưng không khiến thuật toán tự động hiệu quả. Cách cài đặt có ghi nhớ kết quả hoặc dùng vòng lặp có thể giảm thời gian xuống \(\Theta(n)\).
+
+Ví dụ này cho thấy phải phân biệt:
+
+- Truy hồi xác định **giá trị kết quả** \(F(n)\).
+- Truy hồi xác định **chi phí thực thi** \(C(n)\).
+
+Hai truy hồi liên quan nhưng không giống nhau. Giá trị Fibonacci tăng theo hàm mũ theo \(n\), còn thuật toán tính nó bằng quy hoạch động có thể chạy tuyến tính.
+
+## 12. Trường hợp cơ sở có chi phí không hằng số
+
+Không phải mọi thuật toán đều giải trường hợp cơ sở bằng một vài phép toán. Nếu khi \(n\le n_0\), thuật toán sắp xếp trực tiếp một đoạn, giải hệ nhỏ hoặc duyệt toàn bộ dữ liệu còn lại, chi phí cơ sở là \(g(n)\).
+
+Với ngưỡng \(n_0\) cố định, \(g(n)\) chỉ được đánh giá trên miền hữu hạn \(0\le n\le n_0\). Nếu chi phí hữu hạn trên miền này, ta có thể chặn nó bởi một hằng số theo \(n\). Nhưng tổng chi phí cơ sở vẫn phải nhân với số lá.
+
+Nếu ngưỡng thay đổi theo kích thước bài toán, chẳng hạn:
+
+\[
+n_0(n)=\sqrt n,
+\]
+
+thì xử lý trực tiếp một bài toán cơ sở có thể tốn \(\Theta(n)\) nếu thuật toán cơ sở là bậc hai trên \(\sqrt n\) phần tử. Khi đó, không thể thay chi phí cơ sở bằng \(O(1)\).
+
+Hãy viết truy hồi đầy đủ:
+
+\[
+T(n)=
+\begin{cases}
+\Theta(g(n)),&n\le n_0(n),\\
+\text{chi phí đệ quy và kết hợp},&n>n_0(n).
+\end{cases}
+\]
+
+Sau đó tính số bài toán đạt ngưỡng và tổng chi phí ở mức cơ sở.
+
+## 13. Kích thước không phải lũy thừa của cơ số chia
+
+Nhiều công thức giải truy hồi được trình bày trước tiên với \(n\) là lũy thừa của 2. Chương trình thực tế có thể nhận mọi kích thước nguyên dương. Điều kiện cơ sở phải xử lý được các kích thước lẻ và phép chia có làm tròn.
+
+Ví dụ:
+
+\[
+T(n)=T(\lfloor n/2\rfloor)+c,\qquad T(n)=d\text{ khi }n\le1.
+\]
+
+Sau \(k\) lần chia đôi lấy phần nguyên, kích thước giảm xuống 0 hoặc 1. Số lần chia vẫn có bậc \(\Theta(\log n)\), nên:
 
 \[
 T(n)=\Theta(\log n).
 \]
 
-Giá trị `d` ảnh hưởng thời gian ở lá nhưng không đổi số mức chia đôi và không đổi bậc tăng trưởng.
-
-### 8.1. Không được bỏ qua chi phí cơ sở khi cần nghiệm chính xác
-
-Nếu chỉ cần bậc tiệm cận, ta thường viết `T(1)=Θ(1)`. Nhưng nếu cần nghiệm chính xác hoặc so sánh hằng số, phải giữ giá trị cơ sở cụ thể và chi phí ở từng bước. Chẳng hạn `T(n)=2T(n/2)+n` có nghiệm `n log₂ n+dn` với `T(1)=d`; nếu bỏ `d`, ta chỉ giữ được số hạng chi phối chứ không còn nghiệm chính xác.
-
-### 8.2. Trường hợp cơ sở trong truy hồi nhiều biến
-
-Một số thuật toán đệ quy có nhiều tham số, ví dụ `T(n,m)`. Khi đó, cơ sở có thể là `n=0`, `m=0` hoặc một miền biên như `n≤1` và `m≤1`. Cần chỉ rõ kết quả trên mọi phần biên mà công thức truy hồi có thể đi tới.
-
-Ví dụ, bảng quy hoạch động hoặc truy hồi trên hai chuỗi thường có điều kiện:
+Với truy hồi chia thành hai phần:
 
 \[
-D(i,0)=i,\qquad D(0,j)=j.
+T(n)=T(\lfloor n/2\rfloor)+T(\lceil n/2\rceil)+n,
 \]
 
-Hai biên này xác định kết quả khi một chuỗi rỗng. Nếu chỉ có một biên, các trạng thái trên biên còn lại có thể không được xác định, khiến truy hồi không đủ để tính các trạng thái bên trong.
-
-## 9. Quan hệ giữa điều kiện cơ sở, tính đúng và tính kết thúc
-
-Điều kiện cơ sở không chỉ phục vụ việc giải hệ thức. Nó là một phần của chứng minh thuật toán đệ quy.
-
-### 9.1. Chứng minh tính đúng
-
-Ta thường dùng quy nạp trên kích thước đầu vào:
-
-- **Bước cơ sở:** Chứng minh thuật toán trả về kết quả đúng cho mọi đầu vào thuộc miền cơ sở.
-- **Bước quy nạp:** Giả sử lời gọi trên các bài toán con nhỏ hơn trả kết quả đúng; chứng minh bước kết hợp tạo ra kết quả đúng cho bài toán hiện tại.
-
-Nếu điều kiện cơ sở không bao phủ mọi trường hợp nhỏ nhất có thể xảy ra, chứng minh quy nạp có thể bị hở. Nếu kết quả cơ sở sai, bước quy nạp không thể sửa lỗi nền tảng đó.
-
-### 9.2. Chứng minh kết thúc
-
-Để chứng minh thuật toán dừng, cần chọn một thước đo như kích thước `n` và chứng minh mỗi lời gọi ngoài cơ sở làm thước đo giảm nghiêm ngặt trong tập có thứ tự tốt, chẳng hạn các số nguyên không âm.
-
-Điều kiện cơ sở chỉ hữu ích nếu quá trình thu nhỏ có thể đạt đến nó. Một thuật toán kiểm tra `n=0` nhưng gọi lại với `n+1` sẽ không tiến gần cơ sở khi bắt đầu từ `n≥0`. Một thuật toán giảm `n` đi `1` nhưng cho phép `n` âm mà không có nhánh xử lý cũng không được bảo đảm dừng.
-
-### 9.3. Tính đúng từng phần và đúng toàn phần
-
-Chứng minh rằng nếu hàm trả về thì kết quả đúng là tính đúng từng phần. Để có tính đúng toàn phần, còn phải chứng minh hàm luôn kết thúc. Điều kiện cơ sở đúng và phép giảm hợp lệ hỗ trợ cả hai nghĩa vụ: cơ sở xử lý đúng trường hợp nhỏ nhất, còn thước đo giảm bảo đảm cuối cùng chạm cơ sở.
-
-## 10. Những lỗi thường gặp
-
-- **Chỉ viết truy hồi mà không nêu điều kiện đầu:** Có thể tồn tại nhiều nghiệm phù hợp với cùng công thức.
-- **Thiếu số điều kiện cơ sở:** Truy hồi bậc `k` thường cần đủ `k` giá trị ban đầu.
-- **Cơ sở không khớp miền đầu vào:** Một số đầu vào có thể không bao giờ đạt đến trường hợp dừng.
-- **Cơ sở trả kết quả sai:** Thuật toán dừng nhưng vi phạm đặc tả.
-- **Mặc định mọi giá trị cơ sở đều không ảnh hưởng nghiệm:** Điều này thường đúng về bậc với truy hồi chi phí chuẩn có điều kiện cơ sở dương cố định, nhưng không đúng với mọi truy hồi tuyến tính hoặc điều kiện đầu suy biến.
-- **Dùng `Θ(1)` khi ngưỡng cơ sở phụ thuộc vào `n`:** Chi phí xử lý trực tiếp có thể tăng theo đầu vào.
-- **Bỏ điều kiện cơ sở khi cần nghiệm chính xác:** Hằng số và số hạng bậc thấp có thể bị mất.
-- **Nhầm tổng số lời gọi với độ sâu:** Điều kiện cơ sở xác định lá, còn cấu trúc phân nhánh xác định tổng số lá và độ sâu.
-- **Dùng điều kiện cơ sở để thay cho chứng minh tiến triển:** Có nhánh dừng không đồng nghĩa mọi nhánh đều đến được nhánh dừng.
-
-## 11. Quy trình thiết lập và kiểm tra hệ thức truy hồi
-
-Khi phân tích một thuật toán đệ quy, hãy làm theo trình tự:
-
-1. Xác định kích thước đầu vào và miền giá trị hợp lệ.
-2. Viết điều kiện cơ sở và chi phí chính xác hoặc cận chi phí ở mỗi trường hợp cơ sở.
-3. Mô tả phép thu nhỏ và xác định kích thước từng bài toán con.
-4. Đếm số lời gọi con và chi phí thực hiện ngoài các lời gọi.
-5. Viết hệ thức truy hồi chỉ trên miền kích thước mà bước đệ quy được dùng.
-6. Kiểm tra mọi lời gọi con có tiến gần miền cơ sở và cuối cùng đạt miền đó không.
-7. Giải hoặc chặn hệ thức, giữ điều kiện đầu nếu cần nghiệm chính xác.
-8. Khi kết luận `O`, `Ω` hoặc `Θ`, nêu rõ giả định về chi phí cơ sở và trường hợp phân tích.
-
-Một bản mô tả đầy đủ thường có dạng:
+điều kiện cơ sở \(T(n)=\Theta(1)\) khi \(n\le1\) bảo đảm hai kích thước con luôn nhỏ hơn \(n\) khi \(n>1\). Dùng floor và ceiling giúp hai phần bao phủ đủ \(n\) phần tử:
 
 \[
-\begin{cases}
-T(n)=\text{chi phí trực tiếp}, & 0\le n\le n_0,\\
-T(n)=\sum_{i=1}^{k}T(n_i)+f(n), & n>n_0,
-\end{cases}
+\lfloor n/2\rfloor+\lceil n/2\rceil=n.
 \]
 
-trong đó `n_i<n` là kích thước các bài toán con, `f(n)` là chi phí ngoài lời gọi con và `n₀` là ngưỡng cơ sở cố định.
+Nếu bỏ qua làm tròn mà không nêu giả định \(n\) là lũy thừa của 2, lời giải có thể thiếu chính xác ở các kích thước lẻ. Thường ta có thể chứng minh cận tiệm cận bằng cách so sánh với các kích thước lũy thừa gần nhất, nhưng điều kiện cơ sở vẫn phải đúng cho mọi kích thước hợp lệ.
 
-## 12. Kết luận
+## 14. Điều kiện cơ sở và bộ nhớ ngăn xếp
 
-Hệ thức truy hồi mô tả quan hệ giữa các trường hợp có kích thước khác nhau, còn điều kiện cơ sở xác định những giá trị ban đầu cần thiết để chọn nghiệm cụ thể. Với nhiều truy hồi chi phí thường gặp, thay đổi một chi phí cơ sở dương cố định chỉ làm thay đổi hằng số hoặc số hạng bậc thấp, nên không đổi lớp `Θ`. Nhưng với truy hồi tổng quát, đặc biệt truy hồi tuyến tính có thể có triệt tiêu giữa các nghiệm đặc trưng, điều kiện đầu có thể làm thay đổi thành phần chi phối và tốc độ tăng trưởng.
+Mỗi lời gọi đệ quy đang hoạt động có thể cần một khung ngăn xếp chứa tham số, biến cục bộ, địa chỉ quay về và thông tin quản lý. Nếu mỗi khung dùng \(O(1)\) bộ nhớ, bộ nhớ ngăn xếp tỷ lệ với độ sâu đệ quy lớn nhất.
 
-Khi phân tích thuật toán, hãy nêu đủ miền cơ sở, số lượng điều kiện đầu và chi phí tại cơ sở; sau đó mô tả chính xác các lời gọi con và chi phí kết hợp. Cách làm này vừa giúp giải hệ thức đúng, vừa hỗ trợ chứng minh thuật toán trả kết quả đúng và kết thúc.
+- Đệ quy \(T(n)=T(n-1)+O(1)\) thường có độ sâu \(\Theta(n)\), nên ngăn xếp cần \(\Theta(n)\) bộ nhớ.
+- Đệ quy \(T(n)=T(n/2)+O(1)\) có độ sâu \(\Theta(\log n)\), nên ngăn xếp cần \(\Theta(\log n)\) bộ nhớ.
+- Đệ quy chia thành hai nhánh có thể có tổng số lời gọi lớn nhưng độ sâu chỉ \(\Theta(\log n)\), nếu kích thước giảm một nửa ở mỗi mức. Số lời gọi và độ sâu ngăn xếp là hai đại lượng khác nhau.
+
+Ngưỡng cơ sở lớn hơn có thể làm giảm độ sâu một lượng hằng số nếu ngưỡng cố định. Nếu mỗi lời gọi giữ thêm một mảng hoặc buffer phụ thuộc kích thước, bộ nhớ ngăn xếp không còn đơn giản là độ sâu nhân một hằng số; phải tính tổng các vùng nhớ còn sống trên đường đệ quy.
+
+## 15. Điều kiện cơ sở trong cây đệ quy
+
+Với thuật toán chia để trị, có thể biểu diễn các lời gọi thành cây:
+
+- Nút trong là một lời gọi tiếp tục chia bài toán.
+- Nút lá là lời gọi đạt điều kiện cơ sở.
+- Chi phí ở nút gồm chi phí kiểm tra, chia bài toán và kết hợp kết quả.
+
+Tổng thời gian là tổng chi phí của tất cả nút:
+
+\[
+T(n)=\sum_{\text{nút }v}c(v).
+\]
+
+Nếu mỗi lá có chi phí \(d\), và cây có \(L(n)\) lá, tổng chi phí cơ sở là:
+
+\[
+T_{\mathrm{base}}(n)=d\,L(n).
+\]
+
+Nếu chi phí mỗi lá khác nhau theo kích thước còn lại, phải dùng:
+
+\[
+T_{\mathrm{base}}(n)=\sum_{\text{lá }v}g(n_v).
+\]
+
+Đây là cách nhìn rõ ràng nhất để thấy điều kiện cơ sở ảnh hưởng đến nghiệm: chi phí tại mỗi lá có thể nhỏ, nhưng số lá có thể lớn.
+
+## 16. So sánh một số dạng truy hồi
+
+| Truy hồi và điều kiện cơ sở | Cách hiểu | Nghiệm tiệm cận |
+|---|---|---|
+| \(T(n)=T(n-1)+c,\ T(0)=d\) | Một nhánh giảm một đơn vị | \(\Theta(n)\) |
+| \(T(n)=T(n/2)+c,\ T(1)=d\) | Một nhánh chia đôi | \(\Theta(\log n)\) |
+| \(T(n)=2T(n/2),\ T(1)=d>0\) | Hai nhánh, không có chi phí kết hợp | \(\Theta(n)\) |
+| \(T(n)=2T(n/2)+n,\ T(1)=d\) | Hai nhánh và chi phí tuyến tính mỗi mức | \(\Theta(n\log n)\) |
+| \(T(n)=2T(n/2)+1,\ T(1)=d\) | Hai nhánh và chi phí hằng số mỗi nút | \(\Theta(n)\) |
+
+Bảng giả sử kích thước chia đôi thuận tiện, các hằng số chi phí dương và điều kiện cơ sở có chi phí hằng số cho mỗi lá. Với kích thước tổng quát, dùng floor/ceiling và chứng minh cận tương ứng.
+
+## 17. Cách giải một bài toán truy hồi có điều kiện cơ sở
+
+Một quy trình thực hành:
+
+1. **Định nghĩa hàm cần phân tích.** Phân biệt hàm giá trị kết quả với hàm thời gian hoặc bộ nhớ.
+2. **Xác định miền đầu vào.** Ví dụ \(n\in\mathbb N\), \(n\ge0\), hoặc kích thước của một cấu trúc dữ liệu.
+3. **Ghi điều kiện cơ sở đầy đủ.** Nêu mọi giá trị hoặc ngưỡng mà thuật toán xử lý trực tiếp.
+4. **Viết công thức đệ quy.** Xác định kích thước từng bài toán con và chi phí ngoài lời gọi.
+5. **Kiểm tra tiến triển.** Chứng minh kích thước hoặc thước đo giảm và cuối cùng đạt miền cơ sở.
+6. **Khai triển hoặc dựng cây đệ quy.** Đếm số mức, số nút và số lá.
+7. **Tính chi phí cơ sở.** Nhân chi phí mỗi lá với số lá hoặc cộng theo kích thước từng lá.
+8. **Cộng chi phí ở các mức.** Xác định mức nào chi phối tổng.
+9. **Phân tích bộ nhớ riêng.** Tính độ sâu ngăn xếp và các vùng nhớ đồng thời còn sống.
+10. **Kiểm tra trường hợp kích thước lẻ và ngưỡng dừng.** Đảm bảo truy hồi áp dụng cho mọi đầu vào hợp lệ.
+
+## 18. Những lỗi thường gặp
+
+- **Viết truy hồi mà thiếu điều kiện cơ sở.** Công thức đệ quy có thể có nhiều nghiệm và chưa xác định chi phí cụ thể.
+- **Nhầm giá trị cơ sở với chi phí cơ sở.** Một giá trị ban đầu dùng để giải phương trình; chi phí cơ sở là công việc thực thi tại điểm dừng.
+- **Cho rằng chi phí cơ sở hằng số luôn không đáng kể.** Số lượng lá có thể tăng theo \(n\), làm tổng chi phí cơ sở trở thành tuyến tính hoặc lớn hơn.
+- **Đặt điều kiện cơ sở không bao phủ miền đầu vào.** Các giá trị như 0, 1 hoặc kích thước lẻ có thể không được xử lý.
+- **Không chứng minh lời gọi tiến gần điểm dừng.** Đệ quy có thể không kết thúc nếu kích thước không giảm.
+- **Bỏ qua chi phí xử lý trực tiếp ở ngưỡng.** Thuật toán lai có thể chạy một thuật toán khác trên các bài toán nhỏ.
+- **Xem số lời gọi là độ sâu ngăn xếp.** Cây có nhiều nhánh có thể có rất nhiều nút nhưng độ sâu nhỏ.
+- **Chỉ giải truy hồi thời gian mà quên bộ nhớ.** Độ sâu đệ quy và dữ liệu giữ trong từng khung có thể tạo chi phí bộ nhớ đáng kể.
+- **Giả sử \(n\) luôn chia hết cho cơ số.** Cần xử lý floor, ceiling hoặc so sánh với kích thước lũy thừa gần nhất.
+- **Dùng nghiệm của truy hồi giá trị cho truy hồi chi phí.** Cần lập đúng hàm cần phân tích trước khi giải.
+
+## 19. Tự kiểm tra
+
+**Câu 1.** Vì sao hệ thức \(T(n)=T(n-1)+c\) chưa xác định duy nhất một hàm?
+
+**Đáp án:** Vì cần ít nhất một giá trị ban đầu, chẳng hạn \(T(0)=d\), để chọn nghiệm cụ thể trong nhiều hàm cùng thỏa công thức truy hồi.
+
+**Câu 2.** Với \(T(n)=T(n-1)+c\), \(T(0)=d\), nghiệm là gì?
+
+**Đáp án:** \(T(n)=d+cn\). Nếu \(c>0\) và \(d\) là hằng số thì \(T(n)=\Theta(n)\).
+
+**Câu 3.** Vì sao \(T(n)=2T(n/2)\), \(T(1)=d>0\), có nghiệm \(\Theta(n)\)?
+
+**Đáp án:** Cây có \(n\) lá khi \(n\) là lũy thừa của 2. Mỗi lá tốn \(d\), nên tổng chi phí lá là \(dn=\Theta(n)\).
+
+**Câu 4.** Điều kiện cơ sở \(n\le1\) có vai trò gì trong truy hồi chia đôi?
+
+**Đáp án:** Nó bao phủ các kích thước nhỏ nhất hợp lệ và bảo đảm quá trình chia đôi cuối cùng dừng, kể cả với kích thước không phải lũy thừa của 2.
+
+**Câu 5.** Một cây đệ quy có \(n\) lá, mỗi lá tốn \(O(1)\). Tổng chi phí ở các lá có thể là bao nhiêu?
+
+**Đáp án:** Có thể là \(O(n)\); nếu mỗi lá có chi phí bị chặn dưới bởi hằng số dương thì là \(\Theta(n)\).
+
+**Câu 6.** Đệ quy có \(2^h\) lời gọi ở mức cuối nhưng chỉ có độ sâu \(h\). Bộ nhớ ngăn xếp có nhất thiết là \(O(2^h)\) không?
+
+**Đáp án:** Không. Với thực thi đệ quy tuần tự thông thường, số khung đồng thời thường tỷ lệ với độ sâu \(h\), dù tổng số lời gọi trong toàn cây là \(2^h\).
+
+---
+
+Điều kiện cơ sở xác định nơi đệ quy dừng, cung cấp dữ liệu ban đầu cho nghiệm truy hồi và làm nền cho chứng minh tính đúng đắn. Khi giải một truy hồi, đừng chỉ nhìn vào chi phí của một lần xử lý cơ sở: hãy đếm số lá và tổng chi phí ở mức lá. Đồng thời kiểm tra miền đầu vào, tiến triển đến điểm dừng, độ sâu ngăn xếp và chi phí xử lý trực tiếp ở ngưỡng. Như vậy, nghiệm truy hồi sẽ phản ánh đầy đủ thời gian và bộ nhớ của thuật toán.

@@ -1,196 +1,187 @@
 # Tính đầy đủ hàm của tập phép toán
 
-Một mạch logic có thể chỉ cung cấp vài loại cổng, trong khi chương trình hoặc thiết kế cần thực hiện rất nhiều hàm Boolean. Câu hỏi là: với những cổng đã có, có thể ghép thành mọi hàm Boolean hay chỉ một phần trong số đó?
+Trong đại số Boolean, một tập phép toán được gọi là **đầy đủ hàm** (*functionally complete*) nếu có thể kết hợp các phép toán trong tập đó để biểu diễn mọi hàm Boolean có số đầu vào hữu hạn. Tính chất này trả lời câu hỏi: một bộ cổng logic hoặc một bộ phép toán có đủ sức biểu đạt mọi phép tính logic hay không?
 
-**Tính đầy đủ hàm** trả lời câu hỏi này. Tập AND, OR, NOT là đầy đủ, nhưng điều đáng chú ý hơn là chỉ một loại cổng NAND, hoặc chỉ một loại cổng NOR, cũng đủ. Ngược lại, một tập có nhiều phép toán như AND, OR cùng các hằng vẫn có thể thiếu khả năng tạo ra một phép phủ định.
+Ví dụ, bộ `AND`, `OR`, `NOT` đầy đủ hàm. Đặc biệt, chỉ một phép `NAND` hoặc chỉ một phép `NOR` cũng đủ để xây dựng mọi hàm Boolean. Ngược lại, chỉ có `AND` và `OR` thì chưa đủ, vì mọi biểu thức tạo ra đều đơn điệu và không thể biểu diễn phép phủ định. Khái niệm này là nền tảng để thiết kế mạch số, tối giản bộ cổng, xây dựng ngôn ngữ biểu thức và phân tích khả năng biểu diễn của hệ thống tính toán.
 
-Bài học xây dựng định nghĩa, chứng minh các cơ sở đầy đủ quen thuộc và sử dụng những tính chất được bảo toàn để chứng minh một tập phép toán không đầy đủ.
+## 1. Hàm Boolean và phép toán Boolean
 
-## 1. Hàm Boolean và cách ghép phép toán
-
-Một hàm Boolean \(n\) biến là ánh xạ:
+Miền Boolean gồm hai giá trị:
 
 \[
-f:\{0,1\}^n\to\{0,1\}.
+\mathbb{B}=\{0,1\},
 \]
 
-Trong bài, các hàm đích có \(n\geq1\). Một hàm có thể không thật sự phụ thuộc vào mọi biến, chẳng hạn \(f(x,y)=x\) hoặc hàm hằng \(f(x,y)=0\).
-
-Ta được phép tạo biểu thức bằng cách:
-
-- Dùng các biến đầu vào.
-- Dùng một biến hoặc một kết quả trung gian nhiều lần.
-- Đưa đầu ra của phép toán này vào phép toán khác.
-- Dùng hằng \(0,1\) khi chúng được cho phép trong cơ sở, hoặc khi đã dựng được chúng từ các phép toán còn lại.
-
-Giả thiết cho phép lặp đầu vào quan trọng: công thức NAND tạo NOT sẽ dùng cùng một biến ở cả hai đầu vào của cổng.
-
-### 1.1. Một biểu thức mô tả một hàm
-
-Hai biểu thức khác nhau có thể cùng mô tả một hàm:
+trong đó `0` biểu thị sai và `1` biểu thị đúng. Một hàm Boolean `n` biến là ánh xạ:
 
 \[
-x\lor(x\land y)=x.
+f:\mathbb{B}^n\rightarrow\mathbb{B}.
 \]
 
-Khi xét khả năng biểu diễn, điều cần giữ là kết quả trên mọi cách gán, không phải hình dạng ban đầu của biểu thức.
+Ví dụ với hai biến:
 
-Có \(2^n\) bộ đầu vào và mỗi bộ có hai lựa chọn đầu ra, nên có:
+- `AND`: `f(x,y)=x∧y` chỉ bằng 1 khi cả hai đầu vào bằng 1.
+- `OR`: `f(x,y)=x∨y` bằng 1 khi ít nhất một đầu vào bằng 1.
+- `NOT`: `f(x)=¬x` đảo giá trị đầu vào.
+- `XOR`: `f(x,y)=x⊕y` bằng 1 khi hai đầu vào khác nhau.
+- `NAND`: `f(x,y)=¬(x∧y)`.
+- `NOR`: `f(x,y)=¬(x∨y)`.
+
+Một hàm `n` biến có `2^n` tổ hợp đầu vào. Với mỗi tổ hợp, hàm chọn một trong hai giá trị đầu ra, nên số hàm Boolean `n` biến là:
 
 \[
-2^{2^n}
+2^{2^n}.
 \]
 
-hàm Boolean \(n\) biến. Tính đầy đủ là khả năng biểu diễn tất cả các hàm này với mọi \(n\geq1\).
+Chẳng hạn, có `2^(2²)=16` hàm Boolean hai biến. Một bộ phép toán đầy đủ hàm phải có khả năng biểu diễn tất cả các hàm đó, không chỉ một số hàm phổ biến.
 
-## 2. Định nghĩa tính đầy đủ hàm
+## 2. Tập phép toán đầy đủ hàm
 
-Một tập phép toán Boolean \(B\) được gọi là **đầy đủ hàm** nếu mọi hàm Boolean hữu hạn biến đều có thể biểu diễn bằng một biểu thức hữu hạn chỉ dùng các phép toán trong \(B\), cùng các biến và những hằng được phép.
+Cho `F` là một tập các phép toán Boolean. Ta có thể tạo biểu thức bằng cách:
 
-Tập \(B\) cũng được gọi là một **cơ sở đầy đủ**.
+1. Dùng các biến đầu vào.
+2. Áp dụng một phép toán thuộc `F` lên các biểu thức đã có.
+3. Lặp lại hữu hạn lần để tạo biểu thức lớn hơn.
 
-Định nghĩa không yêu cầu:
+Tập `F` là **đầy đủ hàm** nếu với mọi hàm Boolean `f` có số biến hữu hạn, tồn tại một biểu thức chỉ dùng các phép toán trong `F` (và các biến đầu vào) biểu diễn đúng `f`.
 
-- Biểu thức thu được phải ngắn nhất.
-- Mỗi hàm có đúng một biểu thức.
-- Một biểu thức duy nhất mô tả mọi hàm.
-- Phải dùng tất cả các phép toán của cơ sở trong mỗi biểu thức.
+Nói cách khác, mọi bảng chân trị Boolean hữu hạn đều có thể được hiện thực hóa bằng một công thức hoặc mạch chỉ sử dụng các phép toán trong `F`.
 
-Nếu \(B\) đầy đủ, mọi tập phép toán chứa \(B\) cũng đầy đủ. Thêm phép toán không làm mất những cách biểu diễn đã có.
+Ví dụ:
 
-Tính đầy đủ hàm nói về khả năng biểu diễn các hàm, khác với tính đầy đủ của một hệ suy diễn dùng để chứng minh mệnh đề.
+- `{AND, OR, NOT}` là đầy đủ hàm.
+- `{NAND}` là đầy đủ hàm.
+- `{NOR}` là đầy đủ hàm.
+- `{AND, NOT}` là đầy đủ hàm vì có thể suy ra `OR` bằng định luật De Morgan.
+- `{OR, NOT}` là đầy đủ hàm vì có thể suy ra `AND`.
+- `{AND, OR}` không đầy đủ hàm vì không biểu diễn được mọi hàm Boolean, chẳng hạn `NOT`.
 
-## 3. Vì sao AND, OR, NOT tạo cơ sở đầy đủ?
+Tính đầy đủ phụ thuộc vào các phép toán được phép dùng và quy ước về hằng `0`, `1`. Trong phần này, khi không nói khác, ta xét các công thức có biến đầu vào và các phép toán có thể được lặp lại tùy ý; các bộ cơ bản như NAND và NOR tự tạo được hằng Boolean khi cần.
 
-Xét hàm Boolean \(f(x_1,\ldots,x_n)\). Với mỗi bộ đầu vào \(a=(a_1,\ldots,a_n)\) mà \(f(a)=1\), tạo một hạng:
+## 3. Vì sao `AND`, `OR`, `NOT` biểu diễn được mọi hàm Boolean?
+
+Ta chứng minh bằng cách biểu diễn một hàm bất kỳ dưới dạng tổng các tích (*disjunctive normal form*, DNF).
+
+Cho hàm Boolean `f(x₁,...,xₙ)`. Xét mỗi hàng của bảng chân trị mà đầu ra bằng 1. Với một hàng cụ thể, tạo một **minterm** bằng cách:
+
+- Dùng `xᵢ` nếu giá trị đầu vào ở vị trí `i` là 1.
+- Dùng `¬xᵢ` nếu giá trị đầu vào ở vị trí `i` là 0.
+- Nối tất cả các literal bằng `AND`.
+
+Minterm đó chỉ bằng 1 đúng tại hàng đầu vào đang xét. Lấy `OR` tất cả minterm ứng với các hàng có đầu ra 1, ta nhận được biểu thức bằng `f` trên mọi đầu vào.
+
+Ví dụ, hàm XOR có đầu ra 1 tại hai hàng `(0,1)` và `(1,0)`. DNF của nó là:
 
 \[
-m_a=\ell_1\land\ell_2\land\cdots\land\ell_n,
+x\oplus y=(\neg x\land y)\lor(x\land\neg y).
 \]
 
-trong đó:
+Biểu thức chỉ dùng `AND`, `OR`, `NOT`, nên ba phép toán này có thể biểu diễn XOR. Lập luận trên áp dụng cho mọi hàm Boolean có số biến hữu hạn; do đó `{AND, OR, NOT}` đầy đủ hàm.
+
+Nếu hàm luôn bằng 0, ta dùng hằng 0; nếu hàm luôn bằng 1, ta dùng hằng 1. Có thể xem các hằng là phép toán 0 ngôi, hoặc tạo chúng từ biến `x`:
 
 \[
-\ell_i=
-\begin{cases}
-x_i,&a_i=1,\\
-\neg x_i,&a_i=0.
-\end{cases}
+0=x\land\neg x,\qquad 1=x\lor\neg x.
 \]
 
-Hạng \(m_a\) đúng ở đúng một bộ đầu vào: bộ \(a\).
+Vì vậy, với ít nhất một biến đầu vào, các hằng cũng có thể biểu diễn bằng bộ `AND`, `OR`, `NOT`.
 
-Lấy OR của tất cả các hạng ứng với các dòng đầu ra bằng \(1\):
+## 4. Dạng chuẩn hội và dạng chuẩn tuyển
+
+DNF không phải cách biểu diễn duy nhất. Ta cũng có thể dùng **dạng chuẩn hội** (*conjunctive normal form*, CNF), là `AND` của các maxterm.
+
+Để tạo maxterm ứng với một hàng đầu vào mà `f` bằng 0:
+
+- Dùng `xᵢ` nếu giá trị đầu vào ở vị trí `i` là 0.
+- Dùng `¬xᵢ` nếu giá trị đầu vào ở vị trí `i` là 1.
+- Nối các literal bằng `OR`.
+
+Maxterm đó bằng 0 đúng tại hàng đang xét. Lấy `AND` tất cả maxterm ứng với các hàng có đầu ra 0, ta nhận được `f`.
+
+Ví dụ XOR có đầu ra 0 tại `(0,0)` và `(1,1)`, nên một dạng CNF là:
 
 \[
-f=\bigvee_{a:\,f(a)=1}m_a.
+x\oplus y=(x\lor y)\land(\neg x\lor\neg y).
 \]
 
-Đây là một dạng tổng các tích của hàm. Mọi hạng chỉ dùng AND và NOT; việc nối các hạng dùng OR. Vì vậy AND, OR, NOT biểu diễn được hàm bất kỳ.
+DNF thuận tiện khi số hàng đầu ra 1 ít; CNF thuận tiện khi số hàng đầu ra 0 ít. Cả hai chứng minh rằng `AND`, `OR`, `NOT` đủ để biểu diễn mọi hàm Boolean.
 
-### 3.1. Ví dụ hàm XOR
+## 5. Chỉ dùng NAND vẫn đầy đủ hàm
 
-| \(x\) | \(y\) | \(f(x,y)\) |
-|---:|---:|---:|
-| 0 | 0 | 0 |
-| 0 | 1 | 1 |
-| 1 | 0 | 1 |
-| 1 | 1 | 0 |
-
-Các dòng có đầu ra \(1\) cho:
-
-\[
-f(x,y)=(\neg x\land y)\lor(x\land\neg y).
-\]
-
-Vậy XOR không cần là một phép toán cơ sở riêng để biểu diễn được bằng AND, OR, NOT.
-
-### 3.2. Hai hàm hằng
-
-Nếu hàm luôn bằng \(0\), không có dòng đầu ra \(1\). Thay vì cần một cổng hằng sẵn có, với \(n\geq1\) có thể dùng:
-
-\[
-0=x_1\land\neg x_1.
-\]
-
-Hàm luôn bằng \(1\) được biểu diễn bằng:
-
-\[
-1=x_1\lor\neg x_1.
-\]
-
-Các biểu thức vẫn nhận biến đầu vào nhưng kết quả không phụ thuộc giá trị của biến. Điều này xử lý các hàm hằng trong quy ước bài học mà không giả định được cấp miễn phí hằng \(0,1\).
-
-### 3.3. Chứng minh tồn tại chưa bảo đảm biểu thức ngắn
-
-Trong trường hợp trực tiếp, có thể cần tới \(2^n\) hạng và mỗi hạng có \(n\) literal. Kích thước biểu thức có thể ở mức \(O(n2^n)\).
-
-Chứng minh này bảo đảm biểu diễn tồn tại, nhưng chưa tối ưu số cổng, độ sâu hoặc mức chia sẻ biểu thức con. Đó là những bài toán thiết kế khác.
-
-## 4. AND với NOT, hoặc OR với NOT, cũng đủ
-
-Luật De Morgan cho:
-
-\[
-x\lor y=\neg(\neg x\land\neg y).
-\]
-
-Do đó, nếu có AND và NOT, ta dựng được OR. Khi đã dựng đủ AND, OR, NOT, có thể biểu diễn mọi hàm theo phần trước.
-
-Tương tự:
-
-\[
-x\land y=\neg(\neg x\lor\neg y),
-\]
-
-nên OR và NOT cũng tạo cơ sở đầy đủ.
-
-Phương pháp chứng minh chung là:
-
-1. Chọn một cơ sở đã biết đầy đủ.
-2. Biểu diễn từng phép toán của cơ sở đó bằng tập phép toán đang xét.
-3. Thay thế từng nút của một biểu thức bằng biểu thức tương ứng.
-
-Việc thay thế hữu hạn bảo toàn hàm được biểu diễn, nên tập mới cũng đầy đủ.
-
-## 5. NAND là một cơ sở chỉ có một phép toán
-
-Định nghĩa:
+Định nghĩa NAND:
 
 \[
 x\uparrow y=\neg(x\land y).
 \]
 
-Đây là phép NAND, còn gọi là phép Sheffer.
+Ta có thể xây dựng ba phép toán cơ bản chỉ từ NAND.
 
-| \(x\) | \(y\) | \(x\uparrow y\) |
-|---:|---:|---:|
-| 0 | 0 | 1 |
-| 0 | 1 | 1 |
-| 1 | 0 | 1 |
-| 1 | 1 | 0 |
-
-### 5.1. Tạo NOT
-
-Nối cùng \(x\) vào cả hai đầu vào:
+**Phủ định:** nối hai đầu vào NAND với cùng một biến:
 
 \[
 \boxed{\neg x=x\uparrow x.}
 \]
 
-Vì \(x\land x=x\), phủ định tích cho \(\neg x\).
-
-### 5.2. Tạo AND
-
-Đặt \(t=x\uparrow y=\neg(x\land y)\). Phủ định \(t\) bằng NAND tự nối:
+**AND:** NAND kết quả NAND một lần nữa với chính nó:
 
 \[
 \boxed{x\land y=(x\uparrow y)\uparrow(x\uparrow y).}
 \]
 
-Trong mạch có chia sẻ kết quả trung gian, tính \(t\) một lần rồi nối nó vào hai đầu vào của cổng kế tiếp.
+**OR:** dùng định luật De Morgan:
 
-### 5.3. Tạo OR
+\[
+\boxed{x\lor y=(x\uparrow x)\uparrow(y\uparrow y).}
+\]
+
+Như vậy, chỉ với NAND ta tạo được `NOT`, `AND`, `OR`. Vì `{AND, OR, NOT}` đã đầy đủ hàm, `{NAND}` cũng đầy đủ hàm.
+
+### Kiểm tra qua bảng chân trị
+
+| `x` | `y` | `x NAND y` | `x OR y` được tạo từ NAND |
+|---:|---:|---:|---:|
+| 0 | 0 | 1 | 0 |
+| 0 | 1 | 1 | 1 |
+| 1 | 0 | 1 | 1 |
+| 1 | 1 | 0 | 1 |
+
+NAND thường được gọi là cổng logic phổ dụng (*universal gate*) vì có thể dùng riêng nó để xây dựng mọi mạch logic Boolean hữu hạn.
+
+## 6. Chỉ dùng NOR vẫn đầy đủ hàm
+
+Định nghĩa NOR:
+
+\[
+x\downarrow y=\neg(x\lor y).
+\]
+
+Tương tự NAND, ta tạo được các phép toán cơ bản:
+
+**Phủ định:**
+
+\[
+\boxed{\neg x=x\downarrow x.}
+\]
+
+**OR:**
+
+\[
+\boxed{x\lor y=(x\downarrow y)\downarrow(x\downarrow y).}
+\]
+
+**AND:**
+
+\[
+\boxed{x\land y=(x\downarrow x)\downarrow(y\downarrow y).}
+\]
+
+Vì NOR cũng tạo được `NOT`, `OR`, `AND`, chỉ riêng NOR là một tập phép toán đầy đủ hàm.
+
+NAND và NOR đều là phép toán hai ngôi nhưng tự chúng đủ để biểu diễn mọi hàm Boolean. Trong thiết kế mạch, điều này cho phép xây dựng hệ thống từ một loại cổng cơ bản, dù số cổng và độ sâu mạch có thể khác với cách dùng nhiều loại cổng.
+
+## 7. Các bộ phép toán đầy đủ hàm khác
+
+### `{AND, NOT}`
 
 Theo De Morgan:
 
@@ -198,392 +189,245 @@ Theo De Morgan:
 x\lor y=\neg(\neg x\land\neg y).
 \]
 
-Thay hai phủ định bằng NAND:
+Do đó, `OR` được tạo từ `AND` và `NOT`. Bộ `{AND, NOT}` suy ra được `{AND, OR, NOT}`, nên đầy đủ hàm.
+
+### `{OR, NOT}`
+
+Tương tự:
 
 \[
-\boxed{x\lor y=(x\uparrow x)\uparrow(y\uparrow y).}
+x\land y=\neg(\neg x\lor\neg y).
 \]
 
-Như vậy chỉ dùng NAND đã tạo được NOT, AND, OR. Kết hợp chứng minh cơ sở ba phép toán đầy đủ, suy ra:
+Vậy `{OR, NOT}` cũng đầy đủ hàm.
+
+### `{IMPLIES, FALSE}`
+
+Phép kéo theo được định nghĩa:
 
 \[
-\boxed{\{\operatorname{NAND}\}\text{ đầy đủ hàm}.}
+x\rightarrow y=\neg x\lor y.
 \]
 
-### 5.4. Tạo hằng bằng NAND
-
-Với một đầu vào \(x\), đặt:
+Nếu có hằng `0` (FALSE), ta tạo được phủ định:
 
 \[
-p=x\uparrow x=\neg x,
+\neg x=x\rightarrow0.
 \]
+
+Khi đã có `NOT` và `IMPLIES`, ta tạo được `OR`:
 
 \[
-t=x\uparrow p=1,
+x\lor y=(\neg x)\rightarrow y.
 \]
+
+Vì có thể suy ra `AND` bằng De Morgan, bộ `{IMPLIES, FALSE}` đầy đủ hàm. Hằng `FALSE` là thiết yếu trong bộ này; chỉ dùng `IMPLIES` thì mọi công thức thu được đều có giá trị 1 khi tất cả biến đầu vào đều bằng 1, nên không thể biểu diễn hàm phủ định.
+
+## 8. Những bộ phép toán không đầy đủ hàm
+
+Không phải bộ phép toán có nhiều phép logic quen thuộc là đầy đủ hàm. Ta cần tìm một tính chất mà mọi biểu thức tạo được đều giữ, trong khi có hàm Boolean không giữ tính chất đó.
+
+### Chỉ có AND và OR
+
+Hai phép `AND`, `OR` đều đơn điệu: nếu tăng một hoặc nhiều đầu vào từ 0 lên 1, đầu ra không thể giảm từ 1 xuống 0. Ghép các hàm đơn điệu bằng `AND` hoặc `OR` vẫn tạo hàm đơn điệu.
+
+Phủ định `NOT` không đơn điệu vì `0≤1` nhưng `¬0=1` lớn hơn `¬1=0`. Vì vậy `{AND, OR}` không thể biểu diễn `NOT`, nên không đầy đủ hàm.
+
+### Chỉ có XOR và hằng
+
+Các biểu thức tạo từ XOR, biến và hằng đều có dạng affine:
 
 \[
-z=t\uparrow t=0.
+f(x_1,\ldots,x_n)=c\oplus a_1x_1\oplus\cdots\oplus a_nx_n,
 \]
 
-Dù dùng đầu vào \(x\), hai kết quả cuối không phụ thuộc giá trị của nó. Không cần giả định có sẵn cổng hằng trong chứng minh NAND đầy đủ.
+trong đó `c,aᵢ∈{0,1}`. Chúng không biểu diễn được `AND` hai biến, vì `x∧y` không có dạng affine. Do đó bộ này không đầy đủ hàm.
 
-## 6. NOR cũng là một cơ sở một phép toán
+### Chỉ có AND
 
-Định nghĩa:
+AND bảo toàn giá trị 0: nếu mọi đầu vào bằng 0 thì đầu ra bằng 0. Mọi biểu thức chỉ dùng AND cũng bảo toàn 0, trong khi hằng 1 và hàm `NOT` không có tính chất này. Vì thế chỉ AND không đầy đủ hàm.
+
+## 9. Tiêu chuẩn Post để kiểm tra tính đầy đủ hàm
+
+Với một tập bất kỳ các hàm Boolean, định lý Post cho một tiêu chuẩn tổng quát: tập phép toán `F` đầy đủ hàm khi và chỉ khi `F` không nằm trọn trong bất kỳ một trong năm lớp hàm đóng dưới phép hợp thành sau đây.
+
+### Bảo toàn 0 (`T₀`)
+
+Hàm `n` biến bảo toàn 0 nếu:
 
 \[
-x\downarrow y=\neg(x\lor y).
+f(0,0,\ldots,0)=0.
 \]
 
-Bảng chân trị:
+Ví dụ `AND` và `OR` bảo toàn 0; `NAND` không bảo toàn 0 vì `NAND(0,0)=1`.
 
-| \(x\) | \(y\) | \(x\downarrow y\) |
-|---:|---:|---:|
-| 0 | 0 | 1 |
-| 0 | 1 | 0 |
-| 1 | 0 | 0 |
-| 1 | 1 | 0 |
+### Bảo toàn 1 (`T₁`)
 
-Ta có:
+Hàm bảo toàn 1 nếu:
 
 \[
-\boxed{\neg x=x\downarrow x,}
+f(1,1,\ldots,1)=1.
 \]
+
+Ví dụ `AND` và `OR` bảo toàn 1; `NAND` không bảo toàn 1 vì `NAND(1,1)=0`.
+
+### Đơn điệu (`M`)
+
+Hàm `f` đơn điệu nếu với mọi hai vector đầu vào `u,v` thỏa `uᵢ≤vᵢ` ở mọi vị trí, ta có:
 
 \[
-\boxed{x\lor y=(x\downarrow y)\downarrow(x\downarrow y),}
+f(u)\le f(v).
 \]
+
+`AND` và `OR` đơn điệu. `NOT` và `NAND` không đơn điệu.
+
+### Tự đối ngẫu (`S`)
+
+Hàm tự đối ngẫu nếu đảo tất cả đầu vào thì đầu ra cũng bị đảo:
 
 \[
-\boxed{x\land y=(x\downarrow x)\downarrow(y\downarrow y).}
+f(\neg x_1,\ldots,\neg x_n)=\neg f(x_1,\ldots,x_n).
 \]
 
-Vậy NOR dựng được ba phép toán cơ bản và:
+### Affine (`L`)
+
+Hàm affine nếu có thể viết dưới dạng XOR tuyến tính có thể kèm hằng:
 
 \[
-\boxed{\{\operatorname{NOR}\}\text{ đầy đủ hàm}.}
+f(x_1,\ldots,x_n)=c\oplus a_1x_1\oplus\cdots\oplus a_nx_n.
 \]
 
-Ví dụ tạo hằng: \(x\downarrow(x\downarrow x)=0\), rồi NOR kết quả đó với chính nó để tạo \(1\).
+Ví dụ `XOR`, `NOT` và hằng đều affine; `AND` hai biến không affine.
 
-## 7. Tổng hợp một hàm bằng NAND
+### Cách áp dụng tiêu chuẩn
 
-Cho:
+Định lý Post nói rằng `F` đầy đủ hàm khi và chỉ khi:
 
-\[
-F(a,b,c)=(a\land b)\lor c.
-\]
+- Có ít nhất một hàm trong `F` không bảo toàn 0.
+- Có ít nhất một hàm trong `F` không bảo toàn 1.
+- Có ít nhất một hàm trong `F` không đơn điệu.
+- Có ít nhất một hàm trong `F` không tự đối ngẫu.
+- Có ít nhất một hàm trong `F` không affine.
 
-Thay theo công thức dựng OR và AND sẽ cho một biểu thức NAND hợp lệ. Tuy nhiên, có thể nhận ra một cách ngắn hơn bằng De Morgan:
+Các hàm chứng minh năm điều kiện có thể là những phần tử khác nhau của `F`. Không yêu cầu một hàm duy nhất phải vi phạm cả năm lớp.
 
-\[
-F=\neg\bigl(\neg(a\land b)\land\neg c\bigr).
-\]
+Ví dụ, tập `{NAND}` thỏa cả năm điều kiện: NAND không bảo toàn 0, không bảo toàn 1, không đơn điệu, không tự đối ngẫu và không affine. Do đó tiêu chuẩn Post kết luận `{NAND}` đầy đủ hàm.
 
-Đặt:
+Tiêu chuẩn này hữu ích khi tập phép toán có nhiều thành phần hoặc không dễ biến đổi trực tiếp về `AND`, `OR`, `NOT`. Với các bộ nhỏ, việc xây dựng trực tiếp ba phép toán cơ bản thường dễ hiểu hơn.
 
-\[
-t_1=a\uparrow b,
-\qquad t_2=c\uparrow c.
-\]
+## 10. So sánh một số bộ phép toán
 
-Khi đó:
+| Tập phép toán | Đầy đủ hàm? | Lý do hoặc phép suy ra |
+|---|---:|---|
+| `{AND, OR, NOT}` | Có | Biểu diễn mọi hàm bằng DNF hoặc CNF |
+| `{NAND}` | Có | Tạo được NOT, AND, OR |
+| `{NOR}` | Có | Tạo được NOT, OR, AND |
+| `{AND, NOT}` | Có | Tạo OR bằng De Morgan |
+| `{OR, NOT}` | Có | Tạo AND bằng De Morgan |
+| `{IMPLIES, FALSE}` | Có | Tạo NOT, OR rồi AND |
+| `{AND, OR}` | Không | Mọi hàm tạo được đều đơn điệu |
+| `{XOR, NOT}` | Không | Mọi hàm tạo được đều affine |
+| `{AND}` | Không | Bảo toàn 0 và đơn điệu |
+| `{OR}` | Không | Bảo toàn 1 và đơn điệu |
 
-\[
-\boxed{F=t_1\uparrow t_2.}
-\]
+## 11. Từ tính đầy đủ hàm đến mạch logic
 
-Mạch dùng ba cổng NAND hai đầu vào:
+Một biểu thức Boolean có thể được xem như một mạch tổ hợp. Mỗi phép toán là một cổng, dây dẫn chuyển giá trị Boolean và các đầu vào có thể được dùng nhiều lần.
 
-```mermaid
-flowchart LR
-    A[a] --> N1[NAND]
-    B[b] --> N1
-    C[c] --> N2["NAND: hai đầu vào cùng c"]
-    N1 --> N3[NAND]
-    N2 --> N3
-    N3 --> F["F = ab OR c"]
-```
-
-Chứng minh tính đầy đủ cung cấp khả năng xây mạch; các đẳng thức Boolean giúp giảm số cổng trong một cách xây cụ thể. Hai bước này có liên quan nhưng không đồng nhất.
-
-### 7.1. NAND không kết hợp
-
-Không được bỏ ngoặc như với AND hoặc OR. Chẳng hạn:
-
-\[
-(0\uparrow0)\uparrow1=0,
-\]
-
-nhưng:
-
-\[
-0\uparrow(0\uparrow1)=1.
-\]
-
-Vì thế, chuỗi NAND hai đầu vào không được tự động hiểu là một NAND nhiều đầu vào. Khi chuyển biểu thức thành cổng, phải giữ đúng cấu trúc ghép.
-
-### 7.2. XOR bằng bốn NAND có chia sẻ
-
-Một cách dựng là:
+Ví dụ XOR có thể được xây từ NAND:
 
 \[
 t=x\uparrow y,
-\qquad u=x\uparrow t,
-\qquad v=y\uparrow t,
 \]
 
 \[
-x\oplus y=u\uparrow v.
+x\oplus y=(x\uparrow t)\uparrow(y\uparrow t).
 \]
 
-Kết quả trung gian \(t\) được dùng ở hai nơi. Nếu viết thành cây công thức rồi chép lại toàn bộ mỗi biểu thức con, số lần xuất hiện ký hiệu có thể lớn hơn số cổng trong mạch có chia sẻ.
+Biểu thức này dùng bốn cổng NAND. Có thể kiểm tra từng trường hợp:
 
-## 8. Kiểm tra phép dựng bằng Java
+| `x` | `y` | `t=NAND(x,y)` | `NAND(x,t)` | `NAND(y,t)` | Kết quả XOR |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0 | 1 | 1 | 1 | 0 |
+| 0 | 1 | 1 | 1 | 0 | 1 |
+| 1 | 0 | 1 | 0 | 1 | 1 |
+| 1 | 1 | 0 | 1 | 1 | 0 |
 
-```java
-public class CompleteBooleanBasis {
-    static boolean nand(boolean x, boolean y) {
-        return !(x && y);
-    }
+Tính đầy đủ hàm bảo đảm có thể xây dựng mạch cho hàm mong muốn, nhưng không bảo đảm mạch có số cổng nhỏ nhất, độ trễ thấp nhất hoặc mức tiêu thụ năng lượng thấp nhất. Tối ưu mạch là một bài toán riêng, phụ thuộc vào tập cổng, fan-in, cách dùng chung biểu thức và công nghệ phần cứng.
 
-    static boolean notFromNand(boolean x) {
-        return nand(x, x);
-    }
+## 12. Ứng dụng trong khoa học máy tính
 
-    static boolean andFromNand(boolean x, boolean y) {
-        boolean t = nand(x, y);
-        return nand(t, t);
-    }
+### Thiết kế mạch số
 
-    static boolean orFromNand(boolean x, boolean y) {
-        return nand(nand(x, x), nand(y, y));
-    }
+Nếu thư viện phần cứng chỉ có cổng NAND, nhà thiết kế vẫn có thể xây dựng mọi mạch tổ hợp Boolean. Điều này hữu ích khi một loại cổng có sẵn, dễ chế tạo hoặc có đặc tính điện tốt hơn trong một công nghệ cụ thể.
 
-    static boolean synthesized(boolean a, boolean b, boolean c) {
-        return nand(nand(a, b), nand(c, c));
-    }
+### Chuẩn hóa biểu thức trong compiler
 
-    public static void main(String[] args) {
-        for (int mask = 0; mask < 4; mask++) {
-            boolean x = (mask & 2) != 0;
-            boolean y = (mask & 1) != 0;
-            if (notFromNand(x) != !x
-                    || andFromNand(x, y) != (x && y)
-                    || orFromNand(x, y) != (x || y)) {
-                throw new AssertionError("Incorrect NAND construction");
-            }
-        }
+Compiler hoặc bộ tối ưu biểu thức có thể biến đổi một biểu thức logic sang DNF, CNF hoặc một tập phép toán mục tiêu. Ví dụ, biểu thức dùng `OR` có thể được viết lại bằng `NAND` theo De Morgan. Việc biến đổi phải bảo toàn bảng chân trị.
 
-        for (int mask = 0; mask < 8; mask++) {
-            boolean a = (mask & 4) != 0;
-            boolean b = (mask & 2) != 0;
-            boolean c = (mask & 1) != 0;
-            if (synthesized(a, b, c) != ((a && b) || c)) {
-                throw new AssertionError("Incorrect synthesized function");
-            }
-        }
-        System.out.println("All finite truth tables checked");
-    }
-}
-```
+### Thiết kế ngôn ngữ và DSL
 
-Đoạn mã kiểm tra đầy đủ bảng chân trị của các phép dựng cụ thể. Chứng minh rằng NAND biểu diễn được mọi hàm vẫn cần hai phần tổng quát: dựng được AND, OR, NOT và biết ba phép toán đó tạo mọi hàm bằng tổng các tích.
+Một ngôn ngữ mô tả điều kiện có thể cung cấp một tập phép toán tối thiểu nhưng vẫn đầy đủ hàm. Bộ biên dịch sau đó triển khai các phép toán còn lại bằng phép toán nền. Tuy nhiên, bộ phép toán tối thiểu về số lượng chưa chắc tối ưu về độ dễ đọc hoặc chi phí thực thi.
 
-Vì vậy, kiểm tra một danh sách hàm mẫu không tự thay thế được chứng minh đầy đủ hàm cho mọi số biến.
+### Kiểm chứng tương đương
 
-## 9. Chứng minh không đầy đủ bằng tính chất bất biến
+Hai biểu thức Boolean tương đương nếu chúng cho cùng đầu ra với mọi tổ hợp đầu vào. Có thể kiểm tra bằng bảng chân trị với số biến nhỏ, hoặc dùng SAT/BDD và các kỹ thuật kiểm chứng cho mạch lớn. Tính đầy đủ hàm bảo đảm một bộ phép toán có thể biểu diễn các biểu thức cần kiểm tra, còn bài toán tương đương là xác định hai biểu diễn có cùng ngữ nghĩa hay không.
 
-Để chứng minh một cơ sở không đầy đủ, có thể tìm một tính chất mà:
+## 13. Quy trình đánh giá một bộ phép toán
 
-1. Mọi phép toán trong cơ sở đều có.
-2. Việc ghép biểu thức giữ tính chất đó.
-3. Có ít nhất một hàm Boolean không có tính chất đó.
+Khi được hỏi một tập phép toán có đầy đủ hàm hay không, hãy làm theo trình tự:
 
-Khi ấy mọi hàm dựng được đều nằm trong một lớp hẹp, nên không thể là toàn bộ các hàm Boolean.
+1. **Liệt kê các phép toán và hằng được phép:** xác định arity, có cho dùng `0`, `1` hay không.
+2. **Thử dựng bộ cơ bản:** tìm cách biểu diễn `NOT`, `AND`, `OR` từ các phép toán đã cho.
+3. **Dùng DNF/CNF:** nếu có đủ ba phép toán cơ bản, tính đầy đủ được chứng minh.
+4. **Nếu chưa dựng được:** tìm một tính chất đóng mà mọi phép toán trong tập đều giữ, nhưng có hàm Boolean không giữ tính chất đó.
+5. **Áp dụng tiêu chuẩn Post:** kiểm tra năm lớp `T₀`, `T₁`, `M`, `S`, `L` nếu cần một tiêu chuẩn tổng quát.
+6. **Tách khả năng biểu diễn khỏi chi phí:** kết luận đầy đủ hàm không có nghĩa cách hiện thực là tối ưu.
 
-### 9.1. AND và OR không tạo được NOT
+Một cách chứng minh không đầy đủ hàm thường ngắn hơn: chỉ cần chỉ ra mọi biểu thức trong tập bị giới hạn bởi một tính chất và nêu một hàm không có tính chất đó.
 
-Sắp thứ tự hai giá trị \(0\leq1\). Một hàm \(f\) là **đơn điệu** nếu tăng từng đầu vào từ \(0\) lên \(1\) không làm đầu ra giảm từ \(1\) xuống \(0\).
+## 14. Những lỗi thường gặp
 
-AND và OR đều đơn điệu. Hàm hằng cũng đơn điệu, và hợp thành các hàm đơn điệu vẫn đơn điệu. Vì vậy mọi biểu thức chỉ dùng AND, OR, \(0,1\) đều đơn điệu.
+**Cho rằng có nhiều phép toán thì chắc chắn đầy đủ hàm.** Số lượng phép toán không quyết định tính đầy đủ; điều quan trọng là khả năng biểu diễn các hàm khác nhau.
 
-Nhưng NOT không đơn điệu:
+**Nhầm đầy đủ hàm với có thể tính một vài phép phổ biến.** Một bộ phép toán phải biểu diễn được mọi hàm Boolean hữu hạn, không chỉ AND, OR hoặc XOR.
 
-\[
-0\leq1,
-\qquad\neg0=1\nleq0=\neg1.
-\]
+**Quên hằng Boolean trong một bộ cơ sở.** `{IMPLIES, FALSE}` đầy đủ hàm, nhưng kết luận đó dùng hằng FALSE. Nếu ngữ cảnh không cho phép hằng, phải kiểm tra lại.
 
-Do đó:
+**Cho rằng AND và OR đủ vì có thể kết hợp tùy ý.** Mọi biểu thức chỉ dùng AND/OR vẫn đơn điệu; chúng không thể biểu diễn NOT.
 
-\[
-\{\land,\lor,0,1\}\text{ không đầy đủ hàm}.
-\]
+**Nhầm NAND với AND.** NAND là phủ định của AND. Chính lớp phủ định làm NAND có khả năng biểu diễn rộng hơn AND.
 
-Nhiều phép toán không tự đồng nghĩa với đủ khả năng biểu diễn.
+**Hiểu tính đầy đủ hàm là hiệu quả phần cứng.** Đầy đủ hàm chỉ nói về khả năng biểu diễn; số cổng, độ sâu, độ trễ và năng lượng là các tiêu chí tối ưu khác.
 
-### 9.2. Chỉ dùng XOR và NOT vẫn chưa đủ
+**Áp dụng Post thiếu một trong năm lớp.** Muốn kết luận đầy đủ hàm, phải chứng minh tập không nằm trọn trong từng lớp `T₀`, `T₁`, `M`, `S`, `L`.
 
-Mọi biểu thức dùng XOR, NOT và các hằng đều có dạng **affine trên \(\mathbb F_2\)**:
+## 15. Tự kiểm tra
 
-\[
-f(x_1,\ldots,x_n)
-=c\oplus a_1x_1\oplus\cdots\oplus a_nx_n,
-\]
+1. Tập phép toán đầy đủ hàm có nghĩa là gì?
+2. Vì sao `{AND, OR, NOT}` biểu diễn được mọi hàm Boolean?
+3. Hãy biểu diễn `NOT x`, `x AND y` và `x OR y` chỉ bằng NAND.
+4. Hãy biểu diễn `AND` chỉ bằng NOR.
+5. Vì sao `{AND, OR}` không đầy đủ hàm?
+6. Tập `{XOR, NOT}` bị giới hạn bởi lớp hàm nào trong tiêu chuẩn Post?
+7. Liệt kê năm lớp trong tiêu chuẩn Post.
+8. Vì sao `{IMPLIES, FALSE}` đầy đủ hàm?
+9. Một tập đầy đủ hàm có đảm bảo mạch tạo ra là tối ưu không?
+10. Vì sao NAND được gọi là cổng logic phổ dụng?
 
-với \(c,a_i\in\{0,1\}\). Trong công thức này, \(a_i\) chỉ chọn có hoặc không dùng biến; không có tích giữa hai biến khác nhau.
+**Gợi ý trả lời:**
 
-Lý do là NOT có dạng \(\neg x=1\oplus x\), còn XOR hai biểu thức affine vẫn affine. Việc lặp biến cũng không tạo tích mới vì \(x\oplus x=0\).
+1. Có thể tạo mọi hàm Boolean hữu hạn bằng cách kết hợp các phép toán trong tập.
+2. Mọi hàm có thể biểu diễn bằng DNF hoặc CNF, chỉ dùng AND, OR, NOT và hằng.
+3. `NOT x = NAND(x,x)`; `AND(x,y)=NAND(NAND(x,y),NAND(x,y))`; `OR(x,y)=NAND(NAND(x,x),NAND(y,y))`.
+4. `AND(x,y)=NOR(NOR(x,x),NOR(y,y))`.
+5. AND và OR đều đơn điệu, nên mọi biểu thức tạo được đều đơn điệu; NOT không đơn điệu.
+6. Lớp affine `L`; XOR và NOT đều có dạng affine.
+7. Bảo toàn 0 (`T₀`), bảo toàn 1 (`T₁`), đơn điệu (`M`), tự đối ngẫu (`S`) và affine (`L`).
+8. `NOT x = x → FALSE`; sau đó dùng kéo theo và phủ định để tạo OR, rồi tạo AND bằng De Morgan.
+9. Không. Tính đầy đủ chỉ bảo đảm khả năng biểu diễn; tối ưu cổng, độ sâu và năng lượng là vấn đề riêng.
+10. Vì chỉ dùng NAND vẫn có thể dựng NOT, AND, OR và từ đó biểu diễn mọi hàm Boolean.
 
-AND hai biến không affine. Nếu:
+## Kết luận
 
-\[
-xy=c\oplus ax\oplus by,
-\]
-
-thì thế \((0,0)\), \((1,0)\), \((0,1)\) lần lượt cho \(c=a=b=0\). Nhưng khi \((x,y)=(1,1)\), vế trái bằng \(1\), vế phải bằng \(0\), mâu thuẫn.
-
-Vì vậy \(\{\oplus,\neg,0,1\}\) không đầy đủ, dù nó tạo được phủ định.
-
-### 9.3. Bảo toàn \(0\) hoặc \(1\)
-
-Nếu mọi phép toán cơ sở đều gửi bộ toàn \(0\) về \(0\), và không có hằng hoặc phép toán phá tính chất này, thì mọi biểu thức dựng được cũng bảo toàn \(0\). Nó không thể tạo NOT, vì NOT gửi \(0\) về \(1\).
-
-Tương tự, nếu mọi phép toán đều bảo toàn \(1\), chúng không thể tạo một hàm gửi bộ toàn \(1\) về \(0\).
-
-Ví dụ phép kéo theo:
-
-\[
-x\to y=\neg x\lor y
-\]
-
-bảo toàn \(1\), vì \(1\to1=1\). Chỉ phép kéo theo, không cho sẵn hằng \(0\), không tạo một cơ sở đầy đủ.
-
-Nếu bổ sung \(0\), ta có \(\neg x=x\to0\), rồi \(x\lor y=(\neg x)\to y\). Khi ấy dựng được OR, NOT và cơ sở trở thành đầy đủ. Việc hằng nào được cấp sẵn có thể đổi kết luận.
-
-## 10. Bức tranh tổng quát: tiêu chuẩn Post
-
-Một kết quả phân loại sâu hơn cho các hàm Boolean là **tiêu chuẩn Post**. Xét năm lớp hàm:
-
-| Lớp | Điều kiện |
-|---|---|
-| Bảo toàn \(0\) | \(f(0,\ldots,0)=0\) |
-| Bảo toàn \(1\) | \(f(1,\ldots,1)=1\) |
-| Đơn điệu | Tăng các tọa độ đầu vào không làm đầu ra giảm |
-| Tự đối ngẫu | \(f(\neg x_1,\ldots,\neg x_n)=\neg f(x_1,\ldots,x_n)\) |
-| Affine | \(f=c\oplus a_1x_1\oplus\cdots\oplus a_nx_n\) |
-
-Một tập phép toán Boolean đầy đủ hàm khi và chỉ khi nó **không nằm trọn trong bất kỳ lớp nào trong năm lớp trên**. Khi có hằng được cho sẵn, xem chúng như các hàm hằng để xét các điều kiện tương ứng.
-
-Điều đó có nghĩa với mỗi lớp, phải có ít nhất một phép toán trong cơ sở nằm ngoài lớp ấy. Các phép toán làm chứng có thể khác nhau; không bắt buộc tồn tại một phép toán duy nhất phá cả năm điều kiện.
-
-Bài học đã chứng minh trực tiếp một số rào cản và các cơ sở NAND, NOR. Phần “đủ” của tiêu chuẩn Post là một định lý phân loại tổng quát hơn, không suy ra chỉ bằng việc thử một số bảng chân trị. Khi chưa sử dụng định lý này, cách dựng AND, OR, NOT vẫn là phương pháp cụ thể, dễ kiểm tra để chứng minh tính đầy đủ.
-
-## 11. So sánh một số cơ sở
-
-| Tập phép toán | Đầy đủ? | Lý do chính |
-|---|---|---|
-| \(\{\land,\lor,\neg\}\) | Có | Dựng được mọi hàm bằng tổng các tích |
-| \(\{\land,\neg\}\) | Có | Dựng OR bằng De Morgan |
-| \(\{\lor,\neg\}\) | Có | Dựng AND bằng De Morgan |
-| \(\{\uparrow\}\) | Có | Dựng NOT, AND, OR bằng NAND |
-| \(\{\downarrow\}\) | Có | Dựng NOT, OR, AND bằng NOR |
-| \(\{\land,\lor,0,1\}\) | Không | Mọi hàm dựng được đều đơn điệu |
-| \(\{\oplus,\neg,0,1\}\) | Không | Chỉ dựng được các hàm affine |
-| \(\{\to\}\) | Không | Bảo toàn \(1\) |
-| \(\{\to,0\}\) | Có | Tạo NOT, rồi tạo OR |
-
-Đây là các kết luận về những giả thiết đầu vào và hằng đã nêu. Nếu thay quy tắc ghép, cấm dùng lặp biến hoặc cấp thêm hằng, cần xem lại mô hình thay vì giữ nguyên kết luận một cách máy móc.
-
-## 12. Ý nghĩa và giới hạn trong thiết kế mạch
-
-Nếu một thư viện cổng chỉ có NAND, tính đầy đủ bảo đảm có thể dựng mọi hàm tổ hợp hữu hạn biến. Với nhiều đầu ra, dựng từng hàm đầu ra rồi chia sẻ các phần tính chung khi phù hợp.
-
-Tuy nhiên, một cơ sở đầy đủ chưa cho biết:
-
-- Số cổng cần dùng.
-- Độ sâu đường tính toán.
-- Mức chia sẻ tín hiệu và số nơi một tín hiệu được sử dụng.
-- Độ trễ hoặc tài nguyên của cách triển khai cụ thể.
-
-Một phép toán riêng như XOR có thể giúp biểu thức ngắn hơn dù NAND đã đủ về khả năng biểu diễn.
-
-Mô hình đang xét là hàm tổ hợp: đầu ra được xác định bởi bộ đầu vào hiện tại. Bộ nhớ hoặc trạng thái phụ thuộc lịch sử cần được mô hình hóa thêm. Tính đầy đủ của cổng tổ hợp không tự cung cấp một mô hình thời gian hay bộ nhớ.
-
-## 13. Những nhầm lẫn thường gặp
-
-| Nhầm lẫn | Cách hiểu đúng |
-|---|---|
-| Có nhiều phép toán thì chắc chắn đầy đủ | AND, OR và các hằng vẫn chỉ tạo hàm đơn điệu |
-| Có NOT là đủ | XOR cùng NOT vẫn chỉ tạo hàm affine |
-| NAND cần thêm NOT để đầy đủ | NOT được tạo bằng cách nối cùng một đầu vào vào NAND |
-| Hàm hằng bắt buộc phải có cổng hằng sẵn | Với ít nhất một đầu vào, NAND hoặc NOR có thể tạo đầu ra hằng |
-| Tạo được vài hàm mẫu là chứng minh đầy đủ | Cần một lập luận bao quát mọi hàm hữu hạn biến |
-| NAND và NOR có tính kết hợp | Phải giữ ngoặc và cách ghép cổng |
-| Đầy đủ nghĩa là luôn cho mạch nhỏ nhất | Đó là khả năng biểu diễn, không phải bảo đảm tối ưu |
-| Hằng \(0,1\) không ảnh hưởng kết luận | Bổ sung hằng có thể phá tính chất bất biến và đổi khả năng biểu diễn |
-| Một tính chất bất biến bị phá là đủ kết luận đầy đủ | Cần một chứng minh dựng cơ sở đầy đủ hoặc một tiêu chuẩn tổng quát phù hợp |
-
-## 14. Bài tập tự kiểm tra
-
-### Bài 1. Dựng NOT và AND
-
-Viết NOT \(x\) và AND \(x,y\) chỉ bằng NAND.
-
-**Đáp án:**
-
-\[
-\neg x=x\uparrow x,
-\qquad
-x\land y=(x\uparrow y)\uparrow(x\uparrow y).
-\]
-
-### Bài 2. Dựng AND bằng NOR
-
-Biểu diễn \(x\land y\) bằng NOR.
-
-**Đáp án:** \((x\downarrow x)\downarrow(y\downarrow y)\), theo De Morgan.
-
-### Bài 3. Một cơ sở thiếu phủ định
-
-Vì sao AND và OR không tạo được NOT, dù cho phép cả \(0,1\)?
-
-**Đáp án:** Mọi phép toán đó đơn điệu và ghép chúng vẫn đơn điệu, trong khi NOT không đơn điệu.
-
-### Bài 4. XOR với NOT
-
-Tập \(\{\oplus,\neg\}\) có đầy đủ không?
-
-**Đáp án:** Không. Mọi hàm dựng được vẫn affine, trong khi AND không affine. Việc có thể tạo phủ định chưa đủ.
-
-### Bài 5. Ảnh hưởng của hằng
-
-Vì sao thêm hằng \(0\) vào phép kéo theo làm cơ sở đầy đủ?
-
-**Lời giải:** \(x\to0=\neg x\). Khi có NOT, dựng OR bằng \((\neg x)\to y=x\lor y\). OR và NOT đã là cơ sở đầy đủ.
-
-### Bài 6. Giữ đúng ngoặc
-
-Tính \((0\uparrow0)\uparrow1\) và \(0\uparrow(0\uparrow1)\). Có thể bỏ ngoặc không?
-
-**Đáp án:** Hai kết quả lần lượt là \(0\) và \(1\). Không thể bỏ ngoặc tùy ý vì NAND không kết hợp.
-
-### Bài 7. Một biểu thức NAND ngắn
-
-Dựng \(F(a,b,c)=(a\land b)\lor c\) bằng ba cổng NAND hai đầu vào.
-
-**Đáp án:** Tính \(t_1=a\uparrow b\), \(t_2=c\uparrow c\), rồi \(F=t_1\uparrow t_2\).
-
-### Bài 8. Khả năng biểu diễn và độ phức tạp
-
-Nếu một cơ sở đầy đủ, có thể kết luận mọi hàm \(n\) biến đều có biểu thức với số cổng đa thức theo \(n\) không?
-
-**Đáp án:** Không. Định nghĩa chỉ bảo đảm tồn tại một biểu thức hữu hạn cho từng hàm, không đưa ra giới hạn đa thức về kích thước.
-
-## 15. Các mốc cần nắm
-
-Tập phép toán đầy đủ hàm biểu diễn được mọi hàm Boolean hữu hạn biến bằng cách ghép hữu hạn các phép toán. AND, OR, NOT đầy đủ nhờ cách dựng từ bảng chân trị; NAND và NOR riêng lẻ đầy đủ vì dựng lại được ba phép toán này.
-
-Để bác bỏ tính đầy đủ, tìm một tính chất được mọi phép toán cơ sở giữ lại và được bảo toàn khi ghép, như đơn điệu, affine hoặc bảo toàn một hằng. Khi áp dụng vào tính toán, cần giữ rõ vai trò của hằng, khả năng dùng lặp đầu vào và sự khác nhau giữa biểu diễn được một hàm với triển khai nó hiệu quả.
+Một tập phép toán Boolean đầy đủ hàm có thể biểu diễn mọi hàm Boolean có số đầu vào hữu hạn. DNF và CNF chứng minh rằng `AND`, `OR`, `NOT` là một bộ cơ sở đầy đủ; các đẳng thức De Morgan cho thấy NAND hoặc NOR riêng lẻ cũng đủ. Ngược lại, những bộ chỉ tạo ra hàm đơn điệu hoặc affine sẽ không đầy đủ hàm. Tiêu chuẩn Post phân loại giới hạn biểu diễn qua năm lớp bảo toàn 0, bảo toàn 1, đơn điệu, tự đối ngẫu và affine. Trong khoa học máy tính, tính đầy đủ hàm hỗ trợ thiết kế mạch, chuẩn hóa biểu thức và xây dựng ngôn ngữ logic, nhưng cần được phân biệt với hiệu quả của cách hiện thực.

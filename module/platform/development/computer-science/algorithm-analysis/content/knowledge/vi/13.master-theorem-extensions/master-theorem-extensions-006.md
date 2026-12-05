@@ -1,464 +1,683 @@
 # Khoảng cách đa thức và lý do không chỉ so sánh lớn hơn hoặc nhỏ hơn
 
-Khi áp dụng định lý Master cho truy hồi chia để trị, ta thường so sánh chi phí ngoài đệ quy `f(n)` với ngưỡng `n^p`, trong đó `p=log_b a`. Tuy nhiên, chỉ biết `f(n)` nhỏ hơn hay lớn hơn `n^p` chưa đủ để chọn một trường hợp của định lý. Điều quan trọng là **khoảng cách đa thức**: phải có một số mũ chênh lệch cố định `ε>0`, hoặc phải phân tích riêng các trường hợp sát ngưỡng bằng thừa số logarit.
+Khi áp dụng định lý Master cho truy hồi chia để trị, ta thường so sánh chi phí ngoài đệ quy \(f(n)\) với chi phí của các lá trong cây đệ quy, có bậc \(n^{\log_b a}\). Một lỗi phổ biến là chỉ hỏi \(f(n)\) lớn hơn hay nhỏ hơn \(n^{\log_b a}\). Hai từ “lớn hơn” và “nhỏ hơn” chưa đủ để chọn trường hợp của định lý.
 
-Ví dụ, `n^p/log n` nhỏ hơn `n^p` và `n^p log n` lớn hơn `n^p`, nhưng cả hai chỉ khác ngưỡng một thừa số logarit. Chúng không cách ngưỡng một lũy thừa `n^ε`. Vì vậy, chúng nằm ở vùng biên mà cách phân loại đơn giản của định lý Master không xử lý bằng trường hợp 1 hoặc 3. Bài học này giải thích ý nghĩa của khoảng cách đa thức, điều kiện regularity ở trường hợp chi phí lớn, và cách cộng chi phí từng mức để hiểu những trường hợp sát ngưỡng.
+Điều kiện quan trọng là **khoảng cách đa thức**: một hàm phải nhỏ hơn hoặc lớn hơn hàm chuẩn một lũy thừa \(n^\varepsilon\), với \(\varepsilon>0\) là hằng số độc lập với \(n\). Nếu hai hàm chỉ khác nhau bởi thừa số logarit, chúng có thể có thứ tự tiệm cận nhưng không có khoảng cách đa thức. Khi đó, chi phí ở nhiều mức của cây đệ quy có thể cộng dồn và tạo ra một hệ số logarit bổ sung, hoặc thậm chí \(\log\log n\).
 
-## 1. Mô hình truy hồi và ngưỡng tới hạn
+Bài học thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, nơi người học phân tích tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, hệ thức truy hồi, phân tích vòng lặp, phân tích khấu hao và xác suất. Phạm vi học tập còn kết hợp cận dưới, độ khó tính toán, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào. Bài này tập trung vào điều kiện khoảng cách đa thức, các trường hợp của định lý Master và cách nhận biết những truy hồi nằm giữa các trường hợp cơ bản.
 
-Xét truy hồi chia để trị chuẩn:
+## 1. Mô hình truy hồi và hàm chuẩn
+
+Xét truy hồi chia để trị dạng:
 
 \[
 T(n)=aT(n/b)+f(n),
 \]
 
-trong đó:
+với:
 
-- `a≥1` là số bài toán con ở mỗi lời gọi.
-- `b>1` là hệ số giảm kích thước của mỗi bài toán con.
-- `f(n)` là chi phí thực hiện ngoài các lời gọi đệ quy, như chia dữ liệu, kết hợp kết quả hoặc duyệt đầu vào.
-- Điều kiện cơ sở có chi phí `Θ(1)` tại kích thước đủ nhỏ.
+- \(a\ge1\) là số bài toán con ở mỗi lời gọi.
+- \(b>1\) là hệ số giảm kích thước.
+- \(f(n)\ge0\) là chi phí chia bài toán, kết hợp kết quả và xử lý tại nút hiện tại.
+- \(T(1)=\Theta(1)\) là trường hợp cơ sở.
 
-Để đơn giản hóa phép tính, trước hết giả sử `n` là lũy thừa của `b`; phép làm tròn trong các bài toán kích thước nguyên thường không đổi bậc tiệm cận khi các giả định phù hợp.
+Để đơn giản khi dựng cây đệ quy, có thể giả sử \(n\) là lũy thừa của \(b\). Với kích thước không đúng lũy thừa, phép làm tròn bằng floor hoặc ceil thường không đổi bậc kết quả nếu kích thước con vẫn giảm theo tỷ lệ tương đương và các điều kiện cần thiết được thỏa mãn.
 
 Đặt:
 
 \[
-p=\log_b a.
+d=\log_b a.
 \]
-
-Khi đó:
-
-\[
-a=b^p.
-\]
-
-Số mức của cây đệ quy là `Θ(log n)`, còn số lá là:
-
-\[
-a^{\log_b n}=n^{\log_b a}=n^p.
-\]
-
-Nếu mỗi lá có chi phí `Θ(1)`, tổng chi phí ở các lá là `Θ(n^p)`. Đại lượng `n^p` vì thế là ngưỡng để so sánh chi phí `f(n)` với công việc do các bài toán con tạo ra.
-
-## 2. Ba trường hợp chuẩn của định lý Master
-
-Với `p=log_b a`, ba trường hợp thường được phát biểu như sau. Ở đây, các hàm chi phí được giả sử không âm từ một ngưỡng đủ lớn.
-
-| Trường hợp | Điều kiện | Kết quả |
-|---|---|---|
-| 1. Chi phí ngoài đệ quy nhỏ hơn đa thức | `f(n)=O(n^{p-ε})` với một `ε>0` cố định | `T(n)=Θ(n^p)` |
-| 2. Cân bằng | `f(n)=Θ(n^p)` | `T(n)=Θ(n^p log n)` |
-| 3. Chi phí ngoài đệ quy lớn hơn đa thức | `f(n)=Ω(n^{p+ε})` với `ε>0`, đồng thời thỏa điều kiện regularity | `T(n)=Θ(f(n))` |
-
-Điểm cốt lõi nằm ở `ε`. Trường hợp 1 không chỉ yêu cầu `f(n)` thấp hơn `n^p`; nó yêu cầu `f(n)` bị chặn trên bởi một hàm có số mũ thấp hơn `p` một lượng dương cố định. Trường hợp 3 cũng yêu cầu một khoảng cách số mũ dương cố định theo hướng ngược lại.
-
-Ví dụ, nếu `p=2`, các điều kiện:
-
-- `f(n)=O(n^{1.5})` thỏa trường hợp 1 với `ε=0.5`.
-- `f(n)=Θ(n²)` thỏa trường hợp 2.
-- `f(n)=Ω(n^{2.5})` thỏa phần điều kiện tăng trưởng của trường hợp 3 với `ε=0.5`, nhưng vẫn cần kiểm tra regularity.
-
-Trái lại, `n²/log n` và `n² log n` không có khoảng cách đa thức so với `n²`, dù một hàm nhỏ hơn và hàm kia lớn hơn.
-
-## 3. “Nhỏ hơn” không đồng nghĩa “nhỏ hơn đa thức”
-
-Giả sử `f(n)=o(n^p)`. Điều này có nghĩa:
-
-\[
-\lim_{n\to\infty}\frac{f(n)}{n^p}=0.
-\]
-
-Tỷ số tiến về `0`, nhưng có thể tiến rất chậm. Điều kiện trường hợp 1 mạnh hơn:
-
-\[
-f(n)=O(n^{p-\varepsilon})
-\]
-
-với một `ε>0` cố định. Nói cách khác, tỷ số `f(n)/n^p` phải giảm ít nhất theo một lũy thừa `n^{-ε}`, không chỉ giảm theo `1/log n` hay một hàm chậm hơn.
-
-### 3.1. Ví dụ: `f(n)=n^p/log n`
-
-Với `n` đủ lớn, ta có:
-
-\[
-\frac{n^p}{\log n}<n^p,
-\]
-
-và:
-
-\[
-\frac{n^p/\log n}{n^p}=\frac1{\log n}\to0.
-\]
-
-Vì vậy `f(n)=o(n^p)`. Nhưng với mọi `ε>0` cố định:
-
-\[
-\frac{n^p/\log n}{n^{p-\varepsilon}}
-=\frac{n^\varepsilon}{\log n}\to\infty.
-\]
-
-Do đó không tồn tại `ε>0` cố định sao cho `n^p/log n=O(n^{p-ε})`. Hàm này nhỏ hơn `n^p`, nhưng không nhỏ hơn nó một khoảng cách đa thức.
-
-### 3.2. Ví dụ: `f(n)=n^p/log² n`
-
-Tương tự:
-
-\[
-\frac{n^p/\log^2 n}{n^p}=\frac1{\log^2 n}\to0,
-\]
-
-nhưng với mọi `ε>0`:
-
-\[
-\frac{n^p/\log^2 n}{n^{p-\varepsilon}}
-=\frac{n^\varepsilon}{\log^2 n}\to\infty.
-\]
-
-Hàm này cũng là `o(n^p)` nhưng không thỏa điều kiện trường hợp 1. Thay `log n` bằng bất kỳ lũy thừa logarit cố định nào vẫn không tạo ra khoảng cách đa thức.
-
-### 3.3. Vì sao `n^ε` khác `log^k n`?
-
-Với mọi `ε>0` và mọi hằng số `k`, ta có:
-
-\[
-\log^k n=o(n^\varepsilon).
-\]
-
-Một lũy thừa dương của `n` cuối cùng lớn hơn mọi lũy thừa cố định của logarit. Vì vậy, chênh lệch theo `n^ε` là một khoảng cách tăng trưởng mạnh; chênh lệch theo logarit có thể nhỏ hơn rất nhiều và thường cần kỹ thuật riêng.
-
-## 4. “Lớn hơn” không đồng nghĩa “lớn hơn đa thức”
-
-Ở phía trên ngưỡng, giả sử `f(n)=ω(n^p)`. Điều này có nghĩa:
-
-\[
-\lim_{n\to\infty}\frac{f(n)}{n^p}=\infty.
-\]
-
-Tuy nhiên, trường hợp 3 của định lý Master yêu cầu mạnh hơn:
-
-\[
-f(n)=\Omega(n^{p+\varepsilon})
-\]
-
-với một `ε>0` cố định, đồng thời phải có điều kiện regularity. Một thừa số logarit tăng không đủ tạo ra khoảng cách đa thức.
-
-### 4.1. Ví dụ: `f(n)=n^p log n`
 
 Ta có:
 
 \[
-\frac{n^p\log n}{n^p}=\log n\to\infty,
+a=b^d.
 \]
 
-nên `f(n)=ω(n^p)`. Nhưng với mọi `ε>0` cố định:
+Sau \(i\) mức, cây có \(a^i\) nút, mỗi nút xử lý bài toán kích thước \(n/b^i\). Khi đến lá, độ sâu xấp xỉ \(\log_b n\), số lá là:
 
 \[
-\frac{n^p\log n}{n^{p+\varepsilon}}
-=\frac{\log n}{n^\varepsilon}\to0.
+a^{\log_b n}=n^{\log_b a}=n^d.
 \]
 
-Vì thế `n^p log n` không phải `Ω(n^{p+ε})` với bất kỳ `ε>0` cố định nào. Nó lớn hơn `n^p`, nhưng không lớn hơn một khoảng cách đa thức.
-
-### 4.2. Ví dụ: `f(n)=n^p log² n`
-
-Hàm này cũng lớn hơn `n^p` theo nghĩa `ω`, nhưng:
+Vì mỗi lá có chi phí hằng số, tổng chi phí ở các lá là:
 
 \[
-\frac{n^p\log^2 n}{n^{p+\varepsilon}}
-=\frac{\log^2 n}{n^\varepsilon}\to0
+\Theta(n^d).
 \]
 
-với mọi `ε>0`. Do đó nó vẫn nằm trong vùng biên của ngưỡng đa thức.
+Đại lượng \(n^d\) là **hàm chuẩn** để so sánh với \(f(n)\). Nó đại diện cho tổng chi phí ở tầng lá, không phải một ngưỡng mà chỉ cần lớn hơn hoặc nhỏ hơn là có thể kết luận ngay.
 
-## 5. Cây đệ quy giải thích vì sao cần khoảng cách đa thức
+## 2. Khoảng cách đa thức là gì?
 
-Ta có thể hiểu các điều kiện của định lý Master bằng cách cộng chi phí ở từng mức.
+Giả sử \(g(n)=n^d\) là hàm chuẩn.
 
-Ở mức `i`:
-
-- Có `a^i` nút.
-- Mỗi nút xử lý bài toán kích thước `n/b^i`.
-- Chi phí ngoài đệ quy của một nút là `f(n/b^i)`.
-
-Vì vậy, tổng chi phí ngoài đệ quy ở mức `i` là:
+Một hàm \(f(n)\) **nhỏ hơn hàm chuẩn một khoảng cách đa thức** nếu tồn tại hằng số \(\varepsilon>0\) sao cho:
 
 \[
-W_i=a^i f(n/b^i).
+f(n)=O(n^{d-\varepsilon}).
 \]
 
-Với `a=b^p`, ta có thể viết:
+Tương đương, \(f(n)\) bị chặn trên bởi hàm chuẩn chia cho một lũy thừa dương của \(n\):
 
 \[
-W_i=n^p\frac{f(n/b^i)}{(n/b^i)^p}.
+f(n)=O\left(\frac{n^d}{n^\varepsilon}\right).
 \]
 
-Biểu thức này cho thấy chi phí của một mức phụ thuộc vào tỷ lệ giữa `f(m)` và `m^p` tại kích thước con `m=n/b^i`.
+Một hàm \(f(n)\) **lớn hơn hàm chuẩn một khoảng cách đa thức** nếu tồn tại hằng số \(\varepsilon>0\) sao cho:
 
-### 5.1. Trường hợp 1: chi phí mức tăng dần về phía lá
+\[
+f(n)=\Omega(n^{d+\varepsilon}).
+\]
 
-Nếu `f(m)=O(m^{p-ε})`, thì:
+Điều kiện này mạnh hơn \(f(n)=\Omega(n^d)\). Nó yêu cầu \(f\) lớn hơn hàm chuẩn ít nhất một thừa số \(n^\varepsilon\), chứ không chỉ lớn hơn theo một thừa số logarit hay một hằng số.
+
+### 2.1. Vì sao phải có epsilon cố định?
+
+Trong các điều kiện trên, \(\varepsilon\) phải là một hằng số dương không phụ thuộc vào \(n\). Không thể chọn một giá trị epsilon nhỏ dần theo kích thước đầu vào rồi gọi đó là khoảng cách đa thức.
+
+Ví dụ:
+
+\[
+f(n)=\frac{n^d}{\log n}
+\]
+
+nhỏ hơn \(n^d\), nhưng không có \(\varepsilon>0\) cố định sao cho:
+
+\[
+\frac{n^d}{\log n}=O(n^{d-\varepsilon}).
+\]
+
+Thật vậy, tỷ số giữa hai hàm là:
+
+\[
+\frac{n^d/\log n}{n^{d-\varepsilon}}
+=\frac{n^\varepsilon}{\log n},
+\]
+
+và tỷ số này tăng không bị chặn khi \(n\) tiến tới vô hạn. Vì vậy, \(n^d/\log n\) không nhỏ hơn \(n^d\) một khoảng cách đa thức.
+
+Tương tự:
+
+\[
+f(n)=n^d\log n
+\]
+
+lớn hơn \(n^d\), nhưng không tồn tại \(\varepsilon>0\) cố định sao cho:
+
+\[
+n^d\log n=\Omega(n^{d+\varepsilon}).
+\]
+
+Bởi vì:
+
+\[
+\frac{n^d\log n}{n^{d+\varepsilon}}
+=\frac{\log n}{n^\varepsilon}\longrightarrow0.
+\]
+
+Do đó, “nhỏ hơn” và “lớn hơn” theo thứ tự tiệm cận chưa đủ để thỏa điều kiện khoảng cách đa thức.
+
+## 3. Ba trường hợp của định lý Master
+
+Với truy hồi:
+
+\[
+T(n)=aT(n/b)+f(n),
+\qquad d=\log_b a,
+\]
+
+có thể dùng ba trường hợp thường gặp sau. Các điều kiện được hiểu cho \(n\) đủ lớn và \(f(n)\) không âm.
+
+| Trường hợp | Điều kiện so sánh | Kết quả |
+|---|---|---|
+| 1. Chi phí lá chi phối | \(f(n)=O(n^{d-\varepsilon})\) với \(\varepsilon>0\) | \(T(n)=\Theta(n^d)\) |
+| 2. Cân bằng | \(f(n)=\Theta(n^d\log^k n)\) với \(k\ge0\) | \(T(n)=\Theta(n^d\log^{k+1}n)\) |
+| 3. Chi phí nút trong chi phối | \(f(n)=\Omega(n^{d+\varepsilon})\), đồng thời thỏa điều kiện chính quy | \(T(n)=\Theta(f(n))\) |
+
+Ở trường hợp 3, điều kiện chính quy thường được viết:
+
+\[
+a f(n/b)\le c f(n)
+\]
+
+với một hằng số \(c<1\) và mọi \(n\) đủ lớn. Điều kiện này bảo đảm chi phí ở các mức trên giảm đủ nhanh khi đi từ gốc xuống dưới.
+
+Trường hợp 2 là vùng cân bằng. Khi \(k=0\), chi phí tại mỗi mức có bậc \(\Theta(n^d)\), và có \(\Theta(\log n)\) mức, nên tổng là \(\Theta(n^d\log n)\). Khi \(k>0\), chi phí ở các mức cao hơn có thêm hệ số logarit; tổng tạo ra thêm một lũy thừa logarit.
+
+## 4. Trường hợp 1: nhỏ hơn một khoảng cách đa thức
+
+Giả sử tồn tại \(\varepsilon>0\) sao cho:
+
+\[
+f(n)=O(n^{d-\varepsilon}).
+\]
+
+Ở mức \(i\) của cây đệ quy:
+
+- Có \(a^i\) nút.
+- Mỗi nút có kích thước \(n/b^i\).
+- Chi phí tại mỗi nút là \(O((n/b^i)^{d-\varepsilon})\).
+
+Tổng chi phí ở mức \(i\):
 
 \[
 \begin{aligned}
-W_i
-&=a^i O\left((n/b^i)^{p-\varepsilon}\right)\\
-&=O\left(n^{p-\varepsilon}b^{i\varepsilon}\right).
+C_i
+&=O\left(a^i\left(\frac{n}{b^i}\right)^{d-\varepsilon}\right)\\
+&=O\left(n^{d-\varepsilon}
+\left(\frac{a}{b^{d-\varepsilon}}\right)^i\right).
 \end{aligned}
 \]
 
-Khi `i` tăng, `b^{iε}` tăng theo cấp số nhân. Do đó chi phí các mức tăng dần khi đi xuống cây và mức gần lá chi phối tổng. Ở mức lá có `Θ(n^p)` nút, mỗi nút có chi phí cơ sở `Θ(1)`, nên tổng chi phí lá là `Θ(n^p)`. Tổng chi phí toàn cây cũng là:
+Vì \(a=b^d\), ta có:
 
 \[
-T(n)=\Theta(n^p).
+\frac{a}{b^{d-\varepsilon}}=b^\varepsilon>1.
 \]
 
-Khoảng cách `ε` bảo đảm tổng các mức trong không tích lũy thêm một hệ số logarit không bị chặn so với chi phí lá.
-
-### 5.2. Trường hợp 2: mỗi mức có chi phí cùng bậc
-
-Nếu `f(m)=Θ(m^p)`, ta có:
+Do đó chi phí mỗi mức tăng khi đi xuống cây, và các lá chi phối tổng. Tổng chi phí ở lá là \(\Theta(n^d)\), nên:
 
 \[
-W_i=a^i\Theta((n/b^i)^p)=\Theta(n^p),
+T(n)=\Theta(n^d).
 \]
 
-vì `a=b^p`. Mỗi mức có chi phí cùng bậc `n^p`, và có `Θ(log n)` mức. Cộng các mức:
+### 4.1. Ví dụ
+
+Xét:
 
 \[
-T(n)=\Theta(n^p\log n).
+T(n)=4T(n/2)+n.
 \]
 
-Đây là trường hợp cân bằng: không có một mức nào chi phối bằng một cấp số nhân; chi phí được tích lũy qua số mức logarit.
-
-### 5.3. Trường hợp 3: chi phí giảm dần khi đi xuống cây
-
-Nếu `f(m)=Ω(m^{p+ε})`, chi phí gốc có thể lớn hơn chi phí do các bài toán con tạo ra. Nhưng điều kiện tăng trưởng này một mình chưa đảm bảo chi phí giảm đều qua từng mức. Định lý Master chuẩn còn yêu cầu tồn tại `c<1` sao cho, với mọi `n` đủ lớn:
+Ở đây:
 
 \[
-a f(n/b)\le c f(n).
+a=4,\quad b=2,\quad d=\log_2 4=2.
 \]
 
-Điều kiện này gọi là **regularity condition**. Nó cho biết tổng chi phí ở mức kế tiếp không vượt quá một tỷ lệ cố định nhỏ hơn `1` của mức trước:
+Hàm chuẩn là \(n^2\). Chi phí ngoài đệ quy là \(f(n)=n\), và:
 
 \[
-W_{i+1}\le cW_i.
+n=O(n^{2-1}).
 \]
 
-Do đó tổng chi phí ngoài đệ quy bị chặn bởi cấp số nhân:
+Ta có thể chọn \(\varepsilon=1\). Vì vậy, trường hợp 1 áp dụng:
 
 \[
-W_0+W_1+W_2+\cdots
-\le f(n)(1+c+c^2+\cdots)
-=O(f(n)).
+T(n)=\Theta(n^2).
 \]
 
-Mức gốc đã có chi phí `f(n)`, nên tổng cũng có cận dưới `Ω(f(n))`. Khoảng cách đa thức đảm bảo chi phí lá `Θ(n^p)` không lớn hơn bậc `f(n)`. Kết hợp lại:
+Chi phí tuyến tính tại mỗi nút nhỏ hơn chi phí tổng ở lá theo một khoảng cách đa thức; việc thêm \(n\) vào mỗi nút không thay đổi bậc tổng.
+
+## 5. Trường hợp 3: lớn hơn một khoảng cách đa thức
+
+Giả sử tồn tại \(\varepsilon>0\) sao cho:
+
+\[
+f(n)=\Omega(n^{d+\varepsilon})
+\]
+
+và có hằng số \(c<1\) thỏa:
+
+\[
+a f(n/b)\le c f(n)
+\]
+
+với \(n\) đủ lớn.
+
+Ở gốc, chi phí là \(f(n)\). Tổng chi phí ở mức kế tiếp không vượt quá \(c f(n)\). Mức sau nữa không vượt quá \(c^2 f(n)\), và cứ tiếp tục như vậy.
+
+Do đó tổng chi phí các nút trong được chặn bởi cấp số nhân:
+
+\[
+f(n)+cf(n)+c^2f(n)+\cdots
+\le\frac{f(n)}{1-c}.
+\]
+
+Vì vậy, tổng chi phí các nút trong là \(O(f(n))\). Mặt khác, riêng nút gốc đã tốn \(\Omega(f(n))\), nên:
 
 \[
 T(n)=\Theta(f(n)).
 \]
 
-## 6. Ví dụ đối chiếu với cùng một ngưỡng
+Điều kiện chính quy là cần thiết trong phát biểu này. Chỉ biết \(f(n)\) lớn hơn \(n^d\) một khoảng cách đa thức vẫn chưa đủ nếu chi phí ở các mức dưới có thể tăng trở lại hoặc không giảm theo tỷ lệ thích hợp.
+
+### 5.1. Ví dụ
 
 Xét:
 
 \[
-T(n)=2T(n/2)+f(n),
+T(n)=2T(n/2)+n^2.
 \]
 
-với `T(1)=Θ(1)`. Ở đây `a=2`, `b=2`, nên:
+Ta có:
 
 \[
-p=\log_2 2=1.
+a=2,\quad b=2,\quad d=1.
 \]
 
-Ngưỡng tới hạn là `n^p=n`.
-
-| `f(n)` | Quan hệ với `n` | Kết quả |
-|---|---|---|
-| `n^{1/2}` | Nhỏ hơn đa thức, `ε=1/2` | `Θ(n)` |
-| `n` | Cùng bậc | `Θ(n log n)` |
-| `n^{3/2}` | Lớn hơn đa thức, `ε=1/2`; regularity đúng | `Θ(n^{3/2})` |
-| `n/log n` | Nhỏ hơn nhưng không có khoảng cách đa thức | `Θ(n log log n)` |
-| `n log n` | Lớn hơn nhưng không có khoảng cách đa thức | `Θ(n log² n)` |
-
-Ba dòng đầu thuộc ba trường hợp chuẩn. Hai dòng cuối nằm sát ngưỡng hơn và cần cộng chi phí các mức để xác định kết quả.
-
-### 6.1. Tính chi tiết với `f(n)=n/log n`
-
-Ở mức `i`, có `2^i` bài toán kích thước `n/2^i`. Chi phí mức đó là:
+Hàm chuẩn là \(n\). Chi phí ngoài đệ quy:
 
 \[
-W_i=2^i\frac{n/2^i}{\log(n/2^i)}
-=\frac{n}{\log n-i\log2}.
+f(n)=n^2=\Omega(n^{1+1}),
 \]
 
-Giả sử `n=2^L` và dừng khi kích thước còn một hằng số lớn hơn `1`. Đổi chỉ số để tính từ mức gần lá lên gốc, tổng có dạng:
+nên có khoảng cách đa thức với \(\varepsilon=1\).
+
+Kiểm tra điều kiện chính quy:
 
 \[
-\Theta\left(n\sum_{j=1}^{L}\frac1j\right)
-=\Theta(n\log L).
+2f(n/2)
+=2(n/2)^2
+=\frac{n^2}{2}
+=\frac12f(n).
 \]
 
-Vì `L=Θ(log n)`, ta được:
+Có thể chọn \(c=1/2<1\). Vì vậy:
 
 \[
-T(n)=\Theta(n\log\log n).
+T(n)=\Theta(n^2).
 \]
 
-Chi phí lá `Θ(n)` nhỏ hơn tổng chi phí các mức trong một hệ số `Θ(log log n)`.
+## 6. Trường hợp 2: chi phí ở giữa hai cực
 
-### 6.2. Tính chi tiết với `f(n)=n log n`
-
-Ở mức `i`:
+Nếu \(f(n)\) có cùng bậc đa thức với hàm chuẩn, nhưng có thêm thừa số logarit:
 
 \[
-W_i=2^i\left(\frac n{2^i}\log\frac n{2^i}\right)
-=n(\log n-i\log2).
+f(n)=\Theta(n^d\log^k n),
+\qquad k\ge0,
 \]
 
-Tổng chi phí các mức là một tổng số học:
+thì chi phí ở mỗi mức có dạng:
 
 \[
-\begin{aligned}
-\sum_{i=0}^{L-1}W_i
-&=n\sum_{j=1}^{L}j\log2\\
-&=\Theta(nL^2)\\
-&=\Theta(n\log^2 n).
-\end{aligned}
+C_i=\Theta\left(n^d
+\left(\log\frac{n}{b^i}\right)^k\right).
 \]
 
-Vì vậy:
+Đặt \(L=\log_b n\). Khi \(i\) chạy từ 0 đến \(L\), logarit của kích thước giảm dần từ \(\Theta(\log n)\) về hằng số. Tổng chi phí có dạng:
+
+\[
+\Theta\left(
+n^d\sum_{j=1}^{L}j^k
+\right).
+\]
+
+Với \(k\ge0\):
+
+\[
+\sum_{j=1}^{L}j^k=\Theta(L^{k+1}).
+\]
+
+Suy ra:
+
+\[
+T(n)=\Theta(n^d\log^{k+1}n).
+\]
+
+### 6.1. Ví dụ với k = 0
+
+Xét:
+
+\[
+T(n)=2T(n/2)+n.
+\]
+
+Ta có \(d=1\) và \(f(n)=n=\Theta(n^d)\), tức \(k=0\). Mỗi mức tốn \(\Theta(n)\), có \(\Theta(\log n)\) mức:
+
+\[
+T(n)=\Theta(n\log n).
+\]
+
+### 6.2. Ví dụ với k = 1
+
+Xét:
+
+\[
+T(n)=2T(n/2)+n\log n.
+\]
+
+Chi phí ngoài đệ quy lớn hơn \(n\), nhưng chỉ lớn hơn bởi một thừa số logarit, không phải một lũy thừa \(n^\varepsilon\).
+
+Ở mức \(i\), tổng chi phí là:
+
+\[
+2^i\cdot\frac{n}{2^i}
+\log\left(\frac{n}{2^i}\right)
+=
+n(\log n-i\log2).
+\]
+
+Cộng qua \(\Theta(\log n)\) mức cho kết quả:
 
 \[
 T(n)=\Theta(n\log^2 n).
 \]
 
-## 7. Mở rộng cho `f(n)=Θ(n^p log^k n)`
+Đây là ví dụ điển hình cho thấy “\(f(n)\) lớn hơn \(n\)” không có nghĩa trường hợp 3 áp dụng. Khoảng cách logarit dẫn đến trường hợp cân bằng và tạo thêm một thừa số logarit.
 
-Các trường hợp sát ngưỡng có thể được xử lý bằng cách tính tổng từng mức. Giả sử:
+## 7. Nhỏ hơn nhưng không có khoảng cách đa thức: n/log n
 
-\[
-f(n)=\Theta(n^p\log^k n),
-\]
-
-với `k` là hằng số thực và kích thước con giảm theo tỷ lệ cố định. Ở mức `i`:
+Xét truy hồi:
 
 \[
-\begin{aligned}
-W_i
-&=a^i\Theta\left((n/b^i)^p\log^k(n/b^i)\right)\\
-&=\Theta\left(n^p(\log(n/b^i))^k\right).
-\end{aligned}
+T(n)=2T(n/2)+\frac{n}{\log n},
 \]
 
-Đặt `L=Θ(log n)`. Khi đổi chỉ số từ mức gốc xuống mức gần lá, tổng tương đương:
+với \(n\) là lũy thừa của 2 và các trường hợp cơ sở được xác định riêng cho kích thước nhỏ.
+
+Ta có \(d=1\), hàm chuẩn là \(n\), và:
 
 \[
-n^p\sum_{j=1}^{L}j^k,
+f(n)=\frac{n}{\log n}=o(n).
 \]
 
-ngoài các hệ số hằng do cơ số logarit. Hành vi của tổng phụ thuộc vào `k`:
+Tuy nhiên, \(f(n)\) không phải \(O(n^{1-\varepsilon})\) với bất kỳ \(\varepsilon>0\) cố định. Vì vậy, trường hợp 1 không áp dụng.
 
-| Miền của `k` | Tổng các mức | Nghiệm |
+Ở mức \(i\), có \(2^i\) bài toán kích thước \(n/2^i\). Tổng chi phí mức đó là:
+
+\[
+C_i
+=
+2^i\frac{n/2^i}{\log(n/2^i)}
+=
+\frac{n}{\log n-i\log2}.
+\]
+
+Đặt \(m=\log_2 n\). Bỏ qua hằng số đổi cơ số, tổng chi phí các mức trong là:
+
+\[
+\Theta\left(
+n\sum_{j=1}^{m}\frac1j
+\right).
+\]
+
+Tổng điều hòa có bậc \(\Theta(\log m)\). Vì \(m=\Theta(\log n)\), ta được:
+
+\[
+T(n)=\Theta(n\log\log n).
+\]
+
+Chi phí lá là \(\Theta(n)\), nhỏ hơn tổng chi phí các mức trong. Kết quả là:
+
+\[
+\boxed{T(n)=\Theta(n\log\log n)}.
+\]
+
+Ví dụ này cho thấy một hàm nhỏ hơn \(n\) nhưng không nhỏ hơn \(n\) một khoảng cách đa thức có thể đóng góp đáng kể ở nhiều mức.
+
+## 8. Ranh giới tinh hơn: n/log^alpha n
+
+Ta có thể tổng quát ví dụ trên:
+
+\[
+T(n)=2T(n/2)+\frac{n}{\log^\alpha n},
+\]
+
+với \(\alpha>0\) và \(n\) là lũy thừa của 2.
+
+Tổng chi phí ở các mức trong tỷ lệ với:
+
+\[
+n\sum_{j=1}^{\log n}\frac1{j^\alpha}.
+\]
+
+Có ba miền:
+
+| Giá trị \(\alpha\) | Tổng các mức trong | Kết quả tổng thể |
 |---|---|---|
-| `k>-1` | `Θ(L^{k+1})` | `Θ(n^p log^{k+1} n)` |
-| `k=-1` | `Θ(log L)` | `Θ(n^p log log n)` |
-| `k<-1` | `Θ(1)` | `Θ(n^p)` |
+| \(0<\alpha<1\) | \(\Theta(n\log^{1-\alpha}n)\) | \(\Theta(n\log^{1-\alpha}n)\) |
+| \(\alpha=1\) | \(\Theta(n\log\log n)\) | \(\Theta(n\log\log n)\) |
+| \(\alpha>1\) | \(O(n)\) | \(\Theta(n)\), do chi phí lá |
 
-Đặc biệt, phiên bản mở rộng quen thuộc với `k≥0` cho kết quả:
+Khi \(\alpha>1\), tổng các mức trong bị chặn bởi \(O(n)\), nhưng cây có \(\Theta(n)\) lá với chi phí hằng số, nên tổng vẫn có cận dưới \(\Omega(n)\).
 
-\[
-T(n)=\Theta(n^p\log^{k+1}n).
-\]
+Các trường hợp này nằm ngoài ba công thức đơn giản nếu chỉ áp dụng phiên bản Master có \(k\ge0\). Cây đệ quy hoặc một phiên bản mở rộng của định lý giúp phân tích chính xác hơn.
 
-Khi `k=-1`, tổng trở thành tổng điều hòa và tạo ra hệ số `log log n`. Khi `k<-1`, tổng các mức bị chặn bởi hằng số; chi phí lá `Θ(n^p)` giữ vai trò quyết định.
-
-### 7.1. Ví dụ với thừa số logarit ở mẫu
+## 9. Lớn hơn nhưng không có khoảng cách đa thức: n log n
 
 Xét:
 
 \[
-T(n)=2T(n/2)+\frac{n}{\log^q n}.
+T(n)=2T(n/2)+n\log n.
 \]
 
-Ta có `p=1` và `k=-q`:
+Ta biết:
 
-- Nếu `0<q<1`, `T(n)=Θ(n\log^{1-q}n)`.
-- Nếu `q=1`, `T(n)=Θ(n\log\log n)`.
-- Nếu `q>1`, `T(n)=Θ(n)`.
+\[
+n\log n=\omega(n),
+\]
 
-Các kết quả này được suy ra bằng cách cộng chi phí các mức và cộng chi phí lá; chúng không thể được kết luận chỉ từ dấu so sánh `f(n)<n`.
+nhưng không có \(\varepsilon>0\) cố định sao cho:
 
-## 8. Vì sao trường hợp 3 còn cần regularity?
+\[
+n\log n=\Omega(n^{1+\varepsilon}).
+\]
 
-Khoảng cách đa thức `f(n)=Ω(n^{p+ε})` nói rằng chi phí ở gốc lớn hơn chi phí lá theo một bậc đa thức. Nhưng nếu `f` thay đổi thất thường theo kích thước, chi phí ở một số mức sâu có thể lớn bất thường. Khi đó, không thể chỉ nhìn vào `f(n)` ở gốc rồi mặc định các mức còn lại tạo thành một tổng hình học giảm dần.
+Do đó, trường hợp 3 không áp dụng. Trường hợp 2 cho:
+
+\[
+T(n)=\Theta(n\log^2 n).
+\]
+
+Có thể nhìn trực tiếp bằng cây đệ quy. Ở gốc, chi phí là \(n\log n\). Ở mức tiếp theo, mỗi nút có kích thước \(n/2\), có hai nút, nên tổng chi phí là:
+
+\[
+2\cdot\frac n2\log(n/2)
+=n(\log n-\log2).
+\]
+
+Các mức sau tiếp tục có tổng chi phí gần \(n\) nhân với một logarit giảm dần. Cộng \(\Theta(\log n)\) mức tạo ra \(\Theta(n\log^2 n)\).
+
+## 10. So sánh bậc tiệm cận bằng giới hạn
+
+Một cách kiểm tra khoảng cách đa thức là xét tỷ số:
+
+\[
+\frac{f(n)}{n^d}.
+\]
+
+- Nếu tỷ số bị chặn trên bởi \(O(n^{-\varepsilon})\) với \(\varepsilon>0\), có khoảng cách đa thức về phía nhỏ.
+- Nếu tỷ số bị chặn dưới bởi \(\Omega(n^\varepsilon)\), có khoảng cách đa thức về phía lớn.
+- Nếu tỷ số chỉ là \(\log^k n\), \(1/\log^k n\), hoặc một hàm tăng/giảm chậm hơn mọi lũy thừa dương của \(n\), thì không có khoảng cách đa thức theo nghĩa trên.
+
+Ví dụ:
+
+| \(f(n)\) so với \(n^d\) | Thứ tự | Khoảng cách đa thức? |
+|---|---|---|
+| \(n^{d-1}\) | Nhỏ hơn | Có, \(\varepsilon=1\) |
+| \(n^d/\log n\) | Nhỏ hơn | Không |
+| \(n^d\) | Cùng bậc | Không |
+| \(n^d\log n\) | Lớn hơn | Không |
+| \(n^{d+1/2}\) | Lớn hơn | Có, \(\varepsilon=1/2\) |
+
+Cần lưu ý rằng chỉ so sánh tỷ số không thay thế các giả định khác của định lý. Đặc biệt, trường hợp 3 còn yêu cầu điều kiện chính quy.
+
+## 11. Vì sao điều kiện chính quy ở trường hợp 3 quan trọng?
 
 Điều kiện:
 
 \[
-a f(n/b)\le c f(n),\qquad 0<c<1,
+a f(n/b)\le c f(n),\qquad c<1
 \]
 
-kiểm soát trực tiếp tổng chi phí của mức kế tiếp. Nó bảo đảm chi phí giảm theo một tỷ lệ cố định khi đi xuống cây, nên tổng các mức được chặn bởi một cấp số nhân hội tụ.
+giúp bảo đảm tổng chi phí của các mức dưới không vượt quá một cấp số nhân giảm từ chi phí gốc.
 
-Với hàm dạng lũy thừa `f(n)=n^{p+ε}`:
+Nếu \(f\) tăng đều như \(n^{d+\varepsilon}\), điều kiện thường được thỏa. Nhưng một hàm có thể lớn hơn \(n^d\) một khoảng cách đa thức ở nhiều điểm mà vẫn dao động mạnh, khiến một số kích thước con có chi phí rất lớn.
+
+Vì vậy, chỉ biết:
+
+\[
+f(n)=\Omega(n^{d+\varepsilon})
+\]
+
+không đủ để kết luận \(T(n)=\Theta(f(n))\) cho mọi hàm tùy ý.
+
+### 11.1. Kiểm tra với hàm lũy thừa
+
+Nếu:
+
+\[
+f(n)=n^{d+\varepsilon},
+\]
+
+thì:
 
 \[
 \begin{aligned}
 a f(n/b)
-&=a(n/b)^{p+\varepsilon}\\
-&=\frac{a}{b^{p+\varepsilon}}n^{p+\varepsilon}\\
+&=a(n/b)^{d+\varepsilon}\\
+&=\frac{a}{b^{d+\varepsilon}}n^{d+\varepsilon}\\
 &=b^{-\varepsilon}f(n).
 \end{aligned}
 \]
 
-Vì `b^{-ε}<1`, điều kiện regularity được thỏa mãn với `c=b^{-ε}`. Với hàm tổng quát, phải kiểm tra điều kiện này hoặc dùng một phương pháp khác để chặn tổng chi phí các mức.
+Vì \(b>1\) và \(\varepsilon>0\), ta có:
 
-Regularity là một điều kiện đủ của trường hợp 3 trong định lý Master chuẩn. Nếu điều kiện không thỏa, điều đó không tự động chứng minh kết quả `Θ(f(n))` sai; nó chỉ có nghĩa là chưa thể áp dụng trực tiếp trường hợp 3 và cần phân tích thêm.
+\[
+c=b^{-\varepsilon}<1.
+\]
 
-## 9. Phân biệt các quan hệ tiệm cận thường bị nhầm
+Do đó điều kiện chính quy được thỏa.
 
-| Ký hiệu | Ý nghĩa | Có đủ cho khoảng cách đa thức không? |
+### 11.2. Không được bỏ điều kiện trong một bài giải
+
+Khi dùng trường hợp 3, cần ghi cả hai bước:
+
+1. Chứng minh \(f(n)=\Omega(n^{d+\varepsilon})\) với một \(\varepsilon>0\).
+2. Chứng minh tồn tại \(c<1\) sao cho \(a f(n/b)\le c f(n)\) khi \(n\) đủ lớn.
+
+Nếu thiếu bước thứ hai, kết luận \(\Theta(f(n))\) chưa được biện minh bởi phiên bản định lý này.
+
+## 12. Khi hàm f dao động hoặc không đơn điệu
+
+Các phát biểu Master thường được trình bày cho hàm chi phí không âm và có hành vi tăng đủ đều. Nếu \(f(n)\) dao động mạnh, việc chỉ so sánh \(f(n)\) với \(n^d\) tại cùng một \(n\) có thể không mô tả được tổng chi phí ở các kích thước \(n/b,n/b^2,\ldots\).
+
+Ví dụ, một hàm có thể rất nhỏ ở các lũy thừa của \(b\) nhưng rất lớn ở các kích thước nằm giữa. Cây đệ quy chỉ ghé thăm một dãy kích thước cụ thể; chi phí tại các điểm được ghé thăm mới quyết định tổng.
+
+Trong tình huống này:
+
+- Viết lại truy hồi với đúng miền kích thước mà thuật toán tạo ra.
+- Tính chi phí theo từng mức hoặc từng nhánh.
+- Tìm cận trên cho tổng chi phí.
+- Tìm cận dưới bằng các mức hoặc nút có chi phí đủ lớn.
+- Không áp dụng trường hợp 3 nếu chưa kiểm tra điều kiện chính quy.
+
+Nếu không thể chứng minh điều kiện của định lý Master, cây đệ quy hoặc phương pháp thế thường là lựa chọn an toàn hơn.
+
+## 13. Phân biệt “lớn hơn”, “nhỏ hơn” và “cách nhau đa thức”
+
+Ba khái niệm cần được tách biệt:
+
+**Nhỏ hơn theo little-o:**
+
+\[
+f(n)=o(n^d)
+\]
+
+chỉ có nghĩa tỷ số \(f(n)/n^d\) tiến về 0. Nó không nói tỷ số giảm nhanh như một lũy thừa âm của \(n\).
+
+**Lớn hơn theo little-omega:**
+
+\[
+f(n)=\omega(n^d)
+\]
+
+chỉ có nghĩa tỷ số \(f(n)/n^d\) tăng không bị chặn. Nó không nói tỷ số tăng nhanh như một lũy thừa dương của \(n\).
+
+**Khoảng cách đa thức:**
+
+\[
+f(n)=O(n^{d-\varepsilon})
+\quad\text{hoặc}\quad
+f(n)=\Omega(n^{d+\varepsilon})
+\]
+
+yêu cầu tốc độ nhỏ hơn hoặc lớn hơn đủ mạnh để cách nhau bởi một lũy thừa dương của \(n\).
+
+Ví dụ:
+
+\[
+\frac{n}{\log n}=o(n),
+\qquad
+n\log n=\omega(n),
+\]
+
+nhưng hai hàm này đều không cách \(n\) một khoảng cách đa thức.
+
+## 14. Quy trình áp dụng định lý Master
+
+Với một truy hồi, có thể làm theo trình tự:
+
+1. **Đưa truy hồi về dạng phù hợp.** Xác định \(a\), \(b\), \(f(n)\), trường hợp cơ sở và miền kích thước.
+2. **Tính số mũ chuẩn.** Tính \(d=\log_b a\), từ đó có hàm chuẩn \(n^d\).
+3. **So sánh tỷ số.** Xét \(f(n)/n^d\), không chỉ nhìn xem \(f\) lớn hay nhỏ.
+4. **Tìm khoảng cách đa thức.** Kiểm tra có epsilon cố định để \(f=O(n^{d-\varepsilon})\) hoặc \(f=\Omega(n^{d+\varepsilon})\) hay không.
+5. **Kiểm tra trường hợp cân bằng.** Nếu \(f(n)=\Theta(n^d\log^k n)\) với \(k\ge0\), dùng trường hợp 2.
+6. **Kiểm tra điều kiện chính quy.** Nếu định dùng trường hợp 3, chứng minh \(a f(n/b)\le c f(n)\) với \(c<1\).
+7. **Nếu không khớp, dựng cây đệ quy.** Tính tổng chi phí từng mức, bao gồm lá.
+8. **Kết luận đúng loại cận.** Chỉ ghi \(\Theta\) khi có cả cận trên và cận dưới; nếu chỉ chứng minh một phía, ghi \(O\) hoặc \(\Omega\).
+
+## 15. Bảng ví dụ tổng hợp
+
+Các ví dụ sau đều dùng \(T(n)=2T(n/2)+f(n)\), nên \(d=\log_2 2=1\) và hàm chuẩn là \(n\).
+
+| Chi phí \(f(n)\) | Quan hệ với \(n\) | Kết quả |
 |---|---|---|
-| `f(n)=O(g(n))` | Cận trên tiệm cận | Không |
-| `f(n)=o(g(n))` | Nhỏ hơn theo tỷ số tiến về `0` | Không |
-| `f(n)=Ω(g(n))` | Cận dưới tiệm cận | Không |
-| `f(n)=ω(g(n))` | Lớn hơn theo tỷ số tiến đến vô hạn | Không |
-| `f(n)=O(g(n)/n^ε)` | Nhỏ hơn `g` một khoảng cách đa thức | Có, cho trường hợp 1 |
-| `f(n)=Ω(g(n)n^ε)` | Lớn hơn `g` một khoảng cách đa thức | Có phần tăng trưởng của trường hợp 3; còn cần regularity |
-| `f(n)=Θ(g(n))` | Cùng bậc tiệm cận | Đây là trường hợp cân bằng nếu `g=n^p` |
+| \(1\) | Nhỏ hơn đa thức | \(\Theta(n)\) |
+| \(n^{1/2}\) | Nhỏ hơn đa thức | \(\Theta(n)\) |
+| \(n\) | Cùng bậc | \(\Theta(n\log n)\) |
+| \(n\log n\) | Lớn hơn nhưng không có khoảng cách đa thức | \(\Theta(n\log^2 n)\) |
+| \(n/\log n\) | Nhỏ hơn nhưng không có khoảng cách đa thức | \(\Theta(n\log\log n)\) |
+| \(n/\log^2 n\) | Nhỏ hơn nhưng không có khoảng cách đa thức | \(\Theta(n)\) |
+| \(n^{3/2}\) | Lớn hơn đa thức, chính quy | \(\Theta(n^{3/2})\) |
+| \(n^2\) | Lớn hơn đa thức, chính quy | \(\Theta(n^2)\) |
 
-`o` và `ω` mô tả quan hệ tỷ số chặt hơn `O` và `Ω`, nhưng vẫn cho phép chênh lệch chậm như logarit. Khoảng cách đa thức đòi hỏi một số mũ chênh lệch cố định.
+Bảng này giả sử các hàm được xác định hợp lý ở kích thước nhỏ, chẳng hạn thay \(\log n\) bằng \(\log(n+2)\) khi cần tránh mẫu số bằng 0. Các kết quả trung gian có thể được suy ra bằng cây đệ quy; chúng không phải tất cả đều thuộc ba trường hợp cơ bản của phiên bản Master đơn giản.
 
-## 10. Quy trình chọn trường hợp của định lý Master
+## 16. Những sai lầm thường gặp
 
-Khi giải `T(n)=aT(n/b)+f(n)`, hãy làm theo thứ tự:
+- **Chỉ so sánh \(f(n)>n^d\) hay \(f(n)<n^d\).** Cần kiểm tra có khoảng cách đa thức hay chỉ khác bởi logarit.
+- **Chọn epsilon phụ thuộc \(n\).** Epsilon trong điều kiện khoảng cách đa thức phải là hằng số dương.
+- **Dùng trường hợp 1 cho \(n^d/\log n\).** Hàm này nhỏ hơn \(n^d\) nhưng không nhỏ hơn một lũy thừa đa thức cố định.
+- **Dùng trường hợp 3 cho \(n^d\log n\).** Hàm lớn hơn \(n^d\), nhưng không lớn hơn một khoảng cách đa thức và điều kiện chính quy dạng chuẩn cũng không có cận \(c<1\) cố định.
+- **Quên điều kiện chính quy.** Trường hợp 3 yêu cầu thêm điều kiện giảm hình học của chi phí các mức.
+- **Bỏ qua chi phí lá.** Ngay cả khi tổng chi phí nút trong nhỏ, lá vẫn có thể đóng góp \(\Theta(n^d)\).
+- **Chỉ xét một mức.** Tổng thời gian là tổng chi phí của tất cả các mức và lá.
+- **Áp dụng Master cho truy hồi không đúng dạng.** Nếu số nhánh, kích thước con hoặc chi phí thay đổi, cần chứng minh điều kiện hoặc dùng cây đệ quy.
+- **Nhầm little-o với khoảng cách đa thức.** \(o(n^d)\) yếu hơn \(O(n^{d-\varepsilon})\).
+- **Kết luận \(\Theta\) từ một cận.** Phải có cả cận trên và cận dưới.
 
-1. **Kiểm tra dạng truy hồi:** Xác nhận có số bài toán con cố định `a`, kích thước mỗi bài toán con `n/b` và chi phí ngoài đệ quy `f(n)`.
-2. **Tính ngưỡng tới hạn:** Tính `p=log_b a` và viết `n^p`.
-3. **So sánh bằng tỷ số hoặc số mũ:** Đừng chỉ nhìn giá trị lớn hơn/nhỏ hơn; hãy tìm `ε>0` cố định nếu muốn dùng trường hợp 1 hoặc 3.
-4. **Kiểm tra phía dưới:** Nếu `f(n)=O(n^{p-ε})`, dùng trường hợp 1 để kết luận `Θ(n^p)`.
-5. **Kiểm tra cân bằng:** Nếu `f(n)=Θ(n^p)`, dùng trường hợp 2 để kết luận `Θ(n^p log n)`.
-6. **Kiểm tra phía trên:** Nếu `f(n)=Ω(n^{p+ε})`, kiểm tra thêm regularity trước khi dùng trường hợp 3.
-7. **Xử lý vùng biên:** Nếu `f(n)=n^p` nhân hoặc chia cho lũy thừa logarit, hãy cộng chi phí các mức hoặc dùng dạng mở rộng phù hợp.
-8. **Kiểm tra điều kiện cơ sở và làm tròn:** Nêu miền `n`, ngưỡng dừng và giả định về `n` là lũy thừa của `b` nếu cần.
+## 17. Bài tập tự kiểm tra
 
-## 11. Những lỗi thường gặp
+1. Với \(T(n)=4T(n/2)+n\), hãy xác định \(a\), \(b\), \(d\) và trường hợp Master.
+2. Với \(T(n)=2T(n/2)+n^2\), kiểm tra điều kiện khoảng cách đa thức và điều kiện chính quy.
+3. Vì sao \(n/\log n\) nhỏ hơn \(n\) nhưng không thỏa điều kiện trường hợp 1?
+4. Vì sao \(n\log n\) lớn hơn \(n\) nhưng không thỏa điều kiện khoảng cách đa thức của trường hợp 3?
+5. Giải \(T(n)=2T(n/2)+n\log n\).
+6. Giải \(T(n)=2T(n/2)+n/\log n\) bằng tổng chi phí theo mức.
+7. Với \(T(n)=2T(n/2)+n/\log^2 n\), vì sao kết quả vẫn là \(\Theta(n)\)?
+8. Nêu điều kiện chính quy và giải thích vai trò của hằng số \(c<1\).
+9. Nếu \(f(n)=\Omega(n^{d+\varepsilon})\) nhưng không chứng minh được điều kiện chính quy, có thể kết luận ngay \(T(n)=\Theta(f(n))\) theo trường hợp 3 không?
+10. Khi không thuộc trường hợp nào của phiên bản Master đang dùng, nên làm gì?
 
-- **Dùng `f(n)=o(n^p)` như thể đó là trường hợp 1:** `n^p/log n` là phản ví dụ; cần `O(n^{p-ε})` với `ε` cố định.
-- **Dùng `f(n)=ω(n^p)` như thể đó là trường hợp 3:** `n^p log n` lớn hơn nhưng không có khoảng cách đa thức.
-- **Chọn `ε` thay đổi theo `n`:** Định lý yêu cầu một `ε>0` cố định, không phải một số dương tiến về `0`.
-- **Quên regularity ở trường hợp 3:** Tăng trưởng đa thức phía trên chưa đủ để bảo đảm tổng các mức bị chi phối bởi gốc.
-- **Nhầm chi phí một nút với chi phí toàn mức:** Phải nhân với số nút ở mức đó.
-- **Nhầm số mức với tổng thời gian:** `Θ(log n)` mức có thể cho tổng `Θ(n)`, `Θ(n log n)` hoặc dạng khác tùy chi phí mỗi mức.
-- **Áp dụng định lý Master cho truy hồi không đúng dạng:** Kích thước con không đều hoặc số nhánh phụ thuộc `n` có thể cần phương pháp khác.
-- **Bỏ qua chi phí lá:** Lá có `Θ(n^p)` nút và có thể quyết định kết quả khi chi phí mức trong nhỏ.
-- **Cho rằng không thỏa điều kiện là kết quả sai:** Điều đó chỉ có nghĩa giả thiết của trường hợp đang xét chưa được chứng minh.
+**Đáp án gợi ý**
 
-## 12. Kết luận
+1. \(a=4\), \(b=2\), \(d=2\). Vì \(f(n)=n=O(n^{2-1})\), trường hợp 1 cho \(T(n)=\Theta(n^2)\).
+2. \(d=1\), \(f(n)=n^2=\Omega(n^{1+1})\). Ta có \(2f(n/2)=n^2/2\), nên điều kiện chính quy đúng với \(c=1/2\); kết quả \(\Theta(n^2)\).
+3. Vì với mọi \(\varepsilon>0\), tỷ số \((n/\log n)/n^{1-\varepsilon}=n^\varepsilon/\log n\) tăng không bị chặn.
+4. Vì với mọi \(\varepsilon>0\), tỷ số \(n\log n/n^{1+\varepsilon}=\log n/n^\varepsilon\) tiến về 0.
+5. \(d=1\), \(f(n)=n\log n\), tương ứng \(k=1\) trong trường hợp 2; kết quả \(\Theta(n\log^2 n)\).
+6. Tổng chi phí các mức trong tỷ lệ với \(n\sum_{j=1}^{\log n}1/j=\Theta(n\log\log n)\); lá tốn \(\Theta(n)\), nên tổng là \(\Theta(n\log\log n)\).
+7. Tổng các mức trong tỷ lệ với \(n\sum_{j=1}^{\log n}1/j^2=O(n)\), còn lá tốn \(\Theta(n)\); kết quả là \(\Theta(n)\).
+8. Cần \(a f(n/b)\le c f(n)\) với \(c<1\). Điều kiện này làm tổng chi phí các mức giảm theo cấp số nhân, nên bị chặn bởi hằng số nhân với chi phí ở gốc.
+9. Không. Trường hợp 3 của định lý yêu cầu cả khoảng cách đa thức và điều kiện chính quy.
+10. Dựng cây đệ quy, tính tổng chi phí từng mức và lá, hoặc dùng phương pháp thế/phiên bản định lý mở rộng với điều kiện đã được chứng minh.
 
-Định lý Master không phân loại truy hồi chỉ bằng việc `f(n)` lớn hơn hay nhỏ hơn `n^p`, với `p=log_b a`. Trường hợp 1 yêu cầu `f(n)` nhỏ hơn ngưỡng một khoảng cách đa thức `n^ε`; trường hợp 3 yêu cầu `f(n)` lớn hơn ngưỡng một khoảng cách đa thức và thỏa điều kiện regularity. Nếu chỉ có `o(n^p)` hoặc `ω(n^p)`, hàm vẫn có thể nằm rất sát ngưỡng do khác biệt chỉ là thừa số logarit.
+## 18. Ghi nhớ
 
-Khi `f(n)=n^p log^k n`, chi phí từng mức cho thấy các thừa số logarit có thể làm kết quả tăng thêm một bậc logarit; tại `k=-1`, tổng điều hòa tạo `log log n`, còn khi `k<-1`, chi phí lá giữ vai trò chi phối. Vì vậy, hãy tìm khoảng cách số mũ cố định trước khi áp dụng trường hợp chuẩn; nếu không có, hãy phân tích tổng chi phí theo mức hoặc dùng dạng mở rộng thích hợp.
+Định lý Master không chia mọi hàm thành hai nhóm đơn giản: lớn hơn và nhỏ hơn \(n^{\log_b a}\). Trường hợp 1 và 3 đòi hỏi một khoảng cách đa thức với epsilon dương cố định; trường hợp 3 còn cần điều kiện chính quy. Những hàm chỉ khác hàm chuẩn bởi logarit có thể làm chi phí tích lũy qua nhiều mức và tạo ra kết quả như \(n\log n\), \(n\log^2 n\) hoặc \(n\log\log n\).
+
+Khi giải truy hồi, hãy tính \(d=\log_b a\), so sánh tỷ số \(f(n)/n^d\), kiểm tra khoảng cách đa thức và điều kiện chính quy, rồi mới chọn trường hợp. Nếu không thỏa điều kiện, hãy quay về cây đệ quy để cộng chi phí ở từng mức và cả lá.

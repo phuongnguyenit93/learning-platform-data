@@ -1,200 +1,506 @@
 # Vì sao Big Ω không đồng nghĩa với trường hợp tốt nhất
 
-Khi đọc tài liệu phân tích thuật toán, ta thường gặp cách nói “độ phức tạp `Ω(n)` là trường hợp tốt nhất”. Cách hiểu này không chính xác. Ký hiệu Big Omega (`Ω`) mô tả một cận dưới tiệm cận của một hàm chi phí. Nó không tự xác định hàm đó là chi phí trong trường hợp tốt nhất, xấu nhất hay trung bình.
+Trong mô-đun COMPUTER_SCIENCE_ALGORITHM_ANALYSIS, ta học cách phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Ta cũng xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào.
 
-Trường hợp tốt nhất, xấu nhất và trung bình là những cách xác định hàm chi phí từ các đầu vào có cùng kích thước. Còn `O`, `Ω` và `Θ` mô tả quan hệ tăng trưởng giữa các hàm. Hai nhóm khái niệm trả lời hai câu hỏi khác nhau: ta đang xét loại đầu vào nào, và hàm chi phí tăng ít nhất, nhiều nhất hay đúng cùng bậc với hàm tham chiếu ra sao.
+Bài học này thuộc chương **Ký hiệu tiệm cận**. Một nhầm lẫn phổ biến là cho rằng Big O luôn nói về trường hợp xấu nhất, Big Ω luôn nói về trường hợp tốt nhất và Big Θ luôn nói về trường hợp trung bình. Cách gán đó không chính xác. O, Ω và Θ mô tả quan hệ tăng trưởng giữa các hàm. Trường hợp tốt nhất, xấu nhất và trung bình mô tả cách ta tổng hợp chi phí trên các đầu vào có cùng kích thước.
 
-Trong mô-đun `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, người học dùng ký pháp tiệm cận để đánh giá thời gian và bộ nhớ theo quy mô đầu vào. Hiểu đúng sự khác biệt này giúp phát biểu cận dưới chính xác, tránh nhầm lẫn khi so sánh thuật toán và khi đọc các kết quả phân tích độ phức tạp.
+Đây là hai lựa chọn độc lập. Ta có thể phân tích cận trên của trường hợp tốt nhất, cận dưới của trường hợp xấu nhất, hoặc cận chặt của trường hợp trung bình. Muốn đọc một kết luận đúng, cần xác định cả **hàm chi phí đang xét** lẫn **quan hệ tiệm cận được dùng**.
 
-## 1. Hai câu hỏi độc lập
+## 1. Big Ω là một quan hệ giữa hai hàm
 
-Khi phân tích một thuật toán, cần tách hai bước.
-
-**Bước thứ nhất: xác định hàm chi phí đang xét.** Với mỗi kích thước `n`, ta có thể lấy chi phí nhỏ nhất trên mọi đầu vào kích thước `n` (trường hợp tốt nhất), lớn nhất (trường hợp xấu nhất), hoặc kỳ vọng theo một phân phối đầu vào (trường hợp trung bình). Kết quả là các hàm khác nhau.
-
-**Bước thứ hai: mô tả tốc độ tăng của hàm đó.** Ta dùng `O` cho cận trên, `Ω` cho cận dưới và `Θ` cho cận chặt. Các ký hiệu này có thể áp dụng cho bất kỳ hàm chi phí nào vừa xác định.
-
-| Câu hỏi | Khái niệm trả lời |
-|---|---|
-| Đầu vào nào được dùng để xác định chi phí? | Trường hợp tốt nhất, xấu nhất hoặc trung bình |
-| Hàm chi phí tăng trưởng ra sao? | `O`, `Ω` hoặc `Θ` |
-
-Do đó, `Ω` không phải tên gọi khác của trường hợp tốt nhất. Ta có thể nói về cận `Ω` của thời gian tốt nhất, cận `Ω` của thời gian xấu nhất, hoặc cận `Ω` của thời gian trung bình. Cần nêu rõ hàm chi phí đi cùng ký hiệu.
-
-## 2. Định nghĩa Big Omega
-
-Cho hai hàm không âm `f(n)` và `g(n)`, trong đó `g(n)` dương khi `n` đủ lớn. Ta nói:
+Cho hai hàm không âm \(f(n)\) và \(g(n)\), với \(g(n)>0\) khi n đủ lớn. Ta nói:
 
 \[
-f(n) \in \Omega(g(n))
+f(n)\in\Omega(g(n))
 \]
 
-nếu tồn tại hằng số `c > 0` và số nguyên `n₀` sao cho:
+nếu tồn tại hằng số \(c>0\) và số nguyên \(n_0\) sao cho:
 
 \[
-f(n) \geq c\,g(n) \quad \text{với mọi } n \geq n_0
+f(n)\geq c\,g(n),\quad \forall n\geq n_0
 \]
 
-Nghĩa là từ một kích thước đủ lớn trở đi, `f(n)` không nhỏ hơn một hằng số dương nhân với `g(n)`. Định nghĩa này chỉ nói về quan hệ giữa hai hàm. Nó không đề cập đầu vào nào thuận lợi hay bất lợi.
+Nói bằng lời, từ một kích thước đủ lớn trở đi, f không nhỏ hơn một bội dương cố định của g. Vì vậy, Ω biểu thị **cận dưới tiệm cận**.
 
-Ví dụ, nếu `f(n) = 5n + 3`, thì với mọi `n ≥ 1`:
+Ba ký hiệu thường dùng có ý nghĩa:
+
+| Ký hiệu | Điều kiện từ một kích thước đủ lớn | Cách đọc |
+|---|---|---|
+| \(f(n)\in O(g(n))\) | \(f(n)\leq c g(n)\) với một \(c>0\) | Cận trên tiệm cận |
+| \(f(n)\in\Omega(g(n))\) | \(f(n)\geq c g(n)\) với một \(c>0\) | Cận dưới tiệm cận |
+| \(f(n)\in\Theta(g(n))\) | \(c_1g(n)\leq f(n)\leq c_2g(n)\) với \(c_1,c_2>0\) | Cận chặt tiệm cận |
+
+Các hằng số và ngưỡng n₀ có thể khác nhau giữa các quan hệ. Ký hiệu tiệm cận không yêu cầu hai hàm bằng nhau, cũng không mô tả chính xác số phép toán ở từng kích thước nhỏ.
+
+Ví dụ, nếu:
 
 \[
-5n + 3 \geq 5n
+f(n)=3n^2+5n+7
 \]
 
-Chọn `c = 5`, `n₀ = 1`, ta có `f(n) ∈ Ω(n)`. Đây là kết luận về hàm `f`, không phải kết luận rằng `f` là trường hợp tốt nhất hay xấu nhất.
+thì:
 
-## 3. Trường hợp tốt nhất, xấu nhất và trung bình tạo ra các hàm nào?
+\[
+f(n)\in O(n^2),\quad
+f(n)\in\Omega(n^2),\quad
+f(n)\in\Theta(n^2)
+\]
 
-Gọi `C_A(x)` là chi phí khi thuật toán `A` chạy trên đầu vào cụ thể `x`. Xét tất cả đầu vào hợp lệ có kích thước `n`:
+Vì vậy, Ω không phải tên gọi của một loại đầu vào hay một cách chọn trường hợp. Nó là một mệnh đề toán học về tốc độ tăng của hàm f so với hàm g.
 
-- **Chi phí tốt nhất:**
+### 1.1. Cận dưới không nhất thiết là cận chặt
 
-  \[
-  T_{best}(n) = \min_{|x|=n} C_A(x)
-  \]
+Nếu \(f(n)=n^2\), ta có cả:
 
-- **Chi phí xấu nhất:**
+\[
+f(n)\in\Omega(n^2)
+\]
 
-  \[
-  T_{worst}(n) = \max_{|x|=n} C_A(x)
-  \]
+và:
 
-- **Chi phí trung bình:** là kỳ vọng của `C_A(x)` theo một phân phối xác suất đã xác định trên các đầu vào kích thước `n`:
+\[
+f(n)\in\Omega(n)
+\]
 
-  \[
-  T_{avg}(n) = \mathbb{E}[C_A(X)]
-  \]
+Cả hai đều đúng. Nhưng \(\Omega(n)\) là cận dưới yếu hơn vì nó không thể hiện đầy đủ tốc độ tăng của f.
 
-Ba hàm này có thể có tốc độ tăng khác nhau. Sau khi xác định hàm nào cần phân tích, ta mới phát biểu nó thuộc `O`, `Ω` hay `Θ` của một hàm tham chiếu.
+Tương tự, một hàm thuộc \(O(n^3)\) không có nghĩa nó thực sự tăng theo bậc ba. Nếu hàm là \(n^2\), phát biểu \(O(n^3)\) vẫn đúng nhưng lỏng. Muốn mô tả đúng bậc tăng trưởng, thường tìm một cận chặt \(\Theta(g(n))\).
 
-Ví dụ, phát biểu `T_best(n) ∈ Ω(1)` là một cận dưới cho chi phí tốt nhất. Phát biểu `T_worst(n) ∈ Ω(n)` là một cận dưới cho chi phí xấu nhất. Cả hai đều dùng Big Omega, nhưng mô tả hai hàm khác nhau.
+Khi đọc một phát biểu Ω, hãy hỏi: đây có phải cận dưới mạnh nhất đang được chứng minh không, hay chỉ là một cận dưới đúng nhưng yếu?
+
+## 2. Trường hợp tốt nhất và xấu nhất là cách chọn đầu vào
+
+Giả sử thuật toán A xử lý các đầu vào hợp lệ có kích thước n. Gọi \(I_n\) là tập các đầu vào thuộc kích thước đó, và \(C_A(x)\) là chi phí thực tế khi chạy A trên đầu vào x.
+
+Ta định nghĩa hàm chi phí xấu nhất:
+
+\[
+T_A^{\mathrm{worst}}(n)
+=\max_{x\in I_n}C_A(x)
+\]
+
+Đây là chi phí lớn nhất trong các đầu vào kích thước n.
+
+Hàm chi phí tốt nhất là:
+
+\[
+T_A^{\mathrm{best}}(n)
+=\min_{x\in I_n}C_A(x)
+\]
+
+Đây là chi phí nhỏ nhất trong các đầu vào kích thước n.
+
+Nếu có phân phối xác suất D trên đầu vào, chi phí trung bình hoặc kỳ vọng được mô tả bởi:
+
+\[
+T_A^{\mathrm{avg}}(n)
+=\mathbb{E}_{x\sim D_n}[C_A(x)]
+\]
+
+Kết quả trung bình chỉ có ý nghĩa khi phân phối \(D_n\) được xác định. Một phân phối đều trên mọi đầu vào, phân phối theo dữ liệu thực tế và phân phối do thuật toán ngẫu nhiên tạo ra có thể dẫn đến những hàm kỳ vọng khác nhau.
+
+Ba hàm trên trả lời ba câu hỏi khác nhau:
+
+- Tốt nhất: có đầu vào nào kích thước n giúp thuật toán chạy ít tốn kém nhất?
+- Xấu nhất: đầu vào nào kích thước n làm thuật toán tốn kém nhất?
+- Trung bình: theo phân phối đã chọn, chi phí kỳ vọng là bao nhiêu?
+
+Sau khi xác định một trong các hàm này, ta mới dùng O, Ω hoặc Θ để mô tả tốc độ tăng của nó.
+
+## 3. Kết hợp hai trục: trường hợp đầu vào và ký hiệu tiệm cận
+
+Ta có thể kết hợp các loại hàm chi phí với các ký hiệu tiệm cận:
+
+| Hàm chi phí | Cận trên | Cận dưới | Cận chặt |
+|---|---|---|---|
+| Tốt nhất \(T^{\mathrm{best}}(n)\) | \(O(g(n))\) | \(\Omega(g(n))\) | \(\Theta(g(n))\) |
+| Xấu nhất \(T^{\mathrm{worst}}(n)\) | \(O(g(n))\) | \(\Omega(g(n))\) | \(\Theta(g(n))\) |
+| Trung bình \(T^{\mathrm{avg}}(n)\) | \(O(g(n))\) | \(\Omega(g(n))\) | \(\Theta(g(n))\) |
+
+Ví dụ, các phát biểu sau đều có ý nghĩa:
+
+- Trường hợp xấu nhất có cận trên \(O(n^2)\).
+- Trường hợp xấu nhất có cận dưới \(\Omega(n\log n)\).
+- Trường hợp tốt nhất có cận chặt \(\Theta(n)\).
+- Trường hợp trung bình có cận chặt \(\Theta(n\log n)\), với một phân phối đầu vào cụ thể.
+
+Không có ký hiệu nào tự quyết định ta đang xét loại trường hợp nào. Phần mô tả hàm chi phí mới quyết định điều đó.
+
+### 3.1. Cách hiểu chính xác một phát biểu
+
+Xét câu:
+
+> Thời gian xấu nhất của thuật toán thuộc \(\Omega(n)\).
+
+Câu này có nghĩa là tồn tại c và n₀ sao cho với mọi n đủ lớn, chi phí xấu nhất ở kích thước n ít nhất là \(cn\). Vì chi phí xấu nhất là giá trị lớn nhất, phát biểu này đảm bảo rằng ở mỗi kích thước đủ lớn có ít nhất một đầu vào khiến thuật toán tốn ít nhất bấy nhiêu.
+
+Nó không nói mọi đầu vào kích thước n đều cần ít nhất \(cn\) thao tác. Cũng không nói đầu vào tốt nhất cần tuyến tính thời gian.
+
+Ngược lại, nếu nói:
+
+> Thời gian tốt nhất thuộc \(\Omega(n)\).
+
+Vì thời gian tốt nhất là giá trị nhỏ nhất trên mọi đầu vào kích thước n, phát biểu này mạnh hơn: từ một kích thước đủ lớn, ngay cả đầu vào thuận lợi nhất cũng cần ít nhất \(cn\) thao tác. Khi đó mọi đầu vào cùng kích thước cũng có chi phí ít nhất như vậy.
 
 ## 4. Ví dụ: tìm kiếm tuyến tính
 
-Xét thuật toán tìm một giá trị `x` trong danh sách `A` gồm `n` phần tử. Thuật toán kiểm tra lần lượt từ đầu danh sách và dừng khi tìm thấy giá trị hoặc đã kiểm tra hết.
+Xét thuật toán tìm giá trị x trong mảng A có n phần tử:
 
-```python
-def linear_search(A, x):
-    for i, value in enumerate(A):
-        if value == x:
+~~~text
+LINEAR-SEARCH(A, n, x):
+    for i = 0 to n - 1:
+        if A[i] == x:
             return i
-    return -1
-```
+    return NOT_FOUND
+~~~
 
-Chọn số phép so sánh `value == x` làm đơn vị chi phí. Tùy vị trí của `x`, số phép so sánh thay đổi:
+Giả sử mỗi phép so sánh giữa A[i] và x có chi phí hằng số.
 
-| Tình huống | Số phép so sánh | Hàm chi phí | Ký hiệu chặt |
-|---|---:|---|---|
-| `x` ở phần tử đầu tiên | 1 | `T_best(n) = 1` | `Θ(1)` |
-| `x` ở phần tử cuối hoặc không xuất hiện | `n` | `T_worst(n) = n` | `Θ(n)` |
-| `x` chắc chắn xuất hiện, vị trí đều nhau | Trung bình `(n+1)/2` | `T_avg(n) = (n+1)/2` | `Θ(n)` |
-
-Từ bảng này, ta có các phát biểu:
+**Trường hợp tốt nhất:** x nằm ở vị trí đầu tiên. Thuật toán chỉ thực hiện một phép so sánh, nên:
 
 \[
-T_{best}(n) \in \Omega(1)
+T^{\mathrm{best}}(n)=\Theta(1)
+\]
+
+**Trường hợp xấu nhất:** x nằm ở vị trí cuối cùng hoặc không tồn tại. Thuật toán phải kiểm tra n phần tử, nên:
+
+\[
+T^{\mathrm{worst}}(n)=\Theta(n)
+\]
+
+Từ đây, ta có thể nói:
+
+\[
+T^{\mathrm{worst}}(n)\in\Omega(n)
+\]
+
+và:
+
+\[
+T^{\mathrm{best}}(n)\in\Omega(1)
+\]
+
+Nhưng ta cũng có:
+
+\[
+T^{\mathrm{worst}}(n)\in\Omega(1)
+\]
+
+Phát biểu cuối cùng đúng về mặt toán học nhưng quá yếu để mô tả hành vi xấu nhất. Nó không biến trường hợp xấu nhất thành trường hợp tốt nhất.
+
+Ví dụ này cho thấy hai ý độc lập:
+
+- Trường hợp tốt nhất hay xấu nhất được xác định bằng vị trí hoặc đặc điểm đầu vào.
+- Ω cho biết một hàm chi phí đã chọn bị chặn dưới bởi tốc độ tăng nào.
+
+Nếu viết “tìm kiếm tuyến tính có Ω(n)”, cần nói rõ đang nói về hàm chi phí nào. Trong ngữ cảnh phân tích thông thường, người viết thường muốn nói cận dưới cho trường hợp xấu nhất, nhưng cần ghi rõ thay vì để người đọc tự đoán.
+
+## 5. Một cận dưới của trường hợp xấu nhất không mô tả trường hợp tốt nhất
+
+Với tìm kiếm tuyến tính, ta đã thấy:
+
+\[
+T^{\mathrm{worst}}(n)=\Theta(n)
+\]
+
+Trong khi:
+
+\[
+T^{\mathrm{best}}(n)=\Theta(1)
+\]
+
+Do đó, phát biểu \(T^{\mathrm{worst}}(n)\in\Omega(n)\) hoàn toàn tương thích với việc có những đầu vào mà thuật toán chỉ cần một phép so sánh.
+
+Đây là điểm quan trọng khi đọc sách hoặc tài liệu: cụm từ “lower bound” thường được dùng để nói về cận dưới của một hàm chi phí, và nhiều bài toán tập trung vào hàm chi phí xấu nhất. Điều đó không có nghĩa Ω là ký hiệu của best case.
+
+### 5.1. Ví dụ sắp xếp bằng insertion sort
+
+Insertion sort chèn từng phần tử vào đúng vị trí trong phần đã sắp xếp:
+
+~~~text
+INSERTION-SORT(A, n):
+    for i = 1 to n - 1:
+        key = A[i]
+        j = i - 1
+
+        while j >= 0 and A[j] > key:
+            A[j + 1] = A[j]
+            j = j - 1
+
+        A[j + 1] = key
+~~~
+
+Nếu mảng đã được sắp xếp tăng dần, điều kiện của vòng lặp trong thất bại ngay ở mỗi lượt. Với cách cài đặt trên, số lần kiểm tra và công việc là tuyến tính theo n:
+
+\[
+T^{\mathrm{best}}(n)=\Theta(n)
+\]
+
+Nếu mảng được sắp xếp theo thứ tự ngược, mỗi phần tử mới có thể phải dịch chuyển qua phần lớn các phần tử trước nó. Tổng số lần dịch chuyển tỷ lệ với:
+
+\[
+1+2+\cdots+(n-1)=\frac{n(n-1)}2
+\]
+
+Vì thế:
+
+\[
+T^{\mathrm{worst}}(n)=\Theta(n^2)
+\]
+
+Cả hai hàm đều có thể được mô tả bằng Ω:
+
+\[
+T^{\mathrm{best}}(n)\in\Omega(n)
 \]
 
 \[
-T_{worst}(n) \in \Omega(n)
+T^{\mathrm{worst}}(n)\in\Omega(n^2)
+\]
+
+Ở đây, cận dưới Ω(n) của trường hợp tốt nhất và Ω(n²) của trường hợp xấu nhất không mâu thuẫn. Chúng áp dụng cho hai hàm khác nhau.
+
+## 6. Hiểu lượng từ khi chứng minh Ω
+
+Định nghĩa lượng từ giúp tránh nhầm lẫn.
+
+Với hàm xấu nhất:
+
+\[
+T^{\mathrm{worst}}(n)
+=\max_{x\in I_n}C_A(x)
+\]
+
+Nếu chứng minh:
+
+\[
+T^{\mathrm{worst}}(n)\in\Omega(g(n))
+\]
+
+thì tồn tại \(c>0\) và \(n_0\) sao cho với mọi \(n\geq n_0\):
+
+\[
+\max_{x\in I_n}C_A(x)\geq c g(n)
+\]
+
+Theo định nghĩa của giá trị lớn nhất, điều đó có nghĩa là ở mỗi kích thước đủ lớn, có ít nhất một đầu vào đạt chi phí từ \(cg(n)\) trở lên.
+
+Với hàm tốt nhất:
+
+\[
+T^{\mathrm{best}}(n)
+=\min_{x\in I_n}C_A(x)
+\]
+
+Nếu chứng minh:
+
+\[
+T^{\mathrm{best}}(n)\in\Omega(g(n))
+\]
+
+thì:
+
+\[
+\min_{x\in I_n}C_A(x)\geq c g(n)
+\]
+
+Do đó, mọi đầu vào kích thước n đều có chi phí ít nhất \(cg(n)\). Đây là một bảo đảm mạnh: không có đầu vào thuận lợi nào giúp thuật toán chạy nhanh hơn bậc g(n).
+
+Sự khác biệt nằm ở phép lấy max hay min trước khi áp dụng Ω. Ký hiệu Ω không thay đổi ý nghĩa của phép lấy cực trị đó.
+
+## 7. Cận dưới của thuật toán và cận dưới của bài toán
+
+Một phân biệt khác cũng quan trọng là cận dưới cho một thuật toán cụ thể và cận dưới cho chính bài toán.
+
+### 7.1. Cận dưới của một thuật toán
+
+Khi nói thuật toán A có thời gian xấu nhất \(\Omega(n)\), ta đang mô tả hành vi của A. Một thuật toán khác giải cùng bài toán có thể nhanh hơn hoặc chậm hơn.
+
+Ví dụ, tìm kiếm tuyến tính trên mảng không sắp xếp có thời gian xấu nhất \(\Theta(n)\). Nếu dữ liệu đã được sắp xếp và có thể dùng tìm kiếm nhị phân, thời gian truy vấn có thể là \(\Theta(\log n)\), không tính chi phí chuẩn bị dữ liệu.
+
+### 7.2. Cận dưới của bài toán
+
+Cận dưới của bài toán cố gắng chứng minh rằng **mọi thuật toán** trong một mô hình tính toán đã xác định đều cần ít nhất một lượng tài nguyên nhất định trong trường hợp được xét.
+
+Ví dụ, trong mô hình so sánh, sắp xếp n phần tử phân biệt có cận dưới xấu nhất \(\Omega(n\log n)\) phép so sánh. Đây là kết quả về bài toán sắp xếp bằng so sánh, không chỉ về một cài đặt cụ thể.
+
+Một cận dưới của bài toán thường khó chứng minh hơn vì phải bao quát cả lớp thuật toán được phép sử dụng. Phát biểu cũng cần nêu mô hình: thuật toán so sánh, mô hình RAM, mô hình I/O hay một mô hình khác.
+
+### 7.3. Vì sao cận dưới hữu ích?
+
+Cận dưới giúp đánh giá một thuật toán đã gần tối ưu hay chưa. Nếu một thuật toán có cận trên \(O(n\log n)\), còn bài toán có cận dưới \(\Omega(n\log n)\) trong cùng mô hình và cùng trường hợp, ta có thể kết luận bậc tối ưu là:
+
+\[
+\Theta(n\log n)
+\]
+
+Nếu cận trên và cận dưới còn cách xa nhau, có thể vẫn còn khoảng trống để cải thiện thuật toán hoặc mô hình phân tích chưa đủ chặt.
+
+Không thể kết luận tối ưu chỉ từ việc thuật toán có một cận dưới Ω nào đó. Cần so sánh cận trên của thuật toán với cận dưới của bài toán trong cùng điều kiện.
+
+## 8. Cận dưới có thể đúng nhưng không hữu ích
+
+Vì cận dưới không cần chặt, một thuật toán có thể có nhiều phát biểu Ω đúng.
+
+Với insertion sort trong trường hợp xấu nhất:
+
+\[
+T^{\mathrm{worst}}(n)=\Theta(n^2)
+\]
+
+Từ đó, tất cả các phát biểu sau đều đúng:
+
+\[
+T^{\mathrm{worst}}(n)\in\Omega(1)
 \]
 
 \[
-T_{avg}(n) \in \Omega(n)
+T^{\mathrm{worst}}(n)\in\Omega(n)
 \]
-
-Như vậy, `Ω(1)` mô tả cận dưới của hàm chi phí tốt nhất trong ví dụ này, còn `Ω(n)` có thể mô tả cận dưới của hàm chi phí xấu nhất hoặc trung bình. Big Omega không quyết định trường hợp phân tích; tên hàm `T_best`, `T_worst` hay `T_avg` mới cho biết điều đó.
-
-Lưu ý rằng `T_worst(n) ∈ Ω(1)` cũng đúng, nhưng rất yếu vì cận `Ω(n)` cung cấp nhiều thông tin hơn. Một hàm có thể thuộc nhiều lớp `Ω` cùng lúc; khi phân tích, ta thường muốn tìm cận dưới hữu ích nhất có thể chứng minh.
-
-## 5. Vì sao gọi Ω là “trường hợp tốt nhất” gây sai lệch?
-
-Nếu hiểu `Ω(n)` là trường hợp tốt nhất, ta có thể đọc sai phát biểu “thời gian xấu nhất là `Ω(n log n)`” thành “thời gian tốt nhất là `n log n`”. Hai điều đó không tương đương.
-
-Ví dụ, với một thuật toán có:
 
 \[
-T_{best}(n) = n
-\qquad\text{và}\qquad
-T_{worst}(n) = n^2
+T^{\mathrm{worst}}(n)\in\Omega(n\log n)
 \]
-
-ta có:
 
 \[
-T_{best}(n) \in \Theta(n), \quad
-T_{worst}(n) \in \Theta(n^2)
+T^{\mathrm{worst}}(n)\in\Omega(n^2)
 \]
 
-Do đó, `T_worst(n) ∈ Ω(n²)` là phát biểu về hàm chi phí xấu nhất. Nó không cho biết chi phí tốt nhất là bao nhiêu. Muốn biết trường hợp tốt nhất, cần xác định và phân tích riêng `T_best(n)`.
+Nhưng chỉ cận cuối cùng là chặt theo bậc tăng trưởng. Các cận yếu hơn không sai; chúng chỉ không cho ta nhiều thông tin.
 
-Ngược lại, nếu một thuật toán cần quét toàn bộ dữ liệu trong mọi đầu vào hợp lệ, ta có thể chứng minh `T_best(n) ∈ Ω(n)`. Khi đó ngay cả đầu vào thuận lợi nhất cũng cần ít nhất tuyến tính thao tác. Đây vẫn là cận dưới, nhưng lần này nó được áp dụng cho hàm chi phí tốt nhất.
+Khi báo cáo phân tích, nên tìm cận dưới mạnh nhất có thể chứng minh. Nếu chưa đủ cơ sở để chứng minh cận chặt, hãy ghi rõ cận hiện có là cận dưới hoặc cận trên, không tự nâng thành Θ.
 
-## 6. Big O cũng không đồng nghĩa với trường hợp xấu nhất
+## 9. Trường hợp trung bình cũng cần phân phối
 
-Một nhầm lẫn tương tự là cho rằng `O` luôn chỉ trường hợp xấu nhất. Thực tế, `O` cũng là một ký hiệu cận trên có thể áp dụng cho bất kỳ hàm chi phí nào.
+Trường hợp trung bình không phải là một mức nằm giữa tốt nhất và xấu nhất theo nghĩa số học đơn giản. Nó là kỳ vọng trên một phân phối đầu vào.
 
-Với tìm kiếm tuyến tính:
+Với tìm kiếm tuyến tính, giả sử:
 
-- `T_best(n) ∈ O(1)` là cận trên cho trường hợp tốt nhất.
-- `T_worst(n) ∈ O(n)` là cận trên cho trường hợp xấu nhất.
-- `T_avg(n) ∈ O(n)` là cận trên cho trường hợp trung bình theo phân phối đã nêu.
+- Mảng có n phần tử.
+- Giá trị cần tìm luôn tồn tại.
+- Mỗi vị trí có xác suất như nhau là vị trí chứa giá trị.
+- Thuật toán duyệt từ trái sang phải.
 
-Tương tự, `Θ` cũng không chỉ dành cho trường hợp trung bình hoặc một loại trường hợp cụ thể. `Θ` cho biết cận trên và cận dưới cùng bậc của hàm được phân tích.
+Số phép so sánh kỳ vọng là:
 
-| Ký hiệu | Ý nghĩa | Không tự cho biết |
-|---|---|---|
-| `O(g(n))` | Cận trên tiệm cận | Trường hợp xấu nhất |
-| `Ω(g(n))` | Cận dưới tiệm cận | Trường hợp tốt nhất |
-| `Θ(g(n))` | Cận chặt tiệm cận | Trường hợp trung bình |
+\[
+E[C]
+=\frac{1+2+\cdots+n}{n}
+=\frac{n+1}{2}
+\]
 
-Muốn biết trường hợp phân tích, phải đọc tên hàm chi phí hoặc phần giả định đi kèm phát biểu.
+Vì vậy:
 
-## 7. Cận dưới của một hàm khác với cận dưới của bài toán
+\[
+T^{\mathrm{avg}}(n)=\Theta(n)
+\]
 
-Phát biểu `T_A(n) ∈ Ω(g(n))` có thể chỉ nói về chi phí của thuật toán `A`. Nó không tự động chứng minh rằng mọi thuật toán giải bài toán đều cần ít nhất `g(n)` tài nguyên.
+Nếu xác suất phần tử nằm ở đầu mảng cao hơn nhiều, kỳ vọng có thể nhỏ hơn. Nếu phần tử thường không tồn tại, mỗi truy vấn không tìm thấy phải duyệt hết mảng. Phân phối thay đổi thì hàm trung bình cũng có thể thay đổi.
 
-**Cận dưới của thuật toán**: giới hạn chi phí của một thuật toán cụ thể. Ví dụ, thuật toán duyệt tuần tự danh sách có thể cần `Ω(n)` phép kiểm tra trong trường hợp xấu nhất.
+Ta có thể nói:
 
-**Cận dưới của bài toán**: giới hạn áp dụng cho mọi thuật toán trong một mô hình tính toán xác định. Ví dụ, trong mô hình so sánh, mọi thuật toán sắp xếp `n` phần tử phân biệt đều cần `Ω(n log n)` phép so sánh trong trường hợp xấu nhất.
+\[
+T^{\mathrm{avg}}(n)\in\Omega(n)
+\]
 
-Để chứng minh cận dưới của bài toán, cần lập luận rằng bất kỳ thuật toán hợp lệ nào trong mô hình cũng phải thực hiện ít nhất lượng công việc đó. Chỉ phân tích một thuật toán cụ thể là chưa đủ.
+trong mô hình phân phối đều nói trên. Đây là cận dưới của hàm kỳ vọng, không phải khẳng định rằng ta đang xét trường hợp tốt nhất.
 
-## 8. Cận dưới phải gắn với mô hình và giả định
+## 10. Cách đọc và viết kết luận độ phức tạp
 
-Một cận dưới có thể đúng trong mô hình này nhưng không đúng trong mô hình khác. Cận `Ω(n log n)` cho sắp xếp dựa trên so sánh xuất phát từ việc thuật toán phải phân biệt `n!` thứ tự đầu vào. Nếu thuật toán được phép khai thác miền khóa nguyên nhỏ, nó có thể dùng counting sort và đạt thời gian tuyến tính theo `n + R`, trong đó `R` là kích thước miền giá trị.
+Một kết luận rõ ràng cần có ba thành phần:
 
-Khi phát biểu một cận dưới, cần ghi rõ:
+1. **Thuật toán và tài nguyên:** đang xét thuật toán nào, thời gian hay bộ nhớ, số phép so sánh hay số lần I/O?
+2. **Hàm chi phí:** tốt nhất, xấu nhất, trung bình hay kỳ vọng theo phân phối nào?
+3. **Quan hệ tiệm cận:** cận trên O, cận dưới Ω hay cận chặt Θ?
 
-1. **Đại lượng:** số phép so sánh, thời gian, bộ nhớ, số lần đọc ghi hay số bit.
-2. **Hàm chi phí:** tốt nhất, xấu nhất, trung bình hay kỳ vọng theo ngẫu nhiên nội bộ.
-3. **Mô hình tính toán:** so sánh, RAM, bit, I/O hoặc mô hình khác.
-4. **Điều kiện đầu vào:** dữ liệu đã sắp xếp, miền giá trị bị giới hạn, phân phối xác suất hay cấu trúc bổ sung.
-5. **Đối tượng được giới hạn:** một thuật toán cụ thể hay mọi thuật toán giải bài toán.
+Ví dụ diễn đạt tốt:
 
-Nếu thiếu các thông tin này, phát biểu có thể đúng về mặt ký hiệu nhưng dễ bị hiểu rộng hơn phạm vi mà chứng minh cho phép.
+- “Số phép so sánh trong trường hợp xấu nhất của tìm kiếm tuyến tính là \(\Theta(n)\).”
+- “Với vị trí mục tiêu phân bố đều và luôn tồn tại, số phép so sánh kỳ vọng là \(\Theta(n)\).”
+- “Trường hợp tốt nhất của tìm kiếm tuyến tính là \(\Theta(1)\).”
+- “Trong mô hình so sánh, mọi thuật toán sắp xếp n phần tử phân biệt đều cần \(\Omega(n\log n)\) phép so sánh ở trường hợp xấu nhất.”
 
-## 9. Cách đọc một phát biểu độ phức tạp
+Những câu như “Big Ω là best case” hoặc “Big O là worst case” không đủ chính xác vì thiếu hàm chi phí và phạm vi áp dụng.
 
-Khi gặp câu như “thuật toán có cận dưới `Ω(n)`”, hãy kiểm tra lần lượt:
+### 10.1. Một mẫu ký hiệu nên dùng
 
-- `T(n)` trong câu đang được hiểu là hàm nào?
-- `n` đo kích thước đầu vào nào?
-- Đây là cận dưới cho một thuật toán hay cho toàn bộ bài toán?
-- Cận dưới đang nói về trường hợp nào và theo mô hình gì?
-- Có cận trên đi kèm để kết luận `Θ(n)` hay không?
+Khi ghi chép, có thể dùng các ký hiệu có chỉ số để tránh mơ hồ:
 
-Ví dụ, câu “thời gian xấu nhất của thuật toán là `Ω(n)`” có nghĩa hàm thời gian xấu nhất thuộc lớp `Ω(n)`. Câu “thời gian tốt nhất là `Θ(1)`” có nghĩa hàm thời gian tốt nhất có cận trên và cận dưới hằng số. Cả hai phát biểu đều dùng ký hiệu tiệm cận chính xác với hàm được nêu.
+\[
+T_A^{\mathrm{best}}(n),\quad
+T_A^{\mathrm{worst}}(n),\quad
+T_A^{\mathrm{avg}}(n)
+\]
 
-## 10. Những lỗi thường gặp
+Sau đó viết cận tương ứng, ví dụ:
 
-- **Đồng nhất `Ω` với best case:** `Ω` chỉ là cận dưới; nó có thể mô tả best, worst hoặc average case.
-- **Đồng nhất `O` với worst case:** `O` cũng chỉ là cận trên và có thể áp dụng cho mọi hàm chi phí.
-- **Bỏ tên hàm chi phí:** viết `Ω(n)` mà không nói đang xét `T_best`, `T_worst` hay `T_avg` dễ gây hiểu nhầm.
-- **Dùng cận của một thuật toán để kết luận cho cả bài toán:** cận dưới bài toán cần áp dụng cho mọi thuật toán trong mô hình đã nêu.
-- **Quên phân phối xác suất:** cận trung bình cần giả định về cách chọn đầu vào; kỳ vọng của thuật toán ngẫu nhiên còn cần xác định nguồn ngẫu nhiên.
-- **Kết luận `Θ` chỉ từ `Ω`:** muốn có cận chặt cần chứng minh thêm cận trên cùng bậc.
+\[
+T_A^{\mathrm{best}}(n)\in\Theta(1)
+\]
 
-Hãy nhớ tách câu hỏi “đang xét loại đầu vào nào?” khỏi câu hỏi “hàm chi phí có cận trên hay cận dưới nào?”. Trường hợp tốt nhất, xấu nhất và trung bình xác định hàm cần phân tích; `O`, `Ω` và `Θ` mô tả tốc độ tăng của hàm đó. Khi giữ hai bước này riêng biệt, các phát biểu về độ phức tạp sẽ rõ ràng và chính xác hơn.
+\[
+T_A^{\mathrm{worst}}(n)\in\Theta(n)
+\]
+
+Cách ghi này cho biết rõ hàm nào đang được chặn. Nếu không dùng chỉ số, hãy nêu bằng lời ngay trong câu.
+
+## 11. Quy trình tránh nhầm lẫn khi phân tích
+
+Khi gặp một câu hỏi về Big Ω, hãy làm theo thứ tự:
+
+1. **Xác định miền đầu vào:** đầu vào hợp lệ kích thước n là những gì?
+2. **Định nghĩa chi phí:** đếm thao tác, thời gian, bộ nhớ hay tài nguyên nào?
+3. **Chọn hàm trường hợp:** lấy nhỏ nhất, lớn nhất hay kỳ vọng theo phân phối?
+4. **Viết hàm tường minh:** chẳng hạn \(T^{\mathrm{worst}}(n)\), không chỉ ghi T(n) nếu có nguy cơ mơ hồ.
+5. **Chứng minh cận:** tìm hằng số c và ngưỡng n₀ theo định nghĩa O, Ω hoặc Θ.
+6. **Kiểm tra độ chặt:** có thể chứng minh cả cận trên và cận dưới cùng bậc hay không?
+7. **Nêu mô hình:** nếu kết quả phụ thuộc mô hình RAM, so sánh, I/O hoặc số bit, hãy nói rõ.
+
+Một cách tự kiểm tra nhanh là thay cụm từ “Big Ω” bằng “ít nhất một bội hằng số của hàm g từ một kích thước đủ lớn”. Nếu câu diễn giải không khớp với hàm chi phí đang xét, có thể bạn đã nhầm cận dưới với trường hợp đầu vào.
+
+## 12. Những ngộ nhận thường gặp
+
+**“Ω là trường hợp tốt nhất.”** Sai. Ω là cận dưới của một hàm. Hàm đó có thể là tốt nhất, xấu nhất hoặc trung bình.
+
+**“O luôn là trường hợp xấu nhất.”** Sai. O có thể chặn trên bất kỳ hàm chi phí nào đã chọn, kể cả hàm tốt nhất hoặc hàm kỳ vọng.
+
+**“Nếu thời gian xấu nhất là Ω(n), mọi đầu vào đều cần Ω(n).”** Không đúng. Vì hàm xấu nhất lấy giá trị lớn nhất, cận đó chỉ đảm bảo có đầu vào đủ tốn kém ở mỗi kích thước đủ lớn.
+
+**“Ω(n) có nghĩa thời gian chạy đúng bằng n.”** Không đúng. Ω(n) chỉ nói thời gian không tăng chậm hơn một bội hằng số của n; hàm có thể tăng như \(n\log n\), \(n^2\) hoặc nhanh hơn.
+
+**“Một cận dưới yếu cũng mô tả đầy đủ thuật toán.”** Không đúng. Nếu thời gian là \(\Theta(n^2)\), phát biểu \(\Omega(1)\) đúng nhưng không hữu ích bằng \(\Omega(n^2)\).
+
+**“Trường hợp trung bình là trung bình của tốt nhất và xấu nhất.”** Không đúng. Trung bình phụ thuộc phân phối đầu vào và chi phí trên từng trường hợp.
+
+**“Cận dưới của một thuật toán là cận dưới của bài toán.”** Không đúng. Cận của một thuật toán chỉ nói về thuật toán đó. Cận dưới bài toán phải áp dụng cho mọi thuật toán trong mô hình đã nêu.
+
+**“Có cận trên và cận dưới là đủ để kết luận Θ mà không cần kiểm tra.”** Chỉ khi cả hai cận áp dụng cho cùng hàm, cùng tài nguyên, cùng miền đầu vào và có cùng bậc tăng trưởng.
+
+## 13. Bài tập tự kiểm tra
+
+**Bài 1.** Phát biểu \(f(n)\in\Omega(n)\) có nghĩa gì theo định nghĩa hằng số và ngưỡng n₀?
+
+**Bài 2.** Một thuật toán có thời gian tốt nhất \(\Theta(1)\) và thời gian xấu nhất \(\Theta(n)\). Phát biểu “thời gian xấu nhất thuộc \(\Omega(n)\)” có mâu thuẫn với trường hợp tốt nhất hay không? Giải thích.
+
+**Bài 3.** Nếu \(f(n)=n^2\), những phát biểu nào đúng trong các phát biểu \(f\in\Omega(1)\), \(f\in\Omega(n)\), \(f\in\Omega(n^2)\), \(f\in\Omega(n^3)\)?
+
+**Bài 4.** Với tìm kiếm tuyến tính, hãy xác định hàm chi phí tốt nhất và xấu nhất khi mục tiêu luôn tồn tại trong mảng.
+
+**Bài 5.** Vì sao chứng minh cận dưới \(\Omega(n\log n)\) cho mọi thuật toán sắp xếp bằng so sánh mạnh hơn chứng minh cùng cận cho một cài đặt cụ thể?
+
+**Bài 6.** Một tài liệu viết “thuật toán có Big Ω là \(n^2\)”. Hãy liệt kê thông tin cần bổ sung để phát biểu có ý nghĩa rõ ràng.
+
+### Gợi ý đáp án
+
+1. Tồn tại \(c>0\) và \(n_0\) sao cho với mọi \(n\geq n_0\), \(f(n)\geq c n\).
+2. Không mâu thuẫn. Hai phát biểu nói về hai hàm khác nhau: hàm xấu nhất và hàm tốt nhất.
+3. Ba phát biểu đầu đúng; \(n^2\notin\Omega(n^3)\) vì \(n^2/n^3=1/n\) tiến về 0.
+4. Nếu mục tiêu ở vị trí đầu tiên, tốt nhất là \(\Theta(1)\). Nếu ở cuối, xấu nhất là \(\Theta(n)\).
+5. Cận cho mọi thuật toán bao quát cả lớp thuật toán trong mô hình so sánh. Cận cho một cài đặt chỉ mô tả hành vi của riêng cài đặt đó.
+6. Cần nêu thuật toán hoặc bài toán, tài nguyên đang đo, hàm chi phí tốt nhất/xấu nhất/trung bình, miền đầu vào và mô hình tính toán.
+
+## Kết luận
+
+Big Ω biểu thị cận dưới tiệm cận của một hàm. Trường hợp tốt nhất, xấu nhất và trung bình là những cách xây dựng hàm chi phí từ tập đầu vào. Vì vậy, Ω không đồng nghĩa với trường hợp tốt nhất; nó có thể được áp dụng cho bất kỳ hàm chi phí nào đã xác định.
+
+Khi phân tích, hãy xác định hàm chi phí trước, rồi mới chọn O, Ω hoặc Θ để mô tả tốc độ tăng. Cách viết rõ ràng như “cận dưới của thời gian xấu nhất” hoặc “cận chặt của thời gian trung bình theo phân phối đều” giúp kết luận chính xác, có thể kiểm tra và không gây nhầm lẫn.

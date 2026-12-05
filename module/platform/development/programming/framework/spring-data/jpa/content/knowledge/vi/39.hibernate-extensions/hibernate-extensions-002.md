@@ -399,7 +399,7 @@ API JPA tương đương là `entityManager.detach(customer)`. Nếu không có 
 
 Hibernate có API query riêng và một số khả năng HQL mở rộng hơn JPQL. Nếu query chỉ dùng cú pháp JPQL chuẩn, tiếp tục dùng `EntityManager.createQuery()` hoặc Spring Data `@Query`.
 
-Khi dùng cú pháp Hibernate-specific, ghi rõ dependency/provider requirement và kiểm tra query trên đúng Hibernate version. HQL có thể thay đổi theo major version; tránh sao chép ví dụ từ tài liệu 5.x vào dự án 6.x/7.x mà không kiểm tra migration guide.
+Khi dùng cú pháp Hibernate-specific, ghi rõ dependency/provider requirement và kiểm tra query trên đúng Hibernate version. HQL có thể thay đổi theo major version; tránh sao chép ví dụ từ tài liệu 5.x vào dự án 6.x mà không kiểm tra migration guide.
 
 ### 7.3. Không nhầm Session với StatelessSession
 
@@ -574,10 +574,10 @@ Với fetch profile:
 
 ## 14. Tài liệu tham khảo chính thức
 
-- [Hibernate ORM — Session Javadoc](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/Session.html): Session, unwrap, lifecycle, thread-safety và JDBC work.
-- [Hibernate ORM User Guide](https://docs.hibernate.org/stable/orm/userguide/html_single/): persistence context, filters, fetch profiles, read-only state và Session behavior.
+- [Hibernate ORM — Session Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Session.html): Session, unwrap, lifecycle, thread-safety và JDBC work.
+- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/): persistence context, filters, fetch profiles, read-only state và Session behavior.
 - [Spring Framework — JPA](https://docs.spring.io/spring-framework/reference/data-access/orm/jpa.html): EntityManagerFactory, EntityManager proxy và tích hợp transaction trong Spring.
-- [Jakarta Persistence — EntityManager API](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/entitymanager): hợp đồng `unwrap(Class<T>)` của JPA.
+- [Jakarta Persistence — EntityManager API](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/entitymanager): hợp đồng `unwrap(Class<T>)` của JPA.
 - [Hibernate ORM — Integrations Guide](https://docs.hibernate.org/stable/orm/integrationguide/html_single/): tích hợp Hibernate với transaction manager và resource lifecycle.
 
 ## 15. Kết luận

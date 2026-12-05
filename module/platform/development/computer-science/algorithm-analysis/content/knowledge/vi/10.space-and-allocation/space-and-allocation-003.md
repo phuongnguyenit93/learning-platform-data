@@ -1,343 +1,401 @@
 # Biến cục bộ, cấu trúc phụ và bộ đệm tạm
 
-Khi phân tích bộ nhớ của một thuật toán, không chỉ cần đếm những cấu trúc dữ liệu chính mà thuật toán tạo ra. Các biến cục bộ, vùng nhớ dùng để lưu trạng thái, ngăn xếp lời gọi đệ quy và bộ đệm tạm đều góp phần vào lượng bộ nhớ cần thiết trong lúc chạy. Một thuật toán có thể chỉ dùng vài biến vô hướng, nhưng cũng có thể tạo bản sao của toàn bộ đầu vào hoặc giữ nhiều cấu trúc phụ cùng lúc.
+Khi phân tích một thuật toán, ngoài thời gian chạy ta cần biết chương trình phải giữ bao nhiêu dữ liệu trong bộ nhớ để hoàn thành công việc. Một vòng lặp có thể dùng rất ít bộ nhớ nếu chỉ giữ vài biến đếm; một thuật toán khác có thể tạo mảng phụ, bảng băm, hàng đợi, ngăn xếp hoặc bản sao của dữ liệu đầu vào. Những thành phần này quyết định **không gian phụ (auxiliary space)** và có thể trở thành giới hạn quan trọng khi kích thước đầu vào tăng.
 
-Trong module `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, ta đánh giá tính đúng đắn, thời gian và bộ nhớ theo quy mô đầu vào. Bài học này tập trung vào cách nhận diện và tính chi phí của biến cục bộ, cấu trúc phụ và bộ đệm tạm; phân biệt bộ nhớ phụ với dữ liệu đầu vào và đầu ra; đồng thời xét thời gian sống của các vùng nhớ để xác định lượng bộ nhớ cực đại mà thuật toán cần.
+Không gian sử dụng không chỉ là tổng số biến được khai báo. Ta cần xét kích thước từng biến, số phần tử của cấu trúc dữ liệu, độ sâu lời gọi đệ quy, dung lượng bộ đệm và lượng dữ liệu còn sống đồng thời. Một chương trình có thể cấp phát nhiều bộ nhớ trong suốt quá trình chạy nhưng chỉ giữ một phần nhỏ tại cùng một thời điểm; ngược lại, một số bản sao lớn có thể cùng tồn tại và làm mức sử dụng bộ nhớ đỉnh tăng mạnh.
 
-## 1. Bộ nhớ của thuật toán gồm những gì?
+Bài học thuộc chương **Không gian và cấp phát** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Trong bài này, trọng tâm là cách nhận diện và tính bộ nhớ dành cho biến cục bộ, cấu trúc dữ liệu phụ, stack và bộ đệm tạm.
 
-Khi một chương trình chạy, nó có thể dùng bộ nhớ cho nhiều mục đích:
+## Mục tiêu học tập
 
-- **Dữ liệu đầu vào:** Mảng, chuỗi, đồ thị hoặc bản ghi mà thuật toán nhận được.
-- **Dữ liệu đầu ra:** Kết quả mà thuật toán tạo ra, chẳng hạn mảng đã sắp xếp, danh sách đường đi hoặc bảng kết quả.
-- **Biến cục bộ:** Chỉ số vòng lặp, biến tích lũy, biến tạm và các tham số của lời gọi hàm.
-- **Cấu trúc dữ liệu phụ:** Mảng đánh dấu, bảng băm, hàng đợi, ngăn xếp, bảng nhớ kết quả hoặc cây tìm kiếm được tạo trong quá trình xử lý.
-- **Bộ đệm tạm:** Vùng nhớ dùng để gom dữ liệu, sao chép, chuyển đổi, trộn hoặc đọc ghi theo khối.
-- **Ngăn xếp lời gọi:** Thông tin được lưu cho mỗi lời gọi hàm, đặc biệt quan trọng với đệ quy.
+Sau bài học, bạn có thể:
 
-Để phân tích có ý nghĩa, cần công bố rõ phần nào được tính. Trong nhiều bài phân tích thuật toán, **bộ nhớ phụ** (*auxiliary space*) là bộ nhớ bổ sung ngoài đầu vào; một số quy ước còn loại trừ vùng nhớ dành riêng cho đầu ra. Khi so sánh hai thuật toán, phải dùng cùng quy ước.
+- Phân biệt không gian đầu vào, không gian đầu ra và không gian phụ.
+- Ước lượng bộ nhớ của biến cục bộ theo số lượng và kích thước biểu diễn.
+- Tính bộ nhớ của mảng, bảng băm, hàng đợi, ngăn xếp và cấu trúc phụ.
+- Phân tích bộ nhớ stack do lời gọi đệ quy hoặc lời gọi hàm lồng nhau tạo ra.
+- Xác định bộ nhớ đỉnh bằng cách xét dữ liệu còn sống đồng thời.
+- Phân biệt tổng lượng cấp phát với lượng bộ nhớ đang được giữ.
+- Đánh giá bộ đệm tạm, bản sao dữ liệu và đánh đổi giữa thời gian với bộ nhớ.
 
-Ta thường đo bộ nhớ bằng số từ máy (*words*) trong mô hình word-RAM hoặc bằng số bit/byte trong mô hình khác. Nếu một biến số nguyên vừa trong một từ, nó thường được tính là một từ. Nếu giá trị có độ dài thay đổi, cần tính số từ hoặc số bit thực sự cần để biểu diễn nó.
+## 1. Các loại bộ nhớ cần phân biệt
 
-## 2. Bộ nhớ phụ và bộ nhớ tổng
+Gọi \(n\) là kích thước đầu vào và \(S(n)\) là lượng bộ nhớ cần thiết theo một mô hình biểu diễn đã chọn. Trước khi tính, cần xác định phạm vi bộ nhớ đang đo.
 
-Gọi `n` là kích thước đầu vào. Có thể tách lượng bộ nhớ thành:
+### Không gian đầu vào
+
+Đây là bộ nhớ dùng để lưu dữ liệu mà thuật toán nhận. Ví dụ, một mảng gồm \(n\) số nguyên, mỗi số chiếm \(w\) byte, cần khoảng \(wn\) byte cho phần dữ liệu thô.
+
+Trong nhiều phân tích thuật toán, đầu vào được xem là đã có sẵn và không tính vào không gian phụ. Tuy nhiên, khi đánh giá mức sử dụng bộ nhớ của cả chương trình, đầu vào vẫn chiếm RAM và phải được tính.
+
+### Không gian đầu ra
+
+Đây là bộ nhớ dùng để lưu kết quả mà thuật toán phải trả về. Một thuật toán tạo ra mảng kết quả gồm \(n\) phần tử thường cần \(O(n)\) không gian đầu ra.
+
+Một số tài liệu tính đầu ra vào tổng không gian, một số tài liệu báo riêng đầu ra và không gian phụ. Vì vậy, khi đọc một kết luận như \(O(n)\) bộ nhớ, hãy kiểm tra tác giả có tính mảng kết quả hay không.
+
+### Không gian phụ
+
+Không gian phụ là bộ nhớ bổ sung mà thuật toán sử dụng ngoài vùng lưu đầu vào, thường được xét riêng với vùng kết quả đầu ra. Các thành phần phổ biến gồm:
+
+- Biến cục bộ và tham số.
+- Mảng hoặc cấu trúc dữ liệu tạm.
+- Bản sao của đầu vào hoặc một phần đầu vào.
+- Stack của lời gọi hàm và đệ quy.
+- Bộ đệm phục vụ sắp xếp, đọc ghi hoặc chuyển đổi dữ liệu.
+
+Một cách báo cáo rõ ràng là nêu riêng:
 
 \[
-S_{total}(n)=S_{input}(n)+S_{output}(n)+S_{aux}(n),
+S_{\mathrm{total}}(n)
+=S_{\mathrm{input}}(n)
++S_{\mathrm{output}}(n)
++S_{\mathrm{aux}}(n)
 \]
 
-trong đó:
+Đây là cách phân rã khái niệm; trong chương trình thực tế, một số vùng có thể dùng chung hoặc được giải phóng trước khi vùng khác được cấp phát.
 
-- `S_input(n)` là bộ nhớ lưu đầu vào.
-- `S_output(n)` là bộ nhớ dành cho kết quả.
-- `S_aux(n)` là bộ nhớ bổ sung mà thuật toán sử dụng.
+## 2. Biến cục bộ và tham số
 
-Công thức trên giả định ba vùng được tính riêng. Nếu thuật toán sửa đầu vào tại chỗ, hoặc đầu ra dùng chung vùng nhớ với đầu vào, không cộng một vùng hai lần; hãy mô tả rõ vùng nhớ nào thực sự được cấp phát.
+Biến cục bộ thường chỉ cần một lượng bộ nhớ cố định nếu số lượng biến không phụ thuộc kích thước đầu vào và mỗi biến có kích thước biểu diễn cố định trong mô hình đang dùng.
 
-Trong một số bài toán, đầu vào được lưu sẵn và không tính vào không gian phụ. Trong bài toán khác, đầu ra là một phần quan trọng của yêu cầu và phải được tính vào tổng bộ nhớ. Không có một quy ước duy nhất phù hợp cho mọi mục đích; điều quan trọng là ghi rõ phạm vi.
+Ví dụ:
 
-Ví dụ, một thuật toán nhận mảng `A` có `n` phần tử và tạo mảng kết quả `B` có `n` phần tử. Nếu mỗi phần tử chiếm một từ:
-
-- Bộ nhớ đầu vào là `Θ(n)` từ.
-- Bộ nhớ đầu ra là `Θ(n)` từ.
-- Nếu thuật toán chỉ dùng thêm vài biến vô hướng, bộ nhớ phụ là `Θ(1)` từ.
-- Tổng bộ nhớ của cả ba vùng là `Θ(n)` từ.
-
-Vì vậy, câu “thuật toán dùng `O(1)` bộ nhớ” chỉ chính xác khi nói rõ đó là bộ nhớ phụ, không tính mảng đầu vào và đầu ra.
-
-## 3. Biến cục bộ
-
-Biến cục bộ được khai báo hoặc tạo trong một hàm, một khối lệnh hoặc một lần gọi hàm. Các biến này thường lưu trạng thái trung gian và có thời gian sống gắn với phạm vi thực thi.
-
-### 3.1. Một số lượng cố định biến vô hướng
-
-Xét thuật toán tính tổng mảng:
-
-```text
-ARRAY-SUM(A, n):
+~~~text
+SUM(A, n):
     total = 0
     i = 0
     while i < n:
         total = total + A[i]
         i = i + 1
     return total
-```
+~~~
 
-Ngoài mảng `A`, thuật toán chỉ cần hai biến `total` và `i`. Nếu mỗi biến vừa trong một từ máy, bộ nhớ phụ không tăng theo `n`:
+Thuật toán chỉ cần một số biến như total và i. Trong mô hình RAM với từ máy đủ chứa chỉ số và tổng, không gian phụ là \(O(1)\), dù mảng đầu vào có \(n\) phần tử.
+
+### Khi biến cục bộ không còn là hằng số
+
+Không phải mọi biến được khai báo bên trong hàm đều dùng \(O(1)\) bộ nhớ. Kích thước của đối tượng mà biến tham chiếu có thể phụ thuộc vào đầu vào:
+
+~~~text
+PROCESS(A, n):
+    temporary = new array[n]
+    ...
+~~~
+
+Biến tham chiếu temporary có thể chỉ chiếm một từ máy, nhưng vùng mảng mà nó trỏ tới cần \(O(n)\) bộ nhớ. Phân tích phải tính vùng dữ liệu được cấp phát, không chỉ tính kích thước biến tham chiếu.
+
+Tương tự, một biến số nguyên lớn có thể cần nhiều từ máy khi số bit của giá trị tăng theo đầu vào. Trong mô hình theo bit, một số nguyên có \(b\) bit cần \(O(b)\) bit lưu trữ; không thể luôn xem nó là một biến có chi phí không gian hằng số.
+
+### Tham số hàm và bản sao
+
+Truyền một mảng bằng tham chiếu thường chỉ truyền địa chỉ hoặc mô tả vùng dữ liệu, nên không tạo bản sao toàn bộ mảng. Truyền theo giá trị trong một ngôn ngữ hoặc API có thể sao chép đối tượng, tùy kiểu dữ liệu và ngữ nghĩa của lời gọi.
+
+Ví dụ, nếu mỗi lời gọi sao chép mảng \(n\) phần tử, một lời gọi có thể cần \(O(n)\) bộ nhớ bổ sung. Nếu hàm chỉ nhận tham chiếu, bộ nhớ bổ sung cho tham số thường là \(O(1)\), chưa tính các cấu trúc mà hàm tạo ra.
+
+Khi phân tích, hãy xác định:
+
+- Tham số là giá trị, tham chiếu hay một dạng view/slice.
+- Có sao chép dữ liệu khi gọi hàm hay không.
+- Hàm có tạo bản sao để tránh sửa đầu vào hay không.
+- Các bản sao có tồn tại đồng thời trong các lời gọi lồng nhau hay không.
+
+## 3. Cấu trúc dữ liệu phụ
+
+Một thuật toán thường cần cấu trúc phụ để lưu trạng thái đã xử lý, phần tử chờ xử lý, kết quả trung gian hoặc thông tin tra cứu. Bộ nhớ của cấu trúc thường phụ thuộc số phần tử mà nó giữ.
+
+| Cấu trúc | Lượng phần tử tối đa thường gặp | Bộ nhớ phụ điển hình |
+| --- | ---: | --- |
+| Một vài biến đếm | Hằng số | \(O(1)\) |
+| Mảng đánh dấu | \(n\) | \(O(n)\) |
+| Tập đã thăm | Tối đa \(n\) đỉnh | \(O(n)\) |
+| Hàng đợi BFS | Tối đa \(n\) đỉnh | \(O(n)\) |
+| Ngăn xếp DFS tường minh | Tối đa \(n\) đỉnh | \(O(n)\) |
+| Bảng băm lưu \(n\) khóa | \(n\) khóa | \(O(n)\) kỳ vọng theo số khóa được lưu |
+| Ma trận \(n\times n\) | \(n^2\) ô | \(O(n^2)\) |
+
+### Ví dụ: duyệt đồ thị bằng BFS
+
+Breadth-first search (BFS) thường dùng:
+
+- Mảng hoặc tập visited để đánh dấu đỉnh đã thăm.
+- Hàng đợi chứa các đỉnh đang chờ xử lý.
+- Có thể có mảng parent hoặc distance để lưu kết quả.
+
+Với đồ thị có \(V\) đỉnh và \(E\) cạnh, các cấu trúc phụ này cần \(O(V)\) bộ nhớ. Nếu tính cả danh sách kề của đồ thị, biểu diễn đầu vào cần \(O(V+E)\). Vì vậy, nên phân biệt:
 
 \[
-S_{aux}(n)=\Theta(1).
+S_{\mathrm{aux}}=O(V),\qquad
+S_{\mathrm{graph}}=O(V+E)
 \]
 
-Vòng lặp chạy `n` lần nên thời gian là `Θ(n)`, nhưng số biến vô hướng đang sống vẫn là một hằng số. Thời gian và bộ nhớ là hai đại lượng khác nhau; không thể suy ra bộ nhớ `Θ(n)` chỉ vì thuật toán duyệt `n` phần tử.
+Không gian phụ của BFS là tuyến tính theo số đỉnh, còn tổng bộ nhớ của chương trình còn phụ thuộc cách lưu đồ thị.
 
-### 3.2. Số biến cố định không đồng nghĩa kích thước cố định
+### Cấu trúc dữ liệu có kích thước thay đổi
 
-Một hàm có thể chỉ khai báo một biến nhưng biến đó tham chiếu đến một cấu trúc lớn:
+Một hàng đợi có thể chứa rất ít phần tử ở một số thời điểm và gần \(V\) phần tử ở thời điểm khác. Khi phân tích không gian, cần lấy dung lượng tối đa có thể xảy ra trong quá trình chạy, không chỉ số phần tử trung bình.
 
-```python
-def duplicate_values(A):
-    result = list(A)
+Nếu thuật toán dùng nhiều cấu trúc phụ, cộng bộ nhớ của những cấu trúc còn sống đồng thời. Nếu chúng được dùng lần lượt và vùng trước được giải phóng trước khi vùng sau được tạo, bộ nhớ đỉnh có thể nhỏ hơn tổng dung lượng cấp phát trong toàn bộ chương trình.
+
+## 4. Bộ đệm tạm và bản sao dữ liệu
+
+Bộ đệm tạm thường được tạo để chuyển đổi, sắp xếp, ghép hoặc đọc ghi dữ liệu hiệu quả hơn. Chi phí bộ nhớ phụ thuộc vào kích thước bộ đệm và thời gian nó tồn tại.
+
+### Bản sao toàn bộ mảng
+
+~~~text
+COPY-AND-PROCESS(A, n):
+    temporary = copy(A)
+    process(temporary)
     return result
-```
+~~~
 
-Trong ví dụ này, tên biến `result` chỉ là một tham chiếu, nhưng thao tác tạo danh sách sao chép `n` phần tử cần `Θ(n)` bộ nhớ. Khi phân tích, phải tính vùng dữ liệu mà biến trỏ tới, không chỉ đếm số tên biến.
+Nếu A có \(n\) phần tử và mỗi phần tử có kích thước cố định, bản sao cần \(O(n)\) bộ nhớ phụ. Nếu đầu vào và bản sao cùng tồn tại, tổng vùng dữ liệu của hai mảng là khoảng \(2n\) phần tử, vẫn thuộc \(O(n)\), nhưng hằng số bộ nhớ tăng đáng kể.
 
-Tương tự, một biến số nguyên có thể chứa giá trị lớn tùy theo `n`. Trong word-RAM, nếu giả định giá trị vừa trong một từ thì biến đó có chi phí hằng số. Với số nguyên độ dài tùy ý, một giá trị có `b` bit cần `Θ(b)` bit hoặc `Θ(⌈b/w⌉)` từ máy.
+### Bộ đệm theo khối
 
-### 3.3. Biến tạm và phép gán
+Khi đọc tệp lớn, chương trình có thể chỉ giữ một khối gồm \(B\) phần tử thay vì tải toàn bộ \(n\) phần tử vào RAM:
 
-Phép gán một biến vô hướng thường chỉ cần một lượng bộ nhớ hằng số. Tuy nhiên, biểu thức tạo ra dữ liệu mới có thể cấp phát vùng nhớ lớn:
+~~~text
+while more_data:
+    block = read_next_block(B)
+    process(block)
+~~~
 
-```python
-left = A[:mid]
-right = A[mid:]
-```
+Nếu mỗi khối được xử lý xong rồi giải phóng trước khi đọc khối tiếp theo, bộ nhớ phụ cho buffer là \(O(B)\), không phụ thuộc trực tiếp vào tổng số phần tử \(n\). Mô hình này đặc biệt hữu ích khi dữ liệu lớn hơn RAM.
 
-Trong Python, hai lát cắt danh sách tạo hai danh sách mới chứa các tham chiếu đến phần tử. Nếu `A` có `n` phần tử và chia gần đôi, hai danh sách này cùng cần tổng cộng `Θ(n)` vị trí tham chiếu. Nếu chỉ dùng chỉ số `lo`, `mid`, `hi` để biểu diễn các đoạn mà không sao chép, các biến chỉ số cần `Θ(1)` từ phụ.
+Nếu thuật toán cần giữ thêm trạng thái hoặc kết quả cho mọi phần tử, tổng bộ nhớ vẫn có thể là \(O(n)\). Chỉ thay cách đọc tuần tự không tự động làm toàn bộ thuật toán dùng bộ nhớ hằng số.
 
-Khi đọc mã nguồn, hãy phân biệt một biến mới chỉ lưu địa chỉ/tham chiếu với thao tác tạo bản sao dữ liệu. Hai cách viết có thể nhìn tương tự nhưng có chi phí bộ nhớ rất khác nhau.
+### Bộ đệm kép
 
-## 4. Cấu trúc dữ liệu phụ
+Một số hệ thống dùng hai buffer: trong khi một buffer được xử lý, buffer còn lại nhận dữ liệu tiếp theo. Nếu mỗi buffer có \(B\) phần tử, bộ nhớ buffer là \(O(2B)=O(B)\). Hệ số 2 có thể quan trọng khi giới hạn RAM chặt, dù không làm thay đổi lớp tiệm cận.
 
-Cấu trúc phụ lưu thông tin cần thiết để thuật toán tiếp tục xử lý. Kích thước của chúng thường phụ thuộc vào số phần tử, số trạng thái hoặc số đối tượng mà thuật toán cần ghi nhớ.
+## 5. Stack lời gọi hàm và đệ quy
 
-| Cấu trúc phụ | Công dụng | Kích thước thường gặp |
-|---|---|---|
-| Mảng đánh dấu `visited` | Ghi nhận phần tử đã xử lý | `Θ(n)` phần tử |
-| Bảng băm hoặc tập hợp | Tra cứu, loại trùng, ghi nhớ trạng thái | `Θ(k)` phần tử với `k` khóa được lưu |
-| Hàng đợi | Lưu các phần tử đang chờ xử lý | Tối đa phụ thuộc số phần tử đang chờ |
-| Ngăn xếp tường minh | Lưu trạng thái cần xử lý tiếp | Phụ thuộc số trạng thái trên ngăn xếp |
-| Bảng quy hoạch động | Lưu kết quả bài toán con | Phụ thuộc số trạng thái |
-| Mảng cha hoặc mảng khoảng cách | Lưu kết quả duyệt đồ thị | Thường `Θ(V)` phần tử |
+Mỗi lời gọi hàm thường cần một khung stack (stack frame) để lưu thông tin như tham số, biến cục bộ, địa chỉ quay về và trạng thái thực thi. Nếu các lời gọi lồng nhau, những khung chưa kết thúc cùng tồn tại trên stack.
 
-Kích thước thực tế có thể thấp hơn giới hạn tối đa trên một số đầu vào. Khi phân tích trường hợp xấu nhất, ta dùng cận lớn nhất có thể đạt được trong miền đầu vào hợp lệ.
-
-### 4.1. Mảng đánh dấu
-
-Khi kiểm tra các phần tử đã xuất hiện, thuật toán có thể dùng mảng Boolean `seen` gồm `n` vị trí:
-
-```text
-seen = array of n false values
-for x in A:
-    if not seen[x]:
-        seen[x] = true
-```
-
-Nếu miền giá trị cho phép ánh xạ mỗi khóa vào một chỉ số và cần đánh dấu toàn bộ `n` giá trị, cấu trúc `seen` dùng `Θ(n)` phần tử. Nếu miền khóa rất lớn hoặc thưa, bảng băm chỉ lưu những khóa thực sự xuất hiện có thể tiết kiệm bộ nhớ hơn, nhưng có chi phí phụ cho bảng và metadata.
-
-### 4.2. Hàng đợi trong duyệt đồ thị
-
-Trong BFS trên đồ thị có `V` đỉnh, thuật toán thường dùng:
-
-- Mảng hoặc tập `visited` để đánh dấu đỉnh đã phát hiện.
-- Hàng đợi chứa các đỉnh đang chờ mở rộng.
-- Có thể thêm mảng `parent` hoặc `distance` để lưu kết quả.
-
-Mỗi đỉnh được đưa vào hàng đợi tối đa một lần nếu đánh dấu khi phát hiện. Do đó, hàng đợi chứa tối đa `O(V)` đỉnh; `visited`, `parent` và `distance` cũng có kích thước `O(V)`. Nếu đồ thị đầu vào được lưu bằng danh sách kề và không tính vào bộ nhớ phụ, phần bộ nhớ phụ của BFS là `O(V)` từ, không kể cấu trúc kết quả nếu quy ước tách riêng.
-
-### 4.3. Bảng quy hoạch động
-
-Một thuật toán quy hoạch động có thể lưu kết quả cho nhiều trạng thái để tránh tính lại. Nếu có `n+1` trạng thái một chiều, bảng cần `Θ(n)` ô. Nếu có `n×m` trạng thái, bảng đầy đủ cần `Θ(nm)` ô.
-
-Ví dụ, bài toán khoảng cách chỉnh sửa giữa hai chuỗi độ dài `n` và `m` thường dùng bảng `D` kích thước `(n+1)×(m+1)`, nên bộ nhớ bảng là `Θ(nm)`. Nếu chỉ cần hàng hiện tại và hàng trước, có thể giảm bộ nhớ xuống `Θ(min(n,m))` bằng cách xoay vai trò hai hàng, dù thời gian tính toán vẫn có bậc `Θ(nm)`.
-
-## 5. Bộ đệm tạm
-
-Bộ đệm (*buffer*) là vùng nhớ giữ dữ liệu trong thời gian ngắn để gom thao tác, chuyển đổi định dạng hoặc hỗ trợ xử lý theo khối. Bộ đệm thường giúp giảm số lần truy cập thiết bị, cải thiện tính tuần tự hoặc tách tốc độ giữa hai thành phần.
-
-### 5.1. Bộ đệm có kích thước cố định
-
-Nếu thuật toán luôn cấp phát một bộ đệm có `B` phần tử và `B` là hằng số không phụ thuộc vào `n`, bộ nhớ đệm là `Θ(1)` theo `n`:
-
-```text
-buffer = array of B items
-while more input:
-    read at most B items into buffer
-    process buffered items
-```
-
-Khi `B` cố định, lượng bộ nhớ phụ không tăng theo kích thước toàn bộ luồng dữ liệu. Tuy nhiên, `B` có thể là một hằng số lớn và ảnh hưởng đến dung lượng tuyệt đối. Trong thực nghiệm, kích thước bộ đệm cũng có thể ảnh hưởng thông lượng và số lần I/O.
-
-### 5.2. Bộ đệm tỷ lệ với kích thước đầu vào
-
-Nếu thuật toán tạo bộ đệm chứa toàn bộ `n` phần tử, bộ nhớ đệm là `Θ(n)`. Ví dụ, khi sắp xếp trộn, thuật toán thường cần một vùng tạm đủ chứa các phần tử đang trộn. Với một mảng phụ dùng chung có kích thước `n`, bộ nhớ phụ là `Θ(n)`.
-
-### 5.3. Xử lý theo lô
-
-Một cách giảm bộ nhớ là chia dữ liệu thành các lô có kích thước `B`, xử lý từng lô rồi giải phóng hoặc ghi kết quả trước khi đọc lô tiếp theo. Nếu mỗi thời điểm chỉ giữ một lô và một số biến phụ, bộ nhớ tạm có thể là:
+Gọi \(d(n)\) là độ sâu lời gọi tối đa và \(s_i\) là dung lượng khung ở mức \(i\). Bộ nhớ stack là:
 
 \[
-S_{aux}(n)=\Theta(B).
+S_{\mathrm{stack}}(n)=\sum_{i=1}^{d(n)}s_i
 \]
 
-Nếu `B` cố định, bộ nhớ phụ là `Θ(1)` theo `n`. Nếu `B` được chọn bằng `√n`, bộ nhớ phụ là `Θ(√n)`. Việc chọn `B` tạo ra sự đánh đổi giữa bộ nhớ, số lần đọc ghi và hiệu quả xử lý.
-
-### 5.4. Đọc luồng và bộ đệm mạng
-
-Khi xử lý tệp lớn hoặc dữ liệu mạng, thuật toán có thể đọc từng khối thay vì nạp toàn bộ dữ liệu vào RAM. Nếu chỉ giữ bộ đệm đầu vào và đầu ra mỗi bộ `B` byte, lượng bộ nhớ bộ đệm là `Θ(B)`, không phụ thuộc trực tiếp vào tổng kích thước tệp.
-
-Nếu chương trình đồng thời giữ một danh sách tất cả bản ghi đã đọc, bộ nhớ vẫn có thể tăng theo tổng số bản ghi. Vì vậy, chỉ dùng API đọc theo luồng chưa đủ để bảo đảm bộ nhớ hằng số; cần kiểm tra xem chương trình có tích lũy dữ liệu cũ hay không.
-
-## 6. Thời gian sống và bộ nhớ cực đại
-
-Không phải mọi vùng nhớ được cấp phát trong suốt chương trình đều tồn tại cùng lúc. Để phân tích bộ nhớ cần thiết, hãy xem xét **thời gian sống** (*lifetime*) của từng biến và cấu trúc.
-
-Gọi `L(t)` là tập các vùng nhớ còn đang được sử dụng tại thời điểm `t`. Lượng bộ nhớ sống tại thời điểm đó là tổng kích thước các vùng trong tập. Bộ nhớ cực đại được mô tả bởi:
+Nếu mỗi khung có kích thước \(O(1)\), ta có:
 
 \[
-S_{peak}(n)=\max_t\sum_{x\in L(t)}\operatorname{size}(x).
+S_{\mathrm{stack}}(n)=O(d(n))
 \]
 
-Đây thường là đại lượng phù hợp khi hỏi thuật toán cần tối đa bao nhiêu bộ nhớ cùng lúc. Tổng lượng byte đã cấp phát trong toàn bộ thời gian chạy là một đại lượng khác; nó có thể lớn dù các vùng nhớ cũ đã được giải phóng trước khi vùng mới được tạo.
+### Đệ quy tuyến tính
 
-### 6.1. Hai vùng nhớ không sống đồng thời
-
-Giả sử thuật toán lần lượt tạo hai mảng tạm, mỗi mảng có `n` phần tử, nhưng giải phóng mảng thứ nhất trước khi tạo mảng thứ hai. Đỉnh bộ nhớ tạm có thể là `Θ(n)`, không phải `Θ(2n)` theo bậc; cả hai cách viết đều là `Θ(n)`, nhưng việc phân tích thời gian sống giúp xác định lượng byte cực đại chính xác hơn.
-
-### 6.2. Hai vùng nhớ cùng sống
-
-Nếu thuật toán giữ đồng thời hai bản sao, mỗi bản sao có `n` phần tử, tổng bộ nhớ sống là `2n` phần tử, vẫn thuộc `Θ(n)`. Hệ số `2` không đổi bậc tiệm cận nhưng có thể quan trọng khi dung lượng RAM bị giới hạn.
-
-### 6.3. Tổng cấp phát khác với bộ nhớ cực đại
-
-Một thuật toán có thể tạo rồi giải phóng `n` bộ đệm, mỗi bộ đệm có `B` phần tử, theo trình tự. Tổng lượng cấp phát trong toàn bộ lần chạy có thể là `Θ(nB)`, trong khi bộ nhớ cực đại đồng thời chỉ là `Θ(B)` nếu mỗi bộ đệm cũ được giải phóng trước khi bộ đệm tiếp theo được tạo.
-
-Tổng cấp phát vẫn có thể ảnh hưởng thời gian do chi phí cấp phát, thu gom rác hoặc phân mảnh bộ nhớ. Nhưng khi nói về không gian phụ cực đại, cần tập trung vào lượng dữ liệu còn sống cùng lúc.
-
-## 7. Ngăn xếp lời gọi và biến cục bộ trong đệ quy
-
-Mỗi lời gọi hàm có thể cần một khung ngăn xếp (*stack frame*) để lưu tham số, biến cục bộ, địa chỉ quay về và thông tin thực thi khác. Với đệ quy, nhiều khung có thể cùng tồn tại.
-
-Nếu mỗi lời gọi dùng `Θ(1)` từ và độ sâu đệ quy là `d(n)`, bộ nhớ ngăn xếp là:
-
-\[
-S_{stack}(n)=\Theta(d(n)).
-\]
-
-Ví dụ:
-
-- Đệ quy giảm `n` đi `1` ở mỗi lần gọi thường có độ sâu `Θ(n)`.
-- Đệ quy chia đôi kích thước bài toán thường có độ sâu `Θ(log n)`.
-- Duyệt cây có độ sâu phụ thuộc chiều cao cây `h`, nên ngăn xếp thường là `O(h)`.
-
-### 7.1. Ví dụ giai thừa đệ quy
-
-```text
+~~~text
 FACTORIAL(n):
     if n <= 1:
         return 1
     return n * FACTORIAL(n - 1)
-```
+~~~
 
-Có `Θ(n)` lời gọi đang chờ nhau trước khi đạt trường hợp cơ sở. Mỗi khung dùng một lượng bộ nhớ hằng số, nên bộ nhớ ngăn xếp là `Θ(n)`. Thuật toán lặp dùng một biến tích lũy có thể tính giai thừa với `Θ(1)` biến phụ theo mô hình số nguyên một từ; nếu số nguyên có độ dài tùy ý, phải cộng thêm bộ nhớ cho giá trị kết quả đang tăng số bit.
+Độ sâu đệ quy là \(O(n)\). Mỗi lời gọi giữ một số biến và thông tin quay về có kích thước hằng số trong mô hình RAM, nên stack cần \(O(n)\) bộ nhớ.
 
-### 7.2. Đệ quy chia đôi
+### Đệ quy chia đôi
 
-Một thuật toán giảm kích thước bài toán từ `n` xuống khoảng `n/2` sau mỗi lời gọi có độ sâu `Θ(log n)`. Nếu mỗi khung dùng `Θ(1)` từ, ngăn xếp là `Θ(log n)` từ.
+~~~text
+BINARY-SEARCH(A, low, high, x):
+    if low > high:
+        return NOT_FOUND
+    mid = floor((low + high) / 2)
+    if A[mid] == x:
+        return mid
+    if x < A[mid]:
+        return BINARY-SEARCH(A, low, mid - 1, x)
+    return BINARY-SEARCH(A, mid + 1, high, x)
+~~~
 
-Độ sâu cây đệ quy không đồng nhất với tổng số lời gọi. Merge sort có tổng cộng `Θ(n)` lời gọi nhưng độ sâu `Θ(log n)`. Nếu các nhánh đệ quy được thực hiện tuần tự và kết quả nhánh trước được giải phóng trước khi nhánh sau kết thúc, số khung đồng thời phụ thuộc độ sâu đường đi đang hoạt động, không phải tổng số nút của cây.
+Mỗi lời gọi chỉ tạo tối đa một lời gọi con và kích thước miền tìm kiếm giảm một nửa. Độ sâu là \(O(\log n)\), nên stack đệ quy là \(O(\log n)\). Nếu cài đặt bằng vòng lặp, có thể chỉ cần \(O(1)\) bộ nhớ phụ ngoài các biến điều khiển.
 
-### 7.3. Đệ quy đuôi và tối ưu hóa
+### Đệ quy phân nhánh
 
-Một lời gọi đệ quy ở vị trí cuối cùng của hàm có thể là đệ quy đuôi (*tail recursion*). Một số ngôn ngữ hoặc trình biên dịch có thể tối ưu để tái sử dụng khung gọi, nhưng không phải môi trường nào cũng bảo đảm điều này. Khi phân tích thuật toán, chỉ tính bộ nhớ ngăn xếp `O(1)` cho đệ quy đuôi nếu mô hình hoặc môi trường thực thi cam kết tối ưu hóa đó; nếu không, dùng độ sâu lời gọi làm cận an toàn.
+Một hàm có thể tạo nhiều lời gọi con, nhưng số lời gọi tổng cộng không nhất thiết bằng số khung stack tồn tại đồng thời. Nếu các lời gọi con được xử lý tuần tự, stack thường chỉ giữ một đường đi từ gốc đến nút hiện tại cùng một số trạng thái chờ ở mỗi mức. Nếu các lời gọi chạy song song, nhiều nhánh có thể cùng tồn tại và bộ nhớ đỉnh có thể lớn hơn.
 
-## 8. Ví dụ tổng hợp về bộ nhớ phụ
+Do đó, hãy phân biệt tổng số nút của cây đệ quy với độ sâu tối đa của stack. Tổng số nút thường quyết định thời gian; độ sâu và cách thực thi các nhánh quyết định bộ nhớ stack.
 
-### 8.1. Đảo mảng tại chỗ
+## 6. Bộ nhớ đỉnh và dữ liệu còn sống đồng thời
 
-```text
-REVERSE(A, n):
-    left = 0
-    right = n - 1
-    while left < right:
-        swap(A[left], A[right])
-        left = left + 1
-        right = right - 1
-```
+Để đo không gian, đại lượng quan trọng thường là lượng bộ nhớ đang còn được giữ tại cùng một thời điểm, hay **peak live memory**. Một vùng nhớ đã được giải phóng hoặc không còn được tham chiếu có thể không còn là dữ liệu sống của thuật toán, dù bộ cấp phát hoặc bộ gom rác chưa trả ngay vùng đó cho hệ điều hành.
 
-Thuật toán chỉ dùng hai chỉ số và một biến tạm cho phép hoán đổi. Nếu các giá trị nằm trong một từ, bộ nhớ phụ là `Θ(1)` từ. Mảng `A` được sửa trực tiếp và là dữ liệu đầu vào, nên không tính nó vào bộ nhớ phụ theo quy ước loại trừ đầu vào.
+Ví dụ:
 
-### 8.2. Tạo bản sao trước khi sắp xếp
+~~~text
+first = create_array(n)
+process(first)
+release(first)
 
-```python
-def sorted_copy(A):
-    B = list(A)
-    B.sort()
-    return B
-```
+second = create_array(n)
+process(second)
+release(second)
+~~~
 
-Danh sách `B` chứa `n` tham chiếu, nên riêng bản sao cần `Θ(n)` vị trí. Thuật toán sắp xếp còn có thể dùng bộ nhớ phụ riêng tùy cách cài đặt. Khi tính tổng bộ nhớ cực đại, cần xem `B` và các vùng nhớ bên trong thao tác sắp xếp có sống đồng thời hay không.
+Nếu first được giải phóng trước khi second được tạo và vùng nhớ có thể được tái sử dụng, bộ nhớ đỉnh cho hai mảng không nhất thiết là \(2n\). Nếu cả hai cùng tồn tại:
 
-### 8.3. Merge sort với một mảng tạm dùng chung
+~~~text
+first = create_array(n)
+second = create_array(n)
+process(first, second)
+~~~
 
-Một cài đặt merge sort có thể cấp phát một mảng phụ `temp` kích thước `n` ngay từ đầu rồi tái sử dụng nó ở các bước trộn. Mảng `temp` dùng `Θ(n)` phần tử. Ngăn xếp đệ quy có độ sâu `Θ(log n)`. Tổng bộ nhớ phụ là:
+thì hai mảng cùng chiếm khoảng \(2n\) phần tử. Cả hai cách đều có lớp \(O(n)\), nhưng mức sử dụng thực tế khác nhau.
+
+### Cộng bộ nhớ theo vòng đời
+
+Khi phân tích một chương trình gồm nhiều giai đoạn:
+
+1. Liệt kê các vùng nhớ được tạo ở mỗi giai đoạn.
+2. Xác định thời điểm mỗi vùng bắt đầu tồn tại.
+3. Xác định thời điểm vùng được giải phóng hoặc không còn cần thiết.
+4. Cộng dung lượng của các vùng đang sống tại từng thời điểm.
+5. Lấy giá trị lớn nhất trong các thời điểm.
+
+Nếu các vùng có kích thước \(S_1,S_2,\ldots\) và tồn tại chồng lấp, tổng tại thời điểm đó là tổng kích thước của các vùng chồng lấp. Bộ nhớ đỉnh là giá trị lớn nhất qua toàn bộ tiến trình.
+
+## 7. Cấp phát động và dung lượng dự phòng
+
+Các cấu trúc dữ liệu động thường cấp phát nhiều hơn số phần tử hiện tại để giảm số lần mở rộng. Vì vậy, cần phân biệt:
+
+- **Kích thước logic:** số phần tử đang lưu.
+- **Dung lượng (capacity):** số phần tử vùng nhớ có thể chứa trước khi phải mở rộng.
+- **Bộ nhớ được cấp phát:** dung lượng thực tế cùng phần quản lý liên quan.
+
+Ví dụ, mảng động có 700 phần tử nhưng capacity là 1.024. Bộ nhớ vùng phần tử được cấp phát theo 1.024 ô, không phải 700 ô. Nếu dung lượng tăng theo hệ số cố định, capacity thường bị chặn bởi một hằng số nhân với số phần tử hiện tại, nên không gian vẫn là \(O(n)\).
+
+### Cấp phát và giải phóng không đồng nghĩa với bộ nhớ đỉnh
+
+Một thuật toán có thể cấp phát rồi giải phóng nhiều vùng nhỏ trong suốt quá trình. Tổng số byte từng được cấp phát cộng dồn có thể lớn, trong khi bộ nhớ sống đồng thời thấp hơn nhiều. Ngược lại, nếu giữ tham chiếu đến mọi vùng đã tạo, bộ nhớ sống có thể tăng liên tục.
+
+Trong môi trường có garbage collector, đối tượng không còn được dùng có thể chưa được thu hồi ngay. Khi đo thực nghiệm, mức RAM tiến trình có thể phản ánh cả chính sách cấp phát, vùng nhớ dự trữ và thời điểm gom rác. Phân tích thuật toán thường mô tả bộ nhớ cần thiết về mặt logic; đo triển khai cần xem thêm hành vi runtime.
+
+## 8. Bộ nhớ phụ trong các thuật toán quen thuộc
+
+| Thuật toán hoặc cách cài đặt | Bộ nhớ phụ điển hình | Ghi chú |
+| --- | --- | --- |
+| Quét mảng bằng vài biến | \(O(1)\) | Không tạo cấu trúc phụ theo \(n\) |
+| Tìm kiếm nhị phân lặp | \(O(1)\) | Chỉ giữ chỉ số và biến tạm |
+| Tìm kiếm nhị phân đệ quy | \(O(\log n)\) | Stack theo độ sâu |
+| Merge sort | \(O(n)\) | Mảng tạm khi trộn; stack đệ quy thường \(O(\log n)\) |
+| Quicksort tại chỗ | \(O(\log n)\) kỳ vọng cho stack với phân hoạch cân bằng ngẫu nhiên; \(O(n)\) xấu nhất | Không gian stack phụ thuộc độ sâu đệ quy |
+| BFS | \(O(V)\) | visited, queue và dữ liệu phụ theo đỉnh |
+| DFS đệ quy | \(O(V)\) xấu nhất | Stack có thể sâu đến số đỉnh |
+| Counting sort | \(O(k)\) hoặc \(O(n+k)\) tùy cách tạo đầu ra | Phụ thuộc miền khóa \(k\) |
+| Bảng băm chứa \(n\) khóa | \(O(n)\) | Có thêm dung lượng dự phòng và metadata |
+
+Các con số là mức điển hình theo cách cài đặt được nêu, không phải thuộc tính bắt buộc của mọi biến thể. Ví dụ, quicksort có thể được cài đặt để xử lý nhánh nhỏ hơn trước nhằm giới hạn độ sâu stack; merge sort có biến thể ngoài bộ nhớ hoặc tại chỗ với những đánh đổi khác.
+
+## 9. Đánh đổi giữa thời gian và bộ nhớ
+
+Một thuật toán có thể dùng thêm bộ nhớ để giảm thời gian:
+
+- Bảng băm dùng \(O(n)\) bộ nhớ để hỗ trợ tra cứu kỳ vọng gần \(O(1)\).
+- Mảng tiền xử lý hoặc prefix sum dùng \(O(n)\) bộ nhớ để trả lời nhiều truy vấn tổng đoạn nhanh hơn.
+- Memoization lưu kết quả bài toán con để tránh tính lại, đổi bộ nhớ lấy thời gian.
+- Bộ đệm đọc ghi dùng RAM để giảm số lần truy cập thiết bị chậm.
+
+Ngược lại, ta có thể tiết kiệm bộ nhớ bằng cách tính lại dữ liệu, xử lý từng khối hoặc dùng thuật toán tại chỗ. Những lựa chọn này có thể làm tăng số phép tính, số lần I/O hoặc độ phức tạp cài đặt.
+
+### Ví dụ: prefix sum
+
+Cho mảng \(A\) có \(n\) phần tử. Ta tạo:
 
 \[
-S_{aux}(n)=\Theta(n)+\Theta(\log n)=\Theta(n).
+P[0]=0,\qquad P[i]=P[i-1]+A[i]
 \]
 
-Nếu cài đặt tạo bản sao các nửa ở từng lời gọi, phải xét thời gian sống của những bản sao đó để xác định đỉnh bộ nhớ; không nên áp dụng kết quả của phiên bản dùng chung bộ đệm cho mọi cài đặt.
+Mảng prefix sum cần \(O(n)\) bộ nhớ phụ. Sau tiền xử lý \(O(n)\), tổng đoạn từ \(l\) đến \(r\) có thể tính bằng:
 
-### 8.4. Duyệt BFS
+\[
+\operatorname{sum}(l,r)=P[r]-P[l-1]
+\]
 
-Với đồ thị có `V` đỉnh, một cài đặt BFS thông thường cần mảng `visited` và hàng đợi. Nếu lưu thêm `parent` và `distance`, mỗi cấu trúc có tối đa `O(V)` phần tử. Vì vậy, bộ nhớ phụ tổng thể vẫn là `O(V)` từ, ngoài biểu diễn đồ thị đầu vào. Hàng đợi có thể nhỏ hơn nhiều trên một đồ thị cụ thể, nhưng trong trường hợp xấu nhất có thể chứa `Θ(V)` đỉnh.
+với chi phí \(O(1)\) mỗi truy vấn. Nếu có \(q\) truy vấn, tổng thời gian là \(O(n+q)\), kèm \(O(n)\) bộ nhớ phụ. Nếu không lưu prefix sum và quét đoạn cho từng truy vấn, bộ nhớ phụ có thể \(O(1)\) nhưng thời gian có thể lên đến \(O(qn)\).
 
-### 8.5. Xử lý tệp theo khối
+## 10. Thuật toán tại chỗ và ý nghĩa của không gian phụ
 
-Giả sử một tệp có `N` bản ghi và chương trình chỉ giữ một bộ đệm `B` bản ghi, xử lý xong rồi ghi kết quả trước khi đọc khối kế tiếp. Nếu không tích lũy các bản ghi đã xử lý, bộ nhớ phụ cho dữ liệu tạm là `Θ(B)`, không phải `Θ(N)`. Nếu chương trình lưu toàn bộ kết quả trong danh sách trước khi ghi, bộ nhớ đầu ra hoặc phụ sẽ tăng theo `N`.
+Thuật toán **tại chỗ (in-place)** thường sửa đổi cấu trúc đầu vào trực tiếp và chỉ dùng một lượng bộ nhớ phụ nhỏ. Trong mô hình đơn giản, thuật toán tại chỗ có thể được mô tả là dùng \(O(1)\) không gian phụ.
 
-## 9. Cách tính bộ nhớ trong chương trình thực tế
+Tuy nhiên, cần nói rõ cách tính:
 
-Khi đọc mã nguồn hoặc thiết kế thuật toán, hãy thực hiện các bước:
+- Có tính stack đệ quy không?
+- Có tính bộ đệm nhỏ hoặc biến tạm không?
+- Đầu vào có được phép sửa đổi không?
+- Có tạo bản sao ẩn do thư viện hoặc ngôn ngữ hay không?
 
-1. **Xác định phạm vi đo:** Có tính đầu vào, đầu ra, thư viện, runtime và bộ nhớ hệ thống không? Nếu chỉ phân tích thuật toán, hãy nêu rõ quy ước.
-2. **Liệt kê biến cục bộ:** Phân biệt biến vô hướng với biến tham chiếu đến mảng, chuỗi hoặc đối tượng lớn.
-3. **Liệt kê cấu trúc phụ:** Ghi kích thước tối đa và số lượng phần tử có thể được lưu.
-4. **Tìm bộ đệm và bản sao:** Kiểm tra thao tác slicing, concatenation, chuyển đổi định dạng, serialization và các hàm thư viện có tạo vùng nhớ mới không.
-5. **Tính ngăn xếp:** Xác định độ sâu đệ quy hoặc số khung lời gọi có thể cùng tồn tại.
-6. **Xét thời gian sống:** Xác định những vùng nhớ nào được giữ đồng thời và vùng nào được giải phóng hoặc tái sử dụng.
-7. **Cộng các thành phần:** Lấy tổng các vùng sống đồng thời; khi chỉ cần bậc tiệm cận, số hạng lớn nhất thường chi phối.
-8. **Ghi đơn vị và giả định:** Nêu số từ, bit, byte, kích thước phần tử và cách tính đầu vào/đầu ra.
+Một thuật toán sắp xếp sửa trực tiếp mảng nhưng dùng đệ quy sâu \(O(n)\) vẫn có thể cần \(O(n)\) bộ nhớ stack. Vì vậy, “tại chỗ” không nhất thiết có nghĩa tổng bộ nhớ phụ luôn là \(O(1)\).
 
-Một bảng kiểm kê có thể giúp tránh bỏ sót:
+## 11. Song song hóa và bộ nhớ
 
-| Thành phần | Số lượng tối đa | Kích thước mỗi phần tử | Bộ nhớ tiệm cận |
-|---|---:|---:|---:|
-| Biến chỉ số và biến tích lũy | Hằng số | Một từ | `Θ(1)` |
-| Mảng đánh dấu | `n` | Một bit hoặc một từ tùy cài đặt | `O(n)` bit hoặc từ |
-| Hàng đợi | Tối đa `n` | Một tham chiếu hoặc chỉ số | `O(n)` từ |
-| Bộ đệm | `B` | Một bản ghi hoặc phần tử | `O(B)` đơn vị phần tử |
-| Ngăn xếp đệ quy | `d(n)` khung | `O(1)` từ mỗi khung | `O(d(n))` từ |
+Khi thuật toán chạy trên \(p\) luồng hoặc bộ xử lý, mỗi luồng có thể cần biến cục bộ, stack và buffer riêng. Nếu mỗi luồng dùng \(O(B)\) bộ nhớ tạm, tổng bộ nhớ cho các buffer có thể là \(O(pB)\).
 
-## 10. Những yếu tố triển khai có thể làm tăng bộ nhớ
+Song song hóa có thể giảm thời gian nhưng làm tăng:
 
-Phân tích trừu tượng thường đếm số phần tử hoặc số từ. Chương trình thực tế có thể cần thêm dung lượng cho:
+- Số stack và vùng trạng thái của luồng.
+- Bộ đệm trung gian cho từng tác vụ.
+- Bộ nhớ để lưu kết quả cục bộ trước khi hợp nhất.
+- Chi phí đồng bộ và hàng đợi công việc.
 
-- **Metadata của đối tượng:** Con trỏ, bộ đếm tham chiếu, kiểu đối tượng và thông tin quản lý.
-- **Dung lượng dự phòng:** Một số mảng động cấp phát nhiều chỗ hơn số phần tử hiện tại để giảm số lần mở rộng.
-- **Căn chỉnh bộ nhớ:** Địa chỉ và kích thước vùng dữ liệu có thể được căn theo ranh giới nhất định.
-- **Bộ nhớ đệm của thư viện:** Hàm đọc tệp, giải mã hoặc sắp xếp có thể tạo bộ đệm nội bộ.
-- **Thu gom rác:** Đối tượng không còn được dùng có thể chưa được thu hồi ngay lập tức.
-- **Bộ nhớ tạm của trình biên dịch hoặc runtime:** Một số phép toán có thể tạo đối tượng trung gian.
+Nếu mọi luồng cùng truy cập một cấu trúc dữ liệu dùng chung, bộ nhớ có thể nhỏ hơn so với việc sao chép toàn bộ cấu trúc cho từng luồng, nhưng cần xử lý đồng bộ và tranh chấp. Khi đánh giá một thuật toán song song, hãy báo cáo cả tổng bộ nhớ và bộ nhớ đỉnh theo số luồng.
 
-Những yếu tố này thường làm thay đổi hệ số hoặc dung lượng thực tế. Tuy nhiên, nếu chúng tạo ra số lượng đối tượng tỷ lệ với `n`, chúng cũng có thể ảnh hưởng đến bậc bộ nhớ. Vì thế, khi đo bộ nhớ thực nghiệm, cần phân biệt bộ nhớ của thuật toán với bộ nhớ của toàn bộ tiến trình và runtime.
+## 12. Đo bộ nhớ trong thực nghiệm
 
-## 11. Những nhầm lẫn thường gặp
+Phân tích tiệm cận cho biết bộ nhớ tăng theo kích thước đầu vào trong mô hình đã chọn. Để đánh giá chương trình thật, có thể đo:
 
-- **Đếm số biến thay vì kích thước dữ liệu:** Một biến có thể tham chiếu đến một mảng lớn.
-- **Cho rằng biến cục bộ luôn có `O(1)` bộ nhớ:** Chỉ đúng với số lượng cố định giá trị có kích thước cố định.
-- **Bỏ qua bản sao ẩn:** Cắt lát, nối chuỗi hoặc chuyển đổi có thể cấp phát dữ liệu mới.
-- **Coi bộ nhớ phụ và tổng bộ nhớ là một:** Cần nêu rõ có tính đầu vào và đầu ra không.
-- **Đếm tổng cấp phát thay cho bộ nhớ cực đại:** Vùng nhớ đã giải phóng không nhất thiết còn chiếm bộ nhớ sống của thuật toán.
-- **Bỏ qua ngăn xếp đệ quy:** Mỗi lời gọi có thể giữ biến và tham số cho đến khi lời gọi con trả về.
-- **Giả định bộ đệm luôn là hằng số:** Nếu kích thước bộ đệm tăng theo `n`, bộ nhớ cũng tăng theo.
-- **Cho rằng đọc theo luồng luôn dùng bộ nhớ hằng số:** Chương trình có thể vẫn tích lũy dữ liệu đã đọc.
-- **Áp dụng kết quả cho một cách cài đặt khác:** Phiên bản dùng chung mảng tạm và phiên bản tạo nhiều bản sao có thể có đỉnh bộ nhớ khác nhau.
+- Bộ nhớ heap đang dùng.
+- Bộ nhớ heap đã cấp phát hoặc dung lượng heap.
+- Stack của luồng.
+- Resident Set Size (RSS), tức lượng trang bộ nhớ tiến trình đang cư trú trong RAM theo cách hệ điều hành báo cáo.
+- Bộ nhớ đỉnh trong suốt lần chạy.
+- Số byte được cấp phát và số lần cấp phát nếu runtime hỗ trợ thống kê.
 
-## 12. Kết luận
+Các chỉ số này không giống nhau. RSS có thể bao gồm mã chương trình, thư viện, heap, stack và trang chia sẻ; heap đã cấp phát có thể chứa vùng trống dự trữ; bộ nhớ logic của cấu trúc dữ liệu không phản ánh toàn bộ metadata.
 
-Biến cục bộ, cấu trúc phụ, bộ đệm tạm và ngăn xếp lời gọi đều góp phần vào bộ nhớ mà thuật toán sử dụng. Một số lượng cố định biến vô hướng thường chỉ cần `Θ(1)` từ, nhưng một biến tham chiếu đến bản sao mảng hoặc một cấu trúc phụ có thể cần `Θ(n)` hay nhiều hơn. Bộ đệm có thể là hằng số, tỷ lệ với kích thước đầu vào hoặc được chọn theo lô để cân bằng giữa bộ nhớ và I/O.
+Khi benchmark:
 
-Khi tính không gian, hãy xác định rõ đầu vào và đầu ra có được tính không, đo kích thước của dữ liệu mà biến tham chiếu tới, xét các cấu trúc sống đồng thời và tính cả độ sâu đệ quy. Bộ nhớ cực đại phụ thuộc vào thời gian sống của các vùng cấp phát; tổng lượng cấp phát trong suốt lần chạy là một đại lượng khác. Những quy ước này giúp so sánh chính xác bộ nhớ phụ và hiểu vì sao các cách cài đặt cùng một thuật toán có thể cần lượng bộ nhớ thực tế khác nhau.
+1. Dùng nhiều kích thước đầu vào.
+2. Giữ cùng cách tạo dữ liệu và cùng cấu hình khi so sánh.
+3. Đo bộ nhớ đỉnh, không chỉ chụp một thời điểm tùy ý.
+4. Tách bộ nhớ đầu vào, đầu ra và phần phụ nếu công cụ cho phép.
+5. Ghi rõ runtime, garbage collector, số luồng và giới hạn bộ nhớ.
+6. Lặp lại phép đo nếu bộ nhớ biến động theo dữ liệu hoặc thời điểm cấp phát.
+
+Nếu bộ nhớ tăng tuyến tính theo \(n\) trên các kích thước đã thử, đó là bằng chứng thực nghiệm phù hợp với mô hình tuyến tính trong miền đo; nó không thay thế chứng minh hoặc phân tích cấu trúc của thuật toán.
+
+## 13. Quy trình phân tích không gian phụ
+
+Khi đọc hoặc thiết kế một thuật toán, hãy làm theo các bước:
+
+1. Xác định kích thước đầu vào và đơn vị biểu diễn, chẳng hạn số phần tử, byte hoặc số bit.
+2. Quyết định đang báo cáo tổng không gian, không gian phụ hay bộ nhớ đỉnh.
+3. Liệt kê biến cục bộ, tham số và kích thước biểu diễn của chúng.
+4. Liệt kê các cấu trúc phụ và số phần tử tối đa chúng có thể giữ.
+5. Xác định có sao chép đầu vào, tạo đầu ra trung gian hoặc cấp phát buffer không.
+6. Tính độ sâu đệ quy và kích thước mỗi stack frame.
+7. Xác định vòng đời của các vùng nhớ để biết vùng nào tồn tại đồng thời.
+8. Cộng dung lượng các vùng sống đồng thời và lấy mức cực đại.
+9. Nêu giả định về mô hình RAM, từ máy, thư viện, bộ cấp phát và runtime.
+10. Nếu cần đánh giá triển khai, đo RSS hoặc bộ nhớ đỉnh trên dữ liệu đại diện.
+
+## 14. Những lỗi thường gặp
+
+- **Đếm biến thay vì vùng dữ liệu:** một biến tham chiếu nhỏ có thể trỏ đến mảng lớn.
+- **Bỏ qua bản sao:** truyền tham số hoặc chuyển đổi dữ liệu có thể tạo thêm vùng nhớ.
+- **Quên stack đệ quy:** thuật toán dùng ít cấu trúc phụ vẫn có thể có stack sâu.
+- **Nhầm tổng cấp phát với bộ nhớ đỉnh:** các vùng được giải phóng trước khi tạo vùng tiếp theo không nhất thiết cùng chiếm RAM.
+- **Bỏ qua dung lượng dự phòng:** mảng động và bảng băm thường cấp phát nhiều hơn số phần tử logic.
+- **Gọi thuật toán tại chỗ là \(O(1)\) mà không tính stack:** cần nêu rõ định nghĩa không gian phụ đang dùng.
+- **Cộng đầu vào vào auxiliary space:** phải theo quy ước rõ ràng, không trộn hai cách báo cáo.
+- **Bỏ qua buffer I/O:** xử lý theo khối vẫn cần bộ nhớ cho khối và có thể cần nhiều buffer.
+- **Chỉ đo heap:** stack, thư viện và trang nhớ khác cũng có thể góp vào RSS.
+- **Quên số luồng:** mỗi luồng có thể tạo thêm stack và buffer riêng.
+
+## Kết luận
+
+Biến cục bộ chỉ tạo không gian \(O(1)\) khi số lượng và kích thước biểu diễn của chúng không tăng theo đầu vào. Cấu trúc phụ, bản sao, buffer và stack có thể làm không gian tăng theo \(n\), \(V\), độ sâu đệ quy hoặc kích thước khối. Để phân tích chính xác, cần xác định phạm vi bộ nhớ, kích thước từng vùng, vòng đời và dữ liệu còn sống đồng thời.
+
+Không gian phụ, tổng bộ nhớ và bộ nhớ đỉnh trả lời những câu hỏi khác nhau. Một đánh giá đầy đủ cần nêu rõ quy ước tính đầu vào và đầu ra, phân tích cấu trúc phụ và stack, rồi kiểm chứng bằng phép đo bộ nhớ đỉnh khi triển khai. Những lựa chọn như xử lý theo khối, thuật toán tại chỗ, memoization và song song hóa thể hiện các đánh đổi trực tiếp giữa thời gian, dung lượng và độ phức tạp của hệ thống.

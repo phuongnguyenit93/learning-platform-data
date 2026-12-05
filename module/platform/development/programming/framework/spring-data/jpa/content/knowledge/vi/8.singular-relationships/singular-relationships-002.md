@@ -26,26 +26,21 @@ Giả sử một phòng ban có nhiều nhân viên, nhưng mỗi nhân viên th
 
 Trong database, khóa ngoại thường được đặt ở bảng phía nhiều:
 
-<box>
-  <text weight="semibold">Sơ đồ quan hệ</text>
-  <box border radius="lg" padding={3} gap={2}>
-    <row align="center" justify="between">
-      **departments**
-      <badge color="info">Bảng cha</badge>
-    </row>
-    `id (PK)`
-    `name`
-    <divider color="subtle"/>
-    <row align="center" justify="between">
-      **employees**
-      <badge color="success">Bảng phía nhiều</badge>
-    </row>
-    `id (PK)`
-    `full_name`
-    `department_id (FK)`
-    <caption color="secondary">Nhiều hàng employees có thể chứa cùng department_id.</caption>
-  </box>
-</box>
+```mermaid
+erDiagram
+    DEPARTMENTS ||--o{ EMPLOYEES : "has"
+    DEPARTMENTS {
+        bigint id PK
+        varchar name
+    }
+    EMPLOYEES {
+        bigint id PK
+        varchar full_name
+        bigint department_id FK
+    }
+```
+
+Nhiều hàng `employees` có thể chứa cùng `department_id`.
 
 Ví dụ dữ liệu:
 

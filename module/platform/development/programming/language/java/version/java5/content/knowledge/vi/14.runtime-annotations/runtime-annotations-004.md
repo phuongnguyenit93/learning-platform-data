@@ -1,39 +1,14 @@
 # Phân biệt annotation khai báo trực tiếp và annotation được kế thừa
 
-## Một kết quả tìm thấy có thể đến từ đâu?
+Khi dùng annotation lúc chạy trong Java, cùng một câu hỏi “lớp này có annotation đó không?” có thể cho những kết quả khác nhau tùy **annotation được viết trực tiếp ở đâu**, **annotation có `@Inherited` hay không**, và **API reflection nào được gọi**. Sự khác biệt rất quan trọng trong các hệ thống dùng annotation để khai báo cấu hình, đăng ký thành phần hoặc đánh dấu đặc điểm của một lớp.
 
-Khi một bộ đọc metadata hỏi lớp con có annotation hay không, câu trả lời có thể phục vụ hai nhu cầu khác nhau:
+Từ Java 5, Java đã có annotation, `@Retention(RetentionPolicy.RUNTIME)`, `@Inherited` và API reflection như `getAnnotation`, `getAnnotations`, `getDeclaredAnnotations`. Các cơ chế này vẫn được sử dụng trong Java hiện đại. Từ Java 8, reflection có thêm `getDeclaredAnnotation` và các phương thức `...ByType` giúp truy vấn thuận tiện hơn, đặc biệt với repeatable annotations.
 
-- Kiểm tra **lớp con tự khai báo** thông tin gì.
-- Lấy thông tin áp dụng cho lớp con theo quy tắc tra cứu, có thể sử dụng annotation từ lớp cha.
+**Mục tiêu:** phân biệt annotation **khai báo trực tiếp** (declared/directly present) với annotation **được tìm thấy qua kế thừa** (inherited/present); biết khi nào `@Inherited` có tác dụng; chọn đúng API reflection; và tránh suy luận sai về annotation ở interface, phương thức hoặc hệ thống phân quyền.
 
-Ví dụ, lớp cha công bố một nhãn cấu hình chung. Lớp con không viết lại nhãn nhưng bộ đọc vẫn có thể tìm thấy nó nếu kiểu annotation cho phép kế thừa. Nếu không phân biệt hai nhu cầu, ta dễ kết luận nhầm rằng lớp con đã khai báo cấu hình riêng hoặc đã sao chép annotation vào bytecode của mình.
+## 1. Hai khái niệm cơ bản: khai báo trực tiếp và kế thừa
 
-Bài này dùng annotation đơn, có `RUNTIME`, trên lớp và phương thức để đối chiếu kết quả rõ ràng. Toàn bộ ví dụ chạy trên Java 17+.
-
-## Annotation trực tiếp và cơ chế `@Inherited`
-
-Annotation trực tiếp là annotation gắn ngay trên phần tử đang được khảo sát. Với reflection, `getDeclaredAnnotation(Tag.class)` chỉ đọc sự hiện diện trực tiếp của kiểu annotation được hỏi.
-
-Nếu kiểu annotation có `@Inherited`, khi hỏi một **lớp** bằng `getAnnotation(Tag.class)`, Java có thể tìm tiếp qua chuỗi lớp cha khi lớp hiện tại không có annotation đó. Lớp khai báo gần nhất cung cấp kết quả. Quy tắc này không áp dụng cho annotation trên phương thức, trường hoặc từ interface được triển khai. Xem [`Inherited`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Inherited.html).
-
-`@Inherited` được đặt lên khai báo `@interface Tag`, không phải lên từng lớp con. Nó chỉ có ý nghĩa khi metadata đủ điều kiện đọc lúc chạy; ví dụ vì thế cũng khai báo `@Retention(RUNTIME)`.
-
-## Các API cần phân biệt
-
-| Câu hỏi | API |
-| --- | --- |
-| Phần tử này trực tiếp khai báo một annotation cụ thể không? | `getDeclaredAnnotation(Tag.class)` |
-| Annotation cụ thể có mặt theo quy tắc tra cứu, kể cả kế thừa khi đủ điều kiện không? | `getAnnotation(Tag.class)` |
-| Có annotation theo cùng quy tắc với `getAnnotation` không? | `isAnnotationPresent(Tag.class)` |
-| Tập annotation trực tiếp của phần tử là gì? | `getDeclaredAnnotations()` |
-| Tập annotation có mặt, bao gồm annotation kế thừa hợp lệ khi hỏi lớp, là gì? | `getAnnotations()` |
-
-Các API này thuộc hợp đồng `AnnotatedElement`; không nên hiểu từ `Declared` là một chế độ mở quyền truy cập. Nó mô tả phạm vi tìm annotation. Xem [hợp đồng `AnnotatedElement`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedElement.html).
-
-## Ví dụ hoàn chỉnh
-
-Lưu toàn bộ mã trong `InheritedAnnotationDemo.java`:
+Xét một annotation đánh dấu nhóm dịch vụ:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -41,173 +16,534 @@ import java.lang.annotation.Inherited;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
-import java.lang.reflect.Method;
 
-public final class InheritedAnnotationDemo {
-    private InheritedAnnotationDemo() {
+@Inherited
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface ServiceGroup {
+    String value();
+}
+```
+
+Áp dụng lên một lớp cha:
+
+```java
+@ServiceGroup("orders")
+class BaseOrderService {
+}
+
+class ExpressOrderService extends BaseOrderService {
+}
+```
+
+Trong ví dụ:
+
+- `BaseOrderService` **khai báo trực tiếp** `@ServiceGroup("orders")`: annotation nằm trên khai báo lớp này trong mã nguồn.
+- `ExpressOrderService` **không khai báo trực tiếp** `@ServiceGroup`: trên mã nguồn của lớp con không có dòng annotation đó.
+- Vì kiểu annotation `ServiceGroup` được đánh dấu `@Inherited`, một số API reflection của `Class` có thể trả về annotation từ lớp cha khi truy vấn `ExpressOrderService`.
+
+Kế thừa annotation ở đây là **quy tắc tìm kiếm metadata của reflection**. Trình biên dịch không sao chép một bản `@ServiceGroup` vào khai báo hoặc class file của từng lớp con. Vì vậy “được kế thừa” và “được khai báo trực tiếp” vẫn là hai trạng thái khác nhau.
+
+## 2. Điều kiện để reflection nhìn thấy annotation từ lớp cha
+
+Đối với một annotation gắn trên khai báo lớp, các yếu tố sau phải phù hợp:
+
+| Thành phần | Vai trò |
+| --- | --- |
+| `@Target(ElementType.TYPE)` | Cho phép dùng annotation trên khai báo lớp (và các loại khai báo type tương ứng) |
+| `@Retention(RetentionPolicy.RUNTIME)` | Giữ metadata để core reflection có thể đọc lúc chạy |
+| `@Inherited` | Cho phép cơ chế tìm annotation ở `Class` xem xét lớp cha nếu lớp đang hỏi không khai báo annotation cùng kiểu |
+| Quan hệ `extends` giữa các lớp | Cung cấp chuỗi lớp cha để reflection tra cứu |
+| API reflection phù hợp | `getAnnotation` và `getAnnotations` có thể bao gồm annotation kế thừa; `getDeclaredAnnotation` và `getDeclaredAnnotations` chỉ kiểm tra khai báo trực tiếp |
+
+`@Target`, `@Retention` và `@Inherited` trả lời **ba câu hỏi khác nhau**:
+
+1. Annotation được phép đặt ở đâu?
+2. Annotation được lưu giữ tới giai đoạn nào?
+3. Khi truy vấn annotation của một lớp con, có thể lấy annotation từ lớp cha hay không?
+
+**Chỉ có `@Inherited` là chưa đủ** nếu annotation không có `RUNTIME`. Nếu quên `@Retention`, mặc định là `RetentionPolicy.CLASS`; annotation có thể còn trong tệp `.class` nhưng core reflection không đọc được theo những ví dụ trong bài.
+
+## 3. Ví dụ hoàn chỉnh: truy vấn trực tiếp và truy vấn có kế thừa
+
+Ví dụ dưới đây có thể lưu trong một tệp `AnnotationInheritanceDemo.java` và chạy trên JDK hiện đại:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Inherited;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Inherited
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface ModuleName {
+    String value();
+}
+
+@ModuleName("billing")
+class BaseModule {
+}
+
+class InvoiceModule extends BaseModule {
+}
+
+@ModuleName("invoicing")
+class CustomizedInvoiceModule extends BaseModule {
+}
+
+public class AnnotationInheritanceDemo {
+    public static void main(String[] args) {
+        show("BaseModule", BaseModule.class);
+        show("InvoiceModule", InvoiceModule.class);
+        show("CustomizedInvoiceModule", CustomizedInvoiceModule.class);
     }
 
-    @Inherited
-    @Retention(RetentionPolicy.RUNTIME)
-    @Target({ElementType.TYPE, ElementType.METHOD})
-    @interface Tag {
-        String value();
-    }
+    private static void show(String label, Class<?> type) {
+        ModuleName declared = type.getDeclaredAnnotation(ModuleName.class);
+        ModuleName visible = type.getAnnotation(ModuleName.class);
 
-    @Tag("parent")
-    static class Parent {
-        @Tag("parent-method")
-        public void execute() {
-        }
-    }
+        String declaredValue =
+                declared == null ? "<none>" : declared.value();
+        String visibleValue =
+                visible == null ? "<none>" : visible.value();
 
-    static class Child extends Parent {
-    }
-
-    @Tag("child")
-    static class DirectChild extends Parent {
-        @Override
-        public void execute() {
-        }
-    }
-
-    @Tag("interface")
-    interface Contract {
-    }
-
-    static class Implementation implements Contract {
-    }
-
-    private static String text(Tag tag) {
-        return tag == null ? "<none>" : tag.value();
-    }
-
-    public static void main(String[] args) throws NoSuchMethodException {
-        System.out.println("Child.declared: "
-                + text(Child.class.getDeclaredAnnotation(Tag.class)));
-        System.out.println("Child.lookup: "
-                + text(Child.class.getAnnotation(Tag.class)));
-        System.out.println("Child.present: "
-                + Child.class.isAnnotationPresent(Tag.class));
-        System.out.println("Child.declaredCount: "
-                + Child.class.getDeclaredAnnotations().length);
-        System.out.println("Child.lookupCount: "
-                + Child.class.getAnnotations().length);
-
-        System.out.println("DirectChild.declared: "
-                + text(DirectChild.class.getDeclaredAnnotation(Tag.class)));
-        System.out.println("DirectChild.lookup: "
-                + text(DirectChild.class.getAnnotation(Tag.class)));
-        System.out.println("Implementation.lookup: "
-                + text(Implementation.class.getAnnotation(Tag.class)));
-
-        Method parentMethod = Parent.class.getDeclaredMethod("execute");
-        Method overrideMethod = DirectChild.class.getDeclaredMethod("execute");
-        System.out.println("Parent.execute: "
-                + text(parentMethod.getAnnotation(Tag.class)));
-        System.out.println("DirectChild.execute: "
-                + text(overrideMethod.getAnnotation(Tag.class)));
-
-        Method inheritedMethod = Child.class.getMethod("execute");
-        System.out.println("Child.methodOwner: "
-                + inheritedMethod.getDeclaringClass().getSimpleName());
-        System.out.println("Child.execute via getMethod: "
-                + text(inheritedMethod.getDeclaredAnnotation(Tag.class)));
-
-        try {
-            Child.class.getDeclaredMethod("execute");
-            System.out.println("Child.declaredMethod: found");
-        } catch (NoSuchMethodException ex) {
-            System.out.println("Child.declaredMethod: absent");
-        }
+        System.out.println(label + " declared=" + declaredValue
+                + ", visible=" + visibleValue);
     }
 }
 ```
 
-Biên dịch và chạy tại thư mục chứa tệp, với JDK 17 trở lên:
-
-```shell
-javac --release 17 -encoding UTF-8 -Xlint:all -Werror InheritedAnnotationDemo.java
-java InheritedAnnotationDemo
-```
-
-Stdout chính xác:
+Kết quả:
 
 ```text
-Child.declared: <none>
-Child.lookup: parent
-Child.present: true
-Child.declaredCount: 0
-Child.lookupCount: 1
-DirectChild.declared: child
-DirectChild.lookup: child
-Implementation.lookup: <none>
-Parent.execute: parent-method
-DirectChild.execute: <none>
-Child.methodOwner: Parent
-Child.execute via getMethod: parent-method
-Child.declaredMethod: absent
+BaseModule declared=billing, visible=billing
+InvoiceModule declared=<none>, visible=billing
+CustomizedInvoiceModule declared=invoicing, visible=invoicing
 ```
 
-### `Child` không khai báo annotation nhưng tra cứu vẫn tìm thấy
+Ý nghĩa:
 
-`Child` không có `@Tag` trong khai báo của mình nên kết quả `getDeclaredAnnotation` là `null`, được hàm `text` biểu diễn thành `<none>`. Mảng annotation trực tiếp cũng có độ dài bằng `0`.
+- `BaseModule.class.getDeclaredAnnotation(...)` trả về `@ModuleName("billing")` vì annotation được khai báo ngay trên lớp.
+- `InvoiceModule.class.getDeclaredAnnotation(...)` trả về `null` vì lớp con không khai báo trực tiếp. `getAnnotation(...)` vẫn tìm thấy `@ModuleName("billing")` ở lớp cha nhờ `@Inherited`.
+- `CustomizedInvoiceModule` khai báo `@ModuleName("invoicing")` riêng, nên `getAnnotation(...)` trả về annotation trực tiếp này. Annotation tương ứng từ lớp cha không thay thế cấu hình riêng của lớp con.
 
-`getAnnotation` tìm được `@Tag("parent")` vì `Tag` có `@Inherited` và `Child` chưa khai báo `Tag` riêng. Do đó `isAnnotationPresent` là `true` và mảng `getAnnotations()` có một annotation trong ví dụ này.
+Chú ý: `Class.getDeclaredAnnotation(Class<A>)` được giới thiệu trong **Java 8**. Nếu làm việc với API cũ hơn, có thể duyệt mảng `getDeclaredAnnotations()` để tìm annotation khai báo trực tiếp. Với Java hiện đại, `getDeclaredAnnotation` thường dễ đọc hơn.
 
-Các số đếm chỉ là kết quả của ví dụ cố định. Trong chương trình thật, không dùng độ dài mảng để suy luận có một kiểu annotation cụ thể; hãy truy vấn bằng `Tag.class`.
+## 4. So sánh các API reflection
 
-### `DirectChild` cung cấp giá trị riêng
+`java.lang.Class` triển khai `AnnotatedElement`, cung cấp các phương thức truy vấn annotation. Đối với **lớp** và **annotation không lặp lại**, có thể hiểu:
 
-`DirectChild` tự khai báo `@Tag("child")`, vì vậy cả truy vấn trực tiếp lẫn truy vấn có xét lớp cha đều nhận giá trị `"child"`. Chúng không nhận đồng thời hai giá trị `"child"` và `"parent"` cho một annotation đơn.
+| API | Có thể trả về annotation khai báo trực tiếp? | Có thể thấy `@Inherited` từ lớp cha? | Không tìm thấy |
+| --- | --- | --- | --- |
+| `type.getDeclaredAnnotation(A.class)` | Có | Không | `null` |
+| `type.getAnnotation(A.class)` | Có | Có | `null` |
+| `type.isAnnotationPresent(A.class)` | Có | Có | `false` |
+| `type.getDeclaredAnnotations()` | Có (mảng các annotation trực tiếp) | Không | Mảng rỗng |
+| `type.getAnnotations()` | Có | Có (các annotation thừa kế theo quy tắc `@Inherited`) | Mảng rỗng |
+| `type.getDeclaredAnnotationsByType(A.class)` | Có, bao gồm các annotation lặp lại theo cơ chế `@Repeatable` | Không | Mảng rỗng |
+| `type.getAnnotationsByType(A.class)` | Có, bao gồm các annotation lặp lại theo cơ chế `@Repeatable` | Có trong điều kiện kế thừa tương ứng | Mảng rỗng |
 
-Đây là ưu tiên của lần khai báo tại lớp con. Nó không sửa annotation của `Parent`, không hợp nhất các phần tử trong hai annotation và không thay đổi kết quả khi truy vấn riêng `Parent.class`.
+Hai phương thức `getDeclaredAnnotation` và `getDeclaredAnnotationsByType`, cùng `getAnnotationsByType`, có từ **Java 8**. Các phương thức dạng `ByType` còn xử lý **repeatable annotations**; trường hợp lặp có quy tắc về container annotation, không nên suy ra mọi kết quả chỉ từ các hàng đơn giản của bảng.
 
-Nếu annotation có nhiều phần tử hoặc có giá trị mặc định, một annotation trực tiếp trên lớp con vẫn là annotation riêng. Không giả định rằng các phần tử không viết ở lớp con được lấy từ annotation của lớp cha; chúng dùng quy tắc giá trị mặc định của chính kiểu annotation.
+### `isAnnotationPresent` có nghĩa gì?
 
-### Interface không cung cấp annotation cho lớp triển khai
+```java
+boolean visible = InvoiceModule.class
+        .isAnnotationPresent(ModuleName.class); // true
 
-`Contract` trực tiếp có `@Tag("interface")`. Tuy nhiên, `Implementation` chỉ `implements Contract`, nên `Implementation.class.getAnnotation(Tag.class)` trả `null`.
+boolean directlyDeclared = InvoiceModule.class
+        .getDeclaredAnnotation(ModuleName.class) != null; // false
+```
 
-Nếu muốn lấy annotation trên `Contract`, phải khảo sát `Contract.class` hoặc xây dựng quy tắc duyệt interface riêng. Một framework có thể tự làm việc đó; kết quả của framework không nên được đồng nhất với quy tắc mặc định của `Class.getAnnotation()`.
+`isAnnotationPresent` tương đương về ý nghĩa với kiểm tra `getAnnotation(...) != null` trong trường hợp thông thường. Vì vậy, **“present” không có nghĩa “được khai báo ngay trên lớp này”**.
 
-## Điểm dễ nhầm: kế thừa phương thức khác kế thừa annotation
+Khi mã nghiệp vụ cần phân biệt hai trường hợp, đừng chỉ dùng `isAnnotationPresent`:
 
-`DirectChild` khai báo lại `execute()`. Phương thức mới có `@Override` nhưng không có `@Tag`; truy vấn annotation của chính phương thức mới trả `null`. `@Inherited` trên `Tag` không chuyển annotation từ phương thức cha sang phương thức ghi đè.
+```java
+static boolean declaresOwnModuleName(Class<?> type) {
+    return type.getDeclaredAnnotation(ModuleName.class) != null;
+}
 
-`Child` lại không khai báo `execute()`. Khi gọi `Child.class.getMethod("execute")`, reflection tìm được phương thức công khai được thừa hưởng từ `Parent`. Đối tượng `Method` trả về mô tả **khai báo ở `Parent`**, vì vậy đọc annotation trên đối tượng đó nhận `"parent-method"`.
+static boolean hasEffectiveModuleName(Class<?> type) {
+    return type.getAnnotation(ModuleName.class) != null;
+}
+```
 
-Hai kết quả không mâu thuẫn: một bên đang đọc phương thức mới ở lớp con; bên kia đang đọc phương thức thật sự được khai báo ở lớp cha. `getDeclaringClass()` cho biết nguồn khai báo mà đối tượng `Method` mô tả. Xem [`Method.getDeclaringClass()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html#getDeclaringClass()).
+Hai hàm mô tả hai ý nghĩa khác nhau; không nên đặt tên chung chung như `hasAnnotation` khi chính sách phụ thuộc vào việc annotation trực tiếp hay được kế thừa.
 
-`getDeclaredMethod("execute")` trên `Child` thất bại vì nó chỉ tìm phương thức được khai báo tại lớp này. Trong khi đó, `getMethod` tìm phương thức công khai theo quy tắc có xét những phương thức được thừa hưởng. Xem [các API tìm phương thức của `Class`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#getMethod(java.lang.String,java.lang.Class...)).
+## 5. Chỉ `@Inherited` mới bật kế thừa annotation trên lớp
 
-Một tên phương thức giống nhau chưa đủ để xác định hai truy vấn đang đọc cùng khai báo. Với phương thức có tham số, cần cung cấp cả các kiểu tham số khi gọi API tìm phương thức.
+Không phải annotation nào cũng được reflection tìm ở lớp cha. Xét kiểu annotation **không có** `@Inherited`:
 
-## Chọn quy tắc cho bộ đọc metadata
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 
-Giả sử bộ đọc cần xác định nhãn áp dụng cho một lớp được người dùng đăng ký:
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface LocalRegistration {
+}
 
-- Nếu chỉ chấp nhận cấu hình do lớp đó tự khai báo, dùng `getDeclaredAnnotation` và xử lý trường hợp `null`.
-- Nếu muốn lớp con nhận cấu hình chung từ lớp cha, thiết kế annotation có `@Inherited` rồi dùng `getAnnotation`.
-- Nếu cần duyệt cả interface hoặc phương thức ghi đè, phải định nghĩa thuật toán riêng: xét đâu trước, xử lý nhiều nguồn thế nào và có hợp nhất giá trị hay không.
+@LocalRegistration
+class RegisteredParent {
+}
 
-Không âm thầm bổ sung việc duyệt interface chỉ để làm một truy vấn trả về kết quả. Hai interface có thể công bố hai giá trị khác nhau; lựa chọn ưu tiên là quy tắc của ứng dụng, không được giải quyết bởi `@Inherited`.
+class UnregisteredChild extends RegisteredParent {
+}
+```
 
-Tương tự, khi kiểm tra liệu lớp con có tự thay đổi cấu hình, `getAnnotation` có thể cho một kết quả tìm từ lớp cha. `getDeclaredAnnotation` mới trả lời trực tiếp câu hỏi về khai báo riêng của lớp con.
+Kết quả:
 
-## Phân biệt với annotation lặp
+```java
+System.out.println(
+        RegisteredParent.class.isAnnotationPresent(LocalRegistration.class)
+); // true
 
-Ví dụ dùng annotation đơn nên trực tiếp và kế thừa đủ để giải thích kết quả. Với kiểu annotation hỗ trợ `@Repeatable`, nhiều lần sử dụng có thể được lưu trong annotation chứa; cần xem `getDeclaredAnnotationsByType` và `getAnnotationsByType` khi muốn đọc từng lần lặp.
+System.out.println(
+        UnregisteredChild.class.isAnnotationPresent(LocalRegistration.class)
+); // false
+```
 
-Không dùng bài này để kết luận rằng `getDeclaredAnnotation` sẽ tự mở annotation chứa và trả về một phần tử bất kỳ. Chọn API theo mô hình annotation thực tế; bảng phân loại đầy đủ nằm trong [tài liệu `AnnotatedElement`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedElement.html).
+Ngay cả khi `UnregisteredChild extends RegisteredParent`, annotation này không được báo là hiện diện trên lớp con, vì kiểu `LocalRegistration` không có `@Inherited`.
 
-## Thực hành đối chiếu
+Đây thường là lựa chọn hợp lý cho các annotation có ý nghĩa **đăng ký chính lớp được đánh dấu**, chẳng hạn mỗi lớp phải khai báo rõ ràng việc tham gia một cơ chế xử lý. Ngược lại, annotation mô tả một đặc điểm chung của **cả họ lớp** có thể phù hợp với `@Inherited` nếu không có yêu cầu khai báo riêng.
 
-Thay đổi từng điểm riêng trên bản sao ví dụ, rồi biên dịch lại:
+## 6. Lớp cha nhiều cấp và khai báo lại trên lớp con
 
-1. Bỏ `@Inherited` khỏi khai báo `Tag`. `Child.lookup` trở thành `<none>`, `Child.present` thành `false` và `Child.lookupCount` thành `0`; `DirectChild` vẫn đọc được `"child"` vì annotation này là trực tiếp.
-2. Khôi phục `@Inherited`, bỏ `@Tag("child")` trên `DirectChild`. Truy vấn trực tiếp lớp này trả `null`, còn `getAnnotation` trả `"parent"`. Annotation của phương thức ghi đè vẫn không tự xuất hiện.
-3. Thêm `@Tag("child-method")` vào phương thức `execute()` của `DirectChild`. Truy vấn phương thức đó nhận `"child-method"`; annotation ở phương thức `Parent.execute()` vẫn là `"parent-method"`.
-4. Giữ nguyên ví dụ và thêm dòng in `Contract.class.getDeclaredAnnotation(Tag.class).value()`. Nó in `interface`, trong khi truy vấn lớp `Implementation` vẫn trả `null`.
+`@Inherited` cho phép reflection đi dọc **chuỗi các superclass**, không chỉ một lớp cha trực tiếp:
 
-Khi giải thích một kết quả reflection, hãy luôn chỉ ra ba thông tin: đối tượng đang được truy vấn, nơi khai báo thật sự và API có xét kế thừa hay chỉ đọc trực tiếp.
+```java
+@ModuleName("base")
+class RootModule {
+}
+
+class IntermediateModule extends RootModule {
+}
+
+class LeafModule extends IntermediateModule {
+}
+```
+
+```java
+System.out.println(
+        LeafModule.class.getAnnotation(ModuleName.class).value()
+); // base
+
+System.out.println(
+        LeafModule.class.getDeclaredAnnotation(ModuleName.class)
+); // null
+```
+
+Khi một lớp ở giữa chuỗi khai báo lại annotation cùng kiểu, lớp con sẽ nhìn thấy khai báo **gần nhất**:
+
+```java
+@ModuleName("base")
+class Root {
+}
+
+@ModuleName("middle")
+class Middle extends Root {
+}
+
+class Leaf extends Middle {
+}
+
+System.out.println(
+        Leaf.class.getAnnotation(ModuleName.class).value()
+); // middle
+```
+
+Các lệnh gọi `System.out.println(...)` này cần nằm trong phương thức hoặc khối hợp lệ của một lớp Java. Các khai báo enum/annotation/lớp trong các ví dụ là độc lập về ý tưởng và có thể gộp vào tệp demo khi đặt đúng vị trí.
+
+**Nguyên tắc:** annotation trực tiếp trên lớp đang hỏi được ưu tiên; nếu không có, reflection mới xét những superclass theo quy tắc `@Inherited`. Việc truy vấn không làm thay đổi tệp `.class` của lớp con.
+
+## 7. `@Inherited` không áp dụng cho interface
+
+Một hiểu lầm phổ biến là interface được annotate thì các lớp triển khai interface sẽ tự nhìn thấy annotation đó nhờ `@Inherited`. **Điều này không đúng với cơ chế reflection chuẩn của Java.**
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Inherited;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Inherited
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface ApiContract {
+}
+
+@ApiContract
+interface PaymentGateway {
+}
+
+class BankGateway implements PaymentGateway {
+}
+```
+
+Quan sát:
+
+```java
+System.out.println(
+        PaymentGateway.class.isAnnotationPresent(ApiContract.class)
+); // true
+
+System.out.println(
+        BankGateway.class.isAnnotationPresent(ApiContract.class)
+); // false
+```
+
+`BankGateway` **implements** `PaymentGateway`, nhưng `@Inherited` chỉ điều khiển tra cứu dọc **quan hệ kế thừa superclass của lớp**, không đi theo quan hệ implement interface. Ngay cả một interface con `extends PaymentGateway` cũng không tự kế thừa annotation theo `@Inherited`.
+
+Một số framework có **quy tắc tìm annotation riêng** và có thể cố ý quét cả interface. Khi làm việc với framework, phải dựa vào hợp đồng của framework đó; không được đồng nhất nó với hành vi `Class.getAnnotation` của Java.
+
+## 8. `@Inherited` không làm annotation của phương thức được kế thừa
+
+`@Inherited` chỉ có tác dụng đặc biệt khi truy vấn **annotation trên khai báo class**. Nó không khiến một phương thức override tự có annotation của phương thức bị override.
+
+Ví dụ:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Inherited;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Inherited
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface AuditedAction {
+}
+
+class BaseHandler {
+    @AuditedAction
+    public void handle() {
+    }
+}
+
+class OverrideHandler extends BaseHandler {
+    @Override
+    public void handle() {
+    }
+}
+```
+
+Kiểm tra:
+
+```java
+import java.lang.reflect.Method;
+
+Method parentMethod = BaseHandler.class.getMethod("handle");
+Method childMethod = OverrideHandler.class.getMethod("handle");
+
+System.out.println(
+        parentMethod.isAnnotationPresent(AuditedAction.class)
+); // true
+
+System.out.println(
+        childMethod.isAnnotationPresent(AuditedAction.class)
+); // false
+```
+
+`OverrideHandler.handle()` là **một khai báo phương thức khác**; `@Inherited` không sao chép `@AuditedAction` vào nó. Nếu hệ thống cần tính metadata của các phương thức bị override, phải chủ động duyệt các phương thức liên quan trong chuỗi lớp cha, áp dụng quy tắc ưu tiên của chính hệ thống.
+
+### Một điểm dễ gây nhầm với `getMethod`
+
+Nếu lớp con **không override** phương thức:
+
+```java
+class PlainHandler extends BaseHandler {
+}
+
+Method method = PlainHandler.class.getMethod("handle");
+System.out.println(method.getDeclaringClass() == BaseHandler.class); // true
+System.out.println(method.isAnnotationPresent(AuditedAction.class)); // true
+```
+
+Ở đây `getMethod("handle")` tìm thấy **phương thức public được kế thừa và khai báo trong `BaseHandler`**. Do `Method` trả về thực chất mô tả phương thức của lớp cha, nó vẫn có `@AuditedAction`. Kết quả **không chứng minh** annotation của phương thức đã được `@Inherited` truyền sang một khai báo mới ở lớp con.
+
+Nếu cần kiểm tra chỉ những phương thức do lớp con **khai báo**, dùng `getDeclaredMethod(...)` và xử lý `NoSuchMethodException` nếu không có.
+
+## 9. `getAnnotations` và `getDeclaredAnnotations` có thể cho kết quả khác nhau
+
+Giả sử một lớp con có thêm annotation của riêng mình:
+
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface InternalOnly {
+}
+
+@ModuleName("base")
+class ParentComponent {
+}
+
+@InternalOnly
+class ChildComponent extends ParentComponent {
+}
+```
+
+`ChildComponent.class.getDeclaredAnnotations()` chỉ bao gồm `@InternalOnly`. Trong khi đó, `ChildComponent.class.getAnnotations()` có thể trả về cả `@InternalOnly` **và** `@ModuleName("base")` do `@ModuleName` có `@Inherited`.
+
+Để quan sát theo từng kiểu, có thể viết:
+
+```java
+Class<?> type = ChildComponent.class;
+
+System.out.println(
+        type.getDeclaredAnnotation(InternalOnly.class) != null
+); // true
+
+System.out.println(
+        type.getDeclaredAnnotation(ModuleName.class) != null
+); // false
+
+System.out.println(
+        type.getAnnotation(ModuleName.class) != null
+); // true
+```
+
+**Đừng dựa vào thứ tự các phần tử** trong mảng trả về từ `getAnnotations()` hay `getDeclaredAnnotations()`. Nếu cần tìm annotation cụ thể, hãy truy vấn theo **kiểu annotation**, hoặc duyệt mảng và kiểm tra `annotation.annotationType()`.
+
+### Phân biệt truy vấn theo phần tử
+
+Các API như `getAnnotation` xuất hiện trên nhiều loại `AnnotatedElement`, nhưng quy tắc kế thừa được mô tả trong bài áp dụng cho **annotation trên class**:
+
+| Đối tượng được truy vấn | Dùng khi cần metadata của | `@Inherited` tự động tìm ở lớp cha? |
+| --- | --- | --- |
+| `Class<?>` | Khai báo lớp | Có, nếu kiểu annotation được đánh dấu `@Inherited` và đủ điều kiện |
+| `Method` | Một khai báo phương thức cụ thể | Không |
+| `Field` | Một khai báo trường cụ thể | Không |
+| `Constructor<?>` | Một khai báo constructor | Không |
+| `Parameter` (Java 8+) | Một khai báo tham số được phản chiếu | Không |
+
+Ngoài ra, `@Inherited` không thay thế cơ chế phản chiếu các **type-use annotations**, repeatable annotations hoặc quy tắc riêng của framework. Phải chọn API phù hợp với đúng vị trí annotation được khai báo.
+
+## 10. Ghi chú về repeatable annotations từ Java 8
+
+Java 8 hỗ trợ `@Repeatable`, cho phép gắn nhiều annotation cùng kiểu lên một khai báo. Reflection từ Java 8 có thêm:
+
+```java
+type.getAnnotationsByType(Label.class);
+type.getDeclaredAnnotationsByType(Label.class);
+```
+
+Các API này biết cách lấy nhiều annotation thông qua **container annotation** của `@Repeatable`. Vì vậy, chúng khác `getAnnotation`/`getDeclaredAnnotation` khi có nhiều lần khai báo cùng kiểu.
+
+Khi một loại annotation vừa `@Repeatable` vừa `@Inherited`, cần hiểu thêm quy tắc container và việc một lớp khai báo annotation trực tiếp có thể ảnh hưởng đến tìm kiếm ở superclass. Không nên chỉ cộng tất cả annotation của lớp cha vào lớp con một cách thủ công rồi gọi đó là ngữ nghĩa `@Inherited`.
+
+Với các marker **không lặp lại**, bảng ở phần 4 và những ví dụ `@ModuleName` là cơ sở rõ ràng nhất. Nếu triển khai metadata framework có repeatable annotations, cần dựa vào API `...ByType` và kiểm thử đúng trường hợp có container, khai báo trực tiếp và lớp cha.
+
+## 11. Ứng dụng thực tế và lưu ý thiết kế
+
+### 11.1. Khi nào nên dùng `@Inherited`?
+
+`@Inherited` phù hợp nếu một annotation mô tả **đặc điểm mặc định của cả họ lớp** và cho phép lớp con kế thừa cấu hình khi chưa khai báo gì khác.
+
+Ví dụ một hệ thống có thể dùng `@ModuleName` làm nhãn nhóm mặc định cho các lớp con:
+
+```java
+static String effectiveModuleName(Class<?> type) {
+    ModuleName annotation = type.getAnnotation(ModuleName.class);
+    return annotation == null ? "unknown" : annotation.value();
+}
+```
+
+Đối với thành phần phải **đăng ký độc lập**, cần kiểm tra annotation khai báo trực tiếp:
+
+```java
+static boolean hasOwnRegistration(Class<?> type) {
+    return type.getDeclaredAnnotation(ModuleName.class) != null;
+}
+```
+
+Hai quy tắc này có mục đích khác nhau. Người thiết kế API nên ghi rõ hợp đồng: “cấu hình có thể kế thừa” hay “mỗi lớp phải khai báo trực tiếp”.
+
+### 11.2. Thận trọng khi annotation liên quan đến bảo mật
+
+Annotation dùng để mô tả quyền truy cập, điều kiện kiểm tra hoặc vai trò cần cân nhắc kỹ trước khi gắn `@Inherited`. Một lớp con mới có thể bất ngờ **thừa hưởng metadata** từ lớp cha dù tác giả lớp con không khai báo tường minh.
+
+Điều đó không có nghĩa `@Inherited` tự động cấp quyền: annotation chỉ là metadata. Việc cấp hoặc từ chối quyền vẫn phụ thuộc vào code/framework diễn giải annotation, cấu hình, danh tính người dùng và tài nguyên được yêu cầu. Hệ thống bảo mật phải quyết định rõ **có chấp nhận kế thừa chính sách hay không**, kiểm tra tại nơi thực thi và có test cho lớp con mới.
+
+### 11.3. Khác biệt giữa Java reflection và framework scanning
+
+Một framework có thể triển khai cơ chế quét riêng: đọc annotation trên interface, trên phương thức bị override, trên superclass hoặc annotation tổng hợp (meta-annotation). Điều đó có thể mở rộng hành vi so với `Class.getAnnotation` và `Method.getAnnotation` của JDK.
+
+Khi một annotation “được nhìn thấy” trong framework, cần biết framework đã dùng **quy tắc quét nào**. Không thể chỉ dựa vào `@Inherited` để suy ra kết quả của mọi thư viện.
+
+### 11.4. Tránh hiểu nhầm khi kế thừa trong source code và class file
+
+Một annotation kế thừa theo reflection không trở thành annotation **khai báo trực tiếp** trên lớp con. Khi dùng công cụ xem class file như `javap -v`, annotation trực tiếp của lớp cha nằm ở class file lớp cha; không có bảo đảm rằng metadata đó được sao chép thành annotation trực tiếp trong class file lớp con.
+
+Vì vậy, nếu một công cụ chỉ đọc `Child.class` mà không duyệt superclass, nó có thể không tìm thấy annotation vốn được `Class.getAnnotation` trả về trong quá trình chạy.
+
+## 12. Bài tập thực hành
+
+### Bài 1 — Trực tiếp hay kế thừa?
+
+Cho:
+
+```java
+@ModuleName("root")
+class Parent {
+}
+
+class Child extends Parent {
+}
+
+@ModuleName("child")
+class ChildOverride extends Parent {
+}
+```
+
+Dự đoán:
+
+```java
+Parent.class.getDeclaredAnnotation(ModuleName.class) != null
+Child.class.getDeclaredAnnotation(ModuleName.class) != null
+Child.class.getAnnotation(ModuleName.class).value()
+ChildOverride.class.getAnnotation(ModuleName.class).value()
+```
+
+**Đáp án:** lần lượt là `true`, `false`, `"root"`, `"child"`. Annotation khai báo trên lớp con được ưu tiên khi truy vấn annotation cùng kiểu.
+
+### Bài 2 — Bỏ `@Inherited` sẽ thay đổi gì?
+
+Giả sử xóa `@Inherited` khỏi kiểu annotation `ModuleName`, vẫn giữ `@Retention(RUNTIME)`, rồi biên dịch lại các lớp.
+
+**Hỏi:** `Child.class.getAnnotation(ModuleName.class)` là gì?
+
+**Đáp án:** `null`, vì `Child` không khai báo trực tiếp annotation và kiểu annotation không bật ngữ nghĩa kế thừa cho reflection. `Parent.class.getAnnotation(ModuleName.class)` vẫn đọc được annotation trực tiếp của `Parent`.
+
+### Bài 3 — Interface và method
+
+`@ApiContract` được đặt trên interface `PaymentGateway` và có `@Inherited`. `@AuditedAction` đặt trên `BaseHandler.handle()` cũng có `@Inherited`.
+
+**Hỏi:** vì sao `BankGateway.class.isAnnotationPresent(ApiContract.class)` và `OverrideHandler.class.getMethod("handle").isAnnotationPresent(AuditedAction.class)` đều là `false`?
+
+**Đáp án:** `@Inherited` không đi qua quan hệ `implements` của interface và không truyền annotation sang khai báo phương thức override. Trường hợp `PlainHandler` không override có thể cho kết quả khác vì `getMethod` trả về chính phương thức khai báo ở lớp cha.
+
+### Bài 4 — Chọn API phù hợp
+
+Một công cụ cần:
+
+1. Biết lớp có **tự khai báo** annotation `@ModuleName` không.
+2. Lấy tên module **hiệu lực** cho lớp, cho phép kế thừa từ superclass.
+3. Chỉ lấy các annotation **khai báo trực tiếp** để hiển thị trong công cụ tài liệu.
+
+**Đáp án:** (1) `getDeclaredAnnotation(ModuleName.class) != null`; (2) `getAnnotation(ModuleName.class)` rồi đọc `value()` nếu khác `null`; (3) `getDeclaredAnnotations()`.
+
+## Ghi nhớ
+
+- **Khai báo trực tiếp** là annotation viết trên chính phần tử đang xét; **được kế thừa** là annotation được API reflection tìm thấy từ superclass theo quy tắc `@Inherited`.
+- `getDeclaredAnnotation` và `getDeclaredAnnotations` chỉ quan sát metadata trực tiếp; `getAnnotation`, `isAnnotationPresent` và `getAnnotations` có thể thấy annotation kế thừa trên **class**.
+- `@Inherited` yêu cầu annotation có thể nhìn thấy tại runtime khi sử dụng core reflection; nó **không** áp dụng cho interface hoặc annotation của phương thức override.
+- Lớp con khai báo annotation cùng kiểu sẽ dùng annotation trực tiếp của mình khi gọi `getAnnotation`.
+- Reflection API thông thường và cơ chế quét annotation của framework có thể cho kết quả khác nhau; luôn kiểm tra hợp đồng của consumer.
+- Khi metadata liên quan đến phân quyền, cấu hình quan trọng hoặc đăng ký thành phần, cần quyết định tường minh có cho phép kế thừa hay yêu cầu khai báo trên từng lớp.

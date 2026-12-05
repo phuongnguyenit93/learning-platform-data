@@ -1,319 +1,547 @@
-# Chia sẻ EnumSet, EnumMap giữa các luồng một cách an toàn
+# Chia sẻ `EnumSet` và `EnumMap` giữa các luồng một cách an toàn
 
-## 1. Chuyên dụng cho enum không đồng nghĩa an toàn luồng
+`EnumSet<E>` và `EnumMap<K, V>` là hai cấu trúc dữ liệu chuyên dụng cho kiểu `enum`. `EnumSet` lưu một tập các hằng enum; `EnumMap` ánh xạ từng hằng enum sang một giá trị. Chúng gọn, dễ dùng và phù hợp với các tập trạng thái, quyền hạn, loại sự kiện hoặc cấu hình có số lựa chọn cố định. Tuy nhiên, **cả `EnumSet` lẫn `EnumMap` đều không tự bảo đảm an toàn khi nhiều luồng đồng thời thay đổi cùng một đối tượng**.
 
-`EnumSet` và `EnumMap` có biểu diễn chuyên dụng và kiểm tra kiểu tốt cho miền enum, nhưng bản thân chúng **không tự đồng bộ hóa**. Nếu nhiều luồng truy cập cùng một đối tượng và có luồng sửa, cần một giao thức truy cập phù hợp.
+Trong chương **EnumSet và EnumMap** của module `JAVA_VERSION_JAVA5`, bài học này tập trung vào những cách chia sẻ dữ liệu vẫn có ý nghĩa trong Java hiện đại: **khởi tạo một lần rồi công bố an toàn, đồng bộ hóa truy cập, sử dụng bản chụp bất biến và cập nhật nguyên tử**. Các cách này dựa trên Java Collections, `java.util.concurrent` và các nguyên tắc Java Memory Model, đều còn áp dụng hiện nay.
 
-Không nên suy ra an toàn luồng từ những đặc điểm sau:
+## 1. Vì sao cần quan tâm đến an toàn luồng?
 
-- Các phần tử hoặc khóa là hằng enum.
-- Trường giữ collection được khai báo `final`.
-- Iterator không ném `ConcurrentModificationException`.
-- Một phương thức có tên như `putIfAbsent`, `merge` hoặc `computeIfAbsent`.
-
-`final` có thể ngăn gán lại trường tham chiếu, nhưng không khóa những thao tác trên đối tượng mà trường đó dẫn tới. Iterator nhất quán yếu không bảo đảm một ảnh chụp nguyên tử hay quyền sửa đồng thời tùy ý.
-
-Tài liệu [EnumSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumSet.html) và [EnumMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumMap.html) đều nêu yêu cầu đồng bộ hóa bên ngoài khi có truy cập cùng lúc với sửa đổi.
-
-## 2. Cần bảo vệ cả thao tác và quan hệ dữ liệu
-
-Một bộ đếm theo enum có thể chứa thao tác đọc-sửa-ghi:
+Xét tập tính năng được chia sẻ giữa các request:
 
 ```java
-int oldCount = counts.getOrDefault(event, 0);
-counts.put(event, oldCount + 1);
+enum Feature {
+    SEARCH, DOWNLOAD, EXPORT, ADMIN
+}
+
+EnumSet<Feature> enabled = EnumSet.of(Feature.SEARCH);
 ```
 
-Nếu hai luồng cùng đọc 10 rồi cùng ghi 11, một cập nhật bị mất. Việc từng lời gọi nhìn ngắn hoặc wrapper `Integer` bất biến không làm cả chuỗi trở thành nguyên tử.
+Nếu một luồng gọi `enabled.add(Feature.EXPORT)` trong lúc luồng khác gọi `enabled.remove(Feature.SEARCH)` hoặc duyệt tập này, các thao tác có thể xen kẽ nhau mà không có cơ chế phối hợp. Với `EnumMap`, tình huống tương tự xuất hiện khi một luồng thay đổi giá trị còn luồng khác đọc hoặc lặp qua các entry.
 
-Cũng có thể có quan hệ giữa hai cấu trúc. Ví dụ một sự kiện đã được ghi nhận phải có mặt trong `active` và có số đếm dương trong `counts`. Nếu chỉ khóa từng collection riêng khi sửa hoặc đọc, người đọc có thể nhìn thấy trạng thái ở giữa hai cập nhật.
+Có **ba yêu cầu khác nhau** cần phân biệt:
 
-Trước khi chọn công cụ, cần xác định:
+1. **An toàn khi cập nhật:** tránh data race và trạng thái bị mất hoặc sai do thao tác đồng thời.
+2. **Công bố an toàn:** bảo đảm luồng khác nhìn thấy đối tượng đã khởi tạo đầy đủ và các bản cập nhật được công bố hợp lệ theo Java Memory Model.
+3. **Tính nhất quán của một chuỗi thao tác:** ví dụ "nếu đã có quyền READ thì thêm quyền EXPORT" hoặc "đọc rồi tăng bộ đếm" cần xét như **một giao dịch logic**, không chỉ đồng bộ hóa từng lệnh đơn lẻ.
 
-1. Luồng nào có quyền sửa?
-2. Các lần đọc cần nhìn thấy dữ liệu mới ở mức nào?
-3. Những thao tác nào phải là một khối không bị chen ngang?
-4. Có quan hệ cần giữ nhất quán giữa nhiều collection không?
-5. Kết quả đưa ra ngoài là dữ liệu sống hay một ảnh chụp độc lập?
-
-An toàn luồng không chỉ là tránh ngoại lệ; nó còn gồm khả năng nhìn thấy cập nhật và tính đúng của các quan hệ dữ liệu.
-
-## 3. Cách rõ ràng: một khóa riêng bao toàn bộ trạng thái liên quan
-
-Một lớp đóng gói có thể giữ một đối tượng khóa riêng, rồi dùng cùng khóa đó cho mọi lần đọc/sửa của trạng thái được bảo vệ.
+Ví dụ phép tăng sau đây **không an toàn** khi dùng chung một `EnumMap` mà không đồng bộ:
 
 ```java
-private final Object monitor = new Object();
-private final EnumSet<Event> active = EnumSet.noneOf(Event.class);
-private final EnumMap<Event, Integer> counts = new EnumMap<>(Event.class);
+enum EventType {
+    LOGIN, LOGOUT
+}
+
+EnumMap<EventType, Integer> counts = new EnumMap<>(EventType.class);
+counts.put(EventType.LOGIN, 0);
+
+// Hai luồng cùng thực hiện:
+int oldValue = counts.get(EventType.LOGIN);
+counts.put(EventType.LOGIN, oldValue + 1);
 ```
 
-Đây là đoạn trường trong lớp `SharedState` ở chương trình đầy đủ. Các thao tác công khai không trả collection đang sống ra ngoài; chúng thực hiện cập nhật hoặc tạo ảnh chụp trong vùng `synchronized (monitor)`.
+Hai luồng có thể đều đọc `0` và đều ghi `1`, dù đáng lẽ kết quả sau hai lần tăng là `2`. Đây là lỗi **lost update**. Sự cố không được giải quyết bằng cách chọn enum làm khóa; `EnumMap` chỉ tối ưu cho kiểu khóa đó, chứ không trở thành concurrent map.
 
-Cùng một khóa giúp đạt hai mục tiêu: chỉ một luồng thực hiện vùng được bảo vệ tại một thời điểm, và những lần mở khóa/khóa phù hợp tạo quan hệ nhìn thấy dữ liệu theo mô hình bộ nhớ Java.
+### Hành vi iterator không phải cơ chế đồng bộ
 
-Quy tắc mở khóa trước các lần khóa sau trên cùng monitor thuộc [JLS §17.4.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5). Chỉ khóa bên ghi nhưng bên đọc truy cập trực tiếp không tuân theo cùng giao thức là không đủ.
+Iterator của `EnumSet` và `EnumMap` có tính chất *weakly consistent*: chúng không ném `ConcurrentModificationException` để báo sửa đổi đồng thời và có thể phản ánh hoặc bỏ qua những thay đổi trong lúc duyệt. Điều này **không có nghĩa** toàn bộ các thao tác đồng thời trên chúng an toàn, cũng không bảo đảm iterator nhìn thấy một ảnh chụp nhất quán. Muốn có kết quả xác định, hãy chọn một chiến lược đồng bộ hóa hoặc snapshot rõ ràng.
 
-### Không để tham chiếu đang sống thoát ra ngoài
+## 2. Chọn chiến lược theo cách sử dụng
 
-Nếu một getter trả thẳng `active`, `counts`, `keySet()` hoặc một view thay đổi được, người gọi có thể vượt qua khóa của lớp. Khi đó lời hứa “mọi truy cập đi qua monitor” không còn đúng.
+| Tình huống | Cách làm phù hợp | Điểm cần nhớ |
+| --- | --- | --- |
+| Mỗi luồng có tập/bản đồ riêng | Tạo `EnumSet`/`EnumMap` cục bộ | Không cần chia sẻ hoặc khóa |
+| Tạo một lần, nhiều luồng chỉ đọc | Bản sao riêng + `Collections.unmodifiableSet/Map` + công bố an toàn | Không được giữ tham chiếu có thể sửa tới dữ liệu bên trong |
+| Đọc và ghi chung, số thao tác vừa phải | `Collections.synchronizedSet/Map` | Phải khóa ngoài cho thao tác gồm nhiều bước và khi duyệt |
+| Nhiều luồng đọc, ít lần cập nhật cấu hình | Snapshot bất biến + `AtomicReference` | Mỗi lần ghi tạo bản sao, cập nhật nguyên tử bằng CAS |
+| Cập nhật nhiều, cần thao tác theo khóa đồng thời | `ConcurrentHashMap` hoặc cấu trúc concurrent phù hợp | Không còn đặc tính lưu trữ và thứ tự duyệt chuyên dụng của `EnumMap` |
+| Hai cấu trúc phải thay đổi như một đơn vị | Một khóa chung bảo vệ cả hai, hoặc một snapshot chung | Không thể bảo đảm bất biến liên cấu trúc bằng hai khóa độc lập |
 
-Muốn xử lý lâu hoặc gọi mã bên ngoài, thường nên tạo ảnh chụp dưới khóa rồi thả khóa trước khi xử lý ảnh chụp. Không giữ khóa trong lúc thực hiện tác vụ chậm không cần thiết hoặc gọi callback tùy ý có thể khóa ngược trở lại.
+Chiến lược nên dựa vào **tần suất đọc/ghi** và mức nhất quán nghiệp vụ yêu cầu. Việc một collection chứa enum không thay thế cho quyết định thiết kế về đồng thời.
 
-## 4. Ảnh chụp cần được sao chép và công bố đúng
+## 3. Trường hợp chỉ đọc: tạo bản sao, bọc bất biến và công bố an toàn
 
-`Collections.unmodifiableSet(active)` chỉ tạo một view không cho người nhận sửa qua view đó; nếu lớp vẫn sửa `active`, view vẫn dựa trên đối tượng đang sống. Nó chưa phải ảnh chụp độc lập.
-
-Để tạo ảnh chụp ổn định:
-
-1. Giữ khóa bảo vệ nguồn trong lúc đọc/sao chép.
-2. Tạo các tập/map độc lập.
-3. Nếu không muốn người nhận sửa ảnh chụp, bọc bản sao không cho sửa.
-4. Không giữ một alias khác để tiếp tục sửa những bản sao đã công bố.
-5. Bảo đảm các đối tượng giá trị có chính sách bất biến hoặc đồng bộ hóa phù hợp.
-
-Với enum không có trạng thái sửa đổi và giá trị `Integer` trong ví dụ, các phần tử/giá trị không đưa thêm trạng thái sửa đổi được vào ảnh chụp. Nếu giá trị là `List`, sao chép `EnumMap` chỉ sao chép tham chiếu tới danh sách; cần xử lý sâu hơn theo mô hình dữ liệu.
-
-Ảnh chụp của hai cấu trúc liên quan phải được lấy trong cùng vùng khóa nếu cần một trạng thái thống nhất. Hai bản sao được lấy riêng ở hai thời điểm có thể không thuộc cùng một lần quan sát.
-
-## 5. Chương trình nhiều luồng chạy đầy đủ
-
-Lưu thành `SharedEnumCollectionsDemo.java`. `Snapshot` là một record của Java 17 dùng để mang dữ liệu; constructor của nó tạo bản sao và bọc không cho sửa. Record tự nó không làm collection bất biến.
+Đây là trường hợp đơn giản nhất. Nếu danh sách quyền hoặc bảng cấu hình cố định sau khi khởi tạo, hãy xây dựng chúng ở một nơi, không để lộ collection gốc có thể sửa và chia sẻ dưới dạng dữ liệu chỉ đọc.
 
 ```java
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
-public class SharedEnumCollectionsDemo {
-    enum Event {
-        ALPHA, BETA
+public final class FeatureCatalog {
+    public enum Feature {
+        SEARCH, DOWNLOAD, EXPORT, ADMIN
     }
 
-    record Snapshot(Set<Event> active, Map<Event, Integer> counts) {
-        Snapshot {
-            EnumSet<Event> activeCopy = EnumSet.noneOf(Event.class);
-            activeCopy.addAll(active);
-            active = Collections.unmodifiableSet(activeCopy);
+    private static final Set<Feature> DEFAULT_FEATURES =
+        Collections.unmodifiableSet(
+            EnumSet.of(Feature.SEARCH, Feature.DOWNLOAD)
+        );
 
-            EnumMap<Event, Integer> countsCopy = new EnumMap<>(Event.class);
-            countsCopy.putAll(counts);
-            counts = Collections.unmodifiableMap(countsCopy);
+    private static final Map<Feature, Integer> DEFAULT_LIMITS;
+
+    static {
+        EnumMap<Feature, Integer> limits = new EnumMap<>(Feature.class);
+        limits.put(Feature.SEARCH, 100);
+        limits.put(Feature.DOWNLOAD, 10);
+        DEFAULT_LIMITS = Collections.unmodifiableMap(limits);
+    }
+
+    private FeatureCatalog() {
+    }
+
+    public static boolean enabled(Feature feature) {
+        return DEFAULT_FEATURES.contains(feature);
+    }
+
+    public static int dailyLimit(Feature feature) {
+        return DEFAULT_LIMITS.getOrDefault(feature, 0);
+    }
+}
+```
+
+Các trường `static final` được khởi tạo trong quá trình khởi tạo lớp; cơ chế khởi tạo lớp của Java bảo đảm công bố an toàn các giá trị đã thiết lập. Không có mã nào sau đó thay đổi các collection gốc. Vì vậy, nhiều luồng có thể gọi `enabled` và `dailyLimit` đồng thời mà không cần khóa bổ sung.
+
+**Phân biệt quan trọng:** `Collections.unmodifiableSet` và `Collections.unmodifiableMap` tạo **view không cho sửa qua view đó**, không đóng băng đối tượng gốc. Nếu mã khác vẫn giữ `EnumSet` hoặc `EnumMap` ban đầu và sửa chúng, view có thể thay đổi theo. Trong ví dụ trên, các đối tượng gốc chỉ tồn tại trong quá trình khởi tạo và không bị lộ ra ngoài. Nếu nhận một tập/bản đồ từ bên ngoài, hãy sao chép trước khi bọc:
+
+```java
+EnumSet<FeatureCatalog.Feature> external = EnumSet.of(
+    FeatureCatalog.Feature.SEARCH
+);
+
+Set<FeatureCatalog.Feature> snapshot =
+    Collections.unmodifiableSet(EnumSet.copyOf(external));
+
+external.add(FeatureCatalog.Feature.EXPORT);
+System.out.println(snapshot); // [SEARCH]
+```
+
+Với `EnumMap`, tạo `new EnumMap<>(KeyType.class)`, sau đó `putAll(source)` trước khi bọc. Cách làm này xử lý được cả bản đồ nguồn rỗng.
+
+Nếu giá trị của `EnumMap<K, V>` là **đối tượng có thể thay đổi**, bản sao bản đồ chỉ sao chép các tham chiếu tới giá trị, không biến các đối tượng giá trị thành bất biến. Để chia sẻ chỉ đọc thực sự, dùng giá trị bất biến (ví dụ `String`, `Integer`, record chứa dữ liệu bất biến), hoặc tạo bản sao thích hợp cho từng giá trị.
+
+## 4. Trường hợp có thay đổi: `Collections.synchronizedSet`
+
+Nếu cần một `EnumSet` có thể cấp hoặc thu hồi quyền từ nhiều luồng, có thể bọc nó bằng `Collections.synchronizedSet`:
+
+```java
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Objects;
+import java.util.Set;
+
+public final class SharedPermissions {
+    public enum Permission {
+        READ, WRITE, EXPORT, ADMIN
+    }
+
+    private final Set<Permission> granted =
+        Collections.synchronizedSet(
+            EnumSet.noneOf(Permission.class)
+        );
+
+    public void grant(Permission permission) {
+        granted.add(Objects.requireNonNull(permission));
+    }
+
+    public void revoke(Permission permission) {
+        granted.remove(permission);
+    }
+
+    public boolean has(Permission permission) {
+        return granted.contains(permission);
+    }
+
+    public boolean hasBoth(Permission first, Permission second) {
+        synchronized (granted) {
+            return granted.contains(first) && granted.contains(second);
         }
     }
 
-    static final class SharedState {
-        private final Object monitor = new Object();
-        private final EnumSet<Event> active = EnumSet.noneOf(Event.class);
-        private final EnumMap<Event, Integer> counts = new EnumMap<>(Event.class);
-
-        void mark(Event event) {
-            synchronized (monitor) {
-                counts.merge(event, 1, Integer::sum);
-                active.add(event);
-            }
-        }
-
-        Snapshot snapshot() {
-            synchronized (monitor) {
-                return new Snapshot(active, counts);
-            }
-        }
-    }
-
-    public static void main(String[] args) throws Exception {
-        SharedState state = new SharedState();
-        Snapshot initial = state.snapshot();
-
-        ExecutorService pool = Executors.newFixedThreadPool(4);
-        try {
-            List<Future<?>> tasks = new ArrayList<>();
-            for (int worker = 0; worker < 4; worker++) {
-                Event event = worker % 2 == 0 ? Event.ALPHA : Event.BETA;
-                tasks.add(pool.submit(() -> {
-                    for (int i = 0; i < 1000; i++) {
-                        state.mark(event);
-                    }
-                }));
-            }
-            for (Future<?> task : tasks) {
-                task.get();
-            }
-        } finally {
-            pool.shutdown();
-        }
-
-        Snapshot completed = state.snapshot();
-        System.out.println("initial active=" + initial.active());
-        System.out.println("initial counts=" + initial.counts());
-        System.out.println("completed active=" + completed.active());
-        System.out.println("completed counts=" + completed.counts());
-
-        int total = completed.counts().values().stream()
-                .mapToInt(Integer::intValue).sum();
-        System.out.println("completed total=" + total);
-
-        state.mark(Event.ALPHA);
-        System.out.println("saved snapshot alpha="
-                + completed.counts().get(Event.ALPHA));
-        System.out.println("current alpha="
-                + state.snapshot().counts().get(Event.ALPHA));
-
-        try {
-            completed.active().clear();
-        } catch (UnsupportedOperationException expected) {
-            System.out.println("snapshot mutation=rejected");
+    public Set<Permission> snapshot() {
+        synchronized (granted) {
+            EnumSet<Permission> copy =
+                EnumSet.noneOf(Permission.class);
+            copy.addAll(granted);
+            return Collections.unmodifiableSet(copy);
         }
     }
 }
 ```
 
-Biên dịch và chạy:
+Những gì được bảo đảm:
 
-```shell
-javac --release 17 -Xlint:all -Werror SharedEnumCollectionsDemo.java
-java SharedEnumCollectionsDemo
-```
+- Mỗi lời gọi đơn như `granted.add(...)` hoặc `granted.contains(...)` thực hiện dưới khóa của wrapper.
+- `hasBoth(...)` khóa toàn bộ hai lần kiểm tra để có **một kết quả nhất quán tại thời điểm giữ khóa**.
+- `snapshot()` sao chép dữ liệu trong lúc giữ khóa, rồi trả về một tập không thể chỉnh sửa qua tham chiếu trả về. Các cập nhật sau đó không thay đổi snapshot.
 
-Stdout:
+Vì trường có kiểu `Set<Permission>`, không thể áp dụng `EnumSet.copyOf(granted)` một cách tùy tiện khi wrapper đang rỗng: overload nhận `Collection` không suy ra được kiểu enum từ collection rỗng và có thể ném `IllegalArgumentException`. Mẫu `EnumSet.noneOf(Permission.class)` rồi `addAll(granted)` tránh lỗi đó.
 
-```text
-initial active=[]
-initial counts={}
-completed active=[ALPHA, BETA]
-completed counts={ALPHA=2000, BETA=2000}
-completed total=4000
-saved snapshot alpha=2000
-current alpha=2001
-snapshot mutation=rejected
-```
+### Duyệt phần tử cũng phải giữ khóa
 
-Bốn tác vụ cùng cập nhật một `SharedState`; mỗi tác vụ ghi nhận 1000 lần. Hai tác vụ dùng `ALPHA`, hai tác vụ dùng `BETA`, nên sau khi chờ mọi `Future` hoàn tất, tổng xác định là 4000.
-
-Trong `mark`, cập nhật số đếm và tập đang hoạt động dùng cùng monitor. `snapshot` cũng dùng monitor đó, nên không sao chép nguồn ở giữa hai bước cập nhật ấy. Constructor ảnh chụp được gọi trong vùng khóa, do đó mọi lượt đọc nguồn để sao chép vẫn được bảo vệ.
-
-`initial` không đổi dù nhiều luồng đã cập nhật trạng thái. `completed` cũng không đổi sau một lần cập nhật mới; nó không phải view sống của state. Những wrapper không cho sửa bao các bản sao riêng và giữ thứ tự duyệt theo enum của các cấu trúc nền trong ví dụ.
-
-Chương trình chờ kết quả tác vụ trước khi in; nó không dùng `Thread.sleep` để đoán rằng các luồng chắc đã xong. Kết quả đúng không phụ thuộc một thứ tự lịch chạy cụ thể giữa bốn tác vụ.
-
-## 6. Synchronized wrapper: dùng đúng đối tượng khóa
-
-Nếu chỉ cần chia sẻ một cấu trúc tương đối độc lập, có thể dùng wrapper chuẩn:
+Nếu cần thực hiện thao tác trên một view đang thay đổi, việc tạo iterator hoặc dùng `for-each` tự nó **không khóa toàn bộ vòng lặp**. Với wrapper đồng bộ, phải đồng bộ thủ công trên chính wrapper:
 
 ```java
-Set<Event> active = Collections.synchronizedSet(EnumSet.noneOf(Event.class));
-Map<Event, Integer> counts =
-        Collections.synchronizedMap(new EnumMap<>(Event.class));
-```
-
-Các biến này đặt trong một phạm vi phù hợp và cần import `Set`, `Map`, `Collections` cùng các lớp enum collection. Mọi truy cập vào collection nền phải đi qua wrapper; đừng giữ một biến khác để sửa trực tiếp đối tượng nền.
-
-### Duyệt phải giữ khóa của wrapper suốt lần duyệt
-
-```java
-synchronized (active) {
-    for (Event event : active) {
-        System.out.println(event);
-    }
-}
-
-synchronized (counts) {
-    for (Map.Entry<Event, Integer> entry : counts.entrySet()) {
-        System.out.println(entry.getKey() + "=" + entry.getValue());
+// Ví dụ đặt bên trong SharedPermissions:
+public void printGranted() {
+    synchronized (granted) {
+        for (Permission permission : granted) {
+            System.out.println(permission);
+        }
     }
 }
 ```
 
-Với map, khóa trên `counts`, không khóa tùy ý trên `counts.keySet()` hoặc `entrySet()`. Yêu cầu khóa cũng áp dụng khi duyệt qua iterator, spliterator hoặc stream theo hợp đồng wrapper.
+Không nên thực hiện các tác vụ chậm như truy vấn mạng, I/O lâu hoặc gọi mã bên ngoài không kiểm soát khi đang giữ khóa. Nếu cần xử lý phức tạp, hãy gọi `snapshot()` để lấy bản sao nhất quán rồi xử lý bản sao **bên ngoài khóa**.
 
-Xem [Collections.synchronizedSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#synchronizedSet(java.util.Set)) và [Collections.synchronizedMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#synchronizedMap(java.util.Map)).
+## 5. `Collections.synchronizedMap` cho `EnumMap`
 
-### Chuỗi thao tác cần một vùng bảo vệ chung
-
-Nếu cần `get` rồi tính rồi `put`, giữ khóa của wrapper qua toàn bộ chuỗi. Chỉ vì từng lời gọi riêng được đồng bộ hóa không có nghĩa một chuỗi nhiều lời gọi đã tự trở thành một giao dịch.
-
-Hai wrapper cho set và map thường có hai khóa riêng. Chúng không tự giữ quan hệ giữa hai cấu trúc như chương trình ở mục 5. Khi dữ liệu liên quan cần cập nhật/đọc cùng lúc, lớp đóng gói với một khóa chung thường làm hợp đồng rõ hơn.
-
-Nếu dùng nhiều khóa, cần một thứ tự lấy khóa nhất quán để tránh các luồng chờ nhau theo vòng. Không thêm khóa một cách rời rạc ở từng nơi gọi rồi kỳ vọng mọi đoạn mã tự phối hợp.
-
-## 7. Trường hợp đọc nhiều: công bố các phiên bản bất biến
-
-Với dữ liệu cấu hình đọc nhiều và cập nhật ít, một cách khác là tạo một phiên bản độc lập rồi công bố tham chiếu tới phiên bản đó qua cơ chế có quan hệ bộ nhớ phù hợp, chẳng hạn `volatile` hoặc `AtomicReference`.
-
-Điều kiện cốt lõi là **không tiếp tục sửa phiên bản đã công bố**. Việc ghi một tham chiếu vào `volatile` không biến các lệnh `put`/`add` sau đó trên chính đối tượng thành an toàn luồng.
-
-Nếu chỉ có một bên ghi đã được quản lý, thay cả tham chiếu tới ảnh chụp có thể phù hợp. Nếu nhiều bên ghi đều đọc phiên bản cũ rồi tạo phiên bản mới, chỉ dùng phép gán có thể làm mất một cập nhật; cần khóa bên ghi hoặc cơ chế cập nhật nguyên tử phù hợp.
-
-Ví dụ đoạn thành viên quản lý riêng một tập Event bằng `AtomicReference`, cần import tương ứng:
+Tương tự, có thể bảo vệ `EnumMap` bằng wrapper đồng bộ. Điểm dễ sai nhất là ghép hai lời gọi riêng lẻ thành một phép cập nhật kiểu **đọc rồi ghi**.
 
 ```java
-private final AtomicReference<Set<Event>> current =
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Objects;
+
+public final class SharedEventCounts {
+    public enum EventType {
+        LOGIN, LOGOUT, PURCHASE
+    }
+
+    private final Map<EventType, Integer> counts =
+        Collections.synchronizedMap(
+            new EnumMap<>(EventType.class)
+        );
+
+    public void record(EventType event) {
+        Objects.requireNonNull(event);
+
+        synchronized (counts) {
+            int oldCount = counts.getOrDefault(event, 0);
+            counts.put(event, oldCount + 1);
+        }
+    }
+
+    public int count(EventType event) {
+        return counts.getOrDefault(event, 0);
+    }
+
+    public Map<EventType, Integer> snapshot() {
+        synchronized (counts) {
+            EnumMap<EventType, Integer> copy =
+                new EnumMap<>(EventType.class);
+            copy.putAll(counts);
+            return Collections.unmodifiableMap(copy);
+        }
+    }
+}
+```
+
+Nếu viết `counts.put(event, counts.getOrDefault(event, 0) + 1)` mà không có khối `synchronized`, hai lời gọi `getOrDefault` và `put` được khóa **riêng từng lần**, nhưng toàn bộ phép tăng không nguyên tử: luồng khác có thể chen vào giữa. Khối `synchronized (counts)` ngăn lỗi lost update trong ví dụ.
+
+Khi cần duyệt `entrySet()`, cũng phải giữ khóa trên **đối tượng map wrapper** trong suốt vòng lặp:
+
+```java
+// Ví dụ đặt bên trong SharedEventCounts:
+public void printAll() {
+    synchronized (counts) {
+        for (Map.Entry<EventType, Integer> entry
+                : counts.entrySet()) {
+            System.out.println(entry.getKey() + ": " + entry.getValue());
+        }
+    }
+}
+```
+
+Trong `SharedEventCounts`, giá trị là `Integer` bất biến nên snapshot của map đủ để chia sẻ an toàn. Nếu giá trị là một đối tượng có trạng thái thay đổi, phải xem xét thêm việc đồng bộ hóa hoặc sao chép đối tượng giá trị.
+
+### Một bất biến liên quan nhiều collection cần chung một khóa
+
+Giả sử hệ thống quy định "chỉ tính hạn mức cho tính năng đang được bật" và lưu trạng thái bằng cả `EnumSet` lẫn `EnumMap`. Hai wrapper đồng bộ riêng biệt **không bảo đảm** việc cập nhật hai cấu trúc là nguyên tử như một đơn vị. Khi cần đọc và sửa cả hai theo cùng quy tắc, dùng **một khóa chung**:
+
+```java
+import java.util.EnumMap;
+import java.util.EnumSet;
+
+final class FeaturePolicy {
+    enum Feature {
+        SEARCH, EXPORT
+    }
+
+    private final Object lock = new Object();
+    private final EnumSet<Feature> enabled =
+        EnumSet.noneOf(Feature.class);
+    private final EnumMap<Feature, Integer> limits =
+        new EnumMap<>(Feature.class);
+
+    public void enableWithLimit(Feature feature, int limit) {
+        if (limit < 0) {
+            throw new IllegalArgumentException("limit must be >= 0");
+        }
+        synchronized (lock) {
+            enabled.add(feature);
+            limits.put(feature, limit);
+        }
+    }
+
+    public boolean canUse(Feature feature) {
+        synchronized (lock) {
+            return enabled.contains(feature)
+                && limits.getOrDefault(feature, 0) > 0;
+        }
+    }
+}
+```
+
+Mọi đường truy cập tới `enabled` và `limits` trong lớp này phải tuân thủ cùng quy ước khóa; nếu thêm phương thức truy cập mới mà bỏ khóa, bất biến có thể bị phá vỡ.
+
+## 6. Đọc nhiều, ghi ít: snapshot bất biến qua `AtomicReference`
+
+`Collections.synchronizedSet/Map` phù hợp khi mỗi thao tác có thể chấp nhận việc chờ khóa. Nhưng nếu dữ liệu là **cấu hình đọc thường xuyên, cập nhật hiếm**, có thể dùng mô hình **copy-on-write**:
+
+1. Người đọc lấy một snapshot bất biến đã công bố và dùng nó mà không cần khóa.
+2. Người ghi tạo **bản sao mới**, chỉnh sửa bản sao.
+3. Người ghi thay thế tham chiếu đang công bố bằng một thao tác nguyên tử.
+
+Ví dụ quản lý các tính năng đang bật bằng `AtomicReference<Set<Feature>>`:
+
+```java
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
+public final class FeatureSnapshotStore {
+    public enum Feature {
+        SEARCH, DOWNLOAD, EXPORT
+    }
+
+    private final AtomicReference<Set<Feature>> current =
         new AtomicReference<>(
-                Collections.unmodifiableSet(EnumSet.noneOf(Event.class)));
+            Collections.unmodifiableSet(
+                EnumSet.noneOf(Feature.class)
+            )
+        );
 
-void enable(Event event) {
-    current.updateAndGet(previous -> {
-        EnumSet<Event> next = EnumSet.noneOf(Event.class);
-        next.addAll(previous);
-        next.add(event);
-        return Collections.unmodifiableSet(next);
-    });
-}
+    public Set<Feature> snapshot() {
+        return current.get();
+    }
 
-Set<Event> enabledSnapshot() {
-    return current.get();
+    public void enable(Feature feature) {
+        Objects.requireNonNull(feature);
+
+        current.updateAndGet(oldSnapshot -> {
+            EnumSet<Feature> next = EnumSet.noneOf(Feature.class);
+            next.addAll(oldSnapshot);
+            next.add(feature);
+            return Collections.unmodifiableSet(next);
+        });
+    }
+
+    public void disable(Feature feature) {
+        Objects.requireNonNull(feature);
+
+        current.updateAndGet(oldSnapshot -> {
+            EnumSet<Feature> next = EnumSet.noneOf(Feature.class);
+            next.addAll(oldSnapshot);
+            next.remove(feature);
+            return Collections.unmodifiableSet(next);
+        });
+    }
+
+    public boolean isEnabled(Feature feature) {
+        return current.get().contains(feature);
+    }
 }
 ```
 
-Mỗi lần cập nhật tạo một tập mới, không sửa `previous`. `updateAndGet` có thể chạy lại hàm cập nhật khi có cạnh tranh, nên hàm đó không được chứa tác dụng phụ bên ngoài như gửi thông điệp hoặc tăng một bộ đếm khác.
+Điểm mạnh của cách này là mỗi lời gọi `snapshot()` trả về **một phiên bản nhất quán**, ngay cả khi luồng khác đang cập nhật. Nếu hai thao tác `enable` chạy đồng thời cho hai hằng khác nhau, `updateAndGet` sử dụng compare-and-set (CAS) để thử lại khi có xung đột, nhờ đó tránh làm mất một thay đổi.
 
-Đối tượng `AtomicReference` bảo vệ việc công bố/cập nhật tham chiếu theo hợp đồng của nó, không tự khóa mọi nội dung bên trong. Nếu cần ảnh chụp set và map nhất quán với nhau, đặt cả hai vào cùng một giá trị ảnh chụp rồi cập nhật giá trị đó, thay vì dùng hai tham chiếu độc lập.
+**Lưu ý:** lambda truyền vào `updateAndGet` **có thể được gọi lại nhiều lần** khi có cạnh tranh. Lambda chỉ nên dựng snapshot mới từ tham số nhận được; không gửi thông báo, ghi cơ sở dữ liệu hay thực hiện tác dụng phụ bên ngoài trong lambda. Không được thay đổi một snapshot đã công bố.
 
-Xem [AtomicReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html). Sao chép mỗi lần có chi phí; không chọn mô hình này chỉ vì nó tránh khóa phía đọc.
+`AtomicReference.updateAndGet` được bổ sung từ Java 8 và vẫn được sử dụng trong Java hiện đại. Sự thay thế tham chiếu bảo đảm khả năng nhìn thấy dữ liệu theo Java Memory Model; người đọc không cần thêm `synchronized` cho snapshot đã được xây dựng đúng cách.
 
-## 8. Khi cần cấu trúc đồng thời khác
+### Áp dụng cùng nguyên tắc với `EnumMap`
 
-Có thể dùng enum làm khóa của một `ConcurrentHashMap` hoặc làm phần tử của tập được tạo bằng `ConcurrentHashMap.newKeySet()`. Đây là lựa chọn khác về hợp đồng cập nhật và hiệu năng, không phải một `EnumMap`/`EnumSet` tự trở nên đồng thời.
+Khi lưu bảng hạn mức mà giá trị là `Integer` bất biến, có thể dùng một snapshot `Map`:
 
-Những đánh đổi cần xem xét gồm thứ tự duyệt không còn là bảo đảm thứ tự enum như hai cấu trúc chuyên dụng, chính sách null và mức nhất quán của phép quan sát nhiều khóa.
+```java
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
-Một cấu trúc hỗ trợ cập nhật an toàn từng khóa cũng không tự làm một nhóm cập nhật qua nhiều khóa hoặc nhiều collection trở thành một ảnh chụp/giao dịch thống nhất. Xem hợp đồng [ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html).
+public final class LimitSnapshotStore {
+    public enum Feature {
+        SEARCH, DOWNLOAD, EXPORT
+    }
 
-## 9. Các lỗi nên loại ngay trong thiết kế
+    private final AtomicReference<Map<Feature, Integer>> current =
+        new AtomicReference<>(
+            Collections.unmodifiableMap(
+                new EnumMap<>(Feature.class)
+            )
+        );
 
-| Cách làm | Vì sao chưa đủ? |
-| --- | --- |
-| Chỉ khai báo collection là final | Chỉ ngăn gán lại trường; nội dung vẫn có thể bị sửa |
-| Chỉ khóa khi ghi | Bên đọc vẫn cần tuân theo giao thức nhìn thấy dữ liệu và tính nhất quán |
-| Dùng unmodifiable view của nguồn đang sống | Người giữ nguồn vẫn sửa được; đây không phải bản sao độc lập |
-| Dùng volatile cho tham chiếu rồi sửa đối tượng được tham chiếu | Volatile không khóa mọi thao tác bên trong collection |
-| Dựa vào việc không có ConcurrentModificationException | Iterator của enum collection không dùng ngoại lệ ấy như một bảo đảm an toàn |
-| Trả collection/view đang sống từ getter | Người gọi có thể vượt qua khóa và sửa trạng thái được bảo vệ |
-| Sao chép map chứa danh sách rồi coi mọi giá trị đã được cô lập | Bản sao nông vẫn chia sẻ các đối tượng giá trị |
+    public int getLimit(Feature feature) {
+        return current.get().getOrDefault(feature, 0);
+    }
 
-Kiểm thử nhiều luồng nên kiểm tra tổng, tính chất quan hệ giữa dữ liệu và chính sách ảnh chụp, không chỉ kiểm tra rằng chương trình không ném lỗi. Một lần chạy đúng không thay thế được việc chứng minh mọi đường truy cập đều tuân cùng giao thức đồng bộ hóa.
+    public Map<Feature, Integer> snapshot() {
+        return current.get();
+    }
 
-## 10. Tự kiểm tra
+    public void setLimit(Feature feature, int newLimit) {
+        if (newLimit < 0) {
+            throw new IllegalArgumentException("newLimit must be >= 0");
+        }
 
-1. EnumSet/EnumMap có tự an toàn luồng vì các khóa/phần tử là enum không?
-2. Vì sao getter trả một view không cho sửa của collection nền vẫn có thể không phải ảnh chụp ổn định?
-3. Khi duyệt keySet của synchronizedMap, cần khóa trên map hay keySet?
-4. Vì sao hai synchronized wrapper độc lập chưa đủ để giữ một quan hệ set-map?
-5. AtomicReference có làm mọi lệnh sửa collection được nó giữ trở thành nguyên tử không?
+        current.updateAndGet(oldSnapshot -> {
+            EnumMap<Feature, Integer> next =
+                new EnumMap<>(Feature.class);
+            next.putAll(oldSnapshot);
+            next.put(feature, newLimit);
+            return Collections.unmodifiableMap(next);
+        });
+    }
+}
+```
 
-Đáp án:
+Việc tạo `new EnumMap<>(Feature.class)` rồi `putAll` xử lý tốt cả map nguồn rỗng. Dùng constructor `new EnumMap<>(Map)` với map nguồn rỗng không phải `EnumMap` có thể gây `IllegalArgumentException` vì không suy ra được kiểu khóa enum.
 
-1. Không. Phải có giao thức truy cập khi các luồng chia sẻ với sửa đổi.
-2. View còn dựa trên nguồn mà bên khác có thể sửa; cần sao chép và công bố đúng để có ảnh chụp độc lập.
-3. Khóa trên wrapper map theo hợp đồng, giữ khóa trong toàn bộ lần duyệt.
-4. Chúng có vùng đồng bộ riêng, không tự tạo một vùng nguyên tử bao dữ liệu của cả hai.
-5. Không. Nó cung cấp thao tác trên tham chiếu; phiên bản đã công bố cần được quản lý theo mô hình bất biến hoặc đồng bộ hóa riêng.
+Snapshot hữu ích khi yêu cầu gồm **nhiều lần đọc trên cùng một phiên bản**: gọi `Map<Feature, Integer> snapshot = store.snapshot()` đúng một lần, rồi đọc các trường cần thiết từ biến `snapshot`. Nếu gọi `getLimit` nhiều lần độc lập trong lúc có cập nhật, mỗi lần có thể đọc một phiên bản khác.
 
-Hãy chọn rõ một mô hình sở hữu và công bố dữ liệu: cục bộ một luồng, trạng thái chung dưới khóa, hoặc các phiên bản ảnh chụp không bị sửa sau khi công bố. Sau đó giữ mọi đường đọc, ghi và đưa dữ liệu ra ngoài tuân theo mô hình ấy.
+## 7. Khi ghi nhiều: cân nhắc `ConcurrentHashMap`
+
+Snapshot copy-on-write phải sao chép tập hoặc bảng mỗi lần cập nhật. Nếu có rất nhiều luồng thường xuyên tăng bộ đếm, cơ chế sao chép có thể gây chi phí cấp phát và cạnh tranh CAS. Khi đó, một `ConcurrentHashMap<EnumKey, Value>` thường phù hợp hơn `EnumMap` dùng chung.
+
+Ví dụ đếm số sự kiện theo enum:
+
+```java
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.LongAdder;
+
+public final class ConcurrentEventCounter {
+    public enum EventType {
+        LOGIN, LOGOUT, PURCHASE
+    }
+
+    private final ConcurrentHashMap<EventType, LongAdder> counts =
+        new ConcurrentHashMap<>();
+
+    public void record(EventType event) {
+        counts.computeIfAbsent(event, ignored -> new LongAdder())
+              .increment();
+    }
+
+    public long count(EventType event) {
+        LongAdder counter = counts.get(event);
+        return counter == null ? 0L : counter.sum();
+    }
+}
+```
+
+`LongAdder` hỗ trợ tăng đếm với mức tranh chấp cao, nhưng `sum()` **không phải một ảnh chụp nguyên tử** khi các luồng khác vẫn đang tăng. Đây là lựa chọn hợp lý cho thống kê hoặc metric gần thời gian thực; nếu cần đảm bảo thứ tự nguyên tử chính xác cho một phép cập nhật theo khóa, có thể dùng `ConcurrentHashMap.merge` hoặc `compute` với giá trị bất biến.
+
+Ví dụ tăng chính xác theo từng khóa:
+
+```java
+ConcurrentHashMap<EventType, Integer> exactCounts =
+    new ConcurrentHashMap<>();
+
+exactCounts.merge(EventType.LOGIN, 1, Integer::sum);
+```
+
+`merge` thực hiện cập nhật nguyên tử cho khóa tương ứng; tuy vậy, nếu cần ảnh chụp **nhất quán trên tất cả các khóa cùng lúc** trong lúc các luồng vẫn đang ghi, việc duyệt `ConcurrentHashMap` đơn thuần không tạo ra một giao dịch toàn bản đồ.
+
+`ConcurrentHashMap` không giữ cam kết về thứ tự duyệt theo thứ tự khai báo enum như `EnumMap`, và không tối ưu biểu diễn bộ khóa enum như `EnumMap`. Chọn nó vì nhu cầu cập nhật đồng thời, không chỉ vì "muốn an toàn" trong mọi trường hợp.
+
+Với tập enum cần đồng thời thêm/xóa liên tục, có thể xem xét `ConcurrentHashMap.newKeySet()` để có tập khóa concurrent; đổi lại, tập này không có cách biểu diễn chuyên biệt và thứ tự duyệt của `EnumSet`.
+
+## 8. Công bố an toàn và giới hạn của `volatile`
+
+Java Memory Model quy định cách các luồng nhìn thấy việc ghi vào bộ nhớ. Một đối tượng chỉ đọc vẫn cần được **công bố an toàn**. Các cách phổ biến gồm:
+
+- Khởi tạo một snapshot bất biến trong trường `static final` ở quá trình khởi tạo lớp.
+- Khởi tạo dữ liệu đầy đủ trong constructor, không để `this` thoát ra khi chưa khởi tạo xong, rồi công bố qua cơ chế phù hợp, chẳng hạn trường `final` của đối tượng được sử dụng đúng cách.
+- Công bố snapshot bằng trường `volatile` hoặc `AtomicReference`.
+- Ghi/đọc dưới cùng một khóa `synchronized`.
+
+**`volatile` chỉ bảo đảm khả năng nhìn thấy các lần gán tham chiếu, không làm cho mọi thao tác trên đối tượng được tham chiếu trở thành nguyên tử.** Ví dụ dưới đây vẫn có vấn đề:
+
+```java
+// Không an toàn:
+private volatile EnumSet<Feature> shared =
+    EnumSet.noneOf(Feature.class);
+
+public void enable(Feature feature) {
+    shared.add(feature); // Đang sửa nội dung tập hiện có!
+}
+```
+
+Ở đây `shared` là một tham chiếu `volatile` nhưng `add` vẫn thay đổi một đối tượng `EnumSet` có thể bị nhiều luồng truy cập. Nếu thay hẳn snapshot bằng `volatile` mà nhiều luồng cùng thực hiện "đọc, sao chép, ghi", các cập nhật cũng có thể **ghi đè nhau**. Muốn tránh lost update khi nhiều người ghi, dùng khóa hoặc cập nhật CAS như `AtomicReference.updateAndGet`.
+
+## 9. Những lỗi thường gặp khi chia sẻ `EnumSet` và `EnumMap`
+
+| Lỗi | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Chia sẻ `EnumSet`/`EnumMap` thô rồi vừa đọc vừa sửa | Data race, kết quả khó đoán | Đồng bộ hoặc snapshot |
+| Cho rằng iterator không ném lỗi nghĩa là an toàn | Kết quả duyệt có thể thiếu/thừa thay đổi | Khóa vòng lặp hoặc duyệt snapshot |
+| Bọc `synchronizedMap` nhưng dùng `get` rồi `put` ngoài khóa | Mất lần cập nhật | Khóa toàn bộ thao tác hoặc dùng map concurrent |
+| Duyệt `entrySet`/`keySet` của wrapper không giữ khóa | Không có ảnh chụp ổn định | `synchronized(wrapper)` khi duyệt |
+| Trả ra view `unmodifiable` của collection gốc còn được sửa | View có thể thay đổi bất ngờ | Sao chép riêng trước khi bọc |
+| Dùng `EnumSet.copyOf` với wrapper đang rỗng | `IllegalArgumentException` do không biết kiểu enum | `noneOf(EnumType.class)` rồi `addAll` |
+| Lưu đối tượng giá trị có thể sửa trong map được coi là bất biến | Trạng thái giá trị vẫn bị thay đổi | Giá trị bất biến hoặc sao chép sâu phù hợp |
+| Tưởng `volatile EnumSet` làm `add/remove` an toàn | Chỉ tham chiếu có quy tắc visibility | Thay cả snapshot hoặc khóa sửa đổi |
+| Dùng hai khóa cho dữ liệu có bất biến chung | Đọc được trạng thái lệch giữa hai cấu trúc | Một khóa chung hoặc snapshot chứa cả hai |
+
+### Tránh lộ tham chiếu tới đối tượng có thể sửa
+
+Nếu một lớp có trường `private final EnumSet<Permission>` nhưng getter trả trực tiếp trường đó, người gọi vẫn có thể sửa nó. `private` và `final` không khiến nội dung của collection trở nên bất biến. Tương tự, trả trực tiếp `values()` hay `entrySet()` từ một `EnumMap` đang thay đổi có thể làm người dùng phụ thuộc vào view sống của map.
+
+Ưu tiên API thể hiện rõ ý định: `hasPermission(...)`, `grant(...)`, `revoke(...)`, `snapshot()`, `getLimit(...)`. Những phương thức này giúp lớp sở hữu collection kiểm soát việc khóa, công bố và kiểm tra bất biến.
+
+## 10. Bài thực hành kiểm tra tư duy đồng thời
+
+**Bài 1 — Phân tích lỗi:** một lớp có:
+
+```java
+private final Map<EventType, Integer> counts =
+    Collections.synchronizedMap(
+        new EnumMap<>(EventType.class)
+    );
+
+void record(EventType type) {
+    int value = counts.getOrDefault(type, 0);
+    counts.put(type, value + 1);
+}
+```
+
+Câu hỏi: khi hai luồng cùng gọi `record(LOGIN)`, liệu kết quả có chắc chắn tăng đúng hai lần? **Đáp án: không.** Mỗi lời gọi `getOrDefault` và `put` được đồng bộ riêng, nhưng phép đọc–tăng–ghi chưa phải một thao tác nguyên tử. Bao toàn bộ thân hàm bằng `synchronized (counts)` hoặc chọn một map concurrent với phép cập nhật nguyên tử.
+
+**Bài 2 — Kiểm tra snapshot:** chương trình sau có thể cho kết quả gì?
+
+```java
+EnumSet<Feature> original = EnumSet.of(Feature.SEARCH);
+Set<Feature> view = Collections.unmodifiableSet(original);
+original.add(Feature.EXPORT);
+System.out.println(view);
+```
+
+**Đáp án:** `[SEARCH, EXPORT]` theo thứ tự khai báo enum. View không cho sửa **thông qua nó**, nhưng vẫn phản ánh thay đổi của `original`. Nếu muốn snapshot không đổi, hãy tạo `Collections.unmodifiableSet(EnumSet.copyOf(original))` **trước khi** sửa `original`.
+
+**Bài 3 — Chọn giải pháp:** một bảng cấu hình gồm 15 khóa enum, được đọc bởi nhiều request và chỉ cập nhật vài lần mỗi ngày. Một bảng đếm số sự kiện enum lại tăng hàng nghìn lần trong thời gian ngắn. **Gợi ý:** bảng cấu hình phù hợp với snapshot bất biến + `AtomicReference`; bộ đếm có thể dùng `ConcurrentHashMap` kết hợp `LongAdder` nếu mục đích là thống kê. Với yêu cầu tính toán nghiệp vụ cần kết quả hoàn toàn nhất quán, cần lựa chọn đồng bộ và ranh giới cập nhật tương ứng.
+
+## 11. Quy tắc áp dụng trong Java hiện đại
+
+1. Giữ `EnumSet` và `EnumMap` **cục bộ theo luồng hoặc bất biến** khi có thể; đây là thiết kế dễ suy luận nhất.
+2. Với dữ liệu đọc chung, tạo **bản sao riêng**, chỉ công bố sau khi xây dựng xong; không cho phép mã ngoài sửa collection gốc hoặc các đối tượng giá trị bên trong.
+3. Nếu dùng `Collections.synchronizedSet` hoặc `Collections.synchronizedMap`, khóa trên **wrapper** cho vòng lặp và cho mọi chuỗi thao tác cần tính nguyên tử.
+4. Nếu nhiều cấu trúc phải duy trì một bất biến, thiết kế **một ranh giới đồng bộ chung**.
+5. Với cấu hình đọc nhiều/ghi ít, cân nhắc `AtomicReference` chứa snapshot bất biến; hàm cập nhật phải không có tác dụng phụ vì CAS có thể thử lại.
+6. Với tải cập nhật theo khóa cao, chọn cấu trúc concurrent và xác định rõ mức nhất quán của thao tác đọc hoặc thống kê.
+
+`EnumSet` và `EnumMap` vẫn là lựa chọn tốt cho các kiểu enum cố định. Khi được chia sẻ qua nhiều luồng, điều quyết định tính đúng đắn là **quy tắc sở hữu dữ liệu, công bố an toàn, đồng bộ hóa và ranh giới của một thao tác nghiệp vụ**. Chọn cơ chế phù hợp giúp giữ được ưu điểm của các collection này mà tránh lỗi đồng thời khó tái hiện.

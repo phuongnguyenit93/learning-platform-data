@@ -1,292 +1,471 @@
 # Chi phí trong thân vòng lặp không phải lúc nào cũng hằng số
 
-Khi phân tích một vòng lặp, ta thường đếm số lần lặp rồi nhân với chi phí thực hiện thân vòng lặp. Phép nhân này chỉ cho kết quả đúng khi chi phí mỗi lần thực hiện được chặn bởi một hằng số trong mô hình tính toán đang dùng. Trên thực tế, thân vòng lặp có thể tìm kiếm trong danh sách, duyệt một chuỗi, sao chép mảng, sắp xếp dữ liệu hoặc gọi một hàm có chi phí phụ thuộc vào kích thước đầu vào.
+Khi nhìn thấy một vòng lặp chạy \(n\) lần, ta thường kết luận thời gian là \(O(n)\). Kết luận này chỉ đúng khi chi phí của mỗi lần thực hiện thân vòng lặp được chặn bởi một hằng số. Trong chương trình thực tế, một dòng lệnh bên trong vòng lặp có thể tìm kiếm trong danh sách, sao chép chuỗi, dịch chuyển phần tử mảng, cấp phát bộ nhớ hoặc gọi một hàm có chi phí phụ thuộc vào dữ liệu. Khi đó, phải tính chi phí riêng của từng lượt rồi cộng lại.
 
-Nếu lần lặp thứ `i` có chi phí `c_i`, tổng thời gian phải được tính bằng cách cộng chi phí của từng lần lặp. Khi `c_i` thay đổi theo `i` hoặc theo dữ liệu, tổng này có thể là `Θ(n log n)`, `Θ(n²)`, `Θ(n³)` hoặc một hàm khác, dù vòng lặp ngoài chỉ chạy `n` lần.
-
-Trong mô-đun `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, người học đánh giá thời gian và bộ nhớ bằng cách đếm thao tác, phân tích vòng lặp và dùng ký pháp tiệm cận. Bài học này tập trung vào cách đưa chi phí thực tế của thân vòng lặp vào mô hình, tính tổng khi chi phí thay đổi và lựa chọn mô hình phù hợp cho cấu trúc dữ liệu, chuỗi, số nguyên lớn và I/O.
-
-## 1. Công thức tổng quát cho một vòng lặp
-
-Xét vòng lặp chạy `n` lần:
-
-```python
-for i in range(n):
-    work(i)
-```
-
-Gọi `c_i` là chi phí thực hiện `work(i)` ở lần lặp thứ `i`. Tổng chi phí của phần thân là:
+Nguyên tắc cốt lõi là:
 
 \[
-T_{body}(n)=\sum_{i=0}^{n-1}c_i
+T(n)=T_{\mathrm{khởi\ tạo}}(n)+\sum_{i=1}^{k(n)} C_i(n)+T_{\mathrm{kết\ thúc}}(n)
 \]
 
-Ngoài ra còn có chi phí khởi tạo, kiểm tra điều kiện và cập nhật biến đếm. Với vòng lặp chạy đủ `n` lần, phần điều khiển thường là `Θ(n)`. Vì vậy có thể viết:
+Trong đó \(k(n)\) là số lượt lặp và \(C_i(n)\) là chi phí thực sự của thân vòng lặp ở lượt thứ \(i\). Nếu mọi \(C_i(n)=O(1)\), tổng chi phí của thân vòng lặp là \(O(k(n))\). Nếu chi phí mỗi lượt thay đổi, cần giữ tổng và rút gọn sau khi tính.
+
+Bài học thuộc chương **Vòng lặp** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Trong bài này, ta tập trung xác định chi phí bên trong vòng lặp, tính tổng qua các lượt và phân biệt chi phí tệ nhất, kỳ vọng với chi phí khấu hao.
+
+## Mục tiêu học tập
+
+Sau bài học, bạn có thể:
+
+- Giải thích vì sao số lượt lặp không tự quyết định độ phức tạp của toàn vòng lặp.
+- Xác định chi phí của câu lệnh, lời gọi hàm và thao tác cấu trúc dữ liệu trong thân vòng lặp.
+- Viết tổng chi phí theo từng lượt và dùng tổng để tìm cận tiệm cận.
+- Phân tích vòng lặp lồng nhau khi chi phí thân trong phụ thuộc vào chỉ số.
+- Nhận biết tác động của tìm kiếm, sao chép, chèn, xóa, cấp phát và I/O.
+- Phân biệt chi phí trường hợp xấu nhất, kỳ vọng và khấu hao khi thao tác có chi phí biến thiên.
+
+## 1. Số lượt lặp và chi phí mỗi lượt là hai yếu tố riêng
+
+Xét một vòng lặp có \(n\) lượt:
+
+~~~text
+for i = 1 to n:
+    do_work(i)
+~~~
+
+Nếu do_work luôn tốn một số thao tác bị chặn bởi hằng số, ta có:
 
 \[
-T(n)=\Theta(n)+\sum_{i=0}^{n-1}c_i
+T(n)=\sum_{i=1}^{n}O(1)=O(n)
 \]
 
-Khi mỗi `c_i=Θ(1)`, tổng là `Θ(n)`. Khi `c_i` tăng theo chỉ số hoặc kích thước dữ liệu, phải tính tổng thay vì mặc định nhân `n` với một hằng số.
-
-Một cách thực hành là viết rõ ba thành phần: số lần lặp, chi phí một lần thực hiện và tổng chi phí của tất cả lần thực hiện. Cách này cũng áp dụng cho vòng lặp lồng nhau, trong đó mỗi tổ hợp chỉ số có thể có chi phí khác nhau.
-
-## 2. Chi phí thân tăng theo chỉ số vòng lặp
-
-Giả sử chi phí lần lặp thứ `i` tỷ lệ với `i+1`:
-
-```python
-total = 0
-for i in range(n):
-    for _ in range(i + 1):
-        total += 1
-```
-
-Vòng ngoài chạy `n` lần, nhưng thân có số thao tác lần lượt là `1, 2, 3, ..., n`. Tổng số thao tác:
+Nhưng nếu chi phí ở lượt \(i\) là \(C_i\), biểu thức đúng phải là:
 
 \[
-T(n)=\sum_{i=0}^{n-1}(i+1)
-    =\frac{n(n+1)}{2}
-    =\Theta(n^2)
+T(n)=\sum_{i=1}^{n}C_i
 \]
 
-Nếu chỉ đếm vòng ngoài rồi kết luận `Θ(n)`, ta bỏ qua vòng lặp phụ thuộc `i` bên trong thân. Ví dụ này cũng cho thấy chi phí một lần lặp ngoài có thể thay đổi theo vị trí.
-
-Các dạng tổng thường gặp:
-
-| Chi phí lần lặp `c_i` | Tổng từ `i=1` đến `n` | Bậc tăng |
-|---|---|---|
-| `Θ(1)` | `Θ(n)` | Tuyến tính |
-| `Θ(log i)` | `Θ(n log n)` | Tuyến tính nhân logarit |
-| `Θ(i)` | `Θ(n²)` | Bậc hai |
-| `Θ(i²)` | `Θ(n³)` | Bậc ba |
-| `Θ(1/i)` | `Θ(log n)` | Logarit |
-
-Khi dùng bảng này, cần xác định `c_i` thật sự là chi phí của lần lặp thứ `i`, không phải chỉ là kích thước đầu vào tổng thể.
-
-## 3. Chi phí phụ thuộc kích thước dữ liệu được xử lý
-
-Một vòng lặp có thể xử lý các phần tử có kích thước khác nhau. Ví dụ, nếu mỗi phần tử là một chuỗi và thao tác cần duyệt toàn bộ chuỗi, chi phí phụ thuộc độ dài chuỗi đó.
-
-```python
-total_chars = 0
-for text in words:
-    total_chars += len(text)
-```
-
-Gọi `L_i` là độ dài chuỗi thứ `i`. Nếu `len` trả về độ dài đã lưu sẵn trong metadata của chuỗi, mỗi lần gọi có thể là `O(1)`; khi đó vòng lặp tốn `Θ(n)`. Nhưng nếu thân phải duyệt từng ký tự để đếm, kiểm tra hoặc biến đổi nội dung, tổng chi phí là:
+Ví dụ, nếu lượt thứ \(i\) xử lý một đoạn dữ liệu có độ dài \(i\), thì \(C_i=\Theta(i)\). Khi đó:
 
 \[
-T(n)=\Theta\left(\sum_{i=1}^{n}L_i\right)
+T(n)=\sum_{i=1}^{n}\Theta(i)=\Theta(n^2)
 \]
 
-Nếu mọi chuỗi đều có độ dài `L`, kết quả là `Θ(nL)`. Nếu chỉ biết độ dài lớn nhất `L_{max}`, ta có cận trên `O(nL_{max})`. Khi độ dài khác nhau đáng kể, tổng `ΣL_i` mô tả chính xác hơn việc thay tất cả bằng một kích thước chung.
+Vòng lặp vẫn chạy đúng \(n\) lần, nhưng tổng thời gian là bậc hai vì chi phí mỗi lượt tăng dần.
 
-Nguyên tắc tương tự áp dụng cho tệp, bản ghi, danh sách lồng nhau, cây con hoặc các cấu trúc có kích thước biến đổi: hãy cộng lượng dữ liệu thực sự được xử lý.
+### Mô hình chi phí của một thân vòng lặp
 
-## 4. Lời gọi hàm trong thân có thể có chi phí lớn
+Khi phân tích, có thể tách thân vòng lặp thành các thành phần:
 
-Một câu lệnh gọi hàm không mặc nhiên có chi phí `O(1)`. Cần xem hàm đó thực hiện bao nhiêu công việc.
+- Phần kiểm tra điều kiện và cập nhật biến điều khiển.
+- Các phép toán nguyên thủy có chi phí hằng số.
+- Lời gọi hàm, cần phân tích theo độ phức tạp của hàm đó.
+- Thao tác trên cấu trúc dữ liệu, phụ thuộc vào kích thước và trạng thái cấu trúc.
+- Sao chép hoặc chuyển đổi dữ liệu, phụ thuộc vào lượng dữ liệu được xử lý.
+- Thao tác I/O, có thể phụ thuộc vào số byte hoặc số khối truyền.
 
-### Tìm kiếm tuyến tính trong mỗi lần lặp
+Không nên đánh giá một lời gọi hàm bằng số dòng mã của nó. Hãy xem hàm thực hiện bao nhiêu thao tác và các thao tác đó phụ thuộc vào tham số nào.
 
-Giả sử có `q` truy vấn; với mỗi truy vấn, thuật toán tìm một giá trị trong danh sách `A` có `n` phần tử:
+## 2. Cách lập tổng chi phí
 
-```python
-for query in queries:
-    if query in A:
-        handle(query)
-```
+Một quy trình hữu ích là:
 
-Với danh sách chưa sắp xếp, phép kiểm tra `query in A` có thể phải duyệt đến `n` phần tử. Trong trường hợp xấu nhất, mỗi truy vấn tốn `Θ(n)`, nên:
+1. Xác định số lượt lặp \(k(n)\).
+2. Với một lượt lặp bất kỳ \(i\), xác định trạng thái dữ liệu tại thời điểm đó.
+3. Tính hoặc chặn chi phí \(C_i(n)\) của thân vòng lặp.
+4. Viết tổng \(\sum_{i=1}^{k(n)}C_i(n)\).
+5. Cộng chi phí khởi tạo, điều kiện, cập nhật và kết thúc nếu chúng không bị chi phí thân vòng lặp chi phối.
+6. Rút gọn tổng bằng công thức đã biết hoặc bằng cận trên và cận dưới.
+
+Nếu \(C_i\) thay đổi theo dữ liệu đầu vào chứ không chỉ theo \(i\), cần xác định đang xét trường hợp tốt nhất, xấu nhất hay kỳ vọng. Có thể viết \(C_i(x)\) để nhấn mạnh chi phí phụ thuộc đầu vào \(x\).
+
+### Ví dụ: chi phí tuyến tính tăng theo lượt
+
+~~~text
+for i = 1 to n:
+    scan_first_i_items(A)
+~~~
+
+Giả sử scan_first_i_items duyệt đúng \(i\) phần tử, mỗi phần tử tốn thời gian hằng số. Chi phí lượt \(i\) là \(\Theta(i)\). Tổng:
 
 \[
-T(q,n)=\Theta(qn)
+T(n)=\sum_{i=1}^{n}\Theta(i)
+=\Theta\left(\frac{n(n+1)}2\right)
+=\Theta(n^2)
 \]
 
-Nếu `q=n`, tổng thời gian là `Θ(n²)`, dù vòng lặp ngoài chỉ chạy `n` lần.
+### Ví dụ: chi phí giảm theo lượt
 
-Nếu thay danh sách bằng tập băm, tra cứu thường có thời gian kỳ vọng `O(1)`, nên xây dựng tập và xử lý `q` truy vấn có thời gian kỳ vọng `O(n+q)`. Cận xấu nhất của tra cứu hash vẫn có thể lớn hơn; khi phát biểu kết quả cần ghi rõ đang dùng kỳ vọng hay trường hợp xấu nhất.
+~~~text
+remaining = n
+while remaining > 0:
+    process_one_batch(remaining)
+    remaining = floor(remaining / 2)
+~~~
 
-### Sắp xếp trong mỗi lần lặp
-
-```python
-for group in groups:
-    group.sort()
-```
-
-Nếu có `q` nhóm và mỗi nhóm có tối đa `m` phần tử, việc sắp xếp một nhóm có chi phí `O(m log m)` trong mô hình so sánh thông thường. Tổng thời gian có cận:
+Nếu process_one_batch xử lý toàn bộ phần tử còn lại, chi phí mỗi lượt lần lượt là:
 
 \[
-O(qm\log m)
+n,\frac n2,\frac n4,\ldots
 \]
 
-Nếu kích thước nhóm là `m_i`, mô tả chính xác hơn là:
+Tổng chi phí bị chặn bởi tổng cấp số nhân:
 
 \[
-T=O\left(\sum_{i=1}^{q}m_i\log m_i\right)
+n+\frac n2+\frac n4+\cdots < 2n
 \]
 
-Không thể coi một lời gọi `sort()` là thao tác hằng số chỉ vì nó nằm trên một dòng mã.
+Vì lượt đầu đã tốn \(\Theta(n)\), tổng là \(\Theta(n)\), dù số lượt lặp chỉ là \(\Theta(\log n)\). Đây là trường hợp cần tính cả số lượt lẫn chi phí của mỗi lượt.
 
-## 5. Sao chép và nối dữ liệu trong thân vòng lặp
+## 3. Lời gọi hàm bên trong vòng lặp
 
-Một số thao tác tạo đối tượng mới và sao chép dữ liệu hiện có. Chi phí thường tỷ lệ với kích thước đối tượng.
-
-Ví dụ, nối chuỗi trong vòng lặp:
-
-```python
-result = ""
-for part in parts:
-    result = result + part
-```
-
-Nếu mỗi lần nối phải tạo chuỗi mới và sao chép toàn bộ nội dung hiện có, lần nối thứ `i` có thể tốn thời gian tỷ lệ với độ dài kết quả tích lũy. Với `n` mảnh có độ dài hằng số, tổng số ký tự được sao chép có thể là:
+Một lời gọi hàm có thể có chi phí khác nhau tùy tham số. Nếu vòng lặp gọi hàm \(F\) trên đầu vào có kích thước \(m_i\) ở lượt \(i\), và hàm có chi phí \(T_F(m_i)\), thì:
 
 \[
-1+2+\cdots+n=\Theta(n^2)
+T(n)=\sum_{i=1}^{k(n)}T_F(m_i)
 \]
 
-Trong trường hợp này, độ dài đầu ra chỉ là `Θ(n)`, nhưng cách xây dựng lặp bằng chuỗi bất biến có thể tạo chi phí sao chép `Θ(n²)`.
+Nếu mỗi lần gọi đều xử lý dữ liệu kích thước \(n\), tổng có thể là \(k(n)T_F(n)\). Nếu kích thước đối số thay đổi, phải cộng theo đúng dãy \(m_i\).
 
-Một cách phù hợp hơn trong Python là gom các mảnh rồi nối một lần:
+### Gọi một hàm tìm kiếm tuyến tính
 
-```python
-result = "".join(parts)
-```
+~~~text
+for i = 1 to n:
+    position = linear_search(A, key[i])
+~~~
 
-Thao tác nối cuối cùng cần thời gian tỷ lệ với tổng độ dài đầu ra, thường là `Θ(L)` với `L` là tổng số ký tự. Nếu cần xây dựng dữ liệu lớn từng bước, hãy cân nhắc bộ đệm có thể mở rộng hoặc cấu trúc hỗ trợ thêm phần tử hiệu quả.
+Nếu \(A\) có \(n\) phần tử và mỗi lần tìm kiếm có chi phí xấu nhất \(\Theta(n)\), thì \(n\) lần gọi có tổng chi phí:
 
-Tương tự, sao chép một danh sách có `k` phần tử thường tốn `Θ(k)`. Nếu mỗi lần lặp sao chép một danh sách ngày càng dài, tổng chi phí có thể trở thành bậc hai.
+\[
+T(n)=n\cdot\Theta(n)=\Theta(n^2)
+\]
 
-## 6. Ví dụ: vòng lặp lồng nhau với chi phí thân phụ thuộc chỉ số trong
+Số dòng trong thân vòng lặp rất ít, nhưng lời gọi hàm làm chi phí mỗi lượt tuyến tính.
+
+Nếu dữ liệu có chỉ mục hoặc dùng bảng băm, chi phí mỗi truy vấn có thể khác. Khi đó cần tính cả chi phí xây dựng và cập nhật cấu trúc dữ liệu, thay vì chỉ nhìn vào truy vấn.
+
+### Gọi hàm với kích thước giảm dần
+
+~~~text
+for i = 1 to n:
+    process_prefix(A, i)
+~~~
+
+Nếu process_prefix duyệt \(i\) phần tử, tổng chi phí là:
+
+\[
+T(n)=1+2+\cdots+n=\Theta(n^2)
+\]
+
+Nếu hàm chỉ đọc một phần tử theo chỉ số, chi phí mỗi lượt là \(O(1)\), tổng sẽ là \(O(n)\). Tên hàm hoặc số dòng lời gọi không đủ để kết luận; phải biết hợp đồng và chi phí của hàm.
+
+## 4. Thao tác trên mảng có thể tốn nhiều hơn hằng số
+
+Một số thao tác trên mảng có chi phí phụ thuộc vào vị trí và số phần tử hiện có.
+
+### Truy cập theo chỉ số
+
+Trong mô hình RAM, truy cập A[i] trên mảng có kích thước cố định thường được xem là \(O(1)\). Vì vậy:
+
+~~~text
+for i = 0 to n - 1:
+    x = A[i]
+~~~
+
+có thời gian \(\Theta(n)\), nếu mỗi lượt chỉ truy cập một phần tử và thực hiện công việc hằng số.
+
+### Chèn vào đầu mảng
+
+Với mảng lưu liên tiếp, chèn một phần tử vào đầu thường phải dịch chuyển các phần tử hiện có sang phải. Nếu trước lần chèn thứ \(i\) đã có \(i-1\) phần tử, chi phí dịch chuyển là \(\Theta(i)\).
+
+~~~text
+for i = 1 to n:
+    insert_at_front(A, value[i])
+~~~
+
+Tổng số phần tử phải dịch chuyển:
+
+\[
+0+1+2+\cdots+(n-1)
+=\frac{n(n-1)}2
+\]
+
+Do đó tổng thời gian là \(\Theta(n^2)\).
+
+### Thêm vào cuối mảng động
+
+Thêm phần tử vào cuối mảng động thường có chi phí \(O(1)\) nếu còn dung lượng. Khi mảng đầy, hệ thống có thể cấp phát vùng lớn hơn và sao chép các phần tử cũ, khiến riêng lần thêm đó tốn \(O(n)\).
+
+Nếu dung lượng tăng theo hệ số cố định, chẳng hạn nhân đôi, tổng số phần tử được sao chép qua \(n\) lần thêm là một cấp số nhân bị chặn bởi \(O(n)\). Vì vậy, tổng chi phí \(n\) lần thêm là \(O(n)\), và chi phí khấu hao mỗi lần thêm là \(O(1)\).
+
+Đây là khác biệt giữa:
+
+- Cận xấu nhất của một lần thêm riêng lẻ: có thể là \(O(n)\).
+- Cận khấu hao trên một chuỗi thao tác: \(O(1)\) mỗi lần thêm.
+
+Khi thao tác này nằm trong vòng lặp, phải chọn loại bảo đảm phù hợp với câu hỏi. Không được coi mọi lần thêm đều chắc chắn tốn \(O(1)\) theo trường hợp xấu nhất của từng thao tác, nhưng cũng không nên cộng \(O(n)\) cho mọi lần nếu đang phân tích chính sách tăng dung lượng theo khấu hao.
+
+## 5. Sao chép chuỗi và xử lý văn bản
+
+Trong nhiều ngôn ngữ, chuỗi là bất biến (immutable). Phép nối chuỗi có thể tạo chuỗi mới và sao chép nội dung cũ.
+
+### Nối từng ký tự vào chuỗi bất biến
+
+~~~text
+s = ""
+for ch in characters:
+    s = s + ch
+~~~
+
+Giả sử có \(n\) ký tự và mỗi phép nối sao chép toàn bộ chuỗi hiện tại. Ở lượt thứ \(i\), chi phí là \(\Theta(i)\). Tổng:
+
+\[
+T(n)=\sum_{i=1}^{n}\Theta(i)=\Theta(n^2)
+\]
+
+Mặc dù vòng lặp chạy \(n\) lần và mỗi lần chỉ có một biểu thức nối, tổng chi phí là bậc hai do sao chép tăng dần.
+
+### Dùng bộ dựng chuỗi có khả năng mở rộng
+
+~~~text
+builder = new StringBuilder()
+for ch in characters:
+    builder.append(ch)
+s = builder.toString()
+~~~
+
+Một bộ dựng chuỗi thường dùng vùng đệm có thể mở rộng. Phần lớn lần thêm ký tự có chi phí hằng số; khi vùng đệm đầy, nó cấp phát vùng lớn hơn và sao chép dữ liệu. Với chính sách tăng dung lượng theo hệ số cố định, các lần mở rộng có tổng chi phí tuyến tính. Vì thế, \(n\) lần thêm có chi phí khấu hao \(O(n)\), chưa tính một số chi phí chuyển kết quả cuối cùng cũng thường tuyến tính theo độ dài chuỗi.
+
+Kết luận phụ thuộc vào ngôn ngữ, thư viện và cách cài đặt. Cần biết phép nối chuỗi có sao chép hay có cơ chế tối ưu riêng trước khi áp dụng mô hình này.
+
+## 6. Vòng lặp lồng nhau với chi phí thân trong biến thiên
+
+Với hai vòng lặp lồng nhau, không chỉ số lần lặp của vòng trong thay đổi theo vòng ngoài; chi phí của công việc trong vòng trong cũng có thể thay đổi.
 
 Xét:
 
-```python
-for i in range(n):
-    for j in range(n):
-        process_prefix(j)
-```
+~~~text
+for i = 1 to n:
+    for j = 1 to i:
+        scan_first_j_items(A)
+~~~
 
-Giả sử `process_prefix(j)` duyệt `j+1` phần tử, nên chi phí của lời gọi là `Θ(j+1)`. Với mỗi giá trị `i`, tổng chi phí vòng trong là:
-
-\[
-\sum_{j=0}^{n-1}\Theta(j+1)=\Theta(n^2)
-\]
-
-Vòng ngoài chạy `n` lần và mỗi lần lặp có cùng tổng chi phí vòng trong. Vì vậy:
+Ở mỗi cặp \((i,j)\), hàm quét \(j\) phần tử nên tốn \(\Theta(j)\). Tổng chi phí là:
 
 \[
-T(n)=\sum_{i=0}^{n-1}\sum_{j=0}^{n-1}\Theta(j+1)
-    =\Theta(n^3)
+T(n)=\sum_{i=1}^{n}\sum_{j=1}^{i}\Theta(j)
 \]
 
-Nếu chỉ đếm số cặp `(i,j)`, ta được `n²`, nhưng mỗi cặp không tốn hằng số. Cần nhân hoặc cộng thêm chi phí xử lý prefix để thu được `n³`.
-
-Một dạng tổng quát hơn là:
+Tách phần tổng:
 
 \[
-T(n)=\sum_{i=1}^{n}\sum_{j=1}^{m}c(i,j)
+T(n)=\Theta\left(
+\sum_{i=1}^{n}\frac{i(i+1)}2
+\right)
 \]
 
-Nếu `c(i,j)=Θ(g(i,j))`, phải đánh giá tổng hai lớp theo hàm `g`. Chỉ khi chi phí mỗi cặp được chặn bởi `Θ(1)` đồng đều mới có thể kết luận `Θ(nm)`.
-
-## 7. Chi phí phép toán số học phụ thuộc độ dài bit
-
-Trong mô hình RAM đơn giản, phép cộng và so sánh số nguyên thường được coi là `O(1)` nếu mỗi số vừa trong một từ máy. Với số nguyên độ chính xác tùy ý, số bit có thể tăng theo kích thước đầu vào, nên phép toán không còn có chi phí hằng số.
-
-Giả sử vòng lặp thực hiện `n` lần cộng hai số có tối đa `B` bit. Phép cộng số nguyên lớn có thể cần `O(B)` thao tác bit, nên cận trên tổng là:
+Vì \(\sum_{i=1}^{n}i^2=\Theta(n^3)\), ta có:
 
 \[
-T(n,B)=O(nB)
+T(n)\in\Theta(n^3)
 \]
 
-Nếu `B=Θ(log n)`, tổng có cận `O(n log n)`. Cận cụ thể còn phụ thuộc kích thước toán hạng ở từng lần lặp và thuật toán số học được dùng.
+Nếu chỉ đếm số cặp \((i,j)\), ta sẽ nhận được \(\Theta(n^2)\), nhưng kết quả đó bỏ qua chi phí quét \(j\) phần tử ở mỗi cặp.
 
-Ví dụ, khi tính một giá trị Fibonacci rất lớn, số bit của kết quả tăng theo chỉ số. Đếm `n` phép cộng là chưa đủ nếu mục tiêu là phân tích theo bit; cần tính thêm chi phí cộng các số có độ dài tăng dần.
+### Công thức tổng quát cho vòng lặp lồng nhau
 
-Vì vậy, khi phát biểu độ phức tạp, hãy ghi rõ mô hình từ máy hay mô hình bit. Cùng một đoạn mã có thể có `Θ(n)` phép toán số học trong mô hình từ máy nhưng tốn nhiều hơn `Θ(n)` thao tác bit.
+Nếu vòng ngoài có \(n\) lượt, vòng trong ở lượt \(i\) có \(m_i\) lượt, và chi phí mỗi lần thực hiện thân trong là \(C_{i,j}\), thì:
 
-## 8. Chi phí I/O trong thân vòng lặp
+\[
+T(n)=\sum_{i=1}^{n}\sum_{j=1}^{m_i}C_{i,j}
+\]
 
-Đọc hoặc ghi dữ liệu cũng có chi phí phụ thuộc lượng dữ liệu. Ví dụ:
+Chỉ khi mọi \(C_{i,j}=O(1)\), ta mới có thể bỏ chi phí bên trong tổng và chỉ đếm số cặp chỉ số.
 
-```python
+## 7. Chi phí phụ thuộc dữ liệu ở từng lượt
+
+Không phải chi phí biến thiên nào cũng chỉ phụ thuộc vào chỉ số vòng lặp. Nó có thể phụ thuộc vào nội dung dữ liệu, kết quả tìm kiếm hoặc trạng thái cấu trúc tại thời điểm đó.
+
+Ví dụ:
+
+~~~text
+for i = 1 to n:
+    process(A[i])
+~~~
+
+Giả sử chi phí xử lý phần tử A[i] là \(c(A[i])\). Tổng chi phí là:
+
+\[
+T(A)=\sum_{i=1}^{n}c(A[i])
+\]
+
+Nếu mỗi phần tử có độ dài \(m_i\) và thao tác xử lý tuyến tính theo độ dài, ta có:
+
+\[
+T(A)=\Theta\left(\sum_{i=1}^{n}m_i\right)
+\]
+
+Nếu mọi phần tử có độ dài không quá \(L\), cận trên là \(O(nL)\). Nếu tổng độ dài tất cả phần tử là \(M\), cách viết \(\Theta(M)\) có thể mô tả chính xác hơn.
+
+### Trường hợp xấu nhất và trung bình
+
+Nếu chi phí process phụ thuộc dữ liệu:
+
+- Trường hợp xấu nhất dùng giá trị lớn nhất có thể của \(c(A[i])\) hoặc tổng lớn nhất trên mọi đầu vào hợp lệ.
+- Trường hợp trung bình cần phân bố dữ liệu để tính kỳ vọng của tổng.
+- Có thể dùng tính tuyến tính của kỳ vọng:
+
+\[
+\mathbb E\left[\sum_{i=1}^{n}C_i\right]
+=\sum_{i=1}^{n}\mathbb E[C_i]
+\]
+
+Tính tuyến tính của kỳ vọng không đòi hỏi các \(C_i\) độc lập. Tuy nhiên, để thay mỗi kỳ vọng bằng cùng một giá trị, ta cần giả định phân bố của các lượt tương ứng giống nhau.
+
+## 8. Thao tác tìm kiếm và xóa trong danh sách
+
+Xét vòng lặp xóa lần lượt các phần tử thỏa điều kiện khỏi một danh sách mảng:
+
+~~~text
+i = 0
+while i < length(A):
+    if should_remove(A[i]):
+        remove_at(A, i)
+    else:
+        i = i + 1
+~~~
+
+Nếu remove_at phải dịch chuyển các phần tử phía sau để lấp chỗ trống, một lần xóa có thể tốn \(O(n)\). Nếu vòng lặp xóa \(O(n)\) phần tử, cận xấu nhất có thể là \(O(n^2)\).
+
+Một cách khác là tạo danh sách mới và chỉ thêm những phần tử cần giữ:
+
+~~~text
+kept = []
+for item in A:
+    if not should_remove(item):
+        kept.append(item)
+~~~
+
+Nếu kiểm tra điều kiện có chi phí \(O(1)\) và thao tác thêm có chi phí khấu hao \(O(1)\), tổng thời gian là \(O(n)\), cùng với \(O(n)\) bộ nhớ cho danh sách mới.
+
+Hai đoạn mã có thể tạo ra cùng kết quả nhưng có chi phí rất khác nhau vì thao tác xóa ở giữa mảng phải dịch chuyển dữ liệu. Khi phân tích vòng lặp, cần xem cả tác động của thao tác lên trạng thái và kích thước cấu trúc dữ liệu ở các lượt sau.
+
+## 9. Chi phí I/O bên trong vòng lặp
+
+Một lượt lặp có thể đọc hoặc ghi dữ liệu bên ngoài bộ nhớ chính. Nếu mỗi lượt đọc một khối dữ liệu kích thước \(B\), cần phân biệt:
+
+- Số lần gọi thao tác đọc.
+- Tổng số byte hoặc phần tử được đọc.
+- Số khối I/O thực sự truyền giữa các tầng lưu trữ.
+
+Ví dụ:
+
+~~~text
+for each record in file:
+    read_record()
+    process(record)
+~~~
+
+Nếu tệp có \(N\) bản ghi và mỗi bản ghi được đọc đúng một lần, tổng dữ liệu đọc tỷ lệ với kích thước tệp. Trong mô hình I/O theo khối, nếu có \(n\) phần tử và mỗi khối chứa \(B\) phần tử, quét tuần tự cần \(\Theta(n/B)\) lần truyền khối.
+
+Nếu thân vòng lặp thực hiện truy cập ngẫu nhiên đến một vị trí trên đĩa hoặc gửi một yêu cầu mạng tuần tự, chi phí mỗi lượt có thể lớn hơn nhiều so với phép toán RAM. Khi đó, cần mô hình hóa độ trễ hoặc số lần truyền dữ liệu, không chỉ đếm số lượt lặp.
+
+## 10. Phân biệt chi phí tệ nhất, kỳ vọng và khấu hao trong vòng lặp
+
+Một thao tác trong thân vòng lặp có thể có nhiều loại bảo đảm.
+
+### Chi phí tệ nhất của từng lượt
+
+Nếu mỗi lượt có cận xấu nhất \(O(g(i))\), thì tổng cận xấu nhất có thể viết:
+
+\[
+T(n)=O\left(\sum_{i=1}^{n}g(i)\right)
+\]
+
+Đây là cách an toàn khi cần bảo đảm cho mọi đầu vào, nhưng có thể khá lỏng nếu các trường hợp xấu nhất của từng lượt không thể đồng thời xảy ra.
+
+### Chi phí kỳ vọng
+
+Nếu thao tác có chi phí ngẫu nhiên hoặc dữ liệu được lấy theo một phân bố cụ thể, ta có thể tính:
+
+\[
+\mathbb E[T(n)]
+=\sum_{i=1}^{n}\mathbb E[C_i]
+\]
+
+Phải nêu rõ nguồn ngẫu nhiên và phân bố. Không được biến một cận kỳ vọng thành bảo đảm cho từng lần chạy.
+
+### Chi phí khấu hao
+
+Với thao tác thêm vào mảng động, một lần mở rộng có thể tốn \(O(n)\), nhưng tổng chi phí của \(n\) lần thêm là \(O(n)\) dưới chính sách tăng dung lượng theo hệ số cố định. Khi đặt thao tác thêm trong vòng lặp \(n\) lần, ta có thể kết luận tổng chi phí khấu hao \(O(n)\).
+
+Khấu hao là bảo đảm cho chuỗi thao tác trong trường hợp xấu nhất, không phải kỳ vọng xác suất. Cần nêu rõ chuỗi thao tác và trạng thái ban đầu của cấu trúc dữ liệu.
+
+## 11. Ví dụ tổng hợp: xây dựng danh sách kết quả
+
+Giả sử cần lọc \(n\) bản ghi, mỗi bản ghi có kích thước cố định, rồi tạo danh sách các bản ghi đạt điều kiện.
+
+~~~text
+result = []
 for record in records:
-    write_record(record)
-```
+    if valid(record):
+        result.append(record)
+~~~
 
-Nếu có `n` bản ghi và tổng số byte được ghi là `B`, thời gian tối thiểu để truyền dữ liệu thường tỷ lệ với `B`, ngoài chi phí mở tệp, gọi hàm và hệ thống. Nếu kích thước mỗi bản ghi trung bình là `L`, tổng dữ liệu là xấp xỉ `nL` byte.
+Giả sử:
 
-Trong phân tích I/O ngoài (external-memory model), chi phí thường được đo bằng số lần truyền khối dữ liệu giữa bộ nhớ ngoài và RAM. Một vòng lặp có `n` lần lặp không nhất thiết chỉ tốn `O(n)` I/O nếu mỗi lần truy cập gây một lần đọc/ghi khối riêng. Cần phân tích cách truy cập tuần tự, truy cập ngẫu nhiên, bộ đệm và kích thước khối.
+- valid(record) tốn \(O(1)\).
+- Có \(n\) bản ghi.
+- append vào mảng động có chi phí khấu hao \(O(1)\).
 
-Nếu thuật toán xuất ra `B` byte, riêng việc ghi toàn bộ đầu ra đã cần `Ω(B)` thời gian theo mô hình truyền dữ liệu có thông lượng hữu hạn. Không thể tối ưu phần tính toán xuống dưới mức đó nếu đầu ra bắt buộc vẫn có kích thước `B`.
+Chi phí kiểm tra là \(O(n)\). Có tối đa \(n\) lần thêm, tổng chi phí khấu hao là \(O(n)\). Do đó tổng thời gian là \(O(n)\), và danh sách kết quả dùng tối đa \(O(n)\) bộ nhớ.
 
-## 9. Khi thân có chi phí khấu hao hoặc kỳ vọng
+Nếu thay append bằng chèn vào đầu:
 
-Không phải mọi thao tác riêng lẻ đều có một cận worst-case nhỏ. Ví dụ, thêm phần tử vào mảng động thường có chi phí `O(1)` khấu hao: phần lớn thao tác chỉ ghi vào ô trống, nhưng một số lần phải cấp phát mảng lớn hơn và sao chép các phần tử cũ.
+~~~text
+result = []
+for record in records:
+    if valid(record):
+        result.insert(0, record)
+~~~
 
-Nếu vòng lặp thêm `n` phần tử vào mảng động, tổng chi phí của cả chuỗi thao tác là `O(n)`, dù có thao tác riêng lẻ tốn `Θ(n)`. Khi phân tích, không nên lấy cận xấu nhất của một thao tác nhân thẳng với `n` nếu cấu trúc dữ liệu có bảo đảm khấu hao tốt hơn.
-
-Tương tự, tra cứu trong bảng băm thường có thời gian kỳ vọng `O(1)` theo giả định về hàm băm và phân bố khóa; cận xấu nhất có thể là `O(n)`. Nếu thân vòng lặp thực hiện `n` lần tra cứu, kết luận có thể là thời gian kỳ vọng `O(n)` nhưng cận xấu nhất `O(n²)`.
-
-Khi thân vòng lặp dùng cấu trúc dữ liệu có bảo đảm khấu hao hoặc kỳ vọng, hãy cộng đúng loại chi phí tương ứng và nêu rõ giả định. Không trộn lẫn worst-case, amortized và expected time trong cùng một phát biểu mà không giải thích.
-
-## 10. Cách lập tổng chi phí chính xác
-
-Với một vòng lặp, có thể dùng quy trình:
-
-1. **Xác định miền chỉ số.** Vòng lặp chạy từ đâu đến đâu và có bao nhiêu lần thực hiện thân?
-2. **Xác định công việc trong thân.** Liệt kê lời gọi hàm, duyệt dữ liệu, sao chép, phép toán số học và I/O.
-3. **Đặt chi phí cho lần lặp thứ `i`.** Gọi là `c_i`; nếu có nhiều chỉ số, dùng `c(i,j,...)`.
-4. **Tính kích thước dữ liệu ở lần đó.** Ví dụ độ dài chuỗi, số phần tử danh sách, số bit hoặc số byte.
-5. **Lập tổng.** Viết `Σ c_i` hoặc tổng nhiều lớp cho vòng lặp lồng nhau.
-6. **Chọn cách đánh giá tổng.** Dùng cấp số cộng, cấp số nhân, tổng logarit, tổng điều hòa hoặc chặn bằng giá trị lớn nhất khi phù hợp.
-7. **Nêu mô hình và trường hợp.** Phân biệt chi phí từ máy, bit, I/O; worst-case, average-case, expected hoặc amortized.
-
-Một số tổng hữu ích:
+Mỗi lần chèn có thể dịch chuyển toàn bộ phần tử đã có. Trong trường hợp mọi bản ghi đều hợp lệ, tổng số lần dịch chuyển là:
 
 \[
-\sum_{i=1}^{n}1=\Theta(n),\qquad
-\sum_{i=1}^{n}i=\Theta(n^2)
+0+1+2+\cdots+(n-1)=\Theta(n^2)
 \]
 
-\[
-\sum_{i=1}^{n}i^2=\Theta(n^3),\qquad
-\sum_{i=1}^{n}\log i=\Theta(n\log n)
-\]
-
-\[
-\sum_{i=1}^{n}\frac{1}{i}=\Theta(\log n)
-\]
-
-Nếu không thể rút gọn tổng thành dạng quen thuộc, vẫn có thể giữ biểu thức tổng hoặc tìm cận trên và cận dưới đủ chặt.
-
-## 11. Phân tích bộ nhớ riêng với thời gian
-
-Thân vòng lặp tốn nhiều thời gian không nhất thiết dùng nhiều bộ nhớ. Một thao tác tìm kiếm tuyến tính có thể tốn `O(n)` thời gian nhưng chỉ dùng `O(1)` bộ nhớ phụ. Ngược lại, một lần lặp có thể tạo và giữ một mảng lớn, làm bộ nhớ tăng theo kích thước dữ liệu.
-
-Khi phân tích bộ nhớ, hãy hỏi:
-
-- Dữ liệu tạm có được tạo mới ở mỗi lần lặp không?
-- Các đối tượng cũ có được giải phóng hay vẫn còn tham chiếu?
-- Có lưu tất cả kết quả của các lần lặp hay chỉ giữ kết quả hiện tại?
-- Có tạo bản sao của chuỗi, danh sách hoặc mảng không?
-- Đầu ra có được tính vào bộ nhớ phụ không?
-
-Ví dụ, nếu mỗi lần lặp tạo một danh sách `O(k)` phần tử rồi dùng xong và giải phóng trước lần kế tiếp, bộ nhớ cực đại có thể là `O(k)`, không phải `O(nk)`. Nếu giữ tất cả `n` danh sách cùng lúc, bộ nhớ có thể là `O(nk)`.
+Chỉ thay đổi vị trí chèn đã làm tổng chi phí tăng từ tuyến tính lên bậc hai. Đây là lý do phải phân tích thao tác cụ thể được gọi trong thân vòng lặp.
 
 ## 12. Những lỗi thường gặp
 
-- **Mặc định thân vòng lặp là `O(1)`:** lời gọi hàm, tìm kiếm, sắp xếp, sao chép hoặc I/O có thể phụ thuộc kích thước dữ liệu.
-- **Chỉ nhân số lần lặp với chi phí lớn nhất mà không xét tổng:** cận đó có thể đúng nhưng lỏng; tổng `Σc_i` thường cho kết quả chặt hơn.
-- **Bỏ qua chi phí tăng theo chỉ số:** một thân có `Θ(i)` thao tác ở lần lặp thứ `i` tạo tổng `Θ(n²)`.
-- **Đếm một dòng mã như một thao tác:** một phép nối chuỗi hoặc sao chép danh sách có thể duyệt nhiều phần tử.
-- **Không phân biệt tham chiếu và bản sao:** gán tham chiếu có thể `O(1)`, còn sao chép nội dung có thể tỷ lệ với kích thước.
-- **Coi số học lớn là hằng số:** cần mô hình bit khi số nguyên vượt kích thước từ máy.
-- **Bỏ qua I/O:** lượng dữ liệu đọc/ghi có thể chi phối thời gian.
-- **Nhầm worst-case với amortized hoặc expected:** cần giữ đúng loại bảo đảm của thao tác trong cấu trúc dữ liệu.
-- **Suy ra bộ nhớ từ thời gian:** hai đại lượng cần được phân tích riêng.
+- **Đếm số lượt lặp rồi kết luận ngay:** chỉ đúng khi chi phí mỗi lượt bị chặn bởi hằng số.
+- **Bỏ qua lời gọi hàm:** phải phân tích hàm được gọi theo kích thước đối số.
+- **Coi mọi thao tác trên mảng đều \(O(1)\):** truy cập theo chỉ số thường hằng số, nhưng chèn hoặc xóa ở đầu có thể cần dịch chuyển \(O(n)\) phần tử.
+- **Coi nối chuỗi luôn hằng số:** chuỗi bất biến có thể cần sao chép toàn bộ nội dung hiện tại.
+- **Bỏ qua thay đổi kích thước cấu trúc:** chi phí thao tác ở lượt sau có thể phụ thuộc số phần tử đã thêm hoặc xóa ở các lượt trước.
+- **Cộng cận tệ nhất từng lượt quá máy móc:** kết quả có thể đúng nhưng lỏng nếu các trường hợp xấu nhất không thể cùng xảy ra.
+- **Nhầm khấu hao với kỳ vọng:** khấu hao là bảo đảm trên chuỗi thao tác, còn kỳ vọng cần phân bố xác suất.
+- **Đếm số cặp vòng lặp nhưng quên chi phí thân trong:** tổng số cặp không phải tổng số thao tác nếu thân trong có chi phí phụ thuộc \(i,j\).
+- **Bỏ qua I/O:** một lần đọc mạng hoặc đĩa không tương đương một phép gán trong mô hình RAM.
+- **Không nêu giả định:** kết luận phụ thuộc vào ngôn ngữ, thư viện, cấu trúc dữ liệu và mô hình chi phí.
 
-Khi thân vòng lặp không có chi phí hằng số, hãy mô tả chi phí của từng lần thực hiện rồi cộng chúng trên toàn bộ miền chỉ số. Nếu chi phí phụ thuộc vào kích thước dữ liệu, độ dài bit hoặc lượng I/O, hãy đưa tham số đó vào mô hình. Cách làm này tránh đánh giá thấp thuật toán chỉ vì vòng lặp có ít tầng hoặc số lần lặp nhìn qua có vẻ tuyến tính.
+## 13. Quy trình phân tích chi phí thân vòng lặp
+
+Khi gặp một vòng lặp, hãy thực hiện:
+
+1. Xác định chính xác số lượt lặp theo kích thước đầu vào.
+2. Liệt kê các câu lệnh và lời gọi hàm trong thân.
+3. Tra cứu hoặc suy ra chi phí của từng thao tác theo cấu trúc dữ liệu và kích thước đối số.
+4. Xác định chi phí mỗi lượt phụ thuộc vào chỉ số, dữ liệu hay trạng thái hiện tại.
+5. Viết tổng chi phí theo từng lượt; với vòng lặp lồng nhau, dùng tổng lồng nhau.
+6. Chọn trường hợp xấu nhất, tốt nhất, kỳ vọng hoặc khấu hao phù hợp.
+7. Tính hoặc chặn tổng bằng các công thức tổng quen thuộc.
+8. Cộng chi phí khởi tạo, cấp phát, chuyển đổi và I/O nếu thuộc phạm vi bài toán.
+9. Rút gọn thành \(O\), \(\Omega\) hoặc \(\Theta\), nêu rõ tài nguyên và giả định.
+10. Nếu kết quả dùng cho triển khai, đo thực nghiệm để kiểm tra các hằng số và nút thắt thực tế.
+
+## Kết luận
+
+Số lượt lặp chỉ là một phần của chi phí. Tổng thời gian còn phụ thuộc vào công việc được thực hiện ở mỗi lượt, và công việc đó có thể thay đổi theo chỉ số, nội dung đầu vào hoặc trạng thái cấu trúc dữ liệu. Cách phân tích đúng là viết tổng \(\sum_i C_i\), hoặc tổng lồng nhau cho các vòng lặp nhiều tầng, rồi mới rút gọn bằng công thức tổng và cận tiệm cận.
+
+Các thao tác như tìm kiếm tuyến tính, chèn hoặc xóa trong mảng, nối chuỗi bất biến và I/O có thể khiến thân vòng lặp đắt hơn hằng số. Ngược lại, cấu trúc dữ liệu phù hợp, bộ dựng chuỗi hoặc phân tích khấu hao có thể giảm tổng chi phí của cả chuỗi thao tác. Luôn phân tích đúng thao tác, trạng thái và loại bảo đảm trước khi kết luận độ phức tạp của vòng lặp.

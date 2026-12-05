@@ -528,11 +528,11 @@ EntityGraph thường phù hợp nhất với method trả về entity hoặc co
 
 | Kiểu trả về | Cách sử dụng |
 |---|---|
-| Optional<Employee> | Tải tối đa một Employee cùng association |
-| Employee | Tải một Employee theo hợp đồng method |
-| List<Employee> | Tải danh sách Employee cùng graph |
-| Page<Employee> | Có thể dùng graph; đặc biệt cẩn thận nếu graph chứa collection |
-| Slice<Employee> | Có thể dùng graph; vẫn phải xem tác động của collection fetch |
+| `Optional<Employee>` | Tải tối đa một Employee cùng association |
+| `Employee` | Tải một Employee theo hợp đồng method |
+| `List<Employee>` | Tải danh sách Employee cùng graph |
+| `Page<Employee>` | Có thể dùng graph; đặc biệt cẩn thận nếu graph chứa collection |
+| `Slice<Employee>` | Có thể dùng graph; vẫn phải xem tác động của collection fetch |
 | DTO projection | Graph thường không cần thiết vì query chỉ lấy projection |
 | Scalar value | EntityGraph không có association entity gốc để tải |
 
@@ -568,7 +568,7 @@ Nếu UI chỉ cần số Assignment, dùng DTO projection với count aggregate
 
 ## 14. EntityGraph và count query
 
-Page<T> có thể cần content query và count query. Count query chỉ cần đếm root entity phù hợp; không cần tải Department, Assignment hoặc Project.
+`Page<T>` có thể cần content query và count query. Count query chỉ cần đếm root entity phù hợp; không cần tải Department, Assignment hoặc Project.
 
 EntityGraph là fetch plan cho việc đọc entity. Không thêm association fetch vào count query bằng cách viết JPQL fetch join trong count query. Với query phân trang có graph collection, hãy kiểm tra SQL content và count riêng biệt.
 

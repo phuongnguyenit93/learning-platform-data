@@ -1,533 +1,457 @@
 # Phân hoạch và các lớp không giao nhau
 
-Chia người dùng theo một mã khu vực duy nhất có thể tạo ra những nhóm không chồng lấn và bao phủ toàn bộ hệ thống. Chia người dùng theo các sở thích thường không có tính chất ấy: một người có thể xuất hiện trong nhiều nhóm. Cả hai đều là cách tạo các tập con, nhưng chỉ cách thỏa những điều kiện cụ thể mới là một **phân hoạch**.
+Khi chia một tập dữ liệu thành các nhóm, ta thường muốn mỗi phần tử thuộc đúng một nhóm: không bị bỏ sót và cũng không xuất hiện ở hai nhóm khác nhau. Một cách chia như vậy được gọi là **phân hoạch**. Các nhóm tạo nên phân hoạch đôi một không giao nhau và hợp của chúng bằng toàn bộ tập ban đầu.
 
-Bài học thuộc chương **Tập hợp**, trong nền tảng toán học cho khoa học máy tính. Ta sẽ định nghĩa phân hoạch, kiểm tra các lớp không giao nhau, xây dựng phân hoạch bằng khóa phân loại và liên hệ với các lớp tương đương. Những ý tưởng này hỗ trợ mô hình hóa dữ liệu, phân chia không gian trạng thái và chia phạm vi công việc thành các phần rõ ràng.
+Trong module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, phân hoạch giúp mô hình hóa việc phân loại dữ liệu, chia miền trạng thái, tổ chức trường hợp và xây dựng các lớp tương đương. Bài học thuộc chương **Tập hợp**, tập trung vào điều kiện của một phân hoạch, ý nghĩa của các khối không giao nhau, cách kiểm tra một cách chia có hợp lệ hay không và mối liên hệ giữa phân hoạch với quan hệ tương đương.
 
-## 1. Một họ tập con dùng để chia một tập
+Sau bài học, bạn có thể:
 
-Cho tập \(S\). Một họ các tập con của \(S\) có thể viết:
+- Xác định một họ tập hợp có phải là phân hoạch của tập đã cho hay không.
+- Phân biệt hai tập không giao nhau với hai tập có thể giao nhau.
+- Kiểm tra đầy đủ hai yêu cầu: các khối bao phủ tập gốc và đôi một không giao nhau.
+- Xây dựng phân hoạch từ một tiêu chí phân loại hoặc một quan hệ tương đương.
+- Giải thích các lớp tương đương và dùng chúng để nhóm dữ liệu trong khoa học máy tính.
+- So sánh phân hoạch thô hơn, mịn hơn và phát hiện phần tử bị thiếu hoặc bị xếp vào nhiều nhóm.
 
-\[
-\mathcal P=\{B_1,B_2,\ldots\}.
-\]
+## 1. Hai tập không giao nhau
 
-Mỗi \(B_i\) được gọi là một **khối** hoặc **lớp**. Trong bài học, đây là các nhóm phần tử, không phải lớp theo nghĩa `class` của lập trình hướng đối tượng.
-
-Để \(\mathcal P\) là một phân hoạch của \(S\), phải thỏa ba điều kiện:
-
-1. Mỗi khối không rỗng.
-2. Các khối khác nhau không giao nhau.
-3. Hợp của tất cả các khối bằng \(S\).
-
-Viết chính xác:
+Hai tập A và B được gọi là **không giao nhau** (disjoint) nếu chúng không có phần tử chung. Ký hiệu:
 
 \[
-\forall B\in\mathcal P,\quad B\subseteq S\text{ và }B\ne\varnothing,
+A\cap B=\varnothing.
+\]
+
+Theo ngôn ngữ logic:
+
+\[
+\forall x\;\neg(x\in A\land x\in B).
+\]
+
+Nghĩa là không tồn tại phần tử nào vừa thuộc A vừa thuộc B.
+
+Ví dụ, `A={1,3,5}` và `B={2,4,6}` không giao nhau vì một tập chứa các số lẻ, tập kia chứa các số chẵn. Ngược lại, nếu `C={1,2,3}` thì `A∩C={1,3}`, do đó A và C không không giao nhau.
+
+### Các cách kiểm tra hai tập không giao nhau
+
+- Tính giao `A∩B` và kiểm tra kết quả có bằng `∅` hay không.
+- Giả sử có `x∈A∩B`, rồi chứng minh điều đó không thể xảy ra.
+- Dùng điều kiện phân loại: nếu A chứa phần tử có tính chất P còn B chứa phần tử có tính chất loại trừ P, hai tập không thể có phần tử chung.
+
+Chỉ cần một phần tử chung để bác bỏ tính không giao nhau. Ví dụ, `4∈{2,4,6}` và `4∈{1,4,7}`, nên giao của hai tập này không rỗng.
+
+## 2. Họ tập hợp đôi một không giao nhau
+
+Với một họ tập hợp `A₁,A₂,...,Aₙ`, ta nói chúng **đôi một không giao nhau** (pairwise disjoint) nếu mọi cặp tập khác nhau đều không giao nhau:
+
+\[
+\forall i,j\in\{1,\ldots,n\},\quad i\ne j
+\Rightarrow A_i\cap A_j=\varnothing.
+\]
+
+Ví dụ, ba tập:
+
+\[
+A_1=\{1,4\},\qquad A_2=\{2,5\},\qquad A_3=\{3,6\}
+\]
+
+đôi một không giao nhau. Mỗi cặp trong ba cặp `(A₁,A₂)`, `(A₁,A₃)`, `(A₂,A₃)` đều có giao rỗng.
+
+Điều kiện đôi một mạnh hơn việc chỉ kiểm tra một số cặp hoặc chỉ kiểm tra giao của các tập liền kề. Nếu có dù chỉ một cặp `Aᵢ,Aⱼ` với `i≠j` có phần tử chung, cả họ không còn đôi một không giao nhau.
+
+### Không giao nhau theo cặp và giao chung
+
+Với ba tập trở lên, cần phân biệt:
+
+- **Đôi một không giao nhau:** mọi cặp tập khác nhau đều có giao rỗng.
+- **Giao chung rỗng:** giao của tất cả các tập bằng rỗng.
+
+Điều kiện thứ hai yếu hơn. Chẳng hạn:
+
+\[
+A=\{1,2\},\quad B=\{2,3\},\quad C=\{1,3\}.
+\]
+
+Ta có `A∩B∩C=∅`, nhưng từng cặp đều có phần tử chung:
+
+\[
+A\cap B=\{2\},\quad A\cap C=\{1\},\quad B\cap C=\{3\}.
+\]
+
+Vì vậy ba tập này không đôi một không giao nhau. Khi kiểm tra phân hoạch, phải kiểm tra từng cặp khối khác nhau.
+
+## 3. Phân hoạch của một tập hợp
+
+Cho một tập hợp X. Một **phân hoạch** (partition) của X là một họ các tập con không rỗng của X thỏa mãn đồng thời:
+
+1. **Bao phủ:** hợp của tất cả các khối bằng X.
+2. **Đôi một không giao nhau:** hai khối khác nhau không có phần tử chung.
+
+Nếu `Π={B₁,B₂,...,Bₙ}` là một phân hoạch của X, ta viết:
+
+\[
+\bigcup_{i=1}^{n}B_i=X,
+\]
+
+và
+
+\[
+\forall i\ne j,\quad B_i\cap B_j=\varnothing.
+\]
+
+Mỗi `Bᵢ` được gọi là một **khối** (block) của phân hoạch. Theo định nghĩa thông thường, mọi khối đều không rỗng. Mỗi phần tử của X nằm trong đúng một khối.
+
+### Vì sao cần cả hai điều kiện?
+
+- Nếu chỉ có các khối đôi một không giao nhau, có thể vẫn còn phần tử của X không thuộc khối nào.
+- Nếu chỉ có hợp các khối bằng X, một phần tử có thể xuất hiện trong nhiều khối.
+- Chỉ khi vừa bao phủ X vừa đôi một không giao nhau, mỗi phần tử mới thuộc chính xác một khối.
+
+Ví dụ, xét `X={1,2,3,4,5,6}`.
+
+Họ tập hợp:
+
+\[
+\Pi_1=\big\{\{1,2\},\{3,4\},\{5,6\}\big\}
+\]
+
+là một phân hoạch vì ba khối không rỗng, đôi một không giao nhau và hợp của chúng là X.
+
+Họ:
+
+\[
+\Pi_2=\big\{\{1,2\},\{3,4\}\big\}
+\]
+
+không phải phân hoạch của X vì thiếu 5 và 6. Họ:
+
+\[
+\Pi_3=\big\{\{1,2,3\},\{3,4,5,6\}\big\}
+\]
+
+cũng không phải phân hoạch vì phần tử 3 nằm trong cả hai khối.
+
+### Cách diễn đạt tương đương bằng “đúng một khối”
+
+Một họ các tập con không rỗng là phân hoạch của X khi và chỉ khi:
+
+\[
+\forall x\in X,\quad
+\text{có đúng một khối }B\in\Pi\text{ sao cho }x\in B.
+\]
+
+Phát biểu này gộp hai điều kiện bao phủ và không giao nhau:
+
+- “Có ít nhất một khối” bảo đảm không bỏ sót phần tử.
+- “Có nhiều nhất một khối” bảo đảm không xếp một phần tử vào nhiều khối.
+
+## 4. Ví dụ xây dựng phân hoạch
+
+### Phân loại số nguyên theo tính chẵn lẻ
+
+Xét tập số nguyên `ℤ`. Định nghĩa:
+
+\[
+E=\{n\in\mathbb{Z}\mid n\text{ chẵn}\},
 \]
 
 \[
-\forall B,C\in\mathcal P,\quad B\ne C\to B\cap C=\varnothing,
+O=\{n\in\mathbb{Z}\mid n\text{ lẻ}\}.
+\]
+
+Ta có `E∪O=ℤ` vì mỗi số nguyên đều chẵn hoặc lẻ. Đồng thời `E∩O=∅` vì không số nguyên nào vừa chẵn vừa lẻ. Cả E và O đều không rỗng. Do đó:
+
+\[
+\Pi=\{E,O\}
+\]
+
+là một phân hoạch của `ℤ`.
+
+### Phân loại theo số dư khi chia cho 3
+
+Xét các số nguyên và ba tập:
+
+\[
+R_0=\{n\in\mathbb{Z}\mid n\equiv0\pmod3\},
 \]
 
 \[
-\bigcup_{B\in\mathcal P}B=S.
-\]
-
-Điều kiện thứ hai gọi là **rời nhau từng đôi**. Nó nói về mọi cặp khối khác nhau.
-
-## 2. Ví dụ đầu tiên
-
-Cho:
-
-\[
-S=\{1,2,3,4,5,6\},
+R_1=\{n\in\mathbb{Z}\mid n\equiv1\pmod3\},
 \]
 
 \[
-\mathcal P=\{\{1,4\},\{2,5\},\{3,6\}\}.
+R_2=\{n\in\mathbb{Z}\mid n\equiv2\pmod3\}.
 \]
 
-Kiểm tra:
+Theo phép chia có dư, mỗi số nguyên n có duy nhất một biểu diễn `n=3q+r` với `r∈{0,1,2}`. Vì vậy mỗi số nguyên thuộc đúng một trong ba tập R₀, R₁, R₂. Ba tập này đôi một không giao nhau và hợp bằng `ℤ`, nên chúng tạo thành một phân hoạch.
 
-- Mỗi khối có hai phần tử, nên không rỗng.
-- Không số nào xuất hiện ở hai khối khác nhau.
-- Hợp ba khối là toàn bộ \(S\).
+Ví dụ, `-4=3(-2)+2`, do đó `-4∈R₂`; `0∈R₀`; `7∈R₁`.
 
-Vậy \(\mathcal P\) là một phân hoạch của \(S\).
+### Phân hoạch một tập hữu hạn theo thuộc tính
 
-Có thể nhìn qua bảng gán khối:
-
-| Phần tử | Khối chứa phần tử |
-|---|---|
-| \(1\) | \(\{1,4\}\) |
-| \(2\) | \(\{2,5\}\) |
-| \(3\) | \(\{3,6\}\) |
-| \(4\) | \(\{1,4\}\) |
-| \(5\) | \(\{2,5\}\) |
-| \(6\) | \(\{3,6\}\) |
-
-Thứ tự liệt kê các khối không quan trọng. Đổi tên hoặc đổi vị trí các khối trong cách trình bày không đổi phân hoạch, miễn tập các khối vẫn như cũ.
-
-## 3. Cách hiểu tương đương: mỗi phần tử thuộc đúng một khối
-
-Ba điều kiện của phân hoạch tương đương với yêu cầu:
-
-- Các khối là những tập con không rỗng của \(S\).
-- Mỗi \(x\in S\) thuộc **đúng một** khối trong \(\mathcal P\).
-
-Ký hiệu:
+Cho `X={a,b,c,d,e}` là tập các bản ghi. Giả sử mỗi bản ghi có trường `status` nhận đúng một trong ba giá trị `new`, `active`, `archived`. Ta có thể chia X thành:
 
 \[
-\forall x\in S\;\exists!B\in\mathcal P,\quad x\in B.
+B_{new}=\{x\in X\mid status(x)=new\},
 \]
 
-Dấu \(\exists!\) nghĩa là tồn tại duy nhất.
+\[
+B_{active}=\{x\in X\mid status(x)=active\},
+\]
 
-### 3.1. Điều kiện bao phủ cho sự tồn tại
+\[
+B_{archived}=\{x\in X\mid status(x)=archived\}.
+\]
 
-Vì hợp các khối bằng \(S\), mỗi \(x\in S\) phải xuất hiện trong ít nhất một khối.
+Nếu mỗi bản ghi có đúng một trạng thái trong ba trạng thái này, các khối bao phủ X và đôi một không giao nhau. Chúng tạo thành phân hoạch của X, trừ trường hợp một trạng thái không có bản ghi: khi đó khối tương ứng rỗng và cần loại khối rỗng khỏi họ phân hoạch theo định nghĩa thông thường.
 
-### 3.2. Rời nhau từng đôi cho tính duy nhất
+Điều kiện “mỗi bản ghi có đúng một trạng thái” rất quan trọng. Nếu một bản ghi có thể đồng thời mang trạng thái `active` và `archived`, các nhóm có thể giao nhau. Nếu có trạng thái khác chưa được liệt kê, hợp các nhóm không bao phủ X.
 
-Nếu \(x\in B\) và \(x\in C\), thì \(x\in B\cap C\). Khi hai khối khác nhau, giao phải rỗng, nên tình huống đó không thể xảy ra. Vì vậy \(B=C\).
+## 5. Phân hoạch và quan hệ tương đương
 
-### 3.3. Vì sao vẫn cần loại khối rỗng?
+Một **quan hệ tương đương** trên X là quan hệ `~` thỏa mãn ba tính chất:
 
-Thêm một khối rỗng không làm phần tử nào thuộc nhiều hơn một khối và cũng không làm thay đổi hợp. Nhưng theo định nghĩa phân hoạch đang dùng, khối phải đại diện cho một nhóm thực sự có phần tử, nên khối rỗng bị loại.
+- **Phản xạ:** `x~x` với mọi `x∈X`.
+- **Đối xứng:** nếu `x~y` thì `y~x`.
+- **Bắc cầu:** nếu `x~y` và `y~z` thì `x~z`.
+
+Với một phần tử `x∈X`, **lớp tương đương** của x là tập tất cả phần tử tương đương với x:
+
+\[
+[x]=\{y\in X\mid y\sim x\}.
+\]
+
+Các lớp tương đương tạo thành một phân hoạch của X. Mỗi phần tử nằm trong lớp của chính nó do tính phản xạ. Nếu hai lớp có phần tử chung, tính đối xứng và bắc cầu cho thấy chúng thực ra bằng nhau. Mọi phần tử của X thuộc một lớp, nên các lớp bao phủ X và đôi một bằng nhau hoặc không giao nhau. Khi xem các lớp khác nhau như các khối, ta thu được một phân hoạch.
+
+### Ví dụ: cùng phần dư modulo 3
+
+Trên `ℤ`, định nghĩa:
+
+\[
+a\sim b\quad\Longleftrightarrow\quad 3\mid(a-b).
+\]
+
+Nghĩa là a và b có cùng số dư khi chia cho 3. Quan hệ này là quan hệ tương đương:
+
+- `a-a=0` chia hết cho 3 nên quan hệ có tính phản xạ.
+- Nếu `3|(a-b)` thì `3|(b-a)` nên quan hệ có tính đối xứng.
+- Nếu `3|(a-b)` và `3|(b-c)` thì `3|(a-c)` nên quan hệ có tính bắc cầu.
+
+Ba lớp tương đương là:
+
+\[
+[0]=\{..., -6,-3,0,3,6,9,...\},
+\]
+
+\[
+[1]=\{..., -5,-2,1,4,7,10,...\},
+\]
+
+\[
+[2]=\{..., -4,-1,2,5,8,11,...\}.
+\]
+
+Chúng chính là các tập R₀, R₁, R₂ đã dùng để phân hoạch số nguyên theo số dư modulo 3.
+
+### Chiều ngược lại: tạo quan hệ tương đương từ phân hoạch
+
+Cho một phân hoạch `Π` của X. Ta định nghĩa:
+
+\[
+x\sim y\quad\Longleftrightarrow\quad
+\text{x và y nằm trong cùng một khối của }\Pi.
+\]
+
+Quan hệ này là quan hệ tương đương:
+
+- Mỗi x nằm trong đúng một khối, nên x cùng khối với chính nó.
+- Nếu x cùng khối với y thì y cùng khối với x.
+- Nếu x cùng khối với y và y cùng khối với z, cả ba cùng thuộc một khối, nên x cùng khối với z.
+
+Như vậy, có một tương ứng tự nhiên giữa phân hoạch của X và quan hệ tương đương trên X: một phân hoạch xác định quan hệ “cùng khối”, còn một quan hệ tương đương xác định các lớp tương đương.
+
+## 6. Hai cách chia có thể khác nhau như thế nào?
+
+Một tập có thể có nhiều phân hoạch. Các phân hoạch khác nhau phản ánh những tiêu chí nhóm khác nhau.
+
+Ví dụ, với `X={1,2,3,4}`:
+
+\[
+\Pi_1=\{\{1,2\},\{3,4\}\},
+\]
+
+\[
+\Pi_2=\{\{1,3\},\{2,4\}\},
+\]
+
+đều là phân hoạch của X nhưng chia phần tử theo cách khác nhau.
+
+### Phân hoạch mịn hơn
+
+Một phân hoạch `Π₁` được gọi là **mịn hơn** (finer) `Π₂` nếu mọi khối của `Π₁` đều nằm trọn trong một khối nào đó của `Π₂`. Khi đó `Π₂` là phân hoạch thô hơn (coarser).
 
 Ví dụ:
 
 \[
-\{\{1\},\{2\},\varnothing\}
-\]
-
-không phải một phân hoạch của \(\{1,2\}\) theo định nghĩa này, dù mỗi phần tử thuộc đúng một khối không rỗng.
-
-## 4. Ba kiểu không phải phân hoạch
-
-Cho \(S=\{1,2,3,4\}\).
-
-### 4.1. Bao phủ nhưng chồng lấn
-
-\[
-\mathcal A=\{\{1,2\},\{2,3,4\}\}.
-\]
-
-Hợp bằng \(S\), nhưng \(2\) thuộc cả hai khối. Điều kiện rời nhau từng đôi sai.
-
-### 4.2. Rời nhau nhưng bỏ sót
-
-\[
-\mathcal B=\{\{1\},\{2,3\}\}.
-\]
-
-Hai khối rời nhau và không rỗng, nhưng phần tử \(4\) không thuộc khối nào. Điều kiện bao phủ sai.
-
-### 4.3. Có khối rỗng
-
-\[
-\mathcal C=\{\{1,2\},\{3,4\},\varnothing\}.
-\]
-
-Hai nhóm có dữ liệu đã chia đúng \(S\), nhưng cả họ vẫn chứa một khối rỗng, không đáp ứng định nghĩa phân hoạch.
-
-| Họ tập con | Không rỗng ở từng khối | Rời nhau từng đôi | Bao phủ \(S\) | Phân hoạch |
-|---|---|---|---|---|
-| \(\{\{1,2\},\{3,4\}\}\) | Có | Có | Có | Có |
-| \(\mathcal A\) | Có | Không | Có | Không |
-| \(\mathcal B\) | Có | Có | Không | Không |
-| \(\mathcal C\) | Không | Có | Có | Không |
-
-Ba điều kiện có vai trò riêng. Không nên dùng một điều kiện để thay cho các điều kiện còn lại.
-
-## 5. Giao của cả họ rỗng chưa đủ để rời nhau từng đôi
-
-Xét:
-
-\[
-A=\{1,2\},
-\qquad
-B=\{2,3\},
-\qquad
-C=\{1,3\}.
-\]
-
-Ta có:
-
-\[
-A\cap B\cap C=\varnothing,
-\]
-
-vì không phần tử nào có mặt trong cả ba tập.
-
-Nhưng:
-
-\[
-A\cap B=\{2\},
-\qquad
-A\cap C=\{1\},
-\qquad
-B\cap C=\{3\}.
-\]
-
-Mỗi cặp đều giao nhau. Họ \(\{A,B,C\}\) không phải phân hoạch của \(\{1,2,3\}\).
-
-Điều kiện cần là không có phần tử nào thuộc **hai khối khác nhau**, chứ không chỉ là không có phần tử nào thuộc tất cả các khối cùng lúc.
-
-## 6. Những trường hợp biên
-
-### 6.1. Phân hoạch chỉ có một khối
-
-Nếu \(S\ne\varnothing\), thì:
-
-\[
-\{S\}
-\]
-
-là một phân hoạch của \(S\). Nó không chia nhỏ tập ban đầu nhưng vẫn thỏa định nghĩa.
-
-### 6.2. Phân hoạch thành các tập một phần tử
-
-Với mọi tập \(S\), họ:
-
-\[
-\{\{x\}\mid x\in S\}
-\]
-
-là một phân hoạch. Mỗi phần tử có một khối riêng.
-
-Với \(S\) hữu hạn có \(n>0\) phần tử, phân hoạch này có \(n\) khối.
-
-### 6.3. Phân hoạch của tập rỗng
-
-Theo quy ước của bài học, phân hoạch của \(\varnothing\) là **họ rỗng**:
-
-\[
-\mathcal P=\varnothing.
-\]
-
-Không có khối nào vi phạm điều kiện không rỗng hoặc rời nhau; hợp của họ rỗng là \(\varnothing\).
-
-Phải phân biệt:
-
-\[
-\varnothing
-\qquad\text{và}\qquad
-\{\varnothing\}.
-\]
-
-Họ thứ nhất không có khối, phù hợp khi tập cần phân hoạch rỗng. Họ thứ hai có một khối rỗng, vi phạm định nghĩa.
-
-## 7. Xây dựng phân hoạch bằng một khóa phân loại
-
-Cho một hàm:
-
-\[
-f:S\to K.
-\]
-
-Mỗi phần tử \(x\in S\) được gán đúng một khóa \(f(x)\in K\). Với mỗi khóa thực sự xuất hiện, tạo khối:
-
-\[
-B_k=\{x\in S\mid f(x)=k\}.
-\]
-
-Họ các khối không rỗng:
-
-\[
-\mathcal P_f=\{B_k\mid k\in f(S)\}
-\]
-
-là một phân hoạch của \(S\).
-
-### 7.1. Vì sao các điều kiện được bảo đảm?
-
-- \(k\in f(S)\) nghĩa là có phần tử nhận khóa \(k\), nên \(B_k\ne\varnothing\).
-- Một phần tử không thể có đồng thời hai giá trị khóa khác nhau, nên hai khối ứng với hai khóa khác nhau rời nhau.
-- Mỗi \(x\in S\) có một khóa \(f(x)\), nên thuộc khối tương ứng. Vì vậy các khối bao phủ \(S\).
-
-Nếu tạo nhóm cho **mọi** \(k\in K\), một số nhóm có thể rỗng vì khóa không xuất hiện. Muốn thu được phân hoạch theo định nghĩa, chỉ giữ các nhóm không rỗng.
-
-### 7.2. Ví dụ nhóm theo mã khu vực
-
-Mỗi người dùng có đúng một mã khu vực đã xác định. Các nhóm người dùng theo mã khu vực tạo thành phân hoạch nếu mọi người dùng đều được gán mã và chỉ giữ nhóm thực sự có người.
-
-Nếu một người được gắn nhiều nhãn sở thích, nhóm theo từng sở thích có thể chồng lấn. Đó là một họ nhóm hữu ích nhưng chưa phải phân hoạch. Cần giữ đúng sự khác biệt giữa một khóa duy nhất và một tập nhãn có thể có nhiều phần tử.
-
-## 8. Ví dụ số học: các lớp theo số dư
-
-Chia tập số nguyên \(\mathbb Z\) thành ba khối:
-
-\[
-B_0=\{3q\mid q\in\mathbb Z\},
+\Pi_{fine}=\{\{1\},\{2\},\{3,4\}\},
 \]
 
 \[
-B_1=\{3q+1\mid q\in\mathbb Z\},
+\Pi_{coarse}=\{\{1,2\},\{3,4\}\}.
 \]
+
+Phân hoạch mịn có các khối nhỏ hơn hoặc bằng các khối tương ứng của phân hoạch thô. Mỗi khối mịn phải được chứa trong một khối thô. Hai phân hoạch bằng nhau nếu chúng có cùng các khối.
+
+### Phân hoạch rời rạc và phân hoạch chỉ có một khối
+
+Với X không rỗng, có hai phân hoạch đặc biệt:
+
+- **Phân hoạch rời rạc:** mỗi khối chỉ có một phần tử, `{{x} | x∈X}`.
+- **Phân hoạch một khối:** chỉ có khối X, tức `{X}`.
+
+Phân hoạch rời rạc là cách chia mịn nhất: không thể tách một khối đơn phần tử thành các khối không rỗng nhỏ hơn. Phân hoạch một khối là cách chia thô nhất: mọi phần tử nằm trong cùng một nhóm.
+
+Nếu X rỗng, theo quy ước thông thường phân hoạch của X là họ rỗng `∅` (không có khối nào). Không được dùng `{∅}` làm phân hoạch của X, vì phần tử duy nhất của họ đó là khối rỗng, vi phạm điều kiện các khối phải không rỗng.
+
+## 7. Đếm phần tử khi có phân hoạch
+
+Nếu X là tập hữu hạn và `Π={B₁,...,Bₖ}` là phân hoạch của X, vì các khối đôi một không giao nhau nên số phần tử của X bằng tổng số phần tử các khối:
 
 \[
-B_2=\{3q+2\mid q\in\mathbb Z\}.
+|X|=\sum_{i=1}^{k}|B_i|.
 \]
 
-Đây là các số có số dư \(0,1,2\) khi chia cho \(3\), với số dư được chọn trong \(\{0,1,2\}\).
+Đẳng thức này hữu ích khi kiểm tra dữ liệu đã được chia nhóm. Nếu tổng số phần tử trong các khối nhỏ hơn |X|, có thể có phần tử bị bỏ sót. Nếu tổng lớn hơn |X|, có thể một phần tử bị đếm nhiều lần do các khối giao nhau hoặc dữ liệu bị lặp trong quá trình đếm.
 
-- Mỗi khối không rỗng: \(0\in B_0\), \(1\in B_1\), \(2\in B_2\).
-- Mỗi số nguyên có đúng một số dư trong ba giá trị đó, nên hợp ba khối bằng \(\mathbb Z\).
-- Tính duy nhất của số dư bảo đảm ba khối rời nhau từng đôi.
+Ví dụ, X có 20 phần tử và được chia thành ba khối có kích thước 5, 8 và 7. Tổng `5+8+7=20` phù hợp với điều kiện bao phủ và không giao nhau, nhưng chỉ riêng đẳng thức số lượng chưa đủ chứng minh phân hoạch: vẫn cần kiểm tra các khối là tập con của X và đôi một không giao nhau.
 
-Ví dụ, \(-1\in B_2\) vì:
+Với tập hữu hạn có n phần tử, số cách phân hoạch thành đúng k khối không rỗng được gọi là số Stirling loại hai, ký hiệu `S(n,k)`. Tổng số phân hoạch của một tập n phần tử là số Bell `B_n`. Các số này hữu ích trong tổ hợp và phân tích số cách nhóm đối tượng; ở bài học này, điều quan trọng hơn là hiểu một cách chia hợp lệ phải thỏa hai điều kiện cấu trúc.
+
+## 8. Ứng dụng trong khoa học máy tính
+
+### Chia tập dữ liệu thành các nhóm loại trừ nhau
+
+Trong một hệ thống, ta có thể phân nhóm bản ghi theo một trường có giá trị phân loại duy nhất. Ví dụ, nếu mỗi đơn hàng có đúng một trạng thái trong tập `{pending, paid, shipped, cancelled}`, bốn tập bản ghi tương ứng tạo thành một phân hoạch của toàn bộ tập đơn hàng.
+
+Phân hoạch giúp các phép tổng hợp không đếm trùng. Số đơn hàng theo từng trạng thái có thể cộng lại để ra tổng số đơn hàng, miễn là mọi bản ghi đều có một trạng thái hợp lệ và chỉ một trạng thái tại một thời điểm.
+
+### Phân vùng không gian khóa hoặc dữ liệu
+
+Một hệ thống phân tán có thể chia miền khóa thành các khoảng rời nhau, chẳng hạn:
 
 \[
--1=3(-1)+2.
+B_1=[0,99],\quad B_2=[100,199],\quad B_3=[200,299].
 \]
 
-Một phân hoạch có thể gồm các khối vô hạn. Khái niệm không chỉ áp dụng cho tập hữu hạn hoặc những nhóm có thể liệt kê hết.
+Nếu miền khóa là các số nguyên từ 0 đến 299, ba khoảng này bao phủ toàn bộ miền và đôi một không giao nhau. Mỗi khóa được định tuyến đến đúng một phân vùng. Nếu dùng khoảng nửa mở, có thể biểu diễn các vùng liên tiếp thành `[0,100)`, `[100,200)` và `[200,300)` để ranh giới được xử lý nhất quán.
 
-## 9. Liên hệ với quan hệ tương đương
+Khi định nghĩa các khoảng, phải thống nhất cận đóng hay cận mở. Nếu cả hai phân vùng cùng nhận khóa 100, sẽ có chồng lấn; nếu cả hai đều loại khóa 100, sẽ có lỗ hổng.
 
-Một quan hệ \(\sim\) trên \(S\) được gọi là tương đương nếu có:
+### Lớp tương đương trong cấu trúc dữ liệu
 
-- Phản xạ: \(x\sim x\) với mọi \(x\in S\).
-- Đối xứng: \(x\sim y\Rightarrow y\sim x\).
-- Bắc cầu: \(x\sim y\land y\sim z\Rightarrow x\sim z\).
-
-### 9.1. Từ phân hoạch đến quan hệ tương đương
-
-Cho phân hoạch \(\mathcal P\), định nghĩa:
+Trong bài toán gom nhóm (grouping), hai đối tượng có thể được xem là tương đương nếu chúng có cùng khóa chuẩn hóa hoặc cùng một đặc tính. Ví dụ, chuỗi được gom không phân biệt chữ hoa và chữ thường có thể dùng quan hệ:
 
 \[
-x\sim y
-\iff
-\text{có một khối }B\in\mathcal P\text{ chứa cả }x\text{ và }y.
+s\sim t\quad\Longleftrightarrow\quad
+lower(s)=lower(t).
 \]
 
-Quan hệ này là tương đương:
+Các lớp tương đương gom những chuỗi như `"Chat"`, `"CHAT"` và `"chat"` vào cùng một nhóm. Khi quan hệ được định nghĩa đúng là quan hệ tương đương, các lớp tạo thành phân hoạch của tập chuỗi đang xét.
 
-1. Mỗi \(x\) thuộc một khối, nên \(x\sim x\).
-2. Nếu một khối chứa \(x,y\), nó cũng chứa \(y,x\), nên đối xứng.
-3. Nếu \(x,y\) cùng khối \(B\), còn \(y,z\) cùng khối \(C\), thì \(y\in B\cap C\). Hai khối giao nhau phải là cùng khối, nên \(B=C\). Vậy \(x,z\) cùng khối, cho tính bắc cầu.
+### Disjoint-set / Union-Find
 
-### 9.2. Từ quan hệ tương đương đến phân hoạch
+Cấu trúc dữ liệu **Disjoint-set Union (DSU)**, còn gọi là Union-Find, quản lý một tập các phần tử được chia thành những nhóm đôi một không giao nhau. Hai thao tác chính là:
 
-Với \(x\in S\), lớp tương đương của \(x\) là:
+- `find(x)`: tìm đại diện của nhóm chứa x.
+- `union(x,y)`: hợp nhất nhóm chứa x và nhóm chứa y.
 
-\[
-[x]=\{y\in S\mid y\sim x\}.
-\]
+Mỗi phần tử thuộc đúng một nhóm. Khi hợp nhất hai nhóm khác nhau, số khối của phân hoạch giảm đi một; nếu hai phần tử đã cùng nhóm, cấu trúc không cần thay đổi phân hoạch.
 
-Các lớp tương đương phân biệt tạo thành một phân hoạch:
-
-- Phản xạ cho \(x\in[x]\), nên lớp không rỗng.
-- Mỗi phần tử nằm trong lớp của chính nó, nên các lớp bao phủ \(S\).
-- Hai lớp tương đương hoặc bằng nhau hoặc rời nhau. Nếu chúng có một phần tử chung, đối xứng và bắc cầu cho phép suy ra mọi phần tử của lớp này cũng thuộc lớp kia và ngược lại.
-
-Vì vậy, phân hoạch và quan hệ tương đương là hai cách mô tả cùng một sự phân nhóm: một cách nêu các khối, cách kia nêu điều kiện để hai phần tử cùng khối.
-
-### 9.3. Ví dụ khóa phân loại
-
-Với hàm \(f:S\to K\), đặt:
-
-\[
-x\sim y\iff f(x)=f(y).
-\]
-
-Bằng nhau của khóa có tính phản xạ, đối xứng và bắc cầu. Các lớp tương đương chính là các nhóm không rỗng theo khóa.
-
-## 10. Đếm phần tử qua các khối hữu hạn
-
-Nếu \(S\) hữu hạn và \(\mathcal P=\{B_1,\ldots,B_k\}\) là phân hoạch của \(S\), thì:
-
-\[
-\boxed{|S|=\sum_{i=1}^{k}|B_i|.}
-\]
-
-Mỗi phần tử được đếm đúng một lần: không bỏ sót nhờ bao phủ, không đếm lặp nhờ rời nhau từng đôi.
-
-Nếu \(|S|=n>0\), số khối thỏa:
-
-\[
-1\le k\le n,
-\]
-
-vì cần có khối để bao phủ \(S\) và mỗi khối chứa ít nhất một phần tử.
-
-### 10.1. Đếm đúng tổng chưa đủ chứng minh phân hoạch
-
-Cho:
-
-\[
-S=\{1,2,3,4\},
-\qquad
-B_1=\{1,2\},
-\qquad
-B_2=\{2,3\}.
-\]
-
-Ta có \(|B_1|+|B_2|=4=|S|\), nhưng \(2\) bị đếm hai lần và \(4\) bị bỏ sót. Đây không phải phân hoạch.
-
-Công thức đếm là hệ quả của cấu trúc phân hoạch. Chỉ kiểm tra một đẳng thức số lượng không thay thế việc kiểm tra cấu trúc ấy.
-
-### 10.2. Phân hoạch không có nghĩa là chia đều
-
-Một khối có thể chứa phần lớn phần tử, các khối còn lại rất nhỏ. Muốn các nhóm cân bằng kích thước, phải đặt thêm yêu cầu. Ba điều kiện của phân hoạch không tự bảo đảm tính cân bằng.
-
-## 11. Phân hoạch mịn hơn và việc kết hợp hai cách phân loại
-
-Cho hai phân hoạch \(\mathcal P,\mathcal Q\) của cùng tập \(S\). Nói \(\mathcal P\) **mịn hơn** \(\mathcal Q\) khi mỗi khối của \(\mathcal P\) nằm trọn trong một khối của \(\mathcal Q\):
-
-\[
-\forall B\in\mathcal P\;\exists C\in\mathcal Q,
-\quad B\subseteq C.
-\]
-
-Ví dụ, phân nhóm người dùng theo cặp `(khu vực, vai trò)` mịn hơn phân nhóm chỉ theo khu vực. Mỗi nhóm nhỏ vẫn thuộc đúng một khu vực.
-
-Từ hai phân hoạch, có thể tạo phân hoạch chung:
-
-\[
-\mathcal R=
-\{B\cap C\mid B\in\mathcal P,\ C\in\mathcal Q,\ B\cap C\ne\varnothing\}.
-\]
-
-Mỗi phần tử thuộc đúng một khối của \(\mathcal P\) và đúng một khối của \(\mathcal Q\), nên thuộc đúng một giao tương ứng. Loại các giao rỗng bảo đảm mọi khối của \(\mathcal R\) không rỗng.
-
-Phân hoạch mới mịn hơn cả hai phân hoạch ban đầu. Đây là cách mô hình hóa việc chia nhóm đồng thời theo hai thuộc tính.
-
-## 12. Kiểm tra một phân hoạch hữu hạn bằng thuật toán
-
-Giả sử \(S\) hữu hạn và `blocks` là một họ hữu hạn các tập. Có thể kiểm tra:
+Ví dụ mã giả:
 
 ```text
-function is_partition(S, blocks):
-    seen = empty set
+makeSet(x):
+    parent[x] = x
 
-    for each B in blocks:
-        if B is empty:
-            return false
+find(x):
+    if parent[x] != x:
+        parent[x] = find(parent[x])
+    return parent[x]
 
-        for each x in B:
-            if x is not in S:
-                return false
-            if x is in seen:
-                return false
-            add x to seen
-
-    return seen == S
+union(x, y):
+    rx = find(x)
+    ry = find(y)
+    if rx != ry:
+        parent[ry] = rx
 ```
 
-Ý nghĩa:
+Đoạn mã chỉ minh họa ý tưởng. Cài đặt DSU hiệu quả thường bổ sung union by rank/size và path compression. Các tối ưu đó thay đổi cách biểu diễn cây đại diện nhưng vẫn duy trì việc mỗi phần tử thuộc đúng một tập thành phần.
 
-- `B is empty` kiểm tra điều kiện khối không rỗng.
-- `x is not in S` loại phần tử nằm ngoài tập cần phân hoạch.
-- `x is in seen` phát hiện một phần tử xuất hiện ở hai khối khác nhau.
-- `seen == S` kiểm tra không bỏ sót phần tử.
+### Kiểm tra tính hợp lệ của một phân loại
 
-Ở đây mỗi `B` là tập nên không có phần tử lặp bên trong nó, và `blocks` được hiểu là họ các khối phân biệt. Nếu đầu vào thực tế là danh sách các nhãn nhóm hoặc danh sách có dữ liệu lặp, cần làm rõ cách chuyển sang mô hình tập hợp trước khi áp dụng đặc tả.
+Khi dữ liệu được gán vào các nhóm, có thể kiểm tra hai lỗi chính:
 
-Với \(S=\varnothing\) và họ khối rỗng, thuật toán trả Đúng. Với họ chứa một khối rỗng, nó trả Sai, phù hợp quy ước đã chọn.
+- **Thiếu nhóm:** có phần tử của X không thuộc nhóm nào.
+- **Gán trùng nhóm:** có phần tử thuộc từ hai nhóm trở lên.
 
-## 13. Ứng dụng vào phân chia dữ liệu và công việc
+Trong cơ sở dữ liệu, điều kiện phân loại duy nhất có thể được hỗ trợ bằng khóa, ràng buộc và kiểm tra ứng dụng. Tuy nhiên, một trường có nhiều giá trị hoặc cho phép `NULL` cần được xử lý theo đặc tả cụ thể; nếu một bản ghi có thể có nhiều nhãn thì các tập nhãn không nhất thiết tạo thành phân hoạch.
 
-Một phân hoạch của tập bản ghi cho phép giao từng khối làm một phạm vi xử lý riêng:
+## 9. Quy trình kiểm tra một phân hoạch
 
-- Bao phủ bảo đảm mọi bản ghi nằm trong một phạm vi.
-- Rời nhau từng đôi bảo đảm các phạm vi không chứa chung bản ghi.
-- Khối không rỗng tránh đưa nhóm không có dữ liệu vào họ phân hoạch.
+Cho tập X và họ tập hợp `Π={B₁,...,Bₖ}`, hãy kiểm tra theo thứ tự:
 
-Những điều kiện này mô tả cách chia miền dữ liệu. Việc các tác vụ thực thi thành công, có được chạy lại hay có hoàn thành hay không thuộc về hợp đồng thực thi riêng.
+1. **Miền:** xác định rõ tập gốc X và bảo đảm mọi khối đều là tập con của X.
+2. **Không rỗng:** kiểm tra từng khối `Bᵢ≠∅` theo định nghĩa phân hoạch thông thường.
+3. **Bao phủ:** tính hoặc chứng minh `B₁∪...∪Bₖ=X`.
+4. **Đôi một không giao nhau:** với mọi `i≠j`, kiểm tra `Bᵢ∩Bⱼ=∅`.
+5. **Kết luận:** chỉ khi tất cả điều kiện đều đúng, Π mới là phân hoạch của X.
 
-Khi một bản ghi có thể thuộc nhiều nhãn phân loại, các nhóm theo nhãn có thể chồng lấn. Nếu cần một phân hoạch để chia việc, có thể chọn một khóa duy nhất hoặc dùng cả tập nhãn như một giá trị khóa hoàn chỉnh. Điều quan trọng là mỗi phần tử được ánh xạ đến đúng một giá trị khóa theo quy tắc đã định.
+Một cách kiểm tra thực tế khác là chọn từng phần tử x trong X và xác nhận x thuộc đúng một khối. Cách này rất hữu ích khi X hữu hạn và có thể liệt kê.
 
-## 14. Những nhầm lẫn thường gặp
+| Câu hỏi | Lỗi cần phát hiện |
+|---|---|
+| Mọi phần tử của khối có thuộc X không? | Có phần tử ngoài miền gốc |
+| Có phần tử nào của X chưa được xếp nhóm không? | Không bao phủ |
+| Có phần tử nào xuất hiện trong hai khối khác nhau không? | Các khối giao nhau |
+| Có khối rỗng không? | Vi phạm điều kiện khối không rỗng |
+| Mỗi phần tử có đúng một khối không? | Tổng hợp hai điều kiện bao phủ và không giao nhau |
 
-### 14.1. Chỉ kiểm tra hợp bằng tập ban đầu
+## 10. Bài tập tự kiểm tra
 
-Bao phủ chưa loại trừ chồng lấn. Cần kiểm tra mỗi cặp khối khác nhau.
+**Bài 1 – Không giao nhau.** Cho `A={1,2,3}`, `B={4,5}` và `C={3,6}`. Cặp tập nào không giao nhau? Tính các giao cần thiết để giải thích.
 
-### 14.2. Chỉ kiểm tra giao của tất cả các khối
-
-Giao toàn họ rỗng không bảo đảm rời nhau từng đôi. Ba tập có thể giao nhau từng đôi nhưng không có phần tử chung cho cả ba.
-
-### 14.3. Cho phép một phần tử không thuộc khối nào
-
-Điều đó vi phạm bao phủ. Nếu một khóa chưa xác định, quy tắc phân nhóm cần nêu rõ cách xử lý để vẫn bao phủ miền muốn phân hoạch.
-
-### 14.4. Giữ các nhóm rỗng như những khối của phân hoạch
-
-Có thể giữ các nhãn nhóm chưa có dữ liệu trong một mô hình ứng dụng, nhưng họ các khối của phân hoạch theo định nghĩa phải loại tập rỗng.
-
-### 14.5. Nhầm phân hoạch với chia đều
-
-Các khối không cần bằng nhau về số phần tử. Tính cân bằng là một yêu cầu bổ sung.
-
-### 14.6. Cho rằng có cùng số khối thì cùng phân hoạch
-
-Hai phân hoạch có cùng số khối vẫn có thể nhóm các phần tử hoàn toàn khác nhau. Phân hoạch được xác định bởi các khối cụ thể, không chỉ số lượng khối.
-
-## 15. Bài tập có lời giải
-
-### Bài 1: Kiểm tra ba điều kiện
-
-Cho \(S=\{a,b,c,d\}\). Họ \(\{\{a,c\},\{b,d\}\}\) có là phân hoạch không?
-
-**Lời giải:** có. Hai khối không rỗng, rời nhau và hợp bằng \(S\).
-
-### Bài 2: Bao phủ nhưng chồng lấn
-
-Với cùng \(S\), vì sao \(\{\{a,b\},\{b,c,d\}\}\) không là phân hoạch?
-
-**Lời giải:** phần tử \(b\) thuộc hai khối khác nhau. Điều kiện rời nhau từng đôi sai, dù hợp vẫn bằng \(S\).
-
-### Bài 3: Giao cả họ
-
-Cho \(A=\{1,2\}\), \(B=\{2,3\}\), \(C=\{1,3\}\). Từ \(A\cap B\cap C=\varnothing\), có suy ra đây là ba khối rời nhau từng đôi không?
-
-**Lời giải:** không. Ví dụ, \(A\cap B=\{2\}\ne\varnothing\). Muốn rời nhau từng đôi, mọi giao của hai khối khác nhau phải rỗng.
-
-### Bài 4: Các khóa không xuất hiện
-
-Một hàm phân loại \(f:S\to\{0,1,2\}\) chỉ nhận giá trị \(0\) hoặc \(2\). Họ nhóm theo cả ba khóa có cần điều chỉnh gì để là phân hoạch?
-
-**Lời giải:** bỏ nhóm rỗng ứng với khóa \(1\). Chỉ giữ các nhóm của những khóa thực sự xuất hiện, tức các phần tử của \(f(S)\).
-
-### Bài 5: Tập rỗng
-
-Theo định nghĩa trong bài, phân hoạch của \(\varnothing\) là \(\varnothing\) hay \(\{\varnothing\}\)?
-
-**Lời giải:** là họ rỗng \(\varnothing\). Họ \(\{\varnothing\}\) chứa một khối rỗng nên không đáp ứng điều kiện khối không rỗng.
-
-### Bài 6: Đếm chưa đủ
-
-Cho \(S=\{1,2,3,4\}\), \(B_1=\{1,2\}\), \(B_2=\{2,3\}\). Tổng số phần tử các khối bằng \(4\). Vì sao vẫn không phải phân hoạch?
-
-**Lời giải:** \(2\) xuất hiện ở hai khối và \(4\) không xuất hiện ở khối nào. Đẳng thức tổng số lượng không phát hiện được việc đếm lặp bù cho bỏ sót.
-
-### Bài 7: Xây phân hoạch chung
-
-Cho:
+**Bài 2 – Phân loại phân hoạch.** Với `X={1,2,3,4,5,6}`, xác định họ nào là phân hoạch của X:
 
 \[
-\mathcal P=\{\{1,2\},\{3,4\}\},
+\Pi_1=\{\{1,2\},\{3,4\},\{5,6\}\},
 \]
 
 \[
-\mathcal Q=\{\{1,3\},\{2,4\}\}.
+\Pi_2=\{\{1,2\},\{2,3\},\{4,5,6\}\},
 \]
 
-Tính các giao không rỗng để tạo phân hoạch mịn hơn cả hai.
+\[
+\Pi_3=\{\{1,2\},\{3,4\}\}.
+\]
 
-**Lời giải:** các giao là \(\{1\},\{2\},\{3\},\{4\}\). Mỗi phần tử nằm trong đúng một giao, nên phân hoạch chung là họ bốn tập một phần tử.
+Với mỗi họ không phải phân hoạch, chỉ ra điều kiện bị vi phạm.
 
-### Bài 8: Liên hệ tương đương
+**Bài 3 – Phân hoạch theo số dư.** Chứng minh các lớp số dư modulo 4 tạo thành một phân hoạch của `ℤ`. Liệt kê bốn lớp và xác định lớp chứa `-7`.
 
-Với hàm \(f:S\to K\), tại sao điều kiện \(f(x)=f(y)\) tạo quan hệ bắc cầu?
+**Bài 4 – Quan hệ tương đương.** Trên tập số nguyên, định nghĩa `a~b` khi `5` chia hết `a-b`. Chứng minh đây là quan hệ tương đương và mô tả các lớp tương đương.
 
-**Lời giải:** nếu \(f(x)=f(y)\) và \(f(y)=f(z)\), tính bắc cầu của đẳng thức cho \(f(x)=f(z)\). Cùng với phản xạ và đối xứng, đây là quan hệ tương đương có các lớp đúng bằng nhóm theo khóa.
+**Bài 5 – Phân hoạch mịn hơn.** Cho:
 
-## 16. Điều cần giữ khi phân nhóm
+\[
+\Pi_1=\{\{1\},\{2\},\{3,4\}\},\qquad
+\Pi_2=\{\{1,2\},\{3,4\}\}.
+\]
 
-Một phân hoạch gồm các khối không rỗng, rời nhau từng đôi và bao phủ toàn bộ tập đang xét. Cách nhớ tương đương là mỗi phần tử thuộc đúng một khối, đồng thời không giữ khối rỗng trong họ.
+Phân hoạch nào mịn hơn? Giải thích bằng quan hệ bao hàm giữa các khối.
 
-Khi mô hình hóa dữ liệu, hãy xác định rõ miền cần bao phủ và quy tắc chọn nhóm duy nhất. Nhóm theo khóa và lớp tương đương cung cấp hai cách xây dựng tự nhiên. Nếu các nhóm có thể chồng lấn hoặc bỏ sót, cần giữ đúng tên gọi và kiểm tra lại yêu cầu trước khi dùng các tính chất đếm hoặc chia phạm vi của phân hoạch.
+**Bài 6 – Ranh giới phân vùng.** Miền khóa là các số nguyên từ 0 đến 999. Hãy chia miền thành 4 phân vùng có kích thước bằng nhau bằng các khoảng nửa mở. Giải thích vì sao không có khóa bị bỏ sót hoặc được nhận vào hai phân vùng.
+
+**Bài 7 – Union-Find.** Ban đầu có 5 phần tử `{1,2,3,4,5}`, mỗi phần tử ở một nhóm riêng. Thực hiện `union(1,2)`, `union(3,4)` và `union(2,3)`. Liệt kê phân hoạch sau mỗi thao tác và cho biết số khối còn lại.
+
+**Bài tập tổng hợp:** Một nền tảng học tập có tập U gồm tất cả học viên. Học viên được phân loại theo trạng thái tài khoản `active`, `pending` hoặc `suspended`. Hãy định nghĩa ba tập tương ứng, nêu điều kiện trên dữ liệu để chúng tạo thành phân hoạch của U, và đưa ra một ví dụ vi phạm do học viên không có trạng thái hoặc có đồng thời hai trạng thái. Sau đó giải thích cách biểu diễn cùng nhóm bằng một quan hệ tương đương.
+
+Một phân hoạch hợp lệ bảo đảm mỗi phần tử thuộc đúng một khối. Khi xây dựng hoặc kiểm tra cách chia dữ liệu, hãy xác nhận rõ miền gốc, tính bao phủ và tính đôi một không giao nhau; khi các khối xuất phát từ quan hệ tương đương, hãy kiểm tra đủ ba tính chất phản xạ, đối xứng và bắc cầu.

@@ -187,7 +187,7 @@ Trên PowerShell:
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "dev"
 $env:DB_PASSWORD = "local-secret"
-.mvnw.cmd spring-boot:run
+.\mvnw.cmd spring-boot:run
 ```
 
 Khi chạy JAR, có thể truyền profile qua tham số dòng lệnh:

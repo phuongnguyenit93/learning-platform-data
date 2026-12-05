@@ -1,283 +1,663 @@
 # Tác động của tranh chấp và vòng lặp thử lại lên hiệu năng
 
-## 1. Nguyên tử không có nghĩa là không phải chờ
+## 1. Atomic không đồng nghĩa với chi phí bằng không
 
-Biến nguyên tử giúp nhiều luồng cập nhật một giá trị mà không làm mất tính đúng đắn của từng thao tác. Tuy nhiên, nếu nhiều luồng cùng sửa một biến, chúng vẫn phải cạnh tranh quyền làm cho cập nhật của mình có hiệu lực.
+Các lớp như `AtomicInteger`, `AtomicLong` và `AtomicReference` cung cấp thao tác nguyên tử trên một biến được chia sẻ giữa nhiều thread. Chúng thường giúp tránh khóa tường minh cho những cập nhật đơn giản như tăng bộ đếm, thay tham chiếu hoặc cập nhật trạng thái bằng compare-and-set (CAS).
 
-**Tranh chấp (contention)** xuất hiện khi nhiều luồng cùng cần tài nguyên dùng chung trong khoảng thời gian chồng lấn. Với biến nguyên tử, tài nguyên đó có thể là ô nhớ đang giữ bộ đếm hoặc tham chiếu trạng thái.
+Tuy nhiên, một thao tác atomic vẫn phải phối hợp với các thread khác. Khi nhiều thread liên tục cập nhật cùng một biến, chúng tranh chấp quyền ghi lên cùng vị trí bộ nhớ. Một thread có thể phải thử lại vì giá trị đã thay đổi kể từ lần đọc trước. Chi phí này tăng theo mức cạnh tranh và có thể làm throughput giảm mạnh.
 
-Một cách cập nhật bằng so sánh và cập nhật (compare-and-set, CAS) thường có dạng:
+Vì vậy, cần phân biệt hai câu hỏi:
+
+- **Đúng đắn:** thao tác có atomic và có memory visibility phù hợp không?
+- **Hiệu năng:** thao tác có giữ được throughput và latency chấp nhận được dưới tải đồng thời không?
+
+Một giải pháp atomic có thể rất phù hợp khi ít tranh chấp, nhưng không nhất thiết là lựa chọn nhanh nhất khi hàng trăm thread cùng cập nhật một biến nóng. Trong một số workload, khóa độc quyền có thể hiệu quả hơn vì nó hạn chế số thread cùng tranh giành CAS và cho phép thread chờ thay vì liên tục thử lại.
+
+Bài thuộc chương **Biến nguyên tử** của module `JAVA_VERSION_JAVA5`. Các lớp atomic được giới thiệu từ Java 5 và vẫn được dùng trong Java hiện đại. Nội dung tập trung vào chi phí tranh chấp, CAS retry, cách giảm điểm nóng, `LongAdder` và phương pháp benchmark.
+
+## 2. CAS và vòng lặp thử lại hoạt động ra sao?
+
+CAS (compare-and-set) nhận ba thông tin:
+
+1. Giá trị kỳ vọng hiện tại.
+2. Giá trị mới muốn ghi.
+3. Thao tác chỉ thành công nếu giá trị thực tế vẫn bằng giá trị kỳ vọng tại thời điểm cập nhật nguyên tử.
+
+Ví dụ:
 
 ```java
-// Mã minh họa: counter là AtomicInteger.
-for (;;) {
-    int before = counter.get();
-    int after = before + 1;
-    if (counter.compareAndSet(before, after)) {
-        break;
+AtomicInteger count = new AtomicInteger(10);
+
+boolean updated = count.compareAndSet(10, 11);
+```
+
+Nếu giá trị hiện tại vẫn là 10, thao tác cập nhật thành 11 và trả về `true`. Nếu một thread khác đã thay đổi giá trị, CAS không ghi giá trị mới và trả về `false`.
+
+CAS không tự thực hiện lại thao tác khi thất bại. Code muốn cập nhật dựa trên giá trị mới phải đọc lại rồi thử lại:
+
+```java
+AtomicInteger count = new AtomicInteger(0);
+
+int incrementAndGetWithCas() {
+    while (true) {
+        int current = count.get();
+        int next = current + 1;
+
+        if (count.compareAndSet(current, next)) {
+            return next;
+        }
+
+        // Thread khác đã cập nhật trước CAS.
+        // Đọc lại giá trị rồi thử lại.
     }
 }
 ```
 
-Nếu một luồng khác đổi giá trị sau `get()` và trước CAS, giá trị kỳ vọng có thể không còn đúng. Luồng hiện tại đọc lại, tính lại và thử lại. Tính đúng đắn vẫn được giữ, nhưng CPU đã thực hiện thêm công việc cho cùng một cập nhật thành công.
+Vòng lặp trên minh họa cách triển khai một phép tăng. Trong code ứng dụng, nên ưu tiên phương thức có sẵn như `incrementAndGet()` hoặc `getAndIncrement()` thay vì tự viết CAS loop nếu không có logic cập nhật riêng.
 
-Bài học cần nắm: **số thao tác hoàn tất** và **số lần thử để hoàn tất chúng** có thể rất khác nhau.
+### 2.1. Khi nào CAS phải thử lại?
 
-## 2. Hai luồng cùng đọc một giá trị
-
-Giả sử bộ đếm bằng 10:
-
-| Thời điểm | Luồng T1 | Luồng T2 | Giá trị dùng chung |
-| --- | --- | --- | --- |
-| 1 | Đọc 10, tính 11 | | 10 |
-| 2 | | Đọc 10, tính 11 | 10 |
-| 3 | CAS(10, 11) thành công | | 11 |
-| 4 | | CAS(10, 11) thất bại | 11 |
-| 5 | | Đọc 11, tính 12, CAS thành công | 12 |
-
-Kết quả đúng là 12. Để thực hiện hai lần tăng, có ba lần CAS, trong đó một lần thất bại.
-
-Với ít luồng và khoảng tính toán ngắn, xung đột có thể ít. Khi nhiều luồng cùng cập nhật, nhiều luồng có thể giữ ảnh chụp vừa bị làm cũ. Mỗi luồng thua lại đọc và thử, tạo thêm hoạt động trên cùng điểm tranh chấp.
-
-Không có quy luật “gấp đôi số luồng thì gấp đôi số lần thất bại”. Kết quả còn phụ thuộc số lõi CPU, bộ lập lịch, khoảng cách giữa các lần cập nhật, công việc xen kẽ và cách triển khai thao tác nguyên tử.
-
-## 3. Chi phí phát sinh từ đâu?
-
-### 3.1. Công việc bị thực hiện lại
-
-Một lần CAS thất bại có thể khiến chương trình lặp lại:
-
-- Đọc trạng thái hiện tại.
-- Tính giá trị thay thế.
-- Tạo đối tượng trạng thái mới nếu thuật toán dùng trạng thái bất biến.
-- Thực hiện thao tác nguyên tử rồi rẽ nhánh về vòng lặp.
-
-Với phép cộng một số nguyên, tính lại khá nhỏ. Với phép sao chép một cấu trúc hoặc xây một trạng thái lớn, phần tính và cấp phát bị bỏ đi có thể đáng kể.
-
-Ví dụ minh họa:
-
-```java
-// Mã minh họa, không phải chương trình độc lập.
-for (;;) {
-    Snapshot before = state.get();
-    Snapshot after = rebuild(before);  // Có thể tốn CPU và cấp phát.
-    if (state.compareAndSet(before, after)) {
-        return;
-    }
-}
-```
-
-Nếu thất bại, đối tượng `after` của lượt đó không được xuất bản qua CAS. Nó có thể trở thành rác nếu không còn nơi nào giữ tham chiếu. Vì vậy tỷ lệ thất bại còn có thể kéo theo áp lực lên bộ thu gom rác (GC).
-
-Chỉ chuyển công việc ra ngoài vòng lặp nếu công việc đó thật sự độc lập với trạng thái vừa đọc. Tính `after` một lần rồi dùng mãi với các ảnh chụp mới có thể làm sai thuật toán.
-
-### 3.2. Truy cập bộ nhớ dùng chung
-
-Trên các hệ thống đa lõi thông thường, các lõi có bộ nhớ đệm (cache). Khi nhiều lõi cùng ghi vào một vị trí dùng chung, cơ chế duy trì nhất quán cache phải phối hợp các lần ghi đó.
-
-Chi phí không chỉ là câu lệnh `before + 1`. Vị trí dùng chung trở thành điểm mà nhiều lõi phải phối hợp. Phần cứng và JVM có thể triển khai từng thao tác theo những cách khác nhau, nên không nên suy ra một chi phí nano giây cố định từ mã Java.
-
-Ngay cả khi dùng API không có vòng CAS viết trực tiếp trong mã ứng dụng, một bộ đếm dùng chung vẫn có thể chịu giới hạn do nhiều lõi cùng cập nhật.
-
-### 3.3. Nhiều luồng hơn số tài nguyên thực thi hữu ích
-
-Thêm luồng có thể giúp tận dụng CPU lúc đầu, nhưng không tạo thêm khả năng cập nhật đồng thời cho một trạng thái cần thứ tự nhất quán.
-
-Khi đã bão hòa, thêm luồng có thể làm tăng:
-
-- Số lần tính toán bị bỏ.
-- Thời gian tranh giành CPU và chi phí lập lịch.
-- Thời gian một luồng phải đợi đến khi cập nhật thành công.
-- Điện năng dùng cho các vòng thử không tạo thêm kết quả.
-
-Việc dùng luồng ảo cũng không loại bỏ điểm tranh chấp của bộ nhớ dùng chung. Mô hình thực thi có thể thay đổi, nhưng mọi bên vẫn cập nhật cùng trạng thái.
-
-## 4. Thực nghiệm xác định: hai cập nhật, ba lần thử
-
-Chương trình dưới đây cố ý cho hai luồng cùng đọc 0 trước khi bất kỳ luồng nào CAS. `CyclicBarrier` chỉ tạo ra lịch thực thi cần quan sát. Sau đó một luồng thắng, luồng còn lại thất bại một lần rồi đọc lại và thành công.
-
-Đây là minh chứng cho **cơ chế thử lại**, không phải benchmark tốc độ.
-
-Tệp `CasContentionDemo.java`, chạy trên JDK 17 trở lên:
-
-```java
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.atomic.AtomicInteger;
-
-public class CasContentionDemo {
-    public static void main(String[] args) throws InterruptedException {
-        AtomicInteger counter = new AtomicInteger();
-        CyclicBarrier bothHaveRead = new CyclicBarrier(2);
-        long[] attemptsByThread = new long[2];
-        Throwable[] errors = new Throwable[2];
-        Thread[] workers = new Thread[2];
-
-        for (int i = 0; i < workers.length; i++) {
-            final int index = i;
-            workers[i] = new Thread(() -> {
-                try {
-                    int before = counter.get();
-                    bothHaveRead.await();
-
-                    long attempts = 0;
-                    for (;;) {
-                        attempts++;
-                        if (counter.compareAndSet(before, before + 1)) {
-                            break;
-                        }
-                        before = counter.get();
-                    }
-                    attemptsByThread[index] = attempts;
-                } catch (Exception failure) {
-                    errors[index] = failure;
-                }
-            });
-            workers[i].start();
-        }
-
-        for (Thread worker : workers) {
-            worker.join();
-        }
-        for (Throwable error : errors) {
-            if (error != null) {
-                throw new AssertionError("Worker failed", error);
-            }
-        }
-
-        long attempts = attemptsByThread[0] + attemptsByThread[1];
-        System.out.println("value=" + counter.get());
-        System.out.println("successfulUpdates=2");
-        System.out.println("casAttempts=" + attempts);
-        System.out.println("casFailures=" + (attempts - 2));
-    }
-}
-```
-
-Biên dịch và chạy:
-
-```shell
-javac --release 17 CasContentionDemo.java
-java CasContentionDemo
-```
-
-Kết quả chính xác:
+Giả sử hai thread cùng đọc giá trị 5:
 
 ```text
-value=2
-successfulUpdates=2
-casAttempts=3
-casFailures=1
+Thread A                         Thread B
+--------                         --------
+current = 5                      current = 5
+next = 6                          next = 6
+CAS(5, 6) -> true
+                                 CAS(5, 6) -> false
+                                 đọc lại current = 6
+                                 next = 7
+                                 CAS(6, 7) -> true
 ```
 
-Mỗi luồng chỉ tăng bộ đếm một lần thành công. Cả hai bắt đầu với `before = 0`, nên chỉ một CAS từ 0 sang 1 thành công. Luồng còn lại đọc 1 và chuyển thành 2. Không có luồng ghi thứ ba và chương trình dùng CAS mạnh `compareAndSet`, nên tổng số lần thử là 3.
+Chỉ một thread có thể thành công với kỳ vọng 5. Thread còn lại phải đọc giá trị mới và tính lại.
 
-Số lần thử được đếm trong biến cục bộ của từng luồng và chỉ ghi vào phần tử kết quả sau khi vòng lặp xong. Luồng chính tổng hợp sau `join()`. Nếu mỗi lần thất bại lại tăng một bộ đếm nguyên tử chung khác, chính bộ đo có thể tạo thêm tranh chấp.
+Khi có nhiều thread:
 
-Không dùng thời gian chạy ví dụ này để kết luận CAS nhanh hay chậm hơn khóa. Tạo luồng và chờ tại hàng rào là một phần lớn của chương trình; đây không phải mô hình tải đại diện.
+- Nhiều thread có thể cùng đọc một giá trị.
+- Chỉ một CAS tương ứng với giá trị cũ có thể thành công.
+- Những thread thất bại phải đọc lại và thử tiếp.
+- Một thread có thể thất bại nhiều lần liên tiếp dù hệ thống vẫn đang tiến triển.
 
-## 5. Những chỉ số phải phân biệt
+Đây là nguyên nhân vòng lặp CAS có thể tiêu thụ CPU đáng kể dưới contention.
 
-Gọi:
+### 2.2. Không phải mọi atomic operation đều nhất thiết chạy bằng một vòng CAS Java-level
 
-- `S`: số cập nhật thành công.
-- `F`: số CAS thất bại.
-- `A = S + F`: tổng số lần CAS.
+Các lớp atomic có thể được JVM triển khai bằng intrinsic hoặc primitive phần cứng phù hợp với nền tảng. Không nên giả định mọi lời gọi `incrementAndGet()` đều thực thi đúng đoạn vòng lặp Java minh họa ở trên.
 
-Trong một vòng lặp mà mỗi lượt gọi đúng một CAS và mỗi thao tác hoàn tất với đúng một CAS thành công:
+Điều cần hiểu là **mức tranh chấp vẫn có chi phí**: nhiều thread cùng cập nhật một vị trí phải phối hợp theo một thứ tự nguyên tử. Chi tiết triển khai có thể khác nhau giữa JDK, CPU và kiến trúc.
 
-```text
-Số lần thử trung bình trên một cập nhật = A / S
-Số lần thất bại trung bình trên một cập nhật = F / S
-Tỷ lệ CAS thất bại = F / A
+## 3. Contention làm giảm hiệu năng như thế nào?
+
+### 3.1. Nhiều thread tranh chấp cùng một biến
+
+Giả sử một dịch vụ có 32 worker và tất cả đều tăng cùng `AtomicLong requestCount`. Mỗi phép tăng là atomic, nhưng mọi worker đều phải cập nhật cùng một vị trí.
+
+Khi số thread tăng:
+
+- Thread phải tranh chấp quyền ghi vào cùng vị trí bộ nhớ.
+- CAS có thể thất bại vì giá trị đã bị thread khác thay đổi.
+- Các thread đọc lại và thử lại nhiều lần.
+- CPU dành thêm chu kỳ cho phối hợp và retry thay vì xử lý nghiệp vụ.
+- Throughput có thể tăng chậm, chạm ngưỡng hoặc giảm khi tăng thread.
+
+Số thread càng lớn không có nghĩa số phép cập nhật hoàn tất mỗi giây càng lớn. Điểm nóng chia sẻ có thể trở thành nút thắt của toàn hệ thống.
+
+### 3.2. Cache coherence và di chuyển quyền sở hữu cache line
+
+CPU hiện đại thường giữ dữ liệu trong các cache riêng. Khi nhiều core cùng ghi vào một vị trí, giao thức cache coherence phải phối hợp quyền sở hữu cache line chứa vị trí đó.
+
+Một lần cập nhật có thể khiến cache line được chuyển quyền giữa các core. Nếu nhiều thread liên tục ghi cùng biến, việc chuyển quyền này tạo thêm độ trễ và lưu lượng liên kết giữa các cache.
+
+Đây là lý do một biến atomic đơn lẻ có thể trở thành điểm nghẽn dù bản thân phép tính chỉ là cộng một số nguyên.
+
+Không phải mọi lần CAS thất bại đều có cùng chi phí, và mức ảnh hưởng phụ thuộc CPU, JDK, vị trí dữ liệu cùng workload. Hãy xem cache-coherence contention là một nguyên nhân cần kiểm tra khi benchmark cho thấy hiệu năng không mở rộng theo số thread.
+
+### 3.3. CAS retry có thể gây lãng phí CPU
+
+Một CAS loop thường không block thread khi thất bại. Nó tiếp tục đọc và thử lại. Ưu điểm là không cần chuyển thread sang trạng thái chờ mỗi lần tranh chấp. Nhược điểm là khi cạnh tranh cao, nhiều thread có thể liên tục thực hiện công việc không tạo ra tiến triển cho chính thread đó.
+
+Một loop tự viết như sau có thể đặc biệt tốn CPU:
+
+```java
+while (!atomic.compareAndSet(expected, update)) {
+    expected = atomic.get();
+    update = calculate(expected);
+}
 ```
 
-Ở ví dụ: `S = 2`, `F = 1`, `A = 3`. Trung bình cần 1,5 lần thử cho một cập nhật; tỷ lệ thất bại là 1/3.
+Nếu nhiều thread cùng chạy loop trên một biến nóng, số lần retry có thể tăng nhanh. Cần đo workload thực tế thay vì cho rằng CAS luôn rẻ hơn lock.
 
-Các công thức này là cách đếm hoạt động, không phải công thức dự đoán thời gian. Một lần thử có thể chứa rất nhiều hoặc rất ít công việc.
+### 3.4. Lock cũng có chi phí, nhưng có thể tốt hơn dưới contention cao
 
-| Chỉ số | Câu hỏi nó trả lời |
+Khóa độc quyền như `synchronized` hoặc `ReentrantLock` cũng có overhead acquire/release và có thể gây context switch khi thread phải chờ. Tuy nhiên, khóa giới hạn số thread cùng chạy critical section. Khi contention kéo dài, việc chờ có tổ chức đôi khi hiệu quả hơn để nhiều thread liên tục retry CAS.
+
+Không có quy tắc rằng atomic luôn nhanh hơn lock hoặc lock luôn nhanh hơn atomic. Kết quả phụ thuộc:
+
+- Số thread đồng thời.
+- Thời gian cập nhật.
+- Tỷ lệ đọc/ghi.
+- Mức contention trên cùng biến.
+- Chi phí xử lý bên trong critical section.
+- Hành vi scheduler và nền tảng phần cứng.
+
+## 4. Phân biệt lock-free, wait-free và starvation
+
+Các thuật ngữ này mô tả tiến triển của thuật toán, không phải cam kết rằng mọi thread đều có latency thấp.
+
+- **Lock-free:** hệ thống bảo đảm có ít nhất một thread hoàn tất thao tác trong một số bước hữu hạn; một thread riêng lẻ vẫn có thể thất bại nhiều lần.
+- **Wait-free:** mỗi thread hoàn tất thao tác trong một số bước hữu hạn được giới hạn, không phụ thuộc tiến triển của thread khác.
+- **Starvation:** một thread có thể bị trì hoãn kéo dài trong khi các thread khác liên tục thành công.
+
+CAS loop thường được thiết kế theo hướng lock-free, nhưng không mặc nhiên wait-free. Một thread có thể thua CAS nhiều lần do các thread khác cập nhật trước.
+
+Vì thế, chỉ nhìn số phép cập nhật thành công toàn hệ thống chưa đủ. Nếu nghiệp vụ quan tâm thời gian phản hồi của từng request, cần đo cả latency phân vị và độ lệch giữa các thread.
+
+## 5. LongAdder giảm contention cho bộ đếm thống kê
+
+`AtomicLong` phù hợp khi cần một giá trị nguyên tử duy nhất, ví dụ số thứ tự, trạng thái hoặc một phép cập nhật có điều kiện. Nhưng với bộ đếm thống kê có rất nhiều thread cùng tăng, một biến duy nhất có thể trở thành điểm nóng.
+
+`LongAdder` được thiết kế để cải thiện throughput cập nhật trong tình huống nhiều thread cạnh tranh. Thay vì buộc mọi lần tăng cập nhật cùng một ô, implementation có thể phân tán cập nhật qua nhiều ô nội bộ rồi tổng hợp khi đọc.
+
+Ví dụ:
+
+```java
+import java.util.concurrent.atomic.LongAdder;
+
+final class RequestMetrics {
+    private final LongAdder completedRequests = new LongAdder();
+
+    void requestCompleted() {
+        completedRequests.increment();
+    }
+
+    long completedCount() {
+        return completedRequests.sum();
+    }
+}
+```
+
+`LongAdder` phù hợp cho số liệu như:
+
+- Tổng request đã hoàn tất.
+- Số lần cache hit/miss.
+- Số event được xử lý.
+- Số lỗi theo nhóm.
+- Bộ đếm telemetry được cập nhật thường xuyên và đọc định kỳ.
+
+### 5.1. Đánh đổi của LongAdder
+
+`LongAdder.sum()` cộng các ô nội bộ tại thời điểm đọc. Khi thread khác vẫn đang cập nhật, kết quả **không phải snapshot atomic** của toàn bộ các lần tăng tại một thời điểm duy nhất.
+
+Do đó:
+
+| Nhu cầu | Lựa chọn phù hợp hơn |
 | --- | --- |
-| Thông lượng (throughput) | Mỗi giây hoàn tất được bao nhiêu thao tác hữu ích? |
-| Độ trễ (latency) | Một thao tác mất bao lâu từ lúc bắt đầu đến lúc hoàn tất? |
-| Độ trễ p95/p99 | Những thao tác chậm ở phần đuôi phân bố mất bao lâu? |
-| CPU dùng trên mỗi kết quả | Để tạo ra một cập nhật, hệ thống tiêu tốn bao nhiêu công tính? |
-| Số CAS thất bại | Đã bỏ đi bao nhiêu lần thử cập nhật? |
-| Mức phân bố thành công giữa các luồng | Có luồng nào thường xuyên thua và bị chậm kéo dài không? |
+| Bộ đếm thống kê, chấp nhận số đọc có thể không phản ánh mọi cập nhật đồng thời | `LongAdder` |
+| Cần giá trị atomic duy nhất để quyết định nghiệp vụ | `AtomicLong` |
+| Cần cấp số thứ tự duy nhất bằng một phép tăng atomic | `AtomicLong` |
+| Cần kiểm tra rồi cập nhật một trạng thái có điều kiện | `AtomicLong`/`AtomicReference` với CAS hoặc lock |
+| Cần cập nhật nhiều trường phải nhất quán cùng nhau | Lock hoặc một trạng thái immutable được thay thế atomic |
 
-Thông lượng tổng thể có thể còn khá tốt trong khi một số luồng liên tục thất bại. Do đó không thể kết luận tính công bằng từ một con số tổng.
+Không dùng `LongAdder.sum()` làm điều kiện cấp ID duy nhất hoặc kiểm tra giới hạn chính xác. Phân tán cập nhật giúp tăng khả năng mở rộng nhưng thay đổi semantics đọc so với `AtomicLong.get()`.
 
-Một thuật toán được chứng minh **không khóa (lock-free)** có bảo đảm tiến triển ở cấp hệ thống theo mô hình của nó, không đồng nghĩa từng luồng được phục vụ trong một thời gian giới hạn. Chỉ nhìn thấy một vòng CAS chưa đủ để kết luận toàn bộ thuật toán có tính chất đó: phần tính toán, cấp phát và các lời gọi khác cũng cần được xem xét.
+### 5.2. LongAccumulator cho phép cộng dồn bằng hàm kết hợp
 
-## 6. Giảm chi phí bằng cách nào?
-
-### 6.1. Chọn thao tác có sẵn khi đúng ý nghĩa cần dùng
-
-Nếu yêu cầu chỉ là tăng bộ đếm, ưu tiên API phù hợp:
+`LongAccumulator` tổng quát hóa cách cộng dồn bằng một hàm kết hợp và giá trị identity. Ví dụ, có thể dùng để tích lũy giá trị lớn nhất:
 
 ```java
-int oldValue = counter.getAndIncrement();
+import java.util.concurrent.atomic.LongAccumulator;
+
+LongAccumulator maxLatency =
+        new LongAccumulator(
+            new java.util.function.LongBinaryOperator() {
+                @Override
+                public long applyAsLong(long current, long sample) {
+                    return Math.max(current, sample);
+                }
+            },
+            Long.MIN_VALUE
+        );
+
+maxLatency.accumulate(120);
+maxLatency.accumulate(85);
+maxLatency.accumulate(240);
+
+long maximum = maxLatency.get();
 ```
 
-Không cần tự viết vòng CAS chỉ để thực hiện cùng một thao tác đã được API cung cấp. Tuy nhiên, không nên mô tả `getAndIncrement()` như chắc chắn dùng đúng vòng CAS trong mã nguồn minh họa; JVM và phần cứng có thể dùng cơ chế khác. Điểm tranh chấp của một bộ đếm chung vẫn tồn tại.
+`LongAccumulator` cũng phân tán cập nhật để giảm contention. Hàm tích lũy phải phù hợp với việc kết hợp các giá trị theo thứ tự không cố định; không dùng hàm có side effect hoặc phụ thuộc thứ tự gọi.
 
-Với `updateAndGet()` hoặc `getAndUpdate()`, hàm cập nhật có thể được áp dụng lại khi tranh chấp làm thất bại một lần cập nhật. Hàm cần không có tác dụng phụ. Xem [hợp đồng cập nhật AtomicInteger](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html).
+`LongAdder` là trường hợp chuyên biệt, dễ dùng hơn khi chỉ cần cộng số lần.
+
+## 6. Atomic update function phải an toàn khi được gọi lại
+
+Các phương thức như `updateAndGet`, `getAndUpdate` và `accumulateAndGet` cho phép mô tả logic cập nhật bằng hàm. Dưới contention, implementation có thể gọi lại hàm sau khi CAS thất bại.
+
+Vì vậy, hàm cập nhật nên **không có side effect** và có thể được đánh giá nhiều lần:
 
 ```java
-// Phù hợp: chỉ tính giá trị mới từ giá trị đầu vào.
-counter.updateAndGet(value -> value + 1);
+AtomicInteger balance = new AtomicInteger(100);
+
+int next = balance.updateAndGet(
+    new java.util.function.IntUnaryOperator() {
+        @Override
+        public int applyAsInt(int current) {
+            return current - 10;
+        }
+    }
+);
 ```
 
-Không gửi email, ghi giao dịch bên ngoài hoặc tăng một bộ đếm khác bên trong hàm cập nhật với kỳ vọng hàm chỉ chạy đúng một lần cho mỗi kết quả.
+Hàm trên chỉ tính giá trị mới từ giá trị hiện tại. Nếu CAS thất bại, nó có thể được gọi lại với giá trị mới.
 
-### 6.2. Giảm số lần chạm vào trạng thái dùng chung
+Không làm side effect bên trong hàm:
 
-Nếu yêu cầu cho phép, mỗi luồng có thể cộng dồn cục bộ rồi gộp một lần theo lô. Ví dụ, thay vì cập nhật chung cho từng sự kiện, cộng 100 sự kiện ở biến cục bộ rồi gọi `addAndGet(100)`.
+```java
+// Không nên: callback có thể được gọi nhiều lần khi có contention.
+AtomicInteger count = new AtomicInteger();
 
-Đổi lại, trạng thái chung chưa phản ánh các phần chưa gộp. Khi luồng kết thúc phải xử lý phần dư; khi có lỗi phải xác định rõ dữ liệu cục bộ còn lại được xử lý thế nào. Cách này phù hợp với thống kê cho phép độ trễ, không tự động phù hợp với kiểm tra hạn mức hoặc cấp số thứ tự.
+count.updateAndGet(
+    new java.util.function.IntUnaryOperator() {
+        @Override
+        public int applyAsInt(int current) {
+            sendEmail(); // Side effect có thể lặp.
+            return current + 1;
+        }
+    }
+);
+```
 
-Một lựa chọn khác là chia trạng thái theo nhóm độc lập: mỗi tài khoản, mỗi phân vùng hoặc mỗi khóa dữ liệu có vùng cập nhật riêng. Việc chia phải giữ được bất biến nghiệp vụ; nếu mọi thao tác vẫn cần một bộ đếm tổng tức thời, điểm tranh chấp đó vẫn còn.
+Nếu cần thực hiện side effect đúng một lần, hãy tách nó khỏi callback atomic và thiết kế giao thức riêng để xử lý trường hợp cập nhật thành công, retry hoặc lỗi. Đừng dựa vào số lần callback được gọi để suy ra số lần cập nhật thành công.
 
-### 6.3. Dùng LongAdder cho thống kê phù hợp
+Các API update function này có từ Java 8; chúng vẫn hiện hành trong Java hiện đại. Nếu code phải chạy trên Java 5, dùng vòng lặp CAS với hàm tính toán thuần hoặc các phương thức atomic cơ bản tương thích phiên bản đó.
 
-`LongAdder` phân tán cập nhật trên nhiều biến nội bộ khi có tranh chấp rồi tổng hợp khi đọc. Nó phù hợp với nhiều luồng cùng cộng số liệu thống kê; đổi lại có thể dùng nhiều bộ nhớ hơn. `sum()` không cung cấp ảnh chụp nguyên tử trong lúc có cập nhật đồng thời. Xem [LongAdder và giới hạn của sum()](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html).
+## 7. Giảm contention bằng cách thay đổi cấu trúc dữ liệu
 
-Vì vậy không thay máy móc một `AtomicLong` dùng để kiểm tra “còn đúng một chỗ trống thì dành chỗ đó” bằng `LongAdder`. Điều kiện kiểm tra và việc dành chỗ cần một giao thức nguyên tử phù hợp. Bộ đếm thống kê số yêu cầu đã xử lý có yêu cầu khác.
+Trước khi thay loại atomic, hãy kiểm tra xem có thể tránh việc mọi thread cùng cập nhật một biến không.
 
-### 6.4. Điều chỉnh việc thử lại khi có bằng chứng cần thiết
+### 7.1. Chia bộ đếm theo nhóm
 
-Thử lại ngay có thể phù hợp khi xung đột ít và khoảng cập nhật ngắn. Với tranh chấp cao, một khoảng lùi có giới hạn, đôi khi kèm ngẫu nhiên, có thể giảm việc nhiều luồng thử cùng lúc. Nhưng nó cũng có thể tăng độ trễ hoặc làm giảm thông lượng nếu chờ quá lâu.
+Thay vì một bộ đếm toàn cục, có thể chia thành nhiều bộ đếm theo tenant, partition, loại event hoặc shard. Mỗi nhóm có điểm cập nhật riêng và chỉ tổng hợp khi cần.
 
-`Thread.onSpinWait()` là gợi ý cho môi trường thực thi rằng luồng đang quay chờ; nó không tự nhường CPU, không chặn luồng và không thay thế cơ chế đồng bộ. Xem [Thread.onSpinWait](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html#onSpinWait()).
+Ví dụ:
 
-Không thêm `sleep()`, `yield()` hoặc một số lần thử cố định rồi giả định đã giải quyết hiệu năng và công bằng. Nếu giới hạn thử lại, phải xác định kết quả sau khi hết lượt: báo thất bại, đưa vào hàng chờ hay chuyển sang cơ chế phối hợp khác. Mọi đường đi phải giữ tính đúng đắn.
+```java
+ConcurrentMap<String, LongAdder> counters =
+        new ConcurrentHashMap<String, LongAdder>();
 
-### 6.5. So sánh với khóa khi giao dịch lớn hoặc tranh chấp kéo dài
+void record(String category) {
+    LongAdder adder = counters.get(category);
 
-Khóa có thể tránh việc nhiều luồng cùng tính rồi bỏ cùng một kết quả. Nó cũng có chi phí phối hợp và có thể chặn các luồng khác.
+    if (adder == null) {
+        LongAdder candidate = new LongAdder();
+        LongAdder existing = counters.putIfAbsent(category, candidate);
+        adder = existing == null ? candidate : existing;
+    }
 
-Không có quy tắc “CAS luôn nhanh hơn `synchronized`” hoặc “tranh chấp cao thì khóa chắc chắn thắng”. Cần so sánh cùng chức năng, cùng mức nhất quán và cùng loại tải. Đặc biệt, giao dịch nhiều biến không thể được thay bằng một CAS đơn lẻ nếu làm mất bất biến.
+    adder.increment();
+}
+```
 
-## 7. Đo hiệu năng mà không tự đánh lừa mình
+Cách này phân tán contention theo category. Nó cũng làm tăng số object và chi phí quản lý map; nếu category có cardinality rất cao, bộ nhớ có thể tăng đáng kể. Cần có chính sách giới hạn hoặc dọn nhóm không còn sử dụng nếu dữ liệu không có tập key hữu hạn.
 
-Khi cần quyết định triển khai:
+### 7.2. Batching: gom nhiều cập nhật thành một lần
 
-1. Xác nhận mọi phương án tạo đúng kết quả và đáp ứng cùng yêu cầu nhất quán.
-2. Đo cả ít luồng lẫn nhiều luồng; ghi số lõi và giới hạn CPU thực tế của môi trường chạy.
-3. Tách trường hợp cùng sửa một biến với trường hợp mỗi luồng sửa trạng thái riêng.
-4. Thử tỷ lệ đọc/ghi và lượng công việc giữa các lần ghi giống ứng dụng.
-5. Quan sát thông lượng, CPU và phân bố độ trễ; nếu có số CAS thất bại, xem nó như một lời giải thích bổ sung.
-6. Đo chi phí cấp phát/GC nếu mỗi lượt thử tạo đối tượng.
-7. Lặp lại phép đo và ghi phiên bản JDK, cấu hình JVM, phần cứng, số luồng.
+Nếu một thread xử lý nhiều event, có thể đếm cục bộ rồi cộng vào bộ đếm chia sẻ theo lô:
 
-Với benchmark nhỏ trên JVM, dùng [JMH của OpenJDK](https://github.com/openjdk/jmh) để tổ chức khởi động làm nóng, lượt đo và các tiến trình đo độc lập. Vẫn cần thiết kế trạng thái chia sẻ đúng: nếu mỗi luồng có một bộ đếm riêng, benchmark không đo tranh chấp trên cùng bộ đếm.
+```java
+final class WorkerCounter {
+    private long localCompleted;
+    private final LongAdder globalCompleted;
 
-Tránh `println()` trong vòng đo, tạo luồng cho từng lần tăng, hoặc chỉ đo một lần bằng đồng hồ rồi xếp hạng các phương án. Mã đo và bộ lập lịch có thể lấn át chính công việc cần đánh giá. Một kết quả tốt trên máy cá nhân cũng chưa đủ để suy ra độ trễ khi hệ thống chịu tải thực tế.
+    WorkerCounter(LongAdder globalCompleted) {
+        this.globalCompleted = globalCompleted;
+    }
 
-## 8. Bài tập suy luận
+    // Mỗi worker sở hữu một WorkerCounter riêng.
+    void onRequestCompleted() {
+        localCompleted++;
 
-- Trong ví dụ, bỏ `CyclicBarrier`: còn chắc chắn đúng một CAS thất bại không? Không. Hai cập nhật vẫn đúng, nhưng số lần thử phụ thuộc lịch chạy; có thể cả hai thành công ngay.
-- Tại sao không chỉ thử CAS một lần rồi bỏ qua nếu thất bại? Vì khi đó yêu cầu “mỗi luồng tăng một lần” không còn được bảo đảm.
-- Nếu `rebuild(before)` mất nhiều thời gian hơn, có thể xảy ra điều gì? Khoảng từ đọc đến CAS dài hơn có thể làm ảnh chụp dễ hết hiệu lực; mỗi thất bại cũng lãng phí nhiều công tính hơn. Mức ảnh hưởng phải được đo.
-- Nếu CPU tăng mạnh nhưng số cập nhật mỗi giây gần như không tăng khi thêm luồng, hãy kiểm tra điểm ghi dùng chung, công việc bị tính lại và chi phí phối hợp thay vì chỉ tăng thêm luồng.
+        if (localCompleted >= 100) {
+            globalCompleted.add(localCompleted);
+            localCompleted = 0;
+        }
+    }
+}
+```
 
-Mục tiêu tối ưu là giảm công việc và thời gian cần để tạo ra **kết quả đúng**, trong khi giữ nguyên yêu cầu nhất quán của bài toán.
+Đây là mã minh họa ý tưởng; `localCompleted` phải thuộc riêng một worker hoặc được quản lý bằng cơ chế phù hợp, không chia sẻ mutable counter này giữa các thread.
+
+Batching giảm số lần cập nhật biến chia sẻ, đổi lại số liệu global có độ trễ và có thể mất phần chưa flush nếu worker dừng đột ngột. Với số liệu nghiệp vụ cần độ chính xác bền vững, không thay thế ghi nhận giao dịch bằng bộ đếm trong bộ nhớ.
+
+### 7.3. Dùng biến cục bộ hoặc ThreadLocal có chủ đích
+
+Một bộ đếm cục bộ không cần đồng bộ nếu chỉ một thread sở hữu. Có thể tổng hợp theo chu kỳ hoặc khi worker kết thúc.
+
+`ThreadLocal` giúp gắn dữ liệu với từng thread, nhưng cần quản lý vòng đời khi dùng thread pool lâu sống. Không để dữ liệu theo request tồn tại vô hạn trong thread-local sau khi request hoàn tất. Với bộ đếm phân tán theo worker, cần có cơ chế thu thập và reset rõ ràng.
+
+## 8. False sharing cũng có thể làm giảm khả năng mở rộng
+
+False sharing xảy ra khi các biến độc lập nằm trên cùng cache line. Hai thread cập nhật hai biến khác nhau nhưng cache coherence vẫn phải phối hợp cache line chung.
+
+Ví dụ khái niệm:
+
+```text
+Cache line X
++----------------------+----------------------+
+| counter của thread A | counter của thread B |
++----------------------+----------------------+
+          ^                         ^
+        Core A                    Core B
+
+Hai counter khác nhau, nhưng cùng nằm trong một cache line.
+```
+
+Đây không phải race condition về logic; mỗi thread có thể cập nhật biến riêng. Vấn đề là cache line bị di chuyển qua lại giữa core do cả hai cùng ghi.
+
+Các lưu ý:
+
+- Không thể suy ra false sharing chỉ từ tên biến hoặc thứ tự khai báo trường.
+- Layout object phụ thuộc JVM, phiên bản, kiến trúc và cách cấp phát.
+- `LongAdder` dùng các ô nội bộ để giảm contention; chi tiết bố trí là implementation detail.
+- Không tự thêm padding thủ công trước khi đo, vì có thể tăng memory footprint mà không cải thiện workload.
+- Dùng profiler hoặc benchmark chuyên biệt để xác nhận false sharing trước khi thay thiết kế.
+
+## 9. Khi nào dùng Atomic, LongAdder hay Lock?
+
+| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| --- | --- | --- |
+| Một phép tăng hoặc đổi giá trị độc lập | `AtomicInteger`/`AtomicLong` | Thao tác nguyên tử trên một biến |
+| Nhiều thread cập nhật bộ đếm thống kê | `LongAdder` | Phân tán cập nhật để giảm điểm nóng |
+| Tích lũy max/min hoặc phép kết hợp phù hợp | `LongAccumulator` | Cho phép định nghĩa hàm tích lũy |
+| Cập nhật nhiều trường phải nhất quán cùng nhau | `synchronized` hoặc `Lock` | Bảo vệ invariant qua nhiều thao tác |
+| Cập nhật immutable state qua một tham chiếu | `AtomicReference` với CAS | Thay toàn bộ snapshot như một đơn vị |
+| Critical section có contention cao và logic phức tạp | Đo atomic và lock trên workload thật | Lock có thể hiệu quả hơn CAS retry |
+| Chỉ cần map đồng thời theo key | `ConcurrentHashMap` | Có đồng bộ theo cấu trúc map, tránh khóa ngoài không cần thiết |
+
+### 9.1. AtomicReference và immutable state
+
+Nếu nhiều trường cần thay đổi như một đơn vị, có thể đóng gói chúng trong object bất biến rồi dùng `AtomicReference` để thay thế toàn bộ tham chiếu:
+
+```java
+final class AccountState {
+    final long balance;
+    final long version;
+
+    AccountState(long balance, long version) {
+        this.balance = balance;
+        this.version = version;
+    }
+}
+
+AtomicReference<AccountState> state =
+        new AtomicReference<AccountState>(
+            new AccountState(1000, 1)
+        );
+
+void deposit(long amount) {
+    while (true) {
+        AccountState current = state.get();
+        AccountState next =
+                new AccountState(
+                    current.balance + amount,
+                    current.version + 1
+                );
+
+        if (state.compareAndSet(current, next)) {
+            return;
+        }
+    }
+}
+```
+
+Mỗi CAS thay thế một snapshot hoàn chỉnh. Reader lấy một tham chiếu và đọc được một trạng thái nhất quán của `balance` cùng `version`.
+
+Tuy nhiên, contention vẫn có thể làm loop retry và tạo nhiều object snapshot bị bỏ đi. Nếu logic cần phối hợp nhiều tài nguyên hoặc side effect bên ngoài, một lock và transaction boundary rõ ràng có thể phù hợp hơn.
+
+### 9.2. Tránh lạm dụng atomic cho invariant nhiều biến
+
+Đoạn sau không atomic dù từng trường là atomic:
+
+```java
+if (available.get() > 0) {
+    available.decrementAndGet();
+    reserved.incrementAndGet();
+}
+```
+
+Hai thread có thể cùng đọc `available > 0`, rồi cùng giảm. Ngoài ra, giữa decrement và increment, trạng thái tổng thể tạm thời không nhất quán.
+
+Có thể dùng một lock bảo vệ cả hai biến, hoặc đóng gói trạng thái trong một object immutable và CAS trên một `AtomicReference`. Chọn cách nào phải dựa trên độ phức tạp, contention và yêu cầu nhất quán.
+
+## 10. Retry, backoff và spin hint
+
+Một CAS loop tự viết đôi khi cần điều chỉnh khi contention cao. Có một số chiến lược:
+
+- **Retry ngay:** đơn giản, thường phù hợp khi contention thấp hoặc CAS operation ngắn.
+- **Backoff:** chờ một khoảng tăng dần hoặc có jitter trước khi thử lại để giảm các thread cùng va chạm.
+- **Chuyển sang lock:** nếu contention kéo dài, dùng khóa có thể giảm CPU bị lãng phí cho retry.
+- **Giảm chia sẻ:** partition hoặc batching thường giải quyết nguyên nhân gốc tốt hơn điều chỉnh vòng lặp.
+
+Không thêm `Thread.sleep()` hoặc `Thread.yield()` vào mọi lần CAS thất bại theo cảm tính. Chúng thay đổi scheduling và có thể làm latency xấu hơn. Backoff cần được đo trên workload cụ thể.
+
+Trong Java 9 trở lên, `Thread.onSpinWait()` là hint cho JVM/CPU khi thread đang ở một vòng spin ngắn:
+
+```java
+while (!conditionMet()) {
+    Thread.onSpinWait();
+}
+```
+
+Đây chỉ là hint tối ưu, không thay đổi tính đúng đắn và không buộc thread nhường CPU. Không dùng spin loop vô hạn để chờ sự kiện có thể đến chậm; khi cần chờ lâu, dùng lock, condition, semaphore, queue hoặc cơ chế blocking phù hợp.
+
+## 11. Đo contention thay vì chỉ nhìn số lần retry
+
+Khi benchmark atomic, cần thu thập những chỉ số có thể giải thích vì sao hiệu năng thay đổi:
+
+- Throughput cập nhật mỗi giây.
+- Latency của thao tác hoặc của request chứa thao tác.
+- Số thread tham gia và số thread thực sự chạy đồng thời.
+- Tỷ lệ reader/writer nếu có cả đọc lẫn ghi.
+- CPU utilization và thời gian thread runnable.
+- Số lần CAS thất bại nếu thuật toán tự quản lý retry.
+- Allocation rate và GC khi dùng immutable snapshot hoặc callback tạo object.
+- Mức biến động kết quả giữa các lần chạy.
+
+Không thêm một `AtomicLong failedCas` dùng chung vào chính loop chỉ để đếm retry rồi cho rằng số liệu không ảnh hưởng benchmark. Bộ đếm đo lường đó có thể trở thành một điểm contention mới và làm thay đổi thứ đang được đo.
+
+Nếu cần đếm retry trong thí nghiệm, có thể dùng bộ đếm cục bộ theo thread rồi tổng hợp sau, hoặc chạy một phiên profiling riêng. Ghi rõ instrumentation có mặt trong phép đo hay không.
+
+## 12. Ví dụ JMH: so sánh AtomicLong, LongAdder và synchronized
+
+Microbenchmark JVM dễ sai do JIT compilation, dead-code elimination, warmup, garbage collection và scheduling. Với benchmark Java hiện đại, JMH là công cụ chuyên dụng nên cân nhắc. JMH là thư viện benchmark bên ngoài JDK; `LongAdder` thuộc JDK từ Java 8. Ví dụ dưới đây chạy trên JDK hiện đại và đo throughput của thao tác cập nhật.
+
+Tạo benchmark trong dự án JMH:
+
+```java
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
+
+import org.openjdk.jmh.annotations.Benchmark;
+import org.openjdk.jmh.annotations.BenchmarkMode;
+import org.openjdk.jmh.annotations.Fork;
+import org.openjdk.jmh.annotations.Group;
+import org.openjdk.jmh.annotations.GroupThreads;
+import org.openjdk.jmh.annotations.Measurement;
+import org.openjdk.jmh.annotations.Mode;
+import org.openjdk.jmh.annotations.OutputTimeUnit;
+import org.openjdk.jmh.annotations.Scope;
+import org.openjdk.jmh.annotations.State;
+import org.openjdk.jmh.annotations.Warmup;
+
+@State(Scope.Group)
+@BenchmarkMode(Mode.Throughput)
+@OutputTimeUnit(TimeUnit.SECONDS)
+@Warmup(iterations = 5)
+@Measurement(iterations = 8)
+@Fork(3)
+public class AtomicContentionBenchmark {
+
+    private final AtomicLong atomicCounter = new AtomicLong();
+    private final LongAdder adderCounter = new LongAdder();
+    private long synchronizedCounter;
+
+    @Benchmark
+    @Group("atomic")
+    @GroupThreads(8)
+    public void atomicIncrement() {
+        atomicCounter.incrementAndGet();
+    }
+
+    @Benchmark
+    @Group("adder")
+    @GroupThreads(8)
+    public void adderIncrement() {
+        adderCounter.increment();
+    }
+
+    @Benchmark
+    @Group("synchronized")
+    @GroupThreads(8)
+    public void synchronizedIncrement() {
+        synchronized (this) {
+            synchronizedCounter++;
+        }
+    }
+}
+```
+
+Cách đọc ví dụ:
+
+- Mỗi group có tám thread cùng cập nhật một counter dùng chung trong state của group đó.
+- Group `atomic` đo `AtomicLong.incrementAndGet()`.
+- Group `adder` đo `LongAdder.increment()`.
+- Group `synchronized` đo phép tăng được bảo vệ bởi monitor.
+- Mỗi biến thể có state riêng theo benchmark group; chúng không cùng cập nhật một counter.
+- Kết quả cần được chạy nhiều fork và trên cùng môi trường.
+
+Phép đo này tập trung vào **throughput của cập nhật**. Nó không so sánh đầy đủ chi phí đọc giá trị, semantics của snapshot hoặc yêu cầu nghiệp vụ. `LongAdder.sum()` có đặc tính nhất quán khác với `AtomicLong.get()`, nên nếu ứng dụng thường xuyên đọc sau mỗi lần tăng, cần thêm benchmark phản ánh cả tần suất đọc đó.
+
+### 12.1. Ma trận tải cần khảo sát
+
+Chạy benchmark với nhiều số thread thay vì chỉ một cấu hình:
+
+| Số thread cập nhật | Điều cần quan sát |
+| ---: | --- |
+| 1 | Overhead cơ bản khi chưa có contention |
+| 2 | Bắt đầu có cạnh tranh giữa thread |
+| 4 | Khả năng mở rộng trên một số workload phổ biến |
+| 8 | Mức tranh chấp cao hơn |
+| 16 hoặc nhiều hơn | Xác định điểm bão hòa và hiệu năng khi quá tải |
+
+Số thread phù hợp phụ thuộc số core, quota CPU và workload. Không suy ra kết luận chỉ từ số thread vượt số core.
+
+### 12.2. Warmup, fork và môi trường
+
+Một kết quả có thể tái lập cần ghi:
+
+- Phiên bản JDK và JVM flags.
+- CPU, số core và container CPU quota.
+- Hệ điều hành, kiến trúc và môi trường chạy.
+- Phiên bản JMH và source revision.
+- Số fork, warmup iteration, measurement iteration.
+- Số thread và cách tổ chức benchmark group.
+- Metric, đơn vị và cấu hình đọc/ghi.
+
+Không dùng một vòng lặp `System.nanoTime()` tự viết làm bằng chứng duy nhất. JIT có thể tối ưu code, GC và scheduler có thể làm kết quả dao động, và phép đo có thể vô tình đo overhead của harness thay vì thao tác atomic.
+
+## 13. Cách đọc kết quả và chọn giải pháp
+
+| Quan sát | Cách diễn giải |
+| --- | --- |
+| AtomicLong tốt ở ít thread nhưng giảm throughput khi thread tăng | Có thể biến dùng chung đã trở thành điểm contention |
+| LongAdder cải thiện throughput cập nhật khi contention cao | Phân tán cập nhật có lợi cho workload thống kê |
+| LongAdder không cải thiện ở một thread | Overhead cấu trúc phân tán có thể không cần thiết khi không có contention |
+| synchronized hoặc ReentrantLock tốt hơn ở contention cao | Chi phí chờ có tổ chức thấp hơn chi phí retry trong workload đó |
+| Throughput cao nhưng latency đuôi tăng | Hệ thống có thể xử lý nhiều thao tác tổng thể nhưng một số thread/request phải chờ lâu |
+| CPU tăng mạnh mà throughput không tăng | Có thể đang tiêu tốn CPU cho retry hoặc cache-coherence traffic |
+| Immutable CAS loop tạo allocation lớn | Snapshot bị tạo lại nhiều lần do retry |
+| Chia counter theo key cải thiện kết quả | Một biến toàn cục đã là điểm nóng; phân vùng dữ liệu giúp giảm tranh chấp |
+
+Không có ngưỡng số thread hoặc tỷ lệ contention chung để chọn `LongAdder`, atomic hay lock. Hãy chọn dựa trên semantics chính xác và số đo của workload thật.
+
+### 13.1. Quy trình tối ưu có kiểm soát
+
+1. Xác định biến nào đang được nhiều thread cập nhật.
+2. Xác định thao tác cần atomic trên một biến hay invariant nhiều biến.
+3. Đo baseline với `AtomicLong`/`AtomicInteger` hoặc lock phù hợp.
+4. Tăng số thread và thay đổi tỷ lệ đọc/ghi.
+5. Quan sát throughput, latency, CPU và allocation.
+6. Nếu chỉ là thống kê, thử `LongAdder`.
+7. Nếu có thể phân vùng dữ liệu, thử sharding hoặc batching.
+8. Nếu CAS retry kéo dài, so sánh với lock thay vì tự thêm spin/backoff.
+9. Kiểm tra correctness sau mỗi thay đổi.
+10. Đo lại trên môi trường gần production và ghi rõ trade-off.
+
+## 14. Những lỗi thường gặp
+
+| Sai lầm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Cho rằng atomic luôn nhanh hơn lock | Bỏ qua chi phí CAS retry và cache coherence | Benchmark cả atomic lẫn lock |
+| Tăng số thread để mong throughput luôn tăng | Tăng contention và CPU lãng phí | Tìm điểm bão hòa theo workload |
+| Dùng một AtomicLong toàn cục cho thống kê tần suất cao | Một vị trí trở thành điểm nóng | Thử LongAdder hoặc partition |
+| Dùng LongAdder để cấp ID duy nhất | `sum()` không phải snapshot atomic cho cập nhật đồng thời | Dùng AtomicLong |
+| Dùng update function có side effect | Callback có thể chạy lại khi CAS thất bại | Dùng hàm thuần, side effect sau cập nhật |
+| Tự viết CAS loop dù API đã có sẵn | Tăng độ phức tạp và nguy cơ lỗi | Dùng `incrementAndGet`, `updateAndGet` phù hợp |
+| Nghĩ CAS loop là wait-free | Một thread có thể thua retry nhiều lần | Đánh giá latency theo thread và contention |
+| Thêm sleep/yield sau mỗi lần CAS thất bại | Scheduling và latency có thể xấu hơn | Chỉ thử backoff sau khi đo |
+| Dùng spin loop vô hạn cho sự kiện đến chậm | Tiêu thụ CPU không cần thiết | Dùng cơ chế blocking |
+| Đếm CAS failure bằng một atomic counter dùng chung | Bộ đếm đo trở thành điểm contention mới | Đếm cục bộ hoặc profiling riêng |
+| Tự padding object để chữa false sharing | Tăng bộ nhớ và phụ thuộc layout JVM | Xác nhận bằng profiler trước |
+| Chỉ đo throughput | Bỏ sót tail latency và starvation | Đo latency và phân bố theo nhóm |
+| Benchmark các biến thể có semantics khác nhau | Kết quả không thể so sánh | Giữ cùng workload và invariant |
+
+## 15. Bài tập tự kiểm tra
+
+1. Vì sao hai thread cùng đọc một giá trị trước CAS có thể chỉ có một thread thành công?
+2. Khi CAS thất bại, code cập nhật dựa trên giá trị mới thường phải làm gì?
+3. Vì sao CAS retry có thể làm CPU tăng nhưng throughput không tăng tương ứng?
+4. Cache coherence ảnh hưởng thế nào khi nhiều core cùng ghi một biến atomic?
+5. Lock có thể nhanh hơn CAS loop trong tình huống nào?
+6. Phân biệt lock-free và wait-free.
+7. Vì sao một thread vẫn có thể bị starvation trong thuật toán lock-free?
+8. `LongAdder` giải quyết vấn đề nào của bộ đếm chia sẻ?
+9. Vì sao `LongAdder.sum()` không phù hợp để cấp ID duy nhất?
+10. Vì sao callback truyền cho `updateAndGet` phải tránh side effect?
+11. Batching giảm contention bằng cách nào và có trade-off gì?
+12. False sharing khác race condition như thế nào?
+13. Khi nào dùng `AtomicReference` với immutable snapshot?
+14. Vì sao không nên đếm retry bằng một atomic counter toàn cục trong chính benchmark?
+15. JMH giúp kiểm soát những yếu tố nào khi đo contention?
+
+**Gợi ý đáp án:**
+
+1. CAS chỉ cập nhật nếu giá trị thực tế vẫn bằng giá trị kỳ vọng; sau lần thành công đầu, giá trị đã đổi.
+2. Đọc lại, tính giá trị mới rồi thử CAS với kỳ vọng mới.
+3. Nhiều thread lặp lại thao tác không thành công, tiêu thụ chu kỳ CPU và tranh chấp cache line.
+4. Cache line có thể phải chuyển quyền sở hữu giữa các core, làm tăng độ trễ.
+5. Khi contention kéo dài và critical section đủ lớn, chờ trên lock có thể ít tốn CPU hơn việc nhiều thread liên tục retry.
+6. Lock-free bảo đảm tiến triển của toàn hệ thống; wait-free bảo đảm mỗi thread hoàn tất trong số bước hữu hạn được giới hạn.
+7. Các thread khác có thể liên tục thắng CAS trước thread đó.
+8. Phân tán cập nhật bộ đếm để giảm tranh chấp trên một ô duy nhất.
+9. `sum()` không phải snapshot atomic khi các thread vẫn cập nhật; dùng `AtomicLong` cho giá trị tuần tự chính xác.
+10. Callback có thể được gọi nhiều lần khi CAS thất bại, nên side effect có thể lặp.
+11. Gom nhiều cập nhật cục bộ thành một lần cập nhật chia sẻ; đổi lại số liệu global có độ trễ và có thể mất phần chưa flush.
+12. False sharing là tranh chấp cache line giữa biến độc lập; race condition là truy cập đồng thời không được đồng bộ đúng dẫn tới kết quả logic không an toàn.
+13. Khi nhiều trường phải được quan sát như một trạng thái nhất quán và có thể thay toàn bộ snapshot bằng một CAS.
+14. Bộ đếm dùng chung làm thay đổi chính contention cần đo và gây sai lệch kết quả.
+15. Warmup, fork, measurement, thread group và benchmark mode; vẫn cần workload đại diện và môi trường tương đương.
+
+## 16. Tài liệu tham khảo
+
+- [Java SE API — AtomicInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): các thao tác atomic trên số nguyên.
+- [Java SE API — AtomicLong](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html): cập nhật atomic trên long và CAS.
+- [Java SE API — AtomicReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): cập nhật tham chiếu và hàm update.
+- [Java SE API — LongAdder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html): bộ đếm hiệu năng cao dưới contention và semantics của sum.
+- [Java SE API — LongAccumulator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/LongAccumulator.html): phép tích lũy kết hợp có thể mở rộng.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): công cụ benchmark JVM với warmup, fork và các chế độ đo.
+- [Java Language Specification — Java Memory Model](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html): quan hệ bộ nhớ và đồng bộ hóa.
+
+**Ghi nhớ:** Atomic bảo đảm thao tác nguyên tử trên biến, nhưng contention vẫn có chi phí. CAS loop có thể phải thử lại nhiều lần; cache coherence và điểm nóng chia sẻ có thể giới hạn throughput. Dùng `AtomicLong` khi cần giá trị atomic chính xác, `LongAdder` cho bộ đếm thống kê có nhiều cập nhật, và lock khi cần bảo vệ invariant phức tạp hoặc CAS retry quá tốn kém. Hãy benchmark workload thật, đo cả throughput lẫn latency và kiểm tra correctness trước khi chọn giải pháp.

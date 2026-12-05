@@ -1,562 +1,763 @@
 # Nửa nhóm, monoid và phần tử đơn vị
 
-Cộng nhiều số, nối nhiều chuỗi và hợp nhất nhiều tập dữ liệu đều có một điểm chung: ta liên tục kết hợp hai giá trị để tạo thành một giá trị cùng loại. Khi phép kết hợp có tính kết hợp, cách đặt ngoặc không làm thay đổi kết quả. Khi có thêm một phần tử đơn vị, ta còn có thể xử lý trường hợp không có dữ liệu bằng cùng một mô hình.
+Trong nhiều bài toán, ta cần kết hợp nhiều giá trị bằng cùng một phép toán: cộng các số, nối các chuỗi, ghép các danh sách, nhân ma trận hoặc hợp các tập hợp. Khi cách kết hợp có tính kết hợp, ta có thể thay đổi cách đặt dấu ngoặc mà không làm đổi kết quả. Nếu phép toán còn có một giá trị trung hòa để kết hợp với giá trị nào cũng giữ nguyên giá trị đó, cấu trúc thu được được gọi là **monoid**. Nếu chỉ có tính kết hợp mà chưa yêu cầu phần tử trung hòa, ta có **nửa nhóm**.
 
-Nửa nhóm và monoid mô tả chính xác hai mức cấu trúc này. Chúng giúp giải thích vì sao một số phép gộp có thể chia thành nhiều khối, vì sao một phép gộp cần giá trị khởi đầu đặc biệt, và vì sao các tính chất ấy phải được chứng minh thay vì suy ra từ tên hàm.
+Nửa nhóm và monoid là những cấu trúc đại số cơ bản. Chúng giúp mô tả chính xác các phép kết hợp dữ liệu, là nền tảng cho phép gộp kết quả, xử lý song song, phép nối chuỗi, phép hợp tập hợp, phép hợp thành hàm và nhiều cấu trúc trong khoa học máy tính.
 
-## 1. Bắt đầu từ một phép toán hai ngôi
+## 1. Phép toán hai ngôi và tính đóng
 
-Cho một tập không rỗng $S$. Một phép toán hai ngôi trên $S$ là một hàm
+### 1.1. Phép toán hai ngôi
 
-$$
-\star:S\times S\longrightarrow S.
-$$
+Cho một tập \(S\). Một **phép toán hai ngôi** trên \(S\) là một hàm:
 
-Với mọi $a,b\in S$, kết quả $a\star b$ phải được xác định và vẫn thuộc $S$. Đây là yêu cầu **đóng** của phép toán trên tập đang xét.
+\[
+\star:S\times S\rightarrow S.
+\]
 
-Ví dụ, phép cộng là một phép toán trên $\mathbb Z$ vì tổng hai số nguyên vẫn là số nguyên. Nhưng phép cộng thông thường không đóng trên tập $\{0,1,2\}$, vì $2+2=4$ không thuộc tập.
-
-Một cấu trúc đại số phải được chỉ rõ bằng cả **tập** và **phép toán**. Chỉ biết tập $\mathbb Z$ chưa đủ: cộng và nhân trên cùng tập này có phần tử đơn vị khác nhau.
-
-Trong bài, ta dùng quy ước nửa nhóm có tập nền không rỗng. Mỗi lần phát biểu một ví dụ, cần kiểm tra phép toán thực sự là một hàm từ $S\times S$ về $S$.
-
-## 2. Tính kết hợp
-
-Phép toán $\star$ có **tính kết hợp** nếu
-
-$$
-\forall a,b,c\in S,\qquad
-(a\star b)\star c=a\star(b\star c).
-$$
-
-Hai vế kết hợp cùng ba phần tử theo cùng thứ tự. Chỉ vị trí ngoặc thay đổi.
-
-### 2.1. Ví dụ có tính kết hợp
-
-Phép cộng số nguyên:
-
-$$
-(a+b)+c=a+(b+c).
-$$
-
-Phép nối chuỗi:
-
-$$
-(\texttt{"ab"}\cdot\texttt{"c"})\cdot\texttt{"de"}
-=\texttt{"ab"}\cdot(\texttt{"c"}\cdot\texttt{"de"})
-=\texttt{"abcde"}.
-$$
-
-Ở đây dấu $\cdot$ biểu diễn nối chuỗi.
-
-### 2.2. Ví dụ không có tính kết hợp
-
-Phép trừ trên số nguyên là một phép toán đóng, nhưng
-
-$$
-(8-3)-2=3,\qquad8-(3-2)=7.
-$$
-
-Vậy đóng chưa đủ để có tính kết hợp.
-
-Phép lấy trung bình của hai số hữu tỉ,
-
-$$
-a\star b=\frac{a+b}{2},
-$$
-
-cũng không kết hợp. Chẳng hạn:
-
-$$
-(2\star4)\star8=3\star8=5.5,
-$$
-
-trong khi
-
-$$
-2\star(4\star8)=2\star6=4.
-$$
-
-### 2.3. Kết hợp khác giao hoán
-
-Tính giao hoán là
-
-$$
-a\star b=b\star a.
-$$
-
-Nó cho phép đổi thứ tự hai phần tử, còn tính kết hợp chỉ cho phép đổi ngoặc.
-
-Nối chuỗi có tính kết hợp nhưng không giao hoán:
-
-$$
-\texttt{"ab"}\cdot\texttt{"cd"}=\texttt{"abcd"},
-$$
-
-$$
-\texttt{"cd"}\cdot\texttt{"ab"}=\texttt{"cdab"}.
-$$
-
-Vì thế, khả năng chia phép gộp thành nhiều khối không tự cho phép xáo trộn các khối ấy.
-
-## 3. Định nghĩa nửa nhóm
-
-Một **nửa nhóm**, hay semigroup, là một cặp $(S,\star)$ gồm:
-
-1. Tập không rỗng $S$.
-2. Phép toán hai ngôi $\star:S\times S\to S$.
-3. Tính kết hợp của $\star$.
-
-Nửa nhóm không bắt buộc có phần tử đơn vị, không bắt buộc giao hoán và không bắt buộc có nghịch đảo.
-
-### Ví dụ: số nguyên dương với phép cộng
-
-Đặt
-
-$$
-\mathbb N_{>0}=\{1,2,3,\ldots\}.
-$$
-
-Phép cộng đóng trên tập này và có tính kết hợp, nên $(\mathbb N_{>0},+)$ là nửa nhóm.
-
-Nó không có phần tử đơn vị cho phép cộng trong tập: số có thể giữ nguyên mọi phần tử khi cộng vào phải là $0$, nhưng $0\notin\mathbb N_{>0}$.
-
-Đây là một ví dụ quan trọng cho thấy “có tính kết hợp” không đồng nghĩa với “có phần tử khởi đầu trung hòa trong cùng miền”.
-
-## 4. Phần tử đơn vị phải hoạt động ở cả hai phía
-
-Một phần tử $e\in S$ là **phần tử đơn vị** của phép toán $\star$ nếu
-
-$$
-\forall a\in S,\qquad e\star a=a\quad\text{và}\quad a\star e=a.
-$$
-
-Ta cũng gọi $e$ là phần tử trung hòa. Nó phải:
-
-- Thuộc tập $S$.
-- Giữ nguyên mọi phần tử của $S$.
-- Làm được điều đó ở cả bên trái và bên phải.
+Với mỗi cặp phần tử \(a,b\in S\), phép toán gán đúng một phần tử \(a\star b\in S\).
 
 Ví dụ:
 
-- $0$ là đơn vị của phép cộng trên $\mathbb Z$.
-- $1$ là đơn vị của phép nhân trên $\mathbb Z$.
-- Chuỗi rỗng $\varepsilon$ là đơn vị của phép nối chuỗi.
-- Tập rỗng là đơn vị của phép hợp tập hợp.
+- Phép cộng trên số nguyên: \(+:\mathbb{Z}\times\mathbb{Z}\rightarrow\mathbb{Z}\).
+- Phép nhân trên số thực: \(\cdot:\mathbb{R}\times\mathbb{R}\rightarrow\mathbb{R}\).
+- Phép nối chuỗi trên tập các chuỗi: \(\mathbin{\|}:S\times S\rightarrow S\).
+- Phép hợp trên tập lũy thừa: \(\cup:\mathcal{P}(U)\times\mathcal{P}(U)\rightarrow\mathcal{P}(U)\).
 
-Đơn vị phụ thuộc vào phép toán. Không có quy tắc chung rằng nó luôn phải là số $0$ hay số $1$.
+Một phép toán hai ngôi phải xác định kết quả cho mọi cặp đầu vào trong miền đã chọn, và kết quả phải nằm lại trong chính tập đó.
 
-### 4.1. Phần tử đơn vị là duy nhất
+### 1.2. Tính đóng
 
-Nếu $e$ và $f$ đều là đơn vị hai phía, ta có
+Một tập \(S\) **đóng dưới** phép toán \(\star\) nếu:
 
-$$
-e=e\star f=f.
-$$
+\[
+\forall a,b\in S,\quad a\star b\in S.
+\]
 
-Đẳng thức đầu dùng việc $f$ là đơn vị bên phải; đẳng thức sau dùng việc $e$ là đơn vị bên trái. Do đó $e=f$.
+Ví dụ:
 
-Chứng minh này thậm chí không cần tính kết hợp: một phép toán bất kỳ cũng có nhiều nhất một đơn vị hai phía.
+- Số nguyên đóng dưới phép cộng vì tổng của hai số nguyên luôn là số nguyên.
+- Số nguyên không đóng dưới phép chia thông thường, vì \(1/2\notin\mathbb{Z}\).
+- Chuỗi hữu hạn trên bảng chữ cái \(\Sigma\) đóng dưới phép nối vì nối hai chuỗi hữu hạn vẫn tạo ra chuỗi hữu hạn.
 
-### 4.2. Đơn vị một phía chưa đủ
+Tính đóng là điều kiện cần để \(\star\) thực sự là phép toán hai ngôi trên \(S\). Nếu kết quả có thể nằm ngoài \(S\), ta phải đổi tập nền hoặc đổi phép toán.
 
-Trên một tập $S$ có ít nhất hai phần tử, định nghĩa
+### 1.3. Phép toán có thể có nhiều tính chất khác nhau
 
-$$
-a\star b=b.
-$$
+Một phép toán có thể có hoặc không có các tính chất:
 
-Phép toán này có tính kết hợp vì cả $(a\star b)\star c$ và $a\star(b\star c)$ đều bằng $c$.
+- **Giao hoán:** \(a\star b=b\star a\).
+- **Kết hợp:** \((a\star b)\star c=a\star(b\star c)\).
+- **Có phần tử đơn vị:** tồn tại \(e\) sao cho \(e\star a=a\star e=a\).
+- **Có phần tử hấp thụ:** tồn tại \(z\) sao cho \(z\star a=a\star z=z\).
+- **Lũy đẳng:** \(a\star a=a\).
 
-Với bất kỳ $e\in S$ nào, ta có $e\star a=a$, nên mọi phần tử đều là đơn vị bên trái. Nhưng
+Các tính chất này độc lập ở mức độ đáng kể. Chẳng hạn, phép nhân ma trận vuông có tính kết hợp và phần tử đơn vị nhưng nói chung không giao hoán. Phép nối chuỗi có tính kết hợp nhưng không giao hoán.
 
-$$
-a\star e=e
-$$
+## 2. Tính kết hợp
 
-không thể bằng $a$ với mọi $a$. Không có đơn vị bên phải, do đó không có đơn vị hai phía.
+### 2.1. Định nghĩa
 
-Ví dụ này cho thấy không được kiểm tra một phía rồi tự kết luận đã có phần tử đơn vị.
+Phép toán hai ngôi \(\star\) trên \(S\) có tính **kết hợp** (associative) nếu với mọi \(a,b,c\in S\):
 
-### 4.3. Đơn vị khác phần tử hấp thụ
+\[
+\boxed{(a\star b)\star c=a\star(b\star c).}
+\]
 
-Một phần tử $z$ là **hấp thụ** nếu
+Tính kết hợp cho phép thay đổi vị trí đặt dấu ngoặc khi kết hợp nhiều phần tử mà vẫn giữ nguyên thứ tự các phần tử.
 
-$$
-z\star a=z=a\star z
-$$
+Ví dụ với phép cộng:
 
-với mọi $a\in S$.
+\[
+(2+3)+4=2+(3+4)=9.
+\]
 
-Đơn vị giữ nguyên phần tử còn lại; phần tử hấp thụ biến kết quả thành chính nó.
+Ví dụ với phép nhân:
 
-Trong phép nhân số nguyên:
+\[
+(2\cdot3)\cdot4=2\cdot(3\cdot4)=24.
+\]
 
-- $1$ là đơn vị.
-- $0$ là phần tử hấp thụ.
+### 2.2. Tính kết hợp khác tính giao hoán
 
-Với phép AND trên Boolean:
+Tính kết hợp thay đổi cách đặt dấu ngoặc, còn tính giao hoán thay đổi thứ tự toán hạng.
 
-- `true` là đơn vị.
-- `false` là phần tử hấp thụ.
+Với phép nối chuỗi:
 
-Nhầm lẫn hai vai trò này sẽ dẫn đến lựa chọn sai giá trị khởi đầu cho phép gộp.
+\[
+(\text{"ab"}\mathbin{\|}\text{"c"})\mathbin{\|}\text{"d"}
+=\text{"ab"}\mathbin{\|}(\text{"c"}\mathbin{\|}\text{"d"})
+=\text{"abcd"}.
+\]
 
-## 5. Định nghĩa monoid
+Phép nối chuỗi có tính kết hợp, nhưng không giao hoán:
 
-Một **monoid** là một nửa nhóm có phần tử đơn vị hai phía. Ta có thể ghi
+\[
+\text{"ab"}\mathbin{\|}\text{"cd"}
+\ne
+\text{"cd"}\mathbin{\|}\text{"ab"}.
+\]
 
-$$
-(S,\star,e).
-$$
+Vì vậy, kết hợp cho phép đổi cách nhóm nhưng không cho phép tùy ý hoán đổi thứ tự.
 
-Ba yêu cầu cần kiểm tra là:
+### 2.3. Ví dụ phép toán không kết hợp
 
-$$
-\begin{aligned}
-&\star:S\times S\to S,\\
-&(a\star b)\star c=a\star(b\star c),\\
-&e\star a=a=a\star e.
-\end{aligned}
-$$
+Phép trừ trên số nguyên không có tính kết hợp:
 
-Mọi monoid là một nửa nhóm. Một nửa nhóm có thể chưa là monoid vì không có đơn vị trong tập nền.
+\[
+(8-3)-2=3,
+\]
 
-Monoid cũng chưa bắt buộc có nghịch đảo. Chẳng hạn, với phép nối chuỗi, một chuỗi khác rỗng không thể nối với một chuỗi khác để trở về chuỗi rỗng.
+trong khi:
 
-### Bảng các ví dụ
+\[
+8-(3-2)=7.
+\]
 
-| Tập $S$ | Phép toán | Đơn vị | Có giao hoán không? |
-|---|---|---|---|
-| $\mathbb Z$ | Cộng | $0$ | Có |
-| $\mathbb Z$ | Nhân | $1$ | Có |
-| $\mathbb N_0=\{0,1,2,\ldots\}$ | Lấy giá trị lớn hơn | $0$ | Có |
-| Các chuỗi trên bảng chữ cái $\Sigma$ | Nối chuỗi | $\varepsilon$ | Nói chung không |
-| $\mathcal P(U)$ | Hợp tập hợp | $\varnothing$ | Có |
-| $\mathcal P(U)$ | Giao tập hợp | $U$ | Có |
-| Boolean | AND | `true` | Có |
-| Boolean | OR | `false` | Có |
-| Các ma trận vuông $n\times n$ trên $\mathbb R$ | Nhân ma trận | $I_n$ | Nói chung không khi $n\ge2$ |
-| Các hàm $X\to X$ | Hợp thành hàm | $\operatorname{id}_X$ | Nói chung không |
+Hai cách đặt ngoặc cho kết quả khác nhau, nên phép trừ không kết hợp.
 
-Ở ví dụ hàm, các hàm đều có cùng miền và đối miền $X$, nên phép hợp thành luôn được xác định và vẫn là một hàm $X\to X$.
+Phép chia cũng không kết hợp. Vì vậy, khi đánh giá biểu thức có phép trừ hoặc phép chia, thứ tự thực hiện và dấu ngoặc có ý nghĩa quan trọng.
 
-Ở ví dụ tập hợp, đơn vị của phép giao là toàn bộ vũ trụ $U$, không phải tập rỗng. Cùng một tập nền có thể tạo ra nhiều monoid khác nhau khi thay phép toán.
+### 2.4. Vì sao tính kết hợp hữu ích?
 
-## 6. Tập nền quyết định đơn vị có tồn tại hay không
+Nếu một phép toán kết hợp, ta có thể chia một dãy thành các nhóm, tính kết quả từng nhóm rồi kết hợp các kết quả nhóm. Ví dụ:
 
-Xét phép lấy giá trị lớn hơn, ký hiệu $\max$.
+\[
+(((a\star b)\star c)\star d)
+=(a\star b)\star(c\star d).
+\]
 
-Trên $\mathbb N_0$, số $0$ là đơn vị vì
+Điều này hỗ trợ:
 
-$$
-\max(0,a)=a=\max(a,0).
-$$
+- Gộp dữ liệu từ nhiều phần.
+- Tính tổng theo từng lô.
+- Chia công việc thành các tác vụ song song.
+- Xây dựng cây biểu thức hoặc cây giảm (reduction tree).
 
-Trên $\mathbb R$, phép $\max$ vẫn đóng và kết hợp, nên là một nửa nhóm. Tuy nhiên, không có số thực $e$ thỏa $\max(e,a)=a$ với mọi $a\in\mathbb R$, vì điều đó đòi hỏi $e\le a$ với mọi số thực.
+Nếu phép toán không kết hợp, việc thay đổi cách nhóm có thể làm đổi kết quả, do đó một phép tối ưu gộp nhóm có thể làm sai chương trình.
 
-Do đó $(\mathbb R,\max)$ không là monoid.
+## 3. Nửa nhóm
 
-Nếu mở rộng miền thành
+### 3.1. Định nghĩa
 
-$$
-\mathbb R\cup\{-\infty\},
-$$
+Một **nửa nhóm** (semigroup) là một tập hợp không rỗng \(S\) cùng một phép toán hai ngôi \(\star\) trên \(S\), thỏa mãn tính kết hợp:
 
-thì $-\infty$ là đơn vị của phép $\max$ mở rộng. Tương tự, $+\infty$ có thể làm đơn vị cho phép $\min$ trên miền mở rộng phù hợp.
+\[
+\forall a,b,c\in S,\quad
+(a\star b)\star c=a\star(b\star c).
+\]
 
-Một giá trị là đơn vị cho một phần dữ liệu cụ thể chưa chắc là đơn vị toàn cục. Chẳng hạn, số $4$ không làm thay đổi các giá trị thực lớn hơn $4$ khi lấy `max`, nhưng nó thay đổi kết quả với đầu vào $2$.
+Ta thường ký hiệu cấu trúc này là \((S,\star)\).
 
-### Thêm một đơn vị mới cho nửa nhóm
+Nửa nhóm chỉ yêu cầu:
 
-Nếu $(S,\star)$ chưa có đơn vị, có thể thêm một phần tử mới $e\notin S$ và đặt
+1. Phép toán có kết quả xác định với mọi cặp phần tử.
+2. Kết quả vẫn thuộc \(S\).
+3. Phép toán có tính kết hợp.
 
-$$
-e\star a=a\star e=a,\qquad e\star e=e.
-$$
+Nửa nhóm không bắt buộc có phần tử đơn vị, không bắt buộc giao hoán và cũng không bắt buộc có phép nghịch đảo.
 
-Giữ nguyên phép toán giữa các phần tử cũ. Phép mở rộng vẫn kết hợp: những phần tử $e$ có thể bỏ qua, còn các phần tử trong $S$ kết hợp theo luật cũ.
+### 3.2. Ví dụ nửa nhóm
 
-Đây là một cách xây dựng monoid từ nửa nhóm. Khi áp dụng vào chương trình, phần tử mới phải có một biểu diễn rõ ràng và phép toán phải được mở rộng theo đúng định nghĩa; không thể tùy ý coi một giá trị đặc biệt như `null` là đơn vị.
+**Số nguyên dương với phép cộng**
 
-## 7. Kết hợp nhiều phần tử và trường hợp không có phần tử
+\[
+(\mathbb{N}^{+},+),\qquad
+\mathbb{N}^{+}=\{1,2,3,\ldots\}.
+\]
 
-Nhờ tính kết hợp, tích của một dãy không rỗng
+Tổng hai số nguyên dương vẫn là số nguyên dương và phép cộng có tính kết hợp. Tuy nhiên, phần tử đơn vị cộng phải là 0, mà \(0\notin\mathbb{N}^{+}\). Vì vậy cấu trúc này là nửa nhóm nhưng không phải monoid.
 
-$$
-a_1\star a_2\star\cdots\star a_n
-$$
+**Chuỗi không rỗng với phép nối**
 
-không phụ thuộc cách đặt ngoặc, miễn là thứ tự các phần tử giữ nguyên.
+Gọi \(\Sigma^{+}\) là tập các chuỗi không rỗng trên bảng chữ cái không rỗng \(\Sigma\). Phép nối hai chuỗi không rỗng tạo ra chuỗi không rỗng và có tính kết hợp. Chuỗi rỗng không nằm trong \(\Sigma^{+}\), nên cấu trúc không có phần tử đơn vị.
 
-Ví dụ, với bốn phần tử:
+**Ma trận vuông**
 
-$$
-((a\star b)\star c)\star d
-=(a\star b)\star(c\star d)
-=a\star(b\star(c\star d)).
-$$
+Tập tất cả ma trận vuông cấp \(n\geq1\) trên một trường, với phép nhân ma trận, tạo thành nửa nhóm vì phép nhân đóng và có tính kết hợp. Thực tế cấu trúc này còn có ma trận đơn vị, nên là monoid.
 
-Một chứng minh tổng quát có thể thực hiện bằng quy nạp theo độ dài dãy, sử dụng tính kết hợp để ghép các đoạn.
+### 3.3. Ví dụ không phải nửa nhóm
 
-Với monoid, ta còn định nghĩa kết quả gộp dãy rỗng bằng $e$:
+Tập số nguyên với phép trừ không tạo thành nửa nhóm vì phép trừ không kết hợp.
 
-$$
-\operatorname{fold}([])=e.
-$$
+Tập số nguyên với phép chia cũng không tạo thành nửa nhóm: ngoài việc phép chia không kết hợp, phép chia cho 0 còn không xác định.
 
-Khi thêm hoặc bỏ một khối rỗng, kết quả tổng không thay đổi vì $e$ trung hòa ở cả hai phía.
+Khi kiểm tra một cấu trúc có phải nửa nhóm hay không, cần kiểm tra cả tính đóng lẫn tính kết hợp. Chỉ có một trong hai điều kiện là chưa đủ.
 
-Với nửa nhóm chưa có đơn vị, vẫn có thể gộp dãy **không rỗng** bằng cách lấy phần tử đầu làm giá trị khởi đầu. Nhưng trường hợp dãy rỗng cần một cách xử lý riêng, chẳng hạn trả kết quả “không có giá trị” hoặc mở rộng cấu trúc.
+## 4. Phần tử đơn vị
 
-## 8. Fold và giá trị khởi đầu
+### 4.1. Định nghĩa phần tử đơn vị hai phía
 
-Mã giả gộp một dãy trong monoid:
+Cho phép toán hai ngôi \(\star\) trên tập \(S\). Phần tử \(e\in S\) được gọi là **phần tử đơn vị** (identity element, neutral element) nếu:
 
-```text
-fold(values, combine, identity):
-    result = identity
-    for value in values:
-        result = combine(result, value)
+\[
+\boxed{\forall a\in S,\quad
+e\star a=a\star e=a.}
+\]
+
+Điều này gồm cả hai điều kiện:
+
+- Đơn vị trái: \(e\star a=a\).
+- Đơn vị phải: \(a\star e=a\).
+
+Một phần tử chỉ thỏa một trong hai điều kiện chưa đủ để là phần tử đơn vị theo định nghĩa monoid thông dụng.
+
+### 4.2. Ví dụ phần tử đơn vị
+
+| Tập và phép toán | Phần tử đơn vị \(e\) | Lý do |
+|---|---|---|
+| \((\mathbb{Z},+)\) | \(0\) | \(0+a=a+0=a\) |
+| \((\mathbb{Z},\cdot)\) | \(1\) | \(1\cdot a=a\cdot1=a\) |
+| \((\Sigma^*,\mathbin{\|})\) | \(\varepsilon\) | Nối chuỗi rỗng không đổi chuỗi |
+| \((\mathcal{P}(U),\cup)\) | \(\varnothing\) | \(A\cup\varnothing=\varnothing\cup A=A\) |
+| \((\mathcal{P}(U),\cap)\) | \(U\) | \(A\cap U=U\cap A=A\) |
+| Hàm \(A\rightarrow A\) với phép hợp thành | \(\operatorname{id}_A\) | Hợp thành với hàm đồng nhất giữ nguyên hàm |
+| Ma trận vuông cấp \(n\) với phép nhân | \(I_n\) | \(I_nA=AI_n=A\) |
+
+Ở đây \(\Sigma^*\) là tập mọi chuỗi hữu hạn, kể cả chuỗi rỗng \(\varepsilon\).
+
+### 4.3. Phần tử đơn vị là duy nhất
+
+Nếu phép toán có một phần tử đơn vị thì phần tử đó là duy nhất.
+
+**Chứng minh.** Giả sử \(e\) và \(e'\) đều là phần tử đơn vị. Vì \(e\) là đơn vị trái và \(e'\) là đơn vị phải:
+
+\[
+e\star e'=e'.
+\]
+
+Mặt khác, vì \(e'\) là đơn vị trái và \(e\) là đơn vị phải:
+
+\[
+e\star e'=e.
+\]
+
+Suy ra:
+
+\[
+e=e'.
+\]
+
+Vậy phần tử đơn vị, nếu tồn tại, là duy nhất.
+
+### 4.4. Phần tử đơn vị trái và phải
+
+Một cấu trúc có thể có phần tử đơn vị trái hoặc phải mà không có đơn vị hai phía.
+
+Ví dụ, trên tập \(S=\{a,b\}\), định nghĩa:
+
+\[
+x\star y=x.
+\]
+
+Với mọi \(x\in S\), ta có \(x\star e=x\) với bất kỳ \(e\in S\), nên mọi phần tử đều là đơn vị phải. Nhưng \(e\star x=e\), không bằng \(x\) với mọi \(x\), nên không có đơn vị trái nếu \(S\) có nhiều hơn một phần tử.
+
+Điều này giải thích vì sao định nghĩa monoid yêu cầu phần tử đơn vị hai phía.
+
+### 4.5. Phần tử đơn vị khác phần tử hấp thụ
+
+Phần tử đơn vị giữ nguyên phần tử còn lại:
+
+\[
+e\star a=a\star e=a.
+\]
+
+Phần tử hấp thụ (absorbing element) làm kết quả luôn bằng chính nó:
+
+\[
+z\star a=a\star z=z.
+\]
+
+Ví dụ trong phép nhân số nguyên:
+
+- \(1\) là phần tử đơn vị.
+- \(0\) là phần tử hấp thụ.
+
+Hai vai trò này khác nhau. Với tập số nguyên, \(0\ne1\).
+
+## 5. Monoid
+
+### 5.1. Định nghĩa
+
+Một **monoid** là một tập hợp không rỗng \(M\), một phép toán hai ngôi \(\star\) trên \(M\), thỏa mãn:
+
+1. **Tính đóng:** \(a\star b\in M\) với mọi \(a,b\in M\).
+2. **Tính kết hợp:** \((a\star b)\star c=a\star(b\star c)\) với mọi \(a,b,c\in M\).
+3. **Có phần tử đơn vị:** tồn tại \(e\in M\) sao cho \(e\star a=a\star e=a\) với mọi \(a\in M\).
+
+Ta ký hiệu monoid là \((M,\star,e)\), trong đó \(e\) là phần tử đơn vị duy nhất.
+
+Mọi monoid đều là nửa nhóm. Một nửa nhóm có phần tử đơn vị hai phía là monoid.
+
+### 5.2. Ví dụ monoid số học
+
+**Số tự nhiên không âm với phép cộng**
+
+\[
+(\mathbb{N}_0,+,0),\qquad
+\mathbb{N}_0=\{0,1,2,\ldots\}.
+\]
+
+Phép cộng đóng và kết hợp; 0 là phần tử đơn vị. Vì vậy đây là monoid.
+
+**Số nguyên với phép nhân**
+
+\[
+(\mathbb{Z},\cdot,1).
+\]
+
+Phép nhân đóng và kết hợp; 1 là phần tử đơn vị. Số 0 là phần tử hấp thụ nhưng không phải đơn vị.
+
+### 5.3. Monoid chuỗi
+
+Cho bảng chữ cái \(\Sigma\). Tập \(\Sigma^*\) gồm tất cả chuỗi hữu hạn trên \(\Sigma\), kể cả chuỗi rỗng \(\varepsilon\).
+
+Với phép nối chuỗi:
+
+\[
+(xy)z=x(yz)
+\]
+
+và:
+
+\[
+\varepsilon x=x\varepsilon=x.
+\]
+
+Do đó:
+
+\[
+(\Sigma^*,\mathbin{\|},\varepsilon)
+\]
+
+là monoid.
+
+Ví dụ:
+
+\[
+(\text{"ab"}\mathbin{\|}\text{"c"})\mathbin{\|}\varepsilon
+=\text{"abc"}.
+\]
+
+Monoid chuỗi được dùng trong xử lý văn bản, trình biên dịch, giao thức và xây dựng thông điệp.
+
+### 5.4. Monoid hàm
+
+Cho tập \(A\), xét tập tất cả hàm từ \(A\) đến chính nó:
+
+\[
+\operatorname{End}(A)=\{f\mid f:A\rightarrow A\}.
+\]
+
+Phép toán là hợp thành hàm:
+
+\[
+(f\circ g)(x)=f(g(x)).
+\]
+
+Hợp thành hàm có tính kết hợp:
+
+\[
+(f\circ g)\circ h=f\circ(g\circ h).
+\]
+
+Hàm đồng nhất:
+
+\[
+\operatorname{id}_A(x)=x
+\]
+
+là phần tử đơn vị vì:
+
+\[
+\operatorname{id}_A\circ f
+=f\circ\operatorname{id}_A=f.
+\]
+
+Vì vậy \((\operatorname{End}(A),\circ,\operatorname{id}_A)\) là monoid. Hợp thành hàm nói chung không giao hoán.
+
+### 5.5. Monoid ma trận
+
+Tập các ma trận vuông cấp \(n\) trên một trường tạo thành monoid dưới phép nhân ma trận:
+
+\[
+(M_n(F),\cdot,I_n).
+\]
+
+Phép nhân ma trận có tính kết hợp và ma trận đơn vị \(I_n\) thỏa:
+
+\[
+I_nA=AI_n=A.
+\]
+
+Với \(n\geq2\), phép nhân ma trận nói chung không giao hoán: có thể có \(AB\ne BA\). Monoid không yêu cầu tính giao hoán.
+
+## 6. So sánh nửa nhóm và monoid
+
+| Đặc điểm | Nửa nhóm | Monoid |
+|---|---|---|
+| Tập nền | Không rỗng | Không rỗng |
+| Phép toán hai ngôi và tính đóng | Có | Có |
+| Tính kết hợp | Bắt buộc | Bắt buộc |
+| Phần tử đơn vị hai phía | Không bắt buộc | Bắt buộc |
+| Tính giao hoán | Không bắt buộc | Không bắt buộc |
+| Phần tử nghịch đảo cho mọi phần tử | Không bắt buộc | Không bắt buộc |
+
+Ví dụ:
+
+- \((\mathbb{N}^{+},+)\) là nửa nhóm không có đơn vị trong tập.
+- \((\mathbb{N}_0,+,0)\) là monoid.
+- \((\Sigma^+,\mathbin{\|})\) là nửa nhóm.
+- \((\Sigma^*,\mathbin{\|},\varepsilon)\) là monoid.
+
+Việc thêm phần tử đơn vị vào tập nền có thể biến một nửa nhóm thành monoid mà vẫn giữ nguyên phép kết hợp ban đầu trên các phần tử cũ.
+
+## 7. Lũy thừa trong nửa nhóm và monoid
+
+### 7.1. Lũy thừa trong nửa nhóm
+
+Với phần tử \(a\) của nửa nhóm, định nghĩa các lũy thừa dương:
+
+\[
+a^1=a,\qquad a^{n+1}=a^n\star a.
+\]
+
+Nhờ tính kết hợp, ta có:
+
+\[
+a^m\star a^n=a^{m+n}
+\]
+
+với \(m,n\) là các số nguyên dương.
+
+Ký hiệu này không nhất thiết là phép nhân số học. Nó biểu diễn việc kết hợp \(a\) với chính nó nhiều lần bằng phép toán \(\star\).
+
+### 7.2. Lũy thừa trong monoid
+
+Trong monoid, ta có thêm lũy thừa bậc 0:
+
+\[
+a^0=e.
+\]
+
+Do \(e\) là phần tử đơn vị:
+
+\[
+a^0\star a=a\star a^0=a.
+\]
+
+Với \(m,n\in\mathbb{N}_0\):
+
+\[
+a^m\star a^n=a^{m+n}.
+\]
+
+Phần tử đơn vị giúp định nghĩa kết quả cho trường hợp không có lần kết hợp nào.
+
+### 7.3. Tích rỗng
+
+Trong một monoid, tích của một dãy không có phần tử được định nghĩa là phần tử đơn vị:
+
+\[
+\prod_{i\in\varnothing}a_i=e.
+\]
+
+Ví dụ:
+
+- Tổng rỗng bằng 0 trong monoid cộng.
+- Tích rỗng bằng 1 trong monoid nhân.
+- Nối một danh sách chuỗi rỗng cho ra chuỗi rỗng.
+- Hợp của một họ tập rỗng bằng tập rỗng.
+
+Quy ước này làm cho các công thức và thuật toán gộp dữ liệu hoạt động thống nhất cả khi đầu vào rỗng.
+
+## 8. Tính chất không được mặc định có trong monoid
+
+Monoid có cấu trúc cơ bản nhưng không tự động có mọi tính chất đại số khác.
+
+### 8.1. Không nhất thiết giao hoán
+
+Một monoid không nhất thiết thỏa:
+
+\[
+a\star b=b\star a.
+\]
+
+Ví dụ nối chuỗi và nhân ma trận đều có thể không giao hoán. Nếu thứ tự dữ liệu có ý nghĩa, không được đảo thứ tự khi gộp.
+
+### 8.2. Không nhất thiết có phần tử nghịch đảo
+
+Phần tử \(b\) là nghịch đảo hai phía của \(a\) nếu:
+
+\[
+a\star b=b\star a=e.
+\]
+
+Monoid không yêu cầu mọi phần tử đều có nghịch đảo. Chẳng hạn, trong monoid số nguyên với phép nhân, số 2 không có nghịch đảo thuộc \(\mathbb{Z}\).
+
+Một cấu trúc đại số có phép toán kết hợp, phần tử đơn vị và mọi phần tử đều có nghịch đảo hai phía được gọi là **nhóm** (group). Nhóm là một cấu trúc mạnh hơn monoid.
+
+### 8.3. Không nhất thiết có tính khử
+
+Tính khử trái có dạng:
+
+\[
+a\star b=a\star c\Rightarrow b=c.
+\]
+
+Tính khử phải có dạng:
+
+\[
+b\star a=c\star a\Rightarrow b=c.
+\]
+
+Monoid không bắt buộc có tính khử. Trong monoid số nguyên với phép nhân:
+
+\[
+0\cdot2=0\cdot3,
+\]
+
+nhưng \(2\ne3\). Vì vậy không thể khử thừa số 0.
+
+### 8.4. Không nhất thiết lũy đẳng
+
+Phép toán có tính lũy đẳng nếu:
+
+\[
+a\star a=a
+\]
+
+với mọi \(a\). Phép hợp tập hợp và phép giao tập hợp có tính lũy đẳng:
+
+\[
+A\cup A=A,\qquad A\cap A=A.
+\]
+
+Phép cộng số nguyên nói chung không lũy đẳng, vì \(a+a\ne a\) khi \(a\ne0\).
+
+## 9. Nửa nhóm con và monoid con
+
+### 9.1. Nửa nhóm con
+
+Một tập con không rỗng \(T\subseteq S\) là **nửa nhóm con** nếu nó đóng dưới phép toán của \(S\):
+
+\[
+\forall a,b\in T,\quad a\star b\in T.
+\]
+
+Tính kết hợp được kế thừa từ nửa nhóm \(S\), nên không cần chứng minh lại nếu phép toán trên \(T\) chính là phép toán bị giới hạn từ \(S\).
+
+Ví dụ, tập số nguyên dương là nửa nhóm con của \((\mathbb{Z},+)\).
+
+### 9.2. Monoid con
+
+Một tập con \(N\subseteq M\) là **monoid con** nếu:
+
+1. \(N\) không rỗng.
+2. \(N\) đóng dưới phép toán của \(M\).
+3. \(N\) chứa phần tử đơn vị \(e\) của \(M\).
+
+Khi đó phép toán bị giới hạn trên \(N\) vẫn kết hợp và \(e\) vẫn là đơn vị.
+
+Ví dụ, tập các số nguyên chẵn:
+
+\[
+2\mathbb{Z}=\{\ldots,-4,-2,0,2,4,\ldots\}
+\]
+
+là monoid con của \((\mathbb{Z},+,0)\), vì tổng hai số chẵn vẫn chẵn và tập chứa 0.
+
+Tập số nguyên dương không phải monoid con của \((\mathbb{Z},+,0)\), vì không chứa phần tử đơn vị 0.
+
+## 10. Đồng cấu monoid
+
+### 10.1. Bảo toàn phép toán
+
+Cho hai monoid \((M,\star,e_M)\) và \((N,\diamond,e_N)\). Một hàm:
+
+\[
+\varphi:M\rightarrow N
+\]
+
+là **đồng cấu monoid** nếu:
+
+\[
+\varphi(a\star b)=\varphi(a)\diamond\varphi(b)
+\]
+
+với mọi \(a,b\in M\), đồng thời:
+
+\[
+\varphi(e_M)=e_N.
+\]
+
+Điều kiện thứ nhất bảo toàn cách kết hợp hai phần tử. Điều kiện thứ hai bảo toàn phần tử đơn vị.
+
+### 10.2. Ví dụ
+
+Xét hàm:
+
+\[
+\varphi:\mathbb{Z}\rightarrow\mathbb{Z},\qquad
+\varphi(n)=2n.
+\]
+
+Với phép cộng:
+
+\[
+\varphi(a+b)=2(a+b)=2a+2b
+=\varphi(a)+\varphi(b).
+\]
+
+Ngoài ra:
+
+\[
+\varphi(0)=0.
+\]
+
+Do đó \(\varphi\) là đồng cấu từ monoid \((\mathbb{Z},+,0)\) đến chính nó.
+
+Đồng cấu cho phép chuyển một cấu trúc sang một cách biểu diễn khác mà vẫn giữ phép kết hợp và đơn vị. Trong phần mềm, ý tưởng này hỗ trợ chuyển đổi biểu diễn dữ liệu, ánh xạ kết quả và kiểm tra tính nhất quán giữa các phép gộp.
+
+## 11. Ứng dụng trong khoa học máy tính
+
+### 11.1. Gộp dữ liệu và phép reduce
+
+Một phép reduce kết hợp nhiều giá trị bằng cùng một phép toán. Nếu phép toán có tính kết hợp, ta có thể nhóm dữ liệu thành các lô, tính kết quả từng lô rồi kết hợp kết quả lô.
+
+Với một monoid \((M,\star,e)\), phép gộp có thể xử lý cả danh sách rỗng:
+
+    result = e
+    for value in input_values:
+        result = result ⋆ value
     return result
-```
 
-Sau khi xử lý $k$ phần tử, bất biến là
+Nếu danh sách đầu vào rỗng, kết quả vẫn được xác định là \(e\). Nếu phép toán kết hợp, có thể chia danh sách thành các đoạn và gộp kết quả đoạn theo thứ tự ban đầu.
 
-$$
-\text{result}=e\star a_1\star\cdots\star a_k.
-$$
+### 11.2. Xử lý song song và MapReduce
 
-Với $k=0$, nó bằng $e$. Mỗi vòng thêm một phần tử ở bên phải, và sau cùng nhận tích của toàn bộ dãy.
+Giả sử cần tính tổng một tập dữ liệu lớn. Ta chia dữ liệu thành nhiều phần:
 
-### Chọn sai giá trị khởi đầu làm thay đổi bài toán
+\[
+S_1,S_2,\ldots,S_k.
+\]
 
-Nếu gộp tổng nhưng bắt đầu từ $1$, kết quả là
+Mỗi phần được tính tổng độc lập, sau đó cộng các tổng con:
 
-$$
-1+a_1+\cdots+a_n,
-$$
+\[
+\sum S=\left(\sum S_1\right)+\cdots+\left(\sum S_k\right).
+\]
 
-không phải tổng của dãy. Nếu gộp tích nhưng bắt đầu từ $0$, kết quả luôn là $0$.
+Phép cộng có tính kết hợp và đơn vị 0, nên việc chia nhóm không đổi kết quả toán học.
 
-Một hàm `fold` cho phép một giá trị khởi đầu tùy ý vẫn là một hàm có ý nghĩa. Tuy nhiên, nếu muốn coi nó là phép gộp monoid chuẩn và muốn các quy tắc về khối rỗng hoạt động, giá trị khởi đầu phải là đơn vị của đúng phép toán.
+Trong MapReduce và các hệ thống xử lý phân tán, phép gộp nên được thiết kế theo monoid khi có thể. Tính kết hợp hỗ trợ gộp theo cây; phần tử đơn vị xác định kết quả cho phân vùng rỗng.
 
-## 9. Gộp theo khối và xử lý song song
+Nếu phép toán không giao hoán, hệ thống vẫn phải bảo toàn thứ tự toán hạng khi kết hợp các đoạn. Tính kết hợp không cho phép tùy ý hoán đổi dữ liệu.
 
-Giả sử dãy được chia thành những đoạn liên tiếp
+### 11.3. Nối chuỗi và xây dựng đầu ra
 
-$$
-A=A_1A_2\cdots A_k.
-$$
+Chuỗi với phép nối tạo thành monoid:
 
-Với một monoid, ta có
+\[
+(\Sigma^*,\mathbin{\|},\varepsilon).
+\]
 
-$$
-\operatorname{fold}(A)
-=\operatorname{fold}(A_1)\star\cdots\star\operatorname{fold}(A_k).
-$$
+Điều này cho phép xây dựng đầu ra từ nhiều mảnh văn bản. Mỗi thành phần có thể được tạo riêng, sau đó nối theo đúng thứ tự. Chuỗi rỗng là kết quả trung hòa khi một thành phần không tạo ra nội dung.
 
-Tính kết hợp cho phép thay đổi cây tính toán; đơn vị xử lý các khối rỗng.
+### 11.4. Hợp tập hợp và loại trùng
 
-Ví dụ nối chuỗi:
+Với phép hợp:
 
-```text
-["a", "bc", "d", "ef"]
+\[
+(\mathcal{P}(U),\cup,\varnothing)
+\]
 
-Khối 1: "a" · "bc" = "abc"
-Khối 2: "d" · "ef" = "def"
+là monoid giao hoán và lũy đẳng. Khi hợp nhiều tập kết quả, thứ tự nhóm không ảnh hưởng kết quả và thêm một phần tử đã có không làm thay đổi tập.
 
-Gộp: "abc" · "def" = "abcdef"
-```
+Đặc tính lũy đẳng hữu ích khi nhiều nhánh xử lý có thể phát hiện cùng một sự kiện: hợp các tập kết quả tự loại trùng.
 
-Hai khối có thể được tính độc lập, nhưng khi gộp phải giữ thứ tự khối. Đổi thành `"def" · "abc"` làm thay đổi kết quả.
+### 11.5. Hợp thành các phép biến đổi
 
-Nếu phép toán còn giao hoán, có thể đổi thứ tự các giá trị mà vẫn giữ kết quả. Do đó cần phân biệt hai quyền biến đổi:
+Các phép biến đổi trạng thái có thể được biểu diễn bằng hàm \(f:A\rightarrow A\). Hợp thành các hàm tạo thành monoid với hàm đồng nhất làm đơn vị.
 
-- Kết hợp: đổi cách nhóm phép tính.
-- Giao hoán: đổi thứ tự phần tử.
+Ví dụ, một chuỗi thao tác cập nhật có thể được biểu diễn bằng:
 
-Ngoài luật đại số, một cài đặt song song còn phải kiểm soát việc chia sẻ đối tượng có thể sửa đổi và tác dụng phụ. Định nghĩa toán học đang nói về phép toán trên giá trị; nó không tự giải quyết các xung đột truy cập bộ nhớ.
+\[
+f_3\circ f_2\circ f_1.
+\]
 
-## 10. Trung bình cộng: thay trạng thái để có phép gộp kết hợp
+Tính kết hợp cho phép nhóm các đoạn thao tác, còn hàm đồng nhất biểu diễn đoạn không thực hiện thay đổi nào.
 
-Phép lấy trung bình hai số không kết hợp. Vì vậy, lấy trung bình của các trung bình con mà không biết kích thước từng khối có thể cho kết quả sai.
+### 11.6. Phân tích thiết kế phép gộp
 
-Thay vì chỉ lưu một giá trị trung bình, hãy lưu cặp
+Khi thiết kế một phép gộp dữ liệu, hãy trả lời:
 
-$$
-(s,n),
-$$
+- Tập giá trị có đóng dưới phép gộp không?
+- Phép gộp có kết hợp không?
+- Có giá trị trung hòa cho trường hợp không có dữ liệu không?
+- Có cần giữ nguyên thứ tự đầu vào không?
+- Phép gộp có giao hoán hoặc lũy đẳng không, nếu thuật toán muốn hoán đổi hoặc loại lặp?
 
-trong đó $s$ là tổng và $n$ là số phần tử. Với dữ liệu nguyên và số nguyên toán học chính xác, định nghĩa
+Những câu hỏi này giúp xác định liệu cấu trúc đang có là nửa nhóm, monoid hay một cấu trúc có thêm tính chất mạnh hơn.
 
-$$
-(s_1,n_1)\star(s_2,n_2)=(s_1+s_2,n_1+n_2).
-$$
+## 12. Quy trình kiểm tra một cấu trúc
 
-Phép toán này đóng và kết hợp trên $\mathbb Z\times\mathbb N_0$. Đơn vị là
+Để xác định \((S,\star)\) có phải nửa nhóm hay monoid, có thể làm theo thứ tự:
 
-$$
-(0,0).
-$$
+1. **Xác định tập \(S\):** ghi rõ các phần tử hợp lệ và quy ước miền.
+2. **Xác định phép toán:** mô tả kết quả \(a\star b\) cho hai đầu vào bất kỳ.
+3. **Kiểm tra tính đóng:** chứng minh kết quả luôn thuộc \(S\).
+4. **Kiểm tra tính kết hợp:** lấy \(a,b,c\in S\) tùy ý và chứng minh hai cách đặt ngoặc bằng nhau.
+5. **Tìm phần tử đơn vị:** giải đồng thời \(e\star a=a\) và \(a\star e=a\) với mọi \(a\in S\).
+6. **Kết luận:** nếu có tính đóng và kết hợp thì là nửa nhóm; nếu có thêm đơn vị hai phía thì là monoid.
+7. **Kiểm tra tính chất bổ sung khi cần:** giao hoán, nghịch đảo, khử hoặc lũy đẳng không được mặc định.
 
-Sau khi gộp xong, nếu $n>0$, trung bình là $s/n$.
+Để bác bỏ tính kết hợp, chỉ cần tìm một bộ ba \(a,b,c\) làm hai vế khác nhau. Để bác bỏ sự tồn tại của đơn vị, cần chứng minh không có phần tử nào thỏa cả hai điều kiện đơn vị với mọi phần tử của tập.
 
-Ví dụ, khối thứ nhất chứa $2,4$, khối thứ hai chứa $8$:
+## 13. Những lỗi thường gặp
 
-$$
-(6,2)\star(8,1)=(14,3).
-$$
+- **Quên tính đóng:** công thức có vẻ hợp lý nhưng kết quả có thể nằm ngoài tập nền.
+- **Nhầm kết hợp với giao hoán:** kết hợp thay đổi dấu ngoặc; giao hoán đổi thứ tự toán hạng.
+- **Chỉ kiểm tra một phía của đơn vị:** đơn vị phải thỏa cả \(e\star a=a\) và \(a\star e=a\).
+- **Cho rằng đơn vị luôn là 0 hoặc 1:** giá trị đơn vị phụ thuộc vào tập và phép toán; với nối chuỗi là chuỗi rỗng, với hợp tập hợp là tập rỗng.
+- **Nhầm đơn vị với phần tử hấp thụ:** đơn vị giữ nguyên phần tử còn phần tử hấp thụ làm kết quả bằng chính nó.
+- **Cho rằng mọi nửa nhóm đều là monoid:** nửa nhóm không yêu cầu có đơn vị.
+- **Cho rằng monoid phải giao hoán:** nối chuỗi và nhân ma trận là những ví dụ không giao hoán.
+- **Cho rằng monoid có nghịch đảo:** nghịch đảo cho mọi phần tử là điều kiện bổ sung để có nhóm.
+- **Dùng phép gộp song song cho phép toán không kết hợp:** thay đổi cách nhóm có thể làm đổi kết quả.
+- **Bỏ qua đầu vào rỗng:** nếu thuật toán có thể nhận danh sách rỗng, cần một giá trị đơn vị để định nghĩa kết quả gộp nhất quán.
 
-Trung bình toàn bộ là $14/3$, không phải trung bình không trọng số của $3$ và $8$ là $5.5$.
+## 14. Tự kiểm tra
 
-Với dãy rỗng, trạng thái gộp $(0,0)$ vẫn hợp lệ, nhưng trung bình chưa được xác định vì không được chia cho $0$. Đơn vị cho trạng thái tổng hợp không có nghĩa mọi phép trích kết quả cuối đều phải xác định trên trạng thái ấy.
-
-Ví dụ này thể hiện một kỹ thuật thiết kế: nếu kết quả đơn lẻ không gộp kết hợp được, hãy tìm một trạng thái giàu thông tin hơn để phép gộp trở nên kết hợp.
-
-## 11. Lũy thừa trong monoid
-
-Trong monoid, ta có thể định nghĩa
-
-$$
-a^0=e,\qquad a^{n+1}=a^n\star a.
-$$
-
-Tính kết hợp cho quy tắc
-
-$$
-a^{m+n}=a^m\star a^n
-$$
-
-với mọi số nguyên không âm $m,n$.
-
-Với chuỗi $a=\texttt{"ab"}$ và phép nối:
-
-$$
-a^0=\varepsilon,\quad a^1=\texttt{"ab"},\quad
- a^3=\texttt{"ababab"}.
-$$
-
-Với hàm $f:X\to X$ và phép hợp thành, $f^n$ là áp dụng $f$ lặp $n$ lần; $f^0$ là hàm đồng nhất.
-
-### Bình phương và nhân
-
-Có thể tính lũy thừa bằng $O(\log n)$ phép kết hợp:
-
-```text
-power(a, n, combine, identity):
-    require n >= 0
-    result = identity
-    current = a
-
-    while n > 0:
-        if n is odd:
-            result = combine(result, current)
-        current = combine(current, current)
-        n = n div 2
-
-    return result
-```
-
-Thuật toán không đòi hỏi toàn bộ monoid giao hoán. Nó chỉ sử dụng tính kết hợp và việc các giá trị đang ghép là những lũy thừa của cùng một phần tử.
-
-Tuy nhiên, trong một monoid không giao hoán, không được suy ra
-
-$$
-(a\star b)^n=a^n\star b^n.
-$$
-
-Ví dụ nối chuỗi, với $a=\texttt{"x"},b=\texttt{"y"},n=2$:
-
-$$
-(a\star b)^2=\texttt{"xyxy"},\qquad
- a^2\star b^2=\texttt{"xxyy"}.
-$$
-
-## 12. Mô hình toán học và phép toán máy
-
-Tính kết hợp phải đúng cho phép toán thực sự đang sử dụng. Một công thức đúng trên số thực chính xác có thể không còn kết hợp khi mỗi bước đều làm tròn.
-
-Với số dấu phẩy động nhị phân độ chính xác kép thông thường, xét
-
-$$
-a=10^{16},\qquad b=-10^{16},\qquad c=1.
-$$
-
-Cách tính $(a+b)+c$ cho $1$, trong khi $a+(b+c)$ có thể cho $0$, vì $b+c$ bị làm tròn trở lại thành $b$.
-
-Do đó, tổng số dấu phẩy động trong một cài đặt không thể mặc nhiên được coi là phép cộng số thực kết hợp chính xác. Khi đổi cách chia khối hoặc cây tính toán, kết quả làm tròn có thể thay đổi.
-
-Tương tự, nếu phép toán có thể ném lỗi do vượt miền hoặc chỉ được xác định với một số cặp đầu vào, cần xem lại yêu cầu $S\times S\to S$. Các luật của monoid phải được xét trên miền và ngữ nghĩa thực tế đã chọn.
-
-Một giao diện lập trình có các phương thức `combine` và `identity` chỉ mô tả hình dạng thao tác. Trình biên dịch không tự chứng minh được tính kết hợp hay hai luật đơn vị; đó vẫn là trách nhiệm của mô hình, chứng minh và các kiểm tra phù hợp.
-
-## 13. Quy trình nhận diện một monoid
-
-Để kiểm tra một ví dụ, hãy đi theo thứ tự:
-
-1. Ghi rõ tập $S$, bao gồm cả những giá trị đặc biệt được phép xuất hiện.
-2. Kiểm tra phép toán được xác định với mọi cặp và có kết quả trong $S$.
-3. Chứng minh tính kết hợp với ba phần tử tùy ý.
-4. Đề xuất một ứng viên đơn vị $e\in S$.
-5. Kiểm tra riêng $e\star a=a$ và $a\star e=a$ với mọi $a\in S$.
-
-Nếu ba bước đầu đúng, ta có nửa nhóm. Nếu thêm hai bước về đơn vị đúng, ta có monoid.
-
-Để bác bỏ một luật phổ quát, chỉ cần một phản ví dụ. Để chứng minh một luật phổ quát, kiểm tra một vài bộ số chưa đủ. Bảng toán tử hữu hạn có thể được kiểm tra toàn bộ, nhưng với miền vô hạn cần một lập luận tổng quát.
-
-## 14. Bài tập tự kiểm tra
-
-### Bài 1: Phân loại phép cộng
-
-Phân loại $(\mathbb N_{>0},+)$ và $(\mathbb N_0,+)$ thành nửa nhóm hoặc monoid.
-
-**Lời giải:** Cả hai đều có phép cộng đóng và kết hợp. Tập thứ nhất không chứa $0$ nên chưa có đơn vị, chỉ là nửa nhóm. Tập thứ hai chứa $0$ làm đơn vị, nên là monoid.
-
-### Bài 2: Tìm đúng đơn vị
-
-Tìm đơn vị của phép hợp và phép giao trên $\mathcal P(U)$.
-
-**Lời giải:** Hợp có đơn vị $\varnothing$, vì $A\cup\varnothing=A$. Giao có đơn vị $U$, vì $A\cap U=A$. Cả hai đẳng thức đều đúng khi đổi hai phía.
-
-### Bài 3: Một phía có đủ không?
-
-Trên tập có ít nhất hai phần tử, đặt $a\star b=a$. Phép toán có kết hợp không? Có đơn vị hai phía không?
-
-**Lời giải:** Có kết hợp, vì hai cách đặt ngoặc trên ba phần tử đều trả phần tử đầu tiên. Mọi $e$ đều là đơn vị bên phải do $a\star e=a$. Nhưng $e\star a=e$ không bằng mọi $a$, nên không có đơn vị bên trái và không là monoid.
-
-### Bài 4: Tìm miền phù hợp
-
-Phép $\max$ trên $\mathbb Z$ có đơn vị không? Nếu mở rộng bằng $-\infty$ thì sao?
-
-**Lời giải:** Trên $\mathbb Z$ không có đơn vị vì không có số nguyên nhỏ hơn hoặc bằng mọi số nguyên. Trên $\mathbb Z\cup\{-\infty\}$ với phép $\max$ mở rộng, $-\infty$ là đơn vị.
-
-### Bài 5: Phát hiện nhầm tính chất
-
-Một người nói: “Nối chuỗi kết hợp, nên có thể đổi thứ tự các khối trước khi gộp.” Lập luận sai ở đâu?
-
-**Lời giải:** Tính kết hợp chỉ cho phép đổi ngoặc, không cho đổi thứ tự. Cần tính giao hoán để đổi thứ tự tùy ý. `"ab" · "cd"` khác `"cd" · "ab"`.
-
-### Bài 6: Gộp trung bình
-
-Một khối có $3$ giá trị với tổng $12$, khối thứ hai có $1$ giá trị bằng $20$. Hãy dùng trạng thái monoid để tìm trung bình toàn bộ.
-
-**Lời giải:**
-
-$$
-(12,3)\star(20,1)=(32,4).
-$$
-
-Trung bình bằng $32/4=8$. Trung bình không trọng số của hai trung bình khối, $(4+20)/2=12$, là sai vì hai khối có số phần tử khác nhau.
-
-### Bài 7: Đơn vị và hấp thụ
-
-Với phép OR trên Boolean, đâu là đơn vị và đâu là phần tử hấp thụ?
-
-**Lời giải:** `false` là đơn vị vì `false OR x = x`; `true` là hấp thụ vì `true OR x = true`. Các luật tương ứng đúng ở cả hai phía.
-
-## 15. Những điểm cần giữ khi áp dụng
-
-Nửa nhóm cung cấp phép kết hợp đóng và có tính kết hợp. Monoid bổ sung đơn vị hai phía duy nhất, nhờ đó phép gộp dãy rỗng có ý nghĩa và các khối rỗng không làm thay đổi kết quả.
-
-Khi thiết kế một phép gộp, hãy xác định miền giá trị, luật kết hợp và đơn vị trước khi suy ra khả năng chia khối, đổi cây tính toán hoặc xử lý lũy thừa. Tính giao hoán, nghịch đảo và các quy tắc số học trên máy là những điều kiện riêng cần kiểm tra theo yêu cầu cụ thể của bài toán.
+1. Thế nào là phép toán hai ngôi trên tập \(S\)?
+2. Tính đóng và tính kết hợp khác nhau như thế nào?
+3. Viết định nghĩa nửa nhóm bằng ký hiệu.
+4. Viết điều kiện để \(e\) là phần tử đơn vị hai phía.
+5. Vì sao phần tử đơn vị của một phép toán là duy nhất nếu nó tồn tại?
+6. Cho biết vì sao \((\mathbb{N}^{+},+)\) là nửa nhóm nhưng không phải monoid.
+7. Vì sao \((\Sigma^*,\mathbin{\|},\varepsilon)\) là monoid?
+8. Phân biệt phần tử đơn vị và phần tử hấp thụ trong phép nhân số nguyên.
+9. Monoid có bắt buộc giao hoán hoặc có nghịch đảo không?
+10. Vì sao tính kết hợp hữu ích cho xử lý song song?
+11. Tích rỗng trong monoid được định nghĩa là gì?
+12. Một monoid con cần thỏa những điều kiện nào?
+
+**Gợi ý trả lời:**
+
+1. Là hàm \(\star:S\times S\rightarrow S\), gán mỗi cặp phần tử một phần tử của \(S\).
+2. Tính đóng yêu cầu kết quả thuộc tập; tính kết hợp yêu cầu \((a\star b)\star c=a\star(b\star c)\).
+3. Tập không rỗng với phép toán hai ngôi đóng và kết hợp.
+4. \(e\star a=a\star e=a\) với mọi \(a\in S\).
+5. Nếu \(e,e'\) đều là đơn vị thì \(e=e\star e'=e'\).
+6. Phép cộng đóng và kết hợp trên số nguyên dương, nhưng đơn vị 0 không thuộc tập.
+7. Nối chuỗi đóng, kết hợp và chuỗi rỗng \(\varepsilon\) là đơn vị hai phía.
+8. \(1\) là đơn vị vì \(1a=a1=a\); \(0\) là hấp thụ vì \(0a=a0=0\).
+9. Không. Monoid không bắt buộc giao hoán hoặc có nghịch đảo.
+10. Vì có thể nhóm dữ liệu thành các lô, tính từng lô rồi kết hợp kết quả mà không đổi thứ tự toán hạng.
+11. Là phần tử đơn vị \(e\).
+12. Tập con không rỗng, đóng dưới phép toán và chứa đơn vị của monoid cha.
+
+## 15. Kết nối với các chủ đề tiếp theo
+
+Nửa nhóm mô tả phép kết hợp có tính đóng và kết hợp; monoid bổ sung phần tử đơn vị để xử lý cả trường hợp không có toán hạng. Những cấu trúc này giải thích vì sao nhiều phép gộp trong khoa học máy tính có thể được nhóm lại, chia thành lô hoặc xử lý song song.
+
+Khi một monoid có thêm nghịch đảo cho mọi phần tử, ta thu được nhóm. Khi phép toán còn giao hoán, lũy đẳng hoặc có cấu trúc thứ tự tương thích, ta có thể nghiên cứu thêm các tính chất đại số mạnh hơn. Hãy luôn bắt đầu bằng việc xác định tập nền, phép toán, tính đóng, tính kết hợp và phần tử đơn vị trước khi sử dụng các định lý hoặc tối ưu hóa dựa trên cấu trúc đó.

@@ -1,362 +1,791 @@
 # Phân biệt thông tin kiểu của đối tượng với chữ ký generic được lưu trong class file
 
-## 1. Xóa kiểu không đồng nghĩa mọi dấu vết generic đều biến mất
+## 1. Hai phát biểu tưởng mâu thuẫn nhưng đều đúng
 
-Hai nhận định sau cùng đúng:
+Trong Java 5, generics được đưa vào để lập trình viên viết mã tái sử dụng và có **kiểm tra kiểu tại thời điểm biên dịch**. Cơ chế triển khai chủ đạo của Java là **type erasure** (xóa kiểu). Điều này dẫn đến hai thực tế rất dễ gây nhầm lẫn:
 
-- Đối tượng `new ArrayList<String>()` và `new ArrayList<Integer>()` có cùng lớp thực thi `ArrayList`.
-- Reflection vẫn có thể đọc được khai báo một trường là `List<String>` hoặc một lớp con kế thừa `Holder<String>`.
+- Một đối tượng `ArrayList<String>` không tự mang “nhãn `String`” để JVM có thể kiểm tra kiểu mọi phần tử của nó tại runtime.
+- Class file được trình biên dịch Java tạo ra **vẫn có thể chứa thông tin khai báo generic**, chẳng hạn trường `List<String> names` hoặc lớp `StringList extends ArrayList<String>`. Reflection có API để đọc những khai báo này.
 
-Chúng không mâu thuẫn vì đang nói về những nguồn thông tin khác nhau:
+Hai ý trên nói về **hai thứ khác nhau**: đối tượng hiện có trong bộ nhớ và metadata mô tả kiểu đã được khai báo trong mã nguồn.
 
-1. **Lớp thực tế của đối tượng:** đối tượng thuộc lớp nào khi chạy.
-2. **Descriptor trong class file:** mô tả kiểu của trường/phương thức theo dạng JVM dùng sau xóa kiểu.
-3. **Metadata generic của khai báo:** thông tin như `List<String>`, `List<T>` hoặc `Holder<String>` được lưu để phản ánh cấu trúc khai báo.
-
-Đừng gộp cả ba thành một câu hỏi “Java còn biết kiểu không?”. Cần hỏi rõ đang biết kiểu của đối tượng, kiểu đã xóa phục vụ thực thi hay kiểu mà tác giả đã khai báo.
-
-Thuộc tính `Signature` của class file được mô tả trong [JVMS §4.7.9](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html#jvms-4.7.9). Cơ chế này vẫn được sử dụng trong Java hiện đại; ví dụ trong bài tương thích Java 17 trở lên.
-
-## 2. Lớp thực tế không ghi một đối số kiểu riêng cho từng đối tượng
-
-Xét các khai báo minh họa:
+Ví dụ:
 
 ```java
+import java.util.ArrayList;
+import java.util.List;
+
 List<String> names = new ArrayList<>();
-List<Integer> numbers = new ArrayList<>();
+List<Integer> scores = new ArrayList<>();
 
-System.out.println(names.getClass().equals(numbers.getClass())); // true
+System.out.println(names.getClass() == scores.getClass()); // true
 ```
 
-`getClass()` trả về lớp thực tế của đối tượng, không trả một biểu diễn `ArrayList<String>` hay `ArrayList<Integer>` riêng cho từng đối tượng.
+Hai biến có **kiểu tĩnh** khác nhau (`List<String>` và `List<Integer>`), nhưng hai đối tượng đều có **lớp runtime** là `java.util.ArrayList`. Java không tạo riêng một lớp runtime `ArrayList<String>` và một lớp `ArrayList<Integer>`.
 
-Tương tự:
+Tuy vậy, nếu một lớp khai báo trường `List<String> names`, JVM có thể tải class file có ghi lại `String` trong *chữ ký generic* của trường đó. Thông tin này thuộc **khai báo của lớp**, không phải một thuộc tính được gắn riêng lên từng đối tượng `ArrayList`.
+
+### Mục tiêu sau bài học
+
+1. Phân biệt kiểu tĩnh, lớp runtime và chữ ký generic trong class file.
+2. Giải thích vai trò của **descriptor** và thuộc tính **`Signature`** trong bytecode Java.
+3. Dùng Reflection đọc khai báo kiểu qua `Field`, `Method` và quan hệ kế thừa generic.
+4. Hiểu giới hạn của `getClass()`, `instanceof` và ép kiểu đối với `List<String>`.
+5. Biết khi nào cần `Class<T>` hoặc một đối tượng `Type` để truyền thông tin kiểu cho thư viện.
+6. Tránh suy luận sai rằng khai báo generic trong class file đồng nghĩa với việc phần tử dữ liệu đã được xác thực tại runtime.
+
+## 2. Ba tầng thông tin kiểu phải phân biệt
+
+| Tầng | Ví dụ | Thuộc về đâu? | Kiểm tra / khai thác bằng gì? |
+| --- | --- | --- | --- |
+| **Kiểu tĩnh ở mã nguồn** | `List<String> names` | Khai báo và biểu thức trong chương trình | Trình biên dịch Java kiểm tra phép gán, lời gọi, kiểu trả về. |
+| **Lớp runtime của đối tượng** | Đối tượng cụ thể là `ArrayList` | Đối tượng đang tồn tại trên heap | `obj.getClass()`, `instanceof ArrayList`, `Class<?>`. |
+| **Chữ ký generic của khai báo** | Trường khai báo `List<String>`; lớp khai báo `extends ArrayList<String>` | Metadata của field/method/class trong class file | `getGenericType()`, `getGenericReturnType()`, `getGenericSuperclass()` và các API Reflection khác. |
+
+Một ví dụ minh họa:
 
 ```java
-class Holder<T> {
+class ContactBook {
+    List<String> names = new ArrayList<>();
 }
+
+ContactBook book = new ContactBook();
+System.out.println(book.names.getClass()); // class java.util.ArrayList
 ```
 
-Hai đối tượng `new Holder<String>()` và `new Holder<Integer>()` cùng có lớp thực thi `Holder`. Nếu hỏi lớp đó đã khai báo tham số kiểu nào bằng `getTypeParameters()`, kết quả cho biết tham số `T` của **khai báo lớp**, không phải đối số `String` hoặc `Integer` của một biến tại nơi gọi.
+Khi truy cập `book.names.getClass()`, ta hỏi **đối tượng được lưu trong trường đang là lớp gì**. Nếu dùng Reflection với `ContactBook.class.getDeclaredField("names").getGenericType()`, ta hỏi **trường `names` đã được khai báo kiểu gì**. Hai phép hỏi có thể cho thông tin khác nhau mà vẫn hoàn toàn đúng.
 
-Kiểu tĩnh của biến vẫn rất quan trọng khi biên dịch. Ví dụ `Holder<String>` giúp kiểm tra những thao tác dùng `T` như `String`. Nhưng đối tượng thông thường không tự mang một trường metadata bí mật ghi lại rằng lần khởi tạo này đã dùng `String`.
-
-Ngoài ra, các giá trị được lưu bên trong vẫn có lớp thực tế riêng. Một phần tử đang là `String` vẫn thuộc lớp `String`; điều bị mất ở đây là nhãn đối số kiểu của đối tượng chứa thông thường, không phải lớp của mọi phần tử.
-
-## 3. Descriptor và thuộc tính `Signature` phục vụ hai vai trò khác nhau
-
-Ví dụ một trường:
+Đặc biệt, một biến có thể được gán một implementation khác:
 
 ```java
-public List<String> labels;
+List<String> names = new java.util.LinkedList<>();
+System.out.println(names.getClass()); // class java.util.LinkedList
 ```
 
-Trong class file, có thể đồng thời thấy:
+Kiểu tĩnh `List<String>` không đổi; lớp runtime được phản ánh bởi `getClass()` thay đổi theo đối tượng cụ thể.
 
-```text
-descriptor: Ljava/util/List;
-Signature: Ljava/util/List<Ljava/lang/String;>;
-```
+## 3. Type erasure làm gì với mã generic?
 
-Descriptor mô tả trường có kiểu `List` sau xóa kiểu. Thuộc tính `Signature` bổ sung rằng kiểu được khai báo là `List<String>`.
-
-Với tham số kiểu của lớp:
+Trong Java, một khai báo như:
 
 ```java
-class Holder<T> {
-    public List<T> values;
+final class Box<T> {
+    private final T value;
 
-    public T echo(T value) {
+    Box(T value) {
+        this.value = value;
+    }
+
+    T get() {
         return value;
     }
 }
 ```
 
-Có những dạng tương ứng sau:
-
-| Khai báo | Descriptor | Generic `Signature` |
-| --- | --- | --- |
-| `List<T> values` | `Ljava/util/List;` | `Ljava/util/List<TT;>;` |
-| `T echo(T value)` | `(Ljava/lang/Object;)Ljava/lang/Object;` | `(TT;)TT;` |
-
-`TT;` trong cú pháp chữ ký class file biểu diễn biến kiểu có tên `T`. Cận ngầm định của `T` là `Object`, nên descriptor của `echo` nhận và trả `Object`.
-
-JVM không dùng chuỗi metadata `List<String>` để tự duyệt và kiểm tra mọi phần tử trong trường `labels`. Descriptor cùng mã lệnh thực thi có vai trò khác với thông tin khai báo mà reflection có thể đọc.
-
-Cũng cần phân biệt tên thuộc tính `Signature` trong class file với thuật ngữ chữ ký phương thức của ngôn ngữ Java. Khi đọc công cụ, hãy xác định nó đang hiển thị descriptor hay metadata generic để tránh suy luận sai về overload, liên kết phương thức hoặc kiểm tra lúc chạy.
-
-## 4. Reflection có cặp API cho kiểu đã xóa và kiểu generic
-
-Các cặp thường gặp:
-
-| Câu hỏi về khai báo | API cho kiểu lớp/kiểu đã xóa | API cho metadata generic |
-| --- | --- | --- |
-| Kiểu của trường | `Field.getType()` | `Field.getGenericType()` |
-| Kiểu trả về phương thức | `Method.getReturnType()` | `Method.getGenericReturnType()` |
-| Các kiểu tham số phương thức | `Method.getParameterTypes()` | `Method.getGenericParameterTypes()` |
-| Lớp cha trực tiếp | `Class.getSuperclass()` | `Class.getGenericSuperclass()` |
-| Các interface được khai báo | `Class.getInterfaces()` | `Class.getGenericInterfaces()` |
-
-Ví dụ, [Field.getGenericType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html#getGenericType()) phản ánh **kiểu đã khai báo của trường**. Nó không đọc giá trị hiện tại rồi suy ra đối số kiểu từ nội dung của giá trị.
-
-Một trường `List<String> labels` có thể đang là `null`, rỗng hoặc chứa các chuỗi. Metadata `List<String>` của trường không thay đổi theo những trạng thái dữ liệu đó.
-
-Ngược lại, `labels.getClass()` chỉ có ý nghĩa khi giá trị trường khác `null`, và cho biết lớp triển khai của đối tượng hiện tại, chẳng hạn `ArrayList`. Hai API đang trả lời hai câu hỏi khác nhau.
-
-## 5. `Type` không phải lúc nào cũng là một `Class`
-
-Các API generic thường trả `java.lang.reflect.Type`. Cần kiểm tra dạng thông tin thay vì ép mọi kết quả về `Class<?>`.
-
-| Dạng `Type` | Ví dụ ý nghĩa |
-| --- | --- |
-| `Class<?>` | Một lớp/kiểu được biểu diễn trực tiếp, như `String` |
-| `ParameterizedType` | Một kiểu tham số hóa như `List<String>` hoặc `Holder<String>` |
-| `TypeVariable<?>` | Một biến kiểu được khai báo, như `T` |
-| `WildcardType` | Một wildcard như `? extends Number` |
-| `GenericArrayType` | Một kiểu mảng có thành phần generic phù hợp, như `T[]` |
-
-Ví dụ xử lý an toàn dạng tham số hóa:
+cho phép người gọi viết:
 
 ```java
-Type type = field.getGenericType();
-if (type instanceof ParameterizedType parameterized) {
-    Type[] arguments = parameterized.getActualTypeArguments();
-    for (Type argument : arguments) {
-        System.out.println(argument.getTypeName());
+Box<String> title = new Box<>("Java");
+Box<Integer> count = new Box<>(10);
+```
+
+Tại thời điểm biên dịch, `Box<String>` chỉ cho phép thao tác phù hợp với `String`; `Box<Integer>` phù hợp với `Integer`. Nhưng trong bytecode, nếu `T` không có giới hạn, những vị trí dùng `T` thường được **xóa về `Object`**.
+
+Mô hình khái niệm:
+
+```java
+// Minh họa kết quả xóa kiểu; không phải mã Java được dùng để khai báo
+final class Box {
+    private final Object value;
+
+    Box(Object value) {
+        this.value = value;
+    }
+
+    Object get() {
+        return value;
     }
 }
 ```
 
-Đây là đoạn rời cần có biến `field` và import reflection tương ứng khi đặt vào chương trình.
+Trình biên dịch chèn phép chuyển kiểu cần thiết ở các vị trí sử dụng kết quả, ví dụ khi gán giá trị trả về cho `String`. Cơ chế xóa kiểu giúp mã generic và mã trước Java 5 tương tác ở mức bytecode trong nhiều trường hợp.
 
-Tên `getActualTypeArguments()` dễ gây hiểu nhầm. Từ “actual” ở đây nói về các đối số kiểu của **biểu diễn kiểu tham số hóa đó**, không có nghĩa phương thức đã nhìn vào một đối tượng sống để tìm kiểu của mọi phần tử. Các đối số trả về vẫn có thể là biến kiểu hoặc wildcard, không nhất thiết là những `Class` cụ thể.
+### Giới hạn có tên làm thay đổi kiểu sau erasure
 
-Hợp đồng này được mô tả trong [ParameterizedType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/ParameterizedType.html).
-
-## 6. Vì sao lớp con lại có thể giữ `String`?
-
-Giả sử:
+Nếu tham số kiểu có giới hạn trên:
 
 ```java
-class Holder<T> {
-}
+class NumericBox<T extends Number> {
+    private final T value;
 
-class StringHolder extends Holder<String> {
+    NumericBox(T value) {
+        this.value = value;
+    }
+
+    T get() {
+        return value;
+    }
 }
 ```
 
-Trong **khai báo lớp con**, tác giả đã ghi rõ lớp cha là `Holder<String>`. Class file của `StringHolder` có thể lưu quan hệ đó trong `Signature`.
-
-Vì vậy, `StringHolder.class.getGenericSuperclass()` có thể trả một `ParameterizedType` có đối số là `String`. Đây là thông tin về cạnh kế thừa được khai báo, không phải nhãn tự động sinh cho từng đối tượng `new Holder<String>()`.
-
-Một lớp con ẩn danh cũng có thể tạo một khai báo tương tự:
+thì `T` được xóa về **giới hạn đầu tiên**, ở đây là `Number`, thay vì `Object`:
 
 ```java
-Holder<String> anonymous = new Holder<String>() {};
-Type parent = anonymous.getClass().getGenericSuperclass();
+// Ý tưởng sau erasure
+class NumericBox {
+    private final Number value;
+    Number get() { return value; }
+}
 ```
 
-Dấu `{}` tạo một lớp con ẩn danh; class file của lớp mới có thể ghi lớp cha tham số hóa là `Holder<String>`. Đây là nền tảng của một số kỹ thuật lưu mô tả kiểu qua lớp con.
+Nếu có nhiều ràng buộc, thứ tự các giới hạn có ý nghĩa đối với erasure: giới hạn đầu tiên quyết định kiểu xóa của biến kiểu. Trong ví dụ có lớp và giao diện, lớp phải đứng trước giao diện trong danh sách giới hạn.
 
-Điểm cần giữ:
+**Kết luận ở tầng runtime:** hai đối tượng `Box<String>` và `Box<Integer>` cùng được tạo từ một khai báo lớp `Box`. Kiểu đối số `String` hoặc `Integer` không tự trở thành một trường bí mật gắn vào từng instance của `Box`.
 
-- `new Holder<String>()` tạo đối tượng trực tiếp của lớp `Holder`.
-- `new Holder<String>() {}` tạo đối tượng của một lớp con mới, có khai báo lớp cha mang `String`.
+## 4. Descriptor và `Signature` trong class file phục vụ hai mục đích khác nhau
 
-Nếu viết một lớp con với đối số vẫn là biến kiểu `T` trong ngữ cảnh generic, metadata có thể chỉ giữ `T`, không tự giải quyết nó thành đối số của mọi lần gọi phương thức. Kỹ thuật lớp con chỉ giữ được thông tin có trong khai báo mà trình biên dịch thực sự ghi lại.
+Để hiểu vì sao Reflection vẫn đọc được một số kiểu generic, cần biết class file có thể lưu **hai dạng thông tin mô tả kiểu**.
 
-Tài liệu [Class.getGenericSuperclass](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#getGenericSuperclass()) mô tả việc đọc kiểu cha trực tiếp, không hứa khôi phục mọi đối số kiểu bị xóa từ một đối tượng tùy ý.
+### 4.1. Descriptor: kiểu JVM cần để xác định trường và phương thức
 
-## 7. Metadata ở lớp cha không tự được thay thế trong mọi đối tượng reflection
+*Field descriptor* và *method descriptor* biểu diễn kiểu theo quy tắc bytecode JVM. Descriptor dùng để mô tả các kiểu ở dạng đã xóa khi cần; ký pháp này **không chứa các đối số generic như `<String>`**.
 
-Với `Holder<T>` có phương thức `T echo(T value)`, đọc phương thức được khai báo trên `Holder` trả thông tin generic là `T`.
+Ví dụ:
 
-Ngay cả khi tìm phương thức public được kế thừa qua `StringHolder.class.getMethod(...)`, đối tượng `Method` vẫn đại diện phương thức có nguồn khai báo ở `Holder`. `getGenericReturnType()` vẫn có thể trả `T`, không tự biến thành `String`.
+```java
+class Directory {
+    List<String> names;
 
-Để suy ra kiểu trong ngữ cảnh `StringHolder`, công cụ phải kết hợp:
+    List<String> getNames() {
+        return names;
+    }
+}
+```
+
+Các descriptor có thể được hình dung như sau:
 
 ```text
-StringHolder extends Holder<String>
-                ↓
-ánh xạ T của Holder thành String
-                ↓
-áp dụng ánh xạ vào kiểu T của echo
+Trường names:
+  descriptor: Ljava/util/List;
+
+Phương thức getNames():
+  descriptor: ()Ljava/util/List;
 ```
 
-Khi có nhiều tầng kế thừa, biến kiểu lồng nhau hoặc interface, việc giải quyết cần theo đúng đường khai báo và ánh xạ tương ứng. Không nên chỉ đọc tên `T` rồi cho rằng đó là một tham số chung không cần biết lớp/phương thức nào đã khai báo nó.
+Với descriptor, phương thức trả về một `java.util.List`; thông tin phần tử `String` không nằm trong ký pháp descriptor.
 
-Đây là lý do các công cụ xử lý kiểu generic cần ngữ cảnh khai báo. Reflection cung cấp những mảnh thông tin; không phải mọi API đều tự tính ra một kiểu cụ thể cuối cùng cho mọi cách nhìn phương thức.
+### 4.2. `Signature`: thông tin generic khai báo được lưu thêm
 
-## 8. Chương trình hoàn chỉnh
+Trình biên dịch Java có thể ghi thuộc tính `Signature` ở những vị trí khai báo generic, ví dụ:
 
-Lưu vào `GenericMetadataDemo.java`, dùng Java 17 trở lên:
+```text
+Trường names:
+  Signature: Ljava/util/List<Ljava/lang/String;>;
+
+Phương thức getNames():
+  Signature: ()Ljava/util/List<Ljava/lang/String;>;
+```
+
+Đây là cú pháp chữ ký generic ở mức class file. Phần `Ljava/lang/String;` bên trong cặp `<...>` mô tả **đối số kiểu đã khai báo**. Không nên nhầm nó với trường dữ liệu trong mỗi đối tượng danh sách.
+
+| Đặc tính | Descriptor | Thuộc tính `Signature` |
+| --- | --- | --- |
+| Mục đích chính | Mô tả loại trường, tham số và kết quả theo biểu diễn JVM | Ghi lại cấu trúc generic của khai báo |
+| `List<String>` thường được biểu diễn | `Ljava/util/List;` | `Ljava/util/List<Ljava/lang/String;>;` |
+| Có giữ đối số kiểu `String`? | Không | Có thể có, với khai báo tương ứng |
+| Có tự kiểm tra phần tử của đối tượng tại runtime? | Không | Không |
+| Reflection generic đọc từ đâu? | API kiểu thông thường trả kiểu erasure | API `getGeneric...` khai thác metadata generic khi có |
+
+Thuộc tính `Signature` **không phải một cơ chế mà JVM dùng để thực thi kiểm tra kiểu phần tử cho mọi collection**. Nó là metadata bổ sung cho công cụ và thư viện đọc kiểu khai báo. Theo định dạng class file, đây là thuộc tính có thể xuất hiện ở class, field hoặc method cần mô tả cấu trúc generic; không nên giả định mọi class file từ mọi nguồn đều có đủ metadata.
+
+### 4.3. Minh họa với `javap`
+
+Có thể khảo sát một class Java đã biên dịch bằng công cụ JDK:
+
+```bash
+javap -v Directory
+```
+
+Trong kết quả, dòng `descriptor` và `Signature`, nếu có, giúp phân biệt **kiểu JVM sử dụng** với **cấu trúc generic của khai báo**. Khi thấy một field có `Signature: Ljava/util/List<Ljava/lang/String;>;`, điều đó chỉ xác nhận lời khai báo field, không chứng minh một đối tượng được gán vào field luôn chỉ chứa chuỗi trong mọi tình huống.
+
+## 5. Reflection: đọc kiểu khai báo của field và method
+
+Các API Reflection Java cho phép hỏi cả kiểu đã xóa và kiểu generic khai báo.
 
 ```java
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Type;
+import java.util.List;
+
+class RepositoryView {
+    List<String> labels;
+
+    List<String> loadLabels() {
+        return labels;
+    }
+}
+
+Field field = RepositoryView.class.getDeclaredField("labels");
+System.out.println(field.getType().getTypeName());
+// java.util.List
+
+System.out.println(field.getGenericType().getTypeName());
+// java.util.List<java.lang.String>
+
+Method method = RepositoryView.class.getDeclaredMethod("loadLabels");
+System.out.println(method.getReturnType().getTypeName());
+// java.util.List
+
+System.out.println(method.getGenericReturnType().getTypeName());
+// java.util.List<java.lang.String>
+```
+
+**Phân biệt:**
+
+- `Field.getType()` trả về `Class<?>` của loại field theo erasure; ở đây là `List.class`.
+- `Field.getGenericType()` trả về `Type` mô tả khai báo generic; ở đây là cấu trúc `List<String>`.
+- `Method.getReturnType()` phản ánh kiểu trả về theo erasure.
+- `Method.getGenericReturnType()` cho biết kiểu trả về generic đã khai báo, nếu metadata phù hợp có mặt.
+
+Khi xem các **tham số của phương thức**, có cặp API tương tự:
+
+```java
+Method m = SomeClass.class.getDeclaredMethod("process", List.class);
+Class<?>[] rawParams = m.getParameterTypes();
+Type[] genericParams = m.getGenericParameterTypes();
+```
+
+Ví dụ này giả định `SomeClass` có phương thức `process(List<...>)`. Khi tìm phương thức bằng `getDeclaredMethod`, ta truyền `List.class` vì định danh phương thức ở tầng Reflection thông thường dựa trên kiểu tham số sau erasure, không truyền được biểu thức `List<String>.class`.
+
+**Không thể suy ra nội dung dữ liệu** từ `getGenericType()`: Reflection đọc được loại được **khai báo cho trường**, dù trường hiện đang bằng `null`, chứa một collection rỗng, hoặc trỏ tới đối tượng có dữ liệu đã bị làm bẩn kiểu qua mã không an toàn.
+
+## 6. `Type`: mô hình hóa nhiều dạng khai báo generic
+
+Không phải kết quả `getGenericType()` nào cũng là `Class<?>`. Reflection sử dụng giao diện `java.lang.reflect.Type` để mô tả nhiều loại khai báo.
+
+| Kiểu Reflection | Khai báo tương ứng | Ý nghĩa |
+| --- | --- | --- |
+| `Class<?>` | `String`, `int`, `String[]`, `List` | Một kiểu lớp, kiểu nguyên thủy hoặc kiểu mảng ở dạng có thể biểu diễn bằng `Class`. |
+| `ParameterizedType` | `List<String>`, `Map<String, Integer>` | Kiểu có đối số generic cụ thể trong khai báo. |
+| `TypeVariable<?>` | `T` trong `class Box<T>` | Biến kiểu khai báo bởi class hoặc method, có thể có giới hạn. |
+| `WildcardType` | `?`, `? extends Number`, `? super Integer` | Kiểu wildcard cùng các giới hạn trên/dưới. |
+| `GenericArrayType` | `T[]`, `List<String>[]` trong một chữ ký phù hợp | Kiểu mảng có thành phần là kiểu generic không thể biểu diễn trọn vẹn chỉ bằng `Class<?>`. |
+
+Ví dụ trường phức tạp:
+
+```java
+import java.util.List;
+import java.util.Map;
+
+class Metrics {
+    Map<String, List<Integer>> counts;
+}
+```
+
+Nếu dùng:
+
+```java
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+
+Type declared = Metrics.class
+        .getDeclaredField("counts")
+        .getGenericType();
+
+if (declared instanceof ParameterizedType) {
+    ParameterizedType mapType = (ParameterizedType) declared;
+    Type[] args = mapType.getActualTypeArguments();
+
+    System.out.println(mapType.getRawType().getTypeName());
+    // java.util.Map
+
+    System.out.println(args[0].getTypeName());
+    // java.lang.String
+
+    System.out.println(args[1].getTypeName());
+    // java.util.List<java.lang.Integer>
+}
+```
+
+Đối số thứ hai của `Map` lại là một `ParameterizedType` khác. Khi xử lý kiểu lồng nhau, thư viện có thể duyệt nhiều cấp cấu trúc `Type`, thay vì giả định `getGenericType()` luôn trả về một `Class`.
+
+### `TypeVariable` vẫn là biến kiểu, không phải kiểu cụ thể được suy ra từ object
+
+```java
+class Holder<T extends Number> {
+    T value;
+}
+```
+
+Reflection trên **khai báo class** cho biết:
+
+```java
+Field f = Holder.class.getDeclaredField("value");
+
+System.out.println(f.getType().getTypeName());
+// java.lang.Number  (erasure của T)
+
+System.out.println(f.getGenericType().getTypeName());
+// T  (biến kiểu trong khai báo Holder<T>)
+```
+
+Nếu người gọi tạo `new Holder<Integer>()`, `f.getGenericType()` vẫn là biến kiểu `T`. Bản thân `Field` không biết instance đó được khai báo với `Integer` ở một biến cục bộ nào. Để giải các biến kiểu theo ngữ cảnh một lớp con cụ thể, ta cần thêm thông tin từ **quan hệ kiểu được khai báo** ở lớp con hoặc một `Type` được truyền tường minh.
+
+## 7. `getClass()` không đọc được đối số generic từ instance
+
+Nhìn lại hai biến:
+
+```java
+ArrayList<String> names = new ArrayList<>();
+ArrayList<Integer> ages = new ArrayList<>();
+
+Class<?> namesClass = names.getClass();
+Class<?> agesClass = ages.getClass();
+
+System.out.println(namesClass == agesClass); // true
+System.out.println(namesClass.getName());    // java.util.ArrayList
+```
+
+`getClass()` phản ánh **implementation runtime**. Các đối số kiểu ở biến nguồn không tạo ra các giá trị `Class` riêng biệt tương ứng:
+
+```java
+// Không có cú pháp class literal như sau:
+// List<String>.class
+
+Class<?> rawListClass = List.class; // Hợp lệ
+```
+
+Hơn nữa, khi một method nhận một đối tượng `List<?>`, không thể dùng `getClass()` để chứng minh rằng nó là `List<String>`. Phương thức chỉ biết đây là một đối tượng implement `List` và có thể kiểm tra phần tử ở runtime bằng thao tác riêng nếu thực sự cần.
+
+### `instanceof` chỉ kiểm tra được kiểu reifiable ở đây
+
+```java
+Object input = new ArrayList<String>();
+
+System.out.println(input instanceof List<?>); // true
+System.out.println(input instanceof List);    // true, nhưng là raw type
+
+// input instanceof List<String> // Không hợp lệ
+```
+
+`List<?>` có thể dùng với `instanceof` vì đây là dạng *reifiable* cho mục đích kiểm tra lớp runtime. `List<String>` nói chung không phải *reifiable*: thông tin `String` trong đối số generic không có sẵn để JVM kiểm tra cho một đối tượng danh sách bất kỳ.
+
+Kết quả `true` với `instanceof List<?>` **không phải** chứng nhận các phần tử bên trong đều là `String`, `Integer` hay kiểu nào khác.
+
+## 8. Vì sao lớp con cố định đối số generic có thể được Reflection nhận ra?
+
+So sánh hai cách tạo đối tượng sau:
+
+```java
+ArrayList<String> direct = new ArrayList<>();
+
+class StringList extends ArrayList<String> { }
+StringList specializedSubclass = new StringList();
+```
+
+Trong trường hợp đầu, lớp runtime chỉ là `ArrayList`. Trong trường hợp thứ hai, lớp runtime là `StringList`; **khai báo của class `StringList`** chứa thông tin nó kế thừa `ArrayList<String>`.
+
+```java
+import java.lang.reflect.Type;
+
+Type genericParent = StringList.class.getGenericSuperclass();
+System.out.println(genericParent.getTypeName());
+// java.util.ArrayList<java.lang.String>
+```
+
+Thông tin `String` được lấy từ **chữ ký generic của quan hệ kế thừa trên class `StringList`**, không phải suy ra bằng cách quét các phần tử trong `specializedSubclass`.
+
+Ví dụ phản chứng: ngay cả một `StringList` rỗng cũng cho Reflection biết rằng lớp này được khai báo kế thừa `ArrayList<String>`. Ngược lại, `ArrayList` chứa rất nhiều chuỗi cũng không tự ghi lại rằng đối số generic của biến nguồn là `String`.
+
+### Phân biệt `getSuperclass()` và `getGenericSuperclass()`
+
+```java
+System.out.println(StringList.class.getSuperclass().getTypeName());
+// java.util.ArrayList
+
+System.out.println(StringList.class.getGenericSuperclass().getTypeName());
+// java.util.ArrayList<java.lang.String>
+```
+
+Các interface generic cũng có sự phân biệt tương tự qua `getInterfaces()` và `getGenericInterfaces()`.
+
+Thông tin ở một subclass mang đối số cụ thể có thể hữu ích cho thư viện và framework. Tuy nhiên, từ `ArrayList<String> direct` thông thường không thể suy ra đối số kiểu bằng cách hỏi generic superclass của `ArrayList.class`: kết quả phản ánh **khai báo generic của chính `ArrayList`**, không phải kiểu đã được chọn tại biến `direct`.
+
+## 9. `Class<T>` và `Type`: truyền thông tin kiểu khi runtime thật sự cần
+
+Khi công việc cần kiểm tra hoặc chuyển đổi **dữ liệu đến từ bên ngoài**, chỉ dựa vào generics ở mã nguồn là chưa đủ. Thiết kế API thường cần thông tin kiểu được truyền vào một cách **tường minh**.
+
+### 9.1. `Class<T>` phù hợp cho kiểu có thể biểu diễn bằng class literal
+
+```java
+import java.util.Objects;
+
+static <T> T requireType(Object value, Class<T> expectedType) {
+    Objects.requireNonNull(expectedType, "expectedType");
+    return expectedType.cast(value);
+}
+
+Object input = "Java 5";
+String text = requireType(input, String.class);
+System.out.println(text); // Java 5
+```
+
+`String.class` cho phương thức biết lớp cần kiểm tra; `Class.cast` thực hiện phép kiểm tra lớp ở runtime và ném `ClassCastException` nếu đối tượng khác kiểu yêu cầu. `Class.cast(null)` trả về `null`: nếu không chấp nhận `null`, cần kiểm tra thêm.
+
+Với generic có đối số kiểu:
+
+```java
+Class<?> listClass = List.class;
+// Class<List<String>> exact = List<String>.class; // Không hợp lệ
+```
+
+`List.class` chỉ là đối tượng `Class` của lớp/giao diện `List`, không chứa đối số `String`. Không có class literal `List<String>.class`.
+
+### 9.2. `Type` mô tả cấu trúc như `List<String>`
+
+Nếu cần giữ lại cấu trúc tham số hóa, ta có thể đọc metadata từ một **khai báo đã biết**:
+
+```java
+import java.lang.reflect.Type;
+import java.util.List;
+
+class RequestSchema {
+    List<String> tags;
+}
+
+Type tagType = RequestSchema.class
+        .getDeclaredField("tags")
+        .getGenericType();
+
+System.out.println(tagType.getTypeName());
+// java.util.List<java.lang.String>
+```
+
+Một cách khác là dùng *type reference* có khai báo lớp con giữ đối số generic:
+
+```java
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+
+abstract class TypeReference<T> {
+    private final Type type;
+
+    protected TypeReference() {
+        Type parent = getClass().getGenericSuperclass();
+        if (!(parent instanceof ParameterizedType)) {
+            throw new IllegalStateException("Thiếu đối số generic");
+        }
+        this.type = ((ParameterizedType) parent)
+                .getActualTypeArguments()[0];
+    }
+
+    public final Type getType() {
+        return type;
+    }
+}
+
+Type complexType = new TypeReference<List<String>>() { }
+        .getType();
+System.out.println(complexType.getTypeName());
+// java.util.List<java.lang.String>
+```
+
+Đây là ví dụ tối giản về cách *anonymous subclass* giữ lại khai báo `TypeReference<List<String>>` trong metadata của lớp con. Trong thực tế, type reference có thể gặp trong thư viện xử lý JSON, ánh xạ dữ liệu hoặc dependency injection.
+
+**Điều quan trọng:** `Type` này là **mô tả kiểu mà người gọi cung cấp qua một khai báo**, không phải bằng chứng rằng một `List<?>` bất kỳ đã được kiểm tra từng phần tử.
+
+### 9.3. Thư viện có `Type` vẫn cần xác thực dữ liệu
+
+Giả sử một API đọc JSON được yêu cầu tạo `List<String>`. Metadata `List<String>` có thể giúp thư viện biết kiểu đích và chọn bộ giải mã/kiểm tra phù hợp. Nhưng bản thân `Type` không đảm bảo dữ liệu ngoài có định dạng đúng; thư viện vẫn phải xử lý đầu vào, quy định chuyển đổi và phát sinh lỗi rõ ràng nếu giá trị không phù hợp.
+
+Nếu đã có một `List<?>` và muốn bảo đảm từng phần tử là chuỗi, hãy kiểm tra trực tiếp:
+
+```java
 import java.util.ArrayList;
 import java.util.List;
 
-public class GenericMetadataDemo {
-    static class Holder<T> {
-        public List<T> values = new ArrayList<>();
-        public List<String> labels = new ArrayList<>(List.of("label"));
-
-        public T echo(T value) {
-            return value;
+static List<String> requireStrings(List<?> input) {
+    List<String> result = new ArrayList<>();
+    for (Object element : input) {
+        if (!(element instanceof String)) {
+            throw new IllegalArgumentException("Phần tử phải là String");
         }
+        result.add((String) element);
     }
+    return result;
+}
+```
 
-    static final class StringHolder extends Holder<String> {
-    }
+Phương thức này chủ động **xác thực từng phần tử và tạo danh sách kết quả**. Quy tắc ở đây không chấp nhận `null` vì `null instanceof String` là `false`; nếu nghiệp vụ cho phép `null`, cần quy định và triển khai riêng.
 
-    static List<String> declaredNames() {
-        return List.of("Java");
-    }
+## 10. Metadata của method generic có thể chỉ nêu một biến kiểu
 
-    public static void main(String[] args) throws ReflectiveOperationException {
-        Holder<String> strings = new Holder<>();
-        Holder<Integer> integers = new Holder<>();
-        System.out.println("same Holder class = " + strings.getClass().equals(integers.getClass()));
-        System.out.println("declared class parameter = " + strings.getClass().getTypeParameters()[0].getTypeName());
+Một phương thức generic không nhất thiết nêu kiểu cụ thể tại nơi khai báo:
 
-        Field values = Holder.class.getDeclaredField("values");
-        Field labels = Holder.class.getDeclaredField("labels");
-        System.out.println("values erased = " + values.getType().getTypeName());
-        System.out.println("values generic = " + values.getGenericType().getTypeName());
-        System.out.println("labels generic = " + labels.getGenericType().getTypeName());
-        System.out.println("labels object class = " + strings.labels.getClass().getTypeName());
-
-        Method echo = Holder.class.getDeclaredMethod("echo", Object.class);
-        System.out.println("echo erased return = " + echo.getReturnType().getTypeName());
-        System.out.println("echo generic return = " + echo.getGenericReturnType().getTypeName());
-
-        Method names = GenericMetadataDemo.class.getDeclaredMethod("declaredNames");
-        System.out.println("names erased return = " + names.getReturnType().getTypeName());
-        System.out.println("names generic return = " + names.getGenericReturnType().getTypeName());
-
-        Type parent = StringHolder.class.getGenericSuperclass();
-        if (parent instanceof ParameterizedType parameterized) {
-            System.out.println("subclass argument = " + parameterized.getActualTypeArguments()[0].getTypeName());
-        }
-        Method inherited = StringHolder.class.getMethod("echo", Object.class);
-        System.out.println("inherited generic return = " + inherited.getGenericReturnType().getTypeName());
-
-        Holder<String> anonymous = new Holder<String>() {};
-        Type anonymousParent = anonymous.getClass().getGenericSuperclass();
-        if (anonymousParent instanceof ParameterizedType parameterized) {
-            System.out.println("anonymous subclass argument = " + parameterized.getActualTypeArguments()[0].getTypeName());
-        }
+```java
+class Conversion {
+    public <T extends Number> T echo(T value) {
+        return value;
     }
 }
 ```
 
-Biên dịch và chạy:
+Nhìn từ Reflection:
 
-```shell
-javac --release 17 -Xlint:unchecked -encoding UTF-8 GenericMetadataDemo.java
-java GenericMetadataDemo
+```java
+import java.lang.reflect.Method;
+import java.lang.reflect.TypeVariable;
+
+Method echo = Conversion.class.getDeclaredMethod("echo", Number.class);
+
+System.out.println(echo.getReturnType().getTypeName());
+// java.lang.Number
+
+System.out.println(echo.getGenericReturnType().getTypeName());
+// T
+
+for (TypeVariable<Method> variable : echo.getTypeParameters()) {
+    System.out.println(variable.getName()); // T
+    System.out.println(variable.getBounds()[0].getTypeName());
+    // java.lang.Number
+}
 ```
 
-Kết quả chuẩn:
+Chữ ký generic lưu rằng **phương thức có biến kiểu `T extends Number`**. Nó không tự chứa câu trả lời “lời gọi vừa rồi đã chọn `Integer` hay `Double`?”. Khi các lời gọi khác nhau xuất hiện trong chương trình, method runtime được tải vẫn là cùng một method khai báo.
 
-```text
-same Holder class = true
-declared class parameter = T
-values erased = java.util.List
-values generic = java.util.List<T>
-labels generic = java.util.List<java.lang.String>
-labels object class = java.util.ArrayList
-echo erased return = java.lang.Object
-echo generic return = T
-names erased return = java.util.List
-names generic return = java.util.List<java.lang.String>
-subclass argument = java.lang.String
-inherited generic return = T
-anonymous subclass argument = java.lang.String
+Vì vậy:
+
+```java
+Conversion conversion = new Conversion();
+Integer a = conversion.echo(10);
+Double b = conversion.echo(2.5);
 ```
 
-Đọc kết quả theo ba nhóm:
+Hai lời gọi được trình biên dịch kiểm tra và có thể chèn cast phù hợp ở nơi dùng kết quả. Metadata của `Conversion.echo` vẫn diễn tả `T extends Number`, không lưu “lời gọi gần nhất chọn kiểu gì”.
 
-1. `same Holder class` và tham số `T` cho thấy lớp của đối tượng không tự lưu đối số của biến `strings` hay `integers`.
-2. Các dòng trường và phương thức cho thấy cùng một khai báo có thể được nhìn qua kiểu đã xóa hoặc metadata generic.
-3. Hai trường hợp lớp con cho thấy thông tin `String` được giữ ở khai báo kế thừa. Dòng `inherited generic return = T` nhắc rằng vẫn cần ánh xạ ngữ cảnh khi suy luận kiểu của thành viên kế thừa.
+## 11. Bridge method: một dấu vết khác của erasure trong class file
 
-Không có cast unchecked trong chương trình. Việc dùng `instanceof ParameterizedType` là kiểm tra dạng đối tượng metadata reflection, không phải kiểm tra kiểu phần tử của một danh sách dữ liệu.
+Type erasure còn liên quan tới **bridge method** do trình biên dịch tự sinh khi cần giữ hành vi override và đa hình qua những chữ ký đã bị xóa kiểu.
 
-## 9. Xem trực tiếp bằng `javap`
+Ví dụ:
 
-Sau khi biên dịch, dùng PowerShell:
+```java
+class Source<T> {
+    T get() {
+        return null;
+    }
+}
 
-```powershell
-javap -v -p 'GenericMetadataDemo$Holder'
-javap -v -p 'GenericMetadataDemo$StringHolder'
+class StringSource extends Source<String> {
+    @Override
+    String get() {
+        return "ok";
+    }
+}
 ```
 
-Dấu nháy đơn giữ nguyên ký tự `$` trong tên lớp lồng. `-v` hiển thị metadata chi tiết; `-p` hiển thị cả các thành viên không public.
+Ở mã nguồn, `StringSource.get()` trả về `String`. Trong lớp cha, `Source<T>.get()` có kiểu trả về sau erasure là `Object`. Để duy trì việc ghi đè chính xác ở mức bytecode, trình biên dịch có thể sinh thêm một phương thức cầu nối trong `StringSource` với chữ ký trả về `Object`, gọi đến phương thức thực trả về `String`.
 
-Các thông tin chính trên `Holder`, bỏ qua chỉ số constant pool:
-
-```text
-values:
-  descriptor: Ljava/util/List;
-  Signature: Ljava/util/List<TT;>;
-
-labels:
-  descriptor: Ljava/util/List;
-  Signature: Ljava/util/List<Ljava/lang/String;>;
-
-echo:
-  descriptor: (Ljava/lang/Object;)Ljava/lang/Object;
-  Signature: (TT;)TT;
+```java
+for (java.lang.reflect.Method m : StringSource.class.getDeclaredMethods()) {
+    System.out.println(
+            m.getName() + " / " + m.getReturnType().getTypeName()
+                    + " / bridge=" + m.isBridge());
+}
 ```
 
-Class signature của `Holder` có dạng:
+Trong class file được biên dịch bằng `javac`, ta có thể quan sát một `get()` thực trả về `String` và một `get()` bridge trả về `Object`. Thứ tự Reflection trả các method không được bảo đảm.
 
-```text
-<T:Ljava/lang/Object;>Ljava/lang/Object;
+**Không nhầm lẫn ba khái niệm:** method bridge là mã trung gian để bảo toàn đa hình; `Signature` là metadata mô tả generic; còn lớp runtime của một đối tượng không được chuyên biệt theo mọi đối số kiểu generic mà người gọi đã chọn.
+
+## 12. Những giới hạn và trường hợp ngoại lệ cần biết
+
+### 12.1. Không kiểm tra được `instanceof List<String>`
+
+```java
+Object value = new ArrayList<String>();
+System.out.println(value instanceof List<?>); // true
+
+// if (value instanceof List<String>) { ... } // Lỗi biên dịch
 ```
 
-Nó mô tả một tham số kiểu `T` có cận `Object`, cùng lớp cha `Object`.
+Trong trường hợp thông thường, Java không có đủ thông tin trên object để kiểm tra đối số `String` như một kiểu runtime thực tế.
 
-Còn `StringHolder` có class signature dạng:
+### 12.2. Ép kiểu không kiểm tra không chứng minh phần tử đúng kiểu
 
-```text
-LGenericMetadataDemo$Holder<Ljava/lang/String;>;
+```java
+Object unknown = new ArrayList<Integer>();
+
+@SuppressWarnings("unchecked")
+List<String> assumed = (List<String>) unknown;
+
+// Việc cast có thể thành công khi runtime chỉ kiểm tra lớp List.
+// Nếu collection chứa Integer, đọc phần tử dưới dạng String
+// có thể ném ClassCastException sau đó.
 ```
 
-Chuỗi này thuộc class file của lớp con. Nó không tạo hai lớp thực thi riêng cho mọi `Holder<String>` và `Holder<Integer>` thông thường.
+Chú thích trên minh họa nguy cơ, **không khuyến nghị** dùng `@SuppressWarnings("unchecked")` để bỏ qua kiểm tra. Hãy xác thực dữ liệu và chỉ dùng phép cast không kiểm tra khi đã chứng minh tiền điều kiện thật sự bảo đảm an toàn.
 
-Các trích đoạn trên được rút gọn để so sánh ý nghĩa; tên nhãn, định dạng trình bày và chỉ số constant pool trong đầu ra đầy đủ có thể khác theo công cụ hoặc phiên bản biên dịch.
+### 12.3. Không có `new T()` và `new T[10]` trực tiếp
 
-## 10. Những giới hạn cần tính tới khi dùng metadata
+```java
+// class Factory<T> {
+//     T create() { return new T(); }    // Không hợp lệ
+//     T[] array() { return new T[10]; } // Không hợp lệ
+// }
+```
 
-**Metadata mô tả hợp đồng khai báo, không xác thực nội dung.** Đọc được `List<String>` của một trường không tương đương duyệt và kiểm tra từng phần tử đang được lưu. Nếu an toàn kiểu đã bị phá vỡ bằng một đường ghi không kiểm tra, metadata không tự sửa giá trị sai.
+Giới hạn này là hệ quả của việc một biến kiểu không đủ để tự tạo ra đối tượng/mảng của kiểu thực tại runtime. Khi cần khởi tạo, có thể truyền `Supplier<T>` hoặc đối tượng `Class<T>` phù hợp; với mảng generic, cần thiết kế cẩn thận để bảo toàn kiểu thực của mảng.
 
-**Biến cục bộ không trở thành metadata của đối tượng.** Khai báo `Holder<String> value` trong một phương thức không làm `value.getClass()` trả một lớp có nhãn `String`. Thông tin debug về biến cục bộ, nếu được tạo, cũng là dữ liệu về vị trí trong phương thức, không phải nhãn đối số kiểu gắn với từng đối tượng.
+```java
+import java.util.function.Supplier;
 
-**Có metadata không có nghĩa mọi đối số đã cụ thể.** `List<T>`, wildcard và cấu trúc generic lồng nhau có thể cần nhiều bước giải quyết. Một `Type` không bảo đảm ép được thành `Class<?>`.
+static <T> T create(Supplier<T> factory) {
+    return factory.get();
+}
 
-**Cần biết class file thực tế đang được đọc.** Công cụ biến đổi hoặc đóng gói bytecode có thể xử lý metadata; nếu ứng dụng phụ thuộc generic reflection, phải kiểm tra các thuộc tính cần thiết vẫn được giữ trong sản phẩm tạo ra. Đừng suy ra từ mã nguồn rằng mọi artifact đã qua biến đổi đều có cùng thông tin.
+StringBuilder builder = create(StringBuilder::new);
+```
 
-**Không suy luận bằng dữ liệu mẫu.** Một danh sách hiện chỉ có chuỗi không chứng minh khai báo gốc là `List<String>`; nó có thể được khai báo là `List<Object>`. Ngược lại, danh sách rỗng không làm biến mất metadata của trường có khai báo `List<String>`.
+`Supplier` và method reference có từ Java 8 và còn phù hợp. Ví dụ dùng cơ chế factory, không phụ thuộc giả định `T` có sẵn dưới dạng một `Class` khi chạy.
 
-## 11. Tự kiểm tra
+### 12.4. Metadata của biến cục bộ không giống metadata công khai qua Reflection
 
-**Câu 1.** Vì sao `getClass()` của hai đối tượng `Holder<String>` và `Holder<Integer>` bằng nhau nhưng `Field.getGenericType()` vẫn đọc được `List<String>` ở một trường?
+```java
+void execute() {
+    List<String> local = new ArrayList<>();
+}
+```
 
-Hai API đọc hai nguồn khác nhau: lớp thực tế chung của đối tượng và metadata của một khai báo trường cụ thể.
+Một số công cụ biên dịch có thể ghi thêm metadata debug như `LocalVariableTypeTable` cho các biến cục bộ, tùy tùy chọn biên dịch. Điều đó khác với `Signature` dùng để mô tả khai báo generic của class/field/method và **không biến mọi biến cục bộ thành thông tin có thể lấy trực tiếp từ Reflection chuẩn**.
 
-**Câu 2.** `getActualTypeArguments()` có luôn trả `Class` không?
+Vì thế không nên dựa vào việc đọc `List<String> local` qua `getClass()` hoặc một lời gọi Reflection phổ thông trên method.
 
-Không. Nó trả các `Type`, có thể là lớp, biến kiểu, wildcard hoặc cấu trúc tham số hóa khác. Cần kiểm tra dạng thông tin.
+### 12.5. `Signature` có thể không tồn tại hoặc không đầy đủ
 
-**Câu 3.** `StringHolder extends Holder<String>` có làm mọi đối tượng `Holder<String>` lưu đối số kiểu lúc chạy không?
+Reflection có thể đọc chữ ký generic được lưu trong class file do `javac` sinh ra. Nhưng metadata generic không phải lúc nào cũng có trong mọi bytecode của mọi nguồn; một số công cụ biến đổi, rút gọn hoặc sinh bytecode có thể xử lý metadata khác nhau. Một `Signature` không hợp lệ hoặc tham chiếu tới kiểu không khả dụng có thể làm các thao tác Reflection generic phát sinh lỗi phù hợp.
 
-Không. Nó lưu một quan hệ generic ở khai báo lớp con `StringHolder`. Các đối tượng được tạo trực tiếp từ `Holder` vẫn thuộc lớp chung `Holder`.
+Khi xây dựng thư viện dùng Reflection, cần thiết kế tình huống thiếu thông tin và **không mặc định thông tin kiểu phần tử luôn có thể suy ra**.
 
-**Câu 4.** Vì sao phương thức `echo` tìm qua lớp con vẫn báo kiểu trả về generic là `T`?
+## 13. Ví dụ Java hoàn chỉnh: so sánh lớp runtime và chữ ký đã khai báo
 
-Vì đối tượng reflection đại diện phương thức được khai báo ở `Holder<T>`. Muốn hiểu nó trong ngữ cảnh lớp con, cần kết hợp ánh xạ `T → String` từ quan hệ kế thừa.
+Chương trình dưới đây tương thích với Java hiện đại (không cần các tính năng cú pháp mới hơn Java 8) và tự minh họa cả ba nguồn thông tin: kiểu runtime, generic field/method metadata và generic superclass.
+
+```java
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Type;
+import java.util.ArrayList;
+import java.util.List;
+
+public class TypeErasureMetadataDemo {
+    static class Catalog {
+        List<String> names = new ArrayList<>();
+
+        List<String> getNames() {
+            return names;
+        }
+    }
+
+    static class NumericHolder<T extends Number> {
+        T number;
+    }
+
+    static final class StringList extends ArrayList<String> {
+    }
+
+    public static void main(String[] args) throws ReflectiveOperationException {
+        ArrayList<String> words = new ArrayList<>();
+        ArrayList<Integer> numbers = new ArrayList<>();
+
+        // 1. Runtime class: cùng một ArrayList.
+        System.out.println(words.getClass() == numbers.getClass()); // true
+        System.out.println(words.getClass().getTypeName());
+        // java.util.ArrayList
+
+        // 2. Field declaration: erased type và generic type khác nhau.
+        Field namesField = Catalog.class.getDeclaredField("names");
+        System.out.println(namesField.getType().getTypeName());
+        // java.util.List
+        System.out.println(namesField.getGenericType().getTypeName());
+        // java.util.List<java.lang.String>
+
+        // 3. Method declaration: erased return type và generic return type.
+        Method getNames = Catalog.class.getDeclaredMethod("getNames");
+        System.out.println(getNames.getReturnType().getTypeName());
+        // java.util.List
+        System.out.println(getNames.getGenericReturnType().getTypeName());
+        // java.util.List<java.lang.String>
+
+        // 4. Biến T có erasure là giới hạn Number.
+        Field numberField = NumericHolder.class.getDeclaredField("number");
+        System.out.println(numberField.getType().getTypeName());
+        // java.lang.Number
+        System.out.println(numberField.getGenericType().getTypeName());
+        // T
+
+        // 5. Lớp con khai báo rõ đối số generic của lớp cha.
+        Type parent = StringList.class.getGenericSuperclass();
+        System.out.println(parent.getTypeName());
+        // java.util.ArrayList<java.lang.String>
+    }
+}
+```
+
+Kết quả cần nhớ:
+
+| Biểu thức | Thông tin trả về | Câu hỏi được trả lời |
+| --- | --- | --- |
+| `words.getClass()` | `ArrayList.class` | Đối tượng này thuộc lớp runtime nào? |
+| `namesField.getType()` | `List.class` | Trường có kiểu gì sau erasure? |
+| `namesField.getGenericType()` | `List<String>` dưới dạng `Type` | Trường đã được khai báo generic thế nào? |
+| `getNames.getGenericReturnType()` | `List<String>` dưới dạng `Type` | Phương thức khai báo trả về kiểu generic nào? |
+| `numberField.getType()` | `Number.class` | Giới hạn của `T` được xóa về kiểu nào? |
+| `numberField.getGenericType()` | `T` dưới dạng `TypeVariable` | Trường được khai báo bằng biến kiểu nào? |
+| `StringList.class.getGenericSuperclass()` | `ArrayList<String>` dưới dạng `Type` | Lớp con khai báo đối số generic nào cho lớp cha? |
+
+Đoạn chương trình **không đọc phần tử của `words` để xác định `String`**, vì mục đích của `getClass()` hoàn toàn khác với khai thác `Signature` qua Reflection.
+
+## 14. Những ngộ nhận thường gặp
+
+| Ngộ nhận | Thực tế |
+| --- | --- |
+| “Generics bị xóa nên class file tuyệt đối không có chữ `String` trong `List<String>`.” | Metadata `Signature` có thể giữ cấu trúc generic của khai báo field/method/class. |
+| “`getGenericType()` đọc được `String` nên JVM chắc chắn biết từng phần tử object đều là `String`.” | `getGenericType()` đọc khai báo của field, không kiểm chứng giá trị trong collection. |
+| “`new ArrayList<String>()` có class runtime khác `new ArrayList<Integer>()`.” | Cả hai có class runtime là `ArrayList`. |
+| “Có thể gọi `List<String>.class` để lấy đối tượng lớp đầy đủ.” | Không có class literal tham số hóa như vậy; dùng `List.class` hoặc một `Type` mô tả khai báo khi cần. |
+| “`getGenericSuperclass()` luôn cho biết đối số kiểu của biến cục bộ đã dùng để tạo object.” | Nó mô tả **quan hệ kế thừa của class runtime**; chỉ nêu kiểu cụ thể nếu khai báo kế thừa giữ kiểu cụ thể. |
+| “`Class<T>` luôn biểu diễn được cả `Map<String, List<Integer>>`.” | `Class` chỉ biểu diễn loại lớp; kiểu generic lồng nhau cần `Type` / `ParameterizedType` hoặc cơ chế thích hợp. |
+| “Ép kiểu sang `List<String>` thành công nghĩa là mọi phần tử đều là chuỗi.” | Ép kiểu unchecked có thể chỉ kiểm tra lớp `List`; lỗi có thể xảy ra khi đọc phần tử. |
+| “Có `Signature` thì không cần kiểm tra dữ liệu JSON.” | `Signature` là metadata; xác thực đầu vào vẫn là trách nhiệm của thư viện/ứng dụng. |
+
+### Câu hỏi tự kiểm tra
+
+**1. Tại sao `new ArrayList<String>().getClass() == new ArrayList<Integer>().getClass()` cho `true`?**
+
+Vì hai đối tượng có cùng lớp runtime `ArrayList`. Tham số generic `String` và `Integer` đã được trình biên dịch dùng để kiểm tra kiểu nhưng không tạo hai lớp runtime riêng biệt.
+
+**2. Một trường khai báo `List<String>` có thể có `getType()` trả `List.class`, còn `getGenericType()` trả thông tin `List<String>` không?**
+
+Có. Hai API phục vụ hai mức thông tin: kiểu erasure và cấu trúc khai báo generic được Reflection đọc từ metadata.
+
+**3. Nếu `StringList extends ArrayList<String>`, vì sao `getGenericSuperclass()` biết `String`?**
+
+Vì `StringList` có khai báo kế thừa cố định đối số kiểu `String` trong class file của chính nó. Đây không phải kết quả suy luận từ giá trị phần tử của một instance.
+
+**4. Khi một phương thức `<T extends Number> T echo(T value)` được gọi bằng `Integer` rồi `Double`, metadata của method có đổi qua từng lời gọi không?**
+
+Không. Khai báo method vẫn chứa biến kiểu `T` với giới hạn `Number`. Các lời gọi được kiểm tra độc lập tại thời điểm biên dịch.
+
+**5. Muốn một thư viện đọc dữ liệu thành `List<String>`, có đủ nếu chỉ đưa `List.class`?**
+
+Không đủ để diễn đạt đối số generic `String`. Cần truyền thêm một mô tả kiểu có cấu trúc, ví dụ `Type` lấy từ field hoặc type reference, và thư viện vẫn cần kiểm tra dữ liệu đầu vào.
+
+**6. Có thể dùng `instanceof List<String>` để xác nhận object chứa toàn chuỗi không?**
+
+Không. Dạng kiểm tra này không hợp lệ; có thể kiểm tra object là `List<?>`, rồi xác thực từng phần tử nếu nghiệp vụ yêu cầu.
+
+## Ghi nhớ
+
+**Type erasure không đồng nghĩa mọi dấu vết generics biến mất khỏi class file.** JVM làm việc với lớp runtime và descriptor đã xóa kiểu; class file vẫn có thể lưu `Signature` để mô tả **generic của khai báo**. Reflection khai thác metadata này nhưng không suy ra được đối số generic mà một biến nguồn đã chọn chỉ bằng `getClass()` trên đối tượng. Khi cần kiểu cụ thể ở runtime, hãy truyền `Class<T>` hoặc một `Type` thích hợp và kiểm chứng dữ liệu theo hợp đồng ứng dụng. Đây là cách hiểu vẫn đúng và thiết thực khi dùng Java generics trong những phiên bản hiện đại.

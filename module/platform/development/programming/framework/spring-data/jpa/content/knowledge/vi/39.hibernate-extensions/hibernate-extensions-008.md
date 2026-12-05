@@ -273,14 +273,14 @@ Trong `getDetail`, đọc `getBody()` khi session còn mở, DTO `DocumentDetail
 
 Cách cụ thể phụ thuộc công cụ build và **phiên bản Hibernate ORM thực sự được ứng dụng sử dụng**. Trong Spring Boot, dependency management thường chọn phiên bản Hibernate. Không lấy một phiên bản plugin trên mạng rồi ép runtime Hibernate khác dòng tương thích.
 
-### 4.1. Gradle (Groovy DSL) — ví dụ một dự án dùng Hibernate ORM 7.2
+### 4.1. Gradle (Groovy DSL) — ví dụ cấu hình cho dự án Hibernate ORM 6.x
 
-Ví dụ trong `build.gradle` cho một dự án Hibernate 7.2.x tương thích:
+Ví dụ trong `build.gradle` cho một dự án Hibernate 6.x (phiên bản plugin khớp đúng dòng Hibernate ORM do Spring Boot 3.x BOM quản lý):
 
 ```groovy
 plugins {
     id 'java'
-    id 'org.hibernate.orm' version '7.2.25.Final'
+    id 'org.hibernate.orm' version '6.6.4.Final' // Dùng đúng version Hibernate trong BOM của dự án
 }
 
 hibernate {
@@ -288,7 +288,7 @@ hibernate {
 }
 ```
 
-Khối cấu hình trên được tài liệu Hibernate 7.2 sử dụng để kích hoạt enhancement. **Dấu `{}` sau `enhancement` là quan trọng**: một số ví dụ cũ viết `hibernate { enhancement }` có thể chỉ gọi getter trong Groovy mà không thực sự bật enhancement. Khi dự án dùng Hibernate 6.x hoặc 7.4.x, dùng plugin cùng dòng/phiên bản được hỗ trợ cho runtime đó; đoạn trên chỉ minh họa cú pháp Hibernate 7.2, không phải chỉ dẫn thay đổi phiên bản cho mọi Spring Boot application.
+Khối cấu hình trên được tài liệu Hibernate 6.x sử dụng để kích hoạt enhancement. **Dấu `{}` sau `enhancement` là quan trọng**: một số ví dụ cũ viết `hibernate { enhancement }` có thể chỉ gọi getter trong Groovy mà không thực sự bật enhancement. Luôn giữ version plugin `org.hibernate.orm` khớp với `hibernate-core` mà Spring Boot BOM đang dùng.
 
 Quy trình kiểm tra một dự án Gradle đã thiết lập:
 
@@ -460,7 +460,7 @@ public void replaceAttachment(byte[] newBytes) {
 
 ## 6. Ví dụ kiểm thử tích hợp chính xác hành vi
 
-Các file ở phần 3 và 5 có thể dùng trong dự án Spring Boot đã có `spring-boot-starter-data-jpa`. Để chạy test dưới đây, cần thêm test dependencies (`spring-boot-starter-test`, H2 test runtime), build-time enhancement đã bật cho entity module, và Spring Boot configuration quét package `demo.enhancement`. **Hãy dùng phiên bản plugin Hibernate tương thích với phiên bản Hibernate mà Spring Boot đang dùng**, thay vì sao chép mù phiên bản minh họa 7.2 của phần 4.
+Các file ở phần 3 và 5 có thể dùng trong dự án Spring Boot 3.x đã có `spring-boot-starter-data-jpa`. Để chạy test dưới đây, cần thêm test dependencies (`spring-boot-starter-test`, H2 test runtime), build-time enhancement đã bật cho entity module, và Spring Boot configuration quét package `demo.enhancement`. **Hãy dùng phiên bản plugin Hibernate khớp đúng với phiên bản Hibernate 6.x mà Spring Boot 3.x BOM đang quản lý.**
 
 **`DocumentEnhancementJpaTest.java`** tại `src/test/java/demo/enhancement/`:
 
@@ -541,7 +541,7 @@ Lệnh chạy nếu dự án có Gradle Wrapper:
 ./gradlew test --tests "demo.enhancement.DocumentEnhancementJpaTest"
 ```
 
-Trên Windows: `.\gradlew.bat test --tests "demo.enhancement.DocumentEnhancementJpaTest"`. Không được giả định có thể chạy những file trên độc lập mà không cấu hình ứng dụng/database. Nếu dự án dùng Spring Boot 4, một số package test auto-configuration đã thay đổi; điều chỉnh annotation/import của test theo đúng tài liệu phiên bản đang dùng.
+Trên Windows: `.\gradlew.bat test --tests "demo.enhancement.DocumentEnhancementJpaTest"`. Không được giả định có thể chạy những file trên độc lập mà không cấu hình ứng dụng/database.
 
 ### 6.1. Cách đọc kết quả test
 
@@ -667,9 +667,8 @@ Trong entity enhanced, `toString()` đọc `body` có thể kích hoạt load c�
 
 Tài liệu chính thức để đối chiếu theo phiên bản Hibernate thực tế:
 
-- Hibernate ORM 7.2 — User Guide, mục Bytecode Enhancement: https://docs.hibernate.org/orm/7.2/userguide/html_single/#BytecodeEnhancement
-- Hibernate ORM 7.2 — Introduction, mục Using the bytecode enhancer (cú pháp Gradle): https://docs.hibernate.org/orm/7.2/introduction/html_single/#bytecode-enhancement
-- Hibernate ORM 7.4 — User Guide (nhánh ổn định mới hơn, cần đối chiếu thay đổi): https://docs.hibernate.org/stable/orm/userguide/html_single/
+- Hibernate ORM 6.6 — User Guide, mục Bytecode Enhancement: https://docs.hibernate.org/orm/6.6/userguide/html_single/#BytecodeEnhancement
+- Hibernate ORM 6.6 — Introduction, mục Using the bytecode enhancer (cú pháp Gradle): https://docs.hibernate.org/orm/6.6/introduction/html_single/#bytecode-enhancement
 - Hibernate Tooling — Gradle/Maven plugin: https://hibernate.org/orm/tooling/
 - Jakarta Persistence — `@Basic`, `FetchType`, `PersistenceUnitUtil`: https://jakarta.ee/specifications/persistence/
 - Spring Data JPA — Reference Documentation: https://docs.spring.io/spring-data/jpa/reference/

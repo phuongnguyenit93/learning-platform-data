@@ -1,444 +1,605 @@
 # Nhánh loại trừ nhau khác với các khối cùng được thực hiện
 
-Khi phân tích một vòng lặp, không phải mọi đoạn mã nằm trong thân vòng lặp đều được thực hiện ở mỗi lượt. Một cấu trúc if ... else chỉ chạy một nhánh trong các nhánh loại trừ nhau, trong khi hai câu lệnh if độc lập hoặc hai vòng lặp đặt nối tiếp có thể cùng được thực hiện. Sự khác biệt này quyết định cách đếm số thao tác và cách lập biểu thức thời gian chạy.
+## Mục tiêu học tập
 
-Nếu cộng chi phí của tất cả nhánh như thể chúng đều chạy, ta có thể mô tả sai luồng điều khiển. Nếu chỉ lấy nhánh tốn kém nhất trong khi chương trình thực sự chạy nhiều khối nối tiếp, ta sẽ bỏ sót chi phí. Bài học này trình bày cách nhận diện luồng thực thi, lập công thức cho từng trường hợp và chuyển công thức thành độ phức tạp tiệm cận.
+Sau bài học này, bạn có thể:
 
-Sau bài học, người học có thể:
+- Phân biệt các nhánh loại trừ nhau trong cấu trúc if/else, else-if và switch với các câu lệnh if độc lập.
+- Xác định khối lệnh nào chắc chắn chạy, khối nào chỉ chạy khi điều kiện thỏa mãn.
+- Tính chi phí của các khối tuần tự bằng cách cộng công việc của chúng.
+- Phân tích nhánh loại trừ nhau bằng chi phí của từng đường đi và chọn đường đi tốn kém nhất cho bảo đảm xấu nhất.
+- Tính chi phí kỳ vọng khi biết xác suất đi vào từng nhánh.
+- Phân tích điều kiện, toán tử logic ngắn mạch và các lệnh kết thúc sớm.
+- Kết hợp nhánh điều kiện với vòng lặp mà không đếm thiếu hoặc đếm trùng công việc.
 
-- Nhận diện các nhánh loại trừ nhau và các khối có thể cùng được thực hiện.
-- Tính chi phí trường hợp xấu nhất của một cấu trúc rẽ nhánh trong vòng lặp.
-- Phân biệt chi phí của các khối nối tiếp, các nhánh thay thế và các vòng lặp lồng nhau.
-- Dùng thông tin về dữ liệu hoặc xác suất nhánh để phân tích chi phí trung bình khi có mô hình phù hợp.
-- Xử lý đúng ảnh hưởng của break, continue và điều kiện dừng đến số lượt lặp.
+## 1. Vì sao phải phân biệt các khối lệnh?
 
-## 1. Bắt đầu từ luồng điều khiển
+Khi đọc mã nguồn, hai đoạn chương trình có thể trông gần giống nhau nhưng thực hiện lượng công việc khác nhau. Sự khác biệt thường nằm ở cấu trúc điều khiển:
 
-Phân tích độ phức tạp không dựa trên số dòng mã. Ta cần xác định những câu lệnh nào thực sự được thực hiện trên một lần chạy, bao nhiêu lần chúng được thực hiện và chi phí của mỗi lần.
+- Một chuỗi câu lệnh tuần tự thực hiện tất cả các khối theo thứ tự.
+- Một cấu trúc if/else chọn một trong các nhánh, nên các thân nhánh loại trừ nhau trong một lần thực thi cấu trúc.
+- Hai câu lệnh if riêng biệt có thể cùng đúng, vì vậy cả hai thân lệnh có thể được thực hiện.
+- Một nhánh có thể kết thúc bằng return, break hoặc continue, làm thay đổi những khối được chạy tiếp theo.
 
-Xét hai đoạn mã:
+Phân tích độ phức tạp cần mô tả đúng đường đi thực tế của chương trình. Nếu nhầm các nhánh loại trừ nhau thành các khối luôn chạy cùng nhau, ta có thể cộng thừa chi phí. Nếu nhầm hai câu lệnh if riêng biệt thành hai nhánh loại trừ nhau, ta có thể bỏ sót công việc mà chương trình thực sự thực hiện.
 
-    for i in range(n):
-        if condition(i):
-            process_a(i)
-        else:
-            process_b(i)
+Bài học này tập trung vào cách đọc luồng điều khiển, đếm số lần thực hiện và chuyển cấu trúc mã nguồn thành biểu thức chi phí.
 
-và:
+## 2. Khối tuần tự: mọi phần đều được thực hiện
 
-    for i in range(n):
-        if condition_a(i):
-            process_a(i)
-        if condition_b(i):
-            process_b(i)
+Xét hai khối lệnh được đặt nối tiếp:
 
-Trong đoạn đầu, process_a và process_b nằm ở hai nhánh của cùng một cấu trúc if ... else. Mỗi lượt lặp chỉ chạy một trong hai lời gọi. Trong đoạn sau, hai câu lệnh if được kiểm tra riêng. Nếu cả hai điều kiện cùng đúng, cả hai lời gọi đều được thực hiện trong cùng một lượt.
+~~~text
+BLOCK-A()
+BLOCK-B()
+~~~
 
-Vì vậy, trước khi viết công thức, hãy lần theo luồng điều khiển: điều kiện nào được kiểm tra, nhánh nào được chọn, câu lệnh nào nằm sau cấu trúc rẽ nhánh và câu lệnh nào có thể bị bỏ qua.
-
-## 2. Nhánh loại trừ nhau: chỉ một nhánh được chạy
-
-Với cấu trúc:
-
-    if A:
-        khối P
-    else:
-        khối Q
-
-Nếu điều kiện A đúng thì khối P chạy; nếu sai thì khối Q chạy. Hai khối không cùng được thực hiện trong một lần đi qua cấu trúc này.
+Nếu không có lệnh kết thúc sớm hoặc ngoại lệ làm ngắt luồng điều khiển, chương trình thực hiện cả A rồi đến B.
 
 Gọi:
 
-- \(C_A(n)\) là chi phí kiểm tra điều kiện A.
-- \(T_P(n)\) là chi phí thực thi khối P.
-- \(T_Q(n)\) là chi phí thực thi khối Q.
+- \(T_A(n)\) là thời gian chạy của A.
+- \(T_B(n)\) là thời gian chạy của B.
+- \(C(n)\) là chi phí điều khiển hoặc chi phí cố định khác.
 
-Chi phí của cấu trúc trong một lần thực hiện là:
-
-\[
-T(n)=C_A(n)+
-\begin{cases}
-T_P(n), & \text{nếu } A \text{ đúng},\\
-T_Q(n), & \text{nếu } A \text{ sai}.
-\end{cases}
-\]
-
-Nếu cần bảo đảm trường hợp xấu nhất trên mọi đầu vào hợp lệ, ta lấy nhánh có chi phí lớn hơn:
+Tổng thời gian có dạng:
 
 \[
-T_{\mathrm{worst}}(n)
-=C_A(n)+\max\{T_P(n),T_Q(n)\}.
+T(n)=T_A(n)+T_B(n)+C(n).
 \]
 
-Giả sử kiểm tra điều kiện mất thời gian hằng số, khối P chạy trong \(O(n)\), còn khối Q chạy trong \(O(n^2)\). Khi đó:
+Nếu \(T_A(n)=\Theta(n)\) và \(T_B(n)=\Theta(n^2)\), thì:
 
 \[
-T_{\mathrm{worst}}(n)=O(1)+\max\{O(n),O(n^2)\}
-=O(n^2).
+T(n)=\Theta(n+n^2)=\Theta(n^2).
 \]
 
-Ta không cần giả định hai khối chạy nối tiếp. Cận trường hợp xấu nhất được xác định bởi nhánh đắt nhất có thể xảy ra.
+Nếu cả hai khối đều cần \(\Theta(n)\), tổng là \(\Theta(2n)=\Theta(n)\). Hệ số 2 không đổi bậc tiệm cận, nhưng hai khối vẫn được thực hiện và có thể ảnh hưởng đáng kể đến thời gian thực tế.
 
-### Ví dụ: xử lý theo hai trường hợp
+### Ví dụ: hai lượt duyệt mảng
 
-    def handle(values, mode):
-        n = len(values)
-        if mode == "quick":
-            for i in range(n):
-                print(values[i])
-        else:
-            for i in range(n):
-                for j in range(n):
-                    compare(values[i], values[j])
+~~~text
+sum = 0
+for x in A:
+    sum = sum + x
 
-Nhánh quick có một vòng lặp với n lượt, mỗi lượt thực hiện công việc hằng số, nên có chi phí \(\Theta(n)\). Nhánh còn lại có hai vòng lặp lồng nhau, mỗi vòng chạy n lượt, nên có chi phí \(\Theta(n^2)\).
+maxValue = A[0]
+for x in A:
+    if x > maxValue:
+        maxValue = x
+~~~
 
-Vì mode chọn đúng một trong hai nhánh, thời gian trường hợp xấu nhất là:
+Giả sử mảng có \(n\) phần tử và không rỗng. Lượt đầu tính tổng, lượt sau tìm cực đại. Cả hai vòng lặp đều chạy, mỗi vòng có \(\Theta(n)\) thời gian.
 
-\[
-\max\{\Theta(n),\Theta(n^2)\}=\Theta(n^2).
-\]
-
-Nếu ứng dụng chỉ cho phép mode = "quick", nhánh thứ hai không thuộc tập đầu vào hợp lệ. Khi đó cận cần báo cáo cho ứng dụng ấy là \(\Theta(n)\). Phạm vi đầu vào vì thế là một phần của phát biểu độ phức tạp.
-
-## 3. Các khối có thể cùng được thực hiện: chi phí cộng lại
-
-Hai câu lệnh độc lập:
-
-    if A:
-        khối P
-
-    if B:
-        khối Q
-
-có thể khiến cả P và Q cùng chạy. Nếu hai điều kiện đều đúng, tổng chi phí của lượt đó gồm chi phí kiểm tra cả hai điều kiện và chi phí của cả hai khối.
-
-Trong trường hợp xấu nhất, nếu có thể đồng thời xảy ra cả hai điều kiện:
-
-\[
-T_{\mathrm{worst}}(n)
-=C_A(n)+C_B(n)+T_P(n)+T_Q(n).
-\]
-
-Nếu hai khối có chi phí lần lượt là \(\Theta(n)\) và \(\Theta(n^2)\), chi phí cộng là:
-
-\[
-\Theta(n)+\Theta(n^2)=\Theta(n^2).
-\]
-
-Kết quả tiệm cận ở ví dụ này giống kết quả khi hai khối là nhánh thay thế. Tuy nhiên, lý do và số thao tác thực tế khác nhau: cấu trúc độc lập có thể chạy cả hai khối, còn cấu trúc if ... else chỉ chạy một khối. Khi cần đếm chính xác số thao tác, đánh giá xác suất thực thi hoặc phân tích nhiều khối, phải giữ đúng mô hình luồng điều khiển.
-
-### Ví dụ: hai giai đoạn xử lý
-
-    def analyze(values):
-        n = len(values)
-
-        if contains_negative(values):
-            normalize(values)       # O(n)
-
-        if needs_sorting(values):
-            sort(values)            # O(n log n)
-
-        return summarize(values)    # O(n)
-
-Hai điều kiện được kiểm tra riêng. Trong trường hợp xấu nhất, cả normalize và sort đều chạy. Chi phí tổng quát là:
-
-\[
-T(n)=O(n)+O(n\log n)+O(n)
-=O(n\log n).
-\]
-
-Nếu normalize làm cho needs_sorting luôn sai, hai khối không thể cùng chạy trên dữ liệu hợp lệ sau bước chuẩn hóa. Khi đó có thể dùng quan hệ giữa dữ liệu và điều kiện để lập cận chặt hơn. Không nên tự giả định các điều kiện độc lập hoặc luôn đồng thời đúng khi chưa có căn cứ.
-
-## 4. Đưa rẽ nhánh vào trong vòng lặp
-
-Khi một cấu trúc rẽ nhánh nằm trong vòng lặp, cần tính chi phí của mỗi lượt rồi cộng qua các lượt. Nếu vòng lặp chạy đúng n lần và mỗi lượt chọn một trong các nhánh thay thế, ta có thể viết:
-
-\[
-T(n)=T_{\mathrm{loop}}(n)+
-\sum_{i=0}^{n-1}
-\left(C(i)+T_{b_i}(i)\right),
-\]
-
-trong đó \(b_i\) là nhánh được chọn ở lượt i, còn \(C(i)\) là chi phí kiểm tra điều kiện tại lượt đó.
-
-Nếu chỉ biết rằng mỗi lượt có thể chọn bất kỳ nhánh nào trong tập hữu hạn B, một cận trường hợp xấu nhất an toàn là:
-
-\[
-T_{\mathrm{worst}}(n)
-=O(n)+\sum_{i=0}^{n-1}
-\left(C(i)+\max_{b\in B}T_b(i)\right).
-\]
-
-Với chi phí kiểm tra và chi phí mỗi nhánh đều là hằng số, tổng thời gian là \(\Theta(n)\). Nếu nhánh tốn kém nhất có chi phí \(\Theta(i)\) ở lượt i, tổng chi phí có thể là:
-
-\[
-\sum_{i=0}^{n-1}\Theta(i)=\Theta(n^2).
-\]
-
-### Ví dụ: hai nhánh có chi phí tăng theo chỉ số
-
-    for i in range(n):
-        if values[i] == 0:
-            for j in range(i):
-                work_a(j)
-        else:
-            for j in range(n - i):
-                work_b(j)
-
-Ở lượt i:
-
-- Nếu values[i] == 0, nhánh đầu chạy i lần.
-- Nếu điều kiện sai, nhánh thứ hai chạy n-i lần.
-
-Hai nhánh loại trừ nhau. Chi phí lượt i không vượt quá:
-
-\[
-O(1)+\max\{O(i),O(n-i)\}=O(n).
-\]
-
-Có n lượt, nên cận trên tổng thời gian là \(O(n^2)\). Cận này đạt được, chẳng hạn khi nhánh đầu được chọn ở phần lớn các lượt có chỉ số lớn hoặc nhánh thứ hai được chọn ở phần lớn các lượt có chỉ số nhỏ. Do đó trường hợp xấu nhất là \(\Theta(n^2)\).
-
-Nếu chỉ cộng số lượt của hai vòng lặp trong mỗi lượt ngoài, ta sẽ đếm một đường thực thi không thể xảy ra: cả hai nhánh không cùng chạy ở một lượt.
-
-## 5. Khi biết tần suất chọn nhánh
-
-Trường hợp xấu nhất trả lời câu hỏi về lần chạy đắt nhất trong phạm vi đầu vào đã xét. Nếu có mô hình xác suất đáng tin cậy về nhánh được chọn, ta có thể phân tích thêm thời gian kỳ vọng.
-
-Giả sử trong một lượt, nhánh P được chọn với xác suất p, nhánh Q được chọn với xác suất \(1-p\). Nếu chi phí hai nhánh lần lượt là \(T_P(n)\) và \(T_Q(n)\), chi phí kỳ vọng của lượt đó là:
-
-\[
-\mathbb{E}[T_{\mathrm{branch}}(n)]
-=pT_P(n)+(1-p)T_Q(n).
-\]
-
-Nếu vòng lặp có n lượt và xác suất cùng chi phí ở mỗi lượt không đổi, tính tuyến tính của kỳ vọng cho:
-
-\[
-\mathbb{E}[T(n)]
-=n\left(pT_P(n)+(1-p)T_Q(n)\right)+O(n).
-\]
-
-Ví dụ, nếu nhánh P tốn \(\Theta(1)\), nhánh Q tốn \(\Theta(n)\), và xác suất chọn Q là \(1/n\), thì chi phí kỳ vọng mỗi lượt là:
-
-\[
-\frac{n-1}{n}\Theta(1)+\frac{1}{n}\Theta(n)
-=\Theta(1).
-\]
-
-Với n lượt, thời gian kỳ vọng là \(\Theta(n)\). Tuy nhiên, nếu mọi lượt đều có thể chọn nhánh Q, thời gian trường hợp xấu nhất vẫn là \(\Theta(n^2)\).
-
-Không được tự gán xác suất \(1/2\) cho mỗi nhánh chỉ vì có hai nhánh. Muốn dùng công thức kỳ vọng, phải nêu nguồn xác suất và mô hình phù hợp, chẳng hạn phân phối đầu vào, tần suất truy vấn quan sát được hoặc lựa chọn ngẫu nhiên được định nghĩa trong thuật toán. Nếu các lượt phụ thuộc nhau hoặc xác suất thay đổi theo trạng thái, hãy dùng xác suất riêng cho từng lượt và điều kiện tương ứng:
-
-\[
-\mathbb{E}[T(n)]
-=\sum_{i=0}^{n-1}
-\left(p_i\,\mathbb{E}[T_P(i)]
-+(1-p_i)\,\mathbb{E}[T_Q(i)]\right)
-+T_{\mathrm{common}}(n).
-\]
-
-## 6. Phân biệt rẽ nhánh với vòng lặp nối tiếp và lồng nhau
-
-Ba cấu trúc dưới đây có quy tắc đếm khác nhau:
-
-| Cấu trúc | Cách tính chi phí | Ví dụ điển hình |
-|---|---|---|
-| Các nhánh loại trừ nhau | Chi phí điều kiện cộng chi phí của nhánh được chọn; trường hợp xấu nhất lấy nhánh đắt nhất | if ... else |
-| Các khối nối tiếp có thể cùng chạy | Cộng chi phí của từng khối có thể được thực hiện | Hai câu lệnh if độc lập hoặc hai vòng lặp nối tiếp |
-| Vòng lặp lồng nhau | Cộng chi phí của vòng trong qua mọi lượt vòng ngoài; thường là tích khi số lượt độc lập và cố định theo kích thước | Một vòng n lượt chứa vòng n lượt |
-
-### Hai vòng lặp nối tiếp
-
-    for i in range(n):
-        first_step(i)
-
-    for j in range(n):
-        second_step(j)
-
-Cả hai vòng đều chạy đủ n lượt. Nếu mỗi lời gọi có chi phí hằng số:
+Do đó:
 
 \[
 T(n)=\Theta(n)+\Theta(n)=\Theta(n).
 \]
 
-Không được bỏ một vòng chỉ vì chúng nằm ở hai đoạn mã riêng.
+Không được chọn một trong hai vòng lặp như thể chúng là hai phương án thay thế. Chương trình thực hiện cả hai.
 
-### Hai vòng lặp lồng nhau
+## 3. Nhánh loại trừ nhau: chỉ một thân nhánh được chọn
 
-    for i in range(n):
-        for j in range(n):
-            compare(i, j)
+Cấu trúc if/else có dạng:
 
-Vòng trong chạy n lượt cho mỗi lượt vòng ngoài. Tổng số lần gọi compare là \(n\cdot n=n^2\), nên thời gian là \(\Theta(n^2)\), giả sử mỗi lần gọi tốn thời gian hằng số.
+~~~text
+if condition:
+    BLOCK-A()
+else:
+    BLOCK-B()
+~~~
 
-### Một vòng lặp chứa nhánh thay thế
+Trong một lần đi qua cấu trúc này, nếu điều kiện được đánh giá bình thường, chương trình chỉ chạy A hoặc B. Hai thân nhánh loại trừ nhau.
 
-    for i in range(n):
-        if i % 2 == 0:
-            step_a(i)
-        else:
-            step_b(i)
+Gọi \(T_C(n)\) là chi phí đánh giá điều kiện. Chi phí trên từng đường đi là:
 
-Mỗi lượt chỉ chạy một lời gọi. Nếu cả hai lời gọi có chi phí hằng số thì tổng thời gian là \(\Theta(n)\). Không có vòng lặp thứ hai để nhân số lượt, cũng không có hai khối cùng chạy để cộng chi phí của cả hai trong một lượt.
+\[
+T_A^{path}(n)=T_C(n)+T_A(n)
+\]
 
-## 7. Điều kiện dừng, break và continue
+hoặc:
 
-Rẽ nhánh có thể thay đổi số lượt vòng lặp, vì thế không phải lúc nào cũng nhân chi phí một lượt với n.
+\[
+T_B^{path}(n)=T_C(n)+T_B(n).
+\]
 
-### break: kết thúc vòng lặp
+Một cận trên an toàn cho thời gian xấu nhất của cấu trúc là:
 
-    for i in range(n):
-        if values[i] == target:
-            break
-        inspect(values[i])
+\[
+T_{\mathrm{worst}}(n)
+=
+T_C(n)+\max(T_A(n),T_B(n)).
+\]
 
-Nếu tìm thấy target ngay ở phần tử đầu tiên, vòng lặp kết thúc sớm. Nếu không tìm thấy, vòng lặp đi qua đủ n phần tử. Với tìm kiếm tuyến tính, trường hợp tốt nhất là \(\Theta(1)\), còn trường hợp xấu nhất là \(\Theta(n)\).
+Nếu chi phí điều kiện là \(O(1)\), ta thường viết gọn:
 
-Lệnh break nằm trong nhánh đúng, nên khi nhánh đó được chọn thì inspect ở phía sau không chạy trong lượt ấy và các lượt tiếp theo cũng không diễn ra.
+\[
+T_{\mathrm{worst}}(n)=O(\max(T_A(n),T_B(n))).
+\]
 
-### continue: bỏ phần còn lại của lượt hiện tại
+Ở đây dùng phép lấy giá trị lớn nhất vì mỗi lần thực thi chỉ đi theo một trong hai đường.
 
-    for i in range(n):
-        if values[i] is None:
-            continue
-        process(values[i])
+Trong công thức trên, \(T_C\), \(T_A\) và \(T_B\) được hiểu là các cận chi phí phù hợp cho phép kiểm tra và hai thân nhánh. Nếu chi phí điều kiện thay đổi theo đầu vào, có thể lấy cận xấu nhất của điều kiện rồi cộng với cận lớn hơn của hai thân để có một cận trên an toàn.
 
-Khi giá trị là None, chương trình chuyển sang lượt kế tiếp và bỏ qua process. Vòng lặp vẫn có thể chạy đủ n lượt. Vì vậy, continue thường làm giảm công việc trong một lượt nhưng không tự làm giảm số lượt của vòng lặp.
+### Ví dụ: xử lý hai loại dữ liệu
 
-Nếu process có chi phí \(O(n)\), trường hợp xấu nhất khi mọi phần tử đều khác None là \(O(n^2)\) cho toàn bộ vòng lặp. Nếu dữ liệu bảo đảm tất cả phần tử đều là None, chỉ còn chi phí kiểm tra n lượt, tức \(\Theta(n)\).
+~~~text
+if inputIsSorted:
+    binarySearch(A, target)
+else:
+    linearSearch(A, target)
+~~~
 
-### Điều kiện dừng thay đổi theo dữ liệu
+Giả sử:
 
-Với vòng lặp while, số lượt phụ thuộc vào trạng thái:
+- Tìm kiếm nhị phân cần \(O(\log n)\).
+- Tìm kiếm tuyến tính cần \(O(n)\).
+- Điều kiện inputIsSorted được kiểm tra trong \(O(1)\), vì thông tin này đã có sẵn.
 
-    while has_more_items():
-        item = next_item()
-        if should_skip(item):
-            continue
-        process(item)
+Thời gian theo nhánh:
 
-Cần xác định số lần has_more_items đúng và chi phí của từng thao tác. Nếu tối đa có n mục, mỗi mục chỉ được lấy một lần và process có chi phí hằng số, thời gian là \(O(n)\). Nếu một nhánh có thể lặp lại mà không làm thay đổi trạng thái kết thúc, vòng lặp có thể không dừng; khi đó không thể đưa ra cận thời gian hữu hạn nếu chưa có điều kiện bổ sung.
+| Trường hợp | Công việc | Thời gian |
+|---|---|---:|
+| Mảng đã sắp xếp | Tìm kiếm nhị phân | \(O(\log n)\) |
+| Mảng chưa sắp xếp | Tìm kiếm tuyến tính | \(O(n)\) |
 
-## 8. Cách lập bảng đếm thao tác
+Cận xấu nhất của cấu trúc là \(O(n)\), vì nhánh tuyến tính tốn nhiều thời gian hơn. Tuy nhiên, nếu ứng dụng thường xuyên có dữ liệu đã sắp xếp, thời gian thực tế có thể gần với nhánh \(O(\log n)\). Muốn kết luận về thời gian trung bình, cần biết tần suất hoặc phân phối của hai loại đầu vào.
 
-Với đoạn mã có nhiều nhánh trong vòng lặp, bảng đếm giúp tránh cộng nhầm các khối không cùng chạy. Hãy lập một hàng cho mỗi lượt hoặc mỗi nhóm lượt có hành vi giống nhau.
+## 4. Chuỗi else-if cũng chọn một nhánh
+
+Cấu trúc nhiều lựa chọn thường có dạng:
+
+~~~text
+if condition1:
+    BLOCK-A()
+else if condition2:
+    BLOCK-B()
+else if condition3:
+    BLOCK-C()
+else:
+    BLOCK-D()
+~~~
+
+Chỉ thân của nhánh đầu tiên có điều kiện đúng được thực hiện. Nếu không điều kiện nào đúng, thân else cuối cùng được thực hiện.
+
+Điểm quan trọng là các điều kiện được kiểm tra theo thứ tự. Để đến nhánh thứ ba, chương trình phải đánh giá condition1 là sai, condition2 là sai, rồi mới đánh giá condition3.
+
+Gọi \(C_i(n)\) là chi phí kiểm tra điều kiện thứ \(i\), và \(T_i(n)\) là chi phí thân nhánh \(i\). Chi phí của đường đi chọn nhánh \(j\) là:
+
+\[
+P_j(n)=\sum_{i=1}^{j}C_i(n)+T_j(n).
+\]
+
+Với nhánh else cuối cùng, chi phí là:
+
+\[
+P_{\mathrm{else}}(n)
+=
+\sum_{i=1}^{r}C_i(n)+T_{\mathrm{else}}(n),
+\]
+
+trong đó \(r\) là số điều kiện trước else.
+
+Cận xấu nhất là chi phí lớn nhất trong các đường đi khả thi:
+
+\[
+T_{\mathrm{worst}}(n)=\max_j P_j(n).
+\]
+
+Nếu mỗi điều kiện có chi phí \(O(1)\) và có số nhánh cố định, phần kiểm tra điều kiện thường không làm thay đổi bậc tiệm cận của thân nhánh chi phối. Nhưng nếu điều kiện phải quét dữ liệu hoặc thực hiện một phép tính tốn kém, không được bỏ qua chi phí đó.
+
+### Ví dụ: phân loại theo ngưỡng
+
+~~~text
+if score >= 90:
+    award("A")
+else if score >= 75:
+    award("B")
+else if score >= 60:
+    award("C")
+else:
+    award("D")
+~~~
+
+Mỗi lần chạy chỉ trao một loại kết quả. Các điều kiện được kiểm tra lần lượt cho đến khi gặp điều kiện đúng. Nếu mỗi phép so sánh và thao tác trao kết quả có chi phí hằng số, toàn bộ cấu trúc là \(O(1)\).
+
+Dù nhánh đầu tiên được chọn thường xuyên hay nhánh cuối cùng được chọn thường xuyên, cận xấu nhất vẫn là hằng số vì số điều kiện là cố định. Tần suất các nhánh chỉ cần thiết khi phân tích kỳ vọng hoặc hiệu năng thực nghiệm.
+
+### switch và quy tắc fall-through
+
+Cấu trúc switch/case thường chọn một nhánh dựa trên giá trị của một biểu thức:
+
+~~~text
+switch command:
+    case "ADD":
+        addItem()
+        break
+    case "REMOVE":
+        removeItem()
+        break
+    default:
+        reportUnknown()
+~~~
+
+Nếu mỗi case kết thúc bằng break, return hoặc một cơ chế kết thúc nhánh tương đương, chỉ một thân case được thực hiện trong lần chọn đó. Chi phí xấu nhất là chi phí đánh giá biểu thức và chọn case cộng với chi phí thân case tốn kém nhất trong các case khả thi.
+
+Một số ngôn ngữ cho phép fall-through: khi không có break hoặc lệnh kết thúc nhánh, chương trình có thể tiếp tục chạy thân của case kế tiếp. Khi đó, các thân case không còn hoàn toàn loại trừ nhau. Phải đọc đúng ngữ nghĩa ngôn ngữ và mã nguồn; không thể chỉ nhìn từ khóa switch rồi mặc định rằng mọi triển khai đều chạy đúng một thân.
+
+Ngay cả khi các case loại trừ nhau, không nên mặc định việc chọn case luôn là O(1). Một số cấu trúc có thể được biên dịch thành bảng nhảy hoặc phép tra cứu, nhưng cách thực hiện phụ thuộc ngôn ngữ, compiler, miền giá trị và số case. Nếu cần bảo đảm, hãy dùng chi phí được đặc tả hoặc phân tích triển khai cụ thể.
+
+## 5. Hai câu lệnh if riêng biệt có thể cùng chạy
+
+Xét cấu trúc:
+
+~~~text
+if condition1:
+    BLOCK-A()
+
+if condition2:
+    BLOCK-B()
+~~~
+
+Đây không phải cấu trúc if/else. Sau khi thực hiện hoặc bỏ qua A, chương trình vẫn đánh giá condition2. Nếu cả hai điều kiện đều đúng, cả A và B đều chạy.
+
+Chi phí có thể biểu diễn bằng:
+
+\[
+T(n)=C_1(n)+I_1T_A(n)+C_2(n)+I_2T_B(n),
+\]
+
+trong đó \(I_i=1\) nếu điều kiện thứ \(i\) đúng và \(I_i=0\) nếu sai. Với một đầu vào cụ thể, biểu thức này cho biết chính xác những thân lệnh nào được thực hiện.
+
+Nếu cả hai điều kiện có thể cùng đúng, cận xấu nhất có thể là:
+
+\[
+T_{\mathrm{worst}}(n)
+=
+O(C_1+C_2+T_A+T_B).
+\]
+
+Nếu điều kiện thứ hai luôn sai khi điều kiện thứ nhất đúng, hai thân có thể loại trừ nhau về mặt logic, nhưng mã nguồn vẫn kiểm tra cả hai điều kiện. Muốn tận dụng quan hệ loại trừ để lập luận, cần chứng minh quan hệ đó từ đặc tả hoặc điều kiện đầu vào.
+
+### Ví dụ: hai tác vụ riêng biệt
+
+~~~text
+if shouldCalculateSum:
+    calculateSum(A)
+
+if shouldFindMaximum:
+    findMaximum(A)
+~~~
+
+Nếu cả hai cờ đều đúng, chương trình tính tổng và tìm cực đại. Với mảng có \(n\) phần tử, mỗi tác vụ tuyến tính, tổng thời gian khi cả hai được chạy là:
+
+\[
+T(n)=\Theta(n)+\Theta(n)=\Theta(n).
+\]
+
+Cùng bậc tiệm cận với một tác vụ tuyến tính, nhưng số phép toán và thời gian thực tế gần gấp đôi so với chỉ chạy một tác vụ. Big-O có thể che mất khác biệt về hằng số này.
+
+Nếu một tác vụ tốn \(\Theta(n^2)\), tác vụ kia tốn \(\Theta(n)\), cả hai cùng chạy thì tổng là \(\Theta(n^2+n)=\Theta(n^2)\). Khi chỉ một nhánh được chọn, đường đi được chọn mới quyết định công việc của lần chạy đó.
+
+## 6. So sánh trực tiếp ba cấu trúc
+
+| Cấu trúc | Những khối có thể chạy trong một lần | Cách lập chi phí |
+|---|---|---|
+| Hai khối tuần tự | Cả A và B | \(T_A+T_B\) |
+| if/else | A hoặc B | Chi phí điều kiện cộng chi phí một nhánh |
+| Hai if riêng biệt | A, B, cả hai hoặc không khối nào | Cộng chi phí của mọi khối có điều kiện đúng |
+| if/else if/else | Thân của nhánh đầu tiên đúng | Chi phí các điều kiện đã kiểm tra cộng thân nhánh được chọn |
+| switch không fall-through | Một thân case được chọn | Chi phí chọn case cộng chi phí thân case |
+
+Cần lưu ý một điểm về ký pháp tiệm cận: với một số hữu hạn khối có chi phí không âm, tổng và giá trị lớn nhất có cùng bậc:
+
+\[
+\max(T_A,T_B)
+\leq T_A+T_B
+\leq 2\max(T_A,T_B).
+\]
+
+Vì vậy, nếu chỉ xét Big-O theo \(n\), tổng của một số cố định hàm thường có cùng bậc với hàm lớn nhất. Nhưng cách lập chi phí vẫn phải phản ánh đúng luồng điều khiển. Sự khác biệt rất quan trọng khi tính số phép toán, hằng số, thời gian kỳ vọng, số khối tăng theo \(n\), hoặc khi các khối có tác dụng phụ cần được thực hiện.
+
+## 7. Điều kiện cũng có chi phí
+
+Một lỗi phổ biến là chỉ đếm thân nhánh mà bỏ qua việc đánh giá điều kiện. Điều này chỉ hợp lệ nếu điều kiện có chi phí hằng số hoặc chi phí đã được tính ở nơi khác.
 
 Ví dụ:
 
-    for i in range(n):
-        if data[i] < 0:
-            handle_negative(data[i])   # O(1)
-        else:
-            for j in range(i):
-                compare(data[i], data[j])
-        record(i)                      # O(1)
+~~~text
+if contains(A, target):
+    processResult()
+~~~
 
-Ở lượt i, điều kiện và record luôn chạy. Một trong hai khối xử lý chạy:
+Nếu contains tìm tuyến tính trên mảng \(n\) phần tử, riêng điều kiện đã tốn \(O(n)\). Không thể kết luận toàn bộ cấu trúc là \(O(1)\) chỉ vì processResult là thao tác hằng số.
 
-| Thành phần ở lượt i | Số lần thực hiện | Chi phí |
-|---|---:|---:|
-| Kiểm tra data[i] < 0 | 1 | \(\Theta(1)\) |
-| handle_negative hoặc vòng trong | Chỉ một trong hai | \(\Theta(1)\) hoặc \(\Theta(i)\) |
-| record(i) | 1 | \(\Theta(1)\) |
-
-Do đó, chi phí lượt i trong trường hợp xấu nhất là \(\Theta(i+1)\). Cộng từ i=0 đến n-1:
+Tổng chi phí là:
 
 \[
-T(n)=\sum_{i=0}^{n-1}\Theta(i+1)
-=\Theta\left(\frac{n(n+1)}{2}\right)
-=\Theta(n^2).
+T(n)=T_{\mathrm{contains}}(n)+T_{\mathrm{process}}(n).
 \]
 
-Nếu cộng handle_negative và vòng trong ở cùng một lượt, ta sẽ tính một luồng thực thi không tồn tại. Nếu bỏ record, ta lại thiếu một khối luôn được chạy. Bảng đếm làm rõ cả hai điều.
+Nếu contains là \(O(n)\) và phần xử lý là \(O(1)\), toàn bộ là \(O(n)\).
 
-## 9. Quy trình phân tích một vòng lặp có rẽ nhánh
+### Nhiều điều kiện trong else-if
 
-Có thể áp dụng quy trình sau cho mã nguồn, giả mã hoặc thuật toán mô tả bằng lời:
+Trong chuỗi else-if, nhánh ở cuối phải đi qua các phép kiểm tra trước đó. Nếu mỗi điều kiện là một phép tìm kiếm tuyến tính, có \(r\) điều kiện và mỗi phép tìm kiếm có thể tốn \(O(n)\), thì đường đi đến nhánh cuối có thể tốn \(O(rn)\).
 
-1. **Xác định số lượt lặp.** Tìm cận trên của số lần vòng lặp chạy; kiểm tra xem break, điều kiện while hoặc thay đổi trạng thái có làm số lượt phụ thuộc dữ liệu hay không.
-2. **Tách phần luôn chạy.** Ghi lại chi phí kiểm tra điều kiện vòng lặp, cập nhật biến đếm và các câu lệnh nằm ngoài nhánh.
-3. **Phân loại các nhánh.** if ... else và chuỗi if ... elif ... else chọn một nhánh; các câu lệnh if độc lập có thể cùng chạy.
-4. **Tính chi phí mỗi nhánh.** Phân tích vòng lặp hoặc lời gọi hàm bên trong nhánh như một khối riêng.
-5. **Chọn quy tắc kết hợp.** Dùng max cho các nhánh thay thế khi xét trường hợp xấu nhất; dùng tổng cho các khối có thể cùng chạy; dùng tổng theo lượt khi nhánh được chọn thay đổi qua các lượt.
-6. **Cộng qua các lượt lặp.** Nếu chi phí phụ thuộc chỉ số i, lập tổng \(\sum_i T(i)\), không tự động nhân một chi phí cố định với n.
-7. **Nêu rõ loại bảo đảm.** Phân biệt trường hợp tốt nhất, xấu nhất, trung bình theo phân phối đầu vào và kỳ vọng theo lựa chọn ngẫu nhiên nếu có.
-8. **Rút gọn tiệm cận.** Loại bỏ hằng số và các thành phần bậc thấp sau khi đã lập đúng biểu thức chi phí.
+Nếu \(r\) là hằng số, cận vẫn là \(O(n)\). Nếu \(r\) tăng theo \(n\), chi phí có thể tăng đến \(O(rn)\), và không thể coi số điều kiện là hằng số.
 
-## 10. Những lỗi phân tích thường gặp
+## 8. Toán tử logic ngắn mạch là một dạng rẽ nhánh
 
-**Cộng chi phí của hai nhánh if ... else.** Hai nhánh là lựa chọn thay thế. Với trường hợp xấu nhất, hãy lấy nhánh đắt nhất và cộng chi phí kiểm tra điều kiện cùng phần mã luôn chạy.
+Trong nhiều ngôn ngữ, biểu thức logic dùng toán tử AND hoặc OR được đánh giá theo cơ chế ngắn mạch:
 
-**Chỉ lấy nhánh đắt nhất của hai câu lệnh if độc lập.** Nếu cả hai điều kiện có thể đúng, cả hai khối có thể chạy. Khi đó phải tính tổng chi phí trong trường hợp xấu nhất.
+- Với A AND B, nếu A sai thì B không cần được đánh giá.
+- Với A OR B, nếu A đúng thì B không cần được đánh giá.
 
-**Cho rằng hai điều kiện độc lập luôn có thể cùng đúng.** Điều kiện có thể ràng buộc lẫn nhau qua dữ liệu hoặc qua trạng thái đã được cập nhật. Hãy kiểm tra tính khả thi của việc cùng đúng.
+Ví dụ:
 
-**Mặc định mỗi nhánh có xác suất như nhau.** Số lượng nhánh không quyết định xác suất. Chỉ tính kỳ vọng khi đã có phân phối hoặc mô hình xác suất được nêu rõ.
+~~~text
+if index < length(A) AND A[index] == target:
+    report(index)
+~~~
 
-**Nhân số lượt vòng ngoài với chi phí lớn nhất của cả chương trình.** Nếu chi phí phụ thuộc chỉ số, hãy lập tổng theo lượt. Cận đơn giản n lần chi phí lớn nhất có thể đúng nhưng thường lỏng hơn.
+Điều kiện thứ hai chỉ được kiểm tra khi index nhỏ hơn độ dài A. Đây vừa là cơ chế tiết kiệm công việc, vừa giúp tránh truy cập chỉ số ngoài phạm vi.
 
-**Bỏ qua break và continue.** break có thể giảm số lượt thực thi; continue bỏ phần còn lại của một lượt nhưng thường không kết thúc vòng lặp.
+Gọi \(T_A\) và \(T_B\) là chi phí đánh giá hai phần. Với AND, thời gian trên từng lần đánh giá là:
 
-**Nhầm tổng và tích.** Hai vòng lặp nối tiếp thường cộng số lượt; hai vòng lặp lồng nhau thường nhân số lượt khi vòng trong chạy đầy đủ cho mỗi lượt ngoài. Nhánh thay thế lại chọn một trong các khối.
+\[
+T=T_A+
+\begin{cases}
+T_B,&A\text{ đúng},\\
+0,&A\text{ sai}.
+\end{cases}
+\]
 
-## 11. Bài tập tự kiểm tra
+Trong trường hợp xấu nhất, nếu A đúng và B được đánh giá, chi phí là \(T_A+T_B\). Nếu A thường sai, chi phí kỳ vọng có thể thấp hơn, nhưng cần xác suất A đúng để tính.
 
-### Bài 1. Nhánh thay thế
+Không nên giả định mọi ngôn ngữ đều có cùng quy tắc đánh giá thứ tự và ngắn mạch cho mọi toán tử. Hãy dựa vào ngữ nghĩa của ngôn ngữ đang sử dụng.
 
-    for i in range(n):
-        if flag:
-            work_a()       # O(n)
-        else:
-            work_b()       # O(log n)
+## 9. Chi phí kỳ vọng của các nhánh
 
-Hãy xác định thời gian trường hợp xấu nhất. Vì sao không cộng hai chi phí như hai khối nối tiếp?
+Cận xấu nhất chọn đường đi tốn kém nhất trong số các đường đi khả thi. Nếu biết xác suất mỗi nhánh được chọn, ta có thể tính thời gian kỳ vọng.
 
-**Gợi ý:** Mỗi lượt chỉ chạy một lời gọi. Lấy chi phí nhánh lớn hơn cho cận xấu nhất của một lượt, rồi xét n lượt.
+Với if/else, gọi \(p\) là xác suất chọn nhánh A. Nếu chi phí kiểm tra điều kiện là \(C\), thời gian kỳ vọng là:
 
-### Bài 2. Hai điều kiện riêng
+\[
+\mathbb E[T]
+=
+C+pT_A+(1-p)T_B.
+\]
 
-    for i in range(n):
-        if condition_a(i):
-            scan_a()       # O(n)
-        if condition_b(i):
-            scan_b()       # O(n)
+Với else-if, xác suất của nhánh sau phụ thuộc vào việc các điều kiện trước đó đều sai. Vì vậy, phải dùng xác suất đường đi, không được coi mọi điều kiện là những lựa chọn độc lập.
 
-Hãy nêu cận trên trường hợp xấu nhất nếu hai điều kiện có thể cùng đúng. Kết quả thay đổi thế nào nếu đã chứng minh rằng chúng không bao giờ cùng đúng?
+### Ví dụ: hai nhánh có tần suất khác nhau
 
-**Gợi ý:** Phân biệt số khối có thể chạy trong một lượt và bậc tiệm cận của tổng chi phí.
+Giả sử:
 
-### Bài 3. Nhánh chứa vòng lặp phụ thuộc chỉ số
+- Nhánh A chạy trong 1 đơn vị thời gian.
+- Nhánh B chạy trong 100 đơn vị thời gian.
+- A được chọn với xác suất 0.9, B với xác suất 0.1.
+- Chi phí kiểm tra điều kiện được bỏ qua vì là hằng số nhỏ.
 
-    for i in range(n):
-        if data[i] == 0:
-            for j in range(i):
-                work()
-        else:
-            work()
+Khi đó:
 
-Hãy tính cận trường hợp xấu nhất. Nếu mọi phần tử đều khác 0 thì thời gian là bao nhiêu?
+\[
+\mathbb E[T]
+=0.9\cdot1+0.1\cdot100
+=10.9.
+\]
 
-**Gợi ý:** Trong trường hợp xấu nhất, nhánh đầu có thể chạy ở nhiều lượt. Nếu mọi phần tử đều khác 0, mỗi lượt chỉ gọi work một lần.
+Cận xấu nhất là 100 đơn vị. Hai con số trả lời hai câu hỏi khác nhau:
 
-### Bài 4. Ảnh hưởng của break
+- Cận xấu nhất bảo đảm cho mọi đầu vào thuộc miền.
+- Kỳ vọng mô tả thời gian trung bình dưới phân phối đã giả định.
 
-    for i in range(n):
-        if values[i] == target:
-            break
-        inspect(values[i])
+Nếu phân phối thay đổi, kỳ vọng cũng thay đổi. Không thể suy ra thời gian trung bình chỉ từ cấu trúc if/else.
 
-Hãy xác định số lượt tối thiểu và tối đa, sau đó nêu thời gian tốt nhất và xấu nhất khi mỗi thao tác có chi phí hằng số.
+### Hai if riêng biệt và xác suất đồng thời
 
-**Gợi ý:** Xét riêng trường hợp tìm thấy mục tiêu ngay đầu tiên và trường hợp không tìm thấy.
+Với hai câu lệnh if riêng biệt, đặt \(p_A=P(A\text{ đúng})\), \(p_B=P(B\text{ đúng})\). Vì cả hai điều kiện đều được kiểm tra, gọi \(C_A,C_B\) là chi phí kiểm tra và \(T_A,T_B\) là chi phí thân nhánh khi được chạy. Kỳ vọng tổng thời gian là:
 
-### Bài 5. Chi phí kỳ vọng
+\[
+\mathbb E[T]
+=\mathbb E[C_A]+\mathbb E[C_B]
++p_A\mathbb E[T_A\mid A]
++p_B\mathbb E[T_B\mid B].
+\]
 
-Trong mỗi lượt của vòng lặp n lượt, nhánh P có chi phí \(\Theta(1)\) và được chọn với xác suất \(1-1/n\); nhánh Q có chi phí \(\Theta(n)\) và được chọn với xác suất \(1/n\). Giả sử mô hình xác suất này đúng ở mọi lượt. Hãy tính bậc thời gian kỳ vọng và so sánh với trường hợp xấu nhất.
+Công thức này vẫn đúng khi hai điều kiện có tương quan, vì tính tuyến tính của kỳ vọng. Tuy nhiên, xác suất cả hai cùng chạy là \(P(A\cap B)\), có ý nghĩa khi ta muốn biết số lần hai tác vụ đồng thời được thực hiện hoặc phân tích tài nguyên dùng chung.
 
-**Gợi ý:** Tính kỳ vọng chi phí của một lượt trước, sau đó cộng qua n lượt. Trường hợp xấu nhất vẫn phải xét khả năng nhánh Q được chọn ở mọi lượt.
+## 10. Nhánh nằm trong vòng lặp
 
-## 12. Kết luận
+Khi nhánh điều kiện nằm bên trong vòng lặp, cần tính chi phí theo số lần lặp và đường đi trong mỗi lần lặp.
 
-Độ phức tạp của vòng lặp phụ thuộc vào đường thực thi mà chương trình có thể đi qua. Với các nhánh loại trừ nhau, một lần đi qua cấu trúc chỉ thực hiện một nhánh; trường hợp xấu nhất lấy chi phí của nhánh đắt nhất. Với các khối có thể cùng được thực hiện, chi phí của chúng phải được cộng lại. Khi cấu trúc nằm trong vòng lặp, tiếp tục cộng chi phí theo từng lượt và xét ảnh hưởng của điều kiện dừng, break hoặc continue.
+### Một nhánh loại trừ nhau trong vòng lặp
 
-Hãy mô tả đúng luồng điều khiển trước khi rút gọn biểu thức tiệm cận. Một công thức có thể cho ra cùng bậc \(O(n^2)\) trong hai cấu trúc khác nhau, nhưng chỉ mô hình đúng mới giải thích được số thao tác thực tế, thời gian kỳ vọng và tác động của dữ liệu đầu vào.
+~~~text
+for i = 1 to n:
+    if condition(i):
+        processA(i)
+    else:
+        processB(i)
+~~~
+
+Gọi \(T_A(i)\) và \(T_B(i)\) là chi phí hai thân ở lần lặp \(i\). Mỗi lần lặp chỉ chạy một thân. Một cận trên cho tổng chi phí là:
+
+\[
+T(n)=O\left(
+\sum_{i=1}^{n}
+\max(T_A(i),T_B(i))
++nC
+\right),
+\]
+
+với \(C\) là cận chi phí kiểm tra điều kiện mỗi lần. Đây là cận an toàn; cận xấu nhất chính xác là cực đại trên các chuỗi nhánh thực sự khả thi qua tất cả các lần lặp.
+
+Nếu mỗi thân có chi phí không vượt quá \(O(1)\), tổng là \(O(n)\). Nếu thân A tốn \(O(i)\) còn thân B tốn \(O(1)\), cận xấu nhất theo từng vòng lặp có thể là:
+
+\[
+\sum_{i=1}^{n}O(i)=O(n^2).
+\]
+
+### Hai if riêng biệt trong vòng lặp
+
+~~~text
+for i = 1 to n:
+    if conditionA(i):
+        processA(i)
+
+    if conditionB(i):
+        processB(i)
+~~~
+
+Mỗi lần lặp có thể chạy cả A và B. Cận tổng quát là tổng chi phí của hai điều kiện và hai thân trên mọi vòng lặp:
+
+\[
+T(n)=
+\sum_{i=1}^{n}
+\left(C_A(i)+I_A(i)T_A(i)+C_B(i)+I_B(i)T_B(i)\right).
+\]
+
+Trong trường hợp xấu nhất, nếu cả hai điều kiện đều đúng ở mọi lần lặp, cả hai thân đều được thực hiện \(n\) lần.
+
+### Ví dụ
+
+Giả sử A quét một danh sách \(n\) phần tử và B thực hiện một phép cập nhật hằng số. Nếu hai điều kiện đều đúng ở mỗi vòng lặp ngoài, tổng chi phí có thể là:
+
+\[
+n\cdot O(n)+n\cdot O(1)=O(n^2).
+\]
+
+Nếu A và B nằm trong if/else, mỗi vòng chỉ chạy một thân. Cận xấu nhất vẫn phụ thuộc thân tốn kém hơn, nhưng số thao tác thực tế trên một vòng có thể giảm đáng kể.
+
+## 11. Nhánh lồng nhau và đường đi khả thi
+
+Nhánh có thể chứa nhánh khác:
+
+~~~text
+if A:
+    if B:
+        BLOCK-X()
+    else:
+        BLOCK-Y()
+else:
+    BLOCK-Z()
+~~~
+
+Các đường đi khả thi là:
+
+1. A đúng, B đúng: chạy X.
+2. A đúng, B sai: chạy Y.
+3. A sai: chạy Z.
+
+Không có đường đi nào chạy cả X, Y và Z trong cùng lần thực thi. Cận xấu nhất là chi phí lớn nhất trong ba đường đi, cộng các điều kiện tương ứng.
+
+Tuy nhiên, không phải mọi tổ hợp điều kiện đều nhất thiết khả thi. Ví dụ, nếu B đúng chỉ khi A sai theo đặc tả dữ liệu, đường đi A đúng và B đúng không tồn tại. Khi phân tích, chỉ xét các đường đi có thể xảy ra với đầu vào hợp lệ.
+
+Một biểu đồ luồng điều khiển (control-flow graph) có thể giúp hình dung điều này:
+
+~~~text
+          [Điều kiện A?]
+             /     \
+           đúng     sai
+            |        |
+       [Điều kiện B?] |
+         /       \    |
+       đúng      sai  |
+        |          |  |
+      [X]         [Y] [Z]
+         \          | /
+          \_________/
+~~~
+
+Mỗi đường từ điểm bắt đầu đến điểm kết thúc tương ứng với một chuỗi khối lệnh được thực hiện. Cận xấu nhất là chi phí lớn nhất trong các đường đi hợp lệ, theo mô hình đường đi đã xác định.
+
+## 12. Lệnh return, break và continue làm thay đổi luồng điều khiển
+
+Một thân nhánh có thể kết thúc hàm hoặc kết thúc vòng lặp sớm:
+
+~~~text
+for x in A:
+    if x == target:
+        return x
+    process(x)
+return NOT_FOUND
+~~~
+
+Nếu tìm thấy phần tử ở vị trí sớm, vòng lặp dừng ngay. Nếu không tìm thấy, thuật toán duyệt toàn bộ mảng.
+
+- Trường hợp tốt nhất: \(\Theta(1)\), nếu phần tử đầu tiên khớp.
+- Trường hợp xấu nhất: \(\Theta(n)\), nếu phần tử cuối cùng khớp hoặc không có phần tử nào khớp.
+
+Ở đây return làm cho phần còn lại của vòng lặp không được thực hiện. Nếu bỏ qua điều này và cộng chi phí của mọi lần lặp cho mọi đầu vào, ta có thể chỉ thu được cận xấu nhất mà không hiểu các trường hợp dừng sớm.
+
+Tương tự:
+
+- break kết thúc vòng lặp gần nhất.
+- continue bỏ phần còn lại của lần lặp hiện tại và chuyển sang lần tiếp theo.
+- return rời khỏi hàm hiện tại.
+
+Khi các lệnh này xuất hiện trong nhánh, phải xác định điểm thoát và phần mã nào còn có thể chạy.
+
+## 13. Quy trình phân tích một cấu trúc nhánh
+
+Khi đọc một đoạn mã có nhiều điều kiện, hãy thực hiện các bước sau:
+
+1. **Vẽ lại cấu trúc điều khiển:** xác định khối tuần tự, nhánh loại trừ nhau, các câu lệnh if riêng biệt và vòng lặp.
+2. **Liệt kê đường đi:** ghi những thân lệnh có thể được thực hiện cùng nhau.
+3. **Kiểm tra tính khả thi:** loại bỏ tổ hợp điều kiện không thể xảy ra theo miền đầu vào.
+4. **Tính chi phí điều kiện:** không mặc định mọi phép kiểm tra đều \(O(1)\).
+5. **Tính chi phí thân nhánh:** xác định số vòng lặp, lời gọi hàm, truy cập dữ liệu và cấp phát.
+6. **Cộng các khối tuần tự:** mọi khối trên cùng đường đi đều phải được tính.
+7. **Lấy cực đại cho bảo đảm xấu nhất:** so sánh chi phí của các đường đi khả thi.
+8. **Tính kỳ vọng nếu có phân phối:** dùng xác suất đường đi và chi phí tương ứng.
+9. **Xem xét lệnh thoát sớm:** xác định return, break hoặc continue có bỏ qua phần nào.
+10. **Rút gọn tiệm cận sau cùng:** chỉ sau khi có biểu thức chi phí đúng mới bỏ hằng số và số hạng bậc thấp.
+
+## 14. Những lỗi thường gặp
+
+- **Coi hai câu lệnh if riêng biệt như if/else.** Cả hai điều kiện có thể đúng và cả hai thân có thể chạy.
+- **Cộng chi phí tất cả thân của if/else.** Trong một lần thực thi, chỉ một thân nhánh được chọn.
+- **Bỏ qua chi phí điều kiện.** Điều kiện có thể chứa tìm kiếm, duyệt hoặc lời gọi hàm tốn kém.
+- **Quên thứ tự của else-if.** Nhánh sau phải trả chi phí đánh giá các điều kiện trước đó là sai.
+- **Lấy cực đại của các thân mà quên tiền tố điều kiện.** Đường đi đến nhánh cuối có thể phải kiểm tra nhiều điều kiện.
+- **Giả định mọi tổ hợp điều kiện đều khả thi.** Điều kiện đầu vào có thể loại trừ một số đường đi.
+- **Quên nhánh nằm trong vòng lặp.** Chi phí của một thân phải được nhân hoặc cộng theo số lần lặp thực tế.
+- **Bỏ qua return, break và continue.** Các lệnh này có thể kết thúc sớm hoặc bỏ qua phần mã.
+- **Dùng cận xấu nhất để mô tả thời gian trung bình.** Muốn có kỳ vọng phải nêu phân phối hoặc xác suất đường đi.
+- **Cho rằng tổng và cực đại luôn khác bậc tiệm cận.** Với số khối cố định và chi phí không âm, tổng có cùng bậc với cực đại, dù số thao tác thực tế khác nhau.
+
+## 15. Tự kiểm tra
+
+### Câu 1
+
+Hai khối A và B chạy nối tiếp, lần lượt có thời gian \(\Theta(n)\) và \(\Theta(n^2)\). Tổng thời gian là bao nhiêu?
+
+**Đáp án:** \(\Theta(n+n^2)=\Theta(n^2)\), vì cả hai khối đều được thực hiện và khối bậc hai chi phối.
+
+### Câu 2
+
+Một cấu trúc if/else có nhánh A tốn \(O(n)\), nhánh B tốn \(O(n^2)\), điều kiện tốn \(O(1)\). Cận xấu nhất là gì?
+
+**Đáp án:** \(O(n^2)\), vì mỗi lần chỉ chạy một nhánh và nhánh B có chi phí lớn hơn.
+
+### Câu 3
+
+Hai câu lệnh if riêng biệt đều có thể đúng. Nếu mỗi thân tốn \(\Theta(n)\), trường hợp cả hai cùng đúng tốn bao nhiêu?
+
+**Đáp án:** \(\Theta(n)+\Theta(n)=\Theta(n)\) theo bậc tiệm cận, nhưng có lượng công việc và hằng số lớn hơn so với chỉ chạy một thân.
+
+### Câu 4
+
+Trong chuỗi else-if, vì sao chi phí đến nhánh thứ ba có thể gồm ba phép kiểm tra điều kiện?
+
+**Đáp án:** Vì để vào nhánh thứ ba, hai điều kiện đầu phải được đánh giá là sai, sau đó điều kiện thứ ba mới được đánh giá. Chi phí đường đi gồm cả ba lần kiểm tra và thân nhánh thứ ba.
+
+### Câu 5
+
+Một vòng lặp có \(n\) lần. Mỗi lần có hai câu lệnh if riêng biệt, mỗi thân có thể tốn \(O(n)\). Cận xấu nhất của toàn bộ vòng lặp là bao nhiêu?
+
+**Đáp án:** Nếu cả hai điều kiện có thể cùng đúng ở mọi lần lặp, mỗi vòng có thể tốn \(O(n)+O(n)=O(n)\); qua \(n\) vòng, tổng là \(O(n^2)\), chưa kể chi phí điều kiện nếu chúng tốn kém hơn.
+
+## Kết luận
+
+Khi phân tích nhánh, điều quan trọng là xác định chính xác những khối lệnh có thể cùng được thực hiện trong một lần chạy. Các khối tuần tự phải cộng chi phí; các thân trong if/else hoặc else-if là những lựa chọn loại trừ nhau, nên cận xấu nhất lấy chi phí của đường đi khả thi lớn nhất và cộng các điều kiện cần kiểm tra trên đường đó. Các câu lệnh if riêng biệt có thể cùng đúng, vì vậy phải tính tất cả thân được kích hoạt. Khi kết hợp nhánh với vòng lặp, lệnh thoát sớm và xác suất đường đi, ta cần đếm đúng công việc trên từng đường thực thi trước khi rút gọn bằng ký pháp tiệm cận.

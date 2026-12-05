@@ -1,302 +1,511 @@
 # Tính an toàn của đối tượng phần tử bên trong collection
 
-## 1. Collection giữ tham chiếu, không bọc mọi thao tác của phần tử
+## 1. Collection thread-safe không đồng nghĩa phần tử thread-safe
 
-Một collection đồng thời có thể bảo vệ việc thêm, tìm, lấy hoặc xóa phần tử theo hợp đồng của nó. Điều đó không tự biến mọi đối tượng được lưu bên trong thành đối tượng an toàn khi nhiều luồng cùng sửa.
+Một collection đồng thời như `ConcurrentHashMap`, `CopyOnWriteArrayList` hoặc `BlockingQueue` giúp nhiều luồng truy cập cấu trúc collection theo hợp đồng an toàn luồng của nó. Tuy nhiên, **đối tượng được lưu bên trong collection vẫn có thể mutable và không an toàn khi nhiều luồng cùng sửa**.
+
+Ví dụ, một `ConcurrentHashMap<String, UserProfile>` có thể bảo vệ việc thêm, thay thế hoặc lấy mapping theo khóa. Nó không tự đồng bộ các lời gọi `profile.setDisplayName(...)` trên cùng một object `UserProfile` sau khi lấy ra.
+
+Cần phân biệt hai lớp bảo đảm:
+
+- **An toàn cấu trúc collection:** thao tác trên map/list/queue được phối hợp để không làm hỏng cấu trúc nội bộ khi có truy cập đồng thời.
+- **An toàn của phần tử (element thread-safety):** các trường và hành vi bên trong object được chia sẻ có được bảo vệ khi nhiều luồng đọc/ghi hay không.
 
 Ví dụ:
 
 ```java
-ConcurrentHashMap<String, Counter> counters = new ConcurrentHashMap<>();
-counters.put("hits", new Counter());
-counters.get("hits").increment();
+final class UserProfile {
+    private final String userId;
+    private String displayName;
+    private int level;
+
+    UserProfile(String userId, String displayName, int level) {
+        this.userId = userId;
+        this.displayName = displayName;
+        this.level = level;
+    }
+
+    String getDisplayName() {
+        return displayName;
+    }
+
+    void setDisplayName(String displayName) {
+        this.displayName = displayName;
+    }
+}
+
+ConcurrentMap<String, UserProfile> profiles =
+        new ConcurrentHashMap<String, UserProfile>();
+
+UserProfile profile = profiles.get("user-1");
+
+// Map an toàn luồng không tự đồng bộ lời gọi này:
+profile.setDisplayName("An Nguyen");
 ```
 
-Đây là đoạn minh họa, giả định `Counter` là lớp ứng dụng đã được khai báo. Ba việc khác nhau đang diễn ra:
+Nếu một luồng khác đồng thời gọi `getDisplayName()` hoặc cập nhật cùng object, tính đúng đắn phụ thuộc vào cách `UserProfile` được thiết kế.
 
-1. Map lưu một ánh xạ từ `"hits"` đến tham chiếu `Counter`.
-2. `get` lấy tham chiếu đó theo cơ chế an toàn của map.
-3. `increment` chạy trên chính đối tượng `Counter`, theo cách mà lớp `Counter` được viết.
+**Quy tắc quan trọng:** kiểm tra riêng hợp đồng của collection và hợp đồng thread-safety của từng loại phần tử. Không suy ra rằng mọi object lấy từ concurrent collection đều an toàn để sửa đồng thời.
 
-Nếu `increment` chỉ là `value++` trên một trường thông thường, map không tự thêm khóa hay phép toán nguyên tử cho lệnh đó. Hai luồng có thể lấy cùng một tham chiếu an toàn rồi cùng sửa đối tượng không an toàn.
+## 2. Collection bảo vệ điều gì?
 
-Cần luôn xét ít nhất hai lớp:
+Mỗi implementation có hợp đồng riêng, nhưng concurrent collection thường bảo vệ các thao tác cấu trúc và cung cấp quy tắc phối hợp bộ nhớ khi phần tử được đưa vào hoặc lấy ra.
 
-```text
-collection: ai được thêm, tìm, thay hoặc xóa tham chiếu?
-                         ↓
-phần tử: ai được đọc/sửa trạng thái bên trong tham chiếu đó?
-```
+Ví dụ với `ConcurrentHashMap`:
 
-Khi giá trị là một collection khác, chẳng hạn `ConcurrentHashMap<String, ArrayList<String>>`, nguyên tắc này tiếp tục áp dụng xuống từng lớp, không dừng ở container ngoài cùng.
+- Nhiều luồng có thể gọi `get`, `put`, `remove` và các thao tác có điều kiện theo hợp đồng của map.
+- Mapping của một khóa được cập nhật bằng các thao tác nguyên tử phù hợp như `putIfAbsent`, `replace` hoặc `compute`.
+- Một lần lấy mapping sau khi luồng khác đưa giá trị vào có bảo đảm hiển thị các hành động khởi tạo xảy ra trước khi đưa giá trị vào map.
+- Map không tự khóa các phương thức của object value sau khi trả tham chiếu cho caller.
 
-## 2. Công bố an toàn có bảo đảm, nhưng có ranh giới thời gian
-
-Các collection trong `java.util.concurrent` có bảo đảm về hiển thị bộ nhớ. Theo [Memory Consistency Properties của `java.util.concurrent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html), hành động trong một luồng trước khi đưa đối tượng vào collection đồng thời có quan hệ xảy ra-trước (happens-before) với hành động sau khi một luồng khác truy cập hoặc lấy đối tượng đó từ collection.
-
-Có thể hình dung:
-
-```text
-luồng A: khởi tạo phần tử → đưa vào collection
-                                      ↓ bảo đảm trao đổi qua collection
-luồng B:                      lấy được phần tử → đọc dữ liệu đã chuẩn bị
-```
-
-Đây là cơ sở để chuẩn bị một thông điệp rồi gửi qua hàng đợi hoặc đưa một đối tượng đã khởi tạo vào map dùng chung.
-
-Nhưng nếu luồng A tiếp tục sửa đối tượng **sau** khi đã đưa vào collection, bảo đảm của lần đưa trước không tự bao phủ các lần sửa tương lai:
-
-```text
-luồng A: đưa phần tử vào collection → sửa trường x
-luồng B: lấy phần tử từ collection  → đọc trường x
-```
-
-Muốn đọc và sửa `x` đúng khi hai phía có thể chạy đồng thời, cần quy tắc bổ sung: bất biến, quyền sở hữu độc quyền, `volatile`, phép toán nguyên tử hoặc khóa phù hợp với yêu cầu. Chọn đúng cơ chế theo loại thao tác, không chỉ theo mong muốn “thấy được dữ liệu mới”.
-
-Không phải mọi `Collection` đều có bảo đảm đồng thời này. Một `ArrayList` thông thường bị chia sẻ và sửa không đồng bộ không được nâng cấp chỉ vì biến khai báo bằng kiểu `List`.
-
-## 3. Lỗi mất cập nhật vẫn xảy ra ở bên trong phần tử
-
-Giả sử phần tử có trường:
+Ví dụ với list đồng thời:
 
 ```java
-class Counter {
-    int value;
+List<UserProfile> profiles =
+        new CopyOnWriteArrayList<UserProfile>();
+
+profiles.add(new UserProfile("u-1", "An", 3));
+UserProfile first = profiles.get(0);
+first.setDisplayName("An Nguyen");
+```
+
+`CopyOnWriteArrayList` bảo vệ cấu trúc danh sách bằng cơ chế copy-on-write; iterator của nó quan sát snapshot cấu trúc tại thời điểm tạo. Nhưng `first` vẫn là tham chiếu đến object `UserProfile` có thể mutable. Sửa object đó không tạo ra một bản sao mới của phần tử và không được list tự đồng bộ.
+
+Tương tự, một `BlockingQueue<UserProfile>` bảo vệ thao tác bàn giao phần tử giữa producer và consumer; nó không biến các trường mutable của `UserProfile` thành atomic.
+
+## 3. Safe publication: công bố object đã khởi tạo
+
+Trước khi bàn đến việc nhiều luồng sửa một object, cần bảo đảm object được **công bố an toàn (safe publication)**. Luồng nhận phải nhìn thấy tham chiếu và trạng thái đã khởi tạo theo quy tắc Java Memory Model.
+
+Concurrent collections cung cấp quan hệ memory consistency cho việc chuyển giao phần tử. Chẳng hạn, với `ConcurrentMap`, hành động trong một luồng trước khi đặt object vào map happens-before hành động truy cập hoặc xóa mapping tương ứng ở luồng khác.
+
+Ví dụ:
+
+```java
+final class PublishedProfile {
+    private final String userId;
+    private final String displayName;
+
+    PublishedProfile(String userId, String displayName) {
+        this.userId = userId;
+        this.displayName = displayName;
+    }
+
+    String getUserId() {
+        return userId;
+    }
+
+    String getDisplayName() {
+        return displayName;
+    }
+}
+
+ConcurrentMap<String, PublishedProfile> profiles =
+        new ConcurrentHashMap<String, PublishedProfile>();
+
+PublishedProfile profile = new PublishedProfile("u-1", "An");
+profiles.put(profile.getUserId(), profile);
+
+// Luồng khác lấy mapping bằng profiles.get("u-1").
+```
+
+Các thao tác khởi tạo trước `put` được công bố cho luồng đọc lấy mapping tương ứng. Các trường `final` cũng giúp biểu diễn trạng thái khởi tạo không thay đổi.
+
+Tuy nhiên, safe publication chỉ bảo đảm trạng thái đã được thiết lập trước điểm công bố được nhìn thấy theo hợp đồng bộ nhớ. Nó **không tự bảo vệ các lần sửa object sau khi đã đưa vào collection**.
+
+## 4. Thiết kế phần tử bất biến là lựa chọn đơn giản nhất
+
+Nếu dữ liệu không cần thay đổi sau khi tạo, hãy ưu tiên object bất biến (immutable object). Object bất biến không cho phép sửa trạng thái sau constructor; nhiều luồng có thể đọc cùng instance mà không cần khóa cho từng getter.
+
+```java
+public final class ImmutableUserProfile {
+    private final String userId;
+    private final String displayName;
+    private final int level;
+
+    public ImmutableUserProfile(String userId, String displayName, int level) {
+        this.userId = userId;
+        this.displayName = displayName;
+        this.level = level;
+    }
+
+    public String getUserId() {
+        return userId;
+    }
+
+    public String getDisplayName() {
+        return displayName;
+    }
+
+    public int getLevel() {
+        return level;
+    }
 }
 ```
 
-Hai luồng đều muốn tăng `value` một lần. Nếu mỗi luồng đọc 0 rồi ghi lại 1, kết quả cuối là 1 thay vì 2. Collection vẫn có thể chứa đúng một `Counter` và không hề bị hỏng cấu trúc; lỗi nằm ở thao tác trên đối tượng dùng chung.
-
-Một tình huống tương tự với giá trị danh sách:
+Có thể lưu các instance bất biến trong `ConcurrentHashMap`:
 
 ```java
-ConcurrentHashMap<String, List<String>> groups = new ConcurrentHashMap<>();
-groups.computeIfAbsent("team", key -> new ArrayList<>()).add("member");
+ConcurrentMap<String, ImmutableUserProfile> profiles =
+        new ConcurrentHashMap<String, ImmutableUserProfile>();
+
+profiles.put("u-1", new ImmutableUserProfile("u-1", "An", 3));
 ```
 
-Đoạn minh họa cần các import Java phù hợp. `computeIfAbsent` bảo vệ việc quản lý ánh xạ của map. Sau khi nó trả danh sách, `.add` là thao tác của `ArrayList`. Hai luồng thêm vào cùng danh sách không được map tự điều phối.
-
-Vì vậy, khi đánh giá tính đúng, hãy lần theo tham chiếu đến nơi thực sự có thay đổi. Dừng ở tên `ConcurrentHashMap` chưa đủ để kết luận.
-
-## 4. Ví dụ Java 17+: map an toàn, phần tử chưa an toàn
-
-Lưu thành `ElementSafetyDemo.java`. Chương trình cố ý đặt hai luồng vào cùng một thứ tự đọc – ghi để thấy lỗi mất cập nhật, thay vì chạy một vòng đua rồi đoán một con số có thể thay đổi giữa các lần chạy.
+Khi cần thay đổi hồ sơ, tạo object mới rồi thay mapping bằng thao tác thích hợp:
 
 ```java
-import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
+ImmutableUserProfile oldProfile = profiles.get("u-1");
+ImmutableUserProfile newProfile =
+        new ImmutableUserProfile("u-1", "An Nguyen", 4);
+
+if (oldProfile != null) {
+    profiles.replace("u-1", oldProfile, newProfile);
+}
+```
+
+Overload ba tham số giúp chỉ thay thế nếu mapping vẫn chứa object cũ theo quy tắc equality. Nếu nhiều luồng cùng cập nhật, caller cần kiểm tra kết quả boolean và có chiến lược thử lại hoặc báo xung đột phù hợp.
+
+**Bất biến phải là bất biến sâu:** nếu object giữ một list mutable rồi trả trực tiếp list đó qua getter, trạng thái vẫn có thể bị sửa từ bên ngoài. Cần dùng phần tử bất biến, defensive copy hoặc collection không cho sửa với quyền sở hữu được kiểm soát.
+
+## 5. Nếu phần tử mutable, đồng bộ ngay bên trong object
+
+Có trường hợp object cần thay đổi sau khi đưa vào collection. Khi đó, hãy làm cho chính object chịu trách nhiệm bảo vệ trạng thái của nó.
+
+Một cách là dùng phương thức `synchronized`:
+
+```java
+public final class AccountSnapshot {
+    private long balance;
+
+    public AccountSnapshot(long initialBalance) {
+        this.balance = initialBalance;
+    }
+
+    public synchronized long getBalance() {
+        return balance;
+    }
+
+    public synchronized void deposit(long amount) {
+        if (amount < 0) {
+            throw new IllegalArgumentException("amount must be >= 0");
+        }
+        balance += amount;
+    }
+
+    public synchronized boolean withdraw(long amount) {
+        if (amount < 0 || balance < amount) {
+            return false;
+        }
+        balance -= amount;
+        return true;
+    }
+}
+```
+
+Khi object được lưu trong concurrent collection, nhiều luồng có thể lấy cùng tham chiếu:
+
+```java
+ConcurrentMap<String, AccountSnapshot> accounts =
+        new ConcurrentHashMap<String, AccountSnapshot>();
+
+accounts.put("account-1", new AccountSnapshot(1000));
+
+// Các luồng lấy cùng object và gọi phương thức đồng bộ của nó.
+AccountSnapshot account = accounts.get("account-1");
+account.deposit(100);
+```
+
+Monitor của object bảo vệ các thao tác trên `balance`. Điều này tách biệt với cơ chế bảo vệ mapping của map.
+
+Các nguyên tắc:
+
+- Mọi đường đọc/ghi liên quan đến invariant phải dùng cùng cơ chế đồng bộ.
+- Không để một getter đọc trường mutable trực tiếp trong khi setter ghi qua synchronized method.
+- Giữ vùng synchronized đủ nhỏ; tránh gọi callback hoặc thực hiện I/O lâu khi đang giữ khóa.
+- Nếu một nghiệp vụ cập nhật nhiều object, khóa từng object riêng lẻ chưa chắc bảo vệ được invariant toàn cục.
+
+## 6. Dùng atomic field cho trạng thái đơn giản
+
+Với bộ đếm hoặc một giá trị đơn lẻ cần cập nhật nguyên tử, có thể dùng các lớp trong `java.util.concurrent.atomic` như `AtomicInteger`, `AtomicLong` hoặc `AtomicReference`.
+
+Ví dụ:
+
+```java
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class ElementSafetyDemo {
-    static final class MutableCounter {
-        int value;
+public final class RequestStats {
+    private final AtomicInteger requestCount = new AtomicInteger();
+
+    public int recordRequest() {
+        return requestCount.incrementAndGet();
     }
 
-    private static void runPair(ExecutorService pool, Callable<Void> action)
-            throws Exception {
-        Future<Void> first = pool.submit(action);
-        Future<Void> second = pool.submit(action);
-        try {
-            first.get(5, TimeUnit.SECONDS);
-            second.get(5, TimeUnit.SECONDS);
-        } finally {
-            first.cancel(true);
-            second.cancel(true);
-        }
-    }
-
-    public static void main(String[] args) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        ConcurrentHashMap<String, MutableCounter> unsafeValues =
-                new ConcurrentHashMap<>();
-        unsafeValues.put("hits", new MutableCounter());
-        ConcurrentHashMap<String, AtomicInteger> safeValues =
-                new ConcurrentHashMap<>();
-        safeValues.put("hits", new AtomicInteger());
-
-        try {
-            CyclicBarrier bothRead = new CyclicBarrier(2);
-            runPair(pool, () -> {
-                MutableCounter counter = unsafeValues.get("hits");
-                int observed = counter.value;
-                bothRead.await(5, TimeUnit.SECONDS);
-                counter.value = observed + 1;
-                return null;
-            });
-            System.out.println("plain field after two increments: "
-                    + unsafeValues.get("hits").value);
-
-            runPair(pool, () -> {
-                safeValues.get("hits").incrementAndGet();
-                return null;
-            });
-            System.out.println("atomic field after two increments: "
-                    + safeValues.get("hits").get());
-        } finally {
-            pool.shutdownNow();
-            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("workers did not terminate");
-            }
-        }
+    public int getRequestCount() {
+        return requestCount.get();
     }
 }
 ```
 
-Biên dịch và chạy:
-
-```shell
-javac --release 17 ElementSafetyDemo.java
-java ElementSafetyDemo
-```
-
-Stdout khi các tác vụ hoàn tất trong thời hạn minh họa:
-
-```text
-plain field after two increments: 1
-atomic field after two increments: 2
-```
-
-Vì sao dòng đầu có giá trị xác định trong ví dụ này?
-
-1. Cả hai luồng đọc trường trước khi tới `bothRead.await`.
-2. Không luồng nào được vượt qua điểm hẹn trước khi cả hai đã đến, nên cả hai đều đã đọc giá trị ban đầu là 0 trước các lần ghi.
-3. Mỗi luồng ghi lại `0 + 1`, nên hai lần tăng theo ý định chỉ để lại giá trị 1.
-4. Luồng chính chờ kết quả của cả hai tác vụ bằng `Future.get()` trước khi in.
-
-Điểm hẹn chỉ giúp tái hiện một cách xen kẽ có lỗi; nó không biến chuỗi đọc – ghi thành phép tăng nguyên tử. Phần mã ghi trường thông thường là minh họa lỗi, không phải mẫu nên dùng trong ứng dụng.
-
-Ở phần sau, `AtomicInteger.incrementAndGet()` cung cấp phép tăng nguyên tử của chính giá trị đó, như mô tả trong [Java SE `AtomicInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html). Cả hai map đều an toàn ở cấp cấu trúc; kết quả khác nhau vì phần tử có cơ chế khác nhau.
-
-## 5. Bốn cách thiết kế trạng thái phần tử
-
-### Cách 1: dùng phần tử bất biến
-
-Nếu phần tử không thay đổi sau khi tạo và không giữ trạng thái có thể sửa bị lộ ra ngoài, nhiều luồng có thể đọc nó mà không phải phối hợp các lần ghi vào chính đối tượng đó.
+Đưa object thống kê vào map:
 
 ```java
-record UserView(String id, String displayName) {}
+ConcurrentMap<String, RequestStats> stats =
+        new ConcurrentHashMap<String, RequestStats>();
+
+stats.putIfAbsent("service-A", new RequestStats());
+
+RequestStats serviceStats = stats.get("service-A");
+serviceStats.recordRequest();
 ```
 
-Với các trường `String` trong ví dụ này, không có danh sách hoặc mảng có thể sửa bị chia sẻ qua record. Khi muốn đổi tên, tạo `UserView` mới rồi cập nhật tham chiếu theo cơ chế phù hợp.
+Nếu nhiều luồng lấy cùng `RequestStats`, `incrementAndGet()` cập nhật bộ đếm nguyên tử.
 
-Không dùng từ khóa `final` hoặc `record` như bằng chứng tự động về bất biến sâu. `final List<Item>` chỉ làm tham chiếu không bị gán lại; danh sách hoặc `Item` bên trong vẫn có thể sửa nếu thiết kế cho phép.
+Nhưng atomic field không tự làm toàn bộ object thread-safe. Nếu object có nhiều trường phải thay đổi cùng nhau, một `AtomicInteger` chỉ bảo vệ phép toán trên chính số nguyên đó; nó không tạo transaction giữa các trường.
 
-Ví dụ sao chép danh sách để chặn thay đổi cấu trúc từ bên ngoài:
+Ví dụ, nếu cần giữ invariant `available + reserved = total`, cập nhật hai `AtomicInteger` riêng rẽ vẫn có thể để luồng đọc quan sát trạng thái trung gian. Dùng một lock chung, một trạng thái bất biến được thay bằng `AtomicReference`, hoặc một thiết kế nguyên tử phù hợp với toàn bộ invariant.
+
+## 7. ConcurrentHashMap không đồng bộ phương thức của value
+
+Một lỗi thường gặp là cho rằng vì map thread-safe nên object value cũng được khóa khi truy cập thông qua map.
 
 ```java
-record Batch(java.util.List<String> names) {
-    Batch {
-        names = java.util.List.copyOf(names);
+ConcurrentMap<String, List<String>> tags =
+        new ConcurrentHashMap<String, List<String>>();
+
+tags.put("u-1", new ArrayList<String>());
+
+// Hai luồng cùng lấy đúng một ArrayList:
+List<String> userTags = tags.get("u-1");
+userTags.add("java");
+```
+
+`ConcurrentHashMap.get` an toàn; nhưng `ArrayList.add` không được bảo vệ khi nhiều luồng sửa cùng list. Có thể xảy ra race condition, mất cập nhật hoặc quan sát trạng thái không nhất quán.
+
+Các cách giải quyết tùy nhu cầu:
+
+1. Dùng collection đồng thời bên trong map, ví dụ `CopyOnWriteArrayList` khi số lần đọc nhiều và cập nhật ít.
+2. Bọc list bằng `Collections.synchronizedList` và tuân thủ quy tắc khóa khi duyệt.
+3. Lưu value bất biến; khi cập nhật, tạo bản sao mới rồi thay mapping có điều kiện.
+4. Đặt một lock riêng cho từng value hoặc cho nhóm trạng thái cần phối hợp.
+
+Ví dụ dùng collection bên trong cũng an toàn luồng:
+
+```java
+ConcurrentMap<String, List<String>> tags =
+        new ConcurrentHashMap<String, List<String>>();
+
+tags.putIfAbsent(
+        "u-1",
+        new CopyOnWriteArrayList<String>()
+);
+
+List<String> userTags = tags.get("u-1");
+userTags.add("java");
+```
+
+Ở đây cả map và list đều có cơ chế phối hợp riêng. Tuy nhiên, `CopyOnWriteArrayList` phù hợp khi đọc nhiều, ghi ít; mỗi lần sửa cấu trúc tạo bản sao mảng mới, nên không phù hợp với danh sách cập nhật liên tục hoặc rất lớn.
+
+## 8. Collection lồng nhau cần bảo vệ từng tầng
+
+Một cấu trúc như `ConcurrentMap<String, List<Order>>` có ít nhất hai tầng trạng thái:
+
+- Map ngoài: ánh xạ customer ID đến list.
+- List trong: tập các order của một customer.
+
+ConcurrentMap chỉ bảo vệ tầng mapping. Nó không làm list bên trong thread-safe. Ngược lại, dùng list đồng bộ cũng không tự bảo vệ việc thay thế mapping ngoài.
+
+Ví dụ thiết kế bằng synchronized list:
+
+```java
+ConcurrentMap<String, List<String>> labels =
+        new ConcurrentHashMap<String, List<String>>();
+
+List<String> candidate =
+        Collections.synchronizedList(new ArrayList<String>());
+
+List<String> existing = labels.putIfAbsent("customer-1", candidate);
+List<String> actual = existing == null ? candidate : existing;
+
+actual.add("priority");
+```
+
+Cách này bảo vệ các thao tác đơn lẻ của list thông qua wrapper. Khi duyệt, vẫn phải đồng bộ trên chính list:
+
+```java
+synchronized (actual) {
+    for (String label : actual) {
+        System.out.println(label);
     }
 }
 ```
 
-`List.copyOf` tạo danh sách không cho thêm, xóa hoặc thay phần tử. Nhưng nếu phần tử là một đối tượng có thể sửa, nó không tự sao chép sâu đối tượng ấy. [Hợp đồng `List` về các danh sách không thể sửa](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html) nêu rõ dữ liệu có thể trông như thay đổi nếu chính các phần tử có thể sửa.
+Không duyệt một synchronized collection mà bỏ qua khóa ngoài theo hướng dẫn của API. Iterator không tự giữ khóa cho toàn bộ vòng lặp.
 
-### Cách 2: bản thân phần tử có cơ chế đồng thời
+Một lựa chọn khác là dùng collection đồng thời ở tầng trong nếu semantics phù hợp, hoặc tránh chia sẻ list mutable bằng cách lưu immutable snapshot.
 
-`AtomicInteger` phù hợp cho phép tăng một giá trị đơn. Một lớp tự quản lý khóa cũng có thể bảo vệ một nhóm trường:
+## 9. Snapshot của collection không phải snapshot sâu của phần tử
+
+Một số collection tạo snapshot cấu trúc. Ví dụ iterator của `CopyOnWriteArrayList` giữ một mảng tham chiếu được chụp tại thời điểm iterator được tạo.
 
 ```java
-final class SafeCounter {
-    private int value;
+CopyOnWriteArrayList<UserProfile> profiles =
+        new CopyOnWriteArrayList<UserProfile>();
 
-    synchronized void increment() {
-        value++;
+UserProfile profile = new UserProfile("u-1", "An", 3);
+profiles.add(profile);
+
+Iterator<UserProfile> iterator = profiles.iterator();
+```
+
+Iterator không phản ánh các lần thêm/xóa cấu trúc xảy ra sau khi được tạo. Nhưng nó vẫn chứa **tham chiếu đến chính object UserProfile**. Nếu object mutable và bị sửa, iterator có thể đọc cùng object đã thay đổi.
+
+Tương tự, `new ArrayList<>(source)` tạo bản sao cấu trúc nông: danh sách mới giữ các tham chiếu phần tử cũ. Nó không clone từng phần tử.
+
+Muốn snapshot sâu, phải xác định cách sao chép từng loại phần tử và các object lồng bên trong. Không có thao tác copy collection tổng quát nào tự biết cách sao chép đúng đồ thị object nghiệp vụ.
+
+## 10. Unmodifiable view cũng không làm phần tử bất biến
+
+`Collections.unmodifiableList(source)` chặn caller thay đổi cấu trúc thông qua view. Nó không biến source thành immutable và cũng không đóng băng các object phần tử.
+
+```java
+List<UserProfile> source = new ArrayList<UserProfile>();
+UserProfile profile = new UserProfile("u-1", "An", 3);
+source.add(profile);
+
+List<UserProfile> readOnly =
+        Collections.unmodifiableList(source);
+
+// Không thể readOnly.add(...), nhưng vẫn có thể:
+profile.setDisplayName("An Nguyen");
+```
+
+Người giữ tham chiếu `profile` vẫn có thể sửa object. Nếu getter của phần tử không đồng bộ, người đọc qua `readOnly` vẫn có thể gặp vấn đề visibility hoặc race.
+
+Nếu cần công khai dữ liệu chỉ đọc:
+
+- Không để lộ alias mutable của collection nguồn.
+- Tạo defensive copy cấu trúc nếu cần snapshot.
+- Dùng object phần tử bất biến hoặc trả về DTO/value immutable.
+- Nếu phần tử phải mutable, cung cấp API cập nhật được đồng bộ thay vì trả trực tiếp object cho caller.
+
+## 11. Dùng ConcurrentMap để thay thế object bất biến theo phiên bản
+
+Một mẫu thường dễ kiểm soát là giữ value bất biến và thay toàn bộ mapping khi có phiên bản mới. Thao tác conditional replace giúp tránh ghi đè một cập nhật mới hơn.
+
+```java
+final class ProfileVersion {
+    final String name;
+    final long version;
+
+    ProfileVersion(String name, long version) {
+        this.name = name;
+        this.version = version;
     }
+}
 
-    synchronized int get() {
-        return value;
+ConcurrentMap<String, ProfileVersion> profiles =
+        new ConcurrentHashMap<String, ProfileVersion>();
+
+ProfileVersion oldValue = profiles.get("u-1");
+
+if (oldValue != null) {
+    ProfileVersion newValue = new ProfileVersion(
+            "An Nguyen",
+            oldValue.version + 1
+    );
+
+    boolean updated =
+            profiles.replace("u-1", oldValue, newValue);
+
+    if (!updated) {
+        // Một luồng khác đã thay mapping; cần đọc lại hoặc xử lý conflict.
     }
 }
 ```
 
-Đọc và ghi đều lấy cùng monitor của đối tượng. Trường được giữ riêng để bên khác không sửa trực tiếp và bỏ qua giao thức.
+Trong ví dụ, `ProfileVersion` là immutable về mặt thiết kế nếu chỉ giữ các trường immutable. Việc thay thế mapping là nguyên tử theo hợp đồng map; caller không sửa object cũ mà tạo phiên bản mới.
 
-Nếu cần bảo vệ quan hệ giữa nhiều trường, phải dùng một thao tác chung cho cả quan hệ đó. Hai trường `AtomicInteger` độc lập không tự làm việc cập nhật cả hai thành một giao dịch. Tương tự, kiểm tra `counter.get() < limit` rồi tăng bằng một lời gọi khác vẫn có khoảng đua; cần một hành động kiểm tra – cập nhật đúng yêu cầu.
+Nếu nhiều luồng cập nhật liên tục, có thể cần vòng lặp compare-and-set có giới hạn, xử lý conflict hoặc API `compute` trên Java 8+. Không retry vô hạn khi tải cao.
 
-### Cách 3: thay cả giá trị bằng một phiên bản mới
+## 12. Khóa object và khóa collection là hai phạm vi khác nhau
 
-Có thể giữ các giá trị bất biến rồi cập nhật qua phương thức nguyên tử theo khóa của map:
+Một collection có thể dùng cơ chế nội bộ để bảo vệ cấu trúc của nó; object phần tử có thể dùng monitor hoặc lock riêng. Hai khóa này không tự thay thế nhau.
+
+Ví dụ:
 
 ```java
-record Stock(int available, int reserved) {}
-ConcurrentHashMap<String, Stock> stocks = new ConcurrentHashMap<>();
-stocks.put("book", new Stock(10, 0));
-stocks.computeIfPresent("book", (key, old) ->
-        old.available() > 0
-                ? new Stock(old.available() - 1, old.reserved() + 1)
-                : old);
+ConcurrentMap<String, Account> accounts =
+        new ConcurrentHashMap<String, Account>();
+
+Account account = accounts.get("a-1");
+
+synchronized (account) {
+    account.applyMonthlyFee();
+}
 ```
 
-Đây là đoạn minh họa để đặt trong chương trình Java thích hợp. Hai số được giữ trong cùng một đối tượng bất biến; người đọc lấy một `Stock` rồi đọc hai trường từ chính phiên bản đó. Hàm tính tạo phiên bản mới thay vì sửa phiên bản mà người đọc khác đang giữ.
+Khối synchronized trên bảo vệ trạng thái mà `Account` quy ước dùng cùng monitor. Nó không khóa mapping trong map và cũng không ngăn luồng khác thay thế mapping của khóa `a-1`.
 
-Mọi nơi cập nhật vẫn phải tuân theo quy tắc nghiệp vụ; một `put` tùy tiện có thể ghi đè trạng thái. Bảo đảm theo một khóa cũng chưa bao phủ chuyển dữ liệu qua nhiều khóa hoặc tài nguyên bên ngoài.
+Ngược lại, thao tác `accounts.replace(...)` không tự khóa các trường bên trong object cũ hoặc object mới.
 
-### Cách 4: chuyển quyền sở hữu qua hàng đợi
+Cần tránh thiết kế mà một luồng khóa collection rồi khóa phần tử, trong khi luồng khác khóa phần tử rồi khóa collection; thứ tự khóa ngược nhau có thể gây deadlock. Xác định thứ tự khóa nhất quán và giữ vùng khóa ngắn.
 
-Một đối tượng có thể được sửa an toàn mà không cần nhiều khóa nếu tại mỗi giai đoạn chỉ một bên được quyền sửa nó.
+## 13. Chọn chiến lược theo loại phần tử
 
-```text
-bên sản xuất chuẩn bị đối tượng
-        ↓ đưa vào hàng đợi
-bên sản xuất ngừng sử dụng để sửa
-        ↓ bên tiêu thụ lấy được
-bên tiêu thụ trở thành bên chịu trách nhiệm sửa tiếp
-```
+| Đặc điểm phần tử | Chiến lược nên cân nhắc | Giới hạn cần nhớ |
+| --- | --- | --- |
+| Dữ liệu chỉ đọc sau khi tạo | Immutable object + safe publication | Phải bảo đảm bất biến sâu |
+| Trạng thái đơn giản như counter | AtomicInteger/AtomicLong | Chỉ bảo vệ biến atomic, không bảo vệ invariant nhiều trường |
+| Nhiều trường cập nhật cùng nhau | synchronized hoặc Lock bên trong object | Mọi đường truy cập phải tuân thủ cùng khóa |
+| Value thay đổi theo phiên bản | Immutable value + conditional replace | Caller phải xử lý conflict khi replace thất bại |
+| Map chứa list cập nhật thường xuyên | Concurrent collection ở tầng trong hoặc lock riêng | Bảo vệ cả map ngoài và list trong |
+| Đọc rất nhiều, cập nhật list ít | CopyOnWriteArrayList | Chi phí copy mỗi lần sửa |
+| Chỉ cần snapshot cấu trúc | Defensive copy hoặc snapshot iterator phù hợp | Phần tử mutable vẫn được chia sẻ |
+| Cần nhiều object thay đổi như một giao dịch | Lock chung hoặc transaction ở tầng persistence | Atomic map operation không phải transaction nhiều object |
 
-Đây là giao thức của ứng dụng. Hàng đợi chỉ chuyển tham chiếu, không buộc bên sản xuất quên tham chiếu đã giữ. Nếu bên sản xuất tiếp tục sửa, hoặc đưa cùng một đối tượng vào hàng nhiều lần cho nhiều bên tiêu thụ, quyền sở hữu độc quyền có thể không còn.
+Không có một wrapper nào tự động biến mọi đồ thị object thành thread-safe. Chọn cách bảo vệ theo quyền sở hữu, tần suất đọc/ghi, invariant và thời gian sống của phần tử.
 
-Khi gửi tiếp sang giai đoạn khác, phải xác định rõ lúc nào bên hiện tại ngừng sửa. Nếu cần nhiều bên cùng đọc đồng thời, ưu tiên trạng thái bất biến hoặc bản sao phù hợp thay vì một đối tượng đang bị sửa không kiểm soát.
+## 14. Những lỗi thường gặp
 
-## 6. Những cách sửa chưa đủ
+| Sai lầm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Nghĩ ConcurrentHashMap làm value thread-safe | Nhiều luồng sửa cùng object value có thể race | Thiết kế value immutable hoặc đồng bộ bên trong |
+| Nghĩ CopyOnWriteArrayList sao chép sâu phần tử | Iterator snapshot vẫn giữ cùng object references | Phân biệt snapshot cấu trúc và snapshot sâu |
+| Đưa ArrayList vào ConcurrentHashMap rồi cập nhật đồng thời | List bên trong không được bảo vệ | Dùng list đồng bộ/concurrent hoặc immutable snapshot |
+| Dùng AtomicInteger và cho rằng cả object an toàn | Các trường khác vẫn có thể race; invariant nhiều trường không nguyên tử | Dùng lock chung hoặc atomic state phù hợp |
+| Công bố object trước khi constructor hoàn tất | Luồng khác có thể quan sát trạng thái chưa khởi tạo | Không để this escape; công bố sau constructor |
+| Dùng unmodifiable view như bằng chứng bất biến | Alias khác vẫn sửa collection và phần tử vẫn mutable | Quản lý ownership, copy và immutable element |
+| Duyệt synchronized list mà không khóa list | Iterator có thể cạnh tranh với thao tác sửa | Đồng bộ trên chính wrapper trong suốt vòng lặp |
+| Chỉ khóa thao tác cập nhật nhưng đọc trường ngoài khóa | Reader có thể không thấy cập nhật theo quy tắc bộ nhớ | Mọi đường đọc/ghi phải dùng cùng cơ chế |
+| Thay object value rồi sửa object cũ như thể map đã cập nhật | Caller khác có thể vẫn giữ tham chiếu cũ | Dùng immutable version và xác định rõ ownership |
+| Khóa map và phần tử theo thứ tự không nhất quán | Có nguy cơ deadlock | Quy định thứ tự khóa toàn hệ thống |
+| Nghĩ put vào queue nghĩa là xử lý đã xong | Queue chỉ bàn giao object; consumer có thể lỗi sau đó | Dùng acknowledgement/Future/trạng thái nghiệp vụ |
 
-| Cách làm | Vì sao chưa giải quyết toàn bộ vấn đề |
-| --- | --- |
-| Đổi trường thành `volatile int` rồi giữ `value++` | `volatile` hỗ trợ hiển thị bộ nhớ nhưng phép đọc – cộng – ghi vẫn không thành một phép tăng nguyên tử |
-| Giữ `final Counter counter` | Tham chiếu cố định, trạng thái bên trong `counter` vẫn có thể sửa |
-| Bọc đối tượng trong record nhưng chứa danh sách có thể sửa | Record không tự sao chép hoặc đóng băng toàn bộ đối tượng con |
-| Gọi lại `map.get(key)` trước mỗi lần sửa | Lấy tham chiếu an toàn không tự đồng bộ các trường của phần tử |
-| `synchronized (collection)` ở một chỗ | Chỉ điều phối các bên cũng lấy đúng khóa ấy; người sửa trực tiếp phần tử có thể không tham gia |
-| Tạo một đối tượng khóa mới trong mỗi lần gọi | Các lần gọi không tranh chấp cùng khóa nên không loại trừ nhau |
-| Ngủ một khoảng trước khi đọc | Thời gian chờ không tạo giao thức đúng về bộ nhớ hoặc nguyên tử |
+## 15. Bài tập thực hành
 
-Khi một cơ chế giải quyết được một lớp yêu cầu, hãy ghi rõ lớp đó. Ví dụ một cờ dừng `volatile` có thể phù hợp cho việc công bố một trạng thái đơn giản, nhưng không tự bảo vệ toàn bộ quan hệ giữa nhiều trường của công việc.
+**Bài tập 1 — Phân biệt hai lớp an toàn.** Tạo `ConcurrentHashMap<String, ArrayList<String>>`. Cho hai luồng cùng lấy list theo một khóa rồi thêm phần tử. Quan sát vấn đề và giải thích vì sao map an toàn nhưng list không an toàn.
 
-## 7. Vòng đời phần tử cũng là một phần của tính đúng
+**Bài tập 2 — Immutable element.** Thiết kế `UserProfile` chỉ có trường final. Khi cập nhật tên, tạo object mới và dùng `replace(key, oldValue, newValue)`. Cho hai luồng cùng cập nhật và xử lý trường hợp một replace thất bại.
 
-Nếu luồng A lấy một phần tử từ map, sau đó luồng B xóa hoặc thay ánh xạ, A vẫn có thể giữ và sửa đối tượng cũ. Xóa ánh xạ không thu hồi mọi tham chiếu đã được phát ra.
+**Bài tập 3 — Mutable element với synchronized.** Viết `Account` có balance và các phương thức deposit/withdraw đồng bộ. Lưu nhiều account trong ConcurrentHashMap rồi cho nhiều luồng thao tác cùng account. Kiểm tra invariant balance không âm.
 
-Ví dụ một bộ đếm nguyên tử có thể hoàn toàn an toàn bên trong, nhưng một lần tăng xảy ra trên bộ đếm đã bị thay khỏi map. Người đọc map mới không thấy lần tăng đó. Đây là lỗi phối hợp vòng đời, không phải lỗi của `AtomicInteger`.
+**Bài tập 4 — Atomic field.** Tạo `RequestStats` có `AtomicLong` đếm request. Chia sẻ object trong ConcurrentHashMap và tăng counter từ nhiều luồng. Bổ sung một trường khác để thấy atomic counter không bảo vệ invariant giữa hai trường.
 
-Tương tự, gỡ một bên nhận sự kiện khỏi danh sách không tự hủy callback đã bắt đầu hoặc nằm trong một phiên bản danh sách đang được duyệt. Nếu nghiệp vụ yêu cầu ngừng tuyệt đối sau khi gỡ, cần quy tắc phối hợp với những bên đã giữ tham chiếu.
+**Bài tập 5 — Collection lồng nhau.** So sánh map chứa ArrayList, synchronizedList và CopyOnWriteArrayList. Kiểm thử thêm/xóa/duyệt đồng thời, đồng thời đánh giá chi phí ghi của từng cách.
 
-Với khóa của map hoặc phần tử của tập hợp dựa trên băm, còn phải giữ ổn định các trường tham gia `equals`/`hashCode` trong lúc nó được dùng làm khóa. Sửa những trường đó có thể khiến tra cứu không còn tìm đúng đối tượng theo kỳ vọng, dù cấu trúc collection vẫn an toàn khi có nhiều luồng.
+**Bài tập 6 — Snapshot nông và sâu.** Tạo list chứa các object mutable, sao chép bằng `new ArrayList<>(source)`, rồi sửa object qua tham chiếu gốc. Quan sát bản sao vẫn thấy object thay đổi. Thiết kế một phép copy từng phần tử để tạo snapshot sâu phù hợp miền dữ liệu.
 
-## 8. Ảnh chụp collection không đồng nghĩa ảnh chụp trạng thái mọi phần tử
+**Bài tập 7 — Publication.** Tạo một object có trường final và mutable, công bố qua ConcurrentHashMap. Phân biệt các thao tác trước `put` với các lần sửa sau `put`; xác định thao tác nào được bảo đảm hiển thị và thao tác nào cần đồng bộ riêng.
 
-Một iterator có thể giữ ổn định tập tham chiếu theo hợp đồng snapshot, nhưng các đối tượng được tham chiếu vẫn có thể bị sửa. Bản sao nông sang collection mới cũng giữ chung phần tử.
+## 16. Ghi nhớ
 
-Nếu cần báo cáo nhất quán của nhiều trường, nhiều phần tử hoặc nhiều khóa, hãy xác định chính xác phạm vi ảnh chụp. Lựa chọn có thể là sao chép dữ liệu dưới khóa phù hợp, lưu toàn bộ trạng thái liên quan dưới dạng bất biến, hoặc dùng phiên bản/giao dịch ở lớp quản lý.
+- Concurrent collection bảo vệ **cấu trúc và thao tác collection theo hợp đồng**, không tự làm các object được lưu bên trong thread-safe.
+- Safe publication qua ConcurrentMap/BlockingQueue giúp luồng nhận nhìn thấy trạng thái được khởi tạo trước khi bàn giao; nó không đồng bộ mọi lần sửa sau đó.
+- Ưu tiên phần tử immutable và công bố an toàn. Khi cần cập nhật, tạo phiên bản mới rồi thay mapping có điều kiện.
+- Nếu phần tử mutable, đồng bộ bên trong object bằng monitor/Lock hoặc dùng atomic field đúng phạm vi; mọi đường đọc/ghi liên quan phải tuân thủ cùng cơ chế.
+- Collection lồng nhau cần bảo vệ từng tầng: map ngoài an toàn không làm list bên trong an toàn.
+- Snapshot iterator, defensive copy và unmodifiable view thường chỉ bảo vệ cấu trúc; các phần tử mutable vẫn có thể được chia sẻ.
+- Atomic field không tạo transaction nhiều trường; thao tác nguyên tử trên một mapping không bảo vệ invariant qua nhiều object.
+- Thiết kế quyền sở hữu, vòng đời và giao thức cập nhật rõ ràng; đừng dựa vào tên “concurrent” của collection để suy ra tính bất biến của toàn bộ object graph.
 
-Không tự cho rằng “không ném `ConcurrentModificationException`” hoặc “đã sao chép sang list mới” chứng minh toàn bộ số liệu tồn tại đồng thời trong một trạng thái chung. An toàn khi duyệt cấu trúc và tính nhất quán nghiệp vụ là hai yêu cầu riêng.
-
-## 9. Câu hỏi cần trả lời khi thiết kế
-
-Với mỗi loại phần tử được chia sẻ, hãy xác định:
-
-1. Phần tử có bất biến thật sự không, gồm cả đối tượng con và dữ liệu lộ ra qua getter?
-2. Những luồng nào có thể giữ cùng tham chiếu, kể cả sau khi nó bị xóa khỏi collection?
-3. Cơ chế nào bảo đảm nhìn thấy thay đổi, và cơ chế nào bảo đảm kiểm tra – cập nhật nguyên tử?
-4. Có quan hệ giữa nhiều trường hoặc nhiều đối tượng cần được giữ đúng cùng nhau không?
-5. Khi chuyển qua hàng đợi, bên cũ đã ngừng sửa hay vẫn giữ quyền sửa?
-6. Khi thay hoặc xóa ánh xạ, xử lý thế nào với các thao tác đang dùng phiên bản cũ?
-
-Tự kiểm tra: đặt `ArrayList` vào `ConcurrentHashMap` có làm `ArrayList.add` an toàn khi nhiều luồng cùng chạy không? Đặt một đối tượng có trường `volatile` vào hàng đợi có làm mọi phương thức của nó nguyên tử không? Tạo record chứa mảng có làm nội dung mảng bất biến không?
-
-Cả ba câu đều cần trả lời “không tự động”. Phải nhìn vào thao tác thực tế, quyền sửa và cơ chế phối hợp của chính đối tượng phần tử.

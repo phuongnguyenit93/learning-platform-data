@@ -1,406 +1,563 @@
 # Vòng đời ScheduledThreadPoolExecutor khi ứng dụng dừng
 
-## 1. Dừng ứng dụng không chỉ là ngừng đặt lịch mới
+## 1. Vì sao shutdown của scheduler cần chính sách riêng?
 
-Một scheduler đang có:
+`ScheduledThreadPoolExecutor` thực thi các tác vụ một lần sau một khoảng trễ hoặc lặp lại theo chu kỳ. Vì task có thể nằm trong hàng đợi và chỉ đến hạn sau vài giây, vài phút hoặc lâu hơn, việc dừng scheduler cần trả lời những câu hỏi mà một thread pool thông thường không có:
 
-- Một lần làm mới dữ liệu đang chạy.
-- Một thông báo sẽ chạy sau một ngày.
-- Một lịch thăm dò định kỳ.
+- Khi gọi `shutdown()`, một task đã được lên lịch nhưng chưa đến hạn có còn chạy không?
+- Một tác vụ định kỳ đang chạy có được chạy tiếp ở chu kỳ sau không?
+- `awaitTermination()` có thể phải chờ đến khi một task trễ nhiều giờ hoàn tất không?
+- Khi gọi `shutdownNow()`, task đang chạy và task còn chờ được xử lý thế nào?
+- Nếu task bị hủy, entry của nó có còn chiếm chỗ trong queue không?
+- Khi ứng dụng dừng, thứ tự đóng scheduler, executor downstream và tài nguyên I/O nên ra sao?
 
-Khi ứng dụng dừng, ba nhóm này không nhất thiết có cùng chính sách. Có thể cần cho phần đang chạy hoàn tất, hủy thông báo xa và ngừng mọi lượt thăm dò tiếp theo.
+Nếu không định nghĩa chính sách rõ, ứng dụng có thể chờ shutdown quá lâu vì task trễ vẫn được giữ lại, hoặc ngược lại bỏ mất những công việc cần hoàn tất. Tác vụ định kỳ cũng có thể tiếp tục chạy ngoài dự kiến nếu chính sách shutdown được cấu hình sai.
 
-Nếu chỉ gọi shutdown rồi coi đã dọn xong, ứng dụng có thể tiếp tục chờ một lịch rất xa hoặc đóng nguồn dữ liệu khi tác vụ vẫn đang sử dụng.
+`ScheduledThreadPoolExecutor` là API chuẩn thuộc `java.util.concurrent`, có từ Java 5 và vẫn áp dụng trong Java hiện đại. Bài này tập trung vào vòng đời, chính sách shutdown và cách phối hợp scheduler với lifecycle của ứng dụng.
 
-Cần phân biệt:
+Sau bài học, bạn có thể:
 
-```text
-ngừng nguồn đăng ký
-    -> ngừng tiếp nhận lịch
-        -> xử lý phần đang chạy/chờ theo chính sách
-            -> xác nhận scheduler kết thúc
-                -> đóng tài nguyên phụ thuộc
-```
+1. Phân biệt task một lần, fixed-rate và fixed-delay.
+2. Nắm các chính sách mặc định của `ScheduledThreadPoolExecutor` khi shutdown.
+3. Chọn cách xử lý task trễ và task định kỳ đang tồn tại.
+4. Dùng `shutdown()`, `awaitTermination()` và `shutdownNow()` đúng mục đích.
+5. Hủy `ScheduledFuture` và tránh giữ task đã hủy trong queue quá lâu.
+6. Xây dựng quy trình graceful shutdown có thời hạn.
+7. Phối hợp scheduler với executor khác, tài nguyên downstream và quá trình dừng ứng dụng.
 
-Bài dùng Java 17+ cho ví dụ chính. Phần AutoCloseable có từ Java 19 được giải thích riêng trong bối cảnh Java hiện đại.
+## 2. ScheduledThreadPoolExecutor quản lý những gì?
 
-## 2. Các mốc vòng đời và API
+`ScheduledThreadPoolExecutor` kế thừa `ThreadPoolExecutor` và thực thi các tác vụ có thời điểm đủ điều kiện chạy. Nó có thể nhận:
 
-| API/trạng thái | Ý nghĩa |
-| --- | --- |
-| `shutdown()` | Bắt đầu dừng có trật tự; không nhận việc mới |
-| `isShutdown()` | Đã bắt đầu quá trình đóng tiếp nhận |
-| `shutdownNow()` | Cố ngắt việc đang chạy, lấy việc chờ ra khỏi queue |
-| `awaitTermination(timeout, unit)` | Chờ sau yêu cầu dừng tới khi kết thúc, hết thời gian hoặc bị ngắt |
-| `isTerminated()` | Không còn công việc đang chạy/chờ theo vòng đời bộ thực thi |
+- Task chạy một lần sau độ trễ bằng `schedule(Runnable, delay, unit)` hoặc `schedule(Callable, delay, unit)`.
+- Task lặp theo mốc thời gian cố định bằng `scheduleAtFixedRate(...)`.
+- Task lặp với khoảng nghỉ tính từ lúc lần trước kết thúc bằng `scheduleWithFixedDelay(...)`.
 
-Shutdown và shutdownNow không tự chờ mọi phần thực thi kết thúc. IsShutdown đúng cũng không chứng minh isTerminated đúng.
+Scheduler sử dụng một hàng đợi trì hoãn nội bộ để giữ các task chưa đến hạn. Hàng đợi này không có giới hạn dung lượng cấu hình theo cách của `ArrayBlockingQueue`. Vì thế, số task được schedule cần được kiểm soát ở tầng ứng dụng nếu tải có thể tăng liên tục.
 
-Bộ thực thi đã dừng không có thao tác mở lại để nhận việc. Nếu ứng dụng cần vòng đời mới, tạo instance mới với quyền sở hữu và cấu hình rõ ràng.
+### 2.1. Ba kiểu task có vòng đời khác nhau
 
-Lời gọi schedule/submit sau shutdown bị xử lý theo rejection handler. Với cấu hình mặc định của ScheduledThreadPoolExecutor, nó ném RejectedExecutionException; nếu thay handler, phải hiểu hợp đồng từ chối tương ứng.
-
-## 3. Ba chính sách phải chọn trước khi dừng
-
-| Chính sách | Mặc định | Tác động |
+| API | Ngữ nghĩa | Kết quả theo dõi |
 | --- | --- | --- |
-| `executeExistingDelayedTasksAfterShutdownPolicy` | true | Cho lịch một lần đã nhận còn chờ tiếp tục sau shutdown khi đến hạn |
-| `continueExistingPeriodicTasksAfterShutdownPolicy` | false | Không tiếp tục các lượt định kỳ sau shutdown |
-| `removeOnCancelPolicy` | false | Không bắt buộc gỡ ngay phần tử hủy khỏi queue lúc hủy |
+| `schedule(task, delay, unit)` | Chạy một lần sau khoảng trễ | Future hoàn tất sau khi chạy, bị hủy hoặc lỗi |
+| `scheduleAtFixedRate(task, initialDelay, period, unit)` | Lên lịch các lần bắt đầu theo nhịp period | Future đại diện cho chuỗi thực thi định kỳ |
+| `scheduleWithFixedDelay(task, initialDelay, delay, unit)` | Chờ một khoảng delay sau khi lần trước kết thúc mới chạy tiếp | Future đại diện cho chuỗi thực thi định kỳ |
 
-Các phương thức cấu hình tương ứng:
+Với một periodic task, các lần thực thi liên tiếp của chính task đó **không chồng lấn**. Nếu một lần chạy mất nhiều thời gian hơn chu kỳ fixed-rate, lần tiếp theo có thể bắt đầu muộn, nhưng không chạy đồng thời với lần trước. Với fixed-delay, khoảng nghỉ được tính từ lúc lần thực thi trước kết thúc.
+
+Một ngoại lệ không được xử lý thoát khỏi một lần thực thi định kỳ sẽ làm các lần chạy tiếp theo bị ngăn lại. Future của task định kỳ sau đó hoàn tất bất thường; cần quan sát lỗi thay vì cho rằng scheduler tự retry.
+
+### 2.2. Không phải bộ lập lịch thời gian thực
+
+Độ trễ của `schedule` là khoảng thời gian tương đối trước khi task đủ điều kiện chạy. Nó không bảo đảm task bắt đầu chính xác tại một thời điểm wall-clock. Worker có thể đang bận, JVM có thể chịu tải hoặc hệ điều hành có thể trì hoãn việc chạy thread.
+
+`scheduleAtFixedRate` cũng không bảo đảm mọi lần bắt đầu cách nhau chính xác theo đồng hồ thực. Hãy dùng scheduler cho tác vụ nền có độ trễ phù hợp, không dùng nó làm cơ chế hard real-time.
+
+## 3. Ba chính sách shutdown quan trọng
+
+`ScheduledThreadPoolExecutor` cung cấp các thuộc tính điều khiển task đã được lên lịch khi executor nhận `shutdown()`.
+
+| Chính sách | API | Mặc định | Ý nghĩa khi shutdown |
+| --- | --- | --- | --- |
+| Chạy delayed task đã tồn tại | `setExecuteExistingDelayedTasksAfterShutdownPolicy(boolean)` | `true` | Nếu true, delayed one-shot task đã được nhận vẫn có thể chạy sau shutdown khi đến hạn; false thì hủy chúng |
+| Tiếp tục periodic task đã tồn tại | `setContinueExistingPeriodicTasksAfterShutdownPolicy(boolean)` | `false` | Nếu true, periodic task đã tồn tại tiếp tục chạy sau shutdown; false thì hủy chúng |
+| Xóa task đã hủy khỏi queue ngay | `setRemoveOnCancelPolicy(boolean)` | `false` | Nếu true, task bị hủy được gỡ khỏi queue ngay; false thì có thể còn nằm trong queue đến khi delay hết hoặc được purge |
+
+Đây là ba chính sách khác nhau:
+
+- Delayed one-shot task trả lời câu hỏi **có chạy công việc đã lên lịch nhưng chưa đến hạn không**.
+- Periodic task trả lời câu hỏi **có tiếp tục chuỗi thực thi định kỳ sau shutdown không**.
+- Remove-on-cancel trả lời câu hỏi **entry đã hủy có được giải phóng khỏi queue ngay không**.
+
+### 3.1. Hành vi mặc định cần hiểu rõ
+
+Khi dùng chính sách mặc định rồi gọi `shutdown()`:
+
+- Task một lần đã được schedule nhưng còn delay vẫn được giữ lại và có thể chạy khi đến hạn.
+- Task định kỳ đã tồn tại sẽ không tiếp tục chạy sau shutdown; các lần chạy định kỳ bị hủy theo chính sách mặc định.
+- Executor chỉ terminated sau khi các task được phép chạy đã hoàn tất và các điều kiện lifecycle khác được thỏa mãn.
+
+Do đó, một task một lần có delay 30 phút có thể khiến `awaitTermination()` phải chờ lâu nếu ứng dụng gọi `shutdown()` mà vẫn giữ mặc định delayed-task policy.
+
+Nếu ứng dụng cần kết thúc nhanh và không còn muốn chạy các task trễ, hãy đặt `setExecuteExistingDelayedTasksAfterShutdownPolicy(false)` trước khi shutdown.
+
+### 3.2. Periodic task mặc định dừng khi shutdown
+
+`setContinueExistingPeriodicTasksAfterShutdownPolicy(false)` là mặc định. Điều này phù hợp với phần lớn ứng dụng: khi bắt đầu dừng, scheduler không tiếp tục kích hoạt chu kỳ mới.
+
+Nếu đặt thành `true`, periodic task tiếp tục được lên lịch sau `shutdown()`. Khi đó scheduler có thể không terminated cho đến khi từng periodic task được hủy hoặc một chính sách dừng mạnh hơn được áp dụng. Chỉ chọn true khi hệ thống thực sự muốn scheduler tiếp tục chạy sau khi ngừng nhận task mới.
+
+## 4. Cấu hình chính sách trước khi bắt đầu shutdown
+
+Các chính sách nên được quyết định từ lúc khởi tạo scheduler, dựa trên yêu cầu của ứng dụng.
+
+Ví dụ cấu hình phổ biến cho service cần dừng gọn:
 
 ```java
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+
+ScheduledThreadPoolExecutor scheduler =
+        new ScheduledThreadPoolExecutor(2);
+
 scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
 scheduler.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
 scheduler.setRemoveOnCancelPolicy(true);
 ```
 
-Ở đây scheduler có kiểu ScheduledThreadPoolExecutor. Đây là một **chính sách ví dụ**: không giữ lịch một lần chưa đến hạn khi dừng, không tiếp tục chuỗi định kỳ và gỡ phần tử hủy khỏi queue sớm. Nó không phải cấu hình đúng bắt buộc cho mọi ứng dụng. [Tài liệu chính sách ScheduledThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html)
+Ý nghĩa:
 
-Hai điều cần đọc chính xác:
+- Task một lần còn delay sẽ bị hủy khi scheduler shutdown.
+- Task định kỳ không tiếp tục chạy sau shutdown.
+- Task bị hủy được loại khỏi queue ngay để giảm giữ tham chiếu.
+- Các task đang thực thi vẫn cần kết thúc hoặc phản hồi interrupt theo lifecycle tương ứng.
 
-- Tắt execute-existing-delayed làm các lịch một lần **chưa hết độ trễ** bị hủy khi shutdown; không coi nó là yêu cầu ngắt mọi tác vụ đã chạy hoặc đã đến hạn.
-- Không tiếp tục chuỗi định kỳ nghĩa là ngừng các lượt sau theo vòng đời; shutdown không tự ngắt phần thân của lượt hiện tại.
+Nếu nghiệp vụ yêu cầu hoàn tất các task một lần đã nhận, có thể giữ delayed policy mặc định true và đặt timeout shutdown đủ phù hợp. Không có một cấu hình chung cho mọi hệ thống; chính sách phải khớp với ý nghĩa nghiệp vụ của từng task.
 
-Nếu bật continue-existing-periodic thành true, các lượt lặp có thể tiếp tục sau shutdown. Khi đó scheduler không thể kết thúc nếu chuỗi vẫn tiếp tục; cần hủy chuỗi, đổi chính sách hoặc shutdownNow theo hợp đồng.
+### 4.1. Đặt policy trước khi gọi shutdown
 
-Remove-on-cancel là chính sách giữ phần tử/tham chiếu trong queue. Nó không thay thế quyết định công việc nào được phép hoàn tất sau khi ứng dụng bắt đầu dừng.
+Đừng đợi đến lúc ứng dụng đã bắt đầu shutdown mới tùy tiện đổi policy. Hãy cấu hình trong giai đoạn khởi tạo để hành vi nhất quán và dễ kiểm thử.
 
-## 4. Thí nghiệm: lịch xa có thể giữ scheduler chưa kết thúc
+Đặc biệt, nếu đặt periodic policy thành true rồi quên hủy periodic future, scheduler có thể tiếp tục hoạt động và không kết thúc. Chính sách shutdown cần được xem cùng danh sách các tác vụ định kỳ đang tồn tại.
 
-Để không phụ thuộc tốc độ tác vụ, ví dụ đặt cả lịch một lần và lượt đầu của chuỗi định kỳ sau một ngày. Không cần chờ một ngày: chương trình chủ động hủy lịch còn lại sau khi quan sát.
+## 5. shutdown(): ngừng nhận task mới và hoàn tất task được phép chạy
 
-Tệp **ShutdownPoliciesDemo.java**:
+`shutdown()` là cách bắt đầu **orderly shutdown**:
+
+- Scheduler ngừng nhận các task mới.
+- Task đã được nhận trước đó được xử lý theo shutdown policies.
+- Task đang chạy được phép tiếp tục; `shutdown()` không gửi interrupt để cưỡng bức dừng chúng.
+- Phương thức trả về ngay, không chờ toàn bộ task kết thúc.
+
+Ví dụ:
 
 ```java
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+ScheduledThreadPoolExecutor scheduler =
+        new ScheduledThreadPoolExecutor(2);
 
-public class ShutdownPoliciesDemo {
-    public static void main(String[] args) throws Exception {
-        inspect(true);
-        inspect(false);
+ScheduledFuture<?> delayed = scheduler.schedule(
+        () -> sendDailySummary(),
+        5,
+        TimeUnit.MINUTES);
+
+scheduler.shutdown();
+```
+
+Với delayed-task policy mặc định true, `delayed` vẫn có thể chạy sau 5 phút dù scheduler đã shutdown. Nếu chính sách được đặt false, task trễ này bị hủy khi shutdown.
+
+Task mới gửi sau shutdown sẽ bị từ chối, thông thường bằng `RejectedExecutionException` theo rejection handler mặc định.
+
+### 5.1. shutdown() không có nghĩa mọi task đã dừng
+
+Sau khi gọi `shutdown()`, worker có thể vẫn đang:
+
+- Thực thi một task một lần.
+- Hoàn tất một lần chạy periodic task hiện tại.
+- Chờ đến hạn để chạy delayed task được phép giữ lại.
+- Thực hiện cleanup hoặc xử lý lỗi trước khi kết thúc.
+
+Muốn chờ trạng thái kết thúc, gọi `awaitTermination(timeout, unit)`.
+
+## 6. awaitTermination(): chờ scheduler thực sự kết thúc
+
+`awaitTermination` chặn thread gọi cho đến khi:
+
+- Executor đã terminated.
+- Thời hạn chờ hết.
+- Thread đang chờ bị interrupt.
+
+Phương thức trả `true` nếu executor đã terminated, `false` nếu timeout xảy ra trước khi terminated. Nó có thể ném `InterruptedException`.
+
+Ví dụ:
+
+```java
+scheduler.shutdown();
+
+try {
+    boolean stopped = scheduler.awaitTermination(
+            10, TimeUnit.SECONDS);
+
+    if (!stopped) {
+        System.out.println("Scheduler is still terminating");
     }
-
-    private static void inspect(boolean keepDelayed) throws Exception {
-        ScheduledThreadPoolExecutor scheduler =
-                new ScheduledThreadPoolExecutor(1);
-        scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(keepDelayed);
-        scheduler.setRemoveOnCancelPolicy(true);
-        AtomicInteger delayedRuns = new AtomicInteger();
-        AtomicInteger periodicRuns = new AtomicInteger();
-        String label = "keepDelayed=" + keepDelayed;
-
-        ScheduledFuture<Integer> delayed = scheduler.schedule(
-                delayedRuns::incrementAndGet, 1, TimeUnit.DAYS);
-        ScheduledFuture<?> periodic = scheduler.scheduleWithFixedDelay(
-                () -> periodicRuns.incrementAndGet(),
-                1, 1, TimeUnit.DAYS);
-
-        try {
-            scheduler.shutdown();
-
-            System.out.println(label + ": shutdown=" + scheduler.isShutdown());
-            System.out.println(label + ": periodicCancelled="
-                    + periodic.isCancelled());
-            System.out.println(label + ": delayedCancelled="
-                    + delayed.isCancelled());
-
-            long waitMillis = keepDelayed ? 10 : 5000;
-            boolean terminated = scheduler.awaitTermination(
-                    waitMillis, TimeUnit.MILLISECONDS);
-            System.out.println(label + ": terminatedBeforeOwnerCleanup="
-                    + terminated);
-
-            delayed.cancel(false);
-            periodic.cancel(false);
-            if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Scheduler did not terminate");
-            }
-
-            System.out.println(label + ": terminatedAfterOwnerCleanup="
-                    + scheduler.isTerminated());
-            System.out.println(label + ": bodyRuns="
-                    + delayedRuns.get() + "," + periodicRuns.get());
-        } finally {
-            delayed.cancel(true);
-            periodic.cancel(true);
-            scheduler.shutdownNow();
-            if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
-                System.err.println("Scheduler termination was not confirmed");
-            }
-        }
-    }
+} catch (InterruptedException interrupted) {
+    scheduler.shutdownNow();
+    Thread.currentThread().interrupt();
 }
 ```
 
-Chạy:
+Nếu delayed-task policy vẫn là true và có task còn delay dài hơn timeout, `awaitTermination` có thể trả false. Đây không nhất thiết là deadlock; scheduler đang giữ task được phép chạy sau shutdown.
 
-```shell
-javac --release 17 ShutdownPoliciesDemo.java
-java ShutdownPoliciesDemo
-```
+### 6.1. Không dùng awaitTermination trước shutdown
 
-Stdout khi lịch xa chưa đến hạn trong thí nghiệm:
+`awaitTermination` không phải lệnh bắt đầu dừng. Nếu executor vẫn đang chạy bình thường và chưa có điều kiện terminated, chờ có thể kéo dài đến timeout mà không tạo ra thay đổi lifecycle nào.
+
+Trình tự đúng thông thường là:
 
 ```text
-keepDelayed=true: shutdown=true
-keepDelayed=true: periodicCancelled=true
-keepDelayed=true: delayedCancelled=false
-keepDelayed=true: terminatedBeforeOwnerCleanup=false
-keepDelayed=true: terminatedAfterOwnerCleanup=true
-keepDelayed=true: bodyRuns=0,0
-keepDelayed=false: shutdown=true
-keepDelayed=false: periodicCancelled=true
-keepDelayed=false: delayedCancelled=true
-keepDelayed=false: terminatedBeforeOwnerCleanup=true
-keepDelayed=false: terminatedAfterOwnerCleanup=true
-keepDelayed=false: bodyRuns=0,0
+1. Ngừng nguồn gửi task mới.
+2. Cấu hình/hủy các task theo chính sách.
+3. Gọi shutdown().
+4. Gọi awaitTermination(timeout, unit).
+5. Nếu hết hạn, cân nhắc shutdownNow().
 ```
 
-Thí nghiệm bật remove-on-cancel để lần hủy chủ động loại phần tử khỏi queue ngay. Nếu giữ phần tử hủy trong queue của lịch xa, phải xét thêm việc dọn queue thay vì giả định mọi lần hủy đều làm scheduler kết thúc tức thì.
+## 7. shutdownNow(): nỗ lực dừng mạnh hơn
 
-Nhánh true tương ứng mặc định giữ lịch một lần: scheduler đã shutdown nhưng vẫn còn lịch xa cần chờ. Nhánh false hủy lịch chưa đến hạn nên có thể kết thúc.
+`shutdownNow()` là yêu cầu dừng mạnh hơn:
 
-Chuỗi định kỳ chưa bắt đầu bị hủy ở cả hai nhánh vì chính sách tiếp tục định kỳ vẫn giữ mặc định false.
+- Chuyển executor sang trạng thái không tiếp tục nhận/chạy task mới.
+- Nỗ lực interrupt worker đang thực thi.
+- Gỡ các task chưa bắt đầu khỏi hàng đợi và trả danh sách task đang chờ thực thi.
+- Không bảo đảm task đang chạy sẽ kết thúc; task phải hợp tác với interrupt.
 
-Lượt chờ 10 ms chỉ để quan sát scheduler chưa thể kết thúc trong nhánh còn lịch một ngày; nó không phải công thức chọn ngân sách dừng ứng dụng. Chương trình chủ động dọn handle sau quan sát, không để một tiến trình thử nghiệm tồn tại tới ngày hôm sau.
+Với task đang thực thi, nếu mã không kiểm tra interrupt, đang ở API không hỗ trợ interrupt hoặc bỏ qua `InterruptedException`, nó có thể tiếp tục chạy.
 
-## 5. shutdownNow lấy việc chờ ra, nhưng handle còn cần chính sách
+Danh sách trả về từ `shutdownNow()` là các đối tượng task chưa bắt đầu theo hợp đồng executor. Đừng giả định chúng đã được lưu bền vững, tự retry hoặc đã hoàn tất. Nếu cần phục hồi sau shutdown, ứng dụng phải lưu định danh và payload nghiệp vụ riêng.
 
-ShutdownNow trả danh sách những công việc chưa bắt đầu đã được lấy khỏi queue. Với ScheduledThreadPoolExecutor, phần tử là ScheduledFuture; với các tác vụ schedule, đó là đối tượng handle tương ứng.
+### 7.1. shutdownNow() không thay thế cancellation và cleanup
 
-Không xem việc “đã lấy khỏi queue” thành bảo đảm rằng mọi Future bên gọi đang giữ đã được hoàn tất/hủy theo điều họ mong muốn. Bên sở hữu nên quyết định cách báo không thực hiện, hủy hoặc chuyển công việc.
+Một task đang gửi request, ghi database hoặc giữ tài nguyên có thể nhận interrupt giữa quá trình. Interrupt không tự rollback side effect. Task cần có điểm dừng an toàn, timeout và cleanup; chủ sở hữu cần theo dõi trạng thái cuối.
 
-Thí nghiệm giữ một tác vụ đang chạy và một lịch xa. Khi shutdownNow, mã chủ động hủy các Future trong danh sách bị lấy ra để không để kết quả chờ bị bỏ lửng.
+Đối với một ScheduledFuture cụ thể, có thể gọi `cancel(true)` nếu muốn yêu cầu interrupt lần chạy đang hoạt động. Nhưng `cancel(true)` cũng là yêu cầu hợp tác, không phải cưỡng bức kết thúc thread.
 
-Tệp **ShutdownNowScheduledDemo.java**:
+## 8. Hủy một ScheduledFuture cụ thể
+
+Không phải lúc nào cũng cần dừng toàn bộ scheduler. Có thể hủy một task:
+
+```java
+ScheduledFuture<?> future = scheduler.scheduleAtFixedRate(
+        this::refreshCache,
+        0,
+        1,
+        TimeUnit.MINUTES);
+
+// Khi không còn cần lịch refresh:
+boolean cancelled = future.cancel(false);
+```
+
+Ý nghĩa:
+
+- `cancel(false)` ngăn các lần thực thi tiếp theo; nếu task đang chạy, không yêu cầu interrupt nó.
+- `cancel(true)` cũng cho phép thử interrupt thread đang chạy task.
+- `isCancelled()` cho biết Future đã bị hủy theo trạng thái API.
+- `isDone()` cho biết Future đã hoàn tất, bị hủy hoặc kết thúc bất thường.
+
+Với periodic future, `get()` không trả kết quả bình thường sau mỗi lần chạy; nó đại diện cho toàn bộ chuỗi định kỳ và thường chỉ kết thúc khi bị hủy hoặc một lần chạy ném exception. Nếu bị hủy, `get()` ném `CancellationException`; nếu lần chạy kết thúc bất thường, `get()` ném `ExecutionException`.
+
+### 8.1. cancel(false) không đợi lần chạy hiện tại kết thúc
+
+Nếu một periodic task đang chạy, `cancel(false)` không interrupt nó. Lần chạy hiện tại có thể hoàn tất; các lần chạy tiếp theo không được thực hiện.
+
+Nếu cần xác nhận task đã cleanup xong, cần một tín hiệu hoàn tất riêng hoặc đợi executor termination. Trạng thái Future cancelled không tự chứng minh mọi side effect và cleanup đã kết thúc.
+
+## 9. remove-on-cancel: tránh giữ task đã hủy trong queue
+
+Theo mặc định, task bị hủy có thể vẫn nằm trong delayed work queue cho đến khi delay hết hoặc queue được purge. Với task có delay rất dài và ứng dụng thường xuyên hủy lịch, queue có thể giữ tham chiếu tới nhiều task không còn cần thiết.
+
+Bật:
+
+```java
+scheduler.setRemoveOnCancelPolicy(true);
+```
+
+Khi đó, task bị hủy được loại khỏi queue ngay. Đây là lựa chọn hữu ích cho scheduler có nhiều lịch timeout, lịch nhắc hoặc task bị thay thế thường xuyên.
+
+Nếu không bật policy, có thể dùng `purge()` để loại các Future đã hủy khỏi queue tại thời điểm phù hợp:
+
+```java
+future.cancel(false);
+scheduler.purge();
+```
+
+`purge()` có thể cần duyệt queue, vì vậy không nên gọi quá thường xuyên trong đường xử lý nóng. Với ứng dụng có cancellation thường xuyên, `setRemoveOnCancelPolicy(true)` thường đơn giản hơn.
+
+**Lưu ý:** remove-on-cancel chỉ quản lý entry đã hủy trong queue. Nó không giới hạn tổng số task mới được nhận và không thay thế admission control.
+
+## 10. Periodic task và shutdown
+
+Hai API periodic có ngữ nghĩa thời gian khác nhau nhưng chịu chính sách shutdown periodic giống nhau.
+
+### 10.1. Fixed-rate
+
+```java
+ScheduledFuture<?> fixedRate = scheduler.scheduleAtFixedRate(
+        this::refreshMetrics,
+        0,
+        10,
+        TimeUnit.SECONDS);
+```
+
+Các lần bắt đầu được lên lịch theo nhịp 10 giây. Nếu một lần chạy kéo dài hơn 10 giây, lần tiếp theo có thể bắt đầu muộn sau khi lần trước kết thúc; chúng không chạy chồng lấn.
+
+Khi shutdown:
+
+- Mặc định `continueExistingPeriodicTasksAfterShutdownPolicy` là false, chuỗi định kỳ bị dừng.
+- Nếu đặt true, các lần chạy tiếp tục sau shutdown cho đến khi bị hủy hoặc executor dừng theo cách khác.
+- Nếu một lần chạy ném exception không được xử lý, các lần tiếp theo bị suppressed dù policy shutdown cho phép tiếp tục.
+
+### 10.2. Fixed-delay
+
+```java
+ScheduledFuture<?> fixedDelay = scheduler.scheduleWithFixedDelay(
+        this::pollRemoteStatus,
+        0,
+        10,
+        TimeUnit.SECONDS);
+```
+
+Khoảng 10 giây được tính từ khi lần chạy trước kết thúc đến khi lần tiếp theo bắt đầu.
+
+Khi shutdown, policy periodic vẫn áp dụng: mặc định các lần chạy tiếp theo không tiếp tục. Nếu lần hiện tại đang chạy khi gọi `shutdown()`, nó có thể hoàn tất bình thường; `shutdownNow()` mới nỗ lực interrupt worker.
+
+### 10.3. Không để exception làm lịch biến mất âm thầm
+
+Một periodic task ném unchecked exception có thể khiến các lần chạy sau không được thực hiện. Có thể bọc phần nghiệp vụ để ghi nhận lỗi và quyết định có tiếp tục:
+
+```java
+Runnable guardedRefresh = () -> {
+    try {
+        refreshCache();
+    } catch (RuntimeException failure) {
+        logger.error("Scheduled refresh failed", failure);
+        // Chính sách ứng dụng: tiếp tục chu kỳ sau nếu lỗi có thể phục hồi.
+    }
+};
+```
+
+Không bắt mọi `Throwable` rồi bỏ qua. Các lỗi nghiêm trọng của JVM không nên bị che giấu. Nếu task cần retry, hãy định nghĩa retry/backoff rõ ràng thay vì vô tình tạo vòng lặp lỗi không giới hạn.
+
+## 11. Graceful shutdown cho một ứng dụng thực tế
+
+Một quy trình dừng service thường có các bước:
+
+1. **Ngừng ingress:** không nhận request hoặc event mới có thể tạo thêm công việc.
+2. **Ngừng nguồn phát lịch:** quyết định dừng periodic task và các trigger tạo job mới.
+3. **Chọn delayed policy:** hoàn tất các task một lần còn chờ hay hủy task chưa đến hạn.
+4. **Gọi shutdown:** yêu cầu executor dừng có trật tự.
+5. **Chờ có thời hạn:** dùng `awaitTermination`.
+6. **Escalate:** nếu quá hạn, gọi `shutdownNow()` và xử lý task chưa bắt đầu.
+7. **Chờ/quan sát lần cuối:** xác nhận worker kết thúc, ghi nhận task chưa hoàn thành.
+8. **Đóng tài nguyên phụ thuộc:** database client, HTTP client, connection pool và các dịch vụ được task sử dụng.
+
+Thứ tự cụ thể phụ thuộc kiến trúc. Nếu scheduler chỉ kích hoạt task trên một executor khác, cần dừng scheduler trước để không phát thêm task, sau đó mới shutdown executor xử lý. Nếu task scheduled đang dùng tài nguyên downstream, chỉ đóng tài nguyên sau khi các task đang chạy đã kết thúc hoặc đã được xử lý theo chính sách timeout.
+
+### 11.1. Ví dụ helper graceful shutdown
 
 ```java
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Future;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
-public class ShutdownNowScheduledDemo {
-    public static void main(String[] args) throws Exception {
-        ScheduledThreadPoolExecutor scheduler =
-                new ScheduledThreadPoolExecutor(1);
-        CountDownLatch started = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        AtomicBoolean observedInterrupt = new AtomicBoolean();
+static void stopScheduler(ScheduledThreadPoolExecutor scheduler) {
+    // Ví dụ service này bỏ qua các delayed one-shot chưa đến hạn.
+    scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
 
-        ScheduledFuture<String> running = scheduler.schedule(() -> {
-            started.countDown();
-            try {
-                release.await();
-                return "released";
-            } catch (InterruptedException ex) {
-                observedInterrupt.set(true);
-                Thread.currentThread().interrupt();
-                return "interrupted";
-            }
-        }, 0, TimeUnit.MILLISECONDS);
+    // Không tiếp tục periodic task sau khi service bắt đầu dừng.
+    scheduler.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
 
-        try {
-            if (!started.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Task did not start");
-            }
+    // Giải phóng entry của task bị hủy khỏi queue ngay.
+    scheduler.setRemoveOnCancelPolicy(true);
 
-            ScheduledFuture<Integer> pending =
-                    scheduler.schedule(() -> 7, 1, TimeUnit.DAYS);
-
-            List<Runnable> notStarted = scheduler.shutdownNow();
-            for (Runnable command : notStarted) {
-                if (command instanceof Future<?> future) {
-                    future.cancel(false);
-                }
-            }
-
-            System.out.println("notStarted=" + notStarted.size());
-            System.out.println("pendingCancelled=" + pending.isCancelled());
-
-            if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Scheduler did not terminate");
-            }
-
-            System.out.println("runningResult=" + running.get());
-            System.out.println("runningObservedInterrupt="
-                    + observedInterrupt.get());
-            System.out.println("terminated=" + scheduler.isTerminated());
-        } finally {
-            release.countDown();
-            running.cancel(true);
-            for (Runnable command : scheduler.shutdownNow()) {
-                if (command instanceof Future<?> future) {
-                    future.cancel(false);
-                }
-            }
-            scheduler.awaitTermination(5, TimeUnit.SECONDS);
-        }
-    }
-}
-```
-
-Chạy:
-
-```shell
-javac --release 17 ShutdownNowScheduledDemo.java
-java ShutdownNowScheduledDemo
-```
-
-Stdout:
-
-```text
-notStarted=1
-pendingCancelled=true
-runningResult=interrupted
-runningObservedInterrupt=true
-terminated=true
-```
-
-Tác vụ đang chạy nhận ngắt và **chủ động** trả kết quả `interrupted` trong ví dụ. Vì không hủy trực tiếp handle running trước đó, get có thể đọc kết quả đã được phần thân trả về. Đây là lựa chọn minh họa để phân biệt tín hiệu ngắt với trạng thái hủy Future, không phải khuôn trả thành công cho mọi yêu cầu bị dừng.
-
-Trong nghiệp vụ khác, phần thân có thể truyền lỗi ngắt hoặc biểu diễn trạng thái chưa hoàn tất riêng. Không giả vờ thao tác chính đã thành công chỉ vì cần thoát phần thân.
-
-ShutdownNow chỉ cố ngắt tác vụ đang chạy; tác vụ bỏ qua ngắt vẫn có thể làm scheduler không kết thúc. [Tài liệu ScheduledThreadPoolExecutor.shutdownNow](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html#shutdownNow())
-
-## 6. Dừng hai giai đoạn với kết quả quan sát rõ ràng
-
-Sau khi đã chọn chính sách tại lúc cấu hình, bên sở hữu có thể thực hiện:
-
-1. Shutdown để ngừng tiếp nhận, cho phần được phép hoàn tất.
-2. Chờ trong ngân sách giai đoạn một.
-3. Nếu chưa kết thúc, shutdownNow và xử lý việc lấy khỏi queue.
-4. Chờ thêm trong ngân sách giai đoạn hai.
-5. Báo chưa xác nhận kết thúc nếu vẫn còn tác vụ.
-
-Đoạn dưới là **phương thức tiện ích trong một lớp**, cần nhập List, Future, ScheduledThreadPoolExecutor và TimeUnit:
-
-```java
-static void cancelRemovedCommands(List<Runnable> commands) {
-    for (Runnable command : commands) {
-        if (command instanceof Future<?> future) {
-            future.cancel(false);
-        }
-    }
-}
-
-static boolean stopOwnedScheduler(ScheduledThreadPoolExecutor scheduler)
-        throws InterruptedException {
     scheduler.shutdown();
 
     try {
-        if (scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
-            return true;
-        }
+        if (!scheduler.awaitTermination(10, TimeUnit.SECONDS)) {
+            List<Runnable> notStarted = scheduler.shutdownNow();
 
-        cancelRemovedCommands(scheduler.shutdownNow());
-        return scheduler.awaitTermination(2, TimeUnit.SECONDS);
-    } catch (InterruptedException ex) {
-        cancelRemovedCommands(scheduler.shutdownNow());
-        throw ex;
+            // Ứng dụng thật cần ghi nhận/recover các task nghiệp vụ này.
+            System.err.println("Tasks not started: " + notStarted.size());
+
+            if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
+                System.err.println("Scheduler did not terminate in time");
+            }
+        }
+    } catch (InterruptedException interrupted) {
+        List<Runnable> notStarted = scheduler.shutdownNow();
+        System.err.println("Shutdown interrupted; pending: " + notStarted.size());
+        Thread.currentThread().interrupt();
     }
 }
 ```
 
-Return true là đã quan sát scheduler kết thúc. Return false nghĩa chưa xác nhận kết thúc sau lượt chờ thứ hai. Ném InterruptedException nghĩa luồng điều phối bị ngắt; phương thức đã yêu cầu dừng mạnh hơn rồi truyền tín hiệu cho tầng gọi.
+Helper minh họa một chính sách dừng service: bỏ các task trễ chưa đến hạn và dừng chu kỳ định kỳ. Nếu nghiệp vụ yêu cầu hoàn tất delayed task đã nhận, không đặt delayed policy thành false; thay vào đó, thiết kế timeout phù hợp với thời gian trễ còn lại và SLA dừng ứng dụng.
 
-Nếu tầng trên không truyền tiếp ngoại lệ ngắt, nó cần khôi phục cờ ngắt rồi rời luồng xử lý theo chính sách. Không biến ngắt thành “dừng thành công”.
+Khi thread gọi helper bị interrupt, helper gọi `shutdownNow()` rồi khôi phục interrupt status. Nếu ứng dụng cần tiếp tục chờ sau khi bị interrupt, phải có một chính sách riêng; không nên âm thầm xóa tín hiệu.
 
-Các mốc 5 và 2 giây là ví dụ ngân sách chờ. Chúng không buộc tác vụ hoặc tài nguyên ngoài phải dừng trong đúng 7 giây. Chính sách cho trường hợp không dừng được thuộc về vận hành ứng dụng.
+## 12. Scheduled task gọi executor khác: hai lifecycle riêng
 
-Phương thức chỉ dùng cho scheduler thuộc quyền sở hữu của bên gọi và các policy đã được lựa chọn. Nó không tự thay mọi policy hay đóng tài nguyên mượn dùng chung.
+Một scheduler thường chỉ làm nhiệm vụ kích hoạt, còn công việc nặng được gửi sang executor khác:
 
-## 7. Tác vụ phải được viết để có thể kết thúc
+```java
+ScheduledThreadPoolExecutor scheduler =
+        new ScheduledThreadPoolExecutor(1);
 
-Một quy trình shutdown tốt vẫn có thể thất bại nếu phần thân:
+ExecutorService workerPool = Executors.newFixedThreadPool(4);
 
-- Lặp vô hạn mà không kiểm tra yêu cầu ngắt.
-- Chờ I/O không có timeout hay cơ chế đóng phù hợp.
-- Nuốt InterruptedException rồi tiếp tục công việc.
-- Chờ một tác vụ con trên cùng scheduler đã cạn luồng.
-- Gửi lại lịch mới khi đang dừng rồi không xử lý từ chối.
-
-Tín hiệu ngắt là cơ chế hợp tác, không là lệnh cưỡng ép kết thúc mọi câu lệnh. Tài nguyên chặn có thể cần phương thức hủy hoặc đóng riêng.
-
-Future đã isCancelled hoặc isDone không xác nhận phần thân đã đi qua finally. Muốn đóng một tài nguyên phụ thuộc an toàn, cần mốc hoàn tất phù hợp hoặc xác nhận cả bộ thực thi đã kết thúc. [Tài liệu Future.cancel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html#cancel(boolean))
-
-Không gọi phương thức chờ scheduler kết thúc từ chính một tác vụ đang chạy trên scheduler đó: nó có thể chờ sự kết thúc của bản thân. Hãy báo tín hiệu cho thành phần điều phối bên ngoài.
-
-## 8. Thứ tự đóng khi scheduler gọi worker hoặc nguồn dữ liệu
-
-Một thiết kế phổ biến:
-
-```text
-scheduler
-    -> callback định kỳ
-        -> worker nhận việc nặng
-            -> kết nối dữ liệu/dịch vụ ngoài
+scheduler.scheduleWithFixedDelay(
+        () -> workerPool.execute(this::performBatch),
+        0,
+        1,
+        TimeUnit.MINUTES);
 ```
 
-Khi dừng:
+Trong mẫu này, task scheduled kết thúc ngay sau khi gọi `workerPool.execute`. Vì vậy:
 
-1. Ngừng nguồn đăng ký và ngăn callback phát thêm công việc theo hợp đồng.
-2. Hủy/đóng scheduler, chờ callback đang chạy kết thúc hoặc xử lý theo chính sách.
-3. Đóng tiếp nhận ở worker.
-4. Chờ/hủy công việc đã gửi sang worker.
-5. Đóng nguồn dữ liệu và các tài nguyên còn phụ thuộc.
+- Scheduler termination chỉ chứng minh các trigger của scheduler đã kết thúc.
+- Nó không chứng minh mọi batch đã gửi sang `workerPool` hoàn tất.
+- Shutdown scheduler trước để ngừng phát batch mới.
+- Sau đó shutdown worker pool và chờ worker hoàn tất.
+- Nếu worker pool bị shutdown trước khi scheduler dừng, một trigger có thể cố submit task và nhận rejection.
 
-Nếu đóng worker trước mà callback vẫn đang gửi, nó có thể nhận RejectedExecutionException. Nếu đóng cơ sở dữ liệu trước, công việc đang chạy có thể lỗi giữa chừng.
+Quy trình:
 
-Hủy ScheduledFuture của callback không tự hủy các Future mà callback đã tạo ở worker. Cần quản lý handle và quyền sở hữu của toàn quy trình, không chỉ điểm hẹn giờ.
+```text
+1. Ngừng nguồn tạo yêu cầu mới.
+2. Shutdown scheduler để dừng trigger.
+3. Await scheduler termination.
+4. Shutdown worker pool để hoàn tất batch đã nhận.
+5. Nếu quá hạn, shutdownNow và xử lý batch chưa bắt đầu.
+6. Đóng tài nguyên mà batch sử dụng.
+```
 
-Nếu một phần không kết thúc trong ngân sách, không giả định đã an toàn để đóng mọi tài nguyên còn lại. Phải ghi nhận tình trạng và áp dụng chính sách vận hành đã chọn.
+Nếu task scheduled cần biết batch đã xong trước khi lên lịch lần tiếp theo, hãy dùng một cơ chế điều phối phù hợp; đừng giả định việc submit thành công đồng nghĩa batch đã hoàn tất.
 
-## 9. Java 19+: close có thể chờ lịch còn lại
+## 13. Cấu hình core thread và queue trong scheduler
 
-ExecutorService triển khai AutoCloseable từ Java 19; vì thế scheduler có thể được dùng trong try-with-resources trên Java hiện đại.
+`ScheduledThreadPoolExecutor` có `corePoolSize` là số worker lõi. Hàng đợi trì hoãn nội bộ không giới hạn theo capacity cấu hình.
 
-Close khởi động shutdown và chờ kết thúc. Nó không nhận timeout. Nếu policy mặc định vẫn giữ một lịch một lần sau một ngày, việc đóng có thể chờ lịch đó.
+Các điểm cần nhớ:
 
-Nếu bật tiếp tục chuỗi định kỳ sau shutdown, một chuỗi tiếp tục chạy có thể giữ thao tác đóng không trả về. Cú pháp tự động không thay thế quyết định policy.
+- `maximumPoolSize` thường không có tác dụng hữu ích vì scheduler sử dụng delayed queue không giới hạn.
+- Tăng `maximumPoolSize` không phải cách thông thường để tăng năng lực scheduler; hãy cân nhắc core pool size và thời gian task.
+- Đặt core size bằng 0 hoặc bật `allowCoreThreadTimeOut(true)` thường không được khuyến nghị, vì có thể khiến không còn thread xử lý task khi task đến hạn.
+- Một periodic task chạy lâu có thể chiếm worker; các task khác cần worker còn lại hoặc phải chờ.
+- Tăng worker không sửa được dependency deadlock, tài nguyên downstream bị cạn hoặc task chạy vô hạn.
 
-Khi luồng đang close bị ngắt, cơ chế mặc định yêu cầu dừng như shutdownNow, tiếp tục chờ rồi khôi phục cờ ngắt trước khi trả về. Đừng nhầm điều này với một phương thức đóng có thời hạn cứng. [Tài liệu ExecutorService.close](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html#close())
+Nếu task scheduled chỉ làm trigger nhanh rồi giao việc sang executor khác, scheduler thường nên có số worker nhỏ phù hợp. Nếu task trực tiếp làm việc blocking lâu, phải sizing dựa trên số task đồng thời, latency và tài nguyên được giữ.
 
-Khi cần ngân sách shutdown riêng, điều phối tường minh như phương thức hai giai đoạn giúp biểu đạt kết quả quan sát rõ hơn.
+### 13.1. Queue lớn không phải backpressure
 
-## 10. Quyền sở hữu, daemon và tiến trình
+Delayed queue không cung cấp capacity giới hạn để tự từ chối lịch mới theo số lượng. Nếu API liên tục schedule hàng triệu timeout hoặc lịch một lần trong tương lai, queue có thể giữ nhiều đối tượng và gây áp lực heap.
 
-Scheduler do thành phần ứng dụng tạo riêng thường phải được chính thành phần quản lý vòng đời đóng. Thành phần chỉ mượn scheduler dùng chung thường chỉ hủy các lịch nó sở hữu.
+Ứng dụng nên:
 
-Factory mặc định tạo luồng nền tảng non-daemon; quên dừng scheduler có thể khiến tiến trình chưa thoát dù main hoặc phần nghiệp vụ chính đã kết thúc.
+- Giới hạn số lịch đang hoạt động theo tenant hoặc loại tác vụ.
+- Hủy lịch cũ khi được thay thế.
+- Bật remove-on-cancel nếu có cancellation thường xuyên.
+- Theo dõi số task chờ và tuổi của task.
+- Lưu lịch dài hạn ở hệ thống bền vững nếu số lượng hoặc thời gian vượt phạm vi một scheduler trong bộ nhớ.
 
-Chuyển sang daemon chỉ thay đổi việc luồng tham gia điều kiện kết thúc JVM; nó không xác nhận công việc đã hoàn tất, không tự lưu lịch và không bảo đảm dọn tài nguyên. [Tài liệu Thread và daemon](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html)
+## 14. Theo dõi lỗi và trạng thái task
 
-Không chờ thu gom rác để đóng lịch. Vòng đời tài nguyên cần một điểm điều phối rõ trong ứng dụng/container và có thể kiểm chứng.
+`ScheduledFuture` cho phép quan sát một task cụ thể:
 
-## 11. Việc dừng trong bộ nhớ khác phục hồi sau khởi động lại
+```java
+if (future.isCancelled()) {
+    // Task đã bị hủy.
+} else if (future.isDone()) {
+    // Task hoàn tất hoặc kết thúc bất thường.
+}
+```
 
-Các lịch của ScheduledThreadPoolExecutor là trạng thái trong tiến trình. Khi tiến trình kết thúc, scheduler không tự phục hồi danh sách lịch và không cung cấp bảo đảm đúng một lần qua mọi lần khởi động.
+Với task một lần, gọi `get()` sau khi hoàn tất để lấy kết quả hoặc nhận `ExecutionException`. Với periodic task, `get()` thường chờ cho đến khi chuỗi bị hủy hoặc kết thúc bất thường.
 
-Nếu một lịch xa bắt buộc không được mất, cần lưu định danh, thời điểm, trạng thái và chính sách phục hồi ở một cơ chế phù hợp. Việc đổi policy shutdown không biến hàng đợi RAM thành kho công việc bền vững.
+Một điểm dễ bỏ sót: `ScheduledThreadPoolExecutor` bọc task trong Future. Exception của task thường được lưu trong Future thay vì thoát trực tiếp khỏi `run()` của worker. Vì vậy, `afterExecute(Runnable, Throwable)` có thể nhận `Throwable == null` dù scheduled task thất bại. Nếu cần observability, hãy giữ ScheduledFuture, kiểm tra trạng thái và đọc nguyên nhân qua `get()` khi đã hoàn tất.
 
-Tương tự, shutdownNow không tự hoàn tác tác dụng phụ đã gửi tới hệ thống ngoài. Muốn chạy lại sau khi dừng giữa chừng, cần khả năng xử lý lặp an toàn và kiểm tra trạng thái nghiệp vụ.
+Các metric nên theo dõi:
 
-## 12. Kiểm chứng quy trình dừng
+- Số task scheduled đang chờ và số periodic task đang hoạt động.
+- Số task bị hủy và tỷ lệ hủy.
+- Độ trễ từ lúc task đủ điều kiện đến lúc bắt đầu thực thi.
+- Thời gian chạy của mỗi task và số lần lỗi.
+- Thời gian graceful shutdown và số task chưa bắt đầu sau shutdownNow.
+- Số lần trigger gửi task sang executor downstream bị rejection.
 
-Một kiểm chứng đủ ý nghĩa nên xác nhận:
+Đừng dùng một giá trị queue size đơn lẻ làm bằng chứng task đã hoàn tất; cần phân biệt task đang chờ, đang chạy, bị hủy và đã hoàn thành.
 
-- Lịch mới sau đóng tiếp nhận nhận phản hồi đúng hợp đồng.
-- Lịch một lần chưa đến hạn được giữ hoặc hủy đúng policy.
-- Chuỗi định kỳ không tiếp tục ngoài ý định.
-- Tác vụ đang chạy được hoàn tất hoặc đáp ứng dừng.
-- Future của việc không chạy không bị để chờ vô hạn.
-- Scheduler thực sự terminated trước khi báo dừng thành công.
-- Tài nguyên phụ thuộc đóng theo đúng mốc.
+## 15. Các lỗi thường gặp khi dừng scheduler
 
-Không chỉ kiểm tra isShutdown. Cũng không dùng sleep một khoảng ngắn rồi coi không thấy log mới là bằng chứng mọi xử lý đã dừng.
+| Ngộ nhận/cách làm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Gọi `shutdown()` nghĩa là mọi task dừng ngay | Delayed task mặc định vẫn có thể chạy; task đang chạy tiếp tục | Chọn shutdown policies và chờ termination |
+| Quên delayed-task policy mặc định true | Task trễ dài có thể kéo dài thời gian shutdown | Đặt false nếu nghiệp vụ cho phép bỏ task chưa đến hạn |
+| Đặt periodic policy true nhưng không hủy future | Scheduler có thể không terminated | Giữ false hoặc quản lý hủy periodic task rõ ràng |
+| Gọi `awaitTermination()` mà chưa shutdown | Chỉ chờ; không khởi động quá trình dừng | Gọi shutdown trước |
+| Nghĩ `shutdownNow()` cưỡng bức dừng task | Task không phản hồi interrupt vẫn chạy | Cooperative cancellation và timeout |
+| Nghĩ Future cancelled nghĩa là cleanup xong | Task có thể còn đang unwind/cleanup | Dùng tín hiệu hoàn tất riêng nếu cần |
+| Hủy task nhưng không bật remove-on-cancel | Task trễ dài có thể còn giữ trong queue | Bật `setRemoveOnCancelPolicy(true)` hoặc purge |
+| Shutdown worker pool trước scheduler | Trigger còn chạy có thể submit vào executor đã dừng | Dừng nguồn phát trước, rồi dừng executor xử lý |
+| Scheduler terminated nghĩa là batch downstream đã xong | Trigger chỉ submit task rồi kết thúc | Chờ lifecycle của downstream executor riêng |
+| Periodic task ném exception nhưng không theo dõi | Các lần chạy tiếp theo bị suppressed | Giữ Future, log và định nghĩa retry |
+| Dùng maximumPoolSize để mở rộng scheduler | Queue trì hoãn không giới hạn khiến max thường không hữu ích | Điều chỉnh core size và tách workload |
+| Xem scheduler là hệ thống lịch bền vững | Task trong bộ nhớ mất khi tiến trình dừng/crash | Lưu lịch nghiệp vụ bền vững ở hệ thống phù hợp |
 
-Khi đọc mã đóng một scheduler, câu hỏi cuối cùng nên là: **sau từng bước, còn việc nào được phép chạy, việc nào đã được xác nhận dừng và ai chịu trách nhiệm cho phần chưa kết thúc?** Câu trả lời đó mới mô tả đầy đủ vòng đời ứng dụng.
+## 16. Bài tập tự đánh giá
+
+### Bài 1. Delayed one-shot mặc định
+
+Một task được schedule với delay 20 phút. Ứng dụng gọi `shutdown()` ngay sau đó và giữ chính sách mặc định. Task có thể chạy không? `awaitTermination(5, MINUTES)` có thể trả false không?
+
+**Đáp án:** Có, task đã được nhận có thể chạy sau khi đến hạn vì delayed-task policy mặc định true. Nếu còn 15 phút trước khi task đến hạn, await 5 phút có thể timeout và trả false.
+
+### Bài 2. Periodic task mặc định
+
+Một `scheduleAtFixedRate` đang chạy. Ứng dụng gọi `shutdown()`. Các lần chạy tiếp theo có tiếp tục không?
+
+**Đáp án:** Không theo chính sách mặc định, vì continue-existing-periodic policy mặc định false. Lần thực thi hiện tại có thể hoàn tất; chuỗi periodic bị dừng.
+
+### Bài 3. Bật periodic continuation
+
+Nếu đặt `setContinueExistingPeriodicTasksAfterShutdownPolicy(true)` rồi gọi `shutdown()`, điều gì có thể xảy ra với termination?
+
+**Đáp án:** Periodic task đã tồn tại tiếp tục chạy sau shutdown. Nếu không hủy chúng, scheduler có thể không terminated và `awaitTermination` có thể chờ đến timeout.
+
+### Bài 4. cancel(false)
+
+Periodic task đang chạy và nhận `cancel(false)`. Nó có bị interrupt ngay không?
+
+**Đáp án:** Không. Lần chạy hiện tại có thể tiếp tục đến hết; các lần chạy tiếp theo bị ngăn. Dùng cancel(true) nếu muốn thử interrupt lần đang chạy, nhưng task vẫn phải hợp tác.
+
+### Bài 5. remove-on-cancel
+
+Một ứng dụng tạo hàng chục nghìn timeout có delay một giờ; nhiều timeout bị hủy sau vài giây. Vì sao nên cân nhắc bật remove-on-cancel?
+
+**Đáp án:** Nếu không bật, task bị hủy có thể còn nằm trong queue đến khi delay hết hoặc purge, tiếp tục giữ tham chiếu. Bật policy để gỡ ngay và giảm retention trong heap.
+
+### Bài 6. Hai executor
+
+Scheduler mỗi phút submit một batch vào worker pool rồi kết thúc trigger. Sau khi scheduler terminated, có thể kết luận mọi batch đã hoàn tất không?
+
+**Đáp án:** Không. Scheduler chỉ quản lý trigger. Cần shutdown và await worker pool riêng để biết batch đã kết thúc.
+
+### Bài 7. shutdownNow
+
+Sau `shutdownNow()`, một task đang chạy bỏ qua interrupt. Có thể khẳng định worker đã kết thúc không?
+
+**Đáp án:** Không. shutdownNow chỉ nỗ lực interrupt. Task phải phản hồi interrupt hoặc kết thúc tự nhiên; cần chờ termination và có chính sách xử lý task không dừng.
+
+## 17. Checklist lifecycle trước khi phát hành
+
+1. Đã phân loại task một lần, fixed-rate và fixed-delay chưa?
+2. Delayed task nào cần được chạy sau khi ứng dụng ngừng nhận việc?
+3. Periodic task có dừng theo mặc định hay có yêu cầu tiếp tục đặc biệt?
+4. Đã đặt rõ delayed/periodic shutdown policies chưa?
+5. Task bị hủy có cần remove-on-cancel để giải phóng queue không?
+6. Có giữ ScheduledFuture để hủy và quan sát task không?
+7. Có xử lý exception làm periodic task bị suppressed không?
+8. Graceful shutdown có gọi shutdown rồi awaitTermination với timeout không?
+9. Khi timeout, shutdownNow và interrupt có được xử lý đúng không?
+10. Có lưu/recover task nghiệp vụ chưa bắt đầu nếu cần độ bền không?
+11. Nếu scheduler submit sang executor khác, đã dừng scheduler trước worker pool chưa?
+12. Đã chờ các task downstream và đóng tài nguyên theo đúng thứ tự chưa?
+13. Có giám sát queue, delay, execution time, rejection và shutdown duration không?
+14. Đã kiểm thử shutdown khi có delayed task dài, periodic task đang chạy, task bị hủy và task không phản hồi interrupt chưa?
+
+## 18. Tài liệu tham khảo
+
+- [Java SE 25 API — `ScheduledThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html): scheduling semantics, shutdown policies, remove-on-cancel và lifecycle.
+- [Java SE 25 API — `ScheduledExecutorService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html): `schedule`, `scheduleAtFixedRate` và `scheduleWithFixedDelay`.
+- [Java SE 25 API — `ScheduledFuture`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledFuture.html): Future của tác vụ được lên lịch.
+- [Java SE 25 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown`, `shutdownNow` và `awaitTermination`.
+- [Java SE 25 API — `ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): worker lifecycle, queue, shutdown và rejection.
+
+**Ghi nhớ:** Vòng đời scheduler phụ thuộc vào loại task và ba chính sách: delayed task có chạy sau shutdown không, periodic task có tiếp tục không và task đã hủy có được gỡ khỏi queue ngay không. Hãy ngừng nguồn phát việc, chọn policy theo nghiệp vụ, gọi `shutdown()` rồi chờ có thời hạn; chỉ dùng `shutdownNow()` như nỗ lực interrupt. Nếu scheduler kích hoạt executor khác, phải quản lý và chờ cả hai lifecycle riêng.

@@ -1,576 +1,350 @@
 # Quy nạp theo cấu trúc đệ quy
 
-Một danh sách được tạo từ danh sách rỗng bằng cách thêm phần tử ở đầu. Một cây được tạo từ các cây con. Một biểu thức được tạo từ hằng số và các phép toán áp dụng lên những biểu thức nhỏ hơn.
+Nhiều đối tượng trong khoa học máy tính được tạo ra từ những thành phần nhỏ hơn theo một quy tắc đệ quy. Một danh sách được tạo từ danh sách rỗng và thao tác thêm phần tử vào đầu; cây nhị phân được tạo từ nút lá và nút ghép hai cây con; biểu thức số học được tạo từ hằng số, biến và các toán tử kết hợp biểu thức con. Khi cần chứng minh một tính chất đúng với mọi đối tượng thuộc những kiểu dữ liệu này, quy nạp thông thường trên số nguyên có thể không diễn đạt trực tiếp cấu trúc của đối tượng. **Quy nạp theo cấu trúc đệ quy** giải quyết việc đó bằng cách chứng minh tính chất cho từng cách tạo đối tượng.
 
-Khi đối tượng được định nghĩa theo cách đệ quy như vậy, ta có thể chứng minh tính chất bằng cách đi theo chính các quy tắc tạo đối tượng. Phương pháp đó gọi là **quy nạp theo cấu trúc**.
+Bài học này thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây dựng nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Phương pháp quy nạp cấu trúc giúp lập luận về danh sách, cây, biểu thức, cấu trúc dữ liệu và thuật toán đệ quy một cách có hệ thống.
 
-Thay vì chỉ chuyển từ số $n$ sang $n+1$, ta chứng minh:
+## 1. Đối tượng được định nghĩa đệ quy
 
-1. Tính chất đúng với các đối tượng cơ sở.
-2. Nếu tính chất đúng với những phần con đệ quy, nó cũng đúng với đối tượng ghép từ các phần con đó.
+Một định nghĩa đệ quy mô tả một tập hợp hoặc kiểu dữ liệu bằng cách chỉ ra:
 
-Phương pháp này là nền tảng tự nhiên cho lập luận về danh sách, cây, cú pháp biểu thức và các hàm đệ quy xử lý chúng.
+1. **Các trường hợp cơ sở:** những đối tượng được chấp nhận trực tiếp, không cần xây dựng từ đối tượng nhỏ hơn.
+2. **Các quy tắc xây dựng:** cách tạo đối tượng mới từ những đối tượng đã có.
 
-## 1. Định nghĩa đệ quy cho biết phải chứng minh những trường hợp nào
+Ví dụ, danh sách hữu hạn chứa phần tử thuộc tập \(A\) có thể được định nghĩa bằng hai quy tắc:
 
-Xét kiểu danh sách hữu hạn:
+- Danh sách rỗng, ký hiệu \([]\), là một danh sách.
+- Nếu \(a\in A\) và \(L\) là một danh sách, thì \(cons(a,L)\) cũng là một danh sách. Ký hiệu này biểu diễn danh sách có phần tử đầu \(a\), theo sau là danh sách \(L\).
 
-```text
-List ::= Nil
-       | Cons(value, List)
-```
+Ta có thể viết ngắn gọn:
 
-Ý nghĩa:
+\[
+List(A)::=[]\mid cons(a,L),\quad a\in A,\ L\in List(A).
+\]
 
-- `Nil` là danh sách rỗng.
-- `Cons(a, xs)` là danh sách có phần tử đầu $a$ và phần đuôi `xs`.
-- Chỉ những đối tượng tạo được qua hữu hạn lần áp dụng các quy tắc trên mới thuộc kiểu danh sách đang xét.
+Một số danh sách được tạo theo định nghĩa:
+
+\[
+[],\quad [a],\quad [a,b],\quad [a,b,c].
+\]
+
+Danh sách \([a,b,c]\) có thể được nhìn như \(cons(a,cons(b,cons(c,[])))\). Mỗi lần áp dụng quy tắc \(cons\), ta thêm một phần tử và một lớp cấu trúc bao quanh phần còn lại.
+
+Tương tự, cây nhị phân đầy đủ có thể được định nghĩa:
+
+- \(Leaf\) là một cây.
+- Nếu \(L\) và \(R\) là hai cây, thì \(Node(L,R)\) là một cây có hai cây con \(L\) và \(R\).
 
 Ví dụ:
 
-```text
-Nil
-Cons(5, Nil)
-Cons(2, Cons(5, Nil))
-```
+~~~text
+        Node
+       /    \
+    Leaf    Node
+           /    \
+         Leaf   Leaf
+~~~
 
-Muốn chứng minh tính chất $P(xs)$ với mọi danh sách hữu hạn, cần:
+Nút \(Node\) được tạo từ hai cây con. Cây hữu hạn được tạo bằng cách áp dụng hữu hạn lần các quy tắc trên, bắt đầu từ những trường hợp cơ sở.
 
-### Trường hợp cơ sở
+## 2. Nguyên lý quy nạp cấu trúc
 
-$$
-P(Nil).
-$$
+Giả sử một kiểu dữ liệu được tạo từ các constructor. Mỗi constructor có thể nhận không có đối số hoặc nhận một hay nhiều đối tượng nhỏ hơn cùng kiểu. Để chứng minh mệnh đề \(P(x)\) đúng với mọi đối tượng \(x\) được tạo theo định nghĩa, ta làm như sau:
 
-### Trường hợp tạo danh sách mới
+1. **Chứng minh các trường hợp cơ sở:** với mỗi constructor không có đối số, chứng minh đối tượng do constructor đó tạo ra thỏa \(P\).
+2. **Chứng minh các bước xây dựng:** với mỗi constructor có các đối số đệ quy \(x_1,\ldots,x_k\), giả sử \(P(x_1),\ldots,P(x_k)\) đúng và chứng minh đối tượng mới \(C(x_1,\ldots,x_k)\) cũng thỏa \(P\).
+3. **Kết luận:** \(P(x)\) đúng với mọi đối tượng hữu hạn được tạo bằng các constructor đã nêu.
 
-Với mọi giá trị $a$ và mọi danh sách `xs`, chứng minh:
+Điểm quan trọng là phải xét **mọi cách tạo đối tượng** trong định nghĩa. Nếu kiểu dữ liệu có hai trường hợp cơ sở hoặc ba constructor khác nhau, chứng minh phải bao phủ tất cả các trường hợp đó.
 
-$$
-P(xs)\rightarrow P(Cons(a,xs)).
-$$
+### Dạng tổng quát
 
-Giả thiết quy nạp là $P(xs)$ vì `xs` là phần con đệ quy của đối tượng mới. Giá trị $a$ không phải một danh sách con, nên không có giả thiết quy nạp $P(a)$.
+Nếu kiểu dữ liệu \(T\) được sinh bởi các constructor:
 
-Các trường hợp chứng minh đến từ định nghĩa kiểu dữ liệu, không phải từ việc chọn một vài ví dụ đại diện.
+\[
+C_1,\ C_2(x),\ C_3(x,y),\ldots,
+\]
 
-## 2. Nguyên lý tổng quát
+thì chứng minh cấu trúc có dạng:
 
-Giả sử các đối tượng hữu hạn được tạo bởi những dạng như:
-
-```text
-Base(parameter)
-Unary(parameter, child)
-Binary(parameter, left, right)
-```
-
-Để chứng minh $P(t)$ đúng với mọi đối tượng, cần chứng minh cho từng dạng:
-
-| Dạng tạo đối tượng | Giả thiết quy nạp | Mục tiêu |
-|---|---|---|
-| `Base(a)` | Không có phần con đệ quy | $P(Base(a))$ với mọi $a$ hợp lệ |
-| `Unary(a, t)` | $P(t)$ | $P(Unary(a,t))$ |
-| `Binary(a, l, r)` | $P(l)$ và $P(r)$ | $P(Binary(a,l,r))$ |
-
-Nếu có nhiều dạng cơ sở hoặc nhiều dạng ghép, phải xử lý đủ tất cả.
-
-Với một dạng ghép có $k$ phần con đệ quy $t_1,\ldots,t_k$, bước chứng minh có mẫu:
-
-$$
-P(t_1)\land\cdots\land P(t_k)
-\rightarrow
-P(C(t_1,\ldots,t_k)),
-$$
-
-trong đó các tham số không đệ quy của dạng $C$ cũng được lấy tùy ý trong miền thích hợp.
-
-Kết luận hợp lệ vì mọi đối tượng đang xét có một quá trình tạo hữu hạn: bắt đầu từ các trường hợp cơ sở rồi áp dụng các dạng ghép.
-
-## 3. Liên hệ với quy nạp trên số tự nhiên
-
-Có thể định nghĩa số tự nhiên bằng:
-
-```text
-Nat ::= Zero
-      | Succ(Nat)
-```
-
-Khi đó quy nạp theo cấu trúc yêu cầu:
-
-- Chứng minh $P(Zero)$.
-- Từ $P(n)$ chứng minh $P(Succ(n))$.
-
-Đây chính là hình thức quen thuộc của quy nạp từ 0 sang số kế tiếp.
-
-Với danh sách, mỗi dạng `Cons` có một phần con là đuôi. Với cây nhị phân, một nút có thể có hai phần con và cần hai giả thiết quy nạp. Vì vậy cấu trúc của bước chuyển phải phù hợp với cấu trúc dữ liệu.
-
-Ta cũng có thể chứng minh nhiều tính chất bằng quy nạp theo kích thước. Tuy nhiên, quy nạp theo cấu trúc thường làm rõ hơn:
-
-- Đối tượng có những dạng nào.
-- Hàm đệ quy gọi trên phần con nào.
-- Giả thiết quy nạp nào được dùng trong từng lời gọi.
-
-## 4. Ví dụ danh sách: độ dài của phép nối
-
-### 4.1. Định nghĩa độ dài và phép nối
-
-Độ dài danh sách được định nghĩa:
-
-$$
-len(Nil)=0,
-$$
-
-$$
-len(Cons(a,xs))=1+len(xs).
-$$
-
-Phép nối `append(xs, ys)` đặt các phần tử của `ys` sau `xs`:
-
-```text
-append(Nil, ys) = ys
-
-append(Cons(a, xs), ys) =
-    Cons(a, append(xs, ys))
-```
-
-Cần chứng minh:
-
-$$
-\forall xs\;\forall ys:\quad
-len(append(xs,ys))=len(xs)+len(ys).
-$$
-
-### 4.2. Chọn cấu trúc để quy nạp
-
-Định nghĩa `append` đệ quy theo danh sách thứ nhất, nên ta quy nạp theo `xs`.
-
-Đặt:
-
-$$
-P(xs):\quad
-\forall ys,\;
-len(append(xs,ys))=len(xs)+len(ys).
-$$
-
-Việc giữ lượng từ “với mọi `ys`” trong $P(xs)$ cho phép giả thiết quy nạp dùng với bất kỳ danh sách thứ hai nào cần xét.
-
-### 4.3. Cơ sở: xs là Nil
-
-Lấy `ys` tùy ý. Theo định nghĩa:
-
-$$
-len(append(Nil,ys))=len(ys).
-$$
-
-Mặt khác:
-
-$$
-len(Nil)+len(ys)=0+len(ys)=len(ys).
-$$
-
-Vậy $P(Nil)$ đúng.
-
-### 4.4. Bước ghép: xs là Cons(a, tail)
-
-Giả sử với phần đuôi `tail`, ta có giả thiết quy nạp:
-
-$$
-\forall ys,\quad
-len(append(tail,ys))=len(tail)+len(ys).
-$$
-
-Lấy một giá trị $a$ và một danh sách `ys` tùy ý. Khi đó:
-
-$$
+\[
 \begin{aligned}
-len(append(Cons(a,tail),ys))
-&=len(Cons(a,append(tail,ys)))\\
-&=1+len(append(tail,ys))\\
-&=1+len(tail)+len(ys)\\
-&=len(Cons(a,tail))+len(ys).
+&P(C_1),\\
+&P(x)\Rightarrow P(C_2(x)),\\
+&P(x)\land P(y)\Rightarrow P(C_3(x,y)),\\
+&\ \vdots
 \end{aligned}
-$$
+\]
 
-Dòng thứ ba sử dụng giả thiết quy nạp cho phần đuôi.
+Kết luận \(P(t)\) đúng với mọi \(t\in T\) được tạo hữu hạn từ các constructor. Với constructor có nhiều thành phần đệ quy, giả thiết quy nạp phải bao gồm tính chất của từng thành phần đó.
 
-Vậy $P(Cons(a,tail))$ đúng. Theo quy nạp cấu trúc, công thức độ dài đúng với mọi cặp danh sách hữu hạn.
+## 3. Ví dụ: chứng minh tính chất của danh sách bằng quy nạp cấu trúc
 
-### 4.5. Chỗ quan trọng của chứng minh
+Định nghĩa độ dài danh sách:
 
-Ta không giả sử công thức đúng cho cả `Cons(a, tail)` rồi dùng lại chính nó. Giả thiết chỉ áp dụng cho `tail`, là phần con nhỏ hơn. Định nghĩa `append` tạo ra lời gọi trên đúng phần con đó.
-
-Sự khớp nhau giữa định nghĩa đệ quy và giả thiết quy nạp là lý do chứng minh ngắn và rõ.
-
-## 5. Ví dụ cây: số lá bằng số nút trong cộng một
-
-### 5.1. Xác định đúng loại cây
-
-Xét cây nhị phân đầy đủ hữu hạn theo định nghĩa:
-
-```text
-Tree ::= Leaf(value)
-       | Node(Tree, Tree)
-```
-
-Trong bài, “đầy đủ” nghĩa là mỗi nút trong có đúng hai cây con. Cây không có dạng rỗng hoặc nút chỉ có một con.
-
-Gọi:
-
-- $L(t)$: số lá của cây $t$.
-- $I(t)$: số nút trong của cây $t$.
-
-Các định nghĩa đệ quy:
-
-$$
-L(Leaf(v))=1,\qquad I(Leaf(v))=0,
-$$
-
-$$
-L(Node(l,r))=L(l)+L(r),
-$$
-
-$$
-I(Node(l,r))=1+I(l)+I(r).
-$$
-
-Cần chứng minh:
-
-$$
-\forall t:\quad L(t)=I(t)+1.
-$$
-
-### 5.2. Cơ sở: một lá
-
-Với mọi giá trị $v$:
-
-$$
-L(Leaf(v))=1=0+1=I(Leaf(v))+1.
-$$
-
-Tính chất đúng với mọi lá, không chỉ với một giá trị cụ thể lưu trong lá.
-
-### 5.3. Bước ghép: một nút với hai cây con
-
-Cho hai cây con $l,r$ tùy ý. Giả sử:
-
-$$
-L(l)=I(l)+1,
-\qquad
-L(r)=I(r)+1.
-$$
-
-Đây là hai giả thiết quy nạp, một cho mỗi phần con đệ quy.
-
-Ta có:
-
-$$
+\[
 \begin{aligned}
-L(Node(l,r))
-&=L(l)+L(r)\\
-&=(I(l)+1)+(I(r)+1)\\
-&=I(l)+I(r)+2\\
-&=\bigl(1+I(l)+I(r)\bigr)+1\\
-&=I(Node(l,r))+1.
+length([])&=0,\\
+length(cons(a,L))&=1+length(L).
 \end{aligned}
-$$
+\]
 
-Vậy tính chất đúng với nút ghép. Theo quy nạp cấu trúc, nó đúng với mọi cây thuộc định nghĩa.
+Định nghĩa phép nối hai danh sách:
 
-### 5.4. Vì sao không áp dụng cho cây có một con?
+\[
+\begin{aligned}
+append([],M)&=M,\\
+append(cons(a,L),M)&=cons(a,append(L,M)).
+\end{aligned}
+\]
 
-Nếu cho phép một nút gốc có đúng một con là lá, cây đó có một lá và một nút trong:
+Ta chứng minh với mọi danh sách \(L,M\):
 
-$$
-L=1,\qquad I=1.
-$$
+\[
+length(append(L,M))=length(L)+length(M).
+\]
 
-Khi đó $L\ne I+1$.
+Ta quy nạp theo cấu trúc của \(L\), còn \(M\) được giữ cố định nhưng tùy ý.
 
-Không có lỗi trong chứng minh trước đó. Định lý chỉ nói về các cây được tạo bởi hai dạng đã nêu. Thêm một dạng tạo đối tượng mới làm thay đổi miền và tạo thêm nghĩa vụ chứng minh.
+**Trường hợp cơ sở:** \(L=[]\).
 
-## 6. Ví dụ biểu thức: chứng minh một phép đơn giản hóa bảo toàn giá trị
+\[
+\begin{aligned}
+length(append([],M))
+&=length(M)\\
+&=0+length(M)\\
+&=length([])+length(M).
+\end{aligned}
+\]
 
-Quy nạp cấu trúc đặc biệt phù hợp với cú pháp chương trình và biểu thức.
+Mệnh đề đúng khi \(L\) rỗng.
 
-### 6.1. Ngôn ngữ biểu thức
+**Bước quy nạp:** giả sử mệnh đề đúng với danh sách \(L\), tức:
 
-Xét các biểu thức số nguyên hữu hạn:
+\[
+length(append(L,M))=length(L)+length(M).
+\]
 
-```text
-Expr ::= Const(integer)
-       | Add(Expr, Expr)
-       | Neg(Expr)
-```
+Xét danh sách mới \(cons(a,L)\). Theo định nghĩa của phép nối và độ dài:
 
-Ngữ nghĩa dùng số nguyên toán học:
+\[
+\begin{aligned}
+&length(append(cons(a,L),M))\\
+&=length(cons(a,append(L,M)))\\
+&=1+length(append(L,M))\\
+&=1+length(L)+length(M)\\
+&=length(cons(a,L))+length(M).
+\end{aligned}
+\]
 
-$$
-eval(Const(n))=n,
-$$
+Ở dòng thứ tư, ta dùng giả thiết quy nạp. Do đó mệnh đề đúng với \(cons(a,L)\).
 
-$$
-eval(Add(l,r))=eval(l)+eval(r),
-$$
+Hai trường hợp đã bao phủ định nghĩa danh sách. Theo nguyên lý quy nạp cấu trúc:
 
-$$
-eval(Neg(e))=-eval(e).
-$$
+\[
+\boxed{\forall L,M:\ length(append(L,M))=length(L)+length(M).}
+\]
 
-Có một dạng cơ sở và hai dạng ghép: `Add` có hai phần con đệ quy, `Neg` có một phần con.
+Ví dụ này minh họa cách chọn biến quy nạp. Ta quy nạp trên danh sách đầu tiên vì định nghĩa đệ quy của \(append\) phân tích đối số thứ nhất thành hai trường hợp \([]\) và \(cons(a,L)\). Danh sách thứ hai được giữ cố định để giả thiết quy nạp có đúng dạng cần dùng.
 
-### 6.2. Hàm đơn giản hóa
+## 4. Ví dụ: chứng minh tính chất của cây nhị phân
 
-Ta muốn bỏ các phép cộng với hằng số 0:
+Xét kiểu cây nhị phân đầy đủ được định nghĩa bởi:
 
-```text
-simplify(Const(n)):
-    return Const(n)
+- \(Leaf\) là cây lá.
+- \(Node(L,R)\) là cây có hai cây con \(L,R\).
 
-simplify(Neg(e)):
-    return Neg(simplify(e))
+Định nghĩa số lá \(leaves(T)\) và số nút trong \(internal(T)\):
 
-simplify(Add(l, r)):
-    a = simplify(l)
-    b = simplify(r)
+\[
+\begin{aligned}
+leaves(Leaf)&=1,\\
+internal(Leaf)&=0,\\
+leaves(Node(L,R))&=leaves(L)+leaves(R),\\
+internal(Node(L,R))&=1+internal(L)+internal(R).
+\end{aligned}
+\]
 
-    if a is Const(0):
-        return b
-    if b is Const(0):
-        return a
-    return Add(a, b)
-```
+Ta chứng minh mọi cây \(T\) thuộc kiểu này thỏa:
 
-Ví dụ:
+\[
+leaves(T)=internal(T)+1.
+\]
 
-```text
-Add(Const(0), Add(Const(4), Const(0)))
-```
+**Trường hợp cơ sở:** với \(T=Leaf\):
 
-được đơn giản hóa thành:
+\[
+leaves(Leaf)=1=0+1=internal(Leaf)+1.
+\]
 
-```text
-Const(4)
-```
+**Bước quy nạp:** xét \(T=Node(L,R)\). Giả sử tính chất đúng với cả hai cây con:
 
-Mục tiêu không phải giữ nguyên cú pháp. Mục tiêu là giữ nguyên giá trị:
+\[
+leaves(L)=internal(L)+1,
+\]
 
-$$
-\forall e:\quad eval(simplify(e))=eval(e).
-$$
-
-### 6.3. Trường hợp Const
-
-Với mọi số nguyên $n$:
-
-$$
-eval(simplify(Const(n)))
-=eval(Const(n))
-=n.
-$$
-
-Tính chất đúng ở dạng cơ sở.
-
-### 6.4. Trường hợp Neg
-
-Giả sử với phần con $e$:
-
-$$
-eval(simplify(e))=eval(e).
-$$
+\[
+leaves(R)=internal(R)+1.
+\]
 
 Khi đó:
 
-$$
+\[
 \begin{aligned}
-eval(simplify(Neg(e)))
-&=eval(Neg(simplify(e)))\\
-&=-eval(simplify(e))\\
-&=-eval(e)\\
-&=eval(Neg(e)).
+leaves(Node(L,R))
+&=leaves(L)+leaves(R)\\
+&=internal(L)+1+internal(R)+1\\
+&=1+internal(L)+internal(R)+1\\
+&=internal(Node(L,R))+1.
 \end{aligned}
-$$
+\]
 
-Vậy tính chất được bảo toàn qua dạng `Neg`.
+Vậy tính chất được duy trì khi tạo nút mới từ hai cây con. Theo quy nạp cấu trúc, công thức đúng với mọi cây nhị phân đầy đủ hữu hạn.
 
-### 6.5. Trường hợp Add
+Trong bước quy nạp này có hai giả thiết quy nạp vì constructor \(Node\) nhận hai cây con. Chỉ giả sử tính chất đúng với một cây con sẽ không đủ để biến đổi biểu thức tổng số lá của cả hai cây.
 
-Giả sử:
+## 5. Quy nạp trên cây cú pháp biểu thức
 
-$$
-eval(simplify(l))=eval(l),
-$$
+Trình biên dịch và bộ phân tích cú pháp thường biểu diễn chương trình hoặc biểu thức bằng cây cú pháp trừu tượng (AST). Cấu trúc của AST cũng có thể được định nghĩa đệ quy.
 
-$$
-eval(simplify(r))=eval(r).
-$$
+Xét một ngôn ngữ biểu thức số học đơn giản:
 
-Đặt $a=simplify(l)$ và $b=simplify(r)$. Theo giả thiết quy nạp:
+\[
+Expr ::= Num(n)\mid Add(Expr,Expr)\mid Mul(Expr,Expr).
+\]
 
-$$
-eval(a)+eval(b)=eval(l)+eval(r)=eval(Add(l,r)).
-$$
+Nghĩa là một biểu thức là một số, tổng của hai biểu thức, hoặc tích của hai biểu thức. Ví dụ \(2+(3\times 4)\) có cấu trúc:
 
-Xét các nhánh trong hàm:
+~~~text
+        Add
+       /   \
+    Num(2)  Mul
+           /   \
+        Num(3) Num(4)
+~~~
 
-- Nếu $a=Const(0)$, kết quả là $b$. Vì $eval(a)=0$, ta có $eval(b)=eval(a)+eval(b)$, bằng giá trị biểu thức ban đầu.
-- Nếu nhánh đầu không xảy ra và $b=Const(0)$, kết quả là $a$. Ta có $eval(a)=eval(a)+0$, cũng bằng giá trị ban đầu.
-- Nếu cả hai nhánh trên không xảy ra, kết quả là $Add(a,b)$, có giá trị $eval(a)+eval(b)$.
+Định nghĩa số nút của biểu thức:
 
-Cả ba nhánh đều bảo toàn giá trị. Vậy tính chất đúng ở dạng `Add`.
+\[
+\begin{aligned}
+nodes(Num(n))&=1,\\
+nodes(Add(e_1,e_2))&=1+nodes(e_1)+nodes(e_2),\\
+nodes(Mul(e_1,e_2))&=1+nodes(e_1)+nodes(e_2).
+\end{aligned}
+\]
 
-Đã xử lý đủ mọi dạng tạo biểu thức, nên hàm bảo toàn giá trị với mọi biểu thức hữu hạn.
+Ta muốn chứng minh mọi biểu thức có số nút dương:
 
-### 6.6. Hai cấp độ phân chia trường hợp
+\[
+\forall e\in Expr:\ nodes(e)\geq 1.
+\]
 
-Chứng minh trên có:
+**Cơ sở:** nếu \(e=Num(n)\), thì \(nodes(e)=1\), nên tính chất đúng.
 
-1. Các trường hợp theo cấu trúc: `Const`, `Neg`, `Add`.
-2. Các nhánh điều khiển bên trong trường hợp `Add`.
+**Bước quy nạp:** giả sử \(nodes(e_1)\geq 1\) và \(nodes(e_2)\geq 1\).
 
-Xử lý đủ các dạng cú pháp chưa tự thay thế việc kiểm tra đủ các nhánh của thuật toán. Mỗi nhánh phải cho đầu ra đáp ứng cùng mục tiêu ngữ nghĩa.
+- Với \(Add(e_1,e_2)\), số nút là \(1+nodes(e_1)+nodes(e_2)\geq 3\), do đó lớn hơn hoặc bằng \(1\).
+- Với \(Mul(e_1,e_2)\), lập luận tương tự cho kết quả \(nodes(Mul(e_1,e_2))\geq 3\).
 
-## 7. Tính hữu hạn và sự giảm của lời gọi đệ quy
+Ta đã xét constructor số và cả hai constructor toán tử. Do đó tính chất đúng với mọi biểu thức được tạo theo ngữ pháp.
 
-Quy nạp cấu trúc thông thường xét các đối tượng được tạo hữu hạn, không có chu trình trong quan hệ phần con.
+Trong thực tế, cùng cách lập luận này có thể dùng để chứng minh các tính chất như bộ đánh giá AST luôn trả về một giá trị có kiểu xác định, bộ duyệt cây xử lý mọi nút con, hoặc phép tuần tự hóa rồi phân tích lại giữ nguyên cấu trúc theo một định nghĩa phù hợp.
 
-Với biểu thức ở trên, có thể định nghĩa kích thước:
+## 6. Quy nạp cấu trúc và thuật toán đệ quy
 
-$$
-size(Const(n))=1,
-$$
+Một thuật toán đệ quy thường xử lý các trường hợp cơ sở và gọi lại chính nó trên những thành phần nhỏ hơn. Cấu trúc của chứng minh quy nạp thường phản chiếu cấu trúc của thuật toán:
 
-$$
-size(Neg(e))=1+size(e),
-$$
+| Định nghĩa/thuật toán | Chứng minh |
+|---|---|
+| Xử lý trường hợp cơ sở | Chứng minh tính chất ở trường hợp cơ sở |
+| Gọi đệ quy trên thành phần con | Giả sử tính chất đúng với thành phần con |
+| Kết hợp kết quả con | Chứng minh kết quả ghép vẫn thỏa tính chất |
 
-$$
-size(Add(l,r))=1+size(l)+size(r).
-$$
+Ví dụ hàm tính số nút của cây:
 
-Mỗi phần con đệ quy có kích thước nhỏ hơn đối tượng chứa nó. Hàm `simplify` chỉ gọi lại trên các phần con đó. Vì không có chuỗi giảm vô hạn của các số tự nhiên, các lời gọi đi đến các dạng cơ sở sau hữu hạn bước.
+~~~text
+size(Leaf):
+    return 1
 
-Đây là cơ sở để lập luận rằng quá trình tính kết thúc trên mọi biểu thức thuộc miền đã định nghĩa.
+size(Node(left, right)):
+    return 1 + size(left) + size(right)
+~~~
 
-### Không phải cứ có lời gọi đệ quy là áp dụng được ngay
+Nếu cần chứng minh hàm trả về số nút thật sự của cây, ta định nghĩa số nút toán học theo đúng hai quy tắc tương ứng. Trường hợp \(Leaf\) là cơ sở. Với \(Node(left,right)\), giả thiết quy nạp cho biết hai lời gọi đệ quy trả về đúng số nút của từng cây con; cộng thêm nút gốc sẽ cho đúng số nút của cây hiện tại.
 
-Một hàm gọi lại chính nó trên cùng đối tượng chưa tạo ra sự giảm cấu trúc. Một hàm gọi theo con trỏ cũng có thể quay về nút đã gặp nếu dữ liệu có chu trình.
+Quy nạp cấu trúc chứng minh tính đúng đắn của kết quả trên mọi cây hữu hạn được tạo theo định nghĩa. Để chứng minh thuật toán kết thúc, còn cần chỉ ra mỗi lời gọi đệ quy xử lý cấu trúc nhỏ hơn, chẳng hạn cây con có ít nút hơn cây cha. Với cây hữu hạn, kích thước giảm nghiêm ngặt qua mỗi lời gọi nên không thể có chuỗi gọi đệ quy vô hạn.
 
-Ví dụ, một nút danh sách có `next` trỏ về chính nó không phải danh sách hữu hạn được tạo từ `Nil` qua hữu hạn lần `Cons`. Không thể giả sử duyệt phần đuôi sẽ đến `Nil` trong cấu trúc đó.
+## 7. Chọn tính chất và giả thiết quy nạp phù hợp
 
-Nếu bài toán là đồ thị có chu trình, cần một mô hình và lập luận khác, chẳng hạn dùng tập đỉnh đã thăm cùng một đại lượng hữu hạn phù hợp.
+Một chứng minh quy nạp có thể thất bại vì mệnh đề được chọn quá yếu hoặc không phù hợp với cách constructor sử dụng các thành phần con.
 
-## 8. Cây toán học và cách lưu trong bộ nhớ
+Một số hướng kiểm tra:
 
-Trong các công thức đếm cây, ta đếm các vị trí của đối tượng cây theo định nghĩa đệ quy.
+- **Theo đúng constructor:** liệt kê mọi trường hợp cơ sở và mọi cách tạo cấu trúc mới. Không bỏ sót constructor.
+- **Đưa đủ giả thiết:** nếu constructor kết hợp hai cây con, cần giả thiết tính chất cho cả hai cây.
+- **Chọn biến quy nạp hợp lý:** nếu định nghĩa đệ quy phân tích danh sách đầu tiên, quy nạp theo danh sách đầu tiên thường thuận lợi hơn.
+- **Giữ rõ các tham số khác:** khi quy nạp theo một đối số, các đối số còn lại phải được giữ tùy ý nếu định lý khẳng định đúng với mọi giá trị của chúng.
+- **Kiểm tra trường hợp rỗng:** danh sách rỗng, cây lá hoặc biểu thức nguyên tử thường là nơi dễ thiếu cơ sở.
 
-Nếu hai nhánh cùng trỏ đến một nút vật lý trong bộ nhớ, việc đếm mỗi nút bộ nhớ đúng một lần có thể khác với đếm các vị trí trong cây được khai triển.
+Nếu bước quy nạp cần một kết quả mạnh hơn giả thiết hiện tại, hãy xem xét phát biểu một bất biến hoặc bổ đề mạnh hơn. Ví dụ, muốn chứng minh phép nối giữ nguyên độ dài, có thể cần bổ đề về độ dài phép nối trước khi chứng minh một tính chất khác của danh sách.
 
-Ví dụ, một nút gốc có hai con cùng trỏ đến một nút lá dùng chung:
+## 8. Quy nạp cấu trúc khác gì quy nạp toán học?
 
-- Theo hai vị trí con của cây, có hai lần xuất hiện của lá.
-- Theo các nút vật lý phân biệt, chỉ có một nút lá.
+Quy nạp toán học thường chứng minh \(P(n)\) với \(n\in\mathbb{N}_0\) bằng cơ sở \(P(0)\) và bước \(P(n)\Rightarrow P(n+1)\). Đối tượng được mở rộng theo một trục chỉ số là số tự nhiên.
 
-Công thức $L=I+1$ của cây nhị phân đầy đủ dùng cách đếm theo cây đã định nghĩa. Nếu chuyển sang đồ thị chia sẻ nút và đếm nút vật lý, phải kiểm tra lại công thức và cách chứng minh.
+Quy nạp cấu trúc áp dụng cho đối tượng được tạo bởi nhiều constructor. Mỗi constructor tạo ra một trường hợp trong chứng minh. Với danh sách, ta xét danh sách rỗng và danh sách có phần tử đầu cùng phần đuôi. Với cây nhị phân, ta xét cây lá và nút có hai cây con. Với AST, ta xét số, phép cộng và phép nhân.
 
-Ngược lại, chia sẻ cấu trúc không nhất thiết làm mất mọi khả năng dùng quy nạp. Điều cần thiết là xác định đúng miền, quan hệ phần con và ý nghĩa của tính chất đang xét.
+Hai phương pháp liên hệ chặt chẽ: quy nạp toán học là trường hợp đặc biệt của quy nạp cấu trúc trên kiểu số tự nhiên được sinh bởi:
 
-## 9. Chọn một giả thiết đủ mạnh
+\[
+Nat ::= Zero\mid Succ(Nat).
+\]
 
-Một số chứng minh thất bại vì tính chất được chọn quá hẹp để dùng trong bước ghép.
+Trường hợp \(Zero\) là cơ sở; \(Succ(n)\) là bước xây dựng từ số tự nhiên nhỏ hơn. Quy nạp cấu trúc mở rộng cùng ý tưởng này sang các cấu trúc dữ liệu phong phú hơn.
 
-Trong ví dụ nối danh sách, ta chọn:
+## 9. Những lỗi thường gặp
 
-$$
-P(xs):\quad\forall ys,\;
-len(append(xs,ys))=len(xs)+len(ys).
-$$
+- **Chỉ chứng minh trường hợp cơ sở:** điều này mới xác nhận tính chất đúng với các đối tượng được tạo trực tiếp, chưa chứng minh nó được giữ khi áp dụng constructor.
+- **Bỏ sót constructor:** một kiểu dữ liệu có nhiều cách tạo, nhưng chứng minh chỉ xét một số trường hợp.
+- **Thiếu giả thiết cho cây con thứ hai:** với \(Node(L,R)\), phải có giả thiết quy nạp cho cả \(L\) và \(R\).
+- **Dùng sai định nghĩa đệ quy:** chứng minh tính chất của hàm nhưng lại triển khai một trường hợp đệ quy khác với định nghĩa được nêu.
+- **Không chứng minh kết thúc:** chứng minh kết quả đúng nếu thuật toán trả về chưa đủ để khẳng định thuật toán luôn trả về.
+- **Nhầm quy nạp cấu trúc với quy nạp theo độ sâu:** độ sâu có thể là một số đo hữu ích, nhưng quy nạp cấu trúc trực tiếp xét cách đối tượng được tạo và các thành phần đệ quy của nó.
 
-Nhờ vậy, giả thiết cho phần đuôi áp dụng được với danh sách `ys` đang xét.
+## 10. Quy trình thực hiện chứng minh
 
-Trong các bài toán phức tạp hơn, lời gọi đệ quy có thể thay đổi một tham số phụ. Khi đó nên xem tham số ấy có cần được lượng từ hóa trong mệnh đề quy nạp hay không.
+Khi cần chứng minh tính chất của một kiểu dữ liệu đệ quy, hãy làm theo trình tự:
 
-Tăng cường phát biểu có nghĩa là chọn một tính chất tổng quát hơn rồi chứng minh nó từ các dạng cơ sở. Không được tự thêm một giả thiết mạnh hơn vào bước ghép mà chưa chứng minh tính chất mạnh đó cho toàn bộ cấu trúc.
+1. Viết lại định nghĩa cấu trúc và liệt kê tất cả constructor.
+2. Phát biểu tính chất \(P(x)\) cần chứng minh, xác định rõ miền của \(x\).
+3. Với mỗi trường hợp cơ sở, tính trực tiếp và chứng minh \(P\) đúng.
+4. Với mỗi constructor đệ quy, giả sử \(P\) đúng cho tất cả đối số đệ quy.
+5. Dùng định nghĩa của constructor và định nghĩa liên quan để suy ra \(P\) đúng cho đối tượng mới.
+6. Kết luận theo nguyên lý quy nạp cấu trúc.
+7. Nếu đang chứng minh thuật toán đệ quy, bổ sung lập luận về việc kích thước cấu trúc giảm và thuật toán kết thúc.
 
-Một cách thực hành là viết hẳn mục tiêu của dạng ghép, khai triển một bước định nghĩa hàm, rồi xem lời gọi trên phần con cần thông tin gì. Thông tin đó giúp chọn đúng mệnh đề quy nạp.
-
-## 10. Những lỗi thường gặp
-
-| Lỗi | Vấn đề | Cách sửa |
-|---|---|---|
-| Chỉ xét một đối tượng cơ sở cụ thể | Có thể bỏ sót các tham số của dạng cơ sở | Chứng minh cho mọi tham số hợp lệ, như mọi `Const(n)` |
-| Bỏ quên một dạng tạo đối tượng | Chưa bao phủ toàn bộ miền | Liệt kê các dạng từ định nghĩa đệ quy trước khi chứng minh |
-| Nút có hai con nhưng chỉ có một giả thiết | Chưa có thông tin cho phần con còn lại | Đặt giả thiết quy nạp riêng cho từng phần con |
-| Giả sử tính chất cho toàn đối tượng hiện tại | Có nguy cơ lập luận vòng quanh | Chỉ dùng giả thiết cho các phần con theo nguyên lý đang áp dụng |
-| Dùng giả thiết cho một đối tượng không phải phần con mà chưa giải thích | Không được nguyên lý cấu trúc trực tiếp bảo đảm | Chứng minh bổ sung hoặc chọn một nguyên lý quy nạp phù hợp hơn |
-| Thêm một dạng dữ liệu mới mà giữ nguyên chứng minh cũ | Thiếu trường hợp mới | Cập nhật định nghĩa, định lý và mọi nhánh chứng minh liên quan |
-| Nhầm bảo toàn giá trị với giữ nguyên cú pháp | Đặt sai mục tiêu cho phép biến đổi | Phát biểu rõ quan hệ tương đương cần bảo toàn |
-| Dùng cây hữu hạn để lập luận cho đồ thị có chu trình | Quan hệ phần con có thể không kết thúc | Xác định mô hình và đại lượng tiến triển phù hợp |
-| Bỏ các nhánh điều kiện trong một dạng ghép | Một nhánh thuật toán có thể chưa được kiểm tra | Chứng minh đầu ra đúng trong từng nhánh có thể xảy ra |
+Một chứng minh tốt làm rõ chỗ nào là định nghĩa, chỗ nào là giả thiết quy nạp và chỗ nào là kết luận vừa suy ra. Việc ghi rõ ba phần này giúp người đọc kiểm tra từng bước mà không phải đoán ý.
 
 ## 11. Bài tập tự kiểm tra
 
-### Bài 1: Đếm số lần xuất hiện trong danh sách nối
+**Bài 1.** Danh sách được định nghĩa bởi \(List(A)::=[]\mid cons(a,L)\). Định nghĩa hàm \(count\) đếm số phần tử và chứng minh \(count(L)\geq 0\) với mọi danh sách \(L\).
 
-Cho $count(a,xs)$ là số lần giá trị $a$ xuất hiện trong danh sách hữu hạn `xs`. Chứng minh:
+**Bài 2.** Với phép nối danh sách \(append\), chứng minh \(append([],M)=M\) và \(length(append(L,M))=length(L)+length(M)\) bằng quy nạp theo cấu trúc của \(L\).
 
-$$
-count(a,append(xs,ys))
-=count(a,xs)+count(a,ys).
-$$
+**Bài 3.** Cây nhị phân đầy đủ được định nghĩa bởi \(Leaf\) và \(Node(L,R)\). Với các hàm \(leaves\) và \(internal\) trong bài, chứng minh \(leaves(T)=internal(T)+1\).
 
-**Gợi ý đáp án:** quy nạp theo `xs`. Cơ sở `Nil` cho $0+count(a,ys)$. Ở dạng `Cons(b,tail)`, số lần xuất hiện bằng số đếm trong phần đuôi cộng thêm 1 nếu $a=b$, ngược lại cộng 0. Dùng giả thiết cho `tail` và cùng số cộng thêm ở hai vế.
+**Bài 4.** Biểu thức được tạo từ \(Num(n)\), \(Add(e_1,e_2)\), \(Mul(e_1,e_2)\). Hãy chứng minh số nút của mọi biểu thức ít nhất bằng \(1\).
 
-### Bài 2: Tổng số nút của cây nhị phân đầy đủ
+**Bài 5.** Giải thích vì sao chứng minh hàm đệ quy tính kích thước cây trả về kết quả đúng cần hai giả thiết quy nạp ở trường hợp \(Node(left,right)\), và vì sao vẫn cần một lập luận riêng về kết thúc.
 
-Với loại cây `Leaf | Node(Tree, Tree)` trong bài, chứng minh tổng số nút bằng $2L-1$, trong đó $L$ là số lá.
+### Đáp án gợi ý
 
-**Gợi ý đáp án:** từ kết quả $L=I+1$, suy ra $I=L-1$. Tổng số nút là $L+I=2L-1$. Cũng có thể chứng minh trực tiếp theo hai dạng tạo cây.
+1. Định nghĩa \(count([])=0\), \(count(cons(a,L))=1+count(L)\). Cơ sở: \(count([])=0\geq 0\). Bước quy nạp: nếu \(count(L)\geq 0\), thì \(count(cons(a,L))=1+count(L)\geq 1\geq 0\).
+2. Trường hợp \(L=[]\) dùng định nghĩa \(append([],M)=M\) và \(length([])=0\). Bước \(L=cons(a,L')\) dùng giả thiết quy nạp cho \(L'\), sau đó áp dụng định nghĩa của \(append\) và \(length\) để thu được \(1+length(L')+length(M)\).
+3. Cơ sở \(Leaf\): \(1=0+1\). Bước \(Node(L,R)\): giả sử đẳng thức đúng với cả \(L\) và \(R\), thay vào \(leaves(Node(L,R))=leaves(L)+leaves(R)\) và định nghĩa \(internal\) để suy ra kết quả.
+4. Cơ sở \(Num(n)\) có đúng một nút. Với \(Add\) và \(Mul\), giả sử mỗi biểu thức con có ít nhất một nút; biểu thức mới có \(1\) cộng số nút của hai biểu thức con nên lớn hơn hoặc bằng \(1\).
+5. Nút có hai cây con độc lập, nên kết quả đệ quy trên cả hai cây cần được bảo đảm đúng để kết luận tổng kích thước đúng. Tính đúng đắn có điều kiện không bảo đảm lời gọi sẽ dừng; cần chứng minh mỗi lời gọi chuyển sang cây con nhỏ hơn và không thể tiếp tục vô hạn.
 
-### Bài 3: Đảo hai nhánh hai lần
+## Kết luận
 
-Định nghĩa:
-
-```text
-mirror(Leaf(v)) = Leaf(v)
-
-mirror(Node(l, r)) =
-    Node(mirror(r), mirror(l))
-```
-
-Chứng minh $mirror(mirror(t))=t$ với mọi cây hữu hạn của kiểu này.
-
-**Gợi ý đáp án:** cơ sở lá giữ nguyên. Với nút, giả sử đảo hai lần trả lại mỗi cây con. Hai lần đổi chỗ đưa chúng về đúng vị trí, rồi dùng hai giả thiết quy nạp:
-
-$$
-mirror(mirror(Node(l,r)))
-=Node(mirror(mirror(l)),mirror(mirror(r)))
-=Node(l,r).
-$$
-
-### Bài 4: Một trường hợp bị bỏ quên
-
-Một chứng minh về `Expr` chỉ xét `Const` và `Add`, rồi kết luận cho mọi biểu thức của ngôn ngữ trong bài. Còn thiếu gì?
-
-**Gợi ý đáp án:** thiếu dạng `Neg`. Cần giả sử tính chất cho phần con của `Neg` và chứng minh tính chất cho biểu thức có dấu âm bên ngoài.
-
-### Bài 5: Dữ liệu có chu trình
-
-Một nút liên kết có trường `next` trỏ lại chính nó. Có thể coi đây là `Cons(a, xs)` với đuôi nhỏ hơn để áp dụng ngay chứng minh theo danh sách hữu hạn không?
-
-**Gợi ý đáp án:** không. Lần theo đuôi không làm tiến gần đến `Nil`, và đối tượng không được tạo bởi hữu hạn lần thêm đầu vào một danh sách hữu hạn. Cần nêu lại mô hình dữ liệu và cách xử lý chu trình.
-
-## 12. Quy trình viết một chứng minh quy nạp cấu trúc
-
-Có thể thực hiện theo thứ tự:
-
-1. Ghi chính xác định nghĩa đệ quy của miền đối tượng.
-2. Liệt kê mọi dạng cơ sở và mọi dạng ghép.
-3. Viết tính chất $P(t)$, gồm cả các tham số cần lượng từ hóa.
-4. Chứng minh các dạng cơ sở với mọi tham số hợp lệ.
-5. Với mỗi dạng ghép, đặt giả thiết cho từng phần con đệ quy.
-6. Khai triển định nghĩa của tính chất hoặc hàm tại dạng ghép đó.
-7. Dùng các giả thiết để hoàn thành mục tiêu và xử lý đủ các nhánh.
-8. Kiểm tra tính hữu hạn hoặc sự giảm cần thiết nếu có thuật toán đệ quy.
-9. Kết luận tính chất đúng cho mọi đối tượng được tạo bởi định nghĩa.
-
-Quy nạp theo cấu trúc bám sát cách đối tượng được hình thành. Mỗi dạng cơ sở cung cấp điểm bắt đầu, mỗi dạng ghép cho một quy tắc nâng tính chất từ các phần con lên toàn thể. Khi định nghĩa dữ liệu, hàm đệ quy và mệnh đề quy nạp khớp nhau, chứng minh tính đúng đắn trở thành một quá trình có cấu trúc rõ ràng.
+Quy nạp theo cấu trúc đệ quy chứng minh một tính chất đúng với mọi đối tượng được tạo từ các trường hợp cơ sở và quy tắc xây dựng. Ta chứng minh tính chất ở từng trường hợp cơ sở, sau đó giả sử tính chất đúng với các thành phần con và suy ra nó đúng với đối tượng ghép. Phương pháp này đặc biệt phù hợp với danh sách, cây, biểu thức cú pháp và thuật toán đệ quy; khi phân tích thuật toán, cần kết hợp chứng minh tính đúng đắn với lập luận riêng về sự kết thúc.

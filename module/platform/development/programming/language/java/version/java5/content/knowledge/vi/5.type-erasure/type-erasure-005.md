@@ -1,518 +1,689 @@
-# Trùng chữ ký phương thức sau khi xóa kiểu
+# Trùng chữ ký phương thức sau khi xóa kiểu trong Java
 
-## 1. Vấn đề: nhìn khác ở mã nguồn nhưng không tạo được hai overload
+## 1. Vấn đề cần hiểu
 
-Giả sử cần hai cách xử lý danh sách: một dành cho tên người, một dành cho điểm số. Ta có thể nghĩ tới hai phương thức cùng tên:
+**Type erasure** (xóa kiểu) là cơ chế cốt lõi của **generics**, được đưa vào Java 5 và vẫn áp dụng trong Java hiện đại. Trình biên dịch dùng thông tin generic để kiểm tra an toàn kiểu ở mã nguồn, sau đó biên dịch các tham số kiểu và kiểu tham số hóa theo những quy tắc xóa kiểu. Vì vậy, hai phương thức trông như nhận hai kiểu generic khác nhau có thể trở thành **cùng tên và cùng danh sách kiểu tham số sau khi xóa kiểu**.
+
+Ví dụ tưởng như hợp lý nhưng **không biên dịch**:
 
 ```java
 import java.util.List;
 
-class BrokenProcessor {
-    void process(List<String> values) {
+public class InvalidOverloads {
+    static void print(List<String> names) {
+        for (String name : names) {
+            System.out.println(name);
+        }
     }
 
-    void process(List<Integer> values) {
+    // Không được phép khai báo cùng phương thức trên:
+    static void print(List<Integer> ids) {
+        for (Integer id : ids) {
+            System.out.println(id);
+        }
     }
 }
 ```
 
-Đây là ví dụ **cố ý không biên dịch**.
+Về mặt mã nguồn, `List<String>` và `List<Integer>` khác nhau. Nhưng cả hai tham số phương thức đều xóa thành `List`. Hai phương thức cùng tên `print`, cùng số tham số và cùng kiểu tham số sau xóa kiểu. Trình biên dịch từ chối với thông báo kiểu như *name clash: ... have the same erasure*.
 
-Hai tham số ở mã nguồn khác nhau ở `String` và `Integer`. Nhưng khi xóa kiểu:
+**Bài học này tập trung vào cách nhận diện và sửa xung đột chữ ký phương thức do xóa kiểu**, bao gồm overload, giới hạn kiểu `extends`, kế thừa/override, bridge method và cách thiết kế API an toàn.
 
-```text
-process(List<String>)  -> process(List)
-process(List<Integer>) -> process(List)
+## 2. Chữ ký phương thức và thông tin bị xóa
+
+Khi bàn về overload trong Java, thông tin trọng tâm để phân biệt phương thức là **tên và kiểu các tham số hình thức**. Trong Java Language Specification, khái niệm *method signature* còn xét các tham số kiểu ở khai báo; tuy nhiên, **kiểu trả về không đủ để tạo một overload hợp lệ**.
+
+Ví dụ thông thường:
+
+```java
+void handle(String text) { }
+void handle(Integer number) { }
 ```
 
-Cả hai khai báo cố tạo các phương thức cùng tên với cùng dãy kiểu tham số sau xóa. Trình biên dịch báo lỗi thường chứa cụm:
+Hai phương thức này hợp lệ vì có danh sách kiểu tham số khác nhau: `String` và `Integer`.
 
-```text
-name clash
-have the same erasure
+Ngược lại:
+
+```java
+// Không thể cùng tồn tại trong một lớp:
+String find() { return "A"; }
+Integer find() { return 1; }
 ```
 
-Đây là lỗi tại lúc biên dịch, không phải một ngoại lệ khi chạy. Nó xảy ra ngay cả khi chưa có lời gọi nào tới `process`.
+Hai khai báo chỉ khác **kiểu trả về**, nên cũng không thể overload. Đây là **quy tắc chung của Java**, ngay cả khi không liên quan tới generics.
 
-Kiến thức này vẫn áp dụng trong Java hiện nay. Bài sử dụng mã có thể kiểm tra bằng JDK 17 trở lên; các ví dụ cố ý lỗi được đánh dấu riêng.
+Đối với generic, cần thêm một bước: **so sánh chữ ký sau khi xóa kiểu**. Trình biên dịch có các quy tắc để phát hiện phương thức có erasure xung đột, kể cả những trường hợp nhìn từ source code các kiểu đối số có vẻ khác nhau.
 
-## 2. Chữ ký ở Java khác descriptor của JVM
+### 2.1. Ba quy tắc xóa kiểu quan trọng
 
-Ở mức thiết kế API, cần phân biệt ba lớp thông tin:
-
-| Lớp thông tin | Vai trò |
-| --- | --- |
-| Chữ ký phương thức theo ngôn ngữ Java | Dùng các quy tắc về tên, tham số kiểu và kiểu tham số để xác định overload, subsignature và override |
-| Chữ ký sau xóa kiểu | Bỏ hoặc thay thông tin generic theo quy tắc erasure để đánh giá các quan hệ liên quan |
-| Descriptor trong class file | Biểu diễn kiểu tham số và kiểu kết quả dùng ở mức JVM |
-
-Đối với hai phương thức `process` phía trên, tham số `List<String>` và `List<Integer>` đều xóa về `List`. Nếu cả hai cùng trả `void`, descriptor dự kiến đều là:
-
-```text
-(Ljava/util/List;)V
-```
-
-Tuy nhiên, **không được suy ra rằng chỉ cần đổi kiểu trả về là khai báo hợp lệ**. Trong ngôn ngữ Java, kiểu trả về không phải tiêu chí để phân biệt hai overload có cùng tên và dãy tham số.
-
-JVM descriptor có chứa kiểu kết quả, nhưng quy tắc khai báo phương thức của Java vẫn phải được tuân thủ. Không nên dùng cách nói “JVM không bao giờ nhìn kiểu trả về” để giải thích lỗi overload; hai khái niệm này khác nhau.
-
-Quy tắc chữ ký và quan hệ giữa chúng được định nghĩa trong [JLS: Method Signature](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.2).
-
-## 3. Cách tính nhanh kiểu bị xóa
-
-Khi kiểm tra một cặp phương thức, trước hết đổi từng kiểu tham số sang dạng sau xóa:
-
-| Kiểu tham số ở mã nguồn | Kiểu sau xóa |
-| --- | --- |
-| `List<String>` | `List` |
-| `List<Integer>` | `List` |
-| `List<?>` | `List` |
-| `List<? extends Number>` | `List` |
-| `Map<String, Integer>` | `Map` |
-| `T` trong `<T>` | `Object` |
-| `T` trong `<T extends Number>` | `Number` |
-| `T[]` trong `<T>` | `Object[]` |
-
-Sau đó so sánh **tên phương thức và toàn bộ dãy tham số theo thứ tự**.
+| Khai báo ở mã nguồn | Dạng sau type erasure | Giải thích |
+| --- | --- | --- |
+| `List<String>` | `List` | Các đối số kiểu của kiểu tham số hóa bị xóa. |
+| `List<Integer>` | `List` | Cũng trở thành `List`, gây nguy cơ trùng chữ ký. |
+| `List<? extends Number>` | `List` | Wildcard ở bên trong `List` không đổi kiểu tham số runtime thành `Number`. |
+| `Map<String, Integer>` | `Map` | Cả hai đối số kiểu đều không còn trong kiểu tham số sau erasure. |
+| Biến kiểu `T` không có bound | `Object` | Erasure của `T` là `Object`. |
+| Biến kiểu `T extends Number` | `Number` | Erasure của `T` là giới hạn đầu tiên. |
+| Biến kiểu `T extends Comparable<T> & java.io.Serializable` | `Comparable` | Giới hạn ngoài cùng bên trái được dùng khi xóa `T`. |
 
 Ví dụ:
 
-```text
-send(List<String>, int)    -> send(List, int)
-send(List<Integer>, long)  -> send(List, long)
+```java
+static <T> void send(T value) { }
+// Dạng tham số sau erasure: send(Object value).
+
+static <T extends Number> void total(T value) { }
+// Dạng tham số sau erasure: total(Number value).
+
+static <T extends Comparable<T> & java.io.Serializable>
+void compare(T value) { }
+// Dạng tham số sau erasure: compare(Comparable value).
 ```
 
-Hai dãy này còn khác ở `int` và `long` nên không có xung đột giống ví dụ đầu. Điều đó chỉ chứng minh một điều kiện về khai báo; việc từng lời gọi có chọn được overload rõ ràng hay không vẫn cần kiểm tra riêng.
+Trong ví dụ trên, các dòng chú thích diễn giải **kiểu tham số sau erasure**, không phải các overload bổ sung được phép đặt ngay dưới khai báo gốc.
 
-Với tham số kiểu có giới hạn, phải dùng giới hạn trái nhất thay vì thay mọi thứ bằng `Object`. Xem [JLS: Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6).
+### 2.2. Type erasure không đồng nghĩa với “mọi thứ thành Object”
 
-## 4. Các dạng trùng chữ ký thường gặp
+Lỗi phổ biến là cho rằng mọi `T` đều trở thành `Object`. Quy tắc đúng là:
 
-### 4.1. Khác đối số kiểu của cùng một kiểu generic
+- `T` không bị giới hạn: xóa thành `Object`.
+- `T extends Number`: xóa thành `Number`.
+- `T extends FirstBound & SecondBound`: xóa thành **giới hạn đầu tiên** (`FirstBound`).
+- Kiểu tham số hóa `List<T>` hoặc `List<String>`: xóa thành kiểu thô tương ứng `List`, cho dù `T` có bound là gì.
 
-Các cặp sau đều không thể khai báo như hai overload trong cùng lớp:
+Điểm cuối cùng giải thích vì sao giới hạn kiểu có thể giúp phân biệt **tham số trực tiếp `T`**, nhưng không giúp phân biệt hai phương thức cùng nhận `List<...>`.
+
+## 3. Trường hợp kinh điển: overload bằng `List<String>` và `List<Integer>`
+
+Xem hai khai báo:
 
 ```java
-// void save(List<String> values) {}
-// void save(List<Long> values) {}
-
-// void merge(java.util.Map<String, Integer> values) {}
-// void merge(java.util.Map<Integer, String> values) {}
+static void process(List<String> values) { }
+static void process(List<Integer> values) { }
 ```
 
-Các dòng được chú thích vì đây là những cặp minh họa không hợp lệ. Đảo thứ tự đối số kiểu của `Map` không đổi kiểu sau xóa của tham số: cả hai vẫn là `Map`.
-
-### 4.2. Wildcard không giữ lại một loại tham số runtime khác
-
-```java
-// void inspect(List<? extends Number> values) {}
-// void inspect(List<? super Integer> values) {}
-```
-
-Giới hạn wildcard tác động tới những đối số và thao tác được chấp nhận ở mã nguồn. Nó không tạo hai kiểu danh sách riêng trong descriptor: cả hai vẫn xóa về `List`.
-
-Đổi `List<String>` thành `List<?>` cũng không tự chữa được một cặp phương thức cùng tên nhận `List` sau xóa.
-
-### 4.3. Phương thức generic và phương thức không generic
-
-Đây là lớp cố ý không biên dịch:
-
-```java
-class BoundClash {
-    <T extends Number> void accept(T value) {
-    }
-
-    void accept(Number value) {
-    }
-}
-```
-
-`T` xóa về `Number`. Vì vậy, cả hai có dạng tham số sau xóa là `accept(Number)`.
-
-Không phải chỉ khi cả hai phương thức đều có dấu `<...>` mới có nguy cơ xung đột.
-
-### 4.4. Đổi tên T thành U không tạo phương thức mới
-
-Tên tham số kiểu là tên cục bộ của khai báo. Hai phương thức như `<T> void run(T value)` và `<U> void run(U value)` không trở thành hai overload chỉ vì tên `T` và `U` khác nhau.
-
-Tương tự, đổi tên biến `value` thành `item` hoàn toàn không tham gia phân biệt overload.
-
-### 4.5. Kiểu trả về khác nhau không sửa được xung đột
-
-Lớp sau cố ý không biên dịch:
-
-```java
-import java.util.List;
-
-class ResultClash {
-    int read(List<String> values) {
-        return values.size();
-    }
-
-    String read(List<Integer> values) {
-        return values.toString();
-    }
-}
-```
-
-Hai phương thức có cùng tên và cùng tham số sau xóa `List`. Người gọi viết `read(...)` không có quyền chọn overload chỉ dựa trên việc muốn nhận `int` hay `String`.
-
-Thay `throws`, mức truy cập, annotation hoặc đổi một phương thức thành `static` cũng không tạo ra khác biệt cần thiết trong dãy tham số.
-
-## 5. Xung đột trong kế thừa: không phải mọi cùng erasure đều là override
-
-Xét lớp cha generic và lớp con sau. Toàn bộ ví dụ này cố ý không biên dịch:
-
-```java
-class Parent<T> {
-    void save(T value) {
-    }
-}
-
-class WrongChild extends Parent<String> {
-    void save(Object value) {
-    }
-}
-```
-
-Ở góc nhìn của `WrongChild`, phương thức kế thừa có tham số `String` do `T` được thay bằng `String`. `save(Object)` do lớp con khai báo không phải cách ghi đè đúng phương thức `save(String)` đó.
-
-Đồng thời, khai báo `Parent.save(T)` có tham số bị xóa thành `Object`. Kết quả là một xung đột mà trình biên dịch thường mô tả bằng cụm:
+Suy ra:
 
 ```text
-have the same erasure, yet neither overrides the other
+Trước khi xóa kiểu:
+    process(List<String>)
+    process(List<Integer>)
+
+Sau khi xóa kiểu:
+    process(List)
+    process(List)
+               ^ cùng danh sách tham số
 ```
 
-Cần đọc cả hai vế: cùng dạng sau xóa **và không có quan hệ override hợp lệ**. Không nên rút gọn thành quy tắc “mọi phương thức kế thừa cùng erasure đều bị cấm”. Ghi đè hợp lệ trong hệ generic vẫn tồn tại.
+**Kết luận:** Không thể phân biệt hai overload này một cách hợp lệ trong Java; lỗi được phát hiện **khi biên dịch**. Không có cơ chế “chờ tới runtime rồi xem danh sách chứa String hay Integer” để quyết định gọi phương thức nào.
 
-Bản đúng:
+Điều tương tự xảy ra với:
 
 ```java
-class GenericParent<T> {
-    void save(T value) {
+// Từng cặp dưới đây KHÔNG được khai báo cùng tên trong một lớp.
+
+void read(Map<String, Long> data) { }
+void read(Map<Integer, Long> data) { }
+// Cả hai có tham số sau erasure là Map.
+
+void show(List<? extends Number> numbers) { }
+void show(List<? super Integer> numbers) { }
+// Cả hai có tham số sau erasure là List.
+
+void accept(List<String> names) { }
+void accept(List<?> unknown) { }
+// Cả hai có tham số sau erasure là List.
+```
+
+Các đoạn mã trong khối trên là **ví dụ lỗi có chủ đích**, vì mỗi cặp đã trùng kiểu tham số sau xóa. Wildcard không tạo kiểu runtime riêng cho `List`.
+
+## 4. Generic method: xung đột khi `T` bị xóa
+
+Không chỉ lớp generic mới gặp xung đột. **Phương thức generic** có tham số kiểu riêng cũng có thể đụng overload.
+
+### 4.1. Không có bound: `T` bị xóa thành `Object`
+
+```java
+public class InvalidGenericMethod {
+    static <T> void print(T value) {
+        System.out.println(value);
+    }
+
+    // Không hợp lệ: trùng chữ ký sau xóa kiểu với print(T).
+    static void print(Object value) {
+        System.out.println(value);
     }
 }
-
-class CorrectChild extends GenericParent<String> {
-    @Override
-    void save(String value) {
-    }
-}
 ```
 
-`@Override` giúp xác minh mục đích ghi đè tại lúc biên dịch. Trong trường hợp này, `javac` sinh phương thức cầu nối (bridge method) nhận `Object` để duy trì lời gọi đa hình theo biểu diễn đã xóa.
+`print(T)` trở thành `print(Object)` sau erasure. Hai khai báo không thể cùng tồn tại dù cách viết ở source khác nhau.
 
-Phương thức cầu nối là chi tiết do trình biên dịch sinh, không phải lý do để ta tự thêm `save(Object)` cạnh `save(String)` trong lớp con. Xung đột với cầu nối là một trong những lý do không nên tự “mô phỏng bytecode” bằng các khai báo bổ sung thiếu quan hệ kiểu phù hợp.
-
-Các điều kiện liên quan tới kế thừa được nêu ở [JLS: Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3).
-
-## 6. Những overload nào vẫn hợp lệ?
-
-### 6.1. Khác kiểu chứa thực sự
+### 4.2. Bound trực tiếp quyết định kiểu sau erasure
 
 ```java
-static int sizeOf(List<?> values) {
-    return values.size();
-}
+public class InvalidBoundedMethod {
+    static <T extends Number> void log(T value) { }
 
-static int sizeOf(java.util.Set<?> values) {
-    return values.size();
+    // Không hợp lệ: log(T) xóa thành log(Number).
+    static void log(Number value) { }
 }
 ```
 
-Hai khai báo minh họa hợp lệ trong một lớp có import `java.util.List`. Sau xóa, một bên là `List`, bên kia là `Set`.
-
-Tuy nhiên, nếu cần cùng một hành vi cho mọi tập hợp, một phương thức nhận `Collection<?>` có thể đơn giản hơn. Chỉ chia overload khi sự phân biệt loại chứa có ý nghĩa đối với API.
-
-### 6.2. Giới hạn đầu khác nhau tạo kiểu xóa khác nhau
+Nếu bound đầu tiên là một interface, erasure của biến kiểu đó là interface:
 
 ```java
-static <T extends Number> String kind(T value) {
-    return "number";
-}
+static <T extends CharSequence> void inspect(T value) { }
+// Erasure: inspect(CharSequence).
 
-static <T extends CharSequence> String kind(T value) {
-    return "text";
-}
+// static void inspect(CharSequence value) { }
+// Nếu khai báo thêm dòng này, hai phương thức trùng erasure.
 ```
 
-Cặp này hợp lệ: tham số sau xóa là `Number` và `CharSequence`.
-
-Nhưng không nên thêm giới hạn tùy tiện chỉ để tránh lỗi. Giới hạn là một phần hợp đồng, quyết định ai gọi được phương thức. Nếu nghiệp vụ không có điều kiện tương ứng, cách sửa ấy làm API khó hiểu.
-
-### 6.3. Khác một tham số có ý nghĩa
-
-Thêm một tham số chính sách hoặc một đối tượng yêu cầu thực sự có thể tạo API hợp lệ. Ví dụ, truyền bộ định dạng giúp một phương thức generic duy nhất xử lý nhiều kiểu phần tử.
-
-Ngược lại, thêm một `boolean` không được dùng hoặc một tham số đánh dấu phải truyền `null` chỉ để “lách erasure” khiến lời gọi khó đọc và không mô tả đúng nghiệp vụ.
-
-### 6.4. Khai báo hợp lệ chưa chắc mọi lời gọi đều rõ ràng
-
-Với hai overload `sizeOf(List<?>)` và `sizeOf(Set<?>)`, lời gọi `sizeOf(null)` bị mơ hồ: `null` phù hợp với cả hai kiểu không có quan hệ kiểu con trực tiếp để chọn một bên.
-
-Đây là **lỗi phân giải overload ở lời gọi**, khác với **xung đột khai báo sau xóa kiểu**. Hãy xác định lỗi nằm ở giai đoạn nào trước khi sửa.
-
-## 7. Ba cách thiết kế lại API theo ý nghĩa của tác vụ
-
-### Cách 1: Đổi tên theo hành vi
-
-Nếu xử lý tên và tính tổng điểm là hai việc khác nhau, dùng tên phản ánh mục đích:
+### 4.3. Cùng dùng `List<T>` thì bound không cứu được
 
 ```java
-static String summarizeNames(List<String> values) {
-    return String.join(", ", values);
-}
+static <T extends Number> void record(List<T> items) { }
 
-static int sumScores(List<Integer> values) {
-    return values.stream().mapToInt(Integer::intValue).sum();
-}
+// Không hợp lệ:
+static void record(List<String> items) { }
 ```
 
-Không cần buộc chúng dùng chung tên `process`. Kiểu trả về khác nhau ở đây thể hiện hai tác vụ khác nhau; tên riêng giúp người gọi hiểu sự khác biệt trực tiếp.
+Khi tham số hình thức là **`List<T>`**, erasure của toàn bộ kiểu tham số hóa là `List`. Vì vậy, dù `T extends Number`, nó vẫn không tạo ra chữ ký `record(List<Number>)` hoặc một biến thể khác để phân biệt overload.
 
-### Cách 2: Dùng một phương thức generic và truyền hành vi
+## 5. Khi nào hai overload generic vẫn hợp lệ?
 
-Nếu cấu trúc thuật toán là duyệt từng phần tử rồi định dạng, có thể khai báo:
+Erasure **không cấm mọi overload có generic**. Hai phương thức vẫn có thể khác nhau ở **kiểu tham số sau erasure**.
 
-```java
-static <T> String render(
-        List<T> values,
-        java.util.function.Function<? super T, String> formatter)
-```
-
-Chỉ có **một** khai báo generic, sử dụng cho nhiều kiểu `T`. `formatter` quyết định cách chuyển một phần tử thành văn bản, thay vì tạo một overload cho mỗi đối số kiểu của `List`.
-
-Đây là chữ ký minh họa; phần triển khai có trong chương trình đầy đủ bên dưới.
-
-### Cách 3: Tạo kiểu thể hiện khái niệm nghiệp vụ
-
-`Names` và `Scores` có thể là hai record chứa các danh sách tương ứng. Hai kiểu record khác nhau vẫn là hai kiểu tham số khác nhau sau xóa:
-
-```text
-describe(Names)
-describe(Scores)
-```
-
-Cách này hữu ích nếu hai tập dữ liệu có ý nghĩa và quy tắc kiểm tra riêng. Không nên tạo hàng loạt lớp bọc chỉ để giữ một tên phương thức khi đổi tên đã đủ rõ.
-
-## 8. Chương trình đầy đủ: các phương án đúng chạy được
-
-Lưu thành `ErasureClashDemo.java`:
+### 5.1. Kiểu collection gốc khác nhau
 
 ```java
 import java.util.List;
 import java.util.Set;
-import java.util.StringJoiner;
-import java.util.function.Function;
 
-public class ErasureClashDemo {
-    record Names(List<String> values) {
-        Names {
-            values = List.copyOf(values);
-        }
+public class DistinctErasureDemo {
+    static void print(List<String> values) {
+        System.out.println("List: " + values);
     }
 
-    record Scores(List<Integer> values) {
-        Scores {
-            values = List.copyOf(values);
-        }
-    }
-
-    static String summarizeNames(List<String> values) {
-        return String.join(", ", values);
-    }
-
-    static int sumScores(List<Integer> values) {
-        return values.stream().mapToInt(Integer::intValue).sum();
-    }
-
-    static <T> String render(
-            List<T> values,
-            Function<? super T, String> formatter) {
-        StringJoiner result = new StringJoiner(" | ");
-        for (T value : values) {
-            result.add(formatter.apply(value));
-        }
-        return result.toString();
-    }
-
-    static String describe(Names names) {
-        return "names: " + summarizeNames(names.values());
-    }
-
-    static String describe(Scores scores) {
-        return "scores total: " + sumScores(scores.values());
-    }
-
-    static String containerKind(List<?> values) {
-        return "list size: " + values.size();
-    }
-
-    static String containerKind(Set<?> values) {
-        return "set size: " + values.size();
+    static void print(Set<String> values) {
+        System.out.println("Set: " + values);
     }
 
     public static void main(String[] args) {
-        List<String> names = List.of("An", "Binh");
-        List<Integer> scores = List.of(7, 8);
-
-        System.out.println(summarizeNames(names));
-        System.out.println(sumScores(scores));
-        System.out.println(render(names, value -> "[" + value + "]"));
-        System.out.println(render(scores, value -> "score=" + value));
-
-        System.out.println(describe(new Names(names)));
-        System.out.println(describe(new Scores(scores)));
-        System.out.println(containerKind(names));
-        System.out.println(containerKind(Set.of("An", "Binh")));
+        print(List.of("An", "Bình"));
+        print(Set.of("Java", "Generics"));
     }
 }
 ```
 
-Biên dịch và chạy:
+Hai tham số sau erasure lần lượt là `List` và `Set`, nên hai overload hợp lệ. `List.of` và `Set.of` có từ Java 9; nếu dùng JDK 8, thay bằng các collection được tạo từ `Arrays.asList` và `HashSet`.
 
-```shell
-javac --release 17 -Xlint:all ErasureClashDemo.java
-java ErasureClashDemo
+### 5.2. Giới hạn đầu tiên khác với kiểu tham số còn lại
+
+```java
+public class ValidBoundedOverload {
+    static <T extends Number> String describe(T value) {
+        return "Number: " + value;
+    }
+
+    static String describe(CharSequence value) {
+        return "Text: " + value;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(describe(42));     // Number: 42
+        System.out.println(describe("Hello")); // Text: Hello
+    }
+}
 ```
 
-Stdout:
+Erasure của overload generic là `describe(Number)`, còn overload thứ hai là `describe(CharSequence)`, nên không trùng. Điều này không có nghĩa mọi lời gọi đều tự động không nhập nhằng: ví dụ `describe(null)` có thể gây lỗi **ambiguous method call** vì `null` tương thích với cả hai kiểu không có quan hệ kế thừa trực tiếp.
+
+### 5.3. Khác danh sách tham số sau erasure
+
+```java
+static void export(List<String> names, java.nio.file.Path path) { }
+static void export(List<Integer> ids, java.io.OutputStream stream) { }
+```
+
+Chữ ký sau erasure lần lượt là:
 
 ```text
-An, Binh
-15
-[An] | [Binh]
-score=7 | score=8
-names: An, Binh
-scores total: 15
-list size: 2
-set size: 2
+export(List, Path)
+export(List, OutputStream)
 ```
 
-Những điều cần quan sát:
+Hai phương thức trên khác tham số thứ hai nên **không trùng**. Tuy nhiên, thêm tham số giả chỉ nhằm né lỗi thường tạo API khó hiểu; ở mục 9 sẽ có phương án thiết kế rõ ràng hơn.
 
-- `summarizeNames` và `sumScores` có tên khác nhau vì tác vụ khác nhau.
-- `render` là một khai báo duy nhất dùng với cả `String` lẫn `Integer`.
-- Hai overload `describe` nhận hai record khác nhau; chúng không chỉ khác đối số kiểu của `List`.
-- Hai overload `containerKind` nhận `List` và `Set`, nên kiểu sau xóa vẫn khác nhau.
-- Các record tạo ảnh chụp danh sách bằng `List.copyOf`. Đầu vào và các phần tử phải khác `null`; đây là hợp đồng của ví dụ.
-- Chương trình không phân nhánh bằng cách đọc kiểu của phần tử đầu tiên, nên vẫn thiết kế được cho danh sách rỗng.
+## 6. Wildcard cũng bị xóa khỏi chữ ký tham số
 
-`sumScores` dùng `int` cho ví dụ số điểm nhỏ. Trong nghiệp vụ có thể vượt phạm vi `int`, cần chọn kiểu và chính sách kiểm tra tràn phù hợp riêng.
+Wildcard mang ý nghĩa lớn ở compile time:
 
-## 9. Xác minh dạng sau xóa bằng javap
+- `? extends Number` cho phép đọc các phần tử dưới kiểu `Number` nhưng không thêm một `Number` tùy ý.
+- `? super Integer` cho phép thêm `Integer` nhưng chỉ đọc chắc chắn dưới kiểu `Object`.
+- `?` thể hiện kiểu phần tử chưa biết.
 
-Sau khi biên dịch chương trình đúng:
+Nhưng khi một trong các wildcard nằm trong `List<...>`, **kiểu tham số sau erasure vẫn là `List`**.
 
-```shell
-javap -p -s ErasureClashDemo
+```java
+// Không hợp lệ: hai phương thức có cùng erasure "transfer(List)".
+static void transfer(List<? extends Number> source) { }
+static void transfer(List<? super Number> destination) { }
 ```
 
-Tìm các descriptor:
+Hai vai trò **nguồn đọc** và **đích ghi** được mô tả khác nhau về an toàn kiểu, nhưng vẫn không đủ để tạo overload có cùng tên và một tham số `List`.
+
+Thay vì overload:
+
+```java
+static double sumNumbers(List<? extends Number> source) {
+    double sum = 0;
+    for (Number value : source) {
+        sum += value.doubleValue();
+    }
+    return sum;
+}
+
+static void appendNumbers(
+        List<? super Number> destination,
+        List<? extends Number> source) {
+    destination.addAll(source);
+}
+```
+
+Hai tên phương thức phản ánh hai công việc thực tế và không còn gây xung đột. Đoạn ví dụ ở mục này cần `import java.util.List;`.
+
+## 7. Kế thừa: trùng erasure không có nghĩa là override hợp lệ
+
+Xung đột sau erasure có thể xuất hiện **giữa phương thức được kế thừa và phương thức khai báo trong lớp con**, không chỉ giữa hai phương thức đặt trong cùng một lớp.
+
+Xem ví dụ:
+
+```java
+class Parent {
+    void consume(List<String> values) { }
+}
+
+class Child extends Parent {
+    // Không hợp lệ:
+    void consume(List<Integer> values) { }
+}
+```
+
+Trong mã nguồn, phương thức của `Child` không override `Parent.consume(List<String>)` vì tham số `List<Integer>` khác `List<String>`. Nhưng sau erasure, cả hai có dạng `consume(List)`. Java phát hiện **name clash: same erasure, yet neither overrides the other**.
+
+Điểm cần phân biệt:
+
+| Tình huống | Java xử lý |
+| --- | --- |
+| Overload với hai chữ ký sau erasure khác nhau | Có thể hợp lệ; còn phụ thuộc các quy tắc overload khác. |
+| Hai phương thức cùng erasure trong một lớp mà không hình thành khai báo hợp lệ | Lỗi biên dịch. |
+| Phương thức lớp con **override hợp lệ** một phương thức generic ở lớp cha | Được phép; compiler có thể sinh **bridge method**. |
+| Phương thức lớp con có cùng erasure với phương thức kế thừa nhưng **không override** | Lỗi *name clash*. |
+
+Không nên giải quyết trường hợp kế thừa bằng ép kiểu, raw type hay xóa `@Override`: đây là xung đột trong **quan hệ chữ ký**, không phải lỗi ở câu lệnh trong thân phương thức.
+
+## 8. Override hợp lệ và bridge method
+
+Java vẫn phải bảo toàn tính đa hình khi lớp con cụ thể hóa tham số kiểu của lớp cha. Để thực hiện điều đó sau erasure, trình biên dịch có thể tạo **bridge method** (phương thức cầu nối).
+
+Chương trình sau **hợp lệ**:
+
+```java
+public class BridgeMethodDemo {
+    static class Holder<T> {
+        void set(T value) {
+            System.out.println("Base: " + value);
+        }
+    }
+
+    static class TextHolder extends Holder<String> {
+        @Override
+        void set(String value) {
+            System.out.println("Text: " + value);
+        }
+    }
+
+    public static void main(String[] args) {
+        Holder<String> holder = new TextHolder();
+        holder.set("Java"); // Text: Java
+    }
+}
+```
+
+Giải thích từng bước:
+
+1. Trong mã nguồn, `Holder<T>.set(T)` được chuyên biệt hóa thành thao tác nhận `String` khi nhìn từ `Holder<String>`.
+2. `TextHolder.set(String)` là một **override hợp lệ**; có thể đánh dấu `@Override` để compiler kiểm tra.
+3. Sau erasure, phương thức khai báo trong `Holder` có tham số `Object`, còn phương thức hiện thực ở `TextHolder` có tham số `String`.
+4. Compiler tạo thêm một bridge method tổng hợp có dạng khái niệm `set(Object)` trong `TextHolder` để chuyển lời gọi đa hình tới `set(String)`, có kiểm tra kiểu phù hợp khi cần.
+
+Minh họa dạng **giản lược của mã sinh ra**, không phải mã Java cần tự viết:
+
+```java
+// MÃ GIẢ nhằm giải thích bridge method:
+void set(Object value) {
+    set((String) value);
+}
+```
+
+### 8.1. Bridge method khác overload thông thường
+
+**Bridge method do compiler tạo**, là một phần của cách Java duy trì quan hệ override sau erasure. Người viết mã không nên tự thêm một `set(Object)` vào `TextHolder`:
+
+```java
+class Holder<T> {
+    void set(T value) { }
+}
+
+class TextHolder extends Holder<String> {
+    @Override
+    void set(String value) { }
+
+    // Không hợp lệ: xung đột với erasure của set(T) kế thừa.
+    void set(Object value) { }
+}
+```
+
+Khai báo `set(Object)` trong lớp con gây name clash: nó có cùng erasure với `set(T)` của lớp cha nhưng không phải override phù hợp theo hợp đồng generic. Việc bridge method được compiler tạo ra khi override hợp lệ **không cho phép** ta tự tuyên bố một overload trùng erasure như thế.
+
+### 8.2. Reflection có thể thấy bridge method
+
+Nếu cần khảo sát hành vi tại runtime, Java Reflection có `Method.isBridge()` và `Method.isSynthetic()`:
+
+```java
+import java.lang.reflect.Method;
+
+for (Method method : TextHolder.class.getDeclaredMethods()) {
+    if (method.isBridge()) {
+        System.out.println(method.getName()
+                + " is bridge: " + method.isBridge());
+    }
+}
+```
+
+Đoạn mã này minh họa cách kiểm tra bridge method sau khi lớp được biên dịch; trong ứng dụng thông thường không cần dựa vào bridge method để gọi phương thức. Khi dùng Reflection hoặc framework mapping, cần biết rằng compiler có thể tạo các phương thức tổng hợp như vậy.
+
+## 9. Cách sửa lỗi trùng chữ ký đúng mục đích
+
+Không có một cách sửa duy nhất cho mọi API. Chọn cách phản ánh tốt nhất **quan hệ dữ liệu**.
+
+### Cách 1 — Đặt tên phương thức theo công việc
+
+Khi hai cách xử lý thật sự khác nhau:
+
+```java
+static void printNames(List<String> names) {
+    names.forEach(System.out::println);
+}
+
+static void printIds(List<Integer> ids) {
+    ids.forEach(System.out::println);
+}
+```
+
+`printNames` và `printIds` không đụng chữ ký. Tên riêng còn diễn đạt ý nghĩa rõ hơn khi đọc mã.
+
+### Cách 2 — Hợp nhất thành một generic method
+
+Nếu logic giống nhau cho mọi kiểu phần tử:
+
+```java
+static <T> void printAll(List<T> items) {
+    for (T item : items) {
+        System.out.println(item);
+    }
+}
+
+printAll(Arrays.asList("An", "Bình"));
+printAll(Arrays.asList(10, 20));
+```
+
+Trình biên dịch suy luận `T` từ lời gọi. Chỉ có **một** phương thức, nên không có hai overload trùng erasure. Trong trường hợp chỉ cần đọc để in, có thể đơn giản hơn bằng `List<?>`:
+
+```java
+static void printAll(List<?> items) {
+    for (Object item : items) {
+        System.out.println(item);
+    }
+}
+```
+
+Đây là **phương án thay thế** của `printAll(List<T>)` ở trên; không khai báo cả hai cùng tên trong một lớp vì chúng cũng sẽ có erasure `printAll(List)`.
+
+### Cách 3 — Chuyển hành vi khác nhau thành đối số
+
+Nếu cùng thao tác trên danh sách nhưng cách xử lý từng phần tử khác nhau, `Consumer` giúp truyền hành vi rõ ràng:
+
+```java
+import java.util.List;
+import java.util.function.Consumer;
+
+static <T> void forEachItem(
+        List<T> items,
+        Consumer<? super T> operation) {
+    for (T item : items) {
+        operation.accept(item);
+    }
+}
+
+forEachItem(List.of("An", "Bình"),
+        name -> System.out.println("Tên: " + name));
+forEachItem(List.of(10, 20),
+        id -> System.out.println("Mã: " + id));
+```
+
+API chỉ có một phương thức `forEachItem`, an toàn kiểu và có thể mở rộng cho nhiều kiểu phần tử khác nhau. `Consumer` được bổ sung trong Java 8; `List.of` từ Java 9. Các ví dụ mã rời ở mục 9 cần import `List`, `Arrays` và các kiểu thích hợp.
+
+### Cách 4 — Dùng overload có tham số thực sự khác nhau
+
+Nếu hai trường hợp thực sự đòi hỏi dữ liệu đầu vào khác nhau, có thể dùng kiểu tham số phân biệt được sau erasure:
+
+```java
+static void parse(List<String> lines, java.nio.charset.Charset charset) { }
+static void parse(List<Integer> codes, int radix) { }
+```
+
+Erasure lần lượt là `parse(List, Charset)` và `parse(List, int)`, nên hợp lệ. Chỉ dùng cách này khi tham số bổ sung mang **ý nghĩa nghiệp vụ**, không thêm “tham số giả” để né compiler.
+
+## 10. `Class<T>` không tự giải quyết việc overload trùng kiểu
+
+Đôi khi ta muốn viết:
+
+```java
+// Không hợp lệ nếu cùng khai báo trong một lớp:
+static void load(Class<String> type) { }
+static void load(Class<Integer> type) { }
+```
+
+Cả hai tham số đều có erasure `Class`. Việc truyền `String.class` hay `Integer.class` khi gọi **không biến hai kiểu `Class<String>` và `Class<Integer>` thành hai chữ ký overload khác nhau**.
+
+Nếu cần biểu diễn kiểu dữ liệu bằng đối số tại runtime, hãy thiết kế **một** phương thức generic:
+
+```java
+import java.util.List;
+
+static <T> void validateElements(List<?> elements, Class<T> type) {
+    for (Object element : elements) {
+        if (!type.isInstance(element)) {
+            throw new IllegalArgumentException(
+                    "Phần tử không thuộc kiểu " + type.getName());
+        }
+    }
+}
+
+validateElements(List.of("An", "Bình"), String.class);
+validateElements(List.of(10, 20), Integer.class);
+```
+
+`Class<T>` ở đây là **type token** chứa thông tin kiểu cụ thể của phần tử cần kiểm tra. Nó giúp kiểm tra từng phần tử bằng `isInstance`; không làm Java lưu lại đối số kiểu `T` trong chính đối tượng `List<?>`. Dù dùng token, **chỉ có một phương thức `validateElements(List<?>, Class<T>)`** nên không xảy ra name clash.
+
+## 11. Vì sao overload resolution không “xét nội dung list”?
+
+Hãy tưởng tượng một phương thức nhận `List<String>` và một phương thức khác nhận `List<Integer>`. Không thể quyết định hành vi ổn định dựa vào phần tử thực tế vì:
+
+- Danh sách có thể **rỗng**, hoàn toàn không có phần tử để kiểm tra.
+- Một collection generic được kiểm tra bằng **kiểu tĩnh của biến và biểu thức gọi**; đối số kiểu không được giữ như một thuộc tính runtime riêng của từng `ArrayList`.
+- Lựa chọn overload trong Java về cơ bản được xác định **khi biên dịch**, không phải lúc chạy dựa trên kiểu phần tử trong collection.
+
+```java
+List<String> names = new ArrayList<>();
+List<Integer> ids = new ArrayList<>();
+
+System.out.println(names.getClass() == ids.getClass()); // true
+```
+
+Với `ArrayList` thông thường, hai biến đều tham chiếu đối tượng có lớp runtime là `ArrayList`, dù được kiểm tra bằng hai kiểu tham số hóa khác nhau ở mã nguồn. Điều này cho thấy vì sao Java cần phân biệt **generic compile time** với cơ chế gọi phương thức ở runtime.
+
+Tuy vậy, **đừng suy diễn rằng mọi thông tin về generic đều biến mất khỏi file .class**. Một số khai báo generic còn có metadata `Signature` để Reflection đọc bằng `getGenericParameterTypes()`. Metadata mô tả *khai báo* này không biến một đối tượng `List<String>` thành một lớp runtime khác với `List<Integer>`, cũng không làm hai overload trùng erasure trở nên hợp lệ.
+
+## 12. Phân biệt “trùng sau erasure” và “chỉ khác kiểu trả về”
+
+Hai loại lỗi này dễ bị gọi chung là “trùng chữ ký” nhưng nguyên nhân khác nhau.
+
+**Trường hợp A — Generic khiến tham số trùng sau erasure:**
+
+```java
+void save(List<String> data) { }
+void save(List<Integer> data) { }
+// Sai vì cả hai có erasure save(List).
+```
+
+**Trường hợp B — Chỉ khác kiểu trả về:**
+
+```java
+List<String> find() { return List.of(); }
+List<Integer> find() { return List.of(); }
+// Sai vì cùng tên và cùng danh sách tham số rỗng.
+// Đổi riêng kiểu trả về không tạo overload trong Java.
+```
+
+Trường hợp B đã vi phạm quy tắc overload cơ bản, không cần dựa vào xóa kiểu để giải thích. Nếu thấy lỗi trong IDE, hãy kiểm tra có phải do **tham số sau erasure giống nhau** hay chỉ do **chữ ký mã nguồn đã trùng**.
+
+### Ghi chú về JVM descriptor
+
+Ở mức bytecode, *method descriptor* của JVM có chứa cả kiểu trả về. Nhưng điều đó **không thay đổi quy tắc overload của mã nguồn Java**. Compiler có thể phát sinh bridge method với descriptor cần thiết để bảo toàn đa hình, trong khi lập trình viên vẫn không được tự overload bằng cách chỉ đổi kiểu trả về hoặc khai báo hai phương thức bị name clash.
+
+## 13. Checklist để chẩn đoán lỗi name clash
+
+Khi IDE hoặc compiler báo *same erasure*, hãy thực hiện lần lượt:
+
+1. **Kiểm tra tên phương thức** có trùng với overload khác trong cùng lớp hoặc phương thức kế thừa không.
+2. **Viết lại kiểu tham số sau erasure**: `List<X>` thành `List`; `Map<K,V>` thành `Map`; `T` thành bound đầu tiên hoặc `Object`.
+3. **Bỏ qua đối số generic trong so sánh erasure**, bao gồm `String`, `Integer`, `? extends T` và `? super T` nằm trong `List<...>`.
+4. **So sánh toàn bộ danh sách tham số** sau erasure, gồm thứ tự và số lượng tham số. Hai chữ ký giống nhau là dấu hiệu name clash.
+5. **Nếu có kế thừa**, xác định phương thức lớp con có **override hợp lệ** hay chỉ trùng erasure với phương thức cha.
+6. **Chọn cách sửa theo chức năng**: đặt tên khác nhau, viết một generic method, dùng `List<?>` nếu chỉ đọc độc lập kiểu, hoặc dùng thêm tham số thực sự cần thiết.
+7. **Đọc lại thông báo biên dịch** sau khi sửa; không dùng cast/raw type để che vấn đề ở khai báo phương thức.
+
+### Bảng chẩn đoán nhanh
+
+| Cặp khai báo | Dạng erasure của tham số | Kết luận |
+| --- | --- | --- |
+| `run(List<String>)` và `run(List<Integer>)` | `run(List)` / `run(List)` | Xung đột |
+| `run(List<?>)` và `run(List<? extends Number>)` | `run(List)` / `run(List)` | Xung đột |
+| `<T> run(T)` và `run(Object)` | `run(Object)` / `run(Object)` | Xung đột |
+| `<T extends Number> run(T)` và `run(Number)` | `run(Number)` / `run(Number)` | Xung đột |
+| `run(List<String>)` và `run(Set<Integer>)` | `run(List)` / `run(Set)` | Hợp lệ xét riêng vấn đề erasure |
+| `run(List<String>, int)` và `run(List<Integer>, long)` | `run(List, int)` / `run(List, long)` | Hợp lệ xét riêng vấn đề erasure |
+| `<T extends Number> run(T)` và `run(CharSequence)` | `run(Number)` / `run(CharSequence)` | Hợp lệ xét riêng vấn đề erasure; một số lời gọi như `run(null)` có thể nhập nhằng |
+
+## 14. Ví dụ hoàn chỉnh: một API xử lý nhiều kiểu dữ liệu
+
+Thay vì định nghĩa hai overload `report(List<String>)` và `report(List<Integer>)` bị trùng erasure, chương trình dưới đây dùng một phương thức generic và truyền hàm định dạng.
+
+```java
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Function;
+
+public class ErasureSafeApiDemo {
+    static <T> void report(
+            List<T> values,
+            Function<? super T, String> formatter) {
+        for (T value : values) {
+            System.out.println(formatter.apply(value));
+        }
+    }
+
+    static void reportNames(List<String> names) {
+        report(names, name -> "Tên: " + name);
+    }
+
+    static void reportIds(List<Integer> ids) {
+        report(ids, id -> "Mã: " + id);
+    }
+
+    public static void main(String[] args) {
+        reportNames(Arrays.asList("An", "Bình"));
+        reportIds(Arrays.asList(10, 20));
+
+        // Cùng một generic method vẫn nhận được loại dữ liệu khác:
+        report(Arrays.asList(1.5, 2.5), value -> "Giá: " + value);
+    }
+}
+```
+
+Đầu ra:
 
 ```text
-summarizeNames:
-    (Ljava/util/List;)Ljava/lang/String;
-
-sumScores:
-    (Ljava/util/List;)I
-
-render:
-    (Ljava/util/List;Ljava/util/function/Function;)Ljava/lang/String;
-
-describe voi Names:
-    (LErasureClashDemo$Names;)Ljava/lang/String;
-
-describe voi Scores:
-    (LErasureClashDemo$Scores;)Ljava/lang/String;
-
-containerKind voi List:
-    (Ljava/util/List;)Ljava/lang/String;
-
-containerKind voi Set:
-    (Ljava/util/Set;)Ljava/lang/String;
+Tên: An
+Tên: Bình
+Mã: 10
+Mã: 20
+Giá: 1.5
+Giá: 2.5
 ```
 
-Khối trên nhóm lại các descriptor quan trọng để đọc, không phải toàn bộ stdout nguyên văn của `javap`.
+Lưu tệp `ErasureSafeApiDemo.java`, biên dịch và chạy bằng Java 8 hoặc phiên bản mới hơn:
 
-Cặp `describe` có tên phương thức giống nhau nhưng kiểu tham số record khác nhau. Cặp `containerKind` khác ở `List` và `Set`. `summarizeNames` và `sumScores` dù đều nhận `List` vẫn khác **tên phương thức**.
-
-Để kiểm tra ghi đè hợp lệ, lưu riêng hai lớp `GenericParent` và `CorrectChild` ở phần trước vào `CorrectOverrides.java`, biên dịch rồi chạy:
-
-```shell
-javac --release 17 -Xlint:all CorrectOverrides.java
-javap -p -s -v CorrectChild
+```bash
+javac ErasureSafeApiDemo.java
+java ErasureSafeApiDemo
 ```
 
-Ở class file của `CorrectChild`, tìm `save(String)` và phương thức `save(Object)` có cờ `ACC_BRIDGE, ACC_SYNTHETIC`. Đây là bằng chứng về phần triển khai do trình biên dịch sinh để phục vụ một override hợp lệ.
+**Vì sao cách này không trùng erasure?**
 
-Không có class file mới hợp lệ cho chính một khai báo bị lỗi biên dịch. Khi thử các ví dụ lỗi, nên dùng thư mục riêng hoặc kiểm tra tránh nhầm với class file cũ còn sót từ lần biên dịch trước.
+- Chỉ có **một** phương thức `report(List<T>, Function<? super T, String>)`; erasure các tham số của nó là `(List, Function)`.
+- Hai phương thức có tên riêng `reportNames` và `reportIds` nên không đụng chữ ký.
+- `Function` giúp giữ an toàn kiểu cho hàm định dạng; trình biên dịch suy luận `T` khi gọi `report`.
+- Việc sử dụng `Arrays.asList` và `Function` đều hợp lệ trong Java hiện đại; không cần raw type hay ép kiểu unchecked.
 
-## 10. Những cách sửa không giải quyết đúng nguyên nhân
+## 15. Câu hỏi tự kiểm tra
 
-### Chuyển List<String> thành List<?> ở một overload
+**Câu 1.** Vì sao hai phương thức `load(List<String>)` và `load(List<Long>)` không thể cùng tồn tại?
 
-`List<?>` vẫn xóa về `List`. Nếu còn một overload cùng tên nhận `List<Integer>`, xung đột không biến mất.
+**Đáp án:** Cả hai tham số đều có erasure `List`, nên các khai báo đụng chữ ký sau xóa kiểu.
 
-### Dùng @SuppressWarnings
+**Câu 2.** Vì sao `static <T extends Number> void show(T)` xung đột với `static void show(Number)` nhưng không xung đột với `static void show(String)`?
 
-Name clash là lỗi khai báo, không phải một cảnh báo không được kiểm tra. Tắt cảnh báo không làm hai phương thức trở thành hợp lệ.
+**Đáp án:** Erasure của `T` là `Number`. Vì vậy cặp đầu có cùng erasure `show(Number)`, còn `show(String)` có kiểu tham số khác.
 
-### Đổi kiểu trả về hoặc thêm throws
+**Câu 3.** Thay `List<String>` bằng `List<? extends CharSequence>` có làm biến mất lỗi trùng với `List<Integer>` không?
 
-Không tạo khác biệt cần thiết cho chữ ký overload trong ngôn ngữ Java. Cần sửa tên, dãy tham số có ý nghĩa hoặc cấu trúc API.
+**Đáp án:** Không. Cả hai kiểu tham số hóa vẫn xóa thành `List`. Hơn nữa, bản thân việc `Integer` không thỏa `CharSequence` không tạo hai overload tách biệt.
 
-### Chuyển sang kiểu thô
+**Câu 4.** Vì sao `TextHolder.set(String)` override được `Holder<String>.set(T)` dù erasure của phương thức cha là `set(Object)`?
 
-Một tham số chỉ ghi `List` vẫn xóa về `List`, đồng thời mất an toàn kiểu ở mã nguồn. Đây không phải cách sửa phù hợp.
+**Đáp án:** Quan hệ override được xác định theo quy tắc Java cho generic ở compile time; compiler phát sinh bridge method cần thiết để bảo toàn đa hình sau erasure.
 
-### Kiểm tra kiểu phần tử đầu tiên để đoán List<String>
+**Câu 5.** Nếu hai nhiệm vụ xử lý `List<String>` và `List<Integer>` gần giống nhau, nên sửa API thế nào?
 
-Danh sách có thể rỗng, có `null` hoặc có nội dung không đủ chứng minh hợp đồng của toàn bộ cấu trúc. Thông tin runtime của một phần tử không thay thế được việc thiết kế API có kiểu rõ ràng.
+**Đáp án:** Ưu tiên một phương thức generic `<T>` dùng chung hoặc truyền hàm xử lý qua `Function` / `Consumer`. Nếu hai nghiệp vụ khác nhau, đặt tên phương thức khác nhau để mô tả chính xác công việc.
 
-### Đổi List thành ArrayList chỉ để tạo overload
+## 16. Ghi nhớ
 
-Kiểu sau xóa có thể khác, nhưng API bị ràng buộc vào một cách cài đặt cụ thể. Chỉ làm vậy khi phương thức thật sự yêu cầu khả năng riêng của kiểu đó; nếu không, đổi tên hoặc dùng một khai báo chung thường rõ ràng hơn.
+1. **Type erasure** làm `List<String>`, `List<Integer>`, `List<?>` và `List<? extends Number>` đều trở thành `List` trong kiểu tham số sau erasure.
+2. `T` không giới hạn xóa thành `Object`; `T extends Number` xóa thành `Number`; nhiều bound dùng **bound đầu tiên**.
+3. Hai overload có cùng tên và cùng danh sách kiểu tham số sau erasure thường **không thể cùng được khai báo**; compiler phát hiện *name clash* trước khi chương trình chạy.
+4. **Đổi kiểu trả về không phải là overload**; đó là quy tắc độc lập với generics.
+5. **Override hợp lệ** của phương thức generic có thể cần bridge method do compiler sinh; tự khai báo một overload trùng erasure với phương thức kế thừa lại có thể gây lỗi.
+6. Để sửa, ưu tiên **tên phương thức rõ nghĩa**, **một generic method dùng chung**, hoặc **tham số chức năng** như `Function`, `Consumer`. Tránh raw type và cast unchecked để che xung đột khai báo.
 
-## 11. Quy trình chẩn đoán và bài tập
+### Tài liệu tham khảo
 
-Khi gặp name clash:
-
-1. Ghi lại tất cả phương thức cùng tên, gồm cả phương thức từ lớp cha và interface có liên quan.
-2. Viết kiểu sau xóa cho từng tham số; với biến kiểu, tìm giới hạn trái nhất.
-3. So sánh dãy tham số, không dựa vào tên biến, kiểu trả về hoặc `throws`.
-4. Nếu có kế thừa, kiểm tra chữ ký sau khi thay tham số kiểu của lớp cha theo lớp con và xem quan hệ override có hợp lệ không.
-5. Chọn cách sửa theo mục đích API: tên riêng, một thuật toán generic, hoặc kiểu yêu cầu có ý nghĩa.
-6. Biên dịch lại cả khai báo và các lời gọi tiêu biểu, gồm trường hợp có thể mơ hồ.
-
-### Bài 1: List<String> và List<Long>
-
-Có thể khai báo hai overload `load(List<String>)` và `load(List<Long>)` trong cùng lớp không?
-
-**Đáp án:** không. Cả hai có dạng `load(List)` sau xóa.
-
-### Bài 2: List<String> và Set<String>
-
-Có thể khai báo `load(List<String>)` và `load(Set<String>)` không?
-
-**Đáp án:** có thể về mặt xóa kiểu vì `List` khác `Set`. Vẫn cần xem thiết kế có lý do phân biệt hai loại chứa và các lời gọi có mơ hồ hay không.
-
-### Bài 3: Number và tham số kiểu bị giới hạn
-
-Cặp `<T extends Number> void put(T)` và `void put(Number)` có hợp lệ không?
-
-**Đáp án:** không trong cùng lớp như hai khai báo riêng. Tham số `T` bị xóa thành `Number`.
-
-### Bài 4: Đổi void thành String
-
-Đổi kiểu trả về của một overload `process(List<Integer>)` từ `void` sang `String` có cứu được xung đột với `process(List<String>)` không?
-
-**Đáp án:** không. Kiểu trả về không phân biệt overload theo cách đó trong Java.
-
-### Bài 5: Lớp con của Parent<String>
-
-Nên ghi đè bằng `save(String)` hay `save(Object)`?
-
-**Đáp án:** `save(String)` theo hợp đồng lớp cha đã được tham số hóa, kèm `@Override` để kiểm tra. Trình biên dịch xử lý cầu nối cần thiết; không tự viết một phương thức `save(Object)` để bắt chước kiểu đã xóa.
-
-Khả năng đọc hai lớp thông tin cùng lúc là trọng tâm của bài: generic giữ hợp đồng kiểu ở mã nguồn, còn erasure ảnh hưởng tới biểu diễn và các giới hạn của khai báo phương thức. Một API rõ ràng phải đúng ở cả hai lớp.
+- [Java Language Specification — Type Erasure, mục 4.6](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6)
+- [Java Language Specification — Method Signature, mục 8.4.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.2)
+- [Java Language Specification — Requirements in Overriding and Hiding, mục 8.4.8.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3)
+- [Oracle Java Tutorials — Effects of Type Erasure and Bridge Methods](https://docs.oracle.com/javase/tutorial/java/generics/bridgeMethods.html)
+- [Oracle Java Tutorials — Restrictions on Generics](https://docs.oracle.com/javase/tutorial/java/generics/restrictions.html)

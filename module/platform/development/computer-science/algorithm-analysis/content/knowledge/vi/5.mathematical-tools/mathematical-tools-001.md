@@ -1,487 +1,348 @@
 # Lũy thừa, logarit và các quy tắc biến đổi cần dùng
 
-Lũy thừa và logarit xuất hiện thường xuyên khi phân tích thuật toán. Lũy thừa mô tả sự tăng trưởng theo cấp số nhân, chẳng hạn số phần tử tăng gấp đôi sau mỗi bước. Logarit trả lời câu hỏi ngược lại: cần bao nhiêu lần nhân đôi hoặc chia đôi để đạt một quy mô cho trước?
+Khi phân tích thuật toán, ta thường gặp những biểu thức như \(2^k\), \(n^3\), \(\log_2 n\) hoặc \(n^{\log_2 3}\). Các biểu thức này xuất hiện khi đếm số lần lặp, xác định chiều cao của cây đệ quy, tính số phần tử sau mỗi lần chia đôi và so sánh tốc độ tăng của các thuật toán. Nắm vững quy tắc về lũy thừa và logarit giúp biến đổi các biểu thức đó thành dạng dễ đọc, dễ so sánh và dễ chứng minh.
 
-Hai phép toán này là phép toán ngược của nhau. Nắm vững các quy tắc biến đổi giúp ta rút gọn biểu thức, giải phương trình đơn giản và nhận diện độ phức tạp như \(O(\log n)\), \(O(n\log n)\) hay \(O(2^n)\). Bài học này hệ thống các quy tắc cần dùng, kèm điều kiện áp dụng và ví dụ gắn với vòng lặp, tìm kiếm và thuật toán đệ quy.
+Bài học này trình bày định nghĩa, quy tắc tính, cách đổi cơ số, các quan hệ thường dùng trong phân tích độ phức tạp và những lỗi biến đổi dễ mắc phải. Trong các ví dụ thuật toán, \(n\) thường là kích thước đầu vào và các cơ số được xem là hằng số dương.
 
-## 1. Lũy thừa và các quy tắc cơ bản
+## 1. Quy ước và ký hiệu
 
-Với cơ số \(a\) và số mũ nguyên dương \(k\), lũy thừa \(a^k\) là tích của \(k\) thừa số bằng \(a\):
+- \(a^k\) là lũy thừa cơ số \(a\), số mũ \(k\). Chẳng hạn, \(2^4=16\).
+- \(\log_a x\) là logarit cơ số \(a\) của \(x\), tức số \(y\) thỏa mãn \(a^y=x\).
+- \(\ln x\) là logarit tự nhiên, có cơ số \(e\), trong đó \(e\approx 2{,}71828\).
+- Trong phân tích thuật toán, ký hiệu \(\log n\) thường chỉ logarit theo một cơ số cố định lớn hơn 1. Khi chỉ quan tâm đến lớp tăng trưởng tiệm cận, ta thường không cần ghi cơ số.
+
+Để logarit thực trong \(\log_a x\) được xác định, cần có \(a>0\), \(a\ne 1\) và \(x>0\). Với lũy thừa có số mũ nguyên, cơ số có thể âm; tuy nhiên, các phép biến đổi dùng logarit trong bài này giả sử cơ số và đối số đều nằm trong miền xác định nêu trên.
+
+## 2. Lũy thừa và các quy tắc cơ bản
+
+Với \(a\ne 0\), \(m,n\) là các số nguyên, ta có:
+
+| Quy tắc | Công thức | Ý nghĩa |
+|---|---|---|
+| Nhân cùng cơ số | \(a^m\cdot a^n=a^{m+n}\) | Cộng các số mũ |
+| Chia cùng cơ số | \(a^m/a^n=a^{m-n}\) | Trừ các số mũ |
+| Lũy thừa của lũy thừa | \((a^m)^n=a^{mn}\) | Nhân các số mũ |
+| Lũy thừa của tích | \((ab)^n=a^n b^n\) | Phân phối số mũ lên các thừa số |
+| Lũy thừa của thương | \((a/b)^n=a^n/b^n\), \(b\ne0\) | Phân phối số mũ lên tử và mẫu |
+| Số mũ bằng không | \(a^0=1\) | Với \(a\ne0\) |
+| Số mũ âm | \(a^{-n}=1/a^n\) | Đổi thành nghịch đảo |
+
+Ví dụ:
 
 \[
-a^k=\underbrace{a\cdot a\cdots a}_{k\text{ thừa số}}.
+2^3\cdot 2^5=2^{3+5}=2^8=256,
+\qquad
+\frac{5^7}{5^2}=5^{7-2}=5^5.
 \]
 
-Ví dụ, \(2^4=2\cdot2\cdot2\cdot2=16\). Trong phân tích thuật toán, \(2^k\) thường biểu diễn số trạng thái hoặc số phần tử tăng gấp đôi sau \(k\) bước.
-
-Với \(a\ne0\), ta mở rộng số mũ về số nguyên bằng các quy tắc:
-
 \[
-a^0=1,\qquad a^{-k}=\frac{1}{a^k}.
+(3^2)^4=3^{2\cdot4}=3^8,
+\qquad
+4^{-2}=\frac{1}{4^2}=\frac{1}{16}.
 \]
 
-Với \(a>0\), lũy thừa còn được mở rộng cho số mũ thực. Trong phạm vi bài học, các quy tắc sau được sử dụng với những biểu thức có nghĩa; đặc biệt, khi cần biến đổi logarit thực, cơ số và đối số phải thỏa điều kiện xác định ở phần sau.
+Với cơ số dương \(a>0\), có thể mở rộng số mũ sang số thực. Đặc biệt, nếu \(r=p/q\) với \(q>0\), thì \(a^{p/q}=\sqrt[q]{a^p}\). Cách mở rộng này hữu ích khi giải phương trình và biến đổi biểu thức, nhưng trong nhiều vòng lặp thuật toán số mũ vẫn là số nguyên.
 
-### Các quy tắc nhân, chia và lũy thừa của lũy thừa
+### 2.1. Lũy thừa biểu diễn tăng trưởng
 
-Với \(a>0\) và \(m,n\) là số thực (hoặc với số mũ nguyên trên miền mà các lũy thừa đều xác định):
+Nếu \(a>1\), dãy \(a^0,a^1,a^2,\ldots\) tăng theo số mũ. Nếu \(0<a<1\), các giá trị dương giảm dần về 0. Vì vậy, trong phân tích thời gian chạy, biểu thức \(a^n\) với \(a>1\) thường mô tả tăng trưởng theo hàm mũ.
+
+Một tổng thường gặp là tổng cấp số nhân:
 
 \[
-a^m\cdot a^n=a^{m+n}.
+1+r+r^2+\cdots+r^k=
+\begin{cases}
+\dfrac{r^{k+1}-1}{r-1}, & r\ne1,\\[6pt]
+k+1, & r=1.
+\end{cases}
 \]
 
-Khi chia hai lũy thừa cùng cơ số:
+Khi \(r>1\) là hằng số, tổng này có bậc \(\Theta(r^k)\), vì số hạng cuối chi phối tổng. Chẳng hạn:
 
 \[
-\frac{a^m}{a^n}=a^{m-n},\qquad a\ne0.
+1+2+4+\cdots+2^k=2^{k+1}-1=\Theta(2^k).
 \]
 
-Khi nâng một lũy thừa lên lũy thừa khác:
+Nếu \(0<r<1\), tổng \(1+r+\cdots+r^k\) bị chặn trên bởi \(1/(1-r)\), nên có bậc \(\Theta(1)\) khi \(k\) tăng. Nếu \(r=1\), tổng có \(k+1\) số hạng bằng 1 và bằng \(\Theta(k)\).
+
+## 3. Logarit và các quy tắc cơ bản
+
+Logarit là phép toán ngược của lũy thừa. Với \(a>0\), \(a\ne1\), \(x>0\):
 
 \[
-(a^m)^n=a^{mn}.
+y=\log_a x\quad\Longleftrightarrow\quad a^y=x.
 \]
 
-Với \(a,b>0\) và cùng số mũ thực:
+Ví dụ, \(\log_2 8=3\) vì \(2^3=8\); \(\log_{10}1000=3\) vì \(10^3=1000\). Một số giá trị cơ bản:
 
 \[
-a^n b^n=(ab)^n.
+\log_a 1=0,\qquad \log_a a=1,\qquad
+\log_a(a^x)=x,\qquad a^{\log_a x}=x.
 \]
 
-Với \(a,b>0\), ta cũng có:
+Với \(x,y>0\), ta có các quy tắc:
+
+| Quy tắc | Công thức |
+|---|---|
+| Logarit của tích | \(\log_a(xy)=\log_a x+\log_a y\) |
+| Logarit của thương | \(\log_a(x/y)=\log_a x-\log_a y\) |
+| Logarit của lũy thừa | \(\log_a(x^r)=r\log_a x\) |
+| Logarit của 1 | \(\log_a 1=0\) |
+| Logarit của cơ số | \(\log_a a=1\) |
+
+Ví dụ:
 
 \[
-\frac{a^n}{b^n}=\left(\frac{a}{b}\right)^n.
+\log_2(8n^3)=\log_2 8+\log_2(n^3)
+=3+3\log_2 n,\qquad n>0.
+\]
+
+Một điểm cần nhớ: logarit không biến tổng thành tổng logarit. Nói chung,
+
+\[
+\log_a(x+y)\ne \log_a x+\log_a y.
+\]
+
+Chẳng hạn, \(\log_2(2+2)=2\), trong khi \(\log_2 2+\log_2 2=2\) tình cờ bằng nhau; nhưng với \(x=1,y=2\), \(\log_2(1+2)=\log_2 3\) còn \(\log_2 1+\log_2 2=1\), hai kết quả khác nhau. Các quy tắc tách logarit chỉ áp dụng cho phép nhân, phép chia và lũy thừa như bảng trên.
+
+## 4. Đổi cơ số logarit
+
+Với hai cơ số hợp lệ \(a,b\) và \(x>0\), công thức đổi cơ số là:
+
+\[
+\boxed{\log_a x=\frac{\log_b x}{\log_b a}}.
+\]
+
+Ta có thể chọn \(b=10\) hoặc \(b=e\), do đó:
+
+\[
+\log_a x=\frac{\ln x}{\ln a}.
 \]
 
 Ví dụ:
 
 \[
-2^3\cdot2^5=2^{3+5}=2^8=256.
+\log_2 n=\frac{\ln n}{\ln2},
+\qquad
+\log_3 n=\frac{\ln n}{\ln3}.
 \]
 
-Và:
+Suy ra:
 
 \[
-(3^2)^4=3^{2\cdot4}=3^8.
+\log_2 n=\frac{\ln3}{\ln2}\,\log_3 n.
 \]
 
-Các quy tắc này cho phép rút gọn biểu thức tăng trưởng. Chẳng hạn, \(2^n\cdot2^n=2^{2n}=4^n\), còn \(8^n=(2^3)^n=2^{3n}\).
-
-### Những phép biến đổi không được phép
-
-Số mũ không phân phối qua phép cộng:
+Hệ số \(\ln3/\ln2\) là một hằng số dương. Vì thế, với các cơ số cố định lớn hơn 1, hai hàm logarit chỉ khác nhau bởi một hệ số hằng số và có cùng lớp tăng trưởng tiệm cận:
 
 \[
-(a+b)^n\ne a^n+b^n
+\log_a n=\Theta(\log_b n),\qquad a,b>1\text{ cố định}.
 \]
 
-nói chung. Ví dụ, \((2+3)^2=25\), trong khi \(2^2+3^2=13\).
+Đây là lý do khi viết độ phức tạp, ta thường ghi \(O(\log n)\) mà không cần chỉ rõ cơ số. Tuy nhiên, điều kiện cơ số phải cố định rất quan trọng. Không thể tự ý xem \(\log_n x\) là tương đương với \(\log_2 x\), vì cơ số \(n\) thay đổi theo kích thước đầu vào.
 
-Tương tự, không thể gộp tổng hai lũy thừa cùng cơ số bằng cách cộng số mũ:
+## 5. Những phép biến đổi thường dùng trong phân tích thuật toán
+
+### 5.1. Đổi lũy thừa của logarit thành lũy thừa của đầu vào
+
+Với \(a>0\), \(b>1\), \(n>0\), ta có:
 
 \[
-a^m+a^n\ne a^{m+n}
+\boxed{a^{\log_b n}=n^{\log_b a}}.
 \]
 
-nói chung. Chẳng hạn, \(2^2+2^3=12\), còn \(2^{2+3}=32\).
-
-Khi rút gọn biểu thức, chỉ áp dụng quy tắc cho đúng cấu trúc nhân, chia hoặc lũy thừa; không chuyển quy tắc của phép nhân sang phép cộng.
-
-## 2. Căn và số mũ phân số
-
-Căn bậc \(q\) của một số không âm \(a\), với \(q\) là số nguyên dương, là số không âm mà khi nâng lên lũy thừa \(q\) cho kết quả \(a\). Với \(a>0\):
+Để thấy công thức này, đặt \(t=\log_b n\), suy ra \(b^t=n\). Theo đổi cơ số, \(\log_b a\) là một hằng số và:
 
 \[
-a^{1/q}=\sqrt[q]{a}.
-\]
-
-Từ đó, với \(a>0\) và số nguyên \(p,q\), \(q>0\):
-
-\[
-a^{p/q}=\sqrt[q]{a^p}.
+a^t=(b^t)^{\log_b a}=n^{\log_b a}.
 \]
 
 Ví dụ:
 
 \[
-16^{1/2}=\sqrt{16}=4,\qquad
-8^{2/3}=(\sqrt[3]{8})^2=4.
+8^{\log_2 n}=n^{\log_2 8}=n^3,
+\qquad
+3^{\log_9 n}=n^{\log_9 3}=n^{1/2}=\sqrt n.
 \]
 
-Trong phân tích thuật toán, căn bậc hai xuất hiện khi chia dữ liệu thành các nhóm cỡ \(\sqrt n\), khi phân tích thuật toán sàng hoặc khi so sánh các tốc độ tăng trưởng. Có thể viết:
+Phép biến đổi này giúp nhận ra một biểu thức trông giống hàm mũ theo logarit thực chất là một hàm lũy thừa theo \(n\).
+
+### 5.2. Đưa số mũ xuống trước logarit
+
+Với \(a>0\), \(a\ne1\), \(n>0\) và số thực \(c\):
 
 \[
-\sqrt n=n^{1/2}.
+\log_a(n^c)=c\log_a n.
 \]
 
-Nhờ cách viết này, ta so sánh \(n^{1/2}\), \(n\) và \(n^2\) như các hàm lũy thừa của cùng biến.
+Do đó, \(\log_2(n^5)=5\log_2 n\). Trong phân tích tiệm cận, việc nhân \(\log n\) với một hằng số dương không làm thay đổi lớp \(\Theta(\log n)\).
 
-## 3. Logarit là phép toán ngược của lũy thừa
+### 5.3. Tìm số lần cần nhân hoặc chia liên tiếp
 
-Với cơ số \(b>0\), \(b\ne1\) và đối số \(x>0\), logarit cơ số \(b\) của \(x\) là số \(y\) thỏa mãn:
+Giả sử cần tìm số nguyên nhỏ nhất \(k\) sao cho \(a^k\ge n\), với \(a>1\) và \(n>0\). Lấy logarit cơ số \(a\) ở hai vế:
 
 \[
-\log_b x=y\quad\Longleftrightarrow\quad b^y=x.
+a^k\ge n\quad\Longleftrightarrow\quad k\ge\log_a n.
 \]
 
-Nói cách khác, \(\log_b x\) cho biết cần nâng \(b\) lên số mũ nào để thu được \(x\).
+Vì \(k\) là số nguyên, giá trị nhỏ nhất là \(\lceil\log_a n\rceil\). Tương tự, để giảm một đại lượng từ \(n\) xuống không quá 1 bằng cách chia cho \(a\) sau mỗi bước, cần khoảng \(\log_a n\) bước.
 
-Ví dụ:
+Ví dụ, nếu mỗi bước một vòng lặp nhân biến \(i\) với 2, các giá trị của \(i\) là \(1,2,4,8,\ldots\). Sau \(k\) lần cập nhật, \(i=2^k\). Số lần cập nhật để \(i\) đạt hoặc vượt \(n\) là \(\lceil\log_2 n\rceil\), nên vòng lặp có thời gian \(\Theta(\log n)\).
+
+### 5.4. Khoảng giữa hai lũy thừa liên tiếp
+
+Với \(n\ge1\), đặt \(k=\lfloor\log_2 n\rfloor\). Khi đó:
 
 \[
-\log_2 8=3
+2^k\le n<2^{k+1}.
 \]
 
-vì \(2^3=8\), và:
+Quan hệ này cho biết số mũ \(k\) là số nguyên lớn nhất sao cho \(2^k\) không vượt quá \(n\). Nó thường được dùng để xác định số bit cần biểu diễn một số nguyên dương, hoặc xác định mức của một cây có số nhánh tăng theo lũy thừa của 2.
+
+## 6. So sánh tốc độ tăng
+
+Trong phân tích thuật toán, ta cần biết hàm nào tăng nhanh hơn khi \(n\) lớn dần. Với các hằng số \(k>0\), \(\varepsilon>0\), \(c>0\), và \(a,b\) cố định thỏa mãn \(1<a<b\), các quan hệ thường dùng là:
 
 \[
-\log_{10}1000=3
+(\log n)^k=o(n^\varepsilon),
+\qquad
+n^c=o(a^n),
+\qquad
+a^n=o(b^n).
 \]
 
-vì \(10^3=1000\).
+Các quan hệ này diễn đạt ba điều:
 
-Hai trường hợp đặc biệt thường gặp:
+1. Một lũy thừa cố định của logarit tăng chậm hơn mọi lũy thừa dương của \(n\).
+2. Hàm mũ với cơ số cố định lớn hơn 1 cuối cùng tăng nhanh hơn mọi đa thức có bậc cố định.
+3. Trong hai hàm mũ có cơ số cố định lớn hơn 1, cơ số lớn hơn tạo ra tốc độ tăng nhanh hơn.
 
-- \(\log_2 n\): logarit cơ số 2, thường xuất hiện khi liên tục chia đôi dữ liệu.
-- \(\ln n=\log_e n\): logarit tự nhiên, có cơ số \(e\approx2.71828\), thường xuất hiện trong giải tích và xác suất.
-
-Trong nhiều tài liệu phân tích thuật toán, ký hiệu \(\log n\) được dùng mà không ghi cơ số. Khi so sánh độ phức tạp tiệm cận, cơ số thường được xem là hằng số lớn hơn 1 nên có thể bỏ qua, vì các logarit khác cơ số chỉ khác nhau một hệ số hằng số. Nếu cần tính số bước cụ thể, phải ghi rõ cơ số.
-
-### Giá trị logarit cơ bản
-
-Với \(b>0\), \(b\ne1\):
+Một thứ tự tăng trưởng quen thuộc, với \(0<\varepsilon<c\) và các tham số còn lại là hằng số phù hợp, là:
 
 \[
-\log_b 1=0,\qquad \log_b b=1.
+1\ \prec\ \log n\ \prec\ (\log n)^k\ \prec\ n^\varepsilon\ \prec\ n^c\ \prec\ a^n\ \prec\ n!\ \prec\ n^n.
 \]
 
-Vì \(b^0=1\) và \(b^1=b\).
+Ký hiệu \(f\prec g\) ở đây có nghĩa là \(f(n)=o(g(n))\), tức tỷ số \(f(n)/g(n)\) tiến về 0 khi \(n\) tăng không giới hạn. Để so sánh một đa thức với hàm mũ, có thể lấy logarit tự nhiên: so sánh \(n^c\) với \(a^n\) tương đương so sánh \(c\ln n\) với \(n\ln a\). Vì \(\ln a>0\) và \(\ln n/n\) tiến về 0, số hạng \(n\ln a\) cuối cùng lớn hơn nhiều.
 
-Ngoài ra:
+Không nên dùng thứ tự trên mà bỏ qua điều kiện về hằng số. Chẳng hạn, \(n^{100}\) có thể lớn hơn \(2^n\) ở nhiều giá trị \(n\) nhỏ, dù về lâu dài \(2^n\) sẽ vượt \(n^{100}\). Phân tích tiệm cận mô tả xu hướng khi đầu vào đủ lớn, không nhất thiết dự đoán chính xác thời gian chạy ở mọi kích thước thực tế.
 
-\[
-\log_b(b^x)=x,\qquad b^{\log_b x}=x
-\]
+## 7. Ứng dụng trong các cấu trúc thuật toán
 
-với các điều kiện xác định tương ứng. Đây là hai phép rút gọn trực tiếp từ định nghĩa.
+### 7.1. Vòng lặp nhân hoặc chia biến điều khiển
 
-Ví dụ, nếu \(2^k=64\), ta có \(k=\log_2 64=6\).
+Xét đoạn mã giả:
 
-## 4. Các quy tắc biến đổi logarit
+```text
+i = 1
+while i < n:
+    xử_lý_một_công_việc()
+    i = 2 * i
+```
 
-Với \(b>0\), \(b\ne1\), và \(x,y>0\), các quy tắc sau giúp biến đổi biểu thức logarit.
+Sau lần cập nhật thứ \(j\), giá trị của \(i\) là \(2^j\). Vòng lặp dừng khi \(2^j\ge n\), do đó số lần lặp tăng theo \(\log_2 n\). Nếu phần xử lý bên trong mỗi lần lặp có chi phí hằng số, tổng thời gian là \(\Theta(\log n)\).
 
-### Logarit của tích
+Tương tự, một vòng lặp giảm một biến theo phép chia nguyên cho 2 cũng thường có \(\Theta(\log n)\) lần lặp, miễn là mỗi bước đưa biến về một phần không đổi của giá trị trước đó và dừng khi biến đủ nhỏ.
 
-\[
-\log_b(xy)=\log_b x+\log_b y.
-\]
+### 7.2. Tìm kiếm nhị phân
 
-Ví dụ:
-
-\[
-\log_2(8\cdot4)=\log_2 8+\log_2 4=3+2=5.
-\]
-
-### Logarit của thương
-
-\[
-\log_b\left(\frac{x}{y}\right)
-=\log_b x-\log_b y.
-\]
-
-Ví dụ:
-
-\[
-\log_2\left(\frac{32}{4}\right)
-=\log_2 32-\log_2 4=5-2=3.
-\]
-
-### Logarit của lũy thừa
-
-Với số thực \(r\):
-
-\[
-\log_b(x^r)=r\log_b x,\qquad x>0.
-\]
-
-Ví dụ:
-
-\[
-\log_2(n^3)=3\log_2 n
-\]
-
-với \(n>0\).
-
-Quy tắc này đặc biệt hữu ích khi rút gọn các biểu thức như \(\log(n^k)\) hoặc khi đưa số mũ xuống phía trước logarit.
-
-### Đổi cơ số
-
-Với \(b,c>0\), \(b\ne1\), \(c\ne1\) và \(x>0\):
-
-\[
-\log_b x=\frac{\log_c x}{\log_c b}.
-\]
-
-Một dạng thường dùng là:
-
-\[
-\log_b x=\frac{\ln x}{\ln b}
-=\frac{\log_2 x}{\log_2 b}.
-\]
-
-Ví dụ:
-
-\[
-\log_4 64=\frac{\log_2 64}{\log_2 4}
-=\frac{6}{2}=3.
-\]
-
-Đổi cơ số cho phép dùng máy tính có nút \(\ln\) hoặc \(\log_{10}\) để tính logarit với cơ số bất kỳ.
-
-### Đảo cơ số và logarit lồng nhau
-
-Với \(b>0\), \(b\ne1\), \(x>0\), \(x\ne1\):
-
-\[
-\log_b x=\frac{1}{\log_x b}
-\]
-
-khi các cơ số hợp lệ. Ngoài ra:
-
-\[
-\log_a(\log_b x)
-\]
-
-là logarit của giá trị \(\log_b x\), chỉ xác định trong số thực khi \(\log_b x>0\). Không thể tự ý bỏ dấu ngoặc hoặc gộp hai lớp logarit thành một logarit đơn.
-
-## 5. Tính đơn điệu và so sánh lũy thừa, logarit
-
-Tính đơn điệu cho phép so sánh hai biểu thức mà không cần tính giá trị chính xác.
-
-- Nếu \(b>1\), hàm \(b^x\) tăng theo \(x\), và hàm \(\log_b x\) tăng theo \(x>0\).
-- Nếu \(0<b<1\), hàm \(b^x\) giảm theo \(x\), và hàm \(\log_b x\) giảm theo \(x>0\).
-
-Trong phân tích thuật toán, cơ số thường lớn hơn 1, nên các quy tắc tăng trưởng quen thuộc được áp dụng.
-
-Ví dụ, với \(n>1\):
-
-\[
-\log_2 n < n < 2^n
-\]
-
-khi \(n\) đủ lớn (và bất đẳng thức này đúng với các số nguyên \(n\ge2\)). Điều này cho thấy logarit tăng chậm hơn hàm tuyến tính, còn hàm mũ tăng nhanh hơn hàm tuyến tính.
-
-### Đưa hai lũy thừa về cùng cơ số
-
-Để so sánh \(8^n\) và \(4^{n+1}\), viết chúng về cơ số 2:
-
-\[
-8^n=2^{3n},\qquad 4^{n+1}=2^{2n+2}.
-\]
-
-Vì cơ số 2 lớn hơn 1, so sánh hai lũy thừa tương đương so sánh số mũ \(3n\) và \(2n+2\). Với \(n>2\), \(8^n>4^{n+1}\).
-
-### Giải phương trình mũ bằng logarit
-
-Nếu \(b>0\), \(b\ne1\), phương trình:
-
-\[
-b^x=y,\qquad y>0
-\]
-
-có nghiệm:
-
-\[
-x=\log_b y.
-\]
-
-Ví dụ, một vòng lặp nhân đôi biến đếm cho đến khi đạt ít nhất \(n\):
-
-~~~python
-k = 1
-steps = 0
-while k < n:
-    k *= 2
-    steps += 1
-~~~
-
-Sau \(t\) lần lặp, \(k=2^t\). Vòng lặp dừng khi \(2^t\ge n\), nên:
-
-\[
-t\ge\log_2 n.
-\]
-
-Số vòng lặp là \(\lceil\log_2 n\rceil\) với \(n>1\), do đó thời gian là \(O(\log n)\).
-
-## 6. Đổi cơ số và ký pháp tiệm cận
-
-Công thức đổi cơ số cho thấy với hai cơ số cố định \(a,b>1\):
-
-\[
-\log_a n=\frac{1}{\log_a b}\log_b n.
-\]
-
-Hệ số \(1/\log_a b\) là hằng số dương, không phụ thuộc \(n\). Vì vậy:
-
-\[
-\log_a n=\Theta(\log_b n).
-\]
-
-Do đó, \(O(\log_2 n)\), \(O(\log_{10} n)\) và \(O(\ln n)\) biểu diễn cùng một lớp tăng trưởng tiệm cận.
-
-Điều này không có nghĩa giá trị số của chúng giống nhau. Ví dụ:
-
-\[
-\log_2 1024=10,\qquad
-\log_{10}1024\approx3.01.
-\]
-
-Chúng chỉ khác nhau bởi một hệ số cố định khi \(n\) thay đổi.
-
-Lưu ý: kết luận cùng bậc này giả định cơ số là hằng số. Nếu cơ số cũng phụ thuộc \(n\), không thể tùy tiện bỏ qua sự khác biệt.
-
-## 7. Nhận diện logarit trong thuật toán
-
-Logarit thường xuất hiện khi mỗi bước làm giảm kích thước bài toán theo một tỷ lệ cố định.
-
-### Chia đôi: tìm kiếm nhị phân
-
-Tìm kiếm nhị phân trên dãy đã sắp xếp loại bỏ khoảng một nửa phần tử sau mỗi phép so sánh. Sau \(t\) bước, số phần tử còn lại không quá:
-
-\[
-\frac{n}{2^t}.
-\]
-
-Khi vùng tìm kiếm còn tối đa một phần tử:
+Trong tìm kiếm nhị phân trên một dãy đã sắp xếp, mỗi bước loại bỏ ít nhất khoảng một nửa vùng tìm kiếm. Nếu ban đầu có \(n\) phần tử, sau \(t\) bước số phần tử còn lại không vượt quá khoảng \(n/2^t\). Muốn vùng còn lại có kích thước không quá 1, cần:
 
 \[
 \frac{n}{2^t}\le1
-\quad\Longleftrightarrow\quad
-2^t\ge n
-\quad\Longleftrightarrow\quad
+\quad\Longrightarrow\quad
 t\ge\log_2 n.
 \]
 
-Vì vậy, số bước là \(O(\log n)\). Dấu hiệu cần nhận ra là kích thước giảm theo tỷ lệ cố định, ở đây là một nửa.
+Vì vậy số bước là \(\Theta(\log n)\). Nếu mỗi bước chỉ thực hiện một số phép so sánh và cập nhật có chi phí hằng số, thời gian tìm kiếm nhị phân là \(O(\log n)\).
 
-### Nhân đôi: vòng lặp tăng theo cấp số nhân
+### 7.3. Cây phân nhánh đều
 
-Xét vòng lặp:
-
-~~~python
-i = 1
-while i < n:
-    i *= 2
-~~~
-
-Giá trị của i lần lượt là \(1,2,4,8,\ldots\). Sau \(t\) lần lặp, i bằng \(2^t\). Vòng lặp dừng khi \(2^t\ge n\), do đó có \(\lceil\log_2 n\rceil\) lần lặp với \(n>1\).
-
-Đây là một cách nhận diện \(O(\log n)\) rất phổ biến: biến điều khiển được nhân hoặc chia cho một hằng số lớn hơn 1 ở mỗi bước.
-
-### Cây đệ quy cân bằng
-
-Nếu một thuật toán chia bài toán thành hai phần có kích thước gần bằng nhau, số lần chia cho đến khi mỗi phần có kích thước 1 là khoảng \(\log_2 n\). Vì vậy, chiều cao cây đệ quy là \(\Theta(\log n)\).
-
-Tuy nhiên, chiều cao cây không tự động bằng tổng thời gian chạy. Nếu mỗi nút thực hiện công việc khác nhau, phải cộng chi phí trên tất cả các mức. Chẳng hạn, Merge Sort có khoảng \(\log n\) mức và tổng công việc ở mỗi mức là \(\Theta(n)\), nên tổng thời gian là \(\Theta(n\log n)\).
-
-## 8. Tổng cấp số nhân và quan hệ với lũy thừa
-
-Một tổng thường gặp khi phân tích thuật toán là:
+Một cây có hệ số phân nhánh cố định \(b>1\) và chiều cao \(h\) có tối đa \(b^h\) nút ở mức \(h\). Nếu số lượng nút ở mức cuối xấp xỉ \(n\), ta có \(b^h\approx n\), nên:
 
 \[
-1+r+r^2+\cdots+r^k.
+h\approx\log_b n.
 \]
 
-Với \(r\ne1\), tổng cấp số nhân là:
+Đây là nguồn gốc của nhiều biểu thức logarit trong cây tìm kiếm cân bằng, cây quyết định và thuật toán chia để trị. Cần phân biệt chiều cao của cây với tổng số nút: nếu mỗi mức đều có số nút tăng theo cấp số nhân, tổng số nút đến mức \(h\) thường được tính bằng tổng cấp số nhân ở mục 2.1.
+
+## 8. Làm rõ ký hiệu dễ nhầm
+
+Biểu thức \((\log n)^2\) có nghĩa là bình phương của logarit. Trong một số tài liệu, người viết dùng \(\log^2 n\) với cùng ý nghĩa. Trong khi đó, logarit lặp là \(\log(\log n)\), thường được viết rõ là \(\log\log n\). Hai biểu thức này tăng rất khác nhau:
 
 \[
-1+r+r^2+\cdots+r^k
-=\frac{r^{k+1}-1}{r-1}.
+\log\log n\ll \log n\ll(\log n)^2.
 \]
 
-Nếu \(r>1\), số hạng cuối chi phối tổng, nên:
+Khi đọc hoặc viết tài liệu, nên dùng dấu ngoặc để loại bỏ sự mơ hồ. Ngoài ra:
+
+- \(\log_a(xy)\) được tách thành tổng vì bên trong là phép nhân; không được tách \(\log_a(x+y)\) theo cách tương tự.
+- \((a^m)^n\) có số mũ là \(mn\); còn \(a^m a^n\) có số mũ là \(m+n\).
+- Đổi cơ số chỉ tạo ra hệ số hằng số khi cả hai cơ số đều cố định. Nếu cơ số phụ thuộc vào \(n\), phải giữ lại sự phụ thuộc đó khi phân tích.
+- Khi bỏ cơ số trong ký hiệu \(\log n\), cần hiểu ngầm rằng cơ số là một hằng số lớn hơn 1.
+- Các công thức logarit yêu cầu đối số dương. Không áp dụng chúng cho biểu thức nằm ngoài miền xác định.
+
+## 9. Ví dụ tổng hợp có lời giải
+
+**Ví dụ 1 — Rút gọn biểu thức.** Với \(n>0\), rút gọn \(\log_2(32n^4)\).
+
+Ta có \(32=2^5\), nên:
 
 \[
-1+r+r^2+\cdots+r^k=\Theta(r^k).
+\log_2(32n^4)=\log_2 32+\log_2(n^4)
+=5+4\log_2 n.
 \]
 
-Nếu \(r=2\):
+**Ví dụ 2 — Đưa về lũy thừa của \(n\).** Rút gọn \(16^{\log_2 n}\), với \(n>0\).
+
+Vì \(16=2^4\), áp dụng công thức đổi dạng:
+
+\[
+16^{\log_2 n}=n^{\log_2 16}=n^4.
+\]
+
+**Ví dụ 3 — Đếm số vòng lặp.** Một vòng lặp bắt đầu với \(i=1\), sau mỗi lần lặp gán \(i=3i\), và dừng khi \(i\ge n\). Sau \(k\) lần cập nhật, \(i=3^k\). Điều kiện dừng tương đương \(k\ge\log_3 n\). Vì mỗi lần lặp có chi phí hằng số, thời gian chạy là \(\Theta(\log_3 n)=\Theta(\log n)\).
+
+**Ví dụ 4 — So sánh hai cơ số logarit.** Xét \(\log_2 n\) và \(\log_{10}n\). Theo công thức đổi cơ số:
+
+\[
+\log_2 n=\frac{\ln10}{\ln2}\log_{10}n.
+\]
+
+Tỷ lệ giữa hai biểu thức là một hằng số, nên chúng cùng bậc \(\Theta(\log n)\).
+
+**Ví dụ 5 — Tính tổng công việc theo các mức.** Một thuật toán thực hiện \(1,2,4,\ldots,2^k\) thao tác ở các mức liên tiếp. Tổng số thao tác là:
 
 \[
 1+2+4+\cdots+2^k=2^{k+1}-1.
 \]
 
-Ví dụ, một cây nhị phân đầy đủ có thể có tối đa \(1+2+\cdots+2^k=2^{k+1}-1\) nút nếu chiều cao tính từ mức 0 và mọi mức đều đầy đủ.
+Nếu \(2^k\) có cùng bậc với \(n\), tổng số thao tác có bậc \(\Theta(n)\). Không cần cộng từng mức riêng lẻ sau khi nhận ra đây là cấp số nhân.
 
-Ngược lại, tổng giảm hình học:
+## 10. Cách áp dụng khi phân tích một thuật toán
 
-\[
-1+\frac12+\frac14+\cdots+\frac{1}{2^k}
-=2-\frac{1}{2^k}
-<2.
-\]
+Khi gặp biểu thức có lũy thừa hoặc logarit, có thể xử lý theo trình tự sau:
 
-Do đó, tổng này bị chặn bởi hằng số. Kết quả rất hữu ích khi phân tích các thuật toán mà lượng công việc giảm một nửa sau mỗi mức.
+1. **Xác định miền xác định và cơ số.** Kiểm tra đối số logarit dương, cơ số logarit hợp lệ và cơ số có phải hằng số hay không.
+2. **Chuẩn hóa biểu thức.** Dùng quy tắc lũy thừa để gộp hoặc tách số mũ; dùng quy tắc logarit cho tích, thương và lũy thừa.
+3. **Đổi cơ số khi cần so sánh.** Chuyển về \(\ln\) hoặc một cơ số thuận tiện, đồng thời nhận diện hệ số nào là hằng số.
+4. **Liên hệ với số bước của thuật toán.** Nếu một đại lượng nhân hoặc chia cho một hằng số ở mỗi bước, lập phương trình dạng \(a^k\approx n\) để suy ra \(k\approx\log_a n\).
+5. **So sánh tốc độ tăng.** Đưa các biểu thức về những dạng quen thuộc như \(\log n\), \((\log n)^k\), \(n^c\) hoặc \(a^n\), rồi áp dụng quan hệ tiệm cận phù hợp.
 
-## 9. Một số quan hệ tăng trưởng cần nhớ
+Kết quả biến đổi cần được diễn giải theo cấu trúc thực tế của thuật toán. Một biểu thức \(\log n\) thường xuất hiện khi kích thước bài toán giảm theo tỷ lệ cố định; một biểu thức \(a^n\) thường xuất hiện khi số trường hợp tăng theo số mũ. Việc nhận ra nguồn gốc của biểu thức giúp kiểm tra xem phép tính có mô tả đúng số bước hoặc lượng công việc hay không.
 
-Với \(c>1\) là hằng số và \(k>0\) cố định, khi \(n\) đủ lớn:
+## 11. Tự kiểm tra
 
-\[
-\log n \ll n^k \ll c^n.
-\]
+1. Rút gọn \(5^3\cdot5^4/5^2\).
+2. Viết \(\log_2(4n^3)\) dưới dạng một hằng số cộng với một bội của \(\log_2 n\).
+3. Đổi \(9^{\log_3 n}\) thành một lũy thừa của \(n\).
+4. Giải thích vì sao vòng lặp nhân biến điều khiển với 2 sau mỗi lần lặp có số lần lặp là \(\Theta(\log n)\), nếu biến bắt đầu từ 1 và dừng khi đạt ít nhất \(n\).
+5. Vì sao có thể thay \(\log_2 n\) bằng \(\log_{10}n\) khi chỉ xét lớp \(\Theta\), nhưng không thể áp dụng lập luận đó cho cơ số thay đổi theo \(n\)?
 
-Nghĩa là logarit tăng chậm hơn mọi lũy thừa dương cố định của \(n\), còn hàm mũ cơ số lớn hơn 1 tăng nhanh hơn mọi đa thức cố định.
+**Đáp án gợi ý:**
 
-Một số ví dụ thường dùng:
-
-| Hàm | Dạng tăng trưởng | Ví dụ trong thuật toán |
-|---|---|---|
-| \(\log n\) | Logarit | Tìm kiếm nhị phân, vòng lặp nhân đôi |
-| \(n\) | Tuyến tính | Duyệt một mảng |
-| \(n\log n\) | Tuyến tính nhân logarit | Merge Sort, Heap Sort |
-| \(n^2\) | Bậc hai | Hai vòng lặp lồng nhau trên \(n\) phần tử |
-| \(2^n\) | Hàm mũ | Duyệt mọi tập con của \(n\) phần tử |
-| \(n!\) | Giai thừa | Liệt kê mọi hoán vị |
-
-Bảng này mô tả các dạng tăng trưởng điển hình. Để so sánh hai thuật toán cụ thể, còn cần xem đặc tả, trường hợp phân tích, hằng số, bộ nhớ và mô hình chi phí.
-
-## 10. Những lỗi thường gặp khi biến đổi
-
-| Lỗi | Vì sao sai? | Cách làm đúng |
-|---|---|---|
-| \(a^m+a^n=a^{m+n}\) | Quy tắc cộng số mũ chỉ áp dụng cho phép nhân cùng cơ số. | Giữ nguyên tổng hoặc đặt nhân tử chung nếu phù hợp. |
-| \((a+b)^n=a^n+b^n\) | Lũy thừa không phân phối qua phép cộng. | Khai triển theo nhị thức Newton khi cần. |
-| \(\log_b(x+y)=\log_b x+\log_b y\) | Quy tắc logarit của tích không áp dụng cho tổng. | Chỉ tách logarit khi đối số là tích hoặc thương hợp lệ. |
-| \(\log_b(xy)=\log_b x\cdot\log_b y\) | Logarit của tích là tổng hai logarit. | Dùng \(\log_b x+\log_b y\). |
-| \(\log_b x=\log_x b\) | Đổi cơ số không hoán đổi trực tiếp hai đối số. | Dùng \(\log_b x=1/\log_x b\) khi biểu thức xác định. |
-| Bỏ cơ số logarit trong phép tính số bước cụ thể. | Giá trị logarit phụ thuộc cơ số. | Ghi cơ số khi tính số bước; chỉ bỏ cơ số khi xét bậc tiệm cận với cơ số hằng. |
-| Dùng \(\log_b x\) khi \(x\le0\). | Logarit thực không xác định với đối số không dương. | Kiểm tra điều kiện \(x>0\), \(b>0\), \(b\ne1\). |
-
-Khi biến đổi, hãy kiểm tra điều kiện xác định trước, áp dụng đúng quy tắc đại số và giữ rõ cơ số. Khi dùng kết quả trong phân tích thuật toán, cần xác định \(n\) là kích thước đầu vào, cơ số có phải hằng số hay không và biểu thức đang mô tả số bước, tổng công việc hay chiều cao cây đệ quy.
-
-## 11. Cách áp dụng vào bài toán phân tích
-
-Khi gặp một biểu thức có lũy thừa hoặc logarit, có thể làm theo trình tự:
-
-1. Xác định đại lượng đang thay đổi, thường là kích thước đầu vào \(n\).
-2. Đưa các lũy thừa về cùng cơ số nếu cần so sánh.
-3. Dùng quy tắc logarit để đưa số mũ xuống hoặc đổi cơ số.
-4. Nếu biểu thức đến từ vòng lặp, viết giá trị biến điều khiển sau \(t\) bước.
-5. Giải bất đẳng thức dừng để tìm số vòng lặp.
-6. Nếu biểu thức là tổng nhiều mức, kiểm tra đó là tổng cấp số nhân tăng hay giảm.
-7. Cuối cùng, dùng ký pháp \(O\), \(\Omega\) hoặc \(\Theta\) để mô tả cận phù hợp với trường hợp đang xét.
-
-Ví dụ tổng hợp: một thuật toán liên tục chia đôi dữ liệu cho đến khi kích thước không vượt quá 1. Sau \(t\) bước, kích thước còn nhiều nhất \(n/2^t\). Điều kiện dừng là:
-
-\[
-\frac{n}{2^t}\le1
-\quad\Rightarrow\quad
-t\ge\log_2 n.
-\]
-
-Vậy số lần chia đôi là \(\Theta(\log n)\). Nếu mỗi mức còn thực hiện thêm \(\Theta(n)\) công việc tổng cộng trên toàn bộ các bài toán con, tổng thời gian có thể là \(\Theta(n\log n)\), như trong Merge Sort. Phải phân biệt số mức với tổng công việc ở mỗi mức để tránh kết luận thiếu.
-
-Lũy thừa giúp mô tả quá trình tăng hoặc giảm theo tỷ lệ; logarit giúp đảo ngược quá trình đó để tìm số bước. Các quy tắc biến đổi là công cụ rút gọn biểu thức, nhưng luôn phải đi cùng điều kiện xác định và mô hình chi phí của bài toán.
+1. \(5^{3+4-2}=5^5\).
+2. \(2+3\log_2 n\), vì \(4=2^2\).
+3. \(n^{\log_3 9}=n^2\).
+4. Sau \(k\) lần cập nhật, biến có giá trị \(2^k\); điều kiện dừng cho \(k\) cỡ \(\log_2 n\), và mỗi lần lặp có chi phí hằng số.
+5. Hai cơ số cố định chỉ làm thay đổi logarit bởi một hệ số hằng số. Nếu cơ số phụ thuộc vào \(n\), hệ số đổi cơ số cũng có thể phụ thuộc vào \(n\), nên không thể bỏ qua nó như một hằng số.

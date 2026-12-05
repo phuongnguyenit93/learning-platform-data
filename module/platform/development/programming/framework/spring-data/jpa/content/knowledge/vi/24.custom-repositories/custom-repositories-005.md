@@ -143,7 +143,7 @@ public interface PersonRepository
 
 Spring Data ghép implementation fragment vào repository dựa trên tên interface và quy ước tên implementation. Với interface `PersonSearchRepository`, class mặc định là `PersonSearchRepositoryImpl`. Nếu dự án đổi postfix hoặc cấu hình fragment khác, hãy tuân theo cấu hình repository hiện tại.
 
-Ví dụ dùng JPQL nên tham chiếu entity name và property Java (`Person`, `name`, `id)), không dùng tên bảng/cột vật lý. Giá trị prefix được bind bằng named parameter; không nối chuỗi đầu vào trực tiếp vào JPQL.
+Ví dụ dùng JPQL nên tham chiếu entity name và property Java (`Person`, `name`, `id`), không dùng tên bảng/cột vật lý. Giá trị prefix được bind bằng named parameter; không nối chuỗi đầu vào trực tiếp vào JPQL.
 
 Nếu custom DAO là một Spring bean độc lập thay vì repository fragment, có thể đánh dấu class bằng `@Repository` để đăng ký bean và tham gia cơ chế exception translation của Spring.
 
@@ -600,8 +600,8 @@ Trước khi đưa custom repository vào ứng dụng:
 ## 19. Tài liệu tham khảo chính thức
 
 - [Spring Framework — JPA](https://docs.spring.io/spring-framework/reference/data-access/orm/jpa.html): shared EntityManager, @PersistenceContext, @PersistenceUnit, transaction integration và multiple persistence units.
-- [Jakarta Persistence — PersistenceContext API](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/persistencecontext): các thuộc tính unitName, type, synchronization, properties và phạm vi annotation.
-- [Jakarta Persistence — EntityManager API](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/entitymanager): các thao tác quản lý entity, query, flush, clear, detach và vòng đời persistence context.
+- [Jakarta Persistence — PersistenceContext API](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/persistencecontext): các thuộc tính unitName, type, synchronization, properties và phạm vi annotation.
+- [Jakarta Persistence — EntityManager API](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/entitymanager): các thao tác quản lý entity, query, flush, clear, detach và vòng đời persistence context.
 - [Spring Framework — JpaTransactionManager](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/JpaTransactionManager.html): transaction manager gắn EntityManager với thread và hỗ trợ shared EntityManager proxy.
 
 **Nguyên tắc xuyên suốt:** dùng `@PersistenceContext` để tiêm shared EntityManager proxy vào custom repository/DAO do Spring quản lý. Proxy tham gia persistence context của transaction hiện tại, trong khi EntityManager thật vẫn giữ quy tắc không chia sẻ giữa các thread. Để Spring quản lý transaction, không tự đóng proxy hoặc gọi begin/commit; chỉ dùng EntityManagerFactory và EntityManager application-managed khi có nhu cầu vòng đời riêng, được quản lý đầy đủ.

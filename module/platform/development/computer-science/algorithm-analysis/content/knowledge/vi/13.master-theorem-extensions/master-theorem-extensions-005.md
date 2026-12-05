@@ -1,394 +1,670 @@
 # Trường hợp chi phí gần gốc chiếm ưu thế
 
-Trong cây đệ quy, mỗi nút biểu diễn một lời gọi xử lý một bài toán con. Chi phí của nút gốc thường là `f(n)`, còn các mức bên dưới chứa nhiều lời gọi nhỏ hơn. Có những truy hồi mà tổng chi phí ở các mức gần gốc lớn hơn rõ rệt so với chi phí ở các mức sâu. Khi đó, phần công việc ngoài đệ quy tại gốc và vài mức đầu chi phối tổng thời gian chạy.
+Khi giải một hệ thức truy hồi bằng cây đệ quy, mỗi nút biểu diễn một bài toán con và mang theo chi phí cục bộ của lời gọi đó. Trong nhiều thuật toán chia để trị, kích thước bài toán giảm dần qua các mức, nhưng số nút lại tăng lên. Vì vậy, tổng chi phí ở các mức có thể giảm, giữ nguyên hoặc tăng khi đi từ gốc xuống lá. Trường hợp chi phí tại gốc và các mức gần gốc lớn hơn rõ rệt tổng chi phí ở những mức sâu hơn được gọi là trường hợp chi phí gần gốc chiếm ưu thế.
 
-Đây là trường hợp thứ ba của định lý Master. Với truy hồi chia đều `T(n) = aT(n/b) + f(n)`, nếu `f(n)` tăng nhanh hơn `n^(log_b a)` đủ một khoảng đa thức và thỏa điều kiện chính quy, ta có `T(n) = Θ(f(n))`. Trực giác là tổng chi phí ở mỗi mức giảm theo cấp số nhân khi đi xuống cây, nên cộng tất cả các mức vẫn chỉ cùng bậc với chi phí tại gốc.
+Bài học này thuộc chương **Master và mở rộng** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module học cách phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Việc đánh giá còn kết hợp cận dưới, độ khó bài toán, thuật toán song song, chi phí vào/ra và đo thực nghiệm. Bài học tập trung vào trường hợp 3 của định lý Master, điều kiện để chi phí gốc chi phối, cách chứng minh bằng tổng hình học và những giới hạn cần kiểm tra trước khi áp dụng.
 
-Bài học này trình bày điều kiện áp dụng, chứng minh qua cây đệ quy, các ví dụ tính toán và những trường hợp dễ nhầm. Kết quả giúp nhận ra khi nào không cần cộng chi phí từng mức một cách phức tạp vì một số mức đầu đã quyết định bậc tăng trưởng.
+## 1. Hệ thức truy hồi chuẩn của định lý Master
 
-## 1. Dạng truy hồi đang xét
-
-Xét truy hồi:
+Định lý Master thường được áp dụng cho truy hồi:
 
 \[
-T(n)=aT\left(\frac{n}{b}\right)+f(n),
+T(n)=aT(n/b)+f(n),
 \]
 
 trong đó:
 
-- `a ≥ 1` là số bài toán con được tạo ra ở mỗi lời gọi.
-- `b > 1` là hệ số giảm kích thước của mỗi bài toán con.
-- `f(n)` là chi phí thực hiện tại một lời gọi ngoài chi phí của các lời gọi con.
-- Trường hợp cơ sở có chi phí bị chặn bởi hằng số dương.
+- \(a\geq1\) là số bài toán con được tạo ra ở mỗi lời gọi.
+- \(b>1\) là hệ số giảm kích thước; mỗi bài toán con có kích thước xấp xỉ \(n/b\).
+- \(f(n)\) là chi phí cục bộ tại một lời gọi, không tính thời gian giải các bài toán con.
+- \(T(n)\) là tổng thời gian của thuật toán, gồm chi phí cục bộ ở mọi lời gọi và các trường hợp cơ sở.
 
-Để đơn giản, trước hết giả sử `n` là lũy thừa của `b`. Các phiên bản tổng quát có thể dùng `floor` và `ceil`; sai khác làm tròn thường không đổi bậc tiệm cận nếu các giả định của định lý vẫn được bảo đảm.
+Trong cách phát biểu cơ bản, \(a\) và \(b\) là hằng số, \(n\) là kích thước đầu vào đủ lớn, và các giá trị làm tròn như \(\lfloor n/b\rfloor\) hoặc \(\lceil n/b\rceil\) không làm thay đổi kết quả tiệm cận nếu điều kiện dừng phù hợp.
 
-Một đại lượng quan trọng là:
-
-\[
-d=\log_b a.
-\]
-
-Nếu chỉ tính số lá của cây, sau `log_b n` mức ta có:
+Một ví dụ quen thuộc là Merge sort:
 
 \[
-a^{\log_b n}=n^{\log_b a}=n^d
+T(n)=2T(n/2)+\Theta(n).
 \]
 
-lời gọi ở mức lá. Vì thế, `n^d` là mốc để so sánh chi phí `f(n)` tại mỗi nút với tổng công việc ở các mức đệ quy.
-
-## 2. Điều kiện của trường hợp chi phí gần gốc chiếm ưu thế
-
-Trường hợp thứ ba của định lý Master áp dụng khi có một hằng số `ε > 0` sao cho:
+Mỗi lời gọi tạo hai bài toán con có kích thước bằng một nửa và cần thời gian tuyến tính để trộn kết quả. Định lý Master so sánh tốc độ tăng của \(f(n)\) với một hàm chuẩn:
 
 \[
-f(n)=\Omega\left(n^{d+\varepsilon}\right),
-\qquad d=\log_b a,
+n^{\log_b a}.
 \]
 
-và tồn tại một hằng số `c` với `0 < c < 1` sao cho, với mọi `n` đủ lớn:
+Đặt:
 
 \[
-\boxed{a f(n/b)\le c f(n).}
+p=\log_b a.
 \]
 
-Điều kiện thứ hai được gọi là **điều kiện chính quy** (regularity condition). Nó yêu cầu tổng chi phí ở một mức con kế tiếp không vượt quá một tỷ lệ cố định nhỏ hơn `1` của chi phí tại mức hiện tại.
+Hàm \(n^p\) biểu diễn tổng quy mô lá của cây đệ quy, đến sai khác hằng số khi chia đều đến kích thước cơ sở. Nó là mốc để so sánh chi phí cục bộ.
 
-Khi cả hai điều kiện được thỏa mãn, kết luận là:
+## 2. Ba tình huống cơ bản
+
+Với truy hồi \(T(n)=aT(n/b)+f(n)\), ta so sánh \(f(n)\) với \(n^p\), trong đó \(p=\log_ba\).
+
+| Tình huống | Điều kiện điển hình | Kết quả |
+|---|---|---|
+| Chi phí ở lá chi phối | \(f(n)=O(n^{p-\varepsilon})\) với \(\varepsilon>0\) | \(T(n)=\Theta(n^p)\) |
+| Các mức có chi phí cùng bậc | \(f(n)=\Theta(n^p\log^k n)\), \(k\geq0\), theo phiên bản định lý tương ứng | \(T(n)=\Theta(n^p\log^{k+1}n)\) |
+| Chi phí gần gốc chi phối | \(f(n)=\Omega(n^{p+\varepsilon})\) và thỏa điều kiện đều đặn | \(T(n)=\Theta(f(n))\) |
+
+Bài học này tập trung vào tình huống thứ ba. Khi \(f(n)\) lớn hơn \(n^p\) một lũy thừa dương, chi phí cục bộ ở gốc có thể lớn hơn tổng chi phí ở các mức sâu. Tuy nhiên, chỉ điều kiện \(f(n)=\Omega(n^{p+\varepsilon})\) chưa đủ cho phiên bản chuẩn của định lý; ta còn cần điều kiện đều đặn để bảo đảm chi phí giảm đủ nhanh khi đi xuống cây.
+
+## 3. Phát biểu trường hợp chi phí gần gốc chiếm ưu thế
+
+Xét:
+
+\[
+T(n)=aT(n/b)+f(n),
+\]
+
+với \(a\geq1\), \(b>1\), \(p=\log_ba\), và \(f(n)\) không âm với \(n\) đủ lớn.
+
+Nếu tồn tại hằng số \(\varepsilon>0\) sao cho:
+
+\[
+f(n)=\Omega(n^{p+\varepsilon}),
+\]
+
+đồng thời tồn tại hằng số \(c<1\) sao cho với mọi \(n\) đủ lớn:
+
+\[
+\boxed{a f(n/b)\leq c f(n),}
+\]
+
+thì:
 
 \[
 \boxed{T(n)=\Theta(f(n)).}
 \]
 
-Có thể hiểu hai điều kiện như sau:
+Điều kiện thứ hai được gọi là **điều kiện đều đặn** (regularity condition). Nó yêu cầu tổng chi phí cục bộ của tất cả bài toán con ở mức kế tiếp không vượt quá một tỉ lệ cố định nhỏ hơn 1 so với chi phí tại nút cha.
 
-- `f(n) = Ω(n^(d+ε))` bảo đảm chi phí tại gốc lớn hơn một khoảng đa thức so với tổng chi phí lá `n^d`.
-- `a f(n/b) ≤ c f(n)` bảo đảm chi phí của toàn bộ mức kế tiếp giảm ít nhất theo một tỷ lệ hình học `c`.
+Hai điều kiện có vai trò khác nhau:
 
-Chỉ biết `f(n)` lớn hơn `n^d` chưa đủ để kết luận. Điều kiện chính quy ngăn trường hợp chi phí các mức con tăng trở lại hoặc không giảm đủ nhanh.
+- \(f(n)=\Omega(n^{p+\varepsilon})\) bảo đảm chi phí gốc lớn hơn đa thức so với quy mô tổng ở lá.
+- \(a f(n/b)\leq c f(n)\) bảo đảm chi phí cục bộ giảm theo cấp số nhân khi đi từ mức này sang mức kế tiếp.
 
-## 3. Trực giác qua cây đệ quy
+Kết luận \(T(n)=\Theta(f(n))\) có nghĩa thời gian tổng cùng bậc với chi phí cục bộ tại gốc. Các mức gần gốc có thể đóng góp thêm một hệ số hằng số, nhưng tổng tất cả các mức không tạo ra bậc lớn hơn \(f(n)\).
 
-Ở mức `0`, cây chỉ có nút gốc. Chi phí ngoài đệ quy tại mức này là:
+## 4. Trực giác từ cây đệ quy
+
+Ở mức 0 chỉ có gốc, kích thước \(n\), nên chi phí là:
 
 \[
 W_0=f(n).
 \]
 
-Ở mức `1`, có `a` bài toán con kích thước `n/b`, nên:
+Ở mức 1 có \(a\) nút, mỗi nút kích thước \(n/b\). Tổng chi phí mức này:
 
 \[
-W_1=a f(n/b)\le c f(n).
+W_1=a f(n/b).
 \]
 
-Ở mức `2`, có `a²` bài toán con kích thước `n/b²`. Áp dụng điều kiện chính quy lặp lại:
+Ở mức 2 có \(a^2\) nút, mỗi nút kích thước \(n/b^2\):
 
 \[
-W_2=a^2f(n/b^2)\le c^2f(n).
+W_2=a^2f(n/b^2).
 \]
 
-Tương tự, tại mức `j`:
+Tiếp tục, ở mức \(i\):
 
 \[
-\boxed{W_j=a^j f(n/b^j)\le c^j f(n).}
+W_i=a^i f(n/b^i).
 \]
 
-Vì `0 < c < 1`, các mức càng sâu có tổng chi phí càng nhỏ. Điều kiện chính quy chỉ cần đúng từ một ngưỡng kích thước cố định trở đi. Gọi `n₀` là ngưỡng đó và đặt `J=⌊log_b(n/n₀)⌋`. Với `n` đủ lớn, các mức `0` đến `J` có kích thước bài toán con ít nhất `n₀`. Tổng chi phí của các mức này được chặn bởi:
+Nếu điều kiện đều đặn đúng, ta có:
 
 \[
-\begin{aligned}
-\sum_{j=0}^{J}W_j
-&\le f(n)\sum_{j=0}^{J}c^j\\
-&\le f(n)\frac{1}{1-c}\\
-&=O(f(n)).
-\end{aligned}
+W_1\leq cW_0.
 \]
 
-Đây là tổng cấp số nhân hội tụ. Các mức còn lại nằm dưới ngưỡng `n₀`; số mức như vậy bị chặn bởi một hằng số vì `n₀` cố định. Mỗi nút ở các mức cuối có chi phí bị chặn, còn số nút ở đó là `O(n^d)`. Do giả thiết tăng trưởng đa thức cho biết `n^d=o(f(n))`, các mức cuối cũng chỉ đóng góp `O(f(n))`. Vì vậy, toàn bộ chi phí ngoài đệ quy có cận trên `O(f(n))`.
-
-## 4. Vì sao chi phí lá không làm thay đổi kết quả?
-
-Chi phí tại các lá có bậc:
+Áp dụng lặp lại điều kiện này:
 
 \[
-W_{\text{leaf}}=\Theta(n^d),
-\qquad d=\log_b a,
+W_2\leq cW_1\leq c^2W_0,
 \]
 
-vì số lá là `n^d` và mỗi trường hợp cơ sở có chi phí hằng số. Lập luận tương tự áp dụng cho một số mức cuối có kích thước dưới ngưỡng chính quy: số mức này là hằng số và mỗi mức có `O(n^d)` nút.
-
-Từ giả thiết `f(n)=Ω(n^(d+ε))`, tồn tại hằng số `k > 0` sao cho:
+và tổng quát:
 
 \[
-f(n)\ge k n^{d+\varepsilon}
+\boxed{W_i\leq c^i f(n).}
 \]
 
-với mọi `n` đủ lớn. Do đó:
+Vì \(0\leq c<1\), chi phí theo mức bị chặn bởi một cấp số nhân giảm:
 
 \[
-n^d\le \frac{1}{k}n^{-\varepsilon}f(n)=O(f(n)).
+f(n)+cf(n)+c^2f(n)+\cdots.
 \]
 
-Thậm chí `n^d = o(f(n))`, vì `n^-ε` tiến về `0`. Như vậy, chi phí lá không vượt quá bậc của chi phí tại gốc.
-
-Mặt khác, nếu `f(n)` là chi phí không âm được thực hiện ngay tại nút gốc, tổng thời gian ít nhất phải bao gồm khoản đó:
+Tổng vô hạn của cấp số nhân là:
 
 \[
-T(n)\ge f(n)=\Omega(f(n)).
+\frac{f(n)}{1-c}.
 \]
 
-Ta đã có cận trên `O(f(n))` cho tổng chi phí các mức và cận dưới `Ω(f(n))` từ nút gốc. Kết hợp hai phía:
+Do đó, tổng chi phí cục bộ của tất cả các mức không vượt quá:
 
 \[
-\boxed{T(n)=\Theta(f(n)).}
+O(f(n)).
 \]
 
-## 5. Ví dụ 1: T(n) = 2T(n/2) + n²
-
-Xét:
+Chi phí gốc \(f(n)\) tự nó đã là một phần của thời gian tổng, nên:
 
 \[
-T(1)=\Theta(1),\qquad T(n)=2T(n/2)+n^2.
+T(n)=\Omega(f(n)).
 \]
 
-Ta có `a=2`, `b=2`, nên:
+Khi chứng minh thêm chi phí các lá cũng không vượt quá \(O(f(n))\), ta nhận được:
 
 \[
-d=\log_2 2=1.
+T(n)=\Theta(f(n)).
 \]
 
-Chi phí ngoài đệ quy là `f(n)=n²`. Chọn `ε=1`, ta có:
+Điều kiện \(f(n)=\Omega(n^{p+\varepsilon})\) chính là yếu tố bảo đảm phần chi phí ở lá \(O(n^p)\) nhỏ hơn \(f(n)\) về mặt tiệm cận.
+
+## 5. Vì sao phải so sánh với \(n^{\log_ba}\)?
+
+Nếu cây chia đều đến khi mỗi bài toán có kích thước 1, số mức xấp xỉ:
+
+\[
+L=\log_b n.
+\]
+
+Ở mức \(L\), số nút là:
+
+\[
+a^L=a^{\log_b n}=n^{\log_ba}=n^p.
+\]
+
+Nếu mỗi lá có chi phí hằng số, tổng chi phí tại lá là \(\Theta(n^p)\).
+
+Vì vậy, \(n^p\) là chi phí tổng ở đáy cây trong mô hình chuẩn. Nếu \(f(n)\) chỉ cùng bậc với \(n^p\), các mức có thể đóng góp tương đương và tổng có thể thêm hệ số logarit. Nếu \(f(n)\) lớn hơn \(n^p\) một lũy thừa dương và chi phí giảm đều qua các mức, gốc và các mức gần gốc sẽ chi phối.
+
+Ví dụ, với:
+
+\[
+T(n)=2T(n/2)+n^2,
+\]
+
+ta có \(p=\log_2 2=1\). Chi phí lá là \(\Theta(n)\), trong khi chi phí gốc là \(n^2\). Gốc lớn hơn chi phí lá một bậc đa thức.
+
+## 6. Ví dụ 1: \(T(n)=2T(n/2)+n^2\)
+
+Xét truy hồi:
+
+\[
+T(n)=2T(n/2)+n^2,\qquad T(1)=\Theta(1).
+\]
+
+Ta xác định:
+
+\[
+a=2,\qquad b=2,\qquad p=\log_2 2=1.
+\]
+
+Chi phí cục bộ:
+
+\[
+f(n)=n^2.
+\]
+
+### 6.1. Kiểm tra điều kiện đa thức
+
+Chọn \(\varepsilon=1\). Khi đó:
 
 \[
 f(n)=n^2=\Omega(n^{1+1}).
 \]
 
-Kiểm tra điều kiện chính quy:
+Điều kiện đa thức được thỏa mãn.
+
+### 6.2. Kiểm tra điều kiện đều đặn
+
+Ta tính:
 
 \[
-\begin{aligned}
 a f(n/b)
-&=2\left(\frac n2\right)^2\\
-&=\frac{n^2}{2}\\
-&=\frac12 f(n).
-\end{aligned}
+=2\left(\frac n2\right)^2
+=\frac{n^2}{2}.
 \]
 
-Điều kiện đúng với `c=1/2 < 1`. Vì vậy, theo trường hợp thứ ba của định lý Master:
+Vì:
+
+\[
+\frac{n^2}{2}\leq\frac12n^2,
+\]
+
+ta có thể chọn \(c=1/2<1\). Điều kiện đều đặn được thỏa mãn.
+
+### 6.3. Kết luận
+
+Theo trường hợp chi phí gần gốc chi phối:
 
 \[
 \boxed{T(n)=\Theta(n^2).}
 \]
 
-### Kiểm tra bằng cây đệ quy
+### 6.4. Kiểm tra bằng tổng chi phí các mức
 
-| Mức `j` | Số nút | Kích thước mỗi bài toán | Chi phí mỗi nút | Tổng chi phí mức |
-| ---: | ---: | ---: | ---: | ---: |
-| 0 | 1 | `n` | `n²` | `n²` |
-| 1 | 2 | `n/2` | `n²/4` | `n²/2` |
-| 2 | 4 | `n/4` | `n²/16` | `n²/4` |
-| 3 | 8 | `n/8` | `n²/64` | `n²/8` |
-| `j` | `2^j` | `n/2^j` | `n²/4^j` | `n²/2^j` |
-
-Tổng chi phí các mức gần gốc là:
+Ở mức \(i\), có \(2^i\) nút, mỗi nút có kích thước \(n/2^i\). Chi phí mức:
 
 \[
-n^2+\frac{n^2}{2}+\frac{n^2}{4}+\cdots<2n^2.
+W_i=2^i\left(\frac{n}{2^i}\right)^2
+=\frac{n^2}{2^i}.
 \]
 
-Số lá là `n`, nên tổng chi phí lá là `Θ(n)`, nhỏ hơn `Θ(n²)`. Tổng thể vẫn là `Θ(n²)`.
+Tổng chi phí cục bộ:
 
-## 6. Ví dụ 2: T(n) = 2T(n/2) + n^(3/2)
+\[
+\sum_{i=0}^{\log_2n-1}\frac{n^2}{2^i}
+<2n^2.
+\]
+
+Chi phí lá là \(\Theta(n)\), nhỏ hơn \(n^2\). Tổng thời gian do đó là \(\Theta(n^2)\). Phần lớn công việc nằm ở gốc và các mức đầu.
+
+## 7. Ví dụ 2: \(T(n)=3T(n/2)+n^2\)
 
 Xét:
 
 \[
-T(n)=2T(n/2)+n^{3/2}.
+T(n)=3T(n/2)+n^2.
 \]
 
-Vẫn có `d=log₂2=1`. Ta chọn `ε=1/2`, vì:
+Ta có:
 
 \[
-n^{3/2}=\Omega(n^{1+1/2}).
+a=3,\qquad b=2,\qquad p=\log_2 3\approx1.585.
 \]
 
-Điều kiện chính quy:
+Chọn \(\varepsilon=2-\log_2 3>0\). Khi đó:
 
 \[
-\begin{aligned}
-2f(n/2)
-&=2\left(\frac n2\right)^{3/2}\\
-&=\frac{1}{\sqrt2}n^{3/2}\\
-&\le c f(n)
-\end{aligned}
+f(n)=n^2=\Omega(n^{p+\varepsilon}).
 \]
 
-với `c=1/√2 < 1`. Do đó:
+Điều kiện đều đặn:
 
 \[
-\boxed{T(n)=\Theta(n^{3/2}).}
-\]
-
-Trong cây đệ quy, chi phí mỗi mức giảm theo tỷ lệ `1/√2`. Số lá chỉ là `n`, nên chi phí lá không chi phối tổng.
-
-## 7. Trường hợp tổng quát f(n) = n^p
-
-Giả sử:
-
-\[
-T(n)=aT(n/b)+n^p,
-\]
-
-với `a ≥ 1`, `b > 1` và `p > log_b a`.
-
-Đặt `d=log_b a`. Vì `p>d`, ta có thể chọn `ε=p-d>0`, do đó:
-
-\[
-n^p=\Omega(n^{d+\varepsilon}).
-\]
-
-Điều kiện chính quy:
-
-\[
-\begin{aligned}
 a f(n/b)
-&=a\left(\frac nb\right)^p\\
-&=\frac{a}{b^p}n^p.
-\end{aligned}
+=3\left(\frac n2\right)^2
+=\frac34n^2.
 \]
 
-Vì `p > log_b a`, suy ra `b^p > a`, nên:
+Chọn \(c=3/4<1\). Cả hai điều kiện đều đúng, nên:
 
 \[
-c=\frac{a}{b^p}<1.
+\boxed{T(n)=\Theta(n^2).}
 \]
 
-Hai điều kiện đều được thỏa mãn. Do đó:
+Ở mức \(i\), chi phí là:
 
 \[
-\boxed{T(n)=\Theta(n^p).}
+W_i=3^i\left(\frac{n}{2^i}\right)^2
+=n^2\left(\frac34\right)^i.
 \]
 
-Kết quả này cho thấy với phần chi phí ngoài đệ quy là một đa thức có bậc cao hơn `log_b a`, tổng công việc thường cùng bậc với phần chi phí đó.
+Đây là cấp số nhân giảm. Mặc dù số nút tăng gấp 3 ở mỗi mức, kích thước mỗi bài toán con giảm một nửa và chi phí bình phương giảm đủ nhanh để tổng chi phí của cả mức giảm theo tỉ lệ \(3/4\).
 
-## 8. Nhìn qua sơ đồ các mức
+## 8. Ví dụ 3: \(T(n)=4T(n/2)+n^3\)
 
-Với ví dụ `T(n)=2T(n/2)+n²`, tổng chi phí từng mức giảm một nửa khi đi xuống cây:
-
-```mermaid
-flowchart TD
-    R["Mức 0: 1 nút, chi phí n²"]
-    L1["Mức 1: 2 nút, tổng n²/2"]
-    L2["Mức 2: 4 nút, tổng n²/4"]
-    L3["Mức 3: 8 nút, tổng n²/8"]
-    LEAF["Mức lá: n nút, tổng Θ(n)"]
-    R --> L1
-    L1 --> L2
-    L2 --> L3
-    L3 --> LEAF
-```
-
-Mặc dù số nút tăng theo từng mức, chi phí tại mỗi nút giảm nhanh hơn mức tăng số nút. Kết quả là tổng chi phí của cả mức giảm theo cấp số nhân. Đây là lý do chi phí gần gốc chiếm ưu thế.
-
-## 9. Khi điều kiện chính quy không được thỏa mãn
-
-Không thể bỏ qua điều kiện `a f(n/b) ≤ c f(n)` với `c < 1`. Nếu chi phí mức kế tiếp không giảm theo một tỷ lệ cố định, tổng các mức có thể tăng thêm một hệ số logarit hoặc có hành vi khác.
-
-Ví dụ, xét truy hồi:
+Xét:
 
 \[
-T(n)=2T(n/2)+\frac{n}{\log_2 n},\qquad n\ge 2,
+T(n)=4T(n/2)+n^3.
 \]
 
-với `T(1)=Θ(1)` và `n` là lũy thừa của `2`. Ở đây `a=2`, `b=2`, `d=1`, nhưng `f(n)=n/log₂ n` không phải `Ω(n^(1+ε))` với bất kỳ `ε>0` cố định nào.
-
-Hơn nữa:
+Ta có:
 
 \[
-\frac{2f(n/2)}{f(n)}
-=\frac{\log_2 n}{\log_2(n/2)}>1
+a=4,\qquad b=2,\qquad p=\log_2 4=2.
 \]
 
-với `n` đủ lớn. Vì vậy, điều kiện chính quy không đúng. Trong cây đệ quy, chi phí mức có kích thước con `n/2^j` là:
+Chọn \(\varepsilon=1\), vì:
 
 \[
-W_j=2^j\frac{n/2^j}{\log_2(n/2^j)}
-=\frac{n}{\log_2 n-j}.
+n^3=\Omega(n^{2+1}).
 \]
 
-Tổng các mức có bậc:
+Kiểm tra điều kiện đều đặn:
 
 \[
-\sum_j W_j=\Theta(n\log\log n),
+4f(n/2)
+=4\left(\frac n2\right)^3
+=\frac12n^3.
 \]
 
-chứ không phải `Θ(n/log n)`. Ví dụ này cho thấy nếu chi phí mỗi mức không giảm theo cấp số nhân, nhiều mức có thể đóng góp đáng kể vào tổng.
-
-Khi điều kiện chính quy thất bại, điều đó không tự động xác định nghiệm. Ta cần phân tích lại cây đệ quy, dùng phương pháp thế, tổng hóa chi phí theo mức hoặc một định lý truy hồi tổng quát hơn.
-
-## 10. So sánh ba trường hợp của định lý Master
-
-Với truy hồi:
+Chọn \(c=1/2\). Do đó:
 
 \[
-T(n)=aT(n/b)+f(n),\qquad d=\log_b a,
+\boxed{T(n)=\Theta(n^3).}
 \]
 
-ba trường hợp cơ bản giúp so sánh tốc độ của `f(n)` với `n^d`:
+Chi phí mức \(i\):
 
-| Trường hợp | Điều kiện điển hình | Kết luận |
-| --- | --- | --- |
-| Chi phí lá chiếm ưu thế | `f(n)=O(n^(d-ε))` với `ε>0` và điều kiện kỹ thuật phù hợp | `T(n)=Θ(n^d)` |
-| Các mức cân bằng | `f(n)=Θ(n^d log^k n)` với `k≥0` trong dạng định lý tương ứng | `T(n)=Θ(n^d log^(k+1)n)` |
-| Chi phí gần gốc chiếm ưu thế | `f(n)=Ω(n^(d+ε))` và điều kiện chính quy | `T(n)=Θ(f(n))` |
+\[
+W_i=4^i\left(\frac{n}{2^i}\right)^3
+=\frac{n^3}{2^i}.
+\]
 
-Bảng trên tóm tắt các dạng thường gặp, không thay thế đầy đủ giả định của từng phiên bản định lý Master. Đặc biệt, trường hợp thứ ba cần kiểm tra điều kiện chính quy; không thể chỉ so sánh số mũ rồi áp dụng kết luận.
+Chi phí giảm một nửa sau mỗi mức. Chi phí lá là \(\Theta(n^2)\), nhỏ hơn \(\Theta(n^3)\), nên không chi phối kết quả.
 
-## 11. Quy trình áp dụng trường hợp thứ ba
+## 9. Ví dụ 4: chi phí lớn hơn chuẩn bởi một lũy thừa và thừa số logarit
 
-Khi gặp truy hồi chia đều, hãy kiểm tra theo trình tự:
+Xét:
 
-1. Viết truy hồi về dạng `T(n)=aT(n/b)+f(n)` và xác định trường hợp cơ sở.
-2. Tính `d=log_b a`.
-3. So sánh `f(n)` với `n^d`; tìm `ε>0` sao cho `f(n)=Ω(n^(d+ε))`.
-4. Kiểm tra điều kiện chính quy `a f(n/b) ≤ c f(n)` với một hằng số `c<1` cho mọi `n` đủ lớn.
-5. Nếu cả hai điều kiện đúng, kết luận `T(n)=Θ(f(n))`.
-6. Nếu điều kiện chính quy không đúng hoặc không chứng minh được, không dùng trường hợp thứ ba; hãy phân tích tổng chi phí các mức bằng phương pháp khác.
-7. Ghi rõ giả định về kích thước chia hết, hàm chi phí không âm và mô hình đếm thao tác.
+\[
+T(n)=2T(n/2)+n^2\log n.
+\]
 
-```mermaid
-flowchart TD
-    A[Đưa truy hồi về T(n)=aT(n/b)+f(n)] --> B[Tính d = log_b(a)]
-    B --> C{f(n) lớn hơn n^d một khoảng đa thức?}
-    C -->|Không| X[Xét trường hợp Master khác]
-    C -->|Có| D[Kiểm tra a f(n/b) ≤ c f(n), c < 1]
-    D --> E{Điều kiện chính quy đúng?}
-    E -->|Có| F[Kết luận T(n)=Theta(f(n))]
-    E -->|Không| G[Phân tích cây hoặc dùng phương pháp khác]
-```
+Ở đây:
 
-## 12. Những lỗi thường gặp
+\[
+a=2,\quad b=2,\quad p=1.
+\]
 
-- **Chỉ kiểm tra `f(n)` lớn hơn `n^d`:** cần một khoảng đa thức `ε>0` trong điều kiện chuẩn của trường hợp thứ ba.
-- **Bỏ qua điều kiện chính quy:** `f(n)` lớn chưa đủ; chi phí tổng ở mức kế tiếp phải giảm theo một tỷ lệ cố định nhỏ hơn `1`.
-- **Nhầm chi phí một nút với chi phí cả mức:** ở mức `j` có `a^j` nút, nên phải nhân chi phí mỗi nút với số nút.
-- **Quên chi phí lá:** cần xác nhận số lá `n^d` không vượt bậc `f(n)`; giả thiết có khoảng đa thức bảo đảm điều này.
-- **Kết luận `Θ(f(n))` từ cận trên duy nhất:** cận dưới đến từ chi phí không âm tại gốc; phải bảo đảm `f(n)` thực sự là khoản chi phí được tính trong truy hồi.
-- **Dùng định lý Master cho truy hồi không đúng dạng:** số bài toán con, kích thước con hoặc chi phí phụ có thể không thỏa giả định.
-- **Bỏ qua trường hợp điều kiện chính quy thất bại:** khi đó tổng các mức có thể không còn là cấp số nhân giảm.
-- **Không nêu mô hình chi phí:** `f(n)` phải đo cùng loại tài nguyên với `T(n)`, chẳng hạn số phép toán hoặc thời gian theo mô hình đã chọn.
+Ta có thể chọn \(\varepsilon=1/2\), vì:
 
-## 13. Danh sách kiểm tra
+\[
+n^2\log n=\Omega(n^{3/2}).
+\]
 
-Trước khi kết luận chi phí gần gốc chiếm ưu thế, hãy tự hỏi:
+Điều kiện đều đặn:
 
-- Truy hồi có dạng `T(n)=aT(n/b)+f(n)` với các tham số cố định không?
-- Đã tính đúng `d=log_b a` chưa?
-- Có hằng số `ε>0` sao cho `f(n)=Ω(n^(d+ε))` không?
-- Đã chứng minh `a f(n/b)≤c f(n)` với một `c<1` cố định chưa?
-- Chi phí mỗi mức có thật sự giảm theo cấp số nhân khi đi sâu xuống cây không?
-- Chi phí lá có bị chặn bởi `O(f(n))` không?
-- Có cận dưới `Ω(f(n))` từ chi phí tại gốc không?
-- Nếu một điều kiện thất bại, đã chuyển sang phương pháp phân tích khác chưa?
+\[
+2f(n/2)
+=2\left(\frac n2\right)^2\log(n/2).
+\]
 
-Trường hợp chi phí gần gốc chiếm ưu thế xảy ra khi phần việc ngoài đệ quy giảm đủ nhanh qua từng mức. Điều kiện tăng trưởng đa thức bảo đảm chi phí gốc lớn hơn tổng chi phí lá, còn điều kiện chính quy tạo ra tổng hình học giảm dần cho các mức bên dưới. Khi cả hai cùng đúng, tổng thời gian chạy có bậc `Θ(f(n))`.
+Với \(n>2\):
+
+\[
+2f(n/2)
+=\frac{n^2}{2}(\log n-\log2)
+\leq\frac12n^2\log n.
+\]
+
+Do đó có thể chọn \(c=1/2\). Suy ra:
+
+\[
+\boxed{T(n)=\Theta(n^2\log n).}
+\]
+
+Thừa số logarit không làm thay đổi kết luận khi \(f(n)\) đã lớn hơn \(n^p\) một lũy thừa dương và điều kiện đều đặn vẫn đúng.
+
+## 10. Nhìn tổng chi phí theo từng mức
+
+Một cách kiểm tra trực quan là lập bảng chi phí mức:
+
+| Truy hồi | Chi phí mức \(W_i\) | Hành vi |
+|---|---|---|
+| \(2T(n/2)+n^2\) | \(n^2/2^i\) | Giảm theo tỉ lệ \(1/2\) |
+| \(3T(n/2)+n^2\) | \(n^2(3/4)^i\) | Giảm theo tỉ lệ \(3/4\) |
+| \(4T(n/2)+n^3\) | \(n^3/2^i\) | Giảm theo tỉ lệ \(1/2\) |
+| \(2T(n/2)+n^2\log n\) | \(2^i(n/2^i)^2\log(n/2^i)\) | Bị chặn bởi cấp số nhân giảm |
+
+Khi chi phí mức giảm hình học, tổng của tất cả các mức cùng bậc với mức đầu tiên. Đây là lý do có thể kết luận \(T(n)=\Theta(f(n))\).
+
+Không nên chỉ nhìn chi phí gốc rồi kết luận ngay. Phải kiểm tra tổng chi phí các mức sau có thực sự giảm đủ nhanh hay không. Một số truy hồi có chi phí gốc lớn nhưng các mức sau không giảm theo một tỉ lệ cố định nhỏ hơn 1.
+
+## 11. Ý nghĩa chính xác của điều kiện đều đặn
+
+Điều kiện:
+
+\[
+a f(n/b)\leq c f(n),\qquad c<1
+\]
+
+không chỉ nói \(f(n/b)<f(n)\). Nó so sánh **tổng chi phí của toàn bộ \(a\) bài toán con** với chi phí cục bộ tại cha.
+
+Ví dụ, nếu \(f(n/b)\) bằng \(0.8f(n)\) và có \(a=2\) bài toán con, tổng chi phí mức sau là \(1.6f(n)\), lớn hơn chi phí ở cha. Khi đó điều kiện đều đặn không thỏa.
+
+Ngược lại, nếu:
+
+\[
+a f(n/b)=0.6f(n),
+\]
+
+thì tổng chi phí mức kế tiếp chỉ bằng tối đa 60% mức hiện tại. Sau nhiều mức, tổng đóng góp giảm theo cấp số nhân.
+
+Điều kiện đều đặn là một cận trên đủ mạnh để áp dụng trường hợp 3. Nếu điều kiện không thỏa, không có nghĩa kết quả chắc chắn khác \(\Theta(f(n))\); chỉ có nghĩa phiên bản định lý này chưa chứng minh được kết luận. Ta có thể cần dùng cây đệ quy chi tiết, phép thế hoặc một định lý mở rộng phù hợp.
+
+## 12. Vì sao chỉ điều kiện đa thức là chưa đủ?
+
+Điều kiện:
+
+\[
+f(n)=\Omega(n^{p+\varepsilon})
+\]
+
+cho biết chi phí gốc lớn hơn chi phí chuẩn ở lá một khoảng cách đa thức. Nhưng nó không tự bảo đảm \(f(n)\) giảm đều khi kích thước giảm từ \(n\) xuống \(n/b\).
+
+Nếu \(f\) dao động mạnh theo kích thước, có thể xuất hiện những mức con có chi phí cục bộ tương đối lớn. Khi đó, tổng chi phí không nhất thiết được chặn bởi một cấp số nhân giảm với công bội cố định nhỏ hơn 1.
+
+Vì vậy, khi dùng trường hợp 3, phải xác nhận cả hai:
+
+1. \(f(n)\) lớn hơn \(n^p\) một lũy thừa dương.
+2. Tổng chi phí cục bộ của mức kế tiếp không vượt quá \(c f(n)\) với một \(c<1\), từ một ngưỡng đủ lớn trở đi.
+
+Nếu chỉ kiểm tra điều kiện thứ nhất rồi áp dụng \(T(n)=\Theta(f(n))\), kết luận có thể thiếu căn cứ.
+
+## 13. Cách chứng minh điều kiện đều đặn trong thực tế
+
+Một quy trình thường dùng:
+
+1. Viết rõ \(f(n)\).
+2. Thay \(n\) bằng \(n/b\).
+3. Nhân kết quả với \(a\).
+4. Chia cho \(f(n)\), giả sử \(f(n)>0\) khi \(n\) đủ lớn.
+5. Xét giới hạn hoặc tìm một cận trên cố định nhỏ hơn 1.
+
+Tức là khảo sát:
+
+\[
+R(n)=\frac{a f(n/b)}{f(n)}.
+\]
+
+Nếu:
+
+\[
+\limsup_{n\to\infty}R(n)<1,
+\]
+
+thì tồn tại \(c<1\) sao cho \(R(n)\leq c\) với mọi \(n\) đủ lớn. Khi đó điều kiện đều đặn được thỏa mãn.
+
+Ví dụ với \(f(n)=n^q\), \(q>p\):
+
+\[
+R(n)=\frac{a(n/b)^q}{n^q}
+=\frac{a}{b^q}.
+\]
+
+Do \(a=b^p\):
+
+\[
+R(n)=b^{p-q}<1.
+\]
+
+Vì \(q>p\) và \(b>1\), điều kiện đều đặn tự động đúng cho hàm lũy thừa này.
+
+Với \(f(n)=n^q\log^r n\), \(q>p\) và \(r\) là hằng số thực, ta có:
+
+\[
+R(n)
+=\frac{a}{b^q}
+\left(\frac{\log(n/b)}{\log n}\right)^r.
+\]
+
+Tỉ số logarit tiến đến 1 khi \(n\to\infty\), nên:
+
+\[
+\lim_{n\to\infty}R(n)=b^{p-q}<1.
+\]
+
+Vì vậy các hàm dạng này cũng thỏa điều kiện đều đặn khi \(q>p\), với \(n\) đủ lớn.
+
+## 14. Xử lý làm tròn và điều kiện cơ sở
+
+Trong mã thực tế, kích thước bài toán con thường là:
+
+\[
+\lfloor n/b\rfloor
+\quad\text{hoặc}\quad
+\lceil n/b\rceil.
+\]
+
+Định lý Master cơ bản thường bỏ qua sai khác làm tròn khi chúng không ảnh hưởng bậc tiệm cận. Nhưng cần kiểm tra:
+
+- Mỗi bài toán con có kích thước nhỏ hơn bài toán cha khi \(n\) đủ lớn.
+- Trường hợp cơ sở bao phủ mọi kích thước nhỏ.
+- Các phép chia không tạo vòng lặp ở kích thước biên.
+- Chi phí \(f(n)\) và điều kiện đều đặn vẫn đúng sau khi xét làm tròn, hoặc có thể chặn bằng các hàm cùng bậc.
+
+Nếu truy hồi có dạng \(T(n)=aT(\lfloor n/b\rfloor)+f(n)\), thường có thể dùng các cận trên và dưới gần nhau để giữ nguyên kết quả. Với truy hồi chia không đều hoặc số bài toán con thay đổi theo \(n\), cần phân tích riêng thay vì áp dụng trực tiếp dạng chuẩn.
+
+## 15. So sánh với hai trường hợp còn lại
+
+Ba tình huống giúp định hướng xem chi phí tập trung ở đâu:
+
+### 15.1. Chi phí lá chi phối
+
+Nếu:
+
+\[
+f(n)=O(n^{p-\varepsilon}),
+\]
+
+chi phí cục bộ nhỏ hơn tổng chi phí ở đáy cây. Số lá \(\Theta(n^p)\) có thể chi phối:
+
+\[
+T(n)=\Theta(n^p).
+\]
+
+### 15.2. Các mức đóng góp cùng bậc
+
+Nếu:
+
+\[
+f(n)=\Theta(n^p),
+\]
+
+thì mỗi mức thường có tổng chi phí \(\Theta(n^p)\). Có \(\Theta(\log n)\) mức, nên:
+
+\[
+T(n)=\Theta(n^p\log n).
+\]
+
+Các biến thể có thừa số logarit trong \(f(n)\) cần dùng phiên bản định lý Master mở rộng tương ứng.
+
+### 15.3. Chi phí gần gốc chi phối
+
+Nếu \(f(n)\) lớn hơn \(n^p\) một lũy thừa dương và thỏa điều kiện đều đặn, chi phí mức giảm theo cấp số nhân:
+
+\[
+T(n)=\Theta(f(n)).
+\]
+
+Việc phân loại đúng giúp tránh dùng định lý sai trường hợp. Cần xác định \(p=\log_ba\) trước, sau đó so sánh \(f(n)\) với \(n^p\), cuối cùng kiểm tra các điều kiện bổ sung.
+
+## 16. Khi nào không áp dụng trực tiếp trường hợp 3?
+
+Không nên áp dụng máy móc khi:
+
+- Truy hồi không có dạng \(aT(n/b)+f(n)\), chẳng hạn kích thước các bài toán con không bằng nhau.
+- Số lượng bài toán con phụ thuộc vào \(n\) hoặc dữ liệu.
+- \(f(n)\) có thể nhận giá trị âm tùy ý ở các kích thước lớn, hoặc không có cận tăng trưởng ổn định.
+- Chỉ biết \(f(n)=\Omega(n^{p+\varepsilon})\) nhưng chưa chứng minh điều kiện đều đặn.
+- Chi phí của các lời gọi con có sự phụ thuộc khiến thời gian không phải tổng đơn giản.
+- Mô hình chi phí có I/O, cấp phát hoặc thao tác số học lớn mà \(f(n)\) chưa tính đến.
+
+Trong các trường hợp này, cây đệ quy vẫn là công cụ hữu ích. Ta có thể tính chi phí từng mức, chặn tổng bằng chuỗi, dùng phép thế để chứng minh cận hoặc tìm một định lý tổng quát hơn.
+
+## 17. Tác động đến bộ nhớ và thực thi song song
+
+Kết luận:
+
+\[
+T(n)=\Theta(f(n))
+\]
+
+là kết luận về **thời gian chạy**. Nó không tự động cho biết bộ nhớ phụ là \(\Theta(f(n))\).
+
+Với cây đệ quy cân bằng của truy hồi chuẩn, độ sâu thường là \(\Theta(\log n)\), nên stack có thể là \(\Theta(\log n)\) nếu mỗi khung có kích thước hằng số. Nhưng nếu thuật toán cấp phát dữ liệu phụ ở mỗi mức, tổng bộ nhớ còn phụ thuộc thời gian sống và kích thước vùng dữ liệu đó.
+
+Trong mô hình song song, tổng công việc \(W(n)\) có thể bằng thời gian tuần tự, còn span \(S(n)\) đi theo đường phụ thuộc dài nhất. Chi phí gần gốc lớn có thể tạo phần công việc tuần tự đáng kể tại đầu cây và giới hạn mức tăng tốc. Định lý Master cho thời gian tuần tự không tự động giải quyết bài toán lập lịch hoặc bộ nhớ của các tác vụ song song.
+
+Khi đánh giá một thuật toán hoàn chỉnh, cần báo cáo riêng:
+
+- Thời gian tuần tự.
+- Độ sâu đệ quy và bộ nhớ stack.
+- Bộ nhớ phụ được cấp phát.
+- Work và span nếu có thực thi song song.
+- Chi phí đọc/ghi nếu dữ liệu không nằm hoàn toàn trong bộ nhớ chính.
+
+## 18. Quy trình áp dụng trường hợp chi phí gần gốc chi phối
+
+Khi gặp một truy hồi, hãy làm theo các bước:
+
+1. **Đưa về dạng chuẩn:** xác định \(a\), \(b\), \(f(n)\) và điều kiện cơ sở.
+2. **Tính số mũ chuẩn:** tính \(p=\log_ba\).
+3. **So sánh chi phí:** xác định \(f(n)\) có phải \(\Omega(n^{p+\varepsilon})\) với một \(\varepsilon>0\) hay không.
+4. **Kiểm tra dấu và tính ổn định:** bảo đảm \(f(n)\) không âm từ một ngưỡng đủ lớn.
+5. **Kiểm tra đều đặn:** tính \(R(n)=a f(n/b)/f(n)\).
+6. **Tìm công bội:** chứng minh tồn tại \(c<1\) sao cho \(R(n)\leq c\) khi \(n\) đủ lớn.
+7. **Cộng chi phí các mức:** dùng \(W_i=a^if(n/b^i)\) và chặn bởi \(c^if(n)\).
+8. **Kiểm tra chi phí lá:** xác nhận \(O(n^p)=O(f(n))\).
+9. **Kết luận:** ghép cận trên với cận dưới từ chi phí gốc để được \(\Theta(f(n))\).
+10. **Nêu giới hạn:** ghi rõ giả định về chia đều, chi phí cục bộ, làm tròn và mô hình thực thi.
+
+## 19. Những lỗi thường gặp
+
+- **Quên tính \(p=\log_ba\):** so sánh \(f(n)\) với \(n^p\) khi chưa xác định \(p\) có thể phân loại sai trường hợp.
+- **Chỉ kiểm tra \(f(n)\) lớn hơn \(n^p\):** trường hợp 3 cần lớn hơn một lũy thừa dương, không chỉ lớn hơn bởi một thừa số logarit bất kỳ.
+- **Bỏ điều kiện đều đặn:** \(f(n)=\Omega(n^{p+\varepsilon})\) chưa đủ để kết luận nếu chưa kiểm tra tổng chi phí mức con.
+- **Kiểm tra \(f(n/b)<f(n)\) thay cho điều kiện đúng:** phải so sánh \(a f(n/b)\) với \(f(n)\), vì có \(a\) bài toán con.
+- **Dùng \(c=1\):** điều kiện cần một hằng số \(c<1\), để tổng chi phí các mức bị chặn bởi chuỗi hình học hội tụ.
+- **Coi chi phí gốc là toàn bộ thời gian:** các mức con vẫn đóng góp; kết quả \(\Theta(f(n))\) dựa trên việc chứng minh tổng đóng góp của chúng là \(O(f(n))\).
+- **Nhầm chi phí thời gian với bộ nhớ:** trường hợp 3 không trực tiếp xác định stack hoặc heap.
+- **Áp dụng cho truy hồi chia không đều:** dạng chuẩn của định lý cần cấu trúc bài toán con phù hợp; truy hồi không đều có thể cần cây đệ quy riêng.
+- **Bỏ qua chi phí I/O và phép toán số lớn:** nếu mô hình thực tế làm các thao tác cục bộ đắt hơn, cần cập nhật \(f(n)\).
+
+## 20. Tự kiểm tra
+
+**Câu 1.** Với truy hồi \(T(n)=aT(n/b)+f(n)\), đại lượng chuẩn dùng để so sánh với \(f(n)\) là gì?
+
+**Đáp án:** \(n^{\log_ba}\), trong đó \(a\) là số bài toán con và \(b\) là hệ số giảm kích thước.
+
+**Câu 2.** Điều kiện đa thức của trường hợp chi phí gần gốc chi phối là gì?
+
+**Đáp án:** Phải có một \(\varepsilon>0\) sao cho \(f(n)=\Omega(n^{\log_ba+\varepsilon})\).
+
+**Câu 3.** Điều kiện đều đặn yêu cầu điều gì?
+
+**Đáp án:** Tồn tại \(c<1\) sao cho \(a f(n/b)\leq c f(n)\) với mọi \(n\) đủ lớn.
+
+**Câu 4.** Vì sao phải nhân \(f(n/b)\) với \(a\) khi kiểm tra điều kiện đều đặn?
+
+**Đáp án:** Vì ở mức kế tiếp có \(a\) bài toán con, mỗi bài toán có chi phí cục bộ \(f(n/b)\); tổng chi phí mức đó là \(a f(n/b)\).
+
+**Câu 5.** Với \(T(n)=2T(n/2)+n^2\), kết quả là gì?
+
+**Đáp án:** \(p=\log_2 2=1\), điều kiện đa thức và đều đặn đều đúng, nên \(T(n)=\Theta(n^2)\).
+
+**Câu 6.** Nếu điều kiện đều đặn không được chứng minh, có thể tự động kết luận định lý trường hợp 3 sai không?
+
+**Đáp án:** Không. Chỉ là chưa thể dùng phiên bản định lý này; cần phân tích cây đệ quy hoặc chứng minh bằng phương pháp khác.
+
+**Câu 7.** Vì sao tổng chi phí các mức có thể cùng bậc với chi phí gốc?
+
+**Đáp án:** Vì điều kiện đều đặn chặn chi phí mức \(i\) bởi \(c^if(n)\) với \(c<1\), nên tổng các mức bị chặn bởi một cấp số nhân có tổng \(O(f(n))\).
+
+**Câu 8.** Kết luận \(T(n)=\Theta(f(n))\) có cho biết bộ nhớ phụ cũng là \(\Theta(f(n))\) không?
+
+**Đáp án:** Không. Đây là kết luận về thời gian. Bộ nhớ phải được phân tích riêng qua độ sâu stack, kích thước khung, dữ liệu heap và các vùng nhớ còn sống.
+
+## Kết luận
+
+Trong trường hợp chi phí gần gốc chi phối, \(f(n)\) lớn hơn \(n^{\log_ba}\) một lũy thừa dương và tổng chi phí cục bộ của các bài toán con giảm theo một tỉ lệ cố định nhỏ hơn 1. Khi đó, chi phí các mức tạo thành một cấp số nhân giảm, tổng của chúng cùng bậc với chi phí tại gốc, còn chi phí lá nhỏ hơn. Vì vậy \(T(n)=\Theta(f(n))\). Để áp dụng đúng trường hợp 3 của định lý Master, phải xác định \(a,b\), kiểm tra điều kiện đa thức và điều kiện đều đặn, rồi mới kết luận. Kết quả thời gian này cần được tách khỏi phân tích bộ nhớ, I/O và khả năng song song của thuật toán.

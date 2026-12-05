@@ -1,340 +1,809 @@
 # ExecutorService và vòng đời bộ thực thi
 
-## 1. Vì sao gửi tác vụ chưa đủ?
+## 1. Vì sao cần quản lý vòng đời ExecutorService?
 
-Giả sử chương trình cần tính báo cáo nền. Việc tạo và gửi tác vụ mới giải quyết nửa đầu của bài toán. Khi ứng dụng ngừng nhận báo cáo, ai ngăn yêu cầu mới, ai chờ báo cáo đang chạy và ai xử lý phần công việc chưa bắt đầu?
+Khi ứng dụng cần chạy nhiều tác vụ đồng thời, việc tự tạo một `Thread` cho từng công việc buộc mã phải tự quản lý tạo luồng, phân phối công việc, lấy kết quả, xử lý lỗi và dừng luồng. Java 5 đưa vào **Executor Framework** trong `java.util.concurrent` để tách việc mô tả tác vụ khỏi cơ chế thực thi.
 
-`ExecutorService` bổ sung quản lý vòng đời và theo dõi kết quả cho `Executor`. Ba đối tượng cần phân biệt:
+**`ExecutorService`** mở rộng `Executor`: ngoài việc nhận tác vụ, nó còn cung cấp `submit`, `Future`, các thao tác thực thi theo nhóm và những phương thức quản lý vòng đời. API này vẫn là nền tảng trong Java hiện đại, được dùng trong server, xử lý batch, ứng dụng desktop, pipeline dữ liệu và các thành phần chạy nền.
 
-- **Tác vụ:** một đơn vị công việc, thường biểu diễn bằng `Runnable` hoặc `Callable<T>`.
-- **Bộ thực thi:** tiếp nhận và điều phối tác vụ; bên tạo ra nó phải xác định lúc kết thúc sử dụng.
-- **`Future<T>`:** đại diện cho kết quả/trạng thái của một tác vụ, không đại diện cho toàn bộ bộ thực thi.
+Bài học thuộc chương **Executor** của module **JAVA_VERSION_JAVA5**. Trọng tâm là vòng đời của `ExecutorService`: tạo, gửi việc, nhận kết quả, ngừng nhận tác vụ mới, chờ tác vụ đã nhận hoàn tất và xử lý trường hợp cần dừng khẩn cấp.
 
-Một báo cáo hoàn thành không có nghĩa bộ thực thi đã kết thúc. Ngược lại, yêu cầu ngừng bộ thực thi cũng không có nghĩa báo cáo đang chạy đã dừng.
+Sau bài học, người đọc cần có thể:
 
-Các API nền tảng của bài có từ Java 5 và vẫn hữu ích trên Java hiện đại. Hai ví dụ chính chạy với Java 17+. Phần cuối giải thích `try-with-resources` được hỗ trợ từ Java 19; không dùng cơ chế dừng luồng đã lỗi thời.
+- Phân biệt `execute`, `submit`, `invokeAll` và `invokeAny`.
+- Hiểu vai trò của `Future` và các ngoại lệ khi lấy kết quả.
+- Chọn thời điểm gọi `shutdown`, `shutdownNow` và `awaitTermination`.
+- Xử lý interruption đúng cách để tác vụ có thể dừng hợp tác.
+- Chọn cấu hình pool, hàng đợi và chính sách từ chối phù hợp.
+- Tránh rò rỉ luồng, backlog tăng vô hạn và deadlock do gửi tác vụ lồng nhau.
 
-## 2. Gửi công việc và quan sát kết quả
+## 2. Từ Executor đến ExecutorService
 
-| Cách gửi | Công việc | Giá trị nhận ngay |
-| --- | --- | --- |
-| `execute(Runnable)` | Không trả kết quả nghiệp vụ | `void` |
-| `submit(Runnable)` | Không trả kết quả nghiệp vụ | `Future<?>`; `get()` trả `null` nếu thành công |
-| `submit(Callable<T>)` | Trả kết quả kiểu `T` | `Future<T>` |
-| `submit(Runnable, T)` | Chạy `Runnable`, rồi dùng kết quả đã cung cấp | `Future<T>` |
+`Executor` là abstraction tối thiểu để gửi một `Runnable`:
 
-`submit` trả về `Future` không đồng nghĩa tác vụ đã chạy xong. Nó có thể còn trong hàng đợi. Lệnh `get()` chờ kết quả khi cần và có thể ném `ExecutionException` nếu tác vụ thất bại, `CancellationException` nếu bị hủy, hoặc `InterruptedException` nếu luồng đang chờ bị ngắt.
+~~~java
+public interface Executor {
+    void execute(Runnable command);
+}
+~~~
 
-Với `ThreadPoolExecutor`, lỗi của tác vụ gửi qua `submit` được giữ trong `Future`; bỏ quên `Future` có thể làm lỗi không được quan sát. Đừng giả định tác vụ thất bại sẽ luôn in lỗi ra màn hình. Hãy lấy kết quả, ghi nhận lỗi hoặc có cơ chế theo dõi phù hợp. [Tài liệu ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
+Lời gọi `execute` yêu cầu executor thực thi tác vụ. Executor có thể dùng một luồng riêng, một pool hoặc thậm chí chạy tác vụ trong luồng gọi; **interface `Executor` không cam kết cách triển khai cụ thể**.
 
-Một tác vụ thất bại cũng không tự đóng toàn bộ bộ thực thi. Chính sách tiếp tục, hủy tác vụ khác hay dừng dịch vụ thuộc về mã điều phối.
+`ExecutorService` mở rộng khả năng đó:
 
-## 3. Mô hình vòng đời
+~~~java
+public interface ExecutorService extends Executor {
+    void shutdown();
+    List<Runnable> shutdownNow();
+    boolean isShutdown();
+    boolean isTerminated();
+    boolean awaitTermination(long timeout, TimeUnit unit)
+        throws InterruptedException;
+    // Ngoài ra còn có submit, invokeAll, invokeAny...
+}
+~~~
 
-Ở mức giao diện, có thể hình dung:
+Đoạn trên minh họa các phương thức chính, không phải toàn bộ khai báo interface.
 
-```text
-Đang tiếp nhận tác vụ
-    |
-    +-- shutdown() ----> Ngừng tiếp nhận, xử lý công việc đã nhận
-    |                                  |
-    |                                  +-- hoàn tất --> Đã kết thúc
-    |
-    +-- shutdownNow() -> Bỏ công việc đang chờ, yêu cầu dừng việc đang chạy
-                                       |
-                                       +-- thực sự dừng hết --> Đã kết thúc
-```
+`ExecutorService` cung cấp hai nhóm trách nhiệm:
 
-Đây là mô hình khái niệm; không phải tên các trạng thái nội bộ của mọi lớp triển khai. Bộ thực thi đã ngừng tiếp nhận không có thao tác khởi động lại; muốn có vòng đời mới phải tạo đối tượng mới.
+1. **Thực thi công việc:** nhận `Runnable` hoặc `Callable`, quản lý hàng đợi và các worker.
+2. **Quản lý vòng đời:** ngừng nhận tác vụ mới, chờ tác vụ đã nhận, yêu cầu hủy và xác định khi nào pool đã kết thúc.
 
-| API | Ý nghĩa cần nhớ |
-| --- | --- |
-| `shutdown()` | Ngừng nhận mới, cho tác vụ đã nhận tiếp tục; không chờ |
-| `shutdownNow()` | Trả danh sách việc chưa chạy, cố dừng việc đang chạy; không chờ |
-| `isShutdown()` | Đã bắt đầu quá trình dừng |
-| `isTerminated()` | Đã dừng và không còn việc đang chạy/chờ |
-| `awaitTermination(timeout, unit)` | Chờ sau yêu cầu dừng; trả `false` nếu hết thời gian |
+Luồng xử lý thường có dạng:
 
-Không gọi `awaitTermination` thay cho `shutdown`: phương thức chờ không khởi động việc dừng. Cũng không hiểu `isShutdown() == true` thành “mọi việc đã xong”. [Tài liệu ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html)
+~~~text
+Tạo ExecutorService
+        |
+        v
+Gửi Runnable / Callable
+        |
+        v
+Tác vụ được xếp hàng hoặc chạy
+        |
+        v
+Nhận kết quả / xử lý lỗi qua Future
+        |
+        v
+shutdown() - ngừng nhận việc mới
+        |
+        v
+awaitTermination() - chờ tác vụ hoàn tất
+        |
+        +---- hết thời gian ----> shutdownNow()
+        |                              |
+        v                              v
+isTerminated()                  yêu cầu interrupt
+~~~
 
-Bộ thực thi tạo bằng các factory chuẩn thường từ chối tác vụ sau khi dừng bằng `RejectedExecutionException`. Với `ThreadPoolExecutor` tự cấu hình, hành vi còn phụ thuộc chính sách từ chối; ví dụ chính sách bỏ qua có thể không ném ngoại lệ. Không dựa vào `isShutdown()` rồi mới gửi để tránh lỗi: một luồng khác có thể dừng bộ thực thi ngay giữa hai thao tác. Mã gửi vẫn phải có chính sách xử lý từ chối.
+**Nguyên tắc sở hữu:** thành phần tạo và sở hữu `ExecutorService` thường chịu trách nhiệm đóng nó. Một phương thức chỉ mượn executor do thành phần khác quản lý không nên tự ý gọi `shutdown()` trên executor đó.
 
-## 4. Thí nghiệm: đã shutdown nhưng chưa terminated
+## 3. Tạo ExecutorService bằng các factory phổ biến
 
-Tệp **LifecycleDemo.java**:
+Java 5 cung cấp lớp tiện ích `Executors` để tạo một số cấu hình thường gặp:
 
-```java
-import java.util.concurrent.CountDownLatch;
+~~~java
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+ExecutorService fixed = Executors.newFixedThreadPool(4);
+ExecutorService single = Executors.newSingleThreadExecutor();
+ExecutorService cached = Executors.newCachedThreadPool();
+~~~
+
+| Factory | Đặc điểm | Phù hợp khi |
+|---|---|---|
+| `newFixedThreadPool(n)` | Duy trì tối đa `n` worker hoạt động; dùng hàng đợi dùng chung để giữ việc chờ | Có giới hạn số worker và tải công việc tương đối ổn định |
+| `newSingleThreadExecutor()` | Một worker xử lý lần lượt; tác vụ được thực hiện tuần tự | Cần một luồng xử lý tuần tự cho một thành phần |
+| `newCachedThreadPool()` | Tái sử dụng worker rảnh, có thể tạo thêm luồng khi nhu cầu tăng | Tác vụ ngắn, đến không đều và đã kiểm soát được mức tăng luồng |
+
+Các factory giúp bắt đầu nhanh, nhưng **không tự giải quyết mọi bài toán giới hạn tài nguyên**:
+
+- `newFixedThreadPool` và `newSingleThreadExecutor` dùng hàng đợi không giới hạn theo cấu hình mặc định. Nếu tốc độ gửi việc lâu dài cao hơn tốc độ xử lý, số tác vụ chờ và bộ nhớ có thể tăng liên tục.
+- `newCachedThreadPool` có thể tạo thêm rất nhiều worker khi nhiều tác vụ cùng đến. Nếu tải tăng đột biến hoặc tác vụ chặn lâu, số luồng có thể vượt mức tài nguyên mong muốn.
+- Tham số `n` của fixed pool là số worker tối đa của cấu hình đó, không phải số lượng tác vụ tối đa đang chờ.
+
+Với ví dụ nhỏ hoặc tải đã được kiểm soát, các factory vẫn tiện dụng. Với dịch vụ có tải biến động, cần chủ động chọn pool, hàng đợi, thread factory và chính sách từ chối.
+
+## 4. Gửi tác vụ bằng execute và submit
+
+### execute: gửi Runnable, không nhận Future
+
+~~~java
+ExecutorService executor = Executors.newFixedThreadPool(2);
+
+executor.execute(new Runnable() {
+    public void run() {
+        System.out.println("Đang xử lý nền");
+    }
+});
+~~~
+
+`execute(Runnable)` trả về `void`. Caller không nhận được `Future` để chờ kết quả hoặc hủy riêng tác vụ bằng handle đó.
+
+### submit: gửi tác vụ và nhận Future
+
+~~~java
+import java.util.concurrent.Callable;
+import java.util.concurrent.Future;
+
+Future<String> future = executor.submit(new Callable<String>() {
+    public String call() {
+        return "Hoàn tất";
+    }
+});
+~~~
+
+`submit` có các dạng phổ biến:
+
+- `submit(Runnable)`: trả về `Future<?>`; khi gọi `get()` thành công, kết quả thường là `null`.
+- `submit(Runnable, result)`: trả về `Future<T>` với giá trị kết quả được cung cấp khi tác vụ hoàn tất.
+- `submit(Callable<T>)`: trả về `Future<T>` mang kết quả do `call()` trả về.
+
+`Callable<T>` khác `Runnable` ở chỗ `call()` trả về giá trị và có thể khai báo ném checked exception:
+
+~~~java
+Callable<Integer> calculate = new Callable<Integer>() {
+    public Integer call() throws Exception {
+        return Integer.valueOf(20 + 22);
+    }
+};
+~~~
+
+### So sánh nhanh
+
+| Tiêu chí | execute | submit |
+|---|---|---|
+| Đầu vào | `Runnable` | `Runnable` hoặc `Callable<T>` |
+| Giá trị trả về | `void` | `Future` |
+| Lấy kết quả tác vụ | Không qua lời gọi execute | `Future.get()` |
+| Hủy riêng tác vụ qua handle trả về | Không | Có thể gọi `Future.cancel(...)` |
+| Nhận exception qua Future | Không | Có; `get()` ném `ExecutionException` nếu tác vụ thất bại |
+
+Khi dùng `execute`, exception không được đóng gói trong một `Future` trả về cho caller; cách quan sát lỗi phụ thuộc executor và cơ chế xử lý exception của worker. Với `submit`, lỗi trong tác vụ được giữ trong kết quả tương lai và được ném ra dưới dạng `ExecutionException` khi gọi `get()`.
+
+Không chọn `execute` hay `submit` chỉ vì một cách viết ngắn hơn. Hãy dựa vào việc caller có cần handle kết quả, trạng thái hoặc khả năng hủy tác vụ hay không.
+
+## 5. Future: theo dõi kết quả của tác vụ bất đồng bộ
+
+`Future<V>` đại diện cho kết quả sẽ có trong tương lai. Nó không nhất thiết chứa kết quả ngay khi được trả về từ `submit`.
+
+Các phương thức thường dùng:
+
+| Phương thức | Ý nghĩa |
+|---|---|
+| `get()` | Chờ hoàn tất rồi lấy kết quả |
+| `get(timeout, unit)` | Chờ tối đa thời gian chỉ định |
+| `cancel(mayInterruptIfRunning)` | Yêu cầu hủy tác vụ |
+| `isCancelled()` | Kiểm tra đã bị hủy chưa |
+| `isDone()` | Kiểm tra tác vụ đã hoàn tất, thất bại hoặc bị hủy chưa |
+
+Ví dụ:
+
+~~~java
+Future<Integer> future = executor.submit(new Callable<Integer>() {
+    public Integer call() {
+        return Integer.valueOf(6 * 7);
+    }
+});
+
+try {
+    Integer answer = future.get();
+    System.out.println(answer); // 42
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+} catch (ExecutionException e) {
+    Throwable cause = e.getCause();
+    System.err.println("Tác vụ thất bại: " + cause);
+}
+~~~
+
+`get()` là thao tác có thể chặn. Nếu tác vụ chưa hoàn thành, luồng gọi sẽ đợi. Vì vậy không gọi `get()` ngay sau mỗi lần `submit` nếu mục tiêu là để nhiều tác vụ chạy song song; làm như vậy có thể biến chuỗi xử lý thành tuần tự.
+
+### Các ngoại lệ cần phân biệt
+
+- `InterruptedException`: luồng đang chờ bị interrupt. Hãy xử lý hoặc truyền tiếp; nếu bắt mà không thể truyền, thường cần khôi phục trạng thái interrupt bằng `Thread.currentThread().interrupt()`.
+- `ExecutionException`: tác vụ đã kết thúc do lỗi; nguyên nhân gốc thường lấy từ `getCause()`.
+- `CancellationException`: tác vụ đã bị hủy trước hoặc trong khi chờ lấy kết quả.
+- `TimeoutException`: lời gọi `get(timeout, unit)` đã hết thời gian chờ mà tác vụ chưa có kết quả.
+
+Ví dụ chờ có thời hạn:
+
+~~~java
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+try {
+    String value = future.get(2, TimeUnit.SECONDS);
+    System.out.println(value);
+} catch (TimeoutException e) {
+    future.cancel(true);
+    System.out.println("Quá thời hạn chờ");
+} catch (InterruptedException e) {
+    future.cancel(true);
+    Thread.currentThread().interrupt();
+} catch (ExecutionException e) {
+    System.err.println("Tác vụ lỗi: " + e.getCause());
+}
+~~~
+
+**Hết thời gian chờ không tự động hủy tác vụ.** Nếu nghiệp vụ yêu cầu dừng công việc sau timeout, caller phải chủ động gọi `cancel(true)` hoặc áp dụng chính sách hủy thích hợp.
+
+## 6. invokeAll và invokeAny cho nhóm tác vụ
+
+`ExecutorService` còn có phương thức gửi một nhóm `Callable`:
+
+- `invokeAll(tasks)` chờ cho tất cả tác vụ trong collection hoàn tất và trả danh sách `Future` tương ứng.
+- `invokeAll(tasks, timeout, unit)` chờ tối đa thời gian quy định; những tác vụ chưa hoàn tất khi hết thời gian sẽ bị hủy theo hợp đồng API.
+- `invokeAny(tasks)` trả kết quả của một tác vụ hoàn tất thành công; các tác vụ còn lại được hủy sau khi có kết quả thành công.
+- `invokeAny(tasks, timeout, unit)` bổ sung giới hạn thời gian chờ.
+
+Ví dụ `invokeAll`:
+
+~~~java
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+
+static void runBatch(ExecutorService executor) throws InterruptedException {
+    List<Callable<Integer>> jobs = new ArrayList<Callable<Integer>>();
+
+    jobs.add(new Callable<Integer>() {
+        public Integer call() {
+            return Integer.valueOf(10);
+        }
+    });
+    jobs.add(new Callable<Integer>() {
+        public Integer call() {
+            return Integer.valueOf(20);
+        }
+    });
+
+    List<Future<Integer>> results = executor.invokeAll(jobs);
+
+    for (Future<Integer> result : results) {
+        try {
+            System.out.println(result.get());
+        } catch (ExecutionException e) {
+            System.err.println(e.getCause());
+        }
+    }
+}
+~~~
+
+`invokeAll` là thao tác chờ đồng bộ ở phía caller: phương thức chỉ trả về khi tất cả tác vụ hoàn tất hoặc timeout/interrupt theo overload được dùng. Caller vẫn cần đọc từng `Future` để nhận kết quả và xử lý lỗi.
+
+Ví dụ `invokeAny`:
+
+Lời gọi này có thể ném `InterruptedException` và `ExecutionException`, nên đặt trong phương thức khai báo hai ngoại lệ hoặc xử lý chúng tại chỗ:
+
+~~~java
+static Integer runFirstSuccessful(
+        ExecutorService executor,
+        List<Callable<Integer>> jobs)
+        throws InterruptedException, ExecutionException {
+    return executor.invokeAny(jobs);
+}
+~~~
+
+`invokeAny` phù hợp khi nhiều tác vụ có thể tạo ra cùng loại kết quả và chỉ cần một kết quả thành công. Nó không có nghĩa “lấy tác vụ được submit đầu tiên”; kết quả phụ thuộc tác vụ nào hoàn tất thành công trước.
+
+Không dùng `invokeAny` nếu cần thu thập mọi kết quả hoặc phải xử lý mọi lỗi riêng lẻ. Hãy chọn API theo hợp đồng nghiệp vụ.
+
+## 7. shutdown: ngừng nhận việc mới một cách có trật tự
+
+Khi thành phần sở hữu không cần gửi thêm tác vụ, gọi:
+
+~~~java
+executor.shutdown();
+~~~
+
+`shutdown()` là yêu cầu **orderly shutdown**:
+
+1. Executor ngừng chấp nhận tác vụ mới.
+2. Các tác vụ đã được gửi trước đó vẫn được thực thi.
+3. Lời gọi không chờ toàn bộ tác vụ hoàn tất.
+4. Executor chỉ chuyển sang terminated sau khi mọi tác vụ đã hoàn tất.
+
+Sau `shutdown()`, việc gửi tác vụ mới thường bị từ chối bằng `RejectedExecutionException`.
+
+Ví dụ:
+
+~~~java
+ExecutorService executor = Executors.newFixedThreadPool(2);
+
+executor.submit(new Runnable() {
+    public void run() {
+        System.out.println("Công việc đã nhận");
+    }
+});
+
+executor.shutdown();
+
+System.out.println(executor.isShutdown()); // true
+~~~
+
+`isShutdown()` chỉ cho biết yêu cầu shutdown đã được gọi (hoặc executor đã được yêu cầu dừng ngay). Nó **không** có nghĩa tất cả worker đã dừng.
+
+Dùng `shutdown()` khi cần hoàn tất những công việc đã nhận, chẳng hạn khi ứng dụng đóng một thành phần xử lý batch sau khi đã ngừng tiếp nhận request mới.
+
+## 8. awaitTermination: chờ bộ thực thi kết thúc
+
+`awaitTermination(timeout, unit)` chờ executor kết thúc sau khi đã có yêu cầu shutdown:
+
+~~~java
+executor.shutdown();
+
+try {
+    boolean finished =
+        executor.awaitTermination(30, TimeUnit.SECONDS);
+
+    if (finished) {
+        System.out.println("Tất cả tác vụ đã kết thúc");
+    } else {
+        System.out.println("Hết thời gian chờ");
+    }
+} catch (InterruptedException e) {
+    executor.shutdownNow();
+    Thread.currentThread().interrupt();
+}
+~~~
+
+Ý nghĩa kết quả:
+
+- Trả `true`: executor đã terminated trong thời gian chờ.
+- Trả `false`: hết thời gian chờ mà executor chưa terminated.
+- Ném `InterruptedException`: luồng đang chờ bị interrupt.
+
+`awaitTermination` **không tự gọi shutdown**. Nếu chưa yêu cầu dừng, không nên trông chờ phương thức này tự đóng pool. Một mẫu phổ biến là gọi `shutdown()` trước rồi mới `awaitTermination()`.
+
+### Phân biệt ba trạng thái
+
+| Phương thức | Ý nghĩa |
+|---|---|
+| `isShutdown()` | Đã nhận yêu cầu shutdown hoặc shutdownNow |
+| `isTerminated()` | Đã shutdown và mọi tác vụ đã kết thúc |
+| `awaitTermination(...)` | Chờ cho đến khi terminated, timeout hoặc bị interrupt |
+
+Một executor có thể `isShutdown() == true` trong khi `isTerminated() == false`, vì tác vụ đã nhận vẫn đang chạy hoặc còn chờ trong hàng đợi.
+
+## 9. shutdownNow: yêu cầu dừng sớm
+
+Khi cần dừng nhanh hơn, có thể gọi:
+
+~~~java
+List<Runnable> notStarted = executor.shutdownNow();
+~~~
+
+`shutdownNow()` cố gắng:
+
+1. Ngừng nhận tác vụ mới.
+2. Yêu cầu interrupt các worker đang chạy.
+3. Lấy ra và trả về danh sách tác vụ chưa bắt đầu thực thi.
+
+Tuy nhiên, đây là **nỗ lực dừng**, không phải lệnh cưỡng bức kết thúc mọi luồng. Tác vụ có thể bỏ qua interrupt, không kiểm tra trạng thái interrupt hoặc đang ở một thao tác không phản hồi interruption. Trong trường hợp đó executor có thể không kết thúc ngay.
+
+### shutdown và shutdownNow khác nhau
+
+| Tiêu chí | shutdown | shutdownNow |
+|---|---|---|
+| Nhận tác vụ mới | Ngừng | Ngừng |
+| Tác vụ đã gửi và đang chạy | Cho tiếp tục hoàn tất | Yêu cầu interrupt |
+| Tác vụ đang chờ | Tiếp tục được thực thi | Được lấy khỏi hàng đợi và trả về |
+| Chờ hoàn tất | Không chờ | Không chờ |
+| Bảo đảm mọi tác vụ lập tức dừng | Không | Không |
+
+`shutdownNow()` trả về `List<Runnable>` của các tác vụ chưa bắt đầu. Với tác vụ gửi bằng `submit`, phần tử trong hàng đợi có thể là wrapper như `FutureTask`, không nhất thiết là chính đối tượng `Runnable` ban đầu mà ứng dụng đã truyền vào.
+
+Không nên dùng `shutdownNow()` như cơ chế dừng bình thường cho mọi lần đóng pool. Hãy ưu tiên shutdown có trật tự, rồi chỉ dùng shutdownNow khi hết thời gian chờ hoặc chính sách ứng dụng yêu cầu dừng khẩn cấp.
+
+## 10. Interruption: tác vụ cần hợp tác để dừng
+
+Executor thường yêu cầu dừng worker bằng interrupt. Tác vụ phải có cách phản hồi tín hiệu đó.
+
+Với tác vụ đang chờ một thao tác có thể ném `InterruptedException`:
+
+~~~java
+Runnable task = new Runnable() {
+    public void run() {
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
+                doOneUnitOfWork();
+                Thread.sleep(100);
+            }
+        } catch (InterruptedException e) {
+            // Sleep đã nhận interrupt và xóa trạng thái interrupt.
+            Thread.currentThread().interrupt();
+            // Dọn dẹp tài nguyên cần thiết rồi kết thúc.
+        }
+    }
+};
+~~~
+
+Nếu không có thao tác blocking, tác vụ có thể kiểm tra định kỳ:
+
+~~~java
+while (!Thread.currentThread().isInterrupted()) {
+    doOneUnitOfWork();
+}
+~~~
+
+Tác vụ nên chia công việc thành các bước có thể kết thúc, kiểm tra tín hiệu dừng ở ranh giới hợp lý và giải phóng tài nguyên trong `finally`.
+
+### Không nuốt InterruptedException
+
+Đoạn sau là lỗi thiết kế:
+
+~~~java
+try {
+    Thread.sleep(1000);
+} catch (InterruptedException e) {
+    // Bỏ qua hoàn toàn.
+}
+~~~
+
+Khi bắt `InterruptedException`, trạng thái interrupt thường đã được xóa. Nếu không thể truyền ngoại lệ ra ngoài, hãy khôi phục tín hiệu:
+
+~~~java
+try {
+    Thread.sleep(1000);
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+    return;
+}
+~~~
+
+Trong một số API cấp cao, có thể xử lý cleanup rồi trả về; điều quan trọng là không âm thầm bỏ mất tín hiệu dừng. Nếu phương thức có thể khai báo `throws InterruptedException`, truyền ngoại lệ lên tầng gọi thường là lựa chọn rõ ràng.
+
+### Future.cancel(true) cũng chỉ là yêu cầu interrupt
+
+`future.cancel(true)` yêu cầu hủy và cho phép interrupt nếu tác vụ đang chạy. Nó không thể bảo đảm dừng một tác vụ không hợp tác. Với `cancel(false)`, không yêu cầu interrupt luồng đang chạy; tác vụ có thể vẫn tiếp tục cho đến khi tự kết thúc.
+
+Sau khi hủy, `Future.get()` có thể ném `CancellationException`. Không giả định `cancel(true)` đồng nghĩa mọi side effect của tác vụ đã được rollback.
+
+## 11. Mẫu đóng ExecutorService an toàn
+
+Một helper phổ biến là yêu cầu shutdown bình thường, chờ trong một khoảng thời gian, sau đó mới yêu cầu shutdownNow:
+
+~~~java
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
+
+public final class ExecutorShutdown {
+
+    private ExecutorShutdown() {
+    }
+
+    public static void shutdownAndAwaitTermination(
+            ExecutorService pool) {
+
+        pool.shutdown();
+
+        try {
+            if (!pool.awaitTermination(60, TimeUnit.SECONDS)) {
+                pool.shutdownNow();
+
+                if (!pool.awaitTermination(60, TimeUnit.SECONDS)) {
+                    System.err.println("Executor chưa kết thúc");
+                }
+            }
+        } catch (InterruptedException e) {
+            pool.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+}
+~~~
+
+Mẫu này có các bước:
+
+1. `shutdown()` để ngừng nhận việc mới và cho tác vụ đã nhận cơ hội hoàn tất.
+2. `awaitTermination` chờ trong thời hạn đầu tiên.
+3. Nếu chưa xong, `shutdownNow()` yêu cầu interrupt và loại tác vụ đang chờ.
+4. Chờ thêm một lần để xác định executor đã kết thúc chưa.
+5. Nếu luồng quản lý bị interrupt, yêu cầu dừng ngay và khôi phục trạng thái interrupt.
+
+Nếu sau lần chờ thứ hai vẫn chưa kết thúc, ứng dụng cần ghi nhận tình trạng đó và quyết định cách xử lý tiếp. Không nên tuyên bố pool đã dừng khi `awaitTermination` trả `false`.
+
+### Dùng helper trong finally
+
+~~~java
+ExecutorService executor = Executors.newFixedThreadPool(3);
+
+try {
+    executor.submit(new Runnable() {
+        public void run() {
+            performWork();
+        }
+    });
+} finally {
+    ExecutorShutdown.shutdownAndAwaitTermination(executor);
+}
+~~~
+
+`finally` giúp đường thoát bình thường và đường thoát do exception đều đi qua bước đóng executor. Nếu executor do container hoặc một thành phần khác sở hữu, thành phần mượn nó không được tự đóng; helper phải được gọi ở nơi thực sự sở hữu vòng đời.
+
+## 12. Ví dụ hoàn chỉnh: submit, lấy kết quả và đóng pool
+
+Ví dụ sau có thể biên dịch với cú pháp Java 5. Nó gửi một `Callable`, nhận kết quả qua `Future` và đóng executor trong `finally`:
+
+~~~java
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
 
-public class LifecycleDemo {
-    public static void main(String[] args) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        CountDownLatch release = new CountDownLatch(1);
+public class ExecutorLifecycleDemo {
+
+    private static String buildReport() {
+        return "Báo cáo đã sẵn sàng";
+    }
+
+    public static void main(String[] args) {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
 
         try {
-            Future<Integer> result = pool.submit(() -> {
-                release.await();
-                return 42;
-            });
-
-            pool.shutdown();
-
-            System.out.println("shutdown=" + pool.isShutdown());
-            System.out.println("terminatedBeforeRelease=" + pool.isTerminated());
+            Future<String> report = executor.submit(
+                new Callable<String>() {
+                    public String call() {
+                        return buildReport();
+                    }
+                }
+            );
 
             try {
-                pool.submit(() -> 99);
-            } catch (RejectedExecutionException ex) {
-                System.out.println("newTask=rejected");
+                System.out.println(report.get());
+            } catch (InterruptedException e) {
+                report.cancel(true);
+                Thread.currentThread().interrupt();
+            } catch (ExecutionException e) {
+                System.err.println(
+                    "Không tạo được báo cáo: " + e.getCause()
+                );
             }
-
-            release.countDown();
-            System.out.println("result=" + result.get());
-
-            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Executor did not terminate");
-            }
-            System.out.println("terminatedAfterWait=" + pool.isTerminated());
         } finally {
-            release.countDown();
-            pool.shutdownNow();
+            ExecutorShutdown.shutdownAndAwaitTermination(executor);
         }
     }
 }
-```
+~~~
 
-Biên dịch và chạy trên JDK 17+:
+Trong ví dụ:
 
-```shell
-javac --release 17 LifecycleDemo.java
-java LifecycleDemo
-```
+- `submit` trả `Future<String>`.
+- `get` chờ kết quả và có thể báo interruption hoặc lỗi của tác vụ.
+- Khi luồng main bị interrupt trong lúc chờ, nó yêu cầu hủy tác vụ và khôi phục trạng thái interrupt.
+- Khối `finally` đóng executor dù luồng xử lý thành công hay gặp exception.
+- Helper dùng shutdown có trật tự trước và chỉ yêu cầu dừng ngay khi cần.
 
-Stdout khi thực thi hoàn tất bình thường:
+Nếu ứng dụng cần tiếp tục phục vụ request sau mỗi tác vụ, không tạo và đóng pool trong từng request. Hãy để thành phần có vòng đời dài hơn sở hữu pool và đóng nó khi thành phần đó dừng.
 
-```text
-shutdown=true
-terminatedBeforeRelease=false
-newTask=rejected
-result=42
-terminatedAfterWait=true
-```
+## 13. Cấu hình ThreadPoolExecutor khi cần kiểm soát tài nguyên
 
-`CountDownLatch` giữ tác vụ chưa thể hoàn thành trước dòng kiểm tra đầu tiên. Vì vậy, kết quả không phụ thuộc phỏng đoán rằng “ngủ một chút chắc luồng đã chạy”. Tác vụ được nhận trước `shutdown()` vẫn có thể trả `42`.
+`Executors` factory phù hợp cho nhu cầu phổ biến. Khi cần giới hạn hàng đợi, số worker và chính sách từ chối, có thể cấu hình `ThreadPoolExecutor` trực tiếp.
 
-Lệnh `get()` xác nhận tác vụ đó thành công. Lệnh `awaitTermination` tiếp theo xác nhận cả bộ thực thi kết thúc. Hai mốc này có ý nghĩa khác nhau.
-
-Khối `finally` mở chốt nếu luồng chính gặp lỗi, đồng thời yêu cầu dọn dẹp bộ thực thi. Mốc chờ 5 giây là ngưỡng của thí nghiệm; trong ứng dụng phải chọn theo thời gian xử lý và yêu cầu vận hành.
-
-## 5. ShutdownNow là yêu cầu hợp tác
-
-Chữ “Now” không có nghĩa Java cưỡng ép mọi lệnh đang chạy phải dừng ngay. Với bộ luồng thông thường, tác vụ đang chạy nhận tín hiệu ngắt (`interrupt`). Mã tác vụ cần kiểm tra tín hiệu hoặc thoát khi API chờ ném `InterruptedException`.
-
-Ví dụ sau chủ động tạo đúng hai tác vụ: một tác vụ đang chờ chốt, một tác vụ chắc chắn nằm trong hàng đợi. Nó dùng bộ thực thi một luồng nên tác vụ thứ hai không thể chạy khi tác vụ thứ nhất còn bị giữ.
-
-Tệp **ForceStopDemo.java**:
-
-```java
-import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-
-public class ForceStopDemo {
-    public static void main(String[] args) throws Exception {
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        CountDownLatch started = new CountDownLatch(1);
-        CountDownLatch neverReleased = new CountDownLatch(1);
-        AtomicBoolean interrupted = new AtomicBoolean(false);
-
-        try {
-            pool.submit(() -> {
-                started.countDown();
-                try {
-                    neverReleased.await();
-                } catch (InterruptedException ex) {
-                    interrupted.set(true);
-                    Thread.currentThread().interrupt();
-                }
-            });
-
-            if (!started.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Task did not start");
-            }
-
-            Future<Integer> queued = pool.submit(() -> 7);
-            List<Runnable> notStarted = pool.shutdownNow();
-
-            // Ma dieu phoi so huu Future cua cong viec bi bo khoi hang doi.
-            queued.cancel(false);
-
-            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Executor did not terminate");
-            }
-
-            System.out.println("notStarted=" + notStarted.size());
-            System.out.println("queuedCancelled=" + queued.isCancelled());
-            System.out.println("runningObservedInterrupt=" + interrupted.get());
-            System.out.println("terminated=" + pool.isTerminated());
-        } finally {
-            neverReleased.countDown();
-            pool.shutdownNow();
-        }
-    }
-}
-```
-
-Chạy:
-
-```shell
-javac --release 17 ForceStopDemo.java
-java ForceStopDemo
-```
-
-Stdout khi thực thi hoàn tất bình thường:
-
-```text
-notStarted=1
-queuedCancelled=true
-runningObservedInterrupt=true
-terminated=true
-```
-
-Bốn điểm cần đọc đúng:
-
-1. Tác vụ đang chạy thoát vì xử lý `InterruptedException`, không phải bị xóa khỏi CPU một cách cưỡng chế.
-2. Danh sách trả về chứa công việc chưa bắt đầu. Khi dùng `submit`, phần tử có thể là đối tượng bao tác vụ, không phải đối tượng nghiệp vụ ban đầu.
-3. `shutdownNow()` không bảo đảm tự chuyển mọi `Future` của việc bị lấy khỏi hàng đợi sang trạng thái hủy. Vì còn giữ `queued`, mã điều phối chủ động gọi `cancel(false)`; nếu bỏ bước này rồi gọi `get()` vô hạn, có thể chờ một công việc sẽ không bao giờ chạy.
-4. Không tự gửi lại danh sách công việc bị bỏ: cần xác định có cho phép chạy lại hay không và tác dụng phụ có thể lặp hay không.
-
-Đối với vòng lặp tính toán dài, có thể kiểm tra `Thread.currentThread().isInterrupted()` tại ranh giới từng đơn vị công việc. Với API chặn không đáp ứng ngắt, cần timeout hoặc cơ chế đóng tài nguyên riêng. Khôi phục cờ ngắt chỉ giữ tín hiệu; tác vụ vẫn phải thoát hoặc truyền lỗi đúng cách, không tiếp tục lặp vô hạn. [Tài liệu Thread.interrupt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#interrupt())
-
-## 6. Dừng theo hai giai đoạn có ngân sách chờ
-
-Một ứng dụng thường cần cho việc đang xử lý cơ hội hoàn thành, rồi mới yêu cầu hủy nếu vượt thời gian. Đoạn sau là **phương thức tiện ích**, đặt trong lớp của ứng dụng; không phải chương trình có `main` độc lập:
-
-```java
-import java.util.concurrent.ExecutorService;
+~~~java
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-static boolean stopOwnedExecutor(ExecutorService executor)
-        throws InterruptedException {
-    executor.shutdown();
+ThreadPoolExecutor pool = new ThreadPoolExecutor(
+    2,                          // corePoolSize
+    4,                          // maximumPoolSize
+    60L,                        // keepAliveTime
+    TimeUnit.SECONDS,
+    new ArrayBlockingQueue<Runnable>(100)
+);
+~~~
 
-    try {
-        if (executor.awaitTermination(10, TimeUnit.SECONDS)) {
-            return true;
-        }
+Các tham số chính:
 
-        executor.shutdownNow();
-        return executor.awaitTermination(5, TimeUnit.SECONDS);
-    } catch (InterruptedException ex) {
-        executor.shutdownNow();
-        throw ex;
+| Thành phần | Ý nghĩa |
+|---|---|
+| `corePoolSize` | Số worker lõi mà pool duy trì theo chính sách của executor |
+| `maximumPoolSize` | Giới hạn số worker tối đa |
+| `keepAliveTime` | Thời gian worker vượt quá core có thể rảnh trước khi bị loại |
+| `TimeUnit` | Đơn vị của keep-alive |
+| `BlockingQueue<Runnable>` | Hàng đợi giữ các tác vụ chờ |
+| `ThreadFactory` | Tạo thread mới cho pool |
+| `RejectedExecutionHandler` | Quyết định xử lý khi không thể nhận tác vụ mới |
+
+Với hàng đợi có giới hạn như `ArrayBlockingQueue<Runnable>(100)`, pool có khả năng tạo thêm worker vượt `corePoolSize` khi hàng đợi đầy, cho đến `maximumPoolSize`. Nếu hàng đợi đầy và đã đạt số worker tối đa, chính sách từ chối sẽ được áp dụng.
+
+### Hiểu thứ tự nhận việc của ThreadPoolExecutor
+
+Với cấu hình thông thường, quy trình khái quát là:
+
+1. Nếu số worker đang chạy nhỏ hơn `corePoolSize`, executor có thể tạo worker mới cho tác vụ.
+2. Nếu đã đạt core, executor thử đưa tác vụ vào hàng đợi.
+3. Nếu hàng đợi không nhận thêm được, executor thử tạo worker đến `maximumPoolSize`.
+4. Nếu không thể thêm worker, tác vụ bị từ chối theo `RejectedExecutionHandler`.
+
+Vì vậy, `maximumPoolSize` không phải lúc nào cũng được sử dụng ngay khi có tác vụ mới. Hàng đợi và thứ tự tiếp nhận quyết định thời điểm pool tăng worker.
+
+### Chọn hàng đợi có giới hạn
+
+Một hàng đợi có giới hạn giúp hệ thống có một điểm kiểm soát backlog. Khi tải vượt khả năng xử lý, ứng dụng phải có chính sách rõ ràng: từ chối, chạy ở caller, ghi nhận để retry hoặc điều tiết tốc độ gửi việc.
+
+Không chọn dung lượng queue tùy tiện. Queue quá lớn làm độ trễ tăng và giữ nhiều đối tượng trong bộ nhớ; queue quá nhỏ có thể gây từ chối thường xuyên. Hãy chọn dựa trên thời gian xử lý, tốc độ đến, giới hạn bộ nhớ và yêu cầu độ trễ.
+
+## 14. Chính sách từ chối tác vụ
+
+Khi pool đã shutdown hoặc không thể nhận thêm việc do giới hạn worker và hàng đợi, executor áp dụng `RejectedExecutionHandler`.
+
+Các chính sách chuẩn thường gặp:
+
+| Chính sách | Hành vi | Lưu ý |
+|---|---|---|
+| `AbortPolicy` | Ném `RejectedExecutionException` | Mặc định; caller có thể xử lý từ chối rõ ràng |
+| `CallerRunsPolicy` | Chạy tác vụ trong luồng gọi nếu executor chưa shutdown | Tạo backpressure tự nhiên nhưng làm chậm caller |
+| `DiscardPolicy` | Bỏ tác vụ bị từ chối | Chỉ phù hợp khi mất tác vụ là chấp nhận được |
+| `DiscardOldestPolicy` | Loại tác vụ đầu hàng đợi rồi thử gửi tác vụ mới | Có thể làm mất việc cũ; phải đánh giá kỹ |
+
+Ví dụ cấu hình caller-runs:
+
+~~~java
+ThreadPoolExecutor pool = new ThreadPoolExecutor(
+    2,
+    4,
+    30L,
+    TimeUnit.SECONDS,
+    new ArrayBlockingQueue<Runnable>(50),
+    new ThreadPoolExecutor.CallerRunsPolicy()
+);
+~~~
+
+`CallerRunsPolicy` có thể làm tốc độ producer giảm vì chính luồng gửi phải thực hiện tác vụ. Tuy nhiên, khi executor đã shutdown, handler này không chạy tác vụ trong caller; tác vụ bị bỏ theo hợp đồng của chính sách.
+
+Với công việc không được phép mất, tránh dùng `DiscardPolicy` hoặc `DiscardOldestPolicy` nếu không có cơ chế lưu nhận, báo lỗi và retry tương ứng. Chính sách từ chối là một phần của hợp đồng độ tin cậy, không chỉ là tham số tối ưu hiệu năng.
+
+## 15. ThreadFactory: đặt tên và kiểm soát worker
+
+Có thể cung cấp `ThreadFactory` để đặt tên luồng, thiết lập daemon hoặc gắn các thuộc tính cần thiết:
+
+~~~java
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
+
+final class NamedThreadFactory implements ThreadFactory {
+    private final AtomicInteger sequence = new AtomicInteger(1);
+    private final String prefix;
+
+    NamedThreadFactory(String prefix) {
+        this.prefix = prefix;
+    }
+
+    public Thread newThread(Runnable task) {
+        Thread thread = new Thread(
+            task,
+            prefix + "-" + sequence.getAndIncrement()
+        );
+        return thread;
     }
 }
-```
+~~~
 
-Đoạn này cho tối đa 10 giây chờ hoàn tất thông thường, rồi thêm tối đa 5 giây sau yêu cầu ngắt. Các mốc chờ không phải cam kết tác vụ đã dừng:
+Dùng trong pool:
 
-- Trả `true`: đã quan sát bộ thực thi kết thúc.
-- Trả `false`: hết lượt chờ thứ hai; phải báo tình trạng còn việc chạy và áp dụng chính sách vận hành.
-- Ném `InterruptedException`: luồng điều phối bị ngắt; đã yêu cầu dừng mạnh hơn nhưng không xác nhận kết thúc.
+~~~java
+ThreadPoolExecutor pool = new ThreadPoolExecutor(
+    2,
+    4,
+    30L,
+    TimeUnit.SECONDS,
+    new ArrayBlockingQueue<Runnable>(50),
+    new NamedThreadFactory("report-worker"),
+    new ThreadPoolExecutor.AbortPolicy()
+);
+~~~
 
-Phương thức truyền `InterruptedException` cho bên gọi nên không nuốt tín hiệu. Nếu tầng trên bắt lỗi và không truyền tiếp, tầng đó thường cần khôi phục cờ ngắt bằng `Thread.currentThread().interrupt()` rồi rời luồng xử lý phù hợp.
+Tên luồng có ích khi đọc thread dump, log và chẩn đoán tác vụ bị treo. Không nên tùy tiện đặt tất cả worker thành daemon chỉ để JVM thoát nhanh: daemon thread có thể bị kết thúc khi JVM kết thúc mà không hoàn tất công việc hoặc cleanup. Với tác vụ cần hoàn tất, hãy đóng executor đúng vòng đời.
 
-Đây là ngân sách cho **thời gian chờ**, không phải giới hạn cứng 15 giây cho mọi lớp triển khai và mọi tài nguyên bên ngoài. Một truy vấn mạng thiếu timeout hay tác vụ bỏ qua ngắt vẫn có thể sống lâu hơn. Nếu ứng dụng còn các `Future` của việc chưa chạy, nó cần chính sách hoàn tất/hủy chúng như thí nghiệm trước.
+## 16. Deadlock và starvation khi gửi tác vụ lồng nhau
 
-Không gọi phương thức chờ kết thúc này từ chính tác vụ đang chạy trên bộ thực thi đó. Tác vụ có thể chờ cả sự kết thúc của chính mình, gây kẹt hoặc chờ hết ngân sách vô ích.
+Một lỗi khó phát hiện là tác vụ đang chạy trong pool lại gửi một tác vụ khác vào cùng pool rồi chờ `Future.get()`.
 
-## 7. Vòng đời của Future khác vòng đời bộ thực thi
+Ví dụ với pool chỉ có một worker:
 
-| Thao tác | Phạm vi |
-| --- | --- |
-| `future.get(timeout, unit)` | Giới hạn thời gian bên gọi chờ kết quả |
-| `future.cancel(true)` | Cố hủy một tác vụ, có thể yêu cầu ngắt nếu đang chạy |
-| `executor.shutdown()` | Dừng tiếp nhận cho cả bộ thực thi |
-| `executor.awaitTermination(...)` | Chờ toàn bộ bộ thực thi kết thúc |
+~~~java
+ExecutorService executor = Executors.newSingleThreadExecutor();
 
-`TimeoutException` từ `get(timeout, unit)` không tự hủy tác vụ. Nếu nghiệp vụ yêu cầu hủy, cần gọi `cancel` và xử lý tác dụng phụ đã xảy ra.
+Future<Integer> outer = executor.submit(new Callable<Integer>() {
+    public Integer call() throws Exception {
+        Future<Integer> inner = executor.submit(new Callable<Integer>() {
+            public Integer call() {
+                return Integer.valueOf(42);
+            }
+        });
 
-`Future.isDone()` cũng đúng khi kết thúc bằng lỗi hoặc bị hủy; nó không đồng nghĩa thành công. Sau yêu cầu hủy, không coi trạng thái `Future` là bằng chứng rằng mã tác vụ không còn chạy: tác vụ có thể chưa đáp ứng ngắt. [Tài liệu Future](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html)
-
-Thí dụ tải báo cáo bị hủy sau khi đã ghi một phần tệp cần dọn tệp tạm. Hủy `Future` không tự hoàn tác phần dữ liệu đã ghi.
-
-Về khả năng nhìn thấy dữ liệu giữa các luồng, việc lấy kết quả qua `Future.get()` có quan hệ đồng bộ được API quy định. Tuy nhiên, hai tác vụ cùng sửa một `ArrayList` vẫn cần thiết kế an toàn riêng. Dùng `ExecutorService` không tự làm dữ liệu chia sẻ trở nên an toàn.
-
-## 8. Quyền sở hữu quyết định ai được đóng
-
-Một quy tắc thực dụng: **thành phần quản lý vòng đời tài nguyên phải chịu trách nhiệm đóng tài nguyên đó**.
-
-- Chương trình dòng lệnh tự tạo bộ thực thi cho một đợt công việc: đóng sau khi đợt công việc kết thúc.
-- Dịch vụ nhận bộ thực thi dùng chung từ bên ngoài: không tự đóng sau mỗi yêu cầu; bên cung cấp quản lý vòng đời.
-- Ứng dụng web quản lý bộ thực thi ở cấp ứng dụng: dừng tiếp nhận công việc theo vòng đời ứng dụng, rồi chờ/hủy theo chính sách.
-- Một tác vụ con được truyền `Executor` chỉ để gửi việc: không ép kiểu nhằm chiếm quyền đóng bộ thực thi.
-
-Tạo `newFixedThreadPool` trong mỗi lần gọi rồi quên đóng có thể làm tích tụ luồng. Với factory mặc định, luồng nền tảng là non-daemon và có thể khiến tiến trình chưa thoát dù `main` đã xong. Đổi sang daemon không thay thế chính sách hoàn tất công việc.
-
-`newFixedThreadPool(n)` giới hạn số luồng hoạt động nhưng dùng hàng đợi không giới hạn. Chỉ quản lý vòng đời chưa giải quyết quá tải: nếu tốc độ nhận liên tục cao hơn xử lý, hàng đợi có thể phình lớn. Hệ thống thực tế cần giới hạn tải, hàng đợi và chính sách từ chối phù hợp. [Tài liệu Executors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executors.html)
-
-## 9. Java 19+: đóng bằng try-with-resources
-
-Từ Java 19, `ExecutorService` triển khai `AutoCloseable`. Với JDK 21+, có thể viết tệp **ScopedExecutorDemo.java**:
-
-```java
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-
-public class ScopedExecutorDemo {
-    public static void main(String[] args) throws Exception {
-        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            Future<Integer> answer = pool.submit(() -> 6 * 7);
-            System.out.println("answer=" + answer.get());
-        }
-        System.out.println("scope=closed");
+        return inner.get();
     }
-}
-```
+});
+~~~
 
-Chạy trên JDK 21+:
+Worker duy nhất đang chạy `outer`. Nó gửi `inner` vào cùng executor rồi chờ `inner.get()`. Nhưng `inner` phải chờ worker rảnh mới được chạy, trong khi worker không rảnh vì đang chờ `inner`. Đây là starvation/deadlock do phụ thuộc tài nguyên trong cùng pool.
 
-```shell
-javac --release 21 ScopedExecutorDemo.java
-java ScopedExecutorDemo
-```
+Cách tránh:
 
-Stdout:
+- Không chờ đồng bộ một tác vụ khác cần cùng pool khi pool không đủ worker.
+- Chia các giai đoạn phụ thuộc thành pipeline không chặn, hoặc dùng executor riêng với giới hạn tài nguyên được tính toán rõ.
+- Nếu có thể, thực hiện công việc con trực tiếp trong tác vụ cha thay vì gửi lại rồi chờ.
+- Thiết kế giới hạn pool và queue dựa trên đồ thị phụ thuộc tác vụ, không chỉ dựa trên số CPU.
 
-```text
-answer=42
-scope=closed
-```
+Tăng số worker có thể che lỗi trong một số tải thử nghiệm, nhưng không phải lời giải tổng quát nếu chuỗi tác vụ lồng nhau không có giới hạn.
 
-`close()` thực hiện dừng có trật tự và chờ kết thúc, nên dòng `scope=closed` chỉ xuất hiện sau khi bộ thực thi kết thúc. Nó không có tham số timeout; tác vụ không kết thúc có thể giữ khối đóng rất lâu.
+## 17. Nguyên tắc thiết kế vòng đời
 
-Nếu luồng đang `close()` bị ngắt, phương thức yêu cầu dừng các tác vụ như `shutdownNow()`, tiếp tục chờ và khôi phục cờ ngắt trước khi trả về. Khi cần thời hạn riêng cho giai đoạn dừng, hãy thiết kế điều phối tường minh. Cú pháp trên không biên dịch khi nhắm `--release 17`. [Tài liệu ExecutorService.close](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html#close())
+### Một thành phần nên có một chủ sở hữu pool rõ ràng
 
-Không đặt bộ thực thi dùng chung do thành phần khác sở hữu vào khối `try-with-resources` của một yêu cầu đơn lẻ.
+Nếu một service tạo pool khi khởi tạo, service đó phải đóng pool khi dừng. Những phương thức xử lý request chỉ dùng pool để gửi việc, không tự shutdown sau mỗi request.
 
-## 10. Tự kiểm tra bằng một tình huống
+### Không tạo pool cho từng tác vụ nhỏ
 
-Ứng dụng nhận 100 công việc, sau đó người vận hành yêu cầu dừng. Có 4 việc đang chạy, các việc khác còn chờ.
+Tạo và hủy worker liên tục có overhead và làm việc kiểm soát tài nguyên khó hơn. Reuse executor có vòng đời phù hợp với thành phần sử dụng.
 
-Hãy tự xác định:
+### Luôn có giới hạn chờ khi đóng
 
-1. Nếu phải xử lý mọi công việc đã nhận, gọi API nào trước?
-2. Nếu chỉ chờ thêm 10 giây, hết hạn thì yêu cầu dừng bằng cách nào?
-3. Cần kiểm tra điều gì để kết luận toàn bộ bộ thực thi đã kết thúc?
-4. Công việc đã bị lấy khỏi hàng đợi được đánh dấu thất bại, hủy hay đưa sang nơi xử lý lại?
-5. Tác vụ ghi dữ liệu đã làm được một nửa có thể chạy lại an toàn không?
+`awaitTermination` với timeout giúp ứng dụng có thể chuyển từ graceful shutdown sang chính sách dừng khẩn cấp. Không chờ vô hạn nếu tiến trình cần có thời hạn dừng rõ ràng.
 
-Hướng trả lời: bắt đầu bằng `shutdown()`, chờ bằng `awaitTermination`, khi vượt ngân sách cân nhắc `shutdownNow()`, rồi tiếp tục xác nhận kết thúc. Phần việc chưa chạy và tác dụng phụ phải có chính sách riêng. Không báo “dừng thành công” chỉ vì một lệnh yêu cầu dừng đã trả về.
+### Ghi nhận tác vụ bị từ chối hoặc chưa bắt đầu
+
+Nếu tác vụ quan trọng, phải có cách quan sát `RejectedExecutionException`, kết quả hủy và danh sách trả về từ `shutdownNow`. Không xem việc gọi `shutdownNow` là đã xử lý xong mọi công việc còn trong hàng đợi.
+
+### Không dùng cơ chế dừng luồng cưỡng bức
+
+Thiết kế hiện hành dựa trên shutdown hợp tác, interruption, khóa và các abstraction trong `java.util.concurrent`. Không dùng cơ chế cưỡng bức kết thúc thread để thay cho vòng đời executor có kiểm soát.
+
+## 18. Bài tập tự kiểm tra
+
+### Bài 1 — Phân biệt shutdown và terminated
+
+Sau khi gọi `executor.shutdown()`, `executor.isShutdown()` trả `true` nhưng `executor.isTerminated()` trả `false`. Điều đó có mâu thuẫn không?
+
+**Đáp án:** Không. `shutdown()` chỉ ngừng nhận tác vụ mới; các tác vụ đã nhận có thể vẫn đang chạy hoặc chờ. Chỉ khi tất cả đã hoàn tất executor mới terminated.
+
+### Bài 2 — Future.get có làm tác vụ chạy không?
+
+Một chương trình gọi `Future<String> f = executor.submit(task);` rồi ngay lập tức gọi `f.get()`. Điều gì xảy ra?
+
+**Đáp án:** `get()` chờ kết quả nếu tác vụ chưa hoàn tất. Tác vụ vẫn do executor thực thi; caller bị chặn cho đến khi có kết quả, bị interrupt, bị hủy hoặc tác vụ thất bại. Gọi `get()` ngay sau từng lần submit có thể làm caller mất lợi ích xử lý song song.
+
+### Bài 3 — Timeout có tự hủy tác vụ?
+
+`future.get(1, TimeUnit.SECONDS)` ném `TimeoutException`. Tác vụ có chắc đã dừng không?
+
+**Đáp án:** Không. Timeout chỉ giới hạn thời gian chờ của lời gọi `get`. Nếu muốn yêu cầu hủy, caller phải gọi `future.cancel(true)` và tác vụ phải hợp tác với interruption.
+
+### Bài 4 — Tác vụ chưa bắt đầu khi shutdownNow
+
+`shutdownNow()` trả về một `List<Runnable>`. Có thể giả định mỗi phần tử chính là đối tượng `Runnable` ban đầu đã truyền vào `submit` không?
+
+**Đáp án:** Không. `submit` thường bọc tác vụ trong một đối tượng như `FutureTask`. Danh sách trả về chứa các tác vụ chờ chưa bắt đầu theo biểu diễn executor giữ trong queue; không đảm bảo chính là đối tượng ban đầu.
+
+### Bài 5 — Chọn factory
+
+Một service có bốn worker xử lý tác vụ ngắn, tải ổn định, không cần thứ tự tuần tự. Factory nào là lựa chọn khởi đầu hợp lý? Nếu backlog có thể tăng không giới hạn thì cần xem xét gì?
+
+**Đáp án:** `newFixedThreadPool(4)` là lựa chọn đơn giản để bắt đầu. Nhưng factory này dùng hàng đợi không giới hạn; nếu tốc độ gửi vượt tốc độ xử lý, cần cấu hình `ThreadPoolExecutor` với queue có giới hạn và chính sách từ chối phù hợp.
+
+### Bài 6 — Khôi phục interruption
+
+Một phương thức `Runnable.run()` gọi `Thread.sleep(1000)` và bắt `InterruptedException`. Nếu không truyền ngoại lệ ra ngoài, nên làm gì khi nhận interrupt?
+
+**Đáp án:** Dọn dẹp cần thiết, khôi phục trạng thái bằng `Thread.currentThread().interrupt()` nếu không tiếp tục xử lý interrupt, rồi kết thúc hoặc trả quyền điều khiển cho tầng có trách nhiệm. Không nuốt tín hiệu.
+
+### Bài 7 — Deadlock trong pool một worker
+
+Một tác vụ chạy trong `newSingleThreadExecutor()` gửi tác vụ con vào cùng executor rồi gọi `get()` trên Future của tác vụ con. Vì sao có thể treo mãi?
+
+**Đáp án:** Worker duy nhất đang bị tác vụ cha chiếm giữ và chờ kết quả; tác vụ con nằm trong queue nhưng không có worker rảnh để chạy. Tránh chờ tác vụ phụ thuộc vào cùng tài nguyên pool.
+
+## 19. Ghi nhớ khi áp dụng trong Java hiện đại
+
+`ExecutorService` tách việc **gửi công việc** khỏi việc **quản lý luồng**, đồng thời cung cấp `Future` để theo dõi kết quả và các API để quản lý vòng đời. `shutdown()` ngừng nhận việc mới nhưng cho tác vụ đã nhận cơ hội hoàn tất; `awaitTermination()` chờ có giới hạn; `shutdownNow()` yêu cầu interrupt và trả về tác vụ chưa bắt đầu nhưng không bảo đảm cưỡng bức kết thúc mọi worker.
+
+Hãy xác định rõ ai sở hữu executor, luôn đóng pool ở đúng ranh giới vòng đời, xử lý `InterruptedException` có trách nhiệm và đặt giới hạn backlog khi tải có thể tăng. Dùng `ThreadPoolExecutor` cùng queue và rejection policy khi cần kiểm soát tài nguyên; dùng `Future` để nhận kết quả/lỗi và tránh chờ lồng nhau gây starvation. Đây là các nguyên tắc của Executor Framework từ Java 5 vẫn còn nguyên giá trị trong Java hiện đại.

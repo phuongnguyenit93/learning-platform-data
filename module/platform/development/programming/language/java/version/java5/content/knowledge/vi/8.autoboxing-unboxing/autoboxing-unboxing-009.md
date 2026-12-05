@@ -1,310 +1,356 @@
 # Chuyển đổi kiểu trong biểu thức điều kiện ba ngôi
 
-## 1. Chỉ một nhánh chạy, nhưng cả hai nhánh tham gia xác định kiểu
+## 1. Vì sao chủ đề này quan trọng?
 
-Toán tử điều kiện `?:` chọn một trong hai biểu thức theo điều kiện:
+Toán tử điều kiện ba ngôi `? :` giúp lựa chọn một trong hai giá trị dựa trên điều kiện `boolean`. Tuy nhiên, trong Java, kết quả của biểu thức **không đơn giản có kiểu của nhánh được chọn lúc chạy**. Trình biên dịch phải xác định kiểu của **toàn bộ biểu thức** từ cả hai nhánh trước khi biết nhánh nào được thực thi. Quá trình đó có thể kéo theo:
 
-```java
-boolean preferred = true;
-int selected = preferred ? 10 : 20;
-```
+- **Boxing**: chuyển từ kiểu nguyên thủy sang lớp bao, ví dụ `int` → `Integer`.
+- **Unboxing**: chuyển từ lớp bao sang kiểu nguyên thủy, ví dụ `Integer` → `int`.
+- **Numeric promotion**: chuyển số về kiểu chung, ví dụ `int` và `long` → `long`.
+- **Chuyển đổi theo kiểu đích**: trong một số biểu thức tham chiếu, kiểu của biến nhận hoặc tham số phương thức ảnh hưởng đến cách kiểm tra kiểu.
 
-Nếu điều kiện là `true`, nhánh sau `?` được đánh giá; nếu là `false`, nhánh sau `:` được đánh giá. **Không phải cả hai nhánh đều chạy.**
+Các quy tắc boxing/unboxing xuất hiện từ Java 5 vẫn được sử dụng trong Java hiện đại, đặc biệt khi làm việc với `Integer`, `Long`, `Boolean`, dữ liệu nullable, collections, API trả về wrapper và code có nhiều nhánh điều kiện. Hiểu quy tắc này giúp tránh `NullPointerException` (NPE), kiểu kết quả bất ngờ và lỗi biên dịch.
 
-Tuy nhiên, trình biên dịch cần xác định kiểu của **toàn bộ biểu thức** từ các kiểu nhánh và ngữ cảnh áp dụng. Giá trị của nhánh được chọn có thể phải unbox, nâng kiểu số hoặc box lại theo kiểu ấy trước khi được gán cho biến đích.
+**Sau bài này, bạn cần làm được:** xác định kiểu của một biểu thức `condition ? a : b`, dự đoán chỗ boxing/unboxing xảy ra, giải thích vì sao nhánh chứa `null` có thể làm chương trình lỗi, và viết lựa chọn giá trị an toàn khi có dữ liệu tùy chọn.
 
-Vì vậy, không nên đọc `flag ? left : right` thành “lấy nguyên đối tượng ở một bên, luôn giữ nguyên kiểu của bên đó”. Điều này chỉ đúng trong những ngữ cảnh tham chiếu phù hợp, không đúng với mọi biểu thức số hoặc boolean.
-
-Bài này dùng quy tắc hiện hành của Java và các ví dụ chạy được với Java 17 trở lên.
-
-## 2. Điều kiện ở đầu có thể cần unboxing
-
-Toán hạng trước `?` phải có kiểu `boolean` hoặc `Boolean` phù hợp. Nếu là `Boolean`, nó được unbox để quyết định nhánh:
+## 2. Cú pháp, thứ tự thực thi và bước xác định kiểu
 
 ```java
-Boolean chooseLeft = null;
-// int result = chooseLeft ? 1 : 2; // Gây NullPointerException khi chạy.
+ResultType result = condition ? valueWhenTrue : valueWhenFalse;
 ```
 
-Lỗi phát sinh khi đánh giá điều kiện, trước khi chọn nhánh. Hai nhánh đều là số hợp lệ cũng không giúp một điều kiện `null` trở thành `false`.
+1. `condition` phải có kiểu `boolean` hoặc `Boolean`. Nếu là `Boolean`, Java unbox để kiểm tra điều kiện; `condition == null` sẽ gây NPE.
+2. Trình biên dịch dùng **kiểu của cả `valueWhenTrue` và `valueWhenFalse`** để xác định kiểu biểu thức `?:` theo các quy tắc ở phần sau.
+3. Lúc chạy, Java **chỉ đánh giá nhánh được chọn**, sau đó chuyển giá trị nhánh này về kiểu đã xác định nếu cần. Nhánh còn lại không chạy.
+4. Nếu giá trị được gán vào biến hoặc truyền cho phương thức, có thể xảy ra **một chuyển đổi bổ sung** theo kiểu đích.
 
-Nếu nghiệp vụ chủ động coi “chưa có giá trị” là không chọn nhánh trái, có thể viết `Boolean.TRUE.equals(chooseLeft) ? 1 : 2`. Nếu `null` là dữ liệu sai, nên từ chối rõ ràng thay vì âm thầm gộp nó với `false`.
+```java
+boolean chooseFirst = true;
+Integer missing = null;
 
-## 3. Phân loại theo hai nhánh kết quả
+int value = chooseFirst ? 42 : missing; // 42: nhánh missing không chạy
+// Nếu chooseFirst = false, việc unbox missing thành int gây NPE.
+```
 
-Java phân biệt ba nhóm biểu thức điều kiện:
+Hai nhánh được **phân tích kiểu ở thời điểm biên dịch**, nhưng chỉ một nhánh được **đánh giá giá trị ở thời điểm chạy**. Không nên nhầm hai giai đoạn này.
 
-| Nhóm | Các nhánh minh họa | Điều cần xét |
+> Nguyên tắc quan trọng: **kiểu khai báo của biến nhận không tự làm cho biểu thức số học ba ngôi trở thành kiểu wrapper**. Ví dụ `Integer answer = flag ? boxed : 0;` vẫn có biểu thức ba ngôi kiểu `int`, rồi mới boxing để gán vào `Integer`.
+
+## 3. Ba nhóm biểu thức điều kiện
+
+Theo [Java Language Specification (JLS), mục 15.25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.25), có ba nhóm: **boolean conditional**, **numeric conditional** và **reference conditional**. Nhóm biểu thức được xác định trước, sau đó mới áp dụng quy tắc kiểu tương ứng.
+
+### 3.1. Hai nhánh đều là `boolean` hoặc `Boolean`
+
+Nếu **cả hai nhánh đều là `Boolean`**, biểu thức có kiểu `Boolean`. Các trường hợp boolean còn lại (ví dụ `boolean` kết hợp `Boolean`) có kiểu nguyên thủy `boolean`.
+
+```java
+boolean flag = true;
+Boolean uncertain = null;
+
+Boolean a = flag ? Boolean.TRUE : uncertain; // Kiểu biểu thức: Boolean
+boolean b = flag ? true : uncertain;         // Kiểu biểu thức: boolean
+```
+
+Trong ví dụ, `a` nhận `Boolean.TRUE`, `b` nhận `true`. Nếu `flag` là `false`, biểu thức tạo `b` sẽ cố unbox `uncertain` đang `null` và ném NPE. Với `a`, nhánh `uncertain` giữ nguyên tham chiếu `null` nếu được chọn, vì hai nhánh đều là `Boolean`; chỉ khi sau đó dùng `a` ở nơi cần `boolean` mới có nguy cơ NPE.
+
+Đặc biệt, điều kiện cũng có thể là wrapper:
+
+```java
+Boolean enabled = null;
+// int port = enabled ? 8080 : 9090; // NPE: unbox ngay tại điều kiện
+
+int port = Boolean.TRUE.equals(enabled) ? 8080 : 9090; // 9090, an toàn với null
+```
+
+`Boolean.TRUE.equals(enabled)` chỉ trả về `true` khi `enabled` là `Boolean.TRUE`. Cách viết này phù hợp khi quy ước nghiệp vụ coi `null` như `false`; nếu `null` có ý nghĩa riêng, cần xử lý tường minh.
+
+### 3.2. Hai nhánh là biểu thức số: số nguyên thủy và wrapper số
+
+Khi hai nhánh đều là biểu thức số (bao gồm `Byte`, `Short`, `Character`, `Integer`, `Long`, `Float`, `Double`), toàn bộ `?:` là một **numeric conditional expression**. Kiểu kết quả được xác định theo quy tắc riêng, thường kéo theo unboxing và nâng kiểu số. Đây là nguồn gây bất ngờ phổ biến.
+
+Các quy tắc cần nhớ, theo thứ tự áp dụng:
+
+1. **Cùng kiểu:** kết quả giữ kiểu đó. `Integer`/`Integer` cho `Integer`; `long`/`long` cho `long`.
+2. **Nguyên thủy và wrapper tương ứng:** kết quả là **kiểu nguyên thủy**. `int`/`Integer` cho `int`, `long`/`Long` cho `long`.
+3. **`byte`/`Byte` kết hợp `short`/`Short`:** kết quả là `short`.
+4. **Ngoại lệ với hằng số `int`:** nếu một nhánh là `byte`, `short`, `char` (hoặc wrapper tương ứng), nhánh kia là **constant expression** kiểu `int` có giá trị nằm trong miền biểu diễn của kiểu nhỏ, kết quả có thể giữ kiểu nhỏ **nguyên thủy**. Nếu hằng không vừa, áp dụng nâng kiểu số thông thường.
+5. **Các trường hợp số còn lại:** dùng numeric promotion. Ví dụ `int` với `long` → `long`; `Integer` với `Double` → `double` sau unboxing.
+
+| Hai nhánh của `?:` | Kiểu của biểu thức `?:` | Điểm cần chú ý |
 | --- | --- | --- |
-| Boolean | `Boolean` với `boolean` | Có cần unbox về `boolean` không? |
-| Số | `Integer` với `int`, hoặc `Integer` với `Long` | Kiểu số chung, các quy tắc đặc biệt và chuyển đổi boxing/unboxing |
-| Tham chiếu | `String` với `Object`, hoặc một nhánh `null` phù hợp | Kiểu tham chiếu và ngữ cảnh đích có thể tham gia |
+| `int` và `Integer` | `int` | Nhánh `Integer` phải unbox nếu được chọn |
+| `Integer` và `Integer` | `Integer` | Có thể giữ giá trị `null` |
+| `boolean` và `Boolean` | `boolean` | Nhánh `Boolean` có thể gây NPE |
+| `Boolean` và `Boolean` | `Boolean` | Giữ tham chiếu, kể cả `null` |
+| `int` và `long` | `long` | Nhánh `int` được mở rộng thành `long` |
+| `Integer` và `Long` | `long` | Unbox cả hai kiểu theo đường số học |
+| `byte` và hằng `int` bằng `100` | `byte` | `100` nằm trong miền `byte` |
+| `byte` và hằng `int` bằng `200` | `int` | `200` nằm ngoài miền `byte` |
+| `Byte` và hằng `int` bằng `10` | `byte` | Có thể cần unbox `Byte` |
+| `byte` và `short` | `short` | Quy tắc riêng cho hai kiểu nhỏ |
 
-Đây là cách nhận biết các trường hợp trong bài, không phải một thuật toán thay thế toàn bộ đặc tả. Trong mã phức tạp, kiểu của lời gọi phương thức hoặc biểu thức lồng nhau cũng góp phần vào việc phân loại.
-
-Các biểu thức điều kiện số và boolean có kiểu được xác định theo quy tắc riêng, không dùng kiểu biến đích để tùy ý thay đổi phép tính bên trong. Biểu thức điều kiện tham chiếu có thể sử dụng ngữ cảnh đích trong phép gán hoặc lời gọi phương thức.
-
-## 4. Wrapper và primitive tương ứng dẫn tới primitive
-
-```java
-boolean chooseLeft = true;
-Integer left = 7;
-Integer result = chooseLeft ? left : 0;
-```
-
-Hai nhánh là `Integer` và `int`, nên biểu thức điều kiện số trong trường hợp này có kiểu `int`. Nếu nhánh trái được chọn, `left` phải được unbox. Khi gán kết quả cho `Integer result`, giá trị `int` lại được boxing.
-
-```text
-Integer left
-    ↓ unboxing nếu chọn nhánh trái
-int của biểu thức điều kiện
-    ↓ boxing khi gán
-Integer result
-```
-
-Kiểu `Integer` của biến nhận không loại bỏ bước unboxing ở giữa. Đây là nguồn lỗi khi nhánh wrapper có thể null:
+Ví dụ phân tích nâng kiểu:
 
 ```java
-Integer left = null;
-boolean chooseLeft = true;
-// Integer result = chooseLeft ? left : 0; // NullPointerException.
+boolean flag = true;
+Integer quantity = Integer.valueOf(12);
+Long total = Long.valueOf(30L);
+
+int x = flag ? quantity : 0;      // int: Integer → int khi flag = true
+long y = flag ? quantity : total; // long: unbox, rồi nâng int → long nếu cần
+double z = flag ? 1 : 2.5;        // double: nhánh 1 thành 1.0
 ```
 
-Nếu `chooseLeft` là `false`, nhánh `left` không được đánh giá nên không unbox tham chiếu null đó; kết quả số `0` có thể được boxing cho biến đích. Lỗi phụ thuộc nhánh thật sự được chọn, còn yêu cầu chuyển đổi của nhánh đã được xác định từ kiểu của biểu thức.
+Ở dòng `y`, việc khai báo biến là `long` phù hợp với kiểu biểu thức đã được xác định là `long`. Nếu thay `quantity` bằng `null` và chọn nhánh đó, NPE xảy ra khi unbox; gán kết quả vào `Long`, `Number` hoặc `Object` cũng không tránh được lỗi này.
 
-## 5. Hai nhánh cùng wrapper có thể giữ tham chiếu null
+**Ngoại lệ hằng số `int` và bẫy khác nhau giữa hằng, biến:**
 
 ```java
-Integer left = null;
-boolean chooseLeft = true;
-Integer result = chooseLeft ? left : Integer.valueOf(0);
+boolean flag = true;
+byte small = 7;
+int ordinary = 100;
+
+byte a = flag ? small : 100; // Hợp lệ: biểu thức có kiểu byte
+int b = flag ? small : ordinary; // Biểu thức có kiểu int, dù ordinary == 100
+
+// byte c = flag ? small : ordinary;
+// Lỗi biên dịch: biểu thức int không tự thu hẹp về byte.
+
+int d = flag ? small : 200; // int: 200 vượt miền byte
 ```
 
-Hai nhánh cùng có kiểu `Integer`, nên kiểu của biểu thức là `Integer`. Với điều kiện trên, kết quả giữ `null`; không có bước bắt buộc unbox nhánh trái chỉ để tạo kết quả biểu thức.
+`ordinary` là biến, không phải **hằng biểu thức** kiểu `int`; vì vậy không được áp dụng ngoại lệ dành cho constant expression. `final int constant = 100;` với bộ khởi tạo là biểu thức hằng thì có thể thỏa điều kiện này.
 
-Điều này không có nghĩa dữ liệu đã an toàn để tính toán. Nếu sau đó gán `int primitive = result`, unboxing lại xảy ra ở phép gán và gây lỗi nếu kết quả vẫn null.
+### 3.3. Có nhánh tham chiếu không thuộc hai nhóm trên
 
-Đối với boolean, quy tắc tương ứng là:
-
-- Hai nhánh cùng `Boolean` cho kết quả kiểu `Boolean`.
-- Các kết hợp boolean còn lại phù hợp trong nhóm này cho kiểu `boolean`, nên nhánh `Boolean` được chọn có thể phải unbox.
+Nếu không phải boolean conditional hoặc numeric conditional, đây là **reference conditional expression**. Những trường hợp thường gặp là `null`, `String`, đối tượng bất kỳ, hoặc một nhánh số kết hợp một nhánh không phải số.
 
 ```java
-Boolean optional = null;
-boolean chooseLeft = true;
-Boolean preserved = chooseLeft ? optional : Boolean.FALSE;
-// Boolean converted = chooseLeft ? optional : false; // NullPointerException.
+boolean flag = true;
+
+Integer nullable = flag ? null : 5;            // Có thể nhận null
+String label = flag ? "active" : null;          // Kiểu String
+Object mixed = flag ? Integer.valueOf(5) : "x"; // Giữ Integer hoặc String
 ```
 
-Dùng kiểu nhánh thống nhất chỉ là cách giữ đúng hợp đồng biểu thức mong muốn. Nó không thay thế việc xác định ý nghĩa của trạng thái thiếu dữ liệu.
+`nullable` ở ví dụ trên có thể nhận `null` mà không ném NPE vì nhánh `null` đi cùng nhánh `int` trong một biểu thức **tham chiếu** tương thích với kiểu đích `Integer` (có boxing khi cần), không hình thành cặp số `int`/`Integer` buộc unbox.
 
-## 6. Hai wrapper số khác nhau có thể làm đổi cả lớp kết quả
+Trong Java hiện đại, reference conditional expression có thể là **poly expression** khi nằm trong phép gán hoặc đối số lời gọi phương thức: hai nhánh được kiểm tra với **kiểu đích**. Ngoài các ngữ cảnh đó, nó là **standalone expression** và kiểu được suy ra từ các nhánh, qua quy tắc kiểu tham chiếu chung (`lub`, least upper bound) khi cần. Cơ chế target typing của reference conditional đã được cải thiện từ Java 8 và vẫn được áp dụng; không nên áp quy tắc này cho numeric conditional.
 
 ```java
-boolean chooseLeft = true;
-Integer small = 1;
-Long large = 2L;
-Number result = chooseLeft ? small : large;
+import java.util.Collections;
+import java.util.List;
+
+// Trong ngữ cảnh Java 8 trở lên:
+List<String> names = flag
+    ? Collections.emptyList()
+    : Collections.singletonList("Lan");
 ```
 
-Vì hai nhánh đều là biểu thức số, Java áp dụng quy tắc kiểu số cho toàn bộ biểu thức. `Integer` và `Long` được xem qua các giá trị `int` và `long`; kiểu số kết quả là `long`.
+Ở đây, kiểu đích `List<String>` giúp suy luận kiểu phần tử cho hai nhánh. Cần phân biệt kiến thức nền boxing/unboxing được đưa vào từ Java 5 với cơ chế suy luận kiểu tham chiếu đã phát triển ở những phiên bản Java sau.
 
-Khi chọn nhánh trái, giá trị `1` được unbox từ `Integer`, chuyển thành `long`, rồi boxing thành `Long` để gán cho `Number`. `result` vì thế giữ một đối tượng `Long`, không phải tham chiếu `Integer small` ban đầu.
+## 4. Những tình huống dễ gây `NullPointerException`
 
-Các trường hợp thường gặp:
-
-| Kiểu nhánh trái và phải | Kiểu của biểu thức số trong trường hợp này |
-| --- | --- |
-| `Integer`, `Integer` | `Integer` |
-| `Integer`, `int` | `int` |
-| `Integer`, `Long` | `long` |
-| `Integer`, `Double` | `double` |
-| `Float`, `Double` | `double` |
-
-Không suy ra rằng “chọn nhánh trái thì lúc nào cũng giữ lớp wrapper bên trái”. Một phép nâng kiểu số có thể thay đổi biểu diễn kết quả và trong một số tổ hợp có thể làm mất độ chính xác.
-
-## 7. Quy tắc số nhỏ và hằng số không chỉ là chọn kiểu lớn nhất
-
-Một số biểu thức số có quy tắc giữ kiểu nhỏ khi nhánh còn lại là hằng `int` biểu diễn được trong kiểu đó:
+### Tình huống A: Gán vào `Integer` vẫn bị unbox trước
 
 ```java
-boolean chooseLeft = true;
-byte small = 5;
-byte narrow = chooseLeft ? small : 10;
-int wider = chooseLeft ? small : 1000;
+boolean useRemote = true;
+Integer remoteCount = null;
+
+// Integer count = useRemote ? remoteCount : 0;
+// NPE nếu useRemote == true.
 ```
 
-Ở dòng đầu, `10` là hằng `int` nằm trong miền `byte`, nên biểu thức có thể giữ kiểu `byte`. `1000` không nằm trong miền ấy, nên trường hợp tiếp theo có kiểu `int`.
+Phân tích theo đúng thứ tự:
 
-Các quy tắc tương tự có liên quan đến `byte`, `short`, `char` và wrapper tương ứng trong những tổ hợp được đặc tả quy định. Vì vậy, câu “toán tử ba ngôi luôn unbox rồi nâng mọi thứ lên ít nhất int” là quá đơn giản và có thể sai.
+1. `remoteCount` có kiểu `Integer`; `0` có kiểu `int`.
+2. Vì đây là hai biểu thức số và là cặp wrapper/nguyên thủy, kiểu `?:` là **`int`**.
+3. Khi `useRemote == true`, Java chọn `remoteCount` rồi **unbox `null` sang `int`**, gây NPE.
+4. Thao tác boxing từ `int` về `Integer` để gán **chưa kịp xảy ra**.
 
-Khi kiểu kết quả ảnh hưởng tới overload, API hoặc khả năng giữ null, hãy tra đúng tổ hợp kiểu thay vì dựa vào kích thước số đang quan sát ở lần chạy hiện tại.
-
-## 8. null literal khác với một biến wrapper đang chứa null
-
-So sánh hai trường hợp:
+Nếu muốn giữ sự vắng mặt dưới dạng `null`, hãy giữ cả hai nhánh ở ngữ nghĩa tham chiếu:
 
 ```java
-boolean chooseLeft = true;
-Integer optional = null;
-Integer literalNull = chooseLeft ? null : 0;
-// Integer wrapperNull = chooseLeft ? optional : 0; // NullPointerException.
+Integer count = useRemote ? remoteCount : null; // Có thể nhận null, không unbox
 ```
 
-`null` literal không có kiểu `Integer`; nó có kiểu null đặc biệt. Trường hợp `null` và `int` được xử lý như biểu thức điều kiện tham chiếu, với ngữ cảnh đích phù hợp ở phép gán này. Nếu chọn `null`, kết quả có thể là tham chiếu null.
-
-Ngược lại, biến `optional` có kiểu tĩnh `Integer`. Khi kết hợp với nhánh `int 0`, ta quay về trường hợp biểu thức số có kiểu `int` và cần unboxing nhánh wrapper được chọn.
-
-Cùng là giá trị null khi chạy nhưng khác kiểu biểu thức lúc biên dịch có thể dẫn tới chuyển đổi khác nhau. Không thay một literal bằng một biến wrapper rồi giả định hợp đồng kiểu của toàn bộ biểu thức giữ nguyên.
-
-## 9. Khi cần giữ chính tham chiếu của một nhánh
-
-Nếu ý định là chọn một đối tượng số và giữ nguyên kiểu đối tượng được chọn, có thể diễn đạt theo ngữ cảnh tham chiếu:
+Nếu `null` có nghĩa là dùng giá trị mặc định, hãy xử lý rõ ý định:
 
 ```java
-boolean chooseLeft = true;
-Integer small = 1;
-Long large = 2L;
-Number kept = chooseLeft ? (Number) small : large;
+int count = useRemote && remoteCount != null
+        ? remoteCount.intValue()
+        : 0;
 ```
 
-Nhánh được cast sang `Number` khiến hai nhánh không còn tạo thành trường hợp điều kiện số `Integer`/`Long` như trước. Trong ngữ cảnh tham chiếu này, chọn nhánh trái giữ chính đối tượng `Integer` dưới hợp đồng `Number`.
-
-Cast ở đây là mở rộng kiểu tham chiếu, không phải unboxing hay đổi số. Nếu cách biểu đạt vẫn khó đọc, tách thành hai phép gán:
+### Tình huống B: `null` literal và `(Integer) null` khác nhau
 
 ```java
-Number kept;
-if (chooseLeft) {
-    kept = small;
-} else {
-    kept = large;
-}
+boolean chooseNull = true;
+
+Integer safeNullable = chooseNull ? null : 5;           // null, hợp lệ
+// Integer throwsNpe = chooseNull ? (Integer) null : 5; // NPE
 ```
 
-Hai phép gán tới `Number` không tạo một phép nâng kiểu số chung như một biểu thức điều kiện số. Vì vậy, `if/else` và `?:` có thể cùng chọn nhánh về mặt logic nhưng không phải lúc nào cũng có cùng các chuyển đổi kiểu trung gian.
+`null` literal không có kiểu `Integer`; biểu thức đầu thuộc nhóm tham chiếu. Ngược lại, phép ép `(Integer) null` có kiểu `Integer`, kết hợp với `5` (`int`) tạo **biểu thức số kiểu `int`**. Khi nhánh đầu được chọn, JVM cố unbox `null` và ném NPE. Thêm cast để "làm rõ kiểu" có thể **thay đổi hoàn toàn ngữ nghĩa**.
 
-Không thêm cast một cách máy móc để che lỗi. Trước hết xác định API cần một giá trị số primitive chung hay cần giữ đối tượng tham chiếu được chọn.
-
-## 10. Chương trình chạy đầy đủ
-
-Lưu thành **`ConditionalConversionsDemo.java`**:
+### Tình huống C: Hai wrapper khác loại khiến kết quả biến thành wrapper thứ ba
 
 ```java
-public class ConditionalConversionsDemo {
-    static String kind(int value) {
-        return "int";
-    }
+boolean chooseInteger = true;
 
-    static String kind(Integer value) {
-        return "Integer";
-    }
+Object value = chooseInteger
+        ? Integer.valueOf(7)
+        : Long.valueOf(8L);
 
+System.out.println(value.getClass().getSimpleName()); // Long
+System.out.println(value);                            // 7
+```
+
+`Integer` và `Long` là hai toán hạng số, nên Java unbox rồi nâng kiểu lên `long`. Vì biến đích là `Object`, giá trị `long` được boxing thành `Long`. Kể cả khi chọn nhánh `Integer`, kết quả lưu trong `Object` vẫn là **`Long`**. Không nên dựa vào lớp runtime của nhánh gốc để dự đoán lớp runtime của kết quả.
+
+Đối chiếu với trường hợp một nhánh là chuỗi:
+
+```java
+Object result = chooseInteger
+        ? Integer.valueOf(7)
+        : "không có số";
+
+System.out.println(result.getClass().getSimpleName()); // Integer
+```
+
+Ở đây là biểu thức **tham chiếu**, nên khi chọn nhánh số, đối tượng `Integer` được giữ lại.
+
+### Tình huống D: Unbox tại điều kiện, kể cả khi các nhánh đều an toàn
+
+```java
+Boolean isPremium = null;
+
+// int fee = isPremium ? 0 : 100; // NPE ở chính isPremium
+int fee = Boolean.TRUE.equals(isPremium) ? 0 : 100;
+```
+
+Đừng chỉ kiểm tra `null` của hai nhánh giá trị; kiểm tra cả điều kiện nếu đó là `Boolean` có thể null.
+
+## 5. Ví dụ tổng hợp có thể tự chạy
+
+Đoạn sau chỉ dùng cú pháp và API thông dụng, tránh constructor wrapper không cần thiết, đồng thời minh họa các đường chuyển đổi quan trọng. Mỗi dòng bình luận giải thích kết quả kỳ vọng.
+
+```java
+public final class ConditionalConversionDemo {
     public static void main(String[] args) {
-        boolean chooseLeft = true;
-        Integer small = 1;
-        Long large = 2L;
+        boolean chooseFirst = true;
 
-        Number numeric = chooseLeft ? small : large;
-        Number reference = chooseLeft ? (Number) small : large;
-        System.out.println("numeric class=" + numeric.getClass().getSimpleName());
-        System.out.println("reference class=" + reference.getClass().getSimpleName());
+        Integer missing = null;
+        Integer nullable = chooseFirst ? null : 5;
+        System.out.println(nullable == null); // true
 
-        Integer optional = null;
-        Integer literalNull = chooseLeft ? null : 0;
-        Integer sameWrapper = chooseLeft ? optional : Integer.valueOf(0);
-        System.out.println("literal null=" + literalNull);
-        System.out.println("same wrapper=" + sameWrapper);
+        int lazy = chooseFirst ? 42 : missing;
+        System.out.println(lazy); // 42; không động đến missing
 
-        try {
-            Integer converted = chooseLeft ? optional : 0;
-            System.out.println(converted);
-        } catch (NullPointerException ex) {
-            System.out.println("numeric null rejected");
-        }
+        Integer boxed = Integer.valueOf(7);
+        int primitive = chooseFirst ? boxed : 0;
+        System.out.println(primitive); // 7
 
-        Boolean optionalFlag = null;
-        try {
-            Boolean converted = chooseLeft ? optionalFlag : false;
-            System.out.println(converted);
-        } catch (NullPointerException ex) {
-            System.out.println("boolean null rejected");
-        }
+        Object promoted = chooseFirst
+                ? Integer.valueOf(7)
+                : Long.valueOf(9L);
+        System.out.println(promoted.getClass().getSimpleName()); // Long
+        System.out.println(promoted); // 7
 
-        Boolean selector = null;
-        try {
-            int value = selector ? 1 : 2;
-            System.out.println(value);
-        } catch (NullPointerException ex) {
-            System.out.println("condition null rejected");
-        }
+        Boolean unknown = null;
+        boolean enabled = Boolean.TRUE.equals(unknown);
+        System.out.println(enabled ? "on" : "off"); // off
 
-        int unselectedNull = false ? optional : 0;
-        System.out.println("unselected null=" + unselectedNull);
-
-        byte b = 5;
-        byte narrow = chooseLeft ? b : 10;
-        int wider = chooseLeft ? b : 1000;
-        System.out.println("narrow=" + narrow + ", wider=" + wider);
-
-        System.out.println("mixed overload=" + kind(chooseLeft ? small : 0));
-        System.out.println("boxed overload="
-                + kind(chooseLeft ? small : Integer.valueOf(0)));
+        byte small = 4;
+        byte narrowed = chooseFirst ? small : 100;
+        System.out.println(narrowed); // 4
     }
 }
 ```
 
-Biên dịch và chạy:
+Lưu thành `ConditionalConversionDemo.java`, biên dịch với `javac ConditionalConversionDemo.java` rồi chạy `java ConditionalConversionDemo` trong môi trường Java phù hợp. Để tự quan sát NPE, có thể đổi `chooseFirst` thành `false` ở dòng tạo `lazy`; khi đó `missing` được chọn và bị unbox. **Chỉ thực hiện thay đổi này khi chủ động kiểm tra lỗi.**
 
-```shell
-javac --release 17 -Xlint:all ConditionalConversionsDemo.java
-java ConditionalConversionsDemo
+## 6. Cách đọc nhanh một biểu thức `?:` khi review code
+
+Khi gặp biểu thức có `Integer`, `Long`, `Boolean` hoặc `null`, hãy lần lượt trả lời:
+
+1. **Kiểu điều kiện là gì?** Nếu là `Boolean`, có bảo đảm không `null` không?
+2. **Hai nhánh thuộc nhóm nào?** Cả hai boolean, cả hai số (kể cả wrapper số), hay nhóm tham chiếu?
+3. **Kiểu của chính `?:` là gì?** Áp dụng bảng kiểu và trường hợp hằng số nhỏ. Đừng nhìn kiểu biến bên trái rồi đoán.
+4. **Nhánh được chọn có phải unbox không?** Nếu có, wrapper có thể `null` không?
+5. **Có chuyển đổi tiếp khi gán/truyền tham số không?** Ví dụ `long` → `Long` → `Object`, hoặc `Boolean` → `boolean`.
+6. **Có cần viết `if` rõ ràng không?** Với nhiều nhánh, nullable và logic nghiệp vụ, vài dòng `if` thường giúp người đọc thấy chính xác nơi xử lý `null`.
+
+Ví dụ thực tế: dịch vụ nhận giới hạn số yêu cầu tùy chọn từ cấu hình. `null` nghĩa là không cung cấp giới hạn riêng và cần dùng mặc định:
+
+```java
+public static int resolveLimit(Boolean overrideEnabled,
+                               Integer configuredLimit,
+                               int defaultLimit) {
+    if (!Boolean.TRUE.equals(overrideEnabled)) {
+        return defaultLimit;
+    }
+    if (configuredLimit == null) {
+        return defaultLimit;
+    }
+    return configuredLimit.intValue();
+}
 ```
 
-Stdout chính xác:
+Cách viết trên làm rõ quy ước `null` ngay trong code. Nếu mục tiêu là giữ giá trị vắng mặt để truyền tiếp vào API dùng wrapper, hãy trả về `Integer` và giữ `null` ở nhánh tham chiếu thay vì unbox sớm.
 
-```text
-numeric class=Long
-reference class=Integer
-literal null=null
-same wrapper=null
-numeric null rejected
-boolean null rejected
-condition null rejected
-unselected null=0
-narrow=5, wider=5
-mixed overload=int
-boxed overload=Integer
+## 7. Những ngộ nhận cần tránh
+
+| Ngộ nhận | Thực tế |
+| --- | --- |
+| "Chọn nhánh `Integer` thì kết quả luôn là `Integer`." | Nếu nhánh còn lại là `int`, biểu thức số có kiểu `int`. |
+| "Biến nhận là `Object` nên không thể unbox." | Biểu thức số được xử lý trước; `Integer`/`Long` có thể thành `long` rồi mới boxing thành `Long`. |
+| "Nhánh kia không chạy nên không ảnh hưởng." | Nó không được đánh giá lúc chạy nhưng kiểu của nó vẫn ảnh hưởng đến kiểu biểu thức lúc biên dịch. |
+| "`null` luôn an toàn vì `?:` chỉ chọn một nhánh." | `null` gây NPE nếu phải unbox ở điều kiện, nhánh được chọn hoặc phép gán sau đó. |
+| "Ép `(Integer) null` tương đương với `null`." | Phép ép có thể biến biểu thức tham chiếu thành biểu thức số và phát sinh unboxing. |
+| "Hai số với giá trị nhỏ luôn cho kiểu nhỏ." | Ngoại lệ kiểu nhỏ chỉ áp dụng cho các trường hợp hằng biểu thức `int` thỏa quy tắc; biến `int` thông thường không đủ điều kiện. |
+
+Không cần tránh toán tử `?:` hoàn toàn: nó phù hợp cho lựa chọn đơn giản, hai nhánh rõ kiểu và không có giá trị nullable bất ngờ. Với dữ liệu nullable, xử lý lỗi hoặc nhiều chuyển đổi kiểu, ưu tiên biểu đạt rõ ý định hơn rút ngắn số dòng.
+
+## 8. Tự kiểm tra hiểu biết
+
+Hãy dự đoán **kiểu của biểu thức**, **giá trị**, và **khả năng NPE** trước khi xem lời giải:
+
+```java
+boolean yes = true;
+Integer maybe = null;
+
+// A
+Integer a = yes ? null : 10;
+
+// B
+// Integer b = yes ? maybe : 10;
+
+// C
+Object c = yes ? Integer.valueOf(1) : Double.valueOf(2.0);
+
+// D
+boolean d = yes ? true : Boolean.FALSE;
+
+// E
+byte k = 10;
+byte e = yes ? k : 100;
 ```
 
-Hai dòng overload cho thấy kiểu của toàn biểu thức ảnh hưởng tới phương thức được chọn tại thời điểm biên dịch. Một nhánh dùng `int 0` làm lời gọi phù hợp nhất với `kind(int)`; hai nhánh cùng `Integer` làm lời gọi phù hợp nhất với `kind(Integer)`.
+**Lời giải:**
 
-Ba lỗi null trong chương trình được bắt có chủ đích để thấy chúng xuất hiện ở các bước khác nhau. Dòng `unselected null=0` chứng minh Java không đánh giá nhánh không được chọn, ngay cả khi nhánh ấy nếu được chọn sẽ cần unbox một tham chiếu null.
+- **A:** reference conditional, tương thích `Integer`; `a == null`, không NPE trong phép gán.
+- **B:** numeric conditional kiểu `int` do `Integer` kết hợp `int`; nếu chạy sẽ NPE khi chọn `maybe == null`, dù biến nhận là `Integer`.
+- **C:** numeric conditional kiểu `double` do unboxing và numeric promotion; khi gán cho `Object`, boxing thành `Double`, giá trị `1.0`.
+- **D:** boolean conditional kiểu `boolean`; kết quả `true`. Nhánh `Boolean.FALSE` chỉ cần unbox nếu được chọn.
+- **E:** numeric conditional kiểu `byte` do hằng `100` nằm trong miền `byte`; kết quả `10`.
 
-## 11. Cách đọc một biểu thức điều kiện trước khi sửa
+## 9. Tài liệu chuẩn để tra cứu
 
-1. Xác định kiểu của điều kiện trước `?`; nếu là `Boolean`, kiểm tra khả năng null ở chính điều kiện.
-2. Xác định kiểu tĩnh của từng nhánh, phân biệt primitive, wrapper, một kiểu cha như `Number` và null literal.
-3. Phân loại biểu thức boolean, số hay tham chiếu; với biểu thức số, xét cả các quy tắc đặc biệt về hằng số và kiểu nhỏ.
-4. Đánh dấu chuyển đổi của nhánh được chọn: unboxing, nâng/hạ kiểu được phép, boxing hoặc mở rộng tham chiếu.
-5. Sau đó mới xét chuyển đổi khi gán hoặc truyền kết quả vào phương thức khác.
+- [JLS §15.25 — Conditional Operator `? :`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.25): quy tắc phân loại biểu thức boolean, numeric, reference; bảng xác định kiểu và thứ tự đánh giá.
+- [JLS §5.1.7 — Boxing Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.7): quy tắc chuyển kiểu nguyên thủy sang wrapper.
+- [JLS §5.1.8 — Unboxing Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.8): quy tắc unbox wrapper, bao gồm NPE khi tham chiếu là `null`.
+- [JLS §5.6 — Numeric Contexts](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.6): quy tắc nâng kiểu số.
 
-Nếu biểu thức lồng nhiều tầng và chính sách null không rõ, dùng biến có kiểu rõ ràng hoặc `if/else` để thể hiện hợp đồng. Không giả định kiểu biến đích luôn quyết định kiểu trung gian của `?:`.
-
-`?:` là biểu thức tạo giá trị, không phải thay thế mọi câu lệnh `if/else`. Chẳng hạn, không dùng hai lời gọi trả về `void` làm các nhánh chỉ để chọn thao tác in; dùng câu lệnh điều kiện sẽ đúng mục đích hơn.
-
-## 12. Tự thực hành
-
-1. Đổi `chooseLeft` thành `false` trong chương trình. Xác định những trường hợp null nào không còn bị chọn và những lỗi nào vẫn xuất phát từ điều kiện riêng.
-2. Thay cặp `Integer`/`Long` bằng `Integer`/`Double`. Kiểm tra lớp đối tượng kết quả khi gán vào `Number` và giải thích các bước chuyển đổi.
-3. So sánh `condition ? null : 0` với `condition ? nullableInteger : 0` khi điều kiện đúng. Giải thích bằng kiểu tĩnh của nhánh, không chỉ bằng giá trị null.
-4. Đổi hằng `10` trong ví dụ `byte` thành một giá trị không biểu diễn được bằng `byte`; quan sát lỗi nếu vẫn cố gán kết quả vào biến `byte`.
-5. Viết lại lựa chọn hai wrapper số bằng `if/else` để giữ tham chiếu ban đầu. Kiểm tra bằng `getClass()` với đầu vào khác null.
-
-Khi dùng toán tử điều kiện, cần tách việc **chọn nhánh lúc chạy** khỏi việc **xác định kiểu lúc biên dịch**. Hai bước cùng tham gia vào kết quả cuối cùng; hiểu đúng chúng giúp tránh unboxing null, thay đổi lớp wrapper ngoài ý muốn và chọn nhầm overload.
-
-## Tài liệu đối chiếu
-
-- [JLS §15.25 — Conditional Operator](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.25): phân loại, xác định kiểu và đánh giá biểu thức điều kiện.
-- [JLS §15.25.1 — Boolean Conditional Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.25.1): kết hợp `boolean` và `Boolean`.
-- [JLS §15.25.2 — Numeric Conditional Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.25.2): wrapper số, primitive, hằng số và nâng kiểu.
-- [JLS §15.25.3 — Reference Conditional Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.25.3): biểu thức tham chiếu và ngữ cảnh đích.
+Các liên kết trên sử dụng bản JLS Java SE 25 để tra cứu một phiên bản đặc tả ổn định. Nội dung trọng tâm là hành vi Java vẫn đang áp dụng, kể cả khi lập trình với các JDK mới hơn.

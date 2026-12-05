@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: overview-001
     title: 'Đồng thời trong Spring: mục đích và các tình huống sử dụng'
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: Lợi ích, tình huống và giới hạn tài nguyên. Định vị nhu cầu concurrency.
     problemSolved: Concurrency không mặc nhiên tăng tốc.
@@ -515,7 +515,7 @@ menu:
       | Xác định phạm vi | Phân biệt khóa một JVM với transaction/conditional update trên dữ liệu nhiều replica. |
   - slug: thread-fundamentals-005
     title: Quan hệ happens-before khi gửi tác vụ và nhận kết quả
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: Công bố bộ nhớ qua task.
     problemSolved: HB không làm counter++ atomic.
@@ -604,7 +604,7 @@ menu:
       | Chọn công cụ | So sánh `LongAdder`, read-write lock và DB transaction theo ranh giới nhất quán. |
   - slug: thread-fundamentals-007
     title: Chờ tài nguyên khác với sử dụng CPU
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: CPU và thời gian chờ.
     problemSolved: CPU thấp không có nghĩa app khỏe.
@@ -6887,7 +6887,7 @@ menu:
       | Đánh giá độ bền | Phân biệt managed executor với job store/cluster coordination và nêu yêu cầu bổ sung cho retry/idempotency. |
   - slug: scheduler-selection-006
     title: SimpleAsyncTaskScheduler tách cơ chế kích hoạt với cách chạy tác vụ
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: SimpleAsyncTaskScheduler tách cơ chế kích hoạt với cách chạy tác vụ.
     problemSolved: Một trigger thread và callback handoff. Virtual threads không sửa fixed-delay callback.
@@ -6897,7 +6897,7 @@ menu:
       Phân biệt thread chuyên tính thời điểm kích hoạt với thread thực thi tác vụ của SimpleAsyncTaskScheduler (Spring 6.1+). Giải thích cơ chế thread-per-task, lựa chọn virtual threads trên Java 21, cấu hình target executor, giới hạn đồng thời và tính chất hand-off thay vì cam kết hoàn thành nghiệp vụ.
   - slug: scheduler-selection-007
     title: Giới hạn fixed-delay chạy trên luồng scheduler của SimpleAsyncTaskScheduler
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: Giới hạn fixed-delay chạy trên luồng scheduler của SimpleAsyncTaskScheduler.
     problemSolved: Fixed-delay chiếm scheduler thread chung. Đổi fixedRate có thể đổi nghĩa nghiệp vụ.
@@ -6907,7 +6907,7 @@ menu:
       Giải thích vì sao fixed-delay của SimpleAsyncTaskScheduler phải chạy trên scheduler thread duy nhất để giữ đúng khoảng nghỉ tính từ lúc callback hoàn tất. Phân biệt fixed-delay với fixed-rate/cron, nhận diện head-of-line blocking và chọn cấu trúc scheduler phù hợp.
   - slug: scheduler-selection-008
     title: Tách bộ lập lịch khỏi nhóm luồng xử lý khi cần kiểm soát hai loại tải
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: Tách bộ lập lịch khỏi nhóm luồng xử lý khi cần kiểm soát hai loại tải.
     problemSolved: Timer và worker tranh hai loại tải. Offload có thể tạo backlog/overlap.
@@ -6917,7 +6917,7 @@ menu:
       Thiết kế scheduler chịu trách nhiệm trigger và worker pool chịu trách nhiệm xử lý nghiệp vụ; phân biệt độ trễ kích hoạt với độ trễ thực thi. Đề xuất executor có giới hạn queue, rejection, timeout, single-flight và chỉ số vận hành để tránh backlog và chồng lấn tác vụ.
   - slug: scheduler-selection-009
     title: Chọn cách theo dõi hoàn tất theo hợp đồng của từng scheduler
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: Chọn cách theo dõi hoàn tất theo hợp đồng của từng scheduler.
     problemSolved: Đã schedule khác callback/job hoàn tất. isDone không chứng minh business success.

@@ -740,9 +740,7 @@ Fluent Query và các kiểu Specification được bổ sung theo từng phiên
 |---|---|---|
 | `findAll(spec, pageable)` và `findAll(spec, sort)` | Có trong các dòng Spring Data JPA trước Fluent API | Lựa chọn tương thích rộng |
 | `findBy(spec, queryFunction)` | Spring Data JPA 3.0 | Cung cấp fluent query cơ bản cho Specification |
-| `SpecificationFluentQuery` và custom count specification | Spring Data JPA 3.5 | Bổ sung page với count Specification riêng |
-| `PredicateSpecification` | Spring Data JPA 4.0 | Predicate API độc lập kiểu query, bên cạnh Specification truyền thống |
-| `findBy(PredicateSpecification, queryFunction)` | Spring Data JPA 4.0 | Entry point fluent mới cho PredicateSpecification |
+| `SpecificationFluentQuery` và custom count specification | Spring Data JPA 3.5 | Bổ sung `page(Pageable, countSpec)`; thay `Specification.where(null)` (deprecated từ 3.5) bằng `Specification.unrestricted()`, `allOf` hoặc `anyOf` |
 
 Khi dự án chưa hỗ trợ `findBy` fluent query, hãy dùng:
 
@@ -797,7 +795,7 @@ Không truyền chuỗi tùy ý của client vào biểu thức sort hoặc `Jpa
 
 ### 23.7. Gọi API không có trong dependency hiện tại
 
-Lỗi compile khi không tìm thấy `findBy`, `SpecificationFluentQuery` hoặc `PredicateSpecification` thường là dấu hiệu phiên bản Spring Data JPA không hỗ trợ API đó. Kiểm tra dependency tree và BOM trước khi thay đổi code.
+Lỗi compile khi không tìm thấy `findBy` hoặc `SpecificationFluentQuery` thường là dấu hiệu phiên bản Spring Data JPA không hỗ trợ API đó (ví dụ bản trước 3.0 hoặc trước 3.5). Kiểm tra dependency tree và BOM trước khi thay đổi code.
 
 ## 24. Kiểm thử phân trang, sort và Fluent Query
 
@@ -867,10 +865,9 @@ Khi xây dựng chức năng tìm kiếm, có thể chọn theo nhu cầu:
 3. Dùng `Page<T>` khi giao diện cần tổng số; dùng `Slice<T>` khi chỉ cần biết còn trang; dùng `List<T>` với Pageable khi chỉ cần nội dung trang.
 4. Dùng `findAll(spec, pageable)` nếu cách truy vấn thông thường đã đủ.
 5. Dùng `findBy(spec, query -> ...)` khi cần projection, limit, sort và terminal operation kết hợp tại một điểm.
-6. Từ Spring Data JPA 3.5, cân nhắc custom count specification khi count query cần logic riêng.
-7. Từ Spring Data JPA 4.0, cân nhắc `PredicateSpecification` cho predicate độc lập query type nếu dự án đã dùng phiên bản đó.
-8. Dùng thứ tự ổn định với khóa duy nhất làm tie-breaker.
-9. Kiểm thử nội dung, metadata, count và hiệu năng trên database mục tiêu.
+6. Từ Spring Data JPA 3.5, cân nhắc custom count specification khi count query cần logic riêng và ưu tiên `Specification.unrestricted()` / `allOf()` / `anyOf()` thay cho `Specification.where(null)` đã bị deprecate.
+7. Dùng thứ tự ổn định với khóa duy nhất làm tie-breaker.
+8. Kiểm thử nội dung, metadata, count và hiệu năng trên database mục tiêu.
 
 ## 26. Ghi nhớ
 
@@ -881,7 +878,7 @@ Khi xây dựng chức năng tìm kiếm, có thể chọn theo nhu cầu:
 - Thêm khóa duy nhất vào cuối sort để tạo thứ tự ổn định khi phân trang.
 - `JpaSort.unsafe()` chỉ dùng với biểu thức cố định, đáng tin cậy; không đưa trực tiếp input client vào.
 - `JpaSpecificationExecutor` hỗ trợ `findAll(spec, pageable)` và `findAll(spec, sort)` ngay cả khi dự án chưa có Fluent Query.
-- Fluent `findBy(spec, queryFunction)` có từ Spring Data JPA 3.0; `SpecificationFluentQuery` với custom count specification có từ 3.5; `PredicateSpecification` có từ 4.0.
+- Fluent `findBy(spec, queryFunction)` có từ Spring Data JPA 3.0; `SpecificationFluentQuery` với custom count specification và `Specification.unrestricted()` (thay cho `Specification.where(null)` deprecated) có từ Spring Data JPA 3.5.
 - Fluent Query có các thao tác trung gian `sortBy`, `limit`, `as`, `project` và thao tác kết thúc như `all`, `first`, `one`, `page`, `slice`, `scroll`, `stream`, `count`, `exists`.
 - Query object chỉ có hiệu lực trong callback; callback phải trả về kết quả đã thực thi.
 - Count specification phải giữ cùng ngữ nghĩa lọc với truy vấn nội dung.

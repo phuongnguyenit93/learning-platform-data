@@ -1,386 +1,687 @@
 # Đổi thứ tự lấy tổng và đếm cùng một tập theo hai cách
 
-Một tổng hữu hạn có thể được tính bằng cách nhóm các số hạng theo nhiều thứ tự khác nhau. Tương tự, một tập đối tượng có thể được đếm bằng cách phân loại theo hàng, theo cột, theo đầu mút hoặc theo một thuộc tính khác. Khi hai cách nhóm cùng mô tả một tập hữu hạn, chúng phải cho cùng một kết quả. Ý tưởng này được gọi là **đếm kép** (*double counting*) và là một công cụ toán học hữu ích để chứng minh đẳng thức, tìm công thức tổng và phân tích số phép toán của thuật toán.
+*Chương: Công cụ toán*
 
-Trong module `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, ta cần xác định số thao tác mà thuật toán thực hiện theo kích thước đầu vào. Đếm kép giúp đếm cùng một tập lần lặp theo hai cách, đặc biệt với vòng lặp lồng nhau, đồ thị, ma trận và các cấu trúc có nhiều cách nhìn. Bài học này trình bày nguyên lý, cách đổi thứ tự tổng hữu hạn và cách áp dụng để suy ra cận thời gian.
+Khi phân tích thuật toán, ta thường gặp các tổng có nhiều chỉ số, chẳng hạn tổng số phép toán của một vòng lặp lồng nhau hoặc tổng số phần tử được lưu trong nhiều nhóm. Một cách tính là cố định chỉ số bên ngoài rồi cộng các trường hợp bên trong. Một cách khác là nhìn cùng các trường hợp đó theo chỉ số bên trong trước. Nếu mô tả đúng miền chỉ số, hai cách tính phải cho cùng một kết quả.
 
-## 1. Ý tưởng đếm cùng một tập theo hai cách
+Ý tưởng này có hai cách diễn đạt gần gũi:
 
-Giả sử `S` là một tập hữu hạn. Ta muốn xác định số phần tử `|S|`. Có thể đếm trực tiếp từng phần tử, hoặc chia `S` thành các nhóm rời nhau rồi cộng kích thước từng nhóm.
+- **Đổi thứ tự lấy tổng:** với tổng hữu hạn, ta có thể cộng theo hàng trước hoặc theo cột trước, miễn là giữ nguyên tập các hạng tử.
+- **Đếm kép (double counting):** ta đếm cùng một tập đối tượng bằng hai cách phân loại khác nhau. Mỗi cách đều phải đếm mỗi đối tượng đúng một lần.
 
-Nếu `S` được chia thành các tập con `S₁, S₂, ..., Sₖ` sao cho:
+Đây là công cụ toán học hữu ích trong phân tích thời gian, bộ nhớ, đồ thị, ma trận, tổ hợp và thuật toán xử lý dữ liệu. Bài học thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, nơi người học đánh giá tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Biết đổi thứ tự tổng và đếm kép giúp lập luận về số thao tác rõ ràng, chính xác và dễ kiểm tra hơn.
 
-- Mỗi phần tử của `S` thuộc ít nhất một nhóm.
-- Không phần tử nào thuộc hai nhóm khác nhau.
+## 1. Ý tưởng cốt lõi: đếm cùng một tập theo hai góc nhìn
 
-thì:
+Giả sử một tập hữu hạn \(S\) có \(N\) phần tử. Ta muốn tính \(N\). Nếu có thể chia \(S\) thành các nhóm rời nhau \(S_1,S_2,\ldots,S_p\) sao cho mỗi phần tử thuộc đúng một nhóm, thì:
 
 \[
-|S|=\sum_{i=1}^{k}|S_i|.
+|S|=\sum_{i=1}^{p}|S_i|
 \]
 
-Đếm kép xuất hiện khi có hai cách phân hoạch hoặc hai cách phân loại cùng đếm các đối tượng của `S`. Ta viết hai tổng khác nhau, mỗi tổng đếm theo một cách, rồi kết luận chúng bằng nhau vì cùng đếm một tập.
+Đây là quy tắc cộng: kích thước của một hợp rời nhau bằng tổng kích thước các phần.
 
-Ví dụ, trong một lớp học có một số sinh viên tham gia các câu lạc bộ, ta có thể đếm số lượt sinh viên tham gia bằng cách cộng số thành viên của từng câu lạc bộ. Cũng có thể đếm bằng cách xét từng sinh viên và cộng số câu lạc bộ mà người đó tham gia. Hai tổng bằng nhau vì mỗi lượt tham gia được tính đúng một lần ở cả hai cách. Nếu câu hỏi là số sinh viên khác nhau, phải xử lý trường hợp một người tham gia nhiều câu lạc bộ; số lượt tham gia và số người không nhất thiết bằng nhau.
+Đếm kép bắt đầu khi có hai cách chia cùng một tập thành các nhóm. Nếu cách thứ nhất tạo các nhóm theo hàng, còn cách thứ hai tạo nhóm theo cột, ta có hai tổng khác hình thức nhưng cùng bằng \(|S|\).
 
-## 2. Hàm chỉ thị: biến phép đếm thành tổng
+Ví dụ, xét các ô trong bảng có \(n\) hàng và \(m\) cột:
 
-Một cách viết chính xác và tiện dụng là dùng **hàm chỉ thị** (*indicator function*). Với một mệnh đề `P`, định nghĩa:
+- Đếm theo hàng: mỗi hàng có \(m\) ô, có \(n\) hàng, nên có \(nm\) ô.
+- Đếm theo cột: mỗi cột có \(n\) ô, có \(m\) cột, nên cũng có \(mn\) ô.
+
+Do đó:
 
 \[
-\mathbf{1}_{P}=\begin{cases}
-1 & \text{nếu }P\text{ đúng},\\
-0 & \text{nếu }P\text{ sai}.
-\end{cases}
+nm=mn
 \]
 
-Nếu `S` là tập hữu hạn và `P(x)` là thuộc tính cần đếm, số phần tử thỏa mãn thuộc tính đó là:
+Ví dụ đơn giản này là nền tảng của các lập luận phức tạp hơn. Ta không chỉ đang biến đổi ký hiệu đại số; ta đang chứng minh hai phép đếm mô tả cùng một tập đối tượng.
+
+## 2. Đổi thứ tự một tổng hữu hạn
+
+Với một bảng giá trị \(a_{ij}\), tổng theo hàng rồi theo cột có thể viết:
 
 \[
-|\{x\in S:P(x)\}|=\sum_{x\in S}\mathbf{1}_{P(x)}.
+\sum_{i=1}^{n}\sum_{j=1}^{m}a_{ij}
 \]
 
-Mỗi phần tử đóng góp `1` nếu thỏa mãn điều kiện và đóng góp `0` nếu không. Nhờ vậy, một câu hỏi đếm có thể được viết thành tổng, rồi đổi cách nhóm các số hạng để tìm công thức khác dễ tính hơn.
-
-Với tập các cặp `S` gồm những cặp `(i,j)` thỏa mãn điều kiện `P(i,j)`, ta có:
+Vì đây là tổng hữu hạn, ta có thể đổi thứ tự:
 
 \[
-|S|=\sum_i\sum_j\mathbf{1}_{P(i,j)}.
-\]
-
-Ta cũng có thể cố định `j` trước và cộng theo `i`:
-
-\[
-|S|=\sum_j\sum_i\mathbf{1}_{P(i,j)}.
-\]
-
-Hai biểu thức đếm cùng tập cặp. Sự khác nhau chỉ nằm ở thứ tự nhóm các cặp theo tọa độ thứ nhất hay tọa độ thứ hai.
-
-## 3. Đổi thứ tự tổng hữu hạn
-
-Với hai tập chỉ số hữu hạn `I` và `J`, cùng một mảng giá trị `aᵢⱼ` có thể được cộng theo hàng hoặc theo cột:
-
-\[
-\sum_{i\in I}\sum_{j\in J}a_{ij}
+\sum_{i=1}^{n}\sum_{j=1}^{m}a_{ij}
 =
-\sum_{j\in J}\sum_{i\in I}a_{ij}.
+\sum_{j=1}^{m}\sum_{i=1}^{n}a_{ij}
 \]
 
-Đẳng thức đúng vì cả hai vế đều cộng mọi phần tử `aᵢⱼ` đúng một lần. Với tổng hữu hạn, phép cộng có tính kết hợp và giao hoán nên ta có thể đổi thứ tự nhóm các số hạng.
+Mỗi hạng tử \(a_{ij}\) xuất hiện đúng một lần ở cả hai vế. Thứ tự cộng thay đổi, nhưng tập hạng tử không đổi.
 
-### 3.1. Ví dụ với ma trận
+### 2.1. Ví dụ với ma trận
 
-Cho ma trận `A` có `r` hàng và `c` cột. Tổng tất cả phần tử có thể viết theo tổng từng hàng:
+Cho ma trận:
 
 \[
-\sum_{i=1}^{r}\left(\sum_{j=1}^{c}a_{ij}\right).
+A=
+\begin{bmatrix}
+1&2&3\\
+4&5&6
+\end{bmatrix}
 \]
 
-Hoặc viết theo tổng từng cột:
+Tổng các phần tử theo hàng là:
 
 \[
-\sum_{j=1}^{c}\left(\sum_{i=1}^{r}a_{ij}\right).
+(1+2+3)+(4+5+6)=6+15=21
 \]
 
-Hai biểu thức bằng nhau vì mỗi ô `(i,j)` được cộng đúng một lần. Nếu `aᵢⱼ` là `1` khi ô đó khác `0` và là `0` khi ô đó bằng `0`, tổng này chính là số phần tử khác `0` của ma trận. Ta có thể đếm số phần tử khác `0` bằng cách cộng số lượng trong từng hàng hoặc từng cột.
-
-### 3.2. Khi miền chỉ số phụ thuộc vào chỉ số bên ngoài
-
-Trong nhiều bài toán, giới hạn của tổng trong phụ thuộc vào biến bên ngoài. Khi đó, đổi thứ tự tổng cần đổi cả miền chỉ số.
-
-Xét tập cặp:
+Tổng theo cột là:
 
 \[
-S=\{(i,j):1\le i\le j\le n\}.
+(1+4)+(2+5)+(3+6)=5+7+9=21
 \]
 
-Nếu cố định `i`, `j` chạy từ `i` đến `n`, nên:
+Hai phép tính đều cộng đúng sáu phần tử của ma trận.
+
+### 2.2. Tổng có trọng số
+
+Đổi thứ tự không chỉ áp dụng cho việc đếm số lượng. Nếu mỗi cặp chỉ số có trọng số \(a_{ij}\), ta vẫn có:
 
 \[
-|S|=\sum_{i=1}^{n}(n-i+1).
+\sum_i\sum_j a_{ij}=\sum_j\sum_i a_{ij}
 \]
 
-Nếu cố định `j`, `i` chạy từ `1` đến `j`, nên:
+miễn là các miền tổng hữu hạn giống nhau. Ví dụ, nếu \(a_{ij}\) là lượng dữ liệu mà tác vụ \(i\) gửi cho tác vụ \(j\), ta có thể tính tổng lưu lượng bằng cách cộng theo tác vụ gửi hoặc theo tác vụ nhận.
+
+### 2.3. Đổi thứ tự khi miền chỉ số phụ thuộc nhau
+
+Trường hợp thú vị hơn xuất hiện khi giới hạn của chỉ số trong phụ thuộc vào chỉ số ngoài. Ví dụ:
 
 \[
-|S|=\sum_{j=1}^{n}j.
+S=\sum_{i=1}^{n}\sum_{j=i}^{n}1
 \]
 
-Hai tổng đếm cùng tập cặp `S`, do đó:
+Miền chỉ số là tất cả các cặp \((i,j)\) thỏa:
+
+\[
+1\le i\le j\le n
+\]
+
+Nếu cố định \(i\), ta có \(j=i,i+1,\ldots,n\), nên có \(n-i+1\) lựa chọn:
+
+\[
+S=\sum_{i=1}^{n}(n-i+1)
+\]
+
+Nếu cố định \(j\), điều kiện tương đương là \(i=1,2,\ldots,j\), nên có \(j\) lựa chọn:
+
+\[
+S=\sum_{j=1}^{n}j
+\]
+
+Vì vậy:
 
 \[
 \sum_{i=1}^{n}(n-i+1)
-=\sum_{j=1}^{n}j
-=\frac{n(n+1)}{2}.
+=
+\sum_{j=1}^{n}j
+=
+\frac{n(n+1)}{2}
 \]
 
-Đây là ví dụ quan trọng: khi đổi thứ tự, không thể chỉ đổi vị trí hai dấu tổng mà giữ nguyên giới hạn cũ. Phải mô tả lại chính xác tập chỉ số đang được duyệt.
+Điểm quan trọng là phải biến đổi miền chỉ số chính xác. Không thể đổi vị trí hai dấu tổng mà vẫn giữ nguyên cận \(j=i,\ldots,n\), vì sau khi đổi thứ tự, cận của \(i\) phải được viết theo \(j\).
 
-### 3.3. Công thức tổng quát cho miền chỉ số
+### 2.4. Lưu ý về tổng vô hạn
 
-Với một tập cặp hữu hạn `S`, đặt:
+Các tổng trong phân tích thuật toán trên đầu vào hữu hạn thường có hữu hạn hạng tử, nên có thể đổi thứ tự sau khi mô tả đúng miền chỉ số. Với chuỗi vô hạn, không được tự động áp dụng quy tắc này: đổi thứ tự các hạng tử của một chuỗi hội tụ có điều kiện có thể làm thay đổi tổng hoặc khiến chuỗi không còn hội tụ theo cách dự kiến. Những điều kiện như mọi hạng tử không âm hoặc chuỗi hội tụ tuyệt đối cho phép dùng các định lý đổi thứ tự phù hợp. Khi bài toán chỉ xét dữ liệu hữu hạn, ta không cần thêm giả thiết đó.
+
+## 3. Cách đếm kép bằng quan hệ giữa hai tập
+
+Một khuôn mẫu tổng quát giúp viết chứng minh đếm kép.
+
+Cho hai tập hữu hạn \(X\) và \(Y\), cùng một quan hệ \(R\subseteq X\times Y\). Một cặp \((x,y)\) thuộc \(R\) khi \(x\) có liên hệ với \(y\).
+
+Đặt:
+
+- \(d_X(x)\) là số phần tử \(y\in Y\) sao cho \((x,y)\in R\).
+- \(d_Y(y)\) là số phần tử \(x\in X\) sao cho \((x,y)\in R\).
+
+Ta đếm số cặp trong \(R\) bằng cách cố định phần tử thứ nhất:
 
 \[
-J_i=\{j:(i,j)\in S\},\qquad
-I_j=\{i:(i,j)\in S\}.
+|R|=\sum_{x\in X}d_X(x)
+\]
+
+Ta cũng có thể cố định phần tử thứ hai:
+
+\[
+|R|=\sum_{y\in Y}d_Y(y)
+\]
+
+Suy ra đẳng thức đếm kép:
+
+\[
+\boxed{
+\sum_{x\in X}d_X(x)=|R|=\sum_{y\in Y}d_Y(y)
+}
+\]
+
+Mỗi cặp \((x,y)\) được đếm một lần trong tổng thứ nhất theo \(x\), và cũng được đếm một lần trong tổng thứ hai theo \(y\). Hai tổng bằng nhau vì cùng đếm tập \(R\).
+
+### 3.1. Dùng hàm chỉ báo
+
+Ta có thể biểu diễn quan hệ bằng hàm chỉ báo:
+
+\[
+I_R(x,y)=
+\begin{cases}
+1,&(x,y)\in R\\
+0,&(x,y)\notin R
+\end{cases}
 \]
 
 Khi đó:
 
 \[
-\sum_i\sum_{j\in J_i}a_{ij}
-=\sum_j\sum_{i\in I_j}a_{ij}.
+|R|=\sum_{x\in X}\sum_{y\in Y}I_R(x,y)
+=\sum_{y\in Y}\sum_{x\in X}I_R(x,y)
 \]
 
-Vế trái nhóm các cặp theo giá trị `i`; vế phải nhóm theo `j`. Cách viết này giúp tránh nhầm lẫn khi miền là tam giác, hình thang hoặc một vùng chỉ số bất quy tắc.
+Hàm chỉ báo biến một điều kiện đúng/sai thành số 1/0, giúp đưa các bài toán đếm về tổng. Cách viết này đặc biệt hữu ích khi một cặp chỉ được tính nếu thỏa nhiều điều kiện.
 
-## 4. Các ví dụ đếm kép trong toán rời rạc
+### 3.2. Ví dụ: học viên và khóa học
 
-### 4.1. Đếm các cặp chỉ số với `i < j`
+Giả sử \(X\) là tập học viên, \(Y\) là tập khóa học và \((x,y)\in R\) khi học viên \(x\) đăng ký khóa học \(y\).
 
-Có bao nhiêu cặp `(i,j)` thỏa mãn `1 ≤ i < j ≤ n`?
+- Đếm theo học viên: cộng số khóa học mỗi học viên đăng ký.
+- Đếm theo khóa học: cộng số học viên đăng ký mỗi khóa.
 
-**Cách 1: chọn `i` trước.** Với mỗi `i`, có `n-i` lựa chọn cho `j`:
+Hai tổng đều bằng tổng số lượt đăng ký. Nếu mỗi học viên đăng ký nhiều khóa và mỗi khóa có nhiều học viên, hai cách nhìn giúp kiểm tra dữ liệu từ hai phía.
+
+Nếu một học viên đăng ký cùng một khóa nhiều lần nhưng quan hệ \(R\) chỉ lưu cặp duy nhất, số đếm là số cặp học viên-khóa học phân biệt, không phải số lượt đăng ký. Muốn đếm lượt, ta phải mô hình hóa từng lượt như một đối tượng riêng hoặc dùng trọng số. Định nghĩa tập cần đếm phải khớp với đại lượng đang hỏi.
+
+## 4. Ví dụ kinh điển: tổng bậc của đồ thị
+
+Xét đồ thị vô hướng hữu hạn \(G=(V,E)\), không có khuyên. Bậc \(\deg(v)\) của đỉnh \(v\) là số cạnh kề với đỉnh đó.
+
+Ta muốn tính tổng bậc của tất cả đỉnh:
 
 \[
-\sum_{i=1}^{n-1}(n-i)=\frac{n(n-1)}{2}.
+\sum_{v\in V}\deg(v)
 \]
 
-**Cách 2: chọn `j` trước.** Với mỗi `j`, có `j-1` lựa chọn cho `i`:
+Đếm theo đỉnh nghĩa là mỗi lần đếm một cạnh khi cạnh đó kề với đỉnh đang xét. Nhưng mỗi cạnh vô hướng có đúng hai đầu mút khác nhau, nên nó được tính đúng hai lần trong tổng bậc: một lần ở mỗi đầu mút.
+
+Nếu đếm theo cạnh, mỗi cạnh đóng góp 2. Do đó:
 
 \[
-\sum_{j=2}^{n}(j-1)=\frac{n(n-1)}{2}.
+\boxed{\sum_{v\in V}\deg(v)=2|E|}
 \]
 
-Hai cách đều cho `n(n-1)/2`, cũng là số cách chọn hai phần tử khác nhau từ `n` phần tử khi không xét thứ tự.
+Đây là **định lý bắt tay** (handshaking lemma).
 
-### 4.2. Đếm số tập con theo kích thước
+### 4.1. Ví dụ cụ thể
 
-Một tập có `n` phần tử có tổng cộng `2^n` tập con, vì mỗi phần tử có hai lựa chọn: được chọn hoặc không được chọn.
-
-Ta cũng có thể đếm các tập con theo số phần tử của chúng. Có `\binom{n}{k}` tập con kích thước `k`. Cộng theo mọi kích thước từ `0` đến `n`:
+Xét đồ thị có bốn đỉnh \(A,B,C,D\) và các cạnh:
 
 \[
-\sum_{k=0}^{n}\binom{n}{k}=2^n.
+E=\{\{A,B\},\{A,C\},\{B,C\},\{C,D\}\}
 \]
 
-Vế trái đếm các tập con bằng cách nhóm theo kích thước; vế phải đếm bằng cách quyết định độc lập có chọn từng phần tử hay không. Hai vế bằng nhau vì đều đếm tập hợp tất cả các tập con.
+Bậc các đỉnh là:
 
-### 4.3. Đếm số lần xuất hiện của các quan hệ
+| Đỉnh | Bậc |
+|---|---:|
+| \(A\) | 2 |
+| \(B\) | 2 |
+| \(C\) | 3 |
+| \(D\) | 1 |
 
-Cho hai tập hữu hạn `A` và `B`, cùng một quan hệ `R` giữa phần tử của hai tập. Số cặp có quan hệ có thể đếm theo từng phần tử của `A`:
+Tổng bậc là \(2+2+3+1=8\). Đồ thị có 4 cạnh, và \(2|E|=8\). Hai cách đếm trùng khớp.
+
+### 4.2. Hệ quả
+
+Vì tổng bậc bằng hai lần số cạnh nên tổng bậc luôn là số chẵn. Từ đó suy ra số đỉnh có bậc lẻ phải là số chẵn: tổng các bậc chẵn không ảnh hưởng tính chẵn lẻ, còn tổng một số lẻ là số chẵn chỉ khi có số lượng số hạng lẻ là chẵn.
+
+Định lý này được dùng để kiểm tra dữ liệu đồ thị, chứng minh tính chất cấu trúc và phân tích thuật toán duyệt cạnh. Khi duyệt danh sách kề của đồ thị vô hướng, mỗi cạnh thường xuất hiện trong danh sách kề của cả hai đầu mút, nên tổng số mục trong tất cả danh sách kề là \(2E\).
+
+Nếu đồ thị có khuyên, cần thống nhất quy ước bậc của đỉnh chứa khuyên. Theo quy ước phổ biến, một khuyên đóng góp 2 vào bậc; khi đó đẳng thức vẫn đúng nếu đếm hai đầu mút của khuyên. Trong bài học cơ bản, ta giả sử đồ thị không có khuyên để tránh nhập nhằng.
+
+## 5. Đếm số lần lặp của vòng lặp lồng nhau
+
+Đếm kép là cách trực tiếp để tính số lần một thân vòng lặp được thực hiện. Xét:
+
+~~~python
+for i in range(n):
+    for j in range(i, n):
+        xu_ly(i, j)
+~~~
+
+Giả sử \(n\) là số nguyên không âm và mỗi lần gọi **xu_ly** có chi phí hằng số.
+
+### 5.1. Đếm theo chỉ số ngoài
+
+Khi \(i\) cố định, \(j\) nhận các giá trị \(i,i+1,\ldots,n-1\). Có \(n-i\) giá trị. Tổng số lần thực hiện là:
 
 \[
-|R|=\sum_{a\in A}|\{b\in B:(a,b)\in R\}|.
+C(n)=\sum_{i=0}^{n-1}(n-i)
 \]
 
-Hoặc đếm theo từng phần tử của `B`:
+Đổi biến \(r=n-i\), ta được:
 
 \[
-|R|=\sum_{b\in B}|\{a\in A:(a,b)\in R\}|.
+C(n)=\sum_{r=1}^{n}r=\frac{n(n+1)}{2}
 \]
 
-Ví dụ, nếu `A` là danh sách người dùng, `B` là danh sách nhóm và `R` là quan hệ “người dùng thuộc nhóm”, vế thứ nhất cộng số thành viên từng người dùng tham gia; vế thứ hai cộng số người trong từng nhóm. Hai tổng bằng số liên kết người dùng-nhóm.
+Vì thế số lần gọi **xu_ly** là \(\Theta(n^2)\).
 
-## 5. Đếm kép trên đồ thị
+### 5.2. Đếm theo chỉ số trong
 
-Đồ thị là một ứng dụng tự nhiên của đếm kép vì mỗi cạnh liên hệ với các đỉnh theo hai đầu mút.
-
-Xét đồ thị vô hướng hữu hạn `G=(V,E)` không có khuyên. Xét tập các **liên thuộc đỉnh-cạnh** (*vertex-edge incidences*):
+Ta xét cùng tập cặp chỉ số:
 
 \[
-I=\{(v,e):v\text{ là một đầu mút của }e\}.
+S=\{(i,j)\mid 0\le i\le j<n\}
 \]
 
-Ta đếm `|I|` theo hai cách.
-
-- Cố định đỉnh `v`: số cạnh có đầu mút tại `v` chính là bậc `deg(v)`. Cộng trên mọi đỉnh được `\sum_{v\in V}deg(v)`.
-- Cố định cạnh `e`: mỗi cạnh vô hướng có đúng hai đầu mút, nên đóng góp `2`. Cộng trên mọi cạnh được `2|E|`.
-
-Vì hai cách đếm cùng tập liên thuộc:
+Nếu cố định \(j\), chỉ số \(i\) có thể nhận \(0,1,\ldots,j\), tức có \(j+1\) giá trị. Do đó:
 
 \[
-\boxed{\sum_{v\in V}\deg(v)=2|E|.}
+C(n)=\sum_{j=0}^{n-1}(j+1)
+=\frac{n(n+1)}{2}
 \]
 
-Đây là **định lý bắt tay** (*handshaking lemma*). Nếu đồ thị có khuyên, cần dùng quy ước bậc của khuyên đóng góp `2`; khi đó đẳng thức vẫn đúng nếu bậc được định nghĩa theo quy ước chuẩn này.
+Hai phép tính đều đếm mỗi cặp \((i,j)\) trong \(S\) đúng một lần. Cách thứ nhất nhóm theo hàng \(i\), cách thứ hai nhóm theo cột \(j\).
 
-### 5.1. Đồ thị hai phía
+### 5.3. Vì sao phải xác định đúng miền chỉ số?
 
-Với đồ thị hai phía `G=(L\cup R,E)`, mỗi cạnh có đúng một đầu mút ở `L` và một đầu mút ở `R`. Đếm liên thuộc từ phía trái cho:
+Nếu đổi thứ tự mà vô tình dùng \(i=0,\ldots,j-1\), ta đã bỏ mất các cặp \(i=j\). Nếu dùng \(i=0,\ldots,n-1\) cho mọi \(j\), ta lại đếm cả các cặp không thỏa \(i\le j\). Sai một cận có thể làm sai cả hệ số và kết luận chính xác.
+
+Trong phân tích tiệm cận, lỗi cận nhỏ đôi khi không đổi bậc cuối cùng, nhưng vẫn làm sai công thức chính xác và có thể ảnh hưởng khi số lần lặp là đầu vào cho một phân tích khác.
+
+## 6. Đếm các cặp và phân biệt có thứ tự
+
+Nhiều bài toán đếm cặp có thể gây nhầm lẫn giữa cặp có thứ tự và cặp không có thứ tự.
+
+Với \(n\) phần tử phân biệt:
+
+- Số cặp có thứ tự \((i,j)\) với \(i\ne j\) là \(n(n-1)\).
+- Số cặp không có thứ tự \(\{i,j\}\) với \(i\ne j\) là \(n(n-1)/2\).
+- Số cặp có thứ tự cho phép \(i=j\) là \(n^2\).
+- Số cặp không có thứ tự cho phép hai phần tử trùng nhau là \(n(n+1)/2\).
+
+Lý do xuất hiện phép chia cho 2 trong cặp không thứ tự là mỗi cặp \(\{i,j\}\) với \(i\ne j\) có hai cách viết có thứ tự: \((i,j)\) và \((j,i)\).
+
+### Ví dụ: các cặp chỉ số trong một vòng lặp
+
+Vòng lặp:
+
+~~~python
+for i in range(n):
+    for j in range(i + 1, n):
+        xu_ly_cap(i, j)
+~~~
+
+chỉ xét \(i<j\), nên mỗi cặp không thứ tự được xử lý đúng một lần. Số lần gọi là:
 
 \[
-\sum_{u\in L}\deg(u)=|E|.
+\sum_{i=0}^{n-1}(n-i-1)
+=\frac{n(n-1)}{2}
 \]
 
-Đếm từ phía phải cũng cho:
+Nếu vòng trong chạy từ 0 đến \(n-1\), bỏ qua trường hợp \(i=j\) nhưng không loại trường hợp \(i>j\), mỗi cặp không thứ tự sẽ xuất hiện hai lần. Khi đó cần phân biệt mục tiêu của thuật toán là xử lý cặp có thứ tự hay không có thứ tự.
+
+## 7. Đổi thứ tự tổng trong một miền tam giác
+
+Một cách trực quan để đổi thứ tự tổng là vẽ miền các cặp chỉ số trên mặt phẳng nguyên.
+
+Xét:
 
 \[
-\sum_{v\in R}\deg(v)=|E|.
+S=\{(i,j)\mid 1\le i\le j\le n\}
 \]
 
-Do đó:
+Với \(n=4\), các cặp là:
+
+~~~text
+(1,1) (1,2) (1,3) (1,4)
+       (2,2) (2,3) (2,4)
+              (3,3) (3,4)
+                     (4,4)
+~~~
+
+Nếu nhóm theo \(i\), hàng thứ \(i\) có \(n-i+1\) cặp. Nếu nhóm theo \(j\), cột thứ \(j\) có \(j\) cặp.
 
 \[
-\sum_{u\in L}\deg(u)=\sum_{v\in R}\deg(v)=|E|.
+\sum_{i=1}^{n}\sum_{j=i}^{n}1
+=\sum_{i=1}^{n}(n-i+1)
 \]
 
-Đẳng thức này thường dùng để kiểm tra điều kiện cần trong các bài toán ghép cặp và ghép nối.
-
-## 6. Dùng đếm kép để phân tích thuật toán
-
-Trong phân tích thuật toán, ta thường cần đếm số lần một câu lệnh được thực hiện. Với vòng lặp lồng nhau, số lần lặp chính là số phần tử của tập chỉ số. Đếm kép cho phép chọn cách nhóm thuận tiện nhất để tìm công thức hoặc cận.
-
-### 6.1. Vòng lặp tam giác
-
-Xét mã giả:
-
-```text
-for i = 1 to n:
-    for j = i to n:
-        process(i, j)
-```
-
-Mỗi lần gọi `process(i,j)` tương ứng với một cặp trong tập:
+và:
 
 \[
-S=\{(i,j):1\le i\le j\le n\}.
+\sum_{j=1}^{n}\sum_{i=1}^{j}1
+=\sum_{j=1}^{n}j
 \]
 
-Đếm theo `i`, tổng số lần gọi là:
+Cả hai bằng \(n(n+1)/2\).
+
+### 7.1. Miền có tổng bị chặn
+
+Xét miền:
 
 \[
-\sum_{i=1}^{n}(n-i+1).
+S=\{(i,j)\mid i\ge1,\ j\ge1,\ i+j\le n\}
 \]
 
-Đếm theo `j`, tổng số lần gọi cũng là:
+Với \(i\) cố định, \(j\) chạy từ 1 đến \(n-i\). Vì vậy:
 
 \[
-\sum_{j=1}^{n}j=\frac{n(n+1)}{2}.
+\sum_{i=1}^{n-1}\sum_{j=1}^{n-i}1
+=\sum_{i=1}^{n-1}(n-i)
+=\frac{n(n-1)}{2}
 \]
 
-Nếu mỗi lần `process` tốn `Θ(1)`, tổng thời gian là:
+Nếu cố định \(j\), \(i\) chạy từ 1 đến \(n-j\), nên:
 
 \[
-T(n)=\Theta(n^2).
+\sum_{j=1}^{n-1}\sum_{i=1}^{n-j}1
+=\sum_{j=1}^{n-1}(n-j)
+=\frac{n(n-1)}{2}
 \]
 
-Đếm kép vừa cho công thức chính xác số lần lặp, vừa giúp chứng minh cận tiệm cận. Khi `n` lớn, `n(n+1)/2` có bậc `n²`.
+Miền này đối xứng theo \(i\) và \(j\), nên hai tổng có cùng dạng. Với miền không đối xứng, cận sau khi đổi thứ tự có thể thay đổi đáng kể; hãy mô tả miền bằng bất đẳng thức trước rồi suy ra cận mới.
 
-### 6.2. Đổi thứ tự vòng lặp trên hình chữ nhật
+## 8. Ứng dụng cho tổng chi phí của thuật toán
 
-Xét hai vòng lặp:
-
-```text
-for i = 1 to r:
-    for j = 1 to c:
-        process(i, j)
-```
-
-Tập lần gọi là tất cả cặp `(i,j)` với `1≤i≤r` và `1≤j≤c`. Có `r c` cặp. Ta cũng có thể mô tả cùng tập bằng cách cho `j` chạy ngoài và `i` chạy trong:
-
-```text
-for j = 1 to c:
-    for i = 1 to r:
-        process(i, j)
-```
-
-Hai phiên bản thực hiện đúng `r c` lần gọi nếu phần thân không thay đổi. Tuy nhiên, trên máy thật thứ tự truy cập có thể ảnh hưởng tính cục bộ bộ nhớ. Với ma trận lưu theo hàng, duyệt `j` bên trong thường truy cập các phần tử liên tiếp; đổi thứ tự vòng lặp có thể làm mẫu truy cập kém tuần tự. Số lần lặp bằng nhau không bảo đảm thời gian đồng hồ bằng nhau.
-
-### 6.3. Đếm số lần một phần tử được xử lý
-
-Giả sử một thuật toán duyệt các cặp chỉ số `(i,j)` với `i<j`, rồi cập nhật hai phần tử `A[i]` và `A[j]`. Mỗi cặp tạo ra hai lượt chạm vào phần tử. Tổng số lượt chạm là:
+Giả sử vòng lặp ngoài chọn một tác vụ \(i\), còn vòng lặp trong thực hiện một số công việc \(c_i\) phụ thuộc \(i\). Tổng thời gian có dạng:
 
 \[
-2\binom{n}{2}=n(n-1).
+T(n)=\sum_{i=1}^{n}c_i
 \]
 
-Ta có thể đếm theo cặp, hoặc cố định một phần tử `k` và đếm số cặp chứa `k`. Mỗi phần tử xuất hiện trong `n-1` cặp, nên tổng lượt chạm là:
+Nếu \(c_i=n-i+1\), ta có:
 
 \[
-\sum_{k=1}^{n}(n-1)=n(n-1).
+T(n)=\sum_{i=1}^{n}(n-i+1)=\frac{n(n+1)}{2}
+=\Theta(n^2)
 \]
 
-Hai cách kiểm tra chéo cùng một lượng công việc. Nếu mỗi cặp còn thực hiện một số thao tác khác, ta có thể cộng riêng từng loại thao tác để lập hàm chi phí.
+Đôi khi, tính \(c_i\) theo chỉ số ngoài khá khó. Ta có thể đổi góc nhìn và đếm số lần mỗi phần tử hoặc mỗi vị trí được truy cập. Nếu cùng một tập các thao tác được đếm đúng một lần, tổng không thay đổi.
 
-## 7. Đổi thứ tự tổng để tìm cận tổng quát
+### 8.1. Ví dụ: mỗi phần tử được so sánh với các phần tử phía sau
 
-Một tổng lồng nhau đôi khi khó đánh giá theo cách viết ban đầu. Đổi thứ tự có thể làm số hạng trong trở nên đơn giản hoặc cho phép dùng một cận đồng đều.
+Một thuật toán so sánh mọi cặp vị trí:
 
-Ví dụ, xét:
+~~~python
+for i in range(n):
+    for j in range(i + 1, n):
+        so_sanh(a[i], a[j])
+~~~
+
+Đếm theo \(i\): phần tử ở vị trí \(i\) được so sánh với \(n-i-1\) phần tử phía sau.
 
 \[
-S(n)=\sum_{i=1}^{n}\sum_{j=1}^{i}1.
+C(n)=\sum_{i=0}^{n-1}(n-i-1)
+=\frac{n(n-1)}{2}
 \]
 
-Tổng trong bằng `i`, do đó:
+Đếm theo \(j\): phần tử ở vị trí \(j\) được so sánh với \(j\) phần tử đứng trước.
 
 \[
-S(n)=\sum_{i=1}^{n}i=\frac{n(n+1)}{2}=\Theta(n^2).
+C(n)=\sum_{j=0}^{n-1}j
+=\frac{n(n-1)}{2}
 \]
 
-Ta cũng có thể đổi thứ tự bằng cách đếm các cặp `1≤j≤i≤n` theo `j` trước. Với mỗi `j`, `i` chạy từ `j` đến `n`, có `n-j+1` lựa chọn:
+Hai phép đếm cho cùng số phép so sánh. Cách thứ hai hữu ích nếu ta muốn phân tích công việc gắn với từng phần tử ở vị trí đích.
+
+### 8.2. Đếm số lần một phần tử được truy cập
+
+Giả sử một thuật toán có các vòng lặp tạo ra tập thao tác \(S\). Ta có thể đếm tổng số thao tác bằng:
+
+- Số thao tác do từng vòng lặp ngoài sinh ra.
+- Số thao tác liên quan đến từng phần tử dữ liệu.
+- Số thao tác liên quan đến từng nhóm, cạnh, cặp hoặc khối dữ liệu.
+
+Chọn góc nhìn làm cho số lượng theo mỗi nhóm dễ tính nhất. Đếm kép không làm thuật toán chạy nhanh hơn; nó giúp ta tìm được biểu thức chi phí đúng và đôi khi đơn giản hơn.
+
+## 9. Đếm theo hàng và cột trong ma trận
+
+Cho ma trận nhị phân \(A\) kích thước \(n\times m\), trong đó \(A_{ij}=1\) nếu hàng \(i\) có liên hệ với cột \(j\), và bằng 0 nếu không.
+
+Tổng số số 1 có thể tính theo tổng từng hàng:
 
 \[
-S(n)=\sum_{j=1}^{n}(n-j+1).
+R=\sum_{i=1}^{n}\sum_{j=1}^{m}A_{ij}
 \]
 
-Hai cách viết cho cùng kết quả. Cách thứ hai có thể thuận tiện nếu bài toán cần xét số lần mỗi `j` xuất hiện, thay vì số lần mỗi `i` xuất hiện.
-
-### 7.1. Khi mỗi đối tượng có chi phí khác nhau
-
-Nếu mỗi cặp `(i,j)` có chi phí `cᵢⱼ`, tổng chi phí là:
+Hoặc tính theo tổng từng cột:
 
 \[
-C=\sum_i\sum_{j\in J_i}c_{ij}
-=\sum_j\sum_{i\in I_j}c_{ij}.
+C=\sum_{j=1}^{m}\sum_{i=1}^{n}A_{ij}
 \]
 
-Đếm số cặp chưa đủ nếu chi phí mỗi cặp không giống nhau. Tuy vậy, đổi thứ tự tổng vẫn hợp lệ vì ta đang cộng cùng tập các chi phí. Để tìm cận, có thể dùng:
+Vì cả hai đều cộng mọi ô đúng một lần:
 
 \[
-C\le |S|\cdot c_{max}
+R=C
 \]
 
-nếu mọi chi phí đều không âm và `c_max` là cận trên của chi phí mỗi đối tượng. Nếu chi phí phụ thuộc vào `i` hoặc `j`, hãy giữ trọng số đó trong tổng hoặc nhóm các đối tượng có chi phí tương đương.
+Nếu \(A\) là ma trận kề của đồ thị hai phía, tổng hàng đếm số cạnh theo đỉnh ở phía thứ nhất, còn tổng cột đếm số cạnh theo đỉnh ở phía thứ hai. Hai tổng đều bằng số cạnh.
 
-## 8. Các điều kiện cần chú ý khi đổi thứ tự
+### 9.1. Dùng để kiểm tra dữ liệu
 
-Đổi thứ tự tổng hữu hạn thường đơn giản, nhưng cần kiểm tra một số điểm để tránh sai lầm.
+Khi nhập dữ liệu quan hệ hai phía, ta có thể xây hai mảng đếm:
 
-1. **Cùng miền chỉ số:** Viết tập các cặp hoặc bộ chỉ số mà tổng đang duyệt. Khi đổi thứ tự, mô tả lại miền này chính xác.
-2. **Không bỏ sót hoặc đếm lặp:** Mỗi đối tượng phải xuất hiện đúng số lần được yêu cầu. Nếu dùng phân hoạch, các nhóm phải phủ hết tập và rời nhau.
-3. **Giữ nguyên trọng số:** Nếu tổng có số hạng `aᵢⱼ`, phải cộng đúng số hạng đó sau khi đổi thứ tự.
-4. **Phân biệt tổng hữu hạn và vô hạn:** Với tổng hữu hạn, đổi thứ tự các số hạng là hợp lệ. Với tổng vô hạn, cần điều kiện hội tụ hoặc các điều kiện phù hợp như số hạng không âm; không được tự động áp dụng quy tắc tổng hữu hạn.
-5. **Phân biệt đếm thao tác với thứ tự thực thi:** Hai vòng lặp có cùng tập cặp có thể có số lần lặp như nhau nhưng thời gian thực khác do cache, đồng bộ hoặc phụ thuộc dữ liệu.
-6. **Kiểm tra quy ước đối tượng:** Trong đồ thị vô hướng, mỗi cạnh có hai đầu mút; trong đồ thị có hướng, cần phân biệt bậc vào và bậc ra. Trong ma trận, một ô có thể bằng `0` hoặc khác `0`; phải định nghĩa chính xác thuộc tính đang đếm.
+- Số liên kết theo từng đối tượng phía X.
+- Số liên kết theo từng đối tượng phía Y.
 
-## 9. Quy trình áp dụng đếm kép
+Tổng hai mảng phải bằng nhau nếu cả hai được xây từ cùng tập liên kết và không bỏ sót hoặc đếm trùng. Đây là một kiểm tra nhất quán hữu ích trong xử lý dữ liệu.
 
-Khi gặp một bài toán cần đếm hoặc một tổng lồng nhau, hãy thực hiện:
+Nếu hai tổng khác nhau, cần kiểm tra:
 
-1. Xác định chính xác đối tượng cần đếm, chẳng hạn cặp chỉ số, liên thuộc đỉnh-cạnh hoặc ô khác `0`.
-2. Viết tập đối tượng dưới dạng điều kiện toán học.
-3. Chọn cách phân nhóm thứ nhất và đếm số đối tượng trong mỗi nhóm.
-4. Chọn cách phân nhóm thứ hai, thường cố định một tọa độ hoặc một thuộc tính khác.
-5. Viết hai tổng và xác nhận mỗi đối tượng được tính đúng một lần ở cả hai vế.
-6. Rút gọn tổng để thu được công thức chính xác hoặc cận tiệm cận.
-7. Nếu dùng kết quả để phân tích thuật toán, nhân số đối tượng với chi phí xử lý tương ứng và nêu rõ mô hình chi phí.
+- Một phía có bỏ sót liên kết không?
+- Có ghi một liên kết hai lần ở một phía không?
+- Hai phía có đang dùng cùng định nghĩa về một liên kết không?
+- Dữ liệu có được cập nhật đồng bộ không?
 
-Đối với một vòng lặp lồng nhau, bước quan trọng nhất là viết tập các bộ chỉ số. Khi tập đó đã rõ, việc đổi thứ tự tổng trở thành việc chọn cách đếm thuận tiện hơn.
+## 10. Đếm kép có trọng số
 
-## 10. Những lỗi thường gặp
+Không phải mọi đối tượng đều đóng góp 1. Giả sử mỗi cặp \((x,y)\in R\) có trọng số \(w(x,y)\). Tổng trọng số là:
 
-- **Đổi vị trí hai dấu tổng nhưng không đổi giới hạn:** Điều này có thể tạo ra một miền chỉ số khác với miền ban đầu.
-- **Đếm hai loại đối tượng khác nhau:** Ví dụ, nhầm số lượt tham gia với số người khác nhau khi một người có thể tham gia nhiều nhóm.
-- **Bỏ qua đối tượng trùng lặp:** Các nhóm không rời nhau có thể làm một đối tượng bị đếm nhiều lần.
-- **Không kiểm tra trường hợp biên:** Chỉ số bắt đầu từ `0` hay `1`, miền rỗng và `n=0` có thể làm công thức sai.
-- **Quên trọng số:** Nếu mỗi đối tượng có chi phí khác nhau, chỉ đếm số đối tượng không đủ để tính tổng công việc.
-- **Áp dụng tự động cho tổng vô hạn:** Đổi thứ tự tổng vô hạn có thể làm thay đổi kết quả nếu không thỏa điều kiện hội tụ.
-- **Suy ra thời gian thực bằng nhau từ số lần lặp bằng nhau:** Thứ tự truy cập bộ nhớ và các chi phí hệ thống có thể khác.
+\[
+W=\sum_{(x,y)\in R}w(x,y)
+\]
 
-## 11. Kết luận
+Ta có thể nhóm theo \(x\):
 
-Đếm kép là cách chứng minh hai biểu thức bằng nhau bằng cách chỉ ra chúng cùng đếm một tập đối tượng hữu hạn theo hai cách phân nhóm. Hàm chỉ thị chuyển điều kiện cần đếm thành tổng; đổi thứ tự tổng giúp nhóm theo tọa độ hoặc thuộc tính thuận tiện hơn. Với miền chỉ số phụ thuộc nhau, phải mô tả lại miền khi đổi thứ tự để không bỏ sót hay đếm lặp.
+\[
+W=\sum_{x\in X}\sum_{y:(x,y)\in R}w(x,y)
+\]
 
-Trong phân tích thuật toán, kỹ thuật này giúp đếm số lần lặp, số lần truy cập và số thao tác trên đồ thị, ma trận hoặc các cặp chỉ số. Sau khi đếm được số đối tượng, ta kết hợp với chi phí xử lý mỗi đối tượng để suy ra hàm thời gian. Hãy luôn xác định tập đang đếm, quy ước tính và mô hình chi phí trước khi rút ra kết luận tiệm cận.
+Hoặc nhóm theo \(y\):
+
+\[
+W=\sum_{y\in Y}\sum_{x:(x,y)\in R}w(x,y)
+\]
+
+Hai cách vẫn bằng nhau vì mỗi cặp có trọng số được cộng đúng một lần.
+
+### Ví dụ: tổng lưu lượng
+
+Giả sử một hệ thống có các máy gửi và nhận dữ liệu. \(w(x,y)\) là số byte máy \(x\) gửi cho máy \(y\).
+
+- Cộng theo máy gửi cho biết tổng byte phát ra từ từng máy.
+- Cộng theo máy nhận cho biết tổng byte đi vào từng máy.
+
+Tổng byte toàn hệ thống tính theo hai phía phải bằng nhau nếu mọi thông điệp gửi đều được ghi nhận đúng một lần ở phía gửi và một lần ở phía nhận, cùng một phạm vi đo. Nếu có dữ liệu bị mất, truyền lại hoặc tính cả header ở một phía mà không tính ở phía kia, cần thống nhất đơn vị và quy ước trước khi so sánh.
+
+## 11. Đếm kép trong đồ thị hai phía
+
+Đồ thị hai phía \(G=(L\cup R,E)\) có hai tập đỉnh rời nhau \(L\) và \(R\), mỗi cạnh nối một đỉnh ở \(L\) với một đỉnh ở \(R\).
+
+Mỗi cạnh có đúng một đầu mút ở \(L\) và một đầu mút ở \(R\). Vì thế:
+
+\[
+\sum_{u\in L}\deg(u)=|E|
+\]
+
+và:
+
+\[
+\sum_{v\in R}\deg(v)=|E|
+\]
+
+Suy ra:
+
+\[
+\sum_{u\in L}\deg(u)=\sum_{v\in R}\deg(v)=|E|
+\]
+
+Khác với đồ thị vô hướng tổng quát, ở đây mỗi cạnh chỉ đóng góp một lần vào tổng bậc của từng phía, và tổng của riêng một phía đã bằng số cạnh.
+
+Ứng dụng: trong bài toán ghép cặp giữa người và công việc, nếu mỗi cặp hợp lệ là một cạnh, tổng số lựa chọn của tất cả người bằng tổng số lựa chọn của tất cả công việc. Đếm theo hai phía giúp kiểm tra cấu trúc và xây dựng cận cho số liên kết.
+
+## 12. Dùng đếm kép để chứng minh một cận
+
+Đếm kép thường tạo ra bất đẳng thức khi một cách đếm có thể được chặn trên hoặc chặn dưới dễ dàng.
+
+Ví dụ, có \(n\) người và mỗi người có thể kết nối với một số người khác. Nếu mỗi người có bậc không quá \(d\), thì tổng bậc thỏa:
+
+\[
+\sum_{v\in V}\deg(v)\le nd
+\]
+
+Theo định lý bắt tay:
+
+\[
+2E\le nd
+\]
+
+nên:
+
+\[
+E\le \frac{nd}{2}
+\]
+
+Ta đã biến giới hạn cục bộ trên mỗi đỉnh thành cận trên cho tổng số cạnh. Đây là cách lập luận thường gặp trong phân tích cấu trúc dữ liệu và thuật toán đồ thị.
+
+Một ví dụ khác: nếu mỗi phần tử của tập \(X\) liên hệ với tối đa \(k\) phần tử của \(Y\), thì:
+
+\[
+|R|=\sum_{x\in X}d_X(x)\le |X|k
+\]
+
+Nếu đồng thời mỗi phần tử của \(Y\) liên hệ với tối đa \(d\) phần tử của \(X\), ta cũng có:
+
+\[
+|R|\le |Y|d
+\]
+
+Kết hợp hai cận:
+
+\[
+|R|\le \min(|X|k,\ |Y|d)
+\]
+
+Đếm cùng một tập từ hai phía có thể cho hai cận khác nhau; lấy cận nhỏ hơn tạo ra kết quả mạnh hơn.
+
+## 13. Đổi thứ tự tổng trong phân tích xác suất
+
+Với biến chỉ báo, số lần một sự kiện xảy ra có thể được viết thành tổng các biến 0/1. Nếu \(I_i\) bằng 1 khi sự kiện thứ \(i\) xảy ra và bằng 0 nếu không, số sự kiện xảy ra là:
+
+\[
+X=\sum_{i=1}^{n}I_i
+\]
+
+Theo tính tuyến tính của kỳ vọng:
+
+\[
+\mathbb{E}[X]=\sum_{i=1}^{n}\mathbb{E}[I_i]
+=\sum_{i=1}^{n}\Pr(I_i=1)
+\]
+
+Không cần các sự kiện độc lập để dùng tính tuyến tính của kỳ vọng đối với tổng hữu hạn. Điều này rất hữu ích khi phân tích số lần va chạm, số vị trí được chọn hoặc số phép toán xuất hiện trong thuật toán ngẫu nhiên.
+
+Nếu có hai chỉ số:
+
+\[
+X=\sum_{i=1}^{n}\sum_{j=1}^{m}I_{ij}
+\]
+
+ta có thể tính kỳ vọng bằng cách cộng theo \(i\) trước hoặc \(j\) trước:
+
+\[
+\mathbb{E}[X]
+=\sum_i\sum_j\mathbb{E}[I_{ij}]
+=\sum_j\sum_i\mathbb{E}[I_{ij}]
+\]
+
+Với tổng hữu hạn, đổi thứ tự tổng không cần giả thiết độc lập. Điều cần chú ý là xác định đúng biến chỉ báo và xác suất của từng sự kiện.
+
+## 14. Quy trình giải một bài toán đếm kép
+
+Khi cần chứng minh hai tổng bằng nhau hoặc tính một số lượng theo hai cách, hãy làm theo các bước:
+
+1. **Xác định tập đối tượng.** Viết rõ mỗi đối tượng là gì: cặp chỉ số, cạnh, liên kết, lần truy cập, ô ma trận hay sự kiện.
+2. **Xác định điều kiện thuộc tập.** Mô tả chính xác bằng lời hoặc bằng ký hiệu, ví dụ \(S=\{(i,j):1\le i\le j\le n\}\).
+3. **Chọn cách phân nhóm thứ nhất.** Cố định một chỉ số hoặc một đầu mút rồi đếm số đối tượng trong nhóm.
+4. **Cộng số lượng các nhóm.** Nếu các nhóm rời nhau và bao phủ toàn bộ tập, tổng bằng kích thước tập.
+5. **Chọn cách phân nhóm thứ hai.** Nhóm theo chiều còn lại hoặc theo thuộc tính khác.
+6. **Kiểm tra mỗi đối tượng được đếm đúng một lần.** Không bỏ sót, không đếm trùng; nếu có trọng số, mỗi trọng số phải được tính nhất quán.
+7. **So sánh hai biểu thức.** Vì cùng đếm một tập, hai tổng bằng nhau. Sau đó mới rút gọn hoặc dùng bất đẳng thức để suy ra cận.
+
+Với tổng hai chỉ số, một mẹo hữu ích là viết miền chỉ số thành một tập các cặp trước. Sau đó mô tả miền bằng cách cố định từng tọa độ. Cách này giảm nguy cơ đổi sai cận của tổng trong.
+
+## 15. Những lỗi thường gặp
+
+| Lỗi | Hệ quả | Cách tránh |
+|---|---|---|
+| Đổi thứ tự tổng nhưng giữ nguyên cận cũ | Tổng mới có thể chứa hạng tử khác hoặc bỏ sót hạng tử | Viết miền chỉ số thành tập rồi suy ra cận theo chỉ số mới |
+| Đếm một đối tượng ở cả hai nhóm | Kết quả bị nhân đôi | Bảo đảm các nhóm rời nhau hoặc điều chỉnh hệ số |
+| Bỏ sót trường hợp biên | Sai công thức chính xác | Kiểm tra cận đầu, cận cuối và trường hợp tập rỗng |
+| Nhầm cặp có thứ tự với không có thứ tự | Có thể lệch hệ số 2 | Nêu rõ \((i,j)\) hay \(\{i,j\}\), và có cho phép \(i=j\) không |
+| Dùng quan hệ hai phía nhưng định nghĩa khác nhau | Hai tổng không còn đếm cùng đối tượng | Thống nhất ý nghĩa liên kết, lượt và phần tử phân biệt |
+| Đếm kép nhưng không nêu tập đang đếm | Lập luận khó kiểm tra | Định nghĩa tập đối tượng trước khi viết tổng |
+| Cho rằng các biến ngẫu nhiên phải độc lập mới cộng kỳ vọng | Đặt thêm giả thiết không cần thiết | Dùng tính tuyến tính của kỳ vọng cho tổng hữu hạn |
+| Dùng đẳng thức đếm để kết luận cận chặt | Có thể thiếu chứng minh cận dưới | Phân biệt đẳng thức chính xác, cận trên và cận dưới |
+
+## 16. Bài tập tự kiểm tra
+
+### Bài 1
+
+Một bảng có \(n\) hàng và \(m\) cột. Hãy đếm số ô theo hàng và theo cột.
+
+**Đáp án:** Theo hàng có \(n\) nhóm, mỗi nhóm \(m\) ô, nên có \(nm\) ô. Theo cột có \(m\) nhóm, mỗi nhóm \(n\) ô, nên có \(mn\) ô. Hai cách đều đếm cùng tập ô.
+
+### Bài 2
+
+Tính số cặp chỉ số nguyên \((i,j)\) thỏa \(1\le i\le j\le n\) bằng cách cố định \(i\), rồi bằng cách cố định \(j\).
+
+**Đáp án:** Cố định \(i\) có \(n-i+1\) lựa chọn cho \(j\), nên tổng là \(\sum_{i=1}^{n}(n-i+1)\). Cố định \(j\) có \(j\) lựa chọn cho \(i\), nên tổng là \(\sum_{j=1}^{n}j\). Cả hai bằng \(n(n+1)/2\).
+
+### Bài 3
+
+Một đồ thị vô hướng không có khuyên có 12 cạnh. Tổng bậc của tất cả đỉnh bằng bao nhiêu?
+
+**Đáp án:** Theo định lý bắt tay, tổng bậc bằng \(2|E|=24\).
+
+### Bài 4
+
+Một thuật toán có vòng ngoài \(i=0,\ldots,n-1\), vòng trong \(j=i+1,\ldots,n-1\). Có bao nhiêu lần xử lý cặp?
+
+**Đáp án:** Với mỗi \(i\), có \(n-i-1\) giá trị \(j\). Tổng là \(\sum_{i=0}^{n-1}(n-i-1)=n(n-1)/2\).
+
+### Bài 5
+
+Có \(n\) người, mỗi người có tối đa \(k\) liên kết với các mục trong tập \(Y\). Có thể suy ra cận trên nào cho tổng số liên kết?
+
+**Đáp án:** Nếu \(R\) là tập liên kết, mỗi người có tối đa \(k\) liên kết nên \(|R|=\sum_{x\in X}d_X(x)\le nk\).
+
+### Bài 6
+
+Cho \(X=\sum_{i=1}^{n}I_i\), trong đó \(I_i\) là biến chỉ báo của sự kiện thứ \(i\). Có cần các sự kiện độc lập để viết \(\mathbb{E}[X]=\sum_i\mathbb{E}[I_i]\) không?
+
+**Đáp án:** Không. Tính tuyến tính của kỳ vọng áp dụng cho tổng hữu hạn mà không cần giả thiết độc lập.
+
+## 17. Kết luận
+
+Đổi thứ tự tổng và đếm kép dựa trên một nguyên tắc: hai biểu thức bằng nhau nếu chúng đếm hoặc cộng đúng cùng một tập đối tượng, mỗi đối tượng với cùng trọng số. Khi tổng có cận phụ thuộc, phải mô tả miền chỉ số và suy ra lại cận sau khi đổi thứ tự. Khi đếm quan hệ giữa hai tập, có thể nhóm theo phần tử phía thứ nhất hoặc phía thứ hai. Khi phân tích thuật toán, ta có thể đếm số lần lặp, số cặp được xử lý, số liên kết hoặc tổng chi phí theo nhiều góc nhìn.
+
+Một chứng minh đếm kép tốt luôn xác định rõ đối tượng, điều kiện thuộc tập và lý do mỗi đối tượng được tính đúng một lần trong từng cách đếm. Công cụ này giúp suy ra công thức chính xác, cận tiệm cận, tính chất đồ thị và các đẳng thức kỳ vọng; đồng thời làm cho lập luận phân tích thuật toán dễ kiểm tra và ít sai sót hơn.

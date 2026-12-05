@@ -1,121 +1,128 @@
 # Trường hợp trung bình cần một phân bố đầu vào cụ thể
 
-Khi đánh giá một thuật toán, ta thường quan tâm đến thời gian chạy trong trường hợp xấu nhất. Tuy nhiên, trong nhiều ứng dụng, đầu vào không xuất hiện tùy ý: dữ liệu có quy luật, truy vấn có tần suất khác nhau và một số cấu trúc thường gặp hơn cấu trúc khác. Khi đó, **phân tích trường hợp trung bình** giúp ước lượng chi phí mà thuật toán thường phải trả theo một mô hình đầu vào đã xác định.
+Khi phân tích một thuật toán, ta thường muốn biết nó chạy nhanh đến đâu trên những đầu vào mà chương trình sẽ gặp trong thực tế. Cận xấu nhất cho biết mức chi phí lớn nhất có thể xảy ra; cận tốt nhất cho biết trường hợp thuận lợi nhất. Nhưng hai cận này chưa mô tả được mức chi phí thường gặp nếu một số đầu vào xuất hiện thường xuyên hơn những đầu vào khác.
 
-Điểm cốt yếu là phải nêu rõ phân bố đầu vào. “Trung bình” không có nghĩa là lấy vài lần chạy rồi tính trung bình, cũng không tự động có nghĩa là mọi đầu vào cùng kích thước có khả năng xuất hiện như nhau. Kết quả trung bình phụ thuộc vào xác suất gán cho từng đầu vào. Nếu thay đổi phân bố, kết luận có thể thay đổi đáng kể.
+**Phân tích trường hợp trung bình (average-case analysis)** tính chi phí kỳ vọng của thuật toán theo một phân bố xác suất trên các đầu vào có cùng kích thước. Vì vậy, nói “thời gian trung bình là \(O(n)\)” vẫn chưa đủ nếu chưa nêu đầu vào được lấy theo phân bố nào. Phân bố đều trên mọi đầu vào hợp lệ, phân bố theo vị trí phần tử được tìm và phân bố thu thập từ một hệ thống thực tế có thể dẫn đến các kết quả khác nhau.
 
-## 1. Ba cách nhìn về chi phí thuật toán
+Bài học thuộc chương **Các loại bảo đảm** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Trong bài này, trọng tâm là xác định phân bố đầu vào, xây dựng biến ngẫu nhiên biểu diễn chi phí và tính kỳ vọng một cách có căn cứ.
 
-Với một kích thước đầu vào \(n\), gọi \(\mathcal I_n\) là tập các đầu vào hợp lệ có kích thước đó. Với thuật toán xác định, ký hiệu \(T(x)\) là chi phí khi xử lý đầu vào \(x\).
+## Mục tiêu học tập
 
-Ba đại lượng thường gặp là:
+Sau bài học, bạn có thể:
 
-- **Trường hợp tốt nhất:** chi phí nhỏ nhất trên các đầu vào hợp lệ có kích thước \(n\).
-- **Trường hợp xấu nhất:** chi phí lớn nhất trên các đầu vào hợp lệ có kích thước \(n\).
-- **Trường hợp trung bình:** chi phí kỳ vọng khi đầu vào được chọn theo một phân bố xác suất đã chỉ rõ.
+- Phân biệt trường hợp tốt nhất, xấu nhất và trung bình.
+- Giải thích vì sao phân tích trung bình phải nêu rõ phân bố đầu vào.
+- Viết chi phí trung bình dưới dạng kỳ vọng theo phân bố \(D_n\).
+- Tính chi phí trung bình của tìm kiếm tuyến tính dưới các giả định khác nhau.
+- Phân biệt kỳ vọng theo đầu vào với kỳ vọng do thuật toán ngẫu nhiên.
+- Đánh giá giới hạn của kỳ vọng và cách kiểm chứng mô hình bằng dữ liệu thực nghiệm.
 
-Có thể viết:
+## 1. Ba cách nhìn về chi phí của một thuật toán
+
+Gọi \(A\) là một thuật toán và \(x\) là một đầu vào hợp lệ. Ký hiệu \(T_A(x)\) là chi phí thời gian của thuật toán trên chính đầu vào đó, theo một mô hình tính toán đã chọn.
+
+Với các đầu vào có kích thước \(n\), ta thường xét:
+
+- **Trường hợp tốt nhất:** chi phí nhỏ nhất trong các đầu vào kích thước \(n\).
+- **Trường hợp xấu nhất:** chi phí lớn nhất trong các đầu vào kích thước \(n\).
+- **Trường hợp trung bình:** chi phí kỳ vọng khi đầu vào được chọn theo một phân bố xác suất đã xác định.
+
+Nếu \(\mathcal I_n\) là tập các đầu vào hợp lệ có kích thước \(n\), thì:
 
 \[
-T_{\mathrm{best}}(n)=\min_{x\in\mathcal I_n}T(x)
+T_{\mathrm{best}}(n)=\min_{x\in\mathcal I_n}T_A(x)
 \]
 
 \[
-T_{\mathrm{worst}}(n)=\max_{x\in\mathcal I_n}T(x)
+T_{\mathrm{worst}}(n)=\max_{x\in\mathcal I_n}T_A(x)
 \]
 
-Nếu \(D_n(x)\) là xác suất đầu vào \(x\) được chọn, chi phí trung bình là:
+Hai biểu thức trên chỉ phụ thuộc vào tập đầu vào và chi phí của thuật toán. Để định nghĩa trường hợp trung bình, ta cần thêm một phân bố xác suất trên \(\mathcal I_n\).
+
+## 2. Phân bố đầu vào là gì?
+
+Một phân bố đầu vào mô tả xác suất xuất hiện của từng đầu vào hoặc từng nhóm đầu vào. Ký hiệu \(D_n\) là phân bố trên các đầu vào hợp lệ có kích thước \(n\).
+
+Với tập đầu vào rời rạc, đặt:
 
 \[
-T_{\mathrm{avg}}(n)
-=\mathbb E_{X\sim D_n}[T(X)]
-=\sum_{x\in\mathcal I_n}D_n(x)T(x)
+P_{D_n}(x)=\Pr[X=x]
 \]
 
-Các xác suất phải thỏa:
+trong đó \(X\) là biến ngẫu nhiên biểu diễn đầu vào được lấy theo phân bố \(D_n\). Các xác suất phải không âm và tổng trên mọi đầu vào hợp lệ bằng 1:
 
 \[
-D_n(x)\geq0,\qquad
-\sum_{x\in\mathcal I_n}D_n(x)=1
+\sum_{x\in\mathcal I_n}P_{D_n}(x)=1
 \]
 
-Công thức cho thấy trường hợp trung bình không chỉ phụ thuộc vào thuật toán và kích thước \(n\), mà còn phụ thuộc vào phân bố \(D_n\).
-
-### 1.1. Phân bố đều chỉ là một lựa chọn
-
-Nếu mọi đầu vào trong \(\mathcal I_n\) có xác suất như nhau, phân bố là đều và:
+Chi phí trung bình của thuật toán \(A\) theo phân bố \(D_n\) là:
 
 \[
-D_n(x)=\frac{1}{|\mathcal I_n|}
+\boxed{
+T_{\mathrm{avg}}(n;D_n)
+=\mathbb E_{X\sim D_n}[T_A(X)]
+=\sum_{x\in\mathcal I_n}P_{D_n}(x)T_A(x)
+}
+\]
+
+Mỗi đầu vào đóng góp chi phí của nó nhân với xác suất xuất hiện. Đầu vào thường gặp có trọng số lớn hơn; đầu vào hiếm gặp có trọng số nhỏ hơn.
+
+Khi phân tích tiệm cận, ta thường xét một họ phân bố \(\{D_n\}\), nghĩa là mỗi kích thước \(n\) có một phân bố tương ứng. Kết luận như \(T_{\mathrm{avg}}(n;D_n)\in O(f(n))\) phải được hiểu là cận theo họ phân bố đã nêu.
+
+### Phân bố đều chỉ là một lựa chọn
+
+Nếu mọi đầu vào trong \(\mathcal I_n\) có xác suất như nhau, ta có phân bố đều:
+
+\[
+P_{D_n}(x)=\frac{1}{|\mathcal I_n|}
 \]
 
 Khi đó:
 
 \[
-T_{\mathrm{avg}}(n)
+T_{\mathrm{avg}}(n;D_n)
 =\frac{1}{|\mathcal I_n|}
-\sum_{x\in\mathcal I_n}T(x)
+\sum_{x\in\mathcal I_n}T_A(x)
 \]
 
-Đây là công thức trung bình cộng quen thuộc. Tuy nhiên, nó chỉ đúng khi ta thực sự giả định mọi đầu vào trong tập đang xét có xác suất bằng nhau.
+Nhưng “mọi đầu vào có xác suất như nhau” không phải một giả định tự nhiên cho mọi ứng dụng. Chẳng hạn, các chuỗi ký tự có thể không xuất hiện đồng đều; các đồ thị thực tế có thể thiên về đồ thị thưa; một số vị trí trong mảng có thể được truy vấn thường xuyên hơn vị trí khác.
 
-Ví dụ, nếu đầu vào là một hoán vị của \(n\) phần tử phân biệt, ta có thể giả định mọi hoán vị trong \(n!\) hoán vị xuất hiện như nhau. Nhưng với truy vấn tìm kiếm trong một danh sách người dùng, các khóa được hỏi có thể tập trung vào một nhóm nhỏ. Giả định phân bố đều khi đó có thể không phản ánh tải thực tế.
+Phải nói rõ phân bố đều trên tập nào. Phân bố đều trên mọi chuỗi độ dài \(n\), mọi hoán vị của \(n\) phần tử, mọi mảng có giá trị trong một miền hữu hạn hay mọi đồ thị có \(n\) đỉnh là các mô hình khác nhau.
 
-### 1.2. Phân bố có thể thay đổi theo kích thước
+## 3. Ví dụ đầy đủ: tìm kiếm tuyến tính
 
-Trong phân tích tiệm cận, ta thường xét một họ phân bố \(D_n\), mỗi phân bố ứng với kích thước \(n\). Không nhất thiết phân bố ở kích thước lớn là bản phóng to của phân bố ở kích thước nhỏ.
+Cho mảng \(A\) gồm \(n\) phần tử phân biệt và một giá trị cần tìm \(x\). Thuật toán kiểm tra lần lượt từ đầu mảng:
 
-Chẳng hạn, hệ thống có thể lưu dữ liệu ngày càng nhiều nhưng tỷ lệ truy vấn vào các bản ghi gần đây cũng tăng. Khi đó, xác suất một truy vấn trỏ đến từng vị trí có thể thay đổi theo \(n\). Muốn khẳng định \(T_{\mathrm{avg}}(n)=O(f(n))\), cần phân tích kỳ vọng dưới đúng họ phân bố đã chọn khi \(n\) tăng.
+~~~text
+LINEAR-SEARCH(A, x):
+    for i = 1 to n:
+        if A[i] == x:
+            return i
+    return NOT_FOUND
+~~~
 
-## 2. Vì sao phải nêu phân bố đầu vào?
+Gọi \(C\) là số phép so sánh giữa phần tử mảng và \(x\).
 
-Một thuật toán có thể xử lý hai đầu vào cùng kích thước với chi phí rất khác nhau. Nếu các đầu vào có chi phí khác nhau, việc tính trung bình cần biết mỗi loại xuất hiện thường xuyên đến mức nào.
+- Nếu \(x\) ở vị trí \(i\), thuật toán thực hiện \(i\) phép so sánh.
+- Nếu \(x\) không có trong mảng, thuật toán thực hiện \(n\) phép so sánh.
 
-Xét một thuật toán có hai kiểu đầu vào:
+Vì vậy, trường hợp tốt nhất là 1 phép so sánh và trường hợp xấu nhất là \(n\) phép so sánh.
 
-- Kiểu A có chi phí \(n\).
-- Kiểu B có chi phí \(n^2\).
+### Trường hợp A: chắc chắn tìm thấy và vị trí đều nhau
 
-Nếu kiểu B xuất hiện với xác suất \(1/n\), còn kiểu A xuất hiện với xác suất \(1-1/n\), chi phí kỳ vọng là:
+Giả sử \(x\) chắc chắn xuất hiện đúng một lần và mỗi vị trí từ 1 đến \(n\) có xác suất như nhau:
 
 \[
-\mathbb E[T]
-=\left(1-\frac1n\right)n+\frac1n n^2
-=2n-1
-=\Theta(n)
+\Pr[X\text{ ở vị trí }i]=\frac1n
 \]
 
-Nếu kiểu B luôn xuất hiện, chi phí trung bình lại là \(\Theta(n^2)\). Cùng một thuật toán và cùng kích thước đầu vào, chỉ thay phân bố đã làm thay đổi bậc tăng của chi phí trung bình.
-
-Vì vậy, phát biểu “thuật toán chạy trung bình \(O(n)\)” chưa đủ thông tin nếu không nói trung bình trên tập đầu vào nào và theo xác suất nào.
-
-Một phân bố đầu vào cụ thể cần xác định ít nhất:
-
-1. **Miền đầu vào:** những cấu trúc nào được xem là hợp lệ?
-2. **Kích thước:** đang xét các đầu vào có cùng \(n\), hay kích thước cũng là một biến ngẫu nhiên?
-3. **Xác suất:** mỗi đầu vào hoặc mỗi lớp đầu vào có xác suất bao nhiêu?
-4. **Nguồn giả định:** phân bố đến từ mô hình toán học, yêu cầu bài toán, dữ liệu quan sát hay mô hình tải của ứng dụng?
-5. **Phạm vi kết luận:** kết quả chỉ đúng dưới phân bố này hay còn đúng với một nhóm phân bố rộng hơn?
-
-## 3. Ví dụ: tìm kiếm tuần tự
-
-Giả sử một mảng có \(n\) phần tử và thuật toán tìm kiếm tuần tự kiểm tra từ trái sang phải. Nếu khóa cần tìm ở vị trí \(j\), với vị trí được đánh số từ 1, thuật toán thực hiện \(j\) phép so sánh. Nếu khóa không xuất hiện, thuật toán kiểm tra cả \(n\) phần tử.
-
-### 3.1. Khóa luôn xuất hiện và vị trí phân bố đều
-
-Giả sử khóa chắc chắn có trong mảng và vị trí của nó có xác suất như nhau ở cả \(n\) vị trí:
-
-\[
-P(X=j)=\frac1n,\qquad 1\leq j\leq n
-\]
-
-Số phép so sánh kỳ vọng là:
+Kỳ vọng số phép so sánh là:
 
 \[
 \begin{aligned}
 \mathbb E[C]
-&=\sum_{j=1}^{n}P(X=j)\cdot j\\
-&=\frac1n\sum_{j=1}^{n}j\\
+&=\sum_{i=1}^{n}i\cdot\frac1n\\
+&=\frac1n\sum_{i=1}^{n}i\\
 &=\frac1n\cdot\frac{n(n+1)}2\\
 &=\frac{n+1}{2}
 \end{aligned}
@@ -124,246 +131,258 @@ Số phép so sánh kỳ vọng là:
 Do đó:
 
 \[
-\mathbb E[C]=\Theta(n)
+\mathbb E[C]\in\Theta(n)
 \]
 
-Trong mô hình này, chi phí trung bình vẫn tuyến tính theo \(n\), dù trung bình chỉ bằng khoảng một nửa số phép so sánh của trường hợp xấu nhất.
+Trong mô hình này, tìm kiếm tuyến tính có số phép so sánh trung bình khoảng một nửa số phần tử. Tuy nhiên, kết quả vẫn tuyến tính theo \(n\), cùng bậc với trường hợp xấu nhất.
 
-### 3.2. Khóa có thể không xuất hiện
+### Trường hợp B: xác suất không tìm thấy là đáng kể
 
-Gọi \(p_0\) là xác suất khóa không xuất hiện. Với \(1\leq j\leq n\), gọi \(p_j\) là xác suất khóa xuất hiện ở vị trí \(j\). Ta có:
+Giả sử xác suất tìm thấy \(x\) là \(p\). Nếu tìm thấy, vị trí xuất hiện được phân bố đều trong \(n\) vị trí. Nếu không tìm thấy, thuật toán phải kiểm tra cả \(n\) phần tử.
+
+Khi đó:
 
 \[
-p_0+\sum_{j=1}^{n}p_j=1
+\mathbb E[C]
+=p\frac{n+1}{2}+(1-p)n
+\]
+
+Nếu \(p\) là một hằng số độc lập với \(n\), kỳ vọng vẫn thuộc \(\Theta(n)\). Nếu \(p\) thay đổi theo \(n\), cần giữ biểu thức đầy đủ để phân tích.
+
+Ví dụ, nếu \(p=0.8\), phần lớn truy vấn tìm thấy giá trị, nhưng 20% truy vấn không tìm thấy vẫn cần quét toàn bộ mảng. Không thể bỏ qua nhóm đầu vào này khi tính kỳ vọng.
+
+### Trường hợp C: vị trí có xác suất khác nhau
+
+Gọi \(p_i\) là xác suất giá trị xuất hiện ở vị trí \(i\), và \(p_0\) là xác suất giá trị không xuất hiện. Khi đó:
+
+\[
+p_0+\sum_{i=1}^{n}p_i=1
 \]
 
 Số phép so sánh kỳ vọng là:
 
 \[
-\mathbb E[C]
-=p_0n+\sum_{j=1}^{n}p_jj
+\boxed{
+\mathbb E[C]=np_0+\sum_{i=1}^{n}i\,p_i
+}
 \]
 
-Nếu xác suất không xuất hiện lớn, thành phần \(p_0n\) có thể chiếm phần lớn chi phí. Nếu truy vấn thường trúng các vị trí đầu, số phép so sánh kỳ vọng có thể thấp hơn nhiều.
+Nếu các vị trí đầu mảng có xác suất lớn, kỳ vọng có thể nhỏ hơn đáng kể so với trường hợp vị trí đều nhau. Nếu xác suất tập trung ở cuối mảng hoặc ở trường hợp không tìm thấy, chi phí trung bình có thể gần \(n\).
 
-### 3.3. Hai phân bố, hai kết quả
+Ba kết quả trên không mâu thuẫn. Chúng dùng ba phân bố đầu vào khác nhau.
 
-Xét hai mô hình đều bảo đảm khóa có trong mảng:
+## 4. Tính kỳ vọng theo các nhóm đầu vào
 
-- **Mô hình đều:** mỗi vị trí có xác suất \(1/n\). Khi đó \(\mathbb E[C]=(n+1)/2=\Theta(n)\).
-- **Mô hình tập trung:** khóa ở vị trí 1 với xác suất \(1-1/n\), ở vị trí \(n\) với xác suất \(1/n\). Khi đó:
+Trong thực tế, tập đầu vào có thể rất lớn nên khó liệt kê từng trường hợp. Ta có thể chia đầu vào thành các nhóm \(G_1,G_2,\ldots,G_m\).
+
+Gọi \(p_j=\Pr[X\in G_j]\) và:
 
 \[
-\mathbb E[C]
-=\left(1-\frac1n\right)\cdot1+\frac1n\cdot n
-=2-\frac1n
-=\Theta(1)
+\mu_j=\mathbb E[T_A(X)\mid X\in G_j]
 \]
 
-Thuật toán không thay đổi và trường hợp xấu nhất vẫn cần \(n\) phép so sánh. Tuy nhiên, chi phí trung bình chuyển từ tuyến tính sang hằng số vì phân bố truy vấn đã thay đổi.
-
-Ví dụ này cho thấy kết quả trung bình là kết luận có điều kiện. Nó không phải một thuộc tính chỉ do mã nguồn quyết định.
-
-## 4. Cách xây dựng phân bố đầu vào
-
-Phân bố nên xuất phát từ bản chất bài toán hoặc cách hệ thống được sử dụng. Có một số cách xây dựng thường gặp.
-
-### 4.1. Mô hình ngẫu nhiên tự nhiên
-
-Một số bài toán có mô hình ngẫu nhiên rõ ràng:
-
-- Hoán vị ngẫu nhiên: mọi thứ tự của \(n\) phần tử phân biệt có xác suất như nhau.
-- Chuỗi bit ngẫu nhiên: mỗi bit độc lập nhận 0 hoặc 1 với xác suất \(1/2\).
-- Đồ thị ngẫu nhiên: mỗi cạnh có thể được chọn theo một xác suất hoặc theo một mô hình sinh đồ thị cụ thể.
-- Tập con ngẫu nhiên: mỗi phần tử được chọn độc lập với một xác suất đã cho.
-
-Các mô hình này hữu ích khi giả định phù hợp với cách dữ liệu được sinh ra hoặc khi cần một mô hình chuẩn để so sánh thuật toán. Cần nêu rõ các giả định độc lập, xác suất và miền giá trị.
-
-### 4.2. Mô hình dựa trên tải thực tế
-
-Trong hệ thống đang vận hành, có thể xây dựng phân bố từ dữ liệu quan sát:
-
-- Tần suất các loại truy vấn.
-- Tỷ lệ khóa được tìm thấy và không tìm thấy.
-- Tỷ lệ dữ liệu rỗng, nhỏ, lớn hoặc có cấu trúc đặc biệt.
-- Tần suất truy cập theo bản ghi, vùng dữ liệu hoặc thời điểm.
-- Tỷ lệ lỗi, thử lại và yêu cầu hủy.
-
-Ví dụ, nếu 70% truy vấn tìm kiếm nhắm đến 10% bản ghi phổ biến nhất, mô hình đều trên tất cả bản ghi sẽ đánh giá sai tải truy vấn. Có thể dùng tần suất quan sát làm ước lượng xác suất, sau đó tính chi phí có trọng số theo tần suất.
-
-Dữ liệu quan sát cần được lấy mẫu phù hợp. Log chỉ ghi lại yêu cầu thành công có thể bỏ qua truy vấn lỗi; dữ liệu thu trong một khoảng thời gian ngắn có thể không đại diện cho mùa cao điểm. Phân bố cần gắn với thời gian, nhóm người dùng và điều kiện vận hành mà kết luận muốn mô tả.
-
-### 4.3. Phân bố hỗn hợp
-
-Nhiều ứng dụng có nhiều nhóm đầu vào. Ta có thể mô tả bằng các lớp \(E_1,\ldots,E_m\), với xác suất \(p_i\) cho mỗi lớp và chi phí trung bình có điều kiện \(\mathbb E[T\mid E_i]\).
-
-Khi đó:
+Theo quy tắc kỳ vọng toàn phần:
 
 \[
-\mathbb E[T]
-=\sum_{i=1}^{m}p_i\,\mathbb E[T\mid E_i]
+\boxed{
+\mathbb E[T_A(X)]
+=\sum_{j=1}^{m}p_j\mu_j
+}
 \]
 
-Ví dụ, một dịch vụ có thể nhận truy vấn ngắn, truy vấn dài và truy vấn không tìm thấy. Thay vì giả định một loại truy vấn đại diện cho tất cả, ta tính chi phí của từng nhóm rồi kết hợp theo tỷ lệ xuất hiện.
+Điều này cho phép tính kỳ vọng bằng cách:
 
-## 5. Phân tích kỳ vọng bằng biến chỉ thị
+1. Xác định các nhóm đầu vào có hành vi chi phí tương tự.
+2. Tính xác suất của mỗi nhóm.
+3. Tính chi phí trung bình có điều kiện trong từng nhóm.
+4. Nhân xác suất với chi phí có điều kiện rồi cộng lại.
 
-Một kỹ thuật hữu ích để tính chi phí trung bình là biểu diễn tổng chi phí thành tổng các biến chỉ thị.
+Ví dụ, một dịch vụ xử lý yêu cầu có ba loại đầu vào:
 
-Biến chỉ thị \(I_i\) nhận giá trị:
+| Nhóm yêu cầu | Xác suất | Chi phí trung bình có điều kiện |
+| --- | ---: | ---: |
+| Truy vấn cache hit | \(0.7\) | \(2\) đơn vị |
+| Truy vấn cache miss, dữ liệu trong RAM | \(0.25\) | \(12\) đơn vị |
+| Truy vấn cần đọc dữ liệu ngoài | \(0.05\) | \(100\) đơn vị |
+
+Chi phí trung bình theo mô hình đơn vị trên là:
 
 \[
-I_i=
-\begin{cases}
-1,&\text{khi sự kiện }i\text{ xảy ra}\\
-0,&\text{khi sự kiện }i\text{ không xảy ra}
-\end{cases}
+0.7\cdot2+0.25\cdot12+0.05\cdot100=10.4
 \]
 
-Nếu chi phí tổng \(C\) bằng số sự kiện xảy ra:
+Nhóm hiếm nhất chỉ chiếm 5% nhưng đóng góp \(5\) đơn vị vào kỳ vọng, gần một nửa tổng chi phí trung bình. Đây là lý do cần xét cả xác suất lẫn chi phí của từng nhóm, không chỉ nhìn nhóm xuất hiện thường xuyên nhất.
+
+## 5. Phân biệt kỳ vọng theo đầu vào và kỳ vọng của thuật toán ngẫu nhiên
+
+Hai loại ngẫu nhiên khác nhau có thể xuất hiện trong phân tích thuật toán.
+
+### Thuật toán tất định trên đầu vào ngẫu nhiên
+
+Với thuật toán tất định, một đầu vào cố định luôn tạo ra cùng một quá trình chạy. Chi phí là hàm \(T_A(x)\). Trường hợp trung bình lấy kỳ vọng theo đầu vào:
 
 \[
-C=\sum_{i=1}^{m}I_i
+\mathbb E_{X\sim D_n}[T_A(X)]
 \]
 
-thì tính tuyến tính của kỳ vọng cho ta:
+Nguồn ngẫu nhiên nằm trong mô hình đầu vào.
+
+### Thuật toán ngẫu nhiên trên đầu vào cố định
+
+Với thuật toán ngẫu nhiên, cùng một đầu vào có thể tạo ra các quá trình chạy khác nhau do thuật toán sử dụng bit ngẫu nhiên. Ký hiệu \(R\) là các lựa chọn ngẫu nhiên:
 
 \[
-\mathbb E[C]
-=\sum_{i=1}^{m}\mathbb E[I_i]
-=\sum_{i=1}^{m}P(I_i=1)
+T_A(x,R)
 \]
 
-Điểm thuận lợi là công thức này không yêu cầu các sự kiện độc lập. Chỉ cần xác định xác suất từng sự kiện xảy ra.
-
-Ví dụ, giả sử thuật toán thực hiện một thao tác kiểm tra cho mỗi vị trí \(i\) nếu quá trình chạy còn đi đến vị trí đó. Đặt \(I_i=1\) khi vị trí \(i\) được kiểm tra. Tổng số phép kiểm tra là \(C=\sum_i I_i\). Khi đó:
+Kỳ vọng theo ngẫu nhiên nội tại của thuật toán trên đầu vào cố định \(x\) là:
 
 \[
-\mathbb E[C]=\sum_i P(\text{thuật toán kiểm tra vị trí }i)
+\mathbb E_R[T_A(x,R)]
 \]
 
-Cách tính này đôi khi dễ hơn việc liệt kê toàn bộ đầu vào và cộng chi phí của từng đầu vào.
+Nguồn ngẫu nhiên nằm trong thuật toán.
 
-## 6. Trường hợp trung bình và thuật toán ngẫu nhiên
+### Khi cả đầu vào và thuật toán đều ngẫu nhiên
 
-Hai nguồn ngẫu nhiên khác nhau thường bị nhầm lẫn:
-
-1. **Đầu vào ngẫu nhiên:** thuật toán xác định nhận đầu vào được lấy theo phân bố \(D_n\).
-2. **Thuật toán ngẫu nhiên:** với một đầu vào cố định, thuật toán tự đưa ra lựa chọn ngẫu nhiên trong quá trình chạy.
-
-Với thuật toán ngẫu nhiên, ký hiệu \(R\) là các lựa chọn ngẫu nhiên nội bộ và \(T(x,R)\) là chi phí trên đầu vào \(x\). Kỳ vọng theo lựa chọn ngẫu nhiên là:
+Nếu đầu vào \(X\) được lấy theo phân bố \(D_n\), đồng thời thuật toán sử dụng ngẫu nhiên \(R\), ta có:
 
 \[
-\mathbb E_R[T(x,R)]
+\mathbb E_{X\sim D_n,R}[T_A(X,R)]
 \]
 
-Đây là chi phí kỳ vọng của thuật toán trên một đầu vào cố định. Nó chưa phải trung bình theo phân bố đầu vào.
+Phải nói rõ kỳ vọng đang lấy theo yếu tố nào. Không nên gọi mọi kết quả kỳ vọng là “trung bình đầu vào”, vì có thể thuật toán mới là nguồn ngẫu nhiên.
 
-Nếu cả đầu vào và lựa chọn nội bộ đều ngẫu nhiên, ta có:
+## 6. Ví dụ: quicksort và giả định về phân bố
+
+Quicksort chọn một phần tử làm chốt, phân hoạch các phần tử nhỏ hơn và lớn hơn chốt, rồi sắp xếp đệ quy hai phần.
+
+Nếu chốt luôn rơi vào phần tử nhỏ nhất hoặc lớn nhất, kích thước các bài toán con rất mất cân bằng. Hệ thức thời gian có dạng:
 
 \[
-\mathbb E_{X\sim D_n,R}[T(X,R)]
-=
-\sum_{x\in\mathcal I_n}
-D_n(x)\,\mathbb E_R[T(x,R)]
+T(n)=T(n-1)+\Theta(n)
 \]
 
-### 6.1. Ví dụ: quicksort chọn chốt ngẫu nhiên
-
-Quicksort có thể chọn phần tử chốt một cách ngẫu nhiên. Với một đầu vào cố định gồm các khóa phân biệt, nếu mỗi lần chọn chốt đều ngẫu nhiên đều trên đoạn đang xét, số phép so sánh kỳ vọng là \(O(n\log n)\).
-
-Kết quả này lấy kỳ vọng theo các lựa chọn chốt của thuật toán. Nó không đòi hỏi đầu vào phải là một hoán vị ngẫu nhiên. Đây là bảo đảm kỳ vọng theo ngẫu nhiên nội bộ.
-
-Một cách phân tích khác là xét quicksort xác định luôn chọn phần tử đầu làm chốt, nhưng giả định đầu vào là một hoán vị ngẫu nhiên. Khi đó, chi phí trung bình được tính theo phân bố hoán vị. Hai lập luận có nguồn ngẫu nhiên khác nhau dù có thể dẫn đến cùng bậc tăng kỳ vọng.
-
-Vì vậy, khi đọc phát biểu “quicksort chạy trung bình \(O(n\log n)\)”, cần hỏi rõ: trung bình theo thứ tự đầu vào, theo lựa chọn chốt, hay theo cả hai?
-
-## 7. Kỳ vọng không phải bảo đảm cho từng lần chạy
-
-Kỳ vọng là một đại lượng trung bình có trọng số. Nó không nói rằng mọi lần chạy đều có chi phí gần giá trị kỳ vọng.
-
-Ví dụ, giả sử một thuật toán có chi phí:
-
-- \(n^2\) với xác suất \(1/n\);
-- \(n\) với xác suất \(1-1/n\).
-
-Kỳ vọng là:
+Suy ra thời gian xấu nhất:
 
 \[
-\begin{aligned}
-\mathbb E[T]
-&=\frac1n n^2+\left(1-\frac1n\right)n\\
-&=2n-1\\
-&=O(n)
-\end{aligned}
+T_{\mathrm{worst}}(n)\in\Theta(n^2)
 \]
 
-Dù chi phí kỳ vọng tuyến tính, vẫn có xác suất \(1/n\) để một lần chạy tốn \(\Theta(n^2)\). Nếu hệ thống có yêu cầu độ trễ nghiêm ngặt, sự kiện hiếm nhưng chậm có thể quan trọng.
+Nhưng nếu chốt được chọn ngẫu nhiên đều trong mỗi lời gọi, với các khóa phân biệt, thời gian kỳ vọng trên một đầu vào cố định là:
 
-Vì vậy, trong một số bối cảnh cần xem thêm:
+\[
+\mathbb E_R[T(n)]\in\Theta(n\log n)
+\]
 
-- **Phân vị:** chẳng hạn thời gian ở phân vị 95 hoặc 99.
-- **Phương sai và độ lệch chuẩn:** mức độ biến động quanh kỳ vọng.
-- **Cận xác suất cao:** một phát biểu như \(P(T>f(n))\leq\delta(n)\).
-- **Trường hợp xấu nhất:** mức chi phí tối đa có thể xảy ra.
+Kết quả này là kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán. Nó không yêu cầu đầu vào ban đầu phải được lấy ngẫu nhiên.
 
-Một thuật toán có kỳ vọng tốt không tự động có độ trễ đuôi tốt hoặc trường hợp xấu nhất tốt.
+Một cách phân tích khác là xét quicksort tất định chọn phần tử đầu làm chốt, nhưng giả sử thứ tự đầu vào là một hoán vị đều ngẫu nhiên. Khi đó kỳ vọng lấy theo phân bố hoán vị của đầu vào và cũng cho kết quả \(O(n\log n)\) trong mô hình chuẩn.
 
-## 8. Phân biệt trung bình, kỳ vọng và phân tích khấu hao
+Hai phát biểu có cùng dạng tăng trưởng nhưng dựa trên nguồn ngẫu nhiên khác nhau. Khi triển khai hoặc chứng minh, cần nêu đúng giả định để người đọc hiểu bảo đảm đang có.
 
-Các thuật ngữ này đều có thể liên quan đến việc lấy trung bình, nhưng ý nghĩa khác nhau.
+## 7. Ví dụ: tìm kiếm trong bảng băm
 
-| Khái niệm | Trung bình trên đối tượng nào? | Có cần phân bố xác suất? |
-|---|---|---|
-| Trường hợp trung bình | Các đầu vào có cùng kích thước | Có |
-| Kỳ vọng của thuật toán ngẫu nhiên | Các lựa chọn ngẫu nhiên nội bộ, với đầu vào cố định | Có phân bố cho lựa chọn ngẫu nhiên |
-| Phân tích khấu hao | Một dãy thao tác trên cấu trúc dữ liệu | Không nhất thiết |
+Bảng băm ánh xạ khóa vào vị trí lưu trữ bằng một hàm băm. Nếu nhiều khóa rơi vào cùng vị trí, hệ thống phải xử lý va chạm.
 
-Trong phân tích khấu hao, ta chứng minh tổng chi phí của mọi dãy thao tác hợp lệ có độ dài \(m\) được chặn bởi một hàm nào đó. Chi phí trung bình khấu hao trên mỗi thao tác là tổng chi phí chia cho số thao tác, nhưng đây là bảo đảm cho dãy thao tác theo mô hình đã chọn, không phải kỳ vọng theo phân bố đầu vào.
+Với phương pháp chaining, mỗi ô chứa một danh sách các khóa có cùng giá trị băm. Gọi:
 
-Ví dụ, thao tác trên một cấu trúc dữ liệu có thể thỉnh thoảng tốn \(O(n)\), nhưng một dãy \(m\) thao tác có tổng chi phí \(O(m)\). Khi đó, chi phí khấu hao là \(O(1)\) mỗi thao tác. Ta không cần giả định thao tác đắt xuất hiện với xác suất thấp; lập luận phải đúng với mọi dãy hợp lệ.
+- \(m\) là số khóa được lưu.
+- \(B\) là số ngăn băm.
+- \(\alpha=m/B\) là hệ số tải.
 
-## 9. Cách trình bày một kết quả trường hợp trung bình
+Trong mô hình băm đều đơn giản, mỗi khóa được giả định có khả năng rơi vào mỗi ngăn như nhau và độc lập theo giả định của mô hình. Độ dài danh sách va chạm kỳ vọng có bậc theo \(\alpha\). Khi \(\alpha\) được giữ dưới một hằng số, chi phí kỳ vọng của thao tác tìm kiếm là \(O(1)\).
 
-Một kết quả có thể kiểm chứng cần nêu rõ:
+Kết luận này phụ thuộc vào giả định về hàm băm và hệ số tải. Nếu hàm băm phân bố khóa rất lệch, nhiều khóa có thể tập trung vào cùng một ngăn và thời gian tìm kiếm xấu nhất có thể là \(O(m)\).
 
-1. **Đầu vào:** cấu trúc và miền hợp lệ.
-2. **Tham số kích thước:** \(n\) đo số phần tử, số bit, số đỉnh hay đại lượng nào.
-3. **Phân bố:** xác suất của từng đầu vào hoặc quy tắc sinh đầu vào.
-4. **Chi phí:** số phép so sánh, phép toán, thời gian, bộ nhớ hay đại lượng nào được tính.
-5. **Phép tính kỳ vọng:** cách kết hợp chi phí với xác suất.
-6. **Kết luận tiệm cận:** bậc tăng khi \(n\) tăng dưới họ phân bố đã nêu.
-7. **Giới hạn:** những loại đầu vào hoặc tải nào không được mô hình bao phủ.
+Do đó, phát biểu “tìm kiếm bảng băm là \(O(1)\)” cần được hiểu là một bảo đảm kỳ vọng hoặc trung bình dưới những giả định cụ thể, không phải lời hứa rằng mọi lần tìm kiếm đều mất thời gian hằng số.
 
-Ví dụ, một kết luận rõ ràng có dạng:
+## 8. Phân bố đầu vào phải phù hợp với bài toán
 
-> Xét tìm kiếm tuần tự trên mảng gồm \(n\) phần tử. Giả sử khóa luôn xuất hiện và vị trí của khóa phân bố đều trên \(n\) vị trí. Số phép so sánh kỳ vọng là \((n+1)/2\), do đó chi phí trung bình là \(\Theta(n)\). Trường hợp xấu nhất vẫn là \(n\) phép so sánh.
+Chọn phân bố là bước quyết định kết quả phân tích. Một mô hình phân bố có thể được xây dựng theo nhiều cách:
 
-Cách trình bày này cho người đọc biết chính xác điều kiện làm nên kết quả.
+- **Phân bố đều toán học:** mọi phần tử của một tập đầu vào xác định có cùng xác suất.
+- **Phân bố theo miền ứng dụng:** mô hình hóa cách người dùng, thiết bị hoặc hệ thống tạo dữ liệu.
+- **Phân bố thực nghiệm:** ước lượng xác suất từ log hoặc tập dữ liệu đã thu thập.
+- **Phân bố có điều kiện:** xét riêng một nhóm như truy vấn thành công, đồ thị liên thông hoặc mảng có nhiều phần tử trùng nhau.
 
-## 10. Quy trình phân tích trường hợp trung bình
+Khi mô tả phân bố, cần nêu:
 
-Có thể thực hiện theo các bước sau:
+1. Tập đầu vào hoặc không gian mẫu.
+2. Kích thước đầu vào được cố định như thế nào.
+3. Xác suất của từng đầu vào hoặc quy tắc sinh dữ liệu.
+4. Các giả định về tính độc lập, đồng đều hoặc tương quan.
+5. Phân bố có thay đổi theo \(n\) hay theo thời gian không.
 
-1. **Cố định kích thước.** Xác định tập \(\mathcal I_n\) gồm các đầu vào hợp lệ có kích thước \(n\).
-2. **Chọn phân bố.** Xác định \(D_n\), nêu rõ xác suất hoặc quy tắc sinh mỗi lớp đầu vào.
-3. **Xác định chi phí trên từng đầu vào.** Đếm số phép toán hoặc mô tả \(T(x)\).
-4. **Tính kỳ vọng.** Dùng tổng có trọng số hoặc biến chỉ thị để đơn giản hóa phép tính.
-5. **Phân tích theo \(n\).** Rút gọn biểu thức và xác định bậc tăng tiệm cận.
-6. **So sánh với các bảo đảm khác.** Đặt kết quả cạnh trường hợp tốt nhất và xấu nhất để thấy phạm vi biến động.
-7. **Kiểm tra độ nhạy.** Thay đổi phân bố hợp lý và xem kết luận có còn giữ nguyên không.
-8. **Nêu giới hạn sử dụng.** Không áp dụng kết quả ra ngoài miền đầu vào và phân bố đã giả định nếu chưa có chứng minh bổ sung.
+Một bộ dữ liệu ngẫu nhiên sinh từ bộ tạo số giả ngẫu nhiên không tự động đại diện cho dữ liệu thực tế. Nếu ứng dụng thường gặp dữ liệu có cấu trúc, dữ liệu lệch hoặc các trường hợp lặp lại, phân bố đều có thể dự đoán sai chi phí.
 
-Nếu dùng dữ liệu thực nghiệm để ước lượng phân bố, nên ghi rõ nguồn dữ liệu, khoảng thời gian, cách lấy mẫu và các nhóm đầu vào có thể bị thiếu. Một phân bố đo được là mô hình của tải đã quan sát; nó có thể thay đổi khi hành vi người dùng hoặc môi trường thay đổi.
+### Phân bố thực nghiệm và nguy cơ lệch mẫu
 
-## 11. Bài tập tự luyện
+Log hệ thống có thể giúp ước lượng tỷ lệ cache hit, vị trí truy vấn, kích thước yêu cầu hoặc tần suất thao tác. Tuy nhiên, log chỉ phản ánh khoảng thời gian và nhóm người dùng đã được quan sát. Nếu tải thay đổi theo mùa, sản phẩm thay đổi hoặc dữ liệu có drift, phân bố cũ có thể không còn phù hợp.
 
-1. Một thuật toán xử lý đầu vào có chi phí \(n\) ở loại A và \(n^2\) ở loại B. Loại B xuất hiện với xác suất \(1/n\). Hãy tính chi phí kỳ vọng và so sánh với trường hợp B luôn xuất hiện.
-2. Một phép tìm kiếm tuần tự luôn tìm thấy khóa trong mảng \(n\) phần tử. Nếu vị trí khóa phân bố đều, hãy tính số phép so sánh kỳ vọng.
-3. Với tìm kiếm tuần tự, giả sử khóa ở vị trí 1 với xác suất \(1-1/n\), ở vị trí \(n\) với xác suất \(1/n\). Hãy tính kỳ vọng và giải thích vì sao trường hợp xấu nhất không đổi.
-4. Hãy nêu một ví dụ về phân bố đầu vào đều không phù hợp với tải thực tế của một ứng dụng.
-5. Giải thích sự khác nhau giữa kỳ vọng theo lựa chọn ngẫu nhiên của quicksort và trường hợp trung bình của quicksort xác định trên hoán vị ngẫu nhiên.
-6. Một thuật toán có chi phí \(n^2\) với xác suất \(1/n\) và \(n\) với xác suất còn lại. Vì sao kết luận kỳ vọng \(O(n)\) không bảo đảm mọi lần chạy đều tuyến tính?
-7. Một cấu trúc dữ liệu có thao tác đắt thỉnh thoảng và được phân tích khấu hao \(O(1)\) mỗi thao tác. Vì sao không cần giả định một phân bố xác suất để đưa ra bảo đảm này?
+Khi dùng dữ liệu thực nghiệm, nên:
 
-Phân tích trường hợp trung bình có ý nghĩa khi mô hình xác suất phản ánh đúng loại đầu vào mà ta muốn đánh giá. Phân bố là một phần của giả định toán học và phải được công bố cùng kết quả. Khi tính kỳ vọng có trọng số, phân biệt nguồn ngẫu nhiên và kiểm tra thêm các trường hợp hiếm, ta có thể sử dụng kết quả trung bình một cách chính xác và có giới hạn rõ ràng.
+- Thu thập mẫu đủ rộng theo thời gian và nhóm sử dụng.
+- Giữ lại các trường hợp hiếm nhưng có chi phí cao.
+- Kiểm tra dữ liệu thiếu, lỗi ghi nhận và thiên lệch lấy mẫu.
+- Cập nhật mô hình khi workload thay đổi.
+- Báo cáo rõ tập dữ liệu và khoảng thời gian dùng để ước lượng.
+
+## 9. Kỳ vọng không phải bảo đảm cho từng lần chạy
+
+Kỳ vọng là một đại lượng tổng hợp. Nếu:
+
+\[
+\mathbb E[T]=100
+\]
+
+thì không có nghĩa mọi lần chạy đều mất 100 đơn vị thời gian. Có thể phần lớn lần chạy rất nhanh nhưng một số ít lần chạy rất chậm, hoặc thời gian tập trung quanh giá trị 100.
+
+Để hiểu rõ hơn phân bố chi phí, có thể xét:
+
+- **Phương sai:** đo mức phân tán quanh kỳ vọng.
+- **Độ lệch chuẩn:** căn bậc hai của phương sai.
+- **Phân vị p95 hoặc p99:** ngưỡng mà 95% hoặc 99% lần chạy không vượt qua.
+- **Xác suất vượt ngưỡng:** \(\Pr[T>t]\) với một giới hạn \(t\) quan tâm.
+
+Ví dụ, một dịch vụ có latency trung bình thấp nhưng p99 rất cao có thể vẫn gây trải nghiệm xấu cho một nhóm yêu cầu. Với hệ thống tương tác, độ trễ đuôi thường quan trọng bên cạnh kỳ vọng.
+
+Một cận kỳ vọng cũng không thay thế cận xấu nhất. Nếu ứng dụng có yêu cầu an toàn hoặc thời hạn cứng, cần phân tích thêm trường hợp xấu nhất hoặc một bảo đảm xác suất phù hợp.
+
+## 10. Quy trình thực hiện phân tích trường hợp trung bình
+
+Khi cần tính chi phí trung bình, có thể làm theo quy trình:
+
+1. **Xác định bài toán và kích thước:** nêu đầu vào hợp lệ, biến kích thước và tài nguyên đang đo.
+2. **Viết chi phí trên từng đầu vào:** xác định \(T_A(x)\) hoặc một biến ngẫu nhiên chi phí.
+3. **Chọn phân bố:** mô tả \(D_n\) và giải thích vì sao nó phù hợp với ứng dụng hoặc giả định lý thuyết.
+4. **Xác định không gian mẫu:** liệt kê đầu vào hoặc chia thành các nhóm hành vi.
+5. **Tính xác suất:** tìm xác suất của từng đầu vào hoặc từng nhóm.
+6. **Tính chi phí có điều kiện:** xác định chi phí trung bình trong mỗi nhóm.
+7. **Lấy kỳ vọng:** dùng tổng có trọng số \(\sum p_j\mu_j\) hoặc tổng trên từng đầu vào.
+8. **Rút gọn tiệm cận:** xác định tốc độ tăng theo \(n\), giữ các tham số khác nếu chúng ảnh hưởng.
+9. **So sánh với cận khác:** đặt kết quả cạnh cận tốt nhất, xấu nhất hoặc cận xác suất khi cần.
+10. **Kiểm chứng giả định:** dùng benchmark hoặc dữ liệu workload để đánh giá phân bố có đại diện hay không.
+
+## 11. Những lỗi thường gặp
+
+- **Nói “trung bình” mà không nêu phân bố:** thiếu \(D_n\) thì kết quả chưa được xác định đầy đủ.
+- **Mặc định đầu vào đều nhau:** tính đồng đều phải là giả định được phát biểu, không phải điều tự nhiên.
+- **Nhầm kỳ vọng theo đầu vào với kỳ vọng theo thuật toán:** cần xác định nguồn ngẫu nhiên.
+- **Chỉ tính nhóm phổ biến:** một nhóm hiếm có chi phí rất lớn vẫn có thể đóng góp đáng kể vào kỳ vọng.
+- **Đồng nhất kỳ vọng với từng lần chạy:** giá trị kỳ vọng không bảo đảm mọi lần chạy gần giá trị đó.
+- **Bỏ qua trường hợp không tìm thấy:** trong tìm kiếm, truy vấn thất bại thường phải quét toàn bộ mảng.
+- **So sánh hai thuật toán dưới hai phân bố khác nhau:** muốn so sánh công bằng, cần dùng cùng mô hình đầu vào và cùng định nghĩa kích thước.
+- **Coi log thực nghiệm là phân bố bất biến:** workload có thể thay đổi theo thời gian và nhóm người dùng.
+- **Dùng average-case thay cho worst-case khi có giới hạn cứng:** kỳ vọng thấp không loại trừ một lần chạy rất chậm.
+
+## Kết luận
+
+Phân tích trường hợp trung bình không chỉ lấy một vài thời gian chạy rồi chia cho số lần đo. Nó xác định một phân bố xác suất trên các đầu vào có kích thước \(n\), gán chi phí cho từng đầu vào và tính kỳ vọng theo trọng số của phân bố đó:
+
+\[
+T_{\mathrm{avg}}(n;D_n)
+=\mathbb E_{X\sim D_n}[T_A(X)]
+\]
+
+Ví dụ tìm kiếm tuyến tính cho thấy cùng một thuật toán có thể có các công thức kỳ vọng khác nhau khi vị trí tìm thấy, xác suất không tìm thấy hoặc tần suất từng vị trí thay đổi. Với thuật toán ngẫu nhiên, cần phân biệt ngẫu nhiên từ đầu vào với ngẫu nhiên nội tại của thuật toán. Một phân tích đáng tin cậy luôn nêu rõ phân bố, giả định và tài nguyên; đồng thời xem xét cả độ phân tán, trường hợp xấu nhất và dữ liệu thực nghiệm khi quyết định triển khai.

@@ -1,466 +1,527 @@
 # Điểm giao chi phí và vai trò của hằng số ở quy mô thực tế
 
-Ký hiệu tiệm cận mô tả cách chi phí của thuật toán tăng khi đầu vào đủ lớn. Tuy nhiên, khi triển khai một chương trình, ta thường phải chọn giữa các giải pháp có hệ số hằng số, chi phí khởi tạo và số hạng bậc thấp khác nhau. Vì vậy, thuật toán có bậc tăng trưởng tốt hơn chưa chắc chạy nhanh hơn trên mọi kích thước đầu vào.
+Ký pháp tiệm cận giúp so sánh tốc độ tăng của thuật toán khi kích thước đầu vào đủ lớn. Tuy nhiên, ký pháp như \(O(n)\), \(O(n\log n)\) hay \(O(n^2)\) không cho biết trực tiếp thuật toán nào chạy nhanh hơn trên một đầu vào cụ thể. Hệ số hằng, số hạng bậc thấp, chi phí khởi tạo, cách truy cập bộ nhớ và đặc điểm phần cứng có thể làm thay đổi thứ tự hiệu năng ở các kích thước thực tế.
 
-**Điểm giao chi phí** (crossover point) là quy mô đầu vào tại đó hai mô hình chi phí bằng nhau. Trước điểm giao, một thuật toán có thể nhanh hơn nhờ hằng số nhỏ hoặc chi phí khởi tạo thấp. Sau điểm giao, thuật toán có tốc độ tăng tốt hơn có thể chiếm ưu thế.
+**Điểm giao chi phí** (crossover point) là vùng kích thước đầu vào mà tại đó chi phí của hai phương án bằng nhau hoặc đổi thứ tự. Phân tích điểm giao giúp giải thích vì sao một thuật toán có bậc tiệm cận tốt hơn chưa chắc là lựa chọn nhanh nhất cho dữ liệu nhỏ, và vì sao một thuật toán đơn giản có thể rất hiệu quả trong một miền kích thước nhất định.
 
-Bài học giải thích cách lập mô hình chi phí có hằng số, tìm và diễn giải điểm giao, đánh giá tác động của số hạng bậc thấp, và dùng đo thực nghiệm để xác định ngưỡng phù hợp trong một môi trường cụ thể.
+Bài học thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, nơi người học phân tích tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Phạm vi học tập còn kết hợp cận dưới, độ khó tính toán, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào. Bài này tập trung nối kết phân tích tiệm cận với quyết định chọn thuật toán ở quy mô thực tế.
 
-## 1. Vì sao bậc tiệm cận chưa quyết định tốc độ ở mọi quy mô?
+## 1. Vì sao bậc tiệm cận chưa đủ để chọn thuật toán?
 
-Xét hai thuật toán giải cùng một bài toán. Mô hình thời gian đơn giản có thể là:
-
-\[
-T_A(n)=a f(n),\qquad T_B(n)=b g(n),
-\]
-
-trong đó \(a,b\) là các hệ số dương và \(f,g\) mô tả phần tăng theo kích thước đầu vào \(n\).
-
-Ký hiệu \(O\), \(\Omega\) và \(\Theta\) tập trung vào tốc độ tăng khi \(n\) đủ lớn. Chúng không thể hiện đầy đủ:
-
-- Hệ số nhân trước số hạng chính.
-- Chi phí cố định khi khởi tạo chương trình hoặc cấu trúc dữ liệu.
-- Các số hạng bậc thấp như \(bn\), \(c\log n\) hoặc một hằng số cộng.
-- Chi phí cấp phát, sao chép, truy cập bộ nhớ và I/O.
-- Khả năng tận dụng cache, vector hóa, song song hóa hoặc tối ưu của trình biên dịch.
-
-Ví dụ, \(1000n\) và \(n^2\) có tốc độ tăng khác nhau. Thuật toán tuyến tính có hệ số 1000 vẫn có thể tốn nhiều thao tác hơn thuật toán bậc hai ở các giá trị \(n\) nhỏ. Khi \(n\) đủ lớn, thành phần \(n^2\) sẽ vượt qua \(1000n\).
-
-Vì thế, cần tách hai câu hỏi:
-
-1. Khi kích thước đầu vào tăng không giới hạn, thuật toán nào có tốc độ tăng tốt hơn?
-2. Trong miền kích thước mà ứng dụng thực sự gặp, thuật toán nào có chi phí thấp hơn?
-
-Câu hỏi thứ nhất thuộc về phân tích tiệm cận. Câu hỏi thứ hai cần mô hình chi phí chi tiết hơn và thường cần đo thực nghiệm.
-
-## 2. Mô hình chi phí có hằng số và số hạng bậc thấp
-
-Một mô hình thực tế hơn có thể viết:
+Khi biết các cận chặt:
 
 \[
-T_A(n)=a f(n)+b n+c,
+T_A(n)=\Theta(n),\qquad T_B(n)=\Theta(n^2),
 \]
 
-trong đó:
+ta biết rằng thuật toán A có tốc độ tăng tốt hơn về lâu dài trong các điều kiện thông thường. Nhưng hai ký hiệu này không cho biết:
 
-- \(a f(n)\) là thành phần tăng trưởng chính.
-- \(bn\) là chi phí tuyến tính phụ, chẳng hạn duyệt hoặc sao chép dữ liệu.
-- \(c\) là chi phí cố định, chẳng hạn khởi tạo bộ đệm hoặc cấu trúc dữ liệu.
+- Hệ số hằng trước mỗi số hạng là bao nhiêu.
+- Thuật toán nào có chi phí khởi tạo lớn hơn.
+- Kích thước đầu vào nào làm hai phương án đổi thứ tự.
+- Dữ liệu có nằm vừa bộ nhớ đệm hay phải truy cập bộ nhớ ngoài.
+- Phép toán được đếm có chi phí tương đương trên máy thực tế hay không.
 
-Không phải mọi thuật toán đều có đúng dạng này. Mục đích là nhắc rằng thời gian chạy có thể gồm nhiều thành phần khác nhau.
-
-Ví dụ, một thuật toán xây dựng chỉ mục rồi truy vấn có thể có:
+Để so sánh ở kích thước hữu hạn, cần một mô hình chi tiết hơn, chẳng hạn:
 
 \[
-T(n,q)=T_{\text{build}}(n)+qT_{\text{query}}(n).
+T_A(n)=a n+b,
 \]
 
-Trong đó \(n\) là số bản ghi và \(q\) là số truy vấn. Nếu chỉ thực hiện một truy vấn, chi phí xây dựng chỉ mục có thể không được bù lại. Nếu thực hiện rất nhiều truy vấn, phần xây dựng có thể được phân bổ trên nhiều lần sử dụng và trở nên có lợi.
+\[
+T_B(n)=c n^2+d n+e.
+\]
 
-### 2.1. Hệ số hằng số đến từ đâu?
+Các hệ số \(a,b,c,d,e\) biểu diễn chi phí của những thành phần khác nhau trong mô hình. Chúng có thể là số phép toán, số chu kỳ, thời gian hoặc một đơn vị chi phí đã được xác định. Chỉ được so sánh trực tiếp khi hai hàm sử dụng cùng đơn vị và cùng điều kiện đo.
 
-Trong phân tích lý thuyết, hệ số thường gộp chi phí của thao tác cơ bản. Trong chương trình thực tế, hệ số có thể phản ánh:
+Ký pháp \(O\) thường bỏ qua hệ số hằng và số hạng bậc thấp vì mục tiêu của nó là mô tả xu hướng khi \(n\) tăng. Khi chọn thuật toán cho dữ liệu thực tế, chính những phần bị lược bỏ này có thể quyết định kết quả.
 
-- Số lệnh máy cần cho một thao tác.
-- Chi phí truy cập bộ nhớ và mức độ cache hit.
-- Cách bố trí dữ liệu liên tục hay phân tán.
-- Chi phí gọi hàm, cấp phát và quản lý đối tượng.
-- Khả năng vector hóa và chạy song song.
-- Đặc điểm trình biên dịch, thư viện và phần cứng.
+## 2. Hằng số ẩn trong ký pháp tiệm cận
 
-Hai thuật toán cùng có \(O(n)\) không nhất thiết có cùng tốc độ. Một thuật toán có thể duyệt một mảng liên tục với ít thao tác; thuật toán kia có thể đi qua nhiều con trỏ, gọi hàm và truy cập bộ nhớ rải rác.
+### 2.1. Ý nghĩa của hệ số hằng
 
-### 2.2. Chi phí cố định
+Nếu:
 
-Một số thuật toán phải trả chi phí trước khi xử lý phần tử đầu tiên:
+\[
+T(n)=O(n),
+\]
 
-- Tạo bảng băm hoặc chỉ mục.
-- Cấp phát bộ đệm lớn.
-- Khởi động worker hoặc luồng thực thi.
-- Đọc metadata hoặc thiết lập kết nối.
-- Biên dịch hoặc chuẩn bị dữ liệu trung gian.
+thì tồn tại một hằng số \(c>0\) và một ngưỡng \(n_0\) sao cho:
 
-Nếu mô hình chỉ giữ số hạng tăng theo \(n\), phần khởi tạo này biến mất. Điều đó có thể phù hợp khi phân tích giới hạn rất lớn, nhưng gây sai lệch khi ứng dụng xử lý nhiều đầu vào nhỏ.
+\[
+T(n)\le c n,\qquad n\ge n_0.
+\]
 
-### 2.3. Số hạng bậc thấp vẫn có thể quan trọng
+Ký hiệu không nói \(c\) bằng 1. Hai thuật toán cùng có thời gian tuyến tính có thể có hệ số rất khác nhau:
+
+\[
+T_A(n)=2n,\qquad T_B(n)=80n.
+\]
+
+Cả hai đều thuộc \(O(n)\), nhưng trong mô hình phép toán này, B thực hiện công việc nhiều hơn A khoảng 40 lần với mọi \(n>0\).
+
+Ngay cả khi hai thuật toán có cùng bậc, hệ số hằng vẫn có thể tạo khác biệt lớn. Mặt khác, hệ số đo trên một máy có thể thay đổi theo trình biên dịch, thư viện, kiểu dữ liệu và kiến trúc phần cứng.
+
+### 2.2. Số hạng bậc thấp
 
 Xét:
 
 \[
-T(n)=4n^2+30n+500.
+T(n)=5n^2+30n+100.
 \]
 
-Khi \(n\) tăng rất lớn, số hạng \(4n^2\) chi phối và \(T(n)=\Theta(n^2)\). Nhưng ở quy mô nhỏ, \(30n+500\) vẫn đóng góp đáng kể.
+Khi \(n\) rất lớn, số hạng \(5n^2\) chi phối và \(T(n)=\Theta(n^2)\). Nhưng với \(n\) nhỏ, \(30n+100\) có thể đóng góp đáng kể.
 
-Tương tự, hai thuật toán cùng có bậc \(\Theta(n\log n)\) có thể khác nhau đáng kể vì hệ số trước \(n\log n\), chi phí tuyến tính và chi phí khởi tạo khác nhau. Ký hiệu \(\Theta\) không cho biết thuật toán nào nhanh hơn trên một miền hữu hạn.
+Ví dụ, tại \(n=2\):
 
-## 3. Điểm giao giữa hai mô hình chi phí
+\[
+5n^2=20,\qquad 30n+100=160.
+\]
 
-Với hai mô hình thời gian \(T_A(n)\) và \(T_B(n)\), điểm giao là nghiệm của phương trình:
+Số hạng bậc thấp lớn gấp tám lần số hạng bậc cao. Tại \(n=100\):
+
+\[
+5n^2=50\,000,\qquad 30n+100=3\,100.
+\]
+
+Lúc này số hạng bậc hai chiếm ưu thế. Điều này giải thích tại sao việc chỉ giữ số hạng tăng nhanh nhất có ích cho phân tích tiệm cận nhưng không mô tả đầy đủ hiệu năng ở mọi kích thước.
+
+### 2.3. Hệ số và số hạng bậc thấp không phải chi phí cố định phổ quát
+
+Các hệ số trong mô hình thường phụ thuộc cách cài đặt và dữ liệu. Ví dụ, thời gian đọc một phần tử có thể khác nhau nếu phần tử nằm liên tiếp trong bộ nhớ hay được truy cập qua con trỏ. Vì vậy, không nên xem hệ số ẩn là một hằng số tự nhiên giống nhau cho mọi máy và mọi đầu vào.
+
+## 3. Điểm giao chi phí của hai thuật toán
+
+Giả sử hai phương án có hàm chi phí:
+
+\[
+T_A(n)=a n+b,
+\]
+
+\[
+T_B(n)=c n^2+d n+e,
+\]
+
+với các hệ số dương. Điểm giao lý thuyết được tìm bằng cách giải:
 
 \[
 T_A(n)=T_B(n).
 \]
 
-Nếu có nghiệm \(n^\ast\), hai mô hình dự đoán chi phí bằng nhau tại \(n^\ast\). Ta so sánh hai hàm ở hai phía của nghiệm để xác định thuật toán nào có chi phí thấp hơn.
+Sau khi giải, cần xác định miền mà mỗi hàm nhỏ hơn. Nếu các hàm liên tục theo \(n\), nghiệm có thể không phải số nguyên; kích thước đầu vào thực tế là số nguyên nên ta xét các giá trị lân cận.
 
-Điểm giao có thể:
+### 3.1. Ví dụ: thuật toán tuyến tính có chi phí khởi tạo lớn
 
-- Không tồn tại trong miền đầu vào hợp lệ.
-- Có một nghiệm.
-- Có nhiều nghiệm.
-- Là một giá trị thực, trong khi kích thước đầu vào chỉ nhận số nguyên.
-- Chỉ có ý nghĩa trong một miền mà mô hình và các giả định còn đúng.
-
-Vì vậy, không nên mặc định mọi cặp thuật toán đều có đúng một điểm giao.
-
-### 3.1. Ví dụ: thuật toán tuyến tính có hệ số lớn và thuật toán bậc hai
-
-Giả sử hai cách giải cùng một bài toán có mô hình:
+Xét hai mô hình đơn giản:
 
 \[
-T_A(n)=1000n,\qquad T_B(n)=n^2.
+T_A(n)=80n+500,
+\]
+
+\[
+T_B(n)=n^2.
 \]
 
 Cho hai chi phí bằng nhau:
 
 \[
-1000n=n^2.
+n^2=80n+500.
 \]
 
-Với \(n>0\), chia hai vế cho \(n\):
+Chuyển vế:
 
 \[
-n^\ast=1000.
+n^2-80n-500=0.
 \]
 
-Do đó:
-
-- Khi \(1\leq n<1000\), \(n^2<1000n\), nên mô hình \(B\) dự đoán chi phí thấp hơn.
-- Khi \(n=1000\), hai mô hình bằng nhau.
-- Khi \(n>1000\), \(1000n<n^2\), nên mô hình \(A\) dự đoán chi phí thấp hơn.
-
-<box gap={2}>
-  <title size="md">Hai mô hình chi phí: \(1000n\) và \(n^2\)</title>
-  <svg viewBox="0 0 340 205" width="100%" xmlns="http://www.w3.org/2000/svg">
-    <line x1="34" y1="164" x2="320" y2="164" stroke="currentColor" strokeWidth="1.2"/>
-    <line x1="34" y1="164" x2="34" y2="16" stroke="currentColor" strokeWidth="1.2"/>
-    <path d="M40 160 L300 40" fill="none" stroke="#0D9488" strokeWidth="2.5"/>
-    <path d="M40 160 Q100 158 170 100 T300 16" fill="none" stroke="#2563EB" strokeWidth="2.5"/>
-    <line x1="170" y1="164" x2="170" y2="100" stroke="currentColor" strokeDasharray="4 4" strokeOpacity="0.65"/>
-    <circle cx="170" cy="100" r="4" fill="#7C3AED"/>
-    <text x="176" y="92" fontSize="10" fill="currentColor">n* = 1000</text>
-    <text x="246" y="24" fontSize="10" fill="#2563EB">n²</text>
-    <text x="246" y="52" fontSize="10" fill="#0D9488">1000n</text>
-    <text x="26" y="178" fontSize="10" fill="currentColor">0</text>
-    <text x="161" y="178" fontSize="10" fill="currentColor">1000</text>
-    <text x="306" y="178" fontSize="10" fill="currentColor">n</text>
-    <text x="8" y="18" fontSize="10" fill="currentColor">T</text>
-    <text x="48" y="145" fontSize="9" fill="currentColor">B thấp hơn</text>
-    <text x="215" y="145" fontSize="9" fill="currentColor">A thấp hơn</text>
-  </svg>
-  <caption>Minh họa định tính. Giao điểm được xác định từ hai công thức; hình vẽ không theo tỷ lệ trục số.</caption>
-</box>
-
-Thuật toán \(A\) có bậc tăng trưởng tốt hơn vì tuyến tính, nhưng mô hình cho thấy nó chỉ bắt đầu có lợi sau ngưỡng 1000. Ngưỡng này không phải hằng số phổ quát; nó phụ thuộc vào các hệ số đã giả định.
-
-### 3.2. Ví dụ: hệ số trước \(n\log n\) và \(n\)
-
-Giả sử:
+Nghiệm dương là:
 
 \[
-T_A(n)=20n\log_2 n,\qquad T_B(n)=200n.
+n=\frac{80+\sqrt{8400}}{2}\approx85.8.
 \]
 
-Cho hai mô hình bằng nhau:
+Do đó, trong mô hình minh họa này:
+
+- Với kích thước nhỏ hơn khoảng 86, \(T_B(n)\) nhỏ hơn \(T_A(n)\).
+- Với kích thước lớn hơn khoảng 86, \(T_A(n)\) nhỏ hơn \(T_B(n)\).
+
+Thuật toán A có thành phần tuyến tính nhưng phải trả chi phí khởi tạo 500 đơn vị. Thuật toán B có thành phần bậc hai nhưng khởi đầu rẻ. Ở đầu vào nhỏ, B có thể nhanh hơn; khi đầu vào đủ lớn, tốc độ tăng tuyến tính giúp A vượt lên.
+
+Đây là một ví dụ toán học về điểm giao, không phải dự đoán thời gian của một chương trình cụ thể. Muốn áp dụng vào hệ thống thật, các hệ số phải được đo hoặc ước lượng từ đúng môi trường chạy.
+
+### 3.2. Ví dụ: hệ số lớn có thể trì hoãn điểm giao rất xa
+
+So sánh:
 
 \[
-20n\log_2 n=200n.
+T_A(n)=1000n,\qquad
+T_B(n)=n\log_2 n.
 \]
 
-Với \(n>0\):
+Với \(n>0\), điểm giao khác 0 thỏa:
 
 \[
-\log_2 n=10
-\quad\Rightarrow\quad
-n^\ast=2^{10}=1024.
+1000n=n\log_2 n.
 \]
 
-Trong mô hình này, \(A\) có chi phí thấp hơn khi \(n<1024\), còn \(B\) thấp hơn khi \(n>1024\). Khi \(n\) tăng không giới hạn, \(n\) tăng chậm hơn \(n\log n\), nên \(B\) cuối cùng chiếm ưu thế.
-
-Ví dụ này minh họa rằng hệ số có thể trì hoãn thời điểm một tốc độ tăng trưởng tốt hơn bắt đầu phát huy lợi thế.
-
-### 3.3. Điểm giao khi có chi phí khởi tạo
-
-Xét hai mô hình:
+Chia hai vế cho \(n\):
 
 \[
-T_A(n)=8000+4n,\qquad T_B(n)=50n.
+\log_2 n=1000
+\quad\Longrightarrow\quad
+n=2^{1000}.
 \]
 
-Giải phương trình:
+Thuật toán A có bậc tuyến tính, còn B có bậc \(n\log n\), nên A có tốc độ tăng tốt hơn về lâu dài. Nhưng trong mô hình này, hệ số 1000 làm A đắt hơn B cho đến một kích thước cực lớn.
+
+Ví dụ này cho thấy hai điều có thể cùng đúng:
+
+- Thuật toán tuyến tính tốt hơn về mặt tiệm cận.
+- Thuật toán \(n\log n\) vẫn có thể nhanh hơn trong toàn bộ miền kích thước mà ứng dụng thực sự sử dụng.
+
+Không nên diễn giải kết quả này thành khuyến nghị dùng thuật toán \(n\log n\) trong mọi trường hợp. Hệ số và chi phí thực tế có thể khác rất nhiều so với mô hình giả định.
+
+### 3.3. Không phải lúc nào cũng chỉ có một điểm giao
+
+Hai hàm có thể giao nhau nhiều lần nếu có các số hạng và hệ số khác nhau. Ví dụ, chi phí có thể có thành phần khởi tạo, thành phần tuyến tính, thành phần dao động do bộ nhớ đệm hoặc các nhánh xử lý theo kích thước.
+
+Vì vậy, sau khi tìm nghiệm của phương trình, hãy kiểm tra dấu của:
 
 \[
-8000+4n=50n
+\Delta(n)=T_A(n)-T_B(n)
 \]
 
-ta được:
+trên từng khoảng. Điểm giao chỉ đánh dấu nơi hai mô hình bằng nhau; nó không tự cho biết thứ tự trước và sau nếu chưa xét dấu.
+
+## 4. Đọc điểm giao bằng bảng và đồ thị
+
+Khi không dễ giải phương trình chính xác, có thể tính hai hàm tại một số kích thước đại diện. Bảng dưới đây dùng mô hình ở mục 3.1:
 
 \[
-n^\ast=\frac{8000}{46}\approx173.91.
+T_A(n)=80n+500,\qquad T_B(n)=n^2.
 \]
 
-Với kích thước nguyên, ngưỡng chuyển lợi thế nằm giữa 173 và 174. Trước ngưỡng, chi phí khởi tạo lớn của \(A\) làm \(B\) rẻ hơn. Sau ngưỡng, chi phí tăng thêm trên mỗi phần tử của \(A\) thấp hơn nên \(A\) có lợi.
+| \(n\) | \(T_A(n)\) | \(T_B(n)\) | Chi phí nhỏ hơn |
+|---:|---:|---:|---|
+| 10 | 1.300 | 100 | B |
+| 25 | 2.500 | 625 | B |
+| 50 | 4.500 | 2.500 | B |
+| 80 | 6.900 | 6.400 | B |
+| 86 | 7.380 | 7.396 | A |
+| 100 | 8.500 | 10.000 | A |
+| 200 | 16.500 | 40.000 | A |
 
-Đây là mô hình thường gặp khi một giải pháp cần xây dựng cấu trúc dữ liệu ban đầu nhưng xử lý mỗi phần tử sau đó nhanh hơn.
+Các giá trị cho thấy điểm đổi thứ tự nằm giữa 80 và 86, phù hợp nghiệm xấp xỉ 85,8. Với bài toán thực tế, một bảng như vậy giúp kiểm tra phép giải và chỉ ra miền kích thước quan trọng.
 
-## 4. Cách tìm và diễn giải điểm giao
+Một đồ thị chi phí thường có hai trục:
 
-Một quy trình cơ bản gồm:
+- Trục ngang: kích thước đầu vào \(n\).
+- Trục dọc: thời gian, số phép toán hoặc một đơn vị tài nguyên đã chọn.
 
-1. Viết hàm chi phí của từng phương án theo cùng đơn vị và cùng tham số đầu vào.
-2. Giữ lại các hệ số và chi phí cố định có ý nghĩa trong miền đang xét.
-3. Giải phương trình \(T_A(n)=T_B(n)\).
-4. Xác định nghiệm có thuộc miền đầu vào hợp lệ không.
-5. Thử một giá trị ở mỗi phía để xác định phương án nào rẻ hơn.
-6. Kiểm tra xem mô hình có dự đoán hợp lý trong miền đó không.
+Nếu giá trị tăng rất nhanh, có thể dùng thang logarit cho trục dọc. Khi dùng thang log, cần nhớ khoảng cách bằng nhau trên trục biểu thị tỷ lệ, không biểu thị hiệu số tuyệt đối.
 
-Nếu phương trình không có nghiệm giải tích đơn giản, có thể dùng phương pháp số hoặc đo thực nghiệm để tìm khoảng chuyển tiếp.
+## 5. Vì sao chi phí thực tế khác mô hình phép toán?
 
-### 4.1. Nghiệm thực và kích thước nguyên
+Một mô hình đếm phép toán là bước đầu hữu ích, nhưng máy tính thực thi lệnh trên nhiều tầng tài nguyên. Hai đoạn mã có cùng số phép toán tiệm cận vẫn có thể có thời gian khác nhau do:
 
-Kích thước đầu vào thường là số nguyên. Nếu nghiệm là \(n^\ast=173.91\), không có đầu vào đúng bằng điểm giao. Ta cần so sánh hai mô hình tại các giá trị nguyên gần nhất, chẳng hạn 173 và 174.
+- Truy cập bộ nhớ liên tiếp hoặc rải rác.
+- Dữ liệu có nằm trong cache hay phải lấy từ RAM.
+- Dự đoán nhánh thành công hay thất bại.
+- Cấp phát và giải phóng bộ nhớ.
+- Chi phí gọi hàm, tạo đối tượng hoặc chuyển đổi kiểu.
+- Khả năng vector hóa và xử lý nhiều phần tử trong một lệnh.
+- Đồng bộ hóa giữa các luồng.
+- Đọc ghi tệp, mạng hoặc thiết bị lưu trữ.
 
-Với hàm chi phí rời rạc, có thể định nghĩa ngưỡng là số nguyên nhỏ nhất mà từ đó một phương án luôn có chi phí thấp hơn trong miền đang xét. Định nghĩa này cần được nêu rõ, đặc biệt khi hai hàm không đơn điệu hoặc có nhiều giao điểm.
+### 5.1. Tính cục bộ của bộ nhớ
 
-### 4.2. Có thể có nhiều điểm giao
+Một vòng lặp duyệt mảng liên tiếp thường tận dụng cache và prefetch của bộ xử lý. Một thuật toán duyệt danh sách liên kết có thể phải theo con trỏ đến những vị trí rải rác. Dù cả hai có thể thực hiện \(O(n)\) lần truy cập phần tử, thời gian thực tế có thể khác đáng kể.
 
-Xét hai hàm:
+Do đó, khi ước lượng hằng số, cần xem xét cách dữ liệu được bố trí và mẫu truy cập. Không nên gán một chi phí bằng nhau cho mọi thao tác đọc dữ liệu chỉ vì chúng đều được đếm là một phép truy cập.
 
-\[
-T_A(n)=n^2+100,\qquad
-T_B(n)=20n.
-\]
+### 5.2. Chi phí cấp phát
 
-Phương trình giao nhau là:
-
-\[
-n^2-20n+100=0
-\quad\Rightarrow\quad
-(n-10)^2=0.
-\]
-
-Hai hàm tiếp xúc tại \(n=10\) nhưng không đổi thứ tự chi phí ở hai phía. Đây là một nghiệm mà không tạo ra vùng chuyển lợi thế.
-
-Với các hàm bậc cao hơn hoặc có nhiều thành phần, có thể xuất hiện nhiều nghiệm và nhiều khoảng mà mỗi phương án lần lượt rẻ hơn. Vì vậy, sau khi giải phương trình, cần phân tích dấu của:
-
-\[
-\Delta(n)=T_A(n)-T_B(n).
-\]
-
-- Nếu \(\Delta(n)<0\), phương án \(A\) có chi phí thấp hơn.
-- Nếu \(\Delta(n)>0\), phương án \(B\) có chi phí thấp hơn.
-- Nếu \(\Delta(n)=0\), hai mô hình bằng nhau.
-
-### 4.3. Không có điểm giao trong miền sử dụng
-
-Nếu một phương án có chi phí thấp hơn trên toàn bộ miền đầu vào hợp lệ, không cần tìm ngưỡng chuyển đổi trong miền đó. Một nghiệm nằm ngoài miền thực tế cũng không giúp quyết định triển khai.
-
-Ví dụ, với hai mô hình ở mục 3.1, nếu đầu vào luôn có \(n\leq500\) thì \(T_B(n)=n^2\) thấp hơn \(T_A(n)=1000n\) trong toàn miền đó. Khi ấy, \(B\) có thể là lựa chọn hợp lý dù \(A\) có bậc tăng trưởng tốt hơn khi \(n\) tiến tới vô hạn.
-
-## 5. Vai trò của hằng số trong miền kích thước thực tế
-
-Hằng số không chỉ là con số toán học. Nó đại diện cho cách thuật toán thực hiện công việc trên một nền tảng cụ thể.
-
-### 5.1. Cùng bậc tăng trưởng, khác hệ số
-
-Nếu:
-
-\[
-T_A(n)=5n\log n+20n,\qquad
-T_B(n)=30n\log n+2n,
-\]
-
-hai thuật toán đều có bậc \(\Theta(n\log n)\). Nhưng trong mô hình này, \(A\) có hệ số ở số hạng chính nhỏ hơn và cũng có số hạng tuyến tính không quá lớn. Không thể suy ra chỉ từ \(\Theta(n\log n)\) rằng hai phương án có tốc độ gần nhau.
-
-Nếu các hệ số số hạng chính bằng nhau, số hạng bậc thấp vẫn có thể quyết định thứ tự ở miền đầu vào vừa phải. Cần so sánh toàn bộ biểu thức trong miền quan tâm.
-
-### 5.2. Chi phí truy cập bộ nhớ
-
-Một thuật toán có ít phép toán hơn vẫn có thể chạy chậm nếu truy cập bộ nhớ kém hiệu quả. Ví dụ:
-
-- Mảng liên tục thường có tính cục bộ không gian tốt.
-- Danh sách liên kết có thể cần truy cập nhiều địa chỉ phân tán.
-- Cấu trúc dữ liệu lớn có thể vượt cache.
-- Sao chép nhiều đối tượng có thể tốn băng thông bộ nhớ.
-
-Các khác biệt này thường được phản ánh vào hệ số đo được, nhưng hệ số có thể thay đổi khi kích thước dữ liệu vượt ngưỡng cache hoặc bộ nhớ vật lý.
+Một thuật toán tạo một đối tượng mới cho mỗi phần tử có thể phát sinh nhiều chi phí cấp phát và thu gom bộ nhớ. Thuật toán khác tái sử dụng một vùng đệm có thể giảm chi phí này. Hai phương án có cùng độ phức tạp thời gian vẫn có thể khác nhau đáng kể ở kích thước vừa và nhỏ.
 
 ### 5.3. Chi phí I/O
 
-Với dữ liệu lớn hơn RAM, thời gian đọc ghi có thể chi phối thời gian CPU. Một thuật toán có số phép tính ít hơn nhưng thực hiện nhiều lần đọc ghi ngẫu nhiên có thể chậm hơn thuật toán quét tuần tự.
+Nếu dữ liệu lớn hơn RAM, thời gian đọc ghi có thể chi phối tổng thời gian. Một thuật toán có ít phép tính nhưng truy cập đĩa ngẫu nhiên nhiều lần có thể chậm hơn thuật toán thực hiện thêm phép tính trong bộ nhớ.
 
-Khi I/O là nút thắt, mô hình nên có thêm số lần chuyển khối hoặc lượng byte đọc ghi. Điểm giao khi đó có thể khác với điểm giao tính bằng số phép toán CPU.
+Trong trường hợp này, cần dùng mô hình I/O hoặc mô hình ngoại bộ phù hợp, chẳng hạn đếm số khối đọc ghi thay vì chỉ đếm phép toán CPU. Điểm giao giữa hai thuật toán có thể thay đổi khi kích thước dữ liệu vượt ngưỡng bộ nhớ.
 
-### 5.4. Chi phí song song
+## 6. Điểm giao trong các ví dụ thuật toán quen thuộc
 
-Thuật toán song song có thể có chi phí khởi tạo worker, đồng bộ, truyền dữ liệu và gom kết quả. Với đầu vào nhỏ, phần chi phí này có thể lớn hơn lợi ích của việc chia công việc.
+### 6.1. Insertion Sort và Merge Sort
 
-Một mô hình giản lược có thể là:
+Insertion Sort có thời gian xấu nhất \(O(n^2)\), nhưng cài đặt đơn giản, ít cấp phát và có thể hoạt động tốt trên mảng nhỏ hoặc gần như đã sắp xếp.
+
+Merge Sort có thời gian \(O(n\log n)\) trong trường hợp xấu nhất, nhưng cần chi phí chia bài toán, trộn và thường cần bộ nhớ phụ. Với mảng nhỏ, chi phí cố định và bộ nhớ phụ có thể khiến Merge Sort không có lợi thế.
+
+Một cách triển khai thực tế là dùng Merge Sort cho các đoạn lớn, nhưng khi một đoạn con nhỏ hơn ngưỡng \(k\), chuyển sang Insertion Sort. Ngưỡng \(k\) được chọn bằng cách đo trên dữ liệu và môi trường mục tiêu.
+
+Mã giả minh họa:
+
+~~~text
+HYBRID-SORT(A, left, right):
+    if right - left + 1 <= k:
+        INSERTION-SORT(A[left..right])
+        return
+
+    mid = floor((left + right) / 2)
+    HYBRID-SORT(A, left, mid)
+    HYBRID-SORT(A, mid + 1, right)
+    MERGE(A, left, mid, right)
+~~~
+
+Tính đúng đắn cần chứng minh rằng cả hai nhánh đều trả về đoạn đã sắp xếp và giữ nguyên phần tử. Phân tích thời gian phải xét cả ngưỡng \(k\), chi phí các đoạn nhỏ và chi phí trộn. Việc chọn \(k\) là vấn đề hiệu năng thực nghiệm sau khi đã bảo đảm thuật toán đúng.
+
+### 6.2. Tìm kiếm tuyến tính và tìm kiếm nhị phân
+
+Tìm kiếm tuyến tính có thời gian \(O(n)\) và có thể áp dụng cho dữ liệu chưa sắp xếp. Tìm kiếm nhị phân có thời gian \(O(\log n)\), nhưng yêu cầu dữ liệu đã được sắp xếp hoặc có cấu trúc hỗ trợ tìm kiếm có thứ tự.
+
+Nếu chỉ thực hiện một truy vấn, chi phí sắp xếp dữ liệu trước khi tìm kiếm có thể lớn hơn lợi ích của tìm kiếm nhị phân. Nếu thực hiện nhiều truy vấn trên cùng dữ liệu, chi phí tiền xử lý được chia sẻ và tìm kiếm nhị phân có thể trở nên có lợi.
+
+Gọi:
+
+- \(S(n)\) là chi phí sắp xếp.
+- \(L(n)\) là chi phí một lần tìm kiếm tuyến tính.
+- \(B(n)\) là chi phí một lần tìm kiếm nhị phân.
+- \(q\) là số truy vấn.
+
+Hai phương án có tổng chi phí:
 
 \[
-T_p(n)=S+\frac{W(n)}{p}+H(n,p),
+T_{\text{linear}}(n,q)=qL(n),
+\]
+
+\[
+T_{\text{sorted}}(n,q)=S(n)+qB(n).
+\]
+
+Phương án sắp xếp trước có lợi khi:
+
+\[
+S(n)+qB(n)<qL(n).
+\]
+
+Nếu \(L(n)>B(n)\), ta có ngưỡng truy vấn:
+
+\[
+q>\frac{S(n)}{L(n)-B(n)}.
+\]
+
+Đây là ví dụ về điểm giao phụ thuộc đồng thời vào kích thước dữ liệu và số truy vấn, không chỉ vào \(n\).
+
+### 6.3. Mảng và bảng băm
+
+Tìm kiếm tuần tự trong mảng không sắp xếp có thời gian \(O(n)\). Bảng băm thường có thời gian kỳ vọng \(O(1)\) cho một thao tác tra cứu dưới các giả định về hàm băm và hệ số tải, nhưng cần chi phí xây dựng bảng, bộ nhớ bổ sung và xử lý va chạm.
+
+Nếu chỉ tra cứu một lần, xây dựng bảng có thể không đáng. Nếu có rất nhiều truy vấn, chi phí tiền xử lý được khấu hao qua các lần sử dụng. Điểm giao phụ thuộc số truy vấn, kích thước dữ liệu, phân bố khóa và chi phí bộ nhớ.
+
+## 7. Chi phí tiền xử lý và số lần sử dụng
+
+Nhiều thuật toán có hai phần:
+
+1. Chi phí chuẩn bị dữ liệu một lần.
+2. Chi phí cho mỗi truy vấn hoặc mỗi lần sử dụng.
+
+Gọi \(P(n)\) là chi phí tiền xử lý, \(Q_A(n)\) và \(Q_B(n)\) là chi phí một truy vấn của hai phương án. Với \(q\) truy vấn:
+
+\[
+T_A(n,q)=P_A(n)+qQ_A(n),
+\]
+
+\[
+T_B(n,q)=P_B(n)+qQ_B(n).
+\]
+
+Điểm giao theo số truy vấn được xác định bằng:
+
+\[
+P_A(n)+qQ_A(n)
+=P_B(n)+qQ_B(n).
+\]
+
+Nếu \(Q_A(n)\ne Q_B(n)\), giải phương trình theo \(q\) rồi xét miền số truy vấn nguyên không âm.
+
+Ví dụ, một chỉ mục có thể mất thời gian và bộ nhớ để xây dựng nhưng giúp truy vấn nhanh hơn. Khi số truy vấn thấp, tìm trực tiếp có thể rẻ hơn. Khi số truy vấn cao, chi phí xây chỉ mục được phân bổ cho nhiều truy vấn và phương án có chỉ mục có thể thắng.
+
+Đây cũng là cách nhìn cơ bản của phân tích khấu hao: chi phí chuẩn bị hoặc tái cấu trúc được phân bổ qua một chuỗi thao tác. Tuy nhiên, điểm giao tổng chi phí và phân tích khấu hao là hai công cụ khác nhau; cần nêu rõ đang đo một thao tác, một chuỗi thao tác hay tổng vòng đời sử dụng.
+
+## 8. Điểm giao khi có nhiều tài nguyên
+
+Không phải lúc nào cũng có một con số “nhanh hơn” duy nhất. Hai thuật toán có thể đánh đổi thời gian, bộ nhớ và I/O.
+
+| Tiêu chí | Phương án A | Phương án B |
+|---|---|---|
+| Thời gian chạy | Thấp hơn | Cao hơn |
+| Bộ nhớ phụ | Cao hơn | Thấp hơn |
+| Số lần đọc ghi | Nhiều hơn | Ít hơn |
+| Tiền xử lý | Có | Ít hoặc không có |
+
+Một phương án có thể nhanh hơn nhưng vượt giới hạn RAM. Khi đó, nó không phải lựa chọn khả thi dù thời gian đo thấp hơn. Ngược lại, một thuật toán tiết kiệm bộ nhớ có thể cần nhiều lượt quét dữ liệu hơn.
+
+Cần phân tích từng tài nguyên riêng:
+
+\[
+T_A(n),\quad S_A(n),\quad I_A(n)
+\]
+
+cho thời gian, bộ nhớ và chi phí I/O. Một lựa chọn chỉ hợp lệ khi thỏa các ràng buộc tài nguyên của hệ thống. Có thể lập đường biên Pareto để nhận diện các phương án mà không phương án nào tốt hơn trên mọi tiêu chí.
+
+### 8.1. Thuật toán song song
+
+Với \(p\) bộ xử lý, thời gian thực thi có cận dưới bởi công việc chia cho số bộ xử lý và độ dài đường găng. Một mô hình ước lượng đơn giản có thể viết:
+
+\[
+T_p(n)\approx \frac{W(n)}{p}+S(n)+T_{\text{overhead}}(n,p),
 \]
 
 trong đó:
 
-- \(S\) là chi phí khởi tạo và điều phối.
 - \(W(n)\) là tổng công việc.
-- \(p\) là số bộ xử lý hoặc worker.
-- \(H(n,p)\) là chi phí đồng bộ và trao đổi dữ liệu.
+- \(S(n)\) là độ dài đường găng hoặc phần tuần tự.
+- \(T_{\text{overhead}}\) là chi phí phân chia công việc, giao tiếp và đồng bộ.
 
-Tăng \(p\) không bảo đảm thời gian giảm tỷ lệ nghịch, vì \(H(n,p)\) và giới hạn tài nguyên có thể tăng. Điểm giao giữa bản tuần tự và bản song song phụ thuộc vào quy mô công việc, số worker và môi trường chạy.
+Vì vậy, bỏ qua chi phí phụ, ta luôn có cận dưới \(T_p(n)\ge\max\{W(n)/p,S(n)\}\). Công thức cộng ở trên là mô hình gần đúng; bộ lập lịch, mất cân bằng tải, băng thông bộ nhớ và đồng bộ có thể làm thời gian thực tế khác đi. Tăng số bộ xử lý không đảm bảo thời gian giảm tỷ lệ thuận. Khi \(p\) tăng, chi phí giao tiếp hoặc phần tuần tự có thể chi phối. Điểm giao giữa bản tuần tự và bản song song phụ thuộc kích thước đầu vào, số bộ xử lý và phần chi phí phụ.
 
-## 6. Điểm giao khi có nhiều tham số
+Do đó, khi so sánh thuật toán song song với thuật toán tuần tự, hãy tính cả thời gian khởi động và đồng bộ, không chỉ chia tổng số phép toán cho \(p\).
 
-Không phải mọi đầu vào đều được mô tả bằng một số \(n\). Với ma trận, đồ thị hoặc tập truy vấn, chi phí có thể phụ thuộc vào nhiều tham số.
+## 9. Cách ước lượng điểm giao bằng thực nghiệm
 
-Ví dụ:
+Nếu mô hình chi phí đủ đơn giản, có thể giải phương trình. Với chương trình thực tế, thường cần đo thời gian trên các kích thước đại diện.
 
-\[
-T_A(r,c)=a\,rc+b\,r,
-\qquad
-T_B(r,c)=d(r+c).
-\]
+Một quy trình thực nghiệm có kiểm soát:
 
-Điểm mà hai mô hình bằng nhau được xác định bởi:
+1. **Xác định đầu vào đại diện.** Bao gồm kích thước nhỏ, gần điểm giao dự đoán, kích thước lớn và các kiểu phân bố dữ liệu quan trọng.
+2. **Giữ điều kiện so sánh nhất quán.** Cùng máy, phiên bản chương trình, trình biên dịch, cấu hình và dữ liệu.
+3. **Đo riêng các giai đoạn cần thiết.** Ví dụ tiền xử lý, truy vấn, đọc ghi và toàn bộ thời gian từ đầu đến cuối.
+4. **Làm nóng môi trường nếu cần.** Với môi trường có JIT hoặc cache, lượt chạy đầu có thể không đại diện cho trạng thái ổn định.
+5. **Chạy lặp nhiều lần.** Ghi trung vị hoặc phân vị phù hợp, đồng thời quan sát độ phân tán.
+6. **Tăng độ phân giải quanh vùng giao.** Nếu hai phương án đổi thứ tự giữa hai kích thước, đo thêm các kích thước nằm giữa.
+7. **Kiểm tra kết quả đúng.** Hai phương án phải thực hiện cùng đặc tả và trả kết quả tương đương.
+8. **Báo cáo giới hạn phép đo.** Ghi rõ dữ liệu, phần cứng, đơn vị, số lần lặp và cách tính thống kê.
 
-\[
-a\,rc+b\,r=d(r+c).
-\]
+Không nên chọn điểm giao chỉ từ một lần chạy. Nhiễu do hệ điều hành, tiến trình nền, nhiệt độ CPU, cache và trạng thái lưu trữ có thể làm thứ tự thay đổi. Nếu chênh lệch nhỏ hơn mức dao động đo được, chưa có bằng chứng đủ mạnh để kết luận một phương án nhanh hơn.
 
-Đây là một đường hoặc một tập điểm trong mặt phẳng \((r,c)\), không nhất thiết là một ngưỡng duy nhất. Một phương án có thể tốt hơn với ma trận cao và hẹp, còn phương án khác tốt hơn với ma trận gần vuông.
+### 9.1. Dùng mô hình hồi quy để ước lượng
 
-Với đồ thị, số đỉnh \(V\) và số cạnh \(E\) cũng có quan hệ. Đồ thị vô hướng đơn thỏa:
-
-\[
-0\leq E\leq\frac{V(V-1)}{2}.
-\]
-
-Một cận giao cần được phân tích trên miền hợp lệ này. Không nên coi \(V,E\) hoàn toàn độc lập nếu cấu trúc dữ liệu áp đặt ràng buộc.
-
-### 6.1. So sánh theo chế độ dữ liệu
-
-Có thể chia miền đầu vào thành các vùng:
-
-- Dữ liệu thưa: \(E=O(V)\).
-- Dữ liệu dày: \(E=\Theta(V^2)\).
-- Số truy vấn nhỏ: chi phí tiền xử lý khó được bù.
-- Số truy vấn lớn: tiền xử lý có thể được phân bổ trên nhiều truy vấn.
-
-Cách chia này thường giúp giải thích vì sao một thuật toán không có ưu thế trên toàn bộ miền.
-
-## 7. Từ điểm giao lý thuyết đến ngưỡng đo thực nghiệm
-
-Mô hình toán học là công cụ dự đoán. Chương trình thực tế cần được đo trong môi trường triển khai để kiểm tra xem ngưỡng dự đoán có phù hợp hay không.
-
-### 7.1. Thiết kế phép đo
-
-Một phép đo hữu ích nên:
-
-- Dùng cùng dữ liệu đầu vào và cùng yêu cầu đầu ra cho các phương án.
-- Đo nhiều kích thước, bao gồm cả vùng trước và sau điểm giao dự đoán.
-- Dùng nhiều dạng dữ liệu đại diện, không chỉ một bộ dữ liệu thuận lợi.
-- Chạy đủ lần để giảm ảnh hưởng của nhiễu hệ thống.
-- Tách thời gian khởi tạo, tiền xử lý và xử lý chính nếu ứng dụng có thể tái sử dụng cấu trúc.
-- Ghi nhận phần cứng, hệ điều hành, trình biên dịch, cờ tối ưu và phiên bản thư viện.
-
-Có thể dùng trung vị của nhiều lần chạy để giảm ảnh hưởng của các lần đo bất thường. Với hệ thống có độ biến thiên cao, nên ghi cả phân vị hoặc khoảng dao động thay vì chỉ một con số.
-
-### 7.2. Đo đúng phần chi phí cần quyết định
-
-Nếu chương trình trong thực tế phải đọc tệp, giải mã, xử lý và ghi kết quả, phép đo tổng thể nên phản ánh các giai đoạn đó. Nếu mục tiêu là so sánh riêng hai cấu trúc dữ liệu trong bộ nhớ, có thể đo riêng phần thao tác chính, nhưng phải ghi rõ phạm vi đo.
-
-Cũng cần quyết định chi phí khởi tạo được tính vào mỗi lần chạy hay được phân bổ qua nhiều lần sử dụng. Hai cách đo trả lời hai câu hỏi khác nhau:
-
-- Chạy một lần: tính cả khởi tạo và tiền xử lý.
-- Tái sử dụng nhiều lần: phân bổ chi phí xây dựng trên tổng số lượt sử dụng.
-
-### 7.3. Ước lượng ngưỡng chuyển đổi từ dữ liệu đo
-
-Giả sử đã đo thời gian \(t_A(n)\) và \(t_B(n)\) ở một số kích thước. Có thể:
-
-1. Vẽ hoặc lập bảng thời gian theo \(n\).
-2. Tìm các khoảng mà thứ tự hai phương án đổi chiều.
-3. Đo thêm tại các kích thước nằm giữa khoảng đó.
-4. Lặp lại trên nhiều dạng dữ liệu.
-5. Chọn ngưỡng có biên an toàn phù hợp với biến động đo.
-
-Ngưỡng đo có thể khác điểm giao lý thuyết vì hệ số mô hình ban đầu chỉ là ước lượng, và chi phí cache, I/O, cấp phát hoặc lập lịch có thể thay đổi theo kích thước.
-
-### 7.4. Không khớp một hàm chỉ vì có vài điểm đo
-
-Một số ít điểm đo có thể phù hợp với nhiều mô hình khác nhau. Không nên suy ra một công thức chính xác từ hai hoặc ba lần chạy. Hãy dùng mô hình để giải thích xu hướng, kiểm tra trên nhiều kích thước và giữ lại các giả định có thể kiểm chứng.
-
-## 8. Điểm giao về thời gian chưa chắc là điểm giao về bộ nhớ
-
-Hai thuật toán có thể có thứ tự nhanh chậm khác với thứ tự tiết kiệm bộ nhớ.
-
-Ví dụ:
-
-- Thuật toán \(A\) chạy nhanh hơn nhưng cần lưu bản sao toàn bộ dữ liệu.
-- Thuật toán \(B\) chạy chậm hơn nhưng xử lý theo luồng và chỉ giữ một bộ đệm nhỏ.
-- Thuật toán \(C\) dùng chỉ mục lớn để tăng tốc truy vấn lặp lại.
-
-Do đó, cần mô hình hóa riêng:
+Có thể khớp dữ liệu đo với một mô hình đơn giản, chẳng hạn:
 
 \[
-T_A(n),\quad S_A(n)
+T(n)\approx an+b
 \]
 
-cho thời gian và bộ nhớ. Nếu ứng dụng có giới hạn RAM, một phương án nhanh hơn nhưng vượt giới hạn bộ nhớ không phải là phương án khả thi.
+hoặc:
 
-Trong một số tình huống, quyết định không phải là chọn đường thời gian thấp nhất mà là chọn phương án thỏa giới hạn tài nguyên trước, sau đó tối ưu tài nguyên còn lại.
+\[
+T(n)\approx an\log n+bn+c.
+\]
 
-## 9. Những lỗi thường gặp
+Các hệ số được ước lượng từ dữ liệu thực nghiệm. Sau đó, dùng hai mô hình để dự đoán vùng giao và kiểm tra lại bằng phép đo trực tiếp.
 
-- **Cho rằng thuật toán có bậc tốt hơn luôn nhanh hơn.** Hệ số và chi phí cố định có thể làm thứ tự đảo ngược ở đầu vào nhỏ.
-- **Bỏ qua chi phí khởi tạo.** Tiền xử lý có thể chi phối khi cấu trúc chỉ được dùng một vài lần.
-- **Tính điểm giao nhưng không kiểm tra dấu hai phía.** Một nghiệm không tự cho biết phương án nào rẻ hơn ở mỗi miền.
-- **Giả định chỉ có một điểm giao.** Hai hàm có thể không giao, tiếp xúc hoặc giao nhiều lần.
-- **Dùng điểm giao thực như ngưỡng nguyên.** Cần kiểm tra các giá trị nguyên lân cận.
-- **Coi hệ số đo được là bất biến.** Cache, bộ nhớ, I/O và số worker có thể làm hệ số thay đổi theo kích thước.
-- **So sánh hai chương trình không cùng điều kiện.** Dữ liệu, đầu ra, môi trường hoặc phạm vi đo khác nhau làm kết quả mất ý nghĩa.
-- **Chỉ đo một kích thước.** Một điểm đo không thể xác định vùng chuyển lợi thế.
-- **Chỉ xét thời gian.** Bộ nhớ, I/O và giới hạn tài nguyên có thể quyết định phương án khả thi.
-- **Ngoại suy quá xa từ benchmark.** Kết quả đo chỉ hỗ trợ kết luận trong môi trường và miền dữ liệu đã kiểm tra.
+Mô hình hồi quy chỉ là công cụ xấp xỉ trong miền dữ liệu đã đo. Không nên ngoại suy xa nếu hành vi hệ thống thay đổi do cache, phân trang, giới hạn bộ nhớ hoặc chuyển sang I/O đĩa.
 
-## 10. Quy trình lựa chọn theo quy mô đầu vào
+### 9.2. Không dùng phép đo thay cho chứng minh
 
-Khi so sánh hai thuật toán, hãy thực hiện:
+Benchmark cho biết chương trình chạy thế nào trên một tập đầu vào và môi trường cụ thể. Nó không chứng minh tính đúng đắn, không chứng minh cận xấu nhất và không đảm bảo kết quả trên mọi máy.
 
-1. Xác nhận cả hai giải cùng bài toán và đáp ứng cùng yêu cầu đúng đắn.
-2. Viết hàm chi phí theo kích thước đầu vào, gồm số hạng chính, hệ số và chi phí cố định cần thiết.
-3. Xác định miền kích thước thực tế và các ràng buộc của dữ liệu.
-4. Giải phương trình điểm giao nếu có thể.
-5. Kiểm tra thứ tự chi phí ở mỗi phía của các nghiệm.
-6. Phân tích riêng thời gian, bộ nhớ, I/O và chi phí song song.
-7. Đo thực nghiệm trên nhiều kích thước và dạng dữ liệu.
-8. Ước lượng vùng chuyển tiếp từ kết quả đo, có xét đến độ biến thiên.
-9. Chọn phương án theo miền sử dụng và giới hạn tài nguyên.
-10. Ghi lại giả định, môi trường đo và ngưỡng để có thể đánh giá lại khi hệ thống thay đổi.
+Phân tích tiệm cận, chứng minh tính đúng đắn và đo thực nghiệm bổ sung cho nhau:
 
-## 11. Câu hỏi tự kiểm tra
+- Chứng minh cho biết thuật toán trả kết quả đúng theo đặc tả.
+- Phân tích độ phức tạp cho biết xu hướng tăng theo kích thước và các giả định.
+- Thực nghiệm cho biết hằng số và hành vi của một cài đặt cụ thể trong môi trường đã đo.
 
-1. Vì sao thuật toán có bậc tăng trưởng thấp hơn vẫn có thể chậm hơn ở kích thước đầu vào nhỏ?
-2. Với \(T_A(n)=1000n\) và \(T_B(n)=n^2\), điểm giao nằm ở đâu và phương án nào có chi phí thấp hơn ở mỗi phía?
-3. Một chi phí khởi tạo cố định ảnh hưởng thế nào đến ngưỡng chuyển đổi giữa hai phương án?
-4. Vì sao cần kiểm tra dấu của \(T_A(n)-T_B(n)\) sau khi giải phương trình giao nhau?
-5. Hai hàm có thể có một điểm tiếp xúc mà không đổi thứ tự chi phí hay không?
-6. Vì sao điểm giao trong mô hình có thể khác ngưỡng đo trên máy thật?
-7. Khi đầu vào có hai tham số \(r,c\), điểm giao có thể là một đường trong mặt phẳng thay vì một giá trị đơn lẻ như thế nào?
-8. Vì sao cần phân tích riêng bộ nhớ khi một thuật toán chạy nhanh hơn?
-9. Chi phí tiền xử lý nên được tính thế nào khi cấu trúc dữ liệu được tái sử dụng cho nhiều truy vấn?
+## 10. Trường hợp tốt, trung bình và xấu ảnh hưởng điểm giao
 
-Điểm giao chi phí giúp giải thích khi nào lợi thế của một thuật toán bắt đầu bù được hệ số hoặc chi phí khởi tạo của nó. Kết hợp mô hình nhiều thành phần với phép đo có kiểm soát sẽ cho quyết định phù hợp hơn với quy mô dữ liệu, môi trường chạy và giới hạn tài nguyên thực tế.
+Một hàm chi phí có thể phụ thuộc vào nội dung đầu vào chứ không chỉ kích thước.
 
+Ví dụ, Insertion Sort có thể chạy gần tuyến tính trên mảng đã sắp xếp, nhưng chạy bậc hai trên mảng đảo ngược. Nếu chỉ đo dữ liệu đã sắp xếp, điểm giao với một thuật toán khác sẽ không đại diện cho trường hợp tổng quát.
+
+Khi so sánh, cần xác định:
+
+- Trường hợp xấu nhất: đầu vào cùng kích thước có chi phí lớn nhất.
+- Trường hợp tốt nhất: đầu vào có chi phí nhỏ nhất.
+- Trường hợp trung bình: chi phí kỳ vọng theo một phân phối đầu vào được xác định.
+- Trường hợp kỳ vọng của thuật toán ngẫu nhiên: lấy trung bình theo các lựa chọn ngẫu nhiên của thuật toán, có thể đồng thời phụ thuộc đầu vào.
+
+Hai thuật toán có thể đổi thứ tự tùy phân bố dữ liệu. Nếu đầu vào gần như đã sắp xếp, một thuật toán thích ứng có thể có lợi thế; nếu dữ liệu ngẫu nhiên hoặc có cấu trúc xấu, thứ tự có thể khác.
+
+Không nên nói “thuật toán A nhanh hơn B” nếu chưa nêu kích thước, phân phối dữ liệu và thước đo thời gian.
+
+## 11. Hằng số trong phân tích không gian
+
+Vai trò của hằng số không chỉ xuất hiện trong thời gian. Giả sử hai cấu trúc dữ liệu có bộ nhớ:
+
+\[
+S_A(n)=24n+O(1),
+\]
+
+\[
+S_B(n)=8n+O(1)
+\]
+
+byte. Cả hai đều có bộ nhớ \(O(n)\), nhưng với giới hạn RAM cố định, B có thể lưu được nhiều phần tử hơn.
+
+Tuy nhiên, số byte trên mỗi phần tử còn phụ thuộc căn chỉnh, con trỏ, metadata, dung lượng dự phòng và bộ cấp phát. Cần đo bộ nhớ đỉnh hoặc tính kích thước biểu diễn thực tế khi quyết định.
+
+Một thuật toán dùng ít bộ nhớ hơn có thể cần thêm thời gian để tính lại dữ liệu hoặc đọc lại từ đĩa. Vì vậy, cần xem xét điểm giao giữa thời gian và bộ nhớ trong ràng buộc ứng dụng.
+
+## 12. Những sai lầm thường gặp
+
+- **Chọn thuật toán chỉ dựa vào bậc tiệm cận.** Bậc tốt hơn không đảm bảo nhanh hơn ở mọi kích thước hữu hạn.
+- **Coi mọi hệ số ẩn đều bằng 1.** Ký pháp Big-O không cung cấp giá trị của hệ số.
+- **Bỏ qua chi phí khởi tạo và tiền xử lý.** Các chi phí này có thể chi phối khi số truy vấn ít hoặc dữ liệu nhỏ.
+- **Tìm nghiệm nhưng không kiểm tra miền.** Cần xét nghiệm dương, kích thước nguyên và dấu của hiệu hai hàm ở hai phía.
+- **So sánh hai đơn vị khác nhau.** Không thể so số phép toán của một mô hình với mili giây đo thực tế mà chưa có phép quy đổi phù hợp.
+- **Dùng một đầu vào duy nhất để benchmark.** Kết quả có thể không đại diện cho các kích thước hoặc phân bố khác.
+- **Ngoại suy mô hình quá xa.** Cache, RAM, bộ nhớ ảo và I/O có thể tạo ra các ngưỡng thay đổi hành vi.
+- **Bỏ qua ràng buộc bộ nhớ.** Phương án nhanh hơn nhưng vượt RAM không phải phương án khả thi.
+- **Nhầm điểm giao thực nghiệm với bảo đảm tiệm cận.** Điểm giao đo trên một máy và một tập dữ liệu có thể thay đổi ở môi trường khác.
+- **Đồng nhất chi phí trung bình với chi phí xấu nhất.** Phân bố đầu vào phải được nêu rõ.
+
+## 13. Quy trình chọn thuật toán theo quy mô thực tế
+
+Khi có nhiều phương án, hãy thực hiện theo trình tự:
+
+1. **Xác nhận cùng đặc tả.** Bảo đảm các thuật toán trả kết quả đúng và đáp ứng cùng yêu cầu đầu ra.
+2. **Xác định tham số kích thước.** Có thể cần nhiều tham số như số phần tử, số truy vấn, số bit, số khối I/O hoặc số luồng.
+3. **Phân tích tiệm cận.** Tìm bậc thời gian, bộ nhớ và I/O để hiểu xu hướng khi kích thước tăng.
+4. **Lập mô hình chi phí chi tiết.** Giữ lại hệ số, số hạng khởi tạo và các chi phí có ý nghĩa trong miền sử dụng.
+5. **Tính hoặc ước lượng điểm giao.** Giải phương trình nếu mô hình đủ rõ; nếu không, dùng bảng và đo thực nghiệm.
+6. **Kiểm tra các miền đầu vào.** Xét dữ liệu nhỏ, gần điểm giao, lớn và các phân bố quan trọng.
+7. **Đưa ràng buộc tài nguyên vào quyết định.** Kiểm tra RAM, I/O, thời gian đáp ứng và chi phí tiền xử lý.
+8. **Chọn ngưỡng chuyển đổi nếu cần.** Một thuật toán lai có thể dùng phương án đơn giản cho đầu vào nhỏ và phương án có bậc tốt hơn cho đầu vào lớn.
+9. **Ghi lại giả định và bằng chứng.** Lưu môi trường đo, dữ liệu, số lần chạy, mô hình và giới hạn áp dụng.
+
+Một quyết định kỹ thuật tốt thường có phạm vi rõ ràng: thuật toán nào được dùng cho kích thước nào, dựa trên mô hình hoặc phép đo nào, và khi nào cần đánh giá lại.
+
+## 14. Bài tập tự kiểm tra
+
+1. Vì sao \(O(n)\) không đủ để kết luận một thuật toán luôn nhanh hơn thuật toán \(O(n^2)\) trên mọi đầu vào?
+2. Tìm điểm giao dương của hai mô hình \(T_A(n)=80n+500\) và \(T_B(n)=n^2\).
+3. Với \(T_A(n)=1000n\) và \(T_B(n)=n\log_2 n\), điểm giao khác 0 nằm ở đâu?
+4. Hai thuật toán có cùng độ phức tạp \(O(n\log n)\). Những yếu tố nào có thể khiến thời gian thực tế khác nhau?
+5. Vì sao cần tính chi phí tiền xử lý khi so sánh tìm kiếm tuyến tính với tìm kiếm nhị phân trên dữ liệu chưa sắp xếp?
+6. Khi nào streaming có thể giảm bộ nhớ nhưng không làm giảm bậc thời gian?
+7. Vì sao benchmark một lần trên một đầu vào không đủ để xác định điểm giao đáng tin cậy?
+8. Một phương án nhanh hơn nhưng vượt giới hạn RAM có nên được chọn không? Giải thích.
+9. Nếu hai phương án có cùng bậc tiệm cận, thông tin nào cần được giữ lại để so sánh ở kích thước thực tế?
+
+**Đáp án gợi ý**
+
+1. Vì Big-O bỏ qua hệ số hằng và số hạng bậc thấp; ở kích thước nhỏ, các phần này có thể chi phối.
+2. Giải \(n^2=80n+500\), nghiệm dương là \((80+\sqrt{8400})/2\approx85{,}8\). Thứ tự đổi quanh \(n=86\).
+3. Chia hai vế cho \(n>0\), được \(\log_2 n=1000\), nên \(n=2^{1000}\).
+4. Hệ số hằng, số hạng bậc thấp, truy cập cache, cấp phát, nhánh, I/O, trình biên dịch và phần cứng.
+5. Vì tổng chi phí của phương án sắp xếp trước gồm cả sắp xếp và các truy vấn; chỉ khi có đủ truy vấn thì chi phí chuẩn bị mới được bù lại.
+6. Khi thuật toán có thể xử lý từng khối và tái sử dụng bộ đệm, nhưng vẫn phải đọc và xử lý mọi phần tử của dữ liệu.
+7. Vì phép đo có nhiễu và không đại diện cho mọi kích thước hoặc phân bố dữ liệu; cần lặp, kiểm soát môi trường và đo quanh vùng đổi thứ tự.
+8. Không, nếu giới hạn RAM là ràng buộc bắt buộc của hệ thống. Phương án phải thỏa mọi ràng buộc tài nguyên.
+9. Hệ số hằng, số hạng bậc thấp, chi phí khởi tạo, kích thước thực tế, phân bố dữ liệu, bộ nhớ và chi phí I/O.
+
+## 15. Ghi nhớ
+
+Ký pháp tiệm cận mô tả xu hướng tăng trưởng khi đầu vào lớn, còn điểm giao chi phí giải thích thuật toán nào có lợi thế trong một miền kích thước cụ thể. Hệ số hằng, số hạng bậc thấp, chi phí khởi tạo và đặc điểm phần cứng có thể khiến thuật toán có bậc tốt hơn chỉ vượt lên sau một ngưỡng rất lớn.
+
+Khi chọn thuật toán, hãy kết hợp chứng minh tính đúng đắn, phân tích thời gian và bộ nhớ, mô hình chi phí chi tiết cùng phép đo thực nghiệm có kiểm soát. Ghi rõ kích thước và phân bố đầu vào, đơn vị đo, ngưỡng chuyển đổi và ràng buộc tài nguyên. Nhờ vậy, quyết định không chỉ phù hợp về mặt tiệm cận mà còn đáp ứng quy mô vận hành thực tế.

@@ -1,325 +1,445 @@
 # Kiểu reifiable và thông tin kiểu có thể kiểm tra lúc chạy
 
-## 1. Sau xóa kiểu, thông tin nào còn đủ để kiểm tra?
+Generics được đưa vào từ Java 5 để trình biên dịch kiểm tra các quan hệ kiểu như `List<String>`, `Map<String, Integer>` và `<T> T identity(T value)`. Tuy nhiên, **không phải mọi thông tin kiểu trong mã nguồn đều có thể được kiểm tra trên một đối tượng ở thời điểm chạy** (*runtime*). Nguyên nhân chủ yếu là cơ chế **xóa kiểu** (*type erasure*).
 
-Java có thể kiểm tra một đối tượng có phải `String` hoặc một mảng có phải `String[]` khi chạy. Nhưng từ một biến kiểu `Object`, Java không thể kiểm tra đầy đủ rằng đối tượng là `List<String>` chỉ bằng việc xem lớp thực tế của nó.
+Khái niệm **kiểu reifiable** giải thích kiểu nào có đủ thông tin ở runtime để thực hiện những phép kiểm tra như `instanceof`. Phân biệt đúng kiểu reifiable và non-reifiable giúp sử dụng `Class<T>`, reflection và mảng generic chính xác; đồng thời tránh tin rằng một phép kiểm tra `instanceof List<?>` có thể xác nhận mọi phần tử bên trong đều là `String`.
 
-Nguyên nhân là kiểu phần tử generic như `String` trong `List<String>` không được gắn thành một nhãn riêng trên từng đối tượng danh sách thông thường. Sau xóa kiểu, các đối tượng `ArrayList<String>` và `ArrayList<Integer>` vẫn thuộc cùng lớp thực thi `ArrayList`.
+## 1. Kiểu reifiable là gì?
 
-**Kiểu reifiable** là thuật ngữ của Java chỉ kiểu có thông tin đầy đủ tương ứng còn khả dụng lúc chạy. Có thể hiểu là “kiểu còn đủ thông tin để nhận diện lúc chạy”, nhưng nên giữ từ reifiable để đọc tài liệu và thông báo lỗi.
+Theo mô hình kiểu của Java, một kiểu là **reifiable** khi biểu diễn runtime của kiểu đó có đủ thông tin để JVM thực hiện việc nhận diện kiểu tương ứng. Một số kiểu tổng quát không reifiable bởi vì phần đối số kiểu như `<String>` hoặc `<Integer>` bị xóa trong quá trình biên dịch.
 
-Điều quan trọng là xét **toàn bộ kiểu được nêu**. Java biết một đối tượng thuộc lớp `ArrayList`; điều đó không đồng nghĩa Java tự biết đối số kiểu của danh sách là `String`.
-
-Định nghĩa chính thức nằm trong [JLS §4.7 về reifiable types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7). Bài áp dụng cho Java hiện đại; các ví dụ chạy được từ Java 17.
-
-## 2. Phân loại những dạng thường dùng
-
-| Kiểu | Reifiable? | Lý do |
-| --- | --- | --- |
-| `int`, `boolean` | Có | Kiểu nguyên thủy vẫn được biểu diễn đầy đủ |
-| `String`, `Number` | Có | Kiểu lớp không generic |
-| `List<?>` | Có | Mọi đối số kiểu đều là wildcard không giới hạn |
-| `Map<?, ?>` | Có | Cả hai đối số kiểu đều không yêu cầu biết kiểu cụ thể |
-| `List<String>` | Không | Đối số kiểu `String` của danh sách bị xóa |
-| `List<Object>` | Không | `Object` vẫn là một đối số kiểu cụ thể cần được biểu đạt |
-| `List<? extends Number>` | Không | Wildcard có cận không phải wildcard không giới hạn |
-| `Map<String, ?>` | Không | Vẫn còn yêu cầu cụ thể đối với kiểu khóa |
-| `T` trong một khai báo generic | Không | `T` không có một danh tính kiểu cụ thể riêng lúc chạy |
-| `String[]`, `int[]`, `List<?>[]` | Có | Kiểu thành phần của mảng là reifiable |
-| `List<String>[]` | Không | Kiểu thành phần `List<String>` không reifiable |
-
-Với kiểu lồng nhau, phải xét các phần kiểu bao ngoài và kiểu thành viên theo quy tắc của đặc tả. Một phần tham số hóa không reifiable có thể làm cả kiểu lồng không reifiable. Kiểu giao (intersection type) cũng không reifiable.
-
-Bảng tập trung vào các dạng dùng trong mã generic hiện đại, không phải danh sách mọi trường hợp được đặc tả phân loại.
-
-### Vì sao `List<?>` lại reifiable?
-
-`List<?>` chỉ yêu cầu biết đối tượng là một `List` với kiểu phần tử chưa xác định. Nó không yêu cầu kiểm tra các phần tử là chuỗi, số hoặc một kiểu cụ thể khác.
-
-Do đó, kiểm tra một đối tượng là `List<?>` không mất đi điều kiện về đối số kiểu cần kiểm chứng: dấu `?` không đặt ra điều kiện cụ thể đó ngay từ đầu.
-
-Ngược lại, `List<Object>` không có nghĩa “một danh sách bất kỳ”. Nó biểu đạt danh sách có kiểu phần tử được khai báo là `Object`, cho phép ghi các kiểu tham chiếu khác nhau qua tham chiếu này. Đó là hợp đồng khác với một danh sách chuỗi được nhìn dưới dạng `List<?>`.
-
-## 3. Kiểm tra một `Object` bằng `instanceof`
-
-Đoạn sau hợp lệ và không cần ép kiểu không kiểm tra:
-
-```java
-Object candidate = List.of("Java", "Spring");
-
-if (candidate instanceof List<?> values) {
-    System.out.println(values.size());
-    Object first = values.get(0);
-}
-```
-
-Khi điều kiện đúng, `values` được dùng như `List<?>`. Có thể đọc phần tử dưới dạng `Object`, nhưng không được kết luận từng phần tử là `String`.
-
-Đoạn minh họa bị từ chối:
-
-```java
-Object candidate = List.of("Java");
-// if (candidate instanceof List<String> values) { } // Lỗi biên dịch.
-```
-
-Từ một `Object` bất kỳ, JVM không có đủ thông tin để kiểm tra hợp đồng `List<String>` của mọi phần tử bằng phép kiểm tra kiểu đó. Một danh sách số nguyên cũng có thể có cùng lớp thực tế với danh sách chuỗi.
-
-Nếu đối tượng là `null`, phép kiểm tra `instanceof` cho kết quả `false`. Nó không ném ngoại lệ chỉ vì toán hạng là `null`.
-
-## 4. Quy tắc hiện đại: không cấm mọi `instanceof` có đối số kiểu cụ thể
-
-Không nên rút gọn thành quy tắc “mọi `instanceof List<String>` hoặc `instanceof ArrayList<String>` đều bị cấm”. Tính hợp lệ còn phụ thuộc **kiểu tĩnh của biểu thức bên trái** và khả năng kiểm tra phép thu hẹp kiểu mà không cần phép chuyển đổi unchecked.
-
-Ví dụ này hợp lệ trên Java 17 trở lên:
-
-```java
-List<String> values = new ArrayList<>(List.of("Java"));
-
-if (values instanceof ArrayList<String> array) {
-    System.out.println(array.size());
-}
-```
-
-Ở đây, `values` đã có hợp đồng tĩnh `List<String>`. Phép kiểm tra cần xác định đối tượng có thuộc lớp triển khai `ArrayList` hay không; ràng buộc phần tử `String` được giữ từ thông tin tĩnh đã có. JVM không duyệt danh sách để chứng minh kiểu của từng phần tử.
-
-Vì thế, hai điều sau cùng đúng:
-
-- `ArrayList<String>` là kiểu không reifiable.
-- Một phép kiểm tra `instanceof ArrayList<String>` cụ thể vẫn có thể hợp lệ khi thông tin tĩnh cho phép kiểm tra mà không cần một phép chuyển đổi unchecked.
-
-Quy tắc này được [JLS §15.20.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.20.2) nêu rõ. Khi xem ví dụ, luôn đọc cả khai báo của toán hạng bên trái; không chỉ nhìn phần sau từ khóa `instanceof`.
-
-Đừng dùng trường hợp hợp lệ này để suy ra có thể kiểm tra `Object → List<String>` tùy ý. Hai trường hợp có thông tin tĩnh ban đầu khác nhau.
-
-## 5. Mảng giữ kiểu thành phần lúc chạy
-
-Mảng Java ghi nhận kiểu thành phần thực tế. Vì vậy:
-
-```java
-String[] texts = new String[2];
-Object[] alias = texts;
-
-// alias[0] = 10; // Biên dịch được, nhưng ném ArrayStoreException khi chạy.
-```
-
-Mặc dù `alias` có kiểu tĩnh `Object[]`, đối tượng mảng thật vẫn là `String[]`. JVM kiểm tra việc ghi phần tử và từ chối một `Integer` không phù hợp.
-
-Điều này giải thích vì sao tạo mảng với kiểu thành phần generic không reifiable bị hạn chế:
-
-```java
-// List<String>[] names = new List<String>[2]; // Lỗi: generic array creation.
-List<?>[] lists = new List<?>[2];               // Hợp lệ.
-```
-
-Đối với `List<?>[]`, yêu cầu của mảng là mỗi phần tử phải là một `List` hoặc `null`; không có lời hứa rằng mọi danh sách con đều chứa chuỗi. Vì vậy có thể viết:
-
-```java
-lists[0] = List.of("A");
-lists[1] = List.of(1);
-```
-
-Mảng vẫn kiểm tra được một phần tử mới có phải `List` hay không, nhưng không kiểm tra đối số kiểu của từng danh sách con.
-
-Cũng cần phân biệt **khai báo một biến có kiểu mảng** với **tạo đối tượng mảng**. Khai báo `List<String>[] values;` có thể xuất hiện trong mã; điều bị cấm ở ví dụ trên là biểu thức tạo `new List<String>[2]`. Đừng giải quyết bằng cách tạo mảng rồi ép kiểu unchecked để giả lập một bảo đảm mà JVM không thể kiểm tra.
-
-Quy tắc tạo mảng được mô tả trong [JLS §15.10.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.10.1). Khi cần một cấu trúc chứa nhiều danh sách chuỗi, `List<List<String>>` thường dễ giữ an toàn kiểu hơn việc cố tạo mảng generic.
-
-## 6. Class literal và `Class<T>` kiểm tra được gì?
-
-Các class literal sau hợp lệ:
-
-```java
-Class<String> stringType = String.class;
-Class<?> listType = List.class;
-Class<?> arrayType = String[].class;
-```
-
-Không có class literal riêng cho các đối số kiểu generic:
-
-```java
-// List<String>.class  // Không hợp lệ.
-// List<?>.class       // Cũng không phải cú pháp class literal hợp lệ.
-// T.class             // Không hợp lệ với tham số kiểu T.
-```
-
-`List<?>` reifiable không có nghĩa mọi cấu trúc cú pháp nhận kiểu đều chấp nhận nó dưới cùng một hình thức. Class literal có quy tắc cú pháp riêng; dùng `List.class` để lấy đối tượng lớp của `List`.
-
-Có thể dùng token lớp cho kiểm tra kiểu cụ thể:
-
-```java
-static <T> T checkedValue(Object value, Class<T> type) {
-    return type.cast(value);
-}
-```
-
-Ví dụ `checkedValue("Java", String.class)` trả `String` sau kiểm tra phù hợp. Nhưng `List.class.isInstance(candidate)` chỉ kiểm tra đối tượng là một `List`; nó không chứng minh các phần tử là `String`.
-
-Với `T extends Number`, cận `Number` cho phép một số thao tác khi biên dịch; nó không tự tạo một token lớp đại diện chính xác cho `T`. Nếu cần kiểm tra một kiểu cụ thể lúc chạy, API phải nhận hoặc có cách cung cấp thông tin tương ứng một cách tường minh.
-
-Một kiểu không reifiable vẫn có thể có phần thông tin kiểm tra được, như lớp sau xóa kiểu. “Không reifiable” không có nghĩa đối tượng hoàn toàn không có lớp hay không có thông tin kiểu nào.
-
-## 7. Metadata generic qua reflection khác kiểu thực tế của từng đối tượng
-
-Một phương thức có thể khai báo:
-
-```java
-static List<String> declaredNames() {
-    return List.of("Java");
-}
-```
-
-Reflection có thể đọc kiểu trả về khai báo là `List<String>` qua `Method.getGenericReturnType()`, trong khi `getReturnType()` trả lớp sau xóa kiểu là `List`.
-
-Điều này không mâu thuẫn với xóa kiểu. Class file có thể giữ metadata mô tả **khai báo** generic để reflection và công cụ sử dụng. Metadata đó không biến mỗi đối tượng danh sách thành một thực thể mang nhãn kiểu phần tử có thể kiểm tra tự động.
-
-Cần phân biệt:
-
-| Thông tin | Ví dụ | Điều nó cho biết |
-| --- | --- | --- |
-| Lớp thực tế của đối tượng | `values.getClass()` | Đối tượng thuộc lớp triển khai nào |
-| Kiểu generic trong khai báo | `method.getGenericReturnType()` | Tác giả phương thức khai báo kết quả theo kiểu gì |
-| Giá trị phần tử hiện có | Duyệt rồi kiểm tra `instanceof String` | Các giá trị đang quan sát có phù hợp điều kiện cụ thể không |
-
-`Type` và `ParameterizedType` là những mô hình metadata; chúng không phải phép quét và xác thực tự động mọi phần tử trong một danh sách. Một số khai báo lớp con cũng có thể giữ quan hệ generic ở superclass hoặc interface, nhưng không thể dựa vào đó để suy ra tùy ý đối số kiểu của mọi đối tượng generic.
-
-Hợp đồng của [Method.getGenericReturnType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html#getGenericReturnType()) nói về kiểu trả về của phương thức được phản chiếu, không phải việc xác thực nội dung của một đối tượng bất kỳ.
-
-## 8. Nếu thật sự cần một danh sách chuỗi tại ranh giới dữ liệu
-
-Khi nhận `Object` từ một nguồn chưa có hợp đồng kiểu đáng tin, có thể:
-
-1. Kiểm tra nó là `List<?>`.
-2. Duyệt từng giá trị và kiểm tra điều kiện nghiệp vụ.
-3. Tạo một bản sao có kiểu rõ ràng từ những giá trị đã kiểm tra.
-
-Ví dụ trong chương trình tiếp theo từ chối cả phần tử khác chuỗi lẫn `null`, rồi trả `List<String>` không cho sửa. Danh sách rỗng được chấp nhận vì không có phần tử vi phạm.
-
-Đây là xác thực các giá trị và xây dựng kết quả có hợp đồng rõ ràng, không phải phát hiện một “nhãn `List<String>`” trên đối tượng gốc. Nếu chỉ kiểm tra rồi tiếp tục giữ danh sách gốc có thể bị thay đổi qua tham chiếu khác, kết luận về các phần tử đã quan sát không bảo đảm dữ liệu sẽ luôn giữ nguyên sau đó.
-
-Mẫu này giả định nguồn không bị sửa đồng thời trong lúc duyệt. Các ràng buộc về đồng thời, `null`, khả năng sửa và sao chép phải được API quy định riêng.
-
-## 9. Chương trình hoàn chỉnh
-
-Lưu vào `ReifiableDemo.java`, dùng Java 17 trở lên:
+Ví dụ:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
-public class ReifiableDemo {
-    static List<String> declaredNames() {
-        return List.of("declared");
+List<String> names = new ArrayList<String>();
+List<Integer> scores = new ArrayList<Integer>();
+
+System.out.println(names.getClass() == scores.getClass()); // true
+```
+
+Hai đối tượng trên đều thuộc lớp runtime `java.util.ArrayList`. JVM không tạo riêng lớp `ArrayList<String>` và `ArrayList<Integer>` cho hai đối số kiểu. Dù vậy, trình biên dịch vẫn phân biệt `List<String>` và `List<Integer>` khi kiểm tra lời gọi `add`, kiểu kết quả của `get` và phép gán giữa các biến.
+
+**Reifiable không có nghĩa là đối tượng không dùng generics.** Chẳng hạn `List<?>` là một kiểu được tham số hóa nhưng vẫn reifiable. Điều quan trọng là **thông tin cần kiểm tra ở runtime có thực sự được giữ lại hay không**.
+
+## 2. Những kiểu nào reifiable trong Java?
+
+| Nhóm kiểu | Ví dụ | Reifiable? | Giải thích |
+| --- | --- | --- | --- |
+| Kiểu nguyên thủy | `int`, `boolean`, `double` | **Có** | JVM biết rõ kiểu nguyên thủy. |
+| Kiểu lớp/interface không tham số hóa | `String`, `Number`, `Runnable` | **Có** | Lớp/interface runtime tồn tại cụ thể. |
+| Kiểu generic dùng dạng raw | `List`, `Map` | **Có** | Chỉ xác định được lớp/interface, không kiểm tra được đối số kiểu. |
+| Kiểu được tham số hóa mà **mọi** đối số đều là `?` không cận | `List<?>`, `Map<?, ?>`, `Class<?>` | **Có** | Không yêu cầu JVM phân biệt đối số kiểu cụ thể. |
+| Mảng có kiểu phần tử reifiable | `String[]`, `int[]`, `List<?>[]` | **Có** | Kiểu thành phần của mảng có thể kiểm tra ở runtime. |
+| Kiểu generic với đối số cụ thể | `List<String>`, `Map<String, Integer>` | **Không** | Đối số kiểu cụ thể không được giữ để kiểm tra trên từng đối tượng. |
+| Kiểu generic dùng wildcard có cận | `List<? extends Number>`, `List<? super Integer>` | **Không** | Không còn là dạng chỉ chứa `?` không cận. |
+| Tham số kiểu | `T`, `E`, `K`, `V` | **Không** | Kiểu thực tế của tham số kiểu không được tái tạo cho từng đối tượng lúc chạy. |
+| Mảng của kiểu phần tử non-reifiable | `List<String>[]`, `T[]` | **Không** | Không thể kiểm tra đầy đủ kiểu phần tử sau xóa kiểu. |
+
+Một vài cách viết dễ nhầm:
+
+```java
+// Reifiable:
+List<?> unknownElements;
+Map<?, ?> unknownEntries;
+String[] names;
+List<?>[] groups;
+
+// Non-reifiable:
+List<String> strings;
+List<? extends Number> numbers;
+Map<String, ?> stringKeys;
+```
+
+`Map<String, ?>` vẫn **non-reifiable**, vì đối số kiểu thứ nhất là `String`, không phải `?`. Với kiểu được tham số hóa, điều kiện reifiable ở đây là **tất cả đối số kiểu** đều là wildcard không cận; chỉ một `?` là chưa đủ.
+
+## 3. Type erasure xóa những gì và giữ lại những gì?
+
+Trình biên dịch Java dùng *type erasure* để chuyển mã generic thành bytecode tương thích với mô hình runtime của Java. Hiểu đơn giản:
+
+1. Tham số kiểu không có cận tường minh thường được thay bằng cận mặc định `Object` ở các vị trí liên quan; nếu có cận, kiểu xóa dựa trên **cận đầu tiên**.
+2. Ở nơi cần thiết, trình biên dịch chèn phép ép kiểu để duy trì hành vi tương thích với kiểm tra kiểu ở mã nguồn.
+3. Trong một số trường hợp kế thừa/ghi đè phương thức generic, trình biên dịch sinh **bridge method** để giữ đúng cơ chế dispatch sau khi xóa kiểu.
+
+Ví dụ:
+
+```java
+public final class Holder<T> {
+    private final T value;
+
+    public Holder(T value) {
+        this.value = value;
     }
 
-    static List<String> copyStrings(Object candidate) {
-        if (!(candidate instanceof List<?> values)) {
-            throw new IllegalArgumentException("Expected a list");
-        }
-        List<String> result = new ArrayList<>();
-        for (Object value : values) {
-            if (!(value instanceof String text)) {
-                throw new IllegalArgumentException("Expected non-null strings");
-            }
-            result.add(text);
-        }
-        return List.copyOf(result);
-    }
-
-    public static void main(String[] args) throws ReflectiveOperationException {
-        ArrayList<String> strings = new ArrayList<>(List.of("Java"));
-        ArrayList<Integer> integers = new ArrayList<>(List.of(1));
-        System.out.println("same class = " + strings.getClass().equals(integers.getClass()));
-
-        Object candidate = strings;
-        if (candidate instanceof List<?> values) {
-            System.out.println("list size = " + values.size());
-        }
-
-        List<String> known = strings;
-        if (known instanceof ArrayList<String> array) {
-            System.out.println("refined size = " + array.size());
-        }
-
-        List<?>[] buckets = new List<?>[2];
-        buckets[0] = List.of("A");
-        buckets[1] = List.of(1);
-        System.out.println("buckets = " + buckets[0] + " | " + buckets[1]);
-
-        Object[] alias = buckets;
-        try {
-            alias[0] = "not a list";
-        } catch (ArrayStoreException ex) {
-            System.out.println(ex.getClass().getSimpleName());
-        }
-
-        Class<?> listToken = List.class;
-        System.out.println("is list = " + listToken.isInstance(candidate));
-        var method = ReifiableDemo.class.getDeclaredMethod("declaredNames");
-        System.out.println("return class = " + method.getReturnType().getTypeName());
-        System.out.println("generic declaration = " + method.getGenericReturnType().getTypeName());
-        System.out.println("validated = " + copyStrings(candidate));
+    public T getValue() {
+        return value;
     }
 }
 ```
 
-Biên dịch và chạy:
+Với `T` không có cận, các vị trí sử dụng `T` trong bytecode thường dựa trên `Object`. Khi viết:
 
-```shell
-javac --release 17 -Xlint:unchecked -encoding UTF-8 ReifiableDemo.java
-java ReifiableDemo
+```java
+Holder<String> box = new Holder<String>("Java");
+String text = box.getValue();
 ```
 
-Kết quả chuẩn:
+trình biên dịch dùng thông tin generic để bảo đảm kết quả phù hợp với `String`, đồng thời có thể chèn thao tác kiểm tra kiểu `String` khi đọc kết quả sau xóa kiểu. Kiểm tra này có ích, nhưng **không có nghĩa JVM còn lưu `String` làm đối số kiểu riêng cho đối tượng `box`**.
 
-```text
-same class = true
-list size = 1
-refined size = 1
-buckets = [A] | [1]
-ArrayStoreException
-is list = true
-return class = java.util.List
-generic declaration = java.util.List<java.lang.String>
-validated = [Java]
+Với tham số có cận, ví dụ `<T extends Number>`, kiểu xóa của `T` là `Number`. Bởi vậy, không nên đơn giản hóa rằng *mọi* `T` đều bị thay bằng `Object`.
+
+**Điểm cần phân biệt:** một số **khai báo** generic vẫn được lưu trong metadata để reflection đọc được. Nhưng sự tồn tại của metadata khai báo không có nghĩa JVM biết đối số kiểu của **mọi đối tượng được tạo ra** hay có thể kiểm tra `List<String>` trực tiếp tại runtime.
+
+## 4. `instanceof`: kiểm tra được đến đâu?
+
+### 4.1. Kiểm tra lớp/interface hoặc wildcard không cận
+
+Khi nhận dữ liệu ở kiểu `Object`, có thể kiểm tra đối tượng có phải một `List` hay không bằng kiểu reifiable `List<?>`:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+Object input = new ArrayList<String>();
+
+if (input instanceof List<?>) {
+    List<?> items = (List<?>) input;
+    System.out.println("So phan tu: " + items.size());
+}
 ```
 
-Những điểm cần đối chiếu với mã:
+`input instanceof List<?>` là **hợp lệ từ Java 5** và trả lời câu hỏi: “Đối tượng này có triển khai `List` hay không?”. Nó **không kiểm tra** các phần tử là `String`, `Integer` hay kiểu nào khác. `instanceof` trả về `false` nếu đối tượng là `null`.
 
-- Hai `ArrayList` có đối số kiểu khác nhau vẫn có cùng lớp thực thi.
-- Từ `Object`, kiểm tra `List<?>` cho phép dùng danh sách mà không khẳng định kiểu phần tử cụ thể.
-- Kiểm tra `ArrayList<String>` hợp lệ vì toán hạng đã có kiểu tĩnh `List<String>`.
-- `List<?>[]` chấp nhận các danh sách có kiểu phần tử khác nhau nhưng từ chối lưu một `String` vào ô mảng qua tham chiếu `Object[]`.
-- Reflection đọc được khai báo `List<String>` của phương thức; điều đó khác với việc kiểm tra nội dung đối tượng.
-- Hàm `copyStrings` tạo kết quả có kiểu `List<String>` bằng việc kiểm tra từng phần tử, không dùng cast unchecked.
+### 4.2. Không thể dùng `instanceof List<String>` để kiểm tra phần tử
 
-## 10. Những nhầm lẫn cần tránh
+```java
+Object input = new java.util.ArrayList<String>();
 
-**“Mọi kiểu generic đều không reifiable.”** Không. `List<?>` và `Map<?, ?>` là các ví dụ reifiable quan trọng.
+// KHÔNG hợp lệ với kiểu đầu vào Object:
+// if (input instanceof java.util.List<String>) { }
+// if (input instanceof java.util.List<? extends Number>) { }
+```
 
-**“`List<Object>` cũng giống `List<?>`.”** Không. Kiểu thứ nhất có một đối số kiểu cụ thể; kiểu thứ hai không yêu cầu biết kiểu phần tử cụ thể.
+Các kiểu trong phép kiểm tra trên đều **non-reifiable**. JVM có thể biết đối tượng là một `List`, nhưng không thể phân biệt tại runtime các trường hợp `List<String>` và `List<Integer>` chỉ bằng phần đối số kiểu generic.
 
-**“Reflection đọc được `List<String>` nên JVM kiểm tra được mọi danh sách chuỗi.”** Không. Metadata khai báo và nội dung từng đối tượng là hai nguồn thông tin khác nhau.
+Tương tự, không thể kiểm tra `value instanceof T` trong phương thức generic vì `T` là tham số kiểu non-reifiable:
 
-**“Không reifiable thì không thể dùng sau `instanceof` trong mọi trường hợp.”** Không. Quy tắc hiện đại xét cả kiểu tĩnh của toán hạng và tính kiểm tra được của phép chuyển đổi; ví dụ thu hẹp `List<String>` thành `ArrayList<String>` ở trên là hợp lệ.
+```java
+public static <T> void illustrateInvalidCheck(Object value) {
+    // Không biên dịch:
+    // boolean matches = value instanceof T;
+}
+```
 
-**“Đã kiểm tra một phần tử là `String` thì cả danh sách là `List<String>`.”** Không. Phần tử khác có thể có kiểu khác, danh sách có thể chứa `null`, và dữ liệu có thể thay đổi qua tham chiếu khác.
+Muốn kiểm tra kiểu runtime, cần truyền **thông tin kiểu có thể kiểm tra được** một cách tường minh, chẳng hạn `Class<T>`.
 
-**“`new ArrayList<String>()` bị cấm vì kiểu không reifiable.”** Không. Tạo một đối tượng generic là hợp lệ. Đừng nhầm với hạn chế tạo mảng có kiểu thành phần không reifiable.
+### 4.3. Cú pháp pattern matching trong Java hiện đại
 
-## 11. Tự kiểm tra
+Từ Java 16, có thể kết hợp phép kiểm tra reifiable với biến mẫu để tránh lặp phép ép kiểu:
 
-**Câu 1.** `List<?>[]` có reifiable không, và có thể tạo bằng `new List<?>[3]` không?
+```java
+// Java 16+, không phải cú pháp Java 5.
+if (input instanceof List<?> items) {
+    System.out.println(items.size());
+}
+```
 
-Có trong cả hai trường hợp. Kiểu thành phần `List<?>` reifiable, và nó không hứa một kiểu phần tử cụ thể cho các danh sách con.
+Quy tắc về **kiểu cần kiểm tra** vẫn giữ nguyên: cú pháp mới không giúp xác định được đối số `String` trong `List<String>` của một đối tượng chỉ biết qua `Object`.
 
-**Câu 2.** Vì sao `List<String>` và `List<Object>` đều không reifiable dù `String` và `Object` là những lớp rõ ràng?
+## 5. `Class<?>`, `Class<T>` và giới hạn của thông tin runtime
 
-Vì yêu cầu cần biểu đạt là đối số kiểu của danh sách, không phải chỉ nhận diện từng lớp `String` hoặc `Object` đứng riêng. Đối số kiểu cụ thể đó bị xóa khỏi danh tính lớp của đối tượng danh sách thông thường.
+Một đối tượng `Class` mô tả một lớp/interface (hoặc kiểu nguyên thủy, mảng) tại runtime. Dùng `Class<T>` khi phương thức cần liên hệ một kiểu cụ thể với kết quả:
 
-**Câu 3.** `List.class.isInstance(value)` có đủ để trả về `List<String>` bằng một cast không cảnh báo không?
+```java
+public static <T> T checkedCast(Object value, Class<T> expectedType) {
+    return expectedType.cast(value);
+}
+```
 
-Không. Nó chỉ xác nhận `List`. Nếu nguồn chưa có quan hệ kiểu tĩnh phù hợp, cần một quy trình xác thực giá trị hoặc một hợp đồng kiểu khác.
+```java
+String text = checkedCast("Java", String.class);
+Integer count = checkedCast(Integer.valueOf(5), Integer.class);
 
-**Câu 4.** Thấy `instanceof ArrayList<String>` có thể kết luận ngay mã sai không?
+// Biên dịch được nhưng ném ClassCastException khi chạy:
+// String wrong = checkedCast(Integer.valueOf(5), String.class);
+```
 
-Không. Phải đọc kiểu tĩnh của toán hạng bên trái. Trường hợp bắt đầu từ `List<String>` có thể hợp lệ; bắt đầu từ `Object` không có cùng bằng chứng kiểu.
+`String.class` là một đối tượng `Class<String>`; `Class.cast` kiểm tra lớp runtime và trả kết quả có kiểu `T`. Nếu `value` là `null`, `cast` trả về `null`. Khi `value` không phù hợp, phương thức ném `ClassCastException`.
+
+Đây là công cụ hữu ích để kiểm tra **kiểu lớp cụ thể**, nhưng không thể dùng nó để kiểm tra một đối số kiểu generic đã bị xóa:
+
+```java
+Class<?> stringClass = String.class;
+Class<?> listClass = java.util.List.class;
+
+System.out.println(stringClass.isInstance("ok")); // true
+System.out.println(listClass.isInstance(
+        new java.util.ArrayList<Integer>()));       // true
+
+// Không biên dịch:
+// Class<?> invalid = java.util.List<String>.class;
+```
+
+`List.class` chỉ đại diện cho lớp/interface `List`, không phải một `Class<List<String>>` chứa thông tin phần tử `String`. Bởi vậy, `List.class.isInstance(value)` tương tự về ý nghĩa kiểm tra runtime với `value instanceof List<?>`.
+
+**Phân biệt hai cách dùng `Class`:** `Class<?>` là kiểu reifiable và thích hợp khi chưa quan tâm lớp cụ thể; `Class<T>` trong chữ ký phương thức tạo quan hệ giữa `expectedType` và kiểu trả về `T`. Tuy nhiên, **`Class<String>` bản thân là một kiểu tham số hóa non-reifiable**, dù đối tượng mà biến này tham chiếu vẫn có thể đại diện chính xác cho lớp runtime `String`.
+
+## 6. Reflection có thể đọc khai báo generic, nhưng không khôi phục mọi kiểu đã bị xóa
+
+Reflection cung cấp các API có từ Java 5 như `Field.getGenericType()`, `Method.getGenericReturnType()`, `ParameterizedType` và `TypeVariable`. Chúng đọc thông tin về **kiểu đã khai báo trong lớp/phương thức**, nếu có trong metadata; chúng không tự suy ra kiểu của tất cả phần tử trong một đối tượng `List` đang chạy.
+
+Ví dụ:
+
+```java
+import java.lang.reflect.Field;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.util.List;
+
+public class ReflectionExample {
+    private List<String> labels;
+
+    public static void main(String[] args) throws Exception {
+        Field field = ReflectionExample.class.getDeclaredField("labels");
+        Type declaration = field.getGenericType();
+
+        System.out.println(declaration); // java.util.List<java.lang.String>
+
+        if (declaration instanceof ParameterizedType) {
+            ParameterizedType parameterized =
+                    (ParameterizedType) declaration;
+            Type elementType = parameterized.getActualTypeArguments()[0];
+            System.out.println(elementType); // class java.lang.String
+        }
+    }
+}
+```
+
+Reflection ở đây thấy rằng **trường `labels` được khai báo là `List<String>`**. Nó không nói rằng một đối tượng `ArrayList` bất kỳ mang theo nhãn kiểu `String` ở runtime, cũng không chứng minh nội dung trường hiện tại luôn tuân thủ khai báo nếu chương trình đã dùng raw type hoặc thao tác không an toàn.
+
+Có thể quan sát giới hạn đó như sau:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+List<String> names = new ArrayList<String>();
+List<Integer> quantities = new ArrayList<Integer>();
+
+System.out.println(names.getClass() == quantities.getClass()); // true
+System.out.println(names.getClass()); // class java.util.ArrayList
+```
+
+Mẫu *type token* như `Class<T>` phù hợp khi cần kiểm tra lớp runtime cụ thể. Đối với kiểu có cấu trúc generic lồng nhau (chẳng hạn `Map<String, List<Integer>>`), một số thư viện sử dụng các biểu diễn kiểu dựa trên `Type` hoặc lớp con mang metadata khai báo; **chỉ có `Class<?>` không đủ để mô tả toàn bộ cấu trúc đó**. Các thư viện vẫn phải tự thực hiện việc phân tích và kiểm tra dữ liệu theo hợp đồng của mình.
+
+## 7. Vì sao có thể tạo `List<?>[]` nhưng không thể tạo `List<String>[]`?
+
+Mảng Java lưu thông tin về kiểu thành phần ở runtime và thực hiện kiểm tra khi gán phần tử. Với một mảng `String[]`, JVM phát hiện nếu ai đó cố thêm đối tượng không phải `String` qua biến mảng kiểu rộng hơn:
+
+```java
+Object[] values = new String[2];
+values[0] = "Java";
+
+// Biên dịch được, nhưng ném ArrayStoreException khi chạy:
+// values[1] = Integer.valueOf(10);
+```
+
+Nếu Java cho phép tạo trực tiếp `new List<String>[2]`, mảng runtime sẽ không có khả năng kiểm tra đối số `<String>` của từng phần tử `List` sau type erasure. Vì vậy, phép tạo mảng có kiểu thành phần non-reifiable bị cấm:
+
+```java
+// Không biên dịch:
+// List<String>[] invalid = new List<String>[2];
+// T[] unknownArray = new T[2]; // Bên trong mã có tham số kiểu T.
+```
+
+Ngược lại, `List<?>` là reifiable nên có thể dùng làm kiểu phần tử của mảng:
+
+```java
+import java.util.Arrays;
+import java.util.List;
+
+List<?>[] groups = new List<?>[2];
+groups[0] = Arrays.asList("Java", "Generics");
+groups[1] = Arrays.asList(10, 20);
+
+Object first = groups[0].get(0); // Kiểu đọc an toàn là Object.
+```
+
+Mảng này chỉ yêu cầu mỗi phần tử là một `List`; nó **không ràng buộc** mọi danh sách bên trong phải chứa cùng một kiểu phần tử. Dùng `List<List<String>>` sẽ thích hợp hơn nếu yêu cầu lưu nhiều danh sách và bảo toàn kiểu phần tử `String` ngay từ lúc biên dịch:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+List<List<String>> batches = new ArrayList<List<String>>();
+batches.add(new ArrayList<String>());
+// batches.add(new ArrayList<Integer>()); // Không biên dịch.
+```
+
+## 8. Kiểm tra dữ liệu thực tế khi chỉ nhận được `Object`
+
+Giả sử một API nhận giá trị từ nguồn bên ngoài ở kiểu `Object`. Sau khi kiểm tra `input instanceof List<?>`, ta **chỉ biết đó là một danh sách**. Nếu ứng dụng cần `List<String>` chứa toàn chuỗi không null, phải kiểm tra từng phần tử và tạo bản sao có kiểu rõ ràng:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public final class StringListValidator {
+    private StringListValidator() {
+    }
+
+    public static List<String> copyStrings(Object input) {
+        if (!(input instanceof List<?>)) {
+            throw new IllegalArgumentException("Dau vao phai la List");
+        }
+
+        List<?> source = (List<?>) input;
+        List<String> result = new ArrayList<String>();
+
+        for (Object item : source) {
+            if (!(item instanceof String)) {
+                // Quy tắc nghiệp vụ ở đây: không chấp nhận phần tử null.
+                throw new IllegalArgumentException("Phan tu phai la String khac null");
+            }
+            result.add((String) item);
+        }
+        return result;
+    }
+}
+```
+
+```java
+import java.util.Arrays;
+import java.util.List;
+
+Object incoming = Arrays.asList("A", "B");
+List<String> safeCopy = StringListValidator.copyStrings(incoming);
+System.out.println(safeCopy); // [A, B]
+
+// Ném IllegalArgumentException vì có phần tử Integer:
+// StringListValidator.copyStrings(Arrays.asList("A", 10));
+```
+
+**Vì sao tạo bản sao?** Việc duyệt và kiểm tra chỉ xác nhận trạng thái của danh sách **ở thời điểm kiểm tra**. Nếu giữ nguyên tham chiếu đến một danh sách còn bị nơi khác sửa, dữ liệu có thể thay đổi sau đó. Tạo một `ArrayList<String>` mới bằng cách chỉ thêm các phần tử đã kiểm tra sẽ cho ứng dụng một danh sách mà phần dữ liệu đầu vào vừa sao chép đã được xác thực. Nếu tiếp tục chia sẻ bản sao có thể sửa, người dùng API vẫn cần quản lý việc sửa đổi sau này.
+
+**Giới hạn của kiểm tra nội dung:** danh sách rỗng không cho phép suy ra danh sách ban đầu được khai báo là `List<String>` hay `List<Integer>`. Việc kiểm tra từng phần tử chỉ xác thực **giá trị hiện có** theo quy tắc nghiệp vụ. Với kiểu lồng nhau, cần duyệt và kiểm tra từng tầng, thay vì kỳ vọng một phép `instanceof` duy nhất xác nhận toàn bộ `Map<String, List<Integer>>`.
+
+## 9. Ví dụ Java 5 hoàn chỉnh: quan sát loại kiểu runtime
+
+Đoạn mã sau có thể đặt vào `ReifiableTypesDemo.java` và biên dịch bằng cú pháp Java 5. Nó tổng hợp cách dùng `List<?>`, `Class<T>`, kiểm tra phần tử và mảng của kiểu reifiable.
+
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+public class ReifiableTypesDemo {
+    public static <T> T checkedCast(Object value, Class<T> expected) {
+        return expected.cast(value);
+    }
+
+    public static List<String> checkedStrings(Object input) {
+        if (!(input instanceof List<?>)) {
+            throw new IllegalArgumentException("Not a List");
+        }
+
+        List<?> source = (List<?>) input;
+        List<String> copy = new ArrayList<String>();
+        for (Object item : source) {
+            if (!(item instanceof String)) {
+                throw new IllegalArgumentException("Not a String: " + item);
+            }
+            copy.add((String) item);
+        }
+        return copy;
+    }
+
+    public static void main(String[] args) {
+        List<String> texts = new ArrayList<String>();
+        texts.add("Java");
+
+        List<Integer> counts = new ArrayList<Integer>();
+        counts.add(Integer.valueOf(5));
+
+        // Cùng một lớp runtime, dù có đối số kiểu khác nhau.
+        System.out.println(texts.getClass() == counts.getClass()); // true
+
+        Object value = texts;
+        System.out.println(value instanceof List<?>); // true
+        System.out.println(List.class.isInstance(value)); // true
+
+        List<String> copy = checkedStrings(value);
+        String first = copy.get(0);
+        System.out.println(first); // Java
+
+        String word = checkedCast("reifiable", String.class);
+        System.out.println(word); // reifiable
+
+        List<?>[] groups = new List<?>[2];
+        groups[0] = Arrays.asList("A", "B");
+        groups[1] = Arrays.asList(10, 20);
+        System.out.println(groups[1].get(0)); // 10
+
+        try {
+            checkedStrings(counts);
+        } catch (IllegalArgumentException expected) {
+            System.out.println("Rejected non-String element");
+        }
+
+        // Không biên dịch nếu bỏ //:
+        // boolean exact = value instanceof List<String>;
+        // Class<?> exactClass = List<String>.class;
+        // List<String>[] arrays = new List<String>[2];
+    }
+}
+```
+
+Chương trình cho thấy: JVM nhận diện được danh sách qua `instanceof List<?>` hoặc `List.class`, nhưng muốn tạo danh sách chỉ chứa `String` một cách đáng tin cậy từ dữ liệu chưa có kiểu thì phải kiểm tra phần tử. Đây là cách tiếp cận vẫn hữu ích trong Java hiện đại khi xử lý dữ liệu không tin cậy, tích hợp hệ thống và các API nhận `Object`.
+
+## 10. Những nhầm lẫn phổ biến cần tránh
+
+### 10.1. “Không reifiable” không có nghĩa là mất mọi kiểm tra kiểu
+
+`List<String>` tuy không reifiable nhưng trình biên dịch vẫn biết rằng `add` cần giá trị tương thích `String` và `get` trả giá trị kiểu `String` tại mã nguồn. Xóa kiểu không làm generics vô dụng; nó giới hạn thông tin mà JVM có thể dùng để kiểm tra **đối tượng lúc chạy**.
+
+### 10.2. `instanceof List<?>` không xác nhận `List<String>`
+
+Một `List<Integer>` cũng vượt qua phép kiểm tra `instanceof List<?>`. Nếu cần một tập hợp chứa giá trị theo hợp đồng cụ thể, kiểm tra những giá trị đó rồi dùng cấu trúc dữ liệu phù hợp.
+
+### 10.3. Raw type và ép kiểu không kiểm tra có thể gây *heap pollution*
+
+*Heap pollution* là tình huống biến của một kiểu generic được tham số hóa tham chiếu dữ liệu không thực sự tuân theo kiểu đã khai báo. Nó có thể phát sinh qua raw type, ép kiểu không kiểm tra hoặc một số thao tác với mảng/varargs generic. Ví dụ sau **chỉ để nhận diện lỗi**, không dùng làm cách viết thực tế:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+List<String> names = new ArrayList<String>();
+List raw = names;           // Raw type: có cảnh báo từ trình biên dịch.
+raw.add(Integer.valueOf(7)); // Cảnh báo unchecked.
+
+// Biên dịch được nhưng có thể ném ClassCastException khi đọc:
+// String name = names.get(0);
+```
+
+Nên giữ `List<String>` hoặc `List<?>` phù hợp với nhu cầu và tránh ép kiểu `List<String>` từ một đối tượng chỉ được kiểm tra qua `instanceof List<?>`. Nếu không tránh được dữ liệu không có kiểu, đặt bước xác thực tại ranh giới API.
+
+### 10.4. Reflection không thể tự xác minh nội dung generic của một đối tượng
+
+`Field.getGenericType()` có thể nói một **trường được khai báo** là `List<String>`; `Object.getClass()` chỉ trả về lớp thực của đối tượng như `ArrayList`. Không nên dùng thông tin khai báo để mặc định rằng danh sách nhận từ nguồn bên ngoài đã có các phần tử đúng kiểu.
+
+### 10.5. `List<?>` reifiable nhưng không phải danh sách bất biến
+
+`List<?>` cho phép đọc phần tử như `Object`, ngăn thêm một đối tượng bất kỳ vì chưa biết kiểu phần tử. Tuy nhiên, các thao tác như `clear()` hoặc `remove()` vẫn có thể hợp lệ nếu danh sách hỗ trợ sửa. Khái niệm **reifiable**, **an toàn kiểu** và **khả năng thay đổi dữ liệu** là ba vấn đề khác nhau.
+
+## 11. Bài tập tự kiểm tra
+
+1. Hãy phân loại `Object`, `List<?>`, `List<String>`, `Map<?, ?>`, `Map<String, ?>`, `int[]`, `List<?>[]` và `List<Integer>[]` thành reifiable hoặc non-reifiable; giải thích tiêu chí phân loại.
+2. Cho `Object input = new ArrayList<Integer>();`, dự đoán kết quả của `input instanceof List<?>`, `List.class.isInstance(input)` và lý do không thể dùng `input instanceof List<String>` để xác định kiểu phần tử.
+3. Viết phương thức `static List<Integer> copyIntegers(Object value)` kiểm tra đối tượng có phải danh sách và chỉ chấp nhận các phần tử `Integer` khác `null`; tạo bản sao an toàn mà không dùng ép kiểu unchecked `List<Integer>`.
+4. Giải thích vì sao `String[] words = new String[2]` hợp lệ, `new List<String>[2]` không hợp lệ và `new List<?>[2]` hợp lệ.
+5. Khai báo một lớp có trường `Map<String, Integer> counts`, sau đó dùng `Field.getGenericType()` để đọc hai đối số kiểu. Thử tạo một `HashMap<String, Integer>` và gọi `getClass()` để giải thích vì sao hai thao tác cho biết những loại thông tin khác nhau.
+
+**Ghi nhớ:** reifiable mô tả **những kiểu có đủ thông tin để nhận diện ở runtime**. `String`, `List<?>` và `List<?>[]` là những ví dụ reifiable; `List<String>`, `List<? extends Number>` và `T` là non-reifiable. `instanceof` cùng `Class<T>` giúp kiểm tra lớp runtime, còn **đối số generic cụ thể của phần tử không được JVM tự kiểm tra** sau type erasure. Khi cần bảo đảm nội dung một tập hợp nhận từ dữ liệu chưa có kiểu, hãy kiểm tra các phần tử theo hợp đồng và tạo giá trị có kiểu rõ ràng.

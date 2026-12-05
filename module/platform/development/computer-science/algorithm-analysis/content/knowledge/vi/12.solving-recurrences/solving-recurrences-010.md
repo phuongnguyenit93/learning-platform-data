@@ -1,288 +1,205 @@
 # Thêm số hạng hiệu chỉnh để tránh phép thế không khép kín
 
-Phương pháp thế (substitution method) giải hệ thức truy hồi bằng cách dự đoán một cận, rồi chứng minh dự đoán đó bằng quy nạp. Khó khăn thường gặp là giả thuyết ban đầu có thể đúng về mặt tiệm cận nhưng quá yếu để bước quy nạp khép kín. Khi thay giả thuyết vào truy hồi, ta có thể thu được đúng biểu thức đang muốn chứng minh cộng thêm một phần dư dương. Điều đó không nhất thiết có nghĩa cận dự đoán sai; có thể ta cần phát biểu giả thuyết chặt hơn để giữ lại một khoảng dư đủ dùng.
+Trong mô-đun COMPUTER_SCIENCE_ALGORITHM_ANALYSIS, ta phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Ta cũng xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào.
 
-Một kỹ thuật hữu ích là thêm **số hạng hiệu chỉnh** vào giả thuyết quy nạp. Số hạng này thường có bậc thấp hơn số hạng chính, chẳng hạn trừ đi một hằng số hoặc một hàm tăng chậm hơn. Nó tạo ra phần dư trong bất đẳng thức để hấp thụ chi phí phát sinh khi khai triển truy hồi. Tuy nhiên, hiệu chỉnh chỉ giúp khi phần dư cần hấp thụ có bậc phù hợp. Nếu dự đoán sai bậc tăng trưởng, thêm một hằng số nhỏ sẽ không sửa được vấn đề.
+Bài học này thuộc chương **Giải truy hồi**. Phương pháp thế (substitution method) chứng minh một cận bằng quy nạp: ta đoán dạng nghiệm, giả sử mệnh đề đúng với các bài toán nhỏ hơn, thay giả thuyết vào truy hồi rồi chứng minh kết quả cho n. Đôi khi dạng nghiệm tiệm cận ta đoán là đúng, nhưng phép thế trực tiếp không khép kín. Sau khi thay giả thuyết, vế phải còn dư một hạng tử hoặc điều kiện cơ sở không thỏa.
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, hệ thức truy hồi được dùng để phân tích thời gian và bộ nhớ của thuật toán đệ quy, chia để trị và các quá trình có cấu trúc lặp. Bài này trình bày cách nhận ra phép thế không khép kín, xây dựng giả thuyết có hiệu chỉnh, chọn hằng số và ngưỡng, đồng thời phân biệt việc tăng cường giả thuyết với việc thay đổi dự đoán độ phức tạp.
+Cách xử lý là **tăng cường giả thuyết quy nạp bằng một số hạng hiệu chỉnh**. Ta thêm một hạng tử cấp thấp hơn, một hằng số cộng hoặc trừ, hay một biểu thức khác phù hợp với phần dư. Mục tiêu không phải thay đổi bậc nghiệm, mà là tạo đủ khoảng trống đại số để chứng minh quy nạp chạy được.
 
-Sau bài học, người học có thể:
+## 1. Ôn lại phương pháp thế
 
-- Dùng phương pháp thế để chứng minh cận của một hệ thức truy hồi.
-- Nhận biết khi bước quy nạp không khép kín vì còn phần dư dương.
-- Bổ sung số hạng hiệu chỉnh bậc thấp vào giả thuyết quy nạp.
-- Chọn hằng số và chứng minh đủ các trường hợp cơ sở.
-- Phân biệt giả thuyết chưa đủ mạnh với dự đoán sai bậc tăng trưởng.
-- Kiểm tra điều kiện trên kích thước đầu vào và phép làm tròn trong truy hồi.
-
-## 1. Phương pháp thế và yêu cầu khép kín
-
-Xét một truy hồi có dạng:
+Xét một truy hồi mô tả thời gian của thuật toán:
 
 \[
-T(n)=aT(n/b)+f(n),
+T(n)=aT(n/b)+f(n)
 \]
 
-trong đó \(a\) là số bài toán con, \(b>1\) là hệ số giảm kích thước, \(f(n)\) là chi phí ngoài các lời gọi đệ quy. Để chứng minh một cận trên, ta dự đoán một hàm \(G(n)\) sao cho:
+với a và b là các hằng số phù hợp, cùng điều kiện cơ sở tại các kích thước nhỏ.
+
+Phương pháp thế thường gồm các bước:
+
+1. Dự đoán một cận, chẳng hạn \(T(n)=O(g(n))\).
+2. Viết giả thuyết quy nạp đủ mạnh cho mọi kích thước nhỏ hơn n.
+3. Thay giả thuyết vào các lời gọi con trong truy hồi.
+4. Rút gọn và kiểm tra xem có suy ra được cận mong muốn ở kích thước n hay không.
+5. Chọn hằng số và kiểm tra riêng các trường hợp cơ sở.
+
+Ví dụ, để chứng minh \(T(n)=O(n)\), ta có thể thử giả thuyết:
 
 \[
-T(n)\le G(n).
+T(n)\leq cn
 \]
 
-Sau đó dùng quy nạp. Giả sử cận đúng cho bài toán con, thay giả thuyết vào truy hồi:
+với một hằng số c dương. Nhưng việc đoán đúng bậc \(n\) chưa bảo đảm bất đẳng thức quy nạp sẽ tự khép kín. Khi thay vào truy hồi, ta phải kiểm tra từng hạng tử, kể cả chi phí cục bộ.
+
+### 1.1. “Không khép kín” có nghĩa gì?
+
+Giả sử truy hồi có dạng:
 
 \[
-T(n)\le aG(n/b)+f(n).
+T(n)=2T(n/2)+1
 \]
 
-Bước quy nạp khép kín nếu ta chứng minh được:
+và ta thử \(T(n)\leq cn\). Nếu giả sử cận đúng cho n/2, ta nhận được:
 
 \[
-aG(n/b)+f(n)\le G(n)
+\begin{aligned}
+T(n)
+&\leq 2c(n/2)+1\\
+&=cn+1
+\end{aligned}
 \]
 
-trên miền kích thước đang xét. Khi đó \(T(n)\le G(n)\) được suy ra từ giả thuyết.
+Kết quả là \(cn+1\), lớn hơn cận cần chứng minh \(cn\). Phép thế trực tiếp không chứng minh được giả thuyết.
 
-Nếu phép thay thế chỉ cho:
+Điều đó không có nghĩa \(O(n)\) là kết luận sai. Nó chỉ cho biết giả thuyết \(T(n)\leq cn\) chưa đủ mạnh để dùng trong bước quy nạp này. Ta cần sửa dạng giả thuyết sao cho phần dư được hấp thụ.
+
+### 1.2. Phần dư sau khi thế là manh mối chọn hiệu chỉnh
+
+Khi thay giả thuyết vào truy hồi, hãy giữ lại phần chênh lệch giữa vế phải và cận mong muốn.
+
+Nếu mục tiêu là chứng minh \(T(n)\leq F(n)\), phần dư có thể viết:
 
 \[
-T(n)\le G(n)+r(n)
+R(n)=\sum_i F(n_i)+f(n)-F(n)
 \]
 
-với \(r(n)>0\), ta chưa chứng minh được \(T(n)\le G(n)\). Phần dư dương cho thấy bất đẳng thức hiện tại không đủ để đóng bước quy nạp. Cần kiểm tra xem phần dư đến từ đâu và có thể được hấp thụ bằng một số hạng hiệu chỉnh hay không.
+Nếu \(R(n)\leq 0\), phép thế đã khép kín. Nếu \(R(n)>0\), cần điều chỉnh F hoặc bổ sung một hạng tử vào giả thuyết để xử lý phần dư.
 
-Một điều quan trọng: phép thế thất bại không chứng minh cận \(G(n)\) sai. Nó chỉ cho biết dạng giả thuyết đang dùng chưa cung cấp đủ thông tin để hoàn tất chứng minh. Ta có thể tăng cường giả thuyết, thay đổi hằng số, thêm trường hợp cơ sở hoặc chọn một cận khác.
+Phần dư có thể là:
 
-## 2. Ví dụ: cận tuyến tính đúng nhưng phép thế không khép kín
+- Một hằng số, như \(+1\).
+- Một hạng tử tuyến tính, như \(+n\).
+- Một hạng tử do làm tròn, như một hằng số bị cộng thêm ở mỗi mức.
+- Một sai lệch ở điều kiện cơ sở.
+- Một hạng tử phụ thuộc logarit hoặc một tham số khác.
 
-Xét truy hồi, với \(n\) là lũy thừa của 2:
+Không nên chọn số hạng hiệu chỉnh tùy ý. Hãy chọn nó từ chính bất đẳng thức còn thiếu.
+
+## 2. Ví dụ 1: truy hồi tuyến tính với chi phí cộng hằng số
+
+Xét truy hồi:
 
 \[
-T(n)=2T(n/2)+1,\qquad T(1)=1.
+T(n)=2T(n/2)+1,\qquad T(1)=1
 \]
 
-Ta dự đoán \(T(n)=O(n)\), nên thử chứng minh:
+Giả sử n là lũy thừa của hai để các phép chia đôi là nguyên. Cây đệ quy có n lá, và mỗi nút trong thêm một đơn vị chi phí. Nghiệm có bậc tuyến tính. Ta muốn chứng minh một cận tuyến tính bằng phương pháp thế.
+
+### 2.1. Thử giả thuyết đơn giản
+
+Đặt giả thuyết:
 
 \[
-T(n)\le cn
+T(n)\leq cn
 \]
 
-với một hằng số \(c>0\).
-
-**Trường hợp cơ sở.** Với \(n=1\), cần \(T(1)=1\le c\), do đó chọn \(c\ge1\).
-
-**Bước quy nạp thử.** Giả sử:
-
-\[
-T(n/2)\le c(n/2).
-\]
-
-Thay vào truy hồi:
+với c là hằng số dương. Theo giả thuyết quy nạp:
 
 \[
 \begin{aligned}
 T(n)
 &=2T(n/2)+1\\
-&\le2c(n/2)+1\\
-&=cn+1.
+&\leq 2c(n/2)+1\\
+&=cn+1
 \end{aligned}
 \]
 
-Ta cần \(cn+1\le cn\), điều này không đúng. Phép thế không khép kín.
+Ta không thể kết luận \(T(n)\leq cn\). Phần dư \(+1\) vẫn còn sau khi hai hạng tử tuyến tính của các lời gọi con cộng lại đúng bằng cn.
 
-Không nên kết luận ngay rằng \(O(n)\) sai. Thực tế, truy hồi có nghiệm chính xác \(T(n)=2n-1\) trên các lũy thừa của 2. Vấn đề là giả thuyết \(T(n)\le cn\) không giữ lại phần dư để hấp thụ chi phí hằng số \(+1\) ở mỗi nút.
+Tăng c lên không giải quyết được vấn đề: với bất kỳ c nào, phép thế vẫn tạo ra \(cn+1\), chứ không phải cn. Đây là dấu hiệu cần thay đổi dạng giả thuyết.
 
-## 3. Thêm số hạng hiệu chỉnh âm hằng số
+### 2.2. Thêm một số hạng hiệu chỉnh âm
 
-Ta tăng cường giả thuyết thành:
-
-\[
-T(n)\le cn-d,
-\]
-
-trong đó \(d>0\) là hằng số hiệu chỉnh. Số hạng \(-d\) có bậc thấp hơn \(cn\), nên cận vẫn là tuyến tính, nhưng nó tạo ra khoảng dư trong bước quy nạp.
-
-**Trường hợp cơ sở.** Với \(n=1\), cần:
+Ta thử giả thuyết mạnh hơn về cấu trúc:
 
 \[
-1=T(1)\le c-d.
+T(n)\leq cn-d
 \]
 
-**Bước quy nạp.** Giả sử:
-
-\[
-T(n/2)\le c(n/2)-d.
-\]
-
-Khi đó:
+trong đó d là hằng số dương. Hạng tử \(-d\) làm cho giả thuyết chặt hơn so với cn, nhưng khi thay vào truy hồi, nó xuất hiện hai lần ở hai lời gọi con:
 
 \[
 \begin{aligned}
 T(n)
 &=2T(n/2)+1\\
-&\le2\left(c\frac n2-d\right)+1\\
-&=cn-2d+1.
+&\leq 2\left(c\frac n2-d\right)+1\\
+&=cn-2d+1
 \end{aligned}
 \]
 
-Để suy ra \(T(n)\le cn-d\), chỉ cần:
+Để suy ra:
 
 \[
-cn-2d+1\le cn-d,
+T(n)\leq cn-d
+\]
+
+ta chỉ cần:
+
+\[
+cn-2d+1\leq cn-d
 \]
 
 hay:
 
 \[
-d\ge1.
+d\geq 1
 \]
 
-Chọn \(d=1\) và \(c=2\). Trường hợp cơ sở đúng vì \(1\le2-1\). Bước quy nạp cũng đúng vì \(d=1\). Do đó:
+Chọn \(d=1\). Điều kiện cơ sở là:
 
 \[
-T(n)\le2n-1.
+T(1)=1\leq c-1
 \]
 
-Thực tế, đẳng thức \(T(n)=2n-1\) đúng với truy hồi này: cơ sở \(T(1)=1\), và nếu \(T(n/2)=n-1\) thì:
+nên chọn \(c\geq 2\). Với \(c=2,d=1\), giả thuyết trở thành:
 
 \[
-T(n)=2(n-1)+1=2n-1.
+T(n)\leq 2n-1
 \]
 
-Vì vậy \(T(n)\in\Theta(n)\). Số hạng hiệu chỉnh không thay đổi bậc tăng trưởng; nó làm cho giả thuyết quy nạp đủ chặt để bước thế khép kín.
-
-## 4. Phần dư và cách chọn số hạng hiệu chỉnh
-
-Có thể hệ thống hóa cách chọn hiệu chỉnh. Giả sử ta dự đoán cận trên \(G(n)\) cho truy hồi:
+Bất đẳng thức quy nạp khép kín:
 
 \[
-T(n)=aT(n/b)+f(n).
+2\left(2\frac n2-1\right)+1=2n-1
 \]
 
-Định nghĩa phần dư của phép thế:
+Do đó \(T(n)\leq 2n-1\) với mọi n là lũy thừa của hai. Suy ra:
 
 \[
-\Delta(n)=aG(n/b)+f(n)-G(n).
+T(n)=O(n)
 \]
 
-- Nếu \(\Delta(n)\le0\), cận \(G(n)\) tự khép kín.
-- Nếu \(\Delta(n)>0\), giả thuyết \(G(n)\) hiện tại chưa đủ để chứng minh.
-- Nếu phần dư dương có bậc thấp hơn số hạng chính, có thể bổ sung một hiệu chỉnh.
-- Nếu phần dư có cùng bậc hoặc lớn hơn số hạng chính, có thể phải chọn lại dạng \(G(n)\).
+Thực tế, truy hồi này có nghiệm chính xác \(T(n)=2n-1\), nhưng để chứng minh bậc tiệm cận ta chỉ cần cận tuyến tính.
 
-Với cận được tăng cường:
+### 2.3. Vì sao hiệu chỉnh âm vẫn là một giả thuyết mạnh hơn?
+
+Ta đang chứng minh cận trên. Phát biểu \(T(n)\leq cn-d\) mạnh hơn \(T(n)\leq cn\), vì vế phải nhỏ hơn. Một giả thuyết mạnh hơn có vẻ khó chứng minh hơn, nhưng nó có cấu trúc phù hợp với truy hồi: hai hạng tử hiệu chỉnh ở con cộng lại thành \(-2d\), đủ hấp thụ chi phí \(+1\) tại nút cha.
+
+Đây là điểm cốt lõi của phép thế tăng cường. Ta không chỉ thêm một số hạng để làm biểu thức dài hơn; ta chọn hạng tử có cách biến đổi dưới truy hồi giúp bất đẳng thức khép kín.
+
+## 3. Ví dụ 2: truy hồi \(n\log n\) và số hạng tuyến tính hiệu chỉnh
+
+Xét truy hồi:
 
 \[
-U(n)=G(n)-H(n),
+T(n)=2T(n/2)+n,\qquad T(1)=1
 \]
 
-ta muốn chứng minh \(T(n)\le U(n)\). Thay giả thuyết \(T(n/b)\le G(n/b)-H(n/b)\) vào truy hồi:
+với n là lũy thừa của hai. Cây đệ quy cho thấy mỗi mức có tổng chi phí tuyến tính và có \(\log_2 n\) mức, nên ta dự đoán:
 
 \[
-\begin{aligned}
-T(n)
-&\le a\left(G(n/b)-H(n/b)\right)+f(n)\\
-&=G(n)+\Delta(n)-aH(n/b).
-\end{aligned}
+T(n)=\Theta(n\log n)
 \]
 
-Để biểu thức này không vượt quá \(G(n)-H(n)\), điều kiện cần kiểm tra là:
+Ta sẽ chứng minh cận trên bằng phương pháp thế.
+
+### 3.1. Thử dạng \(T(n)\leq cn\log_2 n\)
+
+Giả sử:
 
 \[
-\boxed{\Delta(n)\le aH(n/b)-H(n)}.
-\]
-
-Đây là tiêu chí chọn hiệu chỉnh. Ta tìm một hàm \(H(n)\) sao cho phần chênh lệch \(aH(n/b)-H(n)\) đủ lớn để hấp thụ phần dư \(\Delta(n)\), đồng thời cận mới vẫn có bậc tăng trưởng mong muốn.
-
-### Hiệu chỉnh là hằng số
-
-Nếu \(H(n)=d\), thì:
-
-\[
-aH(n/b)-H(n)=(a-1)d.
-\]
-
-Với truy hồi có \(a>1\), phần hiệu chỉnh tạo ra một lượng dư hằng số \((a-1)d\). Nó phù hợp khi phần dư cần hấp thụ bị chặn bởi một hằng số. Trong ví dụ trước, \(a=2\), \(\Delta(n)=1\), nên chọn \(d\ge1\).
-
-Nếu \(a=1\), hiệu chỉnh hằng số cho phần chênh lệch bằng 0. Nó không hấp thụ được một phần dư dương. Khi đó cần chọn dạng hiệu chỉnh khác hoặc xem lại dự đoán.
-
-### Hiệu chỉnh là một lũy thừa
-
-Thử \(H(n)=dn^\alpha\), với \(d>0\). Khi đó:
-
-\[
-\begin{aligned}
-aH(n/b)-H(n)
-&=ad(n/b)^\alpha-dn^\alpha\\
-&=dn^\alpha\left(\frac{a}{b^\alpha}-1\right).
-\end{aligned}
-\]
-
-Nếu \(a>b^\alpha\), biểu thức trong ngoặc dương, nên hiệu chỉnh tạo được phần dư dương để hấp thụ sai lệch. Nếu \(a=b^\alpha\), phần chênh lệch bằng 0; nếu \(a<b^\alpha\), phần chênh lệch âm và không giúp đóng cận trên theo cách này.
-
-Công thức này chỉ là hướng dẫn chọn dạng thử. Sau khi chọn \(\alpha\) và \(d\), vẫn phải kiểm tra bất đẳng thức cho mọi \(n\) trong miền quy nạp và chứng minh các trường hợp cơ sở.
-
-## 5. Chọn hằng số và ngưỡng quy nạp
-
-Một chứng minh bằng phép thế thường có ít nhất hai lựa chọn cần phối hợp:
-
-- Hằng số trong số hạng chính, chẳng hạn \(c\).
-- Hằng số và dạng của số hạng hiệu chỉnh, chẳng hạn \(d\) trong \(cn-d\).
-
-Không nên chọn từng hằng số riêng rẽ mà không kiểm tra tất cả điều kiện. Ví dụ \(T(n)\le cn-d\) có thể yêu cầu đồng thời:
-
-\[
-d\ge1
-\]
-
-để đóng bước quy nạp và:
-
-\[
-c-d\ge T(1)
-\]
-
-để thỏa trường hợp cơ sở. Chọn \(d=1\), \(c=2\) thỏa cả hai.
-
-Đôi khi bất đẳng thức chỉ đúng khi \(n\ge n_0\), vì một số số hạng phụ bị chặn bởi một hàm lớn hơn kể từ ngưỡng đó. Khi ấy ta có thể:
-
-1. Chọn \(n_0\) đủ lớn để bất đẳng thức quy nạp đúng với mọi \(n\ge n_0\).
-2. Chứng minh riêng các trường hợp cơ sở từ kích thước nhỏ đến \(n_0\).
-3. Bắt đầu bước quy nạp tại ngưỡng đã chọn.
-
-Không được bỏ qua các giá trị nhỏ hơn \(n_0\) nếu chúng thuộc miền cần chứng minh. Với truy hồi chia đôi, thường thuận tiện giả sử \(n\) là lũy thừa của 2 trong phần tính toán trước; nếu muốn kết luận cho mọi số nguyên dương, cần giải thích phép làm tròn hoặc dùng một cận bao phủ các kích thước ở giữa.
-
-## 6. Phân biệt thiếu hiệu chỉnh và sai bậc tăng trưởng
-
-Số hạng hiệu chỉnh giải quyết một vấn đề cụ thể: giả thuyết có bậc đúng nhưng thiếu khoảng dư để hấp thụ phần còn lại. Nó không thể sửa một dự đoán có bậc tăng trưởng quá nhỏ.
-
-Xét:
-
-\[
-T(n)=2T(n/2)+n,\qquad T(1)=1.
-\]
-
-Nếu thử cận tuyến tính \(T(n)\le cn\), phép thế cho:
-
-\[
-\begin{aligned}
-T(n)
-&\le2c(n/2)+n\\
-&=cn+n.
-\end{aligned}
-\]
-
-Phần dư là \(n\), cùng bậc với số hạng chính \(cn\). Thêm một hiệu chỉnh hằng số \(-d\) chỉ tạo ra một lượng dư hằng số, không đủ hấp thụ phần dư tuyến tính \(n\). Cận tuyến tính là sai về bậc; nghiệm thực tế tăng theo \(\Theta(n\log n)\).
-
-Ta đổi dự đoán thành:
-
-\[
-T(n)\le cn\log_2 n
-\]
-
-với \(n\) là lũy thừa của 2. Ở cơ sở \(n=2\), ta có \(T(2)=2T(1)+2=4\), nên chọn \(c\ge2\). Với \(n\ge4\), giả sử:
-
-\[
-T(n/2)\le c\frac n2\log_2(n/2).
+T(n/2)\leq c\frac n2\log_2(n/2)
 \]
 
 Thay vào truy hồi:
@@ -290,93 +207,444 @@ Thay vào truy hồi:
 \[
 \begin{aligned}
 T(n)
-&=2T(n/2)+n\\
-&\le cn\log_2(n/2)+n\\
-&=cn\log_2 n-cn+n\\
-&=cn\log_2 n-(c-1)n\\
-&\le cn\log_2 n
+&\leq 2c\frac n2\log_2(n/2)+n\\
+&=cn(\log_2 n-1)+n\\
+&=cn\log_2 n+(1-c)n
 \end{aligned}
 \]
 
-khi \(c\ge1\). Với \(c\ge2\), cả cơ sở và bước quy nạp đều đúng, nên \(T(n)=O(n\log n)\). Để có cận dưới, nhận thấy ở mỗi mức của cây đệ quy, tổng chi phí ngoài lời gọi con là \(n\); có \(\log_2 n\) mức như vậy trước khi đến lá. Do đó \(T(n)\ge n\log_2 n\), suy ra \(T(n)\in\Omega(n\log n)\). Kết hợp hai phía:
+Nếu \(c\geq 1\), hạng tử \((1-c)n\) không dương. Với n lớn hơn 1, bất đẳng thức có vẻ khép kín.
+
+Tuy nhiên, tại điều kiện cơ sở n = 1:
 
 \[
-T(n)\in\Theta(n\log n).
+c\cdot 1\cdot\log_2 1=0
 \]
 
-Ví dụ này minh họa một quy tắc quan trọng: phần dư hằng số có thể được hấp thụ bằng hiệu chỉnh hằng số; phần dư tuyến tính thường đòi hỏi một số hạng chính lớn hơn, chẳng hạn \(n\log n\), chứ không thể giải quyết chỉ bằng cách trừ một hằng số.
+trong khi \(T(1)=1\). Giả thuyết \(T(n)\leq cn\log_2 n\) không đúng ở cơ sở, dù phần quy nạp cho các kích thước lớn có thể hoạt động.
 
-## 7. Hiệu chỉnh để xử lý trường hợp cơ sở
+Ta cần một hạng tử hiệu chỉnh để bao phủ giá trị cơ sở.
 
-Có khi phép thế khép kín với \(n\) đủ lớn, nhưng giả thuyết lại không đúng tại trường hợp cơ sở. Khi đó, có thể thêm một số hạng phụ để bao phủ các giá trị nhỏ.
+### 3.2. Thêm số hạng tuyến tính \(dn\)
 
-Ví dụ, cận \(cn\log n\) bằng 0 tại \(n=1\), trong khi chi phí cơ sở có thể dương. Một dạng giả thuyết tổng quát hơn là:
+Thử giả thuyết:
 
 \[
-T(n)\le cn\log n+d
+T(n)\leq cn\log_2 n+dn
+\]
+
+với c và d là các hằng số dương.
+
+Ở kích thước n/2:
+
+\[
+T(n/2)\leq
+c\frac n2\log_2(n/2)+d\frac n2
+\]
+
+Thay vào truy hồi:
+
+\[
+\begin{aligned}
+T(n)
+&\leq 2\left(
+c\frac n2\log_2(n/2)+d\frac n2
+\right)+n\\
+&=cn(\log_2 n-1)+dn+n\\
+&=cn\log_2 n+dn+(1-c)n
+\end{aligned}
+\]
+
+Nếu chọn \(c\geq 1\), ta có:
+
+\[
+cn\log_2 n+dn+(1-c)n
+\leq cn\log_2 n+dn
+\]
+
+Phép quy nạp đã khép kín.
+
+Tại n = 1, điều kiện cơ sở yêu cầu:
+
+\[
+1=T(1)\leq d
+\]
+
+Chọn \(d\geq 1\), chẳng hạn d = 1, và c = 1. Ta thu được:
+
+\[
+T(n)\leq n\log_2 n+n
+\]
+
+Vì \(n\log n+n=O(n\log n)\) với n đủ lớn:
+
+\[
+T(n)=O(n\log n)
+\]
+
+Cận dưới có thể chứng minh bằng cây đệ quy hoặc phép thế theo chiều ngược lại. Do đó:
+
+\[
+T(n)=\Theta(n\log n)
+\]
+
+### 3.3. Vai trò của số hạng hiệu chỉnh
+
+Số hạng \(dn\) có hai vai trò:
+
+- Nó làm cho giả thuyết đúng tại điều kiện cơ sở, vì \(n\log n\) bằng 0 tại n = 1.
+- Khi thay vào hai lời gọi con, \(2\cdot d(n/2)=dn\), nên nó được bảo toàn qua phép chia đôi.
+
+Trong ví dụ này, hạng tử tuyến tính không làm thay đổi bậc tăng trưởng chính \(n\log n\). Nó chỉ tạo đủ độ linh hoạt để chứng minh.
+
+## 4. Một công thức tổng quát để chọn số hạng hiệu chỉnh
+
+Giả sử muốn chứng minh cận trên:
+
+\[
+T(n)\leq F(n)
+\]
+
+với truy hồi:
+
+\[
+T(n)=\sum_{i=1}^{k}T(n_i)+f(n)
+\]
+
+Nếu phép thế trực tiếp tạo ra:
+
+\[
+\sum_iF(n_i)+f(n)=F(n)+R(n)
+\]
+
+thì:
+
+- Nếu \(R(n)\leq 0\), cận đã khép kín.
+- Nếu \(R(n)>0\), giả thuyết hiện tại chưa đủ để chứng minh.
+
+Ta có thể thay F bằng một dạng có hiệu chỉnh \(H(n)\):
+
+\[
+T(n)\leq F(n)+H(n)
+\]
+
+Điều kiện quy nạp trở thành:
+
+\[
+\sum_i[F(n_i)+H(n_i)]+f(n)
+\leq F(n)+H(n)
+\]
+
+Hay:
+
+\[
+R(n)+\sum_iH(n_i)\leq H(n)
+\]
+
+Đây là bất đẳng thức cần giải khi chọn H. Ta muốn H đủ lớn hoặc có dấu phù hợp để hấp thụ phần dư, đồng thời vẫn giữ:
+
+\[
+F(n)+H(n)=O(F(n))
+\]
+
+nếu mục tiêu ban đầu là cận O(F(n)).
+
+Đối với cận dưới, chiều bất đẳng thức đảo ngược. Ta cần chọn hiệu chỉnh để phần dư không làm mất điều kiện \(T(n)\geq F(n)\).
+
+### 4.1. Không phải lúc nào cũng thêm một hạng tử dương
+
+Từ hai ví dụ:
+
+- \(T(n)=2T(n/2)+1\): cận tuyến tính \(cn\) thiếu khoảng trống ở mỗi nút. Hạng tử hiệu chỉnh \(-d\) làm hai lời gọi con có tổng hiệu chỉnh \(-2d\), đủ hấp thụ +1.
+- \(T(n)=2T(n/2)+n\): dạng \(cn\log n\) có khoảng trống trong bước quy nạp, nhưng không bao phủ điều kiện cơ sở. Hạng tử \(+dn\) giải quyết vấn đề đó.
+
+Vì vậy, “thêm số hạng hiệu chỉnh” không có nghĩa lúc nào cũng cộng một hạng tử dương. Dấu và dạng của hạng tử phụ thuộc vào bất đẳng thức cần chứng minh.
+
+### 4.2. Chọn hạng tử theo phần dư
+
+Một số gợi ý thường gặp:
+
+| Phần dư hoặc trở ngại | Dạng hiệu chỉnh có thể thử |
+|---|---|
+| Một hằng số \(+c_0\) ở mỗi nút | Hằng số cộng hoặc trừ, tùy cận và số nhánh |
+| Điều kiện cơ sở không được bao phủ | \(+d\), \(+dn\) hoặc một hạng tử đủ lớn tại kích thước nhỏ |
+| Sai lệch tuyến tính | \(dn\) hoặc hiệu chỉnh tuyến tính phù hợp |
+| Sai lệch logarit | \(d\log n\), \(dn\log n\) hoặc một hạng tử tương ứng |
+| Sai lệch do làm tròn | Hằng số hoặc hạng tử thấp hơn có thể chặn sai số tích lũy |
+
+Bảng chỉ là hướng tìm kiếm. Phải thay dạng ứng viên vào truy hồi và giải bất đẳng thức để xác nhận.
+
+## 5. Tăng cường giả thuyết bằng một hạng tử bậc thấp hơn
+
+Một dạng phổ biến là nghiệm chính có dạng \(n\log n\), nhưng phép thế cần một thành phần tuyến tính. Ta thử:
+
+\[
+F(n)=cn\log n+dn
+\]
+
+Vì \(n=O(n\log n)\) khi n đủ lớn, hạng tử dn không làm thay đổi bậc tiệm cận. Nó chỉ đóng vai trò hiệu chỉnh.
+
+Tương tự, nếu nghiệm chính là \(n^2\), có thể thử một dạng:
+
+\[
+F(n)=cn^2+dn
 \]
 
 hoặc:
 
 \[
-T(n)\le cn\log n+dn.
+F(n)=cn^2+dn+e
 \]
 
-Số hạng phụ có thể giúp thỏa điều kiện cơ sở. Tuy nhiên, nó chỉ hữu ích nếu sau khi thế vào truy hồi, bất đẳng thức vẫn khép kín. Không phải mọi số hạng cộng thêm đều tạo ra khoảng dư; với một số truy hồi, phần phụ có thể triệt tiêu ở hai vế và không giúp gì cho bước quy nạp.
+Tùy truy hồi, các hạng tử bậc thấp có thể giúp xử lý phần dư và điều kiện cơ sở.
 
-Vì vậy, hãy kiểm tra riêng hai câu hỏi:
+Tuy nhiên, không nên thêm tùy tiện một hạng tử lớn hơn hoặc cùng bậc nhưng không kiểm soát. Nếu mục tiêu là chứng minh \(O(n^2)\), một giả thuyết \(cn^3\) có thể đúng nhưng không chứng minh được cận mong muốn. Hạng tử hiệu chỉnh cần thỏa hai điều kiện:
 
-- Số hạng phụ có làm cho các trường hợp cơ sở đúng không?
-- Số hạng phụ có tạo ra bất đẳng thức đủ mạnh ở bước quy nạp không?
+1. Nó làm cho bất đẳng thức quy nạp khép kín.
+2. Nó không làm thay đổi bậc tăng trưởng mà ta muốn chứng minh.
 
-Một hiệu chỉnh hợp lệ phải đáp ứng cả hai.
+## 6. Ví dụ 3: truy hồi giảm một đơn vị và hiệu chỉnh hằng số
 
-## 8. Quy trình tìm hiệu chỉnh
+Xét:
 
-Khi phép thế không khép kín, có thể thực hiện theo quy trình sau:
+\[
+T(n)=T(n-1)+n,\qquad T(1)=1
+\]
 
-1. **Ghi rõ dự đoán hiện tại.** Ví dụ \(T(n)\le cn\), và xác định đó là cận trên hay cận dưới.
-2. **Thế đúng giả thuyết vào truy hồi.** Không bỏ qua chi phí tại nút hiện tại hoặc số lượng lời gọi con.
-3. **Thu gọn và tìm phần dư.** Viết kết quả dưới dạng mục tiêu cộng hoặc trừ một hàm \(\Delta(n)\).
-4. **Xác định bậc của phần dư.** Phần dư là hằng số, logarit, tuyến tính hay cùng bậc với số hạng chính?
-5. **Chọn dạng hiệu chỉnh.** Thử hằng số, lũy thừa thấp hơn hoặc một số hạng phù hợp với cấu trúc truy hồi.
-6. **Viết giả thuyết mới.** Chẳng hạn \(T(n)\le cn-d\), không chỉ nói chung chung rằng “chọn hằng số đủ lớn”.
-7. **Giải điều kiện cho các hằng số.** Từ bước quy nạp và trường hợp cơ sở, lập các bất đẳng thức rồi chọn một bộ giá trị thỏa tất cả.
-8. **Chọn ngưỡng quy nạp.** Nếu phép thế chỉ đúng khi \(n\ge n_0\), chứng minh riêng các trường hợp cơ sở cần thiết.
-9. **Kết luận đúng phạm vi.** Nêu miền \(n\), giả định về phép chia và cận đã chứng minh.
+Ta dự đoán nghiệm là \(\Theta(n^2)\), vì tổng chi phí qua các mức là:
 
-Nếu không tìm được hiệu chỉnh có bậc thấp hơn để hấp thụ phần dư, hãy xem lại bậc tăng trưởng dự đoán. Có thể cần giải truy hồi bằng khai triển, cây đệ quy hoặc một định lý phù hợp để tìm dạng cận đúng trước khi tiếp tục phép thế.
+\[
+2+3+\cdots+n=\Theta(n^2)
+\]
 
-## 9. Các lỗi thường gặp
+Thử chứng minh cận trên \(T(n)\leq cn^2\):
 
-**Cho rằng phép thế thất bại nghĩa là cận sai.** Bước quy nạp có thể thất bại vì giả thuyết quá yếu. Ví dụ \(T(n)=2T(n/2)+1\) vẫn là \(\Theta(n)\), dù giả thuyết đơn giản \(T(n)\le cn\) không khép kín khi thay trực tiếp.
+\[
+\begin{aligned}
+T(n)
+&=T(n-1)+n\\
+&\leq c(n-1)^2+n\\
+&=cn^2-2cn+c+n
+\end{aligned}
+\]
 
-**Chỉ tăng hệ số \(c\).** Trong phép thế \(cn+1\le cn\), tăng \(c\) không giải quyết phần dư \(+1\), vì cùng một \(cn\) xuất hiện ở hai vế. Cần tạo khoảng dư bằng số hạng hiệu chỉnh.
+Muốn vế phải không vượt \(cn^2\), cần:
 
-**Thêm hiệu chỉnh tùy ý.** Dạng \(H(n)\) phải tạo ra chênh lệch \(aH(n/b)-H(n)\) đủ lớn so với phần dư. Một số hạng không có tác dụng theo đại số không thể làm chứng minh khép kín.
+\[
+-2cn+c+n\leq 0
+\]
 
-**Dùng hiệu chỉnh nhỏ cho phần dư lớn.** Một hằng số không thể hấp thụ phần dư \(\Theta(n)\). Khi phần dư cùng bậc với số hạng chính, thường phải đổi dự đoán tăng trưởng.
+Điều kiện này tương đương:
 
-**Quên trường hợp cơ sở.** Một giả thuyết có thể khép kín ở bước quy nạp nhưng sai ở \(n=1\) hoặc \(n=2\). Phải kiểm tra các giá trị đầu tiên mà truy hồi cần.
+\[
+(2c-1)n\geq c
+\]
 
-**Không nêu miền của \(n\).** Chứng minh trên lũy thừa của 2 cần được diễn giải đúng. Nếu truy hồi dùng floor hoặc ceiling, hãy xử lý phép làm tròn hoặc điều chỉnh cận để bao phủ mọi kích thước.
+Với c đủ lớn, bất đẳng thức đúng cho n đủ lớn. Nhưng ta vẫn cần kiểm tra các giá trị cơ sở.
 
-**Nhầm cận trên với nghiệm chính xác.** Chứng minh \(T(n)\le cn-d\) chỉ cho cận trên. Muốn kết luận \(\Theta(n)\), cần thêm cận dưới \(\Omega(n)\), trừ khi đã có một biểu thức chính xác.
+Nếu muốn một dạng chặt hơn, ta có thể đoán:
 
-## 10. Tự kiểm tra cách hiểu
+\[
+T(n)\leq cn^2+dn
+\]
 
-**Tình huống 1.** Với \(T(n)=2T(n/2)+1\), giả thuyết \(T(n)\le cn\) cho kết quả gì khi thế vào? Nó cho \(T(n)\le cn+1\), chưa đủ để suy ra \(T(n)\le cn\). Cận có thể đúng nhưng giả thuyết chưa đủ mạnh.
+Thay vào:
 
-**Tình huống 2.** Vì sao \(T(n)\le cn-d\) có thể khép kín cho truy hồi trên? Vì phép thế tạo ra \(cn-2d+1\), và biểu thức này không vượt quá \(cn-d\) khi \(d\ge1\).
+\[
+\begin{aligned}
+T(n)
+&\leq c(n-1)^2+d(n-1)+n\\
+&=cn^2+dn+(-2c+1)n+(c-d)
+\end{aligned}
+\]
 
-**Tình huống 3.** Chọn \(c=2,d=1\) có thỏa cơ sở \(T(1)=1\) không? Có, vì \(1\le2-1=1\).
+Để vế phải không vượt \(cn^2+dn\), cần:
 
-**Tình huống 4.** Với \(T(n)=2T(n/2)+n\), có thể sửa giả thuyết \(T(n)\le cn\) bằng cách chỉ trừ một hằng số không? Không. Phần dư là tuyến tính theo \(n\), lớn hơn một hiệu chỉnh hằng số; cần đổi dự đoán sang bậc \(n\log n\).
+\[
+(-2c+1)n+(c-d)\leq 0
+\]
 
-**Tình huống 5.** Nếu bước quy nạp đúng với mọi \(n\ge16\), có thể kết luận ngay cho mọi \(n\ge1\) không? Không. Phải kiểm tra riêng các trường hợp cơ sở trong miền từ 1 đến ngưỡng cần thiết để bắt đầu quy nạp.
+Chọn c đủ lớn và d phù hợp để bất đẳng thức đúng trên miền n cần xét; sau đó chọn c, d đủ lớn để bao phủ các điều kiện cơ sở. Trong ví dụ này, \(cn^2\) đơn giản đã có thể đủ, nhưng dạng hiệu chỉnh cho thấy cách xử lý khi một hạng tử bậc thấp còn xuất hiện.
 
-**Tình huống 6.** Một cận trên đã được chứng minh bằng hiệu chỉnh có đủ để kết luận \(\Theta\) không? Chưa. Cần thêm cận dưới cùng bậc.
+Có thể giải chính xác bằng khai triển:
+
+\[
+T(n)=1+\sum_{i=2}^{n}i
+=\frac{n(n+1)}2
+\]
+
+nên \(T(n)=\Theta(n^2)\).
+
+Ví dụ này cũng nhắc rằng không phải truy hồi nào cũng cần hiệu chỉnh. Chỉ dùng khi phép thế trực tiếp chưa chứng minh được cận hoặc giả thuyết chưa bao phủ điều kiện cơ sở.
+
+## 7. Xử lý điều kiện cơ sở và nhiều kích thước nhỏ
+
+Một chứng minh quy nạp thường bị hỏng ở điều kiện cơ sở dù bước quy nạp đã đúng. Điều này thường xảy ra khi dạng ứng viên bằng 0 hoặc quá nhỏ ở n = 1.
+
+Ví dụ:
+
+\[
+T(n)=2T(n/2)+n
+\]
+
+và ứng viên \(cn\log n\) bằng 0 tại n = 1. Ta có thể:
+
+- Thêm \(dn\), như ví dụ trước.
+- Bắt đầu chứng minh từ n đủ lớn rồi kiểm tra riêng một số hữu hạn kích thước nhỏ.
+- Dùng \(\log(n+1)\) thay cho \(\log n\) nếu dạng đó thuận tiện và tương đương tiệm cận.
+
+Cần kiểm tra tất cả kích thước thuộc miền cơ sở của truy hồi. Nếu truy hồi chỉ áp dụng khi n lớn hơn một ngưỡng n₀, có thể cần xác minh các giá trị từ 1 đến n₀ riêng.
+
+### 7.1. Dùng logarit có dịch chuyển
+
+Một dạng khác là:
+
+\[
+T(n)\leq cn\log(n+1)
+\]
+
+Với n = 1, vế phải là \(c\log 2\), dương và có thể bao phủ giá trị cơ sở nếu chọn c phù hợp. Tuy nhiên, khi thế vào truy hồi, cần kiểm tra bất đẳng thức với \(\log(n/2+1)\), không được tự động dùng đẳng thức của \(\log(n/2)\).
+
+Dạng dịch chuyển có thể tiện cho điều kiện cơ sở, nhưng không thay thế bước kiểm tra quy nạp.
+
+### 7.2. Cơ số logarit và miền xác định
+
+Trong các ví dụ chia đôi, dùng \(\log_2 n\) giúp biểu diễn chính xác số mức. Nếu đổi sang logarit cơ số khác lớn hơn 1, kết quả chỉ thay đổi hằng số nhân. Nhưng tại điều kiện cơ sở, giá trị số học có thể khác; hãy giữ nhất quán trong toàn bộ chứng minh.
+
+Nếu n không phải lũy thừa của hai, truy hồi thường có floor hoặc ceiling. Có thể chứng minh trên n là lũy thừa của hai trước để hiểu ý tưởng, sau đó xử lý làm tròn bằng cận phù hợp hoặc mở rộng giả thuyết cho mọi n.
+
+## 8. Số hạng hiệu chỉnh trong chứng minh cận dưới
+
+Phương pháp thế cũng dùng để chứng minh cận dưới. Khi muốn chứng minh:
+
+\[
+T(n)\geq G(n)
+\]
+
+ta giả sử cận dưới đúng cho các bài toán con rồi thay vào truy hồi. Nếu phần dư làm vế phải thấp hơn G(n), giả thuyết chưa đủ mạnh.
+
+Ví dụ với:
+
+\[
+T(n)=2T(n/2)+1
+\]
+
+ta có thể thử:
+
+\[
+T(n)\geq cn-d
+\]
+
+Thay vào:
+
+\[
+\begin{aligned}
+T(n)
+&\geq 2\left(c\frac n2-d\right)+1\\
+&=cn-2d+1
+\end{aligned}
+\]
+
+Muốn suy ra \(T(n)\geq cn-d\), cần:
+
+\[
+cn-2d+1\geq cn-d
+\]
+
+hay \(d\leq 1\). Chọn d = 1 và c phù hợp với điều kiện cơ sở. Với \(T(1)=1\), chọn c = 2 cho ta cận \(T(n)\geq 2n-1\), đúng với nghiệm chính xác.
+
+Trong chứng minh cận dưới, hạng tử hiệu chỉnh cũng có thể mang dấu âm. Điều quan trọng là chiều bất đẳng thức và phần dư sau phép thế.
+
+## 9. Khi nào nên dùng phép thế tăng cường?
+
+Phép thế tăng cường đặc biệt hữu ích khi:
+
+- Cây đệ quy hoặc định lý Master đã gợi ý bậc nghiệm, nhưng chứng minh quy nạp trực tiếp bị vướng một hạng tử phụ.
+- Giả thuyết đúng về tiệm cận nhưng không đúng tại điều kiện cơ sở.
+- Một hằng số cộng ở mỗi lời gọi không được hấp thụ bởi cận đang thử.
+- Floor, ceiling hoặc các hạng tử thấp hơn tạo ra phần dư cần chặn.
+- Muốn chứng minh một cận chặt hơn thay vì chỉ dùng một cận lỏng.
+
+Nó cũng là cách kiểm tra chất lượng của dự đoán. Nếu không tìm được hạng tử hiệu chỉnh hợp lý, có thể dạng nghiệm ban đầu sai, truy hồi chưa tính đủ chi phí cục bộ hoặc giả thuyết đang dùng thiếu một tham số.
+
+### 9.1. Khi nào không cần hiệu chỉnh?
+
+Nếu phép thế trực tiếp đã khép kín và điều kiện cơ sở đúng, không cần thêm hạng tử. Ví dụ, với một truy hồi mà cận \(cn\) tạo ra đủ khoảng trống để hấp thụ chi phí cục bộ, giả thuyết đơn giản là tốt nhất.
+
+Hiệu chỉnh làm chứng minh dài hơn và có thể khiến việc chọn hằng số phức tạp. Chỉ thêm khi có một trở ngại cụ thể cần giải quyết.
+
+## 10. Một quy trình thực hành để tìm hạng tử hiệu chỉnh
+
+Khi phép thế không khép kín, hãy làm theo các bước sau:
+
+1. **Viết lại truy hồi đầy đủ:** nêu rõ kích thước con, chi phí cục bộ và điều kiện cơ sở.
+2. **Ghi giả thuyết ban đầu:** ví dụ \(T(n)\leq cn\), \(T(n)\leq cn\log n\) hoặc \(T(n)\geq cn^2\).
+3. **Thế từng lời gọi con:** không bỏ qua số hạng cộng thêm.
+4. **Thu gọn phần dư:** viết biểu thức sau thế thành cận mục tiêu cộng hoặc trừ một phần dư.
+5. **Phân loại trở ngại:** phần dư là hằng số, tuyến tính, logarit, do làm tròn hay do điều kiện cơ sở?
+6. **Chọn dạng hiệu chỉnh:** thử \(+d\), \(-d\), \(+dn\), \(+d\log n\) hoặc dạng phù hợp với phần dư.
+7. **Giải điều kiện cho các hằng số:** xác định c, d và các hằng số khác cần thỏa bất đẳng thức.
+8. **Kiểm tra điều kiện cơ sở:** kiểm tra mọi kích thước nhỏ nơi truy hồi chưa áp dụng.
+9. **Xác nhận bậc tiệm cận:** chứng minh hạng tử hiệu chỉnh là bậc thấp hơn hoặc bị chặn bởi hàm chính.
+10. **Kết luận đúng phạm vi:** nêu rõ cận trên, cận dưới hay cận chặt và giả định về miền n.
+
+Một mẫu trình bày gọn:
+
+- Dự đoán \(T(n)=O(g(n))\).
+- Phép thế trực tiếp còn dư \(R(n)\).
+- Chọn giả thuyết tăng cường \(T(n)\leq cg(n)+h(n)\).
+- Chứng minh \(R(n)+\sum_i h(n_i)\leq h(n)\).
+- Chọn hằng số để điều kiện cơ sở đúng.
+- Kết luận \(T(n)=O(g(n))\) nếu \(h(n)=O(g(n))\).
+
+## 11. Những lỗi thường gặp
+
+**Tăng hằng số c nhưng không thay đổi dạng giả thuyết.** Nếu phần dư luôn là +1 sau khi các hạng tử cn triệt tiêu, tăng c không làm mất số hạng +1. Cần thêm một cấu trúc hiệu chỉnh phù hợp.
+
+**Chỉ kiểm tra bước quy nạp mà quên điều kiện cơ sở.** Một cận có thể đúng cho n đủ lớn nhưng không đúng tại n = 1. Hãy thêm hạng tử hoặc kiểm tra riêng miền cơ sở.
+
+**Thêm hạng tử hiệu chỉnh quá lớn.** Nếu mục tiêu là \(O(n\log n)\), thêm \(n^2\) có thể làm bất đẳng thức dễ đúng nhưng không chứng minh được cận mong muốn.
+
+**Chọn dấu hiệu chỉnh không phù hợp.** Cận trên và cận dưới có chiều bất đẳng thức ngược nhau. Hãy suy ra dấu từ phần dư thay vì đoán.
+
+**Không kiểm tra hiệu chỉnh qua các lời gọi con.** Hạng tử \(dn\) có thể được bảo toàn khi chia đôi, nhưng một hằng số d có thể được nhân với số nhánh. Cần tính tổng hiệu chỉnh của tất cả lời gọi con.
+
+**Nhầm cận tiệm cận với đẳng thức chính xác.** Hạng tử hiệu chỉnh có thể giúp chứng minh một bất đẳng thức; không có nghĩa nghiệm chính xác bằng biểu thức giả thuyết.
+
+**Bỏ qua floor và ceiling.** Với kích thước không chia hết, cần chặn các bài toán con và phần dư làm tròn. Không thể thay mọi \(\lfloor n/2\rfloor\) bằng n/2 trong chứng minh chính xác mà không giải thích.
+
+**Kết luận Θ chỉ từ một phía.** Chứng minh cận trên bằng phép thế chưa đủ để kết luận \(\Theta\). Cần thêm cận dưới.
+
+**Không nêu miền kích thước.** Nếu chứng minh chỉ áp dụng cho n là lũy thừa của hai, hãy nói rõ hoặc mở rộng lập luận cho mọi n.
+
+## 12. Bài tập tự kiểm tra
+
+**Bài 1.** Với \(T(n)=2T(n/2)+1\), vì sao giả thuyết \(T(n)\leq cn\) không khép kín? Hãy tìm một hạng tử hiệu chỉnh để chứng minh cận tuyến tính.
+
+**Bài 2.** Với \(T(n)=2T(n/2)+n\), \(T(1)=1\), vì sao giả thuyết \(T(n)\leq cn\log_2 n\) gặp vấn đề tại điều kiện cơ sở? Hãy tăng cường giả thuyết.
+
+**Bài 3.** Khi muốn chứng minh \(T(n)\leq F(n)+H(n)\), hãy viết bất đẳng thức cần thỏa cho H(n) theo phần dư R(n).
+
+**Bài 4.** Vì sao tăng c trong giả thuyết \(T(n)\leq cn\) không giải quyết được phần dư +1 của truy hồi \(2T(n/2)+1\)?
+
+**Bài 5.** Nếu giả thuyết cận trên đã đúng với mọi n lớn hơn n₀ nhưng không đúng với các n nhỏ hơn, có thể xử lý thế nào?
+
+**Bài 6.** Một giả thuyết thêm hạng tử \(n^2\) giúp chứng minh một cận cho truy hồi có nghiệm thực tế \(n\log n\). Vì sao điều đó chưa đủ để kết luận \(O(n\log n)\)?
+
+**Bài 7.** Trong truy hồi có a lời gọi con, hạng tử hiệu chỉnh hằng số d xuất hiện bao nhiêu lần sau khi thay giả thuyết? Vì sao phải tính hệ số này?
+
+### Gợi ý đáp án
+
+1. Thế \(T(n/2)\leq cn/2\) cho kết quả \(T(n)\leq cn+1\), không suy ra cn. Thử \(T(n)\leq cn-d\); phép thế cho \(cn-2d+1\), nên chọn d ≥ 1. Với \(T(1)=1\), chọn d = 1 và c ≥ 2.
+2. Vì \(\log_2 1=0\), vế phải tại n = 1 bằng 0 trong khi T(1)=1. Dùng \(T(n)\leq cn\log_2 n+dn\), chọn c ≥ 1 và d ≥ 1.
+3. Nếu phần dư của F là \(R(n)\), cần \(R(n)+\sum_i H(n_i)\leq H(n)\) để cận trên khép kín.
+4. Sau thế, hai phần cn/2 cộng lại đúng cn với mọi c; số hạng +1 vẫn còn. Tăng c không tạo khoảng trống.
+5. Chọn ngưỡng n₀ đủ lớn để bước quy nạp đúng, rồi kiểm tra trực tiếp hữu hạn trường hợp cơ sở từ miền nhỏ đến n₀.
+6. Vì \(n^2\) lớn hơn \(n\log n\) về tiệm cận. Chứng minh \(T(n)=O(n^2)\) không chứng minh được cận chặt hơn \(O(n\log n)\).
+7. Có a lời gọi con thì hạng tử d xuất hiện a lần, tổng là ad. Hệ số này quyết định hiệu chỉnh có được khuếch đại, triệt tiêu hay đủ hấp thụ chi phí tại nút cha.
 
 ## Kết luận
 
-Số hạng hiệu chỉnh giúp phép thế khép kín khi giả thuyết ban đầu có đúng bậc tăng trưởng nhưng thiếu khoảng dư để hấp thụ phần chi phí còn lại. Với truy hồi \(T(n)=2T(n/2)+1\), giả thuyết \(cn\) tạo ra phần dư \(+1\); thay bằng \(cn-d\) cho phép chọn \(d\ge1\) và hoàn tất quy nạp. Nếu phần dư có bậc lớn như \(n\), hiệu chỉnh hằng số không đủ và cần thay đổi dự đoán, chẳng hạn từ \(n\) sang \(n\log n\). Một chứng minh hoàn chỉnh phải kiểm tra đồng thời phần dư, các hằng số, trường hợp cơ sở và miền kích thước đầu vào.
+Phép thế không khép kín thường cho thấy giả thuyết quy nạp còn thiếu một hạng tử để xử lý phần dư hoặc điều kiện cơ sở. Ta có thể tăng cường giả thuyết bằng một số hạng hiệu chỉnh như \(-d\), \(+dn\) hoặc một biểu thức khác được chọn từ bất đẳng thức sau khi thế.
+
+Hãy xác định phần dư, chọn dạng hiệu chỉnh phù hợp với số nhánh và kích thước bài toán con, giải điều kiện cho các hằng số rồi kiểm tra điều kiện cơ sở. Hạng tử bổ sung phải giúp chứng minh khép kín mà vẫn giữ nguyên bậc tiệm cận cần tìm. Cách làm này biến một dự đoán đúng nhưng khó chứng minh thành một lập luận quy nạp rõ ràng và kiểm tra được.

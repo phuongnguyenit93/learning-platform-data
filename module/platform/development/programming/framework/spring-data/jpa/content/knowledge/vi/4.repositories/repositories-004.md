@@ -43,7 +43,7 @@ void deleteById(ID id);
 <S extends T> S save(S entity);
 ~~~
 
-Với ProductRepository extends JpaRepository<Product, Long>, các phương thức tương ứng có thể được gọi như sau:
+Với `ProductRepository extends JpaRepository<Product, Long>`, các phương thức tương ứng có thể được gọi như sau:
 
 ~~~java
 Optional<Product> product = productRepository.findById(10L);
@@ -335,7 +335,7 @@ Optional<OrderLine> line =
 orderLineRepository.deleteById(key);
 ~~~
 
-Ở đây, T = OrderLine và ID = OrderLineKey. Không khai báo JpaRepository<OrderLine, Long> vì khóa chính của Entity là cả cặp orderId và lineNumber.
+Ở đây, `T = OrderLine` và `ID = OrderLineKey`. Không khai báo `JpaRepository<OrderLine, Long>` vì khóa chính của Entity là cả cặp `orderId` và `lineNumber`.
 
 Lớp khóa chính cần triển khai equals() và hashCode() dựa trên toàn bộ thành phần khóa. Điều này rất quan trọng để so sánh khóa và quản lý Entity nhất quán. Theo mô hình khóa chính ghép truyền thống của JPA, lớp khóa cần có constructor không tham số phù hợp và triển khai Serializable.
 
@@ -466,7 +466,7 @@ Page<Product> findByNameContaining(
 );
 ~~~
 
-Kết quả là một Page<Product> vì Repository quản lý Entity Product.
+Kết quả là một `Page<Product>` vì Repository quản lý Entity `Product`.
 
 ## 7. Có thể tạo Repository cơ sở dùng generic không?
 
@@ -496,7 +496,7 @@ public interface CategoryRepository
 
 @NoRepositoryBean báo cho Spring Data rằng interface cơ sở này là cấu trúc dùng để kế thừa, không phải Repository cụ thể cần tạo bean trực tiếp. Mỗi Repository con phải xác định kiểu Entity và ID thực tế.
 
-Không nên dùng raw type như JpaRepository hoặc khai báo kiểu quá rộng như JpaRepository<Object, Object> để né lỗi generic. Cách đó làm mất kiểm tra kiểu và khiến cấu hình Repository khó hiểu, dễ phát sinh lỗi khi chạy.
+Không nên dùng raw type như `JpaRepository` hoặc khai báo kiểu quá rộng như `JpaRepository<Object, Object>` để né lỗi generic. Cách đó làm mất kiểm tra kiểu và khiến cấu hình Repository khó hiểu, dễ phát sinh lỗi khi chạy.
 
 ## 8. Những lỗi khai báo thường gặp
 
@@ -533,11 +533,11 @@ ID type phải theo kiểu Java của thuộc tính @Id. Nếu không khớp, l�
 
 ### Dùng kiểu cột database thay cho kiểu Java
 
-Không viết JpaRepository<Product, "BIGINT">. Generic cần một kiểu Java như Long, không nhận tên kiểu SQL dưới dạng chuỗi.
+Không viết `JpaRepository<Product, "BIGINT">`. Generic cần một kiểu Java như `Long`, không nhận tên kiểu SQL dưới dạng chuỗi.
 
 ### Dùng kiểu primitive trong generic
 
-Không thể viết JpaRepository<Product, long> vì generic Java không nhận primitive. Dùng Long.
+Không thể viết `JpaRepository<Product, long>` vì generic Java không nhận primitive. Dùng `Long`.
 
 ### Dùng nhầm DTO làm Entity type
 
@@ -562,7 +562,7 @@ Khi tạo Repository cho một Entity mới, có thể thực hiện lần lư�
 1. Xác định lớp Entity được đánh dấu @Entity.
 2. Tìm thuộc tính có @Id hoặc cấu trúc @EmbeddedId / @IdClass.
 3. Đọc kiểu Java của khóa chính: Long, Integer, String, UUID hoặc lớp khóa ghép.
-4. Khai báo JpaRepository<EntityType, IdType> bằng đúng hai kiểu đó.
+4. Khai báo `JpaRepository<EntityType, IdType>` bằng đúng hai kiểu đó.
 5. Kiểm tra các lời gọi findById, save, deleteById và truy vấn theo thuộc tính có kiểu đối số/kết quả đúng.
 6. Khởi động ứng dụng và xác nhận Spring Data nhận diện Repository, Entity và khóa chính.
 
@@ -585,4 +585,4 @@ Một số khả năng đặc thù, chẳng hạn chiến lược tự sinh UUID
 
 ## 11. Kết luận
 
-Trong khai báo JpaRepository<T, ID>, T là lớp Entity được JPA quản lý và ID là kiểu Java của khóa chính. Với khóa đơn, ID generic phải khớp với kiểu thuộc tính @Id; với khóa ghép, ID generic là lớp khóa được dùng trong @EmbeddedId hoặc @IdClass. Khi hai kiểu được khai báo chính xác, Spring Data có thể cung cấp các phương thức CRUD với kiểm tra kiểu rõ ràng, giúp mã Repository an toàn và dễ bảo trì hơn.
+Trong khai báo `JpaRepository<T, ID>`, `T` là lớp Entity được JPA quản lý và `ID` là kiểu Java của khóa chính. Với khóa đơn, ID generic phải khớp với kiểu thuộc tính `@Id`; với khóa ghép, ID generic là lớp khóa được dùng trong `@EmbeddedId` hoặc `@IdClass`. Khi hai kiểu được khai báo chính xác, Spring Data có thể cung cấp các phương thức CRUD với kiểm tra kiểu rõ ràng, giúp mã Repository an toàn và dễ bảo trì hơn.

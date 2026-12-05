@@ -1,721 +1,364 @@
 # Phủ định, hội, tuyển và tuyển loại trừ
 
-Một điều kiện đơn như “tài khoản đang hoạt động” thường chưa đủ để quyết định hành vi của chương trình. Ta cần ghép nhiều điều kiện: tài khoản hoạt động **và** đã đăng nhập; người dùng là quản trị viên **hoặc** là chủ sở hữu; cấu hình chọn **đúng một** trong hai chế độ.
+Trong **Computer Science Mathematical Foundations**, logic mệnh đề cung cấp ngôn ngữ để diễn đạt điều kiện, kiểm tra giả định và lập luận về tính đúng đắn của thuật toán. Một mệnh đề có thể được kết hợp với mệnh đề khác bằng các phép phủ định, hội, tuyển và tuyển loại trừ. Hiểu chính xác ý nghĩa của từng phép giúp ta đọc công thức logic, thiết kế biểu thức điều kiện trong chương trình và tránh nhầm lẫn giữa “ít nhất một” với “đúng một”.
 
-Logic mệnh đề cung cấp các phép nối để diễn đạt những yêu cầu đó chính xác. Bài học này tập trung vào bốn phép: phủ định, hội, tuyển và tuyển loại trừ. Chúng là nền tảng để đọc biểu thức Boolean, thiết kế điều kiện, xây dựng bảng chân trị và lập luận về tính đúng đắn.
+Bài học này sử dụng logic mệnh đề cổ điển hai giá trị: mỗi mệnh đề có đúng một trong hai giá trị chân lý là **đúng** (True, ký hiệu \(T\)) hoặc **sai** (False, ký hiệu \(F\)). Các phép kết nối được xác định bằng bảng chân trị, vì vậy giá trị của một mệnh đề phức hợp chỉ phụ thuộc vào giá trị của các mệnh đề thành phần.
 
-Trong bài, dùng logic cổ điển hai giá trị: mỗi mệnh đề đang xét nhận đúng một giá trị **đúng** hoặc **sai**. Một câu chưa có ngữ cảnh xác định, một phép tính lỗi hoặc một dữ liệu chưa biết cần được làm rõ trước khi coi nó là mệnh đề hai giá trị.
+## 1. Mệnh đề và giá trị chân lý
 
-## 1. Mệnh đề thành phần và phép nối
+**Mệnh đề** là một câu khẳng định có thể xác định là đúng hoặc sai. Ví dụ:
 
-Gọi:
+- “Số 8 là số chẵn” là mệnh đề đúng.
+- “Số 9 là số chẵn” là mệnh đề sai.
+- “Hệ thống đã xác thực người dùng” có thể được xem là một mệnh đề khi trạng thái xác thực đã được xác định.
 
-- `P`: người dùng đã đăng nhập.
-- `Q`: tài khoản đang hoạt động.
+Câu hỏi, mệnh lệnh hoặc biểu thức chưa xác định biến thường chưa phải là mệnh đề. Chẳng hạn, “Hãy nhập mật khẩu” là mệnh lệnh; còn “\(x>5\)” phụ thuộc vào giá trị của \(x\). Khi đã cố định miền và giá trị của \(x\), biểu thức này trở thành một mệnh đề có giá trị chân lý xác định.
 
-Các mệnh đề ghép gồm:
+Ta dùng các chữ cái \(p\), \(q\), \(r\) để đại diện cho các mệnh đề đơn. Một **mệnh đề phức hợp** được tạo bằng cách áp dụng phép kết nối logic lên một hoặc nhiều mệnh đề. Ví dụ, nếu:
 
-\[
-\neg P,\qquad
-P\land Q,\qquad
-P\lor Q,\qquad
-P\oplus Q.
-\]
+- \(p\): Người dùng đã đăng nhập.
+- \(q\): Người dùng có quyền quản trị.
 
-| Phép | Ký hiệu dùng trong bài | Cách đọc |
-|---|---|---|
-| Phủ định | `¬P` | Không phải `P` |
-| Hội | `P ∧ Q` | `P` và `Q` |
-| Tuyển | `P ∨ Q` | `P` hoặc `Q`, cho phép cả hai |
-| Tuyển loại trừ | `P ⊕ Q` | Đúng một trong `P`, `Q` |
+thì \(p\land q\) diễn đạt rằng người dùng vừa đăng nhập vừa có quyền quản trị.
 
-Phủ định tác động lên một mệnh đề. Ba phép còn lại trong bảng ghép hai mệnh đề.
+## 2. Phủ định (negation)
 
-Một khi đã biết giá trị đúng sai của các mệnh đề thành phần, các phép nối xác định giá trị của mệnh đề ghép. Bản thân bảng chân trị không cần biết vì sao người dùng đã đăng nhập hay tài khoản bị khóa; đó là nội dung của các mệnh đề thành phần.
+**Phủ định** đảo giá trị chân lý của một mệnh đề. Phủ định của \(p\) được ký hiệu là \(\neg p\) và đọc là “không phải \(p\)” hoặc “\(p\) không đúng”.
 
-## 2. Phủ định: đảo giá trị đúng sai
-
-Phủ định của `P`, viết `¬P`, đúng khi `P` sai và sai khi `P` đúng.
-
-| `P` | `¬P` |
+| \(p\) | \(\neg p\) |
 |---|---|
-| Đúng | Sai |
-| Sai | Đúng |
+| \(T\) | \(F\) |
+| \(F\) | \(T\) |
 
-Ví dụ:
+Ví dụ, nếu \(p\) là “tệp tồn tại”, thì \(\neg p\) là “tệp không tồn tại”. Nếu \(p\) đúng, phủ định của nó sai; nếu \(p\) sai, phủ định của nó đúng.
 
-- `P`: tác vụ đã hoàn tất.
-- `¬P`: tác vụ chưa hoàn tất.
-
-Trong mô hình hai giá trị, phủ định hai lần trở về mệnh đề ban đầu:
+Phủ định kép đưa ta trở lại mệnh đề ban đầu:
 
 \[
-\neg\neg P\equiv P.
+\neg(\neg p)\equiv p.
 \]
 
-Ký hiệu `≡` ở bài này dùng để nói hai công thức có cùng giá trị đúng sai với mọi cách gán cho các biến mệnh đề liên quan.
+Ký hiệu \(\equiv\) biểu thị tương đương logic: hai biểu thức có cùng giá trị chân lý trong mọi cách gán giá trị cho các biến mệnh đề. Vì vậy, \(\neg\neg p\) có thể thay bằng \(p\) trong một phép biến đổi logic hợp lệ.
 
-### 2.1. Phủ định không phải thay bằng một ý đối lập bất kỳ
+Trong lập trình, phép phủ định thường được viết bằng `not` (Python), `!` (Java, JavaScript, C và nhiều ngôn ngữ khác). Ví dụ:
 
-Nếu `P` là “nhiệt độ lớn hơn `30°C`”, với nhiệt độ được mô hình hóa bằng một số thực xác định, phủ định là:
+```python
+file_exists = True
+file_missing = not file_exists
+print(file_missing)  # False
+```
 
-> Nhiệt độ không lớn hơn `30°C`.
+Phủ định một điều kiện phức hợp cần chú ý đến phạm vi của dấu phủ định. Hai biểu thức \(\neg(p\land q)\) và \((\neg p)\land q\) không tương đương: biểu thức thứ nhất nói rằng không đồng thời có cả \(p\) và \(q\), còn biểu thức thứ hai yêu cầu \(p\) sai và \(q\) đúng.
 
-Tức là nhiệt độ nhỏ hơn **hoặc bằng** `30°C`. Chỉ viết “nhỏ hơn `30°C`” sẽ bỏ mất trường hợp bằng ngưỡng.
+## 3. Hội (conjunction)
 
-Tương tự:
+**Hội** của hai mệnh đề \(p\) và \(q\) được ký hiệu là \(p\land q\), đọc là “\(p\) và \(q\)”. Hội chỉ đúng khi cả hai mệnh đề thành phần đều đúng.
 
-- Phủ định của “mọi mục đều hợp lệ” là “có ít nhất một mục không hợp lệ”.
-- Phủ định của “ít nhất một mục hợp lệ” là “không có mục nào hợp lệ”.
-- Phủ định của “hai mã giống nhau” là “hai mã khác nhau”.
-
-Các ví dụ có lượng từ sẽ được học kỹ hơn trong logic vị từ. Ngay ở đây, điều cần giữ là phủ định phải bao phủ chính xác những trường hợp mà phát biểu ban đầu sai.
-
-### 2.2. Phạm vi của dấu phủ định
-
-Hai biểu thức:
-
-\[
-(\neg P)\land Q
-\]
-
-và:
-
-\[
-\neg(P\land Q)
-\]
-
-khác nhau.
-
-Biểu thức đầu yêu cầu `P` sai và `Q` đúng. Biểu thức sau chỉ yêu cầu hai mệnh đề không đồng thời đúng.
-
-Với `P` đúng, `Q` sai:
-
-- `(¬P) ∧ Q` sai.
-- `¬(P ∧ Q)` đúng.
-
-Dấu ngoặc xác định phần biểu thức mà phủ định tác động lên. Khi đọc hoặc viết điều kiện dài, cần làm rõ phạm vi này trước khi tính.
-
-## 3. Hội: tất cả các điều kiện đều phải đúng
-
-Hội `P ∧ Q` đúng khi và chỉ khi cả `P` và `Q` đều đúng.
-
-| `P` | `Q` | `P ∧ Q` |
+| \(p\) | \(q\) | \(p\land q\) |
 |---|---|---|
-| Đúng | Đúng | Đúng |
-| Đúng | Sai | Sai |
-| Sai | Đúng | Sai |
-| Sai | Sai | Sai |
+| \(T\) | \(T\) | \(T\) |
+| \(T\) | \(F\) | \(F\) |
+| \(F\) | \(T\) | \(F\) |
+| \(F\) | \(F\) | \(F\) |
 
-Nếu một vế sai thì cả hội sai.
+Ví dụ, hệ thống chỉ cho phép truy cập trang quản trị khi người dùng đã đăng nhập và có quyền quản trị. Với \(p\) là “đã đăng nhập” và \(q\) là “có quyền quản trị”, điều kiện là \(p\land q\). Chỉ trường hợp cả hai điều kiện đúng mới cho kết quả đúng.
 
-Ví dụ, gọi:
+Trong Python, phép hội được viết là `and`:
 
-- `L`: đã đăng nhập.
-- `A`: tài khoản hoạt động.
+```python
+logged_in = True
+is_admin = False
 
-Điều kiện:
+can_open_admin_page = logged_in and is_admin
+print(can_open_admin_page)  # False
+```
 
-\[
-L\land A
-\]
+Hội có các tính chất quan trọng:
 
-chỉ cho kết quả đúng khi người dùng đáp ứng cả hai yêu cầu.
+- **Giao hoán:** \(p\land q\equiv q\land p\). Đổi thứ tự hai mệnh đề không đổi giá trị chân lý.
+- **Kết hợp:** \((p\land q)\land r\equiv p\land(q\land r)\). Cách đặt ngoặc không làm đổi kết quả khi chỉ có phép hội.
+- **Lũy đẳng:** \(p\land p\equiv p\).
+- **Phần tử đơn vị:** \(p\land T\equiv p\).
+- **Phần tử triệt tiêu:** \(p\land F\equiv F\).
 
-### 3.1. Hội của nhiều mệnh đề
+Các tính chất này hữu ích khi rút gọn điều kiện. Ví dụ, \(loggedIn\land True\) có thể rút gọn thành \(loggedIn\).
 
-Biểu thức:
+## 4. Tuyển bao hàm (inclusive disjunction)
 
-\[
-P\land Q\land R
-\]
+**Tuyển** được ký hiệu là \(p\lor q\) và đọc là “\(p\) hoặc \(q\)”. Trong logic mệnh đề, phép tuyển thông thường là **tuyển bao hàm**: biểu thức đúng nếu ít nhất một trong hai mệnh đề đúng, kể cả khi cả hai cùng đúng.
 
-đúng khi cả ba mệnh đề đều đúng. Nó có thể được hiểu là:
-
-\[
-(P\land Q)\land R
-\]
-
-hoặc:
-
-\[
-P\land(Q\land R),
-\]
-
-vì phép hội có tính kết hợp về giá trị chân trị.
-
-Khi một quy tắc yêu cầu tất cả các bước kiểm tra đều đạt, phép hội là cấu trúc tự nhiên.
-
-### 3.2. “Và” trong logic không khẳng định thứ tự thời gian
-
-`P ∧ Q` và `Q ∧ P` có cùng giá trị đúng sai.
-
-Nếu câu nghiệp vụ nói “lưu dữ liệu và sau đó gửi thông báo”, từ “sau đó” chứa yêu cầu về thứ tự mà phép hội đơn thuần chưa diễn đạt. Cần mô hình hóa thêm trình tự thực hiện.
-
-Logic mệnh đề ở đây chỉ ghép các điều kiện đúng sai, không tự mô tả thời điểm hoặc nguyên nhân của các sự kiện.
-
-## 4. Tuyển: ít nhất một điều kiện đúng
-
-Tuyển `P ∨ Q` đúng khi ít nhất một vế đúng. Nếu cả hai đúng, tuyển vẫn đúng.
-
-| `P` | `Q` | `P ∨ Q` |
+| \(p\) | \(q\) | \(p\lor q\) |
 |---|---|---|
-| Đúng | Đúng | Đúng |
-| Đúng | Sai | Đúng |
-| Sai | Đúng | Đúng |
-| Sai | Sai | Sai |
+| \(T\) | \(T\) | \(T\) |
+| \(T\) | \(F\) | \(T\) |
+| \(F\) | \(T\) | \(T\) |
+| \(F\) | \(F\) | \(F\) |
 
-Đây là **hoặc bao hàm**, cũng gọi là tuyển không loại trừ.
+Ví dụ, một ứng dụng gửi thông báo nếu người dùng bật thông báo email hoặc bật thông báo SMS. Nếu người dùng bật cả hai kênh, điều kiện vẫn đúng và ứng dụng có thể gửi qua cả hai kênh. Đây là tuyển bao hàm.
 
-Ví dụ:
+Trong Python, phép tuyển được viết là `or`:
 
-- `R`: người dùng là quản trị viên.
-- `O`: người dùng là chủ sở hữu tài liệu.
+```python
+email_enabled = True
+sms_enabled = True
 
-Điều kiện “người dùng là quản trị viên hoặc là chủ sở hữu” thường được mô hình hóa:
+should_send_notification = email_enabled or sms_enabled
+print(should_send_notification)  # True
+```
 
-\[
-R\lor O.
-\]
+Một số tính chất của tuyển:
 
-Một người vừa là quản trị viên vừa là chủ sở hữu vẫn thỏa điều kiện. Nếu muốn cấm trường hợp cả hai, cần viết một quy tắc khác.
+- **Giao hoán:** \(p\lor q\equiv q\lor p\).
+- **Kết hợp:** \((p\lor q)\lor r\equiv p\lor(q\lor r)\).
+- **Lũy đẳng:** \(p\lor p\equiv p\).
+- **Phần tử đơn vị:** \(p\lor F\equiv p\).
+- **Phần tử triệt tiêu:** \(p\lor T\equiv T\).
 
-### 4.1. “Hoặc” trong lời nói có thể mơ hồ
+Phép tuyển thường xuất hiện khi mô tả điều kiện chấp nhận nhiều trường hợp. Ví dụ, một yêu cầu được xử lý nếu thuộc nhóm ưu tiên hoặc có thời hạn đã đến. Cả hai điều kiện cùng đúng vẫn thỏa mãn biểu thức tuyển.
 
-Câu “chọn trà hoặc cà phê” có thể được hiểu là chọn một món, tùy ngữ cảnh. Câu “được hỗ trợ qua email hoặc điện thoại” có thể cho phép cả hai kênh.
+## 5. Tuyển loại trừ (exclusive disjunction)
 
-Khi chuyển sang công thức, không dựa vào cảm giác từ “hoặc”. Hãy hỏi rõ:
+**Tuyển loại trừ**, còn gọi là XOR (exclusive OR), được ký hiệu là \(p\oplus q\). Nó đúng khi **chính xác một** trong hai mệnh đề đúng. Nếu cả hai cùng đúng hoặc cùng sai, kết quả là sai.
 
-- Ít nhất một được chọn?
-- Đúng một được chọn?
-- Có được chọn cả hai không?
-- Có được không chọn mục nào không?
-
-Bảng chân trị biến những cách hiểu này thành các quy tắc khác nhau.
-
-### 4.2. Tuyển của nhiều mệnh đề
-
-\[
-P\lor Q\lor R
-\]
-
-đúng nếu có ít nhất một trong ba mệnh đề đúng. Nó chỉ sai khi cả ba đều sai.
-
-Không cần có đúng một vế đúng. Hai hoặc ba vế cùng đúng đều làm tuyển đúng.
-
-## 5. Tuyển loại trừ: đúng một trong hai điều kiện
-
-Tuyển loại trừ, hay XOR, ký hiệu `P ⊕ Q`, đúng khi hai vế có giá trị khác nhau.
-
-| `P` | `Q` | `P ⊕ Q` |
+| \(p\) | \(q\) | \(p\oplus q\) |
 |---|---|---|
-| Đúng | Đúng | Sai |
-| Đúng | Sai | Đúng |
-| Sai | Đúng | Đúng |
-| Sai | Sai | Sai |
+| \(T\) | \(T\) | \(F\) |
+| \(T\) | \(F\) | \(T\) |
+| \(F\) | \(T\) | \(T\) |
+| \(F\) | \(F\) | \(F\) |
 
-Nó có hai yêu cầu:
+Ví dụ, biểu mẫu yêu cầu người dùng chọn đúng một trong hai phương thức nhận kết quả: gửi qua email hoặc gửi qua SMS. Nếu chọn cả hai hoặc không chọn phương thức nào, điều kiện “chọn đúng một” không được thỏa mãn. Với \(p\) là “chọn email” và \(q\) là “chọn SMS”, điều kiện này được biểu diễn bằng \(p\oplus q\).
 
-1. Ít nhất một vế đúng.
-2. Không có chuyện cả hai cùng đúng.
-
-Do đó:
+Ta có thể định nghĩa XOR bằng các phép đã học:
 
 \[
-P\oplus Q
-\equiv
-(P\lor Q)\land\neg(P\land Q).
+p\oplus q\equiv (p\lor q)\land\neg(p\land q).
 \]
 
-Một dạng khác là:
+Vế \(p\lor q\) yêu cầu ít nhất một mệnh đề đúng; vế \(\neg(p\land q)\) loại bỏ trường hợp cả hai cùng đúng. Kết hợp hai điều kiện cho ta đúng trường hợp một mệnh đề đúng và mệnh đề còn lại sai.
+
+Một dạng tương đương khác là:
 
 \[
-P\oplus Q
-\equiv
-(P\land\neg Q)\lor(\neg P\land Q).
+p\oplus q\equiv (p\land\neg q)\lor(\neg p\land q).
 \]
 
-### 5.1. Ví dụ chọn chế độ cấu hình
+Biểu thức này liệt kê trực tiếp hai trường hợp được chấp nhận: \(p\) đúng và \(q\) sai, hoặc \(p\) sai và \(q\) đúng.
 
-Giả sử một tác vụ phải chọn đúng một trong hai chế độ:
+Trong Python, có thể kiểm tra hai giá trị Boolean khác nhau bằng `!=`:
 
-- `F`: đọc đầu vào từ tệp.
-- `S`: đọc đầu vào từ luồng.
+```python
+choose_email = True
+choose_sms = False
 
-Điều kiện hợp lệ của lựa chọn chế độ là:
+choose_exactly_one = choose_email != choose_sms
+print(choose_exactly_one)  # True
+```
+
+Python cũng cho phép dùng toán tử `^` với hai giá trị Boolean để biểu diễn XOR, nhưng ý nghĩa của `^` khác nhau giữa các ngôn ngữ và thường liên quan đến phép XOR trên bit. Khi viết mã, cần kiểm tra quy tắc của ngôn ngữ đang sử dụng và ưu tiên biểu thức rõ nghĩa.
+
+XOR có tính giao hoán và kết hợp:
 
 \[
-F\oplus S.
+p\oplus q\equiv q\oplus p,
 \]
-
-| Tệp được chọn | Luồng được chọn | Lựa chọn hợp lệ? |
-|---|---|---|
-| Có | Có | Không |
-| Có | Không | Có |
-| Không | Có | Có |
-| Không | Không | Không |
-
-Điều kiện này chỉ xác định việc chọn chế độ. Nó chưa kiểm tra tệp có tồn tại hay luồng có đọc được hay không. Các điều kiện đó cần được mô hình hóa riêng.
-
-### 5.2. “Không đồng thời” yếu hơn “đúng một”
-
-Nếu chỉ dùng:
 
 \[
-\neg(P\land Q),
+(p\oplus q)\oplus r\equiv p\oplus(q\oplus r).
 \]
 
-ta đang yêu cầu **nhiều nhất một** vế đúng. Trường hợp cả hai sai vẫn được chấp nhận.
+Ngoài ra, \(p\oplus F\equiv p\), \(p\oplus T\equiv\neg p\) và \(p\oplus p\equiv F\). Với nhiều mệnh đề, phép XOR lặp cho kết quả đúng khi số mệnh đề đúng là số lẻ; điều này khác với cách hiểu “chính xác một” nếu có từ ba mệnh đề trở lên.
 
-Nếu dùng:
+## 6. So sánh bốn phép kết nối bằng một bảng chân trị
 
-\[
-P\lor Q,
-\]
+Bảng dưới đây đặt phủ định, hội, tuyển bao hàm và tuyển loại trừ cạnh nhau để dễ đối chiếu:
 
-ta đang yêu cầu **ít nhất một** vế đúng. Trường hợp cả hai đúng vẫn được chấp nhận.
-
-Nếu dùng:
-
-\[
-P\oplus Q,
-\]
-
-ta yêu cầu **đúng một** vế đúng.
-
-| Mục tiêu | Công thức với hai lựa chọn |
-|---|---|
-| Ít nhất một | `P ∨ Q` |
-| Nhiều nhất một | `¬(P ∧ Q)` |
-| Đúng một | `P ⊕ Q` |
-
-Các điều kiện này khác nhau ở những trường hợp biên quan trọng: không chọn gì và chọn cả hai.
-
-## 6. Bảng đối chiếu hội, tuyển và tuyển loại trừ
-
-| `P` | `Q` | `P ∧ Q` | `P ∨ Q` | `P ⊕ Q` |
-|---|---|---|---|---|
-| Đúng | Đúng | Đúng | Đúng | Sai |
-| Đúng | Sai | Sai | Đúng | Đúng |
-| Sai | Đúng | Sai | Đúng | Đúng |
-| Sai | Sai | Sai | Sai | Sai |
-
-Một cách nhớ theo số vế đúng:
-
-- Hội cần **hai** vế đúng.
-- Tuyển cần **ít nhất một** vế đúng.
-- Tuyển loại trừ cần **đúng một** vế đúng.
-
-OR và XOR chỉ khác nhau ở hàng cả hai vế đúng. Nếu bộ ví dụ không có hàng này, bạn có thể dùng nhầm hai phép mà chưa nhận ra.
-
-## 7. Ghép các phép nối và dùng dấu ngoặc
-
-Với nhiều phép nối, cần xác định cấu trúc trước khi tính.
-
-Xét:
-
-\[
-(P\lor Q)\land\neg R.
-\]
-
-Cách tính:
-
-1. Tính `P ∨ Q`.
-2. Tính `¬R`.
-3. Lấy hội của hai kết quả.
-
-Biểu thức đúng khi có ít nhất một trong `P,Q` đúng và `R` sai.
-
-### 7.1. Một cặp dấu ngoặc có thể đổi ý nghĩa
-
-So sánh:
-
-\[
-P\lor(Q\land R)
-\]
-
-với:
-
-\[
-(P\lor Q)\land R.
-\]
-
-Chọn `P` đúng, `Q` sai, `R` sai:
-
-- Công thức thứ nhất đúng vì `P` đúng.
-- Công thức thứ hai sai vì yêu cầu thêm `R`.
-
-Một trường hợp phản ví dụ đủ cho thấy hai công thức không tương đương.
-
-### 7.2. Quy ước ưu tiên không thay thế sự rõ ràng
-
-Trong nhiều cách viết, phủ định được ưu tiên trước hội, rồi đến tuyển. Tuy nhiên, quy ước với các ký hiệu khác hoặc trong các ngôn ngữ lập trình có thể cần tra riêng.
-
-Trong tài liệu học và đặc tả, nên dùng dấu ngoặc khi trộn nhiều phép, đặc biệt với XOR. Việc nhìn rõ cấu trúc thường hữu ích hơn tiết kiệm một cặp ngoặc.
-
-### 7.3. Bảng chân trị cho công thức ghép
-
-Với:
-
-\[
-H=(P\lor Q)\land\neg R,
-\]
-
-ta có:
-
-| `P` | `Q` | `R` | `P ∨ Q` | `¬R` | `H` |
+| \(p\) | \(q\) | \(\neg p\) | \(p\land q\) | \(p\lor q\) | \(p\oplus q\) |
 |---|---|---|---|---|---|
-| Đúng | Đúng | Đúng | Đúng | Sai | Sai |
-| Đúng | Đúng | Sai | Đúng | Đúng | Đúng |
-| Đúng | Sai | Đúng | Đúng | Sai | Sai |
-| Đúng | Sai | Sai | Đúng | Đúng | Đúng |
-| Sai | Đúng | Đúng | Đúng | Sai | Sai |
-| Sai | Đúng | Sai | Đúng | Đúng | Đúng |
-| Sai | Sai | Đúng | Sai | Sai | Sai |
-| Sai | Sai | Sai | Sai | Đúng | Sai |
+| \(T\) | \(T\) | \(F\) | \(T\) | \(T\) | \(F\) |
+| \(T\) | \(F\) | \(F\) | \(F\) | \(T\) | \(T\) |
+| \(F\) | \(T\) | \(T\) | \(F\) | \(T\) | \(T\) |
+| \(F\) | \(F\) | \(T\) | \(F\) | \(F\) | \(F\) |
 
-Với ba biến mệnh đề không bị ràng buộc, có `2³=8` cách gán. Việc tạo các cột trung gian giúp tránh nhầm phép tính và kiểm tra đầy đủ từng trường hợp.
+Điểm phân biệt quan trọng nhất nằm ở dòng đầu tiên và dòng cuối cùng:
 
-## 8. Phủ định mệnh đề ghép bằng De Morgan
+- Khi cả \(p\) và \(q\) đều đúng, cả hội và tuyển bao hàm đều đúng, nhưng XOR sai.
+- Khi cả hai đều sai, hội, tuyển bao hàm và XOR đều sai; phủ định \(p\) lại đúng.
 
-Hai quy tắc quan trọng:
+## 7. Thứ tự ưu tiên và cách đọc biểu thức
 
-\[
-\neg(P\land Q)
-\equiv
-\neg P\lor\neg Q,
-\]
-
-và:
+Khi một biểu thức có nhiều phép kết nối, cần biết phạm vi của từng phép. Quy ước thường dùng trong logic mệnh đề là phủ định có ưu tiên cao hơn hội, và hội có ưu tiên cao hơn tuyển:
 
 \[
-\neg(P\lor Q)
-\equiv
-\neg P\land\neg Q.
+\neg p\land q\lor r
 \]
 
-Khi đưa phủ định vào trong, phải đổi hội thành tuyển hoặc tuyển thành hội.
-
-### 8.1. Phủ định “cả hai đều đạt”
-
-Gọi:
-
-- `P`: kiểm tra định dạng đạt.
-- `Q`: kiểm tra nội dung đạt.
-
-“Không phải cả hai kiểm tra đều đạt” có nghĩa là:
+được hiểu là:
 
 \[
-\neg(P\land Q).
+((\neg p)\land q)\lor r.
 \]
 
-Tương đương:
+Tuy nhiên, khi biểu thức dài hoặc trộn nhiều phép, nên dùng ngoặc để diễn đạt ý định một cách tường minh. Đặc biệt, không nên tự đoán thứ tự ưu tiên của \(\oplus\) trong một tài liệu hay ngôn ngữ lập trình nếu quy ước chưa được nêu. Hãy viết ngoặc, chẳng hạn \((p\oplus q)\land r\).
+
+Ví dụ, xét:
 
 \[
-\neg P\lor\neg Q.
+\neg(p\lor q)\quad\text{và}\quad (\neg p)\lor q.
 \]
 
-Chỉ cần một kiểm tra không đạt là điều kiện phủ định đúng. Không cần cả hai cùng không đạt.
+Hai biểu thức có phạm vi phủ định khác nhau. Biểu thức thứ nhất phủ định toàn bộ mệnh đề tuyển; biểu thức thứ hai chỉ phủ định \(p\) rồi tuyển với \(q\). Không thể bỏ hoặc chuyển ngoặc tùy ý.
 
-### 8.2. Phủ định “ít nhất một đạt”
+## 8. Các luật tương đương logic quan trọng
 
-“Không có kiểm tra nào trong hai kiểm tra đạt” là:
+Các luật tương đương cho phép biến đổi biểu thức mà không làm thay đổi giá trị chân lý. Chúng được dùng để rút gọn điều kiện, chứng minh hai công thức tương đương và biến đổi biểu thức về dạng phù hợp với một thuật toán.
 
-\[
-\neg(P\lor Q)
-\equiv
-\neg P\land\neg Q.
-\]
-
-Lúc này cả hai kiểm tra đều phải không đạt.
-
-### 8.3. Phủ định XOR
-
-XOR đúng khi hai vế khác nhau, nên phủ định XOR đúng khi hai vế giống nhau:
-
-\[
-\neg(P\oplus Q)
-\equiv
-(P\land Q)\lor(\neg P\land\neg Q).
-\]
-
-Điều này chấp nhận cả trường hợp hai vế đúng và trường hợp hai vế sai.
-
-## 9. Một số tính chất để kiểm tra và rút gọn
-
-Gọi `⊤` là mệnh đề luôn đúng và `⊥` là mệnh đề luôn sai.
-
-| Tính chất | Công thức |
+| Luật | Tương đương |
 |---|---|
-| Phủ định kép | `¬¬P ≡ P` |
-| Phần tử trung hòa của hội | `P ∧ ⊤ ≡ P` |
-| Phần tử trung hòa của tuyển | `P ∨ ⊥ ≡ P` |
-| Hội với sai | `P ∧ ⊥ ≡ ⊥` |
-| Tuyển với đúng | `P ∨ ⊤ ≡ ⊤` |
-| Lặp trong hội | `P ∧ P ≡ P` |
-| Lặp trong tuyển | `P ∨ P ≡ P` |
-| Mâu thuẫn | `P ∧ ¬P ≡ ⊥` |
-| Tuyển một mệnh đề với phủ định | `P ∨ ¬P ≡ ⊤` |
-| XOR với sai | `P ⊕ ⊥ ≡ P` |
-| XOR với đúng | `P ⊕ ⊤ ≡ ¬P` |
-| XOR một mệnh đề với chính nó | `P ⊕ P ≡ ⊥` |
+| Phủ định kép | \(\neg\neg p\equiv p\) |
+| Giao hoán của hội | \(p\land q\equiv q\land p\) |
+| Giao hoán của tuyển | \(p\lor q\equiv q\lor p\) |
+| Kết hợp của hội | \((p\land q)\land r\equiv p\land(q\land r)\) |
+| Kết hợp của tuyển | \((p\lor q)\lor r\equiv p\lor(q\lor r)\) |
+| Phân phối của hội đối với tuyển | \(p\land(q\lor r)\equiv(p\land q)\lor(p\land r)\) |
+| Phân phối của tuyển đối với hội | \(p\lor(q\land r)\equiv(p\lor q)\land(p\lor r)\) |
+| De Morgan thứ nhất | \(\neg(p\land q)\equiv\neg p\lor\neg q\) |
+| De Morgan thứ hai | \(\neg(p\lor q)\equiv\neg p\land\neg q\) |
+| Luật bù của hội | \(p\land\neg p\equiv F\) |
+| Luật bù của tuyển | \(p\lor\neg p\equiv T\) |
+| Lũy đẳng của hội | \(p\land p\equiv p\) |
+| Lũy đẳng của tuyển | \(p\lor p\equiv p\) |
 
-Hội, tuyển và XOR đều có tính giao hoán về giá trị chân trị:
+### Luật De Morgan
 
-\[
-P\land Q\equiv Q\land P,
-\]
-
-và tương tự cho `∨`, `⊕`.
-
-Các phép này cũng có tính kết hợp. Tuy nhiên, hội và tuyển có tính lặp như bảng, còn XOR thì không: lặp một điều kiện trong XOR có thể làm thay đổi kết quả hoàn toàn.
-
-## 10. XOR với nhiều hơn hai điều kiện: chẵn lẻ khác đúng một
-
-Với hai mệnh đề, XOR tương đương “đúng một”. Nhưng nếu nối ba mệnh đề:
+Hai luật De Morgan đặc biệt hữu ích khi phủ định một điều kiện có nhiều thành phần:
 
 \[
-(P\oplus Q)\oplus R,
+\neg(p\land q)\equiv (\neg p)\lor(\neg q),
 \]
-
-kết quả đúng khi số mệnh đề đúng là số lẻ: một **hoặc ba**.
-
-Ví dụ:
 
 \[
-(\text{Đúng}\oplus\text{Đúng})\oplus\text{Đúng}
-=
-\text{Sai}\oplus\text{Đúng}
-=
-\text{Đúng}.
+\neg(p\lor q)\equiv (\neg p)\land(\neg q).
 \]
 
-Cả ba mệnh đề đều đúng mà công thức vẫn đúng. Vì vậy, không thể dùng chuỗi XOR ba vế để diễn đạt “chỉ đúng một trong ba”.
+Nói cách khác:
 
-### 10.1. Công thức đúng một trong ba
+- “Không phải cả \(p\) lẫn \(q\) đều đúng” tương đương “\(p\) sai hoặc \(q\) sai”.
+- “Không có \(p\) hoặc \(q\) nào đúng” tương đương “\(p\) sai và \(q\) sai”.
 
-Điều kiện đúng một trong `P,Q,R` là:
+Ví dụ, điều kiện “không phải cả hai điều kiện đã đăng nhập và có quyền đều đúng” là \(\neg(p\land q)\). Theo De Morgan, có thể viết thành \((\neg p)\lor(\neg q)\): người dùng chưa đăng nhập hoặc không có quyền, hoặc cả hai.
+
+### Kiểm tra một luật bằng bảng chân trị
+
+Để xác minh \(\neg(p\land q)\equiv\neg p\lor\neg q\), tính hai vế cho tất cả tổ hợp giá trị của \(p\) và \(q\):
+
+| \(p\) | \(q\) | \(p\land q\) | \(\neg(p\land q)\) | \(\neg p\) | \(\neg q\) | \(\neg p\lor\neg q\) |
+|---|---|---|---|---|---|---|
+| \(T\) | \(T\) | \(T\) | \(F\) | \(F\) | \(F\) | \(F\) |
+| \(T\) | \(F\) | \(F\) | \(T\) | \(F\) | \(T\) | \(T\) |
+| \(F\) | \(T\) | \(F\) | \(T\) | \(T\) | \(F\) | \(T\) |
+| \(F\) | \(F\) | \(F\) | \(T\) | \(T\) | \(T\) | \(T\) |
+
+Hai cột kết quả cuối cùng giống nhau ở mọi dòng, nên hai biểu thức tương đương logic. Phương pháp này có thể áp dụng cho mọi công thức hữu hạn: liệt kê tất cả cách gán giá trị chân lý cho các biến, sau đó so sánh cột kết quả.
+
+## 9. Ứng dụng trong điều kiện chương trình
+
+Các phép kết nối logic là nền tảng của biểu thức điều kiện trong chương trình. Xét một chức năng cho phép tải tài liệu khi người dùng đã đăng nhập và tài liệu được công khai hoặc người dùng là chủ sở hữu.
+
+Đặt:
+
+- \(p\): Người dùng đã đăng nhập.
+- \(q\): Tài liệu được công khai.
+- \(r\): Người dùng là chủ sở hữu tài liệu.
+
+Điều kiện cho phép tải là:
 
 \[
-(P\land\neg Q\land\neg R)
-\lor
-(\neg P\land Q\land\neg R)
-\lor
-(\neg P\land\neg Q\land R).
+p\land(q\lor r).
 \]
 
-Một cách khác là yêu cầu ít nhất một đúng và không có cặp nào cùng đúng:
+Ta cần đăng nhập, đồng thời tài liệu phải công khai hoặc người dùng phải là chủ sở hữu. Bảng chân trị dưới đây cho thấy điều kiện chỉ đúng khi \(p\) đúng và ít nhất một trong \(q\), \(r\) đúng:
 
-\[
-(P\lor Q\lor R)
-\land\neg(P\land Q)
-\land\neg(P\land R)
-\land\neg(Q\land R).
-\]
+| \(p\) | \(q\) | \(r\) | \(q\lor r\) | \(p\land(q\lor r)\) |
+|---|---|---|---|---|
+| \(T\) | \(T\) | \(T\) | \(T\) | \(T\) |
+| \(T\) | \(T\) | \(F\) | \(T\) | \(T\) |
+| \(T\) | \(F\) | \(T\) | \(T\) | \(T\) |
+| \(T\) | \(F\) | \(F\) | \(F\) | \(F\) |
+| \(F\) | \(T\) | \(T\) | \(T\) | \(F\) |
+| \(F\) | \(T\) | \(F\) | \(T\) | \(F\) |
+| \(F\) | \(F\) | \(T\) | \(T\) | \(F\) |
+| \(F\) | \(F\) | \(F\) | \(F\) | \(F\) |
 
-Khi có nhiều lựa chọn, việc đếm số lựa chọn đúng rồi so với `1` có thể dễ đọc hơn trong chương trình. Nhưng về logic, phải giữ đúng yêu cầu “đúng một”, thay vì suy rộng ý nghĩa của XOR hai vế.
+Trong Python, điều kiện tương ứng có thể viết:
 
-### 10.2. XOR dùng cho kiểm tra chẵn lẻ
-
-XOR nhiều bit có ích khi muốn biết số bit `1` là chẵn hay lẻ. Đây là một mục tiêu khác với kiểm tra một lựa chọn duy nhất.
-
-Cùng một phép nối có thể phục vụ nhiều bài toán; cần xác định chính xác thuộc tính mà công thức đang tính.
-
-## 11. Liên hệ với biểu thức Boolean trong chương trình
-
-Trong Java, với các toán hạng Boolean:
-
-| Logic | Biểu thức Java thường dùng |
-|---|---|
-| `¬P` | `!p` |
-| `P ∧ Q` | `p && q` |
-| `P ∨ Q` | `p || q` |
-| `P ⊕ Q` | `p ^ q` |
-
-Ví dụ:
-
-```java
-boolean canEdit =
-        isSignedIn
-        && isActive
-        && (isAdmin || isOwner)
-        && !isBlocked;
+```python
+def can_download(is_logged_in, is_public, is_owner):
+    return is_logged_in and (is_public or is_owner)
 ```
 
-Biểu thức thể hiện bốn yêu cầu:
+Nếu muốn diễn đạt “người dùng chưa đăng nhập hoặc không có quyền”, có thể dùng:
 
-- Đã đăng nhập.
-- Tài khoản hoạt động.
-- Là quản trị viên hoặc chủ sở hữu, cho phép cả hai.
-- Không bị chặn.
-
-Nếu thay `isAdmin || isOwner` bằng `isAdmin ^ isOwner`, người vừa là quản trị viên vừa là chủ sở hữu sẽ bị loại. Đây là thay đổi chính sách, không chỉ là thay toán tử.
-
-### 11.1. Giá trị logic khác thứ tự đánh giá
-
-Logic mô tả giá trị đúng sai. Chương trình còn có quy tắc đánh giá biểu thức.
-
-Với `&&` trong Java, nếu vế trái sai thì không cần đánh giá vế phải. Với `||`, nếu vế trái đúng thì không cần đánh giá vế phải. Đó là đánh giá ngắn mạch.
-
-Ví dụ:
-
-```java
-boolean ready = item != null && item.isReady();
+```python
+def access_denied(is_logged_in, has_permission):
+    return (not is_logged_in) or (not has_permission)
 ```
 
-Nếu `item` là `null`, lời gọi `item.isReady()` không được thực hiện. Thứ tự này có ý nghĩa với khả năng đánh giá biểu thức.
+Biểu thức thứ hai là phủ định của \(is\_logged\_in\land has\_permission\) theo luật De Morgan. Khi viết điều kiện lồng nhau, ngoặc giúp người đọc nhận ra chính xác nhóm điều kiện đang được kết hợp.
 
-Toán tử `^` trên Boolean đánh giá cả hai toán hạng; nó không có quy tắc ngắn mạch như `&&` và `||`. Trong ngữ cảnh khác, `^` còn được dùng với các giá trị nguyên để XOR từng bit, nên cần đọc cùng kiểu của toán hạng.
+### Logic hình thức và cách chương trình đánh giá biểu thức
 
-### 11.2. Tương đương chân trị chưa phải tương đương mọi hành vi thực thi
+Bảng chân trị mô tả ý nghĩa logic của biểu thức, còn ngôn ngữ lập trình quy định cách biểu thức được thực thi. Nhiều ngôn ngữ dùng đánh giá ngắn mạch (short-circuit): với phép `and`, nếu vế trái sai thì vế phải có thể không được đánh giá; với phép `or`, nếu vế trái đúng thì vế phải có thể không được đánh giá. Kết quả Boolean vẫn tuân theo bảng chân trị, nhưng việc đánh giá có thể ảnh hưởng đến hiệu ứng phụ như ghi log, thay đổi trạng thái hoặc truy cập dữ liệu.
 
-Nếu các biểu thức chỉ biểu thị các giá trị Boolean đã xác định và không có tác dụng phụ, các luật logic là công cụ trực tiếp để rút gọn.
+Vì vậy, nên giữ biểu thức điều kiện dễ đọc và tránh đặt thao tác có hiệu ứng phụ vào một vế chỉ được đánh giá có điều kiện. Phép XOR trong logic mệnh đề cũng chỉ xác định quan hệ giá trị chân lý; cách một ngôn ngữ thực thi toán tử tương ứng cần được tra theo quy tắc của ngôn ngữ đó.
 
-Nếu các vế có lời gọi làm thay đổi dữ liệu, có thể phát sinh lỗi hoặc phụ thuộc thứ tự, việc đổi chỗ hay loại một vế còn có thể thay đổi hành vi chương trình.
+## 10. Quy trình lập bảng chân trị
 
-Ví dụ, `p && q` và `q && p` có cùng bảng chân trị, nhưng đổi thứ tự hai lời gọi thực tế có thể làm thay đổi việc gọi hàm nào trước hoặc hàm nào được bỏ qua. Cần xem cả ngữ nghĩa thực thi khi áp dụng luật logic vào mã.
+Khi cần xác định giá trị của một biểu thức phức hợp hoặc kiểm tra hai biểu thức có tương đương không, có thể thực hiện theo các bước:
 
-## 12. Ví dụ mô hình hóa từ yêu cầu bằng lời
+1. **Liệt kê biến mệnh đề.** Ghi tất cả mệnh đề đơn xuất hiện trong biểu thức, không bỏ sót biến.
+2. **Tạo các tổ hợp giá trị.** Với \(n\) biến mệnh đề, có \(2^n\) cách gán giá trị chân lý. Mỗi dòng của bảng ứng với một cách gán.
+3. **Tính các biểu thức con.** Bắt đầu từ các phép có phạm vi nhỏ nhất, như phủ định một biến hoặc hội/tuyển nằm trong ngoặc.
+4. **Tính cột kết quả cuối.** Áp dụng đúng bảng chân trị của từng phép kết nối.
+5. **So sánh nếu cần kiểm tra tương đương.** Hai biểu thức tương đương khi cột kết quả giống nhau ở mọi dòng.
 
-Yêu cầu:
+Ví dụ, với hai biến \(p\) và \(q\), có \(2^2=4\) dòng. Với ba biến \(p\), \(q\), \(r\), có \(2^3=8\) dòng. Số dòng tăng theo hàm mũ của số biến; vì vậy bảng chân trị rất hữu ích cho công thức nhỏ, nhưng không phải lúc nào cũng là cách hiệu quả nhất để kiểm tra biểu thức có nhiều biến.
 
-> Cho phép chỉnh sửa khi tài khoản đã đăng nhập, đang hoạt động, không bị chặn và người dùng là quản trị viên hoặc chủ sở hữu tài liệu.
+## 11. Những nhầm lẫn thường gặp
 
-### Bước 1 — Đặt tên cho các mệnh đề
-
-- `L`: đã đăng nhập.
-- `A`: đang hoạt động.
-- `B`: bị chặn.
-- `R`: là quản trị viên.
-- `O`: là chủ sở hữu.
-
-### Bước 2 — Làm rõ “hoặc”
-
-Giả sử người dùng được phép đồng thời là quản trị viên và chủ sở hữu. Khi đó, chọn tuyển `R ∨ O`, không dùng XOR.
-
-### Bước 3 — Viết công thức
-
-\[
-E=L\land A\land\neg B\land(R\lor O).
-\]
-
-### Bước 4 — Kiểm tra các nhóm trường hợp
-
-| Tình huống | Kết quả theo công thức |
+| Nhầm lẫn | Cách hiểu chính xác |
 |---|---|
-| Đã đăng nhập, hoạt động, không bị chặn, chỉ là chủ sở hữu | Cho phép |
-| Đã đăng nhập, hoạt động, không bị chặn, vừa quản trị viên vừa chủ sở hữu | Cho phép |
-| Đã đăng nhập, hoạt động, không bị chặn, không có cả hai tư cách | Từ chối |
-| Chưa đăng nhập dù có tư cách quản trị viên | Từ chối |
-| Bị chặn dù các điều kiện khác đều đạt | Từ chối |
+| Xem \(p\lor q\) là phải có đúng một mệnh đề đúng | Tuyển logic thông thường là tuyển bao hàm; trường hợp cả hai đúng vẫn cho kết quả đúng. |
+| Dùng tuyển khi yêu cầu “chính xác một” | Dùng \(p\oplus q\) hoặc \((p\lor q)\land\neg(p\land q)\). |
+| Nghĩ \(\neg(p\land q)\) giống \((\neg p)\land q\) | De Morgan cho biết \(\neg(p\land q)\equiv(\neg p)\lor(\neg q)\). |
+| Bỏ ngoặc trong biểu thức dài | Ngoặc làm rõ phạm vi phép phủ định và thứ tự kết hợp, giảm nguy cơ hiểu sai. |
+| Cho rằng một vài dòng bảng chân trị đủ chứng minh tương đương | Phải kiểm tra mọi cách gán giá trị của các biến liên quan. |
+| Đồng nhất toán tử trong mã với ký hiệu logic ở mọi ngôn ngữ | Cú pháp và quy tắc đánh giá khác nhau giữa ngôn ngữ; cần kiểm tra tài liệu của ngôn ngữ đang dùng. |
 
-Bảng này minh họa những nhóm quan trọng. Bảng chân trị đầy đủ của năm biến không ràng buộc có `2⁵=32` hàng.
+## 12. Tự kiểm tra
 
-### Bước 5 — Viết điều kiện từ chối
+**Câu 1.** Nếu \(p\) sai, giá trị của \(\neg p\) là gì?
 
-Phủ định điều kiện cho phép:
+**Gợi ý:** Đúng. Phủ định đảo giá trị chân lý, nên phủ định của một mệnh đề sai là đúng.
 
-\[
-\neg E
-\equiv
-\neg L\lor\neg A\lor B\lor\neg(R\lor O).
-\]
+**Câu 2.** Với \(p=T\) và \(q=F\), hãy tính \(p\land q\), \(p\lor q\) và \(p\oplus q\).
 
-Áp dụng De Morgan:
+**Gợi ý:** Hội sai vì không phải cả hai đều đúng; tuyển bao hàm đúng vì có ít nhất một mệnh đề đúng; tuyển loại trừ đúng vì chính xác một mệnh đề đúng.
 
-\[
-\neg E
-\equiv
-\neg L\lor\neg A\lor B\lor(\neg R\land\neg O).
-\]
+**Câu 3.** Một biểu mẫu bắt buộc người dùng chọn email hoặc SMS, và chấp nhận cả trường hợp chọn cả hai. Nên dùng phép hội, tuyển hay tuyển loại trừ?
 
-Diễn giải: từ chối nếu chưa đăng nhập, tài khoản không hoạt động, bị chặn, hoặc người dùng không phải quản trị viên và cũng không phải chủ sở hữu.
+**Gợi ý:** Dùng tuyển bao hàm \(p\lor q\), vì chỉ cần ít nhất một kênh được chọn và trường hợp cả hai được chọn vẫn hợp lệ.
 
-Cần giữ hội trong nhóm cuối. Nếu viết `¬R ∨ ¬O`, người chỉ có một trong hai tư cách sẽ bị từ chối, trái với yêu cầu ban đầu.
+**Câu 4.** Viết lại \(\neg(p\lor q)\) bằng phép phủ định và hội.
 
-## 13. Những nhầm lẫn cần tránh
+**Gợi ý:** Theo luật De Morgan, \(\neg(p\lor q)\equiv(\neg p)\land(\neg q)\). Cả hai mệnh đề thành phần đều phải sai.
 
-| Nhầm lẫn | Cách kiểm tra |
-|---|---|
-| OR nghĩa là chỉ một vế đúng | Xét trường hợp cả hai vế đúng: OR vẫn đúng |
-| XOR nghĩa là ít nhất một | Xét trường hợp cả hai đúng: XOR sai |
-| “Không cả hai” nghĩa là “cả hai đều không” | Xét một vế đúng, một vế sai |
-| Phủ định chỉ đổi dấu của từng vế, giữ nguyên phép nối | Áp dụng De Morgan: phải đổi hội và tuyển |
-| Thêm dấu phủ định vào một phần là phủ định cả công thức | Dùng dấu ngoặc để chỉ rõ phạm vi |
-| XOR nhiều vế là đúng một | Thử ba vế cùng đúng: XOR nối tiếp cho đúng |
-| Bỏ dấu ngoặc không ảnh hưởng | Tìm một cách gán phân biệt hai cách nhóm |
-| Đúng bảng chân trị thì mọi cách viết mã đều có cùng hành vi | Kiểm tra ngắn mạch, tác dụng phụ và điều kiện đánh giá |
-| Các biến mệnh đề luôn độc lập trong nghiệp vụ | Ghi thêm những ràng buộc thực tế nếu có |
+**Câu 5.** Biểu thức \((p\lor q)\land\neg(p\land q)\) tương đương với phép nào?
 
-Khi nghiệp vụ có ràng buộc giữa các biến, một số hàng chân trị có thể không xảy ra trong hệ thống. Vẫn cần phân biệt bảng chân trị của phép nối với tập trạng thái mà mô hình nghiệp vụ cho phép.
+**Gợi ý:** Đây là tuyển loại trừ \(p\oplus q\): ít nhất một mệnh đề đúng và không đồng thời cả hai đúng.
 
-## 14. Bài tập tự kiểm tra
+## 13. Kết nối với các chủ đề tiếp theo
 
-### Bài 1 — Tính trực tiếp
+Phủ định, hội, tuyển và tuyển loại trừ là các phép cơ bản để xây dựng công thức logic phức hợp. Bảng chân trị cung cấp phương pháp kiểm tra trực tiếp ý nghĩa của công thức; luật tương đương, đặc biệt là luật De Morgan, cho phép biến đổi và rút gọn điều kiện. Những kỹ năng này được dùng khi phân tích điều kiện rẽ nhánh, xác định các trường hợp biên, diễn đạt tiền điều kiện/hậu điều kiện và chứng minh một thuật toán chỉ thực hiện thao tác khi các ràng buộc cần thiết được thỏa mãn.
 
-Cho `P` đúng, `Q` sai. Tính:
-
-1. `¬P`.
-2. `P ∧ Q`.
-3. `P ∨ Q`.
-4. `P ⊕ Q`.
-
-**Gợi ý trả lời:** lần lượt là sai, sai, đúng, đúng.
-
-### Bài 2 — Phân biệt OR và XOR
-
-Một thông báo được gửi nếu người dùng chọn email hoặc SMS; hệ thống cho phép chọn cả hai. Dùng tuyển hay tuyển loại trừ?
-
-**Gợi ý trả lời:** dùng tuyển `E ∨ S`. Nếu chỉ kiểm tra “có kênh nào được chọn”, cả hai được chọn vẫn phải hợp lệ. Việc thực hiện gửi từng kênh là bước khác.
-
-### Bài 3 — Nhiều nhất một
-
-Hai chế độ có thể đều tắt, nhưng không được cùng bật. Công thức nào phù hợp?
-
-**Gợi ý trả lời:** `¬(P ∧ Q)`. XOR sẽ loại thêm trường hợp cả hai tắt, nên mạnh hơn yêu cầu.
-
-### Bài 4 — Phủ định đúng phạm vi
-
-Phủ định của `P ∧ Q` có phải `¬P ∧ ¬Q` không?
-
-**Gợi ý trả lời:** không. Phủ định đúng là `¬P ∨ ¬Q`. Với `P` đúng và `Q` sai, công thức gốc sai nên phủ định phải đúng; `¬P ∧ ¬Q` lại sai.
-
-### Bài 5 — Dấu ngoặc
-
-Tìm một cách gán làm `P ∨ (Q ∧ R)` khác `(P ∨ Q) ∧ R`.
-
-**Gợi ý trả lời:** chọn `P` đúng, `Q` sai, `R` sai. Công thức thứ nhất đúng, công thức thứ hai sai.
-
-### Bài 6 — XOR ba vế
-
-Nếu `P,Q,R` đều đúng, `P ⊕ Q ⊕ R` đúng hay sai? Nó có thể dùng để kiểm tra đúng một trong ba lựa chọn không?
-
-**Gợi ý trả lời:** đúng. Vì vậy, không thể dùng trực tiếp để kiểm tra đúng một. Chuỗi XOR kiểm tra tính lẻ của số vế đúng.
-
-### Bài 7 — Rút gọn
-
-Rút gọn:
-
-\[
-(P\land\top)\lor\bot.
-\]
-
-**Gợi ý trả lời:** tương đương `P`.
-
-### Bài 8 — Viết lại điều kiện lỗi
-
-Một dữ liệu được chấp nhận khi `formatValid ∧ contentValid`. Viết điều kiện từ chối bằng hai biến đã phủ định.
-
-**Gợi ý trả lời:** `¬formatValid ∨ ¬contentValid`. Chỉ cần một kiểm tra không đạt là dữ liệu bị từ chối theo quy tắc này.
-
-### Bài 9 — Phát hiện thay đổi chính sách
-
-Một điều kiện dùng `isAdmin || isOwner`. Nếu đổi thành `isAdmin ^ isOwner`, nhóm nào thay đổi kết quả?
-
-**Gợi ý trả lời:** người vừa là quản trị viên vừa là chủ sở hữu. OR cho đúng, XOR cho sai. Những trường hợp còn lại có cùng kết quả giữa hai phép.
-
-## 15. Từ phép nối đến lập luận
-
-Phủ định đổi đúng thành sai và sai thành đúng. Hội yêu cầu tất cả, tuyển yêu cầu ít nhất một, tuyển loại trừ hai vế yêu cầu đúng một. Dấu ngoặc và phạm vi phủ định quyết định cấu trúc của điều kiện.
-
-Khi gặp một yêu cầu bằng lời, hãy xác định mệnh đề thành phần, làm rõ “hoặc”, viết công thức rồi kiểm tra các trường hợp cả hai đúng và cả hai sai. Những bước đó tạo nền tảng để học tương đương logic, quy tắc suy luận, chứng minh và đặc tả tính đúng đắn của chương trình.
+Khi gặp một biểu thức điều kiện, hãy xác định từng mệnh đề đơn, viết rõ phép kết nối, đặt ngoặc theo ý định, rồi kiểm tra các trường hợp đúng/sai quan trọng. Cách làm này giúp biến câu mô tả bằng ngôn ngữ tự nhiên thành một công thức có ngữ nghĩa chính xác và có thể kiểm chứng.

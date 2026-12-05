@@ -1,270 +1,281 @@
-# Định danh ổn định khi trao đổi dữ liệu thay cho phụ thuộc ordinal()
+# Định danh ổn định khi trao đổi dữ liệu thay cho phụ thuộc `ordinal()`
 
-## 1. Thứ tự khai báo không phải mã nghiệp vụ
+## 1. Bối cảnh và mục tiêu
 
-`ordinal()` trả về vị trí của hằng enum trong phần khai báo, bắt đầu từ 0. Một enum có thứ tự `WAITING, SENT, DELIVERED` sẽ cho `SENT.ordinal()` bằng 1.
+`enum` được đưa vào Java 5 để mô tả một tập giá trị hữu hạn, có tên và có kiểm tra kiểu. Trong nội bộ ứng dụng, `PaymentStatus.AUTHORIZED` là một giá trị rõ nghĩa. Nhưng khi trạng thái được đưa qua HTTP/JSON, message broker, cơ sở dữ liệu, file, cache dùng chung hoặc sự kiện tích hợp, **giá trị được ghi ra bên ngoài sẽ trở thành hợp đồng dữ liệu giữa các phiên bản phần mềm**.
 
-Nếu hệ thống lưu số 1 vào cơ sở dữ liệu hoặc gửi số đó trong một thông điệp rồi bên nhận hiểu theo `values()[1]`, hai phía đang ngầm thống nhất về **thứ tự khai báo Java**, không phải một mã nghiệp vụ được thiết kế rõ ràng.
+Trong module `JAVA_VERSION_JAVA5`, bài này kết nối đặc tính enum của Java 5 với cách thiết kế API và lưu trữ vẫn dùng trong Java hiện đại. Quy tắc trọng tâm là **cấp cho từng giá trị enum một mã giao tiếp rõ ràng, duy nhất và ổn định**, thay vì dùng vị trí khai báo do `ordinal()` trả về.
 
-Khi thêm `PACKING` vào trước `SENT`, vị trí 1 nay là `PACKING`. Số đã được lưu vẫn hợp lệ về mặt phạm vi nhưng có thể bị hiểu thành một trạng thái khác mà không phát sinh ngoại lệ.
+Sau bài học, bạn có thể:
 
-| Phiên bản minh họa | Thứ tự khai báo | Hằng ở vị trí 1 |
-| --- | --- | --- |
-| Trước khi thêm | `WAITING, SENT, DELIVERED` | `SENT` |
-| Sau khi thêm | `WAITING, PACKING, SENT, DELIVERED` | `PACKING` |
+- Giải thích tác hại của việc lưu/truyền `ordinal()` khi enum được thêm, xóa hoặc sắp xếp lại.
+- Phân biệt ý nghĩa của `ordinal()`, `name()`, `toString()` và mã tường minh như `"authorized"`.
+- Viết chuyển đổi hai chiều giữa enum và mã giao tiếp, phát hiện mã trùng, xử lý `null`/mã lạ.
+- Đưa mã ổn định vào JSON, DTO, cơ sở dữ liệu và kế hoạch thay đổi phiên bản.
+- Thiết kế kiểm tra hợp đồng mà không lệ thuộc thứ tự khai báo.
 
-Đây là lỗi hợp đồng dữ liệu: thay đổi thứ tự mã nguồn đã làm thay đổi nghĩa của dữ liệu cũ. Nguy hiểm không chỉ nằm ở việc nhận một số ngoài giới hạn, mà còn ở việc nhận số trong giới hạn nhưng giải mã sai nghĩa.
+## 2. Tại sao `ordinal()` không phải mã giao tiếp?
 
-`ordinal()` không phải API bị loại bỏ; nó có ý nghĩa là vị trí hằng. Vấn đề là dùng vị trí đó làm định danh bền vững cho dữ liệu trao đổi hoặc dữ liệu lưu lâu dài.
+`ordinal()` là phương thức của `java.lang.Enum`. Nó trả về **chỉ số của hằng trong danh sách khai báo, bắt đầu từ 0**, không phải ID nghiệp vụ.
 
-Hợp đồng của phương thức được nêu tại [Enum.ordinal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Enum.html#ordinal()).
-
-## 2. Tách các loại thông tin của một hằng enum
-
-| Thông tin | Ví dụ | Mức ổn định cần hiểu |
-| --- | --- | --- |
-| Vị trí khai báo | `ordinal() == 3` | Thay đổi khi thêm/xóa/sắp xếp lại hằng trước đó |
-| Tên hằng Java | `SENT` từ `name()` | Không phụ thuộc vị trí, nhưng đổi tên hằng sẽ đổi chuỗi |
-| Biểu diễn hiển thị | `Đã gửi` | Có thể đổi theo ngôn ngữ hoặc cách viết giao diện |
-| Mã trao đổi tường minh | `sent` từ `code()` | Do hợp đồng ứng dụng quyết định và phải được giữ ổn định |
-
-`name()` tốt hơn vị trí khi vấn đề chỉ là đổi thứ tự. Nhưng nếu tên hằng Java có thể được refactor, việc gửi tên ấy ra ngoài cũng tạo một ràng buộc tương thích cần quản lý.
-
-Dùng `name()` làm mã không tự sai nếu hệ thống chủ đích công bố tên hằng là hợp đồng và cam kết không đổi tùy tiện. Mã tường minh hữu ích khi muốn tách quyền đổi tên trong Java khỏi định danh mà các hệ thống khác hoặc dữ liệu đã lưu đang sử dụng.
-
-`toString()` mặc định có thể trả tên hằng, nhưng có thể được enum ghi đè để biểu diễn nội dung thân thiện hơn. Vì thế không lấy một nhãn hiển thị hay một `toString()` phục vụ log làm mã trao đổi mặc nhiên.
-
-Đối chiếu [Enum.name](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Enum.html#name()) và [Enum.toString](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Enum.html#toString()).
-
-## 3. Thiết kế mã tường minh
-
-Ví dụ một hằng có mã công khai:
-
-```java
-SENT("sent")
-```
-
-Đây là phần khai báo một hằng trong enum, không phải câu lệnh độc lập. Mã `sent` có thể được giữ nguyên dù một phiên bản Java sau đổi tên hằng thành `DISPATCHED`, miễn ý nghĩa nghiệp vụ của nó vẫn tương ứng và bộ giải mã được cập nhật đúng.
-
-Để một mã thật sự ổn định, cần có quy tắc:
-
-- Mỗi ý nghĩa có một mã duy nhất trong phạm vi hợp đồng.
-- Không phát sinh mã từ `ordinal()` hoặc từ vị trí trong một mảng cấu hình có thể đổi.
-- Không tái sử dụng mã cũ cho một ý nghĩa mới sau khi bỏ một trạng thái.
-- Quy định rõ chữ hoa/chữ thường, khoảng trắng và dạng ký tự được chấp nhận.
-- Giữ mã tách khỏi nhãn hiển thị và bản dịch.
-- Coi việc đổi mã đã công bố là thay đổi hợp đồng dữ liệu, không chỉ là refactor mã nguồn.
-
-Mã không nhất thiết phải là chuỗi. Nếu một giao thức thật sự yêu cầu số, có thể dùng một trường mã số tường minh như 10, 20, 30, cùng ánh xạ được kiểm tra. Điểm quan trọng là mã được gán và quản lý theo hợp đồng, không lấy tự động từ vị trí hằng.
-
-Giữ một trường `final` giúp ngăn thay đổi mã trên từng đối tượng enum, nhưng chưa đủ bảo đảm tương thích giữa các phiên bản. Một lập trình viên vẫn có thể sửa literal trong mã nguồn; cần có kiểm thử và quy trình thay đổi hợp đồng.
-
-## 4. Ghi mã và đọc mã phải là hai bước rõ ràng
-
-Khi gửi hoặc lưu, lấy mã bằng một API chuyên biệt như `state.code()`. Ví dụ dữ liệu JSON mong muốn:
-
-```json
-{
-  "state": "sent"
+~~~java
+enum PaymentStatus {
+    PENDING, AUTHORIZED, CAPTURED, CANCELED
 }
-```
 
-Ví dụ JSON này minh họa hợp đồng dữ liệu, không ngụ ý một thư viện serialization sẽ tự dùng `code()` chỉ vì getter đó tồn tại.
+// Bên trong một phương thức:
+System.out.println(PaymentStatus.PENDING.ordinal());    // 0
+System.out.println(PaymentStatus.AUTHORIZED.ordinal()); // 1
+~~~
 
-Ở phía nhận, cần một phép tra cứu mã ngược về enum. `Enum.valueOf(ShipmentState.class, "SENT")` tìm theo **tên hằng Java**, không tự tìm trường `code` có giá trị `"sent"`.
+Phiên bản mới cần thêm trạng thái `REVIEWING`:
 
-Có thể dùng một bảng tra cứu được tạo sau khi các hằng enum đã được khởi tạo. Khi xây bảng, kiểm tra mã trống và mã trùng để tránh tình trạng hai hằng cùng chiếm một định danh.
+~~~java
+enum PaymentStatus {
+    PENDING, REVIEWING, AUTHORIZED, CAPTURED, CANCELED
+}
+~~~
 
-Trong ví dụ dưới, bảng được tạo ở phần khởi tạo tĩnh sau danh sách hằng. Hàm tạo enum chỉ kiểm tra dữ liệu của hằng; nó không cố thêm từng hằng vào một bảng tĩnh chưa được khởi tạo hoàn chỉnh.
+| Trạng thái | Ordinal ban đầu | Ordinal sau khi thêm |
+| --- | ---: | ---: |
+| `PENDING` | 0 | 0 |
+| `REVIEWING` | Không có | 1 |
+| `AUTHORIZED` | 1 | 2 |
+| `CAPTURED` | 2 | 3 |
+| `CANCELED` | 3 | 4 |
 
-Chính sách giải mã được tách thành hai lựa chọn:
+Nếu cơ sở dữ liệu từng lưu số `1` với ý nghĩa `AUTHORIZED`, ứng dụng mới dùng `PaymentStatus.values()[1]` sẽ đọc nhầm thành `REVIEWING`. Đáng lo nhất là sai lệch này có thể không sinh lỗi và tiếp tục đi vào luồng nghiệp vụ.
 
-| API | Kết quả khi mã chưa biết | Mục đích |
+Những thao tác có thể phá hợp đồng ordinal là chèn hằng ở đầu/giữa, đổi thứ tự khai báo, xóa hằng. Chỉ thêm một hằng ở cuối thường không làm thay đổi chỉ số hằng cũ trong lần sửa đó, nhưng vẫn đặt ra một hạn chế ngầm dễ bị vi phạm khi bảo trì.
+
+~~~java
+int outboundCode = status.ordinal();              // Tránh dùng cho API, DB, message
+PaymentStatus parsed = PaymentStatus.values()[n]; // Tránh đọc dữ liệu bên ngoài theo chỉ số
+~~~
+
+Lệnh đọc thứ hai còn có thể ném `ArrayIndexOutOfBoundsException` với số ngoài phạm vi. `ordinal()` vẫn là một đặc tính hợp lệ của enum; việc cần tránh là **biến vị trí khai báo thành định danh bền vững**. Không nên suy luận rằng mọi thư viện Java đều mặc định serialize enum theo ordinal: cách ánh xạ thực tế phụ thuộc công cụ và cấu hình.
+
+## 3. Chọn biểu diễn nào cho một hợp đồng dài hạn?
+
+| Cách biểu diễn | Bản chất | Rủi ro/khả năng ứng dụng |
 | --- | --- | --- |
-| `findByCode` | `Optional.empty()` | Để tầng gọi tự quyết định cách xử lý |
-| `fromCode` | Ném `IllegalArgumentException` | Khi hợp đồng yêu cầu mã phải được hỗ trợ |
+| `ordinal()` | Vị trí khai báo `0, 1, 2, ...` | **Không phù hợp** cho dữ liệu lưu lâu dài hoặc truyền liên dịch vụ |
+| `name()` | Tên hằng chính xác, ví dụ `"AUTHORIZED"` | Ổn định khi chỉ đổi thứ tự; thay đổi khi đổi tên hằng |
+| `toString()` | Mặc định giống `name()` nhưng có thể được ghi đè | Dễ bị thay thành nhãn hiển thị, không nên dùng làm hợp đồng |
+| Trường `code` tường minh | Ví dụ `"authorized"` hoặc số được cấp phát cố định | **Nên chọn** khi cần tách hợp đồng ngoài khỏi tên/thứ tự hằng Java |
 
-Hai API trong ví dụ so khớp chính xác và phân biệt hoa/thường. Không tự `trim` hoặc đổi chữ thường âm thầm. Nếu cần chấp nhận các dạng khác, hãy công bố quy tắc chuẩn hóa hoặc alias và kiểm tra xung đột rõ ràng.
+`name()` không phải luôn sai: một hệ thống có cam kết không đổi tên hằng có thể chủ động công bố tên enum như định dạng dữ liệu. Dù vậy, mã `code` riêng cho phép refactor tên hằng trong mã nguồn mà vẫn giữ nguyên chuỗi được trao đổi. Ngược lại, `toString()` thường dành cho trình bày và có thể thay đổi theo giao diện.
 
-## 5. Chương trình chạy đầy đủ
+Mã không nhất thiết phải là chuỗi. Một enum như `AUTHORIZED(20)` cũng có thể ổn định nếu số `20` được cấp phát **tường minh** và không đổi; khác hẳn `ordinal()`. Chuỗi có ý nghĩa thường dễ đọc hơn trong JSON và log. Không nên dùng nhãn dịch như `"Đã chấp thuận"` làm mã kỹ thuật vì nhãn có thể thay đổi theo ngôn ngữ và sản phẩm.
 
-Lưu thành `StableEnumCodeDemo.java`. Hai enum đầu chỉ dùng để minh họa rủi ro của vị trí; `ShipmentState` là ví dụ dùng mã tường minh.
+## 4. Mẫu enum có mã bất biến và tra cứu ngược
 
-```java
+Ví dụ sau dùng những cấu trúc Java còn hữu ích hiện nay: trường `final`, vòng `for-each`, `Map` và bộ kiểm tra trùng mã. Hãy đặt enum này trong file `PaymentStatus.java`:
+
+~~~java
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
 
-public class StableEnumCodeDemo {
-    enum OriginalOrder {
-        WAITING, SENT, DELIVERED
+public enum PaymentStatus {
+    PENDING("pending"),
+    AUTHORIZED("authorized"),
+    CAPTURED("captured"),
+    CANCELED("canceled");
+
+    private final String code;
+    private static final Map<String, PaymentStatus> BY_CODE = buildIndex();
+
+    PaymentStatus(String code) {
+        this.code = code;
     }
 
-    enum AfterInsert {
-        WAITING, PACKING, SENT, DELIVERED
+    public String code() {
+        return code;
     }
 
-    enum ShipmentState {
-        DELIVERED("delivered"),
-        WAITING("waiting"),
-        PACKING("packing"),
-        SENT("sent");
+    public static PaymentStatus fromCode(String code) {
+        if (code == null) {
+            throw new IllegalArgumentException("Payment status code is required");
+        }
+        PaymentStatus result = BY_CODE.get(code);
+        if (result == null) {
+            throw new IllegalArgumentException("Unsupported payment status: " + code);
+        }
+        return result;
+    }
 
-        private final String code;
-        private static final Map<String, ShipmentState> BY_CODE = buildIndex();
-
-        ShipmentState(String code) {
-            this.code = Objects.requireNonNull(code, "code");
-            if (code.isBlank()) {
-                throw new IllegalArgumentException("Blank shipment state code");
+    private static Map<String, PaymentStatus> buildIndex() {
+        Map<String, PaymentStatus> index = new HashMap<>();
+        for (PaymentStatus status : values()) {
+            PaymentStatus previous = index.put(status.code, status);
+            if (previous != null) {
+                throw new IllegalStateException(
+                    "Duplicate payment status code: " + status.code
+                );
             }
         }
-
-        public String code() {
-            return code;
-        }
-
-        private static Map<String, ShipmentState> buildIndex() {
-            Map<String, ShipmentState> index = new HashMap<>();
-            for (ShipmentState state : values()) {
-                ShipmentState previous = index.put(state.code, state);
-                if (previous != null) {
-                    throw new IllegalStateException("Duplicate code: " + state.code);
-                }
-            }
-            return Map.copyOf(index);
-        }
-
-        public static Optional<ShipmentState> findByCode(String code) {
-            return code == null ? Optional.empty() : Optional.ofNullable(BY_CODE.get(code));
-        }
-
-        public static ShipmentState fromCode(String code) {
-            return findByCode(code).orElseThrow(
-                    () -> new IllegalArgumentException("Unknown shipment state code: " + code));
-        }
+        return Collections.unmodifiableMap(index);
     }
+}
+~~~
 
+Lý do từng phần tồn tại:
+
+1. `code` là trường `final`, được định nghĩa cùng mỗi hằng, không được tính từ vị trí hay tên hằng.
+2. `fromCode()` kiểm tra `null` và mã lạ, rồi giải mã bằng bảng tra; không dùng `values()[index]`.
+3. `buildIndex()` từ chối mã trùng, vì một mã không thể cùng lúc biểu thị hai trạng thái.
+4. Bảng tra là `static final`, được xây dựng sau khi các hằng enum tồn tại và được công bố dưới dạng không thể sửa qua `Collections.unmodifiableMap`.
+
+Mã này đáp ứng tra cứu nhanh khi đọc nhiều bản ghi. Với enum rất nhỏ và số lần chuyển đổi ít, một vòng lặp tìm theo `code` cũng có thể đủ; điều quan trọng là **tra theo mã được công bố**.
+
+### Minh họa gửi và nhận dữ liệu
+
+~~~java
+public final class PaymentExchangeExample {
     public static void main(String[] args) {
-        int storedPosition = OriginalOrder.SENT.ordinal();
-        System.out.println("stored position=" + storedPosition);
-        System.out.println("same position after insert="
-                + AfterInsert.values()[storedPosition].name());
+        PaymentStatus internal = PaymentStatus.AUTHORIZED;
+        String wireCode = internal.code();           // "authorized"
+        PaymentStatus restored = PaymentStatus.fromCode(wireCode);
 
-        ShipmentState state = ShipmentState.fromCode("sent");
-        System.out.println("decoded name=" + state.name());
-        System.out.println("encoded code=" + state.code());
+        System.out.println(restored == PaymentStatus.AUTHORIZED); // true
+    }
+}
+~~~
 
-        boolean roundTrip = true;
-        for (ShipmentState value : ShipmentState.values()) {
-            roundTrip &= ShipmentState.fromCode(value.code()) == value;
+Payload JSON theo hợp đồng này có thể là:
+
+~~~json
+{
+  "paymentStatus": "authorized"
+}
+~~~
+
+**Lưu ý về serializer:** Việc thêm trường `code` vào enum không khiến mọi thư viện JSON tự động dùng `code()`. Ví dụ, công cụ có thể mặc định ghi `name()` thành `"AUTHORIZED"`. Lớp tích hợp cần ánh xạ từ enum sang `code()` khi ghi và từ chuỗi về `fromCode()` khi đọc. Với Jackson, có thể dùng cơ chế `@JsonValue`/`@JsonCreator` theo phiên bản thư viện hoặc một serializer/deserializer thích hợp; với thư viện khác, áp dụng cơ chế tương đương. Luôn kiểm tra JSON thực tế sinh ra.
+
+## 5. Định nghĩa quy tắc mã như một phần của API
+
+Một mã ổn định cần những cam kết cụ thể:
+
+| Thuộc tính | Quy tắc |
+| --- | --- |
+| Duy nhất | Hai hằng khác nhau không bao giờ cùng `code` |
+| Không đổi ý nghĩa | Không dùng lại một mã cũ cho trạng thái nghiệp vụ khác |
+| Không phụ thuộc mã nguồn | Không tính mã từ `ordinal()`, nhãn trình bày hoặc thứ tự khai báo |
+| Cú pháp được thống nhất | Quy định phân biệt chữ hoa/thường, dấu cách và tập ký tự hợp lệ |
+| Được công bố và kiểm tra | Có ví dụ payload, danh sách mã, chính sách thêm/bỏ mã và kiểm thử hợp đồng |
+| Có quy định mã chưa biết | Mã lạ là lỗi, yêu cầu trì hoãn xử lý hay trạng thái chuyển tiếp? |
+
+Trong ví dụ, `fromCode("AUTHORIZED")` sẽ báo lỗi vì hợp đồng công bố `"authorized"` chữ thường. Không tự sửa thành chữ thường ở mọi nơi nếu đặc tả không yêu cầu; điều đó có thể che lỗi phía gửi và gây cách hiểu khác nhau giữa các hệ thống.
+
+Không nhập nhằng mã trạng thái với mô tả hiển thị. Có thể viết một hàm chuyển trạng thái thành văn bản cho UI, nhưng bản dịch `"Đã thu tiền"` không phải giá trị chuẩn hóa của `CAPTURED` trên đường truyền.
+
+## 6. Xử lý `null`, mã lạ và dữ liệu từ phiên bản mới
+
+Trường trạng thái có thể bị thiếu, là `null`, không hợp lệ hoặc chứa một mã mới do hệ thống phía gửi đã nâng cấp. Cần phân loại tình huống trước khi chọn phản ứng.
+
+| Nguồn đầu vào | Cách xử lý phù hợp | Điều cần tránh |
+| --- | --- | --- |
+| Client gửi một mã không được hỗ trợ cho API nhập liệu | Từ chối bằng lỗi xác thực rõ ràng (thường HTTP 400) | Âm thầm đổi thành `PENDING` |
+| Bản ghi kho dữ liệu nội bộ có mã lạ | Báo lỗi dữ liệu, ghi nhận để điều tra hoặc cách ly | Làm như bản ghi hợp lệ |
+| Consumer cũ nhận mã mới trong sự kiện | Theo hợp đồng tương thích: lưu lại để xử lý sau, cách ly, cảnh báo hoặc có nhánh hỗ trợ unknown | Tự diễn giải trạng thái mới thành trạng thái đã biết có nghĩa khác |
+
+Mẫu `fromCode(null)` ở phần 4 chủ động báo lỗi vì trạng thái thanh toán được xem là bắt buộc. Nếu một trường cụ thể cho phép trống, hãy xử lý ở DTO/adapter theo hợp đồng, thay vì ép toàn bộ API `fromCode` phải chấp nhận `null`. Với thao tác PATCH, **không gửi trường** và **gửi trường với `null`** còn có thể mang nghĩa khác nhau; kiểu enum nullable đơn lẻ chưa chắc lưu được thông tin sự hiện diện.
+
+Đôi khi một hệ thống chuyển tiếp cần bảo toàn thông điệp có mã mới mà chưa hiểu nghĩa. Khi đó có thể giữ **mã chuỗi gốc** và trạng thái đã phân tích riêng biệt, để tránh mất dữ liệu do ép toàn bộ thành một hằng `UNKNOWN`. Nếu dùng `UNKNOWN`, phải quy định rất rõ giới hạn xử lý: một trạng thái lạ không được đi qua luồng thanh toán như trạng thái hợp lệ.
+
+## 7. Tiến hóa enum và tương thích giữa các phiên bản
+
+Ba tình huống thường gặp:
+
+**Đổi thứ tự hằng.** Với mã tường minh, payload `"authorized"` không đổi. Với dữ liệu lưu ordinal, giá trị số có thể đổi nghĩa.
+
+**Đổi tên hằng Java.** Ví dụ `AUTHORIZED("authorized")` được thay thành `APPROVED("authorized")`. Hợp đồng bên ngoài bằng mã vẫn đọc/ghi được `"authorized"`, nhưng các nơi tham chiếu `PaymentStatus.AUTHORIZED` trong Java vẫn phải sửa. Khả năng tương thích dữ liệu không đồng nghĩa khả năng tương thích API Java.
+
+**Thêm trạng thái mới.** Ví dụ `REFUNDED("refunded")`. Consumer cũ chưa chắc hiểu chuỗi `"refunded"`, dù định dạng mã ổn định. Cần kế hoạch nâng cấp producer/consumer, xử lý mã lạ hoặc chính sách phiên bản hóa hợp đồng. Đặc biệt chú ý logic `switch` đang giả định tất cả trạng thái đều đã biết.
+
+Một trường hợp khác là thay đổi ý nghĩa của mã cũ. Nếu `"authorized"` có nghĩa "đã được chấp thuận" thì không được âm thầm đổi thành "đã thu tiền"; hãy tạo mã mới cho nghĩa mới và có chính sách giữ/di chuyển dữ liệu lịch sử. **Không tái sử dụng mã đã loại bỏ cho nghĩa khác.**
+
+Khi cần hỗ trợ hệ thống cũ, adapter có thể tạm chấp nhận alias `"auth"` ở đầu vào nhưng luôn xuất một mã chuẩn `"authorized"` ở đầu ra. Alias phải có phạm vi tương thích rõ ràng, được giám sát và loại bỏ theo kế hoạch; không nên biến nó thành hai giá trị nghiệp vụ song song.
+
+## 8. Enum trong cơ sở dữ liệu và công cụ ánh xạ
+
+| Cách lưu | Ví dụ | Khả năng chịu thay đổi |
+| --- | --- | --- |
+| Lưu ordinal | `1` | Dễ sai khi đổi thứ tự/chèn hằng |
+| Lưu tên hằng `name()` | `"AUTHORIZED"` | Giữ được khi đổi thứ tự, dễ vỡ khi đổi tên |
+| Lưu mã tường minh `code()` | `"authorized"` | Tách dữ liệu khỏi tên và thứ tự hằng Java |
+
+Đối với Jakarta Persistence/JPA, `@Enumerated(EnumType.STRING)` dùng **tên hằng** để lưu, không có nghĩa sử dụng trường `code` tùy chỉnh. Nếu cần mã tường minh, hãy dùng converter/adapter phù hợp (chẳng hạn `AttributeConverter<PaymentStatus, String>`) để chuyển hai chiều qua `code()` và `fromCode()`. Tránh cấu hình nhiều cơ chế ánh xạ xung đột lên cùng thuộc tính. Kiểm tra cả lựa chọn mapping mặc định của ORM thay vì dự đoán mọi thư viện đều giống nhau.
+
+Nếu dữ liệu luôn bắt buộc, có thể sử dụng cột `payment_status_code` với quy định `NOT NULL` và ràng buộc giá trị phù hợp. Nếu danh sách mã được chia sẻ giữa nhiều hệ thống, cần thống nhất quản trị mã và schema, không đổi mã chỉ vì muốn sửa tên hằng Java.
+
+### Di chuyển từ cột ordinal cũ
+
+Giả sử dữ liệu lịch sử đã lưu `0`, `1`, `2`, `3`. Chỉ chuyển đổi khi biết **đúng sơ đồ gán số của phiên bản đã ghi dữ liệu**. Ví dụ, nếu đã xác minh trong phiên bản lịch sử: `0=PENDING`, `1=AUTHORIZED`, `2=CAPTURED`, `3=CANCELED`, thì ánh xạ chính thức tương ứng là:
+
+| Ordinal lịch sử | Mã mới |
+| ---: | --- |
+| 0 | `pending` |
+| 1 | `authorized` |
+| 2 | `captured` |
+| 3 | `canceled` |
+
+Các bước triển khai:
+
+1. Xác minh lịch sử enum và dữ liệu thực tế. Nếu từng tồn tại nhiều phiên bản có thứ tự khác nhau, phân nhóm dữ liệu theo nguồn/thời điểm trước khi chuyển.
+2. Thêm cột mã, backfill theo bảng ánh xạ **lịch sử đã xác nhận**; không lấy `values()[oldOrdinal]` từ phiên bản mới rồi suy ra code.
+3. Kiểm tra số bản ghi theo trạng thái, giá trị ngoài miền, `NULL` và mâu thuẫn nghiệp vụ; đưa bản ghi không xác định vào luồng xử lý riêng.
+4. Chuyển đường ghi/đọc sang cột mã theo kế hoạch triển khai có thể khôi phục; xác nhận các dịch vụ liên quan đã dùng định dạng mới.
+5. Chỉ loại bỏ cột ordinal sau khi xác minh dữ liệu, hành vi nghiệp vụ và các ứng dụng liên quan.
+
+Nếu không thể xác định ý nghĩa của số đã lưu, không nên tự đoán chỉ để hoàn tất migration.
+
+## 9. Kiểm tra hợp đồng mã
+
+Kiểm thử nên xác nhận **các mã cụ thể được công bố** và hành vi khi nhận dữ liệu lạ. Không kiểm tra dựa trên `ordinal()`, vì kiểm thử như vậy cũng sẽ đổi cùng với cách triển khai.
+
+~~~java
+public final class PaymentStatusContractCheck {
+    public static void main(String[] args) {
+        if (!"authorized".equals(PaymentStatus.AUTHORIZED.code())) {
+            throw new AssertionError("Published code changed");
         }
-        System.out.println("round trip=" + roundTrip);
-        System.out.println("uppercase accepted="
-                + ShipmentState.findByCode("SENT").isPresent());
-        System.out.println("future code accepted="
-                + ShipmentState.findByCode("returned").isPresent());
-        System.out.println("null accepted="
-                + ShipmentState.findByCode(null).isPresent());
+        if (PaymentStatus.fromCode("captured") != PaymentStatus.CAPTURED) {
+            throw new AssertionError("Decode failed");
+        }
 
+        boolean rejected = false;
         try {
-            ShipmentState.fromCode("returned");
+            PaymentStatus.fromCode("future-new-status");
         } catch (IllegalArgumentException expected) {
-            System.out.println("unknown code=rejected");
+            rejected = true;
+        }
+        if (!rejected) {
+            throw new AssertionError("Unknown codes must be rejected");
         }
     }
 }
-```
+~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Trong dự án thực, thêm kiểm tra round-trip cho toàn bộ mã, `null`, mã trùng, chuyển đổi JSON/DB bằng thư viện đang dùng và khả năng đọc dữ liệu từ phiên bản khác. Một kiểm thử mã cố định có tác dụng phát hiện việc vô tình thay `"authorized"` bằng `"approved"` khi không có thay đổi hợp đồng được duyệt.
 
-```shell
-javac --release 17 -Xlint:all -Werror StableEnumCodeDemo.java
-java StableEnumCodeDemo
-```
+## 10. Bài tập thực hành
 
-Stdout:
+Một hệ thống giao hàng đang dùng enum:
 
-```text
-stored position=1
-same position after insert=PACKING
-decoded name=SENT
-encoded code=sent
-round trip=true
-uppercase accepted=false
-future code accepted=false
-null accepted=false
-unknown code=rejected
-```
+~~~java
+enum DeliveryStatus {
+    CREATED, PICKED_UP, IN_TRANSIT, DELIVERED
+}
+~~~
 
-`ShipmentState` cố ý có thứ tự khai báo khác với thứ tự nghiệp vụ minh họa ban đầu. Mã `sent` vẫn giải mã thành `SENT` vì bảng tra cứu dựa vào trường mã, không dựa vào vị trí.
+Dịch vụ A lưu `DeliveryStatus.ordinal()`, dịch vụ B đọc số từ cơ sở dữ liệu. Phiên bản mới muốn thêm `RETURNED` và chuyển `IN_TRANSIT` lên trước `PICKED_UP`.
 
-Phép kiểm tra round trip xác nhận rằng mỗi hằng được ghi thành mã rồi đọc lại trở về chính hằng đó. Tính duy nhất của bảng mã được kiểm tra khi khởi tạo enum; có mã trùng sẽ làm khởi tạo thất bại thay vì ghi đè âm thầm.
+**Câu hỏi:** Số `1` của dữ liệu cũ có còn giữ nguyên nghĩa không? Hãy tạo mã cho các trạng thái, định nghĩa cách hệ thống cũ xử lý mã `"returned"`, và mô tả dữ liệu cần kiểm tra trước khi migration.
 
-`findByCode(null)` được xử lý trước khi tra trong bảng bất biến, nên không dựa vào việc cấu trúc map có hỗ trợ khóa `null` hay không.
+**Gợi ý:** Nếu danh sách mới là `CREATED, IN_TRANSIT, PICKED_UP, DELIVERED, RETURNED`, số `1` bị hiểu nhầm thành `IN_TRANSIT` thay vì `PICKED_UP`. Cần mã tường minh `CREATED("created")`, `PICKED_UP("picked_up")`, `IN_TRANSIT("in_transit")`, `DELIVERED("delivered")`, `RETURNED("returned")`. Bên nhận cũ cần chính sách mã chưa biết, tuyệt đối không mặc định `"returned"` là `"delivered"`. Migration phải dùng bảng đối chiếu thứ tự enum của đúng các phiên bản đã ghi dữ liệu.
 
-## 6. Mã chưa biết và tương thích giữa các phiên bản
+## 11. Tổng kết áp dụng
 
-Khi một phiên bản mới gửi `returned` nhưng phiên bản cũ chưa có trạng thái tương ứng, cần một quyết định tại biên hệ thống. Không tự đổi mọi mã chưa biết thành `WAITING`, vì như vậy dữ liệu không được hỗ trợ có thể bị diễn giải thành một trạng thái nghiệp vụ bình thường.
-
-Các lựa chọn phụ thuộc hợp đồng:
-
-- Từ chối đầu vào với lỗi rõ khi phía nhận bắt buộc hiểu trạng thái để xử lý đúng.
-- Giữ nguyên chuỗi mã gốc trong một mô hình dữ liệu biên để chuyển tiếp hoặc hiển thị trạng thái chưa hỗ trợ, nếu đó là chức năng được thiết kế.
-- Dùng một trạng thái `UNKNOWN` riêng chỉ khi có quy tắc rõ cho hành vi của nó; nếu cần chuyển tiếp chính xác, vẫn phải giữ mã gốc thay vì làm mất thông tin.
-
-Thêm một hằng mới không có nghĩa mọi bên nhận cũ tự hiểu được nó. Mã ổn định giải quyết việc nhận diện nhất quán, không tự giải quyết mọi vấn đề phiên bản của giao thức.
-
-Nếu đổi tên một mã đã công bố, có thể cần tạm chấp nhận mã cũ như alias đọc và chỉ ghi một mã chuẩn đã thống nhất. Alias phải ánh xạ tới cùng ý nghĩa, có giới hạn vòng đời rõ và không xung đột với mã đang dùng cho ý nghĩa khác.
-
-Không dùng thứ tự `ordinal()` để suy ra quy trình trạng thái hợp lệ, quyền chuyển trạng thái hoặc mức ưu tiên xử lý. Những quan hệ nghiệp vụ ấy cần dữ liệu/hành vi được thiết kế riêng.
-
-## 7. Áp dụng ở biên API, thông điệp và lưu trữ
-
-Có trường `code` và `fromCode` chưa tự làm mọi lớp tích hợp dùng chúng. Cần kiểm tra đường dữ liệu thật:
-
-1. Bộ ghi JSON hoặc thông điệp phải được cấu hình/gọi rõ để gửi mã theo hợp đồng.
-2. Bộ đọc phải dùng ánh xạ mã đúng và có chính sách mã chưa biết.
-3. Tầng lưu trữ phải ghi mã tường minh mong muốn, không vô tình dùng mapping theo vị trí.
-4. Log, nhãn giao diện và bản dịch có thể dùng biểu diễn khác, nhưng không được âm thầm thay định danh trao đổi.
-5. Kiểm thử phải đọc/ghi qua adapter thật của hệ thống, không chỉ gọi riêng `code()` trong một unit test.
-
-Tùy thư viện, adapter có thể là converter, serializer/deserializer hoặc codec. Không có một quy tắc Java chung rằng khai báo enum có một getter mới sẽ tự thay đổi mọi thư viện.
-
-Nếu dữ liệu đã được lưu theo vị trí, không chuyển mù quáng bằng `Enum.values()[oldNumber]` của phiên bản hiện tại. Cần xác minh enum và thứ tự thực tế tại thời điểm dữ liệu được tạo, có thể theo phiên bản schema hoặc đợt triển khai.
-
-Một kế hoạch chuyển đổi cần ánh xạ cũ đã được kiểm chứng, cách xử lý giá trị không rõ, kiểm tra dữ liệu sau chuyển đổi và sự phối hợp giữa bên ghi/bên đọc. Nếu không có bằng chứng xác định nghĩa cũ của một con số, phải coi đó là dữ liệu chưa được giải nghĩa đầy đủ thay vì đoán.
-
-## 8. Những kiểm tra giúp giữ hợp đồng ổn định
-
-| Kiểm tra | Lỗi có thể phát hiện |
-| --- | --- |
-| Mã không rỗng và không trùng | Hai hằng chiếm cùng mã hoặc hằng chưa có mã |
-| Round trip enum → mã → enum | Bộ ghi và bộ đọc không thống nhất |
-| Bảng mã công khai cố định được kiểm chứng | Vô tình đổi mã literal khi refactor |
-| Ca mã chưa biết, null, sai hoa/thường | Chính sách biên không rõ hoặc tự chuyển sai trạng thái |
-| Dữ liệu mẫu từ phiên bản trước | Tương thích đọc dữ liệu đã phát hành |
-| Đọc/ghi qua adapter thực tế | Framework vẫn dùng name/toString/ordinal trái với dự định |
-
-Không xem một kiểm tra sinh mọi kỳ vọng từ chính trường `code` hiện tại là đủ bảo vệ hợp đồng cũ. Nếu cả mã và giá trị kỳ vọng đều đổi theo cùng nguồn hiện tại, kiểm tra có thể vẫn xanh dù định danh đã bị đổi so với phiên bản được phát hành.
-
-Với mã quan trọng được bên khác sử dụng, cần một mốc kỳ vọng độc lập phù hợp như bảng mã giao thức được duyệt hoặc các dữ liệu tương thích đã công bố.
-
-## 9. Tự kiểm tra
-
-1. Vì sao lưu số `ordinal()` có thể sai nghĩa dù số vẫn nằm trong phạm vi enum mới?
-2. `name()` có phụ thuộc thứ tự khai báo không? Nó có bất biến trước việc đổi tên hằng không?
-3. Một getter `code()` có tự buộc mọi thư viện JSON dùng mã đó không?
-4. Vì sao không nên mặc định mọi mã chưa biết thành trạng thái đầu tiên?
-5. Nếu enum cần mã số thay vì chuỗi, có bắt buộc dùng ordinal không?
-
-Đáp án:
-
-1. Thêm hoặc sắp xếp hằng làm vị trí cũ chỉ tới một ý nghĩa khác mà không nhất thiết gây lỗi chỉ số.
-2. Không phụ thuộc vị trí, nhưng đổi tên hằng sẽ đổi giá trị trả về của `name()`.
-3. Không. Cần adapter/cấu hình ghi và đọc đúng, rồi kiểm thử đường dữ liệu thực tế.
-4. Vì làm mất thông tin và có thể biến dữ liệu không được hỗ trợ thành một trạng thái nghiệp vụ sai.
-5. Không. Dùng trường mã số tường minh và ánh xạ được quản lý như hợp đồng.
-
-Hãy coi mã trao đổi là một định danh được công bố, tách khỏi vị trí enum, tên triển khai và nhãn hiển thị. Sự ổn định đến từ hợp đồng và kiểm tra tương thích, không tự đến từ việc dùng enum.
+Enum giúp chương trình biểu diễn tập trạng thái hữu hạn có kiểu, còn **mã giao tiếp** là một hợp đồng tồn tại ngoài mã nguồn. Hãy định nghĩa mã tường minh, duy nhất, giữ nguyên ý nghĩa theo thời gian; chuyển đổi qua adapter có kiểm tra mã lạ; và xác minh JSON, cơ sở dữ liệu cùng chính sách phiên bản hóa. `ordinal()` cho biết vị trí khai báo và có thể đổi khi sửa chương trình, vì vậy không nên dùng làm định danh lâu dài cho API, sự kiện hay dữ liệu bền vững.

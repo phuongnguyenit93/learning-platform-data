@@ -1,307 +1,285 @@
 # Boxing trong lựa chọn phương thức nạp chồng
 
-## 1. Cùng giá trị nhưng kiểu đối số có thể chọn phương thức khác
+## 1. Vì sao boxing ảnh hưởng đến overload?
 
-Nạp chồng phương thức (overloading) cho phép nhiều phương thức cùng tên nhưng khác danh sách tham số. Khi một lời gọi có thể dùng boxing, unboxing hoặc chuyển kiểu số, cần biết Java tìm phương thức phù hợp theo cách nào.
+Khi một lớp có nhiều phương thức **cùng tên nhưng khác danh sách tham số** (*method overloading*), trình biên dịch Java phải chọn một khai báo phù hợp cho từng lời gọi. Từ Java 5, việc chuyển tự động giữa kiểu nguyên thủy và lớp bao (*autoboxing/unboxing*) tạo thêm những khả năng khớp tham số:
 
-Ví dụ hai phương thức:
+- **Boxing:** `int` → `Integer`, `long` → `Long`, `boolean` → `Boolean`, ...
+- **Unboxing:** `Integer` → `int`, `Long` → `long`, `Boolean` → `boolean`, ...
+- **Widening primitive:** `int` → `long`, `float` hoặc `double`.
+- **Widening reference:** `Integer` → `Number` hoặc `Object`.
 
-```java
-static String select(long value) {
-    return "long";
-}
+Ví dụ, nếu cùng tồn tại `calculate(long)` và `calculate(Integer)`, lời gọi `calculate(10)` sẽ chọn `calculate(long)`. Điều này dễ gây bất ngờ nếu chỉ nhìn vào việc `10` có thể được boxing thành `Integer`.
 
-static String select(Integer value) {
-    return "Integer";
-}
-```
+**Nguyên tắc cốt lõi:** Java chọn overload **tại thời điểm biên dịch**, dựa trên kiểu tĩnh của biểu thức đối số và các pha xét tính áp dụng của phương thức. Java không thử tất cả chuyển đổi rồi chọn phương thức có vẻ "gần kiểu nhất"; thứ tự các pha quyết định phương thức nào được xét trước. Cơ chế này vẫn được dùng trong Java hiện đại.
 
-Với một đối số `int`, `select` chọn bản nhận `long`; với một đối số có kiểu `Integer`, nó chọn bản nhận `Integer`. Hai biến có thể cùng biểu diễn số 5 nhưng kiểu của biểu thức được truyền vào khác nhau, nên đường lựa chọn khác nhau.
+## 2. Ba pha chọn phương thức
 
-Không nên hình dung trình biên dịch thử mọi cách chuyển rồi gán một “điểm chi phí” cho từng overload. Mô hình đúng cho các ví dụ trong bài là **tìm theo từng giai đoạn**, rồi chọn phương thức cụ thể nhất trong giai đoạn phù hợp đầu tiên.
+Theo *Java Language Specification* (JLS, mục 15.12.2), khi tìm phương thức có thể gọi được, trình biên dịch xử lý lần lượt:
 
-Những quy tắc này vẫn áp dụng trong Java hiện hành. Các ví dụ chạy bằng JDK 17 trở lên và dùng các phương thức không generic để tập trung vào boxing.
-
-## 2. Ba giai đoạn tìm phương thức phù hợp
-
-| Giai đoạn | Phép chuyển liên quan trong phạm vi bài | Điều kiện chuyển sang giai đoạn sau |
+| Pha | Cho phép để khớp tham số | Chưa cho phép |
 | --- | --- | --- |
-| 1 — Lời gọi nghiêm ngặt, số đối số cố định | Giữ nguyên kiểu, mở rộng nguyên thủy, mở rộng tham chiếu; chưa dùng boxing/unboxing | Chưa có phương thức phù hợp ở giai đoạn này |
-| 2 — Lời gọi nới lỏng, số đối số cố định | Cho phép thêm boxing/unboxing và các kết hợp được ngữ cảnh lời gọi cho phép | Vẫn chưa có phương thức phù hợp |
-| 3 — Lời gọi số đối số thay đổi | Xét cách gọi varargs, gồm các phép chuyển được phép | Nếu không tìm được thì lời gọi lỗi |
+| **1. Strict invocation** | Khớp kiểu trực tiếp; mở rộng kiểu nguyên thủy (`int` → `long`); mở rộng kiểu tham chiếu (`Integer` → `Number`/`Object`) và các chuyển đổi nghiêm ngặt khác theo JLS | Boxing, unboxing và truyền đối số bằng cách trải `varargs` |
+| **2. Loose invocation** | Các chuyển đổi pha 1, cộng boxing, unboxing; boxing rồi mở rộng tham chiếu; unboxing rồi mở rộng nguyên thủy | Trải `varargs` |
+| **3. Variable arity** | Gọi phương thức `T...` bằng số lượng đối số thay đổi, với các chuyển đổi hợp lệ cho từng phần tử | Chỉ xét nếu cả pha 1 và 2 không có ứng viên áp dụng được |
 
-Khi đã có các phương thức phù hợp trong một giai đoạn, Java chọn phương thức cụ thể nhất theo quy tắc của ngôn ngữ. Nếu không thể chọn duy nhất, lời gọi có thể lỗi vì mơ hồ; trình biên dịch không đi tiếp chỉ để hy vọng một giai đoạn khác giải quyết ý định của người viết.
+Ngay khi một pha tìm được ít nhất một phương thức áp dụng được, Java dừng việc tìm ở các pha sau và chọn **phương thức cụ thể nhất** (*most specific*) trong các ứng viên của pha đó. Nếu không xác định được duy nhất một phương thức cụ thể nhất, lời gọi có thể lỗi biên dịch vì mơ hồ (*ambiguous*).
 
-Phân biệt **phương thức được khai báo varargs** với **lời gọi dùng cơ chế varargs**. Một phương thức khai báo `int...` có tham số mảng `int[]`; nếu truyền sẵn một mảng phù hợp, nó có thể được xét như lời gọi số đối số cố định ở giai đoạn đầu.
+Vì vậy, với `int` đầu vào, **mở rộng nguyên thủy thường thắng boxing**, còn với `Integer` đầu vào, **mở rộng tham chiếu có thể thắng unboxing**. Đây là kết quả của các pha xét overload, không phải một bảng xếp hạng cứng cho mọi chuyển đổi.
 
-Đối chiếu quá trình tìm overload tại [JLS §15.12.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.2).
+> Lưu ý: một phương thức khai báo `int...` vẫn có kiểu tham số `int[]` khi được xét theo *fixed arity*. Nếu truyền nguyên một mảng `int[]`, phương thức này có thể được chọn ngay ở pha 1; chỉ việc trải các đối số riêng lẻ thành phần tử mảng mới thuộc pha 3.
 
-## 3. Mở rộng nguyên thủy có thể thắng boxing
+## 3. Ví dụ hoàn chỉnh: dự đoán kết quả trước khi chạy
 
-Với cặp `select(long)` và `select(Integer)` ở đầu bài:
-
-```java
-int primitive = 5;
-String selected = select(primitive);
-```
-
-Đường `int → long` là mở rộng nguyên thủy, phù hợp ở giai đoạn 1. Đường `int → Integer` cần boxing nên chỉ được xét trong giai đoạn sau. Vì đã tìm được bản nhận `long`, bản cần boxing không được đưa vào cùng cuộc so sánh ở giai đoạn đó.
-
-Đây là lý do kết quả là `"long"`, dù `Integer` là wrapper tương ứng với `int`.
-
-Ngược lại:
-
-```java
-Integer wrapper = 5;
-String selected = select(wrapper);
-```
-
-Bản nhận `Integer` phù hợp trực tiếp ở giai đoạn 1. Bản nhận `long` cần mở hộp `Integer → int` rồi mở rộng `int → long`, thuộc giai đoạn sau. Kết quả là `"Integer"`.
-
-Không rút gọn thành “Java luôn thích kiểu nguyên thủy” hay “Java luôn thích wrapper”. Kiểu của đối số và giai đoạn đầu tiên có phương thức phù hợp mới quyết định.
-
-## 4. Mở rộng tham chiếu có thể thắng unboxing
-
-Xét nhóm khác:
-
-```java
-static String referenceFirst(Number value) {
-    return "Number";
-}
-
-static String referenceFirst(long value) {
-    return "long";
-}
-```
-
-Khi truyền một biến `Integer`, mở rộng tham chiếu `Integer → Number` đã hợp lệ ở giai đoạn 1. Phương án mở hộp rồi mở rộng số sang `long` cần giai đoạn 2, nên kết quả chọn bản `Number`.
-
-Như vậy, nhận một wrapper không có nghĩa Java sẽ luôn mở hộp nó trước khi xem những overload tham chiếu khác. Hợp đồng kế thừa giữa các kiểu tham chiếu vẫn được sử dụng trước.
-
-Điều này quan trọng khi thêm một overload mới vào API: một đường gọi trước đây cần unboxing có thể nay tìm được một overload tham chiếu ở giai đoạn sớm hơn. Cần biên dịch và kiểm tra lại các nơi gọi liên quan.
-
-## 5. Khi cần boxing, vẫn phải chọn phương thức cụ thể nhất
-
-Với nhóm:
-
-```java
-static String boxedChoice(Integer value) {
-    return "Integer";
-}
-
-static String boxedChoice(Object value) {
-    return "Object";
-}
-```
-
-Lời gọi `boxedChoice(5)` không phù hợp ở giai đoạn 1: một giá trị `int` không tự là tham chiếu `Integer` hoặc `Object`.
-
-Ở giai đoạn 2, cả hai đều có thể phù hợp: boxing sang `Integer`, hoặc boxing sang `Integer` rồi mở rộng tham chiếu sang `Object`. Trong nhóm ứng viên này, tham số `Integer` cụ thể hơn `Object`, nên chọn bản nhận `Integer`.
-
-Tương tự, nếu hai overload nhận `long` và `double`, còn đối số có kiểu `Integer`, cả hai cần mở hộp rồi chuyển kiểu được phép. Bản nhận `long` cụ thể hơn trong nhóm này vì một giá trị `long` có thể mở rộng thành `double`, còn chiều ngược lại không phải mở rộng nguyên thủy.
-
-Đừng thay quy tắc này bằng câu “boxing luôn có một mức ưu tiên duy nhất”. Sau khi chọn được giai đoạn, vẫn cần giải quyết quan hệ cụ thể nhất giữa các ứng viên.
-
-Tham khảo [JLS §15.12.2.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.2.5).
-
-## 6. Boxing và varargs
-
-Với hai overload:
-
-```java
-static String spread(Integer value) {
-    return "Integer";
-}
-
-static String spread(int... values) {
-    return "int[]:" + values.length;
-}
-```
-
-Ba lời gọi khác nhau cho thấy cần nhìn cả dạng đối số:
-
-| Lời gọi | Phương thức được chọn | Vì sao? |
-| --- | --- | --- |
-| `spread(5)` | Bản `Integer` | Boxing đủ phù hợp ở giai đoạn 2, trước cách gom đối số varargs |
-| `spread(new int[] {5, 6})` | Bản `int...` | Mảng đã có phù hợp với tham số `int[]` như lời gọi cố định ở giai đoạn 1 |
-| `spread(5, 6)` | Bản `int...` | Cần cách gọi nhiều đối số varargs; bản một `Integer` không đúng số đối số |
-
-Vì vậy câu “varargs luôn được xét cuối” cần hiểu chính xác là **cách gọi số đối số thay đổi** được xét sau. Một khai báo varargs vẫn có thể tham gia sớm với tham số mảng của nó.
-
-## 7. Chương trình chạy đầy đủ
-
-Lưu thành `BoxingOverloadDemo.java`:
+Tạo tệp `BoxingOverloadDemo.java`:
 
 ```java
 public class BoxingOverloadDemo {
-    static String select(long value) {
+    static String choose(long value) {
         return "long";
     }
 
-    static String select(Integer value) {
+    static String choose(Integer value) {
         return "Integer";
     }
 
-    static String referenceFirst(Number value) {
-        return "Number";
-    }
-
-    static String referenceFirst(long value) {
-        return "long";
-    }
-
-    static String boxedChoice(Integer value) {
-        return "Integer";
-    }
-
-    static String boxedChoice(Object value) {
+    static String accept(Object value) {
         return "Object";
     }
 
-    static String numeric(long value) {
-        return "long";
+    static String accept(int value) {
+        return "int";
     }
 
-    static String numeric(double value) {
-        return "double";
-    }
-
-    static String spread(Integer value) {
+    static String log(Integer value) {
         return "Integer";
     }
 
-    static String spread(int... values) {
-        return "int[]:" + values.length;
-    }
-
-    static String staticChoice(Object value) {
-        return "Object";
-    }
-
-    static String staticChoice(Integer value) {
-        return "Integer";
+    static String log(int... values) {
+        return "int...";
     }
 
     public static void main(String[] args) {
-        int primitive = 5;
-        Integer wrapper = 5;
-        Object broad = wrapper;
+        int primitive = 7;
+        Integer wrapper = Integer.valueOf(7);
 
-        System.out.println("primitive select=" + select(primitive));
-        System.out.println("wrapper select=" + select(wrapper));
-        System.out.println("reference before unboxing=" + referenceFirst(wrapper));
-        System.out.println("boxed specificity=" + boxedChoice(primitive));
-        System.out.println("unbox then widen=" + numeric(wrapper));
+        System.out.println(choose(primitive));    // long
+        System.out.println(choose(wrapper));      // Integer
 
-        System.out.println("single before varargs=" + spread(5));
-        System.out.println("array argument=" + spread(new int[] {5, 6}));
-        System.out.println("multiple arguments=" + spread(5, 6));
+        System.out.println(accept(primitive));    // int
+        System.out.println(accept(wrapper));      // Object
 
-        System.out.println("static type choice=" + staticChoice(broad));
-        System.out.println("null reference choice=" + select(null));
-
-        Integer absent = null;
-        try {
-            String selected = numeric(absent);
-            System.out.println("unexpected=" + selected);
-        } catch (NullPointerException expected) {
-            System.out.println("null unboxing=NullPointerException");
-        }
+        System.out.println(log(primitive));       // Integer
+        System.out.println(log(1, 2));            // int...
+        System.out.println(log(new int[] {1}));   // int...
     }
 }
 ```
 
-Biên dịch và chạy:
-
-```shell
-javac --release 17 -Xlint:all -Werror BoxingOverloadDemo.java
-java BoxingOverloadDemo
-```
-
-Stdout:
+Chạy bằng `javac BoxingOverloadDemo.java`, sau đó `java BoxingOverloadDemo`. Kết quả:
 
 ```text
-primitive select=long
-wrapper select=Integer
-reference before unboxing=Number
-boxed specificity=Integer
-unbox then widen=long
-single before varargs=Integer
-array argument=int[]:2
-multiple arguments=int[]:2
-static type choice=Object
-null reference choice=Integer
-null unboxing=NullPointerException
+long
+Integer
+int
+Object
+Integer
+int...
+int...
 ```
 
-Nhóm `staticChoice` nhấn mạnh kiểu tĩnh của đối số: biến `broad` có kiểu `Object`, nên lời gọi chọn overload `Object` dù đối tượng nó đang giữ là `Integer`. Lựa chọn overload không phải việc nhìn lớp runtime của từng giá trị để tìm lại toàn bộ nhóm phương thức.
+Giải thích từng trường hợp:
 
-Lời gọi `select(null)` chọn bản tham chiếu `Integer`; thân phương thức chỉ trả nhãn nên không cần mở hộp. Ngược lại, nhóm `numeric` chỉ có những đích số nguyên thủy; truyền biến `Integer` bằng `null` đòi mở hộp, nên gây `NullPointerException` trước khi thân phương thức được chọn có thể xử lý giá trị.
+| Lời gọi | Phương thức được chọn | Vì sao? |
+| --- | --- | --- |
+| `choose(primitive)` với `int` | `choose(long)` | `int` → `long` hợp lệ ngay pha 1; `int` → `Integer` cần pha 2 |
+| `choose(wrapper)` với `Integer` | `choose(Integer)` | Khớp trực tiếp pha 1; `Integer` → `long` cần unboxing và widening ở pha 2 |
+| `accept(primitive)` | `accept(int)` | Khớp trực tiếp pha 1; để gọi `accept(Object)` phải boxing rồi mở rộng tham chiếu |
+| `accept(wrapper)` | `accept(Object)` | `Integer` → `Object` là widening reference ở pha 1; `accept(int)` cần unboxing ở pha 2 |
+| `log(primitive)` | `log(Integer)` | Boxing để gọi phương thức một tham số ở pha 2; `log(int...)` theo dạng trải đối số phải chờ pha 3 |
+| `log(1, 2)` | `log(int...)` | Không có overload hai tham số áp dụng ở pha 1 hoặc 2; dùng `varargs` ở pha 3 |
+| `log(new int[] {1})` | `log(int...)` | Đối số đã là `int[]`, khớp kiểu mảng ở pha 1, không cần trải `varargs` |
 
-## 8. Mơ hồ và những phép chuyển không được tự ghép
+**Điểm đáng nhớ:** trong `accept(wrapper)`, Java chọn `Object` dù `int` dường như biểu diễn cùng giá trị số. Quy tắc pha 1 cho phép phép mở rộng tham chiếu trước khi cân nhắc unboxing.
 
-### 8.1. null và hai wrapper không có quan hệ kiểu con
+## 4. "Cụ thể nhất" chỉ được so sánh trong pha đã chọn
 
-Đoạn phương thức sau cần đặt trong một lớp bao ngoài:
+Giả sử ta có hai overload cùng áp dụng được bằng chuyển đổi tham chiếu:
 
 ```java
-static String ambiguous(Integer value) {
+static String describe(Number value) {
+    return "Number";
+}
+
+static String describe(Integer value) {
     return "Integer";
 }
 
-static String ambiguous(Long value) {
+// ...
+Integer count = Integer.valueOf(5);
+System.out.println(describe(count));  // Integer
+```
+
+Cả hai phương thức hợp lệ ở pha 1. Trong nhóm đó, `Integer` cụ thể hơn `Number`, nên `describe(Integer)` được chọn.
+
+Tương tự, nếu có `read(int)` và `read(long)`, lời gọi `read(5)` chọn `read(int)`: cả hai hợp lệ ở pha 1, nhưng `int` cụ thể hơn `long` theo quy tắc so sánh các phương thức.
+
+Không thể suy từ đó rằng overload có tham số là wrapper luôn thắng, hoặc phương thức dùng ít chuyển đổi ở bất kỳ pha nào cũng thắng. **Phải tìm pha đầu tiên có ứng viên rồi mới xét độ cụ thể.**
+
+## 5. Kiểu khai báo quan trọng hơn kiểu đối tượng lúc chạy
+
+Xét hai overload:
+
+```java
+static String route(Object value) {
+    return "Object";
+}
+
+static String route(Integer value) {
+    return "Integer";
+}
+
+// ...
+Object a = Integer.valueOf(10);
+Integer b = Integer.valueOf(10);
+
+System.out.println(route(a));          // Object
+System.out.println(route(b));          // Integer
+System.out.println(route((Integer) a)); // Integer
+```
+
+Dù `a` đang tham chiếu đến một đối tượng `Integer`, kiểu **tĩnh** của `a` là `Object`. Trình biên dịch vì thế chọn `route(Object)`. Việc ép kiểu thành `Integer` làm thay đổi kiểu tĩnh của biểu thức tại nơi gọi, nên chọn overload khác; phép ép kiểu vẫn có thể gây `ClassCastException` nếu đối tượng thực tế không tương thích.
+
+Đừng nhầm **overloading** với **overriding**: chọn chữ ký overload là công việc lúc biên dịch; khi một phương thức đối tượng đã được chọn và có override phù hợp, cơ chế điều phối động có thể chọn phần cài đặt theo đối tượng nhận lúc chạy.
+
+## 6. Những bẫy cần nhận biết
+
+### 6.1. `null` có thể gây mơ hồ hoặc dẫn đến unboxing thất bại
+
+`null` có thể truyền cho tham số tham chiếu, nhưng không thể tự unbox thành `int`:
+
+```java
+static String identify(Integer value) {
+    return "Integer";
+}
+
+static String identify(Long value) {
     return "Long";
 }
 
-static void demonstrateAmbiguity() {
-    // ambiguous(null); // Lỗi biên dịch nếu bỏ chú thích
+// identify(null);           // Lỗi biên dịch: ambiguous
+identify((Integer) null);    // Chọn identify(Integer)
+identify((Long) null);       // Chọn identify(Long)
+```
+
+Nếu chọn một overload yêu cầu unboxing một biến wrapper đang bằng `null`, lỗi xảy ra **khi chạy**, trước khi vào thân phương thức:
+
+```java
+static void calculate(int value) {
+    System.out.println("int");
+}
+
+static void calculate(long value) {
+    System.out.println("long");
+}
+
+// ...
+Integer missing = null;
+calculate(missing); // Chọn calculate(int), nhưng ném NullPointerException
+```
+
+Vì không có overload nhận tham chiếu, cả hai ứng viên cần pha 2; `calculate(int)` cụ thể hơn. Việc unbox `missing` từ `null` gây `NullPointerException`. Nếu thêm một overload `calculate(Object)`, phương thức đó lại có thể được chọn ở pha 1 và tránh bước unboxing trong lời gọi này.
+
+### 6.2. Không tự kết hợp mọi phép chuyển đổi
+
+Không có quy tắc tự động `int` → `long` → `Long` để khớp tham số `Long` trong lời gọi phương thức. Tương tự, không tự unbox `Integer` thành `int` rồi widening thành `long` và boxing lại thành `Long`:
+
+```java
+static void onlyLong(Long value) {
+    System.out.println(value);
+}
+
+// onlyLong(1);                   // Lỗi biên dịch: int không tự thành Long
+// onlyLong(Integer.valueOf(1));  // Lỗi biên dịch: Integer không tự thành Long
+
+onlyLong(1L);                     // Hợp lệ: long -> Long
+onlyLong(Long.valueOf(1L));       // Hợp lệ: Long -> Long
+```
+
+Chuỗi hợp lệ thường gặp là **boxing rồi widening reference** (`int` → `Integer` → `Number`) hoặc **unboxing rồi widening primitive** (`Integer` → `int` → `long`).
+
+Cũng không nên áp dụng nhầm quy tắc của *assignment context* cho lời gọi phương thức. Ví dụ, `Byte b = 1;` có thể hợp lệ nhờ quy tắc hằng số trong phép gán, nhưng lời gọi `onlyByte(1)` với phương thức chỉ nhận `Byte` không tự thực hiện `int` → `byte` → `Byte`.
+
+### 6.3. `varargs` và `null` tạo trường hợp khó đọc
+
+Với hai overload `log(Integer)` và `log(int...)` ở ví dụ đầu:
+
+```java
+log(1);                // Chọn log(Integer) (pha 2)
+log();                 // Chọn log(int...) (pha 3)
+// log(null);          // Lỗi biên dịch: Integer và int[] đều nhận null
+log((Integer) null);   // Chọn log(Integer)
+log((int[]) null);     // Chọn log(int...) theo dạng mảng (pha 1)
+```
+
+Ở `log(null)`, phương thức `log(int...)` được xem như `log(int[])` trong phép xét fixed arity. `Integer` và `int[]` là hai kiểu tham chiếu không có quan hệ cụ thể hơn nhau, nên lời gọi mơ hồ. Việc ép kiểu giúp trình biên dịch chọn chữ ký, nhưng truyền mảng `null` vào thân `log(int...)` vẫn đòi hỏi xử lý null nếu code định truy cập mảng.
+
+### 6.4. Thêm một overload có thể làm đổi hành vi của lời gọi có sẵn
+
+Giả sử ban đầu API chỉ cung cấp `format(Object)` và gọi `format(Integer.valueOf(9))` trả về cách định dạng chung. Nếu thư viện bổ sung `format(Integer)`, cùng lời gọi đó khi được **biên dịch lại** có thể chọn phương thức mới vì `Integer` cụ thể hơn `Object` ở pha 1. Vì vậy, việc thêm overload là thay đổi API cần xem xét ở các nơi gọi, kể cả khi không sửa tên hoặc tham số của những phương thức cũ.
+
+## 7. Cách áp dụng khi thiết kế API Java hiện đại
+
+1. **Ưu tiên chữ ký rõ nghĩa.** Tránh tạo những overload chỉ khác nhau ở `int`/`Integer` hay `Object`/`int` nếu người gọi khó dự đoán phương thức nào chạy. Có thể dùng tên riêng để thể hiện ý nghĩa của từng thao tác.
+2. **Quy định rõ giá trị `null`.** Wrapper cho phép null, primitive thì không. Kiểm tra null trước khi unbox nếu null là dữ liệu có thể xuất hiện.
+3. **Không dựa vào ép kiểu để chữa thiết kế khó hiểu.** Ép kiểu tại nơi gọi hữu ích khi cần chủ động chọn overload, nhưng API dễ sử dụng hơn khi tránh các chữ ký gây mơ hồ.
+4. **Cẩn thận khi thêm overload vào thư viện dùng chung.** Kiểm tra lại các lời gọi có đối số là wrapper, primitive, `null`, mảng và `varargs`; kết quả phân giải có thể thay đổi sau khi biên dịch lại.
+5. **Đọc kiểu khai báo, không suy từ giá trị lúc chạy.** Khi phân tích bug, xác định kiểu tĩnh của từng đối số và viết ra pha đầu tiên có phương thức áp dụng được.
+
+Một quy trình rà soát nhanh khi gặp lời gọi khó đoán: ghi các chữ ký overload → ghi kiểu tĩnh của từng đối số → xét các ứng viên pha 1 → nếu rỗng thì xét pha 2 → nếu vẫn rỗng mới xét pha 3 → trong pha được chọn, tìm phương thức cụ thể nhất hoặc xác định tính mơ hồ.
+
+## 8. Tự kiểm tra
+
+Cho chương trình:
+
+```java
+public class Quiz {
+    static String m(long value) { return "long"; }
+    static String m(Integer value) { return "Integer"; }
+    static String m(Object value) { return "Object"; }
+
+    public static void main(String[] args) {
+        Integer a = Integer.valueOf(3);
+        Object b = a;
+
+        System.out.println(m(3));
+        System.out.println(m(a));
+        System.out.println(m(b));
+        System.out.println(m(null));
+    }
 }
 ```
 
-`null` phù hợp với cả hai tham số tham chiếu, nhưng `Integer` và `Long` không có quan hệ kiểu con giúp chọn duy nhất bản cụ thể hơn. Không có quyết định dựa trên “wrapper số nhỏ hơn” hoặc thứ tự viết phương thức.
+**Dự đoán bốn dòng kết quả trước khi xem đáp án.**
 
-Nếu thật sự muốn một chữ ký cụ thể, một biểu thức có kiểu rõ như `(Integer) null` có thể giải quyết lựa chọn. Việc chọn chữ ký không bảo đảm phần triển khai chấp nhận `null`; cần giữ đúng hợp đồng API.
+**Đáp án và giải thích:**
 
-### 8.2. Nhiều đối số có thể làm hai phương án ngang nhau
+```text
+long
+Integer
+Object
+Integer
+```
 
-Với `mix(int, Integer)` và `mix(Integer, int)`, lời gọi `mix(1, 1)` cần boxing ở một vị trí đối với mỗi ứng viên. Không có quy tắc cộng “số phép boxing” rồi tự chọn theo vị trí đầu tiên; lời gọi mơ hồ vì không có một chữ ký cụ thể hơn chữ ký kia trên toàn bộ các vị trí cần xét.
+- `m(3)`: `int` → `long` ở pha 1; boxing thành `Integer` nằm ở pha 2.
+- `m(a)`: `Integer` khớp trực tiếp và cụ thể hơn `Object` ở pha 1.
+- `m(b)`: kiểu tĩnh của `b` là `Object` nên chọn `m(Object)`.
+- `m(null)`: `null` không khớp `long`; trong các overload tham chiếu, `Integer` cụ thể hơn `Object`.
 
-Thiết kế API tránh những cặp overload dễ mơ hồ thường tốt hơn việc buộc mọi người gọi phải thêm cast để thể hiện ý định.
+## 9. Tài liệu chuẩn để đối chiếu
 
-### 8.3. Không tự mở rộng int rồi boxing thành Long
+- [JLS 15.12.2 — Compile-Time Step 2: Determine Method Signature](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.12.2): ba pha applicability và quy tắc chọn phương thức cụ thể nhất.
+- [JLS 5.3 — Invocation Contexts](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-5.html#jls-5.3): các chuyển đổi có thể xảy ra khi truyền đối số.
+- [JLS 5.1.7 — Boxing Conversion](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-5.html#jls-5.1.7) và [JLS 5.1.8 — Unboxing Conversion](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-5.html#jls-5.1.8): cơ chế boxing/unboxing.
 
-Nếu chỉ có một phương thức nhận `Long`, truyền một biểu thức `int` không tự hợp lệ nhờ chuỗi `int → long → Long`. Ngữ cảnh lời gọi chỉ cho những kết hợp chuyển đổi được ngôn ngữ quy định.
-
-Có thể truyền `1L`, truyền một biến `long`, hoặc chuyển biểu thức sang `long` rõ ràng khi đó đúng là kiểu dữ liệu mong muốn. Đừng suy từ việc `Integer → int → long` được phép rằng mọi chuỗi kết hợp ngược lại đều được phép.
-
-Các phép chuyển trong ngữ cảnh lời gọi được quy định tại [JLS §5.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.3).
-
-## 9. Cách phân tích một lời gọi có boxing
-
-1. Ghi lại kiểu của từng biểu thức đối số: `int`, `Integer`, `Number`, `Object`, mảng hay `null`.
-2. Xác định nhóm phương thức có tên và số tham số phù hợp; với varargs, ghi cả dạng tham số mảng.
-3. Kiểm tra giai đoạn đầu chưa cần boxing/unboxing. Nếu đã có ứng viên, chọn cụ thể nhất trong nhóm đó.
-4. Chỉ khi chưa có, xét những phép boxing/unboxing hợp lệ trong lời gọi số đối số cố định.
-5. Nếu vẫn chưa có, xét cách gọi số đối số thay đổi.
-6. Nếu nhiều ứng viên không có một lựa chọn cụ thể nhất, coi đó là lỗi mơ hồ cần sửa khai báo hoặc ý định lời gọi.
-7. Sau khi chọn được phương thức, kiểm tra riêng hành vi lúc chạy như mở hộp `null`, nội dung dữ liệu và điều kiện đầu vào.
-
-Đừng chọn overload bằng kiểu dữ liệu đang được in ra hay lớp runtime của một đối tượng. Trong các nhóm phương thức không generic của bài, kiểu tĩnh và quy tắc chuyển đổi của lời gọi là cơ sở cần dùng.
-
-## 10. Tự kiểm tra
-
-1. Với `select(long)` và `select(Integer)`, đối số `int` chọn bản nào?
-2. Với `referenceFirst(Number)` và `referenceFirst(long)`, đối số `Integer` chọn bản nào?
-3. Vì sao `spread(new int[] {1, 2})` không phải chờ đến giai đoạn gom đối số varargs?
-4. `ambiguous(Integer)` và `ambiguous(Long)` có tự chọn được khi truyền literal `null` không?
-5. Chọn được overload có bảo đảm lời gọi không gây `NullPointerException` do unboxing không?
-
-Đáp án:
-
-1. Bản nhận `long`, vì mở rộng nguyên thủy phù hợp trước giai đoạn cần boxing.
-2. Bản nhận `Number`, vì mở rộng tham chiếu phù hợp trước giai đoạn cần unboxing.
-3. Đối số đã là mảng phù hợp với tham số `int[]`, nên có thể xét như lời gọi cố định.
-4. Không. Hai kiểu wrapper không tạo được một lựa chọn cụ thể hơn duy nhất cho `null`.
-5. Không. Việc chọn chữ ký và việc thực hiện chuyển đổi giá trị lúc chạy là hai bước cần phân biệt.
-
-Hãy tìm giai đoạn phù hợp đầu tiên, rồi giải quyết tính cụ thể nhất trong giai đoạn đó. Cách đọc này đáng tin hơn một khẩu quyết coi boxing, mở rộng số và varargs là những điểm ưu tiên có thể cộng tùy ý.
+Các quy tắc trình bày ở đây xuất hiện từ Java 5 và tiếp tục có ý nghĩa khi đọc, bảo trì và thiết kế mã Java ngày nay.

@@ -1,233 +1,403 @@
 # Iterator ảnh chụp của collection copy-on-write
 
-Giả sử ứng dụng đang duyệt danh sách bên nhận thông báo, trong khi một luồng khác thêm hoặc gỡ một bên nhận. Ta muốn lượt duyệt tiếp tục với một danh sách ổn định, không phải khóa danh sách trong suốt thời gian gọi các bên nhận.
+## 1. Snapshot iterator giải quyết vấn đề gì?
 
-`CopyOnWriteArrayList` và `CopyOnWriteArraySet` hỗ trợ kiểu duyệt **ảnh chụp (snapshot iterator)**: iterator giữ một phiên bản cấu trúc collection tại lúc nó được tạo. Việc sửa collection sau đó không làm iterator đang có đổi sang phiên bản mới.
+Trong ứng dụng nhiều luồng, một danh sách có thể vừa được đọc vừa được cập nhật. Nếu dùng ArrayList thông thường và một luồng thêm/xóa phần tử trong lúc luồng khác duyệt, chương trình có thể gặp lỗi dữ liệu hoặc ConcurrentModificationException. Một lựa chọn cho tình huống đọc nhiều, cập nhật ít là CopyOnWriteArrayList.
 
-Bảo đảm này vẫn áp dụng trong Java hiện đại. Điều cần đánh đổi là chi phí các lần ghi và việc iterator có thể cố ý nhìn dữ liệu thành viên cũ.
+CopyOnWriteArrayList là collection đồng thời được đưa vào từ Java 5 và vẫn áp dụng trong Java hiện đại. Điểm nổi bật của nó là iterator duyệt một **snapshot** của danh sách tại thời điểm iterator được tạo. Các lần thêm, xóa hoặc thay thế phần tử sau thời điểm đó không làm thay đổi tập phần tử mà iterator hiện tại nhìn thấy.
 
-## 1. Ảnh chụp được xác lập lúc nào?
+Đổi lại, mỗi thao tác làm thay đổi danh sách phải tạo một bản sao mảng chứa các tham chiếu phần tử. Vì vậy, cấu trúc này phù hợp với danh sách nhỏ hoặc vừa, đọc rất thường xuyên và cập nhật tương đối hiếm, chẳng hạn danh sách listener, subscriber hoặc cấu hình được đọc nhiều lần.
 
-Mốc quan trọng là lúc gọi `iterator()` hoặc `listIterator()`, không phải lúc bắt đầu gọi `next()`.
+Sau bài học, bạn có thể:
+
+- Giải thích iterator của CopyOnWriteArrayList chụp trạng thái ở thời điểm nào.
+- Dự đoán phần tử nào xuất hiện khi danh sách bị thêm/xóa trong lúc duyệt.
+- Phân biệt snapshot iterator với iterator fail-fast.
+- Hiểu vì sao iterator không hỗ trợ remove, set và add.
+- Phân biệt snapshot của cấu trúc danh sách với trạng thái mutable của đối tượng bên trong.
+- Đánh giá chi phí ghi và chọn đúng tình huống sử dụng.
+
+## 2. Ngữ nghĩa snapshot của iterator
+
+Khi gọi iterator() trên CopyOnWriteArrayList, iterator giữ một snapshot của mảng backing tại thời điểm tạo. Snapshot đó không thay đổi trong suốt vòng đời iterator.
+
+Giả sử danh sách ban đầu là:
 
 ```text
-T0: list chứa [A, B, C]
-T1: tạo iterator I1
-T2: xóa B, thay A bằng A2, thêm D vào list
-T3: list hiện tại là [A2, C, D]
-T4: I1 vẫn duyệt [A, B, C]
-T5: tạo I2; I2 duyệt [A2, C, D]
+[A, B]
 ```
 
-Nếu việc tạo iterator chạy đồng thời với một cập nhật, không nên dự đoán trước nó sẽ bắt được phiên bản trước hay sau cập nhật chỉ từ thứ tự các dòng log. Sau khi đã nhận một phiên bản, lượt duyệt giữ phiên bản đó.
+Luồng đọc tạo iterator, sau đó luồng ghi thêm C và xóa A. Danh sách hiện tại trở thành [B, C], nhưng iterator đã tạo trước đó vẫn duyệt [A, B].
 
-Trong vòng `for-each`, iterator được tạo khi bước vào vòng duyệt. Một lần `for-each` mới có thể thấy phiên bản mới hơn lần trước.
+| Thời điểm | Danh sách hiện tại | Iterator đã tạo trước thay đổi |
+| --- | --- | --- |
+| Ban đầu | [A, B] | Chưa tạo |
+| Tạo iterator it | [A, B] | Snapshot [A, B] |
+| Thêm C | [A, B, C] | Vẫn là [A, B] |
+| Xóa A | [B, C] | Vẫn là [A, B] |
+| Tạo iterator mới it2 | [B, C] | it2 thấy [B, C] |
 
-## 2. Vì sao sửa collection không phá lượt duyệt?
+Điều này mang lại một lượt duyệt ổn định: consumer không phải xử lý việc mảng backing thay đổi giữa hai lần gọi next(). Iterator cũ không nhìn thấy phần tử được thêm sau khi nó được tạo và vẫn có thể trả về phần tử đã bị xóa khỏi danh sách hiện tại.
 
-`CopyOnWriteArrayList` dùng một mảng nền. Khi cần cập nhật cấu trúc hoặc thay phần tử, lớp công bố một phiên bản mảng mới thay vì sửa phiên bản mà iterator cũ đang dùng.
+### 2.1. Thay đổi danh sách không làm iterator cũ cập nhật
 
-Iterator giữ tham chiếu tới phiên bản đã nhận. Vì mảng phiên bản đó không bị đổi bởi các lần cập nhật collection sau này, iterator không cần chờ bên ghi chỉ để đi qua các phần tử của ảnh chụp.
-
-Điểm dễ nhầm: **không phải mỗi lần gọi `iterator()` đều sao chép sâu toàn bộ danh sách**. Mô hình là giữ tham chiếu tới phiên bản mảng hiện hữu; chi phí sao chép gắn chủ yếu với các cập nhật. Hợp đồng được mô tả tại [CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html).
-
-`CopyOnWriteArraySet` dùng một `CopyOnWriteArrayList` nội bộ, nên iterator cũng dựa trên ảnh chụp mảng tại lúc tạo. Nó giữ ngữ nghĩa tập hợp không trùng, khác với danh sách cho phép phần tử lặp. [CopyOnWriteArraySet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArraySet.html).
-
-## 3. Điều gì được nhìn thấy và không được nhìn thấy?
-
-| Thay đổi sau khi iterator được tạo | Iterator cũ | Iterator tạo sau thay đổi |
-|---|---|---|
-| Thêm D | Không thấy D | Thấy D theo phiên bản mới |
-| Xóa B | Vẫn có thể trả B từ ảnh chụp cũ | Không còn B |
-| `set` vị trí của A thành A2 | Vẫn trả tham chiếu A cũ | Trả tham chiếu A2 mới |
-| Sửa trường bên trong đối tượng A | Không phải ảnh chụp sâu của trường đó | Cũng cần tuân thủ hợp đồng đồng bộ hóa của đối tượng |
-
-Ảnh chụp ổn định là ảnh chụp **các vị trí/tham chiếu thành viên**, không phải đóng băng toàn bộ đồ thị đối tượng.
-
-Ví dụ một phần tử `Box` có trường `value`: iterator giữ cùng tham chiếu tới `Box`, nên một lần sửa trường không tạo ra `Box` cũ riêng cho iterator. Nếu đọc và sửa trường ở nhiều luồng, cần cơ chế đồng bộ hóa thích hợp; không được suy ra giá trị chắc chắn mới nhất chỉ vì collection là copy-on-write.
-
-Với phần tử bất biến như `String`, người đọc thường dễ coi nội dung là ổn định hơn vì bản thân đối tượng cũng không thay đổi.
-
-## 4. Chương trình chạy đầy đủ
-
-Lưu thành `SnapshotIteratorDemo.java`. Ví dụ dùng một luồng ghi và chờ nó kết thúc trước khi in để mốc phiên bản và stdout rõ ràng.
+Ví dụ:
 
 ```java
-import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.List;
-import java.util.ListIterator;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 public class SnapshotIteratorDemo {
-    static <E> List<E> collect(Iterator<E> iterator) {
-        List<E> result = new ArrayList<>();
-        while (iterator.hasNext()) {
-            result.add(iterator.next());
-        }
-        return result;
-    }
-
-    static class Box {
-        int value;
-        Box(int value) {
-            this.value = value;
-        }
-    }
-
-    public static void main(String[] args) throws InterruptedException {
+    public static void main(String[] args) {
         CopyOnWriteArrayList<String> names =
-                new CopyOnWriteArrayList<>(List.of("A", "B", "C"));
-        Iterator<String> oldIterator = names.iterator();
-        ListIterator<String> oldCursor = names.listIterator();
+                new CopyOnWriteArrayList<String>();
+        names.add("An");
+        names.add("Binh");
 
-        Thread writer = new Thread(() -> {
-            names.remove("B");
-            names.set(0, "A2");
-            names.add("D");
-        }, "writer");
-        writer.start();
-        writer.join();
+        Iterator<String> snapshot = names.iterator();
 
-        System.out.println("old iterator: " + collect(oldIterator));
-        System.out.println("current list: " + names);
-        System.out.println("new iterator: " + collect(names.iterator()));
-        System.out.println("old list iterator first: " + oldCursor.next());
+        names.add("Chi");
+        names.remove("An");
 
-        try {
-            oldCursor.set("X");
-        } catch (UnsupportedOperationException e) {
-            System.out.println("listIterator.set: unsupported");
-        }
-        try {
-            oldCursor.add("Y");
-        } catch (UnsupportedOperationException e) {
-            System.out.println("listIterator.add: unsupported");
-        }
-        try {
-            oldCursor.remove();
-        } catch (UnsupportedOperationException e) {
-            System.out.println("iterator.remove: unsupported");
+        System.out.println("Current list: " + names);
+
+        System.out.print("Old snapshot: ");
+        while (snapshot.hasNext()) {
+            System.out.print(snapshot.next() + " ");
         }
 
-        Box box = new Box(7);
-        CopyOnWriteArrayList<Box> boxes =
-                new CopyOnWriteArrayList<>(List.of(box));
-        Iterator<Box> shallowSnapshot = boxes.iterator();
-        box.value = 9; // Same thread: no concurrent field access in this demo.
-        System.out.println("value through snapshot: "
-                + shallowSnapshot.next().value);
+        System.out.println();
+        System.out.println("New iterator: " + names.iterator().next());
     }
 }
 ```
 
-Biên dịch và chạy với Java 17 trở lên:
-
-```shell
-javac -encoding UTF-8 --release 17 SnapshotIteratorDemo.java
-java SnapshotIteratorDemo
-```
-
-Stdout:
+Kết quả minh họa:
 
 ```text
-old iterator: [A, B, C]
-current list: [A2, C, D]
-new iterator: [A2, C, D]
-old list iterator first: A
-listIterator.set: unsupported
-listIterator.add: unsupported
-iterator.remove: unsupported
-value through snapshot: 9
+Current list: [Binh, Chi]
+Old snapshot: An Binh
+New iterator: Binh
 ```
 
-Giải thích:
+Iterator snapshot được tạo trước hai thao tác cập nhật nên vẫn giữ An và Binh. Iterator mới được tạo sau cập nhật nên đọc trạng thái mới.
 
-1. Cả `oldIterator` và `oldCursor` được tạo trước khi luồng ghi chạy, nên giữ phiên bản `[A, B, C]`.
-2. Sau `writer.join()`, luồng ghi đã hoàn tất và không còn bên khác sửa danh sách trong ví dụ. Danh sách hiện tại và iterator mới đều cho `[A2, C, D]`.
-3. `oldCursor.next()` vẫn trả A, dù danh sách hiện tại đã thay vị trí đầu thành A2.
-4. Các phương thức sửa thông qua iterator ném `UnsupportedOperationException`. Lỗi này khác `ConcurrentModificationException`; nó báo thao tác không được hỗ trợ.
-5. `box.value = 9` và lần đọc tiếp theo đều ở luồng chính. Kết quả 9 chứng minh ảnh chụp không sao chép sâu `Box`, không phải một thí nghiệm về đọc/ghi trường thiếu đồng bộ giữa các luồng.
+### 2.2. Snapshot được xác định khi gọi iterator()
 
-`join()` trong ví dụ giúp sắp mốc để quan sát rõ kết quả cuối của bên ghi. Bảo đảm iterator ảnh chụp không phụ thuộc việc bắt buộc chờ bên ghi xong mới được duyệt; nó cho phép lượt duyệt diễn ra đồng thời với các cập nhật.
-
-## 5. Iterator chỉ đọc, collection vẫn có thể sửa
-
-Trong `Iterator`, `remove()` là thao tác tùy chọn. `ListIterator` cũng có các thao tác tùy chọn `remove`, `set`, `add`; sự hiện diện của phương thức trên giao diện không có nghĩa mọi iterator đều hỗ trợ. Xem [Iterator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html) và [ListIterator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ListIterator.html).
-
-Với iterator của collection copy-on-write:
-
-- `Iterator.remove()` không được hỗ trợ.
-- `ListIterator.remove()`, `set(...)`, `add(...)` không được hỗ trợ.
-- Việc duyệt tới/lùi và đọc vị trí của `ListIterator` vẫn theo ảnh chụp mà nó giữ.
-
-Muốn cập nhật, gọi phương thức trên collection hiện tại, chẳng hạn `list.remove(value)`, `list.add(value)` hoặc một thao tác hàng loạt phù hợp. Iterator cũ vẫn tiếp tục trên phiên bản cũ.
-
-Không giả định chỉ số từ iterator cũ còn chỉ đúng phần tử trên danh sách hiện tại. Nếu một luồng đã thêm/xóa phía trước, `list.remove(index)` tính theo phiên bản mới có thể loại phần tử khác. Khi cần cập nhật một phần tử xác định, dùng định danh ổn định và giao thức kiểm tra điều kiện phù hợp thay vì dùng chỉ số cũ như một quyền giữ chỗ.
-
-Nếu cần lọc nhiều phần tử, xem xét `removeIf` trên chính collection thay cho việc xóa từng phần tử trong vòng lặp. Điều này vẫn phải có nghĩa nghiệp vụ rõ ràng đối với trạng thái collection hiện tại và chi phí cập nhật.
-
-## 6. Phân biệt ba kiểu iterator
-
-| Kiểu duyệt | Ví dụ thường gặp | Khi collection đổi sau lúc tạo iterator |
-|---|---|---|
-| Phát hiện sửa đổi (fail-fast) | Iterator của `ArrayList` | Có thể phát hiện sửa cấu trúc và ném `ConcurrentModificationException`; không phải cơ chế đồng bộ hóa |
-| Ảnh chụp | Iterator của `CopyOnWriteArrayList`/`Set` | Tiếp tục phiên bản cấu trúc lúc tạo, không thấy cập nhật collection sau đó |
-| Yếu nhất quán (weakly consistent) | Nhiều collection đồng thời như `ConcurrentHashMap` | Có thể phản ánh một số cập nhật; không hứa một phiên bản cấu trúc cố định tại lúc tạo |
-
-Đặc tính fail-fast được mô tả tại [ArrayList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayList.html); đặc tính duyệt yếu nhất quán được tổng hợp tại [java.util.concurrent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html).
-
-Điểm phân biệt không chỉ là “có ném ngoại lệ hay không”. Snapshot và weakly consistent đều có thể duyệt cùng lúc với cập nhật nhưng cung cấp ngữ nghĩa quan sát khác nhau.
-
-Không xem việc không ném `ConcurrentModificationException` là chứng minh toàn bộ ứng dụng nhất quán. Một ảnh chụp của danh sách người nhận không tự là ảnh chụp đồng bộ với một bản đồ quyền hạn hoặc cấu hình khác đang thay đổi.
-
-Ảnh chụp cũng không làm trạng thái con trỏ của cùng một iterator thành cơ chế chia việc cho nhiều luồng. Cách dùng dễ kiểm soát là mỗi lượt duyệt sở hữu iterator riêng.
-
-## 7. Ứng dụng: danh sách bên nhận sự kiện
-
-Copy-on-write thường phù hợp khi danh sách ít thay đổi nhưng được duyệt rất nhiều, chẳng hạn danh sách bên nhận sự kiện. Ý nghĩa mong muốn có thể là:
-
-```text
-Bắt đầu gửi một sự kiện → xác lập tập bên nhận cho lượt gửi đó.
-Thêm/gỡ bên nhận trong lúc gửi → có hiệu lực ở các lượt duyệt sau.
-```
-
-Đoạn minh họa trong một lớp đã có collection và kiểu `Listener`:
+Snapshot không được xác định khi gọi hasNext() hoặc next(). Mốc quan trọng là lúc gọi iterator():
 
 ```java
-for (Listener listener : listeners) {
-    listener.onEvent(event);
+Iterator<String> it = names.iterator(); // Chụp trạng thái tại đây
+
+names.add("New");
+
+while (it.hasNext()) {
+    System.out.println(it.next()); // Không thấy "New"
 }
 ```
 
-Nếu một bên nhận bị gỡ sau lúc iterator đã được tạo, nó vẫn có thể nhận sự kiện của lượt hiện tại. Đây là hệ quả có chủ đích của snapshot, không phải lỗi bộ nhớ.
+Vòng lặp for-each trên CopyOnWriteArrayList cũng dùng iterator. Snapshot được lấy khi vòng lặp bắt đầu và iterator được tạo:
 
-Nếu yêu cầu nghiệp vụ là “sau khi lệnh gỡ trả về, tuyệt đối không được có bất kỳ callback nào tới bên nhận đó”, chỉ xóa khỏi collection copy-on-write chưa đủ. Cần giao thức bổ sung để phối hợp lượt gửi đang chạy, trạng thái kích hoạt hoặc thời điểm hoàn tất hủy đăng ký.
-
-Tương tự, một bên nhận mới thêm giữa lượt gửi có thể bắt đầu nhận từ lượt sau. Hãy chọn kiểu collection khi ngữ nghĩa này phù hợp, không chỉ vì nó tránh ngoại lệ.
-
-## 8. Chi phí sao chép và giữ phiên bản cũ
-
-Copy-on-write chuyển chi phí sang phía ghi: những cập nhật làm thay đổi nội dung thường cần tạo và công bố mảng mới. Nếu danh sách lớn và bị thêm/xóa thường xuyên, tổng cấp phát, sao chép và thu gom rác có thể cao.
-
-Iterator tồn tại lâu có thể tiếp tục giữ mảng phiên bản cũ cùng các tham chiếu phần tử trong mảng đó. Một phần tử đã bị xóa khỏi danh sách hiện tại chưa chắc được thu gom ngay nếu vẫn còn được giữ bởi ảnh chụp hoặc tham chiếu khác.
-
-Ví dụ suy luận:
-
-```text
-I1 giữ phiên bản V1.
-Bên ghi tạo V2, V3, V4.
-Collection hiện tại dùng V4, nhưng I1 vẫn cần V1 để duyệt.
+```java
+for (String name : names) {
+    // Duyệt snapshot của names tại lúc iterator được tạo.
+}
 ```
 
-Không phải toàn bộ V2/V3 bắt buộc còn sống; phiên bản nào không còn tham chiếu phù hợp có thể được thu gom. Điều cần tránh là giữ nhiều iterator/ảnh chụp cũ không cần thiết rồi coi `clear()` trên collection hiện tại là giải phóng chắc chắn mọi phần tử.
+Nếu cần thấy cập nhật mới, tạo iterator mới hoặc bắt đầu một lượt duyệt mới.
 
-Vì vậy, nên hoàn tất lượt duyệt và không lưu iterator lâu hơn mục đích sử dụng. Khi chọn collection, đo cả tỉ lệ đọc/ghi, kích thước danh sách và thời gian tồn tại của các ảnh chụp.
+## 3. Iterator không fail-fast khi danh sách thay đổi
 
-## 9. Tự kiểm tra
+Iterator của nhiều collection thông thường như ArrayList có cơ chế fail-fast: khi phát hiện cấu trúc collection bị sửa ngoài iterator trong lúc duyệt, nó có thể ném ConcurrentModificationException. Cơ chế này chủ yếu giúp phát hiện lỗi lập trình; nó không phải cơ chế đồng bộ và không bảo đảm phát hiện mọi race.
 
-1. Tạo iterator rồi thêm một phần tử trước lần `next()` đầu: iterator có thấy phần tử mới không? — Không; mốc phiên bản đã được xác lập lúc tạo iterator.
-2. Xóa phần tử khỏi danh sách hiện tại có khiến iterator cũ không trả nó nữa không? — Không; iterator vẫn có tham chiếu trong ảnh chụp cũ.
-3. Snapshot có đóng băng mọi trường của một đối tượng có thể thay đổi không? — Không.
-4. Có dùng `iterator.remove()` để cập nhật `CopyOnWriteArrayList` không? — Không; thao tác đó không được hỗ trợ.
-5. Vì sao danh sách ít ghi, nhiều duyệt phù hợp hơn danh sách liên tục cập nhật? — Việc ghi phải trả chi phí sao chép để đổi lấy lượt duyệt ổn định.
+Iterator của CopyOnWriteArrayList dùng snapshot riêng nên việc thêm/xóa danh sách sau khi tạo iterator không làm iterator đó ném ConcurrentModificationException chỉ vì các cập nhật ấy.
+
+| Đặc điểm | Iterator ArrayList | Iterator CopyOnWriteArrayList |
+| --- | --- | --- |
+| Trạng thái được duyệt | Trạng thái collection có thể bị thay đổi trong lúc duyệt | Snapshot tại lúc tạo iterator |
+| Cập nhật cấu trúc từ luồng khác | ArrayList không thread-safe; có thể gây race hoặc fail-fast | Iterator tiếp tục duyệt snapshot cũ |
+| Có thấy phần tử thêm sau khi tạo iterator? | Không có semantics snapshot; hành vi khi sửa đồng thời không an toàn | Không |
+| Có thấy phần tử bị xóa sau khi tạo iterator? | Không có bảo đảm an toàn khi sửa đồng thời | Iterator cũ vẫn có thể trả về phần tử đó |
+| Có thể ném ConcurrentModificationException do cập nhật danh sách sau khi tạo iterator? | Có thể | Không vì các cập nhật đó |
+| Iterator có sửa collection được không? | Có hỗ trợ một số thao tác sửa theo hợp đồng iterator | remove() không được hỗ trợ |
+
+Không nên hiểu “không fail-fast” thành “mọi loại truy cập đều tự động an toàn”. Bảo đảm snapshot chỉ áp dụng cho iterator của collection này. Các thao tác nghiệp vụ khác và trạng thái bên trong phần tử vẫn cần được thiết kế đồng bộ.
+
+## 4. Iterator snapshot không hỗ trợ sửa danh sách
+
+Iterator của CopyOnWriteArrayList không hỗ trợ sửa collection thông qua iterator. Các lời gọi sau ném UnsupportedOperationException:
+
+- Iterator.remove().
+- ListIterator.remove().
+- ListIterator.set(E).
+- ListIterator.add(E).
+
+Ví dụ:
+
+```java
+import java.util.Iterator;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+public class SnapshotIteratorReadOnlyDemo {
+    public static void main(String[] args) {
+        CopyOnWriteArrayList<String> values =
+                new CopyOnWriteArrayList<String>();
+        values.add("one");
+        values.add("two");
+
+        Iterator<String> iterator = values.iterator();
+        iterator.next();
+
+        try {
+            iterator.remove();
+        } catch (UnsupportedOperationException ex) {
+            System.out.println("Snapshot iterator is read-only");
+        }
+
+        System.out.println(values); // [one, two]
+    }
+}
+```
+
+Nếu cần cập nhật danh sách, gọi các phương thức trên collection như add, remove, set hoặc addIfAbsent. Những thao tác đó tạo phiên bản cấu trúc mới; iterator đã tồn tại vẫn giữ snapshot cũ.
+
+## 5. ListIterator và Spliterator cũng có snapshot
+
+listIterator() của CopyOnWriteArrayList cũng duyệt snapshot tại thời điểm tạo. Nó hỗ trợ đọc theo hai chiều và truy cập chỉ số trong snapshot, nhưng các thao tác sửa như add, set và remove không được hỗ trợ.
+
+Ví dụ:
+
+```java
+import java.util.ListIterator;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+public class SnapshotListIteratorDemo {
+    public static void main(String[] args) {
+        CopyOnWriteArrayList<String> values =
+                new CopyOnWriteArrayList<String>();
+        values.add("A");
+        values.add("B");
+
+        ListIterator<String> iterator = values.listIterator();
+        values.add("C");
+
+        while (iterator.hasNext()) {
+            System.out.println(iterator.next());
+        }
+        // Chỉ in A và B.
+    }
+}
+```
+
+Spliterator của CopyOnWriteArrayList cũng phản ánh snapshot và báo các đặc tính IMMUTABLE, ORDERED, SIZED, SUBSIZED. Điều này hữu ích cho các thao tác duyệt và chia nhỏ công việc đọc; nó không có nghĩa các đối tượng phần tử được deep-copy hoặc bất biến.
+
+## 6. Vì sao copy-on-write phù hợp với đọc nhiều, ghi ít?
+
+Ý tưởng copy-on-write là không sửa mảng backing đang được reader sử dụng. Khi một thao tác làm thay đổi cấu trúc danh sách:
+
+1. Collection tạo mảng mới chứa trạng thái sau cập nhật.
+2. Thao tác ghi áp dụng thay đổi lên mảng mới.
+3. Collection công bố mảng mới làm trạng thái hiện tại.
+4. Iterator cũ tiếp tục tham chiếu snapshot trước đó; iterator mới nhận trạng thái mới.
+
+Nhờ vậy, reader có thể duyệt mảng snapshot mà không phải khóa danh sách trong toàn bộ thời gian duyệt. Các thao tác đọc thường rẻ và không cần khóa duyệt; đổi lại, thao tác ghi có chi phí sao chép.
+
+### 6.1. Chi phí cập nhật
+
+Khi danh sách có n phần tử, một thao tác thêm, xóa hoặc thay thế làm thay đổi cấu trúc thường cần tạo mảng mới chứa các tham chiếu phần tử. Chi phí thời gian và bộ nhớ cho một lần cập nhật vì vậy thường tỷ lệ với kích thước danh sách.
+
+Nếu có nhiều writer cùng cập nhật:
+
+- Các thao tác ghi phải phối hợp để công bố một trạng thái nhất quán.
+- Việc sao chép mảng có thể tạo áp lực cấp phát và garbage collection.
+- Các writer có thể tranh chấp trên đường cập nhật.
+- Snapshot iterator đang sống có thể giữ mảng cũ và các tham chiếu phần tử của nó lâu hơn.
+
+CopyOnWriteArrayList không phải lựa chọn tối ưu cho danh sách lớn được thêm/xóa liên tục hoặc workload có tỷ lệ ghi cao.
+
+### 6.2. Một thao tác thêm nhiều phần tử
+
+Nếu cần thêm một nhóm phần tử, addAll(collection) thường hợp lý hơn việc gọi add() lặp lại nhiều lần vì thao tác theo lô có thể tạo một phiên bản mới trong một lần cập nhật. Tuy nhiên, việc sao chép vẫn có chi phí theo số phần tử hiện có và số phần tử được thêm.
+
+Không nên biến copy-on-write thành hàng đợi công việc. Nếu producer liên tục enqueue và consumer liên tục dequeue, mỗi lần thay đổi cấu trúc có thể phải sao chép mảng; BlockingQueue thường phù hợp hơn.
+
+## 7. Snapshot của danh sách là snapshot nông
+
+Một điểm rất quan trọng: CopyOnWriteArrayList sao chép **mảng chứa tham chiếu**, không sao chép sâu từng đối tượng.
+
+Ví dụ:
+
+```java
+import java.util.Iterator;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+public class ShallowSnapshotDemo {
+    static final class User {
+        String status;
+
+        User(String status) {
+            this.status = status;
+        }
+    }
+
+    public static void main(String[] args) {
+        User user = new User("ACTIVE");
+        CopyOnWriteArrayList<User> users =
+                new CopyOnWriteArrayList<User>();
+        users.add(user);
+
+        Iterator<User> snapshot = users.iterator();
+
+        user.status = "DISABLED";
+
+        User fromSnapshot = snapshot.next();
+        System.out.println(fromSnapshot.status); // DISABLED
+    }
+}
+```
+
+Iterator giữ tham chiếu tới cùng đối tượng User. Việc thay đổi user.status không làm thay đổi cấu trúc mảng nhưng có thể được nhìn thấy qua tham chiếu trong snapshot nếu có cơ chế hiển thị phù hợp; nếu hai luồng đọc/ghi đồng thời mà không đồng bộ, đây có thể là data race.
+
+Vì thế:
+
+- Snapshot bảo vệ tính ổn định của **các vị trí và tham chiếu phần tử trong danh sách**.
+- Snapshot không biến đối tượng phần tử thành immutable.
+- Collection không tự khóa các field bên trong phần tử.
+- Nếu nhiều luồng sửa object, hãy dùng object bất biến, volatile, atomic hoặc lock phù hợp.
+
+Với dữ liệu cấu hình, một cách thiết kế dễ suy luận là tạo object bất biến mới rồi thay phần tử trong list, thay vì sửa nhiều field của object đang được các reader giữ tham chiếu.
+
+## 8. Memory consistency khi công bố phần tử
+
+CopyOnWriteArrayList có memory consistency effect theo hợp đồng của concurrent collections: các hành động trong một luồng trước khi đặt một object vào list xảy ra trước các hành động sau khi luồng khác truy cập hoặc lấy chính phần tử đó từ list.
+
+Điều này hỗ trợ công bố object đã được khởi tạo:
+
+1. Producer tạo object và thiết lập các field.
+2. Producer thêm object vào CopyOnWriteArrayList.
+3. Reader lấy phần tử đó từ list.
+4. Reader được bảo đảm nhìn thấy các thao tác xảy ra trước khi object được đặt vào list theo quan hệ happens-before của API.
+
+Hợp đồng này không bao phủ các lần sửa field xảy ra **sau** khi object đã được đưa vào list. Nếu writer sửa object sau khi công bố trong khi reader đọc cùng field, cần cơ chế đồng bộ riêng.
+
+Không nhầm memory consistency effect với deep immutability: collection công bố trạng thái ban đầu an toàn, nhưng không tự làm object được lưu trở thành thread-safe.
+
+## 9. Tình huống thực tế: danh sách listener
+
+Một ứng dụng thường có nhiều listener đăng ký nhận sự kiện. Việc phát sự kiện xảy ra thường xuyên, trong khi đăng ký/hủy đăng ký ít hơn. Đây là trường hợp phù hợp với CopyOnWriteArrayList.
+
+```java
+import java.util.concurrent.CopyOnWriteArrayList;
+
+public class EventBus {
+    public interface Listener {
+        void onEvent(String event);
+    }
+
+    private final CopyOnWriteArrayList<Listener> listeners =
+            new CopyOnWriteArrayList<Listener>();
+
+    public boolean register(Listener listener) {
+        if (listener == null) {
+            throw new NullPointerException("listener");
+        }
+        return listeners.addIfAbsent(listener);
+    }
+
+    public boolean unregister(Listener listener) {
+        return listeners.remove(listener);
+    }
+
+    public void publish(String event) {
+        for (Listener listener : listeners) {
+            listener.onEvent(event);
+        }
+    }
+}
+```
+
+publish() duyệt một snapshot. Nếu listener được đăng ký sau khi iterator của lần publish hiện tại được tạo, listener đó sẽ tham gia từ lượt duyệt tiếp theo. Nếu listener bị gỡ sau khi snapshot được tạo, nó vẫn có thể được gọi trong lượt publish đang chạy.
+
+Đây là ngữ nghĩa quan trọng của việc hủy đăng ký: unregister() ngăn listener xuất hiện trong các snapshot mới, nhưng không bảo đảm không còn callback đang diễn ra hoặc callback từ snapshot đã tạo trước đó.
+
+Nếu nghiệp vụ yêu cầu sau khi unregister() trả về thì tuyệt đối không còn callback nào chạy, cần một giao thức lifecycle mạnh hơn, ví dụ trạng thái active có đồng bộ, bộ đếm callback đang chạy và thao tác chờ quiescence. Chỉ xóa phần tử khỏi CopyOnWriteArrayList chưa đủ để bảo đảm điều đó.
+
+### 9.1. Vì sao dùng addIfAbsent?
+
+Nếu viết:
+
+```java
+if (!listeners.contains(listener)) {
+    listeners.add(listener);
+}
+```
+
+hai luồng có thể cùng kiểm tra thấy listener chưa tồn tại rồi cùng thêm. Chuỗi kiểm tra và thêm không phải một thao tác nguyên tử.
+
+Dùng:
+
+```java
+listeners.addIfAbsent(listener);
+```
+
+để thực hiện kiểm tra và thêm theo hợp đồng của một phương thức collection. Nếu cần tập hợp listener không trùng lặp như một cấu trúc dữ liệu, có thể cân nhắc CopyOnWriteArraySet.
+
+## 10. Khi nào nên và không nên dùng CopyOnWriteArrayList?
+
+| Đặc điểm workload | Mức độ phù hợp | Lý do |
+| --- | --- | --- |
+| Danh sách listener đọc ở mỗi event, đăng ký ít | Phù hợp | Duyệt snapshot ổn định, ghi hiếm |
+| Danh sách cấu hình nhỏ được đọc rất thường xuyên | Phù hợp nếu thay đổi ít | Reader không phải khóa toàn bộ lượt duyệt |
+| Danh sách subscriber của một dispatcher | Phù hợp nếu số subscriber vừa phải và cập nhật hiếm | Snapshot cho mỗi lượt phát |
+| Hàng đợi producer–consumer có thêm/xóa liên tục | Không phù hợp | Mỗi lần thay đổi có chi phí sao chép |
+| Danh sách lớn với nhiều writer | Thường không phù hợp | Sao chép mảng và tranh chấp ghi tốn kém |
+| Cần iterator nhìn thấy cập nhật mới ngay giữa lượt duyệt | Không phù hợp | Iterator cố ý giữ snapshot cũ |
+| Cần cập nhật field bên trong element an toàn | Chưa đủ | Collection không làm element thread-safe |
+
+Nếu cần một map chia sẻ theo key, cân nhắc ConcurrentHashMap. Nếu cần trao đổi công việc có chờ, cân nhắc BlockingQueue. Nếu cần danh sách đọc nhiều và sửa ít, CopyOnWriteArrayList là lựa chọn tự nhiên hơn.
+
+## 11. Các lỗi thường gặp
+
+| Lỗi hoặc giả định | Hành vi đúng |
+| --- | --- |
+| Iterator sẽ thấy phần tử thêm sau khi iterator được tạo | Snapshot không thay đổi; tạo iterator mới để thấy trạng thái mới |
+| Iterator cũ sẽ bỏ qua phần tử đã bị xóa khỏi list | Iterator cũ vẫn có thể trả về phần tử trong snapshot |
+| Không có ConcurrentModificationException nghĩa là không có race ở mọi nơi | Chỉ lượt duyệt cấu trúc list có snapshot; field của element vẫn có thể race |
+| iterator.remove() sẽ cập nhật list | Iterator snapshot không hỗ trợ remove; gọi phương thức trên list |
+| Snapshot là deep copy | Chỉ mảng tham chiếu được copy; object bên trong vẫn dùng chung |
+| Mỗi lần đọc list là một snapshot chung | Mỗi iterator có snapshot riêng; nhiều lần gọi get() có thể quan sát các phiên bản khác nhau |
+| Gỡ listener nghĩa là callback đang chạy lập tức dừng | Snapshot đã tạo trước đó vẫn có thể gọi listener |
+| Copy-on-write tốt cho mọi collection đồng thời | Chi phí ghi cao; phù hợp read-heavy/write-rare |
+| contains() rồi add() bảo đảm không trùng | Hai lời gọi riêng có race; dùng addIfAbsent() |
+
+## 12. Bài tập tự kiểm tra
+
+1. Tạo CopyOnWriteArrayList gồm A và B. Tạo iterator, thêm C rồi xóa A. Iterator cũ trả về gì? Iterator mới trả về gì?
+2. Vì sao iterator của CopyOnWriteArrayList không cần ném ConcurrentModificationException khi list bị sửa sau lúc tạo iterator?
+3. Thử gọi remove() trên iterator và set() trên list iterator. Giải thích ngoại lệ nhận được.
+4. Tạo một lớp User mutable, thêm object vào list rồi tạo iterator. Sửa field của object sau đó. Vì sao iterator vẫn có thể thấy field mới?
+5. Phân tích chi phí khi danh sách có 100.000 phần tử và ứng dụng thêm/xóa hàng nghìn lần mỗi giây.
+6. Viết một registry listener có register, unregister, publish. Mô tả listener bị gỡ sau khi snapshot được tạo có còn được gọi trong lượt publish đó không.
+7. Vì sao addIfAbsent() phù hợp hơn chuỗi contains() rồi add() khi nhiều luồng đăng ký listener?
+8. Một yêu cầu cần bảo đảm không còn callback sau khi unregister() trả về. Vì sao snapshot iterator không đủ và cần thêm giao thức nào?
+
+## 13. Nguyên tắc áp dụng trong Java hiện đại
+
+- Dùng CopyOnWriteArrayList cho danh sách nhỏ/vừa, đọc thường xuyên và cập nhật ít.
+- Xem iterator và list iterator là snapshot được tạo tại thời điểm gọi iterator.
+- Không trông chờ iterator cũ phản ánh thao tác thêm, xóa hoặc thay thế xảy ra sau đó.
+- Không gọi các phương thức sửa collection qua iterator snapshot.
+- Nhớ rằng snapshot là nông: phần tử vẫn là object được chia sẻ.
+- Dùng object bất biến hoặc đồng bộ riêng nếu element có trạng thái mutable.
+- Dùng addIfAbsent() khi cần đăng ký không trùng lặp bằng một thao tác.
+- Định nghĩa rõ semantics hủy đăng ký listener nếu callback đang chạy có ý nghĩa nghiệp vụ.
+- Chọn BlockingQueue, ConcurrentHashMap hoặc collection khác khi workload cần cấu trúc dữ liệu khác.
+
+## Tài liệu tham khảo
+
+- [Java SE 25 API – CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html) — snapshot iterator, thao tác ghi copy-on-write và memory consistency effect.
+- [Java SE 25 API – CopyOnWriteArrayList.iterator()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html#iterator()) — iterator duyệt snapshot tại thời điểm tạo và không hỗ trợ sửa.
+- [Java SE 25 API – CopyOnWriteArrayList.listIterator()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html#listIterator()) — list iterator hai chiều trên snapshot.
+- [Java SE 25 API – CopyOnWriteArrayList.spliterator()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html#spliterator()) — đặc tính spliterator của snapshot.
+- [Java SE 25 API – CopyOnWriteArraySet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArraySet.html) — set đồng thời dựa trên copy-on-write.
+- [Java SE 25 API – Package java.util.concurrent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html) — memory consistency effects của concurrent collections.

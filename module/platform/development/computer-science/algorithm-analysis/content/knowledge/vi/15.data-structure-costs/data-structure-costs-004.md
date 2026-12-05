@@ -1,330 +1,615 @@
 # Bảng băm: chi phí băm khóa, hệ số tải và va chạm
 
-Bảng băm (*hash table*) lưu trữ các cặp khóa–giá trị bằng cách ánh xạ khóa đến một vị trí trong một mảng. Khi hàm băm phân bố khóa tốt và bảng được giữ ở mức tải phù hợp, thao tác tìm kiếm, thêm và xóa thường có thời gian kỳ vọng gần hằng số. Tuy nhiên, chi phí thực tế còn phụ thuộc vào độ dài khóa, cách xử lý va chạm, hệ số tải và chất lượng hàm băm.
+Bảng băm (hash table) lưu các cặp khóa–giá trị và hỗ trợ tìm kiếm, chèn, xóa rất nhanh trong nhiều tình huống. Khi phân tích thuật toán, thao tác trên bảng băm thường được mô tả có thời gian kỳ vọng \(O(1)\). Tuy nhiên, kết luận này dựa trên những giả định cụ thể: hàm băm phân phối khóa đủ đều, hệ số tải được kiểm soát, chi phí tính mã băm của khóa không tăng theo kích thước dữ liệu, và cách xử lý va chạm hoạt động hiệu quả.
 
-Để phân tích đúng, cần tách ba phần: chi phí tính mã băm của khóa, chi phí tìm vị trí hoặc xử lý va chạm trong bảng, và chi phí so sánh khóa để xác nhận hai khóa có bằng nhau hay không. Chỉ nói thao tác bảng băm là \(O(1)\) mà không nêu giả thiết có thể che khuất các chi phí này.
+Muốn phân tích chính xác, cần tách ít nhất ba chi phí: tính mã băm từ khóa, dò vị trí hoặc chuỗi chứa khóa, và so sánh khóa để xác nhận đúng phần tử. Với khóa là chuỗi dài \(L\) ký tự, riêng việc đọc toàn bộ khóa để tính hash có thể tốn \(O(L)\). Với bảng có \(n\) phần tử và \(m\) vị trí chứa, hệ số tải \(\alpha=n/m\) ảnh hưởng đến số phần tử phải kiểm tra hoặc số lần thăm dò. Khi nhiều khóa va chạm, thao tác có thể chậm hơn đáng kể, thậm chí đạt \(O(n)\) trong trường hợp xấu nhất.
 
-## 1. Bảng băm và hàm băm
+Bài học thuộc chương **Chi phí cấu trúc dữ liệu** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module phân tích tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xem xét cận dưới, độ khó tính toán, thuật toán song song, chi phí I/O và đo thực nghiệm. Bài này tập trung vào chi phí băm khóa, hệ số tải, va chạm và sự khác nhau giữa thời gian kỳ vọng, trường hợp xấu nhất và chi phí khấu hao.
 
-Giả sử bảng có \(m\) ô, đánh chỉ số từ 0 đến \(m-1\). Hàm băm ánh xạ khóa \(k\) thành một số nguyên không âm, sau đó dùng phép lấy dư để chọn ô:
+## 1. Mô hình bảng băm
+
+Một bảng băm gồm:
+
+- **Tập khóa:** các khóa dùng để xác định phần tử, ví dụ mã người dùng, tên tệp hoặc chuỗi định danh.
+- **Hàm băm** \(h(k)\): chuyển khóa \(k\) thành một giá trị số nguyên trong miền băm.
+- **Phép ánh xạ vào bảng:** chuyển giá trị băm thành vị trí hợp lệ, thường bằng phép lấy dư theo dung lượng bảng \(m\).
+- **Cơ chế xử lý va chạm:** xác định cách lưu nhiều khóa cùng ánh xạ đến một vị trí.
+
+Nếu bảng có \(m\) vị trí, chỉ số ban đầu thường có dạng:
 
 \[
-h(k)\in\mathbb{Z}_{\ge0}.
+i=h(k)\bmod m.
 \]
 
-Một cách xây dựng phổ biến là:
+Hai khóa khác nhau có thể có cùng giá trị băm hoặc cùng chỉ số bảng. Đây là **va chạm** (collision). Va chạm là điều không thể tránh khỏi khi miền khóa lớn hơn miền vị trí hữu hạn; mục tiêu của hàm băm và cơ chế xử lý va chạm là phân phối và xử lý chúng hiệu quả.
+
+### 1.1. Các thao tác chính
+
+- **Tìm kiếm:** xác định khóa có tồn tại hay không và lấy giá trị tương ứng.
+- **Chèn:** thêm cặp khóa–giá trị mới hoặc cập nhật giá trị nếu khóa đã tồn tại, tùy đặc tả.
+- **Xóa:** loại bỏ một khóa và duy trì cấu trúc để các thao tác sau vẫn tìm kiếm đúng.
+- **Duyệt:** thăm tất cả phần tử đang được lưu; thường tốn \(\Theta(n)\), không phải \(O(1)\).
+
+Một thao tác tìm kiếm trung bình nhanh không có nghĩa mọi thao tác trên bảng băm đều hằng số. Duyệt toàn bộ bảng vẫn cần thăm các phần tử; cấp phát hoặc xây lại bảng cũng có thể tốn thời gian tuyến tính.
+
+## 2. Tách chi phí tính hash khỏi chi phí dò tìm
+
+Một mô hình hữu ích cho thao tác tìm kiếm khóa \(k\) là:
 
 \[
-\operatorname{index}(k)=h(k)\bmod m.
+T_{\text{lookup}}(k)
+=
+H(k)+P(n,m)+E(k),
 \]
 
-Trong đó:
+trong đó:
 
-- \(k\) là khóa cần lưu hoặc tra cứu.
-- \(h(k)\) là giá trị băm do hàm băm tạo ra.
-- \(m\) là dung lượng bảng hiện tại.
-- \(\operatorname{index}(k)\) là vị trí ban đầu được chọn trong bảng.
+- \(H(k)\): chi phí tính mã băm của khóa.
+- \(P(n,m)\): chi phí tìm vị trí hoặc thăm dò các ô có thể chứa khóa.
+- \(E(k)\): chi phí so sánh khóa để xác nhận phần tử.
 
-Hàm băm phải nhất quán với phép so sánh khóa: nếu hai khóa được xem là bằng nhau thì chúng phải tạo cùng mã băm. Chiều ngược lại không bắt buộc đúng. Hai khóa khác nhau có thể có cùng mã băm hoặc cùng vị trí trong bảng; đó là nguồn gốc của va chạm.
+Nếu khóa có kích thước cố định và hàm băm đọc một số từ máy cố định, \(H(k)=O(1)\). Nhưng với khóa là chuỗi dài \(L\), hàm băm thông thường phải đọc các ký tự để tạo mã băm, nên:
 
-Ví dụ, một bảng có 10 ô có thể dùng vị trí ban đầu \(h(k)\bmod10\). Hai khóa khác nhau có mã băm lần lượt là 27 và 57 đều được ánh xạ đến ô 7. Bảng phải có cơ chế xử lý trường hợp này.
+\[
+H(k)=O(L).
+\]
 
-## 2. Chi phí tính mã băm của khóa
+Do đó, kể cả khi số lần dò bảng là kỳ vọng \(O(1)\), thời gian tìm kiếm vẫn có thể là \(O(L)\) theo độ dài khóa.
 
-Chi phí tính \(h(k)\) phụ thuộc kiểu dữ liệu và cách cài đặt hàm băm. Gọi \(L(k)\) là độ dài biểu diễn của khóa, tính bằng số ký tự, byte hoặc bit theo cách phù hợp.
+### 2.1. Ví dụ: khóa chuỗi
 
-Một số trường hợp thường gặp:
+Giả sử hệ thống lưu \(n\) địa chỉ email. Một truy vấn cần tìm địa chỉ dài \(L\) ký tự.
 
-- **Số nguyên trong một từ máy cố định:** có thể tính mã băm trong \(O(1)\) theo mô hình RAM.
-- **Số nguyên lớn:** nếu phải đọc toàn bộ biểu diễn gồm \(B\) bit, chi phí thường là \(O(B)\).
-- **Chuỗi ký tự dài \(L\):** hàm băm phổ biến phải duyệt các ký tự để trộn thông tin, nên chi phí là \(O(L)\).
-- **Khóa dạng cấu trúc:** chi phí phụ thuộc số trường và tổng lượng dữ liệu mà hàm băm phải xem xét.
+Quy trình có thể gồm:
 
-Ví dụ, để băm chuỗi "algorithm", một hàm băm đơn giản có thể đọc lần lượt từng ký tự và cập nhật trạng thái. Nếu chuỗi có \(L\) ký tự, chi phí tính mã băm thường là \(\Theta(L)\). Vì vậy, một lần tra cứu chuỗi dài không nhất thiết có chi phí hằng số theo độ dài khóa, dù số lần dò trong bảng là hằng số kỳ vọng.
+1. Đọc \(L\) ký tự và tính mã băm: \(O(L)\).
+2. Tính chỉ số trong bảng: \(O(1)\) với phép toán số nguyên có độ rộng cố định.
+3. Kiểm tra một số khóa trong bucket hoặc các vị trí thăm dò.
+4. So sánh chuỗi ứng viên với khóa truy vấn.
 
-Một số thư viện lưu hoặc ghi nhớ mã băm đã tính. Khi đó, các lần tra cứu lặp lại cùng một đối tượng có thể không cần duyệt lại toàn bộ khóa. Đây là tối ưu phụ thuộc thư viện và vòng đời đối tượng; phân tích tổng quát nên tính chi phí băm lần đầu, trừ khi đã nêu rõ mã băm được lưu sẵn.
+Nếu số ứng viên kỳ vọng là hằng số, nhưng mỗi phép so sánh chuỗi có thể tốn \(O(L)\), cận xấu nhất đơn giản cho phần so sánh là \(O(L)\) với số ứng viên hằng số. Nếu có \(\Theta(n)\) va chạm, phần so sánh có thể tốn \(O(nL)\) trong trường hợp mọi so sánh phải đọc gần hết chuỗi.
+
+Vì vậy, câu “hash table lookup là \(O(1)\)” thường ngầm giả định khóa có kích thước cố định, chi phí hash và so sánh được xem là hằng số, và số lần dò kỳ vọng được giữ ở mức hằng số.
+
+### 2.2. So sánh khóa có thể dừng sớm
+
+So sánh hai chuỗi thường dừng ở ký tự khác nhau đầu tiên. Trong dữ liệu thực tế, thời gian trung bình có thể nhỏ hơn \(O(L)\), nhưng phân tích bảo đảm cần dùng cận xấu nhất nếu không có giả định về phân bố tiền tố.
+
+Một số cách giảm chi phí:
+
+- Chuẩn hóa khóa một lần nếu nhiều thao tác dùng cùng khóa.
+- Lưu độ dài hoặc metadata để loại nhanh các khóa chắc chắn khác nhau.
+- Lưu mã băm cùng phần tử để tránh so sánh đầy đủ khi hash khác nhau.
+- Chỉ so sánh khóa đầy đủ khi mã băm và vị trí đều phù hợp.
+
+Mã băm giống nhau không chứng minh hai khóa bằng nhau. Vẫn phải kiểm tra khóa gốc để bảo đảm tính đúng đắn.
 
 ## 3. Hệ số tải
 
-Gọi \(n\) là số khóa đang được lưu và \(m\) là số ô của bảng. **Hệ số tải** (*load factor*) được định nghĩa:
+Gọi:
+
+- \(n\): số phần tử đang được lưu.
+- \(m\): dung lượng bảng, tức số bucket hoặc số ô.
+- \(\alpha\): hệ số tải (load factor).
+
+Định nghĩa:
 
 \[
-\boxed{\alpha=\frac{n}{m}.}
+\alpha=\frac{n}{m}.
 \]
 
-Hệ số tải cho biết trung bình có bao nhiêu khóa trên mỗi ô bảng. Nó là chỉ báo quan trọng về mức độ va chạm và chi phí tìm kiếm.
+Hệ số tải mô tả mức độ lấp đầy trung bình của bảng. Cách diễn giải phụ thuộc cơ chế xử lý va chạm.
 
-Ví dụ, nếu bảng có \(m=16\) ô và lưu \(n=12\) khóa:
+- Với **chaining** (danh sách liên kết hoặc bucket chứa nhiều phần tử), \(\alpha\) có thể lớn hơn 1.
+- Với **open addressing** (địa chỉ mở), mỗi ô chỉ chứa tối đa một phần tử đang chiếm chỗ, nên thường phải có \(\alpha<1\) để còn ô trống cho chèn.
+
+Ví dụ, nếu có \(n=900\) phần tử và \(m=1200\) bucket:
 
 \[
-\alpha=\frac{12}{16}=0.75.
+\alpha=\frac{900}{1200}=0.75.
 \]
 
-Khi tăng dung lượng bảng lên 32 ô mà vẫn giữ 12 khóa:
+Trong chaining, \(\alpha=0.75\) có nghĩa số phần tử trung bình mỗi bucket là 0.75 dưới phân bố đều. Trong open addressing, nó có nghĩa 75% số ô đang chứa phần tử, còn 25% ô trống nếu chưa tính tombstone.
+
+### 3.1. Hệ số tải không cho biết mọi bucket đều như nhau
+
+Một bảng có \(\alpha=0.75\) không có nghĩa mỗi bucket chứa đúng 0.75 phần tử. Có bucket rỗng, bucket có một phần tử và bucket có nhiều phần tử. Hệ số tải là giá trị trung bình; hiệu năng còn phụ thuộc phân bố cụ thể.
+
+Nếu hàm băm phân phối đều, chiều dài bucket thường được kiểm soát tốt. Nếu hàm băm kém hoặc dữ liệu có cấu trúc gây tập trung, nhiều khóa có thể dồn vào một số bucket dù hệ số tải toàn bảng thấp.
+
+## 4. Chaining: xử lý va chạm bằng bucket
+
+Trong chaining, mỗi vị trí của bảng trỏ đến một danh sách hoặc cấu trúc chứa tất cả phần tử được ánh xạ vào bucket đó.
+
+Ví dụ:
+
+~~~text
+bucket 0:  key A -> key F
+bucket 1:  empty
+bucket 2:  key C
+bucket 3:  key B -> key D -> key E
+...
+~~~
+
+Tìm kiếm khóa \(k\):
+
+1. Tính bucket \(i=h(k)\bmod m\).
+2. Duyệt các phần tử trong bucket \(i\).
+3. So sánh khóa từng phần tử.
+4. Trả kết quả khi tìm thấy hoặc kết luận không tồn tại khi hết bucket.
+
+### 4.1. Thời gian kỳ vọng
+
+Giả sử hàm băm phân phối khóa đều và độc lập đủ tốt giữa \(m\) bucket. Số phần tử kỳ vọng trong một bucket là:
 
 \[
-\alpha=\frac{12}{32}=0.375.
+\mathbb{E}[X]=\frac{n}{m}=\alpha.
 \]
 
-Thông thường, giảm hệ số tải làm giảm mức độ va chạm và số bước dò trung bình, nhưng cần nhiều bộ nhớ hơn. Tăng hệ số tải tiết kiệm bộ nhớ nhưng có thể khiến thao tác chậm đi.
+Vì vậy, số phần tử cần kiểm tra trong một bucket có kỳ vọng \(O(1+\alpha)\), trong đó số hạng 1 tính chi phí tính vị trí và kiểm tra bucket.
 
-Ý nghĩa và giới hạn của \(\alpha\) phụ thuộc cách xử lý va chạm:
+Nếu \(\alpha=O(1)\), tìm kiếm, chèn và xóa có thời gian kỳ vọng \(O(1)\) khi chi phí hash và so sánh khóa được xem là hằng số.
 
-- Với **dây chuyền (*separate chaining*)**, mỗi ô chứa một danh sách hoặc cấu trúc phụ; \(\alpha\) có thể lớn hơn 1.
-- Với **địa chỉ mở (*open addressing*)**, mọi khóa nằm trực tiếp trong mảng; bảng thường phải giữ ít nhất một ô trống để quá trình dò thất bại có điểm dừng tự nhiên và để còn chỗ chèn, nên \(\alpha<1\).
-
-## 4. Va chạm là gì?
-
-Va chạm (*collision*) xảy ra khi hai khóa khác nhau được ánh xạ đến cùng vị trí ban đầu:
+Nếu \(m\) cố định còn \(n\) tăng, \(\alpha\) tăng theo \(n\). Khi đó, thời gian kỳ vọng theo mô hình chaining có thể tăng thành:
 
 \[
-k_1\ne k_2,\qquad h(k_1)\bmod m=h(k_2)\bmod m.
+O(1+\alpha)=O(1+n/m).
 \]
 
-Va chạm là điều không thể tránh khỏi khi số khóa có thể lớn hơn số ô bảng. Theo nguyên lý Dirichlet, nếu lưu nhiều hơn \(m\) khóa vào \(m\) ô thì ít nhất hai khóa phải dùng chung một vị trí. Ngay cả khi \(n\le m\), va chạm vẫn có thể xuất hiện vì hàm băm ánh xạ nhiều khóa tiềm năng vào cùng một ô.
+### 4.2. Trường hợp xấu nhất
 
-Nếu mỗi khóa được ánh xạ độc lập và đều đến một trong \(m\) ô, xác suất hai khóa cụ thể va chạm là \(1/m\). Với \(n\) khóa, số cặp khóa kỳ vọng cùng vị trí ban đầu là:
+Nếu mọi khóa cùng rơi vào một bucket, bucket đó có \(n\) phần tử. Tìm kiếm hoặc xóa cần duyệt tối đa \(n\) phần tử:
 
 \[
-\mathbb{E}[\text{số cặp va chạm}]
-=\binom n2\frac1m
-=\frac{n(n-1)}{2m}.
+T_{\text{worst}}(n)=O(n)
 \]
 
-Đây là số cặp có cùng vị trí ban đầu, không phải số lượng ô bị va chạm hoặc số lần dò chính xác trong một cách cài đặt cụ thể. Khi \(n\) tăng so với \(m\), số cặp va chạm kỳ vọng tăng nhanh.
+bỏ qua chi phí xử lý khóa.
 
-## 5. Xử lý va chạm bằng dây chuyền
+Do đó, thời gian kỳ vọng \(O(1)\) không phải bảo đảm trường hợp xấu nhất. Muốn có bảo đảm mạnh hơn, cần giả định về hàm băm, dữ liệu hoặc dùng cấu trúc có cận xấu nhất phù hợp.
 
-Với dây chuyền, mỗi ô của bảng trỏ đến một danh sách liên kết hoặc một cấu trúc chứa các khóa cùng ánh xạ đến ô đó. Khi thêm khóa, thuật toán tính vị trí ban đầu rồi chèn khóa vào chuỗi tương ứng. Khi tìm kiếm, thuật toán duyệt các phần tử trong chuỗi để so sánh khóa.
+### 4.3. Bộ nhớ
 
-<svg viewBox="0 0 340 196" width="100%" xmlns="http://www.w3.org/2000/svg">
-  <g fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.75">
-    <path d="M86 32 L128 32 L168 32 L208 32 M86 82 L128 82 L168 82 M86 132 L128 132"/>
-    <path d="M52 32 L86 32 M52 82 L86 82 M52 132 L86 132"/>
-  </g>
-  <g fill="#2563EB" stroke="#1D4ED8" strokeWidth="1">
-    <rect x="12" y="17" width="40" height="30" rx="5"/>
-    <rect x="12" y="67" width="40" height="30" rx="5"/>
-    <rect x="12" y="117" width="40" height="30" rx="5"/>
-  </g>
-  <g fill="#0F172A" fontSize="11" textAnchor="middle">
-    <text x="32" y="36" fill="white">0</text>
-    <text x="32" y="86" fill="white">1</text>
-    <text x="32" y="136" fill="white">2</text>
-  </g>
-  <g fill="#DBEAFE" stroke="#2563EB" strokeWidth="1">
-    <rect x="86" y="17" width="42" height="30" rx="5"/>
-    <rect x="128" y="17" width="42" height="30" rx="5"/>
-    <rect x="170" y="17" width="42" height="30" rx="5"/>
-    <rect x="86" y="67" width="42" height="30" rx="5"/>
-    <rect x="128" y="67" width="42" height="30" rx="5"/>
-    <rect x="86" y="117" width="42" height="30" rx="5"/>
-  </g>
-  <g fill="#0F172A" fontSize="11" textAnchor="middle">
-    <text x="107" y="36">K1</text><text x="149" y="36">K4</text><text x="191" y="36">K7</text>
-    <text x="107" y="86">K2</text><text x="149" y="86">K5</text>
-    <text x="107" y="136">K3</text>
-  </g>
-  <g fill="currentColor" fontSize="11">
-    <text x="225" y="36">cùng bucket 0</text>
-    <text x="183" y="86">bucket 1</text>
-    <text x="143" y="136">bucket 2</text>
-    <text x="12" y="177">Mỗi ô quản lý một chuỗi khóa.</text>
-  </g>
-</svg>
+Chaining cần:
 
-Nếu hàm băm phân bố đều các khóa, độ dài chuỗi trung bình là:
+- \(O(m)\) vị trí bucket.
+- \(O(n)\) nút hoặc phần tử lưu trữ.
+- Metadata và con trỏ phụ thuộc cách cài đặt.
+
+Tổng bộ nhớ thường là:
 
 \[
-\frac{n}{m}=\alpha.
+S(n,m)=O(m+n).
 \]
 
-Vì vậy, với hệ số tải được giữ dưới một hằng số, số phần tử cần kiểm tra trong chuỗi có kỳ vọng \(O(1)\). Trong mô hình băm đều đơn giản:
+Nếu mỗi bucket dùng một danh sách cấp phát động, mỗi nút có thể mang chi phí con trỏ và cấp phát. Mảng bucket có thể chiếm nhiều bộ nhớ khi \(m\) lớn, kể cả khi bảng còn thưa.
 
-- Tìm kiếm không thành công có số phần tử kỳ vọng phải kiểm tra bằng \(\alpha\).
-- Tìm kiếm thành công có số phép so sánh kỳ vọng không quá khoảng \(1+\alpha/2\), nếu khóa được tìm phân bố đều trong tập khóa đã lưu và danh sách được tổ chức theo cách chèn thông dụng.
+## 5. Open addressing: tìm vị trí khác khi va chạm
 
-Các biểu thức này phụ thuộc giả thiết phân bố đều và mô hình thao tác. Nếu nhiều khóa tập trung vào cùng một ô, một chuỗi có thể dài đến \(n\), khiến tìm kiếm xấu nhất là \(O(n)\).
+Trong open addressing, mọi phần tử được lưu trực tiếp trong mảng bảng. Nếu vị trí ban đầu đã bị chiếm, thuật toán thử các vị trí tiếp theo theo một chuỗi thăm dò.
 
-## 6. Xử lý va chạm bằng địa chỉ mở
-
-Với địa chỉ mở, mỗi khóa được lưu trực tiếp trong một ô của mảng. Nếu vị trí ban đầu đã có khóa, thuật toán thử một dãy vị trí khác theo quy tắc dò (*probing sequence*) cho đến khi tìm được ô phù hợp.
-
-Các cách dò phổ biến:
-
-- **Dò tuyến tính:** thử lần lượt \(h(k), h(k)+1, h(k)+2,\ldots\) theo modulo \(m\).
-- **Dò bậc hai:** khoảng cách giữa các lần dò tăng theo một biểu thức bậc hai.
-- **Băm kép:** dùng một hàm băm thứ hai để xác định bước nhảy.
-
-Ví dụ dò tuyến tính:
+Một hàm thăm dò có dạng:
 
 \[
-h_i(k)=(h(k)+i)\bmod m,\qquad i=0,1,2,\ldots
+p(k,i),
 \]
 
-Nếu vị trí đầu tiên bị chiếm, thuật toán thử vị trí tiếp theo. Quá trình tìm kiếm phải đi theo cùng quy tắc dò đã dùng khi chèn; gặp một ô thực sự rỗng có thể kết luận khóa không tồn tại.
-
-### Hiện tượng gom cụm
-
-Với dò tuyến tính, các ô bị chiếm liên tiếp tạo thành cụm (*cluster*). Khóa mới rơi vào gần cụm có thể làm cụm dài thêm, khiến những lần tìm kiếm sau phải dò qua nhiều ô hơn. Hiện tượng này gọi là gom cụm sơ cấp (*primary clustering*).
-
-Dò bậc hai và băm kép có thể giảm một số kiểu gom cụm, nhưng hiệu quả phụ thuộc quy tắc dò và các điều kiện toán học của bảng. Chẳng hạn, với băm kép, bước nhảy cần phù hợp với kích thước bảng để chuỗi dò có thể thăm mọi ô cần thiết.
-
-## 7. Chi phí kỳ vọng của địa chỉ mở
-
-Trong mô hình băm đều (*uniform hashing*), giả sử mỗi khóa có một thứ tự dò là một hoán vị đều trong \(m\) ô. Khi hệ số tải là \(\alpha=n/m<1\), các cận thường dùng cho số lần dò là:
-
-- Tìm kiếm không thành công: kỳ vọng không quá
+trong đó \(i=0,1,2,\ldots\) là số lần thử. Vị trí được kiểm tra là:
 
 \[
-\frac{1}{1-\alpha}.
+(h(k)+p(k,i))\bmod m.
 \]
 
-- Tìm kiếm thành công: cận kỳ vọng thường dùng là
+Tìm kiếm dừng khi:
+
+- Tìm thấy khóa.
+- Gặp một ô trống thực sự chứng minh khóa chưa được chèn vào chuỗi thăm dò.
+- Đã thăm đủ số vị trí cho phép.
+
+### 5.1. Linear probing
+
+Linear probing thử lần lượt các ô kế tiếp:
 
 \[
-\frac{1}{\alpha}\ln\left(\frac{1}{1-\alpha}\right).
+p(k,i)=i.
 \]
 
-Các cận này áp dụng trong mô hình băm đều lý tưởng; không nên dùng chúng như bảo đảm chính xác cho mọi cách dò thực tế. Với dò tuyến tính, gom cụm có thể làm số lần dò cao hơn mô hình lý tưởng.
+Mã giả:
 
-Khi \(\alpha\) tiến gần 1, mẫu số \(1-\alpha\) tiến về 0, nên số lần dò không thành công có thể tăng mạnh. Điều này giải thích vì sao bảng địa chỉ mở thường cần giữ hệ số tải thấp hơn một ngưỡng nhất định và mở rộng trước khi bảng quá đầy.
+~~~text
+FIND(table, key):
+    start = HASH(key) mod capacity
 
-| Hệ số tải \(\alpha\) | Cận kỳ vọng số lần dò không thành công \(1/(1-\alpha)\) |
-|---:|---:|
-| 0.50 | 2 |
-| 0.70 | khoảng 3.33 |
-| 0.75 | 4 |
-| 0.90 | 10 |
-| 0.95 | 20 |
+    for step = 0 to capacity - 1:
+        index = (start + step) mod capacity
 
-## 8. Tách chi phí băm, dò và so sánh
+        if table[index] is EMPTY:
+            return NOT_FOUND
 
-Để phân tích một thao tác bảng băm, có thể dùng mô hình:
+        if table[index].key == key:
+            return table[index].value
+
+    return NOT_FOUND
+~~~
+
+Cách này đơn giản và có tính cục bộ bộ nhớ tốt, vì các ô liên tiếp thường nằm gần nhau trong RAM. Tuy nhiên, nó có thể tạo **primary clustering**: các cụm ô đã chiếm chỗ ngày càng dài, khiến nhiều khóa khác nhau phải thăm cùng một vùng.
+
+Khi hệ số tải tiến gần 1, số lần thăm dò kỳ vọng có thể tăng mạnh. Vì vậy, open addressing thường cần ngưỡng tải thấp hơn 1 và phải resize trước khi bảng gần đầy.
+
+### 5.2. Quadratic probing
+
+Quadratic probing dùng bước thăm dò tăng theo bình phương, ví dụ:
 
 \[
-\text{Chi phí}
-=\text{chi phí băm khóa}
-+\text{chi phí dò}
-+\text{chi phí xác nhận khóa}.
+p(k,i)=c_1i+c_2i^2.
 \]
 
-Giả sử khóa là chuỗi dài \(L\), hàm băm phải đọc toàn bộ chuỗi, số lần dò kỳ vọng là hằng số và phép so sánh khóa có chi phí tối đa \(O(L)\). Khi đó:
+Cách này giảm hiện tượng các khóa có cùng vị trí ban đầu đi theo đúng một chuỗi liên tiếp. Tuy nhiên, cần chọn tham số và dung lượng bảng sao cho chuỗi thăm dò có thể tiếp cận đủ vị trí cần thiết. Nếu chọn không phù hợp, một số ô trống có thể không được thăm dù bảng chưa đầy.
+
+### 5.3. Double hashing
+
+Double hashing dùng một hàm băm thứ hai để xác định bước nhảy:
 
 \[
-\mathbb{E}[T_{\mathrm{lookup}}]=O(L+L)=O(L)
+p(k,i)=i\,h_2(k).
 \]
 
-trong mô hình có hệ số tải bị chặn và phân bố băm phù hợp. Nếu khóa là số nguyên có kích thước một từ máy, cả băm và so sánh có thể được xem là \(O(1)\), nên thao tác tra cứu có thời gian kỳ vọng \(O(1)\).
+Bước nhảy phụ thuộc khóa giúp giảm một số dạng clustering. Cần bảo đảm bước nhảy tương thích với dung lượng bảng; với bảng có kích thước nguyên tố, bước nhảy khác 0 theo modulo thường giúp chuỗi thăm dò có thể đi qua mọi ô.
 
-Với dây chuyền, số phép so sánh kỳ vọng thường là \(O(1+\alpha)\) dưới giả thiết băm đều. Với địa chỉ mở, số lần dò kỳ vọng phụ thuộc mạnh vào \(\alpha\). Nếu khóa có độ dài thay đổi, chi phí so sánh mỗi lần cũng có thể thay đổi theo độ dài tiền tố chung và nội dung khóa.
+Không có phương pháp thăm dò nào tự động loại bỏ mọi va chạm. Các phương pháp khác nhau ở cách phân tán chuỗi thăm dò và chi phí truy cập.
 
-Do đó, phát biểu “tra cứu bảng băm \(O(1)\)” thường ngầm giả định:
+## 6. Hệ số tải ảnh hưởng đến open addressing
 
-1. Khóa có kích thước cố định hoặc chi phí tính mã băm được xem là hằng số.
-2. Hệ số tải được giữ dưới một hằng số phù hợp.
-3. Hàm băm phân bố khóa đủ đều.
-4. Chi phí so sánh khóa được xem là hằng số.
-
-Nếu một trong các giả định này không đúng, cần bổ sung chi phí tương ứng vào phân tích.
-
-## 9. Trường hợp xấu nhất và đầu vào đối kháng
-
-Hàm băm phân bố không tốt có thể đưa nhiều khóa khác nhau vào cùng một vị trí. Với dây chuyền, nếu toàn bộ \(n\) khóa nằm trong một chuỗi, tìm kiếm có thể cần \(O(n)\) phép so sánh. Với địa chỉ mở, cụm chiếm dụng dài có thể khiến thao tác dò cần \(O(n)\) bước.
-
-Vì vậy, độ phức tạp xấu nhất của một thao tác tìm kiếm hoặc thêm khóa có thể là \(O(n)\), chưa kể chi phí tính mã băm và so sánh khóa. Một chuỗi \(n\) lần chèn trong trường hợp mỗi lần phải dò qua số ô tăng dần có thể tạo tổng chi phí \(O(n^2)\).
-
-Nếu khóa đến từ người dùng hoặc nguồn không đáng tin cậy, kẻ tấn công có thể cố tình tạo nhiều khóa va chạm nếu biết hoặc đoán được hàm băm. Một số hệ thống dùng hàm băm có khóa bí mật hoặc cơ chế giới hạn tài nguyên để giảm nguy cơ tấn công gom cụm. Hàm băm mật mã và hàm băm dùng cho bảng băm có mục tiêu thiết kế khác nhau; không nên mặc định rằng một hàm nhanh luôn có khả năng chống đầu vào đối kháng.
-
-## 10. Mở rộng bảng và chi phí tái băm
-
-Khi số khóa tăng, bảng thường được cấp phát mảng lớn hơn để giảm hệ số tải. Quá trình này gọi là mở rộng (*resize*) và thường phải chèn lại các khóa vào bảng mới vì vị trí phụ thuộc vào dung lượng \(m\).
-
-Một chiến lược phổ biến là tăng dung lượng theo hệ số cố định, ví dụ nhân đôi:
-
-1. Khi \(\alpha\) vượt ngưỡng, cấp phát bảng mới có dung lượng khoảng \(2m\).
-2. Duyệt các khóa đang lưu.
-3. Tính vị trí mới và chèn từng khóa vào bảng mới.
-4. Giải phóng bảng cũ.
-
-Một lần mở rộng phải xử lý lại \(n\) khóa. Với giả thiết hàm băm phân bố tốt và mỗi lần chèn lại có chi phí kỳ vọng hằng số, chi phí kỳ vọng của một lần mở rộng là \(O(n)\). Tuy nhiên, nếu mọi khóa va chạm trong trường hợp xấu nhất, một lần tái chèn có thể tốn \(O(n^2)\). Khi dung lượng tăng theo cấp số nhân, các lần mở rộng xảy ra ngày càng thưa. Với khóa có kích thước cố định và giả thiết băm tốt nêu trên, tổng chi phí tái băm kỳ vọng qua \(n\) lần thêm là \(O(n)\), nên chi phí khấu hao kỳ vọng cho mỗi lần thêm là \(O(1)\), ngoài chi phí băm và xử lý va chạm thông thường.
-
-Nếu độ dài khóa thay đổi, chi phí tính lại mã băm trong một lần tái băm tỷ lệ với tổng độ dài biểu diễn của các khóa được xử lý ở lần đó. Qua nhiều lần mở rộng, một khóa có thể được băm lại nhiều lần; tổng chi phí phụ thuộc cả độ dài khóa lẫn số lần nó được tái băm. Một số triển khai lưu mã băm đã tính để tránh đọc lại khóa, nhưng vẫn phải xử lý việc đặt khóa vào bảng mới.
-
-### Ví dụ tăng dung lượng
-
-Giả sử bảng ban đầu có 8 ô và ngưỡng tải là 0.75. Khi số khóa vượt quá \(8\cdot0.75=6\), bảng được mở rộng lên 16 ô. Nếu có 7 khóa sau khi mở rộng:
+Trong open addressing, hệ số tải là tỷ lệ ô đang chứa phần tử:
 
 \[
-\alpha_{\mathrm{new}}=\frac7{16}\approx0.4375.
+\alpha=\frac{n}{m},\qquad 0\le\alpha<1.
 \]
 
-Việc mở rộng tạm thời tốn thêm thời gian và bộ nhớ để giữ hai bảng, nhưng hệ số tải giảm, làm các thao tác tiếp theo thường nhanh hơn.
+Khi \(\alpha\) nhỏ, nhiều ô trống, chuỗi thăm dò thường kết thúc nhanh. Khi \(\alpha\) tiến gần 1, ô trống trở nên hiếm và tìm kiếm không thành công có thể phải kiểm tra nhiều vị trí.
 
-## 11. Xóa khóa và dấu đánh dấu
+Ví dụ:
 
-Trong địa chỉ mở, xóa một khóa bằng cách biến ô của nó thành rỗng hoàn toàn có thể làm hỏng chuỗi dò. Một khóa được chèn sau vị trí đó có thể không còn được tìm thấy vì quá trình tìm kiếm dừng tại ô rỗng đầu tiên.
+| Hệ số tải | Số ô trống theo tỷ lệ | Nhận xét |
+|---:|---:|---|
+| 0.25 | 75% | Còn nhiều không gian trống |
+| 0.50 | 50% | Một nửa bảng đang trống |
+| 0.75 | 25% | Cần theo dõi độ dài chuỗi thăm dò |
+| 0.90 | 10% | Tìm kiếm thất bại có thể tốn nhiều lần thử |
+| 0.99 | 1% | Nguy cơ thăm dò dài và khó chèn |
 
-Một cách xử lý là dùng dấu đánh dấu đã xóa (*tombstone*):
+Bảng này chỉ mô tả tỷ lệ ô trống, không phải công thức thời gian chính xác. Số lần thử thực tế còn phụ thuộc kiểu probing, phân bố khóa, clustering và tombstone.
 
-- Ô trống thực sự cho biết chưa có khóa nào trong chuỗi dò đi qua vị trí đó.
-- Ô chứa khóa lưu trữ một phần tử đang hoạt động.
-- Ô tombstone đã từng chứa khóa nhưng được xóa; quá trình tìm kiếm phải tiếp tục đi qua ô này.
+### 6.1. Vì sao bảng gần đầy chậm?
 
-Khi có nhiều tombstone, dù số khóa đang hoạt động không lớn, chuỗi dò vẫn có thể dài. Vì thế, với địa chỉ mở cần phân biệt:
+Giả sử một truy vấn không tìm thấy khóa. Trong open addressing, thuật toán phải gặp một ô trống hợp lệ để biết khóa không nằm trong chuỗi thăm dò. Nếu chỉ còn ít ô trống, truy vấn có thể đi qua một đoạn dài trước khi gặp ô trống.
+
+Một thao tác chèn cũng cần tìm ô trống. Khi bảng gần đầy, số lần thử tăng, và nếu bảng đã đầy thì phải resize hoặc báo không thể chèn.
+
+Vì vậy, việc giữ \(\alpha\) dưới một ngưỡng cố định là một phần của thiết kế độ phức tạp, không chỉ là lựa chọn dung lượng tùy ý.
+
+## 7. Xóa phần tử và tombstone
+
+Trong open addressing, không thể luôn biến ô đã xóa thành ô trống thông thường.
+
+Giả sử các khóa A, B và C có cùng vị trí ban đầu và được lưu tại các ô liên tiếp. Nếu xóa B rồi đánh dấu ô của B là EMPTY, một truy vấn tìm C có thể dừng tại ô đó và kết luận sai rằng C không tồn tại, dù C nằm ở vị trí kế tiếp.
+
+Cách xử lý phổ biến là dùng **tombstone** (dấu đã xóa):
+
+- EMPTY: ô chưa từng được sử dụng trong chuỗi hiện tại; có thể dừng tìm kiếm.
+- OCCUPIED: ô đang chứa phần tử.
+- DELETED: ô từng chứa phần tử nhưng đã xóa; tìm kiếm phải tiếp tục qua ô này.
+
+Khi chèn, tombstone có thể được tái sử dụng sau khi kiểm tra không có khóa trùng ở phía sau trong chuỗi thăm dò.
+
+### 7.1. Tombstone làm thay đổi hệ số tải hiệu dụng
+
+Gọi:
+
+- \(n\): số phần tử đang sống.
+- \(t\): số tombstone.
+- \(m\): tổng số ô.
+
+Tỷ lệ phần tử đang sống là \(n/m\), nhưng mức độ lấp đầy ảnh hưởng đến việc tìm ô trống còn phụ thuộc cả tombstone:
 
 \[
-\alpha_{\mathrm{live}}=\frac{\text{số khóa đang hoạt động}}{m}
+\alpha_{\text{effective}}=\frac{n+t}{m}.
 \]
 
-và hệ số chiếm dụng hiệu dụng:
+Nếu xóa nhiều phần tử nhưng không dọn tombstone, bảng có thể chậm dù số phần tử đang sống nhỏ. Cần có cơ chế tái xây dựng bảng để loại bỏ dấu đã xóa và phân phối lại các khóa.
+
+## 8. Resize và rehash
+
+Khi hệ số tải vượt ngưỡng, bảng thường tăng dung lượng. Một chiến lược phổ biến là tăng gấp đôi:
 
 \[
-\alpha_{\mathrm{effective}}
-=\frac{\text{số khóa đang hoạt động}+\text{số tombstone}}{m}.
+m_{\text{new}}=2m_{\text{old}}.
 \]
 
-Hệ số hiệu dụng phản ánh số ô không còn rỗng thực sự và thường liên quan trực tiếp hơn đến chi phí dò. Một lần tái tạo bảng có thể loại bỏ tombstone và rút ngắn các chuỗi dò.
+Sau khi cấp phát bảng mới, mọi khóa phải được băm và chèn lại theo dung lượng mới. Không thể chỉ sao chép nguyên vị trí cũ vì phép lấy dư theo dung lượng đã thay đổi.
 
-## 12. Bảng tổng hợp chi phí
+Quá trình này gọi là **rehash**.
 
-| Thành phần | Giả thiết | Chi phí điển hình |
+### 8.1. Chi phí của một lần resize
+
+Nếu có \(n\) phần tử, rehash phải xử lý từng phần tử ít nhất một lần. Với giả định tính hash và chèn lại mỗi khóa có chi phí hằng số, thời gian là:
+
+\[
+T_{\text{rehash}}(n)=O(n).
+\]
+
+Một lần chèn thông thường có thể tốn \(O(1)\) kỳ vọng, nhưng đúng lần chèn kích hoạt resize có thể tốn \(O(n)\).
+
+Đây là lý do cần phân biệt:
+
+- Thời gian của một thao tác riêng lẻ.
+- Thời gian kỳ vọng dưới phân bố khóa.
+- Thời gian khấu hao trên một chuỗi thao tác.
+
+### 8.2. Phân tích khấu hao khi tăng gấp đôi
+
+Giả sử dung lượng bắt đầu từ một hằng số và tăng gấp đôi mỗi khi bảng đạt ngưỡng tải. Các lần rehash xảy ra khi số phần tử đạt các mức gần:
+
+\[
+1,2,4,8,\ldots,2^j.
+\]
+
+Tổng số phần tử được di chuyển qua tất cả lần rehash đến kích thước \(n\) bị chặn bởi:
+
+\[
+1+2+4+\cdots+2^j<2^{j+1}=O(n).
+\]
+
+Ngoài chi phí di chuyển, mỗi lần chèn thông thường cần \(O(1)\) công việc kỳ vọng. Với \(n\) lần chèn, tổng công việc là \(O(n)\), nên chi phí khấu hao trung bình mỗi lần chèn là:
+
+\[
+O(1).
+\]
+
+Điều này không có nghĩa mọi lần chèn đều mất \(O(1)\). Một lần chèn kích hoạt resize vẫn có thể tốn \(O(n)\); kết quả khấu hao nói rằng tổng chi phí của cả chuỗi \(n\) lần chèn là \(O(n)\).
+
+### 8.3. Resize theo ngưỡng tải
+
+Giả sử bảng tăng gấp đôi khi \(\alpha>\alpha_{\max}\), trong đó \(\alpha_{\max}\) là một hằng số được chọn bởi cài đặt.
+
+Với chaining, ngưỡng có thể cho phép \(\alpha\) gần hoặc lớn hơn 1 tùy chi phí bộ nhớ và hiệu năng mong muốn. Với open addressing, ngưỡng phải nhỏ hơn 1 để còn ô trống và tránh probing quá dài.
+
+Không có một ngưỡng tải duy nhất tối ưu cho mọi ứng dụng. Ngưỡng phụ thuộc cơ chế va chạm, kích thước khóa, chi phí bộ nhớ và mục tiêu thời gian.
+
+## 9. Expected, worst-case và amortized là ba khái niệm khác nhau
+
+Bảng băm thường được mô tả bằng ba loại phân tích:
+
+| Loại phân tích | Câu hỏi | Ví dụ kết luận |
 |---|---|---|
-| Tính hash của khóa | Khóa có độ dài \(L\), cần đọc toàn bộ | \(O(L)\) |
-| Băm số nguyên một từ | Mô hình RAM, từ có độ rộng cố định | \(O(1)\) |
-| Tra cứu chaining | Băm đều, \(\alpha=O(1)\), so sánh khóa hằng số | Kỳ vọng \(O(1)\) |
-| Tra cứu open addressing | Băm đều, \(\alpha\) bị chặn dưới 1 một khoảng hằng số | Kỳ vọng \(O(1)\) |
-| Tra cứu xấu nhất | Nhiều khóa va chạm hoặc cụm dò dài | \(O(n)\) phép dò/so sánh |
-| Resize và rehash | Tái chèn \(n\) khóa | \(O(n)\) cho một lần mở rộng |
-| Chèn khấu hao | Tăng dung lượng theo cấp số nhân, khóa kích thước cố định | \(O(1)\) mỗi lần chèn, chưa kể chi phí va chạm ngoài mô hình |
+| Kỳ vọng (expected) | Với giả định về phân bố khóa hoặc hàm băm, chi phí trung bình theo xác suất là bao nhiêu? | Tra cứu chaining \(O(1+\alpha)\) kỳ vọng |
+| Trường hợp xấu nhất (worst-case) | Một đầu vào hoặc trạng thái bất lợi nhất có thể làm thao tác tốn bao nhiêu? | Va chạm dồn một bucket có thể khiến tra cứu \(O(n)\) |
+| Khấu hao (amortized) | Tổng chi phí của một chuỗi thao tác được phân bổ ra sao? | Chèn có resize tăng gấp đôi có chi phí khấu hao \(O(1)\) dưới các giả định phù hợp |
 
-Các cận trong bảng mô tả phần chi phí bảng băm theo các giả thiết đã nêu. Nếu khóa có độ dài thay đổi, cần cộng chi phí tính hash và so sánh khóa. Nếu hàm băm không phân bố đều hoặc hệ số tải quá cao, chi phí kỳ vọng có thể lớn hơn.
+Expected và amortized không thay thế nhau.
 
-## 13. Quy trình phân tích một thao tác bảng băm
+- Expected phân tích sự không chắc chắn do phân bố khóa hoặc lựa chọn hàm băm.
+- Amortized phân tích chuỗi thao tác, kể cả khi không có xác suất.
+- Worst-case xét một trạng thái hoặc đầu vào bất lợi nhất.
 
-Khi đánh giá thao tác tìm kiếm, thêm hoặc xóa, hãy làm theo các bước:
+Một thao tác chèn có thể có thời gian kỳ vọng \(O(1)\) do va chạm được kiểm soát, chi phí khấu hao \(O(1)\) do resize, nhưng vẫn có một lần chèn riêng lẻ tốn \(O(n)\).
 
-1. Xác định kiểu khóa và độ dài biểu diễn \(L\); tính chi phí tạo mã băm.
-2. Xác định dung lượng bảng \(m\), số khóa \(n\) và hệ số tải \(\alpha=n/m\).
-3. Xác định cơ chế xử lý va chạm: chaining hay open addressing.
-4. Với chaining, ước lượng độ dài chuỗi và số phép so sánh khóa; với open addressing, ước lượng số lần dò theo mô hình băm và hệ số tải.
-5. Tính riêng chi phí xác nhận khóa bằng phép so sánh bằng.
-6. Phân biệt cận kỳ vọng với cận xấu nhất; nêu rõ giả thiết về hàm băm và phân bố khóa.
-7. Nếu có resize hoặc xóa bằng tombstone, tính chi phí tái băm hoặc hệ số chiếm dụng hiệu dụng.
-8. Kết hợp các thành phần để đưa ra cận thời gian và bộ nhớ phù hợp với thao tác đang xét.
+## 10. Chất lượng hàm băm
 
-Ví dụ, tra cứu một chuỗi dài \(L\) trong bảng chaining có \(\alpha\le1\), hàm băm phải đọc toàn bộ chuỗi và số khóa cần so sánh kỳ vọng là hằng số. Nếu mỗi phép so sánh có thể đọc \(O(L)\) ký tự, cận kỳ vọng tổng quát là \(O(L)\), dù số nút chuỗi được duyệt kỳ vọng là \(O(1)\).
+Một hàm băm tốt cần đáp ứng một số yêu cầu.
 
-## 14. Những lỗi thường gặp
+### 10.1. Tính nhất quán
 
-- **Coi chi phí băm luôn là hằng số:** chuỗi dài hoặc số nguyên lớn có thể cần đọc nhiều byte hoặc bit.
-- **Nhầm hệ số tải với xác suất va chạm:** \(\alpha\) là số khóa chia cho số ô; xác suất va chạm còn phụ thuộc phân bố hàm băm và số khóa.
-- **Cho rằng va chạm chỉ xảy ra khi bảng đầy:** hai khóa khác nhau có thể cùng vị trí ngay cả khi còn nhiều ô trống.
-- **Áp dụng cận kỳ vọng cho mọi đầu vào:** băm đều là giả thiết mô hình, không phải bảo đảm cho mọi hàm băm và mọi tập khóa.
-- **Bỏ qua chi phí so sánh:** sau khi dò đến một ứng viên, thuật toán vẫn phải xác nhận khóa có bằng khóa cần tìm hay không.
-- **Đẩy hệ số tải địa chỉ mở quá gần 1:** số lần dò có thể tăng mạnh, nhất là khi tìm kiếm không thành công.
-- **Không tính tombstone:** ô đã xóa vẫn có thể kéo dài chuỗi dò.
-- **Coi resize là miễn phí:** một lần tái băm tốn \(O(n)\), dù chi phí chèn có thể là \(O(1)\) khấu hao khi tăng dung lượng theo cấp số nhân.
-- **Bỏ qua đầu vào đối kháng:** nhiều khóa va chạm có thể khiến thời gian xấu nhất tăng lên tuyến tính.
+Nếu hai khóa bằng nhau theo định nghĩa của cấu trúc dữ liệu, chúng phải có cùng mã băm:
 
-Bảng băm có thể cung cấp thao tác rất nhanh khi hàm băm phân bố tốt, hệ số tải được kiểm soát và chi phí xử lý khóa phù hợp với mô hình. Phân tích tách riêng chi phí băm, hệ số tải, va chạm, so sánh và tái băm giúp giải thích rõ khi nào cận kỳ vọng gần \(O(1)\) có ý nghĩa và khi nào thao tác có thể chậm đến \(O(n)\).
+\[
+k_1=k_2\implies h(k_1)=h(k_2).
+\]
+
+Nếu điều này không đúng, bảng có thể không tìm thấy khóa đã lưu dù truy vấn dùng khóa tương đương.
+
+Chiều ngược lại không bắt buộc:
+
+\[
+h(k_1)=h(k_2)
+\centernot\implies k_1=k_2.
+\]
+
+Hai khóa khác nhau có thể va chạm; cấu trúc phải kiểm tra khóa thực tế.
+
+### 10.2. Phân phối đủ đều
+
+Hàm băm nên phân phối các khóa có thể xuất hiện vào các bucket hoặc chuỗi thăm dò một cách đủ đều. Nếu một mẫu khóa phổ biến luôn ánh xạ vào một vùng, độ dài chuỗi có thể tăng.
+
+Không nên chỉ kiểm tra hàm băm trên vài khóa mẫu. Cần xem xét phân bố của dữ liệu thực tế, bao gồm khóa có tiền tố chung, số nguyên có cấu trúc hoặc dữ liệu do người dùng kiểm soát.
+
+### 10.3. Chi phí tính toán hợp lý
+
+Một hàm băm đọc toàn bộ chuỗi dài \(L\) thường có chi phí \(O(L)\). Một hàm băm phức tạp hơn có thể cải thiện phân phối nhưng tăng chi phí CPU.
+
+Thiết kế cần cân bằng:
+
+- Chất lượng phân phối.
+- Chi phí tính hash.
+- Chi phí so sánh khóa.
+- Chi phí xử lý va chạm.
+- Yêu cầu chống dữ liệu đối kháng.
+
+### 10.4. Không dùng mã băm làm định danh duy nhất
+
+Mã băm có miền hữu hạn nên không thể đại diện duy nhất cho mọi khóa tùy ý. Không được lưu hoặc so sánh chỉ bằng mã băm nếu yêu cầu đúng đắn cần phân biệt khóa gốc.
+
+Hash có thể dùng để chọn bucket hoặc lọc ứng viên, nhưng phải có phép so sánh khóa thực tế khi cần xác nhận bằng nhau.
+
+## 11. Va chạm và dữ liệu đối kháng
+
+Nếu người dùng có thể chủ động chọn khóa, họ có thể tìm hoặc tạo nhiều khóa cùng bucket. Khi đó, một bảng băm có hiệu năng kỳ vọng tốt trên dữ liệu thông thường có thể bị làm chậm đáng kể.
+
+Với chaining, nếu nhiều khóa cùng bucket, thao tác có thể phải duyệt chuỗi dài \(O(n)\). Với open addressing, các chuỗi thăm dò dài có thể làm nhiều thao tác chậm cùng lúc.
+
+Các biện pháp giảm rủi ro:
+
+- Dùng hàm băm có seed bí mật hoặc hàm băm chống va chạm có chủ đích phù hợp với môi trường.
+- Giới hạn kích thước khóa đầu vào.
+- Giới hạn số phần tử hoặc tốc độ gửi yêu cầu khi phù hợp.
+- Theo dõi độ dài bucket và số lần thăm dò bất thường.
+- Resize hoặc tái băm khi phát hiện phân bố xấu.
+- Chuyển sang cấu trúc có bảo đảm xấu nhất phù hợp nếu cần.
+
+Không phải mọi hàm băm mật mã đều phù hợp làm hash table hash vì chi phí tính toán có thể cao. Cần chọn theo mô hình đe dọa và yêu cầu hiệu năng.
+
+## 12. Phân tích tổng thời gian một chuỗi thao tác
+
+Giả sử có:
+
+- \(q\) lần tìm kiếm.
+- \(u\) lần chèn.
+- \(d\) lần xóa.
+- \(n\) phần tử tối đa.
+- \(L\) là độ dài khóa lớn nhất hoặc độ dài cần đọc để tính hash.
+
+Nếu hệ số tải được giữ ở mức hằng số, hash và so sánh khóa tốn \(O(L)\), và giả định phân phối đủ đều, thời gian kỳ vọng cho các thao tác cơ bản có thể được mô hình hóa:
+
+\[
+T_{\text{expected}}
+=
+O((q+u+d)L+nL).
+\]
+
+Số hạng \(nL\) tính chi phí rehash tổng cộng trong một chuỗi chèn tăng dung lượng theo cấp số nhân, khi mỗi khóa được đọc lại để tính hash trong thời gian \(O(L)\). Nếu cài đặt lưu sẵn mã băm và có thể tái sử dụng nó khi rehash, chi phí di chuyển có thể thấp hơn; khi đó phải mô hình hóa riêng chi phí tính lại hash và chi phí chuyển phần tử.
+
+Nếu khóa có kích thước cố định, \(L=O(1)\), mô hình rút gọn thành:
+
+\[
+T_{\text{expected}}=O(q+u+d+n).
+\]
+
+Đây là tổng thời gian kỳ vọng của chuỗi thao tác trong mô hình đã nêu. Nếu không có giả định phân phối khóa, không thể tự động áp dụng cận này cho mọi đầu vào.
+
+### 12.1. Tách phần hash, probing và equality
+
+Một cách viết chi tiết hơn cho một thao tác:
+
+\[
+T(k)=H(k)+N_{\text{probe}}\cdot C_{\text{probe}}
++N_{\text{eq}}\cdot C_{\text{eq}},
+\]
+
+trong đó:
+
+- \(N_{\text{probe}}\): số bucket hoặc ô được thăm.
+- \(C_{\text{probe}}\): chi phí đọc và kiểm tra trạng thái một ô.
+- \(N_{\text{eq}}\): số phép so sánh khóa.
+- \(C_{\text{eq}}\): chi phí một phép so sánh.
+
+Cách phân rã này hữu ích khi benchmark. Nếu số lần probe thấp nhưng hash chuỗi dài, hash computation có thể chi phối. Nếu hash rẻ nhưng có clustering, số probe mới là nút thắt.
+
+## 13. Bộ nhớ và chi phí cache CPU
+
+Chaining thường cần con trỏ và các nút có thể nằm rải rác trong heap. Điều này có thể tạo nhiều lần truy cập bộ nhớ không liên tục và cache miss.
+
+Open addressing lưu phần tử trong mảng liên tục, thường có tính cục bộ không gian tốt hơn. Tuy nhiên, khi hệ số tải cao, một thao tác có thể thăm nhiều ô liên tiếp hoặc nhiều vùng theo chuỗi probing.
+
+Hai bảng có cùng \(O(n)\) bộ nhớ vẫn có thể có thời gian thực tế khác nhau do:
+
+- Số lần cấp phát.
+- Kích thước metadata mỗi phần tử.
+- Cache locality.
+- Số lần truy cập con trỏ.
+- Tỷ lệ cache hit/miss.
+- Kích thước bảng so với cache CPU.
+
+Vì vậy, ký hiệu tiệm cận nên được kết hợp với phép đo thực nghiệm khi chọn giữa chaining và open addressing.
+
+## 14. Duyệt bảng và xây dựng chỉ mục
+
+Tìm kiếm một khóa có thể kỳ vọng \(O(1)\), nhưng duyệt toàn bộ bảng vẫn cần:
+
+\[
+\Theta(n)
+\]
+
+để thăm \(n\) phần tử đang lưu.
+
+Nếu duyệt toàn bộ m bucket thay vì chỉ phần tử có dữ liệu, chi phí có thể là \(O(m+n)\) với chaining hoặc \(O(m)\) khi quét toàn bộ mảng open addressing. Khi \(\alpha\) rất thấp, quét toàn bộ dung lượng lớn có thể tốn đáng kể so với số phần tử thực.
+
+Nếu cần xuất tất cả phần tử, cận dưới là \(\Omega(n)\) vì ít nhất phải ghi ra \(n\) phần tử. Bảng băm không thể biến thao tác xuất toàn bộ thành \(O(1)\).
+
+## 15. So sánh chaining và open addressing
+
+| Tiêu chí | Chaining | Open addressing |
+|---|---|---|
+| Vị trí lưu | Bucket chứa danh sách hoặc cấu trúc phụ | Phần tử nằm trực tiếp trong mảng |
+| Hệ số tải | Có thể lớn hơn 1 | Phải nhỏ hơn 1 |
+| Va chạm | Nhiều phần tử cùng bucket | Thăm dò vị trí khác |
+| Thời gian kỳ vọng | \(O(1+\alpha)\) nếu phân phối đều | Phụ thuộc \(\alpha\) và kiểu probing |
+| Trường hợp xấu nhất | \(O(n)\) khi một bucket quá dài | Có thể thăm dò \(O(m)\) ô |
+| Xóa | Thường xóa nút khỏi bucket | Cần tombstone hoặc cơ chế tương đương |
+| Bộ nhớ | Bucket + nút + con trỏ | Mảng có chỗ trống |
+| Tính cục bộ cache | Có thể kém do con trỏ rải rác | Thường tốt hơn do mảng liên tục |
+| Resize | Phân phối lại phần tử vào bucket mới | Rehash toàn bộ phần tử vào bảng mới |
+
+Không thể kết luận một phương pháp luôn nhanh hơn. Chaining có thể phù hợp khi số phần tử biến động mạnh hoặc cần xóa đơn giản. Open addressing có thể tiết kiệm cấp phát và tăng tính cục bộ, nhưng nhạy hơn với hệ số tải và tombstone.
+
+## 16. Quy trình phân tích một bảng băm
+
+Khi phân tích hoặc chọn bảng băm cho một thuật toán, hãy trả lời:
+
+1. **Khóa có kích thước cố định hay biến đổi?** Nếu là chuỗi hoặc đối tượng lớn, tính chi phí hash theo độ dài khóa.
+2. **Hàm băm có giả định phân phối nào?** Nêu rõ uniform hashing hoặc giả định phù hợp.
+3. **Cơ chế va chạm là gì?** Chaining, linear probing, quadratic probing hay double hashing?
+4. **Dung lượng bảng là bao nhiêu?** Tính hệ số tải \(\alpha=n/m\).
+5. **Ngưỡng resize là gì?** Xác định lúc nào bảng tăng dung lượng.
+6. **Có rehash không?** Tính chi phí một lần và tổng chi phí theo chuỗi thao tác.
+7. **Có xóa không?** Với open addressing, tính tombstone vào mức chiếm dụng hiệu dụng.
+8. **Cần cận nào?** Phân biệt expected, worst-case và amortized.
+9. **Bộ nhớ phụ ra sao?** Tính bucket, nút, mảng, con trỏ và metadata.
+10. **Có dữ liệu đối kháng không?** Xem xét nguy cơ nhiều khóa va chạm và lựa chọn hàm băm phù hợp.
+11. **Đo thực nghiệm thế nào?** Ghi số probe, độ dài bucket, thời gian hash, thời gian so sánh và bộ nhớ đỉnh.
+
+## 17. Những sai lầm thường gặp
+
+- **Khẳng định mọi thao tác hash đều \(O(1)\).** Cần nêu giả định về phân phối, hệ số tải và kích thước khóa.
+- **Bỏ qua chi phí tính hash.** Khóa chuỗi dài \(L\) thường cần \(O(L)\) để đọc và băm.
+- **Coi mã băm là duy nhất.** Khác khóa có thể va chạm; phải so sánh khóa gốc.
+- **Nhầm hệ số tải với tỷ lệ bucket có dữ liệu.** \(\alpha\) là số phần tử trên số bucket trung bình, không mô tả phân bố từng bucket.
+- **Để open addressing đầy bảng.** Khi \(\alpha\) tiến gần 1, probing có thể rất dài; khi đầy, chèn cần resize.
+- **Xóa thành EMPTY trong open addressing.** Có thể làm truy vấn dừng sớm và bỏ sót khóa nằm phía sau.
+- **Bỏ qua tombstone.** Tombstone làm giảm số ô trống hiệu dụng và có thể kéo dài probing.
+- **Nhầm expected với amortized.** Một bên dựa vào xác suất, bên kia phân bổ chi phí trên chuỗi thao tác.
+- **Cho rằng resize làm mọi lần chèn \(O(n)\).** Một lần resize có thể tốn \(O(n)\), nhưng tăng gấp đôi cho chi phí khấu hao \(O(1)\) mỗi lần chèn trong mô hình phù hợp.
+- **Không tính chi phí rehash của khóa dài.** Nếu mỗi khóa tốn \(O(L)\) để tính lại hash, phải tính thêm chi phí đó.
+- **Đánh giá hàm băm chỉ bằng vài khóa mẫu.** Dữ liệu có cấu trúc hoặc đối kháng có thể tạo phân bố khác.
+- **Dùng benchmark một lần để kết luận.** Cần tăng kích thước, lặp phép đo và ghi lại hệ số tải, phân bố khóa cùng môi trường.
+
+## 18. Bài tập tự kiểm tra
+
+1. Một bảng có \(n=1500\) phần tử và \(m=2000\) bucket. Hệ số tải là bao nhiêu?
+2. Vì sao chaining có thể có \(\alpha>1\), còn open addressing cần \(\alpha<1\)?
+3. Nếu khóa là chuỗi dài \(L\), chi phí tính hash thường là bao nhiêu?
+4. Với chaining và phân phối đều, chiều dài bucket kỳ vọng có bậc nào?
+5. Vì sao chaining vẫn có trường hợp xấu nhất \(O(n)\)?
+6. Linear probing có thể gặp hiện tượng clustering nào?
+7. Vì sao open addressing cần tombstone khi xóa phần tử?
+8. Nếu có \(n\) lần chèn và dung lượng tăng gấp đôi, vì sao tổng chi phí rehash là \(O(n)\)?
+9. Phân biệt thời gian expected \(O(1)\) và amortized \(O(1)\) trong bảng băm.
+10. Một bảng open addressing có \(n\) phần tử sống, \(t\) tombstone và \(m\) ô. Hệ số tải hiệu dụng là gì?
+
+**Đáp án gợi ý**
+
+1. \(\alpha=1500/2000=0.75\).
+2. Chaining cho phép một bucket chứa nhiều phần tử; open addressing chỉ lưu tối đa một phần tử trong mỗi ô nên phải còn ô trống.
+3. \(O(L)\) nếu hàm băm phải đọc toàn bộ chuỗi.
+4. \(O(\alpha)=O(n/m)\) phần tử mỗi bucket theo kỳ vọng dưới giả định phân phối đều.
+5. Nếu mọi khóa cùng ánh xạ vào một bucket, phải duyệt chuỗi có \(n\) phần tử.
+6. Primary clustering: các đoạn ô liên tiếp đã chiếm chỗ kéo dài và thu hút thêm probing.
+7. Nếu đánh dấu ô đã xóa là EMPTY, tìm kiếm có thể dừng trước một khóa đã được đặt ở vị trí sau trong chuỗi thăm dò.
+8. Các lần di chuyển có kích thước gần \(1,2,4,\ldots\); tổng cấp số nhân nhỏ hơn một hằng số nhân \(n\).
+9. Expected dựa trên mô hình xác suất về khóa/hàm băm; amortized phân bổ tổng chi phí của chuỗi thao tác, chẳng hạn các lần resize.
+10. \(\alpha_{\text{effective}}=(n+t)/m\).
+
+## 19. Ghi nhớ
+
+Hiệu năng bảng băm phụ thuộc vào chi phí tính hash, chi phí so sánh khóa, cơ chế xử lý va chạm và hệ số tải. Với chaining, số phần tử kỳ vọng trong một bucket là \(\alpha=n/m\) khi phân phối đều; với open addressing, bảng cần giữ ô trống và hiệu năng giảm khi hệ số tải tiến gần 1. Va chạm có thể làm thao tác đạt \(O(n)\) trong trường hợp xấu nhất.
+
+Khi bảng tăng dung lượng theo cấp số nhân, một lần rehash có thể tốn \(O(n)\), nhưng tổng chi phí rehash của một chuỗi chèn là \(O(n)\), nên chi phí khấu hao mỗi lần chèn là \(O(1)\) trong mô hình phù hợp. Hãy luôn tách expected, worst-case và amortized; đồng thời tính chi phí khóa dài, tombstone, bộ nhớ và truy cập cache thay vì chỉ ghi chung rằng thao tác hash là hằng số.

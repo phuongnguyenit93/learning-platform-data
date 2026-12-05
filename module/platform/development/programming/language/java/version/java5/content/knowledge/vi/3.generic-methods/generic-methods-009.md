@@ -1,284 +1,382 @@
-# Quan hệ giữa kiểu đầu vào và kiểu trả về
+# Quan hệ giữa kiểu đầu vào và kiểu trả về của phương thức generic
 
-## 1. Giá trị của generic nằm ở quan hệ kiểu
+Trong Java, **phương thức generic** (*generic method*) có thể khai báo một hoặc nhiều **tham số kiểu** để biểu diễn mối liên hệ giữa dữ liệu được truyền vào và giá trị trả về. Đây là một trong những giá trị quan trọng nhất của generics từ Java 5 đến Java hiện đại: trình biên dịch kiểm tra sự nhất quán của các kiểu ngay tại nơi gọi phương thức, giúp tránh ép kiểu thủ công và giảm lỗi chỉ phát hiện khi chạy.
 
-Một tiện ích nhận dữ liệu rồi trả kết quả cần diễn đạt được người gọi có thể biết gì về kiểu kết quả. Nếu chỉ nhận và trả `Object`, mọi dữ liệu đều có thể đi qua nhưng thông tin kiểu cụ thể không còn được giữ trong chữ ký.
+Ví dụ, `String` được truyền vào một phương thức `identity` có thể dẫn đến kết quả được nhận dưới kiểu `String`; `Map<String, Integer>` được truyền vào phương thức tra cứu có thể dẫn đến kết quả kiểu `Integer`. Quan hệ này xuất phát từ **chữ ký phương thức**, không phải do phương thức tự động chuyển đổi kiểu của đối tượng.
 
-So sánh hai phương thức:
+## 1. Đọc quan hệ kiểu trong chữ ký phương thức
+
+Một phương thức generic khai báo các tham số kiểu trong cặp dấu `<...>` **trước kiểu trả về**:
 
 ```java
-static Object keepAsObject(Object value) {
-    return value;
-}
-
-static <T> T keep(T value) {
+public static <T> T identity(T value) {
     return value;
 }
 ```
 
-Đây là các phương thức minh họa đặt trong một lớp bao ngoài. Cả hai phần triển khai đều trả lại đối số đầu vào, nhưng hợp đồng kiểu khác nhau.
+Trong chữ ký trên:
 
-`keepAsObject` luôn có kiểu trả về khai báo là `Object`. Với `keep`, cùng tên tham số kiểu `T` xuất hiện ở đầu vào và đầu ra: người gọi chọn hoặc để trình biên dịch suy luận một `T` phù hợp cho lần gọi, rồi nhận kết quả theo cùng quan hệ đó.
+- `<T>` **khai báo** tham số kiểu của phương thức. `T` là một tên đại diện cho kiểu được xác định khi gọi.
+- `T value` nói rằng đối số `value` có kiểu tương ứng với `T`.
+- `T` đứng trước tên `identity` nói rằng kết quả có cùng kiểu `T` đã được xác định cho lời gọi đó.
+- Từ khóa `static` chỉ xác định phương thức thuộc lớp. **Phương thức generic có thể là `static` hoặc phương thức của đối tượng**; đặc điểm generic nằm ở phần khai báo `<T>`.
+
+Ví dụ gọi phương thức (giả sử `identity` nằm trong lớp `GenericMethods`):
 
 ```java
-String code = keep("A12");
-Integer count = keep(7);
+String name = GenericMethods.identity("An");
+Integer count = GenericMethods.identity(Integer.valueOf(12));
+
+// Lỗi biên dịch: kết quả của identity(12) không phù hợp với String.
+// String wrong = GenericMethods.identity(12);
 ```
 
-Không cần ép kiểu kết quả. Với đối số số nguyên, giá trị được đóng hộp khi tham gia phương thức generic; đối số kiểu là kiểu tham chiếu như `Integer`, không phải `int`.
+Trình biên dịch **suy luận đối số kiểu** (*type inference*) từ thông tin của lời gọi. Trong lần gọi đầu, `T` được xác định phù hợp với `String`; lần gọi sau, `T` phù hợp với `Integer`. Một phương thức duy nhất có thể phục vụ nhiều kiểu tham chiếu mà vẫn giữ kiểm tra kiểu tĩnh.
 
-Generic không có nghĩa “trả về bất cứ kiểu nào người gọi muốn”. Kiểu được chọn phải đồng thời phù hợp với đầu vào, chữ ký phương thức và ngữ cảnh sử dụng kết quả. Đây là hợp đồng được kiểm tra khi biên dịch, vẫn dùng trong Java hiện hành.
+**Chú ý:** `T` mô tả mối quan hệ **kiểu**, không bảo đảm phương thức luôn trả lại đúng đối tượng đầu vào. Chỉ riêng phần thân `return value;` của `identity` mới bảo đảm kết quả là chính tham chiếu được truyền vào.
 
-## 2. Đọc chữ ký như một đường nối thông tin
+## 2. Các dạng quan hệ đầu vào – đầu ra thường gặp
 
-| Chữ ký điển hình | Quan hệ được diễn đạt |
-| --- | --- |
-| `<T> T keep(T value)` | Kiểu kết quả liên hệ trực tiếp với kiểu đầu vào qua `T` |
-| `<T> T head(List<T> values)` | Kiểu phần tử của danh sách trở thành kiểu kết quả |
-| `<T> List<T> one(T value)` | Kiểu giá trị đầu vào trở thành kiểu phần tử của danh sách kết quả |
-| `<T> T select(boolean first, T a, T b)` | Hai đối số và kết quả cùng tương thích với một `T` được chọn |
-| `<S, R> R convert(S source, Function<S, R> converter)` | Kiểu nguồn `S` và kiểu kết quả `R` được nối bằng một hàm chuyển đổi |
+| Chữ ký | Quan hệ được mô tả | Khi nào hữu ích |
+| --- | --- | --- |
+| `<T> T identity(T value)` | Đầu vào kiểu `T`, đầu ra kiểu `T` | Giữ nguyên kiểu khi đi qua một thao tác |
+| `<T> List<T> singleton(T value)` | Một `T` trở thành tập hợp chứa `T` | Đóng gói giá trị vào cấu trúc generic |
+| `<T> T first(List<T> values)` | Danh sách phần tử `T` trả về một `T` | Lấy phần tử mà không cần ép kiểu |
+| `<K, V> V find(Map<K, V> map, K key)` | Kiểu khóa `K` và kiểu giá trị `V` gắn với kiểu của `Map` | Truy xuất dữ liệu có kiểu |
+| `<I, O> O map(I input, Converter<I, O> converter)` | Kiểu vào `I`, kiểu ra `O` được nối bởi bộ chuyển đổi | Biến đổi dữ liệu giữa hai kiểu |
 
-Các dòng trong bảng là chữ ký, không phải chương trình độc lập. Khi đọc, hãy tìm từng lần xuất hiện của một tên kiểu và xem nó nối những vị trí nào. Việc một tên xuất hiện trong `List<T>` vẫn mang quan hệ với `T` trực tiếp ở nơi khác; nó không chỉ là ký hiệu trang trí.
+Các tên `T` (*type*), `K` (*key*), `V` (*value*), `I` (*input*) và `O` (*output*) chỉ là quy ước. Có thể đặt tên khác, nhưng phải dùng nhất quán trong các vị trí liên quan.
 
-Phương thức chỉ thực sự generic khi tự khai báo danh sách tham số kiểu như `<T>` hoặc `<S, R>` trước kiểu trả về. Nếu một phương thức dùng tham số đã được khai báo ở lớp, quan hệ với kiểu lớp vẫn có giá trị nhưng phạm vi lựa chọn kiểu không giống tham số riêng của phương thức.
-
-Tham khảo khai báo phương thức generic tại [JLS §8.4.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4).
-
-## 3. Giữ kiểu qua cấu trúc dữ liệu
-
-### 3.1. Từ danh sách tới một phần tử
+### 2.1. Từ một giá trị sang tập hợp của cùng kiểu
 
 ```java
-static <T> T head(List<T> values) {
-    if (values.isEmpty()) {
-        throw new IllegalArgumentException("empty list");
+import java.util.Collections;
+import java.util.List;
+
+public final class CollectionHelpers {
+    private CollectionHelpers() {
     }
+
+    public static <T> List<T> singleton(T value) {
+        return Collections.singletonList(value);
+    }
+}
+```
+
+```java
+List<String> names = CollectionHelpers.singleton("An");
+String firstName = names.get(0);
+
+List<Integer> ids = CollectionHelpers.singleton(42);
+Integer firstId = ids.get(0);
+```
+
+Trong `<T> List<T> singleton(T value)`, tham số `T` xuất hiện **bên trong** `List<T>` ở kiểu trả về. Điều này ràng buộc kiểu phần tử của danh sách với kiểu của `value`. `Collections.singletonList` tạo danh sách một phần tử không cho phép thêm hoặc bớt phần tử; đó là đặc điểm của API được chọn, không phải quy tắc chung của generics.
+
+### 2.2. Từ tập hợp kiểu `T` về một phần tử `T`
+
+```java
+import java.util.List;
+import java.util.NoSuchElementException;
+
+public final class ListHelpers {
+    private ListHelpers() {
+    }
+
+    public static <T> T first(List<T> values) {
+        if (values.isEmpty()) {
+            throw new NoSuchElementException("Danh sach rong");
+        }
+        return values.get(0);
+    }
+}
+```
+
+```java
+import java.util.Arrays;
+
+String title = ListHelpers.first(Arrays.asList("Java", "Generics"));
+Integer quantity = ListHelpers.first(Arrays.asList(10, 20, 30));
+```
+
+`List<String>` cung cấp phần tử kiểu `String`, do đó kết quả của `first` có thể nhận bằng biến `String`. Tương tự, `List<Integer>` trả về `Integer`. Việc xử lý danh sách rỗng là **hành vi riêng của phương thức**, không được suy ra từ `T`: ở đây phương thức chủ động ném `NoSuchElementException` khi không có phần tử.
+
+## 3. Nhiều tham số kiểu: từ `Map<K, V>` suy ra kiểu kết quả `V`
+
+Một phương thức có thể sử dụng nhiều tham số kiểu để thể hiện các vai trò khác nhau:
+
+```java
+import java.util.Map;
+
+public final class MapHelpers {
+    private MapHelpers() {
+    }
+
+    public static <K, V> V find(Map<K, V> map, K key) {
+        return map.get(key);
+    }
+}
+```
+
+```java
+import java.util.HashMap;
+import java.util.Map;
+
+Map<String, Integer> inventory = new HashMap<String, Integer>();
+inventory.put("BOOK-001", 25);
+
+Integer available = MapHelpers.find(inventory, "BOOK-001");
+
+Map<Long, String> users = new HashMap<Long, String>();
+users.put(1001L, "An");
+
+String displayName = MapHelpers.find(users, 1001L);
+```
+
+Ở lời gọi đầu, `Map<String, Integer>` ràng buộc `K` với `String`, `V` với `Integer`; vì thế kết quả là `Integer`. Ở lời gọi sau, `K` là `Long` còn `V` là `String`. Nếu một kiểu dữ liệu trong `Map` thay đổi, chữ ký phương thức vẫn bảo đảm kiểu kết quả đi cùng kiểu giá trị của bản đồ.
+
+Lưu ý: `Map.get` có tham số khai báo là `Object` trong thư viện Java để hỗ trợ tra cứu linh hoạt, nhưng chữ ký `find` **chủ động yêu cầu `K key`** để thể hiện quan hệ kiểu khóa rõ hơn ở API này. Giá trị trả về vẫn có thể là `null` khi không tìm thấy khóa, hoặc khi khóa được ánh xạ đến `null`; generics không mặc nhiên bảo đảm giá trị khác `null`.
+
+## 4. Đầu vào và đầu ra khác kiểu: phải có quy tắc chuyển đổi
+
+Không phải lúc nào đầu vào và đầu ra cũng cùng một kiểu. Có thể biểu diễn quan hệ **đầu vào `I` → đầu ra `O`** bằng một interface generic làm bộ chuyển đổi:
+
+```java
+public interface Converter<I, O> {
+    O convert(I input);
+}
+```
+
+Sau đó viết phương thức nhận cả dữ liệu đầu vào và bộ chuyển đổi tương ứng:
+
+```java
+public final class ConversionHelpers {
+    private ConversionHelpers() {
+    }
+
+    public static <I, O> O convert(I input, Converter<I, O> converter) {
+        return converter.convert(input);
+    }
+}
+```
+
+Ví dụ Java 5, dùng anonymous class để chuyển chuỗi thành độ dài của chuỗi:
+
+```java
+Converter<String, Integer> lengthConverter =
+        new Converter<String, Integer>() {
+            public Integer convert(String input) {
+                return input.length();
+            }
+        };
+
+Integer length = ConversionHelpers.convert("Generics", lengthConverter);
+// length == 8
+```
+
+Ở đây, `I` là `String`, `O` là `Integer`. **Hai tham số kiểu độc lập về tên**, nhưng `Converter<I, O>` cung cấp quy tắc và ràng buộc giúp trình biên dịch nối chúng với nhau. Java không tự chuyển `String` thành `Integer` chỉ vì phương thức có `<I, O>`. Công việc chuyển đổi phải được thực hiện bởi `convert` của `Converter`.
+
+Với Java 8 trở lên, interface chuẩn `java.util.function.Function<T, R>` và biểu thức lambda giúp viết cùng ý tưởng ngắn gọn hơn:
+
+```java
+import java.util.function.Function;
+
+public static <I, O> O convertModern(
+        I input, Function<? super I, ? extends O> converter) {
+    return converter.apply(input);
+}
+
+Integer length = convertModern("Generics", text -> text.length());
+```
+
+Đoạn này là **cú pháp Java 8+**, không biên dịch trên Java 5. `Function` và lambda vẫn là cách phổ biến trong Java hiện đại; ý tưởng về quan hệ giữa kiểu đầu vào và đầu ra được giữ nguyên.
+
+## 5. Giữ kiểu trả về chính xác bằng ràng buộc `extends`
+
+Nếu phương thức cần gọi một hành vi mà không phải kiểu nào cũng có, ta thêm **cận trên** (*upper bound*) cho tham số kiểu. Ví dụ tìm giá trị lớn hơn theo `Comparable`:
+
+```java
+public final class CompareHelpers {
+    private CompareHelpers() {
+    }
+
+    public static <T extends Comparable<? super T>> T max(T a, T b) {
+        return a.compareTo(b) >= 0 ? a : b;
+    }
+}
+```
+
+```java
+String later = CompareHelpers.max("apple", "banana"); // "banana"
+Integer bigger = CompareHelpers.max(10, 20);            // 20
+```
+
+Chữ ký trên đồng thời đưa ra hai thông tin:
+
+1. Kiểu `T` phải hỗ trợ so sánh thông qua `Comparable<? super T>`, để thân phương thức có thể gọi `compareTo` an toàn.
+2. Kết quả vẫn là `T`, nên người gọi nhận được `String`, `Integer` hoặc kiểu cụ thể phù hợp đã dùng, thay vì chỉ nhận `Object` hay `Comparable`.
+
+Phần `? super T` cho phép kiểu `T` triển khai `Comparable` với chính `T` **hoặc một kiểu cha của `T`**, giúp ràng buộc linh hoạt hơn `Comparable<T>` trong những hệ phân cấp kiểu phù hợp.
+
+Ví dụ không dùng generic như `Object max(Object a, Object b)` sẽ làm mất thông tin kiểu ở kết quả và không cho phép gọi `compareTo` trực tiếp mà không kiểm tra/ép kiểu. Ràng buộc generic làm rõ cả khả năng cần thiết và quan hệ đầu ra trong API.
+
+**Không nên suy diễn:** `<T> T pick(T a, T b)` không buộc `a` và `b` phải là cùng một **lớp runtime**. Trình biên dịch có thể suy luận một kiểu cha chung thích hợp cho nhiều đối số. `T` là ràng buộc tại thời điểm biên dịch, không phải phép so sánh `getClass()`.
+
+## 6. Khi nào dùng `T`, khi nào dùng wildcard `?`
+
+Một nguyên tắc thiết kế quan trọng là **dùng tham số kiểu có tên khi cần diễn đạt mối liên hệ giữa nhiều vị trí trong chữ ký**. Nếu chỉ cần nhận dữ liệu và không cần giữ lại kiểu phần tử cụ thể ở đầu ra, wildcard có thể phù hợp hơn.
+
+Ví dụ với danh sách các số:
+
+```java
+import java.util.List;
+
+public static Number firstAsNumber(List<? extends Number> values) {
+    return values.get(0);
+}
+
+public static <T extends Number> T firstPreservingType(List<T> values) {
     return values.get(0);
 }
 ```
 
-Với `List<String>`, có thể gán kết quả cho `String`. Với `List<Integer>`, có thể gán cho `Integer`. Cùng một phương thức giữ được quan hệ kiểu phần tử mà không cần viết riêng `headString` và `headInteger`.
-
-Chữ ký không bảo đảm danh sách có phần tử. Trong phần triển khai này, danh sách rỗng khiến phương thức ném `IllegalArgumentException`; đối số `null` vẫn có thể gây `NullPointerException`. Chính sách rỗng và `null` là hợp đồng giá trị cần được giải thích thêm, không được suy ra chỉ từ `T`.
-
-### 3.2. Từ một phần tử tới danh sách
-
 ```java
-static <T> List<T> one(T value) {
-    return List.of(value);
-}
+import java.util.Arrays;
+
+Number n = firstAsNumber(Arrays.asList(10, 20));
+Integer exact = firstPreservingType(Arrays.asList(10, 20));
 ```
 
-Nếu truyền một chuỗi, danh sách kết quả có thể được dùng theo kiểu `List<String>`. Nếu truyền một số nguyên, danh sách có thể được dùng theo kiểu `List<Integer>` trong ngữ cảnh phù hợp.
+Ở `firstAsNumber`, API chỉ cam kết trả về `Number`; thông tin `Integer` cụ thể không được diễn đạt bằng kiểu trả về. Ở `firstPreservingType`, `T` xuất hiện cả trong `List<T>` và kiểu trả về nên mối liên hệ này vẫn được duy trì.
 
-Cấu trúc kết quả thay đổi từ một giá trị thành danh sách, nhưng kiểu phần tử vẫn được nối với đầu vào bằng `T`. Phần triển khai dùng `List.of`, nên danh sách không cho sửa và không nhận phần tử `null`. Những tính chất đó đến từ API được sử dụng, không phải từ cú pháp generic.
-
-Đừng đổi kiểu trả về thành `List<Object>` nếu muốn giữ quan hệ này. Một `List<Object>` có thể chứa nhiều kiểu, nhưng không thể gán nó trực tiếp cho `List<String>` chỉ vì lần gọi hiện tại đã truyền chuỗi.
-
-## 4. Đổi kiểu cần một quan hệ chuyển đổi rõ ràng
-
-Khi kiểu đầu ra khác kiểu đầu vào, dùng hai tham số kiểu và mô tả điều nối chúng. Ví dụ:
-
-```java
-static <S, R> R convert(S source, Function<S, R> converter) {
-    return converter.apply(source);
-}
-```
-
-`S` là kiểu nguồn, `R` là kiểu kết quả. `Function<S, R>` biểu đạt hành vi nhận một `S` và tạo một `R`. Nó là bằng chứng trong chữ ký rằng nguồn có thể được đưa vào hàm chuyển đổi và kết quả của hàm đó đáp ứng kiểu trả về.
-
-```java
-Integer parsed = convert("42", Integer::valueOf);
-String description = convert(7, n -> "stock=" + n);
-```
-
-Lần gọi đầu chuyển nguồn chuỗi thành kết quả số nguyên. Lần gọi thứ hai nhận một số nguyên và xây dựng chuỗi mô tả. Không có quy tắc tự động rằng `S` phải là kiểu con của `R`, hay ngược lại.
-
-Nếu chỉ viết `<S, R> R convert(S source)` rồi thử `return source;`, mã không biên dịch: `S` và `R` là hai tham số độc lập, chưa có quan hệ cho phép dùng một giá trị `S` như một `R`.
-
-Thêm ép kiểu từ `S` sang `R` không tạo ra phép chuyển đổi dữ liệu. Chuyển chuỗi thành số cần thao tác như `Integer.valueOf`; ép tham chiếu không biến một đối tượng `String` thành `Integer`.
-
-Chữ ký `Function<S, R>` trong bài được giữ đơn giản để thấy rõ đường nối kiểu. API cần nhận các hàm chuyển đổi linh hoạt hơn có thể dùng wildcard phù hợp, chẳng hạn `Function<? super S, ? extends R>`; đó là cách mở rộng tương thích, vẫn giữ vai trò nguồn và kết quả.
-
-Tài liệu [Function](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html) định nghĩa rõ tham số kiểu đầu vào và kiểu kết quả của hàm.
-
-## 5. Một tên `T` không bắt buộc cùng lớp lúc chạy
-
-Xét phương thức chọn một trong hai giá trị:
-
-```java
-static <T> T select(boolean useFirst, T first, T second) {
-    return useFirst ? first : second;
-}
-```
-
-`T` phải là một kiểu phù hợp với cả hai đối số và cách sử dụng kết quả. Nó không yêu cầu hai đối tượng có cùng lớp cụ thể khi chạy.
-
-```java
-Number selected = select(true, 7, 2.5);
-```
-
-Một lựa chọn kiểu chung phù hợp có thể chứa cả `Integer` và `Double`, đồng thời đáp ứng kiểu đích `Number`. Phần triển khai trả về đối số đầu khi điều kiện là `true`; nó không đổi số nguyên thành số thực chỉ vì đối số còn lại là `Double`.
-
-Không thể suy từ đó rằng lời gọi sau phải hợp lệ:
-
-```java
-// String invalid = select(true, "ready", 42);
-// Bỏ dấu chú thích để thử lỗi biên dịch.
-```
-
-Dù điều kiện đang viết là `true`, toàn bộ lời gọi vẫn phải thỏa mãn chữ ký có hai đối số `T`. Một kết quả được yêu cầu là `String` không thể đồng thời làm cho giá trị `Integer` ở đối số thứ hai phù hợp với `T` đó.
-
-Ngược lại, có thể dùng kiểu đích rộng hơn khi mô hình dữ liệu cho phép. Điều này không bảo đảm kết quả là một chuỗi; người dùng kết quả chỉ được dựa vào hợp đồng kiểu chung đã chọn.
-
-## 6. Đầu vào và kiểu đích cùng ràng buộc suy luận
-
-Trình biên dịch không chỉ nhìn kiểu biến nhận rồi bỏ qua đầu vào. Ví dụ:
-
-```java
-Object unknown = "A12";
-// String code = keep(unknown); // Lỗi biên dịch nếu bỏ chú thích
-```
-
-Biểu thức `unknown` có kiểu tĩnh `Object`, dù giá trị trong lần chạy dự kiến là chuỗi. Không thể chọn một `T` vừa nhận một `Object` bất kỳ theo kiểu tĩnh đó vừa bảo đảm kết quả là `String` mà không có kiểm tra/chuyển đổi bổ sung.
-
-Tương tự, nếu giữ kết quả trong một biến rộng hơn:
-
-```java
-Object broad = keep("A12");
-```
-
-Biến `broad` có kiểu khai báo `Object`, nên các thao tác tiếp theo qua biến này được kiểm tra theo `Object`. Phương thức generic không làm biến ấy tự có kiểu `String` hay tự có phương thức `length()`.
-
-Có thể ghi rõ đối số kiểu của phương thức:
-
-```java
-String code = InputReturnRelationDemo.<String>keep("A12");
-```
-
-Cách viết này chọn `T = String`, nhưng vẫn phải truyền một đối số phù hợp. Ghi `<String>` không cho phép truyền một biến có kiểu tĩnh `Object` bất kỳ và nhận chuỗi an toàn.
-
-Quá trình suy luận có thể kết hợp ràng buộc từ đối số và ngữ cảnh đích; xem [JLS §18.5.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html#jls-18.5.2).
-
-## 7. Chương trình chạy đầy đủ
-
-Lưu thành `InputReturnRelationDemo.java`:
+Wildcard cũng có thể kết hợp với `T` để nối các **nguồn dữ liệu** và **nơi nhận dữ liệu**, ví dụ phương thức thêm tất cả phần tử từ danh sách nguồn vào danh sách đích:
 
 ```java
 import java.util.List;
-import java.util.function.Function;
 
-public class InputReturnRelationDemo {
-    static <T> T keep(T value) {
-        return value;
-    }
-
-    static <T> T select(boolean useFirst, T first, T second) {
-        return useFirst ? first : second;
-    }
-
-    static <T> T head(List<T> values) {
-        if (values.isEmpty()) {
-            throw new IllegalArgumentException("empty list");
-        }
-        return values.get(0);
-    }
-
-    static <T> List<T> one(T value) {
-        return List.of(value);
-    }
-
-    static <S, R> R convert(S source, Function<S, R> converter) {
-        return converter.apply(source);
-    }
-
-    public static void main(String[] args) {
-        String code = keep("A12");
-        Integer count = keep(7);
-        System.out.println("code=" + code);
-        System.out.println("count=" + count);
-
-        List<String> codes = List.of("A12", "B07");
-        String firstCode = head(codes);
-        List<String> wrapped = one(firstCode);
-        System.out.println("head=" + firstCode);
-        System.out.println("wrapped=" + wrapped);
-
-        Integer parsed = convert("42", Integer::valueOf);
-        String description = convert(7, n -> "stock=" + n);
-        System.out.println("parsed=" + parsed);
-        System.out.println("description=" + description);
-
-        Number selected = select(true, 7, 2.5);
-        System.out.println("selected=" + selected);
-
-        Object broad = keep("A12");
-        System.out.println("broad=" + broad);
+public static <T> void appendAll(
+        List<? extends T> source,
+        List<? super T> destination) {
+    for (T item : source) {
+        destination.add(item);
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
-```shell
-javac --release 17 -Xlint:all -Werror InputReturnRelationDemo.java
-java InputReturnRelationDemo
+List<Integer> numbers = Arrays.asList(1, 2, 3);
+List<Number> output = new ArrayList<Number>();
+appendAll(numbers, output); // output chứa 1, 2, 3
 ```
 
-Stdout:
+- `? extends T`: nguồn cung cấp phần tử có thể đọc như `T`.
+- `? super T`: đích chấp nhận giá trị kiểu `T` để thêm vào.
 
-```text
-code=A12
-count=7
-head=A12
-wrapped=[A12]
-parsed=42
-description=stock=7
-selected=7
-broad=A12
+Mẫu này thường được nhớ bằng quy tắc **PECS** (*Producer Extends, Consumer Super*). Tuy `appendAll` trả về `void`, nó vẫn là phương thức generic hữu ích vì ràng buộc **kiểu giữa hai tham số đầu vào**. Điều đó cho thấy việc dùng generics không giới hạn ở việc trả về `T`.
+
+## 7. Những bẫy thường gặp khi suy luận kiểu trả về
+
+### 7.1. Khai báo `<T>` không có nghĩa là tự chuyển đổi được kiểu
+
+Nếu một phương thức nhận `Object` nhưng tuyên bố trả về `<T> T`, người gọi sẽ khó biết từ đâu có bảo đảm rằng dữ liệu thực sự là `T`. Ép kiểu không kiểm tra có thể dẫn đến `ClassCastException` khi chạy. Khi API cần chuyển đổi, hãy nhận bộ chuyển đổi có kiểu như `Converter<I, O>`; khi cần **kiểm tra ép kiểu runtime**, có thể nhận `Class<T>`:
+
+```java
+public static <T> T checkedCast(Object value, Class<T> expectedType) {
+    return expectedType.cast(value);
+}
+
+Object raw = "Java";
+String text = checkedCast(raw, String.class);
 ```
 
-Mỗi kiểu kết quả có thể được lần ngược về hợp đồng đầu vào hoặc hàm chuyển đổi. Không phương thức nào cần ép kiểu kết quả để thỏa mãn chữ ký của mình.
+`Class<T>.cast` kiểm tra kiểu đối tượng tại thời điểm chạy và ném `ClassCastException` nếu không phù hợp (giá trị `null` được phép). Đối số `Class<T>` là thông tin kiểu runtime mà phương thức dùng để kiểm tra; bản thân tham số kiểu `T` không cung cấp đối tượng `Class<T>` tự động.
 
-`parsed` có thể được kiểm tra là `Integer` khi biên dịch, nhưng một nguồn như `"abc"` vẫn có thể làm `Integer.valueOf` ném `NumberFormatException`. Quan hệ kiểu đúng không bảo đảm mọi nội dung giá trị đều chuyển đổi thành công.
+### 7.2. `null`, tập hợp rỗng và ngoại lệ không được generics giải quyết
 
-## 8. Những giới hạn của lời hứa trong chữ ký
+Kiểu trả về `T` chỉ bảo đảm kết quả **tương thích kiểu**; nó không bảo đảm giá trị khác `null`, có phần tử hoặc phép biến đổi thành công. Một phương thức tra cứu `<K, V> V find(...)` có thể trả về `null` khi thiếu khóa. Với Java 8+, `Optional<T>` là một công cụ có thể dùng để biểu đạt sự vắng mặt của kết quả khi thiết kế API mới, nhưng vẫn cần chọn hợp đồng xử lý dữ liệu cụ thể.
 
-### 8.1. Cùng kiểu không đồng nghĩa cùng đối tượng
+### 7.3. `T` không thể là kiểu nguyên thủy
 
-Chữ ký `<T> T method(T value)` bảo vệ quan hệ tương thích kiểu; tự nó không khẳng định phương thức trả lại cùng tham chiếu đầu vào. Muốn biết kết quả là chính đối tượng đó, một bản sao hay một giá trị được tìm từ nơi khác, phải đọc hợp đồng hành vi và phần triển khai.
+Đối số kiểu phải là kiểu tham chiếu: dùng `Integer`, `Long`, `Double` thay vì `int`, `long`, `double`. Java 5 hỗ trợ *autoboxing/unboxing*, nên `max(10, 20)` có thể suy luận kiểu bao `Integer`, nhưng không tạo ra phiên bản generic `<int>`.
 
-Với `keep` trong bài, phần triển khai trả lại đúng đối số. Với `select`, nó trả lại một trong hai đối số. Đây là hành vi cụ thể của hai phương thức, không phải quy tắc bắt buộc cho mọi phương thức có kiểu trả về `T`.
+### 7.4. Kiểu generic không tạo thành các lớp runtime khác nhau
 
-### 8.2. Tham số chỉ xuất hiện ở đầu ra cần có nguồn bảo đảm
+Java triển khai generics bằng **type erasure**. Vì vậy, không thể kiểm tra `value instanceof T`, tạo `new T()` hay dùng `T.class` trong thân phương thức. Kiểu generic được kiểm tra chủ yếu ở thời điểm biên dịch; nếu cần kiểm tra lớp của một đối tượng trong runtime, truyền `Class<T>` hoặc dùng một cơ chế kiểm tra phù hợp khác.
 
-Một phương thức `<T> T load(String key)` không cho thấy dữ liệu theo khóa liên hệ với `T` như thế nào. Chỉ thêm chữ `T` vào kiểu trả về không đủ chứng minh rằng một dữ liệu bất kỳ từ kho là kiểu mà người gọi yêu cầu.
+### 7.5. Không mặc định phép suy luận nào cũng cho đúng kiểu mong muốn
 
-API thực tế có thể cần một đối số `Class<T>`, một bộ giải mã có kiểu, một đối tượng khóa generic hoặc một hợp đồng dữ liệu khác để gắn yêu cầu kiểu với kết quả. Một phép ép kiểu `unchecked` bị che cảnh báo không thay thế được nguồn bảo đảm ấy.
+Suy luận kiểu dựa trên các ràng buộc từ đối số, kiểu tham số, vị trí dùng kết quả và quy tắc của phiên bản Java. Với trường hợp phức tạp, có thể **chỉ định đối số kiểu tường minh** trước tên phương thức:
 
-Việc `T` chỉ xuất hiện ở đầu ra không tự làm mọi phương thức như vậy sai: một hàm tạo cấu trúc rỗng có thể đáp ứng nhiều kiểu mà không lấy phần tử từ nguồn. Điểm cần xem xét là phần triển khai có thực sự cung cấp được hợp đồng cho mọi lựa chọn kiểu hợp lệ hay không.
+```java
+String text = GenericMethods.<String>identity("Java");
+List<String> empty = java.util.Collections.<String>emptyList();
+```
 
-### 8.3. Tránh làm mất quan hệ khi đi qua `Object`
+Cú pháp chỉ định tham số kiểu tường minh đã có từ Java 5 và vẫn hợp lệ hiện nay. Java 8 cải thiện suy luận kiểu, đặc biệt với ngữ cảnh gọi hàm và lambda. Vì vậy, cần phân biệt **mô hình quan hệ kiểu** được giới thiệu ở Java 5 với **khả năng suy luận cú pháp** được cải thiện ở các phiên bản sau.
 
-Nếu một tầng API nhận `List<T>` rồi trả `Object`, các tầng sau không tự khôi phục được kiểu phần tử chỉ nhờ generic ở đầu đường đi. Cần giữ thông tin kiểu trong những chữ ký trung gian khi chúng thực sự có quan hệ ấy.
+## 8. Ví dụ Java 5 hoàn chỉnh: kiểm tra quan hệ kiểu khi biên dịch
 
-Cũng không nên dùng hai tên độc lập `<A, B>` khi dữ liệu đầu ra phải có cùng kiểu đầu vào. Ngược lại, không ép chỉ dùng một `T` cho cả nguồn và kết quả nếu thao tác thật sự chuyển từ `String` sang `Integer`. Chọn số lượng tham số theo quan hệ thực tế.
+Đoạn mã sau có thể đặt trong file `GenericMethodRelations.java`. Nó minh họa ba quan hệ: `T → T`, `(Map<K, V>, K) → V` và `(I, Converter<I, O>) → O` mà không cần cú pháp chỉ có từ Java 7 hoặc Java 8.
 
-## 9. Tự kiểm tra
+```java
+import java.util.HashMap;
+import java.util.Map;
 
-1. Vì sao `<T> T head(List<T> values)` cho biết nhiều hơn `Object head(List<?> values)` về kiểu kết quả?
-2. `<S, R> R convert(S source)` có tự chứng minh rằng có thể trả `source` làm `R` không?
-3. Một biến `Object` đang giữ chuỗi có thể được truyền vào `keep` rồi gán thẳng kết quả cho `String` không?
-4. Hai đối số cho `select` có bắt buộc có cùng `getClass()` không?
-5. `<T> T method(T value)` có bảo đảm kết quả là chính đối tượng đầu vào không?
+public class GenericMethodRelations {
+    public interface Converter<I, O> {
+        O convert(I input);
+    }
 
-Đáp án:
+    public static <T> T identity(T value) {
+        return value;
+    }
 
-1. Nó nối kiểu phần tử của danh sách đầu vào với kiểu kết quả qua cùng `T`; chữ ký trả `Object` không giữ quan hệ cụ thể đó cho nơi gọi.
-2. Không. `S` và `R` độc lập nếu chưa có quan hệ hoặc hành vi chuyển đổi phù hợp.
-3. Không chỉ dựa vào thông tin đó. Kiểu tĩnh của đầu vào là `Object`, nên không đủ bảo đảm kết quả `String`.
-4. Không. Có thể chọn một kiểu chung phù hợp với cả đối số và kiểu đích, nhưng chỉ được dùng kết quả theo hợp đồng được bảo đảm.
-5. Không. Điều đó là hợp đồng hành vi cần được xác định riêng; quan hệ generic bảo vệ kiểu tương thích.
+    public static <K, V> V find(Map<K, V> values, K key) {
+        return values.get(key);
+    }
 
-Khi thiết kế phương thức generic, hãy vẽ được đường nối từ nguồn kiểu tới kết quả: cùng một giá trị, phần tử của cấu trúc, cấu trúc bao quanh giá trị hoặc một phép chuyển đổi có kiểu. Nếu đường nối chưa rõ, thêm một chữ cái generic vào kiểu trả về sẽ không tự làm hợp đồng trở nên đúng.
+    public static <I, O> O convert(I input, Converter<I, O> converter) {
+        return converter.convert(input);
+    }
+
+    public static void main(String[] args) {
+        String label = identity("Java 5");
+
+        Map<String, Integer> inventory = new HashMap<String, Integer>();
+        inventory.put("A01", 15);
+        Integer quantity = find(inventory, "A01");
+
+        Converter<String, Integer> countCharacters =
+                new Converter<String, Integer>() {
+                    public Integer convert(String input) {
+                        return input.length();
+                    }
+                };
+        Integer length = convert(label, countCharacters);
+
+        System.out.println(label);    // Java 5
+        System.out.println(quantity); // 15
+        System.out.println(length);   // 6
+
+        // Lỗi biên dịch nếu bỏ dấu //:
+        // String invalid = identity(99);
+        // Integer invalidLength = convert(10, countCharacters);
+    }
+}
+```
+
+Những dòng bị chú thích ở cuối minh họa tác dụng của quan hệ kiểu: `identity(99)` không trả về `String`, còn `countCharacters` nhận `String` chứ không nhận `Integer`. Cả hai trường hợp đều được trình biên dịch phát hiện trước khi chạy.
+
+## 9. Cách chọn chữ ký generic khi thiết kế API
+
+1. **Xác định quan hệ cần bảo toàn:** nếu đầu vào và đầu ra cùng vai trò kiểu, dùng chung `T`; nếu biến đổi sang kiểu khác, khai báo các vai trò riêng `I`, `O` và cung cấp quy tắc chuyển đổi.
+2. **Cho tham số kiểu xuất hiện ở các vị trí liên quan:** `<T> T first(List<T>)` nói nhiều hơn `<T> T first(List<?>)` vì chữ ký đầu tiên thể hiện nguồn gốc của kiểu trả về.
+3. **Thêm cận kiểu khi phương thức cần hành vi cụ thể:** `<T extends Comparable<? super T>>` cho phép gọi `compareTo` đồng thời giữ kiểu `T` trong kết quả.
+4. **Ưu tiên wildcard khi không cần cố định kiểu chính xác:** `List<? extends Number>` diễn tả nguồn phần tử số; `List<? super T>` diễn tả nơi nhận `T`.
+5. **Tách kiểm tra kiểu và xử lý nghiệp vụ:** generics giúp kiểm tra tương thích kiểu ở thời điểm biên dịch; việc tìm thấy dữ liệu, xử lý `null` và lựa chọn phép chuyển đổi vẫn phải được định nghĩa riêng.
+
+**Bài tập thực hành:** Viết phương thức `<T> T last(List<T> values)` trả về phần tử cuối và ném `NoSuchElementException` nếu danh sách rỗng. Tiếp theo viết `<K, V> V getOrDefault(Map<K, V> map, K key, V fallback)`; xác định rõ hợp đồng khi khóa có mặt nhưng giá trị là `null`. Cuối cùng, viết `<I, O> List<O> transformAll(List<I> inputs, Converter<I, O> converter)` để chuyển một danh sách đầu vào thành danh sách đầu ra. Với mỗi phương thức, giải thích **vị trí nào của chữ ký ràng buộc kiểu đầu ra với đầu vào**, sau đó thử các lời gọi đúng và sai kiểu để quan sát lỗi biên dịch.

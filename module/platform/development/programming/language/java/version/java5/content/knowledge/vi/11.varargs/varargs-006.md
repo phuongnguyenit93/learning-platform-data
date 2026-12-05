@@ -1,322 +1,304 @@
-# Phân biệt mảng null và phần tử null trong varargs
+# Phân biệt mảng `null` và phần tử `null` trong Java varargs
 
-## 1. Hai tầng tham chiếu cần phân biệt
+## 1. Vấn đề thường gặp
 
-Với khai báo `void inspect(String... values)`, tham số `values` có kiểu mảng `String[]` trong thân phương thức. Vì vậy, có hai câu hỏi độc lập:
+`varargs` (variable-length arguments) được giới thiệu từ Java 5 và vẫn được sử dụng rộng rãi trong Java hiện đại để viết phương thức nhận số lượng đối số linh hoạt. Cú pháp `String... values` nhìn như một danh sách các `String`, nhưng bên trong phương thức, biến `values` thực chất có kiểu **`String[]`**.
 
-1. Biến `values` có tham chiếu tới một đối tượng mảng không?
-2. Nếu có mảng, mỗi vị trí trong mảng đang chứa tham chiếu tới chuỗi hay chứa `null`?
+Chính vì vậy, hai tình huống sau hoàn toàn khác nhau:
 
-**Mảng null** nghĩa là không có đối tượng mảng tại tham chiếu đang xét: `values == null`. **Phần tử null** nghĩa là mảng tồn tại nhưng một vị trí chứa `null`: chẳng hạn `values != null && values[0] == null`, với điều kiện mảng có ít nhất một phần tử.
+- **Mảng `null`:** tham chiếu `values` bằng `null`; không có đối tượng mảng để đọc độ dài hay duyệt.
+- **Phần tử `null`:** có một đối tượng mảng hợp lệ, nhưng một hoặc nhiều vị trí bên trong chứa tham chiếu `null`.
 
-Mảng rỗng là trạng thái thứ ba: đối tượng mảng tồn tại, có `length == 0`, không có phần tử nào để truy cập. Không truyền đối số varargs tạo ra trường hợp này; nó không có nghĩa là truyền mảng null.
+Phân biệt được hai trường hợp là điều kiện cần để tránh `NullPointerException`, thiết kế hợp đồng API rõ ràng và xử lý đầu vào từ ứng dụng khác một cách nhất quán.
 
-```text
-Mảng null:
-values ──> null
+## 2. Hiểu cơ chế varargs: lời gọi có thể truyền cả mảng
 
-Mảng rỗng:
-values ──> []                  length = 0
+Khai báo:
 
-Mảng có một phần tử null:
-values ──> [null]              length = 1
+```java
+static void printNames(String... names) {
+    // Ở đây, names có kiểu String[]
+}
 ```
 
-Phân biệt đúng ba trạng thái giúp đọc lời gọi phương thức, đặt quy ước cho API và xác định vị trí thực sự có thể phát sinh `NullPointerException`. Các quy tắc này vẫn áp dụng trên Java hiện hành; bài sử dụng mã Java 17+.
+Trong phần thân phương thức, `String... names` được xử lý giống tham số `String[] names`. Cú pháp dấu ba chấm chủ yếu làm thay đổi **cách có thể gọi phương thức**: người gọi được phép truyền từng phần tử hoặc truyền trực tiếp một mảng có kiểu phù hợp.
 
-## 2. Vì sao một lời gọi varargs có thể tạo ba trạng thái?
+```java
+printNames("An", "Bình");          // Tạo mảng chứa hai phần tử
+printNames();                      // Mảng rỗng, độ dài bằng 0
+printNames(new String[] {"An"});   // Truyền trực tiếp mảng
+```
 
-Đối với một phương thức đơn lẻ nhận `String...`, hãy tách hai cách gọi:
+Từ đó rút ra hai điều quan trọng:
 
-- Truyền một biểu thức có kiểu tương thích với `String[]`: biểu thức có thể được dùng trực tiếp làm đối số mảng, kể cả khi giá trị của nó là `null`.
-- Truyền các đối số phần tử: trình biên dịch tạo một mảng để chứa các đối số đó. Không truyền phần tử nào thì mảng được tạo có độ dài 0.
+1. **Không truyền đối số varargs** thường tạo mảng rỗng (`length == 0`), chứ không truyền `null`.
+2. **Truyền trực tiếp một tham chiếu mảng `null`** vẫn hợp lệ ở mức ngôn ngữ. Java không tự thay mảng `null` bằng mảng rỗng.
 
-Khai báo tham số varargs và cơ chế tạo mảng khi lời gọi cần số lượng đối số biến đổi được mô tả trong [JLS §8.4.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.4.1) và [JLS §15.12.4.2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.12.4.2).
+## 3. So sánh trực tiếp các cách gọi
 
-Bảng sau giả định chỉ có phương thức `inspect(String... values)`, không có overload khác:
+Chương trình dưới đây có thể chạy độc lập:
 
-| Lời gọi | Giá trị tham số `values` nhận được | Độ dài |
-|---|---|---:|
-| `inspect()` | Mảng rỗng, khác `null` | 0 |
-| `inspect((String[]) null)` | Tham chiếu mảng `null` | Không thể đọc |
-| `inspect((String) null)` | Mảng chứa một phần tử `null` | 1 |
-| `inspect(new String[] {null})` | Chính mảng được truyền vào | 1 |
-| `inspect("A", null)` | Mảng chứa `"A"` và `null` | 2 |
-| `inspect(new String[2])` | Mảng gồm hai phần tử `null` | 2 |
+```java
+public class VarargsNullDemo {
+    static void inspect(String... values) {
+        if (values == null) {
+            System.out.println("array = null");
+            return;
+        }
 
-Điểm quyết định là **kiểu của biểu thức đối số tại lúc biên dịch**, không chỉ là giá trị `null` tại lúc chạy. Ép kiểu `(String[]) null` nói rằng đối số là một mảng. Ép kiểu `(String) null` nói rằng đối số là một phần tử chuỗi, từ đó cần một mảng chứa phần tử ấy. Không trường hợp nào trong hai phép ép kiểu này tạo đối tượng chuỗi.
+        System.out.println("length = " + values.length);
+        for (int i = 0; i < values.length; i++) {
+            System.out.println("values[" + i + "] = " + values[i]);
+        }
+    }
 
-### Lời gọi chỉ viết null có nghĩa gì?
+    public static void main(String[] args) {
+        inspect();
+        inspect(new String[0]);
+        inspect((String[]) null);
+        inspect((String) null);
+        inspect(new String[] {null});
+        inspect("A", null, "C");
+    }
+}
+```
 
-Với phương thức duy nhất `inspect(String... values)`, lời gọi:
+| Lời gọi | `values == null` | `values.length` | Ý nghĩa |
+| --- | --- | --- | --- |
+| `inspect()` | `false` | `0` | Không có phần tử; mảng rỗng hợp lệ. |
+| `inspect(new String[0])` | `false` | `0` | Truyền tường minh mảng rỗng. |
+| `inspect((String[]) null)` | `true` | Không thể đọc | **Mảng** được truyền là `null`. |
+| `inspect((String) null)` | `false` | `1` | Mảng có **một phần tử `null`**. |
+| `inspect(new String[] {null})` | `false` | `1` | Truyền mảng thật chứa một phần tử `null`. |
+| `inspect("A", null, "C")` | `false` | `3` | Mảng ba phần tử; phần tử ở chỉ số `1` là `null`. |
+
+Ở lời gọi `inspect((String) null)`, ép kiểu sang `String` buộc Java hiểu đối số là **một phần tử** của danh sách varargs. Ở lời gọi `inspect((String[]) null)`, ép kiểu sang `String[]` buộc Java hiểu đối số là **toàn bộ mảng**.
+
+Điểm dễ nhầm là `null` không có kiểu riêng để thể hiện nó đại diện cho một chuỗi hay một mảng chuỗi. Kiểu biểu thức tại vị trí gọi quyết định cách Java áp dụng phương thức.
+
+### Vậy `inspect(null)` thì sao?
+
+Khi chỉ có phương thức `inspect(String... values)`, lời gọi:
 
 ```java
 inspect(null);
 ```
 
-truyền `null` như đối số mảng; nó **không tự tạo mảng một phần tử null**. `javac` thường cảnh báo tại lời gọi này và gợi ý ép kiểu để làm rõ ý định. Đây không phải lỗi biên dịch chỉ vì có `null`; cũng không tự động phát sinh ngoại lệ trước khi vào thân phương thức.
+được xử lý như **truyền mảng `String[]` bằng `null`**, không phải mảng một phần tử `null`. Trong bước phân giải lời gọi, Java có thể áp dụng phương thức ở dạng tham số mảng cố định (`String[]`), nên không cần đóng gói `null` thành phần tử varargs. Trình biên dịch `javac` có thể cảnh báo về lời gọi varargs thiếu rõ ràng và gợi ý ép kiểu.
 
-Để mã thể hiện rõ yêu cầu, nên viết một trong hai cách:
+Vì vậy, nên viết rõ ý định:
 
 ```java
-inspect((String[]) null); // Không có mảng.
-inspect((String) null);   // Có mảng chứa một phần tử null.
+inspect((String[]) null); // Chủ đích: toàn bộ mảng là null
+inspect((String) null);   // Chủ đích: một phần tử null
 ```
 
-Nếu có các overload khác, cần xét lại việc chọn phương thức; lời gọi `null` có thể chọn overload khác hoặc trở nên mơ hồ. Không dùng kết luận của ví dụ một phương thức để suy diễn cho mọi tập overload.
+Với dữ liệu thông thường, nên truyền mảng hoặc phần tử có kiểu tường minh thay vì dựa vào `inspect(null)`.
 
-### Biến mảng null vẫn là đối số mảng
+## 4. Vì sao mảng `null` gây lỗi khác phần tử `null`?
 
-```java
-String[] values = null;
-inspect(values);
-```
-
-Trong đoạn minh họa trên, `values` có kiểu tĩnh `String[]`; phương thức nhận tham chiếu null. Java không đóng gói biến đó thành một phần tử `String`, vì bản thân mảng không phải một chuỗi.
-
-Ngược lại:
+Giả sử phương thức xử lý viết như sau:
 
 ```java
-String value = null;
-inspect(value);
-```
-
-Biến `value` có kiểu `String`; lời gọi tạo mảng một phần tử để truyền cho phương thức. Hai biến cùng chứa giá trị `null` nhưng thể hiện hai ý nghĩa khác nhau qua kiểu của chúng.
-
-## 3. Chương trình kiểm chứng đầy đủ
-
-Lưu tệp dưới tên `NullVarargsDemo.java`:
-
-```java
-public class NullVarargsDemo {
-    static void inspect(String label, String... values) {
-        if (values == null) {
-            System.out.println(label + ": null-array");
-            return;
-        }
-        int nullCount = 0;
-        for (String value : values) {
-            if (value == null) {
-                nullCount++;
-            }
-        }
-        System.out.println(label + ": length=" + values.length
-                + ", nulls=" + nullCount);
-    }
-
-    static void inspectObjects(Object... values) {
-        System.out.println("Object...: length=" + values.length
-                + ", firstIsArray=" + (values[0] instanceof String[]));
-    }
-
-    static int sum(int... values) {
-        int result = 0;
-        for (int value : values) {
-            result += value;
-        }
-        return result;
-    }
-
-    static int sumBoxed(Integer... values) {
-        int result = 0;
-        for (Integer value : values) {
-            result += value;
-        }
-        return result;
-    }
-
-    public static void main(String[] args) {
-        inspect("no arguments");
-        inspect("null array", (String[]) null);
-        inspect("one null", (String) null);
-        inspect("explicit element", new String[] {null});
-        inspect("two elements", "A", null);
-        String[] absent = null;
-        String[] present = {null};
-        inspect("array variable null", absent);
-        inspect("array variable present", present);
-        inspect("array of size 2", new String[2]);
-        inspectObjects((Object) new String[] {null});
-        System.out.println("empty primitive sum=" + sum());
-        System.out.println("primitive sum=" + sum(2, 3));
-        try {
-            sumBoxed((Integer) null);
-        } catch (NullPointerException ex) {
-            System.out.println("boxed sum: NullPointerException");
-        }
-    }
+static int countNames(String... names) {
+    return names.length;
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+- `countNames()` trả `0`.
+- `countNames((String) null)` trả `1`: mảng tồn tại nên đọc `length` được.
+- `countNames((String[]) null)` ném `NullPointerException`: truy cập `.length` trên một tham chiếu mảng `null`.
 
-```shell
-javac --release 17 -Xlint:all NullVarargsDemo.java
-java NullVarargsDemo
+Ngay cả khi mảng tồn tại, **sử dụng từng phần tử** vẫn có thể gây lỗi:
+
+```java
+static int totalCharacters(String... names) {
+    int total = 0;
+    for (String name : names) {
+        total += name.length();
+    }
+    return total;
+}
 ```
 
-Kết quả chuẩn:
+`totalCharacters((String[]) null)` gây lỗi khi bắt đầu duyệt mảng; `totalCharacters((String) null)` gây lỗi khi gọi `name.length()` trên phần tử `null`. Cả hai có thể ném cùng loại ngoại lệ, nhưng **nguyên nhân và chỗ cần kiểm tra đầu vào là khác nhau**.
 
 ```text
-no arguments: length=0, nulls=0
-null array: null-array
-one null: length=1, nulls=1
-explicit element: length=1, nulls=1
-two elements: length=2, nulls=1
-array variable null: null-array
-array variable present: length=1, nulls=1
-array of size 2: length=2, nulls=2
-Object...: length=1, firstIsArray=true
-empty primitive sum=0
-primitive sum=5
-boxed sum: NullPointerException
+Biểu thức đối số khi gọi
+  |
+  +-- Không có đối số: f() -------------> mảng []
+  |
+  +-- Một mảng: f((String[]) null) -----> mảng null
+  |
+  +-- Một phần tử: f((String) null) ----> mảng [null]
+  |
+  +-- Nhiều phần tử: f("A", null) ------> mảng ["A", null]
 ```
 
-Đọc kết quả theo từng nhóm:
+Lưu ý thêm: với `int... numbers`, mảng truyền vào vẫn có thể là `null`, nhưng **một phần tử `int` không thể là `null`**. Những ví dụ về phần tử `null` chủ yếu áp dụng với varargs có kiểu phần tử tham chiếu như `String...`, `Integer...` hoặc `Object...`.
 
-- `no arguments` nhận một mảng tồn tại nhưng rỗng. Kiểm tra mảng null không được dùng thay cho kiểm tra mảng rỗng.
-- `null array` và `array variable null` đều không có đối tượng mảng để duyệt.
-- `one null` và `explicit element` đều có mảng độ dài 1. Với mảng được truyền trực tiếp, phương thức nhận chính tham chiếu mảng đó.
-- `new String[2]` tạo một mảng hợp lệ; các phần tử kiểu tham chiếu được khởi tạo mặc định bằng `null`.
-- `inspectObjects((Object) new String[] {null})` nhận mảng `Object[]` một phần tử, trong đó phần tử ấy là đối tượng `String[]`. Phép ép kiểu thành `Object` khiến toàn bộ mảng nguồn được xem là một phần tử.
-- `sumBoxed((Integer) null)` có mảng tồn tại, nhưng phép cộng yêu cầu mở hộp phần tử `Integer` null thành `int`, nên phát sinh `NullPointerException`.
+## 5. Trường hợp `Object...`: ép kiểu thay đổi ý nghĩa lời gọi
 
-Hàm `inspect` kiểm tra mảng trước, rồi chỉ kiểm đếm phần tử null. Nhờ vậy, chương trình quan sát được dữ liệu mà không vô tình gọi phương thức trên một phần tử null.
-
-## 4. Xác định đúng chỗ có thể phát sinh ngoại lệ
-
-Các đoạn dưới đây minh họa riêng từng tình huống, không phải một tệp chương trình độc lập.
-
-### Mảng null: không thể đọc length hay duyệt
+Khi kiểu phần tử là `Object`, một đối tượng mảng cũng có thể trở thành **một phần tử** nếu được ép kiểu thành `Object`:
 
 ```java
-String[] values = null;
-// System.out.println(values.length); // Gây NullPointerException.
-// for (String value : values) { } // Duyệt mảng cũng sẽ gây NullPointerException.
-```
-
-`values.length` cần truy cập đối tượng mảng. Vòng `for` nâng cao trên mảng cũng cần mảng để thực hiện quá trình duyệt. Varargs không tự chặn đối số mảng null; thân phương thức phải xử lý theo quy ước của API.
-
-### Mảng tồn tại nhưng phần tử null: length vẫn hợp lệ
-
-```java
-String[] values = {null};
-System.out.println(values.length);  // 1
-System.out.println(values[0] == null); // true
-// values[0].length();              // Gây NullPointerException.
-```
-
-Truy cập `values[0]` hợp lệ và trả về `null`. Ngoại lệ chỉ phát sinh khi tiếp tục sử dụng tham chiếu null theo cách cần một đối tượng, ví dụ gọi `length()` trên phần tử chuỗi đó.
-
-### Mảng rỗng: truy cập phần tử là lỗi chỉ số
-
-```java
-String[] values = {};
-System.out.println(values.length); // 0
-// System.out.println(values[0]); // Gây ArrayIndexOutOfBoundsException.
-```
-
-Với mảng rỗng khác null, vấn đề là không có chỉ số 0 hợp lệ. Vì vậy:
-
-- `values != null` chưa đủ để truy cập `values[0]`.
-- `values.length > 0` chỉ được đánh giá sau khi chắc chắn `values != null`.
-- Có phần tử tại chỉ số 0 chưa bảo đảm phần tử ấy khác null.
-
-Khi thật sự cần đọc độ dài chuỗi đầu tiên, thứ tự kiểm tra có thể là:
-
-```java
-if (values != null && values.length > 0 && values[0] != null) {
-    System.out.println(values[0].length());
-}
-```
-
-Các toán hạng của `&&` được xét từ trái sang phải và dừng khi gặp `false`, nên mỗi điều kiện bảo vệ thao tác tiếp theo.
-
-## 5. Thiết kế quy ước null cho phương thức varargs
-
-Không có một quy ước null duy nhất cho mọi phương thức. Hãy xác định riêng cả **mảng đầu vào** lẫn **từng phần tử**, rồi ghi rõ trong tài liệu API.
-
-Ví dụ một phương thức đếm nhãn có thể quy định:
-
-- Mảng null là dữ liệu đầu vào không hợp lệ.
-- Mảng rỗng hợp lệ và trả về 0.
-- Phần tử null không hợp lệ.
-- Chuỗi rỗng vẫn là một chuỗi; có cấm chuỗi rỗng hay không là quy tắc nghiệp vụ riêng.
-
-Đoạn sau là phần khai báo phương thức đặt trong một lớp; cần thêm `import java.util.Objects;` ở đầu tệp:
-
-```java
-static int countLabels(String... labels) {
-    Objects.requireNonNull(labels, "labels must not be null");
-    for (int i = 0; i < labels.length; i++) {
-        Objects.requireNonNull(labels[i], "labels[" + i + "] must not be null");
+static void inspectObjects(Object... items) {
+    if (items == null) {
+        System.out.println("null array");
+    } else {
+        System.out.println("length = " + items.length);
     }
-    return labels.length;
+}
+
+inspectObjects((Object[]) null);           // null array
+inspectObjects((Object) null);             // length = 1
+inspectObjects(new Object[] {null});       // length = 1
+
+String[] names = {"An", "Bình"};
+inspectObjects(names);                     // length = 2
+inspectObjects((Object) names);            // length = 1
+```
+
+Ở `inspectObjects(names)`, mảng `String[]` tương thích với tham số `Object[]` nhờ tính hiệp biến của mảng Java, nên được truyền nguyên mảng với hai phần tử. Ở `inspectObjects((Object) names)`, tham chiếu mảng được nhìn như **một đối tượng đơn**, nên lời gọi varargs tạo `Object[]` mới chỉ chứa một phần tử, và phần tử ấy là mảng `names`.
+
+Đây cũng là lý do khi thiết kế API nhận `Object...`, không nên dùng cách ép kiểu thiếu chủ đích: nó có thể biến đổi số lượng và cấu trúc phần tử mà phương thức nhận được.
+
+## 6. Quy tắc thiết kế API: kiểm tra mảng và kiểm tra từng phần tử riêng
+
+Java cho phép mảng varargs nhận `null` ở thời điểm gọi; **API của ứng dụng** cần quyết định có chấp nhận hay không. Hai chính sách thường dùng đều hợp lệ khi được mô tả rõ.
+
+### Chính sách A: cấm mảng `null` và cấm phần tử `null`
+
+Đây là lựa chọn phù hợp khi mỗi giá trị đầu vào bắt buộc phải có nội dung:
+
+```java
+import java.util.Objects;
+
+public final class TagService {
+    public static int countTags(String... tags) {
+        Objects.requireNonNull(tags, "tags must not be null");
+
+        for (int i = 0; i < tags.length; i++) {
+            Objects.requireNonNull(tags[i], "tag at index " + i + " is null");
+        }
+
+        return tags.length;
+    }
 }
 ```
 
-Với quy ước này:
+Điểm đáng chú ý:
 
-| Lời gọi | Kết quả |
-|---|---|
-| `countLabels()` | Trả về 0 |
-| `countLabels("A", "B")` | Trả về 2 |
-| `countLabels((String[]) null)` | Ném `NullPointerException` với thông báo về mảng |
-| `countLabels((String) null)` | Ném `NullPointerException` với thông báo về phần tử 0 |
+1. `Objects.requireNonNull(tags, ...)` kiểm tra **mảng** trước khi lấy `length`.
+2. Vòng lặp kiểm tra **từng phần tử**; một mảng không `null` vẫn có thể chứa nhiều phần tử `null`.
+3. Gọi `countTags()` vẫn hợp lệ và trả `0` vì mảng rỗng không chứa phần tử nào vi phạm điều kiện.
 
-`Objects.requireNonNull(labels)` chỉ kiểm tra tham chiếu mảng; nó không duyệt và kiểm tra từng phần tử. Nếu nghiệp vụ cho phép phần tử null, thay vì ném ngoại lệ có thể quy định rõ rằng phần tử đó bị bỏ qua hoặc được giữ làm dấu hiệu “thiếu dữ liệu”.
+Nếu muốn yêu cầu ít nhất một phần tử, đó là **một quy tắc khác** cần kiểm tra riêng, chẳng hạn `if (tags.length == 0) throw new IllegalArgumentException(...)`.
 
-Cũng có API coi mảng null giống mảng rỗng. Chỉ chuẩn hóa như vậy khi hợp đồng thực sự cho phép, vì thao tác này xóa sự khác biệt giữa “không cung cấp mảng” và “cung cấp danh sách không có phần tử”. Không tự thay null bằng mảng rỗng chỉ để che lỗi gọi phương thức.
+### Chính sách B: coi mảng `null` như tập đối số rỗng
 
-## 6. Varargs kiểu nguyên thủy và kiểu bao
-
-Với `int... values`, tham số có kiểu `int[]`:
-
-- `sum()` nhận mảng rỗng.
-- `sum((int[]) null)` có thể truyền mảng null.
-- `new int[2]` chứa hai giá trị 0, không chứa null.
-- `new int[] {null}` không biên dịch vì null không phải giá trị của `int`.
-
-Với `Integer... values`, tham số có kiểu `Integer[]`, nên cả mảng null lẫn phần tử null đều có thể xuất hiện. Nếu phép tính cần chuyển phần tử `Integer` thành `int`, phần tử null gây lỗi mở hộp như chương trình kiểm chứng đã cho thấy.
-
-Một tình huống khác là truyền biến `Integer` null vào `int...`:
+Chỉ nên dùng khi hợp đồng API xác nhận rõ `null` có nghĩa là **không truyền dữ liệu**:
 
 ```java
-Integer number = null;
-// sum(number); // Phải mở hộp number; NullPointerException xảy ra trước khi vào sum.
+static int countNonNull(String... values) {
+    if (values == null) {
+        return 0;
+    }
+
+    int count = 0;
+    for (String value : values) {
+        if (value != null) {
+            count++;
+        }
+    }
+    return count;
+}
 ```
 
-Đừng chỉ kiểm tra null trong thân `sum` rồi cho rằng đã xử lý được mọi trường hợp: ở lời gọi này, việc tạo giá trị phần tử nguyên thủy đã thất bại trước khi phương thức bắt đầu chạy.
+Ví dụ này còn chấp nhận phần tử `null` và bỏ qua chúng. Tuy nhiên, việc âm thầm bỏ qua `null` có thể che giấu lỗi gửi dữ liệu ở những API yêu cầu tính toàn vẹn. Hãy lựa chọn chính sách từ yêu cầu nghiệp vụ, không tự động thay mọi `null` bằng mảng rỗng.
 
-## 7. Lỗi suy luận thường gặp
+### Tại vị trí gọi: ưu tiên truyền ý nghĩa rõ ràng
 
-| Suy luận sai | Cách hiểu đúng |
-|---|---|
-| Không truyền đối số nghĩa là tham số null | Lời gọi varargs không có phần tử nhận mảng rỗng |
-| `inspect(null)` luôn là một phần tử null | Với phương thức `String...` duy nhất, null được dùng làm mảng; ép kiểu để thể hiện rõ ý định |
-| Mảng có null nghĩa là bản thân mảng null | Mảng có thể tồn tại và chứa một hoặc nhiều phần tử null |
-| Kiểm tra `values != null` đã đủ an toàn | Còn phải xét chỉ số hợp lệ và phần tử có null hay không |
-| Khai báo varargs cấm null | Varargs hỗ trợ cách truyền đối số; tính hợp lệ của null do hợp đồng phương thức quyết định |
-| `int...` và `Integer...` xử lý null giống nhau | Mảng `int[]` không chứa null; `Integer[]` có thể chứa null và gây lỗi khi mở hộp |
+Nếu muốn không có phần tử, hãy gọi `method()` hoặc `method(new String[0])`. Nếu cần kiểm tra một phần tử chưa có giá trị, hãy truyền `method((String) null)` với mục đích rõ ràng. Nếu mã của bạn đang có biến kiểu `String[]` có thể `null`, nên xác thực hoặc chuẩn hóa biến đó **trước khi gọi**, theo đúng hợp đồng của phương thức nhận.
 
-## 8. Thực hành đọc lời gọi
-
-Giả sử chỉ có phương thức `inspect(String... values)`. Trước khi chạy, hãy dự đoán mảng null hay mảng tồn tại, số phần tử và số phần tử null:
+Ví dụ:
 
 ```java
-inspect(new String[0]);
-inspect((String[]) null);
-inspect((String) null);
-inspect(null, null);
-inspect(new String[] {"", null});
+String[] input = getTagsFromRequest(); // Có thể trả về null
+String[] safeInput = input == null ? new String[0] : input;
+
+processTags(safeInput); // Truyền mảng rỗng nếu hợp đồng cho phép
 ```
 
-Đáp án:
+`getTagsFromRequest()` và `processTags(...)` ở đây là tên phương thức minh họa của ứng dụng; đoạn này thể hiện cách chuẩn hóa dữ liệu, không phải API có sẵn trong JDK.
 
-1. Mảng tồn tại, độ dài 0, không có phần tử null.
-2. Mảng null; không thể đọc độ dài.
-3. Mảng tồn tại, độ dài 1, có một phần tử null.
-4. Mảng tồn tại, độ dài 2, cả hai phần tử đều null.
-5. Mảng tồn tại, độ dài 2, có một phần tử null. Chuỗi rỗng `""` vẫn là một đối tượng chuỗi hợp lệ.
+## 7. Một số bẫy khi kết hợp varargs với overload
 
-Khi phân tích một lời gọi, hãy đi theo thứ tự: **kiểu đối số → dùng trực tiếp mảng hay tạo mảng phần tử → mảng có tồn tại không → phần tử có tồn tại không → hợp đồng của phương thức cho phép những gì**. Trình tự này giúp phân biệt lỗi truyền mảng, lỗi xử lý phần tử và lỗi mở hộp.
+### Các overload có kiểu mảng khác nhau có thể gây mơ hồ
+
+```java
+static void log(String... values) { /* ... */ }
+static void log(Integer... values) { /* ... */ }
+
+// log(null);             // Lỗi biên dịch: lời gọi mơ hồ
+log((String[]) null);     // Chọn overload String...
+log((Integer[]) null);    // Chọn overload Integer...
+log((String) null);       // Một phần tử null cho String...
+```
+
+Lời gọi `log(null)` không có đủ thông tin để chọn giữa `String[]` và `Integer[]`; ép kiểu giúp xác định chính xác overload và ý nghĩa của đối số. Ngoài ra, overload có cả `String` và `String...` cũng có thể khiến `method(null)` trở nên mơ hồ vì hai kiểu `String` và `String[]` không có quan hệ kiểu con với nhau.
+
+Đừng dùng `null` không có kiểu khi tên phương thức có nhiều overload nhận kiểu tham chiếu. Trong API công khai, cân nhắc các tên phương thức rõ ràng hơn nếu overload làm khó người gọi.
+
+### Nhầm lẫn với một số API hỗ trợ varargs
+
+Nhiều API trong JDK nhận tham số varargs. Khi gọi các API đó, chính sách `null` của **API nhận** vẫn quyết định kết quả cuối cùng; varargs chỉ quyết định cách đóng gói đối số.
+
+Ví dụ, `List.of(E... elements)` có hai trường hợp khác nhau về mặt đối số:
+
+```java
+import java.util.List;
+
+List<String> empty = List.of();
+// List.of((String) null);   // NullPointerException: không nhận phần tử null
+// List.of((String[]) null); // NullPointerException: mảng đối số null
+```
+
+Ở đây `List.of` (có từ Java 9) không chấp nhận phần tử `null` theo hợp đồng API. Hai lời gọi lỗi đều ném `NullPointerException`, nhưng không nên suy ra chúng truyền cùng một dữ liệu vào phương thức.
+
+## 8. Tình huống kiểm tra và đáp án
+
+**Tình huống 1.** Một phương thức `void send(String... recipients)` có câu lệnh đầu tiên là `System.out.println(recipients.length)`. Gọi `send()` in gì? Gọi `send((String[]) null)` ra sao?
+
+**Đáp án:** `send()` in `0`. `send((String[]) null)` ném `NullPointerException` khi đọc `.length`.
+
+**Tình huống 2.** Vì sao `send((String) null)` có thể đọc `recipients.length == 1`, nhưng `recipients[0].length()` vẫn lỗi?
+
+**Đáp án:** Mảng có thật và chứa đúng một phần tử; phần tử đó là `null`, nên không thể gọi phương thức của `String` trên nó.
+
+**Tình huống 3.** Trong phương thức `void audit(Object... values)`, `audit((Object) new String[] {"x", "y"})` nhận bao nhiêu phần tử?
+
+**Đáp án:** Một phần tử, và phần tử đó là đối tượng `String[]`. Ép kiểu `Object` khiến cả mảng trở thành một đối số varargs.
+
+**Tình huống 4.** `inspect(null)` có thể bị nhầm là truyền một phần tử `null`. Sửa thế nào để ý định không mơ hồ?
+
+**Đáp án:** Dùng `inspect((String[]) null)` nếu muốn mảng `null`, hoặc `inspect((String) null)` nếu muốn một phần tử `null`. Với ý nghĩa không có đối số, dùng `inspect()`.
+
+**Tình huống 5.** Có nên coi mảng `null` và mảng rỗng là tương đương ở mọi API varargs không?
+
+**Đáp án:** Không. Mảng rỗng là một đối tượng mảng hợp lệ với độ dài `0`, còn mảng `null` không tồn tại. Chỉ chuẩn hóa chúng thành cùng ý nghĩa khi hợp đồng nghiệp vụ quy định như vậy.
+
+## Ghi nhớ
+
+- `T... args` được xử lý như tham số mảng `T[]`; **không đối số** thông thường là **mảng rỗng**, còn **truyền `null` dạng mảng** vẫn tạo tham số mảng `null`.
+- `method((String[]) null)` là **mảng `null`**; `method((String) null)` là **mảng chứa một phần tử `null`**.
+- Với một phương thức `String...` đơn lẻ, `method(null)` được hiểu là lời gọi với **mảng `null`**; hãy ép kiểu khi cần làm rõ ý định.
+- Khi xử lý dữ liệu, kiểm tra **mảng** trước khi đọc `length` hoặc duyệt; kiểm tra **phần tử** trước khi gọi phương thức trên phần tử đó.
+- Các quy tắc từ Java 5 này vẫn còn nguyên giá trị trong Java hiện đại; dùng hợp đồng API tường minh, kiểm tra `null` có chủ đích và tránh overload gây nhập nhằng.
+
+### Tài liệu tham khảo
+
+- [Java Language Specification — Variable Arity Method Invocation, §15.12](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): cách chọn phương thức và áp dụng lời gọi varargs.
+- [Java Language Specification — Variable Arity Parameters, §8.4.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.1): ý nghĩa tham số khai báo với `...`.
+- [Java SE API — `Objects.requireNonNull`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html#requireNonNull(T,java.lang.String)): xác thực tham chiếu không `null`.
+- [Java SE API — `List.of`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#of(E...)): ví dụ API varargs có quy tắc loại trừ `null` trong phần tử.

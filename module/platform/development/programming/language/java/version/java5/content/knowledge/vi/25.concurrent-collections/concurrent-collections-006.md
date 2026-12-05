@@ -1,238 +1,540 @@
 # Iterator nhất quán yếu và giới hạn ảnh chụp trạng thái
 
-## 1. Duyệt được khi có cập nhật không đồng nghĩa nhìn thấy một thời điểm duy nhất
+## 1. Vì sao iterator của collection đồng thời có semantics khác?
 
-Khi một collection được nhiều luồng sử dụng, luồng đọc có thể cần duyệt dữ liệu trong lúc luồng khác thêm, sửa hoặc xóa. Dừng mọi bên ghi để duyệt một tập lớn đôi khi quá tốn kém. Một số collection đồng thời vì vậy cho phép lượt duyệt tiếp tục mà không yêu cầu khóa toàn bộ collection.
+Khi một thread duyệt collection trong lúc thread khác thêm, xóa hoặc thay đổi phần tử, iterator thông thường có thể phát hiện sửa đổi cấu trúc và ném `ConcurrentModificationException`. Với collection được thiết kế cho truy cập đồng thời như `ConcurrentHashMap` hoặc `ConcurrentLinkedQueue`, việc vừa duyệt vừa cập nhật là tình huống được hỗ trợ.
 
-Cái giá cần hiểu rõ là mức nhất quán của kết quả quan sát. Iterator nhất quán yếu (weakly consistent iterator) cho phép duyệt trong bối cảnh có cập nhật, nhưng không biến toàn bộ kết quả thành một ảnh chụp nguyên tử (atomic snapshot) của collection ở đúng một thời điểm.
+Các collection đồng thời cung cấp những semantics iterator khác nhau. Hai nhóm quan trọng là:
 
-Ví dụ, một bảng giám sát có thể chấp nhận các giá trị được đọc ở những thời điểm hơi khác nhau. Một phép kiểm tra ràng buộc giữa nhiều tài khoản hoặc nhiều trạng thái liên quan lại có thể cần một phiên bản tổng thể nhất quán. Chọn sai mức bảo đảm có thể tạo kết luận sai dù không xuất hiện ngoại lệ.
+- **Weakly consistent iterator (iterator nhất quán yếu):** có thể duyệt trong khi collection thay đổi; không ném `ConcurrentModificationException` chỉ vì cập nhật đồng thời. Iterator có thể phản ánh một số thay đổi xảy ra sau khi iterator được tạo, nhưng không phải snapshot cố định tại một thời điểm.
+- **Snapshot iterator (iterator ảnh chụp):** duyệt một phiên bản trạng thái được chụp tại thời điểm tạo iterator. Những thay đổi cấu trúc sau đó không xuất hiện trong lượt duyệt hiện tại.
 
-Trong bài, `ConcurrentHashMap` đại diện cho iterator nhất quán yếu và `CopyOnWriteArrayList` đại diện cho iterator kiểu ảnh chụp. Các API vẫn áp dụng trong Java hiện đại; ví dụ chạy được với Java 17 trở lên.
+Sự khác biệt quyết định cách viết code. Nếu chỉ cần quan sát an toàn khi cập nhật đồng thời, weak consistency thường phù hợp. Nếu cần lượt duyệt ổn định, không đổi giữa chừng, snapshot iterator có lợi thế. Nếu nghiệp vụ cần một snapshot nhất quán của nhiều thao tác hoặc nhiều collection, cả hai loại iterator trên đều chưa chắc đủ.
 
-## 2. Ba hợp đồng duyệt cần phân biệt
+Bài này tập trung vào các API đồng thời còn được dùng trong Java hiện đại, đặc biệt `ConcurrentHashMap`, `ConcurrentLinkedQueue` và `CopyOnWriteArrayList`.
 
-| Cách duyệt | Ví dụ | Có nghĩa gì khi collection thay đổi? | Có ảnh chụp cố định không? |
-| --- | --- | --- | --- |
-| Phát hiện sửa đổi theo khả năng tốt nhất (fail-fast) | Iterator của `ArrayList`, `HashMap` trong những trường hợp sửa đổi không được phép | Có thể ném `ConcurrentModificationException` để bộc lộ cách dùng sai | Không |
-| Nhất quán yếu | Iterator của `ConcurrentHashMap` | Có thể tiếp tục khi collection được cập nhật; quan sát thay đổi theo hợp đồng của lớp | Không có bảo đảm ảnh chụp toàn bộ map |
-| Theo ảnh chụp | Iterator của `CopyOnWriteArrayList` | Duyệt mảng đã được chọn lúc tạo iterator, không nhận các thay đổi cấu trúc về sau | Có ảnh chụp cấu trúc/tham chiếu của mảng đó |
+## 2. Ba kiểu iterator cần phân biệt
 
-Không nên dùng nhãn không chính thức “fail-safe” để gom mọi trường hợp không ném ngoại lệ vào cùng một cơ chế. Iterator nhất quán yếu và iterator theo ảnh chụp có bảo đảm quan sát khác nhau.
+| Kiểu | Ví dụ | Khi collection thay đổi trong lúc duyệt | Có thể ném ConcurrentModificationException do sửa đổi đồng thời? |
+|---|---|---|---|
+| Fail-fast | `ArrayList`, `HashMap` thông thường | Thường phát hiện một số sửa đổi cấu trúc và báo lỗi | Có thể; cơ chế chỉ best-effort |
+| Weakly consistent | `ConcurrentHashMap`, `ConcurrentLinkedQueue`, `ConcurrentSkipListMap` | Có thể quan sát một phần cập nhật; không cố định ở một thời điểm | Không chỉ vì cập nhật đồng thời |
+| Snapshot | `CopyOnWriteArrayList` | Lượt duyệt tiếp tục trên mảng tại thời điểm tạo iterator | Không do cập nhật cấu trúc sau khi iterator được tạo |
 
-`ConcurrentModificationException` không phải một cơ chế khóa hay một máy dò chắc chắn mọi cuộc tranh chấp. Ngay một luồng cũng có thể vi phạm hợp đồng khi sửa trực tiếp collection trong lúc dùng iterator fail-fast. Ngược lại, không thấy ngoại lệ không chứng minh mã an toàn. Xem [ConcurrentModificationException — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ConcurrentModificationException.html).
+Cần nhớ hai giới hạn:
 
-## 3. Ý nghĩa cụ thể với ConcurrentHashMap
+1. **Fail-fast không phải cơ chế đồng bộ.** Nó chủ yếu giúp phát hiện lỗi lập trình; không biến `ArrayList` hoặc `HashMap` thành thread-safe.
+2. **Weakly consistent không có nghĩa là snapshot nhất quán.** Iterator an toàn khi cập nhật đồng thời nhưng có thể thấy trạng thái pha trộn theo tiến trình duyệt.
 
-Iterator từ `keySet()`, `values()` và `entrySet()` của `ConcurrentHashMap` được thiết kế để tiếp tục khi map bị cập nhật. Nó không ném `ConcurrentModificationException` chỉ vì những cập nhật đồng thời đó.
+## 3. Fail-fast iterator: cảnh báo, không phải bảo đảm đồng bộ
 
-Một thay đổi xảy ra sau khi tạo iterator có thể được phản ánh hoặc không được phản ánh trong lượt duyệt, theo vị trí và thời điểm quan sát. Không đặt yêu cầu rằng mọi phần tử mới phải xuất hiện, mọi phần tử vừa xóa phải biến mất ngay, hay mọi giá trị đều thuộc đúng thời điểm tạo iterator.
-
-Đây không phải quyền đọc dữ liệu tùy tiện ngoài hợp đồng bộ nhớ. Các truy cập của concurrent collection vẫn có bảo đảm công bố dữ liệu tương ứng. Điểm còn thiếu là một thời điểm quan sát duy nhất áp dụng cho toàn bộ kết quả nhiều phần tử.
-
-Một iterator vẫn nên thuộc một luồng đọc; collection cho phép ghi đồng thời không có nghĩa nhiều luồng có thể tùy ý cùng gọi `next()` trên chính một iterator mà không phối hợp. `ConcurrentHashMap` cũng không quy định thứ tự duyệt khóa. Nếu cần in kết quả đã thu theo thứ tự chữ cái, có thể sắp xếp bản thu riêng, nhưng việc sắp xếp không làm dữ liệu nguồn trở thành ảnh chụp nguyên tử.
-
-Các bảo đảm duyệt và giới hạn của các phép quan sát tổng thể được mô tả trong [ConcurrentHashMap — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html).
-
-## 4. Vì sao kết quả có thể không đại diện cho bất kỳ thời điểm nào?
-
-Xét hai mục A và B. Bên ghi thay A trước rồi thay B. Một lượt đọc nhiều phần tử không có cơ chế chụp chung có thể gặp lịch quan sát sau:
-
-| Thứ tự | Bên đọc | Bên ghi | Trạng thái map thực tế sau bước ghi |
-| --- | --- | --- | --- |
-| Ban đầu | Chưa đọc | A=0, B=0 | `{A=0, B=0}` |
-| 1 | Đọc được A=0 | Chưa thay đổi | `{A=0, B=0}` |
-| 2 | Chưa đọc B | Đổi A thành 1 | `{A=1, B=0}` |
-| 3 | Chưa đọc B | Đổi B thành 1 | `{A=1, B=1}` |
-| 4 | Đọc được B=1 | Không đổi nữa | `{A=1, B=1}` |
-
-Bản thu của lượt đọc là `{A=0, B=1}`, dù trạng thái ấy không xuất hiện trong các bước ghi đã nêu. Đây là một lịch quan sát có thể xảy ra khi không có ảnh chụp chung, không phải một output bắt buộc của `ConcurrentHashMap` trên mọi lần chạy hoặc mọi thứ tự duyệt.
-
-Cùng nguyên tắc đó, tính tổng bằng một lượt `forEach` hay stream trên dữ liệu đang đổi có thể cộng các phần tử được nhìn ở những thời điểm khác nhau. Có thể hữu ích cho giám sát gần thời gian thực, nhưng không tự là bằng chứng một ràng buộc toàn cục đang đúng.
-
-`size()`, `isEmpty()` và các trạng thái tổng thể khác cũng có thể là quan sát tạm thời khi map đang bị cập nhật. Không lấy chúng làm điều kiện chắc chắn để điều khiển một quy trình nhiều bước đòi hỏi trạng thái không đổi.
-
-## 5. Sao chép collection không tự tạo ảnh chụp nguyên tử
+Ví dụ với `ArrayList`:
 
 ```java
-// Đoạn minh họa; live là ConcurrentHashMap<String, Integer> đang bị cập nhật.
-Map<String, Integer> detached = new HashMap<>(live);
-Map<String, Integer> readOnly = Map.copyOf(live);
+List<String> names = new ArrayList<String>();
+names.add("An");
+names.add("Binh");
+
+Iterator<String> iterator = names.iterator();
+
+names.add("Chi"); // Sửa đổi cấu trúc ngoài iterator.
+System.out.println(iterator.next()); // Có thể ném ConcurrentModificationException.
 ```
 
-Sau khi sao chép xong, cấu trúc của `detached` tách khỏi map nguồn. `readOnly` là một map không cho sửa qua API của nó. Tuy nhiên, dữ liệu đầu vào được thu trong một khoảng thời gian, trong khi bên ghi vẫn có thể chạy; bản sao không tự bảo đảm nội dung nguồn đồng thời tồn tại như vậy ở một thời điểm duy nhất.
+Các collection như `ArrayList` dùng cơ chế phát hiện sửa đổi để iterator có thể ném `ConcurrentModificationException` khi phát hiện cấu trúc đã thay đổi ngoài iterator.
 
-`new ArrayList<>(live.values())`, stream rồi `toList()`, hoặc `toArray()` cũng không tự thêm một giao thức chụp toàn cục vào `ConcurrentHashMap`. Chuyển kết quả sang một cấu trúc ổn định chỉ giữ lại điều đã quan sát, không sửa lại lịch quan sát trước đó.
+Tuy nhiên, tài liệu Java nhấn mạnh fail-fast chỉ được bảo đảm theo kiểu best-effort. Trong môi trường nhiều thread không đồng bộ, không thể dựa vào exception để phát hiện mọi race condition. Có thể có sửa đổi không bị phát hiện; cũng không nên bắt exception rồi tiếp tục xem collection như thể đã an toàn.
 
-Cần phân biệt hai thuộc tính:
+Nếu cần duyệt một `ArrayList` trong khi thread khác ghi, hãy đồng bộ tất cả truy cập bằng cùng một lock hoặc dùng collection đồng thời phù hợp với workload.
 
-- **Bản thu ổn định sau khi tạo:** bên ghi nguồn không tự thêm/xóa mục trong cấu trúc bản sao.
-- **Ảnh chụp nhất quán tại một thời điểm:** toàn bộ mục và giá trị đáp ứng một phiên bản chung của trạng thái nguồn.
+## 4. Weakly consistent iterator nghĩa là gì?
 
-Thuộc tính đầu không kéo theo thuộc tính sau. Cả hai cũng chưa nói rằng các đối tượng bên trong được sao chép sâu.
+Iterator nhất quán yếu được thiết kế để tiến hành duyệt trong khi collection có thể được cập nhật bởi thread khác. Nó có các đặc điểm:
 
-## 6. Ảnh chụp của CopyOnWriteArrayList khác ở đâu?
+- Không yêu cầu khóa toàn bộ collection trong suốt lượt duyệt.
+- Không ném `ConcurrentModificationException` chỉ vì thread khác thêm, xóa hoặc cập nhật phần tử.
+- Có thể phản ánh trạng thái tại một thời điểm trong hoặc sau khi iterator được tạo, tùy hợp đồng của collection.
+- Không bảo đảm nhìn thấy mọi thay đổi xảy ra sau thời điểm tạo iterator.
+- Không bảo đảm toàn bộ lượt duyệt tương ứng với một snapshot duy nhất.
+- Iterator được thiết kế để một thread sử dụng; bản thân collection thread-safe không có nghĩa một iterator nên được chia sẻ tùy tiện giữa nhiều thread.
 
-Khi tạo iterator, `CopyOnWriteArrayList` cho iterator dùng mảng của phiên bản tại thời điểm đó. Các thao tác cập nhật list xuất bản mảng khác; iterator cũ không chuyển sang mảng mới.
-
-Vì vậy, nếu list ban đầu là `[A, B]`, tạo iterator rồi thêm C và xóa A, iterator cũ vẫn duyệt `[A, B]` trong khi một lần đọc list hiện tại có thể thấy `[B, C]`. Các thao tác thay đổi qua iterator như `remove()` không được hỗ trợ và ném `UnsupportedOperationException`.
-
-Ảnh chụp này giữ các tham chiếu phần tử, không tự sao chép sâu đối tượng. Nếu list chứa một đối tượng mutable và luồng khác sửa trường của chính đối tượng đó, iterator cũ vẫn giữ cùng tham chiếu. Muốn ảnh chụp nội dung đối tượng, cần dữ liệu bất biến hoặc cơ chế sao chép/đồng bộ phù hợp.
-
-Cách sao chép mảng có chi phí khi cập nhật; không đổi sang `CopyOnWriteArrayList` chỉ để tránh ngoại lệ trong một hệ thống ghi liên tục. Nó thường phù hợp khi số lần đọc/duyệt vượt xa số lần thay đổi, chẳng hạn một danh sách đăng ký ít đổi. Xem [CopyOnWriteArrayList — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html).
-
-## 7. Chương trình chạy đầy đủ
-
-Chương trình tạo một iterator nhất quán yếu, nhận một phần tử, rồi để một writer thay đổi map trước khi duyệt nốt. Nó không kiểm tra một tập kết quả cố định cho iterator yếu, vì hợp đồng không yêu cầu tập đó cố định. Các dòng stdout còn lại được tạo sau các điểm phối hợp rõ ràng.
-
-Lưu vào `IteratorConsistencyDemo.java`:
+Ví dụ:
 
 ```java
-import java.util.ArrayList;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicReference;
+ConcurrentHashMap<Integer, String> statuses =
+        new ConcurrentHashMap<Integer, String>();
 
-public class IteratorConsistencyDemo {
-    record Totals(int left, int right) {}
+statuses.put(1, "READY");
+statuses.put(2, "RUNNING");
 
-    private static void check(boolean condition) {
-        if (!condition) {
-            throw new AssertionError("Unexpected result");
+Iterator<Map.Entry<Integer, String>> iterator =
+        statuses.entrySet().iterator();
+
+statuses.put(3, "WAITING");
+statuses.remove(1);
+
+while (iterator.hasNext()) {
+    Map.Entry<Integer, String> entry = iterator.next();
+    System.out.println(entry.getKey() + "=" + entry.getValue());
+}
+```
+
+Lượt duyệt không bị hỏng chỉ vì map thay đổi đồng thời. Tuy nhiên, không thể viết bài kiểm thử yêu cầu iterator luôn phải thấy key 3 hoặc luôn phải bỏ key 1 trong mọi lịch chạy. Hợp đồng weakly consistent cho phép iterator phản ánh một phần cập nhật, không hứa một ảnh chụp chính xác.
+
+## 5. ConcurrentHashMap: iterator không khóa toàn bộ map
+
+`ConcurrentHashMap` là lựa chọn phổ biến khi nhiều thread cần đọc và cập nhật một map. Iterator của các view như `keySet()`, `values()` và `entrySet()` là weakly consistent.
+
+Ví dụ duyệt key:
+
+```java
+ConcurrentHashMap<String, Integer> counters =
+        new ConcurrentHashMap<String, Integer>();
+
+counters.put("login", 10);
+counters.put("search", 20);
+
+for (String key : counters.keySet()) {
+    Integer value = counters.get(key);
+    System.out.println(key + ": " + value);
+}
+```
+
+Thread khác có thể thêm hoặc xóa key trong khi vòng lặp đang chạy. Iterator không yêu cầu khóa toàn bộ map; nó có thể quan sát một phần thay đổi theo thời điểm và cách duyệt.
+
+**Không suy ra rằng iterator đã khóa map hoặc đang duyệt một snapshot.** Nếu cần tính toán một invariant trên toàn bộ mapping tại một thời điểm, phải thiết kế cơ chế đồng bộ hoặc snapshot ở tầng ứng dụng.
+
+## 6. ConcurrentLinkedQueue: duyệt hàng đợi trong khi producer/consumer hoạt động
+
+`ConcurrentLinkedQueue` là queue FIFO không chặn, hỗ trợ nhiều producer và consumer. Iterator của nó cũng weakly consistent.
+
+```java
+ConcurrentLinkedQueue<String> events =
+        new ConcurrentLinkedQueue<String>();
+
+events.offer("created");
+events.offer("validated");
+
+Iterator<String> iterator = events.iterator();
+
+events.offer("persisted");
+events.poll();
+
+while (iterator.hasNext()) {
+    System.out.println(iterator.next());
+}
+```
+
+Iterator có thể phản ánh một số thay đổi được thực hiện sau khi nó được tạo. Nó không phải bản chụp cố định của toàn bộ queue tại một thời điểm duy nhất.
+
+Nếu nghiệp vụ cần xử lý mỗi event đúng một lần, không dùng iterator như cơ chế claim công việc. Hãy dùng thao tác lấy phần tử như `poll()` hoặc một giao thức consumer phù hợp. Iterator là công cụ quan sát/duyệt, không phải giao thức phân phối task.
+
+## 7. Snapshot iterator của CopyOnWriteArrayList
+
+`CopyOnWriteArrayList` dùng chiến lược copy-on-write: mỗi thao tác thực sự làm thay đổi list tạo một mảng mới chứa trạng thái cập nhật, sau đó công bố mảng mới. Iterator giữ tham chiếu tới mảng tại thời điểm iterator được tạo.
+
+```java
+CopyOnWriteArrayList<String> listeners =
+        new CopyOnWriteArrayList<String>();
+
+listeners.add("audit");
+listeners.add("metrics");
+
+Iterator<String> snapshot = listeners.iterator();
+
+listeners.add("tracing");
+listeners.remove("audit");
+
+while (snapshot.hasNext()) {
+    System.out.println(snapshot.next());
+}
+```
+
+Lượt duyệt trên iterator cũ vẫn thấy `audit` và `metrics`; nó không thấy `tracing` và không mất `audit` do hai thao tác ghi xảy ra sau khi iterator được tạo. Iterator mới sẽ duyệt mảng mới.
+
+Đây là snapshot iterator theo cấu trúc của list. Nó hữu ích khi:
+
+- Lượt đọc/duyệt xảy ra thường xuyên.
+- Số lần ghi tương đối ít.
+- Muốn listener có thể đăng ký/hủy đăng ký trong khi một thread đang phát sự kiện.
+- Muốn lượt duyệt hiện tại ổn định mà không giữ khóa trong toàn bộ callback.
+
+## 8. Snapshot iterator là snapshot nông, không phải bản sao sâu
+
+`CopyOnWriteArrayList` chụp **mảng tham chiếu phần tử**, không clone từng object bên trong.
+
+```java
+final class JobStatus {
+    private volatile String state;
+
+    JobStatus(String state) {
+        this.state = state;
+    }
+
+    String getState() {
+        return state;
+    }
+
+    void setState(String state) {
+        this.state = state;
+    }
+}
+
+CopyOnWriteArrayList<JobStatus> jobs =
+        new CopyOnWriteArrayList<JobStatus>();
+
+final JobStatus job = new JobStatus("QUEUED");
+jobs.add(job);
+
+Iterator<JobStatus> snapshot = jobs.iterator();
+
+Thread updater = new Thread(new Runnable() {
+    @Override
+    public void run() {
+        job.setState("RUNNING");
+    }
+});
+updater.start();
+updater.join(); // Đoạn này nằm trong method khai báo throws InterruptedException.
+
+JobStatus observed = snapshot.next();
+System.out.println(observed.getState()); // RUNNING
+```
+
+Iterator cũ vẫn giữ tham chiếu tới cùng object `job`. Thay đổi field của object không phải thay đổi cấu trúc list nên snapshot iterator không tạo bản sao của trạng thái object. Trong ví dụ, `join()` cũng tạo quan hệ happens-before cho lần đọc sau; trường `volatile` còn minh họa lựa chọn phù hợp nếu field được đọc/ghi đồng thời mà không có join tương ứng.
+
+Trong ví dụ, field `state` là `volatile` để minh họa việc công bố thay đổi field giữa các thread. Nếu field mutable không có volatile, lock, atomic hoặc cơ chế đồng bộ phù hợp, snapshot iterator không tự bảo đảm visibility cho thay đổi đó.
+
+Do vậy cần phân biệt:
+
+- Snapshot **membership/order** của các tham chiếu trong list.
+- Snapshot **trạng thái bên trong** từng object.
+
+Copy-on-write chỉ giải quyết phần thứ nhất.
+
+## 9. Các thao tác sửa đổi qua snapshot iterator
+
+Iterator của `CopyOnWriteArrayList` là snapshot và không hỗ trợ các thao tác sửa đổi qua iterator như `remove()`, `set()` hoặc `add()`. Những thao tác này ném `UnsupportedOperationException`.
+
+```java
+CopyOnWriteArrayList<String> names =
+        new CopyOnWriteArrayList<String>();
+
+names.add("An");
+names.add("Binh");
+
+Iterator<String> iterator = names.iterator();
+
+while (iterator.hasNext()) {
+    String name = iterator.next();
+
+    if ("An".equals(name)) {
+        // iterator.remove(); // UnsupportedOperationException
+        names.remove(name);   // Ghi qua list, tạo mảng mới
+    }
+}
+```
+
+Ghi trực tiếp qua list không làm thay đổi snapshot của iterator đang chạy. Iterator hiện tại vẫn duyệt phiên bản cũ; iterator được tạo sau đó mới thấy phiên bản mới.
+
+Nếu cần xóa nhiều phần tử theo điều kiện, hãy cân nhắc chi phí copy-on-write: mỗi thao tác ghi riêng có thể tạo một mảng mới. Một loạt xóa trên list lớn có thể tốn nhiều bản sao hơn so với cấu trúc mutable thông thường được bảo vệ bằng lock.
+
+## 10. So sánh chi phí và workload
+
+| Đặc điểm | ConcurrentHashMap / ConcurrentLinkedQueue | CopyOnWriteArrayList |
+|---|---|---|
+| Iterator | Weakly consistent | Snapshot |
+| Ghi đồng thời | Hỗ trợ cập nhật đồng thời theo hợp đồng collection | Mỗi lần ghi tạo bản sao mảng mới |
+| Chi phí đọc/duyệt | Phù hợp truy cập đồng thời thường xuyên | Rất phù hợp đọc/duyệt thường xuyên |
+| Chi phí ghi | Phụ thuộc cấu trúc và tranh chấp | Thường O(n) do sao chép mảng |
+| Thay đổi sau khi iterator tạo | Có thể được phản ánh một phần | Không xuất hiện trong iterator cũ |
+| Phù hợp | Map/cache/counter/queue thay đổi thường xuyên | Danh sách listener/cấu hình đọc nhiều, ghi ít |
+
+Không có lựa chọn tốt nhất cho mọi workload. Nếu list có hàng chục nghìn phần tử và bị ghi liên tục, copy-on-write có thể tạo nhiều allocation và GC pressure. Nếu list nhỏ, chủ yếu đọc và chỉ thỉnh thoảng cập nhật listener, snapshot iterator có thể đơn giản hơn khóa ngoài.
+
+## 11. Weak consistency không phải là dữ liệu sai hoặc ngẫu nhiên
+
+Weakly consistent không có nghĩa collection bị hỏng hoặc iterator trả phần tử tùy tiện. Nó có nghĩa API không cam kết một snapshot cố định trong lúc có cập nhật đồng thời.
+
+Ví dụ, với `ConcurrentHashMap`:
+
+- Các thao tác `put`, `remove`, `get` vẫn tuân theo hợp đồng thread-safe.
+- Iterator có thể nhìn thấy một số cập nhật được thực hiện sau khi iterator bắt đầu.
+- Một lượt duyệt không phải phép đọc nguyên tử của toàn bộ map.
+- Không thể dựa vào thứ tự thời gian thực của các thread để dự đoán chính xác mọi entry được iterator nhìn thấy.
+
+Hãy dùng iterator weakly consistent cho tác vụ như hiển thị trạng thái gần đúng, quét cache, xuất dữ liệu quan sát hoặc kiểm tra best-effort. Nếu cần kết quả chính xác cho quyết định nghiệp vụ, cần cơ chế mạnh hơn.
+
+## 12. Thread-safe từng thao tác không đồng nghĩa snapshot toàn collection
+
+Một collection đồng thời thường bảo đảm từng thao tác của nó an toàn khi nhiều thread truy cập. Nhưng nhiều thao tác nối tiếp không tự trở thành một transaction.
+
+Ví dụ:
+
+```java
+ConcurrentHashMap<String, Integer> inventory =
+        new ConcurrentHashMap<String, Integer>();
+
+inventory.put("A", 10);
+inventory.put("B", 20);
+
+// Thread khác có thể cập nhật A và B giữa các lần đọc.
+int a = inventory.get("A");
+int b = inventory.get("B");
+
+System.out.println(a + b);
+```
+
+Giá trị `a` và `b` có thể đến từ hai thời điểm khác nhau. Tổng được tính có thể không tương ứng với trạng thái map tại một thời điểm duy nhất.
+
+Tương tự, duyệt toàn bộ `entrySet()` không phải snapshot transaction. Nếu nghiệp vụ cần tổng tồn kho nhất quán, invariant giữa nhiều key hoặc đối chiếu nhiều bản ghi tại một thời điểm, hãy dùng lock chung, immutable snapshot hoặc transaction ở tầng lưu trữ phù hợp.
+
+## 13. size(), isEmpty() và aggregate status trong lúc cập nhật
+
+Với `ConcurrentHashMap`, các phương thức tổng hợp như `size()`, `isEmpty()` và `containsValue()` có thể hữu ích để giám sát/ước lượng trong khi map thay đổi, nhưng không nên dùng làm điều kiện điều khiển cần một trạng thái nhất quán.
+
+Ví dụ không an toàn về logic nghiệp vụ:
+
+```java
+if (map.size() < 1000) {
+    map.put(key, value);
+}
+```
+
+Nhiều thread có thể cùng đọc size nhỏ hơn 1000 rồi cùng thêm mapping, vượt giới hạn. Đây là lỗi check-then-act: hai thao tác riêng không phải một phép kiểm tra và cập nhật nguyên tử.
+
+Nếu cần giới hạn dung lượng hoặc đảm bảo uniqueness, dùng một cơ chế phối hợp rõ ràng như semaphore, lock, hoặc atomic per-key operation phù hợp. `ConcurrentHashMap.putIfAbsent` bảo đảm thao tác thêm nếu key chưa có là nguyên tử theo key; nó không tạo transaction cho giới hạn tổng size.
+
+Với `ConcurrentLinkedQueue`, `size()` cần duyệt các node và có thể không phản ánh chính xác số phần tử nếu queue đang bị cập nhật đồng thời. Không gọi nó liên tục trên hot path để điều khiển admission hoặc phân phối công việc.
+
+## 14. Tạo ArrayList từ concurrent collection có tạo snapshot nhất quán không?
+
+Một cách thường thấy:
+
+```java
+List<Map.Entry<String, Integer>> copy =
+        new ArrayList<Map.Entry<String, Integer>>(map.entrySet());
+```
+
+Cách này tạo một list riêng chứa các entry được quan sát trong quá trình copy. Nhưng nếu nguồn là view weakly consistent và map vẫn bị cập nhật, thao tác copy **không bảo đảm các entry tương ứng với một thời điểm duy nhất**.
+
+Đây là một bản sao nông (shallow copy): container mới giữ các tham chiếu phần tử đã quan sát, không deep-copy từng object. Tương tự, chuyển traversal thành array bằng `toArray()` không tự biến quá trình đọc nguồn concurrent thành một transaction.
+
+Nói cách khác:
+
+- Sau khi copy hoàn tất, list đích không tự thay đổi khi map nguồn tiếp tục thay đổi.
+- Nhưng nội dung được copy có thể đã được quan sát qua nhiều thời điểm trong lúc traversal.
+- Nếu cần snapshot nguyên tử của map, phải phối hợp với tất cả writer bằng một lock chung hoặc dùng một thiết kế snapshot/version riêng.
+
+Ngoài ra, entry và value có thể là object mutable. Copy list tham chiếu không tự deep-copy các object đó.
+
+## 15. Tạo snapshot nhất quán bằng lock chung
+
+Nếu mọi thread ghi và đọc đều tuân thủ cùng một lock, có thể tạo bản sao trong vùng khóa. Ví dụ đặt các thành phần sau trong một class:
+
+```java
+final class StateStore {
+    private final Object stateLock = new Object();
+    private final Map<String, Integer> state =
+            new HashMap<String, Integer>();
+
+    void update(String key, Integer value) {
+        synchronized (stateLock) {
+            state.put(key, value);
         }
     }
 
-    public static void main(String[] args) throws InterruptedException {
-        ConcurrentHashMap<String, Integer> live = new ConcurrentHashMap<>();
-        live.put("A", 1);
-        live.put("B", 1);
-
-        Iterator<Map.Entry<String, Integer>> weak =
-                live.entrySet().iterator();
-        List<Map.Entry<String, Integer>> observed = new ArrayList<>();
-        observed.add(weak.next());
-
-        Thread writer = new Thread(() -> {
-            live.put("A", 2);
-            live.remove("B");
-            live.put("C", 1);
-        }, "writer");
-        writer.start();
-        writer.join();
-
-        weak.forEachRemaining(observed::add);
-        System.out.println("weak traversal completed");
-        System.out.println("stable final map: " + new TreeMap<>(live));
-
-        CopyOnWriteArrayList<String> names =
-                new CopyOnWriteArrayList<>(List.of("A", "B"));
-        Iterator<String> snapshotIterator = names.iterator();
-        names.add("C");
-        names.remove("A");
-
-        List<String> oldNames = new ArrayList<>();
-        snapshotIterator.forEachRemaining(oldNames::add);
-        check(oldNames.equals(List.of("A", "B")));
-        check(names.equals(List.of("B", "C")));
-        System.out.println("snapshot iterator: " + oldNames);
-        System.out.println("current list: " + names);
-
-        AtomicReference<Totals> current =
-                new AtomicReference<>(new Totals(50, 50));
-        Totals saved = current.get();
-        current.set(new Totals(40, 60));
-
-        check(saved.left() + saved.right() == 100);
-        System.out.println("saved immutable state: " + saved);
-        System.out.println("current immutable state: " + current.get());
+    Map<String, Integer> snapshot() {
+        synchronized (stateLock) {
+            return new HashMap<String, Integer>(state);
+        }
     }
 }
 ```
 
-Biên dịch và chạy:
+Snapshot được tạo trong khi lock ngăn các writer tuân thủ cùng lock thay đổi map. Sau khi thoát lock, caller có thể duyệt bản sao mà không giữ khóa.
 
-```shell
-javac --release 17 IteratorConsistencyDemo.java
-java IteratorConsistencyDemo
-```
+Điều kiện bắt buộc: **tất cả writer phải dùng cùng lock**. Nếu một thread cập nhật map trực tiếp bên ngoài lock, tính nhất quán của snapshot không còn được bảo đảm.
 
-Stdout:
+Cách này phù hợp khi cần snapshot rõ ràng và tần suất cập nhật không quá cao. Nếu hệ thống yêu cầu cập nhật đồng thời cao, cân nhắc immutable state được công bố bằng một tham chiếu atomic hoặc một mô hình versioning được thiết kế kỹ.
 
-```text
-weak traversal completed
-stable final map: {A=2, C=1}
-snapshot iterator: [A, B]
-current list: [B, C]
-saved immutable state: Totals[left=50, right=50]
-current immutable state: Totals[left=40, right=60]
-```
+## 16. Collections.synchronizedList không tự cung cấp iterator đồng thời
 
-Biến `observed` giữ những entry mà iterator yếu đã trả về. Chương trình không in hay xác nhận một thứ tự hoặc một tập entry cụ thể: các chi tiết không được bảo đảm đó không nên trở thành điều kiện đúng/sai của ví dụ.
-
-`writer.join()` bảo đảm các lần ghi của writer đã hoàn tất trước khi main tạo `TreeMap` ở dòng in trạng thái cuối. Sau đó không còn writer nào sửa `live`, nên `{A=2, C=1}` là kết quả cuối ổn định. Ví dụ không dùng bản sao lúc nguồn đang bị sửa để chứng minh ảnh chụp nhất quán.
-
-Iterator của `CopyOnWriteArrayList` được kiểm tra đúng `[A, B]`, còn list hiện hành là `[B, C]`, vì đó là bảo đảm ảnh chụp của lớp.
-
-Phần `AtomicReference` minh họa một mô hình khác: gộp các giá trị liên quan vào một đối tượng `Totals` bất biến. `saved` nhận đúng một tham chiếu phiên bản, nên thay toàn bộ tham chiếu hiện tại không làm thay đổi phiên bản mà `saved` đang giữ. Đây không phải ảnh chụp của nhiều lần đọc độc lập từ một map đang đổi.
-
-## 8. Khi cần ảnh chụp nhất quán thật sự
-
-### Phối hợp tất cả bên ghi và thao tác chụp bằng một khóa chung
-
-Nếu mọi thao tác thay đổi trạng thái đều giữ cùng một khóa, bên chụp có thể giữ khóa đó trong suốt quá trình sao chép. Khi ấy nguồn không bị thay đổi trong cửa sổ thu thập.
+Wrapper `Collections.synchronizedList(list)` đồng bộ các thao tác riêng lẻ thông qua monitor của wrapper. Nhưng khi duyệt bằng iterator, caller vẫn phải đồng bộ trên chính list wrapper trong suốt lượt duyệt theo hướng dẫn API.
 
 ```java
-// Đoạn cấu trúc minh họa trong một lớp.
-private final Object gate = new Object();
-private final Map<String, Integer> values = new HashMap<>();
+List<String> synchronizedNames =
+        Collections.synchronizedList(new ArrayList<String>());
 
-public void updateBoth(int left, int right) {
-    synchronized (gate) {
-        values.put("left", left);
-        values.put("right", right);
-    }
-}
+synchronizedNames.add("An");
+synchronizedNames.add("Binh");
 
-public Map<String, Integer> snapshot() {
-    synchronized (gate) {
-        return Map.copyOf(values);
+synchronized (synchronizedNames) {
+    Iterator<String> iterator = synchronizedNames.iterator();
+
+    while (iterator.hasNext()) {
+        System.out.println(iterator.next());
     }
 }
 ```
 
-Điều kiện thiết yếu là mọi đường đọc/ghi tới `values` phải tuân theo giao thức khóa; không để lộ map nguồn cho bên ngoài sửa trực tiếp. Các giá trị trong ví dụ là `Integer` bất biến, nên không có trường mutable bên trong bị thay ngoài khóa.
+Nếu thread khác thêm/xóa phần tử qua wrapper, nó phải lấy cùng monitor; vì caller giữ monitor trong lượt duyệt, thay đổi đó chờ đến khi duyệt xong.
 
-Chỉ bọc `synchronized (concurrentMap)` quanh một lượt duyệt `ConcurrentHashMap` không chặn các bên gọi `put` thông thường. Chúng không tự sử dụng monitor do ứng dụng chọn. Khóa chỉ có tác dụng phối hợp với các bên cùng tuân theo nó.
+Đây là một chiến lược khóa toàn lượt duyệt, khác với weakly consistent iterator của collection concurrent và snapshot iterator của copy-on-write. Không bỏ khối `synchronized` rồi kỳ vọng wrapper tự làm iterator an toàn khi duyệt.
 
-### Công bố một phiên bản bất biến
+## 17. Spliterator và Stream có giữ nguyên semantics nguồn không?
 
-Nếu các mục phải cùng thuộc một phiên bản, có thể xây một đối tượng bất biến chứa toàn bộ trạng thái rồi công bố nó qua `volatile` hoặc `AtomicReference`. Bên đọc lấy một tham chiếu và dùng phiên bản ấy cho cả phép tính, như `Totals` trong ví dụ.
+Stream không tự tạo snapshot của collection. Khi tạo stream từ một concurrent collection, cách traversal phụ thuộc vào spliterator của collection nguồn.
 
-Nếu nhiều writer cùng tính phiên bản mới từ bản cũ, việc cập nhật cũng phải tránh mất thay đổi, chẳng hạn dùng một giao thức so sánh–thay thế thích hợp. Chỉ gọi `set` sau một phép tính dựa trên dữ liệu cũ không tự gộp cập nhật của nhiều writer.
+- Stream từ `ConcurrentHashMap` vẫn dựa trên traversal weakly consistent; parallel stream không biến toàn map thành snapshot nguyên tử.
+- Stream từ `CopyOnWriteArrayList` sử dụng snapshot của mảng tại thời điểm tạo traversal.
+- Stream từ `ArrayList` vẫn có những giới hạn fail-fast của nguồn khi có sửa đổi cấu trúc không đồng bộ.
 
-Với dữ liệu thuộc cơ sở dữ liệu hay nhiều tiến trình, yêu cầu ảnh chụp còn phụ thuộc giao dịch, phiên bản và mức cô lập tương ứng. Iterator Java không tự tạo nhất quán xuyên qua những ranh giới ấy.
+Ví dụ:
 
-## 9. Chọn mức bảo đảm theo nhu cầu
+```java
+ConcurrentHashMap<String, Integer> map =
+        new ConcurrentHashMap<String, Integer>();
 
-| Nhu cầu | Hướng xử lý |
-| --- | --- |
-| Bảng giám sát chấp nhận một lượt quan sát không cùng thời điểm | Duyệt nhất quán yếu, mô tả kết quả là quan sát gần thời điểm lấy |
-| Duyệt danh sách ít thay đổi và cần giữ phiên bản cấu trúc trong suốt lượt | Cân nhắc iterator theo ảnh chụp của `CopyOnWriteArrayList` |
-| Tính ràng buộc chính xác giữa nhiều mục | Dùng giao thức chụp nhất quán hoặc công bố một trạng thái bất biến |
-| Chỉ cập nhật một mục nếu nó vẫn đúng giá trị đã quan sát | Dùng thao tác có điều kiện như `replace(key, expected, update)` thay vì dựa vào lượt duyệt cũ |
-| Xử lý mỗi phần tử như một công việc chỉ được nhận một lần | Dùng giao thức nhận việc thích hợp; iterator không phải cơ chế lấy độc quyền |
+map.put("A", 1);
+map.put("B", 2);
 
-Không dựa vào một lần thử không ném ngoại lệ để suy ra mọi lịch chạy đều đúng. Với kết quả được phép biến thiên, kiểm thử những điều hợp đồng bảo đảm, phối hợp luồng bằng tín hiệu rõ ràng khi cần, và không ép một tập quan sát tình cờ thành output bắt buộc.
+map.entrySet().stream().forEach(entry ->
+        System.out.println(entry.getKey() + "=" + entry.getValue()));
+```
 
-## 10. Tự kiểm tra
+Không dùng parallel stream để giả định đã có một ảnh chụp trạng thái đồng nhất. Nếu pipeline tính toán invariant trên nhiều mapping, cần snapshot/lock trước khi tạo stream hoặc chọn một mô hình dữ liệu khác.
 
-1. Iterator `ConcurrentHashMap` không ném `ConcurrentModificationException` có nghĩa là đã khóa mọi writer không? Không.
-2. Thêm một khóa sau khi tạo iterator yếu có bắt buộc iterator phải thấy khóa ấy không? Không.
-3. `new HashMap<>(liveConcurrentMap)` có tự bảo đảm ảnh chụp nguyên tử của nguồn đang bị sửa không? Không; bản sao chỉ ổn định sau khi thu xong.
-4. Iterator `CopyOnWriteArrayList` có thấy phần tử mới thêm sau khi nó được tạo không? Không; nó dùng phiên bản mảng ban đầu.
-5. Ảnh chụp mảng có tự đóng băng các trường của đối tượng mutable bên trong không? Không.
-6. Khóa riêng quanh lượt duyệt có chặn các writer không sử dụng cùng khóa không? Không; mọi bên phải tuân theo giao thức phối hợp.
+## 18. Safe publication của phần tử và giới hạn với mutable object
+
+Concurrent collection có memory consistency guarantee: các hành động trong một thread trước khi đặt object vào concurrent collection happen-before các hành động sau khi thread khác truy cập hoặc lấy object đó khỏi collection theo hợp đồng package concurrency.
+
+Điều này giúp công bố trạng thái đã khởi tạo trước khi thêm phần tử:
+
+```java
+final class TaskInfo {
+    final String id;
+    final int priority;
+
+    TaskInfo(String id, int priority) {
+        this.id = id;
+        this.priority = priority;
+    }
+}
+
+ConcurrentLinkedQueue<TaskInfo> queue =
+        new ConcurrentLinkedQueue<TaskInfo>();
+
+// Producer
+TaskInfo info = new TaskInfo("task-1", 5);
+queue.offer(info);
+
+// Consumer
+TaskInfo received = queue.poll();
+if (received != null) {
+    System.out.println(received.id + ": " + received.priority);
+}
+```
+
+Các trường final được khởi tạo trước khi object được công bố. Concurrent collection giúp truyền tham chiếu an toàn giữa producer và consumer theo memory consistency guarantee.
+
+Tuy nhiên, nếu producer tiếp tục sửa mutable field sau khi `offer`, hoặc consumer sửa cùng object đồng thời, collection không tự đồng bộ các thay đổi đó. Hãy dùng immutable object, volatile, atomic hoặc lock theo nhu cầu.
+
+## 19. Chọn collection theo yêu cầu consistency
+
+| Nhu cầu | Lựa chọn phù hợp | Lý do |
+|---|---|---|
+| Map cập nhật đồng thời, traversal không cần snapshot | `ConcurrentHashMap` | Weakly consistent iterator |
+| Queue producer/consumer đồng thời, không cần chặn | `ConcurrentLinkedQueue` | Weakly consistent traversal và thao tác queue concurrent |
+| Danh sách đọc/duyệt nhiều, ghi ít, lượt duyệt cần ổn định | `CopyOnWriteArrayList` | Snapshot iterator |
+| List thường cần duyệt cùng lúc writer | Lock chung hoặc synchronized wrapper với khóa ngoài khi duyệt | Tạo vùng loại trừ tương hỗ rõ ràng |
+| Snapshot nhất quán của nhiều mapping | Lock chung hoặc immutable/versioned snapshot | Iterator weakly consistent không đủ |
+| Giới hạn công việc cần xử lý đúng một lần | Queue consumer protocol, không dùng iterator để claim | Iterator chỉ duyệt, không claim task |
+
+Hãy bắt đầu từ hợp đồng nhất quán mà nghiệp vụ cần, rồi mới chọn collection. Không nên chọn copy-on-write chỉ vì snapshot iterator nghe có vẻ an toàn hơn; chi phí ghi có thể rất cao.
+
+## 20. Các lỗi thường gặp
+
+| Lỗi | Hậu quả | Cách xử lý |
+|---|---|---|
+| Coi weakly consistent là snapshot | Tính toán từ trạng thái pha trộn | Dùng lock/versioned snapshot nếu cần một thời điểm nhất quán |
+| Coi fail-fast là thread safety | Race condition vẫn xảy ra | Đồng bộ hoặc dùng concurrent collection |
+| Bắt ConcurrentModificationException để retry | Không phát hiện được mọi sửa đổi đồng thời | Thiết kế đồng bộ đúng từ đầu |
+| Nghĩ snapshot iterator deep-copy object | Field mutable vẫn có thể đổi | Dùng immutable element hoặc đồng bộ field |
+| Chia sẻ cùng iterator cho nhiều thread | Iterator không được thiết kế để dùng đồng thời như vậy | Mỗi thread có traversal riêng hoặc phối hợp bằng lock |
+| Dùng size() làm giới hạn nguyên tử | Nhiều thread có thể cùng vượt ngưỡng | Semaphore/lock/atomic protocol |
+| Copy concurrent map rồi gọi đó là snapshot nguyên tử | Copy có thể quan sát nhiều thời điểm | Đồng bộ tất cả writer trong lúc copy |
+| Nghĩ parallel stream tự snapshot | Pipeline vẫn theo semantics nguồn | Tạo snapshot nhất quán trước pipeline |
+| Dùng CopyOnWriteArrayList cho ghi dày | Copy mảng gây allocation/GC lớn | Chọn concurrent list/queue hoặc lock phù hợp |
+| Dùng iterator để claim task đúng một lần | Duyệt không loại phần tử/không claim | Dùng poll/take hoặc atomic state transition |
+
+## 21. Bài thực hành
+
+**Bối cảnh:** Một dịch vụ quản lý listener và trạng thái job. Listener thường xuyên được duyệt để phát sự kiện, trong khi có thể đăng ký/hủy đăng ký. Trạng thái job được cập nhật liên tục và cần quan sát gần nhất.
+
+### Bài A — So sánh fail-fast và weakly consistent
+
+1. Tạo `ArrayList`, lấy iterator rồi thêm phần tử ngoài iterator.
+2. Thử gọi `next()` và quan sát khả năng nhận `ConcurrentModificationException`.
+3. Lặp lại với `ConcurrentHashMap` và iterator của `entrySet()`.
+4. Thêm/xóa key trong khi duyệt.
+5. Giải thích vì sao không được khẳng định một kết quả traversal cố định.
+
+### Bài B — Snapshot iterator của CopyOnWriteArrayList
+
+1. Tạo list listener với hai phần tử.
+2. Tạo iterator.
+3. Thêm listener thứ ba và xóa listener thứ nhất.
+4. Duyệt iterator cũ rồi tạo iterator mới.
+5. So sánh kết quả và giải thích snapshot membership.
+
+### Bài C — Snapshot nông
+
+1. Tạo một object mutable có field trạng thái.
+2. Đưa object vào CopyOnWriteArrayList rồi tạo iterator.
+3. Thay đổi field object mà không thay đổi list.
+4. Quan sát rằng iterator giữ cùng tham chiếu.
+5. Bổ sung volatile/lock để bảo đảm visibility cho field khi có truy cập đa luồng.
+
+### Bài D — Copy không phải snapshot nguyên tử
+
+1. Tạo ConcurrentHashMap và một thread liên tục cập nhật hai key có quan hệ invariant.
+2. Thread khác copy entrySet sang ArrayList.
+3. Tìm trường hợp bản copy không phản ánh một trạng thái nghiệp vụ duy nhất.
+4. Thêm lock chung cho cả writer và copier.
+5. So sánh tính nhất quán và thời gian giữ lock.
+
+### Bài E — Chọn collection cho listener
+
+1. Benchmark workload đọc nhiều/ghi ít với CopyOnWriteArrayList.
+2. So sánh với ArrayList được bảo vệ bằng lock chung.
+3. Tăng tần suất đăng ký/hủy listener.
+4. Đo allocation, throughput và latency.
+5. Đề xuất cấu trúc phù hợp theo tỷ lệ đọc/ghi.
+
+**Tiêu chí hoàn thành:** phân biệt đúng fail-fast, weakly consistent và snapshot; không nhầm snapshot nông với deep copy; hiểu traversal không phải transaction; chọn được cơ chế tạo snapshot nhất quán khi nghiệp vụ yêu cầu.
+
+## 22. Ghi nhớ trọng tâm
+
+- Fail-fast iterator của `ArrayList`/`HashMap` là cơ chế phát hiện lỗi best-effort, không phải đồng bộ.
+- Weakly consistent iterator của `ConcurrentHashMap`, `ConcurrentLinkedQueue` có thể duyệt khi collection thay đổi và không ném `ConcurrentModificationException` chỉ vì cập nhật đồng thời.
+- Weak consistency không bảo đảm thấy mọi thay đổi và không tạo snapshot tại một thời điểm duy nhất.
+- `CopyOnWriteArrayList` tạo snapshot iterator dựa trên mảng tại thời điểm tạo iterator; thay đổi cấu trúc sau đó không xuất hiện trong lượt duyệt cũ.
+- Snapshot của CopyOnWriteArrayList là snapshot nông: các object bên trong vẫn là tham chiếu chung.
+- Thread-safe từng thao tác không đồng nghĩa nhiều lần đọc hoặc toàn bộ traversal là transaction.
+- Copy concurrent collection sang list không tự tạo snapshot nguyên tử nếu writer vẫn hoạt động.
+- Muốn snapshot nhất quán, tất cả writer và copier phải phối hợp bằng cùng lock hoặc dùng immutable/versioned snapshot.
+- Stream và parallel stream giữ semantics traversal của nguồn; không tự biến weak consistency thành snapshot.
+- Concurrent collections hỗ trợ safe publication của phần tử, nhưng không tự đồng bộ các mutable field được sửa sau khi publish.
+- Chọn collection theo tỷ lệ đọc/ghi và mức consistency nghiệp vụ cần; snapshot ổn định có chi phí copy khi ghi.
+
+### Tài liệu tham khảo chuẩn
+
+- [Java SE API — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
+- [Java SE API — ConcurrentLinkedQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentLinkedQueue.html)
+- [Java SE API — CopyOnWriteArrayList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html)
+- [Java SE API — ArrayList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayList.html)
+- [Java SE API — Collections.synchronizedList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#synchronizedList(java.util.List))
+- [Java SE API — Iterator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html)
+- [Java SE API — ConcurrentSkipListMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentSkipListMap.html)
+- [Java SE API — java.util.concurrent package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html)

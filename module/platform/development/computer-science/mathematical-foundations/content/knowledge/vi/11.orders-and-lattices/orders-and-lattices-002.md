@@ -1,526 +1,661 @@
 # Thứ tự chặt và thứ tự không chặt
 
-Hai phát biểu “\(a\) nhỏ hơn \(b\)” và “\(a\) nhỏ hơn hoặc bằng \(b\)” khác nhau ở trường hợp bằng nhau. Với thứ tự bộ phận, còn phải tính đến những cặp không so sánh được. Vì vậy, không thể chỉ thay dấu \(<\) và \(\le\) theo trực giác số học mà bỏ qua định nghĩa quan hệ.
+Khi sắp xếp các đối tượng, ta thường cần phân biệt hai tình huống: một đối tượng đứng trước đối tượng khác, hoặc một đối tượng đứng trước hay bằng đối tượng kia. Hai cách so sánh này tương ứng với **thứ tự chặt** (*strict order*) và **thứ tự không chặt** (*non-strict order*).
 
-Bài học thuộc chương **Thứ tự và dàn**, trong nền tảng toán học cho khoa học máy tính. Mục tiêu là phát biểu hai loại thứ tự, chuyển đổi giữa chúng và nhận diện các suy luận chỉ đúng với thứ tự toàn phần. Ta cũng liên hệ với bao hàm tập hợp, phụ thuộc tác vụ và cách kiểm tra một quan hệ hữu hạn.
+Trên số nguyên, quan hệ \(<\) là thứ tự chặt, còn \(\leq\) là thứ tự không chặt. Trên tập hợp, quan hệ bao hàm thực sự \(\subsetneq\) là thứ tự chặt, còn bao hàm \(\subseteq\) là thứ tự không chặt. Hai dạng có thể chuyển đổi qua lại bằng cách thêm hoặc loại bỏ các cặp tự liên hệ \((a,a)\).
 
-## 1. Thứ tự không chặt
+Trong khoa học máy tính, sự phân biệt này giúp mô hình hóa thứ tự phụ thuộc, xây dựng thứ tự ưu tiên, sắp xếp dữ liệu có khóa trùng nhau, biểu diễn quan hệ bằng sơ đồ Hasse và chứng minh tính đúng đắn của thuật toán trên các cấu trúc có thứ tự.
 
-Trên tập \(P\), một quan hệ \(\preceq\) là **thứ tự bộ phận không chặt** nếu thỏa:
+Bài học thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Sau bài học, người học có thể:
 
-1. Phản xạ:
+- Phân biệt thứ tự chặt và thứ tự không chặt qua các tiên đề và ví dụ.
+- Nhận biết thứ tự bộ phận, thứ tự toàn phần, thứ tự chặt và thứ tự không chặt.
+- Chuyển đổi giữa hai dạng thứ tự trên cùng một tập.
+- Chứng minh các tính chất phản xạ, không phản xạ, phản đối xứng, bất đối xứng và bắc cầu.
+- Đọc quan hệ thứ tự qua sơ đồ Hasse và quan hệ phủ.
+- Liên hệ thứ tự chặt với thứ tự phụ thuộc, sắp xếp topo và so sánh dữ liệu.
 
-\[
-\forall x\in P,\quad x\preceq x.
-\]
+## 1. Quan hệ thứ tự không chặt
 
-2. Phản đối xứng:
+Một **thứ tự bộ phận không chặt** trên tập \(A\) là quan hệ \(\preceq\) thỏa mãn ba tính chất:
 
-\[
-x\preceq y\land y\preceq x\Longrightarrow x=y.
-\]
+1. **Phản xạ:** \(a\preceq a\) với mọi \(a\in A\).
+2. **Phản đối xứng:** nếu \(a\preceq b\) và \(b\preceq a\), thì \(a=b\).
+3. **Bắc cầu:** nếu \(a\preceq b\) và \(b\preceq c\), thì \(a\preceq c\).
 
-3. Bắc cầu:
+Ký hiệu \(\preceq\) được dùng để nhấn mạnh đây là một quan hệ thứ tự trừu tượng; trên số thực, ta thường dùng \(\leq\).
 
-\[
-x\preceq y\land y\preceq z\Longrightarrow x\preceq z.
-\]
+### 1.1. Ý nghĩa của ba tính chất
 
-Cặp \((P,\preceq)\) được gọi là một tập có thứ tự bộ phận, hay *poset*.
+- Phản xạ cho phép mỗi phần tử được so sánh với chính nó.
+- Phản đối xứng ngăn hai phần tử khác nhau cùng đứng trước nhau theo cả hai chiều.
+- Bắc cầu cho phép suy ra quan hệ gián tiếp từ hai quan hệ liên tiếp.
 
-Từ “không chặt” cho biết quan hệ bao gồm trường hợp một phần tử so sánh với chính nó. Ví dụ quen thuộc là \(\le\) trên số thực và \(\subseteq\) trên các tập con của một tập cố định.
+Ví dụ, quan hệ \(\leq\) trên \(\mathbb{Z}\) là thứ tự bộ phận không chặt:
 
-Thứ tự bộ phận không yêu cầu mọi cặp khác nhau đều so sánh được.
+- \(a\leq a\).
+- Nếu \(a\leq b\) và \(b\leq a\), thì \(a=b\).
+- Nếu \(a\leq b\) và \(b\leq c\), thì \(a\leq c\).
 
-## 2. Thứ tự chặt
+### 1.2. Thứ tự toàn phần và thứ tự bộ phận
 
-Một quan hệ \(\prec\) trên \(P\) là **thứ tự bộ phận chặt** nếu thỏa:
-
-1. Phi phản xạ:
-
-\[
-\forall x\in P,\quad\neg(x\prec x).
-\]
-
-2. Bắc cầu:
+Một thứ tự bộ phận là **thứ tự toàn phần** nếu mọi cặp phần tử đều so sánh được:
 
 \[
-x\prec y\land y\prec z\Longrightarrow x\prec z.
+\forall a,b\in A,\quad a\preceq b\lor b\preceq a.
 \]
 
-Từ hai điều kiện này suy ra **bất đối xứng**:
+Nếu có ít nhất một cặp không so sánh được, thứ tự đó là thứ tự bộ phận nhưng không toàn phần.
+
+Ví dụ:
+
+- \((\mathbb{Z},\leq)\) là thứ tự toàn phần.
+- \((\mathcal{P}(U),\subseteq)\) là thứ tự bộ phận. Với \(U=\{1,2\}\), hai tập \(\{1\}\) và \(\{2\}\) không bao hàm lẫn nhau, nên không so sánh được theo \(\subseteq\).
+
+Tính toàn phần và tính chặt là hai khía cạnh khác nhau. “Toàn phần” nói về khả năng so sánh mọi cặp; “không chặt” nói về việc quan hệ có chứa các cặp tự liên hệ hay không.
+
+## 2. Quan hệ thứ tự chặt
+
+Một quan hệ \(\prec\) trên tập \(A\) là **thứ tự bộ phận chặt** nếu:
+
+1. **Không phản xạ:** không có phần tử nào quan hệ với chính nó:
+   \[
+   \forall a\in A,\quad \neg(a\prec a).
+   \]
+2. **Bắc cầu:**
+   \[
+   a\prec b\land b\prec c\Rightarrow a\prec c.
+   \]
+
+Một quan hệ vừa không phản xạ vừa bắc cầu tự động có tính **bất đối xứng**:
 
 \[
-x\prec y\Longrightarrow\neg(y\prec x).
+a\prec b\Rightarrow\neg(b\prec a).
 \]
 
-Thật vậy, nếu có đồng thời \(x\prec y\) và \(y\prec x\), tính bắc cầu cho \(x\prec x\), trái phi phản xạ.
+Thật vậy, nếu đồng thời \(a\prec b\) và \(b\prec a\), tính bắc cầu sẽ suy ra \(a\prec a\), trái với tính không phản xạ.
 
-Thứ tự chặt loại mọi cặp một phần tử với chính nó, nhưng vẫn có thể có những cặp phần tử khác nhau không so sánh được theo cả hai chiều.
+Vì vậy, có thể dùng tính bất đối xứng cùng tính bắc cầu để mô tả thứ tự chặt. Cách phát biểu phổ biến là không phản xạ và bắc cầu.
 
-### 2.1. Không phải chỉ cần không có vòng tự nối
+### 2.1. Ví dụ trên số nguyên
 
-Quan hệ “là phần tử kế tiếp” trên số tự nhiên không có \(n\) liên hệ với chính nó. Nhưng từ \(0\) kế tiếp đến \(1\), và \(1\) kế tiếp đến \(2\), không suy ra \(2\) là phần tử kế tiếp ngay sau \(0\).
+Quan hệ \(<\) trên \(\mathbb{Z}\) là thứ tự chặt:
 
-Quan hệ ấy không bắc cầu, nên không là thứ tự chặt. Phải kiểm tra cả hai điều kiện.
-
-## 3. Phản đối xứng, bất đối xứng và phi phản xạ
-
-Ba khái niệm dễ bị nhầm:
-
-| Tính chất | Công thức | Vòng tự nối có được phép không? |
-|---|---|---|
-| Phản đối xứng | \(xRy\land yRx\Rightarrow x=y\) | Có thể có |
-| Bất đối xứng | \(xRy\Rightarrow\neg(yRx)\) | Không |
-| Phi phản xạ | \(\forall x,\neg(xRx)\) | Không |
-
-Thứ tự không chặt có phản đối xứng và yêu cầu mọi vòng tự nối. Thứ tự chặt có bất đối xứng, phi phản xạ và bắc cầu.
-
-Phi phản xạ riêng lẻ chưa bảo đảm bất đối xứng. Quan hệ \(R=\{(a,b),(b,a)\}\), với \(a\ne b\), không có vòng tự nối nhưng có hai chiều giữa hai phần tử.
-
-### 3.1. “Không phản xạ” khác “phi phản xạ”
-
-- Không phản xạ: có ít nhất một \(x\) thiếu cặp \((x,x)\).
-- Phi phản xạ: mọi \(x\) đều thiếu cặp \((x,x)\).
-
-Trên \(P=\{a,b\}\), quan hệ \(R=\{(a,a)\}\) không phản xạ trên toàn \(P\), nhưng cũng không phi phản xạ. Nó không là thứ tự không chặt và không là thứ tự chặt trên miền đã nêu.
-
-## 4. Từ thứ tự không chặt đến thứ tự chặt
-
-Cho \((P,\preceq)\) là một thứ tự bộ phận. Định nghĩa:
-
-\[
-\boxed{x\prec y\iff x\preceq y\land x\ne y.}
-\]
-
-Đây là **phần chặt** của thứ tự không chặt.
-
-### 4.1. Phi phản xạ
-
-Điều kiện \(x\ne x\) luôn sai, nên không có \(x\prec x\).
-
-### 4.2. Bắc cầu
-
-Giả sử \(x\prec y\) và \(y\prec z\). Khi đó:
-
-\[
-x\preceq y\preceq z,
-\]
-
-nên \(x\preceq z\).
-
-Cần thêm \(x\ne z\). Nếu \(x=z\), từ \(x\preceq y\) và \(y\preceq z=x\), phản đối xứng cho \(x=y\), trái \(x\prec y\).
-
-Vậy \(x\ne z\), nên \(x\prec z\).
-
-Do đó, phần chặt thực sự là một thứ tự chặt. Chứng minh đã sử dụng cả bắc cầu lẫn phản đối xứng của quan hệ ban đầu.
-
-## 5. Từ thứ tự chặt đến thứ tự không chặt
-
-Cho \(\prec\) là một thứ tự chặt. Định nghĩa:
-
-\[
-\boxed{x\preceq y\iff x\prec y\lor x=y.}
-\]
-
-Ta kiểm tra ba tính chất.
-
-### 5.1. Phản xạ
-
-Vì \(x=x\), luôn có \(x\preceq x\).
-
-### 5.2. Phản đối xứng
-
-Giả sử \(x\preceq y\) và \(y\preceq x\). Nếu \(x\ne y\), hai quan hệ buộc \(x\prec y\) và \(y\prec x\), trái bất đối xứng. Vậy \(x=y\).
-
-### 5.3. Bắc cầu
-
-Giả sử \(x\preceq y\) và \(y\preceq z\).
-
-- Nếu \(x=y\), kết luận \(x\preceq z\) chính là \(y\preceq z\).
-- Nếu \(y=z\), kết luận chính là \(x\preceq y\).
-- Nếu cả hai cặp không bằng nhau, có \(x\prec y\) và \(y\prec z\). Bắc cầu cho \(x\prec z\), nên \(x\preceq z\).
-
-Vậy quan hệ mới là thứ tự không chặt.
-
-Hai phép chuyển đổi ở mục 4 và 5 là ngược nhau: bỏ trường hợp bằng nhau rồi thêm lại, hoặc thêm trường hợp bằng nhau rồi bỏ đi, sẽ thu được đúng quan hệ xuất phát.
-
-## 6. Cách nhìn bằng đường chéo của tập cặp
-
-Đặt quan hệ đường chéo:
-
-\[
-\Delta_P=\{(x,x)\mid x\in P\}.
-\]
-
-Với hai thứ tự tương ứng:
-
-\[
-\boxed{\prec\;=\;\preceq\setminus\Delta_P,}
-\]
-
-\[
-\boxed{\preceq\;=\;\prec\cup\Delta_P.}
-\]
-
-Ở đây các ký hiệu thứ tự được hiểu là tập cặp trong \(P\times P\).
-
-### Ví dụ trên ba số
-
-Trên \(P=\{1,2,3\}\), thứ tự \(\le\) là:
-
-\[
-\{(1,1),(1,2),(1,3),(2,2),(2,3),(3,3)\}.
-\]
-
-Bỏ ba cặp đường chéo, nhận thứ tự \(<\):
-
-\[
-\{(1,2),(1,3),(2,3)\}.
-\]
-
-Với \(P\) hữu hạn:
-
-\[
-|\preceq|=|\prec|+|P|,
-\]
-
-vì đường chéo có \(|P|\) cặp và không giao với quan hệ chặt.
-
-### 6.1. Không được bỏ đường chéo từ một quan hệ tùy ý rồi coi là thứ tự
-
-Trên \(\{a,b\}\), quan hệ đầy đủ có phản xạ và bắc cầu nhưng không phản đối xứng khi \(a\ne b\). Bỏ đường chéo sẽ còn \((a,b),(b,a)\), không bắc cầu vì thiếu \((a,a)\).
-
-Phép chuyển đổi chỉ có bảo đảm khi quan hệ đầu vào đáp ứng đúng các tiên đề đã nêu.
-
-## 7. Thứ tự toàn phần và quy tắc ba khả năng
-
-Thứ tự không chặt là **toàn phần** nếu:
-
-\[
-\forall x,y\in P,\quad x\preceq y\lor y\preceq x.
-\]
-
-Với phần chặt tương ứng, điều này tương đương với việc đúng chính xác một trong ba khả năng:
-
-\[
-x\prec y,
-\qquad x=y,
-\qquad y\prec x.
-\]
-
-Đây là tính ba khả năng của thứ tự toàn phần.
-
-Ví dụ, thứ tự số học trên \(\mathbb Z\), \(\mathbb R\) có tính chất này.
-
-Với thứ tự bộ phận, còn khả năng thứ tư:
-
-\[
-\neg(x\preceq y)
-\quad\land\quad
-\neg(y\preceq x).
-\]
-
-Khi đó \(x,y\) **không so sánh được**.
-
-Không được suy từ \(x\ne y\) rằng nhất thiết \(x\prec y\) hoặc \(y\prec x\) nếu chưa có tính toàn phần.
-
-## 8. Ví dụ: bao hàm và bao hàm thực sự
-
-Trên \(\mathcal P(U)\), thứ tự không chặt là \(\subseteq\). Phần chặt của nó là:
-
-\[
-A\subsetneq B
-\iff
-A\subseteq B\land A\ne B.
-\]
-
-Với \(U=\{a,b\}\), có:
-
-\[
-\varnothing\subsetneq\{a\}\subsetneq U,
-\]
-
-và:
-
-\[
-\varnothing\subsetneq\{b\}\subsetneq U.
-\]
-
-Nhưng \(\{a\}\) và \(\{b\}\) không so sánh được bằng bao hàm.
-
-| Cặp tập | Bao hàm không chặt từ trái sang phải? | Bao hàm thực sự? |
-|---|---|---|
-| \(\varnothing,\{a\}\) | Có | Có |
-| \(\{a\},\{a\}\) | Có | Không |
-| \(\{a\},\{a,b\}\) | Có | Có |
-| \(\{a\},\{b\}\) | Không | Không |
-
-Ở dòng cuối, đổi chiều cũng không có bao hàm. Không chặt và chặt đều giữ tính bộ phận của cùng cấu trúc thứ tự.
-
-## 9. Phủ định một so sánh không phải luôn đảo chiều
-
-Trên số thực, tính toàn phần cho:
-
-\[
-\neg(x<y)\iff y\le x.
-\]
-
-Nhưng trên thứ tự bộ phận, từ \(\neg(x\prec y)\) có thể rơi vào:
-
-- \(x=y\).
-- \(y\prec x\).
-- \(x,y\) không so sánh được.
-
-Vì vậy, không thể luôn kết luận \(y\preceq x\).
-
-Ví dụ, với \(A=\{a\}\), \(B=\{b\}\), \(a\ne b\):
-
-\[
-\neg(A\subsetneq B)
-\]
-
-đúng, nhưng \(B\subseteq A\) sai.
-
-Tương tự, \(\neg(y\preceq x)\) chưa đủ suy ra \(x\prec y\) trên thứ tự bộ phận. Hai phần tử có thể không so sánh được.
-
-Cách an toàn để chuyển sang phần chặt luôn là:
-
-\[
-x\prec y\iff x\preceq y\land x\ne y.
-\]
-
-## 10. Ví dụ: chia hết trên số nguyên dương
-
-Trên \(\mathbb Z_{>0}\), đặt:
-
-\[
-a\preceq b\iff a\mid b.
-\]
-
-Quan hệ có:
-
-- Phản xạ vì \(a=a\cdot1\).
-- Bắc cầu vì \(b=ak\), \(c=b\ell\) cho \(c=a(k\ell)\).
-- Phản đối xứng: nếu \(a\mid b\) và \(b\mid a\) với \(a,b>0\), thì hai số phải bằng nhau.
-
-Do đó đây là thứ tự không chặt. Phần chặt là:
-
-\[
-a\prec b\iff a\mid b\land a\ne b.
-\]
-
-Ta có \(2\prec6\), nhưng \(2\) và \(3\) không so sánh được theo chia hết.
-
-Dù \(2<3\) trong thứ tự số học, điều đó không cho \(2\mid3\). Ký hiệu thứ tự phải được đọc theo quan hệ đang xét.
-
-Nếu đổi miền sang toàn \(\mathbb Z\), chia hết không còn phản đối xứng: \(2\mid-2\) và \(-2\mid2\), nhưng \(2\ne-2\). Miền số nguyên dương trong ví dụ là điều kiện quan trọng.
-
-## 11. Thứ tự theo từng tọa độ
-
-Trên \(\mathbb R^2\), định nghĩa:
-
-\[
-(x_1,x_2)\preceq(y_1,y_2)
-\iff
-x_1\le y_1\land x_2\le y_2.
-\]
-
-Đây là thứ tự không chặt theo từng tọa độ. Phần chặt là:
-
-\[
-(x_1,x_2)\prec(y_1,y_2)
-\]
-
-khi mọi tọa độ không lớn hơn và ít nhất một tọa độ nhỏ hơn:
-
-\[
-x_1\le y_1,
-\quad x_2\le y_2,
-\quad (x_1<y_1\lor x_2<y_2).
-\]
+- Không có số nguyên \(a\) nào thỏa \(a<a\).
+- Nếu \(a<b\) và \(b<c\), thì \(a<c\).
+- Nếu \(a<b\), không thể có \(b<a\).
 
 Ví dụ:
 
 \[
-(1,1)\prec(1,2).
+2<5,\qquad 5<9\Rightarrow 2<9.
 \]
 
-Không cần cả hai tọa độ đều nhỏ hơn. Điều kiện “mọi tọa độ đều nhỏ hơn” xác định một quan hệ khác, không phải phần chặt của thứ tự theo từng tọa độ đã định nghĩa.
+Quan hệ \(<\) không chứa cặp \((2,2)\), trong khi quan hệ \(\leq\) có cặp này.
 
-Hai điểm \((1,2)\), \((2,1)\) không so sánh được: mỗi điểm tốt hơn ở một tọa độ nhưng kém hơn ở tọa độ kia.
+### 2.2. Ví dụ trên tập hợp
 
-Cũng không được dùng “có ít nhất một tọa độ nhỏ hơn” làm toàn bộ định nghĩa. Hai điểm này sẽ cho quan hệ theo cả hai chiều, vi phạm bất đối xứng của thứ tự chặt.
+Trên tập lũy thừa \(\mathcal{P}(U)\):
 
-## 12. Thứ tự chặt khác với quan hệ phủ ngay
+- \(\subseteq\) là thứ tự không chặt.
+- \(\subsetneq\) là thứ tự chặt, nghĩa là tập thứ nhất là tập con thực sự của tập thứ hai.
 
-Trong thứ tự chặt trên số nguyên:
+Chẳng hạn:
 
 \[
-1<2,
-\qquad2<3,
-\qquad1<3.
+\{1\}\subsetneq\{1,2\}
 \]
 
-Cặp \((1,3)\) là một phần của thứ tự dù có phần tử \(2\) nằm giữa.
+nhưng:
 
-Quan hệ “\(y\) phủ ngay \(x\)” đòi:
+\[
+\{1,2\}\not\subsetneq\{1,2\}.
+\]
+
+Quan hệ bao hàm thực sự có tính bắc cầu: nếu \(A\subsetneq B\) và \(B\subsetneq C\), thì \(A\subsetneq C\).
+
+### 2.3. Bảng so sánh các tính chất
+
+| Tính chất | Thứ tự không chặt \(\preceq\) | Thứ tự chặt \(\prec\) |
+|---|---|---|
+| Phản xạ | Có | Không phản xạ |
+| Phản đối xứng | Có | Không áp dụng theo cùng dạng; có bất đối xứng |
+| Bắc cầu | Có | Có |
+| Bất đối xứng | Không nhất thiết | Có |
+| Cặp \((a,a)\) | Luôn có | Không bao giờ có |
+| Ví dụ trên số nguyên | \(\leq\) | \(<\) |
+
+Lưu ý: thứ tự chặt không phải là quan hệ phản đối xứng theo nghĩa “hai chiều thì bằng nhau”; nó mạnh hơn ở chỗ không thể có quan hệ theo cả hai chiều, kể cả khi hai phần tử khác nhau.
+
+## 3. Chuyển đổi giữa thứ tự chặt và không chặt
+
+Trên cùng một tập \(A\), hai dạng thứ tự có thể chuyển đổi bằng đường chéo:
+
+\[
+\Delta_A=\{(a,a)\mid a\in A\}.
+\]
+
+Đây là quan hệ đồng nhất, chứa đúng các cặp tự liên hệ.
+
+### 3.1. Từ thứ tự không chặt sang thứ tự chặt
+
+Cho \(\preceq\) là thứ tự bộ phận không chặt. Định nghĩa quan hệ:
+
+\[
+\boxed{
+a\prec b
+\iff
+a\preceq b\land a\ne b
+}
+\]
+
+Tương đương, loại bỏ các cặp đường chéo:
+
+\[
+\boxed{
+\prec\;=\;\preceq\;\setminus\Delta_A
+}
+\]
+
+Quan hệ thu được là thứ tự chặt.
+
+**Kiểm tra không phản xạ:** điều kiện \(a\ne a\) luôn sai, nên không có \(a\prec a\).
+
+**Kiểm tra bắc cầu:** giả sử \(a\prec b\) và \(b\prec c\). Khi đó:
+
+\[
+a\preceq b,\quad b\preceq c
+\]
+
+nên \(a\preceq c\). Nếu \(a=c\), ta có \(a\preceq b\) và \(b\preceq a\). Do tính phản đối xứng của \(\preceq\), suy ra \(a=b\), mâu thuẫn với \(a\ne b\). Vì vậy \(a\ne c\), tức \(a\prec c\).
+
+### 3.2. Từ thứ tự chặt sang thứ tự không chặt
+
+Cho \(\prec\) là thứ tự bộ phận chặt. Định nghĩa:
+
+\[
+\boxed{
+a\preceq b
+\iff
+(a\prec b)\lor(a=b)
+}
+\]
+
+Tương đương:
+
+\[
+\boxed{
+\preceq\;=\;\prec\;\cup\Delta_A
+}
+\]
+
+Quan hệ thu được là thứ tự không chặt.
+
+- **Phản xạ:** \(a=a\), nên \(a\preceq a\).
+- **Phản đối xứng:** nếu \(a\preceq b\) và \(b\preceq a\), trường hợp \(a\ne b\) sẽ buộc có \(a\prec b\) và \(b\prec a\), trái với tính bất đối xứng của thứ tự chặt. Do đó \(a=b\).
+- **Bắc cầu:** nếu \(a\preceq b\) và \(b\preceq c\), các trường hợp có phần tử bằng nhau cho kết quả trực tiếp; nếu cả hai quan hệ đều chặt, dùng tính bắc cầu của \(\prec\) để suy ra \(a\prec c\). Trong mọi trường hợp \(a\preceq c\).
+
+### 3.3. Hai phép chuyển đổi là nghịch đảo
+
+Bắt đầu từ thứ tự không chặt \(\preceq\), loại đường chéo để có \(\prec\), rồi thêm lại đường chéo:
+
+\[
+(\preceq\setminus\Delta_A)\cup\Delta_A=\preceq.
+\]
+
+Bắt đầu từ thứ tự chặt \(\prec\), thêm đường chéo rồi loại đường chéo:
+
+\[
+(\prec\cup\Delta_A)\setminus\Delta_A=\prec.
+\]
+
+Do đó, hai cách biểu diễn chứa cùng thông tin về thứ tự; khác biệt nằm ở việc có biểu diễn tường minh quan hệ của mỗi phần tử với chính nó hay không.
+
+## 4. Thứ tự chặt toàn phần và thứ tự không chặt toàn phần
+
+Nếu thứ tự không chặt \(\preceq\) là toàn phần, với mọi \(a,b\in A\), ít nhất một trong hai điều kiện \(a\preceq b\) hoặc \(b\preceq a\) đúng.
+
+Thứ tự chặt tương ứng \(\prec\) là **thứ tự chặt toàn phần** nếu với mọi hai phần tử khác nhau \(a,b\):
+
+\[
+a\ne b\Rightarrow(a\prec b\lor b\prec a).
+\]
+
+Với hai phần tử bất kỳ, đúng một trong ba khả năng xảy ra:
+
+\[
+\boxed{
+a\prec b,\quad a=b,\quad b\prec a
+}
+\]
+
+Tính chất này thường được gọi là tính tam phân (*trichotomy*).
+
+Trên số nguyên, \(<\) là thứ tự chặt toàn phần, còn \(\leq\) là thứ tự không chặt toàn phần.
+
+### 4.1. Ví dụ thứ tự bộ phận chặt không toàn phần
+
+Trên \(\mathcal{P}(\{1,2\})\), quan hệ \(\subsetneq\) là thứ tự chặt nhưng không toàn phần:
+
+\[
+\{1\}\not\subsetneq\{2\},
+\qquad
+\{2\}\not\subsetneq\{1\}.
+\]
+
+Hai tập đơn không so sánh được. Quan hệ \(\subsetneq\) vẫn bắc cầu và không phản xạ, nên vẫn là thứ tự bộ phận chặt.
+
+### 4.2. Tại sao cần phân biệt hai loại?
+
+Nếu dữ liệu có thứ tự toàn phần, ta có thể đặt mọi phần tử thành một dãy duy nhất từ nhỏ đến lớn, với quy tắc phá hòa phù hợp. Nếu dữ liệu chỉ có thứ tự bộ phận, có thể tồn tại nhiều phần tử không so sánh được và không có một thứ tự duy nhất được quy định bởi quan hệ ban đầu.
+
+Ví dụ, hai công việc độc lập có thể không có quan hệ phụ thuộc trước-sau. Ta vẫn có thể chọn một thứ tự thực thi cụ thể, nhưng lựa chọn đó là một cách sắp xếp tuyến tính phù hợp với quan hệ bộ phận, chứ không phải quan hệ ban đầu đã bắt buộc thứ tự giữa hai công việc.
+
+## 5. Ví dụ xây dựng hai dạng thứ tự
+
+Cho tập:
+
+\[
+A=\{1,2,3\}.
+\]
+
+Xét quan hệ không chặt:
+
+\[
+R_{\leq}=
+\{
+(1,1),(2,2),(3,3),
+(1,2),(1,3),(2,3)
+\}.
+\]
+
+Quan hệ này tương ứng với \(\leq\) trên tập \(A\). Nó phản xạ, phản đối xứng và bắc cầu.
+
+Loại các cặp đường chéo:
+
+\[
+\Delta_A=\{(1,1),(2,2),(3,3)\}.
+\]
+
+Ta thu được quan hệ chặt:
+
+\[
+R_{<}=
+\{
+(1,2),(1,3),(2,3)
+\}.
+\]
+
+Ngược lại, nếu bắt đầu từ \(R_<\) và thêm \(\Delta_A\), ta khôi phục đúng \(R_{\leq}\).
+
+### 5.1. Ví dụ thứ tự bộ phận trên tập con
+
+Cho:
+
+\[
+U=\{a,b\}.
+\]
+
+Các phần tử của \(\mathcal{P}(U)\) là:
+
+\[
+\varnothing,\{a\},\{b\},\{a,b\}.
+\]
+
+Quan hệ không chặt \(\subseteq\) gồm:
+
+- Các cặp tự liên hệ \((X,X)\) cho cả bốn tập.
+- Các cặp \((\varnothing,\{a\})\), \((\varnothing,\{b\})\), \((\varnothing,\{a,b\})\).
+- Các cặp \((\{a\},\{a,b\})\), \((\{b\},\{a,b\})\).
+
+Loại bốn cặp tự liên hệ, ta được quan hệ chặt \(\subsetneq\). Hai tập \(\{a\}\) và \(\{b\}\) vẫn không so sánh được.
+
+Ví dụ này cho thấy việc chuyển từ không chặt sang chặt chỉ loại bỏ quan hệ bằng nhau; nó không biến một thứ tự bộ phận thành thứ tự toàn phần.
+
+## 6. Sơ đồ Hasse và quan hệ phủ
+
+Sơ đồ Hasse là cách biểu diễn trực quan một tập có thứ tự bộ phận hữu hạn. Thay vì vẽ mọi cặp trong quan hệ không chặt hoặc mọi cặp trong quan hệ chặt, ta chỉ vẽ những quan hệ **phủ**.
+
+Với thứ tự không chặt \(\preceq\), phần tử \(y\) **phủ** \(x\) nếu:
 
 \[
 x\prec y
 \]
 
-và không có \(z\) sao cho:
+và không tồn tại \(z\) sao cho:
 
 \[
 x\prec z\prec y.
 \]
 
-Quan hệ phủ ngay thường không bắc cầu. Khi một sơ đồ thứ tự chỉ vẽ các cạnh phủ, những liên hệ bắc cầu không được vẽ trực tiếp nhưng vẫn thuộc thứ tự.
+Khi vẽ sơ đồ Hasse:
 
-Đừng đồng nhất “chặt” với “ngay lập tức” hoặc “liền kề”. Chặt chỉ loại trường hợp bằng nhau.
+- Đặt phần tử nhỏ hơn ở dưới và phần tử lớn hơn ở trên.
+- Nối hai phần tử nếu phần tử trên phủ phần tử dưới.
+- Bỏ các vòng lặp phản xạ.
+- Bỏ các cạnh suy ra được từ tính bắc cầu.
 
-## 13. Ứng dụng vào quan hệ phụ thuộc tác vụ
+### 6.1. Ví dụ quan hệ chia hết
 
-Giả sử có một đồ thị hữu hạn không chứa chu trình có hướng. Đặt:
-
-\[
-a\prec b
-\iff
-\text{có đường đi có hướng độ dài dương từ }a\text{ đến }b.
-\]
-
-Quan hệ này:
-
-- Phi phản xạ vì một đường dương từ \(a\) về chính nó sẽ tạo chu trình.
-- Bắc cầu vì ghép đường từ \(a\) đến \(b\) và từ \(b\) đến \(c\) tạo đường từ \(a\) đến \(c\).
-
-Vậy khả năng đi đến trong đồ thị đó tạo một thứ tự chặt.
-
-Thêm quan hệ bằng nhau:
+Xét tập:
 
 \[
-a\preceq b\iff a=b\lor a\prec b
+A=\{1,2,3,4,6,12\}
 \]
 
-cho thứ tự không chặt tương ứng.
-
-Hai tác vụ không có đường phụ thuộc theo cả hai chiều có thể không so sánh được. Một lịch thực thi cụ thể có thể đặt chúng theo một thứ tự, nhưng đó là lựa chọn bổ sung, không phải quan hệ phụ thuộc đã buộc sẵn.
-
-Tập các cạnh trực tiếp chưa chắc bắc cầu, nên không được coi ngay nó là toàn bộ thứ tự chặt. Cần phân biệt cạnh khai báo với quan hệ đường đi mà nó sinh ra.
-
-## 14. Khi so sánh khóa không đồng nghĩa so sánh đối tượng
-
-Giả sử mỗi đối tượng \(x\) có điểm \(score(x)\). Quan hệ:
+với thứ tự không chặt là quan hệ chia hết:
 
 \[
-xRy\iff score(x)\le score(y)
+a\preceq b\iff a\mid b.
 \]
 
-có thể phản xạ và bắc cầu, nhưng chưa chắc phản đối xứng trên tập đối tượng.
+Ví dụ \(1\mid2\), \(2\mid4\), \(3\mid12\), \(4\mid12\). Quan hệ này phản xạ, phản đối xứng và bắc cầu trên các số nguyên dương, nhưng không toàn phần: 2 và 3 không chia hết cho nhau.
 
-Nếu An và Bình là hai đối tượng khác nhau cùng có điểm \(5\), thì \(An\,R\,Bình\) và \(Bình\,R\,An\), nhưng An không bằng Bình.
-
-Vì vậy, một biểu thức dùng dấu \(\le\) giữa các khóa không tự tạo thứ tự bộ phận không chặt trên các đối tượng gốc. Cần xử lý các trường hợp trùng khóa theo mô hình phù hợp.
-
-Quan hệ điểm nhỏ hơn nghiêm ngặt:
+Các cặp phủ là:
 
 \[
-x\prec y\iff score(x)<score(y)
+\begin{aligned}
+&1\prec 2,\quad 1\prec3,\\
+&2\prec4,\quad 2\prec6,\\
+&3\prec6,\\
+&4\prec12,\quad 6\prec12.
+\end{aligned}
 \]
 
-là phi phản xạ và bắc cầu, nên tạo một thứ tự chặt. Khi thêm **đẳng thức đối tượng**, quan hệ không chặt tương ứng là:
+Có thể biểu diễn sơ đồ Hasse bằng các tầng:
+
+~~~mermaid
+graph BT
+  1 --> 2
+  1 --> 3
+  2 --> 4
+  2 --> 6
+  3 --> 6
+  4 --> 12
+  6 --> 12
+~~~
+
+Sơ đồ chỉ vẽ quan hệ phủ. Chẳng hạn, \(1\mid4\) vẫn đúng, nhưng không cần cạnh trực tiếp từ 1 đến 4 vì đã có đường đi \(1\to2\to4\).
+
+### 6.2. Quan hệ phủ liên hệ với thứ tự chặt
+
+Mỗi cạnh trong sơ đồ Hasse biểu diễn một cặp thuộc thứ tự chặt, nhưng không phải mọi cặp của thứ tự chặt đều được vẽ thành cạnh. Những cặp còn lại được suy ra bằng tính bắc cầu.
+
+Do đó, sơ đồ Hasse là cách biểu diễn gọn của thứ tự bộ phận; nó không thay đổi quan hệ thứ tự được mô tả.
+
+## 7. Thứ tự từ điển trên bộ dữ liệu
+
+Thứ tự từ điển (*lexicographic order*) mở rộng cách sắp xếp từ điển sang các bộ có nhiều thành phần. Ta so sánh thành phần đầu tiên khác nhau.
+
+Giả sử các thành phần được lấy từ một tập có thứ tự toàn phần. Với hai bộ khác nhau:
 
 \[
-x\preceq y\iff x=y\lor score(x)<score(y).
+x=(x_1,\ldots,x_n),\qquad
+y=(y_1,\ldots,y_n),
 \]
 
-Nó không phải công thức \(score(x)\le score(y)\) ở trên: hai đối tượng khác nhau cùng điểm trở thành không so sánh được trong thứ tự này.
+gọi \(k\) là chỉ số nhỏ nhất sao cho \(x_k\ne y_k\). Ta định nghĩa:
 
-Ví dụ nhấn mạnh rằng phải phân biệt bằng nhau của khóa và bằng nhau của đối tượng.
+\[
+x\prec_{\mathrm{lex}}y
+\iff x_k\prec y_k.
+\]
 
-## 15. Kiểm tra một quan hệ hữu hạn
+Nếu hai bộ bằng nhau ở mọi vị trí, chúng bằng nhau. Thêm trường hợp bằng nhau sẽ tạo thứ tự từ điển không chặt.
 
-Với \(R\subseteq P\times P\) hữu hạn:
+### 7.1. Ví dụ
 
-### Để kiểm tra thứ tự không chặt
+Xét các bộ:
 
-1. Mọi \((x,x)\) có thuộc \(R\) không?
-2. Có cặp \(x\ne y\) mà cả \((x,y),(y,x)\) đều thuộc \(R\) không?
-3. Với mọi đường hai bước \((x,y),(y,z)\), cặp \((x,z)\) có thuộc \(R\) không?
+\[
+(2,4),\quad(2,7),\quad(3,1).
+\]
 
-### Để kiểm tra thứ tự chặt
+Ta có:
 
-1. Không cặp \((x,x)\) nào thuộc \(R\).
-2. Mọi đường hai bước có cặp đầu–cuối trong \(R\).
+\[
+(2,4)\prec_{\mathrm{lex}}(2,7)
+\]
 
-Bất đối xứng suy ra từ hai điều kiện chặt, nên không cần một tiên đề độc lập nữa, dù kiểm tra nó có thể giúp tìm lỗi sớm.
+vì thành phần đầu bằng nhau, còn \(4<7\) ở thành phần thứ hai.
 
-Nếu còn muốn tính toàn phần, kiểm tra mọi cặp khác nhau có đúng một hướng so sánh. Với thứ tự không chặt, có thể kiểm tra ít nhất một hướng cho mọi cặp và dùng phản đối xứng để kiểm soát hai chiều.
+Đồng thời:
 
-## 16. Trường hợp rỗng và một phần tử
+\[
+(2,7)\prec_{\mathrm{lex}}(3,1)
+\]
 
-Trên \(P=\varnothing\), quan hệ rỗng thỏa cả các tiên đề thứ tự chặt lẫn không chặt, vì không có phần tử hoặc bộ ba nào vi phạm. Các phép thêm hoặc bỏ đường chéo không đổi gì, do \(\Delta_P=\varnothing\).
+vì \(2<3\) ở thành phần đầu tiên khác nhau. Giá trị thành phần thứ hai không cần xét nữa.
 
-Trên \(P=\{a\}\):
+Thứ tự từ điển trên các bộ có độ dài cố định từ một tập có thứ tự toàn phần là thứ tự toàn phần. Nó thường được dùng để sắp xếp khóa ghép, cặp tọa độ, phiên bản và bản ghi có nhiều trường.
 
-- Thứ tự không chặt là \(\{(a,a)\}\).
-- Thứ tự chặt tương ứng là \(\varnothing\).
+### 7.2. So sánh khóa ghép trong chương trình
 
-Khi \(P\ne\varnothing\), cùng một quan hệ không thể vừa phản xạ vừa phi phản xạ. Vì vậy, hai dạng thứ tự tương ứng là hai tập cặp khác nhau dù mô tả cùng thông tin thứ tự ngoài trường hợp bằng nhau.
+Ví dụ, bản ghi người dùng có khóa \((\text{họ},\text{tên},\text{mã})\). Có thể sắp xếp theo họ trước, nếu trùng họ thì theo tên, nếu tiếp tục trùng thì theo mã.
 
-## 17. Bài tập có lời giải
+Thứ tự từ điển làm quy tắc này rõ ràng và nhất quán. Nếu khóa cuối cùng cũng trùng, hai bản ghi có thể xem là bằng nhau theo khóa; thuật toán sắp xếp ổn định có thể giữ thứ tự ban đầu của chúng.
 
-### Bài 1: Bỏ đường chéo
+## 8. Thứ tự chặt trong quan hệ phụ thuộc và đồ thị
 
-Trên \(P=\{a,b\}\), cho thứ tự không chặt \(R=\{(a,a),(b,b),(a,b)\}\). Phần chặt là gì?
+Trong mô hình phụ thuộc, ký hiệu \(a\prec b\) thường có nghĩa công việc \(a\) phải xảy ra trước công việc \(b\).
 
-**Lời giải:** \(R\setminus\Delta_P=\{(a,b)\}\).
+Một quan hệ phụ thuộc hợp lệ cần không có chu trình. Nếu có:
 
-### Bài 2: Thêm bằng nhau
+\[
+a\prec b,\quad b\prec c,\quad c\prec a,
+\]
 
-Cho thứ tự chặt \(S=\{(1,2),(1,3),(2,3)\}\) trên \(\{1,2,3\}\). Quan hệ không chặt tương ứng có thêm các cặp nào?
+tính bắc cầu sẽ dẫn đến \(a\prec a\), mâu thuẫn với tính không phản xạ. Vì vậy, thứ tự chặt bắc cầu không thể chứa chu trình.
 
-**Lời giải:** thêm \((1,1),(2,2),(3,3)\). Các cặp chặt cũ được giữ nguyên.
+Đồ thị có hướng biểu diễn các phụ thuộc trực tiếp thường là đồ thị có hướng không chu trình (DAG). Bao đóng bắc cầu của quan hệ cạnh cho biết các phụ thuộc gián tiếp.
 
-### Bài 3: Phi phản xạ đã đủ chưa?
+### 8.1. Ví dụ lập lịch
 
-Quan hệ \(R=\{(a,b),(b,c)\}\) trên \(\{a,b,c\}\), với ba phần tử phân biệt, có là thứ tự chặt không?
+Giả sử có ba công việc:
 
-**Lời giải:** không. Nó phi phản xạ nhưng thiếu bắc cầu, vì chưa có \((a,c)\).
+- \(A\): chuẩn bị dữ liệu.
+- \(B\): huấn luyện mô hình.
+- \(C\): đánh giá mô hình.
 
-### Bài 4: Không so sánh được
+Các phụ thuộc:
 
-Với thứ tự bao hàm trên \(\mathcal P(\{a,b\})\), từ \(\neg(\{a\}\subsetneq\{b\})\), có suy ra \(\{b\}\subseteq\{a\}\) không?
+\[
+A\prec B,\qquad B\prec C.
+\]
 
-**Lời giải:** không. Hai tập không so sánh được theo cả hai chiều. Phủ định so sánh chặt không tự đảo chiều trong thứ tự bộ phận.
+Theo tính bắc cầu:
 
-### Bài 5: Theo từng tọa độ
+\[
+A\prec C.
+\]
 
-Với thứ tự theo từng tọa độ trên \(\mathbb R^2\), \((2,3)\) có nhỏ hơn chặt \((2,5)\) không?
+Nếu quan hệ ban đầu chỉ ghi các phụ thuộc trực tiếp, cặp \(A\prec C\) là quan hệ gián tiếp suy ra được. Thứ tự chặt mô tả ràng buộc trước-sau; nó không bắt buộc hai công việc độc lập phải có thứ tự với nhau.
 
-**Lời giải:** có. Mọi tọa độ không lớn hơn và hai điểm khác nhau, dù tọa độ thứ nhất bằng nhau.
+### 8.2. Sắp xếp topo
 
-### Bài 6: Thứ tự hay liền kề?
+Một **thứ tự topo** của DAG là một thứ tự toàn phần trên các đỉnh sao cho mọi cạnh \(u\to v\) đều được tôn trọng: \(u\) xuất hiện trước \(v\).
 
-Quan hệ \(nRm\iff m=n+1\) trên \(\mathbb N\) có bắc cầu không?
+Có thể tồn tại nhiều thứ tự topo cho cùng một DAG. Ví dụ, nếu \(A\prec C\) và \(B\prec C\), nhưng không có quan hệ giữa \(A\) và \(B\), cả hai dãy:
 
-**Lời giải:** không. \(0R1\), \(1R2\), nhưng không có \(0R2\). Quan hệ kế tiếp không phải thứ tự chặt \(<\).
+\[
+A,B,C
+\qquad\text{và}\qquad
+B,A,C
+\]
 
-### Bài 7: Miền của chia hết
+đều hợp lệ.
 
-Tại sao chia hết trên \(\mathbb Z\) không là thứ tự không chặt, dù nó phản xạ và bắc cầu?
+Thứ tự topo là một cách mở rộng tuyến tính (*linear extension*) của thứ tự bộ phận. Nó thêm lựa chọn giữa các phần tử không so sánh được nhưng vẫn giữ mọi ràng buộc ban đầu.
 
-**Lời giải:** không phản đối xứng. Hai số \(2,-2\) chia hết lẫn nhau nhưng khác nhau. Trên số nguyên dương, vấn đề dấu này không còn và quan hệ chia hết là thứ tự bộ phận.
+Nếu đồ thị có chu trình, không tồn tại thứ tự topo. Điều này phản ánh mâu thuẫn trong các ràng buộc trước-sau.
 
-### Bài 8: Một quan hệ thiếu vòng
+## 9. Ứng dụng trong khoa học máy tính
 
-Trên \(P=\{a,b\}\), quan hệ \(R=\{(a,a)\}\) có phi phản xạ không?
+### 9.1. Sắp xếp và bộ so sánh
 
-**Lời giải:** không, vì có \((a,a)\). Nó cũng không phản xạ trên toàn \(P\), vì thiếu \((b,b)\). “Không phản xạ” không đồng nghĩa “phi phản xạ”.
+Khi sắp xếp dữ liệu, bộ so sánh thường trả lời một trong ba tình huống: phần tử thứ nhất đứng trước, phần tử thứ hai đứng trước hoặc hai khóa bằng nhau.
 
-## 18. Điều cần giữ khi chuyển hai dạng thứ tự
+Một thứ tự chặt toàn phần cung cấp quy tắc so sánh rõ ràng:
 
-Thứ tự không chặt có phản xạ, phản đối xứng và bắc cầu. Thứ tự chặt có phi phản xạ và bắc cầu, từ đó suy ra bất đối xứng. Hai dạng chuyển đổi qua việc bỏ hoặc thêm đường chéo bằng nhau.
+- Nếu \(a\prec b\), đặt \(a\) trước \(b\).
+- Nếu \(b\prec a\), đặt \(b\) trước \(a\).
+- Nếu không có quan hệ theo cả hai chiều trong thứ tự toàn phần, hai khóa bằng nhau.
 
-Hãy tách trường hợp bằng nhau khỏi trường hợp không so sánh được. Các quy tắc phủ định rồi đảo chiều chỉ được dùng khi có tính toàn phần thích hợp. Trong mô hình dữ liệu và phụ thuộc, định nghĩa quan hệ quyết định ý nghĩa của dấu thứ tự, không phải hình dạng ký hiệu hay trực giác từ số thực.
+Trong thực tế, bộ so sánh phải nhất quán và có tính bắc cầu. Nếu kết quả so sánh mâu thuẫn theo chu trình, thuật toán sắp xếp có thể cho kết quả khó dự đoán hoặc không đáp ứng hợp đồng của thư viện.
+
+### 9.2. Xử lý giá trị bằng nhau
+
+Thứ tự không chặt cho phép \(a\preceq b\) ngay cả khi \(a=b\). Điều này hữu ích khi mô tả các cận và điều kiện bao gồm trường hợp bằng nhau.
+
+Ví dụ, tìm kiếm nhị phân tìm vị trí đầu tiên có khóa \(\geq t\) sử dụng điều kiện không chặt. Tìm phần tử đầu tiên có khóa \(>t\) sử dụng điều kiện chặt. Hai truy vấn khác nhau ở việc có bao gồm các phần tử bằng \(t\) hay không.
+
+### 9.3. Lập lịch và quản lý phụ thuộc
+
+Quan hệ trước-sau là thứ tự chặt bộ phận. Tính không phản xạ loại bỏ yêu cầu một công việc phải hoàn tất trước chính nó; tính bắc cầu cho phép suy ra phụ thuộc gián tiếp; tính không chu trình bảo đảm có thể lập một thứ tự thực hiện phù hợp.
+
+### 9.4. Phiên bản và khóa ghép
+
+Phiên bản phần mềm có thể được so sánh theo thứ tự từ điển nếu quy tắc so sánh từng thành phần được xác định. Khóa ghép trong cơ sở dữ liệu cũng có thể dùng cùng nguyên tắc.
+
+Cần xác định rõ quy tắc so sánh từng trường, đặc biệt với chuỗi, số, chữ hoa/chữ thường và giá trị rỗng. Thứ tự từ điển chỉ có ý nghĩa khi thứ tự của từng thành phần đã được xác định.
+
+### 9.5. Chứng minh thuật toán trên thứ tự
+
+Nhiều thuật toán dựa vào một đại lượng giảm nghiêm ngặt để chứng minh quá trình không lặp vô hạn. Nếu mỗi bước làm giảm một phần tử theo một thứ tự tốt (*well-founded order*), thuật toán không thể tạo ra chuỗi giảm vô hạn.
+
+Trên tập số nguyên không âm với thứ tự \(<\), không tồn tại dãy giảm nghiêm ngặt vô hạn:
+
+\[
+n_0>n_1>n_2>\cdots\geq0.
+\]
+
+Vì vậy, một vòng lặp luôn giảm một biến nguyên không âm phải dừng sau hữu hạn bước. Đây là nền tảng cho lập luận kết thúc của nhiều thuật toán.
+
+## 10. Cách kiểm tra một quan hệ có phải thứ tự chặt hay không chặt
+
+Khi được cho một quan hệ \(R\subseteq A\times A\), hãy kiểm tra theo trình tự:
+
+1. **Kiểm tra phản xạ:** mọi \((a,a)\) có thuộc \(R\) không?
+2. **Kiểm tra không phản xạ:** có cặp \((a,a)\) nào thuộc \(R\) không?
+3. **Kiểm tra phản đối xứng:** nếu \((a,b)\) và \((b,a)\) cùng thuộc \(R\), có bắt buộc \(a=b\) không?
+4. **Kiểm tra bất đối xứng:** nếu \((a,b)\in R\), có chắc \((b,a)\notin R\) không?
+5. **Kiểm tra bắc cầu:** từ \((a,b)\) và \((b,c)\), có luôn suy ra \((a,c)\) không?
+6. **Kiểm tra toàn phần:** với mọi cặp khác nhau, có ít nhất một chiều so sánh không?
+
+Một quan hệ phản xạ, phản đối xứng và bắc cầu là thứ tự bộ phận không chặt. Một quan hệ không phản xạ và bắc cầu là thứ tự bộ phận chặt. Nếu cần thứ tự toàn phần, phải kiểm tra thêm tính so sánh được giữa mọi cặp phần tử khác nhau.
+
+### 10.1. Ví dụ kiểm tra bằng tập cặp
+
+Cho \(A=\{a,b,c\}\) và:
+
+\[
+R=\{(a,a),(b,b),(c,c),(a,b),(b,c),(a,c)\}.
+\]
+
+Quan hệ có đủ ba cặp tự liên hệ, không có cặp hai chiều giữa hai phần tử khác nhau và có tính bắc cầu. Vì vậy, đây là thứ tự không chặt. Nó còn là thứ tự toàn phần vì mọi cặp khác nhau đều so sánh được.
+
+Loại các cặp tự liên hệ, ta được:
+
+\[
+S=\{(a,b),(b,c),(a,c)\}.
+\]
+
+Quan hệ \(S\) không phản xạ, bắc cầu và bất đối xứng, nên là thứ tự chặt toàn phần tương ứng.
+
+### 10.2. Ví dụ một quan hệ không phải thứ tự
+
+Trên \(A=\{a,b\}\), xét:
+
+\[
+R=\{(a,b),(b,a)\}.
+\]
+
+Quan hệ này không phản xạ vì thiếu \((a,a)\), \((b,b)\). Nó cũng không bất đối xứng vì có cả hai chiều \(aRb\) và \(bRa\). Quan hệ không bắc cầu: từ \(aRb\) và \(bRa\), tính bắc cầu đòi hỏi \(aRa\), nhưng cặp này không tồn tại. Do đó \(R\) không phải thứ tự chặt.
+
+## 11. Những nhầm lẫn thường gặp
+
+**Nhầm thứ tự chặt với thứ tự toàn phần.** Chặt nói về việc không có cặp tự liên hệ; toàn phần nói về việc mọi cặp phần tử khác nhau so sánh được.
+
+**Cho rằng thứ tự chặt không có tính bắc cầu.** Thứ tự chặt vẫn phải bắc cầu. Nếu \(a\prec b\) và \(b\prec c\), bắt buộc có \(a\prec c\).
+
+**Cho rằng thứ tự không chặt phải có tính đối xứng.** Phản đối xứng không có nghĩa là đối xứng. Nếu \(a\preceq b\) và \(b\preceq a\), ta kết luận \(a=b\), chứ không yêu cầu mọi quan hệ đều có cặp đảo.
+
+**Nhầm bất đối xứng với phản đối xứng.** Bất đối xứng cấm cả hai chiều cùng xảy ra; phản đối xứng cho phép cả hai chiều khi hai phần tử bằng nhau.
+
+**Quên thêm hoặc loại đường chéo khi chuyển đổi.** Từ thứ tự không chặt sang chặt phải loại mọi \((a,a)\); chiều ngược lại phải thêm toàn bộ các cặp này.
+
+**Cho rằng thứ tự bộ phận luôn sắp xếp được thành một dãy duy nhất.** Một thứ tự topo có thể tồn tại nhưng không duy nhất; các phần tử không so sánh được có thể đổi chỗ.
+
+**Nhầm cạnh của sơ đồ Hasse với mọi cặp của quan hệ.** Sơ đồ Hasse chỉ vẽ quan hệ phủ; các quan hệ khác được suy ra nhờ tính bắc cầu.
+
+**Dùng phép so sánh không nhất quán trong thuật toán sắp xếp.** Bộ so sánh phải tuân theo quy tắc thứ tự đã chọn, đặc biệt là tính bắc cầu và tính bất đối xứng của quan hệ chặt.
+
+## 12. Bài tập tự kiểm tra
+
+**Bài 1 — Phân loại trên số nguyên.** Trên \(\mathbb{Z}\), hãy cho biết \(<\) và \(\leq\) là thứ tự chặt hay không chặt. Nêu các tính chất tương ứng.
+
+**Bài 2 — Chuyển đổi quan hệ.** Cho \(A=\{1,2,3\}\) và:
+
+\[
+R_{\preceq}=
+\{(1,1),(2,2),(3,3),(1,2),(1,3),(2,3)\}.
+\]
+
+Tìm thứ tự chặt tương ứng.
+
+**Bài 3 — Chiều ngược.** Cho:
+
+\[
+R_{\prec}=\{(a,b),(b,c),(a,c)\}
+\]
+
+trên \(A=\{a,b,c\}\). Hãy xây dựng thứ tự không chặt tương ứng.
+
+**Bài 4 — Tập con.** Trên \(\mathcal{P}(\{1,2\})\), giải thích vì sao \(\subseteq\) là thứ tự không chặt và \(\subsetneq\) là thứ tự chặt. Hai tập \(\{1\}\) và \(\{2\}\) có so sánh được không?
+
+**Bài 5 — Kiểm tra quan hệ.** Trên \(A=\{a,b,c\}\), xét:
+
+\[
+R=\{(a,b),(b,c),(a,c)\}.
+\]
+
+Chứng minh \(R\) là thứ tự chặt. Quan hệ có toàn phần không?
+
+**Bài 6 — Phản đối xứng và bất đối xứng.** Giải thích sự khác nhau giữa hai tính chất bằng quan hệ \(\leq\) và \(<\) trên số nguyên.
+
+**Bài 7 — Quan hệ phủ.** Với tập \(\{1,2,3,6\}\) theo quan hệ chia hết, liệt kê các cặp phủ và mô tả sơ đồ Hasse.
+
+**Bài 8 — Thứ tự từ điển.** So sánh các bộ \((2,5,1)\), \((2,5,3)\) và \((3,0,0)\) theo thứ tự từ điển.
+
+**Bài 9 — Phụ thuộc công việc.** Cho các quan hệ \(A\prec C\), \(B\prec C\). Hai công việc \(A\) và \(B\) có bắt buộc phải có thứ tự với nhau không? Liệt kê hai thứ tự topo hợp lệ.
+
+**Bài 10 — Chứng minh kết thúc.** Một vòng lặp tiếp tục khi \(n>0\), trong đó \(n\) là số nguyên không âm, và mỗi vòng cập nhật \(n:=n-1\). Giải thích vì sao vòng lặp phải dừng.
+
+**Đáp án gợi ý:**
+
+1. \(<\) là thứ tự chặt toàn phần: không phản xạ, bắc cầu và bất đối xứng. \(\leq\) là thứ tự không chặt toàn phần: phản xạ, phản đối xứng và bắc cầu.
+2. Loại các cặp \((1,1),(2,2),(3,3)\), thu được \(\{(1,2),(1,3),(2,3)\}\).
+3. Thêm \((a,a),(b,b),(c,c)\), thu được \(R_{\preceq}=R_{\prec}\cup\Delta_A\).
+4. Bao hàm \(\subseteq\) phản xạ, phản đối xứng và bắc cầu; bao hàm thực sự không phản xạ và bắc cầu. Hai tập đơn không so sánh được.
+5. Không có cặp tự liên hệ; quan hệ bắc cầu vì từ \((a,b)\), \((b,c)\) đã có \((a,c)\); quan hệ bất đối xứng. Mọi cặp khác nhau đều có một chiều so sánh, nên đây là thứ tự chặt toàn phần.
+6. Với \(\leq\), hai chiều chỉ có thể cùng đúng khi hai số bằng nhau, nên phản đối xứng; với \(<\), hai chiều không thể cùng đúng, nên bất đối xứng.
+7. Các cặp phủ là \((1,2),(1,3),(2,6),(3,6)\). Sơ đồ có 1 ở dưới, 2 và 3 ở giữa, 6 ở trên.
+8. \((2,5,1)\prec_{\mathrm{lex}}(2,5,3)\prec_{\mathrm{lex}}(3,0,0)\).
+9. Không. Không có quan hệ phụ thuộc giữa \(A\) và \(B\); cả \(A,B,C\) và \(B,A,C\) đều là thứ tự topo hợp lệ.
+10. Giá trị \(n\) là số nguyên không âm và giảm nghiêm ngặt sau mỗi vòng. Không tồn tại dãy giảm nghiêm ngặt vô hạn trong \(\mathbb{N}\), nên vòng lặp phải dừng.
+
+## 13. Kết luận học tập
+
+Thứ tự không chặt là quan hệ phản xạ, phản đối xứng và bắc cầu. Thứ tự chặt là quan hệ không phản xạ và bắc cầu; từ hai tính chất này suy ra bất đối xứng. Hai dạng liên hệ trực tiếp qua đường chéo:
+
+\[
+a\prec b\iff a\preceq b\land a\ne b,
+\]
+
+\[
+a\preceq b\iff a\prec b\lor a=b.
+\]
+
+Tính toàn phần là điều kiện bổ sung về khả năng so sánh mọi cặp phần tử khác nhau, không phải điều kiện phân biệt chặt và không chặt. Sơ đồ Hasse biểu diễn các quan hệ phủ của thứ tự bộ phận; thứ tự topo mở rộng một thứ tự bộ phận thành một thứ tự toàn phần phù hợp.
+
+Trong khoa học máy tính, thứ tự chặt mô tả quan hệ trước-sau, phụ thuộc và thứ tự ưu tiên; thứ tự không chặt diễn đạt các điều kiện có bao gồm trường hợp bằng nhau. Khi xây dựng mô hình hoặc thuật toán, hãy xác định rõ tính phản xạ, phản đối xứng, bất đối xứng, bắc cầu và tính toàn phần cần thiết cho bài toán.

@@ -1,507 +1,546 @@
 # Nhiễm bẩn heap và cảnh báo unchecked
 
-## 1. Heap pollution là sai lệch hợp đồng kiểu, không phải rò rỉ bộ nhớ
+> **Chương:** Xóa kiểu (Type erasure)  
+> **Phạm vi:** Generics của Java được giới thiệu từ Java 5 và tiếp tục được dùng trong collections, API thư viện và mã ứng dụng hiện đại. Bài học giải thích vì sao trình biên dịch phát cảnh báo `unchecked`, khi nào dữ liệu có thể bị **heap pollution** (nhiễm bẩn heap), cách lỗi xuất hiện khi chạy và những phương pháp phòng tránh hiện còn phù hợp.  
+> **Môi trường thực hành:** JDK đang được nhà cung cấp duy trì, ví dụ JDK 21 hoặc JDK 25. Không cần dùng JDK 5 hay một API đã lỗi thời.
 
-**Nhiễm bẩn heap (heap pollution)** là tình trạng một biến có kiểu tham số hóa tham chiếu tới dữ liệu không phù hợp với hợp đồng generic mà kiểu của biến thể hiện.
+## 1. Mục tiêu học tập
 
-Ví dụ, mã đang giữ một `List<String>` nhưng thông qua một đường ghi không được kiểm tra đầy đủ, danh sách lại chứa `Integer`. Mã đọc tin rằng phần tử là chuỗi, trong khi đối tượng thực tế là số nguyên.
+Sau khi học xong, bạn có thể:
 
-Khái niệm này khác với:
+1. Giải thích **type erasure** khiến JVM không kiểm tra được đầy đủ `List<String>` so với `List<Integer>` tại runtime.
+2. Phân biệt **cảnh báo `unchecked`**, **heap pollution** và **`ClassCastException`**: ba khái niệm liên quan nhưng không đồng nghĩa.
+3. Nhận biết nguy cơ từ **raw type**, ép kiểu generic không kiểm chứng, mảng generic và **generic varargs**.
+4. Dùng `List<?>`, tham số kiểu có tên, wildcard, kiểm tra phần tử bằng `Class<T>` và collection kiểm tra kiểu để xây dựng ranh giới an toàn.
+5. Áp dụng `@SafeVarargs` và `@SuppressWarnings("unchecked")` đúng phạm vi, có lý do kỹ thuật.
+6. Biên dịch với `-Xlint:unchecked`, `-Xlint:rawtypes`, `-Xlint:varargs` và biết khi nào cần sửa cảnh báo.
 
-- Rò rỉ bộ nhớ: dữ liệu không còn cần thiết nhưng vẫn bị giữ tham chiếu.
-- Tràn bộ nhớ: chương trình không cấp phát được bộ nhớ cần thiết.
-- Hỏng vùng nhớ theo nghĩa ghi tùy tiện vào địa chỉ vật lý.
+## 2. Heap pollution thực sự là gì?
 
-Vấn đề ở đây là **lời hứa về kiểu bị phá vỡ**. Nó có thể làm một dòng mã đọc bình thường thất bại bằng `ClassCastException` dù dòng đó không chứa phép ép kiểu tường minh.
-
-Cơ chế này vẫn liên quan trực tiếp tới Java hiện nay vì generic sử dụng xóa kiểu. Bài dùng ví dụ chạy trên JDK 17 trở lên. Các đoạn dùng kiểu thô được giữ riêng như **tình huống sai cần nhận biết**, không phải cách thiết kế API nên áp dụng.
-
-Khái niệm chính thức nằm trong [JLS: Variables of Reference Type](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.2).
-
-## 2. Vì sao có thể ghi sai mà chưa nổ lỗi ngay?
-
-Trong cách dùng generic thông thường:
-
-```java
-List<String> texts = new ArrayList<>();
-texts.add("hello");
-// texts.add(42); // Khong bien dich
-```
-
-Đoạn minh họa cần import `java.util.List` và `java.util.ArrayList`. Trình biên dịch biết `texts` chỉ chấp nhận chuỗi, nên chặn số nguyên.
-
-Nhưng nếu tạo một tham chiếu bằng **kiểu thô (raw type)**:
-
-```java
-List<String> texts = new ArrayList<>();
-List alias = texts; // raw type
-alias.add(42);      // unchecked call
-```
-
-`texts` và `alias` cùng trỏ tới một đối tượng danh sách. Kiểu thô làm mất thông tin đối số `String` ở đường ghi.
-
-Đối tượng `ArrayList` thông thường không giữ một token `String` riêng cho mỗi đối tượng `ArrayList<String>` để kiểm tra mọi lần `add`. Sau xóa kiểu, đường gọi này có thể đưa `Integer` vào danh sách.
-
-Đến khi đọc:
-
-```java
-String text = texts.get(0);
-```
-
-Trình biên dịch đã kiểm tra lời gọi theo `List<String>` và có thể sinh phép kiểm tra ép kiểu sang `String` cho kết quả. Lúc đó, runtime nhìn thấy `Integer` và ném `ClassCastException`.
-
-Dòng thời gian:
-
-```text
-List<String> va raw alias cung tro toi mot danh sach
-        |
-        | raw alias dua Integer vao
-        v
-Hop dong "phan tu la String" bi pha vo
-        |
-        | mot noi khac doc nhu String
-        v
-ClassCastException
-```
-
-**Nơi gây sai lệch và nơi báo lỗi có thể cách nhau rất xa.** Chỉ sửa dòng đọc bằng cách thêm một phép ép kiểu khác thường không giải quyết được nguyên nhân.
-
-## 3. Cảnh báo unchecked thực sự nói gì?
-
-**Unchecked** có thể hiểu là “trình biên dịch không thể kiểm tra đầy đủ tính đúng của thao tác theo hợp đồng generic”.
-
-Nó không có nghĩa chắc chắn chương trình sẽ lỗi, nhưng cũng không phải một cảnh báo hình thức có thể bỏ qua tùy ý.
-
-Ví dụ, phép ép:
-
-```java
-Object external = List.of(99);
-List<String> assumed = (List<String>) external;
-```
-
-có thể kiểm tra được đối tượng runtime là một `List`. Nó không kiểm tra và chứng minh toàn bộ phần tử của danh sách là `String`.
-
-Vì vậy, phép ép có thể thành công ngay tại dòng gán rồi lỗi khi đọc phần tử dưới dạng chuỗi. Một phép ép generic không kiểm tra đầy đủ không phải một bước xác thực dữ liệu.
-
-### Các loại cảnh báo cần phân biệt
-
-| Loại thông báo | Tình huống điển hình | Điều cần kiểm tra |
-| --- | --- | --- |
-| `[rawtypes]` | Dùng `List` thay vì `List<T>` hoặc `List<?>` | Vì sao thông tin kiểu bị bỏ? |
-| `[unchecked] unchecked call` | Gọi `add` qua tham chiếu kiểu thô | Giá trị có thể phá hợp đồng kiểu gốc không? |
-| `[unchecked] unchecked conversion` | Gán dữ liệu từ kiểu thô sang kiểu có tham số | Có chứng minh được đối số kiểu không? |
-| `[unchecked] unchecked cast` | Ép từ `Object` hoặc kiểu rộng sang `List<String>` | Runtime kiểm tra được phần nào? |
-| Cảnh báo varargs không reifiable | Tham số như `List<String>...` | Mảng varargs có bị ghi sai hoặc thoát ra ngoài không? |
-
-`rawtypes` và `unchecked` là các nhóm cảnh báo khác nhau. Một phép đọc đơn giản qua kiểu thô không nhất thiết tạo ra đúng cùng cảnh báo với một phép ghi qua kiểu thô.
-
-### Có cảnh báo không đồng nghĩa chắc chắn đã có pollution
-
-Nếu một danh sách thực tế chỉ chứa chuỗi, một phép ép không được kiểm tra đầy đủ có thể vẫn chạy đúng với dữ liệu hiện tại. Tuy nhiên, cảnh báo cho biết bằng chứng kiểu chưa được hệ thống kiểm tra.
-
-Ngược lại, một dòng đọc gây `ClassCastException` có thể không có cảnh báo tại chính dòng đó, vì dữ liệu đã bị làm sai ở nơi khác.
-
-Không nên khẳng định “tệp này không có cảnh báo nên dữ liệu đầu vào chắc chắn an toàn”. Cần xem cả các ranh giới thư viện, những vị trí cảnh báo bị tắt và các đường ghi dùng chung đối tượng.
-
-## 4. Ví dụ đầy đủ: theo dõi từng đường gây lỗi
-
-Chương trình dưới đây cố ý có cảnh báo để quan sát ba nguyên nhân:
-
-- Ghi qua tham chiếu kiểu thô.
-- Ép kiểu generic mà không xác thực phần tử.
-- Ghi sai vào mảng của tham số varargs kiểu generic.
-
-Nó cũng minh họa một lớp bọc có kiểm tra kiểu khi ghi.
-
-Lưu thành `HeapPollutionDemo.java`:
+Trong bối cảnh generics Java, **heap pollution** xảy ra khi một biến có kiểu tham số hóa trỏ đến một đối tượng thực tế **không phù hợp với kiểu tham số hóa đó**. Trường hợp dễ thấy là một `List<String>` bị đưa vào phần tử `Integer` thông qua một tham chiếu dùng **raw type**:
 
 ```java
 import java.util.ArrayList;
+import java.util.List;
+
+List<String> names = new ArrayList<String>();
+names.add("Lan");
+
+List raw = names;   // Raw type; mất kiểm tra tham số <String>.
+raw.add(123);       // Cảnh báo: unchecked call to add(E).
+
+String first = names.get(0); // "Lan"
+// String second = names.get(1); // ClassCastException khi chạy.
+```
+
+Một đối tượng `ArrayList` duy nhất được nhìn qua hai tham chiếu `names` và `raw`. Đường đi qua `raw` cho phép thêm một `Integer` mà không được trình biên dịch kiểm tra kiểu phần tử; khi đọc lại qua `List<String>`, một phép ép kiểu do trình biên dịch chèn vào sẽ thất bại.
+
+**Nhiễm bẩn heap không có nghĩa là rò rỉ bộ nhớ, lỗi bộ gom rác hay heap JVM bị hỏng ở mức bit.** Đây là lỗi **tính nhất quán của hệ thống kiểu generic**: hợp đồng kiểu của biến và dữ liệu được tham chiếu không còn khớp.
+
+### Ba khái niệm thường bị nhầm
+
+| Khái niệm | Xảy ra khi nào? | Có tự đồng nghĩa với lỗi runtime? |
+| --- | --- | --- |
+| **Unchecked warning** | Trình biên dịch không chứng minh được đầy đủ tính an toàn kiểu của một phép toán. | Không. Có thể có cảnh báo nhưng dữ liệu vẫn đúng. |
+| **Heap pollution** | Một đối tượng được truy cập qua kiểu tham số hóa không phù hợp với nội dung/kiểu thực tế của nó. | Không nhất thiết báo lỗi ngay. |
+| **`ClassCastException`** | Một phép ép kiểu tại runtime thất bại, thường khi lấy phần tử qua tham chiếu generic đã bị nhiễm bẩn. | Là lỗi runtime cụ thể; có thể do nhiều nguyên nhân khác ngoài generics. |
+
+Ví dụ, `(List<String>) someObject` có thể tạo cảnh báo `unchecked cast` ngay khi biên dịch. Nếu đối tượng thực tế là danh sách chỉ chứa chuỗi thì có thể không phát sinh lỗi. Nếu bên trong có số nguyên, chương trình có thể chạy qua nhiều bước rồi mới gặp `ClassCastException` khi đọc phần tử như một `String`.
+
+## 3. Vì sao type erasure tạo ra khoảng trống kiểm tra kiểu?
+
+Java generics chủ yếu được kiểm tra tại **thời điểm biên dịch**. Theo cơ chế *type erasure* (xóa kiểu), các đối số kiểu như `String` hoặc `Integer` không được duy trì như những tham số kiểu có thể kiểm tra tùy ý trên đối tượng `ArrayList` khi chạy.
+
+```java
+List<String> text = new ArrayList<String>();
+List<Integer> numbers = new ArrayList<Integer>();
+
+System.out.println(text.getClass() == numbers.getClass()); // true
+```
+
+Cả hai đối tượng trên có lớp runtime là `java.util.ArrayList`. Trình biên dịch kiểm tra việc thêm và lấy phần tử dựa trên tham số kiểu trong **mã nguồn**, đồng thời chèn các phép ép kiểu phù hợp tại vị trí cần thiết.
+
+Có thể hình dung:
+
+```java
+List<String> words = new ArrayList<String>();
+String item = words.get(0);
+```
+
+Sau erasure, lời gọi `get` thực tế trả một `Object`; khi sử dụng như `String`, bytecode có kiểm tra kiểu `String` tại runtime. Nếu danh sách đã nhận phần tử sai kiểu qua đường không kiểm tra, chính bước này thường ném ngoại lệ.
+
+### Điều JVM có thể kiểm tra và không thể kiểm tra
+
+| Biểu thức / thao tác | Có thể kiểm tra đầy đủ tham số kiểu tại runtime? | Giải thích |
+| --- | --- | --- |
+| `value instanceof List<?>` | Kiểm tra được lớp `List`, không kiểm tra kiểu phần tử. | `List<?>` là kiểu reifiable trong ngữ cảnh này. |
+| `value instanceof List<String>` khi `value` là `Object` | Không được phép như một kiểm tra kiểu generic tùy ý. | JVM không có thông tin tham số `String` của một danh sách bất kỳ. |
+| `(List<String>) value` khi `value` là `Object` | Không. | Thường báo `unchecked cast`; runtime chỉ kiểm tra phần `List`. |
+| `String text = words.get(0)` với `words` là `List<String>` | Có thể kiểm tra `String` khi đọc phần tử. | Compiler chèn phép ép kiểu đối với giá trị được lấy ra. |
+
+Không nên suy luận rằng “trong runtime mọi kiểu generic đều biến mất hoàn toàn”. Thông tin khai báo generic vẫn có thể được lưu trong metadata của class/method để reflection đọc (`getGenericReturnType()`, v.v.). Điều **không được bảo đảm** là có thể kiểm tra tham số kiểu cụ thể của mọi **đối tượng** tại runtime.
+
+## 4. Những nguồn phát sinh unchecked warning
+
+### 4.1. Raw type và unchecked method invocation
+
+**Raw type** là dạng dùng tên kiểu generic nhưng bỏ các đối số kiểu: `List`, `Map`, `Class`. Java vẫn cho phép dạng này nhằm duy trì tương thích với mã cũ, nhưng nó dễ vô hiệu hóa kiểm tra generic.
+
+```java
+List<String> names = new ArrayList<String>();
+List raw = names;  // -Xlint:rawtypes.
+raw.add(42);       // -Xlint:unchecked.
+```
+
+Cách sửa khi thực sự muốn danh sách chuỗi:
+
+```java
+List<String> names = new ArrayList<String>();
+names.add("Java"); // Kiểm tra kiểu đầy đủ.
+// names.add(42);  // Lỗi biên dịch, ngăn dữ liệu sai từ đầu.
+```
+
+Nếu chỉ cần xem các phần tử của danh sách **không biết kiểu**, dùng `List<?>` thay raw type:
+
+```java
+static void printAll(List<?> values) {
+    for (Object value : values) {
+        System.out.println(value);
+    }
+}
+```
+
+`List<?>` vẫn là kiểu generic được kiểm tra; nó cho phép **đọc** mọi phần tử dưới dạng `Object` và không cho chèn một giá trị khác `null` vào vị trí phần tử chưa biết kiểu.
+
+### 4.2. Unchecked conversion và unchecked assignment
+
+```java
+List raw = new ArrayList();
+List<String> labels = raw; // Cảnh báo unchecked conversion.
+```
+
+Trình biên dịch không thể xác minh rằng mọi phần tử có trong `raw` đều là `String`. Một khai báo đích có kiểu `List<String>` không tự động kiểm tra hay chuyển đổi từng phần tử.
+
+**Sửa đúng:** sửa API gốc để trả về `List<String>`, hoặc giữ dữ liệu dưới dạng `List<?>` và kiểm tra từng phần tử trước khi tạo danh sách có kiểu đích.
+
+### 4.3. Unchecked cast
+
+```java
+Object external = new ArrayList<Integer>();
+
+// Chỉ kiểm tra được rằng external là một List.
+// Không kiểm chứng được <String> trong runtime:
+List<String> labels = (List<String>) external; // Unchecked cast.
+
+// labels.get(0) sẽ thất bại nếu trong list có Integer.
+```
+
+Cảnh báo này **không biến mất** chỉ vì ta “biết chắc” dữ liệu đúng. Nếu thực sự có một bất biến bên ngoài bảo đảm kiểu, cần ghi lại và kiểm chứng bất biến đó tại ranh giới dữ liệu. Trong đa số trường hợp, thiết kế lại chữ ký hoặc kiểm tra từng phần tử an toàn hơn.
+
+### 4.4. Generic varargs và mảng mang kiểu không reifiable
+
+Các kiểu như `List<String>` là **non-reifiable**: tham số `String` không thể được kiểm tra đầy đủ khi chạy. Do vậy, không được tạo mảng bằng:
+
+```java
+// Sai: generic array creation.
+// List<String>[] groups = new List<String>[2];
+```
+
+Một tham số varargs dạng `List<String>...` về mặt vận hành sử dụng mảng (`List<String>[]` về mặt khai báo nguồn, và mảng có thành phần bị erasure thành `List[]`). Điều này có thể tạo đường đi để nhiễm bẩn heap nếu phương thức làm lộ hoặc sửa mảng một cách không an toàn.
+
+## 5. Ví dụ quan trọng: heap pollution qua generic varargs
+
+Xem ví dụ **cố ý không an toàn** sau. Các dòng liên quan đến `@SafeVarargs` sẽ được giải thích ở phần tiếp theo.
+
+```java
+import java.util.Arrays;
+import java.util.List;
+
+public class UnsafeVarargsExample {
+
+    static void breakTypeSafety(List<String>... lists) {
+        Object[] array = lists;             // Mảng List[] cũng là Object[].
+        array[0] = Arrays.asList(123);      // Được chấp nhận lúc chạy.
+        String value = lists[0].get(0);    // ClassCastException.
+        System.out.println(value);
+    }
+
+    public static void main(String[] args) {
+        breakTypeSafety(Arrays.asList("Java"));
+    }
+}
+```
+
+Có ba bước cần hiểu:
+
+1. Trình biên dịch không tạo trực tiếp một mảng có kiểu phần tử `List<String>` được kiểm chứng đầy đủ; nó dùng mảng sau erasure và có thể phát cảnh báo cho khai báo/cách gọi generic varargs.
+2. `Object[] array = lists` tạo **một tham chiếu khác đến cùng mảng**. Phần tử của mảng runtime là một `List`; do `Arrays.asList(123)` cũng là `List`, phép gán `array[0] = ...` không bị chặn bởi kiểm tra kiểu mảng.
+3. `lists[0].get(0)` được mã nguồn xem là trả `String`, nhưng thực tế là `Integer`, nên phép ép kiểu được chèn vào thất bại.
+
+Đây là ví dụ học thuật để **chứng minh nguy cơ**, không phải mẫu thiết kế nên đưa vào sản phẩm. Phương thức không cần thực thi để hiểu lỗi: chỉ cần thấy việc alias mảng thành `Object[]` rồi ghi kiểu danh sách khác vào mảng phá vỡ ràng buộc generic.
+
+**Phân biệt quan trọng:** không phải mọi phương thức dùng `List<T>...` đều nhiễm bẩn heap. Cảnh báo cho biết trình biên dịch **không thể bảo đảm an toàn tuyệt đối** cho kiểu varargs đó. Rủi ro trở thành lỗi khi thân phương thức ghi dữ liệu không phù hợp, lưu mảng ra nơi không được kiểm soát hoặc để mảng bị sửa qua alias.
+
+## 6. Cách dùng `@SafeVarargs` có trách nhiệm
+
+`@SafeVarargs` là annotation chuẩn, được giới thiệu **sau Java 5 (Java 7)** và vẫn phù hợp với Java hiện đại. Nó biểu thị **cam kết của tác giả phương thức** rằng việc sử dụng tham số varargs non-reifiable là an toàn về mặt kiểu.
+
+Ví dụ an toàn:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public final class SafeConcat {
+
+    private SafeConcat() {
+    }
+
+    @SafeVarargs
+    public static <T> List<T> concat(List<? extends T>... sources) {
+        List<T> result = new ArrayList<T>();
+
+        for (List<? extends T> source : sources) {
+            result.addAll(source);
+        }
+
+        return result;
+    }
+}
+```
+
+Phương thức này:
+
+- Chỉ **đọc** từng danh sách nguồn và duyệt nội dung theo kiểu `T`.
+- Không gán phần tử mới vào mảng `sources`.
+- Không chuyển mảng sang `Object[]` để thay đổi kiểu phần tử.
+- Không trả về hay lưu mảng `sources` vào một nơi mà mã khác có thể thay đổi nó.
+
+Đây là cơ sở để dùng `@SafeVarargs`. Annotation giúp kiểm soát cảnh báo tương ứng ở khai báo và lời gọi, nhưng **không yêu cầu JVM tự chứng minh thân phương thức an toàn**. Gắn nó vào `breakTypeSafety(...)` ở ví dụ trước sẽ là một cam kết sai.
+
+`@SafeVarargs` hợp lệ trên constructor, phương thức `static` và `final`; từ Java 9, có thể dùng trên phương thức instance `private` không thể override. Không áp dụng nó cho phương thức instance có thể bị override, vì phương thức ghi đè có thể thực hiện thao tác không an toàn.
+
+Nếu có thể thiết kế API nhận `List<List<T>>` hoặc `Collection<? extends List<? extends T>>` thay vì varargs thì việc xử lý generic có thể dễ kiểm soát hơn. Tuy nhiên, varargs vẫn hữu ích khi gọi phương thức với số lượng đối số linh hoạt; dùng nó khi lợi ích cú pháp rõ ràng và bảo đảm an toàn được kiểm tra kỹ.
+
+## 7. Ví dụ hoàn chỉnh: thấy cảnh báo, tránh nhiễm bẩn và phát hiện sai kiểu
+
+Tạo tệp **`HeapPollutionDemo.java`** với nội dung sau. Chương trình gồm cả phần **cố ý gây heap pollution** để quan sát và phần **thực hành an toàn**.
+
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
-public class HeapPollutionDemo {
-    static void rawAlias() {
-        List<String> texts = new ArrayList<>();
-        List alias = texts;
-        alias.add(42);
+public final class HeapPollutionDemo {
 
-        Object stored = texts.get(0);
-        System.out.println("raw stored class = "
-                + stored.getClass().getTypeName());
+    private HeapPollutionDemo() {
+    }
+
+    // Cố ý dùng raw type để quan sát cảnh báo và hậu quả.
+    private static void demonstrateRawPollution() {
+        List<String> words = new ArrayList<String>();
+        words.add("Java");
+
+        List raw = words;       // rawtypes warning
+        raw.add(99);            // unchecked warning
+
         try {
-            String text = texts.get(0);
-            System.out.println(text);
-        } catch (ClassCastException exception) {
-            System.out.println("raw alias failed on read");
+            String word = words.get(1);
+            System.out.println(word);
+        } catch (ClassCastException expected) {
+            System.out.println("Polluted read: ClassCastException");
         }
     }
 
-    static void uncheckedCast() {
-        Object external = List.of(99);
-        List<String> assumed = (List<String>) external;
-        System.out.println("unchecked cast accepted");
-        try {
-            String text = assumed.get(0);
-            System.out.println(text);
-        } catch (ClassCastException exception) {
-            System.out.println("unchecked cast failed on read");
+    // Kiểm tra từng phần tử trước khi xây dựng List<T> mới.
+    private static <T> List<T> validatedCopy(
+            List<?> source, Class<T> elementType) {
+
+        List<T> result = new ArrayList<T>();
+        for (Object item : source) {
+            result.add(elementType.cast(item));
         }
+        return result;
     }
 
-    static void checkedView() {
+    // Dùng generic varargs an toàn: chỉ đọc, không rò rỉ mảng.
+    @SafeVarargs
+    private static <T> List<T> concatenate(
+            List<? extends T>... sources) {
+
+        List<T> result = new ArrayList<T>();
+        for (List<? extends T> source : sources) {
+            result.addAll(source);
+        }
+        return result;
+    }
+
+    // Wrapper kiểm tra kiểu khi ghi qua chính wrapper.
+    private static void demonstrateCheckedList() {
         List<String> checked = Collections.checkedList(
-                new ArrayList<>(), String.class);
-        List alias = checked;
-        try {
-            alias.add(42);
-        } catch (ClassCastException exception) {
-            System.out.println("checked view rejected write");
-        }
-        System.out.println("checked size = " + checked.size());
-    }
+                new ArrayList<String>(), String.class);
+        checked.add("safe");
 
-    static void unsafeVarargs(List<String>... rows) {
-        Object[] alias = rows;
-        alias[0] = List.of(7);
-        String text = rows[0].get(0);
-        System.out.println(text);
+        List raw = checked;
+        try {
+            raw.add(123);
+        } catch (ClassCastException expected) {
+            System.out.println("Checked list rejected Integer");
+        }
     }
 
     public static void main(String[] args) {
-        rawAlias();
-        uncheckedCast();
-        checkedView();
-        try {
-            unsafeVarargs(List.of("safe"));
-        } catch (ClassCastException exception) {
-            System.out.println("varargs failed on read");
-        }
+        List<String> first = Arrays.asList("A", "B");
+        List<String> second = Arrays.asList("C");
+
+        System.out.println("Concatenated: "
+                + concatenate(first, second));
+
+        List<?> external = Arrays.<Object>asList("X", "Y");
+        List<String> validated = validatedCopy(external, String.class);
+        System.out.println("Validated: " + validated);
+
+        demonstrateRawPollution();
+        demonstrateCheckedList();
     }
 }
 ```
 
-Biên dịch và chạy:
+### Biên dịch và chạy
 
-```shell
-javac --release 17 -Xlint:all HeapPollutionDemo.java
+Kiểm tra công cụ trên máy:
+
+```sh
+java -version
+javac -version
+```
+
+Sau đó biên dịch từ thư mục chứa tệp:
+
+```sh
+javac -encoding UTF-8 --release 8 -Xlint:unchecked -Xlint:rawtypes -Xlint:varargs HeapPollutionDemo.java
 java HeapPollutionDemo
 ```
 
-**Có cảnh báo là kết quả mong đợi của riêng ví dụ lỗi này.** Với `javac` 21, lệnh trên phát ra cảnh báo `rawtypes`, `unchecked call`, `unchecked cast` và cảnh báo generic varargs. Không dùng `-Werror` cho bước tái hiện có chủ đích này.
+`--release 8` cho phép biên dịch cú pháp và API còn dùng được của bài với mức tương thích Java 8 trên JDK hiện đại. Bài minh họa dùng `@SafeVarargs`, được thêm vào Java 7, vì đó là công cụ sửa vấn đề varargs vẫn được sử dụng hiện nay. Không cần hay nên chuyển về dùng JDK 5. Tập phiên bản được `javac --release` hỗ trợ phụ thuộc JDK đang cài; kiểm tra `javac --help`.
 
-Stdout của chương trình, không gồm thông báo của trình biên dịch:
+**Kết quả chạy dự kiến:**
 
 ```text
-raw stored class = java.lang.Integer
-raw alias failed on read
-unchecked cast accepted
-unchecked cast failed on read
-checked view rejected write
-checked size = 0
-varargs failed on read
+Concatenated: [A, B, C]
+Validated: [X, Y]
+Polluted read: ClassCastException
+Checked list rejected Integer
 ```
 
-### 4.1. rawAlias: phần tử sai đã nằm trong danh sách
+Hai cảnh báo `rawtypes` cho `List raw` và hai cảnh báo `unchecked` cho `raw.add(...)` là **có chủ đích**: mục tiêu của phần này là thấy được đầu ra compiler đối với mã phá vỡ an toàn generic. Thông điệp chi tiết hoặc số lượng cảnh báo liên quan có thể thay đổi giữa các phiên bản `javac`.
 
-`alias.add(42)` là điểm phá hợp đồng kiểu.
+### Vì sao `validatedCopy` an toàn hơn unchecked cast?
 
-Dòng `Object stored = texts.get(0)` trong ví dụ giữ giá trị dưới dạng `Object` để có thể quan sát lớp thực là `Integer` mà chưa yêu cầu nó phải là `String`.
+`validatedCopy` duyệt từng đối tượng trong `List<?>` và dùng `Class<T>.cast(item)` để kiểm tra khả năng gán của **từng phần tử** trước khi đưa vào một `List<T>` mới. Nếu dữ liệu chứa phần tử không phải kiểu đích, nó ném `ClassCastException` **ngay tại ranh giới kiểm tra** và không trả về danh sách đã được nhận dạng sai kiểu.
 
-Đến dòng `String text = texts.get(0)`, giá trị được sử dụng theo hợp đồng chuỗi và lỗi xuất hiện. Điều này giải thích tại sao việc in hoặc đếm phần tử có thể vẫn chạy, trong khi một thao tác đòi đúng kiểu lại thất bại.
-
-### 4.2. uncheckedCast: phép ép thành công không chứng minh phần tử đúng
-
-`external` thực sự là một danh sách số nguyên. Kiểm tra kiểu ngoài là `List` có thể thành công; điều đó không biến các số nguyên thành chuỗi.
-
-Dòng thông báo `unchecked cast accepted` xuất hiện trước lỗi đọc. Cảnh báo giúp nhận biết khoảng trống kiểm tra ngay từ lúc biên dịch.
-
-### 4.3. checkedView: chuyển lỗi về gần đường ghi
-
-`Collections.checkedList(..., String.class)` tạo một cách nhìn có kiểm tra động đối với các thao tác thêm hoặc thay phần tử qua cách nhìn đó.
-
-Khi tham chiếu kiểu thô cố ghi `Integer` qua lớp bọc, nó bị từ chối ngay bằng `ClassCastException`. Danh sách vẫn rỗng.
-
-Đây là công cụ hữu ích để thu hẹp nơi gây sai lệch khi một đối tượng phải đi qua ranh giới chưa có kiểu đầy đủ. Hợp đồng của lớp bọc được mô tả trong [Collections.checkedList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#checkedList(java.util.List,java.lang.Class)).
-
-### 4.4. unsafeVarargs: không cần kiểu thô để làm sai mảng generic
-
-`List<String>... rows` được biểu diễn bằng một mảng danh sách trong phương thức.
-
-Mảng có thể được nhìn như `Object[]`. Việc ghi một `List<Integer>` vào một vị trí vẫn phù hợp với kiểu thành phần runtime bên ngoài là `List`, nhưng phá lời hứa rằng từng vị trí là `List<String>`.
-
-Phép ghi `alias[0] = List.of(7)` là điểm làm sai. Đọc số nguyên như chuỗi mới là điểm ném ngoại lệ. Dòng gây sai không nhất thiết có riêng một cảnh báo `unchecked` ngay tại đó; cảnh báo có thể xuất hiện ở khai báo varargs hoặc nơi gọi.
-
-## 5. Cách sửa ưu tiên: giữ thông tin kiểu và kiểm tra dữ liệu tại biên
-
-### 5.1. Dùng generic xuyên suốt đường ghi
-
-Khi sở hữu API, hãy giữ kiểu phần tử:
+Ví dụ:
 
 ```java
-static void addGreeting(List<String> values) {
-    values.add("hello");
+List<?> mixed = Arrays.<Object>asList("ok", 42);
+
+// List<String> bad = (List<String>) mixed; // Unchecked cast.
+
+// Kiểm tra từng phần tử; thất bại khi gặp 42:
+List<String> checked = validatedCopy(mixed, String.class);
+```
+
+Lưu ý: `Class<T>` kiểm tra được kiểu runtime như `String`, `Integer` hoặc một lớp cụ thể. Nó **không thể đại diện trực tiếp** cho một loại lồng tham số như `List<String>` để kiểm tra cả phần tử bên trong; `List<String>.class` không hợp lệ. Với dữ liệu lồng nhau (`List<List<String>>` hoặc `Map<String, List<Integer>>`), phải kiểm tra từng tầng hoặc dùng bộ giải mã/schema kiểm chứng cấu trúc.
+
+### Giới hạn của `Collections.checkedList`
+
+`Collections.checkedList(list, String.class)` trả về wrapper thực hiện **kiểm tra kiểu lúc ghi qua wrapper**. Nhờ vậy, thậm chí khi một caller dùng raw type để gọi `add(123)` lên wrapper, phép ghi không hợp lệ sẽ bị chặn ngay.
+
+Nhưng wrapper không tự kiểm tra và làm sạch mọi giá trị đã nằm trong backing list từ trước; đồng thời một tham chiếu riêng đến backing list có thể tiếp tục thay đổi dữ liệu mà không đi qua wrapper. Vì vậy, muốn bảo vệ ranh giới dữ liệu đáng tin cậy cần quản lý quyền truy cập backing collection hoặc tạo bản sao đã được xác thực.
+
+## 8. Đọc và xử lý các loại cảnh báo của `javac`
+
+| Cảnh báo thường gặp | Dấu hiệu | Hướng xử lý |
+| --- | --- | --- |
+| `[rawtypes] found raw type: List` | Dùng `List` thay vì `List<T>` hoặc `List<?>`. | Khai báo đủ đối số kiểu; nếu không biết kiểu, ưu tiên `List<?>`. |
+| `[unchecked] unchecked call to add(E)` | Gọi phương thức generic qua raw receiver. | Sửa receiver thành kiểu tham số hóa đúng; tránh ghi qua raw alias. |
+| `[unchecked] unchecked conversion` | Gán raw collection vào `List<String>`. | Sửa chữ ký nguồn hoặc kiểm tra và sao chép từng phần tử. |
+| `[unchecked] unchecked cast` | Ép `Object`, `List<?>` hoặc raw value sang kiểu có tham số như `List<String>`. | Chỉ cast nếu có bảo đảm được kiểm chứng; thường nên dùng dữ liệu `<?>` và validate. |
+| `possible heap pollution from parameterized vararg type` | Phương thức varargs có kiểu phần tử non-reifiable. | Dùng API không varargs, hoặc chứng minh an toàn rồi cân nhắc `@SafeVarargs`. |
+| `unchecked generic array creation for varargs parameter` | Trình biên dịch phải tạo mảng cho đối số varargs generic. | Xem lại thiết kế varargs và tính an toàn của phương thức được gọi. |
+
+Các tùy chọn thường dùng:
+
+```sh
+# Quan sát warning liên quan generics và varargs.
+javac -Xlint:unchecked -Xlint:rawtypes -Xlint:varargs Example.java
+
+# Quan sát toàn bộ nhóm warning được bật bởi -Xlint:all.
+javac -Xlint:all Example.java
+
+# Khi đã loại trừ các ví dụ cố ý unsafe và muốn build thất bại vì warning:
+javac -Xlint:all -Werror Example.java
+```
+
+`Example.java` trong các lệnh này là **tên tệp minh họa**, cần thay bằng source đang xây dựng. Không dùng `-Werror` với `HeapPollutionDemo.java` khi đang chủ đích quan sát raw/unchecked warnings: khi đó warning sẽ bị nâng thành lỗi biên dịch, khiến bước chạy không thực hiện được.
+
+Cảnh báo cần được xem như **điểm cần kiểm tra và giải thích**, không tự động là bằng chứng đã có lỗi heap pollution. Dù vậy, trong mã sản phẩm mới, nên cố gắng loại bỏ các cảnh báo generic không có lý do rõ ràng.
+
+## 9. Khi nào dùng `@SuppressWarnings("unchecked")`?
+
+`@SuppressWarnings("unchecked")` **chỉ tắt cảnh báo trình biên dịch** trong phạm vi áp dụng. Nó không tạo kiểm tra runtime mới và không sửa bất cứ dữ liệu nào đã bị nhiễm bẩn.
+
+Không nên:
+
+```java
+@SuppressWarnings("unchecked")
+static List<String> blindlyTrust(Object value) {
+    return (List<String>) value;
 }
 ```
 
-Nếu chỉ cần đọc hoặc quan sát một danh sách chưa biết kiểu phần tử, dùng `List<?>` thay vì bỏ đối số kiểu:
+Đoạn trên có thể trả về `List<Integer>` được xem là `List<String>`, và lỗi sẽ xuất hiện ở một điểm sử dụng khác. Phương thức cũng khiến người đọc khó biết **vì sao** việc cast được cho là hợp lệ.
+
+Nếu phải tương tác với API bên ngoài không thể sửa ngay, chỉ cân nhắc suppression khi:
+
+1. Có một **bất biến cụ thể** bảo đảm kiểu dữ liệu mà compiler không thể biểu diễn/kiểm chứng.
+2. Bất biến đó được xác nhận tại ranh giới thích hợp, bằng kiểm tra runtime hoặc hợp đồng có thể tin cậy.
+3. Annotation đặt ở **phạm vi nhỏ nhất** (biến cục bộ, method chuyên biệt), có chú thích nêu rõ lý do.
+4. Không đồng thời tắt mọi warning của cả class hoặc module chỉ để khiến build qua.
+
+Trong phần lớn luồng dữ liệu từ nguồn không tin cậy, có thể **tránh suppression hoàn toàn** bằng cách nhận `Object` hoặc `List<?>`, kiểm tra kiểu từng phần tử và tạo bản sao `List<T>` như `validatedCopy`.
+
+### Một ví dụ thiết kế API giữ an toàn kiểu từ đầu
 
 ```java
-static int count(List<?> values) {
-    return values.size();
-}
-```
+static <T> void appendAll(
+        List<? extends T> source,
+        List<? super T> destination) {
 
-`List<?>` không tạo quyền thêm một `Integer` hoặc `String` tùy ý. Nó giữ nguyên ý nghĩa “có một kiểu phần tử chưa biết” và ngăn các phép ghi không được chứng minh.
-
-Nếu phương thức chuyển dữ liệu giữa các cấu trúc, hãy thiết kế quan hệ kiểu rõ ràng bằng tham số kiểu và giới hạn wildcard phù hợp. Đừng nhận kiểu thô rồi ép lại ở bên trong.
-
-### 5.2. Không ép cả danh sách rồi mới hy vọng dữ liệu đúng
-
-Khi nhận `Object` từ một ranh giới chưa có hợp đồng kiểu đầy đủ:
-
-1. Kiểm tra cấu trúc ngoài bằng `instanceof List<?>`.
-2. Duyệt từng phần tử.
-3. Kiểm tra quy tắc kiểu và quy tắc nghiệp vụ cần thiết.
-4. Tạo một tập hợp mới có kiểu đúng.
-5. Chọn rõ chính sách đối với `null`.
-
-Việc tạo một bản sao giúp tránh việc một tham chiếu khác tiếp tục sửa danh sách đầu vào sau khi đã kiểm tra.
-
-## 6. Ví dụ đầy đủ: xác thực và tạo snapshot có kiểu
-
-Chương trình dưới đây không có phép ép sang `List<String>` không được kiểm tra. Nó yêu cầu tất cả phần tử là chuỗi khác `null`.
-
-Lưu thành `ValidatedStringsDemo.java`:
-
-```java
-import java.util.ArrayList;
-import java.util.List;
-
-public class ValidatedStringsDemo {
-    static List<String> readStrings(Object external) {
-        if (!(external instanceof List<?> values)) {
-            throw new IllegalArgumentException("a list is required");
-        }
-
-        List<String> copy = new ArrayList<>();
-        for (int index = 0; index < values.size(); index++) {
-            Object value = values.get(index);
-            if (!(value instanceof String text)) {
-                throw new IllegalArgumentException(
-                        "item " + index + " must be String");
-            }
-            copy.add(text);
-        }
-        return List.copyOf(copy);
-    }
-
-    public static void main(String[] args) {
-        List<Object> external = new ArrayList<>(List.of("An", "Binh"));
-        List<String> safe = readStrings(external);
-        external.set(0, 42);
-        System.out.println("validated snapshot = " + safe);
-        System.out.println("external = " + external);
-
-        try {
-            readStrings(List.of("An", 42));
-        } catch (IllegalArgumentException exception) {
-            System.out.println(exception.getMessage());
-        }
-
-        try {
-            readStrings("not a list");
-        } catch (IllegalArgumentException exception) {
-            System.out.println(exception.getMessage());
-        }
+    for (T item : source) {
+        destination.add(item);
     }
 }
 ```
 
-Biên dịch và chạy:
+Phương thức dùng nguyên tắc **PECS** (*Producer Extends, Consumer Super*) để bảo đảm mọi phần tử đọc từ nguồn đều có thể ghi vào đích. Nó không dùng raw type, unchecked cast hay suppression. Đây là hướng ưu tiên khi thiết kế API generic cho collections hiện đại.
 
-```shell
-javac --release 17 -Xlint:all -Werror ValidatedStringsDemo.java
-java ValidatedStringsDemo
+## 10. Heap pollution có giống lỗi chia sẻ dữ liệu đa luồng không?
+
+Không. Heap pollution mô tả **vi phạm hợp đồng kiểu generic**, thường do erasure kết hợp với thao tác không kiểm chứng. Một chương trình chạy chỉ trên **một luồng** vẫn có thể xảy ra như ví dụ `demonstrateRawPollution`.
+
+Lỗi tranh chấp dữ liệu (*data race*) thuộc Java Memory Model là một vấn đề khác. Có thể xảy ra data race mà không có heap pollution, hoặc heap pollution mà không có data race. Nếu collection được dùng bởi nhiều luồng, cần áp dụng thêm chính sách đồng bộ, collection concurrent hoặc thiết kế bất biến phù hợp; chỉ khai báo `List<String>` hay dùng wildcard không khiến collection tự động thread-safe.
+
+Việc tách riêng hai chủ đề giúp xác định đúng nguyên nhân: lỗi `ClassCastException` do dữ liệu sai kiểu có thể là hậu quả của thao tác unchecked, nhưng không đủ để kết luận lỗi liên quan tới thread, `volatile` hay bộ gom rác.
+
+## 11. Những nguyên tắc áp dụng trong Java hiện đại
+
+Khi viết hoặc rà soát mã Java đang được duy trì:
+
+- **Ưu tiên tham số kiểu và wildcard đầy đủ.** Khai báo `List<String>`, `Map<String, Integer>` khi biết kiểu; dùng `List<?>` hoặc `Map<?, ?>` khi chỉ cần quan sát dữ liệu không rõ kiểu.
+- **Không dùng raw type như giải pháp mặc định.** Khả năng tương thích với mã cũ không phải lý do để đưa thêm raw collection vào API mới.
+- **Phòng lỗi ở nguồn ghi dữ liệu.** Để compiler chặn `names.add(123)` hiệu quả hơn đợi lỗi tại `names.get(...)`.
+- **Kiểm tra dữ liệu tại ranh giới.** Với input từ reflection, JSON, plugin hoặc API không có generic type chính xác, dùng validation phù hợp trước khi gắn kiểu cụ thể.
+- **Giữ generic varargs an toàn.** Không ghi vào mảng varargs thông qua alias; chỉ dùng `@SafeVarargs` khi chứng minh được hành vi an toàn.
+- **Duy trì cảnh báo có ý nghĩa.** Dùng `-Xlint` khi biên dịch và xử lý từng cảnh báo; suppression phải có lý do và phạm vi hẹp.
+- **Dùng API chuẩn còn phù hợp.** `List<?>`, `Collection<? extends T>`, `Collections.checkedList`, `Class<T>.cast` và `@SafeVarargs` vẫn có giá trị. Chọn phiên bản JDK và bản vá còn được nhà cung cấp hỗ trợ.
+
+## 12. Bài tập thực hành
+
+### Bài 1 — Phân tích một đường đi gây nhiễm bẩn
+
+Cho đoạn sau:
+
+```java
+List<Integer> ids = new ArrayList<Integer>();
+List raw = ids;
+raw.add("wrong");
+
+Integer id = ids.get(0);
 ```
 
-Stdout:
+Hãy trả lời: warning xuất hiện ở đâu? Khi nào đối tượng bắt đầu có dữ liệu không phù hợp? Khi nào ngoại lệ xuất hiện?
 
-```text
-validated snapshot = [An, Binh]
-external = [42, Binh]
-item 1 must be String
-a list is required
+**Đáp án định hướng:** raw type ở khai báo `raw` phát cảnh báo `rawtypes` khi bật; `raw.add("wrong")` phát `unchecked` và chèn chuỗi sai kiểu vào list. Dòng `ids.get(0)` có thể ném `ClassCastException` khi sử dụng kết quả như `Integer`. Cảnh báo và thời điểm ngoại lệ là hai giai đoạn khác nhau.
+
+### Bài 2 — Thay unchecked cast bằng kiểm tra thực sự
+
+Viết lại:
+
+```java
+static List<String> parse(Object value) {
+    return (List<String>) value;
+}
 ```
 
-`instanceof String text` vừa kiểm tra kiểu vừa tạo biến `text` có kiểu `String`. Nếu phần tử là `null`, điều kiện không khớp và ví dụ từ chối theo chính sách đã nêu.
+Yêu cầu: kiểm tra `value` là một `List<?>`, kiểm tra **mọi phần tử là `String`** rồi tạo `ArrayList<String>` mới. Đưa ra chính sách rõ khi input là `null` hoặc chứa phần tử `null`. Tránh dùng `@SuppressWarnings("unchecked")`.
 
-Sau xác thực, nguồn `external` bị đổi phần tử đầu thành `42`, nhưng kết quả `safe` vẫn chứa `An` và `Binh` vì có bản sao độc lập về cấu trúc.
+**Gợi ý:** dùng `instanceof List<?>`, duyệt `Object` và `String.class.cast(item)`, đồng thời đưa ra quy tắc chấp nhận/từ chối `null`.
 
-Đây là bản sao cấu trúc, không phải một cơ chế sao chép sâu tổng quát cho mọi đối tượng. Trong ví dụ này, phần tử là `String` bất biến nên không có thêm trạng thái phần tử có thể thay đổi cần sao chép.
+### Bài 3 — Đánh giá `@SafeVarargs`
 
-Phương thức giả định nguồn không bị thay đổi đồng thời trong lúc duyệt. Với dữ liệu chia sẻ giữa luồng, cần một hợp đồng đồng bộ hoặc một ảnh chụp ổn định riêng trước khi xác thực.
-
-### Dữ liệu lồng nhau cần kiểm tra nhiều tầng
-
-Nếu yêu cầu là `List<List<String>>`, kiểm tra mỗi phần tử ngoài là `List<?>` vẫn chưa đủ. Phải kiểm tra tiếp từng phần tử trong mỗi danh sách con.
-
-Một token như `String.class` kiểm tra được chuỗi. Một token `List.class` chỉ chứng minh lớp ngoài là danh sách, không chứng minh các phần tử bên trong là chuỗi.
-
-Hãy coi xác thực kiểu dữ liệu có cấu trúc là một thuật toán rõ ràng, không phải một phép ép kiểu duy nhất.
-
-## 7. Giới hạn của Collections.checkedList
-
-Lớp bọc kiểm tra động hữu ích nhưng có phạm vi cụ thể:
-
-- Các phép ghi cần đi **qua lớp bọc** mới được kiểm tra.
-- Nếu giữ một tham chiếu khác tới danh sách nền và ghi trực tiếp qua đó, lớp bọc không chặn được đường đi vòng.
-- Việc bọc một danh sách không tương đương với duyệt và xác thực toàn bộ dữ liệu đã có.
-- Kiểm tra theo `Class<E>` không tự xác thực nội dung generic lồng nhau.
-- Nó không tự tạo tính bất biến hoặc an toàn luồng.
-
-Ví dụ lỗi dùng một danh sách nền mới, rỗng, rồi chỉ đưa lớp bọc ra ngoài. Điều đó làm ranh giới kiểm tra rõ ràng.
-
-Nếu dữ liệu đến từ bên ngoài đã có sẵn phần tử, kiểm tra rồi sao chép thường là cách thiết lập lại hợp đồng tốt hơn việc chỉ bọc và giả định quá khứ đã đúng.
-
-## 8. @SuppressWarnings không sửa dữ liệu
-
-`@SuppressWarnings("unchecked")` yêu cầu trình biên dịch không hiển thị một nhóm cảnh báo tại phạm vi được gắn annotation. Nó:
-
-- Không duyệt phần tử.
-- Không đổi lớp thực của đối tượng.
-- Không làm một phép ép không được kiểm tra thành phép kiểm tra đầy đủ.
-- Không ngăn các tham chiếu khác ghi sai.
-- Không chữa heap pollution đã tồn tại.
-
-Chỉ tắt cảnh báo khi có **lập luận độc lập** chứng minh thao tác an toàn trong hợp đồng đang xét, chẳng hạn một cấu trúc nội bộ có các đường ghi được kiểm soát chặt.
-
-Thực hành phù hợp:
-
-1. Ưu tiên thiết kế lại để không cần thao tác unchecked.
-2. Nếu vẫn cần, cô lập nó vào phạm vi nhỏ nhất.
-3. Ghi rõ quy tắc nào bảo đảm kiểu và ai chịu trách nhiệm giữ quy tắc đó.
-4. Kiểm tra các đường ghi, alias và khả năng trả dữ liệu ra ngoài.
-5. Chỉ sau đó mới cân nhắc tắt cảnh báo cụ thể.
-
-Không tắt ở mức cả lớp hoặc cả package chỉ để bảng cảnh báo trống. Một vị trí bị tắt quá rộng có thể che các thao tác mới không còn được lập luận cũ bảo vệ.
-
-Cũng không nên dùng `@SuppressWarnings("rawtypes")` cùng `unchecked` như một công thức mặc định. Hai loại cảnh báo phản ánh những thông tin khác nhau cần được kiểm tra.
-
-## 9. @SafeVarargs là lời khẳng định cần chứng minh
-
-`@SafeVarargs` dùng cho một phương thức hoặc constructor varargs đủ điều kiện, để khẳng định phần thân không thực hiện thao tác có thể làm mất an toàn với tham số varargs đó.
-
-Annotation này không tự bảo vệ mảng. Nó không kiểm tra runtime và không biến phương thức `unsafeVarargs` ở ví dụ thành an toàn.
-
-Một tình huống có thể lập luận an toàn là phương thức chỉ đọc các phần tử và đưa chúng vào cấu trúc mới có kiểu đúng:
+Cho:
 
 ```java
 @SafeVarargs
-static <T> List<T> copyValues(T... values) {
-    List<T> copy = new ArrayList<>();
-    for (T value : values) {
-        copy.add(value);
-    }
-    return copy;
+static <T> void bad(List<T>... lists) {
+    Object[] alias = lists;
+    alias[0] = Arrays.asList("unexpected");
 }
 ```
 
-Đây là phương thức minh họa đặt trong lớp có import `List` và `ArrayList`. Nó không ghi đối tượng khác kiểu vào mảng varargs, không trả mảng ra ngoài và không tạo một alias rộng để nơi khác ghi vào mảng. Kết quả là danh sách mới; bản thân danh sách này vẫn có thể thay đổi.
+Vì sao annotation này không đáng tin cậy? Hãy sửa phương thức thành một hàm **chỉ đọc** danh sách nguồn và tạo collection mới mà không làm lộ hoặc thay đổi mảng varargs.
 
-Đối với phương thức varargs, annotation chỉ được dùng khi phương thức là `static`, `final` hoặc `private`. Constructor varargs cũng có thể thuộc phạm vi áp dụng của annotation. Không đặt nó lên một phương thức thông thường không có tham số varargs.
+**Đáp án định hướng:** annotation là lời hứa của tác giả, không phải kiểm chứng tự động. Việc ghi vào mảng thông qua `Object[]` có thể phá vỡ loại phần tử list mà caller kỳ vọng.
 
-Quy tắc và ý nghĩa khẳng định được nêu trong [API SafeVarargs](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/SafeVarargs.html).
+### Bài 4 — Đối chiếu hai kiểu dữ liệu không reifiable
 
-Nếu không cần giao diện varargs, nhận một `Collection` hoặc `List` có kiểu phù hợp thường tránh được cả vấn đề mảng tham số hóa lẫn nghĩa vụ kiểm tra này.
-
-## 10. Dùng cảnh báo như công cụ tìm nơi mất bằng chứng kiểu
-
-Có thể bật:
-
-```shell
-javac --release 17 -Xlint:unchecked -Xlint:rawtypes Example.java
-```
-
-Hoặc bật tất cả nhóm kiểm tra phù hợp:
-
-```shell
-javac --release 17 -Xlint:all Example.java
-```
-
-Với mã dự kiến sạch cảnh báo, thêm `-Werror` để biên dịch thất bại nếu có cảnh báo:
-
-```shell
-javac --release 17 -Xlint:all -Werror Example.java
-```
-
-`Example.java` ở đây là tên tệp minh họa cho cách dùng lệnh, không phải một chương trình bổ sung.
-
-Ý nghĩa thực tế:
-
-- `-Xlint` mở thông tin chẩn đoán.
-- `-Werror` biến cảnh báo thành điều kiện khiến lần biên dịch thất bại.
-- Không cờ nào tự chứng minh dữ liệu từ một thư viện chưa kiểm tra hoặc một ranh giới ngoài là đúng kiểu.
-- Các annotation tắt cảnh báo vẫn cần được rà soát bằng lập luận về hợp đồng kiểu.
-
-Cách dùng các tùy chọn được mô tả trong [tài liệu javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
-
-Khi một dòng đọc hợp lệ gây `ClassCastException`, hãy truy ngược tới các điểm mất bằng chứng kiểu: raw alias, unchecked cast/conversion, varargs, dữ liệu ngoài và các vị trí suppression. Đừng chỉ tìm phép ép tại dòng lỗi.
-
-## 11. Những ngộ nhận thường gặp
-
-### “Có ClassCastException nghĩa là có heap pollution”
-
-Không phải mọi `ClassCastException` đều đến từ generic. Ép một `Object` đang chứa số nguyên thành `String` cũng có thể lỗi mà không liên quan tới biến kiểu tham số hóa. Heap pollution là một nguyên nhân cần nhận diện trong bối cảnh generic.
-
-### “List<Object> và List<?> giống raw List”
-
-Không giống nhau.
-
-- `List<Object>` là danh sách có kiểu phần tử `Object`; thêm số hoặc chuỗi phù hợp hợp đồng của nó.
-- `List<?>` là danh sách có một kiểu phần tử chưa biết; không tùy ý thêm một giá trị khác `null`.
-- Kiểu thô `List` bỏ thông tin đối số kiểu và có thể dẫn tới các thao tác unchecked.
-
-### “Cứ ép kiểu hai lần qua Object là an toàn”
-
-Thêm tầng ép kiểu không bổ sung thông tin mà runtime thiếu. Nó có thể làm compiler chấp nhận một đường đi khác, nhưng không xác thực các phần tử và không sửa dữ liệu.
-
-### “Đổi sang danh sách không cho sửa sẽ làm kiểu đúng”
-
-Ngăn sửa thêm không biến một phần tử `Integer` đã có thành `String`. Phải xác thực nội dung và loại bỏ hoặc từ chối dữ liệu không phù hợp theo hợp đồng.
-
-### “Không đọc phần tử sai thì không có pollution”
-
-Sai lệch hợp đồng có thể tồn tại trước khi được quan sát bằng một phép đọc gây lỗi. Việc một bài kiểm tra chưa chạm tới phần tử đó không chứng minh đường ghi đúng.
-
-## 12. Thực hành tự kiểm tra
-
-### Bài 1: Tìm điểm gây sai
+Phân tích:
 
 ```java
-List<String> texts = new ArrayList<>();
-List raw = texts;
-raw.add(10);
-// Nhieu lenh khac...
-String text = texts.get(0);
+Object input = new ArrayList<Integer>();
+
+boolean isList = input instanceof List<?>; // Hợp lệ.
+List<String> words = (List<String>) input;  // Unchecked cast.
 ```
 
-**Đáp án:** `raw.add(10)` phá hợp đồng chuỗi; dòng đọc là nơi biểu hiện lỗi. Dòng dùng kiểu thô và lời gọi ghi cần được chẩn đoán, không phải che bằng phép ép ở nơi đọc.
+Vì sao `isList` đúng nhưng `words` không đảm bảo chỉ chứa chuỗi? Điều gì sẽ xảy ra nếu thêm số nguyên vào `ArrayList<Integer>` rồi lấy phần tử thông qua `words`?
 
-### Bài 2: unchecked cast có xác thực toàn bộ danh sách không?
+### Bài 5 — Cảnh báo trong dự án thực tế
 
-**Đáp án:** không. Với phép ép sang `List<String>`, runtime có thể kiểm tra cấu trúc ngoài là `List` nhưng không chứng minh từng phần tử là chuỗi. Cần duyệt và xác thực nếu dữ liệu chưa có hợp đồng đáng tin.
+Giả sử một pull request bổ sung:
 
-### Bài 3: @SuppressWarnings có làm bảy cảnh báo của ví dụ hết nguy hiểm không?
+```java
+@SuppressWarnings({"rawtypes", "unchecked"})
+static void process(List values) {
+    values.add(10);
+}
+```
 
-**Đáp án:** không. Nó có thể che thông báo, còn các đường ghi và phép ép trong ví dụ vẫn tạo cùng nguy cơ và vẫn gây các ngoại lệ đã quan sát.
+Hãy đề xuất chữ ký có generic phù hợp nếu mục tiêu là (a) chỉ đọc mọi phần tử, hoặc (b) thêm các số nguyên vào collection được truyền tới. Giải thích sự khác biệt giữa `List<?>` và `List<? super Integer>` và vì sao không cần raw type.
 
-### Bài 4: checkedList có kiểm tra nội dung List<List<String>> sâu không?
+## 13. Checklist tự đánh giá
 
-**Đáp án:** không tự động. Một kiểm tra lớp ngoài `List.class` không bảo đảm kiểu phần tử ở tầng trong. Cần kiểm tra theo cấu trúc dữ liệu yêu cầu.
+| Câu hỏi | Kiến thức cần nắm |
+| --- | --- |
+| Heap pollution có phải lỗi quản lý bộ nhớ JVM không? | Không; đây là tình trạng vi phạm hợp đồng kiểu tham số hóa. |
+| Cứ thấy `unchecked` là chương trình chắc chắn gặp lỗi? | Không; warning cho biết compiler không chứng minh được đầy đủ an toàn kiểu. |
+| Tại sao có thể có lỗi muộn ở `get()`? | Vì erasure khiến kiểm tra generic bị giới hạn; ép kiểu runtime được thực hiện khi lấy và sử dụng phần tử. |
+| `List<?>` có giống raw `List` không? | Không; wildcard duy trì kiểm tra an toàn và giới hạn thao tác ghi. |
+| `@SafeVarargs` có tự sửa phương thức unsafe? | Không; annotation là cam kết do người viết phương thức chịu trách nhiệm. |
+| `@SuppressWarnings("unchecked")` có xác minh dữ liệu lúc chạy? | Không; nó chỉ ẩn cảnh báo biên dịch. |
+| Cách xử lý dữ liệu đầu vào không rõ kiểu? | Nhận `<?>` hoặc `Object`, kiểm tra cấu trúc và từng phần tử, rồi tạo kiểu đích rõ ràng. |
 
-### Bài 5: Vì sao bản xác thực tạo danh sách mới?
+## 14. Tài liệu chuẩn để tra cứu
 
-**Đáp án:** để kết quả không còn phụ thuộc vào đường ghi qua danh sách nguồn sau thời điểm kiểm tra. Nếu chỉ kiểm tra rồi trả lại cùng cấu trúc qua một phép ép unchecked, một alias vẫn có thể làm hợp đồng sai về sau.
+- [Java Language Specification `4.12.2 — Variables of Reference Type](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.2): mô tả chính thức về *heap pollution*.
+- [Java Language Specification `4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): cách xóa tham số kiểu.
+- [Java Language Specification `4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7): ranh giới giữa các kiểu có thể và không thể kiểm tra đầy đủ lúc chạy.
+- [Java Language Specification `5.5.2 — Checked and Unchecked Narrowing Reference Conversions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.5.2): điều kiện xuất hiện unchecked cast.
+- [Java Language Specification `8.4.1 — Formal Parameters](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.1): varargs có kiểu non-reifiable.
+- [API `SafeVarargs` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/SafeVarargs.html): trách nhiệm và điều kiện áp dụng annotation.
+- [API `Collections.checkedList` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#checkedList(java.util.List,java.lang.Class)): wrapper kiểm tra kiểu khi chèn phần tử.
+- [`javac` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): các tùy chọn `-Xlint` và `-Werror`.
 
-Một cảnh báo unchecked chỉ ra nơi hệ thống kiểu không còn kiểm tra được trọn vẹn lời hứa của mã. Công việc cần làm là phục hồi bằng chứng kiểu hoặc dựng một ranh giới xác thực rõ ràng, rồi giữ hợp đồng đó trên mọi đường ghi.
+**Ghi nhớ:** Type erasure cho phép generics Java hoạt động cùng hệ thống kiểu JVM và các thư viện hiện hữu, nhưng nó đặt giới hạn cho việc kiểm tra tham số kiểu ở runtime. Trong mã hiện đại, **cảnh báo unchecked là tín hiệu cần xem xét**, còn cách phòng tránh hiệu quả nhất là giữ dữ liệu có kiểu rõ ràng từ nguồn, sử dụng wildcard đúng chỗ và xác thực khi đi qua ranh giới không bảo đảm kiểu.

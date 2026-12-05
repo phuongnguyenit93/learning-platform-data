@@ -1,479 +1,535 @@
 # Chứng minh bằng chia trường hợp
 
-Một lập luận tổng quát đôi khi trở nên đơn giản hơn khi tách đối tượng thành một số tình huống và xử lý từng tình huống riêng. Chẳng hạn, biểu thức chứa giá trị tuyệt đối thường cần xét dấu; tính chia hết thường thuận lợi khi xét chẵn lẻ hoặc số dư; một chương trình có nhiều nhánh cần được kiểm tra theo các điều kiện đi vào từng nhánh.
+Nhiều mệnh đề toán học đúng vì mọi đối tượng trong miền xét đều rơi vào một trong vài tình huống có thể phân tích riêng. Một số nguyên là chẵn hoặc lẻ; một số thực không âm hoặc âm; hai giá trị có quan hệ lớn hơn, nhỏ hơn hoặc bằng nhau. Khi mỗi tình huống đủ đơn giản để lập luận, ta có thể chứng minh kết luận trong từng tình huống rồi kết hợp các kết quả.
 
-Chứng minh bằng chia trường hợp chỉ hoàn chỉnh khi **mọi đối tượng trong phạm vi đều thuộc ít nhất một trường hợp**, và **cùng kết luận cần chứng minh được thiết lập trong từng trường hợp**.
+Phương pháp đó được gọi là **chứng minh bằng chia trường hợp** (proof by cases). Ta bắt đầu bằng cách xác định các trường hợp có thể xảy ra, chứng minh kết luận trong từng trường hợp và chỉ ra rằng các trường hợp đã bao phủ toàn bộ miền cần xét. Phương pháp này đặc biệt hữu ích khi một bài toán có cấu trúc rẽ nhánh tự nhiên, chẳng hạn tính chẵn lẻ, dấu của số, số dư khi chia hoặc các nhánh điều kiện trong chương trình.
 
-Trong chương **Phương pháp chứng minh**, kỹ năng này giúp tổ chức lập luận toán học và kiểm tra tính đúng đắn của chương trình. Nó cũng rèn thói quen tìm trường hợp biên, vốn thường là nơi một đặc tả hoặc thuật toán còn thiếu sót.
+Trong module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, phương pháp chia trường hợp giúp rèn khả năng lập luận về tính đúng đắn. Nó cung cấp cách chứng minh một thuật toán hoặc biểu thức xử lý đúng mọi nhóm đầu vào, kể cả các giá trị biên.
 
-## 1. Khuôn logic của phương pháp
+## Mục tiêu học tập
 
-Giả sử cần chứng minh \(Q\) dưới giả thiết chung \(G\). Ta chọn các điều kiện trường hợp \(C_1,C_2,\ldots,C_k\).
+Sau bài học, người học có thể:
 
-Có hai nhóm nghĩa vụ:
+- Giải thích nguyên lý logic đứng sau chứng minh bằng chia trường hợp.
+- Chọn các trường hợp phù hợp với miền và giả thiết của một mệnh đề.
+- Kiểm tra tính đầy đủ của các trường hợp và phân biệt tính đầy đủ với tính rời nhau.
+- Viết một chứng minh có cấu trúc: nêu trường hợp, chứng minh từng trường hợp và kết hợp kết quả.
+- Áp dụng chia trường hợp cho tính chẵn lẻ, dấu của số, số dư và quan hệ thứ tự.
+- Dùng chia trường hợp để chứng minh tính đúng đắn của chương trình có nhánh điều kiện.
+- Nhận diện những lỗi thường gặp như bỏ sót trường hợp, dùng giả thiết chưa được chứng minh hoặc kết luận vượt quá phạm vi đã xét.
 
-\[
-G\rightarrow(C_1\lor C_2\lor\cdots\lor C_k),
-\]
+## 1. Nguyên lý của phương pháp chia trường hợp
 
-và, với từng \(i\):
-
-\[
-G\land C_i\rightarrow Q.
-\]
-
-Nghĩa vụ đầu bảo đảm **bao phủ**: khi giả thiết chung đúng, ít nhất một trường hợp phải xảy ra. Những nghĩa vụ còn lại bảo đảm **kết luận trong từng nhánh**.
-
-Từ đó, bất kể đối tượng rơi vào trường hợp nào, ta đều suy ra \(Q\).
-
-Với hai trường hợp, khuôn ngắn gọn là:
+Giả sử cần chứng minh mệnh đề Q. Ta biết rằng ít nhất một trong các mệnh đề \(C_1,C_2,\ldots,C_k\) phải đúng. Nếu chứng minh được Q đúng trong từng trường hợp, tức là:
 
 \[
-(P\lor R),\qquad(P\rightarrow Q),\qquad(R\rightarrow Q)
-\quad\Longrightarrow\quad Q.
+C_1\rightarrow Q,\quad
+C_2\rightarrow Q,\quad\ldots,\quad
+C_k\rightarrow Q
 \]
 
-Trong logic cổ điển, một cách chia luôn bao phủ là \(P\) và \(\neg P\). Tuy nhiên, cách chia có ích nhất thường là cách làm cấu trúc của bài toán trở nên rõ ràng.
+thì Q đúng. Lý do là mọi khả năng đều dẫn đến cùng một kết luận.
 
-## 2. Đầy đủ không đồng nghĩa với rời nhau
-
-Các trường hợp **không bắt buộc rời nhau**. Nếu một đối tượng thuộc hai trường hợp và cả hai nhánh đều suy ra cùng kết luận, lập luận vẫn hợp lệ.
-
-Trên miền số thực:
-
-- \(x<0\) và \(x\ge0\) bao phủ toàn miền, đồng thời rời nhau.
-- \(x\le0\) và \(x\ge0\) bao phủ toàn miền, nhưng cùng chứa \(0\).
-- \(x<0\) và \(x>0\) không bao phủ toàn miền vì thiếu \(0\).
-
-Điều bắt buộc là không bỏ sót đối tượng nào thỏa giả thiết chung. Tính rời nhau thường làm lời giải gọn hơn vì tránh lặp công việc, nhưng không phải điều kiện logic để kết luận.
-
-Nếu muốn gọi các trường hợp là một **phân hoạch** của miền, khi đó mới cần chúng đôi một rời nhau, khác rỗng và hợp lại đúng bằng miền. Một chứng minh bằng chia trường hợp có thể chỉ sử dụng một họ bao phủ mà không phải phân hoạch.
-
-## 3. Chọn trường hợp từ đâu?
-
-### 3.1. Từ miền và dấu của đại lượng
-
-Với số thực, các cách chia thường gặp là:
+Có thể biểu diễn lập luận bằng công thức:
 
 \[
-x<0,\quad x=0,\quad x>0,
+(C_1\lor C_2\lor\cdots\lor C_k)
+\land
+\bigwedge_{i=1}^{k}(C_i\rightarrow Q)
+\;\rightarrow\; Q
 \]
 
-hoặc:
+Điều kiện quan trọng là \(C_1\lor C_2\lor\cdots\lor C_k\) phải bao phủ mọi tình huống mà bài toán cho phép. Nếu có một trường hợp không thuộc bất kỳ \(C_i\) nào, lập luận chưa chứng minh được Q cho trường hợp đó.
+
+### 1.1. Chia miền thành các trường hợp
+
+Với mệnh đề có dạng \(\forall x\in D,\;P(x)\), ta có thể chia miền D thành các nhóm \(D_1,D_2,\ldots,D_k\). Nếu:
 
 \[
-x\ge0,\quad x<0.
+D=D_1\cup D_2\cup\cdots\cup D_k
 \]
 
-Cách chia theo dấu hữu ích khi:
+và chứng minh được P(x) đúng với mọi x trong từng nhóm \(D_i\), thì P(x) đúng trên toàn bộ D.
 
-- Bỏ dấu giá trị tuyệt đối.
-- Nhân hoặc chia bất đẳng thức với một biểu thức có dấu chưa biết.
-- Kiểm tra miền xác định của biểu thức.
-
-Không cần tách thành ba trường hợp nếu số 0 có thể xử lý chung với một phía. Tuy nhiên, nếu một nhánh có phép chia cho \(x\), phải xử lý khả năng \(x=0\) trước hoặc chứng minh nó không thể xảy ra.
-
-### 3.2. Từ tính chẵn lẻ
-
-Mỗi số nguyên thuộc một trong hai dạng:
+Ví dụ, tập số nguyên có thể được chia thành hai nhóm:
 
 \[
-n=2k\quad\text{hoặc}\quad n=2k+1,
-\qquad k\in\mathbb Z.
+D_{\text{chẵn}}=\{2k\mid k\in\mathbb Z\}
 \]
-
-Đây là cách chia đầy đủ cho số nguyên, kể cả số âm và số 0. Chẳng hạn, \(-3=2(-2)+1\) thuộc trường hợp lẻ.
-
-Khi xét đồng thời hai số nguyên \(a,b\), có thể cần bốn tổ hợp: chẵn–chẵn, chẵn–lẻ, lẻ–chẵn và lẻ–lẻ. Không nên chỉ xét “cả hai chẵn” hoặc “cả hai lẻ” nếu đề không loại trừ hai trường hợp còn lại.
-
-### 3.3. Từ số dư khi chia cho m
-
-Với \(m\) là số nguyên dương cố định, định lý chia có dư cho biết mỗi \(n\in\mathbb Z\) có dạng:
 
 \[
-n=mk+r,
-\qquad k\in\mathbb Z,
-\qquad 0\le r<m.
+D_{\text{lẻ}}=\{2k+1\mid k\in\mathbb Z\}
 \]
 
-Do đó có thể chia thành \(m\) trường hợp theo \(r=0,1,\ldots,m-1\).
+Mọi số nguyên đều thuộc một trong hai nhóm. Vì vậy, khi chứng minh một tính chất đúng với mọi số nguyên, ta có thể chứng minh riêng cho số chẵn và số lẻ.
 
-Ví dụ, khi chia cho 3:
+### 1.2. Đầy đủ và rời nhau
 
-\[
-n=3k,\qquad n=3k+1,\qquad n=3k+2.
-\]
+Hai đặc tính thường được xem xét khi chia trường hợp:
 
-Với số âm, vẫn dùng số dư không âm theo định lý này. Chẳng hạn, \(-1=3(-1)+2\). Không nên nhầm quy ước toán học đó với hành vi của toán tử lấy dư trong mọi ngôn ngữ lập trình.
+- **Đầy đủ (exhaustive):** mọi đối tượng hoặc tình huống trong phạm vi cần chứng minh đều thuộc ít nhất một trường hợp.
+- **Rời nhau (mutually exclusive):** không có đối tượng nào đồng thời thuộc hai trường hợp khác nhau.
 
-### 3.4. Từ định nghĩa từng phần hoặc điều kiện nhánh
+Tập các trường hợp vừa đầy đủ vừa đôi một rời nhau tạo thành một **phân hoạch** của miền. Đây là cách chia dễ kiểm tra và thường được ưu tiên.
 
-Nếu một hàm được định nghĩa khác nhau ở các miền, cách chia tự nhiên thường là các miền đó. Nếu đang chứng minh chương trình, điều kiện của `if`, `else if`, `else` cung cấp những trường hợp cần kiểm tra.
+Tuy nhiên, tính rời nhau không phải lúc nào cũng bắt buộc. Nếu các trường hợp có giao nhau nhưng vẫn bao phủ toàn bộ miền, và ta chứng minh kết luận trong từng trường hợp, kết luận vẫn hợp lệ. Khi các trường hợp chồng lấn, cần tránh đếm trùng nếu đang tính số lượng, nhưng việc chồng lấn tự nó không làm sai một chứng minh logic.
 
-Tuy nhiên, điều kiện thực sự của một nhánh `else if` còn bao gồm việc các điều kiện trước đó đều sai. Bỏ thông tin này có thể làm việc kiểm tra sai hoặc khó hơn cần thiết.
+Ví dụ, để chứng minh một số thực x thỏa \(x^2\geq 0\), ta có thể dùng hai trường hợp \(x\geq 0\) và \(x\leq 0\). Hai trường hợp cùng chứa x = 0, nên không rời nhau; chúng vẫn đầy đủ và kết luận được chứng minh trong cả hai trường hợp.
 
-## 4. Ví dụ 1: Bình phương số nguyên có số dư 0 hoặc 1 khi chia cho 4
+### 1.3. Cấu trúc chứng minh
 
-**Mệnh đề.** Với mọi \(n\in\mathbb Z\), \(n^2\) có số dư 0 hoặc 1 khi chia cho 4.
+Một chứng minh bằng chia trường hợp thường có cấu trúc:
 
-**Chứng minh.** Lấy \(n\in\mathbb Z\) tùy ý. Mỗi số nguyên hoặc chẵn hoặc lẻ.
+1. Nêu miền và giả thiết của mệnh đề.
+2. Chỉ ra các trường hợp có thể xảy ra và vì sao chúng bao phủ miền.
+3. Ghi rõ giả thiết bổ sung của từng trường hợp.
+4. Chứng minh kết luận trong từng trường hợp bằng định nghĩa hoặc kết quả đã biết.
+5. Kết hợp các trường hợp để kết luận mệnh đề đúng trên toàn miền.
 
-**Trường hợp 1: n chẵn.** Có \(k\in\mathbb Z\) sao cho \(n=2k\). Khi đó:
+Sơ đồ lập luận:
 
-\[
-n^2=4k^2.
-\]
+~~~mermaid
+flowchart TD
+    A["Mệnh đề cần chứng minh"] --> B["Chọn các trường hợp"]
+    B --> C{"Các trường hợp đã bao phủ miền?"}
+    C -- "Chưa" --> D["Bổ sung hoặc điều chỉnh trường hợp"]
+    D --> B
+    C -- "Rồi" --> E["Chứng minh trường hợp 1"]
+    C -- "Rồi" --> F["Chứng minh trường hợp 2"]
+    C -- "Rồi" --> G["Chứng minh các trường hợp còn lại"]
+    E --> H["Mỗi trường hợp đều dẫn đến kết luận"]
+    F --> H
+    G --> H
+    H --> I["Kết luận mệnh đề đúng"]
+~~~
 
-Vì \(k^2\in\mathbb Z\), \(n^2\) có số dư 0 khi chia cho 4.
+Không nhất thiết phải có nhiều trang cho mỗi trường hợp. Với một bài toán đơn giản, mỗi trường hợp có thể chỉ cần một hoặc hai phép biến đổi. Điều quan trọng là người đọc nhận ra giả thiết của trường hợp đang xét và thấy được kết luận được suy ra như thế nào.
 
-**Trường hợp 2: n lẻ.** Có \(k\in\mathbb Z\) sao cho \(n=2k+1\). Khi đó:
+## 2. Chọn cách chia trường hợp
 
-\[
-n^2=(2k+1)^2=4(k^2+k)+1.
-\]
+Không có một cách chia duy nhất cho mọi bài toán. Ta chọn tiêu chí chia sao cho:
 
-Vì \(k^2+k\in\mathbb Z\), \(n^2\) có số dư 1 khi chia cho 4.
+- Các trường hợp bao phủ chính xác miền cần xét.
+- Trong mỗi trường hợp, giả thiết bổ sung giúp đơn giản hóa biểu thức hoặc quan hệ.
+- Số trường hợp đủ ít để lập luận rõ ràng.
+- Mỗi trường hợp có thể được chứng minh bằng định nghĩa hoặc các kết quả đã biết.
 
-Hai trường hợp bao phủ mọi số nguyên. Trong mỗi trường hợp, số dư đều thuộc \(\{0,1\}\), nên kết luận đúng với mọi \(n\in\mathbb Z\). \(\square\)
+Một số tiêu chí phổ biến:
 
-### Vì sao không cần chia thành bốn trường hợp?
-
-Đề nhắc đến số dư khi chia cho 4, nên có thể xét \(n=4k+r\) với bốn giá trị của \(r\). Cách đó cũng hợp lệ. Nhưng tính chẵn lẻ đã đủ để kiểm soát số dư của bình phương và chỉ cần hai nhánh.
-
-Cách chia nên phục vụ lập luận; không nhất thiết phải sao chép nguyên con số xuất hiện trong kết luận.
-
-## 5. Ví dụ 2: Tích ba số nguyên liên tiếp chia hết cho 3
-
-**Mệnh đề.** Với mọi \(n\in\mathbb Z\):
-
-\[
-3\mid n(n+1)(n+2).
-\]
-
-**Chứng minh.** Theo phép chia có dư cho 3, xét ba trường hợp.
-
-- Nếu \(n=3k\), tích bằng \(3[k(n+1)(n+2)]\).
-- Nếu \(n=3k+1\), thì \(n+2=3(k+1)\), nên tích bằng \(3[n(n+1)(k+1)]\).
-- Nếu \(n=3k+2\), thì \(n+1=3(k+1)\), nên tích bằng \(3[n(k+1)(n+2)]\).
-
-Trong mỗi trường hợp, \(k\in\mathbb Z\) và biểu thức trong ngoặc vuông là số nguyên. Vì vậy tích chia hết cho 3. Ba số dư 0, 1, 2 bao phủ mọi số nguyên, nên mệnh đề được chứng minh. \(\square\)
-
-Không được chỉ viết “một trong ba số chắc chắn chia hết cho 3” nếu chính tính chất đó chưa được giải thích hoặc chưa được phép dùng. Phần chia trường hợp ở trên cung cấp căn cứ cho khẳng định ấy.
-
-## 6. Ví dụ 3: Chọn đúng các mốc của giá trị tuyệt đối
-
-**Mệnh đề.** Với mọi \(x\in\mathbb R\):
-
-\[
-|x-1|+|x+1|\ge2.
-\]
-
-Các biểu thức bên trong dấu giá trị tuyệt đối đổi dấu tại \(x=1\) và \(x=-1\). Vì thế, chọn ba miền:
-
-\[
-x<-1,\qquad -1\le x\le1,\qquad x>1.
-\]
-
-Chúng rời nhau và bao phủ toàn bộ \(\mathbb R\).
-
-**Trường hợp 1: x < -1.** Cả \(x-1\) và \(x+1\) đều âm, nên:
-
-\[
-|x-1|+|x+1|=-(x-1)-(x+1)=-2x>2.
-\]
-
-**Trường hợp 2: -1 ≤ x ≤ 1.** Ta có \(x-1\le0\) và \(x+1\ge0\), nên:
-
-\[
-|x-1|+|x+1|=(1-x)+(x+1)=2.
-\]
-
-**Trường hợp 3: x > 1.** Cả hai biểu thức đều dương, nên:
-
-\[
-|x-1|+|x+1|=(x-1)+(x+1)=2x>2.
-\]
-
-Trong cả ba trường hợp, tổng đều lớn hơn hoặc bằng 2. Vậy bất đẳng thức đúng với mọi số thực \(x\). \(\square\)
-
-### Kiểm tra các điểm biên
-
-Hai điểm \(-1\) và 1 đã được đưa vào trường hợp giữa. Nếu viết ba miền \(x<-1\), \(-1<x<1\), \(x>1\), lời giải sẽ thiếu hai điểm này.
-
-Mỗi nhánh có thể đạt kết quả mạnh hơn mục tiêu. Hai nhánh ngoài cho tổng lớn hơn 2; nhánh giữa cho tổng bằng 2. Cả hai dạng đều đủ để kết luận tổng lớn hơn hoặc bằng 2.
-
-## 7. Ví dụ 4: Chứng minh tồn tại bằng cách chọn theo trường hợp
-
-**Mệnh đề.** Với mỗi \(x\in\mathbb R\), tồn tại \(y\in\mathbb R\) sao cho:
-
-\[
-y\ge0\quad\land\quad y^2=x^2.
-\]
-
-Lấy \(x\) tùy ý.
-
-- Nếu \(x\ge0\), chọn \(y=x\). Khi đó \(y\ge0\) và \(y^2=x^2\).
-- Nếu \(x<0\), chọn \(y=-x\). Khi đó \(y>0\) và \(y^2=(-x)^2=x^2\).
-
-Hai trường hợp bao phủ mọi số thực, và trong mỗi trường hợp ta đã tạo được một nhân chứng hợp lệ. Vậy mệnh đề đúng. \(\square\)
-
-Không cần một biểu thức cùng dạng ở mọi nhánh. Đối tượng tồn tại được phép phụ thuộc vào \(x\), và có thể được xây dựng bằng một định nghĩa từng phần. Ở đây, hai nhánh chính là cách định nghĩa \(y=|x|\).
-
-Điều cần kiểm tra là **mọi điều kiện của nhân chứng** đều đúng trong từng nhánh. Chỉ chứng minh \(y^2=x^2\) nhưng quên \(y\ge0\) sẽ chưa hoàn thành kết luận có phép hội.
-
-## 8. Giả thiết chung và giả thiết cục bộ
-
-Giả sử đề cho \(x\in\mathbb R\) và cần chứng minh \(Q(x)\). Khi xét nhánh \(x<0\), ta được dùng điều kiện này để suy luận, chẳng hạn \(|x|=-x\).
-
-Nhưng \(|x|=-x\) chỉ được thiết lập trong nhánh đó. Sang nhánh \(x\ge0\), cần dùng \(|x|=x\). Không được mang kết quả phụ thuộc vào \(x<0\) sang phần kết luận chung như một đẳng thức đúng với mọi \(x\).
-
-Có thể hình dung lời giải như một cây:
-
-```text
-Giả thiết chung G
-├─ Trường hợp C1: dùng G và C1 để suy ra Q
-├─ Trường hợp C2: dùng G và C2 để suy ra Q
-└─ Trường hợp C3: dùng G và C3 để suy ra Q
-
-Vì C1 hoặc C2 hoặc C3 luôn xảy ra dưới G, suy ra Q.
-```
-
-Chỉ kết luận chung \(Q\) được đưa ra sau khi ghép các nhánh. Một tính chất trung gian đặc thù của nhánh không tự trở thành tính chất chung.
-
-### Một trường hợp bất khả
-
-Đôi khi một trường hợp mâu thuẫn với giả thiết chung và không chứa đối tượng nào thực sự cần xét. Khi đó có thể loại trường hợp bằng cách chỉ rõ sự bất khả.
-
-Ví dụ, nếu đề đã cho \(x>0\), nhánh \(x\le0\) không thể xảy ra. Không cần chứng minh lại mục tiêu trên một đối tượng không thể tồn tại dưới giả thiết; nhưng phải nói rõ vì sao nhánh ấy bị loại.
-
-## 9. Chia trường hợp lồng nhau
-
-Nếu bài liên quan đến hai đại lượng, có thể chia một đại lượng trước rồi tiếp tục chia đại lượng còn lại trong từng nhánh.
-
-Ví dụ, xét dấu của \(xy\) với \(x,y\in\mathbb R\). Một cách đầy đủ là:
-
-1. \(x=0\) hoặc \(y=0\): tích bằng 0.
-2. \(x>0,y>0\): tích dương.
-3. \(x>0,y<0\): tích âm.
-4. \(x<0,y>0\): tích âm.
-5. \(x<0,y<0\): tích dương.
-
-Các tổ hợp có số 0 được gom lại vì cùng một lập luận giải quyết được chúng. Nếu tách riêng ba dấu cho mỗi biến, sẽ có chín tổ hợp; vẫn đúng nhưng lặp nhiều hơn.
-
-Một bảng có thể làm rõ tính bao phủ khi số trường hợp tăng:
-
-| Dấu của x | Dấu của y | Dấu của xy |
+| Tiêu chí | Các trường hợp thường dùng | Ví dụ ứng dụng |
 |---|---|---|
-| Âm | Âm | Dương |
-| Âm | Bằng 0 | Bằng 0 |
-| Âm | Dương | Âm |
-| Bằng 0 | Bất kỳ | Bằng 0 |
-| Dương | Âm | Âm |
-| Dương | Bằng 0 | Bằng 0 |
-| Dương | Dương | Dương |
+| Tính chẵn lẻ | n chẵn, n lẻ | Chứng minh chia hết cho 2 |
+| Dấu của số | x âm, x bằng 0, x dương | Giá trị tuyệt đối, bất đẳng thức |
+| Quan hệ thứ tự | a lớn hơn b, bằng b, nhỏ hơn b | Hàm min/max, sắp xếp |
+| Số dư modulo m | 0, 1, ..., m−1 | Chứng minh tính chia hết |
+| Giá trị biên | rỗng, một phần tử, nhiều phần tử | Cấu trúc dữ liệu và thuật toán |
+| Nhánh điều kiện | điều kiện đúng, điều kiện sai | Chứng minh chương trình có if/else |
 
-Bảng tổ chức trường hợp, nhưng không tự chứng minh các quy tắc dấu nếu chúng chưa được biết. Trong một bài nhập môn sử dụng tính chất thứ tự của số thực, có thể viện dẫn các quy tắc dấu đã học làm dữ kiện nền.
+### 2.1. Chia theo định nghĩa
 
-## 10. Đọc đúng điều kiện nhánh trong chương trình
+Khi một khái niệm có định nghĩa gồm một số khả năng, hãy sử dụng chính định nghĩa đó để chia trường hợp.
 
-Xét hàm giới hạn một giá trị vào đoạn \([lower,upper]\):
+Ví dụ, một số nguyên n được gọi là chẵn nếu tồn tại \(k\in\mathbb Z\) sao cho \(n=2k\); được gọi là lẻ nếu tồn tại \(k\in\mathbb Z\) sao cho \(n=2k+1\). Tính chất chẵn hoặc lẻ cho ta một cách chia tự nhiên của tập số nguyên.
 
-```java
-static int clamp(int x, int lower, int upper) {
-    if (x < lower) {
-        return lower;
-    }
-    if (x > upper) {
-        return upper;
-    }
-    return x;
-}
-```
-
-Tiền điều kiện là:
+Tương tự, với một số thực x, định nghĩa dấu cho ba trường hợp:
 
 \[
-lower\le upper.
+x<0,\qquad x=0,\qquad x>0
 \]
 
-Một đặc tả đầy đủ của giá trị trả về \(r\) là:
+Ba trường hợp này đôi một rời nhau và bao phủ toàn bộ số thực.
+
+### 2.2. Chia theo số dư
+
+Với số nguyên n và số nguyên dương m, phép chia Euclid cho biết tồn tại duy nhất các số nguyên q và r sao cho:
 
 \[
-r=
+n=mq+r,\qquad 0\leq r<m
+\]
+
+Do đó, mọi số nguyên có đúng một số dư thuộc tập:
+
+\[
+\{0,1,2,\ldots,m-1\}
+\]
+
+Ta có thể chia chứng minh thành m trường hợp theo số dư. Chẳng hạn, khi m = 3, một số nguyên có dạng \(3k\), \(3k+1\) hoặc \(3k+2\). Cách chia này hữu ích khi mệnh đề liên quan đến tính chia hết cho 3 hoặc phần dư của biểu thức.
+
+### 2.3. Chia theo điều kiện của chương trình
+
+Một câu lệnh if/else tạo ra hai nhánh:
+
+- Điều kiện kiểm tra đúng.
+- Điều kiện kiểm tra sai.
+
+Nếu điều kiện là A, hai trường hợp \(A\) và \(\neg A\) luôn đầy đủ và rời nhau theo logic cổ điển. Vì vậy, để chứng minh một chương trình có hai nhánh, ta thường chứng minh mỗi nhánh riêng dưới giả thiết tương ứng.
+
+Nếu chương trình có nhiều nhánh else if, cần xem xét thứ tự kiểm tra. Các nhánh thực tế không chỉ là điều kiện được viết riêng lẻ; nhánh thứ hai còn ngầm giả định các điều kiện trước đó đều sai. Phần sau sẽ minh họa điều này trong chứng minh tính đúng đắn.
+
+## 3. Ví dụ 1: Tích của hai số nguyên liên tiếp luôn chẵn
+
+**Mệnh đề.** Với mọi số nguyên n, tích \(n(n+1)\) là số chẵn.
+
+**Chứng minh.** Vì n là số nguyên, n chẵn hoặc n lẻ. Ta xét hai trường hợp.
+
+**Trường hợp 1: n chẵn.**
+
+Theo định nghĩa số chẵn, tồn tại \(k\in\mathbb Z\) sao cho \(n=2k\). Khi đó:
+
+\[
+n(n+1)=2k(2k+1)=2\bigl(k(2k+1)\bigr)
+\]
+
+Vì \(k(2k+1)\) là số nguyên, tích n(n+1) có dạng 2 lần một số nguyên, nên là số chẵn.
+
+**Trường hợp 2: n lẻ.**
+
+Theo định nghĩa số lẻ, tồn tại \(k\in\mathbb Z\) sao cho \(n=2k+1\). Khi đó:
+
+\[
+\begin{aligned}
+n(n+1)
+&=(2k+1)(2k+2)\\
+&=2(2k+1)(k+1)
+\end{aligned}
+\]
+
+Vì \((2k+1)(k+1)\) là số nguyên, tích n(n+1) là số chẵn.
+
+Hai trường hợp chẵn và lẻ bao phủ toàn bộ số nguyên. Trong cả hai trường hợp, kết luận đều đúng. Do đó, với mọi số nguyên n, \(n(n+1)\) là số chẵn. \(\square\)
+
+**Điểm cần chú ý:** ta không cần kiểm tra từng số nguyên. Việc chia theo tính chẵn lẻ gom vô hạn số nguyên thành hai nhóm, và một lập luận tổng quát xử lý được toàn bộ từng nhóm.
+
+## 4. Ví dụ 2: Bình phương của số nguyên có số dư 0 hoặc 1 khi chia cho 4
+
+**Mệnh đề.** Với mọi số nguyên n:
+
+\[
+n^2\equiv 0\pmod 4
+\quad\text{hoặc}\quad
+n^2\equiv 1\pmod 4
+\]
+
+**Chứng minh.** Mọi số nguyên n là chẵn hoặc lẻ.
+
+**Trường hợp 1: n chẵn.**
+
+Viết \(n=2k\), với \(k\in\mathbb Z\). Khi đó:
+
+\[
+n^2=(2k)^2=4k^2
+\]
+
+Vì vậy, \(n^2\) chia hết cho 4 và có số dư 0.
+
+**Trường hợp 2: n lẻ.**
+
+Viết \(n=2k+1\), với \(k\in\mathbb Z\). Khi đó:
+
+\[
+\begin{aligned}
+n^2&=(2k+1)^2\\
+&=4k^2+4k+1\\
+&=4(k^2+k)+1
+\end{aligned}
+\]
+
+Do đó, \(n^2\) có số dư 1 khi chia cho 4.
+
+Hai trường hợp bao phủ toàn bộ số nguyên, nên mệnh đề được chứng minh. \(\square\)
+
+Ví dụ này minh họa cách chọn trường hợp theo modulo. Nếu bài toán hỏi số dư khi chia cho m, hãy cân nhắc biểu diễn n theo \(mq+r\) với từng giá trị r hợp lệ. Cách làm có thể tạo ra nhiều trường hợp hơn so với chia chẵn lẻ, nhưng mỗi trường hợp vẫn có cấu trúc đại số rõ ràng.
+
+## 5. Ví dụ 3: Giá trị tuyệt đối luôn không âm
+
+**Mệnh đề.** Với mọi số thực x:
+
+\[
+|x|\geq 0
+\]
+
+Theo định nghĩa:
+
+\[
+|x|=
 \begin{cases}
-lower & \text{nếu }x<lower,\\
-x & \text{nếu }lower\le x\le upper,\\
-upper & \text{nếu }x>upper.
+x & \text{nếu } x\geq 0,\\
+-x & \text{nếu } x<0.
 \end{cases}
 \]
 
-Từ đặc tả này cũng suy ra hậu điều kiện:
+**Chứng minh bằng chia trường hợp.**
+
+**Trường hợp 1: \(x\geq 0\).**
+
+Theo định nghĩa giá trị tuyệt đối, \(|x|=x\). Do giả thiết của trường hợp này là \(x\geq 0\), suy ra \(|x|\geq 0\).
+
+**Trường hợp 2: \(x<0\).**
+
+Theo định nghĩa, \(|x|=-x\). Từ \(x<0\), nhân hai vế với -1 và đổi chiều bất đẳng thức, ta được \(-x>0\). Do đó \(|x|>0\), suy ra \(|x|\geq 0\).
+
+Hai trường hợp \(x\geq0\) và \(x<0\) đầy đủ, không giao nhau và bao phủ tập số thực. Vậy giá trị tuyệt đối của mọi số thực đều không âm. \(\square\)
+
+Ở ví dụ này, trường hợp đầu gồm cả x = 0. Nếu tách thành x dương, x bằng 0 và x âm, ta vẫn có một chứng minh đúng, nhưng có thêm một trường hợp. Hãy chọn cách chia vừa đủ để làm rõ lập luận.
+
+## 6. Ví dụ 4: Chứng minh hàm tìm giá trị lớn hơn đúng theo đặc tả
+
+Phương pháp chia trường hợp không chỉ dùng cho chứng minh số học. Nó còn là cách tự nhiên để chứng minh tính đúng đắn của chương trình có nhánh điều kiện.
+
+Xét hàm trả về số lớn hơn trong hai giá trị a và b:
+
+~~~text
+function max(a, b):
+    if a >= b:
+        return a
+    else:
+        return b
+~~~
+
+Ta muốn chứng minh kết quả r thỏa đặc tả:
 
 \[
-lower\le r\le upper.
+r\geq a\quad\land\quad r\geq b
 \]
 
-### 10.1. Nhánh trả về lower
-
-Điều kiện thực sự là \(x<lower\). Hàm trả \(r=lower\), đúng theo đặc tả. Do \(lower\le upper\), giá trị trả về nằm trong đoạn.
-
-### 10.2. Nhánh trả về upper
-
-Để đến nhánh này, điều kiện thứ nhất đã sai. Vì vậy biết thêm \(x\ge lower\). Điều kiện thứ hai đúng là \(x>upper\).
-
-Hàm trả \(r=upper\), đúng theo đặc tả và nằm trong đoạn nhờ tiền điều kiện.
-
-Trong bài này, riêng \(x>upper\) đã đủ chọn giá trị \(upper\). Tuy nhiên, thông tin điều kiện trước đó sai vẫn là một phần của trạng thái khi đi vào nhánh.
-
-### 10.3. Nhánh trả về x
-
-Cả hai phép kiểm tra đều sai:
+và:
 
 \[
-\neg(x<lower)\land\neg(x>upper).
+r=a\quad\lor\quad r=b
 \]
 
-Trên kiểu `int` với thứ tự thông thường, điều đó tương đương:
+Nói cách khác, kết quả không nhỏ hơn giá trị nào trong hai đầu vào và phải bằng một trong hai giá trị đó.
+
+**Chứng minh.** Vì hai giá trị a và b có thể so sánh trong tập số đang xét, một trong hai điều kiện \(a\geq b\) hoặc \(a<b\) phải đúng. Hai trường hợp này rời nhau và bao phủ mọi cặp a, b.
+
+**Trường hợp 1: \(a\geq b\).**
+
+Điều kiện if đúng, chương trình trả về \(r=a\). Từ \(a\geq b\), ta có:
 
 \[
-lower\le x\le upper.
+r=a\geq b,\qquad r=a\geq a
 \]
 
-Trả \(r=x\) đúng theo đặc tả và nằm trong đoạn.
+Kết quả bằng một trong hai đầu vào và không nhỏ hơn đầu vào còn lại. Đặc tả được thỏa mãn.
 
-Ba đường trả về bao phủ mọi đầu vào thỏa tiền điều kiện. Hàm không có vòng lặp hoặc đệ quy, các phép so sánh và trả về đều kết thúc, nên lập luận cũng bảo đảm hàm kết thúc. Hàm chỉ so sánh và trả các giá trị sẵn có, không thực hiện phép tính số học có nguy cơ tràn trong ví dụ này.
+**Trường hợp 2: \(a<b\).**
 
-### 10.4. Vì sao tiền điều kiện cần thiết?
+Điều kiện if sai, chương trình đi vào nhánh else và trả về \(r=b\). Từ \(a<b\), ta có:
 
-Nếu \(lower>upper\), không tồn tại giá trị nào thỏa \(lower\le r\le upper\). Không thể chứng minh một hậu điều kiện bất khả cho các đầu vào như vậy bằng cách chỉ thay đổi cách phân tích nhánh.
+\[
+r=b>a,\qquad r=b\geq b
+\]
 
-Cần hoặc giới hạn đầu vào bằng tiền điều kiện, hoặc thiết kế hành vi xử lý cận không hợp lệ rồi ghi hành vi đó vào đặc tả.
+Kết quả bằng một trong hai đầu vào và không nhỏ hơn đầu vào còn lại. Đặc tả cũng được thỏa mãn.
 
-## 11. Các nhánh có điều kiện chồng nhau
+Hai trường hợp bao phủ tất cả khả năng so sánh giữa a và b. Vì mỗi nhánh đều trả về giá trị thỏa đặc tả, hàm trả về giá trị lớn nhất trong hai đầu vào. \(\square\)
 
-Xét cấu trúc:
+**Trường hợp bằng nhau được xử lý ở đâu?** Nếu \(a=b\), điều kiện \(a\geq b\) đúng, nên chương trình trả về a. Vì a bằng b, kết quả vẫn là giá trị lớn nhất. Không cần thêm một nhánh riêng cho trường hợp bằng nhau.
 
-```java
-if (score >= 80) {
-    // nhánh A
-} else if (score >= 50) {
-    // nhánh B
-} else {
-    // nhánh C
-}
-```
+Ví dụ này cho thấy một chứng minh chương trình cần liên kết ba thành phần: điều kiện nhánh, hành động trong nhánh và đặc tả đầu ra. Chỉ nói “điều kiện đúng thì trả về a” là chưa đủ; ta phải dùng giả thiết của nhánh để chứng minh kết quả thỏa đặc tả.
 
-Nếu `score` là số nguyên, điều kiện đầy đủ là:
+## 7. Chứng minh với nhiều trường hợp
 
-- Nhánh A: \(score\ge80\).
-- Nhánh B: \(score<80\land score\ge50\), tức \(50\le score<80\).
-- Nhánh C: \(score<80\land score<50\), rút gọn thành \(score<50\).
+Khi một biến có nhiều khả năng, ta có thể tạo ba hoặc nhiều trường hợp. Chẳng hạn, để phân tích dấu của một số thực x, dùng:
 
-Điều kiện viết trực tiếp ở `else if` chồng với điều kiện `if`, nhưng **các đường thực thi thực sự** là rời nhau vì nhánh sau chỉ được xét khi nhánh trước không được chọn.
+\[
+x<0,\qquad x=0,\qquad x>0
+\]
 
-Nếu đổi thứ tự thành kiểm tra `score >= 50` trước rồi mới `else if (score >= 80)`, nhánh sau không thể được chọn. Một giá trị từ 80 trở lên đã được nhánh đầu bắt lấy. Điều này cho thấy thứ tự nhánh là một phần của hành vi chương trình, dù trong một chứng minh toán học các trường hợp bao phủ có thể trình bày theo nhiều thứ tự.
+Để phân tích phần dư khi chia cho 5, dùng:
 
-## 12. Chia trường hợp và kiểm thử hỗ trợ nhau như thế nào?
+\[
+n=5q+r,\qquad r\in\{0,1,2,3,4\}
+\]
 
-Một chứng minh theo nhánh chỉ ra những nhóm đầu vào có cách xử lý khác nhau. Các nhóm đó có thể gợi ý ca kiểm thử.
+Trong đó q là số nguyên. Năm trường hợp này đầy đủ và đôi một rời nhau theo định lý chia Euclid.
 
-Với `clamp`, các giá trị đáng xét gồm:
+### 7.1. Ví dụ về ba trường hợp
 
-- Nhỏ hơn `lower`.
-- Bằng `lower`.
-- Nằm giữa hai cận.
-- Bằng `upper`.
-- Lớn hơn `upper`.
-- Hai cận bằng nhau.
+**Mệnh đề.** Với mọi số thực x, ta có:
 
-Những ca này giúp phát hiện lỗi dấu so sánh hoặc giá trị biên. Tuy nhiên, một giá trị đại diện trong mỗi nhánh chưa chứng minh nhánh đúng với mọi đầu vào của nhánh. Chứng minh vẫn cần lập luận từ điều kiện nhánh đến hậu điều kiện.
+\[
+x^2+1>0
+\]
 
-Ngược lại, nếu miền hữu hạn nhỏ và đã kiểm tra toàn bộ đối tượng bằng một quy trình đúng, việc liệt kê đầy đủ có thể hoàn thành chứng minh cho chính miền ấy. Cần phân biệt kiểm tra mọi trường hợp với chỉ chọn một số ví dụ tiêu biểu.
+Ta chia thành ba trường hợp theo dấu của x.
 
-## 13. Lỗi thường gặp và cách sửa
+- Nếu \(x<0\), thì \(x^2\geq0\), nên \(x^2+1\geq1>0\).
+- Nếu \(x=0\), thì \(x^2+1=1>0\).
+- Nếu \(x>0\), thì \(x^2\geq0\), nên \(x^2+1\geq1>0\).
 
-### 13.1. Thiếu trường hợp bằng nhau
+Ba trường hợp bao phủ toàn bộ số thực. Trong mỗi trường hợp, biểu thức đều dương, nên mệnh đề đúng với mọi x. \(\square\)
 
-Nếu cần so sánh hai số thực \(a,b\), chỉ xét \(a<b\) và \(a>b\) sẽ bỏ sót \(a=b\). Có thể dùng ba trường hợp hoặc ghép dấu bằng vào một phía, như \(a\le b\) và \(a>b\).
+Trong ví dụ này, ta cũng có thể chứng minh ngắn hơn bằng cách dùng tính chất \(x^2\geq0\). Chia trường hợp vẫn là một phương pháp hợp lệ, nhưng không phải lúc nào cũng là cách ngắn nhất. Hãy dùng nó khi việc chia giúp làm rõ giả thiết hoặc xử lý các nhánh khác nhau.
 
-### 13.2. Chia thành những trường hợp không bao phủ miền
+### 7.2. Không cần mỗi trường hợp có cùng kiểu lập luận
 
-Với hai số nguyên \(a,b\), “cả hai chẵn” và “cả hai lẻ” chưa đủ. Cần thêm hai tổ hợp khác tính chẵn lẻ, trừ khi giả thiết chung đã loại chúng.
+Một trường hợp có thể dùng biến đổi đại số, trường hợp khác dùng định nghĩa, và trường hợp còn lại dùng một kết quả đã chứng minh. Điều cần thống nhất là kết luận cuối cùng phải giống nhau.
 
-Trước khi chứng minh từng nhánh, nên kiểm tra xem hợp của các điều kiện có thực sự chứa toàn bộ miền cần xét không.
+Ví dụ, khi chứng minh một điều kiện về cấu trúc dữ liệu, trường hợp danh sách rỗng có thể được xử lý từ định nghĩa; trường hợp danh sách có một phần tử có thể suy ra trực tiếp; trường hợp có nhiều phần tử có thể dùng quy nạp hoặc tính chất của thao tác. Việc chia trường hợp giúp tổ chức chứng minh, còn kỹ thuật bên trong từng trường hợp có thể khác nhau.
 
-### 13.3. Chỉ kiểm tra một ví dụ trong mỗi trường hợp
+## 8. Chia trường hợp trong chứng minh thuật toán
 
-Lấy \(n=2\) cho nhánh chẵn và \(n=3\) cho nhánh lẻ không chứng minh một khẳng định cho mọi số nguyên. Trong từng nhánh, cần dùng một phần tử tùy ý, chẳng hạn \(n=2k\) với \(k\in\mathbb Z\) tùy ý phù hợp.
+Một thuật toán thường có các nhánh xử lý dựa trên giá trị đầu vào hoặc trạng thái hiện tại. Để chứng minh thuật toán đúng, ta có thể chia miền đầu vào theo các điều kiện mà chương trình kiểm tra.
 
-### 13.4. Kết luận khác nhau nhưng chưa nối với mục tiêu chung
+### 8.1. Điều kiện if/else
 
-Nếu nhánh thứ nhất suy ra \(A\), nhánh thứ hai suy ra \(B\), không thể lập tức kết luận \(Q\) khi chưa chỉ ra \(A\rightarrow Q\) và \(B\rightarrow Q\).
+Với đoạn chương trình:
 
-Trong ví dụ giá trị tuyệt đối, các kết quả \(>2\) và \(=2\) đều dẫn đến mục tiêu chung \(\ge2\); chính mối liên hệ đó làm việc ghép nhánh hợp lệ.
+~~~text
+if condition:
+    branch_A
+else:
+    branch_B
+~~~
 
-### 13.5. Dùng giả thiết cục bộ ngoài nhánh
+Ta chứng minh:
 
-Từ nhánh \(x>0\), ta có thể chia cho \(x\) mà không chia cho 0. Nếu đem phép chia đó áp dụng sang nhánh \(x=0\), lập luận sai. Cần ghi rõ phạm vi của những thông tin dùng trong từng bước.
+- Nếu condition đúng, branch_A tạo ra trạng thái hoặc kết quả thỏa yêu cầu.
+- Nếu condition sai, branch_B tạo ra trạng thái hoặc kết quả thỏa yêu cầu.
 
-### 13.6. Chia quá nhiều trường hợp mà không có lý do
+Hai trường hợp đúng/sai của một điều kiện Boolean bao phủ mọi khả năng. Đây là cấu trúc tương ứng trực tiếp với chứng minh bằng chia trường hợp.
 
-Một lời giải có thể đúng nhưng khó theo dõi nếu liệt kê mọi tổ hợp nhỏ. Hãy thử gom các trường hợp có cùng phép suy luận, dùng tính đối xứng hoặc chọn một tính chất trung gian chung.
-
-Khi viết “trường hợp còn lại tương tự”, cần bảo đảm phép hoán đổi thực sự giữ nguyên giả thiết và kết luận. Quan hệ đối xứng giữa \(a,b\) có thể cho phép đổi vai trò; một quan hệ có hướng thì không tự cho phép điều đó.
-
-## 14. Bài tập có lời giải
-
-### Bài 1: Kiểm tra tính bao phủ
-
-Trên \(\mathbb R\), hai trường hợp \(x\le1\) và \(x\ge0\) có dùng được để chứng minh cùng một kết luận cho mọi \(x\) không?
-
-**Lời giải:** Có, nếu kết luận được chứng minh đúng trong mỗi trường hợp. Hợp của hai miền là toàn bộ \(\mathbb R\), dù chúng chồng nhau trên \([0,1]\). Tính rời nhau không bắt buộc.
-
-### Bài 2: Sửa cách chia thiếu
-
-Một lời giải cho mọi số thực \(x\) chỉ xét \(x<0\) và \(x>0\). Cần sửa gì?
-
-**Lời giải:** Thêm trường hợp \(x=0\), hoặc gộp thành \(x\le0\) và \(x>0\), hoặc \(x<0\) và \(x\ge0\). Nếu đề đã có \(x\ne0\), hai nhánh ban đầu lại đủ dưới giả thiết đó.
-
-### Bài 3: Tổng lẻ
-
-Chứng minh: nếu \(a,b\in\mathbb Z\) và \(a+b\) lẻ thì đúng một trong hai số \(a,b\) lẻ.
-
-**Lời giải:** Xét bốn tổ hợp chẵn lẻ. Nếu cả hai chẵn, tổng chẵn, trái với giả thiết. Nếu cả hai lẻ, viết \(a=2r+1,b=2s+1\), tổng bằng \(2(r+s+1)\), cũng chẵn, nên trường hợp này không thể xảy ra. Hai tổ hợp còn lại là chẵn–lẻ và lẻ–chẵn; trong mỗi tổ hợp có đúng một số lẻ. Bốn tổ hợp bao phủ mọi cặp số nguyên, nên kết luận đúng.
-
-### Bài 4: Điều kiện thực sự của nhánh
+### 8.2. Chuỗi if/else if
 
 Xét:
 
-```java
-if (x < 0) {
-    return -1;
-} else if (x > 0) {
-    return 1;
-} else {
-    return 0;
-}
-```
+~~~text
+if x < 0:
+    result = "negative"
+else if x == 0:
+    result = "zero"
+else:
+    result = "positive"
+~~~
 
-Với `x` kiểu `int`, điều kiện của nhánh cuối là gì?
+Các nhánh thực tế tương ứng với:
 
-**Lời giải:** Cả \(x<0\) và \(x>0\) đều sai, nên \(x\ge0\land x\le0\), tức \(x=0\). Ba nhánh biểu đạt dấu của số nguyên và bao phủ toàn miền `int`.
+1. \(x<0\).
+2. \(x\geq0\land x=0\), tương đương \(x=0\).
+3. \(x\geq0\land x\ne0\), tương đương \(x>0\).
 
-### Bài 5: Nhánh đúng chưa đủ
+Nhánh thứ hai được kiểm tra sau khi nhánh đầu thất bại. Nhánh cuối chỉ được chạy nếu cả hai điều kiện trước đều sai. Vì vậy, khi chứng minh, cần dùng điều kiện hiệu lực thực tế của từng nhánh, không chỉ nhìn riêng biểu thức điều kiện được viết sau từ khóa else if.
 
-Một người chứng minh hàm luôn trả số không âm bằng cách phân tích nhánh `x >= 0`, trong đó hàm trả `x`. Còn thiếu gì?
+Ba nhánh cuối cùng là rời nhau và bao phủ tập số thực. Nếu bỏ mất điều kiện \(x\geq0\) trong cách diễn giải nhánh thứ hai hoặc không suy ra \(x>0\) ở nhánh cuối, ta có thể bỏ qua một phần quan trọng của lập luận.
 
-**Lời giải:** Cần xử lý mọi đường thực thi còn lại, đặc biệt khi \(x<0\), và kiểm tra những đường đó kết thúc theo đặc tả. Một nhánh đúng không bảo đảm toàn hàm đúng.
+### 8.3. Trường hợp biên trong thuật toán
 
-### Bài 6: Tách theo số dư
+Một số thuật toán có cách xử lý khác nhau cho:
 
-Hãy chứng minh \(n^2+n\) chẵn với mọi \(n\in\mathbb Z\) bằng chia trường hợp.
+- Dữ liệu rỗng và dữ liệu không rỗng.
+- Mảng có một phần tử và mảng có nhiều phần tử.
+- Giá trị nằm trong miền hợp lệ và ngoài miền hợp lệ.
+- Con trỏ hoặc chỉ số ở đầu, ở giữa và ở cuối cấu trúc.
+- Đồ thị không có cạnh, có một cạnh hoặc có nhiều cạnh.
 
-**Lời giải:** Nếu \(n=2k\), thì \(n^2+n=2(2k^2+k)\). Nếu \(n=2k+1\), thì \(n^2+n=4k^2+6k+2=2(2k^2+3k+1)\). Các hệ số trong ngoặc đều nguyên, nên cả hai nhánh cho số chẵn. Tính chẵn lẻ bao phủ mọi số nguyên.
+Không phải lúc nào cũng cần tạo một trường hợp riêng cho từng giá trị. Hãy chia theo những điều kiện làm thay đổi hành vi hoặc lập luận. Ví dụ, với thuật toán tìm phần tử lớn nhất trong mảng không rỗng, trường hợp mảng có một phần tử là cơ sở đơn giản; trường hợp nhiều phần tử có thể dựa vào bất biến khi duyệt.
 
-## 15. Thói quen viết một lời giải dễ kiểm tra
+### 8.4. Bao phủ trường hợp và kiểm thử
 
-Trước phần chia, nêu miền và lý do các trường hợp bao phủ. Trong mỗi nhánh, ghi điều kiện cục bộ, thực hiện lập luận cho một đối tượng tùy ý của nhánh và nối kết quả với cùng mục tiêu chung. Sau phần chia, giải thích rằng các nhánh đã xử lý hết phạm vi cần chứng minh.
+Kiểm thử có thể dùng các nhóm đầu vào tương tự như các trường hợp trong chứng minh: số âm, số 0, số dương; mảng rỗng, mảng một phần tử, mảng nhiều phần tử; giá trị biên và giá trị nằm giữa.
 
-Khi dùng cho chương trình, viết điều kiện đầy đủ của mỗi đường thực thi, gồm cả các điều kiện trước đó đã sai. Kiểm tra riêng những điểm biên, đường trả về và trường hợp dữ liệu rỗng nếu chúng thuộc miền đầu vào. Cấu trúc này làm rõ phần nào đã được chứng minh và giúp phát hiện ngay một nhánh còn bị bỏ sót.
+Tuy nhiên, kiểm thử một số ví dụ trong từng nhóm không thay thế được chứng minh tổng quát. Một chương trình có thể chạy đúng trên các ca đã chọn nhưng vẫn sai ở một đầu vào chưa được kiểm thử. Chứng minh bằng chia trường hợp lập luận cho mọi phần tử trong từng nhóm, dựa trên định nghĩa và giả thiết, thay vì chỉ quan sát một vài kết quả chạy.
+
+## 9. Cách kiểm tra tính đầy đủ của các trường hợp
+
+Một chứng minh có thể lập luận rất đúng trong từng trường hợp nhưng vẫn không đủ nếu bỏ sót một phần miền. Vì vậy, việc xác minh tính đầy đủ phải được xem như một bước riêng.
+
+Một số cách kiểm tra:
+
+**Dùng định nghĩa phân hoạch.** Nếu chia theo chẵn/lẻ, chứng minh hoặc viện dẫn rằng mọi số nguyên đều chẵn hoặc lẻ và không thể vừa chẵn vừa lẻ.
+
+**Dùng quan hệ thứ tự.** Với hai số thực a, b, đúng một trong ba khả năng \(a<b\), \(a=b\), \(a>b\) xảy ra. Nếu chỉ cần chọn giá trị lớn hơn, có thể gộp hai khả năng đầu thành \(a\leq b\) và trường hợp còn lại \(a>b\).
+
+**Dùng định lý chia Euclid.** Với số nguyên n và m dương, số dư r luôn thuộc \(\{0,\ldots,m-1\}\). Đây là cơ sở để chia theo modulo.
+
+**Dùng phép phủ định.** Để kiểm tra các trường hợp có bỏ sót hay không, hãy thử giả sử tồn tại một đối tượng không thuộc trường hợp nào. Nếu điều đó mâu thuẫn với giả thiết hoặc định nghĩa của miền, việc chia đã đầy đủ.
+
+**Kiểm tra các giá trị biên.** Nếu dùng điều kiện \(x<0\) và \(x>0\), hãy hỏi x = 0 được xử lý ở đâu. Nếu dùng \(i< n-1\) và \(i>n-1\), hãy hỏi \(i=n-1\) được xử lý ở đâu. Giá trị biên thường làm lộ ra khoảng trống trong phân hoạch.
+
+## 10. Những lỗi thường gặp
+
+**Bỏ sót trường hợp biên.** Chia số thực thành x âm và x dương sẽ bỏ sót x = 0. Phải thêm trường hợp bằng 0 hoặc dùng một trong hai điều kiện bao gồm dấu bằng.
+
+**Dùng các trường hợp không bao phủ giả thiết.** Nếu chỉ xét n chẵn và n chia hết cho 3, ta chưa bao phủ mọi số nguyên. Hai điều kiện này không phải hai khả năng loại trừ lẫn nhau và còn bỏ qua nhiều giá trị khác.
+
+**Cho rằng các trường hợp bắt buộc phải rời nhau.** Đối với chứng minh kết luận, tính đầy đủ là điều kiện cốt yếu. Các trường hợp chồng lấn vẫn có thể dùng được nếu kết luận được chứng minh trong mọi trường hợp.
+
+**Chứng minh một trường hợp rồi suy ra tất cả.** Ví dụ, kiểm tra n = 2 và thấy \(n(n+1)\) chẵn không chứng minh mệnh đề đúng với mọi n. Mỗi trường hợp phải được chứng minh tổng quát bằng biến và định nghĩa.
+
+**Dùng giả thiết của trường hợp khác.** Khi đang xét \(x<0\), không thể dùng \(x\geq0\). Hãy ghi rõ giả thiết hiện tại trước khi biến đổi.
+
+**Không giải thích vì sao các trường hợp bao phủ miền.** Một danh sách các trường hợp có vẻ hợp lý chưa phải là chứng minh đầy đủ. Cần nêu căn cứ từ định nghĩa, thứ tự hoặc định lý.
+
+**Nhầm chứng minh bằng chia trường hợp với liệt kê thử nghiệm.** Liệt kê một số giá trị chỉ kiểm tra ví dụ. Chứng minh cần xử lý mọi giá trị thuộc từng trường hợp.
+
+**Chia quá nhiều trường hợp không cần thiết.** Nếu một tính chất có thể chứng minh trực tiếp, việc chia thành nhiều nhóm có thể làm lập luận dài hơn và tăng nguy cơ sai sót. Hãy chọn tiêu chí chia giúp đơn giản hóa chứng minh.
+
+**Không xét đúng ngữ nghĩa của else if.** Nhánh sau chỉ được thực hiện khi các nhánh trước không được chọn. Bỏ qua các điều kiện phủ định tích lũy có thể khiến lập luận về nhánh không chính xác.
+
+## 11. Quy trình thực hành
+
+Khi gặp một mệnh đề có thể chứng minh bằng chia trường hợp, hãy thực hiện:
+
+1. **Viết rõ điều cần chứng minh.** Xác định biến, miền và kết luận chính xác.
+2. **Tìm thuộc tính làm thay đổi lập luận.** Cân nhắc chẵn/lẻ, dấu, số dư, quan hệ thứ tự, trạng thái rỗng hoặc điều kiện nhánh.
+3. **Định nghĩa từng trường hợp.** Viết bằng bất đẳng thức, đẳng thức, điều kiện logic hoặc dạng biểu diễn đại số.
+4. **Kiểm tra tính đầy đủ.** Chứng minh mọi đối tượng hợp lệ thuộc ít nhất một trường hợp.
+5. **Kiểm tra tính rời nhau nếu cần.** Nếu muốn tạo phân hoạch, xác minh không có đối tượng nào nằm trong hai trường hợp. Nếu có chồng lấn, bảo đảm lập luận vẫn xử lý được.
+6. **Chứng minh từng trường hợp.** Chỉ sử dụng giả thiết chung và giả thiết của trường hợp hiện tại.
+7. **Kết hợp kết quả.** Nêu rõ vì các trường hợp bao phủ miền và kết luận đúng trong mỗi trường hợp nên mệnh đề đúng trên toàn miền.
+8. **Thử phản ví dụ và giá trị biên.** Việc này giúp phát hiện cách chia thiếu hoặc giả thiết bị dùng sai.
+
+Một bản chứng minh hoàn chỉnh không chỉ có các phép biến đổi đại số. Nó còn phải cho người đọc biết vì sao ta được phép chia như vậy và tại sao không còn tình huống nào chưa được xét.
+
+## 12. Bài tập tự kiểm tra
+
+### Bài 1: Chia theo tính chẵn lẻ
+
+Chứng minh rằng với mọi số nguyên n, \(n^2+n\) là số chẵn.
+
+**Gợi ý:** Xét hai trường hợp n chẵn và n lẻ. Trong mỗi trường hợp, viết n theo dạng \(2k\) hoặc \(2k+1\).
+
+**Đáp án tóm tắt:** Nếu \(n=2k\), thì \(n^2+n=2k(2k+1)\), là số chẵn. Nếu \(n=2k+1\), thì \(n^2+n=(2k+1)(2k+2)=2(2k+1)(k+1)\), cũng là số chẵn. Hai trường hợp bao phủ mọi số nguyên.
+
+### Bài 2: Chia theo dấu
+
+Chứng minh rằng với mọi số thực x, \(|x|=0\) khi và chỉ khi \(x=0\).
+
+**Gợi ý:** Xét x âm, x bằng 0 và x dương theo định nghĩa giá trị tuyệt đối.
+
+**Đáp án tóm tắt:** Nếu x = 0 thì \(|x|=0\). Ngược lại, nếu x < 0 thì \(|x|=-x>0\); nếu x > 0 thì \(|x|=x>0\). Do đó chỉ trường hợp x = 0 cho giá trị tuyệt đối bằng 0.
+
+### Bài 3: Chia theo số dư
+
+Chứng minh rằng bình phương của mọi số nguyên khi chia cho 3 chỉ có thể có số dư 0 hoặc 1.
+
+**Gợi ý:** Viết \(n=3k\), \(n=3k+1\) hoặc \(n=3k+2\).
+
+**Đáp án tóm tắt:** Nếu n = 3k thì \(n^2=9k^2\), dư 0. Nếu n = 3k+1 thì \(n^2=9k^2+6k+1=3(3k^2+2k)+1\), dư 1. Nếu n = 3k+2 thì \(n^2=9k^2+12k+4=3(3k^2+4k+1)+1\), dư 1. Ba trường hợp bao phủ toàn bộ số nguyên theo định lý chia Euclid.
+
+### Bài 4: Kiểm tra tính đầy đủ
+
+Một người muốn chứng minh mọi số thực x đều thỏa \(x^2\geq x\), rồi chia thành hai trường hợp x âm và x dương. Hãy chỉ ra những vấn đề trong lập luận và xác định mệnh đề có đúng với mọi số thực hay không.
+
+**Đáp án:** Cách chia x âm và x dương chưa đầy đủ vì bỏ sót x = 0. Có thể dùng hai trường hợp \(x\leq0\) và \(x>0\), hoặc ba trường hợp \(x<0\), x = 0 và \(x>0\). Tuy nhiên, bổ sung trường hợp bị thiếu vẫn chưa đủ để chứng minh mệnh đề, vì bản thân mệnh đề không đúng với mọi số thực. Chẳng hạn, với \(x=\frac12\), ta có \(x^2=\frac14<\frac12=x\). Thực tế, \(x^2\geq x\) đúng khi \(x\leq0\) hoặc \(x\geq1\), vì \(x^2-x=x(x-1)\geq0\) trong hai miền đó; nó sai khi \(0<x<1\). Ví dụ này cho thấy phải kiểm tra cả tính đầy đủ của các trường hợp lẫn tính đúng của kết luận trong từng trường hợp.
+
+### Bài 5: Chứng minh nhánh chương trình
+
+Xét hàm:
+
+~~~text
+function absoluteValue(x):
+    if x >= 0:
+        return x
+    else:
+        return -x
+~~~
+
+Hãy chứng minh hàm trả về \(|x|\) với mọi số thực x.
+
+**Đáp án tóm tắt:** Nếu \(x\geq0\), hàm trả về x, đúng theo định nghĩa giá trị tuyệt đối. Nếu \(x<0\), hàm trả về -x, cũng đúng theo định nghĩa. Hai trường hợp đúng/sai của điều kiện bao phủ mọi số thực, nên hàm trả về \(|x|\).
+
+## Kết luận
+
+Chứng minh bằng chia trường hợp dựa trên một nguyên lý đơn giản: nếu mọi khả năng đều được bao phủ và kết luận đúng trong từng khả năng, kết luận đúng trên toàn bộ miền. Để sử dụng phương pháp này chính xác, cần chọn tiêu chí chia phù hợp, xác minh tính đầy đủ, nêu giả thiết của từng trường hợp và kết hợp các kết quả một cách rõ ràng. Từ chứng minh tính chẵn lẻ và số dư đến kiểm chứng các nhánh if/else, phương pháp này giúp biến một lập luận tổng quát thành những phần nhỏ có thể kiểm tra và giải thích được.

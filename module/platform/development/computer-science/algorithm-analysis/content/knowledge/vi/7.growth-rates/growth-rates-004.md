@@ -1,106 +1,197 @@
 # So sánh \(n^{\log n}\), \(2^n\) và \(n!\)
 
-Khi đánh giá thuật toán, ta cần biết thời gian hoặc bộ nhớ tăng nhanh đến đâu khi kích thước đầu vào \(n\) lớn dần. Những biểu thức như \(n^{\log n}\), \(2^n\) và \(n!\) đều tăng nhanh, nhưng chúng không tăng cùng tốc độ. Thứ tự tăng trưởng giúp ta nhận ra thuật toán nào có thể mở rộng đến đầu vào lớn, thuật toán nào chỉ phù hợp với kích thước nhỏ và vì sao việc liệt kê mọi khả năng thường trở nên rất tốn kém.
+Khi kích thước đầu vào tăng, các hàm chi phí có thể tăng theo những tốc độ rất khác nhau. Ba biểu thức \(n^{\log n}\), \(2^n\) và \(n!\) đều tăng nhanh, nhưng chúng không cùng một bậc. Muốn so sánh chính xác, ta cần xét hành vi khi \(n\) tiến tới vô hạn, thay vì chỉ thử một vài giá trị nhỏ.
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, phân tích tốc độ tăng là một phần của việc đánh giá thời gian, bộ nhớ và khả năng mở rộng. Ta cần kết hợp ký pháp tiệm cận với mô hình chi phí, cấu trúc bài toán và yêu cầu đầu ra. Bài này tập trung so sánh ba hàm \(n^{\log n}\), \(2^n\) và \(n!\), giải thích thứ tự của chúng bằng logarit và công thức Stirling, rồi liên hệ với các dạng thuật toán thường gặp.
-
-Sau bài học, người học có thể:
-
-- Nhận biết \(n^{\log n}\) là tốc độ tăng siêu đa thức nhưng dưới hàm mũ.
-- Giải thích vì sao \(n^{\log n}\) tăng chậm hơn \(2^n\) khi \(n\) đủ lớn.
-- Giải thích vì sao \(2^n\) tăng chậm hơn \(n!\) khi \(n\) đủ lớn.
-- Dùng logarit để so sánh các hàm tăng rất nhanh.
-- Nhận biết vai trò của cơ số logarit và tránh kết luận mơ hồ khi chưa nêu quy ước.
-- Liên hệ các tốc độ tăng với tìm kiếm, liệt kê tập con, hoán vị và chi phí đầu ra.
-
-## 1. Ba hàm cần so sánh
-
-Trước tiên, ta xác định ý nghĩa của từng biểu thức.
-
-| Hàm | Dạng tăng trưởng | Trực giác |
-|---|---|---|
-| \(n^{\log n}\) | Siêu đa thức, dưới hàm mũ | Cơ số và số mũ đều phụ thuộc kích thước đầu vào |
-| \(2^n\) | Hàm mũ | Mỗi khi tăng \(n\) thêm 1, giá trị được nhân đôi |
-| \(n!\) | Giai thừa | Nhân liên tiếp các số nguyên từ 1 đến \(n\) |
-
-Trong bài này, khi viết \(\log n\) trong số mũ, ta hiểu đó là logarit với một cơ số cố định \(b>1\), tức:
+Kết quả quan trọng của bài học là thứ tự tăng trưởng:
 
 \[
-n^{\log_b n}.
+\boxed{n^{\log n}\ll 2^n\ll n!}
 \]
 
-Trong nhiều tài liệu thuật toán, quy ước thường dùng là \(b=2\), khi đó biểu thức là \(n^{\log_2 n}\). Cần nêu cơ số khi muốn so sánh chính xác các biểu thức dạng này, vì đổi cơ số logarit làm thay đổi một hằng số trong số mũ, và hằng số đó không thể được bỏ qua như một hệ số nhân bên ngoài.
+Ở đây, dấu \(\ll\) được hiểu theo nghĩa hàm bên trái nhỏ hơn hàm bên phải một cách nghiêm ngặt về tiệm cận: tỷ số giữa hàm bên trái và hàm bên phải tiến về \(0\).
 
-Ba hàm đều được xét với \(n\) là số nguyên dương và \(n\) tiến tới vô hạn. Thứ tự tiệm cận mô tả hành vi dài hạn; ở đầu vào nhỏ, giá trị cụ thể có thể chưa phản ánh thứ tự đó.
+Bài học thuộc môn **Computer Science Algorithm Analysis**, nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán theo quy mô đầu vào. Ta sẽ dùng logarit, tỷ số và công thức Stirling để chứng minh thứ tự tăng trưởng, giải thích ý nghĩa của từng hàm trong thiết kế thuật toán và nhận diện những lỗi thường gặp khi so sánh độ phức tạp.
 
-## 2. \(n^{\log n}\): nhanh hơn mọi đa thức cố định
+## 1. Chuẩn bị: hiểu đúng ký hiệu và cơ số logarit
 
-Một đa thức bậc \(k\) có dạng tăng trưởng \(n^k\), trong đó \(k\) là hằng số. Với \(n^{\log_b n}\), số mũ \(\log_b n\) tăng dần theo \(n\), nên nó không phải một đa thức có bậc cố định.
-
-Ta có thể chứng minh rằng với mọi hằng số \(k>0\):
+Trong bài này, \(n\) là số nguyên dương và ta xét giới hạn khi \(n\to\infty\). Ký hiệu \(\log n\) có thể dùng bất kỳ cơ số cố định lớn hơn \(1\). Để các phép biến đổi rõ ràng, khi cần tính cụ thể ta chọn:
 
 \[
-n^k=o(n^{\log_b n}).
+\log n=\log_2 n.
 \]
 
-Để thấy điều này, xét tỷ số:
+Đổi cơ số logarit chỉ nhân \(\log n\) với một hằng số dương. Tuy nhiên, trong biểu thức \(n^{\log n}\), thay cơ số của logarit làm thay đổi hằng số trong số mũ. Điều đó không làm thay đổi thứ tự so sánh với \(2^n\) và \(n!\), miễn là cơ số logarit được giữ cố định.
+
+Một vài ký hiệu cần dùng:
+
+- \(f(n)=O(g(n))\): \(f\) có cận trên tiệm cận bởi một bội cố định của \(g\).
+- \(f(n)=\Omega(g(n))\): \(f\) có cận dưới tiệm cận bởi một bội dương cố định của \(g\).
+- \(f(n)=\Theta(g(n))\): \(f\) và \(g\) chặn nhau bởi hai bội dương cố định từ một ngưỡng trở đi.
+- \(f(n)=o(g(n))\): \(f\) nhỏ hơn \(g\) một cách nghiêm ngặt về tiệm cận, nghĩa là \(f(n)/g(n)\to 0\).
+
+Do đó, kết luận \(n^{\log n}\ll 2^n\ll n!\) có thể viết chính xác là:
 
 \[
-\frac{n^k}{n^{\log_b n}}
-=n^{k-\log_b n}.
-\]
-
-Khi \(n\) đủ lớn, \(\log_b n\) lớn hơn \(k\) và tiếp tục tăng không giới hạn. Do đó số mũ \(k-\log_b n\) giảm về các giá trị âm có độ lớn tăng dần, khiến tỷ số tiến về 0.
-
-Vì vậy, \(n^{\log_b n}\) tăng nhanh hơn mọi đa thức \(n^k\) với \(k\) cố định. Ta gọi đây là tốc độ tăng **siêu đa thức** (superpolynomial).
-
-Có thể viết lại bằng hàm mũ và logarit tự nhiên:
-
-\[
-n^{\log_b n}
-=\exp\left((\ln n)(\log_b n)\right)
-=\exp\left(\frac{(\ln n)^2}{\ln b}\right).
-\]
-
-Công thức này cho thấy logarit của hàm là một biểu thức bậc hai theo \(\ln n\). Nó tăng nhanh hơn \(k\ln n\) với mọi \(k\) cố định, nhưng chậm hơn một hàm tuyến tính theo \(n\). Đó là trực giác quan trọng để so sánh nó với đa thức và hàm mũ.
-
-### Vì sao cần chú ý cơ số logarit?
-
-Với hai cơ số cố định \(b,c>1\):
-
-\[
-n^{\log_b n}
-=\exp\left(\frac{(\ln n)^2}{\ln b}\right),
+n^{\log n}=o(2^n),
 \qquad
-n^{\log_c n}
-=\exp\left(\frac{(\ln n)^2}{\ln c}\right).
+2^n=o(n!).
 \]
 
-Nếu \(b\ne c\), tỷ số của hai hàm có thể tăng hoặc giảm không bị chặn; nói chung chúng không thuộc cùng một lớp \(\Theta\). Vì thế, quy tắc “đổi cơ số logarit chỉ tạo ra hệ số hằng số” chỉ áp dụng trực tiếp cho một logarit đứng riêng, hoặc khi logarit xuất hiện như một thừa số nhân. Khi logarit nằm trong số mũ của \(n\), thay đổi cơ số làm thay đổi hệ số của \((\ln n)^2\) trong số mũ của hàm mũ tương đương.
+Đây là những phát biểu về tốc độ tăng trưởng, không phải bất đẳng thức nhất thiết đúng ở mọi giá trị nhỏ của \(n\).
 
-Trong phần còn lại, ta giữ cố định cơ số \(b\). Kết luận so sánh với \(2^n\) và \(n!\) đúng với mọi cơ số cố định \(b>1\).
+## 2. Nhìn ba hàm dưới dạng logarit
 
-## 3. \(2^n\): tăng theo cấp số nhân
-
-Hàm \(2^n\) là hàm mũ cơ số 2. Ta có:
+Với các hàm dương, lấy logarit giúp chuyển lũy thừa và giai thừa thành biểu thức dễ so sánh hơn. Vì logarit là hàm tăng, nếu:
 
 \[
-2^{n+1}=2\cdot2^n.
+\ln f(n)<\ln g(n),
 \]
 
-Mỗi khi đầu vào tăng thêm một đơn vị, giá trị hàm tăng gấp đôi. Nếu đầu vào tăng thêm \(k\) đơn vị, giá trị tăng gấp \(2^k\) lần.
-
-Hàm mũ xuất hiện tự nhiên khi mỗi bước có hai lựa chọn độc lập. Chẳng hạn, một tập có \(n\) phần tử có \(2^n\) tập con, vì mỗi phần tử hoặc được chọn hoặc không được chọn. Một thuật toán duyệt tất cả các tập con phải xử lý số khả năng tăng theo cấp số nhân.
-
-So với đa thức cố định, hàm mũ tăng nhanh hơn:
+thì \(f(n)<g(n)\). Khi xét tốc độ tăng trưởng, ta thường so sánh hiệu:
 
 \[
-n^k=o(2^n)
+\ln f(n)-\ln g(n)
+=
+\ln\frac{f(n)}{g(n)}.
 \]
 
-với mọi hằng số \(k>0\). Tuy nhiên, hàm mũ vẫn tăng chậm hơn giai thừa \(n!\) khi \(n\) đủ lớn.
+Nếu hiệu này tiến tới \(-\infty\), tỷ số \(f(n)/g(n)\) tiến về \(0\). Nếu hiệu tiến tới \(+\infty\), tỷ số tiến tới vô hạn.
 
-## 4. \(n!\): tăng nhanh hơn mọi hàm mũ cơ số cố định
+Ba biểu thức đang xét có logarit tự nhiên:
+
+\[
+\ln(n^{\log_2 n})
+=(\log_2 n)\ln n,
+\]
+
+\[
+\ln(2^n)=n\ln 2,
+\]
+
+và:
+
+\[
+\ln(n!)=\sum_{i=1}^{n}\ln i.
+\]
+
+Nhìn ở dạng này, ta thấy:
+
+- \(n^{\log n}\) tương ứng với một biểu thức có bậc như \((\log n)^2\).
+- \(2^n\) tương ứng với một biểu thức tuyến tính theo \(n\).
+- \(n!\) tương ứng với một tổng logarit có bậc xấp xỉ \(n\log n\).
+
+Vì:
+
+\[
+(\log n)^2\ll n\ll n\log n,
+\]
+
+ta kỳ vọng thứ tự tăng trưởng của ba hàm sẽ là \(n^{\log n}\), rồi đến \(2^n\), rồi đến \(n!\). Các phần tiếp theo chứng minh từng quan hệ.
+
+## 3. So sánh \(n^{\log n}\) với \(2^n\)
+
+Đặt \(f(n)=n^{\log_2 n}\) và \(g(n)=2^n\). Ta xét tỷ số:
+
+\[
+\frac{f(n)}{g(n)}
+=
+\frac{n^{\log_2 n}}{2^n}.
+\]
+
+Dùng tính chất \(a^b=2^{b\log_2 a}\), ta viết:
+
+\[
+n^{\log_2 n}
+=
+2^{(\log_2 n)(\log_2 n)}
+=
+2^{(\log_2 n)^2}.
+\]
+
+Vì vậy:
+
+\[
+\frac{n^{\log_2 n}}{2^n}
+=
+2^{(\log_2 n)^2-n}.
+\]
+
+Ta biết:
+
+\[
+\lim_{n\to\infty}\frac{(\log_2 n)^2}{n}=0.
+\]
+
+Nói cách khác, \(n\) tăng nhanh hơn \((\log n)^2\). Do đó:
+
+\[
+(\log_2 n)^2-n\to-\infty.
+\]
+
+Suy ra:
+
+\[
+\lim_{n\to\infty}
+\frac{n^{\log_2 n}}{2^n}
+=
+\lim_{n\to\infty}2^{(\log_2 n)^2-n}
+=0.
+\]
+
+Vậy:
+
+\[
+\boxed{n^{\log n}=o(2^n).}
+\]
+
+### Vì sao \(n\) lớn hơn \((\log n)^2\)?
+
+Có thể đặt \(x=\log_2 n\), khi đó \(n=2^x\). Tỷ số cần xét trở thành:
+
+\[
+\frac{(\log_2 n)^2}{n}
+=
+\frac{x^2}{2^x}.
+\]
+
+Khi \(x\to\infty\), hàm mũ \(2^x\) tăng nhanh hơn đa thức \(x^2\), nên tỷ số tiến về \(0\).
+
+Một cách khác là dùng quy tắc L'Hôpital cho biến liên tục:
+
+\[
+\lim_{x\to\infty}\frac{x^2}{2^x}
+=
+\lim_{x\to\infty}\frac{2x}{2^x\ln 2}
+=
+\lim_{x\to\infty}\frac{2}{2^x(\ln 2)^2}
+=0.
+\]
+
+Với \(n\) nguyên, kết luận giới hạn vẫn giữ nguyên khi xét dãy con tại các giá trị nguyên.
+
+### Ý nghĩa của kết quả
+
+Hàm \(n^{\log n}\) lớn hơn mọi đa thức có bậc cố định, nhưng vẫn nhỏ hơn hàm mũ \(2^n\). Nó nằm giữa nhóm đa thức và nhóm hàm mũ.
+
+Để thấy nó lớn hơn mọi \(n^k\) với \(k\) cố định, xét:
+
+\[
+\frac{n^{\log_2 n}}{n^k}
+=
+n^{\log_2 n-k}.
+\]
+
+Khi \(n\) đủ lớn, \(\log_2 n-k\) tăng không giới hạn, nên tỷ số tiến tới vô hạn. Do đó:
+
+\[
+n^k=o(n^{\log n})
+\]
+
+với mọi hằng số \(k>0\).
+
+Vì vậy, \(n^{\log n}\) thường được xếp vào nhóm *quasi-polynomial* (giả đa thức): nó tăng nhanh hơn mọi đa thức bậc cố định nhưng chậm hơn \(2^n\).
+
+## 4. So sánh \(2^n\) với \(n!\)
 
 Giai thừa được định nghĩa:
 
@@ -108,283 +199,394 @@ Giai thừa được định nghĩa:
 n!=1\cdot2\cdot3\cdots n.
 \]
 
-Do có nhiều thừa số tăng dần, giai thừa cuối cùng vượt mọi hàm mũ \(c^n\) với cơ số \(c>1\) cố định:
+Ta muốn chứng minh:
 
 \[
-c^n=o(n!).
+2^n=o(n!),
 \]
 
-Một cách nhìn đơn giản là xét các thừa số ở nửa cuối tích. Với \(n\) đủ lớn, có ít nhất \(n/2\) thừa số cuối, và mỗi thừa số đó đều ít nhất bằng \(n/2\). Vì vậy:
+hay tương đương:
 
 \[
-n!\ge\left(\frac n2\right)^{n/2}.
+\frac{2^n}{n!}\to 0.
 \]
 
-Khi \(n\) tăng, cơ số \(n/2\) cũng tăng, nên:
+Có thể chứng minh bằng cách lấy logarit và dùng công thức Stirling.
+
+### 4.1. Dùng công thức Stirling
+
+Công thức Stirling cho biết:
 
 \[
-\frac{(n/2)^{n/2}}{c^n}
-=\left(\frac{\sqrt{n/2}}{c}\right)^n\longrightarrow\infty
+n!\sim \sqrt{2\pi n}\left(\frac{n}{e}\right)^n.
 \]
 
-với mọi \(c>1\) cố định. Điều đó giải thích vì sao giai thừa vượt mọi hàm mũ có cơ số cố định.
-
-Giai thừa xuất hiện khi liệt kê mọi hoán vị của \(n\) phần tử. Ở vị trí đầu có \(n\) lựa chọn, vị trí tiếp theo có \(n-1\) lựa chọn, rồi \(n-2\), cho đến lựa chọn cuối cùng. Tổng số hoán vị là:
+Lấy logarit cơ số \(2\):
 
 \[
-n(n-1)(n-2)\cdots1=n!.
+\log_2(n!)
+=
+\frac12\log_2(2\pi n)
++n\log_2 n
+-n\log_2 e
++o(1).
 \]
 
-## 5. Thứ tự tăng trưởng của ba hàm
-
-Với cơ số logarit \(b>1\) cố định, thứ tự tăng trưởng là:
+Trong khi đó:
 
 \[
-n^{\log_b n}\ll2^n\ll n!.
+\log_2(2^n)=n.
 \]
 
-Ký hiệu \(\ll\) trong phần này có nghĩa hàm bên trái là \(o\) của hàm bên phải. Ta sẽ chứng minh từng quan hệ.
-
-### Chứng minh \(n^{\log_b n}=o(2^n)\)
-
-Xét tỷ số:
+Hiệu hai logarit là:
 
 \[
-\frac{n^{\log_b n}}{2^n}.
+\begin{aligned}
+\log_2(n!)-\log_2(2^n)
+&=n\log_2 n
+-n\log_2 e
+-n\\
+&\quad+\frac12\log_2(2\pi n)+o(1).
+\end{aligned}
 \]
 
-Lấy logarit tự nhiên:
+Gom các số hạng tuyến tính theo \(n\):
 
 \[
-\ln\left(\frac{n^{\log_b n}}{2^n}\right)
-=\frac{(\ln n)^2}{\ln b}-n\ln2.
+n(\log_2 n-\log_2 e-1)+O(\log n).
 \]
 
-Ta biết:
+Vì \(\log_2 n\to\infty\), số hạng chính tăng như \(n\log n\) và hiệu tiến tới \(+\infty\). Vì vậy:
 
 \[
-(\ln n)^2=o(n).
+\frac{n!}{2^n}\to\infty,
 \]
 
-Do đó, số hạng thứ nhất tăng chậm hơn số hạng tuyến tính \(n\ln2\). Hiệu ở vế phải tiến về âm vô hạn, nên tỷ số ban đầu tiến về 0:
+hay:
 
 \[
-\boxed{n^{\log_b n}=o(2^n)}.
+\boxed{2^n=o(n!).}
 \]
 
-### Chứng minh \(2^n=o(n!)\)
+### 4.2. Một chứng minh đơn giản bằng tích các thừa số cuối
 
-Dùng công thức Stirling:
+Không nhất thiết phải dùng Stirling để chứng minh thứ tự này. Với \(n\) chẵn, trong tích:
 
 \[
-n!\sim\sqrt{2\pi n}\left(\frac ne\right)^n.
+n!=1\cdot2\cdots\frac n2
+\cdot\left(\frac n2+1\right)\cdots n,
+\]
+
+có \(n/2\) thừa số cuối, mỗi thừa số ít nhất là \(n/2\). Các thừa số còn lại đều ít nhất bằng \(1\). Do đó:
+
+\[
+n!\geq \left(\frac n2\right)^{n/2}.
+\]
+
+Chia hai vế cho \(2^n\):
+
+\[
+\frac{n!}{2^n}
+\geq
+\frac{(n/2)^{n/2}}{2^n}
+=
+\left(\sqrt{\frac n8}\right)^n.
+\]
+
+Vế phải tiến tới vô hạn khi \(n\to\infty\). Vì vậy, \(n!/2^n\to\infty\), xác nhận:
+
+\[
+2^n=o(n!).
+\]
+
+Với \(n\) lẻ, có thể lấy \(\lfloor n/2\rfloor\) thừa số cuối và lập luận tương tự; kết luận không thay đổi.
+
+### Ý nghĩa của kết quả
+
+\(2^n\) đếm số chuỗi nhị phân độ dài \(n\), hay số tập con của một tập có \(n\) phần tử. \(n!\) đếm số hoán vị của \(n\) phần tử phân biệt.
+
+Mỗi phần tử có hai trạng thái chọn/không chọn tạo ra \(2^n\) tập con. Trong khi đó, khi xây dựng một hoán vị, số lựa chọn giảm dần từ \(n\), \(n-1\), ..., đến \(1\), tạo ra \(n!\) thứ tự. Về mặt tăng trưởng, số hoán vị vượt số tập con theo một tỷ lệ ngày càng lớn.
+
+## 5. Thứ tự tăng trưởng tổng hợp
+
+Từ hai kết quả đã chứng minh:
+
+\[
+n^{\log n}=o(2^n)
+\]
+
+và:
+
+\[
+2^n=o(n!),
+\]
+
+ta có thứ tự nghiêm ngặt:
+
+\[
+\boxed{
+n^{\log n}\ll 2^n\ll n!
+}
+\]
+
+Do tính bắc cầu của quan hệ \(o\), cũng suy ra:
+
+\[
+n^{\log n}=o(n!).
+\]
+
+Có thể đặt ba hàm trong một bảng:
+
+| Hàm | Cách viết sau khi lấy logarit | Nhóm tăng trưởng | Vị trí |
+|---|---|---|---|
+| \(n^{\log n}\) | \(\Theta((\log n)^2)\) ở thang logarit | Quasi-polynomial | Chậm nhất trong ba hàm |
+| \(2^n\) | \(\Theta(n)\) ở thang logarit | Hàm mũ | Nằm giữa |
+| \(n!\) | \(\Theta(n\log n)\) ở thang logarit | Giai thừa, tăng nhanh hơn \(c^n\) với mọi \(c\) cố định | Nhanh nhất |
+
+Cột “sau khi lấy logarit” mô tả bậc của \(\log f(n)\), không phải bậc trực tiếp của \(f(n)\). Ví dụ, \(\log(n!)=\Theta(n\log n)\) không có nghĩa \(n!=\Theta(n\log n)\); giai thừa là hàm lớn hơn rất nhiều.
+
+### Bậc tăng trưởng không phải giá trị tại một đầu vào cụ thể
+
+Với \(\log=\log_2\), tại \(n=16\):
+
+\[
+16^{\log_2 16}=16^4=2^{16}.
+\]
+
+Hai hàm bằng nhau tại giá trị này. Điều đó không mâu thuẫn với kết luận:
+
+\[
+n^{\log_2 n}=o(2^n).
+\]
+
+Ký hiệu \(o\) chỉ nói rằng tỷ số tiến về \(0\) khi \(n\) tăng không giới hạn. Hai hàm vẫn có thể bằng nhau hoặc có thứ tự ngược tại một số giá trị nhỏ.
+
+## 6. Cách so sánh các hàm tăng nhanh
+
+Khi cần so sánh hai hàm dương \(f(n)\) và \(g(n)\), một quy trình hữu ích là:
+
+1. Xác định miền \(n\) và cơ số logarit.
+2. Xét tỷ số \(f(n)/g(n)\).
+3. Nếu hai hàm có lũy thừa hoặc giai thừa, lấy logarit để đơn giản hóa tỷ số.
+4. So sánh các số hạng chi phối trong \(\ln f(n)\) và \(\ln g(n)\).
+5. Nếu hiệu logarit tiến tới \(-\infty\), suy ra \(f=o(g)\); nếu tiến tới \(+\infty\), suy ra \(f/g\to\infty\).
+6. Nếu hiệu tiến tới một hằng số hữu hạn, tỷ số tiến tới một hằng số dương; do đó hai hàm cùng bậc \(\Theta\).
+7. Ghi rõ kết luận là \(O\), \(\Omega\), \(\Theta\) hay \(o\), không dùng từ “nhanh hơn” mà thiếu chiều so sánh.
+
+### Ví dụ so sánh \(n^3\) và \(n^{\log n}\)
+
+Xét:
+
+\[
+\frac{n^3}{n^{\log_2 n}}
+=
+n^{3-\log_2 n}.
+\]
+
+Khi \(n\) đủ lớn, \(\log_2 n>3\), nên số mũ âm và độ lớn của số mũ tăng không giới hạn. Vì vậy:
+
+\[
+\frac{n^3}{n^{\log_2 n}}\to 0.
 \]
 
 Suy ra:
 
 \[
-\frac{2^n}{n!}
-\sim
-\frac{1}{\sqrt{2\pi n}}
-\left(\frac{2e}{n}\right)^n.
+n^3=o(n^{\log n}).
 \]
 
-Khi \(n\) tăng, \(2e/n\) tiến về 0. Vì vậy tỷ số tiến về 0:
+Ví dụ này minh họa rằng \(n^{\log n}\) lớn hơn mọi đa thức bậc cố định, dù vẫn nhỏ hơn hàm mũ \(2^n\).
+
+### Ví dụ so sánh \(3^n\) và \(2^n\)
+
+Ta có:
 
 \[
-\boxed{2^n=o(n!)}.
+\frac{2^n}{3^n}=\left(\frac23\right)^n\to 0.
 \]
 
-Kết hợp hai kết quả, ta được:
+Do đó:
 
 \[
-n^{\log_b n}=o(2^n)
-\quad\text{và}\quad
+2^n=o(3^n).
+\]
+
+Hai hàm đều là hàm mũ, nhưng cơ số lớn hơn tạo ra tốc độ tăng lớn hơn khi cơ số được giữ cố định.
+
+## 7. Liên hệ với phân tích thuật toán
+
+Các hàm tăng trưởng thường xuất hiện khi thuật toán liệt kê các khả năng hoặc cấu hình.
+
+### 7.1. \(2^n\): duyệt tất cả tập con
+
+Một tập có \(n\) phần tử có \(2^n\) tập con. Vì vậy, số cấu hình cần xét là \(2^n\). Nếu mỗi tập con được xử lý với chi phí \(\Theta(1)\), tổng thời gian xử lý các cấu hình là \(\Theta(2^n)\). Nếu chi phí mỗi tập con phụ thuộc vào \(n\), cần nhân thêm chi phí đó khi lập hàm thời gian.
+
+Ví dụ, một bài toán chọn một tập con thỏa điều kiện có thể dùng vét cạn: với mỗi phần tử, quyết định chọn hoặc không chọn. Có hai lựa chọn cho từng phần tử, nên tổng số cấu hình là \(2^n\).
+
+### 7.2. \(n!\): duyệt tất cả hoán vị
+
+Một tập gồm \(n\) phần tử phân biệt có \(n!\) hoán vị. Thuật toán liệt kê tất cả thứ tự có thể phải xử lý:
+
+\[
+\Theta(n!)
+\]
+
+cấu hình, chưa tính chi phí tạo, lưu hoặc kiểm tra mỗi hoán vị.
+
+Các bài toán tìm thứ tự tối ưu, lập lịch hoặc sắp xếp tuyến đường có thể có cách vét cạn dựa trên hoán vị. Đây thường là phương án chỉ phù hợp với \(n\) nhỏ.
+
+### 7.3. \(n^{\log n}\): ở giữa đa thức và hàm mũ
+
+Một chi phí dạng \(n^{\log n}\) tăng nhanh hơn mọi đa thức cố định. Vì vậy, nó không thể được xem là thời gian đa thức theo \(n\). Tuy nhiên, nó vẫn nhỏ hơn \(2^n\) về tiệm cận.
+
+Dạng tăng trưởng này thường được gọi là quasi-polynomial. Nó có thể xuất hiện trong các thuật toán hoặc phân tích có số lựa chọn phụ thuộc theo một hàm logarit của kích thước đầu vào. Khi gặp biểu thức này, đừng nhầm nó với \(n^k\) trong đó \(k\) là hằng số.
+
+### 7.4. Vì sao khác biệt có ý nghĩa thực tế?
+
+Nếu thời gian xử lý mỗi cấu hình là hằng số, tăng kích thước đầu vào thêm một đơn vị sẽ có tác động rất khác:
+
+- Với \(2^n\), số cấu hình tăng gấp đôi.
+- Với \(n!\), tỷ lệ giữa hai kích thước liên tiếp là \(n+1\), vì \((n+1)!=(n+1)n!\).
+- Với \(n^{\log_2 n}\), tỷ lệ tăng không cố định mà tăng dần theo \(n\), nhưng vẫn thấp hơn tỷ lệ của hàm mũ \(2^n\) về dài hạn.
+
+Vì thế, một thuật toán có độ phức tạp giai thừa thường chỉ xử lý được đầu vào rất nhỏ. Thuật toán hàm mũ cũng khó mở rộng, còn quasi-polynomial tuy lớn hơn đa thức nhưng có thể khả thi trên những kích thước mà thuật toán hàm mũ không xử lý nổi.
+
+Đây là nhận xét về xu hướng tăng trưởng. Thời gian thực tế còn phụ thuộc hằng số, cấu trúc dữ liệu, bộ nhớ, I/O và khả năng song song.
+
+## 8. Cách đọc và trình bày kết luận
+
+Khi so sánh các thuật toán có độ phức tạp dạng \(n^{\log n}\), \(2^n\) và \(n!\), cần nêu:
+
+- \(n\) biểu diễn kích thước nào của đầu vào.
+- Logarit dùng cơ số cố định nào nếu biểu thức có \(n^{\log n}\).
+- Chi phí đang xét là thời gian, bộ nhớ hay số cấu hình.
+- Cận áp dụng cho trường hợp tốt nhất, xấu nhất hay kỳ vọng.
+- Các giả thiết về việc xử lý mỗi cấu hình.
+
+Một cách trình bày rõ ràng:
+
+\[
+n^{\log n}=o(2^n),\qquad
 2^n=o(n!).
 \]
 
-Cần hiểu từng quan hệ little-o riêng biệt. Chúng cho biết khoảng cách tốc độ tăng ngày càng lớn khi \(n\) tiến tới vô hạn.
-
-## 6. So sánh bằng logarit để tránh các con số quá lớn
-
-Các giá trị \(2^n\) và \(n!\) nhanh chóng trở nên rất lớn. Thay vì tính trực tiếp, ta so sánh logarit của chúng. Vì logarit là hàm tăng, nếu:
+Do đó:
 
 \[
-\ln f(n)<\ln g(n),
+n^{\log n}=o(2^n)=o(n!)
 \]
 
-thì \(f(n)<g(n)\) với các giá trị \(n\) đang xét.
+không phải là cách viết phù hợp cho quan hệ bắc cầu, vì biểu thức giữa có thể gây hiểu nhầm về dấu bằng. Nên viết riêng hai quan hệ \(o\) như trên, rồi nói bằng lời rằng \(n^{\log n}\) tăng chậm hơn \(2^n\), và \(2^n\) tăng chậm hơn \(n!\).
 
-Ba logarit cần so sánh là:
+Nếu chỉ cần mô tả bậc tăng trưởng theo ký hiệu cận chặt, ta có thể viết:
 
 \[
-\begin{aligned}
-\ln(n^{\log_b n})
-&=\frac{(\ln n)^2}{\ln b},\\
-\ln(2^n)
-&=n\ln2,\\
-\ln(n!)
-&=\sum_{k=1}^{n}\ln k.
-\end{aligned}
+n^{\log n}=\Theta(n^{\log n}),\quad
+2^n=\Theta(2^n),\quad
+n!=\Theta(n!),
 \]
 
-Dùng Stirling, ta có xấp xỉ:
+nhưng các biểu thức này không thể hiện thứ tự. Để so sánh thứ tự, ký hiệu \(o\) hoặc tỷ số giới hạn là phù hợp hơn.
+
+## 9. Những lỗi thường gặp
+
+**Nhầm \(n^{\log n}\) với \(n^k\).** Trong \(n^k\), \(k\) thường là hằng số. Trong \(n^{\log n}\), số mũ tăng theo \(n\), nên hàm lớn hơn mọi đa thức bậc cố định.
+
+**Cho rằng \(n^{\log n}\) là hàm mũ theo \(n\).** Lấy logarit cho thấy \(\log(n^{\log n})\) có bậc \((\log n)^2\), nhỏ hơn tuyến tính theo \(n\). Vì vậy, nó tăng chậm hơn \(2^n\).
+
+**So sánh \(n!\) với \(2^n\) chỉ bằng vài giá trị nhỏ.** Giai thừa ban đầu có thể chưa vượt xa lũy thừa. Cần dùng Stirling hoặc một bất đẳng thức áp dụng cho \(n\) đủ lớn.
+
+**Quên cơ số logarit.** Trong \(n^{\log_b n}\), cơ số \(b>1\) cố định ảnh hưởng đến hằng số trong số mũ. Hãy nêu quy ước, dù thứ tự lớn giữa ba nhóm vẫn giữ nguyên.
+
+**Nhầm giá trị lớn với tốc độ tăng lớn.** Một hàm có thể lớn hơn hàm khác tại một số \(n\) nhỏ nhưng không tăng nhanh hơn về tiệm cận. Phải xét tỷ số hoặc hiệu logarit khi \(n\to\infty\).
+
+**Dùng \(\Theta\) để diễn tả thứ tự nghiêm ngặt.** Nếu \(f=o(g)\), hai hàm không cùng bậc \(\Theta\). Dùng đúng ký hiệu để phân biệt cận chặt với quan hệ tăng trưởng nghiêm ngặt.
+
+**Bỏ qua chi phí xử lý mỗi cấu hình.** Nếu thuật toán liệt kê \(2^n\) tập con nhưng xử lý mỗi tập con mất \(O(n)\), tổng thời gian có thể là \(O(n2^n)\), không chỉ \(O(2^n)\). Tương tự, liệt kê hoán vị có thể cần thêm chi phí tạo hoặc kiểm tra từng hoán vị.
+
+## 10. Bài tập tự kiểm tra
+
+### Bài 1 — So sánh với hàm mũ
+
+Chứng minh:
 
 \[
-\ln(n!)
-=n\ln n-n+O(\ln n).
+n^{\log_2 n}=o(2^n).
 \]
 
-Vì thế, ba mức tăng của logarit có dạng:
+**Gợi ý:** Viết \(n^{\log_2 n}=2^{(\log_2 n)^2}\), rồi xét hiệu \((\log_2 n)^2-n\).
 
-| Hàm ban đầu | Logarit của hàm | Thành phần chi phối |
-|---|---|---|
-| \(n^{\log_b n}\) | \((\ln n)^2/\ln b\) | Bình phương logarit |
-| \(2^n\) | \(n\ln2\) | Tuyến tính theo \(n\) |
-| \(n!\) | \(n\ln n-n+O(\ln n)\) | \(n\ln n\) |
+### Bài 2 — So sánh giai thừa và hàm mũ
 
-Ta có thứ tự:
+Dùng công thức Stirling để chứng minh:
 
 \[
-(\ln n)^2\ll n\ll n\ln n.
+2^n=o(n!).
 \]
 
-Đây là cách nhìn ngắn gọn để hiểu thứ tự của ba hàm ban đầu sau khi lấy logarit.
+**Gợi ý:** Xét \(\log_2(n!)-n\) và chỉ ra số hạng chính là \(n\log_2 n\).
 
-## 7. Giá trị ở đầu vào hữu hạn có thể gây bất ngờ
+### Bài 3 — Đếm cấu hình
 
-Thứ tự tiệm cận chỉ mô tả hành vi khi \(n\) đủ lớn. Ở một số đầu vào nhỏ, hàm có tốc độ tăng tiệm cận chậm hơn vẫn có thể có giá trị lớn hơn.
+Một thuật toán thử mọi tập con của tập có \(n\) phần tử. Một thuật toán khác thử mọi hoán vị của cùng tập đó. Thuật toán nào có số cấu hình tăng nhanh hơn về tiệm cận? Vì sao?
 
-Bảng sau dùng \(\log_2 n\) cho biểu thức \(n^{\log n}\). Các số được làm tròn:
+**Đáp án:** Thuật toán thử mọi hoán vị có \(n!\) cấu hình, tăng nhanh hơn \(2^n\) vì \(2^n=o(n!)\).
 
-| \(n\) | \(n^{\log_2 n}\) | \(2^n\) | \(n!\) |
-|---:|---:|---:|---:|
-| 10 | khoảng \(2.097\) | \(1.024\) | \(3.628.800\) |
-| 16 | \(65.536\) | \(65.536\) | khoảng \(2,09\times10^{13}\) |
-| 32 | khoảng \(3,36\times10^7\) | khoảng \(4,29\times10^9\) | khoảng \(2,63\times10^{35}\) |
+### Bài 4 — Quasi-polynomial
 
-Tại \(n=10\), \(n^{\log_2 n}\) còn lớn hơn \(2^n\). Tại \(n=16\), hai giá trị bằng nhau. Sau đó, \(2^n\) tăng nhanh hơn và cuối cùng vượt xa \(n^{\log_2 n}\). Trong khi đó, \(n!\) đã rất lớn ở các kích thước này và tiếp tục vượt xa \(2^n\).
-
-Bảng này nhắc rằng ký pháp tiệm cận không thay thế phép đo ở kích thước đầu vào thực tế. Hệ số triển khai, chi phí khởi tạo, bộ nhớ đệm và cách biểu diễn dữ liệu có thể làm thay đổi thứ tự thời gian chạy ở quy mô nhỏ.
-
-## 8. Liên hệ với các dạng thuật toán
-
-Ba tốc độ tăng thường gắn với những cấu trúc bài toán khác nhau.
-
-### \(n^{\log n}\): siêu đa thức
-
-Nếu thuật toán có thời gian \(T(n)=n^{\log_b n}\), thời gian chạy tăng nhanh hơn mọi đa thức bậc cố định. Tuy vậy, nó vẫn tăng chậm hơn \(2^n\) về mặt tiệm cận. Đây là một mức tăng rất lớn: việc nhân đôi kích thước đầu vào có thể làm thời gian tăng mạnh, nên chỉ có thể xử lý đầu vào vừa phải tùy hằng số và môi trường.
-
-Không nên gọi \(n^{\log n}\) là đa thức theo nghĩa thông thường, vì bậc của nó không phải hằng số. Cũng không nên gọi nó là hàm mũ \(c^n\) với cơ số cố định, vì logarit của nó chỉ tăng như \((\ln n)^2\), nhỏ hơn tuyến tính theo \(n\).
-
-### \(2^n\): duyệt không gian lựa chọn nhị phân
-
-Một thuật toán có \(2^n\) trạng thái hoặc ứng viên thường xuất hiện khi mỗi phần tử có hai lựa chọn. Ví dụ:
-
-- Liệt kê mọi tập con của một tập \(n\) phần tử.
-- Duyệt mọi cấu hình bật/tắt của \(n\) biến nhị phân.
-- Thử mọi cách chọn hoặc không chọn từng phần tử trong một bài toán tổ hợp.
-
-Nếu mỗi ứng viên cần thêm \(O(n)\) thời gian để xây dựng hoặc kiểm tra, tổng thời gian có thể là \(O(n2^n)\). Cần phân biệt số lượng ứng viên \(2^n\) với chi phí xử lý từng ứng viên.
-
-### \(n!\): duyệt mọi thứ tự
-
-Giai thừa xuất hiện khi cần thử mọi hoán vị hoặc thứ tự của \(n\) đối tượng. Ví dụ:
-
-- Liệt kê mọi thứ tự sắp xếp của \(n\) công việc.
-- Thử mọi hoán vị trong một tìm kiếm vét cạn.
-- Xét tất cả các cách sắp thứ tự đỉnh hoặc đối tượng trong một mô hình tổ hợp.
-
-Nếu mỗi hoán vị còn cần \(O(n)\) thời gian để đánh giá, tổng thời gian có thể là \(O(n\cdot n!)\). Đầu ra nếu phải ghi từng hoán vị cũng có kích thước ít nhất tỷ lệ với số hoán vị nhân độ dài mỗi hoán vị.
-
-## 9. Tác động đến khả năng mở rộng
-
-Giả sử máy tính có thể thực hiện \(M\) phép toán mỗi giây. Nếu thuật toán cần \(2^n\) phép toán, số phép toán tăng gấp đôi mỗi khi \(n\) tăng thêm 1. Nếu cần \(n!\) phép toán, tốc độ tăng còn nhanh hơn: từ \(n!\) sang \((n+1)!\) là nhân với \(n+1\).
-
-Với \(n^{\log n}\), số phép toán không tăng theo một hệ số cố định khi tăng \(n\) thêm 1; cần xem công thức hoặc logarit để đánh giá. Khi đầu vào lớn, mức tăng siêu đa thức này vẫn có thể khiến thời gian chạy vượt ngân sách.
-
-Không có một ngưỡng \(n\) duy nhất phù hợp với mọi máy và mọi bài toán. Ngưỡng thực tế phụ thuộc vào:
-
-- Số phép toán thực tế trên mỗi trạng thái.
-- Bộ nhớ cần cho trạng thái và kết quả trung gian.
-- Chi phí tạo, mã hóa và ghi đầu ra.
-- Khả năng cắt tỉa các nhánh không thể tạo nghiệm.
-- Cấu trúc dữ liệu và các tính chất đặc biệt của đầu vào.
-- Thời gian đáp ứng và giới hạn tài nguyên của ứng dụng.
-
-Một thuật toán vét cạn có thể vẫn phù hợp nếu \(n\) nhỏ, hoặc nếu có thể cắt tỉa phần lớn không gian tìm kiếm. Ngược lại, một thuật toán có cận tiệm cận tốt vẫn có thể chậm nếu hệ số triển khai lớn hoặc truy cập bộ nhớ kém hiệu quả.
-
-## 10. Đếm ứng viên, kích thước đầu ra và thời gian xử lý
-
-Khi thuật toán phải liệt kê kết quả, số lượng ứng viên không phải lúc nào cũng bằng tổng thời gian. Cần tách:
-
-- \(K(n)\): số ứng viên hoặc kết quả được tạo.
-- \(C(n)\): chi phí tạo hoặc kiểm tra một ứng viên.
-- \(L(n)\): tổng kích thước đầu ra nếu phải ghi tất cả kết quả.
-
-Một mô hình đơn giản là:
+Chứng minh với mọi hằng số \(k>0\):
 
 \[
-T(n)=T_{\text{chuẩn bị}}(n)+K(n)C(n)+T_{\text{ghi}}(L(n)).
+n^k=o(n^{\log_2 n}).
 \]
 
-Nếu \(K(n)=2^n\) và mỗi ứng viên cần \(O(n)\) thao tác, phần xử lý ứng viên có thể là \(O(n2^n)\). Nếu cần xuất mọi hoán vị, \(K(n)=n!\), và riêng phần ghi từng hoán vị dài \(n\) đã cần lượng dữ liệu tỷ lệ với \(n\cdot n!\).
+**Gợi ý:** Xét tỷ số \(n^{k-\log_2 n}\). Số mũ tiến tới âm vô hạn.
 
-Nếu ứng dụng chỉ cần đếm số kết quả, tìm một kết quả hoặc lấy một mẫu, có thể không cần tạo toàn bộ đầu ra. Việc thay đổi yêu cầu có thể giảm mạnh chi phí, nhưng cần nêu rõ kết quả trả về có còn đầy đủ hay không.
+### Bài 5 — Đổi cơ số logarit
 
-## 11. Các lỗi thường gặp
+Giả sử biểu thức là \(n^{\log_3 n}\). Hãy viết nó dưới dạng lũy thừa cơ số \(2\), rồi giải thích vì sao nó vẫn nhỏ hơn \(2^n\) về tiệm cận.
 
-**Gọi \(n^{\log n}\) là đa thức.** Bậc \(\log n\) thay đổi theo đầu vào, nên hàm này tăng nhanh hơn mọi đa thức có bậc cố định.
-
-**Gọi \(n^{\log n}\) là hàm mũ \(2^n\).** Hai hàm có thứ tự tăng trưởng khác nhau. Với cơ số logarit cố định, \(n^{\log n}=o(2^n)\).
-
-**Cho rằng đổi cơ số logarit luôn không ảnh hưởng.** Đổi cơ số trong một thừa số \(\log n\) chỉ nhân với hằng số; đổi cơ số trong số mũ của \(n^{\log_b n}\) thay đổi hệ số của \((\ln n)^2\), nên có thể thay đổi lớp \(\Theta\).
-
-**Dùng giá trị nhỏ để kết luận thứ tự tiệm cận.** Hai hàm có thể đổi thứ tự ở một số kích thước nhỏ. Cần chứng minh giới hạn hoặc dùng một định lý so sánh.
-
-**Quên chi phí xử lý từng ứng viên.** \(2^n\) là số cấu hình, nhưng nếu mỗi cấu hình cần \(O(n)\) thao tác thì tổng thời gian có thể là \(O(n2^n)\).
-
-**Quên chi phí đầu ra.** Nếu cần ghi mọi hoán vị, chỉ đếm số phép so sánh trong quá trình tìm kiếm sẽ bỏ qua lượng dữ liệu phải xuất.
-
-**Cho rằng thuật toán giai thừa luôn phải chạy hết \(n!\) trường hợp.** Một thuật toán có thể cắt tỉa nhánh, tận dụng cấu trúc hoặc giải bài toán bằng phương pháp khác. \(n!\) mô tả số hoán vị có thể có; nó không tự động là cận dưới cho mọi thuật toán giải bài toán liên quan.
-
-## 12. Quy trình so sánh hai tốc độ tăng
-
-Khi cần so sánh hai hàm tăng nhanh, hãy làm theo các bước:
-
-1. **Xác định miền và biến.** \(n\) là số nguyên dương tiến tới vô hạn hay còn có tham số khác?
-2. **Nêu rõ cơ số.** Đặc biệt khi logarit nằm trong số mũ, cần cố định cơ số.
-3. **Lập tỷ số.** Xét \(f(n)/g(n)\) để xác định hàm nào tăng nhanh hơn.
-4. **Lấy logarit nếu giá trị quá lớn.** So sánh \(\ln f(n)\) và \(\ln g(n)\) thường đơn giản hơn.
-5. **Dùng giới hạn hoặc cận.** Nếu tỷ số tiến về 0, kết luận \(f=o(g)\); nếu tiến về một hằng số dương hữu hạn, hai hàm cùng lớp \(\Theta\).
-6. **Diễn giải trong bài toán.** Xác định số phép toán, số ứng viên, bộ nhớ hoặc kích thước đầu ra nào đang có tốc độ tăng đó.
-7. **Kiểm tra quy mô hữu hạn.** Dùng phép đo hoặc ước lượng cụ thể khi cần chọn thuật toán cho dữ liệu thực tế.
-
-## 13. Tự kiểm tra cách hiểu
-
-**Tình huống 1.** \(n^{\log_2 n}\) có tăng nhanh hơn \(n^5\) không? Có, vì \(\log_2 n\) cuối cùng lớn hơn 5, nên \(n^{\log_2 n}\) lớn hơn \(n^5\) từ một ngưỡng đủ lớn.
-
-**Tình huống 2.** \(n^{\log_2 n}\) và \(2^n\), hàm nào tăng nhanh hơn? \(2^n\), vì:
+**Gợi ý:**
 
 \[
-\ln\left(\frac{n^{\log_2 n}}{2^n}\right)
-=\frac{(\ln n)^2}{\ln2}-n\ln2\to-\infty.
+n^{\log_3 n}
+=2^{(\log_2 n)^2/\log_2 3}.
 \]
 
-**Tình huống 3.** Vì sao \(n!\) tăng nhanh hơn \(2^n\)? Theo Stirling, \(n!\sim\sqrt{2\pi n}(n/e)^n\), nên tỷ số \(2^n/n!\) tiến về 0.
+Số mũ có bậc \((\log n)^2\), nhỏ hơn \(n\).
 
-**Tình huống 4.** Một bài toán có \(n!\) hoán vị. Nếu mỗi hoán vị cần \(O(n)\) thời gian để kiểm tra, tổng thời gian có thể là bao nhiêu? Có thể là \(O(n\cdot n!)\), nếu phải kiểm tra tất cả hoán vị và chi phí mỗi lần kiểm tra bị chặn tuyến tính.
+### Bài 6 — Chi phí xử lý cấu hình
 
-**Tình huống 5.** Nếu chỉ cần số lượng tập con, có bắt buộc phải sinh tất cả \(2^n\) tập con không? Không. Có thể tính trực tiếp số lượng là \(2^n\). Bài toán đếm và bài toán liệt kê có yêu cầu đầu ra khác nhau.
+Một thuật toán duyệt tất cả \(2^n\) tập con và với mỗi tập con thực hiện tối đa \(n\) thao tác. Hãy cho cận trên thời gian theo \(n\). So sánh với trường hợp mỗi tập con chỉ cần thời gian hằng số.
 
-**Tình huống 6.** Có thể bỏ qua cơ số của logarit trong \(n^{\log n}\) không? Không nếu cần phân loại chính xác theo \(\Theta\). Cần nêu cơ số cố định; đổi cơ số làm thay đổi hệ số trong số mũ.
+**Đáp án:** Cận trên là \(O(n2^n)\). Nếu mỗi tập con được xử lý trong \(O(1)\), cận là \(O(2^n)\).
 
-## Kết luận
+### Bài 7 — Nhận diện quan hệ tiệm cận
 
-Với cơ số logarit cố định \(b>1\), thứ tự tăng trưởng của ba hàm là:
+Điền ký hiệu thích hợp vào chỗ trống:
 
 \[
-n^{\log_b n}=o(2^n),\qquad 2^n=o(n!).
+n^{\log n}\ \_\_\ 2^n,
+\qquad
+2^n\ \_\_\ n!,
 \]
 
-Hàm \(n^{\log_b n}\) tăng nhanh hơn mọi đa thức cố định nhưng chậm hơn hàm mũ \(2^n\). Hàm mũ \(2^n\) tăng nhanh hơn các đa thức và chậm hơn giai thừa \(n!\). Giai thừa xuất hiện tự nhiên khi liệt kê mọi thứ tự của \(n\) đối tượng. Khi phân tích thuật toán, hãy dùng thứ tự tiệm cận để hiểu khả năng mở rộng, đồng thời tính cả chi phí xử lý từng ứng viên, bộ nhớ và lượng dữ liệu đầu ra.
+trong đó cần thể hiện hàm bên trái nhỏ hơn nghiêm ngặt về tiệm cận.
+
+**Đáp án:** Cả hai chỗ đều là \(o\).
+
+## 11. Tiêu chí hoàn thành bài học
+
+Bạn đã nắm được cách so sánh \(n^{\log n}\), \(2^n\) và \(n!\) khi có thể:
+
+- Nêu rõ quy ước cơ số logarit và kích thước đầu vào.
+- Dùng logarit để chuyển so sánh lũy thừa thành so sánh số mũ.
+- Chứng minh \(n^{\log n}=o(2^n)\).
+- Dùng Stirling hoặc bất đẳng thức tích các thừa số cuối để chứng minh \(2^n=o(n!)\).
+- Giải thích vì sao \(n^{\log n}\) lớn hơn mọi đa thức bậc cố định nhưng nhỏ hơn hàm mũ.
+- Phân biệt nhóm quasi-polynomial, hàm mũ và giai thừa.
+- Liên hệ \(2^n\) với số tập con và \(n!\) với số hoán vị.
+- Tính thêm chi phí xử lý từng cấu hình khi phân tích thuật toán vét cạn.
+- Dùng \(o\), \(O\), \(\Omega\) và \(\Theta\) đúng với quan hệ đang mô tả.
+
+Thứ tự \(n^{\log n}\ll 2^n\ll n!\) cho thấy sự khác biệt lớn giữa các kiểu tăng trưởng thường gặp trong phân tích thuật toán. Lấy logarit giúp làm rõ cấu trúc của từng hàm; tỷ số giới hạn xác nhận thứ tự nghiêm ngặt; còn các ví dụ đếm tập con và hoán vị giải thích vì sao những tốc độ tăng này xuất hiện trong thuật toán. Khi kết hợp chứng minh toán học với mô hình chi phí đã nêu, ta có thể đánh giá rõ hơn khả năng mở rộng của một lời giải khi đầu vào lớn dần.

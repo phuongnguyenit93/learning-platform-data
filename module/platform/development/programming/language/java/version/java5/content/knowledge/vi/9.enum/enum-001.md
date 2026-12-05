@@ -1,356 +1,363 @@
-# Kiểu liệt kê và mô hình tập giá trị hữu hạn
+# Kiểu liệt kê và mô hình tập giá trị hữu hạn trong Java
 
-## 1. Enum trả lời câu hỏi “giá trị này được phép là một trong những gì?”
+## 1. Vấn đề cần giải quyết
 
-Một công việc có thể đang chờ, đang thực hiện, hoàn thành hoặc bị hủy. Nếu đây là những lựa chọn được chương trình xác định trước, có thể mô hình hóa bằng kiểu liệt kê `enum`:
+Trong hệ thống thực tế, nhiều thuộc tính chỉ được phép nhận **một giá trị trong một tập lựa chọn hữu hạn**:
+
+- Trạng thái đơn hàng: `CREATED`, `PAID`, `SHIPPED`, `DELIVERED`, `CANCELLED`.
+- Mức độ ưu tiên: `LOW`, `MEDIUM`, `HIGH`.
+- Loại phép tính hoặc phương thức xác thực được hệ thống hỗ trợ.
+
+Nếu dùng `String`, lập trình viên có thể vô tình viết `"SHPPED"` thay vì `"SHIPPED"`. Nếu dùng các hằng số `int`, ta có thể truyền nhầm một số hoàn toàn không hợp lệ hoặc nhầm giữa hai nhóm hằng số. Cả hai cách đều khiến lỗi chỉ lộ ra khi chương trình chạy.
+
+**`enum`**, được Java giới thiệu từ Java 5 và vẫn được sử dụng rộng rãi trong Java hiện đại, giúp đặt tên và tạo kiểu riêng cho tập giá trị đó:
 
 ```java
-enum TaskStatus {
-    TODO,
-    IN_PROGRESS,
-    DONE,
+public enum OrderStatus {
+    CREATED,
+    PAID,
+    SHIPPED,
+    DELIVERED,
     CANCELLED
 }
 ```
 
-Khai báo tạo ra:
-
-- Một kiểu mới tên `TaskStatus`.
-- Bốn hằng enum có tên rõ ràng.
-- Một miền lựa chọn hữu hạn được nêu trực tiếp trong mã.
-
-Sử dụng:
-
 ```java
-TaskStatus status = TaskStatus.TODO;
-status = TaskStatus.IN_PROGRESS;
+OrderStatus status = OrderStatus.PAID;
+
+if (status == OrderStatus.PAID) {
+    System.out.println("Đơn hàng đã được thanh toán");
+}
+
+// Không biên dịch: "PAID" là String, không phải OrderStatus.
+// OrderStatus invalid = "PAID";
 ```
 
-Biến `status` chứa một lựa chọn của đúng miền `TaskStatus`. Nó không phải một chuỗi tự do, cũng không phải một số dùng làm mã ngầm định.
+Có thể hình dung kiểu `OrderStatus` biểu diễn tập `{CREATED, PAID, SHIPPED, DELIVERED, CANCELLED}`. Mỗi biến kiểu `OrderStatus` chứa một phần tử của tập này (hoặc `null` đối với biến tham chiếu chưa được ràng buộc không-null). Nhờ đó, **compiler kiểm tra kiểu**, IDE gợi ý các giá trị hợp lệ và mã nguồn diễn đạt rõ ngữ nghĩa nghiệp vụ.
 
-Có thể hình dung miền hằng là:
+> **Phạm vi bài:** Tập trung vào những đặc điểm của enum từ Java 5 vẫn hữu ích: định nghĩa miền giá trị đóng, gắn dữ liệu/hành vi, kiểm tra đầy đủ với `switch`, biểu diễn tập con bằng `EnumSet`, ánh xạ bằng `EnumMap`, và thiết kế an toàn khi tích hợp API hoặc lưu trữ. Ví dụ dùng cú pháp Java hiện đại ở nơi phù hợp và ghi rõ khi tính năng xuất hiện sau Java 5.
 
-```text
-TaskStatus = { TODO, IN_PROGRESS, DONE, CANCELLED }
-```
+## 2. Enum là một kiểu riêng, không chỉ là nhóm hằng số
 
-“Hữu hạn” ở đây nói về tập hằng đã khai báo của kiểu enum. Nó không có nghĩa chương trình có thể suy ra mọi quy tắc nghiệp vụ chỉ từ tên các hằng.
+Mỗi khai báo `enum` tạo ra một **kiểu tham chiếu** riêng. Mỗi tên như `OrderStatus.PAID` là một thể hiện duy nhất của kiểu đó trong phạm vi class loader tương ứng. Java tạo và quản lý các thể hiện này; không thể dùng `new OrderStatus()` để tạo thêm giá trị.
 
-Enum là một kiểu lớp đặc biệt trong Java, được quy định ở [JLS §8.9](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9). Đây vẫn là cơ chế hiện hành để biểu đạt những miền lựa chọn đóng trong Java hiện đại.
+| Đặc điểm | Ý nghĩa khi thiết kế |
+|---|---|
+| Tập hằng số được khai báo trước | Các trường hợp hợp lệ hiện rõ trong mã nguồn. |
+| Kiểu mạnh | Không thể gán `PaymentStatus` cho biến `OrderStatus` dù hai enum có hằng số trùng tên. |
+| Đồng nhất thể hiện | Có thể so sánh hai giá trị của cùng enum bằng `==` hoặc `!=`. |
+| Hỗ trợ thuộc tính và phương thức | Một giá trị vừa có tên, vừa có metadata hoặc hành vi theo nghiệp vụ. |
+| Tích hợp với `switch`, `EnumSet`, `EnumMap` | Dễ diễn đạt phân nhánh, tập quyền và bảng ánh xạ. |
 
-## 2. Vì sao cần một kiểu riêng thay vì nhận mọi chuỗi?
-
-Nếu API nhận `String`, những giá trị như `"DONE"`, `"done"`, `"DN"` hoặc một chuỗi không liên quan đều có cùng kiểu Java. Mỗi nơi sử dụng phải tự kiểm tra nội dung và thống nhất cách diễn giải.
-
-Nếu API nhận `TaskStatus`, trình biên dịch có thể từ chối những đối số không thuộc miền kiểu này:
+Một enum kế thừa ngầm định từ `java.lang.Enum<E>`, nên có sẵn một số phương thức:
 
 ```java
-static void showStatus(TaskStatus status) {
-    System.out.println(status);
+OrderStatus status = OrderStatus.SHIPPED;
+
+System.out.println(status.name());     // SHIPPED
+System.out.println(status.ordinal());  // 2, tính từ 0 theo thứ tự khai báo
+
+OrderStatus parsed = OrderStatus.valueOf("PAID");
+OrderStatus[] all = OrderStatus.values();
+
+System.out.println(parsed == OrderStatus.PAID); // true
+System.out.println(all.length);                 // 5
+```
+
+Phân biệt chức năng của các phương thức:
+
+- `name()` trả về **đúng tên hằng số** khai báo trong mã.
+- `valueOf(String)` tìm hằng số theo đúng tên, **phân biệt chữ hoa/chữ thường**; tên không tồn tại gây `IllegalArgumentException`, đối số `null` gây `NullPointerException`.
+- `values()` trả về mảng chứa các giá trị theo thứ tự khai báo; có thể dùng để duyệt, và mỗi lần gọi nhận một mảng mới.
+- `ordinal()` trả về vị trí khai báo, **chỉ nên dùng khi thực sự cần vị trí nội bộ**. Chèn hoặc sắp xếp lại hằng số làm thay đổi vị trí này, vì vậy không dùng nó làm mã nghiệp vụ, ID database hay định dạng trao đổi.
+- `toString()` mặc định trả về tên hằng số, nhưng enum có thể ghi đè để hiển thị. Không mặc định xem `toString()` là một mã lưu trữ ổn định.
+
+Hằng số enum có thể được truyền vào phương thức, trả về từ phương thức, sử dụng làm khóa map hoặc là thành phần của object giống những kiểu tham chiếu khác.
+
+## 3. Gắn dữ liệu nghiệp vụ và giữ enum bất biến
+
+Giá trị enum thường cần nhiều thông tin hơn tên hằng số. Ví dụ trạng thái thanh toán có **mã giao tiếp ổn định** và cho biết quy trình đã kết thúc hay chưa:
+
+```java
+import java.util.Objects;
+
+public enum PaymentStatus {
+    PENDING("pending", false),
+    PAID("paid", true),
+    FAILED("failed", true),
+    CANCELLED("cancelled", true);
+
+    private final String externalCode;
+    private final boolean terminal;
+
+    PaymentStatus(String externalCode, boolean terminal) {
+        this.externalCode = externalCode;
+        this.terminal = terminal;
+    }
+
+    public String externalCode() {
+        return externalCode;
+    }
+
+    public boolean isTerminal() {
+        return terminal;
+    }
+
+    public static PaymentStatus fromExternalCode(String code) {
+        Objects.requireNonNull(code, "code");
+
+        for (PaymentStatus status : values()) {
+            if (status.externalCode.equals(code)) {
+                return status;
+            }
+        }
+
+        throw new IllegalArgumentException(
+                "Unsupported payment status: " + code);
+    }
 }
 ```
 
-Lời gọi hợp lệ:
+Ví dụ sử dụng:
 
 ```java
-showStatus(TaskStatus.DONE);
+PaymentStatus status = PaymentStatus.fromExternalCode("paid");
+System.out.println(status == PaymentStatus.PAID); // true
+System.out.println(status.isTerminal());          // true
+System.out.println(status.externalCode());        // paid
 ```
 
-Những lời gọi bị từ chối:
+**Lý do thiết kế:**
+
+1. Các đối tượng `PaymentStatus` tồn tại chung trong toàn ứng dụng. Thuộc tính `private final` giúp mỗi giá trị có metadata ổn định, tránh việc một luồng hoặc một request sửa dữ liệu rồi ảnh hưởng tới tất cả request khác.
+2. Constructor enum không thể được gọi từ mã bên ngoài để tạo một trạng thái tùy ý. Giá trị được khởi tạo cùng các hằng số.
+3. Mã `externalCode` tách riêng khỏi `name()`: nếu đổi tên Java để cải thiện mã nguồn, ta vẫn có thể giữ nguyên hợp đồng trao đổi dữ liệu.
+4. `fromExternalCode` định nghĩa cách hệ thống xử lý mã lạ: **từ chối rõ ràng** bằng exception. Với dữ liệu đến từ hệ thống ngoài, có thể chọn chính sách khác (ví dụ trả về `Optional<PaymentStatus>`), nhưng không nên âm thầm coi mã không nhận diện là một trạng thái hợp lệ.
+
+Với enum nhỏ và việc phân tích mã không thường xuyên, duyệt `values()` đơn giản và rõ ràng. Nếu lookup diễn ra rất nhiều lần, có thể tạo một `Map<String, PaymentStatus>` bất biến để tra nhanh, đồng thời kiểm tra mã trùng khi khởi tạo.
+
+Lưu ý: `final` chỉ ngăn **gán lại tham chiếu**. Nếu trường `final` chứa `List` hoặc `Map` có thể thay đổi thì object chưa chắc bất biến; cần sao chép phòng vệ và dùng collection không thể sửa. Tránh lưu biến đếm, session, thời điểm request hoặc dữ liệu của người dùng trong các hằng số enum.
+
+## 4. Đưa hành vi đúng chỗ
+
+Enum có thể có phương thức bình thường hoặc mỗi hằng số có cách cài đặt khác nhau. Điều này hữu ích khi tất cả lựa chọn tạo thành một tập đóng và mỗi lựa chọn có một quy tắc riêng.
 
 ```java
-// showStatus("DONE"); // String không phải TaskStatus.
-// showStatus(2);      // int không phải TaskStatus.
-```
+public enum ArithmeticOperation {
+    ADD {
+        @Override
+        public int apply(int left, int right) {
+            return Math.addExact(left, right);
+        }
+    },
+    MULTIPLY {
+        @Override
+        public int apply(int left, int right) {
+            return Math.multiplyExact(left, right);
+        }
+    };
 
-Lợi ích không chỉ là tránh gõ sai tên. Chữ ký phương thức đã nói rõ miền dữ liệu mà nó cần, và công cụ có thể hỗ trợ hoàn thành tên, tìm nơi sử dụng, đổi tên và kiểm tra các nhánh xử lý.
-
-Enum không làm dữ liệu bên ngoài tự hợp lệ. Nếu đầu vào đến từ HTTP, tệp hoặc cơ sở dữ liệu dưới dạng chuỗi/mã, vẫn cần một bước chuyển đổi có kiểm tra ở ranh giới. Sau bước đó, mã bên trong có thể làm việc với kiểu miền rõ ràng hơn.
-
-## 3. Hai enum khác nhau vẫn là hai miền khác nhau
-
-Giả sử có hai khai báo độc lập:
-
-```java
-enum TaskStatus { TODO, DONE }
-enum DeliveryStatus { TODO, DONE }
-```
-
-Tên hằng trùng nhau không làm `TaskStatus.DONE` và `DeliveryStatus.DONE` trở thành cùng một kiểu. Một trạng thái giao hàng không được tự truyền vào phương thức cần trạng thái công việc.
-
-Các khai báo trên chỉ là ví dụ riêng về quan hệ kiểu, không đặt cạnh khai báo `TaskStatus` bốn hằng của chương trình hoàn chỉnh trong cùng một phạm vi.
-
-Tính phân biệt miền này giúp tránh những lỗi mà một chuỗi chung như `"DONE"` dễ che đi. Nếu nghiệp vụ cần ánh xạ giữa hai miền, hãy viết ánh xạ tường minh; không cho rằng cùng tên đồng nghĩa cùng ý nghĩa.
-
-Java quản lý các instance hằng của enum. Mã ứng dụng không tạo một hằng mới bằng `new TaskStatus()` hoặc thêm một tên tùy ý vào kiểu lúc chạy.
-
-## 4. Khi nào mô hình hữu hạn phù hợp?
-
-Enum thường phù hợp khi các lựa chọn là một phần của quy tắc chương trình và được kiểm soát qua mã nguồn, ví dụ:
-
-- Trạng thái xử lý có một danh sách được định nghĩa rõ.
-- Cấp độ ưu tiên đã được chính sách cố định.
-- Một lựa chọn chiến lược hoặc chế độ hoạt động được chương trình hỗ trợ.
-- Một tập loại sự kiện hoặc kết quả xử lý có biên rõ ràng.
-
-Điều kiện quan trọng không chỉ là “hôm nay có ít giá trị”. Một danh sách sản phẩm hiện có năm mục vẫn có thể tăng tùy ý từ dữ liệu quản trị; nó không nhất thiết nên trở thành một enum.
-
-Cân nhắc mô hình dữ liệu khác khi các giá trị do người dùng tạo thêm lúc chạy, được quản trị độc lập với phiên bản ứng dụng hoặc có danh tính/thuộc tính cần lưu như các thực thể riêng.
-
-| Câu hỏi thiết kế | Nếu câu trả lời là có |
-| --- | --- |
-| Tập lựa chọn được chương trình biết và kiểm soát trước? | Enum có thể phù hợp |
-| Thêm một lựa chọn có thể đòi hỏi sửa các nhánh xử lý? | Enum giúp đưa thay đổi đó vào quá trình biên dịch/rà soát |
-| Người dùng phải tự tạo loại mới mà không phát hành ứng dụng? | Thường cần mô hình dữ liệu mở hơn |
-| Một đối tượng đồng thời chọn nhiều mục? | Cần một tập lựa chọn, không chỉ một biến enum đơn |
-
-Một biến enum biểu đạt một lựa chọn tại một thời điểm. Nếu cần nhiều quyền đồng thời, phải mô hình hóa một tập quyền; không tự hiểu một biến enum như một tập bit số nguyên.
-
-## 5. Enum là kiểu tham chiếu, nên `null` vẫn có thể xuất hiện
-
-Đây là mã Java hợp lệ về kiểu:
-
-```java
-TaskStatus status = null;
-```
-
-Vì vậy, cần phân biệt:
-
-- Miền các hằng enum được khai báo: bốn lựa chọn trong ví dụ.
-- Các giá trị một biến tham chiếu có thể giữ: còn có thể là `null` nếu API không ngăn chặn.
-
-Nếu trạng thái là bắt buộc, hãy kiểm tra và bảo vệ điều đó trong constructor hoặc phương thức ranh giới:
-
-```java
-Objects.requireNonNull(status, "status");
-```
-
-Một hằng `UNKNOWN` cũng không phải giải pháp mặc định cho mọi chỗ thiếu dữ liệu. Chỉ thêm nó nếu “chưa biết” là một trạng thái có ý nghĩa nghiệp vụ và có quy tắc xử lý rõ, thay vì dùng nó để lặng lẽ che dữ liệu sai.
-
-Cũng không đặt dữ liệu riêng của từng công việc vào trạng thái dùng chung của một hằng enum. Nhiều công việc có thể cùng tham chiếu `TaskStatus.TODO`; mỗi công việc cần trường trạng thái riêng của nó. Enum mô tả lựa chọn, không thay thế toàn bộ đối tượng công việc.
-
-## 6. Một tập trạng thái chưa phải một máy trạng thái hoàn chỉnh
-
-Từ bốn hằng ở đầu bài, không thể tự suy ra rằng mọi chuyển đổi giữa chúng đều hợp lệ. Cả `TODO` và `DONE` đều là giá trị đúng kiểu, nhưng chuyển trực tiếp từ `TODO` sang `DONE` có thể bị nghiệp vụ cấm.
-
-Giả sử chính sách của ví dụ là:
-
-```mermaid
-stateDiagram-v2
-    [*] --> TODO
-    TODO --> IN_PROGRESS
-    TODO --> CANCELLED
-    IN_PROGRESS --> DONE
-    IN_PROGRESS --> CANCELLED
-    DONE --> [*]
-    CANCELLED --> [*]
-```
-
-Ký hiệu đầu/cuối của sơ đồ không phải các hằng bổ sung của enum. Miền vẫn có đúng bốn hằng; các mũi tên là quy tắc chuyển trạng thái.
-
-Cần hai lớp bảo đảm riêng:
-
-1. **An toàn kiểu:** đối số là một `TaskStatus`, không phải chuỗi hoặc trạng thái của miền khác.
-2. **Đúng nghiệp vụ:** từ trạng thái hiện tại có được sang trạng thái đích hay không.
-
-Trình biên dịch kiểm tra lớp thứ nhất. Lớp thứ hai phải được biểu đạt bằng quy tắc và thực thi ở nơi phù hợp. Một biến enum tự nó không ngăn lệnh gán `status = TaskStatus.DONE` trong mọi ngữ cảnh.
-
-Khi cần bảo vệ quy tắc, đối tượng hoặc dịch vụ quản lý công việc nên kiểm soát việc thay đổi trạng thái thay vì cho mọi nơi tự ghi trực tiếp. Ví dụ cuối bài dùng hàm `moveTo` để làm rõ sự khác biệt này, không xây một hệ thống quản lý công việc đầy đủ.
-
-## 7. Duyệt miền giá trị và xử lý từng lựa chọn
-
-Trình biên dịch cung cấp phương thức `values()` cho mỗi enum:
-
-```java
-for (TaskStatus status : TaskStatus.values()) {
-    System.out.println(status);
+    public abstract int apply(int left, int right);
 }
 ```
 
-Trong ví dụ, nó liệt kê `TODO`, `IN_PROGRESS`, `DONE`, `CANCELLED` theo thứ tự khai báo. Có thể dùng để biết các lựa chọn mà phiên bản chương trình này hỗ trợ.
+```java
+int result = ArithmeticOperation.ADD.apply(4, 5); // 9
+```
 
-Thứ tự khai báo không tự nói rằng trạng thái sau luôn được đi từ trạng thái trước, hoặc trạng thái nào có mức ưu tiên cao hơn. Không viết quy tắc chuyển trạng thái bằng cách cộng vào `ordinal()` hay mặc định “hằng tiếp theo là trạng thái tiếp theo”.
+Mỗi hằng số hiện thực cùng một hợp đồng `apply`; phía gọi không cần tự phân nhánh `if/else` để chọn phép toán. `Math.addExact` và `Math.multiplyExact` (có từ Java 8) báo lỗi khi tràn số nguyên thay vì trả về kết quả sai âm thầm.
 
-Một biểu thức `switch` có thể làm rõ việc xử lý đầy đủ từng lựa chọn:
+Tuy nhiên, **không phải hành vi nào cũng nên đưa vào enum**. Khi logic cần repository, giao dịch, API bên ngoài hoặc nhiều phụ thuộc thay đổi thường xuyên, nên đặt phần xử lý trong một service/strategy phù hợp. Enum có thể đóng vai trò **khóa lựa chọn** để service quyết định chiến lược; tránh biến mỗi hằng số thành nơi chứa toàn bộ nghiệp vụ.
+
+## 5. Phân nhánh đầy đủ bằng switch
+
+Khi một hành động phụ thuộc vào **một** trạng thái, `switch` thể hiện rõ các trường hợp của tập hữu hạn:
 
 ```java
-static String label(TaskStatus status) {
-    Objects.requireNonNull(status, "status");
+public static String describe(OrderStatus status) {
     return switch (status) {
-        case TODO -> "waiting";
-        case IN_PROGRESS -> "working";
-        case DONE -> "completed";
-        case CANCELLED -> "cancelled";
+        case CREATED -> "Đơn mới";
+        case PAID -> "Đã thanh toán";
+        case SHIPPED -> "Đang vận chuyển";
+        case DELIVERED -> "Đã giao";
+        case CANCELLED -> "Đã hủy";
     };
 }
 ```
 
-Các nhãn trả về ở đây chỉ là ví dụ. Tên hằng kỹ thuật và văn bản trình bày cho người dùng là hai quyết định riêng.
+Đây là **switch expression** (được chuẩn hóa từ Java 14), có thể dùng trong Java 17 trở lên. Với `switch` trên enum, không cần viết `OrderStatus.PAID` tại từng nhánh; `case PAID` là đủ.
 
-Vì biểu thức `switch` này liệt kê các trường hợp mà không dùng một `default` chung, thêm hằng mới rồi biên dịch lại sẽ buộc xem lại tính đầy đủ của biểu thức. Điều đó hữu ích khi mở rộng miền giá trị; không nên tự động gom mọi giá trị mới vào một nhánh mặc định thiếu ý nghĩa.
+Điểm có ích của switch expression là **tính đầy đủ**: compiler yêu cầu các trường hợp của enum phải được xử lý hoặc có `default`. Trong ví dụ, việc không có `default` giúp phát hiện tại lúc biên dịch nguồn khi thêm một hằng số mới mà chưa cập nhật nhánh xử lý. Khi các hằng số có ý nghĩa nghiệp vụ khác nhau, đây thường là tín hiệu tốt hơn so với một `default` chung che khuất trường hợp mới.
 
-## 8. Tên enum, dữ liệu bên ngoài và ý nghĩa của định danh
+Với giá trị `status == null`, ví dụ sẽ phát sinh `NullPointerException`. Thiết kế API nên quy định rõ `null` có hợp lệ không; có thể dùng `Objects.requireNonNull(status)` tại ranh giới phương thức. Không coi `null` là một trạng thái enum.
 
-Có thể chuyển một tên khớp chính xác thành hằng:
+**Khi nào dùng cách nào?** Nếu quy tắc là một thuộc tính tự nhiên, cố định của từng hằng số (như `isTerminal()`), có thể đặt trong enum. Nếu câu hỏi mang tính ngữ cảnh của một use case (như câu chữ trên UI hay quyền của người đang đăng nhập), một `switch` trong tầng ứng dụng thường dễ bảo trì hơn.
+
+## 6. Một giá trị hay một tập giá trị: EnumSet
+
+`OrderStatus` biểu diễn **một** trạng thái tại một thời điểm. Nhưng có những thuộc tính cho phép **nhiều lựa chọn cùng tồn tại**, chẳng hạn các quyền đang được cấp. Khi đó, `EnumSet<E>` thuộc `java.util` là collection chuyên dụng cho phần tử enum:
 
 ```java
-TaskStatus parsed = TaskStatus.valueOf("IN_PROGRESS");
+import java.util.EnumSet;
+
+enum Permission {
+    READ, WRITE, EXPORT, AUDIT
+}
+
+EnumSet<Permission> permissions =
+        EnumSet.of(Permission.READ, Permission.EXPORT);
+
+boolean canExport = permissions.contains(Permission.EXPORT); // true
+permissions.add(Permission.AUDIT);
+permissions.remove(Permission.READ);
+
+EnumSet<Permission> all = EnumSet.allOf(Permission.class);
+EnumSet<Permission> none = EnumSet.noneOf(Permission.class);
+EnumSet<Permission> copy = EnumSet.copyOf(permissions);
 ```
 
-`valueOf` yêu cầu tên hằng đúng, có phân biệt hoa/thường. Một chuỗi như `"PAUSED"` không tạo thêm hằng mới; nó gây `IllegalArgumentException` vì kiểu hiện tại không có hằng đó.
+Giải thích:
 
-Đây là kiểm tra lúc chạy tại ranh giới dữ liệu, khác với lỗi biên dịch khi truyền trực tiếp một `String` vào phương thức cần `TaskStatus`.
+- `EnumSet.of(...)` tạo một tập con; cùng một quyền không thể xuất hiện hai lần.
+- `EnumSet.allOf(...)` và `noneOf(...)` tạo tập đầy đủ và tập rỗng; có thể dùng cùng `add`, `remove`, `contains`.
+- Thứ tự duyệt theo **thứ tự khai báo** của hằng số. Đừng dựa vào thứ tự đó như thứ tự trình bày nghiệp vụ nếu nó có thể đổi.
+- `EnumSet` rất gọn và hiệu quả cho tập các giá trị enum, phù hợp hơn việc tự xử lý cờ bit bằng số nguyên. Nó **có thể thay đổi**, nên khi dùng làm cấu hình hoặc trả về từ API cần cân nhắc sao chép và bảo vệ khỏi thay đổi ngoài ý muốn.
+- `EnumSet` không chứa `null`; các thao tác thêm `null` bị từ chối.
 
-Khi thiết kế dữ liệu lưu trữ hoặc giao tiếp công khai:
+Phân biệt rõ hai mô hình:
 
-- Không dùng `ordinal()` như mã nghiệp vụ bền vững; đổi thứ tự hoặc chèn hằng có thể thay ý nghĩa số.
-- Không mặc định mọi nhãn hiển thị phải trùng tên hằng kỹ thuật.
-- Nếu dùng tên hằng làm định dạng trao đổi, đổi tên trở thành một thay đổi cần xem xét tương thích.
-- Nếu nhận tên chưa biết, quyết định chính sách báo lỗi hoặc ánh xạ một cách tường minh, thay vì tự chọn một trạng thái không liên quan.
+| Nhu cầu | Biểu diễn gợi ý |
+|---|---|
+| Một đơn hàng có đúng một trạng thái hiện tại | `OrderStatus` |
+| Một tài khoản có thể có nhiều quyền | `EnumSet<Permission>` |
+| Cần một bảng gắn dữ liệu theo từng trạng thái | `EnumMap<OrderStatus, V>` |
 
-Các hành vi như `name`, `ordinal` và chuyển tên được mô tả trong [Enum](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Enum.html). Bài tập trung vào mô hình miền hữu hạn; lựa chọn mã trao đổi ổn định hoặc cách lưu cơ sở dữ liệu cần một thiết kế ranh giới riêng.
+## 7. Dùng enum làm khóa với EnumMap
 
-## 9. Chương trình hoàn chỉnh
-
-Lưu vào `FiniteEnumDemo.java`, dùng Java 17 trở lên:
+`EnumMap<K, V>` tối ưu cho trường hợp **mọi khóa đều thuộc cùng một enum**. Nó cho phép biểu diễn các quy tắc gắn với trạng thái mà không phải ghép chuỗi để làm khóa:
 
 ```java
-import java.util.Arrays;
-import java.util.Objects;
+import java.util.EnumMap;
 
-public class FiniteEnumDemo {
-    enum TaskStatus {
-        TODO,
-        IN_PROGRESS,
-        DONE,
-        CANCELLED
-    }
+EnumMap<OrderStatus, String> labels =
+        new EnumMap<>(OrderStatus.class);
 
-    static String label(TaskStatus status) {
-        Objects.requireNonNull(status, "status");
-        return switch (status) {
-            case TODO -> "waiting";
-            case IN_PROGRESS -> "working";
-            case DONE -> "completed";
-            case CANCELLED -> "cancelled";
+labels.put(OrderStatus.CREATED, "Mới tạo");
+labels.put(OrderStatus.PAID, "Đã thanh toán");
+labels.put(OrderStatus.SHIPPED, "Đang giao");
+labels.put(OrderStatus.DELIVERED, "Hoàn tất");
+labels.put(OrderStatus.CANCELLED, "Đã hủy");
+
+System.out.println(labels.get(OrderStatus.PAID)); // Đã thanh toán
+```
+
+`EnumMap` chỉ nhận khóa enum thuộc kiểu đã khai báo, không cho phép khóa `null`, và duyệt khóa theo thứ tự khai báo. **Giá trị** có thể là `null` nên `get(key) == null` không đủ để phân biệt khóa không tồn tại với khóa có giá trị null; nếu cần, dùng thêm `containsKey(key)`.
+
+`EnumMap` thích hợp với cấu hình, giá hiển thị, thời hạn xử lý hoặc bảng handler theo trạng thái. Đây vẫn là một `Map` có thể thay đổi; nếu đưa ra ngoài ranh giới module, hãy cân nhắc cung cấp bản sao hoặc một view chỉ đọc.
+
+## 8. Enum và mô hình máy trạng thái hữu hạn
+
+Một hệ thống thường không chỉ quan tâm **các trạng thái nào tồn tại** mà còn quan tâm **được phép chuyển giữa những trạng thái nào**. Enum diễn đạt miền trạng thái; một hàm riêng mô tả các cạnh chuyển hợp lệ.
+
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT
+    DRAFT --> SUBMITTED
+    SUBMITTED --> APPROVED
+    SUBMITTED --> REJECTED
+```
+
+```java
+public enum ReviewStatus {
+    DRAFT,
+    SUBMITTED,
+    APPROVED,
+    REJECTED;
+
+    public boolean canTransitionTo(ReviewStatus next) {
+        return switch (this) {
+            case DRAFT -> next == SUBMITTED;
+            case SUBMITTED -> next == APPROVED || next == REJECTED;
+            case APPROVED, REJECTED -> false;
         };
-    }
-
-    static TaskStatus moveTo(TaskStatus current, TaskStatus next) {
-        Objects.requireNonNull(current, "current");
-        Objects.requireNonNull(next, "next");
-        boolean allowed = switch (current) {
-            case TODO -> next == TaskStatus.IN_PROGRESS || next == TaskStatus.CANCELLED;
-            case IN_PROGRESS -> next == TaskStatus.DONE || next == TaskStatus.CANCELLED;
-            case DONE, CANCELLED -> false;
-        };
-        if (!allowed) {
-            throw new IllegalStateException("Transition is not allowed");
-        }
-        return next;
-    }
-
-    public static void main(String[] args) {
-        System.out.println("all = " + Arrays.toString(TaskStatus.values()));
-        TaskStatus current = TaskStatus.TODO;
-        System.out.println("initial = " + current);
-        current = moveTo(current, TaskStatus.IN_PROGRESS);
-        System.out.println("after start = " + current);
-        current = moveTo(current, TaskStatus.DONE);
-        System.out.println("after finish = " + current);
-        System.out.println("label = " + label(current));
-        System.out.println("is done = " + (current == TaskStatus.DONE));
-
-        TaskStatus parsed = TaskStatus.valueOf("IN_PROGRESS");
-        System.out.println("parsed = " + parsed);
-        try {
-            TaskStatus.valueOf("PAUSED");
-        } catch (IllegalArgumentException ex) {
-            System.out.println("unknown name rejected");
-        }
-        try {
-            moveTo(current, TaskStatus.TODO);
-        } catch (IllegalStateException ex) {
-            System.out.println("transition rejected");
-        }
-
-        TaskStatus missing = null;
-        System.out.println("nullable variable = " + missing);
-        try {
-            label(missing);
-        } catch (NullPointerException ex) {
-            System.out.println("null rejected by API");
-        }
     }
 }
 ```
 
-Biên dịch và chạy:
+```java
+ReviewStatus current = ReviewStatus.SUBMITTED;
 
-```shell
-javac --release 17 -Xlint:all -Werror -encoding UTF-8 FiniteEnumDemo.java
-java FiniteEnumDemo
+if (!current.canTransitionTo(ReviewStatus.APPROVED)) {
+    throw new IllegalStateException("Invalid status transition");
+}
 ```
 
-Kết quả chuẩn:
+Phương thức `canTransitionTo` là quy tắc **thuần**: chỉ kiểm tra cặp trạng thái hiện tại và tiếp theo, không tự ghi database. Khi cập nhật trạng thái thật, application service vẫn phải kiểm tra quyền, điều kiện nghiệp vụ và xử lý tranh chấp đồng thời nếu nhiều request cùng thay đổi một bản ghi. Một enum không tự bảo đảm tính nguyên tử của thao tác cập nhật.
 
-```text
-all = [TODO, IN_PROGRESS, DONE, CANCELLED]
-initial = TODO
-after start = IN_PROGRESS
-after finish = DONE
-label = completed
-is done = true
-parsed = IN_PROGRESS
-unknown name rejected
-transition rejected
-nullable variable = null
-null rejected by API
+Nếu các chuyển trạng thái thay đổi theo cấu hình hoặc phụ thuộc nhiều loại tác nhân, nên tách quy tắc sang một thành phần chuyên trách thay vì gắn tất cả vào enum.
+
+## 9. Ranh giới API, dữ liệu lưu trữ và khả năng phát triển
+
+Giá trị enum có thể là một phần của hợp đồng Java nội bộ hoặc dữ liệu giao tiếp giữa nhiều hệ thống. Hai tình huống này cần cách xử lý khác nhau.
+
+**Trong cùng một ứng dụng Java:** ưu tiên truyền trực tiếp kiểu enum, chẳng hạn `updateStatus(OrderStatus next)`. Compiler giúp ngăn lỗi truyền sai kiểu.
+
+**Khi trao đổi JSON, thông điệp, dữ liệu database:** cần chọn rõ biểu diễn ngoài và cách chuyển đổi:
+
+```java
+String storedCode = PaymentStatus.PAID.externalCode(); // "paid"
+PaymentStatus restored = PaymentStatus.fromExternalCode(storedCode);
 ```
 
-Các điểm cần rút ra:
+Một số nguyên tắc ổn định hợp đồng:
 
-- `values()` mô tả tập hằng của kiểu trong phiên bản này.
-- Các biến trạng thái dùng đúng kiểu `TaskStatus`.
-- `==` phù hợp để so sánh hằng enum; nó không phải so sánh nội dung chuỗi.
-- Tên lạ từ bên ngoài bị từ chối lúc chuyển đổi.
-- Chuyển từ `DONE` về `TODO` bị cấm bởi hàm nghiệp vụ, dù hai giá trị đều đúng kiểu.
-- `null` vẫn gán được vào biến enum; API của ví dụ từ chối nó bằng kiểm tra tường minh.
+1. **Không lưu `ordinal()`.** Thêm, xóa hoặc đổi thứ tự hằng số có thể khiến số cũ mang nghĩa mới.
+2. **Cân nhắc `name()` khi dữ liệu đi ra ngoài mã nguồn.** Tên hằng số dễ dùng nhưng việc đổi tên sẽ ảnh hưởng payload hoặc bản ghi đã lưu. Dùng mã tường minh như `externalCode` nếu cần vòng đời độc lập.
+3. **Quy định cách xử lý giá trị chưa biết.** Người nhận API có thể chưa được nâng cấp khi phía gửi thêm trạng thái mới. Xác định rõ: từ chối, trả lỗi có cấu trúc, hay ánh xạ sang trạng thái `UNKNOWN` khi nghiệp vụ thực sự chấp nhận. Không tự động biến mọi giá trị lỗi thành `UNKNOWN` nếu điều đó che mất lỗi dữ liệu.
+4. **Phân biệt tên, nhãn hiển thị và mã trao đổi.** Nhãn tiếng Việt hoặc văn bản từ `toString()` có thể được bản địa hóa hoặc thay đổi theo sản phẩm; không nên dùng làm khóa ổn định.
+5. **Cấu hình serializer/ORM theo hợp đồng thực tế.** Ví dụ, JPA `@Enumerated(EnumType.STRING)` lưu **tên hằng số**, chứ không tự sử dụng `externalCode`. Muốn lưu mã riêng cần bộ chuyển đổi thích hợp (ví dụ `AttributeConverter`).
 
-Hàm `moveTo` trả trạng thái đích khi quy tắc cho phép. Nơi gọi gán kết quả vào biến `current`; hằng enum không tự thay đổi thành một hằng khác.
+Việc **thêm một hằng số enum** là thay đổi về tập giá trị nghiệp vụ. Các điểm sử dụng cần được xem xét lại: `switch`, kiểm tra chuyển trạng thái, quyền truy cập, mapping DB và client API. Đừng giả định thêm hằng số là thay đổi tương thích với mọi phía sử dụng.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Khi nào nên và không nên chọn enum?
 
-**“Enum chỉ là những số nguyên được đổi tên.”** Không. Enum tạo một kiểu tham chiếu riêng với các hằng có tên, giúp phân biệt miền dữ liệu và kiểm tra lời gọi. Không dựa vào số thứ tự để suy ra toàn bộ ý nghĩa.
+| Phù hợp với enum | Nên cân nhắc cách khác |
+|---|---|
+| Loại bản tin, vai trò xử lý, độ ưu tiên có danh mục do mã nguồn kiểm soát | Danh mục sản phẩm, địa điểm, đối tác do người dùng hoặc quản trị viên thêm thường xuyên |
+| Quy trình có một tập trạng thái hữu hạn, rõ ràng | Các trạng thái do plugin động hoặc dịch vụ bên ngoài định nghĩa tùy ý |
+| Quy tắc theo lựa chọn đủ nhỏ và ổn định | Đối tượng có vòng đời riêng, dữ liệu thay đổi, phải lưu hoặc quản lý độc lập |
+| Tập các quyền cố định cần kết hợp bằng `EnumSet` | Hệ thống quyền động có điều kiện, phạm vi và chính sách phức tạp |
 
-**“Có enum thì mọi trạng thái đều hợp lệ trong mọi lúc.”** Không. Đúng kiểu và đúng chuyển trạng thái là hai điều khác nhau.
+**Những lỗi thường gặp:**
 
-**“Enum tự loại bỏ `null`.”** Không. Cần thiết kế hợp đồng và kiểm tra bắt buộc khi dữ liệu không được thiếu.
+- Dùng `ordinal()` làm ID hoặc giá trị giao tiếp vì hiện tại nó có vẻ ngắn gọn.
+- Giữ dữ liệu thay đổi theo request trong một trường của enum, khiến toàn bộ chương trình cùng chia sẻ trạng thái.
+- Gọi `valueOf()` trực tiếp trên dữ liệu đầu vào mà không xác định cách báo lỗi với giá trị không hợp lệ.
+- Mặc định `null` là một trường hợp enum và quên thiết kế xử lý ở ranh giới.
+- Dùng một enum quá lớn để gom nhiều miền giá trị khác nhau; nên đặt tên kiểu theo đúng một khái niệm nghiệp vụ.
+- Dùng `EnumSet` để biểu diễn trạng thái **chỉ được có một giá trị**, hoặc dùng một enum đơn để diễn đạt **nhiều lựa chọn đồng thời**.
+- Phụ thuộc vào thứ tự `values()` cho thứ tự ưu tiên nghiệp vụ, dù thứ tự khai báo có thể đổi.
 
-**“Danh sách nhỏ nào cũng nên là enum.”** Không. Cần xem tập giá trị có thuộc quy tắc đóng trong chương trình hay là dữ liệu mở được quản trị lúc chạy.
+## 11. Bài tập vận dụng
 
-**“Thêm một hằng chỉ là thêm một dòng.”** Có thể phải cập nhật nhánh xử lý, quy tắc chuyển trạng thái, dữ liệu trao đổi và kiểm thử. Lợi ích của enum là giúp các lựa chọn trở nên rõ để rà soát, không làm các tác động đó biến mất.
+**Tình huống:** Một dịch vụ kiểm duyệt tài liệu có bốn trạng thái: `DRAFT`, `SUBMITTED`, `APPROVED`, `REJECTED`. Khi mới tạo, tài liệu là `DRAFT`; người viết chỉ được nộp từ `DRAFT`; người duyệt được chấp thuận hoặc từ chối từ `SUBMITTED`.
 
-**“Tất cả đối tượng công việc ở TODO là cùng một công việc.”** Không. Chúng chỉ dùng chung một giá trị trạng thái. Danh tính và dữ liệu từng công việc thuộc các đối tượng công việc riêng.
+Hãy thực hiện lần lượt:
 
-## 11. Tự kiểm tra
+1. Khai báo `enum ReviewStatus` và viết `canTransitionTo(ReviewStatus next)` trả về `true` chỉ với ba cạnh chuyển hợp lệ. Đối chiếu với ví dụ ở mục 8.
+2. Viết `switch expression` để hiển thị thông báo cho cả bốn trạng thái; cố ý thêm trạng thái `ARCHIVED` để quan sát compiler yêu cầu xử lý trường hợp mới khi biên dịch lại.
+3. Khai báo `enum ReviewerPermission { VIEW, SUBMIT, APPROVE, REJECT }`. Dùng `EnumSet` biểu diễn những quyền một vai trò được phép thực hiện và kiểm tra `contains(APPROVE)`.
+4. Gắn mã ngoài ổn định (`"draft"`, `"submitted"`, `"approved"`, `"rejected"`) cho từng trạng thái. Viết hàm chuyển từ mã sang enum và kiểm thử hành vi khi mã không tồn tại.
 
-**Câu 1.** Tập hằng `TaskStatus` có bao nhiêu lựa chọn trong ví dụ, và `null` có phải một hằng thứ năm không?
+**Tiêu chí tự kiểm tra:** Các trường hợp hợp lệ được biểu diễn trực tiếp bằng kiểu enum; không có magic string trong logic trạng thái; không dùng `ordinal()` để lưu trữ; enum không chứa dữ liệu mutable của từng request; việc thêm trạng thái mới buộc người phát triển rà soát các nhánh xử lý.
 
-Có bốn hằng. `null` không phải hằng enum; nó là giá trị mà một biến tham chiếu có thể giữ nếu hợp đồng không loại bỏ.
+## 12. Ghi nhớ
 
-**Câu 2.** `TaskStatus.DONE` và `DeliveryStatus.DONE` có tự thay thế nhau chỉ vì cùng tên không?
+Enum là cách mô hình hóa một **miền giá trị hữu hạn, được kiểm soát bởi mã nguồn** với tính an toàn kiểu. Khi cần một giá trị, dùng chính kiểu enum; khi cần một tập các giá trị, dùng `EnumSet`; khi cần ánh xạ từ enum sang dữ liệu, dùng `EnumMap`. Đặt metadata bất biến và hành vi nhỏ, ổn định gần hằng số; giữ logic phụ thuộc ngữ cảnh trong tầng ứng dụng. Tại ranh giới hệ thống, xác định mã trao đổi và chính sách xử lý giá trị không hợp lệ thay vì phụ thuộc vào `ordinal()` hoặc vào tên Java có thể được đổi.
 
-Không. Chúng thuộc hai kiểu miền riêng.
+**Tài liệu chuẩn để tra cứu sâu hơn:**
 
-**Câu 3.** Vì sao enum trạng thái chưa đủ để cấm chuyển trực tiếp từ `TODO` sang `DONE`?
-
-Enum chỉ xác định các giá trị của miền. Quy tắc chuyển giữa những giá trị đó phải được mô hình hóa và kiểm tra riêng.
-
-**Câu 4.** Có nên dùng vị trí của hằng trong `values()` làm quy trình xử lý bắt buộc không?
-
-Không. Thứ tự khai báo không tự là thứ tự nghiệp vụ; cần quy tắc tường minh.
-
-**Câu 5.** Nếu người quản trị phải thêm loại trạng thái tùy ý mà không phát hành mã mới, enum có chắc là mô hình phù hợp không?
-
-Không. Yêu cầu đó có thể cần một mô hình dữ liệu mở hơn. Cần phân tích ai sở hữu tập giá trị và cách các quy tắc thay đổi.
+- [Java API — `Enum`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Enum.html)
+- [Java API — `EnumSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumSet.html)
+- [Java API — `EnumMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumMap.html)
+- [Java Language Specification — Enum Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9)

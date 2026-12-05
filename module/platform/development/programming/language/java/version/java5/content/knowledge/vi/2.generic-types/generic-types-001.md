@@ -1,455 +1,411 @@
 # Generics và vấn đề an toàn kiểu khi tái sử dụng mã
 
-## 1. Tái sử dụng được chưa có nghĩa là giữ đúng kiểu
+## 1. Vì sao generics quan trọng?
 
-Giả sử cần một hộp lưu một giá trị. Ta muốn dùng cùng một cơ chế cho chuỗi, số hoặc một đối tượng nghiệp vụ, thay vì viết lại một lớp gần giống nhau cho từng loại.
+**Generics (kiểu tổng quát)** được đưa vào Java 5 để một lớp, giao diện hoặc phương thức có thể làm việc với nhiều kiểu dữ liệu mà vẫn giữ được thông tin kiểu khi biên dịch. Đây là nền tảng vẫn được dùng thường xuyên trong Java hiện đại: `List<String>`, `Map<String, Integer>`, `Optional<User>`, `Comparable<T>` hay các API bất đồng bộ như `Future<Result>` đều dựa trên generics.
 
-Một thiết kế nhận `Object` có thể chứa nhiều loại đối tượng, nhưng khi lấy lại, người gọi chỉ biết kết quả có kiểu `Object`. Nếu người gọi cần `String`, họ phải ép kiểu và tự chịu trách nhiệm về giả định đó.
+Vấn đề generics giải quyết gồm hai phần có quan hệ chặt chẽ:
 
-**Vấn đề:** cơ chế lưu có thể tái sử dụng, nhưng quan hệ “đưa kiểu nào vào thì lấy kiểu đó ra” chưa được diễn tả trong chữ ký.
+1. **Tái sử dụng mã:** viết một cấu trúc dữ liệu hoặc thuật toán một lần, dùng với nhiều kiểu khác nhau.
+2. **An toàn kiểu:** trình biên dịch kiểm tra kiểu được đưa vào và lấy ra, giúp phát hiện lỗi sớm thay vì đợi đến lúc chạy mới gặp `ClassCastException`.
 
-Generics đưa quan hệ đó vào hệ thống kiểu:
+Ví dụ, một danh sách tên người dùng nên chỉ chứa `String`. Nếu vô tình thêm một `Integer`, ta muốn biết ngay khi biên dịch, trước khi lỗi lọt vào môi trường chạy.
 
-```java
-Box<String> title;
-Box<Integer> count;
-```
+### Mục tiêu sau bài học
 
-Cùng một định nghĩa `Box<T>` có thể phục vụ nhiều kiểu, còn mỗi cách sử dụng vẫn giữ thông tin kiểu cụ thể để trình biên dịch kiểm tra.
+- Giải thích được vì sao dùng `Object` hoặc *raw type* làm mất bảo đảm an toàn kiểu.
+- Khai báo và sử dụng lớp, giao diện, phương thức generic.
+- Phân biệt tham số kiểu (`T`) với đối số kiểu (`String`, `User`), hiểu tính bất biến (*invariance*) của generic.
+- Chọn đúng `? extends T`, `? super T` và `?` cho API tái sử dụng.
+- Hiểu giới hạn do *type erasure* và tránh các lỗi phổ biến khi phối hợp với mã cũ.
 
-Đó là ý nghĩa chính của **an toàn kiểu khi tái sử dụng mã**: tổng quát hóa phần cơ chế nhưng không buộc mọi nơi sử dụng phải mất hợp đồng kiểu của dữ liệu.
+## 2. Trước và sau generics: lỗi được phát hiện ở đâu?
 
-## 2. Những từ cần phân biệt
-
-| Thuật ngữ | Ví dụ | Ý nghĩa |
-| --- | --- | --- |
-| Kiểu tổng quát, thường gọi generic type | `Box<T>` | Định nghĩa có tham số kiểu |
-| Tham số kiểu | `T` trong khai báo `class Box<T>` | Tên đại diện cho một kiểu ở định nghĩa |
-| Đối số kiểu | `String` trong `Box<String>` | Kiểu cụ thể được chọn khi dùng |
-| Kiểu được tham số hóa | `Box<String>` | Một cách dùng generic type với đối số kiểu |
-| Phương thức generic | `<T> T first(List<T> values)` | Phương thức khai báo tham số kiểu riêng |
-| An toàn kiểu | Không cho đưa `Integer` vào nơi yêu cầu `String` | Bảo vệ các quan hệ kiểu theo hợp đồng |
-
-`T` không phải một biến chứa đối tượng `Class` lúc chạy. Nó là tên trong định nghĩa kiểu, được trình biên dịch dùng để kiểm tra quan hệ giữa các phần của API.
-
-Các tên `T`, `E`, `K`, `V` thường dùng cho type, element, key và value. Đó là quy ước đặt tên; ý nghĩa thực tế phải xem chữ ký và tài liệu.
-
-Theo [đặc tả kiểu của Java hiện hành](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.5), kiểu được tham số hóa là một phần của mô hình kiểu tĩnh. Kiến thức này vẫn áp dụng khi viết Java hiện đại, dù nền tảng generics có từ Java 5.
-
-## 3. Vì sao chỉ dùng Object không diễn tả đủ hợp đồng?
-
-Một hộp minh họa:
-
-```java
-final class ObjectBox {
-    private final Object value;
-
-    ObjectBox(Object value) {
-        this.value = value;
-    }
-
-    Object value() {
-        return value;
-    }
-}
-```
-
-`ObjectBox` có thể chứa chuỗi hoặc số. Việc đó không sai nếu mục đích thật sự là chứa giá trị tùy loại và nơi dùng biết cách phân loại. `Object` vẫn là kiểu hợp lệ trong Java hiện đại.
-
-Nhưng nếu ý định là một hộp mà kiểu đầu vào phải được giữ rõ ở đầu ra, chữ ký này làm mất quan hệ:
-
-```java
-ObjectBox box = new ObjectBox(42);
-String text = (String) box.value();
-```
-
-Phép ép kiểu nói với chương trình “hãy coi đối tượng này là `String`”. Nó không biến một `Integer` thành chuỗi. Kết quả là `ClassCastException` lúc chạy.
-
-Trình biên dịch không thấy lỗi thiết kế ở đây vì `value()` chỉ hứa trả `Object`; phép ép kiểu từ `Object` sang `String` là một khả năng cần kiểm tra lúc chạy.
-
-Đối chiếu này nhằm giải thích một giới hạn vẫn hiện hành của chữ ký `Object`, không phải khuyến khích viết API mới bằng các cơ chế mất kiểm tra kiểu. Nếu API biết quan hệ kiểu cần giữ, hãy mô tả nó ngay.
-
-## 4. Generics giữ cùng một T ở các vị trí liên quan
-
-Thiết kế lại:
-
-```java
-final class Box<T> {
-    private final T value;
-
-    Box(T value) {
-        this.value = value;
-    }
-
-    T value() {
-        return value;
-    }
-}
-```
-
-Khi dùng `Box<String>`, chữ ký được hiểu ở mức kiểm tra kiểu là:
-
-- Constructor nhận giá trị phù hợp `String`.
-- Trường giá trị được sử dụng theo `String`.
-- `value()` trả `String`.
-
-Khi dùng `Box<Integer>`, cùng cơ chế áp dụng cho `Integer`. Không phải viết thêm một lớp hộp số có cùng thuật toán.
-
-```java
-Box<String> title = new Box<>("Generics");
-String text = title.value();
-```
-
-Không cần một phép ép kiểu do người dùng viết khi lấy giá trị. Quan trọng hơn, đầu vào sai bị phát hiện sớm:
-
-```java
-// Khong bien dich:
-Box<String> invalid = new Box<>(42);
-```
-
-Dấu `<>` ở vế tạo đối tượng là diamond, được bổ sung sau Java 5. Nó giúp suy luận đối số kiểu, không thay đổi mục tiêu của generics: giữ quan hệ kiểu rõ ràng. Trong bài, mã chạy với Java 17+ và dùng các tiện ích hiện đại phù hợp.
-
-### 4.1. T không có nghĩa “chấp nhận mọi kiểu tại mọi lời gọi”
-
-Một `Box<String>` không đổi thành `Box<Integer>` chỉ vì lần sau muốn cất số. Kiểu đã chọn ràng buộc cách dùng cụ thể đó.
-
-Tính tổng quát nằm ở định nghĩa có thể được dùng với nhiều đối số kiểu, còn tính an toàn nằm ở mỗi cách sử dụng vẫn tuân thủ đối số kiểu đã chọn.
-
-### 4.2. Không tự động cho T mọi phương thức của mọi đối tượng
-
-Trong định nghĩa `Box<T>` không có giới hạn, ta không thể gọi `value.length()` như thể mọi `T` đều là `String`. Phần cài đặt phải đúng với các kiểu được phép bởi chữ ký.
-
-Nếu một thuật toán cần thao tác đặc biệt, API có thể cần giới hạn kiểu, một giao diện khả năng hoặc một hàm được truyền vào. Không dùng ép kiểu tùy tiện bên trong để giả vờ một thuật toán hỗ trợ mọi `T`.
-
-Bài tập trung vào lý do và hợp đồng cơ bản; giới hạn kiểu và truyền hành vi là bước thiết kế tiếp theo khi nhu cầu thật sự xuất hiện.
-
-## 5. Phương thức generic tái sử dụng một quan hệ
-
-Xét hàm lấy phần tử đầu:
-
-```java
-static <T> T first(List<T> values) {
-    if (values.isEmpty()) {
-        throw new IllegalArgumentException("Empty list");
-    }
-    return values.get(0);
-}
-```
-
-`<T>` trước kiểu trả về khai báo tham số kiểu của chính phương thức. Cùng `T` xuất hiện ở `List<T>` và kết quả trả về, nên chữ ký nói rằng phần tử đầu có kiểu liên quan tới kiểu phần tử của danh sách.
-
-```java
-String firstName = first(List.of("An", "Binh"));
-Integer firstScore = first(List.of(8, 9));
-```
-
-Cùng một mã lấy phần tử phục vụ hai loại dữ liệu mà không trả một `Object` buộc mỗi người gọi tự ép kiểu.
-
-Điều generics không nói ở chữ ký cơ bản này là danh sách có rỗng hay không. Chương trình phải kiểm tra và quyết định báo lỗi, trả `Optional<T>` hoặc một hợp đồng khác. Kiểu tổng quát và tính hợp lệ nghiệp vụ là hai lớp trách nhiệm khác nhau.
-
-Không khai báo `<T>` chỉ để có một chữ T trong API. Nó có giá trị khi các vị trí kiểu được nối với nhau hoặc khi thuật toán được ràng buộc theo một kiểu có ý nghĩa.
-
-## 6. Chương trình Java 17+ đầy đủ
-
-Lưu thành `GenericReuseSafetyDemo.java`:
+Trước khi có generics, mã làm việc với collection thường dùng kiểu `Object` hoặc `List` không khai báo kiểu phần tử:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
-public class GenericReuseSafetyDemo {
-    static final class ObjectBox {
-        private final Object value;
+List names = new ArrayList(); // Raw type: ví dụ minh họa cách viết không an toàn
+names.add("An");
+names.add(42);               // Biên dịch được, dù không phải tên
 
-        ObjectBox(Object value) {
-            this.value = value;
-        }
-
-        Object value() {
-            return value;
-        }
-    }
-
-    static final class Box<T> {
-        private final T value;
-
-        Box(T value) {
-            this.value = Objects.requireNonNull(value);
-        }
-
-        T value() {
-            return value;
-        }
-    }
-
-    static <T> T first(List<T> values) {
-        Objects.requireNonNull(values);
-        if (values.isEmpty()) {
-            throw new IllegalArgumentException("Empty list");
-        }
-        return values.get(0);
-    }
-
-    public static void main(String[] args) {
-        ObjectBox unknown = new ObjectBox(42);
-        try {
-            String wrongAssumption = (String) unknown.value();
-            System.out.println(wrongAssumption);
-        } catch (ClassCastException ex) {
-            System.out.println("Object assumption -> "
-                    + ex.getClass().getSimpleName());
-        }
-
-        Box<String> title = new Box<>("Generics");
-        Box<Integer> count = new Box<>(3);
-        String heading = title.value();
-        int number = count.value();
-        System.out.println("typed title = " + heading);
-        System.out.println("typed count = " + number);
-
-        List<String> names = List.of("An", "Binh");
-        List<Integer> scores = List.of(8, 9);
-        String firstName = first(names);
-        int firstScore = first(scores);
-        System.out.println("first name = " + firstName);
-        System.out.println("first score = " + firstScore);
-
-        List<Object> mixed = List.of("text", 7);
-        System.out.println("explicit mixed list = " + mixed);
-
-        List<String> mutable = new ArrayList<>(List.of("generics"));
-        Box<List<String>> collectionBox = new Box<>(mutable);
-        mutable.add("type safety");
-        System.out.println("same referenced list = "
-                + collectionBox.value());
-
-        List<String> nullableElements = new ArrayList<>();
-        nullableElements.add(null);
-        System.out.println("generic list can contain null = "
-                + (nullableElements.get(0) == null));
-
-        System.out.println("same runtime class = "
-                + title.getClass().equals(count.getClass()));
-
-        try {
-            new Box<String>(null);
-        } catch (NullPointerException ex) {
-            System.out.println("Box null policy -> "
-                    + ex.getClass().getSimpleName());
-        }
-    }
-}
+String first = (String) names.get(0);  // Phải ép kiểu
+String second = (String) names.get(1); // ClassCastException khi chạy
 ```
 
-Biên dịch và chạy:
+`List` có thể chứa nhiều kiểu mà trình biên dịch không biết ý định của người viết. Lỗi chỉ xuất hiện khi một phần tử được ép về kiểu sai.
 
-```shell
-javac --release 17 -Xlint:unchecked GenericReuseSafetyDemo.java
-java GenericReuseSafetyDemo
-```
-
-Stdout:
-
-```text
-Object assumption -> ClassCastException
-typed title = Generics
-typed count = 3
-first name = An
-first score = 8
-explicit mixed list = [text, 7]
-same referenced list = [generics, type safety]
-generic list can contain null = true
-same runtime class = true
-Box null policy -> NullPointerException
-```
-
-Chương trình gồm cả tình huống ép kiểu sai có chủ đích và các cách sử dụng đúng:
-
-- `ObjectBox` minh họa nơi một giả định kiểu chỉ bị phát hiện lúc chạy.
-- `Box<String>` và `Box<Integer>` giữ kết quả đúng kiểu tại nơi gọi.
-- `first` dùng lại cùng một thuật toán cho hai loại danh sách.
-- Các dòng sau chứng minh những điều generics không tự bảo đảm.
-
-`Objects.requireNonNull` trong constructor `Box` là **chính sách bổ sung của lớp**, không phải tính năng tự động của `T`. Vì thế, đầu vào `null` bị từ chối ở lớp này, trong khi một `ArrayList<String>` vẫn có thể chấp nhận phần tử `null`.
-
-`List.of` là API được thêm sau nền tảng generics; nó được dùng trong ví dụ hiện đại để tạo dữ liệu. Không suy rằng mọi API trong chương trình có cùng mốc với Java 5.
-
-## 7. Kiểm chứng lỗi kiểu ở thời điểm biên dịch
-
-Sau khi có tệp chương trình chính, tạo tệp riêng `RejectWrongType.java`:
-
-```java
-public class RejectWrongType {
-    public static void main(String[] args) {
-        GenericReuseSafetyDemo.Box<String> box =
-                new GenericReuseSafetyDemo.Box<>(42);
-    }
-}
-```
-
-Chạy:
-
-```shell
-javac --release 17 RejectWrongType.java
-```
-
-Đây là phép thử **dự kiến thất bại**. Mã chương trình chính đã được biên dịch trước và các tệp nằm cùng thư mục.
-
-Lý do lỗi: vế trái yêu cầu `Box<String>` nhưng đối số `42` cần một kiểu phù hợp với `Integer` sau boxing. Trình biên dịch không thể suy ra một `T` thỏa cả hợp đồng đã nêu.
-
-Thông báo có thể khác theo phiên bản hoặc ngôn ngữ trình biên dịch, nhưng ý cốt lõi là các ràng buộc kiểu không tương thích. Không cần chạy chương trình lỗi để biết nó vi phạm hợp đồng.
-
-Đừng “sửa” phép thử bằng việc xóa đối số kiểu hoặc ép qua một kiểu không được kiểm tra. Mục tiêu là giữ kiểm tra sớm, không chỉ làm tệp nguồn biên dịch bằng mọi giá.
-
-## 8. List<Object> không có nghĩa “danh sách của một kiểu bất kỳ”
-
-Một `List<Object>` có thể nhận nhiều đối tượng khác loại:
-
-```java
-List<Object> values = new ArrayList<>();
-values.add("text");
-values.add(7);
-```
-
-Đây là hợp đồng rõ ràng nếu yêu cầu thật sự là danh sách các giá trị được nhìn dưới kiểu `Object`. Nó không tự mâu thuẫn về kiểu.
-
-Ngược lại, một `List<String>` hứa rằng người gọi lấy phần tử theo `String`. Không thể tự coi nó là một `List<Object>` có quyền thêm số:
+Với generics, **kiểu phần tử là một phần của hợp đồng API**:
 
 ```java
 List<String> names = new ArrayList<>();
-// List<Object> objects = names; // Khong bien dich.
+names.add("An");
+names.add("Bình");
+// names.add(42); // Lỗi biên dịch: Integer không thể thêm vào List<String>
+
+String first = names.get(0); // Không cần ép kiểu thủ công
 ```
 
-Nếu phép gán đó được cho phép, nơi dùng `objects` có thể thêm `Integer` vào chính danh sách mà nơi dùng `names` tin là chuỗi. Java ngăn đường phá vỡ hợp đồng này.
+`List<String>` cho biết các thao tác `add` nhận `String` và `get` trả về `String` ở góc nhìn của trình biên dịch. Dấu `<>` khi khởi tạo là *diamond operator*, được bổ sung từ Java 7; đây là cú pháp thông dụng trong Java hiện đại. Nếu viết đúng cú pháp Java 5, ta dùng `new ArrayList<String>()`.
 
-Quan hệ `String` là kiểu con của `Object` không kéo theo `List<String>` là kiểu con của `List<Object>`. Đây là điểm thiết yếu khi đọc tính an toàn của API generic.
+**Điểm cốt lõi:** generics cung cấp kiểm tra an toàn kiểu chủ yếu **tại thời điểm biên dịch**. Nó không tự kiểm chứng dữ liệu từ JSON, cơ sở dữ liệu, mạng hay một nguồn chưa được kiểm tra kiểu ở thời điểm chạy.
 
-Nếu cần một hàm nhận nhiều loại danh sách theo một vai trò cụ thể, có thể dùng wildcard phù hợp. Chẳng hạn một hàm chỉ đọc các giá trị số có thể cân nhắc `List<? extends Number>`. Nhưng phải học đúng quyền đọc/ghi của wildcard; không thay mọi `List<T>` bằng wildcard mà không biết mối liên hệ kiểu cần giữ.
+## 3. Khai báo lớp generic để tái sử dụng
 
-## 9. An toàn kiểu không phải mọi loại an toàn
-
-### 9.1. Không tự loại bỏ null
-
-`List<String>` nói về kiểu phần tử theo hợp đồng, không mặc định nói mọi phần tử đều khác `null`. [List](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html) có nhiều hiện thực với những chính sách khác nhau; chẳng hạn `ArrayList` và các factory không cho `null` có thể khác ở điểm này.
-
-Nếu thuật toán gọi `name.length()`, phải xác định đầu vào có cho `null` không và thực thi chính sách tương ứng. Generics không tự làm phép gọi đó luôn an toàn.
-
-Trong chương trình, `Box` từ chối giá trị `null` bằng kiểm tra lúc chạy. Đây là một ràng buộc có chủ đích của lớp.
-
-### 9.2. Không tự tạo bất biến sâu
-
-`Box<List<String>>` có thể giữ tham chiếu tới một danh sách có thể sửa. `final` trên trường hộp chỉ ngăn gán trường đó sang một tham chiếu khác; nó không ngăn đối tượng danh sách thay đổi.
-
-Vì chương trình thêm `"type safety"` vào cùng danh sách, giá trị đọc qua hộp cũng thấy phần tử mới. Không có lỗi kiểu: cả hai phần tử đều là chuỗi.
-
-Nếu cần ảnh chụp không đổi cấu trúc, lớp phải sao chép hoặc dùng cấu trúc phù hợp theo hợp đồng. Nếu phần tử bên trong cũng có thể sửa, việc chặn sửa cấu trúc danh sách vẫn chưa tự làm mọi phần tử bất biến.
-
-### 9.3. Không tự tạo an toàn nhiều luồng
-
-Một `List<String>` hoặc một lớp generic tùy biến không tự an toàn khi nhiều luồng cùng sửa. Tham số kiểu và bảo đảm đồng bộ là hai vấn đề riêng.
-
-Không suy “kiểm tra kiểu mạnh” đồng nghĩa “mọi cách truy cập đều đúng”. Cần chọn cách sở hữu dữ liệu, bất biến hoặc cơ chế đồng bộ theo bài toán.
-
-### 9.4. Không thay ràng buộc nghiệp vụ
-
-`Box<Integer>` có thể chứa một số âm nếu lớp không cấm. `List<String>` có thể chứa chuỗi rỗng nếu API chấp nhận.
-
-Nếu kiểu dữ liệu đang biểu diễn tuổi, số lượng hoặc mã đơn, các ràng buộc phạm vi và định dạng vẫn phải được kiểm tra hoặc đưa vào một kiểu miền phù hợp. Generics giữ loại dữ liệu; nó không suy ra toàn bộ ý nghĩa nghiệp vụ của một `Integer` hoặc `String`.
-
-## 10. Thông tin kiểu lúc biên dịch và lúc chạy
-
-Java triển khai generics với cơ chế xóa kiểu theo đặc tả. Trong ví dụ:
+Thay vì viết `StringBox`, `IntegerBox`, `UserBox` có cùng một cấu trúc, ta dùng **tham số kiểu** `T`:
 
 ```java
-Box<String> title = new Box<>("Generics");
-Box<Integer> count = new Box<>(3);
+public final class Box<T> {
+    private final T value;
+
+    public Box(T value) {
+        this.value = value;
+    }
+
+    public T getValue() {
+        return value;
+    }
+}
 ```
 
-hai đối tượng có cùng lớp chạy `Box`. Dòng `same runtime class = true` chứng minh điều đó với chương trình này.
+Lớp `Box<T>` được viết một lần. Khi sử dụng, `T` được thay bằng **đối số kiểu** cụ thể:
 
-Không nên hiểu `Box<String>` và `Box<Integer>` là hai lớp JVM độc lập được sinh riêng cho từng đối số kiểu.
+```java
+Box<String> greeting = new Box<>("Xin chào");
+String text = greeting.getValue();
 
-Tuy nhiên, “xóa kiểu” cũng không có nghĩa mọi thông tin khai báo generic biến mất ở mọi nơi. Một số thông tin chữ ký có thể được lưu để công cụ hoặc reflection đọc theo hợp đồng. Điều không được giả định là mỗi đối tượng luôn mang một nhãn đầy đủ cho mọi đối số kiểu của nó.
+Box<Integer> count = new Box<>(12);
+int number = count.getValue(); // Integer tự unbox thành int
 
-Một vài hệ quả khi thiết kế:
+// Box<String> invalid = new Box<>(12); // Lỗi biên dịch
+```
 
-- Không kiểm tra một đối tượng tùy ý bằng `instanceof List<String>`.
-- Không trực tiếp tạo `new T()` chỉ từ tên tham số kiểu không ràng buộc.
-- Không dùng generics như một cơ chế xác thực tự động cho dữ liệu từ JSON, cơ sở dữ liệu hoặc một nguồn không đáng tin.
-- Không nghĩ một phép ép kiểu không được kiểm tra có thể thay việc xác thực phần tử thật.
+Sự khác nhau cần nhớ:
 
-Bài này không đi sâu mọi quy tắc xóa kiểu. Điểm quan trọng là bảo đảm kiểu được hình thành chủ yếu qua cách khai báo và sử dụng đúng hợp đồng, không nhờ một nhãn kiểm tra toàn bộ dữ liệu tự động lúc chạy.
-
-## 11. Dùng generics ở đâu trong thiết kế tái sử dụng?
-
-### 11.1. Khi thuật toán không phụ thuộc loại dữ liệu cụ thể
-
-`Box<T>` chỉ giữ và trả cùng một giá trị. `first(List<T>)` chỉ chọn phần tử. Cả hai không cần biết đây là tên người hay điểm số.
-
-Đây là nơi tham số kiểu có ý nghĩa: cơ chế chung thật sự dùng được cho nhiều loại dữ liệu, còn chữ ký giữ quan hệ kiểu của từng nơi dùng.
-
-### 11.2. Khi nhiều vai trò kiểu cần được liên hệ
-
-Ví dụ một cấu trúc `Map<K, V>` phân biệt kiểu khóa và kiểu giá trị. Nếu dùng một `Object` chung cho cả hai, người gọi dễ đảo vai trò mà chữ ký không diễn tả.
-
-Một API của ứng dụng cũng có thể cần hai tham số kiểu nếu có hai vai trò thật sự độc lập. Không đặt một `T` cho mọi thứ chỉ vì chúng đều là đối tượng.
-
-Ngược lại, nếu đầu vào và đầu ra phải là cùng một kiểu liên quan, dùng cùng tham số kiểu giúp trình biên dịch giữ quan hệ đó. Nếu tách thành hai tham số kiểu không liên hệ, API có thể không còn hứa điều người gọi cần.
-
-### 11.3. Khi không nên tổng quát hóa
-
-Nếu một thuật toán chỉ đúng cho một miền cụ thể như số tiền hoặc ngày nghiệp vụ, việc đổi hết thành `T` có thể che yêu cầu thay vì tăng tái sử dụng.
-
-Câu hỏi nên đặt là “cơ chế nào thực sự giống nhau giữa các kiểu?” chứ không phải “làm thế nào thêm `<T>` vào lớp này?”. Một lớp generic không cần thiết có thể làm chữ ký phức tạp mà không bảo vệ thêm quan hệ hữu ích.
-
-## 12. Cách đọc một API generic
-
-Với một chữ ký chưa quen, đọc theo các bước:
-
-1. Xác định các tham số kiểu được khai báo ở lớp hay phương thức.
-2. Tìm nơi từng tham số xuất hiện ở đầu vào.
-3. Tìm nơi nó xuất hiện ở kết quả.
-4. Xác định quan hệ mà API đang giữ.
-5. Đọc giới hạn kiểu hoặc wildcard nếu có.
-6. Đọc riêng chính sách `null`, rỗng, sửa đổi dữ liệu và lỗi nghiệp vụ.
-
-Ví dụ `<T> T first(List<T> values)`:
-
-- `T` thuộc phương thức.
-- Đầu vào là danh sách có phần tử theo `T`.
-- Đầu ra là một `T` lấy từ danh sách đó.
-- Chữ ký chưa nói cách xử lý danh sách rỗng hoặc phần tử `null`.
-- Phần hiện thực/tài liệu phải bổ sung hai điều cuối.
-
-Cách đọc này hữu ích với thư viện hiện đại như collection, kết quả tác vụ, pipeline dữ liệu hoặc các kiểu kết quả. Không cần thuộc lòng từng chữ cái; cần thấy quan hệ giữa các vị trí.
-
-## 13. Những lỗi thường gặp
-
-| Lỗi | Hệ quả | Cách sửa |
+| Khái niệm | Ví dụ | Ý nghĩa |
 | --- | --- | --- |
-| Dùng `Object` dù cần giữ một quan hệ kiểu rõ | Người gọi phải tự ép kiểu | Diễn tả quan hệ bằng tham số kiểu |
-| Nghĩ `T` là một kiểu tự đổi ở mỗi thao tác trên cùng đối tượng | Hiểu sai ràng buộc của `Box<String>` | Phân biệt định nghĩa tổng quát và cách dùng cụ thể |
-| Gọi phương thức riêng của `String` trên `T` bất kỳ | Cài đặt không đúng với mọi kiểu cho phép | Nêu khả năng cần thiết bằng thiết kế kiểu phù hợp |
-| Gán `List<String>` sang `List<Object>` | Có thể phá quyền ghi và hợp đồng phần tử | Hiểu quan hệ kiểu của container |
-| Coi generic type là bảo đảm không có `null` | Có thể lỗi ở nơi gọi phương thức | Chọn và thực thi chính sách `null` |
-| Coi trường `final` làm mọi dữ liệu bên trong bất biến | Đối tượng tham chiếu vẫn bị sửa | Kiểm soát sao chép và tính có thể thay đổi |
-| Bỏ cảnh báo hoặc dùng ép kiểu tùy tiện để hết lỗi | Làm mất bảo đảm ban đầu | Sửa quan hệ kiểu hoặc xác thực dữ liệu |
-| Thêm `<T>` cho thuật toán chỉ đúng với một miền | Chữ ký tổng quát giả | Giữ kiểu miền hoặc ràng buộc phù hợp |
-| Nghĩ generics tự kiểm tra mọi dữ liệu nhập lúc chạy | Lọt dữ liệu sai từ nguồn ngoài | Xác thực tại biên theo schema/hợp đồng |
-| Nhầm API tiện ích hiện đại với mốc generics | Sai nguồn gốc tính năng | Tách cơ chế Java 5 với API bổ sung sau |
+| Tham số kiểu (*type parameter*) | `T` trong `class Box<T>` | Biến đại diện cho một kiểu ở phần khai báo. |
+| Đối số kiểu (*type argument*) | `String` trong `Box<String>` | Kiểu cụ thể được cung cấp khi dùng lớp. |
+| Kiểu tham số hóa (*parameterized type*) | `Box<Integer>` | Kiểu generic đã được chỉ định đối số kiểu. |
+| Raw type | `Box` | Bỏ qua đối số kiểu; tương thích với mã cũ nhưng mất kiểm tra kiểu cần thiết. |
 
-## 14. Tự kiểm chứng và thực hành
+Các tên `T` (*type*), `E` (*element*), `K` (*key*), `V` (*value*), `R` (*result*) chỉ là quy ước đặt tên. Với nhiều tham số kiểu, có thể khai báo `Pair<K, V>` hoặc `Repository<ID, Entity>`; mỗi tham số có vai trò độc lập.
 
-1. Trong `Box<T>`, chỉ ra ba vị trí cùng dùng `T` và giải thích quan hệ mà chúng giữ.
-2. Chạy ví dụ và giải thích vì sao ép kiểu của `ObjectBox` lỗi lúc chạy, còn phép thử `Box<String>` nhận số lỗi lúc biên dịch.
-3. Dùng `first` với danh sách một kiểu nghiệp vụ do bạn tự định nghĩa. Không thêm ép kiểu ở nơi lấy kết quả.
-4. Thử danh sách rỗng với `first` và xác định hợp đồng hiện tại. Sau đó thiết kế một biến thể trả kết quả tùy chọn nếu nhu cầu thật sự muốn tránh ngoại lệ.
-5. So sánh `List<Object>` có nhiều loại phần tử với `List<String>`. Giải thích vì sao cách đầu có thể đúng chủ đích nhưng không thay được cách sau khi cần hợp đồng chuỗi.
-6. Thử một danh sách chứa `null` và phân biệt chính sách của collection với bảo đảm của generics.
-7. Tạo `Box<List<String>>` rồi sửa danh sách gốc. Nếu muốn ảnh chụp không đổi cấu trúc, thiết kế một kiểu phù hợp và nêu rõ độ sâu bảo đảm.
-8. Giải thích vì sao `title.getClass()` và `count.getClass()` bằng nhau trong chương trình nhưng trình biên dịch vẫn phân biệt `Box<String>` với `Box<Integer>`.
-9. Nhìn một API có hai tham số kiểu như `Map<K, V>` và mô tả vai trò riêng của từng tham số.
-10. Chọn một lớp đang định viết generic và trả lời cơ chế nào thật sự dùng lại được, quan hệ kiểu nào cần bảo vệ và ràng buộc nghiệp vụ nào còn phải kiểm tra riêng.
+Generics cũng áp dụng cho **giao diện** và lớp triển khai:
 
-Generics giúp tái sử dụng mã mà vẫn giữ quan hệ kiểu tại nơi sử dụng. Lợi ích lớn nhất là biến một phần giả định của người gọi thành hợp đồng được trình biên dịch kiểm tra; các chính sách về dữ liệu thiếu, bất biến, đồng thời và nghiệp vụ vẫn cần được thiết kế rõ ràng bên cạnh hợp đồng đó.
+```java
+interface Store<ID, E> {
+    E findById(ID id);
+    void save(ID id, E entity);
+}
+
+// Một API có thể chọn Store<Long, User> hoặc Store<String, Product>
+```
+
+Việc tách `ID` và `E` khiến trình biên dịch ngăn việc truyền nhầm kiểu mã định danh hoặc kiểu thực thể, trong khi thiết kế giao diện vẫn tái sử dụng được.
+
+## 4. Phương thức generic: tái sử dụng thuật toán
+
+Không cần cả lớp là generic mới có thể viết phương thức generic. Ta khai báo tham số kiểu **trước kiểu trả về** của phương thức:
+
+```java
+import java.util.List;
+import java.util.NoSuchElementException;
+
+public static <T> T first(List<T> items) {
+    if (items.isEmpty()) {
+        throw new NoSuchElementException("Danh sách trống");
+    }
+    return items.get(0);
+}
+```
+
+Khi gọi:
+
+```java
+String name = first(List.of("An", "Bình"));
+Integer score = first(List.of(8, 9, 10));
+
+// String wrong = first(List.of(8, 9)); // Lỗi biên dịch: kết quả là Integer
+```
+
+Trình biên dịch **suy luận `T` từ đối số**: `String` cho lời gọi thứ nhất, `Integer` cho lời gọi thứ hai. `List.of(...)` là API tạo danh sách không sửa đổi được, có từ Java 9; có thể thay bằng `Arrays.asList(...)` khi làm việc với phiên bản cũ hơn.
+
+Chú ý sự khác biệt:
+
+```java
+public static <T> T first(List<T> items) { /* ... */ } // Khai báo T
+public static void printAll(List<?> items) { /* ... */ } // Không khai báo T
+```
+
+Chỉ viết `<T>` khi phương thức cần đặt tên và **liên hệ nhiều vị trí kiểu**, chẳng hạn kiểu tham số với kiểu trả về, hoặc kiểu nguồn với kiểu đích. Nếu chỉ cần nhận danh sách thuộc một kiểu bất kỳ và không dùng mối liên hệ đó, wildcard `?` thường rõ hơn.
+
+## 5. Ràng buộc kiểu (*bounded type parameters*)
+
+Một tham số kiểu không ràng buộc như `T` chỉ bảo đảm các thao tác có trên `Object`. Muốn gọi phương thức đặc trưng của một họ kiểu, cần ràng buộc bằng `extends`:
+
+```java
+public static <T extends Number> double sum(List<T> numbers) {
+    double total = 0;
+    for (T n : numbers) {
+        total += n.doubleValue();
+    }
+    return total;
+}
+
+double a = sum(List.of(1, 2, 3));     // T là Integer
+double b = sum(List.of(1.5, 2.5));   // T là Double
+// sum(List.of("a", "b"));            // Lỗi biên dịch
+```
+
+`T extends Number` ở đây có nghĩa là `T` phải là `Number` hoặc kiểu con của `Number`; từ khóa `extends` cũng được dùng khi ràng buộc bằng interface. Có thể chỉ định nhiều ràng buộc, ví dụ `<T extends Number & Comparable<T>>`; nếu có ràng buộc lớp thì lớp phải đứng trước các interface.
+
+**Khi nào dùng ràng buộc?** Khi thuật toán thật sự cần khả năng mà kiểu giới hạn cung cấp. Tránh thêm giới hạn nếu thuật toán không cần, vì giới hạn không cần thiết làm giảm khả năng tái sử dụng API.
+
+## 6. Tại sao `List<Integer>` không phải `List<Number>`?
+
+Mặc dù `Integer` là kiểu con của `Number`, **`List<Integer>` không phải kiểu con của `List<Number>`**. Generics của Java mặc định có tính **bất biến** (*invariant*):
+
+```java
+List<Integer> integers = new ArrayList<>();
+// List<Number> numbers = integers; // Lỗi biên dịch
+```
+
+Nếu phép gán trên được cho phép, đoạn mã sau sẽ phá vỡ lời hứa rằng `integers` chỉ chứa `Integer`:
+
+```java
+// Giả sử List<Integer> gán được cho List<Number> (thực tế không được):
+// numbers.add(3.14); // Double hợp lệ trong List<Number>
+// Integer n = integers.get(0); // Danh sách ban đầu có thể chứa Double
+```
+
+Để một API dùng được với các biến thể kiểu mà vẫn an toàn, Java cung cấp **wildcard**.
+
+### `? extends T`: nhận dữ liệu từ nhiều kiểu con
+
+```java
+public static double total(List<? extends Number> numbers) {
+    double result = 0;
+    for (Number n : numbers) {
+        result += n.doubleValue();
+    }
+    return result;
+}
+
+total(List.of(1, 2, 3));       // List<Integer>
+total(List.of(1.5, 2.5));     // List<Double>
+```
+
+`List<? extends Number>` có thể tham chiếu một danh sách phần tử kiểu `Number` **hoặc một kiểu con chưa biết**. Ta đọc phần tử ra như `Number` được, nhưng không thể thêm một `Integer`, `Double` hay `Number` bất kỳ: kiểu phần tử thật có thể là một kiểu con khác. (`null` là ngoại lệ có thể thêm vào, nhưng không hữu ích cho mục đích này.)
+
+### `? super T`: đưa dữ liệu vào nơi nhận kiểu rộng hơn
+
+```java
+public static void addDefaultScores(List<? super Integer> destination) {
+    destination.add(0);
+    destination.add(10);
+}
+
+List<Number> numbers = new ArrayList<>();
+List<Object> objects = new ArrayList<>();
+addDefaultScores(numbers);
+addDefaultScores(objects);
+```
+
+`List<? super Integer>` chấp nhận `List<Integer>`, `List<Number>` và `List<Object>`. Ta thêm `Integer` an toàn vì mỗi kiểu đích đều nhận được `Integer`. Ngược lại, khi lấy phần tử ra, kiểu duy nhất luôn được bảo đảm là `Object`.
+
+### Quy tắc PECS
+
+**Producer Extends, Consumer Super (PECS)** là cách nhớ hướng lưu chuyển dữ liệu:
+
+| Nhu cầu của phương thức | Kiểu nên cân nhắc | Thao tác an toàn |
+| --- | --- | --- |
+| Chủ yếu **đọc** phần tử kiểu `T` từ nguồn | `? extends T` | Đọc dưới dạng `T`; không thêm giá trị `T` tùy ý. |
+| Chủ yếu **ghi** phần tử kiểu `T` vào đích | `? super T` | Thêm `T`; đọc ra chỉ bảo đảm `Object`. |
+| Chỉ cần duyệt/xem, không quan tâm kiểu phần tử | `?` | Đọc dưới dạng `Object`; không thêm phần tử khác `null`. |
+| Cần cả đọc và ghi **chính xác cùng một `T`** | `List<T>` với `<T>` được khai báo | Liên kết kiểu đầu vào/đầu ra một cách cụ thể. |
+
+Ví dụ tái sử dụng thuật toán sao chép phần tử giữa các kiểu danh sách tương thích:
+
+```java
+public static <T> void appendAll(
+        List<? extends T> source,
+        List<? super T> destination) {
+    for (T element : source) {
+        destination.add(element);
+    }
+}
+
+List<Integer> integers = List.of(1, 2, 3);
+List<Number> numbers = new ArrayList<>();
+appendAll(integers, numbers); // Hợp lệ, vì Number nhận được Integer
+```
+
+Phương thức này giữ mối quan hệ an toàn giữa nguồn và đích, không cần ép kiểu và không buộc cả hai danh sách phải có cùng đối số kiểu.
+
+### `List<?>` khác `List<Object>`
+
+```java
+public static void describe(List<?> items) {
+    for (Object item : items) {
+        System.out.println(item);
+    }
+}
+
+describe(List.of("A", "B")); // Hợp lệ
+describe(List.of(1, 2));     // Hợp lệ
+
+// void acceptObjects(List<Object> items) { ... }
+// acceptObjects(List.of("A")); // Không hợp lệ: List<String> không phải List<Object>
+```
+
+`List<?>` nghĩa là danh sách có một kiểu phần tử chưa biết; `List<Object>` nghĩa là danh sách được khai báo chứa `Object`. Hai hợp đồng này khác nhau. Không tự động dùng wildcard cho mọi chỗ: kiểu trả về như `List<? extends User>` có thể gây khó cho người gọi khi họ cần sửa đổi danh sách; ưu tiên API rõ ràng và chỉ dùng wildcard khi thật sự cần tính linh hoạt.
+
+## 7. Type erasure: an toàn kiểu khi biên dịch không đồng nghĩa giữ lại mọi kiểu lúc chạy
+
+Java triển khai generics chủ yếu qua **type erasure** (*xóa kiểu*). Khi biên dịch, trình biên dịch kiểm tra ràng buộc kiểu, sau đó phần lớn tham số kiểu được xóa hoặc thay bằng giới hạn trên của chúng trong mã bytecode. Trình biên dịch có thể chèn phép ép kiểu cần thiết và tạo *bridge method* để bảo toàn tính đa hình.
+
+Vì vậy, ở thời điểm chạy, một đối tượng `ArrayList<String>` không tự mang đủ thông tin để ta kiểm tra phần tử kiểu `String` bằng `instanceof List<String>`:
+
+```java
+Object value = List.of("An", "Bình");
+
+if (value instanceof List<?>) { // Hợp lệ: chỉ kiểm tra có là List không
+    List<?> items = (List<?>) value;
+    System.out.println(items.size());
+}
+
+// if (value instanceof List<String>) { ... } // Không hợp lệ
+```
+
+Một số giới hạn xuất phát từ cơ chế này:
+
+| Cách viết | Kết quả và lý do |
+| --- | --- |
+| `List<int>` | Không hợp lệ; đối số kiểu phải là kiểu tham chiếu. Dùng `List<Integer>` và boxing/unboxing khi cần. |
+| `new T()` | Không hợp lệ; kiểu cụ thể của `T` không đủ để khởi tạo trực tiếp. Có thể truyền `Supplier<T>` hoặc factory vào API. |
+| `new T[10]` | Không hợp lệ; không tạo trực tiếp mảng của tham số kiểu. Thường ưu tiên `List<T>`. |
+| `new List<String>[10]` | Không hợp lệ; không tạo mảng trực tiếp của kiểu tham số hóa không *reifiable*. |
+| `instanceof List<String>` | Không hợp lệ; kiểu phần tử không thể kiểm tra theo cách đó lúc chạy. Có thể dùng `instanceof List<?>`. |
+| Hai overload `f(List<String>)`, `f(List<Integer>)` | Không hợp lệ trong cùng lớp; hai chữ ký xung đột sau khi xóa kiểu. |
+| Trường `static T value` trong `class Box<T>` | Không hợp lệ; `T` gắn với tham số kiểu của đối tượng, trong khi trường `static` dùng chung. |
+
+Điều này **không** có nghĩa là mọi thông tin generic biến mất khỏi tất cả metadata của chương trình: một số khai báo kiểu vẫn có thể được phản chiếu qua Reflection. Tuy nhiên, không thể dùng thông tin đó để giả định một `List<String>` bất kỳ tự kiểm tra và bảo vệ từng phần tử lúc chạy.
+
+Nếu phải tạo một đối tượng kiểu `T` ở thời điểm chạy, nên **truyền cách tạo hoặc kiểm tra kiểu vào**, thay vì trông đợi `new T()`:
+
+```java
+import java.util.function.Supplier;
+
+public static <T> T create(Supplier<T> factory) {
+    return factory.get();
+}
+
+StringBuilder buffer = create(StringBuilder::new);
+```
+
+`Supplier<T>` và method reference là API/cú pháp từ Java 8; ví dụ cho thấy cách dùng generics phù hợp với Java hiện đại.
+
+## 8. Nguy cơ khi trộn generic với raw type và dữ liệu chưa kiểm chứng
+
+Raw type vẫn tồn tại để tương thích mã cũ, nhưng làm mất một phần kiểm tra kiểu và có thể dẫn tới **heap pollution**: một biến có kiểu tham số hóa trỏ tới cấu trúc chứa giá trị không đúng đối số kiểu đã khai báo.
+
+```java
+List<String> words = new ArrayList<>();
+List raw = words;        // Raw type; nên tránh
+raw.add(100);           // Cảnh báo gọi API thiếu kiểm tra kiểu
+
+String word = words.get(0); // ClassCastException lúc chạy
+```
+
+Trong chương trình hiện đại, ưu tiên `List<String>` và các chữ ký generic phù hợp. Không dùng `@SuppressWarnings("unchecked")` chỉ để giấu cảnh báo khi chưa chứng minh được phép chuyển kiểu an toàn.
+
+Kể cả không dùng raw type trực tiếp, dữ liệu bên ngoài vẫn cần được xác thực. Chẳng hạn, một JSON array có thể gồm cả chuỗi và số. Khai báo biến `List<String>` **không tự biến** dữ liệu nhận vào thành tập hợp chỉ có chuỗi; thư viện đọc dữ liệu hoặc lớp kiểm tra đầu vào phải chịu trách nhiệm xác minh nội dung.
+
+Khi thực sự cần kiểm tra phần tử một collection không rõ kiểu, hãy duyệt qua `List<?>` và kiểm tra từng phần tử:
+
+```java
+public static List<String> requireStrings(List<?> source) {
+    List<String> result = new ArrayList<>();
+    for (Object item : source) {
+        if (!(item instanceof String)) {
+            throw new IllegalArgumentException("Phần tử không phải String");
+        }
+        result.add((String) item);
+    }
+    return result;
+}
+```
+
+Đây là ranh giới quan trọng: **generics bảo vệ các lời gọi đã được biên dịch đúng kiểu; xác thực dữ liệu không tin cậy vẫn là việc riêng.**
+
+## 9. Ví dụ tổng hợp có thể chạy trên Java hiện đại
+
+Ví dụ sau kết hợp các ý: `List<Integer>` không gán trực tiếp được cho `List<Number>`, nhưng có thể truyền vào một thuật toán generic đọc từ nguồn và ghi sang đích an toàn. Đoạn mã dùng `List.of` (Java 9+) và diamond operator (Java 7+), đều là cú pháp còn thông dụng hiện nay.
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class GenericsExample {
+    static <T> void appendAll(
+            List<? extends T> source,
+            List<? super T> destination) {
+        for (T item : source) {
+            destination.add(item);
+        }
+    }
+
+    static double total(List<? extends Number> values) {
+        double sum = 0;
+        for (Number value : values) {
+            sum += value.doubleValue();
+        }
+        return sum;
+    }
+
+    public static void main(String[] args) {
+        List<Integer> newScores = List.of(8, 9, 10);
+        List<Number> history = new ArrayList<>();
+
+        appendAll(newScores, history);
+        history.add(9.5); // Number cho phép cả Integer và Double
+
+        System.out.println(history);       // [8, 9, 10, 9.5]
+        System.out.println(total(history)); // 36.5
+    }
+}
+```
+
+Trong ví dụ trên, `appendAll` không cần viết riêng cho `Integer`, `Double`, `Number`, hoặc các kiểu tự định nghĩa. Sự an toàn đến từ chữ ký generic của phương thức: nguồn cung cấp `T`, đích chấp nhận `T`.
+
+## 10. Nguyên tắc áp dụng khi thiết kế API
+
+1. **Khai báo kiểu cụ thể ở collection và kết quả trả về**, ví dụ `Map<String, List<Order>>`, thay vì `Map` hoặc `List` raw.
+2. **Khai báo `<T>` khi nhiều vị trí cần cùng một quan hệ kiểu**, ví dụ `T first(List<T>)` hoặc `appendAll(List<? extends T>, List<? super T>)`.
+3. **Chọn wildcard theo chiều dữ liệu:** `? extends T` khi đọc, `? super T` khi ghi, `?` khi không cần biết kiểu phần tử.
+4. **Giữ hợp đồng kiểu đơn giản nhất đủ đáp ứng nhu cầu:** đừng thêm ràng buộc kiểu hoặc wildcard không cần thiết.
+5. **Xử lý cảnh báo `unchecked` một cách có chủ đích:** tìm nguồn chuyển kiểu không an toàn, kiểm tra ranh giới dữ liệu và thu hẹp tối đa phạm vi thực sự cần chuyển kiểu.
+6. **Không nhầm type safety với validation:** generics không thay thế kiểm tra đầu vào lúc chạy.
+
+### Tự kiểm tra hiểu biết
+
+**Câu 1.** Vì sao không thể gán `List<Integer>` cho `List<Number>`?
+
+Vì generics của Java bất biến. Nếu gán được, ta có thể thêm `Double` qua biến `List<Number>` vào một danh sách được hứa là chỉ chứa `Integer`.
+
+**Câu 2.** Hàm chỉ cần tính tổng các số trong `List<Integer>` và `List<Double>` nên nhận kiểu gì?
+
+`List<? extends Number>` là một lựa chọn phù hợp vì hàm chỉ đọc phần tử dưới dạng `Number`. Nếu cần trả về một kiểu số cụ thể có liên hệ với tham số đầu vào, hãy cân nhắc khai báo tham số kiểu riêng.
+
+**Câu 3.** `List<?>` có cho phép thêm một `String` không?
+
+Không, vì kiểu phần tử thật chưa biết. Có thể duyệt và đọc từng phần tử như `Object`; `null` là ngoại lệ đối với thao tác thêm.
+
+**Câu 4.** Sử dụng `List<String>` có loại bỏ mọi khả năng `ClassCastException` không?
+
+Không. Raw type, chuyển kiểu không kiểm tra hoặc dữ liệu nhận từ bên ngoài có thể phá vỡ giả định kiểu; các chỗ này cần xử lý cẩn thận.
+
+**Ghi nhớ:** giá trị dài hạn nhất của generics từ Java 5 đến nay là **tái sử dụng mã mà vẫn thể hiện và kiểm tra hợp đồng kiểu tại thời điểm biên dịch**. Các wildcard và ràng buộc kiểu giúp mở rộng khả năng tái sử dụng đó mà không đánh đổi tính an toàn kiểu trong các lời gọi hợp lệ.

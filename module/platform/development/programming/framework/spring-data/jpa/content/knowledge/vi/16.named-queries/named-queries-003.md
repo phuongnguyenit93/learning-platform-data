@@ -427,10 +427,10 @@ Kiểu trả về phải phù hợp với số lượng và cấu trúc kết qu
 | Kiểu trả về | Khi sử dụng |
 |---|---|
 | Entity | Query dự kiến trả về một entity |
-| Optional<Entity> | Tối đa một entity, có thể không tìm thấy |
-| List<Entity> | Có thể có nhiều entity |
-| Page<Entity> | Cần phân trang và tổng số kết quả |
-| Slice<Entity> | Cần phân trang nhưng không cần tổng số |
+| `Optional<Entity>` | Tối đa một entity, có thể không tìm thấy |
+| `List<Entity>` | Có thể có nhiều entity |
+| `Page<Entity>` | Cần phân trang và tổng số kết quả |
+| `Slice<Entity>` | Cần phân trang nhưng không cần tổng số |
 | Projection/DTO | Chỉ cần một số trường hoặc kết quả tính toán |
 | Scalar như String, Long, BigDecimal | Query SELECT một biểu thức tương ứng |
 
@@ -443,7 +443,7 @@ Ví dụ query trả về entity:
 )
 ~~~
 
-Repository có thể trả Optional<Employee> nếu email là duy nhất. Nếu query có thể trả nhiều bản ghi, dùng List<Employee> hoặc Page<Employee>.
+Repository có thể trả `Optional<Employee>` nếu email là duy nhất. Nếu query có thể trả nhiều bản ghi, dùng `List<Employee>` hoặc `Page<Employee>`.
 
 Không khai báo Optional cho query có khả năng trả nhiều hơn một dòng. Nếu kết quả có nhiều dòng nhưng method yêu cầu một kết quả, Spring Data có thể ném IncorrectResultSizeDataAccessException hoặc lỗi tương ứng từ provider.
 

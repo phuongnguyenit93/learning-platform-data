@@ -1,497 +1,616 @@
 # Đổi cơ số logarit và điều kiện để bỏ hằng số
 
-Trong phân tích thuật toán, ta thường gặp \(O(\log_2 n)\), \(O(\log_{10} n)\) hoặc \(O(\ln n)\). Các biểu thức này dùng cơ số khác nhau nên giá trị số của chúng không giống nhau. Tuy vậy, khi cơ số là một hằng số cố định lớn hơn 1, chúng mô tả cùng một bậc tăng trưởng tiệm cận.
+Trong phân tích thuật toán, logarit xuất hiện khi kích thước bài toán giảm theo một tỉ lệ cố định, khi ta chia dữ liệu thành nhiều nhóm hoặc khi đếm số mức của một cây phân nhánh. Các biểu thức có thể dùng cơ số 2, 10 hoặc \(e\), nhưng trong phân tích tiệm cận, đổi giữa những cơ số cố định lớn hơn 1 chỉ làm thay đổi một hệ số nhân. Tương tự, ta thường bỏ hệ số hằng và các số hạng bậc thấp hơn khi xác định lớp tăng trưởng. Những phép rút gọn này có cơ sở toán học và có điều kiện cụ thể; nếu bỏ qua điều kiện, ta có thể kết luận sai về độ phức tạp.
 
-Lý do nằm ở công thức đổi cơ số: đổi từ cơ số này sang cơ số khác chỉ nhân logarit với một hệ số cố định. Ký pháp tiệm cận như \(O\), \(\Omega\) và \(\Theta\) cho phép bỏ qua hệ số nhân dương không phụ thuộc kích thước đầu vào. Nhưng điều kiện “không phụ thuộc kích thước đầu vào” rất quan trọng: nếu cơ số thay đổi theo \(n\), hệ số đổi cơ số có thể không còn là hằng số và kết luận có thể sai.
+Bài học này thuộc chương **Công cụ toán** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module học cách phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Việc đánh giá còn kết hợp cận dưới, độ khó, thuật toán song song, chi phí vào/ra và đo thực nghiệm. Bài học tập trung vào hai thao tác toán học được dùng thường xuyên trong các phân tích đó: đổi cơ số logarit và loại bỏ những thành phần không quyết định tốc độ tăng trưởng.
 
-Bài học này giải thích công thức đổi cơ số, chứng minh khi nào có thể bỏ hệ số, phân biệt hằng số nhân với các thành phần phụ thuộc \(n\), và áp dụng vào vòng lặp, tìm kiếm nhị phân cùng hệ thức truy hồi.
+## 1. Logarit trong phân tích thuật toán
 
-## 1. Điều kiện xác định của logarit
-
-Trong số thực, biểu thức \(\log_b x\) được xác định khi:
+Với cơ số \(b>0\), \(b\ne 1\), logarit \(\log_b x\) là số mũ cần đặt cho \(b\) để thu được \(x\):
 
 \[
-b>0,\qquad b\ne1,\qquad x>0.
+\log_b x=y \quad\Longleftrightarrow\quad b^y=x.
 \]
 
-Trong phân tích thuật toán, ta thường chọn cơ số \(b>1\). Khi đó hàm \(\log_b x\) tăng theo \(x\), nhận giá trị dương khi \(x>1\), và phù hợp để biểu diễn số bước tăng theo quy mô đầu vào.
+Trong phân tích thuật toán, ta thường dùng cơ số \(b>1\), bởi logarit khi đó tăng theo \(x\) trên miền \(x>0\). Cơ số thường gặp là:
 
-Nếu \(0<b<1\), hàm logarit vẫn được xác định với \(x>0\), nhưng là hàm giảm. Với \(x>1\), giá trị logarit âm. Vì số phép toán và số bước thường là đại lượng không âm, cơ số nhỏ hơn 1 ít được dùng để viết độ phức tạp.
+- \(\log_2 n\): logarit cơ số 2, tự nhiên khi chia đôi dữ liệu hoặc xét cây nhị phân.
+- \(\log_{10} n\): logarit cơ số 10, đôi khi thuận tiện khi diễn giải số chữ số thập phân.
+- \(\ln n=\log_e n\): logarit tự nhiên, thường xuất hiện trong giải tích và các giới hạn.
 
-Cơ số \(b=1\) không hợp lệ vì \(1^y=1\) với mọi \(y\), nên không thể xác định duy nhất số mũ để tạo ra một đối số bất kỳ.
+Trong ký pháp tiệm cận, nếu cơ số là một hằng số cố định lớn hơn 1, ta thường viết \(\log n\) mà không ghi cơ số. Điều này không có nghĩa mọi logarit đều bằng nhau; chúng chỉ khác nhau bởi một hệ số hằng số, và hệ số đó không làm thay đổi lớp \(\Theta\).
 
-Đối số cũng phải dương. Chẳng hạn, \(\log_2 0\) và \(\log_2(-8)\) không có giá trị thực. Trong thuật toán, kích thước đầu vào \(n\) thường là số nguyên dương; khi dùng \(\log n\) trong phân tích tiệm cận, ta quan tâm \(n\) đủ lớn.
+Logarit thường xuất hiện trong các thuật toán như tìm kiếm nhị phân, duyệt theo chiều cao của cây cân bằng, chia đôi bài toán đệ quy và các vòng lặp nhân hoặc chia biến đếm theo một tỉ lệ cố định.
 
-## 2. Công thức đổi cơ số
+## 2. Công thức đổi cơ số logarit
 
-Với \(a,b>0\), \(a\ne1\), \(b\ne1\) và \(x>0\), công thức đổi cơ số là:
+Với các cơ số \(a,b>0\), \(a\ne1\), \(b\ne1\), và \(x>0\), công thức đổi cơ số là:
 
 \[
-\boxed{\log_b x=\frac{\log_a x}{\log_a b}}.
+\boxed{\log_a x=\frac{\log_b x}{\log_b a}}.
 \]
 
-Ta có thể chứng minh công thức bằng định nghĩa logarit. Đặt:
+Đặc biệt, ta có:
 
 \[
-y=\log_b x.
+\log_a x=\frac{\ln x}{\ln a}
+=\frac{\log_2 x}{\log_2 a}.
 \]
 
-Theo định nghĩa:
+### 2.1. Chứng minh công thức
+
+Đặt \(y=\log_a x\). Theo định nghĩa:
 
 \[
-b^y=x.
+a^y=x.
 \]
 
-Lấy logarit cơ số \(a\) ở hai vế:
+Lấy logarit cơ số \(b\) ở hai vế:
 
 \[
-\log_a(b^y)=\log_a x.
+\log_b(a^y)=\log_b x.
 \]
 
 Dùng quy tắc logarit của lũy thừa:
 
 \[
-y\log_a b=\log_a x.
+y\log_b a=\log_b x.
 \]
 
-Vì \(b\ne1\), nên \(\log_a b\ne0\) khi \(a\) là cơ số hợp lệ. Chia hai vế cho \(\log_a b\), ta được:
+Vì \(a\ne1\) và \(b>0,b\ne1\), ta có \(\log_b a\ne0\). Chia hai vế cho \(\log_b a\):
 
 \[
-y=\frac{\log_a x}{\log_a b}.
+y=\frac{\log_b x}{\log_b a}.
 \]
 
-Thay \(y=\log_b x\), công thức đổi cơ số được chứng minh.
+Thay \(y=\log_a x\), ta được công thức đổi cơ số.
 
-### Dạng dùng logarit tự nhiên
+### 2.2. Ví dụ tính toán
 
-Chọn \(a=e\), ta có:
+Ta có:
 
 \[
-\boxed{\log_b x=\frac{\ln x}{\ln b}}.
+\log_4 64=\frac{\log_2 64}{\log_2 4}
+=\frac{6}{2}=3,
 \]
 
-Nếu máy tính chỉ có nút \(\ln\) hoặc \(\log_{10}\), công thức này cho phép tính logarit với cơ số bất kỳ.
+vì \(4^3=64\).
 
-Ví dụ:
+Tương tự:
 
 \[
-\log_4 64
-=\frac{\ln64}{\ln4}
-=\frac{6\ln2}{2\ln2}
-=3.
+\log_{10} 1000
+=\frac{\ln 1000}{\ln 10}=3.
 \]
 
-Cũng có thể đổi sang cơ số 2:
+Khi đổi cơ số trong biểu thức thuật toán, điều quan trọng là nhận ra mẫu số \(\log_b a\) chỉ là một số cố định nếu \(a\) và \(b\) là các cơ số cố định.
+
+## 3. Vì sao cơ số cố định không ảnh hưởng đến lớp tăng trưởng?
+
+Chọn một cơ số \(b>1\) cố định. Theo công thức đổi cơ số:
 
 \[
-\log_4 64
-=\frac{\log_2 64}{\log_2 4}
-=\frac{6}{2}
-=3.
-\]
-
-### Tỷ số giữa hai logarit
-
-Với hai cơ số cố định \(b,c>1\):
-
-\[
-\frac{\log_b n}{\log_c n}
-=
-\frac{\ln n/\ln b}{\ln n/\ln c}
-=
-\frac{\ln c}{\ln b}.
-\]
-
-Tỷ số này không phụ thuộc \(n\). Đây là cách nhìn trực tiếp cho thấy hai logarit khác cơ số chỉ khác nhau một hệ số cố định.
-
-## 3. Vì sao có thể bỏ cơ số trong ký pháp tiệm cận?
-
-Giả sử \(b,c>1\) là hai hằng số cố định. Từ công thức đổi cơ số:
-
-\[
-\log_b n
-=\frac{\ln c}{\ln b}\log_c n.
+\log_a n=\frac{1}{\log_b a}\log_b n.
 \]
 
 Đặt:
 
 \[
-K=\frac{\ln c}{\ln b}.
+c=\frac{1}{\log_b a}.
 \]
 
-Vì \(b,c>1\), ta có \(K>0\), và vì hai cơ số cố định nên \(K\) cũng là hằng số dương, không phụ thuộc \(n\).
-
-Theo định nghĩa của \(\Theta\), nếu tồn tại các hằng số dương \(c_1,c_2\) và \(n_0\) sao cho:
+Vì \(a,b\) là các hằng số dương khác 1 và đều lớn hơn 1, \(c\) là một hằng số dương. Do đó:
 
 \[
-c_1g(n)\le f(n)\le c_2g(n)
+\log_a n=c\log_b n.
 \]
 
-với mọi \(n\ge n_0\), thì \(f(n)=\Theta(g(n))\).
-
-Ở đây, ta có đẳng thức:
+Theo định nghĩa ký pháp \(\Theta\), hai hàm dương có thể bị chặn trên và dưới bởi các bội hằng số của nhau thì thuộc cùng lớp tăng trưởng. Vì thế:
 
 \[
-\log_b n=K\log_c n.
+\boxed{\log_a n=\Theta(\log_b n)}
 \]
 
-Có thể chọn \(c_1=c_2=K\), nên:
+với mọi cơ số cố định \(a,b>1\).
+
+Ta cũng có thể viết đơn giản:
 
 \[
-\boxed{\log_b n=\Theta(\log_c n)}.
+\log_2 n=\Theta(\log_{10}n)=\Theta(\ln n).
 \]
 
-Do đó, với cơ số cố định lớn hơn 1:
+Ví dụ, tìm kiếm nhị phân có khoảng \(\log_2 n\) bước chia đôi. Nếu chuyển sang logarit tự nhiên, số bước được biểu diễn bằng \(\ln n/\ln2\). Hệ số \(1/\ln2\) không phụ thuộc \(n\), nên độ phức tạp vẫn là \(\Theta(\log n)\).
+
+### 3.1. Cơ số phải là hằng số độc lập với đầu vào
+
+Điều kiện “cơ số cố định” rất quan trọng. Nếu cơ số thay đổi theo \(n\), hệ số đổi cơ số cũng có thể thay đổi theo \(n\), nên không thể tự động bỏ nó.
+
+Ví dụ:
 
 \[
-\log_2 n
-=\Theta(\log_{10} n)
-=\Theta(\ln n).
+\log_n n=1,
+\qquad
+\log_2 n=\Theta(\log n).
 \]
 
-Ta thường viết gọn \(O(\log n)\) mà không ghi cơ số trong các bài phân tích thuật toán. Việc bỏ cơ số chỉ hợp lệ vì sự khác biệt giữa các cơ số cố định được hấp thụ vào hệ số hằng số của ký pháp tiệm cận.
+Hai biểu thức này không cùng lớp tăng trưởng. Cơ số thứ nhất là \(n\), không phải một hằng số cố định.
 
-### Ví dụ số
-
-Với \(n=1024\):
+Một ví dụ khác:
 
 \[
-\log_2 1024=10,
+\log_{n^2}n=\frac{1}{2},
 \]
 
-trong khi:
+với \(n>1\). Trong khi đó \(\log_2 n\) tăng không giới hạn. Vì vậy, không được nói “logarit luôn có thể bỏ cơ số” nếu cơ số phụ thuộc kích thước đầu vào.
+
+## 4. Các quy tắc logarit thường dùng
+
+Với \(x,y>0\), cơ số \(a>0\), \(a\ne1\), ta có:
+
+**Logarit của tích**
 
 \[
-\log_{10}1024\approx3.01,\qquad
-\ln1024\approx6.93.
+\log_a(xy)=\log_a x+\log_a y.
 \]
 
-Ba giá trị khác nhau, nhưng khi \(n\) tăng, chúng luôn tỷ lệ với nhau bởi các hệ số cố định. Vì thế chúng có cùng bậc tiệm cận.
-
-## 4. Hằng số nào được phép bỏ?
-
-Trong phân tích tiệm cận, cần phân biệt hệ số hằng số với thành phần phụ thuộc kích thước đầu vào.
-
-### Hệ số nhân dương cố định
-
-Nếu \(K>0\) không phụ thuộc \(n\), thì:
+**Logarit của thương**
 
 \[
-K\log n=\Theta(\log n).
+\log_a\left(\frac{x}{y}\right)=\log_a x-\log_a y.
 \]
 
-Tổng quát hơn, nếu \(f(n)=\Theta(g(n))\) và \(K>0\) là hằng số thì:
+**Logarit của lũy thừa**
 
 \[
-Kf(n)=\Theta(g(n)).
+\log_a(x^r)=r\log_a x.
+\]
+
+**Logarit của 1**
+
+\[
+\log_a 1=0.
+\]
+
+**Logarit của chính cơ số**
+
+\[
+\log_a a=1.
+\]
+
+Các quy tắc này giúp rút gọn biểu thức xuất hiện khi đếm vòng lặp, giải hệ thức truy hồi và so sánh tốc độ tăng trưởng.
+
+### 4.1. Ví dụ rút gọn
+
+Với \(n>0\):
+
+\[
+\log_2(8n^3)
+=\log_2 8+\log_2(n^3)
+=3+3\log_2 n.
+\]
+
+Vì số hạng 3 là hằng số và hệ số 3 là hằng số dương:
+
+\[
+3+3\log_2 n=\Theta(\log n).
+\]
+
+Tương tự:
+
+\[
+\log_2(n^4)=4\log_2 n=\Theta(\log n).
+\]
+
+Một lũy thừa cố định của \(n\) bên trong logarit chỉ tạo ra hệ số hằng số bên ngoài logarit.
+
+### 4.2. Không nhầm logarit của tích với tích các logarit
+
+Quy tắc đúng là:
+
+\[
+\log(xy)=\log x+\log y,
+\]
+
+không phải \(\log x\cdot\log y\).
+
+Chẳng hạn:
+
+\[
+\log_2(n^2)=2\log_2 n,
+\]
+
+chứ không phải \((\log_2 n)^2\). Hai biểu thức này có tốc độ tăng trưởng khác nhau: \(\log n\) và \((\log n)^2\).
+
+## 5. Khi nào có thể bỏ hệ số hằng?
+
+Ký pháp tiệm cận mô tả tốc độ tăng trưởng khi \(n\) đủ lớn. Hệ số hằng không làm thay đổi lớp \(\Theta\), miễn là hệ số đó là một hằng số hữu hạn và dương.
+
+Giả sử:
+
+\[
+T(n)=7n+12.
+\]
+
+Với \(n\geq1\):
+
+\[
+7n\leq 7n+12\leq 19n.
+\]
+
+Do đó tồn tại các hằng số dương \(c_1=7\), \(c_2=19\) và ngưỡng \(n_0=1\) sao cho:
+
+\[
+c_1n\leq T(n)\leq c_2n
+\]
+
+với mọi \(n\geq n_0\). Theo định nghĩa:
+
+\[
+T(n)=\Theta(n).
+\]
+
+Ta bỏ hệ số 7 và số hạng 12 khi chỉ cần lớp tăng trưởng. Nhưng nếu đang dự đoán thời gian thực tế hoặc so sánh hai cách cài đặt ở một quy mô cụ thể, các hệ số này vẫn có thể quan trọng.
+
+### 5.1. Hệ số hằng trong \(O\), \(\Omega\) và \(\Theta\)
+
+Ba ký pháp tiệm cận dùng hằng số theo những cách khác nhau:
+
+- \(T(n)=O(g(n))\): tồn tại \(c>0\) và \(n_0\) sao cho \(T(n)\leq c g(n)\) với mọi \(n\geq n_0\).
+- \(T(n)=\Omega(g(n))\): tồn tại \(c>0\) và \(n_0\) sao cho \(T(n)\geq c g(n)\) với mọi \(n\geq n_0\).
+- \(T(n)=\Theta(g(n))\): tồn tại \(c_1,c_2>0\) và \(n_0\) sao cho \(c_1g(n)\leq T(n)\leq c_2g(n)\) với mọi \(n\geq n_0\).
+
+Các hằng số có thể khác nhau giữa cận trên và cận dưới. Ta không cần tìm chính xác chúng nếu mục tiêu chỉ là xác định lớp tăng trưởng, nhưng phải bảo đảm chúng tồn tại và không phụ thuộc \(n\).
+
+### 5.2. Hệ số có phụ thuộc đầu vào không?
+
+Một biểu thức như \(100n\) có hệ số 100 cố định, nên thuộc \(\Theta(n)\). Nhưng \(n\cdot n\) không phải “hệ số \(n\) nhân với \(n\)” có thể bỏ; hệ số ở đây thay đổi theo đầu vào và tạo thành \(n^2\).
+
+Tương tự, không được bỏ \(\log n\) trong \(n\log n\) với lý do “logarit chỉ là hệ số”. Nó không phải hằng số, vì giá trị của nó tăng theo \(n\).
+
+## 6. Khi nào có thể bỏ số hạng bậc thấp hơn?
+
+Giả sử thời gian chạy là đa thức:
+
+\[
+T(n)=a_kn^k+a_{k-1}n^{k-1}+\cdots+a_1n+a_0,
+\]
+
+trong đó \(a_k>0\) và các hệ số đều là hằng số. Khi \(n\) tăng lớn, số hạng bậc cao nhất chi phối các số hạng bậc thấp hơn. Ta có:
+
+\[
+T(n)=\Theta(n^k).
 \]
 
 Ví dụ:
 
 \[
-7\log_2 n
-=\Theta(\log n).
+T(n)=4n^3+7n^2+20n+9=\Theta(n^3).
 \]
 
-Hệ số 7 không thay đổi theo \(n\), nên không làm thay đổi bậc tăng trưởng.
+Ta có thể bỏ các số hạng \(7n^2\), \(20n\), \(9\) và hệ số 4 khi chỉ mô tả lớp \(\Theta\).
 
-### Hằng số cộng
+### 6.1. Chứng minh bằng cách chia cho số hạng lớn nhất
 
-Với \(K\) cố định:
+Chia biểu thức cho \(n^k\):
 
 \[
-\log n+K=\Theta(\log n).
+\frac{T(n)}{n^k}
+=a_k+\frac{a_{k-1}}{n}+\cdots+\frac{a_1}{n^{k-1}}+\frac{a_0}{n^k}.
 \]
 
-Khi \(n\) đủ lớn, \(\log n\) tăng không giới hạn, còn \(K\) không đổi. Vì vậy, số hạng hằng số không ảnh hưởng đến bậc tăng trưởng.
-
-Ví dụ:
+Khi \(n\to\infty\), mọi số hạng có mẫu chứa lũy thừa dương của \(n\) đều tiến về 0. Vì vậy:
 
 \[
-5\log_2 n+12=\Theta(\log n).
+\lim_{n\to\infty}\frac{T(n)}{n^k}=a_k>0.
 \]
 
-### Hệ số và số hạng phụ trong biểu thức lớn hơn
+Tỉ số tiến đến một hằng số dương, nên \(T(n)\) và \(n^k\) cùng lớp \(\Theta\).
 
-Ví dụ:
-
-\[
-4n\log_2 n+9n+20
-=\Theta(n\log n).
-\]
-
-Ta có thể bỏ hệ số cố định 4, 9, 20 khi xác định bậc, đồng thời \(n\log n\) tăng nhanh hơn \(n\) và hằng số. Tuy nhiên, không phải mọi số hạng đều có thể bỏ tùy ý: cần xác định số hạng nào chi phối khi \(n\) đủ lớn.
-
-### Thành phần phụ thuộc \(n\) không phải hằng số
-
-Không thể bỏ một hệ số nếu nó thay đổi theo \(n\). Chẳng hạn:
-
-\[
-n\log n
-\]
-
-không cùng bậc với \(n\), vì hệ số \(\log n\) tăng không giới hạn. Tương tự:
-
-\[
-(\log n)\log n=(\log n)^2
-\]
-
-không thể rút thành \(\Theta(\log n)\).
-
-Quy tắc thực hành: trước khi bỏ một hệ số, hãy hỏi liệu nó có một giá trị cố định khi kích thước đầu vào thay đổi hay không.
-
-## 5. Điều kiện quan trọng: cơ số phải cố định
-
-Kết luận:
-
-\[
-\log_b n=\Theta(\log_c n)
-\]
-
-chỉ được suy ra theo cách trên khi \(b\) và \(c\) là các cơ số cố định, không phụ thuộc \(n\).
-
-Nếu cơ số cũng thay đổi theo \(n\), hệ số đổi cơ số:
-
-\[
-\frac{1}{\ln b(n)}
-\]
-
-có thể thay đổi theo \(n\). Khi đó, nó không còn là hệ số hằng số.
-
-### Ví dụ 1: cơ số bằng chính kích thước đầu vào
+### 6.2. Ví dụ có logarit và hằng số
 
 Xét:
 
 \[
-\log_n n=1.
+T(n)=5n\log_2 n+20n+100.
 \]
+
+Đổi cơ số không làm thay đổi lớp logarit. Với \(n\) đủ lớn, \(n\log n\) tăng nhanh hơn \(n\), còn \(n\) tăng nhanh hơn hằng số. Vì vậy:
+
+\[
+T(n)=\Theta(n\log n).
+\]
+
+Điều này có thể thấy bằng cách chia cho \(n\log n\):
+
+\[
+\frac{T(n)}{n\log_2 n}
+=5+\frac{20}{\log_2 n}+\frac{100}{n\log_2 n}
+\longrightarrow 5.
+\]
+
+Giới hạn là hằng số dương, nên kết luận \(\Theta(n\log n)\) được xác nhận.
+
+### 6.3. Cẩn thận khi số hạng có dấu âm
+
+Quy tắc giữ số hạng bậc cao nhất cần xem xét dấu và miền xác định. Chẳng hạn:
+
+\[
+T(n)=n^2-100n.
+\]
+
+Với \(n\) đủ lớn, biểu thức dương và có lớp \(\Theta(n^2)\). Tuy nhiên, với kích thước nhỏ, biểu thức có thể âm và không thể trực tiếp xem nó là số thao tác. Trong phân tích thuật toán, hàm chi phí cuối cùng phải không âm; biểu thức đa thức thường là công thức đếm hoặc xấp xỉ hợp lệ trong miền kích thước thích hợp.
+
+Nếu các số hạng bậc cao nhất triệt tiêu do hệ số cộng lại bằng 0, phải tìm số hạng bậc cao nhất còn lại có hệ số khác 0. Không được giữ một số hạng đã triệt tiêu.
+
+## 7. Các quy tắc rút gọn thường gặp
+
+Với \(n\to\infty\), các quy tắc sau rất hữu ích:
+
+| Biểu thức | Lớp tăng trưởng |
+|---|---|
+| \(c\), với \(c>0\) cố định | \(\Theta(1)\) |
+| \(cn+d\), với \(c>0\) cố định | \(\Theta(n)\) |
+| \(an^2+bn+c\), với \(a>0\) cố định | \(\Theta(n^2)\) |
+| \(c\log_a n\), với \(a>1,c>0\) cố định | \(\Theta(\log n)\) |
+| \(\log_a(n^k)\), với \(a>1,k>0\) cố định | \(\Theta(\log n)\) |
+| \(n\log_a n\), với \(a>1\) cố định | \(\Theta(n\log n)\) |
+| \(n^k+n^{k-1}+\cdots+1\), với \(k\) cố định | \(\Theta(n^k)\) |
+
+Một số quy tắc tổng quát:
+
+1. Nhân một hàm với hằng số dương không đổi lớp \(\Theta\).
+2. Cộng một hằng số vào một hàm tăng không bị chặn không đổi lớp \(\Theta\).
+3. Với tổng các hàm không âm, số hạng tăng nhanh nhất thường quyết định lớp \(\Theta\).
+4. Đổi giữa các cơ số logarit cố định lớn hơn 1 không đổi lớp \(\Theta\).
+5. Số mũ cố định bên trong logarit trở thành hệ số nhân bên ngoài logarit.
+
+Những quy tắc này giả định các biểu thức đang xét có miền xác định phù hợp và các hệ số được coi là hằng số độc lập với \(n\).
+
+## 8. So sánh tốc độ tăng trưởng bằng giới hạn
+
+Một cách có hệ thống để xác định hàm nào tăng nhanh hơn là xét tỉ số:
+
+\[
+\lim_{n\to\infty}\frac{f(n)}{g(n)}.
+\]
+
+Nếu giới hạn bằng một hằng số dương hữu hạn, hai hàm có cùng lớp \(\Theta\). Nếu giới hạn bằng 0 và các hàm dương từ một ngưỡng trở đi, \(f\) tăng chậm hơn \(g\) theo nghĩa \(f(n)=o(g(n))\). Nếu giới hạn là vô hạn, \(f\) tăng nhanh hơn \(g\).
+
+Ví dụ:
+
+\[
+\lim_{n\to\infty}\frac{\log n}{n}=0,
+\]
+
+nên \(\log n=o(n)\).
+
+Và:
+
+\[
+\lim_{n\to\infty}\frac{n}{n\log n}
+=\lim_{n\to\infty}\frac{1}{\log n}=0,
+\]
+
+nên \(n=o(n\log n)\).
 
 Trong khi đó:
 
 \[
-\log_2 n
+\lim_{n\to\infty}\frac{\log_a n}{\log_b n}
+=\frac{\ln b}{\ln a},
 \]
 
-tăng không giới hạn khi \(n\) tăng. Hai biểu thức không cùng bậc:
+là một hằng số dương hữu hạn khi \(a,b>1\) cố định. Điều này một lần nữa chứng minh các cơ số logarit cố định cho cùng lớp \(\Theta\).
+
+Không phải lúc nào cũng cần dùng giới hạn để phân tích thuật toán. Các quy tắc về hệ số và số hạng bậc thấp thường đủ. Tuy nhiên, tỉ số là công cụ tốt khi so sánh những hàm không dễ rút gọn trực tiếp.
+
+## 9. Làm tròn số lần lặp: floor và ceiling
+
+Trong thuật toán, số vòng lặp phải là số nguyên. Phân tích toán học có thể cho biểu thức logarit không nguyên, nên thường xuất hiện phép lấy sàn \(\lfloor x\rfloor\) hoặc lấy trần \(\lceil x\rceil\).
+
+Với \(n\geq1\), số lần nhân đôi tối thiểu để một biến từ 1 đạt ít nhất \(n\) là:
 
 \[
-\log_n n=\Theta(1),\qquad
-\log_2 n=\Theta(\log n).
+k=\lceil\log_2 n\rceil.
 \]
 
-Không thể bỏ cơ số \(n\) và thay bằng cơ số 2 như thể chúng là hai hằng số.
-
-### Ví dụ 2: cơ số tiến gần 1
-
-Xét cơ số:
+Vì:
 
 \[
-b(n)=1+\frac{1}{n}.
-\]
-
-Khi đó:
-
-\[
-\log_{1+1/n}n
-=\frac{\ln n}{\ln(1+1/n)}.
-\]
-
-Với \(n\) lớn, \(\ln(1+1/n)\sim1/n\). Do đó:
-
-\[
-\log_{1+1/n}n
-\sim n\ln n.
-\]
-
-Biểu thức này có bậc \(\Theta(n\log n)\), khác với \(\Theta(\log n)\). Cơ số thay đổi đã làm hệ số đổi cơ số tăng theo \(n\).
-
-### Ví dụ 3: cơ số là một hàm mũ của \(n\)
-
-Nếu cơ số là \(b(n)=2^n\), thì:
-
-\[
-\log_{2^n}n
-=\frac{\ln n}{n\ln2}
-=\Theta\left(\frac{\log n}{n}\right).
-\]
-
-Đây là một tốc độ giảm về 0, không phải \(\Theta(\log n)\). Điều kiện cơ số cố định vì vậy là điều kiện thiết yếu, không phải chi tiết hình thức.
-
-## 6. Phân biệt bỏ cơ số với bỏ các thành phần khác
-
-Có một số phép biến đổi nhìn bề ngoài giống nhau nhưng dựa trên lý do khác nhau.
-
-| Biểu thức | Có thể rút gọn tiệm cận? | Lý do |
-|---|---|---|
-| \(\log_2 n\) và \(\log_{10}n\) | Có, cùng \(\Theta(\log n)\). | Đổi cơ số tạo hệ số dương cố định. |
-| \(8\log_2 n\) và \(\log_2 n\) | Có, cùng \(\Theta(\log n)\). | Hệ số nhân 8 là hằng số. |
-| \(\log_2 n+100\) và \(\log_2 n\) | Có, cùng \(\Theta(\log n)\). | Số hạng cộng 100 là hằng số. |
-| \(\log_n n\) và \(\log_2 n\) | Không. | Cơ số thứ nhất phụ thuộc \(n\). |
-| \((\log_2 n)^2\) và \(\log_2 n\) | Không. | Hệ số \(\log n\) không cố định. |
-| \(n\log_2 n\) và \(n\log_{10}n\) | Có, cùng \(\Theta(n\log n)\). | Hai logarit khác cơ số cố định. |
-| \(n\log n+n\) và \(n\log n\) | Có, cùng \(\Theta(n\log n)\). | Số hạng \(n\) có bậc thấp hơn. |
-
-Đổi cơ số xử lý sự khác biệt do cơ số. Ký pháp tiệm cận còn cho phép bỏ hệ số nhân cố định và số hạng bậc thấp hơn. Đây là những lập luận liên quan nhưng không nên nhầm lẫn.
-
-## 7. Ứng dụng trong phân tích vòng lặp và thuật toán
-
-### Vòng lặp chia đôi
-
-Giả sử một thuật toán liên tục giảm kích thước dữ liệu từ \(n\) xuống một nửa cho đến khi còn tối đa 1 phần tử. Sau \(t\) bước, kích thước không quá:
-
-\[
-\frac{n}{2^t}.
-\]
-
-Điều kiện dừng:
-
-\[
-\frac{n}{2^t}\le1
+2^k\geq n
 \quad\Longleftrightarrow\quad
-t\ge\log_2 n.
+k\geq\log_2 n.
 \]
 
-Số bước chính xác phụ thuộc cách làm tròn và điều kiện dừng, nhưng có bậc \(\Theta(\log_2 n)\). Vì cơ số 2 là hằng số:
+Số lần chia đôi một phạm vi có \(n\) phần tử cho đến khi còn tối đa một phần tử cũng có cấp tăng trưởng \(\Theta(\log n)\), dù cách cài đặt cụ thể có thể dùng floor hoặc ceiling ở mỗi bước.
+
+Với mọi số thực \(x\):
 
 \[
-\Theta(\log_2 n)=\Theta(\log_{10}n)=\Theta(\ln n).
-\]
-
-Do đó có thể ghi thời gian là \(\Theta(\log n)\).
-
-### Vòng lặp nhân đôi
-
-~~~python
-i = 1
-while i < n:
-    i *= 2
-~~~
-
-Sau \(t\) vòng lặp, \(i=2^t\). Điều kiện dừng là \(2^t\ge n\), nên:
-
-\[
-t=\lceil\log_2 n\rceil
-\]
-
-với \(n>1\). Khi \(n\) tăng, số vòng lặp có bậc \(\Theta(\log n)\). Nếu đổi cơ số của logarit, bậc không thay đổi.
-
-### Cây đệ quy cân bằng
-
-Nếu mỗi lần gọi đệ quy chia bài toán thành hai phần có kích thước bằng nhau, chiều cao cây là khoảng \(\log_2 n\). Ta cũng có thể viết \(\log_4 n\) hoặc \(\ln n\) khi chỉ quan tâm bậc tiệm cận, vì các cơ số đều cố định lớn hơn 1.
-
-Tuy nhiên, đổi cơ số chỉ cho biết chiều cao có bậc logarit. Nó không cho biết tổng số nút hoặc tổng công việc của cây. Ví dụ, cây nhị phân cân bằng có thể có \(\Theta(n)\) lá và \(\Theta(n)\) nút dù chiều cao chỉ là \(\Theta(\log n)\). Khi phân tích thời gian, phải xét số nút và chi phí tại từng nút, không chỉ chiều cao.
-
-## 8. Số bước nguyên: floor, ceiling và sai khác hằng số
-
-Số vòng lặp thường là số nguyên, trong khi logarit có thể là số thực. Vì vậy, ta thường gặp:
-
-\[
-\lfloor\log_b n\rfloor,\qquad
-\lceil\log_b n\rceil.
-\]
-
-Với \(b>1\) cố định và \(n\) đủ lớn:
-
-\[
-\log_b n-1
-<
-\lfloor\log_b n\rfloor
-\le\log_b n
+x-1<\lfloor x\rfloor\leq x
 \]
 
 và:
 
 \[
-\log_b n
-\le\lceil\log_b n\rceil
-<
-\log_b n+1.
+x\leq\lceil x\rceil<x+1.
 \]
 
-Sai khác giữa giá trị logarit và phần nguyên của nó nhỏ hơn 1, nên:
+Do đó, floor và ceiling chỉ làm thay đổi giá trị tối đa một lượng nhỏ hơn 1. Khi \(x\) tăng không bị chặn, chúng không làm thay đổi lớp \(\Theta(x)\). Ví dụ:
 
 \[
-\lfloor\log_b n\rfloor
-=\Theta(\log n),
+\lceil\log_2 n\rceil=\Theta(\log n).
 \]
+
+Tuy nhiên, khi cần số vòng lặp chính xác hoặc chứng minh điều kiện dừng, không được xóa floor/ceiling quá sớm. Chúng không ảnh hưởng lớp tiệm cận nhưng vẫn quan trọng với tính đúng đắn của cài đặt.
+
+## 10. Áp dụng trong phân tích vòng lặp
+
+### 10.1. Biến tăng theo cấp số nhân
+
+~~~text
+k = 1
+while k < n:
+    xu_ly()
+    k = 2 * k
+~~~
+
+Sau \(i\) vòng, \(k=2^i\). Vòng lặp dừng khi \(2^i\geq n\), nên số vòng là \(\lceil\log_2 n\rceil\). Đổi cơ số hoặc bỏ phần làm tròn không đổi lớp:
 
 \[
-\lceil\log_b n\rceil
-=\Theta(\log n).
+T(n)=\Theta(\log_2 n)=\Theta(\ln n)=\Theta(\log n).
 \]
 
-Đây là lý do ta thường bỏ dấu floor hoặc ceiling khi chỉ báo cáo độ phức tạp tiệm cận. Nhưng nếu cần số vòng lặp chính xác cho một đầu vào cụ thể, không được bỏ chúng.
+### 10.2. Biến tăng theo cấp số cộng
 
-## 9. Khi có nhiều tham số, hằng số phải độc lập với tham số nào?
+~~~text
+i = 1
+while i < n:
+    xu_ly()
+    i = i + 1
+~~~
 
-Một hệ số có thể là hằng số theo \(n\), nhưng lại phụ thuộc vào một tham số khác. Vì vậy, khi phân tích thuật toán nhiều tham số, cần nêu rõ đang xem tham số nào cố định.
+Vòng lặp chạy khoảng \(n\) lần, nên \(T(n)=\Theta(n)\). Không thể thay \(n\) bằng \(\log n\) chỉ vì biến có tên hoặc biểu thức liên quan đến một phép toán nào đó; phải giải điều kiện lặp để tìm số lần thực hiện.
 
-Ví dụ, với \(b>1\) là hằng số:
+### 10.3. Vòng ngoài tuyến tính, vòng trong logarit
+
+~~~text
+for i = 1 to n:
+    k = 1
+    while k < n:
+        xu_ly()
+        k = 2 * k
+~~~
+
+Vòng trong chạy \(\Theta(\log n)\) lần cho mỗi lượt vòng ngoài. Vòng ngoài chạy \(n\) lần. Tổng số lần gọi thân trong là:
 
 \[
-\log_b n=\frac{1}{\ln b}\ln n.
+T(n)=\Theta(n\log n).
 \]
 
-Nếu \(b\) được cố định trước, \(1/\ln b\) là hằng số theo \(n\). Nhưng nếu \(b\) là một tham số đầu vào có thể thay đổi cùng \(n\), không thể mặc nhiên hấp thụ hệ số này.
+Ở đây, cơ số 2 của logarit có thể đổi thành cơ số cố định khác trong ký pháp \(\Theta\), nhưng không thể bỏ toàn bộ thừa số \(\log n\), vì nó không phải hằng số.
 
-Tương tự, trong mô hình I/O, một biểu thức có thể được phân tích theo \(N\) trong khi \(M\) và \(B\) được xem là cố định; hoặc phân tích đồng thời theo cả ba tham số. Cách diễn giải ký pháp tiệm cận phụ thuộc vào lựa chọn đó.
+## 11. Áp dụng trong hệ thức truy hồi
 
-Khi viết \(O(f(n,M,B))\), các hằng số ẩn trong ký pháp phải độc lập với các tham số đang được xem là biến. Nếu chỉ phân tích theo \(n\), có thể cho phép hằng số phụ thuộc \(M,B\), nhưng cần nói rõ điều kiện này khi nó quan trọng.
-
-## 10. Hằng số trong lý thuyết và thời gian chạy thực tế
-
-Ký pháp tiệm cận bỏ qua hệ số nhân cố định để mô tả tốc độ tăng khi đầu vào đủ lớn. Điều này không có nghĩa hệ số luôn không quan trọng khi triển khai.
-
-Xét hai thuật toán:
+Đổi cơ số thường giúp đơn giản hóa số mức của cây đệ quy. Xét:
 
 \[
-T_1(n)=100n,\qquad T_2(n)=n\log_2 n.
+T(n)=2T(n/2)+cn,\qquad T(1)=d.
 \]
 
-Thuật toán thứ nhất có bậc \(\Theta(n)\), thuật toán thứ hai có bậc \(\Theta(n\log n)\). Về tiệm cận, \(T_1\) tăng chậm hơn. Nhưng ở kích thước nhỏ, hệ số 100 có thể khiến \(T_1(n)\) lớn hơn \(T_2(n)\). Khi \(n\) đủ lớn, thành phần \(\log n\) tăng và thứ tự có thể đảo ngược.
-
-Tương tự, hai thuật toán đều có \(\Theta(n\log n)\) nhưng một thuật toán có hằng số thực thi nhỏ hơn, truy cập bộ nhớ tốt hơn hoặc ít cấp phát hơn có thể nhanh hơn đáng kể trên dữ liệu thực tế.
-
-Vì thế, hãy dùng ký pháp tiệm cận để so sánh xu hướng tăng trưởng và dùng đo thực nghiệm để đánh giá thời gian trên phần cứng, ngôn ngữ, trình biên dịch và dữ liệu cụ thể.
-
-## 11. Quy trình kiểm tra trước khi bỏ cơ số hoặc hằng số
-
-Khi rút gọn một biểu thức logarit trong phân tích thuật toán, hãy kiểm tra theo trình tự:
-
-1. **Điều kiện xác định:** đối số phải dương; cơ số phải dương và khác 1.
-2. **Cơ số có cố định không?** Nếu cơ số phụ thuộc \(n\), phải giữ nó trong biểu thức hoặc phân tích riêng.
-3. **Hệ số đổi cơ số có độc lập với \(n\) không?** Dùng công thức \(\log_b n=\ln n/\ln b\) để kiểm tra.
-4. **Đang xét tham số nào?** Với biểu thức nhiều tham số, xác định tham số nào biến thiên và tham số nào được cố định.
-5. **Hệ số là hằng số nhân hay hàm của \(n\)?** Chỉ hệ số không phụ thuộc tham số đang xét mới được hấp thụ như hằng số.
-6. **Có số hạng bậc thấp hơn không?** Chỉ bỏ chúng sau khi chứng minh chúng không chi phối khi \(n\) đủ lớn.
-7. **Có cần giá trị chính xác không?** Nếu cần số bước thực tế, giữ cơ số, floor, ceiling và các hệ số liên quan.
-
-Ví dụ, từ:
+Ở mỗi mức của cây đệ quy, tổng công việc ngoài các lời gọi con là \(\Theta(n)\). Vì kích thước bài toán giảm một nửa sau mỗi mức, số mức là khoảng \(\log_2 n\). Tổng công việc theo các mức là:
 
 \[
-T(n)=6\log_2 n+4
+\Theta(n)\cdot\Theta(\log_2 n)
+=\Theta(n\log n).
 \]
 
-ta kết luận:
+Theo công thức đổi cơ số, \(\log_2 n\) có thể thay bằng \(\ln n\) hoặc \(\log_{10}n\) nếu chỉ mô tả lớp tăng trưởng:
 
 \[
-T(n)=\Theta(\log n)
+T(n)=\Theta(n\log n).
 \]
 
-vì 6 và 4 là hằng số, còn \(\log_2 n\) cùng bậc với logarit ở mọi cơ số cố định lớn hơn 1.
+Trong phép phân tích chi tiết, cơ số 2 vẫn có ý nghĩa vì mỗi bước chia đôi. Khi rút gọn kết quả tiệm cận, cơ số cố định không còn quan trọng.
 
-Nhưng từ:
+## 12. Những điều không được bỏ qua
+
+### 12.1. Không bỏ hệ số phụ thuộc \(n\)
+
+Trong:
 
 \[
-T(n)=\log_n n
+T(n)=n\cdot\log n,
 \]
 
-ta chỉ có:
+thừa số \(\log n\) tăng theo \(n\), nên không phải hệ số hằng. Kết quả là \(\Theta(n\log n)\), không phải \(\Theta(n)\).
+
+### 12.2. Không đổi cơ số khi cơ số thay đổi theo \(n\) mà không tính lại
+
+Biểu thức \(\log_n n=1\) khác hoàn toàn \(\log_2 n\). Công thức đổi cơ số vẫn đúng, nhưng hệ số \(1/\log_b n\) lúc này phụ thuộc \(n\), nên không thể bỏ như hằng số.
+
+### 12.3. Không bỏ số hạng lớn nhất nếu hệ số của nó bằng 0
+
+Nếu biểu thức sau rút gọn có hệ số của \(n^k\) bằng 0, phải xét số hạng bậc tiếp theo. Lớp tăng trưởng được quyết định bởi số hạng bậc cao nhất thực sự còn lại với hệ số khác 0.
+
+### 12.4. Không dùng phép rút gọn để thay đổi đặc tả
+
+Ký pháp tiệm cận bỏ qua hệ số và các số hạng thấp hơn, nhưng không bỏ qua yêu cầu của bài toán, chi phí xuất kết quả hay ràng buộc đầu vào. Nếu thuật toán phải xuất \(k\) kết quả, chi phí ít nhất \(\Omega(k)\) vẫn tồn tại, dù một phần chi phí khác có lớp tăng trưởng thấp hơn.
+
+### 12.5. Không suy ra thời gian thực tế chỉ từ lớp \(\Theta\)
+
+Hai thuật toán cùng thuộc \(\Theta(n)\) có thể có hệ số hằng khác nhau rất lớn. Một thuật toán \(100n\) có thể chậm hơn thuật toán \(2n\) trong mọi kích thước thực tế, dù cả hai đều tuyến tính. Phân tích tiệm cận mô tả xu hướng, còn phép đo thực nghiệm giúp đánh giá hằng số, bộ nhớ, I/O và phần cứng.
+
+## 13. Ví dụ tổng hợp: rút gọn biểu thức chi phí
+
+Giả sử phép đếm thao tác của một thuật toán cho kết quả:
 
 \[
-T(n)=1=\Theta(1),
+T(n)=6n\log_2 n+4n+3\log_{10}n+25.
 \]
 
-không thể đổi cơ số \(n\) thành 2 để kết luận \(\Theta(\log n)\).
+Ta thực hiện từng bước:
 
-Khi công bố độ phức tạp, hãy ghi rõ mô hình, kích thước đầu vào và các giả định về tham số. Việc bỏ cơ số hoặc hệ số chỉ là bước rút gọn hợp lệ sau khi chứng minh chúng không thay đổi bậc tăng trưởng trong miền đang phân tích.
+1. Đổi cơ số để thống nhất logarit nếu cần. Vì \(\log_2 n=\Theta(\log_{10}n)\), hai cơ số có cùng lớp tăng trưởng.
+2. Hạng \(6n\log_2 n\) có tốc độ tăng nhanh hơn \(4n\), vì tỉ số giữa chúng có thừa số \(\log n\) tăng không giới hạn.
+3. Hạng \(n\) tăng nhanh hơn \(\log n\), nên \(3\log_{10}n\) cũng là hạng bậc thấp hơn.
+4. Hằng số 25 không quyết định tốc độ tăng khi \(n\) lớn.
+
+Kết luận:
+
+\[
+\boxed{T(n)=\Theta(n\log n)}.
+\]
+
+Một cách kiểm tra là chia toàn bộ biểu thức cho \(n\log_2 n\). Hạng đầu tiến đến 6; các hạng còn lại tiến về 0. Tỉ số tiến đến hằng số dương, xác nhận lớp \(\Theta(n\log n)\).
+
+## 14. Quy trình rút gọn biểu thức trong bài phân tích
+
+Khi có một biểu thức chi phí, hãy thực hiện theo trình tự:
+
+1. **Xác định biến đầu vào:** ghi rõ \(n\) hoặc các tham số độc lập và miền giá trị đang xét.
+2. **Kiểm tra cơ số logarit:** bảo đảm cơ số hợp lệ; nếu đổi cơ số, xác định hệ số đổi có thật sự là hằng số hay phụ thuộc đầu vào.
+3. **Rút gọn logarit:** dùng các quy tắc tích, thương và lũy thừa để đưa biểu thức về dạng dễ so sánh.
+4. **Gom các số hạng:** xác định số hạng tăng nhanh nhất, nhưng kiểm tra hệ số của nó khác 0 và các hàm có dấu phù hợp.
+5. **Loại hệ số hằng:** chỉ bỏ những hệ số không phụ thuộc kích thước đầu vào.
+6. **Loại số hạng bậc thấp:** chứng minh chúng bị chặn bởi số hạng chi phối từ một ngưỡng đủ lớn.
+7. **Chọn ký pháp:** dùng \(O\) cho cận trên, \(\Omega\) cho cận dưới và \(\Theta\) khi có cả hai cận cùng bậc.
+8. **Giữ lại thông tin cần cho quyết định thực tế:** nếu so sánh thời gian chạy trên quy mô cụ thể, không loại bỏ hệ số hằng khỏi mô hình đo.
+
+## 15. Tự kiểm tra
+
+**Câu 1.** Viết \(\log_a n\) theo logarit cơ số \(b\).
+
+**Đáp án:** \(\log_a n=\log_b n/\log_b a\), với \(a,b>0\), \(a,b\ne1\) và \(n>0\).
+
+**Câu 2.** Vì sao \(\log_2 n\) và \(\ln n\) có cùng lớp \(\Theta\)?
+
+**Đáp án:** Vì \(\log_2 n=\ln n/\ln2\), trong đó \(1/\ln2\) là hằng số dương không phụ thuộc \(n\).
+
+**Câu 3.** Có thể xem \(\log_n n\) là cùng lớp tăng trưởng với \(\log_2 n\) không?
+
+**Đáp án:** Không. \(\log_n n=1\), còn \(\log_2 n\) tăng không giới hạn. Cơ số \(n\) phụ thuộc kích thước đầu vào nên hệ số đổi cơ số không phải hằng số.
+
+**Câu 4.** Rút gọn \(8n^3+5n^2+20\) theo ký pháp \(\Theta\).
+
+**Đáp án:** \(\Theta(n^3)\), vì số hạng bậc cao nhất có hệ số dương cố định và chi phối các số hạng bậc thấp khi \(n\) đủ lớn.
+
+**Câu 5.** Rút gọn \(\log_2(n^5)+7\log_{10}n+4\).
+
+**Đáp án:** \(\Theta(\log n)\), vì \(\log_2(n^5)=5\log_2 n\), các logarit cơ số cố định có cùng lớp \(\Theta\), và số 4 là hằng số.
+
+**Câu 6.** Vì sao không thể bỏ thừa số \(\log n\) trong \(n\log n\)?
+
+**Đáp án:** Vì \(\log n\) tăng theo \(n\), không phải hằng số. Do đó \(n\log n\) tăng nhanh hơn \(n\) và không thuộc \(\Theta(n)\).
+
+**Câu 7.** Số lần nhân đôi tối thiểu để biến \(k=1\) đạt ít nhất \(n\) là bao nhiêu?
+
+**Đáp án:** \(\lceil\log_2 n\rceil\) với \(n\geq1\). Trong phân tích tiệm cận, số lần này thuộc \(\Theta(\log n)\).
+
+**Câu 8.** Khi nào có thể bỏ hệ số hằng trong một biểu thức thời gian, và khi nào không nên bỏ?
+
+**Đáp án:** Có thể bỏ khi xác định lớp tăng trưởng tiệm cận và hệ số không phụ thuộc đầu vào. Khi dự đoán thời gian thực tế hoặc so sánh hai cách cài đặt ở kích thước hữu hạn, hệ số hằng vẫn có thể quyết định kết quả.
+
+## Kết luận
+
+Đổi cơ số logarit là phép biến đổi chính xác; khi các cơ số đều cố định và lớn hơn 1, nó chỉ tạo ra một hệ số dương không phụ thuộc kích thước đầu vào. Vì thế mọi logarit với cơ số cố định đều thuộc cùng lớp \(\Theta(\log n)\). Tương tự, trong biểu thức chi phí, hệ số hằng và các số hạng bậc thấp có thể được bỏ khi tìm tốc độ tăng trưởng, với điều kiện hệ số thật sự không phụ thuộc \(n\), số hạng chi phối không triệt tiêu và biểu thức được xét trên miền đủ lớn. Những phép rút gọn này giúp so sánh thuật toán theo quy mô, nhưng không thay thế việc phân tích giả định, chứng minh cận và đo hiệu năng trong môi trường thực tế.

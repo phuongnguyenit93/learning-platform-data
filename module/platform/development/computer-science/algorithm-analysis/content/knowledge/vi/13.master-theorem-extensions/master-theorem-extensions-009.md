@@ -1,494 +1,520 @@
 # Trường hợp biên dẫn đến log log n
 
-Trong định lý Master, trường hợp cân bằng xuất hiện khi công việc ngoài các lời gọi đệ quy có cùng bậc với tổng công việc mà các bài toán con có thể gánh ở một mức. Nếu chi phí mỗi nút là \(\Theta(n^p)\), với \(p=\log_b a\), thì mỗi mức của cây đệ quy tốn \(\Theta(n^p)\). Có \(\Theta(\log n)\) mức, nên tổng thời gian là \(\Theta(n^p\log n)\).
+Trong các hệ thức truy hồi dạng chia để trị, chi phí của mỗi mức trong cây đệ quy có thể giảm dần, giữ nguyên hoặc tăng dần. Khi chi phí mỗi mức gần bằng nhau, tổng thường có thêm một thừa số \(\log n\). Nhưng có một trường hợp biên tinh tế hơn: chi phí mỗi mức giảm theo nghịch đảo của độ sâu còn lại. Khi cộng các mức, ta nhận được tổng điều hòa và kết quả xuất hiện thừa số \(\log\log n\).
 
-Một trường hợp nằm sát ranh giới đó xảy ra khi chi phí mỗi nút nhỏ hơn một hệ số logarit:
-
-\[
-f(n)=\Theta\left(\frac{n^p}{\log n}\right).
-\]
-
-Khi cộng chi phí các mức, hệ số \(1/\log n\) thay đổi theo kích thước bài toán con. Tổng thu được không còn là một số hạng logarit thông thường mà là chuỗi điều hòa, có tổng tăng như \(\log\log n\). Vì vậy truy hồi có nghiệm:
+Trường hợp điển hình là:
 
 \[
-T(n)=\Theta(n^p\log\log n).
+T(n)=aT(n/b)+\Theta\left(\frac{n^d}{\log n}\right),
+\qquad d=\log_b a
 \]
 
-Đây là trường hợp biên quan trọng khi mở rộng định lý Master. Bài học này dùng cây đệ quy để chứng minh kết quả, giải thích vì sao định lý Master cơ bản không phân loại trực tiếp được trường hợp này, và tổng quát hóa cho các lũy thừa khác nhau của logarit ở mẫu số.
+với \(a\geq1\), \(b>1\) là các hằng số. Dưới các giả định chuẩn về kích thước bài toán và điều kiện cơ sở, nghiệm có dạng:
 
-Sau bài học, người học có thể:
+\[
+\boxed{T(n)=\Theta(n^d\log\log n)}
+\]
 
-- Xác định số mũ cân bằng \(p=\log_b a\) trong truy hồi Master.
-- Tính chi phí tổng tại một mức của cây đệ quy.
-- Giải thích vì sao \(f(n)=\Theta(n^p/\log n)\) tạo ra chuỗi điều hòa.
-- Chứng minh kết quả \(\Theta(n^p\log\log n)\).
-- Phân biệt trường hợp biên này với trường hợp cân bằng \(\Theta(n^p)\).
-- Tổng quát hóa cho \(f(n)=\Theta(n^p/(\log n)^q)\).
-- Nhận biết giới hạn của định lý Master cơ bản và chọn cách phân tích phù hợp.
+Đây là điểm biên giữa hai kiểu tổng theo mức: nếu chi phí mỗi mức giảm chậm hơn \(1/j\), tổng tăng nhanh hơn \(\log\log n\); nếu giảm nhanh hơn \(1/j\), tổng các mức bị chặn và chi phí lá có thể chi phối.
 
-## 1. Đặt bài toán và xác định số mũ cân bằng
+Bài học thuộc chương **Master và mở rộng** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Trong bài này, ta dùng cây đệ quy để giải thích chính xác nguồn gốc của \(\log\log n\), so sánh các trường hợp lân cận và nhận biết những giả định cần có trước khi áp dụng kết quả.
+
+## Mục tiêu học tập
+
+Sau bài học, bạn có thể:
+
+- Xác định số hạng cân bằng \(n^d\) trong hệ thức chia để trị.
+- Giải thích vì sao trường hợp \(f(n)=\Theta(n^d/\log n)\) nằm ở biên của Master mở rộng.
+- Dùng cây đệ quy để suy ra tổng điều hòa và thừa số \(\log\log n\).
+- Giải các ví dụ như \(2T(n/2)+n/\log n\) và \(4T(n/2)+n^2/\log n\).
+- So sánh \(n^d/\log^p n\) khi \(p<1\), \(p=1\) và \(p>1\).
+- Phân biệt \(\log\log n\) do tổng chi phí các mức với \(\log\log n\) do độ sâu đệ quy.
+- Kiểm tra điều kiện cơ sở, cách làm tròn và mô hình chi phí trước khi kết luận.
+
+## 1. Nhắc lại hệ thức chia để trị và số hạng cân bằng
 
 Xét hệ thức truy hồi:
 
 \[
-T(n)=aT(n/b)+f(n),
+T(n)=aT(n/b)+f(n)
 \]
 
-với \(a>1\), \(b>1\) là các hằng số và trường hợp cơ sở có chi phí \(\Theta(1)\). Để đơn giản khi dựng cây, trước hết giả sử \(n=b^L\), với:
+Trong đó:
+
+- \(a\) là số bài toán con ở mỗi lời gọi.
+- Mỗi bài toán con có kích thước xấp xỉ \(n/b\), với \(b>1\).
+- \(f(n)\) là chi phí tạo bài toán con, chia dữ liệu, kết hợp kết quả và các công việc ngoài lời gọi đệ quy.
+
+Giả sử \(T(n)=\Theta(1)\) khi \(n\) không vượt một ngưỡng cố định. Độ sâu cây đệ quy xấp xỉ:
 
 \[
-L=\log_b n.
+L=\log_b n
 \]
 
-Số bài toán con ở mỗi nút là \(a\), còn kích thước mỗi bài toán con giảm từ \(m\) xuống \(m/b\).
+Số nút ở mức \(i\) là \(a^i\), còn kích thước mỗi bài toán ở mức đó là \(n/b^i\).
 
-Sau \(i\) mức:
-
-- Có \(a^i\) nút.
-- Mỗi nút xử lý đầu vào kích thước \(n/b^i\).
-- Chi phí ngoài lời gọi đệ quy tại mỗi nút là \(f(n/b^i)\).
-
-Số mũ cân bằng được định nghĩa:
+Ta định nghĩa số mũ cân bằng:
 
 \[
-p=\log_b a.
+d=\log_b a
+\qquad\Longleftrightarrow\qquad
+a=b^d
 \]
 
-Từ đó:
+Nếu chi phí ngoài đệ quy có dạng \(f(n)=\Theta(n^d)\), tổng chi phí tại mức \(i\) là:
 
 \[
-a=b^p.
+a^i\left(\frac{n}{b^i}\right)^d
+=n^d\frac{a^i}{b^{id}}
+=n^d
 \]
 
-Đại lượng \(n^p\) là tổng quy mô công việc đặc trưng khi mỗi mức có chi phí cân bằng. Thật vậy, nếu chi phí mỗi nút là \(\Theta(m^p)\), tổng chi phí tại mức \(i\) là:
+Vì \(a=b^d\), chi phí của mỗi mức là cùng bậc \(\Theta(n^d)\). Có \(\Theta(\log n)\) mức, nên tổng chi phí nội bộ là \(\Theta(n^d\log n)\), nếu các điều kiện cơ sở và chi phí lá phù hợp.
+
+Đây là trường hợp cân bằng quen thuộc của định lý Master. Trường hợp bài học này xét có chi phí nhỏ hơn một hệ số \(\log n\):
 
 \[
-a^i\left(\frac{n}{b^i}\right)^p
-=\frac{a^i n^p}{b^{ip}}
-=n^p,
+f(n)=\Theta\left(\frac{n^d}{\log n}\right)
 \]
 
-vì \(a=b^p\). Do đó, mỗi mức có chi phí \(\Theta(n^p)\), và với \(\Theta(\log n)\) mức, ta thu được \(\Theta(n^p\log n)\).
+Do đó, chi phí mỗi mức không còn là hằng số theo độ sâu; nó tăng dần khi các bài toán tiến gần lá. Chính tổng của các mức tạo ra \(\log\log n\).
 
-## 2. Trường hợp biên: chi phí mỗi nút là n mũ p chia log n
+## 2. Dẫn xuất bằng cây đệ quy
 
-Bây giờ xét trường hợp:
+Để đơn giản phép tính, giả sử \(n=b^L\), với \(L=\log_b n\) là số nguyên. Ta dừng đệ quy khi kích thước bài toán không vượt một hằng số lớn hơn 1, tránh dùng \(\log 1=0\) trong biểu thức chi phí.
 
-\[
-T(n)=aT(n/b)+
-\Theta\left(\frac{n^p}{\log n}\right),
-\qquad p=\log_b a.
-\]
+Ở mức \(i\):
 
-Ở mức \(i\), kích thước bài toán con là \(n/b^i\). Chi phí của một nút tại mức này là:
+- Có \(a^i\) bài toán con.
+- Kích thước mỗi bài toán là \(n/b^i\).
+- Chi phí ngoài đệ quy của mỗi bài toán là \(\Theta((n/b^i)^d/\log(n/b^i))\).
 
-\[
-f(n/b^i)
-=\Theta\left(
-\frac{(n/b^i)^p}{\log(n/b^i)}
-\right).
-\]
-
-Có \(a^i\) nút, nên tổng chi phí mức \(i\) là:
+Tổng chi phí ở mức \(i\) là:
 
 \[
 \begin{aligned}
-W_i
-&=a^i f(n/b^i)\\
+C_i
+&=a^i\cdot
+\Theta\left(
+\frac{(n/b^i)^d}{\log(n/b^i)}
+\right)\\
 &=\Theta\left(
-\frac{a^i(n/b^i)^p}{\log(n/b^i)}
-\right).
-\end{aligned}
-\]
-
-Dùng \(a=b^p\), phần tử ở tử số rút gọn:
-
-\[
-a^i(n/b^i)^p=n^p.
-\]
-
-Vì \(n=b^L\), ta có:
-
-\[
-\log_b(n/b^i)=L-i.
-\]
-
-Cơ số logarit chỉ tạo ra một hệ số hằng số, nên có thể viết:
-
-\[
-\boxed{W_i=\Theta\left(\frac{n^p}{L-i}\right)}.
-\]
-
-Điểm khác biệt so với trường hợp cân bằng thông thường nằm ở mẫu số \(L-i\). Khi đi xuống cây, kích thước bài toán con nhỏ dần, logarit của kích thước cũng nhỏ dần; vì thế chi phí tổng tại các mức tăng dần khi tiến gần đến lá.
-
-## 3. Cộng chi phí các mức tạo thành chuỗi điều hòa
-
-Cây đệ quy có \(L=\log_b n\) mức trước khi đến các lá. Tổng chi phí của các nút trong là:
-
-\[
-\begin{aligned}
-W_{\text{internal}}
-&=\sum_{i=0}^{L-1}W_i\\
+\frac{a^i n^d/b^{id}}{\log(n/b^i)}
+\right)\\
 &=\Theta\left(
-n^p\sum_{i=0}^{L-1}\frac{1}{L-i}
-\right).
+\frac{n^d}{\log(n/b^i)}
+\right)
 \end{aligned}
 \]
 
-Đổi chỉ số \(j=L-i\), ta được:
+Do \(a=b^d\), phần \(a^i/b^{id}\) triệt tiêu thành 1.
+
+Đặt \(j=L-i\). Khi đó:
 
 \[
-W_{\text{internal}}
-=\Theta\left(
-n^p\sum_{j=1}^{L}\frac1j
-\right).
-\]
-
-Tổng:
-
-\[
-H_L=\sum_{j=1}^{L}\frac1j
-\]
-
-được gọi là số điều hòa thứ \(L\). Ta biết:
-
-\[
-H_L=\Theta(\log L).
-\]
-
-Có thể thấy điều này bằng cách so sánh tổng với tích phân:
-
-\[
-\int_1^{L+1}\frac{dx}{x}
-\le H_L
-\le 1+\int_1^L\frac{dx}{x}.
-\]
-
-Hai vế đều có bậc \(\Theta(\log L)\). Vì \(L=\log_b n\), suy ra:
-
-\[
-\log L=\Theta(\log\log n).
-\]
-
-Do đó:
-
-\[
-W_{\text{internal}}
-=\Theta(n^p\log\log n).
-\]
-
-Đây là nguồn gốc của số hạng \(\log\log n\): không phải do số mức của cây chỉ còn log-log, mà do tổng chi phí của các mức tạo thành chuỗi điều hòa.
-
-## 4. Chi phí ở lá và kết quả cuối cùng
-
-Ở độ sâu \(L\), mỗi bài toán con có kích thước 1. Số lá là:
-
-\[
-a^L=a^{\log_b n}
-=n^{\log_b a}
-=n^p.
-\]
-
-Mỗi lá có chi phí cơ sở \(\Theta(1)\), nên:
-
-\[
-W_{\text{leaves}}=\Theta(n^p).
-\]
-
-Chi phí lá nhỏ hơn bậc \(\Theta(n^p\log\log n)\) của các nút trong cây khi \(n\) đủ lớn. Vì vậy tổng thời gian là:
-
-\[
-\begin{aligned}
-T(n)
-&=W_{\text{internal}}+W_{\text{leaves}}\\
-&=\Theta(n^p\log\log n)+\Theta(n^p)\\
-&=\boxed{\Theta(n^p\log\log n)}.
-\end{aligned}
-\]
-
-Kết quả áp dụng với \(a,b\) cố định, \(p=\log_b a\), chi phí ngoài lời gọi con có bậc \(\Theta(n^p/\log n)\), và các điều kiện cơ sở phù hợp.
-
-## 5. Ví dụ 1: hai bài toán con, chia đôi kích thước
-
-Xét:
-
-\[
-T(n)=2T(n/2)+\Theta(n/\log n).
-\]
-
-Ta có \(a=2\), \(b=2\), do đó:
-
-\[
-p=\log_2 2=1.
-\]
-
-Chi phí ngoài lời gọi con là:
-
-\[
-f(n)=\Theta(n/\log n)
-=\Theta(n^p/\log n).
-\]
-
-Đây chính là trường hợp biên. Theo kết quả vừa chứng minh:
-
-\[
-\boxed{T(n)=\Theta(n\log\log n)}.
-\]
-
-Có thể kiểm tra trực tiếp ở mức \(i\):
-
-- Số nút: \(2^i\).
-- Kích thước mỗi nút: \(n/2^i\).
-- Chi phí mỗi nút: \(\Theta((n/2^i)/\log(n/2^i))\).
-
-Tổng chi phí mức:
-
-\[
-W_i
-=\Theta\left(
-\frac{n}{\log(n/2^i)}
-\right).
-\]
-
-Cộng từ mức đầu đến sát lá tạo ra \(n\) nhân với tổng điều hòa, tức \(\Theta(n\log\log n)\).
-
-## 6. Ví dụ 2: bốn bài toán con, chia đôi kích thước
-
-Xét:
-
-\[
-T(n)=4T(n/2)+\Theta(n^2/\log n).
-\]
-
-Ở đây \(a=4\), \(b=2\), nên:
-
-\[
-p=\log_2 4=2.
-\]
-
-Ta có:
-
-\[
-f(n)=\Theta(n^2/\log n)
-=\Theta(n^p/\log n).
-\]
-
-Vì vậy:
-
-\[
-\boxed{T(n)=\Theta(n^2\log\log n)}.
-\]
-
-Ở mỗi mức, số nút tăng theo \(4^i\), nhưng kích thước mỗi bài toán con giảm theo \(2^i\). Do \(4^i=(2^i)^2\), phần số nút và bình phương kích thước triệt tiêu đúng như số mũ cân bằng \(p=2\). Chỉ còn mẫu số logarit thay đổi theo mức, tạo ra chuỗi điều hòa.
-
-## 7. So sánh với trường hợp cân bằng thông thường
-
-Hai truy hồi sau chỉ khác nhau một hệ số logarit ở chi phí mỗi nút:
-
-\[
-T_1(n)=aT_1(n/b)+\Theta(n^p)
+\frac{n}{b^i}=b^{L-i}=b^j
 \]
 
 và:
 
 \[
-T_2(n)=aT_2(n/b)+
-\Theta\left(\frac{n^p}{\log n}\right),
+\log(n/b^i)=j\log b
 \]
 
-với \(p=\log_b a\).
-
-Ở truy hồi thứ nhất, tổng chi phí mỗi mức là \(\Theta(n^p)\). Có \(\Theta(\log n)\) mức, nên:
+Vì \(\log b\) là hằng số, chi phí mức \(i\) có thể viết:
 
 \[
-T_1(n)=\Theta(n^p\log n).
+C_i=\Theta\left(\frac{n^d}{j}\right)
 \]
 
-Ở truy hồi thứ hai, chi phí mỗi mức là:
+Khi \(i\) chạy từ gốc đến gần lá, \(j\) chạy từ \(L\) xuống một hằng số. Tổng chi phí các mức là:
 
 \[
-\Theta\left(\frac{n^p}{L-i}\right).
+\begin{aligned}
+T_{\mathrm{levels}}(n)
+&=\Theta\left(
+n^d\sum_{j=1}^{L}\frac1j
+\right)\\
+&=\Theta(n^d H_L)
+\end{aligned}
 \]
 
-Cộng các mức tạo thành chuỗi điều hòa:
+Trong đó \(H_L\) là số điều hòa thứ \(L\):
 
 \[
-T_2(n)=\Theta(n^p\log\log n).
+H_L=1+\frac12+\frac13+\cdots+\frac1L
 \]
 
-| Đặc điểm | Cân bằng thông thường | Trường hợp biên |
-|---|---|---|
-| Chi phí mỗi nút | \(\Theta(n^p)\) | \(\Theta(n^p/\log n)\) |
-| Chi phí mức \(i\) | \(\Theta(n^p)\) | \(\Theta(n^p/(L-i))\) |
-| Tổng qua các mức | \(\Theta(n^p\log n)\) | \(\Theta(n^p\log\log n)\) |
-| Tổng dạng | Số mức nhân chi phí mỗi mức | \(n^p\) nhân tổng điều hòa |
+Ta biết:
 
-Không thể chỉ lấy chi phí ở mức gốc rồi nhân với số mức trong trường hợp biên, vì chi phí mỗi mức không còn bằng nhau.
+\[
+H_L=\Theta(\log L)
+\]
 
-## 8. Tổng quát hóa: chia cho lũy thừa của log n
+Mà \(L=\Theta(\log n)\), nên:
 
-Xét rộng hơn:
+\[
+\log L=\Theta(\log\log n)
+\]
+
+Suy ra:
+
+\[
+T_{\mathrm{levels}}(n)=\Theta(n^d\log\log n)
+\]
+
+Số lá của cây là:
+
+\[
+a^L=a^{\log_b n}=n^{\log_b a}=n^d
+\]
+
+Mỗi lá có chi phí cơ sở \(\Theta(1)\), vì vậy tổng chi phí lá là \(\Theta(n^d)\). Thành phần này nhỏ hơn \(\Theta(n^d\log\log n)\) khi \(n\) đủ lớn. Do đó:
+
+\[
+\boxed{T(n)=\Theta(n^d\log\log n)}
+\]
+
+Điểm mấu chốt là tổng điều hòa. Không phải mỗi mức tự có chi phí \(\log\log n\); thừa số này xuất hiện sau khi cộng chi phí của tất cả các mức.
+
+## 3. Ví dụ cụ thể: \(T(n)=2T(n/2)+n/\log n\)
+
+Xét:
+
+\[
+T(n)=2T(n/2)+\Theta\left(\frac{n}{\log n}\right)
+\]
+
+Ở đây \(a=2\), \(b=2\), nên:
+
+\[
+d=\log_2 2=1
+\]
+
+Chi phí ngoài đệ quy là:
+
+\[
+f(n)=\Theta(n/\log n)=\Theta(n^d/\log n)
+\]
+
+Đây chính là trường hợp biên.
+
+Giả sử \(n=2^L\). Ở mức \(i\):
+
+- Có \(2^i\) nút.
+- Mỗi nút xử lý \(n/2^i\) phần tử.
+- Chi phí mỗi nút là \(\Theta((n/2^i)/\log(n/2^i))\).
+
+Tổng chi phí mức:
+
+\[
+\begin{aligned}
+C_i
+&=2^i\cdot
+\Theta\left(\frac{n/2^i}{\log(n/2^i)}\right)\\
+&=\Theta\left(\frac{n}{\log(n/2^i)}\right)
+\end{aligned}
+\]
+
+Vì \(n=2^L\):
+
+\[
+\log_2(n/2^i)=L-i
+\]
+
+Do đó:
+
+\[
+C_i=\Theta\left(\frac{n}{L-i}\right)
+\]
+
+Cộng các mức từ gốc đến trước lá:
+
+\[
+T(n)=\Theta\left(
+n\left(1+\frac12+\frac13+\cdots+\frac1L\right)
+\right)
+\]
+
+Vì \(L=\log_2 n\):
+
+\[
+T(n)=\Theta(n\log L)
+=\boxed{\Theta(n\log\log n)}
+\]
+
+Số lá là \(2^L=n\), nên chi phí lá \(\Theta(n)\), không làm thay đổi kết quả cuối.
+
+### Diễn giải trực quan
+
+Ở gốc, chi phí mức có bậc \(n/\log n\), khá nhỏ so với \(n\). Ở những mức sâu hơn, kích thước bài toán giảm nên mẫu số \(\log\) cũng giảm. Tổng chi phí mức lần lượt tỷ lệ với:
+
+\[
+\frac nL,\frac n{L-1},\ldots,\frac n2,n
+\]
+
+Các số hạng cuối lớn hơn các số hạng đầu. Tổng của dãy nghịch đảo này tăng theo \(\log L\), không tăng theo \(L\). Vì \(L\) đã là \(\log n\), ta thu được \(\log\log n\).
+
+## 4. Dạng mở rộng với lũy thừa của logarit
+
+Để thấy vì sao \(1/\log n\) là điểm biên, xét họ hệ thức:
 
 \[
 T(n)=aT(n/b)+
-\Theta\left(\frac{n^p}{(\log n)^q}\right),
-\qquad q\ge0,
+\Theta\left(\frac{n^d}{(\log n)^p}\right),
+\qquad d=\log_b a
 \]
 
-với \(p=\log_b a\).
+với \(p\) là hằng số thực và chi phí cơ sở \(\Theta(1)\).
 
-Tương tự phần trước, tổng chi phí mức \(i\) là:
+Theo cùng phép phân tích cây đệ quy, chi phí mức có dạng:
 
 \[
-W_i
-=\Theta\left(
-\frac{n^p}{(L-i)^q}
-\right).
+C_i=\Theta\left(\frac{n^d}{(L-i)^p}\right)
 \]
 
-Cộng qua các mức:
+Do đó:
 
 \[
-W_{\text{internal}}
-=\Theta\left(
-n^p\sum_{j=1}^{L}\frac1{j^q}
-\right).
+T_{\mathrm{levels}}(n)
+=\Theta\left(n^d\sum_{j=1}^{L}\frac1{j^p}\right)
 \]
 
-Tổng \(\sum_{j=1}^{L}1/j^q\) có ba hành vi:
+Tổng lũy thừa nghịch đảo có ba miền:
 
-- Nếu \(0\le q<1\), tổng tăng như \(\Theta(L^{1-q})\).
-- Nếu \(q=1\), tổng điều hòa tăng như \(\Theta(\log L)\).
-- Nếu \(q>1\), tổng bị chặn bởi một hằng số, tức \(\Theta(1)\).
+| Giá trị \(p\) | Tổng \(\sum_{j=1}^{L}1/j^p\) | Nghiệm sau khi tính cả lá |
+| --- | --- | --- |
+| \(p<1\) | \(\Theta(L^{1-p})\) | \(\Theta(n^d(\log n)^{1-p})\) |
+| \(p=1\) | \(\Theta(\log L)\) | \(\Theta(n^d\log\log n)\) |
+| \(p>1\) | \(\Theta(1)\) | \(\Theta(n^d)\) |
 
-Thay \(L=\Theta(\log n)\), đồng thời cộng chi phí lá \(\Theta(n^p)\), ta có:
+Khi \(p<1\), tổng các mức tăng nhanh hơn hằng số và chi phối chi phí lá. Khi \(p>1\), tổng các mức bị chặn; số lá có chi phí \(\Theta(n^d)\) trở thành thành phần cùng bậc và cho nghiệm \(\Theta(n^d)\). Tại đúng \(p=1\), tổng tăng chậm theo \(\log L\), tạo ra thừa số \(\log\log n\).
+
+### Liên hệ với trường hợp log dương
+
+Nếu \(p=0\), chi phí ngoài đệ quy là \(\Theta(n^d)\). Tổng mức có \(L=\Theta(\log n)\) số hạng cùng bậc, cho:
 
 \[
-T(n)=
-\begin{cases}
-\Theta\left(n^p(\log n)^{1-q}\right),
-&0\le q<1,\\[4pt]
-\Theta(n^p\log\log n),
-&q=1,\\[4pt]
-\Theta(n^p),
-&q>1.
-\end{cases}
+T(n)=\Theta(n^d\log n)
 \]
 
-Bảng sau giúp nhận ra ranh giới:
+Nếu viết \(p=-q\) với \(q>0\), ta có \(f(n)=\Theta(n^d\log^q n)\), và tổng các mức tạo ra:
 
-| Chi phí mỗi nút \(f(n)\) | Tổng thời gian |
-|---|---|
-| \(\Theta(n^p)\) | \(\Theta(n^p\log n)\) |
-| \(\Theta(n^p/\sqrt{\log n})\) | \(\Theta(n^p\sqrt{\log n})\) |
-| \(\Theta(n^p/\log n)\) | \(\Theta(n^p\log\log n)\) |
-| \(\Theta(n^p/(\log n)^2)\) | \(\Theta(n^p)\) |
+\[
+T(n)=\Theta(n^d\log^{q+1}n)
+\]
 
-\(q=1\) là ranh giới giữa tổng phân kỳ chậm và tổng bị chặn. Chính tại đó, số hạng log-log xuất hiện.
+Vì thế, trường hợp \(1/\log n\) nằm ngay tại ranh giới giữa tổng phân kỳ theo lũy thừa và tổng hội tụ.
 
-## 9. Vì sao định lý Master cơ bản không phân loại trực tiếp trường hợp này?
+## 5. Một số hệ thức truy hồi cùng dạng
 
-Định lý Master cơ bản thường trình bày ba vùng so sánh \(f(n)\) với \(n^p\):
+### Ví dụ A: một bài toán con ở mỗi mức
 
-1. \(f(n)\) nhỏ hơn \(n^p\) theo một khoảng cách đa thức cố định.
-2. \(f(n)=\Theta(n^p)\), tức trường hợp cân bằng.
-3. \(f(n)\) lớn hơn \(n^p\) theo một khoảng cách đa thức và thỏa điều kiện chính quy.
+Xét:
+
+\[
+T(n)=T(n/2)+\Theta(1/\log n)
+\]
+
+Ta có \(a=1\), \(b=2\), do đó \(d=\log_2 1=0\) và \(n^d=1\). Chi phí ngoài đệ quy là:
+
+\[
+f(n)=\Theta(1/\log n)=\Theta(n^0/\log n)
+\]
+
+Đây là trường hợp biên \(p=1\), nên:
+
+\[
+T(n)=\Theta(\log\log n)
+\]
+
+Ở đây mỗi mức chỉ có một nút. Chi phí nút tăng dần khi kích thước giảm, và tổng các chi phí là tổng điều hòa theo độ sâu còn lại.
+
+### Ví dụ B: bốn bài toán con, mỗi bài toán bằng một nửa
+
+Xét:
+
+\[
+T(n)=4T(n/2)+\Theta(n^2/\log n)
+\]
+
+Ta có \(d=\log_2 4=2\). Vì \(f(n)=\Theta(n^d/\log n)\), kết quả là:
+
+\[
+T(n)=\Theta(n^2\log\log n)
+\]
+
+Số lá là \(4^{\log_2 n}=n^2\), còn tổng chi phí các mức phía trên tạo thêm hệ số \(\log\log n\).
+
+### Ví dụ C: ba bài toán con
+
+Xét:
+
+\[
+T(n)=3T(n/2)+
+\Theta\left(\frac{n^{\log_2 3}}{\log n}\right)
+\]
+
+Ở đây \(d=\log_2 3\). Phần ngoài đệ quy đúng bằng dạng \(n^d/\log n\), nên:
+
+\[
+T(n)=\Theta(n^{\log_2 3}\log\log n)
+\]
+
+Không cần \(a\) phải bằng \(b\). Điều kiện quan trọng là số mũ của \(n\) trong \(f(n)\) trùng với \(d=\log_b a\).
+
+## 6. Vì sao đây là điểm biên của Master mở rộng?
+
+Có thể viết phần chi phí ngoài đệ quy dưới dạng:
+
+\[
+f(n)=\Theta(n^d\log^k n)
+\]
+
+Trong cây đệ quy, sau khi triệt tiêu phần tăng của số nút với phần giảm kích thước bài toán, chi phí mức thứ \(j\) tính từ gần lá có dạng tỷ lệ với \(j^k\). Vì vậy cần xét tổng:
+
+\[
+\sum_{j=1}^{L}j^k,\qquad L=\Theta(\log n)
+\]
+
+Ba miền của tổng lũy thừa là:
+
+- Nếu \(k>-1\), tổng có bậc \(\Theta(L^{k+1})\), cho \(T(n)=\Theta(n^d\log^{k+1}n)\).
+- Nếu \(k=-1\), tổng trở thành tổng điều hòa \(\Theta(\log L)\), cho \(T(n)=\Theta(n^d\log\log n)\).
+- Nếu \(k<-1\), tổng bị chặn bởi hằng số; chi phí lá có cùng bậc \(n^d\), nên \(T(n)=\Theta(n^d)\).
+
+Trường hợp \(k=-1\) là điểm biên đặc biệt. Không thể thay \(k=-1\) vào công thức \(\log^{k+1}n\) vốn được suy ra cho miền \(k>-1\), vì tổng điều hòa không bị chặn bởi hằng số. Nó tăng chậm theo logarit của số mức.
+
+Điều này cũng giải thích tại sao công thức Master cơ bản thường không nêu trực tiếp trường hợp \(f(n)=n^d/\log n\). Ta cần dùng dạng mở rộng hoặc tự phân tích cây đệ quy.
+
+## 7. Phân biệt hai nguồn tạo ra log log n
+
+Ký hiệu \(\log\log n\) có thể xuất hiện từ những cơ chế khác nhau. Cần xem nó đến từ tổng chi phí hay từ số mức đệ quy.
+
+### Nguồn thứ nhất: tổng điều hòa của chi phí các mức
 
 Với:
 
 \[
-f(n)=\Theta(n^p/\log n),
+T(n)=aT(n/b)+\Theta(n^d/\log n),
+\qquad d=\log_b a
 \]
 
-ta thấy \(f(n)\) nhỏ hơn \(n^p\), nhưng không nhỏ hơn \(n^p\) theo một thừa số \(n^\varepsilon\) với \(\varepsilon>0\) cố định. Thật vậy:
+độ sâu cây vẫn là \(\Theta(\log n)\). Mỗi mức có chi phí phụ thuộc vào độ sâu còn lại \(j\), cụ thể là \(\Theta(n^d/j)\). Cộng các mức tạo:
 
 \[
-\frac{n^p/\log n}{n^{p-\varepsilon}}
-=\frac{n^\varepsilon}{\log n}
-\longrightarrow\infty.
+n^d\sum_{j=1}^{\Theta(\log n)}\frac1j
+=\Theta(n^d\log\log n)
 \]
 
-Vì vậy điều kiện của trường hợp 1 không thỏa. Mặt khác, \(f(n)\) cũng không phải \(\Theta(n^p)\), nên không thuộc trường hợp cân bằng cơ bản.
+Ở đây số mức là \(\Theta(\log n)\), còn \(\log\log n\) là hệ số phát sinh từ tổng điều hòa.
 
-Một mở rộng cho trường hợp cân bằng có thể xử lý \(f(n)=\Theta(n^p(\log n)^k)\) với \(k\ge0\), cho kết quả \(\Theta(n^p(\log n)^{k+1})\). Nhưng ở đây số mũ logarit là \(-1\), nằm đúng tại biên mà tổng theo mức trở thành chuỗi điều hòa. Cần cộng chi phí từng mức hoặc dùng một định lý mở rộng có giả thiết bao phủ trường hợp này.
+### Nguồn thứ hai: độ sâu đệ quy tự nó là log log n
 
-## 10. Vai trò của số hạng cơ sở và phép làm tròn
-
-Phân tích cây ở trên giả sử \(n=b^L\) để kích thước mỗi mức có dạng chính xác \(n/b^i\). Với kích thước nguyên bất kỳ, truy hồi thường dùng:
+Xét hệ thức khác:
 
 \[
-T(n)=aT(\lfloor n/b\rfloor)+f(n)
+R(n)=R(\sqrt n)+\Theta(1)
 \]
 
-hoặc dùng ceiling. Phép làm tròn làm thay đổi kích thước ở một lượng nhỏ, nhưng không thay đổi số mức \(\Theta(\log n)\) và cũng không làm mất dạng tổng điều hòa.
+Đặt \(m_0=n\) và \(m_{i+1}=\sqrt{m_i}\). Lấy logarit:
 
-Cần xác định rõ:
+\[
+\log m_{i+1}=\frac12\log m_i
+\]
 
-- Ngưỡng kích thước nhỏ nhất được xem là trường hợp cơ sở.
-- Chi phí cơ sở có bị chặn bởi hằng số hay không.
-- \(f(n)=\Theta(n^p/\log n)\) được hiểu trên miền đủ lớn, chẳng hạn \(n\ge2\).
-- Các hằng số \(a,b\) có cố định và kích thước bài toán con có giảm đúng theo tỷ lệ yêu cầu không.
+Sau \(i\) bước:
 
-Chi phí lá là \(\Theta(n^p)\), nên không thể bỏ qua trong mọi phân tích. Trong trường hợp biên \(q=1\), nó thấp hơn tổng chi phí nút trong bởi một thừa số \(\log\log n\), nhưng vẫn là một thành phần của tổng.
+\[
+\log m_i=\frac{\log n}{2^i}
+\]
 
-## 11. Thời gian và bộ nhớ không có cùng kết luận
+Quá trình dừng khi \(m_i\) không vượt một hằng số, tương đương \(\log m_i=O(1)\). Do đó:
 
-Cây đệ quy của truy hồi \(T(n)=aT(n/b)+f(n)\) có độ sâu \(\Theta(\log n)\). Nếu thực thi đệ quy theo kiểu depth-first và mỗi khung lời gọi dùng bộ nhớ hằng số, ngăn xếp lời gọi thường cần \(O(\log n)\) bộ nhớ.
+\[
+2^i=\Omega(\log n)
+\quad\Longrightarrow\quad
+i=\Theta(\log\log n)
+\]
 
-Trong khi đó, tổng thời gian ở trường hợp biên là \(\Theta(n^p\log\log n)\). Không được lấy số mức hoặc bộ nhớ ngăn xếp để suy ra tổng thời gian.
+Mỗi mức chỉ tốn \(\Theta(1)\), nên:
 
-Nếu các bài toán con được chạy song song, số lời gọi đang hoạt động cùng lúc và bộ nhớ đỉnh có thể lớn hơn cách thực thi tuần tự. Khi đánh giá một triển khai thực tế, cần phân tích riêng:
+\[
+R(n)=\Theta(\log\log n)
+\]
 
-- Tổng công việc của toàn bộ cây.
-- Độ sâu và bộ nhớ ngăn xếp.
-- Số bài toán con chạy đồng thời.
-- Dữ liệu tạm được giữ tại các nút.
-- Chi phí cấp phát, sao chép và I/O.
+Trong ví dụ này, chính độ sâu cây là \(\Theta(\log\log n)\). Nó khác với hệ thức Master biên ở trên, nơi độ sâu là \(\Theta(\log n)\) nhưng tổng chi phí các mức tạo ra \(\log\log n\).
 
-## 12. Quy trình nhận diện trường hợp log log n
+### Cách phân biệt khi đọc đề
 
-Khi gặp một truy hồi chia để trị có vẻ gần với trường hợp cân bằng, hãy thực hiện:
+Hãy tự hỏi:
 
-1. **Đưa truy hồi về dạng chuẩn.** Xác định \(a\), \(b\), \(f(n)\) và trường hợp cơ sở.
-2. **Tính số mũ cân bằng.** Đặt \(p=\log_b a\).
-3. **So sánh \(f(n)\) với \(n^p\).** Kiểm tra có dạng \(n^p/\log n\), \(n^p/(\log n)^q\), hay một dạng khác không.
-4. **Tính chi phí một mức.** Nhân số nút \(a^i\) với chi phí của một nút ở kích thước \(n/b^i\).
-5. **Rút gọn bằng \(a=b^p\).** Xem phần lũy thừa triệt tiêu như thế nào.
-6. **Cộng chi phí các mức.** Nếu xuất hiện \(\sum 1/j\), dùng kết quả chuỗi điều hòa \(H_L=\Theta(\log L)\).
-7. **Đổi \(L\) về \(n\).** Với \(L=\Theta(\log n)\), ta có \(\log L=\Theta(\log\log n)\).
-8. **Cộng chi phí lá.** Kiểm tra xem nó cùng bậc hay thấp hơn tổng các mức trong.
-9. **Kiểm tra giả thiết.** Xử lý phép làm tròn, miền \(n\), chi phí cơ sở và các điều kiện của định lý được dùng.
+1. Kích thước bài toán giảm theo \(n/b\) hay theo \(\sqrt n\), \(\log n\), hoặc một phép biến đổi khác?
+2. Số mức đệ quy là bao nhiêu?
+3. Chi phí tổng ở một mức có bằng nhau hay thay đổi theo mức?
+4. Thừa số \(\log\log n\) đến từ số mức hay từ phép cộng các chi phí mức?
 
-## 13. Các lỗi thường gặp
+Chỉ nhìn thấy ký hiệu \(\log\log n\) trong đáp án không đủ để xác định phương pháp giải.
 
-**Nhân chi phí mức gốc với số mức.** Ở trường hợp biên, chi phí mức \(i\) là \(\Theta(n^p/(L-i))\), không phải hằng số \(\Theta(n^p/\log n)\) giống nhau ở mọi mức.
+## 8. Điều kiện và giả định khi áp dụng
 
-**Kết luận \(\Theta(n^p\log n)\) như trường hợp cân bằng thông thường.** Chi phí mỗi nút đã giảm một thừa số logarit. Tổng qua các mức là chuỗi điều hòa nên chỉ tạo ra \(\log\log n\).
+Kết quả \(\Theta(n^d\log\log n)\) dựa trên các giả định cần được nêu rõ:
 
-**Áp dụng trường hợp 1 của Master cơ bản.** \(n^p/\log n\) không nhỏ hơn \(n^p\) theo một thừa số \(n^\varepsilon\) cố định. Điều kiện đa thức nhỏ hơn không thỏa.
+- \(a\) và \(b\) là hằng số, \(a\geq1\), \(b>1\).
+- Kích thước bài toán con giảm theo hệ số \(b\), có thể dùng floor hoặc ceiling.
+- \(d=\log_b a\), tức phần \(n^d\) của chi phí ngoài đệ quy cân bằng với số lượng nút.
+- \(f(n)\) không âm và có bậc \(\Theta(n^d/\log n)\) khi \(n\) đủ lớn.
+- Điều kiện cơ sở có chi phí bị chặn bởi hằng số và đệ quy dừng ở kích thước cố định.
+- Các lời gọi con được tính theo mô hình thời gian tuần tự; nếu chạy song song, cần phân tích thêm span và tài nguyên đồng thời.
 
-**Bỏ qua số mũ \(p\).** Phải tính \(p=\log_b a\) trước. Nếu dùng nhầm \(n\) thay cho \(n^p\), chi phí mỗi mức sẽ không được rút gọn đúng.
+### Vì sao phải dừng ở ngưỡng lớn hơn 1?
 
-**Nhầm chuỗi điều hòa với chuỗi hình học.** Tổng \(\sum 1/j\) tăng như \(\log L\), trong khi tổng hình học có công bội nhỏ hơn 1 bị chặn. Hai dạng tổng cho kết quả khác nhau.
+Biểu thức \(n^d/\log n\) không xác định tại \(n=1\), vì \(\log 1=0\). Hệ thức tiệm cận chỉ cần đúng khi \(n\) đủ lớn. Ta có thể chọn một ngưỡng cố định \(n_0>1\), dùng công thức truy hồi khi \(n>n_0\) và định nghĩa chi phí cơ sở cho \(n\leq n_0\).
 
-**Quên chi phí lá.** Lá đóng góp \(\Theta(n^p)\). Ở trường hợp \(q=1\), thành phần này thấp hơn \(\Theta(n^p\log\log n)\), nhưng cần được so sánh rõ ràng.
+Thay đổi ngưỡng cơ sở hoặc dùng logarit cơ số khác chỉ làm thay đổi hằng số, không thay đổi bậc tiệm cận.
 
-**Bỏ qua cơ số logarit.** Đổi cơ số logarit chỉ nhân với hằng số dương, nên không đổi lớp \(\Theta\), nhưng cần giữ quy ước nhất quán trong các phép biến đổi.
+### Kích thước không phải lũy thừa chính xác của \(b\)
 
-## 14. Tự kiểm tra cách hiểu
+Khi \(n\) không phải lũy thừa của \(b\), bài toán con thường có kích thước \(\lfloor n/b\rfloor\) hoặc \(\lceil n/b\rceil\). Độ sâu vẫn là \(\Theta(\log n)\). Với chi phí và kích thước đơn điệu, các sai khác làm tròn chuẩn không thay đổi kết quả tiệm cận của phép phân tích cây.
 
-**Tình huống 1.** Với \(T(n)=2T(n/2)+n/\log n\), số mũ cân bằng \(p\) bằng bao nhiêu và thời gian là gì? Ta có \(p=\log_2 2=1\), nên \(T(n)=\Theta(n\log\log n)\).
+Nếu kích thước bài toán con hoặc chi phí có hành vi bất thường, không đơn điệu hay có các ngưỡng đặc biệt, cần kiểm tra riêng thay vì áp dụng kết quả một cách máy móc.
 
-**Tình huống 2.** Với \(T(n)=4T(n/2)+n^2/\log n\), vì sao kết quả là \(\Theta(n^2\log\log n)\)? Vì \(p=\log_2 4=2\); chi phí mức \(i\) là \(\Theta(n^2/(L-i))\), tổng theo chuỗi điều hòa.
+## 9. Những lỗi thường gặp
 
-**Tình huống 3.** Nếu \(f(n)=\Theta(n^p)\), tổng thời gian có phải \(\Theta(n^p\log\log n)\) không? Không. Chi phí mỗi mức là \(\Theta(n^p)\), nên có \(\Theta(\log n)\) mức và tổng là \(\Theta(n^p\log n)\).
+- **Nhầm \(n^d/\log n\) với \(n^d\):** mẫu số logarit làm chi phí mỗi mức giảm, và tổng cuối cùng khác trường hợp cân bằng thông thường.
+- **Kết luận \(n^d\) vì chi phí gốc nhỏ hơn \(n^d\):** phải cộng tất cả các mức; tổng điều hòa tăng theo \(\log\log n\).
+- **Kết luận \(n^d\log n\) vì cây có \(\log n\) mức:** chi phí mỗi mức không bằng nhau, nên không thể nhân chi phí gốc với số mức.
+- **Bỏ qua số lá:** khi tổng các mức bị chặn, chi phí lá \(\Theta(n^d)\) vẫn phải được tính.
+- **Dùng công thức Master cơ bản ngoài miền điều kiện:** trường hợp log mũ \(-1\) là điểm biên cần tổng điều hòa.
+- **Thay \(k=-1\) vào công thức dành cho \(k>-1\):** sẽ bỏ lỡ \(\log\log n\).
+- **Nhầm hai nguồn của log log:** một trường hợp đến từ tổng điều hòa, trường hợp khác đến từ độ sâu đệ quy.
+- **Quên cơ số logarit:** đổi cơ số chỉ thay hằng số nhân, nhưng cần nhất quán khi đổi từ \(\log_b n\) sang log tự nhiên.
+- **Dùng \(\log 1\) ở lá:** phải tách điều kiện cơ sở hoặc đặt ngưỡng dừng cố định lớn hơn 1.
+- **Bỏ qua mô hình song song:** độ sâu, tổng công việc và bộ nhớ đồng thời là các đại lượng khác nhau.
 
-**Tình huống 4.** Nếu \(f(n)=\Theta(n^p/(\log n)^2)\), tổng chi phí các mức có bậc nào? Chuỗi \(\sum 1/j^2\) hội tụ, nên tổng các nút trong là \(\Theta(n^p)\); chi phí lá cũng \(\Theta(n^p)\), do đó \(T(n)=\Theta(n^p)\).
+## 10. Quy trình giải một hệ thức ở trường hợp biên
 
-**Tình huống 5.** Vì sao \(n^p/\log n\) không thuộc trường hợp 1 cơ bản? Vì với mọi \(\varepsilon>0\), tỷ số \((n^p/\log n)/n^{p-\varepsilon}=n^\varepsilon/\log n\) tăng không giới hạn, nên không có cận \(O(n^{p-\varepsilon})\).
+Khi gặp hệ thức có vẻ nằm ở ranh giới Master, hãy thực hiện:
 
-**Tình huống 6.** Thành phần \(\log\log n\) xuất hiện từ số mức hay từ tổng chi phí? Nó xuất hiện từ tổng chuỗi điều hòa qua các mức. Số mức của cây vẫn là \(\Theta(\log n)\).
+1. Đưa hệ thức về dạng \(T(n)=aT(n/b)+f(n)\).
+2. Tính \(d=\log_b a\).
+3. So sánh \(f(n)\) với \(n^d\).
+4. Nếu \(f(n)=\Theta(n^d/\log n)\), đánh dấu đây là trường hợp biên.
+5. Giả sử \(n=b^L\) để dựng cây; ghi số nút và kích thước bài toán ở mỗi mức.
+6. Tính tổng chi phí của một mức, không chỉ chi phí tại gốc.
+7. Đổi chỉ số sang độ sâu còn lại \(j=L-i\).
+8. Nhận diện tổng điều hòa \(\sum 1/j\).
+9. Dùng \(H_L=\Theta(\log L)\) và \(L=\Theta(\log n)\).
+10. Tính riêng chi phí lá, rồi so sánh với tổng chi phí các mức.
+11. Nêu giả định về ngưỡng cơ sở, làm tròn và mô hình tính toán.
+12. Nếu thấy \(\log\log n\), kiểm tra nó đến từ tổng mức hay từ độ sâu đệ quy.
 
 ## Kết luận
 
-Với truy hồi cân bằng \(T(n)=aT(n/b)+f(n)\), đặt \(p=\log_b a\). Khi \(f(n)=\Theta(n^p/\log n)\), tổng chi phí mức \(i\) là \(\Theta(n^p/(L-i))\), với \(L=\log_b n\). Cộng các mức tạo thành chuỗi điều hòa \(\sum_{j=1}^{L}1/j=\Theta(\log L)\), nên tổng thời gian là \(\Theta(n^p\log\log n)\). Đây là trường hợp biên giữa tổng cân bằng \(\Theta(n^p\log n)\) và tổng bị chặn \(\Theta(n^p)\) khi mẫu số chứa lũy thừa logarit lớn hơn 1.
+Trong hệ thức chia để trị cân bằng \(T(n)=aT(n/b)+f(n)\), đặt \(d=\log_b a\). Khi chi phí ngoài đệ quy ở đúng dạng \(f(n)=\Theta(n^d/\log n)\), chi phí mỗi mức sau khi triệt tiêu số nút với kích thước bài toán có dạng \(n^d/j\), trong đó \(j\) là độ sâu còn lại. Tổng các mức là \(n^d\) nhân số điều hòa \(H_{\Theta(\log n)}\), vì vậy:
+
+\[
+T(n)=\Theta(n^d\log\log n)
+\]
+
+Đây là trường hợp biên giữa tổng tăng theo lũy thừa của logarit và tổng bị chặn. Muốn áp dụng đúng, cần xác định số mũ cân bằng, cộng chi phí từng mức, tính cả lá và nêu rõ giả định. Đồng thời, hãy phân biệt kết quả này với những hệ thức như \(R(n)=R(\sqrt n)+\Theta(1)\), nơi \(\log\log n\) xuất hiện trực tiếp từ độ sâu đệ quy.

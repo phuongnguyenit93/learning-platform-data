@@ -1,694 +1,569 @@
 # Vị từ, đối số và miền diễn giải
 
-Logic mệnh đề xem mỗi phát biểu như một đơn vị đúng hoặc sai. Nhưng nhiều yêu cầu trong khoa học máy tính nói về những đối tượng cụ thể: một số có dương không, người dùng nào được đọc tài liệu nào, hay phần tử nào thỏa một điều kiện.
+Trong toán học và khoa học máy tính, nhiều phát biểu không chỉ nói về một sự kiện đúng hoặc sai độc lập. Chúng mô tả thuộc tính của một đối tượng hoặc quan hệ giữa nhiều đối tượng: một số là số chẵn, một người dùng sở hữu một tài liệu, một đỉnh nối với đỉnh khác, hay một tác vụ phụ thuộc vào một tác vụ trước đó. Để biểu diễn những phát biểu như vậy, logic vị từ mở rộng logic mệnh đề bằng biến, vị từ, đối số và miền diễn giải.
 
-Logic vị từ cho phép mở cấu trúc bên trong các phát biểu đó. Ta đặt tên cho điều kiện, truyền các đối tượng vào làm đối số và xác định điều kiện đúng hay sai theo một miền cùng cách diễn giải đã chọn.
+Ba khái niệm trong tiêu đề bài học liên kết chặt chẽ với nhau. **Vị từ** nêu thuộc tính hoặc quan hệ cần xét. **Đối số** chỉ ra những đối tượng mà thuộc tính hoặc quan hệ đó áp dụng. **Miền diễn giải** xác định các đối tượng có thể được dùng làm giá trị cho biến và đối số. Nếu bỏ qua miền hoặc nhầm thứ tự đối số, một biểu thức có thể được hiểu sai dù các ký hiệu riêng lẻ đều quen thuộc.
 
-Trong chương **Logic vị từ**, bài học này xây dựng ba thành phần nền tảng: **vị từ**, **đối số** và **miền diễn giải**. Chúng là cơ sở để học lượng từ, quan hệ, hàm và cách viết đặc tả toán học cho chương trình.
+Bài học thuộc module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, xây dựng nền tảng toán học để người học lập luận về tính đúng đắn, mô hình hóa dữ liệu và quan hệ, cũng như phân tích các vấn đề trong khoa học máy tính bằng ký hiệu chính xác.
 
-## 1. Từ mệnh đề cụ thể đến điều kiện có biến
+## Mục tiêu học tập
 
-Câu:
+Sau bài học, người học có thể:
 
-> Số `7` lớn hơn `3`.
+- Phân biệt một mệnh đề đã có giá trị đúng sai với một vị từ chứa biến.
+- Nhận diện vị từ một ngôi, hai ngôi và nhiều ngôi; xác định số lượng và thứ tự đối số.
+- Phân biệt vị từ, hằng, biến, hàm và đối số của một vị từ.
+- Xác định miền diễn giải và giải thích vì sao miền ảnh hưởng đến ý nghĩa của công thức.
+- Mô tả cách một diễn giải gán ý nghĩa cho ký hiệu vị từ, hằng và hàm.
+- Đánh giá một công thức nguyên tử khi đã biết miền, diễn giải và giá trị của các biến.
+- Chuyển một số phát biểu quen thuộc về dữ liệu, người dùng và đồ thị thành biểu thức vị từ.
 
-là một mệnh đề đúng.
+## 1. Từ mệnh đề đến vị từ
 
-Câu:
+Trong logic mệnh đề, ta làm việc với những phát biểu đã có giá trị chân lý, chẳng hạn:
 
-> `x` lớn hơn `3`.
+- “7 là số nguyên tố” là phát biểu đúng.
+- “10 nhỏ hơn 3” là phát biểu sai.
 
-chứa một biến chưa được xác định. Với `x=7`, nó đúng; với `x=2`, nó sai.
+Ta có thể đặt tên cho các phát biểu này bằng các ký hiệu P và Q, rồi kết hợp chúng bằng các phép nối logic. Tuy nhiên, cách làm đó chưa cho thấy cấu trúc bên trong của phát biểu. Ta không thể nhìn vào ký hiệu P để biết nó nói về số nào, thuộc tính nào hay quan hệ giữa những đối tượng nào.
 
-Ta đặt tên:
+Logic vị từ biểu diễn cấu trúc đó. Xét phát biểu:
 
-\[
-P(x):\quad x>3.
-\]
+“x là số nguyên tố”.
 
-`P` là ký hiệu vị từ, còn `x` là đối số đang được biểu diễn bằng một biến.
-
-Nếu miền đang xét là các số nguyên:
-
-\[
-P(7)=\text{Đúng},
-\qquad
-P(2)=\text{Sai}.
-\]
-
-Ký hiệu “`P(7)=Đúng`” ở đây diễn đạt giá trị chân trị của điều kiện sau khi thay đối số cụ thể. Cũng có thể nói ngắn gọn “`P(7)` đúng”.
-
-### 1.1. Công thức mở và mệnh đề đóng
-
-Một biểu thức như `P(x)` thường được gọi là công thức mở khi `x` vẫn là biến tự do. Giá trị của nó được đánh giá theo cách gán giá trị cho `x`.
-
-Để có một phát biểu không còn phụ thuộc biến tự do, ta có thể:
-
-- Thay biến bằng một đối tượng cụ thể, chẳng hạn `P(7)`.
-- Dùng lượng từ để nói về biến, chẳng hạn “với mọi số nguyên `x`, `P(x)`”.
-
-Lượng từ sẽ được học kỹ ở các bài tiếp theo. Điều cần hiểu ở đây là công thức có biến và phát biểu về một đối tượng đã xác định không ở cùng mức.
-
-Một công thức mở có thể đúng với mọi cách gán, chẳng hạn `x=x`. Điều đó không làm biến tự do biến mất về mặt cú pháp; nó chỉ là một tính chất đặc biệt của công thức.
-
-### 1.2. Biến không tự mang một giá trị cố định
-
-Khi viết `P(x)`, chữ `x` không mặc nhiên là một số cụ thể. Phải có miền và cách gán.
-
-Trong một đoạn lập luận, có thể nói “chọn `x=5`”. Ở đoạn khác, có thể xét `x=−1`. Nếu muốn phát biểu áp dụng cho tất cả, phải nói rõ điều đó bằng ngôn ngữ hoặc lượng từ phù hợp.
-
-## 2. Vị từ là điều kiện được đánh giá trên đối tượng
-
-Một vị từ một đối số trên miền `D` có thể được hiểu như một ánh xạ:
+Ta có thể viết:
 
 \[
-P:D\to\{\text{Đúng},\text{Sai}\}.
+Prime(x)
 \]
 
-Mỗi đối tượng hợp lệ trong `D` được gán một giá trị chân trị.
-
-Ví dụ:
+Ký hiệu Prime là **vị từ** và x là **đối số**. Biểu thức này nói rằng đối tượng được thay vào vị trí x có thuộc tính nguyên tố. Khi x được gán một giá trị cụ thể, biểu thức có thể được đánh giá đúng hoặc sai:
 
 \[
-\operatorname{Even}(n):\quad n\text{ là số chẵn},
-\qquad n\in\mathbb{Z}.
+Prime(7) \quad\text{đúng},\qquad Prime(8) \quad\text{sai}
 \]
 
-Khi đó:
+Ở đây, Prime(7) và Prime(8) là các công thức nguyên tử; chúng có giá trị chân lý theo miền và diễn giải đang dùng. Prime không phải là hàm số trả về số.
 
-\[
-\operatorname{Even}(4)\text{ đúng},
-\qquad
-\operatorname{Even}(5)\text{ sai}.
-\]
+Một vị từ có thể biểu diễn thuộc tính của một đối tượng hoặc quan hệ giữa nhiều đối tượng:
 
-Cách nhìn Boolean này hữu ích khi liên hệ với chương trình. Trong cách trình bày hình thức của logic vị từ, vị từ cũng thường được diễn giải bằng một quan hệ, tức tập những bộ đối số làm nó đúng.
+- \(Even(x)\): x là số chẵn.
+- \(Positive(x)\): x là số dương.
+- \(GreaterThan(x,y)\): x lớn hơn y.
+- \(Owns(user, document)\): người dùng sở hữu tài liệu.
+- \(DependsOn(taskA, taskB)\): tác vụ thứ nhất phụ thuộc vào tác vụ thứ hai.
 
-### 2.1. Tên vị từ không phải toàn bộ định nghĩa
+Khi tất cả đối số đã được xác định trong một miền diễn giải cụ thể, công thức nguyên tử tạo thành một mệnh đề có giá trị đúng hoặc sai. Trước khi biết giá trị của biến, nó thường được xem là một công thức mở.
 
-Tên như `Valid(x)`, `Ready(x)` hoặc `Safe(x)` chỉ gợi ý ý nghĩa. Chúng chưa cho biết chính xác điều kiện nào được kiểm tra.
+### 1.1. Vị từ không phải là tên của một đối tượng
 
-Ví dụ, “mã hợp lệ” có thể có các nghĩa:
+Hãy phân biệt ba cách viết:
 
-- Đúng định dạng.
-- Đã tồn tại trong hệ thống.
-- Chưa bị thu hồi.
-- Được phép sử dụng trong ngữ cảnh hiện tại.
-
-Muốn lập luận, phải định nghĩa tiêu chí. Không nên thay đổi ngầm ý nghĩa của `Valid` giữa các bước.
-
-### 2.2. Vị từ ghép cũng là một điều kiện
-
-Nếu `A(x)` và `B(x)` đã có nghĩa, ta có thể tạo:
-
-\[
-C(x):=A(x)\land\neg B(x).
-\]
-
-Ví dụ:
-
-- `Active(u)`: tài khoản `u` đang hoạt động.
-- `Blocked(u)`: tài khoản `u` bị chặn.
-
-Định nghĩa:
-
-\[
-\operatorname{Eligible}(u)
-:=
-\operatorname{Active}(u)\land\neg\operatorname{Blocked}(u).
-\]
-
-Sau khi gán một người dùng cụ thể cho `u`, các vị từ thành phần có giá trị đúng sai và công thức ghép được tính bằng các phép nối mệnh đề đã học.
-
-Logic vị từ mở rộng khả năng nói về đối tượng; nó vẫn dùng các phép nối của logic mệnh đề.
-
-## 3. Đối số và số ngôi của vị từ
-
-Vị từ có thể nhận nhiều đối số.
-
-| Số đối số | Tên gọi | Ví dụ |
-|---:|---|---|
-| 1 | Một ngôi | `Even(n)` |
-| 2 | Hai ngôi | `CanRead(u,d)` |
-| 3 | Ba ngôi | `Between(x,a,b)` |
-
-Số đối số còn được gọi là số ngôi hoặc arity.
-
-Một cách định nghĩa vị từ ba ngôi là:
-
-\[
-\operatorname{Between}(x,a,b)
-:\quad a\le x\le b,
-\qquad x,a,b\in\mathbb{R}.
-\]
-
-Ở đây, đối số thứ nhất là giá trị cần kiểm tra, đối số thứ hai là cận dưới, đối số thứ ba là cận trên.
-
-### 3.1. Thứ tự đối số là một phần của ý nghĩa
-
-Với:
-
-\[
-\operatorname{Less}(x,y):\quad x<y,
-\]
-
-ta có:
-
-\[
-\operatorname{Less}(2,5)\text{ đúng},
-\qquad
-\operatorname{Less}(5,2)\text{ sai}.
-\]
-
-Không thể đổi vị trí đối số rồi giữ nguyên kết quả, trừ khi vị từ có tính chất đối xứng tương ứng.
-
-Tương tự, `CanRead(user,document)` không cùng nghĩa với `CanRead(document,user)`. Trong một mô hình phân loại người dùng và tài liệu thành các miền khác nhau, cách viết thứ hai còn có thể sai loại đối số.
-
-### 3.2. Số ngôi không phải số biến phân biệt xuất hiện
-
-Vị từ `R(x,y)` có hai ngôi. Biểu thức:
-
-\[
-R(x,x)
-\]
-
-vẫn là một lần dùng vị từ hai ngôi: có hai vị trí đối số, cả hai cùng nhận giá trị của `x`.
-
-Ngược lại:
-
-\[
-R(x,y)\land R(y,z)
-\]
-
-chứa ba biến khác nhau, nhưng từng lần dùng `R` vẫn có hai đối số.
-
-Phân biệt này quan trọng khi đọc các quan hệ như “bằng nhau”, “kết nối với” hoặc “đứng trước”.
-
-### 3.3. Cố định một đối số tạo ra điều kiện mới
-
-Nếu đã có `CanRead(u,d)` và chọn một tài liệu cố định `d₀`, thì:
-
-\[
-Q(u):=\operatorname{CanRead}(u,d_0)
-\]
-
-là một vị từ một đối số về người dùng.
-
-Vị từ gốc `CanRead` vẫn có hai ngôi. Ta chỉ định nghĩa một điều kiện mới bằng cách cố định vị trí đối số thứ hai.
-
-Tương tự, cố định người dùng `u₀` sẽ tạo điều kiện một đối số trên các tài liệu:
-
-\[
-T(d):=\operatorname{CanRead}(u_0,d).
-\]
-
-Hai cách cố định trả lời hai câu hỏi khác nhau.
-
-## 4. Miền xác định những đối tượng được phép xét
-
-Miền diễn giải, hay miền đối tượng, là tập các đối tượng mà biến có thể nhận giá trị.
-
-Với `P(x): x²<4`, ta có thể chọn:
-
-- `D=ℤ`: các số nguyên.
-- `D=ℝ`: các số thực.
-
-Điều kiện nhìn giống nhau, nhưng những đối tượng thỏa điều kiện khác nhau:
-
-\[
-\{x\in\mathbb{Z}\mid x^2<4\}
-=
-\{-1,0,1\},
-\]
-
-còn:
-
-\[
-\{x\in\mathbb{R}\mid x^2<4\}
-=
-(-2,2).
-\]
-
-Trên số thực, các giá trị như `0.5` hoặc `−1.7` cũng được xét. Trên số nguyên, chúng không phải đầu vào thuộc miền.
-
-### 4.1. Miền không phải một ghi chú có thể bỏ qua
-
-Câu “có một `x` thỏa `x²=2`” đúng trên số thực và sai trên số nguyên.
-
-Câu “mọi `x` đều không âm” đúng nếu miền là các số thực không âm, nhưng sai nếu miền là toàn bộ số thực.
-
-Khi gặp một biến, hãy hỏi ngay: biến này chạy trên tập nào?
-
-### 4.2. Không nhầm ngoài miền với làm vị từ sai
-
-Giả sử `Even` chỉ được định nghĩa trên số nguyên. Khi đó:
-
-\[
-\operatorname{Even}(3)
-\]
-
-là một phát biểu sai.
-
-Nhưng việc đưa chuỗi `"hello"` vào `Even` không phải tự động là một trường hợp sai trong cùng mô hình. Đối tượng ấy nằm ngoài miền đã định.
-
-Một chương trình thực tế có thể chủ động trả về `false`, báo lỗi hoặc từ chối đầu vào ngoài miền. Đó là quyết định thiết kế bổ sung, cần được đặc tả.
-
-### 4.3. Những miền thường gặp trong khoa học máy tính
-
-| Biến | Miền có thể chọn |
-|---|---|
-| Chỉ số mảng | Các số nguyên `i` thỏa `0≤i<n` |
-| Mã tài khoản | Tập chuỗi theo định dạng đã quy định |
-| Trạng thái giao thức | Một tập hữu hạn như `{Idle,Waiting,Done}` |
-| Đỉnh đồ thị | Tập đỉnh `V` |
-| Chuỗi ký tự | Các chuỗi hữu hạn trên một bảng chữ cái |
-| Thời lượng | Các số thực không âm trong mô hình lý tưởng |
-| Người dùng | Tập tài khoản thuộc phạm vi hệ thống |
-
-Miền nên được chọn theo câu hỏi. “Mọi người dùng” có thể là mọi tài khoản hiện có, chỉ tài khoản hoạt động hoặc mọi tài khoản từng được tạo. Các miền đó cho những phát biểu khác nhau.
-
-## 5. Diễn giải không chỉ là chọn miền
-
-Để đánh giá một công thức, thường cần biết thêm ký hiệu nào chỉ đối tượng nào, hàm nào và quan hệ nào.
-
-Một cách diễn giải cung cấp:
-
-1. Miền đối tượng.
-2. Ý nghĩa của các ký hiệu hằng, nếu có.
-3. Ý nghĩa của các ký hiệu hàm, nếu có.
-4. Quan hệ được gán cho các ký hiệu vị từ.
-
-Ví dụ, chỉ nhìn:
-
-\[
-R(a,b)
-\]
-
-chưa đủ để biết đúng hay sai. Cần biết `a,b` chỉ những đối tượng nào và `R` là quan hệ gì.
-
-### 5.1. Cùng miền, khác quan hệ
-
-Chọn miền:
-
-\[
-D=\{0,1,2\},
-\]
-
-và hiểu các ký hiệu `0,1,2` là những số tương ứng.
-
-Cách diễn giải thứ nhất cho `R` là quan hệ nhỏ hơn:
-
-\[
-R_1=\{(0,1),(0,2),(1,2)\}.
-\]
-
-Cách diễn giải thứ hai cho `R` là quan hệ cùng giá trị:
-
-\[
-R_2=\{(0,0),(1,1),(2,2)\}.
-\]
-
-Khi đó, `R(0,1)` đúng trong cách thứ nhất và sai trong cách thứ hai.
-
-Miền giống nhau không bảo đảm công thức có cùng chân trị nếu ký hiệu quan hệ được hiểu khác nhau.
-
-### 5.2. Ví dụ tên quan hệ dễ gây hiểu nhầm
-
-Trong đồ thị `A → B → C`, từ “kết nối” có thể được hiểu là:
-
-- Có cạnh trực tiếp.
-- Có đường đi qua một hoặc nhiều cạnh.
-
-Theo nghĩa cạnh trực tiếp, quan hệ giữa `A` và `C` sai nếu không có cạnh `A → C`. Theo nghĩa có đường đi, nó đúng.
-
-Cần định nghĩa vị từ như `HasEdge(x,y)` hay `Reachable(x,y)`, thay vì dùng một từ mơ hồ rồi đổi nghĩa trong lập luận.
-
-### 5.3. Dấu bằng có vai trò đặc biệt
-
-Nếu ngôn ngữ logic có dấu bằng với cách hiểu thông thường, `x=y` nói hai đối số chỉ cùng một đối tượng.
-
-Nếu muốn nói “cùng độ dài” hoặc “cùng quyền”, hãy định nghĩa vị từ riêng như `SameLength(x,y)` hoặc `SamePermissions(x,y)`. Không nên dùng dấu bằng cho một tiêu chí yếu hơn rồi suy luận như hai đối tượng là một.
-
-## 6. Vị từ và quan hệ: hai cách nhìn cùng thông tin
-
-Với vị từ một ngôi `P` trên `D`, tập những đối tượng làm nó đúng là:
-
-\[
-S_P=\{x\in D\mid P(x)\}.
-\]
-
-Khi đó:
-
-\[
-P(x)\text{ đúng}
-\Leftrightarrow
-x\in S_P.
-\]
-
-Ví dụ, vị từ chẵn trên số nguyên tương ứng với tập số nguyên chẵn.
-
-Với vị từ hai ngôi `R` trên một miền `D), ta có thể diễn giải nó bằng tập:
-
-\[
-R\subseteq D\times D.
-\]
-
-Vị từ đúng trên `a,b` khi và chỉ khi cặp có thứ tự `(a,b)` thuộc quan hệ.
-
-Với `n` đối số, cách nhìn tương tự dùng các bộ `n` phần tử.
-
-### 6.1. Có thể có các miền đối số khác nhau
-
-Với quyền đọc, đối số thứ nhất là người dùng, đối số thứ hai là tài liệu. Ta có thể mô hình hóa:
-
-\[
-\operatorname{CanRead}:U\times T
-\to\{\text{Đúng},\text{Sai}\},
-\]
-
-trong đó `U` là tập người dùng và `T` là tập tài liệu.
-
-Quan hệ tương ứng là một tập con của `U × T`.
-
-Đây là cách trình bày theo các loại đối tượng. Trong những cách xây dựng logic hình thức khác, có thể dùng một miền chung và những vị từ phân loại. Ở bài học này, việc ghi miền từng đối số giúp tránh nhầm loại.
-
-### 6.2. Không cần lưu toàn bộ bảng để hiểu vị từ
-
-Một vị từ có thể được định nghĩa bằng:
-
-- Một công thức số học.
-- Một bảng hữu hạn.
-- Tập các bộ đối số làm nó đúng.
-- Một quy tắc dựa trên những vị từ khác.
-
-Trên miền vô hạn, việc liệt kê tất cả trường hợp thường không thể làm trực tiếp. Định nghĩa bằng công thức cho phép mô tả toàn bộ điều kiện mà không cần liệt kê.
-
-## 7. Ví dụ đầy đủ: vị từ quyền đọc tài liệu
-
-Giả sử:
-
-\[
-U=\{\text{An},\text{Bình}\},
-\]
-
-\[
-T=\{\text{Spec},\text{Notes}\}.
-\]
-
-Định nghĩa quan hệ quyền đọc:
-
-\[
-R=
-\{
-(\text{An},\text{Spec}),
-(\text{An},\text{Notes}),
-(\text{Bình},\text{Notes})
-\}.
-\]
-
-Vị từ:
-
-\[
-\operatorname{CanRead}(u,d)
-\Leftrightarrow
-(u,d)\in R.
-\]
-
-Bảng giá trị:
-
-| Người dùng | Tài liệu | `CanRead` |
+| Ký hiệu | Vai trò | Cách hiểu |
 |---|---|---|
-| An | Spec | Đúng |
-| An | Notes | Đúng |
-| Bình | Spec | Sai |
-| Bình | Notes | Đúng |
+| \(x\) | Biến | Đại diện cho một đối tượng chưa xác định trong miền |
+| \(An\) | Hằng | Đại diện cho một đối tượng cụ thể theo diễn giải |
+| \(Student(x)\) | Vị từ áp dụng lên đối số | Phát biểu x có thuộc tính là sinh viên |
 
-### 7.1. Đối số cụ thể cho mệnh đề cụ thể
+Student không phải là tên của một sinh viên. Nó là ký hiệu cho một thuộc tính. An không phải là thuộc tính; đó là một hằng dùng để chỉ một đối tượng. Trong một diễn giải, hằng An có thể chỉ một người cụ thể, và công thức Student(An) nói rằng người đó là sinh viên.
 
-\[
-\operatorname{CanRead}(\text{Bình},\text{Spec})
-\]
+Một vị từ có thể đúng với nhiều đối tượng, một đối tượng hoặc không đối tượng nào trong miền. Vì vậy, chỉ nhìn tên vị từ không thể kết luận nó đúng với trường hợp nào; cần biết diễn giải của nó.
 
-là một mệnh đề sai theo cách diễn giải đã cho.
+### 1.2. Vị từ và hàm có vai trò khác nhau
 
-Còn:
+Vị từ biểu diễn thuộc tính hoặc quan hệ và khi được áp dụng đầy đủ đối số sẽ tạo ra công thức có giá trị đúng sai. Hàm nhận đối số và trả về một đối tượng trong miền.
 
-\[
-\operatorname{CanRead}(u,\text{Spec})
-\]
+Ví dụ:
 
-là điều kiện về người dùng `u`. Nó đúng khi gán `u=An` và sai khi gán `u=Bình`.
+- \(Parent(x,y)\): x là cha hoặc mẹ của y. Đây là vị từ hai ngôi.
+- \(MotherOf(x)\): mẹ của x. Đây là hàm một ngôi nếu kết quả của nó là một đối tượng.
 
-### 7.2. Cách gán biến và cách diễn giải có vai trò khác nhau
-
-Giữ nguyên miền và quan hệ `R`, thay cách gán `u` có thể làm giá trị công thức thay đổi.
-
-Ngược lại, giữ nguyên `u=Bình`, `d=Spec`, nhưng thay quan hệ quyền bằng cách cấp thêm quyền cho Bình, giá trị cũng có thể thay đổi.
-
-Hai tình huống khác nhau:
-
-- **Cách gán:** biến đang chỉ đối tượng nào trong một cách diễn giải đã có.
-- **Cách diễn giải:** các ký hiệu và quan hệ được hiểu thế nào.
-
-Khi chứng minh một phát biểu, cần biết yếu tố nào đang cố định và yếu tố nào được phép thay đổi.
-
-### 7.3. Ghép với trạng thái tài khoản
-
-Thêm vị từ:
+Ta có thể diễn đạt quan hệ tương ứng bằng:
 
 \[
-\operatorname{Active}:U\to\{\text{Đúng},\text{Sai}\}.
+Parent(MotherOf(x),x)
 \]
 
-Có thể định nghĩa điều kiện truy cập:
+Biểu thức này nói rằng đối tượng được hàm MotherOf trả về có quan hệ Parent với x. Một hàm không được đánh giá thành đúng hoặc sai; nó được đánh giá thành một đối tượng. Vị từ mới là thành phần tạo ra phát biểu để kiểm tra đúng sai.
+
+Trong chương trình, có thể liên tưởng hàm với thao tác trả về giá trị và vị từ với điều kiện kiểm tra. Đây chỉ là phép liên tưởng về vai trò; ngữ nghĩa toán học của hàm và vị từ cần được xác định trong diễn giải.
+
+## 2. Đối số và số lượng đối số
+
+Số lượng đối số mà một vị từ nhận được được gọi là **số ngôi** (arity). Số ngôi là một phần của cấu trúc ký hiệu, giúp ta biết mỗi lần sử dụng vị từ cần cung cấp bao nhiêu đối tượng.
+
+### 2.1. Vị từ một ngôi
+
+Vị từ một ngôi mô tả thuộc tính của một đối tượng:
 
 \[
-\operatorname{Allowed}(u,d)
-:=
-\operatorname{Active}(u)\land\operatorname{CanRead}(u,d).
+Student(x),\quad Prime(n),\quad Active(user)
 \]
 
-Người dùng có quyền trong bảng nhưng tài khoản không hoạt động sẽ không thỏa `Allowed`.
+Ví dụ, với miền các số nguyên:
 
-Nếu chỉ kiểm tra `CanRead`, ta chưa thực hiện điều kiện `Allowed`. Các tên gần nhau không làm hai vị từ tự động tương đương.
+- \(Even(4)\) là đúng.
+- \(Even(5)\) là sai.
 
-### 7.4. Từ mô hình sang kiểm tra đầu vào
+Trong mô hình người dùng, \(Active(u)\) có thể biểu diễn rằng tài khoản u đang hoạt động. Vị từ một ngôi thường tương ứng với một điều kiện lọc hoặc một thuộc tính của bản ghi.
 
-Trước khi đánh giá `Allowed(u,d)`, một chương trình có thể cần xác nhận:
+### 2.2. Vị từ hai ngôi
 
-- `u` là một tài khoản được biết trong miền `U`.
-- `d` là một tài liệu trong miền `T`.
-- Các trạng thái dùng để đánh giá thuộc cùng một ảnh chụp dữ liệu phù hợp.
-
-Mô hình hiện tại là một trạng thái xác định. Nếu quyền thay đổi theo thời gian, cần mô tả thêm thời điểm hoặc trạng thái đang dùng, thay vì coi bảng quyền là cố định trong mọi hoàn cảnh.
-
-## 8. Phân biệt vị từ với hàm trả về đối tượng
-
-Một hàm thông thường như:
+Vị từ hai ngôi mô tả quan hệ giữa hai đối tượng:
 
 \[
-f:\mathbb{Z}\to\mathbb{Z},
-\qquad f(n)=n+1
+LessThan(x,y),\quad Owns(u,d),\quad Connected(u,v)
 \]
 
-trả về một số nguyên.
-
-Vị từ:
+Chẳng hạn, nếu LessThan biểu diễn quan hệ nhỏ hơn trên các số nguyên:
 
 \[
-P(n):\quad n>0
+LessThan(3,8) \quad\text{đúng}
 \]
 
-trả về một giá trị chân trị theo cách nhìn Boolean.
-
-Có thể dùng giá trị của hàm làm đối số cho vị từ:
+nhưng:
 
 \[
-P(f(n)).
+LessThan(8,3) \quad\text{sai}
 \]
 
-Với định nghĩa trên:
+Thứ tự đối số có ý nghĩa. Trong quan hệ Owns(user, document), đối số thứ nhất được hiểu là người dùng, đối số thứ hai là tài liệu. Đổi thành Owns(document, user) sẽ làm thay đổi ý nghĩa và có thể không phù hợp với kiểu đối tượng của quan hệ.
+
+Một số quan hệ có tính đối xứng, nhưng không thể mặc định mọi vị từ hai ngôi đều như vậy. Nếu Connected biểu diễn kết nối vô hướng, Connected(a,b) có thể tương đương Connected(b,a). Nếu Follows biểu diễn việc tài khoản a theo dõi tài khoản b, thì Follows(a,b) không tự động kéo theo Follows(b,a).
+
+### 2.3. Vị từ nhiều ngôi
+
+Vị từ có thể nhận ba hoặc nhiều đối số khi một sự kiện cần nhiều thành phần để mô tả:
 
 \[
-P(f(n))
-\quad\text{có nghĩa là}\quad
-n+1>0.
+Assigned(employee, project, role)
 \]
 
-### 8.1. Hạng thức khác công thức
+Biểu thức này có thể diễn đạt nhân viên được phân công vào dự án với một vai trò cụ thể. Nếu chỉ viết Assigned(employee, project), ta đã bỏ mất thông tin vai trò và mô hình không còn biểu diễn đầy đủ sự kiện ban đầu.
 
-Trong cách đọc hình thức:
+Ví dụ khác:
 
-- `n`, `3`, `f(n)` là những biểu thức chỉ đối tượng, thường gọi là hạng thức.
-- `P(n)`, `f(n)>3`, `R(n,3)` là công thức có thể được đánh giá đúng sai.
+- \(Enrolled(student, course, semester)\): sinh viên đăng ký môn học trong học kỳ.
+- \(Scheduled(room, course, timeSlot)\): phòng được bố trí cho môn học ở khung giờ.
+- \(Transfer(fromAccount, toAccount, amount)\): giao dịch chuyển một số tiền giữa hai tài khoản.
 
-Không nên ghép tùy ý một số và một mệnh đề bằng phép hội. Biểu thức `f(n) ∧ P(n)` không phù hợp nếu `f(n)` là số nguyên chứ không phải giá trị chân trị.
+Số ngôi phản ánh số thành phần cần thiết để mô tả quan hệ. Trong thiết kế mô hình, nên chọn số ngôi dựa trên ý nghĩa của dữ liệu, tránh thêm đối số không có vai trò rõ ràng hoặc gộp nhiều thông tin khác loại vào một đối số.
 
-Cần một điều kiện về giá trị đó, chẳng hạn:
+### 2.4. Đối số có thứ tự và kiểu đối tượng
+
+Vị từ n ngôi được diễn giải như một quan hệ trên các bộ có thứ tự gồm n đối tượng. Do đó, thứ tự các vị trí đối số là quan trọng.
+
+Ví dụ, định nghĩa:
 
 \[
-(f(n)>3)\land P(n).
+OlderThan(x,y)
 \]
 
-### 8.2. Một hàm kiểm tra trong chương trình chưa chắc đã là vị từ toàn phần
+với ý nghĩa “x lớn tuổi hơn y”. Nếu An 30 tuổi và Bình 24 tuổi, OlderThan(An,Binh) đúng, còn OlderThan(Binh,An) sai.
 
-Một hàm thực tế có thể báo lỗi, không kết thúc hoặc chỉ chấp nhận một phần đầu vào. Mô hình vị từ hai giá trị cần nêu rõ trên miền nào điều kiện được xác định.
-
-Ví dụ, muốn dùng:
+Trong một số bài toán, các vị trí đối số còn có miền kiểu riêng. Chẳng hạn:
 
 \[
-P(x):\quad\frac1x>0,
+CanRead(user, document)
 \]
 
-có thể chọn miền:
+đối số đầu tiên phải là người dùng, đối số thứ hai phải là tài liệu. Một công thức CanRead(document, user) không hợp lệ theo ý nghĩa đã định, dù về mặt văn bản vẫn có hai đối số.
+
+Logic vị từ cổ điển thường được trình bày với một miền đối tượng chung. Khi cần phân biệt kiểu, có thể:
+
+- Dùng các vị từ kiểu như User(x), Document(x), Role(x) trong một miền chung.
+- Dùng logic nhiều miền (many-sorted logic), trong đó biến của từng loại được lấy từ miền tương ứng, ví dụ miền người dùng, miền tài liệu và miền vai trò.
+
+Việc nêu rõ kiểu đối số giúp mô hình dễ đọc và tránh các công thức vô nghĩa như gán một tài liệu vào vị trí dành cho người dùng.
+
+## 3. Miền diễn giải
+
+**Miền diễn giải** (domain of discourse, thường ký hiệu D) là tập hợp các đối tượng mà biến có thể nhận giá trị trong một mô hình. Miền cho biết ta đang nói về tất cả số nguyên, các người dùng của một hệ thống, các đỉnh của một đồ thị hay một nhóm đối tượng cụ thể.
+
+Trong ngữ nghĩa chuẩn của logic vị từ cổ điển, miền diễn giải được giả định không rỗng. Điều này bảo đảm các lượng từ được diễn giải trên ít nhất một đối tượng. Khi xây dựng mô hình cho một ứng dụng, cần nêu rõ miền nào đang được xét và các giả định về miền đó.
+
+### 3.1. Cùng một công thức, miền khác nhau có thể cho kết quả khác nhau
+
+Xét công thức:
 
 \[
-D=\mathbb{R}\setminus\{0\}.
+\exists x\;(x < 0)
 \]
 
-Nếu muốn xét cả `x=0`, cần định nghĩa bổ sung để điều kiện có giá trị ở đó, hoặc chọn một mô hình khác phù hợp. Không được mặc nhiên xem phép chia cho không là một mệnh đề sai.
+Nếu miền D là tập số nguyên \(\mathbb{Z}\), công thức đúng vì tồn tại số nguyên âm, chẳng hạn -1.
 
-Đây là lý do miền và điều kiện hợp lệ phải được xác định trước khi lập luận bằng đúng/sai.
+Nếu miền D là tập số tự nhiên \(\mathbb{N}=\{0,1,2,\ldots\}\), công thức sai vì không có số tự nhiên nào nhỏ hơn 0.
 
-## 9. Từ vị từ đến phát biểu có lượng từ
+Các ký hiệu trong công thức không thay đổi. Kết quả thay đổi vì miền đối tượng được dùng để đánh giá công thức thay đổi. Do đó, một phát biểu có lượng từ không thể được hiểu đầy đủ nếu chưa biết lượng từ đang chạy trên miền nào.
 
-Sau khi có vị từ, ta có thể nói về cả miền:
+Một ví dụ khác là:
 
 \[
-\forall x\in D,\quad P(x)
+\forall x\;(x^2 \geq 0)
 \]
 
-nghĩa là mọi đối tượng trong `D` đều thỏa `P`.
+Mệnh đề này đúng trên cả số nguyên và số thực. Dù kết quả ở ví dụ này không đổi, miền vẫn là một phần của mô hình và có thể quyết định những phát biểu khác.
+
+### 3.2. Miền hữu hạn và miền vô hạn
+
+Miền hữu hạn có số lượng đối tượng hữu hạn và có thể liệt kê trong ví dụ nhỏ:
 
 \[
-\exists x\in D,\quad P(x)
+D = \{An, Binh, Chi\}
 \]
 
-nghĩa là có ít nhất một đối tượng trong `D` thỏa `P`.
-
-Với mô hình quyền đọc ở trên:
+Miền vô hạn có vô số đối tượng, chẳng hạn:
 
 \[
-\exists u\in U:\quad
-\operatorname{CanRead}(u,\text{Spec})
+D = \mathbb{Z}
 \]
 
-đúng vì An là một người dùng thỏa điều kiện.
+Với miền hữu hạn, ta có thể kiểm tra một vị từ bằng cách xem lần lượt từng đối tượng hoặc từng bộ đối tượng. Với miền vô hạn, không thể luôn liệt kê tất cả trường hợp; ta cần lập luận toán học hoặc sử dụng cấu trúc của miền.
 
-Nhưng:
+Trong hệ thống phần mềm, miền thường là tập các bản ghi hiện có tại một thời điểm. Khi dữ liệu thay đổi, miền có thể thay đổi theo. Ví dụ, miền người dùng có thể là tất cả tài khoản đang được quản lý trong một tổ chức. Nếu câu hỏi chỉ quan tâm người dùng đang hoạt động, có thể định nghĩa miền hẹp hơn hoặc giữ miền chung và dùng vị từ Active(u) để lọc.
+
+### 3.3. Miền chung và miền theo kiểu
+
+Có hai cách phổ biến để mô hình hóa các loại đối tượng.
+
+**Một miền chung:** tất cả đối tượng được đặt trong cùng một miền D. Các vị từ một ngôi xác định loại của từng đối tượng:
 
 \[
-\forall u\in U,\quad
-\operatorname{CanRead}(u,\text{Spec})
+User(u),\quad Document(d),\quad Role(r)
 \]
 
-sai vì Bình không có quyền đọc Spec.
+Các quan hệ kết nối chúng:
 
-Hai công thức dùng cùng vị từ và cùng tài liệu nhưng nói những điều khác nhau do lượng từ. Muốn đọc lượng từ chính xác, trước hết phải biết đối số, miền và ý nghĩa vị từ.
+\[
+HasRole(u,r),\quad Owns(u,d),\quad CanRead(u,d)
+\]
 
-## 10. Quy trình xây dựng một vị từ từ yêu cầu
+Một công thức có thể viết:
 
-### Bước 1 — Xác định câu hỏi đúng/sai
+\[
+\forall u\forall d\;((User(u)\land Document(d)\land Owns(u,d))
+\rightarrow CanRead(u,d))
+\]
 
-Ví dụ: “Người dùng này có được đọc tài liệu này không?”. Nếu đầu ra cần là số tiền, đường đi hoặc một danh sách, có thể cần một hàm hoặc bài toán khác; vị từ có thể dùng để kiểm tra tính hợp lệ của đầu ra đó.
+Ý nghĩa: với mọi đối tượng u và d trong miền chung, nếu u là người dùng, d là tài liệu và u sở hữu d, thì u có thể đọc d.
 
-### Bước 2 — Liệt kê đối số
+**Nhiều miền theo kiểu:** mỗi biến được xác định từ miền phù hợp. Chẳng hạn \(u \in D_{user}\), \(d \in D_{document}\), \(r \in D_{role}\). Khi đó, ta không cần lặp lại các điều kiện User(u), Document(d), Role(r) chỉ để xác định kiểu của biến.
 
-Những yếu tố nào cần thay đổi độc lập? Với quyền đọc, tối thiểu có người dùng và tài liệu. Nếu trạng thái theo thời gian là một phần câu hỏi, có thể cần thêm đối số trạng thái hoặc thời điểm.
+Cả hai cách đều có thể mô hình hóa cùng một tình huống. Cách chọn phụ thuộc vào hệ ký hiệu và mức độ rõ ràng cần thiết. Khi dùng logic vị từ một miền, các vị từ kiểu thường giúp xác định miền con của từng loại đối tượng.
 
-### Bước 3 — Chọn miền cho từng đối số
+## 4. Diễn giải: gán ý nghĩa cho ký hiệu
 
-Không chỉ ghi “một giá trị”. Hãy ghi số nguyên, người dùng hiện có, tài liệu hiện có hay một loại đối tượng cụ thể.
+Một công thức được viết bằng cú pháp hình thức, nhưng cú pháp tự nó chưa cho biết ký hiệu đang nói về đối tượng nào. **Diễn giải** (interpretation) cung cấp ý nghĩa cho các ký hiệu trong một miền.
 
-### Bước 4 — Định nghĩa điều kiện
+Một diễn giải trong logic vị từ thường gồm:
 
-Dùng công thức, tập các bộ đối số hoặc những vị từ đã định nghĩa. Không dừng ở tên gợi ý như `Valid` mà thiếu tiêu chí.
+- Một miền đối tượng D không rỗng.
+- Mỗi hằng được gán một đối tượng thuộc D.
+- Mỗi ký hiệu hàm n ngôi được gán một hàm từ \(D^n\) đến D.
+- Mỗi ký hiệu vị từ n ngôi được gán một quan hệ, tức một tập con của \(D^n\).
 
-### Bước 5 — Kiểm tra các trường hợp
+Ký hiệu diễn giải thường được viết là \(\mathcal{I}\) hoặc I. Ta có thể hiểu I như bộ quy tắc cho biết từng ký hiệu hình thức tương ứng với dữ liệu toán học nào.
 
-Chuẩn bị ít nhất một bộ đối số làm vị từ đúng, một bộ làm nó sai và một trường hợp biên nếu có.
+### 4.1. Diễn giải vị từ một ngôi
 
-### Bước 6 — Phân biệt sai với không thuộc phạm vi
+Giả sử miền:
 
-Đầu vào ngoài miền cần được xử lý theo đặc tả bổ sung, không tự xem là một hàng sai của bảng vị từ.
+\[
+D = \{An, Binh, Chi\}
+\]
 
-### Bước 7 — Kiểm tra sự nhất quán của cách diễn giải
+Và vị từ Student(x) được diễn giải thành tập:
 
-Trong cùng một lập luận, một ký hiệu phải giữ nguyên ý nghĩa trừ khi thông báo rõ việc đổi mô hình.
+\[
+Student^{\mathcal{I}} = \{An, Chi\}
+\]
 
-## 11. Những nhầm lẫn thường gặp
+Ký hiệu \(Student^{\mathcal{I}}\) là phần mở rộng (extension) của vị từ Student trong diễn giải I. Nó gồm các đối tượng làm cho vị từ đúng.
 
-| Nhầm lẫn | Cách hiểu chính xác hơn |
-|---|---|
-| `P(x)` luôn là một mệnh đề đã có chân trị cố định | Thường cần cách gán cho biến tự do hoặc lượng từ |
-| Tên `Valid` đã đủ làm định nghĩa | Cần tiêu chí chính xác và miền áp dụng |
-| Vị từ chỉ có thể nhận một đối số | Có thể có nhiều đối số, với vai trò và miền khác nhau |
-| Đổi thứ tự đối số không ảnh hưởng | Thứ tự là một phần của ý nghĩa vị từ |
-| Hai vị trí cùng dùng `x` thì vị từ còn một ngôi | Số ngôi đếm vị trí đối số của ký hiệu, không đếm tên biến phân biệt |
-| Ngoài miền nghĩa là sai | Có thể là không được định nghĩa trong mô hình |
-| Miền giống nhau thì công thức có cùng giá trị | Còn phụ thuộc cách diễn giải các ký hiệu |
-| Hàm trả về số cũng có thể ghép trực tiếp bằng hội | Cần chuyển thành một điều kiện đúng/sai phù hợp |
-| Bảng quyền hiện tại mô tả mọi thời điểm | Phải thêm thời điểm hoặc trạng thái nếu dữ liệu thay đổi |
-| Một vài ví dụ xác định đầy đủ vị từ trên miền vô hạn | Cần một định nghĩa bao phủ toàn miền |
+Do đó:
 
-## 12. Bài tập tự kiểm tra
+- Student(An) đúng vì An thuộc tập diễn giải của Student.
+- Student(Chi) đúng vì Chi thuộc tập diễn giải của Student.
+- Student(Binh) sai vì Bình không thuộc tập đó.
 
-### Bài 1 — Đánh giá vị từ
+Vị từ Student không tự chứa danh sách sinh viên. Diễn giải mới xác định danh sách đối tượng nào thỏa thuộc tính Student trong mô hình đang xét.
 
-Cho `P(n): n²<10` trên số nguyên. Tính giá trị của `P(3)`, `P(4)`, `P(−3)`.
+### 4.2. Diễn giải vị từ hai ngôi
 
-**Gợi ý trả lời:** lần lượt đúng, sai, đúng.
+Vẫn dùng miền \(D=\{An,Binh,Chi\}\). Giả sử Follows(x,y) được diễn giải thành quan hệ:
 
-### Bài 2 — Miền làm thay đổi câu hỏi
+\[
+Follows^{\mathcal{I}} =
+\{(An,Binh),(An,Chi),(Chi,Binh)\}
+\]
 
-Với `P(x): x²=2`, có đối tượng thỏa `P` trên số nguyên không? Trên số thực thì sao?
+Khi đó:
 
-**Gợi ý trả lời:** không có trên số nguyên; có trên số thực, chẳng hạn `√2`.
+- Follows(An,Binh) đúng.
+- Follows(Chi,Binh) đúng.
+- Follows(Binh,An) sai.
 
-### Bài 3 — Thứ tự đối số
+Quan hệ được biểu diễn bằng tập các cặp có thứ tự. Một cặp xuất hiện trong tập thì công thức nguyên tử tương ứng đúng; cặp không xuất hiện thì công thức sai. Nếu mô hình ứng dụng cho phép nhiều loại quan hệ, mỗi ký hiệu vị từ có một tập cặp riêng.
 
-Cho `R(x,y): x<y` trên số nguyên. `R(2,5)` và `R(5,2)` có giống giá trị không?
+### 4.3. Diễn giải hằng và hàm
 
-**Gợi ý trả lời:** không. Biểu thức thứ nhất đúng, biểu thức thứ hai sai.
+Giả sử miền D là tập nhân viên của một tổ chức:
 
-### Bài 4 — Số ngôi
+- Hằng manager được diễn giải thành đối tượng là người quản lý cụ thể.
+- Hàm ManagerOf(x) được diễn giải thành một quy tắc trả về người quản lý trực tiếp của nhân viên x.
+- Vị từ Manages(x,y) được diễn giải thành tập các cặp mà x quản lý y.
 
-Nếu `R` là vị từ hai ngôi, `R(x,x)` có làm `R` trở thành vị từ một ngôi không?
+Nếu ManagerOf(An) trả về Bình, thì công thức Manages(Binh,An) có thể đúng theo quan hệ được diễn giải. Hàm trả về một đối tượng; vị từ xác nhận một quan hệ giữa các đối tượng.
 
-**Gợi ý trả lời:** không. `R` vẫn có hai vị trí đối số. Công thức `R(x,x)` chỉ dùng một biến tự do cho cả hai vị trí.
+Với một hàm n ngôi, mọi bộ n đối số hợp lệ trong miền phải được ánh xạ đến một giá trị trong miền theo định nghĩa hàm của logic vị từ cổ điển. Nếu bài toán có trường hợp “không xác định” hoặc “không có giá trị”, cần mô hình hóa riêng, ví dụ thêm một đối tượng đặc biệt hoặc dùng một hệ logic cho phép hàm từng phần.
 
-### Bài 5 — Sai hay ngoài miền?
+### 4.4. Phần mở rộng và nội hàm
 
-Vị từ `Even` chỉ định nghĩa trên số nguyên. `Even(3)` và lời gọi với đối số là một tài liệu khác nhau thế nào?
+Hai cách nhìn hữu ích về một vị từ:
 
-**Gợi ý trả lời:** `Even(3)` là một trường hợp sai trong miền. Tài liệu không thuộc miền số nguyên nên cần được xem là đầu vào ngoài phạm vi, trừ khi mô hình được mở rộng rõ ràng.
+- **Nội hàm:** ý nghĩa hoặc điều kiện được dùng để giải thích thuộc tính, chẳng hạn “là sinh viên đang theo học”.
+- **Phần mở rộng:** tập các đối tượng hoặc bộ đối tượng làm cho vị từ đúng trong một diễn giải cụ thể.
 
-### Bài 6 — Quan hệ và vị từ
+Trong mô hình toán học, phần mở rộng là đối tượng được dùng trực tiếp để xác định giá trị chân lý. Nội hàm giúp con người hiểu vì sao các phần tử thuộc tập đó. Hai diễn giải có thể dùng cùng tên vị từ nhưng có phần mở rộng khác nhau nếu dữ liệu hoặc quy tắc của mô hình khác nhau.
 
-Cho miền `D={a,b}` và quan hệ `R={(a,b)}`. Những biểu thức nào đúng trong `R(a,a)`, `R(a,b)`, `R(b,a)`?
+Ví dụ, Student(x) trong hệ thống A có thể bao gồm những người đã đăng ký học kỳ hiện tại; trong hệ thống B, nó có thể bao gồm tất cả người đang có hồ sơ sinh viên, kể cả người bảo lưu. Nếu không mô tả quy tắc, hai bên có thể dùng cùng ký hiệu nhưng hiểu khác nhau.
 
-**Gợi ý trả lời:** chỉ `R(a,b)` đúng.
+## 5. Đánh giá công thức nguyên tử
 
-### Bài 7 — Cố định đối số
+Một công thức nguyên tử có dạng:
 
-Với `CanRead(u,d)`, biểu thức `Q(u):=CanRead(u,Spec)` là điều kiện trên loại đối tượng nào?
+\[
+P(t_1,t_2,\ldots,t_n)
+\]
 
-**Gợi ý trả lời:** người dùng. Tài liệu Spec đã được cố định.
+Trong đó P là ký hiệu vị từ n ngôi, còn \(t_1,\ldots,t_n\) là các hạng thức (terms). Hạng thức có thể là biến, hằng hoặc biểu thức hàm được xây dựng từ các hạng thức khác.
 
-### Bài 8 — Hàm và vị từ
+Để đánh giá công thức, cần:
 
-Cho `f(n)=n+2` và `P(x): x>5`. `P(f(4))` có nghĩa gì và có giá trị nào?
+1. Xác định miền D.
+2. Xác định diễn giải của ký hiệu P, các hằng và hàm xuất hiện trong công thức.
+3. Xác định giá trị của các biến nếu công thức có biến tự do.
+4. Tính giá trị của từng hạng thức để biết đối tượng ở mỗi vị trí đối số.
+5. Kiểm tra bộ đối tượng thu được có thuộc quan hệ được diễn giải cho P hay không.
 
-**Gợi ý trả lời:** kiểm tra `4+2>5`, nên đúng.
+Ví dụ, với:
 
-### Bài 9 — Diễn giải còn thiếu
+\[
+D=\{1,2,3,4\}
+\]
 
-Chỉ có công thức `Connected(a,b)`, chưa có định nghĩa “kết nối”. Vì sao chưa thể kết luận đúng sai chỉ từ tên?
+và diễn giải:
 
-**Gợi ý trả lời:** cần biết miền, các đối tượng được gọi là `a,b` và quan hệ “kết nối” là có cạnh trực tiếp, có đường đi hay một tiêu chí khác.
+\[
+LessThan^{\mathcal{I}}=\{(1,2),(1,3),(1,4),(2,3),(2,4),(3,4)\}
+\]
 
-## 13. Nền tảng cho những phát biểu tổng quát
+Ta có:
 
-Vị từ đặt điều kiện lên những đối tượng. Đối số xác định đối tượng nào được đưa vào từng vị trí. Miền giới hạn các đối tượng hợp lệ, còn cách diễn giải cho biết những ký hiệu thực sự có nghĩa gì.
+- LessThan(1,3) đúng vì (1,3) thuộc quan hệ.
+- LessThan(3,1) sai vì (3,1) không thuộc quan hệ.
+- LessThan(2,4) đúng vì (2,4) thuộc quan hệ.
 
-Khi các thành phần đó đã rõ, lượng từ có thể mở rộng từ “đối tượng này thỏa điều kiện” sang “mọi đối tượng” hoặc “có ít nhất một đối tượng”. Cùng nền tảng này cũng giúp định nghĩa quan hệ, đọc hàm, viết đặc tả và bắt đầu chứng minh những tính chất của thuật toán.
+Ví dụ cho thấy đánh giá vị từ hai ngôi là kiểm tra một bộ có thứ tự trong quan hệ, không phải chỉ kiểm tra hai giá trị có cùng xuất hiện ở đâu đó.
+
+## 6. Biến tự do, biến bị ràng buộc và câu đóng
+
+Vị từ thường được dùng với biến. Khi một công thức chứa biến chưa được lượng từ ràng buộc, giá trị chân lý của nó còn phụ thuộc vào cách gán giá trị cho biến.
+
+Ví dụ:
+
+\[
+Prime(x)
+\]
+
+Biểu thức này có biến tự do x. Nếu x được gán 7 thì công thức đúng; nếu x được gán 8 thì công thức sai.
+
+Khi thêm lượng từ:
+
+\[
+\forall x\in\mathbb{N},\; Prime(x)\rightarrow x\geq 2
+\]
+
+biến x được ràng buộc bởi lượng từ phổ quát. Công thức không còn phụ thuộc vào một giá trị x tùy ý bên ngoài; nó khẳng định mệnh đề cho mọi phần tử trong miền được chỉ định.
+
+Một công thức không có biến tự do được gọi là **câu đóng** (closed formula hoặc sentence). Trong một diễn giải đã cho, câu đóng có giá trị chân lý xác định. Công thức có biến tự do thường được đánh giá tương đối với một phép gán biến.
+
+Ví dụ:
+
+| Công thức | Biến tự do | Trạng thái |
+|---|---|---|
+| \(Even(x)\) | x | Công thức mở |
+| \(\forall x\;Even(x)\) | Không có | Câu đóng |
+| \(\exists y\;Owns(x,y)\) | x | Công thức mở |
+| \(\forall x\exists y\;Owns(x,y)\) | Không có | Câu đóng |
+
+Chú ý rằng lượng từ chỉ ràng buộc biến nằm trong phạm vi của nó. Trong \(\exists y\;Owns(x,y)\), y bị ràng buộc còn x vẫn tự do. Phân biệt này giúp tránh hiểu nhầm một công thức chỉ nói về một đối tượng cụ thể với một công thức khẳng định điều gì đó cho toàn bộ miền.
+
+## 7. Vị từ trong mô hình khoa học máy tính
+
+Logic vị từ là một công cụ để mô tả dữ liệu và quan hệ ở mức trừu tượng. Nó không phụ thuộc vào một ngôn ngữ lập trình hay hệ quản trị cơ sở dữ liệu cụ thể.
+
+### 7.1. Mô hình người dùng và quyền truy cập
+
+Giả sử hệ thống có các loại đối tượng User, Document và Role. Ta có thể sử dụng các vị từ:
+
+| Vị từ | Số ngôi | Ý nghĩa |
+|---|---:|---|
+| \(User(u)\) | 1 | u là người dùng |
+| \(Document(d)\) | 1 | d là tài liệu |
+| \(Role(r)\) | 1 | r là vai trò |
+| \(HasRole(u,r)\) | 2 | u được gán vai trò r |
+| \(Owns(u,d)\) | 2 | u sở hữu tài liệu d |
+| \(CanRead(u,d)\) | 2 | u có quyền đọc tài liệu d |
+
+Một quy tắc đơn giản có thể được viết:
+
+\[
+\forall u\forall d\;((User(u)\land Document(d)\land Owns(u,d))
+\rightarrow CanRead(u,d))
+\]
+
+Quy tắc này diễn đạt rằng mọi người dùng sở hữu một tài liệu đều có quyền đọc tài liệu đó. Nếu hệ thống có thêm quy tắc như tài liệu công khai hoặc quyền được cấp theo vai trò, ta có thể bổ sung các điều kiện tương ứng.
+
+Trong mô hình này, User và Document là vị từ kiểu một ngôi; Owns và CanRead là quan hệ hai ngôi. Các đối số được đặt theo thứ tự đã thống nhất, giúp người đọc hiểu rõ ai sở hữu hoặc có quyền trên tài liệu nào.
+
+### 7.2. Mô hình đồ thị
+
+Một đồ thị có thể được mô tả bằng miền các đỉnh và vị từ hai ngôi Edge(x,y):
+
+\[
+Vertex(v),\qquad Edge(u,v)
+\]
+
+Vertex(v) nói rằng v là một đỉnh. Edge(u,v) nói rằng có cạnh từ u đến v. Với đồ thị có hướng, thứ tự u, v thể hiện hướng cạnh. Với đồ thị vô hướng, quan hệ có thể được mô hình hóa đối xứng:
+
+\[
+\forall u\forall v\;(Edge(u,v)\leftrightarrow Edge(v,u))
+\]
+
+Nếu muốn biểu diễn đồ thị vô hướng bằng tập cạnh không có thứ tự, ta cũng có thể định nghĩa cạnh là cặp không thứ tự. Khi dùng công thức vị từ hai ngôi, cách diễn giải đối xứng thường thuận tiện hơn.
+
+Quan hệ có đường đi giữa hai đỉnh có thể được đặt tên Reachable(u,v). Nó là một quan hệ khác với Edge(u,v): hai đỉnh có thể reachable qua nhiều cạnh trung gian dù không có cạnh trực tiếp nối chúng. Sự phân biệt này rất hữu ích khi mô tả thuật toán tìm kiếm.
+
+### 7.3. Mô hình phụ thuộc tác vụ
+
+Trong pipeline xây dựng phần mềm, ta có thể định nghĩa:
+
+- Task(t): t là một tác vụ.
+- DependsOn(t1,t2): t1 phụ thuộc vào t2.
+- Completed(t): t đã hoàn thành.
+
+Điều kiện để một tác vụ được phép bắt đầu có thể diễn đạt:
+
+\[
+\forall t\;(Task(t)\rightarrow
+(\,Ready(t)\leftrightarrow
+\forall p(DependsOn(t,p)\rightarrow Completed(p))\,))
+\]
+
+Biểu thức này mô tả Ready(t) đúng khi mọi tác vụ mà t phụ thuộc đều đã hoàn thành. Nếu một tác vụ không có phụ thuộc, mệnh đề phổ quát bên trong đúng theo quy ước logic cổ điển, vì không có phần tử nào vi phạm điều kiện. Do đó, tác vụ không phụ thuộc có thể sẵn sàng ngay khi các điều kiện khác của hệ thống cho phép.
+
+Mô hình này cho thấy vị từ giúp diễn đạt quy tắc tổng quát trên nhiều đối tượng. Khi triển khai, hệ thống có thể dùng bảng dữ liệu, danh sách kề hoặc trạng thái tác vụ để kiểm tra quy tắc đó.
+
+### 7.4. Liên hệ với cơ sở dữ liệu
+
+Một quan hệ trong mô hình dữ liệu có thể xem như một tập các bộ (tuples). Ví dụ, bảng ENROLLMENT với các cột student_id, course_id và semester có thể được mô hình hóa bằng vị từ ba ngôi:
+
+\[
+Enrolled(student, course, semester)
+\]
+
+Mỗi dòng hợp lệ trong bảng tương ứng với một bộ thuộc quan hệ được diễn giải cho Enrolled. Một truy vấn lọc dữ liệu có thể tương ứng với việc chọn những bộ thỏa một vị từ; phép nối bảng thường tương ứng với việc kết hợp các quan hệ qua những thuộc tính chung.
+
+Đây là kết nối ở mức mô hình. SQL có quy tắc riêng về giá trị NULL, logic ba giá trị trong một số biểu thức và cách xử lý tập kết quả; vì vậy không nên giả định mọi chi tiết vận hành SQL trùng hoàn toàn với logic vị từ cổ điển hai giá trị.
+
+## 8. Quy trình xây dựng một vị từ rõ nghĩa
+
+Khi chuyển một yêu cầu tự nhiên thành công thức vị từ, hãy làm rõ các bước sau:
+
+1. **Xác định đối tượng được nói đến.** Liệt kê các loại đối tượng như người dùng, tài liệu, vai trò, tác vụ hoặc đỉnh.
+2. **Chọn miền diễn giải.** Xác định biến lấy giá trị từ miền nào và miền có bao gồm mọi trạng thái hay chỉ một nhóm con.
+3. **Xác định thuộc tính và quan hệ.** Nếu phát biểu nói về một đối tượng, cân nhắc vị từ một ngôi; nếu nói về quan hệ giữa nhiều đối tượng, chọn số ngôi phù hợp.
+4. **Đặt tên và ghi ý nghĩa.** Tên vị từ nên phản ánh thuộc tính hoặc quan hệ; mô tả rõ ý nghĩa của từng vị trí đối số.
+5. **Kiểm tra số ngôi và kiểu.** Mỗi lần dùng vị từ phải có đủ đối số và mỗi đối số phải thuộc đúng loại.
+6. **Xác định cách diễn giải.** Ghi rõ các đối tượng hoặc bộ đối tượng nào làm cho vị từ đúng.
+7. **Kiểm tra công thức bằng ví dụ.** Thử một trường hợp đúng, một trường hợp sai và trường hợp biên để phát hiện cách hiểu mơ hồ.
+
+Ví dụ, yêu cầu “nhân viên A quản lý nhân viên B” không nên chỉ được ghi thành một tên chung chung như Relation(A,B). Một biểu thức rõ hơn là Manages(A,B), kèm theo định nghĩa A và B đều thuộc miền nhân viên, đối số thứ nhất là người quản lý và đối số thứ hai là người được quản lý.
+
+Nếu yêu cầu đổi thành “A quản lý B trong dự án P”, cần quyết định liệu dự án có phải là một phần của quan hệ. Nếu có, dùng vị từ ba ngôi Manages(A,B,P). Cách biểu diễn phải giữ lại các thành phần làm thay đổi ý nghĩa của sự kiện.
+
+## 9. Những nhầm lẫn thường gặp
+
+**Xem vị từ như một mệnh đề đã có giá trị chân lý.** \(Even(x)\) chưa có giá trị chân lý cố định nếu x chưa được gán hoặc chưa bị lượng từ ràng buộc. Khi thay x bằng một giá trị trong miền, ta mới đánh giá được công thức.
+
+**Bỏ qua miền diễn giải.** Phát biểu có lượng từ phụ thuộc vào miền. Công thức \(\exists x(x<0)\) đúng trên số nguyên nhưng sai trên số tự nhiên không âm.
+
+**Nhầm vị từ với hàm.** \(Parent(x,y)\) kiểm tra một quan hệ và tạo ra giá trị đúng sai. \(ParentOf(x)\), nếu được định nghĩa là hàm, trả về một đối tượng. Không nên dùng lẫn hai vai trò này.
+
+**Đổi thứ tự đối số.** Owns(user, document) và Owns(document, user) không có cùng ý nghĩa. Định nghĩa thứ tự đối số ngay khi giới thiệu vị từ.
+
+**Không ghi số ngôi.** Một tên vị từ được dùng lúc một đối số, lúc hai đối số sẽ làm mô hình khó hiểu. Hãy xác định số ngôi nhất quán.
+
+**Dùng một miền nhưng quên kiểu đối tượng.** Nếu miền gồm người dùng và tài liệu, công thức cần xác định rõ biến nào là người dùng và biến nào là tài liệu, bằng vị từ kiểu hoặc hệ nhiều miền.
+
+**Nhầm ký hiệu với phần mở rộng của nó.** Student là tên vị từ; \(Student^{\mathcal{I}}\) là tập đối tượng làm cho vị từ đúng trong diễn giải I. Hai mô hình có thể diễn giải cùng một ký hiệu bằng những tập khác nhau.
+
+**Cho rằng mọi quan hệ đều đối xứng.** Kết nối vô hướng có thể đối xứng, nhưng quan hệ theo dõi, sở hữu, quản lý hoặc phụ thuộc thường có hướng. Tính đối xứng phải được xác định từ ý nghĩa của mô hình.
+
+## 10. Bài tập tự kiểm tra
+
+### Bài 1: Nhận diện vai trò
+
+Cho biểu thức:
+
+\[
+GreaterThan(score, threshold)
+\]
+
+Hãy xác định vị từ, số ngôi và các đối số.
+
+**Đáp án:** GreaterThan là vị từ hai ngôi; score và threshold là hai đối số. Nếu score và threshold là biến thì giá trị chân lý phụ thuộc vào giá trị được gán cho chúng và diễn giải của GreaterThan.
+
+### Bài 2: Xác định miền
+
+Xét công thức \(\exists x(x<0)\). Công thức đúng hay sai nếu miền là:
+
+- Các số nguyên.
+- Các số tự nhiên không âm.
+
+**Đáp án:** Đúng trên các số nguyên vì có số nguyên âm; sai trên các số tự nhiên không âm vì miền không có phần tử nhỏ hơn 0.
+
+### Bài 3: Thứ tự đối số
+
+Định nghĩa Follows(a,b) là “a theo dõi b”. Nếu tài khoản Mai theo dõi tài khoản Nam nhưng Nam không theo dõi Mai, hãy cho biết công thức nào đúng.
+
+**Đáp án:** Follows(Mai,Nam) đúng; Follows(Nam,Mai) sai. Quan hệ theo dõi không mặc nhiên đối xứng.
+
+### Bài 4: Chọn số ngôi
+
+Một bản ghi cho biết nhân viên nào được phân công vào dự án nào và giữ vai trò gì. Nên dùng vị từ bao nhiêu ngôi?
+
+**Đáp án:** Vị từ ba ngôi như Assigned(employee, project, role), vì sự kiện cần ba thành phần để xác định đầy đủ.
+
+### Bài 5: Diễn giải vị từ
+
+Cho miền \(D=\{A,B,C\}\) và:
+
+\[
+Connected^{\mathcal{I}}=\{(A,B),(B,C)\}
+\]
+
+Đánh giá Connected(A,B), Connected(B,A) và Connected(B,C).
+
+**Đáp án:** Connected(A,B) đúng; Connected(B,A) sai; Connected(B,C) đúng. Quan hệ đã cho là tập các cặp có thứ tự.
+
+### Bài 6: Phân biệt vị từ và hàm
+
+Giải thích sự khác nhau giữa ReportsTo(employee, manager) và ManagerOf(employee).
+
+**Đáp án:** ReportsTo là vị từ hai ngôi, kiểm tra quan hệ giữa nhân viên và người quản lý. ManagerOf là hàm một ngôi nếu nó trả về đối tượng là người quản lý của nhân viên.
+
+## Kết luận
+
+Vị từ cung cấp cách biểu diễn thuộc tính và quan hệ; đối số xác định những đối tượng tham gia vào phát biểu; miền diễn giải xác định phạm vi các đối tượng được xét. Diễn giải gán ý nghĩa cụ thể cho các ký hiệu, nhờ đó công thức nguyên tử có thể được đánh giá đúng hoặc sai. Khi xác định rõ số ngôi, thứ tự và kiểu đối số cùng miền diễn giải, người học có thể mô tả dữ liệu, quyền truy cập, đồ thị và phụ thuộc tác vụ bằng một ngôn ngữ toán học nhất quán. Đây là nền tảng để tiếp tục học lượng từ, quan hệ, chứng minh và đặc tả tính đúng đắn trong khoa học máy tính.

@@ -1,362 +1,473 @@
-# Kiểm tra và chuyển kiểu bằng Class.cast, Class.asSubclass
+# Kiểm tra và chuyển kiểu bằng `Class.cast` và `Class.asSubclass` trong Java
 
-## Khái niệm: kiểm tra đối tượng khác với kiểm tra một kiểu
+Trong Java, nhiều API biết trước **kiểu dữ liệu qua tham số generic**, chẳng hạn `List<String>` hoặc `Optional<Integer>`. Nhưng ở ranh giới với reflection, cấu hình động, registry hay cơ chế tìm kiếm dịch vụ, chương trình có thể chỉ nhận một `Object` hoặc `Class<?>`. Khi đó, cần kiểm tra kiểu tại thời điểm chạy và trả về kết quả có kiểu phù hợp cho phía gọi.
 
-Khi viết reflection, thông tin kiểu thường chỉ xuất hiện khi chương trình chạy:
+Hai phương thức có từ Java 5 và **vẫn được sử dụng trong Java hiện đại** là:
 
-- Một giá trị được nhận dưới dạng `Object`.
-- Một kiểu được phát hiện dưới dạng `Class<?>`, chẳng hạn từ một tên lớp trong cấu hình.
+- `Class<T>.cast(Object)`: kiểm tra rồi chuyển **một giá trị đối tượng** thành kiểu đại diện bởi `Class<T>`.
+- `Class<T>.asSubclass(Class<U>)`: kiểm tra rồi chuyển **một đối tượng mô tả kiểu (`Class`)** thành kiểu `Class<? extends U>`, khi lớp/interface được mô tả thực sự là kiểu con của `U`.
 
-Nếu cần đưa chúng về hợp đồng kiểu mà phần mã còn lại hiểu được, Java cung cấp hai API khác mục tiêu:
+Bài thuộc chương **Reflection generic** của module `JAVA_VERSION_JAVA5`. Trọng tâm là áp dụng hai API này một cách chính xác với generics, reflection và registry mà không giả định chúng có thể khắc phục mọi giới hạn của *type erasure*.
 
-| API | Đầu vào được kiểm tra | Kết quả |
-| --- | --- | --- |
-| `expected.cast(value)` | Một đối tượng có dùng được như kiểu `expected` không? | Cùng tham chiếu đối tượng, được trả về với kiểu tĩnh tương ứng |
-| `candidate.asSubclass(base)` | Kiểu `candidate` có gán được cho kiểu `base` không? | Cùng đối tượng `Class`, với thông tin generic được thu hẹp |
+## 1. Hiểu `Class<T>` như một type token
 
-Ví dụ:
-
-- `String.class.cast(value)`: hỏi về **giá trị** `value`.
-- `candidate.asSubclass(Handler.class)`: hỏi về **kiểu mà candidate đại diện**.
-
-Hai API này vẫn được dùng trong Java hiện đại. Bài dùng ví dụ chạy được trên JDK 17 trở lên.
-
-## Vì sao chúng hữu ích trong mã generic và reflection?
-
-Với kiểu biết sẵn khi viết mã, có thể dùng một phép ép kiểu thông thường như `(String) value`. Nhưng một hàm dùng chung có thể nhận kiểu mong đợi qua tham số `Class<T>`, thay vì viết cố định `String`.
-
-`Class<T>` đóng vai trò một giá trị mang thông tin kiểu tại lúc chạy, thường gọi là **type token**. Hàm có thể dùng token để thực hiện phép kiểm tra thực sự:
+`Class<T>` là đối tượng đại diện cho một kiểu Java tại runtime; `T` cho phép trình biên dịch liên hệ đối tượng `Class` với kiểu kết quả mong đợi.
 
 ```java
-static <T> T checkedValue(Class<T> expected, Object value) {
-    return expected.cast(value);
-}
+Class<String> stringType = String.class;
+Class<Integer> integerType = Integer.class;
+Class<?> unknownType = String.class;
 ```
 
-Đây là phương thức minh họa, được đặt trong chương trình hoàn chỉnh phía dưới.
+`String.class` có kiểu `Class<String>`. Trong khi đó `Class<?>` diễn đạt rằng chương trình đang giữ một kiểu nhưng **chưa biết** nó là kiểu cụ thể nào. Đây là tình huống thường gặp khi nhận kiểu từ `Class.forName(...)` hoặc từ một bộ đăng ký động.
 
-Hàm không tự suy ra `T` từ một phép ép kiểu không được kiểm tra. Nó sử dụng đối tượng `Class<T>` mà phía gọi cung cấp. Chẳng hạn, truyền `String.class` cho phép kết quả có kiểu tĩnh `String` và đồng thời kiểm tra đối tượng bằng kiểu thực tế khi chạy.
+| Biểu thức | Kiểu tại thời điểm biên dịch | Ý nghĩa |
+| --- | --- | --- |
+| `String.class` | `Class<String>` | Type token của `String` |
+| `Number.class` | `Class<Number>` | Type token của `Number` |
+| `someObject.getClass()` | `Class<? extends ...>` tùy ngữ cảnh | Lớp runtime của đối tượng |
+| `Class.forName("java.lang.String")` | `Class<?>` | Tìm lớp theo tên, chưa có ràng buộc generic cụ thể |
 
-Với `Class<?>`, `asSubclass` giải quyết vấn đề tương tự ở cấp kiểu: xác nhận kiểu vừa được phát hiện đáp ứng hợp đồng `Handler`, rồi biểu diễn kết quả bằng `Class<? extends Handler>`.
+Generic ở đây giúp bảo toàn thông tin kiểu trong **mã nguồn**. Nó không biến mọi kiểu tham số hóa thành đối tượng `Class` riêng tại runtime: không có `List<String>.class` và `List<Integer>.class`. Với hai danh sách đó, token thông thường chỉ là `List.class`.
 
-## Class.cast: kiểm tra rồi trả chính đối tượng
+## 2. `Class.cast(Object)`: kiểm tra một giá trị tại runtime
 
-Chữ ký quan trọng trên `Class<T>` là:
+Chữ ký khái niệm:
 
 ```java
 public T cast(Object obj)
 ```
 
-Hành vi cần nhớ:
+Khi gọi `type.cast(value)`, JVM kiểm tra xem `value` có phải thực thể của kiểu do `type` đại diện hay không. Nếu đúng, phương thức trả về chính tham chiếu đó với kiểu trả về là `T`; nếu sai, nó ném `ClassCastException`.
 
-1. Nếu đối tượng khác `null` và phù hợp với kiểu mà `Class` đại diện, trả về cùng tham chiếu đó.
-2. Nếu đối tượng không phù hợp, ném `ClassCastException`.
-3. Nếu đối số là `null`, trả về `null`.
-
-Ví dụ minh họa bên trong một phương thức:
+**Ví dụ chạy độc lập:**
 
 ```java
-Object raw = "java";
-String text = String.class.cast(raw);
-Number number = Number.class.cast(Integer.valueOf(7));
+public class ClassCastDemo {
+    public static void main(String[] args) {
+        Object input = Integer.valueOf(42);
+
+        Number number = Number.class.cast(input);
+        Integer integer = Integer.class.cast(input);
+
+        System.out.println(number);   // 42
+        System.out.println(integer);  // 42
+        System.out.println(number == integer); // true
+
+        try {
+            String invalid = String.class.cast(input);
+            System.out.println(invalid);
+        } catch (ClassCastException e) {
+            System.out.println("Không thể chuyển Integer thành String");
+        }
+    }
+}
 ```
 
-Trường hợp thứ hai không yêu cầu kiểu của đối tượng phải đúng bằng `Number`. Một `Integer` dùng được như `Number`, nên phép kiểm tra thành công.
+Lời gọi `Number.class.cast(input)` thành công vì đối tượng `Integer` là một `Number`; lời gọi `String.class.cast(input)` thất bại vì đối tượng đó không phải `String`.
 
-`cast` không tạo bản sao, không biến đổi nội dung đối tượng và không chạy bộ chuyển đổi dữ liệu. `Integer.class.cast("7")` không phân tích chuỗi thành số. Nếu cần đọc số từ văn bản, phải dùng một thao tác như `Integer.parseInt` theo hợp đồng dữ liệu thích hợp.
+`cast` **không chuyển đổi giá trị** như `Integer.parseInt("42")` hay `String.valueOf(42)`. Nó chỉ kiểm tra quan hệ kiểu của **đối tượng hiện có** và trả lại cùng đối tượng nếu hợp lệ.
 
-API chính thức: [Class.cast](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html#cast(java.lang.Object)).
+### Một số tình huống biên
 
-### Giá trị null cần được xử lý theo yêu cầu của ứng dụng
+| Lời gọi | Kết quả |
+| --- | --- |
+| `Number.class.cast(Integer.valueOf(5))` | Thành công, kiểu trả về `Number` |
+| `Integer.class.cast(Integer.valueOf(5))` | Thành công, kiểu trả về `Integer` |
+| `String.class.cast(Integer.valueOf(5))` | Ném `ClassCastException` |
+| `String.class.cast(null)` | Trả về `null` |
+| `Object.class.cast("abc")` | Thành công, kiểu trả về `Object` |
+| `int.class.cast(Integer.valueOf(5))` | Ném `ClassCastException` |
 
-`String.class.cast(null)` hợp lệ và trả `null`. Vì vậy, phép cast thành công không chứng minh giá trị bắt buộc đã có.
+Điểm cuối dễ gây bất ngờ: `Class.cast` là phép kiểm tra **tham chiếu tại runtime**, không tự động boxing/unboxing để đổi giữa `int` và `Integer` như một số ngữ cảnh ngôn ngữ khác. Hãy dùng các type token tham chiếu như `Integer.class` khi xử lý giá trị đối tượng.
 
-Nếu hàm yêu cầu khác `null`, cần quy định và kiểm tra điều đó riêng, chẳng hạn bằng `Objects.requireNonNull`. Kiểm tra “đúng kiểu” và kiểm tra “không thiếu giá trị” là hai điều kiện khác nhau.
+## 3. `isInstance` và `cast` bổ trợ nhau như thế nào?
 
-Cũng phân biệt `value == null` với `expected == null`: gọi `expected.cast(value)` khi chính biến `expected` là `null` sẽ gây `NullPointerException`, không phải một phép kiểm tra kiểu thất bại có chủ ý.
+`Class.isInstance(Object)` trả về `boolean`, tương tự ý nghĩa của `instanceof` nhưng kiểu kiểm tra được quyết định bởi một đối tượng `Class<?>` tại runtime.
 
-## Class.asSubclass: thu hẹp thông tin kiểu của Class
+```java
+Object value = Integer.valueOf(12);
 
-Chữ ký:
+System.out.println(Number.class.isInstance(value)); // true
+System.out.println(String.class.isInstance(value)); // false
+System.out.println(Number.class.isInstance(null));  // false
+```
+
+Trong khi đó `Class.cast` trực tiếp trả về giá trị đã được kiểm tra hoặc ném lỗi. Nên dùng:
+
+- `isInstance` khi cần **lọc hoặc rẽ nhánh** theo một kiểu động mà không muốn phát sinh ngoại lệ cho trường hợp không khớp.
+- `cast` khi **đã chọn kiểu đích** và muốn nhận kết quả `T`, đồng thời xem việc không khớp kiểu là lỗi.
+- `instanceof` khi kiểu kiểm tra được viết cố định trong mã và không cần một type token động. Trong Java hiện đại, pattern matching for `instanceof` còn có thể giúp mã ngắn và rõ.
+
+**Ví dụ generic: tìm giá trị đầu tiên thuộc kiểu cần tìm**
+
+```java
+import java.util.List;
+import java.util.Optional;
+
+public final class ValueFinder {
+    private ValueFinder() {
+    }
+
+    public static <T> Optional<T> firstOfType(
+            List<?> values, Class<T> type) {
+        return values.stream()
+            .filter(type::isInstance)
+            .map(type::cast)
+            .findFirst();
+    }
+
+    public static void main(String[] args) {
+        List<Object> values = List.of("start", 17, 2.5, "end");
+
+        Optional<Integer> number =
+            firstOfType(values, Integer.class);
+        Optional<String> word =
+            firstOfType(values, String.class);
+
+        System.out.println(number.orElse(-1)); // 17
+        System.out.println(word.orElse(""));    // start
+    }
+}
+```
+
+`<T>` được suy ra từ tham số `Class<T>`. Do đó, phương thức trả về `Optional<Integer>` hoặc `Optional<String>` phù hợp với type token truyền vào mà không cần ép kiểu thủ công ở phía gọi. `isInstance(null)` trả về `false`; trong ví dụ `List.of(...)` cũng không chứa phần tử null.
+
+**Không cần kiểm tra hai lần nếu không cần rẽ nhánh:** nếu đầu vào được cam kết phải đúng kiểu, gọi trực tiếp `type.cast(input)` là đủ; đừng thêm `isInstance` rồi `cast` chỉ vì thói quen.
+
+## 4. `Class.asSubclass`: kiểm tra chính kiểu lớp tại runtime
+
+`cast` nhận một **đối tượng cần chuyển kiểu**. `asSubclass` nhận một `Class<U>` làm giới hạn, và kiểm tra xem **kiểu do đối tượng `Class` hiện tại mô tả** có phải `U` hoặc kiểu con của `U` hay không.
+
+Chữ ký khái niệm:
 
 ```java
 public <U> Class<? extends U> asSubclass(Class<U> clazz)
 ```
 
-Cách đọc:
-
-- Đối tượng nhận lời gọi là `candidate`: kiểu cần được xác nhận.
-- Đối số `clazz` là kiểu cơ sở hoặc interface mong đợi.
-- Kết quả là một `Class` đại diện cho kiểu có thể dùng như một kiểu con của `U`.
-
-Ví dụ minh họa:
+Ví dụ:
 
 ```java
-Class<?> candidate = GreetingHandler.class;
-Class<? extends Handler> handlerType =
-        candidate.asSubclass(Handler.class);
+Class<?> unknown = Integer.class;
+
+Class<? extends Number> numericType =
+    unknown.asSubclass(Number.class);
+
+System.out.println(numericType == Integer.class); // true
+
+try {
+    Class<? extends CharSequence> textType =
+        unknown.asSubclass(CharSequence.class);
+    System.out.println(textType);
+} catch (ClassCastException e) {
+    System.out.println("Integer không phải CharSequence");
+}
 ```
 
-Nếu `GreetingHandler` triển khai `Handler`, phép kiểm tra thành công. Dù tên API chứa “Subclass”, nó cũng dùng được với quan hệ triển khai interface.
+Trong ví dụ, đối tượng `Class` vẫn đại diện cho `Integer`, nhưng **kiểu generic nhìn từ phía Java** được thu hẹp từ `Class<?>` thành `Class<? extends Number>` sau khi kiểm tra. `asSubclass` **không tạo một lớp con mới**, không ép kiểu một instance, không thay đổi class đang được mô tả.
 
-Nếu quan hệ không phù hợp, ném `ClassCastException`. Kết quả thành công vẫn là chính đối tượng `Class` ban đầu; API không tạo một lớp mới và cũng không tạo đối tượng nghiệp vụ.
+`Number.class.asSubclass(Number.class)` cũng hợp lệ vì giới hạn cho phép chính kiểu `Number`. Ngược lại, `Object.class.asSubclass(Number.class)` ném `ClassCastException`: việc **một số đối tượng `Object` có thể là `Number`** không khiến bản thân kiểu `Object` trở thành kiểu con của `Number`.
 
-Quan hệ tương thích này bao gồm trường hợp kiểu ứng viên chính là kiểu cơ sở. Ví dụ, `Handler.class.asSubclass(Handler.class)` có thể hợp lệ, nhưng `Handler` là interface nên vẫn không thể tạo một đối tượng trực tiếp bằng constructor của interface.
+## 5. Đừng nhầm `asSubclass` với `isAssignableFrom`
 
-API chính thức: [Class.asSubclass](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html#asSubclass(java.lang.Class)).
-
-### Vì sao không ép kiểu Class<?> một cách thủ công?
-
-Đoạn minh họa sau có vấn đề về kiểm tra generic:
+`Class.isAssignableFrom(Class<?>)` kiểm tra quan hệ có thể gán giữa **hai kiểu**, không kiểm tra một instance cụ thể.
 
 ```java
-// Minh họa cách cần tránh khi chỉ muốn xác nhận quan hệ kiểu:
-Class<? extends Handler> type =
-        (Class<? extends Handler>) candidate;
+System.out.println(
+    Number.class.isAssignableFrom(Integer.class)
+); // true
+
+System.out.println(
+    Integer.class.isAssignableFrom(Number.class)
+); // false
+
+System.out.println(
+    Runnable.class.isAssignableFrom(Thread.class)
+); // true
 ```
 
-Với `candidate` là `Class<?>`, phép ép này tạo cảnh báo unchecked: JVM không dùng tham số generic của `Class` để tự chứng minh kiểu mà token đại diện thực sự triển khai `Handler`.
+Cách đọc `Target.class.isAssignableFrom(Candidate.class)`: một biến có kiểu `Target` **có thể nhận tham chiếu đến instance** của `Candidate` hay không?
 
-`candidate.asSubclass(Handler.class)` thực hiện kiểm tra quan hệ ở lúc chạy và trả kiểu generic đúng cho phần mã tiếp theo. Không cần che cảnh báo bằng `@SuppressWarnings("unchecked")` cho mục đích này.
-
-## Chương trình đầy đủ: kiểm tra giá trị và kiểu được phát hiện
-
-Lưu thành `ClassConversionDemo.java`:
+Từ đó, hai cách kiểm tra có liên hệ:
 
 ```java
-public class ClassConversionDemo {
-    public interface Handler {
-        String handle();
+Class<?> candidate = Thread.class;
+
+boolean compatible =
+    Runnable.class.isAssignableFrom(candidate);
+
+Class<? extends Runnable> runnableType =
+    candidate.asSubclass(Runnable.class);
+```
+
+Cả hai cùng kiểm tra quan hệ `Thread implements Runnable`. Khác biệt là:
+
+| API | Đầu vào cần kiểm tra | Trả về khi hợp lệ | Khi không hợp lệ |
+| --- | --- | --- | --- |
+| `type.isInstance(value)` | Một instance | `boolean` | `false` |
+| `type.cast(value)` | Một instance | `T` | `ClassCastException` |
+| `base.isAssignableFrom(candidate)` | Hai kiểu | `boolean` | `false` |
+| `candidate.asSubclass(base)` | Một kiểu so với kiểu cơ sở | `Class<? extends U>` | `ClassCastException` |
+
+**Thứ tự gọi quan trọng:** `Number.class.isAssignableFrom(Integer.class)` là `true`, còn `Integer.class.isAssignableFrom(Number.class)` là `false`. Với `asSubclass`, bên trái là **kiểu ứng viên** và tham số là **kiểu cơ sở mong muốn**.
+
+## 6. Ví dụ ứng dụng: kiểm tra lớp plugin được tải động
+
+Một trường hợp sử dụng phổ biến của `asSubclass` là khi ứng dụng nhận tên class từ cấu hình **đáng tin cậy**, tải class, kiểm tra nó có thực thi một interface hay không, rồi đưa nó vào hệ thống với kiểu đã được ràng buộc.
+
+Ví dụ chạy độc lập:
+
+```java
+public class TaskPluginDemo {
+    public interface Task {
+        void execute();
     }
 
-    public static class GreetingHandler implements Handler {
-        public GreetingHandler() {
+    public static class CleanupTask implements Task {
+        public CleanupTask() {
         }
 
         @Override
-        public String handle() {
-            return "hello";
+        public void execute() {
+            System.out.println("Dọn dữ liệu tạm");
         }
     }
 
-    public static class Unrelated {
-        public Unrelated() {
-        }
-    }
-
-    static <T> T checkedValue(Class<T> expected, Object value) {
-        return expected.cast(value);
-    }
-
-    static Class<? extends Handler> handlerClass(Class<?> candidate) {
-        return candidate.asSubclass(Handler.class);
+    public static Class<? extends Task> findTaskType(
+            String className) throws ClassNotFoundException {
+        Class<?> discovered = Class.forName(className);
+        return discovered.asSubclass(Task.class);
     }
 
     public static void main(String[] args)
             throws ReflectiveOperationException {
-        Object value = "java";
-        String text = checkedValue(String.class, value);
-        System.out.println("cast=" + text);
-        System.out.println("null=" + (String.class.cast(null) == null));
+        String configuredClass = CleanupTask.class.getName();
 
-        try {
-            Integer.class.cast(value);
-        } catch (ClassCastException ex) {
-            System.out.println("badObject="
-                    + ex.getClass().getSimpleName());
-        }
+        Class<? extends Task> taskType =
+            findTaskType(configuredClass);
 
-        Class<?> discovered = Class.forName(
-                GreetingHandler.class.getName(), false,
-                ClassConversionDemo.class.getClassLoader());
-        Class<? extends Handler> narrowed = handlerClass(discovered);
-        Handler handler = narrowed.getDeclaredConstructor().newInstance();
-        System.out.println("handler=" + handler.handle());
-
-        try {
-            handlerClass(Unrelated.class);
-        } catch (ClassCastException ex) {
-            System.out.println("badClass="
-                    + ex.getClass().getSimpleName());
-        }
-
-        Number number = Number.class.cast(Integer.valueOf(7));
-        System.out.println("supertype=" + number.intValue());
+        Task task = taskType.getDeclaredConstructor().newInstance();
+        task.execute(); // Dọn dữ liệu tạm
     }
 }
 ```
 
-Biên dịch và chạy:
+Diễn giải:
 
-```shell
-javac -encoding UTF-8 ClassConversionDemo.java
-java ClassConversionDemo
-```
+1. `Class.forName(className)` trả về `Class<?>`; chưa có ràng buộc nó phải triển khai `Task`.
+2. `discovered.asSubclass(Task.class)` kiểm tra quan hệ kế thừa/interface. Nếu class không tương thích, bước này ném `ClassCastException`.
+3. Biến `taskType` có kiểu `Class<? extends Task>`, nên kết quả tạo đối tượng bằng constructor phản ánh giới hạn `Task` trong hệ thống kiểu.
+4. `getDeclaredConstructor().newInstance()` tìm hàm tạo không tham số và tạo instance; ví dụ dùng lớp và hàm tạo `public` để không cần phá vỡ kiểm tra quyền truy cập.
+5. Nếu class không tồn tại, có thể nhận `ClassNotFoundException`; nếu thiếu constructor, constructor không truy cập được hoặc việc khởi tạo thất bại, có thể phát sinh các exception reflection phù hợp. `asSubclass` chỉ kiểm tra **quan hệ kiểu**, không bảo đảm class có constructor dùng được.
 
-Kết quả:
+**Lưu ý vận hành:** việc tải và khởi tạo class từ tên động là một hành vi mạnh. `Class.forName(String)` có thể khởi tạo class và kích hoạt tác dụng phụ khi tải. Hãy chỉ cho phép tên class từ nguồn cấu hình đáng tin cậy, giới hạn các lớp được sử dụng và cân nhắc cơ chế đăng ký tường minh hoặc `ServiceLoader` cho plugin theo hợp đồng công khai. `asSubclass` **không phải ranh giới bảo mật** để chạy class tùy ý.
 
-```text
-cast=java
-null=true
-badObject=ClassCastException
-handler=hello
-badClass=ClassCastException
-supertype=7
-```
+Tính năng có từ Java 5 này vẫn hữu ích khi kết hợp với công cụ và cơ chế nạp lớp của Java hiện đại; với constructor reflection, nên dùng `getDeclaredConstructor().newInstance()` thay cho API `Class.newInstance()` đã bị deprecated.
 
-### Giải thích từng nhóm kết quả
+## 7. Dùng `Class.cast` trong registry có kiểu
 
-`checkedValue(String.class, value)` xác nhận `value` là đối tượng có thể dùng như `String`. Kết quả có kiểu tĩnh `String`, không cần phép ép ở nơi gọi.
-
-`String.class.cast(null)` trả `null`, nên dòng kiểm tra in `true`.
-
-`Integer.class.cast(value)` thất bại vì `value` đang tham chiếu đến một chuỗi. Không có chuyển đổi từ chuỗi sang số.
-
-`Class.forName` phát hiện kiểu qua tên nhị phân lấy từ `GreetingHandler.class.getName()`. Vì `GreetingHandler` là lớp lồng nhau trong ví dụ, cách lấy tên này tránh viết nhầm tên nhị phân bằng tên dùng trong mã nguồn.
-
-Sau đó:
-
-1. `discovered` có kiểu `Class<?>`: mã chưa có cam kết generic rằng đây là một `Handler`.
-2. `handlerClass(discovered)` dùng `asSubclass` để kiểm tra.
-3. `narrowed` có kiểu `Class<? extends Handler>`.
-4. `getDeclaredConstructor().newInstance()` tạo đối tượng qua constructor không tham số.
-5. Đối tượng được gán cho `Handler`, rồi gọi `handle()`.
-
-`Unrelated.class` không đáp ứng `Handler`, nên bị từ chối ngay ở bước `asSubclass`, trước thao tác tạo đối tượng.
-
-Cuối cùng, `Number.class.cast(Integer.valueOf(7))` thành công vì kiểu của đối tượng tương thích qua quan hệ kiểu cha, không cần trùng chính xác.
-
-## Kiểm tra trước khi chuyển: isInstance và isAssignableFrom
-
-Nếu việc không tương thích là một kết quả bình thường cần phân nhánh, có thể kiểm tra trước thay vì dùng ngoại lệ làm nhánh điều khiển chính.
-
-| Câu hỏi | Phép kiểm tra boolean | Thao tác trả về kiểu đã thu hẹp |
-| --- | --- | --- |
-| Đối tượng này dùng được như kiểu mong đợi không? | `expected.isInstance(value)` | `expected.cast(value)` |
-| Kiểu này dùng được như kiểu cơ sở không? | `base.isAssignableFrom(candidate)` | `candidate.asSubclass(base)` |
-
-Chú ý thứ tự đối số:
+Một ứng dụng có thể lưu các giá trị theo kiểu class để tránh nhiều getter riêng. Ví dụ sau giữ `Object` ở bên trong nhưng cung cấp API generic ở bên ngoài.
 
 ```java
-// Các biểu thức minh họa:
-Handler.class.isAssignableFrom(GreetingHandler.class);
-GreetingHandler.class.asSubclass(Handler.class);
-```
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
 
-Hai biểu thức cùng hướng tới quan hệ “`GreetingHandler` dùng được như `Handler`”, nhưng kiểu cơ sở đứng ở vị trí khác nhau.
+public final class TypedRegistry {
+    private final Map<Class<?>, Object> values = new HashMap<>();
 
-`expected.isInstance(null)` trả `false`, trong khi `expected.cast(null)` trả `null`. Nếu muốn chấp nhận null, không được viết một phép kiểm tra `isInstance` rồi mặc nhiên coi nó tương đương hoàn toàn với hành vi của `cast`.
+    public <T> void put(Class<T> type, T value) {
+        Objects.requireNonNull(type, "type");
+        values.put(type, type.cast(value));
+    }
 
-Ví dụ, trong một hàm nhận `Class<T> expected` và `Object value`, có thể chủ động định nghĩa quy tắc:
+    public <T> T get(Class<T> type) {
+        Objects.requireNonNull(type, "type");
+        return type.cast(values.get(type));
+    }
 
-```java
-if (value == null || expected.isInstance(value)) {
-    T result = expected.cast(value);
-    // Xử lý result theo hợp đồng có chấp nhận null.
+    public static void main(String[] args) {
+        TypedRegistry registry = new TypedRegistry();
+        registry.put(String.class, "ready");
+        registry.put(Integer.class, 2026);
+
+        String state = registry.get(String.class);
+        Integer year = registry.get(Integer.class);
+
+        System.out.println(state); // ready
+        System.out.println(year);  // 2026
+    }
 }
 ```
 
-Đây là mảnh minh họa, không phải chương trình độc lập và cũng không thay thế kiểm tra bắt buộc khác null nếu nghiệp vụ yêu cầu.
+Điểm chính:
 
-## Kiểm tra đúng kiểu chưa đủ để khởi tạo
+- `Map<Class<?>, Object>` lưu các giá trị có kiểu khác nhau ở cùng một nơi.
+- `Class<T>` làm **khóa định danh kiểu** và giúp trình biên dịch suy ra kiểu trả về của `get`.
+- `type.cast(...)` kiểm tra lúc chạy nếu giá trị đi qua ranh giới không có thông tin kiểu, ví dụ một đường đưa dữ liệu từ mã dùng raw type.
+- Với lớp này, `get` trả về `null` nếu chưa đăng ký khóa, vì `Class.cast(null)` cũng trả `null`. Nếu cần phân biệt không có khóa và giá trị null, thiết kế API bổ sung `contains` hoặc chính sách không cho đăng ký null.
 
-`asSubclass` chỉ xác nhận quan hệ kiểu. Nó không xác nhận:
+Ví dụ này chưa thiết kế cho truy cập đồng thời: `HashMap` ở đây dành cho một registry được sử dụng tuần tự hoặc cần cơ chế phối hợp bổ sung. Nếu registry được xây dựng một lần rồi chia sẻ nhiều luồng, nên tạo snapshot chỉ đọc và công bố an toàn; nếu cần cập nhật đồng thời, chọn collection hoặc cơ chế đồng bộ phù hợp.
 
-- Ứng viên là lớp cụ thể thay vì interface hoặc lớp abstract.
-- Có constructor không tham số.
-- Constructor có quyền truy cập phù hợp.
-- Constructor sẽ chạy thành công.
-- Khởi tạo lớp và các phụ thuộc của nó sẽ không lỗi.
-- Đối tượng đáp ứng yêu cầu nghiệp vụ ngoài hợp đồng kiểu.
+## 8. Giới hạn quan trọng: `Class.cast` không khôi phục generic đã bị xóa
 
-Ví dụ, một lớp abstract triển khai `Handler` vẫn có thể qua `asSubclass(Handler.class)`, nhưng không thể được khởi tạo như một lớp cụ thể bình thường.
-
-Trong chương trình, `GreetingHandler` là lớp public lồng static, có constructor public không tham số để bước tạo đối tượng rõ ràng. Thí nghiệm không cần vượt quyền truy cập hoặc dùng `setAccessible`.
-
-Nếu phát triển bộ nạp thành phần, phải tách chẩn đoán theo giai đoạn: nạp lớp, kiểm tra quan hệ, tìm constructor, gọi constructor và sử dụng đối tượng. `ClassCastException` ở bước kiểm tra quan hệ không phải cùng lỗi với `NoSuchMethodException` khi thiếu constructor hay lỗi được constructor ném ra.
-
-Dùng `getDeclaredConstructor().newInstance()` cho việc khởi tạo phản chiếu phù hợp; không cần API `Class.newInstance()` đã được đánh dấu deprecated.
-
-## Giới hạn với generic do xóa kiểu
-
-`Class` phản ánh kiểu có thể nhận diện tại lúc chạy; nó không tự cung cấp một token khác nhau cho mọi cách gắn tham số generic.
-
-Không có class literal hợp lệ dạng:
+Do **type erasure**, phần lớn thông tin đối số kiểu generic không nằm trong type token `Class` lúc chạy. Vì vậy:
 
 ```java
-// Cố ý không hợp lệ:
-List<String>.class
+import java.util.List;
+
+List<Integer> numbers = List.of(10, 20);
+Object unknown = numbers;
+
+List<?> checked = List.class.cast(unknown);
+System.out.println(checked); // [10, 20]
+
+// Class.cast xác minh đây là List, KHÔNG xác minh các phần tử là String.
+// String text = (String) checked.get(0); // ClassCastException
 ```
 
-`List.class.cast(value)` có thể xác nhận đối tượng là một `List`, nhưng không xác nhận từng phần tử là `String`.
+`List.class.cast(unknown)` thành công vì đối tượng là một `List`. Nó không thể xác định danh sách chứa `Integer` hay `String`. Không có biểu thức hợp lệ `List<String>.class` và không thể lấy `Class<List<String>>` bằng literal như vậy.
 
-Tương tự, `asSubclass(List.class)` không chứng minh một kiểu ứng viên đáp ứng yêu cầu “danh sách chỉ chứa chuỗi”. Đó là giới hạn khác với việc kiểm tra đối tượng có triển khai interface `List` hay không.
+### Nếu cần bảo đảm kiểu phần tử, hãy kiểm tra từng phần tử
 
-Nếu cần xác nhận nội dung phần tử, phải duyệt và kiểm tra hoặc dùng một mô hình dữ liệu có kiểm soát. Nếu cần mô tả chữ ký generic của khai báo, các API `Type`, `ParameterizedType` có vai trò riêng; thông tin chữ ký đó cũng không tự biến thành kiểm chứng nội dung của mọi đối tượng.
+```java
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 
-Xem nền tảng về kiểu có thể nhận diện khi chạy tại [JLS §4.7](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.7).
+public final class CheckedLists {
+    private CheckedLists() {
+    }
 
-## Kiểu nguyên thủy, boxing và chuyển đổi số
+    public static <T> List<T> checkedCopy(
+            List<?> source, Class<T> elementType) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(elementType, "elementType");
 
-`int.class` là một đối tượng `Class` đại diện cho kiểu nguyên thủy; nó không phải `Integer.class`.
+        List<T> result = new ArrayList<>();
+        for (Object item : source) {
+            result.add(elementType.cast(
+                Objects.requireNonNull(item, "item")
+            ));
+        }
+        return List.copyOf(result);
+    }
 
-Các API này không phải bộ chuyển đổi số và không tạo một quy tắc boxing/unboxing tùy ý. Nếu giá trị được nhận qua `Object`, nó là một tham chiếu, chẳng hạn tới `Integer`; không có đối tượng là instance của kiểu nguyên thủy `int` theo cách kiểm tra instance thông thường.
+    public static void main(String[] args) {
+        List<?> unknown = List.of("a", "b");
+        List<String> names = checkedCopy(unknown, String.class);
 
-Trong một hàm dùng token để kiểm tra giá trị đối tượng, nên xác định rõ cách hỗ trợ các kiểu bọc như `Integer.class`, hoặc xử lý riêng nếu giao diện cho phép token nguyên thủy. Không coi `int.class.cast(Integer.valueOf(3))` là phép unboxing thông thường.
+        System.out.println(names); // [a, b]
+    }
+}
+```
 
-Ngay cả với kiểu bọc, `Long.class.cast(Integer.valueOf(3))` cũng không chuyển số nguyên sang số dài. Cần một thao tác chuyển dữ liệu có chủ ý nếu hợp đồng yêu cầu điều đó.
+Hàm trên kiểm tra từng phần tử theo `Class<T>` rồi tạo bản sao không thể sửa bằng `List.copyOf`. Nó **chủ ý không cho phép phần tử null**, vì `Objects.requireNonNull` từ chối null trước khi thêm. Với phần tử sai kiểu, `Class.cast` ném `ClassCastException`. Tùy hợp đồng API, có thể thay lỗi này bằng ngoại lệ mô tả dữ liệu đầu vào.
 
-## Danh tính kiểu và bộ nạp lớp
+Khi cần mô tả kiểu lồng nhau như `Map<String, List<Integer>>`, một `Class<?>` đơn lẻ không đủ. API có thể cần thêm thông tin kiểu dưới dạng `java.lang.reflect.Type` và các dạng như `ParameterizedType`, nhưng **mô tả generic** cũng không đồng nghĩa tự động xác minh mọi phần tử lúc chạy. Cần cơ chế kiểm tra hoặc chuyển đổi dữ liệu phù hợp với hợp đồng.
 
-Trong môi trường plugin hoặc nhiều bộ nạp lớp (class loader), hai kiểu cùng tên đầy đủ không nhất thiết là cùng một kiểu lúc chạy.
+## 9. Cách xử lý lỗi và những trường hợp cần lưu ý
 
-Nếu một bản `Handler` được nạp ở ngữ cảnh khác với bản mà lớp ứng viên triển khai, `asSubclass` có thể thất bại dù tên hiển thị trông như khớp nhau. Kiểm tra chuỗi tên bằng `getName()` không thay thế được kiểm tra quan hệ kiểu thực tế.
+### 9.1. Kiểm tra sai kiểu
 
-Khi chẩn đoán, đối chiếu:
+`cast` và `asSubclass` đều có thể ném `ClassCastException`, nhưng lỗi đến từ hai ngữ cảnh khác nhau:
 
-- Kiểu cơ sở mà mã đang dùng.
-- Bộ nạp của kiểu cơ sở và kiểu ứng viên.
-- Nguồn thư viện cung cấp từng kiểu.
-- Bản sao phụ thuộc có bị đưa vào nhiều vùng nạp khác nhau không.
+```java
+Object value = 10;
 
-Chỉ cần xem chi tiết này khi môi trường có nhiều bộ nạp hoặc thành phần nạp động; không phải mọi `ClassCastException` đều do class loader.
+// Lỗi vì instance Integer không phải String:
+// String text = String.class.cast(value);
 
-## Khi nào dùng API nào?
+Class<?> candidate = String.class;
 
-| Tình huống | Lựa chọn phù hợp |
-| --- | --- |
-| Kiểu đã biết sẵn và mã thông thường | Phép ép kiểu hoặc `instanceof` khi cần |
-| Hàm generic nhận `Class<T>` và `Object` | `Class.cast` |
-| Phát hiện một lớp rồi cần xác nhận nó triển khai hợp đồng | `Class.asSubclass` |
-| Cần kiểm tra boolean trước khi chấp nhận một giá trị | `Class.isInstance` |
-| Cần kiểm tra boolean quan hệ hai token kiểu | `Class.isAssignableFrom` |
-| Chuyển chuỗi sang số hoặc ánh xạ dữ liệu | Bộ phân tích/chuyển đổi dữ liệu riêng |
-| Xác nhận nội dung generic như mọi phần tử đều là String | Kiểm tra nội dung hoặc mô hình dữ liệu phù hợp |
+// Lỗi vì kiểu String không triển khai Runnable:
+// Class<? extends Runnable> type =
+//     candidate.asSubclass(Runnable.class);
+```
 
-Không cần dùng reflection chỉ để thay một phép ép kiểu đơn giản ở nơi kiểu đã được biết rõ. Giá trị chính của hai API là nối thông tin kiểu động với hợp đồng generic của mã Java.
+Nếu class đến từ cấu hình, có thể bắt `ClassCastException` tại ranh giới cấu hình và chuyển nó thành một thông báo phù hợp, chẳng hạn “lớp được chỉ định phải triển khai interface Task”. Đừng bắt ngoại lệ rồi âm thầm bỏ qua một lỗi cấu hình cần được xử lý.
 
-## Lỗi phổ biến
+### 9.2. Giá trị null và class token null
 
-| Lỗi | Cách sửa suy luận |
-| --- | --- |
-| Dùng `cast` lên đối tượng `Class` để xác nhận kiểu được nó đại diện | Dùng `asSubclass` cho quan hệ giữa các kiểu |
-| Cho rằng cast biến đổi dữ liệu | Nhớ rằng nó kiểm tra và trả cùng tham chiếu |
-| Dùng `asSubclass` rồi cho rằng đã có đối tượng | Bước tạo đối tượng là thao tác riêng |
-| Đảo chiều `isAssignableFrom` | Đặt kiểu đích/cơ sở làm đối tượng nhận lời gọi |
-| Cho rằng cast thành công chứng minh khác null | Kiểm tra null riêng nếu cần |
-| Che unchecked cast của `Class<?>` | Dùng `asSubclass` để có kiểm tra lúc chạy |
-| Đòi kiểm chứng `List<String>` chỉ bằng `List.class` | Phân biệt kiểu danh sách với kiểu từng phần tử |
-| Chỉ so sánh tên kiểu khi nạp động | Kiểm tra quan hệ thực tế và ngữ cảnh nạp lớp |
+`String.class.cast(null)` trả về `null`. Đây là kết quả hợp lệ cho phép ép kiểu tham chiếu, nhưng không chứng minh rằng đầu vào bắt buộc có dữ liệu. Nếu nghiệp vụ không chấp nhận null, kiểm tra riêng:
 
-`ClassCastException` báo phép kiểm tra kiểu không tương thích, không phải yêu cầu Java tự tìm một cách chuyển đổi khác. Xem [ClassCastException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ClassCastException.html).
+```java
+import java.util.Objects;
 
-## Thực hành kiểm chứng
+Object candidate = "ready";
+String validated = String.class.cast(
+    Objects.requireNonNull(candidate, "candidate")
+);
+```
 
-1. Chạy chương trình và đối chiếu đủ sáu dòng output.
-2. Đổi giá trị đầu vào từ `"java"` sang `Integer.valueOf(8)`; quan sát nơi `checkedValue(String.class, value)` thất bại và giải thích vì sao nó không tự đổi số sang chuỗi.
-3. Thêm một lớp khác triển khai `Handler`, có constructor public không tham số; đưa token của lớp đó qua `handlerClass` và tạo đối tượng.
-4. Thêm một lớp abstract triển khai `Handler`; kiểm tra nó qua được `asSubclass`, rồi tách riêng vấn đề khởi tạo.
-5. So sánh `String.class.isInstance(null)` với `String.class.cast(null)` để giải thích khác biệt.
-6. Thử token kiểu cha như `Number.class` với nhiều lớp số phù hợp để xác nhận phép kiểm tra dùng quan hệ gán được, không chỉ so sánh đúng bằng lớp.
+Đối với các API nhận `Class<?>` làm tham số, nên kiểm tra token không null bằng `Objects.requireNonNull(type, "type")` khi cần trả lỗi rõ ràng. Tránh coi `null` là một kiểu hợp lệ.
 
-Sau bài, cần phân biệt rõ **đối tượng đã có**, **kiểu được phát hiện** và **thao tác tạo đối tượng**. `cast` và `asSubclass` kiểm tra hai loại thông tin đầu tiên; chúng không thay cho chuyển dữ liệu hoặc logic khởi tạo.
+### 9.3. `cast` không chuyển kiểu số và không ép kiểu nguyên thủy
+
+`Number.class.cast(Integer.valueOf(5))` thành công nhờ quan hệ kế thừa. Nhưng `Long.class.cast(Integer.valueOf(5))` ném `ClassCastException`: `Integer` và `Long` không cùng một kiểu instance, dù đều là `Number`. Muốn chuyển giá trị `Integer` sang `long`, dùng các thao tác số thích hợp như `Number.longValue()` và tự kiểm tra yêu cầu về phạm vi/độ chính xác.
+
+### 9.4. `asSubclass` không xác minh điều kiện khởi tạo
+
+`SomeType.class.asSubclass(Service.class)` chỉ xác minh quan hệ `SomeType extends/implements Service`. Nó **không** xác minh lớp cụ thể, constructor public, khả năng inject phụ thuộc hoặc chi phí khởi tạo. Những điều kiện này cần được kiểm tra riêng nếu có yêu cầu sử dụng reflection để tạo đối tượng.
+
+### 9.5. Không biến reflection thành đường tắt cho unchecked cast
+
+`Class<T>` vẫn có giới hạn của generic runtime. Nếu dùng raw `Class`, bỏ qua cảnh báo `unchecked` hoặc cố ép `Class<?>` thành `Class<T>` mà không kiểm tra quan hệ, các lỗi có thể dịch chuyển sang bước xử lý tiếp theo. Ưu tiên `cast` khi kiểm tra **giá trị**, `asSubclass` khi kiểm tra **loại lớp** và một hợp đồng API đủ rõ.
+
+## 10. Bài tự luyện: dự đoán kết quả
+
+Cho mã sau, hãy dự đoán từng biểu thức **độc lập**:
+
+```java
+Object value = Integer.valueOf(8);
+Class<?> unknownClass = Integer.class;
+
+// A
+Number a = Number.class.cast(value);
+
+// B
+// Long b = Long.class.cast(value);
+
+// C
+Class<? extends Number> c =
+    unknownClass.asSubclass(Number.class);
+
+// D
+// Class<? extends Number> d =
+//     Object.class.asSubclass(Number.class);
+
+// E
+boolean e = Number.class.isAssignableFrom(Integer.class);
+
+// F
+String f = String.class.cast(null);
+```
+
+**Đáp án:**
+
+| Biểu thức | Kết quả | Lý do |
+| --- | --- | --- |
+| A | Thành công, `a` tham chiếu tới `Integer(8)` qua kiểu `Number` | `Integer extends Number` |
+| B | `ClassCastException` nếu bỏ comment | Đối tượng là `Integer`, không phải `Long` |
+| C | Thành công, `c` đại diện cho `Integer.class` | `Integer` là kiểu con của `Number` |
+| D | `ClassCastException` nếu bỏ comment | Kiểu `Object` không phải kiểu con của `Number` |
+| E | `true` | `Number` có thể nhận instance kiểu `Integer` |
+| F | `null` | `Class.cast(null)` hợp lệ |
+
+**Bài mở rộng 1:** thay `unknownClass = Integer.class` bằng `unknownClass = String.class` rồi dùng `asSubclass(CharSequence.class)`. Kết quả hợp lệ vì `String implements CharSequence`.
+
+**Bài mở rộng 2:** sửa `firstOfType` ở mục 3 để trả về `List<T>` chứa mọi phần tử khớp kiểu. Dùng `filter(type::isInstance)` và `map(type::cast)`, rồi chọn cách thu thập kết quả phù hợp với phiên bản Java bạn đang sử dụng.
+
+**Bài mở rộng 3:** thêm một lớp không triển khai `Task` trong ví dụ plugin, truyền tên lớp đó vào `findTaskType` và phân biệt rõ lỗi `ClassNotFoundException` với `ClassCastException`.
+
+## 11. Quy tắc áp dụng trong Java hiện đại
+
+1. Với một **giá trị** `Object` cần kiểm tra theo type token, dùng `Class<T>.cast(value)`. Nó trả `T` nếu đúng kiểu, ném `ClassCastException` nếu sai, và trả `null` nếu đầu vào null.
+2. Với một **`Class<?>`** cần kiểm tra có mở rộng hoặc triển khai kiểu cơ sở `U`, dùng `asSubclass(U.class)` để nhận `Class<? extends U>` đã được kiểm chứng.
+3. Khi chỉ cần điều kiện `true/false`, dùng `isInstance` cho **đối tượng** và `isAssignableFrom` cho **quan hệ kiểu**. Luôn chú ý thứ tự của `isAssignableFrom`.
+4. Dùng generic method nhận `Class<T>` để kết nối kiểu từ runtime với kiểu trả về compile-time; ưu tiên API nhận type token hơn việc ép kiểu unchecked ở phía gọi.
+5. Nhớ giới hạn *type erasure*: `Class<List>` chỉ xác minh danh sách là `List`, không chứng minh mọi phần tử thuộc một kiểu generic cụ thể.
+6. Khi dùng class name động, kiểm tra độ tin cậy của cấu hình, hạn chế các lớp được phép sử dụng, xác minh constructor và phạm vi truy cập nếu cần khởi tạo. `asSubclass` chỉ kiểm tra quan hệ kiểu, không chứng minh một class an toàn để chạy.
+7. Đừng dùng reflection chỉ để làm thay một phép ép kiểu đơn giản khi kiểu đã biết ở thời điểm biên dịch. Chọn nó khi có nhu cầu thực sự về kiểu động, registry hoặc framework.
+
+Hiểu đúng `Class.cast` và `Class.asSubclass` giúp giữ mã **an toàn kiểu ở ranh giới runtime** và diễn đạt rõ chủ đích kiểm tra. Một API kiểm tra **đối tượng**, API còn lại kiểm tra **quan hệ giữa các kiểu**; kết hợp với generics và reflection, chúng vẫn là công cụ cần thiết khi xây dựng ứng dụng Java hiện nay.

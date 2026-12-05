@@ -1,365 +1,709 @@
 # Chứng minh trực tiếp từ định nghĩa tiệm cận
 
-Khi nói một thuật toán có thời gian `O(n²)` hoặc `Θ(n log n)`, ta đang phát biểu một quan hệ toán học giữa hàm chi phí và một hàm tăng trưởng tham chiếu. Để chứng minh phát biểu đó, cần chỉ ra các hằng số và một ngưỡng kích thước sao cho bất đẳng thức tương ứng luôn đúng từ ngưỡng ấy trở đi. Đây là cách **chứng minh trực tiếp từ định nghĩa tiệm cận**.
+Khi nói một hàm thời gian là O(n²), ta đang khẳng định rằng từ một kích thước đầu vào đủ lớn trở đi, hàm đó không tăng nhanh hơn một hằng số nhân với n². Đây là một mệnh đề toán học có lượng từ và điều kiện cụ thể. Để chứng minh, ta phải tìm được hằng số và ngưỡng sao cho bất đẳng thức đúng với mọi kích thước nằm sau ngưỡng ấy.
 
-Trong module `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, ký pháp tiệm cận giúp mô tả tốc độ tăng trưởng của thời gian và bộ nhớ theo kích thước đầu vào. Việc chứng minh trực tiếp làm rõ vì sao có thể bỏ qua hằng số và số hạng bậc thấp khi xét đầu vào đủ lớn, đồng thời giúp kiểm tra một cận có thật sự đúng hay chỉ là phỏng đoán từ vài giá trị nhỏ.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ký hiệu tiệm cận được dùng để so sánh tốc độ tăng của thời gian, bộ nhớ và các tài nguyên theo quy mô đầu vào. Bài học này tập trung vào cách chứng minh trực tiếp từ định nghĩa: chọn hằng số, chọn ngưỡng, biến đổi bất đẳng thức và giải thích vì sao kết quả đúng với mọi đầu vào đủ lớn. Kỹ năng này giúp ta phân loại chính xác một cận, kiểm tra các tuyên bố độ phức tạp và tránh dựa vào trực giác hoặc một vài giá trị thử nghiệm.
 
-## 1. Ý nghĩa của các hằng số và ngưỡng
+Sau bài học, bạn có thể:
 
-Giả sử `f(n)` mô tả chi phí của thuật toán với đầu vào kích thước `n`, còn `g(n)` là hàm dùng để so sánh. Phát biểu tiệm cận không yêu cầu hai hàm bằng nhau. Nó yêu cầu quan hệ bất đẳng thức giữa chúng phải giữ đúng từ một kích thước đủ lớn.
+- Phát biểu định nghĩa O lớn, Ω lớn và Θ lớn bằng lượng từ và bất đẳng thức.
+- Xây dựng chứng minh trực tiếp bằng cách chọn hằng số và ngưỡng phù hợp.
+- Chứng minh các hàm đa thức được chặn bởi số hạng bậc cao nhất.
+- Chứng minh cận cho tổng vòng lặp và các biểu thức chứa logarit.
+- Bác bỏ một cận sai bằng phản chứng hoặc bằng cách chọn đầu vào đủ lớn.
+- Phân biệt chứng minh tiệm cận với kiểm thử trên một số kích thước hữu hạn.
 
-Trong các định nghĩa dưới đây, ta xét hàm không âm và giả sử `g(n) > 0` với mọi `n` đủ lớn.
+## 1. Ý nghĩa của chứng minh tiệm cận
 
-- `c`, `c₁`, `c₂` là các hằng số dương, không phụ thuộc vào `n`.
-- `n₀` là ngưỡng cố định. Ta chỉ cần chứng minh bất đẳng thức với mọi `n ≥ n₀`.
-- Các giá trị `c` và `n₀` có thể phụ thuộc vào hai hàm đang xét, nhưng không được thay đổi theo từng `n`.
+Ký hiệu tiệm cận mô tả quan hệ tăng trưởng khi kích thước đầu vào tiến đến vô hạn. Ta không cần hai hàm có giá trị bằng nhau, cũng không yêu cầu quan hệ cận phải đúng với mọi kích thước nhỏ. Ta chỉ quan tâm đến việc quan hệ đó đúng từ một ngưỡng hữu hạn trở đi.
 
-Không cần tìm những hằng số nhỏ nhất hoặc ngưỡng nhỏ nhất. Chỉ cần tìm một bộ hằng số hợp lệ là đủ để chứng minh.
+Ví dụ, xét:
 
-## 2. Chứng minh `O` trực tiếp
+    f(n) = 3n² + 5n + 2
 
-Theo định nghĩa, `f(n) = O(g(n))` nếu tồn tại hằng số `c > 0` và số nguyên `n₀` sao cho:
+Khi n lớn, thành phần n² chi phối tốc độ tăng. Ta dự đoán f(n) có cùng bậc với n². Nhưng để chứng minh Θ(n²), cần xác nhận có hai hằng số dương c₁, c₂ và một ngưỡng n₀ sao cho:
 
-\[
-0\le f(n)\le c\,g(n),\qquad \forall n\ge n_0.
-\]
+    c₁n² ≤ 3n² + 5n + 2 ≤ c₂n²
 
-Nói cách khác, từ một ngưỡng trở đi, `f(n)` không vượt quá một bội hằng số của `g(n)`.
+với mọi n ≥ n₀.
 
-### 2.1. Khuôn mẫu chứng minh
+Chứng minh trực tiếp là quá trình tìm những hằng số đó và chỉ ra các bất đẳng thức hợp lệ. Đây là nền tảng để phân tích thuật toán một cách có thể kiểm tra và tái lập.
 
-Để chứng minh `f(n) = O(g(n))`, hãy viết lời giải theo bốn bước:
+### 1.1. Vì sao không cần đúng ở mọi n?
 
-1. Bắt đầu từ biểu thức `f(n)`.
-2. Dùng các bất đẳng thức đúng với `n` trong miền đang xét để chặn `f(n)` bởi một biểu thức đơn giản hơn.
-3. Đưa biểu thức đó về dạng `c g(n)` với `c` không phụ thuộc vào `n`.
-4. Nêu rõ các hằng số `c`, `n₀` và kết luận bất đẳng thức đúng với mọi `n ≥ n₀`.
+Một số biểu thức có hành vi khác thường ở các kích thước nhỏ. Chẳng hạn log₂(n) chỉ được xác định với n dương, và log₂(1) bằng 0. Nếu so sánh n với log₂(n), bất đẳng thức có thể cần một ngưỡng lớn hơn 1 mới đúng theo hướng mong muốn.
 
-### 2.2. Ví dụ: chứng minh một đa thức thuộc `O(n²)`
+Định nghĩa tiệm cận cho phép bỏ qua một số hữu hạn trường hợp đầu. Tuy nhiên, không được bỏ qua chúng một cách tùy tiện khi viết thuật toán hoặc xác định miền đầu vào. Định nghĩa chỉ nói rằng cận phải đúng với mọi n từ n₀ trở đi; hành vi ở những kích thước nhỏ vẫn cần được xử lý đúng trong chương trình.
+
+### 1.2. Điều kiện về hàm
+
+Trong phân tích độ phức tạp, f(n) thường là hàm không âm biểu diễn số phép toán, thời gian hoặc bộ nhớ. Khi phát biểu định nghĩa, ta giả sử f và g không âm từ một ngưỡng nào đó trở đi.
+
+Nếu hàm có thể âm vô hạn lần hoặc đổi dấu liên tục, cách phát biểu cận phải được xem xét cẩn thận. Với chi phí thuật toán, giả định không âm thường tự nhiên vì số phép toán và lượng bộ nhớ không âm.
+
+Trong bài học, n thường là số nguyên dương. Các định nghĩa tương tự áp dụng cho biến thực nếu miền và cách tiến tới vô hạn được nêu rõ.
+
+## 2. Định nghĩa O lớn, Ω lớn và Θ lớn
+
+Cho f(n) và g(n) là hai hàm không âm từ một ngưỡng trở đi.
+
+### 2.1. Định nghĩa O lớn
+
+Ta nói:
+
+    f(n) = O(g(n))
+
+nếu tồn tại các hằng số c > 0 và n₀ sao cho:
+
+    0 ≤ f(n) ≤ c·g(n)
+
+với mọi n ≥ n₀.
+
+Ý nghĩa: g(n), sau khi nhân với một hằng số thích hợp, là cận trên tiệm cận của f(n).
+
+Khi chứng minh O lớn, nhiệm vụ là tìm c và n₀. Không cần tìm các hằng số nhỏ nhất. Bất kỳ cặp hằng số hợp lệ nào cũng đủ.
+
+### 2.2. Định nghĩa Ω lớn
+
+Ta nói:
+
+    f(n) = Ω(g(n))
+
+nếu tồn tại các hằng số c > 0 và n₀ sao cho:
+
+    0 ≤ c·g(n) ≤ f(n)
+
+với mọi n ≥ n₀.
+
+Ý nghĩa: f(n) không nhỏ hơn một hằng số nhân với g(n) khi n đủ lớn. Đây là cận dưới tiệm cận.
+
+Khi chứng minh Ω lớn, ta cần chỉ ra rằng f(n) đủ lớn so với g(n), không phải chỉ tìm một ví dụ mà f(n) lớn hơn g(n).
+
+### 2.3. Định nghĩa Θ lớn
+
+Ta nói:
+
+    f(n) = Θ(g(n))
+
+nếu tồn tại các hằng số c₁ > 0, c₂ > 0 và n₀ sao cho:
+
+    0 ≤ c₁·g(n) ≤ f(n) ≤ c₂·g(n)
+
+với mọi n ≥ n₀.
+
+Ý nghĩa: f(n) vừa có cận trên vừa có cận dưới cùng bậc với g(n). Hai hàm có cùng tốc độ tăng trưởng tiệm cận, sai khác tối đa bởi các hệ số hằng số theo hai phía.
+
+Một cách chứng minh Θ thường là chứng minh riêng O và Ω với cùng hàm g. Hai chứng minh có thể dùng các hằng số và ngưỡng khác nhau; ta luôn có thể chọn ngưỡng chung bằng giá trị lớn hơn trong hai ngưỡng.
+
+### 2.4. Bảng tóm tắt
+
+| Ký hiệu | Bất đẳng thức cần chứng minh | Vai trò |
+|---|---|---|
+| O(g(n)) | f(n) ≤ c·g(n) | Cận trên |
+| Ω(g(n)) | f(n) ≥ c·g(n) | Cận dưới |
+| Θ(g(n)) | c₁·g(n) ≤ f(n) ≤ c₂·g(n) | Cùng bậc tăng trưởng |
+
+Ở đây c, c₁, c₂ phải là hằng số dương, không phụ thuộc n. Ngưỡng n₀ cũng là một hằng số cố định, không được thay đổi theo từng n.
+
+## 3. Khuôn mẫu chứng minh trực tiếp
+
+Một chứng minh trực tiếp từ định nghĩa thường có bốn phần:
+
+1. Viết lại điều cần chứng minh theo định nghĩa.
+2. Chọn một ngưỡng n₀ để các bất đẳng thức phụ trở nên đúng.
+3. Chọn hằng số c hoặc c₁, c₂.
+4. Biến đổi để chỉ ra bất đẳng thức cần thiết đúng với mọi n ≥ n₀.
+
+Có thể dùng khuôn sau.
+
+**Chứng minh f(n) = O(g(n)):**
+
+- Chọn c > 0 và n₀.
+- Xét một n bất kỳ thỏa n ≥ n₀.
+- Dùng các tính chất của n để chứng minh f(n) ≤ c·g(n).
+- Kết luận theo định nghĩa O lớn.
+
+**Chứng minh f(n) = Ω(g(n)):**
+
+- Chọn c > 0 và n₀.
+- Xét một n bất kỳ thỏa n ≥ n₀.
+- Chứng minh f(n) ≥ c·g(n).
+- Kết luận theo định nghĩa Ω lớn.
+
+**Chứng minh f(n) = Θ(g(n)):**
+
+- Chứng minh cận trên f(n) ≤ c₂·g(n).
+- Chứng minh cận dưới f(n) ≥ c₁·g(n).
+- Chọn ngưỡng chung đủ lớn và kết luận theo định nghĩa Θ lớn.
+
+Điểm quan trọng là câu “với mọi n ≥ n₀”. Chỉ chứng minh cho một n cụ thể hoặc một số giá trị thử không đáp ứng lượng từ này.
+
+## 4. Ví dụ 1: Chứng minh 3n² + 5n + 2 = O(n²)
+
+Ta cần tìm c > 0 và n₀ sao cho:
+
+    3n² + 5n + 2 ≤ c·n²
+
+với mọi n ≥ n₀.
+
+Với n ≥ 1, ta có:
+
+    n ≤ n²
+    1 ≤ n²
+
+Do đó:
+
+    3n² + 5n + 2
+      ≤ 3n² + 5n² + 2n²
+      = 10n²
+
+Chọn c = 10 và n₀ = 1. Hai hằng số này thỏa định nghĩa, vì bất đẳng thức đúng với mọi số nguyên n ≥ 1.
+
+Vậy:
+
+    3n² + 5n + 2 = O(n²)
+
+Ta không cần tìm c nhỏ nhất. Chọn c = 11 hoặc c = 100 cũng hợp lệ, miễn bất đẳng thức đúng từ một ngưỡng cố định trở đi.
+
+### 4.1. Viết chứng minh đầy đủ
+
+Một cách trình bày ngắn gọn:
+
+Với mọi n ≥ 1, n ≤ n² và 1 ≤ n². Suy ra:
+
+    3n² + 5n + 2 ≤ 10n²
+
+Chọn c = 10 và n₀ = 1. Theo định nghĩa O lớn, ta có:
+
+    3n² + 5n + 2 = O(n²)
+
+Chứng minh này trực tiếp nêu hằng số, ngưỡng và lý do bất đẳng thức đúng.
+
+## 5. Ví dụ 2: Chứng minh 3n² + 5n + 2 = Ω(n²)
+
+Theo định nghĩa Ω lớn, ta cần tìm c > 0 và n₀ sao cho:
+
+    3n² + 5n + 2 ≥ c·n²
+
+Với n ≥ 1, các số hạng 5n và 2 đều không âm. Vì vậy:
+
+    3n² + 5n + 2 ≥ 3n²
+
+Chọn c = 3 và n₀ = 1.
+
+Do đó:
+
+    3n² + 5n + 2 = Ω(n²)
+
+Kết hợp với chứng minh O ở trên, ta có:
+
+    3n² + 5n + 2 = Θ(n²)
+
+Đây là cách thường dùng để chứng minh một đa thức có cùng bậc với số hạng bậc cao nhất khi hệ số của số hạng đó dương và các số hạng còn lại không làm mất cận dưới.
+
+## 6. Chứng minh một đa thức có bậc bằng số mũ lớn nhất
+
+Xét đa thức:
+
+    p(n) = a_kn^k + a_(k-1)n^(k-1) + ... + a_1n + a_0
+
+Giả sử k là số nguyên không âm, a_k > 0 và các hệ số đều không âm. Ta muốn chứng minh:
+
+    p(n) = Θ(n^k)
+
+### 6.1. Cận dưới
+
+Vì các số hạng đều không âm:
+
+    p(n) ≥ a_kn^k
+
+Chọn c₁ = a_k. Bất đẳng thức đúng với mọi n ≥ 1.
+
+### 6.2. Cận trên
+
+Với n ≥ 1 và mọi j ≤ k:
+
+    n^j ≤ n^k
+
+Do đó:
+
+    p(n)
+      ≤ (a_k + a_(k-1) + ... + a_0)n^k
+
+Đặt:
+
+    c₂ = a_k + a_(k-1) + ... + a_0
+
+Vì a_k > 0 và các hệ số không âm, c₂ là hằng số dương.
+
+### 6.3. Kết luận
+
+Chọn c₁ = a_k, c₂ bằng tổng các hệ số và n₀ = 1. Khi đó:
+
+    c₁n^k ≤ p(n) ≤ c₂n^k
+
+với mọi n ≥ 1. Vậy:
+
+    p(n) = Θ(n^k)
+
+Nếu đa thức có hệ số âm, lập luận cận dưới bằng cách giữ lại số hạng đầu không còn tự động đúng. Ta có thể cần chọn n₀ đủ lớn để số hạng bậc cao nhất chi phối tổng các số hạng còn lại.
+
+## 7. Ví dụ 3: Xử lý hệ số âm
 
 Xét:
 
-\[
-f(n)=3n^2+5n+2.
-\]
+    f(n) = 5n³ - 4n² + 7n - 9
 
-Ta muốn chứng minh `f(n)=O(n²)`. Với mọi số nguyên `n≥1`, ta có:
+Ta muốn chứng minh f(n) = Θ(n³).
 
-\[
-n\le n^2,\qquad 1\le n^2.
-\]
+### 7.1. Cận trên
 
-Nhân lần lượt với các hệ số dương và cộng lại:
+Với n ≥ 1:
 
-\[
-\begin{aligned}
-f(n)&=3n^2+5n+2\\
-&\le 3n^2+5n^2+2n^2\\
-&=10n^2.
-\end{aligned}
-\]
+    f(n) ≤ 5n³ + 7n
 
-Chọn `c=10` và `n₀=1`. Khi đó `0≤f(n)≤10n²` với mọi `n≥1`, nên:
+Vì n ≤ n³:
 
-\[
-\boxed{3n^2+5n+2=O(n^2).}
-\]
+    f(n) ≤ 12n³
 
-Điểm quan trọng là `10` và `1` được chọn cố định cho mọi `n` trong miền từ `1` trở đi.
+Vậy có thể chọn c₂ = 12 và n₀ ≥ 1 cho cận trên.
 
-### 2.3. Ví dụ: chứng minh `n log n = O(n²)`
+### 7.2. Cận dưới
 
-Với `n≥2`, ta có `log₂ n ≤ n`. Do đó:
+Ta cần xử lý hai số hạng âm. Với n ≥ 4:
 
-\[
-n\log_2 n\le n^2.
-\]
+    4n² ≤ n³
 
-Chọn `c=1`, `n₀=2`, ta được:
+Vì vậy:
 
-\[
-n\log_2 n=O(n^2).
-\]
+    5n³ - 4n² + 7n - 9
+      ≥ 5n³ - 4n² - 9
+      ≥ 4n³ - 9
 
-Nếu dùng cơ số logarit cố định khác `2`, công thức đổi cơ số chỉ tạo ra một hệ số hằng số, có thể hấp thụ vào `c`.
+Với n ≥ 2, ta có n³ ≥ 8 nên 9 ≤ 2n³. Suy ra:
 
-## 3. Chứng minh `Ω` trực tiếp
+    4n³ - 9 ≥ 2n³
 
-Theo định nghĩa, `f(n) = Ω(g(n))` nếu tồn tại hằng số `c > 0` và số nguyên `n₀` sao cho:
+Chọn c₁ = 2 và n₀ = 4. Khi đó:
 
-\[
-0\le c\,g(n)\le f(n),\qquad \forall n\ge n_0.
-\]
+    2n³ ≤ f(n) ≤ 12n³
 
-Đây là cận dưới tiệm cận: từ một ngưỡng trở đi, `f(n)` ít nhất bằng một bội dương cố định của `g(n)`.
+với mọi n ≥ 4.
 
-### 3.1. Khuôn mẫu chứng minh
+Vậy:
 
-Để chứng minh `f(n)=Ω(g(n))`:
+    5n³ - 4n² + 7n - 9 = Θ(n³)
 
-1. Bắt đầu từ `f(n)` và tìm một phần của biểu thức đủ lớn để làm cận dưới.
-2. Loại bỏ hoặc chặn các số hạng không âm theo hướng phù hợp.
-3. Đưa phần còn lại về dạng `c g(n)` với `c>0`.
-4. Chọn `n₀` sao cho mọi điều kiện dùng trong bất đẳng thức đều đúng.
+Ví dụ này cho thấy n₀ có thể lớn hơn 1 khi cần làm cho số hạng bậc cao nhất chi phối các số hạng còn lại.
 
-### 3.2. Ví dụ: chứng minh một đa thức thuộc `Ω(n²)`
+## 8. Chứng minh các cận với logarit
 
-Với:
+Các hàm logarit thường xuất hiện trong tìm kiếm nhị phân, cây cân bằng và thuật toán chia để trị. Khi chứng minh trực tiếp, cần thống nhất cơ số và miền xác định.
 
-\[
-f(n)=3n^2+5n+2,
-\]
+Với hai cơ số a, b > 1:
 
-mọi số hạng đều không âm khi `n≥1`. Vì vậy:
+    log_a(n) = log_b(n) / log_b(a)
 
-\[
-f(n)=3n^2+5n+2\ge3n^2.
-\]
+Hệ số 1/log_b(a) là hằng số dương. Vì vậy, logarit với các cơ số cố định lớn hơn 1 có cùng bậc tiệm cận.
 
-Chọn `c=3` và `n₀=1`. Ta có:
+### 8.1. Chứng minh log₂(n) = O(n)
 
-\[
-f(n)\ge3n^2,\qquad \forall n\ge1,
-\]
+Với n ≥ 1, ta có:
 
-nên:
+    2^n ≥ n
 
-\[
-\boxed{3n^2+5n+2=\Omega(n^2).}
-\]
+Lấy log₂ hai vế:
 
-### 3.3. Cận dưới khi biểu thức có số hạng âm
+    n ≥ log₂(n)
 
-Không thể luôn bỏ các số hạng có hệ số âm để tạo cận dưới. Ví dụ, với `f(n)=n²-100n`, ta không thể kết luận `f(n)≥n²` khi `n` lớn, vì số hạng `-100n` làm giá trị nhỏ hơn `n²`.
+Chọn c = 1 và n₀ = 1. Do đó:
 
-Ta có thể chọn ngưỡng đủ lớn để số hạng bậc cao chi phối. Với `n≥200`:
+    log₂(n) = O(n)
 
-\[
-n^2-100n=n(n-100)\ge\frac{n^2}{2}.
-\]
+Ở đây ta dùng bất đẳng thức quen thuộc 2^n ≥ n với n nguyên dương.
 
-Chọn `c=1/2`, `n₀=200`, suy ra `f(n)=Ω(n²)`.
+### 8.2. Chứng minh n = O(n log₂(n))
 
-Ví dụ này cho thấy `n₀` có thể cần lớn hơn `1`. Không được bỏ qua số hạng âm nếu chưa chứng minh bất đẳng thức đúng trên miền đang xét.
+Với n ≥ 2:
 
-## 4. Chứng minh `Θ` trực tiếp
+    log₂(n) ≥ 1
 
-Theo định nghĩa, `f(n) = Θ(g(n))` nếu tồn tại hai hằng số `c₁,c₂>0` và số nguyên `n₀` sao cho:
+Nhân hai vế với n không âm:
 
-\[
-0\le c_1g(n)\le f(n)\le c_2g(n),\qquad \forall n\ge n_0.
-\]
+    n ≤ n log₂(n)
 
-Muốn chứng minh `Θ`, phải có cả cận dưới và cận trên cùng bậc. Ta có thể chứng minh hai bất đẳng thức riêng rồi chọn ngưỡng chung `n₀` bằng giá trị lớn hơn trong hai ngưỡng.
+Chọn c = 1 và n₀ = 2. Do đó:
 
-### 4.1. Ví dụ: chứng minh `3n²+5n+2 = Θ(n²)`
+    n = O(n log₂(n))
 
-Ở phần chứng minh `O`, ta đã có:
+### 8.3. Chứng minh n log₂(n) = O(n²)
 
-\[
-3n^2+5n+2\le10n^2,\qquad n\ge1.
-\]
+Với n ≥ 1, ta có log₂(n) ≤ n. Nhân với n:
 
-Ở phần chứng minh `Ω`, ta đã có:
+    n log₂(n) ≤ n²
 
-\[
-3n^2+5n+2\ge3n^2,\qquad n\ge1.
-\]
+Chọn c = 1 và n₀ = 1. Vậy:
 
-Kết hợp hai bất đẳng thức:
+    n log₂(n) = O(n²)
 
-\[
-3n^2\le3n^2+5n+2\le10n^2,\qquad n\ge1.
-\]
+### 8.4. Chứng minh n log₂(n) không phải O(n)
 
-Chọn `c₁=3`, `c₂=10`, `n₀=1`. Theo định nghĩa:
+Giả sử ngược lại rằng tồn tại c > 0 và n₀ sao cho:
 
-\[
-\boxed{3n^2+5n+2=\Theta(n^2).}
-\]
+    n log₂(n) ≤ c n
 
-### 4.2. Ví dụ: chứng minh tổng `1+2+...+n` thuộc `Θ(n²)`
+với mọi n ≥ n₀.
 
-Xét số lần thực hiện phần thân của vòng lặp:
+Vì n dương, chia hai vế cho n:
 
-```text
-for i = 1 to n:
-    for j = 1 to i:
-        process(i, j)
-```
+    log₂(n) ≤ c
 
-Tổng số lần gọi `process` là:
+Nhưng log₂(n) tăng không bị chặn. Chọn một số nguyên n lớn hơn cả n₀ và 2^c. Khi đó log₂(n) > c, mâu thuẫn.
 
-\[
-S(n)=\sum_{i=1}^{n}i=\frac{n(n+1)}{2}.
-\]
+Vậy:
 
-Với `n≥1`, ta có:
+    n log₂(n) không thuộc O(n)
 
-\[
-\frac{n^2}{2}\le\frac{n(n+1)}{2}\le n^2,
-\]
+Cách chứng minh phản chứng này hữu ích khi cần bác bỏ một cận trên được đề xuất.
 
-vì `n+1≥n` và `n+1≤2n`. Chọn `c₁=1/2`, `c₂=1`, `n₀=1`, suy ra:
+## 9. Chứng minh cận cho tổng vòng lặp
 
-\[
-S(n)=\Theta(n^2).
-\]
+Phân tích vòng lặp thường tạo ra tổng số thao tác. Ta có thể dùng các bất đẳng thức đơn giản để chứng minh cận trực tiếp.
 
-Nếu mỗi lần `process` tốn `Θ(1)`, thời gian của đoạn mã cũng là `Θ(n²)`. Nếu phần thân có chi phí phụ thuộc `i` hoặc `j`, cần tính tổng chi phí thực tế thay vì chỉ đếm số lần gọi.
+### 9.1. Vòng lặp lồng nhau có tổng tuyến tính bên trong
 
-## 5. Cách chọn hằng số và ngưỡng `n₀`
+Xét:
 
-Trong nhiều chứng minh, khó khăn không nằm ở định nghĩa mà ở việc tìm một bộ hằng số đủ đơn giản. Một số kỹ thuật thường dùng:
+    count = 0
+    for i = 1 to n:
+        for j = 1 to i:
+            count = count + 1
 
-### 5.1. Dùng bất đẳng thức cơ bản với `n≥1`
+Số lần thực hiện thân trong là:
 
-Với `n≥1`:
+    T(n) = Σ(i = 1..n) i
+         = n(n + 1)/2
 
-\[
-1\le n\le n^2\le n^3\le\cdots.
-\]
+Với n ≥ 1:
 
-Do đó, khi chứng minh cận trên cho đa thức có hệ số không âm, ta có thể chặn các số hạng bậc thấp bằng số hạng bậc cao nhất. Ví dụ:
+    n²/2 ≤ n(n + 1)/2 ≤ n²
 
-\[
-2n^3+7n^2+4n+9
-\le(2+7+4+9)n^3=22n^3.
-\]
+Cận dưới vì n + 1 ≥ n. Cận trên vì n + 1 ≤ 2n khi n ≥ 1.
 
-Vì vậy, biểu thức thuộc `O(n³)` với `c=22`, `n₀=1`.
+Chọn c₁ = 1/2, c₂ = 1 và n₀ = 1. Do đó:
 
-### 5.2. Chọn ngưỡng để số hạng chính chi phối
+    T(n) = Θ(n²)
 
-Với biểu thức `n²-100n`, số hạng bậc hai chỉ chi phối theo bất đẳng thức mong muốn khi `n` đủ lớn. Ta giải điều kiện:
+Đây là một chứng minh trực tiếp có đủ hai phía.
 
-\[
-n^2-100n\ge\frac12n^2
-\quad\Longleftrightarrow\quad n\ge200.
-\]
+### 9.2. Tổng có thêm chi phí hằng số mỗi lượt
 
-Từ đó chọn `n₀=200`. Cách làm này có hệ thống: viết bất đẳng thức cần đạt, giải điều kiện theo `n`, rồi chọn một ngưỡng thỏa mãn.
+Xét số thao tác:
 
-### 5.3. Không cần tối ưu hằng số
+    T(n) = Σ(i = 1..n) (2i + 3)
 
-Nếu chứng minh được `f(n)≤22n³`, ta không cần tiếp tục tìm một hằng số nhỏ hơn như `14` hoặc `9`. Ký pháp `O` chỉ yêu cầu tồn tại một hằng số phù hợp. Tối ưu hằng số có thể hữu ích trong một bài toán khác, nhưng thường không cần thiết cho chứng minh tiệm cận.
+Ta có:
 
-### 5.4. Chọn một ngưỡng chung
+    T(n) = 2Σ(i = 1..n) i + 3n
+         = n(n + 1) + 3n
+         = n² + 4n
 
-Giả sử cận trên đúng khi `n≥10`, còn cận dưới đúng khi `n≥25`. Để chứng minh `Θ`, ta chọn `n₀=25`, vì mọi `n≥25` đều thỏa cả hai điều kiện. Nói chung, dùng:
+Với n ≥ 1:
 
-\[
-n_0=\max(n_{0,upper},n_{0,lower}).
-\]
+    n² ≤ n² + 4n ≤ 5n²
 
-## 6. Chứng minh các quy tắc thường dùng từ định nghĩa
+Vậy T(n) = Θ(n²), với c₁ = 1, c₂ = 5 và n₀ = 1.
 
-Các quy tắc đại số của ký pháp tiệm cận đều có thể được suy ra bằng cách kết hợp những bất đẳng thức từ định nghĩa.
+### 9.3. Vòng lặp giảm một nửa
 
-### 6.1. Bỏ hằng số cộng và hệ số nhân dương
+Xét:
 
-Với `a>0`, `b≥0` và `n≥1`, xét `f(n)=an+b`. Ta có:
+    i = n
+    while i > 1:
+        i = i // 2
 
-\[
-an\le an+b\le(a+b)n.
-\]
+Sau mỗi lượt, i giảm theo tỷ lệ một nửa. Số lượt là cỡ log₂(n). Để chứng minh cận trên, ta có thể dùng bất đẳng thức: sau k lượt, giá trị không vượt quá n/2^k theo phép chia lấy phần nguyên. Chọn k = ceil(log₂ n), khi đó n/2^k ≤ 1 nên vòng lặp đã dừng.
 
-Chọn `c₁=a`, `c₂=a+b`, `n₀=1`, suy ra:
+Vì vậy số lượt là O(log n). Để chứng minh Ω(log n) cho phiên bản này, ta có thể xét trường hợp n là lũy thừa của 2. Khi n = 2^m, mỗi lượt chia đôi đúng một lần và cần m lượt để đạt 1. Vì m = log₂(n), số lượt là Θ(log n) trên các kích thước đó; nếu muốn một cận dưới cho mọi n đủ lớn, dùng số lượt chính xác floor(log₂ n) hoặc ceil(log₂ n) tùy quy tắc cập nhật và điều kiện dừng.
 
-\[
-an+b=\Theta(n).
-\]
+Ví dụ này cho thấy cần kiểm tra chính xác cách làm tròn và điều kiện dừng trước khi nêu công thức số lượt.
 
-Đây là chứng minh trực tiếp rằng hằng số cộng và hệ số nhân dương không làm thay đổi bậc tuyến tính.
+## 10. Chọn hằng số và ngưỡng một cách có hệ thống
 
-### 6.2. Tổng của hai hàm `O`
+Không có một cách chọn c và n₀ duy nhất. Mục tiêu là chọn những giá trị dễ chứng minh.
 
-Giả sử `f(n)=O(g(n))` và `h(n)=O(g(n))`. Theo định nghĩa, tồn tại các hằng số `c₁,c₂>0` và ngưỡng `n₁,n₂` sao cho:
+### 10.1. Ưu tiên bất đẳng thức đơn giản
 
-\[
-f(n)\le c_1g(n),\qquad h(n)\le c_2g(n)
-\]
+Với n ≥ 1 và 0 ≤ j ≤ k:
 
-khi `n` đủ lớn. Với `n≥max(n₁,n₂)`:
+    n^j ≤ n^k
 
-\[
-f(n)+h(n)\le(c_1+c_2)g(n).
-\]
+Với n ≥ 2:
 
-Chọn `c=c₁+c₂` và `n₀=max(n₁,n₂)`, ta có `f(n)+h(n)=O(g(n))`.
+    log₂(n) ≥ 1
 
-### 6.3. Tính bắc cầu
+Với n ≥ 1:
 
-Giả sử `f(n)=O(g(n))` và `g(n)=O(h(n))`. Khi đó, với các hằng số dương `c₁,c₂` và mọi `n` đủ lớn:
+    1 ≤ n
 
-\[
-f(n)\le c_1g(n),\qquad g(n)\le c_2h(n).
-\]
+Các bất đẳng thức này giúp thay thế số hạng bậc thấp bằng số hạng bậc cao hơn.
 
-Suy ra:
+### 10.2. Chọn ngưỡng để xử lý số hạng âm
 
-\[
-f(n)\le c_1c_2h(n).
-\]
+Nếu biểu thức có số hạng âm, hãy tìm n₀ sao cho số hạng bậc cao nhất lớn hơn tổng độ lớn của các số hạng âm.
 
-Chọn ngưỡng chung bằng giá trị lớn hơn của hai ngưỡng ban đầu, nên `f(n)=O(h(n))`. Các quy tắc tương tự cho `Ω` và `Θ` có thể được chứng minh bằng cách kết hợp cận dưới và cận trên tương ứng.
+Ví dụ, với:
 
-## 7. Phản ví dụ: khi một cận không thể đúng
+    f(n) = n² - 10n
 
-Để bác bỏ một phát biểu `f(n)=O(g(n))`, cần chứng minh rằng với mọi `c>0` và mọi ngưỡng `n₀`, luôn tồn tại một `n≥n₀` làm bất đẳng thức `f(n)≤c g(n)` sai.
+Muốn chứng minh f(n) ≥ (1/2)n², ta cần:
 
-Ví dụ, khẳng định `n²=O(n)` là sai. Nếu điều đó đúng, phải tồn tại `c>0` và `n₀` sao cho:
+    n² - 10n ≥ (1/2)n²
 
-\[
-n^2\le cn,\qquad \forall n\ge n_0.
-\]
+Tương đương:
 
-Với `n>0`, chia hai vế cho `n` được `n≤c`. Nhưng ta luôn có thể chọn số nguyên `n>max(c,n₀)`, tạo ra mâu thuẫn. Vì thế:
+    (1/2)n² ≥ 10n
 
-\[
-n^2\notin O(n).
-\]
+Với n dương, điều này đúng khi n ≥ 20. Chọn c = 1/2 và n₀ = 20.
 
-Tương tự, để bác bỏ `f(n)=Ω(g(n))`, ta cần chỉ ra rằng không có cặp hằng số `c,n₀` nào làm `f(n)≥c g(n)` đúng với mọi `n≥n₀`.
+Do đó:
 
-## 8. Phân biệt cận của hàm và trường hợp của thuật toán
+    n² - 10n = Ω(n²)
 
-Ký pháp `O`, `Ω`, `Θ` mô tả quan hệ giữa các hàm. Khi áp dụng cho thuật toán, cần chỉ rõ hàm đang mô tả điều gì.
+### 10.3. Không cần tối ưu hằng số
 
-Ví dụ, một thuật toán tìm kiếm tuyến tính có:
+Nếu một chứng minh cho c = 10 và n₀ = 1, không cần tiếp tục tìm c = 3,5 hoặc ngưỡng nhỏ nhất. Định nghĩa chỉ yêu cầu tồn tại một cặp hằng số hợp lệ.
 
-- Cận tốt nhất `Θ(1)` nếu phần tử cần tìm ở vị trí đầu tiên.
-- Cận xấu nhất `Θ(n)` nếu phải kiểm tra toàn bộ mảng.
-- Cận kỳ vọng `Θ(n)` trong mô hình vị trí tìm kiếm phân bố đều trên mảng có phần tử cần tìm.
+Tuy nhiên, hằng số quá nhỏ hoặc ngưỡng không được chứng minh sẽ làm lập luận sai. Hãy ưu tiên giá trị dễ kiểm tra và ghi rõ lý do.
 
-Phát biểu “tìm kiếm tuyến tính là `O(n)`” thường nói về cận trên thời gian xấu nhất. Nó không có nghĩa mọi lần chạy đều cần tuyến tính thao tác. Trước khi chứng minh từ định nghĩa, phải xác định hàm `T(n)` là trường hợp tốt nhất, xấu nhất hay kỳ vọng.
+### 10.4. Ngưỡng phải độc lập với n
 
-## 9. Các lỗi thường gặp khi chứng minh
+Không được chọn c = n hoặc n₀ = n để làm bất đẳng thức đúng cho từng trường hợp. c và n₀ phải là hằng số cố định, được chọn một lần cho toàn bộ các n đủ lớn.
 
-- **Chọn hằng số phụ thuộc vào `n`:** `c` phải cố định cho mọi `n≥n₀`.
-- **Không nêu `n₀`:** Một bất đẳng thức có thể chỉ đúng từ một ngưỡng nhất định.
-- **Chỉ thử vài giá trị nhỏ:** Ví dụ số không thay thế được chứng minh cho mọi `n` đủ lớn.
-- **Chứng minh `O` rồi kết luận `Θ`:** Cần thêm một cận dưới `Ω` cùng bậc.
-- **Dùng `Ω` như cận dưới cho mọi lần chạy:** Phải xác định rõ hàm chi phí và loại trường hợp.
-- **Bỏ số hạng âm một cách tùy tiện:** Cần chứng minh cận vẫn đúng sau khi bỏ hoặc chặn số hạng đó.
-- **Nhầm dấu bất đẳng thức:** `O` dùng cận trên, `Ω` dùng cận dưới, `Θ` cần cả hai.
-- **Tối ưu hằng số không cần thiết:** Chỉ cần một bộ hằng số hợp lệ.
-- **Không kiểm tra miền xác định:** Các giả định như `n≥1`, `g(n)>0` hoặc `n` nguyên cần được nêu.
+Ví dụ, nói f(n) ≤ n·g(n) không chứng minh f(n) = O(g(n)), vì hệ số n không phải hằng số.
 
-## 10. Quy trình tự kiểm tra một chứng minh
+## 11. Các quy tắc suy ra từ định nghĩa
 
-Trước khi hoàn tất, hãy kiểm tra:
+Nhiều quy tắc thường dùng có thể được chứng minh trực tiếp bằng cách kết hợp các hằng số.
 
-1. Đã định nghĩa rõ `f(n)`, `g(n)` và miền của `n` chưa?
-2. Đã xác định đang chứng minh `O`, `Ω` hay `Θ` chưa?
-3. Các hằng số được chọn có dương và độc lập với `n` không?
-4. Ngưỡng `n₀` có bảo đảm tất cả bất đẳng thức trung gian đúng không?
-5. Bất đẳng thức cuối có đúng với mọi `n≥n₀`, thay vì chỉ một vài giá trị không?
-6. Nếu chứng minh `Θ`, đã có cả cận trên và cận dưới chưa?
-7. Nếu hàm mô tả thuật toán, đã ghi rõ trường hợp tốt nhất, xấu nhất hoặc trung bình chưa?
+### 11.1. Bỏ hệ số hằng số
 
-## 11. Kết luận
+Nếu f(n) = O(g(n)) và a > 0 là hằng số, thì:
 
-Chứng minh trực tiếp từ định nghĩa tiệm cận là việc tìm các hằng số dương và một ngưỡng cố định để thiết lập bất đẳng thức giữa hàm chi phí và hàm tham chiếu. Với `O`, ta chứng minh cận trên; với `Ω`, ta chứng minh cận dưới; với `Θ`, ta phải chứng minh đồng thời cả hai cận cùng bậc.
+    a·f(n) = O(g(n))
 
-Khi giải bài toán, hãy bắt đầu từ biểu thức cụ thể, dùng bất đẳng thức phù hợp, chọn hằng số không phụ thuộc vào kích thước đầu vào và nêu rõ `n₀`. Cách trình bày này biến nhận xét “hàm tăng giống như `n²`” thành một lập luận có thể kiểm tra và tái sử dụng trong phân tích vòng lặp, tổng hữu hạn, hệ thức truy hồi và các thuật toán khác.
+Vì f(n) ≤ c·g(n), nhân hai vế với a:
+
+    a·f(n) ≤ (a·c)g(n)
+
+Chọn hằng số mới c' = a·c và giữ nguyên n₀.
+
+Tương tự, nhân g(n) với một hằng số dương không làm thay đổi lớp Θ.
+
+### 11.2. Cộng hai cận trên
+
+Nếu:
+
+    f(n) ≤ c₁g(n)
+    h(n) ≤ c₂g(n)
+
+với n đủ lớn, thì:
+
+    f(n) + h(n) ≤ (c₁ + c₂)g(n)
+
+Chọn ngưỡng chung bằng giá trị lớn hơn của hai ngưỡng ban đầu. Do đó:
+
+    f(n) + h(n) = O(g(n))
+
+Đây là lý do ta thường giữ số hạng tăng nhanh nhất khi cộng một số hữu hạn hàm không âm.
+
+### 11.3. Quan hệ bắc cầu
+
+Nếu f(n) = O(g(n)) và g(n) = O(h(n)), thì tồn tại c₁, c₂ và các ngưỡng tương ứng sao cho:
+
+    f(n) ≤ c₁g(n)
+    g(n) ≤ c₂h(n)
+
+Với n lớn hơn cả hai ngưỡng:
+
+    f(n) ≤ c₁c₂h(n)
+
+Vì c₁c₂ là hằng số dương, suy ra:
+
+    f(n) = O(h(n))
+
+Lập luận tương tự áp dụng cho Ω và Θ khi kết hợp các cận thích hợp.
+
+### 11.4. Tích các cận
+
+Nếu f(n) = O(g(n)) và h(n) = O(k(n)), với các hàm không âm từ một ngưỡng trở đi, thì:
+
+    f(n)h(n) = O(g(n)k(n))
+
+Thật vậy, nhân hai bất đẳng thức cận trên:
+
+    f(n)h(n) ≤ c₁c₂g(n)k(n)
+
+với n đủ lớn. Hằng số mới là c₁c₂.
+
+Các quy tắc này giúp rút ngắn chứng minh, nhưng mỗi quy tắc đều dựa trên giả định về dấu và ngưỡng. Nếu hàm có thể âm, không thể nhân bất đẳng thức mà không kiểm tra hướng bất đẳng thức.
+
+## 12. Phản chứng và cách bác bỏ một cận sai
+
+Để bác bỏ mệnh đề f(n) = O(g(n)), cần chứng minh không tồn tại c > 0 và n₀ thỏa định nghĩa. Một cách thường dùng là giả sử có c và n₀ rồi chọn một n đủ lớn làm bất đẳng thức thất bại.
+
+Ví dụ, chứng minh n² không thuộc O(n):
+
+Giả sử tồn tại c > 0 và n₀ sao cho:
+
+    n² ≤ cn
+
+với mọi n ≥ n₀.
+
+Với n dương, chia cho n:
+
+    n ≤ c
+
+Chọn n là số nguyên lớn hơn cả c và n₀. Khi đó n > c, mâu thuẫn. Vậy n² không thuộc O(n).
+
+Tương tự, để bác bỏ f(n) = Ω(g(n)), ta có thể giả sử tồn tại c > 0 và n₀ sao cho f(n) ≥ c·g(n), rồi tìm một dãy đầu vào đủ lớn mà tỷ số f(n)/g(n) tiến về 0.
+
+### 12.1. Dùng tỷ số như công cụ gợi ý
+
+Xét tỷ số:
+
+    f(n) / g(n)
+
+Nếu tỷ số bị chặn trên bởi một hằng số dương từ một ngưỡng trở đi, đó là dấu hiệu để chứng minh f(n) = O(g(n)). Nếu tỷ số bị chặn dưới bởi một hằng số dương, đó là dấu hiệu cho Ω. Nếu tỷ số tiến đến một hằng số dương hữu hạn, thường có thể suy ra Θ.
+
+Tuy nhiên, tỷ số chỉ là công cụ hỗ trợ. Khi đề bài yêu cầu chứng minh trực tiếp từ định nghĩa, hãy chuyển nhận xét về tỷ số thành bất đẳng thức với hằng số và ngưỡng cụ thể.
+
+Ví dụ:
+
+    lim(n→∞) (3n² + 5n + 2)/n² = 3
+
+Giới hạn bằng 3 gợi ý hàm có cùng bậc với n². Chứng minh trực tiếp vẫn có thể dùng c₁ = 3, c₂ = 10 và n₀ = 1 như các ví dụ trước.
+
+## 13. Những lỗi thường gặp khi chứng minh
+
+**Không nêu hằng số.** Viết “các số hạng bậc thấp không đáng kể” chỉ là trực giác. Cần chỉ ra c cụ thể hoặc giải thích cách chọn c.
+
+**Không nêu ngưỡng.** Một bất đẳng thức có thể chỉ đúng khi n đủ lớn. Hãy ghi n₀ và chứng minh mọi n ≥ n₀ đều thỏa.
+
+**Chọn hằng số phụ thuộc n.** c = n không phải hằng số trong định nghĩa. Hệ số phải cố định khi n thay đổi.
+
+**Chứng minh một phía rồi kết luận Θ.** O chỉ cho cận trên, Ω chỉ cho cận dưới. Muốn kết luận Θ cần cả hai.
+
+**Dùng một vài giá trị thử.** Bất đẳng thức đúng tại n = 10, 100 hoặc 1000 không chứng minh nó đúng với mọi n đủ lớn.
+
+**Bỏ qua điều kiện không âm.** Nhân hoặc chia bất đẳng thức với một biểu thức âm có thể đảo chiều. Hãy xác định dấu trước khi biến đổi.
+
+**Nhầm cận chặt với cận trên.** Nếu f(n) = Θ(n²), thì cũng đúng là f(n) = O(n³). O(n³) không sai, nhưng yếu hơn cận chặt Θ(n²).
+
+**Dùng quy tắc giới hạn mà không kiểm tra điều kiện.** Tỷ số có thể không xác định, dao động hoặc có giới hạn vô hạn. Khi đó cần lập luận khác.
+
+## 14. Quy trình viết một chứng minh hoàn chỉnh
+
+Khi được yêu cầu chứng minh một cận tiệm cận, hãy đi theo thứ tự:
+
+1. **Xác định ký hiệu cần chứng minh.** Đó là O, Ω hay Θ?
+2. **Viết đúng định nghĩa.** Ghi bất đẳng thức, hằng số dương và ngưỡng.
+3. **Xác định miền n.** Thường là số nguyên dương; ghi rõ nếu có điều kiện khác.
+4. **Phân tích biểu thức.** Tìm số hạng chi phối hoặc bất đẳng thức đơn giản có thể dùng.
+5. **Chọn n₀.** Đặt ngưỡng để các bất đẳng thức phụ đúng, đặc biệt khi có logarit hoặc số hạng âm.
+6. **Chọn hằng số.** Chọn giá trị dễ chứng minh, không cần tối ưu.
+7. **Chứng minh cho n tùy ý đủ lớn.** Bắt đầu bằng “Với mọi n ≥ n₀...” và biến đổi từng bước.
+8. **Kết luận theo định nghĩa.** Nêu rõ hằng số và ngưỡng đã chọn.
+9. **Nếu cần Θ, chứng minh cả hai phía.** Không suy ra cận dưới chỉ từ cận trên.
+
+Một chứng minh tốt cho phép người đọc kiểm tra từng bước mà không cần đoán ý người viết.
+
+## 15. Bài tập tự kiểm tra
+
+### Bài 1: Cận trên của đa thức
+
+Chứng minh:
+
+    7n² + 4n + 9 = O(n²)
+
+**Đáp án tham khảo:** Với n ≥ 1, n ≤ n² và 1 ≤ n². Do đó:
+
+    7n² + 4n + 9 ≤ 7n² + 4n² + 9n² = 20n²
+
+Chọn c = 20 và n₀ = 1.
+
+### Bài 2: Cận dưới của đa thức
+
+Chứng minh:
+
+    7n² + 4n + 9 = Ω(n²)
+
+**Đáp án tham khảo:** Với n ≥ 1, các số hạng 4n và 9 không âm, nên:
+
+    7n² + 4n + 9 ≥ 7n²
+
+Chọn c = 7 và n₀ = 1.
+
+### Bài 3: Kết luận Θ
+
+Dùng hai bài trên để chứng minh:
+
+    7n² + 4n + 9 = Θ(n²)
+
+**Đáp án tham khảo:** Cận dưới dùng c₁ = 7; cận trên dùng c₂ = 20; chọn n₀ = 1. Cả hai bất đẳng thức cùng đúng với mọi n ≥ 1.
+
+### Bài 4: Bác bỏ cận trên
+
+Chứng minh n³ không thuộc O(n²).
+
+**Đáp án tham khảo:** Giả sử n³ ≤ cn² với mọi n ≥ n₀. Chia cho n² dương, ta được n ≤ c. Chọn n nguyên lớn hơn c và n₀ thì mâu thuẫn.
+
+### Bài 5: Chứng minh quan hệ với logarit
+
+Chứng minh n = O(n log₂ n) trên miền n ≥ 2.
+
+**Đáp án tham khảo:** Với n ≥ 2, log₂ n ≥ 1. Nhân với n dương, ta được n ≤ n log₂ n. Chọn c = 1 và n₀ = 2.
+
+### Bài 6: Tổng số lượt của vòng lặp
+
+Một thuật toán có T(n) = 4n² + 6n + 1 phép toán. Chứng minh T(n) = Θ(n²).
+
+**Đáp án tham khảo:** Với n ≥ 1, n ≤ n² và 1 ≤ n²:
+
+    T(n) ≤ 4n² + 6n² + n² = 11n²
+
+Mặt khác T(n) ≥ 4n². Chọn c₁ = 4, c₂ = 11 và n₀ = 1.
+
+### Bài 7: Chọn ngưỡng cho hệ số âm
+
+Tìm c và n₀ để chứng minh:
+
+    n² - 12n + 5 = Ω(n²)
+
+**Đáp án tham khảo:** Với n ≥ 24, 12n ≤ n²/2. Do đó:
+
+    n² - 12n + 5 ≥ n²/2
+
+Có thể chọn c = 1/2 và n₀ = 24.
+
+## 16. Kết nối với phân tích thuật toán
+
+Khi phân tích một thuật toán, ta thường đếm số thao tác để có một hàm T(n), rồi chứng minh hàm đó thuộc một lớp tiệm cận. Việc đếm thao tác và việc chứng minh cận là hai công việc riêng:
+
+- Mô hình thuật toán cho biết T(n) được tạo thành từ những thao tác nào.
+- Phân tích toán học biến số thao tác thành tổng hoặc biểu thức.
+- Chứng minh trực tiếp xác nhận biểu thức bị chặn bởi một hàm tiệm cận với các hằng số phù hợp.
+
+Ví dụ, nếu một thuật toán có hai vòng lặp lồng nhau và số lượt tổng cộng là n(n + 1)/2, ta không chỉ nói “có hai vòng nên là O(n²)”. Ta có thể viết công thức, rồi chứng minh:
+
+    n²/2 ≤ n(n + 1)/2 ≤ n²
+
+với mọi n ≥ 1. Từ đó kết luận Θ(n²).
+
+Cũng cần nhớ rằng cận tiệm cận không phải thời gian thực tế theo giây. Hai thuật toán có cùng Θ(n log n) vẫn có thể khác nhau về hằng số, truy cập bộ nhớ, I/O và chi phí giao tiếp. Chứng minh tiệm cận xác định xu hướng tăng trưởng; đo thực nghiệm và mô hình tài nguyên bổ sung thông tin để lựa chọn giải pháp trong môi trường cụ thể.
+
+## 17. Ghi nhớ
+
+Chứng minh trực tiếp từ định nghĩa tiệm cận là tìm hằng số và ngưỡng để thiết lập bất đẳng thức cho mọi kích thước đủ lớn. O lớn cần cận trên, Ω lớn cần cận dưới, còn Θ lớn cần cả hai. Hằng số và ngưỡng phải cố định, không phụ thuộc vào n.
+
+Khi làm bài, hãy bắt đầu bằng định nghĩa, chọn ngưỡng để xử lý các số hạng bậc thấp hoặc hệ số âm, rồi dùng các bất đẳng thức đơn giản để chặn biểu thức. Nếu cần bác bỏ một cận, có thể giả sử tồn tại hằng số rồi chọn n đủ lớn để tạo mâu thuẫn. Cuối cùng, liên hệ hàm đã chứng minh với số phép toán thực sự của thuật toán để kết luận độ phức tạp có căn cứ.

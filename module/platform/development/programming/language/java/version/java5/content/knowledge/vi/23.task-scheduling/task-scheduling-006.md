@@ -1,309 +1,411 @@
 # Ảnh hưởng của ngoại lệ đến các lần chạy tiếp theo
 
-## 1. Một lượt lỗi có thể làm một chuỗi định kỳ ngừng hẳn
+## 1. Bối cảnh và mục tiêu
 
-Một công việc được lập lịch chạy mỗi giây không có nghĩa nó sẽ luôn tiếp tục chạy bất chấp mọi ngoại lệ. Với `scheduleAtFixedRate` và `scheduleWithFixedDelay`, nếu một lượt ném ngoại lệ ra ngoài Runnable, các lượt tiếp theo của **đăng ký định kỳ đó** bị ngừng.
+Java 5 đưa `ScheduledExecutorService` vào gói `java.util.concurrent` để lên lịch chạy tác vụ một lần hoặc chạy định kỳ. API này vẫn được dùng trong Java hiện đại để làm mới cache, kiểm tra trạng thái dịch vụ, dọn dữ liệu hết hạn, lấy số liệu và thực hiện các công việc nền theo chu kỳ.
 
-Điều này dễ bị nhầm với scheduler đã chết: ứng dụng không còn thấy bản cập nhật định kỳ, nhưng luồng của scheduler vẫn có thể xử lý những công việc khác.
+Một quy tắc quan trọng dễ bị bỏ sót: **nếu một lần chạy của tác vụ định kỳ kết thúc bằng exception, các lần chạy tiếp theo của chính tác vụ đó sẽ bị ngăn lại**. Executor không tự bỏ qua lỗi rồi tiếp tục lịch như thể không có chuyện gì xảy ra.
 
-Cần phân biệt ba đối tượng:
+Quy tắc áp dụng cho cả:
 
-```text
-scheduler                  bộ thực thi quản lý luồng và lịch
-một đăng ký định kỳ          chuỗi lặp của một công việc
-một lượt thực thi            một lần Runnable được gọi trong chuỗi
-```
+- `scheduleAtFixedRate(...)`: lên lịch theo chu kỳ cố định.
+- `scheduleWithFixedDelay(...)`: lên lịch với khoảng nghỉ tính từ khi lần chạy trước kết thúc.
 
-Ngoại lệ từ một lượt có thể kết thúc chuỗi của nó; không đồng nghĩa tự động shutdown toàn bộ scheduler. Kiến thức này còn áp dụng trong Java hiện nay; ví dụ chính chạy bằng Java 17 trở lên.
+Sau bài học, bạn có thể:
 
-## 2. Hợp đồng áp dụng cho cả fixed rate và fixed delay
+- Phân biệt tác động của exception với tác vụ một lần và tác vụ định kỳ.
+- Hiểu trạng thái `ScheduledFuture` khi tác vụ định kỳ thất bại.
+- Nhận biết vì sao `Future.get()` ném `ExecutionException`.
+- Chủ động quyết định tiếp tục, dừng hoặc thử lại khi một lần chạy lỗi.
+- Thiết kế retry có giới hạn, ghi log và quản lý vòng đời scheduler đúng cách.
 
-| Cách lập lịch | Lượt thành công bình thường | Lượt ném ngoại lệ ra ngoài |
-|---|---|---|
-| `schedule(Runnable/Callable, delay, unit)` | Công việc một lần hoàn tất, không có chuỗi tự lặp | Future của công việc báo thất bại |
-| `scheduleAtFixedRate` | Tiếp tục các mốc theo chu kỳ dự kiến | Các lượt sau của đăng ký bị ngừng |
-| `scheduleWithFixedDelay` | Chờ khoảng nghỉ sau khi xong rồi chạy lượt tiếp | Các lượt sau của đăng ký bị ngừng |
+## 2. Scheduler chạy tác vụ một lần và định kỳ
 
-Đổi fixed rate sang fixed delay không tự giải quyết việc chuỗi dừng do ngoại lệ. Hai API khác cách tính thời điểm tiếp theo, nhưng cùng có quy tắc ngừng khi một lượt kết thúc bằng lỗi không được xử lý trong Runnable. [Hợp đồng các phương thức định kỳ](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html).
+`ScheduledExecutorService` mở rộng `ExecutorService`, cung cấp bốn phương thức lên lịch chính:
 
-“Có ngoại lệ trong một đoạn mã” và “ngoại lệ thoát khỏi lượt” cũng khác nhau. Nếu Runnable bắt một lỗi dự kiến, xử lý hợp lệ rồi kết thúc bình thường, scheduler có thể tiếp tục chuỗi. Khi đó ứng dụng đã chủ động chọn ý nghĩa của lỗi, không phải scheduler bỏ qua nó.
+| Phương thức | Hành vi |
+| --- | --- |
+| `schedule(Runnable, delay, unit)` | Chạy một lần sau thời gian trễ chỉ định. |
+| `schedule(Callable<V>, delay, unit)` | Chạy một lần sau thời gian trễ và có kết quả kiểu `V`. |
+| `scheduleAtFixedRate(Runnable, initialDelay, period, unit)` | Chạy định kỳ theo mốc thời gian bắt đầu dự kiến cách nhau một khoảng `period`. |
+| `scheduleWithFixedDelay(Runnable, initialDelay, delay, unit)` | Chạy định kỳ; tính khoảng `delay` từ lúc lần chạy trước kết thúc đến lần tiếp theo bắt đầu. |
 
-## 3. ScheduledFuture biểu diễn trạng thái của cả chuỗi
+Ví dụ tạo scheduler:
 
-Phương thức đăng ký định kỳ trả `ScheduledFuture<?>`. Tay cầm này theo dõi chuỗi lặp, không phải Future riêng cho lượt thứ nhất.
+~~~java
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(2);
+~~~
 
-- Khi chuỗi còn lặp bình thường, `get()` không trả một giá trị sau mỗi tick.
-- Khi chuỗi bị hủy, get báo CancellationException.
-- Khi một lượt thất bại làm chuỗi kết thúc bất thường, get báo ExecutionException với nguyên nhân gốc.
-- `isDone()` bằng true không tự phân biệt thất bại với hủy; cần xét trạng thái/kết quả tương ứng.
+Pool có hai worker nên có thể chạy hai tác vụ độc lập cùng lúc. Tuy nhiên, **các lần chạy của cùng một tác vụ định kỳ không chồng lấn nhau**. Nếu một lần chạy chưa kết thúc, lần chạy kế tiếp của chính tác vụ đó chưa bắt đầu. Tác vụ định kỳ khác vẫn có thể chạy trên worker còn lại.
 
-Ví dụ minh họa bên trong một phương thức đã có scheduler và xử lý các ngoại lệ cần thiết:
+## 3. Exception làm dừng các lần chạy định kỳ tiếp theo
 
-```java
-ScheduledFuture<?> handle = scheduler.scheduleAtFixedRate(
-        () -> { throw new IllegalStateException("invalid state"); },
-        0, 1, TimeUnit.SECONDS);
+Theo hợp đồng của `ScheduledExecutorService`, nếu một lần thực thi của tác vụ được gửi bằng `scheduleAtFixedRate` hoặc `scheduleWithFixedDelay` kết thúc do exception, các lần thực thi tiếp theo của tác vụ đó bị suppressed (không được lên lịch chạy tiếp).
 
-try {
-    handle.get();
-} catch (ExecutionException ex) {
-    Throwable cause = ex.getCause();
-}
-```
+Ví dụ:
 
-Đây là minh họa đường lỗi, không phải khuyến nghị chờ vô hạn mọi periodic Future trong luồng xử lý yêu cầu. Trong kiểm chứng hoặc giám sát cần giới hạn chờ phù hợp. `get(timeout, unit)` chỉ timeout ở phía chờ nếu chuỗi còn hoạt động; timeout đó không tự hủy chuỗi. [Future](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html).
+~~~java
+ScheduledExecutorService scheduler =
+        Executors.newSingleThreadScheduledExecutor();
 
-## 4. Vì sao có thể không thấy stack trace như mong đợi?
+ScheduledFuture<?> future = scheduler.scheduleAtFixedRate(
+        new Runnable() {
+            public void run() {
+                System.out.println("Bắt đầu kiểm tra");
+                throw new IllegalStateException("Không đọc được trạng thái");
+            }
+        },
+        0,
+        1,
+        TimeUnit.SECONDS);
+~~~
 
-ScheduledThreadPoolExecutor dùng đối tượng công việc có khả năng giữ trạng thái Future. Lỗi từ phần tính toán có thể được giữ trong đối tượng lịch, thay vì thoát ra khỏi luồng rồi kích hoạt UncaughtExceptionHandler.
+Lần chạy đầu tiên ném `IllegalStateException`. Scheduler ghi nhận tác vụ định kỳ đã hoàn tất bất thường; lần chạy thứ hai sau một giây sẽ không diễn ra. Pool vẫn tồn tại và có thể nhận các tác vụ khác, nhưng lịch định kỳ này đã kết thúc.
 
-Do đó, cài handler ở ThreadFactory chưa đủ để quan sát mọi chuỗi định kỳ thất bại. Nếu bỏ tay cầm sau khi đăng ký, một công việc có thể ngừng lặp mà không có đường báo lỗi ứng dụng mong đợi.
+### Ví dụ quan sát bằng `Future`
 
-Tài liệu ScheduledThreadPoolExecutor cũng lưu ý afterExecute thường nhận Throwable bằng null vì công việc được bọc dưới dạng ScheduledFuture, kể cả khi lệnh bên trong đã thất bại. Nếu dùng hook để giám sát, phải hiểu đối tượng đang quan sát. Đặc biệt, không gọi get không thời hạn trên một periodic Future còn chạy bình thường ngay trong afterExecute: Future đó đại diện cả chuỗi nên chưa done. [ScheduledThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html).
+`scheduleAtFixedRate` và `scheduleWithFixedDelay` trả về `ScheduledFuture<?>`. Có thể gọi `get()` để quan sát lỗi sau khi tác vụ đã kết thúc bất thường:
 
-Với triển khai chuẩn, phần chạy định kỳ chỉ được đưa trở lại lịch sau một lượt hoàn tất theo đường phù hợp; khi lỗi được giữ, nó không tiếp tục tái lập lịch lượt sau. Đây là cách đọc cơ chế từ [mã nguồn OpenJDK](https://raw.githubusercontent.com/openjdk/jdk/jdk-25-ga/src/java.base/share/classes/java/util/concurrent/ScheduledThreadPoolExecutor.java), không phải một lý do để phụ thuộc vào tên lớp nội bộ của scheduler.
-
-## 5. Chương trình đầy đủ: hai chuỗi lỗi và một chuỗi xử lý lỗi dự kiến
-
-Thí nghiệm có ba phần:
-
-1. Fixed rate ném lỗi ở lượt thứ hai, sau đó chuỗi kết thúc thất bại.
-2. Fixed delay cũng ném lỗi ở lượt thứ hai, cho thấy đổi kiểu lịch không tránh quy tắc đó.
-3. Một chuỗi bắt riêng một lỗi mô phỏng được dự kiến ở lượt đầu, tiếp tục tới lượt thứ ba rồi được main hủy.
-
-Tác vụ một lần chạy sau hai chuỗi thất bại xác nhận scheduler vẫn phục vụ việc khác. Latch ở lượt ba làm số đếm cuối ổn định; không đợi bằng một khoảng sleep rồi đoán số tick đã chạy.
-
-Lưu thành `PeriodicExceptionDemo.java`:
-
-```java
-import java.util.concurrent.CountDownLatch;
+~~~java
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class PeriodicExceptionDemo {
-    static final class SampleTransientFailure extends RuntimeException {
-        SampleTransientFailure(String message) {
-            super(message);
-        }
-    }
+public class PeriodicFailureDemo {
+    public static void main(String[] args) {
+        ScheduledExecutorService scheduler =
+                Executors.newSingleThreadScheduledExecutor();
+        final AtomicInteger runs = new AtomicInteger();
 
-    private static void failingSeries(
-            ScheduledThreadPoolExecutor scheduler,
-            String label, boolean fixedRate) throws Exception {
-        AtomicInteger calls = new AtomicInteger();
-        Runnable work = () -> {
-            if (calls.incrementAndGet() == 2) {
-                throw new IllegalStateException("failure on second run");
-            }
-        };
-
-        ScheduledFuture<?> handle = fixedRate
-                ? scheduler.scheduleAtFixedRate(
-                        work, 0, 10, TimeUnit.MILLISECONDS)
-                : scheduler.scheduleWithFixedDelay(
-                        work, 0, 10, TimeUnit.MILLISECONDS);
-        try {
-            handle.get(10, TimeUnit.SECONDS);
-            throw new AssertionError("Expected ExecutionException");
-        } catch (ExecutionException ex) {
-            System.out.println(label + " runs: " + calls.get());
-            System.out.println(label + " cause: "
-                    + ex.getCause().getClass().getSimpleName());
-            System.out.println(label + " done: " + handle.isDone());
-            System.out.println(label + " cancelled: " + handle.isCancelled());
-        } finally {
-            handle.cancel(true);
-        }
-    }
-
-    public static void main(String[] args) throws Exception {
-        ScheduledThreadPoolExecutor scheduler =
-                new ScheduledThreadPoolExecutor(1);
-        scheduler.setRemoveOnCancelPolicy(true);
-        scheduler.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
-        AtomicInteger recoveredCalls = new AtomicInteger();
-        AtomicInteger handledFailures = new AtomicInteger();
-        CountDownLatch thirdStarted = new CountDownLatch(1);
-        CountDownLatch releaseThird = new CountDownLatch(1);
-        ScheduledFuture<?> recovered = null;
+        ScheduledFuture<?> future = scheduler.scheduleAtFixedRate(
+                new Runnable() {
+                    public void run() {
+                        int current = runs.incrementAndGet();
+                        System.out.println("Lần chạy " + current);
+                        if (current == 2) {
+                            throw new IllegalStateException("Lỗi ở lần chạy 2");
+                        }
+                    }
+                },
+                0,
+                100,
+                TimeUnit.MILLISECONDS);
 
         try {
-            failingSeries(scheduler, "fixed rate", true);
-            failingSeries(scheduler, "fixed delay", false);
-            ScheduledFuture<String> probe = scheduler.schedule(
-                    () -> "available", 0, TimeUnit.MILLISECONDS);
-            System.out.println("scheduler after failures: "
-                    + probe.get(10, TimeUnit.SECONDS));
-
-            Runnable recoverableWork = () -> {
-                int call = recoveredCalls.incrementAndGet();
-                try {
-                    if (call == 1) {
-                        throw new SampleTransientFailure("temporary sample");
-                    }
-                } catch (SampleTransientFailure ex) {
-                    handledFailures.incrementAndGet();
-                }
-
-                if (call == 3) {
-                    thirdStarted.countDown();
-                    try {
-                        releaseThird.await();
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                        throw new IllegalStateException("Task interrupted", ex);
-                    }
-                }
-            };
-            recovered = scheduler.scheduleAtFixedRate(
-                    recoverableWork, 0, 10, TimeUnit.MILLISECONDS);
-            if (!thirdStarted.await(10, TimeUnit.SECONDS)) {
-                throw new AssertionError("Recovered series did not reach run 3");
-            }
-            recovered.cancel(false);
-            releaseThird.countDown();
-
-            scheduler.shutdown();
-            if (!scheduler.awaitTermination(10, TimeUnit.SECONDS)) {
-                throw new AssertionError("Scheduler did not terminate");
-            }
-            System.out.println("recovered runs: " + recoveredCalls.get());
-            System.out.println("handled expected failures: "
-                    + handledFailures.get());
-            System.out.println("recovered cancelled: " + recovered.isCancelled());
+            future.get();
+        } catch (ExecutionException e) {
+            System.out.println("Tác vụ định kỳ đã dừng: " + e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } finally {
-            if (recovered != null) {
-                recovered.cancel(true);
-            }
-            releaseThird.countDown();
+            System.out.println("isDone = " + future.isDone());       // true
+            System.out.println("isCancelled = " + future.isCancelled()); // false
             scheduler.shutdownNow();
-            try {
-                if (!scheduler.awaitTermination(10, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("Cleanup did not terminate");
-                }
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-            }
         }
     }
 }
-```
+~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Trong ví dụ, lần chạy đầu thành công, lần thứ hai ném exception. `future.get()` chờ đến khi tác vụ định kỳ kết thúc bất thường rồi ném `ExecutionException`; nguyên nhân gốc nằm trong `getCause()`.
 
-```shell
-javac --release 17 PeriodicExceptionDemo.java
-java PeriodicExceptionDemo
-```
+Trạng thái cần phân biệt:
 
-Stdout khi thí nghiệm hoàn thành bình thường:
+- `isDone()` là `true` vì tác vụ định kỳ đã kết thúc, dù kết thúc do exception.
+- `isCancelled()` là `false` vì tác vụ không bị hủy bằng thao tác cancel; nó thất bại.
+- `get()` ném `ExecutionException` vì lần chạy định kỳ kết thúc bất thường.
 
-```text
-fixed rate runs: 2
-fixed rate cause: IllegalStateException
-fixed rate done: true
-fixed rate cancelled: false
-fixed delay runs: 2
-fixed delay cause: IllegalStateException
-fixed delay done: true
-fixed delay cancelled: false
-scheduler after failures: available
-recovered runs: 3
-handled expected failures: 1
-recovered cancelled: true
-```
+Đừng gọi `get()` ngay sau khi đăng ký một tác vụ định kỳ bình thường rồi kỳ vọng nhận kết quả của một lần chạy. Khi tác vụ vẫn tiếp tục chạy định kỳ, `get()` thường chờ cho đến khi tác vụ bị hủy hoặc kết thúc bất thường.
 
-### Đọc kết quả theo nguyên nhân
+## 4. Phân biệt tác vụ một lần và tác vụ định kỳ
 
-Hai Future đầu done vì thất bại, không phải vì bị hủy. `cancel(true)` trong finally không đổi một Future đã kết thúc thất bại thành một kết quả thành công; đoạn đó chỉ bảo đảm thí nghiệm có đường dừng nếu lỗi khác làm rời phương thức sớm.
+Exception của một tác vụ một lần cũng được lưu trong `ScheduledFuture`, nhưng nó không có “lần chạy kế tiếp” để bị ngăn.
 
-Probe trả `available`, cho thấy scheduler một luồng vẫn nhận và xử lý việc mới. Không cần dựa vào tên luồng hoặc đoán luồng đã được thay chưa để chứng minh điều này.
+~~~java
+ScheduledExecutorService scheduler =
+        Executors.newSingleThreadScheduledExecutor();
 
-Chuỗi thứ ba bắt đúng lỗi mô phỏng đã được ứng dụng phân loại, nên lượt đầu vẫn kết thúc bình thường từ góc nhìn scheduler và chuỗi tiếp tục. Nó dừng vì main chủ động cancel ở lượt thứ ba, không phải lỗi mô phỏng đầu tiên.
+ScheduledFuture<?> oneShot = scheduler.schedule(
+        new Runnable() {
+            public void run() {
+                throw new IllegalArgumentException("Dữ liệu không hợp lệ");
+            }
+        },
+        0,
+        TimeUnit.MILLISECONDS);
 
-## 6. Chọn tiếp tục hay dừng là chính sách ứng dụng
+try {
+    oneShot.get();
+} catch (ExecutionException e) {
+    System.out.println("Tác vụ một lần thất bại: " + e.getCause());
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+}
 
-Không phải mọi ngoại lệ đều nên làm chuỗi ngừng, và cũng không phải mọi ngoại lệ đều nên bị bắt để tiếp tục. Cần xác định loại lỗi và trạng thái sau lỗi:
+// Scheduler vẫn có thể thực thi một tác vụ khác.
+scheduler.schedule(
+        new Runnable() {
+            public void run() {
+                System.out.println("Tác vụ tiếp theo vẫn chạy");
+            }
+        },
+        0,
+        TimeUnit.MILLISECONDS);
+~~~
 
-| Tình huống | Hướng xử lý cần cân nhắc |
-|---|---|
-| Một lần đọc nguồn dữ liệu tạm thời thất bại, trạng thái cũ vẫn dùng được | Ghi nhận rõ, có thể cho chuỗi tiếp tục theo chính sách |
-| Đầu vào/cấu hình không hợp lệ kéo dài | Báo lỗi, ngừng hoặc chặn tiếp tục cho tới khi sửa |
-| Công việc đã cập nhật một phần rồi lỗi | Kiểm tra tính nhất quán và đường phục hồi trước khi chạy lượt sau |
-| Luồng nhận yêu cầu ngắt do dừng hệ thống | Tôn trọng tín hiệu ngắt và vòng đời, không tự coi như lỗi tạm để lặp tiếp |
-| Tài nguyên hoặc runtime gặp lỗi nghiêm trọng | Không che bằng một catch rộng rồi báo hệ thống khỏe |
+Tác vụ một lần thất bại không tự động shutdown scheduler. Những tác vụ đã lên lịch khác vẫn có thể chạy. Với tác vụ định kỳ, exception ngăn **các lần chạy tiếp theo của chính lịch đó**, không đồng nghĩa toàn bộ executor dừng hoạt động.
 
-Một khối catch có chủ đích nên cho biết đã xử lý loại lỗi nào, công việc còn an toàn để chạy tiếp không và lỗi được quan sát ở đâu. Chỉ `printStackTrace()` hoặc bỏ trống catch có thể giúp lịch tiếp tục nhưng chưa tạo một chính sách phục hồi đáng tin.
+| Tình huống | Trạng thái sau exception |
+| --- | --- |
+| `schedule(Runnable, ...)` | Tác vụ một lần hoàn tất bất thường; không có lần chạy tiếp theo. |
+| `schedule(Callable, ...)` | `ScheduledFuture` hoàn tất bất thường; `get()` ném `ExecutionException`. |
+| `scheduleAtFixedRate(...)` | Lịch định kỳ bị chấm dứt; lần chạy tiếp theo bị suppressed. |
+| `scheduleWithFixedDelay(...)` | Lịch định kỳ bị chấm dứt; lần chạy tiếp theo bị suppressed. |
+| Một tác vụ khác trong cùng scheduler | Vẫn có thể chạy nếu executor chưa shutdown và còn worker. |
 
-Ví dụ `SampleTransientFailure` là lỗi mô phỏng để làm rõ đường điều khiển. Nó không có nghĩa mọi `RuntimeException` hoặc mọi lỗi mạng ngoài đời đều là tạm thời và nên lặp tiếp không giới hạn.
+## 5. Vì sao exception không tự được bỏ qua?
 
-## 7. Ghi nhận lỗi mà không tự làm sai ý nghĩa thành công
+Scheduler không thể tự quyết định exception nào có thể bỏ qua và exception nào cho thấy trạng thái hệ thống đã không còn đáng tin cậy.
 
-Nếu Runnable bắt ngoại lệ rồi trả bình thường, periodic Future không tự cho biết lượt đó thất bại nghiệp vụ. Cần một kênh quan sát cho từng lượt, chẳng hạn bộ đếm lỗi, lần thành công cuối, mã nguyên nhân và trạng thái phục hồi.
+Ví dụ:
 
-Phân biệt các đại lượng:
+- Lỗi kết nối tạm thời có thể được xử lý bằng retry.
+- Dữ liệu đầu vào sai có thể cần ghi nhận và bỏ qua bản ghi đó.
+- Lỗi cấu hình có thể cần dừng tác vụ để người vận hành sửa.
+- Lỗi bất biến dữ liệu có thể yêu cầu dừng và cảnh báo ngay.
 
-- Lần tác vụ được gọi gần nhất.
-- Lần nghiệp vụ thành công gần nhất.
-- Số lỗi liên tiếp và thời gian lỗi bắt đầu.
-- Trạng thái chuỗi: còn đăng ký, kết thúc thất bại, bị hủy hoặc scheduler đã dừng.
+Nếu scheduler tự động bỏ qua mọi exception, ứng dụng có thể âm thầm chạy sai trong thời gian dài. Vì vậy, hợp đồng chọn cách an toàn: khi lần chạy định kỳ kết thúc bất thường, nó không tự chạy lại.
 
-Một công việc có thể vẫn tick mỗi giây nhưng thất bại mọi lượt. “Có log bắt đầu” không đồng nghĩa hệ thống đang cập nhật thành công. Ngược lại, không có tick có thể do công việc đang bị chặn lâu chứ chưa chắc Future đã thất bại.
+`Runnable.run()` không khai báo checked exception. Nếu công việc gọi API có thể ném checked exception như `IOException`, mã phải bắt hoặc chuyển thành exception unchecked. Nếu không xử lý lỗi trong thân `run()`, exception thoát ra sẽ làm dừng lịch định kỳ.
 
-Ghi log cần giữ nguyên nhân hữu ích, đồng thời tránh lặp vô hạn một thông báo giống nhau ở nhịp cao. Gộp/chặn tần suất log là chính sách quan sát; không được làm mất trạng thái lỗi hoặc che việc chuỗi không còn tiến triển.
+## 6. Muốn lịch tiếp tục: xử lý exception bên trong `run()`
 
-## 8. Phục hồi sau lỗi phải xét nhịp và tác dụng phụ
+Nếu nghiệp vụ cho phép tiếp tục sau lỗi tạm thời, hãy bắt exception **bên trong tác vụ định kỳ** và để phương thức `run()` kết thúc bình thường:
 
-Nếu một chuỗi fixed rate có nhiều mốc trễ, sau một pha chậm hoặc một lỗi được bắt, các lượt sau có thể chạy gần nhau. Một catch rồi cho tiếp tục không tự thêm backoff. Với fixed delay, có một khoảng nghỉ sau lượt trước hoàn tất, nhưng đó cũng không phải một chính sách thử lại tăng dần theo lỗi.
+~~~java
+ScheduledExecutorService scheduler =
+        Executors.newSingleThreadScheduledExecutor();
 
-Nếu cần backoff, số lần thử tối đa hoặc tạm ngừng khi phụ thuộc không phục hồi, phải mô tả chúng riêng. Có thể dùng một cách điều phối lập lịch lại theo trạng thái, nhưng phải tránh tạo nhiều đăng ký trùng nhau khi các đường phục hồi cùng chạy.
+ScheduledFuture<?> refreshTask = scheduler.scheduleWithFixedDelay(
+        new Runnable() {
+            public void run() {
+                try {
+                    refreshCache();
+                    System.out.println("Làm mới cache thành công");
+                } catch (IOException e) {
+                    System.err.println("Không làm mới được cache: " + e);
+                    // Đã xử lý lỗi; run() kết thúc bình thường.
+                    // Scheduler sẽ lên lịch lần tiếp theo.
+                }
+            }
+        },
+        0,
+        30,
+        TimeUnit.SECONDS);
+~~~
 
-Khi một lượt có tác dụng phụ, thử lại hoặc chạy lượt sau không nhất thiết an toàn. Chẳng hạn dữ liệu đã ghi nhưng thông báo chưa gửi; hủy/ngoại lệ của Future không hoàn tác bản ghi. Cần giao dịch, nhận dạng xử lý lặp an toàn hoặc bước bù trừ tùy nghiệp vụ.
+Trong ví dụ, `refreshCache()` là phương thức nghiệp vụ có thể ném `IOException`. Khi lỗi được bắt và không ném tiếp, scheduler xem lần chạy đó đã kết thúc bình thường và tiếp tục lịch sau 30 giây kể từ khi lần chạy hiện tại kết thúc.
 
-Nếu đăng ký mới sau khi chuỗi cũ thất bại, giữ nhận dạng và thay tay cầm theo một chính sách sở hữu rõ ràng. Đừng mỗi lần thấy lỗi lại tạo thêm một chuỗi mà quên đăng ký còn sống hoặc hoạt động chuyển tiếp do chuỗi cũ đã tạo.
+Điều này phải là một **quyết định nghiệp vụ có chủ đích**:
 
-## 9. Ranh giới lỗi thay đổi nếu chỉ gửi việc sang executor khác
+- Ghi log hoặc metric để lỗi không bị che giấu.
+- Phân loại lỗi có thể phục hồi và lỗi không thể phục hồi.
+- Không tiếp tục nếu trạng thái sau lỗi không còn an toàn.
+- Có giới hạn số lần lỗi liên tiếp hoặc cơ chế cảnh báo nếu tác vụ thất bại kéo dài.
 
-Xét một tick chỉ thực hiện ý tưởng sau:
+Không viết `catch (Exception e) {}` rồi bỏ qua. Cách đó khiến lịch vẫn chạy nhưng lỗi biến mất khỏi khả năng quan sát và có thể làm hệ thống âm thầm sai trạng thái.
 
-```text
-scheduler tick → gửi công việc nền khác → tick kết thúc bình thường
-```
+### Bắt exception rồi ném lại vẫn làm lịch dừng
 
-Nếu phần công việc nền thất bại sau đó, ngoại lệ không tự quay ngược thời gian để thoát khỏi Runnable tick đã kết thúc. Chuỗi lịch có thể tiếp tục, dù công việc thật liên tục thất bại. Nếu chính thao tác gửi việc bị từ chối và ngoại lệ thoát khỏi tick, chuỗi lịch lại có thể ngừng.
+~~~java
+public void run() {
+    try {
+        refreshCache();
+    } catch (IOException e) {
+        logFailure(e);
+        throw new RuntimeException(e);
+    }
+}
+~~~
 
-Vì vậy phải xác định ranh giới một lượt: nó bao gồm thực hiện nghiệp vụ, hay chỉ bao gồm việc phát tín hiệu/gửi yêu cầu? Khi chuyển việc đi, cần giám sát Future/trạng thái bên thực thi, giới hạn lượng việc chưa xong và ngăn chồng tác vụ nếu nghiệp vụ yêu cầu.
+Đoạn mã trên ghi log rồi ném exception unchecked. Vì exception vẫn thoát khỏi `run()`, lịch định kỳ sẽ bị chấm dứt. Nếu muốn tiếp tục, xử lý lỗi phải kết thúc bình thường; nếu muốn dừng, có thể ghi nhận lỗi rồi chủ động hủy tác vụ hoặc để exception thoát ra.
 
-Không dùng cách chuyển việc này chỉ để “đảm bảo scheduler không bao giờ dừng” rồi mất hoàn toàn đường quan sát lỗi. Ranh giới rõ giúp chọn chính sách tiếp tục/ngừng đúng phần công việc cần quản lý.
+## 7. `scheduleAtFixedRate` và `scheduleWithFixedDelay` khi tác vụ lỗi
 
-## 10. Các lỗi khác không phải thất bại của một lượt đã chạy
+Hai phương thức có cách tính thời gian khác nhau, nhưng cùng quy tắc về exception: một lần chạy kết thúc bất thường sẽ ngăn các lần chạy tiếp theo.
 
-Lời đăng ký có thể thất bại ngay, chẳng hạn period/delay định kỳ không hợp lệ hoặc scheduler không nhận việc. Đó là lỗi tại ranh giới tạo lịch; không có nghĩa một lượt định kỳ đã chạy rồi ném lỗi.
+| Đặc điểm | `scheduleAtFixedRate` | `scheduleWithFixedDelay` |
+| --- | --- | --- |
+| Mốc thời gian | Các thời điểm bắt đầu dự kiến theo chu kỳ cố định. | Khoảng nghỉ tính từ khi lần trước kết thúc. |
+| Khi tác vụ chạy lâu hơn chu kỳ/khoảng delay | Lần tiếp theo không chồng lấn; có thể bắt đầu muộn ngay khi worker sẵn sàng. | Chờ đủ delay sau khi lần trước hoàn tất. |
+| Có chồng lấn cùng một tác vụ? | Không. | Không. |
+| Khi một lần chạy ném exception | Lịch dừng; các lần tiếp theo bị suppressed. | Lịch dừng; các lần tiếp theo bị suppressed. |
+| Khi exception được bắt bên trong `run()` | Lịch tiếp tục nếu `run()` kết thúc bình thường. | Lịch tiếp tục nếu `run()` kết thúc bình thường. |
 
-Hủy một ScheduledFuture và shutdown scheduler cũng khác việc tác vụ ném ngoại lệ. Nếu cần giám sát trạng thái, đừng chỉ hỏi isDone rồi gán tất cả trường hợp thành “lỗi chương trình”.
+Sơ đồ:
 
-Khi dừng hệ thống, không bắt InterruptedException trong tác vụ rồi tự tiếp tục vô hạn như thể đó là lỗi mạng tạm thời. Giữ cơ chế dọn tài nguyên và cho phép chủ sở hữu kết thúc scheduler. Nếu tác vụ cần đóng tài nguyên mỗi lượt, dùng finally hoặc cơ chế đóng thích hợp dù đang chọn tiếp tục hay ngừng chuỗi.
+~~~text
+scheduleAtFixedRate:
+Start 1 -------- Start 2 -------- Start 3 -------- Start 4
+  |                 |                |
+  +-- run OK        +-- exception    +-- không chạy
 
-## 11. Tự kiểm tra và thực hành
+scheduleWithFixedDelay:
+Start 1 -- run OK -- delay -- Start 2 -- exception
+                                      |
+                                      +-- không có Start 3
+~~~
 
-| Ngộ nhận | Cách hiểu đúng |
-|---|---|
-| Scheduler sẽ tự chạy tiếp sau mọi exception | Ngoại lệ thoát khỏi lượt có thể ngừng đăng ký định kỳ |
-| Đổi fixed rate sang fixed delay sẽ tránh ngừng vì lỗi | Cả hai cùng có quy tắc dừng chuỗi khi lỗi thoát ra |
-| Một chuỗi dừng thì cả scheduler đã shutdown | Scheduler có thể tiếp tục phục vụ đăng ký/công việc khác |
-| Handler của luồng sẽ thấy mọi lỗi lịch | ScheduledFuture có thể giữ lỗi bên trong |
-| Bắt Exception rồi im lặng là phục hồi | Cần phân loại lỗi, trạng thái và đường quan sát |
-| isDone phân biệt được hủy với thất bại | Phải quan sát thêm trạng thái/kết quả |
-| Tick còn chạy nghĩa nghiệp vụ vẫn thành công | Cần đo lần thành công, lỗi và tiến triển thực |
+Nếu thời điểm chạy phải cách nhau một khoảng tính từ lúc tác vụ hoàn thành, thường chọn `scheduleWithFixedDelay`. Nếu cần nhịp chạy theo lịch cố định, cân nhắc `scheduleAtFixedRate`. Việc chọn loại nào không thay đổi chính sách exception.
 
-Tự kiểm tra:
+## 8. Thiết kế retry và backoff có kiểm soát
 
-1. Vì sao hai chuỗi đầu trong ví dụ dừng đúng ở lượt 2? **Lượt đó ném lỗi ra khỏi Runnable và Future ghi nhận chuỗi kết thúc thất bại.**
-2. Vì sao chuỗi thứ ba vượt qua lượt lỗi đầu tiên? **Runnable đã bắt loại lỗi mô phỏng được dự kiến và kết thúc bình thường theo chính sách.**
-3. Probe thành công chứng minh gì? **Scheduler còn phục vụ công việc khác sau khi hai đăng ký thất bại.**
-4. Có nên dùng periodicFuture.get không thời hạn để đợi một lượt thành công không? **Không.** Future biểu diễn cả chuỗi, không phải một tick.
+Bắt lỗi để lịch tiếp tục không có nghĩa lúc nào cũng nên thử lại theo chu kỳ cũ. Nếu một dịch vụ phụ thuộc đang ngừng hoạt động, thử lại quá thường xuyên có thể tăng tải và khiến dịch vụ khó phục hồi.
 
-Thực hành: đổi lỗi ở lượt thứ hai thành một lỗi không được catch trong chuỗi recoverable và kiểm tra Future kết thúc bằng ExecutionException. Sau đó thiết kế một chính sách cho phép tối đa hai lỗi dự kiến liên tiếp trước khi ngừng, ghi rõ bộ đếm được đặt lại khi nào. Không chỉ thêm catch rộng; hãy giải thích vì sao lượt tiếp theo vẫn an toàn với dữ liệu và tài nguyên của công việc.
+Một chính sách retry tốt nên xác định:
+
+1. Loại lỗi nào được phép thử lại.
+2. Số lần thử tối đa hoặc thời hạn retry tổng thể.
+3. Khoảng chờ tăng dần (backoff), có thể thêm jitter để tránh nhiều client cùng retry một lúc.
+4. Cách ghi nhận lỗi liên tiếp và phát cảnh báo.
+5. Thời điểm đưa tác vụ trở lại trạng thái hoạt động bình thường.
+
+Với một tác vụ định kỳ đơn giản, có thể bắt exception và tiếp tục lần chạy tiếp theo theo chu kỳ. Khi cần backoff thay đổi sau từng lỗi, có thể dùng tác vụ một lần `schedule(...)` để lên lịch lần thử kế tiếp với độ trễ được tính theo trạng thái hiện tại. Khi đó cần tự quản lý việc lên lịch lại, giới hạn retry và hủy lịch khi ứng dụng shutdown.
+
+Không nên tạo vòng lặp retry không giới hạn ngay bên trong `run()`: nó chiếm worker và có thể ngăn các tác vụ khác sử dụng scheduler. Cũng không nên gửi vô hạn tác vụ retry vào cùng scheduler mà không kiểm soát backlog.
+
+### Ví dụ quyết định tiếp tục hay dừng
+
+~~~java
+public void run() {
+    try {
+        checkService();
+        consecutiveFailures.set(0);
+    } catch (TransientServiceException e) {
+        int failures = consecutiveFailures.incrementAndGet();
+        logRetryableFailure(e, failures);
+
+        if (failures >= MAX_FAILURES) {
+            alertOperator(e);
+            // Chủ động kết thúc lịch hoặc chuyển trạng thái hệ thống.
+            throw new IllegalStateException("Vượt ngưỡng lỗi", e);
+        }
+    } catch (PermanentConfigurationException e) {
+        alertOperator(e);
+        throw new IllegalStateException("Cấu hình không hợp lệ", e);
+    }
+}
+~~~
+
+Ví dụ minh họa chính sách: lỗi tạm thời được ghi nhận và cho phép thử lại ở chu kỳ sau; khi vượt ngưỡng hoặc gặp lỗi cấu hình không thể phục hồi, exception thoát ra để chấm dứt lịch. `consecutiveFailures`, `MAX_FAILURES`, `alertOperator` và các kiểu exception là thành phần nghiệp vụ cần định nghĩa trong ứng dụng.
+
+## 9. Quan sát lỗi qua `ScheduledFuture`
+
+Với tác vụ định kỳ, `ScheduledFuture` là nơi quan sát trạng thái hoàn tất:
+
+| Phương thức | Ý nghĩa |
+| --- | --- |
+| `isDone()` | `true` nếu tác vụ đã kết thúc, bị hủy hoặc hoàn tất bất thường. |
+| `isCancelled()` | `true` nếu tác vụ bị hủy bằng cơ chế cancellation. Exception không tự làm cờ này thành `true`. |
+| `get()` | Chờ đến khi tác vụ kết thúc; ném `ExecutionException` nếu kết thúc do exception, `CancellationException` nếu bị hủy. |
+| `cancel(true)` | Yêu cầu hủy và có thể interrupt luồng đang chạy. |
+
+Với periodic future đang chạy bình thường, `get()` chưa có kết quả cuối nên caller có thể bị chặn vô thời hạn. Không dùng `get()` như một cách “đọc kết quả từng chu kỳ”. Nếu cần kết quả mỗi lần chạy, hãy tự công bố metric/trạng thái qua cấu trúc đồng bộ phù hợp hoặc thiết kế từng lần chạy thành tác vụ một lần.
+
+### Exception trong `afterExecute` của `ScheduledThreadPoolExecutor`
+
+Nếu kế thừa `ScheduledThreadPoolExecutor` để override `afterExecute(Runnable, Throwable)`, đừng giả định tham số `Throwable` luôn chứa lỗi của tác vụ định kỳ. Các tác vụ được scheduler quản lý qua wrapper kiểu `Future`, wrapper lưu exception vào trạng thái future; vì vậy tham số `Throwable` có thể là `null`.
+
+Muốn quan sát lỗi, kiểm tra `r instanceof Future<?>`, xác nhận `isDone()` rồi gọi `get()` để đọc `ExecutionException` hoặc `CancellationException`. Không gọi `get()` trên periodic future vẫn đang chạy vì nó sẽ chờ tác vụ kết thúc.
+
+## 10. Hủy tác vụ và đóng scheduler
+
+Nếu một lịch định kỳ không còn cần thiết, hủy qua `ScheduledFuture.cancel(...)`:
+
+~~~java
+ScheduledFuture<?> future = scheduler.scheduleAtFixedRate(
+        task,
+        0,
+        10,
+        TimeUnit.SECONDS);
+
+// Khi thành phần không còn cần lịch:
+future.cancel(false);
+~~~
+
+`cancel(false)` không yêu cầu interrupt lần chạy đang hoạt động; nó ngăn các lần chạy tiếp theo nếu việc hủy thành công. `cancel(true)` còn yêu cầu interrupt worker nếu task đang chạy. Tác vụ phải hợp tác với interrupt; không thể đảm bảo một lời gọi I/O hoặc code bỏ qua interrupt sẽ dừng tức thời.
+
+Khi ứng dụng đóng:
+
+~~~java
+scheduler.shutdown();
+try {
+    if (!scheduler.awaitTermination(10, TimeUnit.SECONDS)) {
+        scheduler.shutdownNow();
+    }
+} catch (InterruptedException e) {
+    scheduler.shutdownNow();
+    Thread.currentThread().interrupt();
+}
+~~~
+
+`shutdown()` ngừng nhận tác vụ mới và bắt đầu kết thúc các tác vụ đã được nhận theo chính sách shutdown của scheduler. `shutdownNow()` cố gắng interrupt tác vụ đang chạy và trả về các tác vụ chưa bắt đầu; nó không bảo đảm mọi tác vụ dừng ngay.
+
+Không để executor do ứng dụng tạo sống mãi mà không có chủ sở hữu vòng đời rõ ràng. Nếu một thành phần dùng scheduler chung, thành phần đó không nên tự ý shutdown scheduler do thành phần khác quản lý.
+
+## 11. Những lỗi thường gặp
+
+| Giả định sai | Thực tế |
+| --- | --- |
+| Exception trong periodic task chỉ làm hỏng một lần chạy, lịch tự chạy tiếp. | Lần chạy định kỳ tiếp theo bị suppressed nếu exception thoát khỏi `run()`. |
+| Scheduler tự shutdown khi một periodic task lỗi. | Chỉ lịch đó kết thúc bất thường; executor vẫn có thể chạy tác vụ khác. |
+| `isCancelled()` là `true` khi task ném exception. | Exception làm future hoàn tất bất thường; `isDone()` là `true`, còn `isCancelled()` thường là `false`. |
+| `scheduleAtFixedRate` và `scheduleWithFixedDelay` có chính sách lỗi khác nhau. | Cả hai đều suppress các lần chạy tiếp theo khi một lần thực thi kết thúc do exception. |
+| Bắt exception rồi ném lại vẫn cho lịch chạy tiếp. | Exception thoát khỏi `run()` vẫn chấm dứt lịch. |
+| `Future.get()` trả kết quả sau mỗi lần chạy định kỳ. | Future định kỳ chưa hoàn tất trong khi lịch vẫn hoạt động; `get()` tiếp tục chờ. |
+| `afterExecute` luôn nhận exception trong tham số `Throwable`. | Exception có thể được lưu trong `Future` wrapper; cần kiểm tra future. |
+| `cancel(true)` chắc chắn dừng code đang chạy. | Đây là yêu cầu interrupt; tác vụ phải hợp tác. |
+
+## 12. Bài tập tự kiểm tra
+
+**Câu 1.** Một tác vụ gửi bằng `scheduleAtFixedRate` ném `IllegalStateException` ở lần chạy thứ ba. Lần thứ tư có chạy không?
+
+**Đáp án:** Không. Exception thoát khỏi lần chạy thứ ba làm các lần chạy tiếp theo của tác vụ đó bị suppressed.
+
+**Câu 2.** Tác vụ định kỳ bắt `IOException` bên trong `run()` và kết thúc bình thường. Scheduler có tiếp tục lên lịch không?
+
+**Đáp án:** Có. Vì exception đã được xử lý bên trong `run()` và không thoát ra, lần chạy được xem là hoàn tất bình thường.
+
+**Câu 3.** Một periodic future kết thúc do exception. `isDone()` và `isCancelled()` có giá trị gì?
+
+**Đáp án:** `isDone()` là `true`; `isCancelled()` là `false` nếu không có thao tác hủy.
+
+**Câu 4.** Khi periodic future đang chạy bình thường, gọi `get()` có trả kết quả của lần chạy gần nhất không?
+
+**Đáp án:** Không. `get()` chờ tác vụ định kỳ kết thúc hoặc bị hủy; nó không phải API truy vấn kết quả từng chu kỳ.
+
+**Câu 5.** `scheduleWithFixedDelay` có tự tiếp tục sau exception giống `scheduleAtFixedRate` không?
+
+**Đáp án:** Không. Cả hai đều suppress các lần chạy tiếp theo khi một lần chạy kết thúc bất thường.
+
+**Câu 6.** Một periodic task lỗi có làm các task khác trong cùng scheduler dừng không?
+
+**Đáp án:** Không. Lịch của task bị lỗi kết thúc, nhưng executor vẫn có thể chạy các tác vụ khác nếu chưa shutdown.
+
+**Câu 7.** Vì sao không nên nuốt mọi exception trong periodic task?
+
+**Đáp án:** Lỗi có thể bị che giấu, hệ thống tiếp tục với trạng thái sai và không phát cảnh báo. Cần phân loại lỗi, ghi nhận và quyết định tiếp tục hay dừng.
+
+## Ghi nhớ
+
+Với `ScheduledExecutorService`, một lần chạy định kỳ kết thúc do exception sẽ **ngăn mọi lần chạy tiếp theo của chính tác vụ đó**. Quy tắc này áp dụng cho cả `scheduleAtFixedRate` và `scheduleWithFixedDelay`; executor vẫn có thể tiếp tục chạy các task khác. Muốn lịch tiếp tục sau lỗi có thể phục hồi, hãy bắt và xử lý lỗi bên trong `run()` rồi kết thúc bình thường, đồng thời ghi log/metric và giới hạn retry. Dùng `ScheduledFuture` để quan sát lỗi qua `get()`/`ExecutionException`, phân biệt `isDone()` với `isCancelled()`, và quản lý cancel/shutdown có thời hạn.
+
+### Tài liệu tham khảo
+
+- [Java SE API — `ScheduledExecutorService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html): hợp đồng của schedule, scheduleAtFixedRate và scheduleWithFixedDelay; quy tắc suppress lần chạy tiếp theo khi có exception.
+- [Java SE API — `ScheduledFuture`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledFuture.html): future của tác vụ được lên lịch.
+- [Java SE API — `ScheduledThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html): thực thi tác vụ định kỳ, quản lý worker và hook sau thực thi.
+- [Java SE API — `Future`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html): trạng thái hoàn tất, hủy và nhận exception.

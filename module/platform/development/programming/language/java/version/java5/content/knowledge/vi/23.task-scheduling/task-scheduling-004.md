@@ -1,29 +1,25 @@
 # scheduleWithFixedDelay và khoảng nghỉ sau khi hoàn tất
 
-## 1. Lặp theo nhịp hoàn tất công việc
+## 1. Lập lịch theo khoảng nghỉ sau mỗi lần chạy
 
-Một ứng dụng kiểm tra trạng thái của dịch vụ ngoài. Mỗi lần kiểm tra mất thời gian khác nhau. Yêu cầu là: **kiểm tra xong thì nghỉ năm giây, rồi mới kiểm tra tiếp**.
+Một số công việc nền cần lặp lại định kỳ: đồng bộ trạng thái, kiểm tra dữ liệu, làm mới cache, tổng hợp số liệu hoặc dọn tài nguyên tạm. Với các công việc này, khoảng thời gian mong muốn đôi khi được tính **sau khi lần chạy trước kết thúc**, thay vì tính từ thời điểm bắt đầu lần chạy trước.
 
-`scheduleWithFixedDelay` diễn tả đúng quan hệ đó. Nó khác yêu cầu “bắt đầu một lần kiểm tra tại mỗi mốc năm giây tính từ lịch gốc”.
+Java cung cấp `ScheduledExecutorService.scheduleWithFixedDelay(...)` cho trường hợp đó. API này có từ Java 5 và vẫn được dùng trong Java hiện đại. Nó lập lịch lần chạy đầu tiên sau `initialDelay`; mỗi lần tiếp theo chỉ bắt đầu sau khi lần chạy trước kết thúc và đã chờ đủ `delay`.
 
-Mô hình:
+Ví dụ, nếu tác vụ mất 3 giây và khoảng nghỉ cấu hình là 5 giây, lần chạy kế tiếp bắt đầu sau khi lần trước hoàn tất 5 giây. Khoảng cách giữa hai thời điểm bắt đầu vì vậy xấp xỉ 8 giây, chưa tính độ trễ lập lịch.
 
-```text
-đợi initialDelay
-    -> lần 1 bắt đầu
-    -> lần 1 hoàn tất
-    -> nghỉ delay
-    -> lần 2 bắt đầu
-    -> lần 2 hoàn tất
-    -> nghỉ delay
-    -> lần 3 bắt đầu
-```
+Sau bài học, bạn có thể:
 
-Điểm tham chiếu của mỗi khoảng nghỉ là **lúc phần thực thi trước kết thúc**, không phải lúc nó bắt đầu.
+- Giải thích chính xác mốc thời gian mà `scheduleWithFixedDelay` dùng để tính khoảng nghỉ.
+- Phân biệt fixed delay với fixed rate.
+- Hiểu đặc tính không chồng lấn của các lần thực thi cùng một tác vụ định kỳ.
+- Xử lý exception để tác vụ không vô tình ngừng lặp.
+- Hủy lịch, chờ scheduler kết thúc và quản lý vòng đời executor.
+- Chọn kiểu lập lịch phù hợp với công việc nền trong hệ thống hiện đại.
 
-Bài dùng Java 17+ và API vẫn áp dụng trên Java hiện đại. Phạm vi là lịch lặp theo khoảng nghỉ sau mỗi lần hoàn tất, không phải lịch theo ngày giờ hay hệ thống lưu công việc bền vững.
+## 2. API scheduleWithFixedDelay
 
-## 2. Chữ ký và ý nghĩa tham số
+Phương thức nằm trong `ScheduledExecutorService`:
 
 ```java
 ScheduledFuture<?> scheduleWithFixedDelay(
@@ -33,355 +29,448 @@ ScheduledFuture<?> scheduleWithFixedDelay(
         TimeUnit unit);
 ```
 
+Ý nghĩa tham số:
+
 | Tham số | Ý nghĩa |
 | --- | --- |
-| `command` | Công việc lặp lại |
-| `initialDelay` | Khoảng chờ trước lần thực thi đầu |
-| `delay` | Khoảng chờ từ khi một lần kết thúc tới lần tiếp theo bắt đầu |
-| `unit` | Đơn vị cho cả hai khoảng thời gian |
+| `command` | Công việc được thực hiện định kỳ |
+| `initialDelay` | Thời gian chờ trước lần thực thi đầu tiên |
+| `delay` | Khoảng nghỉ giữa lúc một lần thực thi kết thúc và lần kế tiếp bắt đầu |
+| `unit` | Đơn vị thời gian cho hai tham số thời gian |
 
-`delay` phải lớn hơn 0. Command hoặc unit null là đầu vào không hợp lệ. Lời gọi có thể ném `RejectedExecutionException` nếu bộ lập lịch không tiếp nhận được lịch, chẳng hạn đã shutdown theo chính sách tiêu chuẩn.
+`delay` phải lớn hơn 0; nếu không, lời gọi ném `IllegalArgumentException`. `initialDelay` thường được đặt bằng 0 hoặc một giá trị dương tùy thời điểm muốn bắt đầu công việc.
 
-Giá trị trả về là một `ScheduledFuture` đại diện **cả chuỗi lặp**, không phải chỉ một lần chạy. [Tài liệu scheduleWithFixedDelay](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html#scheduleWithFixedDelay(java.lang.Runnable,long,long,java.util.concurrent.TimeUnit))
+Giá trị trả về là `ScheduledFuture<?>`. Caller dùng nó để hủy chuỗi thực thi, kiểm tra trạng thái và truy vấn thời gian còn lại tới lần chạy kế tiếp khi implementation hỗ trợ.
 
-Cách gọi trong một phương thức, sau khi đã có scheduler và job:
+### 2.1. Timeline của fixed delay
 
-```java
-ScheduledFuture<?> handle = scheduler.scheduleWithFixedDelay(
-        job, 1, 5, TimeUnit.SECONDS);
-```
+Giả sử:
 
-Nghĩa là lần đầu chờ khoảng một giây; mỗi lần sau nghỉ ít nhất khoảng năm giây sau khi lần trước kết thúc, trong khả năng lập lịch thực tế.
-
-## 3. Công thức để đọc đúng thời gian
-
-Ký hiệu:
-
-- `S[n]`: thời điểm bắt đầu lần n.
-- `F[n]`: thời điểm kết thúc lần n.
-- `D`: khoảng delay.
-
-Quan hệ cần nhớ:
+- `initialDelay = 2 giây`.
+- `delay = 5 giây`.
+- Lần chạy thứ nhất mất 3 giây.
+- Lần chạy thứ hai mất 1 giây.
 
 ```text
-S[n+1] >= F[n] + D
+Thời gian (giây)   0       2       5       10      11      16
+                   |-------|-------|-------|-------|-------|
+Lần 1                      [--- chạy ---]
+                                  <--- nghỉ 5 giây --->
+Lần 2                                              [- chạy -]
+                                                          <--- nghỉ 5 giây --->
+Lần 3                                                              ...
+
+Lần 1 bắt đầu: t = 2
+Lần 1 kết thúc: t = 5
+Lần 2 bắt đầu: t = 10
+Lần 2 kết thúc: t = 11
+Lần 3 bắt đầu: t = 16
 ```
 
-Dấu lớn hơn hoặc bằng thể hiện scheduler có thể bắt đầu muộn hơn do luồng bận hoặc môi trường lập lịch. Không có cam kết thời gian thực rằng lần tiếp theo bắt đầu chính xác tại mốc đó.
+Khoảng nghỉ được tính từ **thời điểm kết thúc**, không phải từ thời điểm bắt đầu. Nếu thời gian chạy thay đổi, khoảng cách giữa các lần bắt đầu cũng thay đổi theo.
 
-Ví dụ lý tưởng hóa: công việc mất ba giây và delay là năm giây:
+Có thể mô tả gần đúng bằng công thức:
 
-```text
-0s       3s       8s      11s      16s
-|--run1--|--5s----|--run2--|--5s----|--run3...
-```
+`T_start(n+1) = T_finish(n) + delay`
 
-Khoảng cách giữa hai lần bắt đầu là khoảng tám giây, không phải năm giây. Nếu công việc mất lâu hơn, nhịp bắt đầu cũng chậm lại.
+Trong thực tế, lần kế tiếp có thể bắt đầu muộn hơn một chút do scheduler, worker thread, tải CPU hoặc các tác vụ khác. `delay` là khoảng nghỉ tối thiểu theo lịch, không phải cam kết thời gian bắt đầu chính xác đến từng mili giây.
 
-Đây là phép minh họa quan hệ thời gian, không phải stdout hay kết quả hiệu năng được đo. Chi phí xử lý và lập lịch có thể làm các mốc thực tế muộn hơn.
+## 3. Ví dụ cơ bản với ScheduledExecutorService
 
-Fixed delay không có ý nghĩa “chạy bù cho đủ số lần đã bỏ lỡ trong lúc công việc đang bận”. Nó đặt khoảng nghỉ tiếp theo dựa trên lần hoàn tất gần nhất.
-
-## 4. Thí nghiệm: có nghỉ sau hoàn tất và không chạy chồng lấn
-
-Chương trình dùng scheduler ba luồng nhưng chỉ tạo **một chuỗi định kỳ**. Nó ghi thời điểm bắt đầu/kết thúc ba lần thực thi.
-
-Lần thứ ba được giữ ở chốt để main có thể hủy chuỗi trước khi cho nó kết thúc. Nhờ vậy không có lần thứ tư xuất hiện do main bị lập lịch chậm.
-
-Tệp **FixedDelayTraceDemo.java**:
+Ví dụ sau chạy tác vụ kiểm tra định kỳ. Mỗi lần kiểm tra kết thúc, scheduler chờ 5 giây rồi mới bắt đầu lần tiếp theo:
 
 ```java
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
-public class FixedDelayTraceDemo {
-    public static void main(String[] args) throws Exception {
+public class FixedDelayDemo {
+    public static void main(String[] args) throws InterruptedException {
         ScheduledExecutorService scheduler =
-                Executors.newScheduledThreadPool(3);
-        long delayNanos = TimeUnit.MILLISECONDS.toNanos(50);
-        long[] starts = new long[3];
-        long[] ends = new long[3];
-
-        AtomicInteger runs = new AtomicInteger();
-        AtomicInteger active = new AtomicInteger();
-        AtomicInteger peakActive = new AtomicInteger();
-        CountDownLatch thirdStarted = new CountDownLatch(1);
-        CountDownLatch allowThirdFinish = new CountDownLatch(1);
-        CountDownLatch thirdExited = new CountDownLatch(1);
-
-        Runnable job = () -> {
-            int index = runs.getAndIncrement();
-            int current = active.incrementAndGet();
-            peakActive.accumulateAndGet(current, Math::max);
-            starts[index] = System.nanoTime();
-
-            try {
-                if (index == 2) {
-                    thirdStarted.countDown();
-                    allowThirdFinish.await();
-                } else {
-                    TimeUnit.MILLISECONDS.sleep(20);
-                }
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-            } finally {
-                ends[index] = System.nanoTime();
-                active.decrementAndGet();
-                if (index == 2) {
-                    thirdExited.countDown();
-                }
-            }
-        };
+                Executors.newScheduledThreadPool(1);
 
         ScheduledFuture<?> handle = scheduler.scheduleWithFixedDelay(
-                job, 0, delayNanos, TimeUnit.NANOSECONDS);
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        long startedAt = System.currentTimeMillis();
+                        System.out.println("Check started: " + startedAt);
 
-        try {
-            if (!thirdStarted.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Third execution did not start");
-            }
+                        performCheck();
 
-            handle.cancel(false);
-            allowThirdFinish.countDown();
-            if (!thirdExited.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Third execution did not exit");
-            }
-
-            boolean gapsRespectDelay =
-                    starts[1] - ends[0] >= delayNanos
-                    && starts[2] - ends[1] >= delayNanos;
-
-            System.out.println("runs=" + runs.get());
-            System.out.println("peakActiveForThisSchedule=" + peakActive.get());
-            System.out.println("gapsRespectDelay=" + gapsRespectDelay);
-            System.out.println("scheduleCancelled=" + handle.isCancelled());
-        } finally {
-            handle.cancel(true);
-            allowThirdFinish.countDown();
-            scheduler.shutdownNow();
-            if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Scheduler did not terminate");
-            }
-        }
-    }
-}
-```
-
-Chạy:
-
-```shell
-javac --release 17 FixedDelayTraceDemo.java
-java FixedDelayTraceDemo
-```
-
-Stdout khi hoàn tất bình thường:
-
-```text
-runs=3
-peakActiveForThisSchedule=1
-gapsRespectDelay=true
-scheduleCancelled=true
-```
-
-Cách đọc:
-
-1. Scheduler có ba luồng nhưng một chuỗi không có hai lần thực thi chồng lấn.
-2. Mỗi thời điểm bắt đầu sau nằm cách điểm kết thúc được ghi trước đó ít nhất 50 ms.
-3. Không in số mili giây chính xác vì môi trường có thể tạo chậm trễ khác nhau.
-4. Sleep 20 ms chỉ mô phỏng công việc có thời gian xử lý; chốt mới là cơ chế điều phối xác định lúc main hủy.
-5. Hủy với false cho phép lần thứ ba rời chốt và hoàn tất phần đang chạy; nó không cho chuỗi tiếp tục lần thứ tư.
-
-Điểm ends được ghi ngay trước khi phần thân trả về, nên khoảng thực tế tính từ khi Runnable hoàn toàn kết thúc tới lần kế tiếp còn bao gồm một ít chi phí sau điểm ghi. Ví dụ kiểm tra cận dưới, không khẳng định đo chính xác toàn bộ nội bộ scheduler.
-
-Các lần thực thi kế tiếp của cùng tác vụ định kỳ trong ScheduledThreadPoolExecutor không chồng lấn; tác động của lần trước có quan hệ happens-before với lần sau, dù có thể đổi luồng làm việc. [Tài liệu ScheduledThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html)
-
-`nanoTime` dùng cho khoảng thời gian đã trôi qua trong cùng JVM, không phải đồng hồ lịch hoặc mốc dùng để so sánh giữa các máy. [Tài liệu System.nanoTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime())
-
-## 5. Một chuỗi không chồng lấn không có nghĩa cả ứng dụng tuần tự
-
-Bảo đảm ở trên thuộc về **một lần đăng ký lịch**, với phần thân Runnable mà scheduler thực sự gọi.
-
-Những trường hợp khác vẫn có thể đồng thời:
-
-- Đăng ký hai lịch riêng cho cùng một đối tượng Runnable.
-- Hai lịch khác nhau cùng truy cập một collection.
-- Phần thân gửi việc sang bộ thực thi khác rồi trả về ngay.
-- Nhiều instance ứng dụng cùng đăng ký một công việc.
-
-Ví dụ phần thân chỉ gọi `worker.submit(actualWork)` rồi kết thúc: khoảng delay được tính sau khi việc **gửi** hoàn tất, không đợi actualWork ở nơi khác làm xong. Các actualWork có thể chồng lấn và tích hàng đợi.
-
-Nếu ý định là “việc nặng xong rồi mới nghỉ”, phải giữ quan hệ hoàn tất đúng trong thiết kế. Không coi callback gửi việc ngắn là bằng chứng công việc nghiệp vụ đã kết thúc.
-
-Không giữ luồng scheduler để chờ một công việc con trên chính scheduler nếu có thể hết vị trí chạy; quan hệ chờ đó có thể làm hệ thống không tiến triển.
-
-## 6. Future của chuỗi khác Future của một lần chạy
-
-`ScheduledFuture` cho phép theo dõi/hủy lịch, nhưng handle của scheduleWithFixedDelay đại diện chuỗi lặp. [Tài liệu ScheduledFuture](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledFuture.html)
-
-| Quan sát | Ý nghĩa |
-| --- | --- |
-| Một lần chạy đã xong | Chưa làm Future của chuỗi hoàn thành thành công |
-| Chuỗi vẫn hoạt động | get có thể tiếp tục chờ |
-| Chuỗi bị hủy | get ném CancellationException |
-| Một lần ném lỗi không được xử lý | Chuỗi kết thúc lỗi; get ném ExecutionException |
-| get có timeout hết thời gian | Bên gọi hết lượt chờ; chuỗi không tự bị hủy |
-
-Get của chuỗi không trả null sau mỗi lần hoàn tất như lịch một lần bằng Runnable. Nó không có một kết quả hoàn thành bình thường cho chuỗi vô hạn.
-
-Nếu cần nhận kết quả từng lần, phải có cơ chế riêng như cập nhật trạng thái an toàn hoặc phát một sự kiện/kết quả theo hợp đồng. Không tạo một luồng chỉ để gọi get vô hạn rồi tưởng rằng nó đang thu kết quả từng lượt.
-
-## 7. Lỗi không được xử lý sẽ ngừng những lần sau
-
-Nếu một lần thực thi ném ngoại lệ ra khỏi Runnable, các lần tiếp theo bị chặn. Đừng giả định scheduler sẽ luôn gọi lại dù phần thân thất bại.
-
-Tệp **FixedDelayFailureDemo.java**:
-
-```java
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-
-public class FixedDelayFailureDemo {
-    public static void main(String[] args) throws Exception {
-        ScheduledExecutorService scheduler =
-                Executors.newSingleThreadScheduledExecutor();
-        AtomicInteger attempts = new AtomicInteger();
-
-        ScheduledFuture<?> handle = scheduler.scheduleWithFixedDelay(
-                () -> {
-                    if (attempts.incrementAndGet() == 2) {
-                        throw new IllegalStateException("Refresh failed");
+                        System.out.println("Check finished: "
+                                + System.currentTimeMillis());
                     }
                 },
-                0, 20, TimeUnit.MILLISECONDS);
+                0,
+                5,
+                TimeUnit.SECONDS);
 
         try {
-            try {
-                handle.get(5, TimeUnit.SECONDS);
-            } catch (ExecutionException ex) {
-                System.out.println("failureCause="
-                        + ex.getCause().getClass().getSimpleName());
-            }
-
-            System.out.println("attempts=" + attempts.get());
-            System.out.println("scheduleDone=" + handle.isDone());
-            System.out.println("scheduleCancelled=" + handle.isCancelled());
-
-            String result = scheduler.schedule(
-                    () -> "OK", 0, TimeUnit.MILLISECONDS)
-                    .get(5, TimeUnit.SECONDS);
-            System.out.println("schedulerStillUsable=" + result);
+            // Ứng dụng tiếp tục công việc khác trong thời gian scheduler chạy.
+            Thread.sleep(20_000);
         } finally {
-            handle.cancel(true);
-            scheduler.shutdownNow();
+            handle.cancel(false);
+            scheduler.shutdown();
             if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Scheduler did not terminate");
+                scheduler.shutdownNow();
             }
+        }
+    }
+
+    private static void performCheck() {
+        // Đọc trạng thái hoặc thực hiện một lần kiểm tra ngắn.
+    }
+}
+```
+
+Đây là ví dụ độc lập. Trong ứng dụng server, scheduler thường được tạo ở tầng quản lý vòng đời và được đóng khi service dừng; không nên tạo một scheduler mới cho mỗi request.
+
+`Executors.newScheduledThreadPool(1)` tạo scheduler có một worker. Một tác vụ định kỳ không chạy đồng thời với chính lần chạy trước của nó; nếu tác vụ mất nhiều thời gian, lần tiếp theo vẫn chờ đủ `delay` sau khi lần hiện tại kết thúc.
+
+## 4. Khác biệt giữa fixed delay và fixed rate
+
+Java cung cấp hai phương thức định kỳ thường được so sánh:
+
+- `scheduleWithFixedDelay`: tính khoảng nghỉ từ lúc lần chạy trước kết thúc.
+- `scheduleAtFixedRate`: lập lịch theo các mốc thời gian cách nhau một chu kỳ cố định tính từ lịch bắt đầu ban đầu.
+
+| Tiêu chí | `scheduleWithFixedDelay` | `scheduleAtFixedRate` |
+| --- | --- | --- |
+| Mốc tính lần kế tiếp | Kết thúc lần chạy trước | Mốc lịch của chu kỳ |
+| Khoảng nghỉ sau khi hoàn tất | Giữ đủ `delay` | Không nhất thiết giữ đủ khoảng nghỉ |
+| Khi tác vụ chạy lâu hơn chu kỳ | Lần sau bắt đầu sau khi lần hiện tại kết thúc và chờ thêm delay | Lần sau có thể bắt đầu muộn ngay sau lần trước để tiến gần lịch, không chạy chồng lấn |
+| Khoảng cách giữa hai lần bắt đầu | Thời gian chạy thực tế + delay + độ trễ lập lịch | Hướng tới chu kỳ cố định, có thể bị trễ khi task chạy lâu |
+| Phù hợp | Polling, kiểm tra trạng thái, công việc cần thời gian nghỉ sau mỗi lần | Đồng bộ theo nhịp, lấy mẫu hoặc tác vụ cần mốc lịch đều |
+
+Ví dụ cùng một công việc mất 4 giây, cấu hình chu kỳ/khoảng nghỉ là 5 giây:
+
+```text
+Fixed delay:
+Lần 1: [---- 4s ----] <--- nghỉ 5s ---> [---- lần 2 bắt đầu
+Khoảng cách start gần 9s
+
+Fixed rate:
+Lịch mục tiêu: t=0, t=5, t=10, t=15, ...
+Lần 1: [---- 4s ----]
+Lần 2:      [---- 4s ----]
+Lần 3:           [---- 4s ----]
+```
+
+Sơ đồ fixed rate chỉ minh họa khi task chạy ngắn hơn chu kỳ. Nếu task mất 7 giây trong khi chu kỳ là 5 giây, lần chạy kế tiếp không chạy song song với lần hiện tại; nó có thể bắt đầu muộn ngay sau khi lần trước kết thúc vì mốc lịch đã trôi qua.
+
+**Quy tắc chọn:** nếu yêu cầu nghiệp vụ nói “chờ N giây sau khi xử lý xong rồi mới kiểm tra lại”, dùng fixed delay. Nếu yêu cầu nói “cố gắng chạy tại các mốc cách nhau N giây”, cân nhắc fixed rate.
+
+## 5. Các lần chạy của cùng một tác vụ không chồng lấn
+
+Theo hợp đồng `ScheduledExecutorService`, các lần thực thi liên tiếp của cùng một tác vụ định kỳ không chồng lấn. Nếu lần chạy trước chưa kết thúc, lần tiếp theo không bắt đầu đồng thời.
+
+Điều này vẫn đúng khi scheduler có nhiều worker. Một tác vụ định kỳ cụ thể không chạy song song với chính nó, nhưng các tác vụ định kỳ khác nhau có thể chạy đồng thời trên những worker khác nhau.
+
+Ví dụ:
+
+```java
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(4);
+
+scheduler.scheduleWithFixedDelay(
+        new Runnable() {
+            @Override
+            public void run() {
+                refreshOneCache();
+            }
+        },
+        0, 10, TimeUnit.SECONDS);
+
+scheduler.scheduleWithFixedDelay(
+        new Runnable() {
+            @Override
+            public void run() {
+                collectMetrics();
+            }
+        },
+        0, 10, TimeUnit.SECONDS);
+```
+
+Hai tác vụ `refreshOneCache` và `collectMetrics` có thể chạy đồng thời. Tuy nhiên, hai lần chạy của riêng `refreshOneCache` không chồng lấn nhau; tương tự với `collectMetrics`.
+
+### 5.1. Quan hệ happens-before giữa các lần chạy
+
+Hợp đồng `ScheduledExecutorService` còn quy định các hiệu ứng của một lần thực thi tác vụ định kỳ xảy ra trước (happens-before) các hiệu ứng của lần thực thi tiếp theo. Vì vậy, trạng thái được cập nhật trong lần chạy trước có thể được lần chạy tiếp theo quan sát theo hợp đồng bộ nhớ này.
+
+Không nên suy ra rằng mọi luồng khác trong ứng dụng cũng tự động được đồng bộ. Nếu một luồng ngoài scheduler đọc hoặc sửa cùng trạng thái, cần cơ chế đồng bộ thích hợp cho tương tác đó.
+
+### 5.2. Worker thread có thể thay đổi giữa các lần chạy
+
+Không nên dựa vào giả định một tác vụ định kỳ luôn chạy trên cùng một worker thread. Scheduler có thể chọn worker khác cho lần tiếp theo, đặc biệt khi pool có nhiều worker hoặc worker trước kết thúc bất thường. Hợp đồng không chồng lấn và happens-before mới là cơ sở để lập luận, không phải thread identity.
+
+## 6. Exception có thể làm dừng toàn bộ chuỗi định kỳ
+
+Đây là điểm dễ bỏ sót khi dùng `scheduleWithFixedDelay`: **nếu một lần thực thi ném exception, các lần thực thi tiếp theo bị ngăn lại**. Future đại diện chuỗi tác vụ kết thúc bất thường; nó không tiếp tục lặp như thể lần lỗi chưa xảy ra.
+
+Ví dụ rủi ro:
+
+```java
+ScheduledFuture<?> future = scheduler.scheduleWithFixedDelay(
+        new Runnable() {
+            @Override
+            public void run() {
+                refreshCache(); // RuntimeException thoát ra sẽ dừng các lần sau
+            }
+        },
+        0, 30, TimeUnit.SECONDS);
+```
+
+Nếu `refreshCache()` có thể ném exception tạm thời, tác vụ sẽ không tự chạy lại ở chu kỳ kế tiếp sau khi exception thoát khỏi `run()`.
+
+### 6.1. Xử lý lỗi có chủ đích trong Runnable
+
+Nếu nghiệp vụ cho phép tiếp tục thử ở lần sau, hãy bắt và xử lý những exception dự kiến ngay trong tác vụ:
+
+```java
+ScheduledFuture<?> future = scheduler.scheduleWithFixedDelay(
+        new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    refreshCache();
+                } catch (TransientServiceException ex) {
+                    logger.warn("Cache refresh failed; will retry next cycle", ex);
+                }
+            }
+        },
+        0, 30, TimeUnit.SECONDS);
+```
+
+`TransientServiceException` và `logger` là kiểu/lời gọi minh họa của ứng dụng. Chỉ bắt các loại lỗi mà ứng dụng có chính sách phục hồi rõ ràng. Không nên bắt `Throwable` rồi bỏ qua mọi lỗi, vì điều đó có thể che giấu lỗi nghiêm trọng như `OutOfMemoryError` hoặc lỗi bất biến của chương trình.
+
+Nếu lỗi không thể phục hồi, có thể để exception thoát ra để chuỗi định kỳ kết thúc, đồng thời theo dõi trạng thái Future và phát cảnh báo cho hệ thống giám sát.
+
+### 6.2. Quan sát lỗi qua ScheduledFuture
+
+Với tác vụ định kỳ, `ScheduledFuture.get()` thường không trả về sau một lần chạy thành công; nó chờ cho đến khi chuỗi định kỳ bị hủy hoặc kết thúc bất thường. Nếu một lần chạy ném exception, gọi `get()` sau đó sẽ ném `ExecutionException` chứa nguyên nhân.
+
+Ví dụ kiểm tra sau khi Future đã hoàn tất:
+
+```java
+if (future.isDone() && !future.isCancelled()) {
+    try {
+        future.get();
+    } catch (ExecutionException ex) {
+        logger.error("Periodic task stopped", ex.getCause());
+    } catch (InterruptedException ex) {
+        Thread.currentThread().interrupt();
+    }
+}
+```
+
+Đây là cách minh họa quan sát một Future đã kết thúc. Không gọi `get()` trên một tác vụ định kỳ đang hoạt động ở luồng điều phối nếu luồng đó còn cần tiếp tục; lời gọi có thể chặn vô thời hạn vì chuỗi chưa kết thúc.
+
+## 7. Hủy lịch định kỳ
+
+`scheduleWithFixedDelay` trả về `ScheduledFuture<?>`. Dùng `cancel(...)` khi không còn cần tác vụ:
+
+- `cancel(false)` ngăn các lần chạy tương lai; nếu một lần đang chạy, nó được phép hoàn tất.
+- `cancel(true)` yêu cầu interrupt nếu lần chạy hiện tại đang thực thi trên một worker mà implementation có thể interrupt.
+- `isCancelled()` cho biết Future đã bị hủy.
+- `isDone()` trả về true khi Future đã kết thúc, kể cả do hủy hoặc do exception.
+
+Ví dụ:
+
+```java
+ScheduledFuture<?> refreshHandle =
+        scheduler.scheduleWithFixedDelay(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        refreshCache();
+                    }
+                },
+                0, 1, TimeUnit.MINUTES);
+
+// Khi service dừng:
+boolean cancelled = refreshHandle.cancel(false);
+System.out.println("Cancellation accepted: " + cancelled);
+```
+
+Nếu tác vụ có thể chạy lâu và cần phản hồi `cancel(true)`, code bên trong phải hợp tác với interrupt. Không dùng interrupt như một cơ chế rollback các thao tác đã thực hiện.
+
+### 7.1. Hủy không đồng nghĩa tác vụ đã dừng hoàn toàn
+
+`cancel(false)` có thể đánh dấu Future bị hủy trong khi lần chạy hiện tại vẫn tiếp tục. `cancel(true)` gửi yêu cầu interrupt nhưng task có thể không phản hồi. Nếu cần chắc chắn tài nguyên đã được giải phóng, ứng dụng phải chờ task/executor kết thúc theo quy trình lifecycle và thiết kế tác vụ có khả năng dừng hợp tác.
+
+## 8. Dừng ScheduledExecutorService đúng cách
+
+Scheduler là một `ExecutorService`, vì vậy cần quản lý vòng đời giống các executor khác:
+
+1. Hủy từng lịch định kỳ nếu ứng dụng quản lý handle riêng.
+2. Gọi `shutdown()` để ngừng nhận lịch mới và bắt đầu orderly shutdown.
+3. Chờ `awaitTermination()` trong thời hạn.
+4. Nếu quá thời hạn, gọi `shutdownNow()` để yêu cầu dừng sớm.
+5. Xử lý interrupt đúng cách ở luồng điều phối.
+
+Ví dụ:
+
+```java
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+public final class SchedulerLifecycle {
+    private SchedulerLifecycle() {
+    }
+
+    public static void stop(ScheduledExecutorService scheduler) {
+        scheduler.shutdown();
+        try {
+            if (!scheduler.awaitTermination(10, TimeUnit.SECONDS)) {
+                scheduler.shutdownNow();
+                if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
+                    System.err.println("Scheduler did not terminate");
+                }
+            }
+        } catch (InterruptedException ex) {
+            scheduler.shutdownNow();
+            Thread.currentThread().interrupt();
         }
     }
 }
 ```
 
-Chạy:
+Với `ScheduledThreadPoolExecutor`, mặc định các tác vụ định kỳ đang tồn tại không tiếp tục chạy sau `shutdown()`, trong khi các tác vụ delayed một lần có chính sách mặc định khác. Có thể cấu hình các policy như `setContinueExistingPeriodicTasksAfterShutdownPolicy(...)` và `setExecuteExistingDelayedTasksAfterShutdownPolicy(...)` nếu ứng dụng thật sự cần thay đổi hành vi. Hãy cấu hình policy trước khi bắt đầu shutdown và đọc rõ tác động tới thời gian kết thúc của executor.
 
-```shell
-javac --release 17 FixedDelayFailureDemo.java
-java FixedDelayFailureDemo
+Không gọi `shutdown()` trên scheduler được chia sẻ hoặc được inject từ bên ngoài nếu thành phần hiện tại không sở hữu vòng đời của nó.
+
+## 9. Chọn delay phù hợp với công việc
+
+Fixed delay phù hợp khi công việc cần một khoảng nghỉ sau mỗi lần hoàn thành:
+
+- Poll một hệ thống bên ngoài, không muốn gọi lại ngay sau khi request trước vừa kết thúc.
+- Kiểm tra tình trạng dịch vụ theo nhịp “xử lý xong, nghỉ, rồi kiểm tra tiếp”.
+- Làm mới cache sau khi hoàn tất một lượt refresh.
+- Dọn dữ liệu tạm, trong đó thời gian xử lý phụ thuộc lượng dữ liệu mỗi lần.
+
+Fixed delay không tự bảo đảm thời điểm chạy chính xác. Nếu yêu cầu là chạy vào 00:00, 00:05, 00:10 theo đồng hồ thực, nên dùng cơ chế lập lịch theo thời gian thực hoặc scheduler chuyên dụng có hiểu biết về timezone, lịch ngày nghỉ và thay đổi đồng hồ. Không biến fixed delay thành cron bằng cách giả định chu kỳ bắt đầu sẽ khớp đồng hồ.
+
+### 9.1. Chọn delay theo tải và giới hạn dịch vụ
+
+Khoảng nghỉ quá ngắn có thể làm hệ thống bên ngoài bị gọi liên tục; quá dài có thể làm trạng thái cập nhật chậm. Khi chọn delay, cân nhắc:
+
+- Thời gian xử lý trung bình và trường hợp xấu nhất.
+- Rate limit và quota của dịch vụ phụ thuộc.
+- Số instance ứng dụng cùng chạy lịch.
+- Backoff khi lỗi tạm thời.
+- Tính idempotent của công việc nếu một instance khởi động lại.
+
+Nếu nhiều instance cùng chạy một lịch, mỗi instance có scheduler riêng và có thể cùng thực hiện công việc. `scheduleWithFixedDelay` chỉ quản lý lịch bên trong executor đó; nó không phải distributed lock hay cơ chế leader election. Công việc cần chạy đúng một lần trên toàn cụm phải dùng điều phối phân tán hoặc một hệ thống scheduler có bảo đảm tương ứng.
+
+## 10. Ví dụ tổng hợp: refresh định kỳ có xử lý lỗi và hủy
+
+Ví dụ sau tạo một scheduler, refresh cache theo fixed delay, ghi nhận lỗi dự kiến để lần sau tiếp tục và đóng scheduler khi ứng dụng kết thúc:
+
+```java
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+public class CacheRefreshService {
+    private final ScheduledExecutorService scheduler =
+            Executors.newScheduledThreadPool(1);
+
+    private ScheduledFuture<?> refreshHandle;
+
+    public void start() {
+        refreshHandle = scheduler.scheduleWithFixedDelay(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            refresh();
+                        } catch (TemporaryRefreshException ex) {
+                            logFailure(ex);
+                            // Lỗi tạm thời đã được xử lý; lịch tiếp tục.
+                        }
+                    }
+                },
+                0,
+                30,
+                TimeUnit.SECONDS);
+    }
+
+    public void stop() {
+        if (refreshHandle != null) {
+            refreshHandle.cancel(false);
+        }
+
+        scheduler.shutdown();
+        try {
+            if (!scheduler.awaitTermination(10, TimeUnit.SECONDS)) {
+                scheduler.shutdownNow();
+                if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
+                    System.err.println("Scheduler did not terminate");
+                }
+            }
+        } catch (InterruptedException ex) {
+            scheduler.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void refresh() throws TemporaryRefreshException {
+        // Đọc nguồn dữ liệu và tạo snapshot cache mới.
+    }
+
+    private void logFailure(Exception ex) {
+        System.err.println("Refresh failed: " + ex.getMessage());
+    }
+
+    private static final class TemporaryRefreshException extends Exception {
+        private static final long serialVersionUID = 1L;
+    }
+}
 ```
 
-Stdout:
+Đây là cấu trúc minh họa; phương thức `start()` trong ứng dụng thật nên được bảo vệ để không vô tình lập lịch cùng công việc nhiều lần. Nếu service có thể start/stop lặp lại, cần quy định rõ trạng thái lifecycle và cách tạo lại scheduler sau khi executor đã shutdown.
 
-```text
-failureCause=IllegalStateException
-attempts=2
-scheduleDone=true
-scheduleCancelled=false
-schedulerStillUsable=OK
-```
+## 11. Các lỗi thường gặp
 
-Lần thứ hai thất bại, không có lần thứ ba của chuỗi đó. Nhưng scheduler vẫn tiếp nhận lịch một lần khác. **Lịch ngừng** và **toàn bộ scheduler ngừng** là hai trạng thái riêng.
+| Lỗi | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Nhầm fixed delay là thời gian giữa hai lần bắt đầu | Chu kỳ thực tế dài hơn dự kiến vì còn thời gian chạy | Tính từ lúc lần trước kết thúc |
+| Dùng fixed delay cho lịch theo giờ cố định | Thời điểm chạy trôi theo thời gian xử lý | Chọn fixed rate hoặc scheduler theo lịch thời gian phù hợp |
+| Cho rằng nhiều worker làm cùng một periodic task chạy chồng lấn | Hiểu sai hợp đồng định kỳ | Cùng một task không overlap; các task khác nhau vẫn có thể song song |
+| Để RuntimeException thoát khỏi run() | Các lần chạy sau bị suppressed | Xử lý lỗi dự kiến trong task, giám sát lỗi không phục hồi |
+| Gọi Future.get() trên periodic task đang chạy | Luồng gọi có thể bị chặn đến khi chuỗi kết thúc | Chỉ get khi cần chờ chuỗi kết thúc hoặc quan sát lỗi sau khi done |
+| Hủy Future rồi giả định worker đã dừng | Lần chạy hiện tại có thể vẫn tiếp tục | Dùng interrupt hợp tác và chờ lifecycle khi cần |
+| Nghĩ shutdown() luôn tiếp tục lịch định kỳ | Policy mặc định của ScheduledThreadPoolExecutor không tiếp tục periodic task sau shutdown | Kiểm tra/cấu hình shutdown policy rõ ràng |
+| Mỗi instance ứng dụng cùng chạy một lịch và nghĩ chỉ có một lần toàn cụm | Công việc có thể chạy trùng giữa các instance | Dùng distributed coordination nếu cần single execution |
 
-Nếu nghiệp vụ muốn tiếp tục sau một lỗi dự kiến, phải xử lý lỗi đó trong phần thân và ghi nhận kết quả rõ ràng trước khi trả bình thường. Khi đó delay được tính sau phần xử lý lỗi nữa.
+## 12. Bài tập tự kiểm tra
 
-Không bắt mọi Throwable rồi bỏ qua. Cần phân biệt lỗi dự kiến có thể tiếp tục với lỗi cần dừng để người vận hành biết; việc nuốt lỗi sẽ làm một lịch hỏng trông giống đang khỏe.
+1. Một tác vụ mất 4 giây và dùng `scheduleWithFixedDelay` với `delay = 6 giây`. Ước lượng khoảng cách giữa hai lần bắt đầu khi không có độ trễ lập lịch.
+2. Đổi cùng ví dụ sang `scheduleAtFixedRate`. Nếu lần chạy mất 8 giây trong khi chu kỳ là 6 giây, giải thích cách các lần chạy tiếp theo được xử lý mà không chồng lấn.
+3. Viết một `Runnable` có thể ném exception. Quan sát điều gì xảy ra với các lần định kỳ tiếp theo khi exception thoát khỏi `run()`.
+4. Bổ sung xử lý exception dự kiến để lịch tiếp tục, đồng thời không bắt `Throwable` một cách tổng quát.
+5. Giữ `ScheduledFuture<?>`, gọi `cancel(false)` trong lúc task đang chạy. Phân biệt việc ngăn lần tiếp theo với việc lần hiện tại hoàn tất.
+6. Dùng scheduler có hai worker và đăng ký hai tác vụ định kỳ. Giải thích tác vụ nào có thể chạy song song và tác vụ nào không overlap với chính nó.
+7. Một ứng dụng chạy ba replica. Vì sao mỗi replica dùng `scheduleWithFixedDelay` vẫn có thể thực hiện cùng công việc ba lần?
+8. Thiết kế lifecycle start/stop cho một service có scheduler, bảo đảm không đăng ký lịch trùng và không shutdown executor do thành phần khác sở hữu.
 
-## 8. Hủy chuỗi và dừng ứng dụng
+## 13. Nguyên tắc áp dụng trong Java hiện đại
 
-`handle.cancel(false)` yêu cầu hủy chuỗi mà không ngắt phần đang chạy. `cancel(true)` có thể yêu cầu ngắt luồng thực hiện theo lớp triển khai; mã tác vụ cần hợp tác.
+- Chọn `scheduleWithFixedDelay` khi khoảng nghỉ phải bắt đầu **sau khi công việc hoàn tất**.
+- Dùng `scheduleAtFixedRate` khi cần bám theo nhịp thời gian cố định và chấp nhận xử lý độ trễ lịch.
+- Không giả định các lần chạy cùng một task chồng lấn; nhưng vẫn đồng bộ trạng thái nếu luồng bên ngoài cùng truy cập.
+- Xử lý exception dự kiến bên trong `Runnable`, vì exception thoát ra sẽ ngăn các lần chạy tiếp theo.
+- Giữ `ScheduledFuture` để hủy lịch và quan sát trạng thái.
+- Dừng scheduler theo đúng quyền sở hữu, chờ có giới hạn và có chính sách fallback.
+- Nếu cần lịch duy nhất trên nhiều instance hoặc lịch theo giờ/ngày cụ thể, dùng cơ chế điều phối phù hợp thay vì dựa riêng vào fixed delay.
 
-Future đã canceled/done không chứng minh khối dọn tài nguyên của lần đang chạy đã hoàn tất. Trong ví dụ đầu, main chờ chốt thirdExited trước khi báo kết quả quan sát.
+## Tài liệu tham khảo
 
-Bên sở hữu scheduler phải quyết định:
-
-1. Ngừng nguồn đăng ký lịch mới.
-2. Hủy lịch hoặc shutdown theo chính sách mong muốn.
-3. Cho phần đang chạy hoàn tất hoặc yêu cầu ngắt.
-4. Chờ xác nhận kết thúc.
-5. Đóng tài nguyên mà phần việc sử dụng.
-
-ScheduledThreadPoolExecutor mặc định không tiếp tục chuỗi định kỳ sau shutdown; nó có chính sách cấu hình cho trường hợp cần khác. Không thay chính sách mà chưa xét việc shutdown có thể chờ mãi với chuỗi vẫn tiếp tục.
-
-Một thành phần chỉ mượn scheduler dùng chung không tự đóng nó khi một lịch kết thúc. Nó thường chỉ quản lý handle của lịch mà nó sở hữu.
-
-## 9. Phù hợp với nhịp nghỉ, không phải nhịp đồng hồ
-
-| Nhu cầu | Cách diễn đạt thường phù hợp |
-| --- | --- |
-| Xử lý xong rồi nghỉ một khoảng | scheduleWithFixedDelay |
-| Theo các mốc chu kỳ dự kiến từ lịch gốc | scheduleAtFixedRate |
-| Chỉ chạy một lần sau khoảng chờ | schedule |
-| Chạy theo ngày/giờ/múi giờ | Cần thiết kế lịch theo thời gian lịch |
-| Thử lại có số lượt và deadline thay đổi | Điều phối retry rõ ràng, có thể dùng schedule một lần |
-
-Với fixed delay, công việc càng lâu thì khoảng giữa các lần bắt đầu càng dài. Đây thường là đặc điểm mong muốn khi thăm dò một dịch vụ: không tạo nhịp bắt đầu dồn dập chỉ để chạy bù lịch cũ.
-
-Nhưng fixed delay không phải một bộ giới hạn tốc độ tổng của hệ thống. Nhiều lịch hoặc nhiều instance vẫn có thể cộng dồn tải; một lần chạy cũng có thể phát nhiều yêu cầu ra ngoài.
-
-Nếu thời gian phần thân thay đổi từ 1 đến 20 giây và delay là 5 giây, nhịp bắt đầu thay đổi theo. Nếu hệ thống yêu cầu “đúng mỗi phút có một lần”, phải đánh giá lại yêu cầu thay vì chỉ đổi con số delay.
-
-## 10. Quan sát để biết lịch còn khỏe
-
-Những thông tin hữu ích gồm:
-
-- Lần bắt đầu gần nhất và lần hoàn tất gần nhất.
-- Thời gian thực thi mỗi lần.
-- Số lần thành công/lỗi.
-- Trạng thái handle: đang hoạt động, bị hủy hay lỗi.
-- Thời gian từ lúc đủ điều kiện tới lúc bắt đầu nếu cần điều tra trễ.
-- Sức khỏe tài nguyên mà phần việc gọi.
-
-Không chỉ báo “đã đăng ký lịch thành công” rồi coi công việc sẽ chạy mãi. Một ngoại lệ không được xử lý có thể làm chuỗi ngừng.
-
-Lần thực thi gần nhất có thể đang kéo dài, không nhất thiết lịch đã bị mất. Phân biệt không có lần mới vì lần cũ chưa kết thúc với không có lần mới vì Future đã kết thúc lỗi.
-
-Trong thí nghiệm, không lấy các mốc thời gian tuyệt đối để làm stdout chuẩn; chỉ kiểm tra quan hệ khoảng nghỉ và không chồng lấn. Kiểm chứng hợp đồng thời gian nên dùng chốt và cận dưới có ý nghĩa thay vì đòi lịch chạy chính xác từng mili giây.
-
-## 11. Giới hạn tài nguyên vẫn cần được quản lý
-
-Một chuỗi fixed delay không chồng lấn giúp giới hạn bản thân chuỗi đó ở tối đa một lần thực thi tại một thời điểm. Nhưng một scheduler có thể chứa rất nhiều chuỗi, lịch một lần và phần tử giữ tham chiếu dữ liệu.
-
-ScheduledThreadPoolExecutor dùng hàng đợi trì hoãn không giới hạn nhỏ theo cấu hình. Cần giới hạn nguồn đăng ký và dọn handle khi không còn cần.
-
-Tác vụ chạy lâu chiếm một luồng và có thể làm các lịch khác đủ điều kiện nhưng bắt đầu muộn. Tăng luồng chỉ nên dựa trên khả năng tài nguyên phụ thuộc; không tăng chỉ để che một thao tác mạng không có timeout.
-
-Hủy nhiều lịch xa cũng có thể giữ phần tử trong queue theo chính sách mặc định của lớp; nếu phù hợp, dùng remove-on-cancel policy để quản lý bộ nhớ. Nó là vấn đề lưu tham chiếu, khác việc phần thân đã dừng thực tế hay chưa.
-
-## 12. Tự giải thích một lịch
-
-Một lần kiểm tra mất 12 giây, initialDelay bằng 1 giây và delay bằng 5 giây. Hãy trả lời:
-
-1. Trong mô hình không có chậm trễ thêm, lần đầu bắt đầu/kết thúc khi nào?
-2. Lần tiếp theo có thể bắt đầu sớm nhất ở mốc nào?
-3. Nếu một lần sau chỉ mất 2 giây, khoảng tới lần tiếp theo thay đổi thế nào?
-4. Nếu lần thực thi ném lỗi ra ngoài, chuỗi có tự tiếp tục không?
-5. Nếu phần thân chỉ gửi công việc sang bộ khác rồi trả về, “hoàn tất” đang chỉ mốc nào?
-6. Khi hủy, ai xác nhận phần đang chạy đã dọn tài nguyên?
-
-Với scheduleWithFixedDelay, câu hỏi quan trọng nhất là **phần công việc nào đã thật sự hoàn tất trước khi bắt đầu tính khoảng nghỉ**. Giữ đúng ranh giới đó giúp lịch lặp phản ánh đúng nhịp xử lý của ứng dụng.
+- [Java SE 25 API – ScheduledExecutorService.scheduleWithFixedDelay](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html#scheduleWithFixedDelay(java.lang.Runnable,long,long,java.util.concurrent.TimeUnit)) — định nghĩa khoảng nghỉ từ lúc kết thúc lần chạy trước tới khi bắt đầu lần tiếp theo.
+- [Java SE 25 API – ScheduledExecutorService.scheduleAtFixedRate](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html#scheduleAtFixedRate(java.lang.Runnable,long,long,java.util.concurrent.TimeUnit)) — lịch theo chu kỳ cố định.
+- [Java SE 25 API – ScheduledFuture](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledFuture.html) — Future cho tác vụ được lập lịch.
+- [Java SE 25 API – ScheduledThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html) — thực thi tác vụ định kỳ, xử lý exception và shutdown policies.
+- [Java SE 25 API – ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html) — quản lý vòng đời và chờ executor kết thúc.

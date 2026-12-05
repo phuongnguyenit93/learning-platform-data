@@ -1,262 +1,546 @@
 # Phân biệt sửa đối tượng phần tử với thay phần tử trong collection
 
-## 1. Ba thao tác trông giống nhau nhưng tác động khác nhau
+Vòng lặp **for-each** (hay *enhanced for*) được giới thiệu từ Java 5 và vẫn là cách duyệt mảng, collection rất phổ biến. Một điểm dễ nhầm là khi biến vòng lặp tham chiếu đến một đối tượng, ta có thể **sửa trạng thái của đối tượng đó**, nhưng **gán đối tượng khác cho biến vòng lặp không thay thế phần tử trong collection**.
 
-Khi duyệt một collection bằng `for-each`, biến vòng lặp nhận giá trị của phần tử ở lượt hiện tại. Nếu phần tử là một đối tượng, giá trị ấy là một **tham chiếu tới đối tượng**, không phải bản sao toàn bộ đối tượng.
-
-Vì vậy cần phân biệt ba việc:
-
-| Thao tác | Thứ được thay đổi | Collection có giữ đối tượng khác ở vị trí đó không? |
-| --- | --- | --- |
-| `player.addPoints(5)` | Trạng thái của đối tượng mà `player` đang tham chiếu | Không; vẫn là đối tượng cũ, có trạng thái mới |
-| `player = new Player(...)` | Giá trị của biến vòng lặp cục bộ | Không; phép gán không cập nhật phần tử trong collection |
-| `players.set(index, new Player(...))` | Tham chiếu được lưu ở một vị trí trong `List` | Có, nếu thao tác được hỗ trợ và thành công |
-
-`Player(...)` trong bảng chỉ biểu thị lời gọi hàm tạo; ví dụ chạy đầy đủ với các đối số cụ thể nằm ở mục 5.
-
-Điểm mấu chốt là biến vòng lặp không phải một tên thay thế trực tiếp cho “ô chứa phần tử” trong collection. Đổi giá trị biến ấy không tự ghi trở lại vị trí mà phần tử đã được lấy ra.
-
-Các quy tắc này vẫn áp dụng trong Java hiện hành. Ví dụ trong bài dùng JDK 17 trở lên.
-
-## 2. Sửa đối tượng qua tham chiếu được lấy ra
-
-Giả sử một `Player` có trường điểm số có thể thay đổi và phương thức `addPoints(int delta)`:
+Hai thao tác nhìn khá giống nhau:
 
 ```java
-for (Player player : players) {
-    player.addPoints(5);
+for (Product product : products) {
+    product.setPrice(100);                  // Sửa đối tượng đang được tham chiếu.
+}
+
+for (Product product : products) {
+    product = new Product("NEW", 100);      // Chỉ gán lại biến cục bộ product.
 }
 ```
 
-Trong một lượt, phần tử của danh sách và biến `player` cùng dẫn tới một đối tượng. Gọi `addPoints` làm thay đổi trường của chính đối tượng ấy. Sau vòng lặp, đọc lại đối tượng qua danh sách sẽ thấy điểm mới.
+Trong đoạn minh họa, giả sử `Product` là lớp có phương thức `setPrice` và constructor tương ứng. Vòng đầu thay đổi trạng thái các `Product` mà danh sách đang giữ; vòng sau **không thay thế** các phần tử trong `products`. Bài này giải thích lý do, cách thực hiện đúng từng nhu cầu và những lưu ý khi collection có thể hoặc không thể thay đổi.
 
-Không có thao tác sao chép `Player` trong vòng lặp trên. Nếu một biến khác cũng tham chiếu tới cùng `Player`, biến ấy cũng quan sát được trạng thái đã đổi.
+## 1. For-each hoạt động với phần tử như thế nào?
 
-Để nhìn cơ chế, với một `List<Player>`, có thể hiểu cách duyệt `for-each` theo dạng tương đương về ý nghĩa sau:
+Cú pháp chung của for-each:
 
 ```java
-for (Iterator<Player> iterator = players.iterator(); iterator.hasNext();) {
-    Player player = iterator.next();
-    player.addPoints(5);
+for (ElementType element : source) {
+    // Xử lý element.
 }
 ```
 
-Đoạn này cần `import java.util.Iterator;`; `Player` và `players` là các thành phần của ví dụ. Mỗi lượt gọi `next()` lấy một giá trị phần tử rồi gán vào biến cục bộ. Giá trị tham chiếu được sao chép, còn đối tượng mà nó trỏ tới không được sao chép.
-
-Quy tắc của vòng `for-each` trên `Iterable` được mô tả tại [JLS §14.14.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2). Với mảng, cơ chế lấy phần tử khác nhưng việc gán lại biến vòng lặp cũng không tự ghi trở lại phần tử mảng.
-
-## 3. Gán lại biến vòng lặp không thay phần tử
+`source` phải là mảng hoặc một đối tượng triển khai `Iterable` phù hợp. Đối với collection triển khai `Iterable`, Java sử dụng cơ chế `Iterator` để duyệt lần lượt các phần tử. Có thể hình dung một vòng:
 
 ```java
-for (Player player : players) {
-    player = new Player("Temp", 0);
+for (String value : names) {
+    System.out.println(value);
 }
 ```
 
-Đoạn mã tạo đối tượng mới và làm biến `player` trỏ tới đối tượng đó trong lượt hiện tại. Danh sách vẫn giữ tham chiếu cũ. Ở lượt tiếp theo, biến vòng lặp nhận phần tử tiếp theo từ nguồn duyệt.
-
-Nếu muốn phần tử trong danh sách trở thành đối tượng mới, phải gọi một thao tác cập nhật của danh sách hoặc của một cơ chế sửa đổi phù hợp. Không có bước ghi ngược tự động sau khi kết thúc thân vòng lặp.
-
-Tương tự, viết `player = null` không xóa phần tử khỏi danh sách và cũng không làm phần tử tại vị trí đó thành `null`. Nó chỉ đổi giá trị của biến cục bộ.
-
-### Trường hợp Integer và String
+tương đương về ý tưởng với:
 
 ```java
-for (Integer count : counts) {
-    count = count + 10;
+import java.util.Iterator;
+
+for (Iterator<String> it = names.iterator(); it.hasNext(); ) {
+    String value = it.next();
+    System.out.println(value);
 }
 ```
 
-`Integer` là đối tượng bất biến. Phép cộng sử dụng giá trị số, rồi kết quả được đóng hộp để gán vào biến cục bộ `count`; nó không sửa trạng thái của đối tượng `Integer` đã nằm trong danh sách và cũng không thay phần tử của danh sách.
+Đây là minh họa cơ chế duyệt collection, không phải bản dịch máy móc áp dụng cho mọi biểu thức: for-each trên **mảng** dùng vị trí phần tử, còn một biểu thức nguồn có thể được đánh giá theo quy tắc riêng của ngôn ngữ. Điểm cần nhớ là **biến `value` chỉ là biến cục bộ nhận giá trị của phần tử ở mỗi lượt**, không phải một “ô” cho phép thay thế vị trí trong nguồn bằng phép gán.
 
-Với `String`, những lời gọi tạo kết quả như `toUpperCase` cũng không sửa chuỗi gốc. Nếu gán kết quả vào biến vòng lặp, phần tử danh sách vẫn giữ nguyên trừ khi gọi một thao tác cập nhật collection riêng.
+Với kiểu nguyên thủy như `int`, biến vòng lặp nhận bản sao giá trị. Với kiểu tham chiếu như `Product`, biến vòng lặp nhận **bản sao của tham chiếu** tới đối tượng, không phải bản sao độc lập của đối tượng.
 
-Đừng suy ra rằng “kiểu đối tượng thì sửa được, kiểu nguyên thủy thì không”. Cần phân biệt đối tượng có cho thay đổi trạng thái hay không, và câu lệnh đang đổi trạng thái đối tượng hay chỉ gán lại một biến.
+## 2. Sửa trạng thái đối tượng phần tử: thay đổi được quan sát qua collection
 
-## 4. Muốn thay phần tử phải dùng API thay phần tử
-
-Với `List`, một cách rõ ràng là duyệt theo chỉ số và dùng `set`:
+Xét một lớp có trạng thái có thể thay đổi (*mutable object*):
 
 ```java
-for (int i = 0; i < players.size(); i++) {
-    Player old = players.get(i);
-    players.set(i, new Player(old.name(), old.points() + 100));
+public class Product {
+    private final String code;
+    private int price;
+
+    public Product(String code, int price) {
+        this.code = code;
+        this.price = price;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public int getPrice() {
+        return price;
+    }
+
+    public void setPrice(int price) {
+        this.price = price;
+    }
 }
 ```
 
-`set(i, value)` ghi một tham chiếu khác vào vị trí `i`. Nó không sửa đối tượng cũ; nếu còn một biến giữ tham chiếu cũ, đối tượng cũ vẫn tồn tại và vẫn có trạng thái cũ.
-
-Cách duyệt theo chỉ số trong ví dụ phù hợp với `ArrayList`. Với những loại danh sách mà truy cập theo chỉ số tốn kém hơn, có thể dùng `ListIterator` để duyệt và thay phần tử vừa trả về:
-
-```java
-ListIterator<Player> iterator = players.listIterator();
-while (iterator.hasNext()) {
-    Player old = iterator.next();
-    iterator.set(new Player(old.name(), old.points() + 100));
-}
-```
-
-Đoạn này cần `import java.util.ListIterator;`. `iterator.set(...)` thay phần tử vừa được trả về bởi thao tác duyệt thích hợp, nếu danh sách và iterator hỗ trợ thao tác. Không dùng phép gán vào biến `old` để thay cho lời gọi `set`.
-
-Với một danh sách hỗ trợ, `replaceAll` cũng cho phép cung cấp hàm tạo giá trị thay thế cho từng phần tử. Lựa chọn API nên làm rõ mục tiêu “thay phần tử”, thay vì giấu mục tiêu đó trong một vòng `for-each` chỉ gán lại biến.
-
-Xem hợp đồng của [List.set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#set(int,E)) và [ListIterator.set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ListIterator.html#set(E)).
-
-Không phải mọi collection đều có chỉ số và `set`. Một `Set` không có “vị trí i” để thay theo cách này; muốn cập nhật cấu trúc ấy cần xét hợp đồng loại collection và quy tắc nhận diện phần tử.
-
-## 5. Chương trình chạy đầy đủ
-
-Lưu thành `ElementMutationDemo.java`:
+Khi danh sách lưu `Product`, các phần tử trong danh sách là **tham chiếu đến đối tượng**:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
-public class ElementMutationDemo {
-    static final class Player {
-        private final String name;
-        private int points;
+List<Product> products = new ArrayList<Product>();
+products.add(new Product("A", 100));
+products.add(new Product("B", 200));
 
-        Player(String name, int points) {
-            this.name = name;
-            this.points = points;
-        }
+for (Product product : products) {
+    product.setPrice(product.getPrice() + 10);
+}
 
-        String name() {
-            return name;
-        }
+System.out.println(products.get(0).getPrice()); // 110
+System.out.println(products.get(1).getPrice()); // 210
+```
 
-        int points() {
-            return points;
-        }
+Trong từng lượt:
 
-        void addPoints(int delta) {
-            points += delta;
-        }
+1. Danh sách giữ tham chiếu đến một đối tượng `Product`.
+2. Biến cục bộ `product` nhận một bản sao của tham chiếu ấy.
+3. Lời gọi `product.setPrice(...)` **thay đổi trường `price` của chính đối tượng**.
+4. Vì danh sách vẫn tham chiếu đến cùng đối tượng nên đọc lại qua `products.get(i)` thấy giá trị mới.
 
-        @Override
-        public String toString() {
-            return name + ":" + points;
-        }
-    }
+Sơ đồ ý tưởng:
 
-    public static void main(String[] args) {
-        List<Player> players = new ArrayList<>(
-                List.of(new Player("An", 10), new Player("Binh", 20)));
+```text
+products[0] ───────┐
+                   ▼
+              Product A (price = 100)
+                   ▲
+product ───────────┘
 
-        for (Player player : players) {
-            player.addPoints(5);
-        }
-        System.out.println("after object mutation=" + players);
+Sau product.setPrice(110):
+products[0] và product vẫn trỏ tới Product A (price = 110).
+```
 
-        for (Player player : players) {
-            player = new Player("Temp", 0);
-        }
-        System.out.println("after local assignment=" + players);
+**Điều kiện:** đối tượng cần có trạng thái thay đổi được thông qua API phù hợp. `String`, `Integer` và các kiểu giá trị bất biến không có setter làm thay đổi nội dung của chính đối tượng đó. Việc sửa trạng thái đối tượng cũng có thể ảnh hưởng đến những tham chiếu khác đang giữ cùng đối tượng, không chỉ danh sách hiện tại.
 
-        List<Integer> counts = new ArrayList<>(List.of(1, 2));
-        for (Integer count : counts) {
-            count = count + 10;
-        }
-        System.out.println("counts=" + counts);
+### 2.1. Nhiều vị trí cùng tham chiếu một đối tượng
 
-        Player oldFirst = players.get(0);
-        for (int i = 0; i < players.size(); i++) {
-            Player old = players.get(i);
-            players.set(i, new Player(old.name(), old.points() + 100));
-        }
-        System.out.println("after element replacement=" + players);
-        System.out.println("old alias=" + oldFirst);
-        System.out.println("same first object=" + (oldFirst == players.get(0)));
+```java
+Product shared = new Product("SHARED", 50);
+List<Product> products = new ArrayList<Product>();
+products.add(shared);
+products.add(shared);
 
-        List<Player> fixed = List.of(new Player("Chi", 30));
-        for (Player player : fixed) {
-            player.addPoints(5);
-        }
-        System.out.println("unmodifiable list, mutable element=" + fixed);
+for (Product product : products) {
+    product.setPrice(product.getPrice() + 10);
+}
+
+System.out.println(shared.getPrice());           // 70
+System.out.println(products.get(0).getPrice());  // 70
+System.out.println(products.get(1).getPrice());  // 70
+```
+
+Danh sách có **hai vị trí nhưng chỉ một đối tượng**. Mỗi lượt lại sửa cùng đối tượng, nên tăng giá hai lần. Khi thiết kế thao tác cập nhật, cần hiểu collection chứa những tham chiếu độc lập hay nhiều tham chiếu trỏ tới cùng một đối tượng.
+
+## 3. Gán lại biến for-each: không thay thế phần tử trong collection
+
+Hãy so sánh với phép gán lại biến vòng lặp:
+
+```java
+List<Product> products = new ArrayList<Product>();
+products.add(new Product("A", 100));
+
+Product original = products.get(0);
+
+for (Product product : products) {
+    product = new Product("REPLACED", 999);
+    System.out.println(product.getCode()); // REPLACED
+}
+
+System.out.println(products.get(0).getCode()); // A
+System.out.println(products.get(0) == original); // true
+```
+
+Lệnh `product = new Product(...)` chỉ thay đổi **tham chiếu đang nằm trong biến cục bộ `product`**. Nó không gọi `List.set`, không thay đổi vị trí trong `products` và không làm đối tượng ban đầu biến mất.
+
+```text
+Trước phép gán:
+products[0] ──────► Product A
+product ──────────► Product A
+
+Sau product = new Product("REPLACED", 999):
+products[0] ──────► Product A
+product ──────────► Product REPLACED
+```
+
+Java luôn **truyền giá trị** (*pass-by-value*). Với đối tượng, giá trị được truyền hoặc gán là tham chiếu; việc gán một tham chiếu mới cho biến không cập nhật một biến/thành phần khác từng chứa cùng tham chiếu cũ.
+
+**Không nên nhầm** phép gán lại `product` với lời gọi `product.setPrice(...)`: phép gán thay đổi biến tham chiếu, còn setter thay đổi đối tượng mà tham chiếu đang trỏ tới.
+
+## 4. Muốn thay phần tử trong `List`: dùng `set(index, value)`
+
+Nếu mục tiêu là đặt một đối tượng **khác** vào cùng vị trí, cần thao tác với vị trí của danh sách:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+List<Product> products = new ArrayList<Product>();
+products.add(new Product("A", 100));
+products.add(new Product("B", 200));
+
+Product oldFirst = products.get(0);
+
+for (int i = 0; i < products.size(); i++) {
+    Product current = products.get(i);
+    products.set(i, new Product(current.getCode(), current.getPrice() + 10));
+}
+
+System.out.println(products.get(0).getPrice()); // 110
+System.out.println(oldFirst.getPrice());        // 100
+System.out.println(products.get(0) == oldFirst); // false
+```
+
+`List.set(index, newElement)` **thay tham chiếu ở vị trí chỉ định** và trả về phần tử cũ. Nó không tự thay đổi trạng thái đối tượng cũ: nếu một biến khác còn giữ tham chiếu `oldFirst`, biến ấy vẫn trỏ tới đối tượng cũ có giá 100.
+
+`set` là một thao tác thay phần tử mà không làm thay đổi kích thước danh sách. Tuy nhiên, `List.set` là thao tác **tùy chọn** theo hợp đồng `List`; các cách triển khai danh sách không hỗ trợ thay đổi sẽ ném `UnsupportedOperationException`.
+
+Với `ArrayList`, duyệt theo chỉ số là phù hợp. Với một số danh sách như `LinkedList`, truy cập lặp lại bằng `get(i)` có thể tốn chi phí đáng kể; khi đó nên cân nhắc `ListIterator` để duyệt và thay thế.
+
+## 5. Thay phần tử ngay khi duyệt bằng `ListIterator.set`
+
+For-each giúp viết gọn việc đọc từng phần tử nhưng **không cho truy cập trực tiếp vị trí hiện tại để thay**. Nếu cần một vòng duyệt có khả năng thay phần tử tại vị trí vừa duyệt, `ListIterator<T>` là công cụ thích hợp:
+
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.ListIterator;
+
+List<Product> products = new ArrayList<Product>(
+        Arrays.asList(
+                new Product("A", 100),
+                new Product("B", 200)));
+
+ListIterator<Product> it = products.listIterator();
+while (it.hasNext()) {
+    Product current = it.next();
+    Product replacement =
+            new Product(current.getCode(), current.getPrice() + 10);
+    it.set(replacement);
+}
+
+System.out.println(products.get(0).getPrice()); // 110
+System.out.println(products.get(1).getPrice()); // 210
+```
+
+`it.next()` trả về phần tử tiếp theo và xác định phần tử vừa được duyệt; `it.set(replacement)` **thay phần tử vừa trả về** bằng đối tượng mới. Đọc từ danh sách sau vòng lặp sẽ thấy các tham chiếu mới.
+
+Cần lưu ý:
+
+- `Iterator<T>` thông thường **không có** phương thức `set`; `ListIterator<T>` mới cung cấp khả năng thay phần tử.
+- `ListIterator.set` chỉ hợp lệ theo trạng thái iterator phù hợp, sau `next()` hoặc `previous()` và khi chưa có thao tác `remove`/`add` làm mất điều kiện gọi `set`. Gọi sai trình tự có thể ném `IllegalStateException`.
+- Không phải danh sách nào cũng hỗ trợ `set`. Một danh sách không sửa được có thể ném `UnsupportedOperationException`.
+- `set` trên iterator và `set` trên danh sách là **thay thế vị trí**; chúng khác với setter của đối tượng như `product.setPrice(...)`.
+
+Nếu thao tác chỉ nhằm sửa trạng thái đối tượng hiện hữu, for-each thường ngắn và dễ hiểu hơn. Chọn `ListIterator.set` khi yêu cầu nghiệp vụ thực sự là **thay đối tượng** trong `List`.
+
+## 6. Phân biệt thay phần tử với thay đổi cấu trúc collection
+
+Cần tách ba loại thao tác:
+
+| Thao tác | Điều gì thay đổi? | Ví dụ |
+| --- | --- | --- |
+| **Sửa đối tượng** | Trạng thái bên trong đối tượng, tham chiếu trong danh sách giữ nguyên | `product.setPrice(200)` |
+| **Thay phần tử** | Tham chiếu tại một vị trí của `List`, kích thước thường giữ nguyên | `products.set(i, other)`, `it.set(other)` |
+| **Thay đổi cấu trúc** | Thêm/bớt phần tử hoặc thay đổi cấu trúc theo quy tắc của collection | `products.add(other)`, `products.remove(i)` |
+
+Với `ArrayList`, những thay đổi cấu trúc trực tiếp trong lúc một `Iterator`/for-each đang duyệt có thể làm iterator phát hiện sửa đổi và ném `ConcurrentModificationException`:
+
+```java
+for (Product product : products) {
+    // Cách viết nguy hiểm khi dùng ArrayList:
+    // if (product.getPrice() == 0) {
+    //     products.remove(product);
+    // }
+}
+```
+
+Ngoại lệ này có thể xảy ra **ngay trong một luồng**, không đòi hỏi hai luồng chạy đồng thời. Cơ chế phát hiện *fail-fast* của nhiều iterator là nỗ lực phát hiện lỗi, **không phải bảo đảm chắc chắn ngoại lệ sẽ luôn được ném** và cũng không phải cơ chế đồng bộ an toàn luồng.
+
+Muốn xóa phần tử khi duyệt một danh sách có hỗ trợ xóa, dùng chính iterator:
+
+```java
+import java.util.Iterator;
+
+Iterator<Product> it = products.iterator();
+while (it.hasNext()) {
+    Product product = it.next();
+    if (product.getPrice() == 0) {
+        it.remove(); // Xóa phần tử vừa được trả về bởi next().
     }
 }
 ```
 
-Biên dịch và chạy:
+`Iterator.remove` là thao tác tùy chọn: một số iterator không hỗ trợ và có thể ném `UnsupportedOperationException`. Nếu muốn **thêm** phần tử trong khi đang duyệt `List`, hãy xem xét `ListIterator.add`, với các quy tắc trạng thái và khả năng sửa đổi tương ứng.
 
-```shell
-javac --release 17 -Xlint:all -Werror ElementMutationDemo.java
-java ElementMutationDemo
+**Điểm tinh tế:** `ArrayList.set(i, value)` thường không tính là thay đổi *cấu trúc* và thường không làm bộ kiểm tra `modCount` của iterator báo lỗi. Dẫu vậy, việc gọi `list.set(...)` ngay trong for-each dễ gây hiểu nhầm vì biến vòng lặp đã nhận phần tử trước phép thay; ưu tiên vòng lặp theo chỉ số hoặc `ListIterator.set` để ý định rõ ràng.
+
+## 7. Với `String` và kiểu bất biến, muốn đổi giá trị phải thay phần tử
+
+`String` là kiểu bất biến: phương thức `toUpperCase()` tạo kết quả chuỗi khác khi cần, **không sửa** đối tượng chuỗi cũ:
+
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+List<String> names = new ArrayList<String>(
+        Arrays.asList("an", "binh"));
+
+for (String name : names) {
+    name = name.toUpperCase(); // Gán lại biến cục bộ; danh sách không đổi.
+}
+
+System.out.println(names); // [an, binh]
 ```
 
-Stdout:
+Muốn lưu kết quả biến đổi vào danh sách:
 
-```text
-after object mutation=[An:15, Binh:25]
-after local assignment=[An:15, Binh:25]
-counts=[1, 2]
-after element replacement=[An:115, Binh:125]
-old alias=An:15
-same first object=false
-unmodifiable list, mutable element=[Chi:35]
+```java
+for (int i = 0; i < names.size(); i++) {
+    names.set(i, names.get(i).toUpperCase());
+}
+
+System.out.println(names); // [AN, BINH]
 ```
 
-Kết quả đầu cho thấy sửa trạng thái được quan sát qua danh sách. Kết quả thứ hai và thứ ba cho thấy gán lại biến vòng lặp không thay các phần tử. Sau `set`, danh sách giữ những đối tượng `Player` mới, còn `oldFirst` vẫn tham chiếu tới đối tượng cũ có 15 điểm.
+Hoặc tạo **danh sách kết quả mới**, hữu ích khi không muốn sửa danh sách nguồn:
 
-Dòng cuối đặc biệt quan trọng: `List.of` không cho thay đổi các phần tử được lưu trong danh sách bằng thao tác sửa đổi danh sách, nhưng không làm đối tượng `Player` bên trong trở thành bất biến. Gọi `addPoints` vẫn đổi được trạng thái của `Player` đó.
+```java
+List<String> upper = new ArrayList<String>();
+for (String name : names) {
+    upper.add(name.toUpperCase());
+}
+```
 
-## 6. Các ranh giới dễ nhầm
+Trường hợp dữ liệu có thể là `null`, cần quy định rõ cách xử lý trước khi gọi `toUpperCase()`. Với các đối tượng bất biến như `String` hoặc `Integer`, phép biến đổi trả về giá trị mới; cách cập nhật collection là thay phần tử hoặc xây dựng collection mới.
 
-### 6.1. Danh sách không cho sửa không đồng nghĩa phần tử bất biến
+## 8. Mảng cũng có phân biệt tương tự
 
-Với `List.of(new Player("Chi", 30))`, lệnh `list.set(0, anotherPlayer)` bị từ chối lúc chạy bằng `UnsupportedOperationException`. Nhưng `list.get(0).addPoints(5)` tác động tới đối tượng phần tử, không gọi một thao tác thay phần tử của danh sách.
+For-each áp dụng cho cả mảng. Với mảng nguyên thủy, biến lặp là bản sao giá trị:
 
-Nếu yêu cầu dữ liệu không thể bị thay đổi sâu bên trong, cần thiết kế phần tử bất biến hoặc một chiến lược sao chép phù hợp. Chỉ chọn một collection không cho sửa chưa tạo ra tính bất biến sâu cho các đối tượng được chứa.
+```java
+int[] numbers = {1, 2, 3};
 
-`final` cũng cần đọc đúng cấp: một biến tham chiếu `final` không được gán lại, nhưng đối tượng mà nó tham chiếu vẫn có thể có trạng thái sửa đổi được. Có thể dùng `for (final Player player : players)` rồi gọi `player.addPoints(5)`; chỉ phép gán `player = ...` bị cấm.
+for (int number : numbers) {
+    number = number * 10;
+}
 
-### 6.2. Thay phần tử khác với thêm hoặc xóa khi đang duyệt
+System.out.println(numbers[0]); // 1, không đổi.
 
-Sửa trường của một `Player` không tự thêm hay xóa phần tử trong `ArrayList`. Thay qua `List.set` cũng khác với thao tác thay đổi kích thước như `add` hoặc `remove`.
+for (int i = 0; i < numbers.length; i++) {
+    numbers[i] = numbers[i] * 10;
+}
 
-Không nên mở rộng ví dụ thành việc gọi `players.add(...)` hoặc `players.remove(...)` trực tiếp bên trong `for-each` rồi cho rằng đó cũng chỉ là “sửa một đối tượng”. Với những collection/iterator có cơ chế phát hiện thay đổi không phù hợp, có thể gặp `ConcurrentModificationException`; không dựa vào việc một lần thử chưa ném ngoại lệ để kết luận cách sửa đó hợp lệ.
+System.out.println(numbers[0]); // 10
+```
 
-Khi cần thêm/xóa trong quá trình duyệt, chọn API và cách duyệt hỗ trợ rõ thao tác ấy. Mục tiêu của bài này là nhận diện đúng thứ đang được sửa trước khi chọn công cụ.
+Với mảng đối tượng, ta có thể sửa nội dung của đối tượng nhưng không thể thay ô mảng bằng cách gán biến for-each:
 
-### 6.3. Nhiều vị trí có thể cùng tham chiếu tới một đối tượng
+```java
+Product[] products = {new Product("A", 100)};
 
-Nếu một `Player` xuất hiện dưới cùng một tham chiếu ở hai vị trí của danh sách, vòng `for-each` có thể gọi `addPoints` lên chính đối tượng đó hai lần. Vòng lặp đi qua các phần tử/vị trí được nguồn cung cấp, không tự loại những đối tượng trùng tham chiếu.
+for (Product product : products) {
+    product.setPrice(150);        // Sửa trạng thái đối tượng.
+    product = new Product("B", 200); // Không thay products[0].
+}
 
-Tương tự, sửa đối tượng qua một collection có thể được thấy từ collection khác nếu cả hai cùng chứa tham chiếu tới nó. Đây là chia sẻ đối tượng, không phải việc mọi collection tự đồng bộ nội dung phần tử với nhau.
+System.out.println(products[0].getCode());  // A
+System.out.println(products[0].getPrice()); // 150
 
-### 6.4. Không coi mọi phép sửa đối tượng trong collection là an toàn
+products[0] = new Product("B", 200); // Thay ô mảng thật sự.
+```
 
-Ví dụ `Player` ở đây nằm trong `ArrayList` và chỉ thay đổi điểm. Với một đối tượng đang làm phần tử của `Set`, thay đổi các trường ảnh hưởng tới `equals`/`hashCode` có thể phá vỡ những giả định mà collection cần để tìm và nhận diện phần tử. Với cấu trúc sắp thứ tự, cũng cần giữ đúng quy tắc thứ tự.
+Điều này củng cố quy tắc: for-each **không tạo ra một biến đại diện có thể gán trực tiếp vào ô của nguồn**, dù nguồn là mảng hay collection.
 
-Vì vậy “sửa đối tượng không thay tham chiếu phần tử” là mô tả cơ chế, không phải sự bảo đảm rằng mọi thay đổi trạng thái đều phù hợp với mọi loại collection. Tài liệu [Set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html) nêu rõ giới hạn khi phần tử sửa đổi làm thay đổi quan hệ so sánh bằng trong lúc nó đang thuộc tập hợp.
+## 9. Collection không cho sửa không có nghĩa phần tử bất biến
 
-## 7. Chọn đúng cách theo mục tiêu
+Có hai câu hỏi độc lập:
 
-| Mục tiêu | Cách thường phù hợp |
-| --- | --- |
-| Cập nhật trạng thái của chính đối tượng đang có | Gọi phương thức thay đổi trạng thái qua biến `for-each`, nếu hợp đồng đối tượng/collection cho phép |
-| Tạo một đối tượng mới và đưa vào vị trí cũ trong List | `List.set`, `ListIterator.set` hoặc `replaceAll` được hỗ trợ |
-| Chỉ tạo một biến tham chiếu khác để xử lý cục bộ | Gán vào biến cục bộ; không kỳ vọng cập nhật collection |
-| Chuyển danh sách đối tượng bất biến thành giá trị mới | Tạo kết quả mới rồi thay phần tử hoặc tạo một danh sách kết quả riêng |
-| Ngăn cả sửa cấu trúc lẫn sửa trạng thái phần tử | Thiết kế hợp đồng collection và tính bất biến của phần tử ở hai cấp riêng |
+1. **Có được thêm, xóa hoặc thay phần tử trong collection không?**
+2. **Bản thân đối tượng phần tử có thể thay đổi trạng thái không?**
 
-Trước khi viết vòng lặp, hãy xác định muốn giữ cùng đối tượng với trạng thái mới hay muốn collection giữ một đối tượng khác. Hai mục tiêu có tác động khác nhau tới các tham chiếu đang được chia sẻ.
+Một danh sách không cho sửa (*unmodifiable list*) có thể vẫn giữ các tham chiếu tới đối tượng mutable. Ví dụ:
 
-## 8. Tự kiểm tra
+```java
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
-1. Vì sao `player.addPoints(5)` có thể được thấy khi đọc lại qua danh sách?
-2. `player = new Player("Temp", 0)` trong `for-each` có thay phần tử hiện tại không?
-3. Vì sao `count = count + 10` với `Integer` không làm danh sách số thay đổi?
-4. Sau khi `players.set(0, replacement)`, một biến còn giữ đối tượng cũ có tự trỏ tới `replacement` không?
-5. `List.of` chứa đối tượng có thể sửa có làm mọi trạng thái bên trong bất biến không?
+List<Product> mutableList = new ArrayList<Product>();
+mutableList.add(new Product("A", 100));
+List<Product> view = Collections.unmodifiableList(mutableList);
 
-Đáp án:
+// Không được thay phần tử qua view:
+// view.set(0, new Product("B", 200)); // Ném UnsupportedOperationException.
 
-1. Vì biến vòng lặp và phần tử danh sách dẫn tới cùng đối tượng, và phương thức thay đổi trường của đối tượng ấy.
-2. Không. Nó chỉ đổi giá trị của biến cục bộ.
-3. `Integer` bất biến; kết quả phép cộng được gán vào biến vòng lặp, không được ghi trở lại danh sách.
-4. Không. Thao tác thay đổi tham chiếu ở vị trí danh sách; các biến khác giữ nguyên giá trị tham chiếu của mình.
-5. Không. Khả năng sửa danh sách và khả năng sửa đối tượng phần tử là hai cấp khác nhau.
+for (Product product : view) {
+    product.setPrice(150); // Hợp lệ: đối tượng Product vẫn mutable.
+}
 
-Hãy theo dõi riêng ba nơi: biến vòng lặp, tham chiếu được collection lưu và trạng thái đối tượng mà tham chiếu dẫn tới. Khi biết câu lệnh đang sửa nơi nào, tác động của `for-each` sẽ trở nên rõ ràng.
+System.out.println(view.get(0).getPrice()); // 150
+```
+
+`Collections.unmodifiableList` có từ lâu và vẫn được dùng trong Java hiện đại. Nó cung cấp **view không cho sửa danh sách qua tham chiếu đó**, nhưng không tự sao chép hoặc đóng băng trạng thái của đối tượng bên trong. Nếu `mutableList` tiếp tục bị sửa ở nơi khác, `view` có thể phản ánh những thay đổi ấy.
+
+Từ **Java 9**, `List.of(...)` cung cấp danh sách không cho sửa với cách tạo ngắn hơn; nhưng việc `List.of` không cho thay cấu trúc/phần tử cũng **không khiến các đối tượng mutable bên trong trở thành bất biến**. `List.of` không phải API của Java 5; các ví dụ chạy theo cú pháp Java 5 trong bài dùng `Collections.unmodifiableList`.
+
+Để bảo vệ trạng thái dữ liệu thực sự, cần thiết kế phần tử bất biến, tạo bản sao phòng vệ hoặc kiểm soát quyền truy cập theo yêu cầu nghiệp vụ.
+
+## 10. Lưu ý đặc biệt khi sửa phần tử của `Set` và khóa của `Map`
+
+For-each có thể duyệt `Set<Product>`, và việc gọi setter trên đối tượng vẫn là sửa trạng thái đối tượng. Nhưng **cần đặc biệt thận trọng nếu trường bị sửa tham gia `equals()` hoặc `hashCode()`**:
+
+```java
+for (Product product : productSet) {
+    // Chỉ nên làm nếu price không ảnh hưởng equals/hashCode của phần tử
+    // hoặc cấu trúc dữ liệu được thiết kế để xử lý thay đổi đó.
+    product.setPrice(product.getPrice() + 10);
+}
+```
+
+Với các `Set` dựa trên hash như `HashSet`, thay đổi thông tin dùng tính `hashCode` khi phần tử đã được thêm vào có thể khiến `contains` hoặc `remove` không còn tìm được phần tử như mong đợi. Tương tự, sửa trạng thái của **khóa đã được đưa vào `HashMap`** có thể làm hỏng khả năng tra cứu nếu trường ấy tham gia `equals/hashCode`.
+
+Với `TreeSet` và `TreeMap`, thay đổi trạng thái được dùng để so sánh/sắp xếp cũng có thể phá vỡ các bất biến của cấu trúc đã được xây dựng. Một cách thiết kế an toàn hơn là dùng thuộc tính định danh bất biến cho khóa/phần tử, hoặc chủ động xóa rồi thêm lại theo đúng API khi cần thay đổi định danh.
+
+Đối với `Map`, nếu cần **thay giá trị gắn với một khóa**, ta nên gọi `map.put(key, newValue)` hoặc dùng `Map.Entry.setValue` khi view/implementation hỗ trợ, thay vì gán lại biến cục bộ khi duyệt `entrySet()`:
+
+```java
+import java.util.HashMap;
+import java.util.Map;
+
+Map<String, Integer> counts = new HashMap<String, Integer>();
+counts.put("A", Integer.valueOf(1));
+
+for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+    entry.setValue(Integer.valueOf(entry.getValue().intValue() + 1));
+}
+
+System.out.println(counts.get("A")); // 2
+```
+
+`Map.Entry.setValue` là thao tác tùy chọn; một số dạng entry không hỗ trợ và có thể ném `UnsupportedOperationException`. Ví dụ sử dụng `HashMap` để minh họa một trường hợp được hỗ trợ.
+
+## 11. Ví dụ Java 5 hoàn chỉnh: sửa trạng thái và thay phần tử
+
+Chương trình `ForEachMutationDemo.java` dưới đây tự chứa và dùng các API Java 5 còn được sử dụng hiện nay. Kết quả in ra giúp quan sát hai thao tác khác nhau trên cùng một danh sách.
+
+```java
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.ListIterator;
+
+public class ForEachMutationDemo {
+    static final class Product {
+        private final String code;
+        private int price;
+
+        Product(String code, int price) {
+            this.code = code;
+            this.price = price;
+        }
+
+        String getCode() {
+            return code;
+        }
+
+        int getPrice() {
+            return price;
+        }
+
+        void setPrice(int price) {
+            this.price = price;
+        }
+
+        public String toString() {
+            return code + ":" + price;
+        }
+    }
+
+    public static void main(String[] args) {
+        List<Product> products = new ArrayList<Product>();
+        products.add(new Product("A", 100));
+        products.add(new Product("B", 200));
+
+        Product previousFirst = products.get(0);
+
+        // 1. Sửa trạng thái của chính các đối tượng đang được lưu.
+        for (Product product : products) {
+            product.setPrice(product.getPrice() + 10);
+        }
+        System.out.println(products); // [A:110, B:210]
+        System.out.println(previousFirst == products.get(0)); // true
+
+        // 2. Chỉ gán lại biến cục bộ, không thay các phần tử.
+        for (Product product : products) {
+            product = new Product(product.getCode(), 0);
+        }
+        System.out.println(products); // [A:110, B:210]
+
+        // 3. Thay các phần tử bằng đối tượng mới.
+        ListIterator<Product> iterator = products.listIterator();
+        while (iterator.hasNext()) {
+            Product old = iterator.next();
+            iterator.set(new Product(old.getCode(), old.getPrice() * 2));
+        }
+        System.out.println(products); // [A:220, B:420]
+        System.out.println(previousFirst == products.get(0)); // false
+        System.out.println(previousFirst.getPrice()); // 110
+
+        // 4. Xóa an toàn qua Iterator, không sửa cấu trúc trực tiếp
+        //    bằng products.remove(...) trong for-each.
+        Iterator<Product> filter = products.iterator();
+        while (filter.hasNext()) {
+            if (filter.next().getPrice() > 300) {
+                filter.remove();
+            }
+        }
+        System.out.println(products); // [A:220]
+    }
+}
+```
+
+Lưu ý `previousFirst` vẫn tham chiếu tới đối tượng A **trước khi bị thay**. Sau bước 3, danh sách giữ một đối tượng A mới, còn `previousFirst` tiếp tục chỉ tới A cũ với giá 110. Đó là bằng chứng cụ thể rằng **thay phần tử** không đồng nghĩa với **sửa đối tượng cũ**.
+
+## 12. Bảng chọn cách thực hiện theo mục tiêu
+
+| Mục tiêu | Cách thực hiện phù hợp | Lưu ý |
+| --- | --- | --- |
+| Đọc hoặc xử lý từng phần tử | `for (T value : values)` | Cú pháp rõ, không cần quản lý iterator thủ công |
+| Sửa trạng thái đối tượng mutable hiện có | `for (T value : values) value.update(...)` | Mọi tham chiếu cùng đối tượng đều quan sát được thay đổi |
+| Thay một đối tượng trong `List` | `list.set(index, replacement)` | Cần vị trí và danh sách cho phép `set` |
+| Thay lần lượt phần tử khi duyệt `List` | `ListIterator.set(replacement)` | Cần gọi `next`/`previous` hợp lệ trước khi `set` |
+| Xóa phần tử trong lúc duyệt | `Iterator.remove()` | Iterator/danh sách phải hỗ trợ thao tác |
+| Tạo dữ liệu mới nhưng không sửa nguồn | Duyệt và `add` vào collection kết quả mới | Quy định rõ có cần sao chép sâu đối tượng hay không |
+| Chuyển đổi chuỗi/giá trị bất biến | `list.set(i, transform(list.get(i)))` hoặc tạo list mới | Gán lại biến for-each không làm thay đổi nguồn |
+| Thay phần tử của mảng | `array[index] = replacement` | For-each không cho gán trực tiếp vào ô mảng |
+
+## 13. Các lỗi thường gặp
+
+**Lỗi 1 — Tưởng rằng `element = newValue` sửa danh sách.** Biến for-each chỉ là biến cục bộ. Muốn thay vị trí của `List`, dùng `List.set` hoặc `ListIterator.set`.
+
+**Lỗi 2 — Tưởng rằng `element.setX(...)` tạo phần tử mới.** Setter thay đổi trạng thái đối tượng hiện tại; người giữ tham chiếu cũ cũng thấy kết quả.
+
+**Lỗi 3 — Xóa trực tiếp khỏi `ArrayList` trong for-each.** Điều này có thể gây `ConcurrentModificationException` khi iterator tiếp tục duyệt. Dùng `Iterator.remove` hoặc một chiến lược lọc tạo collection mới.
+
+**Lỗi 4 — Cho rằng `unmodifiableList` làm tất cả phần tử bất biến.** Nó chỉ chặn sửa danh sách qua view; đối tượng mutable trong danh sách vẫn có thể đổi trạng thái.
+
+**Lỗi 5 — Sửa trường định danh của phần tử đang ở `HashSet` hoặc khóa của `HashMap`.** Nếu trường đó tham gia `equals/hashCode`, kết quả tra cứu có thể không còn đúng. Cân nhắc thiết kế định danh bất biến.
+
+**Lỗi 6 — Tưởng mọi `List` đều hỗ trợ `set` hoặc `remove`.** Một số danh sách chỉ hỗ trợ đọc hoặc chỉ hỗ trợ các phép sửa nhất định. Cần dựa trên hợp đồng của implementation, không dựa vào cú pháp Java.
+
+## 14. Bài tập thực hành
+
+1. Cho `List<String> codes = new ArrayList<String>(Arrays.asList("a", "b"));`, hãy dự đoán kết quả sau vòng `for (String code : codes) { code = code.toUpperCase(); }`. Viết lại bằng `ListIterator.set` để danh sách trở thành `["A", "B"]`.
+2. Tạo `List<Product>` gồm hai sản phẩm, dùng for-each tăng giá mỗi sản phẩm thêm 15. Sau đó thay từng `Product` bằng bản mới có cùng mã và giá tăng thêm 15. Giữ một tham chiếu tới đối tượng cũ để chứng minh sự khác biệt.
+3. Thêm **cùng một** `Product` vào danh sách hai lần rồi tăng giá trong for-each. Giải thích vì sao giá thay đổi hai lần và đề xuất cách chỉ cập nhật mỗi đối tượng đúng một lần khi nghiệp vụ cần như vậy.
+4. Viết đoạn mã xóa các sản phẩm giá bằng 0 bằng `Iterator.remove`; giải thích tại sao cách dùng `products.remove(product)` trong for-each không phải lựa chọn an toàn cho `ArrayList`.
+5. Giải thích việc gọi setter lên phần tử của `Collections.unmodifiableList` khác gì gọi `list.set(index, value)`. Với `HashSet`, cần kiểm tra thêm điều gì trước khi thay đổi một trường của phần tử?
+
+**Ghi nhớ:** for-each cung cấp một **biến cục bộ nhận giá trị phần tử ở mỗi lượt**. Nếu giá trị là tham chiếu, ta có thể sửa đối tượng mutable mà nó trỏ tới; **gán lại biến không thay phần tử trong nguồn**. Thay vị trí của `List` bằng `set` hoặc `ListIterator.set`, xóa khi duyệt bằng `Iterator.remove` khi được hỗ trợ, và tách bạch việc sửa đối tượng, thay phần tử, thay đổi cấu trúc cũng như tính bất biến của collection.

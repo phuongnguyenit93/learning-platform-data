@@ -1,661 +1,659 @@
 # Nghịch đảo modulo và điều kiện tồn tại
 
-Trong số hữu tỉ, chia cho một số khác $0$ có thể được hiểu là nhân với nghịch đảo của nó. Với phép tính theo môđun, ý tưởng tương tự vẫn dùng được, nhưng một lớp khác $0$ chưa chắc có nghịch đảo. Điều kiện quyết định là số đó có nguyên tố cùng nhau với môđun hay không.
+Trong **Computer Science Mathematical Foundations**, số học modulo giúp biểu diễn phép tính trên các giá trị tuần hoàn và miền số hữu hạn. Một thao tác quan trọng là **nghịch đảo modulo**: tìm một số khi nhân với số đã cho thì kết quả đồng dư với 1. Nghịch đảo modulo là cơ sở để thực hiện phép chia trong số học modulo, giải đồng dư tuyến tính và xây dựng một số thuật toán mật mã.
 
-Hiểu điều kiện này giúp biến đổi phương trình đồng dư đúng cách, xây dựng phép chia trong các thuật toán số học và tránh lỗi khi áp dụng công thức vốn chỉ hợp lệ trên môđun nguyên tố.
+Không phải số nào cũng có nghịch đảo modulo. Điều kiện quyết định là ước chung lớn nhất: một số \(a\) có nghịch đảo modulo \(n\) khi và chỉ khi \(\gcd(a,n)=1\). Bài học giải thích định nghĩa và chứng minh điều kiện này, trình bày cách tính bằng thuật toán Euclid mở rộng, rồi mở rộng sang phương trình đồng dư tuyến tính \(ax\equiv b\pmod n\).
 
-## 1. Định nghĩa và quy ước
+## 1. Nhắc lại đồng dư modulo
 
-Trong toàn bài, môđun $m$ là một số nguyên thỏa $m\ge2$. Ta dùng
+Với số nguyên \(a,b\) và số nguyên dương \(n\geq2\), ta nói \(a\) **đồng dư với** \(b\) theo modulo \(n\), ký hiệu:
 
-$$
-a\equiv b\pmod m
-\quad\Longleftrightarrow\quad
-m\mid(a-b).
-$$
+\[
+a\equiv b\pmod n,
+\]
 
-Một số nguyên $u$ là **nghịch đảo nhân của $a$ theo môđun $m$** nếu
+nếu \(n\) chia hết hiệu \(a-b\), tức là:
 
-$$
-\boxed{au\equiv1\pmod m.}
-$$
-
-Khi tồn tại, lớp đồng dư của $u$ được ký hiệu là $a^{-1}\pmod m$. Ký hiệu này chỉ nghịch đảo trong phép nhân theo môđun, không phải số hữu tỉ $1/a$ dưới dạng thông thường.
+\[
+n\mid(a-b).
+\]
 
 Ví dụ:
 
-$$
-7\cdot15=105=26\cdot4+1.
-$$
+\[
+17\equiv 5\pmod{12}
+\]
 
-Do đó
+vì \(17-5=12\) chia hết cho 12.
 
-$$
-7^{-1}\equiv15\pmod{26}.
-$$
+Hai số đồng dư modulo \(n\) có cùng số dư khi chia cho \(n\). Vì vậy, trong phép tính modulo 7, ta có thể thay 17 bằng 3 vì \(17\equiv3\pmod7\).
 
-Số $-11$ cũng là một nghịch đảo vì $7(-11)=-77=26(-3)+1$. Hai số $15$ và $-11$ cùng thuộc một lớp đồng dư theo môđun $26$.
+Các phép cộng và nhân bảo toàn đồng dư:
 
-### Nghịch đảo được xét theo một môđun cụ thể
+\[
+a\equiv b\pmod n,\quad c\equiv d\pmod n
+\]
 
-Cùng một số có thể khả nghịch với môđun này nhưng không khả nghịch với môđun khác:
+thì:
 
-- $2$ có nghịch đảo $4$ theo môđun $7$, vì $2\cdot4\equiv1\pmod7$.
-- $2$ không có nghịch đảo theo môđun $8$.
+\[
+a+c\equiv b+d\pmod n,
+\]
 
-Không thể nói một số “có nghịch đảo modulo” mà bỏ qua môđun đang xét.
+\[
+ac\equiv bd\pmod n.
+\]
 
-Ta loại môđun $1$ khỏi bài để tránh trường hợp suy biến trong đó mọi số đều đồng dư và $0\equiv1$. Môđun $0$ cũng không thuộc quy ước ở đây.
+Do đó, ta có thể rút gọn các số về phần dư trước khi tính để giữ các giá trị nhỏ.
 
-## 2. Điều kiện cần và đủ
+## 2. Định nghĩa nghịch đảo modulo
 
-**Định lý:** Với $m\ge2$, số nguyên $a$ có nghịch đảo theo môđun $m$ khi và chỉ khi
+Một số nguyên \(x\) được gọi là **nghịch đảo modulo \(n\)** của \(a\) nếu:
 
-$$
-\boxed{\gcd(a,m)=1.}
-$$
+\[
+ax\equiv1\pmod n.
+\]
 
-Điều kiện này áp dụng cho cả $a$ âm. Gcd được hiểu là số không âm, nên $\gcd(a,m)=\gcd(|a|,m)$.
+Khi tồn tại, nghịch đảo thường được ký hiệu \(a^{-1}\pmod n\). Ký hiệu này biểu thị một lớp đồng dư modulo \(n\), không nhất thiết là một số nguyên duy nhất. Ta thường chọn đại diện chuẩn trong khoảng \(0\) đến \(n-1\).
 
-### 2.1. Điều kiện cần
+Ví dụ, tìm nghịch đảo của 3 modulo 7. Ta cần một số \(x\) sao cho:
 
-Giả sử $u$ là nghịch đảo của $a$. Từ $au\equiv1\pmod m$, tồn tại số nguyên $k$ sao cho
+\[
+3x\equiv1\pmod7.
+\]
 
-$$
-au-mk=1.
-$$
+Thử \(x=5\):
 
-Đặt $d=\gcd(a,m)$. Vì $d\mid a$ và $d\mid m$, $d$ chia hết vế trái, nên $d\mid1$. Do $d>0$, ta có $d=1$.
+\[
+3\cdot5=15\equiv1\pmod7.
+\]
 
-### 2.2. Điều kiện đủ
+Vì vậy:
 
-Nếu $\gcd(a,m)=1$, đẳng thức Bézout bảo đảm tồn tại $u,v\in\mathbb Z$ sao cho
+\[
+3^{-1}\equiv5\pmod7.
+\]
 
-$$
-au+mv=1.
-$$
+Ta có thể kiểm tra bằng phép nhân: \(15=2\cdot7+1\).
 
-Lấy đồng dư theo $m$:
+### Nghịch đảo modulo không phải phép nghịch đảo thông thường
 
-$$
-au\equiv1\pmod m.
-$$
+Trong số thực, nghịch đảo của \(a\ne0\) là \(1/a\). Trong modulo \(n\), ta cần một số nguyên \(x\) sao cho tích \(ax\) có phần dư 1 khi chia cho \(n\). Vì vậy không thể lấy \(1/a\) rồi coi nó tự động là nghịch đảo modulo.
 
-Vậy $u$ chính là một nghịch đảo của $a$.
+Ví dụ, nghịch đảo của 3 modulo 7 là 5, vì \(3\cdot5\equiv1\pmod7\). Kết quả được xác định bởi quan hệ đồng dư, không phải phép chia số thực.
 
-Chứng minh này không chỉ cho biết nghịch đảo tồn tại; nó còn cho một cách tính: tìm hệ số của $a$ trong đẳng thức Bézout bằng thuật toán Euclid mở rộng.
+## 3. Điều kiện tồn tại: nguyên tố cùng nhau
 
-### 2.3. Ví dụ không tồn tại
+**Định lý.** Với \(n\geq2\), số nguyên \(a\) có nghịch đảo modulo \(n\) khi và chỉ khi:
 
-Với $a=6,m=15$, gcd bằng $3$. Mọi số dạng $6u+15v$ đều chia hết cho $3$, nên không thể bằng $1$. Vì vậy $6$ không có nghịch đảo theo môđun $15$.
+\[
+\gcd(a,n)=1.
+\]
 
-Tương tự, $0$ không có nghịch đảo khi $m\ge2$, bởi $0u\equiv0$, không thể đồng dư với $1$.
+Hai số có ước chung lớn nhất bằng 1 được gọi là **nguyên tố cùng nhau** (coprime).
 
-## 3. Nghịch đảo duy nhất theo lớp đồng dư
+### Chiều cần: có nghịch đảo thì gcd bằng 1
 
-Một số khả nghịch có vô hạn đại diện nguyên cho nghịch đảo, nhưng chỉ có **một lớp đồng dư nghịch đảo**.
+Giả sử \(x\) là nghịch đảo của \(a\) modulo \(n\). Theo định nghĩa:
 
-Giả sử $u$ và $v$ đều là nghịch đảo của $a$:
+\[
+ax\equiv1\pmod n.
+\]
 
-$$
-au\equiv1\pmod m,\qquad av\equiv1\pmod m.
-$$
+Do đó tồn tại số nguyên \(k\) sao cho:
 
-Nhân đồng dư thứ hai với $u$:
+\[
+ax-kn=1.
+\]
 
-$$
-uav\equiv u\pmod m.
-$$
+Mọi ước chung của \(a\) và \(n\) đều phải chia vế trái \(ax-kn\), nên phải chia 1. Vì vậy ước chung lớn nhất chỉ có thể là 1:
 
-Mặt khác, do $ua\equiv1\pmod m$, vế trái đồng dư với $v$. Suy ra
+\[
+\gcd(a,n)=1.
+\]
 
-$$
-u\equiv v\pmod m.
-$$
+### Chiều đủ: gcd bằng 1 thì có nghịch đảo
 
-Nếu chọn đại diện chuẩn trong
+Giả sử:
 
-$$
-\{0,1,\ldots,m-1\},
-$$
+\[
+\gcd(a,n)=1.
+\]
 
-thì nghịch đảo là duy nhất dưới dạng một số cụ thể. Đại diện ấy thực tế không thể bằng $0$ khi $m\ge2$.
+Theo **đẳng thức Bézout**, tồn tại hai số nguyên \(u,v\) sao cho:
 
-Ví dụ, nghịch đảo của $7$ theo môđun $26$ có các đại diện
+\[
+au+nv=1.
+\]
 
-$$
-\ldots,-37,-11,15,41,67,\ldots,
-$$
+Lấy hai vế theo modulo \(n\), thành phần \(nv\) đồng dư với 0, nên:
 
-nhưng đại diện chuẩn duy nhất là $15$.
+\[
+au\equiv1\pmod n.
+\]
 
-## 4. Nhìn qua phép nhân trên các lớp đồng dư
+Vậy \(u\) là nghịch đảo modulo \(n\) của \(a\). Điều kiện đủ được chứng minh.
 
-Xét ánh xạ trên các lớp đồng dư:
+Kết hợp hai chiều, ta có kết luận: nghịch đảo modulo tồn tại chính xác khi \(a\) và \(n\) nguyên tố cùng nhau.
 
-$$
-T_a([x])=[ax].
-$$
+### Ví dụ có và không có nghịch đảo
 
-Nếu $a$ có nghịch đảo $u$, ánh xạ $T_u$ khôi phục đầu vào:
+- \(a=8,n=15\): \(\gcd(8,15)=1\), nên 8 có nghịch đảo modulo 15.
+- \(a=6,n=15\): \(\gcd(6,15)=3\), nên 6 không có nghịch đảo modulo 15.
+- \(a=0,n=7\): \(\gcd(0,7)=7\), nên 0 không có nghịch đảo modulo 7.
 
-$$
-T_u(T_a([x]))=[uax]=[x].
-$$
+Sơ đồ quyết định:
 
-Vì thế nhân với $a$ là một phép hoán vị các lớp đồng dư. Không lớp nào bị mất và không có hai lớp khác nhau bị đưa đến cùng kết quả.
-
-Khi $d=\gcd(a,m)>1$, sự khôi phục ấy không thể tồn tại. Thật vậy, số
-
-$$
-z=\frac md
-$$
-
-thỏa $1\le z<m$ và
-
-$$
-az=\frac ad\,m\equiv0\pmod m.
-$$
-
-Hai lớp khác nhau $[0]$ và $[z]$ đều bị nhân với $a$ thành $[0]$. Phép nhân đã làm mất khả năng phân biệt đầu vào.
-
-Ví dụ theo môđun $12$, nhân với $8$ cho
-
-$$
-0\mapsto0,\quad1\mapsto8,\quad2\mapsto4,\quad3\mapsto0.
-$$
-
-Hai đầu vào $0$ và $3$ bị trùng kết quả. Do $\gcd(8,12)=4$, không thể “chia lại cho $8$” để tìm duy nhất đầu vào.
-
-Góc nhìn này giải thích trực tiếp điều kiện gcd: nghịch đảo tồn tại đúng khi phép nhân còn đủ thông tin để đảo ngược trên các lớp đồng dư.
-
-## 5. Môđun nguyên tố và môđun hợp số
-
-### 5.1. Môđun nguyên tố
-
-Nếu $p$ là số nguyên tố, mọi số không chia hết cho $p$ đều có gcd với $p$ bằng $1$. Vì vậy tất cả các lớp khác $0$ theo môđun $p$ đều có nghịch đảo.
-
-Ví dụ, theo môđun $7$:
-
-| $a$ | Nghịch đảo chuẩn | Kiểm tra tích theo môđun $7$ |
-|---|---|---|
-| $1$ | $1$ | $1$ |
-| $2$ | $4$ | $8\equiv1$ |
-| $3$ | $5$ | $15\equiv1$ |
-| $4$ | $2$ | $8\equiv1$ |
-| $5$ | $3$ | $15\equiv1$ |
-| $6$ | $6$ | $36\equiv1$ |
-
-Đây là cơ sở để phép chia cho một lớp khác $0$ hoạt động trong trường hữu hạn $\mathbb Z/p\mathbb Z$.
-
-### 5.2. Môđun hợp số
-
-Với môđun hợp số, có những lớp khác $0$ không khả nghịch. Tuy nhiên, cũng có nhiều lớp khác $0$ vẫn khả nghịch.
-
-Theo môđun $12$, các đại diện khả nghịch là
-
-$$
-1,5,7,11,
-$$
-
-vì chính xác các số này nguyên tố cùng nhau với $12$. Trong ví dụ này, mỗi số là nghịch đảo của chính nó:
-
-$$
-5^2=25\equiv1,\quad7^2=49\equiv1,\quad11^2=121\equiv1\pmod{12}.
-$$
-
-Điều đó là tính chất của ví dụ cụ thể, không phải mọi nghịch đảo đều bằng số ban đầu.
-
-Tập các lớp khả nghịch thường được ký hiệu
-
-$$
-(\mathbb Z/m\mathbb Z)^\times.
-$$
-
-Trong tập này, phép nhân đóng, có đơn vị $[1]$, và mỗi phần tử có nghịch đảo. Số phần tử của nó là hàm Euler $\varphi(m)$.
-
-## 6. Tính bằng thuật toán Euclid mở rộng
-
-Để tìm nghịch đảo của $a$ theo môđun $m$:
-
-1. Chuẩn hóa $a$ thành đại diện $a_0$ trong $[0,m-1]$.
-2. Dùng Euclid mở rộng tìm $d,u,v$ sao cho $a_0u+mv=d$.
-3. Nếu $d\ne1$, báo không tồn tại nghịch đảo.
-4. Nếu $d=1$, chuẩn hóa $u$ theo môđun $m$.
-
-Chuẩn hóa $a$ không đổi bài toán vì $a\equiv a_0\pmod m$ và $\gcd(a,m)=\gcd(a_0,m)$.
-
-### 6.1. Ví dụ chi tiết: nghịch đảo của $7$ theo môđun $26$
-
-Các bước Euclid:
-
-$$
-\begin{aligned}
-26&=7\cdot3+5,\\
-7&=5\cdot1+2,\\
-5&=2\cdot2+1,\\
-2&=1\cdot2+0.
-\end{aligned}
-$$
-
-Gcd bằng $1$. Thế ngược:
-
-$$
-\begin{aligned}
-1&=5-2\cdot2\\
- &=5-2(7-5)\\
- &=3\cdot5-2\cdot7\\
- &=3(26-3\cdot7)-2\cdot7\\
- &=3\cdot26-11\cdot7.
-\end{aligned}
-$$
-
-Hệ số của $7$ là $-11$, nên nghịch đảo chuẩn là
-
-$$
--11\equiv15\pmod{26}.
-$$
-
-Kiểm tra lại:
-
-$$
-7\cdot15=105\equiv1\pmod{26}.
-$$
-
-### 6.2. Mã giả tự chứa
-
-Mã giả sau chỉ theo dõi hệ số của $a_0$; hệ số của $m$ tồn tại trong bất biến nhưng không cần lưu để trả nghịch đảo.
-
-```text
-modInverse(a, m):
-    require m >= 2
-    a0 = canonicalRemainder(a, m)
-
-    oldR, r = a0, m
-    oldS, s = 1, 0
-
-    while r != 0:
-        q = oldR div r
-        oldR, r = r, oldR - q * r
-        oldS, s = s, oldS - q * s
-
-    if oldR != 1:
-        return NO_INVERSE
-
-    return canonicalRemainder(oldS, m)
+```mermaid
+flowchart TD
+    A["Cho a và n, n >= 2"] --> B["Tính d = gcd(a, n)"]
+    B --> C{"d = 1?"}
+    C -->|Có| D["Nghịch đảo tồn tại"]
+    C -->|Không| E["Không có nghịch đảo modulo n"]
+    D --> F["Dùng Euclid mở rộng để tìm hệ số"]
 ```
 
-Các phép gán cặp là gán đồng thời. Tại mọi bước, có các số nguyên $v_0,v_1$ sao cho
+## 4. Nghịch đảo là duy nhất theo modulo
 
-$$
-\text{oldR}=a_0\cdot\text{oldS}+m v_0,
-$$
+Nếu \(a\) có nghịch đảo modulo \(n\), thì nghịch đảo đó duy nhất theo modulo \(n\).
 
-$$
-\text{r}=a_0\cdot\text{s}+m v_1.
-$$
+Giả sử \(u\) và \(v\) đều là nghịch đảo:
 
-Khi vòng lặp dừng, `oldR` là gcd. Nếu nó bằng $1$, hệ số `oldS` thỏa yêu cầu nghịch đảo.
+\[
+au\equiv1\pmod n,\qquad av\equiv1\pmod n.
+\]
 
-Sau chuẩn hóa $a_0<m$, số phép chia của thuật toán là $O(\log m)$. Đây là độ phức tạp tính theo số bước số học; với số nguyên nhiều bit, cần tính thêm chi phí của mỗi phép chia và các phép cập nhật hệ số.
+Nhân đồng dư thứ nhất với \(v\), ta được:
 
-## 7. Cài đặt với số nguyên chính xác trong Java
+\[
+auv\equiv v\pmod n.
+\]
 
-Nếu dùng `int` hoặc `long` để tự cài đặt Euclid mở rộng, cần xét tràn số trong các phép tính hệ số. Việc đáp án cuối cùng nhỏ hơn $m$ không bảo đảm các tích hoặc hiệu trung gian đều nằm trong miền kiểu số.
+Vì \(av\equiv1\pmod n\), vế trái đồng dư với \(u\), nên:
 
-Khi cần số nguyên có độ lớn tùy ý, có thể dùng `BigInteger`:
+\[
+u\equiv v\pmod n.
+\]
 
-```java
-import java.math.BigInteger;
+Như vậy, có thể có nhiều số nguyên đại diện cho nghịch đảo, nhưng tất cả đều thuộc cùng một lớp đồng dư. Trong khoảng \(0,\ldots,n-1\), có đúng một đại diện.
 
-static BigInteger inverse(BigInteger a, BigInteger modulus) {
-    if (modulus.compareTo(BigInteger.valueOf(2)) < 0) {
-        throw new IllegalArgumentException("modulus must be at least 2");
-    }
+Ví dụ, 5, 12, 19 đều là nghịch đảo của 3 modulo 7 vì chúng đồng dư với nhau modulo 7. Đại diện chuẩn là 5.
 
-    BigInteger normalized = a.mod(modulus);
-    return normalized.modInverse(modulus);
-}
-```
+## 5. Tìm nghịch đảo bằng thử các phần dư
 
-Ví dụ:
+Với modulo nhỏ, có thể thử lần lượt các số \(x=0,1,\ldots,n-1\) và kiểm tra:
 
-```java
-BigInteger result = inverse(
-    BigInteger.valueOf(7),
-    BigInteger.valueOf(26)
-);
-// result = 15
-```
+\[
+ax\bmod n=1.
+\]
 
-Nếu `normalized` không nguyên tố cùng nhau với `modulus`, `modInverse` không có kết quả để trả và ném `ArithmeticException`. Tùy giao diện của chương trình, có thể chuyển trường hợp này thành một kết quả “không có nghịch đảo”. Không nên gán một giá trị mặc định như $0$ rồi tiếp tục tính như thể đã có nghịch đảo.
+Ví dụ, tìm nghịch đảo của 8 modulo 15:
 
-Nếu chỉ cần chuẩn hóa một số dư trong Java với môđun dương, `Math.floorMod` phù hợp hơn việc mặc nhiên cho rằng `%` luôn cho dư không âm. Chẳng hạn `-11 % 26` bằng $-11$, trong khi đại diện chuẩn cần dùng là $15$.
+| \(x\) | \(8x\) | Phần dư modulo 15 |
+|---:|---:|---:|
+| 1 | 8 | 8 |
+| 2 | 16 | 1 |
 
-## 8. Chia theo môđun và giải đồng dư tuyến tính
+Ta tìm được:
 
-Khi $a$ khả nghịch theo môđun $m$, phương trình
+\[
+8^{-1}\equiv2\pmod{15}.
+\]
 
-$$
-ax\equiv b\pmod m
-$$
+Cách thử trực tiếp dễ hiểu nhưng có thể tốn đến \(O(n)\) phép thử. Với modulo lớn, thuật toán Euclid mở rộng hiệu quả hơn nhiều.
 
-tương đương với
+## 6. Thuật toán Euclid mở rộng
 
-$$
-x\equiv a^{-1}b\pmod m.
-$$
+Thuật toán Euclid tính ước chung lớn nhất bằng các phép chia có dư:
 
-Đây là một lớp nghiệm duy nhất. Phép biến đổi hợp lệ vì nhân cả hai vế với nghịch đảo của $a$.
+\[
+a=bq+r,\qquad 0\leq r<b.
+\]
 
-### 8.1. Ví dụ có nghịch đảo
+Lặp lại trên cặp \((b,r)\) cho đến khi số dư bằng 0. Thuật toán **Euclid mở rộng** còn tìm các hệ số \(u,v\) sao cho:
 
-Giải
+\[
+au+nv=\gcd(a,n).
+\]
 
-$$
-7x\equiv9\pmod{26}.
-$$
+Nếu gcd bằng 1, hệ số \(u\) chính là nghịch đảo của \(a\) modulo \(n\).
 
-Vì $7^{-1}\equiv15$, ta có
+### Ví dụ: tìm nghịch đảo của 17 modulo 43
 
-$$
-x\equiv15\cdot9=135\equiv5\pmod{26}.
-$$
+Thực hiện các phép chia:
 
-Kiểm tra $7\cdot5=35\equiv9\pmod{26}$.
+\[
+43=2\cdot17+9,
+\]
 
-### 8.2. Không có nghịch đảo chưa có nghĩa là phương trình vô nghiệm
+\[
+17=1\cdot9+8,
+\]
 
-Xét
+\[
+9=1\cdot8+1.
+\]
 
-$$
-6x\equiv8\pmod{14}.
-$$
+Số dư cuối cùng khác 0 là 1, nên \(\gcd(17,43)=1\). Ta thế ngược:
 
-Số $6$ không khả nghịch vì $\gcd(6,14)=2$. Tuy vậy, phương trình vẫn có nghiệm.
+\[
+1=9-8,
+\]
 
-Tổng quát, với $d=\gcd(a,m)$:
+\[
+8=17-9,
+\]
 
-$$
-ax\equiv b\pmod m
-\quad\Longleftrightarrow\quad
-ax+my=b\text{ có nghiệm nguyên theo }x,y.
-$$
+suy ra:
 
-Vì thế phương trình có nghiệm khi và chỉ khi $d\mid b$.
+\[
+1=9-(17-9)=2\cdot9-17.
+\]
 
-Nếu $d\mid b$, chia cả ba số $a,b,m$ cho $d$ để được
+Thay \(9=43-2\cdot17\):
 
-$$
-\frac ad x\equiv\frac bd\pmod{m/d}.
-$$
+\[
+1=2(43-2\cdot17)-17
+=2\cdot43-5\cdot17.
+\]
 
-Trong ví dụ:
+Do đó:
 
-$$
+\[
+(-5)\cdot17\equiv1\pmod{43}.
+\]
+
+Vì \(-5\equiv38\pmod{43}\), nghịch đảo chuẩn là:
+
+\[
+17^{-1}\equiv38\pmod{43}.
+\]
+
+Kiểm tra:
+
+\[
+17\cdot38=646=15\cdot43+1.
+\]
+
+### Ví dụ ngắn hơn: nghịch đảo của 7 modulo 50
+
+Ta có:
+
+\[
+50=7\cdot7+1,
+\]
+
+nên:
+
+\[
+1=50-7\cdot7.
+\]
+
+Lấy modulo 50:
+
+\[
+-7\cdot7\equiv1\pmod{50}.
+\]
+
+Vì \(-7\equiv43\pmod{50}\), ta được:
+
+\[
+7^{-1}\equiv43\pmod{50}.
+\]
+
+## 7. Vì sao Euclid mở rộng hiệu quả?
+
+Thuật toán Euclid làm giảm nhanh kích thước của các số qua từng phép chia có dư. Số bước tăng theo logarithm của các đầu vào; độ phức tạp bit chính xác còn phụ thuộc vào chi phí của phép toán số nguyên lớn.
+
+So với thử từng phần dư, Euclid mở rộng thường hiệu quả hơn rõ rệt khi modulo có hàng trăm hoặc hàng nghìn bit. Đây là lý do nó được dùng trong các thư viện số học và thuật toán mật mã.
+
+Điều quan trọng là thuật toán trả về cả gcd lẫn hệ số Bézout. Nếu gcd khác 1, ta biết ngay nghịch đảo không tồn tại; không cần tiếp tục tìm một phần tử nghịch đảo giả định.
+
+## 8. Tính nghịch đảo bằng lũy thừa modulo
+
+Ngoài Euclid mở rộng, định lý Euler cho một cách biểu diễn nghịch đảo. Nếu:
+
+\[
+\gcd(a,n)=1,
+\]
+
+thì:
+
+\[
+a^{\varphi(n)}\equiv1\pmod n,
+\]
+
+trong đó \(\varphi(n)\) là hàm phi Euler, đếm số phần dư từ 1 đến \(n\) nguyên tố cùng nhau với \(n\).
+
+Từ đó:
+
+\[
+a\cdot a^{\varphi(n)-1}\equiv1\pmod n.
+\]
+
+Vì vậy:
+
+\[
+a^{-1}\equiv a^{\varphi(n)-1}\pmod n.
+\]
+
+Nếu \(n=p\) là số nguyên tố và \(a\not\equiv0\pmod p\), định lý Fermat nhỏ cho:
+
+\[
+a^{p-1}\equiv1\pmod p,
+\]
+
+nên:
+
+\[
+a^{-1}\equiv a^{p-2}\pmod p.
+\]
+
+Có thể tính lũy thừa modulo bằng thuật toán bình phương và nhân (binary exponentiation), tránh tạo ra số mũ rất lớn. Tuy nhiên, công thức Euler cần biết \(\varphi(n)\), thường đòi hỏi thông tin về phân tích thừa số của \(n\); Euclid mở rộng là phương pháp tổng quát trực tiếp hơn để tìm nghịch đảo khi biết \(a,n\).
+
+## 9. Giải phương trình đồng dư tuyến tính
+
+Nghịch đảo modulo giúp giải phương trình:
+
+\[
+ax\equiv b\pmod n.
+\]
+
+Nếu \(\gcd(a,n)=1\), nhân hai vế với nghịch đảo của \(a\):
+
+\[
+a^{-1}ax\equiv a^{-1}b\pmod n.
+\]
+
+Do \(a^{-1}a\equiv1\pmod n\), ta được nghiệm duy nhất theo modulo \(n\):
+
+\[
+x\equiv a^{-1}b\pmod n.
+\]
+
+Ví dụ, giải:
+
+\[
 3x\equiv4\pmod7.
-$$
+\]
 
-Nghịch đảo của $3$ theo môđun $7$ là $5$, nên
+Ta đã biết \(3^{-1}\equiv5\pmod7\). Nhân hai vế với 5:
 
-$$
-x\equiv20\equiv6\pmod7.
-$$
+\[
+x\equiv5\cdot4=20\equiv6\pmod7.
+\]
 
-Do đó, trong miền $0\le x<14$, có hai nghiệm là $6$ và $13$.
+Kiểm tra \(3\cdot6=18\equiv4\pmod7\).
 
-Còn $6x\equiv5\pmod{14}$ vô nghiệm vì $2\nmid5$.
+## 10. Điều kiện tồn tại nghiệm của đồng dư tuyến tính
 
-Khi $d\mid b$, một lớp nghiệm theo môđun $m/d$ cho đúng $d$ lớp nghiệm theo môđun $m$. Trường hợp $m/d=1$ cần hiểu trực tiếp: nếu $a\equiv0\pmod m$ và $b\equiv0\pmod m$, mọi lớp $x$ đều là nghiệm; không cần gọi một hàm nghịch đảo với môđun $1$.
+Không phải phương trình \(ax\equiv b\pmod n\) nào cũng có nghiệm. Đặt:
 
-### 8.3. Không được khử một thừa số tùy ý và giữ nguyên môđun
+\[
+d=\gcd(a,n).
+\]
 
-Từ
+**Định lý.** Phương trình:
 
-$$
-2x\equiv2\pmod6,
-$$
+\[
+ax\equiv b\pmod n
+\]
 
-không thể kết luận $x\equiv1\pmod6$. Các nghiệm chuẩn là $1$ và $4$.
+có nghiệm khi và chỉ khi:
 
-Sau khi chia hệ số và môđun cho gcd $2$, kết luận đúng là
+\[
+d\mid b.
+\]
 
-$$
-x\equiv1\pmod3.
-$$
+Nếu có nghiệm và \(d<n\), phương trình có đúng \(d\) nghiệm không đồng dư với nhau modulo \(n\). Nếu \(d=n\), phương trình tương đương \(0\equiv b\pmod n\): khi \(b\equiv0\pmod n\), mọi lớp đồng dư của \(x\) đều là nghiệm; nếu không thì không có nghiệm.
 
-Việc khử một thừa số mà giữ nguyên môđun đòi hỏi thừa số đó có nghịch đảo theo môđun đang xét.
+### Chứng minh điều kiện cần
 
-## 9. Tính nghịch đảo bằng lũy thừa
+Nếu \(x\) là nghiệm, tồn tại số nguyên \(k\) sao cho:
 
-### 9.1. Trường hợp môđun nguyên tố
+\[
+ax-b=kn.
+\]
 
-Định lý Fermat nhỏ nói rằng nếu $p$ nguyên tố và $p\nmid a$ thì
+Vì \(d\) chia \(a\) và \(n\), nên \(d\) chia \(ax-kn=b\). Do đó:
 
-$$
-a^{p-1}\equiv1\pmod p.
-$$
+\[
+d\mid b.
+\]
 
-Suy ra
+### Chứng minh điều kiện đủ và cách tìm nghiệm
 
-$$
-\boxed{a^{-1}\equiv a^{p-2}\pmod p.}
-$$
+Giả sử \(d\mid b\). Đặt:
 
-Có thể tính lũy thừa này bằng bình phương và nhân, dùng $O(\log p)$ phép nhân theo môđun.
+\[
+a=da',\qquad b=db',\qquad n=dn'.
+\]
 
-Ví dụ, theo môđun $7$:
+Chia phương trình \(ax-b=kn\) cho \(d\), ta thu được đồng dư tương đương:
 
-$$
-3^{-1}\equiv3^5=243\equiv5\pmod7.
-$$
+\[
+a'x\equiv b'\pmod{n'}.
+\]
 
-Công thức yêu cầu đồng thời $p$ nguyên tố và $a\not\equiv0\pmod p$.
+Theo cách đặt \(d=\gcd(a,n)\), ta có:
 
-### 9.2. Vì sao không thay môđun bất kỳ vào công thức Fermat?
+\[
+\gcd(a',n')=1.
+\]
 
-Với $a=3,m=10$, gcd bằng $1$, nên nghịch đảo tồn tại và bằng $7$. Nhưng
+Nếu \(n'>1\), \(a'\) có nghịch đảo modulo \(n'\), nên phương trình rút gọn có một nghiệm duy nhất \(x_0\) theo modulo \(n'\):
 
-$$
-3^{10-2}=3^8\equiv1\pmod{10},
-$$
+\[
+x_0\equiv(a')^{-1}b'\pmod{n'}.
+\]
 
-không bằng nghịch đảo $7$.
+Các nghiệm theo modulo \(n\) là:
 
-Lỗi ở đây là áp dụng số mũ $m-2$ mà không có giả thiết môđun nguyên tố.
+\[
+x=x_0+t n',\qquad t=0,1,\ldots,d-1.
+\]
 
-### 9.3. Mở rộng bằng định lý Euler
+Chúng không đồng dư với nhau modulo \(n\), và có đúng \(d\) nghiệm. Trường hợp \(n'=1\), tức \(d=n\), được xử lý riêng như đã nêu: nếu \(b\) chia hết cho \(n\), mọi \(x\) đều là nghiệm.
 
-Nếu $\gcd(a,m)=1$, định lý Euler cho
+### Ví dụ có nhiều nghiệm: \(14x\equiv30\pmod{100}\)
 
-$$
-a^{\varphi(m)}\equiv1\pmod m,
-$$
+Ta tính:
 
-nên
+\[
+d=\gcd(14,100)=2.
+\]
 
-$$
-a^{-1}\equiv a^{\varphi(m)-1}\pmod m.
-$$
+Vì \(2\mid30\), phương trình có nghiệm. Chia cả ba hệ số cho 2:
 
-Tuy nhiên, cần biết $\varphi(m)$ để dùng công thức này, và việc tìm nó thường dựa trên thông tin phân tích thừa số của $m$. Euclid mở rộng tìm nghịch đảo trực tiếp mà không cần môđun nguyên tố hay cần biết $\varphi(m)$.
+\[
+7x\equiv15\pmod{50}.
+\]
 
-| Phương pháp | Điều kiện | Thông tin cần có |
-|---|---|---|
-| Euclid mở rộng | $\gcd(a,m)=1$ | $a,m$ |
-| Lũy thừa $a^{p-2}$ | $p$ nguyên tố, $p\nmid a$ | Môđun nguyên tố đã được xác định |
-| Lũy thừa $a^{\varphi(m)-1}$ | $\gcd(a,m)=1$ | Giá trị $\varphi(m)$ |
+Ta có:
 
-Các phương pháp lũy thừa vẫn phải xử lý phép nhân theo môđun sao cho không tràn kiểu dữ liệu trung gian.
+\[
+50=7\cdot7+1
+\quad\Rightarrow\quad
+7^{-1}\equiv-7\equiv43\pmod{50}.
+\]
 
-## 10. Các quy tắc tính với nghịch đảo
+Do đó:
 
-Giả sử $a,b$ đều khả nghịch theo môđun $m$. Khi ấy:
+\[
+x\equiv43\cdot15=645\equiv45\pmod{50}.
+\]
 
-$$
-(ab)^{-1}\equiv a^{-1}b^{-1}\pmod m,
-$$
+Các nghiệm khác nhau modulo 100 là:
 
-vì
+\[
+x=45+50t,\quad t=0,1.
+\]
 
-$$
-(ab)(a^{-1}b^{-1})\equiv1\pmod m.
-$$
+Vậy hai nghiệm là:
 
-Ngoài ra:
+\[
+x\equiv45\pmod{100}
+\quad\text{hoặc}\quad
+x\equiv95\pmod{100}.
+\]
 
-$$
-(a^{-1})^{-1}\equiv a\pmod m,
-$$
+Kiểm tra:
 
-$$
-(-a)^{-1}\equiv-a^{-1}\pmod m,
-$$
+\[
+14\cdot45=630\equiv30\pmod{100},
+\]
 
-và với $k\ge0$,
+\[
+14\cdot95=1330\equiv30\pmod{100}.
+\]
 
-$$
-(a^k)^{-1}\equiv(a^{-1})^k\pmod m.
-$$
+### Ví dụ vô nghiệm: \(6x\equiv5\pmod{15}\)
 
-Mỗi công thức đều giả sử nghịch đảo cần dùng tồn tại. Không thể áp dụng chúng để tạo ra nghịch đảo cho một phần tử không nguyên tố cùng nhau với môđun.
+Ta có:
 
-### Phân số theo môđun
+\[
+d=\gcd(6,15)=3.
+\]
 
-Biểu thức
+Nhưng \(3\) không chia hết \(5\), nên điều kiện tồn tại nghiệm không thỏa mãn. Phương trình không có nghiệm modulo 15.
 
-$$
-\frac bc\pmod m
-$$
+## 11. Cài đặt bằng Python
 
-chỉ nên được hiểu là $b\cdot c^{-1}\pmod m$ khi $\gcd(c,m)=1$. Chẳng hạn, theo môđun $7$:
+Đoạn mã sau dùng Euclid mở rộng để tìm nghịch đảo và giải đồng dư tuyến tính. Hàm trả về danh sách các đại diện nghiệm trong khoảng từ 0 đến \(n-1\).
 
-$$
-\frac32\equiv3\cdot4\equiv5\pmod7.
-$$
+```python
+from math import gcd
 
-Theo môđun $8$, mẫu $2$ không có nghịch đảo, nên không thể dùng cùng phép chia để xác định một lớp duy nhất.
 
-## 11. Tính nhiều nghịch đảo với một lần nghịch đảo
+def extended_gcd(a, b):
+    """Return (g, x, y) such that a*x + b*y == g == gcd(a, b)."""
+    if b == 0:
+        return a, 1, 0
 
-Nếu cần nghịch đảo của $a_1,\ldots,a_n$ và **tất cả đều khả nghịch** theo môđun $m$, có thể tận dụng tích tiền tố.
+    g, x1, y1 = extended_gcd(b, a % b)
+    return g, y1, x1 - (a // b) * y1
 
-Đặt
 
-$$
-P_0=1,\qquad P_i\equiv a_1a_2\cdots a_i\pmod m.
-$$
+def inverse_mod(a, n):
+    """Return the inverse of a modulo n, or raise ValueError."""
+    if n < 2:
+        raise ValueError("Modulus must be at least 2")
 
-Vì tích các phần tử khả nghịch vẫn khả nghịch, tính được $T=P_n^{-1}$. Sau đó duyệt ngược:
+    a %= n
+    g, x, _ = extended_gcd(a, n)
 
-```text
-T = inverse(P[n], m)
-for i from n down to 1:
-    inverseA[i] = canonicalRemainder(T * P[i - 1], m)
-    T = canonicalRemainder(T * a[i], m)
+    if g != 1:
+        raise ValueError("Inverse does not exist")
+
+    return x % n
+
+
+def solve_linear_congruence(a, b, n):
+    """Return all solutions x in range(n) to a*x == b (mod n)."""
+    if n < 2:
+        raise ValueError("Modulus must be at least 2")
+
+    d = gcd(a, n)
+    if b % d != 0:
+        return []
+
+    if d == n:
+        return list(range(n))
+
+    a1 = a // d
+    b1 = b // d
+    n1 = n // d
+
+    x0 = (inverse_mod(a1, n1) * b1) % n1
+    return [x0 + t * n1 for t in range(d)]
+
+
+assert inverse_mod(3, 7) == 5
+assert inverse_mod(17, 43) == 38
+assert solve_linear_congruence(14, 30, 100) == [45, 95]
+assert solve_linear_congruence(6, 5, 15) == []
 ```
 
-Trước khi xử lý chỉ số $i$, bất biến là $T\equiv P_i^{-1}$. Do $P_i\equiv P_{i-1}a_i$,
+Hàm extended_gcd trả về gcd và hai hệ số Bézout. Hàm inverse_mod chỉ trả kết quả khi gcd bằng 1. Hàm solve_linear_congruence trước hết kiểm tra điều kiện chia hết, sau đó rút gọn phương trình và liệt kê tất cả nghiệm không trùng modulo \(n\).
 
-$$
-T P_{i-1}\equiv a_i^{-1}\pmod m.
-$$
+## 12. Ứng dụng trong khoa học máy tính
 
-Sau cập nhật $T\leftarrow Ta_i$, ta có $T\equiv P_{i-1}^{-1}$, đúng cho vòng kế tiếp.
+### Phép chia trong số học modulo
 
-Cách này cần một lần tính nghịch đảo và $O(n)$ phép nhân theo môđun. Điều kiện tất cả phần tử đều khả nghịch là bắt buộc: nếu một phần tử không khả nghịch, tích tiền tố cuối cũng không khả nghịch, nên không thể bắt đầu bước duyệt ngược này.
+Trong modulo \(n\), biểu thức \(b/a\pmod n\) chỉ có ý nghĩa theo cách nhân với nghịch đảo khi \(a\) có nghịch đảo modulo \(n\), tức \(\gcd(a,n)=1\). Khi đó:
 
-## 12. Những lỗi thường gặp khi dùng trong thuật toán
+\[
+\frac{b}{a}\pmod n
+\quad\text{được hiểu là}\quad
+b\,a^{-1}\pmod n.
+\]
 
-| Lỗi | Cách lập luận đúng |
+Nếu gcd khác 1, không thể tùy ý “chia hai vế cho \(a\)”. Phải dùng điều kiện nghiệm của đồng dư tuyến tính.
+
+### Mật mã RSA
+
+Trong quá trình tạo khóa RSA, một số mũ công khai \(e\) được chọn sao cho:
+
+\[
+\gcd(e,\varphi(N))=1.
+\]
+
+Sau đó tìm số \(d\) thỏa:
+
+\[
+ed\equiv1\pmod{\varphi(N)}.
+\]
+
+Nói cách khác, \(d\) là nghịch đảo modulo của \(e\) theo modulo \(\varphi(N)\). Điều kiện nguyên tố cùng nhau bảo đảm nghịch đảo tồn tại; Euclid mở rộng có thể tính hệ số cần thiết.
+
+### Đồng bộ chu kỳ và chỉ số vòng
+
+Nếu một bộ đếm quay vòng sau \(n\) bước, trạng thái có thể biểu diễn bằng phần dư modulo \(n\). Muốn giải một điều kiện như \(ax\equiv b\pmod n\), ta cần biết hệ số \(a\) có nghịch đảo hay không. Nếu không có, phương trình có thể có nhiều nghiệm hoặc không có nghiệm, tùy gcd có chia hết \(b\) hay không.
+
+## 13. Những lỗi thường gặp
+
+| Lỗi | Cách hiểu đúng |
 |---|---|
-| “$a\ne0$ nên có thể chia theo môđun.” | Kiểm tra $\gcd(a,m)=1$; khác $0$ chỉ đủ khi môđun là số nguyên tố và xét lớp khác $0$. |
-| “Dùng $a^{m-2}$ cho mọi môđun.” | Công thức này cần môđun nguyên tố. |
-| “Euclid mở rộng trả hệ số âm nên kết quả sai.” | Hệ số âm là đại diện hợp lệ; chuẩn hóa theo môđun dương để nhận đại diện chuẩn. |
-| “Không có nghịch đảo thì mọi phương trình $ax\equiv b$ đều vô nghiệm.” | Kiểm tra điều kiện $\gcd(a,m)\mid b$; có thể có nhiều lớp nghiệm. |
-| “Có thể khử hệ số bất kỳ mà giữ nguyên môđun.” | Phải có nghịch đảo, hoặc chia cả môđun cho gcd khi xử lý đồng dư tuyến tính. |
-| “Kết quả đã lấy môđun nên tích trung gian không thể tràn.” | Phép nhân xảy ra trước phép lấy dư; cần kiểu hoặc thuật toán nhân phù hợp. |
+| Nghĩ mọi số khác 0 đều có nghịch đảo modulo | Nghịch đảo tồn tại khi và chỉ khi \(\gcd(a,n)=1\). |
+| Lấy \(1/a\) trong số thực làm nghịch đảo modulo | Phải tìm số nguyên \(x\) thỏa \(ax\equiv1\pmod n\). |
+| Chia hai vế của đồng dư cho một số bất kỳ | Chỉ được khử một hệ số khi hệ số đó nguyên tố cùng nhau với modulo; nếu không, phải xét gcd. |
+| Nghĩ phương trình \(ax\equiv b\pmod n\) chỉ có một nghiệm hoặc không có nghiệm | Nếu \(d=\gcd(a,n)\) chia hết \(b\), có đúng \(d\) lớp nghiệm modulo \(n\). |
+| Dùng Euclid mở rộng mà quên kiểm tra gcd | Hệ số Bézout chỉ cho nghịch đảo khi gcd bằng 1. |
+| Không chuẩn hóa nghiệm | Có thể cộng hoặc trừ bội của \(n\); thường chọn đại diện trong khoảng \(0,\ldots,n-1\). |
+| Nhầm điều kiện có nghịch đảo với điều kiện có nghiệm tuyến tính | Nghịch đảo cần gcd bằng 1; đồng dư tuyến tính chỉ cần gcd chia hết \(b\). |
 
-Một ứng dụng cần chú ý là công thức tổ hợp có chứa nghịch đảo của giai thừa. Với môđun nguyên tố $p$, nếu một giai thừa có đối số ít nhất $p$, giai thừa đó chứa thừa số $p$ và đồng dư với $0$, nên không có nghịch đảo. Việc môđun nguyên tố không làm mọi biểu thức mẫu số tự động khả nghịch.
+## 14. Tự kiểm tra
 
-## 13. Bài tập tự kiểm tra
+**Câu 1.** Nghịch đảo của 4 modulo 9 là số nào?
 
-### Bài 1: Kiểm tra điều kiện tồn tại
+**Gợi ý:** Tìm \(x\) sao cho \(4x\equiv1\pmod9\). Vì \(4\cdot7=28\equiv1\pmod9\), nghịch đảo là 7.
 
-Các số sau có nghịch đảo theo môđun tương ứng không?
+**Câu 2.** Số 10 có nghịch đảo modulo 35 không?
 
-1. $5$ theo môđun $18$.
-2. $6$ theo môđun $18$.
-3. $-3$ theo môđun $10$.
-4. $0$ theo môđun $11$.
+**Gợi ý:** Không, vì \(\gcd(10,35)=5\ne1\).
 
-**Lời giải:**
+**Câu 3.** Vì sao \(\gcd(a,n)=1\) bảo đảm có nghịch đảo modulo?
 
-1. Có, vì gcd bằng $1$; nghịch đảo là $11$ do $5\cdot11=55\equiv1\pmod{18}$.
-2. Không, vì gcd bằng $6$.
-3. Có, vì gcd bằng $1$; nghịch đảo là $3$ do $(-3)\cdot3=-9\equiv1\pmod{10}$.
-4. Không, vì gcd bằng $11$.
+**Gợi ý:** Theo Bézout, tồn tại \(u,v\) sao cho \(au+nv=1\). Lấy modulo \(n\) được \(au\equiv1\pmod n\).
 
-### Bài 2: Tính bằng Bézout
+**Câu 4.** Giải \(5x\equiv3\pmod8\).
 
-Tìm nghịch đảo của $35$ theo môđun $64$.
+**Gợi ý:** \(5^{-1}\equiv5\pmod8\), nên \(x\equiv15\equiv7\pmod8\).
 
-**Lời giải:** Một đẳng thức Bézout là
+**Câu 5.** Phương trình \(12x\equiv8\pmod{20}\) có bao nhiêu nghiệm không trùng modulo 20?
 
-$$
-35\cdot11+64(-6)=385-384=1.
-$$
+**Gợi ý:** \(\gcd(12,20)=4\) và \(4\mid8\), nên có đúng 4 nghiệm modulo 20.
 
-Vậy nghịch đảo chuẩn là $11$.
+**Câu 6.** Phương trình \(12x\equiv7\pmod{20}\) có nghiệm không?
 
-### Bài 3: Giải phương trình đồng dư
+**Gợi ý:** Không, vì \(\gcd(12,20)=4\) không chia hết 7.
 
-Giải
+**Câu 7.** Trong RSA, vì sao cần chọn \(e\) nguyên tố cùng nhau với \(\varphi(N)\)?
 
-$$
-5x\equiv7\pmod{18}.
-$$
+**Gợi ý:** Để tồn tại nghịch đảo \(d\) thỏa \(ed\equiv1\pmod{\varphi(N)}\).
 
-**Lời giải:** Nghịch đảo của $5$ là $11$, nên
+## 15. Kết nối với các chủ đề tiếp theo
 
-$$
-x\equiv11\cdot7=77\equiv5\pmod{18}.
-$$
+Nghịch đảo modulo nối số học đồng dư với đại số trên các lớp phần dư. Điều kiện \(\gcd(a,n)=1\) xác định những phần tử có thể nhân nghịch đảo; Euclid mở rộng cung cấp thuật toán tính nghịch đảo; định lý Euler và Fermat cho các biểu diễn bằng lũy thừa. Khi hệ số không khả nghịch, điều kiện \(\gcd(a,n)\mid b\) vẫn cho phép xác định phương trình đồng dư tuyến tính có nghiệm hay không và có bao nhiêu nghiệm.
 
-Kiểm tra $5\cdot5=25\equiv7\pmod{18}$.
-
-### Bài 4: Không có nghịch đảo nhưng vẫn có nghiệm
-
-Giải $4x\equiv6\pmod{10}$ trong miền $0\le x<10$.
-
-**Lời giải:** Gcd bằng $2$ và $2\mid6$. Chia hệ số, vế phải và môđun cho $2$:
-
-$$
-2x\equiv3\pmod5.
-$$
-
-Nghịch đảo của $2$ theo môđun $5$ là $3$, nên $x\equiv9\equiv4\pmod5$. Hai nghiệm chuẩn theo môđun $10$ là $4$ và $9$.
-
-### Bài 5: Phát hiện công thức sai
-
-Một chương trình tính nghịch đảo của $3$ theo môđun $10$ bằng $3^{10-2}\bmod10$ và nhận $1$. Hãy giải thích lỗi và cho đáp án đúng.
-
-**Lời giải:** Môđun $10$ không nguyên tố, nên công thức Fermat với số mũ $m-2$ không áp dụng. Đáp án đúng là $7$, vì $3\cdot7=21\equiv1\pmod{10}$.
-
-### Bài 6: Chứng minh phép khử
-
-Giả sử $\gcd(c,m)=1$. Chứng minh
-
-$$
-ca\equiv cb\pmod m\quad\Longleftrightarrow\quad a\equiv b\pmod m.
-$$
-
-**Lời giải:** Chiều từ phải sang trái có được bằng cách nhân với $c$. Ở chiều ngược, nhân cả hai vế với $c^{-1}$ để thu được $a\equiv b\pmod m$.
-
-Nếu bỏ giả thiết gcd, kết luận có thể sai: $2\cdot1\equiv2\cdot4\pmod6$, nhưng $1\not\equiv4\pmod6$.
-
-## 14. Cách áp dụng điều kiện tồn tại
-
-Khi gặp một phép chia theo môđun, trước hết xác định môđun dương $m\ge2$ và mẫu số hoặc hệ số cần khử. Tính gcd của hệ số đó với $m$. Nếu gcd bằng $1$, có thể tìm nghịch đảo bằng Euclid mở rộng, chuẩn hóa đại diện và kiểm tra bằng tích đồng dư với $1$.
-
-Nếu gcd lớn hơn $1$, hãy quay lại phương trình gốc: nó có thể vô nghiệm hoặc có nhiều lớp nghiệm, tùy vế phải. Điều kiện nguyên tố cùng nhau chính là ranh giới giữa một phép nhân đảo ngược được và một phép nhân làm các lớp đồng dư khác nhau trùng kết quả.
+Trong khoa học máy tính, các kết quả này hỗ trợ tính toán modulo, xử lý chu kỳ, giải phương trình trên miền hữu hạn và xây dựng các thành phần của mật mã khóa công khai. Khi gặp một phép chia hoặc phương trình đồng dư, hãy kiểm tra gcd trước; sau đó chọn Euclid mở rộng hoặc phương pháp giải tuyến tính phù hợp để tránh các phép biến đổi không hợp lệ.

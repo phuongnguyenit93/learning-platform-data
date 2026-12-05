@@ -1,637 +1,720 @@
 # Cấp số nhân và tổng cấp số nhân hữu hạn
 
-Kích thước một vùng nhớ có thể tăng gấp đôi sau mỗi lần mở rộng. Số nút ở một mức cây có thể gấp ba mức trước. Ngược lại, kích thước bài toán có thể giảm còn một nửa sau mỗi bước. Các đại lượng này thay đổi theo một hệ số nhân cố định, nên được mô tả bằng **cấp số nhân**.
+Một số đại lượng thay đổi bằng cách nhân với cùng một hệ số qua mỗi bước. Số lượng bản sao sau mỗi vòng tăng gấp đôi, giá trị còn lại sau mỗi lần giảm một nửa, hoặc một khoản tiền tăng theo cùng tỷ lệ phần trăm mỗi kỳ. Những quá trình như vậy được mô hình hóa bằng **cấp số nhân**.
 
-Khi cần tính tổng công việc qua nhiều mức hoặc nhiều lần mở rộng, ta gặp **tổng cấp số nhân hữu hạn**. Một công thức ngắn cho tổng này không chỉ giúp tính số cụ thể mà còn giải thích vì sao nhiều thuật toán có chi phí tuyến tính dù thực hiện nhiều đợt tăng hoặc giảm theo cấp số nhân.
+Khi cần cộng các giá trị qua nhiều bước, ta gặp **tổng cấp số nhân hữu hạn**. Công thức tổng giúp tính nhanh tổng của rất nhiều số hạng mà không phải cộng từng số một. Trong khoa học máy tính, cấu trúc này xuất hiện khi phân tích thuật toán có kích thước tăng hoặc giảm theo hệ số cố định, cây phân cấp, phân tích vòng lặp và các mô hình tăng trưởng theo cấp số nhân.
 
-Bài học xây dựng dãy, chứng minh công thức tổng và áp dụng vào việc đếm số hạng, phân tích cây, vòng lặp và mảng tăng dung lượng.
+Bài học thuộc module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS. Việc hiểu dãy và tổng cấp số nhân giúp người học mô tả sự thay đổi theo bước, suy ra công thức tổng quát và phân tích tổng chi phí của thuật toán.
 
-## 1. Định nghĩa cấp số nhân
+## Mục tiêu học tập
 
-Một dãy \((a_k)_{k\geq0}\) là cấp số nhân với số hạng đầu \(a_0\) và **công bội** \(r\) nếu:
+Sau bài học, người học có thể:
 
-\[
-a_{k+1}=r a_k
-\quad\text{với mọi }k\geq0.
-\]
+- Nhận biết một dãy là cấp số nhân và xác định công bội.
+- Viết số hạng tổng quát khi biết số hạng đầu và công bội.
+- Tính một số hạng bất kỳ của cấp số nhân.
+- Tính tổng hữu hạn của n số hạng khi công bội khác 1 hoặc bằng 1.
+- Giải thích và chứng minh công thức tổng bằng phép nhân và trừ hai biểu thức.
+- Xử lý các trường hợp công bội bằng 0, âm, lớn hơn 1 hoặc nằm giữa 0 và 1.
+- Mô hình hóa bài toán thực tế bằng cấp số nhân và tổng cấp số nhân.
+- Nhận diện tổng hình học trong phân tích độ phức tạp thuật toán.
 
-Trong bài, các giá trị có thể là số thực và công bội có thể âm, bằng \(0\) hoặc dương.
+## 1. Dãy cấp số nhân
 
-Các số hạng đầu là:
-
-\[
-a_0,\quad a_0r,\quad a_0r^2,\quad a_0r^3,\ldots.
-\]
-
-Do đó:
+Một dãy số \(a_1,a_2,\ldots\) được gọi là **cấp số nhân** nếu tồn tại một hằng số r sao cho mỗi số hạng sau bằng số hạng trước nhân với r:
 
 \[
-\boxed{a_k=a_0r^k.}
+a_{n+1}=r\,a_n
 \]
 
-Ở chỉ số \(0\), thừa số \(r^0\) được hiểu là tích rỗng, bằng \(1\), để biểu diễn đúng số hạng đầu. Với trường hợp suy biến \(r=0\), cũng có thể đọc trực tiếp từ truy hồi: số hạng đầu là \(a_0\), mọi số hạng sau bằng \(0\), không cần tính một biểu thức \(0^0\) riêng lẻ.
-
-### 1.1. Ví dụ
-
-| Số hạng đầu | Công bội | Các số hạng đầu |
-|---:|---:|---|
-| \(3\) | \(2\) | \(3,6,12,24,48,\ldots\) |
-| \(64\) | \(1/2\) | \(64,32,16,8,4,\ldots\) |
-| \(2\) | \(-3\) | \(2,-6,18,-54,162,\ldots\) |
-| \(5\) | \(1\) | \(5,5,5,5,\ldots\) |
-| \(5\) | \(0\) | \(5,0,0,0,\ldots\) |
-
-Nếu \(a_0=0\), toàn bộ dãy bằng \(0\), bất kể chọn công bội nào. Vì vậy không phải lúc nào dữ liệu của dãy cũng xác định một công bội duy nhất.
-
-### 1.2. Nhận diện bằng thương cần điều kiện
-
-Khi \(a_k\ne0\), có thể viết:
-
-\[
-\frac{a_{k+1}}{a_k}=r.
-\]
-
-Nhưng nếu có số hạng bằng \(0\), phải quay lại định nghĩa nhân, không chia cho \(0\).
-
-Ví dụ \(2,0,0,0\) là cấp số nhân với \(r=0\), còn \(0,2,4\) không thể là cấp số nhân: nhân \(0\) với một công bội cố định vẫn chỉ cho \(0\), không thể tạo số hạng tiếp theo bằng \(2\).
-
-## 2. Số hạng đầu, chỉ số và số lượng số hạng
-
-Trong bài, dãy bắt đầu ở chỉ số \(0\). Vì vậy \(n\) số hạng đầu là:
-
-\[
-a_0,a_1,\ldots,a_{n-1}.
-\]
-
-Chỉ số cuối bằng \(n-1\), không phải \(n\).
-
-Nếu tài liệu khác đánh số từ \(1\), công thức tương ứng là:
-
-\[
-a_k=a_1r^{k-1},\qquad k\geq1.
-\]
-
-Cùng ý tưởng nhưng cần giữ đúng chỉ số ban đầu.
-
-### 2.1. Phân biệt hai tổng gần giống nhau
-
-\[
-\sum_{k=0}^{n-1}a_0r^k
-\]
-
-có \(n\) số hạng, còn:
-
-\[
-\sum_{k=0}^{n}a_0r^k
-\]
-
-có \(n+1\) số hạng.
-
-Một lỗi lệch một đơn vị trong số mũ thường bắt nguồn từ việc đếm sai số hạng. Trước khi áp dụng công thức, hãy ghi rõ số hạng đầu, số hạng cuối và số lượng.
-
-## 3. Công thức tổng hữu hạn
-
-Đặt:
-
-\[
-S_n=\sum_{k=0}^{n-1}a_0r^k,
-\qquad n\geq0.
-\]
-
-Tổng không có số hạng được quy ước:
-
-\[
-S_0=0.
-\]
-
-Với \(n\geq1\), công thức là:
-
-\[
-\boxed{
-S_n=
-\begin{cases}
-a_0\dfrac{1-r^n}{1-r},&r\ne1,\\[6pt]
-na_0,&r=1.
-\end{cases}
-}
-\]
-
-Dạng tương đương khi \(r\ne1\):
-
-\[
-\boxed{S_n=a_0\frac{r^n-1}{r-1}.}
-\]
-
-Hai dạng bằng nhau vì đổi dấu cả tử và mẫu.
-
-### 3.1. Chứng minh bằng nhân rồi trừ
-
-Viết:
-
-\[
-S_n=a_0+a_0r+a_0r^2+\cdots+a_0r^{n-1}.
-\]
-
-Nhân hai vế với \(r\):
-
-\[
-rS_n=a_0r+a_0r^2+\cdots+a_0r^{n-1}+a_0r^n.
-\]
-
-Trừ hai dòng, mọi hạng ở giữa triệt tiêu:
-
-\[
-S_n-rS_n=a_0-a_0r^n.
-\]
-
-Do đó:
-
-\[
-(1-r)S_n=a_0(1-r^n).
-\]
-
-Nếu \(r\ne1\), chia cho \(1-r\) thu công thức. Nếu \(r=1\), không được chia vì mẫu bằng \(0\); lúc này mỗi số hạng đều bằng \(a_0\), nên tổng bằng \(na_0\).
-
-Chứng minh chỉ dùng tổng hữu hạn. Không cần giả thiết \(|r|<1\).
-
-### 3.2. Kiểm tra nhanh các trường hợp biên
-
-- Với \(n=1\), tổng phải bằng \(a_0\).
-- Với \(a_0=0\), tổng phải bằng \(0\).
-- Với \(r=0\), tổng bằng \(a_0\) khi \(n\geq1\).
-- Với \(r=1\), tổng bằng \(na_0\).
-- Với \(n=0\), dùng tổng rỗng \(0\).
-
-Các trường hợp này giúp đối chiếu một công thức hoặc cài đặt trước khi xử lý ví dụ lớn.
-
-## 4. Ví dụ tính cụ thể
-
-### 4.1. Tăng gấp đôi
-
-Tính:
-
-\[
-3+6+12+24+48.
-\]
-
-Ta có \(a_0=3\), \(r=2\), \(n=5\), nên:
-
-\[
-S_5=3\frac{2^5-1}{2-1}=3\cdot31=93.
-\]
-
-### 4.2. Giảm còn một nửa
-
-Tính:
-
-\[
-64+32+16+8+4+2+1.
-\]
-
-Có bảy số hạng, \(a_0=64\), \(r=1/2\):
-
-\[
-S_7=64\frac{1-(1/2)^7}{1-1/2}
-=128\left(1-\frac1{128}\right)=127.
-\]
-
-Cũng có thể đổi thứ tự các hạng thành \(1+2+4+\cdots+64\), dùng công bội \(2\) và thu cùng kết quả.
-
-### 4.3. Công bội âm
-
-Tính:
-
-\[
-2-6+18-54.
-\]
-
-Với \(a_0=2,r=-3,n=4\):
-
-\[
-S_4=2\frac{1-(-3)^4}{1-(-3)}
-=2\frac{1-81}{4}=-40.
-\]
-
-Dấu ngoặc quanh \((-3)^4\) cần được giữ: công bội là toàn bộ số \(-3\), không chỉ phần \(3\).
-
-### 4.4. Công bội \(-1\)
-
-Dãy:
-
-\[
-a_0,-a_0,a_0,-a_0,\ldots
-\]
-
-có tổng:
-
-\[
-S_n=a_0\frac{1-(-1)^n}{2}.
-\]
-
-Nếu \(n\) chẵn, tổng bằng \(0\); nếu \(n\) lẻ, tổng bằng \(a_0\). Ví dụ này cho thấy không thể luôn ước lượng tổng bằng số hạng có độ lớn lớn nhất mà bỏ qua dấu và sự triệt tiêu.
-
-## 5. Tổng trên một đoạn chỉ số
-
-Cho \(0\leq L\leq R\). Đoạn:
-
-\[
-a_L+a_{L+1}+\cdots+a_R
-\]
-
-có:
-
-\[
-N=R-L+1
-\]
-
-số hạng và số hạng đầu là \(a_L\). Vì vậy, với \(r\ne1\):
-
-\[
-\boxed{
-\sum_{k=L}^{R}a_k
-=a_L\frac{1-r^{R-L+1}}{1-r}.
-}
-\]
-
-Nếu \(r=1\), tổng bằng \((R-L+1)a_L\).
+Hằng số r được gọi là **công bội** (common ratio) của cấp số nhân.
 
 Ví dụ:
 
 \[
-\sum_{k=3}^{7}2^k
-=2^3\frac{2^5-1}{2-1}
-=8\cdot31=248.
+3,\ 6,\ 12,\ 24,\ 48,\ldots
 \]
 
-Một cách khác là dùng hiệu hai tổng đầu:
+Đây là cấp số nhân có số hạng đầu \(a_1=3\) và công bội \(r=2\), vì mỗi số hạng bằng số đứng ngay trước nhân 2.
+
+Một ví dụ khác:
 
 \[
-\sum_{k=L}^{R}a_k=S_{R+1}-S_L.
+81,\ 27,\ 9,\ 3,\ 1,\ldots
 \]
 
-Công thức hiệu này cũng làm rõ lý do xuất hiện chỉ số \(R+1\): tổng đầu phải bao gồm số hạng \(a_R\).
+Có \(a_1=81\) và \(r=\frac13\).
 
-## 6. Độ lớn của tổng theo công bội
+### 1.1. Cách nhận biết công bội
 
-Khi phân tích tăng trưởng, giả sử \(a_0>0\), công bội được cố định, và xét \(n\) tăng.
-
-### 6.1. Công bội \(r>1\)
-
-Mọi số hạng dương và tăng. Số hạng cuối là \(a_0r^{n-1}\), nên:
+Nếu \(a_n\ne0\), ta có thể tính:
 
 \[
-S_n\geq a_0r^{n-1}.
+r=\frac{a_{n+1}}{a_n}
 \]
 
-Đổi thứ tự và chia theo số hạng cuối:
+Một dãy là cấp số nhân nếu tỉ số giữa hai số hạng liên tiếp không đổi ở mọi vị trí mà phép chia được xác định.
+
+Ví dụ, với dãy:
 
 \[
-S_n=a_0r^{n-1}
-\left(1+\frac1r+\cdots+\frac1{r^{n-1}}\right).
+5,\ -10,\ 20,\ -40,\ 80,\ldots
 \]
 
-Dùng công thức tổng với công bội \(1/r\):
+Ta có:
 
 \[
-1+\frac1r+\cdots+\frac1{r^{n-1}}
-\leq\frac1{1-1/r}=\frac r{r-1}.
+\frac{-10}{5}=-2,\quad
+\frac{20}{-10}=-2,\quad
+\frac{-40}{20}=-2
 \]
 
-Vì thế:
+Do đó công bội là \(r=-2\).
+
+Không nên chỉ kiểm tra một cặp số hạng. Cần xác minh cùng một tỉ số áp dụng cho toàn dãy. Nếu một số hạng bằng 0, cách dùng phép chia có thể không phù hợp; khi đó hãy kiểm tra trực tiếp điều kiện \(a_{n+1}=r a_n\).
+
+### 1.2. Số hạng tổng quát
+
+Với số hạng đầu \(a_1\) và công bội r:
 
 \[
-a_0r^{n-1}\leq S_n
-\leq\frac r{r-1}a_0r^{n-1}.
+\begin{aligned}
+a_2&=a_1r\\
+a_3&=a_1r^2\\
+a_4&=a_1r^3\\
+&\ \vdots
+\end{aligned}
 \]
 
-Với \(a_0,r\) cố định, ta có:
+Vì vậy, số hạng thứ n là:
 
 \[
-S_n=\Theta(r^{n-1})=\Theta(r^n).
+\boxed{a_n=a_1r^{n-1}}
 \]
 
-Tổng cùng bậc với số hạng cuối, khác nhau bởi một hệ số bị chặn.
+Số mũ là n−1 vì để đi từ số hạng đầu đến số hạng thứ n, ta nhân với r đúng n−1 lần.
 
-### 6.2. Công bội \(0<r<1\)
-
-Ta có \(0<r^n\leq1\), nên:
+Nếu dãy được đánh chỉ số từ 0 với số hạng đầu \(a_0\), công thức tương ứng là:
 
 \[
-a_0\leq S_n<\frac{a_0}{1-r}
-\quad(n\geq1).
+\boxed{a_n=a_0r^n}
 \]
 
-Tổng vẫn tăng khi thêm số hạng dương, nhưng luôn nằm dưới một cận không phụ thuộc \(n\). Cụ thể:
+Hai công thức cùng mô tả một quy luật, chỉ khác cách đánh chỉ số. Cần xác định rõ số hạng đầu được gọi là \(a_0\) hay \(a_1\) trước khi thay số.
+
+### 1.3. Ví dụ tính số hạng
+
+Cho cấp số nhân có \(a_1=4\), \(r=3\). Tính số hạng thứ sáu.
+
+Áp dụng công thức:
 
 \[
-\frac{a_0}{1-r}-S_n
-=\frac{a_0r^n}{1-r}.
+a_6=a_1r^{6-1}=4\cdot3^5
 \]
 
-Đây là một đẳng thức về tổng hữu hạn. Nó cho biết chính xác khoảng cách đến cận \(a_0/(1-r)\).
-
-### 6.3. Công bội bằng \(1\) hoặc âm
-
-Với \(r=1\), tổng tăng tuyến tính: \(S_n=na_0\).
-
-Với \(r<0\), dấu luân phiên và có thể triệt tiêu. Muốn áp dụng một đánh giá bằng tổng các số hạng dương, cần xét trị tuyệt đối:
+Vì \(3^5=243\), ta được:
 
 \[
-|S_n|\leq\sum_{k=0}^{n-1}|a_0||r|^k.
+a_6=4\cdot243=972
 \]
 
-Bất đẳng thức này là một cận trên, không nói rằng hai vế cùng bậc trong mọi trường hợp. Ví dụ \(r=-1\) cho tổng bằng \(0\) ở mọi \(n\) chẵn.
+### 1.4. Công bội đặc biệt
 
-## 7. Ứng dụng: đếm nút theo các mức cây
-
-Giả sử một cây có gốc ở mức \(0\), mỗi nút chưa phải lá có đúng \(b\geq2\) con, và mọi lá đều ở mức \(h\). Khi đó số nút ở các mức là:
+**Công bội \(r=1\).** Mọi số hạng đều bằng số hạng đầu:
 
 \[
-1,b,b^2,\ldots,b^h.
+a_n=a_1
 \]
 
-Có \(h+1\) mức. Tổng số nút:
+Ví dụ: \(7,7,7,7,\ldots\).
+
+**Công bội \(r=0\).** Nếu \(a_1\) bất kỳ, dãy bắt đầu bằng \(a_1\), sau đó mọi số hạng đều bằng 0:
 
 \[
-\boxed{N=1+b+\cdots+b^h
-=\frac{b^{h+1}-1}{b-1}.}
+a_1,0,0,0,\ldots
 \]
 
-Với cây nhị phân đều như trên:
+**Công bội âm.** Dấu của các số hạng thường luân phiên nếu số hạng đầu khác 0. Ví dụ với r = −2:
 
 \[
-N=2^{h+1}-1.
+1,-2,4,-8,16,\ldots
 \]
 
-Số lá bằng \(b^h\). Khi \(b\) cố định, tổng số nút cùng bậc với số lá.
+**Công bội có trị tuyệt đối nhỏ hơn 1.** Nếu \(0<|r|<1\), độ lớn của các số hạng giảm dần về 0, dù dấu có thể luân phiên khi r âm.
 
-### 7.1. Số nút không tự bằng tổng công việc
+**Công bội có trị tuyệt đối lớn hơn 1.** Nếu \(|r|>1\) và \(a_1\ne0\), độ lớn các số hạng tăng theo cấp số nhân.
 
-Nếu mỗi nút có chi phí hằng số, tổng công việc tỉ lệ với số nút.
+## 2. Tổng cấp số nhân hữu hạn
 
-Nhưng nếu nút ở mức \(i\) có kích thước bài toán \(n/2^i\) và chi phí xử lý tỉ lệ kích thước đó, thì tổng công việc của mức có \(2^i\) nút là:
+Tổng của n số hạng đầu tiên của cấp số nhân được ký hiệu:
 
 \[
-2^i\cdot\frac n{2^i}=n.
+S_n=a_1+a_2+\cdots+a_n
 \]
 
-Với \(\log_2n+1\) mức khi \(n\) là lũy thừa của \(2\), tổng công việc có bậc \(n\log n\), không phải chỉ lấy tổng \(1+2+4+\cdots\).
-
-Trước khi áp dụng cấp số nhân vào cây đệ quy, phải xác định đang cộng **số nút** hay **chi phí ở mỗi mức**.
-
-## 8. Ứng dụng: vòng lặp có kích thước giảm một nửa
-
-Xét mô hình:
-
-```text
-size = n
-while size > 0:
-    thực hiện size đơn vị công việc
-    size = floor(size / 2)
-```
-
-Nếu \(n=2^h\), tổng công việc là:
+Thay công thức số hạng tổng quát:
 
 \[
-n+\frac n2+\frac n4+\cdots+1.
+S_n=a_1+a_1r+a_1r^2+\cdots+a_1r^{n-1}
 \]
 
-Có \(h+1\) số hạng, nên:
+Đặt \(a_1\) ra ngoài:
 
 \[
-T(n)=n\frac{1-(1/2)^{h+1}}{1-1/2}
-=2n-1.
+S_n=a_1(1+r+r^2+\cdots+r^{n-1})
 \]
 
-Do đó \(T(n)=\Theta(n)\).
+### 2.1. Công thức khi công bội khác 1
 
-Với \(n\) nguyên dương bất kỳ, phép làm tròn xuống chỉ làm mỗi kích thước không lớn hơn \(n/2^i\), nên tổng nhỏ hơn \(2n\), đồng thời ít nhất bằng \(n\). Kết luận tuyến tính vẫn giữ nguyên.
-
-Vòng ngoài chỉ có \(\Theta(\log n)\) lượt, nhưng mỗi lượt làm lượng việc khác nhau. Không thể suy ra độ phức tạp toàn bộ chỉ từ số lượt ngoài.
-
-Ngược lại, nếu mỗi lượt chỉ làm một lượng việc hằng số, việc giảm kích thước một nửa sẽ cho tổng chi phí \(\Theta(\log n)\), như một mô hình tìm kiếm nhị phân thông thường.
-
-## 9. Ứng dụng: mảng tăng gấp đôi dung lượng
-
-Xét một mảng động có dung lượng ban đầu bằng \(1\). Khi đầy, nó cấp vùng mới gấp đôi và sao chép các phần tử cũ.
-
-Sau \(k\) lần tăng, các số phần tử phải sao chép là:
+Nếu \(r\ne1\), tổng n số hạng đầu là:
 
 \[
-1,2,4,\ldots,2^{k-1}.
+\boxed{S_n=a_1\frac{1-r^n}{1-r}}
 \]
 
-Tổng số lượt sao chép:
+Có thể viết dạng tương đương:
 
 \[
-C_k=2^k-1.
+\boxed{S_n=a_1\frac{r^n-1}{r-1}}
 \]
 
-Dung lượng mới là \(2^k\). Nếu lần tăng thứ \(k\) đã xảy ra trong quá trình thêm \(N\) phần tử, phải có:
+Hai biểu thức bằng nhau vì cả tử và mẫu ở dạng thứ hai đều là đối của tử và mẫu ở dạng thứ nhất.
+
+### 2.2. Công thức khi công bội bằng 1
+
+Khi r = 1, mọi số hạng đều bằng \(a_1\), nên:
 
 \[
-N>2^{k-1}.
+\boxed{S_n=na_1}
 \]
 
-Suy ra \(2^k<2N\), nên:
+Không thay r = 1 vào công thức phân thức ở phần trước vì mẫu số \(1-r\) bằng 0. Trường hợp này cần dùng công thức riêng.
+
+### 2.3. Bảng tóm tắt
+
+| Điều kiện | Số hạng thứ n | Tổng n số hạng đầu |
+|---|---|---|
+| \(r\ne1\) | \(a_n=a_1r^{n-1}\) | \(S_n=a_1\dfrac{1-r^n}{1-r}\) |
+| \(r=1\) | \(a_n=a_1\) | \(S_n=na_1\) |
+
+Với n là số nguyên dương. Nếu dãy đánh chỉ số từ 0 và có số hạng đầu \(a_0\), tổng n số hạng \(a_0\) đến \(a_{n-1}\) là \(a_0(1-r^n)/(1-r)\) khi r khác 1.
+
+## 3. Chứng minh công thức tổng hữu hạn
+
+Ta bắt đầu từ:
 
 \[
-C_k<2N.
+S_n=a_1+a_1r+a_1r^2+\cdots+a_1r^{n-1}
 \]
 
-Ngoài sao chép, mỗi phần tử mới cần một lượt ghi. Vì vậy tổng chi phí của \(N\) lần thêm là \(O(N)\), nếu coi mỗi phép ghi hoặc sao chép một phần tử có chi phí hằng số.
-
-Chi phí bình quân theo toàn bộ chuỗi thao tác là \(O(1)\) mỗi lần thêm, dù một lần thêm gây tăng dung lượng có thể tốn \(\Theta(N)\). Đây là một ví dụ phân tích khấu hao bằng tổng cấp số nhân, không phải khẳng định mọi thao tác riêng lẻ đều có chi phí hằng số.
-
-Mô hình ở đây dùng quy tắc tăng gấp đôi đã nêu. Một cấu trúc thư viện cụ thể có thể dùng hệ số hoặc chính sách tăng khác.
-
-## 10. Tính chính xác bằng Java với công bội nguyên
-
-Khi số hạng đầu và công bội là số nguyên, tổng có thể vượt `long` rất nhanh. Đoạn mã dùng `BigInteger` và nhận số lượng số hạng không âm.
-
-```java
-import java.math.BigInteger;
-
-public class FiniteGeometricSum {
-    static BigInteger sum(
-            BigInteger first, BigInteger ratio, int count) {
-        if (count < 0) {
-            throw new IllegalArgumentException("count must be nonnegative");
-        }
-        if (count == 0) {
-            return BigInteger.ZERO;
-        }
-        if (ratio.equals(BigInteger.ONE)) {
-            return first.multiply(BigInteger.valueOf(count));
-        }
-
-        BigInteger numerator = ratio.pow(count)
-            .subtract(BigInteger.ONE);
-        BigInteger denominator = ratio.subtract(BigInteger.ONE);
-        return first.multiply(numerator).divide(denominator);
-    }
-
-    public static void main(String[] args) {
-        System.out.println(sum(
-            BigInteger.valueOf(3), BigInteger.valueOf(2), 5
-        )); // 93
-
-        System.out.println(sum(
-            BigInteger.valueOf(2), BigInteger.valueOf(-3), 4
-        )); // -40
-
-        System.out.println(sum(
-            BigInteger.valueOf(7), BigInteger.ONE, 10
-        )); // 70
-
-        System.out.println(sum(
-            BigInteger.valueOf(9), BigInteger.ZERO, 5
-        )); // 9
-
-        System.out.println(sum(
-            BigInteger.valueOf(9), BigInteger.valueOf(2), 0
-        )); // 0
-    }
-}
-```
-
-Đoạn mã giả định `first` và `ratio` khác `null`. Với công bội nguyên khác \(1\), \(r^n-1\) luôn chia hết cho \(r-1\), vì thương chính là \(1+r+\cdots+r^{n-1}\). Do đó phép chia trong mã là chia hết, kể cả khi công bội âm.
-
-Giao diện này chỉ xử lý công bội nguyên. Công bội hữu tỉ như \(1/2\) cần biểu diễn hữu tỉ hoặc một mô hình số khác, thay vì ép thành số nguyên và làm mất phần lẻ.
-
-### 10.1. Công thức đóng không tự có chi phí hằng số
-
-Dù biểu thức chỉ có vài ký hiệu, việc tính \(r^n\) và thao tác các số lớn vẫn cần thời gian. Với \(|r|>1\), số bit của kết quả tăng theo \(n\).
-
-Khi phân tích cài đặt, cần xét cách tính lũy thừa và chi phí số học theo độ dài toán hạng. Không thể chỉ nhìn công thức rồi kết luận tổng được tính trong \(O(1)\) thời gian thực.
-
-### 10.2. Dấu phẩy động và công bội gần \(1\)
-
-Trong số thực toán học, công thức chính xác. Với số dấu phẩy động, khi \(r\) rất gần \(1\), hiệu \(r^n-1\) có thể là hiệu hai số gần nhau và mất độ chính xác tương đối.
-
-Vì vậy, một công thức đại số đúng chưa đủ để bảo đảm độ ổn định số. Cần chọn cách biểu diễn hoặc phương pháp tính phù hợp với phạm vi đầu vào và độ chính xác yêu cầu. Trường hợp đúng bằng \(r=1\) vẫn phải xử lý riêng để tránh chia cho \(0\).
-
-## 11. Một cách tính không dùng phép chia
-
-Đôi khi miền tính toán không cho phép chia cho \(r-1\), chẳng hạn đang tính theo một mô-đun mà \(r-1\) không có nghịch đảo. Có thể tính đồng thời:
+Nhân hai vế với r:
 
 \[
-P_n=r^n,
-\qquad Q_n=1+r+\cdots+r^{n-1}.
+rS_n=a_1r+a_1r^2+\cdots+a_1r^{n-1}+a_1r^n
 \]
 
-Bắt đầu:
+Lấy biểu thức thứ nhất trừ biểu thức thứ hai. Các số hạng ở giữa triệt tiêu từng cặp:
 
 \[
-P_0=1,\qquad Q_0=0.
+S_n-rS_n=a_1-a_1r^n
 \]
 
-Với \(n=2k\):
+Đặt nhân tử chung:
 
 \[
-P_{2k}=P_k^2,
+S_n(1-r)=a_1(1-r^n)
+\]
+
+Nếu \(r\ne1\), chia hai vế cho \(1-r\):
+
+\[
+S_n=a_1\frac{1-r^n}{1-r}
+\]
+
+Đó là công thức tổng cấp số nhân hữu hạn.
+
+Nếu \(r=1\), phép chia trên không hợp lệ. Trở lại định nghĩa, ta có n số hạng đều bằng \(a_1\), nên \(S_n=na_1\).
+
+### 3.1. Vì sao phép triệt tiêu hoạt động?
+
+Các số hạng của tổng cấp số nhân có dạng liên tiếp:
+
+\[
+a_1,\ a_1r,\ a_1r^2,\ldots,a_1r^{n-1}
+\]
+
+Khi nhân toàn bộ tổng với r, mỗi số hạng dịch sang vị trí kế tiếp:
+
+\[
+a_1r,\ a_1r^2,\ldots,a_1r^{n-1},a_1r^n
+\]
+
+Hai dãy gần như giống nhau; khi trừ, tất cả các số hạng ở giữa bị khử, chỉ còn số hạng đầu và số hạng cuối. Đây là lý do công thức có thể tính tổng n số hạng chỉ bằng một lũy thừa và vài phép toán.
+
+## 4. Ví dụ tính tổng
+
+### 4.1. Công bội lớn hơn 1
+
+Tính tổng năm số hạng đầu của dãy:
+
+\[
+2,\ 6,\ 18,\ 54,\ 162,\ldots
+\]
+
+Ta có \(a_1=2\), \(r=3\), \(n=5\). Vì \(r\ne1\):
+
+\[
+S_5=2\cdot\frac{1-3^5}{1-3}
 \]
 
 \[
-Q_{2k}=Q_k+P_kQ_k=Q_k(1+P_k).
+=2\cdot\frac{1-243}{-2}=242
 \]
 
-Với \(n=2k+1\):
+Kiểm tra bằng cách cộng trực tiếp:
 
 \[
-P_{2k+1}=P_k^2r,
+2+6+18+54+162=242
+\]
+
+### 4.2. Công bội nằm giữa 0 và 1
+
+Tính:
+
+\[
+16+8+4+2
+\]
+
+Đây là cấp số nhân có \(a_1=16\), \(r=\frac12\), \(n=4\):
+
+\[
+S_4=16\cdot
+\frac{1-(\frac12)^4}{1-\frac12}
 \]
 
 \[
-Q_{2k+1}=Q_k(1+P_k)+P_k^2.
+=16\cdot\frac{1-\frac1{16}}{\frac12}
+=16\cdot\frac{15}{16}\cdot2
+=30
 \]
 
-Mỗi bước tính từ một bài toán có số hạng khoảng một nửa, nên có thể dùng \(O(\log n)\) bước cộng và nhân theo mô hình đếm phép toán số học. Tổng cần tìm là:
+Tổng bằng 30.
+
+### 4.3. Công bội âm
+
+Tính tổng:
 
 \[
-S_n=a_0Q_n.
+16-8+4-2
 \]
 
-Cách này dựa trực tiếp vào việc chia dãy số hạng thành hai khối, không chia cho \(r-1\). Nó cũng xử lý thống nhất \(r=1\), \(r=0\) và các công bội âm. Khi số lớn, chi phí mỗi bước vẫn phải xét theo kích thước biểu diễn.
+Ta có \(a_1=16\), \(r=-\frac12\), \(n=4\):
 
-## 12. Những nhầm lẫn thường gặp
+\[
+S_4=16\cdot
+\frac{1-(-\frac12)^4}{1-(-\frac12)}
+\]
 
-| Nhầm lẫn | Cách hiểu đúng |
+\[
+=16\cdot\frac{1-\frac1{16}}{\frac32}
+=16\cdot\frac{15}{16}\cdot\frac23
+=10
+\]
+
+Dấu âm của công bội làm dấu các số hạng luân phiên; công thức tổng vẫn áp dụng bình thường.
+
+### 4.4. Công bội bằng 1
+
+Tính tổng 12 số hạng của dãy:
+
+\[
+5,\ 5,\ 5,\ 5,\ldots
+\]
+
+Vì r = 1 và \(a_1=5\):
+
+\[
+S_{12}=12\cdot5=60
+\]
+
+Không sử dụng công thức có mẫu \(1-r\) trong trường hợp này.
+
+### 4.5. Công bội bằng 0
+
+Cho dãy:
+
+\[
+9,\ 0,\ 0,\ 0,\ldots
+\]
+
+Với \(a_1=9\), r = 0. Tổng n số hạng đầu với n dương là:
+
+\[
+S_n=9
+\]
+
+Áp dụng công thức \(r\ne1\):
+
+\[
+S_n=9\cdot\frac{1-0^n}{1-0}=9
+\]
+
+Kết quả cũng đúng.
+
+## 5. Tìm số hạng đầu, công bội hoặc số lượng số hạng
+
+Ngoài việc tính số hạng và tổng, ta thường cần tìm ngược các tham số của cấp số nhân.
+
+### 5.1. Tìm công bội từ hai số hạng
+
+Nếu biết \(a_1\) và \(a_n\), với \(a_1\ne0\), ta có:
+
+\[
+a_n=a_1r^{n-1}
+\]
+
+Suy ra:
+
+\[
+r^{n-1}=\frac{a_n}{a_1}
+\]
+
+Việc tìm r cần xét nghiệm thực hoặc nguyên phù hợp với dữ kiện. Nếu n−1 chẵn, phương trình có thể có hai nghiệm trái dấu; không được tự động chỉ chọn căn dương khi đề bài chưa giới hạn r.
+
+Ví dụ, nếu \(a_1=2\), \(a_4=54\), thì:
+
+\[
+2r^3=54\Rightarrow r^3=27\Rightarrow r=3
+\]
+
+### 5.2. Tìm số hạng đầu
+
+Nếu biết \(a_n\), r và n:
+
+\[
+a_1=\frac{a_n}{r^{n-1}}
+\]
+
+Điều kiện là phép chia có nghĩa; đặc biệt, nếu r = 0 và n lớn hơn 1 thì \(a_n=0\) không đủ để xác định \(a_1\).
+
+### 5.3. Tìm số lượng số hạng từ tổng
+
+Với \(r\ne1\) và \(a_1\ne0\), nếu biết \(S_n\), \(a_1\) và r:
+
+\[
+S_n=a_1\frac{1-r^n}{1-r}
+\]
+
+Ta có thể biến đổi để tìm \(r^n\):
+
+\[
+r^n=1-\frac{S_n(1-r)}{a_1}
+\]
+
+Sau đó giải n bằng logarit nếu các dữ kiện cho phép và biểu thức phù hợp. Trong bài toán đếm số kỳ, n phải là số nguyên không âm hoặc số nguyên dương theo quy ước của đề bài; kết quả thực từ logarit cần được kiểm tra lại.
+
+## 6. Tính chất tăng giảm của cấp số nhân
+
+Số hạng tổng quát:
+
+\[
+a_n=a_1r^{n-1}
+\]
+
+cho biết độ lớn và dấu của số hạng thay đổi theo công bội.
+
+| Điều kiện của r | Hành vi khi \(a_1>0\) |
 |---|---|
-| Từ chỉ số \(0\) đến \(n\) có \(n\) số hạng | Có \(n+1\) số hạng |
-| Công thức có thể chia cho \(1-r\) khi \(r=1\) | Phải dùng \(S_n=na_0\) |
-| Tổng hữu hạn chỉ dùng được nếu \(|r|<1\) | Công thức hữu hạn dùng cho mọi \(r\ne1\) |
-| Công bội phải luôn dương | Công bội âm tạo dãy đổi dấu |
-| Có thể luôn lấy thương hai số hạng liên tiếp | Không được chia cho số hạng bằng \(0\) |
-| Tổng luôn cùng bậc với số hạng cuối | Cần điều kiện thích hợp; công bội âm có thể gây triệt tiêu |
-| Số lượt vòng ngoài là toàn bộ chi phí | Phải cộng lượng việc thực hiện ở từng lượt |
-| Mảng tăng gấp đôi có mọi lần thêm đều \(O(1)\) | Kết quả \(O(1)\) là khấu hao trên chuỗi thao tác |
-| Công thức ngắn nghĩa là thời gian tính hằng số | Lũy thừa và số học số lớn vẫn có chi phí |
+| \(r>1\) | Số hạng dương tăng nghiêm ngặt |
+| \(r=1\) | Dãy không đổi |
+| \(0<r<1\) | Số hạng dương giảm dần về 0 |
+| \(r=0\) | Từ số hạng thứ hai trở đi bằng 0 |
+| \(-1<r<0\) | Dấu luân phiên, độ lớn giảm về 0 |
+| \(r=-1\) | Hai giá trị luân phiên \(a_1\) và \(-a_1\) |
+| \(r<-1\) | Dấu luân phiên, độ lớn tăng |
 
-## 13. Bài tập tự kiểm tra
+Nếu \(a_1<0\), dấu và chiều tăng giảm của giá trị số thay đổi tương ứng; bảng trên mô tả trường hợp \(a_1>0\). Nếu xét độ lớn, quy tắc tổng quát phụ thuộc vào \(|r|\):
 
-### Bài 1. Số hạng và tổng
+- \(|r|>1\): độ lớn tăng theo cấp số nhân khi số hạng đầu khác 0.
+- \(|r|<1\): độ lớn giảm về 0.
+- \(|r|=1\): độ lớn không đổi.
 
-Một cấp số nhân có số hạng đầu \(4\), công bội \(3\). Tìm số hạng có chỉ số \(4\) và tổng năm số hạng đầu.
+### 6.1. Ví dụ tăng theo hệ số cố định
 
-**Đáp án:**
-
-\[
-a_4=4\cdot3^4=324,
-\]
+Một số lượng ban đầu là 200 và tăng 10% sau mỗi kỳ. Sau mỗi kỳ, số lượng mới bằng 110% số lượng trước:
 
 \[
-S_5=4\frac{3^5-1}{3-1}=484.
+r=1+0.10=1.1
 \]
 
-### Bài 2. Đếm số hạng
-
-Tính \(\sum_{k=0}^{8}2^k\).
-
-**Lời giải:** Có chín số hạng, nên tổng bằng \(2^9-1=511\).
-
-### Bài 3. Một đoạn dãy
-
-Tính \(\sum_{k=3}^{7}2^k\).
-
-**Đáp án:** Có năm số hạng, số hạng đầu bằng \(8\), tổng \(8(2^5-1)=248\).
-
-### Bài 4. Công bội bằng \(1\)
-
-Tính tổng \(n\) số hạng đầu của dãy \(7,7,7,\ldots\).
-
-**Đáp án:** \(7n\), kể cả \(n=0\) cho tổng rỗng bằng \(0\).
-
-### Bài 5. Dãy đổi dấu
-
-Tính \(\sum_{k=0}^{n-1}3(-1)^k\) theo tính chẵn lẻ của \(n\).
-
-**Đáp án:** Bằng \(0\) nếu \(n\) chẵn, bằng \(3\) nếu \(n\) lẻ.
-
-### Bài 6. Vòng lặp giảm nửa
-
-Một vòng lặp làm lần lượt \(8,4,2,1\) đơn vị công việc. Tổng là bao nhiêu và vì sao không chỉ đếm bốn lượt?
-
-**Đáp án:** Tổng bằng \(15\). Bốn là số lượt, còn chi phí toàn bộ phải cộng số đơn vị công việc ở từng lượt.
-
-### Bài 7. Cây phân nhánh đều
-
-Một cây có một gốc, mỗi nút chưa phải lá có ba con, mọi lá ở mức \(h\). Tổng số nút bằng bao nhiêu?
-
-**Đáp án:**
+Sau n kỳ, nếu kỳ đầu được xem là thời điểm 0:
 
 \[
-1+3+\cdots+3^h=\frac{3^{h+1}-1}{2}.
+A_n=200(1.1)^n
 \]
 
-### Bài 8. Trường hợp số \(0\)
+Đây là mô hình cấp số nhân. Cần phân biệt “sau n kỳ” với “số hạng thứ n” nếu dùng chỉ số bắt đầu từ 1.
 
-Dãy \(5,0,0,0,\ldots\) có là cấp số nhân không? Dãy \(0,5,0,0,\ldots\) thì sao?
+### 6.2. Ví dụ giảm theo tỷ lệ cố định
 
-**Đáp án:** Dãy đầu có công bội \(0\). Dãy sau không thể có công bội cố định vì từ số hạng đầu bằng \(0\), phép nhân không thể tạo số hạng tiếp theo bằng \(5\).
+Một dung lượng còn lại giảm 20% mỗi lần xử lý. Mỗi bước còn 80% giá trị trước:
 
-## 14. Các mốc cần nắm
+\[
+r=0.8
+\]
 
-Cấp số nhân thay đổi bằng một hệ số nhân cố định, có số hạng \(a_k=a_0r^k\). Tổng \(n\) số hạng đầu dùng số mũ \(r^n\), với trường hợp \(r=1\) xử lý riêng. Đếm đúng số hạng là bước quan trọng trước mọi phép thế công thức.
+Nếu ban đầu có 500 đơn vị, sau n lần:
 
-Trong khoa học máy tính, tổng này giải thích số nút qua các mức cây, tổng chi phí khi kích thước giảm nửa và chi phí sao chép của mảng tăng dung lượng. Khi áp dụng, cần phân biệt số lượt với lượng việc, giữ điều kiện về dấu khi đánh giá tăng trưởng và xét đúng chi phí biểu diễn số trong cài đặt.
+\[
+A_n=500(0.8)^n
+\]
+
+Khi n tăng, giá trị tiến gần 0 nhưng trong mô hình toán học không nhất thiết bằng 0 sau một số bước hữu hạn.
+
+## 7. Ứng dụng của tổng cấp số nhân trong khoa học máy tính
+
+Tổng cấp số nhân thường xuất hiện khi kích thước dữ liệu hoặc số lượng công việc thay đổi theo một hệ số cố định sau mỗi cấp hoặc mỗi vòng.
+
+### 7.1. Tổng số nút của cây phân nhánh đều
+
+Giả sử một cây có gốc và mỗi nút trong có đúng b nút con. Nếu gốc ở mức 0, số nút tối đa ở từng mức là:
+
+\[
+1,\ b,\ b^2,\ b^3,\ldots,b^h
+\]
+
+trong đó h là độ sâu của cây. Tổng số nút từ mức 0 đến mức h là:
+
+\[
+N=1+b+b^2+\cdots+b^h
+\]
+
+Với \(b\ne1\):
+
+\[
+\boxed{N=\frac{b^{h+1}-1}{b-1}}
+\]
+
+Nếu b = 1, cây chỉ có một nút ở mỗi mức nên \(N=h+1\).
+
+Ví dụ, cây nhị phân đầy đủ có h = 3:
+
+\[
+N=1+2+4+8=15
+\]
+
+Theo công thức:
+
+\[
+N=\frac{2^4-1}{2-1}=15
+\]
+
+Đây là số nút tối đa khi mọi nút ở các mức trước h đều có đủ hai nút con.
+
+### 7.2. Phân tích vòng lặp giảm một nửa
+
+Xét quy trình xử lý n phần tử ở lượt đầu, sau đó mỗi lượt chỉ xử lý một nửa số phần tử của lượt trước:
+
+\[
+n,\ \frac n2,\ \frac n4,\ \frac n8,\ldots
+\]
+
+Nếu n là lũy thừa của 2 và ta dừng khi còn một phần tử, tổng số đơn vị công việc là:
+
+\[
+W=n+\frac n2+\frac n4+\cdots+1
+\]
+
+Đây là cấp số nhân có \(a_1=n\), \(r=\frac12\), số hạng cuối là 1. Vì \(n=2^k\), có \(k+1\) số hạng:
+
+\[
+W=n\cdot
+\frac{1-(\frac12)^{k+1}}{1-\frac12}
+=2n-1
+\]
+
+Do đó:
+
+\[
+W<2n
+\]
+
+Tổng công việc tăng tuyến tính theo n, nên có độ phức tạp \(O(n)\), dù số lượt xử lý chỉ tăng theo \(O(\log n)\).
+
+Phải phân biệt số lượt lặp với tổng lượng công việc. Một vòng có thể xử lý nhiều phần tử; số vòng ít không tự động có nghĩa tổng chi phí nhỏ.
+
+### 7.3. Phân tích vòng lặp tăng gấp đôi
+
+Nếu số phần tử được xử lý mỗi lượt tăng gấp đôi:
+
+\[
+1,\ 2,\ 4,\ 8,\ldots,2^{k-1}
+\]
+
+thì tổng sau k lượt là:
+
+\[
+W=1+2+4+\cdots+2^{k-1}=2^k-1
+\]
+
+Tổng này tăng theo hàm mũ của k. Vì vậy, một quy trình mà lượng công việc tăng gấp đôi ở mỗi vòng có thể nhanh chóng trở nên tốn kém.
+
+### 7.4. Chia để trị và tổng chi phí theo tầng
+
+Trong một số thuật toán chia để trị, mỗi tầng của cây đệ quy có số bài toán con hoặc lượng công việc thay đổi theo một cấp số nhân. Nếu chi phí tại tầng i là:
+
+\[
+C_i=C_0r^i
+\]
+
+và có L tầng, tổng chi phí là:
+
+\[
+T=C_0+C_0r+\cdots+C_0r^{L-1}
+\]
+
+Khi \(r\ne1\):
+
+\[
+T=C_0\frac{1-r^L}{1-r}
+\]
+
+Phân tích này giúp ước lượng tổng công việc qua tất cả tầng. Tuy nhiên, cần xác định đúng chi phí của từng tầng và số tầng trước khi áp dụng công thức; không phải mọi truy hồi đều tạo thành một tổng hình học đơn giản.
+
+### 7.5. Sao chép dữ liệu theo nhiều thế hệ
+
+Giả sử mỗi nút trong một mạng tạo ra b bản sao mới ở bước tiếp theo. Số bản sao mới ở các bước có dạng:
+
+\[
+b,\ b^2,\ b^3,\ldots,b^n
+\]
+
+Tổng số bản sao mới qua n bước là:
+
+\[
+b+b^2+\cdots+b^n
+=b\frac{b^n-1}{b-1}
+\]
+
+với \(b\ne1\). Mô hình này có thể dùng để ước lượng tải tạo bản sao, số tác vụ phát sinh hoặc quy mô lan truyền trong một hệ thống. Khi b lớn hơn 1, số lượng tăng rất nhanh và cần cơ chế giới hạn hoặc kiểm soát.
+
+## 8. Phân biệt tổng hữu hạn và tổng vô hạn
+
+Bài học này tập trung vào **tổng hữu hạn**, nghĩa là chỉ cộng một số lượng n số hạng xác định:
+
+\[
+S_n=a_1+a_1r+\cdots+a_1r^{n-1}
+\]
+
+Một khái niệm liên quan là tổng vô hạn:
+
+\[
+a_1+a_1r+a_1r^2+\cdots
+\]
+
+Tổng vô hạn không được hiểu đơn giản là áp dụng công thức hữu hạn với n bằng vô hạn. Ta phải xét giới hạn của tổng riêng \(S_n\). Khi \(|r|<1\), giới hạn tồn tại và bằng \(a_1/(1-r)\); nếu \(|r|\geq1\), tổng vô hạn thường không hội tụ, trừ một số trường hợp đặc biệt như dãy toàn số 0.
+
+Ví dụ, với \(a_1=8\), \(r=\frac12\), tổng hữu hạn bốn số hạng là:
+
+\[
+8+4+2+1=15
+\]
+
+Trong khi tổng vô hạn có giá trị 16 theo giới hạn. Hai đối tượng khác nhau: tổng hữu hạn có số hạng cuối, tổng vô hạn được xác định bằng giới hạn.
+
+## 9. Những lỗi thường gặp
+
+**Nhầm số hạng thứ n với số hạng có số mũ n.** Nếu đánh chỉ số từ 1, công thức là \(a_n=a_1r^{n-1}\). Nếu đánh chỉ số từ 0, công thức là \(a_n=a_0r^n\).
+
+**Quên trường hợp \(r=1\).** Công thức phân thức có mẫu \(1-r\), nên không áp dụng khi r = 1. Khi đó \(S_n=na_1\).
+
+**Nhầm số số hạng với số mũ cuối.** Dãy từ \(a_1\) đến \(a_1r^{n-1}\) có n số hạng, nhưng số mũ lớn nhất là n−1.
+
+**Dùng sai công bội.** Công bội là tỉ số số hạng sau chia số hạng trước, không phải hiệu giữa hai số hạng.
+
+**Bỏ qua dấu âm của công bội.** Nếu r âm, dấu các số hạng luân phiên. Công thức tổng vẫn đúng, nhưng cần giữ dấu khi thay số.
+
+**Chỉ xét \(r>0\).** Cấp số nhân có thể có công bội âm hoặc bằng 0.
+
+**Dùng công thức tổng hữu hạn cho tổng vô hạn.** Tổng vô hạn cần xét hội tụ bằng giới hạn; không thể đơn giản thay n bằng vô hạn.
+
+**Đánh giá sai độ phức tạp từ số vòng lặp.** Cần cộng chi phí mỗi vòng. Một vòng xử lý n phần tử và một vòng xử lý một phần tử có chi phí khác nhau.
+
+**Quên kiểm tra số hạng đầu và chỉ số thời gian.** “Sau n kỳ” thường tương ứng \(a_0r^n\), còn “số hạng thứ n” theo cách đánh chỉ số từ 1 là \(a_1r^{n-1}\).
+
+## 10. Quy trình giải bài toán cấp số nhân
+
+Khi gặp bài toán, hãy làm theo các bước:
+
+1. **Xác định dãy có phải cấp số nhân không.** Kiểm tra tỉ số giữa các số hạng liên tiếp hoặc điều kiện \(a_{n+1}=ra_n\).
+2. **Xác định cách đánh chỉ số.** Ghi rõ số hạng đầu là \(a_0\) hay \(a_1\).
+3. **Tìm số hạng đầu và công bội.** Ghi đơn vị và ý nghĩa của r nếu bài toán thực tế có tỷ lệ tăng/giảm.
+4. **Chọn công thức phù hợp.** Dùng \(a_n=a_1r^{n-1}\) để tính số hạng; dùng công thức \(S_n\) để tính tổng.
+5. **Kiểm tra trường hợp r.** Nếu r = 1, dùng \(S_n=na_1\); nếu r âm, giữ đúng dấu luân phiên.
+6. **Đếm chính xác số số hạng.** Nếu bắt đầu ở mức 0 và kết thúc mức h, số mức là h+1.
+7. **Kiểm tra kết quả.** Với n nhỏ, thử cộng trực tiếp hoặc viết vài số hạng để phát hiện sai lệch chỉ số.
+8. **Khi phân tích thuật toán, cộng chi phí từng tầng/vòng.** Không chỉ đếm số vòng; hãy xác định công việc trong mỗi vòng.
+
+## 11. Bài tập tự kiểm tra
+
+### Bài 1: Xác định công bội
+
+Cho dãy \(4,12,36,108,\ldots\). Tìm số hạng đầu và công bội.
+
+**Đáp án:** \(a_1=4\), \(r=3\), vì mỗi số hạng sau bằng số trước nhân 3.
+
+### Bài 2: Tính số hạng
+
+Một cấp số nhân có \(a_1=5\), \(r=2\). Tính \(a_8\).
+
+**Đáp án:** \(a_8=5\cdot2^7=640\).
+
+### Bài 3: Tính tổng hữu hạn
+
+Tính tổng sáu số hạng đầu của cấp số nhân \(3,6,12,\ldots\).
+
+**Đáp án:** \(a_1=3\), \(r=2\), \(n=6\):
+
+\[
+S_6=3\frac{1-2^6}{1-2}
+=3\cdot63=189
+\]
+
+### Bài 4: Trường hợp công bội bằng 1
+
+Một dãy có 15 số hạng, mỗi số hạng đều bằng 4. Tính tổng.
+
+**Đáp án:** \(r=1\), \(S_{15}=15\cdot4=60\).
+
+### Bài 5: Công bội âm
+
+Tính tổng bốn số hạng đầu của dãy \(8,-4,2,-1,\ldots\).
+
+**Đáp án:** \(a_1=8\), \(r=-\frac12\), \(n=4\):
+
+\[
+S_4=8\frac{1-(-\frac12)^4}{1+\frac12}
+=8\cdot\frac{15}{16}\cdot\frac23=5
+\]
+
+### Bài 6: Cây nhị phân
+
+Một cây nhị phân đầy đủ có các mức từ 0 đến 4. Tính số nút tối đa.
+
+**Đáp án:** \(1+2+4+8+16=31\), hoặc \((2^5-1)/(2-1)=31\).
+
+### Bài 7: Tổng chi phí vòng lặp
+
+Một thuật toán xử lý n phần tử, rồi nửa số phần tử, rồi tiếp tục giảm một nửa cho đến một phần tử. Nếu n là lũy thừa của 2, tổng số phần tử được xử lý là bao nhiêu?
+
+**Đáp án:** \(n+n/2+\cdots+1=2n-1\). Tổng chi phí là \(O(n)\).
+
+### Bài 8: Tăng gấp đôi
+
+Một quy trình tạo ra 1 tác vụ ở bước đầu và số tác vụ mới tăng gấp đôi qua mỗi bước. Tổng số tác vụ mới trong 10 bước là bao nhiêu?
+
+**Đáp án:** \(1+2+\cdots+2^9=2^{10}-1=1023\).
+
+## Kết luận
+
+Cấp số nhân là dãy mà mỗi số hạng được tạo bằng cách nhân số hạng trước với một công bội cố định. Số hạng thứ n có dạng \(a_n=a_1r^{n-1}\). Tổng n số hạng đầu có công thức \(S_n=a_1(1-r^n)/(1-r)\) khi \(r\ne1\), và \(S_n=na_1\) khi r = 1. Công thức tổng được chứng minh bằng cách nhân tổng với r rồi trừ hai biểu thức để các số hạng ở giữa triệt tiêu. Trong khoa học máy tính, tổng cấp số nhân giúp phân tích số nút theo tầng, công việc tăng hoặc giảm theo vòng và tổng chi phí của các quy trình phân cấp.

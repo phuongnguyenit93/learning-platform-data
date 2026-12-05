@@ -1,583 +1,531 @@
 # Hợp thành hàm và điều kiện xác định
 
-Một phép biến đổi dữ liệu thường gồm nhiều bước: xử lý đầu vào bằng một hàm, rồi đưa kết quả đó vào một hàm khác. Hợp thành hàm mô tả chính quy trình này.
+Một bài toán thường biến đổi dữ liệu qua nhiều bước: đầu vào được chuẩn hóa, kết quả chuẩn hóa được đưa vào phép tính, rồi kết quả tiếp tục được chuyển thành dạng đầu ra. Trong toán học, chuỗi biến đổi đó được mô tả bằng **hợp thành hàm**. Để hợp thành có nghĩa, đầu ra của bước trước phải thuộc miền mà bước sau chấp nhận. Vì vậy, xác định điều kiện xác định là một phần không thể tách rời khi xây dựng hợp thành hàm.
 
-Điểm cần kiểm tra là đầu ra của bước trước có thuộc miền xác định của bước sau không. Một công thức ghép nhìn có vẻ hợp lệ vẫn có thể không xác định tại một số đầu vào, và phép rút gọn đại số có thể che mất những điểm bị loại ban đầu.
+Trong module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, hàm số mô tả phép gán đầu vào với đầu ra và là công cụ để mô hình hóa phép biến đổi trong thuật toán. Bài học thuộc chương **Hàm số**, tập trung vào ký hiệu hợp thành, miền xác định của hợp thành, điều kiện tương thích giữa các hàm và cách tìm miền xác định khi biểu thức có căn, mẫu số hoặc các phép toán bị giới hạn.
 
-Bài học thuộc chương **Hàm số**, tập trung vào thứ tự hợp thành, miền xác định và cách giữ các điều kiện nhất quán khi xây một chuỗi phép biến đổi.
+Sau bài học, bạn có thể:
 
-## 1. Định nghĩa hợp thành
+- Đọc và viết hợp thành `g∘f` theo đúng thứ tự thực hiện.
+- Xác định điều kiện để hai hàm có thể hợp thành.
+- Tìm miền xác định của hợp thành bằng cách xét miền của hàm trong và điều kiện đầu ra được hàm ngoài chấp nhận.
+- Phân biệt miền xác định, đối miền và tập giá trị của hàm.
+- Xử lý các điều kiện căn thức, mẫu số, logarit và hàm từng phần khi hợp thành.
+- Giải thích tính kết hợp, tính không giao hoán và vai trò của hàm đồng nhất.
+- Áp dụng hợp thành hàm để mô hình hóa một chuỗi xử lý trong khoa học máy tính.
 
-Cho:
+## 1. Ôn lại miền xác định và đối miền
+
+Một hàm `f:A→B` gán cho mỗi phần tử `x∈A` đúng một phần tử `f(x)∈B`.
+
+- **Miền xác định** (domain) A là tập đầu vào được phép đưa vào hàm.
+- **Đối miền** (codomain) B là tập được công bố là nơi chứa các đầu ra.
+- **Tập giá trị** (image/range) `f(A)={f(x) | x∈A}` là các đầu ra thực sự đạt được; tập này là tập con của B.
+
+Không được nhầm đối miền với tập giá trị. Ví dụ, hàm:
 
 \[
-f:A\rightarrow B,
-\qquad g:B\rightarrow C.
+f:\mathbb{R}\to\mathbb{R},\qquad f(x)=x^2
 \]
 
-Hợp thành của \(g\) sau \(f\), ký hiệu \(g\circ f\), là hàm:
+có miền xác định là `ℝ`, đối miền là `ℝ`, nhưng tập giá trị là `[0,∞)`. Đầu ra của f không bao giờ âm dù đối miền có chứa số âm.
+
+### Hàm toàn phần và hàm từng phần
+
+Trong định nghĩa hàm `f:A→B`, mọi phần tử của A đều phải có đúng một đầu ra trong B. Đây là hàm toàn phần trên A.
+
+Trong tính toán biểu thức, ta cũng thường gặp quy tắc chỉ xác định trên một phần của tập đầu vào. Ví dụ:
 
 \[
-g\circ f:A\rightarrow C,
+g(x)=\frac{1}{x-2}
 \]
 
-được định nghĩa bởi:
+không xác định tại `x=2`. Có thể xem g là hàm:
+
+\[
+g:\mathbb{R}\setminus\{2\}\to\mathbb{R}.
+\]
+
+Hàm như vậy là toàn phần trên miền đã giới hạn `ℝ\{2}`. Khi nói hàm từng phần, ta thường nhấn mạnh rằng quy tắc ban đầu không nhận mọi giá trị trong một tập lớn hơn, chẳng hạn toàn bộ ℝ.
+
+Miền xác định phải được ghi rõ hoặc suy ra từ điều kiện của biểu thức. Đây là bước đầu tiên trước khi hợp thành.
+
+## 2. Hợp thành hàm là gì?
+
+Cho hai hàm:
+
+\[
+f:A\to B,\qquad g:B\to C.
+\]
+
+**Hợp thành** của g với f, ký hiệu `g∘f`, là hàm từ A đến C được định nghĩa bởi:
 
 \[
 \boxed{(g\circ f)(x)=g(f(x)).}
 \]
 
-Trình tự là:
+Ta thực hiện f trước, sau đó dùng kết quả `f(x)` làm đầu vào của g. Vì vậy, trong ký hiệu `g∘f`, hàm ở bên phải được thực hiện trước.
 
-\[
-x\xmapsto{f}f(x)\xmapsto{g}g(f(x)).
-\]
-
-Hàm ở phía phải của ký hiệu hợp thành được áp dụng trước. Đọc \(g\circ f\) là “\(g\) hợp với \(f\)” hoặc “áp dụng \(f\), rồi áp dụng \(g\)”, với thứ tự đã nói rõ.
+Sơ đồ:
 
 ```mermaid
 flowchart LR
-    A[Miền A] -->|f| B[Miền trung gian B]
-    B -->|g| C[Đối miền C]
-    A -. g hợp sau f .-> C
+    A[Đầu vào x thuộc A] --> B[f: A → B]
+    B --> C[Giá trị f(x) thuộc B]
+    C --> D[g: B → C]
+    D --> E[Đầu ra g(f(x)) thuộc C]
 ```
 
-Khai báo \(f:A\rightarrow B\) bảo đảm \(f(x)\in B\), còn \(B\) là miền của \(g\). Vì vậy hợp thành trong khuôn này được xác định với mọi \(x\in A\).
-
-## 2. Ví dụ đầu tiên và thứ tự thực hiện
-
-Trên \(\mathbb R\), cho:
+Ví dụ, cho:
 
 \[
-f(x)=x+1,
-\qquad g(x)=x^2.
+f(x)=2x+1,\qquad g(u)=u^2.
 \]
 
 Khi đó:
 
 \[
-(g\circ f)(x)=g(x+1)=(x+1)^2.
+(g\circ f)(x)=g(2x+1)=(2x+1)^2.
 \]
 
-Nếu đổi thứ tự:
+Ta lấy x, tính `2x+1` trước, rồi bình phương kết quả.
+
+### Phân biệt `g∘f` và `f∘g`
+
+Nếu cả hai hợp thành đều xác định, ta có:
 
 \[
-(f\circ g)(x)=f(x^2)=x^2+1.
+(g\circ f)(x)=g(f(x)),\qquad
+(f\circ g)(x)=f(g(x)).
 \]
 
-Hai hàm khác nhau. Tại \(x=1\):
+Hai biểu thức thường khác nhau. Với `f(x)=2x+1` và `g(x)=x²`:
 
 \[
-(g\circ f)(1)=4,
-\qquad(f\circ g)(1)=2.
+(g\circ f)(x)=(2x+1)^2,
 \]
 
-Do đó phép hợp thành nói chung không giao hoán:
+trong khi:
+
+\[
+(f\circ g)(x)=2x^2+1.
+\]
+
+Tại `x=1`, giá trị lần lượt là 9 và 3. Vì vậy hợp thành hàm nói chung **không có tính giao hoán**:
 
 \[
 g\circ f\ne f\circ g.
 \]
 
-Trong một bài cụ thể, hai thứ tự có thể tình cờ cho cùng hàm, nhưng cần kiểm tra thay vì giả sử.
+## 3. Điều kiện để hợp thành xác định
 
-Hợp thành cũng không phải phép nhân giá trị. Biểu thức \(g(f(x))\) không có nghĩa \(g(x)\cdot f(x)\).
-
-## 3. Điều kiện xác định tổng quát
-
-Giả sử:
+Với hai hàm toàn phần:
 
 \[
-f:A\rightarrow B,
-\qquad g:D\rightarrow C.
+f:A\to B,\qquad g:C\to D,
 \]
 
-Hai miền trung gian \(B,D\) không được giả sử khớp nhau. Để tính \(g(f(x))\), cần:
-
-1. \(x\in A\), để \(f(x)\) có nghĩa.
-2. \(f(x)\in D\), để đưa kết quả đó vào \(g\).
-
-Vì vậy tập đầu vào dùng được là:
+ta có thể định nghĩa `g∘f` trên toàn bộ A nếu mọi đầu ra của f đều là đầu vào hợp lệ của g:
 
 \[
-\boxed{E=\{x\in A:f(x)\in D\}.}
+\boxed{f(A)\subseteq C.}
 \]
 
-Trên \(E\), quy tắc \(x\mapsto g(f(x))\) cho một hàm đến \(C\).
-
-Nếu muốn hợp thành xác định trên **toàn bộ \(A\)**, cần và đủ:
+Nếu đối miền của f trùng với miền của g (`B=C`), điều kiện này tự động được thỏa mãn. Đây là cách trình bày quen thuộc:
 
 \[
-\boxed{f(A)\subseteq D.}
+A\xrightarrow{f}B\xrightarrow{g}D,
+\qquad g\circ f:A\to D.
 \]
 
-Điều kiện \(B\subseteq D\) là một cách đủ để bảo đảm điều đó, vì \(f(A)\subseteq B\). Nhưng nó mạnh hơn mức thực sự cần ở các giá trị đạt được.
+Nếu `B` không bằng `C`, hợp thành vẫn có thể xác định trên toàn A khi tập giá trị thực tế `f(A)` nằm trong C. Điều cần thiết là đầu ra thực sự của f phải được g chấp nhận.
 
-Nếu một quy ước khai báo yêu cầu miền trung gian khớp trực tiếp, khi \(f(A)\subseteq D\) ta có thể ghi lại cùng quy tắc \(f\) với đối miền phù hợp trong \(D\), rồi hợp thành theo khuôn ở phần đầu.
+### Khi hàm ngoài chỉ xác định trên một phần miền
 
-### Một cách viết theo miền của biểu thức
+Giả sử f có miền xác định A, còn g chỉ xác định trên tập C. Khi đó hợp thành chỉ xác định với những x thỏa mãn cả hai điều kiện:
 
-Khi \(f,g\) được cho bằng công thức trên các miền riêng, thường viết:
+1. x thuộc miền xác định của f.
+2. `f(x)` thuộc miền xác định của g.
+
+Miền xác định chính xác của hợp thành là:
 
 \[
-\operatorname{Dom}(g\circ f)
-=
-\{x\in\operatorname{Dom}(f):f(x)\in\operatorname{Dom}(g)\}.
+\boxed{D_{g\circ f}=\{x\in D_f\mid f(x)\in D_g\}.}
 \]
 
-Đây là công thức quan trọng để tìm điều kiện xác định. Không được chỉ lấy giao hai miền như thể cả hai hàm cùng nhận trực tiếp \(x\).
+Trong đó `D_f` và `D_g` lần lượt là miền xác định của f và g. Có thể viết tập này bằng ảnh ngược:
 
-## 4. Ví dụ hữu hạn: Chỉ một phần miền đi qua được hai bước
+\[
+D_{g\circ f}=D_f\cap f^{-1}(D_g),
+\]
+
+với `f⁻¹(D_g)` ở đây là ảnh ngược của tập D_g qua f, không nhất thiết là hàm ngược của f.
+
+Nếu f và g đều là hàm toàn phần trên các miền đã khai báo và `f(D_f)⊆D_g`, hợp thành là hàm toàn phần trên `D_f`. Nếu không, miền của hợp thành là phần con được xác định bởi công thức trên.
+
+## 4. Cách tìm miền xác định của hợp thành
+
+Để tìm miền xác định của `g(f(x))`, hãy làm theo thứ tự:
+
+1. Tìm điều kiện để biểu thức `f(x)` xác định.
+2. Tìm miền đầu vào hợp lệ của g.
+3. Thay `f(x)` vào điều kiện đầu vào của g.
+4. Kết hợp điều kiện của bước 1 và bước 3.
+5. Giải hệ điều kiện và viết miền xác định bằng ký hiệu tập hợp hoặc khoảng.
+
+Không chỉ kiểm tra biểu thức ngoài g. Nếu f không xác định tại một giá trị x, hợp thành cũng không xác định tại x ngay cả khi một phép biến đổi đại số sau đó làm biểu thức trông có vẻ hợp lệ.
+
+### Ví dụ 1: hàm bình phương rồi lấy căn
 
 Cho:
 
 \[
-A=\{a,b,c\},
-\qquad f(a)=1,\ f(b)=3,\ f(c)=2.
-\]
-
-Hàm \(g\) chỉ được định nghĩa trên \(D=\{1,2\}\), với:
-
-\[
-g(1)=đỏ,
-\qquad g(2)=xanh.
-\]
-
-Ta có:
-
-| x | f(x) | Có thuộc miền g? | g(f(x)) |
-|---|---|---|---|
-| a | 1 | Có | đỏ |
-| b | 3 | Không | Chưa được định nghĩa |
-| c | 2 | Có | xanh |
-
-Tập đầu vào hợp lệ là:
-
-\[
-E=\{a,c\}.
-\]
-
-Quy tắc hợp thành là một hàm từ \(E\) đến \(\{đỏ,xanh\}\). Nó chưa là hàm toàn phần trên \(A\), vì đầu vào \(b\) tạo giá trị trung gian nằm ngoài miền của \(g\).
-
-Không thể gán tùy ý một màu cho \(b\) rồi coi đó là kết quả của cùng hợp thành. Việc bổ sung hành vi cho trường hợp này tạo một định nghĩa mới.
-
-## 5. Ảnh của hàm trong quyết định khả năng hợp thành
-
-Xét:
-
-\[
-f:\mathbb R\rightarrow\mathbb R,
-\qquad f(x)=x^2,
-\]
-
-\[
-g:[0,+\infty)\rightarrow\mathbb R,
-\qquad g(y)=\sqrt y.
-\]
-
-Dù đối miền đã ghi của \(f\) là \(\mathbb R\), tập ảnh thực sự là:
-
-\[
-f(\mathbb R)=[0,+\infty).
-\]
-
-Tập ảnh nằm trong miền của \(g\), nên \(g(f(x))\) được xác định với mọi \(x\in\mathbb R\). Ta có thể viết cùng hàm bình phương với đối miền \([0,+\infty)\) để làm miền trung gian khớp rõ ràng.
-
-Kết quả:
-
-\[
-(g\circ f)(x)=\sqrt{x^2}=|x|.
-\]
-
-Không được rút thành \(x\) trên toàn \(\mathbb R\). Ví dụ, tại \(x=-2\), kết quả là 2.
-
-Theo chiều ngược, với \(x\ge0\):
-
-\[
-(f\circ g)(x)=(\sqrt x)^2=x.
-\]
-
-Hai thứ tự có cả miền đầu vào lẫn biểu thức kết quả khác nhau. Dấu căn bậc hai thực chỉ căn không âm, nên “bình phương rồi lấy căn” không khôi phục dấu ban đầu.
-
-## 6. Ví dụ: Căn và phân thức theo hai thứ tự
-
-Cho:
-
-\[
-f:[0,+\infty)\rightarrow\mathbb R,
-\qquad f(x)=\sqrt x,
-\]
-
-\[
-g:\mathbb R\setminus\{1\}\rightarrow\mathbb R,
-\qquad g(y)=\frac1{y-1}.
-\]
-
-### 6.1. Tính g sau f
-
-Biểu thức là:
-
-\[
-(g\circ f)(x)=\frac1{\sqrt x-1}.
-\]
-
-Điều kiện:
-
-\[
-x\ge0
-\]
-
-để \(f(x)\) có nghĩa, và:
-
-\[
-\sqrt x\ne1
-\]
-
-để kết quả trung gian thuộc miền \(g\). Do \(x\ge0\), điều kiện sau tương đương \(x\ne1\).
-
-Vậy:
-
-\[
-\operatorname{Dom}(g\circ f)
-=[0,+\infty)\setminus\{1\}.
-\]
-
-### 6.2. Tính f sau g
-
-Biểu thức là:
-
-\[
-(f\circ g)(x)=\sqrt{\frac1{x-1}}.
-\]
-
-Trước hết cần \(x\ne1\). Sau đó giá trị \(1/(x-1)\) phải không âm:
-
-\[
-\frac1{x-1}\ge0.
-\]
-
-Tử số dương và phân thức không thể bằng 0, nên điều kiện tương đương \(x>1\).
-
-Vậy:
-
-\[
-\operatorname{Dom}(f\circ g)=(1,+\infty).
-\]
-
-Chỉ đổi thứ tự hai hàm đã tạo hai miền hợp thành khác nhau. Lấy giao đơn giản \([0,+\infty)\cap(\mathbb R\setminus\{1\})\) sẽ không cho miền đúng của chiều thứ hai, vì hàm ngoài nhận \(g(x)\), không nhận trực tiếp \(x\).
-
-## 7. Rút gọn công thức không xóa điều kiện ban đầu
-
-Cho:
-
-\[
-f:\mathbb R\setminus\{1\}\rightarrow\mathbb R,
-\qquad f(x)=\frac{x^2-1}{x-1},
-\]
-
-\[
-g:[2,+\infty)\rightarrow\mathbb R,
-\qquad g(y)=\sqrt{y-2}.
-\]
-
-Để hợp thành, cần:
-
-\[
-x\ne1,
-\qquad \frac{x^2-1}{x-1}\ge2.
-\]
-
-Trên miền \(x\ne1\), có:
-
-\[
-\frac{x^2-1}{x-1}=x+1.
-\]
-
-Điều kiện trở thành \(x+1\ge2\), tức \(x\ge1\), đồng thời vẫn phải giữ \(x\ne1\). Do đó miền đúng là:
-
-\[
-E=(1,+\infty).
-\]
-
-Trên miền đó:
-
-\[
-(g\circ f)(x)=\sqrt{x-1}.
-\]
-
-Biểu thức rút gọn \(\sqrt{x-1}\) tự nó có miền tự nhiên \([1,+\infty)\), nhưng hợp thành ban đầu không được định nghĩa tại 1 vì \(f(1)\) không tồn tại.
-
-Có thể định nghĩa một hàm mới mở rộng kết quả đến \(x=1\), nhưng đó là một bước định nghĩa thêm. Hai hàm có cùng biểu thức trên phần miền chung chưa nhất thiết có cùng miền xác định.
-
-## 8. Hợp thành ba hàm
-
-Với các khai báo khớp miền:
-
-\[
-f:A\rightarrow B,
-\quad g:B\rightarrow C,
-\quad h:C\rightarrow D,
-\]
-
-có thể tính:
-
-\[
-(h\circ g\circ f)(x)=h(g(f(x))).
-\]
-
-Nếu các miền riêng không khớp sẵn, kiểm tra theo thứ tự:
-
-1. \(x\) thuộc miền của \(f\).
-2. \(f(x)\) thuộc miền của \(g\).
-3. Sau khi \(g(f(x))\) đã có nghĩa, giá trị đó thuộc miền của \(h\).
-
-### Ví dụ
-
-Cho:
-
-\[
-f(x)=x-2\quad(x\in\mathbb R),
-\]
-
-\[
-g(y)=\sqrt y\quad(y\ge0),
-\]
-
-\[
-h(z)=\frac1{z-1}\quad(z\ne1).
-\]
-
-Biểu thức cuối là:
-
-\[
-\frac1{\sqrt{x-2}-1}.
-\]
-
-Điều kiện từ căn là \(x\ge2\). Điều kiện từ mẫu là \(\sqrt{x-2}\ne1\), tương đương \(x\ne3\) trong miền đang xét.
-
-Vậy miền hợp thành là:
-
-\[
-[2,+\infty)\setminus\{3\}.
-\]
-
-Mỗi bước tạo thêm một nghĩa vụ về giá trị trung gian. Chỉ kiểm tra biểu thức đầu và biểu thức cuối theo cách tách rời có thể bỏ sót điều kiện của bước giữa.
-
-## 9. Tính kết hợp
-
-Trong chuỗi khai báo khớp miền, phép hợp thành có tính kết hợp:
-
-\[
-\boxed{h\circ(g\circ f)=(h\circ g)\circ f.}
-\]
-
-Với \(x\in A\):
-
-\[
-\begin{aligned}
-\bigl(h\circ(g\circ f)\bigr)(x)
-&=h((g\circ f)(x))\\
-&=h(g(f(x)))\\
-&=(h\circ g)(f(x))\\
-&=\bigl((h\circ g)\circ f\bigr)(x).
-\end{aligned}
-\]
-
-Cả hai phía có cùng miền, đối miền và giá trị tại mọi đầu vào, nên bằng nhau.
-
-Tính kết hợp cho phép thay cách đặt ngoặc, không cho phép thay thứ tự thực hiện \(f,g,h\).
-
-Nếu đang dùng các hàm chỉ xác định trên những miền riêng, cả hai cách đặt ngoặc phải giữ đầy đủ cùng các điều kiện trung gian. Theo cách xem hợp thành trên các đầu vào có đủ điều kiện, hai phía đều được xác định đúng khi toàn bộ chuỗi \(f\), rồi \(g\), rồi \(h\) được xác định.
-
-## 10. Hàm đồng nhất và tập ảnh của hợp thành
-
-Hàm đồng nhất trên \(A\) là:
-
-\[
-id_A:A\rightarrow A,
-\qquad id_A(x)=x.
-\]
-
-Với \(f:A\rightarrow B\):
-
-\[
-id_B\circ f=f,
-\qquad f\circ id_A=f.
-\]
-
-Chỉ số \(A,B\) cho biết hàm đồng nhất phải được đặt ở miền nào để hợp thành đúng.
-
-Nếu \(g\circ f\) được xác định trên toàn bộ \(A\), thì:
-
-\[
-\boxed{(g\circ f)(A)=g(f(A)).}
-\]
-
-Các giá trị trung gian mà \(g\) thực sự nhận là \(f(A)\), không nhất thiết toàn bộ miền của \(g\).
-
-Chẳng hạn, nếu \(f\) chỉ tạo ra các giá trị 1 và 2, hợp thành chỉ sử dụng \(g(1),g(2)\), dù \(g\) còn được định nghĩa ở nhiều điểm khác.
-
-Nếu hợp thành chỉ dùng được trên \(E\subseteq A\), công thức tương ứng là tập ảnh trên \(E\):
-
-\[
-(g\circ f)(E)=g(f(E)).
-\]
-
-## 11. Miền hợp thành có thể rỗng
-
-Xét:
-
-\[
-f:\mathbb R\rightarrow\mathbb R,
-\qquad f(x)=x^2+1,
+f:\mathbb{R}\to\mathbb{R},\quad f(x)=x^2-1,
 \]
 
 và:
 
 \[
-g:(-\infty,0)\rightarrow\mathbb R,
-\qquad g(y)=\sqrt{-y}.
+g:[0,\infty)\to\mathbb{R},\quad g(u)=\sqrt{u}.
 \]
 
-Mọi \(f(x)\ge1\), nên không có \(x\in\mathbb R\) nào cho \(f(x)<0\). Vì thế:
+Hợp thành là:
 
 \[
-E=\{x\in\mathbb R:f(x)\in(-\infty,0)\}=\varnothing.
+(g\circ f)(x)=\sqrt{x^2-1}.
 \]
 
-Không có đầu vào thực nào đi qua được cả hai bước. Theo cách xem quy tắc hợp thành trên miền hợp lệ, ta được hàm có miền rỗng, không phải một hàm toàn phần từ \(\mathbb R\) đến \(\mathbb R\).
-
-Việc từng hàm riêng đều được định nghĩa tốt trên miền của nó chưa bảo đảm có đầu vào đi qua toàn chuỗi.
-
-## 12. Mô hình một chuỗi xử lý dữ liệu
-
-Giả sử:
+Hàm f xác định với mọi số thực. Hàm g chỉ nhận đầu vào không âm, nên cần:
 
 \[
-trim:Strings\rightarrow Strings
+x^2-1\ge0
+\quad\Longleftrightarrow\quad
+x^2\ge1
+\quad\Longleftrightarrow\quad
+x\le-1\;\text{ hoặc }\;x\ge1.
 \]
 
-loại ký tự trắng ở hai đầu theo quy ước cố định.
-
-Cho \(NumericStrings\) là tập chuỗi biểu diễn số nguyên theo cú pháp đã định nghĩa, và:
+Vậy miền xác định của hợp thành là:
 
 \[
-parse:NumericStrings\rightarrow\mathbb Z.
+D_{g\circ f}=(-\infty,-1]\cup[1,\infty).
 \]
 
-Khi đó \(parse\circ trim\) chỉ xác định trên:
+Đầu ra của hợp thành là số thực không âm.
+
+### Ví dụ 2: căn thức rồi chia cho một biểu thức
+
+Cho:
 
 \[
-E=\{s\in Strings:trim(s)\in NumericStrings\}.
+f(x)=\sqrt{x-1},\qquad
+g(u)=\frac{1}{u-2}.
 \]
 
-Chuỗi `" 42 "` có thể đi qua hai bước: giá trị trung gian là `"42"`, rồi kết quả là 42. Chuỗi `"hello"` không đáp ứng miền của bước phân tích số nguyên.
-
-Nếu thêm:
+Ta có:
 
 \[
-reciprocal:\mathbb Z\setminus\{0\}\rightarrow\mathbb Q,
-\qquad reciprocal(n)=1/n,
+(g\circ f)(x)=\frac{1}{\sqrt{x-1}-2}.
 \]
 
-thì cần kiểm tra tiếp kết quả phân tích khác 0. Chuỗi `"0"` đi qua bước phân tích nhưng không đi qua bước lấy nghịch đảo.
-
-Đây là cách phát biểu tiền điều kiện của cả chuỗi từ miền của từng bước. Nếu chương trình phải xử lý mọi chuỗi, có thể định nghĩa thêm kiểu kết quả chứa cả thành công và lỗi, rồi quy định rõ bước sau nhận và chuyển tiếp những giá trị nào. Khi đó miền và đối miền của các hàm đã thay đổi theo thiết kế mới.
-
-## 13. Hợp thành toán học và thứ tự trong chương trình
-
-Ký hiệu \(g(f(x))\) giả sử \(f\) và \(g\) là các quy tắc gán giá trị đã xác định trên các miền tương ứng.
-
-Trong chương trình, một lời gọi có thể thay đổi trạng thái hoặc phụ thuộc dữ liệu ngoài tham số hiển thị. Nếu muốn lập luận bằng hợp thành hàm, cần đưa đủ thông tin trạng thái vào mô hình hoặc bảo đảm những quy tắc gán được dùng đúng với giả thiết.
-
-Ví dụ, nếu bước đầu tạo một giá trị cùng trạng thái mới, bước tiếp theo có thể phải nhận cả hai thông tin đó. Chỉ viết một công thức trên giá trị đầu ra mà bỏ trạng thái bị thay đổi có thể không mô tả đủ quá trình.
-
-Ngoài điều kiện miền, một cài đặt còn cần kết thúc trên đầu vào đã cam kết và thực hiện số học theo mô hình đã chọn. Tính hợp lệ của biểu thức toán học chưa tự chứng minh mọi chi tiết thực thi của code.
-
-## 14. Một quy trình tìm miền xác định
-
-1. **Ghi thứ tự hàm.** Đổi \(g\circ f\) thành \(g(f(x))\) trước khi biến đổi.
-2. **Giữ miền của hàm trong.** Điều kiện này không được mất khi rút gọn công thức.
-3. **Thay đầu ra vào miền của hàm ngoài.** Nếu miền ngoài là \(D\), viết \(f(x)\in D\).
-4. **Giải hệ điều kiện.** Kết hợp căn, mẫu, khoảng và các ràng buộc khác theo đúng miền.
-5. **Rút gọn trên miền đã xác định.** Nêu biểu thức cuối cùng cùng miền của nó.
-6. **Kiểm tra điểm biên và điểm bị loại.** Đặc biệt các mẫu bằng 0 và các nhánh căn bằng 0.
-
-Nếu có nhiều hàm, lặp việc kiểm tra theo từng giá trị trung gian. Một bảng gồm bước, miền cần thỏa và điều kiện suy ra thường giúp tránh bỏ sót.
-
-## 15. Những lỗi thường gặp
-
-### Đọc ngược thứ tự
-
-\(g\circ f\) áp dụng \(f\) trước. Khi hai thứ tự đều tính được, kết quả vẫn thường khác nhau.
-
-### Lấy giao hai miền đầu vào
-
-Miền của hợp thành không nói rằng \(x\) phải là đầu vào trực tiếp của cả hai hàm. Hàm ngoài nhận \(f(x)\), nên cần \(f(x)\) thuộc miền của nó.
-
-### Bỏ điều kiện sau phép khử
-
-Một biểu thức có mẫu \(x-1\) không tự có giá trị tại 1 sau khi khử được thừa số. Điều kiện ban đầu vẫn cần giữ nếu chưa định nghĩa hàm mở rộng.
-
-### Chỉ nhìn đối miền rộng rồi kết luận không hợp thành được
-
-Đối miền ghi của \(f\) có thể rộng hơn tập ảnh. Nếu ảnh thật sự nằm trong miền của \(g\), toàn bộ giá trị \(g(f(x))\) vẫn được xác định trên miền của \(f\).
-
-### Cho rằng kết hợp nghĩa là giao hoán
-
-Đổi ngoặc trong ba hàm giữ nguyên thứ tự, còn đổi vị trí các hàm thay thứ tự. Đây là hai tính chất khác nhau.
-
-### Đồng nhất các biểu thức rút gọn mà quên miền
-
-Một công thức \(x\) trên \(\mathbb R\setminus\{0\}\) và hàm đồng nhất trên toàn \(\mathbb R\) có miền khác nhau. Khi so sánh hàm, cần giữ khai báo miền và đối miền của bài.
-
-## 16. Bài tập có lời giải
-
-### Bài 1: Hai thứ tự
-
-Trên \(\mathbb R\), cho \(f(x)=2x-1\), \(g(x)=x^2\). Tính hai hợp thành.
-
-**Lời giải:**
+Điều kiện thứ nhất từ căn thức:
 
 \[
-(g\circ f)(x)=(2x-1)^2,
-\qquad
-(f\circ g)(x)=2x^2-1.
+x-1\ge0\quad\Longleftrightarrow\quad x\ge1.
 \]
 
-Cả hai xác định trên \(\mathbb R\), nhưng nói chung khác nhau.
+Điều kiện thứ hai từ mẫu số:
 
-### Bài 2: Giá trị trung gian luôn hợp lệ
+\[
+\sqrt{x-1}-2\ne0
+\quad\Longleftrightarrow\quad
+\sqrt{x-1}\ne2
+\quad\Longleftrightarrow\quad x\ne5.
+\]
 
-Cho \(f(x)=\sqrt x\) trên \([0,+\infty)\), và \(g(y)=1/(y+1)\) trên \(\mathbb R\setminus\{-1\}\). Tìm miền \(g\circ f\).
+Kết hợp hai điều kiện, miền xác định là:
 
-**Lời giải:** Cần \(x\ge0\). Khi đó \(\sqrt x\ge0\), nên không thể bằng \(-1\). Không phát sinh điểm loại thêm; miền là \([0,+\infty)\), biểu thức là \(1/(\sqrt x+1)\).
+\[
+\boxed{D_{g\circ f}=[1,\infty)\setminus\{5\}.}
+\]
 
-### Bài 3: Công thức bằng x nhưng miền có lỗ
+Điểm `x=5` phải bị loại dù căn thức vẫn xác định tại đó, vì đầu ra của f bằng 2 và g không nhận đầu vào 2.
 
-Cho \(f(x)=1/x\) trên \(\mathbb R\setminus\{0\}\). Tìm \(f\circ f\).
+### Ví dụ 3: bình phương rồi lấy logarit
 
-**Lời giải:** Đầu tiên cần \(x\ne0\). Khi đó \(1/x\ne0\), nên bước ngoài luôn hợp lệ. Kết quả \(1/(1/x)=x\), nhưng miền vẫn là \(\mathbb R\setminus\{0\}\), không gồm 0.
+Cho:
 
-### Bài 4: Ba bước
+\[
+f(x)=x^2-4,\qquad g(u)=\ln u.
+\]
 
-Cho \(f(x)=x+1\), \(g(y)=\sqrt y\), \(h(z)=1/z\), với các miền thực tự nhiên. Tìm miền \(h\circ g\circ f\).
+Logarit tự nhiên chỉ xác định với `u>0`, nên:
 
-**Lời giải:** Cần \(x+1\ge0\) để lấy căn, và \(\sqrt{x+1}\ne0\) để lấy nghịch đảo. Kết hợp cho \(x>-1\). Biểu thức là \(1/\sqrt{x+1}\) trên \((-1,+\infty)\).
+\[
+x^2-4>0
+\quad\Longleftrightarrow\quad
+x<-2\;\text{ hoặc }\;x>2.
+\]
 
-### Bài 5: Đối miền rộng hơn miền ngoài
+Do đó:
 
-Vì sao bình phương \(f:\mathbb R\rightarrow\mathbb R\) vẫn có thể đi trước căn bậc hai thực \(g:[0,+\infty)\rightarrow\mathbb R\)?
+\[
+D_{g\circ f}=(-\infty,-2)\cup(2,\infty).
+\]
 
-**Lời giải:** Tập ảnh của bình phương là \([0,+\infty)\), nằm hoàn toàn trong miền của căn. Có thể ghi lại đối miền của hàm bình phương thành \([0,+\infty)\) mà không đổi giá trị trên các đầu vào, rồi hợp thành theo khai báo khớp miền.
+Hai đầu mút không được lấy vì tại `x=−2` hoặc `x=2`, đối số của logarit bằng 0.
 
-### Bài 6: Kiểm tra một đầu vào cụ thể
+## 5. Điều kiện xác định của các phép toán thường gặp
 
-Trong ví dụ \(f(x)=(x^2-1)/(x-1)\), \(g(y)=\sqrt{y-2}\), vì sao không được thêm \(x=1\) sau khi rút gọn thành \(\sqrt{x-1}\)?
+Khi hợp thành, biểu thức bên trong có thể được đưa vào một phép toán có miền hạn chế. Các quy tắc cơ bản trên số thực:
 
-**Lời giải:** Tại 1, hàm trong ban đầu có mẫu bằng 0 nên không tạo giá trị trung gian. Một biểu thức rút gọn có nghĩa tại điểm đó không làm cho lời gọi \(f(1)\) trước đây có nghĩa. Thêm điểm 1 cần một định nghĩa hàm mở rộng riêng.
+| Biểu thức | Điều kiện xác định |
+|---|---|
+| `1/h(x)` | `h(x) ≠ 0` |
+| `√h(x)` | `h(x) ≥ 0` |
+| `ⁿ√h(x)` với n chẵn | `h(x) ≥ 0` |
+| `ⁿ√h(x)` với n lẻ | Mọi giá trị thực của `h(x)` |
+| `ln(h(x))` hoặc `log(h(x))` | `h(x) > 0` |
+| `arcsin(h(x))`, `arccos(h(x))` | `−1 ≤ h(x) ≤ 1` |
+| `tan(h(x))` | `cos(h(x)) ≠ 0` |
 
-## 17. Giữ điều kiện qua toàn chuỗi
+Các điều kiện phải được áp dụng cho đối số sau khi thay biểu thức của hàm trong. Nếu có nhiều phép toán hạn chế, phải kết hợp tất cả điều kiện.
 
-Một hợp thành được xác định khi từng bước nhận đúng loại giá trị và thuộc đúng miền đã cam kết. Hãy kiểm tra theo thứ tự thực hiện, lưu các điều kiện ban đầu rồi mới rút gọn biểu thức.
+### Ví dụ có nhiều điều kiện cùng lúc
 
-Cách làm này giữ cho công thức, miền xác định và mô hình xử lý dữ liệu khớp nhau. Nó cũng làm rõ khi nào một chuỗi phép biến đổi xử lý được toàn bộ miền đầu vào và khi nào cần thu hẹp miền hoặc định nghĩa thêm hành vi cho các trường hợp còn lại.
+Xét:
+
+\[
+h(x)=\frac{\sqrt{2x+1}}{x-3}.
+\]
+
+Ta cần:
+
+\[
+2x+1\ge0\quad\Longrightarrow\quad x\ge-\frac12,
+\]
+
+và:
+
+\[
+x-3\ne0\quad\Longrightarrow\quad x\ne3.
+\]
+
+Vậy:
+
+\[
+D_h=\left[-\frac12,\infty\right)\setminus\{3\}.
+\]
+
+Nếu h là hàm trong của một hàm ngoài, ta còn phải kiểm tra thêm đầu ra h(x) có thuộc miền của hàm ngoài hay không.
+
+## 6. Hợp thành nhiều hàm
+
+Cho các hàm:
+
+\[
+f:A\to B,\qquad g:B\to C,\qquad h:C\to D.
+\]
+
+Ta có thể hợp thành ba hàm:
+
+\[
+(h\circ g\circ f)(x)=h(g(f(x))).
+\]
+
+Thứ tự thực hiện là f trước, g tiếp theo, rồi h. Để hợp thành xác định trên toàn A, mỗi đầu ra phải thuộc miền của bước kế tiếp.
+
+Ví dụ, cho:
+
+\[
+f(x)=x+1,\quad g(u)=u^2,\quad h(v)=\sqrt v.
+\]
+
+Khi đó:
+
+\[
+(h\circ g\circ f)(x)=\sqrt{(x+1)^2}.
+\]
+
+Vì `(x+1)²≥0` với mọi x thực, hợp thành xác định trên toàn `ℝ`. Giá trị có thể viết là `|x+1|`, nhưng cần nhớ đây là kết quả của toàn chuỗi biến đổi.
+
+### Hợp thành có tính kết hợp
+
+Khi các miền và đối miền tương thích, hợp thành có tính kết hợp:
+
+\[
+\boxed{h\circ(g\circ f)=(h\circ g)\circ f.}
+\]
+
+Thật vậy, với mọi x trong miền xác định chung:
+
+\[
+\begin{aligned}
+\big(h\circ(g\circ f)\big)(x)
+&=h\big((g\circ f)(x)\big)\\
+&=h(g(f(x)))\\
+&=\big((h\circ g)\circ f\big)(x).
+\end{aligned}
+\]
+
+Hai cách đặt ngoặc cho cùng một chuỗi áp dụng hàm. Tính kết hợp cho phép nhóm các bước biến đổi theo cách thuận tiện mà không thay đổi kết quả.
+
+Tuy nhiên, khi hàm là các biểu thức từng phần, cần bảo đảm hai vế đang được xét trên cùng miền hợp lệ. Một cách nhóm ngoặc không được tự ý làm xuất hiện đầu vào mà một bước không xác định.
+
+### Hàm đồng nhất
+
+Với tập A, **hàm đồng nhất** `id_A:A→A` được định nghĩa:
+
+\[
+id_A(x)=x.
+\]
+
+Hàm đồng nhất không thay đổi đầu vào. Với hàm `f:A→B`:
+
+\[
+f\circ id_A=f,\qquad id_B\circ f=f.
+\]
+
+Hàm đồng nhất đóng vai trò phần tử trung hòa của phép hợp thành khi miền và đối miền phù hợp.
+
+## 7. Hợp thành không nhất thiết khả nghịch
+
+Một hợp thành có thể làm mất thông tin. Ví dụ, hàm bình phương `f(x)=x²` đưa cả x và −x về cùng một giá trị:
+
+\[
+f(2)=4=f(-2).
+\]
+
+Do đó f không đơn ánh trên ℝ và không có hàm ngược hai phía trên toàn ℝ. Một chuỗi hàm có thể làm mất thông tin ở một bước, nên không thể khôi phục đầu vào chỉ từ đầu ra cuối cùng.
+
+Nếu mỗi hàm trong chuỗi đều có hàm ngược trên các miền thích hợp, ta có thể đảo thứ tự các bước để xây dựng hàm ngược của hợp thành. Với các hàm song ánh `f:A→B` và `g:B→C`:
+
+\[
+(g\circ f)^{-1}=f^{-1}\circ g^{-1}.
+\]
+
+Thứ tự đảo ngược là cần thiết: muốn quay từ C về A, ta đảo g trước rồi mới đảo f.
+
+## 8. Rút gọn biểu thức và miền xác định ban đầu
+
+Một phép biến đổi đại số có thể làm biểu thức ngắn hơn nhưng không tự động khôi phục những điểm đã bị loại khỏi miền xác định ban đầu.
+
+Xét:
+
+\[
+f(x)=\frac{x^2-1}{x-1}.
+\]
+
+Phân tích tử số:
+
+\[
+f(x)=\frac{(x-1)(x+1)}{x-1}=x+1,
+\]
+
+nhưng phép rút gọn chỉ hợp lệ khi `x≠1`. Vì vậy hàm ban đầu có miền:
+
+\[
+D_f=\mathbb{R}\setminus\{1\},
+\]
+
+không phải toàn bộ ℝ. Biểu thức rút gọn `x+1` có nghĩa tại 1, nhưng hàm ban đầu không có giá trị ở đó.
+
+Điều này cũng quan trọng khi rút gọn một hợp thành. Ví dụ, nếu một hàm trong không xác định tại x=1, biểu thức sau khi thay và rút gọn vẫn phải giữ điều kiện `x≠1`.
+
+Một nguyên tắc an toàn là ghi miền xác định trước khi biến đổi, sau đó mang toàn bộ điều kiện ấy theo đến kết quả cuối cùng.
+
+## 9. Ứng dụng hợp thành trong khoa học máy tính
+
+### Chuỗi xử lý dữ liệu
+
+Một pipeline xử lý dữ liệu có thể được mô hình hóa bằng các hàm:
+
+\[
+raw\xrightarrow{clean}cleaned
+\xrightarrow{validate}valid
+\xrightarrow{transform}output.
+\]
+
+Nếu `clean` nhận dữ liệu thô và trả về dữ liệu đã làm sạch, `validate` chỉ nhận dữ liệu sạch hợp lệ, còn `transform` nhận dữ liệu đã qua kiểm tra, toàn bộ quy trình là:
+
+\[
+transform\circ validate\circ clean.
+\]
+
+Điều kiện hợp thành yêu cầu đầu ra của `clean` thuộc miền đầu vào của `validate`, và đầu ra của `validate` thuộc miền đầu vào của `transform`. Nếu một bước có thể từ chối dữ liệu, cần mô hình hóa rõ kết quả lỗi hoặc giới hạn miền đầu vào của bước kế tiếp.
+
+### Kiểu dữ liệu và hợp thành
+
+Có thể xem kiểu đầu ra của một hàm là miền mà bước tiếp theo cần nhận. Ví dụ:
+
+```text
+parse   : Text -> ParsedRecord
+validate: ParsedRecord -> ValidRecord
+score   : ValidRecord -> Number
+```
+
+Chuỗi xử lý `score ∘ validate ∘ parse` hợp lệ về kiểu vì đầu ra của mỗi bước khớp với đầu vào của bước kế tiếp. Nếu `parse` trả về một kiểu khác với kiểu `validate` nhận, ta cần một bước chuyển đổi hoặc một định nghĩa hàm phù hợp trước khi hợp thành.
+
+### Hàm có thể thất bại
+
+Trong phần mềm, một bước xử lý có thể thất bại do dữ liệu không hợp lệ, lỗi mạng hoặc thiếu quyền. Khi đó hàm có thể được mô hình hóa là:
+
+\[
+f:A\to B\cup\{Error\},
+\]
+
+hoặc trả về một kiểu kết quả như `Result<B, Error>`. Bước tiếp theo phải được định nghĩa cho cả trường hợp thành công và trường hợp lỗi, hoặc chỉ được áp dụng khi kết quả là thành công. Việc này tương ứng với điều kiện miền của hợp thành: không được đưa một giá trị lỗi vào hàm chỉ nhận giá trị B.
+
+### Hàm chuyển đổi đơn vị
+
+Giả sử `c(x)=x-32` đổi nhiệt độ Fahrenheit sang độ lệch so với 32, còn `k(u)=5u/9` đổi độ lệch đó sang Celsius. Khi đó:
+
+\[
+(k\circ c)(x)=\frac{5(x-32)}{9}.
+\]
+
+Hợp thành biểu diễn toàn bộ công thức đổi Fahrenheit sang Celsius. Các hàm ở đây xác định trên số thực nên hợp thành cũng xác định trên ℝ.
+
+## 10. Quy trình giải bài toán hợp thành và miền xác định
+
+Khi gặp bài toán `g∘f`, hãy giải theo trình tự:
+
+1. **Ghi từng hàm:** nêu công thức, miền xác định và đối miền nếu đã biết.
+2. **Xác định thứ tự:** trong `g∘f`, tính f trước rồi mới tính g.
+3. **Kiểm tra tương thích:** đầu ra của f có thuộc miền của g không?
+4. **Thay biểu thức:** viết `g(f(x))` với ngoặc rõ ràng.
+5. **Lập điều kiện:** kết hợp miền của f với điều kiện để `f(x)` là đầu vào hợp lệ của g.
+6. **Giải điều kiện:** xử lý bất đẳng thức, mẫu số khác 0, căn thức, logarit hoặc điều kiện khác.
+7. **Kiểm tra biên:** thử các điểm tại đầu mút, điểm làm mẫu số bằng 0 và các điểm bị loại.
+8. **Giữ miền gốc:** sau khi rút gọn, không thêm lại các điểm đã bị loại từ biểu thức ban đầu.
+9. **Kết luận:** ghi rõ công thức hợp thành cùng miền xác định của nó.
+
+| Câu hỏi | Điều cần kiểm tra |
+|---|---|
+| Hàm nào được thực hiện trước? | Hàm ở bên phải của ký hiệu hợp thành |
+| Đầu ra của hàm trong thuộc tập nào? | Tập giá trị thực tế hoặc đối miền đã khai báo |
+| Hàm ngoài nhận đầu vào nào? | Miền xác định của hàm ngoài |
+| Có mẫu số không? | Mẫu phải khác 0 |
+| Có căn bậc chẵn không? | Biểu thức dưới căn không âm trên ℝ |
+| Có logarit không? | Đối số phải dương trên ℝ |
+| Có rút gọn không? | Giữ nguyên điều kiện miền xác định ban đầu |
+
+## 11. Bài tập tự kiểm tra
+
+**Bài 1 – Tính hợp thành.** Cho `f(x)=3x-2` và `g(u)=u²+1`. Tìm `(g∘f)(x)` và `(f∘g)(x)`. Chứng minh hai biểu thức không bằng nhau bằng một giá trị x cụ thể.
+
+**Bài 2 – Điều kiện tương thích.** Cho `f:ℝ→ℝ`, `f(x)=x²+1` và `g:[1,∞)→ℝ`, `g(u)=√(u-1)`. Hợp thành `g∘f` có xác định trên toàn ℝ không? Viết công thức và miền xác định.
+
+**Bài 3 – Căn thức.** Cho `f(x)=2x-3` và `g(u)=√u`. Tìm công thức và miền xác định của `g∘f`.
+
+**Bài 4 – Mẫu số.** Cho `f(x)=x²` và `g(u)=1/(u-4)`. Tìm miền xác định của `g∘f`; giải thích vì sao phải loại hai giá trị của x.
+
+**Bài 5 – Logarit.** Cho `f(x)=5-x²` và `g(u)=ln u`. Tìm miền xác định của `g∘f` và giải thích vì sao các điểm biên không được lấy.
+
+**Bài 6 – Tính kết hợp.** Với các hàm có miền và đối miền tương thích, chứng minh `h∘(g∘f)=(h∘g)∘f` bằng cách tính hai vế tại một đầu vào tùy ý.
+
+**Bài 7 – Miền sau rút gọn.** Xét `f(x)=(x²-9)/(x-3)`. Rút gọn biểu thức và ghi miền xác định của hàm ban đầu. Vì sao không được thêm `x=3` vào miền sau khi rút gọn?
+
+**Bài tập tổng hợp:** Một pipeline gồm ba hàm: `clean` loại khoảng trắng ở đầu và cuối chuỗi; `parse` chuyển chuỗi thành số thực nếu chuỗi có cú pháp số hợp lệ; `reciprocal` trả về nghịch đảo của số đầu vào. Hãy mô hình hóa kiểu đầu vào và đầu ra của từng bước, viết hợp thành theo đúng thứ tự, mô tả điều kiện để toàn pipeline trả về một số thực hợp lệ và chỉ ra hai loại đầu vào khiến pipeline không thể hoàn thành. Giải thích cách biểu diễn trường hợp lỗi để bước sau không nhận nhầm một giá trị không hợp lệ.
+
+Hợp thành hàm mô tả một chuỗi phép biến đổi bằng một biểu thức duy nhất. Khi xác định miền của chuỗi đó, hãy kiểm tra từng bước theo đúng thứ tự: đầu vào phải hợp lệ với hàm trong, rồi kết quả của hàm trong phải được hàm ngoài chấp nhận. Giữ rõ các điều kiện này giúp công thức, mô hình dữ liệu và thuật toán không sử dụng những đầu vào nằm ngoài miền xác định.

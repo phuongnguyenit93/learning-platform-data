@@ -1,630 +1,447 @@
 # Tập lũy thừa và quan hệ với tập các tập con
 
-Nếu một hệ thống có ba quyền `read`, `write`, `delete`, mỗi cấu hình quyền là một tập con của ba quyền đó. Tập chứa **mọi cấu hình có thể chọn** chính là tập lũy thừa của tập quyền ban đầu.
+Tập lũy thừa của một tập hợp là tập hợp chứa **tất cả các tập con** của tập ban đầu. Nếu `A` là một tập, tập lũy thừa thường được ký hiệu là `P(A)` hoặc `2^A`. Vì mỗi phần tử của `P(A)` lại là một tập hợp, tập lũy thừa là một ví dụ quan trọng về cấu trúc “tập hợp của các tập hợp”.
 
-Điểm cần chú ý là phần tử của tập lũy thừa không phải từng quyền riêng lẻ, mà là **các tập con**. Vì vậy, việc phân biệt “thuộc tập” với “là tập con” và theo dõi đúng các dấu ngoặc nhọn là nền tảng của chủ đề này.
-
-Bài học trình bày định nghĩa, cách liệt kê, số lượng phần tử và ứng dụng vào không gian cấu hình, sinh tập con và mô hình hóa trạng thái thuật toán.
+Khái niệm này giúp mô tả mọi lựa chọn có thể tạo từ một nhóm đối tượng: mọi nhóm quyền của người dùng, mọi tập tính năng được bật, mọi tập đỉnh được chọn trong đồ thị hoặc mọi tập con của dữ liệu. Trong khoa học máy tính, số lượng phần tử của tập lũy thừa còn giải thích vì sao nhiều bài toán tìm kiếm vét cạn có không gian trạng thái tăng theo hàm mũ.
 
 ## 1. Định nghĩa tập lũy thừa
 
-Với một tập $A$, tập lũy thừa của $A$ được ký hiệu:
+Với một tập hợp `A`, tập lũy thừa của `A` là:
 
-$$
-\mathcal P(A)
-$$
+\[
+\mathcal{P}(A)=\{X\mid X\subseteq A\}.
+\]
 
-và định nghĩa bởi:
+Nghĩa là `X` thuộc `P(A)` khi và chỉ khi `X` là tập con của `A`. Mỗi phần tử của tập lũy thừa là một tập con, kể cả tập rỗng và chính tập ban đầu.
 
-$$
-\mathcal P(A)=\{B\mid B\subseteq A\}.
-$$
+Ví dụ, cho:
 
-Nói cách khác, $\mathcal P(A)$ là tập chứa chính xác tất cả các tập con của $A$.
+\[
+A=\{a,b\}.
+\]
 
-Đẳng thức quan trọng nhất là:
+Các tập con của `A` là:
 
-$$
-B\in\mathcal P(A)
-\quad\leftrightarrow\quad
-B\subseteq A.
-$$
-
-Vế trái dùng quan hệ thuộc vì $B$ là **một phần tử** của tập lũy thừa. Vế phải dùng quan hệ bao hàm vì mọi phần tử của $B$ đều phải nằm trong $A$.
-
-Một ký hiệu khác thường gặp là $2^A$. Trong ngữ cảnh tập hợp, ký hiệu đó biểu diễn tập lũy thừa; nó không phải việc nâng số 2 lên một tập theo phép tính số học thông thường.
-
-## 2. Ví dụ liệt kê đầy đủ
-
-Cho:
-
-$$
-A=\{a,b,c\},
-$$
-
-trong đó $a,b,c$ là ba nhãn phân biệt.
-
-Các tập con được chia theo số phần tử:
-
-| Số phần tử | Các tập con |
-|---:|---|
-| 0 | $\varnothing$ |
-| 1 | $\{a\}$, $\{b\}$, $\{c\}$ |
-| 2 | $\{a,b\}$, $\{a,c\}$, $\{b,c\}$ |
-| 3 | $\{a,b,c\}$ |
-
-Vậy:
-
-$$
-\mathcal P(A)=
-\{\varnothing,
-\{a\},\{b\},\{c\},
-\{a,b\},\{a,c\},\{b,c\},
-\{a,b,c\}\}.
-$$
-
-Có 8 phần tử trong $\mathcal P(A)$. Mỗi phần tử trong số đó là một tập.
-
-Các tập $\{a,b\}$ và $\{b,a\}$ là cùng một tập, nên không được tính thành hai phần tử khác nhau. Tập lũy thừa không liệt kê các thứ tự sắp xếp của phần tử.
-
-## 3. Hai phần tử luôn có mặt
-
-Với mọi tập $A$:
-
-$$
-\varnothing\subseteq A
-\qquad\text{và}\qquad
-A\subseteq A.
-$$
+- `∅`: không chọn phần tử nào.
+- `{a}`: chỉ chọn `a`.
+- `{b}`: chỉ chọn `b`.
+- `{a,b}`: chọn cả hai phần tử.
 
 Do đó:
 
-$$
-\varnothing\in\mathcal P(A),
-\qquad
-A\in\mathcal P(A).
-$$
+\[
+\mathcal{P}(A)=\{\emptyset,\{a\},\{b\},\{a,b\}\}.
+\]
 
-### 3.1. Tập rỗng luôn là một tập con
+Lưu ý sự khác nhau giữa phần tử và tập con:
 
-Điều kiện $\varnothing\subseteq A$ nói rằng mọi phần tử của tập rỗng đều thuộc $A$. Không có phần tử nào để vi phạm điều kiện, nên bao hàm này đúng.
+- `a ∈ A`: `a` là một phần tử của `A`.
+- `{a} ⊆ A`: tập chỉ chứa `a` là tập con của `A`.
+- `{a} ∈ P(A)`: tập `{a}` là một phần tử của tập lũy thừa.
 
-Điều đó không có nghĩa tập rỗng phải là phần tử của $A$. Chẳng hạn:
+Hai phát biểu sau tương đương theo định nghĩa tập lũy thừa:
 
-$$
-\varnothing\subseteq\{a,b\},
-$$
+\[
+X\in\mathcal{P}(A)\quad\Longleftrightarrow\quad X\subseteq A.
+\]
 
-nhưng $\varnothing$ không nằm trong danh sách phần tử $a,b$ của tập này.
+Không nên viết `a ∈ P(A)` chỉ vì `a ∈ A`; phần tử của `P(A)` phải là một tập con của `A`. Nếu muốn nói tập một phần tử `{a}` thuộc `P(A)`, phải viết `{a} ∈ P(A)`.
 
-### 3.2. Khi A rỗng, hai phần tử vừa nêu trùng nhau
+## 2. Tập rỗng và chính tập ban đầu luôn thuộc tập lũy thừa
 
-Nếu $A\ne\varnothing$, hai tập $\varnothing$ và $A$ khác nhau, nên $\mathcal P(A)$ có ít nhất hai phần tử.
+Với mọi tập hợp `A`, ta có:
 
-Nếu $A=\varnothing$, chúng là cùng một tập. Không được tính hai lần chỉ vì xuất hiện dưới hai cách gọi.
-
-## 4. Tập lũy thừa của tập rỗng
-
-Tập rỗng chỉ có một tập con là chính nó. Vì vậy:
-
-$$
-\mathcal P(\varnothing)=\{\varnothing\}.
-$$
-
-Cần phân biệt:
-
-$$
-\varnothing\ne\{\varnothing\}.
-$$
-
-| Tập | Số phần tử | Phần tử của nó |
-|---|---:|---|
-| $\varnothing$ | 0 | Không có |
-| $\{\varnothing\}$ | 1 | Tập rỗng |
-
-Lấy tập lũy thừa thêm một lần:
-
-$$
-\mathcal P(\{\varnothing\})
-=\{\varnothing,\{\varnothing\}\}.
-$$
-
-Một tập có thể chứa một tập khác, kể cả tập rỗng. Dấu ngoặc nhọn tạo một tập mới; nó không phải dấu trang trí có thể bỏ đi.
-
-Trong bài toán cấu hình, tập quyền rỗng vẫn có đúng một lựa chọn tập con: không chọn quyền nào. Đây là ý nghĩa tự nhiên của $\mathcal P(\varnothing)$ có một phần tử.
-
-## 5. Phân biệt phần tử, tập con và tập chứa một tập con
-
-Cho $A=\{a,b,c\}$ như ở trên.
-
-Ta có:
-
-$$
-\{a\}\subseteq A,
-$$
-
-nên:
-
-$$
-\{a\}\in\mathcal P(A).
-$$
-
-Tập $\{a\}$ là một tập con của $A$, đồng thời là một phần tử của $\mathcal P(A)$.
-
-Khi $a,b,c$ đang được xem là các nhãn đối tượng riêng lẻ, ta không coi riêng nhãn $a$ là tập con $\{a\}$. Việc thêm ngoặc nhọn làm thay đổi đối tượng đang nói tới.
-
-### 5.1. Thêm một tầng tập hợp
-
-Vì $\{a\}\in\mathcal P(A)$, nên tập chỉ chứa tập con đó thỏa:
-
-$$
-\{\{a\}\}\subseteq\mathcal P(A).
-$$
-
-Ở đây:
-
-- $\{a\}$ chứa nhãn $a$.
-- $\{\{a\}\}$ chứa một phần tử là tập $\{a\}$.
-
-Hai tập này ở hai tầng khác nhau.
-
-### 5.2. Khi tập ban đầu đã có phần tử là tập
-
-Cho một nhãn $x$ và:
-
-$$
-B=\{\varnothing,\{x\}\}.
-$$
-
-Hai phần tử của $B$ là $\varnothing$ và $\{x\}$. Các tập con của $B$ là:
-
-$$
-\varnothing,
-\qquad
-\{\varnothing\},
-\qquad
-\{\{x\}\},
-\qquad
-\{\varnothing,\{x\}\}.
-$$
-
-Vậy:
-
-$$
-\mathcal P(B)
-=\{\varnothing,\{\varnothing\},\{\{x\}\},
-\{\varnothing,\{x\}\}\}.
-$$
-
-Có thể tránh nhầm bằng cách tạm đặt tên cho các phần tử: gọi $e_1=\varnothing$, $e_2=\{x\}$. Khi đó ta chỉ đang liệt kê bốn tập con của $\{e_1,e_2\}$.
-
-## 6. Vì sao một tập n phần tử có 2 mũ n tập con?
-
-Giả sử:
-
-$$
-A=\{a_1,a_2,\ldots,a_n\}
-$$
-
-có $n$ phần tử phân biệt.
-
-Để tạo một tập con $B\subseteq A$, với mỗi $a_i$ có hai lựa chọn:
-
-1. Đưa $a_i$ vào $B$.
-2. Không đưa $a_i$ vào $B$.
-
-Mỗi dãy lựa chọn tạo đúng một tập con, và mỗi tập con xác định đúng một dãy lựa chọn. Vì có $n$ lựa chọn nhị phân độc lập:
-
-$$
-|\mathcal P(A)|=2^n.
-$$
-
-### 6.1. Biểu diễn bằng vectơ chỉ thị
-
-Với $A=\{a,b,c\}$ và thứ tự liệt kê cố định $a,b,c$, dùng bộ ba bit để biểu diễn có chọn từng phần tử hay không:
-
-| Vectơ chỉ thị theo thứ tự $a,b,c$ | Tập con |
-|---|---|
-| $(0,0,0)$ | $\varnothing$ |
-| $(1,0,0)$ | $\{a\}$ |
-| $(0,1,0)$ | $\{b\}$ |
-| $(0,0,1)$ | $\{c\}$ |
-| $(1,1,0)$ | $\{a,b\}$ |
-| $(1,0,1)$ | $\{a,c\}$ |
-| $(0,1,1)$ | $\{b,c\}$ |
-| $(1,1,1)$ | $A$ |
-
-Đây là một song ánh giữa các tập con của $A$ và các vectơ nhị phân độ dài $n$.
-
-Thứ tự liệt kê chỉ phục vụ cách mã hóa. Tập con vẫn không có thứ tự nội tại.
-
-### 6.2. Trường hợp n bằng 0
-
-Công thức vẫn đúng:
-
-$$
-|\mathcal P(\varnothing)|=2^0=1.
-$$
-
-Không có phần tử nào cần quyết định, nhưng có một dãy quyết định rỗng, tương ứng với tập con rỗng.
-
-### 6.3. Tốc độ tăng
-
-| $|A|$ | $|\mathcal P(A)|$ |
-|---:|---:|
-| 0 | 1 |
-| 1 | 2 |
-| 3 | 8 |
-| 5 | 32 |
-| 10 | 1.024 |
-| 20 | 1.048.576 |
-
-Mỗi lần thêm một phần tử mới, số tập con tăng gấp đôi. Đây là lý do việc duyệt toàn bộ cấu hình nhị phân có thể nhanh chóng trở nên tốn kém.
-
-Định nghĩa tập lũy thừa vẫn áp dụng cho tập vô hạn. Công thức đếm theo số nguyên $2^n$ trong phần này được dùng cho trường hợp $n$ hữu hạn.
-
-## 7. Tập lũy thừa và một họ tập con
-
-Một **họ tập con** của $A$ là một tập $\mathcal F$ mà mọi phần tử của nó đều là tập con của $A$:
-
-$$
-\forall B\in\mathcal F:\quad B\subseteq A.
-$$
-
-Tương đương:
-
-$$
-\mathcal F\subseteq\mathcal P(A).
-$$
-
-Tập lũy thừa chứa **mọi** tập con. Một họ tập con có thể chỉ chứa một số tập con đáp ứng thêm điều kiện.
-
-Ví dụ, với $A=\{a,b,c\}$:
-
-$$
-\mathcal F=\{\{a,b\},\{a,c\},\{b,c\}\}
-$$
-
-là họ các tập con có đúng hai phần tử. Ta có:
-
-$$
-\mathcal F\subseteq\mathcal P(A),
-$$
-
-nhưng:
-
-$$
-\mathcal F\ne\mathcal P(A)
-$$
-
-vì chẳng hạn tập rỗng không thuộc $\mathcal F$.
-
-Một họ tập con có thể rỗng. Tập lũy thừa thì không bao giờ rỗng vì luôn chứa $\varnothing$.
-
-### Phân biệt hai cách dùng quan hệ thuộc và bao hàm
-
-Với một tập con $B\subseteq A$:
-
-$$
-B\in\mathcal P(A).
-$$
-
-Với một họ tập con $\mathcal F$ của $A$:
-
-$$
-\mathcal F\subseteq\mathcal P(A).
-$$
-
-Cùng một đối tượng cũng có thể được đặt trong một tầng tập hợp cao hơn, nhưng phải kiểm tra đúng định nghĩa thay vì tự thay $\in$ bằng $\subseteq$.
-
-## 8. Quan hệ giữa bao hàm và tập lũy thừa
-
-### 8.1. Bao hàm được bảo toàn
-
-Với hai tập $A,B$:
-
-$$
-A\subseteq B
-\quad\leftrightarrow\quad
-\mathcal P(A)\subseteq\mathcal P(B).
-$$
-
-**Chiều thuận:** giả sử $A\subseteq B$. Nếu $X\in\mathcal P(A)$ thì $X\subseteq A$. Theo tính bắc cầu, $X\subseteq B$, nên $X\in\mathcal P(B)$.
-
-Vậy $\mathcal P(A)\subseteq\mathcal P(B)$.
-
-**Chiều đảo:** giả sử $\mathcal P(A)\subseteq\mathcal P(B)$. Vì $A\subseteq A$, ta có $A\in\mathcal P(A)$. Suy ra $A\in\mathcal P(B)$, tức $A\subseteq B$.
-
-Lập luận này cũng đúng khi một trong các tập rỗng.
-
-### 8.2. Tập lũy thừa xác định tập ban đầu
-
-Từ kết quả trên:
-
-$$
-\mathcal P(A)=\mathcal P(B)
-\quad\leftrightarrow\quad
-A=B.
-$$
-
-Nếu hai tập lũy thừa bằng nhau, chúng bao hàm nhau. Suy ra $A\subseteq B$ và $B\subseteq A$, nên $A=B$.
-
-Chiều ngược lại trực tiếp từ định nghĩa: cùng một tập thì có cùng các tập con.
-
-## 9. Tập lũy thừa kết hợp với giao và hợp
-
-### 9.1. Tập lũy thừa của giao
-
-Ta có:
-
-$$
-\mathcal P(A\cap B)
-=\mathcal P(A)\cap\mathcal P(B).
-$$
-
-Với một tập $X$ tùy ý:
-
-$$
-\begin{aligned}
-X\in\mathcal P(A\cap B)
-&\leftrightarrow X\subseteq A\cap B\\
-&\leftrightarrow(X\subseteq A\land X\subseteq B)\\
-&\leftrightarrow
-X\in\mathcal P(A)\cap\mathcal P(B).
-\end{aligned}
-$$
-
-Ý nghĩa: một tập nằm trọn trong phần giao khi và chỉ khi nó đồng thời nằm trọn trong cả hai tập.
-
-### 9.2. Với hợp, chỉ có bao hàm tự động
-
-Luôn có:
-
-$$
-\mathcal P(A)\cup\mathcal P(B)
-\subseteq\mathcal P(A\cup B).
-$$
-
-Một tập con của riêng $A$ hoặc riêng $B$ chắc chắn là tập con của $A\cup B$.
-
-Nhưng đẳng thức không đúng nói chung. Lấy:
-
-$$
-A=\{a\},\qquad B=\{b\},\qquad a\ne b.
-$$
-
-Khi đó:
-
-$$
-\mathcal P(A)\cup\mathcal P(B)
-=\{\varnothing,\{a\},\{b\}\},
-$$
-
-còn:
-
-$$
-\mathcal P(A\cup B)
-=\{\varnothing,\{a\},\{b\},\{a,b\}\}.
-$$
-
-Tập $\{a,b\}$ lấy phần tử từ cả hai phía, nên thuộc tập lũy thừa của hợp nhưng không là tập con của riêng phía nào.
-
-Không nên suy đoán phép toán tập lũy thừa phân phối qua mọi phép toán chỉ vì nó làm việc được với phép giao.
-
-## 10. Ứng dụng: cấu hình quyền và cấu hình hợp lệ
-
-Cho tập quyền:
-
-$$
-R=\{read,write,delete\}.
-$$
-
-Mỗi cấu hình chọn một số quyền là một phần tử của $\mathcal P(R)$. Nếu không có ràng buộc phụ, có:
-
-$$
-2^3=8
-$$
-
-cấu hình.
-
-Giả sử quy tắc nghiệp vụ yêu cầu:
-
-- Có `write` thì phải có `read`.
-- Có `delete` thì phải có `write`.
-
-Họ các cấu hình hợp lệ là:
-
-$$
-\mathcal F=\left\{
-S\subseteq R\ \middle|\
-(write\in S\rightarrow read\in S)
-\land
-(delete\in S\rightarrow write\in S)
-\right\}.
-$$
-
-Liệt kê được:
-
-$$
-\mathcal F=
-\{\varnothing,
-\{read\},
-\{read,write\},
-\{read,write,delete\}\}.
-$$
-
-Ta có $\mathcal F\subseteq\mathcal P(R)$ nhưng chỉ có 4 cấu hình hợp lệ.
-
-Điều này phân biệt:
-
-- **Không gian mọi lựa chọn:** $\mathcal P(R)$.
-- **Không gian lựa chọn được phép:** một họ con $\mathcal F$.
-- **Cấu hình của một tài khoản cụ thể:** một tập $S\in\mathcal F$.
-
-Công thức $2^n$ đếm mọi lựa chọn có hoặc không của $n$ phần tử phân biệt. Khi có điều kiện phụ, số lựa chọn hợp lệ có thể nhỏ hơn.
-
-## 11. Sinh mọi tập con bằng chọn hoặc không chọn
-
-Giả sử tập hữu hạn $A$ được liệt kê thành mảng các phần tử phân biệt:
-
-```text
-items[0], items[1], ..., items[n - 1]
-```
-
-Có thể sinh các tập con bằng hai nhánh tại mỗi vị trí:
-
-```text
-generate(i, current):
-    if i == n:
-        emit a copy of current
-        return
-
-    generate(i + 1, current)
-
-    add items[i] to current
-    generate(i + 1, current)
-    remove items[i] from current
-
-start with generate(0, empty set)
-```
-
-Nhánh đầu không chọn `items[i]`. Nhánh sau chọn nó. Lệnh xóa cuối khôi phục trạng thái để các lời gọi khác tiếp tục đúng.
-
-### 11.1. Vì sao mọi kết quả đều là tập con?
-
-Chỉ các phần tử thuộc `items`, tức thuộc $A$, được thêm vào `current`. Vì vậy mọi tập được phát ra đều nằm trong $\mathcal P(A)$.
-
-### 11.2. Vì sao không bỏ sót tập con?
-
-Với một tập con $B\subseteq A$ bất kỳ, tại vị trí $i$ chọn nhánh thêm vào đúng khi $items[i]\in B$.
-
-Đường đi lựa chọn đó tồn tại trong cây đệ quy và tạo chính xác $B$. Vì vậy mọi tập con đều được sinh.
-
-### 11.3. Vì sao không sinh trùng?
-
-Hai đường đi khác nhau phải có một vị trí chọn khác nhau. Một đường có phần tử đó, đường kia không có. Do các phần tử đầu vào phân biệt, hai tập kết quả khác nhau.
-
-Nếu đầu vào ban đầu là danh sách có phần tử trùng, lập luận này không còn tự bảo đảm không trùng kết quả. Cần xác định đúng tập phần tử trước khi dùng quy tắc đếm.
-
-### 11.4. Vì sao kết thúc?
-
-Mỗi lời gọi tăng $i$ đúng 1, và dừng khi $i=n$. Đại lượng $n-i$ giảm theo mỗi mức đệ quy, nên mọi nhánh có độ dài hữu hạn.
-
-Với $n=0$, lời gọi ban đầu phát ra đúng một tập rỗng, khớp với $\mathcal P(\varnothing)$.
-
-### 11.5. Sao chép và chi phí đầu ra
-
-Cần phát ra một bản sao của `current` nếu kết quả được giữ lại. Nếu chỉ lưu tham chiếu tới cùng một tập đang bị sửa, các kết quả có thể cùng trỏ đến đối tượng thay đổi về sau.
-
-Có $2^n$ tập kết quả. Nếu mỗi tập được xuất dưới dạng vectơ $n$ bit, kích thước đầu ra tường minh là $n2^n$ bit với $n\ge1$.
-
-Nếu liệt kê các phần tử của từng tập, mỗi phần tử của $A$ xuất hiện trong đúng một nửa số tập con. Tổng số lần xuất hiện của phần tử trong toàn bộ đầu ra là:
-
-$$
-n2^{n-1},\qquad n\ge1.
-$$
-
-Vì vậy, việc tạo tường minh mọi tập con đã có chi phí tăng theo hàm mũ do chính số lượng đầu ra. Nếu xử lý từng kết quả rồi bỏ đi, có thể tránh lưu đồng thời toàn bộ tập lũy thừa; vùng làm việc cho đường đệ quy và tập hiện tại vẫn chỉ cần theo độ sâu $n$, ngoài phần dữ liệu kết quả được lưu riêng.
-
-## 12. Trạng thái thuật toán có thể là một tập con
-
-Giả sử thuật toán đang xử lý một tập công việc $V$. Trạng thái “những công việc đã hoàn thành” là một tập:
-
-$$
-Done\subseteq V.
-$$
+\[
+\emptyset\subseteq A\qquad\text{và}\qquad A\subseteq A.
+\]
 
 Vì vậy:
 
-$$
-Done\in\mathcal P(V).
-$$
+\[
+\emptyset\in\mathcal{P}(A),\qquad A\in\mathcal{P}(A).
+\]
 
-Nếu $|V|=n$, có tối đa $2^n$ tập `Done` khác nhau về mặt lựa chọn. Tuy nhiên, không phải tất cả đều nhất thiết đạt được trong thuật toán.
+Hai trường hợp này vẫn đúng khi `A` rỗng. Nếu `A = ∅`, tập con duy nhất của `A` là chính `∅`, nên:
 
-Ví dụ, nếu công việc B chỉ được làm sau A, trạng thái chứa B mà thiếu A có thể bị quy tắc chuyển trạng thái loại trừ.
+\[
+\mathcal{P}(\emptyset)=\{\emptyset\}.
+\]
 
-Tập lũy thừa mô tả một không gian bao chứa các tập trạng thái có thể dùng. Những ràng buộc về thứ tự, khả năng đạt và tính hợp lệ xác định một họ nhỏ hơn bên trong không gian ấy.
+Do đó `P(∅)` có một phần tử. Cần phân biệt `∅` và `{∅}`:
 
-## 13. Những lỗi thường gặp
+- `∅` là tập không có phần tử.
+- `{∅}` là tập có đúng một phần tử, và phần tử đó là tập rỗng.
 
-| Lỗi | Vấn đề | Cách sửa |
-|---|---|---|
-| Viết $\mathcal P(A)=A$ trong ví dụ thông thường | Phần tử của hai tập ở các tầng khác nhau | Liệt kê các tập con, không chỉ liệt kê phần tử ban đầu |
-| Bỏ tập rỗng khi liệt kê | Tập rỗng luôn là tập con | Kiểm tra nhóm tập con 0 phần tử |
-| Bỏ chính $A$ | $A\subseteq A$ | Kiểm tra nhóm có đầy đủ $|A|$ phần tử |
-| Kết luận $\mathcal P(\varnothing)=\varnothing$ | Tập rỗng có một tập con | Viết $\{\varnothing\}$ |
-| Đổi $\in$ và $\subseteq$ tùy ý | Quan hệ phần tử khác quan hệ bao hàm | Dùng $B\in\mathcal P(A)\leftrightarrow B\subseteq A$ |
-| Đếm các thứ tự khác nhau thành các tập con khác nhau | Tập hợp không có thứ tự | Đồng nhất $\{a,b\}$ và $\{b,a\}$ |
-| Dùng $2^n$ cho số cấu hình hợp lệ khi có điều kiện phụ | Đang đếm cả cấu hình bị cấm | Mô tả họ hợp lệ $\mathcal F\subseteq\mathcal P(A)$ |
-| Cho rằng tập lũy thừa phân phối qua phép hợp | Có các tập con lấy phần tử từ cả hai tập | Kiểm tra bằng phản ví dụ hai tập một phần tử |
-| Lưu nhiều tham chiếu tới tập hiện tại khi sinh tập con | Kết quả có thể bị thay đổi đồng loạt | Sao chép tại thời điểm phát ra nếu cần lưu kết quả |
+Ví dụ này thường giúp tránh nhầm lẫn giữa một tập và tập chứa tập đó.
 
-## 14. Bài tập tự kiểm tra
+## 3. Số lượng tập con của một tập hữu hạn
 
-### Bài 1: Liệt kê tập lũy thừa
+Nếu `A` có `n` phần tử phân biệt, mỗi phần tử có đúng hai lựa chọn độc lập:
 
-Cho $A=\{red,blue\}$. Hãy liệt kê $\mathcal P(A)$ và đếm số phần tử.
+1. Có mặt trong tập con.
+2. Không có mặt trong tập con.
 
-**Gợi ý đáp án:**
+Vì có `n` lựa chọn nhị phân độc lập, số tập con là:
 
-$$
-\mathcal P(A)
-=\{\varnothing,\{red\},\{blue\},\{red,blue\}\}.
-$$
+\[
+|\mathcal{P}(A)|=2^n.
+\]
 
-Có $2^2=4$ phần tử.
+Ví dụ:
 
-### Bài 2: Tập rỗng và tập chứa tập rỗng
+| Số phần tử của `A` | Số tập con `2^n` |
+|---:|---:|
+| 0 | 1 |
+| 1 | 2 |
+| 2 | 4 |
+| 3 | 8 |
+| 4 | 16 |
+| 5 | 32 |
+| 10 | 1.024 |
+| 20 | 1.048.576 |
+| 30 | 1.073.741.824 |
 
-Tính $\mathcal P(\varnothing)$ và $\mathcal P(\{\varnothing\})$.
+Với `A = {a,b,c}`, ta có tám tập con:
 
-**Gợi ý đáp án:**
+\[
+\begin{aligned}
+\mathcal{P}(A)=\{&\emptyset,\{a\},\{b\},\{c\},\\
+&\{a,b\},\{a,c\},\{b,c\},\{a,b,c\}\}.
+\end{aligned}
+\]
 
-$$
-\mathcal P(\varnothing)=\{\varnothing\},
-$$
+### Vì sao công thức là `2^n`?
 
-$$
-\mathcal P(\{\varnothing\})
-=\{\varnothing,\{\varnothing\}\}.
-$$
+Có thể chứng minh bằng quy nạp theo `n`.
 
-Hai kết quả lần lượt có 1 và 2 phần tử.
+- **Cơ sở:** nếu `n = 0`, tập rỗng chỉ có một tập con là `∅`. Ta có `1 = 2^0`.
+- **Bước quy nạp:** giả sử một tập có `n` phần tử có `2^n` tập con. Thêm một phần tử mới `x`. Mỗi tập con cũ tạo ra đúng hai tập con mới: một tập không chứa `x`, một tập có thêm `x`. Vì vậy số tập con mới là `2 × 2^n = 2^(n+1)`.
 
-### Bài 3: Đếm tập con
+Theo quy nạp, mọi tập hữu hạn có `n` phần tử đều có `2^n` tập con.
 
-Một tập có 5 phần tử phân biệt thì có bao nhiêu tập con? Nếu thêm một phần tử mới, số đó thay đổi thế nào?
+## 4. Tập lũy thừa và quan hệ bao hàm
 
-**Gợi ý đáp án:** ban đầu có $2^5=32$ tập con. Khi thêm phần tử mới, mỗi tập con cũ sinh hai lựa chọn: không thêm hoặc thêm phần tử mới. Kết quả có $2^6=64$ tập con.
+Tập lũy thừa phản ánh trực tiếp quan hệ tập con. Nếu `A ⊆ B`, mọi tập con của `A` cũng là tập con của `B`. Do đó:
 
-### Bài 4: Một họ tập con
+\[
+A\subseteq B\quad\Rightarrow\quad\mathcal{P}(A)\subseteq\mathcal{P}(B).
+\]
 
-Cho $A=\{1,2,3\}$ và $\mathcal F$ là họ các tập con có đúng hai phần tử. Liệt kê $\mathcal F$ và cho biết nó có bằng $\mathcal P(A)$ không.
+Chiều ngược lại cũng đúng:
 
-**Gợi ý đáp án:**
+\[
+\mathcal{P}(A)\subseteq\mathcal{P}(B)\quad\Rightarrow\quad A\subseteq B.
+\]
 
-$$
-\mathcal F=\{\{1,2\},\{1,3\},\{2,3\}\}.
-$$
+Để thấy điều này, lấy một phần tử bất kỳ `a ∈ A`. Khi đó tập một phần tử `{a}` là tập con của `A`, nên `{a} ∈ P(A)`. Vì `P(A) ⊆ P(B)`, ta có `{a} ∈ P(B)`, tức `{a} ⊆ B`. Suy ra `a ∈ B`. Vì `a` được chọn tùy ý, `A ⊆ B`.
 
-Nó là tập con của $\mathcal P(A)$ nhưng không bằng, vì thiếu tập rỗng, các tập một phần tử và chính $A$.
+Vậy:
 
-### Bài 5: Kiểm tra phép hợp
+\[
+\boxed{A\subseteq B\quad\Longleftrightarrow\quad\mathcal{P}(A)\subseteq\mathcal{P}(B)}.
+\]
 
-Cho $A=\{1\}$, $B=\{2\}$. Tìm một phần tử của $\mathcal P(A\cup B)$ không thuộc $\mathcal P(A)\cup\mathcal P(B)$.
+Một hệ quả là:
 
-**Gợi ý đáp án:** tập $\{1,2\}$. Nó nằm trong $A\cup B$ nhưng không nằm trọn trong riêng $A$ hay riêng $B$.
+\[
+\mathcal{P}(A)=\mathcal{P}(B)\quad\Longleftrightarrow\quad A=B.
+\]
 
-## 15. Cách kiểm tra một biểu thức có tập lũy thừa
+Nếu `A` là tập con thực sự của `B`, tức `A ⊂ B`, thì `P(A)` cũng là tập con thực sự của `P(B)`. Phần tử `x ∈ B \ A` tạo ra tập `{x}` thuộc `P(B)` nhưng không thuộc `P(A)`.
 
-Có thể đọc theo các bước:
+## 5. Các phép toán tập hợp trên tập lũy thừa
 
-1. Xác định tập ban đầu và các phần tử phân biệt của nó.
-2. Dịch $B\in\mathcal P(A)$ thành $B\subseteq A$.
-3. Nếu đang xét một họ $\mathcal F$, kiểm tra từng phần tử của họ là tập con nào.
-4. Theo dõi từng tầng ngoặc nhọn, nhất là khi tập ban đầu đã chứa các tập.
-5. Khi đếm, phân biệt mọi tập con với các tập con thỏa điều kiện phụ.
-6. Khi sinh kết quả bằng chương trình, kiểm tra tính đầy đủ, không trùng và chi phí đầu ra.
+Với hai tập `A` và `B`, một số quan hệ hữu ích là:
 
-Tập lũy thừa gom mọi tập con của một tập thành một đối tượng toán học mới. Nó cho phép nói chính xác về toàn bộ không gian lựa chọn, còn các họ tập con mô tả những lựa chọn đáp ứng thêm điều kiện của bài toán.
+### Giao
+
+\[
+\mathcal{P}(A\cap B)=\mathcal{P}(A)\cap\mathcal{P}(B).
+\]
+
+Một tập `X` thuộc vế trái khi và chỉ khi `X ⊆ A ∩ B`, tức là `X ⊆ A` và `X ⊆ B`. Điều đó tương đương `X` thuộc cả `P(A)` lẫn `P(B)`.
+
+### Hợp
+
+Ta luôn có:
+
+\[
+\mathcal{P}(A)\cup\mathcal{P}(B)
+\subseteq\mathcal{P}(A\cup B).
+\]
+
+Nếu `X ⊆ A` hoặc `X ⊆ B`, hiển nhiên `X ⊆ A ∪ B`. Nhưng chiều ngược lại không đúng nói chung: một tập con của `A ∪ B` có thể chứa đồng thời phần tử từ `A` và `B`, nên không là tập con của riêng `A` hoặc riêng `B`.
+
+Ví dụ, `A = {1}` và `B = {2}`. Khi đó `{1,2} ∈ P(A ∪ B)`, nhưng `{1,2}` không thuộc `P(A) ∪ P(B)`.
+
+Đẳng thức xảy ra khi một trong hai tập là tập con của tập kia:
+
+\[
+\mathcal{P}(A)\cup\mathcal{P}(B)=\mathcal{P}(A\cup B)
+\]
+
+nếu `A ⊆ B` hoặc `B ⊆ A`.
+
+### Hiệu
+
+\[
+\mathcal{P}(A)\cap\mathcal{P}(B)
+=\mathcal{P}(A\cap B).
+\]
+
+Vì thế, một tập thuộc `P(A)` nhưng không thuộc `P(B)` là một tập con của `A` không phải tập con của `B`. Ta có thể viết:
+
+\[
+\mathcal{P}(A)\setminus\mathcal{P}(B)
+=\{X\subseteq A\mid X\nsubseteq B\}.
+\]
+
+## 6. Tập lũy thừa lặp và tập hợp của các tập hợp
+
+Vì các phần tử của `P(A)` là tập hợp, ta có thể tiếp tục lấy tập lũy thừa của chính tập lũy thừa:
+
+\[
+\mathcal{P}(\mathcal{P}(A)).
+\]
+
+Đây là tập hợp chứa tất cả các tập con của `P(A)`, tức các họ tập con của `A`.
+
+Ví dụ, nếu `A = {a}`, thì:
+
+\[
+\mathcal{P}(A)=\{\emptyset,\{a\}\}.
+\]
+
+Tập lũy thừa của tập này là:
+
+\[
+\mathcal{P}(\mathcal{P}(A))=
+\{\emptyset,\{\emptyset\},\{\{a\}\},\{\emptyset,\{a\}\}\}.
+\]
+
+Ở đây có nhiều lớp ngoặc nhọn vì mỗi lớp biểu thị một tập hợp khác nhau. Chẳng hạn `{a}` là một phần tử của `P(A)`, còn `{{a}}` là tập có một phần tử là `{a}` và là phần tử của `P(P(A))`.
+
+Nếu `|A| = n` hữu hạn, thì:
+
+\[
+|\mathcal{P}(\mathcal{P}(A))|=2^{2^n}.
+\]
+
+Số lượng tăng rất nhanh ngay cả khi `n` còn nhỏ. Với `n = 3`, `P(A)` có 8 phần tử và `P(P(A))` có `2^8 = 256` phần tử.
+
+## 7. Tập lũy thừa và tích Descartes
+
+Hai cấu trúc `P(A × B)` và `P(A) × P(B)` không giống nhau.
+
+- `P(A × B)` là tập tất cả các tập con của tập các cặp có thứ tự `(a,b)`.
+- `P(A) × P(B)` là tập các cặp `(X,Y)`, trong đó `X ⊆ A` và `Y ⊆ B`.
+
+Một phần tử của cấu trúc thứ nhất là một quan hệ bất kỳ giữa `A` và `B`. Một phần tử của cấu trúc thứ hai là một cặp gồm hai tập con, một từ mỗi miền.
+
+Ví dụ, cho `A = {a}` và `B = {1}`. Khi đó `A × B = {(a,1)}` và:
+
+\[
+\mathcal{P}(A\times B)=\{\emptyset,\{(a,1)\}\}.
+\]
+
+Trong khi đó:
+
+\[
+\mathcal{P}(A)\times\mathcal{P}(B)
+=\{(\emptyset,\emptyset),\;(\emptyset,\{1\}),\;(\{a\},\emptyset),\;(\{a\},\{1\})\}.
+\]
+
+Hai tập này khác nhau về loại phần tử và số lượng phần tử. Với `|A|=m`, `|B|=n` hữu hạn:
+
+\[
+|\mathcal{P}(A\times B)|=2^{mn},
+\qquad
+|\mathcal{P}(A)\times\mathcal{P}(B)|=2^m\cdot2^n=2^{m+n}.
+\]
+
+Không nên phân phối tập lũy thừa qua tích Descartes như thể hai biểu thức này đồng nhất.
+
+## 8. Tập lũy thừa và hàm đặc trưng
+
+Mỗi tập con `X ⊆ A` có thể được biểu diễn bằng một hàm đặc trưng:
+
+\[
+\chi_X:A\rightarrow\{0,1\},
+\]
+
+trong đó:
+
+\[
+\chi_X(a)=
+\begin{cases}
+1,&a\in X,\\
+0,&a\notin X.
+\end{cases}
+\]
+
+Mỗi tập con xác định duy nhất một hàm đặc trưng và ngược lại, mỗi hàm từ `A` đến `{0,1}` xác định một tập con gồm những phần tử được gán giá trị 1. Vì vậy, có một tương ứng một-một giữa `P(A)` và tập các hàm `A → {0,1}`:
+
+\[
+\mathcal{P}(A)\cong\{f\mid f:A\rightarrow\{0,1\}\}.
+\]
+
+Nếu `A` có `n` phần tử, mỗi hàm có `n` vị trí đầu vào và mỗi vị trí có hai giá trị lựa chọn, nên số hàm là `2^n`. Đây là một cách nhìn khác để hiểu công thức số tập con.
+
+Trong chương trình, hàm đặc trưng có thể được lưu bằng mảng Boolean hoặc bitmask. Bit `1` biểu thị phần tử được chọn; bit `0` biểu thị phần tử không được chọn.
+
+## 9. Biểu diễn tập lũy thừa bằng bitmask
+
+Với tập hữu hạn có `n` phần tử được đánh chỉ số từ `0` đến `n-1`, mỗi tập con tương ứng với một mặt nạ nhị phân có `n` bit. Bit thứ `i` bằng 1 khi phần tử ở vị trí `i` thuộc tập con.
+
+Ví dụ, cho `A = {a,b,c}` và quy ước bit thấp nhất tương ứng với `a`:
+
+| Bitmask | Tập con |
+|---|---|
+| `000` | `∅` |
+| `001` | `{a}` |
+| `010` | `{b}` |
+| `011` | `{a,b}` |
+| `100` | `{c}` |
+| `101` | `{a,c}` |
+| `110` | `{b,c}` |
+| `111` | `{a,b,c}` |
+
+Có thể liệt kê tất cả tập con bằng cách duyệt các số nguyên từ `0` đến `2^n - 1` và kiểm tra từng bit.
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class PowerSetExample {
+    // values must contain distinct elements; n is limited to 20 here.
+    static <T> List<List<T>> powerSet(List<T> values) {
+        int n = values.size();
+        if (n > 20) {
+            throw new IllegalArgumentException("Too many elements to enumerate");
+        }
+
+        int subsetCount = 1 << n;
+        List<List<T>> result = new ArrayList<>(subsetCount);
+
+        for (int mask = 0; mask < subsetCount; mask++) {
+            List<T> subset = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                if ((mask & (1 << i)) != 0) {
+                    subset.add(values.get(i));
+                }
+            }
+            result.add(subset);
+        }
+
+        return result;
+    }
+}
+```
+
+Hàm giả định danh sách đầu vào không chứa phần tử trùng lặp, vì một tập hợp toán học không có phần tử trùng. Giới hạn `n ≤ 20` trong ví dụ nhằm tránh tạo một danh sách kết quả quá lớn và bảo đảm phép dịch bit `1 << n` nằm trong phạm vi sử dụng an toàn ở đây.
+
+Nếu mỗi tập con được xây dựng bằng cách kiểm tra tối đa `n` bit, thời gian liệt kê là `O(n·2^n)`. Bản thân số lượng tập con là `2^n`, nên chỉ riêng việc xuất tất cả tập con đã cần thời gian ít nhất tỷ lệ với kích thước đầu ra. Bộ nhớ lưu toàn bộ các tập con cũng có thể tăng theo cấp số mũ; nếu chỉ cần duyệt, có thể sinh từng tập con thay vì lưu tất cả cùng lúc.
+
+## 10. Ứng dụng của tập lũy thừa trong khoa học máy tính
+
+### Không gian cấu hình
+
+Giả sử một ứng dụng có `n` tính năng bật/tắt độc lập. Mỗi cấu hình là một tập con của tập các tính năng. Vì vậy số cấu hình có thể có là `2^n`. Khi `n` tăng, việc thử toàn bộ cấu hình trở nên nhanh chóng không khả thi.
+
+### Tập quyền và vai trò
+
+Nếu hệ thống có tập quyền `Permissions`, một vai trò có thể được mô hình hóa bằng một tập con của `Permissions`. Tập tất cả vai trò có thể biểu diễn bằng `P(Permissions)`. Với `n` quyền, có `2^n` nhóm quyền có thể có, kể cả nhóm không có quyền nào.
+
+### Tìm kiếm vét cạn và bài toán tối ưu
+
+Trong một bài toán chọn phần tử, mỗi phương án chọn là một tập con của tập đầu vào. Nếu có `n` phần tử, thuật toán thử mọi tập con có thể cần xét `2^n` phương án. Đây là nguồn gốc thường gặp của độ phức tạp thời gian mũ trong các thuật toán vét cạn.
+
+Ví dụ, bài toán subset sum hỏi có tồn tại tập con nào có tổng bằng một giá trị mục tiêu hay không. Cách vét cạn đơn giản duyệt mọi phần tử của `P(A)` và tính tổng của tập con đó. Nếu mỗi lần tính tổng duyệt tối đa `n` phần tử, thời gian có thể là `O(n·2^n)`.
+
+### Quan hệ và đồ thị
+
+Một quan hệ từ `A` đến `B` là một tập con của tích Descartes `A × B`. Vì vậy, tập tất cả quan hệ từ `A` đến `B` chính là `P(A × B)`. Với đồ thị có tập đỉnh `V`, tập cạnh của đồ thị vô hướng đơn có thể được chọn từ các cặp đỉnh phù hợp; tập tất cả lựa chọn cạnh là một cấu trúc tập con của các cạnh ứng viên.
+
+Như vậy, tập lũy thừa không chỉ là một định nghĩa trừu tượng. Nó mô tả không gian các lựa chọn, cấu hình, quan hệ và trạng thái có thể có.
+
+## 11. Tập lũy thừa của tập vô hạn và định lý Cantor
+
+Với tập hữu hạn, số phần tử của tập lũy thừa là `2^n`. Với tập vô hạn, ta dùng khái niệm lực lượng để so sánh kích thước các tập.
+
+Định lý Cantor khẳng định rằng với mọi tập `A`, tập lũy thừa của nó có lực lượng lớn hơn tập ban đầu:
+
+\[
+|A|<|\mathcal{P}(A)|.
+\]
+
+Ý tưởng chứng minh gồm hai phần:
+
+1. Có thể ánh xạ mỗi phần tử `a ∈ A` tới tập một phần tử `{a} ∈ P(A)`, nên có một ánh xạ đơn ánh từ `A` vào `P(A)`.
+2. Không tồn tại ánh xạ toàn ánh từ `A` lên `P(A)`.
+
+Để thấy phần thứ hai, giả sử có một hàm toàn ánh `f:A → P(A)`. Xét tập:
+
+\[
+D=\{a\in A\mid a\notin f(a)\}.
+\]
+
+Vì `D ⊆ A`, nên `D ∈ P(A)`. Do `f` toàn ánh, phải tồn tại `d ∈ A` sao cho `f(d)=D`. Hỏi `d` có thuộc `D` không?
+
+- Nếu `d ∈ D`, theo định nghĩa `D`, ta có `d ∉ f(d) = D`, mâu thuẫn.
+- Nếu `d ∉ D`, theo định nghĩa `D`, ta có `d ∈ f(d) = D`, cũng mâu thuẫn.
+
+Không thể có hàm toàn ánh như vậy. Kết hợp với ánh xạ đơn ánh ở trên, ta kết luận `P(A)` có lực lượng lớn hơn `A`.
+
+Hệ quả là không có tập nào có lực lượng lớn nhất: với bất kỳ tập nào, tập lũy thừa của nó luôn có lực lượng lớn hơn. Đây là một kết quả nền tảng của lý thuyết tập hợp.
+
+## 12. Những nhầm lẫn thường gặp
+
+**Nhầm phần tử của tập với phần tử của tập lũy thừa.** Nếu `a ∈ A`, thì `{a} ∈ P(A)`. Không thể tự động kết luận `a ∈ P(A)` vì phần tử của tập lũy thừa là các tập con.
+
+**Quên tập rỗng và chính tập ban đầu.** Cả `∅` và `A` luôn là phần tử của `P(A)`. Với `A = ∅`, `P(A) = {∅}`, không phải `∅`.
+
+**Đếm số tập con bằng `n` thay vì `2^n`.** Mỗi phần tử có hai lựa chọn độc lập là được chọn hoặc không được chọn. Vì vậy số tập con tăng theo cấp số nhân.
+
+**Cho rằng tập lũy thừa của hợp bằng hợp các tập lũy thừa.** Nói chung chỉ có `P(A) ∪ P(B) ⊆ P(A ∪ B)`. Một tập con của hợp có thể chứa phần tử từ cả hai tập.
+
+**Nhầm `P(A × B)` với `P(A) × P(B)`.** Một bên chứa các tập con của các cặp; bên kia chứa các cặp gồm hai tập con. Loại phần tử và lực lượng của chúng khác nhau.
+
+**Cho rằng có thể liệt kê hết tập con của một tập vô hạn bằng vòng lặp hữu hạn.** Công thức `2^n` áp dụng trực tiếp cho tập hữu hạn. Với tập vô hạn, cần dùng lập luận về lực lượng và các định lý của lý thuyết tập hợp.
+
+## 13. Quy trình giải bài toán về tập lũy thừa
+
+Khi gặp bài toán liên quan đến `P(A)`, hãy thực hiện:
+
+1. **Xác định tập gốc:** ghi rõ các phần tử và miền của `A`.
+2. **Xác định phần tử của tập lũy thừa:** mỗi phần tử cần xét là một tập `X`, không phải một phần tử đơn lẻ của `A`.
+3. **Chuyển về quan hệ tập con:** dùng `X ∈ P(A) ⇔ X ⊆ A`.
+4. **Nếu tập hữu hạn, đếm lựa chọn:** mỗi phần tử được chọn hoặc không chọn, dẫn đến `2^n` tập con.
+5. **Nếu so sánh hai tập lũy thừa:** dùng quan hệ `A ⊆ B ⇔ P(A) ⊆ P(B)`.
+6. **Nếu có phép toán tập hợp:** kiểm tra từng đẳng thức bằng cách lấy một tập `X` tùy ý và chuyển điều kiện thành quan hệ bao hàm.
+7. **Nếu cài đặt:** chọn bitmask hoặc cấu trúc phù hợp, đồng thời tính đến kích thước đầu ra theo hàm mũ.
+
+## 14. Tự kiểm tra
+
+1. Nếu `A = {1,2}`, hãy liệt kê `P(A)` và cho biết số phần tử của nó.
+2. `P(∅)` bằng gì? Vì sao `P(∅)` không bằng `∅`?
+3. Nếu `A ⊆ B`, quan hệ nào luôn đúng giữa `P(A)` và `P(B)`?
+4. Có phải `P(A ∪ B) = P(A) ∪ P(B)` trong mọi trường hợp không? Hãy đưa ra phản ví dụ.
+5. Một tập có 8 phần tử phân biệt có bao nhiêu tập con?
+6. Vì sao tập tất cả các quan hệ từ `A` đến `B` là `P(A × B)`?
+7. Với tập có 20 phần tử, vì sao việc lưu tất cả tập con có thể tốn nhiều bộ nhớ?
+8. Phát biểu cốt lõi của định lý Cantor về `P(A)` là gì?
+
+**Gợi ý trả lời:**
+
+1. `P(A) = {∅, {1}, {2}, {1,2}}`; có 4 phần tử.
+2. `P(∅) = {∅}` vì tập rỗng có đúng một tập con là chính nó. `P(∅)` chứa một phần tử, còn `∅` không chứa phần tử nào.
+3. `P(A) ⊆ P(B)` vì mọi tập con của `A` cũng là tập con của `B`.
+4. Không. Với `A={1}`, `B={2}`, tập `{1,2}` thuộc `P(A∪B)` nhưng không thuộc `P(A)∪P(B)`.
+5. `2^8 = 256` tập con.
+6. Một quan hệ từ `A` đến `B` là một tập con bất kỳ của `A × B`.
+7. Có `2^20 = 1.048.576` tập con; mỗi tập con còn cần lưu nội dung hoặc cách biểu diễn của nó.
+8. Với mọi tập `A`, tập lũy thừa `P(A)` có lực lượng lớn hơn `A`.
+
+## Kết luận
+
+Tập lũy thừa `P(A)` là tập gồm tất cả tập con của `A`, bao gồm tập rỗng và chính `A`. Với tập hữu hạn có `n` phần tử, nó có `2^n` phần tử; quan hệ bao hàm được bảo toàn qua phép lấy tập lũy thừa: `A ⊆ B` khi và chỉ khi `P(A) ⊆ P(B)`. Tập lũy thừa còn liên hệ với hàm đặc trưng, bitmask, quan hệ và không gian cấu hình. Trong khoa học máy tính, cấu trúc này vừa là công cụ mô hình hóa các lựa chọn vừa giải thích sự tăng trưởng hàm mũ của nhiều thuật toán vét cạn; với tập vô hạn, định lý Cantor cho biết tập lũy thừa luôn có lực lượng lớn hơn tập ban đầu.

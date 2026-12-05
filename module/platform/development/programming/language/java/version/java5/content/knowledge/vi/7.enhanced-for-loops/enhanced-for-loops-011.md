@@ -1,310 +1,899 @@
-# Vòng lặp lồng nhau và kiểm soát luồng bằng break, continue
+# Vòng lặp lồng nhau và kiểm soát luồng bằng `break`, `continue`
 
-## 1. Mỗi vòng lặp quản lý một tầng duyệt
+> **Chương:** Vòng lặp for-each · **Module:** `JAVA_VERSION_JAVA5`  
+> **Trọng tâm:** Sử dụng vòng lặp **enhanced `for`** (for-each) lồng nhau để duyệt mảng, collection và các nhóm dữ liệu; xác định chính xác phạm vi tác động của `break`, `continue` và các **nhãn vòng lặp** (*labeled statements*). Đây là cơ chế có từ Java 5 và vẫn được dùng trực tiếp trong Java hiện đại.
 
-Vòng lặp for-each có thể nằm trong thân một vòng lặp khác. Tình huống quen thuộc là duyệt nhiều hàng, mỗi hàng chứa nhiều giá trị:
+## 1. Mục tiêu bài học
+
+Sau bài này, bạn có thể:
+
+1. Viết for-each lồng nhau để duyệt `int[][]`, `List<List<T>>` và `Map<K, List<V>>`.
+2. Giải thích khi nào `break` chỉ thoát vòng lặp trong cùng, khi nào `continue` chỉ chuyển sang lượt tiếp theo của vòng lặp đó.
+3. Dùng `break label;` để thoát **một vòng lặp được gắn nhãn** khi đã tìm thấy dữ liệu.
+4. Dùng `continue label;` để chuyển sang **lượt tiếp theo của một vòng lặp bao ngoài** khi muốn bỏ qua cả nhóm.
+5. Phân biệt `break`, `continue`, `return` và hành vi của `break` trong `switch` lồng bên trong vòng lặp.
+6. Nhận biết giới hạn của for-each: không có chỉ số tự động, không thể thay đổi cấu trúc collection tùy ý khi đang duyệt, và phải xử lý dữ liệu `null` đúng cách.
+7. Chọn phương án rõ ràng, dễ bảo trì cho việc tìm kiếm, lọc hoặc tổng hợp dữ liệu.
+
+**Quy tắc cần ghi nhớ sớm:** Không có nhãn, `break` và `continue` tác động tới **cấu trúc lặp gần nhất đang bao quanh lệnh đó** (với `break`, `switch` gần nhất cũng có thể là đích). Có nhãn, chúng tác động tới **câu lệnh được chỉ định** theo các quy tắc của Java; `continue label` chỉ hợp lệ nếu nhãn xác định một vòng lặp bao ngoài.
+
+## 2. Nhắc lại cú pháp enhanced for-each
+
+For-each là cú pháp do Java 5 bổ sung:
+
+```java
+for (ElementType element : source) {
+    // Xử lý một phần tử.
+}
+```
+
+`source` phải có kiểu mảng hoặc kiểu triển khai `Iterable`. Trình biên dịch xác định cách duyệt theo loại nguồn:
+
+```java
+int[] numbers = {1, 2, 3};
+
+for (int number : numbers) {
+    System.out.println(number);
+}
+
+List<String> cities = List.of("Hà Nội", "Đà Nẵng");
+
+for (String city : cities) {
+    System.out.println(city);
+}
+```
+
+`List.of(...)` được bổ sung từ Java 9; cú pháp for-each trong cả hai ví dụ vẫn là đặc trưng từ Java 5.
+
+Khi nguồn là một `Iterable<T>`, for-each sử dụng một `Iterator` để đi qua các phần tử. Về mặt khái niệm, mã:
+
+```java
+for (String city : cities) {
+    System.out.println(city);
+}
+```
+
+tương đương với ý tưởng:
+
+```java
+for (Iterator<String> it = cities.iterator(); it.hasNext(); ) {
+    String city = it.next();
+    System.out.println(city);
+}
+```
+
+Đây là mô hình giải thích cơ chế duyệt; trình biên dịch còn phải xử lý chi tiết kiểu generic và phạm vi biến. Với **mảng**, enhanced for được biên dịch theo dạng duyệt các vị trí trong mảng.
+
+Tính chất quan trọng:
+
+- Mỗi vòng lặp lấy **từng phần tử** của nguồn theo thứ tự lặp do nguồn quy định.
+- Biến phần tử (ví dụ `city`) được khai báo trong vòng lặp; nó không cung cấp chỉ số.
+- Gán lại biến phần tử **không đồng nghĩa** thay đổi ô chứa phần tử trong mảng hoặc collection.
+- Thứ tự duyệt một `List` có thứ tự phần tử theo chỉ số; với `Set` hoặc `Map.entrySet()`, thứ tự tùy cấu trúc dữ liệu và hợp đồng iterator.
+- Nếu biểu thức nguồn cần duyệt là `null`, vòng lặp sẽ ném `NullPointerException` khi bắt đầu duyệt.
+
+## 3. For-each lồng nhau: một vòng cho nhóm, một vòng cho phần tử
+
+Để duyệt mảng hai chiều `int[][]`, viết hai for-each:
+
+```java
+int[][] grid = {
+    {1, 2, 3},
+    {4, 5},
+    {6, 7, 8, 9}
+};
+
+for (int[] row : grid) {
+    for (int value : row) {
+        System.out.print(value + " ");
+    }
+    System.out.println();
+}
+```
+
+Kết quả:
+
+```text
+1 2 3
+4 5
+6 7 8 9
+```
+
+Ở mỗi lượt của vòng ngoài, `row` trỏ tới một mảng con. Vòng trong duyệt hết mảng con đó trước khi vòng ngoài lấy hàng tiếp theo. Độ dài các hàng có thể khác nhau, vì `int[][]` là **mảng gồm các mảng**, không bắt buộc có hình chữ nhật.
+
+Sơ đồ:
+
+```text
+for (row : grid)
+    |
+    +-- row 0: for (value : row) --> 1, 2, 3
+    |
+    +-- row 1: for (value : row) --> 4, 5
+    |
+    +-- row 2: for (value : row) --> 6, 7, 8, 9
+```
+
+Với collection, cấu trúc tương tự:
+
+```java
+List<List<String>> groups = List.of(
+    List.of("An", "Bình"),
+    List.of("Chi"),
+    List.of("Dung", "Hà")
+);
+
+for (List<String> group : groups) {
+    for (String name : group) {
+        System.out.println(name);
+    }
+}
+```
+
+For-each lồng nhau phù hợp khi dữ liệu có **cấu trúc phân cấp đơn giản**: nhóm → phần tử, hàng → ô, đơn hàng → chi tiết. Không cần dùng vòng lặp theo chỉ số nếu thuật toán không phụ thuộc vào vị trí của phần tử.
+
+## 4. `break` không nhãn: thoát đúng một vòng lặp gần nhất
+
+`break;` kết thúc ngay **vòng lặp gần nhất bao quanh câu lệnh**; chương trình tiếp tục ở câu lệnh sau vòng lặp đó. Với các vòng lặp lồng nhau, vòng ngoài **vẫn có thể tiếp tục**.
+
+Ví dụ: chỉ in các số ở mỗi hàng cho đến khi gặp một số có phần dư bằng 2 khi chia 3:
 
 ```java
 int[][] rows = {
-    {1, 0, 2},
+    {1, 2, 3},
+    {4, 5, 6},
+    {7, 8, 9}
+};
+
+for (int[] row : rows) {
+    for (int number : row) {
+        if (number % 3 == 2) {
+            break; // Chỉ thoát vòng for-each của number.
+        }
+        System.out.print(number + " ");
+    }
+}
+```
+
+Kết quả:
+
+```text
+1 4 7
+```
+
+Diễn tiến:
+
+| Hàng đang xét | Thao tác | Kết quả |
+| --- | --- | --- |
+| `{1, 2, 3}` | In `1`; gặp `2` thì `break` | Bỏ phần còn lại của hàng này |
+| `{4, 5, 6}` | In `4`; gặp `5` thì `break` | Vòng ngoài vẫn sang hàng tiếp |
+| `{7, 8, 9}` | In `7`; gặp `8` thì `break` | Kết thúc duyệt |
+
+**Hiểu sai phổ biến:** `break;` trong vòng trong **không tự thoát mọi vòng lặp**. Nếu cần dừng cả quá trình tìm kiếm, hãy dùng `break` có nhãn, `return` trong phương thức phù hợp hoặc thiết kế tách thành một hàm nhỏ.
+
+## 5. `continue` không nhãn: bỏ qua phần còn lại của lượt lặp gần nhất
+
+`continue;` **không kết thúc toàn bộ vòng lặp**. Nó bỏ qua phần mã còn lại trong lượt hiện tại và bắt đầu lượt kế tiếp của vòng lặp gần nhất.
+
+```java
+int[][] rows = {
+    {1, 2, 3},
+    {4, 5, 6},
+    {7, 8, 9}
+};
+
+for (int[] row : rows) {
+    for (int value : row) {
+        if (value % 2 == 0) {
+            continue; // Bỏ qua số chẵn trong vòng trong.
+        }
+        System.out.print(value + " ");
+    }
+}
+```
+
+Kết quả:
+
+```text
+1 3 5 7 9
+```
+
+Ở đây, gặp `2` chỉ khiến vòng trong bỏ qua thao tác in `2`. Vòng trong vẫn có thể đọc `3` trong **cùng hàng**. Sau khi vòng trong hết phần tử, vòng ngoài mới chuyển sang hàng tiếp theo.
+
+So sánh nhanh:
+
+| Lệnh đặt trong vòng trong | Điều bị bỏ qua/thoát | Vòng ngoài có tiếp tục không? |
+| --- | --- | --- |
+| `break;` | Toàn bộ phần còn lại của **vòng trong** | Có, nếu vòng ngoài vẫn còn phần tử |
+| `continue;` | Phần mã còn lại của **một lượt vòng trong** | Có, sau khi vòng trong hoàn tất |
+| `return;` | Toàn bộ phần còn lại của **phương thức** | Không, phương thức đã kết thúc |
+
+Chỉ có thể dùng `return` khi muốn kết thúc phương thức hiện tại và kiểu trả về cho phép. Dùng `return` trong phương thức có kiểu trả về khác `void` phải trả về giá trị tương ứng.
+
+## 6. Thoát vòng ngoài bằng `break label;`
+
+Một **nhãn** (*label*) là định danh theo sau bởi dấu hai chấm `:`, đặt ngay trước câu lệnh muốn gắn nhãn:
+
+```java
+search:
+for (String[] group : groups) {
+    // ...
+}
+```
+
+`break search;` kết thúc câu lệnh được gắn nhãn `search`, kể cả khi lệnh này nằm sâu trong nhiều vòng lặp.
+
+### 6.1. Ví dụ tìm phần tử đầu tiên
+
+```java
+String[][] codes = {
+    {"A1", "A2"},
+    {"B1", "B2"},
+    {"C1", "C2"}
+};
+
+boolean found = false;
+
+search:
+for (String[] group : codes) {
+    for (String code : group) {
+        if ("B1".equals(code)) {
+            found = true;
+            break search; // Thoát cả vòng ngoài mang nhãn search.
+        }
+    }
+}
+
+System.out.println(found); // true
+```
+
+Luồng thực thi:
+
+```text
+search: vòng ngoài
+  nhóm A -> kiểm tra A1, A2
+  nhóm B -> kiểm tra B1 -> match
+                              |
+                         break search
+                              |
+                              v
+              câu lệnh sau toàn bộ vòng search
+```
+
+Với `break;` không nhãn trong trường hợp này, chương trình chỉ thoát vòng quét các `code` của nhóm B rồi vẫn quét nhóm C. `break search;` phù hợp khi tìm thấy một phần tử là đủ và muốn **dừng toàn bộ quá trình duyệt**.
+
+### 6.2. Chữ ký của nhãn cần đặt đúng chỗ
+
+Hợp lệ:
+
+```java
+outer:
+for (List<String> group : groups) {
+    for (String name : group) {
+        if ("Chi".equals(name)) {
+            break outer;
+        }
+    }
+}
+```
+
+Nhãn `outer` gắn cho **vòng for-each ngoài**. Tên nhãn không phải biến, không phải chuỗi và không phải tên phương thức; viết `break outer;` trực tiếp, không viết `break "outer";`.
+
+Java không có câu lệnh `goto` để nhảy tùy ý. Lệnh `break label` chỉ có thể hướng tới một câu lệnh được gắn nhãn **bao ngoài** tại vị trí sử dụng.
+
+## 7. Chuyển sang nhóm kế tiếp bằng `continue label;`
+
+`continue outer;` nhảy tới **lượt tiếp theo** của vòng lặp có nhãn `outer`, bỏ qua phần còn lại của lượt ngoài đang xét, bao gồm cả những phần tử chưa duyệt trong vòng trong.
+
+Ví dụ: bỏ qua **toàn bộ hàng** nếu hàng đó có giá trị âm:
+
+```java
+import java.util.Arrays;
+
+int[][] rows = {
+    {1, 2},
     {3, -1, 4},
     {5, 6}
 };
 
+nextRow:
 for (int[] row : rows) {
+    for (int value : row) {
+        if (value < 0) {
+            continue nextRow;
+        }
+    }
+    System.out.println(Arrays.toString(row));
+}
+```
+
+Kết quả:
+
+```text
+[1, 2]
+[5, 6]
+```
+
+Cách chạy:
+
+- Hàng `{1, 2}`: không có số âm; vòng trong kết thúc, hàng được in.
+- Hàng `{3, -1, 4}`: gặp `-1`, `continue nextRow;` nhảy sang **hàng tiếp theo**. Không kiểm tra tiếp `4` và không chạy câu lệnh in.
+- Hàng `{5, 6}`: hợp lệ; được in.
+
+**So sánh với `break nextRow;`:** Nếu thay bằng `break nextRow;` ở điều kiện số âm, chương trình sẽ **kết thúc toàn bộ vòng ngoài**, vì thế hàng cuối cũng không được xử lý.
+
+### 7.1. Bốn đường đi khác nhau
+
+Giả sử hai vòng for-each được lồng như sau:
+
+```java
+outer:
+for (List<String> group : groups) {
+    for (String item : group) {
+        if (/* condition */ false) {
+            // Chọn một trong bốn lệnh tùy mục tiêu:
+            // break;
+            // continue;
+            // break outer;
+            // continue outer;
+        }
+    }
+}
+```
+
+| Lệnh | Đích điều khiển | Tác dụng |
+| --- | --- | --- |
+| `break;` | Kết thúc vòng trong | Sang phần sau vòng trong thuộc lượt ngoài hiện tại |
+| `continue;` | Lượt tiếp theo của vòng trong | Bỏ qua phần còn lại của lần xử lý `item` |
+| `break outer;` | Sau toàn bộ vòng ngoài | Dừng tìm kiếm qua mọi nhóm |
+| `continue outer;` | Lượt tiếp theo của vòng ngoài | Bỏ phần còn lại của nhóm hiện tại |
+
+Biểu thức `if (/* condition */ false)` trong ví dụ chỉ là **khung diễn giải**, không mô tả quy tắc biên dịch của một chương trình hoàn chỉnh; hãy thay bằng điều kiện thật khi viết mã.
+
+## 8. Quy tắc cú pháp và giới hạn của nhãn
+
+Java hỗ trợ **labeled statement**. Một số quy tắc quan trọng:
+
+1. Viết nhãn ở dạng `name: statement`, ví dụ `outer: for (...) { ... }`.
+2. `break name;` có thể chuyển điều khiển ra ngoài **một câu lệnh được gắn nhãn** thích hợp.
+3. `continue name;` yêu cầu nhãn chỉ định **một câu lệnh lặp** như `for`, `while` hoặc `do-while`; không thể `continue` tới một block bình thường.
+4. Đích nhãn phải bao quanh vị trí lệnh `break`/`continue` trong phạm vi hợp lệ; không thể nhảy tới một nhãn ở phương thức khác.
+5. Tên nhãn nên có nghĩa theo hành vi: `search`, `nextRow`, `outerGroup`. Tránh tạo quá nhiều nhãn khiến luồng khó đọc.
+
+Ví dụ:
+
+```java
+outer:
+for (int[] row : rows) {
+    for (int value : row) {
+        if (value == 0) {
+            continue outer; // Đúng: nhãn gắn với for-each ngoài.
+        }
+    }
+}
+```
+
+Trong khi đó:
+
+```java
+block: {
+    if (shouldStop) {
+        break block;    // Hợp lệ nếu shouldStop đã được khai báo.
+    }
+    performWork();
+}
+
+// continue block; // Không hợp lệ: block không phải vòng lặp.
+```
+
+Đoạn về `block` mang tính minh họa cú pháp; `shouldStop` và `performWork()` đại diện cho các thành phần đã được khai báo trong mã thực tế. Trong đa số bài toán duyệt collection, nhãn nên gắn trực tiếp với **vòng lặp** để người đọc dễ theo dõi.
+
+## 9. Điểm đặc biệt khi có `switch` ở bên trong vòng lặp
+
+`break;` không nhãn có thể thoát khỏi **`switch` statement gần nhất** thay vì thoát khỏi vòng for-each.
+
+Ví dụ theo cú pháp `switch` statement truyền thống, vẫn hợp lệ trên Java hiện đại:
+
+```java
+outer:
+for (List<String> group : groups) {
+    for (String item : group) {
+        switch (item) {
+            case "SKIP_GROUP":
+                continue outer; // Bỏ cả lượt nhóm ngoài.
+            case "STOP":
+                break outer;    // Kết thúc toàn bộ vòng nhóm.
+            default:
+                break;          // Chỉ thoát switch statement.
+        }
+        System.out.println(item); // Chạy sau default: break;
+    }
+}
+```
+
+Trong đoạn này, `break;` thuộc nhánh `default` sẽ kết thúc **`switch`**, rồi thực thi `System.out.println(item)`. Nó không kết thúc vòng for-each trong.
+
+Nếu dùng `switch expression` hoặc cú pháp `case ... ->` (các cải tiến của Java sau Java 5), quy tắc của `break` trong từng cấu trúc có khác biệt; hãy đọc đúng loại `switch` đang dùng. Khi muốn dừng vòng ngoài, `break outer;` vẫn nêu đích rõ ràng theo quy tắc của labeled statement.
+
+## 10. Dùng `return` thay cho nhãn khi tách tìm kiếm thành phương thức
+
+Nhiều thuật toán tìm kiếm có thể được trình bày rõ hơn khi tách thành một phương thức trả kết quả:
+
+```java
+import java.util.List;
+import java.util.Optional;
+
+static Optional<String> findFirstByPrefix(
+        List<List<String>> groups, String prefix) {
+
+    for (List<String> group : groups) {
+        for (String value : group) {
+            if (value.startsWith(prefix)) {
+                return Optional.of(value); // Thoát luôn khỏi phương thức.
+            }
+        }
+    }
+
+    return Optional.empty(); // Duyệt xong vẫn không tìm thấy.
+}
+```
+
+Sử dụng:
+
+```java
+List<List<String>> groups = List.of(
+    List.of("P-100", "X-200"),
+    List.of("A-001", "P-300")
+);
+
+Optional<String> match = findFirstByPrefix(groups, "A-");
+System.out.println(match.orElse("Không tìm thấy")); // A-001
+```
+
+API `Optional` có từ Java 8; ví dụ sử dụng nó như cách biểu diễn kết quả **có thể vắng mặt** trong Java hiện đại. Bài học về for-each, `return` và các lệnh điều khiển vẫn dựa trên những quy tắc ngôn ngữ đang có hiệu lực.
+
+**Lựa chọn theo ý định:**
+
+| Tình huống | Gợi ý |
+| --- | --- |
+| Chỉ cần dừng vòng trong, vẫn duyệt các nhóm tiếp | `break;` |
+| Cần bỏ qua một phần tử trong nhóm | `continue;` |
+| Cần dừng toàn bộ hai vòng nhưng còn xử lý phía sau trong cùng phương thức | `break outer;` |
+| Cần bỏ qua trọn một nhóm và chuyển sang nhóm tiếp | `continue outer;` |
+| Tìm được kết quả và không cần thêm việc gì trong phương thức | `return result;` |
+| Cần biến đổi dữ liệu qua nhiều bước và logic quá rối | Tách phương thức hoặc đặt tên điều kiện rõ ràng |
+
+Không cần tránh nhãn bằng mọi giá: nhãn có ích khi chỉ có một hoặc hai tầng lặp và biểu đạt trực tiếp “dừng tìm” hoặc “bỏ nhóm”. Với nhiều tầng và nhiều điều kiện, tách phương thức thường giúp bảo trì tốt hơn.
+
+## 11. For-each lồng nhau với `Map<K, List<V>>`
+
+`Map` không trực tiếp triển khai `Iterable`, nên không thể viết `for (Entry e : map)`. Hãy duyệt một view như `entrySet()`, `keySet()` hoặc `values()`.
+
+Ví dụ thống kê số lượng hàng hóa theo từng nhóm:
+
+```java
+Map<String, List<Integer>> quantities = new LinkedHashMap<>();
+quantities.put("Hà Nội", List.of(2, 3));
+quantities.put("Đà Nẵng", List.of(4, 1));
+
+for (Map.Entry<String, List<Integer>> entry : quantities.entrySet()) {
+    int total = 0;
+
+    for (int quantity : entry.getValue()) {
+        if (quantity <= 0) {
+            continue; // Bỏ số lượng không hợp lệ trong nhóm hiện tại.
+        }
+        total += quantity;
+    }
+
+    System.out.println(entry.getKey() + ": " + total);
+}
+```
+
+Kết quả:
+
+```text
+Hà Nội: 5
+Đà Nẵng: 5
+```
+
+`LinkedHashMap` được dùng để duy trì thứ tự duyệt tương ứng thứ tự thêm trong ví dụ; `HashMap` không cam kết cùng thứ tự. Nếu muốn **bỏ hẳn một nhóm** khi phát hiện giá trị âm, một `continue` không nhãn ở vòng trong là chưa đủ: cần `continue` mang nhãn gắn với vòng duyệt `entrySet()`.
+
+Ví dụ:
+
+```java
+entries:
+for (Map.Entry<String, List<Integer>> entry : quantities.entrySet()) {
+    for (Integer quantity : entry.getValue()) {
+        if (quantity == null || quantity < 0) {
+            continue entries;
+        }
+    }
+    System.out.println("Nhóm hợp lệ: " + entry.getKey());
+}
+```
+
+Với code thực tế, cần xác định rõ chính sách đối với giá trị `null`, danh sách rỗng và map bị thay đổi trong khi duyệt.
+
+## 12. Lưu ý quan trọng về `null`, biến lặp và kiểu dữ liệu
+
+### 12.1. Hàng lồng nhau có thể là `null`
+
+Mảng hai chiều trong Java là mảng của các tham chiếu mảng; một hàng có thể là `null`:
+
+```java
+int[][] matrix = {
+    {1, 2},
+    null,
+    {3, 4}
+};
+
+for (int[] row : matrix) {
+    if (row == null) {
+        continue; // Bỏ qua hàng null.
+    }
+
     for (int value : row) {
         System.out.println(value);
     }
 }
 ```
 
-Đây là đoạn câu lệnh đặt trong một phương thức. Vòng ngoài lấy từng mảng hàng; vòng trong lấy từng số của hàng hiện tại. Khi vòng trong kết thúc bình thường, chương trình chạy phần còn lại của thân vòng ngoài, rồi mới chuyển sang hàng kế tiếp.
+Trong trường hợp trên, `continue;` thuộc **vòng ngoài** vì nó không được đặt trong vòng lặp trong. Nếu bỏ kiểm tra và chạy `for (int value : row)` khi `row == null`, sẽ xảy ra `NullPointerException`.
 
-Java cho phép các hàng có độ dài khác nhau. Ở dữ liệu trên có ba hàng nhưng tám giá trị, nên nếu duyệt đầy đủ sẽ thực hiện thân vòng trong tám lần, không phải chín lần.
-
-Bài này dùng các quy tắc vẫn áp dụng trong Java hiện hành. Chương trình đầy đủ chạy với Java 17 trở lên và không cần thư viện ngoài.
-
-## 2. Bốn cách chuyển luồng cần phân biệt
-
-Trong bối cảnh hai vòng lặp lồng nhau trực tiếp, không có `switch` chen giữa:
-
-| Câu lệnh nằm trong vòng trong | Tác dụng |
-| --- | --- |
-| `continue;` | Bỏ phần còn lại của lượt vòng trong hiện tại, chuyển sang phần tử tiếp theo của chính vòng trong |
-| `break;` | Kết thúc vòng trong, rồi chạy phần sau vòng trong trong thân vòng ngoài |
-| `continue outer;` | Bỏ phần còn lại của lượt vòng ngoài hiện tại, chuyển sang lượt vòng ngoài kế tiếp |
-| `break outer;` | Kết thúc toàn bộ vòng ngoài được gắn nhãn `outer`, rồi chạy câu lệnh sau vòng ngoài |
-
-Nhãn được khai báo bằng một tên và dấu hai chấm đặt trước vòng lặp:
-
-Chẳng hạn, viết `search:` ngay trước câu lệnh `for` muốn dùng làm đích của `break search`. Các ví dụ dưới đây dùng nhãn với vòng for-each cụ thể. Nhãn không phải annotation và cũng không tạo một hàm riêng.
-
-## 3. continue không có nhãn: bỏ một phần tử của vòng gần nhất
-
-Giả sử giá trị `0` chỉ là dữ liệu cần bỏ qua, còn các giá trị khác trong cùng hàng vẫn được xử lý:
+### 12.2. Tự động unboxing có thể gây lỗi khi phần tử là `null`
 
 ```java
-int total = 0;
-for (int[] row : rows) {
-    for (int value : row) {
-        if (value == 0) {
-            continue;
-        }
-        total += value;
+List<Integer> values = new ArrayList<>();
+values.add(1);
+values.add(null);
+values.add(3);
+
+// for (int value : values) {
+//     System.out.println(value); // Có thể NPE khi lấy null và unbox.
+// }
+```
+
+Nếu dữ liệu có thể chứa `null`, duyệt bằng `Integer` và xử lý rõ:
+
+```java
+for (Integer value : values) {
+    if (value == null) {
+        continue;
+    }
+    System.out.println(value.intValue());
+}
+```
+
+### 12.3. Gán lại biến for-each không sửa phần tử gốc
+
+```java
+int[] numbers = {1, 2, 3};
+
+for (int number : numbers) {
+    number *= 10; // Chỉ thay đổi biến cục bộ number.
+}
+
+System.out.println(Arrays.toString(numbers)); // [1, 2, 3]
+```
+
+Tương tự, với collection, gán `element = newValue;` không thay vị trí trong list. Nếu muốn **cập nhật phần tử ở vị trí cụ thể**, dùng vòng `for` có chỉ số, `ListIterator.set` hoặc API thay thế phù hợp (ví dụ `List.replaceAll` trên một list hỗ trợ sửa).
+
+Nếu phần tử là một **tham chiếu tới object mutable**, gọi phương thức làm đổi trạng thái object qua tham chiếu đó vẫn có thể làm dữ liệu được quan sát qua collection thay đổi. Phân biệt thay **tham chiếu được lưu** với thay **trạng thái của object**.
+
+## 13. Tránh sửa cấu trúc collection trong khi đang for-each
+
+Với nhiều collection như `ArrayList`, enhanced for sử dụng iterator có cơ chế phát hiện thay đổi cấu trúc (*fail-fast*) theo mức đảm bảo **best effort**. Gọi `list.remove(...)` hoặc `list.add(...)` trực tiếp trong khi đang for-each có thể dẫn tới `ConcurrentModificationException`; đừng dựa vào thời điểm ngoại lệ có xuất hiện để xây dựng logic.
+
+Không nên:
+
+```java
+List<String> names = new ArrayList<>(List.of("An", "Bình", "Chi"));
+
+for (String name : names) {
+    if (name.startsWith("B")) {
+        // names.remove(name); // Có thể gây ConcurrentModificationException.
     }
 }
 ```
 
-Ở hàng `{1, 0, 2}`, sau khi gặp `0`, câu lệnh `total += value` bị bỏ qua cho đúng lượt đó. Vòng trong vẫn lấy `2`; vòng ngoài không chuyển ngay sang hàng kế tiếp.
-
-`continue` không có nghĩa là làm lại phần tử hiện tại. Trong for-each trên mảng, vòng lặp chuyển tới vị trí kế tiếp; với `Iterable`, cơ chế duyệt tiếp tục lấy phần tử tiếp theo qua iterator.
-
-Cần đặt `continue` trước công việc muốn bỏ qua. Các tác động đã xảy ra trước câu lệnh, chẳng hạn cộng vào tổng hoặc ghi log, không được tự hoàn tác.
-
-## 4. break không có nhãn: dừng vòng trong, không dừng toàn bộ việc duyệt
-
-Giả sử mỗi hàng chỉ được xử lý đến trước số âm đầu tiên:
+Nếu cần loại bỏ phần tử theo điều kiện, API phù hợp là `removeIf` (Java 8+) khi chỉ cần lọc một collection:
 
 ```java
-int total = 0;
-int completedRows = 0;
-for (int[] row : rows) {
-    for (int value : row) {
-        if (value < 0) {
-            break;
-        }
-        total += value;
+List<String> names = new ArrayList<>(List.of("An", "Bình", "Chi"));
+
+names.removeIf(name -> name.startsWith("B"));
+System.out.println(names); // [An, Chi]
+```
+
+Hoặc dùng iterator tường minh khi cần kiểm soát việc xóa ở đúng bước duyệt:
+
+```java
+Iterator<String> it = names.iterator();
+
+while (it.hasNext()) {
+    String name = it.next();
+    if (name.equals("Chi")) {
+        it.remove(); // Hợp lệ nếu iterator hỗ trợ remove().
     }
-    completedRows++;
 }
 ```
 
-Ở hàng `{3, -1, 4}`, `3` được cộng, gặp `-1` thì thoát vòng trong và không đọc `4` trong lần duyệt hàng ấy. Sau đó `completedRows++` vẫn chạy, rồi vòng ngoài tiếp tục hàng `{5, 6}`.
+**Lưu ý:** Không phải mọi collection đều cho sửa, và không phải mọi iterator đều hỗ trợ `remove()`. Những collection concurrent có thể có cơ chế iterator khác, chẳng hạn snapshot hay *weakly consistent*; quy tắc thực thi phụ thuộc loại collection. Bài toán “lọc” nên chọn API rõ ràng thay vì dùng `break`/`continue` để che vấn đề sửa collection.
 
-`break` trong đoạn này chỉ kết thúc vòng gần nhất bao quanh nó. Nó không ngầm mang nghĩa “thoát tất cả vòng lặp” hoặc “hủy toàn bộ dữ liệu hàng”.
+For-each hoạt động tốt để **đọc, tổng hợp hoặc tương tác với từng phần tử**; khi cần sửa danh sách theo chỉ số hoặc xóa khi duyệt, hãy chuyển sang công cụ đáp ứng đúng hợp đồng.
 
-Tên `completedRows` trong ví dụ đếm số lượt đã đi tới phần cuối thân vòng ngoài, không có nghĩa mọi giá trị trong các hàng đều đã được xử lý đầy đủ. Khi đặt tên biến và thiết kế thống kê, cần phân biệt hai ý nghĩa ấy.
+## 14. Chi phí, thứ tự và thiết kế thuật toán
 
-## 5. break có nhãn: dừng tìm kiếm trên toàn bộ cấu trúc
+Nếu có `R` nhóm và mỗi nhóm chứa `C` phần tử, hai vòng lặp lồng nhau thường cần tối đa `O(R × C)` lượt xử lý phần tử. Với các nhóm có kích thước khác nhau, số lượt duyệt thực tế là:
 
-Khi đã tìm thấy một giá trị và không cần duyệt thêm hàng nào, dùng nhãn cho vòng ngoài:
+\[
+\sum_{i=1}^{R} \lvert group_i \rvert
+\]
 
-```java
-boolean found = false;
-search:
-for (int[] row : rows) {
-    for (int value : row) {
-        if (value == 4) {
-            found = true;
-            break search;
-        }
-    }
-}
-System.out.println(found);
-```
+Lệnh `break outer;` có thể giúp **kết thúc sớm** khi thấy kết quả; `continue outer;` có thể bỏ qua những phần tử còn lại trong một nhóm. Tuy vậy, độ phức tạp trường hợp xấu nhất vẫn bằng tổng số phần tử nếu cần duyệt hết.
 
-`break search` kết thúc câu lệnh vòng ngoài mang nhãn `search`. Mọi phần còn lại của hai vòng bị bỏ qua và chương trình chạy `System.out.println(found)` sau vòng ngoài.
+Những điều nên đánh giá:
 
-Nếu thay bằng `break;`, chỉ vòng trong kết thúc. Vòng ngoài vẫn có thể tiếp tục các hàng sau, làm công việc thừa hoặc thay đổi kết quả nếu các câu lệnh khác còn cập nhật trạng thái.
+- **Thứ tự duyệt:** phụ thuộc cấu trúc dữ liệu (`List`, `LinkedHashMap`, `HashSet`, v.v.).
+- **Số lượt xử lý:** hai vòng for-each lồng nhau thường là tổng các phần tử; nếu mỗi phần tử lại so với **mọi phần tử** của collection khác, số cặp có thể là tích hai kích thước.
+- **Điều kiện thoát:** nếu chỉ cần một kết quả, dừng sớm có ích; nếu cần đếm tất cả, không được `break` khi gặp kết quả đầu tiên.
+- **Độ sâu:** nhiều tầng lồng nhau khiến nhãn và trạng thái khó theo dõi; cân nhắc tách phương thức.
+- **Chỉ số:** enhanced for không cho chỉ số tự động. Nếu thuật toán cần toạ độ hàng/cột, vị trí để sửa phần tử hoặc truy cập phần tử lân cận, dùng vòng lặp theo chỉ số.
 
-Nhãn phải chỉ tới một câu lệnh bao quanh vị trí `break`, nằm trong phạm vi hợp lệ. Nó không phải điểm đến tùy ý ở nơi khác trong chương trình. Đặt tên như `search`, `rowsLoop` hoặc `batches` giúp mô tả phần công việc bị dừng rõ hơn tên chung chung như `label1`.
+**Ví dụ cần chỉ số:** truy cập `matrix[row][col]` để so sánh với `matrix[row][col + 1]`. Vòng `for (int row = 0; row < matrix.length; row++)` sẽ phù hợp hơn so với tự tăng nhiều biến đếm bên trong for-each.
 
-## 6. continue có nhãn: loại cả lượt vòng ngoài
+## 15. Ví dụ hoàn chỉnh: kết hợp `break`, `continue` và nhãn
 
-Giả sử quy tắc nghiệp vụ là **hễ có số âm thì không chấp nhận cả hàng**. Khi ấy cần bỏ không chỉ các phần tử còn lại mà còn phần ghi nhận kết quả của hàng:
+Tạo tệp `EnhancedForControlDemo.java`. Chương trình này dùng `List.of` (Java 9+) và `removeIf` (Java 8+), nên chạy nguyên văn với **JDK 11+**. Cú pháp enhanced for-each, `break`, `continue` và nhãn đều vẫn dựa trên những quy tắc đã có ở Java 5.
 
 ```java
-int acceptedRows = 0;
-int acceptedTotal = 0;
-rowsLoop:
-for (int[] row : rows) {
-    int rowTotal = 0;
-    for (int value : row) {
-        if (value < 0) {
-            continue rowsLoop;
-        }
-        rowTotal += value;
-    }
-    acceptedRows++;
-    acceptedTotal += rowTotal;
-}
-```
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
-Ở hàng `{3, -1, 4}`, `3` mới được cộng vào biến tạm `rowTotal`. Gặp `-1`, `continue rowsLoop` chuyển thẳng sang hàng kế tiếp. Cả `acceptedRows++` lẫn `acceptedTotal += rowTotal` bị bỏ qua.
+public final class EnhancedForControlDemo {
+    private EnhancedForControlDemo() {}
 
-Nhờ chỉ cập nhật tổng chung sau khi kiểm tra xong một hàng, hàng bị loại không để lại tổng một phần. Nếu cộng trực tiếp `acceptedTotal += value` ngay trong vòng trong, giá trị `3` đã cộng trước khi gặp số âm sẽ **không tự bị trừ lại**. `continue` không phải một giao dịch có cơ chế hoàn tác.
-
-`rowTotal` được khởi tạo lại bằng `0` ở mỗi lượt vòng ngoài. Nếu đưa biến này ra ngoài và quên đặt lại, dữ liệu của các hàng sẽ lẫn nhau dù câu lệnh nhãn đúng cú pháp.
-
-## 7. Chương trình chạy đầy đủ để so sánh
-
-Lưu thành **`NestedLoopControlDemo.java`**:
-
-```java
-public class NestedLoopControlDemo {
     public static void main(String[] args) {
-        int[][] rows = {
-            {1, 0, 2},
-            {3, -1, 4},
-            {5, 6}
+        int[][] grid = {
+            {1, 2, -1},
+            {3, 4, 5},
+            {6, -1, 8}
         };
 
-        int ordinaryCount = 0;
-        int ordinaryTotal = 0;
-        for (int[] row : rows) {
+        // continue không nhãn: bỏ số âm hoặc số chẵn.
+        System.out.print("positive odd: ");
+        for (int[] row : grid) {
             for (int value : row) {
-                if (value == 0) {
+                if (value <= 0 || value % 2 == 0) {
                     continue;
                 }
-                if (value < 0) {
-                    break;
-                }
-                ordinaryCount++;
-                ordinaryTotal += value;
+                System.out.print(value + " ");
             }
         }
-        System.out.println("ordinary count=" + ordinaryCount
-                + ", total=" + ordinaryTotal);
+        System.out.println(); // positive odd: 1 3 5
 
-        boolean found = false;
-        int visited = 0;
+        // break có nhãn: tìm số đầu tiên lớn hơn 4, rồi dừng toàn bộ.
+        System.out.print("first > 4: ");
         search:
-        for (int[] row : rows) {
+        for (int[] row : grid) {
             for (int value : row) {
-                visited++;
-                if (value == 4) {
-                    found = true;
+                if (value > 4) {
+                    System.out.println(value);
                     break search;
                 }
             }
         }
-        System.out.println("found=" + found + ", visited=" + visited);
 
-        int acceptedRows = 0;
-        int acceptedTotal = 0;
-        rowsLoop:
-        for (int[] row : rows) {
-            int rowTotal = 0;
+        // continue có nhãn: bỏ toàn bộ hàng có số âm.
+        System.out.println("valid rows:");
+        nextRow:
+        for (int[] row : grid) {
             for (int value : row) {
                 if (value < 0) {
-                    continue rowsLoop;
+                    continue nextRow;
                 }
-                rowTotal += value;
             }
-            acceptedRows++;
-            acceptedTotal += rowTotal;
+            System.out.println(Arrays.toString(row));
         }
-        System.out.println("accepted rows=" + acceptedRows
-                + ", total=" + acceptedTotal);
+
+        // break không nhãn: mỗi nhóm dừng khi gặp "stop".
+        List<List<String>> groups = List.of(
+            List.of("a", "stop", "z"),
+            List.of("b", "c", "stop", "d")
+        );
+        System.out.print("before stop: ");
+        for (List<String> group : groups) {
+            for (String token : group) {
+                if ("stop".equals(token)) {
+                    break;
+                }
+                System.out.print(token + " ");
+            }
+        }
+        System.out.println(); // before stop: a b c
+
+        // Map cần duyệt entrySet, sau đó mới duyệt collection giá trị.
+        Map<String, List<Integer>> scores = new LinkedHashMap<>();
+        scores.put("team-A", List.of(2, 3));
+        scores.put("team-B", List.of(4));
+
+        for (Map.Entry<String, List<Integer>> entry : scores.entrySet()) {
+            int sum = 0;
+            for (int score : entry.getValue()) {
+                sum += score;
+            }
+            System.out.println(entry.getKey() + "=" + sum);
+        }
+
+        // Thay đổi cấu trúc: dùng API phù hợp sau khi lặp.
+        List<String> items = new ArrayList<>(List.of("keep", "remove", "keep"));
+        items.removeIf("remove"::equals);
+        System.out.println(items);
     }
 }
 ```
 
 Biên dịch và chạy:
 
-```shell
-javac --release 17 -Xlint:all NestedLoopControlDemo.java
-java NestedLoopControlDemo
+```bash
+javac EnhancedForControlDemo.java
+java EnhancedForControlDemo
 ```
 
-Stdout chính xác:
+Kết quả dự kiến:
 
 ```text
-ordinary count=5, total=17
-found=true, visited=6
-accepted rows=2, total=14
+positive odd: 1 3 5
+first > 4: 5
+valid rows:
+[3, 4, 5]
+before stop: a b c
+team-A=5
+team-B=4
+[keep, keep]
 ```
 
-Ba kết quả ứng với ba hợp đồng khác nhau:
+**Lưu ý trong ví dụ:** Thứ tự của `LinkedHashMap` theo thứ tự thêm phần tử giúp kết quả xác định. `List.of` được dùng cho collection chỉ đọc; danh sách `items` dùng `ArrayList` vì cần xóa theo điều kiện.
 
-| Phần chương trình | Các giá trị được dùng | Kết quả |
+## 16. Các lỗi phổ biến và cách xử lý
+
+| Lỗi hoặc ngộ nhận | Vì sao sai | Cách sửa |
 | --- | --- | --- |
-| Bỏ `0`, dừng mỗi hàng trước số âm | `1, 2, 3, 5, 6` | Có 5 giá trị, tổng 17 |
-| Tìm `4`, dừng toàn bộ khi thấy | Đã thăm `1, 0, 2, 3, -1, 4` | Thăm 6 giá trị, chưa duyệt hàng cuối |
-| Chỉ ghi nhận các hàng không có số âm | Hàng `{1, 0, 2}` và `{5, 6}` | Chấp nhận 2 hàng, tổng 14 |
+| Tưởng `break;` trong vòng trong dừng mọi vòng | `break` không nhãn chỉ thoát vòng trong gần nhất | Dùng `break outer;` hoặc `return` trong phương thức phù hợp |
+| Tưởng `continue;` bỏ luôn nhóm hiện tại | Không nhãn thì chỉ bỏ lượt của vòng lặp gần nhất | Dùng `continue outer;` gắn nhãn vòng nhóm |
+| Viết `continue label;` với nhãn gắn block thường | `continue` có nhãn phải chỉ tới vòng lặp | Gắn nhãn trực tiếp lên `for`/`while`/`do-while` |
+| Dùng `break;` trong `switch` và mong thoát vòng `for` | `break` thoát `switch` gần nhất | Dùng nhãn của vòng lặp khi cần |
+| Duyệt trực tiếp `Map` như một `Iterable` | `Map` không có giao diện `Iterable` | Duyệt `entrySet()`, `keySet()` hoặc `values()` |
+| Bỏ qua hàng `null` của mảng hai chiều | Vòng for-each trong trên `null` gây NPE | Kiểm tra `row == null` trước khi duyệt |
+| Dùng `int` để duyệt `List<Integer>` chứa `null` | Auto-unboxing `null` gây NPE | Duyệt `Integer` và kiểm tra `null` |
+| Gán lại biến của for-each để sửa phần tử | Biến là biến cục bộ của lượt lặp | Sử dụng chỉ số/iterator/ListIterator hoặc API thay thế |
+| Xóa/thêm trực tiếp trong enhanced for của `ArrayList` | Thay đổi cấu trúc ngoài iterator có thể gây CME | Dùng `removeIf` hoặc iterator được hỗ trợ |
+| Tin rằng fail-fast luôn phát hiện mọi lần sửa | Phát hiện thay đổi theo best effort | Thiết kế không sửa cấu trúc trong lúc duyệt trái hợp đồng |
+| Quá nhiều nhãn trong nhiều tầng lặp | Luồng điều khiển khó theo dõi | Tách phương thức và trả kết quả sớm |
+| Tưởng enhanced for luôn duyệt theo thứ tự thêm | Thứ tự tùy nguồn/iterator | Chọn cấu trúc có hợp đồng thứ tự phù hợp |
 
-Các bộ đếm được đặt trước hoặc sau câu lệnh chuyển luồng theo đúng ý nghĩa cần đo. Chẳng hạn, `visited++` đứng trước kiểm tra để tính cả phần tử mục tiêu vừa được tìm thấy.
+## 17. Bài tập tự kiểm tra
 
-## 8. Các quy tắc phạm vi của nhãn
-
-### continue có nhãn phải nhắm tới vòng lặp
-
-Nhãn cho `continue` phải thuộc một vòng lặp bao quanh, như `for`, `while` hoặc `do`. Không thể gắn nhãn vào một block thường rồi dùng `continue` tới block ấy.
-
-Ngược lại, `break` có nhãn có thể kết thúc một câu lệnh được gắn nhãn bao quanh, bao gồm block. Trong bài này các nhãn đều gắn với vòng lặp để mục tiêu chuyển luồng rõ ràng.
-
-### break và continue không vượt qua ranh giới phương thức hoặc lambda
-
-Một vòng for-each có thể trực tiếp dùng `break` và `continue` theo các quy tắc trên. Nhưng lời gọi `collection.forEach(item -> ...)` là một phương thức nhận lambda, không phải câu lệnh enhanced `for`.
-
-Không viết `break outer` bên trong lambda để thoát một vòng `outer` bên ngoài lambda. `return` trong lambda cũng chỉ kết thúc lần gọi thân lambda đó, không đồng nghĩa với `break` vòng for-each bên ngoài.
-
-Nếu bài toán cần dừng hoặc bỏ lượt bằng các câu lệnh này, một vòng `for (Element element : collection)` trực tiếp thường thể hiện ý định dễ hơn việc chuyển sang `forEach` rồi cố mô phỏng chuyển luồng.
-
-### Có switch bên trong thì phải xác định đúng mục tiêu
-
-`break` không nhãn kết thúc vòng lặp hoặc câu lệnh `switch` gần nhất phù hợp. Nếu đặt nó trong một `switch` nằm trong vòng trong, nó có thể chỉ thoát `switch`. `continue` nhắm tới vòng lặp, không nhắm tới `switch`.
-
-Khi đọc mã thực tế, xác định các cấu trúc bao quanh câu lệnh thay vì chỉ đếm dấu ngoặc nhọn.
-
-## 9. Giới hạn dữ liệu và tác động đã xảy ra
-
-### Hàng rỗng, hàng null và phạm vi biến
-
-Một hàng rỗng không có lượt vòng trong nào. Phần sau vòng trong vẫn chạy khi không có chuyển luồng khác. Trong thuật toán chấp nhận hàng không có số âm, điều này nghĩa là một hàng rỗng được chấp nhận với tổng `0`; nếu nghiệp vụ không cho hàng rỗng, cần kiểm tra riêng.
-
-Một phần tử hàng `null` khác với hàng rỗng. `for (int value : row)` với `row == null` gây `NullPointerException`. Hãy chọn rõ việc từ chối hay bỏ qua hàng null; không tự coi nó là hàng không có giá trị.
-
-Biến `row` và `value` chỉ tồn tại trong phạm vi vòng tương ứng. Nếu cần trả ra tọa độ tìm thấy, phải lưu thông tin trước khi `break` hoặc dùng một cách duyệt có chỉ số phù hợp. For-each không tự cung cấp chỉ số hàng/cột.
-
-### Không nhầm bỏ lượt với xóa dữ liệu
-
-`continue` chỉ bỏ một phần xử lý; nó không xóa phần tử khỏi mảng hoặc collection. `break` chỉ dừng duyệt; nó không hủy đối tượng dữ liệu.
-
-Khi duyệt collection bằng for-each, các câu lệnh này không tự tạo cơ chế sửa cấu trúc an toàn. Nếu cần xóa phần tử, dùng API hoặc iterator phù hợp với yêu cầu, thay vì cho rằng thêm `continue` sau một lệnh sửa trực tiếp sẽ bảo vệ vòng duyệt.
-
-### Khối finally vẫn cần được tính vào luồng
-
-Nếu đường đi của `break` hoặc `continue` thoát khỏi một khối `try` có `finally`, phần `finally` tương ứng vẫn được thực hiện trước khi đến đích của lệnh chuyển luồng, nếu chính `finally` không ném ngoại lệ hoặc tạo chuyển luồng khác. Vì vậy, “bỏ phần còn lại” không có nghĩa bỏ qua mọi mã dọn dẹp.
-
-Không đặt các lệnh chuyển luồng tùy tiện trong `finally` để che lấp một chuyển luồng hoặc ngoại lệ trước đó. Với ví dụ không có `try/finally` trong bài, có thể đọc luồng theo bảng đơn giản ở đầu bài.
-
-## 10. Khi nào nên tách phương thức thay cho nhiều nhãn?
-
-Một nhãn có ý nghĩa rõ có thể giúp dừng tìm kiếm qua hai tầng. Nếu nhiều nhãn và cờ trạng thái xuất hiện đan xen, tách một thao tác nhỏ thành phương thức thường dễ kiểm tra hơn.
-
-Ví dụ, khi câu hỏi duy nhất là “cấu trúc có chứa giá trị này không?”, có thể dùng `return` trong một phương thức riêng:
+### Bài 1 — Dự đoán đầu ra với `break`
 
 ```java
-static boolean contains(int[][] rows, int target) {
-    for (int[] row : rows) {
-        for (int value : row) {
-            if (value == target) {
-                return true;
-            }
+int[][] values = {{1, 2, 3}, {4, 5, 6}};
+
+for (int[] row : values) {
+    for (int n : row) {
+        if (n == 2 || n == 5) {
+            break;
         }
+        System.out.print(n + " ");
     }
-    return false;
 }
 ```
 
-Đây là phương thức minh họa đặt trong một lớp và giả định cấu trúc cùng các hàng khác `null`. `return true` kết thúc toàn bộ phương thức, còn `break search` chỉ kết thúc vòng được gắn nhãn và vẫn cho chạy mã phía sau nó trong cùng phương thức. Chọn cách nào tùy phần công việc còn cần thực hiện.
+**Câu hỏi:** Đầu ra là gì? Vòng ngoài có chạy hàng thứ hai không?
 
-Về khối lượng duyệt, cấu trúc nhiều hàng có số lượt tối đa bằng tổng độ dài các hàng nếu duyệt hết. Một vòng trong duyệt toàn bộ một tập độc lập cho mỗi phần tử vòng ngoài lại có thể tạo số lượt bằng tích hai kích thước. `break` có thể dừng sớm, nhưng không mặc nhiên làm trường hợp xấu nhất của mọi vòng lồng nhau trở nên tuyến tính.
+**Đáp án:** `1 4` (có dấu cách sau mỗi số được in). Vòng trong dừng ở `2` trong hàng đầu, nhưng vòng ngoài vẫn chạy hàng hai rồi dừng vòng trong ở `5`.
 
-## 11. Tự thực hành
+### Bài 2 — Dự đoán đầu ra với `continue`
 
-1. Đổi mục tiêu tìm kiếm trong chương trình thành `99`. Kết quả cần là `found=false`, `visited=8` vì không có chuyển luồng dừng sớm.
-2. Đổi `break search` thành `break`. Theo dõi việc vòng ngoài vẫn tiếp tục và số phần tử được thăm thay đổi như thế nào.
-3. Thêm một hàng rỗng và quyết định nó có được tính là hàng chấp nhận hay không. Cập nhật thuật toán theo quy tắc đã chọn.
-4. Cố ý cộng vào tổng chung trước khi kiểm tra xong cả hàng trong phần `rowsLoop`. Chỉ ra vì sao hàng có `-1` có thể để lại tổng một phần, rồi khôi phục cách dùng biến tạm.
-5. Thêm câu lệnh sau vòng trong trong thân vòng ngoài và kiểm tra trường hợp nào câu lệnh ấy chạy: `break`, `continue`, `break outer` hay `continue outer`.
+```java
+int[][] values = {{1, 2}, {3, 4}};
 
-Khi gặp một lệnh chuyển luồng trong vòng lồng nhau, hãy xác định mục tiêu của nó trước, rồi đánh dấu phần mã nào bị bỏ qua và phần nào vẫn chạy. Kết hợp cách đọc đó với vị trí cập nhật trạng thái sẽ giúp dự đoán chính xác kết quả và tránh ghi nhận dữ liệu dở dang.
+for (int[] row : values) {
+    for (int n : row) {
+        if (n % 2 == 0) {
+            continue;
+        }
+        System.out.print(n + " ");
+    }
+}
+```
 
-## Tài liệu đối chiếu
+**Đáp án:** `1 3`. `continue` bỏ qua các số chẵn, không bỏ qua toàn bộ hàng.
 
-- [JLS §14.14.2 — The enhanced for statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2): cơ chế duyệt for-each.
-- [JLS §14.15 — The break Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.15): mục tiêu và tác dụng của break.
-- [JLS §14.16 — The continue Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.16): bỏ lượt theo vòng lặp mục tiêu.
-- [JLS §14.7 — Labeled Statements](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.7): phạm vi và cách dùng nhãn.
+### Bài 3 — Tìm kiếm và thoát toàn bộ
+
+Cho danh sách nhóm mã:
+
+```java
+List<List<String>> groups = List.of(
+    List.of("AA", "BB"),
+    List.of("CC", "DD"),
+    List.of("EE")
+);
+```
+
+**Yêu cầu:** Viết hai vòng for-each tìm `"DD"`, sau khi tìm được dừng cả hai vòng nhưng vẫn chạy câu lệnh in kết quả trong cùng phương thức.
+
+**Gợi ý đáp án:**
+
+```java
+boolean found = false;
+
+search:
+for (List<String> group : groups) {
+    for (String code : group) {
+        if ("DD".equals(code)) {
+            found = true;
+            break search;
+        }
+    }
+}
+System.out.println(found); // true
+```
+
+### Bài 4 — Bỏ qua cả nhóm
+
+Cho `List<List<Integer>>`; cần **in ra những nhóm không chứa số âm**. Nên dùng `continue;` hay `continue outer;` khi gặp phần tử âm trong vòng trong?
+
+**Đáp án:** Dùng `continue outer;` với nhãn `outer` đặt trước vòng duyệt nhóm. `continue;` chỉ bỏ qua một số âm rồi vẫn có thể in nhầm nhóm.
+
+### Bài 5 — Tránh lỗi sửa collection
+
+Tại sao đoạn sau có thể lỗi và thay thế nào hợp lý?
+
+```java
+List<String> names = new ArrayList<>(List.of("An", "Bình", "Chi"));
+
+for (String name : names) {
+    if (name.startsWith("B")) {
+        names.remove(name);
+    }
+}
+```
+
+**Đáp án:** Thay đổi cấu trúc `ArrayList` ngoài iterator đang dùng cho for-each có thể gây `ConcurrentModificationException`. Có thể thay bằng `names.removeIf(name -> name.startsWith("B"));`.
+
+### Bài 6 — Chọn cách duyệt phù hợp
+
+Bạn cần cập nhật `matrix[r][c]` dựa trên ô bên trái `matrix[r][c - 1]`. For-each lồng nhau có phải lựa chọn tốt nhất không?
+
+**Đáp án:** Thường không. Vòng lặp theo chỉ số giúp quản lý `r`, `c` và tránh truy cập `c - 1` khi `c == 0`. For-each phù hợp hơn khi chỉ cần duyệt hoặc xử lý từng giá trị mà không cần tọa độ.
+
+## 18. Checklist ứng dụng trong Java hiện đại
+
+Trước khi đưa for-each lồng nhau vào mã sản phẩm, tự kiểm tra:
+
+- Dữ liệu đầu vào là **mảng** hay **`Iterable`**? Có khả năng chứa `null` ở cấp ngoài, cấp nhóm hoặc phần tử?
+- Vòng lặp đang làm công việc **trên từng phần tử**, **trên một nhóm** hay **tìm kết quả đầu tiên**?
+- Điều kiện dừng cần tác động tới **một vòng**, **vòng ngoài có nhãn** hay **cả phương thức**?
+- Với `continue outer;`, toàn bộ phần mã sau vòng trong cho nhóm hiện tại có được bỏ qua đúng theo yêu cầu không?
+- Có `switch` bên trong làm thay đổi đích của `break;` không?
+- Collection có bị **thay đổi cấu trúc** trong khi enhanced for đang dùng iterator không?
+- Nếu cần **thứ tự hoặc chỉ số**, cấu trúc nguồn và loại vòng lặp đã phù hợp chưa?
+- Tổ hợp các vòng lặp có quá sâu và khó đọc không? Có nên tách phương thức?
+
+## Tài liệu tham khảo chính thức
+
+- [Java Language Specification — `14.14.2 Enhanced for Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2): cú pháp và ngữ nghĩa của enhanced for.
+- [Java Language Specification — `14.15 `break` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.15): đích điều khiển và labeled break.
+- [Java Language Specification — `14.16 `continue` Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.16): đích điều khiển và labeled continue.
+- [Java Language Specification — `14.7 Labeled Statements](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.7): phạm vi và quy tắc của nhãn.
+- [Java SE API — `Iterable<T>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Iterable.html): hợp đồng tạo iterator cho for-each.
+- [Java SE API — `Iterator<E>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html): duyệt và xóa phần tử qua iterator.
+- [Java SE API — `Collection<E>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html): các phép toán như `removeIf`.
+- [Java SE API — `Map<K,V>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): các view `entrySet()`, `keySet()`, `values()`.
+
+**Ghi nhớ:** For-each lồng nhau giúp biểu đạt việc duyệt dữ liệu có nhóm một cách tự nhiên. `break;` dừng cấu trúc gần nhất, `continue;` bỏ qua lượt hiện tại; khi cần điều khiển **vòng ngoài**, đặt một nhãn có nghĩa rồi sử dụng `break label;` hoặc `continue label;`. Kết hợp quy tắc điều khiển luồng với hiểu biết về iterator, nguồn dữ liệu và tính thay đổi của collection để viết mã Java an toàn, rõ ràng và vẫn phù hợp với các JDK hiện đại.

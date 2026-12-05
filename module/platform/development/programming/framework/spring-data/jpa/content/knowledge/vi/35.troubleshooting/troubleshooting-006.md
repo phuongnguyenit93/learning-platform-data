@@ -214,7 +214,7 @@ Version không chỉ là cờ newness. Nó còn bảo vệ cập nhật đồng 
 
 ## 9. Dùng Persistable khi ID được gán trước
 
-Nếu Entity dùng assigned ID và không thể dựa vào version, có thể implement Persistable<ID> để tự xác định trạng thái mới.
+Nếu Entity dùng assigned ID và không thể dựa vào version, có thể implement `Persistable<ID>` để tự xác định trạng thái mới.
 
 Ví dụ:
 

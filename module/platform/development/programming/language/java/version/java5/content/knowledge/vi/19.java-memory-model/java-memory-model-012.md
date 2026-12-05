@@ -1,253 +1,485 @@
 # Quan hệ bộ nhớ do executor, future và collection đồng thời cung cấp
 
-## Dùng hợp đồng API để xác định điểm chuyển giao
+## 1. Vì sao API đồng thời phải có hợp đồng bộ nhớ?
 
-Khi một luồng chuẩn bị dữ liệu rồi giao công việc cho luồng khác, câu hỏi không chỉ là “task chạy ở đâu?” mà còn là “các lần ghi nào được phía nhận quan sát đúng?”.
+Khi nhiều luồng trao đổi dữ liệu, việc đặt một đối tượng vào hàng đợi hoặc gửi một tác vụ cho executor không chỉ là chuyển tham chiếu. Luồng gửi thường khởi tạo dữ liệu trước khi gửi; luồng nhận cần được bảo đảm nhìn thấy những thay đổi đó. Nếu chỉ dựa vào việc “đã gọi submit” hoặc “đã put vào queue” mà không hiểu hợp đồng bộ nhớ, chương trình có thể chứa data race.
 
-Các API trong `java.util.concurrent` công bố những quan hệ **happens-before** tại các điểm chuyển giao cụ thể. Nhờ đó, chương trình có thể dùng hợp đồng của API mà không cần biết chi tiết khóa hay biến nội bộ của thư viện.
+Java Memory Model (JMM) định nghĩa quan hệ **happens-before** (HB) để xác định những thao tác ghi nào được bảo đảm hiển thị cho thao tác đọc ở luồng khác. Ngoài monitor, volatile và thread lifecycle, thư viện đồng thời chuẩn của Java cũng định nghĩa các **memory consistency effects** cụ thể.
 
-Bài dùng Java 17+ và ba đường truyền: gửi task tới executor, nhận kết quả bằng `Future.get()` và trao đối tượng qua một collection đồng thời.
+Bài này tập trung vào ba ranh giới trao đổi dữ liệu:
 
-## Ba bảo đảm cần tách riêng
+- **Executor / ExecutorService:** thao tác trước khi gửi tác vụ có quan hệ happens-before với thao tác thực thi tác vụ.
+- **Future:** thao tác của tác vụ có quan hệ happens-before với thao tác sau khi lấy kết quả bằng get().
+- **Concurrent collections:** thao tác trước khi đưa một phần tử vào collection đồng thời có quan hệ happens-before với thao tác truy cập hoặc lấy chính phần tử đó ở luồng khác.
 
-| Cơ chế | Điểm phía gửi | Điểm phía nhận |
-| --- | --- | --- |
-| Gửi công việc | Các hành động trong luồng gửi trước khi submit task | Các hành động của task đó |
-| Nhận kết quả | Các hành động của phép tính bất đồng bộ | Các hành động sau `Future.get()` tương ứng |
-| Collection đồng thời | Các hành động trước khi đặt đối tượng vào collection | Các hành động sau khi luồng khác truy cập hoặc lấy ra đúng đối tượng ấy |
+Các hợp đồng này vẫn áp dụng trong Java hiện đại. Chúng giúp công bố dữ liệu giữa các luồng mà không cần tự thêm một biến volatile cho từng trường chỉ để truyền dữ liệu qua đúng ranh giới API.
 
-Bảo đảm tổng quát được mô tả trong [thuộc tính nhất quán bộ nhớ của `java.util.concurrent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html#MemoryVisibility). Phạm vi là những hành động và thao tác tương ứng, không phải mọi cập nhật vào mọi dữ liệu trong chương trình.
+Sau bài học, bạn có thể:
 
-Một API có thể tạo đường công bố dữ liệu an toàn mà không biến những đối tượng được công bố thành bất biến hoặc làm mọi phép cập nhật tương lai trở nên nguyên tử.
+1. Giải thích hướng truyền dữ liệu từ luồng gửi sang task và từ task về luồng nhận.
+2. Dùng Future.get() như một điểm nhận kết quả có bảo đảm hiển thị.
+3. Dùng BlockingQueue, ConcurrentMap và concurrent collection để chuyển giao đối tượng.
+4. Phân biệt công bố trạng thái trước khi gửi với các thay đổi tiếp diễn sau khi gửi.
+5. Nhận diện những điều API không bảo đảm, như snapshot nguyên tử của iterator hay tính thread-safe của đối tượng được lưu trong collection.
 
-## Ví dụ hoàn chỉnh: gửi, nhận kết quả và chuyển thông điệp
+## 2. Executor thiết lập happens-before khi bắt đầu task
 
-Lưu tệp `ConcurrentMemoryDemo.java`:
+Executor là abstraction nhận một Runnable và quyết định cách thực thi nó. ExecutorService mở rộng khả năng này bằng quản lý vòng đời, trả về Future, submit Callable và nhiều thao tác điều phối khác.
+
+Hợp đồng memory consistency của Executor quy định: **các hành động trong một luồng trước khi gửi một Runnable cho Executor happens-before việc thực thi Runnable bắt đầu**. Vì vậy, dữ liệu được thiết lập trước lời gọi execute() hoặc submit() có thể được task đọc theo quan hệ bộ nhớ đã định nghĩa.
+
+Ví dụ:
 
 ```java
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
-public final class ConcurrentMemoryDemo {
-    private ConcurrentMemoryDemo() {
+public class ExecutorPublicationDemo {
+    static final class Request {
+        int amount;
     }
 
-    static final class State {
-        int input;
-        int output;
-        boolean completed;
-    }
-
-    static final class Message {
-        int code;
-        String text;
-    }
-
-    public static void main(String[] args)
-            throws InterruptedException, ExecutionException {
+    public static void main(String[] args) {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
-            State state = new State();
-            state.input = 21;
+            Request request = new Request();
+            request.amount = 40; // Ghi trước khi gửi task
 
-            Future<Integer> calculation = executor.submit(() -> {
-                state.output = state.input * 2;
-                state.completed = true;
-                return state.output;
-            });
-
-            int returned = calculation.get();
-            System.out.println("futureResult: " + returned);
-            System.out.println("sharedOutput: " + state.output);
-            System.out.println("completed: " + state.completed);
-
-            BlockingQueue<Message> queue = new ArrayBlockingQueue<>(1);
-            Future<String> consumer = executor.submit(() -> {
-                Message received = queue.take();
-                return received.code + ":" + received.text;
-            });
-
-            Message message = new Message();
-            message.code = 7;
-            message.text = "ready";
-            queue.put(message);
-            System.out.println("queueReceived: " + consumer.get());
+            executor.execute(() ->
+                    System.out.println(request.amount)); // 40
         } finally {
-            executor.shutdownNow();
+            executor.shutdown();
         }
     }
 }
 ```
 
-Biên dịch và chạy tại thư mục chứa tệp bằng JDK 17 trở lên:
+Trường amount không cần khai báo volatile chỉ để task nhận được giá trị 40 trong ví dụ này. Ghi request.amount = 40 xảy ra trước execute(), và execute() thiết lập quan hệ happens-before với việc task bắt đầu chạy.
 
-```shell
-javac --release 17 -encoding UTF-8 -Xlint:all -Werror ConcurrentMemoryDemo.java
-java ConcurrentMemoryDemo
-```
+Điều này không biến Request thành một đối tượng tự động thread-safe. Hợp đồng bảo đảm **các thao tác trước khi gửi** được công bố cho task. Nếu luồng gửi tiếp tục sửa request.amount sau khi gửi trong khi task cũng đọc hoặc sửa trường đó, các thao tác mới có thể tạo data race và cần cơ chế đồng bộ riêng.
 
-Khi các công việc và lần chờ hoàn tất bình thường, stdout chính xác:
+### 2.1. Submit Callable và nhận kết quả qua Future
 
-```text
-futureResult: 42
-sharedOutput: 42
-completed: true
-queueReceived: 7:ready
-```
+ExecutorService.submit(Callable<T>) trả về Future<T>. Có thể xem đây là hai chiều truyền dữ liệu:
 
-Ví dụ dùng các trường thường để thấy rõ hiệu ứng của đường truyền. Không có luồng nào sửa các trường tương ứng ngoài giao thức đang được phân tích.
+1. Luồng gọi thiết lập đầu vào rồi submit; các thao tác trước submit happens-before task thực thi.
+2. Task thực hiện công việc và tạo kết quả; các thao tác của task happens-before các thao tác sau lần Future.get() tương ứng ở luồng nhận.
 
-`finally` gửi yêu cầu dừng executor, đồng thời yêu cầu ngắt công việc còn hoạt động nếu phương thức rời đi bằng ngoại lệ. Ở đường bình thường, hai lần `get()` đã nhận xong kết quả. `shutdownNow()` là yêu cầu dừng/ngắt, không phải một bảo đảm cưỡng chế mọi task bất kỳ phải dừng ngay.
-
-## Cạnh gửi task: các ghi trước submit đi tới task
-
-Trước khi gửi phép tính, `main` tạo `State` và gán `input = 21`. Task đọc `input` để tính kết quả.
-
-Quan hệ đang dùng là:
-
-```text
-main: state.input = 21
-         │ thứ tự chương trình
-main: executor.submit(task)
-         └──── happens-before ────> task: đọc state.input
-```
-
-Đây là bảo đảm của việc gửi công việc, không phải vì ta đoán worker đã được tạo mới. Pool có thể dùng lại một luồng đã tồn tại từ trước. Xem [hiệu ứng bộ nhớ của `ExecutorService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html).
-
-`Executor` không bắt buộc mọi triển khai phải chạy bất đồng bộ trong một luồng khác; một triển khai hợp lệ có thể gọi task ngay trong luồng gửi. Vì vậy không đặt giả định “submit xong thì task chưa chạy” vào thiết kế. Xem [`Executor`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executor.html).
-
-Đồng thời, submit không sao chép sâu `state`. Nếu `main` sửa `input` sau submit trong lúc task đọc, cạnh ban đầu không tự sắp thứ tự lần sửa mới đó. Cần một giao thức cập nhật riêng hoặc dữ liệu đầu vào không thay đổi trong thời gian xử lý.
-
-## Cạnh `Future.get`: tác động của task đi trở lại bên gọi
-
-Task ghi `output`, ghi `completed` và trả giá trị. `main` chỉ đọc các trường sau `calculation.get()` đã nhận được kết quả.
-
-Vì vậy không chỉ số nguyên được trả về là `42`; các tác động ghi vào `state.output` và `state.completed` trước khi task hoàn tất cũng có đường happens-before tới các đọc tiếp theo. Xem [hiệu ứng bộ nhớ của `Future`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html).
-
-Chuỗi hai chiều của ví dụ là:
-
-```text
-main chuẩn bị đầu vào
-        → gửi task
-        → task đọc và tính
-        → task ghi kết quả
-        → nhận qua Future.get()
-        → main dùng kết quả và trạng thái
-```
-
-Không cần thêm `volatile` chỉ để truyền ba trường này qua đúng hai ranh giới hiện có. Nhưng kết luận đó phụ thuộc việc không có truy cập cạnh tranh khác nằm ngoài giao thức.
-
-Chỉ giữ một đối tượng `Future` trong tay không chứng minh task đã kết thúc. `submit` trả về một phương tiện theo dõi công việc; bên gọi phải dùng các thao tác có hợp đồng phù hợp trước khi dựa vào kết quả cuối.
-
-## Các đường của `get` không có cùng ý nghĩa nghiệp vụ
-
-| Kết quả của thao tác chờ | Cách diễn giải |
-| --- | --- |
-| `get()` trả về bình thường | Có kết quả của công việc tương ứng |
-| `ExecutionException` | Phép tính đã thất bại; cần xem nguyên nhân |
-| `InterruptedException` | Luồng đang chờ bị ngắt; không coi như đã nhận kết quả thành công |
-| `TimeoutException` với `get(timeout, unit)` | Chưa nhận được kết quả trong giới hạn chờ |
-| `CancellationException` | Future đã bị hủy; không diễn giải như một kết quả thành công |
-
-Bảng tập trung vào điều kiện sử dụng kết quả, không gộp mọi ngoại lệ thành “chưa có cạnh bộ nhớ nào”. Điểm thực hành là không tiếp tục dùng các trường như kết quả nghiệp vụ hợp lệ khi đường thành công chưa xảy ra.
-
-`isDone()` có thể là `true` cả khi hoàn tất bình thường, thất bại hoặc bị hủy. Không thay việc xử lý kết quả bằng một phép kiểm tra boolean rồi giả định công việc thành công.
-
-Hủy Future cũng không bảo đảm một task đang chạy, phớt lờ ngắt, đã dừng mọi thay đổi trạng thái. Nếu có hủy hoặc timeout, thiết kế cần quy tắc về vòng đời và quyền cập nhật dữ liệu đang dùng chung.
-
-`shutdown()` chỉ yêu cầu executor ngừng nhận công việc mới và hoàn tất những công việc đã nhận; không dùng riêng lời gọi đó như thao tác chờ kết quả của một task cụ thể.
-
-## Cạnh collection: công bố chính đối tượng được chuyển
-
-Trong phần queue, `main` đã gửi task consumer trước rồi mới tạo và gán các trường của `Message`. Vì các ghi `code` và `text` xảy ra sau submit consumer, chúng không được chứng minh bằng cạnh submit ban đầu.
-
-Thay vào đó, đường truyền là:
-
-```text
-main: message.code = 7; message.text = "ready"
-                   │
-main: queue.put(message)
-                   └──── happens-before ────> consumer: queue.take() nhận message
-                                                              │
-                                                     đọc code và text
-```
-
-Các hành động trước khi đặt phần tử vào `BlockingQueue` đứng happens-before những hành động sau khi luồng khác truy cập hoặc lấy đúng phần tử đó. Vì thế consumer đọc `7:ready` mà hai trường không cần `volatile` trong giao thức chuyển giao này. Xem [`BlockingQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
-
-`consumer.get()` sau đó truyền kết quả chuỗi từ task về `main`. Có hai ranh giới nối tiếp: queue từ producer tới consumer, rồi future từ consumer tới bên in kết quả.
-
-`take()` có thể đợi phần tử xuất hiện; việc đợi là đặc điểm tiện ích của API queue này. Bảo đảm bộ nhớ được gắn với thao tác chuyển giao thành công, không phải vì một luồng đã ngủ một khoảng thời gian.
-
-## Collection an toàn luồng không tự bảo vệ mọi cập nhật của phần tử
-
-Sau khi `queue.put(message)` thành công, nếu producer tiếp tục sửa `message.text` đồng thời consumer đọc nó, những ghi mới không tự được bảo vệ bởi lần put đã xảy ra trước đó.
-
-Một chiến lược đơn giản là chuyển quyền sử dụng: producer hoàn tất thông điệp trước khi đặt vào queue rồi không sửa nó nữa. Một chiến lược khác là dùng thông điệp bất biến. Nếu thực sự cần cùng sửa phần tử, phải chọn cơ chế bảo vệ chính phần tử.
-
-Queue không clone thông điệp. Consumer nhận lại một tham chiếu tới đối tượng đã được chuyển, nên thay đổi sau công bố vẫn là thay đổi vào cùng dữ liệu.
-
-Lập luận tương tự áp dụng khi một collection chứa tham chiếu tới cấu trúc có thể thay đổi: an toàn của thao tác trên collection và an toàn của nội dung bên trong là hai câu hỏi khác nhau.
-
-## `ConcurrentMap`: đọc đúng giá trị đã được công bố
-
-`ConcurrentMap` cũng công bố bảo đảm cho các hành động trước khi đặt một đối tượng làm khóa hoặc giá trị, đối với luồng khác truy cập hoặc loại bỏ đối tượng ấy qua map. Xem [`ConcurrentMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
-
-Đoạn sau là các thành viên có thể đặt trong một lớp; cần import `ConcurrentMap` và `ConcurrentHashMap`. Nó minh họa producer và reader, không có stdout cố định vì lần đọc có thể xảy ra trước khi cài đặt:
+Ví dụ đầy đủ:
 
 ```java
-static final class Config {
-    int retries;
-}
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
-private final ConcurrentMap<String, Config> configs = new ConcurrentHashMap<>();
+public class ExecutorFutureMemoryDemo {
+    static final class Request {
+        int amount;
+    }
 
-void install() {
-    Config config = new Config();
-    config.retries = 3;
-    configs.put("service", config);
-}
+    static final class Result {
+        int doubled;
+    }
 
-Integer readRetries() {
-    Config config = configs.get("service");
-    return config == null ? null : config.retries;
+    public static void main(String[] args) throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Request request = new Request();
+            request.amount = 21;
+
+            Result result = new Result();
+            Future<?> future = executor.submit(() -> {
+                result.doubled = request.amount * 2;
+            });
+
+            future.get(); // Chờ task hoàn tất và nhận bảo đảm bộ nhớ
+            System.out.println(result.doubled); // 42
+        } finally {
+            executor.shutdown();
+        }
+    }
 }
 ```
 
-Nếu `get("service")` nhận đúng giá trị đã cài, việc khởi tạo `retries` trước put có đường công bố phù hợp. Nếu `get` trả `null`, không được coi đó là đã nhận một cấu hình hoặc một tín hiệu hoàn tất.
+Trong ví dụ, request.amount được ghi trước submit nên task thấy 21. Task ghi result.doubled = 42; sau khi future.get() trở về bình thường, luồng chính được bảo đảm nhìn thấy ghi đó.
 
-Với `ConcurrentHashMap`, quan hệ update–retrieval được mô tả theo khóa và kết quả đọc tương ứng; không phải một giao dịch chụp nhất quán toàn bộ map. Các thao tác tổng hợp như `size()` hoặc duyệt nhiều khóa không tự trở thành một hàng rào giai đoạn toàn cục. Xem [`ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html).
+Future.get() vừa là thao tác chờ/lấy kết quả, vừa là **ranh giới đồng bộ bộ nhớ được tài liệu hóa**. Nếu task trả về một đối tượng, luồng nhận cũng có thể dùng kết quả trả về thay vì chia sẻ một biến mutable bên ngoài.
 
-Map cũng không tự sắp thứ tự mọi lần sửa `config.retries` sau khi đã put. Nếu muốn cập nhật cấu hình, có thể công bố một đối tượng cấu hình mới theo thiết kế thay vì sửa tự do một đối tượng đang được nhiều luồng dùng.
+### 2.2. Future không tự làm mọi thao tác sau submit an toàn
 
-## Khả năng quan sát khác tính nguyên tử của chuỗi thao tác
+Xét:
 
-Một collection có thể bảo đảm từng thao tác an toàn luồng nhưng không làm cả chuỗi `get` rồi `put` trở thành một phép cập nhật nguyên tử.
+```java
+Request request = new Request();
+request.amount = 21;
 
-Ví dụ, đọc bộ đếm từ map rồi ghi lại giá trị tăng một có thể mất cập nhật khi hai luồng cùng làm. Cần dùng thao tác phối hợp phù hợp của cấu trúc cụ thể, chẳng hạn `merge` trên `ConcurrentHashMap`, hoặc thiết kế giá trị đếm có cơ chế đồng bộ riêng.
+Future<Integer> future = executor.submit(() -> request.amount * 2);
+request.amount = 50; // Ghi sau submit, có thể cạnh tranh với task
+```
 
-Tương tự, `Future.get()` ở cuối không sửa được các phép tăng đếm tranh chấp đã xảy ra trong hai task. Bảo đảm hiển thị kết quả và bảo đảm cách tạo kết quả là hai phần riêng của tính đúng đắn.
+Quan hệ happens-before từ submit chỉ bao phủ các thao tác trước khi gửi. Ghi request.amount = 50 xảy ra sau submit; nếu task có thể đọc cùng lúc, không có quan hệ nào trong ví dụ tự động sắp thứ tự lần ghi sau đó với lần đọc của task. Kết quả có thể phụ thuộc lịch chạy và đây là data race nếu không có đồng bộ khác.
 
-Không thêm khóa ngoài chỉ vì chưa biết thư viện dùng gì bên trong; trước hết đọc hợp đồng về tính nguyên tử và bộ nhớ của đúng thao tác đang dùng.
+Hãy áp dụng một trong các cách:
 
-## Rà soát một đường dữ liệu qua API concurrent
+- Không sửa đầu vào sau khi submit; coi nó là snapshot bất biến.
+- Sao chép dữ liệu đầu vào trước khi gửi task.
+- Dùng đối tượng bất biến có trạng thái được thiết lập đầy đủ trong constructor.
+- Nếu thật sự cần cập nhật trong lúc task chạy, đồng bộ hóa bằng lock, volatile, atomic hoặc một giao thức thread-safe phù hợp.
 
-1. Xác định luồng gửi ghi dữ liệu nào và ghi trước thao tác chuyển giao nào.
-2. Xác định thao tác nhận tương ứng: task nào, Future nào, phần tử queue nào hoặc giá trị map nào.
-3. Chỉ ra lần đọc dữ liệu nằm sau thao tác nhận thành công.
-4. Kiểm tra có ghi tiếp sau công bố hoặc có nhiều người sửa không; nếu có, bổ sung giao thức riêng.
-5. Tách timeout, hủy và thất bại khỏi việc đã nhận kết quả nghiệp vụ thành công.
-6. Với nhiều thao tác, kiểm tra tính nguyên tử của toàn chuỗi thay vì chỉ của từng thao tác.
+## 3. Future.get() công bố thao tác của task cho luồng nhận
 
-## Thực hành kiểm chứng
+Future đại diện cho kết quả của một computation có thể hoàn tất trong tương lai. Hợp đồng bộ nhớ của Future quy định: **các hành động được thực hiện bởi computation bất đồng bộ happens-before các hành động tiếp sau lần Future.get() tương ứng ở luồng khác**.
 
-1. Đổi `state.input` thành `30` trước submit; `futureResult` và `sharedOutput` phải cùng là `60` khi get thành công.
-2. Đổi thông điệp thành `code = 9`, `text = "published"` trước put; consumer phải nhận `9:published`.
-3. Vẽ hai cạnh trong phần queue: một cạnh truyền Message tới consumer và một cạnh truyền kết quả consumer tới `main`.
-4. Phân tích phiên bản sửa `message.text` sau put trong khi consumer có thể đọc; chỉ ra vì sao lần put cũ không bảo vệ cập nhật mới.
-5. Với đoạn map, giải thích sự khác nhau giữa get trả `null` và get nhận một `Config` đã được công bố; không dùng `size() > 0` làm thay thế tổng quát.
+Điều này hữu ích ngay cả khi task ghi vào một đối tượng kết quả thay vì trả về trực tiếp:
 
-Người học cần chỉ ra đúng điểm chuyển giao và đối tượng liên quan của từng bảo đảm, rồi kiểm tra riêng các cập nhật tương lai và những thao tác cần nguyên tử.
+```java
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+public class FutureResultDemo {
+    static final class Report {
+        String status;
+        int processed;
+    }
+
+    public static void main(String[] args) throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Callable<Report> task = () -> {
+                Report report = new Report();
+                report.status = "completed";
+                report.processed = 128;
+                return report;
+            };
+
+            Future<Report> future = executor.submit(task);
+            Report report = future.get();
+
+            System.out.println(report.status);    // completed
+            System.out.println(report.processed); // 128
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+Đối tượng Report được tạo và thiết lập trong task; luồng chính lấy tham chiếu qua get(). Không cần đặt từng trường status và processed thành volatile chỉ để công bố kết quả theo luồng này.
+
+### 3.1. Phân biệt get, isDone và shutdown
+
+| Thao tác | Ý nghĩa chính | Dùng làm điểm nhận kết quả có bảo đảm bộ nhớ? |
+| --- | --- | --- |
+| Future.get() | Chờ nếu cần và lấy kết quả hoặc báo lỗi | **Có**, theo memory consistency effect của Future |
+| Future.isDone() | Kiểm tra task đã hoàn tất hay chưa | Không thay thế hợp đồng lấy kết quả của get() |
+| executor.shutdown() | Ngừng nhận task mới, cho task đã gửi tiếp tục chạy | Không có nghĩa mọi task đã hoàn tất |
+| executor.awaitTermination(...) | Chờ executor kết thúc trong thời hạn | Dùng để chờ vòng đời executor; khi cần kết quả của task cụ thể, dùng Future.get() |
+
+Không nên viết:
+
+```java
+if (future.isDone()) {
+    // Đọc một biến kết quả chia sẻ mà không có ranh giới đồng bộ khác
+}
+```
+
+rồi giả định isDone() tương đương get() về mọi bảo đảm bộ nhớ. Khi cần kết quả và muốn dựa vào hợp đồng của Future, hãy gọi get() và xử lý InterruptedException, ExecutionException hoặc CancellationException theo tình huống.
+
+### 3.2. Task lỗi hoặc bị hủy
+
+get() có thể:
+
+- Trả kết quả khi task hoàn tất bình thường.
+- Ném ExecutionException nếu computation kết thúc bằng exception.
+- Ném CancellationException nếu task đã bị hủy.
+- Ném InterruptedException nếu luồng đang chờ bị interrupt.
+
+Không được bỏ qua các trường hợp này rồi coi kết quả là hợp lệ. Nếu cần tiếp tục dùng trạng thái mà task đã tạo trước khi lỗi, hãy xác định rõ hợp đồng ứng dụng và cách công bố trạng thái lỗi; đừng dựa vào một giá trị mặc định ngẫu nhiên.
+
+### 3.3. Nối các task bằng Future
+
+Nếu luồng điều phối lấy kết quả task A bằng get(), sau đó submit task B, có thể lập luận theo chuỗi happens-before:
+
+```text
+Task A ghi dữ liệu
+      |
+      v
+Future A hoàn tất
+      |
+      v
+Coordinator: FutureA.get() trở về
+      |
+      v
+Coordinator submit Task B
+      |
+      v
+Task B bắt đầu
+
+Task A writes
+  happens-before FutureA.get() returns
+  happens-before submit Task B
+  happens-before Task B execution
+```
+
+Nhờ tính bắc cầu của happens-before, Task B có thể quan sát các thao tác của Task A đã được công bố qua lần get() và lần submit tiếp theo. Chỉ việc dùng cùng một thread pool hoặc đoán hai task chạy trên cùng worker **không phải** cơ sở thay thế cho chuỗi đồng bộ này.
+
+## 4. Concurrent collections công bố phần tử giữa các luồng
+
+Các collection đồng thời trong java.util.concurrent được thiết kế để nhiều luồng truy cập theo hợp đồng riêng. Tài liệu package java.util.concurrent quy định memory consistency effect quan trọng: **các hành động trong một luồng trước khi đặt một đối tượng vào concurrent collection happens-before các hành động tiếp sau việc truy cập hoặc lấy chính phần tử đó từ collection ở luồng khác**.
+
+Điều này áp dụng cho các tình huống trao đổi phần tử qua những cấu trúc như:
+
+- BlockingQueue và các triển khai như ArrayBlockingQueue, LinkedBlockingQueue.
+- ConcurrentMap và ConcurrentHashMap.
+- ConcurrentLinkedQueue.
+- CopyOnWriteArrayList và các concurrent collection khác.
+
+### 4.1. Producer khởi tạo đối tượng rồi đưa vào BlockingQueue
+
+```java
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+
+public class QueuePublicationDemo {
+    static final class Message {
+        String payload;
+        int priority;
+    }
+
+    public static void main(String[] args) throws InterruptedException {
+        BlockingQueue<Message> queue = new LinkedBlockingQueue<>();
+
+        Thread consumer = new Thread(() -> {
+            try {
+                Message message = queue.take();
+                System.out.println(message.payload); // ready
+                System.out.println(message.priority); // 5
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        consumer.start();
+
+        Message message = new Message();
+        message.payload = "ready";
+        message.priority = 5;
+        queue.put(message); // Công bố đối tượng sau khi khởi tạo
+
+        consumer.join();
+    }
+}
+```
+
+Các thao tác gán payload và priority diễn ra trước queue.put(message). Khi consumer lấy chính phần tử đó bằng take(), các thao tác ghi trước khi đưa vào queue happens-before những thao tác tiếp sau việc lấy phần tử. Vì thế consumer thấy trạng thái đã được khởi tạo.
+
+Không cần khai báo từng trường trong Message là volatile chỉ để truyền snapshot qua queue. Đây là một trong những mục đích chính của memory consistency effect của concurrent collection.
+
+### 4.2. ConcurrentMap công bố giá trị qua put/get
+
+```java
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+
+public class MapPublicationDemo {
+    static final class Configuration {
+        String endpoint;
+        int timeoutSeconds;
+    }
+
+    public static void main(String[] args) {
+        ConcurrentMap<String, Configuration> configs =
+                new ConcurrentHashMap<>();
+
+        Configuration config = new Configuration();
+        config.endpoint = "https://api.example";
+        config.timeoutSeconds = 10;
+
+        configs.put("orders", config);
+
+        Configuration received = configs.get("orders");
+        if (received != null) {
+            System.out.println(received.endpoint);
+            System.out.println(received.timeoutSeconds);
+        }
+    }
+}
+```
+
+Các thao tác khởi tạo config trước put được công bố cho luồng khác truy cập mapping qua get. Trong ứng dụng thực tế, put và get có thể nằm ở hai luồng khác nhau; ví dụ trên đặt cùng một luồng để tập trung vào cấu trúc API.
+
+ConcurrentMap còn cung cấp các thao tác nguyên tử theo hợp đồng như putIfAbsent, replace, remove(key, value) và các phương thức cập nhật tương ứng. Những thao tác đó giải quyết tính nguyên tử của cập nhật mapping; memory consistency effect giải quyết việc công bố dữ liệu. Đây là hai khía cạnh liên quan nhưng không nên gộp làm một.
+
+## 5. Ranh giới công bố: trước khi đưa vào collection và sau khi đưa vào collection
+
+Hợp đồng concurrent collection rất hữu ích, nhưng cần hiểu chính xác phạm vi. Nó công bố các thao tác **trước khi đặt phần tử vào collection** tới thao tác truy cập/lấy phần tử tương ứng ở luồng khác.
+
+Ví dụ:
+
+```java
+Message message = new Message();
+message.payload = "initial";
+queue.put(message);             // Điểm công bố
+
+message.payload = "changed";    // Ghi sau khi công bố
+```
+
+Lần ghi "changed" xảy ra sau thao tác put. Nó không được bao phủ bởi quan hệ happens-before phát sinh từ lần đưa phần tử ban đầu. Nếu consumer đọc payload đồng thời với lần ghi sau đó, ứng dụng cần thêm đồng bộ; nếu không, có thể xảy ra data race.
+
+Các cách thiết kế tốt:
+
+1. Khởi tạo hoàn chỉnh đối tượng rồi đưa vào queue/map; sau khi công bố, không sửa trạng thái của đối tượng.
+2. Dùng đối tượng bất biến, trường final và không để tham chiếu mutable nội bộ thoát ra.
+3. Nếu cần cập nhật sau công bố, dùng lock, volatile, atomic hoặc một giao thức trao đổi trạng thái riêng.
+4. Nếu cần gửi phiên bản mới của cấu hình, tạo một snapshot mới rồi thay mapping thay vì sửa âm thầm đối tượng đang được nhiều luồng dùng.
+
+### 5.1. Collection thread-safe không làm phần tử thread-safe
+
+ConcurrentHashMap bảo vệ các thao tác mapping theo hợp đồng của nó. Nó không tự khóa tất cả trường của đối tượng Configuration được lưu làm value. Tương tự, BlockingQueue bảo vệ việc chuyển phần tử qua queue, không biến mọi phương thức của phần tử thành thread-safe.
+
+Ví dụ, nếu hai luồng cùng gọi:
+
+```java
+received.timeoutSeconds++;
+```
+
+thì phép tăng vẫn là read-modify-write trên đối tượng Configuration; queue/map không tự bảo vệ thao tác này. Hãy dùng trạng thái bất biến, AtomicInteger, hoặc một khóa riêng cho đối tượng nếu cần cập nhật đồng thời.
+
+## 6. Iterator của concurrent collection không nhất thiết là snapshot
+
+Tính thread-safe của collection không có nghĩa mọi thao tác quan sát đều trả về một snapshot nguyên tử tại một thời điểm.
+
+- Iterator của nhiều concurrent collection là **weakly consistent**: có thể phản ánh một số thay đổi diễn ra sau khi iterator được tạo, không nhất thiết phản ánh tất cả; không ném ConcurrentModificationException chỉ vì collection thay đổi đồng thời.
+- Iterator của CopyOnWriteArrayList dựa trên snapshot của mảng tại thời điểm tạo iterator; nó không thấy những sửa đổi sau thời điểm đó.
+- Một phép duyệt qua ConcurrentHashMap không phải giao dịch snapshot toàn bộ map; các mapping có thể thay đổi trong lúc duyệt.
+
+Nếu nghiệp vụ cần snapshot nhất quán của nhiều mapping hoặc nhiều trường, cần thiết kế cơ chế snapshot/đồng bộ phù hợp. Đừng suy ra tính nguyên tử của toàn bộ lần duyệt chỉ từ việc collection được gọi là concurrent.
+
+## 7. Kết hợp executor, future và concurrent collection
+
+Trong hệ thống xử lý tác vụ, các hợp đồng bộ nhớ có thể nối tiếp nhau:
+
+1. Luồng điều phối tạo và khởi tạo một task descriptor.
+2. Luồng điều phối đưa descriptor vào BlockingQueue hoặc submit một task cho executor.
+3. Worker lấy descriptor hoặc bắt đầu task; dữ liệu được công bố trước ranh giới gửi có thể được quan sát.
+4. Worker xử lý và trả kết quả qua Future.
+5. Luồng điều phối gọi Future.get() để nhận kết quả sau khi computation hoàn tất.
+
+Ví dụ tổng hợp:
+
+```java
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+
+public class PipelineMemoryDemo {
+    static final class Job {
+        final int input;
+
+        Job(int input) {
+            this.input = input;
+        }
+    }
+
+    static final class Result {
+        final int output;
+
+        Result(int output) {
+            this.output = output;
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        BlockingQueue<Job> queue = new LinkedBlockingQueue<>();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Job job = new Job(21);
+            queue.put(job);
+
+            Future<Result> future = executor.submit(() -> {
+                Job received = queue.take();
+                return new Result(received.input * 2);
+            });
+
+            Result result = future.get();
+            System.out.println(result.output); // 42
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+Ví dụ dùng queue để minh họa ranh giới công bố phần tử và Future để nhận kết quả task. Trong hệ thống thực tế, producer và consumer thường là những luồng riêng; việc quản lý số worker, thông điệp dừng, timeout, lỗi và hủy task cần được thiết kế thêm.
+
+Không phải cứ nối nhiều API đồng thời là toàn bộ pipeline tự động an toàn. Mỗi ranh giới cần được hiểu đúng:
+
+- Trước put → sau khi take phần tử tương ứng.
+- Trước submit → khi task bắt đầu thực thi.
+- Trong task → sau Future.get() tương ứng.
+- Các cập nhật khác diễn ra ngoài những ranh giới này vẫn cần quy tắc đồng bộ riêng.
+
+## 8. Các bảo đảm không nên suy diễn
+
+| Giả định sai | Bảo đảm thực tế |
+| --- | --- |
+| “Submit task xong, mọi thay đổi tương lai của đầu vào đều được công bố.” | Chỉ các thao tác trước khi submit được bao phủ bởi quan hệ executor → task. |
+| “Task xong là luồng khác tự thấy mọi biến task đã sửa.” | Dùng Future.get() hoặc cơ chế đồng bộ khác có hợp đồng bộ nhớ để nhận kết quả. |
+| “Chỉ cần future.isDone() là tương đương get().” | isDone() kiểm tra trạng thái; get() có hợp đồng lấy kết quả và memory consistency được tài liệu hóa. |
+| “Gọi shutdown() nghĩa là task đã xong và dữ liệu đã được đọc.” | shutdown() chỉ bắt đầu quá trình ngừng nhận task mới; nó không thay thế chờ kết quả cụ thể. |
+| “Đưa object vào ConcurrentMap làm mọi trường của object thread-safe.” | Nó công bố trạng thái trước khi put; sửa đổi sau đó cần đồng bộ riêng. |
+| “Concurrent collection luôn trả snapshot nguyên tử khi duyệt.” | Nhiều iterator weakly consistent; một số kiểu có snapshot riêng như CopyOnWriteArrayList. |
+| “Hai task trong cùng thread pool luôn nhìn thấy mọi ghi của nhau.” | Dựa vào hợp đồng submit/get hoặc cơ chế đồng bộ rõ ràng, không dựa vào việc đoán worker thread. |
+| “ConcurrentHashMap làm thao tác nhiều khóa thành một giao dịch.” | Tính nguyên tử chủ yếu ở các thao tác/mapping được API quy định; nhiều thao tác cần giao thức bổ sung. |
+| “BlockingQueue chỉ chuyển dữ liệu, không có ngữ nghĩa bộ nhớ.” | Việc đưa phần tử và lấy phần tử có memory consistency effect được tài liệu hóa. |
+
+## 9. Chọn API theo kiểu trao đổi dữ liệu
+
+| Nhu cầu | API phù hợp | Ranh giới bộ nhớ cần nhớ |
+| --- | --- | --- |
+| Gửi một công việc để executor thực thi | Executor.execute() | Trước execute happens-before task bắt đầu |
+| Gửi công việc và nhận kết quả | ExecutorService.submit() + Future.get() | Trước submit → task; task → sau get |
+| Trao đổi phần tử producer–consumer và có thể chờ | BlockingQueue.put/take | Trước khi put → sau khi lấy phần tử tương ứng |
+| Trao đổi phần tử không chặn | ConcurrentLinkedQueue.offer/poll | Công bố phần tử qua concurrent collection |
+| Lưu và đọc mapping đồng thời | ConcurrentMap / ConcurrentHashMap | Trước khi put key/value → sau khi truy cập mapping ở luồng khác |
+| Duyệt danh sách với snapshot iterator | CopyOnWriteArrayList | Iterator giữ snapshot tại thời điểm tạo |
+| Cần thay đổi trạng thái bên trong object sau khi công bố | Lock, volatile, atomic hoặc immutable replacement | Handoff ban đầu không đồng bộ các lần ghi sau |
+
+Các API trên không thay thế lẫn nhau. Ví dụ, ConcurrentHashMap phù hợp cho mapping dùng chung, còn BlockingQueue phù hợp để chuyển từng phần tử giữa producer và consumer. Future phù hợp để nhận kết quả của một computation cụ thể.
+
+## 10. Bài tập tự kiểm tra
+
+1. Tạo một đối tượng request, thiết lập hai trường trước ExecutorService.submit(), rồi đọc chúng trong task. Giải thích vì sao task được bảo đảm thấy trạng thái trước submit.
+2. Cho task ghi vào một đối tượng kết quả mutable. Gọi Future.get() rồi đọc trường kết quả; chỉ ra cạnh happens-before giữa task và luồng nhận.
+3. So sánh Future.get() với Future.isDone() và ExecutorService.shutdown(). API nào dùng để nhận kết quả theo hợp đồng bộ nhớ?
+4. Dùng BlockingQueue chuyển một message đã khởi tạo từ producer sang consumer. Giải thích vì sao consumer đọc được trường đã ghi trước put.
+5. Sau queue.put(message), producer tiếp tục sửa message.payload. Vì sao thao tác sửa này cần đồng bộ bổ sung nếu consumer có thể đọc đồng thời?
+6. Lưu một đối tượng cấu hình vào ConcurrentHashMap, đọc từ luồng khác. Phân biệt bảo đảm công bố của map với tính thread-safe của chính đối tượng cấu hình.
+7. Duyệt ConcurrentHashMap trong lúc luồng khác cập nhật. Vì sao iterator không phải snapshot nguyên tử của toàn bộ map?
+8. Xây chuỗi task A → Future.get() → submit task B. Dùng tính bắc cầu của happens-before để giải thích vì sao B thấy các ghi của A được công bố qua chuỗi này.
+
+## 11. Quy tắc áp dụng trong hệ thống Java hiện đại
+
+Khi chuyển dữ liệu giữa các luồng, hãy xác định chính xác **điểm công bố** và **điểm nhận**:
+
+- Với executor, khởi tạo đầu vào trước khi submit.
+- Với Future, lấy kết quả bằng get() và xử lý đầy đủ lỗi, hủy và interrupt.
+- Với concurrent collection, hoàn tất trạng thái cần công bố trước khi đưa phần tử vào collection.
+- Sau khi công bố, dùng đối tượng bất biến hoặc cơ chế đồng bộ riêng nếu cần sửa trạng thái.
+- Không giả định iterator concurrent là snapshot, và không nhầm thread-safe collection với thread-safe element.
+
+Những memory consistency effects này là một phần của hợp đồng API, không phải chi tiết phụ thuộc vào việc JVM tình cờ chạy task trên cùng CPU hay cùng worker thread. Dựa vào hợp đồng được tài liệu hóa giúp chương trình nhiều luồng dễ suy luận, kiểm thử và bảo trì hơn.
+
+## Tài liệu tham khảo
+
+- [Java SE 25 API – Executor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executor.html) — memory consistency effect từ thao tác trước khi gửi Runnable tới lúc task bắt đầu.
+- [Java SE 25 API – ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html) — hợp đồng submit task, lifecycle và quan hệ bộ nhớ.
+- [Java SE 25 API – Future](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html) — quan hệ bộ nhớ giữa computation bất đồng bộ và các thao tác sau get().
+- [Java SE 25 API – BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html) — thao tác chặn, lấy/chèn phần tử và chính sách không nhận null.
+- [Java SE 25 API – ConcurrentMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentMap.html) và [ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html) — thao tác mapping đồng thời và công bố key/value.
+- [Java SE 25 API – Package java.util.concurrent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html) — memory consistency effects của concurrent collections và tiện ích đồng thời.
+- [Java Language Specification, Java SE 25 – §17.4 Memory Model](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4) — happens-before và quy tắc bộ nhớ nền tảng.

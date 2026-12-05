@@ -1,302 +1,451 @@
 # Phân biệt `List<?>` và `List<Object>`
 
-## 1. Hai cách khai báo trả lời hai câu hỏi khác nhau
+`List<?>` và `List<Object>` trông giống nhau vì khi đọc phần tử, cả hai đều có thể cho kết quả dưới kiểu `Object`. Tuy nhiên, chúng biểu diễn **hai hợp đồng kiểu khác nhau**:
 
-Trong Java, `Object` là lớp cha của các kiểu tham chiếu, nhưng điều đó không có nghĩa `List<Object>` là kiểu cha của mọi `List<T>`.
+- `List<?>` là danh sách có **kiểu phần tử chưa biết**. Danh sách thực tế có thể là `List<String>`, `List<Integer>`, `List<Object>` hoặc kiểu tham chiếu khác. Dấu `?` được gọi là *unbounded wildcard* (wildcard không giới hạn tường minh).
+- `List<Object>` là danh sách có **kiểu phần tử được khai báo cụ thể là `Object`**. Người sử dụng biến kiểu này có thể thêm những giá trị tham chiếu thuộc nhiều lớp khác nhau, nếu danh sách cho phép thay đổi.
 
-- `List<Object>`: danh sách có kiểu phần tử được khai báo chính xác là `Object`. Qua tham chiếu này, có thể truyền các giá trị thuộc những kiểu tham chiếu khác nhau vào phương thức nhận phần tử.
-- `List<?>`: danh sách có một kiểu phần tử chưa biết. Ký hiệu đại diện không giới hạn (unbounded wildcard) `?` cho phép nhận danh sách có kiểu phần tử bất kỳ, nhưng phần mã đang giữ tham chiếu này không được tùy ý chọn kiểu phần tử để thêm vào.
+Sự khác biệt này xuất phát từ *generics* của Java 5 và vẫn quan trọng trong mọi phiên bản Java hiện đại. Hiểu đúng giúp thiết kế phương thức tái sử dụng được cho nhiều danh sách mà vẫn giữ an toàn kiểu khi biên dịch.
 
-Có thể hình dung: `List<Object>` là một chiếc hộp được thiết kế nhận nhiều loại đồ; `List<?>` là chiếc hộp có nhãn kiểu bị che đi. Chiếc hộp thứ hai vẫn có quy tắc riêng, chỉ là mã đang sử dụng chưa biết quy tắc đó.
+## 1. Nhắc lại: `List<T>` không tự động biến thành `List<Object>`
 
-Sự khác nhau này thuộc hệ thống kiểu generic, vẫn được sử dụng trong Java hiện đại. Không cần dùng kiểu thô (raw type) hoặc ép kiểu không kiểm tra để giải quyết bài toán.
-
-## 2. Vì sao `List<String>` không phải `List<Object>`?
-
-Quan hệ `String` là kiểu con của `Object` không tự chuyển thành quan hệ `List<String>` là kiểu con của `List<Object>`. Với cùng lớp generic `List`, đối số kiểu có tính bất biến (invariance).
-
-Đoạn sau chỉ minh họa lỗi, không phải chương trình chạy độc lập:
+Trong Java, `String` kế thừa `Object`:
 
 ```java
-List<String> names = new ArrayList<>();
-names.add("Lan");
-
-// List<Object> objects = names; // Lỗi biên dịch.
+String name = "Java";
+Object value = name; // Hợp lệ: String là một Object
 ```
 
-Nếu phép gán bị cấm này được cho phép, mã sử dụng `objects` có thể gọi `objects.add(100)`. Cùng danh sách đó sau đó được đọc qua `names` như thể mọi phần tử đều là `String`. Quy tắc bất biến ngăn tình huống vi phạm kiểu ngay khi biên dịch.
-
-Ngược lại, phép gán dưới đây hợp lệ:
+Nhưng **`List<String>` không phải kiểu con của `List<Object>`**, dù `String` là kiểu con của `Object`. Các kiểu generic như `List<T>` mặc định có tính **bất biến** (*invariance*) theo tham số kiểu:
 
 ```java
-List<String> names = new ArrayList<>();
-List<?> unknown = names;
+import java.util.ArrayList;
+import java.util.List;
+
+List<String> names = new ArrayList<String>();
+names.add("An");
+
+// Không biên dịch:
+// List<Object> objects = names;
+
+// Hợp lệ:
+List<?> unknownElements = names;
 ```
 
-Qua `unknown`, trình biên dịch không cho thêm một `Integer` hay một `String` tùy ý. Vì vậy, việc tham chiếu tới danh sách chuỗi dưới dạng `List<?>` không làm mất bảo đảm kiểu của `names`. Cả hai biến vẫn trỏ đến cùng danh sách; không có thao tác sao chép hay chuyển đổi phần tử.
-
-## 3. So sánh các thao tác quan trọng
-
-Bảng dưới nói về khả năng được hệ thống kiểu chấp nhận. Việc thực hiện có thành công khi chạy hay không còn phụ thuộc đối tượng danh sách cụ thể và các điều kiện như chỉ số hợp lệ.
-
-| Thao tác | `List<?>` | `List<Object>` |
-| --- | --- | --- |
-| Nhận một biến kiểu `List<String>` | Có | Không |
-| Nhận một biến kiểu `List<Integer>` | Có | Không |
-| Nhận một biến kiểu `List<Object>` | Có | Có |
-| Đọc `get(i)` vào biến `Object` | Có | Có |
-| Đọc trực tiếp `get(i)` vào biến `String` | Không | Không |
-| Thêm một `String`, `Integer` hoặc `Object` khác `null` | Không qua tham chiếu này | Có về mặt kiểu |
-| Gọi `add(null)` | Hợp lệ về mặt kiểu | Hợp lệ về mặt kiểu |
-| Gọi `clear()`, `remove(int)` | Hợp lệ về mặt kiểu | Hợp lệ về mặt kiểu |
-| Gọi `contains(Object)`, `remove(Object)` | Hợp lệ về mặt kiểu | Hợp lệ về mặt kiểu |
-
-### Đọc được dưới dạng `Object`
+Vì sao phép gán `List<Object> objects = names` phải bị cấm? Nếu được phép, chúng ta có thể thêm `Integer` qua biến `objects`, trong khi danh sách gốc yêu cầu mọi phần tử là `String`:
 
 ```java
-List<?> values = List.of("Java", "Spring");
-Object first = values.get(0);
-// String text = values.get(0); // Lỗi: kiểu phần tử chưa được biết là String.
+// Giả sử phép gán trên được cho phép (thực tế Java từ chối):
+// List<Object> objects = names;
+// objects.add(Integer.valueOf(42));
+// String first = names.get(1); // Vi phạm hợp đồng List<String>
 ```
 
-Với `List<Object>`, việc một phần tử thực tế đang là chuỗi cũng không làm kiểu trả về của `get` tự biến thành `String`:
+`List<?>` giải quyết nhu cầu **nhận danh sách với mọi kiểu phần tử** mà không cho phép thêm tùy tiện một giá trị sai kiểu vào danh sách đó.
+
+## 2. `List<?>`: danh sách có kiểu phần tử chưa được xác định
+
+Với `List<?>`, trình biên dịch biết mỗi phần tử thuộc một kiểu tham chiếu nào đó, nhưng **không biết chính xác kiểu ấy là gì** tại nơi sử dụng biến. Vì thế, ta có thể gán nhiều loại danh sách cho cùng một biến:
 
 ```java
-List<Object> values = new ArrayList<>();
-values.add("Java");
-Object first = values.get(0);
-// String text = values.get(0); // Vẫn lỗi biên dịch.
+import java.util.ArrayList;
+import java.util.List;
+
+List<String> strings = new ArrayList<String>();
+List<Integer> integers = new ArrayList<Integer>();
+List<Object> objects = new ArrayList<Object>();
+
+List<?> items;
+items = strings;  // Hợp lệ
+items = integers; // Hợp lệ
+items = objects;  // Hợp lệ
 ```
 
-Khi cần xử lý riêng một kiểu, có thể kiểm tra kiểu bằng `instanceof` trước. Tuy nhiên, nếu nghiệp vụ thực chất chỉ chứa chuỗi, `List<String>` thường biểu đạt yêu cầu rõ hơn một danh sách hỗn hợp cần kiểm tra từng phần tử.
+### 2.1. Đọc phần tử qua `List<?>`
 
-### Không được thêm giá trị khác `null` tùy ý vào `List<?>`
-
-```java
-List<?> values = new ArrayList<String>();
-// values.add("Java");       // Lỗi biên dịch.
-// values.add(42);           // Lỗi biên dịch.
-// values.add(new Object()); // Lỗi biên dịch.
-values.add(null);            // Hợp lệ; ArrayList cho phép null.
-```
-
-Dù người đọc nhìn thấy `new ArrayList<String>()`, biểu thức `values` vẫn có kiểu tĩnh `List<?>`. Quyền thao tác được kiểm tra từ kiểu tĩnh của biểu thức đang sử dụng.
-
-`null` là ngoại lệ vì có thể chuyển thành mọi kiểu tham chiếu. Điều đó chỉ giải thích tính hợp lệ khi biên dịch; một danh sách cấm `null`, hoặc không hỗ trợ thay đổi, có thể từ chối thao tác khi chạy. Đừng dùng `add(null)` như một giải pháp để lách ý nghĩa kiểu dữ liệu.
-
-## 4. `List<?>` không phải danh sách bất biến
-
-Ký hiệu `?` hạn chế việc truyền vào một phần tử có kiểu chưa xác định; nó không loại bỏ mọi phương thức thay đổi danh sách.
-
-Ví dụ minh họa trong một phương thức:
+Ta có thể gọi `get`, duyệt vòng lặp và xử lý phần tử ở mức `Object`:
 
 ```java
-List<String> names = new ArrayList<>(List.of("Lan", "Minh"));
-List<?> view = names;
+import java.util.List;
 
-view.remove(0); // Hợp lệ: tham số là chỉ số int.
-System.out.println(names); // [Minh]
-
-view.clear();
-System.out.println(names); // []
-```
-
-Cũng có thể gọi `view.remove("Minh")`, vì chữ ký của overload này nhận `Object`, không nhận `E`. `size()`, `isEmpty()`, `contains(...)`, duyệt bằng vòng lặp và lấy phần tử dưới dạng `Object` đều dùng được.
-
-Cần phân biệt ba điều:
-
-1. **Kiểu tham chiếu** quyết định trình biên dịch cho phép gọi gì.
-2. **Đối tượng danh sách cụ thể** quyết định thao tác thay đổi có được hỗ trợ khi chạy không.
-3. **Đối tượng phần tử** có thể vẫn thay đổi trạng thái được, ngay cả khi cấu trúc danh sách không cho sửa.
-
-Ví dụ, `List.of(...)` tạo danh sách không cho thay đổi cấu trúc hoặc thay thế phần tử. Gán nó vào `List<Object>` không làm danh sách trở thành có thể sửa; gán một `ArrayList` vào `List<?>` cũng không làm danh sách bất biến. Đây là hai vấn đề độc lập. Xem hợp đồng của [List trong Java 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html).
-
-## 5. Chọn chữ ký phương thức theo nhu cầu
-
-### Chỉ cần đọc các đối tượng mà không quan tâm kiểu phần tử
-
-Dùng `List<?>` để nhận được cả danh sách chuỗi, danh sách số và danh sách đối tượng:
-
-```java
-static void printAll(List<?> values) {
+public static void printValues(List<?> values) {
     for (Object value : values) {
         System.out.println(value);
     }
 }
 ```
 
-Nếu thay tham số bằng `List<Object>`, lời gọi với một biến `List<String>` sẽ bị từ chối, dù thân phương thức chỉ cần in phần tử. Tham số `List<Object>` đặt ra ràng buộc chặt hơn nhu cầu thực tế.
-
-### Chủ động thiết kế danh sách chứa nhiều kiểu giá trị
-
-Dùng `List<Object>` khi phần tử thực sự được mô hình hóa là những đối tượng bất kỳ:
+Đây là phương thức hữu ích khi việc xử lý không phụ thuộc vào kiểu phần tử cụ thể. Cùng phương thức có thể nhận `List<String>`, `List<Integer>` hoặc `List<Object>`.
 
 ```java
-List<Object> row = new ArrayList<>();
-row.add("Lan");
-row.add(25);   // int được boxing thành Integer.
-row.add(true); // boolean được boxing thành Boolean.
+import java.util.Arrays;
+
+printValues(Arrays.asList("Java", "Generics"));
+printValues(Arrays.asList(10, 20, 30));
 ```
 
-Đây là lựa chọn có chủ đích về mô hình dữ liệu. Nếu ba giá trị có vai trò cố định như tên, tuổi và trạng thái kích hoạt, một lớp hoặc `record` với trường có tên thường rõ ràng hơn. Không nên chọn `List<Object>` chỉ vì muốn phương thức nhận mọi danh sách.
-
-### Cần biết thêm về kiểu phần tử hoặc mối quan hệ giữa các tham số
-
-- Cần đọc các giá trị như `Number`: cân nhắc `List<? extends Number>`.
-- Cần thêm `Integer` vào danh sách `Integer`, `Number` hoặc `Object`: cân nhắc `List<? super Integer>`.
-- Cần dùng cùng một kiểu trong nhiều vị trí, chẳng hạn đọc rồi trả về chính kiểu đó: dùng tham số kiểu như `<T> T first(List<T> values)`.
-
-Các chữ ký này giải quyết nhu cầu khác nhau; không thể thay tất cả bằng `List<Object>` hoặc bằng `List<?>` mà vẫn giữ nguyên hợp đồng.
-
-## 6. Giới hạn “không biết kiểu” và kỹ thuật capture
-
-Một lỗi thường gặp là nghĩ đọc rồi ghi lại chính giá trị vừa đọc luôn hợp lệ trực tiếp:
+Kiểu tĩnh của `values.get(0)` là `Object`. Không thể tự suy ra đó là `String` chỉ vì ở một lời gọi cụ thể ta đã truyền `List<String>`:
 
 ```java
-static void resetFirst(List<?> values) {
-    // values.set(0, values.get(0)); // Lỗi biên dịch do capture.
+public static void inspect(List<?> values) {
+    Object first = values.get(0); // Hợp lệ nếu danh sách không rỗng
+
+    // Không biên dịch:
+    // String text = values.get(0);
 }
 ```
 
-Một phương thức trợ giúp generic có thể đặt tên `T` cho kiểu đang được che bởi wildcard:
+Lưu ý `get(0)` sẽ ném `IndexOutOfBoundsException` khi danh sách rỗng. Wildcard kiểm soát quan hệ kiểu, không bảo đảm danh sách có phần tử.
+
+### 2.2. Vì sao không thể thêm một phần tử bất kỳ?
+
+Xem đoạn mã sau:
 
 ```java
-static void resetFirst(List<?> values) {
-    resetFirstCaptured(values);
+public static void tryAdding(List<?> values) {
+    // Không biên dịch:
+    // values.add("Java");
+    // values.add(Integer.valueOf(10));
+    // values.add(new Object());
 }
+```
 
-private static <T> void resetFirstCaptured(List<T> values) {
+Nếu danh sách đang trỏ tới `List<Integer>`, việc thêm `"Java"` sẽ phá vỡ hợp đồng kiểu của danh sách. Nếu danh sách đang trỏ tới `List<String>`, việc thêm `Integer` hoặc `Object` cũng sai. Do trình biên dịch không biết kiểu phần tử thực tế, nó không cho thêm một đối tượng tham chiếu bất kỳ.
+
+**Ngoại lệ về mặt kiểu:** lời gọi `values.add(null)` được phép biên dịch vì `null` có thể gán cho mọi kiểu tham chiếu. Điều này **không bảo đảm thao tác sẽ thành công khi chạy**: danh sách không thể thay đổi có thể ném `UnsupportedOperationException`, và một số cách triển khai có thể từ chối `null`.
+
+### 2.3. `List<?>` không đồng nghĩa danh sách bất biến
+
+Wildcard giới hạn các phép **ghi giá trị có kiểu cụ thể**, chứ không biến một danh sách có thể thay đổi thành danh sách chỉ đọc. Những thao tác dưới đây vẫn hợp lệ về mặt kiểu:
+
+```java
+import java.util.List;
+
+public static void removeFirstIfPresent(List<?> values) {
     if (!values.isEmpty()) {
-        T first = values.get(0);
-        values.set(0, first);
+        values.remove(0); // Có thể xóa phần tử
     }
 }
+
+public static void clearIfSupported(List<?> values) {
+    values.clear(); // Có thể xóa tất cả phần tử
+}
 ```
 
-Trong phương thức trợ giúp, cùng một `T` liên kết kiểu đọc từ `get` với kiểu nhận vào của `set`. Đây là cách giữ nguyên an toàn kiểu, không phải biến `List<?>` thành `List<Object>`. Thao tác `set` vẫn có thể bị đối tượng danh sách không cho sửa từ chối khi chạy.
+`remove(Object)`, `remove(int)`, `clear()` và trong trường hợp thích hợp `set(index, null)` cũng không bị cấm chỉ vì wildcard. Kết quả runtime còn tùy vào danh sách cụ thể: chẳng hạn danh sách trả về từ `Arrays.asList(...)` cho phép `set` nhưng không cho phép thay đổi số phần tử.
 
-Cơ chế ngôn ngữ đứng sau cách này là [capture conversion, JLS §5.1.10](https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.1.10). Không cần nắm toàn bộ thuật toán của trình biên dịch để sử dụng nguyên tắc: đặt tên kiểu khi cần duy trì quan hệ giữa các thao tác.
+Nếu mục tiêu là ngăn sửa dữ liệu, cần thiết kế API và đối tượng danh sách theo yêu cầu về **tính bất biến/không thể thay đổi**, thay vì dựa vào `?`.
 
-## 7. Chương trình hoàn chỉnh để quan sát sự khác biệt
+## 3. `List<Object>`: danh sách thực sự có tham số kiểu là `Object`
 
-Lưu mã sau vào `WildcardVsObject.java`. Chương trình dùng Java 17 trở lên; không cần thư viện ngoài.
+Với `List<Object>`, trình biên dịch biết kiểu phần tử được khai báo là `Object`. Do mọi lớp Java thông thường đều là kiểu con của `Object`, một danh sách có thể thay đổi loại này chấp nhận nhiều giá trị tham chiếu khác nhau:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
-public class WildcardVsObject {
-    static void printAll(String label, List<?> values) {
-        System.out.println(label + values);
-    }
+List<Object> records = new ArrayList<Object>();
+records.add("An");
+records.add(Integer.valueOf(25));
+records.add(Boolean.TRUE);
+records.add(new Object());
 
-    static void addMarker(List<Object> values) {
-        values.add("marker");
-        values.add(7);
-    }
+Object item = records.get(1);
+```
 
-    private static <T> void resetFirst(List<T> values) {
-        if (!values.isEmpty()) {
-            T first = values.get(0);
-            values.set(0, first);
+Các kiểu nguyên thủy như `int` không thể làm đối số kiểu trực tiếp. Tuy vậy, Java 5 hỗ trợ *autoboxing*, vì vậy `records.add(25)` cũng hợp lệ và sẽ đóng hộp giá trị `int` thành `Integer`.
+
+Phương thức sau nhận một danh sách được khai báo chính xác là `List<Object>` và thêm sự kiện mới vào đó:
+
+```java
+import java.util.List;
+
+public static void appendEvent(List<Object> events, Object event) {
+    events.add(event);
+}
+```
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+List<Object> events = new ArrayList<Object>();
+appendEvent(events, "CREATED");
+appendEvent(events, Integer.valueOf(200));
+
+List<String> names = new ArrayList<String>();
+// Không biên dịch:
+// appendEvent(names, "CREATED");
+```
+
+Không nên đổi mọi tham số `List<?>` thành `List<Object>` chỉ vì cả hai đều đọc phần tử dưới kiểu `Object`. Làm vậy sẽ vô tình loại bỏ những lời gọi hợp lệ với `List<String>`, `List<Integer>`, `List<Customer>` và các danh sách có kiểu khác.
+
+## 4. Bảng đối chiếu các thao tác
+
+Giả sử `unknown` có kiểu `List<?>`, `objects` có kiểu `List<Object>` và cả hai đều tham chiếu một danh sách có thể thay đổi. Bảng sau nói về **kiểm tra kiểu khi biên dịch**; sự hỗ trợ thay đổi dữ liệu tại runtime vẫn do danh sách cụ thể quyết định.
+
+| Câu hỏi hoặc thao tác | `List<?>` | `List<Object>` |
+| --- | --- | --- |
+| Nhận tham chiếu từ `List<String>`? | **Có** | **Không** |
+| Nhận tham chiếu từ `List<Integer>`? | **Có** | **Không** |
+| Nhận tham chiếu từ `List<Object>`? | **Có** | **Có** |
+| Gán `get(0)` cho biến `Object`? | **Có** | **Có** |
+| Gọi `add("hello")`? | **Không** | **Có** |
+| Gọi `add(new Object())`? | **Không** | **Có** |
+| Gọi `add(null)`? | **Có** | **Có** |
+| Gọi `size()`, `contains(...)`? | **Có** | **Có** |
+| Gọi `remove(0)` hoặc `clear()`? | **Có** | **Có** |
+| Kiểu phần tử được khai báo là gì? | Một kiểu tham chiếu **chưa biết** | **`Object`** |
+
+Điểm cốt lõi là sự khác biệt ở **quyền thêm dữ liệu có kiểu và phạm vi kiểu danh sách có thể tiếp nhận**, không nằm ở việc cả hai trả về `Object` khi gọi `get`.
+
+## 5. Chọn kiểu tham số cho phương thức: trường hợp thực tế
+
+### 5.1. Chỉ cần đọc hoặc duyệt mà không cần giữ kiểu phần tử: chọn `List<?>`
+
+```java
+import java.util.List;
+
+public static int countNonNull(List<?> values) {
+    int count = 0;
+    for (Object value : values) {
+        if (value != null) {
+            count++;
         }
     }
+    return count;
+}
+```
 
-    public static void main(String[] args) {
-        List<String> names = new ArrayList<>(List.of("Lan", "Minh"));
-        List<Integer> numbers = List.of(1, 2);
-        List<Object> mixed = new ArrayList<>();
+Chữ ký này thể hiện rõ rằng phương thức đếm phần tử mà không quan tâm danh sách đang chứa `String`, `Integer` hay kiểu nào khác. Không có lý do để buộc người gọi chuyển dữ liệu sang `List<Object>`.
 
-        addMarker(mixed);
-        printAll("names = ", names);
-        printAll("numbers = ", numbers);
-        printAll("mixed = ", mixed);
+### 5.2. Cần thêm nhiều loại đối tượng vào một danh sách: chọn `List<Object>` khi đúng hợp đồng
 
-        List<?> unknown = names;
-        Object first = unknown.get(0);
-        System.out.println("first = " + first);
+```java
+import java.util.List;
 
-        resetFirst(unknown);
-        unknown.remove(0);
-        printAll("names after remove = ", names);
+public static void appendMetadata(List<Object> destination) {
+    destination.add("source=api");
+    destination.add(Integer.valueOf(202));
+}
+```
 
-        unknown.add(null);
-        printAll("names after null = ", names);
+Hàm này cần một danh sách nhận được cả chuỗi lẫn số nguyên. `List<Object>` là cách diễn đạt trực tiếp, mặc dù trong thiết kế miền nghiệp vụ thực tế, một lớp dữ liệu chuyên biệt hoặc kiểu bản ghi có cấu trúc thường dễ kiểm tra và bảo trì hơn việc trộn mọi thứ dưới `Object`.
 
-        List<Object> copy = new ArrayList<>(names);
-        copy.add(99);
-        printAll("copy = ", copy);
-        printAll("original = ", names);
+### 5.3. Cần giữ kiểu phần tử ở đầu ra: dùng tham số kiểu `<T>`
 
-        // addMarker(names);         // Không nhận List<String>.
-        // List<Object> bad = names; // Không có phép gán này.
-        // unknown.add("An");       // Không biết kiểu phần tử của unknown.
+Nếu cần nhận `List<String>` để trả về `String`, `List<Integer>` để trả về `Integer`, thì cả `List<?>` lẫn `List<Object>` đều không mô tả trọn vẹn quan hệ đó. Khai báo tham số kiểu riêng:
+
+```java
+import java.util.List;
+import java.util.NoSuchElementException;
+
+public static <T> T first(List<T> values) {
+    if (values.isEmpty()) {
+        throw new NoSuchElementException("Danh sach rong");
+    }
+    return values.get(0);
+}
+```
+
+```java
+import java.util.Arrays;
+
+String name = first(Arrays.asList("An", "Binh"));
+Integer number = first(Arrays.asList(10, 20));
+```
+
+Ở đây, `T` xuất hiện cả trong kiểu tham số `List<T>` và kiểu trả về `T`, nên giữ được quan hệ kiểu khi gọi phương thức. Với `List<?>`, kiểu trả về trực tiếp của `get` chỉ là `Object`.
+
+## 6. Wildcard có cận khi cần một họ kiểu cụ thể
+
+`List<?>` rất linh hoạt, nhưng cũng chỉ bảo đảm ta đọc được phần tử như `Object`. Nếu phương thức cần thao tác với `Number` thì `List<? extends Number>` là lựa chọn chính xác hơn:
+
+```java
+import java.util.List;
+
+public static double sum(List<? extends Number> numbers) {
+    double result = 0.0;
+    for (Number number : numbers) {
+        result += number.doubleValue();
+    }
+    return result;
+}
+```
+
+```java
+import java.util.Arrays;
+
+double a = sum(Arrays.asList(1, 2, 3));
+double b = sum(Arrays.asList(1.5, 2.5));
+```
+
+`List<? extends Number>` nhận `List<Integer>` và `List<Double>`, và cho phép đọc các phần tử như `Number`; không thể thêm một `Number` tùy ý vào danh sách vì kiểu phần tử cụ thể chưa được biết.
+
+Khi mục tiêu là đưa các giá trị `Integer` vào một danh sách đích, dùng cận dưới `? super Integer`:
+
+```java
+import java.util.List;
+
+public static void addDefaults(List<? super Integer> destination) {
+    destination.add(Integer.valueOf(10));
+    destination.add(Integer.valueOf(20));
+}
+```
+
+Chữ ký này nhận được `List<Integer>`, `List<Number>` hoặc `List<Object>`. Ngược lại, khi đọc dữ liệu từ `List<? super Integer>`, ta chỉ biết kết quả an toàn ở mức `Object`.
+
+Như vậy, có ba tình huống cần phân biệt:
+
+| Mục tiêu thiết kế | Kiểu phù hợp |
+| --- | --- |
+| Chỉ quan tâm các phần tử như những đối tượng bất kỳ | `List<?>` |
+| Cần đọc giá trị thuộc `Number` hoặc lớp con | `List<? extends Number>` |
+| Cần thêm `Integer` vào đích có kiểu phù hợp | `List<? super Integer>` |
+
+Quy tắc **PECS** (*Producer Extends, Consumer Super*) giúp ghi nhớ khi danh sách đóng vai trò nguồn tạo ra phần tử hoặc đích nhận phần tử. Đây là quy tắc thiết kế hữu ích, không thay thế việc xem xét hợp đồng cụ thể của từng phương thức.
+
+## 7. Ví dụ về wildcard capture: vẫn có thể thao tác an toàn với phần tử cùng kiểu
+
+Đối số `?` được trình biên dịch xem như một kiểu chưa biết nhưng có thể được **nắm bắt** (*capture*) thành tham số kiểu riêng trong một phương thức trợ giúp. Nhờ đó, ta có thể đổi vị trí hai phần tử của `List<?>` mà không cần biết chúng thuộc lớp nào:
+
+```java
+import java.util.List;
+
+public final class ListTools {
+    private ListTools() {
+    }
+
+    public static void swapFirstTwo(List<?> values) {
+        if (values.size() < 2) {
+            return;
+        }
+        swapCaptured(values);
+    }
+
+    private static <T> void swapCaptured(List<T> values) {
+        T first = values.get(0);
+        values.set(0, values.get(1));
+        values.set(1, first);
     }
 }
 ```
 
-Biên dịch và chạy tại thư mục chứa tệp:
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
-```shell
-javac --release 17 -encoding UTF-8 WildcardVsObject.java
-java WildcardVsObject
+List<String> names = new ArrayList<String>(
+        Arrays.asList("An", "Binh", "Chi"));
+ListTools.swapFirstTwo(names);
+System.out.println(names); // [Binh, An, Chi]
 ```
 
-Kết quả chuẩn:
-
-```text
-names = [Lan, Minh]
-numbers = [1, 2]
-mixed = [marker, 7]
-first = Lan
-names after remove = [Minh]
-names after null = [Minh, null]
-copy = [Minh, null, 99]
-original = [Minh, null]
-```
-
-Ba quan sát cần rút ra:
-
-- `printAll(List<?>)` nhận được cả ba kiểu danh sách.
-- `unknown` và `names` cùng trỏ đến một đối tượng, nên xóa hoặc thêm `null` qua `unknown` được nhìn thấy qua `names`.
-- `new ArrayList<>(names)` tạo một danh sách mới có kiểu phần tử đích là `Object`. Thêm `99` vào bản sao không thêm số vào danh sách chuỗi gốc. Đây là sao chép nông: các tham chiếu phần tử được sao chép, không phải tự động sao chép sâu các đối tượng phần tử.
+Tại phương thức public, `List<?>` cho phép nhận bất kỳ kiểu danh sách nào. Trong phương thức private, `<T>` giữ nguyên kiểu phần tử khi đọc và ghi lại các giá trị của **chính danh sách đó**. Điều này không cho phép `swapFirstTwo` thêm `Integer` tùy ý vào `List<String>`. Việc gọi `set` vẫn cần một danh sách hỗ trợ thay đổi phần tử. Cũng có thể dùng `Collections.swap(List<?>, int, int)` của thư viện chuẩn cho bài toán đổi chỗ trong thực tế.
 
 ## 8. Những nhầm lẫn cần tránh
 
-**“`?` chính là `Object`.”** Không. `Object` là một kiểu cụ thể; `?` che một kiểu cụ thể chưa biết. Việc đọc được dưới dạng `Object` không đồng nghĩa được ghi mọi `Object`.
+### 8.1. `List<?>` không phải là `List<Object>` viết tắt
 
-**“`List<Object>` nhận mọi loại `List`.”** Không. Nó nhận danh sách có đối số kiểu phù hợp là `Object`, không nhận một biến `List<String>` chỉ vì `String` kế thừa `Object`.
+`?` không mang nghĩa “phần tử có kiểu chính xác là `Object`”. Nó diễn đạt “một kiểu chưa xác định” và vì vậy có thể đại diện cho danh sách phần tử `String`, `Number`, một lớp miền nghiệp vụ hoặc `Object`.
 
-**“`List<?>` chỉ đọc và bảo đảm dữ liệu không đổi.”** Không. Nó hạn chế việc truyền phần tử chưa biết kiểu; nhiều thao tác thay đổi vẫn hợp lệ, và một tham chiếu khác cũng có thể sửa cùng đối tượng.
+### 8.2. Đọc được `Object` không có nghĩa là được phép ghi `Object`
 
-**“Ép kiểu sang `List<Object>` là cách mở quyền ghi.”** Đừng giải quyết sự bất tương thích bằng ép kiểu không kiểm tra hoặc kiểu thô. Làm vậy có thể phá vỡ bảo đảm của danh sách mà mã khác vẫn coi là `List<String>`. Hãy sửa hợp đồng phương thức, dùng wildcard có cận phù hợp hoặc tạo bản sao đúng kiểu.
+Đọc phần tử từ `List<?>` luôn an toàn khi gán cho `Object`, bởi mọi kiểu tham chiếu đều tương thích với `Object`. Nhưng ghi một `Object` bất kỳ vào danh sách có thể phá vỡ kiểu phần tử thực, nên trình biên dịch từ chối.
 
-**“Nhìn phần tử đầu tiên là đủ biết kiểu của cả danh sách.”** Không. Danh sách có thể rỗng, có `null`, hoặc được khai báo chứa nhiều kiểu. Nội dung quan sát được không thay thế khai báo kiểu.
+### 8.3. Wildcard không thay thế được hợp đồng về khả năng thay đổi
 
-## 9. Tự kiểm tra
+`List<?>` vẫn có những phương thức thay đổi cấu trúc danh sách. Khi triển khai API chỉ quan sát dữ liệu, hãy giữ thân phương thức không sửa danh sách; nếu cần công bố một danh sách không cho phép sửa từ bên ngoài, phải sử dụng một cơ chế phù hợp với hợp đồng đó.
 
-Cho đoạn mã minh họa sau:
+### 8.4. Không thể overload chỉ bằng `List<?>` và `List<Object>`
+
+Hai phương thức cùng tên và cùng số tham số dưới đây **không thể cùng tồn tại** trong một lớp:
 
 ```java
-List<String> a = new ArrayList<>(List.of("A"));
-List<?> b = a;
-List<Object> c = new ArrayList<>(a);
+// Không biên dịch nếu khai báo cả hai:
+// void process(List<?> values) { }
+// void process(List<Object> values) { }
 ```
 
-Hãy dự đoán từng dòng độc lập, với trạng thái ban đầu như trên:
+Do *type erasure*, hai chữ ký đều bị xóa về cùng dạng tham số `List`, gây xung đột chữ ký phương thức. Thông tin generic kiểm soát kiểu ở thời điểm biên dịch, nhưng không tạo ra hai overload riêng ở bytecode cho trường hợp này.
 
-1. `b.add("B");`
-2. `c.add("B");`
-3. `b.clear();`
-4. `Object item = b.get(0);`
-5. `List<Object> d = b;`
+### 8.5. Tránh raw type `List`
 
-Đáp án:
+Viết `List` mà không có đối số kiểu là sử dụng **raw type**. Cú pháp này được giữ vì tương thích với mã cũ nhưng làm yếu việc kiểm tra kiểu và có thể sinh cảnh báo. Nếu chỉ cần tiếp nhận mọi kiểu danh sách, hãy dùng `List<?>`. Nếu cần danh sách thực sự chứa các tham chiếu `Object` có thể thêm mới, hãy khai báo `List<Object>`.
 
-1. Lỗi biên dịch: không thể chọn `String` làm kiểu phần tử chưa biết.
-2. Hợp lệ và thêm vào danh sách bản sao `c`; `a` không đổi.
-3. Hợp lệ và làm rỗng cùng danh sách mà `a` trỏ tới.
-4. Hợp lệ; ở trạng thái ban đầu, `item` tham chiếu đến chuỗi `"A"`.
-5. Lỗi biên dịch: không thể coi danh sách có kiểu phần tử chưa biết là danh sách nhận mọi `Object`.
+## 9. Chương trình Java 5 hoàn chỉnh
 
-Khi chọn giữa hai kiểu, hãy hỏi: mã cần **chấp nhận một danh sách mà không quan tâm kiểu phần tử** hay cần **ghi nhiều loại đối tượng vào danh sách được khai báo chứa `Object`**? Câu hỏi thứ nhất dẫn đến `List<?>`; câu hỏi thứ hai mới phù hợp với `List<Object>`.
+Đặt đoạn mã sau vào file `WildcardVsObject.java` để quan sát khác biệt giữa hai kiểu. Các cú pháp được sử dụng đều có từ Java 5.
+
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+public class WildcardVsObject {
+    public static void printAll(List<?> values) {
+        for (Object value : values) {
+            System.out.println(value);
+        }
+    }
+
+    public static void appendMixedValues(List<Object> values) {
+        values.add("Java");
+        values.add(Integer.valueOf(5));
+    }
+
+    public static <T> T first(List<T> values) {
+        if (values.isEmpty()) {
+            throw new IllegalArgumentException("List must not be empty");
+        }
+        return values.get(0);
+    }
+
+    public static void main(String[] args) {
+        List<String> languages = new ArrayList<String>(
+                Arrays.asList("Java", "Kotlin"));
+
+        List<Integer> years = new ArrayList<Integer>(
+                Arrays.asList(2004, 2005));
+
+        // List<?> nhận được các danh sách có kiểu phần tử khác nhau.
+        printAll(languages);
+        printAll(years);
+
+        String language = first(languages);
+        Integer year = first(years);
+
+        List<Object> mixed = new ArrayList<Object>();
+        appendMixedValues(mixed);
+        printAll(mixed);
+
+        System.out.println(language); // Java
+        System.out.println(year);     // 2004
+
+        // Không biên dịch nếu bỏ //:
+        // List<Object> invalid = languages;
+        // appendMixedValues(languages);
+
+        List<?> view = languages;
+        Object element = view.get(0);
+        System.out.println(element); // Java
+
+        // Không biên dịch nếu bỏ //:
+        // view.add("Go");
+    }
+}
+```
+
+Phương thức `printAll` cho thấy tính linh hoạt của `List<?>`; `appendMixedValues` thể hiện khi nào `List<Object>` phù hợp; `first` giữ được kiểu đầu ra thông qua `<T>`. Ba chữ ký phục vụ ba nhu cầu khác nhau và không nên dùng thay thế cho nhau một cách máy móc.
+
+## 10. Câu hỏi tự kiểm tra
+
+1. Vì sao `List<String>` gán được cho `List<?>` nhưng không gán được cho `List<Object>`? Hãy dùng tình huống thêm `Integer` để giải thích.
+2. Trong `void inspect(List<?> values)`, kiểu tĩnh của `values.get(0)` là gì? Vì sao không được gọi `values.add(new Object())`?
+3. `values.add(null)` có thể biên dịch với `List<?>` hay không? Nó có chắc chắn chạy thành công với mọi cách triển khai `List` hay không?
+4. Tại sao `List<?>` vẫn có thể gọi `clear()` nhưng không nên gọi nó là danh sách chỉ đọc?
+5. Nếu yêu cầu nhận cả `List<Integer>` và `List<Double>` để tính tổng, nên dùng `List<?>`, `List<Object>` hay `List<? extends Number>`? Giải thích khả năng gọi `doubleValue()`.
+6. Hãy viết `<T> T last(List<T> values)` trả về phần tử cuối, và giải thích vì sao phương thức giữ được kiểu cụ thể cho người gọi tốt hơn so với phương thức trả về `Object`.
+
+**Ghi nhớ:** `List<?>` là lựa chọn tự nhiên khi **chưa biết và không cần cố định kiểu phần tử**; `List<Object>` biểu diễn một danh sách có **kiểu phần tử được khai báo là `Object`**, có thể thêm các đối tượng thuộc nhiều lớp khi danh sách cho phép sửa. Khi cần giữ mối liên hệ giữa kiểu đầu vào và kiểu đầu ra, hãy dùng tham số kiểu có tên như `<T>`; khi cần chỉ đọc hoặc ghi trong một hệ phân cấp kiểu, xem xét wildcard có cận `extends` hoặc `super`.

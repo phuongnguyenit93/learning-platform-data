@@ -1,595 +1,455 @@
 # Quan hệ tương thích với phép toán
 
-Nếu hai số có cùng số dư khi chia cho \(m\), ta có thể thay số này bằng số kia khi cộng hoặc nhân mà không đổi lớp số dư của kết quả. Tuy nhiên, việc hai đối tượng được coi là tương đương chưa bảo đảm mọi phép xử lý đều cho kết quả tương đương. Điều cần kiểm tra là **tính tương thích với phép toán**.
+Trong chương **Quan hệ**, bài học này trình bày cách một quan hệ trên một tập hợp có thể được bảo toàn khi áp dụng các phép toán. Ta gọi đó là **tính tương thích với phép toán**. Khái niệm này kết nối lý thuyết quan hệ với cấu trúc đại số, đặc biệt là quan hệ tương đương tương thích (đồng dư), phép toán trên lớp tương đương và việc xây dựng cấu trúc thương.
 
-Bài học thuộc chương **Quan hệ**, trong nền tảng toán học cho khoa học máy tính. Mục tiêu là phát biểu điều kiện tương thích, chứng minh bằng cách thay các đối số và hiểu khi nào một phép toán có thể được định nghĩa trên tập thương. Các ví dụ liên hệ số dư, chuỗi, quan hệ thứ tự và việc chuẩn hóa dữ liệu.
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc; đồng thời rèn khả năng lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. Quan hệ tương thích giúp xác định khi nào có thể thay một đối tượng bằng một đối tượng tương đương trong một phép tính mà kết quả vẫn giữ cùng quan hệ; đây là nền tảng để định nghĩa phép toán trên lớp tương đương, số học modulo và các phép biến đổi bảo toàn cấu trúc.
 
-## 1. Phép toán phải được xác định trên miền đang xét
+Sau bài học, người học có thể:
 
-Một phép toán hai ngôi trên tập \(A\) là một hàm:
+- Định nghĩa quan hệ tương thích với một phép toán một ngôi hoặc nhiều ngôi.
+- Kiểm tra một quan hệ có được bảo toàn bởi phép cộng, phép nhân hoặc phép toán khác hay không.
+- Phân biệt quan hệ tương thích với quan hệ tương đương và quan hệ đồng dư.
+- Giải thích vì sao một quan hệ tương đương tương thích cho phép định nghĩa phép toán trên các lớp tương đương.
+- Chứng minh tính tương thích của đồng dư modulo với các phép toán số học.
+- Phát hiện phép toán trên lớp tương đương không xác định tốt khi thiếu tính tương thích.
+- Liên hệ tính tương thích với phép biến đổi đại số và mô hình hóa cấu trúc trong khoa học máy tính.
+
+## 1. Quan hệ và phép toán trên một tập hợp
+
+Cho tập hợp `A`. Một quan hệ hai ngôi `R` trên `A` là một tập con của `A × A`. Nếu `(a,b) ∈ R`, ta viết `a R b`.
+
+Một **phép toán `k` ngôi** trên `A` là một hàm:
 
 \[
-\star:A\times A\to A.
+f:A^k\to A.
 \]
 
-Với \(a,b\in A\), kết quả \(a\star b\) phải được xác định và vẫn thuộc \(A\).
+Phép toán một ngôi nhận một đối số, chẳng hạn phép lấy số đối `neg(a)=-a`. Phép toán hai ngôi nhận hai đối số, chẳng hạn phép cộng `+(a,b)=a+b` hoặc phép nhân `×(a,b)=ab`. Phép toán ba ngôi nhận ba đối số, và cứ tiếp tục như vậy.
 
-Ví dụ:
+Một quan hệ và một phép toán có thể tồn tại độc lập. Câu hỏi của bài học là: nếu các đầu vào có quan hệ `R` theo từng vị trí, thì đầu ra sau khi áp dụng phép toán có còn quan hệ `R` hay không?
 
-- Cộng và nhân là phép toán hai ngôi trên \(\mathbb Z\).
-- Nối chuỗi là phép toán hai ngôi trên tập chuỗi hữu hạn \(\Sigma^*\).
-- Phép chia thông thường không là một phép toán hai ngôi trên toàn \(\mathbb Z\): có thể chia cho \(0\), và kết quả có thể không là số nguyên.
+## 2. Định nghĩa quan hệ tương thích với phép toán
 
-Trước khi hỏi một quan hệ có tương thích không, cần nêu rõ tập \(A\), quan hệ \(R\) trên \(A\) và phép toán đang xét. Không thể bỏ qua miền hoặc những đầu vào chưa được phép tính.
-
-## 2. Định nghĩa tương thích với phép toán hai ngôi
-
-Cho \(R\subseteq A\times A\) và \(\star:A\times A\to A\). Ta nói \(R\) **tương thích với \(\star\)** nếu:
+Cho quan hệ `R` trên `A` và phép toán `k` ngôi `f:A^k → A`. Ta nói `R` **tương thích với `f`** nếu:
 
 \[
-\boxed{
-\forall a,a',b,b'\in A,\quad
-(aRa'\land bRb')
-\to
-(a\star b)R(a'\star b').
-}
-\]
-
-Ý nghĩa: thay từng đầu vào bằng một đầu vào có liên hệ với nó sẽ tạo ra hai kết quả vẫn có liên hệ.
-
-Có thể hình dung:
-
-```text
-a  R  a'       b  R  b'
-   kết hợp bằng cùng phép toán
-(a ⋆ b)  R  (a' ⋆ b')
-```
-
-Điều kiện nói về việc bảo toàn quan hệ, không nhất thiết bảo toàn giá trị kết quả bằng nhau.
-
-### 2.1. Trường hợp quan hệ là tương đương
-
-Nếu \(R\) là quan hệ tương đương, thường viết \(\sim\). Điều kiện trở thành:
-
-\[
-a\sim a',\quad b\sim b'
-\quad\Longrightarrow\quad
- a\star b\sim a'\star b'.
-\]
-
-Lúc này, những đầu vào cùng lớp tạo kết quả cùng lớp. Đây là cơ sở để tính toán bằng các lớp tương đương thay vì từng đại diện.
-
-### 2.2. Tương thích luôn gắn với một phép toán cụ thể
-
-Một quan hệ có thể tương thích với phép nhân nhưng không tương thích với phép cộng. Khi một cấu trúc có nhiều phép toán, phải kiểm tra từng phép toán được nêu trong cấu trúc đó.
-
-## 3. Tương thích một ngôi và nhiều ngôi
-
-Với một phép biến đổi một ngôi \(f:A\to A\), điều kiện là:
-
-\[
-aRa'\Longrightarrow f(a)Rf(a').
-\]
-
-Với phép toán \(k\) ngôi \(F:A^k\to A\), điều kiện là:
-
-\[
-a_iRa_i'\text{ với mọi }i
-\Longrightarrow
-F(a_1,\ldots,a_k)R F(a_1',\ldots,a_k').
-\]
-
-Mỗi đối số phải được thay bằng một đối số có quan hệ tương ứng. Các đối số khác nhau không bị buộc phải bằng nhau.
-
-Nếu đầu ra được xét bằng một quan hệ khác, có thể phát biểu một điều kiện bảo toàn giữa hai miền. Bài học tập trung vào trường hợp đầu vào và đầu ra cùng dùng quan hệ trên \(A\), để thấy rõ phép toán trên tập thương.
-
-## 4. Thay từng đối số một khi quan hệ là tương đương
-
-Với \(\sim\) là quan hệ tương đương, tương thích hai ngôi tương đương với hai điều kiện:
-
-\[
-a\sim a'
-\Longrightarrow
- a\star c\sim a'\star c
-\qquad\text{với mọi }c\in A,
+\forall a_1,\ldots,a_k,b_1,\ldots,b_k\in A,
 \]
 
 \[
-b\sim b'
-\Longrightarrow
- c\star b\sim c\star b'
-\qquad\text{với mọi }c\in A.
+\left(\bigwedge_{i=1}^{k} a_i R b_i\right)
+\Rightarrow
+f(a_1,\ldots,a_k)\;R\;f(b_1,\ldots,b_k).
 \]
 
-### 4.1. Từ điều kiện chung đến thay một đối số
+Nói bằng lời: nếu từng cặp đối số tương ứng có quan hệ `R`, thì hai kết quả thu được khi áp dụng cùng phép toán cũng phải có quan hệ `R`.
 
-Giữ nguyên đối số còn lại bằng cách dùng \(c\sim c\), được bảo đảm bởi tính phản xạ.
-
-### 4.2. Từ thay từng đối số đến thay đồng thời
-
-Nếu \(a\sim a'\) và \(b\sim b'\), ta có:
+Với phép toán hai ngôi `⋆`, điều kiện trở thành:
 
 \[
-a\star b\sim a'\star b,
+a R b\land c R d
+\quad\Rightarrow\quad
+a\star c\;R\;b\star d.
 \]
 
-rồi:
+Với phép toán một ngôi `g`, điều kiện là:
 
 \[
-a'\star b\sim a'\star b'.
+a R b\quad\Rightarrow\quad g(a)\;R\;g(b).
 \]
 
-Tính bắc cầu cho:
+Định nghĩa này đòi hỏi tính chất đúng với **mọi** đối số thuộc miền, không chỉ một vài trường hợp thử. Nếu một cấu trúc có nhiều phép toán, ta nói `R` tương thích với cấu trúc khi nó tương thích với từng phép toán được chỉ định trong cấu trúc đó.
+
+## 3. Tương thích khác với quan hệ tương đương
+
+Hai khái niệm thường xuất hiện cùng nhau nhưng trả lời hai câu hỏi khác nhau:
+
+| Khái niệm | Điều kiện | Ý nghĩa |
+|---|---|---|
+| Quan hệ tương đương | Phản xạ, đối xứng, bắc cầu | Chia tập thành các lớp đối tượng được xem là tương đương |
+| Quan hệ tương thích với phép toán | Các đầu vào có quan hệ thì đầu ra cũng có quan hệ | Phép toán bảo toàn quan hệ |
+| Quan hệ đồng dư (congruence) | Vừa là quan hệ tương đương, vừa tương thích với các phép toán đang xét | Có thể xây dựng phép toán nhất quán trên các lớp tương đương |
+
+Một quan hệ tương thích không nhất thiết là quan hệ tương đương. Ngược lại, một quan hệ tương đương không tự động tương thích với mọi phép toán.
+
+Ví dụ, quan hệ `≤` trên `ℤ` tương thích với phép cộng theo nghĩa:
 
 \[
-a\star b\sim a'\star b'.
+a\le b\land c\le d
+\quad\Rightarrow\quad
+a+c\le b+d.
 \]
 
-Trong phép chứng minh này, phản xạ và bắc cầu có vai trò cụ thể. Với một quan hệ bất kỳ thiếu những tính chất ấy, không nên tự coi các cách phát biểu là tương đương.
+Nhưng `≤` không đối xứng, nên không phải quan hệ tương đương và không phải quan hệ đồng dư.
 
-Ngoài ra, chỉ chứng minh thay được đối số thứ nhất chưa tự chứng minh thay được đối số thứ hai đối với một phép toán không có thêm tính chất hỗ trợ.
+Một quan hệ tương đương có thể không tương thích với một phép toán. Ta sẽ thấy điều đó qua quan hệ “có cùng giá trị tuyệt đối” ở phần ví dụ phản chứng.
 
-## 5. Ví dụ cơ bản: đồng dư modulo m tương thích với phép cộng
+## 4. Ví dụ 1: đồng dư modulo tương thích với phép cộng
 
-Cố định số nguyên \(m\ge2\). Trên \(\mathbb Z\), định nghĩa:
+Cho số nguyên dương `n`. Trên tập số nguyên `ℤ`, định nghĩa:
 
 \[
-a\equiv a'\pmod m
-\iff
-m\mid(a-a').
+a\equiv b\pmod n
+\quad\Longleftrightarrow\quad
+n\mid(a-b).
 \]
 
-Đây là một quan hệ tương đương. Ta chứng minh nó tương thích với phép cộng.
+Nghĩa là hiệu `a-b` chia hết cho `n`. Quan hệ đồng dư modulo `n` là quan hệ tương đương trên `ℤ`.
 
-Giả sử:
+Ta chứng minh quan hệ này tương thích với phép cộng. Giả sử:
 
 \[
-a\equiv a'\pmod m,
-\qquad
-b\equiv b'\pmod m.
+a\equiv b\pmod n,
+\qquad c\equiv d\pmod n.
 \]
 
-Theo định nghĩa, có \(k,\ell\in\mathbb Z\) sao cho:
+Theo định nghĩa, tồn tại các số nguyên `r,s` sao cho:
 
 \[
-a-a'=mk,
-\qquad
-b-b'=m\ell.
+a-b=nr,\qquad c-d=ns.
 \]
 
 Khi đó:
 
 \[
-(a+b)-(a'+b')
-=(a-a')+(b-b')
-=m(k+\ell).
+(a+c)-(b+d)
+=(a-b)+(c-d)
+=nr+ns
+=n(r+s).
 \]
 
-Vì \(k+\ell\in\mathbb Z\), suy ra:
+Vì `r+s ∈ ℤ`, hiệu `(a+c)-(b+d)` chia hết cho `n`. Do đó:
 
 \[
-\boxed{a+b\equiv a'+b'\pmod m.}
+\boxed{a+c\equiv b+d\pmod n.}
 \]
 
-Chứng minh kết thúc bằng đúng định nghĩa của quan hệ ở đầu ra.
+Vậy đồng dư modulo `n` tương thích với phép cộng.
 
-Tương tự:
+**Ví dụ số:** với modulo 5, ta có `7 ≡ 2 (mod 5)` và `8 ≡ 3 (mod 5)`. Cộng hai vế tương ứng:
 
 \[
-(a-b)-(a'-b')=m(k-\ell)
+7+8=15\equiv 2+3=5\equiv0\pmod5.
 \]
 
-cho tính tương thích với phép trừ, và:
+Hai cách chọn đại diện cho cùng hai lớp dư cho kết quả thuộc cùng lớp dư.
+
+## 5. Ví dụ 2: đồng dư modulo tương thích với phép nhân
+
+Tiếp tục giả sử:
 
 \[
-(-a)-(-a')=-mk
+a\equiv b\pmod n,
+\qquad c\equiv d\pmod n.
 \]
 
-cho tính tương thích với phép lấy đối.
-
-## 6. Đồng dư modulo m tương thích với phép nhân
-
-Giữ các giả thiết:
+Ta có thể viết:
 
 \[
-a-a'=mk,
-\qquad b-b'=m\ell.
+ac-bd=a(c-d)+d(a-b).
 \]
 
-Ta cần chứng minh \(m\mid(ab-a'b')\). Biến đổi:
+Vì `n` chia hết cho `c-d` và `a-b`, nên `n` cũng chia hết cho `a(c-d)` và `d(a-b)`. Tổng của hai số chia hết cho `n` vẫn chia hết cho `n`. Do đó:
 
 \[
-\begin{aligned}
-ab-a'b'
-&=a(b-b')+b'(a-a')\\
-&=am\ell+b'mk\\
-&=m(a\ell+b'k).
-\end{aligned}
+n\mid(ac-bd),
 \]
 
-Hệ số \(a\ell+b'k\) là số nguyên, nên:
+hay:
 
 \[
-\boxed{ab\equiv a'b'\pmod m.}
+\boxed{ac\equiv bd\pmod n.}
 \]
 
-### Ví dụ tính toán
+Vậy đồng dư modulo `n` tương thích với phép nhân.
 
-Modulo \(5\), có \(7\equiv2\) và \(9\equiv4\). Vì tương thích:
+Với modulo 5 ở ví dụ trước:
 
 \[
-7+9\equiv2+4\pmod5,
+7\cdot8=56\equiv1\pmod5,
+\qquad
+2\cdot3=6\equiv1\pmod5.
 \]
+
+Kết quả vẫn cùng lớp dư. Kết hợp với phép cộng, ta có thể thực hiện các phép tính đa thức trên các lớp dư modulo `n` mà không phụ thuộc vào đại diện được chọn.
+
+## 6. Ví dụ 3: đồng dư modulo tương thích với phép lấy số đối
+
+Giả sử `a ≡ b (mod n)`. Khi đó `n | (a-b)`. Ta có:
 
 \[
-7\cdot9\equiv2\cdot4\pmod5.
+(-a)-(-b)=-(a-b).
 \]
 
-Thật vậy, \(16\) và \(6\) cùng dư \(1\), còn \(63\) và \(8\) cùng dư \(3\).
-
-Ta được thay bằng đại diện thuận tiện để tính **lớp số dư** của kết quả. Không có khẳng định \(16=6\) hoặc \(63=8\).
-
-## 7. Quan hệ đồng dư trong nghĩa tổng quát
-
-Trong một cấu trúc có các phép toán đã xác định, một quan hệ tương đương tương thích với mọi phép toán của cấu trúc được gọi là một **quan hệ đồng dư** theo nghĩa đại số, hay *congruence*.
-
-Khái niệm này rộng hơn đồng dư của số nguyên modulo \(m\). Điểm chung là:
-
-1. Có các lớp tương đương rõ ràng.
-2. Kết quả của phép toán không phụ thuộc việc chọn đại diện nào trong mỗi lớp, nếu chỉ xét lớp đầu ra.
-
-Nếu cấu trúc chỉ có một phép toán \(\star\), kiểm tra tương thích với \(\star\) là đủ cho phần phép toán của cấu trúc ấy. Nếu cấu trúc có cả cộng và nhân, phải kiểm tra cả hai.
-
-Không được suy tính tương thích chỉ từ ba tính chất phản xạ, đối xứng và bắc cầu. Những tính chất ấy bảo đảm phân lớp nhất quán, chưa bảo đảm phép toán giữ cách phân lớp đó.
-
-## 8. Vì sao tương thích cho phép định nghĩa phép toán trên tập thương?
-
-Cho \(\sim\) tương đương trên \(A\). Tập thương:
+Nếu `n` chia hết cho `a-b`, nó cũng chia hết cho số đối của hiệu đó. Vì vậy:
 
 \[
-A/{\sim}=\{[a]\mid a\in A\}
+\boxed{-a\equiv-b\pmod n.}
 \]
 
-gồm các lớp tương đương.
+Quan hệ đồng dư tương thích với phép toán một ngôi lấy số đối.
 
-Ta muốn định nghĩa:
+Các kết quả trên cho phép kết luận rằng nếu thay một số nguyên bằng một số đồng dư với nó modulo `n`, giá trị của biểu thức được tạo từ phép cộng, phép nhân và phép lấy số đối vẫn giữ nguyên lớp dư. Ta không cần chứng minh lại từ đầu cho từng biểu thức cụ thể; có thể dùng tính tương thích của các phép toán thành phần.
+
+## 7. Ví dụ 4: quan hệ cùng tính chẵn lẻ
+
+Trên `ℤ`, định nghĩa `a R b` nếu `a` và `b` cùng tính chẵn lẻ, tức:
 
 \[
-\boxed{[a]\widehat\star[b]=[a\star b].}
+a R b\quad\Longleftrightarrow\quad 2\mid(a-b).
 \]
 
-Vấn đề là một lớp có nhiều đại diện. Nếu \([a]=[a']\), \([b]=[b']\), thì hai cách tính phải cho cùng lớp:
+Đây chính là đồng dư modulo 2. Theo các chứng minh ở trên, `R` là quan hệ tương đương và tương thích với phép cộng, phép nhân và phép lấy số đối.
+
+Có thể kiểm tra bằng bảng:
+
+| `a` | `b` | Quan hệ | `a+1` | `b+1` | Quan hệ sau khi cộng 1 |
+|---:|---:|---|---:|---:|---|
+| 2 | 8 | Cùng chẵn | 3 | 9 | Cùng lẻ |
+| 3 | 7 | Cùng lẻ | 4 | 8 | Cùng chẵn |
+| -2 | 4 | Cùng chẵn | -1 | 5 | Cùng lẻ |
+
+Phép cộng cùng một số vào hai số cùng tính chẵn lẻ sẽ bảo toàn quan hệ. Ví dụ này cũng cho thấy quan hệ không yêu cầu hai số bằng nhau; chúng chỉ cần thuộc cùng lớp tương đương.
+
+## 8. Ví dụ phản chứng: quan hệ tương đương không tương thích với phép cộng
+
+Trên `ℤ`, định nghĩa:
+
+\[
+a R b\quad\Longleftrightarrow\quad |a|=|b|.
+\]
+
+Đây là quan hệ tương đương:
+
+- Phản xạ vì `|a|=|a|`.
+- Đối xứng vì nếu `|a|=|b|` thì `|b|=|a|`.
+- Bắc cầu vì nếu `|a|=|b|` và `|b|=|c|` thì `|a|=|c|`.
+
+Tuy nhiên, `R` không tương thích với phép cộng. Ta có:
+
+\[
+1 R (-1),\qquad 1 R 1.
+\]
+
+Nếu tương thích với phép cộng, phải có:
+
+\[
+1+1\;R\;(-1)+1.
+\]
+
+Điều này yêu cầu `2 R 0`, tức `|2|=|0|`, nhưng `2 ≠ 0`. Vậy điều kiện tương thích bị vi phạm.
+
+Ví dụ này chứng minh rằng tính tương đương không đủ để bảo đảm phép toán trên lớp tương đương được xác định tốt. Ta cần thêm điều kiện tương thích.
+
+## 9. Quan hệ tương thích với một phép toán chưa chắc tương thích với phép toán khác
+
+Tính tương thích luôn được xét đối với một phép toán cụ thể. Một quan hệ có thể tương thích với phép cộng nhưng không tương thích với phép nhân, hoặc ngược lại.
+
+Ví dụ, quan hệ `≤` trên `ℤ` tương thích với phép cộng như đã nêu. Nhưng nó không tương thích với phép nhân trên toàn bộ số nguyên. Chọn:
+
+\[
+0\le1,\qquad -1\le-1.
+\]
+
+Nếu tương thích với phép nhân, ta phải có:
+
+\[
+0\cdot(-1)\le1\cdot(-1),
+\]
+
+tức `0 ≤ -1`, sai. Vậy `≤` không tương thích với phép nhân trên `ℤ`. Nguyên nhân là nhân một bất đẳng thức với một số âm có thể đảo chiều thứ tự.
+
+Trên tập số nguyên không âm, thứ tự `≤` tương thích với cả phép cộng và phép nhân: nếu `0≤a≤b` và `0≤c≤d`, thì `ac≤bc≤bd`. Miền và điều kiện của phép toán có thể làm thay đổi kết luận.
+
+Khi phát biểu tính tương thích, luôn ghi rõ:
+
+- Tập nền `A`.
+- Quan hệ `R`.
+- Phép toán đang xét và số lượng đối số.
+- Miền giá trị mà các đối số được phép nhận.
+
+## 10. Quan hệ đồng dư và phép toán trên lớp tương đương
+
+Cho `~` là một quan hệ tương đương trên tập `A`. Lớp tương đương của `a` được ký hiệu:
+
+\[
+[a]=\{x\in A\mid x\sim a\}.
+\]
+
+Tập tất cả các lớp tương đương được ký hiệu `A/~` và gọi là **tập thương**.
+
+Giả sử `⋆` là phép toán hai ngôi trên `A`. Ta muốn định nghĩa phép toán trên các lớp tương đương bằng:
+
+\[
+[a]\;\widehat{\star}\;[b]=[a\star b].
+\]
+
+Để định nghĩa này có ý nghĩa, kết quả không được phụ thuộc vào đại diện đã chọn cho mỗi lớp. Nếu `a~a'` và `b~b'`, ta cần:
 
 \[
 [a\star b]=[a'\star b'].
 \]
 
-Dùng tiêu chuẩn bằng nhau của lớp, điều kiện này chính là:
+Điều này tương đương với:
 
 \[
-a\sim a'\land b\sim b'
-\Longrightarrow
- a\star b\sim a'\star b'.
+a\star b\sim a'\star b'.
 \]
 
-Vì vậy:
+Đó chính là điều kiện tương thích của `~` với phép toán `⋆`. Vì thế, khi `~` là quan hệ tương đương và tương thích với `⋆`, ta có thể định nghĩa phép toán trên tập thương một cách nhất quán.
+
+Một quan hệ tương đương tương thích với tất cả phép toán của cấu trúc đại số được gọi là **quan hệ đồng dư** (*congruence relation*) trên cấu trúc đó.
+
+## 11. Vì sao cần tính tương thích: phép toán phải xác định tốt
+
+Một phép định nghĩa trên lớp tương đương phải cho cùng kết quả dù ta chọn đại diện nào trong lớp.
+
+Với quan hệ `R` “có cùng giá trị tuyệt đối” ở phần trước, ta có:
 
 \[
-\boxed{
-\text{Phép toán trên lớp xác định tốt}
-\iff
-\sim\text{ tương thích với phép toán gốc}.
-}
+[1]=[-1].
 \]
 
-### 8.1. Chiều đủ
+Nếu cố định nghĩa phép cộng lớp bằng cách cộng đại diện, ta có thể nhận được:
 
-Tương thích bảo đảm mọi cách chọn đại diện của cùng hai lớp đều đưa đến cùng một lớp kết quả. Công thức trên do đó định nghĩa một hàm từ cặp lớp đến lớp.
+- Chọn đại diện `1` cho cả hai lớp: `1+1=2`, cho lớp `[2]`.
+- Chọn đại diện `-1` cho lớp thứ nhất và `1` cho lớp thứ hai: `-1+1=0`, cho lớp `[0]`.
 
-### 8.2. Chiều cần
+Nhưng `[2] ≠ [0]` vì `|2| ≠ |0|`. Cùng một cặp lớp đầu vào lại cho hai lớp kết quả khác nhau. Do đó phép cộng trên tập thương không được xác định tốt.
 
-Nếu phép toán trên lớp đã xác định tốt, hai cặp đại diện của cùng đầu vào phải cho cùng đầu ra. Viết điều kiện bằng quan hệ tương đương sẽ cho đúng tính tương thích.
-
-Đây là lý do việc kiểm tra tương thích là một nghĩa vụ toán học, không chỉ là thuận tiện ký hiệu.
-
-## 9. Ví dụ lớp chẵn và lớp lẻ
-
-Theo quan hệ đồng dư modulo \(2\), tập số nguyên có hai lớp:
-
-- \(E\): các số chẵn.
-- \(O\): các số lẻ.
-
-Vì cộng và nhân tương thích, có thể định nghĩa phép cộng và nhân trên hai lớp:
-
-| \(+\) trên lớp | \(E\) | \(O\) |
-|---|---|---|
-| \(E\) | \(E\) | \(O\) |
-| \(O\) | \(O\) | \(E\) |
-
-| \(\times\) trên lớp | \(E\) | \(O\) |
-|---|---|---|
-| \(E\) | \(E\) | \(E\) |
-| \(O\) | \(E\) | \(O\) |
-
-Để tính lớp của tổng hai số lẻ, có thể chọn đại diện \(1,1\), nhận tổng \(2\) thuộc \(E\). Tính tương thích bảo đảm chọn hai số lẻ khác vẫn cho lớp \(E\).
-
-Chỉ kiểm tra một đại diện mà chưa biết tính tương thích sẽ chưa đủ để lập một phép toán trên các lớp.
-
-## 10. Một quan hệ tương đương tương thích với nhân nhưng không với cộng
-
-Trên \(\mathbb Z\), định nghĩa:
+Ngược lại, với đồng dư modulo `n`, tính tương thích đã được chứng minh bảo đảm phép cộng và phép nhân lớp không phụ thuộc vào đại diện. Ta có thể viết:
 
 \[
-a\sim b\iff |a|=|b|.
+\mathbb Z/n\mathbb Z
 \]
 
-Đây là quan hệ tương đương vì nó là bằng nhau của giá trị tuyệt đối.
+cho tập các lớp dư modulo `n`, và định nghĩa cộng, nhân các lớp bằng cách lấy lớp của tổng hoặc tích đại diện.
 
-### 10.1. Tương thích với phép nhân
+## 12. Ví dụ: số học modulo 5 trên các lớp dư
 
-Nếu \(|a|=|a'|\), \(|b|=|b'|\), thì:
+Với modulo 5, tập thương có năm lớp:
 
 \[
-|ab|=|a||b|=|a'||b'|=|a'b'|.
+\mathbb Z/5\mathbb Z=\{[0],[1],[2],[3],[4]\}.
 \]
 
-Vậy \(ab\sim a'b'\).
-
-### 10.2. Không tương thích với phép cộng
-
-Chọn:
+Mỗi số nguyên thuộc đúng một trong năm lớp này. Ví dụ:
 
 \[
-a=1,\quad a'=-1,\quad b=b'=1.
+[7]=[2],\qquad[-3]=[2],\qquad[12]=[2].
 \]
 
-Ta có \(a\sim a'\) và \(b\sim b'\). Nhưng:
+Phép cộng lớp được định nghĩa:
 
 \[
-a+b=2,
-\qquad a'+b'=0,
+[a]+[b]=[a+b].
 \]
 
-và \(|2|\ne|0|\). Hai tổng không tương đương.
-
-Bốn giá trị này là một phản ví dụ đầy đủ: quan hệ ở cả hai đầu vào đúng, quan hệ ở đầu ra sai.
-
-Nếu thử định nghĩa cộng trên lớp bằng \([a]\oplus[b]=[a+b]\), cùng lớp \([1]=[-1]\) sẽ dẫn đến hai kết quả khác nhau khi cộng với \([1]\). Vì vậy, phép cộng trên lớp không xác định tốt theo công thức ấy.
-
-## 11. Ví dụ trên chuỗi: bằng độ dài và phép nối
-
-Cho \(A=\Sigma^*\), định nghĩa:
+Chẳng hạn:
 
 \[
-u\sim u'\iff |u|=|u'|.
+[7]+[8]=[15]=[0],
 \]
 
-Với phép nối chuỗi, nếu \(u\sim u'\), \(v\sim v'\), thì:
+và nếu dùng đại diện `2` cùng `3`:
 
 \[
-|uv|=|u|+|v|=|u'|+|v'|=|u'v'|.
+[2]+[3]=[5]=[0].
 \]
 
-Vậy:
+Hai cách chọn đại diện cho cùng hai lớp đều cho lớp kết quả `[0]`.
+
+Tương tự, phép nhân lớp:
 
 \[
-uv\sim u'v'.
+[a]\cdot[b]=[ab]
 \]
 
-Quan hệ bằng độ dài tương thích với nối chuỗi. Có thể tính lớp độ dài của chuỗi ghép chỉ từ hai lớp độ dài đầu vào.
-
-Các giá trị cụ thể của ký tự bị bỏ qua, nhưng tổng độ dài vẫn được xác định nhất quán.
-
-Phép đảo chuỗi cũng tương thích với quan hệ này, vì \(|rev(u)|=|u|\). Hai chuỗi cùng độ dài sau khi đảo vẫn cùng độ dài.
-
-## 12. Chuẩn hóa không tự bảo đảm tương thích với phép ghép
-
-Xét hàm \(N\) chỉ bỏ khoảng trắng ở đầu và cuối chuỗi. Đặt:
+được xác định tốt. Ví dụ:
 
 \[
-u\sim v\iff N(u)=N(v).
-\]
-
-Đây là quan hệ tương đương, vì được định nghĩa bằng bằng nhau của khóa chuẩn hóa. Nhưng nó không tương thích với phép nối chuỗi thông thường.
-
-Chọn:
-
-```text
-u  = "a "
-u' = "a"
-v  = "b"
-v' = "b"
-```
-
-Ta có:
-
-```text
-N(u) = N(u') = "a"
-N(v) = N(v') = "b"
-```
-
-Nhưng sau khi nối:
-
-```text
-u + v   = "a b"
-u' + v' = "ab"
-```
-
-Khoảng trắng ở giữa không bị bỏ bởi \(N\), nên:
-
-\[
-N(uv)\ne N(u'v').
-\]
-
-Các đầu vào thuộc cùng lớp theo từng vị trí nhưng hai đầu ra không cùng lớp. Không thể tự định nghĩa phép ghép trên các lớp chuẩn hóa bằng cách nối đại diện rồi lấy lớp mà chưa kiểm tra điều kiện này.
-
-Ví dụ cho thấy việc một khóa tạo được phân hoạch không có nghĩa mọi thao tác trên dữ liệu đều có thể chuyển sang mức nhóm.
-
-## 13. Tương thích với thứ tự là tính đơn điệu, không phải phân lớp
-
-Khái niệm tương thích còn áp dụng cho quan hệ không phải tương đương. Trên \(\mathbb R\), phép cộng bảo toàn \(\le\):
-
-\[
-a\le a',\quad b\le b'
-\Longrightarrow
- a+b\le a'+b'.
-\]
-
-Đây là tính đơn điệu theo hai đối số.
-
-Phép nhân cũng bảo toàn thứ tự theo hai đối số trên miền số thực không âm:
-
-\[
-0\le a\le a',\quad0\le b\le b'
-\Longrightarrow ab\le a'b'.
-\]
-
-Nhưng điều đó không đúng trên toàn \(\mathbb R\). Chẳng hạn:
-
-\[
-1\le2,
-\qquad -1\le-1,
-\]
-
-nhưng:
-
-\[
-1\cdot(-1)=-1\not\le-2=2\cdot(-1).
-\]
-
-Điều kiện miền không âm là cần cho kết luận được nêu.
-
-Quan hệ \(\le\) không là quan hệ tương đương trên số thực. Vì vậy, ví dụ này nói về bảo toàn thứ tự, không trực tiếp xây tập thương theo \(\le\). Cần giữ rõ loại quan hệ và mục đích sử dụng.
-
-## 14. Tương thích không cho phép khử ngược tùy ý
-
-Từ:
-
-\[
-a\sim a',\quad b\sim b'
-\]
-
-suy ra các kết quả tương đương là chiều bảo toàn thuận. Nó không tự cho phép đi ngược từ kết quả về từng đầu vào.
-
-Ví dụ modulo \(6\):
-
-\[
-2\cdot1=2,
+[7]\cdot[8]=[56]=[1],
 \qquad
-2\cdot4=8,
+[2]\cdot[3]=[6]=[1].
 \]
 
-và \(2\equiv8\pmod6\). Nhưng:
+Đây là lý do số học modulo có thể thực hiện trực tiếp trên các lớp dư thay vì phải chọn một số nguyên cụ thể làm đại diện ở mọi bước.
+
+## 13. Tương thích với nhiều phép toán và cấu trúc đại số
+
+Một cấu trúc đại số có thể gồm một tập nền cùng nhiều phép toán, chẳng hạn:
+
+- Nhóm: một phép toán hai ngôi, phần tử đơn vị và phép lấy nghịch đảo.
+- Vành: hai phép toán hai ngôi thường được ký hiệu cộng và nhân, cùng các tính chất tương ứng.
+- Trường: các phép toán cộng và nhân, với phép nghịch đảo nhân trên phần tử khác không.
+
+Để một quan hệ tương đương là quan hệ đồng dư của cấu trúc, nó phải tương thích với tất cả phép toán thuộc cấu trúc. Với một vành, chỉ chứng minh tương thích với phép cộng chưa đủ; cần kiểm tra cả phép nhân và phép lấy số đối (hoặc các phép toán cơ bản tương ứng trong định nghĩa cấu trúc).
+
+Với phép toán `k` ngôi `f`, điều kiện luôn được kiểm tra theo từng vị trí:
 
 \[
-1\not\equiv4\pmod6.
+a_1\sim b_1,\ldots,a_k\sim b_k
+\quad\Rightarrow\quad
+f(a_1,\ldots,a_k)\sim f(b_1,\ldots,b_k).
 \]
 
-Do đó, từ \(2a\equiv2b\pmod6\) không được tự khử \(2\) rồi kết luận \(a\equiv b\pmod6\).
+Nếu cấu trúc có nhiều phép toán, ta áp dụng điều kiện cho từng phép toán. Không thể suy ra tương thích với một phép toán mới chỉ vì quan hệ đã tương thích với một phép toán khác, trừ khi có định lý hoặc lập luận bổ sung.
 
-Tương tự, phép biến đổi một ngôi \(f(n)=\lfloor n/2\rfloor\) không tương thích với quan hệ cùng tính chẵn lẻ: \(0\sim2\), nhưng \(f(0)=0\), \(f(2)=1\) khác tính chẵn lẻ.
+## 14. Tương thích và biểu thức được xây dựng từ phép toán
 
-Mỗi phép toán hoặc thao tác khử cần điều kiện riêng. Kết quả về cộng và nhân không chuyển nguyên vẹn sang phép chia hoặc các phép làm tròn.
+Nếu quan hệ tương đương `~` tương thích với các phép toán cơ bản, nó cũng bảo toàn các biểu thức được xây dựng hữu hạn từ những phép toán đó.
 
-## 15. Cách kiểm tra hoặc chứng minh tính tương thích
-
-### 15.1. Chứng minh bằng đối số tùy ý
-
-1. Xác định rõ \(A,R,\star\).
-2. Lấy \(a,a',b,b'\in A\) tùy ý.
-3. Giả sử \(aRa'\) và \(bRb'\).
-4. Khai triển định nghĩa quan hệ ở đầu vào.
-5. Biến đổi để có đúng định nghĩa quan hệ giữa hai kết quả.
-
-### 15.2. Bác bỏ bằng phản ví dụ
-
-Cần chỉ rõ:
+Ví dụ, nếu `~` tương thích với phép cộng và phép nhân, từ:
 
 \[
-aRa',
-\qquad bRb',
+a\sim a',\qquad b\sim b'
+\]
+
+ta suy ra:
+
+\[
+a+b\sim a'+b',
 \qquad
-\neg\bigl((a\star b)R(a'\star b')\bigr).
+ab\sim a'b'.
 \]
 
-Ứng viên phải thuộc miền và phép toán phải được xác định. Một ví dụ có một tiền đề sai không bác bỏ được tính tương thích.
+Áp dụng lặp lại, với biểu thức đa thức `p(x₁,...,xₖ)` có hệ số và phép toán phù hợp, nếu từng biến đầu vào được thay bằng một phần tử tương đương thì giá trị biểu thức vẫn thuộc cùng lớp tương đương.
 
-### 15.3. Kiểm tra đầy đủ trên tập hữu hạn
+Đây là nguyên tắc hữu ích khi rút gọn phép tính modulo: ta có thể thay một số bằng số dư của nó sau mỗi bước mà không thay đổi kết quả cuối cùng trong tập thương.
 
-```text
-function check_compatible(A, R, operation):
-    for each a in A:
-        for each a2 in A:
-            if not R(a, a2):
-                continue
+Tuy nhiên, không được áp dụng tự động cho phép chia. Phép chia không phải lúc nào cũng là phép toán toàn phần trên tập nền; trong `ℤ`, thương của hai số nguyên không nhất thiết là số nguyên, còn trong `ℤ/nℤ`, không phải mọi lớp khác không đều có nghịch đảo khi `n` là hợp số. Muốn sử dụng một phép toán, phải xác định miền mà phép toán được định nghĩa và kiểm tra tính tương thích trên miền đó.
 
-            for each b in A:
-                for each b2 in A:
-                    if R(b, b2):
-                        left = operation(a, b)
-                        right = operation(a2, b2)
-                        if not R(left, right):
-                            return false, (a, a2, b, b2)
+## 15. Quy trình kiểm tra tính tương thích
 
-    return true, no_witness
-```
+Khi được hỏi quan hệ `R` có tương thích với phép toán `f` hay không, hãy làm theo các bước:
 
-Giả sử `operation` thực sự là phép toán trên \(A\), thuật toán duyệt đủ các bộ bốn để kiểm tra định nghĩa. Với \(|A|=n\), có không quá \(n^4\) bộ bốn; nếu mỗi phép kiểm tra và phép toán có chi phí hằng số, cách duyệt có chặn trên \(O(n^4)\).
+1. **Ghi rõ tập nền và miền:** xác định `A`, quan hệ `R` và kiểu đối số của `f`.
+2. **Viết đúng điều kiện:** với phép toán `k` ngôi, giả sử `aᵢ R bᵢ` cho mọi vị trí `i`.
+3. **Tính hai kết quả:** so sánh `f(a₁,...,aₖ)` với `f(b₁,...,bₖ)`.
+4. **Dùng định nghĩa quan hệ:** chứng minh hai kết quả có quan hệ `R`.
+5. **Nếu muốn bác bỏ:** tìm một bộ đối số thỏa tất cả tiền đề nhưng đầu ra không có quan hệ `R`.
+6. **Nếu xây dựng tập thương:** kiểm tra thêm `R` là quan hệ tương đương và tương thích với mọi phép toán cần đưa lên tập thương.
 
-Trên miền vô hạn, một số ví dụ thành công không thay thế chứng minh tổng quát. Một phản ví dụ hợp lệ vẫn đủ để bác bỏ.
+Một chứng minh tổng quát phải dùng các đối số tùy ý. Một ví dụ cụ thể có thể bác bỏ tính tương thích, nhưng không thể tự chứng minh tính tương thích cho mọi trường hợp.
 
-## 16. Bài tập có lời giải
+## 16. Những lỗi thường gặp
 
-### Bài 1: Viết đúng điều kiện
+| Lỗi | Vì sao chưa đúng? | Cách khắc phục |
+|---|---|---|
+| Chỉ kiểm tra một cặp giá trị | Không chứng minh được điều kiện với mọi đối số | Viết chứng minh tổng quát với các phần tử tùy ý |
+| Cho rằng quan hệ tương đương luôn tương thích | Ba tính chất tương đương không ràng buộc phép toán | Kiểm tra điều kiện bảo toàn riêng cho từng phép toán |
+| Cho rằng tương thích đồng nghĩa với tương đương | Quan hệ `≤` tương thích với cộng nhưng không đối xứng | Phân biệt tính chất quan hệ và tính chất bảo toàn phép toán |
+| Chỉ kiểm tra phép cộng trong cấu trúc có cả cộng và nhân | Có thể quan hệ không tương thích với phép nhân | Kiểm tra mọi phép toán thuộc cấu trúc |
+| Định nghĩa phép toán trên lớp tương đương bằng một đại diện tùy ý | Kết quả có thể phụ thuộc đại diện | Chứng minh tính tương thích trước khi định nghĩa phép toán thương |
+| Bỏ qua miền xác định của phép toán | Có thể dùng phép toán không toàn phần như thể nó luôn tồn tại | Nêu miền và điều kiện xác định trước khi kiểm tra |
+| Dùng ví dụ đúng để kết luận tổng quát | Ví dụ chỉ xác nhận một trường hợp | Dùng định nghĩa cho chứng minh tổng quát; dùng phản ví dụ để bác bỏ |
 
-Với quan hệ tương đương \(\sim\) và phép toán \(\star\), hãy viết điều kiện để \([a]\widehat\star[b]=[a\star b]\) xác định tốt.
+## 17. Ghi nhớ
 
-**Lời giải:** với mọi \(a,a',b,b'\), nếu \(a\sim a'\), \(b\sim b'\), thì \(a\star b\sim a'\star b'\). Điều này bảo đảm kết quả không đổi lớp khi thay đại diện.
-
-### Bài 2: Phép trừ modulo m
-
-Giả sử \(a-a'=mk\), \(b-b'=m\ell\). Chứng minh \(a-b\equiv a'-b'\pmod m\).
-
-**Lời giải:** \((a-b)-(a'-b')=m(k-\ell)\), với \(k-\ell\in\mathbb Z\). Do đó hiệu hai kết quả chia hết cho \(m\).
-
-### Bài 3: Tìm phản ví dụ cho phép cộng
-
-Với \(a\sim b\iff|a|=|b|\) trên \(\mathbb Z\), tìm đầu vào bác bỏ tính tương thích với cộng.
-
-**Lời giải:** \(1\sim-1\), \(1\sim1\), nhưng \(1+1=2\) không tương đương \(-1+1=0\). Hai giá trị tuyệt đối khác nhau.
-
-### Bài 4: Nối chuỗi và độ dài
-
-Tại sao quan hệ bằng độ dài tương thích với nối chuỗi?
-
-**Lời giải:** nếu \(|u|=|u'|\), \(|v|=|v'|\), thì \(|uv|=|u|+|v|=|u'|+|v'|=|u'v'|\). Kết quả vẫn cùng độ dài.
-
-### Bài 5: Một quan hệ tương đương đã đủ chưa?
-
-Biết \(\sim\) phản xạ, đối xứng và bắc cầu. Có thể kết luận nó tương thích với một phép toán bất kỳ không?
-
-**Lời giải:** không. Quan hệ bằng giá trị tuyệt đối là tương đương nhưng không tương thích với cộng. Tương thích là điều kiện bổ sung gắn với từng phép toán.
-
-### Bài 6: Khử một thừa số
-
-Từ \(2a\equiv2b\pmod6\), có luôn suy ra \(a\equiv b\pmod6\) không?
-
-**Lời giải:** không. Lấy \(a=1,b=4\). Hai tích là \(2,8\), cùng dư modulo \(6\), nhưng \(1,4\) không cùng dư. Bảo toàn thuận không đồng nghĩa có thể khử ngược.
-
-### Bài 7: Thay một đối số
-
-Trong chứng minh tương thích cho một quan hệ tương đương, dùng tính chất nào để đi từ \(a\star b\sim a'\star b\) và \(a'\star b\sim a'\star b'\) đến kết luận chung?
-
-**Lời giải:** dùng tính bắc cầu. Để suy mỗi điều kiện thay một đối số từ điều kiện chung, còn dùng tính phản xạ của đối số giữ nguyên.
-
-### Bài 8: Bỏ khoảng trắng và phép ghép
-
-Vì sao việc bỏ khoảng trắng đầu–cuối tạo quan hệ tương đương nhưng không tương thích với phép nối chuỗi?
-
-**Lời giải:** bằng nhau của kết quả chuẩn hóa luôn tạo quan hệ tương đương. Nhưng `"a "` tương đương `"a"`, còn nối cùng `"b"` tạo `"a b"` và `"ab"`, có kết quả chuẩn hóa khác nhau. Khoảng trắng biên của một thành phần đã trở thành khoảng trắng bên trong kết quả.
-
-## 17. Điều cần giữ khi chuyển phép toán sang lớp
-
-Tính tương thích nói rằng các đầu vào có quan hệ tương ứng tạo ra các kết quả vẫn có quan hệ. Với quan hệ tương đương, đây chính là điều kiện để tính toán trên tập thương mà không phụ thuộc đại diện.
-
-Hãy kiểm tra từng phép toán, miền xác định và cả hai vị trí đầu vào. Đừng suy tương thích chỉ từ việc đã có một phân hoạch, và đừng suy khả năng khử ngược từ một quy tắc bảo toàn thuận. Những kiểm tra này giúp việc gộp đối tượng và xử lý dữ liệu ở mức lớp giữ được ý nghĩa toán học nhất quán.
+- Quan hệ `R` tương thích với phép toán `k` ngôi nếu các đầu vào tương ứng có quan hệ thì hai kết quả cũng có quan hệ.
+- Tính tương thích được xét riêng cho từng phép toán và miền xác định.
+- Quan hệ tương thích chưa chắc là quan hệ tương đương; quan hệ tương đương chưa chắc tương thích với một phép toán.
+- Quan hệ đồng dư là quan hệ tương đương tương thích với các phép toán của cấu trúc đang xét.
+- Tính tương thích bảo đảm phép toán trên lớp tương đương không phụ thuộc vào đại diện được chọn.
+- Đồng dư modulo tương thích với phép cộng, phép nhân và phép lấy số đối, nên cho phép xây dựng số học trên các lớp dư.
+- Trước khi định nghĩa phép toán trên tập thương, phải chứng minh quan hệ là tương đương và tương thích với phép toán đó.

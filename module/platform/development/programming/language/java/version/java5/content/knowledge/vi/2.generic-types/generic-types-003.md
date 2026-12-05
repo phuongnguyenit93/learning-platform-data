@@ -1,347 +1,344 @@
 # Khai báo giao diện generic và lớp triển khai
 
-## 1. Giao diện generic giải quyết vấn đề gì?
+## 1. Mục tiêu và bối cảnh
 
-Giao diện (interface) mô tả một hợp đồng: đối tượng cung cấp những thao tác nào, nhận dữ liệu kiểu gì và trả về kiểu gì. Lớp triển khai quyết định cách thực hiện hợp đồng ấy. Khi cùng một hợp đồng cần dùng với nhiều kiểu dữ liệu, ta khai báo giao diện generic bằng tham số kiểu.
+**Generic (kiểu tham số hóa)** là một trong những nền tảng quan trọng được đưa vào từ Java 5 và vẫn được sử dụng rộng rãi trong Java hiện đại. Khi thiết kế thư viện, tầng truy cập dữ liệu hoặc các thành phần dùng lại, ta thường muốn khai báo **một giao diện có hợp đồng xử lý chung**, còn kiểu dữ liệu cụ thể được quyết định khi sử dụng hoặc khi viết lớp triển khai.
 
-Ví dụ, một ô lưu trữ có hai thao tác: đọc giá trị và thay giá trị. Ô chứa tên phải nhận và trả về `String`; ô chứa số đếm phải nhận và trả về `Integer`. Ta muốn dùng chung hình dạng hợp đồng nhưng vẫn để trình biên dịch phát hiện việc đưa nhầm kiểu dữ liệu vào ô.
+Ví dụ, một repository có thể lưu `User` với khóa `Long`, một repository khác lưu `Product` với khóa `String`. Cả hai có thể tuân theo cùng một hợp đồng mà trình biên dịch vẫn phát hiện lỗi dùng sai kiểu.
 
-```java
-interface Slot<T> {
-    T get();
-    void set(T value);
+Sau bài học, bạn có thể:
+
+- Khai báo giao diện với một hoặc nhiều tham số kiểu, chẳng hạn `interface Repository<ID, E>`.
+- Viết lớp triển khai **tiếp tục generic** hoặc **cố định kiểu** khi `implements` một giao diện.
+- Đặt ràng buộc `extends` cho tham số kiểu và hiểu quan hệ giữa các tham số.
+- Phân biệt tham số kiểu của lớp/giao diện, tham số kiểu của phương thức, và wildcard trong API.
+- Tránh raw type, hiểu giới hạn do type erasure và thiết kế API an toàn kiểu trong Java hiện đại.
+
+## 2. Khai báo giao diện generic
+
+Tham số kiểu được khai báo trong cặp dấu `<...>` ngay sau tên giao diện:
+
+~~~java
+interface KeyValueStore<K, V> {
+    void put(K key, V value);
+    V getRequired(K key);
 }
-```
+~~~
 
-Ở đây, `T` là **tham số kiểu**, chưa phải một kiểu cụ thể. Trong `Slot<String>`, `String` là **đối số kiểu**: hợp đồng được nhìn như `String get()` và `void set(String value)`. Trong `Slot<Integer>`, các vị trí ấy tương ứng với `Integer`.
+Ở đây, `K` đại diện cho kiểu khóa, `V` đại diện cho kiểu giá trị. Hai tham số này có hiệu lực trong phần thân giao diện: chúng có thể xuất hiện ở kiểu tham số, kiểu trả về và các chữ ký phương thức.
 
-Có thể hình dung quan hệ theo thứ tự:
+Giao diện `KeyValueStore<K, V>` chưa chọn kiểu cụ thể. Khi khai báo:
 
-```text
-Slot<T>                         khai báo hợp đồng tổng quát
-   ↓ chọn đối số kiểu
-Slot<String>                    hợp đồng làm việc với chuỗi
-   ↑ được triển khai bởi
-MemorySlot<String>              một cách lưu trữ cụ thể
-```
+~~~java
+KeyValueStore<Long, String> names = /* một lớp triển khai tương ứng */;
+~~~
 
-Đây là kiến thức generic vẫn dùng trong Java hiện hành. Những ví dụ bên dưới chạy với Java 17 trở lên; không cần thư viện hoặc framework.
+trình biên dịch hiểu `put` nhận một `Long` và một `String`, còn `getRequired` trả về `String`. Lời gọi `names.put("1", 123)` bị từ chối ngay lúc biên dịch.
 
-## 2. Hai cách lớp triển khai lựa chọn kiểu
+Một số quy ước tên quen thuộc: `T` (type), `E` (element), `K` (key), `V` (value), `R` (result). Với API miền nghiệp vụ, tên như `ID` hoặc `ENTITY` cũng hợp lý nếu giúp quan hệ giữa các kiểu dễ đọc hơn. Đây là **tên tham số kiểu**, không phải một kiểu hay một biến thực tế.
 
-### 2.1. Giữ lớp triển khai ở dạng generic
+## 3. Hai cách triển khai giao diện generic
 
-```java
-class MemorySlot<T> implements Slot<T> {
-    private T value;
+Giả sử có hợp đồng nhận dữ liệu:
 
-    MemorySlot(T initialValue) {
-        this.value = initialValue;
-    }
-
-    @Override
-    public T get() {
-        return value;
-    }
-
-    @Override
-    public void set(T value) {
-        this.value = value;
-    }
+~~~java
+interface Sink<T> {
+    void accept(T value);
 }
-```
+~~~
 
-`<T>` sau tên lớp khai báo tham số kiểu của **lớp**. `Slot<T>` sau `implements` truyền tham số đó vào **giao diện**. Hai vị trí có vai trò khác nhau; viết `class MemorySlot implements Slot<T>` mà chưa khai báo `T` trong phạm vi phù hợp sẽ không biên dịch.
+### Cách A: Lớp triển khai vẫn generic
 
-Khi tạo `MemorySlot<String>`, trình biên dịch nối các quan hệ: `T` của lớp là `String`, nên giao diện mà lớp thực hiện là `Slot<String>`. Bên gọi có thể dùng kiểu giao diện để ít phụ thuộc vào lớp cụ thể:
-
-```java
-Slot<String> name = new MemorySlot<>("Lan");
-name.set("Mai");
-String result = name.get();
-// name.set(123); // Lỗi biên dịch: Slot<String> yêu cầu String.
-```
-
-Đoạn trên là minh họa đặt trong một phương thức, chưa phải chương trình độc lập. Dấu `<>` ở lời gọi constructor cho phép trình biên dịch suy luận đối số kiểu; nó không thay thế phần khai báo `<T>` của lớp.
-
-Tên tham số không cần giống nhau. `class MemorySlot<E> implements Slot<E>` diễn đạt cùng quan hệ. Điều quan trọng là ánh xạ đối số kiểu, không phải ký tự `T` hay `E`.
-
-### 2.2. Cố định kiểu ngay tại lớp triển khai
-
-```java
-class TrimmedTextSlot implements Slot<String> {
-    private String value;
-
-    TrimmedTextSlot(String initialValue) {
-        set(initialValue);
-    }
-
+~~~java
+final class PrintingSink<T> implements Sink<T> {
     @Override
-    public String get() {
-        return value;
-    }
-
-    @Override
-    public void set(String value) {
-        this.value = value.trim();
+    public void accept(T value) {
+        System.out.println(value);
     }
 }
-```
 
-`TrimmedTextSlot` không có tham số kiểu: lớp này chỉ triển khai `Slot<String>`. Vì đã cố định `T = String`, phương thức triển khai nhận/trả về `String`. Không viết `new TrimmedTextSlot<String>(...)` vì bản thân lớp không generic.
+Sink<String> textSink = new PrintingSink<String>();
+textSink.accept("Xin chào");
 
-Lớp này bổ sung quy tắc cắt khoảng trắng ở đầu/cuối chuỗi. Đây là quy tắc của cách triển khai, không phải khả năng tự có của generic. Ví dụ yêu cầu chuỗi khác `null`; truyền `null` sẽ gây `NullPointerException` khi gọi `trim()`. Khi xây dựng API thực tế, cần công bố hoặc kiểm tra chính sách `null` rõ ràng.
+Sink<Integer> numberSink = new PrintingSink<Integer>();
+numberSink.accept(42);
+~~~
 
-| Cách khai báo | Ai lựa chọn kiểu dữ liệu? | Ví dụ sử dụng |
+`PrintingSink<T>` tự khai báo `T`. Trong mệnh đề `implements Sink<T>`, nó truyền tham số kiểu ấy cho giao diện. Do đó, cùng một lớp triển khai có thể được sử dụng với nhiều kiểu mà vẫn an toàn kiểu.
+
+### Cách B: Lớp triển khai cố định một kiểu
+
+~~~java
+final class StringLengthSink implements Sink<String> {
+    @Override
+    public void accept(String value) {
+        System.out.println(value.length());
+    }
+}
+
+Sink<String> sink = new StringLengthSink();
+sink.accept("Java"); // 4
+// sink.accept(123); // Lỗi biên dịch: yêu cầu String
+~~~
+
+`StringLengthSink` không cần khai báo `<T>` vì nó đã chọn `String`. Phương thức triển khai **phải có chữ ký phù hợp sau khi thay** `T` bằng `String`: ở ví dụ này là `accept(String)`. `@Override` giúp trình biên dịch kiểm tra rằng phương thức thực sự đang triển khai hợp đồng.
+
+| Khai báo lớp | Ý nghĩa | Tình huống phù hợp |
 | --- | --- | --- |
-| `MemorySlot<T> implements Slot<T>` | Bên sử dụng chọn đối số kiểu khi tạo hoặc khai báo đối tượng | `new MemorySlot<Integer>(1)` |
-| `TrimmedTextSlot implements Slot<String>` | Lớp triển khai đã cố định kiểu là `String` | `new TrimmedTextSlot(" hello ")` |
+| `class A<T> implements Sink<T>` | Giữ `T` là tham số kiểu của lớp | Lớp xử lý dùng lại cho nhiều kiểu |
+| `class B implements Sink<String>` | Cố định `T = String` | Lớp chuyên xử lý một loại dữ liệu |
+| `class C<E> implements Sink<E>` | Đổi tên tham số kiểu khi truyền vào giao diện | Tên `E` diễn đạt vai trò phần tử tốt hơn |
 
-Không cần làm mọi lớp thành generic. Nếu một cách triển khai chỉ có ý nghĩa với chuỗi, cố định `Slot<String>` thường làm ý định rõ hơn.
+Lưu ý: `implements Sink` (không có tham số kiểu) là **raw type**. Cú pháp này vẫn được trình biên dịch chấp nhận để tương thích mã cũ nhưng làm mất kiểm tra kiểu tại biên dịch; không dùng để viết API mới.
 
-## 3. Chương trình chạy đầy đủ
+## 4. Ví dụ hoàn chỉnh: Repository generic với ràng buộc kiểu
 
-Lưu toàn bộ mã sau vào **`GenericInterfaceDemo.java`**. Các kiểu phụ không khai báo `public` để có thể nằm trong cùng tệp với lớp chạy chính.
+Một vấn đề thường gặp ở tầng dữ liệu là **kiểu khóa định danh phải khớp với kiểu ID của đối tượng**. Có thể thể hiện yêu cầu ấy trực tiếp trong hệ thống kiểu:
 
-```java
-interface Slot<T> {
-    T get();
-    void set(T value);
+~~~java
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.Objects;
+
+// Đối tượng có ID với kiểu do bên sử dụng quyết định.
+interface Identifiable<ID> {
+    ID id();
 }
 
-class MemorySlot<T> implements Slot<T> {
-    private T value;
+// E phải là đối tượng có ID đúng kiểu ID.
+interface Repository<ID, E extends Identifiable<ID>> {
+    void save(E entity);
+    E getRequired(ID id);
+    List<E> findAll();
+}
 
-    MemorySlot(T initialValue) {
-        this.value = initialValue;
+// Giữ nguyên hai tham số kiểu khi triển khai hợp đồng.
+final class InMemoryRepository<ID, E extends Identifiable<ID>>
+        implements Repository<ID, E> {
+
+    private final Map<ID, E> byId = new HashMap<>();
+
+    @Override
+    public void save(E entity) {
+        Objects.requireNonNull(entity, "entity");
+        ID id = Objects.requireNonNull(entity.id(), "id");
+        byId.put(id, entity);
     }
 
     @Override
-    public T get() {
-        return value;
+    public E getRequired(ID id) {
+        E entity = byId.get(Objects.requireNonNull(id, "id"));
+        if (entity == null) {
+            throw new NoSuchElementException("Không có ID: " + id);
+        }
+        return entity;
     }
 
     @Override
-    public void set(T value) {
-        this.value = value;
+    public List<E> findAll() {
+        // Trả về snapshot không thể sửa; không lộ Map nội bộ.
+        return Collections.unmodifiableList(new ArrayList<>(byId.values()));
     }
 }
 
-class TrimmedTextSlot implements Slot<String> {
-    private String value;
+final class User implements Identifiable<Long> {
+    private final Long id;
+    private final String name;
 
-    TrimmedTextSlot(String initialValue) {
-        set(initialValue);
+    User(Long id, String name) {
+        this.id = Objects.requireNonNull(id, "id");
+        this.name = Objects.requireNonNull(name, "name");
     }
 
     @Override
-    public String get() {
-        return value;
+    public Long id() {
+        return id;
     }
 
-    @Override
-    public void set(String value) {
-        this.value = value.trim();
+    public String name() {
+        return name;
     }
 }
 
-public class GenericInterfaceDemo {
+public class GenericRepositoryDemo {
     public static void main(String[] args) {
-        Slot<String> name = new MemorySlot<>("Lan");
-        name.set("Mai");
-        System.out.println(name.get());
+        Repository<Long, User> users = new InMemoryRepository<>();
+        users.save(new User(7L, "Lan"));
 
-        Slot<Integer> count = new MemorySlot<>(2);
-        count.set(3);
-        System.out.println(count.get());
+        User found = users.getRequired(7L);
+        System.out.println(found.name());       // Lan
+        System.out.println(users.findAll().size()); // 1
 
-        Slot<String> label = new TrimmedTextSlot(" first ");
-        label.set(" second ");
-        System.out.println(label.get());
+        // users.getRequired("7"); // Lỗi biên dịch: ID phải là Long.
+        // users.save("Lan");       // Lỗi biên dịch: cần User.
     }
 }
-```
+~~~
 
-Biên dịch và chạy tại thư mục chứa tệp:
+Lưu mã trong `GenericRepositoryDemo.java`, biên dịch với JDK hiện đại:
 
-```shell
-javac --release 17 -Xlint:all GenericInterfaceDemo.java
-java GenericInterfaceDemo
-```
+~~~bash
+javac GenericRepositoryDemo.java
+java GenericRepositoryDemo
+~~~
 
-Stdout chính xác:
+### Đọc chữ ký generic từ ngoài vào trong
 
-```text
-Mai
-3
-second
-```
+1. `Identifiable<ID>` quy định một đối tượng cung cấp `id()` kiểu `ID`.
+2. `Repository<ID, E extends Identifiable<ID>>` chỉ chấp nhận kiểu `E` có ID tương ứng với `ID`. Vì thế bên trong lớp triển khai, lời gọi `entity.id()` hợp lệ và trả về `ID`.
+3. `InMemoryRepository<ID, E extends Identifiable<ID>> implements Repository<ID, E>` **phải lặp lại ràng buộc của `E`** khi khai báo lớp. Tham số kiểu của giao diện không tự trở thành tham số kiểu của lớp.
+4. `User implements Identifiable<Long>` làm cho cặp `Repository<Long, User>` hợp lệ. Cặp `Repository<String, User>` không thỏa ràng buộc vì `User` có ID kiểu `Long`.
+5. `Map<ID, E>` lưu các cặp khóa và đối tượng đúng kiểu; lớp trả về `E` từ `getRequired` mà không cần ép kiểu thủ công.
 
-Ba biến được khai báo qua `Slot<...>`, còn đối tượng thật thuộc hai lớp triển khai khác nhau. Lời gọi `label.set(...)` chạy phần thân trong `TrimmedTextSlot`; kiểu giao diện không làm mất cơ chế đa hình. Generic bổ sung kiểm tra quan hệ kiểu tại thời điểm biên dịch, còn việc lựa chọn phương thức thể hiện dựa trên đối tượng thật vẫn diễn ra khi chạy.
+Trong ví dụ, `HashMap` không đảm bảo thứ tự và không an toàn khi nhiều luồng cùng sửa. `save` với ID đã tồn tại sẽ thay thế giá trị cũ. `findAll` tạo bản chụp chỉ đọc tại thời điểm gọi, không phải danh sách cập nhật theo repository. Đó là các lựa chọn hành vi cụ thể của lớp triển khai, **không phải đặc tính mặc định của generic**.
 
-## 4. Quy tắc triển khai cần nắm
+Các cú pháp chính về generic xuất hiện từ Java 5. Ví dụ trên dùng thêm `@Override` cho phương thức triển khai interface, `Objects.requireNonNull` và toán tử diamond `<>`, là các tiện ích được hỗ trợ ở những bản Java sau và vẫn phổ biến hiện nay.
 
-### Phương thức triển khai phải có mức truy cập phù hợp
+## 5. Kế thừa giao diện generic và thay thế tham số kiểu
 
-Hai phương thức `get` và `set` trong giao diện ở bài này ngầm định là `public abstract`. Lớp cụ thể phải cung cấp hoặc thừa kế phần triển khai phù hợp cho chúng. Vì vậy, phương thức trong lớp phải là `public`; bỏ `public` sẽ làm mức truy cập hẹp hơn và gây lỗi biên dịch.
+Một giao diện có thể kế thừa giao diện generic khác. Khi đó, nó có thể **truyền tiếp** tham số kiểu hoặc **cố định** tham số kiểu:
 
-Dùng `@Override` để trình biên dịch kiểm tra việc ghi đè. Nếu gõ nhầm `setValue` thay cho `set`, hoặc dùng kiểu tham số không khớp hợp đồng đã thay đối số kiểu, lỗi được phát hiện sớm.
-
-Không phải mọi phương thức trong mọi giao diện đều là `public abstract`: Java hiện hành còn có phương thức `default`, `static` và `private`. Quy tắc trên nói về các khai báo không có thân trong ví dụ này.
-
-### Lớp trừu tượng có thể để lại một phần hợp đồng
-
-Đây là đoạn khai báo độc lập dùng cùng giao diện `Slot<T>`:
-
-```java
-abstract class ReadOnlyBase<T> implements Slot<T> {
-    @Override
-    public void set(T value) {
-        throw new UnsupportedOperationException("Read only");
-    }
-}
-```
-
-Lớp trên chưa thực hiện `get()`, nên phải là `abstract`. Lớp cụ thể kế thừa nó cần cung cấp `get()` nếu chưa thừa kế phương thức phù hợp từ nơi khác. Việc một chữ ký có thể biên dịch không chứng minh thiết kế hợp đồng tốt: nếu người dùng thường cần ô chỉ đọc, một giao diện đọc riêng sẽ diễn đạt khả năng chính xác hơn việc luôn ném ngoại lệ ở `set()`.
-
-### Tham số kiểu thuộc giao diện khác với tham số kiểu của phương thức
-
-```java
-interface Reader<T> {
-    T read();
+~~~java
+// Tiếp tục generic, giữ mối quan hệ ID - E.
+interface SearchableRepository<ID, E extends Identifiable<ID>>
+        extends Repository<ID, E> {
+    List<E> searchByKeyword(String keyword);
 }
 
-interface Identity {
-    <U> U echo(U value);
+// Cố định kiểu cho một miền cụ thể.
+interface UserRepository extends Repository<Long, User> {
+    // Có thể khai báo thêm phương thức riêng cho User.
 }
-```
+~~~
 
-`Reader<String>` cố định kiểu trả về cho toàn bộ hợp đồng của tham chiếu đó. `Identity` không phải giao diện generic; phương thức `echo` tự khai báo `U`, và mỗi lần gọi có thể suy luận một đối số kiểu khác nhau. Các khai báo trên chỉ minh họa sự khác nhau về phạm vi tham số kiểu.
+Một lớp `implements UserRepository` phải triển khai đầy đủ các phương thức được thừa hưởng từ `Repository<Long, User>` (trừ khi là lớp abstract). Trong chữ ký triển khai, `ID` tương ứng với `Long` và `E` tương ứng với `User`.
 
-Khi triển khai `Slot<String>`, không thêm `<T>` trước phương thức để cố “nhận mọi kiểu”:
+Với lớp con, quy tắc tương tự: `class Sub<T> extends Base<T>` truyền tiếp tham số kiểu, còn `class Sub extends Base<String>` cố định tham số kiểu. Chỉ sử dụng kế thừa lớp nếu thật sự có quan hệ mở rộng hành vi; có thể ưu tiên **ủy quyền (composition)** khi cần ghép chức năng.
 
-```java
-// Sai nếu dùng làm phần triển khai Slot<String>:
-// public <T> void set(T value) { ... }
-```
+## 6. Generic của giao diện/lớp và generic của phương thức
 
-Phương thức generic mới không thực hiện hợp đồng `void set(String value)`. Nó còn có thể gây xung đột sau xóa kiểu. Hãy triển khai đúng chữ ký đã được xác định bởi giao diện.
+Tham số kiểu đặt ở tên giao diện hoặc lớp dùng được trong các phương thức instance của kiểu ấy. Một **phương thức generic** lại khai báo tham số kiểu riêng ngay trước kiểu trả về:
 
-## 5. Nhiều tham số kiểu và kế thừa giao diện
+~~~java
+final class CollectionTools {
+    private CollectionTools() {}
 
-Giao diện có thể liên hệ nhiều kiểu. Đoạn sau là tập khai báo minh họa có thể đặt trong cùng một tệp Java:
-
-```java
-interface Mapper<S, R> {
-    R map(S source);
-}
-
-class LengthMapper implements Mapper<String, Integer> {
-    @Override
-    public Integer map(String source) {
-        return source.length();
+    static <T> void copyAll(
+            Iterable<? extends T> source,
+            java.util.Collection<? super T> target) {
+        for (T item : source) {
+            target.add(item);
+        }
     }
 }
 
-interface TextMapper<R> extends Mapper<String, R> {
+java.util.List<Integer> integers = java.util.Arrays.asList(1, 2, 3);
+java.util.List<Number> numbers = new java.util.ArrayList<>();
+CollectionTools.copyAll(integers, numbers);
+~~~
+
+Trong `static <T> void copyAll(...)`, `<T>` thuộc **chính phương thức**, không phụ thuộc một lớp generic nào. Trình biên dịch suy luận `T` từ đối số (ở đây có thể chọn `Integer`). Phương thức `static` không thể dùng trực tiếp tham số kiểu `T` của một lớp `class Box<T>`; muốn generic, nó phải khai báo tham số kiểu của riêng mình.
+
+Hai wildcard ở trên tuân theo nguyên tắc **PECS** (*Producer Extends, Consumer Super*):
+
+- `Iterable<? extends T>` là **nguồn**: ta đọc mỗi phần tử dưới dạng `T`. Ví dụ, nguồn `Iterable<Integer>` có thể được đọc thành `Number`.
+- `Collection<? super T>` là **đích**: ta có thể thêm phần tử kiểu `T` vào một collection nhận `T` hoặc kiểu cha của `T`.
+
+Điều này hữu ích khi thiết kế phương thức tiêu thụ/sản xuất dữ liệu qua các giao diện collection. Không mặc định dùng wildcard ở mọi nơi: khi cần cả đọc và ghi cùng một kiểu chính xác, tham số kiểu cụ thể như `List<T>` thường rõ ràng hơn.
+
+## 7. Những giới hạn quan trọng khi dùng generic
+
+### 7.1. Generic trong Java bất biến về kiểu (*invariant*)
+
+Mặc dù `Integer extends Number`, `List<Integer>` **không phải** là `List<Number>`. Tương tự, `Sink<Integer>` không phải `Sink<Number>`:
+
+~~~java
+java.util.List<Integer> ints = java.util.Arrays.asList(1, 2);
+// java.util.List<Number> nums = ints; // Không biên dịch.
+
+java.util.List<? extends Number> readable = ints; // Hợp lệ.
+Number first = readable.get(0);
+// readable.add(3); // Không được thêm Integer vì kiểu phần tử cụ thể chưa biết.
+~~~
+
+Wildcard giúp diễn đạt quan hệ sử dụng hợp lệ, nhưng không làm cho hai kiểu generic trở thành quan hệ kế thừa tùy ý.
+
+### 7.2. Type erasure: tham số kiểu chủ yếu được kiểm tra lúc biên dịch
+
+Trình biên dịch Java áp dụng **type erasure**: phần lớn thông tin tham số kiểu không tồn tại như một loại đối tượng riêng biệt ở runtime. Vì vậy:
+
+~~~java
+// Không hợp lệ:
+// if (object instanceof Repository<Long, User>) { ... }
+// E entity = new E();
+// E[] array = new E[10];
+
+// Hợp lệ khi chỉ cần kiểm tra loại giao diện, không kiểm tra tham số cụ thể:
+if (object instanceof Repository<?, ?>) {
+    // Vẫn chưa biết chính xác ID và E.
 }
+~~~
 
-class TrimMapper implements TextMapper<String> {
-    @Override
-    public String map(String source) {
-        return source.trim();
-    }
+Không thể khai báo hai overload chỉ khác tham số kiểu, chẳng hạn `process(List<String>)` và `process(List<Integer>)`, vì sau erasure chúng có cùng chữ ký ở mức JVM. Khi cần biết kiểu thực ở runtime (ví dụ cho reflection hoặc chuyển đổi dữ liệu), có thể truyền một `Class<T>` hoặc một mô tả kiểu phù hợp làm đối số tường minh.
+
+Java có thể sinh *bridge method* để duy trì cơ chế override và đa hình khi generic bị xóa kiểu. Bạn vẫn viết phương thức theo kiểu tĩnh đã khai báo trong hợp đồng; không cần tự tạo bridge method.
+
+### 7.3. Không dùng kiểu nguyên thủy trực tiếp làm tham số kiểu
+
+`Repository<long, User>` không hợp lệ. Tham số kiểu phải là **kiểu tham chiếu**, chẳng hạn `Long` thay vì `long`. Java có boxing/unboxing cho kiểu wrapper, nhưng điều đó không loại bỏ hoàn toàn chi phí tạo đối tượng và giá trị `null`; cân nhắc khi xử lý dữ liệu hiệu năng cao.
+
+### 7.4. Tránh raw type và ép kiểu không kiểm soát
+
+~~~java
+Sink<String> safe = new StringLengthSink();
+safe.accept("abc"); // An toàn kiểu.
+
+// Tránh viết:
+// Sink raw = new StringLengthSink();
+// raw.accept(123); // Cảnh báo unchecked, có thể lỗi ClassCastException khi chạy.
+~~~
+
+Hãy xử lý cảnh báo generic tại nguồn. Chỉ dùng `@SuppressWarnings("unchecked")` trong phạm vi nhỏ nếu thật sự cần làm việc tại ranh giới với API không có thông tin kiểu và đã kiểm chứng tính đúng đắn.
+
+## 8. Các nguyên tắc thiết kế API hữu ích ngày nay
+
+| Nguyên tắc | Tại sao |
+| --- | --- |
+| Tham số hóa **giao diện** trước, để lớp triển khai chọn cách xử lý | API phía gọi ít phụ thuộc cấu trúc lưu trữ nội bộ |
+| Giữ quan hệ kiểu bằng `E extends Identifiable<ID>` khi có ràng buộc thực | Chặn sớm tổ hợp `ID` và entity không tương thích |
+| Dùng `implements Contract<X>` thay cho raw `implements Contract` | Bảo toàn kiểm tra kiểu và chữ ký override |
+| Dùng `? extends T` cho nguồn đọc, `? super T` cho đích ghi khi cần | Cho phép đối số đa dạng mà vẫn an toàn kiểu |
+| Ưu tiên collection được tham số hóa như `List<E>`, `Map<ID, E>` | Tránh trả về `Object` hoặc yêu cầu ép kiểu từ bên gọi |
+| Kiểm tra lỗi hợp đồng qua `@Override` và trình biên dịch | Phát hiện nhanh chữ ký triển khai không khớp |
+| Tách hợp đồng generic khỏi tính đồng thời và cách lưu trữ | Generic không tự đảm bảo thread safety, bất biến hay thứ tự |
+
+Với code Java hiện đại, `new InMemoryRepository<>()` thường dễ đọc hơn việc lặp lại toàn bộ kiểu ở phía phải; toán tử diamond chỉ rút gọn cú pháp khởi tạo, **không thay đổi** nguyên tắc kiểm tra kiểu. Ngoài ra, hãy dùng `Optional<E>` (từ Java 8) khi API cần biểu diễn rõ trường hợp không tìm thấy, hoặc quy định rõ phương thức sẽ ném ngoại lệ như `getRequired` trong ví dụ.
+
+## 9. Tự luyện tập
+
+**Bài 1.** Cho:
+
+~~~java
+interface Formatter<T> {
+    String format(T input);
 }
-```
+~~~
 
-`Mapper<S, R>` mô tả quan hệ từ kiểu nguồn `S` sang kiểu kết quả `R`. `LengthMapper` cố định cả hai kiểu. `TextMapper<R>` cố định nguồn là `String` nhưng giữ kiểu kết quả mở; `TrimMapper` tiếp tục cố định kết quả thành `String`.
+Hãy viết `JsonLikeFormatter<T> implements Formatter<T>` (định dạng đơn giản thành chuỗi) và `IntegerFormatter implements Formatter<Integer>`. Tự kiểm tra hai lớp có triển khai đúng `format(T)` và `format(Integer)` hay không.
 
-Giao diện kế thừa giao diện bằng `extends`; lớp thực hiện giao diện bằng `implements`. Một lớp có thể thực hiện nhiều giao diện tương thích. Tuy nhiên, không được thực hiện cùng một giao diện generic với hai đối số kiểu khác nhau, dù trực tiếp hay qua các nhánh kế thừa. Ví dụ sau cố tình không hợp lệ:
+**Bài 2.** Dự đoán kết quả biên dịch:
 
-```java
-// class Both implements Slot<String>, Slot<Integer> { ... }
-```
+~~~java
+Repository<Long, User> a = new InMemoryRepository<>();
+// Repository<String, User> b = new InMemoryRepository<>();
+~~~
 
-Tránh thiết kế dựa vào việc quá tải hai bộ phương thức này để khắc phục; Java không cho phép quan hệ kiểu ấy ngay từ khai báo lớp.
+`a` hợp lệ; `b` không hợp lệ vì `User implements Identifiable<Long>`, không phải `Identifiable<String>`.
 
-## 6. Giới hạn kiểu phải được giữ đúng
+**Bài 3.** Thiết kế `interface Cache<K, V>` với `void put(K key, V value)` và `V getRequired(K key)`, rồi viết `InMemoryCache<K, V> implements Cache<K, V>` bằng `Map<K, V>`. Hãy xác định trước quy ước cho khóa thiếu, giá trị `null`, cập nhật cùng khóa và truy cập từ nhiều luồng. Đây là những quyết định API cần được xác định riêng; generic chỉ bảo đảm sự nhất quán về kiểu.
 
-Khi giao diện đặt giới hạn, đối số kiểu của lớp triển khai phải đáp ứng giới hạn đó:
-
-```java
-interface NumericSource<T extends Number> {
-    T get();
-}
-
-class ConstantNumber<N extends Number> implements NumericSource<N> {
-    private final N value;
-
-    ConstantNumber(N value) {
-        this.value = value;
-    }
-
-    @Override
-    public N get() {
-        return value;
-    }
-}
-```
-
-`N extends Number` bảo đảm `N` là đối số hợp lệ của `NumericSource<N>`. Nếu bỏ giới hạn ở lớp, `N` có thể là bất kỳ kiểu tham chiếu nào và không còn đáp ứng yêu cầu của giao diện. `ConstantNumber<Integer>` hợp lệ; `ConstantNumber<String>` không hợp lệ.
-
-Giới hạn `extends Number` áp dụng cho lớp con hoặc chính `Number`, không có nghĩa là cho phép dùng kiểu nguyên thủy. Đối số kiểu phải là kiểu tham chiếu: dùng `Integer`, không dùng `int`. Trong ví dụ chạy đầy đủ, `count.set(3)` hợp lệ vì Java boxing giá trị `int` thành `Integer`.
-
-## 7. Những lỗi thiết kế và biên dịch thường gặp
-
-### Nhầm quan hệ kiểu con của đối số với quan hệ kiểu con của giao diện
-
-`Integer` là kiểu con của `Number`, nhưng `Slot<Integer>` không phải kiểu con của `Slot<Number>`:
-
-```java
-Slot<Integer> integers = new MemorySlot<>(1);
-// Slot<Number> numbers = integers; // Lỗi biên dịch.
-```
-
-Nếu phép gán được cho phép, bên giữ `numbers` có thể gọi `set(1.5)`, đưa `Double` vào ô vốn chỉ chứa `Integer`. Đây là lý do tham số kiểu của các giao diện như `Slot<T>` có tính bất biến (invariance).
-
-Nếu chỉ cần đọc một giá trị như `Number`, có thể dùng wildcard tại nơi sử dụng:
-
-```java
-Slot<? extends Number> source = integers;
-Number value = source.get();
-// source.set(2); // Không hợp lệ: chưa biết kiểu cụ thể được giữ kín là gì.
-```
-
-Wildcard diễn đạt khả năng ở tham chiếu sử dụng, không thay thế khai báo tham số kiểu và không được dùng trực tiếp như `class X implements Slot<?>`.
-
-### Dùng tham số kiểu của giao diện trong thành viên static
-
-Các trường của giao diện ngầm định là `public static final`. Chúng không phải trạng thái riêng của mỗi `Slot<String>` hay `Slot<Integer>`, nên không thể khai báo `T DEFAULT_VALUE` bằng tham số `T` của giao diện. Phương thức `static` cũng không được trực tiếp dùng `T` ấy. Nếu phương thức static cần generic, nó phải tự khai báo tham số kiểu riêng.
-
-Trạng thái `private T value` trong bài được đặt ở **lớp triển khai**, nơi mỗi đối tượng sở hữu giá trị của mình.
-
-### Nghĩ rằng luôn có thể tạo đối tượng của T
-
-`new T()` không hợp lệ. Hợp đồng generic không bảo đảm `T` là lớp cụ thể có constructor không tham số. Hãy nhận giá trị ban đầu qua constructor như `MemorySlot<T>`, hoặc thiết kế nhận một đối tượng tạo giá trị khi bài toán thật sự cần. Không dùng ép kiểu tùy tiện để che lỗi này.
-
-### Nhầm generic với một lớp runtime riêng cho mỗi đối số kiểu
-
-Java dùng cơ chế xóa kiểu (type erasure). Việc chọn `Slot<String>` không sinh ra một phiên bản lớp triển khai độc lập trong JVM cho riêng `String`. Trình biên dịch kiểm tra kiểu, chèn thao tác cần thiết và có thể tạo phương thức cầu nối (bridge method) để giữ quan hệ ghi đè sau xóa kiểu. Không cần tự viết các phương thức cầu nối.
-
-Trong thiết kế và sử dụng bình thường, hãy giữ đầy đủ đối số kiểu ở các tham chiếu; không bỏ chúng để vượt qua lỗi kiểu. Tính an toàn mất đi nếu trộn dữ liệu không tương thích qua những đường không được kiểm tra kiểu.
-
-## 8. Tự thực hành
-
-1. Từ chương trình đầy đủ, thêm `Slot<Double>` dùng `MemorySlot<>`, gán `2.5` rồi đọc lại. Xác định vị trí khai báo hợp đồng và vị trí lựa chọn cách lưu trữ.
-2. Đổi `MemorySlot<T>` thành `MemorySlot<E>` và cập nhật các chỗ dùng tham số ấy. Chương trình phải giữ nguyên hành vi: tên tham số kiểu chỉ có ý nghĩa trong phạm vi khai báo.
-3. Tạo `UpperTextSlot implements Slot<String>`: chuẩn hóa chuỗi bằng `toUpperCase(java.util.Locale.ROOT)` trong `set`. Kiểm tra chuỗi `"java"` được đọc thành `"JAVA"`; nêu rõ chính sách đối với `null`.
-4. Thử bỏ `public` ở `get()` rồi biên dịch để quan sát lỗi về mức truy cập. Khôi phục trước khi chạy.
-5. Giải thích vì sao `Slot<String>` có thể nhận đối tượng `TrimmedTextSlot`, còn `Slot<Object>` không thể nhận chính đối tượng ấy chỉ vì `String` là kiểu con của `Object`.
-
-Sau bài này, cần phân biệt được ba quyết định: giao diện đặt ra quan hệ kiểu nào, lớp triển khai giữ hay cố định tham số kiểu ra sao, và bên sử dụng nên phụ thuộc vào hợp đồng nào. Ba quyết định đó giúp tái sử dụng mã mà trình biên dịch vẫn kiểm tra được dữ liệu đi vào và đi ra.
-
-## Tài liệu đối chiếu
-
-- [JLS §9.1.2 — Generic Interfaces and Type Parameters](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.1.2): khai báo và phạm vi tham số kiểu của giao diện.
-- [JLS §8.1.5 — Superinterfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.5): quan hệ giữa lớp và các giao diện được thực hiện.
-- [JLS §9.4.1 — Inheritance and Overriding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1): quy tắc thừa kế và ghi đè phương thức giao diện.
+**Ghi nhớ:** Giao diện generic mô tả hợp đồng theo các tham số kiểu; lớp triển khai có thể giữ hoặc cố định các tham số đó. Ràng buộc kiểu, wildcard và type erasure quyết định cách sử dụng hợp đồng an toàn trong những ứng dụng Java hiện đại.

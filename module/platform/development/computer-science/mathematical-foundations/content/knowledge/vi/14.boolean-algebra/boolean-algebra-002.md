@@ -1,714 +1,756 @@
 # Phép hội, tuyển, phủ định và nguyên lý đối ngẫu
 
-Hội, tuyển và phủ định là các phép toán nền tảng để ghép các điều kiện logic. Chúng cũng xuất hiện dưới dạng giao, hợp và phần bù của tập hợp. Các luật giữa ba phép toán giúp biến đổi biểu thức mà không đổi ý nghĩa, còn nguyên lý đối ngẫu cho phép tạo ra một đẳng thức đúng mới từ một đẳng thức đã biết.
+Đại số Boolean là hệ đại số mô tả các giá trị đúng/sai và những phép kết hợp chúng. Ba phép toán cơ bản là **phép hội** (AND), **phép tuyển** (OR) và **phép phủ định** (NOT). Chúng xuất hiện trong logic mệnh đề, điều kiện của chương trình, truy vấn dữ liệu, mạch số và thao tác trên bit.
 
-Bài học phân biệt rõ ba thao tác dễ bị nhầm: phủ định một biểu thức, tạo biểu thức đối ngẫu và biến đổi sang một biểu thức tương đương. Chúng có quan hệ với nhau nhưng không phải cùng một việc.
+Ngoài việc tính giá trị của biểu thức, đại số Boolean cung cấp các luật để biến đổi và rút gọn biểu thức mà vẫn giữ nguyên ý nghĩa. Một nguyên tắc hữu ích là **nguyên lý đối ngẫu**: từ một đẳng thức Boolean đúng, ta có thể tạo ra một đẳng thức đúng khác bằng cách hoán đổi phép hội với phép tuyển, đồng thời hoán đổi 0 với 1.
 
-## 1. Hai giá trị Boolean và các ký hiệu
+Bài học thuộc module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS. Các phép toán và luật Boolean giúp biểu diễn điều kiện chính xác, chứng minh hai biểu thức tương đương và đơn giản hóa cấu trúc logic trong phần mềm cũng như phần cứng.
 
-Trong đại số Boolean hai phần tử, tập giá trị là:
+## Mục tiêu học tập
+
+Sau bài học, người học có thể:
+
+- Diễn giải miền giá trị Boolean và ba phép hội, tuyển, phủ định.
+- Tính giá trị biểu thức bằng bảng chân trị.
+- Phân biệt phép tuyển bao hàm với phép XOR.
+- Áp dụng các luật đồng nhất, thống trị, lũy đẳng, bù, giao hoán, kết hợp, phân phối và hấp thụ.
+- Phát biểu và sử dụng các định luật De Morgan.
+- Tạo biểu thức đối ngẫu bằng cách đổi AND/OR và 0/1.
+- Giải thích vì sao nguyên lý đối ngẫu bảo toàn tính đúng của đẳng thức.
+- Biến đổi biểu thức logic và liên hệ với tập hợp, mạch số và điều kiện chương trình.
+
+## 1. Miền Boolean và ba phép toán cơ bản
+
+Đại số Boolean làm việc với tập hai giá trị:
 
 \[
-\mathbb B=\{0,1\}.
+\mathbb B=\{0,1\}
 \]
 
-Ta hiểu 0 là sai và 1 là đúng. Một biến Boolean như \(p\) nhận một trong hai giá trị này.
+Ta có thể đọc 1 là đúng (true) và 0 là sai (false). Trong mạch số, 1 và 0 thường biểu diễn hai mức logic; trong chương trình, chúng có thể tương ứng với giá trị Boolean.
 
-Ba phép toán chính:
+Một biểu thức Boolean được xây dựng từ các biến nhận giá trị trong \(\mathbb B\), các hằng 0 và 1, cùng các phép toán Boolean.
 
-| Phép toán | Ký hiệu | Cách đọc |
+Ở đây, ta bắt đầu với đại số Boolean hai phần tử dùng trong logic mệnh đề. Theo nghĩa trừu tượng, một đại số Boolean có thể có nhiều hơn hai phần tử; chẳng hạn \(\mathcal P(U)\) với các phép giao, hợp và phần bù cũng tạo thành một đại số Boolean. Các cấu trúc này cùng tuân theo những luật đại số được trình bày dưới đây.
+
+### 1.1. Phép hội (AND)
+
+Phép hội của x và y, ký hiệu \(x\land y\), có giá trị 1 khi cả x và y đều bằng 1. Trong các biểu thức đại số, phép hội cũng thường được viết là \(xy\).
+
+\[
+x\land y=1
+\quad\Longleftrightarrow\quad
+x=1\text{ và }y=1
+\]
+
+Ví dụ: điều kiện “người dùng đã đăng nhập **và** có quyền quản trị” chỉ đúng khi cả hai điều kiện thành phần đều đúng.
+
+### 1.2. Phép tuyển (OR)
+
+Phép tuyển của x và y, ký hiệu \(x\lor y\), có giá trị 1 khi ít nhất một trong hai giá trị bằng 1. Trong đại số Boolean, phép này thường được viết là \(x+y\).
+
+\[
+x\lor y=1
+\quad\Longleftrightarrow\quad
+x=1\text{ hoặc }y=1
+\]
+
+Ở đây OR là phép tuyển bao hàm: nếu cả x và y cùng bằng 1 thì kết quả vẫn là 1. Nó khác với XOR, phép tuyển loại trừ chỉ đúng khi hai đầu vào khác nhau.
+
+Ví dụ: điều kiện “người dùng là quản trị viên **hoặc** là chủ sở hữu tài nguyên” đúng nếu ít nhất một vai trò được thỏa mãn; người dùng có cả hai vai trò vẫn thỏa điều kiện.
+
+### 1.3. Phép phủ định (NOT)
+
+Phép phủ định của x, ký hiệu \(\neg x\), đảo giá trị Boolean:
+
+\[
+\neg0=1,\qquad\neg1=0
+\]
+
+Trong ký hiệu đại số, phủ định còn được viết là \(\overline{x}\) hoặc \(x'\).
+
+Ví dụ: nếu x biểu diễn “tài khoản bị khóa”, thì \(\neg x\) biểu diễn “tài khoản không bị khóa”, theo đúng phạm vi định nghĩa của biến.
+
+### 1.4. Bảng chân trị
+
+Bảng chân trị liệt kê kết quả của phép toán cho mọi tổ hợp đầu vào.
+
+| x | y | \(x\land y\) | \(x\lor y\) | \(x\oplus y\) |
+|---:|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 | 0 |
+| 0 | 1 | 0 | 1 | 1 |
+| 1 | 0 | 0 | 1 | 1 |
+| 1 | 1 | 1 | 1 | 0 |
+
+Với phủ định:
+
+| x | \(\neg x\) |
+|---:|---:|
+| 0 | 1 |
+| 1 | 0 |
+
+Bảng cho thấy OR và XOR chỉ khác nhau ở trường hợp cả hai đầu vào đều bằng 1. Không được thay OR bằng XOR nếu bài toán yêu cầu “ít nhất một điều kiện đúng”.
+
+### 1.5. Thứ tự ưu tiên và dấu ngoặc
+
+Một quy ước thường dùng là phủ định được thực hiện trước hội, rồi đến tuyển. Tuy nhiên, khi biểu thức dài hoặc có nhiều phép toán, nên dùng dấu ngoặc để làm rõ cách nhóm.
+
+Ví dụ:
+
+\[
+\neg x\land y
+\]
+
+thường được hiểu là \((\neg x)\land y\), còn:
+
+\[
+\neg(x\land y)
+\]
+
+là phủ định của cả phép hội. Hai biểu thức này không tương đương nói chung.
+
+## 2. Các luật đại số Boolean
+
+Các luật Boolean cho phép biến đổi biểu thức mà không cần liệt kê lại mọi trường hợp đầu vào. Trong bảng dưới đây, x, y, z là các biến Boolean.
+
+| Luật | Phép hội | Phép tuyển |
 |---|---|---|
-| Hội | \(p\land q\) | \(p\) và \(q\) |
-| Tuyển | \(p\lor q\) | \(p\) hoặc \(q\), theo nghĩa bao hàm |
-| Phủ định | \(\neg p\) | Không phải \(p\) |
+| Đồng nhất | \(x\land1=x\) | \(x\lor0=x\) |
+| Thống trị | \(x\land0=0\) | \(x\lor1=1\) |
+| Lũy đẳng | \(x\land x=x\) | \(x\lor x=x\) |
+| Bù | \(x\land\neg x=0\) | \(x\lor\neg x=1\) |
+| Giao hoán | \(x\land y=y\land x\) | \(x\lor y=y\lor x\) |
+| Kết hợp | \((x\land y)\land z=x\land(y\land z)\) | \((x\lor y)\lor z=x\lor(y\lor z)\) |
 
-Trong một số tài liệu, hội viết là \(pq\) hoặc \(p\cdot q\), tuyển viết là \(p+q\), phủ định viết bằng dấu gạch trên. Nếu dùng ký hiệu \(+\) cho tuyển, phải nhớ đây không phải cộng số nguyên: trong Boolean, \(1\lor1=1\), không phải 2.
+### 2.1. Luật đồng nhất và thống trị
 
-Bảng chân trị:
-
-| \(p\) | \(q\) | \(p\land q\) | \(p\lor q\) | \(\neg p\) | \(\neg q\) |
-|---:|---:|---:|---:|---:|---:|
-| 0 | 0 | 0 | 0 | 1 | 1 |
-| 0 | 1 | 0 | 1 | 1 | 0 |
-| 1 | 0 | 0 | 1 | 0 | 1 |
-| 1 | 1 | 1 | 1 | 0 | 0 |
-
-Mỗi phép hội hoặc tuyển là phép toán hai ngôi trên \(\mathbb B\); phủ định là phép toán một ngôi.
-
-## 2. Phép hội: cả hai điều kiện phải đúng
-
-\(p\land q\) đúng khi và chỉ khi cả \(p\) và \(q\) đều đúng.
-
-Ví dụ:
-
-- \(p\): có dữ liệu đầu vào.
-- \(q\): cấu hình đã hợp lệ.
-- \(p\land q\): có dữ liệu và cấu hình hợp lệ.
-
-Nếu một điều kiện sai, toàn bộ hội sai.
-
-Hai tính chất với hằng:
+Phép hội với 1 giữ nguyên giá trị x:
 
 \[
-\boxed{p\land1=p},
-\qquad
-\boxed{p\land0=0}.
+x\land1=x
 \]
 
-Đối với hội, 1 là phần tử đơn vị, còn 0 là phần tử hấp thụ.
+Vì x AND 1 chỉ đúng khi x đúng.
 
-Hội không phải một phép đếm số điều kiện đúng. Khi cả hai đúng, kết quả vẫn là một giá trị Boolean đúng.
-
-## 3. Phép tuyển: ít nhất một điều kiện đúng
-
-\(p\lor q\) đúng khi có ít nhất một trong hai điều kiện đúng, bao gồm trường hợp cả hai cùng đúng.
-
-Ví dụ:
-
-- \(p\): yêu cầu đến từ hàng đợi tự động.
-- \(q\): yêu cầu được nhập thủ công.
-- \(p\lor q\): có ít nhất một nguồn tạo yêu cầu.
-
-Hai tính chất với hằng:
+Phép tuyển với 0 cũng giữ nguyên x:
 
 \[
-\boxed{p\lor0=p},
-\qquad
-\boxed{p\lor1=1}.
+x\lor0=x
 \]
 
-Đối với tuyển, 0 là đơn vị và 1 là hấp thụ.
-
-### Tuyển bao hàm khác tuyển loại trừ
-
-Tuyển loại trừ, hay XOR, chỉ đúng khi đúng **chính xác một** trong hai điều kiện. Vì vậy:
+Ngược lại, 0 là phần tử thống trị của phép hội và 1 là phần tử thống trị của phép tuyển:
 
 \[
-1\lor1=1,
-\qquad
-1\mathbin{\mathrm{XOR}}1=0.
+x\land0=0,\qquad x\lor1=1
 \]
 
-Có thể biểu diễn XOR bằng các phép cơ bản:
+Chỉ cần một đầu vào AND bằng 0 thì kết quả sai; chỉ cần một đầu vào OR bằng 1 thì kết quả đúng.
+
+### 2.2. Luật lũy đẳng và bù
+
+Một mệnh đề AND với chính nó không thay đổi:
 
 \[
-p\mathbin{\mathrm{XOR}}q
-=(p\land\neg q)\lor(\neg p\land q).
+x\land x=x
 \]
 
-Trong bài, ký hiệu \(\lor\) luôn là tuyển bao hàm. Không được tự diễn giải chữ “hoặc” thành “chỉ được chọn một” nếu mô hình không nêu yêu cầu đó.
-
-## 4. Phép phủ định
-
-Phủ định đảo giá trị Boolean:
+Điều tương tự đúng với OR:
 
 \[
-\neg0=1,\qquad\neg1=0.
+x\lor x=x
 \]
 
-Phủ định hai lần trả lại ban đầu:
+Hai biểu thức này gọi là luật lũy đẳng. Chúng cho biết lặp lại cùng một điều kiện không làm thay đổi kết quả.
+
+Một giá trị và phủ định của nó không thể cùng đúng:
 
 \[
-\boxed{\neg\neg p=p}.
+x\land\neg x=0
 \]
 
-Các luật phần bù:
+Nhưng ít nhất một trong hai phải đúng:
 
 \[
-\boxed{p\land\neg p=0},
+x\lor\neg x=1
+\]
+
+Hai đẳng thức này là luật bù.
+
+### 2.3. Luật giao hoán và kết hợp
+
+Thứ tự hai toán hạng không làm thay đổi kết quả:
+
+\[
+x\land y=y\land x
 \]
 
 \[
-\boxed{p\lor\neg p=1}.
+x\lor y=y\lor x
 \]
 
-Một điều kiện và phủ định của nó không thể cùng đúng trong mô hình Boolean hai giá trị; ít nhất một trong hai luôn đúng.
-
-### Phạm vi của dấu phủ định
-
-Hai biểu thức:
+Khi có nhiều toán hạng, cách đặt dấu ngoặc không làm thay đổi kết quả:
 
 \[
-\neg(p\land q)
-\quad\text{và}\quad
-(\neg p)\land q
-\]
-
-khác nhau. Biểu thức đầu phủ định toàn bộ hội; biểu thức sau chỉ phủ định \(p\).
-
-Với \(p=1,q=0\), biểu thức đầu bằng 1, biểu thức sau bằng 0. Dấu ngoặc là một phần của ý nghĩa, không chỉ để trình bày.
-
-Một quy ước thường dùng là \(\neg\) ưu tiên cao hơn \(\land\), và \(\land\) ưu tiên cao hơn \(\lor\). Khi diễn đạt điều kiện quan trọng hoặc có nhiều tầng, viết ngoặc rõ ràng vẫn giúp tránh nhầm.
-
-## 5. Các luật biến đổi cơ bản
-
-### 5.1. Giao hoán và kết hợp
-
-\[
-p\land q=q\land p,
-\qquad
-p\lor q=q\lor p,
+(x\land y)\land z=x\land(y\land z)
 \]
 
 \[
-(p\land q)\land r=p\land(q\land r),
+(x\lor y)\lor z=x\lor(y\lor z)
+\]
+
+Do đó, có thể nhóm các điều kiện AND hoặc các điều kiện OR theo cách thuận tiện.
+
+### 2.4. Luật phân phối
+
+Phép hội phân phối đối với phép tuyển:
+
+\[
+x\land(y\lor z)
+=(x\land y)\lor(x\land z)
+\]
+
+Phép tuyển cũng phân phối đối với phép hội:
+
+\[
+x\lor(y\land z)
+=(x\lor y)\land(x\lor z)
+\]
+
+Đây là điểm khác với đại số số học thông thường, nơi phép nhân phân phối qua phép cộng nhưng phép cộng không phân phối qua phép nhân theo cùng cách.
+
+### 2.5. Luật hấp thụ
+
+Hai luật hấp thụ:
+
+\[
+x\land(x\lor y)=x
 \]
 
 \[
-(p\lor q)\lor r=p\lor(q\lor r).
+x\lor(x\land y)=x
 \]
 
-Các luật này cho phép đổi thứ tự và đổi cách đặt ngoặc trong một chuỗi toàn hội hoặc toàn tuyển ở mức giá trị Boolean.
+Ví dụ, \(x\land(x\lor y)\) đòi hỏi x đúng, đồng thời x hoặc y đúng. Khi x đã đúng, điều kiện thứ hai tự động đúng; vì vậy toàn biểu thức chỉ còn phụ thuộc x.
 
-### 5.2. Lũy đẳng
+### 2.6. Luật phủ định kép
+
+Phủ định hai lần trở về giá trị ban đầu:
 
 \[
-\boxed{p\land p=p},
-\qquad
-\boxed{p\lor p=p}.
+\neg(\neg x)=x
 \]
 
-Một điều kiện xuất hiện hai lần trong cùng phép hội hoặc tuyển không làm đổi giá trị logic.
+Luật này thường được dùng để loại bỏ dấu phủ định lồng nhau trong biểu thức.
 
-### 5.3. Phân phối hai chiều
+## 3. Định luật De Morgan
 
-\[
-\boxed{p\land(q\lor r)
-=(p\land q)\lor(p\land r)},
-\]
+Định luật De Morgan mô tả cách phủ định phân phối qua phép hội và phép tuyển:
 
 \[
-\boxed{p\lor(q\land r)
-=(p\lor q)\land(p\lor r)}.
-\]
-
-Đại số Boolean có cả hai luật phân phối này. Không nên chỉ nhớ phép hội phân phối đối với tuyển theo sự tương tự với nhân phân phối đối với cộng số học.
-
-### 5.4. Hấp thụ
-
-\[
-\boxed{p\lor(p\land q)=p},
+\boxed{\neg(x\land y)=\neg x\lor\neg y}
 \]
 
 \[
-\boxed{p\land(p\lor q)=p}.
+\boxed{\neg(x\lor y)=\neg x\land\neg y}
 \]
 
-Ví dụ, “\(p\) hoặc đồng thời \(p\) và \(q\)” không mở rộng điều kiện so với \(p\). Luật hấp thụ thường giúp loại những nhánh thừa trong biểu thức.
+Nói bằng lời:
 
-Phần tử hấp thụ như 0 đối với hội và **luật hấp thụ** giữa hai phép toán là những khái niệm liên quan tên gọi nhưng có phát biểu khác nhau.
+- “Không phải cả x và y cùng đúng” tương đương “x sai hoặc y sai”.
+- “Không có x hoặc y nào đúng” tương đương “x sai và y sai”.
 
-## 6. Luật De Morgan: phủ định một biểu thức ghép
+### 3.1. Kiểm chứng bằng bảng chân trị
 
-Hai luật De Morgan là:
+| x | y | \(\neg(x\land y)\) | \(\neg x\lor\neg y\) |
+|---:|---:|---:|---:|
+| 0 | 0 | 1 | 1 |
+| 0 | 1 | 1 | 1 |
+| 1 | 0 | 1 | 1 |
+| 1 | 1 | 0 | 0 |
+
+Hai cột kết quả giống nhau ở mọi trường hợp, nên hai biểu thức tương đương.
+
+Tương tự:
+
+| x | y | \(\neg(x\lor y)\) | \(\neg x\land\neg y\) |
+|---:|---:|---:|---:|
+| 0 | 0 | 1 | 1 |
+| 0 | 1 | 0 | 0 |
+| 1 | 0 | 0 | 0 |
+| 1 | 1 | 0 | 0 |
+
+### 3.2. Ví dụ với điều kiện chương trình
+
+Giả sử:
+
+- A: người dùng đã đăng nhập.
+- B: người dùng có quyền quản trị.
+
+Biểu thức \(A\land B\) nghĩa là người dùng vừa đăng nhập vừa có quyền quản trị.
+
+Phủ định của điều kiện này là:
 
 \[
-\boxed{\neg(p\land q)=\neg p\lor\neg q},
+\neg(A\land B)=\neg A\lor\neg B
 \]
+
+Nghĩa là người dùng chưa đăng nhập **hoặc** không có quyền quản trị (có thể đồng thời cả hai).
+
+Đối với điều kiện OR:
 
 \[
-\boxed{\neg(p\lor q)=\neg p\land\neg q}.
+\neg(A\lor B)=\neg A\land\neg B
 \]
 
-Phủ định “cả hai đều đúng” là “ít nhất một điều kiện sai”. Phủ định “ít nhất một đúng” là “cả hai đều sai”.
+“Không có A hoặc B nào đúng” có nghĩa cả A lẫn B đều sai.
 
-Có thể kiểm tra cả hai luật bằng bảng:
+### 3.3. Mở rộng cho nhiều điều kiện
 
-| \(p\) | \(q\) | \(\neg(p\land q)\) | \(\neg p\lor\neg q\) | \(\neg(p\lor q)\) | \(\neg p\land\neg q\) |
-|---:|---:|---:|---:|---:|---:|
-| 0 | 0 | 1 | 1 | 1 | 1 |
-| 0 | 1 | 1 | 1 | 0 | 0 |
-| 1 | 0 | 1 | 1 | 0 | 0 |
-| 1 | 1 | 0 | 0 | 0 | 0 |
-
-Khi đẩy phủ định vào trong ngoặc, phải đồng thời:
-
-1. Đổi hội thành tuyển hoặc tuyển thành hội.
-2. Phủ định từng toán hạng.
-
-Chỉ đổi phép toán hoặc chỉ phủ định toán hạng đều có thể sai.
-
-### Ví dụ nhiều tầng
-
-Cho:
+Với một danh sách hữu hạn các điều kiện:
 
 \[
-E=(p\lor q)\land r.
+\neg(x_1\land x_2\land\cdots\land x_n)
+=\neg x_1\lor\neg x_2\lor\cdots\lor\neg x_n
 \]
 
-Khi đó:
+và:
 
 \[
-\begin{aligned}
-\neg E
-&=\neg(p\lor q)\lor\neg r\\
-&=(\neg p\land\neg q)\lor\neg r.
-\end{aligned}
+\neg(x_1\lor x_2\lor\cdots\lor x_n)
+=\neg x_1\land\neg x_2\land\cdots\land\neg x_n
 \]
 
-Đây là biểu thức tương đương với **phủ định của \(E\)**, không phải biểu thức tương đương với chính \(E\).
+Quy tắc này giúp chuyển phủ định của một điều kiện phức hợp thành phủ định của từng điều kiện thành phần và đổi AND thành OR hoặc ngược lại.
 
-## 7. Nguyên lý đối ngẫu
+## 4. Nguyên lý đối ngẫu
 
-Trong một biểu thức Boolean, phép tạo **đối ngẫu** thực hiện đồng thời:
+Một đặc điểm quan trọng của đại số Boolean là tính đối xứng giữa phép hội và phép tuyển, cũng như giữa hai hằng 0 và 1.
+
+**Đối ngẫu** của một biểu thức Boolean được tạo bằng các thay thế:
+
+- Đổi mọi phép hội \(\land\) thành phép tuyển \(\lor\).
+- Đổi mọi phép tuyển \(\lor\) thành phép hội \(\land\).
+- Đổi hằng 0 thành hằng 1 và hằng 1 thành hằng 0.
+- Giữ nguyên biến, dấu phủ định và cấu trúc dấu ngoặc.
+
+**Nguyên lý đối ngẫu:** nếu một đẳng thức Boolean đúng với mọi giá trị của các biến, thì đẳng thức đối ngẫu của nó cũng đúng với mọi giá trị.
+
+### 4.1. Ví dụ tạo biểu thức đối ngẫu
+
+Xét luật đồng nhất của phép hội:
 
 \[
-\boxed{\land\leftrightarrow\lor},
-\qquad
-\boxed{0\leftrightarrow1}.
+x\land1=x
 \]
 
-Các biến được giữ nguyên; dấu phủ định vẫn được giữ nguyên tại vị trí tương ứng.
-
-Ký hiệu biểu thức đối ngẫu của \(E\) là \(D(E)\). Quy tắc đệ quy:
+Đổi \(\land\) thành \(\lor\), và 1 thành 0, ta thu được:
 
 \[
-D(p)=p,\qquad D(0)=1,\qquad D(1)=0,
+x\lor0=x
 \]
+
+Đó chính là luật đồng nhất của phép tuyển.
+
+Từ luật bù:
 
 \[
-D(\neg E)=\neg D(E),
+x\lor\neg x=1
 \]
+
+ta đổi OR thành AND và 1 thành 0:
 
 \[
-D(E\land F)=D(E)\lor D(F),
+x\land\neg x=0
 \]
+
+Từ luật phân phối:
 
 \[
-D(E\lor F)=D(E)\land D(F).
+x\land(y\lor z)
+=(x\land y)\lor(x\land z)
 \]
 
-Nguyên lý đối ngẫu phát biểu:
+ta thu được đẳng thức đối ngẫu:
 
-> Nếu một đẳng thức đại số Boolean đúng, thì đẳng thức thu được bằng cách lấy đối ngẫu cả hai vế cũng đúng.
+\[
+x\lor(y\land z)
+=(x\lor y)\land(x\lor z)
+\]
 
-Phải đổi cả phép toán lẫn hai hằng, và phải áp dụng cho toàn bộ đẳng thức.
+Đây là lý do cả hai dạng phân phối đều đúng trong đại số Boolean.
 
-### Ví dụ các cặp đối ngẫu
+### 4.2. Đối ngẫu của định luật De Morgan
 
-| Đẳng thức | Đẳng thức đối ngẫu |
+Hai định luật De Morgan cũng tạo thành một cặp đối ngẫu:
+
+\[
+\neg(x\land y)=\neg x\lor\neg y
+\]
+
+Đổi hội với tuyển ở hai vế:
+
+\[
+\neg(x\lor y)=\neg x\land\neg y
+\]
+
+Dấu phủ định không bị đổi trong phép tạo đối ngẫu. Chỉ hai phép toán nhị phân và hai hằng 0, 1 được hoán đổi.
+
+### 4.3. Vì sao nguyên lý đối ngẫu đúng?
+
+Một cách nhìn đại số là các tiên đề của đại số Boolean đối xứng khi hoán đổi:
+
+\[
+\land\longleftrightarrow\lor,\qquad
+0\longleftrightarrow1
+\]
+
+Chẳng hạn, luật giao hoán của AND có đối ngẫu là luật giao hoán của OR; luật kết hợp của AND có đối ngẫu là luật kết hợp của OR; hai luật phân phối là đối ngẫu của nhau. Các luật đồng nhất và bù cũng xuất hiện theo cặp.
+
+Vì hệ tiên đề không thay đổi về cấu trúc sau phép hoán đổi này, mọi đẳng thức được suy ra từ các tiên đề có một đẳng thức đối ngẫu cũng được suy ra từ hệ tiên đề. Do đó, tính đúng của một đẳng thức kéo theo tính đúng của đẳng thức đối ngẫu.
+
+Một cách kiểm tra trực tiếp khác là lập bảng chân trị cho đẳng thức đối ngẫu. Cách này phù hợp với biểu thức có ít biến; nguyên lý đối ngẫu giúp suy ra kết quả mà không cần lập lại bảng cho từng luật.
+
+### 4.4. Những điều không được đổi khi lấy đối ngẫu
+
+Không đổi biến x, y, z thành biến khác; không bỏ hoặc thêm dấu phủ định; không đảo thứ tự các toán hạng; không thay dấu bằng bằng dấu khác. Chỉ thực hiện đúng ba nhóm thay thế đã nêu.
+
+Ví dụ, đối ngẫu của:
+
+\[
+\neg x\land(y\lor0)=\neg x\land y
+\]
+
+là:
+
+\[
+\neg x\lor(y\land1)=\neg x\lor y
+\]
+
+Biểu thức đối ngẫu vẫn giữ nguyên dấu phủ định trên x.
+
+## 5. Mô hình tập hợp của đại số Boolean
+
+Các phép toán Boolean có thể được minh họa bằng phép toán trên tập hợp. Cho một tập nền U và xét tập lũy thừa \(\mathcal P(U)\).
+
+Ta gán:
+
+| Đại số Boolean | Tập hợp |
 |---|---|
-| \(p\land1=p\) | \(p\lor0=p\) |
-| \(p\land0=0\) | \(p\lor1=1\) |
-| \(p\land p=p\) | \(p\lor p=p\) |
-| \(p\lor(p\land q)=p\) | \(p\land(p\lor q)=p\) |
-| \(p\land\neg p=0\) | \(p\lor\neg p=1\) |
-| \(\neg(p\land q)=\neg p\lor\neg q\) | \(\neg(p\lor q)=\neg p\land\neg q\) |
+| 0 | \(\varnothing\) |
+| 1 | U |
+| \(A\land B\) | \(A\cap B\) |
+| \(A\lor B\) | \(A\cup B\) |
+| \(\neg A\) | \(U\setminus A\) |
 
-Hai luật phân phối cũng tạo thành một cặp đối ngẫu. Vì vậy nhiều định luật xuất hiện theo cặp một cách có hệ thống.
+Ở đây, A và B là các tập con của U. Phép hội tương ứng với giao vì một phần tử thuộc \(A\cap B\) khi và chỉ khi nó thuộc cả A và B. Phép tuyển tương ứng với hợp vì một phần tử thuộc \(A\cup B\) khi nó thuộc ít nhất một trong hai tập.
 
-## 8. Đối ngẫu không đồng nghĩa cùng giá trị hoặc phủ định
+Phủ định tương ứng với phần bù tương đối trong U: \(U\setminus A\) gồm các phần tử của U không thuộc A.
 
-### 8.1. Biểu thức và đối ngẫu không nhất thiết tương đương
+### 5.1. Ví dụ De Morgan trên tập hợp
 
-Nếu:
-
-\[
-E=p\land q,
-\]
-
-thì:
-
-\[
-D(E)=p\lor q.
-\]
-
-Với \(p=1,q=0\), \(E=0\) còn \(D(E)=1\). Nguyên lý đối ngẫu không nói rằng \(E=D(E)\).
-
-Nó nói một **đẳng thức đúng** được biến thành một **đẳng thức đúng khác** khi cả hai vế được đổi nhất quán.
-
-### 8.2. Đối ngẫu không phải phủ định
-
-Với \(E=p\land q\):
-
-\[
-D(E)=p\lor q,
-\]
-
-trong khi:
-
-\[
-\neg E=\neg p\lor\neg q.
-\]
-
-Đối ngẫu giữ biến, còn đẩy phủ định bằng De Morgan làm phủ định các toán hạng.
-
-Với:
-
-\[
-E=(p\land\neg q)\lor0,
-\]
-
-ta có:
-
-\[
-D(E)=(p\lor\neg q)\land1.
-\]
-
-Dấu phủ định trên \(q\) vẫn tồn tại; không tự đổi thành \(q\).
-
-### 8.3. Một hằng đúng có thể biến thành một hằng sai
-
-Biểu thức \(p\lor\neg p\) luôn bằng 1. Đối ngẫu của nó là \(p\land\neg p\), luôn bằng 0.
-
-Đẳng thức đúng:
-
-\[
-p\lor\neg p=1
-\]
-
-được biến thành đẳng thức đúng:
-
-\[
-p\land\neg p=0.
-\]
-
-Nếu chỉ đổi biểu thức mà quên đổi vế hằng 1 thành 0, ta sẽ hiểu sai nguyên lý.
-
-### 8.4. Lấy đối ngẫu hai lần
-
-Mỗi lần đổi \(\land\) với \(\lor\) và 0 với 1; đổi hai lần trả lại ký hiệu ban đầu. Vì vậy:
-
-\[
-D(D(E))=E.
-\]
-
-Đối ngẫu là một phép biến đổi có thể đảo lại bằng chính nó.
-
-## 9. Vì sao nguyên lý đối ngẫu đúng?
-
-Trong Boolean hai giá trị, có một công thức liên hệ đối ngẫu với phủ định:
-
-\[
-\boxed{
-D(E)(p_1,\ldots,p_n)
-=\neg E(\neg p_1,\ldots,\neg p_n).
-}
-\]
-
-Nghĩa là: để lấy giá trị đối ngẫu, có thể phủ định mọi đầu vào, tính biểu thức gốc, rồi phủ định đầu ra.
-
-Công thức được chứng minh bằng quy nạp theo cấu trúc biểu thức:
-
-- Với một biến \(p\), vế phải là \(\neg\neg p=p\).
-- Với hằng 0 hoặc 1, phủ định đầu ra đổi chúng cho nhau.
-- Với một phép hội, De Morgan đổi phủ định của hội thành tuyển của các phủ định, đúng với quy tắc đối ngẫu.
-- Với một phép tuyển, lập luận đối ngẫu tương tự.
-- Với phủ định, dùng luật phủ định hai lần và giả thiết quy nạp.
-
-Giả sử \(E=F\) đúng với mọi bộ đầu vào. Nó cũng đúng tại bộ đầu vào đã phủ định:
-
-\[
-E(\neg p_1,\ldots,\neg p_n)
-=F(\neg p_1,\ldots,\neg p_n).
-\]
-
-Phủ định hai vế rồi dùng công thức trên suy ra \(D(E)=D(F)\) với mọi bộ đầu vào. Đó là nguyên lý đối ngẫu cho các đẳng thức trên Boolean hai giá trị.
-
-Trong đại số Boolean tổng quát, các tiên đề và các luật về hội, tuyển, phần bù, đáy và đỉnh cũng ổn định khi đổi theo cặp đối ngẫu. Vì vậy cùng nguyên lý được dùng ở mức cấu trúc đại số, không chỉ như một mẹo đọc bảng chân trị.
-
-## 10. Mô hình bằng tập hợp
-
-Cho một tập nền \(U\). Trên \(\mathcal P(U)\), diễn giải:
-
-\[
-\land\ \leftrightarrow\ \cap,
-\qquad
-\lor\ \leftrightarrow\ \cup,
-\]
-
-\[
-\neg A\ \leftrightarrow\ U\setminus A,
-\qquad
-0\ \leftrightarrow\ \varnothing,
-\qquad
-1\ \leftrightarrow\ U.
-\]
-
-Đây là một đại số Boolean có thể có nhiều hơn hai phần tử. Hai giá trị 0,1 trong mô hình trừu tượng là đáy và đỉnh; chúng không nhất thiết là các số nguyên.
-
-Các luật De Morgan trở thành:
+Hai định luật De Morgan trở thành:
 
 \[
 U\setminus(A\cap B)
-=(U\setminus A)\cup(U\setminus B),
+=(U\setminus A)\cup(U\setminus B)
 \]
 
 \[
 U\setminus(A\cup B)
-=(U\setminus A)\cap(U\setminus B).
+=(U\setminus A)\cap(U\setminus B)
 \]
 
-Nguyên lý đối ngẫu đổi giao với hợp, tập rỗng với tập nền, giữ phép lấy phần bù.
+Đẳng thức thứ nhất nói rằng một phần tử không nằm trong cả A lẫn B khi nó thiếu ít nhất một trong hai tập. Đẳng thức thứ hai nói rằng một phần tử không nằm trong hợp A và B khi nó không thuộc A và cũng không thuộc B.
 
-Ví dụ:
+### 5.2. Ví dụ với một tập nền hữu hạn
+
+Cho:
 
 \[
-A\cap U=A
+U=\{1,2,3,4,5\},\quad
+A=\{1,2,3\},\quad
+B=\{3,4\}
 \]
 
-có đối ngẫu:
+Ta có:
 
 \[
-A\cup\varnothing=A.
+A\cap B=\{3\},\qquad A\cup B=\{1,2,3,4\}
 \]
 
-Cần cố định tập nền khi nói phần bù. Phần bù của \(A\) trong \(U\) có thể khác phần bù của nó trong một tập nền lớn hơn.
-
-## 11. Nhìn đối ngẫu qua quan hệ thứ tự
-
-Trong một đại số Boolean, có thể định nghĩa:
+Phần bù:
 
 \[
-a\le b\iff a\land b=a.
+U\setminus A=\{4,5\},\qquad
+U\setminus B=\{1,2,5\}
 \]
 
-Điều này tương đương:
+Kiểm tra luật De Morgan thứ nhất:
 
 \[
-a\lor b=b.
+U\setminus(A\cap B)=\{1,2,4,5\}
 \]
 
-Ở mô hình tập hợp, đó chính là \(A\subseteq B\). Hội là cận dưới đúng, tuyển là cận trên đúng, 0 là đáy và 1 là đỉnh.
-
-Đổi thứ tự “trên” và “dưới” khiến cận dưới đúng trở thành cận trên đúng và đáy thành đỉnh. Đây là ý nghĩa cấu trúc của việc đổi \(\land\leftrightarrow\lor\), \(0\leftrightarrow1\).
-
-Phủ định cũng đảo chiều thứ tự:
+và:
 
 \[
-a\le b\quad\Longrightarrow\quad\neg b\le\neg a.
+(U\setminus A)\cup(U\setminus B)
+=\{1,2,4,5\}
 \]
 
-Với tập hợp, nếu \(A\subseteq B\), những phần tử nằm ngoài \(B\) chắc chắn nằm ngoài \(A\), nên:
+Hai vế bằng nhau.
+
+### 5.3. Quan hệ thứ tự
+
+Trong đại số Boolean, có thể định nghĩa thứ tự:
 
 \[
-U\setminus B\subseteq U\setminus A.
+x\leq y\quad\Longleftrightarrow\quad x\land y=x
 \]
 
-Cách nhìn này giúp nối đại số Boolean với tập hợp và các cấu trúc thứ tự, thay vì xem ba phép toán như những bảng rời rạc.
+Với mô hình tập hợp, điều này tương ứng với:
 
-## 12. Ví dụ rút gọn và kiểm tra đối ngẫu
+\[
+A\subseteq B
+\quad\Longleftrightarrow\quad
+A\cap B=A
+\]
+
+Theo thứ tự này, phép hội là cận dưới lớn nhất (meet), phép tuyển là cận trên nhỏ nhất (join), 0 là phần tử nhỏ nhất và 1 là phần tử lớn nhất. Cách nhìn này liên hệ đại số Boolean với poset và dàn.
+
+## 6. Rút gọn và biến đổi biểu thức Boolean
+
+Các luật Boolean được dùng để rút gọn điều kiện, giảm số phép toán hoặc chuyển biểu thức sang dạng phù hợp với cách triển khai.
+
+### 6.1. Ví dụ dùng luật hấp thụ
+
+Rút gọn:
+
+\[
+x\lor(x\land y)
+\]
+
+Theo luật hấp thụ:
+
+\[
+x\lor(x\land y)=x
+\]
+
+Không cần biết giá trị của y vì khi x đã đúng, cả biểu thức OR chắc chắn đúng; khi x sai, nhánh \(x\land y\) cũng sai.
+
+### 6.2. Ví dụ dùng De Morgan và phủ định kép
+
+Rút gọn:
+
+\[
+\neg(\neg a\lor b)
+\]
+
+Áp dụng De Morgan:
+
+\[
+\neg(\neg a\lor b)
+=\neg(\neg a)\land\neg b
+\]
+
+Áp dụng phủ định kép:
+
+\[
+=a\land\neg b
+\]
+
+Vậy biểu thức tương đương \(a\land\neg b\).
+
+### 6.3. Ví dụ dùng phân phối
+
+Biến đổi:
+
+\[
+(a\land b)\lor(a\land c)
+\]
+
+Đặt nhân tử chung theo luật phân phối:
+
+\[
+=a\land(b\lor c)
+\]
+
+Biểu thức sau có thể được hiểu là điều kiện a đúng, đồng thời ít nhất một trong b hoặc c đúng.
+
+### 6.4. Chứng minh hai biểu thức tương đương
+
+Hai biểu thức Boolean tương đương nếu chúng có cùng giá trị với mọi cách gán biến. Có hai cách phổ biến:
+
+- Dùng các luật đại số để biến đổi biểu thức thứ nhất thành biểu thức thứ hai.
+- Lập bảng chân trị và so sánh hai cột kết quả.
+
+Ví dụ, chứng minh:
+
+\[
+\neg(a\land b)=\neg a\lor\neg b
+\]
+
+có thể dùng bảng chân trị ở phần De Morgan. Với biểu thức nhiều biến, biến đổi đại số thường ngắn gọn hơn vì bảng chân trị có \(2^n\) dòng cho n biến.
+
+### 6.5. Dạng tổng của tích và tích của tổng
+
+Hai dạng biểu diễn thường dùng:
+
+- **Tổng của tích (sum of products, SOP):** OR của các hạng tử AND, ví dụ \((a\land b)\lor(\neg a\land c)\).
+- **Tích của tổng (product of sums, POS):** AND của các hạng tử OR, ví dụ \((a\lor b)\land(\neg a\lor c)\).
+
+Luật phân phối và De Morgan cho phép chuyển đổi giữa các dạng. Trong thiết kế mạch, dạng biểu thức có thể ảnh hưởng đến loại cổng cần dùng và số tầng logic.
+
+## 7. Liên hệ với mạch logic
+
+Trong mạch số, giá trị Boolean thường được biểu diễn bằng hai mức logic. Các cổng logic thực hiện trực tiếp ba phép toán:
+
+| Cổng logic | Phép toán | Hành vi |
+|---|---|---|
+| AND | \(a\land b\) | Đầu ra 1 khi mọi đầu vào đều 1 |
+| OR | \(a\lor b\) | Đầu ra 1 khi có ít nhất một đầu vào 1 |
+| NOT | \(\neg a\) | Đảo giá trị đầu vào |
+
+### 7.1. Biểu thức và sơ đồ cổng
+
+Xét biểu thức:
+
+\[
+F=(a\land b)\lor c
+\]
+
+Ta thực hiện AND trên a và b trước, sau đó OR kết quả với c:
+
+~~~mermaid
+flowchart LR
+    A["a"] --> AND["AND"]
+    B["b"] --> AND
+    AND --> OR["OR"]
+    C["c"] --> OR
+    OR --> F["F"]
+~~~
+
+Đầu ra F bằng 1 nếu c bằng 1, hoặc cả a và b đều bằng 1.
+
+### 7.2. Định luật De Morgan trong mạch
+
+Một cổng NAND cho đầu ra:
+
+\[
+\operatorname{NAND}(a,b)=\neg(a\land b)
+\]
+
+Theo De Morgan:
+
+\[
+\operatorname{NAND}(a,b)=\neg a\lor\neg b
+\]
+
+Tương tự, cổng NOR:
+
+\[
+\operatorname{NOR}(a,b)=\neg(a\lor b)
+=\neg a\land\neg b
+\]
+
+Vì vậy, một biểu thức có thể được thực hiện bằng các tổ hợp cổng khác nhau nhưng cho cùng bảng chân trị. Đây là cơ sở để biến đổi mạch và giảm chi phí phần cứng.
+
+### 7.3. Tối giản không chỉ là rút ngắn ký hiệu
+
+Một biểu thức ít ký hiệu hơn chưa chắc luôn tạo ra mạch nhanh hoặc nhỏ hơn trong mọi công nghệ. Chi phí thực tế còn phụ thuộc loại cổng sẵn có, độ trễ, số tầng, tải và cách bố trí. Đại số Boolean cung cấp phép biến đổi tương đương; quyết định triển khai cần xét thêm mô hình phần cứng.
+
+## 8. Ứng dụng trong điều kiện chương trình và truy vấn
+
+### 8.1. Điều kiện rẽ nhánh
+
+Một điều kiện chương trình:
+
+~~~text
+if loggedIn and (isAdmin or isOwner):
+    allow()
+~~~
+
+có thể biểu diễn:
+
+\[
+L\land(A\lor O)
+\]
+
+Trong đó L là trạng thái đăng nhập, A là quyền quản trị và O là quyền sở hữu. Luật phân phối cho biểu thức tương đương:
+
+\[
+(L\land A)\lor(L\land O)
+\]
+
+Hai cách viết cho cùng kết quả Boolean. Cách thứ nhất thể hiện một điều kiện chung L; cách thứ hai thể hiện hai nhánh quyền riêng.
+
+### 8.2. Phủ định điều kiện phức hợp
+
+Giả sử chương trình chỉ cho phép truy cập khi:
+
+\[
+L\land(A\lor O)
+\]
+
+Điều kiện từ chối là:
+
+\[
+\neg(L\land(A\lor O))
+\]
+
+Áp dụng De Morgan:
+
+\[
+\neg L\lor\neg(A\lor O)
+\]
+
+Tiếp tục:
+
+\[
+\neg L\lor(\neg A\land\neg O)
+\]
+
+Nghĩa là người dùng chưa đăng nhập, hoặc không có cả quyền quản trị lẫn quyền sở hữu.
+
+### 8.3. Truy vấn dữ liệu
+
+Điều kiện lọc:
+
+~~~sql
+WHERE active = TRUE
+  AND (role = 'admin' OR owner_id = current_user)
+~~~
+
+tương ứng với:
+
+\[
+Active\land(Admin\lor Owner)
+\]
+
+Khi phủ định điều kiện này, phải áp dụng De Morgan và giữ đúng nhóm dấu ngoặc. Nếu bỏ ngoặc hoặc đổi AND/OR sai vị trí, truy vấn có thể trả về tập bản ghi khác.
+
+Mô hình Boolean hai giá trị giả định mỗi điều kiện chỉ là TRUE hoặc FALSE. Trong SQL, phép so sánh với NULL có thể cho kết quả UNKNOWN và hệ thống dùng logic ba giá trị; khi đó không thể áp dụng máy móc mọi bảng chân trị hai giá trị cho truy vấn có NULL. Cần xét rõ cách xử lý NULL trong điều kiện thực tế.
+
+Tương tự, biến đổi đại số bảo toàn giá trị logic của các biểu thức thuần. Nếu điều kiện trong chương trình có tác dụng phụ, phát sinh ngoại lệ hoặc phụ thuộc thứ tự đánh giá, việc đổi thứ tự hay nhóm điều kiện có thể làm thay đổi hành vi thực thi dù biểu thức Boolean tương đương.
+
+### 8.4. Tối giản điều kiện
 
 Xét:
 
 \[
-E=(p\land q)\lor(p\land\neg q).
+(A\land B)\lor(A\land\neg B)
 \]
 
-Dùng phân phối:
+Đặt A làm nhân tử chung:
 
 \[
-E=p\land(q\lor\neg q)=p\land1=p.
+=A\land(B\lor\neg B)
 \]
 
-Đẳng thức đúng là:
+Theo luật bù:
 
 \[
-(p\land q)\lor(p\land\neg q)=p.
+=A\land1=A
 \]
 
-Đối ngẫu của toàn đẳng thức:
-
-\[
-(p\lor q)\land(p\lor\neg q)=p.
-\]
-
-Có thể kiểm tra lại bằng phân phối đối ngẫu:
-
-\[
-(p\lor q)\land(p\lor\neg q)
-=p\lor(q\land\neg q)=p\lor0=p.
-\]
-
-Hai biểu thức ở vế trái khác hình thức nhưng đều rút gọn về \(p\). Đây là một trường hợp cụ thể, không phải kết luận rằng mọi biểu thức bằng đối ngẫu của nó.
-
-Một chiến lược hữu ích là chứng minh một luật, lấy đối ngẫu để có luật đi cặp, rồi kiểm tra rằng các hằng và dấu phủ định đã được xử lý đúng.
-
-## 13. Áp dụng cho điều kiện và mạch logic
-
-Giả sử:
-
-- \(p\): có dữ liệu.
-- \(q\): có yêu cầu chạy thủ công.
-- \(r\): hệ thống sẵn sàng.
-
-Điều kiện thực hiện:
-
-\[
-E=(p\lor q)\land r.
-\]
-
-Phủ định điều kiện là:
-
-\[
-\neg E=(\neg p\land\neg q)\lor\neg r.
-\]
-
-Nó diễn tả: không có cả hai nguồn yêu cầu, hoặc hệ thống chưa sẵn sàng.
-
-Biểu thức đối ngẫu lại là:
-
-\[
-D(E)=(p\land q)\lor r.
-\]
-
-Nó mô tả một điều kiện khác. Không được thay điều kiện gốc bằng đối ngẫu với mục đích giữ nguyên hành vi.
-
-Trong mô hình mạch tổ hợp lý tưởng, hội, tuyển và phủ định tương ứng với AND, OR và NOT. Tạo mạch đối ngẫu bằng cách đổi AND với OR và hằng 0 với hằng 1, giữ các NOT, tạo ra hàm đối ngẫu. Muốn mô tả phủ định đầu ra, phải dùng đúng các luật De Morgan và xử lý các tín hiệu đầu vào tương ứng.
-
-## 14. Khi chuyển sang Java
-
-Với các giá trị `boolean`, những ký hiệu thường gặp là:
-
-| Toán học | Java |
-|---|---|
-| \(p\land q\) | `p && q` |
-| \(p\lor q\) | `p || q` |
-| \(\neg p\) | `!p` |
-| XOR | `p ^ q` |
-| 0, 1 theo nghĩa giá trị logic | `false`, `true` |
-
-Ví dụ:
-
-```java
-boolean eligible = (hasData || isManual) && isReady;
-boolean ineligible = (!hasData && !isManual) || !isReady;
-```
-
-Khi ba biến là các giá trị Boolean đã xác định, `ineligible` là phủ định của `eligible`.
-
-### Giá trị logic và thứ tự đánh giá
-
-Java `&&` và `||` có tính đoản mạch: có thể không đánh giá toán hạng thứ hai. Đẳng thức Boolean mô tả giá trị chân trị; nó không tự bảo đảm giữ nguyên số lần gọi hàm, tác dụng phụ hoặc ngoại lệ của mã.
-
-Ví dụ:
-
-```java
-x != 0 && 10 / x > 2
-```
-
-dùng điều kiện bên trái để tránh chia cho 0. Đổi chỗ hai biểu thức có thể gây ngoại lệ, dù hội của hai giá trị Boolean đã xác định có tính giao hoán.
-
-Vì vậy cần xác nhận các điều kiện được mô hình hóa như những giá trị xác định, hoặc xét riêng ngữ nghĩa đánh giá của chương trình, trước khi đổi thứ tự mã.
-
-### Phủ định logic khác phủ định bit
-
-Trong Java, `!` phủ định `boolean`; `~` đảo từng bit của số nguyên. Giá trị `~0` của kiểu số nguyên không phải số 1 biểu diễn Boolean. Khi mô hình hóa tập bit, cần xác định độ rộng và miền bit đang xét để phép phần bù tương ứng với đúng tập nền.
-
-## 15. Hội, tuyển hữu hạn và trường hợp rỗng
-
-Với một họ hữu hạn các điều kiện, có thể viết:
-
-\[
-\bigwedge_{i=1}^n p_i,
-\qquad
-\bigvee_{i=1}^n p_i.
-\]
-
-Tính kết hợp giúp bỏ dấu ngoặc. Các luật De Morgan mở rộng thành:
-
-\[
-\neg\left(\bigwedge_{i=1}^n p_i\right)
-=\bigvee_{i=1}^n\neg p_i,
-\]
-
-\[
-\neg\left(\bigvee_{i=1}^n p_i\right)
-=\bigwedge_{i=1}^n\neg p_i.
-\]
-
-Để xử lý nhất quán họ rỗng, đặt:
-
-\[
-\boxed{\bigwedge\varnothing=1},
-\qquad
-\boxed{\bigvee\varnothing=0}.
-\]
-
-Đây là các phần tử đơn vị của phép gộp tương ứng. Hai quy ước đổi cho nhau theo đối ngẫu và cũng làm các luật De Morgan đúng ở trường hợp rỗng.
-
-Phần này nói về các phép gộp hữu hạn. Một đại số Boolean tổng quát không tự bảo đảm có hội hoặc tuyển của mọi họ vô hạn; muốn dùng các phép đó trong cấu trúc trừu tượng phải có thêm tính đầy đủ phù hợp.
-
-## 16. Những lỗi thường gặp
-
-| Lỗi | Cách kiểm tra đúng |
-|---|---|
-| Hiểu \(p\lor q\) là chỉ một điều kiện được đúng | Tuyển bao hàm cho phép cả hai cùng đúng. |
-| Dùng cộng số nguyên cho tuyển Boolean | \(1\lor1=1\); XOR và cộng số học có quy tắc khác. |
-| Viết \(\neg(p\land q)=\neg p\land\neg q\) | De Morgan phải đổi hội thành tuyển. |
-| Tạo đối ngẫu bằng cách phủ định từng biến | Đối ngẫu giữ biến, đổi phép toán và hằng. |
-| Chỉ đổi \(\land\) với \(\lor\), giữ nguyên 0 và 1 | Đổi đồng thời cả hai cặp. |
-| Cho rằng biểu thức bằng đối ngẫu của nó | Nguyên lý bảo toàn đẳng thức đúng khi đổi cả hai vế. |
-| Đối ngẫu một hằng đúng rồi vẫn gọi nó hằng đúng | Phải đổi cả vế 1 thành 0; hằng đúng có thể thành hằng sai. |
-| Áp dụng giao hoán cho mã có ngoại lệ hoặc tác dụng phụ mà không xét thứ tự đánh giá | Tách giá trị logic khỏi hành vi thực thi. |
-| Lấy phần bù tập hợp mà không nêu tập nền | Cố định \(U\) trước khi dùng \(U\setminus A\). |
-
-## 17. Bài tập tự luyện có hướng dẫn
-
-### Bài 1: Phân biệt OR và XOR
-
-Với \(p=q=1\), tính \(p\lor q\), \(p\land q\), \(p\mathbin{\mathrm{XOR}}q\).
-
-**Hướng dẫn:** Các kết quả lần lượt là 1, 1, 0.
-
-### Bài 2: Đẩy phủ định vào trong
-
-Rút gọn \(\neg((p\land q)\lor\neg r)\).
-
-**Hướng dẫn:**
-
-\[
-\neg((p\land q)\lor\neg r)
-=\neg(p\land q)\land r
-=(\neg p\lor\neg q)\land r.
-\]
-
-### Bài 3: Tạo biểu thức đối ngẫu
-
-Tìm đối ngẫu của \((p\lor0)\land\neg q\).
-
-**Hướng dẫn:** Đổi tuyển thành hội, 0 thành 1 và hội ngoài thành tuyển:
-
-\[
-(p\land1)\lor\neg q.
-\]
-
-Biến và dấu phủ định trên \(q\) được giữ nguyên.
-
-### Bài 4: Đối ngẫu của một luật
-
-Từ \(p\land(p\lor q)=p\), viết luật đối ngẫu.
-
-**Hướng dẫn:** \(p\lor(p\land q)=p\). Cả hai vế đều được lấy đối ngẫu; vế phải là biến nên không đổi.
-
-### Bài 5: Rút gọn biểu thức
-
-Rút gọn \((p\lor q)\land(p\lor\neg q)\).
-
-**Hướng dẫn:** Phân phối cho \(p\lor(q\land\neg q)=p\lor0=p\).
-
-### Bài 6: Phần bù tập hợp
-
-Cho \(U=\{1,2,3,4\}\), \(A=\{1,2\}\), \(B=\{2,3\}\). Kiểm tra De Morgan cho phần bù của \(A\cup B\).
-
-**Hướng dẫn:** \(U\setminus(A\cup B)=\{4\}\). Mặt khác \(U\setminus A=\{3,4\}\), \(U\setminus B=\{1,4\}\); giao hai tập phần bù cũng là \(\{4\}\).
-
-### Bài 7: Có phải cùng một phép biến đổi?
-
-Với \(E=p\lor q\), so sánh \(D(E)\) và \(\neg E\).
-
-**Hướng dẫn:** \(D(E)=p\land q\); \(\neg E=\neg p\land\neg q\). Chúng không tương đương nói chung. Với \(p=q=1\), đối ngẫu bằng 1 còn phủ định bằng 0.
-
-### Bài 8: Họ rỗng
-
-Giải thích vì sao hội rỗng bằng 1 và tuyển rỗng bằng 0 phù hợp với phần tử đơn vị.
-
-**Hướng dẫn:** Gộp thêm một họ rỗng phải giữ nguyên kết quả. Với hội cần \(p\land1=p\); với tuyển cần \(p\lor0=p\). Đối ngẫu đổi hai tình huống cho nhau.
-
-### Bài 9: Giá trị và thực thi
-
-Có thể dùng luật giao hoán để luôn đổi `safe() && risky()` thành `risky() && safe()` trong Java không?
-
-**Hướng dẫn:** Không thể kết luận chỉ từ đại số Boolean. Phải xét việc hai hàm có tác dụng phụ, ngoại lệ hoặc phụ thuộc thứ tự không; toán tử đoản mạch có thể khiến các lời gọi thực sự được thực hiện khác nhau.
-
-Ba phép toán cơ bản tạo ra ngôn ngữ để mô tả điều kiện và biến đổi chúng bằng chứng minh. Nguyên lý đối ngẫu bổ sung một cách tổ chức các luật theo cặp, còn De Morgan giải thích cách phủ định những điều kiện ghép. Giữ rõ vai trò từng phép biến đổi giúp tránh việc thay đổi ý nghĩa khi rút gọn biểu thức hoặc chuyển chúng thành mã.
+Vậy toàn bộ biểu thức chỉ tương đương với A. Điều kiện B không ảnh hưởng đến kết quả cuối cùng.

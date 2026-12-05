@@ -1,523 +1,615 @@
 # Không gian cực đại đang dùng khác với tổng lượng bộ nhớ đã cấp phát
 
-Khi phân tích bộ nhớ của một thuật toán, ta thường hỏi thuật toán cần bao nhiêu không gian để chạy. Câu hỏi này thường hướng đến lượng bộ nhớ phải tồn tại **đồng thời tại một thời điểm**. Tuy nhiên, trong suốt quá trình chạy, thuật toán có thể cấp phát rồi giải phóng nhiều vùng nhớ khác nhau. Tổng số byte từng được yêu cầu cấp phát có thể rất lớn dù lượng bộ nhớ đang được sử dụng cùng lúc luôn nhỏ.
+Trong mô-đun COMPUTER_SCIENCE_ALGORITHM_ANALYSIS, ta phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Ta cũng xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào.
 
-Vì vậy, cần phân biệt **không gian sống cực đại** (peak live space) với **tổng lượng bộ nhớ đã cấp phát** (cumulative allocated bytes). Hai đại lượng trả lời hai câu hỏi khác nhau: một đại lượng cho biết cần bao nhiêu bộ nhớ cùng lúc; đại lượng kia cho biết chương trình đã yêu cầu cấp phát bao nhiêu byte qua toàn bộ vòng đời thực thi.
+Bài học này thuộc chương **Không gian và cấp phát**. Khi phân tích bộ nhớ, có hai câu hỏi khác nhau: tại một thời điểm, thuật toán cần giữ đồng thời bao nhiêu bộ nhớ; và trong suốt lần chạy, thuật toán đã yêu cầu cấp phát tổng cộng bao nhiêu byte, kể cả các vùng tạm sau đó được giải phóng?
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, sự phân biệt này giúp đánh giá đúng khả năng mở rộng của thuật toán. Một chương trình có thể liên tục tạo và giải phóng bộ đệm nhỏ, nên có không gian cực đại thấp nhưng tổng lượng cấp phát cao. Ngược lại, chương trình giữ lại mọi kết quả trung gian có thể khiến cả hai đại lượng cùng tăng.
+Đại lượng thứ nhất là **không gian cực đại đang dùng** (peak live space). Đại lượng thứ hai là **tổng lượng cấp phát tích lũy** (cumulative allocated volume). Chúng có thể tăng theo các bậc tiệm cận khác nhau. Một chương trình có thể chỉ cần \(O(n)\) bộ nhớ đồng thời nhưng yêu cầu cấp phát tổng cộng \(\Theta(n^2)\) byte trong suốt quá trình.
 
-## 1. Hai câu hỏi khác nhau về bộ nhớ
+Phân biệt hai đại lượng giúp ta chọn đúng mô hình cho giới hạn RAM, thiết kế cấu trúc dữ liệu, đánh giá bộ cấp phát, bộ thu gom rác và đo hiệu năng thực tế.
 
-Giả sử một chương trình xử lý \(k\) lô dữ liệu. Mỗi lần, chương trình cấp phát một bộ đệm có kích thước \(m\), xử lý xong rồi giải phóng bộ đệm trước khi chuyển sang lô tiếp theo.
+## 1. Bộ nhớ tại một thời điểm và bộ nhớ trong cả vòng đời
 
-Trong suốt quá trình chạy:
+Giả sử thuật toán chạy từ thời điểm bắt đầu đến khi kết thúc. Trong quá trình đó, nó có thể tạo ra nhiều vùng nhớ:
 
-- Tại một thời điểm, chỉ cần một bộ đệm kích thước \(m\).
-- Qua \(k\) lần xử lý, chương trình đã yêu cầu tổng cộng \(km\) byte cấp phát cho các bộ đệm.
+- Mảng hoặc đối tượng chứa dữ liệu đầu vào.
+- Cấu trúc phụ như ngăn xếp, hàng đợi, bảng băm hoặc cây.
+- Bộ đệm tạm để biến đổi dữ liệu.
+- Kết quả được giữ lại để trả về.
+- Khung lời gọi hàm trên ngăn xếp thực thi.
+- Bộ nhớ nội bộ do thư viện hoặc bộ cấp phát sử dụng.
 
-Do đó, nếu chỉ xét các bộ đệm này:
+Một vùng nhớ có thể được tạo ra, sử dụng, rồi giải phóng trước khi vùng tiếp theo được tạo. Vì vậy, tổng kích thước tất cả vùng nhớ từng được cấp phát không nhất thiết bằng lượng bộ nhớ cần có cùng lúc.
 
-\[
-\text{Không gian sống cực đại}=\Theta(m)
-\]
+### 1.1. Không gian cực đại đang dùng
 
-\[
-\text{Tổng byte được cấp phát}=\Theta(km)
-\]
-
-Khi \(k\) tăng, tổng lượng cấp phát tăng theo \(k\), nhưng không gian sống cực đại không tăng nếu chương trình giải phóng bộ đệm trước lần cấp phát tiếp theo.
-
-Nếu chương trình giữ lại cả \(k\) bộ đệm, lượng bộ nhớ sống cực đại sẽ là \(\Theta(km)\). Cách quản lý vòng đời đối tượng vì thế có thể thay đổi đáng kể nhu cầu bộ nhớ đồng thời.
-
-## 2. Định nghĩa các đại lượng bộ nhớ
-
-Để tránh nhập nhằng, hãy xác định thời điểm và phạm vi đo. Giả sử một chương trình thực hiện các sự kiện cấp phát. Mỗi vùng nhớ thứ \(i\) có:
-
-- \(s_i\): số byte payload chương trình yêu cầu.
-- \(a_i\): thời điểm cấp phát.
-- \(f_i\): thời điểm vùng nhớ được giải phóng hoặc không còn được xem là sống, nếu có.
-
-### Bộ nhớ đang sống tại thời điểm \(t\)
-
-Gọi \(L(t)\) là tổng kích thước các vùng nhớ đã cấp phát và chưa được giải phóng tại thời điểm \(t\):
+Tại thời điểm t, gọi \(L(t)\) là tổng kích thước các vùng nhớ đang còn sống theo mô hình bộ nhớ đã chọn. Không gian cực đại đang dùng là:
 
 \[
-L(t)=\sum_i s_i\cdot \mathbf{1}[a_i\leq t<f_i]
+S_{\mathrm{peak}}(n)=\max_t L(t)
 \]
 
-Trong đó \(\mathbf{1}[\cdot]\) bằng 1 nếu điều kiện đúng và bằng 0 nếu sai. Với đối tượng vẫn còn sống ở cuối chương trình, có thể xem \(f_i=+\infty\) trong khoảng đo.
+Trong đó n là kích thước đầu vào. Đây là đại lượng thường dùng khi phân tích không gian của thuật toán: nó đo lượng bộ nhớ cần tồn tại đồng thời ở thời điểm tốn bộ nhớ nhất.
 
-\(L(t)\) thay đổi theo thời gian. Khi cấp phát thêm vùng nhớ, nó tăng; khi giải phóng một vùng, nó giảm.
+Nếu thuật toán cần một mảng phụ n phần tử và một số biến vô hướng, không gian phụ cực đại thường là \(O(n)\). Nếu thuật toán xử lý từng phần tử bằng một bộ đệm cố định B byte rồi tái sử dụng bộ đệm, phần bộ nhớ phụ đó có thể là \(O(B)\), bất kể số bản ghi cần xử lý là bao nhiêu.
 
-### Không gian sống cực đại
+### 1.2. Tổng lượng cấp phát tích lũy
 
-Không gian sống cực đại là giá trị lớn nhất của \(L(t)\) trong suốt khoảng chạy:
+Giả sử chương trình thực hiện m yêu cầu cấp phát. Yêu cầu thứ j xin cấp một vùng có kích thước \(a_j\) byte. Tổng lượng cấp phát tích lũy là:
 
 \[
-P=\max_t L(t)
+A_{\mathrm{total}}=\sum_{j=1}^{m}a_j
 \]
 
-Đây là đại lượng thường gần với ý nghĩa của không gian cực đại mà thuật toán cần cùng lúc. Khi phân tích không gian phụ, ta có thể chỉ tính các vùng nhớ bổ sung do thuật toán tạo ra, không tính dữ liệu đầu vào hoặc đầu ra theo quy ước của bài toán.
+Đại lượng này cộng kích thước của mọi yêu cầu cấp phát trong suốt lần chạy, kể cả khi vùng nhớ đã được giải phóng trước yêu cầu tiếp theo.
 
-### Tổng lượng byte đã cấp phát
-
-Gọi \(A\) là tổng số byte payload của tất cả các yêu cầu cấp phát trong khoảng đo:
+Ta cũng có thể đếm số lần cấp phát:
 
 \[
-A=\sum_i s_i
+N_{\mathrm{alloc}}=m
 \]
 
-Mỗi lần cấp phát được tính vào tổng, kể cả khi vùng nhớ đó được giải phóng ngay sau khi sử dụng. Vì vậy \(A\) không giảm khi chương trình giải phóng bộ nhớ.
+Hai số đo này khác nhau. Một chương trình có thể cấp phát rất nhiều đối tượng nhỏ, hoặc một vài vùng rất lớn. Cả số lần gọi bộ cấp phát lẫn tổng số byte đều có thể ảnh hưởng hiệu năng.
 
-Nếu một bộ đệm 8 MB được cấp phát và giải phóng 100 lần, tổng lượng cấp phát payload là 800 MB, dù bộ đệm có thể được tái sử dụng ở cùng một địa chỉ.
+### 1.3. Hai đại lượng trả lời hai câu hỏi
 
-### Số lần cấp phát
-
-Ngoài byte, có thể đếm số yêu cầu cấp phát:
-
-\[
-N_{\mathrm{alloc}}=\text{số sự kiện cấp phát}
-\]
-
-Hai chương trình có thể cấp phát cùng tổng số byte nhưng có hành vi khác nhau: một chương trình cấp phát một khối lớn, chương trình kia cấp phát hàng triệu khối nhỏ. Số lần cấp phát ảnh hưởng đến chi phí quản lý allocator và metadata.
-
-### Bảng phân biệt
-
-| Đại lượng | Câu hỏi trả lời | Có giảm khi giải phóng không? |
+| Đại lượng | Đo điều gì? | Câu hỏi thực tế |
 |---|---|---|
-| Bộ nhớ sống hiện tại \(L(t)\) | Hiện có bao nhiêu byte còn sống? | Có |
-| Không gian sống cực đại \(P\) | Cần tối đa bao nhiêu byte cùng lúc? | Không; đây là giá trị cực đại đã ghi nhận |
-| Tổng byte cấp phát \(A\) | Đã yêu cầu cấp phát tổng cộng bao nhiêu byte? | Không |
-| Số lần cấp phát \(N_{\mathrm{alloc}}\) | Đã yêu cầu cấp phát bao nhiêu lần? | Không |
-| Bộ nhớ tiến trình cư trú (RSS) | Có bao nhiêu trang bộ nhớ của tiến trình đang nằm trong RAM vật lý? | Có thể giảm, nhưng không nhất thiết giảm ngay khi giải phóng đối tượng |
+| \(S_{\mathrm{peak}}(n)\) | Bộ nhớ còn sống đồng thời lớn nhất | Có vượt giới hạn RAM hoặc heap tại một thời điểm không? |
+| \(A_{\mathrm{total}}(n)\) | Tổng byte được yêu cầu cấp phát trong cả lần chạy | Chương trình tạo và loại bỏ bao nhiêu dữ liệu trong suốt quá trình? |
+| \(N_{\mathrm{alloc}}(n)\) | Tổng số yêu cầu cấp phát | Có quá nhiều lần gọi bộ cấp phát hoặc tạo đối tượng nhỏ không? |
+| RSS cực đại | Dung lượng trang bộ nhớ của tiến trình đang cư trú trong RAM | Hệ điều hành thực sự phải giữ bao nhiêu trang RAM cho tiến trình? |
 
-Các đại lượng này có thể được đo ở những lớp khác nhau. Khi so sánh, cần ghi rõ đang đo payload của ứng dụng, vùng nhớ allocator quản lý hay bộ nhớ cư trú của cả tiến trình.
+Trong nhiều bài phân tích thuật toán, \(S_{\mathrm{peak}}\) là trọng tâm của độ phức tạp không gian. Khi đánh giá hiệu năng triển khai, \(A_{\mathrm{total}}\), \(N_{\mathrm{alloc}}\), dung lượng heap và RSS cũng có thể rất quan trọng.
 
-## 3. Ví dụ cấp phát và giải phóng lặp lại
+Không nên gọi tất cả các đại lượng này bằng một tên chung rồi so sánh mà không nêu định nghĩa.
 
-Xét chương trình C sau:
+## 2. Ví dụ: cấp phát rồi giải phóng trong mỗi lượt
 
-~~~c
-#include <stdlib.h>
-
-void process_batches(int k, size_t m) {
-    for (int i = 0; i < k; i++) {
-        char *buffer = malloc(m);
-        if (buffer == NULL) {
-            return;
-        }
-
-        process(buffer, m);
-
-        free(buffer);
-    }
-}
-~~~
-
-Giả sử hàm **process** chỉ dùng bộ đệm hiện tại và không giữ lại con trỏ đến nó. Mỗi lượt cấp phát \(m\) byte rồi giải phóng trước khi vòng lặp chuyển sang lượt kế tiếp.
-
-Nếu bỏ qua các vùng nhớ khác của chương trình:
-
-\[
-P(k,m)=\Theta(m)
-\]
-
-\[
-A(k,m)=\Theta(km)
-\]
-
-\[
-N_{\mathrm{alloc}}(k)=k
-\]
-
-Ví dụ với \(k=1.000\) và \(m=1\) MB:
-
-- Không gian sống cực đại của bộ đệm xấp xỉ 1 MB.
-- Tổng lượng byte payload đã yêu cầu cấp phát xấp xỉ 1.000 MB.
-- Có 1.000 yêu cầu cấp phát và 1.000 yêu cầu giải phóng.
-
-Tổng lượng cấp phát lớn không có nghĩa chương trình cần giữ 1 GB cùng lúc. Bộ đệm được giải phóng sau mỗi lượt nên có thể tái sử dụng.
-
-### Khi giữ lại mọi bộ đệm
-
-Thay đổi chương trình để lưu các con trỏ vào một danh sách:
-
-~~~c
-void keep_all_batches(int k, size_t m) {
-    char **buffers = calloc((size_t)k, sizeof(char *));
-    if (buffers == NULL) {
-        return;
-    }
-
-    for (int i = 0; i < k; i++) {
-        buffers[i] = malloc(m);
-        if (buffers[i] == NULL) {
-            break;
-        }
-
-        process(buffers[i], m);
-    }
-
-    /* Xử lý xong mới giải phóng các bộ đệm */
-    for (int i = 0; i < k; i++) {
-        free(buffers[i]);
-    }
-
-    free(buffers);
-}
-~~~
-
-Nếu tất cả \(k\) lần cấp phát thành công và các bộ đệm được giữ đến cuối vòng lặp, tổng lượng cấp phát payload vẫn là \(\Theta(km)\), nhưng không gian sống cực đại cũng là:
-
-\[
-P(k,m)=\Theta(km)
-\]
-
-Danh sách con trỏ còn cần thêm \(\Theta(k)\) byte theo số phần tử con trỏ, chưa tính overhead của allocator.
-
-Sự khác biệt nằm ở thời điểm giải phóng. Tổng byte đã cấp phát của hai chiến lược có cùng bậc, nhưng không gian sống cực đại khác nhau.
-
-## 4. Mô tả bằng các khoảng sống của đối tượng
-
-Có thể hình dung mỗi vùng nhớ bằng một khoảng thời gian từ lúc cấp phát đến lúc giải phóng. Không gian sống tại thời điểm \(t\) là tổng kích thước của các khoảng đang phủ lên thời điểm đó.
+Xét thuật toán thực hiện n lượt. Ở lượt i, nó cấp phát một bộ đệm có i ô, sử dụng bộ đệm, rồi giải phóng trước khi sang lượt tiếp theo.
 
 ~~~text
-Thời gian  ───────────────────────────────────────────────>
-
-Bộ đệm A   [==========]
-Bộ đệm B                [==========]
-Bộ đệm C                             [==========]
-Bộ đệm D                                          [==========]
-
-Sống cùng lúc: tối đa một bộ đệm
-Tổng byte cấp phát: kích thước A + B + C + D
+PROCESS(n):
+    for i = 1 to n:
+        buffer = allocate(i elements)
+        use(buffer)
+        free(buffer)
 ~~~
 
-Nếu các khoảng sống không chồng lấn, không gian cực đại chỉ bằng kích thước của vùng lớn nhất. Nếu tất cả khoảng sống chồng lên nhau, không gian cực đại bằng tổng kích thước các vùng.
-
-Với các vùng có kích thước thay đổi \(m_1,m_2,\ldots,m_k\):
-
-- Nếu cấp phát, xử lý và giải phóng tuần tự, \(P=\Theta(\max_i m_i)\).
-- Nếu giữ lại tất cả đến khi xử lý xong, \(P=\Theta(\sum_i m_i)\).
-- Trong trường hợp các khoảng sống chồng lấn một phần, \(P\) là tổng kích thước lớn nhất của những vùng cùng sống tại một thời điểm.
-
-Cách nhìn theo khoảng sống đặc biệt hữu ích khi phân tích pipeline, xử lý theo lô, hệ thống streaming và thuật toán tạo nhiều cấu trúc trung gian.
-
-## 5. Không gian cực đại và độ phức tạp không gian
-
-Trong phân tích thuật toán, độ phức tạp không gian thường mô tả lượng bộ nhớ cần dùng đồng thời theo kích thước đầu vào. Một cách định nghĩa tổng quát là:
+Giả sử mỗi phần tử chiếm w byte và việc giải phóng hoàn tất trước lần cấp phát tiếp theo. Ở lượt i, kích thước bộ đệm là \(wi\) byte. Vì chỉ có một bộ đệm tạm đang sống tại một thời điểm:
 
 \[
-S(n)=\max_{\text{đầu vào có kích thước }n}\max_t L_{\mathrm{counted}}(t)
+S_{\mathrm{peak}}(n)=wn=\Theta(n)
 \]
 
-Trong đó \(L_{\mathrm{counted}}(t)\) chỉ tính những vùng nhớ thuộc phạm vi báo cáo. Phạm vi đó cần được xác định rõ.
-
-Hai quy ước phổ biến:
-
-- **Tổng không gian:** tính cả vùng nhớ chứa đầu vào, đầu ra và bộ nhớ phụ.
-- **Không gian phụ:** chỉ tính phần bộ nhớ bổ sung thuật toán cần ngoài vùng đầu vào, theo quy ước cụ thể của bài toán.
-
-Không gian phụ có thể bao gồm mảng tạm, hàng đợi, bảng băm, cấu trúc dữ liệu trung gian và ngăn xếp đệ quy. Nếu thuật toán giải phóng một vùng trước khi cấp phát vùng tiếp theo, vùng đã giải phóng không còn được tính vào không gian sống của thuật toán, dù nó vẫn được tính vào tổng byte đã cấp phát trong suốt quá trình chạy.
-
-### Ví dụ xử lý từng phần tử
-
-Giả sử một tệp có \(n\) bản ghi, nhưng mỗi lần chương trình chỉ đọc một bản ghi và tạo một bộ đệm tạm kích thước \(b\). Nếu không giữ lại các bản ghi đã xử lý, không gian phụ có thể là \(O(b)\), thay vì \(O(nb)\).
-
-Nếu chương trình lưu mọi bản ghi đã xử lý vào một danh sách kết quả, không gian đầu ra tăng theo số bản ghi. Khi báo cáo, cần nói rõ phần đầu ra đó có được tính hay không.
-
-### Ngăn xếp lời gọi hàm cũng là bộ nhớ sống
-
-Một thuật toán đệ quy có thể cấp phát ít vùng heap nhưng vẫn dùng nhiều bộ nhớ ngăn xếp. Ví dụ, đệ quy tuyến tính sâu \(n\) có thể giữ \(O(n)\) khung lời gọi cùng lúc. Dù mỗi khung nhỏ, chúng đều còn sống cho đến khi lời gọi con trả về.
-
-Do đó, khi tính không gian cực đại, cần tính cả heap, stack và các vùng tạm khác trong phạm vi phân tích.
-
-## 6. Tổng byte cấp phát phản ánh điều gì?
-
-Tổng byte cấp phát hữu ích khi cần hiểu lượng công việc mà chương trình yêu cầu allocator thực hiện trong suốt thời gian chạy.
-
-Nó có thể phản ánh:
-
-- Tổng dung lượng payload đã yêu cầu qua mọi lần cấp phát.
-- Áp lực tạo và hủy đối tượng trong một vòng xử lý.
-- Khối lượng dữ liệu tạm được tạo ra, kể cả khi chỉ tồn tại ngắn.
-- Tần suất cấp phát và giải phóng khi kết hợp với số lần cấp phát.
-- Áp lực lên bộ thu gom rác (garbage collector) trong các môi trường quản lý bộ nhớ tự động.
-
-Tổng byte cấp phát không trực tiếp cho biết chương trình cần bao nhiêu RAM tại một thời điểm. Nó cũng không nhất thiết bằng lượng dữ liệu allocator phải xin thêm từ hệ điều hành. Allocator có thể giữ các khối đã giải phóng để tái sử dụng cho yêu cầu sau.
-
-### Cùng tổng byte, khác số lần cấp phát
-
-Giả sử hai chương trình đều yêu cầu tổng cộng 100 MB payload:
-
-- Chương trình A cấp phát một khối 100 MB.
-- Chương trình B cấp phát 100.000 khối, mỗi khối 1 KB.
-
-Tổng byte payload gần bằng nhau, nhưng chương trình B tạo nhiều sự kiện cấp phát hơn. Metadata, căn chỉnh, quản lý danh sách khối và chi phí lời gọi allocator có thể làm B tốn thêm thời gian và bộ nhớ thực tế.
-
-Vì vậy, khi cần phân tích hiệu năng cấp phát, nên ghi ít nhất cả tổng byte và số lần cấp phát; nếu cần, ghi thêm phân bố kích thước khối.
-
-## 7. Bộ nhớ sống của ứng dụng khác với bộ nhớ allocator giữ lại
-
-Lệnh giải phóng bộ nhớ thường làm vùng nhớ không còn thuộc về đối tượng đang dùng ở cấp ứng dụng. Tuy nhiên, điều đó không bảo đảm hệ điều hành nhận lại ngay các trang RAM.
-
-Một allocator có thể:
-
-- Giữ khối đã giải phóng trong pool để cấp phát lại nhanh hơn.
-- Giữ các trang hoặc arena để phục vụ yêu cầu trong tương lai.
-- Chia nhỏ hoặc gộp khối theo kích thước và chính sách riêng.
-- Giữ lại các trang trống do phân mảnh hoặc vì chưa đủ điều kiện trả lại hệ điều hành.
-
-Vì vậy có thể xảy ra tình huống:
-
-1. Ứng dụng giải phóng nhiều đối tượng.
-2. Bộ nhớ sống ở cấp ứng dụng giảm.
-3. Allocator vẫn giữ các trang đã xin để tái sử dụng.
-4. RSS của tiến trình không giảm tương ứng.
-
-Đây không nhất thiết là rò rỉ bộ nhớ. Rò rỉ xảy ra khi chương trình không còn cần một vùng nhớ nhưng vẫn giữ tham chiếu hoặc không giải phóng nó theo cách quản lý thủ công, khiến vùng nhớ không thể được tái sử dụng đúng lúc. Bộ nhớ allocator giữ để tái sử dụng là một hiện tượng khác.
-
-### Phân mảnh bộ nhớ
-
-Phân mảnh có thể khiến tổng dung lượng vùng trống lớn nhưng không có khối liên tục đủ lớn cho một yêu cầu. Với allocator quản lý các khối khác kích thước, phần overhead và khoảng trống giữa các khối làm bộ nhớ thực tế cao hơn tổng payload đang sống.
-
-Do đó:
+Nhưng tổng lượng cấp phát tích lũy là:
 
 \[
-\text{Bộ nhớ allocator giữ}
-\neq
-\text{Payload đang sống}
+\begin{aligned}
+A_{\mathrm{total}}(n)
+&=w(1+2+\cdots+n)\\
+&=w\frac{n(n+1)}2\\
+&=\Theta(n^2)
+\end{aligned}
 \]
 
-và:
+Vậy cùng một chương trình có \(S_{\mathrm{peak}}(n)=\Theta(n)\) và \(A_{\mathrm{total}}(n)=\Theta(n^2)\). Không có mâu thuẫn: tổng lượng cấp phát cộng dồn qua thời gian, còn không gian cực đại chỉ tính phần còn sống đồng thời.
+
+### 2.1. Nếu giữ lại mọi bộ đệm thì sao?
+
+Thay vì giải phóng bộ đệm ở cuối mỗi lượt, giả sử chương trình giữ chúng trong một danh sách đến khi kết thúc:
+
+~~~text
+PROCESS-AND-KEEP(n):
+    buffers = empty list
+
+    for i = 1 to n:
+        buffer = allocate(i elements)
+        use(buffer)
+        buffers.append(buffer)
+
+    return buffers
+~~~
+
+Lúc này, tất cả bộ đệm vẫn còn sống ở cuối chương trình. Không gian cực đại là:
 
 \[
-\text{RSS}
-\neq
-\text{Tổng byte cấp phát}
+S_{\mathrm{peak}}(n)
+=w\sum_{i=1}^{n}i
+=\Theta(n^2)
 \]
 
-Các đại lượng này không nhất thiết bằng nhau, ngay cả khi tất cả đều được đo bằng byte.
+Tổng lượng cấp phát tích lũy cũng là \(\Theta(n^2)\). Sự khác biệt đến từ thời gian sống của các vùng nhớ. Nếu dữ liệu được giải phóng hoặc tái sử dụng, nó không nhất thiết làm tăng không gian cực đại. Nếu dữ liệu được giữ lại, nó góp vào lượng bộ nhớ đang sống.
 
-## 8. Bộ thu gom rác và thời điểm thu hồi
+### 2.2. Cùng kích thước bộ đệm, nhiều lượt
 
-Trong ngôn ngữ có bộ thu gom rác, chương trình thường không gọi hàm giải phóng cho từng đối tượng. Khi một đối tượng không còn reachable từ các gốc tham chiếu, nó trở thành đối tượng có thể thu hồi. Nhưng bộ thu gom rác có thể chỉ thu hồi nó ở một chu kỳ sau.
+Nếu mỗi lượt cấp phát n byte rồi giải phóng ngay, lặp q lần, ta có:
 
-Cần phân biệt:
+\[
+S_{\mathrm{peak}}(n,q)=\Theta(n)
+\]
 
-- **Đối tượng còn reachable:** chương trình vẫn có thể truy cập đối tượng qua một đường tham chiếu.
-- **Đối tượng không còn reachable:** về mặt logic, chương trình không còn cần đối tượng; nó có thể được thu gom.
-- **Đối tượng đã được thu hồi:** bộ thu gom đã thực sự tái sử dụng vùng nhớ của đối tượng.
-- **Trang đã trả lại hệ điều hành:** bộ quản lý bộ nhớ của runtime có thể trả một phần vùng nhớ về hệ điều hành, nhưng việc này không nhất thiết xảy ra ngay.
+nhưng:
 
-Trong môi trường có GC, khoảng cách giữa thời điểm đối tượng không còn reachable và thời điểm bộ nhớ được tái sử dụng có thể làm lượng heap quan sát được cao hơn lượng đối tượng sống thực tế. Vì vậy, khi đo peak memory, cần phân biệt live heap với heap đã cấp phát hoặc heap được runtime giữ lại.
+\[
+A_{\mathrm{total}}(n,q)=\Theta(qn)
+\]
 
-Ví dụ, nếu mỗi vòng lặp tạo một triệu đối tượng tạm rồi bỏ tham chiếu, tổng lượng cấp phát có thể rất lớn. Đối tượng không còn reachable sau mỗi vòng, nhưng GC có thể chưa chạy sau từng vòng. Heap có thể tăng trong một khoảng thời gian trước khi được thu hồi.
+Khi q tăng, không gian cực đại vẫn giữ nguyên nếu các lần cấp phát không chồng lấn. Tổng lượng cấp phát tăng tuyến tính theo q. Đây là tình huống thường gặp khi một tác vụ lặp đi lặp lại việc tạo bộ đệm tạm, chuỗi trung gian hoặc đối tượng phục vụ từng yêu cầu.
 
-## 9. Đo lường trong thực tế: chọn đúng chỉ số
+## 3. Cấp phát tạm thời trong thuật toán xử lý dữ liệu
 
-Không có một chỉ số bộ nhớ duy nhất phù hợp cho mọi câu hỏi. Hãy chọn chỉ số theo mục tiêu.
+Xét chương trình đọc n bản ghi. Với mỗi bản ghi, chương trình tạo một đối tượng tạm để chuẩn hóa dữ liệu, dùng nó để tính kết quả rồi bỏ tham chiếu.
 
-| Mục tiêu | Chỉ số nên theo dõi | Ý nghĩa |
-|---|---|---|
-| Đánh giá độ phức tạp không gian | Peak live space hoặc peak auxiliary space | Lượng bộ nhớ sống cực đại trong phạm vi phân tích |
-| Đánh giá áp lực cấp phát | Tổng byte cấp phát và số lần cấp phát | Khối lượng và tần suất yêu cầu allocator |
-| Đánh giá heap của runtime | Live heap, allocated heap, heap after GC | Đối tượng còn sống và dung lượng runtime quản lý |
-| Đánh giá bộ nhớ tiến trình | RSS và peak RSS | Trang bộ nhớ tiến trình đang cư trú hoặc mức cao nhất quan sát được |
-| Tìm rò rỉ | Bộ nhớ sống sau các chu kỳ công việc lặp lại | Kiểm tra lượng bộ nhớ còn giữ có tăng không |
-| Tìm chi phí cấp phát nhỏ lặp lại | Số lần cấp phát, kích thước khối và thời gian allocator | Xác định overhead do nhiều khối nhỏ |
+~~~text
+PROCESS-RECORDS(records):
+    result = 0
 
-### RSS không phải là không gian thuật toán
+    for each record in records:
+        temporary = normalize(record)
+        result = result + evaluate(temporary)
+        release(temporary)
 
-RSS (Resident Set Size) đo lượng trang bộ nhớ của tiến trình hiện đang cư trú trong RAM vật lý. RSS có thể bao gồm heap, stack, mã chương trình, thư viện dùng chung và các vùng ánh xạ. Nó có thể không giảm ngay sau khi giải phóng, và có thể thay đổi do hệ điều hành, allocator hoặc hoạt động của runtime.
-
-Peak RSS là giá trị RSS cao nhất được ghi nhận. Đây là chỉ số hữu ích để biết tiến trình từng chiếm bao nhiêu RAM vật lý, nhưng không đồng nghĩa với peak live space của thuật toán.
-
-### Đo tổng byte cấp phát
-
-Để đo tổng byte cấp phát ở cấp ứng dụng, có thể instrument các điểm gọi allocator như malloc, new, hoặc API cấp phát của runtime. Mỗi sự kiện cần ghi kích thước yêu cầu và cộng dồn vào bộ đếm.
-
-Với chương trình đa luồng, bộ đếm phải an toàn khi cập nhật đồng thời. Việc instrument cũng tạo overhead, nên cần cân nhắc khi đo hiệu năng.
-
-### Đo không gian sống cực đại
-
-Có thể duy trì ba bộ đếm:
-
-- \`live_bytes\`: tăng khi cấp phát, giảm khi giải phóng.
-- \`peak_live_bytes\`: cập nhật bằng giá trị lớn nhất từng thấy của \`live_bytes\`.
-- \`total_allocated_bytes\`: tăng theo mỗi lần cấp phát và không giảm khi giải phóng.
-
-Ví dụ minh họa:
-
-~~~python
-live_bytes = 0
-peak_live_bytes = 0
-total_allocated_bytes = 0
-
-def record_allocate(size):
-    global live_bytes, peak_live_bytes, total_allocated_bytes
-
-    live_bytes += size
-    total_allocated_bytes += size
-    peak_live_bytes = max(peak_live_bytes, live_bytes)
-
-def record_release(size):
-    global live_bytes
-    live_bytes -= size
+    return result
 ~~~
 
-Đây là bộ đếm minh họa cho các sự kiện cấp phát và giải phóng do chương trình quản lý. Trong ứng dụng thực tế, cần xử lý cấp phát thất bại, giải phóng đúng một lần, tái cấp phát, overhead allocator và đồng bộ giữa các luồng.
+Giả sử mỗi bản ghi có kích thước tối đa L byte, đối tượng tạm có kích thước \(O(L)\), chỉ một đối tượng tạm được giữ tại một thời điểm và kết quả chỉ là một số vô hướng.
 
-## 10. Tái sử dụng bộ đệm để giảm áp lực cấp phát
+Không gian phụ cực đại là \(O(L)\), không phụ thuộc trực tiếp n. Nếu L bị chặn bởi một hằng số, có thể xem bộ nhớ phụ là \(O(1)\) theo n.
 
-Nếu một vòng lặp liên tục tạo bộ đệm có cùng kích thước, có thể cấp phát một lần rồi tái sử dụng.
+Nếu mỗi lần chuẩn hóa tạo một đối tượng có kích thước xấp xỉ L byte, tổng lượng cấp phát trong n lượt là:
 
-Cách cấp phát mới mỗi lượt:
+\[
+A_{\mathrm{total}}(n,L)=O(nL)
+\]
 
-~~~python
-def process_many_batches(batches, buffer_size):
-    for batch in batches:
-        buffer = bytearray(buffer_size)
-        process_into(buffer, batch)
-        del buffer
+Một chương trình như vậy có thể có không gian cực đại nhỏ nhưng tạo ra lượng dữ liệu tạm rất lớn trong một lần xử lý tập dữ liệu lớn.
+
+### 3.1. Tái sử dụng bộ đệm
+
+Nếu thao tác chuẩn hóa cho phép ghi kết quả vào một bộ đệm đã cấp phát, ta có thể tạo bộ đệm một lần rồi dùng lại:
+
+~~~text
+PROCESS-RECORDS-REUSE(records):
+    buffer = allocate(MAX_RECORD_SIZE)
+    result = 0
+
+    for each record in records:
+        normalize_into(record, buffer)
+        result = result + evaluate(buffer)
+
+    free(buffer)
+    return result
 ~~~
 
-Trong Python, \`del\` xóa tên tham chiếu trong phạm vi hiện tại; thời điểm bộ nhớ được thu hồi còn phụ thuộc runtime. Ví dụ này minh họa vòng đời logic của bộ đệm. Với phép đo tổng cấp phát, mỗi lần tạo đối tượng vẫn được tính vào tổng.
+Trong mô hình này, bộ đệm được cấp phát một lần. Nếu kích thước tối đa là L byte:
 
-Cách tái sử dụng một bộ đệm:
+\[
+S_{\mathrm{peak}}(n,L)=O(L)
+\]
 
-~~~python
-def process_many_batches_reuse(batches, buffer_size):
-    buffer = bytearray(buffer_size)
+và phần cấp phát bộ đệm là:
 
-    for batch in batches:
-        process_into(buffer, batch)
+\[
+A_{\mathrm{total}}(n,L)=O(L)
+\]
+
+thay vì \(O(nL)\).
+
+Việc tái sử dụng có thể giảm số lần gọi bộ cấp phát và lượng byte cấp phát tích lũy. Tuy nhiên, nó đòi hỏi quản lý vòng đời và trạng thái bộ đệm cẩn thận: không được ghi đè dữ liệu khi một thao tác khác vẫn cần dùng nó, và phải bảo đảm dung lượng đủ cho bản ghi lớn nhất.
+
+## 4. Mảng động: tổng lượng cấp phát phụ thuộc chiến lược tăng dung lượng
+
+Mảng động là ví dụ điển hình cho sự khác biệt giữa dung lượng cực đại và tổng lượng cấp phát. Giả sử ta cần thêm n phần tử vào một mảng.
+
+### 4.1. Cấp phát lại đúng kích thước sau mỗi lần thêm
+
+Một cách đơn giản nhưng tốn kém là mỗi lần thêm một phần tử, tạo một mảng mới có kích thước tăng thêm một, sao chép dữ liệu cũ rồi giải phóng mảng cũ.
+
+~~~text
+APPEND-EXACTLY(arr, x):
+    newArr = allocate(arr.length + 1)
+    copy all elements of arr into newArr
+    newArr[arr.length] = x
+    free(arr)
+    arr = newArr
 ~~~
 
-Giả sử kích thước bộ đệm cố định và hàm xử lý không giữ tham chiếu đến dữ liệu tạm:
+Sau n lần thêm, các yêu cầu cấp phát có kích thước 1, 2, ..., n phần tử. Nếu mỗi phần tử chiếm w byte, tổng lượng cấp phát là:
 
-| Đại lượng | Cấp phát mỗi lượt | Tái sử dụng |
+\[
+A_{\mathrm{total}}(n)
+=w\sum_{i=1}^{n}i
+=\Theta(n^2)
+\]
+
+Tại thời điểm đang sao chép, mảng cũ và mảng mới cùng tồn tại. Ở lần thêm cuối, kích thước hai mảng là n - 1 và n phần tử, nên không gian cực đại của hai vùng này là:
+
+\[
+w(n-1)+wn=\Theta(n)
+\]
+
+Bộ nhớ đang dùng cực đại chỉ tuyến tính, dù tổng lượng cấp phát là bậc hai. Ngoài ra, tổng số phần tử được sao chép cũng là:
+
+\[
+0+1+2+\cdots+(n-1)=\Theta(n^2)
+\]
+
+Vì vậy, chiến lược này vừa có nhiều byte cấp phát tích lũy, vừa có chi phí sao chép bậc hai.
+
+### 4.2. Tăng dung lượng theo cấp số nhân
+
+Một chiến lược phổ biến là tăng dung lượng gấp đôi khi mảng đầy. Dung lượng lần lượt có thể là 1, 2, 4, 8, ..., đến một giá trị C đủ chứa n phần tử.
+
+Nếu C là lũy thừa của hai nhỏ nhất không nhỏ hơn n, thì:
+
+\[
+n\leq C<2n
+\]
+
+Tổng dung lượng các mảng được cấp phát qua các lần mở rộng là:
+
+\[
+1+2+4+\cdots+C<2C=O(n)
+\]
+
+Vì thế, tổng lượng cấp phát theo dung lượng mảng là \(O(n)\).
+
+Khi mở rộng, mảng cũ và mảng mới có thể cùng tồn tại trong lúc sao chép. Nếu dung lượng cũ là C/2 và dung lượng mới là C, tổng dung lượng hai mảng là \(3C/2=O(n)\). Không gian cực đại vẫn là \(O(n)\).
+
+Số phần tử được sao chép qua tất cả các lần mở rộng cũng có tổng là:
+
+\[
+1+2+4+\cdots+\frac C2<C=O(n)
+\]
+
+Do đó, tổng công việc sao chép trong n lần thêm là tuyến tính. Đây là cơ sở của kết quả chi phí khấu hao \(O(1)\) cho thao tác thêm vào cuối mảng động với chiến lược tăng dung lượng hình học.
+
+### 4.3. So sánh hai chiến lược
+
+| Đại lượng | Cấp phát đúng kích thước mỗi lần | Tăng dung lượng gấp đôi |
 |---|---:|---:|
-| Peak live space của bộ đệm | \(\Theta(m)\) | \(\Theta(m)\) |
-| Tổng byte yêu cầu cấp phát | \(\Theta(km)\) | \(\Theta(m)\) |
-| Số lần cấp phát bộ đệm | \(\Theta(k)\) | \(\Theta(1)\) |
+| Số lần cấp phát | \(\Theta(n)\) | \(O(\log n)\) lần mở rộng, cộng lần đầu |
+| Tổng dung lượng các vùng mảng đã cấp phát | \(\Theta(n^2)\) | \(O(n)\) |
+| Bộ nhớ cực đại khi sao chép | \(O(n)\) | \(O(n)\) |
+| Tổng số phần tử được sao chép | \(\Theta(n^2)\) | \(O(n)\) |
+| Chi phí khấu hao mỗi lần thêm | \(\Theta(n)\) trong mô hình này | \(O(1)\) |
 
-Cả hai chiến lược có thể có cùng bậc không gian cực đại. Tái sử dụng giảm tổng lượng cấp phát và số lần gọi allocator, từ đó có thể giảm overhead và áp lực GC. Tuy nhiên, cần kiểm tra bộ đệm có được phép tái sử dụng an toàn không, đặc biệt khi xử lý song song hoặc khi kết quả cần được giữ lại.
+Bảng giả định mảng cũ được giải phóng sau khi sao chép và chỉ tính dung lượng dữ liệu của các vùng mảng. Bộ cấp phát thực tế có thể giữ lại vùng đã giải phóng hoặc cộng thêm metadata, căn chỉnh và dung lượng dự phòng.
 
-### Giới hạn của tái sử dụng
+Ví dụ này cho thấy hai giải pháp có cùng bậc không gian cực đại nhưng khác nhau rất lớn về tổng lượng cấp phát và thời gian sao chép.
 
-- Nếu các tác vụ chạy đồng thời, mỗi tác vụ có thể cần một bộ đệm riêng.
-- Nếu kích thước yêu cầu thay đổi, bộ đệm phải đủ lớn hoặc cần chiến lược mở rộng.
-- Nếu API giữ tham chiếu đến bộ đệm sau khi hàm trả về, tái sử dụng có thể làm dữ liệu cũ bị ghi đè.
-- Nếu bộ đệm quá lớn so với nhu cầu thông thường, tái sử dụng có thể giữ bộ nhớ không cần thiết trong thời gian dài.
+## 5. Đệ quy: độ sâu ngăn xếp khác với tổng số lời gọi
 
-Tối ưu cấp phát cần dựa trên vòng đời dữ liệu và tính đúng đắn, không chỉ dựa trên tổng byte.
+Với thuật toán đệ quy, bộ nhớ ngăn xếp thường được phân tích theo số khung lời gọi đang hoạt động đồng thời.
 
-## 11. Phân tích khi xử lý song song và pipeline
-
-Trong chương trình song song, nhiều bộ đệm có thể sống đồng thời. Nếu một luồng xử lý một lô tại một thời điểm, peak live space có thể là \(O(m)\). Nếu có \(p\) luồng và mỗi luồng giữ một bộ đệm kích thước \(m\), không gian bộ đệm có thể tăng thành:
+Giả sử mỗi khung lời gọi có kích thước \(O(1)\) và độ sâu đệ quy lớn nhất là h. Không gian ngăn xếp cực đại là:
 
 \[
-P(p,m)=\Theta(pm)
+S_{\mathrm{stack,peak}}(n)=O(h)
 \]
 
-Nếu mỗi luồng xử lý các lô có kích thước khác nhau \(m_i\), lượng bộ nhớ sống đồng thời là tổng kích thước các bộ đệm của những luồng đang hoạt động.
+Nhưng tổng số lời gọi hàm trong cả lần chạy có thể lớn hơn nhiều so với h. Nếu mỗi lời gọi tạo một khung rồi trả về, các khung cũ được dùng lại theo thời gian; chúng không nhất thiết tồn tại đồng thời.
 
-Với pipeline có nhiều giai đoạn, một lô dữ liệu có thể tồn tại đồng thời ở nhiều giai đoạn. Nếu mỗi giai đoạn giữ một bản sao kích thước \(m\) và có \(r\) giai đoạn, phần bộ đệm có thể cần \(O(rm)\). Nếu pipeline cho phép nhiều lô đang bay đồng thời, cần nhân thêm số lô đang được giữ.
+Ví dụ, duyệt một cây có n nút bằng đệ quy:
 
-Tổng byte cấp phát lại phụ thuộc số lô đã xử lý trong toàn bộ thời gian chạy. Vì vậy, một pipeline chạy lâu có thể có tổng lượng cấp phát tăng không giới hạn theo thời gian, trong khi peak live space được chặn bởi số luồng, số giai đoạn và kích thước bộ đệm đồng thời.
+- Tổng số lời gọi có thể là \(\Theta(n)\), nếu mỗi nút được thăm một lần.
+- Độ sâu ngăn xếp cực đại là \(O(h)\), với h là chiều cao cây.
+- Nếu cây cân bằng, h có thể là \(O(\log n)\).
+- Nếu cây lệch thành một đường, h có thể là \(O(n)\).
 
-## 12. Phân tích với nhiều kích thước đầu vào
+Vì vậy, tổng số khung lời gọi được tạo trong cả quá trình có thể là \(\Theta(n)\), trong khi số khung sống đồng thời chỉ là \(O(\log n)\) với cây cân bằng.
 
-Không gian cực đại và tổng lượng cấp phát có thể phụ thuộc các tham số khác nhau.
+Cần phân biệt tổng số lời gọi với độ sâu đệ quy. Đếm tất cả lời gọi rồi coi đó là bộ nhớ ngăn xếp cực đại sẽ phóng đại không gian cần có đồng thời.
 
-Giả sử:
+### 5.1. Khi các lời gọi giữ dữ liệu riêng
 
-- \(k\): số lô cần xử lý.
-- \(m\): kích thước bộ đệm cho mỗi lô.
-- \(p\): số lô được xử lý đồng thời.
+Nếu mỗi khung lời gọi giữ một mảng tạm kích thước phụ thuộc độ sâu hoặc kích thước bài toán con, không gian cực đại phải cộng các vùng còn sống ở mọi khung đang hoạt động.
 
-Nếu mỗi lô được xử lý tuần tự, cấp phát rồi giải phóng:
+Ví dụ, một thuật toán đệ quy chia đôi mảng và mỗi lời gọi tạo một mảng tạm có kích thước bằng bài toán con. Trên một nhánh đệ quy, các vùng tạm của lời gọi cha có thể vẫn còn sống khi lời gọi con chạy. Khi đó, không gian cực đại có thể là tổng theo các mức:
 
 \[
-P(k,m)=\Theta(m),\qquad A(k,m)=\Theta(km)
+n+\frac n2+\frac n4+\cdots=O(n)
 \]
 
-Nếu xử lý tối đa \(p\) lô đồng thời:
+Không thể chỉ nhìn độ sâu \(O(\log n)\) rồi kết luận bộ nhớ là \(O(\log n)\); phải xét kích thước dữ liệu mà mỗi khung giữ.
+
+## 6. Bộ thu gom rác và vùng nhớ đã hết sử dụng
+
+Trong ngôn ngữ có bộ thu gom rác (garbage collector, GC), chương trình thường không giải phóng đối tượng ngay bằng một lời gọi tương ứng với free. Một đối tượng có thể không còn được chương trình tham chiếu nhưng vẫn chiếm chỗ trong heap cho đến khi GC chạy.
+
+Do đó, cần phân biệt:
+
+1. **Đối tượng còn sống về mặt logic:** vẫn có thể được chương trình truy cập thông qua các tham chiếu còn tồn tại.
+2. **Đối tượng không còn được tham chiếu:** có thể được thu gom, nhưng chưa chắc đã được thu gom ngay.
+3. **Bộ nhớ heap đã cấp cho runtime:** vùng mà bộ quản lý bộ nhớ giữ để phục vụ cấp phát, có thể chưa trả về hệ điều hành.
+4. **Bộ nhớ cư trú của tiến trình:** các trang bộ nhớ hiện có trong RAM theo cách đo của hệ điều hành.
+
+Nếu một vòng lặp tạo hàng triệu đối tượng tạm rồi bỏ tham chiếu, lượng bộ nhớ logic còn sống tại một thời điểm có thể nhỏ. Tuy nhiên, trước khi GC chạy, heap có thể chứa nhiều đối tượng rác chưa được thu gom. Runtime cũng có thể giữ vùng heap đã mở rộng để dùng lại cho các lần cấp phát sau.
+
+Vì vậy, số đo heap hoặc RSS tại một thời điểm không nhất thiết bằng tổng lượng cấp phát tích lũy, và cũng không nhất thiết bằng tổng kích thước các đối tượng còn được chương trình tham chiếu.
+
+### 6.1. Cấp phát nhanh có thể gây áp lực GC
+
+Giả sử một dịch vụ tạo nhiều đối tượng nhỏ trong mỗi yêu cầu rồi bỏ chúng ngay sau khi xử lý. Peak live space có thể thấp nếu các đối tượng có thời gian sống ngắn. Nhưng tốc độ cấp phát có thể cao:
 
 \[
-P(p,m)=O(pm),\qquad A(k,m)=\Theta(km)
+R_{\mathrm{alloc}}=\frac{A_{\mathrm{total}}}{\Delta t}
 \]
 
-với giả định mỗi lô vẫn được cấp phát một bộ đệm \(m\) byte và tất cả \(k\) lô cuối cùng đều được xử lý.
+Trong đó \(\Delta t\) là khoảng thời gian chạy. Nếu tốc độ này lớn, GC có thể phải chạy thường xuyên hơn, làm tăng CPU dành cho thu gom và có thể tạo ra các khoảng dừng.
 
-Nếu lưu lại mọi kết quả kích thước \(m\), peak live space có thể tăng thành \(\Theta(km)\). Nếu kết quả được ghi ra tệp hoặc chuyển sang nơi lưu trữ ngoài bộ nhớ rồi giải phóng, bộ nhớ sống có thể được giữ gần \(\Theta(pm)\), tùy số lô đồng thời.
+Một ứng dụng vì thế có thể không hết RAM nhưng vẫn chậm do allocation churn: tạo và bỏ quá nhiều đối tượng tạm. Tối ưu tái sử dụng bộ đệm hoặc giảm số đối tượng trung gian có thể cải thiện hiệu năng dù không làm thay đổi bậc không gian cực đại.
 
-Những công thức này giúp tách biệt ảnh hưởng của số lô đã xử lý và số lô đang hoạt động cùng lúc.
+### 6.2. Tham chiếu còn giữ có thể làm tăng peak
 
-## 13. Cách xác định đại lượng phù hợp cho một bài phân tích
+Nếu một cấu trúc vô tình giữ tham chiếu đến các đối tượng không còn cần thiết, GC không thể thu gom chúng. Khi đó, số đối tượng còn sống tăng và peak live space có thể lớn hơn dự kiến.
 
-Trước khi kết luận về bộ nhớ, hãy trả lời các câu hỏi sau:
+Ví dụ, một cache không giới hạn kích thước có thể giữ lại mọi kết quả từng tính. Dù mỗi yêu cầu chỉ cần một kết quả tạm, cache làm cho các kết quả tích lũy vẫn còn được tham chiếu. Tổng dung lượng đang sống có thể tăng theo số yêu cầu.
 
-1. **Đối tượng nào được cấp phát?** Mảng, nút cây, đối tượng, bộ đệm, vùng stack hay cấu trúc dữ liệu?
-2. **Khi nào đối tượng được tạo?** Mỗi vòng lặp, mỗi truy vấn, mỗi đệ quy hay một lần duy nhất?
-3. **Khi nào đối tượng hết vòng đời?** Ngay sau khi xử lý, cuối hàm, cuối tác vụ hay cuối chương trình?
-4. **Có giữ tham chiếu hoặc kết quả không?** Nếu có, đối tượng có thể tiếp tục sống dù công việc đã hoàn tất.
-5. **Có bao nhiêu đối tượng sống đồng thời?** Đếm các khoảng sống chồng lấn.
-6. **Đang cần chỉ số nào?** Peak live space, tổng byte cấp phát, số lần cấp phát, heap hay RSS?
-7. **Có tính đầu vào và đầu ra không?** Nêu rõ phạm vi của độ phức tạp không gian.
-8. **Có xử lý song song không?** Tính số bộ đệm và đối tượng có thể tồn tại đồng thời.
-9. **Runtime có GC hoặc pool không?** Phân biệt đối tượng không còn được dùng với vùng nhớ đã được tái sử dụng hoặc trả về hệ điều hành.
+Cần phân biệt tạo nhiều đối tượng tạm (allocation churn) với giữ lại quá nhiều đối tượng (retention). Hai vấn đề có cách xử lý khác nhau.
 
-Một báo cáo có thể trình bày như sau:
+## 7. Bộ cấp phát và RSS: vì sao giải phóng chưa chắc làm RAM giảm ngay?
 
-> Thuật toán xử lý \(k\) lô, mỗi lô cần một bộ đệm \(m\) byte. Chương trình chỉ giữ một bộ đệm tại một thời điểm và giải phóng nó trước khi xử lý lô kế tiếp. Vì vậy, không gian phụ cực đại là \(\Theta(m)\), trong khi tổng byte payload được yêu cầu cấp phát là \(\Theta(km)\) và số lần cấp phát là \(\Theta(k)\). Kết luận về peak space không bao gồm phần bộ nhớ allocator giữ lại sau khi giải phóng.
+Trong chương trình dùng cấp phát động, gọi free hoặc bỏ tham chiếu không nhất thiết làm RSS giảm ngay.
 
-## 14. Những nhầm lẫn thường gặp
+Bộ cấp phát có thể giữ lại các khối đã giải phóng để tái sử dụng, giảm chi phí xin thêm bộ nhớ từ hệ điều hành. Nó cũng có thể quản lý các vùng theo lớp kích thước, căn chỉnh hoặc phân trang. Một số vùng không thể trả lại hệ điều hành ngay do còn các khối đang sử dụng hoặc do cách tổ chức heap.
 
-- **Đồng nhất tổng byte cấp phát với bộ nhớ cần cùng lúc:** một chương trình có thể cấp phát và giải phóng cùng một bộ đệm nhiều lần.
-- **Cho rằng giải phóng luôn làm RSS giảm ngay:** allocator có thể giữ khối để tái sử dụng hoặc chưa trả trang về hệ điều hành.
-- **Coi đối tượng không còn tham chiếu là đã được thu hồi ngay:** trong runtime có GC, việc thu hồi có thể diễn ra ở chu kỳ sau.
-- **Bỏ qua số lần cấp phát:** hai chương trình có cùng tổng byte nhưng số khối và overhead quản lý khác nhau.
-- **Chỉ đếm heap:** ngăn xếp đệ quy, bộ đệm, đầu ra và vùng nhớ phụ cũng có thể đóng góp vào peak space.
-- **Không nói rõ phạm vi đầu vào/đầu ra:** hai kết quả không gian có thể khác nhau vì quy ước đếm khác nhau.
-- **Nhầm peak live space với peak RSS:** RSS còn bao gồm các vùng của tiến trình và chịu ảnh hưởng của allocator, runtime và hệ điều hành.
-- **Cho rằng tái sử dụng bộ đệm luôn an toàn:** nếu tác vụ khác vẫn giữ tham chiếu, ghi đè bộ đệm có thể làm sai kết quả.
-- **Bỏ qua tính đồng thời:** nhiều luồng hoặc nhiều giai đoạn pipeline làm các vùng nhớ sống chồng lấn.
+Do đó, cần phân biệt ít nhất ba đại lượng:
 
-## 15. Tự kiểm tra
+- Byte đang được ứng dụng giữ và cần dùng.
+- Byte mà bộ cấp phát hoặc runtime đang quản lý.
+- Byte cư trú trong RAM theo số đo của tiến trình.
 
-**Câu 1.** Một chương trình cấp phát bộ đệm 4 MB, xử lý rồi giải phóng, lặp lại 50 lần. Peak live space của bộ đệm và tổng byte cấp phát là bao nhiêu?
+RSS có thể cao hơn peak live payload do metadata, vùng trống trong heap, phân mảnh, thư viện và các vùng ánh xạ khác. RSS cũng có thể thay đổi theo hoạt động của hệ điều hành và chính sách cấp phát.
 
-Đáp án: peak live space xấp xỉ 4 MB; tổng byte payload cấp phát là 200 MB.
+Khi báo cáo bộ nhớ, nên nói rõ số đo là tổng dung lượng yêu cầu từ các hàm cấp phát, dung lượng đối tượng đang sống, dung lượng heap đã dùng hoặc đã cam kết, RSS hay working set của tiến trình, hoặc bộ nhớ phụ cực đại theo phân tích thuật toán.
 
-**Câu 2.** Nếu chương trình giữ lại cả 50 bộ đệm 4 MB đến cuối, peak live space là bao nhiêu?
+Không nên dùng một con số RSS để khẳng định trực tiếp độ phức tạp không gian của thuật toán mà không giải thích các thành phần còn lại.
 
-Đáp án: xấp xỉ 200 MB, chưa tính overhead và các vùng nhớ khác.
+## 8. Bộ nhớ đầu vào, bộ nhớ phụ và bộ nhớ đầu ra
 
-**Câu 3.** Hai chương trình cùng cấp phát tổng cộng 1 GB payload. Một chương trình cấp phát 10 khối lớn, chương trình kia cấp phát một triệu khối nhỏ. Có thể kết luận chi phí cấp phát của chúng giống nhau không?
+Trong phân tích thuật toán, cần thống nhất có tính bộ nhớ đầu vào và đầu ra hay không.
 
-Đáp án: không. Tổng byte giống nhau nhưng số lần cấp phát, metadata, căn chỉnh và chi phí allocator có thể khác.
+- **Bộ nhớ đầu vào:** vùng chứa dữ liệu mà thuật toán nhận.
+- **Bộ nhớ phụ:** vùng bổ sung mà thuật toán cần trong khi xử lý, không tính đầu vào theo một quy ước thường dùng.
+- **Bộ nhớ đầu ra:** vùng chứa kết quả được tạo ra.
 
-**Câu 4.** Sau khi giải phóng một vùng nhớ, RSS của tiến trình không giảm. Điều đó có nhất thiết là rò rỉ bộ nhớ không?
+Ví dụ, thuật toán sắp xếp tại chỗ có thể dùng \(O(1)\) bộ nhớ phụ, nhưng nếu đầu vào chiếm n phần tử thì tổng bộ nhớ của tiến trình vẫn ít nhất là \(O(n)\). Một thuật toán tạo danh sách kết quả gồm n phần tử cần \(O(n)\) bộ nhớ đầu ra nếu phải giữ toàn bộ kết quả.
 
-Đáp án: không. Allocator có thể giữ vùng nhớ để tái sử dụng. Cần kiểm tra bộ nhớ sống và vòng đời đối tượng trước khi kết luận có rò rỉ.
+Khi so sánh hai thuật toán, hãy dùng cùng một quy ước. Nếu một thuật toán được báo cáo không tính đầu vào còn thuật toán kia tính cả đầu vào, các con số không thể so sánh trực tiếp.
 
-**Câu 5.** Một chương trình xử lý \(k\) lô tuần tự, mỗi lô cần bộ đệm \(m\) byte. Nếu tái sử dụng cùng một bộ đệm, peak space và tổng byte cấp phát là bao nhiêu?
+### 8.1. Bộ đệm tái sử dụng và xử lý streaming
 
-Đáp án: peak space là \(\Theta(m)\); nếu chỉ cấp phát bộ đệm một lần, tổng byte yêu cầu cấp phát cho bộ đệm là \(\Theta(m)\).
+Một chương trình có thể xử lý dữ liệu từng khối thay vì nạp toàn bộ dữ liệu vào bộ nhớ.
 
-**Câu 6.** Có \(p\) luồng, mỗi luồng giữ một bộ đệm \(m\) byte. Peak space của các bộ đệm có bậc nào?
+Giả sử có N bản ghi, mỗi khối chứa tối đa B bản ghi. Nếu chỉ giữ một khối đầu vào và một khối đầu ra, bộ nhớ phụ có thể là \(O(B)\) hoặc \(O(BL)\) nếu mỗi bản ghi có kích thước tối đa L.
 
-Đáp án: \(\Theta(pm)\), nếu tất cả \(p\) luồng cùng giữ bộ đệm và không có vùng dùng chung.
+Tổng số byte đọc và xử lý vẫn tỷ lệ với tổng kích thước dữ liệu, nhưng peak live space không cần tăng theo N.
 
-**Câu 7.** Chỉ số nào phù hợp hơn để đánh giá độ phức tạp không gian của thuật toán: tổng byte cấp phát hay peak live space?
+Streaming là một cách thiết kế để giảm bộ nhớ đồng thời. Tuy nhiên, nếu chương trình giữ lại mọi kết quả hoặc mọi bản ghi đã xử lý, bộ nhớ cực đại vẫn có thể tăng theo N.
 
-Đáp án: peak live space thường phù hợp hơn với độ phức tạp không gian vì nó đo lượng bộ nhớ cần tồn tại đồng thời. Tổng byte cấp phát hữu ích để đánh giá áp lực cấp phát và chi phí quản lý đối tượng.
+### 8.2. Đầu ra không thể luôn được loại khỏi mô hình
 
-## 16. Kết nối vòng đời cấp phát với mục tiêu phân tích thuật toán
+Nếu yêu cầu bài toán là trả về toàn bộ n phần tử, thuật toán phải giữ hoặc ghi chúng ở đâu đó. Nếu kết quả có thể được phát dần tới một luồng đầu ra, bộ nhớ có thể giảm, nhưng mô hình bài toán và giao diện trả kết quả đã thay đổi.
 
-Không gian cực đại đang dùng và tổng lượng bộ nhớ đã cấp phát là hai đại lượng bổ sung cho nhau. Peak live space mô tả lượng bộ nhớ cần cùng lúc và thường là trọng tâm khi phân tích độ phức tạp không gian. Tổng byte cấp phát mô tả khối lượng yêu cầu cấp phát qua thời gian, giúp nhận diện áp lực allocator, GC và chi phí tạo đối tượng.
+Khi báo cáo không gian phụ, hãy ghi rõ kết quả được giữ trong RAM, ghi ra đĩa hay truyền từng phần.
 
-Khi phân tích một thuật toán, hãy theo dõi vòng đời của từng vùng nhớ: thời điểm tạo, thời điểm hết sử dụng, khả năng tái sử dụng và số vùng sống đồng thời. Sau đó mới chọn chỉ số cần báo cáo. Cách làm này giúp phân biệt thuật toán giữ nhiều dữ liệu cùng lúc với thuật toán tạo nhiều dữ liệu tạm nhưng giải phóng đều đặn, từ đó đánh giá đúng khả năng mở rộng theo kích thước đầu vào và thời gian chạy.
+## 9. Bộ nhớ trong thuật toán song song
 
+Trong chương trình song song, mỗi luồng hoặc tác vụ có thể có bộ đệm, ngăn xếp và dữ liệu tạm riêng.
+
+Nếu có P tác vụ chạy đồng thời, mỗi tác vụ giữ một vùng tạm kích thước B, tổng bộ nhớ đồng thời có thể là:
+
+\[
+S_{\mathrm{peak}}=O(PB)
+\]
+
+Nếu các tác vụ được chạy tuần tự, cùng một bộ đệm có thể được tái sử dụng và peak chỉ là \(O(B)\).
+
+Tổng lượng cấp phát tích lũy cũng cần xét số tác vụ và số lần thực thi. Một chương trình có thể giữ peak thấp bằng cách giới hạn số tác vụ đồng thời, nhưng tổng lượng cấp phát qua toàn bộ công việc vẫn lớn.
+
+### 9.1. Giới hạn đồng thời là một tham số
+
+Nếu P tăng theo kích thước đầu vào, không thể xem P là hằng số. Ví dụ, một tác vụ cho mỗi phần tử có thể tạo ra n tác vụ đồng thời nếu hệ thống không giới hạn concurrency. Mỗi tác vụ giữ một bộ đệm B byte thì peak có thể là \(O(nB)\).
+
+Một bộ lập lịch giới hạn tối đa p tác vụ hoạt động cùng lúc có thể giữ peak ở \(O(pB)\), cộng phần dữ liệu chung. Đây là lý do giới hạn số worker hoặc kích thước batch thường quan trọng với hệ thống xử lý dữ liệu lớn.
+
+### 9.2. Chia sẻ dữ liệu và sao chép dữ liệu
+
+Nếu các tác vụ cùng tham chiếu một vùng dữ liệu bất biến, không gian không nhất thiết nhân P lần. Nếu mỗi tác vụ sao chép toàn bộ dữ liệu đầu vào, bộ nhớ có thể tăng theo P.
+
+Cần phân biệt dữ liệu được chia sẻ với bản sao độc lập. Số luồng không tự quyết định bộ nhớ; cách tổ chức dữ liệu và vòng đời của từng bản sao mới quyết định.
+
+## 10. Tổng lượng cấp phát liên quan đến hiệu năng như thế nào?
+
+Tổng lượng cấp phát tích lũy không phải là độ phức tạp không gian cực đại, nhưng có thể ảnh hưởng nhiều tài nguyên khác.
+
+### 10.1. Chi phí gọi bộ cấp phát
+
+Mỗi lần cấp phát có thể cần tìm khối phù hợp, cập nhật metadata, căn chỉnh địa chỉ hoặc đồng bộ cấu trúc nội bộ. Nhiều yêu cầu nhỏ có thể tạo overhead đáng kể dù tổng dung lượng đang sống thấp.
+
+### 10.2. Khởi tạo và sao chép
+
+Một vùng nhớ mới có thể cần được khởi tạo hoặc ghi dữ liệu. Nếu chương trình cấp phát mảng lớn rồi sao chép nội dung nhiều lần, tổng byte cấp phát và tổng byte sao chép đều có thể lớn.
+
+### 10.3. Áp lực bộ nhớ đệm
+
+Tạo nhiều đối tượng trung gian có thể làm tăng lượng dữ liệu đi qua cache, gây thêm truy cập bộ nhớ và làm giảm tính cục bộ. Một giải pháp tái sử dụng vùng nhớ có thể giảm allocation churn và cải thiện locality.
+
+### 10.4. Thu gom rác và phân mảnh
+
+Trong runtime có GC, tổng lượng cấp phát lớn có thể làm GC chạy thường xuyên. Trong hệ thống cấp phát thủ công, nhiều kích thước và vòng đời khác nhau có thể tạo phân mảnh, khiến bộ cấp phát khó tìm vùng phù hợp dù tổng dung lượng trống còn đáng kể.
+
+### 10.5. Tốc độ cấp phát
+
+Hai chương trình có cùng tổng lượng cấp phát nhưng phân bố khác nhau theo thời gian có thể tạo áp lực khác nhau. Cấp phát dồn dập trong một khoảng ngắn có thể làm tăng đỉnh heap hoặc tần suất GC. Vì vậy, khi cần đánh giá sâu, hãy đo cả tổng byte, số lần cấp phát, tốc độ cấp phát và peak live space.
+
+## 11. Cách đo hai đại lượng trong thực nghiệm
+
+Để đo đúng, cần chọn công cụ có thể phân biệt cấp phát, giải phóng, đối tượng còn sống và bộ nhớ tiến trình.
+
+Một quy trình thực nghiệm có thể gồm:
+
+1. Ghi nhận kích thước đầu vào n và các tham số khác như độ dài bản ghi, số luồng hoặc số truy vấn.
+2. Đo tổng số lần cấp phát và tổng byte được yêu cầu cấp phát trong một lần chạy.
+3. Đo lượng bộ nhớ đang sống hoặc heap đang sử dụng theo thời gian.
+4. Ghi lại peak live space hoặc peak heap.
+5. Đo RSS/working set riêng nếu cần biết áp lực lên hệ điều hành.
+6. Lặp lại với nhiều kích thước đầu vào và cùng một workload được xác định.
+7. So sánh dự đoán tiệm cận với số liệu, đồng thời ghi rõ môi trường và công cụ đo.
+
+### 11.1. Bảng kết quả mẫu
+
+Bảng dưới đây là mẫu ghi nhận, không phải số đo thực nghiệm:
+
+| n | Số lần cấp phát | Tổng byte cấp phát | Peak live space | RSS cực đại |
+|---:|---:|---:|---:|---:|
+| 1.000 | Chưa đo | Chưa đo | Chưa đo | Chưa đo |
+| 10.000 | Chưa đo | Chưa đo | Chưa đo | Chưa đo |
+| 100.000 | Chưa đo | Chưa đo | Chưa đo | Chưa đo |
+
+Nếu peak live space tăng gần tuyến tính nhưng tổng byte cấp phát tăng gần bậc hai, có thể chương trình đang tạo nhiều vùng tạm rồi giải phóng. Nếu RSS không giảm sau khi các vùng tạm được giải phóng, bộ cấp phát hoặc runtime có thể đang giữ heap để tái sử dụng.
+
+### 11.2. Đo theo từng giai đoạn
+
+Với chương trình có tiền xử lý, xử lý chính và xuất kết quả, nên đo riêng:
+
+- Bộ nhớ sau khi nạp đầu vào.
+- Peak trong lúc xây dựng chỉ mục hoặc cấu trúc.
+- Peak trong lúc xử lý truy vấn.
+- Tổng byte cấp phát trong từng giai đoạn.
+- Bộ nhớ còn lại sau khi hoàn thành.
+- Bộ nhớ tiến trình sau khi giải phóng hoặc thu gom.
+
+Cách đo theo giai đoạn giúp xác định phần nào gây peak và phần nào tạo nhiều allocation churn.
+
+### 11.3. Cẩn thận với cách đo làm thay đổi chương trình
+
+Profiler có thể thêm metadata, làm chậm chương trình hoặc thay đổi thời điểm GC. Ghi log mỗi lần cấp phát cũng có thể tạo thêm cấp phát và làm sai số đo.
+
+Nên dùng công cụ phù hợp, đo nhiều lần, so sánh có và không có profiler khi cần, và ghi rõ cách thu thập số liệu. Kết quả thực nghiệm là bằng chứng về workload đã chạy; nó không thay thế chứng minh độ phức tạp cho mọi đầu vào.
+
+## 12. Cách trình bày kết luận không gian
+
+Một kết luận bộ nhớ nên nêu rõ đại lượng đang đo.
+
+Ví dụ với chương trình cấp phát rồi giải phóng bộ đệm kích thước i trong lượt i:
+
+- Peak live space của bộ đệm: \(\Theta(n)\).
+- Tổng lượng cấp phát của các bộ đệm: \(\Theta(n^2)\).
+- Số lần cấp phát: \(\Theta(n)\).
+- Tổng chi phí sao chép: nếu sao chép i phần tử ở lượt i thì là \(\Theta(n^2)\).
+
+Một cách viết đầy đủ:
+
+> Với n lượt, mỗi lượt cấp phát một bộ đệm i phần tử rồi giải phóng trước lượt tiếp theo, không gian cực đại đang dùng là \(\Theta(n)\) phần tử. Tổng dung lượng được yêu cầu cấp phát qua cả lần chạy là \(\Theta(n^2)\) phần tử. Kết luận giả định bộ đệm cũ đã hết thời gian sống trước lần cấp phát tiếp theo và không tính metadata của bộ cấp phát.
+
+Cách viết này tránh để người đọc hiểu nhầm \(\Theta(n^2)\) là lượng RAM phải có đồng thời.
+
+### 12.1. Chọn ký hiệu phù hợp
+
+Có thể dùng các ký hiệu riêng:
+
+\[
+S_{\mathrm{peak}}(n)
+\]
+
+cho không gian cực đại đang dùng, và:
+
+\[
+A_{\mathrm{total}}(n)
+\]
+
+cho tổng byte cấp phát tích lũy.
+
+Nếu cần, có thể thêm:
+
+\[
+N_{\mathrm{alloc}}(n)
+\]
+
+cho số lần yêu cầu cấp phát.
+
+Không nên viết chung \(S(n)\) nếu bài toán cần phân biệt các đại lượng này. Nếu dùng thuật ngữ “độ phức tạp không gian”, hãy nói rõ đang tính bộ nhớ phụ cực đại, tổng bộ nhớ cực đại hay một số đo khác.
+
+## 13. Những lỗi thường gặp
+
+**Cộng tất cả vùng nhớ từng được cấp phát để tính peak.** Cách đó tính tổng lượng cấp phát tích lũy. Các vùng đã được giải phóng không còn chiếm không gian logic đang sống cùng lúc.
+
+**Chỉ nhìn peak rồi bỏ qua allocation churn.** Một chương trình có peak thấp vẫn có thể tạo hàng triệu đối tượng tạm, gây overhead cấp phát và GC.
+
+**Cho rằng free luôn làm RSS giảm ngay.** Bộ cấp phát có thể giữ vùng trống để tái sử dụng; runtime và hệ điều hành quản lý bộ nhớ ở các lớp khác nhau.
+
+**Nhầm tổng số lời gọi đệ quy với độ sâu ngăn xếp.** Peak stack phụ thuộc số khung hoạt động đồng thời, còn tổng số lời gọi là số khung được tạo trong suốt quá trình.
+
+**Coi mỗi lần cấp phát có chi phí hằng số trong mọi môi trường.** Chi phí cấp phát phụ thuộc bộ cấp phát, đồng bộ, kích thước khối, GC và trạng thái heap. Mô hình thuật toán có thể dùng chi phí hằng số để đếm, nhưng benchmark cần kiểm tra overhead thực tế.
+
+**Bỏ qua vùng nhớ cũ và mới cùng tồn tại khi mở rộng mảng.** Trong lúc sao chép, cả hai có thể còn sống. Peak cần tính cả hai, dù sau đó vùng cũ được giải phóng.
+
+**Coi dữ liệu được chia sẻ là bản sao riêng.** Nhiều luồng cùng tham chiếu một vùng bất biến không nhất thiết nhân dung lượng theo số luồng. Ngược lại, sao chép riêng cho mỗi luồng có thể làm peak tăng theo concurrency.
+
+**Không nói rõ có tính đầu vào và đầu ra hay không.** Bộ nhớ phụ \(O(1)\) không có nghĩa toàn bộ tiến trình chỉ dùng \(O(1)\) byte nếu đầu vào hoặc đầu ra có kích thước n.
+
+**Dùng RSS làm đại diện duy nhất cho độ phức tạp không gian.** RSS bao gồm nhiều thành phần ngoài payload logic đang sống và phụ thuộc runtime, allocator, thư viện và hệ điều hành.
+
+## 14. Quy trình phân tích bộ nhớ cho một thuật toán
+
+Khi phân tích một thuật toán có cấp phát động, hãy làm theo các bước:
+
+1. **Liệt kê vùng nhớ:** đầu vào, đầu ra, cấu trúc phụ, bộ đệm, đối tượng tạm và ngăn xếp lời gọi.
+2. **Xác định thời gian sống:** vùng nào tồn tại đồng thời, vùng nào được giải phóng trước lần cấp phát tiếp theo?
+3. **Tính peak live space:** cộng kích thước các vùng còn sống tại từng giai đoạn và lấy giá trị lớn nhất.
+4. **Tính tổng lượng cấp phát:** cộng kích thước mọi yêu cầu cấp phát trong suốt lần chạy.
+5. **Đếm số yêu cầu:** xác định số lần gọi allocator hoặc tạo đối tượng.
+6. **Tính chi phí thao tác:** nếu có sao chép, khởi tạo hoặc giải phóng, hãy cộng cả công việc đó vào thời gian.
+7. **Xét runtime:** nếu có GC, phân biệt đối tượng còn sống, đối tượng chờ thu gom và heap đã được runtime giữ.
+8. **Xét concurrency:** cộng các vùng nhớ của tác vụ thực sự chạy đồng thời; phân biệt dữ liệu chia sẻ với dữ liệu sao chép.
+9. **Chọn số đo thực nghiệm:** peak heap, tổng allocation, allocation count, RSS hoặc working set tùy câu hỏi.
+10. **Ghi rõ giả định:** nêu quy ước tính đầu vào/đầu ra, kích thước phần tử, allocator và vòng đời dữ liệu.
+
+Một bảng phân rã đơn giản:
+
+| Thành phần | Peak cần xét | Tổng cấp phát cần xét |
+|---|---|---|
+| Đầu vào được nạp một lần | Kích thước đầu vào còn sống | Lần cấp phát ban đầu |
+| Bộ đệm tạm tái sử dụng | Kích thước bộ đệm | Thường chỉ một lần cấp phát |
+| Đối tượng tạm tạo mỗi lượt | Số đối tượng tạm đồng thời | Tổng kích thước qua mọi lượt |
+| Kết quả được giữ lại | Toàn bộ kết quả còn sống | Tổng kích thước kết quả đã tạo |
+| Ngăn xếp đệ quy | Tổng kích thước khung đang hoạt động | Số khung được tạo qua các lời gọi |
+| Bộ nhớ mỗi worker | Số worker đồng thời | Tổng cấp phát của tất cả worker |
+
+## 15. Bài tập tự kiểm tra
+
+**Bài 1.** Một chương trình lặp n lần. Mỗi lượt cấp phát một mảng n phần tử, sử dụng rồi giải phóng trước lượt tiếp theo. Hãy xác định peak live space và tổng lượng cấp phát nếu mỗi phần tử chiếm w byte.
+
+**Bài 2.** Một chương trình cũng cấp phát mảng n phần tử ở mỗi lượt nhưng giữ tất cả mảng trong danh sách đến khi kết thúc. Peak live space và tổng lượng cấp phát thay đổi thế nào?
+
+**Bài 3.** Một mảng động tăng dung lượng đúng một phần tử sau mỗi lần append. Vì sao tổng dung lượng các mảng đã cấp phát là \(\Theta(n^2)\), dù peak khi sao chép chỉ là \(O(n)\)?
+
+**Bài 4.** Nếu mảng động tăng dung lượng gấp đôi, hãy giải thích vì sao tổng dung lượng các vùng mảng được cấp phát là \(O(n)\).
+
+**Bài 5.** Một thuật toán đệ quy trên cây có n nút và chiều cao h, mỗi nút được gọi đúng một lần. Tổng số lời gọi là bao nhiêu và peak stack phụ thuộc đại lượng nào?
+
+**Bài 6.** Một dịch vụ tạo 1 KB đối tượng tạm cho mỗi yêu cầu, xử lý xong rồi bỏ tham chiếu. Sau q yêu cầu, hãy phân biệt tổng lượng cấp phát với peak live space nếu mỗi lần chỉ xử lý một yêu cầu.
+
+**Bài 7.** Vì sao RSS có thể vẫn cao sau khi chương trình giải phóng nhiều đối tượng?
+
+**Bài 8.** Có P worker đồng thời, mỗi worker giữ một bộ đệm B byte. Nếu các bộ đệm độc lập, peak của phần bộ đệm có bậc nào? Nếu tất cả worker dùng chung một bộ đệm bất biến thì sao?
+
+### Gợi ý đáp án
+
+1. Mỗi lượt có một mảng kích thước wn byte và không chồng lấn với lượt sau. Peak là \(\Theta(wn)=\Theta(n)\) byte; tổng lượng cấp phát là \(n\cdot wn=\Theta(n^2)\) byte.
+2. Tất cả n mảng cùng còn sống ở cuối. Peak và tổng lượng cấp phát đều là \(n\cdot wn=\Theta(n^2)\) byte.
+3. Các lần cấp phát có kích thước w, 2w, ..., nw byte. Tổng là \(w(1+2+\cdots+n)=\Theta(n^2)\). Trong lúc sao chép chỉ có mảng cũ và mới cùng sống, tổng kích thước của chúng là \(O(n)\).
+4. Dung lượng cấp phát là các lũy thừa của hai. Tổng cấp số nhân \(1+2+4+\cdots+C\) nhỏ hơn \(2C\), và C nhỏ hơn \(2n\), nên tổng là \(O(n)\).
+5. Có n lời gọi nếu mỗi nút được gọi đúng một lần. Peak stack phụ thuộc chiều cao h, thường là \(O(h)\) nếu mỗi khung có kích thước hằng số.
+6. Tổng lượng cấp phát là q KB. Nếu chỉ có một yêu cầu hoạt động tại một thời điểm và đối tượng được thu hồi trước yêu cầu sau, peak payload tạm là khoảng 1 KB, cộng phần bộ nhớ nền và metadata.
+7. Allocator hoặc runtime có thể giữ các vùng đã giải phóng để tái sử dụng; RSS còn gồm metadata, heap trống, phân mảnh và các vùng khác của tiến trình. Giải phóng logic không bắt buộc trả trang RAM ngay cho hệ điều hành.
+8. Nếu mỗi worker có bộ đệm độc lập, peak phần này là \(O(PB)\). Nếu tất cả dùng chung một bộ đệm bất biến và không cần bản sao, phần dữ liệu đó có thể chỉ là \(O(B)\), cộng bộ nhớ riêng của từng worker.
+
+## Kết luận
+
+Không gian cực đại đang dùng đo lượng bộ nhớ cần tồn tại đồng thời tại thời điểm cao nhất. Tổng lượng cấp phát tích lũy cộng kích thước mọi yêu cầu cấp phát trong suốt lần chạy, kể cả vùng tạm đã được giải phóng. Hai đại lượng có thể khác bậc tiệm cận: một chương trình có thể giữ peak ở \(\Theta(n)\) nhưng yêu cầu cấp phát tổng cộng \(\Theta(n^2)\) byte.
+
+Khi phân tích bộ nhớ, hãy theo dõi vòng đời từng vùng, tính các vùng còn sống đồng thời, rồi cộng riêng tổng lượng cấp phát và số lần gọi bộ cấp phát. Với mảng động, đệ quy, GC và xử lý song song, cần xét cả vùng tạm, khung đang hoạt động, dữ liệu được giữ lại và số worker đồng thời. Ghi rõ đại lượng và giả định sẽ giúp kết luận về không gian phản ánh đúng hành vi của thuật toán và hệ thống.

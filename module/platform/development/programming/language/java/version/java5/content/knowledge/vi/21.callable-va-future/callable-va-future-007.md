@@ -1,151 +1,101 @@
 # cancel, isCancelled và isDone
 
-## 1. “Không cần kết quả nữa” khác “mã đã ngừng chạy”
+## 1. Hủy một Future có nghĩa là gì?
 
-Người dùng hủy một báo cáo đang tạo. Chương trình gọi `future.cancel(true)`, thấy `isDone() == true` và lập tức xóa thư mục mà tác vụ đang ghi. Nếu tác vụ chưa đáp ứng tín hiệu ngắt, nó vẫn có thể tiếp tục dùng thư mục đó.
+Java 5 giới thiệu `Callable<V>` và `Future<V>` để biểu diễn một công việc có kết quả sẽ xuất hiện trong tương lai. Trong Java hiện đại, các API như `ExecutorService.submit(...)`, `ScheduledExecutorService` và nhiều thư viện đồng thời vẫn sử dụng hợp đồng này.
 
-Vấn đề nằm ở hai lớp trạng thái:
+Khi không còn cần kết quả của một công việc, caller có thể gọi `Future.cancel(boolean mayInterruptIfRunning)`. Sau đó, hai phương thức `isCancelled()` và `isDone()` giúp quan sát trạng thái của Future.
 
-- **Trạng thái Future:** còn chờ kết quả, thành công, thất bại hoặc bị hủy.
-- **Việc thực thi thực tế:** mã tác vụ đã thoát chưa, đã dọn tài nguyên chưa, tác dụng phụ nào đã xảy ra.
+Điểm quan trọng nhất: **hủy Future không đồng nghĩa chắc chắn đã dừng computation đang chạy**. Future mô tả trạng thái hoàn thành/hủy của tác vụ theo hợp đồng API; việc mã tác vụ thực sự ngừng thực thi còn phụ thuộc thời điểm hủy, cờ interrupt và cách tác vụ hợp tác với interrupt.
 
-Ba phương thức trong bài giúp yêu cầu hủy và quan sát trạng thái Future. Chúng không tự giải quyết toàn bộ vòng đời của mã đang chạy.
+Sau bài học, bạn có thể:
 
-Các ví dụ dùng Java 17+. Thí nghiệm về tác vụ đang chạy sử dụng bộ thực thi chuẩn dựa trên `FutureTask`; phần cuối lưu ý những khác biệt của lớp triển khai khác.
+- Phân biệt trạng thái hoàn tất bình thường, hoàn tất do exception và bị hủy.
+- Giải thích kết quả của `cancel(false)` và `cancel(true)`.
+- Dùng `isCancelled()` và `isDone()` đúng mục đích.
+- Xử lý `CancellationException` khi gọi `get()`.
+- Thiết kế tác vụ có khả năng phản hồi interrupt và dọn dẹp tài nguyên.
+- Tránh giả định rằng hủy Future sẽ rollback nghiệp vụ, xóa ngay tác vụ khỏi queue hoặc kết thúc luồng tức thì.
 
-## 2. Hai câu hỏi trạng thái
+## 2. Vòng đời và trạng thái của Future
 
-| Tình huống của Future | isDone() | isCancelled() | Khi gọi get() |
+Một Future thường được nhận từ `ExecutorService.submit(...)`. Nó đại diện cho kết quả của một tác vụ có thể chưa bắt đầu, đang chạy, đã hoàn tất hoặc đã bị hủy.
+
+| Trạng thái | `isDone()` | `isCancelled()` | Kết quả của `get()` |
 | --- | --- | --- | --- |
-| Chưa có kết quả cuối cùng | `false` | `false` | Có thể phải chờ |
-| Hoàn thành thành công | `true` | `false` | Trả kết quả |
-| Hoàn thành bằng lỗi | `true` | `false` | Ném `ExecutionException` |
-| Đã bị hủy | `true` | `true` | Ném `CancellationException` |
+| Chưa hoàn tất (đang chờ hoặc đang chạy) | `false` | `false` | Chờ tới khi có kết quả hoặc trạng thái kết thúc |
+| Hoàn tất bình thường | `true` | `false` | Trả về kết quả |
+| Hoàn tất do exception | `true` | `false` | Ném `ExecutionException` |
+| Đã hủy thành công | `true` | `true` | Ném `CancellationException` |
 
-`isDone()` là câu hỏi “Future đã có trạng thái kết thúc chưa?”, không phải “kết quả có đúng không?”. Hủy cũng là một cách kết thúc Future.
+Hai phương thức không thay thế nhau:
 
-`isCancelled()` cho biết Future đã bị hủy. Nó không chứng minh phần mã đang thực thi đã thoát khỏi mọi câu lệnh hoặc hoàn thành khối `finally`. [Tài liệu Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html)
+- `isDone()` trả về `true` nếu tác vụ đã hoàn tất theo bất kỳ cách nào: bình thường, bằng exception hoặc do hủy.
+- `isCancelled()` chỉ trả về `true` nếu tác vụ đã bị hủy trước khi hoàn tất.
 
-Một Future đã có kết quả cuối cùng không được đặt lại để chạy lại bằng các thao tác thông thường trong bài. Muốn thực hiện lại công việc, cần tạo/gửi tác vụ mới theo chính sách riêng.
+Do đó, `isDone() == true` **không có nghĩa** tác vụ đã chạy thành công. Nếu cần kết quả, hãy gọi `get()` và xử lý các ngoại lệ tương ứng.
 
-## 3. Hợp đồng của cancel
+## 3. cancel(boolean mayInterruptIfRunning)
 
-Chữ ký:
+Phương thức `cancel(...)` yêu cầu hủy tác vụ. Tham số quyết định implementation có được yêu cầu interrupt luồng thực thi nếu tác vụ đã bắt đầu hay không:
 
-```java
-boolean cancel(boolean mayInterruptIfRunning);
-```
+- `cancel(false)`: không yêu cầu interrupt luồng đang chạy. Nếu tác vụ chưa bắt đầu, Future vẫn có thể được hủy để ngăn nó chạy; nếu đã chạy, computation có thể tiếp tục.
+- `cancel(true)`: nếu tác vụ đang chạy và implementation biết luồng thực thi, yêu cầu interrupt luồng đó. Tác vụ phải phản hồi interrupt thì mới dừng sớm.
 
-Tên tham số thể hiện đúng câu hỏi: **có được yêu cầu ngắt luồng đang chạy hay không?**
+Giá trị trả về:
 
-| Tình huống | cancel(false) | cancel(true) |
-| --- | --- | --- |
-| Tác vụ chưa bắt đầu, hủy được chấp nhận | Công việc không được chạy | Công việc không được chạy |
-| Tác vụ đã bắt đầu và lớp triển khai cho phép hủy | Không yêu cầu ngắt; mã đang chạy có thể tiếp tục | Yêu cầu ngắt nếu lớp triển khai biết luồng thực hiện |
-| Future đã hoàn thành hoặc đã bị hủy | Không thay đổi kết quả cuối cùng | Không thay đổi kết quả cuối cùng |
+- `true` nếu yêu cầu hủy được chấp nhận và Future chuyển sang trạng thái hủy.
+- `false` nếu tác vụ không thể hủy, thường vì đã hoàn tất hoặc đã bị hủy trước đó.
 
-`false` không có nghĩa “chỉ hủy khi chưa chạy”. Với `FutureTask`, `cancel(false)` có thể chuyển Future đang chạy sang trạng thái hủy mà không ngắt mã tác vụ.
+Không diễn giải `true` là “mã tác vụ đã dừng hoàn toàn”. Giá trị này cho biết **Future đã được hủy theo hợp đồng**, còn worker có thể vẫn đang thực thi nếu không phản hồi interrupt hoặc nếu `cancel(false)` được gọi khi task đã chạy.
 
-Giá trị trả về của `cancel` báo kết quả của lần cố hủy đó. Để quan sát Future hiện có bị hủy hay không, dùng `isCancelled()`. Khi nhiều luồng cùng hủy, một lời gọi trả `false` không có nghĩa Future chắc chắn chưa bị hủy bởi lời gọi khác. Cả `true` cũng không phải giấy xác nhận mã đã dừng thực tế. [Hợp đồng Future.cancel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html#cancel(boolean))
+### 3.1. Hủy trước khi tác vụ bắt đầu
 
-Không dùng chuỗi `cancel(false)` rồi `cancel(true)` như cách tăng mức dừng: nếu lần đầu đã hủy Future, lần sau không thay đổi trạng thái và không bảo đảm gửi thêm tín hiệu ngắt cho mã còn chạy. Hãy chọn chính sách hủy từ đầu hoặc thiết kế cơ chế dừng tác vụ riêng khi cần.
-
-## 4. Thí nghiệm các trạng thái cuối cùng
-
-`FutureTask` vừa là `Runnable` vừa là `Future`. Trong ví dụ này, gọi trực tiếp `run()` để tạo các kết quả xác định; nó chạy trên luồng gọi, không tự tạo luồng mới.
-
-Tệp **FutureStatusDemo.java**:
+Nếu tác vụ vẫn đang chờ trong executor queue, hủy Future thường ngăn computation bắt đầu:
 
 ```java
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeUnit;
 
-public class FutureStatusDemo {
-    private static void printStatus(String label, Future<?> future) {
-        System.out.println(label + ": done=" + future.isDone()
-                + ", cancelled=" + future.isCancelled());
-    }
-
+public class CancelQueuedTaskDemo {
     public static void main(String[] args) throws Exception {
-        FutureTask<Integer> pending = new FutureTask<>(() -> 1);
-        FutureTask<Integer> success = new FutureTask<>(() -> 42);
-        FutureTask<Integer> failed = new FutureTask<>(() -> {
-            throw new IllegalArgumentException("bad input");
-        });
-
-        AtomicBoolean cancelledBodyRan = new AtomicBoolean();
-        FutureTask<Integer> cancelled = new FutureTask<>(() -> {
-            cancelledBodyRan.set(true);
-            return 99;
-        });
-
-        success.run();
-        failed.run();
-        cancelled.cancel(false);
-        cancelled.run();
-
-        printStatus("pending", pending);
-        printStatus("success", success);
-        printStatus("failed", failed);
-        printStatus("cancelled", cancelled);
-
-        System.out.println("success.get=" + success.get());
+        ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
-            failed.get();
-        } catch (ExecutionException ex) {
-            System.out.println("failed.get=ExecutionException");
+            Future<?> first = executor.submit(() -> {
+                try {
+                    Thread.sleep(2_000);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+
+            Future<Integer> queued = executor.submit(() -> 42);
+            boolean cancelled = queued.cancel(false);
+
+            System.out.println(cancelled);
+            System.out.println(queued.isCancelled());
+            System.out.println(queued.isDone());
+        } finally {
+            executor.shutdownNow();
+            executor.awaitTermination(5, TimeUnit.SECONDS);
         }
-
-        try {
-            cancelled.get();
-        } catch (CancellationException ex) {
-            System.out.println("cancelled.get=CancellationException");
-        }
-
-        System.out.println("cancelledBodyRan=" + cancelledBodyRan.get());
-        System.out.println("cancelAfterSuccess=" + success.cancel(true));
-
-        pending.cancel(false);
     }
 }
 ```
 
-Chạy:
+Ví dụ dùng một executor một worker để minh họa tác vụ thứ hai có thể đang đợi phía sau tác vụ thứ nhất. Tuy nhiên, việc worker đã bắt đầu tác vụ đầu tiên hay chưa vẫn phụ thuộc lịch chạy; với tác vụ thứ hai, `cancel(false)` có thể cạnh tranh với thời điểm worker lấy nó khỏi queue. Nếu cần chứng minh trạng thái cụ thể trong kiểm thử, hãy đồng bộ bằng latch thay vì dựa vào thời gian.
 
-```shell
-javac --release 17 FutureStatusDemo.java
-java FutureStatusDemo
-```
+Khi Future đã bị hủy thành công, lời gọi `get()` trên nó ném `CancellationException` thay vì trả về giá trị.
 
-Stdout:
+### 3.2. Hủy khi tác vụ đang chạy với cancel(false)
 
-```text
-pending: done=false, cancelled=false
-success: done=true, cancelled=false
-failed: done=true, cancelled=false
-cancelled: done=true, cancelled=true
-success.get=42
-failed.get=ExecutionException
-cancelled.get=CancellationException
-cancelledBodyRan=false
-cancelAfterSuccess=false
-```
+Nếu tác vụ đã chạy, `cancel(false)` không yêu cầu interrupt. Future có thể chuyển sang trạng thái cancelled và `get()` không còn trả kết quả, nhưng phần code đã bắt đầu có thể tiếp tục chạy đến khi tự kết thúc.
 
-Tác vụ bị hủy trước khi chạy không thực hiện phần thân, kể cả khi sau đó gọi `run()` của FutureTask. Kết quả thành công đã có cũng không bị lệnh hủy đến muộn đổi thành hủy. [Tài liệu FutureTask](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/FutureTask.html)
-
-Ví dụ đồng thời cho thấy chỉ nhìn `isDone()` không phân biệt được ba kết quả cuối cùng. Cần dùng trạng thái hủy và thao tác lấy kết quả/lỗi phù hợp.
-
-## 5. cancel(false) khi tác vụ đang chạy
-
-Thí nghiệm sau bảo đảm tác vụ đã bắt đầu rồi giữ nó ở một chốt. Sau khi hủy Future mà không ngắt, mã vẫn chưa thoát. Mở chốt cho phép nó thực hiện tác dụng phụ, dù Future đã bị hủy.
-
-Tệp **CancelWithoutInterruptDemo.java**:
+Ví dụ có latch để nhìn rõ hai trạng thái độc lập:
 
 ```java
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -155,218 +105,352 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class CancelWithoutInterruptDemo {
     public static void main(String[] args) throws Exception {
-        ExecutorService pool = Executors.newSingleThreadExecutor();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
         CountDownLatch started = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        CountDownLatch bodyExited = new CountDownLatch(1);
-        AtomicBoolean sideEffect = new AtomicBoolean();
+        CountDownLatch allowFinish = new CountDownLatch(1);
+        CountDownLatch finished = new CountDownLatch(1);
+        AtomicBoolean workFinished = new AtomicBoolean();
 
         try {
-            Future<Integer> future = pool.submit(() -> {
+            Future<?> future = executor.submit(() -> {
                 started.countDown();
                 try {
-                    release.await();
-                    sideEffect.set(true);
-                    return 7;
+                    allowFinish.await();
+                    workFinished.set(true);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
                 } finally {
-                    bodyExited.countDown();
+                    finished.countDown();
                 }
             });
 
-            if (!started.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Task did not start");
-            }
+            started.await();
+            boolean accepted = future.cancel(false);
 
-            System.out.println("cancelReturned=" + future.cancel(false));
-            System.out.println("cancelled=" + future.isCancelled());
-            System.out.println("done=" + future.isDone());
-            System.out.println("bodyExitedBeforeRelease="
-                    + (bodyExited.getCount() == 0));
+            System.out.println(accepted);
+            System.out.println(future.isDone());
+            System.out.println(future.isCancelled());
 
-            release.countDown();
-            if (!bodyExited.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Task did not exit");
-            }
-
-            System.out.println("sideEffectAfterCancellation=" + sideEffect.get());
-
-            try {
-                future.get();
-            } catch (CancellationException ex) {
-                System.out.println("get=CancellationException");
-            }
+            allowFinish.countDown();
+            finished.await();
+            System.out.println(workFinished.get());
         } finally {
-            release.countDown();
-            pool.shutdownNow();
-            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Executor did not terminate");
-            }
+            executor.shutdownNow();
+            executor.awaitTermination(5, TimeUnit.SECONDS);
         }
     }
 }
 ```
 
-Chạy:
+Lời gọi `cancel(false)` không interrupt worker. Vì vậy, task có thể tiếp tục sau khi Future đã báo `isDone() == true` và `isCancelled() == true`. Latch `finished` xác nhận phần computation thực tế đã đi tới khối `finally`.
 
-```shell
-javac --release 17 CancelWithoutInterruptDemo.java
-java CancelWithoutInterruptDemo
-```
+Đây là minh họa cho khác biệt giữa **trạng thái Future** và **vòng đời thực thi của code bên trong task**.
 
-Stdout:
+### 3.3. Hủy khi tác vụ đang chạy với cancel(true)
 
-```text
-cancelReturned=true
-cancelled=true
-done=true
-bodyExitedBeforeRelease=false
-sideEffectAfterCancellation=true
-get=CancellationException
-```
-
-Đây là bằng chứng trực tiếp rằng Future bị hủy và `isDone() == true` trong lúc phần thân vẫn chưa thoát. Tác vụ còn có thể thực hiện câu lệnh sau đó.
-
-Giá trị `7` mà phần thân trả về không trở thành kết quả lấy được từ Future đã hủy. Bên đọc vẫn nhận `CancellationException`. Hủy việc cung cấp kết quả không hoàn tác tác dụng phụ đã hoặc sẽ xảy ra trong mã còn chạy.
-
-## 6. cancel(true): gửi tín hiệu rồi quan sát sự hợp tác
-
-Với tác vụ chuẩn của bộ thực thi trong ví dụ, `cancel(true)` yêu cầu ngắt luồng thực hiện. Tác vụ đang chờ bằng API đáp ứng ngắt sẽ nhận `InterruptedException` và có thể rời phần xử lý.
-
-Tệp **CooperativeCancelDemo.java**:
+Với `cancel(true)`, implementation được yêu cầu interrupt luồng thực thi nếu tác vụ đang chạy. Nếu tác vụ đang chờ trong API interruptible như `Thread.sleep()` hoặc `CountDownLatch.await()`, nó thường nhận `InterruptedException`.
 
 ```java
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
-public class CooperativeCancelDemo {
+public class CancelWithInterruptDemo {
     public static void main(String[] args) throws Exception {
-        ExecutorService pool = Executors.newSingleThreadExecutor();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
         CountDownLatch started = new CountDownLatch(1);
-        CountDownLatch blocked = new CountDownLatch(1);
-        CountDownLatch bodyExited = new CountDownLatch(1);
-        AtomicBoolean sawInterrupt = new AtomicBoolean();
+        CountDownLatch interrupted = new CountDownLatch(1);
 
         try {
-            Future<?> future = pool.submit(() -> {
+            Future<?> future = executor.submit(() -> {
                 started.countDown();
                 try {
-                    blocked.await();
+                    new CountDownLatch(1).await();
                 } catch (InterruptedException ex) {
-                    sawInterrupt.set(true);
+                    interrupted.countDown();
                     Thread.currentThread().interrupt();
-                } finally {
-                    bodyExited.countDown();
                 }
             });
 
-            if (!started.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Task did not start");
-            }
+            started.await();
+            boolean accepted = future.cancel(true);
 
-            System.out.println("cancelReturned=" + future.cancel(true));
-            System.out.println("cancelled=" + future.isCancelled());
-            System.out.println("done=" + future.isDone());
+            System.out.println(accepted);
+            System.out.println(future.isCancelled());
+            System.out.println(future.isDone());
+            System.out.println(interrupted.await(2, TimeUnit.SECONDS));
+        } finally {
+            executor.shutdownNow();
+            executor.awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+}
+```
 
-            if (!bodyExited.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Task did not exit");
+Ở đây, task đang chờ ở `await()` nên interrupt làm thao tác chờ ném exception. Task ghi nhận tín hiệu, khôi phục cờ interrupt rồi kết thúc. Trong một ứng dụng thực tế, phần xử lý trong `catch` có thể dọn dẹp tài nguyên trước khi thoát.
+
+Không phải mọi tác vụ đều dừng khi nhận interrupt. Một vòng lặp CPU-bound phải tự kiểm tra cờ interrupt; một thao tác I/O hoặc native call có thể có hợp đồng hủy riêng. `cancel(true)` chỉ gửi yêu cầu theo khả năng của implementation, không cưỡng bức kết thúc code.
+
+## 4. isCancelled() và isDone() trả lời hai câu hỏi khác nhau
+
+Giả sử:
+
+```java
+Future<Integer> success = executor.submit(() -> 10);
+Future<Integer> failure = executor.submit(() -> {
+    throw new IllegalStateException("invalid input");
+});
+Future<Integer> cancelled = executor.submit(() -> 20);
+cancelled.cancel(false);
+```
+
+Sau khi từng tác vụ đã đạt trạng thái kết thúc:
+
+| Future | `isDone()` | `isCancelled()` | Cách đọc kết quả |
+| --- | --- | --- | --- |
+| `success` | `true` | `false` | `get()` trả `10` |
+| `failure` | `true` | `false` | `get()` ném `ExecutionException` |
+| `cancelled` | `true` | `true` | `get()` ném `CancellationException` |
+
+Không nên chỉ kiểm tra `isDone()` rồi giả định kết quả đã thành công. Muốn biết kết quả thật, dùng `get()`; nếu chỉ cần phân loại trạng thái, kết hợp `isCancelled()` với `isDone()`.
+
+### 4.1. Tránh kiểm tra rồi hành động dựa trên một trạng thái có thể thay đổi
+
+Đoạn sau không tạo ra một thao tác nguyên tử:
+
+```java
+if (!future.isDone()) {
+    future.cancel(true);
+}
+```
+
+Giữa lần gọi `isDone()` và `cancel(true)`, task có thể hoàn tất. Khi đó `cancel(true)` có thể trả `false`. Cách viết này không sai nếu caller chấp nhận race và kiểm tra kết quả trả về; nhưng không được giả định điều kiện vừa kiểm tra vẫn còn đúng ở bước sau.
+
+Thông thường có thể gọi trực tiếp `cancel(true)` nếu mục tiêu là yêu cầu hủy, rồi xử lý boolean trả về.
+
+## 5. Đọc kết quả sau khi Future bị hủy
+
+Theo hợp đồng của `Future.get()`:
+
+- Future hoàn tất bình thường: trả về kết quả.
+- Future hoàn tất do computation ném exception: ném `ExecutionException`.
+- Future đã bị hủy: ném `CancellationException`.
+- Luồng gọi `get()` bị interrupt khi đang chờ: ném `InterruptedException`.
+
+Ví dụ:
+
+```java
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+
+static void printResult(Future<String> future) {
+    try {
+        System.out.println(future.get());
+    } catch (CancellationException ex) {
+        System.out.println("Tác vụ đã bị hủy");
+    } catch (ExecutionException ex) {
+        System.err.println("Tác vụ thất bại: " + ex.getCause());
+    } catch (InterruptedException ex) {
+        Thread.currentThread().interrupt();
+        System.err.println("Luồng nhận kết quả bị interrupt");
+    }
+}
+```
+
+Đây là phương thức minh họa có thể đặt trong một lớp. Nếu luồng bị interrupt khi chờ, việc khôi phục cờ interrupt giúp tầng gọi phía trên còn nhận biết được tín hiệu; trong một số API, có thể khai báo `throws InterruptedException` để truyền exception thay vì xử lý tại chỗ.
+
+Không gọi `get()` vô hạn chỉ để xác nhận một Future đã hủy. Nếu đã biết `isCancelled()` là `true`, `get()` sẽ ném `CancellationException`. Nếu Future chưa kết thúc, `get()` có thể chặn; dùng `get(timeout, unit)` nếu cần giới hạn thời gian chờ.
+
+## 6. Tác vụ phải hợp tác với interrupt
+
+Interrupt là một tín hiệu yêu cầu dừng, không phải lệnh kill thread. Tác vụ nên có điểm kiểm tra interrupt hoặc sử dụng các API chờ có thể phản hồi interrupt.
+
+### 6.1. Vòng lặp CPU-bound
+
+```java
+import java.util.concurrent.Callable;
+
+public class CooperativeCallable implements Callable<Long> {
+    @Override
+    public Long call() {
+        long total = 0;
+
+        for (long i = 0; i < Long.MAX_VALUE; i++) {
+            if (Thread.currentThread().isInterrupted()) {
+                return total;
             }
-            System.out.println("taskObservedInterrupt=" + sawInterrupt.get());
-            System.out.println("bodyExited=true");
+            total += i;
+        }
+
+        return total;
+    }
+}
+```
+
+Tác vụ kiểm tra cờ interrupt định kỳ và tự thoát. Giá trị trả về ở đây chỉ là kết quả từng phần để minh họa; nghiệp vụ thực tế cần quyết định rõ hủy nghĩa là trả kết quả từng phần, ném exception hay lưu checkpoint.
+
+### 6.2. Tác vụ chờ bằng API interruptible
+
+```java
+Callable<Void> task = () -> {
+    try {
+        while (true) {
+            performOneStep();
+            Thread.sleep(100);
+        }
+    } catch (InterruptedException ex) {
+        closeResources();
+        Thread.currentThread().interrupt();
+        return null;
+    }
+};
+```
+
+Nếu không thể truyền exception lên, task khôi phục cờ interrupt sau khi xử lý và kết thúc. Nếu phương thức có thể khai báo `throws InterruptedException`, thường nên truyền exception để caller quyết định.
+
+### 6.3. Không nuốt interrupt
+
+Tránh:
+
+```java
+try {
+    blockingCall();
+} catch (InterruptedException ignored) {
+    // Tiếp tục vòng lặp vô hạn mà không ghi nhận interrupt
+}
+```
+
+Nếu bỏ qua tín hiệu, `cancel(true)` có thể làm Future chuyển sang trạng thái cancelled nhưng computation vẫn tiếp tục sử dụng CPU, giữ tài nguyên hoặc thay đổi dữ liệu. Điều này đặc biệt nguy hiểm nếu ứng dụng tin rằng hủy Future đã giải phóng hoàn toàn tài nguyên.
+
+## 7. Hủy Future không đồng nghĩa rollback nghiệp vụ
+
+Hủy computation không tự hoàn tác các side effect đã xảy ra:
+
+- Một request HTTP có thể đã được gửi tới server.
+- Một giao dịch có thể đã commit ở database.
+- Một tệp có thể đã được ghi một phần.
+- Một thông điệp có thể đã được gửi sang hệ thống khác.
+- Một tác vụ có thể đã cập nhật trạng thái dùng chung trước khi nhận interrupt.
+
+Ví dụ, nếu task thực hiện:
+
+```java
+chargeCreditCard();
+writeAuditRecord();
+sendConfirmation();
+```
+
+thì hủy giữa các bước không tự đảo ngược bước đã hoàn tất. Muốn có semantics nghiệp vụ an toàn, cần thiết kế transaction, idempotency key, compensation action, checkpoint hoặc giao thức hủy riêng.
+
+`Future.cancel(...)` quản lý computation trong API Java; nó không phải transaction manager.
+
+## 8. Future bị hủy và tác vụ còn trong executor queue
+
+Khi Future được tạo bởi `ExecutorService.submit(...)`, executor thường dùng một wrapper triển khai `RunnableFuture` như `FutureTask`. Nếu caller hủy Future khi task còn chờ:
+
+- Future có thể chuyển sang trạng thái cancelled.
+- Task sẽ không thực thi phần computation nếu cancellation thắng trước khi bắt đầu.
+- Wrapper đã được enqueue không nhất thiết lập tức biến mất khỏi hàng đợi nội bộ của mọi executor.
+- Executor có thể lấy wrapper đã hủy ra sau đó và bỏ qua computation.
+
+Với `ThreadPoolExecutor`, có các cơ chế quản lý queue như `remove(Runnable)` và `purge()` để loại bỏ một số tác vụ Future đã hủy khỏi queue. Chỉ dùng khi thật sự cần quản lý dung lượng queue và biết rõ loại executor; không giả định mọi `ExecutorService` có API remove/purge.
+
+Nếu ứng dụng gửi lượng lớn tác vụ dài hạn, hãy thiết kế giới hạn hàng đợi, backpressure và chính sách hủy rõ ràng. Hủy Future không phải là bảo đảm rằng mọi tài nguyên liên quan đến wrapper đã được thu hồi ngay tức thì.
+
+## 9. Khác biệt cần biết với CompletableFuture
+
+`CompletableFuture<T>` được bổ sung từ Java 8 và triển khai `Future<T>`, nên có `cancel`, `isCancelled` và `isDone`. Tuy nhiên, không nên suy ra rằng mọi implementation của `Future` thực hiện interrupt giống `FutureTask`.
+
+Đối với `CompletableFuture`, tham số `mayInterruptIfRunning` của `cancel(boolean)` **không có tác dụng điều khiển interrupt** trong implementation này, vì interrupt không được dùng để điều khiển quá trình xử lý của nó. Hủy `CompletableFuture` hoàn tất nó theo trạng thái exceptional với `CancellationException`; nó không tự dừng một tác vụ tùy ý đang chạy ở executor khác.
+
+Nếu cần hủy computation thực tế được chạy bởi executor, hãy giữ và hủy `Future` đại diện cho computation đó hoặc thiết kế một cơ chế cancellation riêng (ví dụ cờ, token hoặc interrupt) mà task chủ động kiểm tra. Đừng chỉ hủy một future đại diện kết quả kết hợp rồi giả định mọi tác vụ upstream đã dừng.
+
+## 10. Ví dụ tổng hợp: quản lý vòng đời Future
+
+Chương trình sau minh họa task đang chạy có thể phản hồi interrupt, caller quan sát trạng thái Future và chờ executor kết thúc:
+
+```java
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+public class FutureCancellationLifecycleDemo {
+    public static void main(String[] args) throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch started = new CountDownLatch(1);
+
+        try {
+            Future<String> future = executor.submit(() -> {
+                started.countDown();
+                try {
+                    while (true) {
+                        Thread.sleep(100);
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    return "stopped cooperatively";
+                }
+            });
+
+            started.await();
+            boolean accepted = future.cancel(true);
+
+            System.out.println("cancel accepted: " + accepted);
+            System.out.println("isCancelled: " + future.isCancelled());
+            System.out.println("isDone: " + future.isDone());
 
             try {
-                future.get();
-            } catch (CancellationException ex) {
-                System.out.println("get=CancellationException");
+                System.out.println(future.get());
+            } catch (java.util.concurrent.CancellationException ex) {
+                System.out.println("get(): cancelled");
             }
         } finally {
-            blocked.countDown();
-            pool.shutdownNow();
-            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Executor did not terminate");
+            executor.shutdown();
+            if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+                executor.awaitTermination(2, TimeUnit.SECONDS);
             }
         }
     }
 }
 ```
 
-Chạy:
+Task đang chờ ở `Thread.sleep`, nên `cancel(true)` gửi interrupt và làm Future chuyển sang cancelled nếu yêu cầu thắng cuộc đua với completion. Future không trả chuỗi kết quả nội bộ của Callable qua `get()` sau khi đã bị hủy; `get()` ném `CancellationException`.
 
-```shell
-javac --release 17 CooperativeCancelDemo.java
-java CooperativeCancelDemo
-```
+## 11. Những hiểu lầm thường gặp
 
-Stdout:
-
-```text
-cancelReturned=true
-cancelled=true
-done=true
-taskObservedInterrupt=true
-bodyExited=true
-get=CancellationException
-```
-
-Lưu ý mốc quan sát: chương trình chờ `bodyExited` trước khi báo tác vụ đã đi qua điểm dọn dẹp được xác định. Nó không dùng `isDone()` thay cho bằng chứng đó. Ở ví dụ này, `countDown()` là thao tác cuối trong khối `finally`; xác nhận cả bộ thực thi kết thúc vẫn thuộc `awaitTermination`.
-
-Với vòng lặp tính toán dài, tác vụ cần kiểm tra cờ ngắt tại ranh giới các đơn vị công việc. Với thao tác I/O không đáp ứng ngắt theo cách mong muốn, cần timeout hoặc cơ chế đóng tài nguyên cụ thể. Bắt `InterruptedException` rồi tiếp tục lặp như chưa có gì xảy ra có thể khiến yêu cầu hủy không đạt mục đích. [Tài liệu Thread.interrupt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#interrupt())
-
-## 7. Không suy luận từ hai lần đọc thành một ảnh chụp nguyên tử
-
-Đoạn suy luận “`isDone()` vừa trả false, vậy chắc chắn còn hủy được” có khoảng trống cạnh tranh. Tác vụ có thể hoàn thành giữa lần đọc trạng thái và lời gọi `cancel`.
-
-Tương tự, khi nhiều luồng cùng gọi `cancel`, một luồng có thể thấy `false` vì luồng khác đã hủy trước. Hãy diễn đạt riêng:
-
-- Kết quả của lần yêu cầu hủy.
-- Trạng thái Future quan sát được sau đó.
-- Bằng chứng phần mã thực thi đã thoát, nếu nghiệp vụ cần biết.
-
-Không quay vòng liên tục gọi `isDone()` để chờ kết quả. Nếu cần kết quả, dùng `get` với chính sách thời hạn/ngắt phù hợp; nếu cần cập nhật giao diện, dùng cơ chế thông báo hoặc kiểm tra theo chu kỳ hợp lý.
-
-Cũng không dùng Future bị hủy như hàng rào duy nhất để đọc dữ liệu có thể thay đổi của tác vụ. Các thí nghiệm dùng `AtomicBoolean` và chốt đồng bộ để quan sát tác dụng phụ/điểm thoát một cách rõ ràng.
-
-## 8. Timeout, hủy một tác vụ và đóng bộ thực thi là ba việc
-
-| Thao tác | Phạm vi |
+| Hiểu lầm | Cách hiểu đúng |
 | --- | --- |
-| `future.get(timeout, unit)` | Giới hạn thời gian bên gọi chờ |
-| `future.cancel(...)` | Cố hủy một Future/tác vụ |
-| `executor.shutdown()` | Ngừng tiếp nhận trên cả bộ thực thi |
-| `executor.awaitTermination(...)` | Chờ bộ thực thi kết thúc |
+| `cancel(true)` chắc chắn giết thread ngay | Nó yêu cầu interrupt nếu implementation biết thread; task phải hợp tác |
+| `cancel(false)` không thể hủy task đang chạy | Future có thể được đánh dấu cancelled mà không interrupt; computation vẫn có thể tiếp tục |
+| `isDone()` nghĩa là task chạy thành công | Nó cũng true khi task lỗi hoặc bị hủy |
+| `isCancelled()` true nghĩa là mọi side effect đã rollback | Nó chỉ phản ánh trạng thái Future bị hủy |
+| `cancel()` true nghĩa là computation đã ngừng hoàn toàn | Nó cho biết yêu cầu hủy được chấp nhận, không chứng minh code đã dừng |
+| Hủy Future sẽ luôn xóa wrapper khỏi executor queue | Queue cleanup phụ thuộc executor; wrapper đã hủy có thể còn nằm trong queue |
+| `get()` luôn trả null sau khi hủy | `get()` ném `CancellationException` |
+| `CompletableFuture.cancel(true)` luôn interrupt thread thực thi | Tham số interrupt không điều khiển computation trong implementation CompletableFuture |
+| Kiểm tra `isDone()` rồi mới cancel loại bỏ được race | Trạng thái có thể thay đổi giữa hai lời gọi; kiểm tra boolean từ cancel |
+| Bắt `InterruptedException` rồi tiếp tục như bình thường là an toàn | Nuốt interrupt có thể khiến task không dừng khi cancellation được yêu cầu |
 
-Hết thời gian chờ không tự hủy tác vụ. Nếu chính sách yêu cầu hủy khi hết hạn, phải yêu cầu hủy tường minh và xử lý tình huống tác vụ đã hoàn thành ngay trước đó.
+## 12. Quy tắc áp dụng trong Java hiện đại
 
-Hủy một Future cũng không đóng bộ thực thi dùng chung. Các công việc khác vẫn có thể tiếp tục. Không gọi `shutdownNow()` lên một bộ thực thi dùng chung chỉ để hủy một báo cáo mà không có quyền quản lý vòng đời của nó.
+- Dùng `cancel(false)` khi chỉ cần hủy Future và không muốn yêu cầu interrupt task đang chạy; nhớ rằng computation có thể vẫn tiếp tục.
+- Dùng `cancel(true)` khi muốn yêu cầu task đang chạy phản hồi interrupt và code task đã được thiết kế hợp tác.
+- Dùng `isCancelled()` để phân biệt trạng thái hủy; dùng `isDone()` để biết Future đã kết thúc theo bất kỳ cách nào.
+- Dùng `get()` để lấy kết quả và xử lý `CancellationException`, `ExecutionException`, `InterruptedException`.
+- Không dựa vào cancellation để rollback giao dịch, đóng mọi tài nguyên hoặc xóa task khỏi mọi queue.
+- Nếu dùng `CompletableFuture`, đọc đúng hợp đồng cancellation của implementation; không giả định `mayInterruptIfRunning` điều khiển thread.
 
-## 9. Hủy không nhất thiết lấy phần tử khỏi hàng đợi ngay
+## Tài liệu tham khảo
 
-Một FutureTask đã hủy có thể vẫn còn dưới dạng phần tử bao trong hàng đợi của bộ thực thi cho tới khi được lấy ra hoặc có cơ chế dọn. Do đó, không suy luận `isCancelled() == true` thành “vị trí hàng đợi và mọi tham chiếu đã được giải phóng ngay”.
-
-`ThreadPoolExecutor` có cơ chế như `purge()` để hỗ trợ dọn tác vụ đã hủy trong hàng đợi; đây là vấn đề quản lý tài nguyên của lớp triển khai, khác với trạng thái kết quả của Future. Không thao tác hàng đợi nội bộ tùy tiện từ mã nghiệp vụ. [Tài liệu ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html#purge())
-
-Nếu hủy xảy ra thường xuyên với lượng công việc lớn, cần đo hàng đợi và bộ nhớ, đồng thời chọn chính sách dọn phù hợp với loại bộ thực thi.
-
-## 10. Đọc hợp đồng của đúng lớp triển khai
-
-Các ví dụ chạy tác vụ dùng mô hình `FutureTask` của bộ thực thi chuẩn. Không áp dụng mọi chi tiết ngắt cho tất cả đối tượng có kiểu `Future`.
-
-Ví dụ, `CompletableFuture.cancel(true)` không dùng tham số `mayInterruptIfRunning` để ngắt phép tính đang thực hiện. Việc hủy ở đây được biểu diễn như một kiểu hoàn thành ngoại lệ; nó không kiểm soát trực tiếp mọi công việc tạo ra kết quả. [Tài liệu CompletableFuture.cancel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html#cancel(boolean))
-
-Vì vậy, trước khi xây dựng yêu cầu “nhấn Hủy phải dừng trong hai giây”, cần biết Future thuộc loại nào, công việc có đáp ứng tín hiệu không, tài nguyên chặn có timeout không và mốc nào được dùng để xác nhận đã dừng.
-
-## 11. Tự kiểm tra một yêu cầu hủy báo cáo
-
-Khi người dùng nhấn Hủy:
-
-1. Yêu cầu `cancel` với chính sách ngắt đã định.
-2. Quan sát `isCancelled()` và xử lý kết quả/lỗi nếu tác vụ đã kết thúc trước yêu cầu hủy.
-3. Nếu cần biết công việc thực sự dừng, theo dõi một mốc hoàn tất/dọn dẹp riêng.
-4. Xác định tác dụng phụ đã xảy ra và tài nguyên nào có thể được thu hồi.
-5. Phản hồi đúng trạng thái: đã yêu cầu hủy, Future đã hủy hay công việc đã dừng thực tế.
-
-Cách phân biệt này tránh lời hứa “đã dừng” trong lúc mã còn chạy. `cancel` là thao tác yêu cầu thay đổi, `isCancelled` và `isDone` là quan sát trạng thái Future; sự kết thúc thực tế cần được kiểm chứng theo hợp đồng của công việc.
+- [Java SE 25 API – Future.cancel(boolean)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html#cancel(boolean)) — hợp đồng yêu cầu hủy và tham số interrupt.
+- [Java SE 25 API – Future.isCancelled() và Future.isDone()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html) — ý nghĩa các trạng thái của Future.
+- [Java SE 25 API – Future.get()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html#get()) — kết quả và các ngoại lệ khi lấy kết quả.
+- [Java SE 25 API – FutureTask](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/FutureTask.html) — implementation Future/RunnableFuture có hỗ trợ cancellation.
+- [Java SE 25 API – CompletableFuture.cancel(boolean)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html#cancel(boolean)) — ngữ nghĩa cancellation riêng của CompletableFuture.
+- [Java SE 25 API – Thread.interrupt()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#interrupt()) — tín hiệu interrupt và các thao tác interruptible.

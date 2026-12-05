@@ -502,7 +502,7 @@ class ProductRepositoryTest {
 }
 ~~~
 
-Ví dụ cần có Entity Product với constructor và getter tương ứng, Repository kế thừa JpaRepository<Product, Long>, cùng test dependency và cấu hình database phù hợp.
+Ví dụ cần có Entity Product với constructor và getter tương ứng, Repository kế thừa JpaRepository<Product, Long>, cùng test dependency và cấu hình database phù hợp. Lưu ý: hợp đồng `CrudRepository.findById(null)` quy định `IllegalArgumentException`, nhưng khi Spring `PersistenceExceptionTranslationPostProcessor` được kích hoạt trong Spring Boot context, ngoại lệ này thường được dịch thành `InvalidDataAccessApiUsageException` (bọc `IllegalArgumentException` bên trong `getCause()`).
 
 Trong test repository, dữ liệu thường được chạy trong transaction do @DataJpaTest quản lý và được rollback sau test. Nếu kiểm tra hành vi liên quan đến commit, callback hoặc constraint, cần hiểu rõ transaction của test và có thể chủ động flush để buộc SQL được gửi xuống database.
 

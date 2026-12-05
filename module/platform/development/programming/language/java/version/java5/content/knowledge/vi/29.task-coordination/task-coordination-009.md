@@ -1,322 +1,440 @@
 # Chính sách công bằng của Semaphore
 
-## 1. Giấy phép và thứ tự chờ là hai câu hỏi khác nhau
+## 1. Bối cảnh và mục tiêu
 
-`Semaphore` quản lý một số giấy phép (permit). Tác vụ phải lấy giấy phép trước khi sử dụng một tài nguyên có giới hạn, rồi trả lại khi kết thúc.
+`Semaphore` là bộ đồng bộ trong `java.util.concurrent` dùng để quản lý một số lượng permit hữu hạn. Một luồng phải lấy đủ permit trước khi đi vào phần công việc được giới hạn; khi hoàn tất, nó trả permit để luồng khác có thể tiếp tục.
 
-Ví dụ, chỉ cho tối đa bốn tác vụ cùng thực hiện một loại công việc:
+Java 5 bổ sung `Semaphore` cùng cơ chế chọn chính sách công bằng (fairness). Khi bật fairness, các luồng đang chờ lấy permit được phục vụ theo thứ tự FIFO tại các điểm xếp hàng nội bộ của semaphore. Khi tắt fairness, một luồng đến sau có thể lấy permit trước luồng đã chờ.
 
-```java
-Semaphore slots = new Semaphore(4, true);
-```
+Chính sách này hữu ích khi giới hạn số request đồng thời, kết nối, worker truy cập một dịch vụ hoặc tài nguyên có số slot cố định. Tuy nhiên, fairness có chi phí điều phối và không bảo đảm thứ tự bắt đầu hay hoàn tất tuyệt đối của toàn bộ công việc.
 
-Số `4` quyết định giới hạn đồng thời; `true` quyết định chính sách xét thứ tự khi có tranh chấp. Tăng số giấy phép không tự làm thứ tự công bằng hơn, và bật công bằng không làm tăng sức chứa.
+Sau bài học, bạn có thể:
 
-Công bằng ở đây trả lời: **khi nhiều bên đang cạnh tranh, bên nào được xét lấy giấy phép trước?** Nó không phải cam kết chia đều CPU, chia đều số yêu cầu hay cho mọi tác vụ kết thúc theo một thứ tự tuyệt đối.
+- Tạo semaphore công bằng và không công bằng.
+- Hiểu FIFO áp dụng cho thứ tự được cấp permit ở đâu và có giới hạn gì.
+- Nhận biết hiện tượng barging khi dùng `tryAcquire()` không timeout.
+- Cân nhắc thông lượng, độ trễ và nguy cơ starvation khi chọn fairness.
+- Phân biệt semaphore với mutex/lock về quyền sở hữu và reentrancy.
+- Quản lý permit, interrupt và memory visibility đúng cách.
 
-`Semaphore` có từ Java 5 và vẫn được dùng trong Java hiện đại. Bài dùng ví dụ Java 17 trở lên, tập trung vào hợp đồng công bằng hiện hành.
+## 2. Semaphore quản lý permit như thế nào?
 
-## 2. Khởi tạo fair và nonfair
+Một semaphore giữ số permit có thể cấp. Với semaphore có ba permit:
 
-```java
-Semaphore defaultSlots = new Semaphore(2);
-Semaphore nonfairSlots = new Semaphore(2, false);
-Semaphore fairSlots = new Semaphore(2, true);
-```
+~~~text
+Semaphore(3)
 
-Hai dòng đầu dùng chính sách không công bằng (nonfair). Dòng cuối bật chính sách công bằng (fair).
+Permit:  [1] [2] [3]
 
-Với nonfair, bên mới có thể lấy được giấy phép trước một bên đã chờ. Hiện tượng chen lên này thường gọi là barging. Nonfair không có nghĩa là mọi lần chạy đều đảo thứ tự; nó có nghĩa không có bảo đảm thứ tự FIFO cho việc cấp giấy phép.
+Thread A acquire() -> lấy 1 permit -> tiếp tục
+Thread B acquire() -> lấy 1 permit -> tiếp tục
+Thread C acquire() -> lấy 1 permit -> tiếp tục
+Thread D acquire() -> chưa có permit -> phải chờ
 
-Với fair, các lời gọi lấy giấy phép thuộc hợp đồng công bằng được xét theo thứ tự vào trước, ra trước (FIFO) tại điểm xác định bên trong phương thức.
+Một thread release() -> trả 1 permit
+Thread D có thể được cấp permit và tiếp tục
+~~~
 
-Có thể kiểm tra cấu hình bằng `isFair()`. Cờ này không đổi sau khi tạo đối tượng; nó không phải số liệu đo được từ một lần chạy.
+Các thao tác chính:
 
-## 3. FIFO không dựa đơn thuần vào thời điểm gọi hay thứ tự start
+| Phương thức | Hành vi |
+| --- | --- |
+| `acquire()` | Lấy một permit; nếu chưa có thì chờ và có thể bị interrupt. |
+| `acquire(int permits)` | Chờ cho đến khi lấy đủ số permit yêu cầu. |
+| `release()` | Trả một permit, làm tăng số permit khả dụng và có thể đánh thức waiter. |
+| `release(int permits)` | Trả nhiều permit. |
+| `tryAcquire()` | Thử lấy permit ngay; trả `false` nếu không có permit. |
+| `tryAcquire(timeout, unit)` | Chờ tối đa thời gian chỉ định; trả `false` nếu hết hạn. |
+| `availablePermits()` | Quan sát số permit hiện có tại thời điểm gọi. |
 
-Giả sử:
+Ví dụ tạo semaphore:
 
-```text
-Luồng A gọi acquire()
-A bị tạm dừng trước điểm xếp thứ tự nội bộ
-Luồng B gọi acquire() và đến điểm đó trước
-```
-
-B có thể được xét trước A dù A đã bắt đầu lời gọi sớm hơn trên đồng hồ.
-
-Tương tự, một luồng đã lấy được giấy phép có thể bị bộ lập lịch tạm dừng trước khi in log. Dòng log của nó có thể xuất hiện sau log của luồng khác. Vì vậy không thể kết luận vi phạm công bằng chỉ từ:
-
-- Thứ tự gọi `Thread.start()`.
-- Thứ tự in “bắt đầu”.
-- Thời gian ghi log trước hoặc sau lời gọi `acquire`.
-- Thứ tự hoàn tất nghiệp vụ sau khi đã lấy giấy phép.
-
-Công bằng điều khiển thứ tự xét cấp giấy phép ở điểm nội bộ; bộ lập lịch vẫn quyết định khi nào luồng được chạy. Nó không đưa ra một giới hạn thời gian chờ tuyệt đối nếu tài nguyên không được trả hoặc một luồng không được lập lịch.
-
-## 4. Ngoại lệ quan trọng: tryAcquire không có thời gian chờ
-
-Hai phương thức sau **không tuân thủ cờ fair**:
-
-```java
-boolean one = slots.tryAcquire();
-boolean several = slots.tryAcquire(2);
-```
-
-Nếu đủ giấy phép ở thời điểm thử, chúng có thể lấy ngay dù có bên đang chờ. Do đó, một semaphore được tạo bằng `true` vẫn có thể bị đường gọi `tryAcquire()` chen ngang.
-
-Đừng viết đường “thử nhanh trước, nếu thất bại mới chờ” rồi cho rằng toàn bộ hệ thống luôn theo FIFO:
-
-```java
-// Có thể chen ngang dù slots là fair.
-if (!slots.tryAcquire()) {
-    slots.acquire();
-}
-```
-
-Nếu cần thử ngay nhưng vẫn tôn trọng chính sách fair, dùng biến thể có thời gian chờ bằng không:
-
-```java
-boolean acquired = slots.tryAcquire(0, TimeUnit.SECONDS);
-```
-
-Với nhiều giấy phép:
-
-```java
-boolean acquired = slots.tryAcquire(2, 0, TimeUnit.SECONDS);
-```
-
-Cần import `java.util.concurrent.TimeUnit` và xử lý `InterruptedException`. Đây là khác biệt nữa so với biến thể không có thời gian chờ: lời gọi có thời gian chờ vẫn phát hiện ngắt.
-
-Thời gian bằng không có nghĩa không chờ thêm, không có nghĩa bỏ qua hàng đợi. Nếu không được phép lấy ngay theo chính sách fair, nó trả `false`.
-
-| Cách lấy | Có xét cờ fair? | Cách báo không lấy được |
-| --- | --- | --- |
-| `acquire()`, `acquire(n)` | Có | Chờ; có thể bị ngắt |
-| `tryAcquire()`, `tryAcquire(n)` | Không | Trả `false` ngay |
-| `tryAcquire(timeout, unit)` và biến thể nhiều giấy phép | Có | Trả `false` khi hết thời gian; có thể bị ngắt |
-| `acquireUninterruptibly` | Có xét chính sách cấp | Không thoát chờ bằng `InterruptedException` |
-
-“Có xét cờ fair” nghĩa là dùng chế độ đã cấu hình, không phải biến thể có thời gian chờ tự biến một semaphore nonfair thành fair.
-
-## 5. Yêu cầu nhiều giấy phép và việc chặn đầu hàng
-
-Giả sử semaphore fair đang có hai giấy phép:
-
-```text
-A đã đứng trước, cần 3 giấy phép
-B đứng sau, cần 1 giấy phép
-available = 2
-```
-
-A chưa đủ ba giấy phép nên chưa lấy được. B dùng đường lấy tuân thủ công bằng sẽ không được bỏ qua A chỉ vì yêu cầu của B nhỏ hơn.
-
-Đây là việc chặn ở đầu hàng (head-of-line blocking): một yêu cầu lớn ở trước có thể khiến giấy phép còn lại chưa được dùng bởi các yêu cầu nhỏ phía sau.
-
-Với nonfair, B có thể lấy được, nhưng không có bảo đảm lựa chọn yêu cầu nhỏ trước. Semaphore không phải bộ lập lịch tối ưu kích thước yêu cầu.
-
-Nếu B dùng `tryAcquire()` không có thời gian chờ thì ngay cả fair cũng có thể bị chen ngang. Phân tích chính sách phải xem **toàn bộ các đường lấy giấy phép**, không chỉ hàm khởi tạo.
-
-Một yêu cầu `acquire(n)` lấy đủ n giấy phép như một lần cấp; nó không lấy một phần rồi giữ phần đó để đợi tiếp. Không thay nó máy móc bằng vòng lặp n lần `acquire()`: việc lấy từng phần có thể tạo hành vi khác và khiến nhiều bên cùng giữ một phần rồi chờ phần còn lại.
-
-## 6. Ví dụ chạy được: thử theo fair và thử chen ngang
-
-Thí nghiệm sau cố định một người đợi cần hai giấy phép. Khi mới có một giấy phép, thử ngay bằng biến thể có thời gian chờ tuân thủ fair phải nhường người đợi đó; thử không có thời gian chờ có thể lấy giấy phép.
-
-Lưu thành `SemaphoreFairnessDemo.java`:
-
-```java
+~~~java
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
 
-public class SemaphoreFairnessDemo {
-    private static void waitForQueuedThread(
-            Semaphore gate,
-            Thread waiter) {
-        long started = System.nanoTime();
-        long limit = TimeUnit.SECONDS.toNanos(5);
+Semaphore slots = new Semaphore(3);
+Semaphore fairSlots = new Semaphore(3, true);
+~~~
 
-        while (!gate.hasQueuedThreads()) {
-            if (!waiter.isAlive()) {
-                throw new IllegalStateException("Waiter terminated");
-            }
-            if (System.nanoTime() - started > limit) {
-                throw new IllegalStateException("Waiter was not queued in time");
-            }
-            Thread.onSpinWait();
-        }
+Tham số thứ hai của constructor là `fair`:
+
+- `false`: chế độ không công bằng, cũng là mặc định của constructor chỉ nhận số permit.
+- `true`: chế độ công bằng, ưu tiên các luồng chờ theo thứ tự FIFO tại điểm xếp hàng của thao tác acquire.
+
+## 3. Fairness bảo đảm điều gì?
+
+Với semaphore công bằng, các luồng gọi phương thức acquire được lựa chọn cấp permit theo thứ tự FIFO tại những điểm nội bộ mà thao tác được đưa vào hàng đợi. Một luồng đã chờ trước thường được xét trước luồng đến sau.
+
+Ví dụ có một permit đang được giữ:
+
+~~~text
+Permit hiện tại: 0
+
+Thread A gọi acquire() -> chờ trước
+Thread B gọi acquire() -> chờ sau
+Thread C gọi acquire() -> chờ cuối
+
+Khi có release():
+Fair semaphore: ưu tiên A, rồi B, rồi C
+Non-fair semaphore: luồng đến sau có thể giành permit trước
+~~~
+
+Đây là thứ tự phục vụ waiter, không phải cam kết rằng:
+
+- Thread gọi phương thức sớm nhất luôn đến điểm xếp hàng nội bộ sớm nhất.
+- Thread được cấp permit sẽ được CPU chạy ngay lập tức.
+- Công việc của thread đó sẽ hoàn tất trước các thread khác.
+- Mọi hoạt động trong ứng dụng đều tuân theo cùng thứ tự FIFO.
+
+Hai luồng có thể gọi `acquire()` theo thứ tự A rồi B nhưng B tới điểm xếp hàng nội bộ trước A do khác biệt lịch chạy. Fairness dựa trên thứ tự tại điểm đồng bộ đó.
+
+Khi semaphore có nhiều permit, nhiều waiter có thể được cấp permit và chạy đồng thời. FIFO quyết định thứ tự waiter được xét để cấp permit; nó không biến semaphore thành hàng đợi xử lý tuần tự.
+
+## 4. Tạo semaphore công bằng và không công bằng
+
+Ví dụ giới hạn tối đa bốn request truy cập đồng thời:
+
+~~~java
+import java.util.concurrent.Semaphore;
+
+public class RequestGate {
+    private final Semaphore permits;
+
+    public RequestGate(boolean fair) {
+        permits = new Semaphore(4, fair);
     }
 
-    public static void main(String[] args) throws InterruptedException {
-        Semaphore gate = new Semaphore(0, true);
-        String[] outcome = new String[1];
-
-        Thread largeRequest = new Thread(() -> {
-            try {
-                gate.acquire(2);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                outcome[0] = "interrupted";
-                return;
-            }
-            try {
-                outcome[0] = "acquired-2";
-            } finally {
-                gate.release(2);
-            }
-        });
-
-        largeRequest.start();
+    public void handleRequest() throws InterruptedException {
+        permits.acquire();
         try {
-            waitForQueuedThread(gate, largeRequest);
-
-            gate.release();
-            int beforeTry = gate.availablePermits();
-
-            boolean fairTry =
-                    gate.tryAcquire(1, 0, TimeUnit.NANOSECONDS);
-            if (fairTry) {
-                gate.release();
-            }
-
-            boolean untimedTry = gate.tryAcquire();
-            if (untimedTry) {
-                gate.release();
-            }
-
-            gate.release();
-            largeRequest.join();
-
-            System.out.println("fair=" + gate.isFair());
-            System.out.println("beforeTry=" + beforeTry);
-            System.out.println("fairTry=" + fairTry);
-            System.out.println("untimedTry=" + untimedTry);
-            System.out.println("large=" + outcome[0]);
-            System.out.println("remaining=" + gate.availablePermits());
+            callRemoteService();
         } finally {
-            largeRequest.interrupt();
-            largeRequest.join();
+            permits.release();
         }
     }
+
+    private void callRemoteService() {
+        // Xử lý request.
+    }
 }
-```
+~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Khi tạo `RequestGate(true)`, các request đang chờ được cấp slot theo chính sách FIFO của semaphore. Với `RequestGate(false)`, hệ thống có thể ưu tiên luồng vừa đến nếu nó tranh được permit trước waiter cũ.
 
-```shell
-javac --release 17 SemaphoreFairnessDemo.java
-java SemaphoreFairnessDemo
-```
+Fairness đặc biệt đáng cân nhắc khi:
 
-Stdout khi luồng đợi được lập lịch vào hàng trong giới hạn thí nghiệm và chương trình không bị ngắt từ bên ngoài:
+- Nhiều luồng chờ lâu và cần giảm nguy cơ một waiter bị bỏ đói.
+- Thời gian chờ giữa các request cần ổn định hơn.
+- Tác vụ có mức ưu tiên ngang nhau và không muốn luồng mới liên tục chen lên trước.
 
-```text
-fair=true
-beforeTry=1
-fairTry=false
-untimedTry=true
-large=acquired-2
-remaining=2
-```
+Nếu ưu tiên thông lượng tối đa và starvation không phải vấn đề thực tế, semaphore không công bằng có thể phù hợp hơn.
 
-Giải thích:
+## 5. Barging: tryAcquire không timeout bỏ qua fairness
 
-1. `largeRequest` cần hai giấy phép; ban đầu không có giấy phép nào.
-2. Sau khi nó đã xếp hàng, luồng chính cấp một giấy phép. Người đợi chưa thể lấy một phần.
-3. Biến thể có thời gian chờ bằng không tuân thủ fair nên không vượt người đợi phía trước; kết quả là `false`.
-4. `tryAcquire()` không có thời gian chờ lấy ngay một giấy phép; kết quả là `true`.
-5. Luồng chính trả lại giấy phép vừa lấy, rồi cấp thêm một giấy phép mới. Khi đủ hai giấy phép, yêu cầu lớn được đáp ứng và sau đó trả cả hai.
+Một chi tiết quan trọng trong hợp đồng API: `tryAcquire()` không có timeout không tuân theo chính sách fairness. Nếu permit đang khả dụng, lời gọi có thể lấy permit ngay cả khi có luồng khác đang chờ trong hàng đợi.
 
-`hasQueuedThreads()` trong ví dụ là dụng cụ quan sát **chỉ dành cho thí nghiệm có một người đợi đã biết, không có timeout hoặc hủy tự phát**. Nó không phải cách thiết kế thứ tự nghiệp vụ tổng quát. Giới hạn năm giây giúp thí nghiệm báo lỗi nếu môi trường không cho luồng đợi chạy kịp, thay vì quay vô hạn.
+Hiện tượng luồng đến sau lấy permit trước waiter cũ được gọi là **barging**:
 
-Trong hệ thống thật, hàng đợi thay đổi do ngắt và hủy; không dùng `hasQueuedThreads`, `getQueueLength` hay `availablePermits` để thay thao tác cấp giấy phép. Độ an toàn vẫn phải do chính `acquire`/`tryAcquire` quyết định.
+~~~text
+Fair Semaphore, một permit vừa được release
 
-Lệnh ngắt trong `finally` giúp thu hồi người đợi nếu bước thiết lập thí nghiệm thất bại. Nó không tham gia tạo kết quả bình thường ở trên.
+Thread A: đã chờ acquire() từ trước
+Thread B: vừa gọi tryAcquire()
 
-## 7. Bảo đảm công bằng chỉ có ích nếu quản lý giấy phép đúng
+tryAcquire() không timeout có thể lấy permit trước A.
+~~~
 
-Mẫu giới hạn tài nguyên thường dùng:
+Nếu cần một lần thử không chờ nhưng vẫn tôn trọng fairness, có thể dùng overload có timeout bằng 0:
 
-```java
-// Mã bên trong phương thức có thể ném InterruptedException.
-slots.acquire();
+~~~java
+boolean acquired = semaphore.tryAcquire(
+        0,
+        java.util.concurrent.TimeUnit.SECONDS);
+~~~
+
+Overload có timeout tuân theo chính sách fairness, kể cả timeout bằng 0. Nó có thể ném `InterruptedException`, nên caller phải xử lý interrupt.
+
+So sánh:
+
+| Cách gọi | Có chờ? | Tuân theo fairness? |
+| --- | --- | --- |
+| `tryAcquire()` | Không | Không; có thể barging. |
+| `tryAcquire(0, unit)` | Không chờ quá thời hạn 0 | Có; vẫn xét thứ tự fairness. |
+| `tryAcquire(timeout, unit)` | Chờ tối đa timeout | Có. |
+| `acquire()` | Chờ đến khi lấy được hoặc bị interrupt | Có. |
+
+Không dùng `tryAcquire()` trong một luồng phụ nếu mục tiêu của hệ thống là bảo đảm waiter cũ được ưu tiên. Một lời gọi duy nhất có thể phá vỡ kỳ vọng FIFO mà bạn đã bật fairness để đạt được.
+
+## 6. Fairness và thông lượng
+
+Fairness cần theo dõi cả lợi ích và chi phí:
+
+| Tiêu chí | Fair semaphore | Non-fair semaphore |
+| --- | --- | --- |
+| Thứ tự waiter | Ưu tiên FIFO tại điểm xếp hàng acquire. | Không cam kết FIFO; có thể barging. |
+| Nguy cơ starvation | Giảm nguy cơ một waiter bị vượt liên tục. | Có thể cao hơn khi tranh chấp kéo dài. |
+| Thông lượng | Có thể thấp hơn do điều phối theo hàng đợi. | Thường có cơ hội đạt thông lượng cao hơn. |
+| Độ trễ chờ | Dễ dự đoán thứ tự hơn, nhưng không bảo đảm deadline. | Có thể biến động; waiter cũ có thể phải chờ lâu. |
+| Phù hợp | Tính công bằng và thời gian chờ tương đối ổn định quan trọng. | Ưu tiên throughput và chấp nhận thứ tự không nghiêm ngặt. |
+
+Không có kết luận rằng fair luôn tốt hơn hoặc non-fair luôn nhanh hơn trong mọi workload. Thời gian giữ permit, số waiter, số CPU, chi phí critical section và hành vi scheduler đều ảnh hưởng kết quả.
+
+Hãy đo các chỉ số như throughput, p95/p99 wait time, số waiter tồn tại lâu và thời gian giữ permit. Nếu bật fairness nhưng mỗi critical section chỉ mất vài nano/micro giây, chi phí điều phối có thể lớn hơn lợi ích.
+
+### 6.1. Head-of-line blocking khi yêu cầu nhiều permit
+
+Fairness FIFO có thể làm giảm mức sử dụng permit trong một trường hợp: waiter đầu hàng đợi yêu cầu nhiều permit hơn số permit hiện đang rảnh, trong khi waiter phía sau chỉ cần một permit.
+
+Ví dụ:
+
+~~~text
+Semaphore còn 2 permit
+
+Thread A đứng đầu, acquire(3) -> chưa đủ permit nên tiếp tục chờ
+Thread B đứng sau, acquire(1) -> có thể dùng 1 permit đang rảnh
+
+Fair mode giữ thứ tự A trước B -> B phải chờ A
+~~~
+
+Đây là head-of-line blocking: một yêu cầu lớn ở đầu hàng đợi trì hoãn các yêu cầu nhỏ hơn phía sau dù hiện tại có thể phục vụ một phần trong số đó. Non-fair mode có thể cho B lấy permit trước, đổi lại thứ tự FIFO không còn được bảo đảm. Nếu workload thường xuyên yêu cầu số permit khác nhau, hãy cân nhắc tách nhóm tài nguyên, chuẩn hóa kích thước yêu cầu hoặc chọn chính sách phù hợp với mức ưu tiên và thông lượng.
+
+## 7. Semaphore không phải mutex
+
+Semaphore có thể giới hạn số luồng vào một vùng công việc, nhưng nó không có ngữ nghĩa quyền sở hữu như `ReentrantLock`:
+
+- Thread A có thể gọi `acquire()`.
+- Thread B vẫn có thể gọi `release()` để trả permit.
+- API không ghi nhận permit thuộc quyền sở hữu của thread A.
+- Semaphore không tự reentrant; acquire thêm permit có thể khiến cùng thread tự chờ nếu đã lấy hết permit.
+
+Ví dụ:
+
+~~~java
+Semaphore semaphore = new Semaphore(1);
+
+semaphore.acquire(); // Thread A lấy permit
+// Một thread khác có thể gọi:
+semaphore.release(); // Thread B trả permit
+~~~
+
+Khả năng release từ thread khác hữu ích trong một số giao thức producer-consumer hoặc signaling, nhưng cũng làm lỗi đếm permit dễ xảy ra. Nếu cần mutex với quy tắc chỉ chủ sở hữu được unlock và hỗ trợ reentrancy, dùng `synchronized` hoặc `ReentrantLock`.
+
+Semaphore không tự bảo vệ dữ liệu. Nó chỉ quản lý permit; mọi thao tác dùng chung vẫn phải tuân theo giao thức đồng bộ thích hợp.
+
+## 8. Quản lý permit chính xác
+
+Một lỗi phổ biến là release nhiều lần hơn số permit đã acquire. Semaphore không biết thread nào sở hữu permit và không tự chặn over-release:
+
+~~~java
+Semaphore semaphore = new Semaphore(2);
+semaphore.release(); // Tăng permit khả dụng lên 3
+~~~
+
+Nếu permit biểu diễn slot tài nguyên, over-release có thể khiến số hoạt động đồng thời vượt giới hạn thiết kế. Cần quy định rõ ai chịu trách nhiệm trả permit và bảo đảm mỗi acquire thành công có đúng số release tương ứng.
+
+Mẫu an toàn:
+
+~~~java
+semaphore.acquire();
 try {
-    useLimitedResource();
+    useResource();
 } finally {
-    slots.release();
+    semaphore.release();
 }
-```
+~~~
 
-Phải vào `try/finally` sau khi lấy giấy phép thành công. Nếu `acquire` bị ngắt trước khi lấy được, không trả một giấy phép chưa lấy.
+Nếu dùng `tryAcquire`, chỉ release khi kết quả là `true`:
 
-Với thử có thời gian chờ:
-
-```java
-boolean acquired = slots.tryAcquire(1, TimeUnit.SECONDS);
-if (!acquired) {
+~~~java
+if (!semaphore.tryAcquire()) {
     return;
 }
 try {
-    useLimitedResource();
+    useResource();
 } finally {
-    slots.release();
+    semaphore.release();
 }
-```
+~~~
 
-Đây là đoạn minh họa trong phương thức void có chính sách truyền ngắt lên. `useLimitedResource` đại diện cho phần nghiệp vụ thực tế.
+Không viết `release()` trong finally nếu acquire chưa thành công. Với `acquire(int n)`, cần release đúng số permit đã lấy thành công; thao tác acquire nhiều permit chỉ trả về sau khi lấy đủ số lượng yêu cầu.
 
-Semaphore không có khái niệm chủ sở hữu giống một khóa tái nhập. Một luồng khác có thể gọi `release`; thư viện không tự kiểm tra nó có từng lấy giấy phép tương ứng hay chưa. Nếu trả thừa, giới hạn tài nguyên có thể bị tăng sai. Nếu quên trả, người đứng đầu hàng vẫn không thể tiến triển dù fair đã bật.
+`availablePermits()` chỉ là số liệu quan sát tại thời điểm gọi. Không dùng mẫu “đọc availablePermits rồi quyết định acquire” như một giao dịch; luồng khác có thể thay đổi số permit ngay sau lần đọc.
 
-Không giữ một khóa khác khi chờ semaphore nếu bên trả giấy phép cần chính khóa đó. Công bằng không loại bỏ bế tắc.
+## 9. Interrupt và timeout khi chờ permit
 
-## 8. Công bằng, chống đói và thông lượng
+`acquire()` và `acquire(int)` có thể bị interrupt:
 
-Chính sách fair giúp hạn chế việc yêu cầu đã chờ bị các bên mới liên tục vượt qua, miễn là các bên dùng đường cấp tuân thủ công bằng. Nó hữu ích khi cần thứ tự chờ dễ dự đoán hơn cho tài nguyên dùng chung.
+~~~java
+try {
+    semaphore.acquire();
+    try {
+        useResource();
+    } finally {
+        semaphore.release();
+    }
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+    return;
+}
+~~~
 
-Tuy nhiên, không suy ra một cam kết vô điều kiện rằng mỗi yêu cầu luôn hoàn tất trong thời gian hữu hạn:
+Khi `InterruptedException` được ném, lời gọi acquire chưa lấy được permit; vì vậy không được release một permit cho lần acquire thất bại đó. Exception cũng xóa trạng thái interrupt của thread. Nếu không truyền exception lên caller, hãy khôi phục cờ bằng `Thread.currentThread().interrupt()` rồi kết thúc hoặc chuyển sang trạng thái hủy.
 
-- Tác vụ đang giữ giấy phép có thể không trả.
-- Yêu cầu phía trước có thể đòi nhiều hơn lượng giấy phép mà hệ thống có thể cung cấp.
-- Một luồng có thể không được bộ lập lịch cho chạy kịp.
-- Những đường `tryAcquire` không có thời gian chờ có thể tiếp tục chen ngang.
-- Hệ thống có thể đã bị bế tắc bởi tài nguyên khác.
+Nếu chỉ có thể chờ trong thời gian giới hạn, dùng:
 
-Nonfair có thể cho thông lượng tốt hơn trong một số tải vì cho phép bên đang chạy lấy giấy phép sẵn có mà không phải chờ thứ tự. Fair có thể làm thời gian chờ ổn định hơn nhưng tăng chi phí phối hợp hoặc để trống tạm thời một phần tài nguyên khi yêu cầu đầu hàng quá lớn.
+~~~java
+boolean acquired = semaphore.tryAcquire(
+        2,
+        java.util.concurrent.TimeUnit.SECONDS);
 
-Đây là các đánh đổi cần đo bằng tải thực tế, không phải định luật “fair luôn chậm” hay “nonfair luôn nhanh”. Khi đánh giá, xem cả tổng thông lượng, phân bố thời gian chờ và số yêu cầu bị hết hạn.
+if (!acquired) {
+    // Hết thời hạn mà chưa có đủ permit.
+    return;
+}
+try {
+    useResource();
+} finally {
+    semaphore.release();
+}
+~~~
 
-## 9. Fair không tạo ưu tiên nghiệp vụ hay chia suất theo khách hàng
+Timeout giúp request có deadline không chờ vô hạn. Khi không lấy được permit, ứng dụng có thể trả trạng thái bận, thử lại với backoff hoặc đưa công việc vào một hàng đợi có giới hạn.
 
-Một semaphore fair không tự biết:
+## 10. Memory consistency
 
-- Người dùng nào là khách hàng trả phí.
-- Một khách hàng đã gửi nhiều yêu cầu hơn khách khác.
-- Yêu cầu nào có hạn chót gần hơn.
-- Tài nguyên nào phù hợp hơn với một yêu cầu cụ thể.
+`Semaphore` không chỉ quản lý số permit mà còn có hiệu ứng đồng bộ bộ nhớ. Các hành động trong một thread trước khi gọi `release()` xảy ra-before các hành động tiếp theo sau một lần `acquire()` thành công tương ứng ở thread khác.
 
-Nếu một khách hàng gửi hàng nghìn tác vụ vào trước, FIFO theo lần lấy giấy phép vẫn có thể khiến khách hàng khác phải chờ lâu. Công bằng theo luồng/lần gọi không đồng nghĩa công bằng theo tài khoản.
+Ví dụ:
 
-Khi cần chính sách như hạn mức riêng từng khách hàng, ưu tiên hoặc luân phiên giữa nhóm, cần thiết kế hàng đợi và bộ điều phối ở tầng ứng dụng. Semaphore vẫn có thể đóng vai trò giới hạn số công việc đang thực hiện, nhưng không thay thế toàn bộ chính sách phân phối.
+~~~java
+final class SharedResult {
+    String value;
+}
 
-## 10. Tự kiểm tra
+final SharedResult result = new SharedResult();
+final Semaphore ready = new Semaphore(0);
 
-1. `new Semaphore(3)` có bật fair không?
-2. Một semaphore fair có bảo đảm log sau acquire xuất hiện đúng thứ tự gọi start không?
-3. `tryAcquire()` có phải nhường người đang đợi khi đã bật fair không?
-4. Muốn thử ngay và vẫn xét fair, dùng biến thể nào?
-5. A cần ba giấy phép ở đầu hàng; B cần một giấy phép phía sau; hiện có hai giấy phép. Với đường lấy fair, B có được ưu tiên vì yêu cầu nhỏ hơn không?
-6. Bật fair có sửa được lỗi quên release không?
+// Producer:
+result.value = "completed";
+ready.release();
 
-Đáp án:
+// Consumer:
+ready.acquire();
+System.out.println(result.value); // completed
+~~~
 
-1. Không; mặc định là nonfair.
-2. Không; còn có điểm xếp thứ tự nội bộ và bộ lập lịch.
-3. Không; biến thể không có thời gian chờ cho phép chen ngang.
-4. `tryAcquire(0, unit)` hoặc `tryAcquire(n, 0, unit)`, đồng thời xử lý ngắt.
-5. Không; FIFO không phải chính sách ưu tiên yêu cầu nhỏ.
-6. Không; phải sửa giao thức quản lý giấy phép.
+Producer ghi dữ liệu trước khi release. Consumer acquire thành công rồi đọc dữ liệu đã được công bố. Trong ứng dụng thật, cần bảo đảm producer và consumer đang dùng cùng semaphore và giao thức permit tương ứng.
 
-Khi lựa chọn chính sách, hãy xác định công bằng đối với ai, kiểm tra mọi đường lấy giấy phép và bảo đảm từng giấy phép được trả đúng theo vòng đời tài nguyên.
+Memory consistency không làm object mutable an toàn cho mọi lần sửa sau đó. Nếu nhiều thread tiếp tục thay đổi `result.value` mà không có thêm đồng bộ, vẫn có thể xảy ra data race.
 
-## Tài liệu đối chiếu
+## 11. Ví dụ: giới hạn truy cập tài nguyên bằng fair semaphore
 
-- [Semaphore — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Semaphore.html): mô tả fairness, điểm FIFO nội bộ, ngoại lệ của tryAcquire không có thời gian chờ và các biến thể nhiều giấy phép.
+Ví dụ sau giới hạn tối đa hai công việc đồng thời và bật fairness:
+
+~~~java
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+
+public class FairResourceLimiter {
+    private final Semaphore permits = new Semaphore(2, true);
+
+    public boolean execute() throws InterruptedException {
+        boolean acquired = permits.tryAcquire(
+                1,
+                2,
+                TimeUnit.SECONDS);
+
+        if (!acquired) {
+            return false;
+        }
+
+        try {
+            performWork();
+            return true;
+        } finally {
+            permits.release();
+        }
+    }
+
+    private void performWork() {
+        // Gọi dịch vụ hoặc sử dụng tài nguyên được giới hạn.
+    }
+}
+~~~
+
+Ở đây:
+
+- Tối đa hai lần `performWork` có thể chạy đồng thời qua limiter này.
+- Luồng chờ được xét theo fairness của semaphore.
+- Nếu không có permit trong hai giây, phương thức trả `false`.
+- Permit luôn được trả trong `finally` sau khi acquire thành công.
+- `tryAcquire(timeout, unit)` tôn trọng fairness và có thể ném `InterruptedException`.
+
+Fairness chỉ áp dụng cho các luồng dùng cùng instance semaphore. Nếu ứng dụng tạo nhiều limiter riêng cho cùng một tài nguyên bên ngoài, tổng số hoạt động vẫn có thể vượt giới hạn toàn cục.
+
+## 12. Khi nào nên bật fairness?
+
+| Tình huống | Gợi ý |
+| --- | --- |
+| Tất cả request có mức ưu tiên ngang nhau và waiter cũ không nên bị vượt liên tục | Cân nhắc fair semaphore. |
+| Hệ thống cần throughput cao, critical section ngắn và không có starvation đáng kể | Cân nhắc non-fair semaphore. |
+| Một số request có deadline nghiêm ngặt | Fairness không thay thế deadline; dùng timeout và chính sách từ chối. |
+| Cần ưu tiên request theo business priority | Semaphore FIFO không đủ; cần scheduler/priority queue riêng. |
+| Cần khóa độc quyền có ownership | Dùng Lock hoặc synchronized thay cho Semaphore. |
+| Cần giới hạn tài nguyên đồng thời theo số slot | Semaphore phù hợp; chọn fair theo yêu cầu chờ. |
+
+Đừng dùng fairness để mô phỏng ưu tiên nghiệp vụ. FIFO không biết request nào quan trọng hơn, sắp hết deadline hơn hoặc có mức dịch vụ cao hơn.
+
+## 13. Những lỗi thường gặp
+
+| Giả định sai | Thực tế |
+| --- | --- |
+| Fair semaphore bảo đảm thread gọi trước luôn chạy trước. | FIFO được xét tại điểm xếp hàng nội bộ; scheduler vẫn ảnh hưởng thời điểm chạy thực tế. |
+| Fairness bảo đảm công việc hoàn tất theo thứ tự. | Nó chỉ điều phối việc cấp permit, không quyết định thời gian hoàn tất. |
+| `tryAcquire()` không timeout cũng tuân fairness. | Overload này bỏ qua fairness và có thể barging. |
+| `tryAcquire(0, unit)` giống `tryAcquire()` về fairness. | Overload timeout tuân theo fairness, kể cả timeout bằng 0. |
+| Semaphore là mutex có ownership. | Thread khác có thể release permit; semaphore không theo dõi chủ sở hữu. |
+| Mỗi acquire luôn được tự động trả khi thread kết thúc. | Ứng dụng phải release đúng permit sau khi acquire thành công. |
+| `availablePermits()` bảo đảm còn chỗ cho lần acquire tiếp theo. | Đây chỉ là quan sát tức thời; thread khác có thể lấy permit trước. |
+| Fairness luôn tăng hiệu năng. | Điều phối FIFO có thể giảm throughput; phải đo workload. |
+| Semaphore tự bảo vệ object dùng chung. | Nó quản lý permit; dữ liệu vẫn cần memory protocol và invariant đúng. |
+
+## 14. Bài tập tự kiểm tra
+
+**Câu 1.** Constructor nào tạo semaphore có ba permit và fairness bật?
+
+**Đáp án:** `new Semaphore(3, true)`.
+
+**Câu 2.** Fair semaphore có bảo đảm thread gọi acquire trước luôn hoàn tất công việc trước không?
+
+**Đáp án:** Không. Fairness điều phối thứ tự waiter được cấp permit tại điểm xếp hàng nội bộ; scheduler và thời gian xử lý vẫn ảnh hưởng thứ tự chạy/hoàn tất.
+
+**Câu 3.** `tryAcquire()` không timeout có tuân theo fairness không?
+
+**Đáp án:** Không. Nó có thể lấy permit ngay và vượt waiter cũ.
+
+**Câu 4.** Cách thử không chờ nhưng vẫn tuân fairness là gì?
+
+**Đáp án:** Dùng `tryAcquire(0, TimeUnit.SECONDS)`; overload này có thể ném `InterruptedException`.
+
+**Câu 5.** Thread A acquire permit, thread B release permit có hợp lệ không?
+
+**Đáp án:** Có. Semaphore không có khái niệm ownership của permit như Lock.
+
+**Câu 6.** Vì sao phải release trong finally?
+
+**Đáp án:** Để permit được trả ngay cả khi phần công việc ném exception hoặc return sớm, tránh làm cạn permit ngoài ý muốn.
+
+**Câu 7.** Fair semaphore có phù hợp để ưu tiên request VIP hơn request thường không?
+
+**Đáp án:** Không. FIFO chỉ ưu tiên theo thứ tự chờ, không hiểu business priority; cần một cơ chế lập lịch ưu tiên riêng.
+
+## Ghi nhớ
+
+Fair semaphore ưu tiên cấp permit theo FIFO tại điểm xếp hàng nội bộ của các thao tác acquire. Nó giảm nguy cơ waiter bị vượt liên tục nhưng có thể giảm throughput và không bảo đảm thứ tự CPU chạy hay hoàn tất. `tryAcquire()` không timeout bỏ qua fairness và có thể barging; overload `tryAcquire(timeout, unit)` tuân fairness kể cả timeout bằng 0. Semaphore quản lý số permit, không có ownership hoặc reentrancy như mutex. Mỗi acquire thành công phải được release đúng số lần trong `finally`; xử lý interrupt, timeout và memory visibility theo hợp đồng API.
+
+### Tài liệu tham khảo
+
+- [Java SE API — `Semaphore`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Semaphore.html): fairness, acquire/release, tryAcquire và memory consistency.
+- [Java SE API — `TimeUnit`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/TimeUnit.html): đơn vị thời gian cho thao tác chờ có timeout.
+- [Java SE API — `Lock`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/Lock.html): đối chiếu ngữ nghĩa ownership và khóa độc quyền.

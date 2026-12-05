@@ -23,15 +23,15 @@ Nguyên tắc triển khai là giữ logic JPA thống nhất, đưa cấu hình
 | Thành phần | Trách nhiệm | Ví dụ |
 |---|---|---|
 | JDBC driver | Giao tiếp với database | PostgreSQL JDBC, MySQL Connector/J |
-| JDBC URL | Chỉ ra database và tùy chọn kết nối | \`jdbc:postgresql://db:5432/app\` |
+| JDBC URL | Chỉ ra database và tùy chọn kết nối | `jdbc:postgresql://db:5432/app` |
 | Dialect | Chuyển query Hibernate thành SQL phù hợp | PostgreSQLDialect, MySQLDialect |
 | JVM timezone | Múi giờ mặc định của process Java | UTC |
-| Hibernate JDBC timezone | Timezone dùng khi bind/đọc một số giá trị JDBC | \`hibernate.jdbc.time_zone=UTC\` |
-| Database session timezone | Múi giờ của session giữ connection | \`SHOW TimeZone\`, \`@@session.time_zone\` |
+| Hibernate JDBC timezone | Timezone dùng khi bind/đọc một số giá trị JDBC | `hibernate.jdbc.time_zone=UTC` |
+| Database session timezone | Múi giờ của session giữ connection | `SHOW TimeZone`, `@@session.time_zone` |
 | Connection pool | Tái sử dụng và giới hạn JDBC connection | HikariCP |
 | Connection timeout | Giới hạn thời gian chờ/mở kết nối | Hikari acquisition, driver connect |
 | Query timeout | Giới hạn thời gian thực thi SQL | JPA/JDBC/database |
-| Transaction timeout | Giới hạn thời gian transaction | \`@Transactional(timeout = 5)\` |
+| Transaction timeout | Giới hạn thời gian transaction | `@Transactional(timeout = 5)` |
 
 Một cấu hình không thay thế cho cấu hình khác. Ví dụ, đặt Hibernate JDBC timezone thành UTC không tự đổi timezone của PostgreSQL session. Hikari connectionTimeout cũng không phải query timeout.
 
@@ -45,7 +45,7 @@ spring.datasource.username=customer_app
 spring.datasource.password=${DB_PASSWORD}
 ```
 
-Driver là \`org.postgresql:postgresql\`. Spring Boot thường suy ra driver từ JDBC URL khi driver có trên classpath; không cần khai báo \`spring.datasource.driver-class-name\` nếu không có lý do đặc biệt.
+Driver là `org.postgresql:postgresql`. Spring Boot thường suy ra driver từ JDBC URL khi driver có trên classpath; không cần khai báo `spring.datasource.driver-class-name` nếu không có lý do đặc biệt.
 
 ### 3.2. MySQL
 
@@ -55,7 +55,7 @@ spring.datasource.username=customer_app
 spring.datasource.password=${DB_PASSWORD}
 ```
 
-Driver là MySQL Connector/J, artifact hiện hành thường là \`com.mysql:mysql-connector-j\`. Cũng nên để Spring Boot suy ra driver từ URL.
+Driver là MySQL Connector/J, artifact hiện hành thường là `com.mysql:mysql-connector-j`. Cũng nên để Spring Boot suy ra driver từ URL.
 
 ### 3.3. Đưa URL và credential ra khỏi source code
 
@@ -121,7 +121,7 @@ Hoặc thuộc tính Hibernate:
 spring.jpa.properties.hibernate.dialect=com.example.persistence.CustomPostgreSQLDialect
 ```
 
-Chỉ chọn một cách khai báo rõ ràng. \`spring.jpa.database-platform\` là thuộc tính Spring Boot; \`hibernate.dialect\` là thuộc tính Hibernate được chuyển qua \`spring.jpa.properties.*\`.
+Chỉ chọn một cách khai báo rõ ràng. `spring.jpa.database-platform` là thuộc tính Spring Boot; `hibernate.dialect` là thuộc tính Hibernate được chuyển qua `spring.jpa.properties.*`.
 
 Với Hibernate 6+, không dùng class dialect cũ chỉ vì thấy trong hướng dẫn Hibernate 5. Một số dialect theo version cũ đã được hợp nhất hoặc deprecated. Hãy dùng dialect phù hợp với major version Hibernate đang chạy.
 
@@ -129,7 +129,7 @@ Với Hibernate 6+, không dùng class dialect cũ chỉ vì thấy trong hướ
 
 | Cấu hình | Ví dụ | Mục đích |
 |---|---|---|
-| JDBC URL | \`jdbc:postgresql://...\` | Chọn endpoint/database |
+| JDBC URL | `jdbc:postgresql://...` | Chọn endpoint/database |
 | JDBC driver | PostgreSQL JDBC | Mở kết nối theo protocol |
 | Hibernate dialect | PostgreSQLDialect | Sinh SQL theo database |
 | JPA provider | Hibernate | Thực thi mapping/persistence |
@@ -142,16 +142,16 @@ Trước khi cấu hình timezone, xác định cột thời gian biểu diễn 
 
 | Java type | Ý nghĩa | Dùng khi |
 |---|---|---|
-| \`LocalDate\` | Ngày lịch, không có giờ/timezone | Ngày sinh, ngày hóa đơn |
-| \`LocalTime\` | Giờ trong ngày, không có ngày/timezone | Giờ mở cửa |
-| \`LocalDateTime\` | Ngày giờ tường, không offset/zone | Giờ hẹn địa phương khi zone xác định riêng |
-| \`Instant\` | Một thời điểm tuyệt đối | Event timestamp, createdAt |
-| \`OffsetDateTime\` | Ngày giờ cùng UTC offset | Thời điểm kèm offset đã biết |
-| \`ZonedDateTime\` | Ngày giờ cùng ZoneId/quy tắc vùng | Lịch theo vùng như Asia/Ho_Chi_Minh |
+| `LocalDate` | Ngày lịch, không có giờ/timezone | Ngày sinh, ngày hóa đơn |
+| `LocalTime` | Giờ trong ngày, không có ngày/timezone | Giờ mở cửa |
+| `LocalDateTime` | Ngày giờ tường, không offset/zone | Giờ hẹn địa phương khi zone xác định riêng |
+| `Instant` | Một thời điểm tuyệt đối | Event timestamp, createdAt |
+| `OffsetDateTime` | Ngày giờ cùng UTC offset | Thời điểm kèm offset đã biết |
+| `ZonedDateTime` | Ngày giờ cùng ZoneId/quy tắc vùng | Lịch theo vùng như Asia/Ho_Chi_Minh |
 
-Không gắn UTC vào \`LocalDateTime\` rồi coi nó là Instant nếu nghiệp vụ không nói vậy. Một giờ hẹn lúc 09:00 tại Hà Nội là local wall-clock time; một event đã xảy ra nên được mô hình hóa bằng Instant hoặc kiểu tương đương.
+Không gắn UTC vào `LocalDateTime` rồi coi nó là Instant nếu nghiệp vụ không nói vậy. Một giờ hẹn lúc 09:00 tại Hà Nội là local wall-clock time; một event đã xảy ra nên được mô hình hóa bằng Instant hoặc kiểu tương đương.
 
-Nếu cần tái hiện lịch tương lai theo vùng, lưu ZoneId IANA như \`Asia/Ho_Chi_Minh\` hoặc \`Europe/Berlin\` theo nghiệp vụ. Offset cố định \`+07:00\` không chứa quy tắc daylight saving của một vùng.
+Nếu cần tái hiện lịch tương lai theo vùng, lưu ZoneId IANA như `Asia/Ho_Chi_Minh` hoặc `Europe/Berlin` theo nghiệp vụ. Offset cố định `+07:00` không chứa quy tắc daylight saving của một vùng.
 
 ## 6. Đồng bộ timezone giữa JVM, Hibernate và database
 
@@ -169,7 +169,7 @@ Có thể đặt JVM timezone trong môi trường chạy:
 java -Duser.timezone=UTC -jar app.jar
 ```
 
-Đây là lựa chọn cấp process. Không thay đổi \`TimeZone.setDefault()\` trong lúc ứng dụng đang chạy vì nó ảnh hưởng toàn bộ code dùng timezone mặc định.
+Đây là lựa chọn cấp process. Không thay đổi `TimeZone.setDefault()` trong lúc ứng dụng đang chạy vì nó ảnh hưởng toàn bộ code dùng timezone mặc định.
 
 ### 6.2. Hibernate JDBC timezone
 
@@ -196,12 +196,12 @@ Thuộc tính này giúp Hibernate dùng timezone tham chiếu khi gọi một s
 
 ### 6.3. Hibernate lưu trữ OffsetDateTime/ZonedDateTime
 
-Hibernate có các chiến lược lưu trữ timezone-aware type như \`NORMALIZE\`, \`NATIVE\`, \`COLUMN\` và \`AUTO\` tùy version/provider.
+Hibernate có các chiến lược lưu trữ timezone-aware type như `NORMALIZE`, `NATIVE`, `COLUMN` và `AUTO` tùy version/provider.
 
-- \`NORMALIZE\`: chuẩn hóa thời điểm, không giữ nguyên zone/offset ban đầu trong cột timestamp.
-- \`NATIVE\`: dùng kiểu timestamp with time zone của database nếu dialect hỗ trợ.
-- \`COLUMN\`: lưu phần timezone bổ sung trong cột riêng.
-- \`AUTO\`: provider chọn chiến lược dựa trên khả năng database.
+- `NORMALIZE`: chuẩn hóa thời điểm, không giữ nguyên zone/offset ban đầu trong cột timestamp.
+- `NATIVE`: dùng kiểu timestamp with time zone của database nếu dialect hỗ trợ.
+- `COLUMN`: lưu phần timezone bổ sung trong cột riêng.
+- `AUTO`: provider chọn chiến lược dựa trên khả năng database.
 
 Với Hibernate hỗ trợ thuộc tính này, có thể cấu hình rõ:
 
@@ -214,7 +214,7 @@ spring:
           default_storage: NORMALIZE
 ```
 
-Đừng giả định \`OffsetDateTime\` luôn giữ lại offset ban đầu sau khi lưu và đọc. Nếu cần giữ ZoneId như \`Asia/Ho_Chi_Minh\`, lưu ZoneId trong thuộc tính/cột riêng; timestamp UTC chỉ lưu thời điểm, không lưu tên vùng.
+Đừng giả định `OffsetDateTime` luôn giữ lại offset ban đầu sau khi lưu và đọc. Nếu cần giữ ZoneId như `Asia/Ho_Chi_Minh`, lưu ZoneId trong thuộc tính/cột riêng; timestamp UTC chỉ lưu thời điểm, không lưu tên vùng.
 
 ## 7. Khác biệt timezone giữa PostgreSQL và MySQL
 
@@ -222,8 +222,8 @@ spring:
 
 PostgreSQL có hai kiểu thường gặp:
 
-- \`timestamp without time zone\`: ngày giờ tường, không giữ timezone. Nếu truyền literal có timezone vào kiểu này, phần timezone có thể bị bỏ qua.
-- \`timestamp with time zone\` (\`timestamptz\`): PostgreSQL chuyển input về UTC để lưu; khi đọc/hiển thị, giá trị được chuyển sang timezone của session. PostgreSQL không lưu lại tên zone hoặc offset ban đầu.
+- `timestamp without time zone`: ngày giờ tường, không giữ timezone. Nếu truyền literal có timezone vào kiểu này, phần timezone có thể bị bỏ qua.
+- `timestamp with time zone` (`timestamptz`): PostgreSQL chuyển input về UTC để lưu; khi đọc/hiển thị, giá trị được chuyển sang timezone của session. PostgreSQL không lưu lại tên zone hoặc offset ban đầu.
 
 Kiểm tra session timezone:
 
@@ -238,13 +238,13 @@ Có thể đặt mặc định timezone cho role:
 ALTER ROLE customer_app SET TimeZone TO 'UTC';
 ```
 
-Cần tạo connection mới để session nhận default mới. \`SET LOCAL\` chỉ có hiệu lực trong transaction hiện tại; \`SET\` ở session ảnh hưởng connection đó cho tới khi đổi lại hoặc connection đóng. Với pool, không tùy tiện chạy \`SET\` rồi trả connection về pool mà không reset session state.
+Cần tạo connection mới để session nhận default mới. `SET LOCAL` chỉ có hiệu lực trong transaction hiện tại; `SET` ở session ảnh hưởng connection đó cho tới khi đổi lại hoặc connection đóng. Với pool, không tùy tiện chạy `SET` rồi trả connection về pool mà không reset session state.
 
 ### 7.2. MySQL
 
 MySQL phân biệt:
-- \`TIMESTAMP\`: server chuyển giá trị từ session timezone sang UTC khi lưu và từ UTC về session timezone khi đọc.
-- \`DATETIME\`: lưu ngày giờ tường, không tự chuyển đổi timezone như TIMESTAMP.
+- `TIMESTAMP`: server chuyển giá trị từ session timezone sang UTC khi lưu và từ UTC về session timezone khi đọc.
+- `DATETIME`: lưu ngày giờ tường, không tự chuyển đổi timezone như TIMESTAMP.
 
 Kiểm tra timezone:
 
@@ -257,9 +257,9 @@ SELECT
 ```
 
 MySQL Connector/J từ 8.0.23 có các thuộc tính liên quan instant:
-- \`connectionTimeZone\`: timezone dùng khi driver cần chuyển đổi.
-- \`forceConnectionTimeZoneToSession\`: yêu cầu driver đặt session timezone theo connectionTimeZone.
-- \`preserveInstants\`: yêu cầu driver cố gắng giữ nguyên instant khi lưu/đọc các kiểu tương ứng.
+- `connectionTimeZone`: timezone dùng khi driver cần chuyển đổi.
+- `forceConnectionTimeZoneToSession`: yêu cầu driver đặt session timezone theo connectionTimeZone.
+- `preserveInstants`: yêu cầu driver cố gắng giữ nguyên instant khi lưu/đọc các kiểu tương ứng.
 
 Ví dụ URL khi hệ thống thống nhất session UTC:
 
@@ -267,16 +267,16 @@ Ví dụ URL khi hệ thống thống nhất session UTC:
 spring.datasource.url=jdbc:mysql://db.internal:3306/customer_db?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&preserveInstants=true
 ```
 
-Cấu hình này làm thay đổi timezone session; các hàm \`NOW()\`, \`CURTIME()\` và \`CURDATE()\` chịu ảnh hưởng. Chỉ áp dụng khi semantics của ứng dụng muốn session UTC và đã kiểm tra driver/server version. Không dùng URL này như một chuỗi thần chú cho mọi schema.
+Cấu hình này làm thay đổi timezone session; các hàm `NOW()`, `CURTIME()` và `CURDATE()` chịu ảnh hưởng. Chỉ áp dụng khi semantics của ứng dụng muốn session UTC và đã kiểm tra driver/server version. Không dùng URL này như một chuỗi thần chú cho mọi schema.
 
 ### 7.3. Chọn cột phù hợp
 
 | Nghiệp vụ | Java type thường phù hợp | Database type cần cân nhắc |
 |---|---|---|
-| Ngày sinh | \`LocalDate\` | DATE |
-| Giờ mở cửa | \`LocalTime\` | TIME |
-| Lịch hẹn theo giờ địa phương | \`LocalDateTime\` + ZoneId riêng | timestamp without time zone / DATETIME |
-| Thời điểm tạo đơn | \`Instant\` | PostgreSQL timestamptz; MySQL TIMESTAMP hoặc quy ước UTC với DATETIME |
+| Ngày sinh | `LocalDate` | DATE |
+| Giờ mở cửa | `LocalTime` | TIME |
+| Lịch hẹn theo giờ địa phương | `LocalDateTime` + ZoneId riêng | timestamp without time zone / DATETIME |
+| Thời điểm tạo đơn | `Instant` | PostgreSQL timestamptz; MySQL TIMESTAMP hoặc quy ước UTC với DATETIME |
 | Lịch định kỳ theo vùng | LocalDateTime + IANA ZoneId | Cột local datetime và zone ID |
 
 Không chọn cột chỉ dựa vào tên Java type. Kiểm tra Hibernate mapping, JDBC driver và semantics của database cụ thể.
@@ -286,13 +286,13 @@ Không chọn cột chỉ dựa vào tên Java type. Kiểm tra Hibernate mappin
 Một số vùng thay đổi offset theo mùa. Khi đồng hồ tiến lên, một khoảng local time có thể không tồn tại; khi đồng hồ lùi lại, một khoảng local time có thể xuất hiện hai lần.
 
 Vì vậy:
-- Dùng \`ZoneId\` với tên vùng IANA khi nghiệp vụ cần quy tắc vùng.
+- Dùng `ZoneId` với tên vùng IANA khi nghiệp vụ cần quy tắc vùng.
 - Lưu Instant cho event đã xảy ra.
 - Lưu ZoneId nếu cần tái hiện lịch theo vùng.
 - Không tự cộng/trừ số giờ cố định để đổi timezone.
 - Kiểm thử thời điểm trước/sau chuyển DST nếu ứng dụng phục vụ vùng có DST.
 
-Ngoài timezone, database có giới hạn precision. Java có thể giữ nanoseconds trong \`Instant\`, trong khi database/driver có thể lưu microseconds hoặc precision khác. Nếu so sánh chính xác, chuẩn hóa precision hoặc so sánh theo độ chính xác schema hỗ trợ.
+Ngoài timezone, database có giới hạn precision. Java có thể giữ nanoseconds trong `Instant`, trong khi database/driver có thể lưu microseconds hoặc precision khác. Nếu so sánh chính xác, chuẩn hóa precision hoặc so sánh theo độ chính xác schema hỗ trợ.
 
 Một test round-trip nên kiểm tra:
 1. Giá trị Java trước khi persist.
@@ -320,16 +320,16 @@ Pool không làm query chậm trở thành query nhanh. Nó giảm chi phí mở
 
 | Thuộc tính | Ý nghĩa |
 |---|---|
-| \`maximum-pool-size\` | Tổng connection tối đa, gồm idle và in-use |
-| \`minimum-idle\` | Số connection idle tối thiểu muốn duy trì |
-| \`connection-timeout\` | Thời gian chờ lấy connection từ pool |
-| \`idle-timeout\` | Thời gian connection idle có thể bị loại bỏ khi pool co giãn |
-| \`max-lifetime\` | Tuổi thọ tối đa trước khi retire |
-| \`keepalive-time\` | Chu kỳ giữ sống/kiểm tra connection idle |
-| \`validation-timeout\` | Giới hạn thời gian kiểm tra connection |
-| \`leak-detection-threshold\` | Ngưỡng cảnh báo connection bị giữ quá lâu |
+| `maximum-pool-size` | Tổng connection tối đa, gồm idle và in-use |
+| `minimum-idle` | Số connection idle tối thiểu muốn duy trì |
+| `connection-timeout` | Thời gian chờ lấy connection từ pool |
+| `idle-timeout` | Thời gian connection idle có thể bị loại bỏ khi pool co giãn |
+| `max-lifetime` | Tuổi thọ tối đa trước khi retire |
+| `keepalive-time` | Chu kỳ giữ sống/kiểm tra connection idle |
+| `validation-timeout` | Giới hạn thời gian kiểm tra connection |
+| `leak-detection-threshold` | Ngưỡng cảnh báo connection bị giữ quá lâu |
 
-Các giá trị thời gian trong Spring Boot YAML có thể dùng \`ms\`, \`s\`, \`m\`. Hikari nội bộ cấu hình thời gian theo milliseconds.
+Các giá trị thời gian trong Spring Boot YAML có thể dùng `ms`, `s`, `m`. Hikari nội bộ cấu hình thời gian theo milliseconds.
 
 ### 9.3. Ví dụ cấu hình pool
 
@@ -354,12 +354,12 @@ Hikari có default riêng cho nhiều thuộc tính. Ví dụ connectionTimeout 
 
 Tổng connection ứng dụng có thể mở gần bằng:
 
-\`số instance ứng dụng × maximumPoolSize mỗi instance\`
+`số instance ứng dụng × maximumPoolSize mỗi instance`
 
 Ví dụ 5 pod, mỗi pod pool tối đa 12 connection, có thể tạo tới 60 connection từ service này, chưa kể worker, migration, admin tool và các service khác.
 
 Khi chọn pool size, cần biết:
-- Giới hạn \`max_connections\` của database.
+- Giới hạn `max_connections` của database.
 - Số replica/pod có thể scale tối đa.
 - Connection dành cho ứng dụng khác, monitoring và DBA.
 - Khả năng xử lý đồng thời của CPU/I/O database.
@@ -370,19 +370,19 @@ Pool quá nhỏ làm request chờ connection. Pool quá lớn làm database ch�
 
 ### 9.5. minimumIdle và idleTimeout
 
-Nếu \`minimum-idle\` nhỏ hơn \`maximum-pool-size\`, pool có thể co giãn và \`idle-timeout\` có thể loại bỏ connection idle vượt mức tối thiểu.
+Nếu `minimum-idle` nhỏ hơn `maximum-pool-size`, pool có thể co giãn và `idle-timeout` có thể loại bỏ connection idle vượt mức tối thiểu.
 
 Nếu muốn pool cố định, có thể bỏ cấu hình minimumIdle để Hikari dùng maximumPoolSize làm kích thước pool mục tiêu theo hành vi mặc định. Khi pool hoạt động cố định, idleTimeout không có tác dụng co pool như trường hợp elastic.
 
 ### 9.6. maxLifetime và keepalive
 
-Đặt \`max-lifetime\` thấp hơn giới hạn tuổi thọ connection của database proxy/load balancer/firewall nếu hạ tầng có giới hạn đó. Hikari retire connection trước khi tầng bên ngoài chủ động đóng nó.
+Đặt `max-lifetime` thấp hơn giới hạn tuổi thọ connection của database proxy/load balancer/firewall nếu hạ tầng có giới hạn đó. Hikari retire connection trước khi tầng bên ngoài chủ động đóng nó.
 
-\`keepalive-time\` chỉ tác động tới connection idle và phải nhỏ hơn maxLifetime theo quy tắc Hikari. Chỉ bật khi có bằng chứng network đóng idle connection; keepalive quá thường xuyên tạo thêm traffic.
+`keepalive-time` chỉ tác động tới connection idle và phải nhỏ hơn maxLifetime theo quy tắc Hikari. Chỉ bật khi có bằng chứng network đóng idle connection; keepalive quá thường xuyên tạo thêm traffic.
 
 ### 9.7. Leak detection
 
-\`leak-detection-threshold\` giúp phát hiện connection được mượn quá lâu. Cảnh báo không luôn có nghĩa code làm rò connection: transaction hợp lệ hoặc query chậm cũng có thể giữ connection lâu.
+`leak-detection-threshold` giúp phát hiện connection được mượn quá lâu. Cảnh báo không luôn có nghĩa code làm rò connection: transaction hợp lệ hoặc query chậm cũng có thể giữ connection lâu.
 
 Bật tạm thời khi điều tra, đọc stack trace và xác định call site. Đừng dùng ngưỡng quá thấp trong production vì có thể tạo cảnh báo nhiễu.
 
@@ -392,19 +392,19 @@ Timeout cần được thiết kế theo chuỗi request. Một request có th�
 
 | Timeout | Giới hạn điều gì? | Nơi cấu hình |
 |---|---|---|
-| Pool acquisition | Chờ connection rảnh trong Hikari | \`spring.datasource.hikari.connection-timeout\` |
+| Pool acquisition | Chờ connection rảnh trong Hikari | `spring.datasource.hikari.connection-timeout` |
 | Driver connect/login | Mở kết nối mạng và đăng nhập database | JDBC driver property |
 | Socket read | Chờ dữ liệu đọc từ socket | JDBC driver property |
 | Query/statement | Thời gian thực thi một SQL | JPA/JDBC/provider/database |
 | Lock wait | Thời gian chờ lock | Database |
-| Transaction | Thời gian transaction theo transaction manager | \`@Transactional(timeout=...)\` |
+| Transaction | Thời gian transaction theo transaction manager | `@Transactional(timeout=...)` |
 | HTTP/request deadline | Tổng thời gian request được phép chạy | Web server/gateway/client |
 
 Không đặt tất cả bằng cùng một số và cho rằng ứng dụng sẽ có deadline nhất quán. Hãy thiết kế thứ tự timeout theo ngân sách request và hành vi rollback/retry.
 
 ## 11. Pool acquisition timeout
 
-Hikari \`connection-timeout\` là thời gian thread chờ một connection rảnh khi pool đã hết connection. Nó không phải timeout mở TCP connection tới database và cũng không phải timeout query.
+Hikari `connection-timeout` là thời gian thread chờ một connection rảnh khi pool đã hết connection. Nó không phải timeout mở TCP connection tới database và cũng không phải timeout query.
 
 ```yaml
 spring:
@@ -430,17 +430,17 @@ Driver timeout là cấu hình riêng theo vendor/version.
 
 ### 12.1. PostgreSQL JDBC
 
-pgJDBC có \`connectTimeout\` và \`socketTimeout\`; đơn vị là giây. \`connectTimeout\` giới hạn thời gian mở socket kết nối, còn \`socketTimeout\` giới hạn thời gian chờ đọc dữ liệu từ socket.
+pgJDBC có `connectTimeout` và `socketTimeout`; đơn vị là giây. `connectTimeout` giới hạn thời gian mở socket kết nối, còn `socketTimeout` giới hạn thời gian chờ đọc dữ liệu từ socket.
 
 ```properties
 spring.datasource.url=jdbc:postgresql://db.internal:5432/customer_db?connectTimeout=5&socketTimeout=30
 ```
 
-\`socketTimeout\` là giới hạn tầng socket. Khi hết hạn, driver có thể đóng connection; nó không giống query timeout có semantics hủy statement/transaction được kiểm soát. Dùng giá trị dựa trên SLA và kiểm tra khả năng phục hồi connection.
+`socketTimeout` là giới hạn tầng socket. Khi hết hạn, driver có thể đóng connection; nó không giống query timeout có semantics hủy statement/transaction được kiểm soát. Dùng giá trị dựa trên SLA và kiểm tra khả năng phục hồi connection.
 
 ### 12.2. MySQL Connector/J
 
-MySQL Connector/J có \`connectTimeout\` và \`socketTimeout\`; các giá trị networking này tính bằng milliseconds theo tài liệu Connector/J.
+MySQL Connector/J có `connectTimeout` và `socketTimeout`; các giá trị networking này tính bằng milliseconds theo tài liệu Connector/J.
 
 ```properties
 spring.datasource.url=jdbc:mysql://db.internal:3306/customer_db?connectTimeout=5000&socketTimeout=30000
@@ -463,7 +463,7 @@ Không sao chép đơn vị của PostgreSQL URL sang MySQL. Với driver khác,
 
 ### 13.1. Jakarta Persistence query timeout hint
 
-Jakarta Persistence định nghĩa hint \`jakarta.persistence.query.timeout\`. Đơn vị là milliseconds.
+Jakarta Persistence định nghĩa hint `jakarta.persistence.query.timeout`. Đơn vị là milliseconds.
 
 ```java
 public interface OrderRepository
@@ -509,7 +509,7 @@ Giá trị là milliseconds. Đây là hint cấp query, không đặt timeout c
 
 ### 13.3. Spring JDBC template khác JPA query
 
-Spring Boot có thuộc tính \`spring.jdbc.template.query-timeout\` cho JdbcTemplate. Thuộc tính này không phải cấu hình chung cho mọi query Hibernate/JPA. Khi ứng dụng dùng cả JdbcTemplate và Spring Data JPA, cần đặt timeout cho từng data access path.
+Spring Boot có thuộc tính `spring.jdbc.template.query-timeout` cho JdbcTemplate. Thuộc tính này không phải cấu hình chung cho mọi query Hibernate/JPA. Khi ứng dụng dùng cả JdbcTemplate và Spring Data JPA, cần đặt timeout cho từng data access path.
 
 ## 14. Transaction timeout và lock timeout
 
@@ -526,16 +526,16 @@ public class OrderService {
 }
 ```
 
-Giá trị timeout của Spring \`@Transactional\` tính bằng giây. Khả năng áp dụng phụ thuộc transaction manager và resource integration. Nó không bảo đảm mọi driver hủy một SQL đang chạy đúng thời điểm; vẫn cần query/statement timeout và database-side limit khi use case yêu cầu.
+Giá trị timeout của Spring `@Transactional` tính bằng giây. Khả năng áp dụng phụ thuộc transaction manager và resource integration. Nó không bảo đảm mọi driver hủy một SQL đang chạy đúng thời điểm; vẫn cần query/statement timeout và database-side limit khi use case yêu cầu.
 
 Không giữ transaction mở trong khi gọi HTTP service chậm, chờ người dùng hoặc thực hiện công việc không liên quan database. Transaction dài giữ connection và lock lâu hơn.
 
 ### 14.2. PostgreSQL statement_timeout và lock_timeout
 
 PostgreSQL có các timeout riêng:
-- \`statement_timeout\`: giới hạn thời gian một statement chạy.
-- \`lock_timeout\`: giới hạn thời gian chờ lock.
-- \`idle_in_transaction_session_timeout\`: kết thúc session idle trong transaction quá lâu.
+- `statement_timeout`: giới hạn thời gian một statement chạy.
+- `lock_timeout`: giới hạn thời gian chờ lock.
+- `idle_in_transaction_session_timeout`: kết thúc session idle trong transaction quá lâu.
 
 ```sql
 BEGIN;
@@ -547,16 +547,16 @@ SET LOCAL lock_timeout = '1s';
 COMMIT;
 ```
 
-\`lock_timeout\` chỉ giới hạn thời gian chờ lock; nếu \`statement_timeout\` nhỏ hơn, statement timeout có thể xảy ra trước. \`SET LOCAL\` chỉ áp dụng trong transaction hiện tại.
+`lock_timeout` chỉ giới hạn thời gian chờ lock; nếu `statement_timeout` nhỏ hơn, statement timeout có thể xảy ra trước. `SET LOCAL` chỉ áp dụng trong transaction hiện tại.
 
-Tránh đặt \`statement_timeout\` quá thấp ở cấp toàn server nếu có nhiều workload khác nhau. Có thể cấu hình theo role/database hoặc transaction. Với pool, hiểu rõ scope của SET và reset session state.
+Tránh đặt `statement_timeout` quá thấp ở cấp toàn server nếu có nhiều workload khác nhau. Có thể cấu hình theo role/database hoặc transaction. Với pool, hiểu rõ scope của SET và reset session state.
 
 ### 14.3. MySQL execution và lock timeout
 
 MySQL có các giới hạn khác:
-- \`max_execution_time\` (milliseconds) có thể giới hạn SELECT.
-- Optimizer hint \`MAX_EXECUTION_TIME(N)\` có thể áp dụng cho một SELECT.
-- \`innodb_lock_wait_timeout\` giới hạn thời gian chờ InnoDB row lock, tính bằng giây.
+- `max_execution_time` (milliseconds) có thể giới hạn SELECT.
+- Optimizer hint `MAX_EXECUTION_TIME(N)` có thể áp dụng cho một SELECT.
+- `innodb_lock_wait_timeout` giới hạn thời gian chờ InnoDB row lock, tính bằng giây.
 
 Kiểm tra session:
 
@@ -566,7 +566,7 @@ SELECT
     @@session.innodb_lock_wait_timeout;
 ```
 
-Không coi \`innodb_lock_wait_timeout\` là query timeout tổng quát. Nó chỉ xử lý thời gian chờ lock của InnoDB. Cú pháp và phạm vi thay đổi theo MySQL version; xác minh trước khi dùng production.
+Không coi `innodb_lock_wait_timeout` là query timeout tổng quát. Nó chỉ xử lý thời gian chờ lock của InnoDB. Cú pháp và phạm vi thay đổi theo MySQL version; xác minh trước khi dùng production.
 
 ## 15. Ngân sách timeout theo request
 
@@ -592,7 +592,7 @@ Timeout không thay thế cancellation end-to-end. Nếu client disconnect, SQL 
 
 ### 16.1. Cấu hình chung
 
-File \`application.yml\` chứa các thuộc tính chung:
+File `application.yml` chứa các thuộc tính chung:
 
 ```yaml
 spring:
@@ -611,11 +611,11 @@ spring:
       max-lifetime: 25m
 ```
 
-Cấu hình URL, username, password và pool size được đưa vào profile/secret phù hợp. Với schema được quản lý bởi Flyway/Liquibase, \`ddl-auto: validate\` giúp kiểm tra mapping thay vì để Hibernate tự tạo schema production.
+Cấu hình URL, username, password và pool size được đưa vào profile/secret phù hợp. Với schema được quản lý bởi Flyway/Liquibase, `ddl-auto: validate` giúp kiểm tra mapping thay vì để Hibernate tự tạo schema production.
 
 ### 16.2. Local profile
 
-File \`application-local.yml\`:
+File `application-local.yml`:
 
 ```yaml
 spring:
@@ -634,7 +634,7 @@ Local có thể dùng container hoặc database riêng. Không nhất thiết m�
 
 ### 16.3. Production profile
 
-File \`application-prod.yml\`:
+File `application-prod.yml`:
 
 ```yaml
 spring:
@@ -681,7 +681,7 @@ Giá trị cuối cùng phụ thuộc property source precedence. Khi nghi ngờ
 
 ### 16.5. Không phân nhánh code theo môi trường
 
-Tránh viết điều kiện \`if (isProduction)\` để chọn dialect hoặc pool trong code. Cấu hình database nên đi qua Spring Environment/ConfigurationProperties. Logic nghiệp vụ không nên phụ thuộc tên profile.
+Tránh viết điều kiện `if (isProduction)` để chọn dialect hoặc pool trong code. Cấu hình database nên đi qua Spring Environment/ConfigurationProperties. Logic nghiệp vụ không nên phụ thuộc tên profile.
 
 Nếu database vendor thật sự khác nhau giữa các triển khai, cấu hình driver/dialect/schema tương ứng ở configuration boundary và chạy integration test cho từng vendor.
 
@@ -719,7 +719,7 @@ app:
     reference-time-zone: UTC
 ```
 
-Đây là cấu hình riêng của ứng dụng, không tự thay thế \`spring.datasource.hikari.*\` hoặc \`spring.jpa.properties.hibernate.*\`. Có thể dùng để kiểm tra consistency, ví dụ tổng pool theo số instance không vượt ngân sách connection được cấp.
+Đây là cấu hình riêng của ứng dụng, không tự thay thế `spring.datasource.hikari.*` hoặc `spring.jpa.properties.hibernate.*`. Có thể dùng để kiểm tra consistency, ví dụ tổng pool theo số instance không vượt ngân sách connection được cấp.
 
 ## 18. Nhiều DataSource hoặc nhiều database vendor
 
@@ -752,7 +752,7 @@ Nên theo dõi:
 - Connection creation/close rate.
 - Số request đang chờ và thời gian response.
 
-Spring Boot Actuator/Micrometer có thể xuất Hikari metrics khi datasource/pool được instrument. Tên metric thường bắt đầu bằng \`hikaricp.connections\`; tên tag/metric cụ thể phụ thuộc version và registry.
+Spring Boot Actuator/Micrometer có thể xuất Hikari metrics khi datasource/pool được instrument. Tên metric thường bắt đầu bằng `hikaricp.connections`; tên tag/metric cụ thể phụ thuộc version và registry.
 
 | Quan sát | Khả năng cần điều tra |
 |---|---|
@@ -799,7 +799,7 @@ Sau khi persist, flush, clear và đọc lại trong transaction mới. So sánh
 
 Để kiểm tra pool timeout, tạo concurrency có kiểm soát và giữ connection trong test transaction lâu hơn acquisition timeout. Không chạy test này song song với các test khác dùng cùng pool vì có thể gây flaky.
 
-Để kiểm tra query timeout, dùng query có thời gian thực thi xác định trên database mục tiêu hoặc lock có kiểm soát. Kiểm tra exception và trạng thái transaction sau timeout. Đừng dựa vào \`Thread.sleep()\` rồi kết luận database query đã bị hủy.
+Để kiểm tra query timeout, dùng query có thời gian thực thi xác định trên database mục tiêu hoặc lock có kiểm soát. Kiểm tra exception và trạng thái transaction sau timeout. Đừng dựa vào `Thread.sleep()` rồi kết luận database query đã bị hủy.
 
 ## 21. Troubleshooting
 
@@ -809,7 +809,7 @@ Sau khi persist, flush, clear và đọc lại trong transaction mới. So sánh
 | SQL chỉ lỗi trên production | Dialect/native SQL hoặc database version khác | Xác nhận vendor/version và chạy test trên engine thật |
 | Timestamp lệch vài giờ | JVM, Hibernate, JDBC session hoặc DB timezone không thống nhất | Kiểm tra cả bốn lớp và kiểu cột |
 | LocalDateTime bị đổi giờ | Dùng kiểu local như instant hoặc mapping/column semantics không khớp | Xác định domain semantics rồi chọn Java/SQL type |
-| MySQL NOW() khác mong đợi | Session timezone bị driver/config thay đổi | Kiểm tra \`@@session.time_zone\` và Connector/J options |
+| MySQL NOW() khác mong đợi | Session timezone bị driver/config thay đổi | Kiểm tra `@@session.time_zone` và Connector/J options |
 | Connection timeout từ Hikari | Pool hết connection hoặc connection bị giữ lâu | Kiểm tra active/pending, transaction duration và query |
 | Connect timeout | DNS, route, firewall, TLS hoặc database không accept connection | Kiểm tra driver connect setting và network |
 | Socket timeout | Database/network không trả dữ liệu trong thời gian cấu hình | Xem slow query, DB load và driver socket setting |
@@ -878,14 +878,14 @@ Sau khi persist, flush, clear và đọc lại trong transaction mới. So sánh
 ## 24. Tài liệu tham khảo chính thức
 
 - [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): datasource, HikariCP, JPA database platform và cấu hình pool.
-- [Hibernate ORM User Guide — Time zone handling](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html): \`hibernate.jdbc.time_zone\` và chiến lược lưu timezone-aware values.
+- [Hibernate ORM User Guide — Time zone handling](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html): `hibernate.jdbc.time_zone` và chiến lược lưu timezone-aware values.
 - [Hibernate ORM — Dialect configuration](https://github.com/hibernate/hibernate-orm/blob/main/documentation/src/main/asciidoc/introduction/Configuration.adoc): tự nhận diện dialect từ JDBC metadata và trường hợp cần override.
 - [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP/wiki/Configuration): connectionTimeout, idleTimeout, maxLifetime, pool size và validation.
 - [PostgreSQL — Date/Time Types](https://www.postgresql.org/docs/current/datatype-datetime.html): timestamp with/without time zone.
 - [PostgreSQL — Client Connection Defaults](https://www.postgresql.org/docs/current/runtime-config-client.html): statement_timeout, lock_timeout và idle transaction timeout.
 - [MySQL Connector/J — Datetime types processing](https://dev.mysql.com/doc/connector-j/en/connector-j-connp-props-datetime-types-processing.html): connectionTimeZone, preserveInstants và forceConnectionTimeZoneToSession.
 - [MySQL — Date and Time Functions](https://dev.mysql.com/doc/refman/8.4/en/date-and-time-functions.html): session timezone và các hàm thời gian.
-- [Jakarta Persistence — Query API](https://jakartaee.github.io/persistence/latest-nightly/api/jakarta.persistence/jakarta/persistence/Query.html): query timeout hint tính bằng milliseconds.
+- [Jakarta Persistence — Query API](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/query): query timeout hint tính bằng milliseconds.
 
 ## 25. Kết luận
 

@@ -602,7 +602,7 @@ do {
 
 Offset pagination có thể chậm ở trang sâu và nhạy với insert/delete trong lúc đọc. Với tập dữ liệu lớn, sort ổn định và keyset cursor thường phù hợp hơn.
 
-Repository trả Stream<T> không tự bảo đảm driver/database fetch từng dòng. Stream có thể giữ ResultSet, Statement và connection mở; cần transaction phù hợp và đóng bằng try-with-resources. Kiểm tra fetch size và behavior của driver thực tế.
+Repository trả `Stream<T>` không tự bảo đảm driver/database fetch từng dòng. `Stream` có thể giữ `ResultSet`, `Statement` và connection mở; cần transaction phù hợp và đóng bằng `try-with-resources`. Kiểm tra fetch size và behavior của driver thực tế.
 
 ## 21. Tránh N+1 và giữ dữ liệu đầu vào gọn
 

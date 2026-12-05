@@ -1,584 +1,468 @@
 # Chuỗi, phản chuỗi và các phần tử không so sánh được
 
-Trong một thứ tự bộ phận, có những nhóm phần tử có thể xếp hoàn toàn theo thứ tự, và cũng có những nhóm mà không phần tử nào đứng trước phần tử nào. Hai kiểu cấu trúc đó được gọi là **chuỗi** và **phản chuỗi**.
+Trong **Computer Science Mathematical Foundations**, quan hệ thứ tự bộ phận giúp mô tả những tình huống mà không phải mọi cặp đối tượng đều có thể so sánh. Hai tác vụ có thể có quan hệ phụ thuộc trước–sau, trong khi hai tác vụ khác không phụ thuộc nhau; hai tập hợp có thể bao hàm nhau, hoặc không tập nào chứa tập còn lại. Các khái niệm **chuỗi** (chain), **phản chuỗi** (antichain) và **phần tử không so sánh được** giúp phân tích cấu trúc đó.
 
-Chúng giúp mô tả độ sâu của một hệ phụ thuộc, mức độ tồn tại các lựa chọn không bị thứ tự ràng buộc và cấu trúc của các tập quyền hay cấu hình nhiều tiêu chí.
+Bài học này xét các tập có quan hệ thứ tự bộ phận, cách nhận biết những phần tử so sánh được và không so sánh được, cách tạo chuỗi và phản chuỗi, cùng các khái niệm chiều cao và chiều rộng của poset hữu hạn. Ta cũng phân biệt chuỗi/phản chuỗi cực đại với chuỗi/phản chuỗi có kích thước lớn nhất, tìm hiểu định lý Dilworth và Mirsky ở mức sử dụng, rồi áp dụng vào phụ thuộc tác vụ và mô hình dữ liệu.
 
-Điểm cần giữ rõ là: không có cạnh trực tiếp trên một hình vẽ chưa có nghĩa không so sánh được, và một phản chuỗi về mặt phụ thuộc chưa chắc gồm những tác vụ đã sẵn sàng thực hiện ngay.
+## 1. Nhắc lại quan hệ thứ tự bộ phận
 
-## 1. Bắt đầu từ một tập có thứ tự bộ phận
+Một **quan hệ thứ tự bộ phận** trên tập \(P\) là quan hệ \(\preceq\) thỏa ba tính chất:
 
-Cho poset:
+1. **Phản xạ:** với mọi \(x\in P\), \(x\preceq x\).
+2. **Phản đối xứng:** nếu \(x\preceq y\) và \(y\preceq x\), thì \(x=y\).
+3. **Bắc cầu:** nếu \(x\preceq y\) và \(y\preceq z\), thì \(x\preceq z\).
 
-$$
-(P,\preceq).
-$$
+Cặp \((P,\preceq)\) được gọi là một **tập có thứ tự bộ phận** (partially ordered set, viết tắt là poset).
 
-Quan hệ $\preceq$ phản xạ, phản đối xứng và bắc cầu.
+Từ “bộ phận” có nghĩa là quan hệ không nhất thiết so sánh được mọi cặp phần tử. Điều này khác với thứ tự toàn phần, trong đó mọi cặp \(x,y\) đều thỏa \(x\preceq y\) hoặc \(y\preceq x\).
 
-Hai phần tử $x,y\in P$ so sánh được nếu:
+### Ví dụ: quan hệ bao hàm
 
-$$
-x\preceq y\lor y\preceq x.
-$$
+Xét tập lũy thừa của \(U=\{1,2,3\}\):
 
-Chúng không so sánh được nếu:
+\[
+P=\mathcal{P}(U)
+\]
 
-$$
-\neg(x\preceq y)\land\neg(y\preceq x).
-$$
+với quan hệ thứ tự là quan hệ bao hàm \(\subseteq\). Với hai tập con \(A,B\), ta có \(A\preceq B\) khi \(A\subseteq B\).
 
-Dùng ký hiệu:
+Quan hệ này là thứ tự bộ phận:
 
-$$
-x\prec y
-\quad\leftrightarrow\quad
-x\preceq y\land x\ne y
-$$
+- Mọi tập con đều là tập con của chính nó.
+- Nếu \(A\subseteq B\) và \(B\subseteq A\), thì \(A=B\).
+- Nếu \(A\subseteq B\) và \(B\subseteq C\), thì \(A\subseteq C\).
 
-cho quan hệ nghiêm ngặt tương ứng.
+Tuy nhiên, không phải hai tập con nào cũng so sánh được. Chẳng hạn \(\{1\}\) và \(\{2\}\) không bao hàm nhau. Đây là một cặp phần tử không so sánh được.
 
-Ví dụ, với thứ tự bao hàm tập hợp:
+### Ví dụ: quan hệ chia hết
 
-$$
-\{a\}\subseteq\{a,b\},
-$$
+Xét tập các ước dương của 6:
 
-nên hai tập so sánh được. Nhưng $\{a\}$ và $\{b\}$ không so sánh được nếu $a\ne b$.
+\[
+D=\{1,2,3,6\}.
+\]
 
-Khác nhau không đồng nghĩa với không so sánh được: 1 và 2 khác nhau nhưng vẫn so sánh được theo $\le$.
+Định nghĩa \(a\preceq b\) khi \(a\) là ước của \(b\), tức \(b\) chia hết cho \(a\), ký hiệu \(a\mid b\). Quan hệ chia hết là thứ tự bộ phận trên các số nguyên dương:
 
-## 2. Chuỗi là một tập con có mọi cặp so sánh được
+- \(a\mid a\).
+- Nếu \(a\mid b\) và \(b\mid a\), với \(a,b\) dương, thì \(a=b\).
+- Nếu \(a\mid b\) và \(b\mid c\), thì \(a\mid c\).
 
-Một tập con $C\subseteq P$ là chuỗi nếu:
+Trong tập \(D\), ta có \(1\preceq 2\preceq 6\) và \(1\preceq 3\preceq 6\), nhưng 2 và 3 không so sánh được vì \(2\nmid3\) và \(3\nmid2\).
 
-$$
-\forall x,y\in C:\quad
-x\preceq y\lor y\preceq x.
-$$
+## 2. So sánh được và không so sánh được
 
-Quan hệ $\preceq$ khi hạn chế lên $C$ là một thứ tự toàn phần.
+Với hai phần tử \(x,y\in P\):
 
-### 2.1. Ví dụ trên tập lũy thừa
+- \(x\) và \(y\) **so sánh được** nếu \(x\preceq y\) hoặc \(y\preceq x\).
+- \(x\) và \(y\) **không so sánh được** nếu cả hai điều kiện đều sai.
 
-Trong $\mathcal P(\{a,b,c\})$ với quan hệ $\subseteq$, tập:
+Ký hiệu thường dùng cho quan hệ không so sánh được là:
 
-$$
-C=\{\varnothing,\{a\},\{a,b\},\{a,b,c\}\}
-$$
+\[
+x\parallel y.
+\]
 
-là một chuỗi, vì:
+Do tính phản xạ, mỗi phần tử luôn so sánh được với chính nó. Khi nói hai phần tử khác nhau không so sánh được, ta đang xét \(x\ne y\), \(x\npreceq y\) và \(y\npreceq x\).
 
-$$
-\varnothing\subsetneq\{a\}
-\subsetneq\{a,b\}
-\subsetneq\{a,b,c\}.
-$$
+Không so sánh được không có nghĩa là hai phần tử không liên quan theo mọi nghĩa. Nó chỉ nói rằng quan hệ thứ tự đang xét không xác định phần tử nào đứng trước hoặc nhỏ hơn phần tử nào.
 
-### 2.2. Chuỗi không bắt buộc chứa các bước liền kề
+### Ví dụ trong quan hệ bao hàm
+
+Với \(P=\mathcal{P}(\{1,2,3\})\):
+
+\[
+\{1\}\parallel\{2\},
+\]
+
+vì không tập nào là tập con của tập còn lại.
+
+Trong khi đó:
+
+\[
+\{1\}\subseteq\{1,2\},
+\]
+
+nên hai phần tử này so sánh được.
+
+Một cặp có thể không so sánh được theo quan hệ bao hàm nhưng lại có thể so sánh theo một quan hệ khác, chẳng hạn theo thứ tự từ điển được định nghĩa riêng. Khả năng so sánh luôn phụ thuộc vào quan hệ thứ tự đang dùng.
+
+## 3. Chuỗi (chain)
+
+Một tập con \(C\subseteq P\) được gọi là **chuỗi** nếu mọi cặp phần tử trong \(C\) đều so sánh được. Nói cách khác, thứ tự bộ phận trên \(P\) khi giới hạn vào \(C\) trở thành thứ tự toàn phần.
+
+Với mọi \(x,y\in C\), ta có:
+
+\[
+x\preceq y\quad\text{hoặc}\quad y\preceq x.
+\]
+
+Nếu các phần tử phân biệt của chuỗi được sắp theo thứ tự, ta có thể viết:
+
+\[
+c_1\prec c_2\prec\cdots\prec c_k,
+\]
+
+trong đó \(\prec\) là thứ tự nghiêm ngặt tương ứng với \(\preceq\).
+
+### Ví dụ chuỗi trong tập lũy thừa
+
+Với \(U=\{1,2,3\}\), xét:
+
+\[
+C=\{\varnothing,\{1\},\{1,2\},\{1,2,3\}\}.
+\]
+
+Ta có:
+
+\[
+\varnothing\subsetneq\{1\}
+\subsetneq\{1,2\}
+\subsetneq\{1,2,3\}.
+\]
+
+Mọi cặp tập trong \(C\) đều so sánh được bằng quan hệ bao hàm, nên \(C\) là một chuỗi.
+
+Một chuỗi không nhất thiết chứa mọi phần tử của poset. Nó chỉ là một tập con mà các phần tử của nó có thể sắp thành một thứ tự tuyến tính.
+
+### Ví dụ chuỗi trong quan hệ chia hết
+
+Với \(D=\{1,2,3,6\}\), tập:
+
+\[
+C=\{1,2,6\}
+\]
+
+là chuỗi vì \(1\mid2\), \(2\mid6\), và theo tính bắc cầu \(1\mid6\).
+
+Tập \(\{1,3,6\}\) cũng là chuỗi. Nhưng \(\{1,2,3,6\}\) không phải chuỗi vì 2 và 3 không so sánh được.
+
+## 4. Phản chuỗi (antichain)
+
+Một tập con \(A\subseteq P\) được gọi là **phản chuỗi** nếu mọi cặp phần tử phân biệt trong \(A\) đều không so sánh được.
+
+Với mọi \(x,y\in A\) và \(x\ne y\):
+
+\[
+x\parallel y.
+\]
+
+Phản chuỗi thể hiện một nhóm phần tử không có quan hệ trước–sau hoặc bao hàm theo thứ tự đang xét.
+
+### Ví dụ phản chuỗi trong tập lũy thừa
+
+Với \(U=\{1,2,3\}\), tập:
+
+\[
+A=\{\{1\},\{2\},\{3\}\}
+\]
+
+là phản chuỗi theo quan hệ bao hàm. Không tập đơn nào trong ba tập trên là tập con của tập đơn còn lại.
 
 Tập:
 
-$$
-\{\varnothing,\{a,b,c\}\}
-$$
+\[
+B=\{\{1,2\},\{1,3\},\{2,3\}\}
+\]
 
-cũng là chuỗi. Nó bỏ qua nhiều tập ở giữa nhưng hai phần tử vẫn so sánh được.
+cũng là phản chuỗi. Ba tập đều có hai phần tử và không tập nào bao hàm tập nào.
 
-Vì vậy chuỗi không được định nghĩa bằng việc phải đi qua mọi bậc hoặc mọi cạnh trực tiếp trên sơ đồ.
+Ngược lại, tập \(\{\{1\},\{1,2\}\}\) không phải phản chuỗi vì \(\{1\}\subseteq\{1,2\}\).
 
-### 2.3. Chuỗi là tập, không chỉ là danh sách
+### Ví dụ phản chuỗi trong quan hệ chia hết
 
-Ta có thể trình bày một chuỗi hữu hạn bằng cách liệt kê tăng dần, nhưng định nghĩa của nó là một tập con cùng quan hệ được kế thừa.
+Trong \(D=\{1,2,3,6\}\), tập:
 
-Với poset vô hạn, một chuỗi có thể có cấu trúc thứ tự phức tạp hơn dãy $x_0\prec x_1\prec\cdots$. Không cần giả sử mọi chuỗi đều có một cách liệt kê như vậy.
+\[
+A=\{2,3\}
+\]
 
-## 3. Phản chuỗi là tập con có các phần tử phân biệt đôi một không so sánh được
+là phản chuỗi vì \(2\nmid3\) và \(3\nmid2\).
 
-Một tập con $D\subseteq P$ là phản chuỗi nếu:
+Một phản chuỗi có thể có một phần tử. Tập đơn luôn là phản chuỗi vì không tồn tại cặp phần tử phân biệt nào cần kiểm tra.
 
-$$
-\forall x,y\in D,\ x\ne y:\quad
-\neg(x\preceq y)\land\neg(y\preceq x).
-$$
+## 5. Hình biểu diễn Hasse: nhìn chuỗi và phản chuỗi
 
-Dạng tương đương:
+**Biểu đồ Hasse** (Hasse diagram) biểu diễn một poset bằng các đỉnh và cạnh bao phủ. Nếu \(x\prec y\) và không có phần tử \(z\) nằm giữa theo thứ tự, ta vẽ cạnh từ \(x\) lên \(y\). Ta thường bỏ vòng tự nối và các cạnh có thể suy ra từ tính bắc cầu để hình gọn hơn.
 
-$$
-\forall x,y\in D:\quad
-x\preceq y\rightarrow x=y.
-$$
-
-Điều kiện chỉ cấm so sánh giữa các phần tử **phân biệt**. Không thể cấm $x\preceq x$ vì poset có tính phản xạ.
-
-### 3.1. Ví dụ
-
-Trong $\mathcal P(\{a,b,c\})$, tập:
-
-$$
-D=\{\{a\},\{b\},\{c\}\}
-$$
-
-là phản chuỗi. Không tập một phần tử nào chứa một tập một phần tử khác.
-
-Tập:
-
-$$
-D'=\{\{a,b\},\{a,c\},\{b,c\}\}
-$$
-
-cũng là phản chuỗi.
-
-Nói chung, các tập con hữu hạn có cùng số phần tử tạo một phản chuỗi dưới quan hệ bao hàm: nếu một tập hữu hạn nằm trong tập khác có cùng số phần tử, chúng phải bằng nhau.
-
-Giả thiết hữu hạn trong lập luận số lượng này quan trọng. Hai tập vô hạn có cùng lực lượng vẫn có thể bao hàm thực sự nhau.
-
-### 3.2. Không chỉ cần có một cặp không so sánh được
-
-Phản chuỗi yêu cầu **mọi cặp phân biệt** đều không so sánh được. Một tập con có một cặp không so sánh được chưa đủ trở thành phản chuỗi.
-
-Tương tự, có một vài cặp so sánh được chưa đủ để tập con trở thành chuỗi.
-
-## 4. Một tập con có thể không là chuỗi cũng không là phản chuỗi
-
-Xét các số nguyên dương với thứ tự chia hết. Trong tập:
-
-$$
-S=\{2,4,6\},
-$$
-
-ta có:
-
-$$
-2\mid4,\qquad2\mid6,
-$$
-
-nhưng 4 và 6 không chia hết nhau.
-
-Do đó:
-
-- $S$ không là chuỗi vì cặp 4, 6 không so sánh được.
-- $S$ không là phản chuỗi vì cặp 2, 4 so sánh được.
-
-Không phải mọi tập con đều phải thuộc một trong hai loại.
-
-### Các trường hợp rất nhỏ
-
-- Tập rỗng vừa là chuỗi vừa là phản chuỗi.
-- Mọi tập một phần tử vừa là chuỗi vừa là phản chuỗi.
-- Một tập có ít nhất hai phần tử không thể đồng thời là cả hai.
-
-Với tập rỗng hoặc một phần tử, không có cặp phân biệt nào để tạo xung đột giữa hai điều kiện.
-
-## 5. Ví dụ xuyên suốt: các ước dương của 12
-
-Cho:
-
-$$
-P=\{1,2,3,4,6,12\},
-$$
-
-và:
-
-$$
-x\preceq y\quad\leftrightarrow\quad x\mid y.
-$$
-
-Đây là thứ tự bộ phận. Sơ đồ dưới đây vẽ các bước bao phủ theo hướng từ ước lên bội; các cặp tự liên hệ và cạnh bắc cầu được lược bỏ:
+Với các ước dương của 6 theo quan hệ chia hết, biểu đồ Hasse là:
 
 ```mermaid
-graph BT
-    N1["1"] --> N2["2"]
-    N1 --> N3["3"]
-    N2 --> N4["4"]
-    N2 --> N6["6"]
-    N3 --> N6
-    N4 --> N12["12"]
-    N6 --> N12
+flowchart BT
+    one["1"] --> two["2"]
+    one --> three["3"]
+    two --> six["6"]
+    three --> six
 ```
 
-Một số chuỗi:
+Trong hình:
 
-$$
-\{1,2,4,12\},
-\qquad
-\{1,3,6,12\},
-\qquad
-\{2,12\}.
-$$
+- \(\{1,2,6\}\) là một chuỗi.
+- \(\{1,3,6\}\) cũng là một chuỗi.
+- \(\{2,3\}\) là một phản chuỗi.
+- Đỉnh 2 và 3 không có đường đi lên từ đỉnh này đến đỉnh kia, nên chúng không so sánh được.
 
-Một số phản chuỗi:
+Trong biểu đồ Hasse, nếu có một đường đi hướng lên từ \(x\) đến \(y\), thì \(x\preceq y\). Nếu không có đường đi theo hướng nào giữa hai đỉnh phân biệt, chúng không so sánh được. Cần nhớ rằng một chuỗi có thể bỏ qua các đỉnh trung gian; các phần tử trong chuỗi chỉ cần so sánh được, không bắt buộc phải nối trực tiếp bằng cạnh Hasse.
 
-$$
-\{2,3\},
-\qquad
-\{4,6\},
-\qquad
-\{3,4\}.
-$$
+## 6. Chuỗi cực đại và chuỗi lớn nhất
 
-### Không có cạnh trực tiếp chưa phải không so sánh được
+Hai khái niệm này dễ bị nhầm:
 
-Giữa 2 và 12 không có cạnh trực tiếp trong sơ đồ, nhưng có đường:
+- Một **chuỗi cực đại** (maximal chain) là chuỗi không thể thêm phần tử nào khác của \(P\) mà vẫn giữ tính chất chuỗi.
+- Một **chuỗi lớn nhất** (maximum chain) là chuỗi có số phần tử lớn nhất trong tất cả các chuỗi của poset.
 
-$$
-2\to4\to12
-$$
+Mọi chuỗi lớn nhất đều là chuỗi cực đại, nhưng một chuỗi cực đại không nhất thiết là chuỗi lớn nhất.
 
-hoặc $2\to6\to12$. Theo tính bắc cầu, $2\mid12$.
+### Ví dụ
 
-Muốn kiểm tra không so sánh được trên sơ đồ loại này, phải xét đường đi theo cả hai hướng, không chỉ nhìn có mũi tên trực tiếp hay không.
+Xét poset \(P=\{a,b,c\}\), trong đó \(a\prec b\), còn \(c\) không so sánh được với \(a\) và \(b\).
 
-## 6. Chuỗi cực đại khác chuỗi dài nhất
+- Chuỗi \(\{a,b\}\) là chuỗi lớn nhất vì có 2 phần tử.
+- Chuỗi \(\{c\}\) là chuỗi cực đại: không thể thêm \(a\) hoặc \(b\) vì chúng không so sánh được với \(c\).
+- Nhưng \(\{c\}\) không phải chuỗi lớn nhất vì có kích thước 1, nhỏ hơn chuỗi \(\{a,b\}\).
 
-Các từ “cực đại” và “lớn nhất về số phần tử” diễn đạt hai yêu cầu khác nhau.
+Vì vậy, “cực đại” mô tả việc không thể mở rộng thêm theo quan hệ bao hàm, còn “lớn nhất” mô tả kích thước tối ưu trên toàn bộ poset.
 
-### 6.1. Cực đại theo bao hàm
+## 7. Phản chuỗi cực đại và phản chuỗi lớn nhất
 
-Một chuỗi $C$ cực đại nếu không thể thêm bất kỳ phần tử nào ngoài $C$ mà vẫn giữ tính chuỗi.
+Tương tự, ta phân biệt:
 
-Một phản chuỗi $D$ cực đại nếu không thể thêm bất kỳ phần tử nào ngoài $D$ mà vẫn giữ tính phản chuỗi.
+- **Phản chuỗi cực đại** (maximal antichain): không thể thêm phần tử nào của \(P\) mà vẫn giữ tính chất phản chuỗi.
+- **Phản chuỗi lớn nhất** (maximum antichain): phản chuỗi có số phần tử lớn nhất trong poset.
 
-Đây là điều kiện không mở rộng được, không phải phép so sánh số lượng với mọi lựa chọn khác.
+Một phản chuỗi lớn nhất luôn cực đại, nhưng phản chuỗi cực đại có thể nhỏ hơn phản chuỗi lớn nhất.
 
-### 6.2. Lớn nhất về số phần tử trong poset hữu hạn
+### Ví dụ
 
-Một chuỗi dài nhất có số phần tử lớn nhất trong mọi chuỗi. Một phản chuỗi lớn nhất có số phần tử lớn nhất trong mọi phản chuỗi.
+Xét poset \(Q=\{a,b,t\}\), trong đó \(a\) và \(b\) không so sánh được, còn \(a\prec t\) và \(b\prec t\).
 
-Chúng đều cực đại theo bao hàm. Chiều ngược lại có thể sai.
+- \(\{a,b\}\) là phản chuỗi có 2 phần tử và là phản chuỗi lớn nhất.
+- \(\{t\}\) là phản chuỗi cực đại vì \(t\) so sánh được với cả \(a\) và \(b\), nên không thể thêm phần tử nào.
+- \(\{t\}\) không phải phản chuỗi lớn nhất vì chỉ có một phần tử.
 
-### 6.3. Ví dụ chuỗi cực đại chưa dài nhất
+Khi đề bài hỏi “một phản chuỗi cực đại”, không được tự hiểu là “phản chuỗi có nhiều phần tử nhất”.
 
-Xét poset gồm hai nhánh không có so sánh chéo:
+## 8. Chiều cao và chiều rộng của poset hữu hạn
 
-$$
-a\prec b\prec c,
-\qquad d\prec e.
-$$
+Với một poset hữu hạn \(P\):
 
-Chuỗi $\{d,e\}$ không thể thêm phần tử nào từ nhánh kia, nên cực đại. Nhưng nó chỉ có 2 phần tử, ít hơn chuỗi $\{a,b,c\}$ có 3 phần tử.
+- **Chiều cao** (height), ký hiệu \(h(P)\), là số phần tử trong một chuỗi lớn nhất.
+- **Chiều rộng** (width), ký hiệu \(w(P)\), là số phần tử trong một phản chuỗi lớn nhất.
 
-### 6.4. Ví dụ phản chuỗi cực đại chưa lớn nhất
+Trong bài học này, ta đo độ dài chuỗi bằng **số phần tử**, không phải số cạnh. Một số tài liệu dùng quy ước khác, nên khi đọc kết quả cần kiểm tra định nghĩa.
 
-Xét poset:
+Với poset các ước của 6 theo quan hệ chia hết:
 
-$$
-a\prec b,\qquad a\prec c,
-$$
+\[
+D=\{1,2,3,6\},
+\]
 
-với $b,c$ không so sánh được.
+chuỗi lớn nhất có thể là \(\{1,2,6\}\), gồm 3 phần tử, nên:
 
-Phản chuỗi $\{a\}$ cực đại vì thêm $b$ hoặc $c$ đều tạo cặp so sánh được. Nhưng $\{b,c\}$ là phản chuỗi có 2 phần tử.
+\[
+h(D)=3.
+\]
 
-Một thuật toán chỉ mở rộng đến khi không thêm được phần tử có thể trả đối tượng cực đại mà chưa tối ưu về kích thước.
+Phản chuỗi lớn nhất là \(\{2,3\}\), gồm 2 phần tử, nên:
 
-## 7. Chiều cao và chiều rộng của poset hữu hạn
+\[
+w(D)=2.
+\]
 
-Với poset hữu hạn $P$, định nghĩa:
+Chiều cao cho biết chuỗi phụ thuộc dài nhất; chiều rộng cho biết số phần tử lớn nhất có thể cùng nằm trong một phản chuỗi.
 
-- **Chiều cao** $h(P)$: số phần tử lớn nhất của một chuỗi.
-- **Chiều rộng** $w(P)$: số phần tử lớn nhất của một phản chuỗi.
+### Cận đơn giản cho kích thước poset
 
-Trong bài, chiều cao đếm **phần tử**, không đếm cạnh. Một chuỗi 4 phần tử có chiều dài dùng trong định nghĩa này là 4, dù có thể được vẽ bằng 3 bước nối liên tiếp.
+Nếu \(P\) hữu hạn, mọi phần tử của một chuỗi lớn nhất và một phản chuỗi lớn nhất đều thuộc \(P\). Do đó:
 
-Theo quy ước:
+\[
+h(P)\leq |P|,\qquad w(P)\leq |P|.
+\]
 
-$$
-h(\varnothing)=w(\varnothing)=0.
-$$
+Ngoài ra, một chuỗi có nhiều nhất một phần tử thuộc một phản chuỗi, vì mọi hai phần tử trong chuỗi đều so sánh được, còn mọi hai phần tử phân biệt trong phản chuỗi phải không so sánh được. Từ đó:
 
-Với poset không rỗng, cả hai số ít nhất bằng 1.
+\[
+|C\cap A|\leq1
+\]
 
-### Hai cực đơn giản
+với mọi chuỗi \(C\) và phản chuỗi \(A\).
 
-- Nếu $P$ có $n\ge1$ phần tử và thứ tự toàn phần, $h(P)=n$, $w(P)=1$.
-- Nếu chỉ có các cặp tự liên hệ, mọi hai phần tử phân biệt đều không so sánh được, nên $h(P)=1$, $w(P)=n$.
+## 9. Phân hoạch thành chuỗi và định lý Dilworth
 
-Các định nghĩa bằng số nguyên lớn nhất ở phần này dành cho poset hữu hạn. Với poset vô hạn, cần nêu cách dùng thuật ngữ chiều cao và chiều rộng phù hợp với ngữ cảnh.
+Một **phân hoạch thành chuỗi** của poset \(P\) là cách chia toàn bộ phần tử của \(P\) thành các chuỗi đôi một rời nhau. Mỗi phần tử phải xuất hiện trong đúng một chuỗi.
 
-## 8. Dùng phân hoạch để chứng minh các cận
+**Định lý Dilworth** phát biểu: với mọi poset hữu hạn, số chuỗi ít nhất cần có để phân hoạch \(P\) bằng chiều rộng của \(P\).
 
-### 8.1. Phản chuỗi gặp một chuỗi ở nhiều nhất một phần tử
+Nếu \(w(P)\) là chiều rộng, thì:
 
-Nếu hai phần tử phân biệt cùng thuộc một chuỗi, chúng so sánh được. Vì vậy chúng không thể đồng thời nằm trong một phản chuỗi.
+\[
+\text{số chuỗi tối thiểu trong một phân hoạch}=w(P).
+\]
 
-Suy ra: nếu phân hoạch $P$ thành $k$ chuỗi, thì mọi phản chuỗi có nhiều nhất $k$ phần tử.
+Ý nghĩa trực quan: nếu có một phản chuỗi gồm \(w\) phần tử, không một chuỗi nào có thể chứa hai phần tử trong phản chuỗi đó. Vì vậy cần ít nhất \(w\) chuỗi để bao phủ toàn bộ poset. Định lý Dilworth khẳng định có thể phân hoạch thành đúng số chuỗi đó.
 
-Do đó:
+### Ví dụ với các ước của 6
 
-$$
-w(P)\le k.
-$$
+Với \(D=\{1,2,3,6\}\), chiều rộng là 2 vì phản chuỗi lớn nhất \(\{2,3\}\) có hai phần tử.
 
-### 8.2. Chuỗi gặp một phản chuỗi ở nhiều nhất một phần tử
+Ta có phân hoạch thành hai chuỗi:
 
-Theo cùng lý do, nếu phân hoạch $P$ thành $r$ phản chuỗi, mọi chuỗi có nhiều nhất $r$ phần tử. Vì vậy:
+\[
+C_1=\{1,2,6\},\qquad C_2=\{3\}.
+\]
 
-$$
-h(P)\le r.
-$$
+Hai chuỗi rời nhau và hợp của chúng là \(D\). Không thể chỉ dùng một chuỗi vì 2 và 3 không so sánh được. Do đó số chuỗi tối thiểu là 2, đúng bằng chiều rộng.
 
-### 8.3. Cách xác nhận giá trị chính xác
+## 10. Phân hoạch thành phản chuỗi và định lý Mirsky
 
-Muốn chứng minh chiều rộng bằng $k$, có thể:
+Tương tự, một **phân hoạch thành phản chuỗi** chia toàn bộ phần tử của poset thành các phản chuỗi đôi một rời nhau.
 
-1. Chỉ ra một phản chuỗi có $k$ phần tử, cho cận dưới.
-2. Phân hoạch toàn poset thành $k$ chuỗi, cho cận trên.
+**Định lý Mirsky** phát biểu: với mọi poset hữu hạn, số phản chuỗi ít nhất cần có để phân hoạch \(P\) bằng chiều cao của \(P\).
 
-Hai cận trùng nhau thì kết luận chính xác.
+Nếu \(h(P)\) là chiều cao, thì:
 
-Tương tự, một chuỗi dài $r$ cùng một phân hoạch thành $r$ phản chuỗi xác nhận chiều cao bằng $r$.
+\[
+\text{số phản chuỗi tối thiểu trong một phân hoạch}=h(P).
+\]
 
-## 9. Tính chiều cao và chiều rộng trong ví dụ ước của 12
+Lý do về mặt cấu trúc là một chuỗi có \(h(P)\) phần tử lớn nhất không thể có hai phần tử cùng nằm trong một phản chuỗi. Vì vậy cần ít nhất \(h(P)\) phản chuỗi. Định lý bảo đảm tồn tại một phân hoạch đạt đúng cận đó.
 
-### 9.1. Chiều rộng bằng 2
+Với các ước của 6, chiều cao là 3. Ta có thể phân hoạch thành:
 
-Có phản chuỗi:
+\[
+A_1=\{1\},\qquad A_2=\{2,3\},\qquad A_3=\{6\}.
+\]
 
-$$
-D=\{4,6\},
-$$
+Mỗi nhóm là phản chuỗi và ba nhóm phủ toàn bộ \(D\). Do đó cần đúng 3 phản chuỗi, bằng chiều cao của poset.
 
-nên $w(P)\ge2$.
+## 11. Phản chuỗi trong tập lũy thừa và định lý Sperner
 
-Mặt khác, phân hoạch:
+Một ví dụ quan trọng là poset tập lũy thừa của tập \(n\) phần tử, với quan hệ bao hàm. Các tập con có cùng số phần tử tạo thành một phản chuỗi: nếu \(A\) và \(B\) khác nhau nhưng \(|A|=|B|\), thì không thể \(A\subseteq B\) hoặc \(B\subseteq A\).
 
-$$
-C_1=\{1,2,4,12\},
-\qquad
-C_2=\{3,6\}
-$$
+Tập tất cả các tập con có đúng \(k\) phần tử có kích thước:
 
-gồm hai chuỗi và phủ đúng mọi phần tử, không trùng nhau.
+\[
+\binom{n}{k}.
+\]
 
-Mỗi phản chuỗi lấy được nhiều nhất một phần tử từ mỗi $C_i$, nên $w(P)\le2$.
+**Định lý Sperner** cho biết phản chuỗi lớn nhất trong poset tập lũy thừa có \(n\) phần tử có kích thước:
 
-Vậy:
+\[
+\max_{0\leq k\leq n}\binom{n}{k}
+=\binom{n}{\lfloor n/2\rfloor}.
+\]
 
-$$
-w(P)=2.
-$$
+Nói cách khác, tầng gồm các tập con có kích thước gần \(n/2\) tạo ra một phản chuỗi lớn nhất.
 
-### 9.2. Chiều cao bằng 4
+### Ví dụ với tập ba phần tử
 
-Chuỗi $\{1,2,4,12\}$ có 4 phần tử, nên $h(P)\ge4$.
+Với \(U=\{1,2,3\}\), các tập con có đúng một phần tử là:
 
-Phân hoạch thành các phản chuỗi:
+\[
+A_1=\{\{1\},\{2\},\{3\}\}.
+\]
 
-$$
-D_1=\{1\},
-\quad D_2=\{2,3\},
-\quad D_3=\{4,6\},
-\quad D_4=\{12\}
-$$
+Đây là phản chuỗi có 3 phần tử. Các tập con có đúng hai phần tử cũng tạo phản chuỗi:
 
-cho $h(P)\le4$.
+\[
+A_2=\{\{1,2\},\{1,3\},\{2,3\}\}.
+\]
 
-Do đó:
+Định lý Sperner cho biết kích thước phản chuỗi lớn nhất là:
 
-$$
-h(P)=4.
-$$
+\[
+\binom{3}{\lfloor3/2\rfloor}
+=\binom{3}{1}=3.
+\]
 
-Việc chỉ nhìn một chuỗi hoặc một phản chuỗi cho cận dưới. Phân hoạch phù hợp cung cấp lý do không thể có lựa chọn lớn hơn.
+Ví dụ này minh họa cách đếm các tập con kết hợp với quan hệ bao hàm để tìm phản chuỗi lớn nhất.
 
-## 10. Phân lớp theo độ dài chuỗi kết thúc tại một phần tử
+## 12. Ứng dụng trong khoa học máy tính
 
-Với poset hữu hạn không rỗng, đặt:
+Chuỗi và phản chuỗi giúp phân tích những cấu trúc có thứ tự bộ phận, đặc biệt là quan hệ phụ thuộc và tính song song.
 
-$$
-r(x)=\text{số phần tử lớn nhất trong một chuỗi kết thúc tại }x.
-$$
+### Lập lịch tác vụ có phụ thuộc
 
-Cụ thể, chuỗi đó có dạng:
+Giả sử một dự án có các tác vụ và quan hệ \(a\preceq b\) nghĩa là tác vụ \(a\) phải hoàn thành trước hoặc không muộn hơn tác vụ \(b\). Các tác vụ nằm trên cùng một chuỗi tạo thành một chuỗi phụ thuộc có thứ tự. Các tác vụ trong một phản chuỗi không phụ thuộc nhau theo quan hệ đang xét.
 
-$$
-x_1\prec x_2\prec\cdots\prec x_m=x,
-$$
+Ví dụ, nếu:
 
-và $r(x)$ là giá trị lớn nhất của $m$.
+\[
+Build\prec Test\prec Deploy
+\]
 
-Nếu $x\prec y$, một chuỗi kết thúc tại $x$ có thể thêm $y$, nên:
+thì ba tác vụ tạo thành chuỗi. Nếu hai tác vụ GenerateDocs và RunStaticAnalysis không có quan hệ phụ thuộc theo cả hai hướng, chúng có thể thuộc cùng một phản chuỗi.
 
-$$
-r(y)\ge r(x)+1.
-$$
+Phản chuỗi biểu diễn các tác vụ không bị ràng buộc thứ tự với nhau. Điều đó tạo khả năng chạy song song, nhưng chưa bảo đảm chúng thực sự chạy đồng thời: tài nguyên, giới hạn số worker, khóa dùng chung hoặc ràng buộc khác vẫn có thể ngăn việc thực thi song song.
 
-Do đó hai phần tử phân biệt có cùng giá trị $r$ không thể so sánh được.
+Nếu mọi tác vụ có thời lượng bằng nhau và có đủ tài nguyên, chiều cao của poset phụ thuộc là cận dưới cho số lượt thực thi tuần tự cần thiết. Trong mô hình lý tưởng này, có thể lập lịch theo các tầng thứ tự để đạt số lượt bằng chiều cao. Nếu thời lượng khác nhau hoặc tài nguyên hạn chế, chiều cao vẫn là một thông tin cấu trúc hữu ích nhưng chưa đủ để xác định thời gian hoàn thành tối ưu.
 
-### 10.1. Mỗi lớp r là phản chuỗi
+### Phiên bản và cấu hình theo quan hệ bao hàm
 
-Các tập:
+Xét các tập tính năng được bật của một sản phẩm. Quan hệ thứ tự là bao hàm: cấu hình \(A\preceq B\) khi mọi tính năng bật trong \(A\) cũng được bật trong \(B\).
 
-$$
-L_i=\{x\in P\mid r(x)=i\},
-\qquad1\le i\le h(P),
-$$
+Hai cấu hình \(\{search\}\) và \(\{export\}\) không so sánh được vì mỗi cấu hình có một tính năng mà cấu hình kia không có. Chúng tạo thành phản chuỗi. Cấu hình \(\{search\}\) và \(\{search,export\}\) so sánh được vì cấu hình đầu là tập con của cấu hình sau.
 
-tạo một phân hoạch theo các phản chuỗi.
+Cách nhìn này hữu ích khi phân tích tập cấu hình, quyền truy cập, tập tính năng hoặc các tập thuộc tính tích lũy theo phiên bản.
 
-Mặt khác, một chuỗi dài $h(P)$ buộc mọi phân hoạch thành phản chuỗi dùng ít nhất $h(P)$ lớp. Vì vậy số lớp phản chuỗi ít nhất trong một phân hoạch đúng bằng chiều cao.
+### Phân tích mức độ song song
 
-### 10.2. Một hệ quả đếm đơn giản
+Chiều rộng cho biết kích thước lớn nhất của một nhóm tác vụ đôi một không phụ thuộc theo quan hệ thứ tự đã mô hình hóa. Nó có thể gợi ý mức độ song song tiềm năng. Để chuyển thành số worker cần thiết hoặc thời gian thực tế, vẫn phải xét thời lượng tác vụ và giới hạn tài nguyên.
 
-Mỗi lớp có nhiều nhất $w(P)$ phần tử, và có không quá $h(P)$ lớp. Do đó:
+## 13. Cách kiểm tra một chuỗi hoặc phản chuỗi
 
-$$
-|P|\le h(P)\,w(P).
-$$
+Với poset hữu hạn được cho bằng quan hệ hoặc biểu đồ Hasse, có thể kiểm tra theo quy trình:
 
-Ví dụ, một poset có 10 phần tử không thể đồng thời có chiều cao không quá 3 và chiều rộng không quá 3, vì khi đó chỉ chứa được nhiều nhất 9 phần tử theo cận trên.
+1. **Xác định quan hệ thứ tự.** Ghi rõ ký hiệu và ý nghĩa của \(x\preceq y\).
+2. **Liệt kê các cặp so sánh được.** Dùng quan hệ trực tiếp và tính bắc cầu để tìm mọi cặp có thứ tự.
+3. **Kiểm tra chuỗi.** Với mỗi cặp phần tử phân biệt trong tập ứng viên, phải có một hướng so sánh.
+4. **Kiểm tra phản chuỗi.** Với mỗi cặp phần tử phân biệt, cả hai hướng so sánh đều phải không đúng.
+5. **Tìm cực đại hoặc lớn nhất.** Muốn kiểm tra cực đại, xem có thể thêm phần tử nào không; muốn kiểm tra lớn nhất, so sánh kích thước với mọi chuỗi hoặc phản chuỗi khác.
+6. **Tính chiều cao và chiều rộng.** Tìm kích thước lớn nhất của chuỗi và phản chuỗi tương ứng.
 
-Nó phải có chuỗi ít nhất 4 phần tử hoặc phản chuỗi ít nhất 4 phần tử.
+Nếu poset được cho bằng ma trận quan hệ, cần bảo đảm ma trận thể hiện đầy đủ thứ tự bắc cầu hoặc phải tính bao đóng bắc cầu trước khi kết luận hai phần tử không so sánh được. Trong biểu đồ Hasse, một đường đi lên biểu thị khả năng so sánh; không có đường đi giữa hai đỉnh phân biệt theo cả hai hướng biểu thị chúng không so sánh được.
 
-## 11. Chiều cao của tập lũy thừa hữu hạn
+## 14. Những nhầm lẫn thường gặp
 
-Cho tập $U$ có $n$ phần tử và xét thứ tự bao hàm trên $\mathcal P(U)$.
+| Nhầm lẫn | Cách hiểu chính xác |
+|---|---|
+| Cho rằng mọi cặp phần tử trong poset đều so sánh được | Đó là tính chất của thứ tự toàn phần; poset chỉ yêu cầu thứ tự bộ phận. |
+| Nghĩ phần tử không so sánh được là hai phần tử bằng nhau | Với hai phần tử khác nhau, không so sánh được nghĩa là không có quan hệ theo cả hai hướng. |
+| Xem chuỗi là một đường đi chỉ gồm các cạnh Hasse | Các phần tử của chuỗi chỉ cần so sánh được; có thể có phần tử trung gian không thuộc chuỗi. |
+| Cho rằng phản chuỗi là một chuỗi theo thứ tự ngược | Phản chuỗi yêu cầu mọi cặp phần tử phân biệt đều không so sánh được. |
+| Đồng nhất cực đại với lớn nhất | Cực đại nghĩa là không thể mở rộng; lớn nhất nghĩa là có kích thước tối ưu toàn cục. |
+| Cho rằng mọi tác vụ trong phản chuỗi chắc chắn chạy đồng thời | Phản chuỗi chỉ thể hiện không có phụ thuộc thứ tự trong mô hình; tài nguyên và ràng buộc khác vẫn có thể hạn chế song song. |
+| Đếm chiều cao bằng số cạnh thay vì số phần tử | Trong bài này chiều cao là số phần tử trong chuỗi lớn nhất; luôn nêu rõ quy ước. |
+| Dùng định lý Dilworth cho poset vô hạn mà không kiểm tra giả thiết | Các phát biểu trong bài áp dụng cho poset hữu hạn; trường hợp vô hạn cần điều kiện và dạng định lý thích hợp. |
 
-Trong một chuỗi tăng nghiêm ngặt:
+## 15. Tự kiểm tra
 
-$$
-A_0\subsetneq A_1\subsetneq\cdots\subsetneq A_m,
-$$
+**Câu 1.** Trong poset các ước dương của 6 theo quan hệ chia hết, hai phần tử 2 và 3 có so sánh được không?
 
-số phần tử của tập tăng ít nhất 1 sau mỗi bước. Các số lượng chỉ nằm trong:
+**Gợi ý:** Không. \(2\nmid3\) và \(3\nmid2\), nên \(2\parallel3\).
 
-$$
-0,1,\ldots,n.
-$$
+**Câu 2.** Với quan hệ bao hàm trên \(\mathcal{P}(\{1,2,3\})\), tập \(\{\{1\},\{2\},\{3\}\}\) là chuỗi hay phản chuỗi?
 
-Vì vậy chuỗi có nhiều nhất $n+1$ phần tử.
+**Gợi ý:** Là phản chuỗi vì không tập đơn nào là tập con của tập đơn khác.
 
-Liệt kê $U=\{u_1,\ldots,u_n\}$ và chọn:
+**Câu 3.** Một chuỗi cực đại có nhất thiết là chuỗi lớn nhất không?
 
-$$
-\varnothing
-\subsetneq\{u_1\}
-\subsetneq\{u_1,u_2\}
-\subsetneq\cdots
-\subsetneq U
-$$
+**Gợi ý:** Không. Chuỗi cực đại không thể thêm phần tử; chuỗi lớn nhất có kích thước lớn nhất trên toàn poset.
 
-đạt đúng $n+1$ phần tử. Do đó:
+**Câu 4.** Trong poset các ước của 6, chiều cao và chiều rộng lần lượt là bao nhiêu?
 
-$$
-h(\mathcal P(U))=n+1.
-$$
+**Gợi ý:** Chuỗi lớn nhất như \(\{1,2,6\}\) có 3 phần tử; phản chuỗi lớn nhất \(\{2,3\}\) có 2 phần tử. Do đó \(h=3\), \(w=2\).
 
-Với $n=0$, tập lũy thừa chỉ chứa $\varnothing$, nên chiều cao bằng 1, vẫn khớp công thức.
+**Câu 5.** Định lý Dilworth liên hệ chiều rộng với đại lượng nào?
 
-Các lớp tập con có cùng kích thước cho những phản chuỗi hữu ích. Chỉ ra một lớp như vậy cung cấp cận dưới cho chiều rộng; muốn kết luận đó là phản chuỗi lớn nhất còn cần thêm chứng minh cận trên.
+**Gợi ý:** Chiều rộng bằng số chuỗi ít nhất cần để phân hoạch một poset hữu hạn.
 
-## 12. Ứng dụng vào phụ thuộc tác vụ
+**Câu 6.** Trong một mô hình phụ thuộc tác vụ, hai tác vụ không so sánh được có chắc chắn chạy đồng thời không?
 
-Cho poset tác vụ, với:
+**Gợi ý:** Không. Chúng không bị ràng buộc thứ tự theo mô hình, nhưng thời lượng, tài nguyên và các ràng buộc ngoài mô hình vẫn có thể ngăn chạy đồng thời.
 
-$$
-x\prec y
-$$
+## 16. Kết nối với các chủ đề tiếp theo
 
-nghĩa là $x$ phải hoàn thành trước $y$, trực tiếp hoặc qua chuỗi tiên quyết.
+Chuỗi và phản chuỗi cho thấy một thứ tự bộ phận có thể chứa cả những quan hệ phụ thuộc lẫn những cặp phần tử không có thứ tự tương đối. Chiều cao đo chuỗi dài nhất; chiều rộng đo phản chuỗi lớn nhất. Định lý Dilworth và Mirsky liên hệ hai đại lượng này với cách phân hoạch poset thành các nhóm có cấu trúc đơn giản hơn.
 
-### 12.1. Chuỗi biểu diễn một dãy bắt buộc có thứ tự
-
-Nếu:
-
-$$
-x_1\prec x_2\prec\cdots\prec x_h,
-$$
-
-không thể hoàn thành các tác vụ đó theo thứ tự tùy ý. Chúng tạo một giới hạn về độ sâu phụ thuộc.
-
-Nếu mỗi tác vụ mất đúng một đơn vị thời gian, chuỗi $h$ tác vụ cần ít nhất $h$ đơn vị thời gian, dù có bao nhiêu bộ xử lý.
-
-### 12.2. Phản chuỗi không tự là tập đang sẵn sàng
-
-Giả sử A phải trước cả B và C, còn B,C không có quan hệ trước sau. Tập $\{B,C\}$ là phản chuỗi.
-
-Nhưng nếu A chưa hoàn thành, cả B lẫn C có thể chưa được chạy. Không có ràng buộc giữa chúng khác với việc mọi tiên quyết của chúng đã được đáp ứng.
-
-Nếu định nghĩa tác vụ sẵn sàng là chưa hoàn thành và mọi tác vụ đứng trước nó đều đã hoàn thành, thì tập các tác vụ sẵn sàng là một phản chuỗi. Nếu hai tác vụ sẵn sàng có quan hệ $x\prec y$, tác vụ y lại đòi x đã hoàn thành, trái với x còn sẵn sàng mà chưa hoàn thành.
-
-### 12.3. Phân lớp tạo một lịch theo mức trong mô hình đơn giản
-
-Dùng các lớp $L_i$ theo độ dài chuỗi kết thúc tại tác vụ. Mọi tiên quyết nghiêm ngặt có mức thấp hơn.
-
-Nếu tác vụ có thời lượng đơn vị và tài nguyên xử lý không giới hạn, có thể chạy toàn bộ lớp 1, rồi lớp 2, và tiếp tục. Lịch cần $h(P)$ lượt, đồng thời đạt cận dưới từ chuỗi dài nhất.
-
-Với thời lượng khác nhau hoặc giới hạn bộ xử lý, cần mô hình chi phí và tài nguyên bổ sung. Chiều rộng chỉ mô tả số lượng phần tử đôi một không bị quan hệ thứ tự bắt phải trước sau nhau.
-
-## 13. Ứng dụng vào các phương án nhiều tiêu chí
-
-Giả sử mỗi phương án được biểu diễn bằng một vectơ chi phí, và so sánh theo từng tọa độ: nhỏ hơn hoặc bằng ở mọi tiêu chí là không tốn hơn.
-
-Các vectơ không bị một vectơ khác nhỏ hơn nghiêm ngặt theo thứ tự này tạo một phản chuỗi. Nếu hai vectơ phân biệt trong nhóm so sánh được, vectơ lớn hơn sẽ bị vectơ nhỏ hơn lấn át và không còn đáp ứng điều kiện đã chọn.
-
-Phản chuỗi biểu diễn những phương án cần đánh đổi: có thể tốt hơn ở tiêu chí này nhưng kém hơn ở tiêu chí khác.
-
-Nếu sau đó dùng một tổng có trọng số hoặc thứ tự ưu tiên để chọn một phương án, ta đã bổ sung tiêu chí quyết định. Điều đó không làm các vectơ ban đầu tự trở nên so sánh được theo thứ tự từng tọa độ.
-
-## 14. Những lỗi thường gặp
-
-| Lỗi | Vấn đề | Cách sửa |
-|---|---|---|
-| Có một cặp không so sánh được rồi gọi cả tập là phản chuỗi | Chưa kiểm tra mọi cặp phân biệt | Dùng điều kiện đôi một |
-| Thấy vài phần tử theo thứ tự rồi gọi cả tập là chuỗi | Có thể còn cặp không so sánh được | Kiểm tra mọi cặp trong tập con |
-| Không có cạnh trực tiếp thì coi là không so sánh được | Sơ đồ có thể lược cạnh bắc cầu | Kiểm tra đường đi theo cả hai hướng |
-| Chuỗi phải đi qua mọi phần tử ở giữa | Không nằm trong định nghĩa | Chỉ cần mọi cặp trong chuỗi so sánh được |
-| Cực đại thì lớn nhất về kích thước | Không mở rộng được chưa chắc tối ưu | Tách bao hàm và số phần tử |
-| Chỉ chỉ ra một chuỗi rồi khẳng định chiều cao | Mới có cận dưới | Bổ sung cận trên hoặc phân hoạch phù hợp |
-| Phản chuỗi thì chạy được ngay | Có thể còn tiên quyết ngoài phản chuỗi | Kiểm tra trạng thái hoàn thành của các tiên quyết |
-| Đếm cạnh thay phần tử mà không nêu quy ước | Lệch một đơn vị ở chiều cao | Ghi rõ thước đo đang dùng |
-| Dùng cùng lực lượng để loại bao hàm với tập vô hạn | Tập vô hạn có thể cùng lực lượng với tập con thực sự | Giữ giả thiết hữu hạn khi so kích thước tập con |
-
-## 15. Bài tập tự kiểm tra
-
-### Bài 1: Chuỗi hay phản chuỗi?
-
-Trong các ước dương của 12 với thứ tự chia hết, phân loại $\{1,3,12\}$ và $\{3,4\}$.
-
-**Gợi ý đáp án:** $\{1,3,12\}$ là chuỗi vì $1\mid3\mid12$. Tập $\{3,4\}$ là phản chuỗi vì 3 và 4 không chia hết nhau.
-
-### Bài 2: Không thuộc cả hai loại
-
-Vì sao $\{2,4,6\}$ không là chuỗi và cũng không là phản chuỗi dưới quan hệ chia hết?
-
-**Gợi ý đáp án:** 4 và 6 không so sánh được nên không là chuỗi; 2 chia hết 4 nên không là phản chuỗi.
-
-### Bài 3: Chuỗi dài nhất trong tập lũy thừa
-
-Nếu $|U|=4$, chiều cao của $\mathcal P(U)$ dưới bao hàm bằng bao nhiêu theo quy ước đếm phần tử?
-
-**Gợi ý đáp án:** 5. Có thể bắt đầu từ tập rỗng và thêm một phần tử mỗi lần cho đến đủ 4 phần tử; không thể có nhiều hơn 5 kích thước khác nhau trong một chuỗi tăng nghiêm ngặt.
-
-### Bài 4: Xác nhận chiều rộng bằng cận hai phía
-
-Bạn tìm được phản chuỗi có 3 phần tử và phân hoạch poset thành 3 chuỗi. Có thể kết luận gì?
-
-**Gợi ý đáp án:** chiều rộng bằng 3. Phản chuỗi cho cận dưới 3, còn phân hoạch cho cận trên 3.
-
-### Bài 5: Phản chuỗi và tác vụ sẵn sàng
-
-Có các phụ thuộc $A\prec B$, $A\prec C$. Khi chưa tác vụ nào hoàn thành, $\{B,C\}$ có là phản chuỗi không? Có phải tập tác vụ sẵn sàng không?
-
-**Gợi ý đáp án:** có là phản chuỗi nếu không có quan hệ khác giữa B,C. Nhưng cả hai còn cần A, nên chưa sẵn sàng theo quy tắc mọi tiên quyết phải hoàn thành.
-
-### Bài 6: Một cận đếm
-
-Một poset hữu hạn có 13 phần tử và chiều cao không quá 4. Có thể chiều rộng chỉ bằng 3 không?
-
-**Gợi ý đáp án:** không. Khi đó $|P|\le h(P)w(P)\le4\cdot3=12$, mâu thuẫn. Chiều rộng phải ít nhất 4.
-
-## 16. Quy trình phân tích chuỗi và phản chuỗi
-
-Có thể thực hiện theo thứ tự:
-
-1. Xác định quan hệ thứ tự đầy đủ, không chỉ các cạnh đang vẽ.
-2. Với một tập con, kiểm tra mọi cặp phân biệt có so sánh được hay không.
-3. Phân biệt chuỗi, phản chuỗi và trường hợp không thuộc cả hai.
-4. Khi tối ưu kích thước, tách cực đại theo bao hàm với lớn nhất về số phần tử.
-5. Dùng chuỗi hoặc phản chuỗi cụ thể để tạo cận dưới.
-6. Dùng phân hoạch phù hợp để tạo cận trên.
-7. Khi áp dụng vào tác vụ, bổ sung trạng thái sẵn sàng, thời lượng và tài nguyên theo đúng yêu cầu.
-
-Chuỗi cho thấy phần quan hệ có thể sắp thành một trật tự tuyến tính bên trong poset. Phản chuỗi cho thấy các phần tử mà thứ tự chưa ràng buộc theo từng cặp. Hai cấu trúc kết hợp giúp mô tả độ sâu, độ rộng và những lựa chọn cần được quyết định thêm trong một mô hình thứ tự bộ phận.
+Trong khoa học máy tính, các khái niệm này hỗ trợ mô hình hóa phụ thuộc tác vụ, phân tích khả năng song song, tổ chức cấu hình và hiểu cấu trúc bao hàm. Khi giải một bài toán, hãy luôn xác định quan hệ thứ tự trước; sau đó mới kết luận hai phần tử có so sánh được hay không, một tập có phải chuỗi hay phản chuỗi, và kích thước lớn nhất của các cấu trúc đó.

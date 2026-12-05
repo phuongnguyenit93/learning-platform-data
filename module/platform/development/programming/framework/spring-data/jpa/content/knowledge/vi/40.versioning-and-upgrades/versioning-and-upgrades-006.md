@@ -35,7 +35,7 @@ Cần xác định version thực tế của ít nhất:
 
 Không nâng riêng spring-data-jpa lên một version mới nếu BOM của Spring Boot vẫn quản lý release train cũ. Các module Spring Data cùng release train được kiểm thử và phát hành tương thích với nhau.
 
-Tại thời điểm biên soạn, tài liệu Spring Data JPA công bố dòng 4.1.x là stable mới nhất; ví dụ dưới đây chỉ dùng API có mốc phiên bản được nêu rõ. Hãy kiểm tra patch version và ma trận tương thích trong tài liệu chính thức trước khi thay đổi build.
+Tài liệu Spring Data JPA theo dõi cả nhánh 3.x GA và các thay đổi tiếp nối ở nhánh 4.x; các ví dụ dưới đây luôn nêu rõ mốc phiên bản của từng API. Hãy kiểm tra patch version và ma trận tương thích trong tài liệu chính thức trước khi thay đổi build.
 
 ## 2. Bản đồ API theo phiên bản
 
@@ -177,11 +177,11 @@ Scroll API được thiết kế để đọc một tập kết quả lớn thà
 
 Các thành phần chính:
 
-- Window<T>: một cửa sổ kết quả hiện tại.
+- `Window<T>`: một cửa sổ kết quả hiện tại.
 - ScrollPosition: vị trí để tiếp tục đọc.
 - OffsetScrollPosition: vị trí theo offset.
 - KeysetScrollPosition: vị trí dựa trên giá trị của các cột sắp xếp.
-- WindowIterator<T>: iterator tự quản lý việc gọi các Window tiếp theo.
+- `WindowIterator<T>`: iterator tự quản lý việc gọi các Window tiếp theo.
 
 Một query scrolling cần có:
 
@@ -366,7 +366,7 @@ Nếu cần scrolling cho query có JPQL phức tạp, native SQL hoặc procedu
 
 Window là abstraction phân đoạn query bằng nhiều lần thực thi. Mỗi lần gọi trả một chunk hữu hạn và vị trí tiếp tục.
 
-Stream<T> có thể giữ tài nguyên JDBC/result set mở trong khi tiêu thụ. Phải đóng Stream bằng try-with-resources:
+`Stream<T>` có thể giữ tài nguyên JDBC/result set mở trong khi tiêu thụ. Phải đóng Stream bằng try-with-resources:
 
 ~~~java
 try (Stream<Customer> stream = repository.streamAllByStatus(
@@ -405,8 +405,8 @@ public static Specification<Customer> hasStatus(
 
 Ba tham số:
 
-- Root<T>: entity root đang truy vấn.
-- CriteriaQuery<?>: query tổng thể; có thể dùng để tạo subquery hoặc điều chỉnh query-level behavior.
+- `Root<T>`: entity root đang truy vấn.
+- `CriteriaQuery<?>`: query tổng thể; có thể dùng để tạo subquery hoặc điều chỉnh query-level behavior.
 - CriteriaBuilder: tạo predicate như equal, like, greaterThan, and, or, isNull.
 
 Specification phù hợp khi cần predicate gắn với query cụ thể, hoặc cần dùng CriteriaQuery để xây subquery, distinct hay logic query-bound.
@@ -985,7 +985,7 @@ Việc chọn API mới phải bắt đầu từ version thực tế và hình d
 
 ## Tài liệu tham khảo
 
-- [Spring Data JPA 4.1 — Query Methods and Scrolling](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
+- [Spring Data JPA — Query Methods and Scrolling](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
 - [Spring Data JPA — Specifications](https://docs.spring.io/spring-data/jpa/reference/jpa/specifications.html)
 - [Spring Data Commons — Defining Query Methods, Paging and Limiting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html)
 - [Spring Data Commons — ScrollPosition API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/domain/ScrollPosition.html)

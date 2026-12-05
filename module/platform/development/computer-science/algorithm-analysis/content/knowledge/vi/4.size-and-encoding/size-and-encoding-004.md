@@ -1,306 +1,336 @@
 # Kích thước mảng, độ dài chuỗi và độ dài của mỗi phần tử
 
-Khi phân tích một thuật toán, ký hiệu \(n\) thường được dùng để chỉ kích thước đầu vào. Tuy nhiên, “kích thước” có thể mang nhiều nghĩa. Với một mảng, \(n\) thường là số phần tử. Với một tập chuỗi, số chuỗi cũng có thể là \(n\), nhưng mỗi chuỗi lại có độ dài riêng. Một mảng gồm một nghìn số nguyên máy và một mảng gồm một nghìn tài liệu văn bản có cùng số phần tử, nhưng lượng dữ liệu cần đọc, lưu trữ và xử lý có thể chênh lệch rất lớn.
+Khi phân tích thuật toán, ký hiệu \(n\) thường được dùng để chỉ kích thước đầu vào. Cách ký hiệu này thuận tiện với mảng số nguyên có độ rộng cố định: mảng có \(n\) phần tử thì dung lượng dữ liệu thường tỷ lệ với \(n\). Nhưng với mảng chứa chuỗi, bản ghi hoặc các cấu trúc có độ dài biến đổi, chỉ biết số phần tử là chưa đủ. Hai mảng cùng có \(n\) phần tử có thể khác nhau rất nhiều về số ký tự, số byte, dung lượng bộ nhớ và lượng công việc cần thực hiện.
 
-Để phân tích đúng, cần mô tả cả **số lượng phần tử** lẫn **kích thước của từng phần tử**. Bài học này dùng \(n\) cho số phần tử, \(L_i\) cho độ dài phần tử thứ \(i\), \(L_{\max}\) cho độ dài lớn nhất và \(N\) cho tổng độ dài dữ liệu. Những tham số này giúp diễn đạt chính xác chi phí của việc duyệt, so sánh, tìm kiếm, sao chép và lưu trữ dữ liệu có kích thước biến đổi.
+Bài học thuộc chương **Quy mô và mã hóa** của học phần phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán. Nội dung tập trung vào cách mô tả kích thước mảng, độ dài chuỗi và độ dài từng phần tử để xây dựng mô hình chi phí chính xác hơn.
 
-## 1. Kích thước mảng: số phần tử, độ dài và sức chứa
+Sau bài học, người học có thể:
 
-Với một mảng một chiều, **độ dài logic** là số phần tử hiện đang thuộc dữ liệu. Ta ký hiệu số lượng này là \(n\). Trong một số cấu trúc, vùng nhớ đã cấp phát có thể chứa được nhiều phần tử hơn số phần tử hiện có. Sức chứa đó thường được gọi là capacity và ký hiệu là \(C\), với \(C\geq n\).
+- Phân biệt số lượng phần tử với tổng kích thước dữ liệu mà các phần tử chiếm.
+- Dùng các tham số \(n\), \(L_i\), \(L_{\max}\), \(S\) và số byte để mô tả mảng có phần tử độ dài biến đổi.
+- Giải thích sự khác nhau giữa độ dài theo byte, đơn vị mã, điểm mã Unicode và ký tự hiển thị.
+- Xác định khi nào truy cập phần tử mảng có chi phí hằng số và khi nào phải tính thêm chi phí xử lý nội dung.
+- Phân tích chi phí so sánh, tìm kiếm, duyệt và sắp xếp chuỗi theo độ dài của từng chuỗi.
+- Mô tả kích thước bộ nhớ và hàm thời gian bằng đủ các tham số cần thiết.
 
-| Đại lượng | Ý nghĩa | Dùng để phân tích |
+## 1. Vì sao số phần tử chưa mô tả đủ kích thước?
+
+Xét hai mảng đều có 1.000 phần tử:
+
+- Mảng thứ nhất chứa 1.000 số nguyên 32 bit.
+- Mảng thứ hai chứa 1.000 chuỗi, mỗi chuỗi có thể dài từ 1 đến 100.000 ký tự.
+
+Nếu chỉ dùng \(n=1.000\), hai đầu vào có cùng kích thước theo số phần tử. Tuy nhiên, mảng số nguyên có lượng dữ liệu gần như cố định, còn mảng chuỗi có thể chứa từ vài nghìn đến hàng trăm triệu ký tự. Một thuật toán chỉ đếm số phần tử được duyệt có thể có thời gian \(O(n)\), nhưng nếu nó đọc hoặc so sánh toàn bộ ký tự thì chi phí còn phụ thuộc tổng độ dài chuỗi.
+
+Vì vậy, cần phân biệt:
+
+- **Số lượng phần tử:** có bao nhiêu phần tử hoặc bản ghi.
+- **Độ dài của một phần tử:** một chuỗi, số nguyên lớn hoặc bản ghi có bao nhiêu đơn vị dữ liệu.
+- **Tổng độ dài:** toàn bộ nội dung của tất cả phần tử cộng lại.
+- **Kích thước biểu diễn:** số byte hoặc số từ máy thực sự được dùng để lưu trữ hay truyền dữ liệu.
+
+Một mô hình phân tích tốt chọn tham số theo công việc thuật toán thực hiện. Nếu thuật toán chỉ đếm số chuỗi, \(n\) có thể đủ. Nếu nó duyệt tất cả ký tự, tổng độ dài là tham số quan trọng. Nếu nó tìm chuỗi dài nhất, độ dài lớn nhất cũng có thể cần được giữ riêng.
+
+## 2. Mảng có phần tử kích thước cố định
+
+Với mảng gồm \(n\) phần tử, mỗi phần tử có kích thước cố định \(w\) byte, lượng dữ liệu phần tử là:
+
+\[
+M(n)=n\cdot w
+\]
+
+Ví dụ, một mảng gồm \(n\) số nguyên 32 bit có \(w=4\) byte, nên dữ liệu phần tử chiếm \(4n\) byte. Nếu bỏ qua phần tiêu đề và phần quản lý của cấu trúc mảng, bộ nhớ tăng tuyến tính theo \(n\), tức \(\Theta(n)\).
+
+Trong mảng lưu liên tục, địa chỉ phần tử thứ \(i\) có thể được tính bằng:
+
+\[
+\operatorname{addr}(A[i])=
+\operatorname{base}(A)+i\cdot w
+\]
+
+Do \(w\) cố định và phép tính địa chỉ được xem là hằng số trong mô hình RAM, truy cập một phần tử theo chỉ số có chi phí \(O(1)\). Điều này không có nghĩa mọi thao tác trên phần tử đều có chi phí \(O(1)\). Nếu phần tử là một chuỗi hoặc một số nguyên lớn được tham chiếu qua địa chỉ, việc đọc toàn bộ nội dung của nó vẫn phụ thuộc độ dài.
+
+Khi duyệt toàn bộ mảng số nguyên có kích thước cố định, mỗi phần tử được xử lý trong thời gian hằng số, tổng thời gian thường là \(\Theta(n)\). Nếu mỗi lần xử lý phần tử còn gọi một thủ tục có chi phí phụ thuộc dữ liệu, cần cộng thêm chi phí của thủ tục đó.
+
+## 3. Độ dài của chuỗi là gì?
+
+Từ “ký tự” có thể chỉ những đơn vị khác nhau. Khi phân tích thuật toán trên văn bản, phải nêu rõ đang đếm đơn vị nào.
+
+### 3.1. Byte
+
+Byte là đơn vị lưu trữ và truyền dữ liệu. Một chuỗi được mã hóa UTF-8 có thể dùng số byte khác nhau cho các ký tự khác nhau. Ký tự ASCII thường chiếm một byte, còn nhiều ký tự ngoài ASCII chiếm từ hai đến bốn byte. Vì vậy, số byte không nhất thiết bằng số ký tự mà người đọc nhìn thấy.
+
+Nếu mục tiêu là ước lượng dung lượng tệp, bộ nhớ đệm hoặc lượng dữ liệu truyền qua mạng, số byte thường là đơn vị trực tiếp nhất.
+
+### 3.2. Đơn vị mã và điểm mã Unicode
+
+Một hệ mã hóa biểu diễn văn bản bằng các đơn vị mã. UTF-16 dùng các đơn vị mã 16 bit; một điểm mã Unicode ngoài mặt phẳng cơ bản có thể cần một cặp đơn vị mã. UTF-8 dùng các chuỗi byte có độ dài biến đổi.
+
+**Điểm mã Unicode** là một giá trị trong không gian mã Unicode. Số điểm mã có thể gần với điều người học gọi là số ký tự, nhưng vẫn không luôn bằng số ký tự hiển thị.
+
+### 3.3. Cụm tự vị và ký tự hiển thị
+
+Một ký tự người dùng cảm nhận được có thể gồm nhiều điểm mã, chẳng hạn chữ cái kết hợp với dấu phụ hoặc một biểu tượng được tạo từ nhiều thành phần. Các thành phần này có thể được hiển thị như một cụm tự vị duy nhất.
+
+Ví dụ, chữ có dấu có thể được biểu diễn bằng một điểm mã dựng sẵn hoặc bằng chữ cái và dấu kết hợp. Hai biểu diễn có thể trông giống nhau nhưng có số điểm mã và số byte khác nhau. Nếu bài toán yêu cầu đếm ký tự hiển thị, cần dùng quy tắc phân đoạn cụm tự vị; đếm byte hay điểm mã không trả lời chính xác câu hỏi đó.
+
+| Đơn vị đo | Trả lời câu hỏi nào? | Ứng dụng thường gặp |
 |---|---|---|
-| \(n\) | Số phần tử đang có trong mảng | Số lần lặp khi duyệt các phần tử |
-| \(C\) | Số vị trí có thể chứa trong vùng nhớ đã cấp phát | Dung lượng vùng nhớ được cấp phát |
-| \(w\) | Kích thước một phần tử theo byte hoặc bit | Dung lượng dữ liệu phần tử cố định |
+| Byte | Dữ liệu chiếm hoặc truyền bao nhiêu byte? | Tệp, mạng, bộ nhớ |
+| Đơn vị mã | Chuỗi dùng bao nhiêu đơn vị trong cách mã hóa? | Cài đặt chuỗi theo UTF-8, UTF-16 hoặc mã hóa khác |
+| Điểm mã Unicode | Chuỗi có bao nhiêu điểm mã? | Xử lý văn bản theo điểm mã |
+| Cụm tự vị | Người dùng nhìn thấy bao nhiêu ký tự hiển thị? | Giao diện, giới hạn ký tự hiển thị |
 
-Nếu mỗi phần tử có kích thước cố định \(w\) byte và mảng lưu trực tiếp \(n\) phần tử, vùng dữ liệu chiếm:
+Không có một cách đếm độ dài phù hợp cho mọi mục tiêu. Trước khi phân tích, hãy xác định thuật toán thao tác trên byte, đơn vị mã, điểm mã hay cụm tự vị. Cùng một chuỗi có thể có độ dài khác nhau theo các cách đo này.
 
-\[
-S(n)=n\cdot w
-\]
+## 4. Mô tả mảng chuỗi bằng nhiều tham số
 
-Với \(w\) là hằng số, dung lượng này là \(\Theta(n)\). Nếu tính cả vùng nhớ đã cấp phát, dung lượng phần tử là \(Cw\), có thể lớn hơn \(nw\). Vì vậy, khi báo cáo bộ nhớ cần phân biệt dữ liệu đang dùng với dung lượng đã cấp phát.
+Giả sử mảng \(A\) có \(n\) chuỗi. Gọi:
 
-Ví dụ, một mảng có 1.000 phần tử số nguyên 8 byte có 8.000 byte dữ liệu phần tử. Nếu cấu trúc đã cấp phát chỗ cho 2.048 phần tử, vùng chứa phần tử có dung lượng 16.384 byte, chưa kể metadata hoặc phần quản lý của môi trường chạy.
-
-### Mảng có phần tử kích thước cố định
-
-Với mảng số nguyên máy, mảng số thực có độ chính xác cố định hoặc mảng các bản ghi có kích thước cố định, có thể dùng \(n\) làm tham số chính. Duyệt toàn bộ mảng cần \(\Theta(n)\) lần xử lý phần tử. Truy cập phần tử theo chỉ số trong mô hình mảng truy cập ngẫu nhiên thường có chi phí \(O(1)\).
-
-Kết luận này dựa trên giả định rằng mỗi phần tử chiếm số byte cố định và thao tác trên phần tử được tính theo mô hình đã chọn. Nếu một phần tử thực chất chứa một vùng dữ liệu lớn, chẳng hạn một chuỗi hoặc một mảng con, chỉ đếm số phần tử bên ngoài sẽ chưa mô tả hết chi phí.
-
-### Mảng có cấu trúc lồng nhau
-
-Một mảng có thể chứa các mảng con với độ dài khác nhau. Gọi \(n\) là số mảng con và \(L_i\) là số phần tử trong mảng con thứ \(i\). Tổng số phần tử ở tầng trong là:
-
-\[
-N=\sum_{i=1}^{n}L_i
-\]
-
-Nếu duyệt mọi phần tử ở cả hai tầng, thời gian là \(\Theta(n+N)\), hoặc \(\Theta(N)\) khi mỗi mảng con có ít nhất một phần tử và do đó \(N\geq n\). Nếu các mảng con có thể rỗng, biểu thức \(\Theta(n+N)\) thể hiện cả chi phí duyệt danh sách ngoài lẫn tổng số phần tử bên trong.
-
-Ví dụ, một bảng dữ liệu có 100 hàng nhưng mỗi hàng có số cột khác nhau. Số hàng là 100; tổng số ô là tổng số cột của tất cả các hàng. Thuật toán xử lý từng ô cần được phân tích theo tổng số ô, không chỉ theo số hàng.
-
-## 2. Độ dài của từng phần tử và tổng kích thước dữ liệu
-
-Với một dãy gồm \(n\) phần tử có độ dài thay đổi, đặt:
-
-- \(L_i\): độ dài của phần tử thứ \(i\).
+- \(L_i\): độ dài chuỗi thứ \(i\), theo đơn vị đã chọn.
 - \(L_{\max}=\max_{1\leq i\leq n}L_i\): độ dài lớn nhất.
-- \(L_{\min}=\min_{1\leq i\leq n}L_i\): độ dài nhỏ nhất.
-- \(N=\sum_{i=1}^{n}L_i\): tổng độ dài của tất cả phần tử.
-- \(\bar L=N/n\): độ dài trung bình nếu \(n>0\).
+- \(S=\sum_{i=1}^{n}L_i\): tổng độ dài của tất cả chuỗi.
+- \(L_{\text{avg}}=S/n\): độ dài trung bình khi \(n>0\).
 
-Tổng kích thước \(N\) thường là tham số quan trọng khi thuật toán phải đọc hoặc xử lý toàn bộ nội dung của mọi phần tử.
-
-Ví dụ, có ba chuỗi:
-
-    ["cat", "algorithm", "AI"]
-
-Số chuỗi là \(n=3\). Nếu đo độ dài theo số ký tự ASCII, các độ dài lần lượt là 3, 9 và 2. Khi đó:
+Khi đó:
 
 \[
-L_{\max}=9,\qquad N=3+9+2=14
+S=nL_{\text{avg}}
+\qquad\text{và}\qquad
+S\leq nL_{\max}
 \]
 
-Một vòng lặp chỉ xử lý từng chuỗi như một đối tượng có thể thực hiện 3 lần. Nhưng nếu thuật toán phải đọc mọi ký tự thì tổng số ký tự được xử lý là 14.
-
-### Quan hệ giữa các tham số
-
-Với \(n>0\), ta có:
+Ví dụ, mảng có bốn chuỗi với độ dài lần lượt là 2, 5, 5 và 8. Ta có:
 
 \[
-nL_{\min}\leq N\leq nL_{\max}
+n=4,\quad L_{\max}=8,\quad S=2+5+5+8=20
 \]
 
-Và:
+Một thuật toán duyệt bốn phần tử có thể thực hiện \(O(n)\) thao tác kiểm tra phần tử. Nhưng nếu nó đọc mọi ký tự thì công việc là \(O(S)\), tức \(O(20)\) trong ví dụ. Với đầu vào tổng quát, phải giữ \(S\) như một tham số thay vì thay bằng \(n\).
+
+Trong nhiều phân tích, có thể dùng \(n\) và \(L_{\max}\) để tạo một cận đơn giản:
 
 \[
-L_{\min}\leq\bar L\leq L_{\max}
+S\leq nL_{\max}
 \]
 
-Các quan hệ này giúp chuyển đổi giữa cách biểu diễn theo độ dài tối đa và theo tổng độ dài. Nếu mọi phần tử có cùng độ dài \(L\), thì \(N=nL\). Nếu độ dài biến đổi lớn, dùng \(N\) thường phản ánh chính xác lượng dữ liệu cần xử lý hơn.
+Do đó, thuật toán xử lý mọi ký tự có thời gian \(O(nL_{\max})\). Đây là cận trên theo độ dài lớn nhất; nó có thể lỏng nếu chỉ một vài chuỗi dài còn phần lớn chuỗi rất ngắn. Dùng \(S\) thường mô tả chính xác hơn tổng công việc thực sự.
 
-Không nên mặc định \(L_{\max}\) là hằng số. Với dữ liệu do người dùng cung cấp, một chuỗi có thể dài tùy ý theo kích thước đầu vào. Chỉ khi đặc tả hoặc định dạng dữ liệu đặt giới hạn cố định cho độ dài phần tử, ta mới có thể xem \(L_{\max}=O(1)\).
+Khi \(n=0\), mảng rỗng và không có \(L_{\text{avg}}\) theo định nghĩa phép chia trên. Có thể đặt \(S=0\), còn độ dài lớn nhất không cần xác định hoặc quy ước riêng. Cần tránh chia cho \(n\) nếu chưa xử lý trường hợp mảng rỗng.
 
-## 3. Độ dài chuỗi được đo như thế nào?
+## 5. Mảng chứa bản ghi hoặc phần tử có độ dài biến đổi
 
-Từ “độ dài chuỗi” có thể chỉ số byte, số đơn vị mã hóa, số điểm mã Unicode hoặc số ký tự người dùng nhìn thấy. Các đại lượng này không phải lúc nào cũng bằng nhau.
-
-### Byte, code unit, code point và grapheme cluster
-
-- **Byte:** đơn vị lưu trữ dữ liệu. Một chuỗi UTF-8 có thể dùng từ 1 đến 4 byte cho mỗi điểm mã Unicode hợp lệ.
-- **Code unit:** đơn vị cơ bản của một cách mã hóa. UTF-16 dùng code unit 16 bit; một số điểm mã cần một cặp surrogate gồm hai code unit.
-- **Code point:** một giá trị mã Unicode. Một ký tự hiển thị có thể gồm nhiều điểm mã.
-- **Grapheme cluster:** một nhóm điểm mã thường được hiển thị như một ký tự mà người dùng cảm nhận, ví dụ một chữ cái kết hợp với dấu.
-
-Ví dụ, một chữ cái có dấu có thể được biểu diễn bằng một điểm mã dựng sẵn hoặc bằng chữ cái cơ sở cộng với dấu kết hợp. Hai chuỗi nhìn giống nhau có thể có số điểm mã và số byte khác nhau. Emoji cũng có thể gồm nhiều điểm mã kết hợp với nhau.
-
-Do đó, trước khi dùng \(L_i\), cần ghi rõ đang đo:
-
-1. Số byte trong biểu diễn lưu trữ.
-2. Số code unit của môi trường lập trình.
-3. Số điểm mã Unicode.
-4. Số grapheme cluster theo cách người dùng cảm nhận.
-
-Phân tích đọc tệp hoặc truyền dữ liệu thường dùng số byte. Thuật toán xử lý văn bản có thể dùng code point hoặc grapheme cluster tùy yêu cầu. Một hàm lấy độ dài chuỗi trong ngôn ngữ lập trình có thể trả về code unit thay vì số ký tự hiển thị; cần kiểm tra đúng ngữ nghĩa của hàm.
-
-### Ví dụ về UTF-8
-
-Giả sử một chuỗi có 10 điểm mã ASCII và 5 điểm mã thuộc nhóm cần 3 byte trong UTF-8. Chuỗi có 15 điểm mã nhưng kích thước mã hóa là:
+Mảng không nhất thiết chứa chuỗi thuần túy. Một phần tử có thể là bản ghi gồm tên, địa chỉ, mô tả và danh sách nhãn. Gọi \(L_i\) là tổng kích thước nội dung biến đổi của bản ghi thứ \(i\). Khi duyệt mọi trường văn bản của mọi bản ghi, tổng lượng nội dung cần đọc có thể tỷ lệ với:
 
 \[
-10\cdot1+5\cdot3=25\text{ byte}
+S=\sum_{i=1}^{n}L_i
 \]
 
-Nếu đọc tệp, sao chép chuỗi hoặc gửi qua mạng, chi phí dữ liệu phụ thuộc 25 byte. Nếu bài toán đếm số điểm mã, tham số độ dài tương ứng là 15. Hai phép đo đều đúng cho mục tiêu riêng.
+Nếu mỗi bản ghi còn có một phần cấu trúc cố định \(h\) byte, kích thước dữ liệu có dạng gần:
 
-## 4. Chi phí của các thao tác trên mảng và phần tử biến độ dài
+\[
+M(n)=nh+\sum_{i=1}^{n}L_i
+\]
 
-Khi phần tử có kích thước cố định, nhiều thao tác thường được mô tả theo \(n\). Khi phần tử có kích thước thay đổi, chi phí cần tính thêm lượng dữ liệu được xử lý.
+Biểu thức này chưa tính tiêu đề tệp, con trỏ, bảng chỉ mục, căn chỉnh bộ nhớ và chi phí quản lý đối tượng. Khi phân tích tiệm cận, các phần cố định trên mỗi bản ghi thường tạo thành số hạng \(O(n)\); phần nội dung biến đổi tạo thành số hạng \(O(S)\).
 
-| Thao tác | Mảng phần tử cố định | Phần tử có độ dài thay đổi |
-|---|---|---|
-| Duyệt mọi phần tử | \(\Theta(n)\) | \(\Theta(n)\) nếu chỉ thăm mỗi phần tử; \(\Theta(n+N)\) nếu đọc toàn bộ nội dung |
-| Tính tổng độ dài | Không cần nếu độ dài cố định | \(\Theta(n)\) nếu chỉ đọc metadata độ dài; \(\Theta(n+N)\) nếu phải quét nội dung để xác định độ dài |
-| Sao chép toàn bộ dữ liệu | \(\Theta(n)\) phần tử | \(\Theta(n+N)\) nếu sao chép cả cấu trúc và nội dung |
-| So sánh hai phần tử | \(O(1)\) với phần tử máy cố định | Phụ thuộc số byte hoặc ký tự cần kiểm tra |
-| Tìm phần tử | Có thể là \(O(n)\) phép so sánh | Cộng thêm chi phí so sánh từng phần tử |
+Với mảng hai chiều thông thường có \(r\) hàng và \(c\) cột, số phần tử là \(rc\). Nhưng một mảng răng cưa có độ dài từng hàng \(c_i\) có tổng số phần tử:
 
-### Duyệt và xử lý toàn bộ nội dung
+\[
+E=\sum_{i=1}^{r}c_i
+\]
 
-Nếu chỉ đếm số đối tượng trong mảng, vòng lặp có \(n\) lần. Nếu mỗi lần lặp đọc toàn bộ chuỗi ở vị trí đó, tổng số ký tự hoặc byte được đọc là \(N\). Cận thời gian theo lượng dữ liệu là \(O(n+N)\).
+Nếu duyệt tất cả phần tử, thời gian là \(\Theta(r+E)\), bao gồm công việc đi qua các hàng. Không nên thay \(E\) bằng \(rc\) nếu các hàng không có cùng độ dài.
 
-Ví dụ:
+## 6. Kích thước bộ nhớ của mảng chuỗi
 
+Một mảng chuỗi thường có ít nhất hai lớp dữ liệu:
+
+1. Vùng lưu các phần tử mảng, chẳng hạn các tham chiếu hoặc con trỏ đến chuỗi.
+2. Vùng lưu nội dung của từng chuỗi.
+
+Nếu mỗi tham chiếu chiếm \(p\) byte và tổng nội dung chuỗi chiếm \(S_b\) byte, dung lượng gần đúng có dạng:
+
+\[
+M(n)=np+S_b+M_{\text{phụ}}
+\]
+
+Trong đó \(M_{\text{phụ}}\) gồm phần quản lý đối tượng, độ dài chuỗi, căn chỉnh, bảng băm hoặc thông tin khác. Nếu chuỗi có ký tự kết thúc, độ dài lưu trữ có thể còn thêm byte hoặc đơn vị mã cho ký tự đó.
+
+Với biểu diễn đóng gói liên tục, nội dung chuỗi có thể được đặt nối tiếp nhau cùng một bảng độ lệch. Khi đó bảng độ lệch thường cần \(O(n)\) mục, còn vùng nội dung cần \(O(S_b)\) byte. Tổng dung lượng vẫn có dạng \(O(n+S_b)\), bỏ qua hằng số theo kích thước tham chiếu và độ lệch.
+
+Truy cập phần tử mảng chuỗi theo chỉ số có thể là \(O(1)\) nếu mảng lưu tham chiếu cố định hoặc có bảng độ lệch cho phép xác định vị trí bắt đầu. Tuy nhiên, đọc toàn bộ chuỗi vẫn tốn thời gian tỷ lệ với độ dài của chuỗi. Nếu biểu diễn đóng gói không có bảng độ lệch, tìm điểm bắt đầu chuỗi thứ \(i\) có thể phải cộng độ dài các chuỗi trước đó, dẫn đến chi phí phụ thuộc số phần tử đã đi qua.
+
+Điều này cho thấy phải phân biệt **chi phí định vị phần tử** với **chi phí đọc và xử lý nội dung phần tử**. Mô hình RAM thường xem phép truy cập tham chiếu hoặc một từ là hằng số; nó không làm cho việc sao chép một chuỗi dài trở thành thao tác hằng số.
+
+## 7. Chi phí của các thao tác trên chuỗi
+
+Độ dài phần tử ảnh hưởng trực tiếp đến nhiều phép toán thường gặp.
+
+### 7.1. Duyệt mọi ký tự
+
+Một vòng lặp xử lý từng ký tự của chuỗi \(i\) cần \(\Theta(L_i)\) thời gian nếu mỗi ký tự được xử lý trong thời gian hằng số. Duyệt toàn bộ mảng chuỗi cần:
+
+\[
+T(n,S)=\Theta(n+S)
+\]
+
+Số hạng \(n\) tính chi phí đi qua các phần tử; số hạng \(S\) tính công việc xử lý ký tự. Nếu mỗi chuỗi luôn có ít nhất một ký tự thì \(S\geq n\) và có thể rút gọn thành \(\Theta(S)\). Với chuỗi rỗng, giữ cả hai số hạng sẽ an toàn hơn.
+
+### 7.2. So sánh hai chuỗi
+
+So sánh từ điển thường kiểm tra từng cặp ký tự cho đến khi gặp cặp khác nhau hoặc một chuỗi kết thúc. Với hai chuỗi có độ dài \(a\) và \(b\), số ký tự được kiểm tra không vượt quá \(\min(a,b)+1\), nếu tính cả bước xác định một chuỗi là tiền tố của chuỗi kia. Vì thế, cận thời gian là:
+
+\[
+O(\min(a,b)+1)
+\]
+
+Trường hợp xấu nhất xảy ra khi hai chuỗi có đoạn đầu rất dài giống nhau hoặc một chuỗi là tiền tố của chuỗi còn lại. Nếu cả hai có độ dài tối đa \(L_{\max}\), có thể dùng cận đơn giản \(O(L_{\max})\) cho một phép so sánh.
+
+### 7.3. Sao chép và nối chuỗi
+
+Sao chép một chuỗi dài \(L\) thường cần \(\Theta(L)\) thời gian và thêm \(\Theta(L)\) bộ nhớ cho bản sao, nếu tạo vùng chứa mới. Nối hai chuỗi dài \(a\) và \(b\) theo cách tạo chuỗi mới thường cần sao chép \(a+b\) đơn vị nội dung, nên chi phí là \(\Theta(a+b)\).
+
+Nếu lặp đi lặp lại thao tác nối vào một chuỗi bất biến mà mỗi lần tạo bản sao mới, tổng số ký tự được sao chép có thể tăng nhanh. Ví dụ, nối lần lượt \(n\) ký tự đơn vào chuỗi mới ở mỗi bước có thể sao chép:
+
+\[
+1+2+\cdots+n=\frac{n(n+1)}{2}=\Theta(n^2)
+\]
+
+Một bộ đệm có khả năng mở rộng hoặc cấu trúc nối chuỗi chuyên dụng có thể giảm chi phí tổng thể, nhưng phải phân tích theo cách cài đặt thực tế.
+
+### 7.4. Tính mã băm
+
+Nếu hàm băm phải đọc toàn bộ nội dung chuỗi và chưa có mã băm được lưu sẵn, chi phí tính mã băm thường là \(O(L)\). Nếu mã băm được lưu đệm sau lần tính đầu tiên, các lần truy vấn sau có thể lấy giá trị đã lưu với chi phí hằng số trong mô hình RAM, nhưng cần tính bộ nhớ và chi phí tạo hoặc vô hiệu hóa bộ đệm khi nội dung thay đổi.
+
+## 8. Ví dụ phân tích thuật toán trên mảng chuỗi
+
+Giả sử \(A\) chứa \(n\) chuỗi có độ dài \(L_1,\ldots,L_n\), tổng độ dài là \(S\).
+
+### 8.1. Đếm tổng số ký tự
+
+~~~text
+CountCharacters(A):
     total = 0
-    for each text in texts:
-        for each byte in text:
-            total = total + 1
+    for each string in A:
+        total = total + length(string)
+    return total
+~~~
 
-Vòng lặp ngoài chạy \(n\) lần; tổng số lần chạy của vòng lặp trong trên toàn bộ chương trình là \(N\). Tổng thời gian là \(\Theta(n+N)\). Nếu mỗi chuỗi không rỗng, \(N\geq n\), có thể rút gọn thành \(\Theta(N)\).
+Nếu hàm lấy độ dài chuỗi trả về độ dài đã lưu sẵn trong siêu dữ liệu, mỗi lần lấy độ dài có thể là \(O(1)\). Khi ấy, vòng lặp có thời gian \(O(n)\). Nếu hàm phải quét nội dung để đếm ký tự theo một quy tắc cụ thể, tổng thời gian có thể là \(\Theta(n+S)\).
 
-### Sao chép chuỗi và mảng chuỗi
+Kết quả này minh họa vì sao cần biết cách biểu diễn chuỗi và định nghĩa hàm độ dài. Không thể kết luận chi phí chỉ từ tên thao tác.
 
-Sao chép một chuỗi cần đọc và ghi lượng dữ liệu tỷ lệ với độ dài của nó, nên có chi phí \(\Theta(L_i)\) theo byte nếu sao chép toàn bộ biểu diễn. Sao chép một mảng gồm \(n\) chuỗi thường cần xử lý cả cấu trúc mảng lẫn nội dung:
+### 8.2. Tìm một chuỗi bằng so sánh tuần tự
 
-\[
-T_{\text{copy}}=\Theta(n+N)
-\]
-
-Biểu thức này giả định mỗi phần tử cần một thao tác cố định để xử lý tham chiếu hoặc metadata, đồng thời toàn bộ nội dung \(N\) byte được sao chép. Một môi trường có thể dùng chia sẻ dữ liệu hoặc copy-on-write, nên chi phí thực tế của phép gán tham chiếu có thể khác; cần phân biệt sao chép cấu trúc với sao chép sâu nội dung.
-
-### So sánh hai chuỗi
-
-So sánh từ điển hai chuỗi thường dừng tại vị trí đầu tiên khác nhau hoặc khi một chuỗi kết thúc. Với hai chuỗi có độ dài \(L_1,L_2\), số đơn vị cần kiểm tra trong trường hợp xấu nhất là:
+Giả sử cần tìm chuỗi truy vấn \(q\) có độ dài \(L_q\) trong mảng. Với phép so sánh từ điển, chi phí cho phần tử thứ \(i\) tối đa là \(O(\min(L_i,L_q)+1)\). Nếu phải kiểm tra cả \(n\) chuỗi, tổng thời gian có cận:
 
 \[
-O(\min(L_1,L_2)+1)
+O\left(n+\sum_{i=1}^{n}\min(L_i,L_q)\right)
 \]
 
-Số hạng cộng thêm biểu diễn thao tác xác định chuỗi ngắn hơn đã kết thúc khi phần tiền tố chung kéo dài đến hết chuỗi đó. Nếu hai chuỗi giống hệt nhau, thuật toán cần xác nhận toàn bộ phần nội dung và độ dài. Nếu chúng khác ngay ký tự đầu, phép so sánh có thể kết thúc rất sớm.
+Một cận đơn giản hơn là \(O(n\cdot \min(L_{\max},L_q)+n)\). Nếu mọi chuỗi và truy vấn có độ dài không quá \(L\), ta có thể viết \(O(n(L+1))\), hoặc rút gọn thành \(O(nL)\) khi \(L\geq1\).
 
-Với độ dài tối đa \(L_{\max}\), một cận đơn giản cho một phép so sánh là \(O(L_{\max})\). Khi phân tích trường hợp xấu nhất, không được giả định các chuỗi thường khác nhau ở đầu.
+Trong trường hợp tốt nhất, chuỗi cần tìm nằm ở đầu mảng và khác ngay ký tự đầu tiên, nên thuật toán có thể chỉ cần \(O(1)\) thao tác ký tự. Trong trường hợp xấu nhất, nó kiểm tra tất cả phần tử và so sánh các tiền tố dài.
 
-## 5. Ví dụ: tìm kiếm trong danh sách chuỗi
+### 8.3. Sắp xếp mảng chuỗi
 
-Cho danh sách \(n\) chuỗi, cần kiểm tra một chuỗi truy vấn \(q\) có xuất hiện hay không. Thuật toán tìm kiếm tuần tự so sánh \(q\) lần lượt với từng phần tử và dừng khi tìm thấy kết quả.
-
-Gọi \(Q\) là độ dài chuỗi truy vấn, \(L_i\) là độ dài chuỗi thứ \(i\). Một phép so sánh ở vị trí \(i\) có thể cần \(O(\min(Q,L_i)+1)\) thao tác trong trường hợp xấu nhất. Nếu phải kiểm tra cả danh sách, tổng chi phí có cận:
-
-\[
-O\left(n+\sum_{i=1}^{n}\min(Q,L_i)\right)
-\]
-
-Số hạng \(n\) bao gồm chi phí xử lý từng phần tử và xác định điều kiện kết thúc. Nếu mọi chuỗi có độ dài không vượt quá \(L\), một cận đơn giản là:
-
-\[
-O(n(L+1))
-\]
-
-Khi \(L\geq1\), thường viết \(O(nL)\). Nếu mỗi chuỗi đều có độ dài \(L\) và dữ liệu truy vấn buộc phải so sánh hết từng chuỗi, trường hợp xấu nhất có thể đạt \(\Theta(nL)\).
-
-Điều này giải thích vì sao hai danh sách có cùng \(n\) phần tử nhưng thời gian tìm kiếm khác nhau. Danh sách gồm mã ngắn có thể được xử lý nhanh hơn danh sách gồm tài liệu dài, dù số lần so sánh phần tử giống nhau.
-
-## 6. Ví dụ: sắp xếp các chuỗi
-
-Giả sử cần sắp xếp \(n\) chuỗi theo thứ tự từ điển. Một thuật toán sắp xếp dựa trên so sánh có thể thực hiện \(O(n\log n)\) phép so sánh trong trường hợp xấu nhất. Nhưng mỗi phép so sánh không nhất thiết là \(O(1)\).
-
-Nếu mọi chuỗi có độ dài tối đa \(L_{\max}\), một cận trên đơn giản cho tổng thời gian là:
+Với các thuật toán như merge sort hoặc heapsort, số phép so sánh có cận \(O(n\log n)\) trong trường hợp xấu nhất; một số thuật toán khác đạt cận này trong kỳ vọng hoặc trung bình dưới các giả định phù hợp. Nhưng một phép so sánh chuỗi không nhất thiết là \(O(1)\). Nếu mỗi chuỗi có độ dài tối đa \(L_{\max}\), cận trên đơn giản cho thời gian so sánh là:
 
 \[
 O(n\log n\cdot L_{\max})
 \]
 
-Nếu gọi \(N=\sum_i L_i\), ta có \(L_{\max}\leq N\), nhưng thay \(L_{\max}\) bằng trung bình \(\bar L\) chỉ hợp lệ khi có giả định hoặc phân tích cụ thể về số ký tự thực sự được kiểm tra trong các lần so sánh. Không thể tự động kết luận thời gian là \(O(n\log n\cdot\bar L)\) trong trường hợp xấu nhất chỉ từ định nghĩa trung bình.
+Nếu muốn mô tả chặt hơn, có thể cộng chi phí độ dài tiền tố thực sự được kiểm tra trong từng phép so sánh. Với nhiều chuỗi có tiền tố chung dài, chi phí ký tự có thể lớn dù số phép so sánh không đổi.
 
-Trong một số thuật toán sắp xếp chuỗi chuyên biệt, việc dùng tiền tố chung hoặc xử lý theo ký tự có thể giảm số ký tự phải kiểm tra. Khi đó, cần phân tích số ký tự được đọc thực tế và cấu trúc dữ liệu, thay vì áp dụng máy móc cận của sắp xếp so sánh tổng quát.
+Khi sắp xếp chỉ di chuyển tham chiếu đến chuỗi, chi phí di chuyển phần tử có thể là \(O(1)\) cho mỗi lần hoán đổi tham chiếu. Nếu cài đặt sao chép toàn bộ nội dung chuỗi mỗi lần di chuyển, chi phí có thể phụ thuộc thêm vào \(L_i\). Cần phân biệt việc di chuyển tham chiếu với việc sao chép dữ liệu chuỗi.
 
-## 7. Bộ nhớ của mảng chứa phần tử biến độ dài
+## 9. Chọn tham số cho hàm thời gian và bộ nhớ
 
-Với mảng chứa \(n\) chuỗi, có thể tách dung lượng thành:
+Khi đầu vào gồm các phần tử có độ dài biến đổi, một hàm thời gian thường cần nhiều hơn một tham số:
 
-1. Vùng lưu cấu trúc mảng, chẳng hạn \(n\) tham chiếu hoặc vị trí mô tả phần tử.
-2. Vùng lưu nội dung các chuỗi, tổng cộng \(N\) byte nếu độ dài được đo bằng byte.
-3. Metadata, độ dài, căn chỉnh bộ nhớ và phần quản lý của môi trường chạy.
+| Công việc | Mô hình chi phí thường dùng |
+|---|---|
+| Duyệt danh sách phần tử, không đọc nội dung | \(O(n)\) |
+| Đọc mọi ký tự trong mọi chuỗi | \(\Theta(n+S)\) |
+| Cận trên khi mỗi chuỗi dài không quá \(L_{\max}\) | \(O(nL_{\max})\) |
+| So sánh từng cặp chuỗi trong một số lượng cặp đã cho | Số cặp nhân với chi phí so sánh theo độ dài tiền tố |
+| Lưu mảng tham chiếu và toàn bộ nội dung chuỗi | \(O(n+S_b)\) byte theo mô hình biểu diễn phù hợp |
+| Duyệt mảng răng cưa | \(\Theta(r+E)\), với \(E\) là tổng số phần tử của các hàng |
 
-Trong mô hình trừu tượng bỏ qua metadata hoặc tính chúng là hằng số trên mỗi phần tử, dung lượng là:
+Ví dụ, nếu một thuật toán đọc mọi ký tự rồi sắp xếp \(n\) chuỗi, có thể mô tả riêng hai phần: quét nội dung có chi phí \(\Theta(n+S)\), còn sắp xếp có cận trên đơn giản \(O(n\log n\cdot L_{\max})\) khi so sánh chuỗi. Không nên gộp hai số hạng thành \(O(n\log n)\) nếu độ dài chuỗi có thể tăng độc lập với \(n\).
 
-\[
-S(n,N)=\Theta(n+N)
-\]
+Đối với bộ nhớ, nếu giữ toàn bộ mảng chuỗi trong RAM thì dung lượng phụ thuộc số tham chiếu và tổng số byte nội dung. Nếu xử lý theo luồng và chỉ giữ một chuỗi hiện tại cùng một bộ đệm cố định, bộ nhớ phụ có thể chỉ phụ thuộc độ dài lớn nhất của phần tử đang xử lý. Cần nêu rõ dữ liệu đầu vào có được tính vào độ phức tạp không gian hay chỉ tính bộ nhớ phụ.
 
-Nếu mỗi chuỗi được lưu trực tiếp trong một vùng cố định dài \(L_{\max}\), vùng dữ liệu có thể cần \(\Theta(nL_{\max})\) chỗ, kể cả khi nhiều chuỗi ngắn. Nếu lưu chuỗi với độ dài thực tế và vùng dữ liệu được đóng gói, tổng nội dung là \(\Theta(N)\), cộng thêm cấu trúc quản lý \(\Theta(n)\).
+## 10. Từ độ dài logic đến kích thước mã hóa
 
-Đối với mảng hai chiều có \(r\) hàng và \(c\) cột, nếu mỗi ô có kích thước cố định \(w\), dung lượng dữ liệu là \(\Theta(rcw)\). Nếu mỗi ô chứa chuỗi độ dài \(L_{ij}\), tổng kích thước nội dung là:
-
-\[
-N=\sum_{i=1}^{r}\sum_{j=1}^{c}L_{ij}
-\]
-
-Khi đó, dung lượng mô hình hóa là \(\Theta(rc+N)\) nếu mỗi ô cần một vị trí hoặc tham chiếu. Đây là cách mô tả phù hợp hơn chỉ dùng \(r\cdot c\) khi chuỗi có độ dài thay đổi.
-
-## 8. Độ dài phần tử và kích thước mã hóa đầu vào
-
-Độ dài phần tử trong bộ nhớ và kích thước đầu vào theo lý thuyết tính toán có thể khác nhau. Khi phân tích thuật toán, cần tính kích thước biểu diễn mà thuật toán thực sự nhận.
-
-### Số nguyên có độ dài bit khác nhau
-
-Một số nguyên không âm \(x\) có độ dài biểu diễn nhị phân xấp xỉ:
+Để phân tích chi phí truyền hoặc lưu, hãy chuyển độ dài logic thành số byte theo cách mã hóa. Gọi \(b_i\) là số byte dùng để mã hóa phần tử thứ \(i\). Tổng kích thước nội dung là:
 
 \[
-\ell(x)=\lfloor\log_2 x\rfloor+1
-\quad (x>0)
+N_{\text{payload}}=\sum_{i=1}^{n}b_i
 \]
 
-Số 0 cần một bit theo quy ước thông dụng. Nếu đầu vào là danh sách \(n\) số nguyên \(x_1,\ldots,x_n\), tổng số bit dữ liệu là:
+Với UTF-8, \(b_i\) phụ thuộc các điểm mã trong chuỗi; do đó không thể suy ra chính xác số byte chỉ từ số điểm mã nếu chưa biết nội dung. Nếu dùng một mã hóa có độ dài cố định \(w\) byte cho mỗi đơn vị mã, số byte có thể tính từ số đơn vị mã nhân \(w\), nhưng vẫn cần xác định cách xử lý ký tự ngoài phạm vi cơ bản.
+
+Kích thước tệp hoặc gói dữ liệu còn có thể bao gồm:
+
+- Thông tin tiêu đề và phiên bản định dạng.
+- Số phần tử hoặc số bản ghi.
+- Độ dài từng phần tử hoặc dấu phân cách.
+- Bảng độ lệch để tìm nhanh phần tử.
+- Siêu dữ liệu, checksum hoặc thông tin nén.
+
+Do đó, kích thước biểu diễn thường có dạng:
 
 \[
-B_{\text{input}}=\sum_{i=1}^{n}\ell(x_i)
+N_{\text{total}}=
+N_{\text{header}}+
+N_{\text{index}}+
+N_{\text{payload}}+
+N_{\text{metadata}}
 \]
 
-Nếu mỗi số vừa trong một từ máy, ta có thể dùng \(n\) làm số lượng phần tử trong mô hình word-RAM. Nếu số nguyên có độ dài tùy ý, tổng số bit là tham số quan trọng. Chẳng hạn, thuật toán cộng tất cả số nguyên cần xử lý số bit của các toán hạng và có thể tạo ra kết quả dài hơn đầu vào lớn nhất khoảng \(\log_2 n\) bit.
+Các thành phần này có thể ảnh hưởng đến cả bộ nhớ lẫn số khối I/O phải truyền. Nếu phần tử rất ngắn, chi phí tiêu đề và chỉ mục có thể chiếm tỷ lệ đáng kể; nếu phần tử rất dài, nội dung thường chi phối.
 
-### Mảng các chuỗi
+## 11. Những sai lầm thường gặp
 
-Nếu mỗi chuỗi được mã hóa UTF-8, tổng số byte của phần nội dung là:
+- **Chỉ dùng \(n\) cho mảng có phần tử độ dài biến đổi.** Số phần tử không phản ánh tổng lượng ký tự hoặc byte phải đọc.
+- **Đồng nhất byte với ký tự.** UTF-8 và UTF-16 có cách mã hóa khác nhau; một ký tự hiển thị có thể gồm nhiều điểm mã.
+- **Dùng \(L_{\max}\) thay cho tổng độ dài mà không nêu đây là cận.** \(nL_{\max}\) là cận trên của \(S\), không phải luôn bằng \(S\).
+- **Giả định lấy độ dài chuỗi luôn là \(O(1)\).** Điều này phụ thuộc độ dài có được lưu sẵn trong siêu dữ liệu hay phải tính bằng cách quét.
+- **Xem so sánh chuỗi là một phép toán hằng số.** So sánh có thể phải đọc một tiền tố dài.
+- **Nhầm truy cập phần tử với xử lý nội dung.** Lấy tham chiếu đến chuỗi có thể là \(O(1)\), nhưng sao chép hoặc duyệt chuỗi dài tốn thời gian theo độ dài.
+- **Bỏ qua kích thước đầu ra.** Sao chép hoặc in mọi chuỗi có thể cần thời gian tỷ lệ với tổng độ dài đầu ra.
+- **Phân tích mảng răng cưa như ma trận chữ nhật.** Phải dùng tổng số phần tử thực tế nếu độ dài các hàng khác nhau.
+- **Không công bố đơn vị đo.** Một kết quả theo số điểm mã không thể được dùng trực tiếp để suy ra số byte truyền.
 
-\[
-N_{\text{bytes}}=\sum_{i=1}^{n}L_i^{(\text{bytes})}
-\]
+## 12. Quy trình xác định kích thước dữ liệu
 
-Kích thước tệp còn có thể gồm dấu phân cách, dấu xuống dòng, dấu ngoặc, tên trường, metadata và chi phí mã hóa cấu trúc. Vì vậy, tổng độ dài chuỗi chỉ là một phần của kích thước biểu diễn toàn bộ.
+Trước khi lập hàm thời gian hoặc bộ nhớ cho mảng có phần tử biến đổi, hãy kiểm tra:
 
-Khi phân tích thuật toán đọc JSON, CSV hoặc định dạng văn bản khác, nên phân biệt số bản ghi, số trường, tổng số byte nội dung và phần cú pháp. Nếu thuật toán phải đọc toàn bộ tệp, tham số byte của tệp thường là thước đo trực tiếp hơn số bản ghi.
+- [ ] Đã xác định số phần tử \(n\) và các chiều của cấu trúc dữ liệu.
+- [ ] Đã xác định phần tử có kích thước cố định hay biến đổi.
+- [ ] Nếu phần tử biến đổi, đã định nghĩa độ dài \(L_i\) theo một đơn vị rõ ràng.
+- [ ] Đã tính tổng độ dài \(S\), độ dài lớn nhất \(L_{\max}\) hoặc các tham số cần thiết.
+- [ ] Đã phân biệt số byte với số đơn vị mã, điểm mã và cụm tự vị khi xử lý văn bản.
+- [ ] Đã tách chi phí định vị phần tử khỏi chi phí đọc hoặc xử lý nội dung.
+- [ ] Đã tính cả kích thước đầu ra nếu thuật toán sao chép, tạo hoặc in các phần tử.
+- [ ] Đã nêu mô hình bộ nhớ và quy ước tính bộ nhớ phụ.
 
-## 9. Chọn tham số nào để viết độ phức tạp?
+## 13. Bài tập tự luyện
 
-Không có một công thức duy nhất cho mọi dữ liệu. Hãy chọn tham số theo thao tác mà thuật toán thực hiện.
+**Bài 1.** Một mảng có năm chuỗi với độ dài lần lượt là 3, 0, 4, 10 và 3 điểm mã. Hãy xác định \(n\), \(S\), \(L_{\max}\) và \(L_{\text{avg}}\).
 
-| Tình huống | Tham số phù hợp | Ví dụ chi phí |
-|---|---|---|
-| Duyệt mảng số nguyên máy | \(n\) | \(\Theta(n)\) |
-| Đọc mọi byte của \(n\) chuỗi | \(N=\sum_iL_i\) và có thể thêm \(n\) | \(\Theta(n+N)\) |
-| So sánh một chuỗi truy vấn với từng chuỗi | \(n,Q,L_i\) | \(O(n+\sum_i\min(Q,L_i))\) |
-| Sắp xếp \(n\) chuỗi, dài tối đa \(L_{\max}\) | \(n,L_{\max}\) | Cận đơn giản \(O(nL_{\max}\log n)\) |
-| Duyệt ma trận có chuỗi trong từng ô | \(r,c,N\) | \(\Theta(rc+N)\) nếu đọc toàn bộ nội dung |
-| Xử lý danh sách số nguyên lớn | Số phần tử và tổng số bit | Phụ thuộc độ dài bit từng toán hạng |
+**Gợi ý đáp án:** Có \(n=5\) chuỗi; tổng độ dài \(S=3+0+4+10+3=20\); độ dài lớn nhất \(L_{\max}=10\); độ dài trung bình \(L_{\text{avg}}=20/5=4\) điểm mã. Nếu cần tính dung lượng tệp, phải biết số byte mã hóa thực tế của từng chuỗi.
 
-Một số nguyên tắc hữu ích:
+**Bài 2.** Một thuật toán duyệt \(n\) chuỗi và kiểm tra mọi ký tự của từng chuỗi đúng một lần. Hãy viết thời gian theo tổng độ dài \(S\), rồi đưa ra cận trên theo \(L_{\max}\).
 
-- Nếu mọi phần tử có kích thước cố định theo đặc tả, số phần tử \(n\) thường đủ.
-- Nếu thuật toán đọc toàn bộ nội dung, tổng kích thước \(N\) thường là tham số chính.
-- Nếu thuật toán chỉ xử lý một phần nội dung hoặc dừng sớm, chi phí phụ thuộc số byte hoặc ký tự thực sự được kiểm tra.
-- Nếu cần cận xấu nhất, dùng độ dài lớn nhất hoặc tổng độ dài theo cách bảo đảm cận; không thay bằng độ dài trung bình nếu chưa có giả định.
-- Nếu đầu vào được mã hóa thành byte hoặc bit, nêu rõ cách mã hóa đang dùng.
+**Gợi ý đáp án:** Chi phí đi qua các phần tử và xử lý ký tự là \(\Theta(n+S)\). Do \(S\leq nL_{\max}\), cận trên là \(O(n+nL_{\max})\), thường viết \(O(nL_{\max})\) khi \(L_{\max}\geq1\). Nếu có chuỗi rỗng hoặc toàn bộ chuỗi rỗng, giữ biểu thức \(O(n+S)\) để mô tả chính xác hơn.
 
-## 10. Những nhầm lẫn thường gặp
+**Bài 3.** Một chương trình lấy tham chiếu đến chuỗi thứ \(i\) trong mảng, sau đó in toàn bộ chuỗi. Vì sao không thể kết luận toàn bộ thao tác có chi phí \(O(1)\)?
 
-**Chỉ dùng số phần tử để mô tả mọi chi phí.** Một danh sách 10.000 chuỗi ngắn và 10.000 tệp dài có cùng số phần tử nhưng tổng dữ liệu khác nhau. Nếu thuật toán đọc nội dung, cần xét \(N\).
+**Gợi ý đáp án:** Lấy tham chiếu theo chỉ số có thể là \(O(1)\) trong mô hình RAM, nhưng in chuỗi phải đọc và truyền toàn bộ nội dung. Nếu chuỗi có \(L_i\) đơn vị nội dung hoặc \(b_i\) byte mã hóa, chi phí xuất ít nhất tỷ lệ với lượng dữ liệu đó, chẳng hạn \(\Omega(b_i)\) byte truyền.
 
-**Coi so sánh chuỗi là \(O(1)\).** So sánh có thể phải đi qua toàn bộ tiền tố chung hoặc toàn bộ chuỗi. Chỉ có thể dùng chi phí hằng số khi độ dài bị chặn bởi hằng số hoặc mô hình trừu tượng hóa phép so sánh như một thao tác đơn vị.
+## Kết luận
 
-**Dùng độ dài trung bình để kết luận trường hợp xấu nhất.** \(\bar L\) mô tả trung bình của một tập dữ liệu. Trường hợp xấu nhất có thể chứa một phần tử dài \(L_{\max}\), hoặc nhiều phần tử cùng dài gần \(L_{\max}\).
-
-**Nhầm số ký tự hiển thị với số byte.** UTF-8 có độ dài biến đổi; một ký tự nhìn thấy có thể cần nhiều byte hoặc nhiều điểm mã. Phải chọn đúng đơn vị cho tác vụ.
-
-**Nhầm độ dài logic với sức chứa.** Mảng có capacity lớn hơn length không có nghĩa tất cả vị trí đều chứa dữ liệu hợp lệ. Khi phân tích bộ nhớ, hãy ghi rõ đang tính số phần tử hiện có hay vùng đã cấp phát.
-
-**Bỏ qua chi phí sao chép và chuyển đổi.** Một thuật toán có thể duyệt danh sách một lần nhưng mỗi lần lại tạo bản sao toàn bộ chuỗi. Khi đó, tổng dữ liệu được sao chép có thể chi phối chi phí.
-
-## 11. Quy trình phân tích dữ liệu có phần tử biến độ dài
-
-Khi gặp một bài toán có mảng, chuỗi hoặc bản ghi có độ dài thay đổi, có thể làm theo các bước:
-
-1. **Xác định cấu trúc:** đầu vào có bao nhiêu mảng, hàng, bản ghi hoặc chuỗi?
-2. **Đặt tham số số lượng:** dùng \(n\), \(r\), \(c\) hoặc số đối tượng thích hợp.
-3. **Đặt tham số độ dài:** dùng \(L_i\), \(L_{\max}\), \(L_{\min}\) hoặc độ dài truy vấn \(Q\).
-4. **Tính tổng dữ liệu:** đặt \(N=\sum_iL_i\), ghi rõ đơn vị là byte, code unit hay điểm mã.
-5. **Liệt kê thao tác:** thuật toán chỉ thăm phần tử, hay đọc, so sánh, sao chép toàn bộ nội dung?
-6. **Cộng chi phí theo từng phần:** số lần xử lý đối tượng cộng với lượng dữ liệu phải đọc hoặc ghi.
-7. **Nêu giả định:** độ dài có bị chặn không, phần tử có kích thước cố định không, và cách mã hóa nào được dùng?
-
-Ví dụ, với thuật toán đọc \(n\) dòng văn bản và đếm số byte trong từng dòng, nếu các dòng có tổng cộng \(N\) byte thì thời gian là \(\Theta(n+N)\). Nếu đầu vào đảm bảo mỗi dòng không rỗng, \(N\geq n\), có thể viết \(\Theta(N)\). Ngay cả khi mục tiêu chỉ là đếm số dòng, thuật toán quét tuần tự vẫn phải đọc các byte để tìm dấu xuống dòng; vì vậy cần tính cả số byte đã quét.
-
-Mô tả rõ \(n\), \(L_i\), \(L_{\max}\) và \(N\) giúp người đọc hiểu thuật toán đang tăng theo số lượng đối tượng hay theo lượng dữ liệu thực sự. Đây là nền tảng để phân tích chính xác thời gian, bộ nhớ và chi phí I/O cho các cấu trúc dữ liệu có kích thước phần tử biến đổi.
+Với mảng có phần tử kích thước cố định, số phần tử \(n\) thường đủ để mô tả quy mô dữ liệu. Với mảng chuỗi, bản ghi hoặc cấu trúc có độ dài biến đổi, cần bổ sung độ dài từng phần tử, tổng độ dài và có thể cả độ dài lớn nhất. Đối với văn bản, phải nói rõ đang đếm byte, đơn vị mã, điểm mã hay cụm tự vị. Các tham số này giúp phân biệt chi phí truy cập phần tử với chi phí xử lý nội dung, đồng thời mô tả đúng bộ nhớ, thời gian và lượng dữ liệu cần truyền khi kích thước đầu vào tăng.

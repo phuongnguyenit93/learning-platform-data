@@ -1,213 +1,557 @@
-# Trạng thái đồng bộ và cơ chế xếp hàng chờ trong AQS
+# Trạng thái đồng bộ và cơ chế xếp hàng chờ
 
-## 1. Hai câu hỏi mà bộ đồng bộ phải giải quyết
+`AbstractQueuedSynchronizer` (AQS) và `LockSupport` là hai nền tảng mức thấp trong `java.util.concurrent`. AQS cung cấp khung quản lý trạng thái đồng bộ, hàng đợi các thread chờ và quy tắc acquire/release. `LockSupport` cung cấp thao tác park/unpark để tạm dừng và đánh thức thread mà không cần tự xây dựng vòng lặp chờ bận.
 
-Khi nhiều luồng cùng muốn đi qua một điểm kiểm soát, bộ đồng bộ phải trả lời hai câu hỏi: **luồng này có được đi tiếp ngay không**, và **nếu chưa được thì chờ bằng cách nào**. Trong `AbstractQueuedSynchronizer` (AQS), lớp con định nghĩa điều kiện đi tiếp bằng trạng thái đồng bộ; AQS cung cấp khung xếp hàng, chờ, thử lại và xử lý kết thúc chờ. Nhờ đó, người viết một bộ đồng bộ không phải tự ghép mọi tình huống cạnh tranh giữa các luồng.
+Nhiều công cụ đồng thời quen thuộc như `ReentrantLock`, `Semaphore`, `CountDownLatch` và `ReentrantReadWriteLock` được xây dựng dựa trên AQS hoặc các cơ chế liên quan. Khi dùng các lớp này, ứng dụng thường không cần tự thao tác AQS hay LockSupport. Hiểu mô hình bên dưới giúp đọc stack trace, phân tích contention, hiểu fairness và thiết kế custom synchronizer khi thực sự cần.
 
-Ví dụ đời thường: cửa phòng có thể đang khóa hoặc mở; danh sách người chờ cửa là một thông tin khác. Cửa đang khóa không cho biết có bao nhiêu người chờ. Có người chờ cũng không có nghĩa người đầu danh sách đang sở hữu chìa khóa. Tách hai loại thông tin này giúp đọc AQS chính xác hơn.
+## 1. Vì sao cần một khung đồng bộ và hàng đợi chờ?
 
-Bài học tập trung vào mô hình và hợp đồng API còn áp dụng trên Java hiện hành. Không cần học thuộc tên trường riêng, mã trạng thái nút hay thuật toán nội bộ của một bản JDK cũ. Khi cần một khóa hoặc cổng chờ trong ứng dụng thông thường, ưu tiên `ReentrantLock`, `Semaphore`, `CountDownLatch` và các lớp thư viện phù hợp; tự kế thừa AQS là công việc xây dựng công cụ đồng bộ.
+Một lock độc quyền phải giải quyết hai việc khác nhau:
 
-## 2. Trạng thái đồng bộ biểu diễn điều gì?
+1. Quyết định thread nào được phép vào vùng critical section.
+2. Quản lý thread chưa được phép vào: chờ ở đâu, được đánh thức khi nào và thử lấy quyền lại ra sao.
 
-AQS quản lý một giá trị `int` làm trạng thái đồng bộ. Ý nghĩa của con số do lớp con quy định; AQS không tự hiểu `0` là mở hay đóng. Ba thao tác nền tảng là `getState()`, `setState(int)` và `compareAndSetState(expected, update)`. Lớp con phải duy trì quy tắc hợp lệ của mình khi có nhiều luồng truy cập. [Tài liệu AQS](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/AbstractQueuedSynchronizer.html)
+Nếu mỗi cấu trúc đồng bộ tự viết cả hai phần, logic xử lý trạng thái, cạnh tranh và chờ đợi dễ bị lặp lại. AQS tách phần khung chung khỏi chính sách đồng bộ cụ thể:
 
-Xét ba thiết kế minh họa độc lập:
-
-| Thiết kế | Quy ước trạng thái | Khi nào được đi tiếp? |
-| --- | --- | --- |
-| Khóa đơn không tái nhập | `0` là rảnh, `1` là đã chiếm | Chuyển thành công từ `0` sang `1` |
-| Cổng mở một lần | `0` là đóng, `1` là mở | Đọc thấy `1`; không cần đóng cổng lại |
-| Bộ đếm giấy phép đơn giản | `n` là số giấy phép còn lại | Trừ đủ số giấy phép cần lấy mà không âm |
-
-Đây là các quy ước thiết kế, không phải bảng ý nghĩa chung cho mọi lớp kế thừa AQS. Cùng giá trị `1` có thể là “khóa đang bận” hoặc “cổng đã mở”. Vì vậy, khi đọc mã, luôn bắt đầu từ quy tắc trạng thái và điều kiện thành công của lớp con.
-
-### Đọc/ghi nguyên tử chưa đủ cho thao tác đọc–sửa–ghi
-
-Giả sử hai luồng cùng thấy một giấy phép. Nếu cả hai đều đọc `1`, tính `0` rồi gọi `setState(0)`, cả hai có thể tưởng mình đã lấy được giấy phép duy nhất. Cần một phép chuyển có điều kiện: CAS chỉ ghi giá trị mới khi trạng thái vẫn bằng giá trị đã đọc. Khi CAS thất bại, phải đọc lại và quyết định lại theo quy tắc của bộ đồng bộ.
-
-`setState` vẫn có chỗ dùng, chẳng hạn khởi tạo đối tượng trước khi chia sẻ hoặc cập nhật trong đường đi mà quyền độc quyền đã bảo vệ thao tác đó. Không thay mọi phép ghi bằng vòng CAS một cách máy móc; xác định trước ai được phép thay đổi trạng thái ở từng thời điểm.
-
-Trạng thái AQS cũng khác **chủ sở hữu**: một khóa tái nhập cần biết luồng nào đang giữ khóa và số lần luồng đó giữ. Một cổng mở một lần không có chủ sở hữu; nhiều luồng chỉ cùng quan sát điều kiện mở. Các trường hỗ trợ bổ sung phải có quy tắc an toàn luồng riêng. Nếu thiết kế cần trạng thái 64 bit, thư viện còn có `AbstractQueuedLongSynchronizer`. [Tài liệu AQLS](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/AbstractQueuedLongSynchronizer.html)
-
-## 3. Từ thử lấy quyền đến xếp hàng
-
-Ở chế độ độc quyền, lớp con cung cấp `tryAcquire(arg)` và `tryRelease(arg)`. AQS gọi các điểm mở rộng này từ những thao tác cấp cao như `acquire(arg)` và `release(arg)`. Điểm mở rộng nên ngắn, an toàn luồng và không tự chặn luồng; nếu cần chờ, hãy để khung AQS đảm nhiệm. [Hợp đồng mở rộng AQS](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/AbstractQueuedSynchronizer.html)
-
-Luồng xử lý khái niệm sau **không phải mã nguồn của một JDK cụ thể**:
+- AQS quản lý một trạng thái số nguyên, hàng đợi đồng bộ và luồng acquire/release.
+- Lớp con định nghĩa ý nghĩa của state và điều kiện lấy/nhả quyền qua các hook như `tryAcquire`, `tryRelease`, `tryAcquireShared` và `tryReleaseShared`.
+- Khi không thể lấy quyền ngay, AQS đưa thread vào hàng đợi và phối hợp chờ/đánh thức.
+- `LockSupport` cung cấp cơ chế park/unpark được dùng trong quá trình chờ đó.
 
 ```text
-Yêu cầu lấy quyền
-    → thử điều kiện/trạng thái
-        → thành công: tiếp tục
-        → thất bại: đăng ký chờ trong hàng đợi AQS
-            → thử lại khi có cơ hội
-            → còn chưa được: có thể park
-            → được đánh thức: kiểm tra và thử lấy quyền lại
+                 API đồng bộ mức cao
+       ReentrantLock / Semaphore / CountDownLatch
+                            |
+                            v
+              AbstractQueuedSynchronizer
+              +--------------------------+
+              | state                    |
+              | acquire / release        |
+              | synchronization queue    |
+              | condition support        |
+              +--------------------------+
+                            |
+                            v
+                       LockSupport
+                    park / unpark
+                            |
+                            v
+                         Threads
 ```
 
-Hãy theo dõi một tình huống minh họa với khóa đơn:
+Sơ đồ mô tả quan hệ khái niệm. Không phải mọi synchronizer trong JDK đều bắt buộc dùng AQS, và chi tiết nội bộ của AQS có thể thay đổi giữa các phiên bản JDK.
 
-1. Luồng A chuyển trạng thái từ rảnh sang bận và vào vùng được bảo vệ.
-2. Luồng B muốn vào nhưng điều kiện chưa thỏa; B đi vào đường chờ.
-3. Luồng C cũng muốn vào; nó có thể phải chờ. Thứ tự được lấy khóa còn phụ thuộc chính sách của khóa.
-4. A cập nhật trạng thái khi nhả khóa. Cơ chế chờ tạo cơ hội cho luồng phù hợp thử lại.
-5. B chỉ được vào sau khi phép thử lấy quyền của B thành công. Việc được đánh thức chưa xác nhận bước này.
+## 2. AQS quản lý state như thế nào?
 
-Hàng đợi không phải khóa bảo vệ dữ liệu nghiệp vụ. Nó tổ chức các yêu cầu chưa hoàn thành. Cũng không nên xem mỗi phần tử vật lý trong cấu trúc nội bộ là một luồng đang ngủ: cấu trúc triển khai có thể chứa nút điều phối và yêu cầu đang bị hủy. Khi quan sát hệ thống, số luồng chờ là thông tin giám sát thay đổi liên tục, không phải căn cứ để tự cấp quyền truy cập tài nguyên.
+`AbstractQueuedSynchronizer` là một lớp trừu tượng công khai trong `java.util.concurrent.locks`. Nó cung cấp một biến trạng thái đồng bộ kiểu `int` cùng các thao tác đọc, ghi và compare-and-set:
 
-## 4. Vai trò của `LockSupport`: tạm chờ và đánh thức
+- `getState()` đọc state hiện tại.
+- `setState(value)` ghi state.
+- `compareAndSetState(expect, update)` cập nhật state nếu giá trị hiện tại bằng giá trị kỳ vọng.
 
-`LockSupport.park` hỗ trợ tạm dừng việc thực thi của luồng; `unpark(thread)` tạo giấy phép cho luồng đó tiếp tục. Mỗi luồng có tối đa một giấy phép kiểu này, không phải bộ đếm cộng dồn. Nếu `unpark` đến trước lần `park` kế tiếp, giấy phép có thể giúp lần `park` đó trở về ngay. [Tài liệu LockSupport](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/LockSupport.html)
+State là dữ liệu do lớp con định nghĩa ý nghĩa. AQS không tự hiểu `1` nghĩa là lock đang bị giữ hay `5` nghĩa là còn năm permit. Mỗi synchronizer thiết kế cách diễn giải state phù hợp với hợp đồng của nó.
 
-Giấy phép của `LockSupport` **khác** trạng thái nghiệp vụ của bộ đồng bộ. Một luồng có thể trở lại từ `park` vì được đánh thức, bị ngắt hoặc tự trở về dù điều kiện chưa đổi. Vì thế cần kiểm tra lại điều kiện trong vòng lặp. AQS phối hợp phần đăng ký chờ và thử lại; không nên chèn thêm lệnh `park` vào `tryAcquire` để “giúp” AQS chờ. [Các nguyên nhân park trở về](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/LockSupport.html#park(java.lang.Object))
+Ví dụ về cách mã hóa state:
 
-Ví dụ suy luận: B được đánh thức khi A nhả khóa, nhưng một luồng khác có thể lấy khóa trước lúc B được hệ điều hành cho chạy lại. B phải chờ thêm. Nếu B coi đánh thức là bằng chứng đã giữ khóa, hai luồng có thể cùng sửa dữ liệu. Quyền truy cập luôn đến từ phép lấy quyền thành công theo giao thức của bộ đồng bộ.
+| Synchronizer | Ý nghĩa state có thể dùng |
+| --- | --- |
+| Mutex độc quyền | `0` = rảnh, `1` = đang giữ |
+| Semaphore | Số permit còn lại |
+| CountDownLatch | Số tín hiệu còn phải nhận |
+| Read-write synchronizer | Các bit hoặc vùng bit biểu diễn reader/writer |
 
-## 5. Độc quyền và chia sẻ khác nhau ở điều kiện thành công
+Đây là cách diễn giải khái niệm; cách mã hóa cụ thể thuộc implementation của từng lớp.
 
-Độc quyền phù hợp khi chỉ một luồng được sở hữu tài nguyên tại một thời điểm. Chế độ chia sẻ cho phép nhiều yêu cầu cùng thành công nếu điều kiện cho phép. Một cổng đã mở là ví dụ dễ hiểu: luồng đầu tiên đi qua không làm cổng đóng lại đối với luồng sau.
+### 2.1. Hook do lớp con định nghĩa
 
-Với `tryAcquireShared(arg)`, kết quả âm biểu thị thất bại; `0` là thành công nhưng không còn khả năng cấp chia sẻ tiếp theo; số dương là thành công và có thể còn khả năng đó. `tryReleaseShared(arg)` trả về liệu lần nhả này có thể cho phép yêu cầu chờ thành công. AQS dùng thông tin này để phối hợp tiến trình chia sẻ. [API acquire/release chia sẻ](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/AbstractQueuedSynchronizer.html)
+Với chế độ độc quyền, lớp con thường triển khai:
 
-Kết quả dương không phải số luồng chắc chắn sẽ được đánh thức hay thứ tự chúng sẽ hoàn tất. Trong ví dụ cổng bên dưới, trả `1` chỉ diễn đạt rằng cổng mở cho các yêu cầu tiếp tục thử; nó không biểu thị “còn đúng một vé”.
+- `tryAcquire(int arg)`: thử lấy quyền; trả `true` nếu thành công.
+- `tryRelease(int arg)`: thử nhả quyền; trả `true` khi synchronizer đã được giải phóng hoàn toàn để waiter có thể tiến lên.
+- `isHeldExclusively()`: cho biết thread hiện tại có độc quyền sở hữu synchronizer hay không, đặc biệt hữu ích với Condition.
 
-## 6. FIFO, công bằng, ngắt và hết thời gian
+Với chế độ chia sẻ:
 
-**Có hàng đợi FIFO không đồng nghĩa mọi lời gọi sẽ được cấp quyền tuyệt đối theo thứ tự đến.** Chính sách của bộ đồng bộ và đường gọi API quyết định việc một luồng mới có được chen lên hay không. `ReentrantLock(true)` ưu tiên luồng đợi lâu khi cạnh tranh; `tryLock()` không thời hạn của chính khóa đó vẫn có thể lấy ngay khi khóa rảnh. Công bằng của khóa cũng không bảo đảm công bằng của bộ lập lịch luồng. [Quy tắc công bằng ReentrantLock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html)
+- `tryAcquireShared(int arg)`: trả số âm nếu thất bại; trả 0 nếu thành công nhưng không có nghĩa lần acquire chia sẻ tiếp theo chắc chắn thành công; trả số dương nếu thành công và còn khả năng cho phép waiter chia sẻ tiếp tục.
+- `tryReleaseShared(int arg)`: trả `true` nếu lần nhả có thể cho phép các acquire chia sẻ đang chờ được tiếp tục.
 
-Cần xác định rõ hợp đồng chờ trước khi dùng:
+Các hook này chỉ thử chuyển trạng thái. AQS cung cấp vòng lặp điều phối, xử lý hàng đợi và chờ thread khi hook chưa thể cấp quyền.
 
-| Nhu cầu | Nhóm API AQS tương ứng | Ý nghĩa với bên gọi |
+## 3. Chế độ exclusive và shared
+
+AQS hỗ trợ hai kiểu acquire chính:
+
+**Exclusive mode**: một thread có quyền tại một thời điểm. Đây là mô hình thường dùng cho mutex và write lock.
+
+**Shared mode**: nhiều thread có thể cùng nhận quyền nếu state cho phép. Đây là mô hình phù hợp với semaphore có nhiều permit hoặc read lock.
+
+| Đặc điểm | Exclusive | Shared |
 | --- | --- | --- |
-| Chờ lấy quyền độc quyền, không hủy vì ngắt | `acquire` | Ngắt không làm lời gọi lập tức ném `InterruptedException` |
-| Cho phép hủy chờ vì ngắt | `acquireInterruptibly` | Có thể kết thúc bằng `InterruptedException` |
-| Chờ có thời hạn | `tryAcquireNanos` | Có thể trả `false` khi hết thời gian, hoặc ném ngoại lệ ngắt |
-| Chờ chia sẻ | Các biến thể `acquireShared...` | Cần chọn chính sách ngắt/thời hạn tương ứng |
+| Số thread có thể được cấp quyền | Một thread tại một thời điểm | Có thể nhiều thread |
+| Hook chính | `tryAcquire` / `tryRelease` | `tryAcquireShared` / `tryReleaseShared` |
+| Ví dụ API mức cao | `ReentrantLock` | `Semaphore`, read lock |
+| Khi nhả quyền | Có thể đánh thức waiter kế tiếp | Có thể lan truyền việc cấp quyền cho nhiều waiter |
 
-Một yêu cầu hết thời gian hoặc bị ngắt cần được loại khỏi đường cạnh tranh theo cơ chế AQS. Đừng tự sửa liên kết hàng đợi hay viết thuật toán đánh thức kế tiếp trong lớp con. Thời hạn chờ cũng không bảo đảm lời gọi trở về đúng chính xác từng nano giây; việc luồng được chạy lại còn phụ thuộc bộ lập lịch. [Các thao tác chờ AQS](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/AbstractQueuedSynchronizer.html), [Quy tắc thời gian java.util.concurrent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html)
+Không phải mọi lớp dùng AQS đều dùng cả hai chế độ. Lớp con chọn chế độ phù hợp với semantics mà API công khai cam kết.
 
-## 7. Minh chứng: cổng mở một lần với trạng thái 0/1
+## 4. Hàng đợi đồng bộ: thread chờ theo cách có kiểm soát
 
-Thiết kế sau có hai quy tắc: cổng bắt đầu đóng; một lần mở thành công làm nó mở vĩnh viễn. Không có thao tác đóng lại. Vì mọi luồng đều được đi qua sau khi mở, ta dùng chế độ chia sẻ. Đây là bài thực nghiệm để hiểu AQS; với nhu cầu ứng dụng tương tự, có thể dùng `CountDownLatch(1)`.
+Khi một thread gọi acquire mà không lấy được quyền ngay, AQS đưa nó vào synchronization queue. Hàng đợi này thường được mô tả là hàng đợi FIFO dựa trên cấu trúc kiểu CLH với node đại diện cho waiter.
 
-Lưu toàn bộ mã vào `AqsStateQueueDemo.java`:
+Một luồng xử lý khái quát:
+
+1. Thread gọi acquire.
+2. AQS gọi hook `tryAcquire` hoặc `tryAcquireShared`.
+3. Nếu hook thất bại, thread được đưa vào hàng đợi đồng bộ.
+4. Thread kiểm tra điều kiện có thể thử lại; nếu chưa thể, nó park.
+5. Khi thread giữ quyền release, AQS đánh thức waiter thích hợp.
+6. Waiter được đánh thức quay lại vòng acquire và thử hook lần nữa.
+
+```text
+Thread A                  Synchronizer                Thread B
+--------                  ------------                --------
+acquire()
+  tryAcquire -> true
+      |                       state = held
+      |
+release()
+  tryRelease -> true
+      |
+      +--------------------> unpark waiter
+                                                       acquire()
+                                                         tryAcquire
+                                                         -> success
+```
+
+Trường hợp tranh chấp:
+
+```text
+Thread A giữ quyền
+       |
+       v
+Thread B gọi acquire -> thất bại -> enqueue -> park
+Thread C gọi acquire -> thất bại -> enqueue -> park
+       |
+Thread A release
+       |
+       v
+Waiter được đánh thức -> thử acquire lại
+       |
+       v
+Một thread lấy được quyền; thread còn lại tiếp tục chờ
+```
+
+Hàng đợi đồng bộ không có nghĩa mọi thread luôn được cấp quyền đúng thứ tự tuyệt đối. Một số synchronizer cho phép barging: thread mới thử lấy quyền trực tiếp và có thể thành công trước waiter đã xếp hàng. Fairness phụ thuộc chính sách của lớp đồng bộ cụ thể.
+
+## 5. Vì sao waiter phải thử acquire lại sau khi được đánh thức?
+
+Unpark chỉ cho thread cơ hội chạy tiếp. Nó không tự cấp quyền đồng bộ và cũng không chứng minh state đã ở trạng thái mà thread mong muốn.
+
+Khi được đánh thức, thread phải quay lại kiểm tra điều kiện acquire:
+
+- Waiter có thể đã mất cơ hội vì thread khác lấy quyền trước.
+- Một lần release có thể chỉ đủ cho một waiter.
+- Shared mode có thể cho phép một số waiter tiếp tục nhưng không phải tất cả.
+- Thread có thể thức dậy do interrupt, timeout hoặc tín hiệu không gắn với việc được cấp quyền.
+
+Vì vậy, không viết logic “được unpark nghĩa là đã sở hữu lock”. Chỉ xem acquire hoàn tất thành công khi API acquire trả về theo hợp đồng của synchronizer.
+
+## 6. LockSupport: park và unpark
+
+`LockSupport` là lớp tiện ích công khai cung cấp cơ chế chặn và đánh thức thread mức thấp:
+
+- `park()`: chặn thread hiện tại nếu chưa có permit.
+- `unpark(thread)`: cấp permit cho thread đích, nếu thread đó đang park thì giúp nó tiếp tục.
+- `parkNanos(nanos)`: park với thời lượng tối đa theo nanosecond.
+- `parkUntil(deadline)`: park đến thời điểm deadline tính theo mốc thời gian hệ thống.
+- `park(blocker)` và các overload tương ứng: gắn đối tượng blocker để công cụ chẩn đoán có thêm thông tin.
+
+Ví dụ cơ bản:
 
 ```java
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.AbstractQueuedSynchronizer;
+import java.util.concurrent.locks.LockSupport;
 
-public class AqsStateQueueDemo {
-    static final class OneShotGate {
-        private static final class Sync extends AbstractQueuedSynchronizer {
-            private static final long serialVersionUID = 1L;
+Thread worker = new Thread(new Runnable() {
+    public void run() {
+        System.out.println("Worker is waiting");
+        LockSupport.park();
+        System.out.println("Worker resumed");
+    }
+});
 
-            @Override
-            protected int tryAcquireShared(int ignored) {
-                return getState() == 1 ? 1 : -1;
+worker.start();
+
+// Sau khi ứng dụng quyết định worker có thể tiếp tục:
+LockSupport.unpark(worker);
+```
+
+Ví dụ minh họa cơ chế permit, nhưng ứng dụng thực tế phải dùng predicate được bảo vệ bằng volatile, atomic hoặc lock. Không dùng park/unpark một mình để bảo vệ dữ liệu chia sẻ.
+
+### 6.1. Permit là một tín hiệu nhị phân
+
+Mỗi thread có tối đa một permit của LockSupport:
+
+- Nếu `unpark(thread)` xảy ra trước `park()`, permit được giữ lại; lần park tiếp theo có thể trả về ngay.
+- Nếu thread đang park, unpark cấp permit và giúp nó tiếp tục.
+- Gọi unpark nhiều lần khi permit đã có không tích lũy thành một hàng đợi permit; các tín hiệu được gộp ở mức một permit.
+- Permit được tiêu thụ bởi một lần park trả về nhờ permit.
+
+Đây là khác biệt quan trọng so với `notify()` trên monitor: unpark có thể cấp permit trước khi thread gọi park, nên tránh được kiểu mất tín hiệu đơn giản khi thứ tự gọi thay đổi.
+
+### 6.2. park có thể trả về giả
+
+`park()` và các biến thể có timeout có thể trả về mà không có permit tương ứng. Đây là spurious return. Thread cũng có thể tiếp tục vì bị interrupt.
+
+Do đó, park phải nằm trong vòng lặp kiểm tra predicate:
+
+```java
+while (!ready) {
+    LockSupport.park(this);
+}
+useResource();
+```
+
+Predicate `ready` phải được công bố an toàn bằng atomic, volatile hoặc một cơ chế đồng bộ phù hợp. Khi thread được unpark, nó quay lại kiểm tra `ready`; nếu predicate vẫn false, nó tiếp tục park.
+
+### 6.3. Interrupt và park
+
+Nếu thread đang bị interrupt, `park()` có thể trả về ngay. `park()` không xóa interrupt status. Vì vậy vòng lặp chỉ kiểm tra predicate có thể tiếp tục park/trả về ngay liên tục nếu không xử lý interrupt.
+
+Chọn chính sách rõ ràng:
+
+- Nếu interruption có nghĩa là hủy chờ, kiểm tra `Thread.currentThread().isInterrupted()` và thoát theo hợp đồng.
+- Nếu API muốn truyền `InterruptedException`, khôi phục hoặc tiêu thụ cờ interrupt theo quy ước của tầng gọi.
+- Nếu interruption không làm thay đổi predicate, không được giả định park sẽ chờ lại như trước.
+
+`Thread.interrupted()` đọc và xóa interrupt status của thread hiện tại; `isInterrupted()` chỉ đọc mà không xóa. Dùng đúng phương thức theo chính sách interruption.
+
+## 7. Dùng park/unpark đúng cách với predicate
+
+Một minh họa tối giản về cổng chờ có predicate volatile:
+
+```java
+import java.util.concurrent.locks.LockSupport;
+
+final class OneShotGate {
+    private volatile boolean open;
+    private volatile Thread waiter;
+
+    public void awaitOpen() {
+        waiter = Thread.currentThread();
+        while (!open) {
+            LockSupport.park(this);
+            if (Thread.currentThread().isInterrupted()) {
+                return; // Chính sách ví dụ: caller tự xử lý trạng thái dừng.
             }
-
-            @Override
-            protected boolean tryReleaseShared(int ignored) {
-                return compareAndSetState(0, 1);
-            }
-        }
-
-        private final Sync sync = new Sync();
-
-        void await() throws InterruptedException {
-            sync.acquireSharedInterruptibly(1);
-        }
-
-        boolean await(long timeout, TimeUnit unit) throws InterruptedException {
-            return sync.tryAcquireSharedNanos(1, unit.toNanos(timeout));
-        }
-
-        void open() {
-            sync.releaseShared(1);
         }
     }
 
-    public static void main(String[] args) throws InterruptedException {
-        OneShotGate gate = new OneShotGate();
-        System.out.println("before=" + gate.await(20, TimeUnit.MILLISECONDS));
-
-        int[] payload = {0};
-        Thread producer = new Thread(() -> {
-            payload[0] = 42;
-            gate.open();
-        });
-        producer.start();
-
-        gate.await();
-        System.out.println("value=" + payload[0]);
-        producer.join();
-        System.out.println("after=" + gate.await(0, TimeUnit.NANOSECONDS));
+    public void open() {
+        open = true;
+        Thread thread = waiter;
+        if (thread != null) {
+            LockSupport.unpark(thread);
+        }
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Ví dụ chỉ minh họa một waiter và một lần mở cổng; không phải triển khai production tổng quát. Nếu có nhiều waiter, cần quản lý danh sách waiter an toàn. Nếu `open()` chạy trước khi waiter được gán, volatile predicate vẫn bảo đảm waiter nhìn thấy trạng thái mở và không park lâu; nếu `open` và waiter registration phức tạp hơn, cần giao thức đăng ký/đánh thức được đồng bộ đầy đủ.
 
-```shell
-javac AqsStateQueueDemo.java
-java AqsStateQueueDemo
-```
+Không tự viết synchronizer dựa trên một biến waiter đơn giản cho workload nhiều thread. Dùng AQS hoặc API cấp cao có sẵn nếu cần hàng đợi waiter, cancellation, timeout và fairness.
 
-Stdout:
+## 8. AQS và LockSupport phối hợp trong acquire/release
+
+AQS dùng cơ chế park/unpark để tránh việc thread liên tục kiểm tra state và tiêu tốn CPU trong lúc chờ. Một vòng acquire điển hình có thể hiểu như sau:
+
+1. Thử lấy quyền bằng state transition nguyên tử.
+2. Nếu thất bại, đăng ký node trong synchronization queue.
+3. Chỉ thread ở vị trí thích hợp mới tiếp tục thử acquire.
+4. Nếu vẫn thất bại, park.
+5. Khi release báo có thể có tiến triển, unpark waiter thích hợp.
+6. Waiter chạy lại vòng kiểm tra state.
+
+Đây là mô hình khái niệm. AQS còn xử lý cancellation, interrupt, timeout, shared propagation và nhiều tình huống cạnh tranh khác; không nên tự suy ra mọi chi tiết scheduling từ sơ đồ rút gọn.
+
+### 8.1. Acquire không interruptible và interruptible
+
+AQS cung cấp các dạng acquire có semantics khác nhau:
+
+- `acquire(arg)`: chờ lấy quyền theo chế độ không hủy acquire chỉ vì interrupt; trạng thái interrupt được bảo toàn/khôi phục theo hợp đồng của phương thức.
+- `acquireInterruptibly(arg)`: cho phép caller thoát bằng `InterruptedException` khi bị interrupt trong lúc chờ.
+- `tryAcquireNanos(arg, nanos)`: chờ có thể interrupt và giới hạn thời gian.
+- Các dạng shared tương ứng: `acquireShared`, `acquireSharedInterruptibly` và `tryAcquireSharedNanos`.
+
+Lớp API mức cao thường bọc các phương thức này bằng semantics dễ dùng hơn, ví dụ `Lock.lockInterruptibly()`, `Semaphore.acquire()` hoặc timed `tryLock()`.
+
+### 8.2. Release và đánh thức waiter
+
+Lớp con quyết định khi nào state thực sự được giải phóng. Với exclusive mode, `tryRelease` trả true khi quyền độc quyền đã được nhả hoàn toàn; AQS khi đó có thể đánh thức waiter. Với shared mode, `tryReleaseShared` báo liệu việc nhả có thể mở đường cho shared acquire tiếp theo.
+
+Không gọi unpark tùy tiện để “cấp lock”. Quyền sở hữu phải được xác định bởi state transition nguyên tử trong synchronizer; unpark chỉ giúp thread chờ có cơ hội thử lại.
+
+## 9. Condition queue khác synchronization queue
+
+Một `Condition` gắn với lock cho phép thread chờ predicate nghiệp vụ. Với AQS, `ConditionObject` quản lý một condition queue riêng:
+
+- Thread đang giữ exclusive lock gọi `await()`.
+- Thread được đưa vào condition queue và lock được nhả theo giao thức của synchronizer.
+- Thread khác thay đổi predicate rồi gọi `signal()` hoặc `signalAll()` khi đang giữ lock.
+- Waiter được chuyển từ condition queue sang synchronization queue.
+- Waiter phải cạnh tranh lấy lại lock trước khi `await()` trả về.
 
 ```text
-before=false
-value=42
-after=true
+Condition queue                         Synchronization queue
+---------------                         ---------------------
+Thread gọi await()
+       |
+       v
+   Chờ predicate
+       |
+       | signal / signalAll
+       v
+  Chuyển waiter ----------------------> Xếp hàng lấy lại lock
+                                                |
+                                                v
+                                      Acquire thành công
+                                                |
+                                                v
+                                        await() trả về
 ```
 
-### Đọc kết quả theo trạng thái và hàng chờ
+Vì waiter phải lấy lại lock trước khi tiếp tục, luôn kiểm tra predicate trong `while`, không dùng `if`:
 
-- `before=false`: chưa có luồng nào mở cổng, nên lời chờ có thời hạn không lấy được quyền và kết thúc. Thử lấy quyền thất bại không biến trạng thái thành mở.
-- Luồng `producer` ghi `42` rồi gọi `open()`. CAS `0 → 1` là chuyển trạng thái một chiều; các lần `open()` sau không chuyển lại trạng thái.
-- `gate.await()` của luồng chính chỉ hoàn thành bình thường khi điều kiện cổng mở đã thỏa. Nếu luồng chính đã chờ, AQS phối hợp để nó thử lại; nếu nhà sản xuất mở trước, lời chờ có thể thành công ngay.
-- `value=42`: dữ liệu được ghi trước thao tác công bố trạng thái mở. Việc đọc trạng thái đồng bộ khi chờ thành công tạo liên hệ khả kiến cần thiết; không cần lấy `Thread.sleep` làm cơ chế truyền dữ liệu. Các thao tác trạng thái AQS có ngữ nghĩa bộ nhớ tương ứng truy cập `volatile`. [Ngữ nghĩa getState/setState/CAS](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/AbstractQueuedSynchronizer.html)
-- `after=true`: cổng đã mở, nên lời chờ mới có thể thành công ngay cả với thời hạn bằng `0`. Cổng không tiêu thụ quyền sau mỗi lần đi qua.
-
-`producer.join()` nằm sau lần đọc `payload[0]`, nên ví dụ không dựa vào `join` để làm lần đọc ấy thấy `42`. Mảng dữ liệu chỉ được một luồng ghi một lần trước khi mở; không được suy rộng thành quyền sửa mảng tùy ý sau khi cổng mở.
-
-Thời gian 20 ms chỉ đặt giới hạn chờ của lần kiểm tra cổng đóng; stdout không phụ thuộc vào việc nhà sản xuất có chạy trong 20 ms đó, vì nhà sản xuất chưa được tạo ở thời điểm ấy. Ví dụ không kiểm chứng thứ tự cấp quyền giữa nhiều luồng, không đo hiệu năng và không bảo đảm lần chờ thứ hai thực sự phải park.
-
-Không thêm `close()` bằng `setState(0)` vào thiết kế này: luồng đã đi qua không bị thu hồi quyền, còn luồng đang chờ có thể thuộc một thế hệ cổng khác. Cổng tái sử dụng cần một giao thức riêng để phân biệt các vòng hoạt động.
-
-## 8. Hàng đợi AQS khác hàng đợi điều kiện
-
-Với một khóa hỗ trợ `ConditionObject`, chờ điều kiện có thêm một giai đoạn. `await()` lưu trạng thái giữ khóa, nhả khóa và chờ điều kiện. `signal()` chuyển một yêu cầu chờ sang hàng đợi lấy lại khóa; nó không trao ngay quyền chạy trong vùng được bảo vệ. Luồng được báo hiệu phải lấy lại khóa trước khi `await()` hoàn thành theo hợp đồng. [Cơ chế ConditionObject](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/AbstractQueuedSynchronizer.ConditionObject.html)
-
-```text
-Chờ điều kiện nghiệp vụ
-    → nhận signal
-    → chờ lấy lại khóa trong hàng đợi đồng bộ
-    → lấy lại khóa thành công
-    → kiểm tra lại điều kiện nghiệp vụ
+```java
+lock.lock();
+try {
+    while (!ready) {
+        condition.await();
+    }
+    useResource();
+} finally {
+    lock.unlock();
+}
 ```
 
-Ví dụ hàng đợi tác vụ trống: người tiêu thụ cần chờ “có tác vụ”, còn sau khi được báo hiệu nó vẫn cần khóa để đọc/xóa tác vụ an toàn. Hai điều kiện này trả lời hai câu hỏi khác nhau. Bài thực nghiệm cổng mở một lần không có khóa độc quyền, nên không tự thêm `ConditionObject` chỉ vì AQS có lớp này.
+`ConditionObject` của AQS được thiết kế cho exclusive synchronizer. Không tự giả định mọi shared synchronizer đều hỗ trợ Condition. Với `ReentrantLock`, `newCondition()` tạo condition phù hợp; với `ReentrantReadWriteLock`, condition chỉ được hỗ trợ từ write lock.
 
-## 9. Lỗi phổ biến và cách tự kiểm tra thiết kế
+## 10. Ví dụ về hook AQS cho một mutex đơn giản
 
-| Hiểu nhầm | Hậu quả | Cách kiểm tra |
+Thông thường nên dùng `ReentrantLock` thay vì tự viết lock. Đoạn dưới đây minh họa cách một synchronizer độc quyền có thể định nghĩa ý nghĩa state; nó là ví dụ học tập, không nhằm thay thế implementation chuẩn của JDK.
+
+```java
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.AbstractQueuedSynchronizer;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.Lock;
+
+public final class SimpleMutex implements Lock {
+    private final Sync sync = new Sync();
+
+    private static final class Sync
+            extends AbstractQueuedSynchronizer {
+
+        protected boolean tryAcquire(int ignored) {
+            if (compareAndSetState(0, 1)) {
+                setExclusiveOwnerThread(Thread.currentThread());
+                return true;
+            }
+            return false;
+        }
+
+        protected boolean tryRelease(int ignored) {
+            if (getState() == 0
+                    || getExclusiveOwnerThread() != Thread.currentThread()) {
+                throw new IllegalMonitorStateException();
+            }
+            setExclusiveOwnerThread(null);
+            setState(0);
+            return true;
+        }
+
+        protected boolean isHeldExclusively() {
+            return getState() == 1
+                    && getExclusiveOwnerThread() == Thread.currentThread();
+        }
+
+        boolean tryAcquireOnce() {
+            return tryAcquire(1);
+        }
+
+        Condition newConditionObject() {
+            return new ConditionObject();
+        }
+    }
+
+    public void lock() {
+        sync.acquire(1);
+    }
+
+    public void lockInterruptibly() throws InterruptedException {
+        sync.acquireInterruptibly(1);
+    }
+
+    public boolean tryLock() {
+        return sync.tryAcquireOnce();
+    }
+
+    public boolean tryLock(long time, TimeUnit unit)
+            throws InterruptedException {
+        return sync.tryAcquireNanos(1, unit.toNanos(time));
+    }
+
+    public void unlock() {
+        sync.release(1);
+    }
+
+    public Condition newCondition() {
+        return sync.newConditionObject();
+    }
+}
+```
+
+Trong ví dụ:
+
+- State `0` biểu thị rảnh; state `1` biểu thị đang bị giữ.
+- `tryAcquire` dùng CAS để chỉ một thread chuyển state từ 0 sang 1.
+- Owner thread được ghi lại để xác thực quyền release.
+- `tryRelease` chỉ cho owner nhả lock và đưa state về 0.
+- `acquire`, `acquireInterruptibly` và `tryAcquireNanos` do AQS cung cấp phần queue/waiting.
+- `ConditionObject` sử dụng `isHeldExclusively()` và giao thức release/reacquire của synchronizer.
+
+Đây là mutex không tái nhập: nếu owner gọi `lock()` lần nữa, `tryAcquire` trả false và owner có thể tự chờ chính mình. Muốn hỗ trợ reentrancy phải mã hóa hold count và xử lý owner hiện tại trong `tryAcquire`/`tryRelease`, tương tự thiết kế của `ReentrantLock`.
+
+Một implementation production còn phải xem xét fairness, serialization, overflow/argument contract, cancellation, kiểm thử cạnh tranh và các chi tiết API khác. Đừng dùng ví dụ ngắn này làm lock thay thế trực tiếp trong hệ thống.
+
+## 11. Fairness, barging và thứ tự waiter
+
+AQS cung cấp hàng đợi waiter, nhưng không tự áp đặt một chính sách fairness giống nhau cho mọi lớp con.
+
+- Non-fair synchronizer có thể cho thread mới thử acquire trực tiếp trước khi xếp hàng.
+- Fair synchronizer có thể kiểm tra xem có waiter đi trước hay không rồi mới cho thread mới lấy quyền.
+- Waiter được unpark vẫn phải cạnh tranh lại state; được đánh thức không đồng nghĩa chắc chắn được cấp quyền.
+- Scheduler có thể trì hoãn thread đã được đánh thức.
+
+Ví dụ, `ReentrantLock(true)` dùng chính sách fair gần với thứ tự chờ; `ReentrantLock()` mặc định non-fair. `tryLock()` không tham số có thể bỏ qua fairness. Hãy đọc hợp đồng của API cụ thể thay vì cho rằng AQS bảo đảm FIFO tuyệt đối.
+
+## 12. Memory visibility và state transition
+
+AQS được thiết kế quanh state transition nguyên tử và các quy tắc memory ordering của Java. Với synchronizer dùng đúng acquire/release contract, các hành động trước release được công bố cho thread acquire thành công sau đó theo semantics của synchronizer.
+
+Ví dụ ở mức API: một thread cập nhật dữ liệu trong critical section rồi unlock; thread khác lock thành công sau đó có thể quan sát các cập nhật đã được công bố:
+
+```java
+lock.lock();
+try {
+    sharedConfig = newConfig;
+} finally {
+    lock.unlock();
+}
+
+// Thread khác
+lock.lock();
+try {
+    use(sharedConfig);
+} finally {
+    lock.unlock();
+}
+```
+
+Không suy luận rằng gọi `unpark()` đơn lẻ là đủ để bảo vệ mọi dữ liệu chia sẻ. `LockSupport` giải quyết việc park/unpark; predicate và dữ liệu ứng dụng vẫn cần publication/synchronization đúng. Khi dùng API mức cao như `Lock`, `Semaphore` hoặc latch, dựa vào memory consistency contract được tài liệu hóa của API đó.
+
+## 13. Khi nào nên dùng AQS hoặc LockSupport trực tiếp?
+
+Trong code ứng dụng thông thường, ưu tiên API mức cao:
+
+| Nhu cầu | API nên xem xét |
+| --- | --- |
+| Mutex độc quyền có tái nhập, interruptible wait, timeout | `ReentrantLock` |
+| Nhiều reader và một writer | `ReentrantReadWriteLock` |
+| Giới hạn số hoạt động đồng thời | `Semaphore` |
+| Chờ một nhóm sự kiện hoàn tất một lần | `CountDownLatch` |
+| Chờ nhiều thread tại các phase | `CyclicBarrier` hoặc `Phaser` |
+| Chờ/ghép kết quả bất đồng bộ | `Future` hoặc `CompletableFuture` |
+
+Chỉ cân nhắc subclass AQS khi đang xây dựng một primitive đồng bộ tái sử dụng có semantics rõ ràng mà API chuẩn hiện có không đáp ứng. Cần xác định:
+
+- State biểu diễn điều gì và giới hạn giá trị ra sao.
+- Acquire/release có exclusive hay shared.
+- Khi nào một waiter được phép tiến lên.
+- Có fairness hay cho phép barging.
+- Cancellation, interruption và timeout hoạt động thế nào.
+- Condition có được hỗ trợ không và predicate được bảo vệ ra sao.
+- Memory visibility được bảo đảm như thế nào.
+
+Chỉ dùng `LockSupport` trực tiếp khi thực sự cần xây dựng cơ chế park/unpark mức thấp và có thể chứng minh giao thức waiter registration, predicate, lost wakeup, spurious return, interruption và cancellation. Không dùng nó như một cách thay `Thread.sleep()` hoặc thay một lock chuẩn.
+
+## 14. Lỗi thường gặp
+
+| Lỗi | Vì sao sai | Cách xử lý |
 | --- | --- | --- |
-| Trạng thái luôn là số luồng đang chờ | Điều kiện lấy quyền sai | Viết rõ từng giá trị trạng thái có nghĩa gì |
-| `setState(getState() - 1)` luôn an toàn | Hai luồng có thể lấy cùng một giấy phép | Tìm thao tác đọc–sửa–ghi chưa được bảo vệ |
-| Được đánh thức là đã có khóa | Có thể sửa dữ liệu khi chưa sở hữu khóa | Xác nhận đường đi vẫn thử lấy quyền lại |
-| Hàng đợi FIFO tự bảo đảm mọi API công bằng | Suy luận thứ tự chạy sai | Đọc chính sách cụ thể và từng biến thể API |
-| Số luồng chờ quyết định được phép truy cập | Cạnh tranh giữa lúc quan sát và sử dụng | Dùng phép acquire để quyết định quyền |
-| `tryAcquire` tự gọi `park` hoặc thao tác chậm | Làm sai giao thức chờ và khó phân tích tiến trình | Giữ điểm mở rộng ngắn, không chặn |
-| Mở lại/đóng lại tùy ý trên cổng một lần | Trộn các vòng chờ và quyền đã cấp | Đặc tả vòng đời trước khi đổi mã |
+| Nghĩ AQS tự định nghĩa ý nghĩa state | State do subclass diễn giải | Thiết kế state machine và invariant rõ ràng |
+| Nghĩ enqueue nghĩa là đã được cấp quyền | Queue chỉ quản lý thứ tự chờ | Chỉ xem acquire thành công là đã có quyền |
+| Nghĩ unpark cấp lock | Unpark chỉ giúp waiter chạy tiếp | Waiter phải thử acquire lại qua state transition |
+| Nghĩ waiter luôn được phục vụ FIFO tuyệt đối | Synchronizer có thể non-fair hoặc cho barging | Đọc fairness contract của API cụ thể |
+| Park một lần rồi dùng dữ liệu ngay | Park có thể trả về giả hoặc do interrupt | Kiểm tra predicate trong vòng lặp |
+| Dùng park/unpark mà không có predicate an toàn | Có thể đọc state cũ hoặc xử lý lost wakeup | Dùng volatile/atomic/lock và giao thức đăng ký waiter |
+| Nghĩ nhiều unpark tạo nhiều permit | Permit của một thread chỉ có tối đa một | Thiết kế tín hiệu theo predicate, không đếm unpark |
+| Bỏ qua interrupt khi park | Park có thể trả về ngay liên tục | Kiểm tra và xử lý interrupt status |
+| Dùng getState() ngoài giao thức subclass | Quan sát state không thay thế acquire | Dùng API đồng bộ công khai |
+| Gọi signal ngoài exclusive lock | Condition yêu cầu owner giữ lock liên kết | Giữ lock rồi thay predicate và signal |
+| Tự viết AQS chỉ để thay ReentrantLock | Tăng rủi ro lỗi cạnh tranh và lifecycle | Dùng synchronizer chuẩn nếu đáp ứng yêu cầu |
+| Dựa vào LockSupport để publication dữ liệu | Park/unpark không thay thế giao thức bảo vệ state ứng dụng | Dùng acquire/release, volatile hoặc atomic phù hợp |
 
-Trước khi viết lớp con, thử trả lời bằng ví dụ cụ thể: bất biến trạng thái là gì; thao tác nào là điểm cấp quyền; có chủ sở hữu hay không; dùng độc quyền hay chia sẻ; chờ có ngắt/thời hạn ra sao; nhả quyền ở thời điểm nào cho phép người chờ tiến lên. Nếu chưa trả lời được, hãy hoàn thiện giao thức trước khi xử lý chi tiết triển khai.
+## 15. Bài tập thực hành
 
-## 10. Thực hành và đáp án định hướng
+### Bài 1 — State của mutex
 
-1. **Đổi `tryAcquireShared` để trả `0` khi mở có còn đúng với cổng này không?** Điều kiện cổng cho phép nhiều luồng cùng đi tiếp. Trả dương diễn đạt phù hợp khả năng tiếp tục cấp chia sẻ; không nên đổi máy móc thành `0` vì nghĩ đây là quy ước thành công chung.
-2. **Đưa `gate.open()` lên trước `payload[0] = 42` có giữ bảo đảm `value=42` không?** Không. Luồng chờ có thể thấy cổng mở và đọc mảng trước phép ghi; thứ tự công bố dữ liệu là một phần của giao thức.
-3. **Một yêu cầu chờ hết thời gian có mở cổng không?** Không. Nó chỉ kết thúc yêu cầu chờ của mình; trong ví dụ chỉ `open()` thực hiện chuyển `0 → 1`.
-4. **Nếu thấy hàng đợi trống, có thể bỏ qua acquire không?** Không. Chưa có ai chờ không chứng minh tài nguyên đang rảnh hoặc điều kiện đang đúng.
-5. **Vì sao không dùng `Thread.sleep(20)` thay cho lần await đầu?** Ngủ chỉ làm thời gian trôi qua; nó không thử điều kiện lấy quyền, không thực hiện giao thức AQS và không kiểm tra việc hết thời hạn chờ.
+Một custom mutex dùng state `0` là rảnh và `1` là đang giữ. Vì sao `tryAcquire` phải dùng compare-and-set từ 0 sang 1 thay vì `if (getState() == 0) setState(1)`?
+
+**Đáp án:** hai thread có thể cùng đọc state 0 trước khi thread nào ghi 1, rồi cả hai cùng cho rằng mình đã lấy lock. CAS gộp kiểm tra và cập nhật thành một thao tác nguyên tử.
+
+### Bài 2 — Exclusive và shared
+
+Một semaphore còn 3 permit. Nhiều thread có thể cùng acquire thành công nếu mỗi thread lấy một permit không?
+
+**Đáp án:** có, miễn state permit cho phép. Đây là shared mode; mỗi acquire làm thay đổi số permit và chỉ thất bại khi không còn đủ permit.
+
+### Bài 3 — Unpark trước park
+
+Thread A gọi `unpark(threadB)` trước khi B gọi `park()`. B có thể bị block vô hạn ở lần park đó không?
+
+**Đáp án:** không vì permit được giữ lại; lần park tiếp theo có thể trả về ngay và tiêu thụ permit. Permit không tích lũy nhiều lần.
+
+### Bài 4 — Spurious return
+
+Một thread gọi `park()` rồi trả về dù chưa có unpark. Code có thể tiếp tục dùng tài nguyên ngay không?
+
+**Đáp án:** không. Park có thể trả về giả; thread phải kiểm tra predicate trong vòng lặp và chỉ tiếp tục khi điều kiện nghiệp vụ đúng.
+
+### Bài 5 — Condition queue
+
+Một thread gọi `Condition.await()`, sau đó được signal. Nó có tiếp tục ngay khi signal được gọi không?
+
+**Đáp án:** không. Waiter được chuyển sang synchronization queue và phải lấy lại lock thành công trước khi `await()` trả về.
+
+### Bài 6 — Fairness
+
+Một thread mới gọi untimed `tryLock()` trên lock non-fair trong lúc waiter đang xếp hàng. Thread mới có thể lấy lock trước waiter không?
+
+**Đáp án:** có thể. Non-fair lock cho phép barging; không giả định queue tạo fairness tuyệt đối.
+
+### Bài 7 — Chọn API
+
+Một ứng dụng cần giới hạn tối đa 20 request đồng thời. Có nên tự subclass AQS để quản lý state permit không?
+
+**Đáp án:** thường không. `Semaphore(20)` đã cung cấp semantics permit, acquire/release, interrupt và timeout. Chỉ viết custom synchronizer khi có yêu cầu cụ thể mà API chuẩn không đáp ứng.
+
+## Ghi nhớ
+
+- AQS cung cấp khung state, acquire/release, synchronization queue và hỗ trợ Condition; subclass định nghĩa ý nghĩa state qua các hook.
+- Exclusive mode cấp quyền độc quyền; shared mode có thể cho nhiều thread cùng tiến lên nếu state cho phép.
+- Thread vào hàng đợi vẫn phải thử acquire lại sau khi được đánh thức; unpark không đồng nghĩa đã sở hữu lock.
+- LockSupport dùng permit tối đa một cho mỗi thread; unpark trước park vẫn được ghi nhận, nhiều unpark không tích lũy thành nhiều permit.
+- Park có thể trả về giả hoặc do interrupt; luôn kiểm tra predicate trong vòng lặp và xử lý interrupt theo hợp đồng.
+- Condition queue tách biệt với synchronization queue; signal chuyển waiter sang hàng đợi đồng bộ, waiter phải lấy lại lock trước khi tiếp tục.
+- Fairness là chính sách của synchronizer cụ thể; AQS không tự bảo đảm FIFO tuyệt đối cho mọi lớp con.
+- Ưu tiên ReentrantLock, Semaphore, CountDownLatch và các API chuẩn khác; chỉ subclass AQS hoặc dùng LockSupport trực tiếp khi thật sự cần xây dựng primitive đồng bộ mới.

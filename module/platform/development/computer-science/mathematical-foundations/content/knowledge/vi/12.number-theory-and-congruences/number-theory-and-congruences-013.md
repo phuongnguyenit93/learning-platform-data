@@ -1,710 +1,479 @@
 # Biểu diễn số theo cơ số và chuyển đổi cơ số
 
-Một số là một giá trị trừu tượng; chuỗi chữ số là cách ghi giá trị ấy theo một quy tắc. Các cách viết $2026$ trong cơ số $10$, $7EA$ trong cơ số $16$ và $11111101010$ trong cơ số $2$ cùng chỉ một số nguyên.
+Máy tính lưu trữ và xử lý dữ liệu bằng các hệ biểu diễn số. Hệ thập phân quen thuộc với con người, còn hệ nhị phân gắn trực tiếp với hai trạng thái của mạch số. Hệ bát phân và thập lục phân thường được dùng để viết gọn các nhóm bit. Muốn đọc chính xác những biểu diễn này, cần hiểu giá trị theo vị trí, cơ số, chữ số hợp lệ và cách chuyển đổi giữa các hệ.
 
-Phân biệt giá trị với cách biểu diễn giúp hiểu dữ liệu nhị phân, phân tích độ dài đầu vào của thuật toán và chuyển đổi giữa các định dạng mà không nhầm lẫn với mã hóa số có dấu trong máy tính.
+Bài học này trình bày nguyên tắc biểu diễn số theo cơ số \(b\), cách chuyển một số nguyên hoặc số hữu tỉ từ cơ số này sang cơ số khác, cách đổi nhanh giữa nhị phân, bát phân và thập lục phân, cùng các giới hạn khi biểu diễn phần lẻ trong máy tính.
 
-## 1. Hệ đếm theo vị trí
+## 1. Cơ số và chữ số
 
-Chọn một số nguyên $b\ge2$ làm **cơ số**. Các chữ số hợp lệ có giá trị
+Một **hệ đếm theo cơ số \(b\)** sử dụng \(b\) ký hiệu chữ số, có giá trị từ 0 đến \(b-1\). Trong hệ vị trí, giá trị của một chữ số phụ thuộc vào vị trí mà nó đứng.
 
-$$
-0,1,\ldots,b-1.
-$$
+Với cơ số nguyên \(b\ge2\), các chữ số hợp lệ là:
 
-Chuỗi chữ số
+\[
+0,1,2,\ldots,b-1
+\]
 
-$$
-(d_kd_{k-1}\ldots d_1d_0)_b
-$$
+Một số viết trong cơ số \(b\) thường được ký hiệu:
 
-biểu diễn giá trị
+\[
+(a_na_{n-1}\ldots a_1a_0)_b
+\]
 
-$$
-N=\sum_{i=0}^{k}d_i b^i.
-$$
+Trong đó mỗi chữ số \(a_i\) thỏa \(0\le a_i<b\). Giá trị của số là:
 
-Chỉ số $i$ đếm từ phải sang trái, bắt đầu bằng $0$. Cùng một chữ số nhưng ở vị trí khác nhau sẽ mang trọng số khác nhau.
+\[
+(a_na_{n-1}\ldots a_0)_b
+=\sum_{i=0}^{n}a_i b^i
+\]
 
-Ví dụ:
-
-$$
-(347)_{10}=3\cdot10^2+4\cdot10+7,
-$$
-
-$$
-(347)_8=3\cdot8^2+4\cdot8+7=231.
-$$
-
-Hai chuỗi cùng viết là `347`, nhưng cơ số khác nhau nên giá trị khác nhau. Nếu không có chỉ dẫn khác, những số nguyên xuất hiện trong phép tính thông thường ở bài được hiểu theo cơ số $10$.
-
-### 1.1. Chữ số là ký hiệu có giá trị
-
-Với cơ số lớn hơn $10$, cần thêm ký hiệu cho các giá trị chữ số từ $10$ trở lên. Một quy ước phổ biến là:
-
-$$
-A=10,\ B=11,\ C=12,\ D=13,\ E=14,\ F=15.
-$$
-
-Trong cơ số $16$:
-
-$$
-(2F)_{16}=2\cdot16+15=47.
-$$
-
-`F` là một chữ số có giá trị $15$, không phải một biến đại số trong cách viết đó.
-
-| Cơ số | Tên thường dùng | Bộ chữ số thông dụng |
-|---|---|---|
-| $2$ | Nhị phân | `0`, `1` |
-| $8$ | Bát phân | `0` đến `7` |
-| $10$ | Thập phân | `0` đến `9` |
-| $16$ | Thập lục phân | `0` đến `9`, `A` đến `F` |
-
-Trong mô hình toán học, có thể chọn bất kỳ cơ số nguyên $b\ge2$ nào. Giới hạn như $36$ trong một thư viện thường là giới hạn của bảng ký hiệu được hỗ trợ, không phải giới hạn của khái niệm cơ số.
-
-### 1.2. Chữ số phải nhỏ hơn cơ số
-
-Chuỗi $(102)_2$ không hợp lệ vì có chữ số $2$. Chuỗi $(89)_8$ cũng không hợp lệ.
-
-Không được đánh giá một chuỗi theo công thức vị trí rồi bỏ qua việc kiểm tra chữ số: bài toán đọc một biểu diễn hợp lệ bao gồm cả bước xác nhận mỗi chữ số thuộc miền cho phép.
-
-## 2. Biểu diễn chuẩn của số nguyên không âm
-
-Mỗi số nguyên không âm có một biểu diễn hữu hạn trong cơ số $b\ge2$.
-
-Quy ước chuẩn là:
-
-- Số $0$ được biểu diễn bằng một chữ số `0`.
-- Với số dương, chữ số đầu tiên khác $0$.
-
-Các chuỗi `7`, `07`, `0007` cùng có giá trị trong một cơ số phù hợp, nhưng chỉ `7` là biểu diễn chuẩn. Việc loại số $0$ ở đầu là điều kiện cần khi phát biểu tính duy nhất của chuỗi biểu diễn.
-
-Nếu $N>0$ có đúng $k$ chữ số trong cơ số $b$, ta có
-
-$$
-b^{k-1}\le N<b^k.
-$$
-
-Vì thế
-
-$$
-k=\lfloor\log_b N\rfloor+1.
-$$
-
-Số $0$ cần xử lý riêng và có một chữ số theo quy ước. Trong chương trình, không nên dùng công thức logarit số thực để thay thế thuật toán đếm chữ số ở các biên quan trọng, vì sai số làm tròn có thể ảnh hưởng kết quả gần một lũy thừa của cơ số.
-
-## 3. Từ chuỗi chữ số sang giá trị
-
-### 3.1. Khai triển theo lũy thừa
+Chữ số ngoài cùng bên phải có trọng số \(b^0=1\); vị trí tiếp theo có trọng số \(b^1\), rồi \(b^2\), và cứ thế tăng dần về bên trái.
 
 Ví dụ:
 
-$$
-(7EA)_{16}=7\cdot16^2+14\cdot16+10.
-$$
+\[
+(347)_{10}=3\cdot10^2+4\cdot10^1+7\cdot10^0
+=300+40+7=347
+\]
 
-Do đó
+Chỉ số dưới cho biết cơ số. Nếu không ghi cơ số, trong ngữ cảnh thông thường ta thường hiểu số được viết theo hệ thập phân.
 
-$$
-(7EA)_{16}=1792+224+10=2026.
-$$
+### Những cơ số thường gặp
 
-Cách khai triển thể hiện rõ ý nghĩa theo vị trí, nhưng không cần tính từng lũy thừa riêng khi cài đặt.
+| Hệ đếm | Cơ số | Chữ số sử dụng | Cách dùng phổ biến |
+|---|---:|---|---|
+| Nhị phân | 2 | 0, 1 | Biểu diễn bit và trạng thái logic |
+| Bát phân | 8 | 0 đến 7 | Viết gọn từng nhóm 3 bit |
+| Thập phân | 10 | 0 đến 9 | Cách viết số thông dụng |
+| Thập lục phân | 16 | 0 đến 9, A đến F | Viết gọn từng nhóm 4 bit |
 
-### 3.2. Quy tắc Horner
+Trong hệ thập lục phân, các chữ cái biểu diễn các giá trị tiếp theo:
 
-Ta viết lại:
+| Ký hiệu | Giá trị | Ký hiệu | Giá trị |
+|---|---:|---|---:|
+| A | 10 | D | 13 |
+| B | 11 | E | 14 |
+| C | 12 | F | 15 |
 
-$$
-(7EA)_{16}=((7\cdot16)+14)\cdot16+10.
-$$
+Ví dụ, \((2D)_{16}\) hợp lệ vì \(D\) có giá trị 13, nhỏ hơn cơ số 16. Biểu diễn \((29)_{8}\) không hợp lệ vì chữ số 9 không thuộc tập chữ số của hệ bát phân.
 
-Nói chung, đọc từ trái sang phải và duy trì giá trị của tiền tố đã đọc:
+## 2. Giá trị theo vị trí và phần lẻ
 
-$$
-v_{\text{mới}}=b\,v_{\text{cũ}}+d.
-$$
+Một số có phần nguyên và phần lẻ được biểu diễn bằng dấu phân cách cơ số:
 
-Mã giả:
+\[
+(a_na_{n-1}\ldots a_0.a_{-1}a_{-2}\ldots)_b
+\]
 
-```text
-parseUnsigned(text, base):
-    require base >= 2
-    require text is not empty
+Giá trị của nó là:
 
-    value = 0
-    for symbol in text from left to right:
-        digit = decode(symbol)
-        if digit < 0 or digit >= base:
-            return INVALID_DIGIT
-        value = value * base + digit
+\[
+\sum_{i=0}^{n}a_i b^i+
+\sum_{j=1}^{\infty}a_{-j}b^{-j}
+\]
 
-    return value
-```
+Vị trí đầu tiên bên phải dấu phân cách có trọng số \(b^{-1}\); vị trí tiếp theo có trọng số \(b^{-2}\), v.v.
 
-Với `7EA` trong cơ số $16$:
+Ví dụ:
 
-| Tiền tố đã đọc | Giá trị tích lũy |
-|---|---|
-| Chưa đọc | $0$ |
-| `7` | $0\cdot16+7=7$ |
-| `7E` | $7\cdot16+14=126$ |
-| `7EA` | $126\cdot16+10=2026$ |
+\[
+(101.101)_2
+=1\cdot2^2+0\cdot2^1+1\cdot2^0
++1\cdot2^{-1}+0\cdot2^{-2}+1\cdot2^{-3}
+\]
 
-### 3.3. Bất biến để chứng minh đúng
+\[
+=4+1+\frac12+\frac18=5.625
+\]
 
-Sau khi đọc $j$ chữ số đầu tiên, biến `value` bằng giá trị theo cơ số $b$ của chính tiền tố dài $j$ ấy.
+Trong hệ thập phân, \((12.34)_{10}=1\cdot10+2+3/10+4/100=12.34\).
 
-Khi đọc chữ số kế tiếp, nhân giá trị tiền tố với $b$ dịch mọi trọng số lên một bậc; cộng chữ số mới đặt nó vào vị trí đơn vị. Vì vậy bất biến được bảo toàn.
+## 3. Chuyển một số từ cơ số bất kỳ sang thập phân
 
-Sau khi đọc toàn bộ chuỗi, `value` là giá trị cần tìm. Chứng minh này không phụ thuộc cơ số là $2$, $10$ hay $16$.
+Để đổi số từ cơ số \(b\) sang cơ số 10, nhân từng chữ số với trọng số vị trí rồi cộng các kết quả.
 
-## 4. Từ giá trị số nguyên sang chuỗi chữ số
+### Ví dụ: nhị phân sang thập phân
 
-Cho $N\ge0$ và cơ số $b\ge2$. Dùng phép chia Euclid:
+Đổi:
 
-$$
-N=bq+r,\qquad0\le r<b.
-$$
+\[
+(1101011.101)_2
+\]
 
-Số dư $r$ chính là chữ số ở vị trí thấp nhất. Thương $q$ chứa toàn bộ các chữ số còn lại.
+Phần nguyên:
 
-Lặp phép chia trên thương sẽ lấy được các chữ số từ phải sang trái.
+\[
+1\cdot2^6+1\cdot2^5+0\cdot2^4+1\cdot2^3
++0\cdot2^2+1\cdot2^1+1\cdot2^0
+=107
+\]
 
-```text
-encodeUnsigned(N, base):
-    require N >= 0
-    require base >= 2
+Phần lẻ:
 
-    if N == 0:
-        return "0"
+\[
+1\cdot2^{-1}+0\cdot2^{-2}+1\cdot2^{-3}
+=\frac12+\frac18=0.625
+\]
 
-    digits = empty list
-    current = N
+Vậy:
 
-    while current > 0:
-        quotient, remainder = euclideanDivide(current, base)
-        digits.append(encodeDigit(remainder))
-        current = quotient
+\[
+(1101011.101)_2=(107.625)_{10}
+\]
 
-    reverse(digits)
-    return concatenate(digits)
-```
+### Ví dụ: thập lục phân sang thập phân
 
-Nếu các chữ số được thêm vào cuối danh sách, phải đảo thứ tự trước khi ghép. Bỏ bước này sẽ cho chuỗi bị ngược.
+Đổi \((2D.A)_{16}\):
 
-### 4.1. Ví dụ: đổi $2026$ sang cơ số $16$
+\[
+2\cdot16^1+13\cdot16^0+10\cdot16^{-1}
+=32+13+\frac{10}{16}
+=45.625
+\]
 
-| Số đang chia | Thương khi chia $16$ | Dư | Chữ số lấy ra |
-|---|---|---|---|
-| $2026$ | $126$ | $10$ | `A` |
-| $126$ | $7$ | $14$ | `E` |
-| $7$ | $0$ | $7$ | `7` |
+Do đó:
 
-Đọc các chữ số từ dưới lên:
+\[
+(2D.A)_{16}=(45.625)_{10}
+\]
 
-$$
-2026=(7EA)_{16}.
-$$
+### Kiểm tra chữ số trước khi tính
 
-### 4.2. Ví dụ: đổi $45$ sang cơ số $2$
+Trước khi chuyển đổi, hãy xác nhận mọi chữ số đều nhỏ hơn cơ số. Nếu gặp chữ số không hợp lệ, biểu diễn ban đầu không phải một số trong hệ đó; không nên tiếp tục tính như thể nó hợp lệ.
 
-$$
-\begin{aligned}
-45&=2\cdot22+1,\\
-22&=2\cdot11+0,\\
-11&=2\cdot5+1,\\
-5&=2\cdot2+1,\\
-2&=2\cdot1+0,\\
-1&=2\cdot0+1.
-\end{aligned}
-$$
+## 4. Chuyển số nguyên thập phân sang cơ số khác
 
-Các số dư theo thứ tự sinh ra là $1,0,1,1,0,1$. Đảo lại được
+Muốn đổi số nguyên không âm \(N\) từ cơ số 10 sang cơ số \(b\), dùng phép chia liên tiếp cho \(b\):
 
-$$
-45=(101101)_2.
-$$
+1. Chia \(N\) cho \(b\), ghi lại thương nguyên và số dư.
+2. Lấy thương vừa tìm được tiếp tục chia cho \(b\).
+3. Dừng khi thương bằng 0.
+4. Đọc các số dư theo thứ tự ngược lại, từ lần chia cuối về lần chia đầu.
+
+Các số dư chính là chữ số của biểu diễn theo cơ số \(b\), bắt đầu từ hàng thấp nhất.
+
+### Ví dụ: đổi 45 sang nhị phân
+
+| Phép chia | Thương | Số dư |
+|---|---:|---:|
+| \(45\div2\) | 22 | 1 |
+| \(22\div2\) | 11 | 0 |
+| \(11\div2\) | 5 | 1 |
+| \(5\div2\) | 2 | 1 |
+| \(2\div2\) | 1 | 0 |
+| \(1\div2\) | 0 | 1 |
+
+Đọc số dư từ dưới lên:
+
+\[
+(45)_{10}=(101101)_2
+\]
 
 Kiểm tra:
 
-$$
-1\cdot32+0\cdot16+1\cdot8+1\cdot4+0\cdot2+1=45.
-$$
+\[
+101101_2=32+8+4+1=45
+\]
 
-### 4.3. Vì sao vòng lặp kết thúc?
+### Ví dụ: đổi 45 sang bát phân và thập lục phân
 
-Khi `current` là số nguyên dương và $b\ge2$,
+Chia cho 8:
 
-$$
-0\le\left\lfloor\frac{\text{current}}b\right\rfloor<\text{current}.
-$$
+\[
+45=8\cdot5+5
+\]
 
-Vì thế giá trị không âm giảm nghiêm ngặt qua mỗi bước còn đang chạy. Nó cuối cùng phải về $0$.
+nên \((45)_{10}=(55)_8\).
 
-Số lần chia bằng số chữ số đầu ra, tức $\lfloor\log_b N\rfloor+1$ khi $N>0$.
+Chia cho 16:
 
-## 5. Vì sao biểu diễn tồn tại và duy nhất?
+\[
+45=16\cdot2+13
+\]
 
-### 5.1. Tồn tại
+Vì 13 được ký hiệu là \(D\), ta có:
 
-Thuật toán chia liên tiếp tạo ra các số dư $r_0,r_1,\ldots,r_k$ với $0\le r_i<b$ và các phương trình
+\[
+(45)_{10}=(2D)_{16}
+\]
 
-$$
-\begin{aligned}
-N&=bq_1+r_0,\\
-q_1&=bq_2+r_1,\\
-&\ \vdots\\
-q_k&=b\cdot0+r_k.
-\end{aligned}
-$$
+Với số nguyên âm, có thể chuyển đổi độ lớn \(|N|\) trước rồi gắn dấu âm vào biểu diễn toán học. Cách này mô tả giá trị số có dấu; nó chưa phải quy tắc mã hóa số âm ở dạng nhị phân độ rộng cố định như bù hai.
 
-Thế liên tiếp các thương vào phương trình đầu:
+## 5. Chuyển phần lẻ thập phân sang cơ số khác
 
-$$
-N=r_0+r_1b+r_2b^2+\cdots+r_kb^k.
-$$
+Với phần lẻ \(x\) thỏa \(0\le x<1\), ta dùng phép nhân liên tiếp với cơ số \(b\):
 
-Do vòng lặp kết thúc, ta thu được một chuỗi hữu hạn. Với $N>0$, chữ số cao nhất $r_k$ khác $0$.
+1. Nhân \(x\) với \(b\).
+2. Phần nguyên của kết quả là chữ số tiếp theo sau dấu phân cách.
+3. Lấy phần lẻ còn lại tiếp tục nhân với \(b\).
+4. Dừng khi phần lẻ bằng 0 hoặc khi đã đạt độ chính xác mong muốn.
 
-### 5.2. Duy nhất
+Các chữ số được đọc theo thứ tự tạo ra, từ trái sang phải.
 
-Giả sử một số có hai biểu diễn trong cơ số $b$:
+### Ví dụ: đổi 0.625 sang nhị phân
 
-$$
-N=\sum_i d_i b^i=\sum_i e_i b^i,
-$$
+| Phép nhân | Phần nguyên (chữ số) | Phần lẻ còn lại |
+|---|---:|---:|
+| \(0.625\cdot2=1.25\) | 1 | 0.25 |
+| \(0.25\cdot2=0.5\) | 0 | 0.5 |
+| \(0.5\cdot2=1.0\) | 1 | 0 |
 
-trong đó mọi chữ số đều nằm trong $[0,b-1]$. Có thể thêm số $0$ ở đầu để hai chuỗi có cùng độ dài khi so sánh.
+Đọc các chữ số theo thứ tự:
 
-Lấy hai vế theo môđun $b$:
-
-$$
-d_0\equiv e_0\pmod b.
-$$
-
-Vì $0\le d_0,e_0<b$, hai đại diện chuẩn này phải bằng nhau: $d_0=e_0$.
-
-Trừ chữ số thấp nhất rồi chia cả hai vế cho $b$, ta nhận được hai biểu diễn cho cùng một thương. Lặp lập luận để có $d_1=e_1,d_2=e_2,\ldots$.
-
-Như vậy các chữ số đều trùng nhau. Sau khi loại số $0$ ở đầu, biểu diễn chuẩn là duy nhất.
-
-Chứng minh này cho thấy mối liên hệ trực tiếp giữa tính duy nhất của phép chia có dư và tính duy nhất của biểu diễn theo cơ số.
-
-## 6. Đổi giữa hai cơ số bất kỳ
-
-Để đổi một chuỗi từ cơ số $p$ sang cơ số $q$, có thể làm hai bước:
-
-1. Đọc chuỗi theo cơ số $p$ bằng Horner để nhận giá trị $N$.
-2. Chia liên tiếp giá trị $N$ cho $q$ để tạo chuỗi trong cơ số $q$.
-
-Ví dụ:
-
-$$
-(153)_8=1\cdot64+5\cdot8+3=107,
-$$
-
-và
-
-$$
-107=(6B)_{16},
-$$
-
-vì $107=16\cdot6+11$.
-
-Ta thường viết giá trị trung gian theo cơ số $10$ cho dễ đọc. Về mặt thuật toán, không bắt buộc phải tạo một **chuỗi thập phân** trung gian: chương trình chỉ cần giữ giá trị số chính xác bằng một cấu trúc số nguyên phù hợp.
-
-Cũng không có lý do để coi một chuỗi đầu vào như `1010` luôn là nhị phân. Cơ số đầu vào phải được xác định bằng hợp đồng dữ liệu, tham số hoặc cú pháp rõ ràng.
-
-## 7. Đổi nhanh khi một cơ số là lũy thừa của cơ số kia
-
-Vì
-
-$$
-8=2^3,\qquad16=2^4,
-$$
-
-mỗi chữ số bát phân tương ứng đúng $3$ bit, mỗi chữ số thập lục phân tương ứng đúng $4$ bit.
-
-### 7.1. Nhị phân và thập lục phân
-
-| Hex | $4$ bit | Hex | $4$ bit |
-|---|---|---|---|
-| `0` | `0000` | `8` | `1000` |
-| `1` | `0001` | `9` | `1001` |
-| `2` | `0010` | `A` | `1010` |
-| `3` | `0011` | `B` | `1011` |
-| `4` | `0100` | `C` | `1100` |
-| `5` | `0101` | `D` | `1101` |
-| `6` | `0110` | `E` | `1110` |
-| `7` | `0111` | `F` | `1111` |
-
-Ví dụ:
-
-$$
-(7EA)_{16}=(0111\ 1110\ 1010)_2=(11111101010)_2.
-$$
-
-Khi đổi ngược phần nguyên từ nhị phân sang hex, nhóm **từ phải sang trái**, mỗi nhóm $4$ bit. Nếu nhóm trái nhất thiếu bit, thêm số $0$ vào bên trái.
-
-Ví dụ:
-
-```text
-101101₂
-= 0010 | 1101
-= 2    | D
-= 2D₁₆
-```
-
-Không được thêm số $0$ vào bên phải phần nguyên để làm đủ nhóm: thao tác đó nhân giá trị với một lũy thừa của $2$.
-
-### 7.2. Nhị phân và bát phân
-
-Nhóm $3$ bit từ phải sang trái:
-
-```text
-1101011₂
-= 001 | 101 | 011
-= 1   | 5   | 3
-= 153₈
-```
-
-### 7.3. Lý do quy tắc nhóm đúng
-
-Một nhóm $k$ chữ số trong cơ số $b$ có giá trị từ $0$ đến $b^k-1$, đúng bằng miền chữ số của cơ số $b^k$.
-
-Mỗi lần dịch sang một nhóm bên trái tương ứng nhân với $b^k$. Vì vậy, các nhóm trở thành các chữ số theo vị trí trong cơ số $b^k$.
-
-Quy tắc này dựa trên quan hệ lũy thừa. Không thể tùy ý nhóm một số lượng cố định các chữ số thập phân rồi coi chúng là chữ số hex theo cùng cách.
-
-## 8. Số âm: dấu không phải một chữ số cơ số
-
-Với biểu diễn toán học thông thường, ta biểu diễn độ lớn rồi thêm dấu âm:
-
-$$
--45=-(101101)_2.
-$$
-
-Thuật toán đổi số nguyên không âm có thể được mở rộng như sau:
-
-1. Nếu số âm, ghi nhận dấu.
-2. Chuyển độ lớn không âm sang cơ số cần dùng.
-3. Thêm dấu `-` trước chuỗi kết quả.
-
-Không nên trực tiếp áp dụng vòng lặp chia Euclid trên số âm rồi chờ thương về $0$. Ví dụ:
-
-$$
--1=2(-1)+1.
-$$
-
-Thương vẫn là $-1$, nên cách lặp đó không kết thúc.
-
-Trong kiểu số nguyên có giới hạn, độ lớn của giá trị nhỏ nhất có thể không biểu diễn được trong cùng kiểu. Khi cài đặt, cần kiểu rộng hơn hoặc một kiểu số nguyên có độ lớn tùy ý.
-
-### Biểu diễn cơ số khác mã hóa số có dấu trong máy
-
-Số $-13$ có biểu diễn toán học theo cơ số $2$ là `-1101`. Nhưng trong mã bù hai $8$ bit, nó có mẫu bit `11110011`.
-
-Cùng mẫu bit `11110011` có thể được hiểu là:
-
-- $243$ nếu đọc như số không dấu $8$ bit.
-- $-13$ nếu đọc như số có dấu bù hai $8$ bit.
-
-Độ rộng bit và quy tắc diễn giải là thông tin bổ sung. Chuyển giá trị sang cơ số $2$ không tự có nghĩa là tạo ra một mẫu bit bù hai với độ rộng đã chọn.
-
-## 9. Mở rộng sang phần lẻ
-
-Với dấu phân cách phần nguyên và phần lẻ, các vị trí bên phải có trọng số âm:
-
-$$
-(d_k\ldots d_0.d_{-1}d_{-2}\ldots)_b
-=\sum_{i=0}^{k}d_i b^i
-+\sum_{j=1}^{\infty}d_{-j}b^{-j}.
-$$
-
-Ví dụ:
-
-$$
-(10.101)_2
-=1\cdot2+0+1\cdot\frac12+0\cdot\frac14+1\cdot\frac18
-=2.625.
-$$
-
-Một biểu diễn hữu hạn chỉ có hữu hạn chữ số khác $0$ ở phần lẻ.
-
-### 9.1. Tạo chữ số phần lẻ bằng nhân liên tiếp
-
-Cho phần lẻ $0\le x<1$. Nhân với cơ số:
-
-$$
-bx=d_1+x_1,
-$$
-
-trong đó $d_1=\lfloor bx\rfloor$ là chữ số tiếp theo và $0\le x_1<1$ là phần lẻ còn lại. Lặp trên $x_1$.
-
-Ví dụ đổi $0.625$ sang nhị phân:
-
-| Phần lẻ đang xét | Nhân $2$ | Chữ số lấy ra | Phần lẻ còn lại |
-|---|---|---|---|
-| $0.625$ | $1.25$ | $1$ | $0.25$ |
-| $0.25$ | $0.5$ | $0$ | $0.5$ |
-| $0.5$ | $1.0$ | $1$ | $0$ |
-
-Vậy
-
-$$
-0.625=(0.101)_2.
-$$
-
-Các chữ số phần lẻ được sinh ra **đúng thứ tự từ trái sang phải**, nên không đảo lại như phần nguyên.
-
-### 9.2. Dùng phân số để tránh sai số trung gian
-
-Nếu phần lẻ được cho chính xác dưới dạng $p/q$, với $0\le p<q$ và $q>0$, có thể giữ một số dư nguyên:
-
-```text
-remainder = p
-while remainder != 0:
-    scaled = base * remainder
-    digit = scaled div q
-    remainder = scaled mod q
-    output digit
-```
-
-Ở mỗi bước, `remainder` nằm trong $[0,q-1]$ và chữ số nằm trong $[0,b-1]$. Mô hình dùng số nguyên giúp phân biệt chu kỳ thật của biểu diễn với sai số của số dấu phẩy động.
-
-Vòng lặp này không nhất thiết dừng. Khi cần đầu ra hữu hạn, phải giới hạn số chữ số, phát hiện chu kỳ hoặc biết trước điều kiện biểu diễn hữu hạn.
-
-## 10. Khi nào một phân số có biểu diễn hữu hạn?
-
-Cho phân số đã tối giản
-
-$$
-x=\frac pq,\qquad\gcd(p,q)=1,\quad q>0.
-$$
-
-Phân số có biểu diễn hữu hạn trong cơ số $b$ khi và chỉ khi tồn tại số nguyên $k\ge0$ sao cho
-
-$$
-q\mid b^k.
-$$
-
-Tương đương, mọi thừa số nguyên tố của mẫu số $q$ đều phải là thừa số nguyên tố của cơ số $b$.
-
-### 10.1. Vì sao điều kiện này đúng?
-
-Nếu biểu diễn kết thúc sau $k$ chữ số phần lẻ, giá trị có dạng
-
-$$
-\frac{M}{b^k}
-$$
-
-với $M$ nguyên. Từ $p/q=M/b^k$ suy ra $pb^k=Mq$. Do $p,q$ nguyên tố cùng nhau, $q\mid b^k$.
-
-Ngược lại, nếu $b^k=qt$ thì
-
-$$
-\frac pq=\frac{pt}{b^k},
-$$
-
-nên có thể ghi phần lẻ bằng hữu hạn chữ số cơ số $b$.
-
-Giả thiết phân số tối giản rất quan trọng. Ví dụ $3/12=1/4$ có biểu diễn nhị phân hữu hạn; không được nhìn thừa số $3$ trong mẫu chưa rút gọn rồi kết luận ngược lại.
-
-### 10.2. Ví dụ
-
-| Phân số tối giản | Cơ số | Hữu hạn không? | Lý do |
-|---|---|---|---|
-| $1/8$ | $2$ | Có | $8=2^3$ |
-| $1/8$ | $10$ | Có | $8\mid10^3$ |
-| $1/10$ | $2$ | Không | Mẫu có thừa số $5$ không xuất hiện trong cơ số $2$ |
-| $1/3$ | $10$ | Không | $3$ không chia hết lũy thừa nào của $10$ |
-| $1/3$ | $3$ | Có | $1/3=(0.1)_3$ |
-
-Do đó biểu diễn thập phân hữu hạn không bảo đảm biểu diễn nhị phân hữu hạn. Chẳng hạn:
-
-$$
-(0.1)_{10}=(0.0001100110011\ldots)_2.
-$$
-
-Sự khác nhau này giải thích tại sao một số giá trị thập phân quen thuộc không được lưu chính xác bằng một số hữu hạn bit phần lẻ.
-
-## 11. Chu kỳ, xấp xỉ và tính duy nhất của phần lẻ
-
-### 11.1. Vì sao phân số tạo phần lẻ tuần hoàn?
-
-Trong thuật toán dùng $p/q$, số dư chỉ có thể là một trong $q$ giá trị
-
-$$
-0,1,\ldots,q-1.
-$$
-
-Nếu gặp $0$, biểu diễn kết thúc. Nếu không, một số dư khác $0$ cuối cùng phải lặp lại. Vì bước tiếp theo được xác định hoàn toàn bởi số dư hiện tại, từ đó các chữ số sẽ lặp theo chu kỳ.
-
-Vì vậy một số hữu tỉ có biểu diễn kết thúc hoặc tuần hoàn từ một vị trí nào đó trong mọi cơ số nguyên $b\ge2$.
-
-### 11.2. Cắt sau hữu hạn chữ số
-
-Nếu giữ $k$ chữ số phần lẻ bằng cách cắt bớt, ta nhận giá trị
-
-$$
-x_k=\frac{\lfloor b^k x\rfloor}{b^k}
-$$
-
-cho $0\le x<1$. Sai số thỏa
-
-$$
-0\le x-x_k<b^{-k}.
-$$
-
-Cắt bớt và làm tròn là hai quy tắc khác nhau. Một định dạng lưu hữu hạn cần xác định rõ quy tắc và số chữ số cần giữ, thay vì coi đầu ra hữu hạn luôn là biểu diễn chính xác.
-
-### 11.3. Phần lẻ vô hạn có thể có hai cách viết
-
-Tính duy nhất đã chứng minh ở phần nguyên không thể được chuyển nguyên xi sang mọi chuỗi phần lẻ vô hạn. Ví dụ:
-
-$$
-(0.1000\ldots)_2=(0.0111\ldots)_2=\frac12.
-$$
-
-Bởi
-
-$$
-\sum_{j=2}^{\infty}2^{-j}=\frac12.
-$$
-
-Đây là hiện tượng tương tự $0.999\ldots=1$ trong thập phân. Khi muốn một biểu diễn chuẩn, có thể ưu tiên biểu diễn hữu hạn nếu tồn tại và loại những đuôi vô hạn chỉ gồm chữ số $b-1$.
-
-## 12. Nhóm bit khi có phần lẻ
-
-Khi đổi nhị phân sang hex:
-
-- Phần nguyên nhóm từ dấu phân cách đi sang trái, mỗi nhóm $4$ bit.
-- Phần lẻ nhóm từ dấu phân cách đi sang phải, mỗi nhóm $4$ bit.
-- Thiếu bit ở ngoài cùng thì thêm $0$: bên trái phần nguyên hoặc bên phải phần lẻ.
-
-Ví dụ:
-
-```text
-101101.011₂
-= 0010 | 1101 . 0110
-= 2    | D    . 6
-= 2D.6₁₆
-```
+\[
+(0.625)_{10}=(0.101)_2
+\]
 
 Kiểm tra:
 
-$$
-(2D.6)_{16}=2\cdot16+13+\frac6{16}=45.375,
-$$
+\[
+0.101_2=\frac12+\frac18=0.625
+\]
 
-và
+### Ví dụ: đổi 0.1 thập phân sang nhị phân
 
-$$
-(101101.011)_2=45+\frac14+\frac18=45.375.
-$$
+Với \(x=0.1\), phép nhân liên tiếp không đạt phần lẻ 0 sau hữu hạn bước. Các chữ số đầu là:
 
-Thêm số $0$ ở cuối **phần lẻ hữu hạn** không đổi giá trị. Thêm số $0$ ở cuối **phần nguyên** thì có đổi giá trị. Vị trí dấu phân cách quyết định quy tắc.
+\[
+(0.1)_{10}=(0.0001100110011\ldots)_2
+\]
 
-## 13. Cài đặt và độ lớn dữ liệu
+Biểu diễn nhị phân này kéo dài vô hạn và có chu kỳ. Vì vậy không phải mọi phân số hữu hạn trong hệ thập phân đều có biểu diễn hữu hạn trong hệ nhị phân.
 
-Với chuỗi $k$ chữ số trong cơ số cố định $b$, giá trị có thể lớn cỡ $b^k$. Vì vậy một chuỗi không quá dài vẫn có thể vượt giới hạn `int` hoặc `long`.
+## 6. Khi nào phần lẻ có biểu diễn hữu hạn?
 
-Thuật toán Horner thực hiện $k$ bước nhân và cộng. Thuật toán chia liên tiếp thực hiện số bước bằng số chữ số đầu ra. Tuy nhiên, khi giá trị được lưu bằng số nguyên nhiều bit, chi phí mỗi phép toán tăng theo độ dài số; không nên đồng nhất số bước số học với thời gian tính trên từng bit.
+Xét một phân số tối giản:
 
-Trong Java, `BigInteger` hỗ trợ đọc và xuất số nguyên theo các cơ số từ $2$ đến $36$:
+\[
+\frac{p}{q},\qquad \gcd(p,q)=1,\quad q>0
+\]
 
-```java
-import java.math.BigInteger;
+Phân số này có biểu diễn hữu hạn trong cơ số \(b\) khi và chỉ khi tồn tại số nguyên \(k\ge0\) sao cho:
 
-BigInteger value = new BigInteger("7EA", 16);
-String binary = value.toString(2);
-String decimal = value.toString(10);
+\[
+q\mid b^k
+\]
 
-// binary:  "11111101010"
-// decimal: "2026"
-```
+Nói cách khác, mọi thừa số nguyên tố của mẫu \(q\) phải là thừa số nguyên tố của cơ số \(b\).
 
-Các chuỗi này biểu diễn giá trị số nguyên. Với giá trị âm, `toString` dùng dấu âm và độ lớn, không tự tạo mẫu bù hai theo một độ rộng bit cố định.
+Ví dụ:
 
-Khi thiết kế một giao diện chuyển đổi, cần xác định cơ số đầu vào, cơ số đầu ra, bảng chữ số, cách xử lý dấu và việc có chấp nhận tiền tố hoặc khoảng trắng hay không. Một tiền tố như `0x` là cú pháp đánh dấu cơ số trong một số ngữ cảnh; nó không phải một phần của bảng chữ số hex cần được đưa thẳng vào mọi hàm đọc chuỗi.
+- \(\frac58\) có biểu diễn hữu hạn trong nhị phân vì \(8=2^3\): \((0.101)_2\).
+- \(\frac1{10}\) không có biểu diễn hữu hạn trong nhị phân vì mẫu 10 có thừa số 5, trong khi cơ số 2 chỉ có thừa số nguyên tố 2.
+- \(\frac1{10}\) có biểu diễn hữu hạn trong thập phân vì \(10\mid10^1\).
+- \(\frac1{12}\) không có biểu diễn hữu hạn trong cơ số 10 vì mẫu tối giản có thừa số 3, không phải thừa số nguyên tố của 10.
 
-## 14. Bài tập tự kiểm tra
+Nếu biểu diễn không hữu hạn, ta có thể giữ thêm số chữ số theo yêu cầu và làm tròn. Khi đó cần phân biệt giá trị chính xác với giá trị gần đúng.
 
-### Bài 1: Đọc biểu diễn theo vị trí
+## 7. Chuyển đổi nhanh giữa nhị phân, bát phân và thập lục phân
 
-Tính giá trị thập phân của $(101101)_2$ và $(2D)_{16}$.
+Vì:
 
-**Lời giải:**
+\[
+8=2^3,\qquad16=2^4
+\]
 
-$$
-(101101)_2=32+8+4+1=45,
-$$
+mỗi chữ số bát phân tương ứng đúng 3 bit, còn mỗi chữ số thập lục phân tương ứng đúng 4 bit. Ta có thể chuyển đổi trực tiếp bằng cách nhóm bit.
 
-$$
-(2D)_{16}=2\cdot16+13=45.
-$$
+### Nhị phân sang bát phân
 
-Hai chuỗi là hai biểu diễn của cùng giá trị.
+Nhóm các bit thành từng nhóm 3:
 
-### Bài 2: Chia liên tiếp
+- Phần nguyên: nhóm từ dấu phân cách sang trái.
+- Phần lẻ: nhóm từ dấu phân cách sang phải.
+- Nếu nhóm ngoài cùng thiếu bit, thêm số 0 ở bên ngoài để đủ 3 bit.
 
-Đổi $83$ sang cơ số $5$.
+Ví dụ:
 
-**Lời giải:**
+\[
+(1101011.101)_2
+\]
 
-$$
-83=5\cdot16+3,\qquad16=5\cdot3+1,\qquad3=5\cdot0+3.
-$$
+Nhóm phần nguyên từ phải sang trái và thêm số 0 ở đầu:
 
-Đảo các số dư cho $(313)_5$. Kiểm tra $3\cdot25+1\cdot5+3=83$.
+\[
+001\quad101\quad011
+\]
 
-### Bài 3: Nhóm bit
+Phần lẻ có nhóm:
 
-Đổi $(1110101101)_2$ sang hex.
+\[
+101
+\]
 
-**Lời giải:** Nhóm từ phải sang trái:
+Tra bảng 3 bit:
 
-```text
-0011 | 1010 | 1101
-   3 |    A |    D
-```
+| Nhị phân | Bát phân | Nhị phân | Bát phân |
+|---|---:|---|---:|
+| 000 | 0 | 100 | 4 |
+| 001 | 1 | 101 | 5 |
+| 010 | 2 | 110 | 6 |
+| 011 | 3 | 111 | 7 |
 
-Kết quả là $(3AD)_{16}$. Việc thêm hai số $0$ bên trái không đổi giá trị.
+Vì vậy:
 
-### Bài 4: Phần lẻ hữu hạn
+\[
+(1101011.101)_2=(153.5)_8
+\]
 
-Đổi $0.375$ sang nhị phân.
+### Nhị phân sang thập lục phân
 
-**Lời giải:**
+Nhóm bit thành từng nhóm 4 theo cùng quy tắc:
 
-$$
-0.375\cdot2=0.75,\quad0.75\cdot2=1.5,\quad0.5\cdot2=1.
-$$
+\[
+1101011.101_2
+=0110\quad1011.1010_2
+\]
 
-Lần lượt lấy phần nguyên $0,1,1$, được $(0.011)_2$. Kiểm tra $1/4+1/8=3/8=0.375$.
+Ở phần nguyên, thêm 0 bên trái để đủ nhóm 4 bit. Ở phần lẻ, thêm 0 bên phải. Ta có:
 
-### Bài 5: Kiểm tra điều kiện hữu hạn
+- \(0110_2=6\).
+- \(1011_2=B\).
+- \(1010_2=A\).
 
-Phân số $7/20$ có biểu diễn hữu hạn trong cơ số $10$ không? Trong cơ số $2$ thì sao?
+Do đó:
 
-**Lời giải:** Phân số đã tối giản và $20=2^2\cdot5$. Nó có biểu diễn thập phân hữu hạn vì $20\mid10^2$, cụ thể $0.35$. Nó không có biểu diễn nhị phân hữu hạn vì mẫu chứa thừa số $5$.
+\[
+(1101011.101)_2=(6B.A)_{16}
+\]
 
-### Bài 6: Phát hiện nhầm lẫn về số có dấu
+### Thập lục phân sang nhị phân
 
-Có thể kết luận chuỗi bit `11111111` luôn biểu diễn số $255$ không?
+Thay mỗi chữ số thập lục phân bằng đúng 4 bit:
 
-**Lời giải:** Không. Nếu đọc như số không dấu $8$ bit thì giá trị là $255$; nếu đọc theo bù hai có dấu $8$ bit thì giá trị là $-1$. Cần biết độ rộng và quy tắc mã hóa số có dấu.
+\[
+(2D.A)_{16}
+=(0010\ 1101.1010)_2
+\]
 
-### Bài 7: Giải thích thứ tự chữ số
+Có thể bỏ các số 0 không cần thiết ở đầu phần nguyên hoặc cuối phần lẻ nếu không làm thay đổi giá trị:
 
-Vì sao đổi phần nguyên bằng chia liên tiếp phải đảo danh sách chữ số, còn đổi phần lẻ bằng nhân liên tiếp thì không?
+\[
+(2D.A)_{16}=(101101.101)_2
+\]
 
-**Lời giải:** Phép chia lấy ra chữ số ở vị trí đơn vị trước, rồi đến các vị trí cao hơn, nên sinh từ phải sang trái. Phép nhân phần lẻ đưa chữ số ngay sau dấu phân cách sang phần nguyên trước, nên sinh từ trái sang phải.
+## 8. Biểu diễn số âm và số có dấu trong máy tính
 
-## 15. Những điểm cần dùng khi giải bài toán
+Gắn dấu trừ vào một số trong hệ đếm là cách viết giá trị toán học, ví dụ:
 
-Giá trị của một chuỗi phụ thuộc đồng thời vào chữ số và cơ số. Đọc chuỗi có thể dùng Horner; tạo chuỗi phần nguyên dùng chia có dư và đảo kết quả; tạo chữ số phần lẻ dùng nhân liên tiếp và giữ đúng thứ tự sinh ra.
+\[
+(-13)_{10}=-(1101)_2
+\]
 
-Phép chia Euclid bảo đảm chữ số hợp lệ và tính duy nhất cho biểu diễn nguyên chuẩn. Với phần lẻ, cần xét thêm khả năng tuần hoàn và quy tắc xấp xỉ. Với dữ liệu trong máy, cần phân biệt cơ số của cách viết với độ rộng bit, mã hóa số có dấu và giới hạn kiểu dữ liệu. Những phân biệt ấy giúp chuyển đổi cơ số chính xác và lập luận rõ ràng về biểu diễn đầu vào của thuật toán.
+Nhưng máy tính thường lưu số nguyên có dấu trong một số bit cố định. Một phương pháp phổ biến là **bù hai (two's complement)**.
+
+Với \(n\) bit, biểu diễn bù hai có miền giá trị:
+
+\[
+-2^{n-1}\le x\le2^{n-1}-1
+\]
+
+Ví dụ với 8 bit:
+
+- \(13\) được biểu diễn là '00001101'.
+- \(-13\) được biểu diễn bằng cách đảo bit của '00001101' thành '11110010', rồi cộng 1, thu được '11110011'.
+
+Vì vậy, chuỗi bit '11110011' có thể biểu diễn số \(-13\) trong kiểu số nguyên có dấu 8 bit bù hai; nếu đọc như số nguyên không dấu, nó có giá trị 243. Ý nghĩa phụ thuộc vào kiểu dữ liệu và quy ước diễn giải bit.
+
+Không nên nhầm chuyển đổi cơ số thông thường với việc mã hóa số nguyên có dấu. Chuyển đổi cơ số thay cách viết một giá trị; bù hai xác định cách diễn giải một mẫu bit có độ rộng cố định.
+
+## 9. Biểu diễn dấu phẩy động và sai số
+
+Số thực trong máy tính thường được biểu diễn bằng dấu phẩy động nhị phân. Một giá trị được lưu gần đúng dưới dạng có dấu, phần định trị và số mũ. Do số bit hữu hạn, nhiều số thực không thể biểu diễn chính xác.
+
+Ví dụ, \(0.1\) thập phân có biểu diễn nhị phân vô hạn tuần hoàn. Một định dạng dấu phẩy động hữu hạn chỉ lưu một giá trị gần với 0.1. Vì vậy, phép so sánh trực tiếp các số thực sau nhiều phép tính có thể gặp sai số làm tròn.
+
+Trong chương trình:
+
+- Dùng kiểu số nguyên khi bài toán yêu cầu số nguyên chính xác.
+- Dùng số dấu phẩy động khi cần dải giá trị và độ chính xác gần đúng phù hợp.
+- Khi kiểm tra hai số thực, có thể so sánh sai khác với một ngưỡng sai số được chọn theo yêu cầu bài toán.
+- Với tiền tệ hoặc số thập phân cần chính xác theo đơn vị quy định, cân nhắc lưu số nguyên theo đơn vị nhỏ nhất hoặc dùng kiểu thập phân phù hợp.
+
+## 10. Quy trình chuyển đổi cơ số
+
+Khi đổi một số giữa hai cơ số, hãy làm theo trình tự:
+
+1. **Kiểm tra cơ số:** cơ số phải là số nguyên \(b\ge2\).
+2. **Kiểm tra chữ số:** mỗi chữ số phải có giá trị nhỏ hơn cơ số.
+3. **Tách phần nguyên và phần lẻ:** xử lý hai phần bằng thuật toán tương ứng.
+4. **Nếu đổi sang thập phân:** khai triển theo tổng các chữ số nhân với lũy thừa của cơ số.
+5. **Nếu đổi phần nguyên từ thập phân:** chia liên tiếp cho cơ số và đọc số dư ngược thứ tự.
+6. **Nếu đổi phần lẻ từ thập phân:** nhân liên tiếp với cơ số và lấy phần nguyên theo thứ tự.
+7. **Nếu dùng nhóm bit:** nhóm 3 bit cho bát phân hoặc 4 bit cho thập lục phân.
+8. **Kiểm tra lại:** chuyển ngược về giá trị ban đầu hoặc tính lại tổng trọng số để xác nhận.
+
+Với số lớn, khi cài đặt thuật toán chuyển đổi, cần chú ý nguy cơ tràn số trong phép nhân và phép cộng. Có thể dùng số nguyên độ dài tùy ý hoặc xử lý trực tiếp chuỗi chữ số nếu giá trị vượt phạm vi kiểu số nguyên thông thường.
+
+## 11. Những lỗi thường gặp
+
+- **Dùng chữ số không hợp lệ:** ví dụ chữ số 2 trong hệ nhị phân hoặc chữ số 9 trong hệ bát phân.
+- **Đọc sai thứ tự số dư:** khi đổi phần nguyên bằng phép chia liên tiếp, phải đọc số dư từ lần cuối về lần đầu.
+- **Đọc sai thứ tự chữ số phần lẻ:** khi đổi phần lẻ bằng phép nhân liên tiếp, đọc phần nguyên theo đúng thứ tự tạo ra.
+- **Nhầm trọng số bên phải dấu phân cách:** các vị trí lần lượt có trọng số \(b^{-1},b^{-2},\ldots\).
+- **Nhóm bit sai phía:** phần nguyên nhóm từ phải sang trái; phần lẻ nhóm từ trái sang phải.
+- **Thêm số 0 sai phía:** phần nguyên thêm 0 bên trái, phần lẻ thêm 0 bên phải.
+- **Cho rằng mọi phân số thập phân đều hữu hạn trong nhị phân:** chỉ các mẫu tối giản có thừa số nguyên tố thuộc cơ số 2 mới có biểu diễn nhị phân hữu hạn.
+- **Nhầm số âm với bù hai:** dấu âm trong ký hiệu số và mã hóa số nguyên có dấu là hai khái niệm khác nhau.
+- **Bỏ qua sai số dấu phẩy động:** biểu diễn hữu hạn có thể chỉ là giá trị gần đúng của số thực ban đầu.
+
+## 12. Tự kiểm tra
+
+**Bài 1.** Đổi \((101101)_2\) sang thập phân.
+
+\[
+1\cdot2^5+0\cdot2^4+1\cdot2^3+1\cdot2^2
++0\cdot2^1+1\cdot2^0
+=32+8+4+1=45
+\]
+
+**Bài 2.** Đổi \((156)_8\) sang thập phân.
+
+\[
+1\cdot8^2+5\cdot8+6=64+40+6=110
+\]
+
+**Bài 3.** Đổi \(45_{10}\) sang hệ thập lục phân.
+
+\[
+45=16\cdot2+13
+\]
+
+Vì \(13=D\), kết quả là \((2D)_{16}\).
+
+**Bài 4.** Đổi \(13.625_{10}\) sang nhị phân.
+
+Phần nguyên \(13=8+4+1=(1101)_2\). Với phần lẻ:
+
+\[
+0.625\cdot2=1.25,\quad
+0.25\cdot2=0.5,\quad
+0.5\cdot2=1.0
+\]
+
+Phần lẻ là \((.101)_2\). Vậy:
+
+\[
+(13.625)_{10}=(1101.101)_2
+\]
+
+**Bài 5.** Vì sao \(0.1_{10}\) không có biểu diễn nhị phân hữu hạn?
+
+Vì \(0.1=1/10\) là phân số tối giản có mẫu 10 chứa thừa số nguyên tố 5, trong khi các lũy thừa của cơ số 2 chỉ có thừa số nguyên tố 2. Không tồn tại \(k\) sao cho \(10\mid2^k\).
+
+**Bài 6.** Đổi \((6B.A)_{16}\) sang nhị phân.
+
+Thay từng chữ số bằng 4 bit:
+
+\[
+6=0110,\quad B=1011,\quad A=1010
+\]
+
+Do đó:
+
+\[
+(6B.A)_{16}=(01101011.1010)_2
+=(1101011.101)_2
+\]
+
+Biểu diễn theo cơ số là cách viết một giá trị bằng các chữ số có trọng số theo lũy thừa của cơ số. Khi hiểu quy tắc vị trí và các thuật toán chuyển đổi, ta có thể đọc và kiểm tra số nhị phân, bát phân, thập phân, thập lục phân, đồng thời nhận biết giới hạn của biểu diễn phần lẻ và số có dấu trong máy tính.

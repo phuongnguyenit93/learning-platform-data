@@ -1,528 +1,465 @@
-# Cấu hình thuộc tính được xét hoặc bỏ qua
+# Cấu hình thuộc tính được xét hoặc bỏ qua trong Query by Example
 
 ## Mục tiêu
 
-Khi cuộn dữ liệu lớn bằng Spring Data JPA, đặc biệt với **keyset scrolling**, kiểu kết quả (projection) phải cung cấp đủ các thuộc tính để framework xác định vị trí tiếp theo. Bạn vẫn có thể chỉ lấy những trường cần cho màn hình hoặc xử lý, nhưng không được bỏ các thuộc tính tham gia sắp xếp và tạo cursor.
+Khi xây dựng truy vấn bằng **Query by Example (QBE)** trong Spring Data JPA, `probe` thường là một instance của JPA Entity nên có thể chứa nhiều thuộc tính hơn những gì người dùng thực sự muốn lọc: khóa chính `id`, cột `@Version`, timestamp audit (`createdAt`, `updatedAt`), giá trị khởi tạo mặc định trong field/constructor, hoặc các trường kỹ thuật nội bộ. Nếu không kiểm soát rõ thuộc tính nào được đưa vào điều kiện `WHERE` và thuộc tính nào phải bỏ qua, truy vấn có thể lọc nhầm, trả thiếu dữ liệu hoặc vô tình tạo ra điều kiện `IS NULL`.
 
-Quy tắc thực hành:
+Bài học này giải thích cách `ExampleMatcher` quyết định thuộc tính được xét hay bị bỏ qua trong QBE. Sau khi học xong, bạn có thể:
 
-- **Bao gồm** tất cả thuộc tính dùng trong `Sort` hoặc `OrderBy` trong projection trả về.
-- **Bao gồm khóa chính** (hoặc các phần còn lại của khóa chính ghép), vì keyset cần thứ tự duy nhất và Spring Data bổ sung khóa chính vào thứ tự khi cần.
-- **Có thể bỏ qua** các thuộc tính chỉ dùng để lọc, cùng những trường lớn hoặc không cần cho tác vụ, nếu caller không cần đọc chúng.
-- Giữ các keyset property không null và chọn index phù hợp với điều kiện lọc cùng thứ tự sắp xếp.
+- Hiểu quy tắc mặc định về việc xét thuộc tính khác `null` và bỏ qua thuộc tính `null` của `ExampleMatcher`.
+- Sử dụng `withIgnorePaths(...)` để loại bỏ các thuộc tính kỹ thuật hoặc thuộc tính không tham gia bộ lọc ngay cả khi chúng có giá trị.
+- Phân biệt rõ cách dùng `withIgnoreNullValues()` và `withIncludeNullValues()`, cũng như cách kết hợp an toàn với `withIgnorePaths(...)`.
+- Cấu hình đường dẫn thuộc tính lồng nhau (`address.city`, `department.code`) và hiểu mức độ ưu tiên khi phối hợp với `withMatcher(...)`.
+- Tạo danh sách thuộc tính bỏ qua động từ request DTO một cách an toàn và kiểm thử bằng `@DataJpaTest`.
 
-Ví dụ: query lọc theo `status`, sắp xếp theo `createdAt DESC, id DESC`, và chỉ hiển thị `title`. Projection phù hợp cần có `title`, `createdAt` và `id`. `status` chỉ dùng lọc nên có thể không xuất hiện trong projection; `body` là nội dung dài nên cũng có thể bỏ qua.
+Ví dụ dùng Java 17+, Spring Boot 3.x (`spring-boot-starter-data-jpa`), Jakarta Persistence 3.1 và Spring Data JPA 3.x.
 
-## 1. Vì sao keyset scrolling cần các thuộc tính sắp xếp?
+## 1. Cách ExampleMatcher quyết định thuộc tính nào tham gia truy vấn
 
-Scroll API chia kết quả lớn thành các `Window<T>`. Mỗi window chứa một nhóm kết quả và có thể cung cấp `ScrollPosition` để lấy nhóm kế tiếp.
+Khi gọi `Example.of(probe, matcher)`, Spring Data JPA duyệt các persistent property của entity `probe` và đối chiếu với cấu hình trong `ExampleMatcher` để sinh predicate Criteria API.
 
-Với keyset scrolling, vị trí tiếp theo được xác định từ các giá trị sắp xếp của hàng cuối window hiện tại. Spring Data dùng những giá trị đó để xây dựng điều kiện tiếp tục trong truy vấn sau.
+Một thuộc tính của `probe` sẽ **được xét** làm điều kiện truy vấn khi thỏa đồng thời hai điều kiện:
 
-Giả sử thứ tự là:
+1. Đường dẫn thuộc tính (property path) **không nằm trong danh sách `ignoredPaths`** của `ExampleMatcher`.
+2. Giá trị của thuộc tính phù hợp với chế độ xử lý `null` (`NullHandler`):
+   - Với `withIgnoreNullValues()` (mặc định): thuộc tính có giá trị **khác `null`** được đưa vào `WHERE`; thuộc tính `null` bị bỏ qua.
+   - Với `withIncludeNullValues()`: cả thuộc tính có giá trị lẫn thuộc tính **`null`** đều được đưa vào `WHERE` (thuộc tính `null` tạo điều kiện `IS NULL`).
 
-```sql
-order by created_at desc, id desc
+Luồng quyết định cho từng thuộc tính trong `probe`:
+
+```mermaid
+flowchart TD
+    A[Kiểm tra property path trên probe] --> B{Nằm trong ignoredPaths?}
+    B -- Có --> C[Bỏ qua hoàn toàn]
+    B -- Không --> D{Giá trị property == null?}
+    D -- Khác null --> E[Tạo predicate theo PropertySpecifier / matcher chung]
+    D -- Bằng null --> F{NullHandler == INCLUDE?}
+    F -- Có --> G[Tạo predicate IS NULL]
+    F -- Không / IGNORE --> C
 ```
 
-Để tiếp tục sau hàng cuối có `created_at = :lastCreatedAt` và `id = :lastId`, truy vấn cần so sánh các giá trị này với các hàng tiếp theo. Vì thế, kết quả phải cung cấp được `createdAt` và `id` để framework trích xuất cursor.
+Điểm quan trọng cần nhớ: `withIgnorePaths(...)` luôn có độ ưu tiên cao nhất ở bước loại trừ. Nếu một đường dẫn đã nằm trong `ignoredPaths`, thuộc tính đó bị loại hoàn toàn bất kể nó mang giá trị `null`, giá trị thực, hay có cấu hình `withMatcher(...)` riêng.
 
-Nếu projection chỉ trả `title`, framework không có đủ dữ liệu để tạo keyset position. Việc cuộn có thể thất bại khi trích xuất keyset, dù database vẫn có thể sắp xếp theo các cột đó.
+## 2. Entity và Repository minh họa
 
-## 2. Thuộc tính nào phải được bao gồm?
-
-Với keyset-based `Window<T>`, hãy rà soát các nhóm sau:
-
-| Loại thuộc tính | Có cần trong projection? | Lý do |
-| --- | --- | --- |
-| Thuộc tính dùng trong `OrderBy` hoặc `Sort` | **Có** | Giá trị được dùng để tạo vị trí tiếp tục. |
-| Primary key | **Có** | Spring Data thêm khóa chính hoặc phần còn lại của khóa ghép để bảo đảm thứ tự duy nhất; cursor cần đọc được giá trị này. |
-| Thuộc tính chỉ dùng trong `WHERE`/predicate | Không bắt buộc | Database dùng nó để lọc; projection chỉ cần đưa vào nếu code phía gọi cần đọc. |
-| Thuộc tính hiển thị hoặc xử lý | Có nếu caller cần | Chọn các trường cần cho công việc sau khi lấy window. |
-| Trường lớn không dùng, ví dụ `body`, `blob` hoặc mô tả dài | Có thể bỏ qua | Tránh tải dữ liệu không cần thiết. |
-
-Ví dụ entity:
+Giả sử ứng dụng quản lý sản phẩm `Product` có thông tin nhúng `SupplierInfo`, trường kỹ thuật `id`, `version`, `createdAt` và trường dữ liệu nghiệp vụ:
 
 ```java
-@Entity
-public class Article {
-    @Id
-    private Long id;
-
-    private String status;
-    private Instant createdAt;
-    private String title;
-    private String body;
-}
-```
-
-Query lọc `status`, sắp xếp `createdAt DESC, id DESC`, và hiển thị `title`. Projection nên khai báo:
-
-```java
-public interface ArticleScrollRow {
-    Long getId();
-    Instant getCreatedAt();
-    String getTitle();
-}
-```
-
-`getId()` và `getCreatedAt()` là các trường cursor. `getTitle()` là trường nghiệp vụ cần hiển thị. `status` và `body` được bỏ khỏi projection vì chỉ dùng lọc hoặc không cần đọc.
-
-## 3. Cấu hình thuộc tính được bao gồm bằng projection
-
-Với interface projection, các getter xác định những thuộc tính cần đọc:
-
-```java
-public interface ArticleScrollRow {
-    Long getId();
-    Instant getCreatedAt();
-    String getTitle();
-}
-```
-
-Spring Data tạo projection cho kết quả repository. Với closed interface projection, framework biết các property được khai báo và có thể tối ưu phần dữ liệu truy xuất.
-
-Điểm cần nhớ là projection phải bao gồm cả hai nhóm:
-
-1. Thuộc tính ứng dụng cần để hiển thị hoặc xử lý, như `title`.
-2. Thuộc tính kỹ thuật cần để tiếp tục keyset scroll, như `createdAt` và `id`.
-
-Bạn có thể giữ projection này ở tầng repository/service, sau đó chuyển sang DTO công khai chỉ chứa trường hiển thị:
-
-```java
-public record ArticleCard(String title) {
-}
-
-ArticleCard card = new ArticleCard(scrollRow.getTitle());
-```
-
-Như vậy API bên ngoài chỉ nhận `title`, trong khi projection nội bộ vẫn có các cursor key để cuộn đúng.
-
-### DTO projection
-
-DTO projection cũng dùng được nếu constructor hoặc record component bao gồm mọi sort key cần thiết:
-
-```java
-public record ArticleScrollDto(
-        Long id,
-        Instant createdAt,
-        String title
-) {
-}
-```
-
-Không tạo DTO keyset chỉ có `title` nếu query sắp xếp theo `createdAt` và `id`. DTO phải giữ đủ dữ liệu cho keyset extraction, kể cả khi các trường đó không được đưa ra response cuối.
-
-### Projection lồng nhau và property path
-
-Nếu sort theo thuộc tính của association, ví dụ `publisher.name`, projection cần cung cấp được property path đó theo mapping mà Spring Data có thể đọc. Projection lồng nhau có thể làm phát sinh join hoặc tải thêm dữ liệu. Với keyset scrolling, nên ưu tiên các sort key đơn giản, ổn định và dễ ánh xạ; kiểm thử SQL và cursor extraction khi dùng nested projection.
-
-## 4. Thuộc tính nào có thể bỏ qua?
-
-Không cần đưa mọi field của entity vào projection. Hãy phân biệt property dùng để lọc với property dùng để tạo cursor.
-
-Ví dụ:
-
-```java
-Window<ArticleScrollRow> findFirst20ByStatusOrderByCreatedAtDescIdDesc(
-        String status,
-        KeysetScrollPosition position
-);
-```
-
-- `status` được dùng làm điều kiện lọc nhưng không phải sort key, nên không cần getter trong `ArticleScrollRow` nếu caller không dùng nó.
-- `body` không tham gia filter, sort hoặc hiển thị, nên có thể bỏ qua.
-- `createdAt` và `id` không được bỏ vì chúng tạo thứ tự và cursor.
-- `title` được giữ lại vì ứng dụng cần xử lý hoặc hiển thị tiêu đề.
-
-Việc bỏ qua field trong projection không xóa field khỏi entity hoặc database. Nó chỉ giới hạn dữ liệu mà query result/projection cung cấp cho caller. Nếu dùng repository trả entity đầy đủ (`Window<Article>`), entity có thể mang theo nhiều thuộc tính hơn nhu cầu; projection phù hợp hơn khi muốn giới hạn dữ liệu đọc.
-
-### Không có annotation exclude riêng cho keyset
-
-Bạn thường cấu hình việc bao gồm/bỏ qua bằng hình dạng projection: khai báo getter hoặc DTO component cho trường cần dùng và bỏ các trường không cần. Không có cách an toàn để yêu cầu keyset bỏ qua một sort property mà vẫn mong framework tái tạo cursor từ property đó.
-
-Nếu muốn loại một trường khỏi response công khai nhưng vẫn cần cho cursor, giữ trường đó trong projection nội bộ rồi map sang response DTO nhỏ hơn.
-
-## 5. Khóa chính và thứ tự duy nhất
-
-Keyset scrolling cần thứ tự ổn định để mỗi hàng có vị trí riêng. Nếu sort chỉ theo `createdAt`, nhiều hàng có thể có cùng timestamp. Spring Data bổ sung primary key (hoặc các phần còn lại của composite primary key) vào thứ tự để bảo đảm uniqueness.
-
-Ví dụ sort:
-
-```java
-Sort sort = Sort.by(
-        Sort.Order.desc("createdAt"),
-        Sort.Order.desc("id")
-);
-```
-
-Ở đây `id` được khai báo rõ làm tie-breaker. Dù framework có thể bổ sung khóa chính khi cần, khai báo rõ thứ tự giúp người đọc hiểu quy tắc sắp xếp và giúp projection dễ kiểm tra.
-
-Với khóa chính ghép, mọi thành phần cần thiết của khóa chính phải được ánh xạ và có thể lấy ra để tạo cursor. Đừng chỉ đưa một phần của khóa ghép vào projection.
-
-## 6. Keyset property cần không null
-
-Keyset filtering dùng các toán tử so sánh để tìm hàng sau cursor. Cách database xử lý `NULL` trong phép so sánh khác với giá trị thông thường; vì vậy Spring Data yêu cầu các property dùng làm keyset/sort phải không null. Keyset scrolling với sort property nullable có thể tạo kết quả không mong đợi.
-
-Nên cấu hình schema và entity để các sort key không null:
-
-```java
-@Column(nullable = false, updatable = false)
-private Instant createdAt;
-```
-
-Khóa chính vốn không null. Với trường nghiệp vụ có thể null, hãy cân nhắc:
-
-- Dùng một sort key không null khác.
-- Chuẩn hóa giá trị trước khi lưu, nếu quy tắc nghiệp vụ cho phép.
-- Dùng offset scrolling nếu không thể đáp ứng ràng buộc keyset và dữ liệu nullable là cần thiết.
-
-Không tự thay `NULL` bằng một giá trị giả trong cursor mà không bảo đảm query `ORDER BY` và predicate dùng cùng một quy tắc.
-
-## 7. Offset scrolling khác keyset scrolling ở yêu cầu projection
-
-Spring Data hỗ trợ offset-based và keyset-based scrolling, đều trả `Window<T>`:
-
-| Đặc điểm | Offset scrolling | Keyset scrolling |
-| --- | --- | --- |
-| Vị trí tiếp tục | Số hàng đã bỏ qua | Giá trị sort key của hàng cuối |
-| Cần projection expose sort key? | Không cần để trích xuất keyset | **Có**, phải expose mọi sort key và khóa chính cần cho cursor |
-| Trang sâu | Có thể tốn chi phí do database phải bỏ qua nhiều hàng | Thường hiệu quả hơn khi có index phù hợp |
-| Null trong sort key | Không có ràng buộc keyset tương tự | Sort/keyset property phải không null |
-| Index | Hữu ích | Rất quan trọng để tận dụng keyset |
-
-Offset scrolling vẫn nên có sort ổn định để thứ tự dễ dự đoán. Tuy nhiên, quy tắc projection phải giữ cursor fields là yêu cầu đặc thù của keyset scrolling.
-
-### Bắt đầu và tiếp tục scroll
-
-Với offset, có thể bắt đầu bằng `ScrollPosition.offset()`. Với keyset, bắt đầu bằng `ScrollPosition.keyset()`. Vị trí do `Window.positionAt(index)` trả về là vị trí của phần tử đó; truy vấn tiếp theo tiếp tục sau phần tử đã chọn.
-
-Không nhầm `ScrollPosition.offset()` với `ScrollPosition.offset(0L)`: một giá trị biểu thị điểm bắt đầu trước phần tử đầu tiên, còn giá trị kia xác định phần tử tại offset 0. Vì scroll position có semantics exclusive, dùng sai vị trí ban đầu có thể bỏ qua phần tử đầu tiên.
-
-## 8. Window và Stream dùng cho hai cách tiêu thụ dữ liệu
-
-`Window<T>` phù hợp khi ứng dụng cần xử lý dữ liệu theo từng nhóm và tiếp tục bằng scroll position. Keyset projection cần chứa cursor key như các phần trước.
-
-`Stream<T>` phù hợp khi muốn duyệt kết quả theo luồng. Stream không tự cung cấp keyset cursor để yêu cầu window kế tiếp. Nó có thể giữ JDBC resource hoặc cursor nên phải được đóng và tiêu thụ trong transaction phù hợp:
-
-```java
-@Transactional(readOnly = true)
-public void processPublished(String status) {
-    try (Stream<ArticleTitleView> stream = repository.streamByStatus(status)) {
-        stream.forEach(this::process);
-    }
-}
-```
-
-Không trả một Stream đã mở ra khỏi transaction rồi mới xử lý ở caller. Với Stream, projection vẫn có thể chỉ khai báo những trường cần dùng; nhưng quy tắc bắt buộc phải expose sort keys để tạo keyset cursor áp dụng cho keyset `Window`, không phải cho mọi Stream.
-
-Fetch size và khả năng đọc theo batch còn phụ thuộc JPA provider, JDBC driver và cấu hình database. Kiểu `Stream<T>` không tự bảo đảm mọi driver đều tải từng hàng một.
-
-## 9. Index và chi phí truy vấn
-
-Keyset filtering hoạt động tốt khi database có index phù hợp với điều kiện lọc và thứ tự sắp xếp. Với query lọc theo `status` và sort theo `created_at DESC, id DESC`, một index ghép có thể hữu ích:
-
-```sql
-create index ix_articles_status_created_id
-    on articles(status, created_at desc, id desc);
-```
-
-Cú pháp index phụ thuộc database. Hãy dùng `EXPLAIN` hoặc execution plan để xác nhận database có tận dụng index cho predicate và sort hay không.
-
-Projection giúp tránh đọc các field không cần, đặc biệt trường text/blob lớn. Tuy nhiên, projection không thay thế index và cũng không làm một keyset query hiệu quả nếu sort key không được index phù hợp.
-
-## 10. Ví dụ chạy được với Java 17+, Spring Boot và H2
-
-Ví dụ này tạo năm bài viết. Repository cuộn từng window hai bài bằng keyset, lọc theo `status`, sắp xếp theo `createdAt DESC, id DESC`. Projection chỉ trả `id`, `createdAt` và `title`; nó bỏ qua `status` và `body`.
-
-### Cấu trúc dự án
-
-```text
-keyset-projection-demo/
-├── pom.xml
-└── src/
-    └── main/
-        ├── java/com/example/keyset/
-        │   ├── KeysetProjectionApplication.java
-        │   ├── Article.java
-        │   ├── ArticleScrollRow.java
-        │   ├── ArticleRepository.java
-        │   └── ArticleReader.java
-        └── resources/
-            └── application.properties
-```
-
-### `pom.xml`
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
-    <modelVersion>4.0.0</modelVersion>
-    <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.4.5</version>
-        <relativePath/>
-    </parent>
-    <groupId>com.example</groupId>
-    <artifactId>keyset-projection-demo</artifactId>
-    <version>0.0.1-SNAPSHOT</version>
-    <properties>
-        <java.version>17</java.version>
-    </properties>
-    <dependencies>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-    </dependencies>
-    <build>
-        <plugins>
-            <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-            </plugin>
-        </plugins>
-    </build>
-</project>
-```
-
-### `src/main/resources/application.properties`
-
-```properties
-spring.datasource.url=jdbc:h2:mem:keysetprojection;DB_CLOSE_DELAY=-1
-spring.datasource.username=sa
-spring.datasource.password=
-spring.jpa.hibernate.ddl-auto=create-drop
-spring.jpa.open-in-view=false
-logging.level.org.hibernate.SQL=DEBUG
-```
-
-### `Article.java`
-
-```java
-package com.example.keyset;
+package com.example.catalog;
 
 import jakarta.persistence.Column;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import java.time.Instant;
+
+@Embeddable
+public class SupplierInfo {
+
+    @Column(name = "supplier_code", length = 40)
+    private String code;
+
+    @Column(name = "supplier_country", length = 60)
+    private String country;
+
+    protected SupplierInfo() {
+    }
+
+    public SupplierInfo(String code, String country) {
+        this.code = code;
+        this.country = country;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public void setCode(String code) {
+        this.code = code;
+    }
+
+    public String getCountry() {
+        return country;
+    }
+
+    public void setCountry(String country) {
+        this.country = country;
+    }
+}
+```
+
+Entity `Product`:
+
+```java
+package com.example.catalog;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Embedded;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.Instant;
 
 @Entity
-@Table(name = "articles")
-public class Article {
+@Table(name = "products")
+public class Product {
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, length = 30)
-    private String status;
+    @Version
+    private Long version;
 
-    @Column(nullable = false, updatable = false)
-    private Instant createdAt;
+    @Column(nullable = false, length = 60)
+    private String sku;
 
-    @Column(nullable = false, length = 120)
-    private String title;
+    @Column(nullable = false, length = 150)
+    private String name;
 
-    @Column(length = 4000)
-    private String body;
+    @Column(length = 60)
+    private String category;
 
-    protected Article() {
+    private Boolean active = Boolean.TRUE;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt = Instant.now();
+
+    @Embedded
+    private SupplierInfo supplier;
+
+    protected Product() {
     }
 
-    public Article(String status, Instant createdAt, String title, String body) {
-        this.status = status;
-        this.createdAt = createdAt;
-        this.title = title;
-        this.body = body;
+    public Product(
+            String sku,
+            String name,
+            String category,
+            Boolean active,
+            SupplierInfo supplier) {
+        this.sku = sku;
+        this.name = name;
+        this.category = category;
+        this.active = active;
+        this.supplier = supplier;
     }
+
+    public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
+    public Long getVersion() { return version; }
+    public void setVersion(Long version) { this.version = version; }
+    public String getSku() { return sku; }
+    public void setSku(String sku) { this.sku = sku; }
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+    public String getCategory() { return category; }
+    public void setCategory(String category) { this.category = category; }
+    public Boolean getActive() { return active; }
+    public void setActive(Boolean active) { this.active = active; }
+    public Instant getCreatedAt() { return createdAt; }
+    public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
+    public SupplierInfo getSupplier() { return supplier; }
+    public void setSupplier(SupplierInfo supplier) { this.supplier = supplier; }
 }
 ```
 
-### `ArticleScrollRow.java`
+Repository:
 
 ```java
-package com.example.keyset;
+package com.example.catalog;
 
-import java.time.Instant;
-
-public interface ArticleScrollRow {
-    Long getId();
-
-    Instant getCreatedAt();
-
-    String getTitle();
-}
-```
-
-`id` và `createdAt` là cursor fields. `title` là trường ứng dụng cần. Projection không khai báo `getStatus()` hoặc `getBody()`, nên caller không nhận các field đó.
-
-### `ArticleRepository.java`
-
-```java
-package com.example.keyset;
-
-import org.springframework.data.domain.KeysetScrollPosition;
-import org.springframework.data.domain.Window;
 import org.springframework.data.jpa.repository.JpaRepository;
 
-public interface ArticleRepository extends JpaRepository<Article, Long> {
-    Window<ArticleScrollRow> findFirst2ByStatusOrderByCreatedAtDescIdDesc(
-            String status,
-            KeysetScrollPosition position
-    );
+public interface ProductRepository extends JpaRepository<Product, Long> {
 }
 ```
 
-Đây là derived query method. Scroll API của Spring Data JPA hiện chưa hỗ trợ scrolling cho string-based query methods; vì vậy ví dụ dùng query derivation thay vì `@Query`.
+Hãy chú ý hai bẫy sẵn có trong entity `Product` ở trên khi làm probe:
 
-### `ArticleReader.java`
+- `active` được khởi tạo mặc định là `Boolean.TRUE`.
+- `createdAt` được khởi tạo mặc định là `Instant.now()`.
+
+Chỉ cần gọi `new Product()`, hai trường này đã **khác `null`**! Nếu không xử lý hoặc không bỏ qua bằng `withIgnorePaths(...)`, QBE sẽ tự động thêm `AND active = true AND created_at = <thời điểm tạo probe>` khiến truy vấn hầu như không bao giờ khớp bản ghi nào trong database!
+
+## 3. Bỏ qua thuộc tính bằng `withIgnorePaths(...)`
+
+`ExampleMatcher.withIgnorePaths(String... ignoredPaths)` nhận danh sách tên thuộc tính Java (property path) cần loại trừ khỏi câu truy vấn:
 
 ```java
-package com.example.keyset;
+Product probe = new Product();
+probe.setCategory("KEYBOARD");
 
-import org.springframework.data.domain.KeysetScrollPosition;
-import org.springframework.data.domain.ScrollPosition;
-import org.springframework.data.domain.Window;
+ExampleMatcher matcher = ExampleMatcher.matchingAll()
+        .withIgnorePaths("id", "version", "createdAt", "active");
+
+Example<Product> example = Example.of(probe, matcher);
+List<Product> keyboards = productRepository.findAll(example);
+```
+
+Với cấu hình trên:
+
+- `category = "KEYBOARD"` trở thành điều kiện `category = 'KEYBOARD'`.
+- `active` (đang là `TRUE`) và `createdAt` (đang mang `Instant.now()`) bị bỏ qua hoàn toàn nhờ `withIgnorePaths`.
+- `sku`, `name`, `supplier` đang là `null` nên bị bỏ qua bởi hành vi mặc định (`IGNORE` null).
+
+### Quy tắc đặt tên path trong `withIgnorePaths`
+
+1. **Dùng tên thuộc tính Java, không dùng tên cột SQL:** Entity có `@Column(name = "created_at") private Instant createdAt;` thì phải truyền `"createdAt"`, không truyền `"created_at"`.
+2. **Hỗ trợ dot path cho thuộc tính lồng nhau:** Có thể bỏ qua riêng thuộc tính con bên trong `@Embedded` hoặc quan hệ to-one, ví dụ `"supplier.country"`, trong khi vẫn giữ `"supplier.code"` làm điều kiện lọc.
+3. **Kiểm tra kỹ chính tả:** Nếu viết sai tên path trong `withIgnorePaths`, Spring Data không nhất thiết báo lỗi vì path đó đơn giản không khớp khi duyệt thuộc tính probe — khiến thuộc tính thật vẫn âm thầm tham gia điều kiện lọc!
+
+## 4. Phối hợp `withIgnoreNullValues()` và `withIncludeNullValues()`
+
+Mặc định `ExampleMatcher` hoạt động ở chế độ `NullHandler.IGNORE` (`withIgnoreNullValues()`). Khi cần tìm các bản ghi có cột mang giá trị `NULL` trong database (ví dụ tìm sản phẩm chưa phân loại `category IS NULL`), bạn chuyển sang `withIncludeNullValues()`:
+
+```java
+Product probe = new Product();
+probe.setCategory(null);
+probe.setActive(true);
+
+ExampleMatcher matcher = ExampleMatcher.matchingAll()
+        .withIncludeNullValues()
+        .withIgnorePaths("id", "version", "sku", "name", "createdAt", "supplier");
+
+List<Product> uncategorizedActive =
+        productRepository.findAll(Example.of(probe, matcher));
+```
+
+Ý nghĩa SQL tương đương:
+
+```sql
+WHERE category IS NULL
+  AND active = true
+```
+
+### Rủi ro khi quên `withIgnorePaths` lúc bật `withIncludeNullValues()`
+
+Nếu bạn bật `.withIncludeNullValues()` nhưng **quên** liệt kê `"id", "version", "sku", "name", "createdAt", "supplier"` vào `withIgnorePaths(...)`, thì mọi trường đang `null` trên `probe` (bao gồm `id IS NULL`, `sku IS NULL`, `name IS NULL`) đều bị biến thành điều kiện `IS NULL` trong mệnh đề `WHERE`! Vì cột `id` hay `sku` có ràng buộc `NOT NULL`, câu truy vấn sẽ trả về danh sách rỗng.
+
+Quy tắc an toàn khi dùng `withIncludeNullValues()`:
+
+- Luôn liệt kê **tất cả** các thuộc tính không tham gia điều kiện tìm kiếm vào `withIgnorePaths(...)`.
+- Hoặc tốt hơn: nếu nghiệp vụ có nhiều bộ lọc tùy chọn và chỉ một vài trường cần kiểm tra `IS NULL`, hãy cân nhắc dùng `Specification` thay vì bật `withIncludeNullValues()` cho cả `ExampleMatcher`.
+
+## 5. Xử lý thuộc tính lồng nhau (`@Embedded` và quan hệ đơn)
+
+Khi `probe` chứa `@Embedded` (như `SupplierInfo`) hoặc quan hệ to-one (`@ManyToOne` / `@OneToOne`), bạn có thể chọn lọc chính xác thuộc tính con nào được xét và thuộc tính con nào bị bỏ qua:
+
+```java
+SupplierInfo supplierProbe = new SupplierInfo();
+supplierProbe.setCode("SUP-VN");
+supplierProbe.setCountry("Vietnam");
+
+Product probe = new Product();
+probe.setSupplier(supplierProbe);
+
+ExampleMatcher matcher = ExampleMatcher.matchingAll()
+        .withIgnorePaths("id", "version", "createdAt", "active", "supplier.country")
+        .withMatcher("supplier.code", match -> match.exact().ignoreCase());
+
+List<Product> items = productRepository.findAll(Example.of(probe, matcher));
+```
+
+Trong ví dụ trên, dù `supplierProbe` có cả `code` và `country`, chỉ `supplier.code` được dùng làm điều kiện truy vấn vì `"supplier.country"` đã nằm trong `withIgnorePaths`.
+
+Lưu ý quan trọng:
+
+- Nếu `probe.getSupplier()` là `null`, QBE mặc định bỏ qua toàn bộ nhánh `supplier` (trừ khi bật `withIncludeNullValues()` và không ignore `"supplier"`).
+- Nếu `probe` là một đối tượng được tạo từ constructor có sẵn hoặc được sao chép từ entity khác, hãy kiểm tra cả các trường bên trong object con để tránh lọt điều kiện ngoài ý muốn.
+
+## 6. Mức độ ưu tiên giữa `withIgnorePaths`, `withMatcher` và `withTransformer`
+
+Khi cấu hình cùng lúc nhiều tùy chọn trên `ExampleMatcher`, cần hiểu rõ thứ tự hiệu lực:
+
+| Tình huống | Kết quả thực thi |
+|---|---|
+| Property nằm trong `withIgnorePaths("name")` và cũng cấu hình `withMatcher("name", ...)` | Thuộc tính `name` **vẫn bị bỏ qua**; `withIgnorePaths` thắng. |
+| Property có `withTransformer("name", opt -> Optional.empty())` với `NullHandler.IGNORE` | Sau biến đổi giá trị trở thành rỗng (`Optional.empty()`), nên thuộc tính `name` bị bỏ qua như `null`. |
+| Property có `withTransformer("name", opt -> Optional.empty())` với `NullHandler.INCLUDE` | Giá trị sau biến đổi là rỗng nên với `INCLUDE`, điều kiện trở thành `IS NULL`. |
+| Gọi `withIgnorePaths("a")` rồi gọi tiếp `withIgnorePaths("b")` | `ExampleMatcher` là **immutable** và cộng dồn ignored paths trong bản mới trả về (`a` và `b` đều bị ignore nếu gán lại biến matcher). |
+
+Ví dụ dùng `withTransformer` để tự động bỏ qua chuỗi chỉ chứa khoảng trắng bằng cách trả về `Optional.empty()`:
+
+```java
+ExampleMatcher matcher = ExampleMatcher.matchingAll()
+        .withIgnoreNullValues()
+        .withIgnorePaths("id", "version", "createdAt", "active")
+        .withTransformer("name", value -> value
+                .map(Object::toString)
+                .map(String::strip)
+                .filter(s -> !s.isEmpty())
+                .map(s -> (Object) s))
+        .withMatcher("name", match -> match.contains().ignoreCase());
+```
+
+Nếu người dùng gửi `name = "   "`, transformer biến đổi thành `Optional.empty()`. Dưới `withIgnoreNullValues()`, QBE bỏ qua thuộc tính `name` thay vì tìm kiếm chuỗi `"   "`.
+
+## 7. Xây dựng danh sách thuộc tính bỏ qua động và an toàn từ Search DTO
+
+Trong ứng dụng web, không bao giờ bind trực tiếp request JSON/form vào JPA Entity làm `probe` (vì client có thể tự gửi thêm `id`, `version`, `active`, `tenantId`). Thay vào đó, hãy dùng Search DTO chỉ chứa các trường được phép lọc, khởi tạo `probe` sạch (gán `null` các field mặc định không dùng), và chỉ định rõ thuộc tính nào được xét:
+
+```java
+package com.example.catalog;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.data.domain.Example;
+import org.springframework.data.domain.ExampleMatcher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-@Service
-public class ArticleReader {
-    private final ArticleRepository repository;
+public record ProductSearchRequest(
+        String name,
+        String category,
+        String supplierCode,
+        Boolean active,
+        boolean onlyUncategorized
+) {
+}
 
-    public ArticleReader(ArticleRepository repository) {
+@Service
+public class ProductQueryService {
+
+    private final ProductRepository repository;
+
+    public ProductQueryService(ProductRepository repository) {
         this.repository = repository;
     }
 
     @Transactional(readOnly = true)
-    public void printPublishedArticles() {
-        KeysetScrollPosition position = ScrollPosition.keyset();
+    public List<Product> search(ProductSearchRequest req) {
+        Product probe = new Product();
+        probe.setCreatedAt(null); // Xóa giá trị mặc định của field initializer nếu không ignore cố định
 
-        while (true) {
-            Window<ArticleScrollRow> window =
-                    repository.findFirst2ByStatusOrderByCreatedAtDescIdDesc(
-                            "PUBLISHED", position);
+        List<String> ignored = new ArrayList<>(List.of("id", "version", "createdAt"));
 
-            for (ArticleScrollRow article : window) {
-                System.out.println(article.getTitle()
-                        + " | " + article.getCreatedAt()
-                        + " | id=" + article.getId());
-            }
-
-            if (!window.hasNext()) {
-                break;
-            }
-
-            position = (KeysetScrollPosition)
-                    window.positionAt(window.size() - 1);
+        probe.setName(blankToNull(req.name()));
+        if (req.active() == null) {
+            ignored.add("active"); // Tránh mặc định Boolean.TRUE tham gia lọc
+        } else {
+            probe.setActive(req.active());
         }
+
+        if (req.supplierCode() != null && !req.supplierCode().isBlank()) {
+            SupplierInfo supplier = new SupplierInfo();
+            supplier.setCode(req.supplierCode().trim());
+            probe.setSupplier(supplier);
+        } else {
+            ignored.add("supplier");
+        }
+
+        ExampleMatcher matcher = ExampleMatcher.matchingAll()
+                .withIgnorePaths(ignored.toArray(String[]::new))
+                .withMatcher("name", m -> m.contains().ignoreCase())
+                .withMatcher("supplier.code", m -> m.exact().ignoreCase());
+
+        if (req.onlyUncategorized()) {
+            probe.setCategory(null);
+            // Khi bật includeNullValues, phải ignore mọi trường còn lại nếu không muốn IS NULL ngoài ý muốn
+            if (probe.getName() == null) ignored.add("name");
+            matcher = matcher
+                    .withIgnorePaths(ignored.toArray(String[]::new))
+                    .withIncludeNullValues();
+        } else {
+            probe.setCategory(blankToNull(req.category()));
+        }
+
+        return repository.findAll(Example.of(probe, matcher));
+    }
+
+    private String blankToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.strip();
     }
 }
 ```
 
-`positionAt(window.size() - 1)` lấy vị trí của phần tử cuối window. Truy vấn tiếp theo dùng vị trí đó theo semantics exclusive để lấy các hàng đứng sau. Vòng lặp chạy trong transaction đọc để persistence context và tài nguyên truy vấn được quản lý trong suốt quá trình xử lý.
+Nhận xét thiết kế: nếu một nghiệp vụ vừa cần lọc trường chọn lọc vừa thường xuyên kiểm tra `IS NULL` kết hợp điều kiện tùy chọn khác, `Specification` sẽ gọn và ít rủi ro sót `ignorePaths` hơn nhiều so với bật `withIncludeNullValues()` động.
 
-### `KeysetProjectionApplication.java`
+## 8. Kiểm thử với `@DataJpaTest`
 
 ```java
-package com.example.keyset;
+package com.example.catalog;
 
-import java.time.Instant;
+import static org.assertj.core.api.Assertions.assertThat;
+
 import java.util.List;
-import org.springframework.boot.CommandLineRunner;
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.context.annotation.Bean;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.data.domain.Example;
+import org.springframework.data.domain.ExampleMatcher;
 
-@SpringBootApplication
-public class KeysetProjectionApplication {
-    public static void main(String[] args) {
-        SpringApplication.run(KeysetProjectionApplication.class, args);
+@DataJpaTest
+class ProductQbeIgnorePathsTest {
+
+    @Autowired
+    private ProductRepository repository;
+
+    @Test
+    void ignoresDefaultInitializedFieldsWhenConfiguredInIgnorePaths() {
+        repository.save(new Product("SKU-1", "Mechanical Keyboard", "KEYBOARD", true, new SupplierInfo("SUP-1", "VN")));
+        repository.save(new Product("SKU-2", "Office Keyboard", "KEYBOARD", false, new SupplierInfo("SUP-1", "VN")));
+        repository.flush();
+
+        Product probe = new Product();
+        probe.setCategory("KEYBOARD");
+        // probe.active mặc định là TRUE và probe.createdAt mặc định là Instant.now()
+
+        ExampleMatcher matcher = ExampleMatcher.matchingAll()
+                .withIgnorePaths("id", "version", "createdAt", "active");
+
+        List<Product> found = repository.findAll(Example.of(probe, matcher));
+
+        assertThat(found).hasSize(2);
     }
 
-    @Bean
-    CommandLineRunner demo(ArticleRepository repository, ArticleReader reader) {
-        return args -> {
-            repository.saveAll(List.of(
-                    new Article("PUBLISHED", Instant.parse("2025-01-10T00:00:00Z"),
-                            "Article-10-A", "Long body A"),
-                    new Article("PUBLISHED", Instant.parse("2025-01-10T00:00:00Z"),
-                            "Article-10-B", "Long body B"),
-                    new Article("PUBLISHED", Instant.parse("2025-01-09T00:00:00Z"),
-                            "Article-09", "Long body C"),
-                    new Article("PUBLISHED", Instant.parse("2025-01-08T00:00:00Z"),
-                            "Article-08", "Long body D"),
-                    new Article("DRAFT", Instant.parse("2025-01-11T00:00:00Z"),
-                            "Draft-11", "Not included")
-            ));
-            repository.flush();
+    @Test
+    void matchesNullCategoryWhenIncludeNullValuesAndIgnoreOtherFields() {
+        repository.save(new Product("SKU-3", "Draft Item", null, true, new SupplierInfo("SUP-1", "VN")));
+        repository.save(new Product("SKU-4", "Active Mouse", "MOUSE", true, new SupplierInfo("SUP-1", "VN")));
+        repository.flush();
 
-            reader.printPublishedArticles();
-        };
+        Product probe = new Product();
+        probe.setCategory(null);
+
+        ExampleMatcher matcher = ExampleMatcher.matchingAll()
+                .withIncludeNullValues()
+                .withIgnorePaths("id", "version", "sku", "name", "active", "createdAt", "supplier");
+
+        List<Product> uncategorized = repository.findAll(Example.of(probe, matcher));
+
+        assertThat(uncategorized)
+                .extracting(Product::getSku)
+                .containsExactly("SKU-3");
     }
 }
 ```
 
-### Chạy chương trình
+## 9. Lỗi thường gặp và Checklist kiểm tra
 
-```bash
-mvn spring-boot:run
-```
+| Hiện tượng | Nguyên nhân | Cách khắc phục |
+|---|---|---|
+| Query luôn trả về 0 kết quả dù DB có dữ liệu khớp | Entity có field khởi tạo sẵn (`Instant.now()`, `Boolean.TRUE`, `UUID.randomUUID()`) hoặc primitive mặc định (`0`, `false`) không được ignore | Đưa các field kỹ thuật/mặc định vào `withIgnorePaths(...)` hoặc gán `null` cho probe |
+| Bật `withIncludeNullValues()` trả về rỗng | Các trường `null` khác trên probe (như `id`, `sku`, `name`) bị biến thành `IS NULL` | Ignore tường minh mọi trường không lọc hoặc chuyển sang `Specification` |
+| `withIgnorePaths("created_at")` không có tác dụng | Truyền tên cột SQL thay cho tên thuộc tính Java | Dùng tên property Java (`"createdAt"`) |
+| `withIgnorePaths` gọi rời không có hiệu lực | Quên gán lại kết quả vì `ExampleMatcher` là immutable | Gán lại biến `matcher = matcher.withIgnorePaths(...)` |
+| Client lọc được dữ liệu ẩn (`tenantId`, `deleted`) | Bind trực tiếp Entity từ request JSON làm probe | Dùng Search DTO riêng và map tường minh các trường được phép |
 
-Stdout:
+Checklist nhanh:
 
-```text
-Article-10-B | 2025-01-10T00:00:00Z | id=2
-Article-10-A | 2025-01-10T00:00:00Z | id=1
-Article-09 | 2025-01-09T00:00:00Z | id=3
-Article-08 | 2025-01-08T00:00:00Z | id=4
-```
-
-Thứ tự trong output dùng `createdAt DESC, id DESC`. Hai bài có cùng timestamp được phân biệt bằng ID. Bản ghi `Draft-11` không xuất hiện vì bị lọc theo `status`; projection không cần trả `status`. `body` cũng không được trả về vì caller không khai báo getter cho trường đó.
-
-## 11. Lỗi thường gặp
-
-1. **Projection chỉ có field hiển thị:** nếu thiếu sort key, keyset extraction có thể thất bại. Thêm mọi sort property và khóa chính vào projection.
-2. **Bỏ `id` vì framework tự thêm tie-breaker:** framework có thể thêm primary key vào thứ tự; projection vẫn cần expose giá trị cần cho cursor.
-3. **Đưa filter-only field vào projection một cách máy móc:** field chỉ dùng trong predicate có thể bỏ nếu caller không cần đọc.
-4. **Dùng sort key nullable:** keyset comparison có thể bỏ sót hoặc trả kết quả bất ngờ. Dùng sort key không null.
-5. **Sort key thay đổi trong khi scroll:** một hàng có thể di chuyển qua cursor. Ưu tiên sort key ổn định, bất biến.
-6. **Projection bỏ trường cần cho nghiệp vụ:** field bị bỏ không thể truy cập từ projection. Giữ lại các field hiển thị hoặc xử lý cần thiết.
-7. **Nhầm offset scroll với keyset scroll:** offset dùng số hàng đã bỏ qua; keyset dùng giá trị sort key và cần expose chúng.
-8. **Dùng `@Query` string-based cho Scroll API:** scrolling với string-based query methods chưa được Spring Data JPA hỗ trợ; dùng derived query, Query by Example, Querydsl hoặc custom repository phù hợp.
-9. **Dùng Stream mà không đóng:** stream có thể giữ cursor/connection. Dùng try-with-resources và transaction.
-10. **Chọn quá nhiều field:** projection không cần toàn bộ entity; bỏ trường lớn không dùng để giảm dữ liệu đọc.
-11. **Quên index theo filter và sort:** keyset cần index phù hợp để đạt hiệu năng tốt.
-12. **Tách projection nội bộ và DTO công khai không rõ ràng:** giữ cursor key trong projection nội bộ, sau đó map sang response chỉ có trường được phép hiển thị.
-
-## 12. Checklist khi thiết kế projection cho keyset scroll
-
-- [ ] Xác định chính xác các property trong `OrderBy` hoặc `Sort`.
-- [ ] Đưa tất cả sort property vào projection.
-- [ ] Đưa primary key hoặc toàn bộ phần còn lại của composite key vào projection.
-- [ ] Kiểm tra sort key không null trong schema và dữ liệu.
-- [ ] Chỉ giữ các field hiển thị/xử lý cần thiết; bỏ filter-only hoặc payload lớn nếu không cần đọc.
-- [ ] Dùng sort ổn định và không thay đổi trong quá trình cuộn nếu có thể.
-- [ ] Tạo index theo filter và thứ tự, rồi kiểm tra execution plan.
-- [ ] Kiểm thử nhiều window, trường hợp sort key trùng và cursor ở cuối dữ liệu.
-- [ ] Map projection nội bộ sang DTO công khai nếu không muốn lộ cursor fields.
-- [ ] Đóng Stream và giữ việc tiêu thụ stream trong transaction.
-
-## 13. Tài liệu tham khảo
-
-- Spring Data JPA Reference — JPA Query Methods, phần Scrolling Large Query Results: https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html
-- Spring Data Commons Reference — Scrolling: https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html
-- Spring Data Commons API — `Window` và `ScrollPosition`: https://docs.spring.io/spring-data/commons/docs/3.4.x/api/
-
-Điểm cốt lõi: **Projection cho keyset scrolling phải giữ mọi sort key và khóa chính cần cho cursor, dù caller không hiển thị chúng. Các field chỉ dùng để lọc hoặc payload lớn có thể bỏ nếu không cần đọc. Hãy giữ cursor fields trong projection nội bộ, map sang DTO nhỏ hơn khi trả ra ngoài, và bảo đảm sort key không null cùng index phù hợp.**
+- [ ] Tách Search DTO khỏi Entity probe để chỉ cho phép các thuộc tính công khai tham gia lọc.
+- [ ] Liệt kê đầy đủ `id`, `@Version`, audit fields và các field có giá trị khởi tạo sẵn vào `withIgnorePaths(...)`.
+- [ ] Luôn dùng tên property Java (hoặc dot path như `"supplier.country"`) thay cho tên cột SQL.
+- [ ] Không bật `withIncludeNullValues()` nếu chưa kiểm soát hết các field `null` còn lại bằng `withIgnorePaths(...)`.
+- [ ] Viết `@DataJpaTest` kiểm tra cả trường hợp chỉ điền một field lẫn trường hợp lọc giá trị `null`.

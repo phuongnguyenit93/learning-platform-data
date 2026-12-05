@@ -1,257 +1,520 @@
 # Nhận biết bài toán con trùng lặp trước khi cộng chi phí
 
-Khi phân tích một thuật toán đệ quy, ta thường biểu diễn thời gian chạy bằng cách cộng chi phí của các lời gọi con. Cách làm này phù hợp khi mỗi lời gọi giải một bài toán con riêng. Nhưng có thuật toán tạo ra cùng một bài toán con nhiều lần. Nếu tính toàn bộ các lần gọi như những công việc độc lập, ta đang mô tả đúng chi phí của phiên bản đệ quy không lưu kết quả; nếu thuật toán có thể tái sử dụng kết quả đã tính, tổng công việc có thể nhỏ hơn rất nhiều.
+Khi phân tích một thuật toán đệ quy, ta thường vẽ cây lời gọi và cộng chi phí của các nút để ước lượng tổng thời gian. Cách làm này phù hợp khi các lời gọi con giải những bài toán độc lập. Nhưng trong nhiều thuật toán, các nhánh khác nhau lại yêu cầu giải cùng một bài toán con nhiều lần. Nếu cứ cộng chi phí của mọi lời gọi như thể chúng đều là công việc mới, ta có thể dự đoán thời gian lớn hơn nhiều so với số trạng thái thực sự cần giải khi có lưu kết quả.
 
-Hiện tượng một bài toán con xuất hiện lặp lại được gọi là **bài toán con trùng lặp** (overlapping subproblems). Nhận ra hiện tượng này giúp quyết định khi nào cần cộng chi phí của mọi lời gọi, khi nào cần đếm số trạng thái khác nhau và khi nào có thể dùng ghi nhớ kết quả (memoization) hoặc quy hoạch động (dynamic programming).
+**Bài toán con trùng lặp (overlapping subproblems)** xuất hiện khi nhiều lời gọi đệ quy cùng cần kết quả của một trạng thái con giống nhau. Nhận biết sự trùng lặp trước khi cộng chi phí là bước quan trọng để phân biệt thuật toán chia để trị với quy hoạch động, ước lượng lợi ích của memoization và xác định đúng thời gian cũng như bộ nhớ.
 
-Trong mô-đun `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, người học phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng vòng lặp, hệ thức truy hồi, ký pháp tiệm cận, khấu hao và xác suất. Bài học này tập trung vào việc nhận diện các trạng thái được giải lặp lại, phân biệt số lần xuất hiện với số bài toán con khác nhau và xây dựng mô hình chi phí phù hợp cho từng cách cài đặt.
+Bài học thuộc chương **Đệ quy và truy hồi** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Trong bài này, trọng tâm là xác định trạng thái con, phát hiện những trạng thái được yêu cầu nhiều lần và chỉ cộng chi phí cho công việc thực sự cần thực hiện.
 
-## 1. Cây đệ quy ghi lại số lần gọi, không chỉ số bài toán khác nhau
+## Mục tiêu học tập
 
-Một cây đệ quy mô tả mỗi lần gọi hàm như một nút. Nếu hai nhánh gọi hàm với cùng một trạng thái, cây vẫn có hai nút riêng vì chương trình thực hiện hai lời gọi riêng biệt.
+Sau bài học, bạn có thể:
 
-Ví dụ, số Fibonacci được định nghĩa bởi:
+- Phân biệt số lần gọi đệ quy với số bài toán con khác nhau.
+- Định nghĩa một trạng thái con bằng đầy đủ thông tin ảnh hưởng đến kết quả.
+- Nhận diện bài toán con trùng lặp trong cây đệ quy.
+- Giải thích vì sao Fibonacci đệ quy trực tiếp có nhiều lời gọi lặp lại.
+- Đếm số trạng thái duy nhất và số chuyển tiếp giữa các trạng thái.
+- Dùng memoization hoặc tabulation để tránh tính lại cùng trạng thái.
+- Phân tích thời gian, bộ nhớ lưu kết quả và stack đệ quy.
+- Nhận biết khi việc lưu cache không có lợi hoặc không an toàn.
+
+## 1. Cây lời gọi không phải lúc nào cũng là tập bài toán khác nhau
+
+Một lời gọi đệ quy có thể tạo ra nhiều lời gọi con. Nếu mỗi lời gọi con giải một bài toán riêng, ta có thể cộng chi phí của từng nhánh. Tuy nhiên, nếu hai nhánh cùng yêu cầu một trạng thái giống nhau, cây lời gọi sẽ chứa nhiều nút biểu diễn cùng một công việc logic.
+
+Hãy phân biệt ba đại lượng:
+
+- **Số lần gọi:** tổng số lần hàm được thực thi, kể cả những lần có cùng tham số hoặc cùng trạng thái.
+- **Số trạng thái khác nhau:** số bài toán con có nội dung đủ khác nhau để cần một kết quả riêng.
+- **Số chuyển tiếp:** số quan hệ phụ thuộc mà thuật toán cần xét giữa các trạng thái.
+
+Nếu không có lưu kết quả, một trạng thái có thể được tính lại nhiều lần. Nếu lưu kết quả theo trạng thái, mỗi trạng thái chỉ cần được giải một lần; những lần yêu cầu sau có thể lấy kết quả đã lưu.
+
+### Thế nào là cùng một bài toán con?
+
+Hai lời gọi chỉ được xem là cùng trạng thái khi toàn bộ thông tin quyết định kết quả của chúng giống nhau. Không nên kết luận hai lời gọi là giống nhau chỉ vì chúng có cùng kích thước.
+
+Ví dụ:
+
+- Trong Fibonacci, trạng thái được xác định bởi chỉ số \(n\). Hai lời gọi FIB(5) là cùng một trạng thái.
+- Trong bài toán đường đi trên lưới, trạng thái có thể là tọa độ \((i,j)\). Hai đường đi khác nhau đến cùng ô \((i,j)\) vẫn yêu cầu cùng kết quả của trạng thái đó nếu phần còn lại của bài toán chỉ phụ thuộc tọa độ.
+- Trong bài toán ba lô, trạng thái có thể cần cả chỉ số vật đang xét và sức chứa còn lại, chẳng hạn \((i,W)\). Chỉ dùng \(i\) làm khóa cache là không đủ vì cùng một vật nhưng sức chứa khác nhau có thể cho kết quả khác.
+
+Một trạng thái phải chứa đủ thông tin để kết quả của nó không phụ thuộc vào lịch sử đã dẫn đến trạng thái đó. Nếu kết quả còn phụ thuộc vào một biến ngữ cảnh, cấu hình hoặc tập lựa chọn đã dùng, thông tin ấy phải được đưa vào trạng thái hoặc được xử lý rõ ràng.
+
+## 2. Ví dụ điển hình: Fibonacci đệ quy trực tiếp
+
+Dãy Fibonacci được định nghĩa:
 
 \[
-F(0)=0,\quad F(1)=1,\quad F(n)=F(n-1)+F(n-2)
+F(0)=0,\qquad F(1)=1
 \]
 
-Mã đệ quy trực tiếp:
+và với \(n\geq2\):
 
-```python
-def fib(n):
+\[
+F(n)=F(n-1)+F(n-2)
+\]
+
+Cách cài đặt đệ quy trực tiếp:
+
+~~~text
+FIB(n):
     if n <= 1:
         return n
-    return fib(n - 1) + fib(n - 2)
-```
+    return FIB(n - 1) + FIB(n - 2)
+~~~
 
-Khi tính `fib(5)`, cây lời gọi có dạng:
+Mỗi lời gọi FIB(n) ngoài trường hợp cơ sở tạo ra hai lời gọi con. Cây lời gọi có dạng:
 
-```text
-fib(5)
-├── fib(4)
-│   ├── fib(3)
-│   │   ├── fib(2)
-│   │   └── fib(1)
-│   └── fib(2)
-└── fib(3)
-    ├── fib(2)
-    └── fib(1)
-```
+~~~text
+                 FIB(5)
+                /      \
+           FIB(4)       FIB(3)
+           /   \        /   \
+       FIB(3) FIB(2) FIB(2) FIB(1)
+       /  \    / \     / \
+    FIB(2) FIB(1) ...  ...
+~~~
 
-Trạng thái `fib(3)` xuất hiện hai lần; `fib(2)` xuất hiện ba lần. Phiên bản trên không ghi nhớ kết quả nên mỗi lần xuất hiện đều tính lại. Vì vậy, khi phân tích đúng chương trình này, phải tính chi phí của tất cả các nút trong cây, kể cả các trạng thái trùng nhau.
+Các nhánh cùng gọi FIB(3) và FIB(2). Những lời gọi này có cùng đối số, do đó giải cùng một trạng thái, nhưng cách cài đặt trực tiếp vẫn tính lại kết quả.
 
-Điểm cần phân biệt là **số lần xuất hiện của lời gọi** và **số trạng thái khác nhau**. Hai đại lượng này có thể chênh lệch rất lớn.
+### Hệ thức cho số lời gọi
 
-## 2. Khi nào hai lời gọi là cùng một bài toán con?
-
-Hai lời gọi là cùng một bài toán con nếu chúng yêu cầu giải cùng một trạng thái và kết quả của trạng thái đó có thể dùng thay thế cho nhau. Trạng thái thường được xác định bởi các tham số của hàm, nhưng đôi khi còn phụ thuộc vào dữ liệu hoặc ngữ cảnh bên ngoài.
-
-Với Fibonacci, trạng thái chỉ là số nguyên `n`. Mọi lời gọi `fib(3)` đều cần cùng một giá trị `F(3)`, nên kết quả có thể được tái sử dụng.
-
-Với bài toán xử lý đoạn mảng, trạng thái có thể là cặp chỉ số `(left, right)`. Hai lời gọi có cùng độ dài đoạn nhưng khác vị trí thường là hai bài toán con khác nhau vì chúng chứa dữ liệu khác nhau. Chỉ so sánh kích thước không đủ để kết luận hai trạng thái trùng lặp.
-
-Với quy hoạch động trên chuỗi, trạng thái có thể gồm `(i, j)` biểu thị hai vị trí đang xét. Với bài toán ba lô, trạng thái có thể gồm `(i, capacity)` biểu thị đã xét đến vật thứ `i` và sức chứa còn lại. Nếu bỏ sót một tham số ảnh hưởng đến kết quả, việc dùng chung cache có thể trả về đáp án sai.
-
-Một trạng thái có thể dùng làm khóa memoization khi:
-
-- Nó chứa đủ thông tin để xác định bài toán con và kết quả của nó.
-- Cùng một trạng thái luôn có cùng kết quả trong phạm vi một lần tính toán.
-- Kết quả không phụ thuộc vào biến thay đổi bên ngoài mà khóa trạng thái không ghi nhận, chẳng hạn biến toàn cục hoặc ngữ cảnh chưa đưa vào tham số.
-
-## 3. Bài toán con trùng lặp khác với nhiều bài toán con cùng kích thước
-
-Một thuật toán có thể tạo ra nhiều bài toán con cùng kích thước nhưng không trùng trạng thái. Ngược lại, một trạng thái có thể được gọi lại từ nhiều nhánh khác nhau.
-
-| Tình huống | Có nhất thiết trùng bài toán con? | Lý do |
-|---|---|---|
-| Hai đoạn mảng khác nhau, cùng độ dài | Không | Dữ liệu trong hai đoạn có thể khác nhau |
-| Hai lời gọi `fib(4)` | Có | Cùng cần tính một giá trị Fibonacci |
-| Hai trạng thái DP có cùng `i` nhưng khác sức chứa | Không | Tham số sức chứa ảnh hưởng kết quả |
-| Hai lời gọi cùng cặp `(i, capacity)` trong bài toán ba lô | Có, nếu dữ liệu và quy tắc không đổi | Cùng biểu diễn một trạng thái |
-| Hai nhánh gọi cùng một hàm với đối số bằng nhau nhưng hàm đọc biến toàn cục thay đổi | Chưa chắc | Trạng thái thực tế còn phụ thuộc biến toàn cục |
-
-Vì vậy, hãy định nghĩa trạng thái trước khi đếm. Nếu chỉ gom các lời gọi theo kích thước `n`, ta có thể gộp nhầm những bài toán con khác nhau. Nếu bỏ qua các lời gọi có cùng trạng thái, ta có thể không nhận ra cơ hội tái sử dụng kết quả.
-
-## 4. Chi phí của Fibonacci đệ quy trực tiếp
-
-Với phiên bản không lưu kết quả, mỗi lời gọi `fib(n)` khi `n ≥ 2` tạo hai lời gọi con. Thời gian chạy thỏa mãn:
+Gọi \(C(n)\) là tổng số lần gọi hàm để tính FIB(n), bao gồm lời gọi hiện tại. Khi \(n\leq1\), có một lời gọi. Với \(n\geq2\):
 
 \[
-T(n)=T(n-1)+T(n-2)+\Theta(1)
+C(n)=C(n-1)+C(n-2)+1
 \]
 
-Đây là hệ thức cho **số lần xuất hiện của lời gọi**, không phải số trạng thái Fibonacci khác nhau. Số lần gọi tăng theo hàm mũ; cận chặt có dạng:
+Hệ thức này có nghiệm tăng theo hàm mũ:
 
 \[
-T(n)=\Theta(\varphi^n)
+C(n)\in\Theta(\varphi^n)
 \]
 
-trong đó `φ = (1 + √5)/2` là tỷ lệ vàng. Trực giác là mỗi lời gọi tạo thêm hai nhánh, và nhiều trạng thái như `fib(n-2)`, `fib(n-3)` bị tính lại từ các nhánh khác nhau.
+với \(\varphi=(1+\sqrt5)/2\), là tỷ lệ vàng. Vì mỗi lời gọi chỉ thực hiện thêm một lượng công việc hằng số ngoài hai lời gọi con, thời gian của cách đệ quy trực tiếp cũng là \(\Theta(\varphi^n)\).
 
-Trong khi đó, chỉ có `n + 1` trạng thái khác nhau là `fib(0), fib(1), ..., fib(n)`. Khoảng cách giữa số lời gọi theo cây và số trạng thái khác nhau chính là cơ hội để tối ưu.
+### Nhưng chỉ có bao nhiêu trạng thái khác nhau?
 
-## 5. Ghi nhớ kết quả để không tính lại trạng thái
-
-Memoization lưu kết quả của một trạng thái sau lần tính đầu tiên. Khi trạng thái đó được yêu cầu lần nữa, thuật toán tra cứu và trả về kết quả đã lưu.
-
-```python
-from functools import lru_cache
-
-@lru_cache(maxsize=None)
-def fib_memo(n):
-    if n <= 1:
-        return n
-    return fib_memo(n - 1) + fib_memo(n - 2)
-```
-
-Với phiên bản này, mỗi trạng thái `n` chỉ được tính mới một lần. Những lần gọi lặp lại chỉ thực hiện thao tác tra cứu cache. Có `n + 1` trạng thái từ `0` đến `n`, mỗi trạng thái cần một lượng công việc hằng số ngoài các lời gọi con, nên thời gian là `O(n)` nếu tra cứu cache có chi phí kỳ vọng `O(1)`.
-
-Bộ nhớ cache cần `O(n)` mục. Độ sâu đệ quy lớn nhất cũng là `O(n)`, nên stack vẫn cần `O(n)` trong môi trường không tối ưu lời gọi đuôi. Memoization giảm mạnh thời gian tính toán nhưng không tự động giảm độ sâu đệ quy.
-
-## 6. Đếm số trạng thái và số chuyển tiếp
-
-Khi có bài toán con trùng lặp, một cách phân tích hữu ích là xem mỗi trạng thái khác nhau như một nút của đồ thị phụ thuộc:
-
-- Một nút đại diện cho một trạng thái cần giải.
-- Một cạnh từ trạng thái `s` đến trạng thái `t` biểu diễn việc tính `s` cần kết quả của `t`.
-- Các cạnh thể hiện những chuyển tiếp mà thuật toán thực hiện.
-
-Nếu đồ thị phụ thuộc không có chu trình (DAG), ta có thể tính mỗi trạng thái một lần theo thứ tự phù hợp. Với memoization, thứ tự được tạo ra bởi đệ quy; với quy hoạch động từ dưới lên, ta chọn thứ tự tính toán sao cho mọi trạng thái phụ thuộc đã có kết quả.
-
-Gọi:
-
-- `S` là số trạng thái khác nhau thực sự được tính.
-- `E` là tổng số chuyển tiếp được xét khi tính các trạng thái.
-- `c(s)` là chi phí xử lý riêng trạng thái `s`, không tính chi phí của các trạng thái phụ thuộc.
-
-Một mô hình tổng quát cho cách tính có lưu kết quả là:
+Để tính FIB(n), các trạng thái có thể xuất hiện chỉ là:
 
 \[
-T = O\left(\sum_{s\in S} c(s) + E\right)
+F(0),F(1),F(2),\ldots,F(n)
 \]
 
-Nếu mỗi trạng thái có tối đa `d` chuyển tiếp và chi phí xử lý ngoài chuyển tiếp là hằng số, ta có cận `O(Sd)`. Nếu `d` bị chặn bởi một hằng số, thời gian là `O(S)`. Công thức này giả định mỗi trạng thái được tính một lần và chi phí tra cứu/lưu cache được tính trong mô hình phù hợp.
+Có đúng \(n+1\) trạng thái chỉ số khác nhau. Số lần gọi tăng theo hàm mũ, nhưng số bài toán con khác nhau chỉ tăng tuyến tính.
 
-Đếm `S` và `E` thường chính xác hơn việc chỉ nhìn số nhánh trong một lời gọi. Số lần gọi có thể lớn, nhưng số trạng thái được tính mới chỉ bằng số nút khác nhau trong đồ thị phụ thuộc.
+Đây là dấu hiệu rõ ràng của bài toán con trùng lặp: cây lời gọi có rất nhiều nút, nhưng nhiều nút cùng đại diện cho một trạng thái.
 
-## 7. Ví dụ: số đường đi trên lưới
+## 3. Đếm trạng thái duy nhất trước khi cộng chi phí
 
-Xét lưới có `r` hàng và `c` cột. Bắt đầu ở ô trên cùng bên trái, mỗi bước chỉ được đi sang phải hoặc đi xuống. Gọi `ways(i, j)` là số cách đi từ ô `(i, j)` đến ô đích `(r-1, c-1)`.
+Một cách phân tích hữu ích là chuyển từ cây lời gọi sang đồ thị trạng thái:
 
-Trạng thái có thể được định nghĩa:
+- Mỗi đỉnh là một trạng thái con khác nhau.
+- Một cạnh có hướng từ trạng thái \(s\) đến trạng thái \(t\) nếu giải \(s\) cần kết quả của \(t\).
+- Một trạng thái có thể có nhiều trạng thái cha.
+
+Trong cây lời gọi không có chia sẻ, mỗi lần xuất hiện của trạng thái tạo thành một nút riêng. Trong đồ thị trạng thái, những lần xuất hiện có cùng trạng thái được gộp thành một đỉnh, còn các quan hệ phụ thuộc được biểu diễn bằng cạnh.
+
+Nếu mỗi trạng thái chỉ cần được tính một lần, thời gian tổng quát có thể mô tả bằng:
 
 \[
-ways(i,j)=ways(i+1,j)+ways(i,j+1)
+T=\sum_{s\in S}C(s)+\sum_{e\in E}C_{\mathrm{transition}}(e)
 \]
 
-với điều kiện biên: nếu vượt ra ngoài lưới thì có `0` cách; nếu đang ở ô đích thì có `1` cách.
+Trong đó:
 
-```python
-def paths(i, j, rows, cols):
-    if i >= rows or j >= cols:
-        return 0
-    if i == rows - 1 and j == cols - 1:
-        return 1
-    return paths(i + 1, j, rows, cols) + paths(i, j + 1, rows, cols)
-```
+- \(S\) là tập trạng thái duy nhất cần giải.
+- \(C(s)\) là chi phí tính trạng thái \(s\), không bao gồm phần chuyển tiếp đã tách riêng.
+- \(E\) là tập chuyển tiếp được xét.
+- \(C_{\mathrm{transition}}(e)\) là chi phí xử lý một chuyển tiếp.
 
-Nhiều đường đi khác nhau có thể cùng đến một ô `(i, j)`. Phiên bản đệ quy trực tiếp sẽ giải lại trạng thái đó từ nhiều nhánh. Tuy nhiên, số trạng thái hợp lệ chỉ là `r × c`. Với memoization:
+Nếu mỗi trạng thái có số chuyển tiếp bị chặn bởi hằng số và tra cứu kết quả cache có chi phí kỳ vọng \(O(1)\), thời gian thường là \(O(|S|)\). Nếu số chuyển tiếp tăng theo trạng thái, phải cộng cả số cạnh hoặc tổng chi phí chuyển tiếp.
 
-```python
-def paths_memo(rows, cols):
-    memo = {}
+### Vì sao không thể chỉ đếm số trạng thái?
 
-    def solve(i, j):
-        if i >= rows or j >= cols:
-            return 0
-        if i == rows - 1 and j == cols - 1:
-            return 1
-        if (i, j) not in memo:
-            memo[(i, j)] = solve(i + 1, j) + solve(i, j + 1)
-        return memo[(i, j)]
+Hai bài toán có cùng số trạng thái vẫn có thể có thời gian khác nhau:
 
-    return solve(0, 0)
-```
+- Một trạng thái có hai chuyển tiếp, bài toán khác có hàng trăm chuyển tiếp.
+- Một trạng thái có thể xử lý trong \(O(1)\), trạng thái khác phải quét một danh sách dài.
+- Khóa cache có thể là chuỗi hoặc số nguyên lớn, khiến việc băm và so sánh khóa không còn hằng số.
 
-Mỗi ô trong lưới được tính tối đa một lần và mỗi ô xét tối đa hai chuyển tiếp. Do đó, thời gian là `O(rc)` và bộ nhớ cache là `O(rc)`, chưa kể stack đệ quy có độ sâu tối đa `O(r+c)`.
+Đếm trạng thái là bước đầu. Sau đó phải tính chi phí xử lý mỗi trạng thái, các chuyển tiếp và thao tác tra cứu/lưu kết quả.
 
-## 8. Memoization và quy hoạch động từ dưới lên
+## 4. Memoization: lưu kết quả khi tính lần đầu
 
-Hai cách thường dùng để tận dụng bài toán con trùng lặp là:
+**Memoization** là kỹ thuật lưu kết quả của một trạng thái sau khi tính xong. Khi trạng thái được yêu cầu lần nữa, thuật toán trả lại kết quả đã lưu thay vì giải lại từ đầu.
 
-**Memoization (top-down):** giữ cấu trúc đệ quy ban đầu, nhưng lưu kết quả theo trạng thái. Chỉ tính những trạng thái thực sự được truy cập. Cách này thường dễ viết khi đã có định nghĩa đệ quy.
+~~~text
+FIB-MEMO(n):
+    memo = empty map
 
-**Tabulation (bottom-up):** xây dựng bảng kết quả theo thứ tự từ trạng thái cơ sở đến trạng thái lớn hơn. Mỗi trạng thái được tính một lần sau khi các trạng thái phụ thuộc đã sẵn sàng. Cách này tránh chi phí stack đệ quy và có thể tối ưu bộ nhớ nếu chỉ cần giữ một số lớp trạng thái.
+    function solve(k):
+        if k <= 1:
+            return k
+        if memo contains k:
+            return memo[k]
 
-Ví dụ Fibonacci từ dưới lên:
+        value = solve(k - 1) + solve(k - 2)
+        memo[k] = value
+        return value
 
-```python
-def fib_bottom_up(n):
+    return solve(n)
+~~~
+
+Với cách cài đặt này:
+
+- Mỗi trạng thái không phải cơ sở từ 2 đến \(n\) chỉ cần được tính một lần; các lời gọi đến hai trạng thái cơ sở có thể lặp lại nhưng mỗi lần chỉ làm công việc hằng số.
+- Mỗi trạng thái không phải cơ sở có hai yêu cầu đến trạng thái nhỏ hơn.
+- Mỗi lần tra cứu cache và phép cộng được xem là \(O(1)\) trong mô hình số nguyên từ máy.
+
+Do đó thời gian là \(O(n)\) trong mô hình từ máy, nơi phép cộng hai số nguyên được xem là hằng số, và bảng memo cần \(O(n)\) mục. Độ sâu lời gọi đệ quy vẫn là \(O(n)\), nên stack cũng cần \(O(n)\) bộ nhớ. Tổng không gian phụ là \(O(n)\) từ máy.
+
+Nếu xét độ dài bit của kết quả, giả định phép cộng hằng số không còn phù hợp. Số Fibonacci \(F(k)\) có \(\Theta(k)\) bit. Dùng phép cộng số nguyên lớn cơ bản, phép cộng ở trạng thái \(k\) có thể tốn \(O(k)\) thao tác bit. Tổng chi phí từ \(k=2\) đến \(n\) khi đó là:
+
+\[
+\sum_{k=2}^{n}O(k)=O(n^2)
+\]
+
+Bảng memo cũng lưu các số có độ dài tăng dần; tổng số bit của các giá trị Fibonacci từ \(F(0)\) đến \(F(n)\) là \(O(n^2)\). Vì vậy, phải nêu rõ đang phân tích theo số phép toán trên từ máy hay theo bit.
+
+### Điều kiện để memoization đúng
+
+Memoization chỉ an toàn nếu khóa cache nhận diện đầy đủ trạng thái và kết quả của trạng thái không thay đổi giữa các lần yêu cầu.
+
+Ví dụ, với hàm solve(i, capacity), nếu kết quả phụ thuộc cả i và capacity, khóa phải chứa cả hai giá trị. Dùng riêng i có thể khiến một kết quả được tính ở sức chứa này bị dùng nhầm cho sức chứa khác.
+
+Ngoài ra:
+
+- Không nên cache kết quả phụ thuộc trạng thái toàn cục có thể thay đổi mà không đưa trạng thái đó vào khóa.
+- Nếu đầu vào bị sửa trong quá trình tính, cần bảo đảm cache vẫn nhất quán.
+- Với dữ liệu có thể thay đổi theo thời gian, cần chính sách vô hiệu hóa cache phù hợp.
+- Nếu khóa là đối tượng lớn, chi phí băm và so sánh khóa phải được tính.
+
+## 5. Tabulation: tính từng trạng thái theo thứ tự phụ thuộc
+
+**Tabulation** là cách tiếp cận từ dưới lên: xác định các trạng thái cần thiết, sắp xếp chúng theo thứ tự sao cho các trạng thái phụ thuộc đã có kết quả trước khi tính trạng thái hiện tại, rồi lưu kết quả vào bảng.
+
+Fibonacci có thể được tính như sau:
+
+~~~text
+FIB-TABULATION(n):
     if n <= 1:
         return n
 
-    prev2, prev1 = 0, 1
-    for _ in range(2, n + 1):
-        current = prev1 + prev2
-        prev2, prev1 = prev1, current
-    return prev1
-```
+    dp[0] = 0
+    dp[1] = 1
+    for i = 2 to n:
+        dp[i] = dp[i - 1] + dp[i - 2]
 
-Phiên bản này tính mỗi giá trị một lần, có thời gian `O(n)` và chỉ dùng `O(1)` bộ nhớ phụ theo mô hình số nguyên có kích thước cố định. Với số nguyên độ chính xác tùy ý, kích thước bit của các giá trị vẫn tăng theo `n`, nên chi phí số học và bộ nhớ bit cần được tính riêng.
+    return dp[n]
+~~~
 
-## 9. Khi nào không thể gộp các lời gọi trùng hình thức?
+Mỗi trạng thái i được tính một lần từ hai trạng thái đã có. Có \(O(n)\) trạng thái, mỗi trạng thái làm công việc hằng số theo mô hình từ máy, nên thời gian \(O(n)\). Bảng dp dùng \(O(n)\) bộ nhớ.
 
-Không phải mọi lời gọi có cùng tham số hiển thị đều an toàn để dùng chung kết quả. Hàm có thể phụ thuộc vào trạng thái ẩn:
+Nếu chỉ cần hai giá trị trước, có thể tối ưu:
 
-```python
-limit = 10
+~~~text
+FIB-SPACE-OPTIMIZED(n):
+    if n <= 1:
+        return n
 
-def count_from(x):
-    if x >= limit:
-        return 0
-    return 1 + count_from(x + 1)
-```
+    previous = 0
+    current = 1
+    for i = 2 to n:
+        next = previous + current
+        previous = current
+        current = next
 
-Nếu `limit` thay đổi giữa các lần gọi hoặc giữa các lần sử dụng cache, kết quả `count_from(x)` còn phụ thuộc vào `limit`. Khóa cache chỉ chứa `x` là chưa đầy đủ. Muốn tái sử dụng an toàn, cần đưa `limit` vào trạng thái hoặc bảo đảm nó bất biến trong suốt thời gian cache còn hiệu lực.
+    return current
+~~~
 
-Tương tự, nếu hàm đọc thời gian hiện tại, dữ liệu mạng, tệp có thể thay đổi hoặc trạng thái ngẫu nhiên, cùng các tham số không nhất thiết tạo cùng kết quả. Memoization phù hợp nhất khi bài toán con có kết quả xác định bởi trạng thái được mô tả đầy đủ.
+Cách này vẫn có \(O(n)\) thời gian nhưng chỉ dùng \(O(1)\) biến phụ trong mô hình từ máy.
 
-## 10. Chi phí của cache và giới hạn bộ nhớ
+Memoization và tabulation cùng khai thác việc chỉ tính một lần mỗi trạng thái, nhưng khác nhau ở cách duyệt:
 
-Memoization tránh tính lại nhưng phải trả chi phí lưu và tra cứu kết quả. Khi số trạng thái lớn, cache có thể chiếm nhiều bộ nhớ hơn khả năng hệ thống. Cần phân biệt:
+| Tiêu chí | Memoization | Tabulation |
+| --- | --- | --- |
+| Cách tính | Từ trên xuống, theo yêu cầu | Từ dưới lên, theo thứ tự đã chọn |
+| Trạng thái được tính | Thường chỉ tính trạng thái thật sự được yêu cầu | Thường tính toàn bộ vùng trạng thái đã lập bảng |
+| Stack đệ quy | Có thể cần | Thường không cần |
+| Kiểm soát thứ tự | Do lời gọi đệ quy dẫn dắt | Do vòng lặp xác định |
+| Bộ nhớ kết quả | Cache/map hoặc bảng | Bảng DP, có thể nén chiều |
 
-- **Số trạng thái có thể có:** toàn bộ miền trạng thái theo định nghĩa bài toán.
-- **Số trạng thái thực sự được thăm:** những trạng thái được truy cập trong lần chạy.
-- **Kích thước mỗi kết quả:** một số nguyên, một chuỗi, một mảng hoặc cấu trúc lớn.
-- **Chi phí khóa và tra cứu:** có thể phụ thuộc độ dài khóa hoặc cách cài đặt bảng băm.
+## 6. Ví dụ: đường đi trên lưới
 
-Nếu top-down chỉ thăm một phần nhỏ miền trạng thái, memoization có thể tiết kiệm công việc so với việc điền toàn bộ bảng bottom-up. Nếu gần như mọi trạng thái đều cần, tabulation có thể tránh overhead lời gọi đệ quy và quản lý bộ nhớ rõ ràng hơn.
+Cho lưới có \(r\) hàng và \(c\) cột. Từ ô \((i,j)\), ta chỉ được đi sang phải hoặc đi xuống. Hãy đếm số đường đi từ góc trên bên trái đến ô \((r-1,c-1)\), giả sử mọi ô đều đi được.
 
-Trong một số bài toán, bảng DP có `O(n²)` trạng thái nhưng mỗi trạng thái chỉ cần phụ thuộc vào hàng trước. Khi đó, có thể chỉ giữ hai hàng để giảm bộ nhớ từ `O(n²)` xuống `O(n)`, miễn là không cần truy vết lại toàn bộ quyết định hoặc kết quả cũ.
+Gọi \(P(i,j)\) là số đường đi đến ô \((i,j)\). Khi đó:
 
-## 11. Cách phân tích một thuật toán có khả năng trùng lặp
+\[
+P(0,0)=1
+\]
 
-Khi thấy một hàm đệ quy gọi nhiều nhánh, hãy kiểm tra theo trình tự:
+Các ô ở hàng đầu hoặc cột đầu chỉ có một cách đi đến. Với ô bên trong:
 
-1. **Định nghĩa trạng thái.** Những tham số nào xác định đầy đủ một bài toán con?
-2. **Vẽ vài tầng cây lời gọi.** Tìm các trạng thái xuất hiện ở nhiều nhánh.
-3. **Tách số lần gọi và số trạng thái khác nhau.** Đếm số nút trong cây và số khóa trạng thái duy nhất.
-4. **Kiểm tra khả năng tái sử dụng.** Cùng trạng thái có luôn cho cùng kết quả không? Có phụ thuộc dữ liệu hoặc biến ngoài nào chưa được đưa vào khóa không?
-5. **Lập mô hình cho phiên bản thực thi.** Không cache thì cộng chi phí mọi lần gọi; có memoization thì tính mỗi trạng thái mới một lần cộng chi phí tra cứu/chuyển tiếp.
-6. **Đếm chuyển tiếp.** Với mỗi trạng thái, xác định số trạng thái phụ thuộc cần xét.
-7. **Tính bộ nhớ.** Gồm cache, stack, dữ liệu trung gian và kích thước thực tế của mỗi kết quả.
+\[
+P(i,j)=P(i-1,j)+P(i,j-1)
+\]
 
-Nếu không có trạng thái trùng lặp hoặc không thể tái sử dụng kết quả, memoization không làm giảm đáng kể số phép tính và còn thêm overhead lưu trữ. Nếu trạng thái trùng lặp nhiều, việc tính mỗi trạng thái một lần có thể biến thuật toán tăng theo hàm mũ thành thuật toán đa thức.
+### Đệ quy trực tiếp lặp lại trạng thái
 
-## 12. Những lỗi thường gặp
+Nếu viết hàm đệ quy theo công thức trên, để tính \(P(i,j)\), ta gọi:
 
-- **Gộp mọi lời gọi cùng kích thước:** hai đoạn dữ liệu có cùng độ dài chưa chắc là cùng bài toán con.
-- **Chỉ đếm trạng thái khác nhau cho mã không có cache:** phiên bản đệ quy trực tiếp vẫn thực hiện mọi lần gọi trong cây.
-- **Đếm cả mọi lần gọi sau khi đã memoize:** cache hit không giải lại trạng thái; cần phân biệt lời gọi tra cứu với trạng thái tính mới.
-- **Định nghĩa khóa trạng thái thiếu tham số:** có thể tái sử dụng kết quả sai nếu bỏ sót dữ liệu ảnh hưởng đáp án.
-- **Bỏ qua chi phí chuyển tiếp:** mỗi trạng thái có thể phải duyệt nhiều trạng thái phụ thuộc, nên thời gian không chỉ bằng số trạng thái.
-- **Đánh đồng thời gian với bộ nhớ:** memoization có thể giảm thời gian nhưng tăng bộ nhớ cache; stack đệ quy cũng có thể vẫn sâu.
-- **Giả định memoization luôn tốt hơn:** nếu hầu như không có trạng thái trùng lặp, cache có thể chỉ tạo thêm chi phí.
+- \(P(i-1,j)\)
+- \(P(i,j-1)\)
 
-Trước khi cộng chi phí các lời gọi đệ quy, hãy xác định chúng là những bài toán con khác nhau hay nhiều lần xuất hiện của cùng một trạng thái. Với phiên bản không lưu kết quả, mọi lần gọi đều phải được tính. Với memoization hoặc quy hoạch động, có thể đếm số trạng thái khác nhau và số chuyển tiếp được xử lý. Sự phân biệt này là cơ sở để xây dựng hệ thức truy hồi đúng và đánh giá chính xác lợi ích cũng như chi phí bộ nhớ của việc tái sử dụng kết quả.
+Hai nhánh có thể cùng cần các ô ở vùng phía trên bên trái. Chẳng hạn, nhiều đường đi khác nhau dẫn đến cùng một ô trung gian \((i-1,j-1)\). Nếu không lưu kết quả, trạng thái đó có thể được tính nhiều lần.
+
+### Đếm trạng thái duy nhất
+
+Chỉ có \(rc\) tọa độ ô trong lưới. Mỗi ô là một trạng thái. Mỗi trạng thái có tối đa hai chuyển tiếp đến ô phía trên và ô bên trái khi tính theo chiều ngược, hoặc hai phụ thuộc tương ứng trong công thức.
+
+Với memoization hoặc tabulation:
+
+- Số trạng thái là \(rc\).
+- Mỗi trạng thái có tối đa hai phụ thuộc.
+- Chi phí mỗi trạng thái là \(O(1)\) theo mô hình số nguyên từ máy.
+
+Vì vậy, thời gian là \(O(rc)\). Bảng lưu kết quả cần \(O(rc)\) bộ nhớ; nếu chỉ cần một hàng kết quả trước đó, có thể giảm bộ nhớ xuống \(O(c)\).
+
+### Khi có ô bị chặn
+
+Nếu một số ô không thể đi qua, trạng thái vẫn là tọa độ \((i,j)\), nhưng công thức cần thêm điều kiện: kết quả bằng 0 nếu ô bị chặn. Các ô còn lại dùng tổng của những ô tiền nhiệm hợp lệ. Số trạng thái vẫn không vượt quá \(rc\), nhưng tập chuyển tiếp có thể ít hơn.
+
+## 7. Ví dụ: edit distance
+
+Cho hai chuỗi \(X\) và \(Y\) có độ dài lần lượt là \(m\) và \(n\). Khoảng cách chỉnh sửa Levenshtein là số thao tác chèn, xóa hoặc thay thế tối thiểu để biến chuỗi này thành chuỗi kia.
+
+Đặt \(D(i,j)\) là chi phí tối thiểu để biến tiền tố gồm \(i\) ký tự của \(X\) thành tiền tố gồm \(j\) ký tự của \(Y\). Trạng thái đầy đủ là cặp \((i,j)\), không phải chỉ một chỉ số.
+
+Điều kiện cơ sở:
+
+\[
+D(i,0)=i,\qquad D(0,j)=j
+\]
+
+Với \(i,j>0\), đặt:
+
+\[
+\delta=
+\begin{cases}
+0 & \text{nếu }X_i=Y_j\\
+1 & \text{nếu }X_i\ne Y_j
+\end{cases}
+\]
+
+Khi đó:
+
+\[
+D(i,j)=\min
+\begin{cases}
+D(i-1,j)+1 & \text{xóa}\\
+D(i,j-1)+1 & \text{chèn}\\
+D(i-1,j-1)+\delta & \text{khớp hoặc thay thế}
+\end{cases}
+\]
+
+### Số trạng thái và thời gian
+
+Có \((m+1)(n+1)\) trạng thái cặp chỉ số. Mỗi trạng thái xét tối đa ba chuyển tiếp, nên:
+
+\[
+T(m,n)=O(mn)
+\]
+
+Bảng đầy đủ dùng \(O(mn)\) bộ nhớ. Nếu chỉ cần giá trị khoảng cách, có thể tính theo từng hàng và giữ hàng hiện tại cùng hàng trước, giảm bộ nhớ xuống \(O(\min(m,n))\) bằng cách chọn chiều phù hợp.
+
+Điểm quan trọng là nhiều đường đi trong cây đệ quy dẫn đến cùng cặp \((i,j)\). Khi nhận diện trạng thái là cặp chỉ số, ta chỉ tính mỗi ô một lần thay vì tính lại cùng tiền tố trong nhiều nhánh.
+
+## 8. Phân biệt bài toán con trùng lặp với bài toán con độc lập
+
+Không phải mọi thuật toán chia nhỏ bài toán đều có bài toán con trùng lặp.
+
+### Chia để trị với các bài toán con độc lập
+
+Merge sort chia mảng thành hai nửa không giao nhau, sắp xếp từng nửa rồi trộn. Hai bài toán con xử lý các phần tử khác nhau. Mặc dù kích thước có thể bằng nhau, chúng không phải cùng một trạng thái đầu vào.
+
+Hệ thức truy hồi:
+
+\[
+T(n)=2T(n/2)+\Theta(n)
+\]
+
+Hai nhánh cần giải hai mảng con khác nhau. Không thể chỉ vì cả hai có kích thước \(n/2\) mà gộp thành một bài toán con duy nhất.
+
+### Bài toán con trùng lặp
+
+Trong Fibonacci, hai nhánh có thể cùng yêu cầu FIB(k) với đúng cùng chỉ số k. Trong đường đi lưới, nhiều đường khác nhau có thể cùng yêu cầu kết quả của một tọa độ. Đây là những trạng thái giống nhau về mặt bài toán, nên kết quả có thể được chia sẻ.
+
+### So sánh
+
+| Đặc điểm | Chia để trị độc lập | Bài toán con trùng lặp |
+| --- | --- | --- |
+| Quan hệ giữa các nhánh | Giải dữ liệu con khác nhau | Có thể yêu cầu cùng trạng thái |
+| Cấu trúc tự nhiên | Cây đệ quy | Đồ thị trạng thái có thể hội tụ |
+| Cộng chi phí | Cộng chi phí các bài toán con | Cần tránh cộng lại trạng thái đã tính |
+| Kỹ thuật thường dùng | Chia để trị | Memoization hoặc tabulation |
+| Ví dụ | Merge sort | Fibonacci, edit distance, đường đi lưới |
+
+Một thuật toán có thể kết hợp cả hai: chia bài toán thành các phần, nhưng các phần đó vẫn có thể cùng phụ thuộc vào một số trạng thái chung. Cần xét cấu trúc trạng thái thực tế, không chỉ dựa vào tên kỹ thuật.
+
+## 9. Cách xác định trạng thái đúng
+
+Chọn trạng thái là bước quan trọng nhất khi muốn nhận diện sự trùng lặp. Trạng thái quá ít thông tin có thể gộp nhầm hai bài toán khác nhau; trạng thái quá nhiều thông tin có thể bỏ lỡ cơ hội chia sẻ kết quả.
+
+Một trạng thái tốt cần:
+
+1. Chứa mọi thông tin ảnh hưởng đến kết quả bài toán con.
+2. Không chứa lịch sử không còn ảnh hưởng đến tương lai của bài toán.
+3. Có thể so sánh hoặc mã hóa thành khóa ổn định.
+4. Có quan hệ chuyển tiếp đến những trạng thái nhỏ hơn hoặc đã biết kết quả.
+5. Có điều kiện cơ sở rõ ràng.
+
+### Ví dụ: ba lô 0/1
+
+Một trạng thái phổ biến là:
+
+\[
+DP(i,w)=\text{giá trị lớn nhất từ }i\text{ vật đầu với sức chứa }w
+\]
+
+Kết quả phụ thuộc cả số vật đã xét \(i\) và sức chứa \(w\). Nếu cache chỉ theo \(i\), hai lời gọi có cùng số vật nhưng sức chứa khác nhau sẽ bị coi nhầm là một trạng thái.
+
+Nếu \(n\) là số vật và \(W\) là sức chứa nguyên, có tối đa \((n+1)(W+1)\) trạng thái. Cách quy hoạch động cơ bản có thời gian và bộ nhớ \(O(nW)\). Khi \(W\) được mã hóa nhị phân, đây là ví dụ về thuật toán giả đa thức theo giá trị sức chứa.
+
+### Trạng thái chứa tập hợp
+
+Trong bài toán đường đi Hamilton hoặc người bán hàng, trạng thái có thể cần một tập đỉnh đã thăm và đỉnh hiện tại, chẳng hạn \((S,v)\). Chỉ lưu \(v\) là không đủ vì khả năng tiếp tục phụ thuộc những đỉnh đã được dùng.
+
+Số trạng thái có thể lên đến \(O(n2^n)\), nên dù có memoization, thời gian vẫn có thể là hàm mũ. Memoization loại bỏ việc tính lại cùng trạng thái; nó không bảo đảm số trạng thái duy nhất là nhỏ.
+
+## 10. Từ cây đệ quy sang đồ thị phụ thuộc
+
+Để kiểm tra sự trùng lặp một cách có hệ thống:
+
+1. Viết định nghĩa đệ quy hoặc hệ thức truy hồi.
+2. Liệt kê trạng thái mà mỗi lời gọi đại diện.
+3. Vẽ vài mức đầu của cây lời gọi.
+4. Đánh dấu các nút có cùng trạng thái.
+5. Gộp các nút cùng trạng thái thành một đỉnh trong đồ thị phụ thuộc.
+6. Đếm số đỉnh duy nhất và số cạnh/chuyển tiếp.
+7. Xác định thứ tự tính để mọi phụ thuộc được giải trước.
+8. Tính chi phí của mỗi trạng thái và chi phí tra cứu/lưu kết quả.
+
+Ví dụ Fibonacci:
+
+~~~text
+F(5)
+  -> F(4), F(3)
+F(4)
+  -> F(3), F(2)
+F(3)
+  -> F(2), F(1)
+F(2)
+  -> F(1), F(0)
+~~~
+
+Trong cây lời gọi, F(3) và F(2) xuất hiện nhiều lần. Trong đồ thị trạng thái, mỗi chỉ số chỉ có một đỉnh F(k), với các cạnh phụ thuộc từ F(k) đến F(k-1) và F(k-2).
+
+Nếu đồ thị phụ thuộc không có chu trình và số trạng thái hữu hạn, ta có thể tính theo thứ tự topo. Với trạng thái đệ quy giảm theo k, thứ tự từ nhỏ đến lớn là một thứ tự topo tự nhiên.
+
+## 11. Ước lượng lợi ích và chi phí của cache
+
+Memoization giảm số lần tính lại nhưng phải trả chi phí để lưu và tra cứu kết quả.
+
+### Thời gian
+
+Gọi \(N\) là số trạng thái duy nhất, \(E\) là số chuyển tiếp và \(C(s)\) là chi phí tính riêng trạng thái \(s\). Một mô hình tổng quát là:
+
+\[
+T_{\mathrm{memo}}
+=O\left(
+\sum_{s\in S}C(s)
++|E|\cdot C_{\mathrm{lookup}}
+\right)
+\]
+
+Nếu mỗi trạng thái có tối đa \(d\) chuyển tiếp, \(d\) là hằng số và tra cứu cache có chi phí kỳ vọng \(O(1)\), thời gian có thể là \(O(N)\) khi xử lý mỗi trạng thái tốn hằng số.
+
+Với khóa dài hoặc cấu trúc dữ liệu phức tạp, \(C_{\mathrm{lookup}}\) có thể phụ thuộc kích thước khóa. Ví dụ, băm một chuỗi dài \(L\) có thể cần \(O(L)\) thời gian nếu hash chưa được lưu sẵn.
+
+### Bộ nhớ
+
+Cache cần lưu kết quả cho các trạng thái đã tính. Nếu có \(N\) trạng thái và mỗi kết quả chiếm \(O(1)\) từ máy, bộ nhớ cache là \(O(N)\). Nếu kết quả có kích thước biến thiên, cần cộng kích thước thực tế:
+
+\[
+S_{\mathrm{cache}}=\sum_{s\in S}\operatorname{size}(\operatorname{result}(s))
+\]
+
+Ngoài cache còn có thể có:
+
+- Metadata và khóa của bảng băm.
+- Stack đệ quy.
+- Bộ nhớ cho các trạng thái đang chờ.
+- Bản sao dữ liệu đầu vào hoặc kết quả trung gian.
+
+Vì vậy, memoization thường đánh đổi bộ nhớ để giảm thời gian. Với không gian trạng thái rất lớn, cache có thể vượt giới hạn RAM.
+
+### Khi cache có thể không hữu ích
+
+- Mỗi trạng thái chỉ được yêu cầu một lần.
+- Số trạng thái duy nhất gần bằng số lời gọi ban đầu.
+- Chi phí tra cứu và lưu cache lớn hơn phần công việc tiết kiệm.
+- Bộ nhớ cache vượt giới hạn cho phép.
+- Trạng thái không thể được mã hóa hoặc so sánh ổn định.
+- Kết quả phụ thuộc dữ liệu thay đổi mà cache không theo dõi.
+
+Không nên thêm memoization chỉ vì một hàm có đệ quy. Trước hết phải xác định có trạng thái lặp lại và lợi ích có lớn hơn chi phí lưu trữ hay không.
+
+## 12. Đệ quy có thể có trạng thái lặp nhưng không có chu trình phụ thuộc
+
+Trong quy hoạch động thông thường, một trạng thái thường phụ thuộc vào các trạng thái nhỏ hơn. Các quan hệ này tạo thành đồ thị có hướng không chu trình (DAG), nên có thể tính mỗi trạng thái một lần theo thứ tự phù hợp.
+
+Nếu một trạng thái phụ thuộc vòng trở lại chính nó, chỉ memoization đơn giản có thể không đủ. Ví dụ, khi trạng thái solve(s) gọi lại solve(s) trước khi kết quả được ghi vào cache, thuật toán có thể đệ quy vô hạn.
+
+Với bài toán có chu trình, cần mô hình khác, chẳng hạn:
+
+- Phân tích trạng thái theo điểm cố định.
+- Dùng thuật toán trên đồ thị để xử lý thành phần liên thông mạnh.
+- Dùng quy hoạch động trên DAG sau khi biến đổi trạng thái.
+- Dùng thuật toán lặp đến khi hội tụ nếu bài toán có tính chất bảo đảm.
+
+Vì vậy, khi thiết kế memoization, hãy kiểm tra cả việc trạng thái có lặp lại lẫn cấu trúc phụ thuộc có tiến triển đến điều kiện cơ sở hay không.
+
+## 13. Những lỗi thường gặp
+
+- **Đồng nhất số lời gọi với số trạng thái:** cây lời gọi có thể có nhiều nút cùng trạng thái.
+- **Gộp trạng thái chỉ theo kích thước:** hai bài toán cùng kích thước nhưng dữ liệu hoặc tham số khác nhau có thể cho kết quả khác.
+- **Đếm số trạng thái mà bỏ qua chuyển tiếp:** một trạng thái có thể có nhiều cạnh hoặc chi phí xử lý lớn.
+- **Cho rằng memoization luôn làm thuật toán tuyến tính:** số trạng thái duy nhất có thể vẫn là hàm mũ.
+- **Quên chi phí cache:** khóa, băm, so sánh, cấp phát và lưu kết quả đều có chi phí.
+- **Bỏ qua stack:** memoization giảm số lần tính nhưng lời gọi đệ quy sâu vẫn cần stack.
+- **Dùng khóa cache thiếu tham số:** có thể trả kết quả sai cho một trạng thái khác.
+- **Nhầm bài toán con có cùng kích thước với bài toán con giống nhau:** hai nửa khác nhau của mảng trong merge sort không phải cùng một trạng thái.
+- **Tính mọi trạng thái không cần thiết:** tabulation có thể tính cả vùng trạng thái không thể đạt tới; memoization thường chỉ tính trạng thái được yêu cầu.
+- **Bỏ qua chu trình phụ thuộc:** cache thông thường không tự giải quyết đệ quy vòng.
+- **Quên kích thước kết quả:** số trạng thái ít nhưng mỗi kết quả lớn vẫn có thể dùng nhiều bộ nhớ.
+
+## 14. Quy trình phân tích trước khi cộng chi phí đệ quy
+
+Khi gặp một thuật toán đệ quy, hãy làm theo trình tự:
+
+1. Viết rõ trạng thái mà mỗi lời gọi biểu diễn, gồm mọi tham số ảnh hưởng kết quả.
+2. Xác định điều kiện cơ sở và cách trạng thái tiến gần điều kiện đó.
+3. Vẽ cây lời gọi cho đầu vào nhỏ để quan sát những nhánh hội tụ.
+4. Đánh dấu các lời gọi có cùng trạng thái, không chỉ cùng kích thước.
+5. Xây dựng tập trạng thái duy nhất và đồ thị phụ thuộc.
+6. Đếm số trạng thái, số chuyển tiếp và chi phí của mỗi trạng thái.
+7. Nếu có trùng lặp, đánh giá memoization hoặc tabulation.
+8. Tính thời gian sau khi loại bỏ việc giải lại trạng thái.
+9. Tính bộ nhớ cache, stack và dữ liệu tạm tồn tại đồng thời.
+10. Nêu rõ mô hình chi phí, giả định về khóa cache và kích thước kết quả.
+
+## Kết luận
+
+Trước khi cộng chi phí của một cây đệ quy, cần xác định mỗi nút có đại diện cho một bài toán con mới hay chỉ lặp lại trạng thái đã xuất hiện. Cây lời gọi đếm số lần thực thi; đồ thị trạng thái cho biết có bao nhiêu bài toán con khác nhau và chúng phụ thuộc vào nhau như thế nào.
+
+Khi nhiều nhánh cùng yêu cầu một trạng thái, memoization hoặc tabulation có thể tính kết quả một lần rồi chia sẻ. Lợi ích phụ thuộc vào số trạng thái duy nhất, số chuyển tiếp, chi phí xử lý mỗi trạng thái và chi phí bộ nhớ. Xác định đúng trạng thái là điều kiện để vừa tránh tính lại vừa giữ tính đúng đắn; gộp thiếu tham số có thể làm sai kết quả, còn gộp quá ít thì bỏ lỡ cơ hội tiết kiệm. Sau khi nhận diện cấu trúc phụ thuộc, ta mới có cơ sở để lập hệ thức truy hồi và đánh giá thời gian, bộ nhớ chính xác hơn.

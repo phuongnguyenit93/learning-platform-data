@@ -1,246 +1,536 @@
 # Quan hệ bộ nhớ sau khi Future.get hoàn tất
 
-## 1. Vì sao nhận kết quả còn là một vấn đề về bộ nhớ?
+`Callable` và `Future` giúp một thread giao công việc cho executor và nhận kết quả từ thread thực thi. Ngoài việc chờ kết quả, `Future.get()` còn có ý nghĩa quan trọng đối với **Java Memory Model (JMM)**: các hành động của phép tính bất đồng bộ happens-before các hành động tiếp theo sau lần `get()` tương ứng ở thread nhận kết quả.
 
-Một tác vụ chạy ở luồng khác có thể vừa tính giá trị trả về vừa ghi vào một đối tượng. Khi luồng gọi tiếp tục, làm sao biết nó có quyền quan sát các ghi đó?
+Bảo đảm này giúp thread gửi tác vụ có thể đọc trạng thái mà task đã ghi trước khi hoàn tất, kể cả khi các trường đó không khai báo `volatile`. Tuy nhiên, nó không biến mọi đối tượng trả về thành immutable, không bảo vệ các thay đổi tiếp diễn sau khi task hoàn tất và không áp dụng theo cách mà lập trình viên thường suy đoán từ `isDone()` hoặc một lần timeout.
 
-Không thể trả lời chỉ bằng “máy đã chạy xong từ lâu”. Java có mô hình bộ nhớ quy định quan hệ giữa các hành động ở nhiều luồng. Muốn trao đổi dữ liệu đáng tin, chương trình cần một quan hệ đồng bộ được bảo đảm, không chỉ một khoảng chờ do người viết đoán.
+Bài học tập trung vào cách dùng hợp đồng memory consistency của `Future`: công bố dữ liệu đầu vào khi submit, đọc kết quả sau `get()`, xử lý task thất bại hoặc bị hủy, hiểu giới hạn của đối tượng mutable và thiết kế test không dựa vào độ trễ.
 
-`Future.get()` có hai vai trò liên quan:
+## 1. Hợp đồng bộ nhớ của Future
 
-- Chờ và nhận kết quả hoặc trạng thái kết thúc của một lần tính toán.
-- Tạo điểm trao đổi dữ liệu có hợp đồng bộ nhớ giữa công việc bất đồng bộ và bên lấy kết quả.
+Từ Java 5, `Future<V>` đại diện cho kết quả của một tác vụ bất đồng bộ. Thread gọi `get()` có thể phải chờ task hoàn tất; sau khi kết quả được trả về, nó có thể sử dụng dữ liệu do task tạo ra theo hợp đồng bộ nhớ của API.
 
-Trong bài, đường chính là **get trả kết quả bình thường của tác vụ tương ứng**. Các đường timeout, bị ngắt và hủy phải xét riêng; không dùng câu “get đã kết thúc” một cách mơ hồ để suy ra toàn bộ mã tác vụ đã chạy xong.
+Hợp đồng memory consistency của `Future` nêu rằng:
 
-Đây là kiến thức còn áp dụng trong Java hiện nay. Ví dụ hoàn chỉnh tương thích Java 17 trở lên.
+> Các hành động được thực hiện bởi phép tính bất đồng bộ happens-before các hành động tiếp theo sau lần `Future.get()` tương ứng ở một thread khác.
 
-## 2. Happens-before: trước theo hợp đồng, không chỉ trước trên đồng hồ
+Diễn giải:
 
-Quan hệ xảy ra-trước (happens-before) giúp quy định khả năng quan sát các hành động bộ nhớ giữa luồng. Nếu một phép ghi W xảy ra-trước một phép đọc R có liên quan, cùng với các điều kiện của chương trình, đó là cơ sở để lập luận về giá trị R được thấy.
+- Task thực hiện các thao tác ghi trong lúc chạy.
+- Task hoàn tất và kết quả được công bố qua `Future`.
+- Thread nhận gọi `get()` và lấy kết quả.
+- Các thao tác đọc sau `get()` có thể quan sát các hiệu ứng bộ nhớ của task xảy ra trước khi task hoàn tất theo quan hệ happens-before.
 
-Không hiểu happens-before đơn giản là “câu lệnh này chắc chắn có timestamp nhỏ hơn câu lệnh kia”. Nó là quan hệ trong mô hình bộ nhớ; Java cho phép tối ưu hóa miễn là hành vi quan sát vẫn tuân theo mô hình đó.
-
-Hai quy tắc cần dùng:
-
-1. Trong cùng luồng, thứ tự chương trình tạo quan hệ xảy ra-trước thích hợp giữa các hành động.
-2. Quan hệ này có tính bắc cầu: nếu A xảy ra-trước B và B xảy ra-trước C, thì A xảy ra-trước C.
-
-Khi thêm quy tắc của một công cụ đồng bộ, có thể nối lập luận từ luồng ghi sang luồng đọc. [JLS 17.4.5: Happens-before Order](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5).
-
-Một điểm cần phân biệt: **nhìn thấy dữ liệu** không đồng nghĩa **không có hai bên cùng sửa dữ liệu**. Happens-before giúp thiết lập thứ tự và khả năng quan sát; khóa hoặc chiến lược sở hữu dữ liệu còn giúp bảo vệ các thao tác cần loại trừ nhau.
-
-## 3. Hợp đồng của Future và chuỗi giao việc hai chiều
-
-Tài liệu Future quy định các hành động trong công việc bất đồng bộ xảy ra-trước các hành động sau lời `Future.get()` tương ứng ở luồng khác. [Future: Memory consistency effects](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html).
-
-ExecutorService còn cung cấp chiều đưa dữ liệu vào: các hành động ở luồng gọi trước khi giao Runnable/Callable xảy ra-trước các hành động của tác vụ đó. Sau đó, hành động của tác vụ xảy ra-trước việc nhận kết quả qua get. [ExecutorService: Memory consistency effects](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html).
-
-Ghép lại thành mô hình:
+Đây là một bảo đảm đồng bộ được ghi rõ trong API, không phụ thuộc vào việc thread pool có chạy trên cùng CPU hay không.
 
 ```text
-Luồng gọi:
-  chuẩn bị đầu vào
-       ↓ xảy ra-trước qua việc giao tác vụ
-Luồng thực thi:
-  đọc đầu vào → tính toán → ghi dữ liệu kết quả
-       ↓ xảy ra-trước qua get tương ứng
-Luồng gọi:
-  get trả kết quả bình thường → đọc dữ liệu đã được công bố
+Thread submitter                     Worker thread
+----------------                     -------------
+prepare input
+    |
+    | submit(task)
+    |  happens-before
+    +--------------------------------> execute Callable.call()
+                                       write result fields
+                                       return result
+    <--------------------------------+
+    | Future.get() returns
+    |
+    v
+read result fields
+
+Các hành động trong task
+    happens-before
+các hành động sau Future.get() trả kết quả
 ```
 
-Vì vậy, trong một mô hình “một bên chuẩn bị đầu vào, tác vụ xử lý, bên gọi chỉ đọc sau get”, không phải thêm `volatile` cho mọi trường chỉ vì có hai luồng. Cần chứng minh đúng ranh giới bàn giao và bảo đảm không có truy cập đồng thời trái hợp đồng.
+Sơ đồ này biểu diễn hai chiều quan hệ bộ nhớ:
 
-Hợp đồng này cũng không bị mất nếu tác vụ đã hoàn thành trước khi nơi gọi bắt đầu get. Get không cần phải thực sự làm luồng ngủ thì mới có ý nghĩa đồng bộ.
+1. Theo hợp đồng của `ExecutorService`, hành động trong thread submitter trước khi submit happens-before hành động trong task được thực thi.
+2. Theo hợp đồng của `Future`, hành động của phép tính bất đồng bộ happens-before hành động tiếp theo sau `Future.get()` ở thread nhận.
 
-## 4. Ví dụ đầy đủ với các trường không volatile
+Vì vậy, `submit()` và `get()` tạo thành một ranh giới công bố dữ liệu hữu ích cho mô hình producer/worker/consumer.
 
-Chương trình có một đối tượng đầu vào được chuẩn bị trước khi submit. Tác vụ đọc nó, tạo kết quả và ghi thêm dữ liệu vào một đối tượng báo cáo dùng chung. `main` chỉ đọc báo cáo sau khi get trả về bình thường.
+## 2. Ví dụ: đọc trường không volatile sau Future.get
 
-Các trường của `Input` và `Report` cố ý là trường thông thường. Đây là ví dụ về bàn giao theo từng giai đoạn, không phải ví dụ cho phép sửa tùy ý từ nhiều luồng.
-
-Lưu thành `FutureMemoryDemo.java`:
+Giả sử một task tạo báo cáo gồm nhiều trường. Thread gọi submit task, chờ `get()` rồi đọc kết quả:
 
 ```java
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 
-public class FutureMemoryDemo {
-    static final class Input {
-        int left;
-        int right;
-    }
-
+public class FutureVisibilityDemo {
     static final class Report {
         int total;
-        String description;
-        int[] values;
+        String status;
     }
 
     public static void main(String[] args) throws Exception {
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        Input input = new Input();
-        input.left = 20;
-        input.right = 22;
-        Report report = new Report();
+        final int input = 40;
+        ExecutorService executor = Executors.newSingleThreadExecutor();
 
         try {
-            Future<Report> future = pool.submit(() -> {
-                report.total = input.left + input.right;
-                report.description = "computed";
-                report.values = new int[] {input.left, input.right};
-                return report;
-            });
+            Future<Report> future = executor.submit(
+                    new Callable<Report>() {
+                        public Report call() {
+                            Report report = new Report();
+                            report.total = input + 2;
+                            report.status = "READY";
+                            return report;
+                        }
+                    });
 
-            Report received = future.get(10, TimeUnit.SECONDS);
-            System.out.println("same report: " + (received == report));
-            System.out.println("total: " + report.total);
-            System.out.println("description: " + report.description);
-            System.out.println("values: "
-                    + report.values[0] + "," + report.values[1]);
+            Report report = future.get();
+            System.out.println(report.total);  // 42
+            System.out.println(report.status); // READY
         } finally {
-            pool.shutdown();
-            try {
-                if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                    pool.shutdownNow();
-                    if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException("Executor did not terminate");
-                    }
-                }
-            } catch (InterruptedException ex) {
-                pool.shutdownNow();
-                Thread.currentThread().interrupt();
-            }
+            executor.shutdown();
         }
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Trong ví dụ:
 
-```shell
-javac --release 17 FutureMemoryDemo.java
-java FutureMemoryDemo
-```
+- `Report.total` và `Report.status` không cần khai báo `volatile` chỉ để công bố các giá trị được ghi trong task cho thread đọc sau `future.get()`.
+- `get()` trả về sau khi phép tính hoàn tất bình thường; các thao tác ghi trường trước khi task hoàn tất happens-before các thao tác đọc sau `get()`.
+- `Future<Report>` giữ kết quả có kiểu, nên caller không phải ép kiểu từ `Object`.
+- Biến `input` là `final` để có thể được anonymous inner class sử dụng theo cú pháp Java 5.
 
-Stdout khi chương trình hoàn thành bình thường:
+**Điều kiện:** không có thread khác đồng thời sửa `report.total` hoặc `report.status` sau khi task hoàn tất. `Future.get()` công bố trạng thái được tạo trước khi hoàn tất; nó không tự đồng bộ mọi thay đổi trong tương lai.
 
-```text
-same report: true
-total: 42
-description: computed
-values: 20,22
-```
+### 2.1. Không cần thêm volatile chỉ để đọc kết quả đã hoàn tất
 
-### Lập luận theo từng bước
-
-1. `main` ghi `input.left` và `input.right` trước khi submit. Việc giao tác vụ thiết lập chiều đưa đầu vào đến tác vụ.
-2. Sau submit, `main` không sửa các trường input nữa trong khi tác vụ dùng chúng.
-3. Chỉ tác vụ ghi các trường report trong giai đoạn tính toán.
-4. Lời get có thời hạn trả về bình thường; nếu hết hạn hoặc tác vụ lỗi, chương trình không đi vào các dòng in báo cáo như thể đã thành công.
-5. Các ghi của tác vụ được quan sát sau get: tổng, chuỗi mô tả và các phần tử mảng.
-6. Cùng một đối tượng report được nhận; get không tạo bản sao sâu. Hợp đồng bộ nhớ bao phủ việc công bố các ghi thích hợp, không chỉ bản thân tham chiếu trả về.
-
-Một lần chạy cho kết quả đúng là kiểm chứng mã ví dụ, không phải bằng chứng duy nhất cho quy tắc Java Memory Model. Cơ sở bảo đảm nằm ở hợp đồng API và mô hình bộ nhớ. Ngược lại, một chương trình thiếu đồng bộ có thể in đúng hàng nghìn lần mà vẫn chưa được chứng minh đúng.
-
-## 5. Vì sao ví dụ không cần volatile nhưng không cho phép mọi truy cập?
-
-Tính đúng của ví dụ dựa vào **thứ tự sử dụng dữ liệu**:
-
-```text
-input:  main ghi → submit → tác vụ đọc
-report: tác vụ ghi → get thành công → main đọc
-```
-
-Nếu `main` sửa input ngay sau submit trong khi tác vụ đang đọc, quan hệ từ phần chuẩn bị trước submit không tự bảo vệ lần sửa mới. Nếu main đọc report trước get trong khi tác vụ đang ghi, ranh giới nhận kết quả chưa được dùng cho phép đọc đó.
-
-Đoạn minh họa sau là một thay đổi **không an toàn nếu không có đồng bộ bổ sung**; nó không phải chương trình nên chạy để học bằng cách đoán output:
+Ví dụ này không cần:
 
 ```java
-Future<?> future = pool.submit(() -> report.total = 42);
-int premature = report.total; // Có thể đọc trong khi tác vụ còn ghi.
-future.get();
+static final class Result {
+    int value;
+}
+
+// Callable ghi result.value rồi return result.
+// Caller gọi Future.get(), sau đó đọc result.value.
 ```
 
-Lời get đặt sau không sửa ngược tính đúng của phép đọc đã xảy ra trước nó. Muốn dựa vào hợp đồng Future cho phép đọc đó, chuyển phép đọc tới sau get thành công hoặc dùng một giao thức đồng bộ phù hợp khác.
+Nếu mọi lần ghi được thực hiện trong task trước khi hoàn tất và caller chỉ đọc sau `get()`, quan hệ happens-before đã công bố dữ liệu. Thêm `volatile` vào từng trường thường không cần thiết cho đường truyền kết quả này.
 
-`volatile` cũng không phải giải pháp tự động cho toàn bộ một đối tượng phức tạp. Cần xác định dữ liệu nào là cờ công bố, dữ liệu nào được bảo vệ, và liệu các thao tác nhiều bước có cần tính nguyên tử hay không.
+Điều đó **không có nghĩa volatile vô dụng trong đối tượng kết quả**. Nếu sau khi trả kết quả vẫn có nhiều thread cập nhật cùng trường, cần một cơ chế đồng bộ phù hợp cho các cập nhật tiếp theo.
 
-## 6. Get không loại bỏ tranh chấp giữa các tác vụ
+## 3. ExecutorService.submit cũng công bố dữ liệu đầu vào
 
-Giả sử hai tác vụ cùng thực hiện:
+Quan hệ bộ nhớ không chỉ đi từ worker về caller. Hợp đồng của `ExecutorService` quy định hành động trong thread gọi trước khi submit `Runnable` hoặc `Callable` happens-before hành động trong task đó.
+
+Ví dụ:
 
 ```java
-counter.value++;
+final class Request {
+    String customerId;
+    int quantity;
+}
+
+final Request request = new Request();
+request.customerId = "C-100";
+request.quantity = 3;
+
+Future<Integer> future = executor.submit(new Callable<Integer>() {
+    public Integer call() {
+        // Các giá trị đã thiết lập trước submit được công bố cho task.
+        return request.quantity;
+    }
+});
+
+Integer quantity = future.get();
 ```
 
-Đây là minh họa một thao tác đọc-sửa-ghi, không phải một phép tăng nguyên tử được bảo đảm cho trường int thông thường. Hai tác vụ có thể đọc cùng giá trị cũ rồi cùng ghi một giá trị mới, làm mất một lần tăng.
+Các trường được gán trước `submit()` được công bố cho task theo memory consistency effect của executor. Không cần đặt từng trường đầu vào thành `volatile` chỉ để truyền dữ liệu bất biến sau khi submit.
 
-Dù main chờ cả hai Future xong rồi đọc bộ đếm, get cũng không khôi phục lần cập nhật đã mất. Nó nối kết quả các tác vụ về phía người đọc, không làm hai tác vụ có thứ tự trước-sau hoặc loại trừ nhau khi chúng đang chạy.
+Tuy nhiên, nếu thread submitter tiếp tục sửa `request` đồng thời trong lúc task đọc, đó là một tương tác khác. Quan hệ trước-submit chỉ công bố những thao tác xảy ra trước submit; nó không bảo vệ các lần ghi đồng thời hoặc sau submit.
 
-Cách thiết kế dễ lập luận hơn cho một phép tổng hợp:
+### 3.1. Chọn một trong hai hợp đồng sở hữu dữ liệu
 
-- Mỗi tác vụ tính một phần kết quả trong dữ liệu riêng.
-- Mỗi Future trả phần kết quả đó.
-- Main nhận các kết quả và tổng hợp theo thứ tự của chính main.
+Để tránh race trên input:
 
-Nếu thực sự cần chia sẻ một bộ đếm đang được nhiều tác vụ tăng, dùng công cụ nguyên tử, khóa hoặc giải pháp tổng hợp phù hợp với yêu cầu. Chọn công cụ theo thao tác cần bảo vệ; một bộ đếm nguyên tử không tự làm cả chuỗi cập nhật nhiều đối tượng trở thành một giao dịch.
+- **Chuyển quyền sử dụng:** sau khi submit, caller không sửa đối tượng đầu vào cho đến khi task hoàn tất.
+- **Snapshot:** tạo bản sao phù hợp trước khi submit để task dùng dữ liệu riêng.
 
-## 7. Get của tác vụ nào thì lập luận theo tác vụ đó
+Với đối tượng mutable lồng nhau, sao chép tham chiếu ngoài cùng chưa chắc tạo snapshot độc lập. Cần xem xét các phần tử mutable bên trong và quyền sở hữu của chúng.
 
-Giả sử tác vụ A và B cùng được gửi vào một nhóm nhiều luồng. `futureA.get()` thành công không tự là bằng chứng B đã hoàn tất. Các ghi chỉ do B thực hiện vẫn cần đường đồng bộ của B hoặc một quan hệ phụ thuộc rõ ràng khác.
+## 4. Chuỗi happens-before đầy đủ: chuẩn bị, thực thi và đọc kết quả
 
-Không suy “đều ở cùng executor nên chờ một Future là xong tất cả”. Cũng không dựa vào thời gian chờ đủ lâu hay việc thấy một thông báo log từ công việc khác để thay hợp đồng đồng bộ.
+Với một task được gửi qua `ExecutorService` rồi nhận kết quả bằng `Future.get()`, có thể suy luận:
 
-Nếu A tạo thêm một luồng riêng hoặc giao tiếp một công việc con rồi trả về trước khi công việc đó xong, Future của A chủ yếu theo dõi phần thực thi mà nó đại diện. Không mặc định get của A chờ mọi hoạt động con được tạo ra. Cần thiết kế ranh giới hoàn tất để bao gồm kết quả cần thiết, hoặc thu nhận riêng các công việc con.
+```text
+Submitter thread:
+  write input fields
+       |
+       | program order
+       v
+  executor.submit(callable)
+       |
+       | memory consistency effect
+       v
+Worker thread:
+  Callable.call()
+  read input fields
+  write output fields
+  complete computation
+       |
+       | Future memory consistency effect
+       v
+Submitter thread:
+  Future.get() returns
+  read output fields
+```
 
-Tính bắc cầu cho phép nối các quan hệ được xác định rõ, nhưng không cho phép tự thêm một quan hệ chỉ vì hai công việc có liên quan về nghiệp vụ.
+Chuỗi này có hai ranh giới:
 
-## 8. Timeout, ngắt, thất bại và hủy cần được xét riêng
+1. **Trước task:** submit công bố các hành động đã xảy ra trước khi gửi task cho worker.
+2. **Sau task:** `get()` công bố các hành động trong task cho thread nhận kết quả.
 
-| Cách lời get kết thúc | Điều cần hiểu trước khi đọc dữ liệu |
-|---|---|
-| Trả kết quả bình thường | Có thể lập luận công bố dữ liệu của tác vụ tương ứng theo hợp đồng, với các điều kiện sở hữu/không tranh chấp phù hợp |
-| Ném TimeoutException | Chưa lấy được kết quả trong hạn; tác vụ có thể còn đang ghi |
-| Ném InterruptedException | Luồng chờ bị ngắt; không đồng nghĩa tác vụ đã xong |
-| Ném ExecutionException | Tác vụ đã báo thất bại; dữ liệu nghiệp vụ có thể mới được cập nhật một phần |
-| Ném CancellationException | Future đã hủy; mã tác vụ có thể còn phản hồi ngắt hoặc dọn dẹp |
+Nhờ đó, một pipeline bất đồng bộ có thể truyền dữ liệu giữa các giai đoạn mà không cần tự tạo cờ `volatile` chỉ để báo task hoàn tất.
 
-Không áp dụng câu “sau get đọc được trạng thái cuối” cho một lời chờ vừa timeout. Cũng không đọc trường thông thường do tác vụ bị hủy còn đang sửa rồi cho rằng isDone/isCancelled đã thay cho mọi đồng bộ cần thiết.
+Không được suy ra rằng `submit()` đồng bộ mọi thay đổi xảy ra sau lời gọi, hoặc `get()` làm các thread khác nhìn thấy mọi thay đổi về sau. Mỗi cạnh HB chỉ bao phủ các hành động nằm đúng phía trước và sau ranh giới theo hợp đồng.
 
-Ở đường thất bại, phải phân biệt **khả năng quan sát một ghi đã xảy ra** với **tính hợp lệ của toàn bộ kết quả nghiệp vụ**. Một tác vụ có thể ghi tổng rồi ném lỗi trước khi ghi mô tả; dù biết lần tính toán thất bại, không được coi đối tượng dở dang là báo cáo thành công. Bài dùng đường get trả bình thường để trình bày mẫu bàn giao dữ liệu hoàn chỉnh; nếu cần đọc trạng thái chẩn đoán khi thất bại, hãy định nghĩa rõ trạng thái nào được công bố và điều kiện nào bảo vệ nó.
+## 5. get() khác isDone(): kiểm tra trạng thái không thay thế nhận kết quả
 
-Với hủy, một tín hiệu dọn dẹp riêng như latch hoặc giao thức kết thúc được thiết kế đúng có thể cần thiết nếu nơi gọi phải biết mã tác vụ đã đi qua điểm dọn tài nguyên. Future cancelled không tự hoàn tác các ghi trước đó hoặc bảo đảm tất cả các ghi về sau đã dừng.
+`Future.isDone()` trả `true` khi task đã hoàn tất, dù hoàn tất bình thường, bằng exception hay bị hủy. Phương thức này hữu ích để kiểm tra trạng thái, nhưng không thay thế thao tác lấy kết quả.
 
-## 9. Kết quả đã được công bố vẫn có thể bị sửa về sau
+```java
+if (future.isDone()) {
+    // Chưa lấy kết quả hoặc exception.
+    // Gọi get() để nhận kết quả và sử dụng hợp đồng publication.
+    Integer result = future.get();
+}
+```
 
-Trong ví dụ, `Report` chứa một mảng có thể thay đổi. Sau get, nếu chỉ main dùng report thì có thể tổ chức quyền sở hữu đơn giản. Nếu sau đó main chuyển report cho một luồng khác, cần một lần công bố phù hợp cho luồng nhận mới.
+Khi cần đọc kết quả và dựa vào memory consistency guarantee của `Future`, hãy gọi `get()`. Đừng thiết kế cơ chế công bố dữ liệu bằng cách chỉ polling `isDone()` rồi đọc một biến chia sẻ không có đồng bộ riêng.
 
-Nếu tác vụ hoặc một bên khác tiếp tục sửa `report.values` sau khi get trả về, get không bảo vệ các lần sửa mới. Cần lựa chọn như:
+### 5.1. Polling isDone không phải cách chờ được ưu tiên
 
-- Kết quả bất biến, bao gồm cấu trúc dữ liệu bên trong.
-- Sao chép ở ranh giới chuyển giao khi phù hợp.
-- Quyền sở hữu độc quyền sau hoàn tất.
-- Đồng bộ rõ ràng cho dữ liệu còn chia sẻ và thay đổi.
+Mẫu sau thường không cần thiết:
 
-Một record có thể giúp mô tả kết quả, nhưng record chứa một mảng vẫn giữ tham chiếu tới mảng; nó không tự làm nội dung mảng bất biến. Không đánh đồng “trường final” với “toàn bộ đồ thị đối tượng không thể thay đổi”.
+```java
+while (!future.isDone()) {
+    // Lặp và kiểm tra liên tục.
+}
+Integer result = future.get();
+```
 
-## 10. Những cách thay thế không nên suy diễn tùy tiện
+Vòng lặp bận tiêu tốn CPU và không mang lại lợi ích so với gọi `get()` nếu caller có thể chờ. Nếu cần chờ có giới hạn, dùng `get(timeout, unit)`; nếu cần phản ứng khi nhiều task hoàn tất, xem xét `CompletionService` hoặc API phù hợp.
 
-`Thread.sleep()` không tự tạo một quan hệ đồng bộ cho các trường thông thường giữa hai luồng. Ngủ lâu hơn chỉ thay đổi lịch chạy có thể quan sát, không thay hợp đồng công bố. Tương tự, `Thread.yield()` không phải cơ chế bàn giao kết quả. [JLS: Sleep and Yield](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.3).
+`isDone()` phù hợp cho giao diện hiển thị trạng thái, quan sát tiến độ hoặc nhánh logic không cần lấy kết quả ngay. Nó không phải primitive đồng bộ để bảo vệ một giao thức dữ liệu tùy ý.
 
-`isDone()` là một phép hỏi trạng thái và bao gồm cả thất bại/hủy. Nếu mục tiêu là lấy kết quả và dựa vào hợp đồng bộ nhớ của get, hãy dùng get tương ứng thay vì vòng lặp bận trên isDone rồi đọc dữ liệu chia sẻ. Một triển khai có thể dùng volatile bên trong, nhưng mã ứng dụng nên lập luận bằng hợp đồng công khai phù hợp thay vì sao chép giả định từ chi tiết triển khai.
+## 6. get() có thể chờ, trả kết quả hoặc ném exception
 
-Tài liệu gói `java.util.concurrent` mô tả các bảo đảm bộ nhớ của nhiều công cụ như executor, Future, khóa và bộ đồng bộ. Chọn công cụ đúng với ranh giới trao đổi: không cần tự tạo giao thức cờ bận khi một Future đã biểu diễn đúng lần tính toán cần chờ. [java.util.concurrent: Memory consistency properties](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html).
+`Future.get()` có ba nhóm kết quả quan trọng:
 
-## 11. Tự kiểm tra và thực hành
+| Trạng thái task | Hành vi của `get()` | Ý nghĩa |
+| --- | --- | --- |
+| Hoàn tất bình thường | Trả kết quả kiểu `V` | Caller có thể đọc kết quả sau khi nhận |
+| Hoàn tất bằng exception | Ném `ExecutionException` | Nguyên nhân gốc nằm trong `getCause()` |
+| Bị hủy | Ném `CancellationException` | Không có kết quả bình thường để nhận |
 
-1. Vì sao main đọc được trường report.total không volatile sau get thành công trong ví dụ? **Các ghi của tác vụ được công bố qua get tương ứng, và không có bên khác sửa cạnh tranh sau đó.**
-2. Thêm get sau một phép đọc sớm có làm phép đọc sớm trở nên đúng không? **Không.** Phải đặt phép đọc tại ranh giới đã có bảo đảm hoặc đồng bộ nó bằng cách khác.
-3. Chờ hai Future có sửa được việc hai tác vụ cùng tăng một biến int sai cách không? **Không.** Lần cập nhật mất do tranh chấp không được khôi phục bởi việc chờ.
-4. Một Future thành công có nghĩa mọi tác vụ trong cùng executor đều xong không? **Không.** Cần quan hệ tương ứng với công việc cần quan sát.
-5. Một Future hủy rồi isDone trả true có chứng minh tác vụ không còn ghi dữ liệu không? **Không.** Hủy và kết thúc thực tế cần phân biệt.
+Ngoài ra, nếu thread đang chờ bị interrupt, `get()` có thể ném `InterruptedException`. Đây là trạng thái của **thread chờ**, khác với exception do task ném ra.
 
-Thực hành: đổi ví dụ để Callable xây dựng một đối tượng kết quả mới hoàn toàn trong thân tác vụ, rồi trả nó về; main chỉ dùng đối tượng nhận từ get. Sau đó thay mảng kết quả bằng một danh sách bất biến được tạo sau khi tính xong. Giải thích phần nào giúp công bố dữ liệu giữa luồng, phần nào giúp ngăn các lần sửa về sau. Không viết bài kiểm tra kỳ vọng một chương trình thiếu đồng bộ phải luôn in sai: hành vi đúng trong một lần chạy không chứng minh nó có bảo đảm.
+### 6.1. Task thất bại: đọc nguyên nhân từ ExecutionException
+
+```java
+Future<Integer> future = executor.submit(new Callable<Integer>() {
+    public Integer call() {
+        throw new IllegalStateException("invalid input");
+    }
+});
+
+try {
+    Integer result = future.get();
+} catch (java.util.concurrent.ExecutionException ex) {
+    Throwable cause = ex.getCause();
+    System.err.println("Task failed: " + cause);
+}
+```
+
+Khi `get()` báo `ExecutionException`, phép tính đã hoàn tất bất thường. Các hành động mà task thực hiện trước khi ném lỗi thuộc quá trình tính toán đã hoàn tất; caller có thể xử lý lỗi sau khi `get()` trả exception. Không nên nhầm `ExecutionException` với `IllegalStateException` được ném trực tiếp bởi thread gọi `get()`.
+
+### 6.2. InterruptedException thuộc thread chờ
+
+```java
+try {
+    Integer result = future.get();
+    use(result);
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+    // Chuyển tín hiệu dừng lên tầng gọi hoặc kết thúc xử lý.
+} catch (java.util.concurrent.ExecutionException ex) {
+    handleTaskFailure(ex.getCause());
+}
+```
+
+Khi `get()` bị interrupt trong lúc chờ, caller chưa nhận được kết quả bình thường. Nếu không truyền `InterruptedException` lên, khôi phục trạng thái interrupt để tầng cao hơn còn có thể nhận biết tín hiệu dừng.
+
+## 7. get(timeout, unit): timeout không đồng nghĩa task đã dừng
+
+Overload có timeout giúp caller không chờ vô hạn:
+
+```java
+try {
+    Integer result = future.get(2, java.util.concurrent.TimeUnit.SECONDS);
+    use(result);
+} catch (java.util.concurrent.TimeoutException ex) {
+    // Chưa có kết quả trong 2 giây.
+}
+```
+
+Nếu `get(timeout, unit)` trả kết quả, caller nhận kết quả hoàn tất và được hưởng memory consistency guarantee của `get()`. Nếu nó ném `TimeoutException`, task có thể vẫn đang chạy; timeout chỉ nói rằng caller chưa nhận được kết quả trong thời hạn.
+
+Không được coi timeout như lệnh cancel:
+
+- Task vẫn có thể tiếp tục và ghi dữ liệu sau khi caller đã timeout.
+- Caller có thể quyết định chờ tiếp, hủy task hoặc trả trạng thái pending.
+- Nếu hủy, cần xét `cancel()` có thành công hay không và task có hợp tác với interrupt không.
+- Không đóng tài nguyên mà task vẫn có thể đang dùng chỉ vì `get(timeout)` đã timeout.
+
+### 7.1. Timeout rồi get lần nữa
+
+```java
+try {
+    Integer result = future.get(100, TimeUnit.MILLISECONDS);
+    use(result);
+} catch (TimeoutException firstTimeout) {
+    // Có thể chờ thêm theo chính sách khác.
+    Integer result = future.get(2, TimeUnit.SECONDS);
+    use(result);
+}
+```
+
+Nếu lần `get()` thứ hai trả kết quả, các hành động sau lần gọi đó được bảo đảm theo hợp đồng Future. Không dựa vào thời điểm timeout đầu tiên để đọc biến kết quả mà task có thể vẫn đang cập nhật.
+
+## 8. cancel và giới hạn của bảo đảm publication
+
+`Future.cancel(mayInterruptIfRunning)` yêu cầu hủy một tác vụ:
+
+- `cancel(false)` không yêu cầu interrupt task đang chạy; nó có thể hủy task chưa bắt đầu.
+- `cancel(true)` có thể gửi interrupt tới thread thực thi nếu task đang chạy.
+- Kết quả `true` có nghĩa yêu cầu hủy được chấp nhận theo trạng thái Future, không đảm bảo code đang chạy đã dừng ngay.
+- `get()` trên Future đã bị hủy ném `CancellationException`.
+
+Một điểm dễ nhầm: nếu `cancel(true)` xảy ra trong khi task đang chạy, `get()` có thể ném `CancellationException` trước khi code của task thực sự thoát. Task có thể còn chạy trong thời gian xử lý interrupt và tiếp tục thực hiện một số thao tác dọn dẹp.
+
+Do đó:
+
+- Không dùng `get()` ném `CancellationException` như bằng chứng mọi side effect của task đã kết thúc.
+- Nếu cần xác nhận worker đã dừng, thiết kế một tín hiệu hoàn tất riêng có hợp đồng rõ ràng, hoặc quản lý vòng đời executor/task theo cách phù hợp.
+- Không đọc trạng thái mutable mà task vẫn có thể ghi sau cancellation nếu không có đồng bộ riêng.
+
+Ví dụ task hợp tác với interruption:
+
+```java
+Callable<Void> task = new Callable<Void>() {
+    public Void call() throws Exception {
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
+                doOneUnitOfWork();
+            }
+            return null;
+        } finally {
+            releaseResources();
+        }
+    }
+};
+```
+
+Task nên có điểm kiểm tra interrupt, dùng API blocking phản ứng với interrupt và giải phóng tài nguyên trong `finally`. Không dùng `Thread.stop()` để cưỡng chế kết thúc; đây không phải cách quản lý cancellation an toàn trong Java hiện đại.
+
+## 9. Future công bố dữ liệu, không biến kết quả thành immutable
+
+`Future.get()` trả về tham chiếu tới đối tượng kết quả. Nó không tự tạo bản sao sâu:
+
+```java
+final class MutableReport {
+    int total;
+}
+
+Future<MutableReport> future = executor.submit(
+        new Callable<MutableReport>() {
+            public MutableReport call() {
+                MutableReport report = new MutableReport();
+                report.total = 10;
+                return report;
+            }
+        });
+
+MutableReport report = future.get();
+report.total = 20; // Caller có thể sửa object nếu API cho phép.
+```
+
+Sau `get()`, caller nhìn thấy giá trị `total = 10` mà task đã ghi trước khi hoàn tất. Nhưng `MutableReport` vẫn là đối tượng mutable; caller có thể sửa nó, và nếu tiếp tục chia sẻ cho thread khác thì cần đồng bộ cho các lần sửa/đọc đó.
+
+### 9.1. Thiết kế kết quả immutable
+
+Một cách đơn giản là tạo kết quả chỉ có trường `final`, không cung cấp setter và không làm lộ tham chiếu mutable:
+
+```java
+final class ReportResult {
+    private final int total;
+    private final String status;
+
+    ReportResult(int total, String status) {
+        this.total = total;
+        this.status = status;
+    }
+
+    int total() {
+        return total;
+    }
+
+    String status() {
+        return status;
+    }
+}
+```
+
+Đối tượng immutable giảm nhu cầu đồng bộ sau khi công bố. Nếu kết quả chứa collection hoặc object mutable, cần sao chép phù hợp hoặc trả một representation bất biến; chỉ đặt trường tham chiếu là `final` không làm đối tượng mà nó trỏ tới trở nên immutable.
+
+### 9.2. Không để kết quả thoát ra trước khi Future hoàn tất
+
+Nếu task lưu đối tượng kết quả vào một biến static hoặc callback bên ngoài trước khi `call()` hoàn tất, thread khác có thể quan sát object qua một đường chia sẻ khác không được bảo vệ bởi `Future.get()`.
+
+Hãy chọn một đường công bố rõ ràng:
+
+- Trả kết quả qua `Future` và đọc sau `get()`.
+- Đưa kết quả qua concurrent queue có memory consistency contract.
+- Công bố qua volatile reference hoặc cùng monitor/lock.
+
+Không vừa trả qua Future vừa đọc sớm qua một biến thường rồi giả định cả hai đường có cùng bảo đảm.
+
+## 10. FutureTask cũng tuân theo hợp đồng Future
+
+`FutureTask<V>` là implementation của `RunnableFuture<V>`: có thể được thực thi bởi thread hoặc executor và cho phép lấy kết quả qua `get()`.
+
+```java
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+
+Callable<String> callable = new Callable<String>() {
+    public String call() {
+        return "completed";
+    }
+};
+
+FutureTask<String> task = new FutureTask<String>(callable);
+Thread worker = new Thread(task);
+worker.start();
+
+String result = task.get();
+System.out.println(result); // completed
+```
+
+`FutureTask` cung cấp cơ chế trạng thái và hoàn tất của Future. Khi `get()` trả kết quả, caller dùng được memory consistency guarantee của `Future`. Không cần tự thêm cờ thường để thông báo task đã xong.
+
+`FutureTask` cũng hỗ trợ `cancel()`; những lưu ý về cancellation và task đang thực sự dừng ở phần 8 vẫn áp dụng.
+
+## 11. Dùng Future để kiểm thử publication đúng cách
+
+Một test có thể kiểm tra dữ liệu task trả về mà không cần thêm `sleep`:
+
+```java
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+class FuturePublicationCheck {
+    static final class State {
+        int code;
+        String message;
+    }
+
+    public static void main(String[] args) throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<State> future = executor.submit(new Callable<State>() {
+                public State call() {
+                    State state = new State();
+                    state.code = 200;
+                    state.message = "OK";
+                    return state;
+                }
+            });
+
+            State state = future.get();
+            if (state.code != 200 || !"OK".equals(state.message)) {
+                throw new AssertionError("Incorrect task result");
+            }
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+Test này xác nhận:
+
+- Task đã hoàn tất bình thường.
+- Kết quả được lấy qua Future.
+- Caller quan sát được các trường mà task đã thiết lập trước khi return.
+
+Nó không chứng minh rằng một biến chia sẻ bất kỳ khác Future cũng an toàn. Nếu test harness thêm latch hoặc synchronized bao quanh đường dữ liệu, phải xác định các cạnh HB mà harness tạo ra trước khi rút ra kết luận về cơ chế sản phẩm.
+
+## 12. Các nhầm lẫn thường gặp
+
+| Nhầm lẫn | Thực tế | Cách xử lý |
+| --- | --- | --- |
+| `get()` chỉ lấy giá trị trả về | `get()` còn là ranh giới memory consistency | Đọc dữ liệu task ghi sau khi `get()` hoàn tất |
+| `isDone()` tương đương `get()` | `isDone()` chỉ báo trạng thái; không lấy kết quả/exception | Gọi `get()` khi cần kết quả và publication guarantee |
+| `get(timeout)` timeout nghĩa task đã dừng | Task có thể tiếp tục chạy | Xử lý timeout riêng; chỉ cancel khi chính sách yêu cầu |
+| `cancel(true)` giết thread ngay | Nó yêu cầu interrupt, task phải hợp tác | Kiểm tra interrupt và giải phóng tài nguyên |
+| `CancellationException` chứng minh task đã thoát | Future có thể chuyển sang cancelled trước khi code task thoát | Có tín hiệu dừng riêng nếu cần xác nhận termination |
+| Trường kết quả phải volatile | `get()` công bố các thao tác của task trước khi hoàn tất | Không thêm volatile chỉ để thay thế cạnh HB đã có |
+| `get()` làm object trả về immutable | Nó trả tham chiếu; object vẫn có thể mutable | Dùng immutable result hoặc đồng bộ cho thay đổi sau đó |
+| Submit công bố cả thay đổi sau submit | Chỉ các hành động trước submit được công bố cho task theo hợp đồng | Không sửa input đồng thời sau khi submit |
+| `ExecutionException` là lỗi của thread gọi get | Nó bao bọc lỗi do task ném | Đọc `getCause()` và xử lý lỗi gốc |
+| `InterruptedException` là lỗi task | Nó báo thread chờ bị interrupt | Truyền exception hoặc khôi phục interrupt |
+| Future hoàn tất đồng nghĩa executor terminated | Future chỉ đại diện cho một task | Quản lý shutdown/await của executor riêng |
+
+## 13. Bài tập thực hành
+
+### Bài 1 — Trường không volatile có đọc được không?
+
+Một `Callable` tạo object có trường `int value`, gán `value = 42` rồi trả object. Thread gọi `Future.get()` và đọc `value`. Có cần khai báo `value` là volatile chỉ để đọc sau `get()` không?
+
+**Đáp án:** không. Các hành động trong task trước khi hoàn tất happens-before các hành động sau `get()` tương ứng. Nếu không có thread khác sửa trường sau khi task hoàn tất, caller đọc được giá trị đã công bố.
+
+### Bài 2 — isDone có đủ không?
+
+Thread A polling `future.isDone()`. Khi thấy `true`, nó đọc một biến thường mà task đã cập nhật.
+
+**Đáp án:** không dùng `isDone()` làm cơ chế công bố dữ liệu tùy ý. Hãy gọi `future.get()` để nhận kết quả và dựa vào memory consistency contract của Future; nếu đọc qua đường chia sẻ khác, cần đồng bộ riêng.
+
+### Bài 3 — Timeout có dừng task không?
+
+`future.get(100, MILLISECONDS)` ném `TimeoutException`. Caller đóng database connection mà task đang dùng.
+
+**Đáp án:** không an toàn nếu task vẫn đang chạy. Timeout không tự cancel task. Cần quyết định chờ tiếp hoặc hủy theo chính sách, xác nhận task đã dừng trước khi đóng resource mà nó còn sử dụng.
+
+### Bài 4 — Cancellation và Future.get
+
+Task đang chạy, caller gọi `future.cancel(true)`. Sau đó `future.get()` ném `CancellationException`. Có thể kết luận `finally` trong task đã chạy xong không?
+
+**Đáp án:** không. Future có thể báo cancelled trước khi worker thực sự thoát. Nếu cần xác nhận dọn dẹp hoàn tất, dùng một tín hiệu completion riêng hoặc quản lý termination ở cấp executor/task.
+
+### Bài 5 — Mutable result
+
+Task trả về `List<String>` rồi caller nhận qua `get()`. Một thread khác tiếp tục sửa list trong lúc caller đọc. Future có bảo vệ list khỏi race không?
+
+**Đáp án:** không. Future công bố trạng thái trước khi task hoàn tất, không biến list thành immutable và không đồng bộ các thay đổi về sau. Trả snapshot/collection bất biến hoặc dùng một cơ chế đồng bộ/concurrent collection phù hợp.
+
+## Ghi nhớ
+
+- Hành động của phép tính bất đồng bộ happens-before hành động tiếp theo sau `Future.get()` tương ứng ở thread nhận.
+- `ExecutorService.submit()` công bố cho task các hành động trong thread gửi xảy ra trước khi submit; `Future.get()` công bố các hành động của task trước khi hoàn tất.
+- Sau `get()` trả kết quả, caller có thể đọc trạng thái task đã ghi mà không cần thêm `volatile` chỉ cho đường truyền kết quả đó.
+- `isDone()` không thay thế `get()` khi cần lấy kết quả và dựa vào memory consistency contract; timeout không có nghĩa task đã dừng.
+- `ExecutionException`, `CancellationException` và `InterruptedException` biểu diễn các tình huống khác nhau; xử lý đúng nguyên nhân và trạng thái interrupt.
+- `cancel(true)` chỉ yêu cầu interrupt; task phải hợp tác dừng. Future bị cancelled không nhất thiết có nghĩa code worker đã thoát.
+- Future công bố tham chiếu và trạng thái trước khi hoàn tất, không làm object mutable trở thành immutable và không bảo vệ các thay đổi sau đó.

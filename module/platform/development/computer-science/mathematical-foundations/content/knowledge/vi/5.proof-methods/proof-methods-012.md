@@ -1,487 +1,307 @@
 # Phân biệt kiểm tra nhiều ví dụ với chứng minh tổng quát
 
-Một công thức cho kết quả đúng ở hàng nghìn giá trị có thể vẫn sai ở giá trị tiếp theo. Một hàm vượt qua nhiều ca kiểm thử vẫn có thể lỗi ở mảng rỗng, số âm hoặc giới hạn kiểu dữ liệu.
+Khi gặp một nhận định toán học, ta thường thử thay một vài giá trị cụ thể để xem nhận định có vẻ đúng hay không. Cách làm này hữu ích để khám phá quy luật và phát hiện lỗi, nhưng nhiều ví dụ đúng vẫn chưa đủ để chứng minh một khẳng định áp dụng cho mọi trường hợp. Muốn có kết luận tổng quát, cần một lập luận bao quát toàn bộ miền xét.
 
-Điều này không làm ví dụ và kiểm thử mất giá trị. Chúng giúp hình thành phỏng đoán, phát hiện phản ví dụ và kiểm tra cài đặt. Nhưng để kết luận một tính chất đúng cho **mọi trường hợp được phép**, ta cần biết lập luận hoặc quy trình kiểm tra đã bao phủ toàn bộ phạm vi ấy như thế nào.
+Trong nền tảng toán học cho khoa học máy tính, sự phân biệt này rất quan trọng. Kiểm thử chương trình trên nhiều đầu vào có thể phát hiện lỗi, còn chứng minh tính đúng đắn cần giải thích vì sao chương trình đáp ứng đặc tả với mọi đầu vào hợp lệ. Bài học trình bày vai trò và giới hạn của việc kiểm tra ví dụ, cách dùng phản ví dụ, khi nào có thể kiểm tra vét cạn, và cách xây dựng chứng minh tổng quát.
 
-Bài học phân biệt ba loại kết luận:
+## 1. Ví dụ cụ thể và khẳng định tổng quát
 
-- Đúng tại một số trường hợp đã xét.
-- Đúng trên toàn bộ một miền hữu hạn đã được kiểm tra đầy đủ.
-- Đúng tổng quát nhờ lập luận áp dụng cho một đối tượng tùy ý trong miền.
+Một **ví dụ cụ thể** là một trường hợp được chọn từ miền xét. Ta thay biến bằng giá trị cụ thể rồi kiểm tra xem điều kiện hoặc kết luận có đúng trong trường hợp đó hay không.
 
-## 1. Phát biểu tổng quát chứa một lượng từ phổ quát
+Một **khẳng định tổng quát** nói về toàn bộ phần tử trong miền đã nêu. Chẳng hạn:
 
-Giả sử muốn chứng minh:
+\[
+\forall n\in\mathbb{Z},\quad n^2+n\text{ là số chẵn}
+\]
 
-$$
-\forall x\in D\;P(x).
-$$
+Phát biểu này yêu cầu tính chẵn đúng với mọi số nguyên \(n\), không chỉ với một số giá trị được thử.
 
-Nếu chỉ kiểm tra các giá trị $a_1,\ldots,a_k\in D$, ta mới có:
+Nếu thử \(n=1,2,3,4\), ta có:
 
-$$
-P(a_1)\land\cdots\land P(a_k).
-$$
+| \(n\) | \(n^2+n\) | Kết quả |
+|---:|---:|---|
+| 1 | 2 | Chẵn |
+| 2 | 6 | Chẵn |
+| 3 | 12 | Chẵn |
+| 4 | 20 | Chẵn |
 
-Kết quả này không tự nói gì về phần tử chưa xét trong:
+Các kết quả phù hợp với nhận định và giúp ta đoán rằng quy luật có thể đúng. Tuy nhiên, chúng chỉ xác nhận bốn trường hợp. Vẫn còn vô số số nguyên khác chưa được xét.
 
-$$
-D\setminus\{a_1,\ldots,a_k\}.
-$$
+**Chứng minh tổng quát** phải chỉ ra vì sao kết luận đúng với một phần tử bất kỳ trong miền xét. Ta không được dựa vào việc đã thử nhiều giá trị rồi suy ra rằng mọi giá trị còn lại cũng có cùng tính chất.
 
-Ví dụ, kiểm tra:
+## 2. Kiểm tra ví dụ có thể cho biết điều gì?
 
-$$
-0^2\ge0,\quad 1^2\ge0,\quad (-2)^2\ge0
-$$
+Việc thử ví dụ có nhiều ích lợi:
 
-cho thấy ba giá trị đó thỏa tính chất. Để chứng minh $x^2\ge0$ với mọi số thực $x$, ta dùng cấu trúc của số thực:
+- Giúp hiểu ý nghĩa của phát biểu bằng những trường hợp dễ tính.
+- Giúp phát hiện lỗi tính toán hoặc hiểu sai đề bài.
+- Gợi ý quy luật, cấu trúc hoặc cách chứng minh.
+- Giúp tìm trường hợp biên như 0, 1, số âm, giá trị lớn nhất hoặc tập rỗng.
+- Giúp tìm phản ví dụ để bác bỏ một khẳng định tổng quát.
 
-- Nếu $x\ge0$, tích $x\cdot x$ không âm.
-- Nếu $x<0$, ta có $-x>0$ và $x^2=(-x)^2>0$.
+Nhưng cần phân biệt **bằng chứng hỗ trợ** với **chứng minh**. Một tập ví dụ hữu hạn có thể làm ta tin hơn vào một giả thuyết, nhưng không loại trừ mọi trường hợp chưa thử.
 
-Hai trường hợp bao phủ mọi số thực, nên lập luận không phụ thuộc vào việc đã thử bao nhiêu giá trị cụ thể.
+### Ví dụ đúng không chứng minh được mệnh đề với mọi
 
-## 2. Ví dụ đúng và phản ví dụ có sức mạnh khác nhau
+Xét nhận định:
 
-### 2.1. Một ví dụ đúng có thể chứng minh tồn tại
+\[
+n^2+n+11\text{ là số nguyên tố với mọi }n\in\mathbb{Z}_{>0}
+\]
 
-Muốn chứng minh:
+Thử các giá trị đầu:
 
-$$
-\exists x\in D\;P(x),
-$$
+| \(n\) | \(n^2+n+11\) | Kết quả |
+|---:|---:|---|
+| 1 | 13 | Nguyên tố |
+| 2 | 17 | Nguyên tố |
+| 3 | 23 | Nguyên tố |
+| 4 | 31 | Nguyên tố |
+| 5 | 41 | Nguyên tố |
+| 6 | 53 | Nguyên tố |
+| 7 | 67 | Nguyên tố |
+| 8 | 83 | Nguyên tố |
+| 9 | 101 | Nguyên tố |
 
-chỉ cần một nhân chứng $a\in D$ cùng bằng chứng $P(a)$.
+Chín trường hợp đầu đều đúng, nhưng nhận định vẫn sai. Với \(n=10\):
 
-Chẳng hạn, $x=3$ đủ để chứng minh phương trình $x^2=9$ có một nghiệm thực.
+\[
+10^2+10+11=121=11^2
+\]
 
-### 2.2. Một phản ví dụ đủ bác bỏ phát biểu phổ quát
+Kết quả là hợp số. Chỉ một trường hợp này đủ bác bỏ khẳng định “với mọi số nguyên dương \(n\)”.
 
-Phủ định của:
+Ví dụ cho thấy một dãy dài các trường hợp đúng vẫn có thể bị phá vỡ bởi một giá trị chưa kiểm tra.
 
-$$
-\forall x\in D\;P(x)
-$$
+## 3. Phản ví dụ và vai trò của lượng từ
 
-là:
+Một **phản ví dụ** là một trường hợp thuộc miền xét nhưng làm cho khẳng định cần kiểm tra trở thành sai.
 
-$$
-\exists x\in D\;\neg P(x).
-$$
+Với mệnh đề phổ quát:
 
-Vì vậy, một phản ví dụ hợp lệ đủ để bác bỏ phát biểu “mọi”.
+\[
+\forall x\in A,\quad P(x)
+\]
 
-Chẳng hạn, câu “mọi số nguyên dương đều là số nguyên tố” bị bác bỏ bởi 4. Không cần đếm thêm có bao nhiêu số khác thỏa hay không thỏa.
+chỉ cần tìm một \(a\in A\) sao cho \(P(a)\) sai là đủ kết luận mệnh đề phổ quát sai.
 
-### 2.3. Phản ví dụ phải nằm trong miền và thỏa giả thiết
+Ví dụ, để bác bỏ “mọi số nguyên tố đều là số lẻ”, ta chọn số 2. Số 2 là số nguyên tố nhưng không phải số lẻ, nên 2 là phản ví dụ.
 
-Với mệnh đề:
+Vai trò của ví dụ và phản ví dụ phụ thuộc vào lượng từ:
 
-$$
-\forall x\in D\;(A(x)\rightarrow B(x)),
-$$
-
-phản ví dụ phải có:
-
-$$
-x\in D,\qquad A(x)\text{ đúng},\qquad B(x)\text{ sai}.
-$$
-
-Nếu $A(x)$ sai, giá trị đó không bác bỏ kéo theo.
-
-Ví dụ, muốn bác bỏ “mọi số nguyên dương chẵn lớn hơn 2 đều là hợp số”, không thể dùng 2 vì nó không thỏa giả thiết lớn hơn 2. Thực tế, phát biểu này đúng: một số chẵn $n>2$ có ước 2 khác 1 và khác chính nó.
-
-## 3. Một biểu thức cho nhiều số nguyên tố nhưng không phải luôn luôn
-
-Xét phỏng đoán:
-
-> Với mọi $n\in\mathbb N=\{0,1,2,\ldots\}$, số $n^2+n+41$ là số nguyên tố.
-
-Các giá trị ban đầu có vẻ ủng hộ phỏng đoán:
-
-| $n$ | $n^2+n+41$ | Có nguyên tố không? |
-|---:|---:|:---:|
-| 0 | 41 | Có |
-| 1 | 43 | Có |
-| 2 | 47 | Có |
-| 3 | 53 | Có |
-| 4 | 61 | Có |
-
-Nhưng tại $n=40$:
-
-$$
-40^2+40+41=1600+40+41=1681=41^2.
-$$
-
-Đây là hợp số. Do đó phỏng đoán phổ quát sai.
-
-Tất cả những giá trị đúng trước đó vẫn là các kết quả đúng riêng lẻ. Sai lầm nằm ở bước suy từ chúng sang khẳng định cho mọi $n$.
-
-Khi một mẫu xuất hiện nhiều lần, có thể gọi nó là một **phỏng đoán**. Để nâng thành định lý, cần một chứng minh bao phủ toàn bộ miền.
-
-## 4. Vì sao một tập mẫu hữu hạn không xác định hành vi tổng quát?
-
-Giả sử chỉ kiểm tra hai hàm tại $n=0,1,2$:
-
-$$
-f(n)=n,
-$$
-
-$$
-g(n)=n+n(n-1)(n-2).
-$$
-
-Tại ba đầu vào đã thử, tích $n(n-1)(n-2)$ bằng 0, nên:
-
-$$
-f(0)=g(0),\qquad
-f(1)=g(1),\qquad
-f(2)=g(2).
-$$
-
-Nhưng tại $n=3$:
-
-$$
-f(3)=3,
-\qquad
-g(3)=3+3\cdot2\cdot1=9.
-$$
-
-Hai hàm trùng nhau trên các mẫu đã kiểm tra mà vẫn khác nhau ở đầu vào khác.
-
-Tổng quát hơn, nếu miền $D$ vô hạn còn tập đầu vào đã kiểm tra $S\subseteq D$ hữu hạn, thì còn phần tử ngoài $S$. Nếu không có ràng buộc bổ sung về dạng hàm hoặc tính chất cần xét, một hàm khác hoàn toàn có thể khớp trên $S$ và đổi hành vi bên ngoài $S$.
-
-Vấn đề không chỉ là số mẫu chưa đủ lớn. Ta còn thiếu một lý do nối những trường hợp đã thấy với mọi trường hợp chưa thấy.
-
-## 5. Chứng minh tổng quát hoạt động như thế nào?
-
-Một chứng minh thường bắt đầu bằng một phần tử **tùy ý** của miền, rồi dùng những tính chất đúng với mọi phần tử như vậy.
-
-### Ví dụ: tích hai số nguyên liên tiếp luôn chẵn
-
-Cần chứng minh:
-
-$$
-\forall n\in\mathbb Z\;n(n+1)\text{ chẵn}.
-$$
-
-Lấy $n\in\mathbb Z$ tùy ý. Mọi số nguyên hoặc chẵn hoặc lẻ.
-
-**Trường hợp 1:** $n$ chẵn. Khi đó $n=2k$ với $k\in\mathbb Z$, nên:
-
-$$
-n(n+1)=2k(n+1),
-$$
-
-là số chẵn.
-
-**Trường hợp 2:** $n$ lẻ. Khi đó $n=2k+1$, nên $n+1=2(k+1)$. Do đó:
-
-$$
-n(n+1)=2n(k+1),
-$$
-
-cũng chẵn.
-
-Hai trường hợp bao phủ mọi số nguyên, kể cả số âm và 0. Vì vậy kết luận đúng cho mọi $n\in\mathbb Z$.
-
-Chứng minh không phải phép thử tại hai giá trị. “Chẵn” và “lẻ” là hai lớp trường hợp, và lập luận trong mỗi lớp áp dụng cho mọi phần tử của lớp đó.
-
-## 6. Từ kiểm thử thuật toán đến lập luận bằng bất biến
-
-Xét bài toán tìm giá trị lớn nhất trong một mảng số nguyên không `null` và không rỗng.
-
-### 6.1. Một cài đặt vượt qua nhiều ví dụ nhưng sai
-
-```java
-static int max(int[] values) {
-    int best = 0;
-    for (int value : values) {
-        if (value > best) {
-            best = value;
-        }
-    }
-    return best;
-}
-```
-
-Hàm cho kết quả đúng với nhiều mảng có số dương:
-
-```text
-[1, 2, 3]       -> 3
-[5, 1]          -> 5
-[0, 8, 4]       -> 8
-```
-
-Nhưng với:
-
-```text
-[-7, -3]        -> 0
-```
-
-kết quả sai. Giá trị lớn nhất phải là $-3$, và 0 còn không xuất hiện trong mảng.
-
-Những kiểm thử thuận lợi đã không bao phủ loại dữ liệu mà cách khởi tạo `best = 0` xử lý sai.
-
-### 6.2. Một cách khởi tạo đáp ứng đặc tả
-
-```java
-static int max(int[] values) {
-    int best = values[0];
-    for (int i = 1; i < values.length; i++) {
-        if (values[i] > best) {
-            best = values[i];
-        }
-    }
-    return best;
-}
-```
-
-Giả thiết không rỗng bảo đảm `values[0]` tồn tại. Giả sử nội dung mảng không thay đổi trong lượt thực thi.
-
-Để chứng minh tổng quát, dùng bất biến:
-
-> Sau khi đã xử lý $k$ phần tử đầu tiên, với $1\le k\le n$, `best` là một giá trị xuất hiện trong đoạn đó và lớn hơn hoặc bằng mọi phần tử của đoạn đó.
-
-### 6.3. Khởi tạo
-
-Với $k=1$, `best = values[0]`. Nó xuất hiện trong đoạn một phần tử và bằng phần tử duy nhất của đoạn. Bất biến đúng.
-
-### 6.4. Duy trì
-
-Giả sử bất biến đúng sau $k$ phần tử. Khi xét phần tử tiếp theo:
-
-- Nếu phần tử mới lớn hơn `best`, gán nó cho `best`. Giá trị mới xuất hiện trong đoạn đã mở rộng và lớn hơn mọi phần tử cũ.
-- Nếu phần tử mới không lớn hơn `best`, giữ nguyên. Giá trị đang giữ vẫn lớn hơn hoặc bằng mọi phần tử, kể cả phần tử mới.
-
-Bất biến được duy trì.
-
-### 6.5. Kết thúc
-
-Vòng lặp xử lý hết $n$ phần tử hữu hạn. Khi $k=n$, bất biến nói `best` xuất hiện trong cả mảng và lớn hơn hoặc bằng mọi phần tử. Đây chính là đặc tả giá trị lớn nhất.
-
-Lập luận áp dụng cho mọi mảng đáp ứng giả thiết, không phụ thuộc độ dài cụ thể hay dấu của các phần tử. Các kiểm thử vẫn hữu ích để kiểm tra cài đặt có đúng với lập luận đã viết hay không.
-
-## 7. Khi kiểm tra hữu hạn có thể đủ để xác lập kết luận
-
-Không phải mọi chứng minh đều cần tránh liệt kê trường hợp. Nếu miền thực sự hữu hạn và đã kiểm tra hết, việc liệt kê có thể là một chứng minh hợp lệ cho miền đó.
-
-### 7.1. Kiểm tra vét cạn một miền hữu hạn
-
-Giả sử hàm nhận hai số nguyên $a,b$ thuộc:
-
-$$
-D=\{0,1,\ldots,15\}.
-$$
-
-Có đúng:
-
-$$
-|D\times D|=16\cdot16=256
-$$
-
-cặp đầu vào.
-
-Nếu một hàm thuần xác định được kiểm tra trên đủ cả 256 cặp, và mỗi kết quả được đối chiếu đúng với đặc tả, ta đã kiểm tra mọi đầu vào trong miền này.
-
-Kết luận vẫn phụ thuộc các điều kiện rõ ràng:
-
-- Bộ sinh thật sự liệt kê mọi cặp trong miền.
-- Tiêu chuẩn đối chiếu phản ánh đúng đặc tả.
-- Cùng đầu vào trong mô hình đã chọn có cùng hành vi.
-- Không còn yếu tố đầu vào nào bị bỏ qua, chẳng hạn trạng thái ẩn hoặc dữ liệu ngoài.
-
-Nếu sau đó mở rộng miền lên mọi số nguyên, kết quả vét cạn cũ không tự bao phủ miền mới.
-
-### 7.2. Chia thành một số hữu hạn lớp trường hợp
-
-Chứng minh $n(n+1)$ chẵn chia mọi số nguyên thành hai lớp chẵn và lẻ. Đây không phải kiểm tra hai số đại diện rồi suy rộng. Mỗi lớp được xử lý bằng một biểu diễn tổng quát.
-
-Tương tự, khi chia theo số dư modulo 3, phải chứng minh cho các dạng $3k$, $3k+1$, $3k+2$ với $k$ tùy ý, chứ không chỉ thử ba số 0, 1, 2.
-
-### 7.3. Một định lý cấu trúc có thể làm vài điểm kiểm tra trở nên đủ
-
-Giả sử biết trước hai hàm đều có dạng bậc nhất:
-
-$$
-f(x)=ax+b,
-\qquad
-g(x)=cx+d.
-$$
-
-Nếu $f(0)=g(0)$ thì $b=d$.
-
-Nếu thêm $f(1)=g(1)$ thì:
-
-$$
-a+b=c+d,
-$$
-
-nên $a=c$. Do đó $f(x)=g(x)$ với mọi $x$.
-
-Ở đây, hai điểm kiểm tra là đủ **nhờ giả thiết cả hai hàm đều có dạng bậc nhất và lập luận về hệ số**. Nếu bỏ giả thiết về dạng hàm, kết luận không còn được bảo đảm.
-
-Cần chỉ ra lý do cấu trúc khiến các trường hợp đã xét đại diện được cho toàn bộ miền.
-
-## 8. Kiểm thử ngẫu nhiên và độ tin cậy
-
-Kiểm thử ngẫu nhiên có thể tìm phản ví dụ mà người viết không nghĩ tới. Nhưng không tìm được lỗi trong một số lượt thử không đồng nghĩa đã chứng minh không có lỗi.
-
-Giả sử dưới một phân phối lấy mẫu cụ thể:
-
-- xác suất lấy trúng đầu vào làm tính chất sai là $\varepsilon$;
-- mỗi lượt lấy mẫu độc lập với các lượt khác.
-
-Xác suất không gặp đầu vào sai sau $m$ lượt là:
-
-$$
-(1-\varepsilon)^m.
-$$
-
-Công thức này cho biết các lỗi xuất hiện thường xuyên dưới phân phối đó có khả năng bị phát hiện cao hơn khi tăng số lượt thử. Nó không cho phép kết luận xác suất lỗi bằng 0 chỉ vì chưa quan sát thấy lỗi.
-
-Một lỗi hiếm hoặc nằm ngoài vùng mà bộ sinh thường chọn có thể tồn tại lâu mà chưa được phát hiện. Kết quả còn phụ thuộc chất lượng bộ sinh và tiêu chuẩn đối chiếu.
-
-Do đó nên mô tả đúng mức bằng chứng:
-
-> Đã chạy các ca kiểm thử được nêu và chưa tìm thấy phản ví dụ.
-
-Nếu muốn khẳng định cho mọi đầu vào, cần bổ sung kiểm tra vét cạn hợp lệ hoặc một lập luận tổng quát.
-
-## 9. Chứng minh phải dùng đúng mô hình tính toán
-
-Ngay cả khi có một lập luận tổng quát, kết luận chỉ áp dụng cho miền và phép toán đã được mô hình hóa.
-
-Trên số nguyên toán học:
-
-$$
-\forall n\in\mathbb Z\;(n+1>n)
-$$
-
-đúng vì $1>0$ và phép cộng bảo toàn thứ tự.
-
-Nhưng với phép cộng kiểu `int` 32 bit của Java, giá trị lớn nhất là:
-
-$$
-2^{31}-1.
-$$
-
-Khi cộng 1 vào giá trị đó, kết quả là $-2^{31}$ do quy tắc tràn số nguyên của kiểu này. Vì vậy biểu thức Java:
-
-```java
-n + 1 > n
-```
-
-không luôn đúng với mọi giá trị `int`.
-
-Thử $n=0,1,2,100$ không phát hiện vấn đề ở biên. Một chứng minh trên số nguyên không bị chặn cũng chưa tự là chứng minh cho phép toán kiểu máy.
-
-Có thể điều chỉnh phạm vi, chẳng hạn chỉ yêu cầu tính chất khi `n < Integer.MAX_VALUE`, rồi lập luận trên đúng miền đó.
-
-Tương tự, cần xác định rõ:
-
-- Có cho phép mảng rỗng hay giá trị thiếu không?
-- Dữ liệu có thay đổi trong lúc thuật toán đang chạy không?
-- Phép so sánh và phép toán có đúng các tính chất đã dùng không?
-- Các trạng thái có thể xuất hiện đã được mô tả đầy đủ chưa?
-
-Đây là việc xác định đề bài chính xác trước khi kết luận tổng quát.
-
-## 10. Ví dụ và kiểm thử hỗ trợ chứng minh như thế nào?
-
-Một quy trình hiệu quả có thể kết hợp cả hai:
-
-### 10.1. Khám phá mẫu
-
-Tính một số trường hợp nhỏ để hiểu đối tượng. Ghi nhận mẫu như một phỏng đoán, không tự coi nó là định lý.
-
-### 10.2. Chủ động tìm phản ví dụ
-
-Thử các trường hợp có ý nghĩa với cấu trúc của phát biểu:
-
-- 0, số âm, số dương.
-- Dữ liệu rỗng, một phần tử, nhiều phần tử.
-- Giá trị ngay dưới, đúng và ngay trên ngưỡng.
-- Phần tử trùng nhau.
-- Toàn bộ dữ liệu nằm trong một loại dễ bị bỏ sót, như mảng toàn số âm.
-
-### 10.3. Xác định giả thiết còn thiếu
-
-Nếu phát biểu sai, xem cần sửa kết luận hay thêm một điều kiện hợp lý. Ví dụ, “$x^2\ge x$ với mọi số thực” sai tại $x=\tfrac12$; còn trên số nguyên, phát biểu đúng.
-
-Việc sửa giả thiết phải theo ý nghĩa của bài toán, không chỉ để né phản ví dụ đã tìm thấy.
-
-### 10.4. Viết lập luận bao phủ miền
-
-Chọn chứng minh trực tiếp, phản đảo, phản chứng, chia trường hợp, bất biến hoặc phương pháp phù hợp khác. Giải thích vì sao các trường hợp đã xét bao phủ toàn bộ phạm vi.
-
-### 10.5. Dùng phản ví dụ làm ca hồi quy
-
-Trong công việc lập trình, phản ví dụ đã tìm thấy là một ca kiểm thử có giá trị: nó ngăn lỗi cụ thể quay lại sau khi sửa mã.
-
-Chứng minh hỗ trợ hiểu vì sao cách sửa đúng tổng quát. Kiểm thử hỗ trợ kiểm tra phiên bản cài đặt có tiếp tục đáp ứng những tình huống quan trọng hay không.
-
-## 11. Những cách kết luận dễ gây nhầm lẫn
-
-| Kết luận | Vấn đề | Cách phát biểu chính xác hơn |
+| Dạng phát biểu | Muốn chứng minh | Muốn bác bỏ |
 |---|---|---|
-| “Đúng với 1.000 số nên đúng với mọi số” | Chưa bao phủ đầu vào ngoài mẫu | Đã xác nhận 1.000 trường hợp; cần chứng minh tổng quát |
-| “Không tìm thấy phản ví dụ nên định lý đúng” | Có thể chưa tìm đúng vùng chứa phản ví dụ | Chưa tìm thấy phản ví dụ trong phạm vi tìm kiếm đã nêu |
-| “Đã thử hết” | Không rõ hết miền nào và có trạng thái ẩn không | Ghi rõ miền đầu vào và cách liệt kê đầy đủ |
-| “Mỗi lớp đã thử một đại diện” | Đại diện có thể không bảo toàn tính chất của cả lớp | Chứng minh tính chất cho một phần tử tùy ý của lớp |
-| “Các kiểm thử đều qua nên mã hoàn toàn đúng” | Bộ kiểm thử có thể thiếu ca hoặc có tiêu chuẩn sai | Mã vượt qua bộ kiểm thử; mức bảo đảm phụ thuộc độ bao phủ và đặc tả |
-| “Lập luận số học đúng nên chương trình kiểu số nào cũng đúng” | Phép toán thực thi có thể khác mô hình | Kiểm tra miền giá trị và quy tắc phép toán của chương trình |
+| \(\forall x\in A,\ P(x)\) | Chứng minh \(P(x)\) đúng với \(x\) bất kỳ trong \(A\) | Tìm một \(a\in A\) sao cho \(P(a)\) sai |
+| \(\exists x\in A,\ P(x)\) | Đưa ra một phần tử \(a\in A\) thỏa \(P(a)\) | Chứng minh mọi \(x\in A\) đều không thỏa \(P(x)\) |
 
-Số lượng ví dụ là thông tin hữu ích về bằng chứng thực nghiệm, nhưng phạm vi bảo đảm cần được giải thích bằng một lý do toán học hoặc một quá trình kiểm tra đầy đủ.
+Do đó:
 
-## 12. Bài tập tự kiểm tra
+- Một ví dụ thỏa mãn có thể chứng minh một khẳng định tồn tại.
+- Một phản ví dụ có thể bác bỏ một khẳng định phổ quát.
+- Nhiều ví dụ thỏa mãn vẫn không đủ để chứng minh một khẳng định phổ quát trên miền vô hạn.
 
-### Bài 1: Một phản ví dụ sau nhiều giá trị thuận lợi
+Khi tìm phản ví dụ, phải kiểm tra nó có thật sự thuộc miền xét hay không. Một giá trị nằm ngoài miền không thể bác bỏ phát biểu.
 
-Xét phỏng đoán “$n^2+n+17$ là số nguyên tố với mọi $n\in\mathbb N$”. Hãy thử $n=16$ và kết luận.
+## 4. Từ quan sát đến chứng minh tổng quát
 
-**Gợi ý đáp án:**
+Ví dụ có thể giúp hình thành giả thuyết. Sau đó, ta cần chuyển từ việc quan sát một số trường hợp sang lập luận cho một biến bất kỳ.
 
-$$
-16^2+16+17=289=17^2.
-$$
+Xét khẳng định:
 
-Vậy phỏng đoán phổ quát sai. Không cần xác định có bao nhiêu giá trị khác cho số nguyên tố để bác bỏ nó.
+\[
+\forall n\in\mathbb{Z},\quad n^2+n\text{ là số chẵn}
+\]
 
-### Bài 2: Sửa miền rồi chứng minh
+Ta có thể chứng minh như sau.
 
-Phát biểu “$x^2\ge x$ với mọi $x\in\mathbb R$” sai tại $x=\tfrac12$. Hãy chứng minh phát biểu đúng khi thay miền bằng $\mathbb Z$.
+**Cách 1: Dùng hai số nguyên liên tiếp**
 
-**Gợi ý đáp án:** viết $x^2-x=x(x-1)$. Nếu $x\le0$, cả $x$ và $x-1$ không dương nên tích không âm. Nếu $x\ge1$, cả hai không âm nên tích không âm. Mọi số nguyên thuộc một trong hai trường hợp đó.
+Ta phân tích:
 
-### Bài 3: Chỉ kiểm tra đầu và cuối mảng
+\[
+n^2+n=n(n+1)
+\]
 
-Một người cho rằng mảng đã tăng không giảm nếu phần tử đầu không lớn hơn phần tử cuối. Hãy tìm phản ví dụ.
+Hai số nguyên liên tiếp \(n\) và \(n+1\) luôn có một số chẵn. Tích của chúng vì vậy chia hết cho 2. Suy ra \(n^2+n\) là số chẵn với mọi số nguyên \(n\).
 
-**Gợi ý đáp án:** `[1, 3, 2]` có $1\le2$ nhưng không tăng không giảm vì $3>2$. Điều kiện trên chỉ kiểm tra một quan hệ, chưa kiểm tra các vị trí bên trong.
+**Cách 2: Xét hai trường hợp chẵn và lẻ**
 
-### Bài 4: Vét cạn còn thiếu một giá trị
+Với mọi số nguyên \(n\), có đúng một trong hai trường hợp:
 
-Miền đầu vào là $\{0,1,\ldots,9\}$. Một chương trình kiểm tra $P(x)$ tại $x=0,1,\ldots,8$, tất cả đều đúng. Có đủ để kết luận $\forall x\in D\,P(x)$ không?
+- Nếu \(n\) chẵn thì tồn tại \(k\in\mathbb{Z}\) sao cho \(n=2k\). Khi đó:
 
-**Gợi ý đáp án:** chưa. Còn thiếu $x=9$. Nếu không có lập luận riêng cho giá trị này, miền chưa được bao phủ. Nếu kiểm tra đầy đủ cả 10 giá trị bằng một tiêu chuẩn đúng, việc liệt kê có thể chứng minh kết luận trên miền đã cho.
+  \[
+  n^2+n=4k^2+2k=2(2k^2+k)
+  \]
 
-### Bài 5: Hai điểm có đủ không?
+  nên biểu thức chẵn.
 
-Hai hàm bằng nhau tại 0 và 1. Có thể kết luận chúng bằng nhau ở mọi số thực không?
+- Nếu \(n\) lẻ thì tồn tại \(k\in\mathbb{Z}\) sao cho \(n=2k+1\). Khi đó:
 
-**Gợi ý đáp án:** không nếu chưa biết dạng hàm. Ví dụ $f(x)=0$ và $g(x)=x(x-1)$ bằng nhau tại 0, 1 nhưng khác nhau tại 2. Nếu biết trước cả hai hàm có dạng bậc nhất, có thể dùng lập luận hệ số để chứng minh hai điểm đó là đủ.
+  \[
+  n^2+n=(2k+1)^2+(2k+1)
+  =2(2k^2+3k+1)
+  \]
 
-## 13. Cách đánh giá mức bảo đảm của một kết quả
+  nên biểu thức cũng chẵn.
 
-Trước khi phát biểu “luôn đúng”, hãy xác định:
+Hai trường hợp bao quát mọi số nguyên, vì số nguyên nào cũng chẵn hoặc lẻ. Do đó khẳng định được chứng minh.
 
-1. Miền đầu vào và các giả thiết là gì?
-2. Ta có một số ví dụ đúng, một phép kiểm tra vét cạn hay một chứng minh tổng quát?
-3. Nếu chia trường hợp, các trường hợp đã bao phủ toàn bộ miền chưa?
-4. Nếu dựa vào chương trình kiểm tra, bộ sinh và tiêu chuẩn đối chiếu có phản ánh đúng đặc tả không?
-5. Nếu có chứng minh, mô hình phép toán và trạng thái có khớp với hệ thống đang xét không?
+Điểm quyết định không phải là số lượng ví dụ đã thử, mà là lập luận đã bao quát mọi khả năng trong miền xét.
 
-Ví dụ giúp khám phá và phản ví dụ giúp bác bỏ. Chứng minh tổng quát giải thích vì sao không còn trường hợp hợp lệ nào nằm ngoài lập luận. Khi báo cáo đúng phạm vi của từng loại bằng chứng, ta có thể dùng cả toán học và kiểm thử để xây dựng sự hiểu biết chính xác về dữ liệu và chương trình.
+## 5. Các cách xây dựng chứng minh tổng quát
+
+Tùy cấu trúc của khẳng định, ta có thể chọn một phương pháp chứng minh phù hợp.
+
+### Chứng minh trực tiếp
+
+Với phát biểu dạng \(P\Rightarrow Q\), giả sử \(P\) đúng rồi dùng định nghĩa, tính chất hoặc kết quả đã biết để suy ra \(Q\).
+
+Ví dụ: nếu \(a\) và \(b\) là số chẵn thì tồn tại \(m,n\in\mathbb{Z}\) sao cho \(a=2m\), \(b=2n\). Khi đó:
+
+\[
+a+b=2m+2n=2(m+n)
+\]
+
+Vì \(m+n\) là số nguyên, \(a+b\) chẵn.
+
+### Chứng minh bằng phân trường hợp
+
+Chia miền xét thành những trường hợp bao quát và xử lý từng trường hợp. Ví dụ, một số nguyên là chẵn hoặc lẻ; một số thực không âm hoặc âm.
+
+Phương pháp này chỉ đầy đủ khi các trường hợp không bỏ sót khả năng nào. Nếu hai trường hợp có thể giao nhau thì vẫn có thể dùng, nhưng cần bảo đảm mỗi trường hợp đều được chứng minh và hợp của chúng bao phủ miền xét.
+
+### Chứng minh phản đảo
+
+Để chứng minh \(P\Rightarrow Q\), ta có thể chứng minh mệnh đề tương đương:
+
+\[
+\neg Q\Rightarrow\neg P
+\]
+
+Ví dụ, để chứng minh nếu \(n^2\) lẻ thì \(n\) lẻ, ta chứng minh phản đảo: nếu \(n\) chẵn thì \(n^2\) chẵn. Đặt \(n=2k\), ta có \(n^2=4k^2=2(2k^2)\), nên \(n^2\) chẵn. Vì vậy phản đảo đúng và phát biểu ban đầu đúng.
+
+### Chứng minh phản chứng
+
+Ta giả sử điều cần chứng minh là sai, rồi suy ra mâu thuẫn với giả thiết hoặc một kết quả đã biết.
+
+Ví dụ, chứng minh không có số nguyên lớn nhất. Giả sử tồn tại số nguyên lớn nhất \(m\). Nhưng \(m+1\) cũng là số nguyên và \(m+1>m\), mâu thuẫn với giả sử \(m\) lớn nhất. Vậy không có số nguyên lớn nhất.
+
+### Chứng minh bằng quy nạp toán học
+
+Quy nạp thường dùng cho phát biểu phụ thuộc vào số tự nhiên \(n\). Để chứng minh \(P(n)\) đúng với mọi \(n\ge n_0\), ta:
+
+1. Chứng minh cơ sở \(P(n_0)\) đúng.
+2. Giả sử \(P(k)\) đúng với một \(k\ge n_0\).
+3. Từ giả thiết quy nạp, chứng minh \(P(k+1)\) đúng.
+4. Kết luận \(P(n)\) đúng với mọi \(n\ge n_0\).
+
+Quy nạp là một chứng minh tổng quát dựa trên cơ sở và bước chuyển tiếp. Nó khác với việc kiểm tra lần lượt \(P(n_0),P(n_0+1),P(n_0+2),\ldots\) mà không có lập luận nối từ trường hợp này sang trường hợp kế tiếp.
+
+## 6. Khi nào kiểm tra vét cạn có thể là chứng minh?
+
+Không phải mọi việc kiểm tra bằng máy tính đều chỉ là thử ví dụ. Nếu miền xét hữu hạn và ta kiểm tra đầy đủ mọi phần tử trong miền, kết quả có thể chứng minh phát biểu trên chính miền hữu hạn đó.
+
+Ví dụ, muốn xác nhận một hàm phân loại đúng cho tất cả đầu vào 2 bit, ta có thể liệt kê đủ bốn đầu vào:
+
+\[
+\{00,01,10,11\}
+\]
+
+Nếu mỗi trường hợp được đánh giá đúng theo đặc tả và không bỏ sót đầu vào nào, ta đã kiểm tra toàn bộ miền.
+
+Cần phân biệt:
+
+- **Lấy mẫu:** kiểm tra một phần các trường hợp trong miền; không chứng minh tính đúng cho toàn bộ miền.
+- **Vét cạn:** kiểm tra mọi trường hợp thuộc một miền hữu hạn đã xác định; có thể chứng minh tính đúng trên miền đó.
+- **Chứng minh tổng quát:** lập luận cho mọi phần tử của miền, kể cả khi miền vô hạn.
+
+Trong thực tế, miền hữu hạn có thể quá lớn để vét cạn. Một chương trình có nhiều biến đầu vào, mỗi biến có hàng triệu giá trị, sẽ tạo ra không gian trường hợp rất lớn. Khi đó, cần kết hợp phân tích, chứng minh và công cụ kiểm tra phù hợp.
+
+Nếu chỉ vét cạn các đầu vào có kích thước không quá \(k\), kết quả chỉ áp dụng cho miền bị giới hạn đó. Không thể tự suy rộng sang mọi kích thước lớn hơn.
+
+## 7. Kiểm thử phần mềm và chứng minh tính đúng đắn
+
+Trong phát triển phần mềm, kiểm thử và chứng minh có vai trò bổ sung cho nhau.
+
+### Kiểm thử bằng nhiều đầu vào
+
+Một bộ kiểm thử có thể chứa:
+
+- Trường hợp thông thường.
+- Trường hợp biên như mảng rỗng, một phần tử, giá trị âm hoặc giá trị cực đại.
+- Trường hợp bất thường hoặc dữ liệu không hợp lệ.
+- Trường hợp ngẫu nhiên hoặc được sinh tự động.
+
+Các bài kiểm thử giúp phát hiện lỗi trong những đường đi đã thực thi. Kiểm thử dựa trên thuộc tính (property-based testing) còn có thể sinh nhiều đầu vào và kiểm tra các tính chất chung của kết quả. Tuy nhiên, nếu không bao phủ toàn bộ miền hoặc không có chứng minh cho các trường hợp còn lại, chúng vẫn không chứng minh chương trình đúng với mọi đầu vào.
+
+### Chứng minh dựa trên đặc tả
+
+Giả sử cần chứng minh hàm tìm phần tử lớn nhất trong mảng không rỗng. Đặc tả kết quả \(m\) là:
+
+\[
+\exists i,\ 0\le i<|A|\land m=A[i]
+\]
+
+và:
+
+\[
+\forall j,\ 0\le j<|A|\Rightarrow A[j]\le m
+\]
+
+Kiểm thử vài mảng có thể cho thấy hàm trả về đúng trong những trường hợp đó. Chứng minh cần giải thích rằng với mọi mảng hợp lệ, thuật toán luôn chọn một phần tử của mảng và không bỏ qua phần tử nào có giá trị lớn hơn kết quả.
+
+Với thuật toán duyệt mảng, ta thường dùng bất biến vòng lặp: sau khi xử lý \(i\) phần tử đầu tiên, biến lưu giá trị lớn nhất của đoạn đã xử lý. Ta chứng minh bất biến đúng trước vòng lặp, được bảo toàn sau mỗi lần lặp, và khi vòng lặp kết thúc thì nó kéo theo hậu điều kiện.
+
+### Công cụ kiểm tra hình thức
+
+Một số công cụ có thể duyệt trạng thái hoặc kiểm tra công thức trên một mô hình hữu hạn. Kết quả vét cạn có giá trị đối với mô hình, giới hạn và giả thiết đã đưa vào. Cần nêu rõ phạm vi đó; một kết quả kiểm tra mô hình hữu hạn không tự động chứng minh mọi hành vi của hệ thống thực tế.
+
+## 8. Quy trình từ giả thuyết đến kết luận
+
+Khi cần đánh giá một nhận định, có thể làm theo trình tự:
+
+1. **Đọc chính xác miền xét và lượng từ.** Xác định phát biểu nói về mọi phần tử, tồn tại một phần tử hay một tập hữu hạn.
+2. **Thử một số ví dụ nhỏ.** Dùng giá trị dễ tính để hiểu cấu trúc và kiểm tra cách diễn giải.
+3. **Thử trường hợp biên.** Xem xét 0, 1, số âm, giá trị cực trị hoặc trường hợp rỗng nếu chúng thuộc miền xét.
+4. **Tìm phản ví dụ nếu nghi ngờ.** Một trường hợp hợp lệ làm phát biểu sai đủ để bác bỏ mệnh đề phổ quát.
+5. **Tìm cấu trúc tổng quát.** Dùng định nghĩa, phân tích đại số, phân trường hợp hoặc một bất biến để giải thích vì sao quy luật đúng.
+6. **Chọn phương pháp chứng minh.** Dùng chứng minh trực tiếp, phản đảo, phản chứng, quy nạp hoặc vét cạn nếu miền hữu hạn và đã kiểm tra đầy đủ.
+7. **Kiểm tra phạm vi kết luận.** Bảo đảm kết luận chỉ áp dụng cho đúng miền và điều kiện đã chứng minh.
+
+Ví dụ nên được dùng để khám phá và kiểm tra lập luận, còn phần chứng minh phải giải thích được vì sao mọi trường hợp thuộc miền xét đều được bao quát.
+
+## 9. Những nhầm lẫn thường gặp
+
+- **Thấy nhiều ví dụ đúng rồi kết luận đúng với mọi:** các ví dụ hữu hạn không bao quát miền vô hạn.
+- **Không nêu miền xét:** một phản ví dụ chỉ có giá trị khi nó thuộc miền mà phát biểu đề cập.
+- **Nhầm một ví dụ với phản ví dụ:** ví dụ thỏa mệnh đề không bác bỏ mệnh đề phổ quát; phản ví dụ phải làm mệnh đề sai.
+- **Quên lượng từ tồn tại:** một nhân chứng cụ thể có thể đủ để chứng minh phát biểu tồn tại.
+- **Gọi lấy mẫu là vét cạn:** chỉ kiểm tra mọi trường hợp trong miền đã giới hạn mới là vét cạn trên miền đó.
+- **Nhầm quy nạp với thử lần lượt:** quy nạp có bước chứng minh chuyển từ \(k\) sang \(k+1\), không chỉ kiểm tra các giá trị đầu.
+- **Cho rằng kiểm thử không có lỗi đồng nghĩa không có lỗi:** kiểm thử chỉ nói về các đầu vào và đường đi đã được thực thi.
+- **Khái quát vượt quá giả thiết:** chứng minh trên số nguyên không tự động chứng minh cùng phát biểu trên số thực.
+
+## 10. Tự kiểm tra
+
+**Bài 1.** Đã thử \(n=1,2,3,4,5\) và thấy \(n^2+n\) luôn chẵn. Điều đó có chứng minh biểu thức chẵn với mọi số nguyên không?
+
+Không. Năm trường hợp chỉ là ví dụ. Muốn chứng minh tổng quát, ta viết \(n^2+n=n(n+1)\) và nhận thấy hai số nguyên liên tiếp luôn có một số chẵn.
+
+**Bài 2.** Bác bỏ nhận định “mọi số nguyên tố đều là số lẻ”.
+
+Chọn \(2\). Số 2 là số nguyên tố nhưng là số chẵn, nên đây là phản ví dụ.
+
+**Bài 3.** Muốn chứng minh “tồn tại một số nguyên \(n\) sao cho \(n^2=16\)”, có cần kiểm tra mọi số nguyên không?
+
+Không. Chỉ cần đưa ra một nhân chứng, chẳng hạn \(n=4\), rồi xác nhận \(4^2=16\).
+
+**Bài 4.** Một chương trình được kiểm tra với tất cả đầu vào 8 bit. Kết quả đó có chứng minh chương trình đúng với mọi chuỗi bit có độ dài tùy ý không?
+
+Không. Việc vét cạn chỉ bao phủ các chuỗi có đúng 8 bit. Các chuỗi có độ dài khác nằm ngoài miền đã kiểm tra.
+
+**Bài 5.** Nêu điểm khác nhau giữa kiểm tra các giá trị \(P(1),P(2),\ldots,P(100)\) và chứng minh quy nạp \(P(n)\) với mọi \(n\ge 1\).
+
+Kiểm tra 100 giá trị chỉ xác nhận 100 trường hợp. Chứng minh quy nạp xác nhận cơ sở \(P(1)\) và chứng minh với mọi \(k\ge1\), \(P(k)\Rightarrow P(k+1)\); từ đó kết luận \(P(n)\) đúng với mọi số nguyên \(n\ge1\).
+
+Biết cách phân biệt quan sát, kiểm thử, vét cạn và chứng minh giúp ta đánh giá đúng sức mạnh của bằng chứng. Trong toán học cũng như khoa học máy tính, một kết luận tổng quát cần được bảo đảm bởi lập luận bao quát miền xét hoặc bởi việc kiểm tra đầy đủ một miền hữu hạn đã xác định.

@@ -1,323 +1,776 @@
-# Giới hạn đối với kiểu nguyên thủy và ngoại lệ khai báo
+# Giới hạn đối với kiểu nguyên thủy và ngoại lệ khai báo khi dùng kiểu trả về đồng biến
 
-Kiểu trả về đồng biến cho phép phương thức ghi đè trả về kiểu tham chiếu cụ thể hơn. Ví dụ, phương thức cha trả `Number`, phương thức con có thể trả `Integer`.
+## 1. Bối cảnh: ghi đè phương thức không có nghĩa được tùy ý đổi kiểu trả về
 
-Quyền thu hẹp này không áp dụng giống nhau cho mọi phần của khai báo phương thức:
-
-- **Kiểu trả về nguyên thủy phải giữ nguyên**, không được đổi chỉ vì có phép chuyển đổi số.
-- **Ngoại lệ checked trong `throws` không được mở rộng vượt hợp đồng của phương thức bị ghi đè**.
-- Kiểu trả về và danh sách ngoại lệ là hai điều kiện cần kiểm tra riêng.
-
-Hiểu các giới hạn này giúp thiết kế lớp con thay thế được lớp cha: bên gọi nhận được giá trị phù hợp và không bị buộc xử lý thêm một loại lỗi checked mà hợp đồng cha không dự kiến.
-
-## 1. Điều kiện của kiểu trả về
-
-Với các kiểu thông thường không có quy tắc generic phức tạp:
-
-| Phương thức cha trả về | Phương thức con trả về | Hợp lệ khi ghi đè? |
-| --- | --- | --- |
-| `Number` | `Integer` | Có; `Integer` là kiểu con của `Number` |
-| `Object` | `String` | Có |
-| `String` | `Object` | Không; mở rộng kiểu kết quả |
-| `int` | `int` | Có |
-| `int` | `long` | Không |
-| `long` | `int` | Không |
-| `int` | `Integer` | Không |
-| `Integer` | `int` | Không |
-| `void` | `void` | Có |
-| `void` | `Void` | Không |
-
-`Void` là một kiểu tham chiếu; nó không đồng nghĩa với từ khóa `void`.
-
-Bảng giả định phương thức thực sự ghi đè: tên và tham số phù hợp, là phương thức instance và đáp ứng các điều kiện truy cập liên quan. Chỉ thay kiểu trả về cũng không tạo một overload mới để né những quy tắc trên.
-
-## 2. Vì sao phép chuyển đổi số không đủ?
-
-Đoạn sau cố ý minh họa lỗi:
-
-```java
-class ParentCount {
-    int count() {
-        return 1;
-    }
-}
-
-class ChildCount extends ParentCount {
-    // Không hợp lệ: long không phải kiểu trả về hợp lệ cho việc ghi đè này.
-    // @Override
-    // long count() {
-    //     return 1L;
-    // }
-}
-```
-
-Trong lời gọi hoặc phép gán, Java có thể mở rộng `int` thành `long`. Nhưng đó là **chuyển đổi một giá trị**, không phải quan hệ kiểu con để đổi kiểu trả về của phương thức ghi đè.
-
-Tương tự, trả `int` thay `long` cũng bị từ chối. Không có quy tắc “số ít bit hơn thì đồng biến”.
-
-Boxing và unboxing không giúp đổi khai báo trả về giữa `int` và `Integer`. Trình biên dịch không tự chèn chúng để biến hai kiểu trả về đó thành một cặp ghi đè hợp lệ.
-
-### Phân biệt chữ ký trả về với biểu thức return
-
-Phương thức vẫn có thể chuyển đổi giá trị bên trong nhưng phải giữ khai báo phù hợp:
-
-```java
-class ValidCount extends ParentCount {
-    @Override
-    int count() {
-        byte small = 7;
-        return small; // byte được mở rộng thành int; khai báo vẫn trả int.
-    }
-}
-```
-
-Ở đây, điều kiện ghi đè kiểm tra kiểu trả về khai báo `int`. Quy tắc của câu lệnh `return` kiểm tra việc đưa biểu thức `small` vào kiểu kết quả ấy. Hai bước liên quan nhưng không được đồng nhất.
-
-### Mảng nguyên thủy vẫn là kiểu tham chiếu
-
-`int[]` là kiểu tham chiếu dù phần tử của nó là nguyên thủy. Vì vậy, phương thức cha trả `Object` có thể được ghi đè bằng phương thức trả `int[]`.
-
-Tuy nhiên, `int[]` không phải kiểu con của `long[]`. Phép mở rộng `int → long` không tạo quan hệ tương ứng giữa hai kiểu mảng.
-
-## 3. Ngoại lệ checked: giữ, thu hẹp hoặc bỏ
-
-Giả sử phương thức cha khai báo:
-
-```java
-Number read() throws java.io.IOException {
-    return 0;
-}
-```
-
-Một phương thức ghi đè có thể:
-
-```java
-// Các khai báo minh họa, không đặt đồng thời trong cùng một lớp:
-Integer read() throws java.io.IOException { return 1; }
-Integer read() throws java.io.FileNotFoundException { return 1; }
-Integer read() { return 1; }
-```
-
-`FileNotFoundException` là kiểu con của `IOException`. Lớp con có thể công bố rủi ro checked hẹp hơn hoặc không còn công bố rủi ro checked nào.
-
-Các khai báo sau không phù hợp với hợp đồng cha đó:
-
-```java
-// Cố ý minh họa các khai báo bị từ chối khi ghi đè:
-// Integer read() throws Exception { return 1; }
-// Integer read() throws java.sql.SQLException { return 1; }
-```
-
-`Exception` rộng hơn `IOException`; `SQLException` thuộc nhánh khác. Cả hai có thể buộc người gọi xử lý thêm lỗi checked ngoài những gì phương thức cha cho phép.
-
-Quy tắc không phải “lớp con chỉ được có tối đa một ngoại lệ”. Với mỗi kiểu ngoại lệ checked được khai báo ở phương thức con, phải có một kiểu đã khai báo ở phương thức cha bao phủ nó. Con cũng có thể bỏ bớt các kiểu mà cha đã khai báo.
-
-Nếu cha không khai báo ngoại lệ checked nào, phương thức con không được thêm ngoại lệ checked mới. Thân phương thức con phải xử lý lỗi checked phát sinh hoặc chuyển nó thành cách báo lỗi khác phù hợp hợp đồng.
-
-## 4. Ngoại lệ unchecked không bị giới hạn giống checked
-
-Các ngoại lệ thuộc nhánh `RuntimeException` và `Error` là unchecked. Phương thức ghi đè có thể phát sinh hoặc khai báo thêm các kiểu này mà không vi phạm giới hạn `throws` dành cho checked exception.
+Từ Java 5, phương thức ghi đè (*overriding*) có thể trả về một **kiểu tham chiếu cụ thể hơn** kiểu trả về của phương thức ở lớp cha hoặc giao diện. Đây là **covariant return type** (kiểu trả về đồng biến), một quy tắc vẫn được dùng trong thiết kế API Java hiện đại.
 
 Ví dụ:
 
 ```java
-class ParentAction {
-    void execute() {
+class Document {
+}
+
+class PdfDocument extends Document {
+}
+
+class DocumentFactory {
+    Document create() {
+        return new Document();
     }
 }
 
-class ChildAction extends ParentAction {
+class PdfFactory extends DocumentFactory {
     @Override
-    void execute() throws IllegalStateException {
-        throw new IllegalStateException("not ready");
+    PdfDocument create() {
+        return new PdfDocument();
     }
 }
 ```
 
-Đây là mã minh họa có thể biên dịch, nhưng gọi `execute` sẽ ném ngoại lệ. Khả năng biên dịch không chứng minh thiết kế thay thế tốt: lớp con vẫn cần tuân thủ kỳ vọng nghiệp vụ, tránh tạo điều kiện thất bại bất ngờ.
+`PdfDocument` là kiểu con của `Document`. Vì vậy, `PdfFactory.create()` có thể thu hẹp kiểu trả về từ `Document` sang `PdfDocument`, cho phép mã sử dụng `PdfFactory` biết kết quả cụ thể hơn mà không phải ép kiểu.
 
-Cũng không nên hiểu “không ghi `throws`” là “không bao giờ có ngoại lệ”. Khai báo không liệt kê mọi khả năng lỗi unchecked của chương trình.
+Tuy nhiên, quy tắc này **không có nghĩa** rằng mọi chuyển đổi Java đều được phép khi ghi đè. Hai giới hạn thường gây lỗi biên dịch là:
 
-## 5. Ví dụ hoàn chỉnh: thu hẹp cả kết quả và ngoại lệ
+1. Kiểu trả về **nguyên thủy** (`int`, `long`, `double`, ...) không được đổi sang kiểu nguyên thủy khác hoặc lớp bao chỉ nhờ widening/boxing.
+2. Phương thức ghi đè không được mở rộng tập **ngoại lệ checked** trong mệnh đề `throws` của phương thức bị ghi đè.
 
-Lưu thành `CovariantLimitsDemo.java`. Chương trình chạy trên Java 17+.
+Bài thuộc chương **Kiểu trả về đồng biến** trong module `JAVA_VERSION_JAVA5`. Mục tiêu là nắm các quy tắc vẫn còn áp dụng trong Java hiện đại, hiểu những lỗi biên dịch thường gặp và thiết kế phương thức override có hợp đồng rõ ràng.
+
+## 2. Điều kiện cơ bản để một phương thức override hợp lệ
+
+Muốn đánh giá thay đổi kiểu trả về hoặc ngoại lệ, trước hết phải xác định đúng quan hệ **overriding**.
+
+```java
+class Base {
+    Number value() {
+        return 1;
+    }
+}
+
+class Derived extends Base {
+    @Override
+    Integer value() {
+        return 2;
+    }
+}
+```
+
+Ở đây:
+
+- `Derived` kế thừa `Base`.
+- Tên phương thức và danh sách tham số tạo chữ ký tương ứng cho overriding.
+- `Integer` là kiểu con của `Number`, nên đáp ứng yêu cầu kiểu trả về.
+- `@Override` yêu cầu trình biên dịch kiểm tra rằng đây thực sự là phương thức ghi đè, tránh trường hợp viết nhầm tên hoặc sai danh sách tham số.
+
+**Không thể tạo hai overload chỉ khác kiểu trả về:**
+
+```java
+// Không thể cùng khai báo trong một lớp:
+//
+// Number value() { return 1; }
+// Integer value() { return 2; }
+//
+// Lỗi: trùng chữ ký phương thức.
+```
+
+Trong Java, kiểu trả về và danh sách `throws` không được dùng như tham số để phân biệt hai phương thức nạp chồng. Trước khi xét tính đồng biến, cần xác định rõ phương thức nào đang ghi đè phương thức nào.
+
+Ngoài kiểu trả về và `throws`, việc ghi đè vẫn phải tuân thủ những quy tắc khác: không giảm phạm vi truy cập, không ghi đè một instance method có `final`, và phân biệt overriding với việc che giấu phương thức `static`. Các quy tắc đó không thay thế hai điều kiện trọng tâm của bài này.
+
+## 3. Vì sao kiểu tham chiếu có thể đồng biến?
+
+Java có quan hệ **kiểu con** giữa các kiểu tham chiếu. Nếu một nơi gọi chỉ yêu cầu nhận `Document`, việc phương thức con trả `PdfDocument` vẫn đáp ứng hợp đồng đó:
+
+```java
+DocumentFactory generalFactory = new PdfFactory();
+Document result = generalFactory.create();
+
+PdfFactory specificFactory = new PdfFactory();
+PdfDocument pdf = specificFactory.create();
+```
+
+Cả hai lời gọi đều có thể thực thi phần cài đặt của `PdfFactory` nhờ cơ chế điều phối phương thức tại runtime. Nhưng **kiểu trả về nhìn thấy ở thời điểm biên dịch** dựa trên kiểu tĩnh của biểu thức nhận lời gọi:
+
+| Biểu thức gọi | Kiểu tĩnh của receiver | Kiểu tĩnh của kết quả |
+| --- | --- | --- |
+| `generalFactory.create()` | `DocumentFactory` | `Document` |
+| `specificFactory.create()` | `PdfFactory` | `PdfDocument` |
+
+Cùng một triển khai được gọi lúc chạy, nhưng trình biên dịch xác định kiểu kết quả theo khai báo phương thức mà kiểu tĩnh cho phép truy cập. Vì vậy, dòng sau không hợp lệ nếu thiếu ép kiểu hoặc một biến có kiểu tĩnh phù hợp:
+
+```java
+// Không biên dịch: kết quả có kiểu tĩnh Document.
+// PdfDocument pdf = generalFactory.create();
+```
+
+Nếu cần truy cập API của `PdfDocument`, hãy dùng receiver có kiểu tĩnh phù hợp, hoặc thiết kế lại hợp đồng để người gọi nhận được kiểu mong muốn. Chỉ ép kiểu khi có cơ sở chắc chắn về giá trị runtime.
+
+### 3.1. Trả về kiểu con vẫn phải là kiểu tương thích
+
+Hợp lệ:
+
+```java
+class Animal {}
+class Dog extends Animal {}
+
+class AnimalProvider {
+    Animal get() { return new Animal(); }
+}
+
+class DogProvider extends AnimalProvider {
+    @Override
+    Dog get() { return new Dog(); }
+}
+```
+
+Không hợp lệ khi phương thức cha trả `Dog` nhưng override trả `Cat`, dù cả hai đều kế thừa `Animal`:
+
+```java
+class Cat extends Animal {}
+
+class OriginalDogProvider {
+    Dog get() { return new Dog(); }
+}
+
+// Đoạn minh họa lỗi, không đưa vào chương trình biên dịch:
+// class CatProvider extends OriginalDogProvider {
+//     @Override
+//     Cat get() { return new Cat(); } // Lỗi kiểu trả về không tương thích.
+// }
+```
+
+Kiểu con cần tương thích với **kiểu trả về cụ thể của phương thức bị ghi đè**, không chỉ với một tổ tiên chung.
+
+### 3.2. Trường hợp generic và raw type
+
+Trong các API generic, Java Language Specification sử dụng khái niệm **return-type-substitutability**. Trường hợp tham chiếu đồng biến thông thường là kiểu trả về của phương thức con là kiểu con phù hợp của kiểu trả về ở phương thức cha sau khi áp dụng quy tắc thay thế kiểu cần thiết.
+
+Quy tắc đầy đủ còn có những trường hợp tương thích phục vụ mã generic/raw type với cảnh báo `unchecked`. Đừng hiểu “kiểu trả về đồng biến” là một giấy phép để ép bất kỳ `List<A>` thành `List<B>`: generic Java thường **bất biến** theo tham số kiểu.
+
+Ví dụ:
+
+```java
+import java.util.List;
+
+class Names {
+    List<CharSequence> getNames() {
+        return java.util.Collections.emptyList();
+    }
+}
+
+// Không hợp lệ nếu thay bằng một override trả List<String>:
+// List<String> không phải kiểu con của List<CharSequence>.
+```
+
+Còn ví dụ sau là hợp lệ vì `ArrayList<String>` là kiểu con của `List<String>`:
+
+```java
+class StringNames {
+    List<String> getNames() {
+        return java.util.Collections.emptyList();
+    }
+}
+
+class MutableStringNames extends StringNames {
+    @Override
+    java.util.ArrayList<String> getNames() {
+        return new java.util.ArrayList<>();
+    }
+}
+```
+
+Khi phân tích generic override, hãy xem kiểu trả về **đầy đủ cùng tham số generic**, không chỉ tên raw class.
+
+## 4. Giới hạn số một: kiểu nguyên thủy không hỗ trợ trả về đồng biến
+
+Giả sử lớp cha khai báo:
+
+```java
+class Counter {
+    int count() {
+        return 10;
+    }
+}
+```
+
+Phương thức ghi đè phải tiếp tục khai báo **cùng kiểu nguyên thủy `int`**:
+
+```java
+class FixedCounter extends Counter {
+    @Override
+    int count() {
+        return 20;
+    }
+}
+```
+
+Không được thay `int` bằng `long` dù Java cho phép chuyển `int` sang `long` khi gán giá trị hoặc truyền tham số:
+
+```java
+// Lỗi biên dịch: kiểu trả về long không tương thích với int.
+//
+// class LongCounter extends Counter {
+//     @Override
+//     long count() { return 20L; }
+// }
+```
+
+Tương tự, không được dùng boxing để thay `int` thành `Integer`:
+
+```java
+// Lỗi biên dịch: kiểu trả về Integer không tương thích với int.
+//
+// class BoxedCounter extends Counter {
+//     @Override
+//     Integer count() { return Integer.valueOf(20); }
+// }
+```
+
+### 4.1. Bảng phân biệt những chuyển đổi dễ nhầm
+
+Giả sử phương thức cha có kiểu trả về trong cột đầu và phương thức con chỉ đổi **kiểu trả về**, giữ nguyên chữ ký cần thiết để override.
+
+| Kiểu trả về lớp cha | Kiểu trả về lớp con | Hợp lệ? | Lý do |
+| --- | --- | --- | --- |
+| `int` | `int` | Có | Cùng kiểu nguyên thủy |
+| `int` | `long` | Không | Widening primitive không phải covariant return |
+| `long` | `int` | Không | Narrowing primitive cũng không áp dụng |
+| `int` | `Integer` | Không | Boxing không tạo quan hệ return-type-substitutability |
+| `Integer` | `int` | Không | Unboxing không áp dụng cho kiểu trả về override |
+| `Number` | `Integer` | Có | `Integer` là kiểu con của `Number` |
+| `Object` | `String` | Có | `String` là kiểu con của `Object` |
+| `void` | `void` | Có | Cùng khai báo không trả giá trị |
+| `void` | `String` | Không | Không thể thay phương thức `void` bằng phương thức trả giá trị |
+| `Object` | `void` | Không | Không thể bỏ kết quả khi hợp đồng yêu cầu kiểu tham chiếu |
+
+**Phân biệt lời gọi với ghi đè:** một phương thức khai báo trả `long` có thể `return` một biểu thức kiểu `int` nhờ widening primitive:
+
+```java
+static long widenedResult() {
+    int value = 10;
+    return value; // Hợp lệ trong câu lệnh return của chính phương thức này.
+}
+```
+
+Điều đó **không** cho phép override phương thức khai báo `int` bằng một phương thức khai báo `long`. Chuyển đổi biểu thức trong `return` và tính hợp lệ của **kiểu trả về trong chữ ký override** là hai câu hỏi khác nhau.
+
+Tương tự, phương thức khai báo trả `int` vẫn có thể unbox một giá trị `Integer` trong câu lệnh `return`, miễn kiểu trả về trên chữ ký override vẫn là `int`:
+
+```java
+class BoxedValueCounter extends Counter {
+    @Override
+    int count() {
+        Integer boxed = Integer.valueOf(20);
+        return boxed; // Unboxing trong biểu thức return, không đổi chữ ký.
+    }
+}
+```
+
+### 4.2. Các mảng vẫn là kiểu tham chiếu
+
+Mảng Java là **đối tượng tham chiếu**, không phải kiểu nguyên thủy. Vì vậy một số kiểu trả về mảng có thể đồng biến:
+
+```java
+class BaseStore {
+    Number[] values() {
+        return new Number[] {1, 2};
+    }
+}
+
+class IntegerStore extends BaseStore {
+    @Override
+    Integer[] values() {
+        return new Integer[] {1, 2};
+    }
+}
+```
+
+`Integer[]` là kiểu con của `Number[]` theo quy tắc hiệp biến của **mảng tham chiếu**. Tuy nhiên, nếu dùng một tham chiếu `Number[]` để gán phần tử không tương thích vào mảng thực `Integer[]`, chương trình có thể ném `ArrayStoreException`:
+
+```java
+Number[] values = new Integer[] {1, 2};
+// values[0] = 3.14; // ArrayStoreException khi chạy.
+```
+
+Ngược lại, `int[]` **không** là kiểu con của `long[]`; các phần tử nguyên thủy không tham gia hiệp biến mảng. Dù `int[]` là một đối tượng và có thể được trả về khi phương thức cha khai báo `Object`, điều đó không làm `int` trở thành kiểu con của `long`.
+
+## 5. Giới hạn số hai: kiểm soát ngoại lệ checked trong throws
+
+Phương thức override có thể **thu hẹp hoặc bỏ bớt** các ngoại lệ checked mà phương thức cha khai báo, nhưng không thể thêm ngoại lệ checked rộng hơn hoặc không liên quan.
+
+Ví dụ:
 
 ```java
 import java.io.FileNotFoundException;
 import java.io.IOException;
 
-public class CovariantLimitsDemo {
-    static class Reader {
-        Number read() throws IOException {
-            return 0;
+class DocumentReader {
+    Document read(String id) throws IOException {
+        return new Document();
+    }
+}
+
+class PdfReader extends DocumentReader {
+    @Override
+    PdfDocument read(String id) throws FileNotFoundException {
+        if (id == null) {
+            throw new FileNotFoundException("Thiếu id");
+        }
+        return new PdfDocument();
+    }
+}
+```
+
+Đây là một override hợp lệ ở cả **hai chiều hợp đồng**:
+
+- `PdfDocument` là kiểu con của `Document` ⇒ kiểu trả về đồng biến.
+- `FileNotFoundException` là kiểu con của `IOException` ⇒ ngoại lệ checked được khai báo hẹp hơn.
+
+Điều này bảo vệ mã đang làm việc qua biến kiểu cha: mã có thể trông đợi `Document` và đã chuẩn bị xử lý `IOException`. Phương thức con không làm người gọi phải đối mặt với một loại ngoại lệ checked rộng hơn hợp đồng ban đầu.
+
+### 5.1. Các biến thể throws hợp lệ và không hợp lệ
+
+Giả sử:
+
+```java
+class BaseReader {
+    Object load() throws IOException {
+        return new Object();
+    }
+}
+```
+
+| Khai báo trong override | Hợp lệ? | Giải thích |
+| --- | --- | --- |
+| `String load() throws IOException` | Có | Trả `String`, giữ nguyên ngoại lệ checked |
+| `String load() throws FileNotFoundException` | Có | Ngoại lệ checked hẹp hơn |
+| `String load()` | Có | Không khai báo ngoại lệ checked |
+| `String load() throws RuntimeException` | Có | Ngoại lệ unchecked không bị ràng buộc như checked |
+| `String load() throws Exception` | Không | `Exception` rộng hơn `IOException` |
+| `String load() throws java.sql.SQLException` | Không | Ngoại lệ checked không phải kiểu con của `IOException` |
+
+Quy tắc cốt lõi ở đây xét **ngoại lệ checked** trong khai báo `throws`, không xét nội dung thông báo hoặc việc ngoại lệ có thực sự xảy ra trong mọi lần gọi hay không.
+
+Một phương thức cha **không khai báo checked exception** thì phương thức con cũng không thể tự bổ sung một checked exception trong `throws`:
+
+```java
+class FastReader {
+    String read() {
+        return "ok";
+    }
+}
+
+// Không hợp lệ:
+// class RemoteReader extends FastReader {
+//     @Override
+//     String read() throws IOException { return "remote"; }
+// }
+```
+
+Nếu phần cài đặt cần gọi thao tác có thể ném `IOException`, phải xử lý nó bên trong phương thức, chuyển nó thành một ngoại lệ unchecked phù hợp với hợp đồng (khi có lý do chính đáng), hoặc thiết kế lại giao diện gốc nếu có quyền thay đổi API. Không thêm một checked exception chỉ ở override.
+
+### 5.2. Ngoại lệ unchecked không bị giới hạn tương tự
+
+`RuntimeException` và các lớp con của nó là ngoại lệ unchecked; tương tự với `Error` và các lớp con. Chúng có thể xuất hiện trong khai báo `throws` của override ngay cả khi lớp cha không khai báo:
+
+```java
+class StrictReader extends FastReader {
+    @Override
+    String read() throws IllegalStateException {
+        throw new IllegalStateException("Nguồn chưa sẵn sàng");
+    }
+}
+```
+
+Việc được phép **không có nghĩa nên ném unchecked exception tùy tiện**. Cần phân biệt lỗi lập trình, trạng thái bất hợp lệ và lỗi có thể phục hồi; ghi rõ hợp đồng ngoại lệ trong tài liệu API và kiểm thử những trường hợp quan trọng.
+
+### 5.3. Ngoại lệ checked nhiều loại
+
+Một phương thức cha có thể khai báo nhiều ngoại lệ checked:
+
+```java
+import java.io.IOException;
+import java.text.ParseException;
+
+class Importer {
+    Object importData() throws IOException, ParseException {
+        return new Object();
+    }
+}
+```
+
+Một override có thể tiếp tục khai báo một nhóm ngoại lệ checked tương thích với các loại đã được cho phép, ví dụ:
+
+```java
+class CsvImporter extends Importer {
+    @Override
+    String importData() throws java.io.FileNotFoundException {
+        return "ok";
+    }
+}
+```
+
+`FileNotFoundException` là kiểu con của `IOException`, nên việc không khai báo thêm `ParseException` vẫn hợp lệ. Nhưng khai báo `SQLException` làm ngoại lệ checked mới, không liên quan, sẽ bị từ chối.
+
+Khi có các biến kiểu, khai báo generic và quan hệ kế thừa phức tạp, JLS áp dụng quy tắc về *erasure*, biến kiểu và khả năng thay thế ngoại lệ. Đối với API thông thường, nguyên tắc thực hành vẫn là: **mọi checked exception mới ở override phải phù hợp với một ngoại lệ checked mà hợp đồng bị ghi đè cho phép**.
+
+## 6. Hai quy tắc kiểm tra độc lập
+
+Kiểu trả về và `throws` là **hai điều kiện được xét riêng**. Thỏa một điều kiện không tự động thỏa điều kiện kia.
+
+Giả sử:
+
+```java
+class BaseService {
+    Number execute() throws IOException {
+        return 1;
+    }
+}
+```
+
+Các khai báo sau cho thấy điểm khác nhau:
+
+```java
+class GoodService extends BaseService {
+    @Override
+    Integer execute() throws java.io.FileNotFoundException {
+        return 2;
+    }
+}
+
+// Sai throws:
+// class BadThrowsService extends BaseService {
+//     @Override
+//     Integer execute() throws Exception { return 2; }
+// }
+
+// Sai return:
+// class BadReturnService extends BaseService {
+//     @Override
+//     String execute() throws java.io.FileNotFoundException { return "x"; }
+// }
+```
+
+`BadThrowsService` có kiểu trả về hợp lệ nhưng ngoại lệ checked không hợp lệ. `BadReturnService` có ngoại lệ checked hẹp hơn nhưng `String` không phải kiểu con của `Number`.
+
+Đặc biệt, từ khóa `throws` **không ảnh hưởng tới việc xác định phương thức overload**; hai phương thức có cùng tên và danh sách tham số không thể cùng tồn tại trong một lớp chỉ vì khai báo ngoại lệ khác nhau:
+
+```java
+// Không thể đồng thời định nghĩa:
+// Object execute() throws IOException;
+// Object execute() throws ParseException;
+// Cùng chữ ký execute().
+```
+
+## 7. Ví dụ Java đầy đủ: kiểu trả về và ngoại lệ theo kiểu tĩnh
+
+Tạo tệp `CovariantReturnThrowsDemo.java`. Chương trình sau dùng các tính năng Java 5 còn phù hợp với Java hiện đại, không phụ thuộc thư viện ngoài:
+
+```java
+import java.io.FileNotFoundException;
+import java.io.IOException;
+
+public class CovariantReturnThrowsDemo {
+
+    static class Document {
+        private final String id;
+
+        Document(String id) {
+            this.id = id;
         }
 
-        int count() {
-            return 1;
+        String getId() {
+            return id;
         }
     }
 
-    static final class FileReader extends Reader {
-        private final boolean missing;
-
-        FileReader(boolean missing) {
-            this.missing = missing;
+    static final class PdfDocument extends Document {
+        PdfDocument(String id) {
+            super(id);
         }
 
-        @Override
-        Integer read() throws FileNotFoundException {
-            if (missing) {
-                throw new FileNotFoundException("data.txt");
+        String render() {
+            return "PDF:" + getId();
+        }
+    }
+
+    static class Repository {
+        Document find(String id) throws IOException {
+            if (id == null) {
+                throw new IOException("Thiếu id");
             }
-            return 21;
-        }
-
-        @Override
-        int count() {
-            byte small = 7;
-            return small;
+            return new Document(id);
         }
     }
 
-    static final class MemoryReader extends Reader {
+    static final class PdfRepository extends Repository {
         @Override
-        Integer read() {
-            return 42;
+        PdfDocument find(String id) throws FileNotFoundException {
+            if (id == null || id.length() == 0) {
+                throw new FileNotFoundException("Không tìm thấy id");
+            }
+            return new PdfDocument(id);
         }
     }
 
     public static void main(String[] args) {
-        Reader base = new FileReader(false);
+        PdfRepository specific = new PdfRepository();
+        Repository general = specific;
+
         try {
-            Number value = base.read();
-            System.out.println("base value: " + value);
-        } catch (IOException e) {
-            System.out.println("base failure: " + e.getMessage());
+            // Dựa trên Repository: kiểu biên dịch là Document,
+            // checked exception được công bố là IOException.
+            Document result = general.find("doc-1");
+            System.out.println("general=" + result.getClass().getSimpleName());
+        } catch (IOException ex) {
+            System.out.println("generalError=" + ex.getClass().getSimpleName());
         }
 
-        FileReader concrete = new FileReader(true);
         try {
-            Integer value = concrete.read();
-            System.out.println("concrete value: " + value);
-        } catch (FileNotFoundException e) {
-            System.out.println("concrete failure: " + e.getMessage());
+            // Dựa trên PdfRepository: kiểu biên dịch là PdfDocument,
+            // checked exception được công bố là FileNotFoundException.
+            PdfDocument result = specific.find("doc-2");
+            System.out.println("specific=" + result.render());
+        } catch (FileNotFoundException ex) {
+            System.out.println("specificError=" + ex.getClass().getSimpleName());
         }
 
-        MemoryReader memory = new MemoryReader();
-        Integer memoryValue = memory.read();
-        System.out.println("memory value: " + memoryValue);
-        System.out.println("count: " + new FileReader(false).count());
+        try {
+            specific.find("");
+        } catch (FileNotFoundException ex) {
+            System.out.println("missing=" + ex.getClass().getSimpleName());
+        }
     }
 }
 ```
 
-Biên dịch và chạy:
+Chạy:
 
-```shell
-javac -encoding UTF-8 CovariantLimitsDemo.java
-java CovariantLimitsDemo
+```bash
+javac CovariantReturnThrowsDemo.java
+java CovariantReturnThrowsDemo
 ```
 
-Stdout:
+Kết quả dự kiến:
 
 ```text
-base value: 21
-concrete failure: data.txt
-memory value: 42
-count: 7
+general=PdfDocument
+specific=PDF:doc-2
+missing=FileNotFoundException
 ```
 
-### Những gì thay đổi và giữ nguyên
+**Giải thích chính xác:**
 
-`Reader.read` công bố kết quả `Number` và `IOException`. `FileReader.read` thu hẹp hai phía thành `Integer` và `FileNotFoundException`. Hai điều kiện này được thỏa mãn độc lập.
+1. `general` có kiểu tĩnh `Repository` nên `general.find(...)` có kiểu kết quả được trình biên dịch biết là `Document`, và nơi gọi phải tính đến `IOException`.
+2. Đối tượng receiver thực sự là `PdfRepository` nên phần cài đặt của `PdfRepository.find(...)` chạy ở runtime và tạo `PdfDocument`.
+3. `specific` có kiểu tĩnh `PdfRepository` nên người gọi sử dụng trực tiếp `PdfDocument.render()`, đồng thời hợp đồng `throws` nhìn thấy chỉ còn `FileNotFoundException`.
+4. Khi `id` rỗng, phương thức con ném một checked exception hẹp hơn ngoại lệ mà lớp cha đã khai báo.
+5. Nếu biến `general` được dùng để gọi phương thức và không bắt hoặc khai báo `IOException`, trình biên dịch vẫn có thể báo lỗi, dù runtime chắc chắn là một `PdfRepository` ở ví dụ này.
 
-`MemoryReader.read` vẫn thu hẹp kiểu trả về nhưng bỏ ngoại lệ checked trong khai báo. Người gọi biết chính xác kiểu `MemoryReader` có thể gọi phương thức đó mà không cần bắt `IOException`.
+Vì vậy, **chữ ký nhìn thấy khi biên dịch** và **triển khai thực tế được gọi khi chạy** phải được phân tích riêng.
 
-`count` ở cha và con đều khai báo trả `int`. Giá trị `byte` trong thân con được mở rộng thành `int` khi trả, không làm kiểu trả về khai báo đổi thành `byte`.
+## 8. Trường hợp giao diện và nhiều hợp đồng cùng tên
 
-Lớp `FileReader` trong chương trình là lớp minh họa lồng, không phải `java.io.FileReader`; nó không đọc tệp thật. Cờ `missing` tạo tình huống lỗi có kết quả xác định để quan sát hợp đồng ngoại lệ.
-
-## 6. Kiểu của tham chiếu ảnh hưởng hợp đồng nhìn thấy ở nơi gọi
-
-Trong ví dụ:
+Quy tắc tương tự áp dụng khi một lớp hiện thực (*implements*) giao diện. Trong Java, phương thức hiện thực giao diện thường phải là `public` vì phương thức giao diện thông thường được công bố công khai.
 
 ```java
-Reader base = new FileReader(false);
+import java.io.FileNotFoundException;
+import java.io.IOException;
+
+interface GeneralLookup {
+    Number lookup() throws IOException;
+}
+
+interface SpecificLookup {
+    Integer lookup() throws FileNotFoundException;
+}
+
+final class CombinedLookup implements GeneralLookup, SpecificLookup {
+    @Override
+    public Integer lookup() throws FileNotFoundException {
+        return 100;
+    }
+}
 ```
 
-Thân phương thức thực thi là bản ghi đè ở `FileReader`, nhưng biểu thức `base.read()` được kiểm tra theo khai báo nhìn thấy từ kiểu `Reader`:
+`CombinedLookup.lookup()` đáp ứng được hai hợp đồng:
 
-- Kiểu kết quả tại nơi gọi là `Number`.
-- Người gọi phải xử lý hoặc khai báo `IOException`.
+- `Integer` có thể dùng thay `Number`, đồng thời khớp chính xác kiểu `Integer`.
+- `FileNotFoundException` là ngoại lệ checked phù hợp với khai báo `IOException` ở `GeneralLookup` và khớp khai báo của `SpecificLookup`.
 
-Nếu chỉ bắt `FileNotFoundException` rồi không xử lý phần còn lại của `IOException`, lời gọi qua kiểu `Reader` vẫn có thể bị từ chối khi biên dịch.
+Ngược lại, khai báo `throws IOException` cho phương thức `CombinedLookup.lookup()` sẽ không phù hợp với hợp đồng hẹp hơn của `SpecificLookup`. Khi hiện thực nhiều interface có phương thức tương ứng, override phải đồng thời đáp ứng **mọi hợp đồng được kế thừa**, không chỉ một interface mà ta tình cờ nhìn thấy trước.
 
-Điều tương tự áp dụng nếu viết:
+Cũng không thể kết hợp hai kiểu trả về tham chiếu **không thể thay thế cho nhau** thành một phương thức override hợp lệ chỉ bằng cách thêm ngoại lệ hoặc ép kiểu trong thân phương thức. Cần điều chỉnh thiết kế giao diện nếu chúng yêu cầu hai hợp đồng mâu thuẫn.
 
-```java
-Reader widened = new MemoryReader();
-// widened.read(); // Vẫn cần xử lý/khai báo IOException theo kiểu Reader.
-```
+## 9. Liên hệ với generic, bridge methods và tương thích API
 
-Việc đối tượng thực tế hiện tại là `MemoryReader` không tự loại bỏ yêu cầu checked ở lời gọi qua tham chiếu cha.
+### 9.1. Generic có thể giúp giữ kiểu trả về cụ thể
 
-Ngược lại, lời gọi `memory.read()` với biến khai báo là `MemoryReader` nhìn thấy khai báo không có `throws` checked và kết quả `Integer`. Đây là khác biệt giữa hợp đồng được kiểm tra khi biên dịch và lựa chọn triển khai khi chạy.
-
-## 7. Kiểu trả về đồng biến không “bù” cho throws sai
-
-Đoạn sau vẫn không hợp lệ dù kiểu trả về đã thu hẹp đúng:
+Ví dụ:
 
 ```java
-class ParentRead {
-    Number read() throws java.io.IOException {
-        return 0;
+import java.io.IOException;
+
+interface Factory<T> {
+    T create() throws IOException;
+}
+
+final class User {
+    final String name;
+
+    User(String name) {
+        this.name = name;
     }
 }
 
-class InvalidRead extends ParentRead {
-    // Không hợp lệ vì Exception mở rộng hợp đồng checked:
-    // @Override
-    // Integer read() throws Exception {
-    //     return 1;
-    // }
+final class UserFactory implements Factory<User> {
+    @Override
+    public User create() {
+        return new User("Lan");
+    }
 }
 ```
 
-Cũng không thể sửa một kiểu trả về nguyên thủy sai chỉ bằng cách bỏ ngoại lệ ở con. Mỗi điều kiện phải được đáp ứng: kiểu kết quả, ngoại lệ checked, chữ ký ghi đè và mức truy cập đều cần hợp lệ.
+Với `Factory<User>`, kiểu trả về hợp đồng sau khi thay thế `T` là `User`. Phần cài đặt `create()` trả `User` và không cần khai báo ngoại lệ checked nào. Trong mã thực tế, generic thường giúp các API factory hoặc repository giữ kiểu dữ liệu mà nơi gọi mong muốn.
 
-`throws` không thuộc chữ ký dùng để phân biệt overload. Không thể tạo hai phương thức có cùng tên và cùng tham số trong một lớp chỉ bằng cách đổi danh sách ngoại lệ.
+Không nên nhầm điều này với việc generic type argument luôn tồn tại trong mỗi instance lúc chạy: Java vẫn có type erasure và trình biên dịch có thể phát sinh mã phụ trợ để bảo đảm lời gọi tương thích.
 
-Nếu một phương thức đồng thời triển khai nhiều hợp đồng interface, nó phải đáp ứng giới hạn ngoại lệ của tất cả các phương thức mà nó triển khai. Không được tùy ý chọn hợp đồng rộng nhất rồi bỏ qua các hợp đồng còn lại.
+### 9.2. Vì sao đôi khi Reflection thấy bridge method?
 
-## 8. Kiểm tra nhanh trước khi sửa lỗi
+Khi một phương thức override thay đổi kiểu trả về tham chiếu, chữ ký nhị phân ở JVM có thể cần tương thích với những lời gọi được biên dịch theo kiểu cha. Trình biên dịch Java có thể sinh **bridge method** (*synthetic method*) để duy trì hành vi override sau erasure hoặc khi kiểu trả về đồng biến.
 
-| Câu hỏi | Điều cần kiểm tra |
-| --- | --- |
-| Đã thật sự ghi đè chưa? | Tên, tham số, quan hệ lớp/interface và `@Override` |
-| Kết quả là nguyên thủy hay tham chiếu? | Nguyên thủy giữ đúng kiểu; tham chiếu có thể thu hẹp phù hợp |
-| Có đang nhầm chuyển đổi giá trị với thay đổi khai báo không? | `int → long` trong biểu thức không cho phép đổi kiểu trả về ghi đè |
-| Ngoại lệ mới có phải checked không? | Xác định nhánh kế thừa của ngoại lệ |
-| Mỗi ngoại lệ checked của con được cha cho phép chưa? | Cùng kiểu hoặc kiểu con của ngoại lệ đã khai báo ở cha |
-| Người gọi nhìn thấy kiểu tham chiếu nào? | Kiểu đó quyết định kết quả và nghĩa vụ xử lý checked tại lời gọi |
+Ví dụ `Base.value(): Number` và `Derived.value(): Integer` ở trên có thể dẫn đến bridge trong tệp `.class` của `Derived`. Khi quét `Class.getDeclaredMethods()` trong công cụ reflection, nên chú ý `Method.isBridge()` và `Method.isSynthetic()` để không coi phương thức sinh bởi trình biên dịch là một API nghiệp vụ độc lập.
 
-Dùng `@Override` giúp trình biên dịch chỉ ra sớm rằng một khai báo không đáp ứng ý định ghi đè. Không bỏ annotation này chỉ để làm mất thông báo mà chưa hiểu lỗi.
+Bridge method không cho phép lập trình viên tự viết hai overload Java chỉ khác kiểu trả về. Đây là chi tiết hỗ trợ tương thích khi biên dịch, không phải một dạng overloading mới.
 
-## 9. Tự kiểm tra
+### 9.3. Sửa hợp đồng của lớp cha là thay đổi có ảnh hưởng
 
-1. Cha trả `int`, con trả `short`: có đồng biến hợp lệ không?
-2. Cha trả `Number`, con trả `Integer` nhưng đổi `throws IOException` thành `throws Exception`: hợp lệ không?
-3. Cha khai báo `throws IOException`, con có thể bỏ `throws` không?
-4. Cha không khai báo checked exception, con thêm `IllegalArgumentException` có bị giới hạn checked cấm không?
-5. Gọi `read` qua biến `Reader` trỏ đến `MemoryReader` có tự bỏ nghĩa vụ xử lý `IOException` không?
+Nếu sửa một phương thức cha từ trả `Document` thành trả `PdfDocument`, hoặc từ `throws IOException` sang một khai báo khác, mã nguồn của các lớp con và nơi gọi có thể cần biên dịch lại, cập nhật xử lý ngoại lệ hoặc sửa cách dùng kết quả.
 
-Đáp án:
+Khi phát triển thư viện, phải xem xét cả **tương thích mã nguồn** và **tương thích nhị phân**, đặc biệt nếu có plugin hoặc thành phần được biên dịch ở thời điểm khác nhau. Đừng coi thay đổi chữ ký là an toàn chỉ vì các kiểu trông gần nhau trong cây kế thừa.
 
-1. Không; kiểu trả về nguyên thủy phải giữ nguyên.
-2. Không; kết quả hợp lệ nhưng ngoại lệ checked bị mở rộng.
-3. Có, miễn thân phương thức đáp ứng quy tắc xử lý ngoại lệ.
-4. Không; đó là unchecked exception, nhưng thiết kế vẫn phải phù hợp hợp đồng.
-5. Không; lời gọi được kiểm tra theo kiểu tham chiếu `Reader`.
+## 10. Các lỗi thường gặp và cách sửa
 
-## Tài liệu đối chiếu
+| Lỗi | Triệu chứng | Cách xử lý |
+| --- | --- | --- |
+| Override `int` bằng `long` | Lỗi kiểu trả về không tương thích | Giữ `int`, hoặc thay đổi hợp đồng cha khi thực sự cần |
+| Override `int` bằng `Integer` | Lỗi dù boxing thường dùng trong biểu thức | Giữ cùng kiểu primitive trong chữ ký |
+| Override `void` bằng `String` | Lỗi kiểu trả về | Dùng cùng `void` hoặc thiết kế API khác |
+| Override `List<Number>` bằng `List<Integer>` | Lỗi do generic bất biến | Dùng kiểu trả về phù hợp với hợp đồng hoặc thiết kế generic thích hợp |
+| Lớp cha `throws IOException`, lớp con `throws Exception` | Lỗi mở rộng checked exception | Giữ `IOException` hoặc thu hẹp bằng subtype |
+| Lớp cha không khai báo checked, lớp con thêm `IOException` | Lỗi checked exception không được cho phép | Bắt/xử lý bên trong hoặc đổi hợp đồng gốc |
+| Bắt chỉ `FileNotFoundException` khi gọi qua `Repository` | Chưa xử lý hết `IOException` theo kiểu tĩnh | Bắt/khai báo `IOException` cho lời gọi qua kiểu cha |
+| Coi `throws` là một phần để phân biệt overload | Lỗi khai báo trùng chữ ký | Đặt tên phương thức khác hoặc thay danh sách tham số |
+| Quên `@Override` | Có thể vô tình tạo overload thay vì override | Thêm `@Override` trên phương thức dự định ghi đè |
 
-Xem [JLS 21 §8.4.5 — Method Result](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.4.5), [§8.4.8.3 — Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.4.8.3) và [§11.1.1 — The Kinds of Exceptions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-11.html#jls-11.1.1).
+### 10.1. Kỹ thuật kiểm tra lỗi theo thứ tự
+
+Khi một override báo lỗi, hãy kiểm tra:
+
+1. **Phương thức cần ghi đè có tồn tại không?** Xem tên, tham số, quan hệ kế thừa và phạm vi truy cập.
+2. **Kiểu trả về là primitive, `void` hay reference?** Primitive/`void` phải trùng chính xác; reference cần thỏa quy tắc return-type-substitutability.
+3. **Nếu là generic, các type argument có tương thích không?** Không suy từ raw class rằng mọi tham số kiểu đều tương thích.
+4. **Có thêm checked exception nào không?** So từng ngoại lệ checked với hợp đồng của phương thức bị ghi đè.
+5. **Có nhiều interface/lớp cha liên quan không?** Cần thỏa toàn bộ các hợp đồng được kế thừa.
+6. **Nơi gọi dùng biến kiểu gì?** Kiểu trả về và ngoại lệ checked nhìn thấy từ một lời gọi được quyết định theo khai báo có thể truy cập ở kiểu tĩnh.
+
+## 11. Bài tập tự kiểm tra
+
+Cho các khai báo:
+
+```java
+import java.io.IOException;
+import java.io.FileNotFoundException;
+
+class Result {}
+class DetailedResult extends Result {}
+
+class BaseProcessor {
+    Result run() throws IOException {
+        return new Result();
+    }
+
+    int count() {
+        return 0;
+    }
+
+    void reset() {
+    }
+}
+```
+
+Hãy xác định từng override sau có hợp lệ hay không. Mỗi ví dụ giả sử là một lớp con **riêng** của `BaseProcessor`:
+
+```java
+// (1)
+@Override
+DetailedResult run() throws FileNotFoundException {
+    return new DetailedResult();
+}
+
+// (2)
+@Override
+DetailedResult run() throws Exception {
+    return new DetailedResult();
+}
+
+// (3)
+@Override
+String run() throws IOException {
+    return "ok";
+}
+
+// (4)
+@Override
+long count() {
+    return 1L;
+}
+
+// (5)
+@Override
+Integer count() {
+    return Integer.valueOf(1);
+}
+
+// (6)
+@Override
+void reset() {
+}
+
+// (7)
+@Override
+String reset() {
+    return "done";
+}
+
+// (8)
+@Override
+DetailedResult run() {
+    return new DetailedResult();
+}
+```
+
+**Câu hỏi thêm:** với một biến `BaseProcessor processor` đang tham chiếu tới một đối tượng con có override (1), nếu gọi `processor.run()` thì kiểu kết quả tại thời điểm biên dịch là gì và phải xử lý ngoại lệ checked nào?
+
+**Đáp án:**
+
+1. **Hợp lệ.** `DetailedResult` là subtype của `Result`, `FileNotFoundException` là subtype của `IOException`.
+2. **Không hợp lệ.** Kiểu trả về đúng nhưng `Exception` rộng hơn `IOException`.
+3. **Không hợp lệ.** `String` không phải subtype của `Result`; ngoại lệ không cứu được sai kiểu trả về.
+4. **Không hợp lệ.** `int` không thể được thay bằng `long` trong kiểu trả về override.
+5. **Không hợp lệ.** Không dùng boxing để đổi `int` sang `Integer` trong chữ ký override.
+6. **Hợp lệ.** `void` được giữ nguyên, không thêm checked exception.
+7. **Không hợp lệ.** Không thể đổi `void` sang `String` trong override.
+8. **Hợp lệ.** Kiểu trả về cụ thể hơn và không khai báo checked exception nào.
+
+Với lời gọi `processor.run()`, trình biên dịch vẫn xem kiểu kết quả là `Result` và ngoại lệ checked có thể phải xử lý là `IOException`, vì receiver có kiểu tĩnh `BaseProcessor`.
+
+## 12. Nguồn tham khảo
+
+- [JLS 8.4.5 — Method Result](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.5): kiểu trả về và khái niệm return-type-substitutability.
+- [JLS 8.4.6 — Method Throws](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.6): khai báo ngoại lệ trong phương thức.
+- [JLS 8.4.8.3 — Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3): điều kiện kiểu trả về và ngoại lệ checked khi override.
+- [JLS 9.4.1 — Inheritance and Overriding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1): hợp đồng phương thức interface và điều kiện khi kế thừa.
+- [Java SE API — Method](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `isBridge()` và `isSynthetic()` khi phân tích các phương thức reflection.
+
+**Ghi nhớ:** kiểu trả về đồng biến áp dụng cho **kiểu tham chiếu tương thích**, không phải phép widening primitive hoặc boxing/unboxing. `void` phải được giữ nguyên khi override. Với ngoại lệ checked, phương thức con chỉ được giữ nguyên, thu hẹp hoặc bỏ khai báo so với hợp đồng cha; ngoại lệ unchecked không bị ràng buộc tương tự. Kiểm tra cả kiểu trả về và `throws`, vì hai điều kiện độc lập quyết định override có hợp lệ hay không.

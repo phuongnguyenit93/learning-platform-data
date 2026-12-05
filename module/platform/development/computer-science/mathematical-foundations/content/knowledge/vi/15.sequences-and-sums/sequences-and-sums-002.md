@@ -1,699 +1,568 @@
 # Cách mô tả dãy bằng công thức và quy tắc truy hồi
 
-Một dãy có thể được mô tả bằng cách tính trực tiếp số hạng từ chỉ số, hoặc bằng cách tạo số hạng mới từ những số hạng đã biết. Hai cách này phục vụ những mục đích khác nhau: công thức trực tiếp thuận tiện khi cần một số hạng riêng lẻ, còn truy hồi thường phản ánh tự nhiên một quá trình cập nhật hoặc một thuật toán.
+Dãy số xuất hiện khi ta mô tả một giá trị thay đổi theo thời gian, theo bước tính hoặc theo kích thước đầu vào. Ví dụ, số dư tài khoản sau mỗi tháng, số phần tử được xử lý sau mỗi vòng lặp và số lời gọi trong một thuật toán đệ quy đều có thể được biểu diễn bằng dãy.
 
-Để dùng đúng cả hai, cần xác định miền chỉ số, điều kiện ban đầu, quy tắc tạo số hạng và cách chứng minh rằng hai mô tả thật sự cho cùng một dãy.
+Có hai cách mô tả thường gặp. **Công thức tường minh** tính trực tiếp số hạng tại một vị trí từ chỉ số của nó. **Quy tắc truy hồi** xác định số hạng mới dựa trên một hoặc nhiều số hạng trước đó, cùng với các giá trị ban đầu. Hiểu cả hai cách giúp ta chuyển giữa mô hình toán học, chứng minh bằng quy nạp và cài đặt thuật toán.
 
-## 1. Dãy là một hàm có miền chỉ số
+## 1. Dãy là một hàm trên tập chỉ số
 
-Trong bài, một dãy vô hạn bắt đầu từ $0$ là một hàm
+Một **dãy** là một hàm có miền xác định là tập chỉ số thường có dạng:
 
-$$
-a:\mathbb N_0\longrightarrow S,
-$$
+\[
+\mathbb{N}_0=\{0,1,2,\ldots\}
+\]
 
-với $\mathbb N_0=\{0,1,2,\ldots\}$ và $S$ là tập giá trị. Ta viết $a_n$ thay cho $a(n)$.
+hoặc:
 
-Nếu bắt đầu từ $1$, miền chỉ số là $\{1,2,3,\ldots\}$. Dãy hữu hạn có thể dùng miền $\{0,1,\ldots,N-1\}$ với $N$ số hạng.
+\[
+\mathbb{N}_1=\{1,2,3,\ldots\}
+\]
 
-Các số hạng có thứ tự và được phép lặp. Ví dụ:
+Nếu các số hạng thuộc tập \(A\), ta có thể viết:
 
-$$
-a_n=(-1)^n,\qquad n\ge0,
-$$
+\[
+a:\mathbb{N}_0\to A
+\]
 
-cho dãy
+và ký hiệu giá trị tại chỉ số \(n\) là \(a_n\) hoặc \(a(n)\). Dãy được viết:
 
-$$
-1,-1,1,-1,\ldots.
-$$
+\[
+a_0,a_1,a_2,\ldots
+\]
 
-Tập các giá trị chỉ là $\{1,-1\}$, nhưng tập ấy không giữ thông tin về thứ tự hay vị trí xuất hiện. Vì vậy dãy không đồng nhất với tập các số hạng của nó.
+Nếu bắt đầu từ 1, ta viết \(a_1,a_2,a_3,\ldots\). Cả hai quy ước đều hợp lệ; điều quan trọng là phải nêu rõ chỉ số bắt đầu.
 
-### Miền giá trị cũng cần được nói rõ
+Ví dụ, dãy:
 
-Dãy có thể nhận giá trị nguyên, thực, vectơ, tập hợp hoặc các trạng thái khác. Một công thức chỉ hợp lệ khi phép tính được xác định và kết quả thuộc miền giá trị đã chọn.
+\[
+2,5,8,11,14,\ldots
+\]
 
-Ví dụ, $a_n=1/(n+1)$ xác định trên mọi $n\ge0$ với giá trị hữu tỉ, nhưng không phải một dãy giá trị nguyên.
+có thể được mô tả bởi:
 
-## 2. Mô tả bằng công thức tường minh
+\[
+a_n=2+3n,\qquad n\ge0
+\]
 
-Một công thức tường minh cho $a_n$ từ chỉ số $n$ mà không cần biết trước các số hạng khác.
+hoặc nếu chỉ số bắt đầu từ 1:
+
+\[
+a_n=3n-1,\qquad n\ge1
+\]
+
+Hai biểu thức tạo cùng thứ tự giá trị nhưng gắn số hạng với chỉ số khác nhau. Khi dùng dãy trong chứng minh hoặc chương trình, sai lệch chỉ số có thể làm kết quả lệch một bước.
+
+Một dãy cũng có thể hữu hạn, chẳng hạn \(a_0,\ldots,a_m\), khi miền chỉ số chỉ gồm hữu hạn giá trị. Trong bài học này, ví dụ chủ yếu dùng dãy vô hạn.
+
+## 2. Công thức tường minh
+
+**Công thức tường minh** (explicit formula hoặc closed form) cho phép tính \(a_n\) trực tiếp từ \(n\), không cần lần lượt tính các số hạng trước.
 
 Ví dụ:
 
-$$
-a_n=2n+1,\qquad n\ge0.
-$$
+\[
+a_n=4n+1,\qquad n\ge0
+\]
 
 Ta có:
 
-| $n$ | $0$ | $1$ | $2$ | $3$ | $4$ |
-|---|---|---|---|---|---|
-| $a_n$ | $1$ | $3$ | $5$ | $7$ | $9$ |
+\[
+a_0=1,\quad a_1=5,\quad a_2=9,\quad a_3=13
+\]
 
-Muốn tìm $a_{100}$, thay trực tiếp $n=100$:
+Muốn tính số hạng thứ 100 theo chỉ số bắt đầu từ 0, chỉ cần thay \(n=100\):
 
-$$
-a_{100}=201.
-$$
+\[
+a_{100}=4\cdot100+1=401
+\]
 
-Một số ví dụ khác:
+### Dãy số học
 
-$$
-b_n=3\cdot2^n,\qquad n\ge0,
-$$
+Dãy số học là dãy mà hiệu giữa hai số hạng liên tiếp không đổi:
 
-$$
-c_n=n^2,\qquad n\ge0,
-$$
+\[
+a_{n+1}-a_n=d
+\]
 
-$$
-d_n=\frac1{n+1},\qquad n\ge0.
-$$
+Trong đó \(d\) là công sai. Nếu dãy bắt đầu tại \(a_0\), công thức tường minh là:
 
-Công thức tường minh không nhất thiết chỉ gồm vài phép toán đơn giản. Một mô tả trực tiếp theo $n$ vẫn có thể chứa lũy thừa, tổng hoặc những hàm cần chi phí tính đáng kể. Không nên suy ra “thời gian hằng số” chỉ từ việc không viết các số hạng trước đó.
+\[
+a_n=a_0+nd
+\]
 
-## 3. Mô tả bằng truy hồi
+Ví dụ, với \(a_0=7\), \(d=3\):
 
-Một mô tả truy hồi gồm:
+\[
+a_n=7+3n
+\]
 
-1. Các giá trị ban đầu.
-2. Quy tắc tạo những số hạng tiếp theo từ các số hạng đã biết.
-3. Phạm vi chỉ số mà quy tắc được áp dụng.
+Dãy là \(7,10,13,16,\ldots\).
+
+### Dãy hình học
+
+Dãy hình học là dãy mà tỉ số giữa hai số hạng liên tiếp không đổi (khi phép chia có nghĩa):
+
+\[
+a_{n+1}=r a_n
+\]
+
+Trong đó \(r\) là công bội. Nếu bắt đầu tại \(a_0\), công thức là:
+
+\[
+a_n=a_0r^n
+\]
+
+Ví dụ, với \(a_0=3\), \(r=2\):
+
+\[
+a_n=3\cdot2^n
+\]
+
+Dãy là \(3,6,12,24,48,\ldots\).
+
+### Khi nào công thức tường minh hữu ích?
+
+- Tính nhanh một số hạng ở chỉ số lớn.
+- Ước lượng tốc độ tăng hoặc giảm của dãy.
+- So sánh hai mô hình mà không cần sinh toàn bộ các số hạng.
+- Phân tích bộ nhớ và thời gian khi thuật toán cần truy cập một giá trị tại chỉ số bất kỳ.
+
+Không phải dãy nào cũng có công thức tường minh đơn giản. Với những dãy được tạo từ trạng thái trước đó, quy tắc truy hồi có thể tự nhiên và dễ mô tả hơn.
+
+## 3. Quy tắc truy hồi và điều kiện ban đầu
+
+Một **quy tắc truy hồi** (recurrence relation) định nghĩa số hạng hiện tại dựa trên một hoặc nhiều số hạng trước đó.
 
 Ví dụ:
 
-$$
-a_0=1,\qquad a_{n+1}=a_n+2\quad(n\ge0).
-$$
+\[
+a_0=5,\qquad a_{n+1}=a_n+4\quad(n\ge0)
+\]
 
-Từ $a_0$, lần lượt có:
+Ta tính lần lượt:
 
-$$
-a_1=1+2=3,
-$$
+\[
+a_0=5,\quad a_1=9,\quad a_2=13,\quad a_3=17,\ldots
+\]
 
-$$
-a_2=3+2=5,
-$$
+Quy tắc \(a_{n+1}=a_n+4\) cho biết cách chuyển từ số hạng này sang số hạng tiếp theo. Điều kiện \(a_0=5\) xác định điểm bắt đầu.
 
-$$
-a_3=5+2=7.
-$$
+**Điều kiện ban đầu** (initial condition) là các số hạng được cho trước để quy tắc truy hồi có thể tạo ra một dãy xác định. Chỉ nêu quy tắc mà không có đủ điều kiện ban đầu thường chưa xác định được duy nhất một dãy.
 
-Đây là cùng dãy với công thức $a_n=2n+1$.
+Ví dụ, cùng quy tắc:
 
-### Truy hồi mô tả sự thay đổi
+\[
+a_{n+1}=2a_n
+\]
 
-Công thức tường minh nói số hạng tại vị trí $n$ bằng bao nhiêu. Truy hồi nói từ một trạng thái đã biết cần làm gì để có trạng thái tiếp theo.
+có thể tạo ra nhiều dãy:
 
-Với nhiều bài toán tính toán, quy tắc cập nhật xuất hiện trước một công thức trực tiếp: số lượng sau một vòng, trạng thái sau một bước hoặc chi phí bài toán con được xác định từ những bước trước.
+- Nếu \(a_0=1\), ta được \(1,2,4,8,\ldots\).
+- Nếu \(a_0=3\), ta được \(3,6,12,24,\ldots\).
+- Nếu \(a_0=0\), mọi số hạng đều bằng 0.
 
-## 4. Điều kiện ban đầu quyết định dãy cụ thể
+Vì vậy, quy tắc truy hồi và điều kiện ban đầu phải được đọc như một bộ đặc tả.
 
-Quy tắc
+### Truy hồi bậc một và bậc cao hơn
 
-$$
-a_{n+1}=a_n+2
-$$
+Truy hồi bậc một dùng số hạng ngay trước đó:
 
-chưa xác định một dãy duy nhất. Mỗi lựa chọn $a_0$ cho một dãy khác:
+\[
+a_{n+1}=F(a_n,n)
+\]
 
-- $a_0=1$ cho $1,3,5,7,\ldots$.
-- $a_0=0$ cho $0,2,4,6,\ldots$.
-- $a_0=-3$ cho $-3,-1,1,3,\ldots$.
+Truy hồi bậc hai có thể dùng hai số hạng trước:
 
-Với truy hồi bậc hai quen thuộc:
+\[
+a_n=F(a_{n-1},a_{n-2},n)
+\]
 
-$$
-a_{n+2}=a_{n+1}+a_n\quad(n\ge0),
-$$
+Tổng quát, truy hồi bậc \(k\) thường dùng \(k\) số hạng đứng trước. Để xác định dãy theo chiều tăng chỉ số, thông thường cần cho \(k\) giá trị ban đầu liên tiếp.
 
-cần hai giá trị ban đầu để tiến hành cập nhật theo quy tắc ấy.
+Ví dụ:
 
-Ví dụ, dãy Fibonacci được xác định bởi
+\[
+a_0=1,\quad a_1=1,\quad
+a_n=a_{n-1}+a_{n-2}\quad(n\ge2)
+\]
 
-$$
-F_0=0,\qquad F_1=1,
-$$
+Quy tắc này cần hai giá trị ban đầu vì mỗi số hạng mới phụ thuộc vào hai số hạng trước.
 
-$$
-F_{n+2}=F_{n+1}+F_n\quad(n\ge0).
-$$
+## 4. Ví dụ: chuyển giữa công thức và truy hồi
 
-Các số hạng đầu là
+### Dãy số học
 
-$$
-0,1,1,2,3,5,8,13,\ldots.
-$$
+Cho:
 
-Nếu thay hai giá trị đầu bằng $1,1$, cùng quy tắc lại cho $1,1,2,3,5,8,\ldots$. Chúng liên hệ với nhau nhưng không phải cùng một dãy nếu giữ nguyên chỉ số.
+\[
+a_n=7+3n,\qquad n\ge0
+\]
 
-## 5. Vì sao truy hồi tiến xác định duy nhất một dãy?
+Ta có:
 
-Giả sử $S$ là tập giá trị và có một hàm cập nhật xác định với mọi đầu vào cần dùng:
+\[
+a_0=7
+\]
 
-$$
-\Phi:\mathbb N_0\times S\to S.
-$$
+và:
 
-Với $a_0=A$, đặt
+\[
+a_{n+1}=7+3(n+1)=a_n+3
+\]
 
-$$
-a_{n+1}=\Phi(n,a_n).
-$$
+Do đó, một cách mô tả tương đương là:
 
-Ta có thể lần lượt xác định $a_1,a_2,\ldots$, nên các số hạng tồn tại.
+\[
+\boxed{a_0=7,\qquad a_{n+1}=a_n+3}
+\]
 
-Để chứng minh duy nhất, giả sử hai dãy $(a_n)$ và $(b_n)$ cùng thỏa điều kiện đầu và cùng quy tắc:
+### Dãy hình học
 
-- Ban đầu, $a_0=b_0=A$.
-- Nếu $a_n=b_n$, thì
-  $$
-  a_{n+1}=\Phi(n,a_n)=\Phi(n,b_n)=b_{n+1}.
-  $$
+Cho:
 
-Theo quy nạp, hai dãy bằng nhau tại mọi chỉ số.
+\[
+a_n=5\cdot2^n,\qquad n\ge0
+\]
 
-### Tổng quát cho truy hồi bậc $k$
+Số hạng đầu là \(a_0=5\), và:
 
-Nếu
+\[
+a_{n+1}=5\cdot2^{n+1}=2a_n
+\]
 
-$$
-a_{n+k}=\Phi(n,a_n,a_{n+1},\ldots,a_{n+k-1})
-$$
+Vì vậy:
 
-là một quy tắc xác định luôn cho giá trị hợp lệ, thì $k$ giá trị ban đầu $a_0,\ldots,a_{k-1}$ xác định duy nhất dãy theo cách tiến này.
+\[
+\boxed{a_0=5,\qquad a_{n+1}=2a_n}
+\]
 
-Điểm quan trọng là không chỉ đếm số điều kiện đầu. Quy tắc phải cho phép tính số hạng mới từ những dữ liệu đã biết và phải được xác định trên quá trình tạo dãy.
+### Dãy tổng tích lũy
 
-## 6. Một quan hệ giữa các số hạng chưa chắc là một định nghĩa đầy đủ
+Giả sử \(S_n\) là tổng của \(n+1\) số hạng đầu tiên của một dãy \(a_n\):
 
-### 6.1. Quy tắc có thể không xác định được
+\[
+S_n=\sum_{i=0}^{n}a_i
+\]
 
-Nếu đặt
+Khi đó:
 
-$$
-a_0=0,\qquad a_{n+1}=\frac1{a_n},
-$$
+\[
+S_0=a_0,\qquad S_n=S_{n-1}+a_n\quad(n\ge1)
+\]
 
-trong số thực, không thể tạo $a_1$ vì phải chia cho $0$. Việc viết được một phương trình truy hồi không bảo đảm dãy tồn tại.
+Quy tắc truy hồi thể hiện trực tiếp ý nghĩa tích lũy: tổng mới bằng tổng trước đó cộng số hạng vừa được thêm vào.
 
-### 6.2. Quy tắc có thể cho nhiều lựa chọn
+## 5. Dãy Fibonacci
 
-Nếu chỉ yêu cầu
+Dãy Fibonacci là ví dụ kinh điển của truy hồi bậc hai:
 
-$$
-a_0=1,\qquad a_{n+1}^2=a_n^2,
-$$
+\[
+F_0=0,\qquad F_1=1
+\]
 
-thì mỗi số hạng tiếp theo có thể là $1$ hoặc $-1$. Có nhiều dãy cùng thỏa quan hệ này.
+\[
+F_n=F_{n-1}+F_{n-2},\qquad n\ge2
+\]
 
-Muốn một dãy duy nhất, cần thêm quy tắc chọn dấu hoặc một công thức cập nhật xác định.
+Tính lần lượt:
 
-### 6.3. Phạm vi áp dụng có thể xung đột điều kiện đầu
+| \(n\) | \(F_n\) | Cách tính |
+|---:|---:|---|
+| 0 | 0 | Điều kiện ban đầu |
+| 1 | 1 | Điều kiện ban đầu |
+| 2 | 1 | \(F_1+F_0=1+0\) |
+| 3 | 2 | \(F_2+F_1=1+1\) |
+| 4 | 3 | \(F_3+F_2=2+1\) |
+| 5 | 5 | \(F_4+F_3=3+2\) |
+| 6 | 8 | \(F_5+F_4=5+3\) |
+| 7 | 13 | \(F_6+F_5=8+5\) |
 
-Với Fibonacci, quy tắc $F_n=F_{n-1}+F_{n-2}$ thường được áp dụng cho $n\ge2$. Nếu ghi $n\ge0$ mà không định nghĩa chỉ số âm, biểu thức chưa hợp lệ ở các chỉ số đầu.
+Quy tắc truy hồi mô tả dãy ngắn gọn và phản ánh quan hệ giữa các số hạng. Nó cũng gợi ra cách tính lặp: chỉ cần giữ hai số hạng gần nhất để tính số tiếp theo.
 
-Một mô tả chính xác phải ghi cả điều kiện đầu lẫn miền áp dụng của truy hồi.
-
-## 7. Các kiểu truy hồi thường gặp
-
-### 7.1. Phụ thuộc số hạng ngay trước
-
-$$
-a_0=3,\qquad a_{n+1}=2a_n+1.
-$$
-
-Các số hạng đầu:
-
-$$
-3,7,15,31,63,\ldots.
-$$
-
-### 7.2. Phụ thuộc nhiều số hạng trước
-
-Fibonacci dùng hai số hạng trước. Những quy tắc khác có thể cần ba hoặc nhiều số hạng, nên trạng thái tính toán phải giữ đủ thông tin quá khứ cần thiết.
-
-### 7.3. Phụ thuộc cả chỉ số
-
-$$
-t_0=0,\qquad t_{n+1}=t_n+(n+1).
-$$
-
-Số tăng thêm không cố định mà phụ thuộc $n$. Các số hạng là
-
-$$
-0,1,3,6,10,15,\ldots.
-$$
-
-### 7.4. Truy hồi phi tuyến
-
-$$
-u_0=0,\qquad u_{n+1}=u_n^2+1.
-$$
-
-Các số hạng đầu là
-
-$$
-0,1,2,5,26,\ldots.
-$$
-
-Bình phương tạo ra một quy tắc phi tuyến. Truy hồi không chỉ giới hạn ở việc cộng hoặc nhân với các hằng số.
-
-### 7.5. Phụ thuộc một chỉ số nhỏ hơn nhưng không liền trước
-
-Đặt
-
-$$
-B(0)=0,\qquad B(n)=1+B(\lfloor n/2\rfloor)\quad(n\ge1).
-$$
-
-Quy tắc đếm số lần chia nguyên liên tiếp cho $2$ để đưa một số dương về $0$. Vì $\lfloor n/2\rfloor<n$ với $n\ge1$, mỗi lần truy về một chỉ số nhỏ hơn.
-
-Với $n>0$:
-
-$$
-B(n)=\lfloor\log_2 n\rfloor+1.
-$$
-
-Đó cũng là số bit của biểu diễn nhị phân chuẩn của số dương $n$. Giá trị $B(0)=0$ ở đây là quy ước đếm số bước, không phải số chữ số trong cách viết `0`.
-
-Ví dụ này cho thấy một truy hồi có thể dựa trên thứ tự giảm của chỉ số, thay vì chỉ dựa trên một số lượng cố định các số hạng liền trước.
-
-## 8. Từ công thức tường minh sang truy hồi bằng sai phân
-
-Giả sử biết
-
-$$
-a_n=f(n).
-$$
-
-Nếu làm việc trong một miền có phép trừ phù hợp, ta có thể tính sai phân
-
-$$
-a_{n+1}-a_n=f(n+1)-f(n).
-$$
-
-Từ đó xây dựng quy tắc cập nhật cùng giá trị ban đầu $a_0=f(0)$.
-
-### Ví dụ: dãy bình phương
-
-Với $a_n=n^2$:
-
-$$
-a_{n+1}-a_n=(n+1)^2-n^2=2n+1.
-$$
-
-Do đó có mô tả tương đương:
-
-$$
-a_0=0,\qquad a_{n+1}=a_n+2n+1\quad(n\ge0).
-$$
-
-Các bước đầu:
-
-$$
-0\xrightarrow{+1}1\xrightarrow{+3}4\xrightarrow{+5}9\xrightarrow{+7}16.
-$$
-
-Điều kiện đầu phải được đưa vào cùng quy tắc. Chỉ công thức sai phân chưa phân biệt được $n^2$ với $n^2+C$.
-
-### Ví dụ: nhân theo tỉ lệ
-
-Nếu $a_n=3\cdot2^n$, ta có
-
-$$
-a_{n+1}=2a_n,\qquad a_0=3.
-$$
-
-Trong trường hợp này, quy tắc dùng phép nhân thay vì sai phân cộng là cách mô tả gọn hơn.
-
-## 9. Từ truy hồi sang công thức: khai triển và chứng minh
-
-Xét
-
-$$
-a_0=3,\qquad a_{n+1}=2a_n+1.
-$$
-
-Một vài bước khai triển:
-
-$$
-a_1=2\cdot3+1,
-$$
-
-$$
-a_2=2(2\cdot3+1)+1=2^2\cdot3+2+1,
-$$
-
-$$
-a_3=2^3\cdot3+2^2+2+1.
-$$
-
-Có thể nhận ra công thức
-
-$$
-a_n=4\cdot2^n-1.
-$$
-
-Một cách suy ra gọn là đổi biến:
-
-$$
-b_n=a_n+1.
-$$
-
-Khi đó
-
-$$
-b_{n+1}=a_{n+1}+1=2a_n+2=2b_n,
-$$
-
-và $b_0=4$. Suy ra $b_n=4\cdot2^n$, nên $a_n=4\cdot2^n-1$.
-
-### Chứng minh bằng quy nạp
-
-Cơ sở $n=0$:
-
-$$
-4\cdot2^0-1=3=a_0.
-$$
-
-Giả sử $a_n=4\cdot2^n-1$. Khi ấy:
-
-$$
-a_{n+1}=2a_n+1
-=2(4\cdot2^n-1)+1
-=4\cdot2^{n+1}-1.
-$$
-
-Vậy công thức đúng với mọi $n\ge0$.
-
-Việc nhận mẫu từ một vài số hạng giúp đề xuất công thức. Bước quy nạp mới là phần chứng minh cho mọi chỉ số.
-
-## 10. Kiểm tra một công thức bằng điều kiện đầu và truy hồi
-
-Để chứng minh một công thức $c_n$ mô tả dãy đã cho, có thể kiểm tra:
-
-1. $c_n$ thỏa tất cả điều kiện đầu.
-2. $c_n$ thỏa quy tắc truy hồi trên toàn bộ miền áp dụng.
-3. Quy tắc và điều kiện đầu xác định duy nhất dãy.
-
-Khi ấy $(c_n)$ phải là chính dãy đang xét.
-
-### Ví dụ: tổng tích lũy các số tự nhiên
-
-Cho
-
-$$
-t_0=0,\qquad t_{n+1}=t_n+(n+1).
-$$
-
-Đề xuất
-
-$$
-c_n=\frac{n(n+1)}2.
-$$
-
-Điều kiện đầu: $c_0=0$.
-
-Kiểm tra truy hồi:
-
-$$
-\begin{aligned}
-c_n+(n+1)
-&=\frac{n(n+1)}2+(n+1)\\
-&=\frac{(n+1)(n+2)}2\\
-&=c_{n+1}.
-\end{aligned}
-$$
-
-Vậy $t_n=n(n+1)/2$.
-
-### Chỉ khớp điều kiện đầu là chưa đủ
-
-Với dãy $a_0=3,a_{n+1}=2a_n+1$, công thức sai $c_n=3\cdot2^n$ vẫn khớp $c_0=3$.
-
-Nhưng
-
-$$
-c_{n+1}=3\cdot2^{n+1}
-$$
-
-khác
-
-$$
-2c_n+1=3\cdot2^{n+1}+1.
-$$
-
-Do đó công thức không thỏa truy hồi. Hai phần kiểm tra có vai trò riêng và đều cần thiết.
-
-## 11. Không thể suy ra duy nhất quy luật từ một đoạn hữu hạn
-
-Bốn số đầu
-
-$$
-1,3,5,7
-$$
-
-gợi ý công thức $a_n=2n+1$ với $n\ge0$. Nhưng dãy
-
-$$
-b_n=2n+1+n(n-1)(n-2)(n-3)
-$$
-
-cũng có đúng bốn số đầu ấy, vì tích thêm vào bằng $0$ tại $n=0,1,2,3$.
-
-Tại $n=4$:
-
-$$
-a_4=9,
-$$
-
-$$
-b_4=9+4\cdot3\cdot2\cdot1=33.
-$$
-
-Vậy một đoạn đầu hữu hạn không xác định duy nhất một dãy vô hạn nếu chưa hạn chế lớp quy luật được phép dùng.
-
-Trong bài toán tìm quy luật, cần phân biệt:
-
-- Giả thuyết hợp lý về mẫu dữ liệu.
-- Định nghĩa chính thức của dãy.
-- Chứng minh một công thức đúng với định nghĩa ấy.
-
-Nếu đề bài đã nói dãy là một cấp số cộng, giả thiết đó thu hẹp lớp mô hình. Nếu chỉ đưa vài số rồi yêu cầu đoán, nhiều cách tiếp tục có thể cùng phù hợp.
-
-## 12. Chuyển chỉ số bắt đầu từ $0$ sang $1$
-
-Giả sử
-
-$$
-a_n=2n+1,\qquad n\ge0.
-$$
-
-Muốn mô tả cùng thứ tự giá trị nhưng bắt đầu từ chỉ số $1$, đặt
-
-$$
-b_n=a_{n-1},\qquad n\ge1.
-$$
-
-Khi đó
-
-$$
-b_n=2(n-1)+1=2n-1.
-$$
-
-Hai cách ghi:
-
-$$
-a_0=1,\ a_1=3,\ a_2=5,\ldots,
-$$
-
-$$
-b_1=1,\ b_2=3,\ b_3=5,\ldots.
-$$
-
-Truy hồi tương ứng là
-
-$$
-b_1=1,\qquad b_{n+1}=b_n+2\quad(n\ge1).
-$$
-
-Không thể chỉ đổi nhãn số hạng đầu rồi giữ nguyên mọi công thức theo $n$. Khi đổi chỉ số, cần đổi cả công thức, điều kiện đầu và miền áp dụng.
-
-Với dãy hữu hạn có $N$ số hạng đánh số từ $0$, các chỉ số là $0$ đến $N-1$. Quy tắc tính $a_{n+1}$ từ $a_n$ chỉ cần áp dụng cho $0\le n<N-1$.
-
-## 13. Tính số hạng bằng lặp
-
-Với truy hồi bậc nhất
-
-$$
-a_0=A,\qquad a_{n+1}=\Phi(n,a_n),
-$$
-
-có thể tìm số hạng thứ $n$ như sau:
-
-```text
-nthTerm(n, initial, next):
-    require n >= 0
-    current = initial
-
-    for i from 0 to n - 1:
-        current = next(i, current)
-
-    return current
-```
-
-Bất biến: trước vòng lặp tại chỉ số $i$, `current` bằng $a_i$. Sau cập nhật, nó bằng $a_{i+1}$.
-
-Nếu $n=0$, không có vòng lặp và kết quả là điều kiện đầu. Nếu cần $a_n$, có đúng $n$ lần cập nhật từ $a_0$, không phải $n+1$ lần.
-
-### Sinh $N$ số hạng đầu
-
-Cần phân biệt yêu cầu tìm $a_N$ với yêu cầu trả $N$ số hạng đầu. Nếu bắt đầu từ $0$, $N$ số hạng đầu là
-
-$$
-a_0,a_1,\ldots,a_{N-1}.
-$$
-
-Với $N=0$, kết quả là dãy rỗng. Với $N=1$, chỉ cần điều kiện đầu và không cần áp dụng truy hồi.
-
-Các trường hợp biên này là nguồn thường gặp của lỗi lệch một đơn vị trong vòng lặp.
-
-## 14. Truy hồi toán học không bắt buộc cài đặt bằng hàm đệ quy
-
-Công thức Fibonacci gợi ý một hàm gọi lại chính nó:
-
-```text
+~~~text
 fib(n):
-    if n == 0: return 0
-    if n == 1: return 1
-    return fib(n - 1) + fib(n - 2)
-```
+    if n == 0:
+        return 0
+    if n == 1:
+        return 1
 
-Cách viết trực tiếp này tính lặp nhiều bài toán con. Ví dụ `fib(n - 2)` xuất hiện cả trong nhánh đầu lẫn nhánh sau, và sự lặp tiếp tục ở những mức thấp hơn. Số lời gọi tăng theo hàm mũ.
+    previous = 0
+    current = 1
+    for i from 2 to n:
+        next = previous + current
+        previous = current
+        current = next
+    return current
+~~~
 
-Có thể giữ hai số hạng gần nhất và tính theo vòng lặp:
+Thuật toán lặp trên tính \(F_n\) trong \(O(n)\) phép cộng và dùng \(O(1)\) biến phụ (không tính kích thước bit của các số nguyên). Một cài đặt đệ quy trực tiếp gọi lại hai nhánh có thể tính lặp nhiều giá trị Fibonacci và tốn thời gian tăng theo hàm mũ nếu không ghi nhớ kết quả.
 
-```java
-import java.math.BigInteger;
+## 6. Từ truy hồi đến công thức tường minh
 
-static BigInteger fibonacci(int n) {
-    if (n < 0) {
-        throw new IllegalArgumentException("n must be nonnegative");
-    }
+Một cách thường dùng để tìm công thức tường minh là khai triển truy hồi qua nhiều bước, nhận ra quy luật rồi kiểm tra bằng quy nạp.
 
-    BigInteger a = BigInteger.ZERO;
-    BigInteger b = BigInteger.ONE;
+Xét:
 
-    for (int i = 0; i < n; i++) {
-        BigInteger next = a.add(b);
-        a = b;
-        b = next;
-    }
+\[
+a_0=2,\qquad a_{n+1}=a_n+3
+\]
 
-    return a;
-}
-```
+Khai triển:
 
-Trước vòng lặp thứ $i$, bất biến là
+\[
+a_1=2+3
+\]
 
-$$
-a=F_i,\qquad b=F_{i+1}.
-$$
+\[
+a_2=(2+3)+3=2+2\cdot3
+\]
 
-Sau cập nhật, cặp trở thành $(F_{i+1},F_{i+2})$. Sau $n$ vòng, trả $a=F_n$.
+\[
+a_3=2+3+3+3=2+3\cdot3
+\]
 
-Cách này thực hiện $O(n)$ phép cộng và chỉ giữ một số lượng cố định các số nguyên. Không nên gọi đó là bộ nhớ hằng số theo bit: giá trị Fibonacci tăng và số bit của các số đang giữ cũng tăng.
+Ta dự đoán:
 
-Dùng `BigInteger` giữ phép tính đúng trên số nguyên không bị giới hạn bởi miền `int`. Chẳng hạn $F_{47}=2971215073$ đã vượt giá trị dương lớn nhất của `int`, dù quy tắc toán học vẫn hoàn toàn hợp lệ.
+\[
+a_n=2+3n
+\]
 
-## 15. So sánh hai cách mô tả khi phân tích thuật toán
+Để chứng minh, dùng quy nạp:
 
-| Khía cạnh | Công thức tường minh | Quy tắc truy hồi |
+**Cơ sở:** với \(n=0\), \(a_0=2=2+3\cdot0\).
+
+**Bước quy nạp:** giả sử \(a_n=2+3n\). Khi đó:
+
+\[
+a_{n+1}=a_n+3=(2+3n)+3
+=2+3(n+1)
+\]
+
+Mệnh đề đúng với \(n+1\). Vậy công thức đúng với mọi \(n\ge0\).
+
+### Truy hồi cộng một hằng số
+
+Với:
+
+\[
+a_0=A,\qquad a_{n+1}=a_n+c
+\]
+
+ta có:
+
+\[
+a_n=A+cn
+\]
+
+### Truy hồi nhân với một hằng số
+
+Với:
+
+\[
+a_0=A,\qquad a_{n+1}=r a_n
+\]
+
+ta có:
+
+\[
+a_n=Ar^n
+\]
+
+### Truy hồi vừa nhân vừa cộng
+
+Xét:
+
+\[
+a_0=A,\qquad a_{n+1}=r a_n+c
+\]
+
+Khai triển một vài bước:
+
+\[
+a_1=rA+c
+\]
+
+\[
+a_2=r(rA+c)+c=r^2A+rc+c
+\]
+
+\[
+a_3=r^3A+r^2c+rc+c
+\]
+
+Với \(r\ne1\), tổng cấp số nhân cho:
+
+\[
+a_n=r^nA+c(1+r+\cdots+r^{n-1})
+\]
+
+Do đó:
+
+\[
+a_n=r^nA+c\frac{r^n-1}{r-1}
+\]
+
+Nếu \(r=1\), công thức trở thành:
+
+\[
+a_n=A+cn
+\]
+
+Công thức này hữu ích trong mô hình tăng trưởng có phần giữ lại theo tỉ lệ \(r\) và một lượng tăng cố định \(c\) ở mỗi bước.
+
+## 7. Quy tắc truy hồi trong phân tích thuật toán
+
+Thời gian chạy của thuật toán đệ quy thường được mô tả bằng một truy hồi. Thay vì mô tả giá trị dữ liệu, dãy \(T(n)\) mô tả số bước hoặc chi phí khi đầu vào có kích thước \(n\).
+
+Ví dụ, một thuật toán giảm kích thước đầu vào còn một nửa và thực hiện thêm một lượng công việc hằng số có thể có:
+
+\[
+T(n)=T(n/2)+c
+\]
+
+với \(n\) là lũy thừa của 2 và điều kiện cơ sở \(T(1)=d\). Khai triển:
+
+\[
+T(n)=T(n/2)+c
+=T(n/4)+2c
+=\cdots
+\]
+
+Sau \(\log_2 n\) lần giảm, kích thước còn 1. Vì vậy:
+
+\[
+T(n)=d+c\log_2 n
+\]
+
+và:
+
+\[
+T(n)=\Theta(\log n)
+\]
+
+Ví dụ này cho thấy truy hồi là công cụ để mô tả chi phí của thuật toán. Khi phân tích một thuật toán, cần xác định rõ kích thước bài toán con, số lượng lời gọi đệ quy, chi phí ngoài lời gọi và điều kiện cơ sở.
+
+Một truy hồi có thể mô tả thời gian chạy, bộ nhớ, số lời gọi hoặc số lượng đối tượng được tạo ra. Các đại lượng khác nhau có thể có những truy hồi khác nhau cho cùng một thuật toán.
+
+## 8. Cách kiểm tra một định nghĩa truy hồi
+
+Khi nhận một dãy được cho bằng truy hồi, hãy kiểm tra:
+
+1. **Miền chỉ số:** quy tắc áp dụng từ \(n\) nào? Dãy bắt đầu ở 0 hay 1?
+2. **Bậc truy hồi:** số hạng mới phụ thuộc vào bao nhiêu số hạng trước?
+3. **Điều kiện ban đầu:** đã cung cấp đủ số hạng để bắt đầu tính chưa?
+4. **Tính xác định:** mỗi bước có tạo đúng một số hạng mới không?
+5. **Tính hợp lệ:** phép toán có xác định trên miền giá trị đã chọn không?
+6. **Một vài số hạng đầu:** tính thủ công để phát hiện lỗi lệch chỉ số hoặc sai điều kiện ban đầu.
+
+Ví dụ, quy tắc:
+
+\[
+a_n=a_{n-1}+a_{n-2}
+\]
+
+không xác định được dãy nếu chưa cho hai giá trị ban đầu và chưa nêu chỉ số bắt đầu áp dụng.
+
+## 9. Cài đặt dãy bằng vòng lặp và đệ quy
+
+Một quy tắc truy hồi có thể được triển khai theo hai hướng phổ biến.
+
+### Tính lặp từ dưới lên
+
+Ta bắt đầu từ các điều kiện ban đầu, sau đó tính các số hạng theo thứ tự tăng của chỉ số. Cách này thường tránh tính lại cùng một giá trị.
+
+~~~text
+a[0] = initialValue
+for n from 0 to target - 1:
+    a[n + 1] = nextValue(a[n], n)
+~~~
+
+Nếu chỉ cần một số hạng gần nhất, có thể lưu một số biến thay vì toàn bộ mảng.
+
+### Tính đệ quy từ trên xuống
+
+Ta định nghĩa hàm tính \(a_n\) bằng cách gọi các giá trị trước đó:
+
+~~~text
+sequence(n):
+    if n is a base index:
+        return initial value
+    return recurrence(sequence(n - 1), ...)
+~~~
+
+Cách viết này gần với định nghĩa toán học, nhưng cần xem xét số lần gọi, độ sâu ngăn xếp và khả năng tính lặp. Có thể dùng bộ nhớ đệm (memoization) để lưu các kết quả đã tính.
+
+### Chọn cách triển khai
+
+| Cách tính | Điểm mạnh | Điều cần chú ý |
 |---|---|---|
-| Dữ liệu được nêu | Chỉ số và công thức cho số hạng | Điều kiện đầu và quy tắc cập nhật |
-| Cách hiểu tự nhiên | Giá trị tại một vị trí | Quá trình tạo ra các giá trị |
-| Tính một số hạng riêng | Có thể thuận tiện nếu công thức dễ tính | Có thể cần tính các trạng thái trước hoặc dùng thuật toán khác |
-| Sinh liên tiếp nhiều số hạng | Có thể tính lại những phần chung | Thường tận dụng trạng thái đã có |
-| Chứng minh tương đương | Kiểm tra điều kiện đầu và truy hồi hoặc biến đổi đại số | Dùng tính duy nhất và quy nạp |
-| Chi phí | Phụ thuộc các phép toán thật sự trong công thức | Phụ thuộc thuật toán thực hiện và số trạng thái được tính |
+| Công thức tường minh | Tính trực tiếp số hạng | Có thể khó tìm hoặc có phép tính số học lớn |
+| Lặp từ dưới lên | Tránh tính lặp, kiểm soát bộ nhớ | Cần duyệt qua các chỉ số trước đó |
+| Đệ quy trực tiếp | Thể hiện cấu trúc truy hồi tự nhiên | Có thể gọi lặp và dùng nhiều ngăn xếp |
+| Đệ quy có ghi nhớ | Giữ cách viết đệ quy và tránh tính lại | Cần bộ nhớ lưu kết quả |
 
-Một công thức có lũy thừa lớn không tự có chi phí cố định. Một truy hồi cũng không tự bắt buộc phải dùng cách đệ quy chậm. Cần phân tích số bước, độ lớn số và dữ liệu trung gian của thuật toán cụ thể.
+Không có một cách triển khai tốt nhất cho mọi dãy. Lựa chọn phụ thuộc vào việc cần một số hạng hay nhiều số hạng, có công thức tường minh hay không, kích thước đầu vào và giới hạn bộ nhớ.
 
-Công thức tường minh và truy hồi nên được xem là hai cách mô tả cùng một đối tượng khi đã chứng minh được chúng khớp nhau, thay vì hai loại dãy tách biệt hoàn toàn.
+## 10. Những lỗi thường gặp
 
-## 16. Các lỗi thường gặp
+- **Không nêu chỉ số bắt đầu:** \(a_0\) và \(a_1\) có thể là hai giá trị khác nhau.
+- **Thiếu điều kiện ban đầu:** truy hồi không đủ dữ liệu để xác định dãy duy nhất.
+- **Thiếu một giá trị ban đầu cho truy hồi bậc cao:** truy hồi bậc hai thường cần hai giá trị liên tiếp.
+- **Sai miền áp dụng:** công thức \(a_n=a_{n-1}+a_{n-2}\) chỉ bắt đầu sau khi hai số hạng trước đã được xác định.
+- **Nhầm công thức tường minh với truy hồi:** công thức tường minh dùng chỉ số để tính trực tiếp; truy hồi dùng các số hạng trước.
+- **Ngoại suy từ vài số hạng đầu:** nhiều dãy khác nhau có thể bắt đầu bằng cùng một đoạn hữu hạn.
+- **Không kiểm tra công thức tìm được:** sau khi đoán công thức từ truy hồi, cần chứng minh, thường bằng quy nạp.
+- **Tính lặp lại trong đệ quy:** lời gọi đệ quy trực tiếp có thể tính lại cùng một số hạng nhiều lần.
+- **Bỏ qua độ lớn số:** số phép toán có thể tuyến tính theo \(n\), nhưng số bit cần lưu cho \(a_n\) vẫn có thể tăng theo \(n\).
 
-| Lỗi | Cách sửa |
-|---|---|
-| Không ghi chỉ số bắt đầu | Nêu rõ $n\ge0$, $n\ge1$ hoặc miền hữu hạn. |
-| Chỉ đưa truy hồi mà thiếu điều kiện đầu | Bổ sung đủ thông tin để xác định dãy cụ thể. |
-| Đếm đủ điều kiện đầu nhưng bỏ qua miền xác định của phép tính | Kiểm tra mọi bước cập nhật đều có nghĩa và thuộc tập giá trị. |
-| Khớp vài số hạng rồi coi công thức đã được chứng minh | Dùng quy nạp hoặc kiểm tra điều kiện đầu và truy hồi trên mọi chỉ số. |
-| Đổi từ chỉ số $0$ sang $1$ mà giữ nguyên công thức | Thực hiện phép thay chỉ số đầy đủ. |
-| Muốn $N$ số hạng nhưng tính đến $a_N$ khi bắt đầu từ $0$ | $N$ số hạng đầu kết thúc tại $a_{N-1}$. |
-| Đồng nhất truy hồi với hàm đệ quy trong mã | Có thể dùng vòng lặp, lưu kết quả hoặc phương pháp khác. |
-| Coi mọi phép toán trên số lớn là hằng thời gian | Tính thêm chi phí theo độ dài biểu diễn khi cần. |
+## 11. Tự kiểm tra
 
-## 17. Bài tập tự kiểm tra
+**Bài 1.** Cho \(a_n=6+2n\), \(n\ge0\). Tính \(a_0,a_1,a_4\).
 
-### Bài 1: Chuyển sang truy hồi
+\[
+a_0=6,\qquad a_1=8,\qquad a_4=14
+\]
 
-Cho $a_n=5n-2$ với $n\ge0$. Hãy viết điều kiện đầu và truy hồi bậc nhất.
+**Bài 2.** Cho \(a_0=3\), \(a_{n+1}=2a_n\). Hãy viết bốn số hạng đầu và công thức tường minh.
 
-**Lời giải:**
+Dãy là \(3,6,12,24,\ldots\), với:
 
-$$
-a_0=-2,\qquad a_{n+1}=a_n+5\quad(n\ge0).
-$$
+\[
+a_n=3\cdot2^n
+\]
 
-### Bài 2: Tìm công thức và chứng minh
+**Bài 3.** Truy hồi \(F_n=F_{n-1}+F_{n-2}\) cần bao nhiêu điều kiện ban đầu?
 
-Cho $b_0=4$, $b_{n+1}=b_n+3$. Tìm công thức tường minh.
+Cần hai điều kiện ban đầu liên tiếp, chẳng hạn \(F_0\) và \(F_1\), vì mỗi số hạng mới phụ thuộc vào hai số hạng trước.
 
-**Lời giải:** $b_n=4+3n$. Cơ sở $n=0$ đúng. Nếu đúng tại $n$ thì $b_{n+1}=4+3n+3=4+3(n+1)$, nên đúng với mọi $n\ge0$.
+**Bài 4.** Tìm công thức tường minh cho:
 
-### Bài 3: Kiểm tra điều kiện đầu
+\[
+a_0=4,\qquad a_{n+1}=a_n+5
+\]
 
-Quy tắc $c_{n+2}=c_{n+1}+c_n$ với chỉ $c_0=1$ có xác định duy nhất dãy không?
+Ta có:
 
-**Lời giải:** Không. Chưa biết $c_1$. Chọn $c_1=0$ hoặc $c_1=1$ cho hai dãy khác nhau cùng thỏa thông tin đã nêu.
+\[
+a_n=4+5n
+\]
 
-### Bài 4: Tính một truy hồi phụ thuộc chỉ số
+**Bài 5.** Giải truy hồi:
 
-Cho $t_0=0$, $t_{n+1}=t_n+2n+1$. Tính $t_1,t_2,t_3,t_4$ và nêu công thức.
+\[
+T(1)=1,\qquad T(n)=T(n/2)+2
+\]
 
-**Lời giải:** Các giá trị là $1,4,9,16$. Công thức là $t_n=n^2$, có thể kiểm tra bằng sai phân $(n+1)^2-n^2=2n+1$ và điều kiện đầu.
+với \(n\) là lũy thừa của 2.
 
-### Bài 5: Đổi chỉ số
+Mỗi lần giảm một nửa kích thước, chi phí tăng thêm 2. Có \(\log_2n\) lần giảm để đến 1, nên:
 
-Dãy $a_n=3n+2$ bắt đầu từ $n=0$. Đặt $b_n=a_{n-1}$ với $n\ge1$. Tìm $b_n$.
+\[
+T(n)=1+2\log_2n=\Theta(\log n)
+\]
 
-**Lời giải:**
+**Bài 6.** Vì sao chỉ biết ba số hạng đầu chưa đủ để xác định duy nhất một dãy?
 
-$$
-b_n=3(n-1)+2=3n-1.
-$$
+Vì có thể tồn tại nhiều công thức hoặc quy tắc truy hồi khác nhau tạo ra cùng ba số hạng đầu nhưng khác nhau ở các chỉ số tiếp theo. Cần đặc tả đầy đủ công thức hoặc quy tắc cùng miền chỉ số và điều kiện ban đầu.
 
-Số hạng đầu $b_1=2$ khớp với $a_0$.
-
-### Bài 6: Phân biệt yêu cầu số lượng
-
-Một dãy bắt đầu tại $a_0$. Muốn trả $6$ số hạng đầu cần những chỉ số nào? Muốn tính $a_6$ bằng truy hồi bậc nhất từ $a_0$ cần bao nhiêu lần cập nhật?
-
-**Lời giải:** Sáu số hạng đầu có chỉ số $0$ đến $5$. Để đạt $a_6$ từ $a_0$ cần sáu lần cập nhật.
-
-### Bài 7: Bác bỏ việc suy ra duy nhất từ dữ liệu
-
-Hai công thức $a_n=2n+1$ và $b_n=2n+1+n(n-1)(n-2)(n-3)$ có cùng bốn số hạng đầu khi bắt đầu từ $0$. Chúng có xác định cùng dãy không?
-
-**Lời giải:** Không. Tại $n=4$, hai giá trị là $9$ và $33$. Khớp đoạn đầu chưa đủ chứng minh bằng nhau với mọi chỉ số.
-
-## 18. Cách chọn và kiểm chứng một mô tả dãy
-
-Trước hết ghi rõ tập chỉ số và tập giá trị. Nếu dùng công thức tường minh, kiểm tra miền xác định và cách gắn chỉ số với số hạng đầu. Nếu dùng truy hồi, nêu điều kiện đầu, phạm vi áp dụng và lý do mỗi bước tạo được duy nhất một giá trị tiếp theo.
-
-Khi có hai mô tả, hãy chứng minh chúng khớp bằng điều kiện đầu và quy tắc truy hồi hoặc bằng quy nạp. Khi chuyển sang thuật toán, tiếp tục xác định số lần cập nhật, thông tin cần lưu và độ lớn của các số. Những bước ấy nối định nghĩa toán học với một cách tính có thể kiểm tra tính đúng đắn một cách rõ ràng.
+Công thức tường minh và quy tắc truy hồi là hai cách nhìn bổ sung cho cùng một dãy. Công thức tường minh thuận tiện khi cần truy cập trực tiếp một số hạng; truy hồi mô tả rõ cách trạng thái tiến triển từ bước này sang bước tiếp theo. Khi kết hợp định nghĩa chính xác, điều kiện ban đầu, quy nạp và phân tích chi phí, ta có thể dùng dãy để mô hình hóa dữ liệu, chứng minh tính đúng đắn và phân tích thuật toán.

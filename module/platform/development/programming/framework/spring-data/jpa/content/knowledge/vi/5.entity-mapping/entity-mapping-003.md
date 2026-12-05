@@ -327,10 +327,15 @@ Quy tắc quan trọng là ghi đè access phải rõ ràng và chỉ áp dụng
 Entity có thể mặc định property access nhưng một field được ánh xạ trực tiếp:
 
 ```java
+import jakarta.persistence.Transient;
+
 @Entity
 @Access(AccessType.PROPERTY)
 public class ExternalReference {
     private Long id;
+
+    @Access(AccessType.FIELD)
+    @Column(name = "reference_code")
     private String referenceCode;
 
     @Id
@@ -342,9 +347,14 @@ public class ExternalReference {
         this.id = id;
     }
 
-    @Access(AccessType.FIELD)
-    @Column(name = "reference_code")
-    private String referenceCode;
+    @Transient
+    public String getReferenceCode() {
+        return referenceCode;
+    }
+
+    public void setReferenceCode(String referenceCode) {
+        this.referenceCode = referenceCode;
+    }
 }
 ```
 

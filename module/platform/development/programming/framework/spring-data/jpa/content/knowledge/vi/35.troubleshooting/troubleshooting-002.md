@@ -38,7 +38,7 @@ Khi tạo Spring repository proxy, lỗi có thể nằm sâu trong chuỗi `Bea
 - **Phương thức repository** đang được tạo hoặc thực thi: ví dụ `findByEmail`.
 - **Đường dẫn đã phân giải được**: nếu có, giúp biết parser đã đi đúng đến đâu.
 
-Trong Spring Data Commons 3.x (thường đi với Spring Boot 3.x), class này ở `org.springframework.data.mapping.PropertyReferenceException`. API Spring Data Commons 4.x có thay đổi vị trí package sang `org.springframework.data.core.PropertyReferenceException`. Vì vậy nếu cần import trực tiếp trong test hoặc mã xử lý lỗi, **tra API đúng phiên bản dependency**; đừng sao chép import từ một phiên bản khác.
+Trong Spring Data Commons 3.x (thường đi với Spring Boot 3.x), class này nằm ở `org.springframework.data.mapping.PropertyReferenceException`. Khi cần import trực tiếp trong test hoặc mã xử lý lỗi, **tra API đúng phiên bản dependency** của dự án đang dùng.
 
 ## 2. Derived query khớp với property của entity, không phải cột database
 
@@ -459,5 +459,4 @@ Giả sử log có `Could not create query for ... CustomerRepository.findByEmai
 2. Spring Data Commons, *Defining Query Methods → Property Expressions và Reserved Method Names*: https://docs.spring.io/spring-data/jpa/reference/repositories/query-methods-details.html
 3. Spring Data JPA, *Repository Query Keywords*: https://docs.spring.io/spring-data/jpa/reference/repositories/query-keywords-reference.html
 4. Spring Data Commons 3.5 API, `PropertyReferenceException`: https://docs.spring.io/spring-data/commons/docs/3.5.x/api/org/springframework/data/mapping/PropertyReferenceException.html
-5. Spring Data Commons 4.x API, `PropertyReferenceException`: https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/core/PropertyReferenceException.html
-6. Spring Data JPA, *Sorting*: https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html#jpa.query-methods.sorting
+5. Spring Data JPA, *Sorting*: https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html#jpa.query-methods.sorting

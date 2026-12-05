@@ -1,111 +1,137 @@
 # Đệ quy có ghi nhớ so với tính bảng theo thứ tự phụ thuộc
 
-Quy hoạch động giải các bài toán có những trạng thái con lặp lại bằng cách lưu kết quả đã tính để tránh giải cùng một trạng thái nhiều lần. Có hai cách tổ chức phổ biến: **đệ quy có ghi nhớ** (memoization), bắt đầu từ trạng thái cần trả lời rồi tính các trạng thái phụ thuộc khi cần; và **tính bảng** (tabulation), xác định thứ tự trước rồi tính lần lượt các trạng thái từ nhỏ đến lớn.
+Khi đã định nghĩa được trạng thái và công thức chuyển của một bài toán quy hoạch động, ta vẫn cần chọn cách tính các trạng thái. Hai cách phổ biến là **đệ quy có ghi nhớ** (top-down với memoization) và **tính bảng từ dưới lên** (bottom-up với tabulation). Cả hai có thể giải cùng một hệ thức truy hồi và cho cùng kết quả, nhưng khác nhau ở cách tìm trạng thái cần tính, thứ tự đánh giá phụ thuộc và cách sử dụng bộ nhớ.
 
-Hai cách có thể tính cùng một hệ trạng thái và cho cùng kết quả, nhưng khác nhau ở cách khám phá trạng thái, thứ tự thực thi, chi phí ngăn xếp và lượng bảng cần lưu. Điều quyết định tính đúng đắn của tính bảng là thứ tự phải bảo đảm mọi trạng thái phụ thuộc đã được tính trước khi dùng nó. Điều quyết định hiệu quả của memoization là mỗi trạng thái chỉ được tính một lần và các lời gọi đệ quy phải tiến đến trường hợp cơ sở.
+Đệ quy có ghi nhớ bắt đầu từ trạng thái cần trả lời, gọi tiếp các trạng thái phụ thuộc và lưu kết quả để không tính lại. Tính bảng xác định một thứ tự sao cho mọi trạng thái phụ thuộc được tính trước, rồi lần lượt điền kết quả. Điểm quyết định không phải tên gọi hay hình dạng mảng, mà là quan hệ phụ thuộc giữa các trạng thái.
 
-Trong học phần phân tích thuật toán, so sánh hai cách này giúp ta hiểu quan hệ giữa cấu trúc đệ quy, đồ thị phụ thuộc, thời gian và bộ nhớ. Việc chọn cách triển khai cần dựa trên số trạng thái thực sự cần đến, cấu trúc phụ thuộc và giới hạn ngăn xếp hoặc bộ nhớ của hệ thống.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ta phân tích cả tính đúng đắn, thời gian, bộ nhớ và khả năng mở rộng của thuật toán. Bài học này xây dựng hai cách triển khai từ cùng một mô hình trạng thái, biểu diễn quan hệ phụ thuộc bằng đồ thị không chu trình, so sánh số trạng thái được tính, chi phí ngăn xếp và khả năng nén bộ nhớ, rồi đưa ra tiêu chí chọn phương pháp phù hợp.
 
-## 1. Mô hình trạng thái của quy hoạch động
+## 1. Cùng một bài toán con, hai cách đánh giá
 
-Một bài toán quy hoạch động thường được mô tả bằng các thành phần:
-
-- **Trạng thái:** một cấu hình con đủ thông tin để xác định bài toán nhỏ hơn cần giải.
-- **Giá trị trạng thái:** kết quả cần tính cho cấu hình đó, chẳng hạn chi phí nhỏ nhất, số cách hoặc độ dài lớn nhất.
-- **Quan hệ chuyển:** công thức tính trạng thái hiện tại từ một hay nhiều trạng thái khác.
-- **Trường hợp cơ sở:** trạng thái có kết quả biết trước và không cần chuyển tiếp.
-- **Thứ tự phụ thuộc:** quan hệ cho biết trạng thái nào phải được giải trước trạng thái nào.
-
-Ví dụ, với dãy Fibonacci:
+Giả sử bài toán có các trạng thái \(s\in S\). Giá trị tại một trạng thái được xác định từ một số trạng thái phụ thuộc:
 
 \[
-F(0)=0,\qquad F(1)=1,
+dp[s]=F_s(dp[p_1],dp[p_2],\ldots,dp[p_k]),
 \]
+
+trong đó \(p_1,\ldots,p_k\) là các trạng thái cần có kết quả trước khi tính \(s\).
+
+Hai cách triển khai khác nhau ở cách đi qua tập trạng thái:
+
+- **Top-down:** bắt đầu từ trạng thái đích cần trả lời; khi tính một trạng thái, gọi đệ quy các trạng thái phụ thuộc; lưu kết quả sau khi tính xong.
+- **Bottom-up:** bắt đầu từ các trạng thái cơ sở; chọn thứ tự đánh giá để mọi trạng thái phụ thuộc đã có kết quả; điền bảng đến trạng thái cần trả lời.
+
+Nếu dùng cùng định nghĩa trạng thái, cùng điều kiện cơ sở và cùng công thức chuyển, hai phương pháp chỉ khác thứ tự và phạm vi trạng thái được đánh giá. Khi cả hai tính cùng các trạng thái, tổng số công việc chuyển tiếp thường có cùng bậc tiệm cận.
+
+## 2. Đồ thị phụ thuộc của quy hoạch động
+
+Ta có thể mô hình hóa các trạng thái thành một đồ thị có hướng:
+
+- Mỗi đỉnh là một trạng thái.
+- Có cạnh từ trạng thái \(s\) đến trạng thái \(p\) nếu tính \(dp[s]\) cần kết quả \(dp[p]\).
+
+Để tính DP theo thứ tự thông thường, đồ thị phụ thuộc phải không có chu trình. Khi đó nó là một đồ thị có hướng không chu trình (DAG). Một thứ tự hợp lệ là thứ tự mà mọi trạng thái phụ thuộc của một đỉnh được xử lý trước đỉnh đó.
+
+Ví dụ, nếu:
 
 \[
-F(n)=F(n-1)+F(n-2),\qquad n\ge 2.
+dp[3]=dp[1]+dp[2],\qquad
+dp[2]=dp[0]+1,\qquad
+dp[1]=dp[0]+1,
 \]
 
-Trạng thái là chỉ số `n`, giá trị trạng thái là `F(n)`, hai trạng thái phụ thuộc là `n-1` và `n-2`, còn `0` và `1` là các trường hợp cơ sở.
+thì trạng thái 3 phụ thuộc vào 1 và 2; cả 1 và 2 phụ thuộc vào 0. Một thứ tự hợp lệ là:
 
-Một công thức chuyển chỉ cho biết cách tính giá trị. Để triển khai đúng, ta còn phải bảo đảm các trạng thái ở vế phải đã có kết quả trước khi thực hiện phép tính.
+~~~text
+0, 1, 2, 3
+~~~
 
-## 2. Đồ thị phụ thuộc giữa các trạng thái
+Thứ tự 0, 2, 1, 3 cũng hợp lệ. Không bắt buộc các trạng thái độc lập phải có một thứ tự duy nhất.
 
-Có thể biểu diễn các trạng thái thành một đồ thị có hướng:
+Điều quan trọng là không được tính trạng thái 3 trước khi cả 1 và 2 đã có kết quả. Với một DP trên chỉ số, thứ tự tăng dần thường đúng; với DP trên tập con, cây, đồ thị hoặc khoảng, thứ tự có thể phức tạp hơn.
 
-- Mỗi đỉnh đại diện cho một trạng thái.
-- Có cạnh `u → v` nếu trạng thái `v` cần giá trị của trạng thái `u` để tính.
-- Vì cạnh đi từ trạng thái phụ thuộc đến trạng thái cần nó, một thứ tự topo của đồ thị sẽ đặt mọi trạng thái phụ thuộc trước trạng thái sử dụng nó.
+## 3. Đệ quy có ghi nhớ (top-down)
 
-Với Fibonacci, các cạnh cần thiết gồm:
+Top-down mô tả trực tiếp cách chia bài toán thành các bài toán con. Khi hàm được gọi với một trạng thái:
 
-```mermaid
-flowchart LR
-    F0[F(0)] --> F2[F(2)]
-    F1[F(1)] --> F2
-    F1 --> F3[F(3)]
-    F2 --> F3
-    F2 --> F4[F(4)]
-    F3 --> F4
-    F3 --> F5[F(5)]
-    F4 --> F5
-```
+1. Kiểm tra trạng thái có phải cơ sở hay không.
+2. Kiểm tra kết quả đã được lưu chưa.
+3. Nếu chưa, tính các trạng thái phụ thuộc.
+4. Kết hợp kết quả, lưu lại và trả về.
 
-Một thứ tự hợp lệ là `F(0), F(1), F(2), F(3), F(4), F(5)`. Khi đó, mỗi giá trị được tính sau các giá trị mà nó cần.
+Mẫu tổng quát:
 
-Trong nhiều bài toán, đồ thị phụ thuộc là một DAG (Directed Acyclic Graph – đồ thị có hướng không chu trình). Điều này thường xảy ra khi mỗi chuyển tiếp làm giảm một thước đo như kích thước tiền tố, số phần tử chưa xử lý hoặc tổng các chỉ số. Nếu có chu trình phụ thuộc, công thức đệ quy thông thường không còn bảo đảm tiến đến trường hợp cơ sở; bài toán có thể cần thuật toán điểm cố định, thuật toán đường đi hoặc một mô hình khác.
+~~~text
+solve(state):
+    if state is a base state:
+        return baseValue(state)
 
-## 3. Đệ quy có ghi nhớ (Memoization)
+    if memo contains state:
+        return memo[state]
 
-Memoization dùng cách viết đệ quy tự nhiên của quan hệ chuyển. Khi một trạng thái được yêu cầu:
+    answer = combine(
+        solve(dependency1(state)),
+        solve(dependency2(state)),
+        ...
+    )
 
-1. Kiểm tra xem trạng thái đó đã có kết quả được lưu chưa.
-2. Nếu đã có, trả kết quả ngay.
-3. Nếu chưa có, giải các trạng thái phụ thuộc bằng lời gọi đệ quy.
-4. Lưu kết quả của trạng thái hiện tại rồi trả về.
+    memo[state] = answer
+    return answer
+~~~
 
-### Ví dụ Fibonacci có ghi nhớ
+Bộ nhớ ghi nhớ thường dùng mảng nếu trạng thái có chỉ số nhỏ, cố định; dùng bảng băm nếu trạng thái là bộ nhiều thành phần hoặc không gian ứng viên thưa. Khóa của bộ nhớ phải nhận diện đúng trạng thái: hai trạng thái khác nhau không được vô tình dùng chung một khóa.
 
-```text
-memo = array of n + 1 entries, initially UNKNOWN
+## 4. Vì sao phải lưu kết quả?
 
+Nếu không ghi nhớ, nhiều lời gọi có thể tính lại cùng một trạng thái. Ví dụ Fibonacci đệ quy trực tiếp:
+
+~~~text
+fib(n):
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
+~~~
+
+Lời gọi fib(n - 2) xuất hiện trong nhiều nhánh. Cây lời gọi có nhiều nhánh trùng lặp, khiến số lời gọi tăng theo hàm mũ.
+
+Thêm bộ nhớ ghi nhớ:
+
+~~~text
 fib(n):
     if n <= 1:
         return n
 
-    if memo[n] is not UNKNOWN:
+    if memo[n] is known:
         return memo[n]
 
     memo[n] = fib(n - 1) + fib(n - 2)
     return memo[n]
-```
+~~~
 
-Lời gọi `fib(n)` chỉ mở rộng các trạng thái cần để tính `F(n)`. Khi `fib(k)` đã được tính, mọi lần gọi sau với cùng `k` dùng lại kết quả đã lưu.
+Mỗi chỉ số \(0,\ldots,n\) chỉ cần tính một lần. Những lần gọi sau chỉ đọc lại kết quả đã lưu. Thời gian giảm xuống \(O(n)\), bộ nhớ ghi nhớ là \(O(n)\).
 
-Nếu tính `F(n)` với `n` không âm, các trạng thái `0, 1, ..., n` đều được truy cập. Mỗi trạng thái được tính tối đa một lần và mỗi trạng thái có không quá hai chuyển tiếp. Vì vậy:
+Ghi nhớ chỉ loại bỏ việc tính lặp lại cùng trạng thái. Nếu một trạng thái có hàng nghìn chuyển tiếp khác nhau, chi phí xét các chuyển tiếp đó vẫn phải được tính.
 
-\[
-T(n)=O(n).
-\]
+## 5. Tính bảng từ dưới lên (bottom-up)
 
-Bảng `memo` cần `O(n)` ô. Độ sâu ngăn xếp đệ quy tối đa là `O(n)`, nên tổng bộ nhớ phụ trợ vẫn là `O(n)`.
+Bottom-up không chờ một lời gọi yêu cầu trạng thái. Ta xác định trước thứ tự hợp lệ và tính lần lượt:
 
-### Memoization chỉ tính trạng thái được yêu cầu
+~~~text
+initialize all base states
 
-Ưu điểm nổi bật của memoization là có thể tránh tính các trạng thái không cần thiết. Nếu một bài toán có một miền trạng thái lớn nhưng trạng thái gốc chỉ phụ thuộc vào một phần nhỏ của miền đó, cách tiếp cận từ trên xuống có thể tiết kiệm thời gian.
+for state in dependency order:
+    dp[state] = combine(
+        dp[dependency1(state)],
+        dp[dependency2(state)],
+        ...
+    )
 
-Ví dụ, một bài toán tối ưu trên đồ thị có thể định nghĩa trạng thái cho mọi cặp đỉnh và mọi tập con, nhưng truy vấn cụ thể chỉ chạm đến một phần của chúng. Memoization chỉ mở rộng các trạng thái có thể đi tới từ trạng thái gốc.
+return dp[target]
+~~~
 
-Tuy nhiên, lợi ích này phụ thuộc cách lưu memo. Nếu cấp phát một mảng dày cho toàn bộ miền trạng thái ngay từ đầu, bộ nhớ vẫn tỷ lệ với toàn bộ miền dù chỉ một phần trạng thái được tính. Dùng bảng băm hoặc cấu trúc thưa có thể lưu riêng những trạng thái đã chạm tới, đổi lại có overhead tra cứu và metadata.
+Với Fibonacci, thứ tự tự nhiên là tăng dần theo chỉ số:
 
-## 4. Tính bảng (Tabulation)
-
-Tabulation thường dùng cách tiếp cận từ dưới lên. Ta khởi tạo các trường hợp cơ sở, sau đó lặp qua các trạng thái theo một thứ tự sao cho mọi trạng thái phụ thuộc đã được tính trước.
-
-### Ví dụ Fibonacci bằng bảng
-
-```text
+~~~text
 fib(n):
     if n <= 1:
         return n
@@ -113,311 +139,420 @@ fib(n):
     dp[0] = 0
     dp[1] = 1
 
-    for i from 2 to n:
+    for i = 2 to n:
         dp[i] = dp[i - 1] + dp[i - 2]
 
     return dp[n]
-```
+~~~
 
-Vòng lặp đi theo thứ tự tăng của `i`. Khi tính `dp[i]`, hai giá trị `dp[i-1]` và `dp[i-2]` đã có sẵn. Mỗi trạng thái được tính một lần, nên thời gian là `O(n)` và bảng cần `O(n)` bộ nhớ.
+Khi tính trạng thái \(i\), hai trạng thái \(i-1\) và \(i-2\) đã có kết quả. Không cần đệ quy hoặc kiểm tra cache ở mỗi lần gọi.
 
-Nếu chỉ cần giá trị Fibonacci cuối cùng, ta không cần giữ toàn bộ bảng:
+## 6. Thứ tự tính phải xuất phát từ quan hệ phụ thuộc
 
-```text
+Không phải lúc nào chỉ số nhỏ hơn cũng là trạng thái phụ thuộc. Ta cần suy ra thứ tự từ công thức chuyển.
+
+Một số ví dụ:
+
+| Dạng trạng thái | Phụ thuộc thường gặp | Thứ tự bottom-up gợi ý |
+|---|---|---|
+| Tiền tố | \(dp[i]\) phụ thuộc \(dp[j]\) với \(j<i\) | Tăng dần \(i\) |
+| Hậu tố | \(dp[i]\) phụ thuộc \(dp[j]\) với \(j>i\) | Giảm dần \(i\) |
+| Khoảng | \(dp[l][r]\) phụ thuộc các khoảng con ngắn hơn | Tăng độ dài khoảng |
+| Tập con | \(dp[mask]\) phụ thuộc mặt nạ có ít phần tử hơn | Tăng số bit bật |
+| Đồ thị DAG | Trạng thái phụ thuộc nằm trước theo cạnh | Thứ tự tô-pô |
+
+Ví dụ với DP khoảng:
+
+\[
+dp[l][r]\text{ phụ thuộc }dp[l][k]\text{ và }dp[k+1][r].
+\]
+
+Hai khoảng con có độ dài nhỏ hơn khoảng \([l,r]\). Vì vậy, ta có thể duyệt độ dài khoảng từ 1 tăng dần, rồi duyệt các điểm bắt đầu \(l\).
+
+Nếu chọn thứ tự sai, thuật toán có thể đọc một ô chưa được tính, hoặc dùng giá trị mặc định mà không nhận ra lỗi.
+
+## 7. Ví dụ chung: Fibonacci bằng hai phương pháp
+
+Định nghĩa trạng thái:
+
+\[
+dp[i]=F(i).
+\]
+
+Điều kiện cơ sở:
+
+\[
+dp[0]=0,\qquad dp[1]=1.
+\]
+
+Chuyển tiếp:
+
+\[
+dp[i]=dp[i-1]+dp[i-2],\qquad i\ge2.
+\]
+
+### 7.1. Top-down
+
+~~~text
+fib(i):
+    if i <= 1:
+        return i
+    if memo[i] is known:
+        return memo[i]
+    memo[i] = fib(i - 1) + fib(i - 2)
+    return memo[i]
+~~~
+
+Nếu lời gọi ban đầu là fib(n), thuật toán đi từ \(n\) xuống các trạng thái phụ thuộc. Mỗi trạng thái được tính một lần và sau đó được tái sử dụng.
+
+### 7.2. Bottom-up
+
+~~~text
 fib(n):
-    if n <= 1:
-        return n
+    dp[0] = 0
+    dp[1] = 1
+    for i = 2 to n:
+        dp[i] = dp[i - 1] + dp[i - 2]
+    return dp[n]
+~~~
 
-    prev2 = 0
-    prev1 = 1
+Thuật toán đi từ trạng thái cơ sở đến trạng thái cần trả lời.
 
-    for i from 2 to n:
-        current = prev1 + prev2
-        prev2 = prev1
-        prev1 = current
+### 7.3. So sánh
 
-    return prev1
-```
+| Thuộc tính | Top-down có ghi nhớ | Bottom-up |
+|---|---|---|
+| Điểm bắt đầu | Trạng thái cần trả lời | Trạng thái cơ sở |
+| Cách tìm phụ thuộc | Gọi đệ quy | Duyệt theo thứ tự đã chọn |
+| Tránh tính lặp | Cache theo trạng thái | Mỗi ô được điền theo thứ tự |
+| Trạng thái được tính | Các trạng thái đạt tới từ lời gọi đầu | Thường là toàn bộ miền bảng đã duyệt |
+| Bộ nhớ phụ | Cache và ngăn xếp gọi hàm | Bảng DP và biến lặp |
+| Rủi ro thường gặp | Đệ quy quá sâu, khóa cache sai | Thứ tự duyệt không hợp lệ |
 
-Phiên bản này vẫn có thời gian `O(n)` nhưng chỉ dùng `O(1)` bộ nhớ phụ trợ theo mô hình từ máy. Ta giữ hai trạng thái gần nhất vì không có bước tương lai nào cần các giá trị cũ hơn.
+Với Fibonacci, mọi trạng thái từ 0 đến \(n\) đều cần thiết, nên cả hai đều có thời gian \(O(n)\). Bottom-up có thể dùng hai biến thay cho bảng để giảm bộ nhớ xuống \(O(1)\).
 
-Các cận `O(n)` thời gian và `O(n)` ô nhớ ở trên đếm số phép cộng và số ô theo mô hình mà phép toán số nguyên vừa một từ được xem là `O(1)`. Nếu tính Fibonacci chính xác với số nguyên độ dài tùy ý, `F(i)` có `Θ(i)` bit. Dùng phép cộng số lớn tuyến tính theo số bit, tổng thời gian của `n` phép cộng là `Θ(n²)` bit thao tác. Bảng lưu toàn bộ `F(0),...,F(n)` cần `Θ(n²)` bit cho payload; cách chỉ giữ hai số gần nhất cần `Θ(n)` bit. Vì vậy, phải nêu mô hình chi phí khi báo cáo độ phức tạp của ví dụ.
+## 8. Khi top-down chỉ tính một phần không gian trạng thái
 
-## 5. Thứ tự tính bảng phải tuân theo phụ thuộc
+Giả sử một bài toán có rất nhiều trạng thái ứng viên nhưng câu trả lời chỉ phụ thuộc vào một vùng nhỏ. Top-down có ghi nhớ chỉ đi theo các phụ thuộc thực sự phát sinh từ trạng thái đích.
 
-Không phải cứ duyệt chỉ số tăng dần là đúng. Thứ tự phải xuất phát từ quan hệ chuyển.
+Ví dụ, trong bài toán đường đi trên lưới có nhiều ô bị chặn, ta chỉ cần biết đường đi từ ô xuất phát đến ô đích. Nếu một số vùng không thể tham gia bất kỳ đường đi hợp lệ nào đến đích, top-down có thể không gọi các trạng thái ở vùng đó.
 
-Giả sử trạng thái `dp[i][j]` phụ thuộc vào:
-
-\[
-dp[i-1][j],\quad dp[i][j-1],\quad dp[i-1][j-1].
-\]
-
-Ta có thể duyệt `i` tăng dần, và với mỗi `i`, duyệt `j` tăng dần. Khi tính `dp[i][j]`:
-
-- `dp[i-1][j]` nằm ở hàng trước, đã tính xong.
-- `dp[i][j-1]` nằm bên trái trong hàng hiện tại, đã tính ở vòng lặp trước.
-- `dp[i-1][j-1]` nằm ở hàng và cột trước, cũng đã tính.
-
-Nếu đảo thứ tự vòng lặp mà một phụ thuộc chưa được tính, thuật toán có thể đọc giá trị chưa khởi tạo hoặc dùng một giá trị sai. Kết quả có thể sai dù công thức chuyển hoàn toàn đúng.
-
-### Thứ tự topo tổng quát
-
-Với một đồ thị phụ thuộc DAG, ta có thể tìm thứ tự topo bằng Kahn hoặc DFS. Sau đó tính giá trị của từng đỉnh theo thứ tự đó. Nếu mỗi trạng thái có chi phí chuyển tiếp hằng số hoặc tổng số cạnh là `E`, việc xử lý toàn bộ đồ thị tốn `O(V+E)` thời gian, chưa kể chi phí riêng của mỗi phép chuyển.
-
-Trong quy hoạch động, thường không cần xây đồ thị tường minh. Ta dùng một thước đo giảm nghiêm ngặt để suy ra thứ tự hợp lệ: độ dài tiền tố, số vật đã xét, tổng chỉ số hoặc kích thước tập con. Khi thứ tự tự nhiên không rõ, đồ thị phụ thuộc giúp kiểm tra và tổ chức việc tính toán.
-
-## 6. Ví dụ: dãy con chung dài nhất (LCS)
-
-Cho hai chuỗi `X` có độ dài `m` và `Y` có độ dài `n`. Bài toán LCS tìm độ dài dãy con chung dài nhất của hai chuỗi, trong đó các ký tự được giữ nguyên thứ tự nhưng không nhất thiết liên tiếp.
-
-Đặt `dp[i][j]` là độ dài LCS của hai tiền tố `X[0..i-1]` và `Y[0..j-1]`.
-
-Trường hợp cơ sở:
-
-\[
-dp[0][j]=0,\qquad dp[i][0]=0.
-\]
-
-Quan hệ chuyển:
-
-\[
-dp[i][j]=
-\begin{cases}
-dp[i-1][j-1]+1, & X[i-1]=Y[j-1],\\
-\max(dp[i-1][j],dp[i][j-1]), & X[i-1]\ne Y[j-1].
-\end{cases}
-\]
-
-### Memoization cho LCS
-
-```text
-memo = matrix of (m + 1) by (n + 1), initially UNKNOWN
-
-lcs(i, j):
-    if i == 0 or j == 0:
-        return 0
-
-    if memo[i][j] is not UNKNOWN:
-        return memo[i][j]
-
-    if X[i - 1] == Y[j - 1]:
-        memo[i][j] = 1 + lcs(i - 1, j - 1)
-    else:
-        memo[i][j] = max(
-            lcs(i - 1, j),
-            lcs(i, j - 1)
-        )
-
-    return memo[i][j]
-```
-
-Từ trạng thái `lcs(m,n)`, các lời gọi đệ quy đi về những tiền tố ngắn hơn. Memoization lưu kết quả mỗi cặp `(i,j)` đã thăm, nên mỗi trạng thái được tính tối đa một lần.
-
-### Tabulation cho LCS
-
-```text
-lcsLength(X, Y):
-    m = length(X)
-    n = length(Y)
-    dp = matrix of (m + 1) by (n + 1), filled with 0
-
-    for i from 1 to m:
-        for j from 1 to n:
-            if X[i - 1] == Y[j - 1]:
-                dp[i][j] = dp[i - 1][j - 1] + 1
-            else:
-                dp[i][j] = max(dp[i - 1][j], dp[i][j - 1])
-
-    return dp[m][n]
-```
-
-Thứ tự `i` tăng và `j` tăng bảo đảm ba phụ thuộc đã được tính. Có `(m+1)(n+1)` trạng thái, mỗi trạng thái làm lượng công việc hằng số, nên:
-
-\[
-T(m,n)=O(mn),\qquad S(m,n)=O(mn).
-\]
-
-Trong trường hợp xấu nhất, memoization cũng có thể thăm `Θ(mn)` trạng thái, do đó có cùng bậc thời gian. Độ sâu ngăn xếp của lời gọi LCS tối đa là `O(m+n)` vì mỗi bước làm giảm ít nhất một chỉ số.
-
-Nếu chỉ cần độ dài LCS, có thể lưu hai hàng liên tiếp và giảm bộ nhớ bảng xuống `O(min(m,n))`. Nếu cần khôi phục chính dãy con, phải giữ thêm thông tin đường đi hoặc dùng một thuật toán khôi phục phù hợp; tối ưu bộ nhớ cho giá trị không tự động cung cấp đủ thông tin để dựng lại lời giải.
-
-## 7. So sánh số trạng thái được tính
+Bottom-up dùng hai vòng lặp qua toàn bộ lưới có thể vẫn xử lý các ô không cần thiết, trừ khi ta chủ động xác định vùng hợp lệ hoặc dùng cấu trúc thưa.
 
 Gọi:
 
-- `V` là tổng số trạng thái trong miền DP đã xác định.
-- `E` là tổng số quan hệ phụ thuộc hoặc chuyển tiếp được xét nếu tính toàn bộ miền.
-- `V_r` và `E_r` là số trạng thái và cạnh thực sự được memoization chạm tới từ trạng thái gốc.
+- \(V\) là tổng số trạng thái ứng viên.
+- \(V_r\) là số trạng thái thực sự đạt tới từ trạng thái bắt đầu.
+- \(E_r\) là tổng số chuyển tiếp được xét trong các trạng thái đạt tới.
 
-Nếu chi phí xử lý mỗi trạng thái và mỗi cạnh là hằng số:
+Top-down thường có chi phí tỷ lệ với \(V_r+E_r\), cộng chi phí xử lý cục bộ. Bottom-up bảng đầy đủ thường có chi phí tỷ lệ với \(V+E\). Khi \(V_r\ll V\), top-down có thể tiết kiệm đáng kể.
 
-\[
-T_{\text{memo}}=O(V_r+E_r),
-\]
+Điều này không đảm bảo top-down luôn nhanh hơn: đệ quy, tra cứu bảng băm và cấp phát từng mục có thể có hằng số lớn hơn vòng lặp tuyến tính trên mảng liên tục.
 
-trong khi tabulation toàn bộ miền thường có:
+## 9. Khi bottom-up có lợi thế
 
-\[
-T_{\text{tab}}=O(V+E).
-\]
+Bottom-up thường phù hợp khi:
 
-Nếu mọi trạng thái đều cần để trả lời, `V_r` và `E_r` có thể cùng bậc với `V` và `E`, nên hai cách thường có cùng độ phức tạp tiệm cận. Nếu chỉ một phần nhỏ miền trạng thái có thể đạt tới, memoization có thể tránh công việc không cần thiết.
+- Hầu hết trạng thái trong miền đều cần tính.
+- Có một thứ tự đơn giản, rõ ràng.
+- Độ sâu đệ quy có thể rất lớn.
+- Muốn kiểm soát chính xác thứ tự truy cập bộ nhớ.
+- Có thể nén bảng xuống một hoặc vài lớp trạng thái.
+- Cần tránh chi phí gọi hàm và tra cứu cache ở từng trạng thái.
 
-Đây là mô hình đếm trạng thái và chuyển tiếp. Nếu mỗi phép chuyển có chi phí phụ thuộc kích thước dữ liệu, chẳng hạn so sánh chuỗi dài hoặc cộng số nguyên lớn, cần nhân số lần chuyển với chi phí thực hiện tương ứng.
+Ví dụ Fibonacci không cần ngăn xếp đệ quy. Một vòng lặp tăng dần vừa tính đúng thứ tự phụ thuộc vừa dùng bộ nhớ hằng số.
 
-## 8. So sánh bộ nhớ và chi phí thực thi
+Trong DP trên lưới, duyệt từng hàng và từng cột thường tạo truy cập bộ nhớ tuần tự, có lợi cho cache. Trong DP khoảng, duyệt theo độ dài khoảng giúp mọi khoảng con đã có kết quả trước khi xử lý khoảng lớn hơn.
 
-| Tiêu chí | Đệ quy có ghi nhớ | Tính bảng |
-| --- | --- | --- |
-| Hướng tiếp cận | Từ trạng thái yêu cầu đi xuống các phụ thuộc | Tính các phụ thuộc trước rồi đi lên |
-| Thứ tự | Do luồng lời gọi đệ quy tạo ra | Do vòng lặp hoặc thứ tự topo xác định |
-| Trạng thái không cần đến | Có thể không tính | Thường vẫn tính nếu duyệt toàn bảng |
-| Lưu kết quả | Memo hoặc cache | Bảng DP |
-| Ngăn xếp lời gọi | Có thể cần đến độ sâu đệ quy | Không cần ngăn xếp đệ quy |
-| Overhead | Tra cứu cache và gọi hàm | Vòng lặp và truy cập bảng |
-| Rủi ro chính | Đệ quy quá sâu, thiếu cache hoặc chu trình | Thứ tự duyệt sai, đọc trạng thái chưa tính |
-| Tối ưu bộ nhớ | Lưu thưa các trạng thái đã thăm | Có thể giữ một phần bảng nếu phụ thuộc cho phép |
+## 10. Top-down và bottom-up có cùng độ phức tạp hay không?
 
-Memoization thường dễ viết gần với định nghĩa toán học và hữu ích khi miền trạng thái thưa. Tabulation thường tránh overhead lời gọi hàm, dễ kiểm soát thứ tự và có thể tối ưu bộ nhớ bằng cách chỉ giữ các lớp trạng thái cần thiết.
-
-Tuy nhiên, không có kết luận rằng một cách luôn nhanh hơn. Kết quả thực tế còn phụ thuộc số trạng thái được thăm, cách tổ chức cache, bộ cấp phát, tính cục bộ bộ nhớ, độ sâu đệ quy và trình biên dịch.
-
-## 9. Tối ưu không gian phụ thuộc vào thứ tự cập nhật
-
-Khi một trạng thái chỉ cần một vài lớp trước đó, ta có thể ghi đè bảng cũ. Nhưng thứ tự cập nhật trở nên đặc biệt quan trọng vì giá trị vừa ghi có thể bị dùng lại trong cùng lượt.
-
-### Ví dụ: bài toán ba lô 0/1
-
-Có `n` vật, vật `i` có trọng lượng `wᵢ` và giá trị `vᵢ`. Với sức chứa `W`, đặt `dp[c]` là giá trị lớn nhất có thể đạt được với sức chứa `c` sau khi xét một số vật.
-
-Khi xử lý một vật, công thức một chiều là:
+Nếu cả hai phương pháp tính cùng tập \(V\) trạng thái và xét cùng \(E\) chuyển tiếp, mỗi trạng thái và chuyển tiếp có chi phí hằng số, thì cả hai thường có:
 
 \[
-dp[c]=\max(dp[c],dp[c-w_i]+v_i).
+T=O(V+E).
 \]
 
-Để mỗi vật chỉ được dùng tối đa một lần, duyệt sức chứa giảm dần:
-
-```text
-for each item i:
-    for c from W down to w[i]:
-        dp[c] = max(dp[c], dp[c - w[i]] + v[i])
-```
-
-Khi `c` giảm dần, `dp[c-wᵢ]` vẫn là giá trị từ lượt vật trước, chưa bị cập nhật bởi chính vật `i`. Nếu duyệt `c` tăng dần, giá trị mới có thể được dùng lại ở ô lớn hơn trong cùng lượt, dẫn đến một vật được chọn nhiều lần. Khi đó, thuật toán giải một biến thể ba lô không giới hạn số lần dùng vật, không còn là bài toán 0/1.
-
-Ví dụ này cho thấy tối ưu không gian bằng cách ghi đè bảng phải giữ đúng thứ tự phụ thuộc và ý nghĩa của từng lớp DP.
-
-## 10. Khi nào nên chọn memoization?
-
-Memoization thường là lựa chọn tốt khi:
-
-- Trạng thái gốc chỉ phụ thuộc vào một phần nhỏ của miền trạng thái.
-- Quan hệ chuyển được diễn đạt tự nhiên bằng đệ quy.
-- Độ sâu đệ quy được giới hạn an toàn.
-- Không cần tính trước mọi trạng thái để phục vụ nhiều truy vấn khác nhau.
-- Muốn triển khai nhanh từ định nghĩa toán học rồi đo số trạng thái thực sự được thăm.
-
-Ví dụ, trong tìm kiếm trên không gian trạng thái, một truy vấn có thể chỉ thăm một phần nhỏ của đồ thị. Lưu cache theo trạng thái giúp tránh giải lại các trạng thái đã gặp trong nhiều nhánh.
-
-Memoization cần quản lý trạng thái chưa tính, đang tính và đã tính nếu đồ thị phụ thuộc có nguy cơ chứa chu trình. Với DP có thứ tự giảm nghiêm ngặt, trạng thái đang tính không thể quay lại chính nó qua một đường phụ thuộc; nếu có chu trình, cần phân tích riêng thay vì giả định cache thông thường sẽ giải quyết được.
-
-## 11. Khi nào nên chọn tabulation?
-
-Tabulation thường phù hợp khi:
-
-- Cần hầu hết hoặc toàn bộ trạng thái trong một miền có cấu trúc rõ.
-- Có thứ tự tính toán tự nhiên, chẳng hạn độ dài tiền tố hoặc kích thước tập con tăng dần.
-- Muốn tránh ngăn xếp đệ quy hoặc độ sâu đệ quy lớn.
-- Muốn tối ưu bộ nhớ bằng cách giữ lại một vài hàng, cột hoặc lớp trạng thái.
-- Cần tính nhiều truy vấn trên cùng một bảng đã xây dựng.
-
-Tabulation cũng hữu ích khi có thể sắp xếp các trạng thái theo thứ tự topo. Nếu đồ thị phụ thuộc thưa và được biểu diễn tường minh, có thể dùng thuật toán topo để tạo thứ tự, sau đó tính các trạng thái theo thứ tự đó.
-
-## 12. Tính đúng đắn: cùng quan hệ chuyển, khác thứ tự thực thi
-
-Để chứng minh một lời giải DP đúng, ta thường dùng quy nạp theo thứ tự phụ thuộc:
-
-1. **Cơ sở:** các trạng thái cơ sở được gán đúng giá trị.
-2. **Bước quy nạp:** giả sử các trạng thái phụ thuộc đã có giá trị đúng; chứng minh quan hệ chuyển tạo ra giá trị đúng cho trạng thái hiện tại.
-3. **Bao phủ:** chứng minh trạng thái cần trả lời được tính, trực tiếp hoặc thông qua chuỗi phụ thuộc.
-
-Với memoization, lập luận quy nạp đi theo thứ tự hoàn tất các lời gọi: một trạng thái chỉ được lưu sau khi các phụ thuộc đã trả kết quả. Với tabulation, thứ tự topo bảo đảm các phụ thuộc được tính trước trạng thái hiện tại.
-
-Hai cách dùng cùng quan hệ chuyển và cùng trường hợp cơ sở sẽ cho cùng giá trị nếu chúng tính đúng các trạng thái cần thiết. Khác biệt nằm ở cách chọn trạng thái tiếp theo để tính.
-
-## 13. Chu trình phụ thuộc và điều kiện dừng
-
-Memoization không tự động giải được mọi hệ thức có vòng lặp phụ thuộc. Ví dụ, nếu `A` cần `B`, đồng thời `B` lại cần `A`, lời gọi đệ quy có thể quay lại trạng thái đang tính trước khi có kết quả để lưu. Một cache chỉ đánh dấu “đã hoàn tất” sẽ không ngăn được vòng lặp này.
-
-Trong DP thông thường, ta xác định một đại lượng thứ tự hoặc hạng `rank(s)` sao cho mọi chuyển tiếp từ trạng thái `s` đến trạng thái phụ thuộc `s'` đều làm giảm hạng:
+Với DP mà mỗi trạng thái xét tối đa \(K\) lựa chọn:
 
 \[
-rank(s')<rank(s).
+T=O(VK).
 \]
 
-Vì hạng giảm và miền trạng thái có đáy, quá trình cuối cùng đến trạng thái cơ sở. Điều kiện này cũng chứng minh đồ thị phụ thuộc không có chu trình.
+Tuy nhiên, hai phương pháp có thể khác số trạng thái được tính:
 
-Nếu bài toán có chu trình tự nhiên, chẳng hạn đường đi ngắn nhất trên đồ thị có cạnh trọng số không âm hoặc hệ phương trình trạng thái, cần dùng thuật toán phù hợp như Dijkstra, Bellman–Ford, thuật toán điểm cố định hoặc phương pháp chuyên biệt. Không thể áp dụng tabulation theo một thứ tự topo nếu đồ thị phụ thuộc có chu trình.
+- Top-down chỉ tính trạng thái đạt tới từ truy vấn ban đầu.
+- Bottom-up bảng đầy đủ thường tính mọi trạng thái trong miền đã duyệt.
 
-## 14. Quy trình lựa chọn và triển khai
+Vì vậy, không nên nói một phương pháp luôn có độ phức tạp thấp hơn phương pháp kia. Phải đếm số trạng thái và chuyển tiếp thực tế của từng cách cài đặt.
 
-Khi thiết kế một lời giải quy hoạch động, hãy làm theo trình tự:
+Ngoài số phép toán, hằng số thực thi cũng khác nhau. Top-down có chi phí gọi hàm, kiểm tra cache và quản lý ngăn xếp. Bottom-up có chi phí khởi tạo bảng và có thể tính nhiều ô không cần thiết.
 
-1. Định nghĩa trạng thái và giá trị cần tính.
-2. Viết trường hợp cơ sở và quan hệ chuyển.
-3. Liệt kê các trạng thái phụ thuộc của mỗi trạng thái.
-4. Tìm thước đo giảm nghiêm ngặt hoặc dựng đồ thị phụ thuộc để kiểm tra chu trình.
-5. Ước lượng tổng số trạng thái và số chuyển tiếp.
-6. Ước lượng phần trạng thái có thể đạt tới từ truy vấn gốc.
-7. Chọn memoization nếu muốn khám phá theo nhu cầu; chọn tabulation nếu có thứ tự tính ổn định và cần phần lớn bảng.
-8. Kiểm tra độ sâu đệ quy, bộ nhớ cache, thứ tự vòng lặp và khả năng ghi đè trạng thái.
-9. Chứng minh cơ sở, bước quy nạp và việc bao phủ trạng thái đích.
-10. Phân tích thời gian và bộ nhớ theo số trạng thái, số chuyển tiếp và chi phí mỗi chuyển.
+## 11. Bộ nhớ của top-down
 
-```mermaid
-flowchart TD
-    A[Định nghĩa trạng thái và quan hệ chuyển] --> B[Xác định các phụ thuộc]
-    B --> C{Đồ thị phụ thuộc có chu trình?}
-    C -->|Có| D[Xem xét thuật toán điểm cố định hoặc công cụ khác]
-    C -->|Không| E[Ước lượng miền trạng thái]
-    E --> F{Chỉ cần một phần nhỏ trạng thái?}
-    F -->|Có| G[Memoization từ trạng thái gốc]
-    F -->|Không| H[Tabulation theo thứ tự topo]
-    G --> I[Kiểm tra cache và độ sâu đệ quy]
-    H --> J[Kiểm tra thứ tự vòng lặp và cập nhật]
-    I --> K[Chứng minh và phân tích chi phí]
-    J --> K
-    D --> K
-```
+Top-down thường sử dụng hai vùng nhớ:
 
-## 15. Những lỗi thường gặp
+1. Bộ nhớ ghi nhớ chứa kết quả các trạng thái đã tính.
+2. Ngăn xếp lời gọi chứa các trạng thái đang chờ tính xong các trạng thái phụ thuộc.
 
-- **Chỉ thêm cache nhưng không xác định trạng thái:** nếu khóa memo không chứa đủ thông tin ảnh hưởng kết quả, hai bài toán khác nhau có thể bị gộp nhầm.
-- **Không lưu kết quả sau khi tính:** cùng một trạng thái có thể bị giải lại nhiều lần, khiến thời gian tăng theo cấp số nhân.
-- **Dùng tabulation sai thứ tự:** một trạng thái có thể đọc phụ thuộc chưa được tính hoặc giá trị đã bị ghi đè.
-- **Giả định memoization luôn dùng ít bộ nhớ:** bảng memo dày có thể chiếm toàn bộ miền trạng thái, kể cả phần không được thăm.
-- **Bỏ qua ngăn xếp đệ quy:** memoization vẫn cần các khung lời gọi; độ sâu lớn có thể gây tràn ngăn xếp.
-- **Đếm số trạng thái nhưng quên số chuyển tiếp:** một trạng thái có thể xét nhiều lựa chọn; thời gian phụ thuộc cả số chuyển tiếp.
-- **Tối ưu bộ nhớ nhưng đổi nghĩa DP:** duyệt tăng thay vì giảm trong ba lô 0/1 có thể cho phép dùng lại một vật.
-- **Dùng cache để xử lý chu trình mà không có trạng thái đang tính:** chu trình phụ thuộc có thể gây gọi lặp vô hạn.
-- **So sánh hai cách chỉ bằng ký hiệu tiệm cận:** overhead hàm, cache, cấp phát và tính cục bộ bộ nhớ có thể làm thời gian thực tế khác nhau.
+Nếu có \(V_r\) trạng thái được ghi nhớ và độ sâu đệ quy lớn nhất là \(D\), bộ nhớ thường có dạng:
 
-## 16. Danh sách kiểm tra
+\[
+S=O(V_r+D).
+\]
 
-Trước khi chọn memoization hoặc tabulation, hãy tự hỏi:
+Trong trường hợp xấu nhất, \(D\) có thể tỷ lệ với \(V_r\). Ví dụ, truy hồi giảm từng đơn vị từ \(n\) xuống 0 có độ sâu \(O(n)\).
 
-- Trạng thái đã chứa đủ thông tin để xác định bài toán con chưa?
-- Trường hợp cơ sở và quan hệ chuyển có đầy đủ không?
-- Mỗi trạng thái phụ thuộc vào những trạng thái nào?
-- Có một thước đo giảm nghiêm ngặt bảo đảm kết thúc không?
-- Đồ thị phụ thuộc có phải DAG không?
-- Có cần tính toàn bộ miền trạng thái hay chỉ phần đạt tới từ trạng thái gốc?
-- Memoization có lưu được trạng thái thưa hay phải cấp phát bảng dày?
-- Độ sâu đệ quy có vượt giới hạn ngăn xếp không?
-- Thứ tự tabulation có đặt mọi phụ thuộc trước trạng thái sử dụng nó không?
-- Nếu ghi đè bảng để tiết kiệm bộ nhớ, thứ tự cập nhật có giữ nguyên ngữ nghĩa không?
-- Đã tính cả số trạng thái, số chuyển tiếp và chi phí của từng chuyển tiếp chưa?
+Một DP có số trạng thái không quá lớn vẫn có thể gây tràn ngăn xếp nếu chuỗi phụ thuộc quá sâu. Giới hạn ngăn xếp phụ thuộc ngôn ngữ, runtime và môi trường chạy; không nên giả định đệ quy sâu tùy ý luôn an toàn.
 
-Memoization và tabulation là hai cách thực thi cùng một mô hình phụ thuộc của quy hoạch động. Memoization khám phá trạng thái theo nhu cầu và lưu kết quả khi lời gọi hoàn tất; tabulation tính trạng thái theo thứ tự topo để mọi phụ thuộc đã sẵn sàng. Khi hiểu rõ đồ thị phụ thuộc, số trạng thái cần đến và thứ tự cập nhật, ta có thể chọn cách triển khai phù hợp mà vẫn bảo đảm tính đúng đắn và phân tích chính xác thời gian, bộ nhớ.
+## 12. Bộ nhớ của bottom-up và nén bảng
+
+Bottom-up thường lưu bảng kết quả cho các trạng thái đã tính. Nếu có \(V\) trạng thái, bộ nhớ bảng là \(O(V)\). Nhưng nếu một lớp chỉ phụ thuộc một số lớp trước đó, có thể giữ lại các lớp cần thiết thay vì toàn bộ bảng.
+
+Ví dụ Fibonacci:
+
+~~~text
+fib(n):
+    if n == 0:
+        return 0
+    previous2 = 0
+    previous1 = 1
+    for i = 2 to n:
+        current = previous1 + previous2
+        previous2 = previous1
+        previous1 = current
+    return previous1
+~~~
+
+Ta chỉ cần hai giá trị gần nhất, nên bộ nhớ phụ là \(O(1)\).
+
+Với DP lưới, nếu mỗi ô chỉ phụ thuộc ô phía trên và bên trái, có thể lưu một hàng hoặc một mảng một chiều. Khi nén, phải xác định rõ mỗi vị trí đang đại diện cho hàng hiện tại hay hàng trước; cập nhật sai thứ tự có thể ghi đè giá trị còn cần.
+
+Nén bảng không phải lúc nào cũng giữ được khả năng truy vết. Nếu cần khôi phục toàn bộ đường đi hoặc tập lựa chọn, có thể phải lưu thêm quyết định hoặc tính lại một phần kết quả.
+
+## 13. Ví dụ: đường đi trong DAG
+
+Cho đồ thị có hướng không chu trình, một đỉnh nguồn \(s\) và đỉnh đích \(t\). Ta cần đếm số đường đi từ \(s\) đến mỗi đỉnh.
+
+Định nghĩa:
+
+\[
+dp[v]=\text{số đường đi từ }s\text{ đến }v.
+\]
+
+Điều kiện cơ sở:
+
+\[
+dp[s]=1.
+\]
+
+Với mỗi đỉnh \(v\ne s\):
+
+\[
+dp[v]=\sum_{(u,v)\in E}dp[u].
+\]
+
+### 13.1. Bottom-up theo thứ tự tô-pô
+
+Ta sắp xếp các đỉnh theo thứ tự tô-pô. Khi xử lý \(u\), cộng số đường đi đến \(u\) vào mọi đỉnh kề \(v\):
+
+~~~text
+for each vertex v:
+    dp[v] = 0
+dp[s] = 1
+
+for u in topological order:
+    for each edge u -> v:
+        dp[v] += dp[u]
+~~~
+
+Mọi cạnh đi từ đỉnh đứng trước đến đỉnh đứng sau trong thứ tự tô-pô, nên khi cập nhật \(v\), các đóng góp từ tiền nhiệm sẽ được xử lý trước khi \(v\) được lấy làm nguồn cập nhật tiếp.
+
+### 13.2. Top-down từ đỉnh đích
+
+Có thể định nghĩa một hàm đệ quy đếm số đường đi từ \(v\) đến \(t\):
+
+\[
+ways(t)=1,\qquad
+ways(v)=\sum_{v\to u}ways(u).
+\]
+
+Ghi nhớ kết quả theo đỉnh để tránh tính lặp. Cách này chỉ thăm các đỉnh có thể đi tới đích từ những trạng thái được gọi.
+
+Hai cách dùng hai hướng định nghĩa trạng thái khác nhau nhưng đều dựa trên DAG. Cần thống nhất chiều cạnh, trạng thái cơ sở và ý nghĩa của số đường đi.
+
+## 14. Ví dụ: ba lô 0/1 với top-down và bottom-up
+
+Có \(n\) món, trọng lượng \(w_i\), giá trị \(v_i\), sức chứa \(W\). Định nghĩa:
+
+\[
+dp[i][c]=\text{giá trị lớn nhất khi xét }i\text{ món đầu và sức chứa }c.
+\]
+
+Top-down có thể dùng hàm:
+
+~~~text
+solve(i, c):
+    if i == 0:
+        return 0
+
+    if memo[i][c] is known:
+        return memo[i][c]
+
+    answer = solve(i - 1, c)
+    if weight[i] <= c:
+        answer = max(
+            answer,
+            value[i] + solve(i - 1, c - weight[i])
+        )
+
+    memo[i][c] = answer
+    return answer
+~~~
+
+Trạng thái \((i,c)\) chỉ phụ thuộc các trạng thái có chỉ số món nhỏ hơn, nên đệ quy tiến về cơ sở \(i=0\).
+
+Bottom-up tính theo \(i\) tăng dần:
+
+~~~text
+for c = 0 to W:
+    dp[0][c] = 0
+
+for i = 1 to n:
+    for c = 0 to W:
+        dp[i][c] = dp[i - 1][c]
+        if weight[i] <= c:
+            dp[i][c] = max(
+                dp[i][c],
+                value[i] + dp[i - 1][c - weight[i]]
+            )
+~~~
+
+Cả hai có tối đa \((n+1)(W+1)\) trạng thái và số lựa chọn hằng số ở mỗi trạng thái, nên thời gian \(O(nW)\). Top-down có thể không thăm mọi cặp \((i,c)\); bottom-up dạng bảng thường điền toàn bộ. Bottom-up có thể nén xuống \(O(W)\) bộ nhớ nếu duyệt sức chứa giảm, trong khi top-down thường cần cache các trạng thái đã thăm.
+
+## 15. Trạng thái có phụ thuộc vòng hay không?
+
+Hai phương pháp cơ bản đều dựa trên việc trạng thái phụ thuộc vào các trạng thái có thể tính trước. Nếu đồ thị phụ thuộc có chu trình, thứ tự tô-pô không tồn tại và lời gọi đệ quy có thể quay lại trạng thái đang tính.
+
+Ví dụ, nếu:
+
+\[
+dp[a]\text{ phụ thuộc }dp[b],\qquad
+dp[b]\text{ phụ thuộc }dp[a],
+\]
+
+thì chỉ áp dụng memoization thông thường sẽ không giải quyết được chu trình. Một bộ nhớ ghi nhớ thường chỉ đánh dấu kết quả sau khi tính xong; nếu đánh dấu quá muộn, lời gọi có thể lặp vô hạn.
+
+Một số bài toán có chu trình được giải bằng cách:
+
+- Chuyển mô hình để tạo thứ tự giảm theo một thước đo.
+- Dùng thuật toán đường đi ngắn nhất phù hợp, như Bellman–Ford, với số vòng lặp có giới hạn.
+- Dùng quy hoạch động trên thành phần liên thông mạnh sau khi co đồ thị.
+- Giải hệ phương trình hoặc bài toán điểm bất động khi mô hình toán học cho phép.
+
+Đó là các kỹ thuật bổ sung. Không nên giả định mọi công thức có tên DP đều tự động tạo thành DAG; phải kiểm tra quan hệ phụ thuộc trước.
+
+## 16. Tính đúng đắn của top-down
+
+Có thể chứng minh top-down có ghi nhớ đúng bằng quy nạp trên quan hệ phụ thuộc:
+
+1. Các trạng thái cơ sở trả về đúng theo định nghĩa bài toán con.
+2. Giả sử các trạng thái phụ thuộc được giải đúng.
+3. Công thức chuyển kết hợp các giá trị phụ thuộc để tạo đúng giá trị của trạng thái hiện tại.
+4. Kết quả được lưu lại không thay đổi ý nghĩa của trạng thái; những lần gọi sau nhận đúng giá trị đã chứng minh.
+
+Để quy nạp có cơ sở, cần một thước đo giảm hoặc một DAG hữu hạn. Nếu có thể đi qua chu trình vô hạn, lập luận “các trạng thái nhỏ hơn đã đúng” chưa được bảo đảm.
+
+## 17. Tính đúng đắn của bottom-up
+
+Với bottom-up, ta chứng minh theo thứ tự tính:
+
+1. Trạng thái đầu tiên trong thứ tự là cơ sở hoặc có mọi phụ thuộc đã biết.
+2. Giả sử mọi trạng thái đứng trước đã được tính đúng.
+3. Vì thứ tự hợp lệ, tất cả phụ thuộc của trạng thái hiện tại đều đứng trước nó.
+4. Công thức chuyển dùng các kết quả đúng đó nên tính được giá trị đúng cho trạng thái hiện tại.
+5. Lặp lại lập luận cho đến trạng thái đích.
+
+Đây là quy nạp theo vị trí trong thứ tự tô-pô, không nhất thiết là quy nạp theo chỉ số số học. Với DP trên khoảng hoặc tập con, thứ tự quy nạp là độ dài khoảng hoặc số phần tử của tập.
+
+## 18. Chọn top-down hay bottom-up?
+
+| Tình huống | Thường thuận tiện hơn | Lý do |
+|---|---|---|
+| Chỉ một phần nhỏ trạng thái có thể đạt tới | Top-down | Chỉ tính trạng thái được yêu cầu |
+| Có truy hồi tự nhiên, dễ viết theo lời gọi | Top-down | Gần với định nghĩa bài toán con |
+| Độ sâu phụ thuộc có thể rất lớn | Bottom-up | Tránh ngăn xếp đệ quy sâu |
+| Hầu hết trạng thái đều cần tính | Bottom-up | Duyệt bảng tuần tự, ít chi phí cache |
+| Có thể nén theo lớp phụ thuộc | Bottom-up | Dễ kiểm soát thời điểm ghi đè |
+| Thứ tự tính phức tạp nhưng phụ thuộc dễ liệt kê | Top-down | Lời gọi tự đi theo các phụ thuộc |
+| Cần kiểm soát truy cập bộ nhớ | Bottom-up | Thứ tự duyệt có thể tối ưu cho cache |
+
+Đây là tiêu chí thực hành, không phải quy tắc tuyệt đối. Một bài toán có thể được triển khai tốt theo cả hai cách. Hãy cân nhắc số trạng thái đạt tới, độ sâu, cấu trúc phụ thuộc, giới hạn bộ nhớ và đặc điểm ngôn ngữ.
+
+## 19. Các chi phí triển khai cần tính thêm
+
+Khi so sánh hai cách, ngoài số phép chuyển tiếp còn cần tính:
+
+- **Top-down:** chi phí gọi hàm, kiểm tra cache, tạo khóa, băm hoặc so sánh khóa, cấp phát mục mới và quản lý ngăn xếp.
+- **Bottom-up:** chi phí khởi tạo bảng, duyệt các ô không cần thiết, tính chỉ số và truy cập bộ nhớ theo thứ tự.
+- **Cả hai:** kích thước giá trị lưu, số lần cập nhật, chi phí số học trên số lớn, cấp phát dữ liệu truy vết và lượng dữ liệu đầu vào.
+
+Nếu mỗi giá trị DP là một số nguyên có độ dài tăng theo \(n\), phép cộng không còn nhất thiết là \(O(1)\). Nếu giá trị là một chuỗi hoặc cấu trúc lớn, sao chép và so sánh giá trị cũng có thể chi phối thời gian.
+
+Vì vậy, công thức \(O(V+E)\) giả định mỗi trạng thái và chuyển tiếp có chi phí hằng số. Khi giả định đó không đúng, phải nhân hoặc cộng chi phí thực tế của thao tác.
+
+## 20. Kiểm tra thực nghiệm hai cách triển khai
+
+Khi cả top-down và bottom-up đều đúng, benchmark có thể giúp chọn cách phù hợp với workload cụ thể. Một phép so sánh công bằng nên:
+
+1. Dùng cùng định nghĩa trạng thái và cùng dữ liệu đầu vào.
+2. Xác nhận hai cách trả cùng kết quả.
+3. Đo riêng thời gian khởi tạo bảng hoặc cache nếu phần đó nằm trong workload thực.
+4. Thử nhiều kích thước đầu vào và nhiều mật độ trạng thái đạt tới.
+5. Ghi số trạng thái được tính, số chuyển tiếp, bộ nhớ cực đại và độ sâu đệ quy.
+6. Dùng cùng điều kiện runtime, cấu hình biên dịch và trạng thái cache khi so sánh.
+7. Lặp lại phép đo và báo trung vị hoặc phân vị, không chỉ một lần chạy.
+
+Nếu top-down nhanh hơn khi chỉ một vùng nhỏ đạt tới nhưng chậm hơn khi hầu hết trạng thái đều được thăm, điều đó phù hợp với sự khác nhau về số trạng thái và chi phí quản lý. Benchmark giải thích hiệu năng triển khai; chứng minh độ phức tạp vẫn phải dựa trên mô hình trạng thái và chuyển tiếp.
+
+## 21. Những lỗi thường gặp
+
+- **Cho rằng top-down luôn ít trạng thái hơn.** Nếu mọi trạng thái đều được gọi, nó vẫn phải tính gần như toàn bộ bảng và còn chịu chi phí đệ quy.
+- **Cho rằng bottom-up luôn cần tính toàn bộ không gian.** Có thể giới hạn miền duyệt hoặc dùng cấu trúc thưa nếu xác định được trạng thái cần thiết.
+- **Chọn thứ tự theo thói quen thay vì theo phụ thuộc.** Chỉ số tăng dần không đúng cho mọi DP.
+- **Nhầm thứ tự tô-pô với thứ tự duy nhất.** Một DAG có thể có nhiều thứ tự hợp lệ.
+- **Bỏ qua độ sâu ngăn xếp.** Số trạng thái ít không đảm bảo chuỗi đệ quy nông.
+- **Ghi nhớ kết quả quá muộn hoặc sai khóa.** Có thể dẫn đến tính lặp hoặc đệ quy không kết thúc khi có chu trình.
+- **Nén bảng mà không xét hướng cập nhật.** Ghi đè có thể làm chuyển tiếp dùng kết quả của lượt hiện tại thay vì lượt trước.
+- **So sánh benchmark không cùng điều kiện.** Chi phí khởi tạo, cache và cấp phát có thể làm kết luận sai lệch.
+- **Đánh đồng số trạng thái với số phép toán.** Một trạng thái có thể có nhiều chuyển tiếp hoặc thao tác xử lý rất đắt.
+- **Dùng DP trên đồ thị có chu trình mà không có phương pháp xử lý chu trình.** Quan hệ phụ thuộc phải có cơ sở tính toán hợp lệ.
+
+## 22. Tự kiểm tra
+
+**Câu 1.** Điểm khác nhau cốt lõi giữa top-down có ghi nhớ và bottom-up là gì?
+
+**Đáp án:** Top-down bắt đầu từ trạng thái cần trả lời và đệ quy theo phụ thuộc; bottom-up tính từ cơ sở theo một thứ tự mà mọi phụ thuộc đã được xử lý.
+
+**Câu 2.** Vì sao Fibonacci có ghi nhớ chỉ cần \(O(n)\) thời gian?
+
+**Đáp án:** Có \(O(n)\) trạng thái chỉ số và mỗi trạng thái được tính một lần; mỗi trạng thái có số chuyển tiếp hằng số.
+
+**Câu 3.** Khi nào top-down có thể tiết kiệm công việc hơn bottom-up?
+
+**Đáp án:** Khi chỉ một phần nhỏ của không gian ứng viên đạt tới từ trạng thái ban đầu, top-down chỉ tính các trạng thái được gọi.
+
+**Câu 4.** Điều kiện để tính bảng theo thứ tự tô-pô là gì?
+
+**Đáp án:** Đồ thị phụ thuộc phải là DAG; thứ tự tô-pô bảo đảm mọi trạng thái phụ thuộc đứng trước trạng thái cần nó.
+
+**Câu 5.** Vì sao một truy hồi đệ quy có thể gây tràn ngăn xếp dù số trạng thái chỉ là \(O(n)\)?
+
+**Đáp án:** Độ sâu chuỗi lời gọi có thể là \(O(n)\), khiến có nhiều khung ngăn xếp tồn tại đồng thời.
+
+**Câu 6.** Khi nén DP ba lô 0/1 xuống một chiều, vì sao phải duyệt sức chứa giảm dần?
+
+**Đáp án:** Để giá trị ở sức chứa nhỏ hơn chưa bị cập nhật bằng chính món hiện tại; nhờ đó mỗi món chỉ được chọn tối đa một lần.
+
+---
+
+Top-down có ghi nhớ và bottom-up là hai cách đánh giá cùng một mô hình trạng thái. Top-down đi theo các phụ thuộc từ trạng thái cần trả lời và có thể bỏ qua phần lớn không gian không đạt tới; bottom-up dựa vào một thứ tự hợp lệ để tính lần lượt, thường thuận tiện cho việc tránh đệ quy và nén bộ nhớ. Hãy bắt đầu từ đồ thị phụ thuộc, đếm trạng thái và chuyển tiếp thực sự được xử lý, rồi cân nhắc độ sâu ngăn xếp, bộ nhớ, chi phí truy cập và workload trước khi chọn cách triển khai.

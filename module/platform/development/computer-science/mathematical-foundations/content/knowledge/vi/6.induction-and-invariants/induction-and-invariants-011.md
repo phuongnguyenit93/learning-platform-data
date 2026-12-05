@@ -1,480 +1,539 @@
 # Phân biệt đúng bộ phận với đúng toàn phần
 
-Một chương trình có thể thỏa lời hứa “nếu trả kết quả thì kết quả đúng” nhưng vẫn chạy mãi trên một số đầu vào. Ngược lại, một chương trình có thể kết thúc rất nhanh và trả kết quả sai.
+Một chương trình có thể luôn tạo ra kết quả đúng mỗi khi nó kết thúc, nhưng vẫn chạy mãi với một số đầu vào. Khi đánh giá tính đúng đắn, ta cần phân biệt hai câu hỏi: nếu chương trình kết thúc thì kết quả có thỏa đặc tả không, và chương trình có chắc chắn kết thúc với mọi đầu vào hợp lệ không?
 
-Vì vậy, khi chứng minh tính đúng đắn, cần phân biệt:
+Hai câu hỏi này tương ứng với **tính đúng bộ phận** (partial correctness) và **tính đúng toàn phần** (total correctness). Tính đúng bộ phận tập trung vào quan hệ giữa trạng thái đầu vào và trạng thái đầu ra của những lần thực thi kết thúc. Tính đúng toàn phần yêu cầu thêm rằng chương trình phải kết thúc. Vì vậy, tính đúng toàn phần bao gồm cả tính đúng bộ phận lẫn tính kết thúc.
 
-- **Đúng bộ phận:** mọi lần thực thi kết thúc bình thường từ đầu vào hợp lệ đều cho kết quả đáp ứng đặc tả.
-- **Đúng toàn phần:** chương trình kết thúc bình thường và cho kết quả đáp ứng đặc tả trên mọi đầu vào hợp lệ.
+Trong module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, sự phân biệt này kết nối logic, chứng minh, quy nạp và bất biến với việc xác minh thuật toán. Bất biến vòng lặp giúp chứng minh kết quả được bảo toàn qua mỗi lần lặp; một đại lượng giảm (variant) giúp chứng minh vòng lặp không thể chạy vô hạn.
 
-Đúng toàn phần kết hợp hai nghĩa vụ: tính đúng của kết quả và sự kết thúc. Bất biến thường giúp chứng minh nghĩa vụ đầu; một đại lượng giảm trong miền có thứ tự tốt thường giúp chứng minh nghĩa vụ sau.
+## Mục tiêu học tập
 
-## 1. Tiền điều kiện, chương trình và hậu điều kiện
+Sau bài học, người học có thể:
 
-Giả sử:
+- Phát biểu chính xác ý nghĩa của tính đúng bộ phận và tính đúng toàn phần.
+- Giải thích vì sao một chương trình không kết thúc vẫn có thể đúng bộ phận theo nghĩa logic.
+- Đọc và diễn giải bộ ba Hoare với tiền điều kiện và hậu điều kiện.
+- Thiết lập bất biến vòng lặp để chứng minh tính đúng bộ phận.
+- Chứng minh bất biến được khởi tạo, được bảo toàn và đủ mạnh để suy ra hậu điều kiện khi vòng lặp kết thúc.
+- Dùng một đại lượng nguyên không âm giảm nghiêm ngặt để chứng minh tính kết thúc.
+- Kết hợp chứng minh bất biến và chứng minh kết thúc để đạt tính đúng toàn phần.
+- Nhận diện các giả định về miền đầu vào, số học và hành vi chương trình ảnh hưởng đến kết luận chứng minh.
 
-- $P$ là tiền điều kiện trên trạng thái đầu.
-- $C$ là chương trình.
-- $Q$ là hậu điều kiện trên trạng thái kết thúc.
+## 1. Hai khía cạnh của tính đúng đắn
 
-Bộ ba Hoare thường được viết:
+Giả sử một chương trình C nhận đầu vào thỏa điều kiện P và cần tạo ra kết quả thỏa điều kiện Q. P được gọi là **tiền điều kiện** (precondition), còn Q là **hậu điều kiện** (postcondition).
 
-$$
-\{P\}\ C\ \{Q\}.
-$$
+Ví dụ, với hàm tính căn bậc hai nguyên bằng thuật toán tìm kiếm, tiền điều kiện có thể yêu cầu đầu vào là số nguyên không âm; hậu điều kiện có thể mô tả kết quả là số nguyên lớn nhất r sao cho \(r^2\leq n\).
 
-Trong bài, khi cần phân biệt, ta ghi rõ bộ ba đang được hiểu theo tính đúng bộ phận hay toàn phần.
+Khi xác minh chương trình, cần xét hai thuộc tính riêng:
 
-Ta xét các chương trình trong mô hình đã xác định, với phép toán và truy cập dữ liệu hợp lệ trên các trạng thái dùng trong chứng minh. Nếu chương trình có ngoại lệ hoặc kết thúc do lỗi, các hành vi đó cần được mô tả riêng trong đặc tả; không nên coi chúng như một lần trả kết quả thành công.
+- **Đúng bộ phận:** nếu chương trình bắt đầu trong trạng thái thỏa P và kết thúc, trạng thái cuối phải thỏa Q.
+- **Kết thúc:** với mọi trạng thái đầu vào thỏa P, chương trình phải kết thúc sau hữu hạn bước.
 
-### 1.1. Ý nghĩa đúng bộ phận
+Khi cả hai thuộc tính đều đúng, chương trình **đúng toàn phần** đối với P và Q.
 
-$$
-\{P\}\ C\ \{Q\}\quad\text{đúng bộ phận}
-$$
+### 1.1. Tính đúng bộ phận không đồng nghĩa với chỉ đúng trên một phần đầu vào
 
-nghĩa là:
+Tên gọi “đúng bộ phận” dễ gây hiểu nhầm. Nó không có nghĩa là chương trình chỉ phải đúng với một vài đầu vào được chọn. Trong một đặc tả đã cho, tính đúng bộ phận vẫn áp dụng cho mọi trạng thái ban đầu thỏa tiền điều kiện P. Điểm khác biệt là nó chỉ ràng buộc kết quả của những lần thực thi kết thúc.
 
-> Nếu bắt đầu ở trạng thái thỏa $P$, và chương trình kết thúc bình thường, thì trạng thái cuối thỏa $Q$.
+Nếu một lần thực thi không bao giờ kết thúc, nó không tạo ra trạng thái cuối để vi phạm hậu điều kiện Q. Vì vậy, chương trình có thể đúng bộ phận dù có đầu vào khiến nó chạy vô hạn.
 
-Định nghĩa này không khẳng định chương trình sẽ kết thúc.
+### 1.2. Tính đúng toàn phần
 
-### 1.2. Ý nghĩa đúng toàn phần
+Tính đúng toàn phần yêu cầu hai điều cùng lúc:
 
-$$
-\{P\}\ C\ \{Q\}\quad\text{đúng toàn phần}
-$$
+1. Mọi lần thực thi bắt đầu từ trạng thái thỏa P đều kết thúc.
+2. Mỗi trạng thái cuối thu được đều thỏa Q.
 
-nghĩa là:
+Với chương trình xác định, có thể hiểu đây là: chương trình luôn kết thúc và kết quả luôn đúng với mọi đầu vào hợp lệ. Với chương trình không xác định, yêu cầu kết thúc phải áp dụng cho mọi nhánh thực thi được phép.
 
-> Với mọi trạng thái đầu thỏa $P$, chương trình kết thúc bình thường sau hữu hạn bước và trạng thái cuối thỏa $Q$.
+Ta có quan hệ:
 
-Vì vậy:
-
-$$
+\[
 \text{Đúng toàn phần}
-\Rightarrow
-\text{Đúng bộ phận}.
-$$
+=
+\text{Đúng bộ phận}
+\land
+\text{Kết thúc}
+\]
 
-Chiều ngược lại không đúng nói chung.
+Do đó, chứng minh được kết quả đúng sau khi kết thúc vẫn chưa đủ để kết luận chương trình đúng toàn phần.
 
-## 2. Một chương trình có kết quả đúng khi trả về nhưng có thể không trả về
+## 2. Bộ ba Hoare: cách phát biểu một yêu cầu đúng đắn
 
-Xét giả mã với biến số nguyên $x$ không đổi trong thân vòng lặp:
+Logic Hoare biểu diễn một yêu cầu chương trình bằng bộ ba:
 
-```text
-while x != 0:
-    do nothing
+\[
+\{P\}\ C\ \{Q\}
+\]
 
-return 0
-```
+Trong đó:
 
-Tiền điều kiện cho phép mọi số nguyên $x$. Hậu điều kiện là “giá trị trả về bằng 0”.
+- P là tiền điều kiện về trạng thái trước khi chạy C.
+- C là câu lệnh hoặc chương trình cần xác minh.
+- Q là hậu điều kiện cần đúng sau khi C kết thúc.
 
-- Nếu $x=0$, vòng lặp không chạy và chương trình trả 0.
-- Nếu $x\ne0$, điều kiện luôn đúng, thân không đổi $x$, nên chương trình chạy mãi.
+Đối với **đúng bộ phận**, bộ ba Hoare được hiểu như sau:
 
-Mọi lần thực thi kết thúc đều trả 0. Do đó chương trình đúng bộ phận với hậu điều kiện đã nêu.
+> Với mọi trạng thái đầu thỏa P, nếu C kết thúc thì trạng thái cuối thỏa Q.
 
-Nhưng nó không đúng toàn phần trên mọi số nguyên vì chẳng hạn đầu vào $x=1$ không kết thúc.
+Đối với **đúng toàn phần**, bộ ba còn khẳng định rằng C chắc chắn kết thúc với mọi trạng thái đầu thỏa P, và trạng thái cuối thỏa Q.
 
-Nếu đổi tiền điều kiện thành $x=0$, chương trình lại đúng toàn phần trên miền đầu vào hẹp hơn đó. Tính đúng đắn luôn gắn với một tiền điều kiện cụ thể.
+Một số tài liệu dùng ký hiệu hoặc quy ước khác nhau để phân biệt bộ ba đúng bộ phận và đúng toàn phần. Dù ký hiệu thay đổi, cần đọc rõ ngữ nghĩa: bộ ba có yêu cầu kết thúc hay chỉ yêu cầu hậu điều kiện khi kết thúc.
 
-### Trường hợp không có lần thực thi kết thúc
+### 2.1. Ví dụ đơn giản
 
-Với chương trình:
+Xét chương trình:
 
-```text
+~~~text
+x := x + 1
+~~~
+
+Ta có thể phát biểu:
+
+\[
+\{x=4\}\ x:=x+1\ \{x=5\}
+\]
+
+Chương trình thực hiện một phép gán rồi kết thúc. Từ tiền điều kiện x = 4, sau phép gán ta có x = 5. Vì chương trình không có vòng lặp hay lời gọi không kết thúc, cả tính đúng bộ phận và tính kết thúc đều được chứng minh; do đó chương trình đúng toàn phần đối với đặc tả này.
+
+Nếu đổi hậu điều kiện thành x = 6, bộ ba không đúng vì chương trình kết thúc với x = 5. Một chương trình kết thúc chưa chắc đã đúng; tính kết thúc và tính đúng bộ phận là hai nghĩa vụ khác nhau.
+
+### 2.2. Chương trình không kết thúc
+
+Xét chương trình:
+
+~~~text
 while true:
-    do nothing
-```
+    skip
+~~~
 
-không có trạng thái kết thúc bình thường. Theo ý nghĩa đúng bộ phận, không có lần kết thúc nào vi phạm hậu điều kiện, bất kể hậu điều kiện là gì.
+Vòng lặp không thay đổi trạng thái và điều kiện luôn đúng, nên không kết thúc. Theo cách hiểu đúng bộ phận, mệnh đề “nếu chương trình kết thúc thì Q đúng” không bị vi phạm vì không có lần thực thi nào kết thúc.
 
-Điều này cho thấy tính đúng bộ phận một mình có thể không đủ cho yêu cầu “chương trình phải trả kết quả”. Sự kết thúc là một nghĩa vụ riêng cần xác lập.
+Vì thế, về mặt logic, bộ ba đúng bộ phận:
 
-## 3. Đúng bộ phận của vòng lặp: vai trò của bất biến
+\[
+\{true\}\ \texttt{while true: skip}\ \{false\}
+\]
 
-Xét:
+được thỏa mãn theo nghĩa đúng bộ phận: không có trạng thái cuối nào phản ví dụ. Nhưng bộ ba không đúng toàn phần vì chương trình không kết thúc.
 
-```text
+Ví dụ này thể hiện lý do không thể dùng riêng chứng minh hậu điều kiện để kết luận chương trình hoàn chỉnh. Cần có thêm một lập luận độc lập về kết thúc.
+
+## 3. Bất biến vòng lặp và chứng minh đúng bộ phận
+
+Với vòng lặp, ta thường không thể tính trực tiếp trạng thái cuối nếu chưa biết vòng lặp chạy bao nhiêu lần. Thay vào đó, ta tìm một thuộc tính luôn đúng tại đầu mỗi lần kiểm tra điều kiện. Thuộc tính đó gọi là **bất biến vòng lặp** (loop invariant).
+
+Bất biến I được dùng để chứng minh rằng vòng lặp duy trì một mối quan hệ có ích giữa các biến. Để chứng minh đúng bộ phận cho vòng lặp:
+
+~~~text
 while B:
-    body
-```
+    C
+~~~
 
-với $B$ là điều kiện lặp và $I$ là bất biến được chọn ở đầu mỗi lượt.
+ta thường chứng minh ba nghĩa vụ:
 
-Một chứng minh đúng bộ phận thường có ba phần:
+1. **Khởi tạo:** tiền điều kiện P bảo đảm I đúng trước lần lặp đầu tiên.
+2. **Bảo toàn:** nếu I đúng và điều kiện B đúng, sau khi thực hiện thân vòng lặp C, I vẫn đúng.
+3. **Đạt hậu điều kiện:** khi I đúng và B sai, hậu điều kiện Q được suy ra.
 
-### 3.1. Khởi tạo
+Có thể viết các nghĩa vụ ở dạng logic:
 
-Chứng minh:
+\[
+P\rightarrow I
+\]
 
-$$
-P\rightarrow I.
-$$
+\[
+\{I\land B\}\ C\ \{I\}
+\]
 
-Sau các lệnh khởi tạo, trạng thái trước lần kiểm tra điều kiện đầu tiên thỏa bất biến.
+\[
+I\land\neg B\rightarrow Q
+\]
 
-### 3.2. Duy trì
+Ba nghĩa vụ này chứng minh rằng nếu vòng lặp kết thúc thì trạng thái cuối thỏa Q. Chúng chưa chứng minh vòng lặp sẽ kết thúc.
 
-Chứng minh thân vòng lặp bảo toàn bất biến:
+### 3.1. Vì sao cần cả ba nghĩa vụ?
 
-$$
-\{I\land B\}\ body\ \{I\}
-\quad\text{theo nghĩa đúng bộ phận}.
-$$
+**Nếu thiếu khởi tạo:** I có thể sai ngay từ đầu, nên không có cơ sở để dùng bất biến trong các lần lặp tiếp theo.
 
-Nếu bắt đầu một lượt với $I$ đúng và điều kiện lặp đúng, thì khi thân lượt đó kết thúc, $I$ vẫn đúng.
+**Nếu thiếu bảo toàn:** I có thể đúng trước vòng lặp nhưng bị phá vỡ sau một lần thực hiện thân vòng lặp. Khi đó, không thể suy luận I đúng tại thời điểm thoát vòng lặp.
 
-### 3.3. Suy ra hậu điều kiện khi thoát
+**Nếu thiếu điều kiện suy ra hậu điều kiện:** I có thể luôn đúng nhưng không chứa đủ thông tin để chứng minh kết quả cần thiết.
 
-Khi vòng lặp kết thúc, điều kiện $B$ sai. Vì vậy cần:
+Một bất biến tốt vừa dễ chứng minh ở bước khởi tạo, vừa được bảo toàn, vừa đủ mạnh để kết hợp với điều kiện thoát và suy ra Q.
 
-$$
-I\land\neg B\rightarrow Q.
-$$
+### 3.2. Liên hệ với quy nạp toán học
 
-Ba phần trên giải thích kết quả sẽ đúng **nếu có trạng thái thoát**. Chúng chưa chứng minh vòng lặp sẽ đạt trạng thái đó.
+Chứng minh bất biến có cấu trúc tương tự quy nạp:
 
-## 4. Đúng toàn phần: cần thêm bằng chứng kết thúc
+- Khởi tạo tương ứng với cơ sở quy nạp: I đúng trước lần lặp đầu.
+- Bảo toàn tương ứng với bước quy nạp: nếu I đúng ở một vòng thì vẫn đúng ở vòng kế tiếp.
+- Từ đó, I đúng ở mọi lần kiểm tra điều kiện có thể đạt tới.
 
-Một cách phổ biến là tìm **hàm xếp hạng**, còn gọi là đại lượng giảm, $V$ từ trạng thái sang số tự nhiên.
+Điểm khác biệt là đối tượng được theo dõi là trạng thái chương trình, gồm các biến và quan hệ giữa chúng, thay vì chỉ là một mệnh đề về số tự nhiên n. Đây là lý do bất biến vòng lặp là một ứng dụng quan trọng của tư duy quy nạp trong khoa học máy tính.
 
-Cần bảo đảm:
+## 4. Chứng minh đúng bộ phận bằng một ví dụ tính tổng
 
-1. $V$ là số nguyên không âm ở các trạng thái vòng lặp đang xét.
-2. Khi điều kiện lặp đúng, thân vòng lặp kết thúc.
-3. Sau mỗi lượt hoàn chỉnh, $V$ giảm nghiêm ngặt.
-4. Bất biến tiếp tục đúng.
+Xét chương trình tính tổng các số nguyên từ 1 đến n, với n không âm:
 
-Không tồn tại một dãy giảm nghiêm ngặt vô hạn trong:
+~~~text
+sumTo(n):
+    i := 0
+    s := 0
+    while i < n:
+        i := i + 1
+        s := s + i
+    return s
+~~~
 
-$$
-\mathbb N=\{0,1,2,\ldots\}.
-$$
+Ta muốn chứng minh chương trình thỏa đặc tả:
 
-Vì vậy không thể thực hiện vô hạn lượt mà vẫn thỏa các điều kiện trên.
+\[
+P:\ n\in\mathbb Z\land n\geq0
+\]
 
-### 4.1. V có thể là một biểu thức, không cần là biến được lưu
+\[
+Q:\ s=\frac{n(n+1)}{2}
+\]
 
-Ví dụ:
+Ta chọn bất biến:
 
-- Vòng lặp tăng $i$ từ 0 đến $n$: thử $V=n-i$.
-- Xử lý dần danh sách hữu hạn: thử số phần tử chưa xử lý.
-- Tìm kiếm trong một đoạn: thử độ dài đoạn còn lại.
-- Đệ quy trên cây hữu hạn: thử kích thước cây con đang xử lý.
+\[
+I:\quad 0\leq i\leq n
+\quad\land\quad
+s=\frac{i(i+1)}{2}
+\]
 
-Cần kiểm tra độ giảm theo đúng thân chương trình, không chỉ chọn một biểu thức có vẻ liên quan.
+Ý nghĩa của I: sau mỗi số lần lặp, biến i cho biết số cuối cùng đã cộng vào tổng; s là tổng từ 1 đến i.
 
-### 4.2. Bất biến và đại lượng giảm có vai trò khác nhau
+### 4.1. Khởi tạo bất biến
 
-Bất biến là một tính chất được duy trì, chẳng hạn $0\le i\le n$. Đại lượng giảm là một giá trị thay đổi có định hướng, chẳng hạn $n-i$ giảm mỗi lượt.
+Trước khi vào vòng lặp, chương trình gán:
 
-Bất biến có thể giúp chứng minh đại lượng giảm luôn không âm. Nhưng việc giữ một tính chất đúng không tự bảo đảm quá trình tiến tới kết thúc.
+\[
+i=0,\qquad s=0
+\]
 
-## 5. Ví dụ đầy đủ: chia số không âm bằng phép trừ lặp
+Từ tiền điều kiện \(n\geq0\), ta có:
 
-### 5.1. Đặc tả và chương trình
+\[
+0\leq i=0\leq n
+\]
 
-Đầu vào là các số nguyên $a,b$ thỏa:
+và:
 
-$$
-a\ge0,\qquad b>0.
-$$
+\[
+s=0=\frac{0(0+1)}{2}
+\]
 
-Cần trả thương $q$ và số dư $r$ sao cho:
+Vì vậy, bất biến I đúng trước lần kiểm tra điều kiện đầu tiên.
 
-$$
-a=bq+r,
-\qquad q\ge0,
-\qquad0\le r<b.
-$$
+### 4.2. Bảo toàn bất biến
 
-Dùng số nguyên toán học và giữ nguyên hai đầu vào $a,b$:
+Giả sử I đúng tại đầu một lần lặp và điều kiện vòng lặp \(i<n\) đúng.
 
-```text
-q = 0
-r = a
+Thân vòng lặp thực hiện:
 
-while r >= b:
-    r = r - b
-    q = q + 1
+~~~text
+i := i + 1
+s := s + i
+~~~
 
-return (q, r)
-```
+Gọi giá trị cũ của i là i và giá trị mới là \(i'=i+1\). Theo bất biến cũ:
 
-### 5.2. Chọn bất biến
+\[
+s=\frac{i(i+1)}{2}
+\]
 
-Ở đầu mỗi lượt, chọn:
+Sau phép tăng i, chương trình cộng giá trị mới \(i+1\) vào s:
 
-$$
-I:\quad a=bq+r\land q\ge0\land r\ge0.
-$$
+\[
+s'=s+(i+1)
+\]
 
-Bất biến diễn đạt rằng phần đã lấy ra là $bq$, phần còn lại là $r$, và cả thương tạm thời lẫn phần còn lại đều không âm.
+Thay biểu thức s:
 
-### 5.3. Khởi tạo
+\[
+\begin{aligned}
+s'
+&=\frac{i(i+1)}{2}+(i+1)\\
+&=\frac{i(i+1)+2(i+1)}{2}\\
+&=\frac{(i+1)(i+2)}{2}\\
+&=\frac{i'(i'+1)}{2}
+\end{aligned}
+\]
 
-Sau `q = 0`, `r = a`:
+Vì \(i<n\) và i, n là số nguyên, nên \(i+1\leq n\). Đồng thời từ bất biến cũ \(i\geq0\), suy ra \(i'=i+1\geq1\). Do đó:
 
-$$
-bq+r=b\cdot0+a=a.
-$$
+\[
+0\leq i'\leq n
+\]
 
-Ngoài ra $q=0\ge0$ và $r=a\ge0$. Vậy $I$ đúng.
+Ta đã chứng minh cả hai thành phần của bất biến vẫn đúng sau thân vòng lặp. Vì vậy, I được bảo toàn.
 
-### 5.4. Duy trì
+### 4.3. Suy ra hậu điều kiện khi vòng lặp kết thúc
 
-Giả sử trước một lượt:
+Vòng lặp kết thúc khi điều kiện \(i<n\) sai, tức là:
 
-$$
-a=bq+r,\qquad q\ge0,\qquad r\ge b.
-$$
+\[
+i\geq n
+\]
 
-Sau cả hai lệnh của thân:
+Tại thời điểm đó, bất biến vẫn đúng và cho biết \(i\leq n\). Kết hợp hai bất đẳng thức:
 
-$$
-q'=q+1,\qquad r'=r-b.
-$$
+\[
+i=n
+\]
 
-Ta có:
+Thay i = n vào thành phần thứ hai của bất biến:
 
-$$
-bq'+r'
-=b(q+1)+(r-b)
-=bq+r
-=a.
-$$
+\[
+s=\frac{i(i+1)}{2}
+=\frac{n(n+1)}{2}
+\]
 
-Vì $r\ge b$, ta có $r'\ge0$. Vì $q\ge0$, ta có $q'\ge0$.
+Đây chính là hậu điều kiện Q. Vì bất biến được khởi tạo, được bảo toàn và khi thoát vòng lặp suy ra Q, chương trình **đúng bộ phận** đối với tiền điều kiện n là số nguyên không âm và hậu điều kiện \(s=\frac{n(n+1)}{2}\).
 
-Vậy bất biến đúng ở đầu lượt kế tiếp. Nó được yêu cầu sau một lượt hoàn chỉnh; đẳng thức có thể tạm thời chưa đúng giữa lệnh sửa `r` và lệnh sửa `q`.
+Lập luận này có dạng quy nạp: trạng thái ban đầu thỏa I; mỗi lần lặp giữ I; do đó mọi trạng thái đạt được ở đầu vòng lặp đều thỏa I. Khi có một trạng thái thoát, I kết hợp với điều kiện thoát cho kết quả cần chứng minh.
 
-### 5.5. Kết quả đúng nếu vòng lặp thoát
+## 5. Chứng minh kết thúc bằng đại lượng giảm
 
-Khi thoát:
+Chứng minh bất biến không tự bảo đảm vòng lặp dừng. Để chứng minh kết thúc, ta thường chọn một **đại lượng biến thiên** (variant, ranking function): một giá trị được tính từ trạng thái chương trình và giảm nghiêm ngặt sau mỗi lần lặp.
 
-$$
-\neg(r\ge b),
-$$
+Một variant hữu ích thường thỏa ba điều kiện:
 
-tức $r<b$. Kết hợp với bất biến:
+1. Được xác định tại đầu mỗi lần lặp.
+2. Thuộc một tập có thứ tự tốt, chẳng hạn các số nguyên không âm.
+3. Giảm nghiêm ngặt sau mỗi lần lặp được thực hiện.
 
-$$
-a=bq+r,\qquad q\ge0,\qquad0\le r<b.
-$$
+Không tồn tại một dãy vô hạn các số nguyên không âm giảm nghiêm ngặt mãi mãi. Vì vậy, nếu mỗi lần lặp đều làm variant giảm và variant luôn không âm, vòng lặp phải kết thúc.
 
-Đó là hậu điều kiện mong muốn. Đến đây, ta đã có chứng minh đúng bộ phận.
+### 5.1. Variant cho vòng lặp tính tổng
 
-### 5.6. Chứng minh kết thúc
+Với chương trình tính tổng ở trên, chọn:
 
-Chọn đại lượng giảm:
+\[
+V=n-i
+\]
 
-$$
-V=r.
-$$
+Tại đầu vòng lặp, bất biến cho biết \(i\leq n\), nên:
 
-Theo bất biến, $r$ là số nguyên không âm. Khi điều kiện lặp đúng, $r\ge b$ và $b>0$, nên:
+\[
+V=n-i\geq0
+\]
 
-$$
-r'=r-b<r.
-$$
+Nếu điều kiện vòng lặp \(i<n\) đúng thì:
 
-Đồng thời $r'\ge0$. Thân chỉ gồm các phép tính hữu hạn nên kết thúc.
+\[
+V=n-i>0
+\]
 
-Vậy mỗi lượt làm một số tự nhiên giảm nghiêm ngặt. Không thể có vô hạn lượt. Vòng lặp kết thúc.
+Sau một lần lặp, i tăng thành \(i'=i+1\). Giá trị variant mới là:
 
-Kết hợp với đúng bộ phận, chương trình đúng toàn phần trên miền $a\ge0$, $b>0$.
+\[
+V'=n-i'=n-(i+1)=V-1
+\]
 
-### 5.7. Tiền điều kiện b dương được dùng ở đâu?
+Do đó, mỗi lần lặp làm V giảm đúng 1 và V luôn là số nguyên không âm. V không thể giảm vô hạn. Khi V bằng 0, ta có i = n và điều kiện vòng lặp sai. Vì vậy, vòng lặp kết thúc sau đúng n lần lặp.
 
-Nếu cho phép $b=0$, lệnh `r = r - b` không làm $r$ giảm. Với $a\ge0$, điều kiện `r >= b` luôn đúng và vòng lặp chạy mãi trong mô hình số nguyên không bị chặn.
+Thân vòng lặp chỉ gồm hai phép gán, mỗi phép hoàn thành trong một số bước hữu hạn theo mô hình chương trình đang xét. Kết hợp điều này với variant giảm nghiêm ngặt, ta chứng minh được vòng lặp kết thúc.
 
-Giả thiết $b>0$ là phần thiết yếu của bằng chứng kết thúc, đồng thời phù hợp với đặc tả số dư $0\le r<b$.
+### 5.2. Từ đúng bộ phận đến đúng toàn phần
 
-### 5.8. Kết thúc không đồng nghĩa chạy nhanh
+Ta đã có hai kết quả:
 
-Vì $b\ge1$, mỗi lượt giảm $r$ ít nhất 1, nên số lượt không vượt quá $a$. Điều đó đủ để có một giới hạn hữu hạn.
+- Bất biến chứng minh rằng nếu vòng lặp kết thúc thì \(s=\frac{n(n+1)}{2}\).
+- Variant \(V=n-i\) chứng minh vòng lặp kết thúc với mọi đầu vào n thỏa \(n\geq0\).
 
-Nhưng với $b=1$, chương trình thực hiện đúng $a$ lượt. Nếu $a$ được biểu diễn nhị phân bằng khoảng $m$ bit, giá trị của nó có thể gần $2^m$. Một thuật toán đúng toàn phần vẫn có thể có số lượt rất lớn so với độ dài biểu diễn đầu vào.
+Do đó, chương trình vừa kết thúc vừa tạo ra kết quả đúng. Chương trình **đúng toàn phần** đối với đặc tả đã nêu.
 
-## 6. Vì sao giảm và có chặn dưới vẫn chưa luôn đủ?
+Ví dụ này cho thấy hai loại chứng minh bổ sung cho nhau. Bất biến trả lời “kết quả có đúng không?”, còn variant trả lời “chương trình có dừng không?”.
 
-Cần chú ý miền giá trị của đại lượng giảm.
+## 6. Chọn bất biến và variant phù hợp
 
-Xét phép tính chính xác trên số thực hoặc số hữu tỉ:
+Bất biến và variant có mục tiêu khác nhau, dù đôi khi được xây dựng từ cùng các biến chương trình.
 
-```text
-x = 1
-while x > 0:
-    x = x / 2
-```
-
-Sau $k$ lượt:
-
-$$
-x=\frac1{2^k}>0.
-$$
-
-Đại lượng $x$ giảm nghiêm ngặt và có chặn dưới là 0, nhưng không bao giờ bằng 0 sau hữu hạn lượt. Vòng lặp không kết thúc trong mô hình này.
-
-Do đó, “giảm và không âm” chỉ cho bằng chứng kết thúc khi miền giảm có tính chất không chứa chuỗi giảm nghiêm ngặt vô hạn theo quan hệ đang dùng. Số tự nhiên với quan hệ nhỏ hơn có tính chất đó; số thực không âm thì không.
-
-Nếu thay bằng phép chia nguyên, hoặc dùng số dấu phẩy động hữu hạn, hành vi có thể khác. Phải nêu đúng mô hình phép toán trước khi áp dụng bằng chứng.
-
-## 7. Thân vòng lặp cũng phải kết thúc
-
-Xét:
-
-```text
-while n > 0:
-    runForever()
-    n = n - 1
-```
-
-Nhìn vào lệnh cuối, ta có thể muốn chọn $V=n$. Nhưng chương trình không bao giờ đến lệnh giảm nếu `runForever()` không kết thúc.
-
-Việc chứng minh “sau khi thân kết thúc thì $V$ nhỏ hơn” chưa đủ nếu chưa biết thân có kết thúc hay không.
-
-Trong chương trình có vòng lặp lồng nhau hoặc lời gọi hàm đệ quy, nghĩa vụ kết thúc phải đi vào các thành phần đó. Một cách chứng minh đúng toàn phần cho vòng ngoài phải bảo đảm thân hoàn thành ở mỗi lượt được thực hiện.
-
-Tương tự, điều kiện kiểm tra vòng lặp và những phép toán được dùng cũng phải được xác định và hoàn thành theo mô hình đã chọn.
-
-## 8. Một cách tổ chức các nghĩa vụ chứng minh
-
-Với vòng lặp `while B: body`, tiền điều kiện $P$, hậu điều kiện $Q$, bất biến $I$ và đại lượng giảm $V$, có thể dùng bảng:
-
-| Nghĩa vụ | Đúng bộ phận | Đúng toàn phần |
-|---|:---:|:---:|
-| Sau khởi tạo, $P$ dẫn đến $I$ | Cần | Cần |
-| Thân bảo toàn $I$ nếu hoàn thành | Cần | Cần |
-| $I\land\neg B$ dẫn đến $Q$ | Cần | Cần |
-| Thân hoàn thành khi $I\land B$ đúng | Chưa được bảo đảm bởi đúng bộ phận | Cần |
-| Có bằng chứng loại trừ vô hạn lượt | Chưa được bảo đảm bởi đúng bộ phận | Cần |
-
-Một quy tắc đủ cho phần kết thúc là: tại đầu lượt, $V\in\mathbb N$; khi $B$ đúng, thân kết thúc, giữ $I$ và đưa $V$ tới một giá trị tự nhiên nhỏ hơn giá trị trước lượt.
-
-Có thể dùng một biến toán học tạm $v$ để ghi giá trị cũ:
-
-$$
-I\land B\land V=v
-\quad\Rightarrow\quad
-\text{thân kết thúc với }I\land0\le V<v.
-$$
-
-Biến $v$ chỉ phục vụ lập luận, không nhất thiết xuất hiện trong chương trình.
-
-Không phải mọi chương trình kết thúc đều có một hàm xếp hạng đơn giản vào một số tự nhiên dễ nhìn thấy. Có những lập luận dùng bộ nhiều thành phần hoặc quan hệ thứ tự khác. Tuy nhiên, số tự nhiên thường là điểm bắt đầu thuận tiện cho vòng lặp cơ bản.
-
-## 9. Nếu chương trình có nhiều lựa chọn thực thi
-
-Với chương trình xác định, mỗi trạng thái đầu có một diễn tiến theo mô hình đã cho. Với chương trình có lựa chọn không xác định, cần nói rõ yêu cầu áp dụng cho những diễn tiến nào.
-
-Theo cách hiểu thông thường dùng ở đây:
-
-- Đúng bộ phận yêu cầu mọi diễn tiến kết thúc từ đầu vào hợp lệ đều có hậu điều kiện đúng.
-- Đúng toàn phần còn yêu cầu mọi diễn tiến được phép đều kết thúc.
-
-Ví dụ:
-
-```text
-while x > 0:
-    choose one:
-        x = x - 1
-        do nothing
-```
-
-với $x$ là số nguyên không âm.
-
-Có một cách chọn luôn giảm $x$ và sẽ kết thúc. Nhưng cũng có cách chọn `do nothing` mãi, nên sự tồn tại của một diễn tiến kết thúc chưa chứng minh đúng toàn phần theo yêu cầu mọi diễn tiến.
-
-Nếu muốn dựa vào một quy tắc bảo đảm tiến triển của các lựa chọn, quy tắc đó phải được nêu thành giả thiết của mô hình. Không thể tự suy ra nó chỉ vì một nhánh có khả năng làm đại lượng giảm.
-
-## 10. Kiểm thử và giới hạn thời gian cho biết điều gì?
-
-Một lần chạy thành công cho biết chương trình kết thúc và đáp ứng điều kiện được kiểm tra ở lần chạy đó. Nó không tự chứng minh kết thúc trên mọi đầu vào hợp lệ.
-
-Một lần hết giới hạn thời gian cho biết chương trình chưa hoàn thành trong khoảng thời gian đã đặt. Chỉ từ thông tin đó, chưa thể phân biệt:
-
-- chương trình chạy vô hạn;
-- chương trình sẽ kết thúc nhưng cần thêm thời gian;
-- mô hình đo hoặc môi trường thực thi có yếu tố làm chậm.
-
-Chứng minh kết thúc cần một lập luận bao phủ các diễn tiến được phép, không chỉ là chưa quan sát được một lần chạy vô hạn.
-
-Ngược lại, bằng chứng kết thúc cũng không thay thế việc kiểm tra hậu điều kiện. Một hàm luôn trả 0 có thể kết thúc trên mọi đầu vào nhưng không đáp ứng bài toán tính tổng hay tìm cực đại.
-
-## 11. Những lỗi thường gặp
-
-| Lỗi | Điều còn thiếu | Cách xử lý |
+| Công cụ | Mục tiêu | Câu hỏi cần trả lời |
 |---|---|---|
-| Có bất biến và hậu điều kiện khi thoát rồi kết luận toàn phần | Chưa biết vòng lặp có thoát không | Bổ sung bằng chứng kết thúc |
-| Chọn một đại lượng không tăng | Có thể giữ nguyên mãi | Cần giảm nghiêm ngặt theo quy tắc phù hợp hoặc lập luận mạnh hơn |
-| Đại lượng thực giảm và bị chặn dưới | Có thể giảm vô hạn mà chưa chạm điều kiện dừng | Dùng miền có thứ tự tốt hoặc chứng minh một giới hạn bước cụ thể |
-| Chỉ một nhánh làm đại lượng giảm | Nhánh khác có thể được chọn vô hạn | Kiểm tra mọi bước thực thi được phép |
-| Bỏ qua sự kết thúc của thân | Thân có thể mắc ở vòng lặp hoặc lời gọi con | Chứng minh các thành phần được gọi cũng hoàn thành |
-| Chứng minh dừng rồi cho rằng kết quả đúng | Kết thúc không suy ra hậu điều kiện | Chứng minh đúng bộ phận riêng |
-| Bỏ điều kiện đầu vào cần cho độ giảm | Có thể có trường hợp giảm bằng 0 hoặc tăng | Nêu và sử dụng tiền điều kiện chính xác |
-| Dùng thời gian chạy mẫu để kết luận tổng quát | Chưa bao phủ mọi đầu vào | Phân biệt quan sát thực nghiệm với chứng minh |
+| Bất biến vòng lặp | Đúng bộ phận | Thuộc tính nào luôn đúng và giúp suy ra hậu điều kiện? |
+| Variant | Kết thúc | Đại lượng nào giảm nghiêm ngặt và không thể giảm mãi? |
 
-## 12. Bài tập tự kiểm tra
+### 6.1. Bất biến phải đủ mạnh
 
-### Bài 1: Vòng lặp không thay đổi điều kiện
+Một bất biến chỉ nói “i là số nguyên” có thể đúng ở mọi vòng lặp nhưng thường không đủ để suy ra tổng cần tính. Một bất biến tốt phải chứa thông tin gắn trạng thái hiện tại với kết quả mong muốn.
 
-Với $x\in\mathbb Z$:
+Với ví dụ tính tổng, quan hệ:
 
-```text
-while x > 0:
-    do nothing
-return 0
-```
+\[
+s=\frac{i(i+1)}{2}
+\]
 
-Chương trình có đúng bộ phận với hậu điều kiện “trả 0” không? Nó đúng toàn phần trên mọi số nguyên không?
+là phần cốt lõi vì nó liên hệ biến tích lũy s với số lượng phần tử đã xử lý i. Điều kiện \(0\leq i\leq n\) giúp chứng minh giới hạn của vòng lặp và suy ra i = n khi thoát.
 
-**Gợi ý đáp án:** đúng bộ phận vì mọi lần kết thúc đều trả 0. Không đúng toàn phần trên mọi số nguyên vì $x=1$ làm vòng lặp chạy mãi. Với tiền điều kiện $x\le0$, nó kết thúc ngay.
+Nếu bất biến quá yếu, ta có thể chứng minh được nó nhưng không suy ra Q. Nếu bất biến quá mạnh, nó có thể không đúng lúc khởi tạo hoặc không được bảo toàn. Cần điều chỉnh đến mức vừa đủ cho cả ba nghĩa vụ.
 
-### Bài 2: Chọn đại lượng giảm
+### 6.2. Variant phải giảm theo thứ tự tốt
 
-Giả sử $n$ là số nguyên không âm:
+Một đại lượng chỉ “thường có vẻ nhỏ đi” là chưa đủ. Ta cần chứng minh giảm nghiêm ngặt ở mọi lần lặp và không thể giảm vô hạn trong miền giá trị đã chọn.
 
-```text
-x = n
-while x > 0:
-    x = x - 2
-```
+Các ví dụ thường dùng:
 
-Có thể dùng $V=x$ với yêu cầu $V\ge0$ ở mọi đầu vòng lặp, kể cả lúc thoát, không?
+- Số lần lặp còn lại.
+- Khoảng cách giữa chỉ số hiện tại và giới hạn.
+- Kích thước phần dữ liệu chưa xử lý.
+- Số phần tử chưa được loại bỏ khỏi một tập hữu hạn.
+- Một bộ số nguyên không âm được sắp theo thứ tự từ điển, nếu một số đo đơn cần thiết không đủ.
 
-**Gợi ý đáp án:** chưa phù hợp với yêu cầu đó vì khi $n$ lẻ, trạng thái thoát có thể là $x=-1$. Có thể chọn $V=\max(x,0)$: khi điều kiện đúng, $x$ là số nguyên dương và một lượt làm $\max(x,0)$ giảm nghiêm ngặt. Bất biến có thể ghi $x\ge-1$ để mô tả các trạng thái đạt được.
+Nếu variant là số thực dương, điều kiện “giảm nghiêm ngặt” riêng lẻ chưa bảo đảm kết thúc. Ví dụ, dãy \(1,\frac12,\frac14,\ldots\) giảm mãi mà không chạm 0. Dùng số nguyên không âm hoặc một tập có thứ tự tốt giúp loại bỏ kiểu giảm vô hạn này.
 
-### Bài 3: Thiếu điều kiện nào?
+### 6.3. Variant không thay thế bất biến
 
-Trong thuật toán chia bằng trừ lặp, nếu chỉ giả sử $a\ge0$ và $b\ge0$, điều gì xảy ra tại $b=0$?
+Một vòng lặp có thể giảm variant và kết thúc nhưng vẫn trả kết quả sai. Ngược lại, một vòng lặp có bất biến mạnh có thể giữ đúng quan hệ dữ liệu nhưng không bao giờ kết thúc. Hai nghĩa vụ cần được chứng minh riêng.
 
-**Gợi ý đáp án:** `r` giữ nguyên và điều kiện `r >= 0` luôn đúng. Vòng lặp không kết thúc; bằng chứng giảm của $r$ cần $b>0$.
+## 7. Ví dụ đối chiếu: đúng bộ phận nhưng không đúng toàn phần
 
-### Bài 4: Dừng nhưng sai
+Xét chương trình:
 
-Một hàm tính tổng mảng luôn lập tức trả 0. Nó có kết thúc không? Điều đó có đủ để gọi là đúng toàn phần cho đặc tả tổng mảng không?
+~~~text
+searchForever(target):
+    i := 0
+    while true:
+        if i == target:
+            return i
+        i := i + 1
+~~~
 
-**Gợi ý đáp án:** nó kết thúc, nhưng trả sai với nhiều đầu vào, chẳng hạn `[1]`. Đúng toàn phần cần cả sự kết thúc lẫn hậu điều kiện đúng trên mọi đầu vào hợp lệ.
+Nếu target là số nguyên không âm, chương trình sẽ tăng i từ 0 cho đến khi i bằng target và sau đó trả về target. Nhưng nếu target là số nguyên âm, điều kiện \(i=target\) không bao giờ đúng vì i bắt đầu từ 0 và chỉ tăng.
 
-### Bài 5: Giảm trên số thực
+Ta có thể phát biểu đặc tả:
 
-Vì sao `x = x / 2` với $x>0$ không đủ để chứng minh vòng lặp `while x > 0` kết thúc khi phép toán dùng số thực chính xác?
+- Tiền điều kiện P: target là số nguyên không âm.
+- Hậu điều kiện Q: kết quả bằng target.
 
-**Gợi ý đáp án:** sau mọi số hữu hạn $k$ lượt từ $x=1$, giá trị vẫn là $2^{-k}>0$. Dãy giảm không âm trên số thực có thể là vô hạn.
+Với tiền điều kiện này, có thể chứng minh chương trình đúng bộ phận: nếu chương trình kết thúc, nó chỉ kết thúc tại nhánh \(i=target\), nên kết quả trả về bằng target. Để chứng minh kết thúc, trước hết nhận thấy bất biến \(0\leq i\leq target\) đúng lúc khởi tạo vì i = 0 và target không âm. Nếu chương trình chưa trả về, ta có \(i\ne target\); kết hợp với \(i\leq target\) và tính nguyên của i, target, suy ra \(i<target\). Sau phép tăng i, bất biến vẫn đúng.
 
-## 13. Quy trình báo cáo một chứng minh tính đúng đắn
+Để chứng minh đúng toàn phần, chọn variant:
 
-Một báo cáo rõ ràng nên nói:
+\[
+V=target-i
+\]
 
-1. Tiền điều kiện và mô hình phép toán là gì.
-2. Hậu điều kiện cần đạt là gì.
-3. Bất biến nào xác lập tính đúng của kết quả khi thoát.
-4. Bằng chứng nào bảo đảm các thành phần và toàn bộ chương trình kết thúc.
-5. Kết luận đã đạt đúng bộ phận hay đúng toàn phần.
+Ở đầu mỗi lần lặp, bất biến cho biết \(0\leq i\leq target\), nên V là số nguyên không âm. Nếu \(i=target\), chương trình trả về ngay. Nếu chương trình tiếp tục, ta có \(i<target\), nên V dương; phép tăng i làm V giảm 1. V không thể giảm mãi, vì vậy chương trình phải đi đến nhánh trả về khi i = target.
 
-Nếu đã có bất biến nhưng chưa có bằng chứng kết thúc, kết luận phù hợp là đúng bộ phận trong phạm vi đã chứng minh. Nếu có thêm bằng chứng mọi diễn tiến hợp lệ hoàn thành, có thể kết luận đúng toàn phần. Việc tách rõ hai nghĩa vụ giúp đánh giá chính xác chương trình sẽ trả điều gì và liệu nó có thực sự trả kết quả hay không.
+Nếu bỏ điều kiện target không âm khỏi tiền điều kiện, lập luận kết thúc không còn đúng. Với target âm, chương trình chạy vô hạn. Điều này nhấn mạnh rằng tính đúng toàn phần luôn được xét tương đối với miền đầu vào hợp lệ được nêu trong P.
+
+## 8. Những giả định cần nêu khi chứng minh
+
+Một chứng minh chương trình luôn dựa trên mô hình tính toán và miền đầu vào. Nếu các giả định không được nêu, kết luận có thể không áp dụng cho chương trình thực tế.
+
+### 8.1. Miền đầu vào
+
+Tiền điều kiện phải mô tả chính xác các đầu vào được phép. Ví dụ tính tổng yêu cầu \(n\geq0\) và n là số nguyên. Nếu n có thể âm, vòng lặp while i < n không chạy và hậu điều kiện tổng từ 1 đến n cần được định nghĩa lại.
+
+### 8.2. Số học không tràn
+
+Các phép biến đổi trong ví dụ tính tổng giả định số học trên số nguyên toán học hoặc một kiểu số đủ rộng để không tràn. Trong ngôn ngữ lập trình dùng số nguyên độ rộng cố định, phép cộng có thể tràn và làm sai bất biến. Khi xác minh chương trình thực tế, cần chứng minh giá trị luôn nằm trong miền biểu diễn được hoặc xác định rõ ngữ nghĩa tràn số.
+
+### 8.3. Thân vòng lặp kết thúc
+
+Variant chỉ giúp chứng minh vòng lặp kết thúc nếu mỗi lần thực hiện thân vòng lặp cũng hoàn thành trong thời gian hữu hạn. Nếu thân vòng lặp gọi một hàm có thể chạy vô hạn, việc variant bên ngoài giảm không tự chứng minh toàn bộ chương trình kết thúc.
+
+Với chương trình có nhiều vòng lặp lồng nhau hoặc lời gọi đệ quy, có thể cần chứng minh kết thúc cho từng phần hoặc xây dựng một variant kết hợp phù hợp.
+
+### 8.4. Môi trường thực thi
+
+Chứng minh thường giả định chương trình chạy theo ngữ nghĩa đã mô tả: câu lệnh được thực hiện đúng thứ tự, phép gán và phép so sánh có hành vi xác định, không có lỗi phần cứng hay tác động ngoài mô hình. Với hệ thống đồng thời, phân tán hoặc phụ thuộc I/O, cần mô hình hóa thêm lịch thực thi, lỗi, timeout và các trạng thái môi trường có thể ảnh hưởng đến kết quả.
+
+## 9. Các nhầm lẫn thường gặp
+
+**Cho rằng đúng bộ phận nghĩa là đúng với một phần đầu vào.** Đúng bộ phận vẫn áp dụng cho mọi đầu vào thỏa tiền điều kiện; nó chỉ bỏ qua yêu cầu kết thúc.
+
+**Cho rằng có hậu điều kiện là đủ.** Hậu điều kiện chỉ ràng buộc trạng thái cuối của những lần thực thi kết thúc. Muốn kết luận đúng toàn phần, cần chứng minh chương trình luôn kết thúc.
+
+**Cho rằng vòng lặp có bất biến thì chắc chắn kết thúc.** Bất biến mô tả thuộc tính được giữ qua các vòng lặp. Nó không tự chứng minh số vòng lặp hữu hạn.
+
+**Dùng một đại lượng giảm nhưng không bị chặn dưới.** Một số nguyên có thể giảm mãi nếu cho phép âm vô hạn. Variant cần thuộc một tập không có chuỗi giảm nghiêm ngặt vô hạn, thường là số nguyên không âm.
+
+**Chỉ chứng minh variant giảm ở một số lần lặp.** Phải chứng minh điều đó ở mọi lần lặp được thực hiện, dưới các giả thiết của vòng lặp.
+
+**Không kiểm tra điều kiện thoát.** Dù bất biến luôn đúng, nếu kết hợp I với điều kiện vòng lặp sai mà không suy ra Q thì chứng minh đúng bộ phận chưa hoàn tất.
+
+**Chọn bất biến không liên quan đến kết quả.** Một thuộc tính đúng nhưng không đủ mạnh sẽ không giúp suy ra hậu điều kiện. Bất biến cần nắm được quan hệ giữa dữ liệu đã xử lý và kết quả tích lũy.
+
+**Bỏ qua tiền điều kiện.** Một thuật toán có thể đúng toàn phần với đầu vào không âm nhưng không kết thúc với đầu vào âm. Phải ghi rõ miền mà chứng minh áp dụng.
+
+**Bỏ qua tràn số hoặc hành vi của môi trường.** Một chứng minh trên số nguyên toán học không tự bảo đảm chương trình dùng kiểu số hữu hạn cũng có cùng hành vi.
+
+## 10. Quy trình chứng minh đúng toàn phần cho vòng lặp
+
+Khi cần xác minh một vòng lặp, có thể tiến hành theo trình tự:
+
+1. **Viết đặc tả.** Xác định tiền điều kiện P và hậu điều kiện Q.
+2. **Chọn bất biến I.** Tìm quan hệ giữa các biến và phần kết quả đã xử lý.
+3. **Chứng minh khởi tạo.** Từ P và các phép gán trước vòng lặp, suy ra I đúng.
+4. **Chứng minh bảo toàn.** Giả sử I và điều kiện lặp B đúng, chứng minh thân vòng lặp đưa trạng thái sang một trạng thái vẫn thỏa I.
+5. **Chứng minh hậu điều kiện.** Từ I và \(\neg B\), suy ra Q.
+6. **Chọn variant V.** Xác định đại lượng giảm theo mỗi lần lặp.
+7. **Chứng minh miền giá trị.** V thuộc một tập có thứ tự tốt, ví dụ số nguyên không âm, tại mọi đầu vòng lặp.
+8. **Chứng minh giảm nghiêm ngặt.** Nếu B đúng và thân vòng lặp kết thúc, variant mới nhỏ hơn variant cũ.
+9. **Xác minh thân vòng lặp kết thúc.** Bảo đảm mỗi vòng có thể hoàn thành và không bị chặn bởi một lời gọi hoặc thao tác không kết thúc.
+10. **Kết hợp kết quả.** Các nghĩa vụ về I chứng minh đúng bộ phận; các nghĩa vụ về V chứng minh kết thúc; kết hợp chúng cho đúng toàn phần.
+
+Sơ đồ tổng quát:
+
+~~~mermaid
+flowchart TD
+    A["Tiền điều kiện P"] --> B["Chứng minh khởi tạo bất biến I"]
+    B --> C["Chứng minh I được bảo toàn"]
+    C --> D["Khi thoát: I và điều kiện sai suy ra Q"]
+    D --> E["Đã chứng minh đúng bộ phận"]
+    E --> F["Chọn variant V"]
+    F --> G["V luôn thuộc miền có thứ tự tốt"]
+    G --> H["Mỗi vòng lặp làm V giảm nghiêm ngặt"]
+    H --> I["Thân vòng lặp luôn kết thúc"]
+    I --> J["Đã chứng minh kết thúc"]
+    J --> K["Đúng toàn phần"]
+~~~
+
+## 11. Bài tập tự kiểm tra
+
+### Bài 1: Phân biệt hai khái niệm
+
+Một chương trình luôn kết thúc và mỗi lần kết thúc đều trả về kết quả thỏa hậu điều kiện. Chương trình có tính chất nào?
+
+**Đáp án:** Chương trình đúng bộ phận và kết thúc, nên đúng toàn phần đối với tiền điều kiện đã nêu.
+
+### Bài 2: Vòng lặp vô hạn
+
+Xét chương trình while true: skip. Vì sao bộ ba Hoare với hậu điều kiện false vẫn có thể đúng bộ phận nhưng không đúng toàn phần?
+
+**Đáp án:** Đúng bộ phận chỉ yêu cầu mọi lần thực thi kết thúc phải thỏa hậu điều kiện. Chương trình không có lần thực thi kết thúc, nên không có trạng thái cuối vi phạm false. Tuy nhiên, nó không thỏa yêu cầu kết thúc của đúng toàn phần.
+
+### Bài 3: Tìm bất biến
+
+Với chương trình tính tổng từ 1 đến n ở bài học, hãy giải thích ý nghĩa của:
+
+\[
+0\leq i\leq n
+\quad\land\quad
+s=\frac{i(i+1)}{2}
+\]
+
+**Đáp án:** i là số cuối cùng đã được cộng vào tổng; s bằng tổng các số từ 1 đến i. Giới hạn của i cho biết chương trình chưa vượt quá n và giúp suy ra i = n khi vòng lặp thoát.
+
+### Bài 4: Tìm variant
+
+Trong vòng lặp kiểm tra i < n rồi tăng i thêm 1, với n là số nguyên không âm và i bắt đầu từ 0, hãy chọn một variant.
+
+**Đáp án:** Chọn \(V=n-i\). Khi điều kiện đúng, V là số nguyên dương; sau mỗi lần lặp V giảm 1; V không âm tại đầu vòng lặp. Vì vậy vòng lặp kết thúc.
+
+### Bài 5: Phát hiện giả thiết thiếu
+
+Với chương trình tăng i từ 0 cho đến khi i bằng target, tại sao không thể chứng minh kết thúc nếu target là số nguyên tùy ý?
+
+**Đáp án:** Nếu target âm, i bắt đầu từ 0 và chỉ tăng nên không thể bằng target. Điều kiện lặp luôn tiếp tục. Cần tiền điều kiện \(target\geq0\) để lập luận variant \(target-i\) có giá trị không âm và giảm đến 0.
+
+## Kết luận
+
+Tính đúng bộ phận bảo đảm hậu điều kiện đúng nếu chương trình kết thúc; tính đúng toàn phần còn yêu cầu chương trình kết thúc với mọi đầu vào thỏa tiền điều kiện. Bất biến vòng lặp cung cấp lập luận quy nạp để chứng minh quan hệ dữ liệu được giữ và hậu điều kiện được suy ra khi thoát. Variant cung cấp lập luận về kết thúc bằng cách giảm nghiêm ngặt trong một miền không cho phép giảm vô hạn. Khi kết hợp hai công cụ và nêu rõ giả định về đầu vào, số học cùng môi trường thực thi, ta có cơ sở chứng minh một vòng lặp vừa cho kết quả đúng vừa hoàn thành.

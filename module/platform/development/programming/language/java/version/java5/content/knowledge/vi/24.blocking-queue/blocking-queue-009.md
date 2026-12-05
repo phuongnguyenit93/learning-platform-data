@@ -1,224 +1,440 @@
 # SynchronousQueue và chuyển giao trực tiếp
 
-## 1. Mô hình: gặp nhau để trao công việc, không gửi vào kho
+## 1. SynchronousQueue là gì?
 
-Trong nhiều hàng đợi, luồng tạo việc (producer) có thể đặt công việc vào vùng đệm rồi tiếp tục trước khi luồng xử lý (consumer) đến nhận. `SynchronousQueue<E>` chọn một mô hình khác: mỗi lần giao dữ liệu phải ghép với một lần nhận tương ứng. Không có chỗ lưu đệm bên trong, kể cả một chỗ.
+`SynchronousQueue<E>` là một implementation của `BlockingQueue<E>` trong `java.util.concurrent`, được giới thiệu từ Java 5. Nó phục vụ mô hình **chuyển giao trực tiếp (direct handoff)** giữa một luồng gửi và một luồng nhận.
 
-Hãy hình dung hai người trao một tài liệu tận tay. Nếu chưa có người nhận, người giao phải chờ hoặc bỏ lần giao theo chính sách đã chọn; không có chiếc khay để đặt tài liệu xuống. Nếu người nhận đến trước, họ cũng có thể chờ người giao. Điểm hai bên ghép được với nhau thường được gọi là điểm hẹn đồng bộ (rendezvous).
+Điểm đặc biệt: `SynchronousQueue` **không có sức chứa lưu trữ**, kể cả sức chứa một phần tử. Mỗi thao tác đưa phần tử vào phải được ghép với một thao tác lấy phần tử từ luồng khác. Bên gửi và bên nhận gặp nhau tại một điểm bàn giao; queue không giữ phần tử để xử lý sau.
 
-`SynchronousQueue` vẫn thực hiện giao diện `BlockingQueue`, nhưng mục đích chính là chuyển giao trực tiếp (direct handoff), không phải tích lũy một danh sách công việc đang chờ. API này vẫn áp dụng trong Java hiện đại; ví dụ trong bài chạy được với Java 17 trở lên.
-
-## 2. Luồng giao và nhận gặp nhau như thế nào?
-
-```text
-Trường hợp bên giao đến trước:
-Producer: put(job) ----- chờ ----- ghép cặp ------ tiếp tục
-Consumer:                    take() --- nhận job -- xử lý
-
-Trường hợp bên nhận đến trước:
-Consumer: take() ------- chờ ----- ghép cặp ------ xử lý job
-Producer:                    put(job) --- tiếp tục
-```
-
-Hai bên không phải bắt đầu ở cùng một thời điểm đồng hồ. Chỉ cần thao tác của chúng có cơ hội ghép với nhau: một bên có thể chờ trước rất lâu. Sau khi chuyển giao thành công, các luồng tiếp tục theo lịch chạy của JVM và hệ điều hành; không có cam kết producer hay consumer sẽ chạy câu lệnh kế tiếp trước.
-
-Producer đưa vào một tham chiếu đối tượng, không tự tạo bản sao độc lập của đối tượng đó. Sau khi `put` thành công, consumer đã nhận phần tử qua thao tác lấy, nhưng chưa chắc đã thực hiện xong nghiệp vụ. Nếu cần biết kết quả xử lý, phải có tín hiệu hoàn tất riêng, chẳng hạn `Future`, `CompletableFuture` hoặc một giao thức phản hồi.
-
-## 3. Ý nghĩa các phương thức giao và nhận
-
-| Thao tác | Khi ghép được bên đối ứng | Khi chưa có bên đối ứng |
-| --- | --- | --- |
-| `put(e)` | Chuyển `e` cho bên nhận và hoàn tất | Chờ bên nhận, có thể bị ngắt |
-| `offer(e)` | Trả `true` nếu giao ngay được cho bên nhận đang chờ | Trả `false`, không để lại `e` cho tương lai |
-| `offer(e, timeout, unit)` | Trả `true` nếu giao được trong lần chờ | Hết thời gian mà chưa giao được thì trả `false` |
-| `take()` | Nhận phần tử từ bên giao và trả về | Chờ bên giao, có thể bị ngắt |
-| `poll()` | Nhận phần tử nếu đang có bên giao cung cấp được | Trả `null` |
-| `poll(timeout, unit)` | Trả phần tử nếu nhận được trong lần chờ | Hết thời gian mà chưa nhận được thì trả `null` |
-
-Thao tác có chờ như `put`, `take`, timed `offer` và timed `poll` khai báo `InterruptedException`. `offer` không thời hạn và `poll` không thời hạn chỉ thử ghép ngay; chúng không tự đợi bên kia xuất hiện.
-
-Điểm dễ nhầm là `offer(e)` không luôn trả `false` chỉ vì dung lượng bằng 0: nếu bên nhận phù hợp đang chờ, việc chuyển giao vẫn thành công. Tương tự, `poll()` có thể nhận dữ liệu từ producer đang chờ dù `size()` luôn bằng 0.
-
-`SynchronousQueue` không cho phép phần tử `null`; thêm `null` ném `NullPointerException`. Do đó, `null` do `poll` trả về có nghĩa là lần lấy chưa nhận được dữ liệu, không phải một thông điệp rỗng hợp lệ.
-
-Thời hạn trong timed `offer`/`poll` là giới hạn chờ ghép bên đối ứng, không phải thời gian xử lý dữ liệu. Không diễn giải nó thành bảo đảm cứng rằng mọi công việc sẽ hoàn tất trước đúng mốc đồng hồ. Các hành vi trên được quy định trong [SynchronousQueue — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/SynchronousQueue.html).
-
-## 4. Vì sao size luôn bằng 0 mà vẫn có thể có luồng đang chờ?
-
-`SynchronousQueue` hoạt động như một collection rỗng khi quan sát bằng nhiều phương thức collection thông thường:
-
-| Quan sát | Kết quả | Điều không được suy ra |
-| --- | --- | --- |
-| `size()` | Luôn `0` | Không chứng minh là không có producer đang chờ giao |
-| `remainingCapacity()` | Luôn `0` | Không chứng minh một lần `offer` chắc chắn thất bại |
-| `isEmpty()` | Luôn `true` | Không chứng minh hệ thống không có công việc đang được chuyển giao hoặc xử lý |
-| `peek()` | Luôn `null` | Không dự đoán được kết quả của lần `poll` tiếp theo |
-| `iterator()` | Không có phần tử để duyệt | Không phải cách kiểm tra các luồng đang chờ |
-| `contains(x)` | Luôn `false` | Không phải bằng chứng rằng `x` chưa từng được chuyển giao |
-
-Luồng đang chờ giao vẫn có thể đang giữ tham chiếu tới dữ liệu cùng những tài nguyên khác. “Không có vùng đệm” không có nghĩa là “không có dữ liệu nào tồn tại trong bộ nhớ” hoặc “không cần cấu trúc đồng bộ nội bộ”.
-
-Đừng viết `if (!queue.isEmpty()) { queue.take(); }` để quyết định nhận: điều kiện luôn sai với `SynchronousQueue`. Nếu muốn thử nhận ngay, gọi `poll()` và kiểm tra kết quả của chính lần gọi. Nếu muốn chờ, gọi `take()` hoặc timed `poll`.
-
-`clear()` không hủy các luồng đang chờ và không có ý nghĩa dọn danh sách công việc tồn đọng, vì không có danh sách đệm như vậy. Để dừng các tác vụ đang chờ, cần một cơ chế hủy riêng.
-
-## 5. Ví dụ chạy đầy đủ: đã nhận khác đã xử lý xong
-
-Chương trình sau minh họa giao thất bại khi chưa có người nhận, sau đó chuyển giao thành công giữa hai luồng. Một tín hiệu riêng cố ý giữ consumer chưa xử lý xong, giúp quan sát khác biệt giữa nhận dữ liệu và hoàn tất công việc.
-
-Lưu trong `DirectHandoffDemo.java`:
+Ví dụ:
 
 ```java
-import java.util.concurrent.CountDownLatch;
+BlockingQueue<String> handoff = new SynchronousQueue<String>();
+
+// Luồng producer
+handoff.put("job-42");
+
+// Luồng consumer
+String job = handoff.take();
+```
+
+`put` chỉ hoàn tất khi có consumer nhận phần tử. Ngược lại, `take` phải chờ producer chuyển một phần tử tới. Hai phía đồng bộ trực tiếp với nhau.
+
+Điều này khác với `ArrayBlockingQueue` hoặc `LinkedBlockingQueue`, nơi producer có thể đưa phần tử vào buffer rồi tiếp tục công việc trong khi consumer xử lý sau.
+
+**SynchronousQueue không phải queue có capacity bằng 1.** Nó không giữ phần tử chờ; một lần chuyển giao phải có phía nhận tương ứng.
+
+## 2. Mô hình rendezvous: hai phía phải gặp nhau
+
+Có thể hình dung `SynchronousQueue` như một điểm hẹn:
+
+```text
+Producer thread                    Consumer thread
+---------------                    ---------------
+put("job-42")  ---- chờ ghép ----> take()
+                  BÀN GIAO
+put() hoàn tất  <----------------- nhận "job-42"
+Tiếp tục làm việc                  Xử lý job-42
+```
+
+Một số hệ quả:
+
+- Nếu producer gọi `put` trước, nó chờ cho đến khi consumer gọi thao tác lấy phù hợp.
+- Nếu consumer gọi `take` trước, nó chờ cho đến khi producer chuyển phần tử.
+- Sau khi ghép thành công, phần tử được chuyển cho bên nhận; queue không giữ một bản sao để đọc lại.
+- Không có khái niệm “đưa vào queue thành công rồi xử lý sau” như queue có buffer.
+
+Cơ chế này phù hợp khi hệ thống muốn buộc producer và consumer phối hợp nhịp nhàng, tránh tích lũy một backlog trong bộ nhớ.
+
+## 3. Các phương thức đưa phần tử vào
+
+Vì không có buffer, các phương thức chèn của `SynchronousQueue` có ý nghĩa hơi khác so với queue có dung lượng:
+
+| Phương thức | Hành vi |
+| --- | --- |
+| `put(e)` | Chờ cho đến khi một consumer nhận phần tử; có thể bị interrupt |
+| `offer(e)` | Thử chuyển giao ngay; trả `true` nếu có consumer nhận được, nếu không trả `false` |
+| `offer(e, timeout, unit)` | Chờ tối đa thời lượng chỉ định để có consumer nhận; trả `false` nếu hết hạn |
+| `add(e)` | Thử chèn ngay; nếu không thể chuyển giao tức thì thì ném `IllegalStateException` |
+
+Ví dụ dùng `offer` không chờ:
+
+```java
+SynchronousQueue<String> queue = new SynchronousQueue<String>();
+
+boolean accepted = queue.offer("event-1");
+System.out.println(accepted); // false nếu chưa có consumer đang chờ nhận
+```
+
+Kết quả `false` không có nghĩa queue đã đầy theo nghĩa thông thường. Nó có nghĩa **không có consumer sẵn sàng ghép thao tác nhận ngay lúc thử**.
+
+Với `offer(e, timeout, unit)`, producer có thể chờ trong một khoảng giới hạn:
+
+```java
+boolean transferred = queue.offer(
+        "event-2",
+        500,
+        TimeUnit.MILLISECONDS
+);
+```
+
+Nếu không có consumer trong thời hạn, phương thức trả `false`. Producer có thể ghi nhận tình trạng không chuyển giao được, thử lại theo chính sách hoặc trả lỗi cho tầng gọi.
+
+## 4. Các phương thức lấy phần tử
+
+Các thao tác lấy cũng phản ánh mô hình rendezvous:
+
+| Phương thức | Hành vi |
+| --- | --- |
+| `take()` | Chờ cho đến khi producer chuyển phần tử; có thể bị interrupt |
+| `poll()` | Thử nhận ngay; trả phần tử nếu có producer đang chờ, nếu không trả `null` |
+| `poll(timeout, unit)` | Chờ tối đa thời lượng chỉ định để producer chuyển phần tử; hết hạn trả `null` |
+| `remove()` | Thử lấy ngay; nếu không có phần tử được chuyển giao thì ném `NoSuchElementException` |
+
+Ví dụ consumer không muốn chờ vô hạn:
+
+```java
+String item = queue.poll(2, TimeUnit.SECONDS);
+
+if (item == null) {
+    System.out.println("Không có producer chuyển dữ liệu trong 2 giây");
+} else {
+    process(item);
+}
+```
+
+`poll(timeout, unit)` có thể trả `null` khi hết thời gian. Vì `SynchronousQueue` không cho phép phần tử null, giá trị null ở đây biểu thị không có phần tử được chuyển giao trong thời hạn.
+
+Nếu consumer phải luôn đợi công việc tiếp theo, dùng `take()`. Nếu cần kiểm tra có dữ liệu ngay mà không chờ, dùng `poll()`.
+
+## 5. SynchronousQueue không lưu phần tử để quan sát
+
+Do không giữ phần tử nào sau thao tác bàn giao, các phương thức quan sát có hành vi khác queue thông thường:
+
+| Phương thức | Kết quả của SynchronousQueue |
+| --- | --- |
+| `size()` | Luôn trả `0` |
+| `isEmpty()` | Luôn trả `true` |
+| `remainingCapacity()` | Luôn trả `0` |
+| `peek()` | Luôn trả `null` |
+| `iterator()` | Iterator rỗng |
+| `contains(x)` | Không tìm thấy phần tử |
+| `toArray()` | Mảng rỗng |
+
+Ví dụ:
+
+```java
+SynchronousQueue<Integer> queue = new SynchronousQueue<Integer>();
+
+System.out.println(queue.size());               // 0
+System.out.println(queue.isEmpty());            // true
+System.out.println(queue.remainingCapacity());  // 0
+System.out.println(queue.peek());               // null
+System.out.println(queue.iterator().hasNext()); // false
+```
+
+Không dùng `size()` hoặc `isEmpty()` để kiểm tra producer/consumer có đang chờ hay không. Những phương thức đó mô tả số phần tử được lưu trong queue, mà `SynchronousQueue` không lưu phần tử.
+
+Cũng không thể dùng iterator để quan sát “các task sắp được nhận”. Nếu cần giám sát số producer đang chờ, số lần chuyển giao hoặc thời gian chờ, hãy tự ghi metric ở tầng ứng dụng.
+
+## 6. Không được đưa null vào queue
+
+Giống các implementation `BlockingQueue` chuẩn khác, `SynchronousQueue` không chấp nhận phần tử `null`.
+
+```java
+SynchronousQueue<String> queue = new SynchronousQueue<String>();
+
+queue.put(null); // Ném NullPointerException
+```
+
+Quy tắc này giúp dùng `null` làm dấu hiệu “không có phần tử” trong các phương thức như `poll()` mà không nhập nhằng với một giá trị dữ liệu hợp lệ.
+
+Nếu nghiệp vụ cần biểu diễn “không có payload”, hãy dùng một object sentinel có kiểu rõ ràng hoặc một kiểu dữ liệu kết quả biểu diễn trạng thái. Không truyền null vào queue.
+
+Với mô hình poison pill để báo dừng consumer, cần gửi một sentinel riêng cho từng consumer cần dừng, hoặc dùng một giao thức shutdown khác. Một lần chuyển giao sentinel chỉ được một consumer nhận.
+
+## 7. Fairness: thứ tự các luồng đang chờ
+
+`SynchronousQueue` có hai constructor:
+
+```java
+SynchronousQueue<String> nonFair =
+        new SynchronousQueue<String>();
+
+SynchronousQueue<String> fair =
+        new SynchronousQueue<String>(true);
+```
+
+- Constructor mặc định dùng chính sách không công bằng (non-fair).
+- Khi truyền `true`, queue dùng chính sách công bằng (fair), cấp quyền truy cập cho các luồng đang chờ theo thứ tự FIFO.
+
+Fairness quan trọng khi có nhiều producer hoặc consumer cùng chờ. Nó ảnh hưởng thứ tự các luồng chờ được ghép, giúp tránh một số tình huống luồng chờ lâu bị vượt qua liên tục.
+
+Tuy nhiên:
+
+- Fairness không bảo đảm task hoàn tất theo thứ tự toàn cục trong ứng dụng.
+- Nó không bảo đảm thời gian chờ tối đa.
+- Nó không thay thế việc giới hạn tải hoặc xử lý timeout.
+- Chính sách fair có thể làm giảm throughput trong một số tải do phải duy trì thứ tự chờ.
+
+Chọn non-fair mặc định nếu throughput là ưu tiên và không có yêu cầu thứ tự chờ cụ thể. Chọn fair khi thứ tự phục vụ các luồng đang chờ là một phần quan trọng của yêu cầu.
+
+## 8. Ví dụ producer-consumer với put và take
+
+Ví dụ sau minh họa producer chuyển từng công việc trực tiếp cho consumer:
+
+```java
+// File: SynchronousHandoffDemo.java
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
-public class DirectHandoffDemo {
-    private static void check(boolean condition) {
-        if (!condition) {
-            throw new AssertionError("Unexpected handoff result");
-        }
-    }
-
+public class SynchronousHandoffDemo {
     public static void main(String[] args) throws InterruptedException {
-        SynchronousQueue<String> channel = new SynchronousQueue<>();
+        final BlockingQueue<String> queue =
+                new SynchronousQueue<String>();
 
-        System.out.println("size=" + channel.size()
-                + ", remaining=" + channel.remainingCapacity());
-        check(!channel.offer("no-receiver"));
-        System.out.println("offer without receiver: false");
-        check(channel.poll() == null);
-        System.out.println("poll without sender: null");
-        check(!channel.offer("timed", 20, TimeUnit.MILLISECONDS));
-        System.out.println("timed offer without receiver: false");
-
-        CountDownLatch receivedSignal = new CountDownLatch(1);
-        CountDownLatch allowProcessing = new CountDownLatch(1);
-        AtomicReference<String> received = new AtomicReference<>();
-        AtomicBoolean processed = new AtomicBoolean(false);
-
-        Thread consumer = new Thread(() -> {
-            try {
-                String job = channel.take();
-                received.set(job);
-                receivedSignal.countDown();
-
-                allowProcessing.await();
-                processed.set(true);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+        Thread consumer = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String job = queue.take();
+                    System.out.println("Consumer nhận: " + job);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
             }
         }, "consumer");
 
         consumer.start();
-        channel.put("job-1");
-        receivedSignal.await();
 
-        check("job-1".equals(received.get()));
-        check(!processed.get());
-        System.out.println("received: " + received.get());
-        System.out.println("after handoff: processed=" + processed.get());
-        System.out.println("after handoff: size=" + channel.size());
+        // Producer có thể phải chờ consumer đi vào take().
+        queue.put("job-100");
 
-        allowProcessing.countDown();
         consumer.join();
-        check(processed.get());
-        System.out.println("after consumer finishes: processed=" + processed.get());
     }
 }
 ```
 
-Biên dịch và chạy:
+Producer không thể đưa `job-100` vào một buffer rồi thoát ngay. Nó phải chờ đến khi consumer nhận được phần tử. Sau khi chuyển giao, producer tiếp tục và consumer xử lý dữ liệu.
 
-```shell
-javac --release 17 DirectHandoffDemo.java
-java DirectHandoffDemo
+Trong ứng dụng thật, thường có nhiều producer/consumer và vòng lặp xử lý. Khi đó cần xác định:
+
+- Số consumer và cách quản lý vòng đời.
+- Điều kiện dừng consumer.
+- Chính sách khi consumer lỗi hoặc bị interrupt.
+- Producer xử lý thế nào nếu không có consumer nhận trong thời hạn.
+- Cách ghi nhận task đã được bàn giao và task đã hoàn tất nghiệp vụ.
+
+**Bàn giao thành công không đồng nghĩa xử lý nghiệp vụ đã thành công.** Consumer có thể nhận task rồi thất bại khi xử lý; nếu cần xác nhận kết quả, cần một giao thức phản hồi riêng như Future, callback hoặc trạng thái lưu trữ.
+
+## 9. offer/poll có thời hạn: không chờ vô hạn
+
+Trong một số hệ thống, producer không thể block mãi chỉ vì không có consumer. Khi đó, dùng timed offer:
+
+```java
+boolean accepted = queue.offer(
+        event,
+        200,
+        TimeUnit.MILLISECONDS
+);
+
+if (!accepted) {
+    recordDroppedOrRetry(event);
+}
 ```
 
-Stdout:
+Consumer cũng có thể dùng timed poll:
 
-```text
-size=0, remaining=0
-offer without receiver: false
-poll without sender: null
-timed offer without receiver: false
-received: job-1
-after handoff: processed=false
-after handoff: size=0
-after consumer finishes: processed=true
+```java
+Event event = queue.poll(1, TimeUnit.SECONDS);
+
+if (event == null) {
+    checkShutdownOrIdleState();
+} else {
+    process(event);
+}
 ```
 
-Ba phép thử đầu xảy ra trước khi consumer được tạo và không có producer khác, nên kết quả thất bại là xác định. Lần timed `offer` không để lại chuỗi `timed` để consumer lấy về sau. Chương trình không yêu cầu đo được thời gian chính xác bằng 20 ms.
+Các ví dụ giả định `event`, `recordDroppedOrRetry`, `checkShutdownOrIdleState` và `process` đã được định nghĩa.
 
-`consumer.start()` chỉ lên lịch cho consumer, không bảo đảm nó đã chạy tới `take()`. Vì main dùng `put`, nếu consumer chưa đến thì main chờ; nếu consumer đến trước thì consumer chờ. Cả hai lịch chạy đều có thể ghép thành công, không cần dùng `sleep` để đoán bên kia đã sẵn sàng.
+Hai timeout có ý nghĩa độc lập:
 
-`receivedSignal` xác nhận consumer đã ghi nhận giá trị vào biến `received`; không dùng nó để thay thế cơ chế chuyển giao. `allowProcessing` giữ bước xử lý lại cho đến khi main đã in `processed=false`. Sau khi mở tín hiệu này và `join()` consumer, main mới kiểm tra `processed=true`.
+- Timed `offer` giới hạn thời gian producer chờ một consumer nhận.
+- Timed `poll` giới hạn thời gian consumer chờ producer gửi.
 
-Ví dụ nhờ đó cho thấy: `put` đã hoàn tất, `size()` vẫn bằng 0, và bước xử lý của consumer vẫn có thể chưa hoàn tất. Không dùng trạng thái hàng đợi để thay thế tín hiệu hoàn tất nghiệp vụ.
+Hết timeout không có nghĩa hệ thống đã mất kết nối hoặc queue bị lỗi. Nó chỉ cho biết không có lần chuyển giao phù hợp trong khoảng thời gian đó.
 
-## 6. Khác gì hàng đợi có một chỗ?
+Cả hai phương thức timed đều có thể ném `InterruptedException`. Nếu tầng hiện tại không truyền ngoại lệ lên, hãy khôi phục trạng thái interrupt hoặc chuyển tín hiệu hủy theo hợp đồng của ứng dụng.
 
-| Tình huống | `new ArrayBlockingQueue<>(1)` | `new SynchronousQueue<>()` |
+## 10. Interrupt và hủy công việc đang chờ chuyển giao
+
+Các thao tác có thể chờ như `put`, `take`, `offer(timeout)` và `poll(timeout)` có thể bị interrupt. Đây là cơ chế quan trọng để dừng producer hoặc consumer trong lúc chờ.
+
+Ví dụ consumer phản hồi interrupt:
+
+```java
+Runnable consumerTask = new Runnable() {
+    @Override
+    public void run() {
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
+                String item = queue.take();
+                process(item);
+            }
+        } catch (InterruptedException ex) {
+            // take() đã nhận tín hiệu interrupt và xóa trạng thái cờ.
+            Thread.currentThread().interrupt();
+        }
+    }
+};
+```
+
+Trong ví dụ, `process` là hàm nghiệp vụ giả định. Khi `take()` bị interrupt, nó ném `InterruptedException`; task thoát khỏi vòng chờ và khôi phục cờ interrupt trước khi kết thúc.
+
+Một số nguyên tắc:
+
+- Không bắt `InterruptedException` rồi tiếp tục vòng lặp vô hạn như chưa có gì xảy ra.
+- Nếu có thể, truyền ngoại lệ lên để tầng quản lý thread quyết định.
+- Nếu bắt và không truyền tiếp, thường khôi phục cờ bằng `Thread.currentThread().interrupt()`.
+- Producer bị interrupt trong `put` chưa chắc đã bàn giao phần tử; caller phải xử lý trạng thái theo hợp đồng nghiệp vụ.
+- Hủy Future với `cancel(true)` chỉ gửi interrupt tới worker; task cần hợp tác để dừng.
+
+## 11. Memory consistency: bàn giao cũng là công bố an toàn
+
+`BlockingQueue` định nghĩa bảo đảm memory consistency: **các hành động trong một luồng trước khi đặt đối tượng vào queue happen-before các hành động sau khi luồng khác truy cập hoặc lấy đối tượng đó ra khỏi queue**.
+
+Với `SynchronousQueue`, điều này có nghĩa producer có thể hoàn tất việc chuẩn bị dữ liệu trước thao tác bàn giao; consumer nhận đối tượng qua queue sẽ quan sát được các hành động khởi tạo đó theo quy tắc JMM.
+
+```java
+final class WorkItem {
+    final String id;
+    int retryCount;
+
+    WorkItem(String id) {
+        this.id = id;
+        this.retryCount = 0;
+    }
+}
+
+WorkItem item = new WorkItem("W-42");
+item.retryCount = 1;
+
+queue.put(item);
+
+// Consumer:
+WorkItem received = queue.take();
+System.out.println(received.id);
+System.out.println(received.retryCount);
+```
+
+Ví dụ minh họa quan hệ công bố đối với các thao tác trước khi `put`. Trong mã thực tế, phần consumer nằm trên luồng khác và chỉ chạy sau khi nhận item.
+
+Bảo đảm này không làm `WorkItem` trở thành immutable. Nếu producer tiếp tục sửa `retryCount` sau khi bàn giao trong khi consumer đọc hoặc sửa trường đó, vẫn cần một giao thức đồng bộ riêng hoặc chuyển quyền sở hữu rõ ràng.
+
+## 12. SynchronousQueue và ThreadPoolExecutor: direct handoff
+
+Một ứng dụng quan trọng của `SynchronousQueue` là làm work queue cho `ThreadPoolExecutor`. Khi dùng queue này, executor không lưu task chờ; task phải được chuyển trực tiếp cho worker đang sẵn sàng nhận hoặc executor phải tạo worker mới trong giới hạn cấu hình.
+
+Mô hình xử lý của `ThreadPoolExecutor.execute` có thể hiểu như sau:
+
+1. Nếu số worker nhỏ hơn core size, tạo worker chạy task.
+2. Nếu đã đạt core size, thử chuyển task cho worker đang chờ qua `SynchronousQueue.offer`.
+3. Nếu không có worker nhận ngay, thử tạo worker mới đến maximum size.
+4. Nếu đã đạt maximum và không thể chuyển giao, gọi rejection handler.
+
+Ví dụ cấu hình:
+
+```java
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        2,
+        8,
+        30,
+        TimeUnit.SECONDS,
+        new SynchronousQueue<Runnable>(),
+        new ThreadPoolExecutor.AbortPolicy()
+);
+```
+
+Với core 2, maximum 8:
+
+- Hai worker đầu có thể được tạo để chạy task.
+- Khi cả hai đang bận, task tiếp theo không được xếp hàng; executor thử tạo worker thứ ba.
+- Khi đã có tám worker bận và không có worker nhận trực tiếp, task mới bị từ chối.
+
+Đây là direct handoff thực sự: **không có backlog nằm trong queue**. Điều này giúp áp lực tải lộ ra sớm, nhưng cần chọn maximum và rejection policy phù hợp.
+
+## 13. Vì sao newCachedThreadPool dùng SynchronousQueue?
+
+Factory `Executors.newCachedThreadPool()` trong JDK sử dụng mô hình thread pool với `SynchronousQueue` để chuyển task trực tiếp cho worker đang rảnh; nếu không có worker sẵn sàng, pool có thể tạo worker mới và tái sử dụng worker nhàn rỗi khi có thể.
+
+Đặc điểm thường gặp của cached thread pool:
+
+- Core size bằng 0.
+- Maximum pool size rất lớn về mặt cấu hình.
+- Worker nhàn rỗi được giữ trong một khoảng keep-alive rồi có thể kết thúc.
+- `SynchronousQueue` không giữ backlog; task mới được chuyển cho worker đang chờ hoặc dẫn đến tạo worker.
+
+Ưu điểm là phù hợp với các task ngắn, độc lập, xuất hiện không đều và cần phản hồi nhanh khi có worker rảnh.
+
+Rủi ro là khi tải tăng đột biến hoặc task block lâu, số platform thread có thể tăng rất lớn. Điều này có thể làm tăng bộ nhớ, context switching và áp lực lên CPU hoặc dịch vụ downstream.
+
+Không dùng `newCachedThreadPool` cho mọi workload chỉ vì nó tự mở rộng. Nếu cần giới hạn số tác vụ đồng thời, hãy cấu hình `ThreadPoolExecutor` với maximum hữu hạn, kết hợp rejection policy và admission control.
+
+## 14. Khi nào nên chọn SynchronousQueue?
+
+| Tình huống | Có thể phù hợp? | Lý do |
 | --- | --- | --- |
-| Chưa có consumer, producer gọi `offer(A)` | Có thể lưu A vào chỗ trống và trả `true` | Trả `false` nếu không có bên nhận chờ ghép |
-| Producer gọi `put(A)` khi chưa có ai nhận | Có thể hoàn tất sau khi đặt A vào vùng đệm | Chờ cho đến khi A được nhận hoặc lời gọi bị ngắt |
-| Sau khi thêm thành công và consumer chưa lấy | Có thể quan sát `size()==1` | Không có trạng thái giữ A như phần tử đệm |
-| Nhu cầu chính | Tách thời điểm sản xuất và tiêu thụ bằng một vùng đệm nhỏ | Ghép trực tiếp một lần giao với một lần nhận |
+| Muốn producer chỉ tiếp tục khi có consumer nhận trực tiếp | Có | Đúng mô hình rendezvous |
+| Không muốn tích lũy backlog trong bộ nhớ | Có | Queue không lưu task chờ |
+| Cần buffer để hấp thụ tải đột biến ngắn | Không phù hợp | Không có capacity để giữ phần tử |
+| Consumer có thể chậm hơn producer và cần producer chờ | Có, nếu block là chấp nhận được | `put` chờ consumer |
+| Producer không được block và cần biết không có receiver | Có | Dùng `offer` không chờ và xử lý false |
+| Cần xếp hàng FIFO để xử lý sau | Không phù hợp | Chọn `ArrayBlockingQueue` hoặc bounded `LinkedBlockingQueue` |
+| Muốn ThreadPoolExecutor mở worker thay vì tích lũy queue | Có | Direct handoff khiến offer thất bại nếu không có worker chờ |
+| Cần durable delivery qua restart | Không phù hợp | Queue trong bộ nhớ không lưu bền vững |
 
-`SynchronousQueue` không phải `ArrayBlockingQueue` có dung lượng 1. Cũng không tạo nó bằng cách truyền số 0 cho `ArrayBlockingQueue`, vì constructor đó yêu cầu dung lượng dương.
+SynchronousQueue là lựa chọn có chủ đích khi cần **không có buffer**. Nếu hệ thống cần hấp thụ burst, nên dùng queue có giới hạn và chính sách backpressure rõ ràng.
 
-Một vùng đệm giúp hấp thụ một khoảng chênh nhịp ngắn giữa hai bên. Chuyển giao trực tiếp buộc producer phải gặp khả năng nhận ngay trong giao thức; đây có thể là điều mong muốn khi không muốn tích lũy công việc ở tầng đó.
+## 15. Những lỗi thường gặp
 
-## 7. Công bằng giữa các luồng chờ
+| Sai lầm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Nghĩ SynchronousQueue có capacity 1 | Hiểu sai việc producer có thể gửi rồi tiếp tục | Nhớ rằng queue không lưu phần tử |
+| Gọi `put` khi không có consumer và mong trả về ngay | Producer block cho đến khi có receiver hoặc bị interrupt | Dùng timed `offer` nếu cần giới hạn thời gian |
+| Dùng `offer` rồi coi false là queue đầy | Không phân biệt được không có consumer nhận ngay | Diễn giải false là không có lần chuyển giao tức thì |
+| Dùng `size()` để kiểm tra có producer/consumer đang chờ | size luôn bằng 0, không phản ánh waiter | Dùng metric riêng ở tầng ứng dụng |
+| Dùng `peek()` để xem phần tử sắp nhận | peek luôn trả null | Dùng giao thức quan sát riêng nếu cần |
+| Dùng SynchronousQueue khi cần buffer | Producer/consumer phải ghép trực tiếp, không hấp thụ burst | Chọn bounded queue có capacity |
+| Bỏ qua InterruptedException | Thread có thể không dừng theo yêu cầu | Truyền tiếp hoặc khôi phục interrupt |
+| Dùng cached thread pool cho tải không giới hạn | Số thread có thể tăng rất lớn | Giới hạn maximum và thiết kế rejection/backpressure |
+| Cho rằng put thành công nghĩa là nghiệp vụ đã hoàn tất | Chỉ xác nhận bàn giao, không xác nhận xử lý xong | Dùng Future/acknowledgement hoặc trạng thái nghiệp vụ |
+| Dùng poison pill một lần cho nhiều consumer | Chỉ một consumer nhận sentinel | Gửi sentinel cho từng consumer hoặc dùng giao thức shutdown khác |
+| Chọn fair mode và nghĩ có deadline công bằng | FIFO waiter không bảo đảm thời gian phục vụ tối đa | Dùng timeout và giới hạn tải riêng |
 
-```java
-// Đoạn khai báo minh họa.
-SynchronousQueue<String> normal = new SynchronousQueue<>();
-SynchronousQueue<String> fair = new SynchronousQueue<>(true);
-```
+## 16. Bài tập thực hành
 
-Mặc định là chính sách không công bằng (`fair=false`), không bảo đảm thứ tự phục vụ các luồng đang chờ. Với `fair=true`, các luồng chờ được cạnh tranh quyền tiếp cận theo FIFO.
+**Bài tập 1 — Quan sát rendezvous.** Tạo một `SynchronousQueue<String>`. Gọi `put` trên producer thread trước khi khởi chạy consumer. Quan sát producer chờ; sau đó cho consumer gọi `take` và ghi nhận thời điểm producer tiếp tục.
 
-Đừng dựa vào một thứ tự cụ thể trong chế độ mặc định chỉ vì một vài lần chạy in ra cùng kết quả. Cũng không dùng `fair=true` để kết luận mọi nghiệp vụ sẽ hoàn tất theo thứ tự bắt đầu: công bằng lúc ghép không kiểm soát thời gian xử lý sau khi nhận, tốc độ từng consumer hay lịch chạy tiếp theo.
+**Bài tập 2 — So sánh put và offer.** Thử `offer(item)` khi không có consumer chờ, rồi thử `offer(item, 1, TimeUnit.SECONDS)` với consumer được khởi động trong thời hạn. Giải thích khác biệt giữa false và chuyển giao thành công.
 
-## 8. Chờ, hủy và vòng phụ thuộc khiến hệ thống đứng lại
+**Bài tập 3 — Quan sát các phương thức đọc.** In `size`, `isEmpty`, `remainingCapacity`, `peek` và duyệt iterator. Giải thích vì sao các phương thức cho thấy queue luôn rỗng dù producer/consumer có thể đang chờ nhau.
 
-Đoạn sau không tạo một cuộc chuyển giao hợp lệ giữa hai bên độc lập:
+**Bài tập 4 — Fairness.** Tạo `SynchronousQueue<Integer>(true)`, khởi động nhiều producer theo thứ tự có kiểm soát rồi một consumer nhận nhiều phần tử. Quan sát thứ tự waiter được phục vụ; lặp lại với non-fair và không giả định thứ tự tuyệt đối của scheduler hệ điều hành.
 
-```java
-// Đoạn minh họa lỗi: cùng một luồng làm cả hai bước liên tiếp.
-SynchronousQueue<String> queue = new SynchronousQueue<>();
-queue.put("work");
-String value = queue.take();
-```
+**Bài tập 5 — Direct handoff trong thread pool.** Tạo `ThreadPoolExecutor` với core 1, maximum 3 và `SynchronousQueue`. Dùng latch giữ worker bận, gửi nhiều task và quan sát pool tạo worker mới hoặc từ chối khi đạt maximum.
 
-Nếu không có luồng khác nhận, luồng hiện tại chờ ở `put` và không chạy đến được `take`. Đây là khác biệt thiết yếu so với việc đưa một phần tử vào hàng đợi có vùng đệm còn trống.
+**Bài tập 6 — Timeout và interrupt.** Cho producer gọi `offer` có timeout khi không có consumer. Kiểm tra kết quả false khi hết hạn; lặp lại bằng cách interrupt producer và xử lý `InterruptedException`.
 
-Một biến thể khó thấy hơn xảy ra khi chỉ có một luồng trong bộ thực thi: tác vụ producer đang chiếm luồng đó và chờ ở `put`, còn tác vụ consumer chưa được chạy. Việc đã nộp consumer vào cùng bộ thực thi không có nghĩa là consumer đang có luồng để chạy.
+**Bài tập 7 — Chọn queue.** Với ba hệ thống: chuyển việc trực tiếp cho worker, hấp thụ burst tối đa 100 task, và lưu công việc qua restart; chọn lần lượt `SynchronousQueue`, bounded queue và durable broker. Giải thích giới hạn của từng lựa chọn.
 
-`take()` cũng có thể chờ mãi nếu mọi producer đã kết thúc mà không có giao thức dừng. Hàng đợi không cung cấp thao tác `close()` tích hợp để tự báo hết dữ liệu. Nếu dùng thông điệp kết thúc, cần nhớ chính thông điệp đó cũng phải gặp người nhận; nó không được gửi trước rồi nằm lại trong vùng đệm.
+## 17. Ghi nhớ
 
-Khi bắt `InterruptedException`, hãy làm theo chính sách hủy của tác vụ: chuyển ngoại lệ lên nếu được, hoặc khôi phục cờ ngắt bằng `Thread.currentThread().interrupt()` và kết thúc tác vụ nếu đó là cách hủy đã chọn. Không nuốt ngoại lệ rồi lặp lại vô hạn. Khi ứng dụng cần khả năng thử và từ bỏ, timed `offer`/`poll` thường giúp biểu diễn rõ một lần chờ có giới hạn.
+- `SynchronousQueue` là `BlockingQueue` **không có capacity lưu trữ**, không phải queue có một slot.
+- `put` và `take` tạo điểm rendezvous: thao tác gửi phải được ghép với thao tác nhận ở luồng khác.
+- `offer`/`poll` thử ngay; overload có timeout cho phép chờ có giới hạn. Không có receiver tức thời thì `offer` trả false.
+- `size()` luôn bằng 0, `remainingCapacity()` bằng 0, `peek()` trả null và iterator rỗng vì phần tử không được giữ trong queue.
+- Fair mode phục vụ các luồng đang chờ theo thứ tự FIFO; nó không bảo đảm deadline hoặc thứ tự hoàn tất nghiệp vụ.
+- `SynchronousQueue` cung cấp memory consistency khi bàn giao đối tượng, nhưng không làm object mutable thread-safe cho các lần sửa tiếp theo.
+- Trong `ThreadPoolExecutor`, direct handoff có thể khiến pool tạo thêm worker hoặc từ chối task thay vì tích lũy backlog; cached thread pool dùng mô hình này nhưng cần chú ý giới hạn tài nguyên.
+- Chọn SynchronousQueue khi muốn chuyển giao trực tiếp và không buffer; chọn bounded queue khi cần hấp thụ tải có giới hạn, hoặc durable queue khi cần lưu bền vững.
 
-## 9. Dữ liệu được công bố an toàn, nhưng đối tượng không tự bất biến
-
-Những thay đổi được producer thực hiện trước khi giao đối tượng qua `BlockingQueue` được công bố cho consumer theo hợp đồng nhất quán bộ nhớ của concurrent collection. Consumer không cần tự thêm `volatile` cho từng trường chỉ để đọc trạng thái đã được chuẩn bị trước lần giao thành công.
-
-Tuy nhiên, nếu producer tiếp tục sửa đối tượng sau khi giao trong khi consumer cũng đọc/sửa nó, cơ chế hàng đợi không tự bảo vệ các thay đổi về sau. Cần chọn rõ quyền sở hữu sau chuyển giao, dùng dữ liệu bất biến hoặc đồng bộ riêng. Nhận một tham chiếu an toàn không biến mọi hành vi tương lai trên đối tượng thành an toàn.
-
-## 10. Một ứng dụng: giao tác vụ trực tiếp trong ThreadPoolExecutor
-
-`SynchronousQueue` có thể làm hàng đợi tác vụ cho `ThreadPoolExecutor`. Khi không thể giao trực tiếp tác vụ cho worker đang chờ, executor có thể tạo worker mới nếu chưa vượt `maximumPoolSize`; nếu không thể tiếp nhận tiếp theo cấu hình và trạng thái của nó thì đi vào chính sách từ chối.
-
-Điều này không có nghĩa `execute()` tự chờ `put` cho đến khi worker rảnh. Cũng không có nghĩa không có vùng đệm thì không thể quá tải: cấu hình cho phép tăng số luồng rất lớn có thể chuyển sự tăng trưởng từ số việc đệm sang số luồng. Cần chọn giới hạn luồng và hành vi từ chối theo nhu cầu thực tế; xem phần direct handoff trong [ThreadPoolExecutor — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html).
-
-## 11. Tự kiểm tra
-
-1. `size()==0` có chứng minh `offer(x)` sẽ thất bại không? Không; một consumer đang chờ có thể nhận trực tiếp.
-2. Timed `offer(x, ...)` trả `false`. Một consumer đến sau có lấy được `x` từ lần gửi đó không? Không; lần giao đó không lưu `x` lại.
-3. `put(x)` hoàn tất có đồng nghĩa công việc đã xử lý thành công không? Không; nó xác nhận chuyển giao, không xác nhận kết quả nghiệp vụ.
-4. `peek()==null` có chứng minh lần `poll()` ngay sau chắc chắn không nhận được gì không? Không; `peek` luôn trả `null` còn `poll` có thể ghép với bên giao.
-5. Vì sao dùng một luồng gọi `put` rồi `take` có thể đứng lại ngay câu đầu? Vì `put` cần một bên nhận khác đang thực hiện thao tác tương ứng.
-6. Dung lượng đệm bằng 0 có bảo đảm tổng bộ nhớ hoặc tổng số luồng bị giới hạn không? Không; các luồng đang chờ và dữ liệu chúng giữ vẫn tiêu thụ tài nguyên.

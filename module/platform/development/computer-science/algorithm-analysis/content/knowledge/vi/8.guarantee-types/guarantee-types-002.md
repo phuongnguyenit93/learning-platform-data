@@ -1,292 +1,580 @@
 # Trường hợp tốt nhất, xấu nhất và trung bình
 
-Một thuật toán có thể thực hiện số thao tác rất khác nhau trên những đầu vào có cùng kích thước. Chẳng hạn, tìm một giá trị ở đầu dãy có thể kết thúc ngay, trong khi tìm một giá trị ở cuối dãy hoặc không có trong dãy có thể buộc thuật toán phải kiểm tra tất cả phần tử. Vì vậy, khi phân tích thuật toán, ta cần xác định chi phí được tổng hợp trên các đầu vào cùng kích thước như thế nào.
+Trong mô-đun COMPUTER_SCIENCE_ALGORITHM_ANALYSIS, ta học cách phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Ta cũng xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào.
 
-Ba cách phân tích thường gặp là **trường hợp tốt nhất (best case)**, **trường hợp xấu nhất (worst case)** và **trường hợp trung bình (average case)**. Chúng không phải ba ký hiệu tiệm cận. Chúng xác định ba hàm chi phí khác nhau từ hành vi của thuật toán trên tập đầu vào. Sau khi xây dựng hàm chi phí, ta mới dùng \(O\), \(\Omega\) hoặc \(\Theta\) để mô tả tốc độ tăng của hàm đó.
+Bài học này thuộc chương **Các loại bảo đảm**. Cùng một thuật toán có thể thực hiện số thao tác rất khác nhau trên các đầu vào có cùng kích thước. Một mảng đã có thứ tự có thể khiến thuật toán sắp xếp kết thúc nhanh; một mảng đảo ngược có thể buộc nó dịch chuyển nhiều phần tử. Để mô tả những khác biệt đó, ta phân tích trường hợp tốt nhất, trường hợp xấu nhất và trường hợp trung bình.
 
-## 1. Bắt đầu từ chi phí trên từng đầu vào
+Ba trường hợp này là ba cách xây dựng hàm chi phí từ tập đầu vào. Sau khi xác định hàm nào đang xét, ta mới dùng ký hiệu \(O\), \(\Omega\) hoặc \(\Theta\) để mô tả cận tiệm cận. Phân biệt đúng hai bước giúp tránh nhầm “Big O là xấu nhất” hay “trung bình là trung bình cộng của tốt nhất và xấu nhất”.
 
-Giả sử \(A\) là một thuật toán, \(x\) là một đầu vào hợp lệ và \(C_A(x)\) là chi phí khi chạy \(A\) trên \(x\). Chi phí có thể là:
+## 1. Mô hình chi phí cho các đầu vào cùng kích thước
 
-- Số phép so sánh giữa các khóa.
-- Số phép toán cơ bản trong mô hình RAM.
-- Số lần truy cập bộ nhớ hoặc số khối I/O.
-- Thời gian chạy theo một mô hình hoặc môi trường đã xác định.
-- Lượng bộ nhớ phụ mà thuật toán sử dụng.
+Giả sử thuật toán A nhận đầu vào x. Ta chọn một đại lượng đo kích thước, ký hiệu n, và xét tập \(I_n\) gồm tất cả đầu vào hợp lệ có kích thước n.
 
-Phải chọn đại lượng đo trước khi kết luận thuật toán nhanh hay chậm. Ví dụ, một thuật toán có thể thực hiện ít phép so sánh nhưng lại di chuyển nhiều dữ liệu. Hai loại chi phí này không thể thay thế cho nhau nếu chưa nêu mô hình.
-
-Với mỗi kích thước đầu vào \(n\), gọi \(I_n\) là tập tất cả đầu vào hợp lệ có kích thước \(n\). Ta xây dựng ba hàm chi phí:
-
-**Trường hợp tốt nhất:**
+Gọi:
 
 \[
-T_{\mathrm{best}}(n)=\min_{x\in I_n} C_A(x).
+C_A(x)
 \]
 
-Đây là chi phí nhỏ nhất thuật toán có thể đạt trên một đầu vào kích thước \(n\).
+là chi phí khi chạy A trên đầu vào x. Chi phí có thể là số phép so sánh, số phép toán cơ bản, thời gian chạy, số lần truy cập bộ nhớ, số lần đọc/ghi khối hoặc một tài nguyên khác. Khi phân tích, cần chọn một loại chi phí rõ ràng.
 
-**Trường hợp xấu nhất:**
+Với một n cố định, các đầu vào trong \(I_n\) có cùng kích thước nhưng nội dung khác nhau. Chính nội dung đó có thể khiến số thao tác khác nhau.
+
+Ví dụ, với mảng n phần tử:
+
+- Vị trí của phần tử cần tìm có thể khác nhau.
+- Mảng có thể đã sắp xếp, đảo ngược hoặc chứa nhiều phần tử trùng.
+- Một điều kiện trong thuật toán có thể đúng sớm hoặc chỉ đúng sau nhiều lần lặp.
+- Một nhánh đệ quy có thể tạo ra các bài toán con có kích thước khác nhau.
+
+Do đó, chỉ biết n chưa chắc đã xác định được số thao tác chính xác. Ta cần xem xét cách chi phí thay đổi trên toàn bộ tập \(I_n\).
+
+### 1.1. Xác định kích thước trước khi phân tích
+
+Kích thước n phải phản ánh lượng dữ liệu mà thuật toán xử lý. Chẳng hạn:
+
+| Bài toán | Đại lượng kích thước có thể dùng |
+|---|---|
+| Tìm kiếm trong mảng | Số phần tử n |
+| Xử lý chuỗi | Số byte hoặc số ký tự |
+| Đồ thị | Số đỉnh V và số cạnh E |
+| Sắp xếp các bản ghi có khóa chuỗi | Số bản ghi n và độ dài khóa L |
+| Xử lý nhiều truy vấn | Kích thước dữ liệu n và số truy vấn q |
+| Số học số nguyên lớn | Số bit biểu diễn toán hạng |
+
+Nếu chi phí phụ thuộc nhiều chiều, hãy giữ nhiều tham số. Ví dụ, thời gian xử lý đồ thị có thể là \(T(V,E)\), không nên tự động gộp thành \(T(n)\) nếu chưa nêu quan hệ giữa V và E.
+
+Các định nghĩa tốt nhất, xấu nhất và trung bình chỉ có ý nghĩa sau khi miền đầu vào và kích thước đã được xác định.
+
+## 2. Trường hợp tốt nhất
+
+**Trường hợp tốt nhất** là chi phí nhỏ nhất mà thuật toán có thể đạt được trên các đầu vào hợp lệ cùng kích thước n.
+
+Với một tập đầu vào hữu hạn \(I_n\), ta định nghĩa:
 
 \[
-T_{\mathrm{worst}}(n)=\max_{x\in I_n} C_A(x).
+T_A^{\mathrm{best}}(n)
+=\min_{x\in I_n} C_A(x)
 \]
 
-Đây là chi phí lớn nhất trong tất cả đầu vào hợp lệ có kích thước \(n\).
+Nó trả lời câu hỏi:
 
-**Trường hợp trung bình:**
+> Trong các đầu vào hợp lệ có kích thước n, đầu vào thuận lợi nhất khiến thuật toán tốn ít chi phí nhất là trường hợp nào?
 
-Nếu đã xác định một phân phối xác suất \(p_n(x)\) trên \(I_n\), chi phí trung bình là:
+Trường hợp tốt nhất hữu ích để hiểu khả năng kết thúc sớm, hành vi khi dữ liệu có cấu trúc thuận lợi và mức chi phí tối thiểu có thể đạt được.
 
-\[
-T_{\mathrm{avg}}(n)
-=\sum_{x\in I_n}p_n(x)C_A(x).
-\]
+Tuy nhiên, nó không mô tả lượng công việc mà thuật toán phải bảo đảm cho mọi đầu vào. Một thuật toán có trường hợp tốt nhất rất nhanh vẫn có thể rất chậm trên các đầu vào khác.
 
-Nếu mọi đầu vào trong \(I_n\) có xác suất bằng nhau và tập này hữu hạn, công thức trở thành:
+### 2.1. Ví dụ tìm kiếm tuyến tính
 
-\[
-T_{\mathrm{avg}}(n)
-=\frac{1}{|I_n|}\sum_{x\in I_n}C_A(x).
-\]
+Xét thuật toán tìm x trong mảng A:
 
-Ba hàm đều mô tả cùng một thuật toán, nhưng tổng hợp chi phí theo những cách khác nhau. Trường hợp trung bình cần có phân phối đầu vào; nếu không nêu phân phối, kết quả trung bình chưa được xác định đầy đủ.
-
-## 2. Trường hợp tốt nhất: đầu vào thuận lợi nhất
-
-Trường hợp tốt nhất xét đầu vào có chi phí nhỏ nhất trong tập đầu vào hợp lệ cùng kích thước. Nó cho biết thuật toán có thể làm tốt đến mức nào khi dữ liệu thuận lợi.
-
-Ví dụ, tìm kiếm tuyến tính kiểm tra lần lượt các phần tử của dãy cho đến khi tìm thấy khóa \(x\), hoặc đến khi hết dãy.
-
-~~~python
-def linear_search(a, x):
-    for i, value in enumerate(a):
-        if value == x:
+~~~text
+LINEAR-SEARCH(A, n, x):
+    for i = 0 to n - 1:
+        if A[i] == x:
             return i
-    return -1
+    return NOT_FOUND
 ~~~
 
-Giả sử dãy có \(n\) phần tử và ta đếm phép so sánh khóa.
+Giả sử n lớn hơn 0 và mỗi phép so sánh có chi phí hằng số.
 
-Nếu \(x\) nằm ở phần tử đầu tiên, thuật toán chỉ cần một phép so sánh. Với \(n\ge1\):
-
-\[
-T_{\mathrm{best}}(n)=1=\Theta(1).
-\]
-
-Đây là trường hợp tốt nhất vì không thể tìm thấy phần tử bằng ít hơn một phép so sánh trong thuật toán này.
-
-Trường hợp tốt nhất hữu ích khi đánh giá lợi ích tối đa của dữ liệu thuận lợi hoặc khả năng tận dụng một điều kiện đặc biệt. Tuy nhiên, nó không bảo đảm rằng các đầu vào thông thường sẽ có chi phí thấp như vậy. Nếu chỉ công bố trường hợp tốt nhất, người đọc có thể đánh giá quá lạc quan về hiệu năng.
-
-## 3. Trường hợp xấu nhất: đầu vào tốn kém nhất
-
-Trường hợp xấu nhất lấy chi phí lớn nhất trên tất cả đầu vào hợp lệ có cùng kích thước. Đây là cách phân tích quan trọng khi cần một bảo đảm không phụ thuộc vào việc đầu vào có thuận lợi hay không.
-
-Với tìm kiếm tuyến tính, trường hợp xấu nhất xảy ra khi:
-
-- \(x\) nằm ở phần tử cuối cùng; hoặc
-- \(x\) không xuất hiện trong dãy.
-
-Trong cả hai tình huống, thuật toán phải kiểm tra đủ \(n\) phần tử. Do đó:
+Nếu x nằm ở phần tử đầu tiên, thuật toán chỉ cần một phép so sánh rồi trả về. Vì vậy:
 
 \[
-T_{\mathrm{worst}}(n)=n=\Theta(n).
+T^{\mathrm{best}}(n)=\Theta(1)
 \]
 
-Cận xấu nhất cho biết số phép so sánh không vượt quá \(n\) trên mọi dãy có \(n\) phần tử. Nó cung cấp một bảo đảm về mức chi phí tối đa của thuật toán trong miền đầu vào đã định nghĩa.
+Đây là trường hợp tốt nhất. Nó xảy ra khi dữ liệu khiến điều kiện tìm thấy được thỏa mãn ngay lần kiểm tra đầu tiên.
 
-Trường hợp xấu nhất thường được dùng khi:
+Nếu mảng rỗng, thuật toán không thực hiện phép so sánh nào. Trường hợp n = 0 cần được xử lý riêng khi mô tả miền kích thước; kết luận \(\Theta(1)\) ở trên nói về n đủ lớn và n dương.
 
-- Hệ thống cần giới hạn thời gian hoặc tài nguyên trong mọi tình huống hợp lệ.
-- Đầu vào có thể do người dùng hoặc đối thủ lựa chọn.
-- Ta cần đánh giá nguy cơ suy giảm hiệu năng khi dữ liệu có cấu trúc bất lợi.
-- Muốn chứng minh một giới hạn trên độc lập với phân phối dữ liệu.
+### 2.2. Trường hợp tốt nhất có ích trong tình huống nào?
 
-Cận xấu nhất có thể bảo thủ so với hành vi thường gặp, nhưng nó không cần giả định đầu vào xuất hiện theo một phân phối cụ thể.
+Trường hợp tốt nhất có thể quan trọng nếu ứng dụng thường xuyên cung cấp dữ liệu thuận lợi và ta có lý do rõ ràng để kỳ vọng điều kiện kết thúc sớm. Ví dụ:
 
-## 4. Trường hợp trung bình: cần nêu phân phối đầu vào
+- Một phần tử thường nằm ở vị trí đầu vì dữ liệu được sắp theo mức độ phổ biến.
+- Một truy vấn thường khớp ngay với phần tử đầu trong cache.
+- Thuật toán có thể phát hiện dữ liệu đã được sắp xếp và dừng sau một lượt kiểm tra.
+- Một phép tính có thể trả kết quả ngay khi gặp trường hợp đặc biệt đơn giản.
 
-Trường hợp trung bình tính kỳ vọng chi phí khi đầu vào được chọn theo một phân phối xác suất. Nó trả lời câu hỏi: nếu dữ liệu xuất hiện theo mô hình đã giả định, chi phí trung bình của thuật toán theo mô hình đó là bao nhiêu?
+Dù vậy, phải phân biệt “có thể chạy nhanh” với “thường chạy nhanh”. Trường hợp tốt nhất chỉ xét đầu vào thuận lợi nhất, không cho biết tần suất đầu vào đó xuất hiện.
 
-Xét lại tìm kiếm tuyến tính. Giả sử:
+## 3. Trường hợp xấu nhất
 
-- Dãy có \(n\) phần tử.
-- Khóa cần tìm chắc chắn xuất hiện.
-- Vị trí xuất hiện của khóa có xác suất bằng nhau ở mọi vị trí.
+**Trường hợp xấu nhất** là chi phí lớn nhất mà thuật toán có thể phải trả trên các đầu vào hợp lệ cùng kích thước n.
 
-Nếu khóa ở vị trí thứ \(i\), thuật toán cần \(i\) phép so sánh. Vì mỗi vị trí có xác suất \(1/n\):
+Ta định nghĩa:
 
 \[
-\begin{aligned}
-T_{\mathrm{avg}}(n)
-&=\frac{1}{n}(1+2+\cdots+n)\\
-&=\frac{1}{n}\cdot\frac{n(n+1)}{2}\\
-&=\frac{n+1}{2}\\
-&=\Theta(n).
-\end{aligned}
+T_A^{\mathrm{worst}}(n)
+=\max_{x\in I_n} C_A(x)
 \]
 
-Nếu khóa không xuất hiện với một xác suất nhất định, ta phải bổ sung trường hợp không tìm thấy vào phân phối. Khi không tìm thấy, thuật toán cần \(n\) phép so sánh. Giá trị trung bình mới phụ thuộc vào xác suất có mặt và xác suất của từng vị trí.
+Nó trả lời câu hỏi:
 
-Ví dụ này cho thấy không thể nói “trường hợp trung bình của tìm kiếm tuyến tính là \((n+1)/2\)” mà không nêu giả định khóa chắc chắn có mặt và vị trí xuất hiện đồng xác suất.
+> Với kích thước n, đầu vào hợp lệ nào khiến thuật toán tốn nhiều chi phí nhất?
 
-### Phân phối có ảnh hưởng đến kết luận
+Trường hợp xấu nhất thường được dùng để đưa ra một bảo đảm an toàn: nếu chứng minh được chi phí xấu nhất không vượt quá một cận, mọi đầu vào hợp lệ trong phạm vi mô hình đều được cận đó bao phủ.
 
-Giả sử khóa thường xuất hiện gần đầu dãy. Khi xác suất của các vị trí đầu lớn hơn, chi phí trung bình có thể nhỏ hơn trường hợp phân phối đều. Nếu khóa thường nằm cuối dãy hoặc thường không xuất hiện, chi phí trung bình có thể tiến gần \(n\).
+Ví dụ, nếu:
 
-Vì vậy, trường hợp trung bình không phải một thuộc tính duy nhất của thuật toán. Nó là kết quả của thuật toán kết hợp với mô hình xác suất của đầu vào.
+\[
+T_A^{\mathrm{worst}}(n)\in O(n^2)
+\]
 
-## 5. Ví dụ: ba trường hợp của Insertion Sort
+thì tồn tại các hằng số thích hợp sao cho với mọi đầu vào đủ lớn, số chi phí của thuật toán không vượt quá một bội cố định của \(n^2\).
 
-Insertion Sort duy trì một đoạn đầu đã sắp xếp. Ở mỗi lượt, thuật toán lấy phần tử kế tiếp và chèn nó vào đúng vị trí trong đoạn đã sắp xếp bằng cách dịch các phần tử lớn hơn sang phải.
+### 3.1. Tìm kiếm tuyến tính trong trường hợp xấu nhất
 
-~~~python
-def insertion_sort(a):
-    for i in range(1, len(a)):
-        key = a[i]
+Với thuật toán tìm kiếm tuyến tính, nếu x nằm ở vị trí cuối cùng hoặc không xuất hiện trong mảng, thuật toán phải kiểm tra tất cả n phần tử.
+
+Do đó:
+
+\[
+T^{\mathrm{worst}}(n)=\Theta(n)
+\]
+
+Kết luận này cho biết chi phí xấu nhất tăng tuyến tính theo số phần tử.
+
+Trường hợp xấu nhất hữu ích khi:
+
+- Cần giới hạn độ trễ hoặc tài nguyên trong mọi trường hợp hợp lệ.
+- Đầu vào có thể do người dùng hoặc đối thủ kiểm soát.
+- Hệ thống có giới hạn thời gian, bộ nhớ hoặc số thao tác.
+- Muốn chứng minh một bảo đảm không phụ thuộc vào phân phối dữ liệu.
+
+### 3.2. Ví dụ insertion sort
+
+Insertion sort duy trì một đoạn đầu đã sắp xếp và lần lượt chèn phần tử tiếp theo vào vị trí thích hợp:
+
+~~~text
+INSERTION-SORT(A, n):
+    for i = 1 to n - 1:
+        key = A[i]
         j = i - 1
 
-        while j >= 0 and a[j] > key:
-            a[j + 1] = a[j]
-            j -= 1
+        while j >= 0 and A[j] > key:
+            A[j + 1] = A[j]
+            j = j - 1
 
-        a[j + 1] = key
+        A[j + 1] = key
 ~~~
 
-Ta đếm số phép so sánh giữa các khóa và giả sử các khóa phân biệt.
+Trong trường hợp xấu nhất, mảng ban đầu được sắp xếp theo thứ tự ngược. Ở lượt chèn thứ i, phần tử mới có thể phải đi qua i phần tử đứng trước.
 
-**Trường hợp tốt nhất:** dãy đã được sắp xếp tăng dần. Ở mỗi lượt, phép so sánh với phần tử đứng trước thất bại ngay. Có \(n-1\) phép so sánh:
+Tổng số lần dịch chuyển có dạng:
 
 \[
-T_{\mathrm{best}}(n)=n-1=\Theta(n).
+1+2+\cdots+(n-1)
+=\frac{n(n-1)}{2}
 \]
 
-**Trường hợp xấu nhất:** dãy được sắp xếp giảm dần. Khi chèn phần tử ở vị trí \(i\), thuật toán so sánh nó với toàn bộ \(i\) phần tử đứng trước. Tổng số phép so sánh là:
+Vì vậy:
+
+\[
+T^{\mathrm{worst}}(n)=\Theta(n^2)
+\]
+
+Đây là cận chặt cho thời gian xấu nhất của insertion sort. Nếu chỉ viết \(O(n^2)\), ta mới nêu cận trên; nếu chỉ viết \(\Omega(n^2)\), ta mới nêu cận dưới. Kết hợp cả hai cho ta \(\Theta(n^2)\).
+
+### 3.3. Đầu vào xấu nhất không nhất thiết là đầu vào thường gặp
+
+Trường hợp xấu nhất có thể rất hiếm trong workload thực tế. Tuy nhiên, nếu hệ thống phải bảo đảm không vượt giới hạn trên mọi đầu vào hợp lệ, nó vẫn là thông tin quan trọng.
+
+Ngược lại, một thuật toán có cận xấu nhất cao không nhất thiết chạy chậm trên mọi dữ liệu. Insertion sort có cận xấu nhất \(\Theta(n^2)\), nhưng với mảng gần như đã sắp xếp, số lần dịch chuyển có thể nhỏ và thời gian thực tế gần tuyến tính.
+
+Vì vậy, trường hợp xấu nhất là một bảo đảm về giới hạn, không phải dự đoán mặc định cho mọi lần chạy.
+
+## 4. Trường hợp trung bình
+
+**Trường hợp trung bình** là chi phí kỳ vọng trên các đầu vào có cùng kích thước, theo một phân phối xác suất đã xác định.
+
+Gọi \(D_n\) là phân phối trên tập \(I_n\). Khi đó:
+
+\[
+T_A^{\mathrm{avg}}(n)
+=\mathbb{E}_{x\sim D_n}[C_A(x)]
+\]
+
+Nếu tập đầu vào hữu hạn và xác suất của mỗi đầu vào x là \(p_x\), ta có:
+
+\[
+T_A^{\mathrm{avg}}(n)
+=\sum_{x\in I_n}p_x C_A(x)
+\]
+
+với:
+
+\[
+p_x\geq 0,\qquad
+\sum_{x\in I_n}p_x=1
+\]
+
+Nếu giả sử mọi đầu vào trong \(I_n\) có xác suất như nhau, công thức trở thành trung bình cộng:
+
+\[
+T_A^{\mathrm{avg}}(n)
+=\frac{1}{|I_n|}
+\sum_{x\in I_n}C_A(x)
+\]
+
+Nhưng phân phối đều chỉ là một giả định cụ thể. Trong ứng dụng thực tế, các đầu vào có thể xuất hiện với xác suất rất khác nhau.
+
+### 4.1. Ví dụ tìm kiếm tuyến tính khi vị trí phân bố đều
+
+Giả sử x luôn tồn tại trong mảng n phần tử, và vị trí chứa x được chọn đồng xác suất trong n vị trí.
+
+Nếu x ở vị trí thứ nhất, thuật toán cần một phép so sánh. Nếu ở vị trí thứ hai, cần hai phép so sánh. Cứ tiếp tục như vậy, số phép so sánh có thể là 1, 2, ..., n với xác suất \(1/n\).
+
+Kỳ vọng là:
 
 \[
 \begin{aligned}
-T_{\mathrm{worst}}(n)
-&=1+2+\cdots+(n-1)\\
-&=\frac{n(n-1)}2\\
-&=\Theta(n^2).
+E[C]
+&=\frac1n(1+2+\cdots+n)\\
+&=\frac1n\cdot\frac{n(n+1)}2\\
+&=\frac{n+1}{2}
 \end{aligned}
 \]
 
-**Trường hợp trung bình:** giả sử mọi hoán vị của \(n\) khóa phân biệt đều có xác suất như nhau. Số nghịch thế của một hoán vị là số cặp vị trí \(i<j\) mà phần tử ở vị trí \(i\) lớn hơn phần tử ở vị trí \(j\). Mỗi cặp có xác suất \(1/2\) tạo thành nghịch thế, nên số nghịch thế kỳ vọng là:
+Do đó:
 
 \[
-\mathbb{E}[\mathrm{Inv}]
-=\frac12\binom{n}{2}
-=\frac{n(n-1)}4.
+T^{\mathrm{avg}}(n)=\Theta(n)
 \]
 
-Insertion Sort dịch một phần tử qua mỗi nghịch thế. Do đó số lần dịch kỳ vọng có bậc \(\Theta(n^2)\); số phép so sánh cũng có bậc \(\Theta(n^2)\). Ta kết luận:
+Kết quả này phụ thuộc giả định mục tiêu luôn tồn tại và vị trí của nó đồng xác suất. Nếu mục tiêu thường nằm ở đầu mảng, kỳ vọng có thể thấp hơn. Nếu mục tiêu thường không tồn tại, thuật toán phải quét hết mảng trong những truy vấn đó.
+
+### 4.2. Thay đổi phân phối làm thay đổi kết quả trung bình
+
+Giả sử xác suất mục tiêu nằm ở vị trí i là \(p_i\). Nếu mục tiêu luôn tồn tại, kỳ vọng số phép so sánh là:
 
 \[
-T_{\mathrm{avg}}(n)=\Theta(n^2)
+E[C]=\sum_{i=1}^{n}i\,p_i
 \]
 
-theo phân phối hoán vị đồng xác suất.
-
-Tổng hợp:
-
-| Trường hợp | Giả định đầu vào | Số phép so sánh |
-|---|---|---|
-| Tốt nhất | Dãy đã tăng dần | \(\Theta(n)\) |
-| Xấu nhất | Dãy giảm dần, khóa phân biệt | \(\Theta(n^2)\) |
-| Trung bình | Hoán vị đồng xác suất của các khóa phân biệt | \(\Theta(n^2)\) |
-
-Cùng một thuật toán có thể có các tốc độ tăng khác nhau tùy cách chọn đầu vào. Trong ví dụ này, trường hợp trung bình có cùng bậc với trường hợp xấu nhất, nhưng điều đó không đúng với mọi thuật toán.
-
-## 6. Trường hợp trung bình và kỳ vọng của thuật toán ngẫu nhiên
-
-Cần phân biệt hai tình huống:
-
-**Thuật toán xác định, đầu vào ngẫu nhiên:** thuật toán không tự tung đồng xu, nhưng dữ liệu được lấy theo một phân phối xác suất. Ta lấy kỳ vọng theo đầu vào.
-
-**Thuật toán ngẫu nhiên, đầu vào cố định:** thuật toán tự đưa ra lựa chọn ngẫu nhiên, ví dụ chọn pivot ngẫu nhiên. Ta lấy kỳ vọng theo các lựa chọn ngẫu nhiên của thuật toán.
-
-Với thuật toán ngẫu nhiên, có thể ký hiệu chi phí là \(C_A(x,r)\), trong đó \(x\) là đầu vào và \(r\) là kết quả ngẫu nhiên. Kỳ vọng trên một đầu vào cố định là:
+với:
 
 \[
-\mathbb{E}_{r}[C_A(x,r)].
+\sum_{i=1}^{n}p_i=1
 \]
 
-Nếu cần bảo đảm kỳ vọng cho mọi đầu vào kích thước \(n\), ta xét:
+Nếu xác suất tập trung vào các vị trí đầu, kỳ vọng nhỏ hơn trường hợp phân phối đều. Nếu xác suất tập trung về cuối, kỳ vọng lớn hơn.
+
+Vì thế, phát biểu “tìm kiếm tuyến tính có thời gian trung bình bằng n/2” không hoàn toàn chính xác nếu thiếu giả định phân phối. Với mục tiêu tồn tại và vị trí đồng xác suất, kỳ vọng chính xác là \((n+1)/2\), có bậc \(\Theta(n)\).
+
+### 4.3. Trung bình không phải trung điểm của tốt nhất và xấu nhất
+
+Không thể tính trường hợp trung bình bằng cách lấy:
 
 \[
-\max_{x\in I_n}\mathbb{E}_{r}[C_A(x,r)].
+\frac{T^{\mathrm{best}}(n)+T^{\mathrm{worst}}(n)}2
 \]
 
-Quick Sort chọn pivot ngẫu nhiên có số phép so sánh kỳ vọng \(O(n\log n)\) trên mọi đầu vào cố định gồm các khóa phân biệt, theo cách phân hoạch chuẩn. Nhưng một chuỗi lựa chọn pivot bất lợi vẫn có thể dẫn đến \(\Theta(n^2)\) phép so sánh. Vì vậy, kỳ vọng thấp không đồng nghĩa mọi lần chạy đều có chi phí thấp.
+Trung bình phải được tính theo xác suất của từng đầu vào hoặc từng lớp đầu vào. Nếu trường hợp xấu nhất rất hiếm, nó có thể ảnh hưởng ít đến kỳ vọng. Nếu các đầu vào xấu xuất hiện thường xuyên, kỳ vọng có thể gần cận xấu nhất.
 
-Khi trình bày kết quả, cần nói rõ kỳ vọng được lấy theo đầu vào, theo lựa chọn ngẫu nhiên của thuật toán hay theo cả hai.
+Cần nêu rõ phân phối trước khi đưa ra kết luận trung bình.
 
-## 7. So sánh ba cách phân tích
+## 5. So sánh ba trường hợp qua một thuật toán
 
-| Tiêu chí | Tốt nhất | Xấu nhất | Trung bình |
-|---|---|---|---|
-| Cách chọn chi phí | Lấy giá trị nhỏ nhất | Lấy giá trị lớn nhất | Lấy kỳ vọng theo phân phối đầu vào |
-| Câu hỏi trả lời | Đầu vào thuận lợi nhất tốn bao nhiêu? | Đầu vào bất lợi nhất tốn bao nhiêu? | Theo phân phối giả định, chi phí trung bình là bao nhiêu? |
-| Cần phân phối xác suất? | Không | Không | Có |
-| Mức bảo đảm | Không đại diện cho mọi đầu vào | Bảo đảm trên mọi đầu vào hợp lệ | Phụ thuộc phân phối đã chọn |
-| Dùng khi | Đánh giá lợi ích tối đa của dữ liệu thuận lợi | Đặt giới hạn tài nguyên và đánh giá rủi ro | Mô hình đầu vào có cơ sở và cần dự báo hành vi trung bình |
+Bảng sau tóm tắt ví dụ tìm kiếm tuyến tính, giả sử n dương:
 
-Không có cách phân tích nào thay thế hoàn toàn hai cách còn lại. Một đánh giá tốt thường xem xét nhiều trường hợp nếu chúng trả lời những câu hỏi khác nhau.
+| Trường hợp | Điều kiện đầu vào | Số phép so sánh | Bậc tiệm cận |
+|---|---|---:|---|
+| Tốt nhất | Mục tiêu ở vị trí đầu | 1 | \(\Theta(1)\) |
+| Xấu nhất | Mục tiêu ở cuối hoặc không có | n | \(\Theta(n)\) |
+| Trung bình | Mục tiêu tồn tại, vị trí đồng xác suất | \((n+1)/2\) | \(\Theta(n)\) |
 
-## 8. Liên hệ với Big O, Ω và Θ
+Ta có thể thấy trường hợp trung bình cùng bậc với trường hợp xấu nhất, dù số phép so sánh kỳ vọng chỉ bằng khoảng một nửa số phép so sánh xấu nhất trong giả định này.
 
-Sau khi xác định hàm chi phí, ta mới mô tả tốc độ tăng của nó bằng ký hiệu tiệm cận.
+Ký hiệu tiệm cận bỏ qua hằng số nhân, vì vậy cả hai đều là \(\Theta(n)\). Nếu cần so sánh số phép toán cụ thể, phải giữ biểu thức chính xác hơn thay vì chỉ nhìn bậc tăng trưởng.
 
-- \(O(g(n))\) là cận trên tiệm cận của hàm đang xét.
-- \(\Omega(g(n))\) là cận dưới tiệm cận.
-- \(\Theta(g(n))\) là cận chặt, nghĩa là đồng thời có cận trên và cận dưới cùng bậc.
+## 6. Ví dụ insertion sort ở ba trường hợp
 
-Ví dụ với Insertion Sort:
+Insertion sort là ví dụ rõ về việc cùng một thuật toán có các hàm chi phí khác nhau tùy cấu trúc dữ liệu.
+
+### 6.1. Tốt nhất: mảng đã sắp xếp
+
+Nếu mảng đã tăng dần, mỗi phần tử mới được kiểm tra với phần tử ngay trước nó và không cần dịch chuyển. Vòng lặp ngoài thực hiện n - 1 lượt, mỗi lượt có công việc hằng số:
 
 \[
-T_{\mathrm{best}}(n)=\Theta(n),
-\qquad
-T_{\mathrm{worst}}(n)=\Theta(n^2).
+T^{\mathrm{best}}(n)=\Theta(n)
 \]
 
-Ta cũng có thể viết \(T_{\mathrm{best}}(n)=O(n^2)\), nhưng đây là cận trên lỏng. Big O không tự cho biết hàm bên trái là best case hay worst case.
+### 6.2. Xấu nhất: mảng đảo ngược
 
-Tương tự, một phát biểu như “Quick Sort có \(O(n\log n)\)” chưa đủ rõ. Cần nói đó là số phép so sánh kỳ vọng của phiên bản chọn pivot ngẫu nhiên, hay cận trên của một hàm chi phí khác.
+Nếu mảng đảo ngược, phần tử ở lượt i phải dịch chuyển qua i phần tử trước đó. Tổng số lần dịch chuyển là:
 
-## 9. Phân biệt phân tích trung bình với phân tích khấu hao
+\[
+\sum_{i=1}^{n-1}i=\frac{n(n-1)}2
+\]
 
-Trường hợp trung bình dựa trên phân phối xác suất của đầu vào. Phân tích khấu hao (amortized analysis) lại xem xét tổng chi phí của một chuỗi thao tác và phân bổ chi phí đó cho từng thao tác, thường không cần giả định xác suất.
+Do đó:
 
-Ví dụ, mảng động đôi khi phải cấp phát vùng nhớ mới và sao chép các phần tử khi dung lượng đầy. Một lần thêm phần tử có thể tốn \(O(n)\), nhưng với chiến lược tăng dung lượng theo hệ số cố định, chi phí khấu hao của thao tác thêm là \(O(1)\) trên chuỗi thao tác.
+\[
+T^{\mathrm{worst}}(n)=\Theta(n^2)
+\]
 
-Kết luận khấu hao không có nghĩa “mỗi thao tác thường chạy trong hằng số thời gian theo xác suất”. Nó là một bảo đảm về tổng chi phí trên mọi chuỗi thao tác được xét trong chứng minh. Trường hợp trung bình và khấu hao có thể cùng cho ra một chi phí trung bình theo cách nói thông thường, nhưng nền tảng lập luận khác nhau.
+### 6.3. Trung bình: hoán vị ngẫu nhiên các phần tử phân biệt
 
-## 10. Cách chọn trường hợp phân tích trong thực tế
+Giả sử mọi hoán vị của n phần tử phân biệt có xác suất như nhau. Số nghịch thế là số cặp chỉ số \(i<j\) nhưng \(A[i]>A[j]\).
 
-Khi phân tích một thuật toán, có thể đi theo các bước:
+Mỗi cặp có xác suất \(1/2\) là nghịch thế. Có \(n(n-1)/2\) cặp, nên số nghịch thế kỳ vọng là:
 
-1. **Xác định miền đầu vào:** đầu vào hợp lệ gồm những gì, kích thước \(n\) được đo như thế nào?
-2. **Chọn đại lượng chi phí:** phép so sánh, thao tác RAM, thời gian, bộ nhớ hay I/O?
-3. **Viết chi phí theo từng đầu vào:** xác định \(C_A(x)\) trước khi tổng hợp.
-4. **Chọn câu hỏi cần trả lời:** quan tâm mức chi phí tối đa, mức tốt nhất hay hành vi trung bình theo một mô hình dữ liệu?
-5. **Nếu xét trung bình, nêu phân phối:** giải thích vì sao phân phối đó đại diện cho môi trường sử dụng.
-6. **Phân tích hàm đã chọn:** dùng đếm thao tác, tổng, hệ thức truy hồi hoặc xác suất để tìm hàm chi phí.
-7. **Dùng ký hiệu tiệm cận:** ghi rõ \(O\), \(\Omega\) hay \(\Theta\), và gắn với đúng hàm best, worst hoặc average.
-8. **Nêu giới hạn:** chỉ ra kết luận có phụ thuộc vào thứ tự dữ liệu, phân phối, giả định ngẫu nhiên hay mô hình tính toán nào.
+\[
+E[\mathrm{Inv}]
+=\frac12\cdot\frac{n(n-1)}2
+=\frac{n(n-1)}4
+\]
 
-Ví dụ, nếu đang xây dựng dịch vụ tìm kiếm trực tuyến, cận xấu nhất giúp đặt giới hạn cho truy vấn tốn kém. Nếu biết dữ liệu và vị trí truy vấn có phân phối ổn định, trường hợp trung bình có thể giúp dự báo tải thường gặp. Nếu đầu vào có thể do người dùng không tin cậy kiểm soát, chỉ dựa vào trung bình có thể bỏ qua những tình huống gây quá tải.
+Insertion sort dịch chuyển phần tử theo số nghịch thế, nên số lần dịch chuyển kỳ vọng có bậc \(\Theta(n^2)\). Các phép so sánh cũng có bậc này trong mô hình đang xét. Vì vậy:
 
-## 11. Những nhầm lẫn thường gặp
+\[
+T^{\mathrm{avg}}(n)=\Theta(n^2)
+\]
 
-| Nhầm lẫn | Cách hiểu chính xác |
+Kết quả trung bình cùng bậc với trường hợp xấu nhất, nhưng điều đó không có nghĩa mọi hoán vị đều tốn cùng số thao tác. Một mảng đã sắp xếp vẫn có thời gian tuyến tính.
+
+## 7. Ví dụ quicksort và vai trò của lựa chọn pivot
+
+Quicksort chọn một pivot, phân hoạch các phần tử thành hai phía rồi sắp xếp đệ quy từng phía.
+
+Nếu mỗi lần pivot chia mảng thành hai phần gần bằng nhau, độ sâu cây đệ quy gần \(\log n\), và mỗi mức có tổng công việc phân hoạch tuyến tính. Khi đó:
+
+\[
+T(n)=2T(n/2)+\Theta(n)
+\]
+
+suy ra:
+
+\[
+T(n)=\Theta(n\log n)
+\]
+
+Nếu pivot luôn là phần tử nhỏ nhất hoặc lớn nhất, một phía có n - 1 phần tử và phía còn lại rỗng. Truy hồi có dạng:
+
+\[
+T(n)=T(n-1)+\Theta(n)
+\]
+
+nên:
+
+\[
+T(n)=\Theta(n^2)
+\]
+
+Vì vậy, đối với một cách chọn pivot xác định, cấu trúc đầu vào có thể quyết định phân hoạch cân bằng hay lệch.
+
+### 7.1. Trung bình với hoán vị ngẫu nhiên
+
+Nếu đầu vào là một hoán vị ngẫu nhiên và pivot được chọn theo quy tắc phù hợp, quicksort có thời gian kỳ vọng \(\Theta(n\log n)\). Nếu thuật toán chọn pivot ngẫu nhiên độc lập, với một đầu vào cố định gồm các khóa phân biệt, thời gian kỳ vọng theo các lựa chọn pivot cũng có bậc \(\Theta(n\log n)\).
+
+Cần nói rõ đang lấy kỳ vọng theo dữ liệu đầu vào hay theo lựa chọn ngẫu nhiên của thuật toán. Đây là hai mô hình xác suất khác nhau, dù trong một số phân tích chúng có thể dẫn đến cùng bậc tăng trưởng.
+
+### 7.2. Cận xấu nhất vẫn tồn tại
+
+Việc quicksort ngẫu nhiên có thời gian kỳ vọng tốt không xóa bỏ đường chạy xấu. Một chuỗi lựa chọn pivot đặc biệt vẫn có thể tạo ra phân hoạch lệch và thời gian \(\Theta(n^2)\).
+
+Do đó, nếu yêu cầu bảo đảm thời gian xấu nhất, cần dùng một chiến lược có cận xấu nhất phù hợp hoặc một thuật toán khác. Nếu workload cho phép đánh giá theo kỳ vọng, quicksort ngẫu nhiên có thể là lựa chọn hiệu quả.
+
+## 8. Ba trường hợp và ký hiệu O, Ω, Θ
+
+Trường hợp tốt nhất, xấu nhất và trung bình xác định **hàm chi phí**. Các ký hiệu tiệm cận xác định **quan hệ giữa hàm chi phí đó với một hàm tăng trưởng khác**.
+
+Ví dụ, với insertion sort:
+
+\[
+T^{\mathrm{best}}(n)=\Theta(n)
+\]
+
+\[
+T^{\mathrm{worst}}(n)=\Theta(n^2)
+\]
+
+\[
+T^{\mathrm{avg}}(n)=\Theta(n^2)
+\]
+
+Từ đó, các phát biểu cận dưới hoặc cận trên có thể được viết riêng cho từng hàm:
+
+\[
+T^{\mathrm{worst}}(n)\in O(n^2)
+\]
+
+\[
+T^{\mathrm{worst}}(n)\in\Omega(n^2)
+\]
+
+Hai phát biểu kết hợp thành cận chặt \(\Theta(n^2)\).
+
+Không nên nói đơn giản “Big O là xấu nhất” hoặc “Big Ω là tốt nhất”. Một hàm tốt nhất cũng có thể được chặn trên bằng O và chặn dưới bằng Ω. Tương tự, hàm xấu nhất cũng có thể có cận chặt Θ.
+
+### 8.1. Cận dưới của trường hợp xấu nhất
+
+Nếu:
+
+\[
+T^{\mathrm{worst}}(n)\in\Omega(g(n))
+\]
+
+thì ở mỗi kích thước đủ lớn, có ít nhất một đầu vào khiến thuật toán tốn ít nhất một bội hằng số của g(n). Phát biểu này không nói mọi đầu vào đều tốn ít nhất như vậy.
+
+### 8.2. Cận dưới của trường hợp tốt nhất
+
+Nếu:
+
+\[
+T^{\mathrm{best}}(n)\in\Omega(g(n))
+\]
+
+thì ngay cả đầu vào thuận lợi nhất cũng cần ít nhất một bội hằng số của g(n). Vì hàm tốt nhất là chi phí nhỏ nhất, điều này kéo theo mọi đầu vào cùng kích thước cũng có chi phí ít nhất như vậy.
+
+Đây là một bảo đảm mạnh hơn nhiều so với cận dưới của hàm xấu nhất. Hãy xác định hàm trước khi diễn giải cận.
+
+## 9. Trường hợp trung bình và thuật toán ngẫu nhiên
+
+Có hai nguồn ngẫu nhiên cần phân biệt.
+
+**Ngẫu nhiên từ đầu vào:** thuật toán là xác định, nhưng ta giả định đầu vào được lấy theo một phân phối. Kỳ vọng được tính trên dữ liệu đầu vào.
+
+**Ngẫu nhiên từ thuật toán:** đầu vào có thể cố định, nhưng thuật toán sử dụng lựa chọn ngẫu nhiên như pivot, lấy mẫu hoặc băm ngẫu nhiên. Kỳ vọng được tính trên các kết quả ngẫu nhiên nội bộ.
+
+Gọi r là kết quả ngẫu nhiên của thuật toán và \(C_A(x,r)\) là chi phí. Với đầu vào x cố định, thời gian kỳ vọng là:
+
+\[
+\mathbb{E}_r[C_A(x,r)]
+\]
+
+Nếu muốn bảo đảm kỳ vọng cho mọi đầu vào, ta có thể xét:
+
+\[
+T^{\mathrm{exp-worst}}(n)
+=\max_{x\in I_n}\mathbb{E}_r[C_A(x,r)]
+\]
+
+Đây là thời gian kỳ vọng xấu nhất theo đầu vào. Nó khác với trường hợp xấu nhất trên cả đầu vào lẫn mọi kết quả ngẫu nhiên:
+
+\[
+\max_{x\in I_n,r}C_A(x,r)
+\]
+
+Một thuật toán có thể có kỳ vọng tốt cho mọi đầu vào nhưng vẫn có một số chuỗi lựa chọn ngẫu nhiên dẫn đến thời gian lớn. Vì vậy, cần nêu rõ loại bảo đảm đang được dùng.
+
+## 10. Trường hợp trung bình khác với phân tích khấu hao
+
+Trung bình và khấu hao đều có thể tạo ra một chi phí “trên mỗi thao tác”, nhưng cách lập luận khác nhau.
+
+- **Phân tích trung bình:** dùng xác suất trên các đầu vào hoặc lựa chọn ngẫu nhiên. Kết quả phụ thuộc phân phối xác suất.
+- **Phân tích khấu hao:** xét tổng chi phí của một chuỗi thao tác và chứng minh cận cho tổng đó, không cần giả định xác suất.
+
+Ví dụ, thêm phần tử vào mảng động thường rẻ. Khi mảng hết chỗ, một lần thêm có thể phải cấp phát mảng lớn hơn và sao chép nhiều phần tử. Phân tích khấu hao chứng minh rằng tổng chi phí của một chuỗi n lần thêm có thể là \(O(n)\), dù một thao tác riêng lẻ đôi khi tốn \(O(n)\).
+
+Không thể gọi kết quả đó là thời gian trung bình theo phân phối đầu vào nếu không có mô hình xác suất. Khấu hao là bảo đảm cho chuỗi thao tác theo cấu trúc, còn trung bình là kỳ vọng theo một phân phối.
+
+## 11. Chọn loại phân tích phù hợp với câu hỏi
+
+Không có một loại trường hợp luôn tốt hơn các loại còn lại. Cần chọn theo yêu cầu của hệ thống.
+
+| Mục tiêu | Loại phân tích nên chú ý |
 |---|---|
-| Trường hợp tốt nhất là Big O, trường hợp xấu nhất là Big Omega. | Best/worst là cách định nghĩa hàm chi phí; \(O\) và \(\Omega\) là các quan hệ cận áp dụng cho hàm đó. |
-| Trường hợp trung bình luôn là trung bình cộng của mọi đầu vào. | Chỉ đúng khi mọi đầu vào trong tập đang xét đồng xác suất; nói chung phải dùng phân phối đã nêu. |
-| Trường hợp xấu nhất là tình huống hiếm nhất. | Worst case là đầu vào có chi phí lớn nhất, không phụ thuộc xác suất xuất hiện. |
-| Kết quả trung bình thấp nghĩa là mọi đầu vào đều nhanh. | Một số đầu vào vẫn có thể rất tốn kém dù kỳ vọng thấp. |
-| Kỳ vọng của thuật toán ngẫu nhiên giống trường hợp trung bình của dữ liệu. | Một bên lấy kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán; bên kia lấy theo phân phối đầu vào. |
-| Chi phí khấu hao là chi phí kỳ vọng. | Khấu hao phân bổ tổng chi phí của chuỗi thao tác bằng lập luận tất định hoặc thế năng, không cần phân phối xác suất. |
-| Một thuật toán chỉ có một độ phức tạp duy nhất. | Thuật toán có thể có nhiều hàm chi phí theo đại lượng đo và cách chọn trường hợp phân tích. |
+| Bảo đảm không vượt giới hạn trên | Trường hợp xấu nhất |
+| Hiểu mức chi phí thuận lợi nhất | Trường hợp tốt nhất |
+| Dự đoán chi phí theo workload có phân phối rõ | Trường hợp trung bình |
+| Đánh giá thuật toán ngẫu nhiên | Thời gian kỳ vọng và xác suất vượt ngưỡng |
+| Đánh giá chuỗi thao tác có chi phí đột biến | Phân tích khấu hao |
+| Đánh giá độ trễ dịch vụ | Phân vị, trường hợp xấu và workload thực tế |
+| Đánh giá dữ liệu do đối thủ kiểm soát | Cận xấu nhất hoặc phân tích đối kháng |
 
-Khi đọc một kết quả phân tích, hãy hỏi trước hàm chi phí được xây dựng từ những đầu vào nào và có dùng phân phối xác suất hay không. Sau đó mới diễn giải ký hiệu tiệm cận. Việc tách rõ trường hợp tốt nhất, xấu nhất và trung bình giúp đánh giá thuật toán đúng với yêu cầu: khả năng đạt được khi thuận lợi, giới hạn phải chịu trong tình huống bất lợi và chi phí dự kiến dưới những giả định dữ liệu cụ thể.
+Ví dụ, một dịch vụ xử lý yêu cầu từ người dùng không nên chỉ dựa vào trường hợp tốt nhất. Một hệ thống chạy batch với dữ liệu có phân phối ổn định có thể cần cả kỳ vọng lẫn cận xấu nhất. Một cấu trúc dữ liệu động cần phân tích khấu hao cho chuỗi cập nhật.
+
+## 12. Đo thực nghiệm ba trường hợp
+
+Khi benchmark, ta có thể xây dựng các bộ dữ liệu đại diện cho ba loại hành vi:
+
+- **Tốt nhất:** dữ liệu kích hoạt đường chạy thuận lợi, chẳng hạn mục tiêu ở đầu mảng hoặc mảng đã sắp xếp với insertion sort.
+- **Xấu nhất:** dữ liệu kích hoạt nhiều thao tác nhất, chẳng hạn mục tiêu ở cuối hoặc không tồn tại trong tìm kiếm tuyến tính, mảng đảo ngược với insertion sort.
+- **Trung bình:** dữ liệu được sinh theo phân phối đã nêu, chẳng hạn hoán vị ngẫu nhiên đồng xác suất.
+
+Cần ghi rõ cách sinh dữ liệu và seed ngẫu nhiên. Nếu chỉ tạo một vài mảng ngẫu nhiên rồi lấy trung bình, kết quả không tự động đại diện cho phân phối đầu vào thực tế.
+
+Một quy trình benchmark phù hợp:
+
+1. Xác định n và các đặc điểm dữ liệu ảnh hưởng đến thuật toán.
+2. Xác định tiêu chí tốt nhất, xấu nhất và phân phối cho trường hợp trung bình.
+3. Tạo nhiều đầu vào độc lập theo từng nhóm.
+4. Chạy nhiều lần và ghi lại thời gian, số thao tác hoặc bộ nhớ.
+5. Báo cáo trung vị, trung bình và độ phân tán khi phù hợp.
+6. Đối chiếu số đo với phân tích lý thuyết.
+7. Ghi rõ môi trường, cấu hình và giới hạn của kết quả.
+
+Đo thực nghiệm giúp kiểm tra giả định và phát hiện khác biệt giữa mô hình với bản cài đặt. Nó không chứng minh rằng đã tìm được trường hợp xấu nhất trên mọi đầu vào, trừ khi miền hữu hạn được duyệt đầy đủ và có phương pháp xác định chi phí đúng.
+
+## 13. Những lỗi thường gặp
+
+**Đồng nhất tốt nhất với cận dưới Ω.** Tốt nhất là phép lấy min trên đầu vào; Ω là quan hệ cận dưới của hàm kết quả. Hai khái niệm thuộc hai bước khác nhau.
+
+**Đồng nhất xấu nhất với cận trên O.** Xấu nhất là phép lấy max. Hàm xấu nhất có thể được chặn trên bằng O, chặn dưới bằng Ω và mô tả chặt bằng Θ.
+
+**Tính trung bình mà không nêu phân phối.** Kỳ vọng không xác định nếu không có mô hình xác suất hoặc giả định về tần suất đầu vào.
+
+**Lấy trung bình của hai đầu mút.** Trung bình phải cộng chi phí theo xác suất từng trường hợp, không phải lấy trung điểm số học giữa tốt nhất và xấu nhất.
+
+**Coi một trường hợp tốt nhất là hành vi phổ biến.** Đầu vào thuận lợi nhất có thể rất hiếm trong thực tế.
+
+**Coi cận xấu nhất là dự đoán cho mọi lần chạy.** Cận xấu nhất bảo đảm giới hạn, nhưng nhiều đầu vào có thể chạy nhanh hơn đáng kể.
+
+**Bỏ qua chi phí tiền xử lý.** Khi so sánh thuật toán trên nhiều truy vấn, phải tính cả chi phí chuẩn bị dữ liệu nếu ứng dụng thực sự phải trả khoản đó.
+
+**Nhầm kỳ vọng của thuật toán ngẫu nhiên với trung bình trên đầu vào.** Cần xác định kỳ vọng được lấy theo lựa chọn ngẫu nhiên nội bộ, phân phối đầu vào hay cả hai.
+
+**Dùng kết quả benchmark để thay thế chứng minh.** Benchmark chỉ đo những lần chạy đã thực hiện; chứng minh và phân tích toán học mới xác lập cận trong phạm vi mô hình.
+
+## 14. Quy trình phân tích một thuật toán
+
+Với một thuật toán mới, có thể làm theo trình tự:
+
+1. **Định nghĩa miền đầu vào:** n đo gì và những đầu vào nào hợp lệ?
+2. **Chọn tài nguyên:** thời gian, phép so sánh, bộ nhớ, I/O hay tài nguyên khác?
+3. **Xây dựng hàm chi phí:** xác định \(C_A(x)\) cho một đầu vào cụ thể.
+4. **Tìm trường hợp tốt nhất:** xác định chi phí nhỏ nhất trên các đầu vào cùng kích thước.
+5. **Tìm trường hợp xấu nhất:** xác định chi phí lớn nhất trên các đầu vào cùng kích thước.
+6. **Chọn phân phối nếu phân tích trung bình:** nêu xác suất của đầu vào hoặc lớp đầu vào.
+7. **Tính kỳ vọng:** dùng tổng có trọng số xác suất.
+8. **Áp dụng ký hiệu tiệm cận:** tìm O, Ω hoặc Θ cho từng hàm chi phí.
+9. **Kiểm tra giả định:** mô hình có tính đến tiền xử lý, dữ liệu nghiệp vụ và kích thước biểu diễn không?
+10. **Đối chiếu thực nghiệm:** đo workload phù hợp và nêu giới hạn của phép đo.
+
+Một kết luận nên viết rõ cả trường hợp lẫn cận. Ví dụ: “Với tìm kiếm tuyến tính, số phép so sánh xấu nhất là \(\Theta(n)\); nếu vị trí mục tiêu luôn tồn tại và đồng xác suất, số phép so sánh kỳ vọng cũng là \(\Theta(n)\).”
+
+## 15. Bài tập tự kiểm tra
+
+**Bài 1.** Với tìm kiếm tuyến tính trên mảng n phần tử, hãy nêu đầu vào tạo ra trường hợp tốt nhất và xấu nhất. Số phép so sánh tương ứng là bao nhiêu?
+
+**Bài 2.** Giả sử vị trí mục tiêu trong mảng được chọn đồng xác suất và mục tiêu luôn tồn tại. Hãy tính số phép so sánh kỳ vọng.
+
+**Bài 3.** Với insertion sort, vì sao mảng đã sắp xếp tạo ra thời gian \(\Theta(n)\), còn mảng đảo ngược tạo ra thời gian \(\Theta(n^2)\)?
+
+**Bài 4.** Một tài liệu nói “thời gian trung bình của thuật toán là \(O(n\log n)\)”. Cần biết thêm thông tin gì để diễn giải phát biểu này chính xác?
+
+**Bài 5.** Phân biệt thời gian kỳ vọng của quicksort ngẫu nhiên trên một đầu vào cố định với thời gian trung bình của quicksort trên các hoán vị đầu vào.
+
+**Bài 6.** Vì sao phân tích khấu hao của mảng động không đồng nghĩa với phân tích trung bình theo xác suất?
+
+**Bài 7.** Một thuật toán có trường hợp tốt nhất \(\Theta(1)\) và xấu nhất \(\Theta(n^2)\). Có thể kết luận trường hợp trung bình là \(\Theta(n)\) không? Giải thích.
+
+### Gợi ý đáp án
+
+1. Tốt nhất: mục tiêu ở vị trí đầu, một phép so sánh, \(\Theta(1)\). Xấu nhất: mục tiêu ở cuối hoặc không tồn tại, n phép so sánh, \(\Theta(n)\).
+2. \(E[C]=(1+2+\cdots+n)/n=(n+1)/2\), do đó có bậc \(\Theta(n)\).
+3. Mảng đã sắp xếp không cần dịch chuyển phần tử, mỗi lượt ngoài chỉ làm công việc hằng số. Mảng đảo ngược tạo tổng số dịch chuyển \(1+2+\cdots+(n-1)=\Theta(n^2)\).
+4. Cần biết hàm chi phí đang đo, phân phối đầu vào, thuật toán có ngẫu nhiên hay không, và O đang là cận trên của kỳ vọng nào.
+5. Với đầu vào cố định, quicksort ngẫu nhiên lấy kỳ vọng theo các lựa chọn pivot. Với đầu vào ngẫu nhiên, thuật toán xác định lấy kỳ vọng theo phân phối hoán vị. Hai mô hình có thể cho kết quả tương tự nhưng không phải cùng một phát biểu.
+6. Khấu hao chứng minh tổng chi phí của mọi chuỗi thao tác được chặn theo cấu trúc, không cần phân phối xác suất. Phân tích trung bình tính kỳ vọng theo phân phối đã chọn.
+7. Không thể kết luận. Trường hợp trung bình phụ thuộc phân phối đầu vào và chi phí trên từng trường hợp. Nó có thể có nhiều bậc khác nhau giữa hai cực trị.
+
+## Kết luận
+
+Trường hợp tốt nhất, xấu nhất và trung bình là ba cách tổng hợp chi phí trên các đầu vào cùng kích thước. Tốt nhất lấy chi phí nhỏ nhất, xấu nhất lấy chi phí lớn nhất, còn trung bình tính kỳ vọng theo một phân phối được xác định.
+
+Sau khi chọn đúng hàm chi phí, ta mới dùng O, Ω và Θ để mô tả cận trên, cận dưới và cận chặt. Trình bày rõ kích thước đầu vào, tài nguyên, phân phối và loại trường hợp giúp kết luận có ý nghĩa, có thể kiểm tra và phù hợp với yêu cầu thực tế của thuật toán.

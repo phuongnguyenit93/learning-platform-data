@@ -1,211 +1,352 @@
 # Xóa kiểu của tham số không giới hạn và tham số có giới hạn
 
-## 1. Phân biệt tham số kiểu và kiểu đối số
+## Mục tiêu học tập
 
-Trong khai báo `class Box<T>`, `T` là **tham số kiểu (type parameter)**. Khi viết `Box<String>`, `String` là **đối số kiểu (type argument)**.
+**Xóa kiểu (*type erasure*)** là quy tắc nền tảng của generics, được đưa vào Java 5 và vẫn áp dụng trong Java hiện đại. Khi biên dịch mã generic, Java kiểm tra ràng buộc kiểu ở mức nguồn rồi ánh xạ nhiều kiểu generic sang chữ ký JVM dựa trên **kiểu xóa** (*erasure*). Hai trường hợp cần phân biệt rõ:
 
-Bài này xét quy tắc xóa kiểu (type erasure) đối với tham số kiểu:
+- Tham số kiểu **không có giới hạn**: `<T>` → khi xóa, `T` trở thành `Object`.
+- Tham số kiểu **có giới hạn**: `<T extends B>` → khi xóa, `T` trở thành **kiểu xóa của giới hạn đầu tiên** (`B`), chẳng hạn `Number`, `CharSequence` hoặc `Comparable`.
 
-- `T` không ghi giới hạn tường minh.
-- `T extends B` có một giới hạn trên.
-- `T extends B & I` có nhiều giới hạn.
-- Tham số kiểu của lớp và của phương thức.
+Sau bài học, bạn có thể giải thích và dự đoán chữ ký sau xóa kiểu; nhận ra hệ quả đối với method overload, generic class, cast do compiler chèn và bridge method; dùng `javap` cùng reflection để kiểm chứng mà vẫn phân biệt **kiểu tĩnh** và **kiểu runtime**.
 
-Không nên nhầm `<T>` trước kiểu trả về với tham số giá trị trong dấu ngoặc. Ví dụ:
+> **Phạm vi:** Chương *Xóa kiểu* thuộc module **JAVA_VERSION_JAVA5**. Chỉ trình bày cơ chế generics và các API/công cụ vẫn được sử dụng hiện nay. Mẫu mã chạy với Java 17 trở lên; quy tắc type erasure vốn đã có từ Java 5. Không cần viết raw type trong code ứng dụng mới để hiểu erasure.
+
+## 1. Generics được kiểm tra khi biên dịch
+
+Xét hai biến:
 
 ```java
-static <T> T echo(T value) {
+import java.util.ArrayList;
+import java.util.List;
+
+List<String> names = new ArrayList<>();
+names.add("Java");
+
+List<Integer> counts = new ArrayList<>();
+counts.add(5);
+
+// names.add(10); // Không biên dịch: Integer không phù hợp String
+```
+
+Ở **mã nguồn**, `List<String>` khác `List<Integer>` và compiler ngăn trộn phần tử sai kiểu. Tuy nhiên, ở **runtime**, hai `ArrayList` dùng cùng lớp:
+
+```java
+System.out.println(names.getClass() == counts.getClass()); // true
+```
+
+Điều đó xảy ra vì Java generics sử dụng **type erasure**, không tạo riêng một lớp `ArrayList<String>` và một lớp `ArrayList<Integer>`. Việc xóa kiểu phục vụ mô hình tương thích bytecode và liên kết giữa mã generic với JVM.
+
+Điều quan trọng: **xóa kiểu không đồng nghĩa bỏ kiểm tra kiểu**. Compiler đã kiểm tra tính hợp lệ của những thao tác như `names.add("Java")`, ràng buộc `T extends Number`, và có thể chèn cast tại các vị trí cần thiết. Chữ ký runtime không phản ánh đầy đủ quan hệ kiểu tĩnh mà trình biên dịch đã dùng.
+
+## 2. Quy tắc chuẩn trong Java Language Specification
+
+Theo [Java Language Specification (JLS) §4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6):
+
+1. **Xóa kiểu của một type variable** là xóa kiểu của **giới hạn ngoài cùng bên trái** (*leftmost bound*) của nó.
+2. Với type variable **không ghi giới hạn**, giới hạn ngầm định là `Object`.
+3. Với kiểu tham số hóa như `List<String>`, `List<? extends Number>` hay `Map<K,V>`, kết quả xóa kiểu là kiểu thô (*raw type*) tương ứng: `List` hoặc `Map`.
+4. Với kiểu mảng `T[]`, erasure được áp dụng cho kiểu thành phần: `T[]` có thể trở thành `Object[]` hoặc `Number[]`, tùy bound của `T`.
+5. Các thành phần kiểu phức tạp được xử lý đệ quy theo định nghĩa JLS.
+
+Bảng tra nhanh:
+
+| Khai báo nguồn | Kiểu xóa | Lý do |
+| --- | --- | --- |
+| `<T>` | `Object` | Bound ngầm định là `Object` |
+| `<T extends Object>` | `Object` | Bound đầu tiên là `Object` |
+| `<T extends Number>` | `Number` | Bound đầu tiên là `Number` |
+| `<T extends CharSequence>` | `CharSequence` | Interface cũng có thể là bound đầu tiên |
+| `<T extends Number & Comparable<T>>` | `Number` | Lấy **bound đầu tiên** |
+| `<T extends CharSequence & Comparable<T>>` | `CharSequence` | Hai interface, lấy interface đứng đầu |
+| `<T extends Comparable<? super T>>` | `Comparable` | Bound là kiểu tham số hóa; nó tiếp tục bị xóa |
+| `List<T>` hoặc `List<? super Number>` | `List` | Xóa các đối số kiểu của kiểu tham số hóa |
+| `T[]` với `T` không có bound | `Object[]` | Xóa kiểu thành phần của mảng |
+| `T[]` với `T extends Number` | `Number[]` | Xóa kiểu thành phần thành `Number` |
+
+**Phân biệt hai câu hỏi:**
+
+- “Erasure của **type variable `T`** là gì?” → xem bound đầu tiên của `T`.
+- “Erasure của **`List<T>`** là gì?” → luôn là kiểu `List` (không phải `List<Object>` hay `List<Number>`), bất kể `T` có bound hay không.
+
+Một kiểu generic có thể còn thông tin khai báo trong **generic signature metadata** của file `.class` và được reflection truy cập; việc erasure không có nghĩa mọi metadata liên quan generics đều bị xóa sạch.
+
+## 3. Tham số kiểu không giới hạn: `T` bị xóa thành `Object`
+
+### 3.1. Generic method không giới hạn
+
+```java
+public static <T> T identity(T value) {
     return value;
 }
 ```
 
-Ở đây, `T` là tham số kiểu, còn `value` là tham số nhận giá trị khi gọi phương thức.
-
-Xóa kiểu là cơ chế của generic Java hiện hành. Hiểu nó giúp đọc bytecode, dùng reflection và nhận ra vì sao một thay đổi giới hạn có thể tác động tới API đã biên dịch. Các ví dụ dưới đây chạy trên JDK 17 trở lên.
-
-## 2. Quy tắc cốt lõi: xóa về giới hạn trái nhất
-
-Có thể nhớ bằng hai bước:
-
-1. Nếu không ghi giới hạn, tham số kiểu có giới hạn trên ngầm định là `Object`.
-2. Kiểu bị xóa của một biến kiểu là kiểu bị xóa của **giới hạn nằm bên trái nhất** trong khai báo.
-
-Vì vậy:
-
-| Khai báo tham số kiểu | Giới hạn trái nhất | Kiểu sau xóa của tham số kiểu |
-| --- | --- | --- |
-| `<T>` | `Object` ngầm định | `Object` |
-| `<T extends Object>` | `Object` | `Object` |
-| `<N extends Number>` | `Number` | `Number` |
-| `<S extends CharSequence>` | `CharSequence` | `CharSequence` |
-| `<T extends Number & Comparable<T>>` | `Number` | `Number` |
-| `<T extends Comparable<T>>` | `Comparable<T>` | `Comparable` |
-
-Trong dòng cuối, giới hạn trái nhất tự nó là một kiểu có tham số. Xóa kiểu tiếp tục bỏ đối số `<T>` của `Comparable<T>`.
-
-Đây là quy tắc của [JLS: Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6). “Không giới hạn” trong cách gọi thông thường nghĩa là không ghi giới hạn tường minh; `T` vẫn là kiểu tham chiếu với giới hạn trên `Object`.
-
-Điều **không** xảy ra: trình biên dịch không xem từng lời gọi để tạo một bản lớp generic riêng có trường `String`, một bản có trường `Integer` và một bản có trường `Double`.
-
-## 3. Tham số không giới hạn: T trở thành Object trong biểu diễn đã xóa
-
-Xét lớp:
+Nhìn từ mã nguồn, `T` liên kết kiểu đầu vào với đầu ra. Ví dụ:
 
 ```java
-class Box<T> {
+String text = identity("Java"); // T được suy luận là String
+Integer number = identity(42);  // T được suy luận là Integer
+```
+
+Nhưng vì `T` không có bound, **descriptor của phương thức sau biên dịch** tương đương với:
+
+```java
+// Mô phỏng descriptor sau xóa kiểu, KHÔNG phải mã nguồn thay thế:
+public static Object identity(Object value) {
+    return value;
+}
+```
+
+Khi cần lấy kết quả như một kiểu cụ thể, compiler có thể chèn `checkcast` tại phía người gọi. Với lời gọi `String text = identity("Java")`, về ý tưởng bytecode sẽ nhận một `Object` rồi cast về `String`. Đây là **cast có cơ sở từ kiểm tra kiểu tĩnh**; không phải lời khuyên tự viết unchecked cast.
+
+Nói chính xác, phần mã trên chỉ là cách diễn giải **dạng erasure của descriptor**, không mô tả toàn bộ bytecode mà `javac` sinh ra. Tên type variable, generic signature và cast được compiler xử lý theo vị trí sử dụng.
+
+### 3.2. Generic class không giới hạn
+
+```java
+public class Box<T> {
     private T value;
 
-    T get() {
+    public Box(T value) {
+        this.value = value;
+    }
+
+    public T get() {
         return value;
     }
 
-    void set(T value) {
+    public void set(T value) {
         this.value = value;
     }
 }
 ```
 
-Đây là lớp minh họa cho quan hệ kiểu, chưa bao gồm chương trình chạy.
+Trong bytecode của `Box<T>`, vì `T` không có bound:
 
-Ở biểu diễn đã xóa, các vị trí dùng `T` trực tiếp được mô tả bằng `Object`:
+- Trường `private T value` có **descriptor** kiểu `Object`.
+- Constructor nhận tham số có descriptor kiểu `Object`.
+- `get()` trả về `Object` theo descriptor.
+- `set(T)` nhận `Object` theo descriptor.
 
-```text
-Truong value: Object
-get(): Object
-set(Object): void
-```
-
-Bảng trên là mô hình mô tả, không phải khuyến nghị viết lại lớp bằng kiểu thô.
-
-Ở mã nguồn, nếu có `Box<String> box` thì:
-
-- `box.set("hello")` hợp lệ.
-- `box.set(123)` không biên dịch.
-- `box.get()` được kiểm tra theo kiểu `String`.
-
-Trình biên dịch kiểm tra generic dựa trên mã nguồn **trước khi tạo biểu diễn đã xóa**. Nó có thể chèn phép ép kiểu tại chỗ dùng kết quả để nối thông tin kiểu ở mã nguồn với kiểu trả về trong descriptor JVM.
-
-Chẳng hạn:
+Tuy vậy, tại mã nguồn:
 
 ```java
-String text = box.get();
+Box<String> title = new Box<>("Java");
+String value = title.get();
+
+// title.set(123); // Không biên dịch: Box<String> yêu cầu String
 ```
 
-Có thể hình dung luồng thực thi:
+Compiler vẫn dùng thông tin `Box<String>` để từ chối `set(123)`. Ở nơi cần, nó chèn cast từ `Object` về `String` khi gọi `get()`.
 
-```text
-Goi get() co descriptor tra Object
-        |
-        v
-Kiem tra ep ve String khi can
-        |
-        v
-Gan vao bien String
-```
+**Điểm cần nhớ:** erasure của class-level type variable không tạo “nhiều phiên bản Box” ở runtime. Erasure chỉ xác định biểu diễn bytecode của các vị trí sử dụng `T`.
 
-Xóa kiểu không có nghĩa bỏ toàn bộ kiểm tra kiểu. Nó phân chia trách nhiệm: trình biên dịch kiểm tra hợp đồng generic, còn mã đã sinh sử dụng kiểu đã xóa cùng các thao tác hỗ trợ cần thiết.
+## 4. Tham số kiểu có một giới hạn: erasure theo bound
 
-## 4. Tham số có giới hạn: không phải lúc nào cũng là Object
-
-### 4.1. Giới hạn bằng một lớp
+Ví dụ một generic method chỉ nhận những kiểu kế thừa `Number`:
 
 ```java
-class NumberBox<N extends Number> {
-    private N value;
-
-    N get() {
-        return value;
-    }
-
-    double asDouble() {
-        return value.doubleValue();
-    }
+public static <N extends Number> N echoNumber(N input) {
+    return input;
 }
 ```
 
-`N` bị xóa về `Number`. Vì vậy, descriptor của trường `value` và kiểu trả về của `get` sử dụng `Number`.
-
-Trong thân `asDouble`, việc gọi `doubleValue()` hợp lệ vì mọi kiểu đối số đáp ứng `N extends Number` đều có phương thức đó.
-
-Điều này không cho phép thêm một `Double` vào mọi `NumberBox<N>`:
+Khi gọi:
 
 ```java
-// void wrong() {
-//     value = Double.valueOf(2.5); // N co the la Integer
-// }
+Integer count = echoNumber(10);
+Double price = echoNumber(19.5);
+
+// String invalid = echoNumber("abc"); // Không biên dịch
 ```
 
-Hợp đồng ở mã nguồn vẫn là `N`. Kiểu sau xóa `Number` là biểu diễn dùng trong class file, không phải quyền nới lỏng các phép gán trong mã generic.
+Compiler suy luận `N = Integer` hoặc `N = Double` và yêu cầu kiểu đó phải tương thích `Number`.
 
-### 4.2. Giới hạn bằng một interface
+Vì bound đầu tiên của `N` là `Number`, descriptor sau erasure tương ứng:
 
 ```java
-static <S extends CharSequence> int lengthOf(S value) {
+// Chỉ minh họa dạng erasure:
+public static Number echoNumber(Number input) {
+    return input;
+}
+```
+
+Erasure là `Number`, **không phải `Object`** và cũng không phải `Integer`. Đối số kiểu được suy luận riêng ở mỗi lời gọi; bound định nghĩa khả năng tối thiểu mà thân phương thức có thể dùng.
+
+Một phương thức thực tế có thể gọi API của bound:
+
+```java
+public static <N extends Number> double asDouble(N value) {
+    return value.doubleValue();
+}
+```
+
+Hợp lệ vì mọi `N` thỏa `N extends Number` đều có `doubleValue()`. Trong descriptor bytecode, tham số `N` trở thành `Number` và phương thức trả về `double`, tương đương:
+
+```java
+// Chỉ minh họa dạng erasure:
+public static double asDouble(Number value) {
+    return value.doubleValue();
+}
+```
+
+### 4.1. Một bound là interface
+
+```java
+public static <C extends CharSequence> int lengthOf(C value) {
     return value.length();
 }
 ```
 
-`S` bị xóa về `CharSequence`. Giới hạn trái nhất không bắt buộc phải là một lớp.
-
-Mô hình descriptor:
-
-```text
-lengthOf(CharSequence): int
-```
-
-Generic này vẫn có thể nhận `String` hoặc `StringBuilder`. Nếu bài toán chỉ cần độ dài và không cần liên kết `S` với vị trí kiểu nào khác, tham số thông thường `CharSequence` có thể đã đủ rõ. Không cần thêm generic chỉ để có một giới hạn.
-
-## 5. Nhiều giới hạn: giới hạn sau vẫn có ý nghĩa
-
-Xét phương thức:
+Với `C extends CharSequence`, erasure của `C` là **`CharSequence`**, vì chính interface đó là bound đầu tiên:
 
 ```java
-static <N extends Number & Comparable<N>> N larger(N first, N second) {
+// Mô phỏng chữ ký sau erasure:
+public static int lengthOf(CharSequence value) {
+    return value.length();
+}
+```
+
+Chẳng hạn `lengthOf("Java")` hợp lệ: `String` thực hiện `CharSequence`. Nhưng `lengthOf(123)` không hợp lệ vì `Integer` không thực hiện interface đó.
+
+**Không cần lớp cha cụ thể:** một interface có thể là bound duy nhất, và vẫn trở thành kiểu erasure của type variable.
+
+## 5. Nhiều giới hạn: thứ tự bound quyết định erasure
+
+Với cú pháp:
+
+```java
+<T extends ClassBound & InterfaceA & InterfaceB>
+```
+
+Java yêu cầu nếu có **class bound** thì nó phải đứng **đầu tiên**; các bound theo sau là interface. Nếu chỉ có interface, interface viết đầu tiên chính là bound ngoài cùng bên trái.
+
+Ví dụ:
+
+```java
+public static <N extends Number & Comparable<N>> N greater(
+        N first,
+        N second) {
     return first.compareTo(second) >= 0 ? first : second;
 }
 ```
 
-Kiểu hợp lệ phải đồng thời:
+`N` phải vừa là subtype của `Number`, vừa triển khai `Comparable<N>`. `Integer` và `Long` có thể đáp ứng điều kiện; `Number` nói chung không khai báo thực hiện `Comparable<Number>`.
 
-- Thuộc họ `Number`.
-- Cài đặt `Comparable<N>`.
-
-Giới hạn trái nhất là `Number` nên descriptor của hai đối số và kết quả sử dụng `Number`. Tuy vậy, điều kiện `Comparable<N>` vẫn được kiểm tra khi biên dịch và cho phép gọi `compareTo` trong thân phương thức.
-
-Để gọi phương thức của giới hạn interface không nằm đầu, mã sinh có thể chứa phép `checkcast` tới interface rồi gọi phương thức qua interface. Trong ví dụ trên, `javac` tạo kiểm tra ép sang `Comparable` trước khi gọi `compareTo`.
-
-Không nên nói “giới hạn thứ hai bị bỏ nên không còn tác dụng”. Nó không quyết định kiểu xóa chính, nhưng vẫn góp phần xác định kiểu đối số hợp lệ, khả năng truy cập thành viên và thông tin generic của khai báo.
-
-### Thứ tự khai báo có thể tác động tới biểu diễn nhị phân
-
-Với hai interface minh họa `Readable` và `Named`:
-
-```text
-<T extends Readable & Named> -> T bi xoa ve Readable
-<T extends Named & Readable> -> T bi xoa ve Named
-```
-
-Ví dụ chỉ mô tả quy tắc thứ tự. Nếu có giới hạn bằng một lớp, lớp đó phải đứng trước các interface, chẳng hạn `Number & Comparable<N>`. Không được đảo thành `Comparable<N> & Number`.
-
-Do giới hạn trái nhất quyết định descriptor ở các vị trí dùng `T`, đổi giới hạn đầu có thể đổi biểu diễn nhị phân dù các điều kiện trên kiểu đối số trông gần giống nhau. Khi sửa thư viện đã phát hành, cần đánh giá tương thích của các bên gọi đã biên dịch.
-
-## 6. Chương trình đầy đủ: kiểm chứng bằng reflection
-
-Chương trình sau đặt cạnh nhau:
-
-- `Box<T>` không có giới hạn tường minh.
-- `NumberBox<N extends Number>`.
-- Phương thức generic không giới hạn, có một giới hạn và có nhiều giới hạn.
-- Kiểu đã xóa và thông tin generic còn trong khai báo.
-
-Lưu thành `ErasureBoundsDemo.java`:
+Vì bound đầu tiên là `Number`, kiểu erasure của `N` vẫn là `Number`:
 
 ```java
-import java.lang.reflect.Field;
+// Dạng descriptor minh họa sau erasure:
+public static Number greater(Number first, Number second) {
+    // ...
+}
+```
+
+Lưu ý: thân phương thức thực tế còn cần thao tác so sánh qua bound `Comparable<N>`. Compiler sử dụng kiểu thích hợp trong bytecode để gọi `compareTo`. **Chữ ký erasure của phương thức là `Number`**, nhưng điều đó không nói rằng chỉ các phương thức của `Number` mới dùng được trong thân generic method; compiler đã kiểm tra **cả các bound** trước khi hạ mã xuống bytecode.
+
+### 5.1. Bound đầu tiên là một interface
+
+```java
+public static <C extends CharSequence & Comparable<C>> C longer(
+        C first,
+        C second) {
+    return first.length() >= second.length() ? first : second;
+}
+```
+
+Erasure của `C` là `CharSequence`, không phải `Comparable`. Việc kiểu trả về và tham số có descriptor `CharSequence` không làm mất yêu cầu cấp nguồn rằng `C` cũng phải triển khai `Comparable<C>`.
+
+Nếu thiết kế phương thức chỉ cần `length()`, ràng buộc `Comparable<C>` trong ví dụ trên là **thừa**; nên dùng `<C extends CharSequence>`. Ví dụ hai bound ở đây nhằm làm rõ quy tắc erasure, không khuyến khích khai báo ràng buộc không sử dụng.
+
+### 5.2. Bound đầu tiên là kiểu generic
+
+```java
+public static <T extends Comparable<? super T>> T larger(
+        T first,
+        T second) {
+    return first.compareTo(second) >= 0 ? first : second;
+}
+```
+
+Đối với `T` này:
+
+1. Bound đầu tiên là `Comparable<? super T>`.
+2. Erasure của **kiểu tham số hóa** `Comparable<? super T>` là **`Comparable`**.
+3. Vì vậy, erasure của `T` là **`Comparable`**.
+
+Đây là lý do không nên áp dụng máy móc quy tắc “`T extends ...` thì xóa thành nguyên văn biểu thức phía sau `extends`”. Cần **xóa chính bound** theo quy tắc JLS.
+
+Trong thư viện Java, các bound kiểu `Comparable<? super T>` vẫn rất hữu ích cho thuật toán chọn phần tử lớn nhất hoặc sắp xếp theo thứ tự tự nhiên.
+
+### 5.3. Erasure và thứ tự bound có liên hệ với ABI
+
+Trong một API công khai, thay đổi **bound đầu tiên** có thể làm thay đổi **descriptor bytecode**, ngay cả khi biểu thức nguồn có vẻ tương đương về mặt điều kiện kiểu.
+
+Ví dụ lý thuyết:
+
+```java
+<T extends CharSequence & java.io.Serializable>
+<T extends java.io.Serializable & CharSequence>
+```
+
+Cả hai dòng đều yêu cầu kiểu thực hiện hai interface, nhưng erasure lần lượt là **`CharSequence`** và **`Serializable`**. Nếu chữ ký phương thức công khai sử dụng `T`, thay đổi thứ tự này có thể ảnh hưởng khả năng liên kết nhị phân của mã đã biên dịch.
+
+**Hướng dẫn thực tế:** khi thay đổi bound của public generic class/method trong thư viện, kiểm tra tương thích nguồn **và** tương thích nhị phân; không xem đổi thứ tự bound là thay đổi chỉ để định dạng mã.
+
+## 6. Phân biệt xóa type variable và xóa kiểu tham số hóa
+
+Một lỗi hiểu thường gặp là “`T extends Number` nên `List<T>` bị xóa thành `List<Number>`”. Điều đó **không đúng**.
+
+Xét:
+
+```java
+public static <N extends Number> void inspect(
+        java.util.List<N> values,
+        N fallback) {
+    // ...
+}
+```
+
+Kết quả erasure của **từng vị trí**:
+
+| Vị trí ở mã nguồn | Dạng bytecode sau erasure |
+| --- | --- |
+| `N` | `Number` |
+| `List<N>` | `List` |
+| `N[]` (nếu được khai báo làm kiểu tham số hoặc kiểu trả về) | `Number[]` |
+| `Map<String, N>` | `Map` |
+| `List<? extends Number>` | `List` |
+
+Vì vậy descriptor của `inspect(List<N>, N)` tương ứng `inspect(List, Number)`. Không có descriptor JVM kiểu `List<Number>`, bởi descriptor của đối tượng dùng tên lớp/interface đã xóa type arguments.
+
+**Raw type** là khái niệm quan trọng để mô tả kết quả erasure của một kiểu tham số hóa; nó **không phải lời khuyên khai báo `List` hoặc `Map` không có type argument trong mã Java mới**. Mã ứng dụng nên tiếp tục dùng `List<N>`, `List<? extends N>`, `List<?>` theo hợp đồng kiểu cần thiết.
+
+## 7. Ví dụ đầy đủ: dự đoán và kiểm chứng descriptor bằng reflection
+
+Ví dụ sau sử dụng tính năng và API chuẩn còn áp dụng trong Java hiện đại, biên dịch được trên **Java 17**. Tạo một file duy nhất tên `ErasureBoundsDemo.java`:
+
+```java
 import java.lang.reflect.Method;
-import java.util.Arrays;
 
 public class ErasureBoundsDemo {
+
+    public static <T> T identity(T value) {
+        return value;
+    }
+
+    public static <N extends Number> N echoNumber(N value) {
+        return value;
+    }
+
+    public static <N extends Number & Comparable<N>> N greater(
+            N first, N second) {
+        return first.compareTo(second) >= 0 ? first : second;
+    }
+
+    public static <C extends CharSequence & Comparable<C>>
+    int textLength(C value) {
+        return value.length();
+    }
+
     static final class Box<T> {
         private final T value;
 
@@ -228,295 +369,384 @@ public class ErasureBoundsDemo {
         N get() {
             return value;
         }
-
-        double asDouble() {
-            return value.doubleValue();
-        }
     }
 
-    static <T> T echo(T value) {
-        return value;
-    }
+    public static void main(String[] args) throws Exception {
+        String text = identity("Java");
+        Integer count = echoNumber(42);
+        Long max = greater(10L, 20L);
+        int length = textLength("hello");
 
-    static <N extends Number> N echoNumber(N value) {
-        return value;
-    }
+        System.out.println(text + ", " + count + ", " + max + ", " + length);
 
-    static <N extends Number & Comparable<N>> N larger(N first, N second) {
-        return first.compareTo(second) >= 0 ? first : second;
-    }
+        Box<String> words = new Box<>("abc");
+        Box<Integer> numbers = new Box<>(5);
+        NumberBox<Integer> boxedNumber = new NumberBox<>(7);
 
-    public static void main(String[] args) throws ReflectiveOperationException {
-        Box<String> text = new Box<>("hello");
-        String word = text.get();
-        NumberBox<Integer> number = new NumberBox<>(42);
+        System.out.println(words.getClass() == numbers.getClass());
+        System.out.println(words.get() + ", " + boxedNumber.get());
 
-        System.out.println("word = " + word);
-        System.out.println("number = " + number.get());
-        System.out.println("double = " + number.asDouble());
-        System.out.println("echo = " + echo("java"));
-        System.out.println("echo number = " + echoNumber(7));
-        System.out.println("larger = " + larger(4, 9));
+        Method plain = ErasureBoundsDemo.class
+                .getDeclaredMethod("identity", Object.class);
+        Method oneBound = ErasureBoundsDemo.class
+                .getDeclaredMethod("echoNumber", Number.class);
+        Method multiBound = ErasureBoundsDemo.class
+                .getDeclaredMethod("greater", Number.class, Number.class);
+        Method interfaceBound = ErasureBoundsDemo.class
+                .getDeclaredMethod("textLength", CharSequence.class);
 
-        Field plainField = Box.class.getDeclaredField("value");
-        Field numberField = NumberBox.class.getDeclaredField("value");
-        System.out.println("Box.value erased = "
-                + plainField.getType().getTypeName());
-        System.out.println("NumberBox.value erased = "
-                + numberField.getType().getTypeName());
-        System.out.println("Box.value generic = "
-                + plainField.getGenericType().getTypeName());
-
-        Method plainMethod = ErasureBoundsDemo.class.getDeclaredMethod(
-                "echo", Object.class);
-        Method numberMethod = ErasureBoundsDemo.class.getDeclaredMethod(
-                "echoNumber", Number.class);
-        Method multipleMethod = ErasureBoundsDemo.class.getDeclaredMethod(
-                "larger", Number.class, Number.class);
-
-        System.out.println("echo erased return = "
-                + plainMethod.getReturnType().getTypeName());
-        System.out.println("echoNumber erased return = "
-                + numberMethod.getReturnType().getTypeName());
-        System.out.println("larger erased return = "
-                + multipleMethod.getReturnType().getTypeName());
-        System.out.println("larger declared bounds = "
-                + Arrays.toString(
-                        multipleMethod.getTypeParameters()[0].getBounds()));
-
-        Box<Integer> integerBox = new Box<>(1);
-        System.out.println("same Box class = "
-                + (text.getClass() == integerBox.getClass()));
-        System.out.println("stored object class = "
-                + number.get().getClass().getTypeName());
+        System.out.println(plain.getReturnType().getSimpleName());
+        System.out.println(oneBound.getReturnType().getSimpleName());
+        System.out.println(multiBound.getParameterTypes()[0].getSimpleName());
+        System.out.println(interfaceBound.getParameterTypes()[0].getSimpleName());
+        System.out.println(plain.getGenericReturnType().getTypeName());
     }
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Biên dịch và chạy bằng JDK có hỗ trợ `--release 17`:
 
-```shell
-javac --release 17 -Xlint:all ErasureBoundsDemo.java
+```sh
+javac --release 17 -Xlint:unchecked,rawtypes ErasureBoundsDemo.java
 java ErasureBoundsDemo
 ```
 
-Stdout:
+Đầu ra dự kiến:
 
 ```text
-word = hello
-number = 42
-double = 42.0
-echo = java
-echo number = 7
-larger = 9
-Box.value erased = java.lang.Object
-NumberBox.value erased = java.lang.Number
-Box.value generic = T
-echo erased return = java.lang.Object
-echoNumber erased return = java.lang.Number
-larger erased return = java.lang.Number
-larger declared bounds = [class java.lang.Number, java.lang.Comparable<N>]
-same Box class = true
-stored object class = java.lang.Integer
+Java, 42, 20, 5
+true
+abc, 7
+Object
+Number
+Number
+CharSequence
+T
 ```
 
-### Cách đọc kết quả
+Giải thích:
 
-**Trường của lớp không giới hạn:** `Field.getType()` cho thấy `Box.value` có kiểu biểu diễn `Object`.
+1. `identity("Java")` suy luận `T = String` ở nguồn, nhưng descriptor trả về `Object`.
+2. `echoNumber(42)` suy luận `N = Integer`; descriptor trả về `Number`.
+3. `greater(10L, 20L)` dùng `Long`, nhưng hai tham số bytecode đều mang kiểu `Number` vì bound đầu tiên là `Number`.
+4. `textLength("hello")` chấp nhận `String` với hai interface bound; descriptor tham số là `CharSequence`.
+5. `Box<String>` và `Box<Integer>` có cùng lớp runtime. `NumberBox<N extends Number>` lại dùng kiểu erasure là `Number` cho `N`.
+6. `getReturnType()` phản ánh **kiểu trả về đã erasure** của method tại runtime, trong khi `getGenericReturnType()` có thể đọc metadata khai báo generic như `T`.
 
-**Trường của lớp có giới hạn:** `NumberBox.value` có kiểu biểu diễn `Number` dù đối tượng cụ thể trong chương trình là `Integer`.
+### 7.1. Kiểm chứng trực tiếp với `javap`
 
-**Kiểu đã xóa và metadata generic:** `getGenericType()` vẫn trả về một biểu diễn cho biến kiểu `T` ở khai báo trường. Xóa kiểu không đồng nghĩa mọi metadata generic bị xóa sạch khỏi class file.
+Trong thư mục đã biên dịch, chạy:
 
-**Phương thức:** tìm `echo` qua reflection cần `Object.class` vì đó là kiểu tham số trong biểu diễn đã xóa. Với `echoNumber` và `larger`, phải dùng `Number.class`. Truyền `Integer.class` khi tra cứu các phương thức này không khớp chữ ký khai báo đã xóa, dù lời gọi ở mã nguồn có thể nhận số nguyên.
-
-**Nhiều giới hạn:** `larger` trả về `Number` theo `getReturnType()`, trong khi `getTypeParameters()[0].getBounds()` vẫn mô tả cả `Number` và `Comparable<N>`. API [TypeVariable.getBounds](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/TypeVariable.html#getBounds()) đọc các giới hạn của tham số kiểu được khai báo.
-
-**Lớp của đối tượng chứa:** `Box<String>` và `Box<Integer>` dùng cùng lớp `Box` trong chương trình này.
-
-**Lớp của đối tượng được chứa:** số `42` vẫn là đối tượng `Integer`. Xóa kiểu của `N` không biến đối tượng đó thành một đối tượng `Number` mới và cũng không làm mất lớp thực tế của nó.
-
-Chương trình khai báo `throws ReflectiveOperationException` vì các phép tra cứu trường và phương thức có thể thất bại nếu tên hoặc chữ ký bị thay đổi. Trong ví dụ, chúng được chọn đúng theo khai báo.
-
-## 7. Đọc descriptor bằng javap
-
-Reflection cho một góc nhìn; `javap` cho phép xem trực tiếp class file.
-
-Trong PowerShell hoặc shell hỗ trợ nháy đơn, chạy:
-
-```shell
-javap -p -s 'ErasureBoundsDemo$Box'
-javap -p -s 'ErasureBoundsDemo$NumberBox'
-javap -p -s ErasureBoundsDemo
+```sh
+javap -s -p ErasureBoundsDemo
 ```
 
-Dấu nháy đơn giữ nguyên ký tự `$` trong tên lớp lồng nhau, tránh việc shell hiểu nó là biến.
-
-Các dòng quan trọng của `Box`:
+Tìm các descriptor trọng tâm (các dòng khác trong kết quả có thể thay đổi theo JDK):
 
 ```text
-private final T value;
-  descriptor: Ljava/lang/Object;
+identity(java.lang.Object)
+  descriptor: (Ljava/lang/Object;)Ljava/lang/Object;
 
-T get();
-  descriptor: ()Ljava/lang/Object;
+echoNumber(java.lang.Number)
+  descriptor: (Ljava/lang/Number;)Ljava/lang/Number;
+
+greater(java.lang.Number, java.lang.Number)
+  descriptor: (Ljava/lang/Number;Ljava/lang/Number;)Ljava/lang/Number;
+
+textLength(java.lang.CharSequence)
+  descriptor: (Ljava/lang/CharSequence;)I
 ```
 
-Các dòng quan trọng của `NumberBox`:
+**Cách đọc:** `Ljava/lang/Object;` là reference tới `Object`, `Ljava/lang/Number;` là reference tới `Number`, còn `I` là kiểu primitive `int`. Dấu ngoặc `(...)` bao phần tham số; phần sau ngoặc là kiểu trả về.
 
-```text
-private final N value;
-  descriptor: Ljava/lang/Number;
+Để xem nested classes trên PowerShell, dùng dấu nháy đơn để tránh shell diễn giải ký tự `$`:
 
-N get();
-  descriptor: ()Ljava/lang/Number;
+```powershell
+javap -s -p 'ErasureBoundsDemo$Box'
+javap -s -p 'ErasureBoundsDemo$NumberBox'
 ```
 
-Các descriptor phương thức:
+Ở `Box`, trường và getter kiểu `T` có descriptor `Object`; ở `NumberBox`, những thành viên kiểu `N` có descriptor `Number`.
 
-| Phương thức | Descriptor sau xóa |
+Muốn xem những chỗ compiler chèn `checkcast` cho kết quả generic, thử:
+
+```sh
+javap -c -p ErasureBoundsDemo
+```
+
+Quan sát lời gọi `identity` và phép gán vào `String` trong `main`. `javap` là công cụ đọc bytecode; dùng nó để kiểm chứng quy tắc erasure, **không cần tự viết bytecode** hoặc cast không an toàn.
+
+## 8. Compiler giữ an toàn kiểu bằng cast và bridge method
+
+### 8.1. Cast do trình biên dịch thêm
+
+Mã nguồn:
+
+```java
+String result = identity("abc");
+```
+
+Về bytecode, vì `identity` trả `Object`, compiler có thể phải chèn một `checkcast String` ở caller trước khi gán vào biến `String`. Việc này khác với tự viết:
+
+```java
+String result = (String) someUnknownObject;
+```
+
+Trong trường hợp generic được sử dụng đúng, compiler đã chứng minh quan hệ kiểu giữa đối số và kết quả. Với raw type hoặc unchecked cast, tính an toàn có thể bị phá vỡ và lỗi chỉ xuất hiện khi chạy.
+
+### 8.2. Bridge method khi override generic method
+
+Type erasure ảnh hưởng tới chữ ký của phương thức được kế thừa. JVM cần duy trì điều phối lời gọi đúng ngay cả khi một subclass chuyên biệt hóa type parameter.
+
+```java
+interface Receiver<T> {
+    void accept(T value);
+}
+
+class StringReceiver implements Receiver<String> {
+    @Override
+    public void accept(String value) {
+        System.out.println("Received: " + value);
+    }
+}
+```
+
+Trong mã nguồn, `StringReceiver.accept(String)` override `Receiver<String>.accept(T)`. Nhưng erasure của `Receiver<T>.accept(T)` là `accept(Object)`; nếu chỉ có method `accept(String)`, chữ ký bytecode không khớp với lời gọi tới interface sau erasure.
+
+Vì vậy `javac` có thể sinh một **bridge method** dạng tương đương:
+
+```java
+// Mô phỏng phương thức do compiler tạo, KHÔNG tự thêm vào source:
+public void accept(Object value) {
+    accept((String) value);
+}
+```
+
+Bridge có thuộc tính bytecode `ACC_BRIDGE` và `ACC_SYNTHETIC`. Dùng `javap -v -p StringReceiver` để quan sát. Khi viết mã bình thường, chỉ khai báo `accept(String)`; compiler tạo bridge cần thiết.
+
+Bridge method là cơ chế vẫn áp dụng khi triển khai interface generic hoặc override method có kiểu trả về chuyên biệt, giúp giữ hành vi đa hình đúng sau erasure.
+
+## 9. Hệ quả trong thiết kế overload và chữ ký API
+
+### 9.1. Không overload chỉ bằng type argument
+
+Ví dụ **không hợp lệ**:
+
+```java
+import java.util.List;
+
+class Printer {
+    // Không thể có cả hai:
+    // void print(List<String> values) {}
+    // void print(List<Integer> values) {}
+}
+```
+
+Cả hai chữ ký có cùng erasure: `print(List)`. Java từ chối vì **name clash**.
+
+Thay bằng một phương thức generic khi logic tương tự:
+
+```java
+public static <T> void printAll(java.util.List<T> values) {
+    for (T value : values) {
+        System.out.println(value);
+    }
+}
+```
+
+Hoặc, nếu không cần mối quan hệ kiểu giữa nhiều vị trí, dùng wildcard:
+
+```java
+public static void printAll(java.util.List<?> values) {
+    for (Object value : values) {
+        System.out.println(value);
+    }
+}
+```
+
+Nếu hành vi hai loại dữ liệu khác nhau về nghiệp vụ, cân nhắc **đặt tên phương thức khác nhau**, thay vì tìm cách ép overload qua generics.
+
+### 9.2. Bound đầu tiên có thể ảnh hưởng binary compatibility
+
+Xem các chữ ký nguồn:
+
+```java
+static <T extends Number> T process(T value) { return value; }
+
+// Giả sử API sau đó đổi bound đầu tiên thành:
+static <T extends CharSequence> T process(T value) { return value; }
+```
+
+Descriptor thay đổi từ `process(Number): Number` sang `process(CharSequence): CharSequence`. Mã client đã biên dịch liên kết với tên và descriptor cụ thể, nên đổi kiểu này có thể gây lỗi liên kết nhị phân nếu chỉ cập nhật thư viện mà không biên dịch lại client.
+
+Ngay cả khi **cùng tập các interface bound**, thay thứ tự của chúng cũng có thể làm thay đổi erasure như đã thấy ở mục 5.3.
+
+Khi phát triển thư viện dùng chung, hãy xem erasure là một phần của **hợp đồng bytecode**. Thay đổi bound nên được kiểm tra theo quy tắc tương thích của JLS và được thử với mã client đã biên dịch trước đó.
+
+### 9.3. Không thể tự động phân biệt `List<String>` và `List<Integer>` tại runtime
+
+Code không hợp lệ:
+
+```java
+// if (value instanceof List<String>) { ... } // Không hợp lệ
+```
+
+Tuy nhiên, có thể kiểm tra **kiểu reifiable**:
+
+```java
+if (value instanceof java.util.List<?>) {
+    System.out.println("This is a List");
+}
+```
+
+`List<?>` không khẳng định kiểu phần tử cụ thể, nên phép kiểm tra `instanceof` hợp lệ. Nếu cần xác thực phần tử, hãy kiểm tra từng phần tử hoặc thiết kế API nhận thêm thông tin kiểu được truyền tường minh, chẳng hạn `Class<T>` khi áp dụng được.
+
+Tương tự, `new T()` và `new T[10]` không hợp lệ khi `T` là type variable thông thường; trình biên dịch không biết được loại đối tượng/mảng cụ thể phải khởi tạo sau erasure. Có thể dùng factory hoặc `Supplier<? extends T>` (API từ Java 8) để người gọi cấp cách tạo đối tượng.
+
+## 10. Erasure không làm mất toàn bộ thông tin generic trong reflection
+
+Một hiểu nhầm khác là “Java hoàn toàn không biết generics sau biên dịch”. Thực tế, khi có metadata tương ứng trong class file, reflection có thể truy cập **khai báo** generics của lớp hoặc phương thức:
+
+```java
+import java.lang.reflect.Method;
+import java.lang.reflect.Type;
+
+Method method = ErasureBoundsDemo.class.getDeclaredMethod(
+        "echoNumber", Number.class);
+
+System.out.println(method.getReturnType());        // class java.lang.Number
+Type genericType = method.getGenericReturnType();
+System.out.println(genericType.getTypeName());     // N
+```
+
+- `getReturnType()` trả về `Class<?>` mô tả kiểu trả về đã erasure: ở đây là `Number`.
+- `getGenericReturnType()` có thể trả về `TypeVariable` `N`, từ đó truy ra bound khai báo là `Number`.
+- Thông tin này nói rằng **phương thức được khai báo như thế nào**, không cho biết lần gọi cụ thể trước đó đã suy luận `N = Integer` hay `N = Double`.
+
+Không suy ra rằng `new Box<String>("x")` sẽ mang đầy đủ type argument `String` như một phần của đối tượng. Với một instance generic thông thường, `box.getClass()` cho biết lớp runtime `Box`, còn type argument của **biểu thức nguồn** không tự động thành trường dữ liệu trong đối tượng.
+
+Metadata generic trong bytecode và **reification ở runtime** là hai khái niệm khác nhau.
+
+## 11. Những nhầm lẫn thường gặp
+
+| Nhận định dễ sai | Giải thích chính xác |
 | --- | --- |
-| `echo` | `(Ljava/lang/Object;)Ljava/lang/Object;` |
-| `echoNumber` | `(Ljava/lang/Number;)Ljava/lang/Number;` |
-| `larger` | `(Ljava/lang/Number;Ljava/lang/Number;)Ljava/lang/Number;` |
+| “Mọi `T` đều bị xóa thành `Object`.” | Chỉ đúng với `T` không có bound tường minh (hoặc bound đầu tiên có erasure là `Object`). `T extends Number` → `Number`. |
+| “`T extends Number & Comparable<T>` bị xóa thành `Comparable` vì có gọi `compareTo`.” | Erasure theo **bound đầu tiên**, nên là `Number`; compiler vẫn xử lý lời gọi `compareTo` đúng. |
+| “Bound là interface thì erasure luôn là `Object`.” | Không. `T extends CharSequence` → `CharSequence`. |
+| “`List<T>` với `T extends Number` thành `List<Number>`.” | Erasure của kiểu tham số hóa là `List`; erasure của riêng `T` mới là `Number`. |
+| “Erasure bỏ mọi kiểm tra kiểu.” | Compiler kiểm tra generic và bounds ở mã nguồn; có thể thêm cast và bridge method. |
+| “`Box<String>` và `Box<Integer>` là hai lớp JVM khác nhau.” | Chúng thường là cùng class runtime `Box`. |
+| “Có thể overload `m(List<String>)` và `m(List<Integer>)`.” | Không, vì cùng erasure `m(List)`. |
+| “Generic signature thấy được qua reflection nghĩa là từng đối tượng biết `T` thật sự.” | Reflection có thể đọc khai báo; type argument của một instance thường không được lưu tự động. |
+| “Đổi thứ tự interface bounds chắc chắn không ảnh hưởng API.” | Erasure của type variable theo bound đầu tiên; đổi thứ tự có thể đổi descriptor và binary compatibility. |
 
-Trong ký hiệu descriptor:
+## 12. Bài tập có đáp án
 
-- `L...;` biểu diễn một kiểu tham chiếu.
-- Phần trong `(...)` là danh sách kiểu đối số.
-- Phần sau dấu `)` là kiểu kết quả.
-- `V` là `void`; `D` là `double`.
+### Bài 1 — Điền kiểu sau erasure
 
-`javap` có thể in dòng khai báo dưới dạng generic nhờ metadata, đồng thời in descriptor đã xóa ngay bên dưới. Hai dòng phản ánh hai lớp thông tin khác nhau, không mâu thuẫn.
+Hãy điền erasure của type variable vào cột cuối:
 
-Để quan sát mã lệnh:
+| Khai báo | Kết quả |
+| --- | --- |
+| `<E>` | ? |
+| `<E extends Object>` | ? |
+| `<E extends java.io.Serializable>` | ? |
+| `<E extends Number & Comparable<E>>` | ? |
+| `<E extends Comparable<? super E> & java.io.Serializable>` | ? |
+| `<E extends java.util.List<String>>` | ? |
 
-```shell
-javap -p -c ErasureBoundsDemo
-```
+**Đáp án:** lần lượt `Object`, `Object`, `Serializable`, `Number`, `Comparable`, `List`.
 
-Trong `main`, tìm lời gọi `Box.get` trả về `Object` và lệnh `checkcast` sang `String` ngay sau đó.
+### Bài 2 — Chữ ký nào có thể cùng tồn tại?
 
-Trong `larger`, tìm `checkcast` sang `Comparable` trước lời gọi `compareTo`. Không cần học thuộc offset hay số thứ tự trong constant pool; chúng có thể thay đổi khi sửa chương trình hoặc đổi trình biên dịch.
-
-Các tùy chọn `-p`, `-s` và `-c` lần lượt giúp xem mọi thành viên, descriptor và mã lệnh theo [tài liệu javap](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html).
-
-## 8. Hai trường hợp dễ tính sai kiểu sau xóa
-
-### 8.1. Giới hạn là một tham số kiểu khác
-
-```java
-class Pair<T extends Number, U extends T> {
-    T first;
-    U second;
-}
-```
-
-Đây là lớp minh họa độc lập:
-
-- `T` xóa về `Number`.
-- Giới hạn của `U` là `T`.
-- `U` xóa về kiểu xóa của `T`, cũng là `Number`.
-
-Không kết luận `U` xóa về `Object` chỉ vì phía sau `extends` không phải tên lớp cụ thể. Phải lần theo giới hạn.
-
-### 8.2. Kiểu chứa tham số khác với tham số đứng trực tiếp
+Xem hai cặp khai báo:
 
 ```java
-class Holder<T extends Number> {
-    T direct;
-    java.util.List<T> values;
-}
-```
+// Cặp A:
+static <T> void consume(T value) {}
+static void consume(Object value) {}
 
-`direct` có descriptor `Number`. Nhưng `values` có descriptor `List`, không phải `Number`: nó là một kiểu danh sách có tham số, không phải chính biến kiểu `T`.
-
-Quy tắc phải áp dụng đúng hình dạng:
-
-```text
-T                 -> kieu xoa cua gioi han trai nhat
-List<T>           -> List
-T[]               -> mang cua kieu xoa cua T
-```
-
-Với `T extends Number`, trường kiểu `T[]` có descriptor tương ứng `Number[]`. Điều này không cho phép tự viết `new T[10]`: phép tạo mảng của một biến kiểu vẫn là câu hỏi riêng về kiểu có thể được biểu diễn đầy đủ lúc chạy.
-
-## 9. Những kết luận cần tránh
-
-### “Generic luôn bị thay bằng Object”
-
-Chỉ đúng với tham số không giới hạn tường minh hoặc có giới hạn đầu xóa về `Object`. `N extends Number` xóa về `Number`, `S extends CharSequence` xóa về `CharSequence`.
-
-### “Gọi với Integer thì N xóa thành Integer”
-
-Kiểu xóa được quyết định từ **khai báo**, không từ từng đối số của lời gọi. `echoNumber(7)` vẫn gọi phương thức có descriptor nhận và trả `Number`.
-
-### “Sau xóa, trình biên dịch cho gán mọi Number vào N”
-
-Mã nguồn vẫn được kiểm tra theo `N` và các quan hệ generic. Trong `NumberBox<Integer>`, `Double` không trở thành giá trị hợp lệ chỉ vì trường có descriptor `Number`.
-
-### “Xóa kiểu làm mất lớp thực của phần tử”
-
-Đối tượng `Integer` vẫn có lớp thực là `Integer`. Cái không được tự động lưu như một biến kiểu runtime cho mỗi đối tượng generic là đối số kiểu của khai báo, chẳng hạn `T = String` trong một đối tượng `new Box<String>(...)` thông thường.
-
-### “Reflection không bao giờ thấy generic”
-
-Reflection có thể đọc metadata của khai báo: tham số kiểu, giới hạn, kiểu trường và kiểu phương thức dưới dạng generic. Nhưng đọc `T` trong khai báo không đồng nghĩa lấy được `String` từ mọi đối tượng `Box<String>` bất kỳ.
-
-### “Đổi thứ tự giới hạn interface chỉ là định dạng”
-
-Giới hạn trái nhất quyết định kiểu xóa. Thay đổi nó có thể đổi descriptor và tác động tới tương thích nhị phân. Đừng tự sắp xếp lại các giới hạn của API đã có chỉ để chúng trông đều hơn.
-
-## 10. Thực hành tự kiểm tra
-
-### Bài 1: Xác định kiểu xóa
-
-Với các khai báo:
-
-```java
-class Plain<T> {}
-class Numeric<N extends Number> {}
-class Textual<S extends CharSequence> {}
-class Ordered<T extends Comparable<T>> {}
-class Composite<T extends Number & Comparable<T>> {}
+// Cặp B:
+static <T extends Number> void accept(T value) {}
+static void accept(Object value) {}
 ```
 
 **Đáp án:**
 
-- `T` của `Plain`: `Object`.
-- `N` của `Numeric`: `Number`.
-- `S` của `Textual`: `CharSequence`.
-- `T` của `Ordered`: `Comparable`.
-- `T` của `Composite`: `Number`.
+- **Cặp A:** không hợp lệ trong cùng lớp; `consume(T)` bị xóa thành `consume(Object)`, đụng chữ ký.
+- **Cặp B:** hợp lệ theo erasure; `accept(T extends Number)` thành `accept(Number)`, khác `accept(Object)`. Java cho phép overload theo loại tham số này. Khi gọi, quy tắc overload resolution còn quyết định phương thức được chọn.
 
-### Bài 2: Tính descriptor của phương thức
+### Bài 3 — Hiểu descriptor của lớp generic
+
+Cho:
 
 ```java
-static <T> T identity(T value) {
-    return value;
-}
-
-static <N extends Number> N numericIdentity(N value) {
-    return value;
+class Cache<T extends Number> {
+    private T value;
+    void set(T value) { this.value = value; }
+    T get() { return value; }
 }
 ```
 
-**Đáp án:** phương thức đầu có mô hình `Object identity(Object)`; phương thức sau có mô hình `Number numericIdentity(Number)`. Dù gọi cả hai bằng `Integer`, kiểu đã xóa không thay đổi theo từng lần gọi.
+Hãy dự đoán kiểu bytecode của trường `value`, tham số `set` và kết quả `get`.
 
-### Bài 3: Có thể bỏ Comparable ở giới hạn thứ hai không?
+**Đáp án:** cả ba có erasure `Number`. Nhưng với `Cache<Integer>`, compiler vẫn kiểm tra đối số `set(Integer)` và cách sử dụng kết quả `get()` như `Integer` ở mã nguồn.
 
-Với `<N extends Number & Comparable<N>>`, nếu bỏ `Comparable<N>` mà vẫn gọi `first.compareTo(second)` thì sao?
+### Bài 4 — Tìm hai lỗi khác nhau
 
-**Đáp án:** không biên dịch, vì `Number` không khai báo `compareTo`. Giới hạn sau vẫn cung cấp khả năng cần thiết ở mã nguồn, dù kiểu xóa chính là `Number`.
+```java
+import java.util.List;
 
-### Bài 4: Tại sao javap vừa in T vừa in Object?
+class Mistakes {
+    // 1) Hai overload dưới đây không thể cùng có:
+    // void use(List<String> a) {}
+    // void use(List<Integer> a) {}
 
-**Đáp án:** dòng khai báo generic có thể được dựng từ metadata của class file; dòng `descriptor` cho biết biểu diễn kiểu đã xóa. Muốn chứng minh quy tắc xóa kiểu, phải xem đúng dòng descriptor hoặc kết quả reflection thích hợp.
+    // 2) Phương thức dưới đây không thể tạo đối tượng T:
+    // <T> T make() { return new T(); }
+}
+```
 
-### Bài 5: Vì sao getDeclaredMethod cần Number.class?
+**Đáp án:** (1) hai chữ ký bị name clash do cùng erasure `use(List)`; (2) `T` là type variable, không phải lớp có thể khởi tạo trực tiếp bằng `new T()`. Cách sửa là truyền factory hoặc một cách tạo đối tượng cụ thể.
 
-Với `<N extends Number> N echoNumber(N value)`, thử thay `Number.class` bằng `Integer.class` trong phép tra cứu ở chương trình.
+### Bài 5 — Phân biệt bound của type variable và type argument
 
-**Đáp án:** tra cứu không tìm thấy phương thức có chữ ký đó và ném `NoSuchMethodException`. Phương thức khai báo có kiểu tham số đã xóa là `Number`; nó không tạo thêm một bản phương thức có tham số `Integer` cho lời gọi dùng số nguyên.
+Cho:
 
-Khi xác định kiểu sau xóa, hãy bắt đầu từ khai báo tham số kiểu, tìm giới hạn trái nhất, rồi áp dụng quy tắc đệ quy nếu giới hạn đó vẫn còn tham số. Sau đó đối chiếu descriptor để tách bạch kiểu ở mã nguồn, kiểu đã xóa và lớp thực của đối tượng.
+```java
+static <T extends Number> void sum(java.util.List<T> values, T initial) {
+    // ...
+}
+```
+
+**Câu hỏi:** erasure của hai tham số đầu vào `values` và `initial` lần lượt là gì?
+
+**Đáp án:** `List` và `Number`. Đối số kiểu của `List<T>` bị xóa cùng kiểu tham số hóa; riêng type variable `T` bị xóa theo bound đầu tiên.
+
+## 13. Quy trình tự kiểm chứng khi đọc generic API
+
+Khi gặp một chữ ký generic trong project thực tế:
+
+1. **Xác định tham số kiểu:** `<T>` khai báo ở class hay method? Có `extends` hoặc nhiều bound không?
+2. **Tính erasure cho từng vị trí:** type variable → bound đầu tiên đã xóa; parameterized type → raw type; mảng → xóa kiểu thành phần.
+3. **Giữ phân biệt source và bytecode:** source type giúp compiler kiểm tra; descriptor định danh phương thức ở runtime.
+4. **Kiểm tra `javap -s -p`:** xác minh descriptor; dùng `javap -c -p` khi cần thấy cast hoặc lời gọi.
+5. **Kiểm tra overload/override:** có chữ ký trùng sau erasure, bridge method, hoặc đổi ABI khi sửa bound không?
+6. **Giữ API an toàn kiểu:** tránh raw type và unchecked cast; dùng type parameters, wildcard và compiler warnings theo đúng nhu cầu.
+
+Nếu build trên JDK mới nhưng ứng dụng phải chạy trên JDK cũ hơn, dùng `javac --release <phiên-bản-đích>` mà compiler hiện tại hỗ trợ, rồi chạy kiểm thử trên runtime thực tế. Type erasure là quy tắc ngôn ngữ ổn định; việc tương thích còn phụ thuộc vào **API chuẩn được sử dụng, dependency và môi trường chạy**.
+
+## Nguồn tham khảo chính thức
+
+- [JLS Java SE 25 — §4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): định nghĩa chuẩn cho erasure của type variable, parameterized type và array type.
+- [JLS Java SE 25 — §4.4 Type Variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4): bound của type variable và giới hạn ngầm định.
+- [JLS Java SE 25 — §4.7 Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7): các kiểu có đủ thông tin runtime để thực hiện một số kiểm tra kiểu.
+- [JLS Java SE 25 — §8.4.4 Generic Methods](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4): khai báo tham số kiểu và bound ở cấp phương thức.
+- [JLS Java SE 25 — §8.4.8.3 Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3): các yêu cầu quan trọng về override và erasure.
+- [JLS Java SE 25 — §13 Binary Compatibility](https://docs.oracle.com/javase/specs/jls/se25/html/jls-13.html): thay đổi binary API và ảnh hưởng với client đã biên dịch.
+- [Java SE 25 — công cụ `javap`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html): kiểm tra descriptor, chữ ký, bridge method và bytecode.
+- [Java SE 25 API — `Method`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `getReturnType()` và `getGenericReturnType()`.
+- [Java SE 25 API — `Class`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): reflection, generic declarations và metadata của lớp.
+
+Các nguồn trên minh họa với Java SE 25; khi làm trên dự án, chọn đặc tả và Javadoc phù hợp phiên bản Java mà hệ thống thực sự hỗ trợ. **Erasure theo `Object` hoặc leftmost bound** vẫn là quy tắc cốt lõi của Java generics hiện đại.

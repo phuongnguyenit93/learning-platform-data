@@ -1,344 +1,612 @@
 # Kiểu generic lồng nhau trong List và Map
 
-## 1. Từ một phần tử đến một cấu trúc nhiều tầng
+> **Chương:** Kiểu generic  
+> **Phạm vi:** Generic types được bổ sung từ Java 5 và tiếp tục là nền tảng của Java hiện đại. Bài này tập trung vào cách đọc, khai báo, sử dụng và thiết kế các cấu trúc `List`, `Map` có kiểu generic lồng nhau; những API xuất hiện ở các phiên bản Java sau sẽ được ghi rõ.
 
-Một đối số kiểu của generic có thể chính là một kiểu generic khác. Vì vậy, phần tử trong danh sách không nhất thiết là một chuỗi hay một số: nó có thể là một danh sách; giá trị của một bản đồ ánh xạ cũng có thể là một danh sách hoặc một bản đồ khác.
+## 1. Mục tiêu học tập
 
-Đó là **kiểu generic lồng nhau**. Các tầng kiểu mô tả hình dạng dữ liệu và giúp trình biên dịch kiểm tra thao tác ở từng tầng. Đây là cách dùng phổ biến trong Java hiện hành, chẳng hạn nhóm điểm theo lớp, nhóm đơn hàng theo khách hàng hoặc lưu các dòng dữ liệu.
+Sau bài học, bạn có thể:
 
-| Kiểu khai báo | Đọc theo tầng | Tình huống phù hợp |
-| --- | --- | --- |
-| `List<List<Integer>>` | Danh sách các danh sách số nguyên | Nhiều dòng số, mỗi dòng có thể dài khác nhau |
-| `Map<String, List<Integer>>` | Khóa chuỗi ánh xạ đến danh sách số nguyên | Mỗi tên nhóm có nhiều giá trị |
-| `List<Map<String, String>>` | Danh sách các bản đồ khóa chuỗi, giá trị chuỗi | Nhiều dòng thuộc tính đơn giản |
-| `Map<String, Map<String, Integer>>` | Mỗi khóa ngoài ánh xạ đến một bản đồ đếm | Số lượng theo khu vực rồi theo sản phẩm |
+1. Phân tích được kiểu ở **từng tầng** của `List<List<T>>`, `Map<K, List<V>>`, `Map<K1, Map<K2, V>>` và `List<Map<K, V>>`.
+2. Khởi tạo, thêm dữ liệu, truy xuất và duyệt các collection lồng nhau một cách an toàn kiểu.
+3. Hiểu tại sao generic types mặc định **bất biến theo kiểu** (*invariant*) và khi nào cần wildcard `? extends` hoặc `? super`.
+4. Xử lý đúng trường hợp không có khóa, danh sách rỗng, `null` và các collection có thể sửa đổi.
+5. Phân biệt việc tạo view không cho sửa, bản sao nông và bản sao độc lập ở các tầng collection.
+6. Tránh sử dụng raw types, cast thiếu kiểm soát và các mô hình lồng nhau quá sâu gây khó bảo trì.
 
-Đọc từ ngoài vào để hiểu cấu trúc; đọc từ trong ra để xác định kiểu của dữ liệu cuối cùng. `List<List<Integer>>` không phải mảng hai chiều và cũng không buộc các danh sách con có cùng kích thước.
+Kiến thức trong bài chuẩn bị trực tiếp cho generic collections, các phương thức generic, wildcard và những API chuẩn như `List`, `Map`; cách tư duy này cũng áp dụng khi xử lý kết quả bất đồng bộ hoặc dữ liệu được nhóm trong ứng dụng Java hiện đại.
 
-Bài này dùng `java.util.List`, `ArrayList`, `Map` và `LinkedHashMap`. Các đoạn minh họa ngắn được đặt trong phương thức; phần chương trình đầy đủ bên dưới có đủ import và lệnh chạy với Java 17 trở lên.
+## 2. Đọc đúng cú pháp generic lồng nhau
 
-## 2. List chứa các List
-
-### Khai báo và tạo từng tầng
+Generic type cho phép đặt **một kiểu dữ liệu làm đối số kiểu** của lớp hoặc interface generic khác:
 
 ```java
-List<List<Integer>> rows = new ArrayList<>();
-rows.add(new ArrayList<>(List.of(1, 2)));
-rows.add(new ArrayList<>(List.of(3)));
-
-List<Integer> firstRow = rows.get(0);
-Integer firstValue = firstRow.get(0);
+List<String> names;                           // Danh sách String
+List<List<String>> groups;                    // Danh sách các danh sách String
+Map<String, List<Integer>> scoresByStudent;   // Mã học viên -> danh sách điểm
+Map<String, Map<String, Integer>> inventory;  // Kho -> (mã hàng -> số lượng)
+List<Map<String, String>> rows;               // Danh sách bản ghi dạng ánh xạ
 ```
 
-`new ArrayList<>()` đầu tiên chỉ tạo **danh sách ngoài**. Khi ấy `rows.size()` bằng `0`; chưa có dòng nào để gọi `rows.get(0)`. Mỗi lần thêm một `new ArrayList<>(...)`, ta tạo một danh sách con riêng rồi đưa tham chiếu của nó vào danh sách ngoài.
+Các khai báo trên minh họa **kiểu**; chúng chưa tạo đối tượng. Trong đó:
 
-Các biểu thức mang kiểu cụ thể như sau:
+- `List<E>` có một tham số kiểu `E` biểu thị kiểu **phần tử**.
+- `Map<K, V>` có hai tham số kiểu: `K` cho **khóa**, `V` cho **giá trị**.
+- Kiểu `E` hoặc `V` hoàn toàn có thể là một generic type khác. Mỗi cặp `<...>` tạo thêm một tầng khai báo kiểu.
+- `>>` đóng hai cấp generic liên tiếp; không phải phép toán dịch bit trong ngữ cảnh khai báo này.
 
-| Biểu thức | Kiểu tại thời điểm biên dịch |
-| --- | --- |
-| `rows` | `List<List<Integer>>` |
-| `rows.get(0)` | `List<Integer>` |
-| `rows.get(0).get(0)` | `Integer` |
-| `rows.size()` | `int`, số danh sách con |
-| `rows.get(0).size()` | `int`, số phần tử của danh sách con đầu tiên |
+Ví dụ, `Map<String, List<Integer>>` nên được đọc **từ ngoài vào trong**:
 
-Muốn thêm một số vào dòng đầu tiên, dùng `rows.get(0).add(9)`. Gọi `rows.add(9)` không hợp lệ vì danh sách ngoài yêu cầu một `List<Integer>`, không phải một `Integer`.
+```text
+Map<
+    String,           // Kiểu của khóa
+    List<Integer>     // Kiểu của giá trị
+         └── Integer  // Kiểu của từng phần tử trong giá trị List
+>
+```
 
-Cần kiểm tra chỉ số ở đúng tầng. Danh sách ngoài có phần tử thứ nhất không bảo đảm danh sách con thứ nhất có phần tử thứ nhất. Cả hai lần `get(0)` đều có thể gây `IndexOutOfBoundsException` nếu tầng tương ứng rỗng.
+Một bản đồ dữ liệu tương ứng có thể trông như sau:
 
-### Duyệt đúng cấu trúc
+```text
+scoresByStudent
+├── "SV001" → [8, 9, 10]
+└── "SV002" → [7, 8]
+```
+
+Ở đây, `scoresByStudent.get("SV001")` có kiểu tĩnh là `List<Integer>`; còn `scoresByStudent.get("SV001").get(0)` có kiểu tĩnh là `Integer`. Lưu ý phép gọi `Map.get(...)` **có thể trả về `null`**, nên chuỗi gọi thứ hai chỉ an toàn nếu khóa tồn tại và giá trị không null.
+
+### Kiểu tham chiếu và diamond operator
+
+Đối số kiểu của generic phải là **kiểu tham chiếu**; do đó dùng `Integer` thay vì `int`, `Long` thay vì `long`. Autoboxing/unboxing được Java 5 hỗ trợ nhưng không làm `List<int>` trở thành hợp lệ.
 
 ```java
-int total = 0;
-for (List<Integer> row : rows) {
-    for (Integer value : row) {
-        total += value;
+List<List<Integer>> numbers = new ArrayList<>();
+Map<String, List<Integer>> points = new HashMap<>();
+```
+
+Cú pháp `<>` bên phải là **diamond operator** có từ Java 7, giúp trình biên dịch suy luận các đối số kiểu từ ngữ cảnh bên trái. Bản thân generic types lồng nhau đã có từ Java 5. Trong Java hiện đại, nên dùng diamond khi kiểu đã rõ để mã dễ đọc.
+
+## 3. `List<List<T>>`: danh sách các nhóm
+
+Kiểu `List<List<String>>` phù hợp khi cần giữ nhiều nhóm theo thứ tự, và trong mỗi nhóm có một danh sách phần tử cũng theo thứ tự. Ví dụ: danh sách các chủ đề học, mỗi chủ đề gồm nhiều bài.
+
+Ví dụ hoàn chỉnh trong tệp `NestedListExample.java`, chạy với Java 9 trở lên:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class NestedListExample {
+    public static void main(String[] args) {
+        List<List<String>> lessonsByTrack = new ArrayList<>();
+
+        lessonsByTrack.add(new ArrayList<>(List.of("Generics", "Enum")));
+        lessonsByTrack.add(new ArrayList<>(List.of("Executor", "Future")));
+
+        // Lấy một nhóm; kiểu trả về là List<String>.
+        List<String> firstTrack = lessonsByTrack.get(0);
+        firstTrack.add("Annotation");
+
+        // Duyệt từng nhóm, sau đó duyệt từng bài trong nhóm.
+        for (int groupIndex = 0; groupIndex < lessonsByTrack.size(); groupIndex++) {
+            List<String> track = lessonsByTrack.get(groupIndex);
+            System.out.println("Nhóm " + (groupIndex + 1) + ":");
+            for (String lesson : track) {
+                System.out.println("- " + lesson);
+            }
+        }
+
+        int totalLessons = 0;
+        for (List<String> track : lessonsByTrack) {
+            totalLessons += track.size();
+        }
+        System.out.println("Tổng số bài: " + totalLessons); // 5
     }
 }
 ```
 
-Vòng ngoài lấy từng danh sách con; vòng trong lấy từng số. Số phần tử của cấu trúc là tổng kích thước các danh sách con, không phải chỉ `rows.size()`.
+Ví dụ dùng `List.of(...)` (Java 9) để tạo dữ liệu ban đầu. Vì `List.of(...)` trả về một danh sách không thể sửa đổi cấu trúc, mỗi nhóm được bọc bởi `new ArrayList<>(...)` trước khi cần gọi `add(...)`. Vòng lặp `for-each` được giới thiệu trong Java 5 và vẫn rất thích hợp cho việc duyệt collection.
 
-Nếu dữ liệu thật cần hình chữ nhật, phải tự kiểm tra các dòng có cùng độ dài. Generic chỉ kiểm tra kiểu phần tử; nó không kiểm tra quy tắc số dòng, số cột hay miền giá trị nghiệp vụ.
+### Phân biệt chính xác hai tầng
 
-## 3. Map có giá trị là List
+| Biểu thức | Kiểu kết quả | Ý nghĩa |
+| --- | --- | --- |
+| `lessonsByTrack` | `List<List<String>>` | Toàn bộ các nhóm |
+| `lessonsByTrack.get(0)` | `List<String>` | Một nhóm |
+| `lessonsByTrack.get(0).get(0)` | `String` | Một bài |
+| `lessonsByTrack.size()` | `int` | Số nhóm |
+| `lessonsByTrack.get(0).size()` | `int` | Số bài trong nhóm đầu |
 
-Với `Map<String, List<Integer>>`, mỗi khóa chỉ có một giá trị, nhưng **giá trị đó là cả một danh sách**. Đây là cách biểu diễn quan hệ một nhóm có nhiều phần tử.
+Lỗi phổ biến là nhầm kích thước của danh sách ngoài với tổng số phần tử ở tất cả danh sách trong. Ngoài ra, `get(index)` có thể ném `IndexOutOfBoundsException` nếu chỉ số không hợp lệ; một phần tử trong danh sách ngoài cũng **có thể là null** nếu bạn chủ động cho phép thêm null.
 
-```java
-Map<String, List<Integer>> scores = new LinkedHashMap<>();
-scores.put("A", new ArrayList<>(List.of(8, 9)));
-scores.put("B", new ArrayList<>(List.of(7)));
+**Khi nào không nên dùng?** Nếu mỗi nhóm có tên, ID, ngày tạo hoặc nhiều thuộc tính nghiệp vụ, một lớp hoặc `record` có tên trường rõ ràng thường dễ hiểu hơn việc ngầm quy ước rằng “phần tử ở vị trí 0 là tên, vị trí 1 là điểm”. `record` là tính năng Java mới hơn, không phải tính năng Java 5.
 
-List<Integer> groupA = scores.get("A");
-Integer firstScore = groupA.get(0);
-```
+## 4. `Map<K, List<V>>`: một khóa, nhiều giá trị
 
-Các tầng kiểu:
+Đây là dạng phổ biến cho quan hệ **một - nhiều**: một phòng ban có nhiều nhân viên, một chủ đề có nhiều bài học, một học viên có nhiều điểm.
 
-```text
-Map<String, List<Integer>>
-    │           │
-    │           └─ giá trị ứng với khóa là List<Integer>
-    └─ khóa là String
-
-scores.get("A")        → List<Integer>
-scores.get("A").get(0) → Integer
-```
-
-`put("A", anotherList)` thay thế giá trị đang gắn với khóa `"A"`; nó không tự gộp hai danh sách. Khi muốn bổ sung điểm vào nhóm hiện có, cần thao tác trên danh sách của nhóm.
-
-### Khóa chưa tồn tại và danh sách rỗng là hai trạng thái khác nhau
-
-Trong ví dụ không lưu giá trị `null`, `scores.get("C")` trả về `null` vì khóa chưa tồn tại. Gọi tiếp `.add(...)` hoặc `.get(0)` trên kết quả đó sẽ gây `NullPointerException`.
-
-Ngược lại, một khóa ánh xạ đến danh sách rỗng vẫn là khóa đang tồn tại. Khi đó có thể gọi `add` nếu danh sách cho phép thay đổi, nhưng `get(0)` sẽ gây `IndexOutOfBoundsException`.
-
-Nếu hệ thống cho phép giá trị map là `null`, chỉ kiểm tra kết quả `get` không đủ phân biệt khóa vắng với khóa đang ánh xạ đến `null`; cần cân nhắc `containsKey`. Một hợp đồng đơn giản hơn cho cấu trúc nhóm là không lưu danh sách `null`.
-
-### Tạo danh sách khi cần rồi thêm phần tử
-
-```java
-scores.computeIfAbsent("C", key -> new ArrayList<>()).add(10);
-```
-
-`computeIfAbsent` tìm giá trị của khóa. Nếu chưa có giá trị khác `null`, hàm được cung cấp tạo một `ArrayList<Integer>` mới, map lưu nó và trả về danh sách đó. Sau đó `add(10)` đưa điểm vào danh sách vừa nhận.
-
-Trong ví dụ này, lambda tạo danh sách không trả về `null`. Nếu hàm tạo trả về `null`, phương thức không tạo ánh xạ mới và kết quả có thể vẫn là `null`.
-
-Điều kiện quan trọng: map phải cho phép cập nhật khi cần thêm khóa, và danh sách kết quả phải cho phép `add`. Nếu một khóa hiện có đang giữ `List.of(1, 2)`, `computeIfAbsent` trả lại chính danh sách ấy; `.add(10)` vẫn ném `UnsupportedOperationException`. Phương thức này không tự biến danh sách không cho sửa thành danh sách có thể sửa.
-
-Không dùng đoạn mã trên như bảo đảm an toàn đa luồng. `LinkedHashMap` và `ArrayList` trong bài dành cho truy cập một luồng hoặc có đồng bộ phù hợp; việc tạo nhóm và cập nhật danh sách con là hai mối quan tâm riêng.
-
-### Duyệt cả khóa và danh sách
-
-```java
-for (Map.Entry<String, List<Integer>> entry : scores.entrySet()) {
-    String group = entry.getKey();
-    List<Integer> values = entry.getValue();
-    System.out.println(group + "=" + values);
-}
-```
-
-`Map.Entry<K, V>` là cặp khóa–giá trị của một ánh xạ. Thay `K = String`, `V = List<Integer>` sẽ có kiểu trong vòng lặp trên. Nếu chỉ cần các danh sách để tính tổng, có thể duyệt `scores.values()` thay vì lấy từng khóa rồi gọi lại `get`.
-
-### List chứa Map và Map chứa Map
-
-Cùng nguyên tắc đọc từng tầng có thể áp dụng cho hai dạng còn lại:
-
-```java
-List<Map<String, Integer>> weeklyCounts = List.of(
-        Map.of("A", 2, "B", 1),
-        Map.of("A", 3));
-Map<String, Integer> firstWeek = weeklyCounts.get(0);
-Integer groupACount = firstWeek.get("A");
-
-Map<String, Map<String, Integer>> stock = new LinkedHashMap<>();
-stock.computeIfAbsent("north", key -> new LinkedHashMap<>())
-        .put("book", 12);
-Map<String, Integer> northStock = stock.get("north");
-Integer bookCount = northStock.get("book");
-```
-
-Đây là đoạn minh họa đặt trong một phương thức. `weeklyCounts.get(0)` trả về một `Map<String, Integer>`; `.get("A")` trên map đó mới trả về `Integer`. Với `stock`, lần `get` thứ nhất dùng khóa khu vực, lần thứ hai dùng khóa sản phẩm. Không lấy chỉ số nguyên của `List` để thay cho khóa chuỗi của `Map`.
-
-Các đối tượng tạo bằng `List.of` và `Map.of` trong đoạn này không cho cập nhật, còn `stock` và các map con do lambda tạo ra có thể cập nhật. Nếu khu vực chưa có hoặc sản phẩm chưa có, phải xử lý việc thiếu dữ liệu ở đúng tầng trước khi đọc tiếp hay unboxing về `int`.
-
-## 4. Chương trình chạy đầy đủ: nhóm, duyệt và sao chép
-
-Lưu mã sau thành **`NestedGenericsDemo.java`**:
+Ví dụ hoàn chỉnh trong `MapOfListsExample.java`:
 
 ```java
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-public class NestedGenericsDemo {
-    static Map<String, List<Integer>> snapshot(
-            Map<String, List<Integer>> source) {
-        Map<String, List<Integer>> result = new LinkedHashMap<>();
-        for (Map.Entry<String, List<Integer>> entry : source.entrySet()) {
-            result.put(entry.getKey(), List.copyOf(entry.getValue()));
-        }
-        return Collections.unmodifiableMap(result);
+public class MapOfListsExample {
+    private static void addLesson(
+            Map<String, List<String>> lessonsByTopic,
+            String topic,
+            String lesson) {
+        lessonsByTopic
+                .computeIfAbsent(topic, ignored -> new ArrayList<>())
+                .add(lesson);
     }
 
     public static void main(String[] args) {
-        Map<String, List<Integer>> scores = new LinkedHashMap<>();
-        scores.computeIfAbsent("A", key -> new ArrayList<>()).add(8);
-        scores.get("A").add(9);
-        scores.computeIfAbsent("B", key -> new ArrayList<>()).add(7);
-        scores.get("A").add(10);
+        Map<String, List<String>> lessonsByTopic = new LinkedHashMap<>();
 
-        int count = 0;
-        int total = 0;
-        for (Map.Entry<String, List<Integer>> entry : scores.entrySet()) {
-            System.out.println(entry.getKey() + "=" + entry.getValue());
-            for (Integer value : entry.getValue()) {
-                count++;
-                total += value;
-            }
+        addLesson(lessonsByTopic, "Generic", "List<T>");
+        addLesson(lessonsByTopic, "Generic", "Map<K, V>");
+        addLesson(lessonsByTopic, "Concurrency", "Future");
+
+        // entrySet() trả về các cặp khóa/giá trị có kiểu rõ ràng.
+        for (Map.Entry<String, List<String>> entry
+                : lessonsByTopic.entrySet()) {
+            System.out.println(entry.getKey() + ": " + entry.getValue());
         }
-        System.out.println("count=" + count + ", total=" + total);
 
-        Map<String, List<Integer>> frozen = snapshot(scores);
-        Map<String, List<Integer>> shallow = new LinkedHashMap<>(scores);
-        shallow.get("A").add(6);
-        System.out.println("source A=" + scores.get("A"));
-        System.out.println("snapshot A=" + frozen.get("A"));
-
-        try {
-            frozen.get("A").add(5);
-        } catch (UnsupportedOperationException ex) {
-            System.out.println("snapshot rejects add");
-        }
+        // Đọc an toàn khi khóa chưa tồn tại.
+        List<String> missing = lessonsByTopic.getOrDefault(
+                "Networking", List.of());
+        System.out.println(missing.size()); // 0
     }
 }
 ```
 
-Biên dịch và chạy:
-
-```shell
-javac --release 17 -Xlint:all NestedGenericsDemo.java
-java NestedGenericsDemo
-```
-
-Stdout chính xác:
+Kết quả:
 
 ```text
-A=[8, 9, 10]
-B=[7]
-count=4, total=34
-source A=[8, 9, 10, 6]
-snapshot A=[8, 9, 10]
-snapshot rejects add
+Generic: [List<T>, Map<K, V>]
+Concurrency: [Future]
+0
 ```
 
-`LinkedHashMap` được dùng để giữ thứ tự chèn các khóa trong ví dụ, nên dòng `A` xuất hiện trước dòng `B`. Không lấy thứ tự in quan sát được của `HashMap` làm cam kết cho chương trình.
+Trong ví dụ:
 
-Hàm `snapshot` tạo map mới, tạo các danh sách không cho thay đổi bằng `List.copyOf`, rồi cung cấp map qua lớp bọc không cho cập nhật. Map mới không được trao ra dưới một tham chiếu có thể sửa ở nơi khác. Vì các khóa `String` và phần tử `Integer` cũng bất biến, thay đổi các danh sách của `scores` không làm đổi các giá trị đã chụp ở đây.
+- `LinkedHashMap` giữ thứ tự chèn của các mục, giúp kết quả duyệt ổn định. `HashMap` không cam kết thứ tự duyệt.
+- `computeIfAbsent` (Java 8) chỉ tạo một `ArrayList` mới khi chưa có giá trị phù hợp cho khóa đó; sau đó `add` phần tử.
+- `getOrDefault` (Java 8) trả về giá trị mặc định khi khóa **không có trong map**; phương thức **không tự thêm** khóa hoặc giá trị mặc định vào map.
+- `List.of()` (Java 9) tạo danh sách rỗng không thể sửa đổi; phù hợp để làm kết quả đọc mặc định.
+- `Map.Entry<String, List<String>>` mô tả đúng kiểu của một cặp khóa/giá trị khi duyệt `entrySet()`. Bản thân `Map` không triển khai `Iterable` nên không dùng trực tiếp `for (Entry e : map)`.
 
-Hàm giả định source và các danh sách khác `null`; `List.copyOf` cũng từ chối phần tử `null`. Đây là lựa chọn hợp đồng dữ liệu của ví dụ, không phải hạn chế chung của mọi cấu trúc generic lồng nhau.
+### Vì sao `computeIfAbsent` hữu ích?
 
-## 5. Khả năng thay đổi được quyết định ở từng tầng
-
-Kiểu `List<List<Integer>>` không cho biết danh sách ngoài hay danh sách con có hỗ trợ `add`, `set`, `remove` hay không. Cần xem từng đối tượng được tạo bằng cách nào.
+Nếu không dùng `computeIfAbsent`, có thể viết cách dài hơn:
 
 ```java
-List<List<Integer>> outerFixed = List.of(new ArrayList<>());
-outerFixed.get(0).add(1); // Hợp lệ: danh sách con có thể thay đổi.
-// outerFixed.add(new ArrayList<>()); // UnsupportedOperationException.
-
-List<List<Integer>> innerFixed = new ArrayList<>();
-innerFixed.add(List.of(1, 2)); // Hợp lệ: danh sách ngoài có thể thay đổi.
-// innerFixed.get(0).add(3); // UnsupportedOperationException.
+List<String> group = lessonsByTopic.get(topic);
+if (group == null) {
+    group = new ArrayList<>();
+    lessonsByTopic.put(topic, group);
+}
+group.add(lesson);
 ```
 
-Hai ví dụ là các câu lệnh minh họa, các dòng gây lỗi đã được chú thích. Cấm sửa tầng ngoài không đồng nghĩa với cấm sửa tầng trong. Ngược lại, danh sách con không cho sửa cũng không ngăn việc thêm hoặc bỏ cả một danh sách con khỏi tầng ngoài.
+Đoạn này là **mảnh mã minh họa** khi `lessonsByTopic`, `topic` và `lesson` đã được khai báo. Với `Map` cho phép giá trị null, cả hai kiểu viết cần có quy ước dữ liệu rõ ràng: một khóa đang ánh xạ tới `null` sẽ được `computeIfAbsent` xem là ứng viên để tính lại giá trị. Nếu hàm ánh xạ trả về `null`, phương thức không tạo giá trị mới, và thao tác `.add(...)` tiếp theo có thể gây lỗi. Trong thiết kế dữ liệu kiểu `Map<K, List<V>>`, thường nên quy ước **giá trị của từng khóa là danh sách khác null**; dùng danh sách rỗng khi thực sự muốn lưu một nhóm chưa có phần tử.
 
-`final List<List<Integer>> rows` chỉ ngăn gán lại biến `rows`. Nó không tự ngăn sửa đối tượng mà biến trỏ tới.
-
-Tương tự, `Map.copyOf(scores)` tạo map không cho cập nhật nhưng không tự sao chép sâu từng danh sách giá trị. `Collections.unmodifiableMap(scores)` cung cấp một góc nhìn không cho cập nhật map qua góc nhìn đó; thay đổi map gốc vẫn có thể xuất hiện, và các danh sách con vẫn là các đối tượng được dùng chung. Muốn chụp cấu trúc ổn định, phải xử lý từng tầng cần bảo vệ như hàm `snapshot`.
-
-Nếu phần tử cuối là một đối tượng có thể thay đổi, sao chép danh sách vẫn giữ các tham chiếu tới đối tượng ấy. Khi đó cần quyết định sao chép đối tượng hoặc dùng mô hình dữ liệu bất biến; không gọi một bản sao danh sách là bản sao sâu của mọi dữ liệu.
-
-## 6. Dùng chung tham chiếu và sao chép nông
-
-### Một danh sách bị đưa vào nhiều vị trí
+### Tránh sửa nhầm giá trị mặc định
 
 ```java
-List<Integer> shared = new ArrayList<>();
-List<List<Integer>> rows = new ArrayList<>();
-rows.add(shared);
-rows.add(shared);
-rows.get(0).add(5);
-System.out.println(rows); // [[5], [5]]
+// Không có khóa "Unknown":
+lessonsByTopic.getOrDefault("Unknown", new ArrayList<>())
+              .add("Generics");
+// Chỉ sửa danh sách tạm; map vẫn không có khóa "Unknown".
 ```
 
-Cả hai phần tử của `rows` trỏ tới **cùng một danh sách**. Hai vị trí không tạo thành hai bản sao. Để có hai dòng độc lập, tạo hai đối tượng riêng:
+Để thêm vào map, hãy dùng `computeIfAbsent` hoặc chủ động `put`. Nếu chỉ đọc, `getOrDefault(key, List.of())` thường đủ.
 
-```java
-List<List<Integer>> independent = new ArrayList<>();
-independent.add(new ArrayList<>());
-independent.add(new ArrayList<>());
+## 5. `Map<K1, Map<K2, V>>`: tra cứu qua hai khóa
+
+Sử dụng khi một khóa cấp một dẫn tới một map cấp hai. Ví dụ `Map<String, Map<String, Integer>>` mô tả **mã kho → (mã sản phẩm → số lượng tồn)**:
+
+```text
+stockByWarehouse
+├── "KHO-HCM"
+│   ├── "SKU-01" → 12
+│   └── "SKU-02" → 5
+└── "KHO-HN"
+    └── "SKU-01" → 8
 ```
 
-Khi tạo nhiều nhóm bằng vòng lặp, đặt `new ArrayList<>()` bên trong vòng lặp nếu mỗi nhóm cần dữ liệu riêng.
-
-### Constructor sao chép chỉ sao chép tầng đang xây dựng
-
-`new ArrayList<>(rows)` tạo danh sách ngoài mới nhưng vẫn chứa các tham chiếu đến danh sách con cũ. `new LinkedHashMap<>(scores)` tạo map mới nhưng vẫn trỏ tới các danh sách giá trị cũ. Vì thế, trong chương trình đầy đủ, thêm `6` qua `shallow.get("A")` cũng làm thay đổi danh sách đọc qua `scores.get("A")`.
-
-Muốn hai map có các danh sách giá trị độc lập và cùng cho phép sửa, có thể sao chép từng danh sách:
+Ví dụ hoàn chỉnh trong `NestedMapExample.java`, dùng các API hiện đại nhưng khai báo kiểu vẫn là generic types Java 5:
 
 ```java
-Map<String, List<Integer>> copied = new LinkedHashMap<>();
-for (Map.Entry<String, List<Integer>> entry : scores.entrySet()) {
-    copied.put(entry.getKey(), new ArrayList<>(entry.getValue()));
+import java.util.HashMap;
+import java.util.Map;
+
+public class NestedMapExample {
+    private static void receive(
+            Map<String, Map<String, Integer>> stockByWarehouse,
+            String warehouse,
+            String sku,
+            int quantity) {
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("quantity must be positive");
+        }
+
+        stockByWarehouse
+                .computeIfAbsent(warehouse, ignored -> new HashMap<>())
+                .merge(sku, quantity, Integer::sum);
+    }
+
+    private static int quantityOf(
+            Map<String, Map<String, Integer>> stockByWarehouse,
+            String warehouse,
+            String sku) {
+        Map<String, Integer> stockBySku =
+                stockByWarehouse.getOrDefault(warehouse, Map.of());
+        return stockBySku.getOrDefault(sku, 0);
+    }
+
+    public static void main(String[] args) {
+        Map<String, Map<String, Integer>> stock = new HashMap<>();
+
+        receive(stock, "KHO-HCM", "SKU-01", 10);
+        receive(stock, "KHO-HCM", "SKU-01", 2);
+        receive(stock, "KHO-HN", "SKU-01", 8);
+
+        System.out.println(quantityOf(stock, "KHO-HCM", "SKU-01")); // 12
+        System.out.println(quantityOf(stock, "KHO-HCM", "SKU-99")); // 0
+        System.out.println(quantityOf(stock, "KHO-DN", "SKU-01"));  // 0
+    }
 }
 ```
 
-Đoạn này sao chép cấu trúc map và các danh sách; nó không sao chép sâu các phần tử tùy ý. Với `Integer` bất biến, chia sẻ các đối tượng số không tạo lỗi thay đổi trạng thái phần tử.
+`Map.merge` và `computeIfAbsent` được giới thiệu ở Java 8; `Map.of()` được giới thiệu ở Java 9. `Integer::sum` là method reference (Java 8), biểu thị hàm cộng hai giá trị `Integer`.
 
-## 7. Quan hệ kiểu phải xét ở mọi tầng
+**Phân biệt truy xuất và cập nhật:** `getOrDefault(warehouse, Map.of())` phù hợp để **đọc** khi kho không tồn tại; kết quả mặc định `Map.of()` không thể thêm phần tử. Để **cập nhật**, dùng `computeIfAbsent` trên map ngoài để có một map trong có thể sửa đổi.
 
-`Integer` là kiểu con của `Number`, nhưng `List<Integer>` không phải kiểu con của `List<Number>`. Lồng thêm một tầng không làm quy tắc đó biến mất:
+Ở đây, giá trị `0` được dùng theo quy ước nghiệp vụ “không có bản ghi tồn kho nghĩa là số lượng bằng không”. Không phải mọi miền dữ liệu đều có quy ước như vậy: nếu cần phân biệt *không có dữ liệu* và *số lượng bằng không*, phải dùng biểu diễn khác hoặc kiểm tra `containsKey`.
 
-```java
-List<List<Integer>> integers = new ArrayList<>();
-// List<List<Number>> numbers = integers; // Lỗi biên dịch.
-// List<List<? extends Number>> views = integers; // Vẫn lỗi biên dịch.
-```
+## 6. `List<Map<K, V>>`: danh sách các bản ghi dạng ánh xạ
 
-Ở dòng cuối, các đối số của `List` ngoài là `List<Integer>` và `List<? extends Number>`. Chúng không phải cùng một kiểu; wildcard đặt ở tầng trong không làm tầng ngoài tự trở thành linh hoạt.
+Đảo thứ tự lồng nhau sẽ thay đổi mô hình dữ liệu:
 
-Một hàm chỉ cần đọc các số từ nhiều dòng có thể đặt wildcard đúng ở cả hai tầng:
+- `Map<String, List<String>>`: một khóa ánh xạ tới **nhiều phần tử**.
+- `List<Map<String, String>>`: có **nhiều bản ghi**; mỗi bản ghi là một map các trường.
 
 ```java
-static double sumRows(List<? extends List<? extends Number>> rows) {
-    double total = 0;
-    for (List<? extends Number> row : rows) {
-        for (Number value : row) {
-            total += value.doubleValue();
+import java.util.List;
+import java.util.Map;
+
+public class RowListExample {
+    public static void main(String[] args) {
+        List<Map<String, String>> auditRows = List.of(
+                Map.of("action", "LOGIN", "user", "An"),
+                Map.of("action", "LOGOUT", "user", "Binh")
+        );
+
+        for (Map<String, String> row : auditRows) {
+            System.out.println(row.get("user") + " -> " + row.get("action"));
         }
     }
-    return total;
 }
 ```
 
-Đây là phương thức minh họa đặt trong một lớp. Nó nhận được `List<List<Integer>>` và `List<List<Double>>`. Wildcard ngoài cho phép nhận danh sách có kiểu phần tử là một kiểu con phù hợp của `List<? extends Number>`; wildcard trong cho phép đọc các kiểu số khác nhau dưới kiểu `Number`.
+Kết quả:
 
-Phương thức trên giả định không có dòng hoặc phần tử `null`. `doubleValue()` còn có thể làm mất độ chính xác của một số kiểu số; đây là ví dụ về khả năng đọc theo kiểu, không phải công cụ tính toán chính xác cho mọi miền dữ liệu.
+```text
+An -> LOGIN
+Binh -> LOGOUT
+```
 
-`? extends ...` giới hạn việc thêm dữ liệu do kiểu cụ thể chưa biết. Nó không biến danh sách thành đối tượng bất biến: những thao tác không cần cung cấp phần tử kiểu đó, như `clear()`, vẫn có thể được phép nếu đối tượng hỗ trợ. Muốn bảo đảm không thay đổi phải dùng hợp đồng và cách bọc/sao chép phù hợp, không chỉ dùng wildcard.
+Kiểu `List<Map<String, String>>` hữu ích cho dữ liệu có tập trường linh hoạt, ví dụ kết quả truy vấn được đưa về dạng key-value hoặc dữ liệu cần biến đổi tạm. Tuy nhiên, sai tên khóa như `row.get("usr")` vẫn biên dịch và trả về `null`. Nếu các trường đã cố định, nên dùng một lớp hoặc `record` có trường định kiểu rõ ràng thay cho “stringly typed” maps.
 
-Tương tự, `Map<String, List<Integer>>` không tự gán được sang `Map<String, List<Number>>`. Khi viết API, xác định nó chỉ đọc, thêm phần tử hay thay cả danh sách trước khi chọn chữ ký; không ép kiểu để bỏ qua lỗi generic.
+## 7. Tại sao các kiểu lồng nhau không tự động thay thế cho nhau?
 
-## 8. Khi nào cấu trúc lồng nhau trở nên khó đọc?
+Generic types trong Java về cơ bản là **invariant**: mặc dù `Integer` là subtype của `Number`, `List<Integer>` **không** là subtype của `List<Number>`.
 
-Một kiểu như `Map<String, Map<String, List<Integer>>>` có thể hợp lệ nhưng không nói rõ từng khóa mang ý nghĩa gì. Nếu người đọc liên tục phải nhớ khóa thứ nhất là khu vực hay lớp học, nên đặt tên biến/phương thức rõ hơn hoặc tạo lớp dữ liệu cho khái niệm nghiệp vụ.
+```java
+List<Integer> integers = new ArrayList<>();
+// List<Number> numbers = integers;  // LỖI BIÊN DỊCH
+```
 
-Ví dụ, `List<Map<String, String>>` phù hợp khi các cặp thuộc tính thực sự linh hoạt. Nếu mỗi bản ghi luôn có tên và tuổi, một lớp `Student` thường giúp mô tả trường bắt buộc và giữ tuổi ở kiểu số. Không thêm tầng map chỉ để tránh khai báo một kiểu dữ liệu rõ nghĩa.
+Nếu phép gán này được cho phép, người dùng `numbers` có thể thêm một `Double` vào danh sách vốn chỉ cho phép `Integer`; an toàn kiểu sẽ bị phá vỡ.
 
-Các dấu `>>` ở cuối `List<List<Integer>>` đóng hai danh sách đối số kiểu. Không cần tách thành `> >` trong Java hiện hành. Dấu diamond `<>` giúp suy luận lúc khởi tạo, còn khai báo bên trái vẫn cần diễn đạt đúng cấu trúc mà API muốn cung cấp.
+**Quy tắc này áp dụng ở mọi tầng lồng nhau**:
 
-Khi dùng `var`, luôn kiểm tra kiểu được suy luận. Chẳng hạn `var rows = new ArrayList<>()` không có ngữ cảnh chỉ định kiểu phần tử nên suy luận thành `ArrayList<Object>`, không tự biết rằng ta muốn danh sách các danh sách số. Khai báo `List<List<Integer>> rows = new ArrayList<>()` làm ý định rõ ràng.
+```java
+List<List<Integer>> integerGroups = new ArrayList<>();
 
-## 9. Thực hành kiểm tra hiểu biết
+// Sai: List<List<Integer>> không phải List<List<Number>>.
+// List<List<Number>> numberGroups = integerGroups;
 
-1. Tạo `List<List<Integer>>` gồm các dòng `[1, 2]`, `[]`, `[3]`. Viết vòng lặp tính số phần tử và tổng. Kết quả cần là `3` phần tử, tổng `6`; danh sách ngoài có `3` dòng.
-2. Tạo `Map<String, List<String>>` lưu nhiều tên học viên theo nhóm. Dùng `computeIfAbsent` để thêm hai tên vào một nhóm mới mà không ghi đè tên trước.
-3. Tạo hai khóa cùng trỏ tới một `ArrayList`, thay đổi danh sách qua một khóa và giải thích kết quả khi đọc qua khóa kia. Sau đó sửa thành hai danh sách độc lập.
-4. Dùng hàm `snapshot` trong chương trình đầy đủ. Thử thay thế một ánh xạ của bản chụp và thử thêm vào danh sách con; cả hai thao tác thay đổi đều phải bị từ chối. Thay đổi source rồi xác nhận bản chụp giữ nguyên dữ liệu trước đó.
-5. Giải thích vì sao `rows.size()`, `scores.size()` và tổng số phần tử bên trong có thể là ba đại lượng khác nhau.
+// Cũng sai: outer List vẫn invariant dù inner List dùng wildcard.
+// List<List<? extends Number>> groups = integerGroups;
+```
 
-Điểm cần nhớ khi thao tác là: mỗi lần `get` đi xuống đúng một tầng, mỗi tầng có kiểu và khả năng thay đổi riêng, còn phép sao chép một tầng không tự tạo bản sao cho các đối tượng bên dưới.
+Điều thứ hai thường gây ngạc nhiên. `List<Integer>` có thể dùng ở vị trí `List<? extends Number>`, nhưng **không vì thế** mà `List<List<Integer>>` tự động trở thành `List<List<? extends Number>>`: bạn còn một lớp `List` bên ngoài cần xét.
 
-## Tài liệu đối chiếu
+### 7.1. Đọc dữ liệu lồng nhau bằng `? extends`
 
-- [List — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): hợp đồng danh sách và các phương thức tạo/sao chép danh sách.
-- [Map — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): ánh xạ khóa–giá trị, `get`, `put` và `computeIfAbsent`.
-- [Collections.unmodifiableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableMap(java.util.Map)): góc nhìn map không cho cập nhật.
-- [JLS §4.5.1 — Type Arguments of Parameterized Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5.1): đối số kiểu và wildcard.
+Nếu chỉ cần **đọc** các nhóm số thuộc nhiều subtype khác nhau, hãy mô tả chính xác wildcard ở cả những tầng cần sự linh hoạt:
+
+```java
+List<List<Integer>> integerGroups = List.of(
+        List.of(1, 2),
+        List.of(3)
+);
+
+List<? extends List<? extends Number>> groups = integerGroups;
+
+Number first = groups.get(0).get(0);
+System.out.println(first); // 1
+
+// groups.add(List.of(4)); // Không được: kiểu phần tử thực tế ở tầng ngoài chưa biết
+// groups.get(0).add(4);   // Không được: kiểu phần tử thực tế ở tầng trong chưa biết
+```
+
+Một `List<? extends Number>` cho phép đọc phần tử dưới kiểu `Number`; không cho thêm một giá trị số cụ thể khác `null`, vì kiểu phần tử chính xác có thể là `Integer`, `Double`, v.v.
+
+Tương tự, bạn có thể dùng view chỉ đọc theo kiểu giá trị của một map:
+
+```java
+Map<String, List<Integer>> counts = Map.of(
+        "Monday", List.of(1, 2)
+);
+
+Map<String, ? extends List<? extends Number>> view = counts;
+Number firstCount = view.get("Monday").get(0);
+```
+
+`Map<String, List<? extends Number>>` **không** nhận trực tiếp `Map<String, List<Integer>>`, vì tham số kiểu **giá trị** của `Map` vẫn invariant. Cần `? extends` ở vị trí giá trị của map nếu muốn view linh hoạt như trên.
+
+### 7.2. `? super` dùng để nhận dữ liệu
+
+Ngược lại, khi một collection cần **nhận thêm** các giá trị kiểu `Integer`, có thể dùng:
+
+```java
+List<Number> destination = new ArrayList<>();
+List<? super Integer> receiver = destination;
+receiver.add(10);
+
+Object item = receiver.get(0); // Chỉ chắc chắn đọc được kiểu Object
+```
+
+Ghi nhớ quy tắc **PECS — Producer Extends, Consumer Super**:
+
+| Công việc | Kiểu tham số thường phù hợp | Hệ quả |
+| --- | --- | --- |
+| Chỉ đọc giá trị kiểu `T` từ nguồn | `? extends T` | Đọc dưới kiểu `T`; không thêm giá trị `T` bất kỳ |
+| Thêm giá trị kiểu `T` vào đích | `? super T` | Có thể thêm `T`; đọc ra dưới kiểu an toàn chung là `Object` |
+
+Đây là **quy tắc thiết kế API**, không phải yêu cầu phải đặt wildcard vào mọi biến. Với biến nội bộ có kiểu chính xác, `List<Integer>` thường đơn giản hơn.
+
+### 7.3. Hàm generic xử lý nhiều tầng linh hoạt
+
+Ví dụ `flatten` biến các danh sách con thành một danh sách phẳng, nhưng không ép buộc mọi caller dùng đúng `List<List<T>>`:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class FlattenExample {
+    public static <T> List<T> flatten(
+            List<? extends List<? extends T>> groups) {
+        List<T> result = new ArrayList<>();
+        for (List<? extends T> group : groups) {
+            result.addAll(group);
+        }
+        return result;
+    }
+
+    public static void main(String[] args) {
+        List<List<Integer>> source = List.of(
+                List.of(10, 20),
+                List.of(30)
+        );
+
+        List<Number> flattened = flatten(source);
+        System.out.println(flattened); // [10, 20, 30]
+    }
+}
+```
+
+`T` là tham số kiểu của **phương thức**. Wildcard ngoài cho phép nhận các kiểu danh sách con phù hợp; wildcard trong cho phép đọc các phần tử là subtype của `T`. Phương thức không sửa các nhóm đầu vào mà xây dựng một danh sách kết quả mới.
+
+## 8. Xử lý `null`, dữ liệu rỗng và thao tác với cấu trúc lồng nhau
+
+Có ít nhất ba tình huống khác nhau:
+
+| Tình huống | Ví dụ | Cách hiểu |
+| --- | --- | --- |
+| Không có khóa | `map.get("A") == null` | Có thể không tồn tại khóa; cũng có thể có khóa ánh xạ tới null với map cho phép null |
+| Có khóa và danh sách rỗng | `map.get("A").isEmpty()` | Nhóm tồn tại nhưng hiện chưa có phần tử; chỉ gọi được nếu giá trị khác null |
+| Có phần tử null trong danh sách | `list.get(0) == null` | Một số implementation cho phép; việc truy xuất tiếp vào phần tử cần kiểm tra |
+
+Không phải implementation nào cũng cho phép null: `List.of(...)`, `Map.of(...)` và `List.copyOf(...)` / `Map.copyOf(...)` **không chấp nhận null** ở các vị trí tương ứng. `HashMap` cho phép khóa null và giá trị null, nhưng `ConcurrentHashMap` thì không. Nên chọn một quy ước rõ ràng ngay tại ranh giới dữ liệu.
+
+Ví dụ đọc an toàn khi quy ước **mọi giá trị trong map đều là List khác null**:
+
+```java
+List<String> lessons = lessonsByTopic.getOrDefault(
+        "Nonexistent", List.of()
+);
+for (String lesson : lessons) {
+    System.out.println(lesson);
+}
+```
+
+Nếu hệ thống cho phép ánh xạ khóa tới `null`, `getOrDefault` không đủ để thay thế mọi null: phương thức trả về giá trị null thực tế khi khóa có mặt và ánh xạ tới null. Khi đó hãy chuẩn hóa dữ liệu đầu vào hoặc kiểm tra tường minh trước khi sử dụng.
+
+Nếu dùng `Integer`, `Long` v.v. trong collection, giá trị null khi **unboxing** về `int` hay `long` có thể gây `NullPointerException`. Đây là một lý do để tránh lưu null tùy tiện trong cấu trúc generic lồng nhau.
+
+## 9. Tham chiếu chia sẻ, bản sao nông và tính bất biến
+
+Các `List` và `Map` thường lưu **tham chiếu tới đối tượng**. Vì vậy, collection lồng nhau có thể bị thay đổi gián tiếp qua một tham chiếu khác.
+
+```java
+List<String> inner = new ArrayList<>(List.of("A"));
+List<List<String>> outer = new ArrayList<>();
+outer.add(inner);
+
+inner.add("B");
+System.out.println(outer.get(0)); // [A, B]
+```
+
+### 9.1. Không thể sửa tầng ngoài chưa chắc đã an toàn ở tầng trong
+
+```java
+Map<String, List<String>> mutable = new HashMap<>();
+mutable.put("Java", new ArrayList<>(List.of("Generics")));
+
+Map<String, List<String>> shallowCopy = Map.copyOf(mutable);
+mutable.get("Java").add("Enum");
+
+System.out.println(shallowCopy.get("Java")); // [Generics, Enum]
+// shallowCopy.put("Other", List.of("X"));    // UnsupportedOperationException
+```
+
+`Map.copyOf(...)` (Java 10) tạo một map không thể sửa đổi, với các ánh xạ khóa–giá trị được sao chép ở mức cấu trúc map. Tuy nhiên, **đối tượng danh sách dùng làm giá trị vẫn là cùng đối tượng**; sửa danh sách đó từ tham chiếu khác vẫn hiển thị qua bản sao map. Việc một tầng không thể sửa không khiến tất cả các tầng hay các phần tử bên trong trở thành bất biến.
+
+`Collections.unmodifiableMap(original)` tạo **view không cho sửa** trên map gốc: các thay đổi thực hiện qua tham chiếu tới map gốc có thể vẫn xuất hiện trong view. Khác với trường hợp đó, `Map.copyOf(original)` tạo bản sao cấu trúc map. Cả hai cách đều chưa tự sao chép những đối tượng có thể sửa đổi được lưu làm giá trị.
+
+### 9.2. Tạo snapshot không thể sửa ở hai tầng map/list
+
+Khi giá trị chỉ là các `String` bất biến, có thể sao chép danh sách ở tầng trong trước, rồi khóa cấu trúc map ngoài:
+
+```java
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public class SnapshotExample {
+    static Map<String, List<String>> snapshot(
+            Map<String, List<String>> source) {
+        Map<String, List<String>> copied = new LinkedHashMap<>();
+
+        for (Map.Entry<String, List<String>> entry : source.entrySet()) {
+            copied.put(entry.getKey(), List.copyOf(entry.getValue()));
+        }
+
+        return Map.copyOf(copied);
+    }
+
+    public static void main(String[] args) {
+        Map<String, List<String>> source = new LinkedHashMap<>();
+        source.put("Java", new java.util.ArrayList<>(List.of("Generic")));
+
+        Map<String, List<String>> frozen = snapshot(source);
+        source.get("Java").add("Enum");
+
+        System.out.println(frozen.get("Java")); // [Generic]
+    }
+}
+```
+
+Lưu ý:
+
+- `List.copyOf` và `Map.copyOf` yêu cầu dữ liệu không có `null` ở các vị trí tương ứng. Các lệnh thay đổi cấu trúc snapshot sẽ gây `UnsupportedOperationException`.
+- `Map.copyOf` **không cam kết duy trì thứ tự duyệt của `LinkedHashMap`**. Nếu thứ tự chèn là yêu cầu của API, có thể trả về `Collections.unmodifiableMap(new LinkedHashMap<>(copied))` từ một map riêng không để lộ tham chiếu thay cho `Map.copyOf(copied)`.
+- Đoạn mã sao chép các **collection**, không tự sao chép sâu trạng thái của phần tử. Với đối tượng phần tử có thể thay đổi, cần chiến lược copy/immutability riêng.
+- Đây là ví dụ về snapshot trong bối cảnh không có luồng khác đồng thời sửa dữ liệu nguồn. Không suy ra rằng `copyOf` tự xử lý mọi vấn đề đồng thời.
+
+Nguyên tắc thiết kế: làm rõ collection thuộc quyền sở hữu của thành phần nào, có cho caller sửa không, và có cần snapshot độc lập hay chỉ cần view.
+
+## 10. Type erasure và an toàn kiểu khi dữ liệu đến từ bên ngoài
+
+Generics trong Java chủ yếu được trình biên dịch dùng để kiểm tra kiểu. Với **type erasure**, nhiều thông tin về đối số kiểu không thể được kiểm tra trực tiếp bằng `instanceof` lúc chạy.
+
+```java
+Object unknown = List.of(List.of("Java"));
+
+if (unknown instanceof List<?>) {
+    System.out.println("Đây là một List");
+}
+
+// Không hợp lệ: runtime không kiểm tra được toàn bộ generic arguments.
+// if (unknown instanceof List<List<String>>) { ... }
+```
+
+Việc đối tượng là một `List<?>` **không chứng minh** phần tử của nó cũng là `List<String>`. Nếu dữ liệu có nguồn từ JSON, reflection, một API không định kiểu hoặc raw collection, cần xác minh từng tầng thay vì cast tùy tiện.
+
+Ví dụ kiểm tra hai tầng bằng pattern matching cho `instanceof` (Java 16):
+
+```java
+static boolean isListOfStringLists(Object value) {
+    if (!(value instanceof List<?> outer)) {
+        return false;
+    }
+
+    for (Object row : outer) {
+        if (!(row instanceof List<?> inner)) {
+            return false;
+        }
+        for (Object cell : inner) {
+            if (!(cell instanceof String)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+```
+
+Đây là **kiểm tra cấu trúc tại thời điểm gọi**, chưa tạo ra bảo đảm rằng đối tượng đầu vào sẽ không bị thay đổi sau khi kiểm tra. Nếu cần giữ dữ liệu đã xác thực, nên chuyển từng phần tử sang cấu trúc dữ liệu mới với kiểu rõ ràng và quyền sửa đổi được kiểm soát.
+
+Tránh dùng raw types như `List` hoặc `Map` không có tham số kiểu trong mã mới; chúng đánh mất nhiều kiểm tra lúc biên dịch và có thể gây lỗi `ClassCastException` ở vị trí rất xa nơi dữ liệu sai được đưa vào. Không nên chữa lỗi generic bằng `(List<List<String>>) (Object) value`: cách này chỉ che giấu rủi ro.
+
+## 11. Chọn cấu trúc lồng nhau hợp lý
+
+| Bài toán | Kiểu nên cân nhắc | Vì sao |
+| --- | --- | --- |
+| Nhiều nhóm độc lập, thứ tự các nhóm quan trọng | `List<List<T>>` | Truy cập theo nhóm/vị trí; nhóm và phần tử đều có thứ tự |
+| Một khóa có nhiều giá trị | `Map<K, List<V>>` | Tra một khóa, lấy danh sách các giá trị liên quan |
+| Tra cứu theo hai chiều khóa | `Map<K1, Map<K2, V>>` | Tra khóa cấp một, sau đó khóa cấp hai |
+| Danh sách bản ghi với các trường linh hoạt | `List<Map<K, V>>` | Mỗi bản ghi có nhiều cặp khóa/giá trị |
+| Bản ghi có các thuộc tính được định nghĩa cố định | `List<DomainType>` | Tên trường, kiểu và bất biến nghiệp vụ rõ ràng hơn |
+
+Không phải cứ lồng sâu hơn là tốt hơn. Chẳng hạn `Map<String, List<Map<String, List<Integer>>>>` vẫn có thể hợp lệ nhưng khó giải thích, khó kiểm tra `null` và khó diễn đạt quy tắc nghiệp vụ. Khi cấu trúc bắt đầu cần nhiều ghi chú để hiểu “phần tử trong cùng đại diện cho gì”, hãy cân nhắc tạo class/record cho một thực thể có tên.
+
+### Những nguyên tắc thực hành
+
+1. **Đọc kiểu từ ngoài vào trong.** Xác định rõ kiểu khóa, kiểu giá trị, kiểu phần tử của từng tầng trước khi viết mã.
+2. **Khai báo qua interface.** Dùng `List` và `Map` ở kiểu biến/tham số; chọn `ArrayList`, `HashMap` hoặc `LinkedHashMap` theo yêu cầu thực tế.
+3. **Phân biệt thao tác đọc và cập nhật.** `getOrDefault` trả dữ liệu dự phòng; `computeIfAbsent` có thể tạo cấu trúc con khi cần.
+4. **Giữ hợp đồng null rõ ràng.** Không giả định `Map.get` luôn trả danh sách; không tự động unbox wrapper có thể null.
+5. **Dùng wildcard có mục đích.** Với API đọc dữ liệu từ nhiều subtype, xét `? extends`; với API nhận dữ liệu, xét `? super`. Mỗi tầng generic có quy tắc variance riêng.
+6. **Chỉ trả collection có thể sửa khi chủ ý cho phép sửa.** Nếu trả snapshot, cần kiểm soát các tầng lồng nhau và các đối tượng phần tử còn có thể thay đổi.
+7. **Không tự coi collections thông thường là thread-safe.** `ArrayList` và `HashMap` không tự bảo vệ việc đọc/ghi đồng thời; dùng cấu trúc và chiến lược đồng bộ phù hợp khi có nhiều luồng cùng truy cập, đặc biệt ở nhiều tầng.
+
+## 12. Bài tập tự thực hành
+
+**Bài 1 — Danh sách nhóm:** Tạo `List<List<Integer>>` gồm ba nhóm điểm. Viết phương thức tính tổng số phần tử và phương thức trả về giá trị lớn nhất trong toàn bộ các nhóm. Quy định cách trả kết quả nếu tất cả nhóm đều rỗng.
+
+**Bài 2 — Nhóm theo khóa:** Tạo `Map<String, List<String>>` biểu diễn danh sách bài học theo chủ đề. Viết `addLesson` bằng `computeIfAbsent`, in kết quả qua `entrySet()`, rồi thử truy xuất một khóa chưa tồn tại.
+
+**Bài 3 — Hai cấp khóa:** Với `Map<String, Map<String, Integer>>`, viết các thao tác tăng số lượng sản phẩm, lấy số lượng theo hai khóa và phân biệt “không có bản ghi” với “có bản ghi số lượng 0”.
+
+**Bài 4 — Wildcard:** Giải thích tại sao `List<List<Integer>>` không thể gán cho `List<List<Number>>`; sau đó viết một phương thức chỉ đọc nhận được các nhóm `Integer` hoặc `Double` mà không dùng raw type.
+
+**Bài 5 — Snapshot:** Chứng minh bằng một ví dụ rằng `Map.copyOf(map)` chưa đủ nếu value là `ArrayList` có thể sửa. Viết hàm tạo snapshot độc lập ở tầng map và list, rồi thử sửa nguồn để kiểm tra.
+
+### Tự kiểm tra nhanh
+
+- [ ] Giải thích chính xác kiểu của `map.get(key)` khi `map` có kiểu `Map<String, List<Integer>>`.
+- [ ] Phân biệt `List<List<T>>` với `Map<K, List<T>>` theo hình dạng dữ liệu.
+- [ ] Dùng `computeIfAbsent` để thêm một phần tử vào danh sách được lưu trong map.
+- [ ] Biết vì sao `List<List<Integer>>` không tự trở thành `List<List<Number>>`.
+- [ ] Đọc được `List<? extends List<? extends Number>>` và hiểu giới hạn khi thêm phần tử.
+- [ ] Nêu được khác biệt giữa bản sao map, collection view không cho sửa và sao chép các tầng collection con.
+- [ ] Không dùng `instanceof List<List<String>>` hoặc cast không kiểm soát để “xác nhận” kiểu generic lúc chạy.
+
+## Tài liệu tham khảo
+
+- [Java Language Specification — Types, Values, and Variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html): tham số kiểu, parameterized types, subtype và wildcard.
+- [Java Language Specification — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): nguyên lý type erasure.
+- [Java SE API — `List`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): hợp đồng danh sách, `of` và `copyOf`.
+- [Java SE API — `Map`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): `getOrDefault`, `computeIfAbsent`, `merge`, `of` và `copyOf`.
+- [Dev.java — Generics](https://dev.java/learn/generics/): kiến thức generics áp dụng với Java hiện đại.
+
+> **Ghi nhớ:** Generic lồng nhau không tạo ra một loại collection đặc biệt; đó là cách kết hợp các hợp đồng kiểu đã có. Thiết kế tốt bắt đầu từ mô hình dữ liệu, giới hạn quyền sửa và tính an toàn kiểu ở **tất cả các tầng**.

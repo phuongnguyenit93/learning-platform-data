@@ -1,536 +1,403 @@
 # Mệnh đề, định nghĩa, giả thiết, định lý và chứng minh
 
-## 1. Năm thành phần của một lập luận có thể kiểm tra
+Trong chương **Bản đồ nền tảng toán**, bài học này thiết lập cách đọc và xây dựng một lập luận toán học: nhận diện điều đang được khẳng định, hiểu chính xác các thuật ngữ, xác định điều kiện được phép sử dụng, rồi chứng minh kết luận bằng những bước suy luận hợp lệ.
 
-Khi đọc một tài liệu thuật toán, bạn có thể gặp câu: “Với mảng đã sắp xếp tăng dần, thuật toán trả về đúng vị trí của phần tử cần tìm nếu phần tử đó tồn tại.” Để đánh giá câu này, cần biết “sắp xếp tăng dần” nghĩa là gì, đầu vào nào được chấp nhận, kết quả cụ thể phải thỏa điều gì và vì sao các bước xử lý bảo đảm kết quả đó.
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Năng lực cần rèn là lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. Những năng lực đó đều dựa trên việc phát biểu mệnh đề rõ ràng và chứng minh được điều mình khẳng định.
 
-Năm khái niệm trong bài giúp tách các vai trò ấy:
+Sau bài học, người học có thể:
 
-| Thành phần | Vai trò | Câu hỏi cần đặt |
-| --- | --- | --- |
-| Mệnh đề | Phát biểu có giá trị đúng hoặc sai trong ngữ cảnh xác định | Chính xác điều gì đang được khẳng định? |
-| Định nghĩa | Quy định ý nghĩa của thuật ngữ hoặc ký hiệu | Từ này được dùng theo điều kiện nào? |
-| Giả thiết | Điều kiện được chấp nhận khi xét một lập luận | Kết luận dựa vào những điều kiện gì? |
-| Định lý | Khẳng định toán học đã được chứng minh trong một hệ giả thiết | Kết quả nào có thể sử dụng khi thỏa điều kiện? |
-| Chứng minh | Chuỗi suy luận đưa từ giả thiết và kết quả đã biết đến kết luận | Từng bước suy ra từ đâu? |
+- Phân biệt mệnh đề, vị từ, định nghĩa, giả thiết và kết luận.
+- Đọc một phát biểu có lượng từ và xác định đúng miền giá trị.
+- Viết một định lý dưới dạng điều kiện và kết luận, đồng thời phân biệt chiều thuận, chiều đảo và mệnh đề tương đương.
+- Chọn cách chứng minh phù hợp, biết dùng phản ví dụ để bác bỏ phát biểu tổng quát.
+- Trình bày một chứng minh đủ căn cứ để người khác kiểm tra từng bước.
 
-Trong chương **Bản đồ nền tảng toán** của module `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`, các khái niệm này là công cụ đọc và viết những lập luận về dữ liệu, thuật toán và tính đúng đắn. Bạn sẽ dùng lại chúng khi học logic, tập hợp, quan hệ, hàm, quy nạp và toán rời rạc.
+## 1. Các thành phần của một lập luận toán học
 
-Mục tiêu của bài là giúp bạn đọc một phát biểu mà không trộn lẫn điều được quy ước với điều phải chứng minh, đồng thời tự viết được một lập luận ngắn có đủ miền xét, giả thiết và kết luận.
+Một lập luận thường bắt đầu bằng các khái niệm đã được định nghĩa và những mệnh đề được chấp nhận hoặc đã chứng minh. Từ đó, ta nêu giả thiết, suy luận và đi đến kết luận.
 
-## 2. Mệnh đề: điều có thể đúng hoặc sai
+| Thành phần | Vai trò | Câu hỏi cần trả lời |
+|---|---|---|
+| Mệnh đề | Phát biểu có giá trị đúng hoặc sai xác định | Ta đang khẳng định điều gì? |
+| Định nghĩa | Quy định chính xác ý nghĩa của một thuật ngữ | Thuật ngữ này có nghĩa là gì? |
+| Giả thiết | Điều kiện được cho hoặc tạm chấp nhận trong phạm vi lập luận | Ta được phép sử dụng điều gì? |
+| Kết luận | Điều cần suy ra từ giả thiết | Ta phải chứng minh điều gì? |
+| Định lý | Mệnh đề toán học được xác lập bằng chứng minh | Kết luận nào đã được chứng minh dưới những điều kiện nào? |
+| Chứng minh | Chuỗi suy luận hợp lệ từ căn cứ đến kết luận | Vì sao kết luận nhất thiết đúng? |
 
-### 2.1. Tính xác định quan trọng hơn việc ta đã biết đáp án
+Các thành phần này có liên hệ nhưng không thay thế cho nhau. Một định nghĩa làm rõ ý nghĩa của khái niệm; nó không tự động chứng minh mọi tính chất của khái niệm đó. Một giả thiết cho phép ta bắt đầu suy luận; nó không phải kết luận cần chứng minh. Một ví dụ minh họa cách phát biểu hoạt động; nó không thay thế chứng minh cho mọi trường hợp.
 
-Một **mệnh đề** là phát biểu có giá trị chân lý xác định: đúng hoặc sai, khi ngữ cảnh và ý nghĩa của các thuật ngữ đã được cố định.
+## 2. Mệnh đề và vị từ
+
+### 2.1. Mệnh đề là gì?
+
+**Mệnh đề** là một câu khẳng định mà trong một cách diễn giải và miền xét đã xác định, ta có thể xác định nó đúng hoặc sai. Theo logic cổ điển, mỗi mệnh đề có đúng một trong hai giá trị chân lý: đúng hoặc sai.
 
 Ví dụ:
 
-- “7 là số nguyên tố” là mệnh đề đúng.
-- “8 là số nguyên tố” là mệnh đề sai.
-- “Mảng `[2, 5, 5]` không giảm” là mệnh đề đúng nếu “không giảm” có định nghĩa thông thường.
+- “Số 8 là số chẵn” là mệnh đề đúng.
+- “Số 9 chia hết cho 2” là mệnh đề sai.
+- “Mọi số nguyên tố lớn hơn 2 đều là số lẻ” là mệnh đề đúng.
 
-Một phát biểu sai vẫn là mệnh đề. Từ “mệnh đề” không tự bảo đảm tính đúng.
+Các câu hỏi, câu mệnh lệnh hoặc câu cảm thán không phải mệnh đề vì chúng không khẳng định một điều có giá trị đúng hoặc sai. Chẳng hạn, “Hãy tính tổng hai số” là một yêu cầu, không phải mệnh đề.
 
-Ngược lại:
+Một câu có vẻ là câu khẳng định vẫn có thể chưa xác định được giá trị chân lý nếu thiếu ngữ cảnh. Chẳng hạn, “Số này rất lớn” chưa rõ “số này” là số nào và “rất lớn” được hiểu theo tiêu chí nào. Muốn dùng nó trong chứng minh, cần xác định đối tượng và tiêu chuẩn cụ thể.
 
-- “Hãy sắp xếp mảng” là yêu cầu, không khẳng định điều đúng hay sai.
-- “Thuật toán này rất tốt” chưa đủ chính xác nếu “tốt” chưa có tiêu chí.
-- “\(n\) là số chẵn” chưa phải một mệnh đề đóng nếu chưa xác định \(n\), miền xét hoặc lượng từ áp dụng cho \(n\).
+### 2.2. Vị từ và mệnh đề mở
 
-Một mệnh đề cũng có thể có giá trị chân lý mà người đọc chưa biết. Việc chưa biết cách chứng minh không làm phát biểu mất tư cách mệnh đề.
+Biểu thức chứa biến, chẳng hạn `P(x): x > 5`, thường được gọi là **vị từ** hoặc mệnh đề mở. Khi chưa biết `x` là gì và chưa lượng hóa biến, ta chưa thể kết luận biểu thức đúng hay sai.
 
-### 2.2. Phát biểu chứa biến thường là một vị từ
+Có hai cách thường dùng để biến vị từ thành mệnh đề:
 
-Ký hiệu:
+1. Thay biến bằng một giá trị cụ thể. `P(8)` là mệnh đề đúng, còn `P(3)` là mệnh đề sai.
+2. Dùng lượng từ để nói về các giá trị trong một miền xác định.
 
-\[
-E(n): \text{“}\,n\text{ là số chẵn”}, \qquad n \in \mathbb{Z}.
-\]
+Hai lượng từ cơ bản là:
 
-Đây là một vị từ theo \(n\). Ta có thể tạo mệnh đề bằng cách thay giá trị cụ thể:
+- `∀x ∈ S, P(x)`: với mọi phần tử `x` thuộc tập `S`, `P(x)` đúng.
+- `∃x ∈ S, P(x)`: tồn tại ít nhất một phần tử `x` thuộc tập `S` sao cho `P(x)` đúng.
 
-\[
-E(6) \quad \text{hoặc} \quad E(7),
-\]
+Ví dụ, `∀n ∈ ℤ, n² ≥ 0` là mệnh đề đúng. Mệnh đề `∃n ∈ ℤ, n² = 2` là sai vì không có số nguyên nào bình phương bằng 2.
 
-hoặc bằng cách dùng lượng từ:
+**Miền giá trị là một phần của phát biểu.** Câu “mọi số đều có căn bậc hai” có thể đúng nếu “số” chỉ các số thực không âm và nói về căn bậc hai chính; nó sai nếu miền là toàn bộ số thực. Khi phát biểu định lý, phải ghi rõ miền đang xét hoặc xác định miền đó bằng ngữ cảnh không gây nhầm lẫn.
 
-\[
-\forall n \in \mathbb{Z},\ E(n)
-\]
+### 2.3. Thứ tự lượng từ làm thay đổi ý nghĩa
 
-là mệnh đề sai, còn:
+Không thể tùy ý đổi vị trí các lượng từ. Xét hai phát biểu:
 
 \[
-\exists n \in \mathbb{Z},\ E(n)
+\forall x \in \mathbb{Z},\; \exists y \in \mathbb{Z}: y > x
 \]
 
-là mệnh đề đúng.
+Phát biểu này đúng: với mỗi số nguyên `x`, ta chọn được `y = x + 1`.
 
-Miền xét là một phần của phát biểu. Chẳng hạn “mọi \(x\) đều có \(x^2 \ge 0\)” là phát biểu quen thuộc khi \(x\) là số thực, nhưng không nên tự mang quan hệ thứ tự đó sang một miền chưa định nghĩa phép so sánh tương ứng.
-
-### 2.3. Lượng từ có thể thay đổi toàn bộ nội dung
-
-Hai câu sau đều nói về số nguyên nhưng có ý nghĩa khác nhau:
+Trong khi đó,
 
 \[
-\forall n \in \mathbb{Z},\ \exists m \in \mathbb{Z}: m>n.
+\exists y \in \mathbb{Z},\; \forall x \in \mathbb{Z}: y > x
 \]
 
-Với mỗi số nguyên \(n\), có thể chọn một số nguyên lớn hơn nó, chẳng hạn \(m=n+1\). Câu này đúng; giá trị \(m\) được phép phụ thuộc vào \(n\).
+là sai: không có một số nguyên cố định nào lớn hơn tất cả số nguyên.
+
+Khi đọc đặc tả trong khoa học máy tính, thứ tự lượng từ có thể quyết định yêu cầu đang nói về một giá trị dùng chung cho mọi đầu vào hay một giá trị có thể thay đổi theo từng đầu vào.
+
+## 3. Định nghĩa: cố định ý nghĩa của thuật ngữ
+
+**Định nghĩa** quy định một thuật ngữ toán học được hiểu chính xác như thế nào trong phạm vi đang xét. Định nghĩa giúp loại bỏ cách hiểu mơ hồ và cho phép thay một khái niệm bằng điều kiện hình thức tương ứng khi lập luận.
+
+Ví dụ, với `n ∈ ℤ`:
+
+- `n` là **số chẵn** khi và chỉ khi tồn tại `k ∈ ℤ` sao cho `n = 2k`.
+- `n` là **số lẻ** khi và chỉ khi tồn tại `k ∈ ℤ` sao cho `n = 2k + 1`.
+
+Từ định nghĩa số chẵn, khi biết `n` chẵn, ta được phép viết `n = 2k` với một số nguyên `k`. Đây là bước chuyển từ ngôn ngữ thông thường sang biểu thức có thể thao tác trong chứng minh.
+
+Một định nghĩa tốt cần:
+
+- Nêu rõ đối tượng đang được định nghĩa và miền xét.
+- Đưa ra điều kiện đủ chính xác để kiểm tra một đối tượng có thuộc khái niệm hay không.
+- Tránh dùng chính thuật ngữ đang định nghĩa theo cách khiến lập luận vòng quanh.
+- Dùng ký hiệu nhất quán và giải thích các biến, tập hợp xuất hiện trong định nghĩa.
+
+Ví dụ về hàm đơn ánh: hàm `f: A → B` là **đơn ánh** nếu
 
 \[
-\exists m \in \mathbb{Z},\ \forall n \in \mathbb{Z}: m>n.
+\forall x_1, x_2 \in A,\quad f(x_1) = f(x_2) \Rightarrow x_1 = x_2.
 \]
 
-Câu này đòi một số nguyên duy nhất lớn hơn mọi số nguyên. Nó sai vì có thể chọn \(n=m+1\).
+Định nghĩa này nói rằng hai đầu vào có cùng đầu ra thì phải là cùng một đầu vào. Khi chứng minh một hàm đơn ánh, ta cần bắt đầu từ điều kiện `f(x₁) = f(x₂)` và suy ra `x₁ = x₂`.
 
-Khi đọc phát biểu về chương trình, cần phân biệt tương tự giữa “với mỗi đầu vào, có một kết quả phù hợp” và “có một kết quả dùng được cho mọi đầu vào”.
+Định nghĩa thường không được chứng minh như một định lý; nó thiết lập cách dùng thuật ngữ. Tuy vậy, các tính chất được suy ra từ định nghĩa vẫn cần lập luận. Ví dụ, sau khi định nghĩa số chẵn, mệnh đề “tổng hai số chẵn là số chẵn” vẫn cần được chứng minh.
 
-## 3. Định nghĩa: cố định ý nghĩa để có thể suy luận
+## 4. Giả thiết và kết luận
 
-### 3.1. Định nghĩa thường nêu điều kiện cần và đủ
-
-Định nghĩa số chẵn trên số nguyên:
-
-> Một số nguyên \(n\) được gọi là chẵn nếu và chỉ nếu tồn tại số nguyên \(k\) sao cho \(n=2k\).
-
-Ký hiệu:
-
-\[
-\operatorname{Even}(n)
-\iff
-\exists k\in\mathbb{Z}:n=2k.
-\]
-
-Dấu \(\iff\) cho phép dùng định nghĩa theo hai chiều:
-
-- Từ việc \(n\) chẵn, suy ra tồn tại một số nguyên \(k\) với \(n=2k\).
-- Nếu tìm được một số nguyên \(k\) với \(n=2k\), kết luận \(n\) chẵn.
-
-Định nghĩa không chỉ là mô tả gần đúng. Nó tạo ra tiêu chuẩn chính xác để áp dụng thuật ngữ.
-
-### 3.2. Ví dụ và định nghĩa có vai trò khác nhau
-
-Các số 0, 2, 4 và \(-6\) là những ví dụ về số chẵn. Danh sách này không thay thế định nghĩa vì không mô tả được tất cả số chẵn và không nói rõ cơ sở nhận biết.
-
-Tương tự, đưa ba ví dụ về mảng đã sắp xếp không đủ để định nghĩa khái niệm đó. Với dãy \(a_0,\ldots,a_{n-1}\), có thể định nghĩa **không giảm** bằng:
-
-\[
-\forall i,j\in\mathbb{Z},\quad
-0\le i<j<n \Rightarrow a_i\le a_j.
-\]
-
-Còn **tăng nghiêm ngặt** sử dụng \(a_i<a_j\). Theo hai định nghĩa này:
-
-- `[2, 2, 5]` không giảm.
-- `[2, 2, 5]` không tăng nghiêm ngặt.
-
-Nếu tài liệu chỉ nói “tăng dần”, cần kiểm tra tác giả dùng theo nghĩa nào. Sự khác biệt này ảnh hưởng đến xử lý phần tử trùng, tiền điều kiện của thuật toán và ca kiểm thử.
-
-### 3.3. Một định nghĩa hữu ích cần rõ miền và tránh vòng tròn
-
-Định nghĩa “số chẵn là số không lẻ” chỉ hữu ích khi “lẻ” đã có nghĩa độc lập. Nếu tiếp tục định nghĩa “số lẻ là số không chẵn”, cả hai không cung cấp tiêu chuẩn để bắt đầu suy luận.
-
-Khi gặp một định nghĩa, hãy kiểm tra:
-
-1. Đối tượng thuộc miền nào?
-2. Những thuật ngữ dùng trong định nghĩa đã được hiểu chưa?
-3. Điều kiện có phân loại được các trường hợp biên không?
-4. Các ví dụ đang được nêu là minh họa hay là điều kiện đầy đủ?
-
-Một số ký hiệu có nhiều quy ước. Chẳng hạn có tài liệu dùng \(\mathbb{N}\) gồm cả 0, tài liệu khác bắt đầu từ 1. Bài này dùng \(\mathbb{N}_0=\{0,1,2,\ldots\}\) khi cần nói rõ các số nguyên không âm.
-
-### 3.4. Không tùy ý đổi nghĩa trong khi chứng minh
-
-Nếu bắt đầu bằng “mảng không giảm” rồi dùng bước “hai phần tử đứng ở hai vị trí khác nhau luôn có giá trị khác nhau”, ta đã đưa thêm tính chất không có trong định nghĩa. Mảng `[2, 2, 5]` cho thấy bước đó không hợp lệ.
-
-Nhiều lỗi suy luận xuất hiện khi người viết dùng trực giác mạnh hơn điều mà định nghĩa thật sự cho phép.
-
-## 4. Giả thiết: phạm vi mà kết luận dựa vào
-
-### 4.1. Giả thiết không phải điều được chứng minh trong chính bước đó
-
-Xét phát biểu:
-
-> Nếu \(a,b\) là hai số nguyên chẵn thì \(a+b\) là số chẵn.
-
-Giả thiết gồm:
-
-- \(a,b \in \mathbb{Z}\).
-- \(a\) chẵn.
-- \(b\) chẵn.
-
-Kết luận là \(a+b\) chẵn.
-
-Trong chứng minh phát biểu này, ta được phép dùng các giả thiết, nhưng không được tự giả sử kết luận đúng để rồi khẳng định đã chứng minh nó.
-
-Đặt \(P\) là toàn bộ giả thiết và \(Q\) là kết luận. Phát biểu có dạng:
+**Giả thiết** là điều kiện được cho hoặc được tạm chấp nhận trong một lập luận. **Kết luận** là điều cần suy ra. Với một phát biểu dạng “nếu `P` thì `Q`”, ta viết:
 
 \[
 P \Rightarrow Q.
 \]
 
-Muốn áp dụng kết quả cho một trường hợp cụ thể, phải kiểm tra rằng trường hợp đó thỏa \(P\).
-
-### 4.2. Giả thiết là phần nội dung của định lý
-
-Định lý “mọi số thực dương đều có nghịch đảo dương” không áp dụng cho 0. Loại 0 khỏi miền không phải một chi tiết có thể bỏ qua.
-
-Trong thuật toán, tiền điều kiện có vai trò tương tự. Ví dụ:
-
-- Tìm phần tử nhỏ nhất theo cách khởi tạo từ phần tử đầu cần mảng không rỗng.
-- Tìm kiếm nhị phân cần thứ tự dữ liệu phù hợp với phép so sánh đang dùng.
-- Chia một đại lượng cho số lượng phần tử cần kiểm tra mẫu số khác 0.
-
-Nếu thiếu tiền điều kiện, ta có thể cố chứng minh một khẳng định vốn sai trên một phần của miền đầu vào.
-
-### 4.3. Điều kiện đủ, điều kiện cần và hai chiều
-
-Với \(P\Rightarrow Q\):
-
-- \(P\) là điều kiện đủ để có \(Q\).
-- \(Q\) là điều kiện cần của \(P\).
-
-Ví dụ, với số nguyên \(n\):
+Ở đây `P` là giả thiết và `Q` là kết luận. Một định lý có thể có nhiều giả thiết:
 
 \[
-4\mid n \Rightarrow 2\mid n.
+(P_1 \land P_2 \land \cdots \land P_k) \Rightarrow Q.
 \]
 
-Chia hết cho 4 đủ để bảo đảm chia hết cho 2. Nhưng chiều ngược lại sai: \(n=6\) chia hết cho 2 mà không chia hết cho 4.
-
-Khi viết \(P\iff Q\), cần chứng minh cả \(P\Rightarrow Q\) và \(Q\Rightarrow P\). Chứng minh một chiều chưa đủ.
-
-### 4.4. Khi giả thiết không thỏa, định lý không đưa ra bảo đảm cho trường hợp đó
-
-Nếu mảng đầu vào chưa sắp xếp, không thể dùng định lý về tính đúng đắn của tìm kiếm nhị phân trên mảng đã sắp xếp để bảo đảm kết quả. Tuy vậy, điều này không có nghĩa chương trình nhất thiết sai ở mọi mảng chưa sắp xếp. Nó có thể tình cờ trả đúng ở một số trường hợp.
-
-Phân biệt “không được bảo đảm” với “chắc chắn sai” giúp đọc đúng phạm vi của một kết quả.
-
-Về logic, một mệnh đề kéo theo \(P\Rightarrow Q\) chỉ sai khi \(P\) đúng và \(Q\) sai. Vì thế, muốn đưa phản ví dụ cho một định lý dạng kéo theo, phải tìm trường hợp thỏa giả thiết nhưng vi phạm kết luận.
-
-## 5. Định lý: khẳng định đi kèm cơ sở chứng minh
-
-### 5.1. Một định lý cần nói được đang xét điều gì
-
-Một cách trình bày rõ ràng là:
-
-> **Định lý.** Với mọi \(a,b\in\mathbb{Z}\), nếu \(a\) và \(b\) đều chẵn thì \(a+b\) chẵn.
-
-Phát biểu này xác định miền, lượng từ, giả thiết và kết luận. Nó không chỉ nói “tổng số chẵn là chẵn” rồi để người đọc tự đoán có bao nhiêu số và đang xét phép cộng trong miền nào.
-
-Trong ngữ cảnh này, định lý là một khẳng định đã được chứng minh từ các định nghĩa, giả thiết và kết quả được chấp nhận trước đó.
-
-### 5.2. Mệnh đề, bổ đề và hệ quả trong cách tổ chức tài liệu
-
-Ngoài nghĩa logic “phát biểu đúng hoặc sai”, từ **mệnh đề** cũng thường được dùng làm nhãn cho một kết quả toán học đã chứng minh. Cần dựa vào ngữ cảnh để phân biệt hai cách dùng.
-
-| Nhãn | Cách dùng thường gặp |
-| --- | --- |
-| Định lý | Kết quả được nhấn mạnh trong cách tổ chức nội dung |
-| Mệnh đề | Một kết quả toán học được phát biểu và chứng minh |
-| Bổ đề | Kết quả hỗ trợ cho một chứng minh khác |
-| Hệ quả | Kết quả suy ra tương đối trực tiếp từ kết quả đã có |
-
-Các nhãn này diễn tả vai trò trình bày, không tạo ra những cấp độ đúng khác nhau. Một bổ đề được dùng trong chứng minh cũng phải có lập luận hợp lệ.
-
-**Giả thuyết** là một điều khác: đó là khẳng định được đề xuất là đúng nhưng chưa được chứng minh trong bối cảnh đang xét. Không nên nhầm “giả thuyết” với “giả thiết”, vốn là điều kiện được đặt ra cho một lập luận.
-
-## 6. Chứng minh: mỗi bước cần có lý do
-
-### 6.1. Một chứng minh trực tiếp hoàn chỉnh
-
-Ta chứng minh định lý về tổng hai số chẵn.
-
-**Giả thiết:** \(a,b\in\mathbb{Z}\), \(a\) chẵn, \(b\) chẵn.
-
-**Cần chứng minh:** \(a+b\) chẵn.
-
-**Chứng minh:** Theo định nghĩa số chẵn, tồn tại \(r,s\in\mathbb{Z}\) sao cho:
-
-\[
-a=2r,\qquad b=2s.
-\]
-
-Do đó:
-
-\[
-a+b=2r+2s=2(r+s).
-\]
-
-Vì số nguyên đóng với phép cộng, \(r+s\in\mathbb{Z}\). Vậy \(a+b\) bằng hai lần một số nguyên, nên \(a+b\) chẵn theo định nghĩa. Kết thúc chứng minh.
-
-Mỗi bước có một cơ sở:
-
-| Bước | Cơ sở |
-| --- | --- |
-| Viết \(a=2r\), \(b=2s\) với \(r,s\) nguyên | Giả thiết và định nghĩa số chẵn |
-| Biến đổi tổng thành \(2(r+s)\) | Tính chất đại số của số nguyên |
-| Xác nhận \(r+s\) là số nguyên | Tính đóng của phép cộng trên số nguyên |
-| Kết luận tổng chẵn | Định nghĩa số chẵn theo chiều ngược lại |
-
-Việc dùng hai ký hiệu \(r\) và \(s\) là có chủ ý. Giả thiết không nói hai số chẵn phải có cùng một nửa. Nếu viết \(a=2k\) và \(b=2k\) mà không có căn cứ, ta đã vô tình thêm điều kiện \(a=b\).
-
-### 6.2. Chứng minh tổng quát khác với kiểm tra ví dụ
-
-Tính:
-
-\[
-2+4=6,\qquad 8+10=18
-\]
-
-cho hai ví dụ phù hợp với định lý. Chúng chưa bao phủ mọi cặp số nguyên chẵn.
-
-Chứng minh ở trên dùng các số nguyên tùy ý \(r,s\), nên không phụ thuộc vào việc chọn một cặp cụ thể. Từ “tùy ý” không có nghĩa được thay đổi điều kiện; nó có nghĩa phần tử được chọn bất kỳ trong miền và vẫn thỏa các giả thiết đã nêu.
-
-### 6.3. Chứng minh có thể dùng kết quả đã biết
-
-Không cần chứng minh lại toàn bộ đại số từ đầu trong mỗi bài. Ta có thể dùng các tính chất đã được chấp nhận trong ngữ cảnh, chẳng hạn tính phân phối và tính đóng của số nguyên.
-
-Tuy nhiên, nếu đang chứng minh một kết quả \(T\), không được sử dụng \(T\) hoặc một kết quả chỉ được chứng minh dựa vào \(T\) như thể chúng đã độc lập được thiết lập. Đó là suy luận vòng tròn.
-
-## 7. Chọn phương pháp chứng minh phù hợp với dạng phát biểu
-
-### 7.1. Chứng minh trực tiếp
-
-Với \(P\Rightarrow Q\), bắt đầu từ \(P\), khai triển định nghĩa và dùng các kết quả đã biết để đi đến \(Q\). Chứng minh tổng hai số chẵn là một ví dụ.
-
-Cách này thường phù hợp khi định nghĩa của giả thiết cung cấp ngay những đối tượng cần cho kết luận.
-
-### 7.2. Chứng minh bằng phản đảo
-
-Mệnh đề:
-
-\[
-P\Rightarrow Q
-\]
-
-tương đương với:
-
-\[
-\neg Q\Rightarrow\neg P.
-\]
-
-Ví dụ cần chứng minh: với \(n\in\mathbb{Z}\), nếu \(n^2\) chẵn thì \(n\) chẵn.
-
-Ta chứng minh phản đảo: nếu \(n\) lẻ thì \(n^2\) lẻ. Viết \(n=2k+1\) với \(k\in\mathbb{Z}\):
-
-\[
-n^2=(2k+1)^2=4k^2+4k+1=2(2k^2+2k)+1.
-\]
-
-Vì \(2k^2+2k\) là số nguyên, \(n^2\) lẻ. Trên số nguyên, mỗi số hoặc chẵn hoặc lẻ, nên đây chính là phản đảo cần chứng minh.
-
-Phản đảo không phải mệnh đề đảo. Từ \(P\Rightarrow Q\), không được tự suy ra \(Q\Rightarrow P\).
-
-### 7.3. Chứng minh bằng phản chứng
-
-Để chứng minh một khẳng định, giả sử nó sai rồi suy ra mâu thuẫn với giả thiết hoặc kết quả đã biết.
-
-Ví dụ: không có số nguyên lớn nhất.
-
-Giả sử tồn tại số nguyên lớn nhất \(M\). Vì \(M+1\) cũng là số nguyên và \(M+1>M\), điều này mâu thuẫn với tính lớn nhất của \(M\). Vậy giả sử ban đầu sai.
-
-Khi dùng phản chứng, cần chỉ rõ mâu thuẫn là gì. Cảm giác “kết quả này có vẻ vô lý” chưa phải một bước chứng minh.
-
-### 7.4. Chứng minh một phát biểu tồn tại
-
-Để chứng minh \(\exists x\in D:P(x)\), có thể đưa ra một phần tử cụ thể của \(D\) và kiểm tra \(P\).
-
-Ví dụ: tồn tại số nguyên chẵn lớn hơn 10. Chọn \(x=12\); vì \(12=2\cdot6\) và \(12>10\), ta có một nhân chứng hợp lệ.
-
-Một số nguyên ngẫu nhiên không đủ. Phần tử được đưa ra phải thuộc đúng miền và thỏa toàn bộ điều kiện.
-
-### 7.5. Bác bỏ một phát biểu phổ quát bằng phản ví dụ
-
-Xét phát biểu sai:
-
-> Với mọi \(a,b\in\mathbb{Z}\), nếu \(a+b\) chẵn thì \(a\) và \(b\) đều chẵn.
-
-Chọn \(a=1\), \(b=3\). Khi đó \(a+b=4\) chẵn, nhưng cả hai số đều lẻ. Trường hợp này thỏa giả thiết và làm kết luận sai, nên là phản ví dụ.
-
-Phản ví dụ bác bỏ phát biểu trên; nó không tự chứng minh một định lý thay thế. Nếu sửa kết luận thành “\(a,b\) cùng tính chẵn lẻ”, phát biểu mới vẫn cần chứng minh riêng.
-
-### 7.6. Quy nạp khi phát biểu gắn với kích thước tự nhiên
-
-Để chứng minh một tính chất \(P(n)\) với mọi \(n\in\mathbb{N}_0\), dạng quy nạp cơ bản gồm:
-
-1. Chứng minh \(P(0)\).
-2. Với \(k\in\mathbb{N}_0\) tùy ý, giả sử \(P(k)\) đúng và chứng minh \(P(k+1)\).
-3. Kết luận \(P(n)\) đúng với mọi \(n\in\mathbb{N}_0\).
-
-Giả thiết quy nạp là giả thiết tạm thời trong bước 2, không phải tự giả sử toàn bộ điều cần chứng minh. Cơ sở và bước chuyển kết hợp mới tạo thành chứng minh.
+Điều này có nghĩa là nếu tất cả điều kiện `P₁, P₂, ..., Pₖ` cùng đúng thì `Q` phải đúng.
 
 Ví dụ:
 
-\[
-\sum_{i=1}^{n}i=\frac{n(n+1)}{2}.
-\]
+> Nếu `n` là số nguyên chẵn thì `n²` là số nguyên chẵn.
 
-Với \(n=0\), tổng rỗng bằng 0. Nếu công thức đúng với \(k\), thì:
+Giả thiết là `n ∈ ℤ` và `n` chẵn. Kết luận là `n²` chẵn. Điều kiện `n ∈ ℤ` rất quan trọng vì khái niệm chẵn/lẻ trong phát biểu này được định nghĩa cho số nguyên.
 
-\[
-\sum_{i=1}^{k+1}i
-=\frac{k(k+1)}{2}+(k+1)
-=\frac{(k+1)(k+2)}{2}.
-\]
+Khi phát biểu một định lý, hãy kiểm tra:
 
-Đây là công thức ở \(k+1\), nên quy nạp hoàn tất.
+1. Đối tượng thuộc miền nào: số nguyên, số thực, tập hợp, đồ thị hay cấu trúc khác?
+2. Những điều kiện nào phải đúng trước khi áp dụng định lý?
+3. Kết luận chính xác là gì? Có đang khẳng định mạnh hơn điều đã được giả thiết cho phép không?
+4. Có điều kiện ngầm nào như mẫu số khác 0, tập không rỗng hoặc đồ thị hữu hạn cần được nêu ra không?
 
-## 8. Áp dụng vào tính đúng đắn của một chương trình
+Không được bỏ qua giả thiết khi áp dụng định lý. Nếu một định lý chỉ đúng cho số nguyên dương, ta không thể tự động dùng nó cho mọi số thực.
 
-### 8.1. Từ giả thiết và kết luận đến hợp đồng của thuật toán
+## 5. Định lý và các dạng phát biểu logic
 
-Xét thuật toán cộng các số từ 1 đến \(n\). Ta làm việc với số nguyên toán học có độ chính xác tùy ý.
+**Định lý** là một mệnh đề toán học đã được chứng minh từ các định nghĩa, tiên đề, giả thiết và kết quả đã được xác lập trước đó. Một phát biểu chưa có chứng minh có thể là phỏng đoán, nhưng chưa nên trình bày như một định lý đã được thiết lập.
 
-**Tiền điều kiện:** \(n\in\mathbb{N}_0\).
+Trong tài liệu toán học, một số tên gọi thường gặp là:
 
-**Hậu điều kiện:** thuật toán trả về \(n(n+1)/2\).
+- **Bổ đề (lemma):** kết quả trung gian được chứng minh để hỗ trợ chứng minh kết quả khác.
+- **Định lý (theorem):** kết quả được xem là quan trọng hoặc cần sử dụng độc lập.
+- **Hệ quả (corollary):** kết quả suy ra tương đối trực tiếp từ một định lý đã có.
+- **Mệnh đề (proposition):** một kết quả có chứng minh, thường có phạm vi hoặc vai trò nhỏ hơn định lý chính trong tài liệu.
 
-```text
-k ← 0
-s ← 0
-while k < n:
-    k ← k + 1
-    s ← s + k
-return s
-```
+Các tên gọi này mô tả vai trò trình bày; tất cả kết quả được khẳng định là đúng đều cần có căn cứ hợp lệ.
 
-Đây là mã giả. Khi chuyển sang Java hoặc ngôn ngữ khác, còn phải kiểm tra kiểu số, giới hạn biểu diễn và hành vi khi tràn số.
+### 5.1. Mệnh đề kéo theo
 
-### 8.2. Bất biến là mệnh đề đúng ở những điểm được xác định
+Mệnh đề `P ⇒ Q` chỉ sai trong trường hợp `P` đúng nhưng `Q` sai. Khi `P` sai, phát biểu kéo theo vẫn được xem là đúng trong logic cổ điển. Vì vậy, một định lý có điều kiện không khẳng định `Q` đúng trong mọi hoàn cảnh; nó chỉ đảm bảo `Q` khi các giả thiết `P` được thỏa mãn.
 
-Tại đầu mỗi lần kiểm tra điều kiện `while`, chọn bất biến:
+Ví dụ:
 
-\[
-0\le k\le n
-\quad\land\quad
-s=\frac{k(k+1)}{2}.
-\]
+> Nếu một số nguyên chia hết cho 4 thì số đó chẵn.
 
-Để dùng bất biến, cần ba phần:
+Phát biểu đúng. Tuy nhiên, chiều đảo “nếu một số nguyên chẵn thì số đó chia hết cho 4” sai, vì số `2` là số chẵn nhưng không chia hết cho `4`.
 
-**Khởi tạo.** Ban đầu \(k=0\), \(s=0\). Vì \(n\ge0\), cả hai vế của bất biến đúng.
+Do đó, từ `P ⇒ Q` không được tự động suy ra `Q ⇒ P`.
 
-**Duy trì.** Giả sử bất biến đúng và \(k<n\). Gọi giá trị cũ của \(k\) là \(r\). Sau hai phép gán:
+### 5.2. Mệnh đề tương đương
+
+Ký hiệu `P ⇔ Q` có nghĩa là cả hai chiều đều đúng:
 
 \[
-k=r+1,
-\qquad
-s=\frac{r(r+1)}{2}+(r+1)
-=\frac{(r+1)(r+2)}{2}.
+P \Leftrightarrow Q
+\quad\text{tương đương với}\quad
+(P \Rightarrow Q) \land (Q \Rightarrow P).
 \]
 
-Đó là \(s=k(k+1)/2\) với giá trị mới của \(k\). Vì \(r,n\) nguyên và \(r<n\), ta cũng có \(r+1\le n\), nên bất biến được giữ.
+Ta nói `P` là điều kiện đủ của `Q` và `Q` là điều kiện cần của `P` khi `P ⇒ Q`. Nếu `P ⇔ Q`, mỗi điều kiện vừa cần vừa đủ cho điều kiện còn lại.
 
-**Khi thoát.** Điều kiện vòng lặp sai cho \(k\ge n\), trong khi bất biến cho \(k\le n\). Vậy \(k=n\), suy ra:
+Ví dụ, với số nguyên `n`, phát biểu “`n` chẵn khi và chỉ khi `n²` chẵn” cần được chứng minh theo hai chiều:
+
+- Nếu `n` chẵn thì `n²` chẵn.
+- Nếu `n²` chẵn thì `n` chẵn.
+
+Chứng minh một chiều chưa đủ để kết luận hai mệnh đề tương đương.
+
+### 5.3. Phủ định của mệnh đề có lượng từ
+
+Phủ định của lượng từ phổ quát và tồn tại được xác định như sau:
 
 \[
-s=\frac{n(n+1)}{2}.
+\neg(\forall x \in S, P(x)) \equiv \exists x \in S: \neg P(x),
 \]
-
-### 8.3. Kết quả đúng còn cần thuật toán dừng
-
-Bất biến giúp chứng minh rằng nếu vòng lặp kết thúc thì kết quả đúng. Để bảo đảm thuật toán thực sự trả kết quả, xét đại lượng:
 
 \[
-V=n-k.
+\neg(\exists x \in S: P(x)) \equiv \forall x \in S, \neg P(x).
 \]
 
-Tại đầu mỗi lần lặp, \(V\) là số nguyên dương; sau một lần lặp, nó giảm một đơn vị. Nó không thể giảm mãi trong tập số nguyên không âm. Vì vậy vòng lặp dừng.
+Vì thế, để bác bỏ phát biểu “mọi phần tử của `S` đều có tính chất `P`”, chỉ cần tìm một phần tử thuộc `S` không có tính chất đó. Phần tử ấy được gọi là **phản ví dụ**.
 
-Phần “nếu kết thúc thì đúng” là tính đúng đắn bộ phận. Kết hợp với sự kết thúc, ta có tính đúng đắn toàn phần trong mô hình đã nêu.
+## 6. Chứng minh là gì?
 
-Ở đây, các khái niệm của bài cùng xuất hiện:
+**Chứng minh** là một chuỗi hữu hạn các bước suy luận hợp lệ, trong đó mỗi bước dựa trên giả thiết, định nghĩa, tiên đề, quy tắc logic hoặc kết quả đã được chứng minh. Chuỗi suy luận phải đủ để người đọc thấy kết luận không thể sai nếu các căn cứ ban đầu đúng.
 
-- Định nghĩa và phép toán xác định ý nghĩa các ký hiệu.
-- Giả thiết xác định miền đầu vào.
-- Bất biến và hậu điều kiện là các mệnh đề về trạng thái.
-- Chứng minh giải thích vì sao từng trạng thái dẫn tới kết quả đúng.
-- Định lý về thuật toán là khẳng định tổng quát mà toàn bộ lập luận thiết lập.
+Một chứng minh không chỉ là lời giải thích trực giác. Hình vẽ, dữ liệu thực nghiệm hoặc nhiều ví dụ có thể giúp hình thành phỏng đoán, nhưng tự chúng không chứng minh một phát biểu đúng với mọi đối tượng trong miền xét.
 
-## 9. Những lỗi khiến lập luận không còn hợp lệ
+### 6.1. Chứng minh trực tiếp
 
-### 9.1. Đảo chiều kéo theo mà không chứng minh
+Để chứng minh `P ⇒ Q` trực tiếp, ta giả sử `P` đúng rồi dùng định nghĩa và các kết quả đã biết để suy ra `Q`.
 
-“Tất cả số chia hết cho 4 đều chẵn; \(n\) chẵn; vậy \(n\) chia hết cho 4” là suy luận sai. Số 6 là phản ví dụ.
+**Ví dụ: Tổng hai số nguyên chẵn là số chẵn.**
 
-Tương tự, “lỗi X làm yêu cầu thất bại” không có nghĩa mọi yêu cầu thất bại đều do lỗi X.
+Giả sử `a` và `b` là hai số nguyên chẵn. Theo định nghĩa, tồn tại `k, m ∈ ℤ` sao cho `a = 2k` và `b = 2m`. Khi đó:
 
-### 9.2. Thêm điều kiện ngầm
+\[
+a + b = 2k + 2m = 2(k + m).
+\]
 
-Trong chứng minh tổng hai số chẵn, dùng cùng một \(k\) cho cả hai số có thể vô tình chỉ xét hai số bằng nhau. Trong thuật toán, giả định dữ liệu duy nhất khi đặc tả cho phép trùng cũng làm miền được chứng minh nhỏ hơn miền yêu cầu.
+Vì `k + m ∈ ℤ`, tổng `a + b` có dạng `2t` với `t ∈ ℤ`. Theo định nghĩa, `a + b` là số chẵn. Vậy tổng hai số nguyên chẵn luôn là số chẵn.
 
-### 9.3. Bỏ qua trường hợp biên
+Điểm quan trọng của chứng minh là sử dụng đúng định nghĩa số chẵn và xác nhận `k + m` vẫn thuộc miền số nguyên.
 
-Một chứng minh tổng quát cần bao phủ cả các trường hợp thuộc miền như \(n=0\), tập rỗng hoặc một phần tử. Nếu định lý chỉ áp dụng cho đầu vào không rỗng, phải nêu rõ thay vì âm thầm loại trường hợp đó trong chứng minh.
+### 6.2. Chứng minh phản đảo
 
-### 9.4. Dùng hình vẽ hoặc chạy thử thay cho bước suy luận
+Để chứng minh `P ⇒ Q`, ta có thể chứng minh mệnh đề phản đảo `¬Q ⇒ ¬P`. Hai mệnh đề này tương đương về mặt logic.
 
-Hình vẽ và kết quả chạy thử có thể giúp dự đoán một định lý hoặc tìm phản ví dụ. Để kết luận cho toàn bộ miền, cần giải thích tính chất nào khiến kết quả không phụ thuộc vào những trường hợp đã vẽ hoặc chạy.
+**Ví dụ: Nếu `n²` là số nguyên lẻ thì `n` là số nguyên lẻ.**
 
-### 9.5. Chứng minh mô hình nhưng quên đối chiếu cài đặt
+Ta chứng minh phản đảo: nếu `n` chẵn thì `n²` chẵn. Giả sử `n = 2k` với `k ∈ ℤ`. Khi đó:
 
-Công thức \(n(n+1)/2\) đúng trên số nguyên toán học. Một biểu thức chương trình tính `n * (n + 1) / 2` có thể tràn ở phép nhân trung gian, ngay cả khi ý tưởng toán học đúng.
+\[
+n^2 = (2k)^2 = 4k^2 = 2(2k^2).
+\]
 
-Lập luận về mã cần kết nối giả thiết toán học với ngữ nghĩa thật của kiểu dữ liệu và phép toán được dùng.
+Vì `2k²` là số nguyên nên `n²` chẵn. Do đó, theo tính tương đương giữa mệnh đề và phản đảo, nếu `n²` lẻ thì `n` không chẵn. Mọi số nguyên đều chẵn hoặc lẻ, nên `n` lẻ.
 
-## 10. Cách đọc và viết một lập luận ngắn
+### 6.3. Chứng minh phản chứng
 
-Khi đọc một kết quả, hãy đánh dấu theo trình tự:
+Trong chứng minh phản chứng, ta giả sử điều cần chứng minh là sai, rồi suy ra một mâu thuẫn với giả thiết, định nghĩa hoặc kết quả đã biết. Vì giả sử phủ định dẫn đến mâu thuẫn, kết luận ban đầu phải đúng.
 
-1. **Miền:** đối tượng là số nguyên, số thực, tập hữu hạn hay mảng?
-2. **Thuật ngữ:** định nghĩa nào đang được sử dụng?
-3. **Phạm vi:** phát biểu cho mọi đối tượng hay chỉ khẳng định tồn tại?
-4. **Giả thiết:** điều gì phải đúng trước khi áp dụng?
-5. **Kết luận:** điều chính xác cần đạt là gì?
-6. **Cơ sở suy luận:** từng bước dùng định nghĩa, giả thiết hoặc kết quả nào?
-7. **Trường hợp biên:** có trường hợp thuộc miền chưa được bao phủ không?
+Khi cần chứng minh `P ⇒ Q`, ta có thể giả sử `P` đúng và `Q` sai, sau đó tìm mâu thuẫn. Cần chỉ rõ mâu thuẫn nằm ở đâu; chỉ nói “điều này vô lý” mà không giải thích thì chưa phải một chứng minh hoàn chỉnh.
 
-Khi viết, có thể dùng mẫu:
+### 6.4. Chứng minh theo trường hợp
 
-> Xét đối tượng tùy ý thuộc miền … và thỏa các giả thiết … . Theo định nghĩa …, ta có … . Từ … suy ra … . Điều này chính là kết luận cần chứng minh.
+Nếu miền xét được chia thành các trường hợp bao phủ mọi khả năng, ta có thể chứng minh kết luận trong từng trường hợp. Cần xác nhận hai điều:
 
-Mẫu chỉ giúp tổ chức. Nếu một bước không có cơ sở hợp lệ, câu văn theo đúng mẫu cũng không biến nó thành chứng minh.
+- Các trường hợp đã nêu bao phủ toàn bộ miền đang xét.
+- Kết luận được chứng minh trong từng trường hợp.
 
-## 11. Tự kiểm tra
+Ví dụ, khi xét một số nguyên `n`, ta có thể chia thành hai trường hợp `n` chẵn và `n` lẻ. Cách chia này đầy đủ vì theo phép chia có dư cho 2, mọi số nguyên có số dư 0 hoặc 1.
 
-### Câu 1: Mệnh đề hay vị từ?
+### 6.5. Chứng minh sự tồn tại
 
-“\(x>5\)” có phải mệnh đề đóng không?
+Để chứng minh `∃x ∈ S: P(x)`, cách trực tiếp nhất là đưa ra một đối tượng cụ thể `x₀ ∈ S` và kiểm tra `P(x₀)` đúng.
 
-**Gợi ý trả lời:** Chưa, nếu \(x\) còn tự do và chưa có ngữ cảnh xác định. “\(7>5\)” hoặc “tồn tại số nguyên \(x>5\)” là các mệnh đề đóng.
+Ví dụ, phát biểu “với mọi số nguyên `n`, tồn tại số nguyên lớn hơn `n`” được chứng minh bằng cách chọn `m = n + 1`. Ta có `m ∈ ℤ` và `m > n`, nên đối tượng cần tìm tồn tại.
 
-### Câu 2: Tách giả thiết và kết luận
+Một chứng minh tồn tại cũng có thể không chỉ ra trực tiếp đối tượng, nhưng khi đó phải có lập luận hợp lệ đủ để xác lập sự tồn tại. Trong khoa học máy tính, nếu mục tiêu là xây dựng thuật toán, việc chỉ chứng minh có một đối tượng mà không cung cấp cách tìm đối tượng có thể chưa đáp ứng yêu cầu thực thi.
 
-“Với mọi số nguyên \(n\), nếu \(n\) chia hết cho 6 thì \(n\) chia hết cho 3.” Hãy xác định từng thành phần và chứng minh.
+### 6.6. Chứng minh tính duy nhất
 
-**Gợi ý trả lời:** Miền là số nguyên, giả thiết là \(6\mid n\), kết luận là \(3\mid n\). Từ giả thiết, có \(k\in\mathbb{Z}\) sao cho \(n=6k=3(2k)\). Vì \(2k\) nguyên, \(3\mid n\).
+Để chứng minh một đối tượng thỏa mãn điều kiện là duy nhất, thường thực hiện hai phần:
 
-### Câu 3: Phản ví dụ phải thỏa điều gì?
+1. Chứng minh có ít nhất một đối tượng thỏa mãn điều kiện.
+2. Giả sử có hai đối tượng bất kỳ cùng thỏa mãn điều kiện và chứng minh chúng bằng nhau.
 
-Một phát biểu có dạng “nếu mảng đã sắp xếp thì thuật toán trả đúng kết quả”. Đưa ra một mảng chưa sắp xếp mà thuật toán trả sai có bác bỏ phát biểu không?
+Phần thứ nhất xác lập sự tồn tại; phần thứ hai loại trừ khả năng có hai nghiệm khác nhau. Chỉ chứng minh tồn tại không đủ để kết luận duy nhất.
 
-**Gợi ý trả lời:** Không. Phản ví dụ phải thỏa giả thiết mảng đã sắp xếp nhưng làm kết luận sai.
+### 6.7. Chứng minh bằng quy nạp toán học
 
-### Câu 4: Điều kiện đủ có đồng thời là điều kiện cần không?
+Quy nạp toán học thường dùng để chứng minh một mệnh đề `P(n)` đúng với mọi số tự nhiên từ một giá trị bắt đầu `n₀` trở đi. Một chứng minh quy nạp chuẩn có hai bước:
 
-Với số nguyên \(n\), “\(n\) chia hết cho 6” là điều kiện đủ để “\(n\) chia hết cho 3”. Nó có là điều kiện cần không?
+1. **Cơ sở quy nạp:** chứng minh `P(n₀)` đúng.
+2. **Bước quy nạp:** lấy `k ≥ n₀` tùy ý, giả sử `P(k)` đúng và chứng minh `P(k + 1)` đúng.
 
-**Gợi ý trả lời:** Không. Chọn \(n=3\): chia hết cho 3 nhưng không chia hết cho 6.
+Khi cả hai bước hợp lệ, ta kết luận `P(n)` đúng với mọi `n ≥ n₀` trong miền số tự nhiên đang xét.
 
-### Câu 5: Tìm bước suy luận bị thiếu
+Ví dụ, chứng minh tổng `1 + 2 + ... + n = n(n + 1)/2` với mọi `n ≥ 1`:
 
-Một người viết: “Thuật toán cho kết quả đúng với \(n=0\), \(n=1\), \(n=2\); vậy đúng với mọi \(n\ge0\).” Còn thiếu điều gì?
+- Cơ sở `n = 1`: hai vế đều bằng 1.
+- Giả sử công thức đúng với `n = k`, tức `1 + 2 + ... + k = k(k + 1)/2`.
+- Khi đó:
 
-**Gợi ý trả lời:** Ba trường hợp chưa bao phủ mọi số nguyên không âm. Nếu dùng quy nạp, cần một bước chuyển tổng quát từ \(P(k)\) đến \(P(k+1)\), hoặc cần một lập luận khác bao phủ toàn bộ miền.
+  \[
+  \begin{aligned}
+  1 + 2 + \cdots + k + (k+1)
+  &= \frac{k(k+1)}{2} + (k+1) \\
+  &= \frac{(k+1)(k+2)}{2}.
+  \end{aligned}
+  \]
 
-### Câu 6: Phân biệt giả thiết và giả thuyết
+  Đây chính là công thức tại `n = k + 1`.
 
-“Giả sử đầu vào không rỗng” và “Tôi cho rằng thuật toán này luôn tối ưu nhưng chưa chứng minh” có cùng vai trò không?
+Vậy công thức đúng với mọi số nguyên `n ≥ 1`. Không được bỏ qua cơ sở quy nạp hoặc chỉ kiểm tra một vài giá trị đầu; giả thiết quy nạp phải được dùng để chứng minh bước kế tiếp.
 
-**Gợi ý trả lời:** Không. Câu đầu đặt một giả thiết cho lập luận. Câu sau đề xuất một giả thuyết cần được phát biểu chính xác rồi chứng minh hoặc bác bỏ.
+## 7. Phản ví dụ: cách bác bỏ một khẳng định tổng quát
 
-Khi học các chủ đề tiếp theo, hãy luyện chuyển qua lại giữa câu chữ, ký hiệu và ví dụ. Một phát biểu rõ miền và điều kiện giúp bạn biết phải chứng minh điều gì; một chứng minh rõ từng bước giúp bạn biết kết luận thực sự có hiệu lực đến đâu.
+Một phát biểu dạng `∀x ∈ S, P(x)` chỉ cần một phản ví dụ để chứng minh là sai. Phản ví dụ phải thuộc đúng miền `S` và làm cho `P(x)` sai.
+
+Ví dụ, khẳng định sau là sai:
+
+> Với mọi số nguyên `n`, nếu `n² > 4` thì `n > 2`.
+
+Chọn `n = -3`. Ta có `n² = 9 > 4`, nhưng `-3` không lớn hơn `2`. Vì vậy `n = -3` là phản ví dụ và khẳng định đã cho sai.
+
+Khi tìm phản ví dụ, nên thử các giá trị ở biên, giá trị âm, số 0, giá trị nhỏ nhất trong miền và những trường hợp có cấu trúc đặc biệt. Tuy nhiên, phản ví dụ chỉ bác bỏ phát biểu; nó không tự cho biết phát biểu sửa lại nào sẽ đúng.
+
+## 8. Ví dụ tổng hợp: chứng minh một hàm là đơn ánh
+
+Xét hàm:
+
+\[
+f: \mathbb{Z} \to \mathbb{Z},\qquad f(n) = 2n + 1.
+\]
+
+Ta muốn chứng minh `f` là đơn ánh. Theo định nghĩa, cần chứng minh với mọi `a, b ∈ ℤ`, nếu `f(a) = f(b)` thì `a = b`.
+
+**Chứng minh.** Lấy tùy ý `a, b ∈ ℤ` và giả sử `f(a) = f(b)`. Theo công thức của hàm:
+
+\[
+2a + 1 = 2b + 1.
+\]
+
+Trừ 1 ở hai vế rồi chia cho 2, ta được `a = b`. Vì `a` và `b` được chọn tùy ý, điều kiện trong định nghĩa đơn ánh được thỏa mãn. Do đó `f` là đơn ánh.
+
+Ví dụ này thể hiện một quy trình thường dùng: đọc định nghĩa của tính chất cần chứng minh, chuyển định nghĩa thành mục tiêu logic, lấy các đối tượng tùy ý trong đúng miền và suy luận từ giả thiết đến mục tiêu.
+
+## 9. Ví dụ gắn với phân tích tăng trưởng thuật toán
+
+Các phát biểu về độ phức tạp cũng là mệnh đề toán học và phải nêu rõ điều kiện. Chẳng hạn, để chứng minh `T(n) = 3n + 2` thuộc `O(n)` với `n` là số nguyên dương, ta dùng định nghĩa:
+
+\[
+T(n) \in O(n)
+\quad\text{nếu tồn tại } c > 0, n_0 \text{ sao cho}
+\quad 0 \le T(n) \le cn
+\]
+
+với mọi `n ≥ n₀`.
+
+Chọn `c = 5` và `n₀ = 1`. Với mọi `n ≥ 1`:
+
+\[
+0 \le 3n + 2 \le 5n,
+\]
+
+vì `2 ≤ 2n`. Ta đã chỉ ra các hằng số thỏa mãn định nghĩa, nên `3n + 2 ∈ O(n)`.
+
+Điều cần ghi nhớ là một nhận xét như “thuật toán này chạy tuyến tính” cần được chuyển thành phát biểu có miền đầu vào, đại lượng đo, mô hình tính toán và điều kiện rõ ràng. Sau đó mới có thể chứng minh bằng bất đẳng thức hoặc lập luận phù hợp.
+
+## 10. Cách viết một chứng minh dễ kiểm tra
+
+Một chứng minh tốt không nhất thiết dài. Nó cần có đủ căn cứ, đúng miền và không bỏ qua bước suy luận quan trọng. Có thể thực hiện theo quy trình sau:
+
+1. **Viết lại mục tiêu:** xác định chính xác mệnh đề cần chứng minh, gồm miền giá trị và lượng từ.
+2. **Liệt kê giả thiết:** ghi rõ dữ kiện được cho và các điều kiện áp dụng.
+3. **Mở định nghĩa liên quan:** thay thuật ngữ bằng điều kiện hình thức khi điều đó giúp suy luận.
+4. **Chọn chiến lược:** chứng minh trực tiếp, phản đảo, phản chứng, chia trường hợp, chứng minh tồn tại/duy nhất hoặc quy nạp.
+5. **Trình bày từng bước:** với mỗi phép biến đổi, bảo đảm bước đó theo sau từ giả thiết, định nghĩa, quy tắc logic hoặc kết quả đã biết.
+6. **Đối chiếu kết luận:** xác nhận điều vừa chứng minh đúng là mục tiêu ban đầu, không phải một mệnh đề gần giống hoặc chỉ một chiều của phát biểu.
+
+Trước khi hoàn tất, hãy tự kiểm tra:
+
+- Miền của mọi biến đã rõ chưa?
+- Có dùng đủ các giả thiết và có vô tình thêm giả thiết mới không?
+- Các lượng từ có đúng thứ tự và đúng phạm vi không?
+- Nếu phát biểu có dạng “khi và chỉ khi”, cả hai chiều đã được chứng minh chưa?
+- Mỗi phép chia, rút gọn hoặc biến đổi có hợp lệ trong trường hợp đang xét không?
+- Nếu dùng quy nạp, cơ sở và bước quy nạp có đầy đủ không?
+- Kết luận có theo đúng logic từ các bước trước không?
+
+## 11. Những lỗi lập luận thường gặp
+
+| Lỗi | Vì sao không hợp lệ? | Cách khắc phục |
+|---|---|---|
+| Dùng vài ví dụ để chứng minh mệnh đề “mọi” | Một số trường hợp đúng không đảm bảo mọi trường hợp đều đúng | Dùng chứng minh tổng quát; dùng phản ví dụ nếu muốn bác bỏ |
+| Đảo chiều kéo theo | `P ⇒ Q` không tự động cho phép suy ra `Q ⇒ P` | Chứng minh riêng chiều đảo hoặc chỉ kết luận chiều đã chứng minh |
+| Bỏ quên miền giá trị | Một biểu thức có thể đúng trên miền này nhưng sai trên miền khác | Nêu miền của từng biến và kiểm tra mọi phép toán |
+| Dùng chính điều cần chứng minh làm căn cứ | Lập luận vòng tròn không cung cấp căn cứ độc lập | Truy về định nghĩa, tiên đề hoặc kết quả đã chứng minh trước đó |
+| Chia cho một biểu thức có thể bằng 0 | Phép biến đổi không tương đương trong trường hợp mẫu bằng 0 | Chứng minh mẫu khác 0 hoặc tách riêng trường hợp mẫu bằng 0 |
+| Chỉ chứng minh tồn tại khi yêu cầu duy nhất | Có thể có nhiều đối tượng cùng thỏa mãn điều kiện | Chứng minh thêm rằng hai đối tượng bất kỳ thỏa mãn đều bằng nhau |
+| Bỏ qua cơ sở quy nạp | Không có điểm bắt đầu để áp dụng bước quy nạp | Chứng minh mệnh đề tại giá trị khởi đầu trước |
+
+Khi phát hiện lỗi, hãy xác định bước đầu tiên không còn được bảo đảm bởi các căn cứ trước đó. Việc sửa đúng bước này thường rõ ràng hơn việc viết lại toàn bộ chứng minh mà không biết lập luận đã sai ở đâu.
+
+## 12. Kết nối với tư duy khoa học máy tính
+
+Trong khoa học máy tính, mệnh đề và chứng minh xuất hiện khi đặc tả dữ liệu, xác minh hàm, phân tích thuật toán và lập luận về trạng thái chương trình.
+
+- **Đặc tả:** điều kiện đầu vào và đầu ra có thể được viết thành các mệnh đề. Một hàm chỉ được bảo đảm kết quả khi tiền điều kiện của nó được thỏa mãn.
+- **Tính đúng đắn:** chứng minh thuật toán trả về kết quả thỏa mãn hậu điều kiện cho mọi đầu vào hợp lệ. Với vòng lặp, một bất biến vòng lặp là mệnh đề cần được chứng minh đúng khi khởi tạo, được bảo toàn sau mỗi vòng và đủ mạnh để suy ra kết quả khi kết thúc.
+- **Cấu trúc dữ liệu:** các tính chất như thứ tự của cây tìm kiếm hoặc tính duy nhất của khóa cần được phát biểu chính xác và duy trì qua các thao tác cập nhật.
+- **Độ phức tạp:** các khẳng định về `O`, `Ω` hoặc `Θ` phải được chứng minh từ định nghĩa bằng các cận và hằng số phù hợp.
+- **Mô hình hóa:** lượng từ, quan hệ kéo theo và định nghĩa giúp chuyển yêu cầu bằng ngôn ngữ tự nhiên thành điều kiện có thể phân tích hoặc kiểm tra.
+
+Khi một yêu cầu phần mềm được diễn đạt bằng câu như “mọi phần tử đều duy nhất” hoặc “kết quả luôn được sắp xếp”, hãy chuyển nó thành mệnh đề có miền, điều kiện và lượng từ rõ ràng. Sau đó xác định bằng chứng nào cần có để bảo đảm tính chất ấy. Đây là nền tảng để đi từ một chương trình có vẻ chạy đúng trên vài ví dụ đến một lập luận có cơ sở về tính đúng đắn.
+
+## 13. Ghi nhớ
+
+- Mệnh đề là câu khẳng định có giá trị đúng hoặc sai xác định trong một miền và cách diễn giải đã rõ.
+- Định nghĩa cố định ý nghĩa của thuật ngữ; giả thiết cung cấp điều kiện để suy luận; kết luận là điều cần suy ra.
+- Định lý là kết quả được xác lập bằng chứng minh. Mệnh đề kéo theo chỉ bảo đảm kết luận khi giả thiết đúng; tương đương cần chứng minh cả hai chiều.
+- Chứng minh phải dựa trên các căn cứ hợp lệ. Ví dụ giúp minh họa, còn một phản ví dụ đủ để bác bỏ một khẳng định phổ quát.
+- Chọn phương pháp chứng minh theo cấu trúc bài toán và luôn kiểm tra miền giá trị, lượng từ, giả thiết cùng từng bước suy luận.

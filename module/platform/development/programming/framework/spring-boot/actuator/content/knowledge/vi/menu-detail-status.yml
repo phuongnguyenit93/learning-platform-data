@@ -1492,7 +1492,7 @@ menu:
     summary: ''
   - slug: metrics-customization-006
     title: Cấu hình histogram, percentile và ranh giới mục tiêu mức dịch vụ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1501,7 +1501,7 @@ menu:
     summary: ''
   - slug: metrics-customization-007
     title: Phân biệt percentile tính tại ứng dụng với percentile tính từ histogram ở hệ thống giám sát
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1510,7 +1510,7 @@ menu:
     summary: ''
   - slug: metrics-customization-008
     title: Giới hạn miền giá trị để kiểm soát số bucket và chi phí lưu trữ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1519,7 +1519,7 @@ menu:
     summary: ''
   - slug: metrics-customization-009
     title: Quản lý thời hạn phân bố, bộ đệm và ý nghĩa giá trị cực đại theo từng loại registry
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1528,7 +1528,7 @@ menu:
     summary: ''
   - slug: metrics-customization-010
     title: Phân biệt cấu hình quan sát chung với cấu hình riêng của một meter
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1540,7 +1540,7 @@ menu:
   childs:
   - slug: prometheus-001
     title: Tích hợp micrometer-registry-prometheus và công bố endpoint prometheus
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1549,7 +1549,7 @@ menu:
     summary: ''
   - slug: prometheus-002
     title: Phân biệt JSON từ endpoint metrics với định dạng thu thập của Prometheus
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1558,7 +1558,7 @@ menu:
     summary: ''
   - slug: prometheus-003
     title: Đọc tên metric, label, đơn vị và hậu tố sau khi chuyển đổi
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1567,7 +1567,7 @@ menu:
     summary: ''
   - slug: prometheus-004
     title: Hiểu count, sum và bucket của Timer hoặc DistributionSummary
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1576,7 +1576,7 @@ menu:
     summary: ''
   - slug: prometheus-005
     title: Cấu hình mục tiêu scrape, đường dẫn, cổng và thông tin xác thực
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1585,7 +1585,7 @@ menu:
     summary: ''
   - slug: prometheus-006
     title: Phân biệt chu kỳ scrape với thời gian thực hiện phép đo trong ứng dụng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1594,7 +1594,7 @@ menu:
     summary: ''
   - slug: prometheus-007
     title: Tính tốc độ yêu cầu và tỷ lệ lỗi từ counter theo cửa sổ thời gian
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1603,7 +1603,7 @@ menu:
     summary: ''
   - slug: prometheus-008
     title: Ước lượng độ trễ phân vị từ histogram và chọn bucket phù hợp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1612,7 +1612,7 @@ menu:
     summary: ''
   - slug: prometheus-009
     title: Phân biệt tổng hợp theo instance với tổng hợp theo service
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1621,7 +1621,7 @@ menu:
     summary: ''
   - slug: prometheus-010
     title: Kết nối dashboard Grafana và kiểm tra dữ liệu trước khi tạo cảnh báo
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1630,7 +1630,7 @@ menu:
     summary: ''
   - slug: prometheus-011
     title: Nhận diện counter reset, nhãn không ổn định và dữ liệu gián đoạn
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1642,7 +1642,7 @@ menu:
   childs:
   - slug: metrics-export-001
     title: Phân biệt cơ chế kéo dữ liệu với cơ chế đẩy dữ liệu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1651,7 +1651,7 @@ menu:
     summary: ''
   - slug: metrics-export-002
     title: Chọn MeterRegistry phù hợp với hệ thống giám sát
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1660,7 +1660,7 @@ menu:
     summary: ''
   - slug: metrics-export-003
     title: Kết hợp nhiều registry và nhận diện vai trò của global registry
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1669,7 +1669,7 @@ menu:
     summary: ''
   - slug: metrics-export-004
     title: Cấu hình xuất metrics qua OTLP
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1678,7 +1678,7 @@ menu:
     summary: ''
   - slug: metrics-export-005
     title: Tích hợp registry cho Datadog, InfluxDB hoặc StatsD theo nhu cầu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2227,7 +2227,7 @@ menu:
     summary: ''
   - slug: operations-lifecycle-002
     title: Cấu hình BufferingApplicationStartup và giới hạn bộ đệm bước khởi động
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2236,7 +2236,7 @@ menu:
     summary: ''
   - slug: operations-lifecycle-003
     title: Phân biệt đọc snapshot với thao tác lấy và xóa dữ liệu startup đã thu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2245,7 +2245,7 @@ menu:
     summary: ''
   - slug: operations-lifecycle-004
     title: Liên hệ dữ liệu startup với bean khởi tạo chậm và phụ thuộc ngoài
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2254,7 +2254,7 @@ menu:
     summary: ''
   - slug: operations-lifecycle-005
     title: Theo dõi AvailabilityChangeEvent trong chu kỳ sống ứng dụng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2263,7 +2263,7 @@ menu:
     summary: ''
   - slug: operations-lifecycle-006
     title: Bật endpoint shutdown có chủ đích và kiểm tra giới hạn hỗ trợ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2272,7 +2272,7 @@ menu:
     summary: ''
   - slug: operations-lifecycle-007
     title: Phân biệt gọi shutdown endpoint với cấu hình graceful shutdown của web server
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2281,7 +2281,7 @@ menu:
     summary: ''
   - slug: operations-lifecycle-008
     title: Phối hợp ngừng nhận yêu cầu, hoàn tất yêu cầu đang xử lý và timeout tắt
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2290,7 +2290,7 @@ menu:
     summary: ''
   - slug: operations-lifecycle-009
     title: Kiểm tra hành vi readiness và dữ liệu quan sát khi ứng dụng dừng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2302,7 +2302,7 @@ menu:
   childs:
   - slug: actuator-testing-001
     title: Kiểm thử HealthIndicator và InfoContributor độc lập
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2311,7 +2311,7 @@ menu:
     summary: ''
   - slug: actuator-testing-002
     title: Kiểm thử nội dung, HTTP status và phân quyền của health group
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2320,7 +2320,7 @@ menu:
     summary: ''
   - slug: actuator-testing-003
     title: Kiểm thử endpoint qua @SpringBootTest và môi trường web thực
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2329,7 +2329,7 @@ menu:
     summary: ''
   - slug: actuator-testing-004
     title: Sử dụng @LocalManagementPort khi cổng quản trị được tách riêng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2338,7 +2338,7 @@ menu:
     summary: ''
   - slug: actuator-testing-005
     title: Chọn MockMvc, WebTestClient hoặc HTTP client theo hạ tầng cần kiểm chứng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2347,7 +2347,7 @@ menu:
     summary: ''
   - slug: actuator-testing-006
     title: Kiểm tra ma trận bật, công bố và bảo mật endpoint
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2356,7 +2356,7 @@ menu:
     summary: ''
   - slug: actuator-testing-007
     title: Kiểm thử endpoint tùy chỉnh cho tham số hợp lệ, thiếu và sai kiểu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2365,7 +2365,7 @@ menu:
     summary: ''
   - slug: actuator-testing-008
     title: Xác minh dữ liệu nhạy cảm được che theo từng vai trò
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2374,7 +2374,7 @@ menu:
     summary: ''
   - slug: actuator-testing-009
     title: Kiểm thử meter bằng SimpleMeterRegistry và kiểm soát trạng thái giữa các lần chạy
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2383,7 +2383,7 @@ menu:
     summary: ''
   - slug: actuator-testing-010
     title: Kiểm thử Observation và tracing bằng công cụ hỗ trợ tương thích
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''

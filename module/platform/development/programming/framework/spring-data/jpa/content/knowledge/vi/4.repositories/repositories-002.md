@@ -33,13 +33,13 @@ Trong Spring Data 3.x, các interface được tách thành hai nhánh: nhánh t
 
 ```mermaid
 flowchart TD
-    R[Repository<T, ID>]
-    C[CrudRepository<T, ID>]
-    LC[ListCrudRepository<T, ID>]
-    P[PagingAndSortingRepository<T, ID>]
-    LP[ListPagingAndSortingRepository<T, ID>]
-    Q[QueryByExampleExecutor<T>]
-    J[JpaRepository<T, ID>]
+    R["Repository&lt;T, ID&gt;"]
+    C["CrudRepository&lt;T, ID&gt;"]
+    LC["ListCrudRepository&lt;T, ID&gt;"]
+    P["PagingAndSortingRepository&lt;T, ID&gt;"]
+    LP["ListPagingAndSortingRepository&lt;T, ID&gt;"]
+    Q["QueryByExampleExecutor&lt;T&gt;"]
+    J["JpaRepository&lt;T, ID&gt;"]
     C --> R
     LC --> C
     P --> R
@@ -49,7 +49,7 @@ flowchart TD
     J --> Q
 ```
 
-<badge>Điểm cần nhớ khi dùng Spring Data 3.0 trở lên</badge>
+**Điểm cần nhớ khi dùng Spring Data 3.0 trở lên**
 
 Kể từ Spring Data 3.0, `PagingAndSortingRepository` không còn kế thừa `CrudRepository`. Vì vậy, chỉ kế thừa `PagingAndSortingRepository` sẽ không tự có `save`, `findById` hoặc `delete`.
 

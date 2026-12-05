@@ -1,237 +1,541 @@
-# Biến nguyên tử và thao tác đọc–sửa–ghi
+# Biến nguyên tử và thao tác đọc sửa ghi
 
-## 1. Vì sao một câu lệnh tăng vẫn có thể mất cập nhật?
+## 1. Vì sao cần biến nguyên tử?
 
-Giả sử hai luồng cùng tăng số yêu cầu đã xử lý. Câu lệnh `count++` nhìn ngắn nhưng về mặt logic gồm ba bước:
+Trong chương trình đa luồng, nhiều luồng có thể cùng đọc và cập nhật một biến. Nếu thao tác chỉ gồm một lần đọc hoặc một lần ghi đơn lẻ, một biến volatile có thể hỗ trợ visibility. Nhưng nhiều nghiệp vụ cần **đọc giá trị hiện tại, tính giá trị mới rồi ghi lại** như một đơn vị không thể bị xen giữa.
 
-1. **Đọc** giá trị hiện tại.
-2. **Sửa** giá trị vừa đọc, chẳng hạn cộng 1.
-3. **Ghi** kết quả trở lại biến dùng chung.
+Ví dụ bộ đếm:
 
-Đó là thao tác **đọc–sửa–ghi (read–modify–write, RMW)**. Nếu cả chuỗi không được bảo vệ như một thao tác nguyên tử, các luồng có thể xen kẽ:
+~~~java
+class Counter {
+    private int value;
 
-| Thứ tự | Luồng T1 | Luồng T2 | Giá trị dùng chung |
-| --- | --- | --- | --- |
-| 1 | Đọc 0 | | 0 |
-| 2 | | Đọc 0 | 0 |
-| 3 | Tính 1, ghi 1 | | 1 |
-| 4 | | Tính 1, ghi 1 | 1 |
-
-Đã có hai yêu cầu tăng nhưng kết quả chỉ là 1. Đây là **mất cập nhật (lost update)**. Không cần hai CPU ghi đúng cùng một thời điểm để lỗi xảy ra; việc xen kẽ các bước đã đủ.
-
-Một lần đọc hay ghi `int` riêng lẻ không bị xé thành hai nửa, nhưng điều đó không làm cả phép tăng thành nguyên tử. `volatile` bổ sung quy tắc quan sát và thứ tự bộ nhớ, **không gộp phép đọc và phép ghi của `count++` thành một thao tác**. Xem [Java Memory Model](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5).
-
-## 2. Biến nguyên tử cung cấp điều gì?
-
-Các lớp trong `java.util.concurrent.atomic` cung cấp phương thức truy cập và cập nhật nguyên tử một giá trị. Trong bài này, “nguyên tử” có nghĩa người sử dụng không quan sát được một thao tác cập nhật hợp lệ bị chen ngang bởi cập nhật khác ngay giữa bước đọc và ghi của chính thao tác đó.
-
-| Lớp | Giá trị chính được quản lý | Ví dụ sử dụng |
-| --- | --- | --- |
-| `AtomicInteger` | Một `int` | Bộ đếm, số chỗ còn lại |
-| `AtomicLong` | Một `long` | Dãy số, bộ đếm có miền lớn hơn |
-| `AtomicBoolean` | Một `boolean` | Giành quyền thực hiện một việc một lần |
-| `AtomicReference<T>` | Một tham chiếu | Thay một bản trạng thái bất biến |
-
-Các lớp này tập trung vào **một giá trị được quản lý**, không tự biến toàn bộ mã xung quanh thành giao dịch. `AtomicReference` quản lý tham chiếu; đối tượng được tham chiếu vẫn cần quy tắc riêng nếu nó có thể bị sửa. Xem [tổng quan gói atomic](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/package-summary.html).
-
-Ví dụ khai báo dùng chung:
-
-```java
-private final AtomicInteger requests = new AtomicInteger(0);
-```
-
-`final` giữ ổn định tham chiếu tới đối tượng bộ đếm, không cấm giá trị bên trong thay đổi. Các luồng phải truy cập **cùng đối tượng** `requests`; mỗi luồng tạo bộ đếm riêng thì không có tổng chung.
-
-## 3. Dùng đúng phương thức cho đúng thao tác
-
-| Phương thức AtomicInteger | Tác dụng | Giá trị trả về |
-| --- | --- | --- |
-| `get()` | Đọc hiện tại | Giá trị hiện tại |
-| `set(v)` | Ghi một giá trị | Không có |
-| `getAndIncrement()` | Tăng 1 nguyên tử | Giá trị trước khi tăng |
-| `incrementAndGet()` | Tăng 1 nguyên tử | Giá trị sau khi tăng |
-| `getAndAdd(delta)` | Cộng delta nguyên tử | Giá trị trước khi cộng |
-| `addAndGet(delta)` | Cộng delta nguyên tử | Giá trị sau khi cộng |
-| `getAndSet(v)` | Đổi sang v nguyên tử | Giá trị trước khi đổi |
-| `compareAndSet(expected, next)` | Ghi nếu hiện tại bằng expected | Thành công hay thất bại |
-
-`get()` rồi `set()` là **hai thao tác riêng**, dù mỗi phương thức có bảo đảm riêng. Vì vậy cách sau vẫn sai khi có cập nhật đồng thời:
-
-```java
-counter.set(counter.get() + 1); // Không phải một lần tăng nguyên tử.
-```
-
-Hãy dùng `counter.incrementAndGet()` hoặc `counter.getAndIncrement()` tùy cần kết quả trước hay sau. Với các phương thức thông thường như `get()`, `set()` và `compareAndSet()`, API cũng quy định hiệu ứng bộ nhớ phù hợp cho chia sẻ giữa các luồng; không nên coi chúng chỉ là phép toán số học. Tham khảo [AtomicInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html).
-
-## 4. Ví dụ chạy được: ép xuất hiện mất cập nhật
-
-Nếu chỉ chạy nhiều luồng rồi chờ may mắn thấy kết quả sai, một lần chạy có thể tình cờ cho kết quả đúng. Ví dụ sau dùng `CyclicBarrier` để buộc cả hai tác vụ đọc xong giá trị 0 **trước khi một trong hai ghi**. Nhờ vậy kết quả mất cập nhật được tái lập rõ ràng.
-
-Phần thứ nhất dùng biến `volatile int`; phần thứ hai cố tình ghép `get()` và `set()` sai; phần thứ ba dùng phép tăng nguyên tử đúng.
-
-Lưu thành `AtomicRmwDemo.java`, chạy bằng JDK 17 trở lên:
-
-```java
-import java.util.concurrent.Callable;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicInteger;
-
-public class AtomicRmwDemo {
-    private static volatile int volatileCount;
-
-    private static void runPair(ExecutorService pool, Callable<Void> action)
-            throws Exception {
-        Future<Void> first = pool.submit(action);
-        Future<Void> second = pool.submit(action);
-        first.get();
-        second.get();
+    public void increment() {
+        value++;
     }
 
-    private static boolean tryTakeOne(AtomicInteger remaining) {
+    public int get() {
+        return value;
+    }
+}
+~~~
+
+Biểu thức `value++` không phải một thao tác nguyên tử. Về bản chất, nó gồm đọc giá trị, cộng một rồi ghi lại. Hai luồng có thể cùng đọc 10, cùng tính 11 và cùng ghi 11. Kết quả đúng ra phải là 12 nhưng một lần tăng đã bị mất.
+
+Các lớp trong package `java.util.concurrent.atomic` cung cấp biến và thao tác nguyên tử để giải quyết loại cạnh tranh này. API Atomic được giới thiệu từ Java 5 và vẫn là nền tảng hữu ích trong Java hiện đại.
+
+## 2. Thao tác đọc sửa ghi và lost update
+
+Giả sử hai luồng cùng tăng một biến có giá trị ban đầu là 0:
+
+~~~text
+Thread A                 Thread B
+--------                 --------
+đọc value = 0
+                         đọc value = 0
+tính 0 + 1 = 1
+                         tính 0 + 1 = 1
+ghi value = 1
+                         ghi value = 1
+
+Kết quả thực tế: 1
+Kết quả mong đợi: 2
+~~~
+
+Đây là lost update: một cập nhật bị ghi đè bởi cập nhật khác vì toàn bộ chuỗi đọc-sửa-ghi không được thực hiện nguyên tử.
+
+Các biểu thức thường gặp có cùng vấn đề nếu dùng trên biến chia sẻ mà không đồng bộ:
+
+- `count++` và `++count`.
+- `count += amount`.
+- `balance = balance - amount`.
+- `if (value < limit) value++;`.
+- `if (map.get(key) == null) map.put(key, value);` khi kiểm tra và cập nhật không được kết hợp nguyên tử.
+
+Cần bảo vệ toàn bộ thao tác nghiệp vụ, không chỉ riêng lần đọc hoặc lần ghi cuối cùng.
+
+## 3. Atomic variable là gì?
+
+Atomic variable là biến được truy cập thông qua các lớp cung cấp thao tác nguyên tử. Với một biến số, các thao tác như tăng, giảm, cộng, đặt giá trị hoặc so sánh-và-thay-thế được thực hiện như một đơn vị không thể bị xen giữa theo hợp đồng API.
+
+Các lớp thường dùng:
+
+| Lớp | Kiểu dữ liệu | Công dụng |
+| --- | --- | --- |
+| `AtomicInteger` | int | Bộ đếm, trạng thái số nguyên, sequence |
+| `AtomicLong` | long | Bộ đếm hoặc sequence phạm vi lớn |
+| `AtomicBoolean` | boolean | Cờ trạng thái được cập nhật nguyên tử |
+| `AtomicReference<V>` | Tham chiếu object | Thay thế nguyên tử một tham chiếu |
+| `AtomicIntegerArray` | Mảng int | Cập nhật nguyên tử từng phần tử |
+| `AtomicLongArray` | Mảng long | Cập nhật nguyên tử từng phần tử |
+| `AtomicReferenceArray<E>` | Mảng tham chiếu | Thay thế nguyên tử từng phần tử |
+
+Các lớp này không cần caller tự viết synchronized cho từng thao tác atomic đơn lẻ. Tuy nhiên, chúng chỉ bảo vệ những thao tác mà API cung cấp; chúng không tự biến toàn bộ object chứa atomic field thành thread-safe.
+
+## 4. AtomicInteger: bộ đếm nguyên tử
+
+Ví dụ đơn giản:
+
+~~~java
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class RequestCounter {
+    private final AtomicInteger count = new AtomicInteger();
+
+    public int increment() {
+        return count.incrementAndGet();
+    }
+
+    public int currentValue() {
+        return count.get();
+    }
+}
+~~~
+
+Nhiều luồng có thể cùng gọi `increment()`. Mỗi lần tăng được thực hiện nguyên tử, nên không bị lost update.
+
+Ví dụ dùng chung:
+
+~~~java
+final RequestCounter counter = new RequestCounter();
+
+Runnable task = new Runnable() {
+    @Override
+    public void run() {
+        counter.increment();
+    }
+};
+
+Thread first = new Thread(task);
+Thread second = new Thread(task);
+
+first.start();
+second.start();
+~~~
+
+Đoạn mã minh họa việc chia sẻ cùng một counter. Trong ứng dụng thực tế, cần join hoặc một cơ chế hoàn tất phù hợp trước khi kiểm tra kết quả cuối cùng.
+
+Các thao tác atomic vẫn có chi phí đồng bộ ở mức bộ nhớ và cạnh tranh cache line. Chúng không có nghĩa là mọi cập nhật luôn nhanh hơn synchronized trong mọi workload.
+
+## 5. Các phương thức đọc, ghi và cập nhật của AtomicInteger
+
+Những phương thức cơ bản:
+
+| Phương thức | Hành vi | Giá trị trả về |
+| --- | --- | --- |
+| `get()` | Đọc giá trị hiện tại | Giá trị hiện tại |
+| `set(value)` | Ghi giá trị mới | void |
+| `getAndSet(value)` | Thay giá trị | Giá trị cũ |
+| `incrementAndGet()` | Tăng một | Giá trị sau khi tăng |
+| `getAndIncrement()` | Tăng một | Giá trị trước khi tăng |
+| `decrementAndGet()` | Giảm một | Giá trị sau khi giảm |
+| `getAndDecrement()` | Giảm một | Giá trị trước khi giảm |
+| `addAndGet(delta)` | Cộng delta | Giá trị sau khi cộng |
+| `getAndAdd(delta)` | Cộng delta | Giá trị trước khi cộng |
+| `compareAndSet(expect, update)` | Chỉ cập nhật nếu giá trị hiện tại bằng expect | boolean |
+
+Sự khác nhau giữa `incrementAndGet()` và `getAndIncrement()` chỉ nằm ở giá trị trả về:
+
+~~~java
+AtomicInteger sequence = new AtomicInteger(10);
+
+int after = sequence.incrementAndGet(); // 11
+int before = sequence.getAndIncrement(); // 11, sau đó giá trị thành 12
+~~~
+
+Chọn phương thức theo việc caller cần giá trị trước hay sau cập nhật. Đừng đọc `get()` rồi tự cộng và `set()` nếu cần một phép tăng nguyên tử.
+
+## 6. Vì sao volatile không làm ++ trở thành nguyên tử?
+
+Từ khóa `volatile` hỗ trợ visibility và thứ tự bộ nhớ theo Java Memory Model. Một lần ghi vào biến volatile happens-before các lần đọc tiếp theo của chính biến đó theo thứ tự đồng bộ. Tuy nhiên, quy tắc này chỉ áp dụng cho thao tác volatile tương ứng; nó không gộp nhiều thao tác đọc-sửa-ghi thành một đơn vị nguyên tử.
+
+Nhưng `volatile int count` không làm biểu thức `count++` thành nguyên tử.
+
+~~~java
+private volatile int count;
+
+public void increment() {
+    count++; // Vẫn là read-modify-write gồm nhiều bước.
+}
+~~~
+
+Hai luồng vẫn có thể đọc cùng giá trị và ghi đè kết quả của nhau. Volatile không khóa toàn bộ chuỗi đọc-sửa-ghi.
+
+Nếu cần tăng nguyên tử, có thể dùng:
+
+~~~java
+private final AtomicInteger count = new AtomicInteger();
+
+public void increment() {
+    count.incrementAndGet();
+}
+~~~
+
+Hoặc dùng synchronized/Lock bao quanh toàn bộ thao tác. Chọn cơ chế theo invariant cần bảo vệ và mức độ phức tạp của nghiệp vụ.
+
+## 7. Compare-and-set (CAS) là nền tảng của nhiều thao tác atomic
+
+CAS là viết tắt của compare-and-set hoặc compare-and-swap. Một thao tác CAS nhận:
+
+- Giá trị mong đợi `expect`.
+- Giá trị mới `update`.
+
+Nó kiểm tra giá trị hiện tại. Nếu giá trị hiện tại bằng giá trị mong đợi, nó thay bằng giá trị mới và trả `true`. Nếu không khớp, nó giữ nguyên và trả `false`.
+
+~~~java
+AtomicInteger state = new AtomicInteger(0);
+
+boolean changed = state.compareAndSet(0, 1);
+
+System.out.println(changed); // true nếu giá trị trước đó là 0
+System.out.println(state.get()); // 1
+~~~
+
+Việc so sánh và thay thế là một thao tác nguyên tử. Nếu một luồng khác đã đổi giá trị trước khi CAS thực hiện, CAS thất bại; caller có thể đọc trạng thái mới và quyết định lại.
+
+CAS thường được dùng để triển khai thuật toán lock-free hoặc các vòng lặp cập nhật có điều kiện. Lock-free không đồng nghĩa với wait-free: một luồng riêng lẻ vẫn có thể phải retry nhiều lần khi cạnh tranh cao.
+
+## 8. CAS loop: cập nhật dựa trên giá trị hiện tại
+
+Một thao tác như “đặt max nếu giá trị mới lớn hơn hiện tại” có thể triển khai bằng CAS loop:
+
+~~~java
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class AtomicMaximum {
+    private final AtomicInteger maximum = new AtomicInteger(Integer.MIN_VALUE);
+
+    public void updateMax(int candidate) {
         while (true) {
-            int current = remaining.get();
-            if (current <= 0) {
+            int current = maximum.get();
+
+            if (candidate <= current) {
+                return;
+            }
+
+            if (maximum.compareAndSet(current, candidate)) {
+                return;
+            }
+
+            // Một luồng khác đã cập nhật trước.
+            // Đọc lại current và thử với trạng thái mới.
+        }
+    }
+
+    public int getMax() {
+        return maximum.get();
+    }
+}
+~~~
+
+Vòng lặp có ba bước:
+
+1. Đọc snapshot hiện tại.
+2. Tính giá trị mong muốn dựa trên snapshot đó.
+3. CAS để thay đổi nếu snapshot vẫn còn đúng.
+
+Nếu CAS thất bại, không được dùng tiếp kết quả tính từ snapshot cũ; cần đọc lại và tính lại.
+
+Không đặt side effect không thể lặp lại bên trong CAS loop. Phần thân vòng lặp có thể chạy nhiều lần, nên việc gửi email, ghi giao dịch hoặc tăng một counter khác trong đó có thể bị thực hiện lặp. Hãy giới hạn phần tính toán trong loop ở phép tính thuần hoặc có thể lặp an toàn.
+
+## 9. AtomicLong và sequence
+
+Khi cần bộ đếm phạm vi lớn hơn int, dùng `AtomicLong`:
+
+~~~java
+import java.util.concurrent.atomic.AtomicLong;
+
+public final class IdSequence {
+    private final AtomicLong nextId = new AtomicLong(1000L);
+
+    public long next() {
+        return nextId.getAndIncrement();
+    }
+}
+~~~
+
+Mỗi lần gọi `next()` nhận một giá trị khác nhau nếu mọi luồng dùng cùng instance và không reset sequence theo cách cạnh tranh.
+
+AtomicLong hữu ích cho:
+
+- Sequence ID trong phạm vi một JVM.
+- Bộ đếm số sự kiện.
+- Số byte hoặc request đã xử lý.
+- Timestamp/sequence logic cần cập nhật nguyên tử.
+- Version đơn giản của một trạng thái.
+
+AtomicLong không tạo sequence bền vững qua restart hoặc giữa nhiều JVM. Nếu ID cần duy nhất toàn hệ thống, cần một nguồn cấp phát có phạm vi phù hợp như database sequence, distributed ID service hoặc thuật toán ID được thiết kế cho nhiều node.
+
+## 10. AtomicBoolean cho cờ trạng thái
+
+`AtomicBoolean` phù hợp với một trạng thái đúng/sai được nhiều luồng cùng quan sát hoặc thay đổi.
+
+Ví dụ chỉ cho phép một luồng thực hiện bước khởi tạo:
+
+~~~java
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public final class Initializer {
+    private final AtomicBoolean started = new AtomicBoolean(false);
+
+    public boolean startOnce() {
+        return started.compareAndSet(false, true);
+    }
+}
+~~~
+
+Chỉ một lời gọi có thể đổi false thành true thành công. Các luồng còn lại nhận false và biết bước khởi tạo đã được một luồng khác giành quyền.
+
+Cần phân biệt cờ “đã bắt đầu” với “đã hoàn tất”. Nếu started được đặt true trước khi công việc khởi tạo xong, luồng khác không nên suy ra rằng tài nguyên đã sẵn sàng. Với trạng thái nhiều bước, dùng enum hoặc một object state rõ ràng, cùng cơ chế đồng bộ phù hợp.
+
+Không dùng AtomicBoolean làm cơ chế singleton tổng quát nếu cần công bố một object; có thể dùng initialization-on-demand holder, volatile double-checked locking đúng cách hoặc các cơ chế khởi tạo chuẩn khác.
+
+## 11. AtomicReference cho tham chiếu object
+
+`AtomicReference<V>` cung cấp thao tác nguyên tử trên một tham chiếu:
+
+~~~java
+import java.util.concurrent.atomic.AtomicReference;
+
+AtomicReference<String> current =
+        new AtomicReference<String>("draft");
+
+String old = current.getAndSet("published");
+
+boolean changed = current.compareAndSet("published", "archived");
+~~~
+
+Các thao tác này thay thế tham chiếu như một đơn vị. Chúng không tự đồng bộ trạng thái bên trong object được tham chiếu.
+
+Ví dụ, nếu `AtomicReference<List<String>>` chứa một `ArrayList`, CAS chỉ bảo vệ việc thay tham chiếu list; nó không làm các lần `list.add(...)` thread-safe.
+
+Với `AtomicReference.compareAndSet(expect, update)`, việc so sánh tham chiếu dùng identity (`==`), không dùng `equals()`. Nếu cần phân biệt phiên bản object, có thể dùng một object immutable mới cho mỗi lần cập nhật hoặc dùng cấu trúc có version/stamp.
+
+## 12. Cập nhật nhiều trường bằng AtomicReference và object bất biến
+
+Một atomic variable chỉ bảo vệ một giá trị. Nếu nhiều trường phải thay đổi nhất quán, có thể gom chúng vào một object immutable rồi thay toàn bộ tham chiếu bằng CAS.
+
+~~~java
+import java.util.concurrent.atomic.AtomicReference;
+
+final class AccountState {
+    final long balance;
+    final long version;
+
+    AccountState(long balance, long version) {
+        this.balance = balance;
+        this.version = version;
+    }
+}
+
+final class Account {
+    private final AtomicReference<AccountState> state =
+            new AtomicReference<AccountState>(
+                    new AccountState(1000L, 0L)
+            );
+
+    public boolean withdraw(long amount) {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("amount must be positive");
+        }
+
+        while (true) {
+            AccountState current = state.get();
+
+            if (current.balance < amount) {
                 return false;
             }
-            if (remaining.compareAndSet(current, current - 1)) {
+
+            AccountState updated = new AccountState(
+                    current.balance - amount,
+                    current.version + 1
+            );
+
+            if (state.compareAndSet(current, updated)) {
                 return true;
             }
         }
     }
 
-    public static void main(String[] args) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        try {
-            CyclicBarrier volatileReadDone = new CyclicBarrier(2);
-            runPair(pool, () -> {
-                int observed = volatileCount;
-                volatileReadDone.await();
-                volatileCount = observed + 1;
-                return null;
-            });
-            System.out.println("volatile read-modify-write=" + volatileCount);
-
-            AtomicInteger split = new AtomicInteger(0);
-            CyclicBarrier atomicReadDone = new CyclicBarrier(2);
-            runPair(pool, () -> {
-                int observed = split.get();
-                atomicReadDone.await();
-                split.set(observed + 1);
-                return null;
-            });
-            System.out.println("atomic get then set=" + split.get());
-
-            AtomicInteger atomic = new AtomicInteger(0);
-            runPair(pool, () -> {
-                atomic.incrementAndGet();
-                return null;
-            });
-            System.out.println("atomic increment=" + atomic.get());
-
-            int oldValue = atomic.getAndIncrement();
-            System.out.println("old=" + oldValue + ", current=" + atomic.get());
-            int newValue = atomic.incrementAndGet();
-            System.out.println("new=" + newValue + ", current=" + atomic.get());
-
-            AtomicInteger remaining = new AtomicInteger(1);
-            System.out.println("take first=" + tryTakeOne(remaining));
-            System.out.println("take second=" + tryTakeOne(remaining));
-            System.out.println("remaining=" + remaining.get());
-        } finally {
-            pool.shutdownNow();
-        }
+    public AccountState snapshot() {
+        return state.get();
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+Balance và version nằm trong cùng một object immutable. CAS thay cả snapshot cùng lúc, nên reader không quan sát một balance mới nhưng version cũ trong cùng tham chiếu.
 
-```shell
-javac AtomicRmwDemo.java
-java AtomicRmwDemo
-```
+Vòng lặp có thể tạo nhiều candidate khi cạnh tranh; chỉ một candidate dựa trên snapshot cụ thể được cài đặt thành công. Mọi tính toán trong loop phải có thể lặp an toàn.
 
-Stdout:
+Nếu invariant phức tạp, cập nhật tốn kém hoặc contention cao, synchronized/Lock có thể đơn giản và dễ bảo trì hơn. AtomicReference không phải lựa chọn mặc định cho mọi object.
 
-```text
-volatile read-modify-write=1
-atomic get then set=1
-atomic increment=2
-old=2, current=3
-new=4, current=4
-take first=true
-take second=false
-remaining=0
-```
+## 13. ABA problem và cách nhận diện phiên bản
 
-Hai tác vụ đầu cùng đọc 0 nên cùng ghi 1. Kết quả này không nói `volatile` hay `AtomicInteger.get()` trả dữ liệu “sai”; lỗi là chương trình cho phép cả hai dùng cùng một kết quả đọc để quyết định ghi sau đó.
+CAS thông thường chỉ so sánh giá trị hiện tại với giá trị mong đợi. Có thể xảy ra tình huống giá trị thay đổi A → B → A. Khi luồng đầu quay lại CAS với kỳ vọng A, CAS thấy A và thành công dù trạng thái đã trải qua một chu kỳ thay đổi.
 
-Ở phép thử thứ ba, hai lần `incrementAndGet()` không mất nhau nên kết quả là 2. Các dòng `old` và `new` được in sau khi hai tác vụ đã hoàn tất, vì vậy minh họa trực tiếp sự khác nhau giữa trả giá trị cũ và trả giá trị mới. Chương trình không in giá trị trung gian từ hai tác vụ để tránh nhầm thứ tự stdout với thứ tự cập nhật.
+Đây là ABA problem. Nó đặc biệt đáng quan tâm khi giá trị đại diện cho trạng thái có lịch sử hoặc quyền sở hữu, ví dụ node trong cấu trúc dữ liệu lock-free hoặc phiên bản tài nguyên.
 
-`CyclicBarrier` trong hai phần sai chỉ phục vụ minh chứng cách xen kẽ. Nó không phải cách sửa bộ đếm. Chương trình này cũng không phải phép đo hiệu năng.
+Một cách xử lý là gắn version/stamp với tham chiếu bằng `AtomicStampedReference`:
 
-## 5. Cập nhật có điều kiện bằng CAS
+~~~java
+import java.util.concurrent.atomic.AtomicStampedReference;
 
-**CAS (compare-and-set)** thử ghi giá trị mới chỉ khi giá trị hiện tại còn bằng giá trị kỳ vọng. Trong `tryTakeOne()`:
+String initial = "A";
+AtomicStampedReference<String> ref =
+        new AtomicStampedReference<String>(initial, 0);
 
-1. Đọc `current`.
-2. Nếu không còn chỗ, trả `false`.
-3. Thử chuyển từ `current` sang `current - 1` bằng một CAS.
-4. Nếu thành công, việc lấy một chỗ hoàn tất.
-5. Nếu thất bại, luồng khác đã làm giá trị không còn khớp; đọc lại và tính lại.
+int[] stampHolder = new int[1];
+String current = ref.get(stampHolder);
 
-Giả sử còn một chỗ và hai luồng cùng đọc 1. Chỉ một luồng có thể chuyển 1 → 0 thành công. Luồng còn lại thử CAS với kỳ vọng 1 nhưng hiện tại là 0, nên thất bại; vòng sau nó thấy hết chỗ và trả `false`.
+int expectedStamp = stampHolder[0];
 
-Điểm khác với mã sau là quyết định “còn chỗ” và việc trừ được gắn bằng một lần cập nhật có điều kiện:
+boolean changed = ref.compareAndSet(
+        current,
+        "B",
+        expectedStamp,
+        expectedStamp + 1
+);
+~~~
 
-```java
-// Minh họa lỗi: hai luồng có thể cùng vượt qua phép kiểm tra.
-if (remaining.get() > 0) {
-    remaining.decrementAndGet();
-}
-```
+Stamp thay đổi cùng mỗi lần cập nhật theo giao thức ứng dụng. Khi giá trị quay lại A nhưng stamp đã khác, CAS với stamp cũ thất bại.
 
-Ngay cả `decrementAndGet()` nguyên tử cũng không cứu được **cả cặp kiểm tra rồi hành động** khi chúng tách rời. Với đoạn lỗi, hai luồng cùng thấy 1 có thể lần lượt trừ xuống 0 rồi -1.
+Stamp có phạm vi hữu hạn và có thể tràn; không dùng nó như version bền vững vô hạn. Nếu cần version nghiệp vụ, hãy chọn kiểu và chiến lược version phù hợp.
 
-CAS chỉ so sánh giá trị ở thời điểm thực hiện; nó không chứng minh rằng biến chưa từng thay đổi rồi quay về giá trị cũ. Nếu bài toán cần theo dõi lịch sử hay phiên bản, phải đưa thông tin đó vào thiết kế trạng thái.
+`AtomicMarkableReference` cung cấp một bit đánh dấu cùng tham chiếu, hữu ích khi chỉ cần phân biệt trạng thái marked/unmarked thay vì version số.
 
-## 6. Phép biến đổi bằng hàm cập nhật
+## 14. Atomic array
 
-Khi cần biến đổi từ giá trị cũ, có thể dùng `updateAndGet()` hoặc `getAndUpdate()`. Ví dụ minh họa bên trong phương thức đã có biến `score`:
+Khi cần cập nhật độc lập từng phần tử của mảng, có thể dùng `AtomicIntegerArray` hoặc `AtomicLongArray`:
 
-```java
-int updated = score.updateAndGet(current -> current + 5);
-```
+~~~java
+import java.util.concurrent.atomic.AtomicIntegerArray;
 
-Hàm cập nhật có thể bị đánh giá lại khi có tranh chấp. Vì vậy nó nên chỉ tính giá trị mới, không gửi email, ghi giao dịch ngoài, tăng một bộ đếm khác hay in thông báo mang ý nghĩa “đã cập nhật thành công”. Những tác dụng phụ đó có thể xảy ra nhiều lần dù một lần cập nhật cuối cùng chỉ được chấp nhận một lần.
+AtomicIntegerArray counts = new AtomicIntegerArray(3);
 
-Vòng CAS tự viết cũng có cùng yêu cầu: phần trước CAS có thể chạy lại. Đưa một tác dụng phụ sau CAS thành công chỉ giúp nó chạy một lần cho lần gọi thành công đó; vẫn không tạo giao dịch nguyên tử với hệ thống ngoài. Xem [hợp đồng hàm cập nhật AtomicInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html#updateAndGet(java.util.function.IntUnaryOperator)).
+counts.incrementAndGet(0);
+counts.addAndGet(1, 5);
 
-## 7. Giới hạn cần hiểu trước khi thay khóa bằng biến nguyên tử
+int first = counts.get(0);
+int second = counts.get(1);
+~~~
 
-### Một thao tác nguyên tử không bao phủ nhiều biến
+Mỗi thao tác trên một index được hỗ trợ là nguyên tử. Điều này không làm cho một chuỗi cập nhật trên nhiều index trở thành transaction. Nếu invariant liên quan đồng thời nhiều phần tử, cần một cơ chế phối hợp bổ sung.
 
-Hai biến `AtomicInteger` không tạo một trạng thái đôi nguyên tử. Nếu cần bảo toàn `used + free == capacity`, cập nhật `used` rồi `free` riêng lẻ cho phép người quan sát thấy trạng thái trung gian. Có thể bảo vệ cả trạng thái bằng cùng một khóa hoặc đóng gói trạng thái thành một đối tượng bất biến rồi thay một tham chiếu nguyên tử; cần thiết kế theo bất biến thật sự của bài toán.
+Không truy cập mảng backing bên ngoài để sửa trực tiếp các giá trị nếu mục tiêu là dùng atomic array; hãy thực hiện qua API của đối tượng atomic array.
 
-### Không trộn nhiều hợp đồng cập nhật tùy tiện
+## 15. LongAdder và LongAccumulator cho cập nhật có tranh chấp cao
 
-Nếu một số luồng dùng CAS còn luồng khác tùy ý `set()` để khôi phục giá trị cũ, thuật toán cấp chỗ hoặc sinh số có thể không còn đúng dù từng lời gọi API vẫn nguyên tử. Quy tắc được phép chuyển trạng thái phải được áp dụng cho tất cả người ghi.
+Từ Java 8, `LongAdder` và `LongAccumulator` bổ sung lựa chọn cho các phép tổng hợp số khi nhiều luồng cập nhật đồng thời.
 
-### Nguyên tử không giải quyết miền số
+Ví dụ bộ đếm thống kê:
 
-`AtomicInteger` vẫn có miền `int`. Khi vượt giới hạn, phép tăng có hành vi tràn số như phép toán `int`, không tự ném lỗi vì là biến nguyên tử. Chọn miền số và chính sách tràn phù hợp; `AtomicLong` chỉ mở rộng miền, không làm nó vô hạn.
+~~~java
+import java.util.concurrent.atomic.LongAdder;
 
-### Không đồng nhất nguyên tử với nhanh hơn hay chờ hữu hạn
+LongAdder requestCount = new LongAdder();
 
-CAS có thể phải thử lại nhiều lần khi tranh chấp. Không có bảo đảm rằng một luồng cụ thể luôn thành công ngay hoặc chỉ sau một số vòng cố định. Một thuật toán không dùng khóa cũng không tự bảo đảm công bằng. Đo hiệu năng theo tải thực tế thay vì suy từ tên lớp.
+requestCount.increment();
+requestCount.add(5L);
 
-## 8. Tự kiểm tra
+long total = requestCount.sum();
+~~~
 
-1. `volatile int n; n++;` có tăng nguyên tử không? **Không**, phép đọc–sửa–ghi chưa được gộp.
-2. `AtomicInteger` với `set(get() + 1)` có tránh mất cập nhật không? **Không**, đó vẫn là hai thao tác tách rời.
-3. Cần trả giá trị trước khi tăng thì dùng gì? **`getAndIncrement()`**.
-4. Cần giảm chỉ khi hiện tại còn dương thì làm thế nào? **Dùng cập nhật có điều kiện được thiết kế đúng, chẳng hạn vòng CAS như `tryTakeOne()`**.
-5. Nhiều trường có quan hệ ràng buộc thì chỉ đổi từng trường sang atomic đã đủ chưa? **Chưa**, phải bảo vệ toàn bộ bất biến của trạng thái.
+LongAdder phân tán cập nhật trên nhiều ô nội bộ để giảm contention trong một số workload nhiều writer. Đổi lại, `sum()` trong lúc có cập nhật đồng thời không phải snapshot nguyên tử của toàn bộ phép cộng. Nó phù hợp cho thống kê và telemetry hơn là cấp phát ID duy nhất hoặc điều phối trạng thái cần giá trị chính xác tại một điểm đồng bộ.
+
+LongAccumulator cho phép tích lũy bằng một hàm kết hợp và giá trị identity:
+
+~~~java
+import java.util.concurrent.atomic.LongAccumulator;
+
+LongAccumulator maximum =
+        new LongAccumulator(Long::max, Long.MIN_VALUE);
+
+maximum.accumulate(12L);
+maximum.accumulate(35L);
+
+long currentMax = maximum.get();
+~~~
+
+Ví dụ dùng method reference và cần Java 8+. Hàm tích lũy cần phù hợp với cách kết hợp các cập nhật độc lập; thường nên có tính kết hợp và giao hoán để kết quả không phụ thuộc thứ tự phân phối cập nhật.
+
+Không thay AtomicLong bằng LongAdder nếu caller cần mỗi lần tăng trả về một sequence duy nhất hoặc cần compare-and-set trên giá trị tổng.
+
+## 16. Atomic, synchronized và Lock: chọn theo phạm vi invariant
+
+| Nhu cầu | Cơ chế nên cân nhắc | Ghi chú |
+| --- | --- | --- |
+| Tăng/giảm một bộ đếm | AtomicInteger/AtomicLong | Thao tác đơn giản, nguyên tử |
+| Đặt cờ một lần | AtomicBoolean.compareAndSet | Một luồng giành chuyển trạng thái |
+| Thay thế một tham chiếu | AtomicReference | CAS theo identity của tham chiếu |
+| Cập nhật nhiều trường cùng nhau | synchronized hoặc Lock; hoặc immutable state + AtomicReference | Cần bảo vệ invariant toàn bộ |
+| Nhiều bước cần chờ điều kiện | Lock + Condition | Atomic không thay thế condition wait |
+| Thống kê nhiều writer, không cần snapshot tức thời chính xác | LongAdder | Java 8+, tối ưu cho contention |
+| Cấu trúc dữ liệu phức tạp lock-free | Atomic/CAS hoặc thư viện chuyên dụng | Cần hiểu ABA, retry và memory ordering |
+
+Atomic thường phù hợp với một trạng thái nhỏ, thao tác cập nhật rõ ràng. Khi logic gồm nhiều bước hoặc nhiều biến liên quan, khóa có thể dễ hiểu hơn.
+
+Đừng chọn atomic chỉ vì nghĩ lock luôn chậm. Hiệu năng phụ thuộc contention, số lõi, cache coherence, thời gian giữ khóa và workload. Đo bằng benchmark đại diện trước khi tối ưu.
+
+## 17. Memory visibility và Java Memory Model
+
+Các lớp Atomic không chỉ cung cấp indivisibility cho thao tác cập nhật. Chúng còn có memory effects tương tự các truy cập volatile theo hợp đồng của từng phương thức.
+
+Ví dụ:
+
+- `get()` có ngữ nghĩa đọc volatile.
+- `set(value)` có ngữ nghĩa ghi volatile.
+- `compareAndSet` và các thao tác read-modify-write atomic cung cấp hiệu ứng bộ nhớ được quy định cho thao tác đó.
+
+Khi một luồng cập nhật atomic và luồng khác đọc cùng biến atomic, các hiệu ứng bộ nhớ giúp công bố trạng thái theo Java Memory Model.
+
+Tuy nhiên, visibility của một atomic variable không tự bảo vệ mọi trường khác trong object. Nếu một object có `AtomicInteger count` và một trường `String status` mutable, thao tác tăng count không tự tạo transaction cho status.
+
+Khi công bố một object qua atomic reference, các hành động khởi tạo trước khi công bố được nhìn thấy theo quan hệ bộ nhớ tương ứng. Các lần sửa object mutable sau đó vẫn cần đồng bộ riêng.
+
+## 18. Những lỗi thường gặp
+
+| Sai lầm | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Dùng volatile rồi gọi ++ | Vẫn có lost update | Dùng atomic increment hoặc khóa toàn thao tác |
+| Gọi get, tự cộng rồi set | Hai luồng có thể ghi đè nhau | Dùng addAndGet/getAndAdd |
+| CAS thất bại nhưng vẫn dùng snapshot cũ | Ghi dựa trên trạng thái lỗi thời | Đọc lại và tính lại trong loop |
+| Đặt side effect trong CAS loop | Retry có thể thực hiện side effect nhiều lần | Chỉ tính toán thuần trong loop |
+| Nghĩ AtomicReference làm object value thread-safe | Chỉ tham chiếu được cập nhật nguyên tử | Dùng immutable value hoặc đồng bộ object |
+| Dùng AtomicLong làm ID duy nhất giữa nhiều JVM | Sequence chỉ duy nhất trong phạm vi instance nếu không phối hợp | Dùng nguồn ID phân tán phù hợp |
+| Dùng LongAdder để cấp sequence | sum không phải phép cấp phát nguyên tử từng ID | Dùng AtomicLong |
+| Không xét ABA | CAS có thể thành công dù trạng thái đã đổi qua một chu kỳ | Dùng version/stamp khi lịch sử trạng thái quan trọng |
+| Cập nhật nhiều atomic field riêng rẽ | Reader có thể thấy trạng thái trung gian | Dùng lock chung hoặc immutable aggregate |
+| Giả định atomic luôn nhanh hơn synchronized | Có thể chậm khi contention hoặc loop retry cao | Đo workload và chọn cơ chế đơn giản nhất đáp ứng invariant |
+| Không phân biệt giá trị trả về trước/sau | Dùng nhầm sequence hoặc counter | Chọn getAndIncrement hay incrementAndGet đúng mục đích |
+
+## 19. Bài tập thực hành
+
+**Bài tập 1 — Lost update.** Viết bộ đếm dùng int thường, cho nhiều thread cùng tăng hàng nghìn lần và so sánh kết quả với giá trị mong đợi. Thay bằng AtomicInteger và quan sát khác biệt.
+
+**Bài tập 2 — getAndIncrement và incrementAndGet.** Viết ví dụ cấp sequence cho nhiều thread. Ghi lại giá trị trả về của hai phương thức và giải thích sự khác nhau giữa giá trị trước và sau cập nhật.
+
+**Bài tập 3 — CAS loop.** Viết phương thức cập nhật giá trị lớn nhất bằng AtomicInteger.compareAndSet. Tạo nhiều thread gửi candidate ngẫu nhiên và kiểm tra max cuối cùng.
+
+**Bài tập 4 — Cờ khởi tạo.** Dùng AtomicBoolean.compareAndSet để bảo đảm chỉ một thread giành quyền bắt đầu khởi tạo. Mở rộng trạng thái để phân biệt STARTED, READY và FAILED.
+
+**Bài tập 5 — Immutable state.** Xây dựng AccountState có balance và version, lưu trong AtomicReference. Cài đặt deposit/withdraw bằng CAS loop và kiểm tra invariant balance không âm.
+
+**Bài tập 6 — ABA.** Mô phỏng một tham chiếu chuyển A → B → A. Quan sát CAS trên AtomicReference có thể thành công với giá trị A cũ; sau đó thử AtomicStampedReference để phân biệt version.
+
+**Bài tập 7 — AtomicLong và LongAdder.** Dùng cả hai để đếm request dưới nhiều writer. So sánh mục đích, khả năng lấy sequence và ý nghĩa của sum trong lúc cập nhật đồng thời.
+
+**Bài tập 8 — Chọn cơ chế đồng bộ.** Với ba bài toán: counter đơn, cập nhật đồng thời balance và version, chờ trạng thái READY, chọn atomic, lock hoặc Condition. Giải thích invariant cần bảo vệ ở mỗi bài toán.
+
+## 20. Ghi nhớ
+
+- Thao tác đọc-sửa-ghi như `count++` gồm nhiều bước và có thể gây lost update khi nhiều luồng cùng thực hiện.
+- AtomicInteger, AtomicLong, AtomicBoolean và AtomicReference cung cấp các thao tác nguyên tử cho một giá trị hoặc một tham chiếu.
+- Dùng `incrementAndGet`/`getAndIncrement`, `addAndGet`/`getAndAdd` theo việc caller cần giá trị trước hay sau cập nhật.
+- CAS so sánh trạng thái hiện tại với giá trị mong đợi rồi cập nhật trong một bước; khi thất bại cần đọc lại và tính lại.
+- Volatile hỗ trợ visibility nhưng không làm compound read-modify-write trở thành nguyên tử.
+- AtomicReference chỉ bảo vệ thay đổi tham chiếu; object mutable bên trong vẫn cần immutable design hoặc đồng bộ riêng.
+- Atomic thao tác trên một biến không tự bảo vệ invariant nhiều trường; cân nhắc Lock/synchronized hoặc immutable aggregate được thay bằng CAS.
+- ABA có thể cần version/stamp nếu việc quay lại cùng giá trị không đồng nghĩa trạng thái chưa thay đổi.
+- LongAdder/LongAccumulator (Java 8+) phù hợp cho tổng hợp dưới contention cao, nhưng không thay thế AtomicLong khi cần sequence hoặc CAS chính xác.
+- Chọn atomic theo invariant và workload; atomic không mặc định nhanh hơn khóa trong mọi trường hợp.
+

@@ -1,619 +1,412 @@
 # Quy tắc suy diễn và tính hợp lệ của lập luận
 
-Một lập luận đi từ những điều được giả định hoặc đã biết đến một kết luận. Vấn đề không chỉ là kết luận nghe hợp lý hay tình cờ đúng. Ta cần biết kết luận có thực sự bị các tiền đề bắt buộc hay không.
+Logic mệnh đề cung cấp một ngôn ngữ để biểu diễn các khẳng định và cách kết hợp chúng. Khi đã có các giả thiết, ta cần một phương pháp đáng tin cậy để rút ra kết luận. **Quy tắc suy diễn** mô tả những bước suy luận được phép; **tính hợp lệ của lập luận** cho biết kết luận có thực sự được bảo đảm bởi các giả thiết hay không.
 
-Logic mệnh đề cung cấp hai công cụ bổ sung cho nhau:
+Đây là nền tảng cho việc chứng minh tính đúng đắn của chương trình, kiểm tra đặc tả, phân tích điều kiện và xây dựng bộ giải logic. Bài học tập trung vào cách nhận diện tiền đề và kết luận, áp dụng các quy tắc suy diễn phổ biến, kiểm tra tính hợp lệ bằng ngữ nghĩa và phát hiện những lỗi suy luận thường gặp.
 
-- **Tính hợp lệ** cho biết một kết luận có theo sau các tiền đề trong mọi trường hợp phù hợp hay không.
-- **Quy tắc suy diễn** cho phép xây dựng lập luận từng bước, với căn cứ rõ ràng.
+## 1. Lập luận gồm tiền đề và kết luận
 
-Trong khoa học máy tính, các công cụ này giúp đọc đặc tả, chứng minh tính chất chương trình, suy ra hệ quả của những điều kiện cấu hình và phát hiện các bước suy luận sai.
+Một **lập luận** là một chuỗi suy nghĩ trong đó một hoặc nhiều khẳng định được đưa ra làm cơ sở để chấp nhận một khẳng định khác.
 
-## 1. Tiền đề, kết luận và dạng lập luận
-
-Một lập luận có dạng:
-
-\[
-P_1,P_2,\ldots,P_k
-\quad\therefore\quad
-C.
-\]
-
-- `P₁,...,Pₖ` là các tiền đề.
-- `C` là kết luận.
-- `∴` được đọc là “do đó”.
+- **Tiền đề** (premise) là các khẳng định được giả sử hoặc đã được thiết lập.
+- **Kết luận** (conclusion) là khẳng định được suy ra từ các tiền đề.
+- **Quy tắc suy diễn** (inference rule) cho biết một dạng chuyển từ tiền đề sang kết luận có bảo toàn tính đúng hay không.
 
 Ví dụ:
 
-1. Nếu dữ liệu hợp lệ thì hệ thống cho phép xử lý.
-2. Dữ liệu hợp lệ.
-3. Do đó, hệ thống cho phép xử lý.
+1. Nếu một số nguyên chia hết cho 4 thì số đó chẵn.
+2. Số nguyên \(n\) chia hết cho 4.
+3. Do đó, \(n\) chẵn.
 
-Gọi:
-
-- `V`: dữ liệu hợp lệ.
-- `R`: hệ thống cho phép xử lý.
-
-Dạng logic là:
+Đặt \(P\): “\(n\) chia hết cho 4” và \(Q\): “\(n\) chẵn”. Lập luận có dạng:
 
 \[
-V\Rightarrow R,\qquad V
-\quad\therefore\quad R.
+P\Rightarrow Q,\quad P\quad\therefore Q
 \]
 
-Cấu trúc này không phụ thuộc nội dung cụ thể của dữ liệu hay hệ thống. Ta có thể kiểm tra tính hợp lệ của nó bằng giá trị chân trị.
+Ký hiệu \(\therefore\) được đọc là “do đó”. Dòng kết luận được suy ra bằng cách áp dụng quy tắc suy diễn phù hợp cho các tiền đề.
 
-Trong bài, dùng logic cổ điển hai giá trị. Mỗi biến mệnh đề được gán đúng hoặc sai, và các phép nối được hiểu theo bảng chân trị thông thường.
+Một lập luận có thể có nhiều tiền đề và nhiều bước trung gian. Để phân tích rõ, hãy đặt tên cho từng mệnh đề đơn, viết lại các tiền đề bằng ký hiệu, rồi ghi rõ kết luận cần chứng minh.
 
-## 2. Khi nào một lập luận hợp lệ?
+## 2. Tính hợp lệ theo ngữ nghĩa
 
-Một lập luận **hợp lệ** nếu không có phép gán nào làm tất cả tiền đề đúng nhưng kết luận sai.
+Một lập luận là **hợp lệ** (valid) khi không có cách gán giá trị đúng hoặc sai nào làm cho tất cả tiền đề đều đúng nhưng kết luận lại sai.
 
-Viết:
+Nói cách khác, một lập luận hợp lệ bảo đảm rằng bất cứ khi nào các tiền đề cùng đúng thì kết luận cũng phải đúng. Tính hợp lệ phụ thuộc vào cấu trúc suy luận, không phụ thuộc vào việc một ví dụ riêng lẻ có vẻ hợp lý hay kết luận tình cờ đúng.
+
+Với các tiền đề \(P_1,P_2,\ldots,P_n\) và kết luận \(C\), lập luận:
 
 \[
-P_1,\ldots,P_k\models C.
+P_1,P_2,\ldots,P_n\quad\therefore C
 \]
 
-Ký hiệu `⊨` ở đây diễn đạt hệ quả logic theo giá trị chân trị.
-
-Điểm cần nhớ:
-
-> Muốn bác bỏ tính hợp lệ, phải tìm một trường hợp mà mọi tiền đề cùng đúng và kết luận sai.
-
-Một trường hợp có tiền đề sai không đáp ứng yêu cầu phản ví dụ đó.
-
-### 2.1. Chuyển thành một công thức hằng đúng
-
-Với số tiền đề hữu hạn, tính hợp lệ tương đương với việc công thức:
+là hợp lệ khi mệnh đề sau là hằng đúng:
 
 \[
-(P_1\land\cdots\land P_k)\Rightarrow C
+(P_1\land P_2\land\cdots\land P_n)\Rightarrow C
 \]
 
-luôn đúng với mọi phép gán.
+Một cách kiểm tra tương đương là tìm xem có dòng nào trong bảng chân trị mà tất cả tiền đề đều đúng còn kết luận sai hay không. Nếu có, dòng đó là **phản ví dụ** cho tính hợp lệ của lập luận. Nếu không có dòng nào như vậy, lập luận hợp lệ.
 
-Lý do: phép kéo theo chỉ sai khi vế trước đúng và vế sau sai. Đó chính là trường hợp bị cấm trong một lập luận hợp lệ.
+### Ví dụ kiểm tra bằng bảng chân trị
 
-### 2.2. Ví dụ kiểm tra bằng bảng chân trị
-
-Xét:
+Xét dạng lập luận:
 
 \[
-P\Rightarrow Q,\quad P
-\quad\therefore\quad Q.
+P\Rightarrow Q,\quad P\quad\therefore Q
 \]
 
-| `P` | `Q` | `P ⇒ Q` | Hai tiền đề cùng đúng? | Kết luận `Q` |
+Bảng chân trị của hai mệnh đề \(P,Q\) và kéo theo \(P\Rightarrow Q\):
+
+| \(P\) | \(Q\) | \(P\Rightarrow Q\) | Tất cả tiền đề đúng? | Kết luận \(Q\) |
 |---|---|---|---|---|
 | Đúng | Đúng | Đúng | Có | Đúng |
 | Đúng | Sai | Sai | Không | Sai |
 | Sai | Đúng | Đúng | Không | Đúng |
 | Sai | Sai | Đúng | Không | Sai |
 
-Chỉ hàng đầu có cả hai tiền đề đúng, và ở hàng đó kết luận đúng. Không có hàng phản ví dụ, nên lập luận hợp lệ.
+Dòng duy nhất mà cả hai tiền đề \(P\Rightarrow Q\) và \(P\) cùng đúng là dòng đầu; ở đó \(Q\) cũng đúng. Vì vậy không có trường hợp tiền đề cùng đúng mà kết luận sai. Lập luận này hợp lệ.
 
-Các hàng mà kết luận sai nhưng một tiền đề cũng sai không làm lập luận mất tính hợp lệ.
+### Hợp lệ, đúng và vững chắc
 
-## 3. Hợp lệ về cấu trúc khác với đúng đắn về nội dung
+Cần phân biệt ba khái niệm:
 
-Một lập luận hợp lệ có thể dùng tiền đề không đúng với thế giới hoặc hệ thống thật.
+- **Mệnh đề đúng** là mệnh đề có giá trị đúng trong cách diễn giải đang xét.
+- **Lập luận hợp lệ** là lập luận có cấu trúc bảo đảm kết luận khi các tiền đề đều đúng.
+- **Lập luận vững chắc** (sound) là lập luận hợp lệ và tất cả tiền đề thực sự đúng.
+
+Lập luận hợp lệ có thể bắt đầu từ một tiền đề sai. Khi đó, tính hợp lệ của cấu trúc vẫn được giữ, nhưng lập luận không vững chắc. Ngược lại, một kết luận tình cờ đúng không chứng minh rằng lập luận đã dùng là hợp lệ.
+
+Ví dụ, “Nếu 2 là số lẻ thì 2 lớn hơn 100; 2 là số lẻ; do đó 2 lớn hơn 100” có dạng modus ponens nên hợp lệ về hình thức. Tuy nhiên, tiền đề “2 là số lẻ” sai, nên lập luận không vững chắc.
+
+## 3. Các quy tắc suy diễn cơ bản
+
+Mỗi quy tắc dưới đây là một khuôn mẫu. Các chữ \(P,Q,R\) đại diện cho những mệnh đề bất kỳ. Có thể thay chúng bằng các phát biểu cụ thể miễn là giữ nguyên cấu trúc.
+
+### Modus ponens — khẳng định tiền kiện
+
+\[
+\frac{P\Rightarrow Q\qquad P}{Q}
+\]
+
+Nếu \(P\) kéo theo \(Q\), và \(P\) đúng, ta kết luận \(Q\) đúng.
 
 Ví dụ:
 
-1. Nếu một số nguyên chẵn thì số đó chia hết cho `4`.
-2. Số `6` chẵn.
-3. Do đó, `6` chia hết cho `4`.
+- Nếu người dùng đã xác thực thì họ được phép xem trang cá nhân.
+- Người dùng đã xác thực.
+- Vậy người dùng được phép xem trang cá nhân.
 
-Dạng suy luận “nếu `P` thì `Q`; có `P`; do đó `Q`” là hợp lệ. Nhưng tiền đề đầu sai trên số nguyên, nên kết luận không được bảo đảm là một sự thật về số học.
+Đây là quy tắc thường gặp khi áp dụng một điều kiện đã biết để suy ra hệ quả.
 
-Trong bài, gọi một lập luận là **đúng đắn về nội dung** khi:
-
-- Dạng suy luận hợp lệ.
-- Tất cả tiền đề thực sự đúng trong ngữ cảnh đang xét.
-
-Hai yêu cầu này cần được kiểm tra riêng.
-
-### 3.1. Kết luận đúng chưa chứng minh lập luận hợp lệ
-
-Một kết luận có thể đúng vì một lý do khác, dù các bước dẫn tới nó không hợp lệ.
-
-Chẳng hạn:
-
-1. Nếu một số chia hết cho `4` thì nó chẵn.
-2. Số `8` chẵn.
-3. Do đó, `8` chia hết cho `4`.
-
-Kết luận đúng với `8`, nhưng dạng “`P ⇒ Q`; `Q`; do đó `P`” không hợp lệ. Thay bằng số `2` sẽ bộc lộ lỗi.
-
-Tính hợp lệ kiểm tra mối quan hệ bắt buộc giữa tiền đề và kết luận, không chỉ kiểm tra kết luận của một ví dụ.
-
-### 3.2. Đặc tả là tiền đề cần được xác nhận
-
-Trong phần mềm, một chứng minh có thể nói:
-
-> Nếu hàm kiểm tra định dạng chính xác và mọi đầu vào đều đi qua hàm này, dữ liệu lưu sẽ thỏa điều kiện định dạng.
-
-Ngay cả khi suy luận đúng, vẫn phải xác nhận các giả định: hàm có thật sự chính xác không, có đường nhập nào bỏ qua kiểm tra không, và dữ liệu có thể bị thay đổi sau đó không?
-
-Logic bảo đảm kết luận theo các tiền đề. Nó không tự xác nhận tiền đề phản ánh đầy đủ hệ thống.
-
-## 4. Quy tắc suy diễn là mẫu bước đi hợp lệ
-
-Một quy tắc suy diễn cho biết từ những dạng tiền đề nào được phép suy ra một kết luận.
-
-Có thể viết:
+### Modus tollens — phủ định hậu kiện
 
 \[
-\frac{\text{các tiền đề}}{\text{kết luận}}.
+\frac{P\Rightarrow Q\qquad \neg Q}{\neg P}
 \]
 
-Các chữ `P,Q,R` trong quy tắc có thể đại diện cho công thức ghép, không chỉ mệnh đề đơn. Việc thay thế phải nhất quán trong toàn bộ quy tắc.
-
-Nếu mỗi bước sử dụng một quy tắc hợp lệ, ta có thể theo dõi vì sao kết luận cuối cùng được bảo đảm từ các tiền đề ban đầu.
-
-## 5. Modus ponens: dùng một điều kiện đã được thỏa
-
-\[
-\frac{P\Rightarrow Q\qquad P}{Q}.
-\]
-
-Đọc:
-
-- Nếu `P` thì `Q`.
-- Có `P`.
-- Suy ra `Q`.
+Nếu \(P\) kéo theo \(Q\), nhưng \(Q\) sai, thì \(P\) không thể đúng.
 
 Ví dụ:
 
-1. Nếu tác vụ sẵn sàng thì có thể đưa vào hàng chạy.
-2. Tác vụ sẵn sàng.
-3. Do đó, có thể đưa tác vụ vào hàng chạy.
+- Nếu thao tác lưu thành công thì hệ thống hiển thị thông báo hoàn tất.
+- Hệ thống không hiển thị thông báo hoàn tất.
+- Theo hai tiền đề trên, thao tác lưu không thành công.
 
-Quy tắc này còn được gọi là khẳng định tiền đề.
+Kết luận ở đây dựa trên việc chấp nhận tiền đề kéo theo. Trong hệ thống thực tế, nếu thông báo có thể bị mất vì một nguyên nhân độc lập, tiền đề ban đầu cần được mô hình hóa đầy đủ hơn.
 
-### 5.1. Không cần mệnh đề thành phần là đơn
-
-Từ:
+### Tam đoạn luận giả thiết
 
 \[
-(A\land B)\Rightarrow C
+\frac{P\Rightarrow Q\qquad Q\Rightarrow R}{P\Rightarrow R}
 \]
 
-và:
+Nếu \(P\) kéo theo \(Q\), và \(Q\) kéo theo \(R\), thì \(P\) kéo theo \(R\).
+
+Ví dụ: nếu một yêu cầu được xác thực thì nó được cấp quyền; nếu yêu cầu được cấp quyền thì nó được xử lý; do đó, nếu yêu cầu được xác thực thì nó được xử lý.
+
+### Tam đoạn luận tuyển
 
 \[
-A\land B,
+\frac{P\lor Q\qquad \neg P}{Q}
 \]
 
-suy ra `C`.
+Nếu ít nhất một trong \(P,Q\) đúng và \(P\) sai, thì \(Q\) phải đúng.
 
-Ở đây, toàn bộ `A ∧ B` đóng vai trò `P`. Nếu mới có riêng `A`, chưa đủ áp dụng modus ponens cho tiền đề trên.
+Ví dụ: một tác vụ được xử lý bởi worker A hoặc worker B; worker A không xử lý tác vụ; do đó worker B xử lý tác vụ, với giả thiết ban đầu rằng hai khả năng đó bao quát các lựa chọn.
 
-## 6. Modus tollens: dùng việc kết luận điều kiện không xảy ra
+### Quy tắc hội
 
 \[
-\frac{P\Rightarrow Q\qquad\neg Q}{\neg P}.
+\frac{P\qquad Q}{P\land Q}
 \]
 
-Đọc:
+Khi đã có cả \(P\) và \(Q\), ta có thể kết hợp chúng thành \(P\land Q\).
 
-- Nếu `P` thì `Q`.
-- `Q` không đúng.
-- Do đó, `P` không đúng.
-
-Ví dụ:
-
-1. Nếu một bản ghi đã được xác nhận theo quy tắc này thì nó có mã xác nhận.
-2. Bản ghi không có mã xác nhận.
-3. Do đó, bản ghi chưa được xác nhận theo quy tắc này.
-
-Tính hợp lệ đến từ việc không thể đồng thời có `P`, `P ⇒ Q` và `¬Q`.
-
-### 6.1. Phải phủ định đúng kết luận
-
-Nếu tiền đề là:
+### Quy tắc rút gọn
 
 \[
-P\Rightarrow(Q\land R),
-\]
-
-thì để dùng trực tiếp modus tollens, ta cần:
-
-\[
-\neg(Q\land R).
-\]
-
-Theo De Morgan, điều này tương đương `¬Q ∨ ¬R`: chỉ cần một phần của kết luận bắt buộc không đạt.
-
-Không được chỉ nhìn hình thức một dấu phủ định mà bỏ qua công thức cụ thể đang bị phủ định.
-
-## 7. Suy diễn theo chuỗi điều kiện
-
-\[
-\frac{P\Rightarrow Q\qquad Q\Rightarrow R}{P\Rightarrow R}.
-\]
-
-Quy tắc thường được gọi là tam đoạn luận giả định hoặc nối chuỗi kéo theo.
-
-Ví dụ:
-
-- Nếu tác vụ hoàn tất thì đầu ra được tạo.
-- Nếu đầu ra được tạo thì có mục trong danh mục kết quả.
-- Do đó, nếu tác vụ hoàn tất thì có mục trong danh mục kết quả.
-
-Quy tắc kết luận một **phép kéo theo mới**. Nó chưa khẳng định tác vụ thật sự đã hoàn tất hay danh mục đã có mục.
-
-Muốn suy ra riêng `R`, còn cần điều kiện đủ thích hợp, chẳng hạn có thêm `P` rồi áp dụng modus ponens.
-
-## 8. Các quy tắc với hội và tuyển
-
-### 8.1. Tách hội
-
-\[
-\frac{P\land Q}{P},
+\frac{P\land Q}{P}
 \qquad
-\frac{P\land Q}{Q}.
+\frac{P\land Q}{Q}
 \]
 
-Nếu cả hai điều đúng, từng điều riêng lẻ đúng.
+Từ một mệnh đề hội, có thể lấy ra từng thành phần. Nếu biết tài khoản đang hoạt động và người dùng đã xác thực, ta có thể riêng rẽ kết luận tài khoản đang hoạt động hoặc người dùng đã xác thực.
 
-Ví dụ, từ “đã đăng nhập và có quyền đọc”, suy ra “có quyền đọc”.
-
-### 8.2. Ghép hội
+### Quy tắc thêm
 
 \[
-\frac{P\qquad Q}{P\land Q}.
+\frac{P}{P\lor Q}
 \]
 
-Nếu đã chứng minh riêng `P` và `Q`, có thể kết hợp chúng.
+Nếu \(P\) đúng thì \(P\lor Q\) đúng, bất kể giá trị của \(Q\). Quy tắc này không cho phép kết luận riêng \(Q\).
 
-Không được ghép một điều đã biết với một điều chưa được chứng minh rồi coi toàn bộ hội là đúng.
-
-### 8.3. Thêm tuyển
+### Quy tắc phân giải
 
 \[
-\frac{P}{P\lor Q}.
+\frac{P\lor Q\qquad \neg P\lor R}{Q\lor R}
 \]
 
-Nếu `P` đúng, tuyển bao hàm `P ∨ Q` đúng bất kể giá trị `Q`.
+Nếu \(P\) đúng thì tiền đề thứ hai buộc \(R\) đúng; nếu \(P\) sai thì tiền đề thứ nhất buộc \(Q\) đúng. Trong cả hai trường hợp, \(Q\lor R\) đều đúng. Quy tắc phân giải là nền tảng của nhiều thuật toán giải bài toán thỏa mãn logic mệnh đề (SAT).
 
-Quy tắc này không cho phép kết luận `Q`. Nó chỉ tạo ra một phát biểu yếu hơn: có ít nhất một trong hai điều đúng.
+## 4. Kết hợp nhiều bước suy diễn
 
-Ví dụ, biết “dữ liệu đã lưu cục bộ” thì biết “dữ liệu đã lưu cục bộ hoặc đã lưu từ xa”. Điều đó chưa chứng minh dữ liệu đã lưu từ xa.
+Một chứng minh thường cần nhiều quy tắc nối tiếp nhau. Mỗi dòng mới phải được suy ra từ các tiền đề hoặc những dòng đã chứng minh trước đó.
 
-### 8.4. Loại một vế của tuyển
+Ví dụ, cho các tiền đề:
 
 \[
-\frac{P\lor Q\qquad\neg P}{Q}.
+P\Rightarrow Q,\quad Q\Rightarrow R,\quad P
 \]
 
-Hoặc đối xứng:
+Ta có thể trình bày chứng minh theo từng dòng:
 
-\[
-\frac{P\lor Q\qquad\neg Q}{P}.
-\]
+| Dòng | Mệnh đề | Lý do |
+|---|---|---|
+| 1 | \(P\Rightarrow Q\) | Tiền đề |
+| 2 | \(Q\Rightarrow R\) | Tiền đề |
+| 3 | \(P\) | Tiền đề |
+| 4 | \(Q\) | Modus ponens từ dòng 1 và 3 |
+| 5 | \(R\) | Modus ponens từ dòng 2 và 4 |
 
-Quy tắc được gọi là tam đoạn luận tuyển.
+Vì vậy, \(R\) được suy ra từ ba tiền đề. Việc ghi rõ lý do ở mỗi dòng giúp người đọc kiểm tra được toàn bộ chuỗi suy luận.
 
-Vì ít nhất một vế đúng và đã loại một vế, vế còn lại phải đúng.
+Một cách khác là kết hợp hai tiền đề kéo theo bằng tam đoạn luận giả thiết để có \(P\Rightarrow R\), sau đó dùng modus ponens với \(P\). Hai cách trình bày đều hợp lệ.
 
-Với tuyển bao hàm, từ `P ∨ Q` và `P` không thể suy ra `¬Q`; cả hai vế có thể cùng đúng.
+### Ví dụ về nhiều điều kiện
 
-## 9. Chứng minh theo các trường hợp
+Giả sử một chương trình có các quy tắc:
 
-\[
-\frac{P\lor Q\qquad P\Rightarrow R\qquad Q\Rightarrow R}{R}.
-\]
+- Nếu đầu vào hợp lệ thì bộ xử lý được gọi: \(P\Rightarrow Q\).
+- Nếu bộ xử lý được gọi thì kết quả được tạo: \(Q\Rightarrow R\).
+- Đầu vào hợp lệ: \(P\).
 
-Nếu ít nhất một trong `P,Q` đúng và mỗi trường hợp đều dẫn đến `R`, thì `R` đúng.
+Từ \(P\Rightarrow Q\) và \(P\), suy ra \(Q\). Từ \(Q\Rightarrow R\) và \(Q\), suy ra \(R\). Kết luận là kết quả được tạo.
 
-Ví dụ:
+Nếu bỏ tiền đề \(P\), ta vẫn có thể kết luận điều kiện \(P\) đủ để tạo ra \(R\), tức \(P\Rightarrow R\), nhưng chưa thể kết luận \(R\) đã xảy ra trong một lần chạy cụ thể.
 
-1. Tệp đầu vào thuộc định dạng `A` hoặc định dạng `B`.
-2. Nếu thuộc định dạng `A`, bộ đọc có thể xử lý.
-3. Nếu thuộc định dạng `B`, bộ đọc có thể xử lý.
-4. Do đó, bộ đọc có thể xử lý tệp.
+## 5. Những dạng suy luận không hợp lệ
 
-Điều quan trọng là các trường hợp phải bao phủ toàn bộ khả năng mà tiền đề cho phép.
+Một lỗi phổ biến là dùng một khuôn mẫu trông giống quy tắc đúng nhưng thay sai vị trí tiền đề hoặc phủ định.
 
-Nếu còn một định dạng `C` có thể xảy ra nhưng chưa được xét, lập luận chưa chứng minh được kết luận cho mọi đầu vào.
-
-### 9.1. Các trường hợp có thể chồng nhau
-
-Quy tắc không yêu cầu `P,Q` loại trừ nhau. Nếu cả hai cùng đúng, mỗi nhánh vẫn dẫn tới `R`.
-
-Để suy ra cùng một kết luận từ các trường hợp, điều cốt yếu là bao phủ và xử lý được mỗi trường hợp, không phải luôn tách chúng thành những nhóm không giao nhau.
-
-## 10. Quy tắc hợp giải
-
-Một dạng hợp giải là:
-
-\[
-\frac{P\lor Q\qquad\neg P\lor R}{Q\lor R}.
-\]
-
-Tại sao hợp lệ?
-
-- Nếu `P` sai, từ `P ∨ Q` suy ra `Q` đúng.
-- Nếu `P` đúng, `¬P` sai, nên từ `¬P ∨ R` suy ra `R` đúng.
-
-Trong cả hai trường hợp, `Q ∨ R` đúng.
-
-Hợp giải là công cụ quan trọng trong các phương pháp suy luận tự động. Ở mức nền tảng, nên hiểu đây là một phép loại biến dựa trên hai mệnh đề tuyển có chứa một cặp đối nhau.
-
-Không được chỉ xóa tùy ý hai vế giống hoặc trái dấu mà không khớp đúng cấu trúc của quy tắc.
-
-## 11. Những dạng suy luận sai dễ nhầm
-
-### 11.1. Khẳng định hậu đề
+### Khẳng định hậu kiện
 
 Dạng sai:
 
 \[
-P\Rightarrow Q,\qquad Q
-\quad\therefore\quad P.
+\frac{P\Rightarrow Q\qquad Q}{P}
 \]
 
-Phản ví dụ chân trị:
+Từ việc \(Q\) đúng không thể kết luận \(P\) đúng, vì \(Q\) có thể đúng do một nguyên nhân khác.
 
-\[
-P=\text{Sai},\qquad Q=\text{Đúng}.
-\]
+Phản ví dụ:
 
-Hai tiền đề `P ⇒ Q` và `Q` đều đúng, nhưng kết luận `P` sai.
+- Nếu trời mưa thì mặt đường ướt.
+- Mặt đường ướt.
+- Kết luận: trời mưa.
 
-Ví dụ, “nếu chia hết cho `4` thì chẵn; số này chẵn; do đó chia hết cho `4`” bị bác bỏ bởi số `2`.
+Mặt đường có thể ướt vì được tưới nước. Do đó, hai tiền đề không bảo đảm kết luận.
 
-### 11.2. Phủ định tiền đề
+### Phủ định tiền kiện
 
 Dạng sai:
 
 \[
-P\Rightarrow Q,\qquad\neg P
-\quad\therefore\quad\neg Q.
+\frac{P\Rightarrow Q\qquad \neg P}{\neg Q}
 \]
 
-Cũng chọn `P` sai, `Q` đúng: cả hai tiền đề đúng, còn `¬Q` sai.
+Việc \(P\) không xảy ra không có nghĩa là \(Q\) cũng không xảy ra. \(Q\) có thể được tạo ra bởi một điều kiện khác.
 
-Không thỏa một điều kiện đủ không có nghĩa kết luận không thể xảy ra bằng cách khác.
+Phản ví dụ:
 
-Ví dụ, nếu “có quyền quản trị thì được đọc”, việc không có quyền quản trị chưa cho biết không được đọc; người dùng có thể được cấp quyền theo một vai trò khác.
+- Nếu người dùng đăng nhập bằng mật khẩu thì họ được xác thực.
+- Người dùng không đăng nhập bằng mật khẩu.
+- Kết luận: người dùng không được xác thực.
 
-### 11.3. Xem tuyển bao hàm như tuyển loại trừ
+Người dùng vẫn có thể được xác thực bằng khóa bảo mật hoặc phương thức khác. Vì vậy kết luận không được bảo đảm.
 
-Dạng sai:
+### Dùng phản ví dụ để kiểm tra
+
+Để bác bỏ một khuôn mẫu suy luận, chỉ cần tìm một cách gán giá trị sao cho mọi tiền đề đều đúng nhưng kết luận sai.
+
+Với khẳng định hậu kiện, chọn \(P=\text{Sai}\), \(Q=\text{Đúng}\):
+
+- \(P\Rightarrow Q\) đúng.
+- \(Q\) đúng.
+- \(P\) sai.
+
+Với phủ định tiền kiện, cũng chọn \(P=\text{Sai}\), \(Q=\text{Đúng}\):
+
+- \(P\Rightarrow Q\) đúng.
+- \(\neg P\) đúng.
+- \(\neg Q\) sai.
+
+Chỉ một dòng phản ví dụ đã đủ chứng minh dạng suy luận không hợp lệ.
+
+## 6. Kiểm tra tính hợp lệ bằng các phương pháp
+
+Có nhiều cách kiểm tra một lập luận. Nên chọn phương pháp phù hợp với số lượng mệnh đề và mục tiêu chứng minh.
+
+### Dùng bảng chân trị
+
+Liệt kê mọi cách gán Đúng/Sai cho các mệnh đề đơn, sau đó kiểm tra các tiền đề và kết luận ở từng dòng. Với \(n\) mệnh đề đơn, bảng đầy đủ có \(2^n\) dòng.
+
+Lập luận hợp lệ khi không có dòng nào mà tất cả tiền đề đúng và kết luận sai. Phương pháp này trực quan, thích hợp với số lượng mệnh đề nhỏ; số dòng tăng theo hàm mũ khi số mệnh đề tăng.
+
+### Dùng phản ví dụ
+
+Nếu nghi ngờ một lập luận không hợp lệ, hãy tìm cách gán giá trị làm tất cả tiền đề đúng và kết luận sai. Không cần liệt kê toàn bộ bảng chân trị nếu đã tìm được một dòng như vậy.
+
+Ví dụ, với \(P\Rightarrow Q,Q\therefore P\), cách gán \(P=\text{Sai},Q=\text{Đúng}\) là phản ví dụ ngay lập tức.
+
+### Dùng phép biến đổi tương đương
+
+Có thể biến đổi mệnh đề:
 
 \[
-P\lor Q,\qquad P
-\quad\therefore\quad\neg Q.
+(P_1\land\cdots\land P_n)\Rightarrow C
 \]
 
-Chọn `P,Q` đều đúng. Hai tiền đề đúng, kết luận sai.
+theo các luật tương đương logic. Nếu rút gọn được thành hằng đúng, lập luận hợp lệ. Nếu biểu thức có thể sai, một cách gán làm nó sai cho biết lập luận không hợp lệ.
 
-Muốn dùng việc một lựa chọn đúng để loại lựa chọn kia, phải có thêm yêu cầu loại trừ, không chỉ có phép tuyển bao hàm.
-
-### 11.4. Dùng thiếu một phần tiền đề
-
-Từ:
+Ví dụ, với modus ponens:
 
 \[
-(P\land Q)\Rightarrow R
+((P\Rightarrow Q)\land P)\Rightarrow Q
 \]
 
-và `P`, chưa thể suy ra `R`.
-
-Chọn `P` đúng, `Q` sai, `R` sai. Tiền đề kéo theo vẫn đúng vì hội `P ∧ Q` sai; `P` đúng, nhưng kết luận `R` sai.
-
-Khi áp dụng modus ponens, cần thỏa toàn bộ tiền đề của phép kéo theo.
-
-## 12. Ví dụ đầy đủ: lập luận có đánh số từng bước
-
-Giả sử mô hình có các mệnh đề:
-
-- `A`: tác vụ được bật.
-- `V`: cấu hình tác vụ hợp lệ.
-- `R`: tác vụ đủ điều kiện chạy.
-- `L`: chế độ chạy cục bộ sẵn sàng.
-- `M`: chế độ chạy từ xa sẵn sàng.
-
-Các tiền đề:
+Ta dùng \(P\Rightarrow Q\equiv\neg P\lor Q\):
 
 \[
-A,
-\qquad
-V,
-\qquad
-(A\land V)\Rightarrow R,
-\qquad
-R\Rightarrow(L\lor M),
-\qquad
-\neg M.
+((\neg P\lor Q)\land P)\Rightarrow Q
 \]
 
-Cần suy ra `L`.
+Khi \(P\) đúng, vế trái của phép kéo theo yêu cầu \(Q\) đúng; khi \(P\) sai, tiền đề kết hợp sai nên phép kéo theo vẫn đúng. Biểu thức là hằng đúng.
 
-| Dòng | Phát biểu | Căn cứ |
-|---:|---|---|
-| 1 | `A` | Tiền đề |
-| 2 | `V` | Tiền đề |
-| 3 | `(A ∧ V) ⇒ R` | Tiền đề |
-| 4 | `R ⇒ (L ∨ M)` | Tiền đề |
-| 5 | `¬M` | Tiền đề |
-| 6 | `A ∧ V` | Ghép hội từ 1, 2 |
-| 7 | `R` | Modus ponens từ 3, 6 |
-| 8 | `L ∨ M` | Modus ponens từ 4, 7 |
-| 9 | `L` | Loại một vế tuyển từ 8, 5 |
+### Dùng chuỗi quy tắc suy diễn
 
-Mỗi dòng mới có căn cứ từ những dòng đã có. Không cần dựa vào cảm giác “hệ thống chắc sẽ chọn cục bộ”.
+Nếu tiền đề đã ở dạng thuận tiện, có thể chỉ ra từng bước áp dụng modus ponens, modus tollens hoặc quy tắc khác. Đây thường là cách trình bày ngắn gọn cho chứng minh có cấu trúc rõ.
 
-### 12.1. Kết luận phụ thuộc tiền đề nào?
+## 7. Phân biệt tương đương logic và suy diễn
 
-Nếu bỏ `¬M`, ta vẫn suy ra `L ∨ M`, nhưng chưa thể suy ra riêng `L`. Có thể có trường hợp `M` đúng và `L` sai mà các tiền đề còn lại đều đúng.
-
-Nếu bỏ `V`, ta chưa có `A ∧ V`, nên không thể áp dụng bước 7 theo lập luận trên.
-
-Việc theo dõi căn cứ giúp xác định một kết luận phụ thuộc những giả định nào và sẽ mất bảo đảm khi giả định nào thay đổi.
-
-## 13. Giả định tạm thời và phạm vi của nó
-
-Khi chứng minh một phép kéo theo, ta có thể giả sử tạm tiền đề để suy ra kết luận.
-
-Ví dụ, từ:
+Hai mệnh đề \(P,Q\) **tương đương logic** khi chúng có cùng giá trị chân lý trong mọi cách gán:
 
 \[
-P\Rightarrow Q,
-\qquad
-Q\Rightarrow R,
+P\Leftrightarrow Q
 \]
 
-muốn chứng minh `P ⇒ R`:
+Một quy tắc suy diễn hợp lệ chỉ yêu cầu kết luận được bảo đảm khi các tiền đề đúng. Vì vậy, không nên nhầm phép biến đổi tương đương của một mệnh đề với việc suy ra một mệnh đề yếu hơn hoặc mạnh hơn từ các giả thiết.
 
-1. Giả sử tạm `P`.
-2. Từ `P ⇒ Q` và `P`, suy ra `Q`.
-3. Từ `Q ⇒ R` và `Q`, suy ra `R`.
-4. Kết luận nếu `P` thì `R`.
-
-Giả định tạm `P` được dùng để xây dựng phép kéo theo. Nó không trở thành một sự thật độc lập sau khi kết thúc phần chứng minh.
-
-Không được bỏ bước “giả sử” rồi kết luận riêng `R` từ hai tiền đề kéo theo ban đầu.
-
-### 13.1. Phân biệt tiền đề của bài toán với giả định trong một nhánh
-
-Một chứng minh có thể có nhiều nhánh giả định. Các kết quả trong nhánh phụ thuộc giả định của nhánh đó.
-
-Khi kết hợp các nhánh hoặc kết thúc chứng minh, phải nêu rõ kết luận nào không còn phụ thuộc giả định tạm. Đây là điểm quan trọng để tránh lập luận vòng hoặc sử dụng một điều chưa được chứng minh.
-
-## 14. Khi các tiền đề mâu thuẫn
-
-Xét tập tiền đề:
+Một số tương đương thường dùng:
 
 \[
-P,\qquad\neg P.
+P\Rightarrow Q\equiv\neg P\lor Q
 \]
 
-Không có phép gán nào làm cả hai cùng đúng. Theo định nghĩa hệ quả logic cổ điển, từ tập tiền đề này, bất kỳ kết luận `Q` nào cũng là hệ quả: không tồn tại hàng có mọi tiền đề đúng và kết luận sai.
+\[
+\neg(P\land Q)\equiv\neg P\lor\neg Q
+\]
 
-Có thể thấy bằng các quy tắc đã học:
+\[
+\neg(P\lor Q)\equiv\neg P\land\neg Q
+\]
 
-1. Từ `P`, suy ra `P ∨ Q`.
-2. Từ `P ∨ Q` và `¬P`, suy ra `Q`.
+\[
+P\Rightarrow Q\equiv\neg Q\Rightarrow\neg P
+\]
 
-Hiện tượng này không có nghĩa dữ liệu mâu thuẫn trong một hệ thống thực tế trở thành bằng chứng đáng tin cho mọi kết luận. Nó cho thấy cần kiểm tra tính nhất quán của tiền đề trước khi diễn giải kết quả.
+Biểu thức cuối cho biết mệnh đề kéo theo tương đương với phản đảo của nó. Điều này giải thích vì sao modus tollens là một quy tắc hợp lệ.
 
-### 14.1. Hai câu hỏi nên kiểm tra riêng
+## 8. Ứng dụng trong khoa học máy tính
 
-- Có phép gán nào làm các tiền đề cùng đúng không?
-- Nếu các tiền đề cùng đúng, kết luận có bắt buộc đúng không?
+### Điều kiện trong chương trình
 
-Câu đầu kiểm tra tính thỏa được của tập tiền đề. Câu sau kiểm tra hệ quả logic.
+Một điều kiện trong câu lệnh rẽ nhánh có thể được xem như một mệnh đề logic. Nếu chương trình kiểm tra \(P\) và nhánh đó chỉ thực thi khi \(P\) đúng, các kết luận bên trong nhánh có thể dựa trên \(P\) cùng các quy tắc đã biết.
 
-Một lập luận có thể hợp lệ do tiền đề không thể đồng thời đúng, nhưng không tạo ra một lập luận đúng đắn về nội dung theo nghĩa tất cả tiền đề thực sự đúng.
+Ví dụ, giả sử:
 
-## 15. Quy trình kiểm tra một lập luận
+- \(P\): n chia hết cho 4.
+- \(Q\): n chia hết cho 2.
+- Ta đã biết với số nguyên, \(P\Rightarrow Q\).
 
-### Bước 1 — Đặt tên mệnh đề
+Khi chương trình kiểm tra \(P\) thành công, có thể suy ra \(Q\). Đây là modus ponens. Lập luận này giúp chứng minh một thuộc tính của dữ liệu trong nhánh xử lý.
 
-Chọn các mệnh đề đủ rõ, tránh để một tên gộp hai ý khác nhau trong các bước khác nhau.
+### Tiền điều kiện và hậu điều kiện
 
-### Bước 2 — Ghi đầy đủ tiền đề và kết luận
+Khi mô tả một hàm, tiền điều kiện nói về những gì phải đúng trước khi gọi hàm; hậu điều kiện nói về điều hàm bảo đảm sau khi thực thi thành công. Lập luận hợp lệ giúp nối tiền điều kiện, các bước xử lý và hậu điều kiện.
 
-Không thêm một giả định chỉ vì nó có vẻ thường xảy ra. Nếu cần, nêu nó thành tiền đề bổ sung để người đọc đánh giá.
+Ví dụ, nếu tiền điều kiện là \(P\), và ta chứng minh được \(P\Rightarrow Q\), thì \(Q\) được bảo đảm sau bước tương ứng. Mỗi bước trong chứng minh cần dựa trên giả thiết hoặc kết quả đã được thiết lập.
 
-### Bước 3 — Tìm quy tắc phù hợp
+### Phân tích luồng điều khiển
 
-Đối chiếu cấu trúc chính xác: có đủ cả phép kéo theo và tiền đề của nó chưa? Đã phủ định đúng vế chưa? Tuyển là bao hàm hay loại trừ?
+Khi một chương trình có nhiều nhánh, mỗi nhánh bổ sung giả thiết về điều kiện đã kiểm tra. Nếu nhánh else được thực hiện sau khi điều kiện \(P\) sai, ta có thêm \(\neg P\) trong phạm vi nhánh đó. Có thể dùng thông tin này để loại trừ trạng thái không thể xảy ra.
 
-### Bước 4 — Thử tìm phản ví dụ
+Tuy nhiên, kết luận chỉ đúng khi mô hình hóa đầy đủ các điều kiện và ngữ nghĩa của chương trình. Những tác động bên ngoài, lỗi đồng thời, dữ liệu thay đổi hoặc ngoại lệ có thể làm các giả thiết ban đầu không còn đúng.
 
-Cố gắng làm kết luận sai, đồng thời giữ tất cả tiền đề đúng.
+### SAT và quy tắc phân giải
 
-Nếu thành công, lập luận không hợp lệ. Nếu chỉ thử vài phép gán mà chưa tìm được, chưa thể kết luận hợp lệ.
+Trong bài toán SAT, ta hỏi liệu có cách gán Đúng/Sai làm một công thức logic mệnh đề đúng hay không. Nhiều bộ giải chuyển công thức về dạng chuẩn hội (CNF): toàn bộ công thức là một hội của các mệnh đề tuyển (clause), và mỗi mệnh đề tuyển là một tuyển của các literal (mệnh đề đơn hoặc phủ định của mệnh đề đơn).
 
-### Bước 5 — Chứng minh hoặc xét đầy đủ
+Quy tắc phân giải cho phép kết hợp:
 
-Với ít biến, lập bảng chân trị đầy đủ. Với lập luận nhiều bước, ghi từng dòng và quy tắc đã dùng.
+\[
+(P\lor Q),\quad(\neg P\lor R)
+\quad\therefore\quad(Q\lor R)
+\]
 
-### Bước 6 — Đánh giá tiền đề trong ngữ cảnh thật
+Lặp lại việc phân giải có thể giúp phát hiện mâu thuẫn hoặc thu hẹp các lựa chọn. Nếu suy ra mệnh đề rỗng, hệ ràng buộc không thể thỏa mãn. Đây là một ý tưởng quan trọng trong các bộ giải logic và kiểm tra mô hình.
 
-Sau khi xác nhận cấu trúc hợp lệ, kiểm tra các giả định có đúng và đầy đủ cho hệ thống đang xét không.
+## 9. Quy trình đánh giá một lập luận
 
-Một kiểm tra tốt cần cả cấu trúc suy luận lẫn nội dung mô hình.
+Khi gặp một lập luận trong bài toán hoặc đặc tả, hãy thực hiện các bước sau:
 
-## 16. Bảng tóm tắt các mẫu quan trọng
+1. **Xác định mệnh đề đơn.** Đặt ký hiệu cho từng khẳng định để tránh nhầm các câu có nội dung gần nhau.
+2. **Tách tiền đề và kết luận.** Ghi chính xác điều đã cho và điều cần suy ra.
+3. **Chuẩn hóa cấu trúc.** Dùng các ký hiệu \(\neg,\land,\lor,\Rightarrow,\Leftrightarrow\) và dấu ngoặc để thể hiện thứ tự kết hợp.
+4. **Chọn cách kiểm tra.** Dùng quy tắc suy diễn, bảng chân trị, phép biến đổi tương đương hoặc tìm phản ví dụ.
+5. **Kiểm tra từng bước.** Mỗi kết luận trung gian phải có lý do rõ ràng và chỉ dựa trên tiền đề hoặc dòng đã chứng minh.
+6. **Đánh giá tiền đề.** Sau khi xác nhận tính hợp lệ, kiểm tra xem các tiền đề có đúng trong tình huống thực tế hay không để xác định lập luận có vững chắc.
 
-| Mẫu tiền đề | Kết luận hợp lệ |
-|---|---|
-| `P ⇒ Q`, `P` | `Q` |
-| `P ⇒ Q`, `¬Q` | `¬P` |
-| `P ⇒ Q`, `Q ⇒ R` | `P ⇒ R` |
-| `P ∧ Q` | `P`, hoặc `Q` |
-| `P`, `Q` | `P ∧ Q` |
-| `P` | `P ∨ Q` |
-| `P ∨ Q`, `¬P` | `Q` |
-| `P ∨ Q`, `P ⇒ R`, `Q ⇒ R` | `R` |
-| `P ∨ Q`, `¬P ∨ R` | `Q ∨ R` |
+## 10. Tự kiểm tra
 
-Bảng là công cụ nhận dạng cấu trúc. Muốn sử dụng đúng, vẫn cần thay thế các công thức nhất quán và giữ rõ phạm vi giả định.
+**Bài 1.** Từ \(P\Rightarrow Q\) và \(P\), suy ra \(Q\) bằng quy tắc nào?
 
-## 17. Bài tập tự kiểm tra
+Đáp án: modus ponens.
 
-### Bài 1 — Modus ponens hay lỗi đảo chiều?
+**Bài 2.** Từ \(P\Rightarrow Q\) và \(\neg Q\), có thể suy ra điều gì?
 
-Từ `P ⇒ Q` và `Q`, một người suy ra `P`. Lập luận có hợp lệ không?
+Đáp án: \(\neg P\), theo modus tollens.
 
-**Gợi ý trả lời:** không. Chọn `P` sai, `Q` đúng: hai tiền đề đúng, kết luận sai. Đây là lỗi khẳng định hậu đề.
+**Bài 3.** Lập luận “Nếu máy chủ hoạt động thì API phản hồi. API phản hồi. Vậy máy chủ hoạt động” có hợp lệ không?
 
-### Bài 2 — Modus tollens
+Không. Đây là lỗi khẳng định hậu kiện. API có thể phản hồi từ một máy chủ khác hoặc một bộ nhớ đệm. Có thể gán \(P=\text{Sai},Q=\text{Đúng}\), khi đó hai tiền đề đúng nhưng kết luận sai.
 
-Từ `A ⇒ (B ∧ C)` và `¬C`, có thể suy ra `¬A` không?
+**Bài 4.** Cho \(P\Rightarrow Q\), \(Q\Rightarrow R\) và \(P\). Hãy suy ra \(R\).
 
-**Gợi ý trả lời:** có. Từ `¬C`, biết `B ∧ C` không thể đúng. Dùng modus tollens với toàn bộ kết luận `B ∧ C`.
+Áp dụng modus ponens cho hai tiền đề đầu và \(P\), suy ra \(Q\). Sau đó áp dụng modus ponens cho \(Q\Rightarrow R\) và \(Q\), suy ra \(R\).
 
-### Bài 3 — Thêm tuyển
+**Bài 5.** Một lập luận hợp lệ có nhất thiết là lập luận vững chắc không?
 
-Từ `P`, suy ra `P ∨ Q` có hợp lệ không? Có suy ra `Q` không?
+Không. Lập luận vững chắc phải vừa hợp lệ vừa có tất cả tiền đề đúng. Lập luận hợp lệ có thể chứa tiền đề sai.
 
-**Gợi ý trả lời:** bước thêm tuyển hợp lệ, nhưng không suy ra riêng `Q`.
-
-### Bài 4 — Tách và nối chuỗi
-
-Cho `P ∧ Q`, `Q ⇒ R`, `R ⇒ S`. Hãy suy ra `S`.
-
-**Gợi ý trả lời:** tách hội để có `Q`; dùng modus ponens suy ra `R`; dùng tiếp modus ponens suy ra `S`.
-
-### Bài 5 — Tuyển bao hàm
-
-Cho `P ∨ Q` và `P`. Có suy ra `¬Q` không?
-
-**Gợi ý trả lời:** không. `P,Q` có thể đều đúng. Cần thêm điều kiện loại trừ để loại trường hợp ấy.
-
-### Bài 6 — Hợp giải
-
-Từ `A ∨ B` và `¬A ∨ C`, suy ra `B ∨ C` bằng quy tắc nào?
-
-**Gợi ý trả lời:** hợp giải theo cặp `A` và `¬A`.
-
-### Bài 7 — Cấu trúc và nội dung
-
-Một lập luận dùng modus ponens đúng mẫu nhưng có một tiền đề sai trong hệ thống thực tế. Điều nào được bảo đảm?
-
-**Gợi ý trả lời:** mẫu suy luận hợp lệ về logic, nhưng kết luận không được bảo đảm là sự thật của hệ thống từ những tiền đề sai ấy. Cần xác nhận nội dung tiền đề.
-
-### Bài 8 — Phản ví dụ cần thỏa gì?
-
-Một phép gán làm kết luận sai nhưng cũng làm một tiền đề sai có đủ bác bỏ tính hợp lệ không?
-
-**Gợi ý trả lời:** không. Phải làm tất cả tiền đề đúng và kết luận sai.
-
-### Bài 9 — Giả định tạm
-
-Từ `P ⇒ Q` và `Q ⇒ R`, sau khi giả sử `P` rồi suy ra `R`, kết luận độc lập phù hợp là gì?
-
-**Gợi ý trả lời:** `P ⇒ R`. Chưa có căn cứ kết luận riêng `P` hoặc riêng `R`.
-
-## 18. Giữ dấu vết của từng kết luận
-
-Một lập luận đáng tin cần cho thấy mỗi kết luận đến từ tiền đề và quy tắc nào. Tính hợp lệ loại bỏ khả năng mọi tiền đề đúng mà kết luận sai; tính đúng đắn về nội dung còn yêu cầu các tiền đề phản ánh đúng ngữ cảnh.
-
-Khi học chứng minh và phân tích thuật toán, hãy duy trì cùng thói quen: nêu giả định, dùng quy tắc đúng cấu trúc, giữ rõ phạm vi và thử tìm phản ví dụ. Những bước này biến một lời giải có vẻ hợp lý thành một lập luận có thể kiểm tra.
+Quy tắc suy diễn cung cấp những bước lập luận có thể kiểm tra; tính hợp lệ bảo đảm rằng kết luận được các tiền đề nâng đỡ về mặt logic. Khi phân biệt được cấu trúc hợp lệ với độ đúng của tiền đề, ta có thể xây dựng chứng minh rõ ràng và đánh giá đáng tin cậy các điều kiện trong chương trình máy tính.

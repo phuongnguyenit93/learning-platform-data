@@ -1,378 +1,611 @@
-# Giới hạn đệ quy với Comparable<T>
+# Giới hạn đệ quy với `Comparable<T>`
 
-## 1. Bài toán: tìm giá trị lớn hơn nhưng vẫn giữ đúng kiểu
+## 1. Giới thiệu: một kiểu được ràng buộc bởi chính nó
 
-Giả sử cần một phương thức nhận hai giá trị cùng kiểu và trả về giá trị lớn hơn. Dùng `Object` không đủ: không phải đối tượng nào cũng có một thứ tự tự nhiên để so sánh.
+Trong Java, **phương thức generic** cho phép viết một thuật toán dùng được với nhiều kiểu tham chiếu, đồng thời trình biên dịch vẫn kiểm tra mối quan hệ giữa các kiểu. Tuy nhiên, nếu thuật toán cần so sánh hai giá trị theo thứ tự, khai báo `<T>` thông thường chưa đủ: không phải đối tượng Java nào cũng có phương thức `compareTo`.
 
-Java dùng interface `Comparable<T>` để mô tả khả năng so sánh một đối tượng với đối số có kiểu `T`. Phương thức quan trọng là:
+Từ Java 5, generics hỗ trợ **giới hạn đệ quy** (*recursive type bound*, thường được gọi là *F-bounded polymorphism*): tham số kiểu xuất hiện ngay trong giới hạn của chính nó.
 
 ```java
-// Trích dạng khai báo để giải thích hợp đồng, không cần tự viết lại interface JDK.
-int compareTo(T other);
+<T extends Comparable<T>>
 ```
 
-Ví dụ, `String` thực hiện `Comparable<String>`; một chuỗi có thể so sánh với chuỗi khác theo thứ tự tự nhiên của nó.
+Đọc là: **`T` phải là kiểu có khả năng so sánh với một giá trị kiểu `T`**. Đây vẫn là kỹ thuật hữu ích trong Java hiện đại, đặc biệt với thuật toán tìm giá trị lớn nhất/nhỏ nhất, sắp xếp, xử lý tập hợp và thiết kế API quy định thứ tự tự nhiên.
 
-Một phương thức generic có thể yêu cầu khả năng này:
+Ví dụ, `String` triển khai `Comparable<String>` và `Integer` triển khai `Comparable<Integer>` nên cùng có thể dùng với phương thức generic được ràng buộc theo cách trên.
+
+Mục tiêu bài học:
+
+- Hiểu ý nghĩa từng phần của `<T extends Comparable<T>>` và vì sao cần giới hạn này.
+- Tự viết phương thức generic so sánh các giá trị cùng kiểu.
+- Tạo lớp miền nghiệp vụ triển khai `Comparable<ChínhNó>` với hợp đồng `compareTo` đúng.
+- Nhận biết khi nào `<T extends Comparable<T>>` quá chặt và chuyển sang `<T extends Comparable<? super T>>`.
+- Phân biệt thứ tự tự nhiên qua `Comparable` với quy tắc so sánh truyền từ bên ngoài qua `Comparator`.
+
+## 2. Hiểu chính xác cú pháp `Comparable<T>` và giới hạn đệ quy
+
+Giao diện chuẩn `java.lang.Comparable<T>` mô tả **thứ tự tự nhiên** (*natural ordering*) của một kiểu. Có thể hình dung phần thiết yếu của nó như sau:
 
 ```java
-// Phương thức minh họa, đặt bên trong một lớp.
-static <T extends Comparable<T>> T strictMax(T first, T second) {
-    return first.compareTo(second) >= 0 ? first : second;
+public interface Comparable<T> {
+    int compareTo(T other);
 }
 ```
 
-Đây là **giới hạn đệ quy** (recursive bound): tham số kiểu `T` xuất hiện trong chính giới hạn `Comparable<T>` của nó. Cách diễn đạt này còn được gọi là F-bounded polymorphism.
+Đây là mô hình rút gọn để học; khi lập trình, ta sử dụng giao diện có sẵn trong Java. Phương thức `compareTo` trả về:
 
-Tên gọi có thể lạ, nhưng mục tiêu cụ thể là đơn giản: trình biên dịch cần biết rằng một giá trị `T` có thể gọi `compareTo` với một giá trị `T` khác.
+| Kết quả | Ý nghĩa của `a.compareTo(b)` |
+| --- | --- |
+| Số âm | `a` đứng trước `b` theo thứ tự tự nhiên. |
+| `0` | `a` và `b` có cùng thứ tự so sánh. |
+| Số dương | `a` đứng sau `b` theo thứ tự tự nhiên. |
 
-## 2. Đọc giới hạn theo từng phần
+**Không được giả định** kết quả bắt buộc là `-1`, `0` hoặc `1`. Chỉ dấu âm, bằng không và dấu dương có ý nghĩa trong hợp đồng `compareTo`.
 
-Với `<T extends Comparable<T>>`:
-
-1. `T` là tham số kiểu do phương thức khai báo.
-2. `extends` đặt giới hạn trên cho `T`; trong tham số kiểu, từ này cũng dùng khi giới hạn là interface.
-3. `Comparable<T>` yêu cầu hợp đồng so sánh nhận đối số kiểu `T`.
-4. Vì `second` có kiểu `T`, lời gọi `first.compareTo(second)` được kiểm tra hợp lệ.
-5. Hai nhánh trả về `first` hoặc `second`, nên kết quả vẫn có kiểu `T`.
-
-Đừng đọc chữ ký như “`T` kế thừa chính nó”. `T` phải thỏa một kiểu interface được tham số hóa bằng `T`; giới hạn là `Comparable<T>`, không phải trực tiếp là `T`.
-
-Cũng không có đệ quy khi chạy ở phương thức `strictMax`: nó gọi `compareTo` một lần và chọn một trong hai đối số. Từ “đệ quy” mô tả cấu trúc ràng buộc kiểu, không mô tả một vòng gọi hàm vô hạn.
-
-Những quy tắc này vẫn dùng trong Java hiện đại. Phần thực hành dùng Java 17 trở lên và các API chuẩn.
-
-## 3. Vì sao <T> đơn thuần chưa đủ?
-
-Nếu bỏ giới hạn:
+So sánh các khai báo:
 
 ```java
-// Minh họa lỗi; không biên dịch.
-static <T> T wrongMax(T first, T second) {
-    return first.compareTo(second) >= 0 ? first : second;
+// Không giới hạn: không được gọi a.compareTo(b).
+static <T> T larger(T a, T b) {
+    // return a.compareTo(b) >= 0 ? a : b; // Lỗi biên dịch
+    return a;
+}
+
+// Ràng buộc T có thể so sánh với T.
+static <T extends Comparable<T>> T largerComparable(T a, T b) {
+    return a.compareTo(b) >= 0 ? a : b;
 }
 ```
 
-Một `T` không bị ràng buộc có thể là một kiểu không có `compareTo`. Thân phương thức generic phải hợp lệ cho mọi đối số kiểu mà khai báo cho phép, không chỉ cho những lần gọi với `String` hoặc `Integer`.
+Trong `<T extends Comparable<T>>`:
 
-Giới hạn cũng giữ quan hệ giữa hai kiểu: không chỉ cần “có một `compareTo` nào đó”, mà cần phép so sánh chấp nhận đúng kiểu đầu vào mà phương thức sẽ cung cấp.
+1. `<T>` khai báo **tham số kiểu** của phương thức.
+2. `extends` giới hạn những kiểu được phép thay cho `T`. Từ khóa này cũng dùng được với giao diện, không chỉ với lớp.
+3. `Comparable<T>` yêu cầu có phương thức `compareTo` nhận một đối tượng kiểu `T`.
+4. Việc `T` xuất hiện **bên trong giới hạn của chính `T`** tạo thành giới hạn đệ quy.
 
-Một lớp thực hiện `Comparable<String>` không tự động trở thành đối tượng so sánh được với chính kiểu lớp đó. Đối số của `Comparable` mô tả kiểu được nhận vào khi so sánh; tên interface một mình không đủ để suy ra quan hệ tự so sánh.
+Từ “đệ quy” ở đây chỉ cấu trúc khai báo kiểu; **không phải đệ quy hàm**, không tự gọi phương thức nhiều lần và không tạo vòng lặp khi chạy.
 
-## 4. Hợp đồng compareTo: xét dấu, không đòi đúng -1 hoặc 1
-
-`compareTo` trả về:
-
-- Số âm khi đối tượng hiện tại đứng trước đối số.
-- `0` khi hai đối tượng bằng nhau theo thứ tự so sánh.
-- Số dương khi đối tượng hiện tại đứng sau đối số.
-
-Chỉ xét dấu của kết quả. Không viết:
+## 3. Phương thức tìm giá trị lớn hơn với giới hạn đệ quy
 
 ```java
-// Cách kiểm tra không đúng với hợp đồng tổng quát của Comparable.
-if (first.compareTo(second) == 1) {
-    // Không bao quát mọi kết quả dương hợp lệ.
-}
-```
-
-Dùng `> 0`, `< 0` hoặc `>= 0` tùy yêu cầu.
-
-Một thứ tự hợp lệ còn cần tính nhất quán về dấu khi đảo hai đối số, tính bắc cầu và cách xử lý các phần tử so sánh bằng nhau. Trình biên dịch không chứng minh các tính chất này chỉ từ việc một lớp khai báo `implements Comparable<...>`.
-
-Khi so sánh trường số nguyên, dùng `Integer.compare(a, b)` thường rõ hơn phép trừ `a - b`, vì phép trừ có thể tràn số và làm sai dấu.
-
-Theo hợp đồng `Comparable`, so sánh với `null` gây `NullPointerException`. Một phương thức tổng quát nên nêu rõ chính sách `null`; chương trình bên dưới chủ động từ chối hai đối số `null` trước khi so sánh.
-
-## 5. Giới hạn chặt và vấn đề với lớp con
-
-Giả sử:
-
-```java
-// Khai báo minh họa; các phần triển khai còn lại được trình bày ở chương trình đầy đủ.
-class Score implements Comparable<Score> {
-    @Override
-    public int compareTo(Score other) {
-        return 0;
+public static <T extends Comparable<T>> T largerOf(T left, T right) {
+    if (left == null || right == null) {
+        throw new IllegalArgumentException("Không chấp nhận null");
     }
-}
-
-class RatedScore extends Score {
+    return left.compareTo(right) >= 0 ? left : right;
 }
 ```
 
-Trong đoạn minh họa này, `compareTo` chỉ trả về `0` để làm rõ hình dạng kiểu; không phải thuật toán so sánh điểm hoàn chỉnh.
-
-`RatedScore` kế thừa hợp đồng `Comparable<Score>`. Nó có thể so sánh với một `Score`; một `RatedScore` khác cũng là `Score`, nên phép so sánh giữa hai đối tượng con có ý nghĩa.
-
-Tuy nhiên, `RatedScore` không thực hiện `Comparable<RatedScore>`. Kiểu generic không tự đổi đối số `Score` thành `RatedScore` khi có một lớp kế thừa.
-
-Nếu buộc chọn `T = RatedScore` cho `strictMax`, giới hạn không thỏa:
+Các lời gọi hợp lệ:
 
 ```java
-// Minh họa lỗi, với strictMax nằm trong Tools và có các biến a, b kiểu RatedScore.
-RatedScore selected = Tools.<RatedScore>strictMax(a, b);
+Integer maxScore = largerOf(12, 8);
+String lastName = largerOf("An", "Bình");
+
+System.out.println(maxScore); // 12
+System.out.println(lastName); // Bình (theo thứ tự từ điển của String)
 ```
 
-Lý do không phải hai đối tượng không so sánh được về mặt nghiệp vụ. Lý do là chữ ký đang yêu cầu hợp đồng chặt `Comparable<RatedScore>`, còn lớp con kế thừa `Comparable<Score>`.
+Trình biên dịch suy luận `T = Integer` và `T = String` ở hai lời gọi tương ứng. `Integer` và `String` đều đáp ứng ràng buộc vì có thể so sánh với chính kiểu của mình.
 
-### Lưu ý về suy luận kiểu
-
-Không nên kết luận mọi lời gọi `strictMax(a, b)` với hai `RatedScore` đều thất bại.
-
-Nếu không buộc kiểu kết quả phải là `RatedScore`, trình biên dịch có thể chọn `T = Score`. Khi đó:
+Ngược lại, một lớp chỉ kế thừa `Object` và không triển khai `Comparable` không thể dùng trực tiếp:
 
 ```java
-// Minh họa hợp lệ trong ngữ cảnh có các khai báo tương ứng.
-Score selected = Tools.strictMax(a, b);
+class Ticket {
+    final int priority;
+    Ticket(int priority) { this.priority = priority; }
+}
+
+// Ticket chosen = largerOf(new Ticket(2), new Ticket(4));
+// Lỗi biên dịch: Ticket không thỏa mãn Comparable<Ticket>.
 ```
 
-Kết quả được nhìn qua `Score`. Vấn đề thể hiện rõ khi cần giữ kiểu kết quả là `RatedScore` hoặc khi chỉ định `<RatedScore>` tường minh.
+Đây là lợi ích cốt lõi của giới hạn kiểu: **lỗi thiếu khả năng so sánh được phát hiện khi biên dịch**, thay vì buộc người viết thuật toán ép kiểu hoặc dò tìm phương thức lúc chạy.
 
-## 6. Dạng linh hoạt: T extends Comparable<? super T>
+### Vì sao không dùng `T extends Comparable`?
 
-Một chữ ký thường phù hợp hơn cho thuật toán dùng thứ tự tự nhiên:
+`Comparable` không có đối số kiểu là một *raw type*. Khai báo như vậy làm mất thông tin chính xác về kiểu đối tượng mà `compareTo` nhận và có thể dẫn đến cảnh báo `unchecked` hoặc lỗi ép kiểu trong thời gian chạy.
 
 ```java
-// Phương thức minh họa, đặt bên trong một lớp.
-static <T extends Comparable<? super T>> T max(T first, T second) {
-    return first.compareTo(second) >= 0 ? first : second;
+// Không khuyến nghị: giới hạn raw type.
+// static <T extends Comparable> T largerRaw(T a, T b) { ... }
+
+// Khuyến nghị khi so sánh các giá trị theo đúng kiểu của chúng.
+static <T extends Comparable<T>> T largerTyped(T a, T b) {
+    return a.compareTo(b) >= 0 ? a : b;
 }
 ```
 
-Đọc `Comparable<? super T>` là: đối tượng `T` có khả năng so sánh với một kiểu phù hợp là `T` hoặc một kiểu cha của `T`.
+Không phải mọi giá trị thuộc cùng một lớp đều có thứ tự tự nhiên hợp lý. Chỉ yêu cầu `Comparable` khi thứ tự đó thực sự thuộc về mô hình dữ liệu.
 
-Vì phương thức so sánh chấp nhận kiểu cha, đưa một giá trị `T` vào là an toàn. Đó là lý do dấu `super` phù hợp ở vị trí đầu vào này.
+## 4. Tự triển khai `Comparable<T>` cho một lớp nghiệp vụ
 
-Trong ví dụ:
-
-- Chọn `T = RatedScore`.
-- `Score` là kiểu cha của `RatedScore`.
-- `RatedScore` có `Comparable<Score>` kế thừa.
-- Do đó nó thỏa `Comparable<? super RatedScore>`.
-- Phương thức giữ được kiểu trả về `RatedScore`.
-
-```java
-// Minh họa hợp lệ với phương thức max linh hoạt nằm trong Tools.
-RatedScore selected = Tools.max(a, b);
-```
-
-Không thay `super` bằng `extends` theo cảm tính. Với `Comparable<? extends T>`, kiểu cụ thể mà `compareTo` nhận có thể là một kiểu con chưa biết của `T`; không thể đưa tùy ý một `T` vào vị trí đó.
-
-| Giới hạn | Ý nghĩa chính | Kết quả với RatedScore kế thừa Comparable<Score> |
-| --- | --- | --- |
-| `T extends Comparable<T>` | So sánh qua đúng đối số kiểu `T` | Không thỏa khi chọn `T = RatedScore` |
-| `T extends Comparable<? super T>` | Cho phép phép so sánh nhận `T` hoặc kiểu cha | Thỏa với `T = RatedScore` |
-
-Dạng linh hoạt không cho phép so sánh tùy ý hai kiểu không liên quan, chẳng hạn `String` và `Integer`. Nó vẫn cần một lựa chọn `T` thỏa đầy đủ giới hạn và tương thích với cả hai đối số.
-
-## 7. Chương trình đầy đủ
-
-Lưu vào `RecursiveComparableDemo.java`:
+Giả sử ứng dụng quản lý phiên bản phần mềm gồm ba thành phần `major`, `minor`, `patch`. Thứ tự mong muốn là ưu tiên `major`, rồi `minor`, cuối cùng `patch`. Ta có thể mô tả thứ tự tự nhiên bằng `Comparable<Version>`:
 
 ```java
 import java.util.Objects;
 
-public class RecursiveComparableDemo {
-    static <T extends Comparable<T>> T strictMax(T first, T second) {
-        Objects.requireNonNull(first);
-        Objects.requireNonNull(second);
-        return first.compareTo(second) >= 0 ? first : second;
+public final class Version implements Comparable<Version> {
+    private final int major;
+    private final int minor;
+    private final int patch;
+
+    public Version(int major, int minor, int patch) {
+        if (major < 0 || minor < 0 || patch < 0) {
+            throw new IllegalArgumentException("Thành phần phiên bản phải không âm");
+        }
+        this.major = major;
+        this.minor = minor;
+        this.patch = patch;
     }
 
-    static <T extends Comparable<? super T>> T max(T first, T second) {
-        Objects.requireNonNull(first);
-        Objects.requireNonNull(second);
-        return first.compareTo(second) >= 0 ? first : second;
+    @Override
+    public int compareTo(Version other) {
+        Objects.requireNonNull(other, "other");
+
+        int c = Integer.compare(major, other.major);
+        if (c != 0) return c;
+
+        c = Integer.compare(minor, other.minor);
+        if (c != 0) return c;
+
+        return Integer.compare(patch, other.patch);
     }
 
-    static class Score implements Comparable<Score> {
-        private final int points;
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) return true;
+        if (!(obj instanceof Version)) return false;
+        Version that = (Version) obj;
+        return major == that.major
+                && minor == that.minor
+                && patch == that.patch;
+    }
 
-        Score(int points) {
-            this.points = points;
+    @Override
+    public int hashCode() {
+        return Objects.hash(major, minor, patch);
+    }
+
+    @Override
+    public String toString() {
+        return major + "." + minor + "." + patch;
+    }
+}
+```
+
+Đối số kiểu của `Comparable` là chính `Version`, nên `Version` đáp ứng `<T extends Comparable<T>>`:
+
+```java
+Version a = new Version(2, 9, 0);
+Version b = new Version(2, 10, 0);
+
+Version newer = largerOf(a, b);
+System.out.println(newer); // 2.10.0
+```
+
+Sử dụng `Integer.compare(x, y)` giúp tránh phép trừ `x - y` có thể tràn số khi so sánh các số nguyên có độ lớn cực hạn. Phương thức `Integer.compare` và `Objects.hash` có từ Java 7; đây đều là API còn phù hợp trong Java hiện đại. Nếu lớp đã có thứ tự tự nhiên, mọi thuật toán generic theo `Comparable` có thể dùng lại mà không cần viết riêng một hàm tìm phiên bản mới nhất.
+
+## 5. Dùng giới hạn đệ quy với một danh sách
+
+Để tìm phần tử lớn nhất trong danh sách, thuật toán cần so sánh nhiều đối tượng cùng kiểu. Một chữ ký cơ bản là:
+
+```java
+import java.util.List;
+import java.util.NoSuchElementException;
+
+public static <T extends Comparable<T>> T maximum(List<T> items) {
+    if (items.isEmpty()) {
+        throw new NoSuchElementException("Danh sách trống");
+    }
+
+    T best = items.get(0);
+    for (int i = 1; i < items.size(); i++) {
+        T candidate = items.get(i);
+        if (candidate.compareTo(best) > 0) {
+            best = candidate;
         }
+    }
+    return best;
+}
+```
 
-        int points() {
-            return points;
+Ví dụ:
+
+```java
+List<Integer> numbers = List.of(7, 11, 3);
+List<String> words = List.of("beta", "alpha", "gamma");
+
+System.out.println(maximum(numbers)); // 11
+System.out.println(maximum(words));   // gamma
+```
+
+`List.of` có từ Java 9; nếu xây dựng chương trình cho một phiên bản cũ hơn thì có thể dùng `Arrays.asList(...)`. Phần quan trọng của ví dụ là **một thuật toán và một chữ ký generic** phục vụ nhiều kiểu có khả năng tự so sánh.
+
+Hợp đồng của phương thức trên:
+
+- Độ phức tạp thời gian **O(n)** cho `n` phần tử; cần tối đa `n - 1` phép so sánh nếu danh sách không rỗng.
+- Không thay đổi danh sách nguồn và trả về **một phần tử đã có** trong danh sách.
+- Danh sách rỗng được xử lý rõ bằng ngoại lệ.
+- Các phần tử `null` không được xử lý đặc biệt; nếu gặp `null` khi so sánh có thể phát sinh `NullPointerException`. API thực tế nên quy định rõ có chấp nhận `null` hay không.
+
+**Không nên thay bằng `<T>` không giới hạn rồi ép kiểu sang `Comparable<T>` trong thân hàm**. Giới hạn kiểu ở chữ ký giúp trình biên dịch bảo đảm trước khả năng so sánh và cho người dùng API thấy rõ điều kiện đầu vào.
+
+## 6. Giới hạn linh hoạt hơn: `Comparable<? super T>`
+
+`<T extends Comparable<T>>` dễ hiểu nhưng có trường hợp **quá chặt**. Một kiểu con có thể kế thừa cách so sánh do kiểu cha định nghĩa mà không tự triển khai `Comparable<KiểuCon>`.
+
+Xét mô hình sau:
+
+```java
+class Product implements Comparable<Product> {
+    private final int price;
+
+    Product(int price) {
+        this.price = price;
+    }
+
+    @Override
+    public int compareTo(Product other) {
+        return Integer.compare(this.price, other.price);
+    }
+}
+
+final class Book extends Product {
+    Book(int price) {
+        super(price);
+    }
+}
+```
+
+`Book` kế thừa `compareTo(Product)` thông qua `Product`, tức có khả năng so sánh với một `Product` (và vì `Book` là `Product`, cũng có thể so sánh với `Book`). Nhưng `Book` **không phải** kiểu triển khai `Comparable<Book>`; nó mang giao diện `Comparable<Product>` từ lớp cha.
+
+Vì vậy, giới hạn:
+
+```java
+// <T extends Comparable<T>>
+```
+
+không phù hợp khi suy luận `T = Book`. Để chấp nhận kiểu được so sánh qua một kiểu cha, dùng:
+
+```java
+<T extends Comparable<? super T>>
+```
+
+`? super T` là wildcard có giới hạn dưới: chấp nhận một đối số kiểu là `T` **hoặc một kiểu cha của `T`**. `Book` đáp ứng giới hạn này vì `Comparable<Product>` có thể so sánh mọi `Book` thông qua kiểu `Product`.
+
+Viết lại phương thức tìm phần tử lớn nhất:
+
+```java
+public static <T extends Comparable<? super T>> T maxNatural(
+        List<? extends T> items) {
+    if (items.isEmpty()) {
+        throw new IllegalArgumentException("Danh sách trống");
+    }
+
+    T best = items.get(0);
+    for (T candidate : items) {
+        if (candidate.compareTo(best) > 0) {
+            best = candidate;
         }
+    }
+    return best;
+}
+```
 
-        @Override
-        public int compareTo(Score other) {
-            Objects.requireNonNull(other);
-            return Integer.compare(points, other.points);
+Lúc này:
+
+```java
+List<Book> books = List.of(new Book(120), new Book(180));
+Book mostExpensive = maxNatural(books); // Hợp lệ với Comparable<? super Book>
+
+List<Integer> values = List.of(3, 9, 5);
+Integer maxValue = maxNatural(values);  // Vẫn hợp lệ
+```
+
+Chữ ký `List<? extends T>` giúp phương thức đọc từ danh sách phần tử kiểu `T` hoặc kiểu con của `T`. Nó không yêu cầu ghi thêm phần tử vào danh sách, nên dùng wildcard trên tham số đầu vào là phù hợp.
+
+### So sánh hai dạng giới hạn
+
+| Khai báo | Yêu cầu khi `T = X` | Khi nào phù hợp |
+| --- | --- | --- |
+| `<T extends Comparable<T>>` | `X` triển khai `Comparable<X>` | Giải thích nguyên lý, API giới hạn đúng kiểu tự so sánh. |
+| `<T extends Comparable<? super T>>` | `X` có thể so sánh với `X` hoặc một kiểu cha của `X` | Thuật toán theo thứ tự tự nhiên cần hỗ trợ kế thừa linh hoạt. |
+
+Trong các tiện ích generic của ứng dụng, dạng `Comparable<? super T>` thường **linh hoạt và thực tế hơn**. Ví dụ, các API sắp xếp/tìm cực trị theo thứ tự tự nhiên của Java Collections cũng hỗ trợ trường hợp so sánh với kiểu cha.
+
+**Lưu ý về suy luận kiểu:** Nếu đặt kết quả vào biến kiểu cha, trình biên dịch đôi khi có thể suy luận một `T` rộng hơn kiểu phần tử thực. Để thấy rõ sự khác nhau của hai giới hạn, hãy xét chữ ký với `List<Book>` và kết quả mong muốn là `Book`: `Comparable<Book>` không thỏa, trong khi `Comparable<? super Book>` thỏa.
+
+## 7. Khi nào nên sử dụng `Comparator` thay vì ràng buộc `Comparable`?
+
+`Comparable<T>` mô tả **một thứ tự tự nhiên vốn thuộc kiểu dữ liệu**. Tuy nhiên, nhiều bài toán cần nhiều thứ tự khác nhau: sản phẩm theo giá, theo tên hoặc theo ngày tạo. Khi đó, không nên buộc một lớp triển khai nhiều lần `Comparable` (một lớp không thể đồng thời triển khai `Comparable<A>` và `Comparable<B>` với các đối số khác nhau do type erasure), mà nên **truyền một `Comparator`** vào thuật toán.
+
+```java
+import java.util.Comparator;
+import java.util.List;
+
+public static <T> T maxBy(
+        List<? extends T> items,
+        Comparator<? super T> comparator) {
+    if (items.isEmpty()) {
+        throw new IllegalArgumentException("Danh sách trống");
+    }
+    T best = items.get(0);
+    for (T candidate : items) {
+        if (comparator.compare(candidate, best) > 0) {
+            best = candidate;
         }
+    }
+    return best;
+}
+```
 
-        @Override
-        public boolean equals(Object other) {
-            if (!(other instanceof Score)) {
-                return false;
+Ở đây `<T>` **không cần** ràng buộc `Comparable` vì khả năng so sánh đến từ đối tượng `Comparator<? super T>` được truyền vào. Ví dụ với lớp `Employee` không triển khai `Comparable`:
+
+```java
+record Employee(String name, int yearsOfExperience) {}
+
+List<Employee> team = List.of(
+        new Employee("An", 3),
+        new Employee("Bình", 7),
+        new Employee("Chi", 5)
+);
+
+Employee senior = maxBy(
+        team,
+        Comparator.comparingInt(Employee::yearsOfExperience)
+);
+
+Employee lastAlphabetically = maxBy(
+        team,
+        Comparator.comparing(Employee::name)
+);
+
+System.out.println(senior.name());             // Bình
+System.out.println(lastAlphabetically.name()); // Chi
+```
+
+`record` có từ Java 16, còn lambda, method reference và `Comparator.comparing...` được đưa vào từ Java 8. Các công cụ này vẫn thường dùng trong Java hiện đại. Nếu muốn đoạn ví dụ tương thích với Java 5, có thể thay `record` bằng một lớp thông thường và truyền một `Comparator<Employee>` tự cài đặt; **quy tắc generic vẫn giữ nguyên**.
+
+| Tiêu chí | `Comparable<T>` | `Comparator<T>` |
+| --- | --- | --- |
+| Quy tắc so sánh đặt ở đâu? | Trong lớp sở hữu dữ liệu. | Trong một đối tượng so sánh được truyền vào. |
+| Số thứ tự có thể chọn trong một lời gọi | Thường là một thứ tự tự nhiên. | Linh hoạt: theo tên, tuổi, giá, nhiều tiêu chí. |
+| Chữ ký generic minh họa | `<T extends Comparable<? super T>>` | `<T>` kèm `Comparator<? super T>`. |
+| Phù hợp với lớp không thể sửa? | Chỉ khi lớp đã hỗ trợ Comparable. | Có thể áp dụng mà không sửa lớp. |
+
+## 8. Hợp đồng của `compareTo`: đúng kiểu vẫn có thể sai thứ tự
+
+Generics bảo đảm **có thể gọi** `compareTo` với đúng kiểu tham số; nó **không tự chứng minh** rằng phép so sánh được lập trình đúng. Để các thuật toán sắp xếp, tìm cực trị, `TreeSet` và `TreeMap` hoạt động nhất quán, cách triển khai cần tôn trọng các tính chất của thứ tự.
+
+### 8.1. Những thuộc tính phải đảm bảo
+
+Với các giá trị `x`, `y`, `z` không phải `null` và có thể so sánh:
+
+- **Tính phản đối xứng về dấu:** `sgn(x.compareTo(y)) == -sgn(y.compareTo(x))` (và phải thống nhất trường hợp ném ngoại lệ).
+- **Tính bắc cầu:** nếu `x > y` và `y > z` thì `x > z`.
+- **Tính nhất quán khi bằng nhau theo so sánh:** nếu `x.compareTo(y) == 0`, thì dấu của `x.compareTo(z)` và `y.compareTo(z)` phải giống nhau đối với mọi `z` thích hợp.
+
+Không dùng phép trừ trực tiếp để tính kết quả khi có nguy cơ tràn:
+
+```java
+// Dễ sai khi a, b ở gần giới hạn int:
+// return a - b;
+
+return Integer.compare(a, b); // Tránh tràn khi so sánh int
+```
+
+Mã trên là minh họa cho phần thân một phương thức so sánh có sẵn `a`, `b` kiểu `int`.
+
+### 8.2. Quan hệ giữa `compareTo`, `equals` và collection có thứ tự
+
+Java **khuyến nghị mạnh** thứ tự tự nhiên phải nhất quán với `equals`: `a.compareTo(b) == 0` nên tương đương `a.equals(b)`. Đây là khuyến nghị, không phải ràng buộc của hệ thống kiểu; một số lớp chuẩn có chủ ý không tuân theo.
+
+Ví dụ nổi tiếng là `BigDecimal`:
+
+```java
+import java.math.BigDecimal;
+
+BigDecimal x = new BigDecimal("2.0");
+BigDecimal y = new BigDecimal("2.00");
+
+System.out.println(x.compareTo(y) == 0); // true
+System.out.println(x.equals(y));         // false
+```
+
+`BigDecimal.compareTo` so sánh **giá trị số**, còn `BigDecimal.equals` còn xét **scale**. Vì `TreeSet`/`TreeMap` xác định sự trùng khóa theo phép so sánh được dùng, hai giá trị có `compareTo == 0` có thể được xem là một phần tử/khóa, dù `equals` trả `false`.
+
+```java
+java.util.Set<BigDecimal> values = new java.util.TreeSet<>();
+values.add(new BigDecimal("2.0"));
+values.add(new BigDecimal("2.00"));
+System.out.println(values.size()); // 1
+```
+
+Khi thiết kế kiểu dữ liệu có thứ tự tự nhiên, hãy xác định rõ **hai giá trị khi nào được coi là bằng nhau theo thứ tự**; nếu có thể, đồng bộ quy tắc này với `equals` và `hashCode`.
+
+### 8.3. Xử lý `null` rõ ràng
+
+`compareTo(null)` thông thường ném `NullPointerException`. Một thuật toán generic có bound `Comparable` không có nghĩa tự nhận được phần tử `null` một cách an toàn. Nếu bài toán cần xếp `null` lên trước/sau, hãy đưa chính sách đó vào `Comparator`:
+
+```java
+List<Integer> ages = new java.util.ArrayList<>();
+ages.add(20);
+ages.add(null);
+ages.add(18);
+
+ages.sort(java.util.Comparator.nullsLast(Integer::compareTo));
+System.out.println(ages); // [18, 20, null]
+```
+
+`List.sort` và `Comparator.nullsLast` có từ Java 8. Ví dụ thể hiện việc chính sách xử lý `null` thuộc về **quy tắc so sánh cụ thể**, không tự sinh ra từ ràng buộc kiểu generic.
+
+## 9. Giới hạn đệ quy với nhiều ràng buộc và trong API chuẩn
+
+Một tham số kiểu có thể có nhiều giới hạn bằng ký hiệu `&`. Giới hạn lớp (nếu có) phải nằm trước các giới hạn giao diện:
+
+```java
+// T vừa là Number (hoặc kiểu con), vừa so sánh được theo T.
+static <T extends Number & Comparable<T>> T higherNumber(T a, T b) {
+    return a.compareTo(b) >= 0 ? a : b;
+}
+
+Integer n = higherNumber(3, 7);
+Double d = higherNumber(2.5, 1.5);
+```
+
+`Integer` và `Double` là lớp con của `Number`, đồng thời triển khai `Comparable<Integer>` và `Comparable<Double>` tương ứng. Nhưng `Number` nói chung **không** triển khai `Comparable<Number>`. Do đó, không được suy ra rằng bất cứ hai kiểu con số nào cũng có thể so sánh chéo một cách tự nhiên.
+
+Một ví dụ lớn trong JDK là kiểu generic của `Enum`:
+
+```java
+// Trích phần giới hạn kiểu mang tính minh họa:
+abstract class Enum<E extends Enum<E>> implements Comparable<E> {
+    // Các thành viên thực tế do JDK định nghĩa.
+}
+```
+
+Khai báo minh họa này cho thấy **tham số kiểu `E` được giới hạn bởi một kiểu `Enum<E>`**. Trong JDK, enum được xây dựng trên `java.lang.Enum<E extends Enum<E>>` và có thứ tự tự nhiên theo vị trí khai báo hằng enum. Đừng tự khai báo hoặc kế thừa trực tiếp lớp `Enum` như ví dụ rút gọn; hãy dùng cú pháp `enum` của Java:
+
+```java
+enum Priority { LOW, MEDIUM, HIGH }
+
+Priority first = Priority.LOW;
+Priority second = Priority.HIGH;
+System.out.println(first.compareTo(second) < 0); // true
+```
+
+Đây là một ứng dụng lâu dài của ý tưởng giới hạn đệ quy: dùng hệ thống kiểu để diễn đạt quan hệ **“một kiểu được mô tả bằng chính kiểu của nó”** mà vẫn kiểm tra được lúc biên dịch.
+
+## 10. Type erasure và giới hạn của kiểm tra kiểu
+
+`<T extends Comparable<T>>` là ràng buộc được trình biên dịch kiểm tra. Nó không tạo ra một bản sao thuật toán riêng cho từng lớp so sánh được. Với **type erasure**, `T` thường bị xóa về `Comparable` do đó là giới hạn đầu tiên của `T` trong ví dụ này.
+
+```java
+static <T extends Comparable<T>> T choose(T a, T b) {
+    return a.compareTo(b) >= 0 ? a : b;
+}
+```
+
+Về mặt khái niệm, sau khi xóa kiểu, phần chữ ký liên quan có thể được xem gần như:
+
+```java
+// Minh họa ý tưởng sau erasure, không phải mã cần tự viết:
+static Comparable choose(Comparable a, Comparable b) { /* ... */ }
+```
+
+Thông tin `T` ở nguồn được dùng để phát hiện lỗi trước khi chạy; trong bytecode, trình biên dịch có thể chèn cast để giữ kiểu trả về kỳ vọng. Vì vậy không thể dựa vào `instanceof Comparable<String>` để kiểm tra đối số generic của một đối tượng lúc chạy:
+
+```java
+Object value = "abc";
+System.out.println(value instanceof Comparable<?>); // true
+
+// value instanceof Comparable<String> // Không hợp lệ
+```
+
+Điều đó không làm giảm giá trị của giới hạn đệ quy: nó cung cấp **hợp đồng kiểu rõ ràng tại thời điểm biên dịch**, đúng với mục đích của generic methods.
+
+## 11. Ví dụ hoàn chỉnh có thể chạy trên Java hiện đại
+
+Chương trình sau đưa hai chiến lược vào cùng một nơi: tìm lớn nhất theo thứ tự tự nhiên bằng `Comparable<? super T>` và tìm lớn nhất theo quy tắc tùy chọn bằng `Comparator<? super T>`.
+
+```java
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+
+public class RecursiveBoundDemo {
+    public static <T extends Comparable<? super T>> T maxNatural(
+            List<? extends T> items) {
+        if (items.isEmpty()) {
+            throw new IllegalArgumentException("Danh sách trống");
+        }
+        T best = Objects.requireNonNull(items.get(0));
+        for (T value : items) {
+            Objects.requireNonNull(value);
+            if (value.compareTo(best) > 0) {
+                best = value;
             }
-            Score score = (Score) other;
-            return points == score.points;
         }
-
-        @Override
-        public int hashCode() {
-            return Integer.hashCode(points);
-        }
+        return best;
     }
 
-    static final class RatedScore extends Score {
-        private final String label;
-
-        RatedScore(int points, String label) {
-            super(points);
-            this.label = Objects.requireNonNull(label);
+    public static <T> T maxBy(
+            List<? extends T> items,
+            Comparator<? super T> comparator) {
+        if (items.isEmpty()) {
+            throw new IllegalArgumentException("Danh sách trống");
         }
-
-        String label() {
-            return label;
+        Objects.requireNonNull(comparator);
+        T best = items.get(0);
+        for (T value : items) {
+            if (comparator.compare(value, best) > 0) {
+                best = value;
+            }
         }
+        return best;
     }
+
+    record Package(String name, int weight) { }
 
     public static void main(String[] args) {
-        Integer largest = strictMax(3, 7);
-        System.out.println(largest);
+        List<String> names = List.of("An", "Bình", "Chi");
+        System.out.println(maxNatural(names)); // Chi
 
-        String lastWord = max("apple", "pear");
-        System.out.println(lastWord);
+        List<Package> parcels = List.of(
+                new Package("A", 4),
+                new Package("B", 9),
+                new Package("C", 6)
+        );
 
-        RatedScore low = new RatedScore(10, "An");
-        RatedScore high = new RatedScore(20, "Binh");
-
-        RatedScore best = max(low, high);
-        System.out.println(best.label());
-
-        Score selectedAsParent = strictMax(low, high);
-        System.out.println(selectedAsParent.points());
-
-        RatedScore samePoints = new RatedScore(20, "Chi");
-        System.out.println(max(high, samePoints) == high);
-        System.out.println(high.compareTo(samePoints) == 0);
-        System.out.println(high.equals(samePoints));
+        Package heaviest = maxBy(
+                parcels,
+                Comparator.comparingInt(Package::weight)
+        );
+        System.out.println(heaviest.name()); // B
     }
 }
 ```
 
-Biên dịch và chạy:
+Ví dụ dùng `record` (Java 16+) và `List.of` (Java 9+) cho ngắn gọn; nội dung về `Comparable`, `Comparator` và recursive bounds vẫn là các nguyên tắc có giá trị từ Java 5 đến Java hiện đại.
 
-```shell
-javac --release 17 -encoding UTF-8 RecursiveComparableDemo.java
-java RecursiveComparableDemo
-```
+Điểm cần nhận ra: `Package` không triển khai `Comparable`, nhưng vẫn dùng được `maxBy` vì phương thức nhận `Comparator`. Ngược lại, `String` đã có thứ tự tự nhiên nên chỉ cần `maxNatural`.
 
-Stdout chính xác:
+## 12. Những lỗi thiết kế thường gặp
 
-```text
-7
-pear
-Binh
-20
-true
-true
-true
-```
+| Sai lầm | Hệ quả | Cách khắc phục |
+| --- | --- | --- |
+| Dùng `<T>` rồi gọi `compareTo` trực tiếp | Không biên dịch vì `T` không bảo đảm có `compareTo`. | Dùng `<T extends Comparable<T>>` hoặc truyền `Comparator`. |
+| Viết `<T extends Comparable>` với raw type | Mất kiểm tra kiểu đối số so sánh; dễ xuất hiện cảnh báo và lỗi lúc chạy. | Dùng kiểu tham số hóa `Comparable<T>` hoặc `Comparable<? super T>`. |
+| Cho rằng `Comparable<T>` hỗ trợ tất cả lớp con của `T` | Một lớp con có thể chỉ kế thừa `Comparable<LớpCha>`. | Dùng bound `Comparable<? super T>` khi cần tính linh hoạt. |
+| Dùng `a - b` để so sánh số nguyên | Có thể tràn `int`, làm đảo thứ tự. | Dùng `Integer.compare(a, b)` hoặc comparator tương ứng. |
+| Coi `compareTo == 0` đương nhiên bằng `equals` | `TreeSet`/`TreeMap` có thể xử lý khóa khác kỳ vọng. | Thiết kế quan hệ so sánh nhất quán với `equals` nếu có thể; tài liệu hóa ngoại lệ. |
+| Dùng một thứ tự tự nhiên cho mọi quy tắc nghiệp vụ | Khó thay đổi, không biểu diễn được nhiều tiêu chí. | Truyền `Comparator` vào phương thức. |
+| Bỏ qua trường hợp rỗng và `null` | Dễ gặp `IndexOutOfBoundsException` hoặc `NullPointerException`. | Nêu rõ hợp đồng, kiểm tra đầu vào hoặc dùng comparator có chính sách `null`. |
 
-Giải thích:
+### Câu hỏi tự kiểm tra
 
-1. `Integer` có khả năng so sánh với `Integer`, nên thỏa giới hạn chặt.
-2. `String` có thứ tự tự nhiên; `"pear"` đứng sau `"apple"`.
-3. Dạng linh hoạt cho phép chọn `T = RatedScore`, giữ kết quả qua kiểu con và gọi `label()`.
-4. Dạng chặt vẫn gọi được bằng cách suy luận `T = Score`; biến kết quả có kiểu cha.
-5. Khi hai đối số bằng nhau theo thứ tự, dấu `>= 0` khiến phương thức trả về đối số đầu tiên. So sánh tham chiếu ở dòng này chỉ kiểm tra chính sách chọn khi hòa, không thay thế so sánh giá trị.
-6. Hai đối tượng có cùng `points` nên `compareTo` trả về `0`.
-7. Mô hình ví dụ định nghĩa `equals` và `hashCode` theo cùng giá trị `points`, nên hai điểm số này cũng bằng nhau theo `equals`.
+**1. Vì sao `<T extends Comparable<T>>` được gọi là giới hạn đệ quy?**
 
-Trong mô hình này, `label` chỉ là thông tin mô tả; nó không tham gia thứ tự hay quan hệ bằng nhau. Đây là quyết định tường minh của ví dụ. Nếu trong bài toán thực tế nhãn hoặc định danh có vai trò phân biệt giá trị, phải thiết kế lại hợp đồng so sánh và bằng nhau cho phù hợp.
+Vì tham số `T` được nhắc lại trong chính giới hạn của `T`: `Comparable<T>`. Đây là đệ quy ở khai báo kiểu, không phải lời gọi hàm đệ quy.
 
-Để kiểm tra giới hạn chặt, thử thêm dòng sau vào `main`; nó cố ý không biên dịch:
+**2. Vì sao `static <T> T max(T a, T b)` không thể gọi `a.compareTo(b)`?**
 
-```java
-RatedScore rejected =
-        RecursiveComparableDemo.<RatedScore>strictMax(low, high);
-```
+Vì `T` không ràng buộc chỉ bảo đảm những thao tác có trên `Object`; trình biên dịch không biết `T` hỗ trợ `Comparable`.
 
-Dòng này dùng đối số kiểu tường minh để tránh nhầm lẫn với trường hợp trình biên dịch tự chọn `Score`.
+**3. Lớp `Book extends Product` có dùng được với `<T extends Comparable<T>>` nếu `Product implements Comparable<Product>`?**
 
-## 8. Comparable không tự bảo đảm mọi quy tắc dữ liệu
+Không khi cần suy luận `T = Book`, vì `Book` mang `Comparable<Product>`, không phải `Comparable<Book>`. Với `<T extends Comparable<? super T>>`, `T = Book` hợp lệ.
 
-Giới hạn generic chỉ cho phép trình biên dịch kiểm tra khả năng gọi phương thức với kiểu thích hợp. Nó không tự bảo đảm:
+**4. Khi người dùng muốn sắp xếp nhân viên lúc theo tuổi, lúc theo tên, nên dùng gì?**
 
-- Thuật toán `compareTo` thật sự bắc cầu và nhất quán.
-- Đối số khác `null`.
-- Dữ liệu không thay đổi trong lúc đang được sắp xếp.
-- Hai đối tượng có kết quả so sánh `0` chắc chắn bằng nhau theo `equals`.
+Truyền `Comparator<Employee>` (hoặc `Comparator<? super Employee>` trong API) phù hợp từng trường hợp, thay vì buộc một thứ tự tự nhiên duy nhất trong `Employee`.
 
-`Comparable` khuyến nghị thứ tự tự nhiên nhất quán với `equals`; nếu không, cần nêu rõ trong hợp đồng lớp. Các cấu trúc có thứ tự như `TreeSet` và `TreeMap` dựa vào phép so sánh để phân biệt phần tử/khóa theo thứ tự, nên khác biệt giữa `compareTo == 0` và `equals` có thể ảnh hưởng hành vi.
+**5. Vì sao `BigDecimal("2.0")` và `BigDecimal("2.00")` có thể được `TreeSet` xem như cùng phần tử?**
 
-Trong chương trình, `Score` được thiết kế để hai cách đánh giá bằng nhau nhất quán. Điều này đến từ phần triển khai, không phải từ dòng `T extends Comparable<T>`.
+Vì `compareTo` của `BigDecimal` trả `0` cho hai giá trị số bằng nhau, dù `equals` có thể trả `false` do khác `scale`. `TreeSet` dùng quan hệ so sánh để xác định hai phần tử trùng nhau.
 
-Nếu trường dùng làm khóa so sánh có thể thay đổi, cần cân nhắc ảnh hưởng khi đối tượng đã nằm trong một cấu trúc dữ liệu có thứ tự. Chọn các trường ổn định thường giúp hợp đồng dễ duy trì hơn.
+## Ghi nhớ
 
-## 9. Khi nên truyền Comparator thay vì ép Comparable
-
-`Comparable` biểu diễn thứ tự tự nhiên do chính kiểu cung cấp. Không phải lớp nào cũng có một thứ tự tự nhiên duy nhất.
-
-Ví dụ, cùng một bản ghi có thể được xếp theo tên, theo ngày tạo hoặc theo độ ưu tiên. Khi thứ tự là lựa chọn của bên sử dụng, truyền một `Comparator` thường thể hiện đúng yêu cầu hơn:
-
-```java
-// Phương thức minh họa; cần import java.util.Comparator và java.util.Objects.
-static <T> T maxBy(T first, T second, Comparator<? super T> order) {
-    Objects.requireNonNull(first);
-    Objects.requireNonNull(second);
-    Objects.requireNonNull(order);
-    return order.compare(first, second) >= 0 ? first : second;
-}
-```
-
-`maxBy` không yêu cầu `T` thực hiện `Comparable`, vì khả năng so sánh được cung cấp bằng tham số `order`. Giới hạn `? super T` ở đây cũng phù hợp vì comparator nhận các giá trị `T` làm đầu vào.
-
-Không thêm `Comparable` vào một lớp chỉ để thỏa một hàm tiện ích nếu bài toán chưa có thứ tự tự nhiên rõ ràng. Chọn hợp đồng theo ý nghĩa dữ liệu.
-
-## 10. Những lỗi thường gặp
-
-### Quên đối số kiểu của Comparable trong ý nghĩa hợp đồng
-
-Không chỉ hỏi “kiểu này có Comparable không?”. Hãy hỏi “nó so sánh với kiểu nào?”. `Comparable<Score>` và `Comparable<RatedScore>` không phải cùng một kiểu.
-
-### Viết phép so sánh bằng > cho T
-
-```java
-// Minh họa lỗi; không biên dịch.
-static <T extends Comparable<T>> T wrong(T first, T second) {
-    return first > second ? first : second;
-}
-```
-
-Giới hạn interface không định nghĩa lại toán tử `>` cho đối tượng `T`. Phải gọi `compareTo`.
-
-### Dùng == 1 để kiểm tra lớn hơn
-
-Hợp đồng chỉ bảo đảm dấu, không bảo đảm mọi kết quả dương là `1`. Dùng `> 0`.
-
-### Cho rằng dạng chặt luôn từ chối mọi lời gọi bằng đối tượng con
-
-Suy luận có thể chọn kiểu cha. Muốn phân tích đúng, xem cả đối số đầu vào, kiểu đích và đối số kiểu tường minh.
-
-### Cho rằng giới hạn đệ quy gây vòng lặp runtime
-
-Giới hạn là thông tin kiểm tra kiểu khi biên dịch. Có đệ quy khi chạy hay không phụ thuộc phần thân các phương thức thực tế.
-
-## 11. Tự kiểm tra
-
-1. Giải thích từng phần của `<T extends Comparable<T>>` mà không dùng cách nói “`T` kế thừa chính nó”.
-2. Vì sao `first.compareTo(second)` hợp lệ khi có giới hạn, nhưng không hợp lệ với `<T>` đơn thuần?
-3. Với `RatedScore` kế thừa `Score`, trong đó `Score implements Comparable<Score>`, vì sao dạng `Comparable<? super T>` giữ được kiểu kết quả `RatedScore`?
-4. So sánh hai lời gọi: `Score s = strictMax(low, high)` và lời gọi có `<RatedScore>` tường minh. Lựa chọn `T` khác nhau thế nào?
-5. Đổi `>= 0` thành `> 0` trong `max`. Khi hai điểm bằng nhau, đối tượng nào được trả về?
-6. Viết một lớp biểu diễn phiên bản với số major/minor và thứ tự tự nhiên phù hợp. Dùng `Integer.compare`, không dùng phép trừ để so sánh trường.
-7. Nếu một lớp cần nhiều thứ tự khác nhau tùy màn hình, vì sao truyền `Comparator` có thể phù hợp hơn một giới hạn `Comparable`?
-
-## Tài liệu đối chiếu
-
-- [Java Language Specification — Type Variables (§4.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4): tham số kiểu và giới hạn.
-- [Java API — Comparable<T>](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Comparable.html): hợp đồng `compareTo`, thứ tự tự nhiên và quan hệ với `equals`.
-- [Java API — Collections.max](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#max(java.util.Collection)): một API chuẩn sử dụng giới hạn `Comparable<? super T>`.
-- [Java API — TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html): quan hệ giữa thứ tự và hợp đồng của tập hợp.
-- [Java API — Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html): lựa chọn thứ tự từ bên ngoài kiểu dữ liệu.
+`<T extends Comparable<T>>` diễn đạt rằng kiểu `T` có thể so sánh với chính `T`, cho phép thuật toán generic gọi `compareTo` an toàn tại thời điểm biên dịch. Khi phải hỗ trợ các kiểu con kế thừa cách so sánh từ lớp cha, `<T extends Comparable<? super T>>` là lựa chọn linh hoạt hơn. Khi thứ tự phụ thuộc từng tình huống nghiệp vụ, truyền `Comparator<? super T>` để tách quy tắc so sánh ra khỏi kiểu dữ liệu. Cả ba cách đều phù hợp với việc xây dựng API Java rõ ràng, an toàn kiểu và có thể tái sử dụng lâu dài.

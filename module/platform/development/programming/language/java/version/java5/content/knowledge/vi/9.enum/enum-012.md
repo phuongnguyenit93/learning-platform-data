@@ -1,521 +1,542 @@
-# Giới hạn kế thừa và tạo đối tượng enum
+# Giới hạn kế thừa và tạo đối tượng enum trong Java
 
-## 1. Enum biểu diễn một tập hằng, không phải lớp để tạo tùy ý nhiều đối tượng
+## 1. Vì sao enum kiểm soát chặt việc tạo đối tượng?
 
-Xét:
+Với class thông thường, lập trình viên có thể gọi constructor, tạo thêm đối tượng hoặc kế thừa để phát triển kiểu mới. Nhưng đối với một số miền nghiệp vụ, tập giá trị cần được xác định rõ ngay trong mã nguồn: trạng thái xử lý, mức ưu tiên, loại sự kiện hay các lựa chọn cố định của một giao thức.
+
+`enum` (có từ Java 5 và vẫn là thành phần quan trọng của Java hiện đại) bảo đảm rằng **các đối tượng hợp lệ của một kiểu enum là những hằng số được khai báo trong chính kiểu đó**. Ví dụ:
 
 ```java
-enum Mode {
-    FAST,
-    SAFE
+public enum JobStatus {
+    NEW, RUNNING, SUCCEEDED, FAILED
 }
 ```
 
-`FAST` và `SAFE` là các đối tượng hằng được khai báo trong kiểu `Mode`. Người dùng lấy chúng bằng `Mode.FAST`, `Mode.SAFE` hoặc các API tìm hằng phù hợp.
-
-Không được viết:
+Người gọi chỉ sử dụng các giá trị có sẵn:
 
 ```java
-// Mode another = new Mode(); // Khong bien dich
+JobStatus current = JobStatus.RUNNING;
+JobStatus parsed = JobStatus.valueOf("RUNNING");
+
+System.out.println(current == JobStatus.RUNNING); // true
+System.out.println(current == parsed);            // true
 ```
 
-Cũng không thể tạo một lớp con bên ngoài để bổ sung `TURBO` vào chính kiểu `Mode`.
+Mỗi lần tham chiếu `JobStatus.RUNNING`, chúng ta nhận lại cùng đối tượng của kiểu enum đã khởi tạo, chứ không tạo thêm một `JobStatus`. Tập giá trị này **đóng**: người sử dụng không được tự sinh thêm trạng thái như `PAUSED` nếu khai báo enum không chứa nó.
 
-Đây là một phần ý nghĩa của enum: tập hằng được xác định bởi khai báo enum và được ngôn ngữ bảo vệ. Nếu một mô hình cần tạo vô số đối tượng từ dữ liệu runtime, enum thường chỉ nên giữ một phần phân loại, còn dữ liệu cấu hình nằm ở một đối tượng khác.
+Bài học tập trung vào ba câu hỏi: **Ai tạo các đối tượng enum? Vì sao không thể kế thừa enum như class thông thường? Có thể mở rộng hành vi bằng cách nào?** Đây là những kiến thức Java 5 vẫn thiết thực khi viết ứng dụng Java hiện đại, bao gồm hệ thống xử lý bất đồng bộ, trạng thái tác vụ và các API có hợp đồng kiểu rõ ràng.
 
-Bài sử dụng những quy tắc của Java hiện nay và ví dụ chạy trên JDK 17 trở lên.
+## 2. Enum vẫn là class, nhưng có quy tắc đặc biệt
 
-## 2. Enum đã có lớp cha do ngôn ngữ xác định
+Khai báo `enum` không phải một cách viết ngắn của `int` hay `String`. Java tạo một **kiểu class đặc biệt**, với những quy tắc cố định về superclass, thể hiện và khả năng mở rộng:
 
-Với một enum tên `Mode`, lớp cha trực tiếp của **lớp enum** là:
+- `JobStatus` có superclass trực tiếp là `java.lang.Enum<JobStatus>`.
+- `java.lang.Enum<E>` cung cấp các phương thức như `name()`, `ordinal()`, `compareTo()` và `getDeclaringClass()`.
+- Mỗi tên hằng số như `RUNNING` tương ứng với một trường `public static final` được tạo ngầm định và giữ đối tượng enum tương ứng.
+- Enum tự có `values()` để lấy tập hằng số và `valueOf(String)` để tìm theo tên; cả hai được cung cấp cho **từng kiểu enum**.
+- Kiểu enum không có cú pháp `extends`, bởi superclass của nó đã được Java quy định. Tuy nhiên, enum có thể `implements` một hoặc nhiều interface.
 
-```text
-java.lang.Enum<Mode>
-```
+Có thể hình dung mối quan hệ loại như sau:
 
-Vì vậy, enum không có chỗ để khai báo thêm một lớp cha theo ý người dùng.
-
-Các ý tưởng sau đều không phải cú pháp kế thừa enum hợp lệ:
-
-```java
-// enum Mode extends BaseTask { FAST, SAFE }
-// enum MoreMode extends Mode { TURBO }
-```
-
-Các dòng chỉ minh họa cách khai báo không hợp lệ, được chú thích để không bị hiểu là mã chạy.
-
-Java không cho enum một mệnh đề `extends`. Người viết cũng không được tạo một lớp thông thường trực tiếp `extends Enum<...>` để tự mô phỏng lại enum.
-
-### Không thể bỏ quy tắc enum chỉ vì Enum là một lớp
-
-`java.lang.Enum` là lớp cơ sở của các enum do ngôn ngữ tạo ra. Việc nó có các thành viên `protected` không có nghĩa người dùng được tự viết một lớp con trực tiếp theo mô hình lớp bình thường.
-
-Compiler kiểm tra một quy tắc riêng: lớp thông thường không được trực tiếp mở rộng `java.lang.Enum`.
-
-Các quy tắc lớp cha và hạn chế tạo thể hiện được định nghĩa tại [JLS: Enum Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9).
-
-## 3. Enum có thể implements interface
-
-Mặc dù không thể chọn một lớp cha khác, enum vẫn có thể thực hiện interface:
-
-```java
-interface Task {
-    String run();
-}
-
-enum BasicMode implements Task {
-    FAST,
-    SAFE;
-
-    @Override
-    public String run() {
-        return name().toLowerCase(java.util.Locale.ROOT);
+```mermaid
+classDiagram
+    Object <|-- Enum
+    Enum <|-- JobStatus
+    class Enum {
+        +name() String
+        +ordinal() int
+        +getDeclaringClass() Class
     }
-}
-```
-
-Đây là các khai báo minh họa có thể đặt trong một tệp phù hợp.
-
-Người gọi có thể sử dụng:
-
-```java
-Task task = BasicMode.FAST;
-String result = task.run();
-```
-
-Interface tạo một hợp đồng chung cho nhiều cách cài đặt. Nó không biến tập hằng của enum thành một tập có thể được nối thêm từ bên ngoài.
-
-Một enum khác hoặc một lớp thông thường có thể thực hiện cùng `Task`. Chúng dùng chung hành vi theo interface nhưng không trở thành các hằng mới của `BasicMode`.
-
-## 4. Không thể kế thừa enum từ bên ngoài, nhưng có thân lớp riêng của hằng
-
-Một hằng có thể có phần thân riêng:
-
-```java
-FAST {
-    @Override
-    public String run() {
-        return "fast";
+    class JobStatus {
+        <<enumeration>>
+        NEW
+        RUNNING
+        SUCCEEDED
+        FAILED
     }
-}
 ```
 
-Đây là một hằng được trích từ enum trong chương trình đầy đủ, không phải lớp độc lập.
+Đây chỉ là sơ đồ khái niệm: phần `JobStatus` kế thừa `Enum<JobStatus>` được compiler và Java quy định, **không phải** do lập trình viên viết `extends Enum<JobStatus>`.
 
-Phần thân này ngầm khai báo một lớp con vô danh của enum. Nó là cơ chế được ngôn ngữ dành riêng cho hằng, không phải quyền cho người dùng tự viết lớp con tùy ý ở nơi khác.
+Hai hệ quả quan trọng:
 
-Mô hình:
-
-```text
-Enum<Mode>
-    |
-    v
-  Mode
-    |
-    +-- lop vo danh cua FAST
-    |
-    +-- lop vo danh cua SAFE
-```
-
-Lớp enum `Mode` mở rộng `Enum<Mode>`. Đối tượng hằng có thân riêng có thể thuộc một lớp con vô danh mở rộng `Mode`.
-
-### Quy tắc final và sealed trong Java hiện hành
-
-- Enum không có hằng nào mang thân lớp riêng là enum ngầm `final`.
-- Enum có ít nhất một hằng mang thân lớp riêng là enum ngầm `sealed`.
-- Các lớp con trực tiếp được phép là những lớp vô danh do các hằng có thân riêng khai báo ngầm.
-
-Vì vậy, không nên giải thích bằng một câu tuyệt đối rằng “mọi enum luôn final nên không hề có lớp con”. Cơ chế thân riêng là một phần của mô hình enum hiện tại.
-
-Tuy nhiên, enum ngầm sealed vẫn không cho người dùng thêm một lớp con có tên hoặc một enum con ở bên ngoài danh sách đó.
-
-Không tự ghi `abstract`, `final`, `sealed` hoặc `non-sealed` vào khai báo enum. Các trạng thái liên quan được ngôn ngữ xác định theo quy tắc riêng.
-
-## 5. Constructor enum thiết lập dữ liệu cho các hằng đã khai báo
-
-Enum có thể có constructor và tham số:
+1. Kiểu enum hỗ trợ **an toàn kiểu**. Dù hai enum đều có hằng số `RUNNING`, giá trị của chúng thuộc hai kiểu khác nhau.
+2. Kiểu enum hỗ trợ **so sánh danh tính** bằng `==`. Đối với hai tham chiếu cùng kiểu enum, `==` kiểm tra chính xác chúng có là cùng hằng số hay không. Toán tử này cũng an toàn nếu một toán hạng là `null`.
 
 ```java
-enum Level {
-    LOW(1),
-    HIGH(3);
+JobStatus first = JobStatus.NEW;
+JobStatus second = JobStatus.valueOf("NEW");
+JobStatus missing = null;
 
-    private final int value;
+System.out.println(first == second);          // true
+System.out.println(missing == JobStatus.NEW); // false
+```
 
-    private Level(int value) {
-        this.value = value;
+**Lưu ý:** `valueOf` chỉ tìm đối tượng đã tồn tại. Nếu không có tên phù hợp, nó ném `IllegalArgumentException`; nó không tạo mới một hằng số.
+
+## 3. Constructor enum được gọi lúc nào?
+
+Enum có thể khai báo constructor và nhận tham số cho từng hằng số. Constructor dùng để thiết lập thuộc tính của **những đối tượng do quá trình khởi tạo enum tạo ra**.
+
+```java
+public enum TaskPriority {
+    LOW(1, "low"),
+    NORMAL(5, "normal"),
+    HIGH(10, "high");
+
+    private final int weight;
+    private final String wireCode;
+
+    private TaskPriority(int weight, String wireCode) {
+        this.weight = weight;
+        this.wireCode = wireCode;
     }
 
-    public int value() {
-        return value;
+    public int weight() {
+        return weight;
+    }
+
+    public String wireCode() {
+        return wireCode;
     }
 }
 ```
 
-Các đối số `1` và `3` được dùng khi khởi tạo các hằng `LOW` và `HIGH`.
-
-Các quy tắc cần giữ:
-
-- Constructor enum không được là `public` hoặc `protected`.
-- Nếu không ghi mức truy cập, constructor có phạm vi `private`.
-- Có thể ghi `private` tường minh.
-- Có thể có nhiều constructor và ủy quyền constructor theo các quy tắc phù hợp.
-- Không tự gọi constructor bằng `new`, kể cả từ bên trong enum.
-- Không gọi tường minh constructor lớp cha `Enum` để tự cung cấp tên và ordinal.
-
-### Có private chưa phải toàn bộ lý do cấm new
-
-Với một lớp bình thường, constructor private vẫn có thể được gọi từ những vị trí được phép bên trong thiết kế lớp đó.
-
-Enum có thêm một giới hạn ngôn ngữ: không được tạo thể hiện enum bằng biểu thức `new`. Nó không trở thành hợp lệ chỉ vì dòng `new` nằm trong chính enum và có thể nhìn thấy constructor private.
-
-Constructor chỉ phục vụ cơ chế khởi tạo các hằng đã được khai báo, không mở một API tạo đối tượng theo yêu cầu.
-
-Quy tắc constructor nằm ở [JLS: Enum Body Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9.2).
-
-## 6. Chương trình đầy đủ: quan sát khởi tạo và giới hạn mở rộng
-
-Ví dụ dưới đây minh họa:
-
-- Enum đơn giản ngầm final.
-- Enum có thân riêng ngầm sealed.
-- Constructor được dùng để tạo các hằng trong quá trình khởi tạo lớp enum.
-- Truy cập lại và factory không tạo hằng mới.
-- Interface cho phép chia sẻ hợp đồng với một enum khác và một lớp cấu hình thông thường.
-
-Lưu thành `EnumConstructionLimitsDemo.java`:
+Khi kiểu `TaskPriority` được khởi tạo, Java lần lượt tạo các hằng số `LOW`, `NORMAL`, `HIGH` theo thứ tự khai báo; với mỗi hằng số, các tham số tương ứng được đưa vào constructor. Chẳng hạn, `HIGH(10, "high")` chỉ mô tả cách tạo đối tượng hằng số `HIGH`; đó **không phải** cú pháp cho phép gọi constructor từ nơi khác.
 
 ```java
-import java.lang.reflect.Modifier;
+TaskPriority priority = TaskPriority.HIGH;
+System.out.println(priority.weight());   // 10
+System.out.println(priority.wireCode()); // high
+```
 
-public class EnumConstructionLimitsDemo {
-    interface Task {
-        String run();
+Đặc điểm của constructor enum:
+
+- Có thể khai báo rõ `private`, hoặc **không ghi access modifier**; khi đó constructor vẫn có quyền truy cập `private`.
+- **Không được** khai báo constructor `public` hay `protected`.
+- Không được viết lời gọi constructor superclass tường minh như `super(...)` trong constructor enum.
+- Có thể có nhiều constructor với các bộ tham số khác nhau, miễn áp dụng các quy tắc của Java.
+- Nếu không khai báo constructor, Java cung cấp constructor mặc định mang quyền truy cập `private`.
+- Không thể tự gọi constructor enum từ phương thức, kể cả một phương thức bên trong chính enum.
+
+Các trường `private final` ở ví dụ là cách thiết kế hợp lý vì hằng số enum được chia sẻ lâu dài giữa nhiều phần của chương trình. Một trường `final` kiểu tham chiếu vẫn có thể trỏ tới đối tượng thay đổi được; khi dùng `List`, `Map` hoặc một đối tượng mutable làm metadata, cần sao chép phòng vệ và thiết kế tính bất biến cho dữ liệu bên trong.
+
+### 3.1. Thứ tự khởi tạo và giới hạn truy cập static field
+
+Trong khai báo enum, các trường hằng số enum được khởi tạo trước các `static field` do người viết khai báo. Vì thế, constructor hoặc instance initializer của enum **không được tham chiếu trực tiếp** tới một `static field` của cùng enum, trừ trường là hằng số tại thời điểm biên dịch (`constant variable`).
+
+Mẫu sai:
+
+```java
+// KHÔNG BIÊN DỊCH: truy cập static field không phải constant variable
+enum Channel {
+    EMAIL, SMS;
+
+    static final java.util.Map<String, Channel> LOOKUP =
+            new java.util.HashMap<>();
+
+    Channel() {
+        LOOKUP.put(name(), this);
     }
+}
+```
 
-    enum Simple {
-        ONE,
-        TWO
-    }
+Hãy xây dựng bảng tra cứu sau khi các giá trị enum đã được tạo:
 
-    enum Mode implements Task {
-        FAST(1) {
-            @Override
-            public String run() {
-                return "fast";
-            }
-        },
-        SAFE(3) {
-            @Override
-            public String run() {
-                return "safe";
-            }
-        };
+```java
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
-        private final int level;
+enum Channel {
+    EMAIL, SMS;
 
-        private Mode(int level) {
-            this.level = level;
-            System.out.println("construct " + name() + " level=" + level);
+    private static final Map<String, Channel> LOOKUP;
+
+    static {
+        Map<String, Channel> lookup = new HashMap<>();
+        for (Channel channel : values()) {
+            lookup.put(channel.name(), channel);
         }
+        LOOKUP = Collections.unmodifiableMap(lookup);
+    }
 
-        public int level() {
-            return level;
+    public static Channel fromName(String name) {
+        Channel channel = LOOKUP.get(name);
+        if (channel == null) {
+            throw new IllegalArgumentException("Unknown channel: " + name);
         }
+        return channel;
+    }
+}
+```
 
-        public static Mode fromLevel(int level) {
-            for (Mode mode : values()) {
-                if (mode.level == level) {
-                    return mode;
-                }
-            }
-            throw new IllegalArgumentException("unknown level: " + level);
-        }
+Điểm chính là **thời điểm** khởi tạo: sau khi tạo các hằng số, static initializer mới có thể duyệt `values()` để thiết lập dữ liệu phụ thuộc các hằng số đó.
 
+## 4. Những thao tác tạo đối tượng không được phép
+
+Sau đây là các ví dụ **cố ý sai**, dùng để nhận biết ranh giới ngôn ngữ. Đừng ghép các đoạn này vào chương trình đang chạy.
+
+| Thử thực hiện | Kết quả và nguyên nhân |
+|---|---|
+| `new JobStatus()` | Lỗi biên dịch: người dùng không được tạo thể hiện enum trực tiếp. |
+| `new JobStatus("RUNNING")` | Lỗi biên dịch: tham số không giúp vượt qua hạn chế `new`. |
+| `class ExtendedStatus extends JobStatus {}` | Lỗi biên dịch: không thể định nghĩa subclass thông thường của enum. |
+| `enum ExtendedStatus extends JobStatus { ... }` | Sai cú pháp: khai báo enum không có `extends`. |
+| `class OwnStatus extends Enum<OwnStatus> {}` | Lỗi biên dịch: không thể tự kế thừa trực tiếp `java.lang.Enum`. |
+| `public JobStatus() {}` bên trong enum | Lỗi biên dịch: constructor enum không được `public` hoặc `protected`. |
+| `final enum JobStatus { ... }` | Lỗi biên dịch: enum không được ghi tường minh `final`. |
+| `enum GenericStatus<T> { ... }` | Sai cú pháp: khai báo kiểu enum không có tham số kiểu như class generic. |
+
+Ví dụ cú pháp hợp lệ:
+
+```java
+enum HttpMethod {
+    GET, POST, PUT, DELETE
+}
+
+HttpMethod method = HttpMethod.GET;
+```
+
+Ví dụ cú pháp không hợp lệ:
+
+```java
+// KHÔNG BIÊN DỊCH
+// HttpMethod another = new HttpMethod();
+// enum CustomMethod extends HttpMethod { PATCH }
+// class MyMethod extends HttpMethod {}
+```
+
+### 4.1. Reflection, clone và deserialization có tạo thêm enum được không?
+
+Java bảo vệ bất biến số lượng hằng số ở nhiều tầng:
+
+- **Reflection thông thường:** `Constructor.newInstance(...)` từ chối tạo đối tượng của kiểu enum, ngay cả khi chương trình cố lấy constructor bằng reflection.
+- **Clone:** lớp `Enum` định nghĩa `clone()` là `final` và không cho phép sao chép các hằng số enum.
+- **Java Object Serialization:** cơ chế tuần tự hóa riêng cho enum bảo toàn danh tính của hằng số được nhận diện bằng tên, thay vì dựng một bản sao độc lập như đối tượng thông thường.
+
+Từ đó, `JobStatus.valueOf("RUNNING")` hoặc đọc lại một hằng số qua cơ chế Java serialization sẽ tham chiếu tới hằng số hiện có của kiểu đó. Tuy nhiên, **không nên chọn Java native serialization làm định dạng giao tiếp dài hạn hoặc nhận dữ liệu không đáng tin cậy** chỉ vì đặc điểm này; đối với API hoặc database, nên thiết kế mã trạng thái rõ ràng và kiểm soát tương thích phiên bản.
+
+Không nên thử các kỹ thuật can thiệp bộ nhớ hay API nội bộ để vượt qua quy tắc enum. Những cách ấy không thuộc hợp đồng của ngôn ngữ và không phải cơ sở thiết kế ứng dụng an toàn.
+
+## 5. Quy tắc kế thừa: khi nào final, khi nào sealed?
+
+Một khẳng định thường gặp là “mọi enum đều là final”. Cách diễn đạt đó **thiếu chính xác** khi enum có phần thân riêng cho từng hằng số.
+
+Theo Java Language Specification hiện đại:
+
+- Nếu **không** có hằng số nào mang class body riêng, enum **ngầm định là `final`**.
+- Nếu **có ít nhất một** hằng số mang class body riêng, enum **ngầm định là `sealed`**. Các subclass trực tiếp được phép chỉ là những class ẩn danh được Java sinh từ phần thân hằng số đó.
+- Người viết không được đặt các modifier `abstract`, `final`, `sealed` hoặc `non-sealed` tường minh trên khai báo enum.
+
+Chẳng hạn:
+
+```java
+enum PlainState {
+    READY, BUSY
+}
+```
+
+`PlainState` là enum ngầm định `final`. Trong khi đó:
+
+```java
+enum TextTransform {
+    TRIM {
         @Override
-        public abstract String run();
-    }
-
-    enum ExtraMode implements Task {
-        BALANCED;
-
+        String apply(String input) {
+            return input.trim();
+        }
+    },
+    REVERSE {
         @Override
-        public String run() {
-            return "balanced";
+        String apply(String input) {
+            return new StringBuilder(input).reverse().toString();
         }
-    }
+    };
 
-    record ConfiguredTask(String label) implements Task {
+    abstract String apply(String input);
+}
+```
+
+`TextTransform.TRIM` và `TextTransform.REVERSE` đều có class body riêng. Những phần thân này sinh ra các class ẩn danh, là subclass được kiểm soát của `TextTransform`. Không thể tự khai báo một subclass thứ ba như `class OtherTransform extends TextTransform`.
+
+**Bối cảnh phiên bản:** Cú pháp class body trên từng hằng số đã có từ Java 5; cách mô tả bằng khái niệm **implicitly sealed** xuất hiện trong đặc tả Java hiện đại khi Java có sealed classes. Đây là cơ chế ngôn ngữ hiện hành, không phải lời khuyên tự thêm từ khóa `sealed` vào enum.
+
+Sự khác biệt giữa kiểu khai báo và class thực thi có thể quan sát:
+
+```java
+System.out.println(
+        TextTransform.TRIM.getDeclaringClass() == TextTransform.class); // true
+
+System.out.println(
+        TextTransform.TRIM.getClass() == TextTransform.class);          // false
+```
+
+`getClass()` trả về class cụ thể của đối tượng (có thể là class ẩn danh cho một hằng số có body); `getDeclaringClass()` luôn trả về **kiểu enum khai báo hằng số**. Khi cần xác định kiểu enum theo nghĩa nghiệp vụ, hãy dùng `getDeclaringClass()`.
+
+## 6. Mở rộng hành vi bằng interface
+
+Mặc dù enum không được kế thừa class tùy ý, nó vẫn có thể **triển khai interface**. Đây là cách rất hữu ích để đưa enum vào hệ thống dùng đa hình.
+
+Giả sử ứng dụng xử lý văn bản có một hợp đồng chung:
+
+```java
+public interface TextOperation {
+    String apply(String input);
+}
+```
+
+Một nhóm lựa chọn chuẩn:
+
+```java
+import java.util.Locale;
+
+public enum BasicTextOperation implements TextOperation {
+    TRIM {
         @Override
-        public String run() {
-            return label;
+        public String apply(String input) {
+            return input.trim();
         }
-    }
-
-    public static void main(String[] args) {
-        System.out.println("before enum use");
-        Mode first = Mode.FAST;
-        Mode again = Mode.FAST;
-        Mode parsed = Mode.valueOf("FAST");
-        Mode selected = Mode.fromLevel(1);
-
-        System.out.println("same access = " + (first == again));
-        System.out.println("valueOf returns existing = " + (first == parsed));
-        System.out.println("factory returns existing = " + (first == selected));
-        System.out.println("mode count = " + Mode.values().length);
-        System.out.println("base class is Enum = "
-                + (Mode.class.getSuperclass() == Enum.class));
-        System.out.println("Simple is final = "
-                + Modifier.isFinal(Simple.class.getModifiers()));
-        System.out.println("Mode is sealed = " + Mode.class.isSealed());
-        System.out.println("body class extends Mode = "
-                + (first.getClass().getSuperclass() == Mode.class));
-        System.out.println("declaring enum is Mode = "
-                + (first.getDeclaringClass() == Mode.class));
-
-        Task[] tasks = {
-                Mode.FAST,
-                ExtraMode.BALANCED,
-                new ConfiguredTask("custom")
-        };
-        for (Task task : tasks) {
-            System.out.println("task = " + task.run());
+    },
+    UPPERCASE {
+        @Override
+        public String apply(String input) {
+            return input.toUpperCase(Locale.ROOT);
         }
+    };
+}
+```
 
-        try {
-            Mode.fromLevel(2);
-        } catch (IllegalArgumentException exception) {
-            System.out.println("unknown level does not create a mode");
+Một nhóm lựa chọn khác vẫn triển khai cùng interface:
+
+```java
+import java.util.Locale;
+
+public enum ExtraTextOperation implements TextOperation {
+    LOWERCASE {
+        @Override
+        public String apply(String input) {
+            return input.toLowerCase(Locale.ROOT);
         }
+    };
+}
+```
+
+Mã sử dụng phụ thuộc interface:
+
+```java
+public static String process(TextOperation operation, String text) {
+    return operation.apply(text);
+}
+
+// Có thể gọi với hằng số của hai enum khác nhau:
+String a = process(BasicTextOperation.TRIM, "  java  "); // "java"
+String b = process(ExtraTextOperation.LOWERCASE, "JAVA"); // "java"
+```
+
+Điều này **không bổ sung hằng số vào `BasicTextOperation`**. Hai kiểu enum vẫn có tập hằng số riêng, còn code khách hàng có thể xử lý qua `TextOperation`. Nếu nghiệp vụ cho phép nhiều nhóm thao tác độc lập được bổ sung theo module, interface thường hợp lý hơn việc cố gắng tạo cây kế thừa enum.
+
+Một enum cũng có thể thực thi nhiều interface, nhận phương thức mặc định từ interface và ghi đè khi cần, theo quy tắc chung của Java. Tránh biến mọi lựa chọn thành một enum khổng lồ chứa logic phụ thuộc nhiều dịch vụ bên ngoài.
+
+## 7. Phần thân riêng của từng hằng số có phải subclass không?
+
+Có, về mặt mô hình class do Java tạo ra, nhưng đó là subclass **chỉ phát sinh trong khai báo enum**.
+
+Mẫu sử dụng phổ biến là mỗi lựa chọn cung cấp một cách thực hiện cho cùng phương thức:
+
+```java
+enum RetryDelay {
+    IMMEDIATE {
+        @Override
+        long delayMillis(int attempt) {
+            return 0L;
+        }
+    },
+    LINEAR {
+        @Override
+        long delayMillis(int attempt) {
+            return Math.multiplyExact(1000L, attempt);
+        }
+    };
+
+    abstract long delayMillis(int attempt);
+}
+```
+
+```java
+long first = RetryDelay.IMMEDIATE.delayMillis(2); // 0
+long second = RetryDelay.LINEAR.delayMillis(3);   // 3000
+```
+
+Đối với phương thức `abstract` khai báo trong enum, **mọi hằng số phải có phần thân cài đặt**. Nếu bỏ body của một hằng số, compiler sẽ phát hiện thiếu triển khai. Enum có thể định nghĩa phương thức chung không trừu tượng; từng hằng số có body riêng có thể ghi đè phương thức đó khi cần.
+
+Những class ẩn danh gắn với hằng số:
+
+- Không khai báo constructor riêng của chúng.
+- Không cho người ngoài tạo thêm đối tượng.
+- Không mở ra khả năng gọi `extends RetryDelay` từ một class thông thường.
+- Không nên là nơi chứa trạng thái thay đổi theo từng request vì mỗi hằng số là đối tượng chia sẻ.
+
+**Chọn cách triển khai:** Hành vi đơn giản, cố định và gắn chặt với từng hằng số thì có thể đặt trong enum. Hành vi phụ thuộc database, HTTP client, transaction, quyền người dùng hoặc cấu hình động nên đặt ở service/strategy tương ứng, rồi dùng enum như khóa lựa chọn nếu cần.
+
+## 8. Tại sao enum phù hợp với singleton và những giới hạn thực tế
+
+Vì một hằng số enum không thể được tạo thêm theo cơ chế Java thông thường, kiểu sau có thể biểu diễn một đối tượng dùng chung:
+
+```java
+import java.util.concurrent.atomic.AtomicLong;
+
+public enum SequenceGenerator {
+    INSTANCE;
+
+    private final AtomicLong sequence = new AtomicLong();
+
+    public long next() {
+        return sequence.incrementAndGet();
     }
 }
 ```
 
-Biên dịch và chạy:
-
-```shell
-javac --release 17 -Xlint:all -Werror EnumConstructionLimitsDemo.java
-java EnumConstructionLimitsDemo
+```java
+long id = SequenceGenerator.INSTANCE.next();
 ```
 
-Stdout:
+Ở đây `INSTANCE` là một hằng số enum duy nhất trong phạm vi định nghĩa kiểu ở class loader tương ứng. Khởi tạo class có cơ chế đồng bộ an toàn do JVM bảo đảm. Tuy nhiên, **tạo hằng số an toàn không có nghĩa mọi dữ liệu mutable bên trong đều tự động an toàn đa luồng**; ví dụ dùng `AtomicLong` để cập nhật số đếm nguyên tử.
 
-```text
-before enum use
-construct FAST level=1
-construct SAFE level=3
-same access = true
-valueOf returns existing = true
-factory returns existing = true
-mode count = 2
-base class is Enum = true
-Simple is final = true
-Mode is sealed = true
-body class extends Mode = true
-declaring enum is Mode = true
-task = fast
-task = balanced
-task = custom
-unknown level does not create a mode
-```
+Các giới hạn thực tế cần nhớ:
 
-Các dòng `construct ...` chỉ để quan sát thời điểm khởi tạo trong ví dụ. Không cần thêm tác dụng phụ ghi log vào mọi constructor enum thực tế để sử dụng enum.
+- “Một hằng số” không có nghĩa “một bản thể duy nhất trên toàn bộ hệ thống phân tán”. Mỗi JVM hoặc class loader có thể nạp lớp riêng.
+- Một biến `private final long` không thể thay đổi sẽ không làm được bộ đếm; nhưng một trường mutable không đồng bộ lại dễ gặp race condition.
+- Không nên dùng enum singleton để lưu ngữ cảnh riêng của request, người dùng hoặc transaction.
+- Với ứng dụng có dependency injection và nhiều môi trường kiểm thử, một service được quản lý bởi DI có thể cho phép thay thế phụ thuộc và kiểm soát vòng đời dễ hơn.
 
-## 7. Cách đọc các hành vi đã kiểm chứng
+Mẫu enum singleton là một công cụ vẫn hợp lệ trong Java hiện đại, nhưng cần chọn dựa trên mô hình phụ thuộc và vòng đời của đối tượng.
 
-### 7.1. Các hằng được khởi tạo khi kiểu enum được khởi tạo
+## 9. Phân biệt không thể tạo mới và có thể lấy tham chiếu mới
 
-Sau dòng `before enum use`, lần sử dụng `Mode.FAST` dẫn tới khởi tạo kiểu Mode trong chương trình. Constructor chạy cho cả `FAST` và `SAFE` theo thứ tự khai báo.
-
-Các lần tiếp theo lấy `Mode.FAST` không gọi constructor thêm lần nữa.
-
-Không hiểu enum như một factory tạo một đối tượng mới khi đọc trường hằng. Hằng là một đối tượng đã được cơ chế khởi tạo của kiểu tạo và giữ lại.
-
-Thời điểm khởi tạo lớp trong một chương trình khác có thể bị ảnh hưởng bởi những lần sử dụng trước đó. Ví dụ cố ý chưa chạm tới Mode trước dòng thông báo đầu để hành vi quan sát được rõ ràng.
-
-### 7.2. valueOf và factory trả hằng có sẵn
-
-`Mode.valueOf("FAST")` trả đúng hằng `FAST` đã có.
-
-`Mode.fromLevel(1)` là factory do ví dụ tự viết, nhưng nó cũng chỉ tìm và trả một trong các hằng sẵn có. Tên “factory” không có nghĩa phương thức đó được phép phá giới hạn và gọi `new Mode(...)`.
-
-Nếu không có mức `2`, ví dụ báo `IllegalArgumentException`. Nó không tự tạo một hằng mới với dữ liệu `2`.
-
-### 7.3. Lớp enum và lớp thực tế của hằng có thể khác nhau
-
-`Mode.class.getSuperclass() == Enum.class` là `true`: đó là lớp cha trực tiếp của lớp enum.
-
-`Mode.FAST.getClass().getSuperclass() == Mode.class` cũng là `true` trong ví dụ: đối tượng FAST thuộc lớp con vô danh do thân riêng tạo ra.
-
-`getDeclaringClass()` của hằng vẫn trả `Mode.class`. Khi cần xác định enum mà một hằng thuộc về, đây là API diễn tả đúng ý hơn việc mặc định lớp runtime luôn chính là lớp enum.
-
-### 7.4. Interface mở rộng tập cách cài đặt, không mở tập hằng Mode
-
-Mảng `Task[]` chứa:
-
-- `Mode.FAST`.
-- `ExtraMode.BALANCED`.
-- Một `ConfiguredTask` mới.
-
-Cả ba dùng được qua `Task.run()`. Nhưng `Mode.values()` vẫn chỉ có hai hằng của chính Mode.
-
-Một hợp đồng interface và danh sách hằng của một enum là hai tập khái niệm khác nhau. Dùng chung interface không gộp các enum thành một kiểu enum lớn hơn.
-
-## 8. Có tạo thêm enum bằng reflection hoặc clone được không?
-
-Các API Java thông thường tiếp tục bảo vệ mô hình tập hằng:
-
-- Tạo thể hiện enum bằng reflection qua `Constructor.newInstance` bị cấm.
-- `Enum.clone()` là `final` và ném `CloneNotSupportedException`, không tạo bản sao hằng.
-- Cơ chế tuần tự hóa chuẩn có xử lý riêng để giữ định danh hằng enum khi khôi phục, thay vì tạo thêm một đối tượng hằng độc lập như một lớp thông thường.
-
-Hợp đồng reflection có quy định từ chối constructor của enum; xem [Constructor.newInstance](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Constructor.html#newInstance(java.lang.Object...)) và [Enum.clone](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Enum.html#clone()).
-
-Việc có thể đọc metadata constructor bằng reflection không cấp quyền tạo thêm hằng. Thay đổi khả năng truy cập của một constructor cũng không biến enum thành lớp có thể khởi tạo tùy ý theo hợp đồng API đó.
-
-Không thiết kế chức năng thêm lựa chọn runtime dựa trên ý tưởng “sẽ tìm cách gọi constructor enum”. Nếu yêu cầu là một tập lựa chọn mở, chọn một mô hình mở phù hợp.
-
-### “Một đối tượng cho mỗi hằng” có phạm vi kiểu được nạp
-
-Các phép so sánh trong chương trình nói về cùng một kiểu enum đã được nạp trong cùng ngữ cảnh lớp.
-
-Không nên dùng mô hình này để khẳng định mọi tiến trình hoặc mọi ngữ cảnh class loader trên toàn hệ thống chia sẻ duy nhất một đối tượng Java. Khi đi qua ranh giới tiến trình, dữ liệu cần định danh theo một giao thức thích hợp, không phải chia sẻ trực tiếp địa chỉ đối tượng.
-
-## 9. Không có quyền tạo tùy ý không có nghĩa enum tự bất biến
-
-Mỗi hằng được dùng lại, nhưng enum vẫn có thể khai báo trường có thể thay đổi nếu người viết chọn như vậy.
-
-Nếu đặt một bộ đếm mutable trong `Mode.FAST`, nhiều lời gọi sử dụng FAST có thể cùng quan sát bộ đếm đó. Không có một bản trạng thái mới tự xuất hiện cho mỗi thao tác.
-
-Ví dụ giữ `level` là `final` và các hàm `run` không sửa trạng thái dùng chung. Điều này làm vòng đời của dữ liệu phù hợp với vòng đời của hằng.
-
-Nếu cần trạng thái theo từng yêu cầu hoặc người dùng, nên tách thành một đối tượng thường:
+Một số thao tác dễ bị nhầm:
 
 ```java
-record Job(Mode mode, int retryLimit)
+JobStatus a = JobStatus.RUNNING;
+JobStatus b = JobStatus.valueOf("RUNNING");
+
+JobStatus[] first = JobStatus.values();
+JobStatus[] second = JobStatus.values();
+
+System.out.println(a == b);             // true
+System.out.println(first == second);    // false: hai mảng khác nhau
+System.out.println(first[1] == a);      // true: cùng hằng số RUNNING
 ```
 
-Đây là hình dạng một kiểu dữ liệu minh họa. Một `Job` mới giữ một lựa chọn Mode cùng cấu hình riêng; nó không tạo thêm hằng Mode.
+Mỗi lần gọi `values()` trả về một **mảng mới**, nhưng các phần tử bên trong vẫn là tham chiếu tới những đối tượng enum đã được tạo. Thay một phần tử trong mảng do `values()` trả về không thêm, xóa hoặc thay thế các hằng số thực tế của enum.
 
-Cách tách này cho phép một tập chế độ đóng kết hợp với nhiều yêu cầu cấu hình khác nhau.
+So sánh:
 
-## 10. Nếu cần mở rộng, chọn đúng mức mô hình
+| Biểu thức | Tạo mới đối tượng enum? | Ý nghĩa |
+|---|---|---|
+| `JobStatus.NEW` | Không | Lấy tham chiếu tới hằng số có sẵn |
+| `JobStatus.valueOf("NEW")` | Không | Tìm lại hằng số theo tên |
+| `JobStatus.values()` | Không | Tạo mảng tham chiếu mới đến các hằng số |
+| `EnumSet.of(JobStatus.NEW)` | Không | Tạo collection chứa tham chiếu enum |
+| `new JobStatus()` | Không thể biên dịch | Không phải cú pháp được cho phép |
+| `new TaskPriority(1, "low")` | Không thể biên dịch | Không được gọi constructor enum trực tiếp |
 
-| Yêu cầu | Hướng thiết kế |
-| --- | --- |
-| Một tập tên cố định trong mã nguồn | Enum |
-| Mỗi tên có dữ liệu cố định | Enum có constructor và trường |
-| Mỗi hằng có hành vi khác nhau | Thân riêng của hằng hoặc phương thức chung phù hợp |
-| Nhiều cách cài đặt độc lập cùng giao diện | Interface |
-| Tạo đối tượng theo tham số runtime | Lớp hoặc record với hợp đồng constructor/factory |
-| Chế độ cố định kết hợp dữ liệu theo yêu cầu | Enum nằm trong một đối tượng cấu hình |
-| Các lựa chọn do người dùng hoặc plugin bổ sung động | Registry hoặc cơ chế đăng ký dựa trên hợp đồng mở |
+Điểm cần phân biệt là **tạo collection hay mảng mới** không đồng nghĩa **tạo một thể hiện mới của enum**.
 
-Không tạo một enum thứ hai rồi cố cho nó `extends` enum cũ. Nếu hai tập đều thực hiện một interface, mã nhận interface có thể dùng cả hai.
+## 10. Giới hạn kế thừa giúp bảo vệ điều gì?
 
-Đổi lại, ở mức interface sẽ không tự có một phương thức `values()` chung liệt kê mọi cách cài đặt. Nếu nghiệp vụ cần một danh sách các lựa chọn đang đăng ký, phải quản lý danh sách đó tường minh.
-
-Không phải mọi yêu cầu mở rộng đều cần một hệ thống plugin. Một interface và vài lớp thông thường có thể đã đủ. Điều quan trọng là không gán một yêu cầu tập mở cho enum vốn có tập hằng đóng.
-
-## 11. Một số giới hạn khác dễ bị hiểu sai
-
-### Không khai báo enum theo cách lớp abstract thông thường
-
-Enum có thể có phương thức abstract nếu các hằng cung cấp phần triển khai cụ thể theo quy tắc enum. Nhưng không được thêm từ khóa `abstract` trước `enum`.
-
-Điều này khác với một lớp abstract có thể được mở rộng bằng các lớp con đặt tên ở bên ngoài.
-
-### Không dùng constructor của thân hằng như một lớp đặt tên
-
-Thân riêng là một lớp vô danh được khai báo ngầm. Truyền tham số vào hằng để gọi constructor enum; không tự đặt một constructor có tên riêng trong thân đó.
-
-### Không cần đối tượng bao ngoài cho enum lồng nhau
-
-Enum lồng nhau có tính `static` ngầm định theo quy tắc ngôn ngữ. Các enum trong chương trình minh họa không cần một đối tượng `EnumConstructionLimitsDemo` để lấy hằng.
-
-Điều này vẫn không tạo quyền gọi `new` với enum. Nó chỉ mô tả quan hệ của kiểu lồng nhau với đối tượng bao ngoài.
-
-### Không nên gọi phương thức ghi đè quá sớm từ constructor
-
-Một hằng có thân riêng có thể có trạng thái instance riêng. Nếu constructor enum gọi một phương thức bị thân đó ghi đè trong quá trình khởi tạo, phần triển khai lớp con có thể chạy khi dữ liệu riêng chưa sẵn sàng.
-
-Trong ví dụ, constructor chỉ nhận dữ liệu, gán trường và in thông tin quan sát bằng `name()`. Các hành vi đa hình `run` được gọi sau khi hằng đã khởi tạo.
-
-## 12. Những lỗi biên dịch tiêu biểu
-
-### Cố new enum
+Việc ngăn bổ sung đối tượng và subclass tùy ý cho phép code dựa vào tập giá trị được biết trước:
 
 ```java
-enum ClosedMode {
-    A
+static String describe(JobStatus status) {
+    return switch (status) {
+        case NEW -> "Chưa chạy";
+        case RUNNING -> "Đang chạy";
+        case SUCCEEDED -> "Hoàn thành";
+        case FAILED -> "Thất bại";
+    };
 }
-
-// ClosedMode value = new ClosedMode(); // Khong bien dich
 ```
 
-Không thể tạo thêm một đối tượng như cách tạo lớp thông thường.
+Đoạn trên dùng **switch expression**, được chuẩn hóa từ Java 14 và sẵn có trong các phiên bản Java hiện đại. Khi biên dịch, compiler có thể kiểm tra các trường hợp của enum đã được xử lý đầy đủ. Nếu bổ sung một hằng số mới vào `JobStatus`, nguồn chứa switch expression không có `default` như trên sẽ phải được xem xét và cập nhật.
 
-### Cố kế thừa enum
+Một enum có phần thân hằng số riêng vẫn là một **tập giá trị đóng**. Điều này khiến enum phù hợp để:
+
+1. Diễn đạt các trạng thái đã được định nghĩa trong hợp đồng ứng dụng.
+2. Kiểm tra đầy đủ các nhánh nghiệp vụ khi phát triển.
+3. Dùng làm phần tử `EnumSet` hoặc khóa `EnumMap` với kiểu xác định.
+4. Giao tiếp rõ ý nghĩa giữa các module trong cùng chương trình.
+
+Đổi lại, khi cần **đăng ký lựa chọn mới tại runtime**, enum không phải công cụ phù hợp. Có thể dùng interface, registry hoặc một loại đối tượng dữ liệu được quản lý theo cấu hình. Với miền giá trị có nhiều dạng dữ liệu và cấu trúc đóng, `sealed interface` hoặc `sealed class` (có từ Java 17) là lựa chọn khác để biểu diễn các biến thể có kiểu, nhưng chúng không thay thế hoàn toàn khái niệm một tập hằng số singleton của enum.
+
+## 11. Lưu ý khi thay đổi định nghĩa enum
+
+Bởi việc thêm, bớt và đổi tên hằng số là thay đổi **cấu trúc kiểu**, các điều chỉnh này cần được xem xét ở nhiều chỗ:
+
+- **Nguồn Java:** Các `switch`, bảng trạng thái và quy tắc chuyển trạng thái có thể cần thêm nhánh.
+- **Database/API:** `name()` trả về tên được khai báo, nên việc đổi tên có thể làm dữ liệu cũ không giải mã được. Không dùng `ordinal()` làm khóa lưu trữ vì thứ tự khai báo có thể thay đổi.
+- **Serialization:** Java serialization nhận diện enum bằng tên; đổi tên, xóa hằng số có thể làm dữ liệu tuần tự hóa cũ không còn tương thích.
+- **Tích hợp:** Khi bên phát gửi hằng số mới mà bên nhận vẫn chạy phiên bản cũ, bên nhận có thể không biết giá trị đó. Cần định nghĩa rõ chính sách xử lý mã lạ.
+
+Vì thế, nếu enum phải được biểu diễn ra bên ngoài ứng dụng, hãy định nghĩa một **mã trao đổi ổn định** thay vì phụ thuộc vào `name()` hoặc vị trí hằng số:
 
 ```java
-// class ExternalChild extends ClosedMode { } // Khong bien dich
+public enum DeliveryStatus {
+    PREPARING("preparing"),
+    IN_TRANSIT("in_transit"),
+    DELIVERED("delivered");
+
+    private final String code;
+
+    DeliveryStatus(String code) {
+        this.code = code;
+    }
+
+    public String code() {
+        return code;
+    }
+
+    public static DeliveryStatus fromCode(String code) {
+        for (DeliveryStatus status : values()) {
+            if (status.code.equals(code)) {
+                return status;
+            }
+        }
+        throw new IllegalArgumentException("Unsupported status: " + code);
+    }
+}
 ```
 
-Với enum đơn giản, compiler có thể báo không được kế thừa lớp final cùng các lỗi liên quan tới quy tắc enum. Với enum có thân riêng, việc tự thêm một lớp con ngoài cơ chế cho phép cũng không hợp lệ.
+Cách này vẫn không cho phép sinh trạng thái tùy ý: `fromCode` chỉ ánh xạ mã về một hằng số đã khai báo. Nó giúp tách **hợp đồng dữ liệu bên ngoài** khỏi **tên hằng số ở nguồn Java**.
 
-### Cố mở constructor public
+## 12. Bài thực hành tự kiểm tra
 
-```java
-// enum PublicMode {
-//     A;
-//     public PublicMode() { } // Khong bien dich
-// }
-```
+**Bối cảnh:** Một hệ thống gửi thông báo cho phép ba mức độ `LOW`, `NORMAL`, `URGENT`. Mỗi mức có mã giao tiếp và thời hạn xử lý tối đa. Hệ thống cũng hỗ trợ nhiều cách thông báo khác nhau.
 
-Không thể sửa bằng cách đổi phạm vi constructor để tạo một API new công khai.
+Hãy thực hiện các yêu cầu:
 
-### Cố kế thừa Enum trực tiếp
+1. Tạo `enum AlertLevel` với ba hằng số; mỗi hằng số nhận `code` và `timeoutSeconds` qua constructor `private`; hai trường dữ liệu đều `private final`. Viết phương thức đọc dữ liệu.
+2. Thử viết `new AlertLevel(...)` và constructor `public AlertLevel(...)`. Ghi lại lý do compiler từ chối.
+3. Viết interface `NotificationChannel` với phương thức `send(String message)`. Cho hai enum độc lập triển khai interface này rồi truyền các hằng số vào một phương thức xử lý qua interface.
+4. Tạo enum `DeliveryPolicy` có hai hằng số, mỗi hằng số override một phương thức tính thời gian đợi; kiểm tra sự khác nhau giữa `getClass()` và `getDeclaringClass()` khi hằng số có class body.
+5. Dùng `values()` hai lần; xác nhận hai mảng khác tham chiếu nhưng các phần tử tương ứng vẫn là cùng đối tượng enum.
+6. Viết switch expression trả về thông báo cho từng mức cảnh báo; thêm tạm hằng số `CRITICAL` và quan sát compiler yêu cầu xử lý nhánh mới.
 
-Một lớp thông thường `extends Enum<...>` không được ngôn ngữ cho phép. Đừng coi chữ ký constructor `Enum(String, int)` trong tài liệu là một API để tự cung cấp tên và ordinal cho một enum tự chế.
+**Tiêu chí đạt:** Không dùng `new` để tạo enum; không cố viết `extends` giữa các enum; constructor không bị phơi ra công khai; dữ liệu mỗi hằng số là bất biến; cách mở rộng chức năng dùng interface hoặc phần thân hằng số khi phù hợp; mã giao tiếp không dựa trên `ordinal()`.
 
-Khi thử các ví dụ lỗi, đọc nguyên nhân chính thay vì phụ thuộc chính xác số lượng hoặc câu chữ thông báo. Một khai báo vi phạm có thể sinh nhiều lỗi liên quan trên một phiên bản compiler.
+## 13. Ghi nhớ trọng tâm
 
-## 13. Thực hành tự kiểm tra
+- **Enum có superclass cố định:** `Enum<E>`; không khai báo `extends` và không tự định nghĩa subclass thông thường.
+- **Các đối tượng hợp lệ là những hằng số đã khai báo:** không dùng `new`, `clone` hoặc reflection thông thường để nhân bản enum.
+- **Constructor chỉ phục vụ tạo hằng số:** có quyền truy cập `private`, được compiler sử dụng trong quá trình khởi tạo; không thể gọi trực tiếp từ code thông thường.
+- **Enum vẫn hỗ trợ đa hình có kiểm soát:** có thể triển khai interface, và class body trên từng hằng số có thể ghi đè hoặc cài đặt phương thức.
+- **Không nên nói mọi enum đều final:** enum không có constant body thì ngầm định `final`; enum có constant body thì ngầm định `sealed` trong đặc tả hiện đại.
+- **An toàn khởi tạo khác an toàn trạng thái mutable:** khi cần dữ liệu chia sẻ có thể thay đổi, phải áp dụng cơ chế đồng bộ thích hợp.
+- **Độ ổn định của dữ liệu bên ngoài là quyết định thiết kế:** phân biệt `name()`, `ordinal()` và mã nghiệp vụ; đừng dùng thứ tự hằng số để lưu trữ.
 
-### Bài 1: Lớp cha
+### Tài liệu chuẩn
 
-Một enum Mode có thể `extends BaseTask` nếu BaseTask cung cấp mã dùng chung không?
-
-**Đáp án:** không. Lớp enum đã có lớp cha `Enum<Mode>` theo quy tắc ngôn ngữ. Có thể dùng thành phần bên trong hoặc interface phù hợp để chia sẻ hành vi.
-
-### Bài 2: Private constructor
-
-Nếu viết `new Mode(...)` bên trong một phương thức của chính enum, có hợp lệ vì constructor private nhìn thấy được không?
-
-**Đáp án:** không. Enum có một lệnh cấm khởi tạo tường minh bằng new ngoài câu chuyện quyền truy cập constructor.
-
-### Bài 3: Enum có lớp con không?
-
-Một hằng có thân riêng có mâu thuẫn với giới hạn kế thừa không?
-
-**Đáp án:** không. Đó là lớp con vô danh được cơ chế enum khai báo ngầm. Nó không cho phép người dùng tự tạo lớp con bên ngoài.
-
-### Bài 4: final hay sealed?
-
-Enum không có thân riêng của hằng và enum có ít nhất một thân riêng có cùng trạng thái ngầm không?
-
-**Đáp án:** không. Trường hợp đầu ngầm final; trường hợp sau ngầm sealed với các lớp con được phép do thân riêng của hằng tạo ra.
-
-### Bài 5: Factory
-
-`Mode.fromLevel(2)` có thể tạo một hằng mới khi chưa có mức 2 không?
-
-**Đáp án:** không theo mô hình enum. Factory có thể trả hằng có sẵn, báo lỗi hoặc dùng một kết quả khác được hợp đồng quy định. Nếu cần một giá trị cấu hình tùy ý, trả một kiểu đối tượng phù hợp.
-
-### Bài 6: Mở rộng hành vi
-
-Nếu muốn một enum khác và một lớp cấu hình đều dùng qua cùng API, có cần kế thừa enum gốc không?
-
-**Đáp án:** không. Cùng thực hiện một interface, như Task trong ví dụ, rồi để mã sử dụng nhận interface đó.
-
-Enum phù hợp khi tập hằng được xác định trong khai báo và các đối tượng ấy có vòng đời được ngôn ngữ kiểm soát. Giữ mô hình đóng đó cho phần phân loại; dùng interface, lớp và thành phần cấu hình khi yêu cầu là tạo hoặc mở rộng các đối tượng khác.
+- [Java Language Specification, `8.9 — Enum Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9)
+- [Java Language Specification, `8.9.1 — Enum Constants](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9.1)
+- [Java Language Specification, `8.9.2 — Enum Body Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9.2)
+- [Java API — java.lang.Enum](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Enum.html)

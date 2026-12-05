@@ -1,475 +1,521 @@
 # Nguyên tắc nguồn cung cấp và nơi tiếp nhận dữ liệu theo PECS
 
-## 1. PECS giải quyết bài toán gì?
+## 1. Mục tiêu và bối cảnh
 
-Khi viết phương thức xử lý một tập hợp, ta thường cần nhận dữ liệu từ nhiều kiểu phần tử có quan hệ kế thừa. Ví dụ, một phương thức tính tổng có thể đọc cả `List<Integer>` và `List<Double>`; một phương thức sao chép cần đưa số nguyên vào `List<Number>` hoặc `List<Object>`.
+**PECS** là quy tắc thiết kế API generic trong Java: **Producer Extends, Consumer Super** — *nguồn cung cấp giá trị dùng `? extends T`, nơi tiếp nhận giá trị dùng `? super T`*. Quy tắc này giúp phương thức làm việc với các collection hoặc thành phần có kiểu liên quan theo quan hệ kế thừa, trong khi trình biên dịch vẫn kiểm tra tính an toàn kiểu.
 
-Nếu mọi tham số đều dùng `List<Number>`, API sẽ quá chặt. Nếu bỏ thông tin kiểu để truyền tùy ý, trình biên dịch mất khả năng bảo vệ dữ liệu. Wildcard giúp mô tả chính xác phần linh hoạt cần thiết.
+Wildcard và generic là những nền tảng được giới thiệu từ Java 5, vẫn được dùng rộng rãi trong các API như `Collection`, `Comparator`, `Function` và `Collections` của Java hiện đại. Bài học thuộc chương **Wildcard** của module `JAVA_VERSION_JAVA5` và tập trung vào kiến thức còn hữu ích trong thực tế.
 
-**PECS** là cách nhớ **Producer Extends, Consumer Super**:
+Học xong bài này, bạn có thể:
 
-- **Nguồn cung cấp (producer)** đưa ra các giá trị để phương thức sử dụng: ưu tiên `? extends T`.
-- **Nơi tiếp nhận (consumer)** nhận các giá trị `T` do phương thức đưa vào: ưu tiên `? super T`.
+- Giải thích vì sao `List<Integer>` không tự động là `List<Number>`.
+- Phân biệt vai trò **producer** (nguồn đọc giá trị) và **consumer** (đích ghi giá trị) trong một API.
+- Chọn `? extends T`, `? super T`, `?` hoặc `T` phù hợp với thao tác đọc, ghi và mối liên hệ kiểu.
+- Thiết kế một phương thức sao chép dữ liệu từ collection con sang collection cha với an toàn kiểu.
+- Nhận biết các trường hợp PECS áp dụng cho `Comparator`, `Function`, `Consumer`, `Supplier` và các API tiêu chuẩn.
+- Tránh hiểu lầm rằng wildcard tạo ra một danh sách bất biến hoặc có thể thêm mọi loại dữ liệu.
 
-Phải xét vai trò **từ bên trong phương thức đang thiết kế**, đối với một kiểu dữ liệu `T` cụ thể. Một danh sách không có vai trò cố định suốt chương trình.
+## 2. Vấn đề gốc: generic trong Java là bất biến
 
-PECS áp dụng cho thiết kế generic trong Java hiện nay. Các ví dụ hoàn chỉnh dưới đây chạy với JDK 17 trở lên; ta dùng API hiện đại, không cần kiểu thô hay ép kiểu không được kiểm tra.
+Giả sử `Integer` là một kiểu con của `Number`:
 
-## 2. Vì sao không truyền thẳng List<Integer> vào List<Number>?
+~~~java
+Integer integer = 5;
+Number number = integer; // Hợp lệ: gán đối tượng Integer cho biến Number.
+~~~
 
-`Integer` là kiểu con của `Number`, nhưng `List<Integer>` không phải kiểu con của `List<Number>`. Đây là tính **bất biến (invariance)** của tham số kiểu.
+Nhưng điều tương tự **không áp dụng trực tiếp** cho kiểu generic:
 
-Đoạn sau minh họa lỗi biên dịch; không phải chương trình chạy độc lập:
+~~~java
+import java.util.List;
 
-```java
-List<Integer> integers = new ArrayList<>();
-// List<Number> numbers = integers; // Khong bien dich
-// numbers.add(2.5);                // Neu duoc phep, danh sach Integer bi chen Double
-```
+List<Integer> integers = List.of(1, 2, 3);
 
-Đặt giả thuyết phép gán được cho phép: người giữ `numbers` có quyền thêm `Double` vì `Double` cũng là `Number`. Nhưng người giữ `integers` lại tin mọi phần tử đều là `Integer`. Java chặn phép gán để ngăn mâu thuẫn này từ lúc biên dịch.
+// List<Number> numbers = integers; // Lỗi biên dịch.
+~~~
 
-Wildcard không biến `List<Integer>` thành `List<Number>`. Nó tạo một cách nhìn với các thao tác được giới hạn theo thông tin kiểu còn biết.
+Lý do là `List<T>` **bất biến** (*invariant*) theo tham số kiểu `T`. Nếu phép gán trên được cho phép, mã có thể đưa một `Double` vào danh sách vốn chỉ được phép chứa `Integer`:
 
-```java
-List<Integer> integers = new ArrayList<>(List.of(10, 20));
-List<? extends Number> source = integers;
-Number first = source.get(0); // Doc an toan duoi dang Number
-```
+~~~java
+// Giả sử List<Integer> được xem như List<Number>:
+// List<Number> numbers = integers;
+// numbers.add(3.14); // Sai về hợp đồng List<Integer>.
+~~~
 
-Đây là một đoạn minh họa, cần import `java.util.List` và `java.util.ArrayList` khi đặt vào chương trình.
+Để chấp nhận các danh sách có kiểu phần tử khác nhau mà không làm mất an toàn kiểu, Java cung cấp **wildcard có giới hạn**:
 
-## 3. Nguồn cung cấp: đọc T qua ? extends T
+- `List<? extends Number>`: một danh sách có kiểu phần tử *nào đó* là `Number` hoặc kiểu con của `Number`.
+- `List<? super Integer>`: một danh sách có kiểu phần tử *nào đó* là `Integer` hoặc kiểu cha của `Integer`.
 
-### 3.1. Ý nghĩa của giới hạn trên
+Hai kiểu này không đồng nghĩa với `List<Number>`. Chúng biểu diễn **những điều ta biết và không biết** về kiểu phần tử của đối tượng được truyền vào.
 
-`List<? extends Number>` có nghĩa là “danh sách của một kiểu chưa biết, nhưng kiểu đó là `Number` hoặc một kiểu con của `Number`”.
+## 3. Producer: nguồn cung cấp — dùng `? extends T`
 
-Có thể truyền vào:
+Một **producer** là nguồn mà phương thức cần **lấy** giá trị ra để sử dụng. Khi kiểu cụ thể của nguồn có thể là `T` hoặc kiểu con của `T`, khai báo `? extends T` thường hợp lý.
 
-- `List<Integer>`.
-- `List<Double>`.
-- `List<Number>`.
+Ví dụ, tính tổng các giá trị số:
 
-Mọi phần tử đọc ra đều có thể được nhìn dưới kiểu `Number`. Phương thức chỉ cần các khả năng mà `Number` cung cấp, chẳng hạn `doubleValue()`.
+~~~java
+import java.util.List;
+import java.util.Objects;
 
-```java
-static double sum(List<? extends Number> source) {
-    double total = 0;
+static double sum(Iterable<? extends Number> source) {
+    Objects.requireNonNull(source, "source");
+    double total = 0.0;
     for (Number value : source) {
-        total += value.doubleValue();
+        total += Objects.requireNonNull(value, "element").doubleValue();
     }
     return total;
 }
-```
 
-Đây là khai báo phương thức minh họa bên trong một lớp. Hợp đồng đơn giản ở đây giả định danh sách và các phần tử đều khác `null`. Phép cộng `double` là ví dụ về generic, không phải cách tính tiền với độ chính xác thập phân.
+double a = sum(List.of(1, 2, 3));        // List<Integer> -> 6.0
+double b = sum(List.of(1.5, 2.5));      // List<Double>  -> 4.0
+double c = sum(List.<Number>of(1, 2.5)); // List<Number> -> 3.5
+~~~
 
-### 3.2. Vì sao không thêm một Number vào nguồn?
+Trong chữ ký `Iterable<? extends Number>`, trình biên dịch biết **mỗi phần tử đọc ra đều dùng được như `Number`**, nên có thể gọi `doubleValue()`. Phương thức không yêu cầu mọi nguồn đều có kiểu phần tử chính xác là `Number`.
 
-```java
-List<? extends Number> source = new ArrayList<Integer>();
+### Tại sao không thể tự do thêm phần tử?
 
-// source.add(Integer.valueOf(1)); // Khong bien dich
-// source.add(Double.valueOf(2));  // Khong bien dich
-// source.add(new Object());       // Khong bien dich
-```
+~~~java
+List<Integer> ints = new java.util.ArrayList<>(List.of(1, 2));
+List<? extends Number> source = ints;
 
-Biến `source` cũng có thể trỏ tới `List<Double>`. Trình biên dịch không biết kiểu phần tử cụ thể, nên không thể bảo đảm một `Integer` được chấp nhận. Ngay cả `Number` cũng quá rộng: danh sách thực tế có thể chỉ nhận `Integer`.
+Number first = source.get(0); // Đọc được dưới dạng Number.
 
-Điều quan trọng là **thông tin của kiểu tham chiếu tại vị trí gọi**, không phải việc lập trình viên nhìn thấy biểu thức `new ArrayList<Integer>()` ngay phía trước.
+// source.add(3);    // Lỗi biên dịch.
+// source.add(3.14); // Lỗi biên dịch.
+// source.add((Number) 3); // Vẫn lỗi.
+~~~
 
-### 3.3. “Nguồn cung cấp” không có nghĩa “bất biến”
+Kiểu phần tử thực tế phía sau `source` có thể là `Integer`, `Double` hoặc một lớp con khác của `Number`. Trình biên dịch không biết kiểu nào; vì vậy việc đưa một đối tượng `Number` bất kỳ vào sẽ không an toàn.
 
-`? extends T` giới hạn việc đưa **giá trị mới không rỗng** vào vị trí phần tử của kiểu chưa biết. Nó không khóa danh sách.
+Với `Collection<? extends T>`, có thể gọi `add(null)` vì `null` tương thích với mọi kiểu tham chiếu; đồng thời những thao tác như `clear()` hoặc `remove(...)` vẫn có thể làm thay đổi collection nếu implementation hỗ trợ. Do đó, **`? extends T` không có nghĩa collection bất biến**; nó chỉ giới hạn những giá trị không null có thể thêm thông qua kiểu tham chiếu này. Muốn cung cấp danh sách bất biến, hãy chọn API/implementation có hợp đồng bất biến riêng.
 
-Ví dụ dưới đây có thể biên dịch và chạy với `ArrayList`:
+## 4. Consumer: nơi tiếp nhận — dùng `? super T`
 
-```java
-List<Integer> original = new ArrayList<>(List.of(10, 20));
-List<? extends Number> source = original;
+Một **consumer** là nơi phương thức cần **đưa** các giá trị kiểu `T` vào. Nếu đích có thể lưu `T` hoặc các đối tượng thuộc kiểu con của `T`, kiểu phần tử của đích có thể là `T` hay một **kiểu cha** của `T`. Ta dùng `? super T`.
 
-source.remove(0); // Co the xoa phan tu
-source.clear();   // Co the xoa tat ca
-```
+Ví dụ, thêm một số nguyên mặc định:
 
-Một số điểm cần phân biệt:
+~~~java
+import java.util.Collection;
 
-- `source.add(null)` được hệ thống kiểu chấp nhận, nhưng đối tượng thực tế có thể cấm `null` hoặc cấm thêm phần tử.
-- `remove`, `clear` hoặc xóa qua bộ lặp có thể được hỗ trợ; nếu không, thao tác có thể ném `UnsupportedOperationException`.
-- Đọc được một tham chiếu không làm cho đối tượng phần tử trở nên bất biến.
-- Tham chiếu khác vẫn có thể thay đổi danh sách gốc nếu đối tượng cho phép.
-
-Vì vậy, PECS mô tả **quan hệ kiểu cho dòng dữ liệu**, không cung cấp tính bất biến hay an toàn luồng.
-
-## 4. Nơi tiếp nhận: đưa T vào ? super T
-
-### 4.1. Ý nghĩa của giới hạn dưới
-
-`List<? super Integer>` là danh sách của một kiểu chưa biết nhưng kiểu đó là `Integer` hoặc một kiểu cha của `Integer`.
-
-Các trường hợp thông dụng được chấp nhận:
-
-- `List<Integer>`.
-- `List<Number>`.
-- `List<Object>`.
-
-Cả ba đều có thể chứa một `Integer` mà không vi phạm hợp đồng kiểu phần tử.
-
-```java
-static void addDefaults(List<? super Integer> destination) {
+static void appendDefaults(Collection<? super Integer> destination) {
     destination.add(10);
     destination.add(20);
 }
-```
 
-Hai số nguyên được tự động đóng hộp thành `Integer`. Phương thức có thể thêm chúng mà không cần ép kiểu. Danh sách đích phải hỗ trợ thao tác thêm.
+List<Integer> integers = new java.util.ArrayList<>();
+List<Number> numbers = new java.util.ArrayList<>();
+List<Object> objects = new java.util.ArrayList<>();
 
-### 4.2. Vì sao đọc ra chỉ bảo đảm Object?
+appendDefaults(integers); // Hợp lệ: đích nhận Integer.
+appendDefaults(numbers);  // Hợp lệ: đích nhận Number.
+appendDefaults(objects);  // Hợp lệ: đích nhận Object.
 
-```java
-List<Object> mixed = new ArrayList<>();
-mixed.add("existing");
-List<? super Integer> destination = mixed;
+// appendDefaults(new ArrayList<Double>()); // Lỗi: Double không là kiểu cha của Integer.
+~~~
 
-destination.add(10);
-Object first = destination.get(0);
+Một `Collection<Number>` nhận được `Integer` vì `Integer extends Number`. Một `Collection<Object>` cũng vậy vì mọi `Integer` đều là `Object`. **Đích không bắt buộc là `Collection<Integer>`**.
 
-// Integer number = destination.get(0); // Khong bien dich
-```
+### Đọc từ `? super T` cho ra kiểu nào?
 
-`destination` có thể là `List<Object>` đã chứa chuỗi, hoặc `List<Number>` đã chứa `Double`. Giới hạn dưới bảo đảm nó **nhận được `Integer`**, không bảo đảm tất cả dữ liệu bên trong đều là `Integer`.
+~~~java
+List<? super Integer> destination = new java.util.ArrayList<Number>();
+destination.add(7); // Có thể ghi Integer.
 
-Ta vẫn đọc được dữ liệu, nhưng kiểu tĩnh an toàn tổng quát chỉ là `Object`. Ép kiểu về `Integer` không phải cách sửa thiết kế: phép ép có thể thất bại lúc chạy.
+Object value = destination.get(0); // Đọc an toàn dưới dạng Object.
+// Integer number = destination.get(0); // Lỗi biên dịch.
+~~~
 
-### 4.3. Consumer super không cho thêm mọi kiểu cha
+Biến `destination` có thể trỏ đến `List<Integer>`, `List<Number>` hoặc `List<Object>`. Vì thế, kết quả đọc từ nó chỉ được đảm bảo dưới dạng `Object` (trừ khi có thông tin kiểu bổ sung); không được tự suy luận rằng phần tử luôn là `Integer`.
 
-```java
-List<? super Integer> destination = new ArrayList<Number>();
+Ngoài kiểu `Integer`, có thể thêm **kiểu con của Integer** nếu tồn tại; nhưng `Integer` là lớp `final` nên không có lớp con. Với các kiểu không `final`, ví dụ `Animal` và `Dog extends Animal`, `Collection<? super Animal>` có thể nhận cả đối tượng `Animal` lẫn `Dog`. Điều không thể làm là thêm một kiểu cha bất kỳ, chẳng hạn `Number`, vào `Collection<? super Integer>`: đích thực tế có thể là `Collection<Integer>`.
 
-destination.add(7); // Duoc
-// destination.add(7.5); // Khong bien dich
-// destination.add("x"); // Khong bien dich
-```
+## 5. So sánh hai hướng bằng một bảng
 
-Biến đích có thể trỏ tới `List<Integer>`, nên `Double` không an toàn. Chữ `super` mô tả **các kiểu danh sách có thể được nhận làm đối số**, không mở quyền thêm mọi kiểu cha hoặc mọi đối tượng.
+| Khai báo | Những collection phù hợp (ví dụ) | Đọc an toàn | Thêm giá trị không null |
+| --- | --- | --- | --- |
+| `List<Number>` | `List<Number>` | `Number` | `Number` hoặc kiểu con |
+| `List<? extends Number>` | `List<Integer>`, `List<Double>`, `List<Number>` | `Number` | Không thể thêm tùy ý |
+| `List<? super Integer>` | `List<Integer>`, `List<Number>`, `List<Object>` | `Object` | `Integer` |
+| `List<?>` | `List<String>`, `List<Integer>`, … | `Object` | Không thể thêm tùy ý |
 
-Tổng quát, `? super T` cho phép truyền giá trị có thể gán cho `T`, gồm `T` và các kiểu con của `T`.
+Quy tắc dễ nhớ:
 
-## 5. Cách chọn chữ ký phương thức
+~~~text
+Nguồn cung cấp phần tử T   ──đọc──▶  phương thức
+Iterable<? extends T>
 
-Bắt đầu bằng câu hỏi: “Phương thức cần lấy giá trị gì ra và đưa giá trị gì vào tham số này?”
+Phương thức              ──ghi T──▶  nơi tiếp nhận
+Collection<? super T>
+~~~
 
-| Nhu cầu đối với phần tử | Kiểu tham số thường dùng | Điều được bảo đảm |
-| --- | --- | --- |
-| Lấy phần tử ra để xử lý như `T` | `List<? extends T>` | Đọc được `T`; không tùy ý thêm một `T` mới |
-| Đưa các giá trị `T` vào | `List<? super T>` | Ghi được `T`; đọc tổng quát là `Object` |
-| Đọc và ghi với cùng một kiểu phần tử có quan hệ rõ ràng | `List<T>` trong phương thức generic | Duy trì một kiểu `T` xuyên suốt thao tác |
-| Chỉ cần kích thước, kiểm tra rỗng hoặc nhìn phần tử như `Object` | `List<?>` | Không cần đặt một giới hạn cụ thể |
+Từ **producer** và **consumer** mô tả **vai trò của thành phần đối với giá trị `T`**, không phải bản thân tham số đó là tham số đầu vào hay đầu ra của phương thức. Ví dụ, một `Comparator` được truyền **vào** phương thức sắp xếp nhưng lại là **consumer** vì nó *nhận* các đối tượng `T` để so sánh.
 
-Bảng mô tả khả năng **kiểm tra kiểu**; mọi thao tác sửa còn phụ thuộc hợp đồng của đối tượng thực tế.
+## 6. Ví dụ hoàn chỉnh: sao chép an toàn từ nguồn sang đích
 
-### 5.1. Tham số đầu vào không tự động là producer
+Sao chép từ `List<Integer>` vào `List<Number>` là tình huống điển hình cần kết hợp cả hai nửa của PECS.
 
-Trong `addDefaults(destination)`, `destination` cũng được truyền vào phương thức, nhưng nó nhận dữ liệu do phương thức tạo ra. Vì vậy, nó là consumer.
-
-Ngược lại, một danh sách “kết quả từ cơ sở dữ liệu” trở thành producer khi phương thức hiện tại đọc từng phần tử của nó.
-
-Đừng chọn `extends` chỉ vì tham số nằm trong ngoặc của lời gọi. Hãy vẽ hướng đi của **phần tử**, không phải hướng truyền tham chiếu.
-
-### 5.2. Khi cần cả đọc và ghi, dùng quan hệ T
-
-Phương thức dưới đây đọc phần tử đầu, ghi một phần tử thay thế cùng kiểu và trả về giá trị cũ:
-
-```java
-static <T> T replaceFirst(List<T> values, T replacement) {
-    return values.set(0, replacement);
-}
-```
-
-Đây là khai báo phương thức minh họa. Danh sách phải có ít nhất một phần tử và hỗ trợ `set`.
-
-`<T>` đặt tên cho một kiểu có quan hệ giữa danh sách, đối số thay thế và kết quả trả về. Hai wildcard độc lập không thể hiện được quan hệ đó.
-
-Cũng không nên hiểu máy móc rằng cứ có đọc lẫn sửa là tuyệt đối cấm wildcard: các thao tác như hoán đổi có thể dùng kỹ thuật bắt giữ wildcard. Ở bước thiết kế API, hãy hỏi có cần liên kết cùng một kiểu giữa nhiều vị trí hay không; nếu có, một tham số kiểu được đặt tên thường rõ ràng hơn.
-
-## 6. Ví dụ hoàn chỉnh: chuyển phần tử từ nguồn sang đích
-
-Mục tiêu: viết một phương thức nhận nguồn có phần tử là `T` hoặc kiểu con, và thêm các phần tử đó vào đích có thể chứa `T`.
-
-Dòng dữ liệu:
-
-```text
-source: Iterable<? extends T>
-               |
-               | doc mot phan tu nhu T
-               v
-            bien T
-               |
-               | dua T vao dich
-               v
-destination: Collection<? super T>
-```
-
-Ta dùng `Iterable` cho nguồn vì chỉ cần duyệt, và `Collection` cho đích vì chỉ cần `add`. Không bắt buộc cả hai phải là `List`.
-
-Lưu dưới tên `PecsDemo.java`:
-
-```java
+~~~java
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 
-public class PecsDemo {
-    static double sum(Iterable<? extends Number> source) {
-        double total = 0;
-        for (Number value : source) {
-            total += value.doubleValue();
+public final class PecsDemo {
+    private PecsDemo() {}
+
+    // Đọc từ nguồn, ghi T vào đích.
+    public static <T> void copyAll(
+            Iterable<? extends T> source,
+            Collection<? super T> destination) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(destination, "destination");
+        for (T element : source) {
+            destination.add(element);
+        }
+    }
+
+    // Producer chỉ cung cấp Number hoặc các kiểu con.
+    public static double sum(Iterable<? extends Number> source) {
+        Objects.requireNonNull(source, "source");
+        double total = 0.0;
+        for (Number number : source) {
+            total += Objects.requireNonNull(number, "number").doubleValue();
         }
         return total;
     }
 
-    static <T> void appendAll(
-            Iterable<? extends T> source,
-            Collection<? super T> destination) {
-        for (T value : source) {
-            destination.add(value);
-        }
-    }
-
-    static void addDefaults(Collection<? super Integer> destination) {
+    // Consumer nhận Integer (hoặc kiểu con tương thích).
+    public static void appendDefaults(Collection<? super Integer> destination) {
+        Objects.requireNonNull(destination, "destination");
         destination.add(10);
         destination.add(20);
     }
 
-    static <T> T replaceFirst(List<T> values, T replacement) {
-        return values.set(0, replacement);
+    // values sản xuất T; comparator tiêu thụ T.
+    public static <T> T greatest(
+            List<? extends T> values,
+            Comparator<? super T> comparator) {
+        Objects.requireNonNull(values, "values");
+        Objects.requireNonNull(comparator, "comparator");
+        if (values.isEmpty()) {
+            throw new IllegalArgumentException("Danh sách rỗng");
+        }
+        T best = values.get(0);
+        for (int i = 1; i < values.size(); i++) {
+            T candidate = values.get(i);
+            if (comparator.compare(candidate, best) > 0) {
+                best = candidate;
+            }
+        }
+        return best;
     }
 
     public static void main(String[] args) {
-        List<Integer> integers = List.of(1, 2, 3);
-        List<Double> decimals = List.of(0.5, 1.5);
-
-        System.out.println("sum integers = " + sum(integers));
-        System.out.println("sum decimals = " + sum(decimals));
-
+        List<Integer> ids = List.of(1, 2, 3);
+        List<Double> rates = List.of(1.5, 2.5);
         List<Number> numbers = new ArrayList<>();
-        PecsDemo.<Number>appendAll(integers, numbers);
-        PecsDemo.<Number>appendAll(decimals, numbers);
-        System.out.println("numbers = " + numbers);
 
-        List<Object> objects = new ArrayList<>();
-        appendAll(integers, objects);
-        System.out.println("objects = " + objects);
+        copyAll(ids, numbers);      // Nguồn Integer, đích Number.
+        appendDefaults(numbers);   // Đích Number nhận Integer.
+        copyAll(rates, numbers);    // Nguồn Double, đích Number.
 
-        List<Number> defaults = new ArrayList<>();
-        addDefaults(defaults);
-        System.out.println("defaults = " + defaults);
+        System.out.println(numbers); // [1, 2, 3, 10, 20, 1.5, 2.5]
+        System.out.println(sum(ids)); // 6.0
 
-        List<Number> writable = new ArrayList<>(List.<Number>of(1, 2));
-        Number old = replaceFirst(writable, 2.5);
-        System.out.println("replace = " + old + " -> " + writable);
-
-        List<Number> copyTarget = new ArrayList<>(List.<Number>of(0, 0, 0));
-        Collections.copy(copyTarget, integers);
-        System.out.println("copy = " + copyTarget);
-
-        List<Integer> sorted = new ArrayList<>(List.of(3, 1, 2));
-        Comparator<Number> byValue =
+        Comparator<Number> byNumericValue =
                 Comparator.comparingDouble(Number::doubleValue);
-        sorted.sort(byValue);
-        System.out.println("sorted = " + sorted);
+        Integer greatestId = greatest(ids, byNumericValue);
+        System.out.println(greatestId); // 3
     }
 }
-```
+~~~
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Lưu thành `PecsDemo.java` và chạy với JDK hiện đại:
 
-```shell
-javac --release 17 -Xlint:all PecsDemo.java
+~~~bash
+javac PecsDemo.java
 java PecsDemo
-```
+~~~
 
-Stdout:
+### Đọc kỹ chữ ký `copyAll`
 
-```text
-sum integers = 6.0
-sum decimals = 2.0
-numbers = [1, 2, 3, 0.5, 1.5]
-objects = [1, 2, 3]
-defaults = [10, 20]
-replace = 1 -> [2.5, 2]
-copy = [1, 2, 3]
-sorted = [1, 2, 3]
-```
-
-### Giải thích điểm cốt lõi
-
-1. `sum` lấy `Number` từ nguồn nên nhận được cả số nguyên và số thực.
-2. Khi `T = Number`, nguồn `List<Integer>` hay `List<Double>` đều phù hợp với `? extends Number`, còn `List<Number>` nhận các phần tử qua `? super Number`.
-3. `List<Object>` có thể làm đích của luồng `Integer`. Nó đủ rộng để giữ mọi số nguyên được đưa vào.
-4. `replaceFirst` dùng một kiểu `T` có tên. Với `List<Number>`, giá trị thay thế có thể là `Double` và giá trị trả về được nhìn như `Number`.
-5. `List.of(...)` chỉ làm nguồn trong chương trình; nơi cần thêm hoặc thay phần tử đều dùng `ArrayList`.
-
-Hai lời gọi `PecsDemo.<Number>appendAll(...)` chỉ rõ tham số kiểu để người học theo dõi. Trong các trường hợp này, bỏ `<Number>` vẫn cho phép trình biên dịch suy luận kiểu phù hợp.
-
-`appendAll` giả định các đối số khác `null`, đích hỗ trợ `add`, và nguồn không bị thay đổi trong lúc duyệt. Không truyền cùng một danh sách làm cả nguồn lẫn đích: việc vừa lặp vừa thêm có thể gây `ConcurrentModificationException`. Phương thức sao chép các tham chiếu phần tử; không tạo bản sao sâu của từng đối tượng.
-
-## 7. Quan hệ giữa hai phía: không phải hai wildcard tùy ý
-
-Chữ ký quan trọng là:
-
-```java
-static <T> void appendAll(
+~~~java
+public static <T> void copyAll(
         Iterable<? extends T> source,
         Collection<? super T> destination)
-```
+~~~
 
-Nó biểu diễn một cầu nối:
+1. `<T>` khai báo một tham số kiểu **của phương thức**; `T` là kiểu chung được suy luận từ các đối số và ngữ cảnh hợp lệ.
+2. `Iterable<? extends T> source` bảo đảm đọc các phần tử dưới dạng `T`. Nguồn có thể giữ `T` hoặc một kiểu con của `T`.
+3. `Collection<? super T> destination` bảo đảm có thể thêm một giá trị `T` vào đích. Đích có thể là collection của `T` hoặc kiểu cha của `T`.
+4. Trong vòng lặp, mỗi `element` được dùng như `T`; lời gọi `destination.add(element)` được trình biên dịch xác nhận an toàn.
+5. Phương thức hoạt động với `List<Integer> -> List<Number>`, `List<Integer> -> List<Object>`, `List<Double> -> List<Number>` và các cặp nguồn/đích tương thích khác mà không cần cast.
 
-```text
-kieu phan tu nguon <= T <= kieu phan tu dich
-```
+Lớp `List` là một `Iterable` và `Collection`, nên có thể dùng cho cả nguồn và đích. Sử dụng `Iterable` ở tham số nguồn giúp nhận thêm những cấu trúc dữ liệu chỉ hỗ trợ duyệt; sử dụng `Collection` ở đích yêu cầu thao tác `add`.
 
-Ở đây, `<=` diễn tả quan hệ có thể gán theo kiểu tham chiếu, không phải so sánh số.
+**Giới hạn quan trọng:** `copyAll` chỉ mô tả **an toàn kiểu**. Nó không đảm bảo đích có thể sửa, không tự xử lý tính đồng thời hay giao dịch, và không tự bảo vệ tình huống nguồn/đích cùng một collection khi đang duyệt và thêm. Ví dụ `List.of(...)` là danh sách không hỗ trợ thêm phần tử, nên không dùng làm đích ghi. Nếu nguồn và đích trùng nhau, hãy xác định rõ hành vi hoặc sao chép nguồn trước.
 
-Ví dụ:
+## 7. PECS trong API tiêu chuẩn của Java
 
-| Nguồn | Đích | Có thể gọi? | Lý do |
-| --- | --- | --- | --- |
-| `List<Integer>` | `List<Integer>` | Có | Chọn `T = Integer` |
-| `List<Integer>` | `List<Number>` | Có | Số nguyên có thể được giữ dưới kiểu `Number` |
-| `List<Double>` | `List<Object>` | Có | Số thực có thể được giữ dưới kiểu `Object` |
-| `List<Number>` | `List<Integer>` | Không | Nguồn có thể chứa `Double` |
-| `List<String>` | `List<Number>` | Không | Chuỗi không thể được đưa vào danh sách số |
+### 7.1. `Collection.addAll(Collection<? extends E>)`
 
-`appendAll(List<?>, List<?>)` không tạo cầu nối kiểu đó. Việc cả hai đều dùng dấu `?` không có nghĩa chúng có chung một kiểu chưa biết.
+Một collection có kiểu phần tử `E` có thể nhận phần tử từ nguồn có kiểu `E` hoặc kiểu con:
 
-PECS cũng không thực hiện chuyển đổi số: `List<Integer>` không thể được thêm thẳng vào `List<Long>` chỉ vì giá trị nguyên nhỏ có thể biểu diễn bằng `long`. Muốn đổi `Integer` thành `Long` phải có thao tác chuyển đổi riêng.
-
-## 8. Nhận ra PECS trong API Java hiện nay
-
-### 8.1. Collections.copy: cùng quan hệ kiểu, khác cách ghi
-
-Chữ ký API:
-
-```java
-public static <T> void copy(List<? super T> dest, List<? extends T> src)
-```
-
-`src` cung cấp phần tử, `dest` tiếp nhận phần tử. **Thứ tự đối số là đích trước, nguồn sau**, khác `appendAll` trong ví dụ của bài.
-
-`Collections.copy` thay thế các phần tử đã có tại các vị trí đầu của đích. Đích phải có `size() >= src.size()` và hỗ trợ `set`. Nó không tự tăng kích thước như `appendAll`. Ví dụ chạy phía trên khởi tạo ba phần tử `0` trước khi sao chép. Đây là hợp đồng của [Collections.copy trong Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#copy(java.util.List,java.util.List)).
-
-Đoạn dưới đây biên dịch nhưng thất bại lúc chạy:
-
-```java
-List<Integer> source = List.of(1, 2, 3);
-List<Number> target = new ArrayList<>(3);
-// Collections.copy(target, source); // IndexOutOfBoundsException
-```
-
-`new ArrayList<>(3)` đặt dung lượng ban đầu, nhưng `size()` vẫn bằng `0`. Đủ dung lượng bộ nhớ không có nghĩa đã có đủ phần tử để thay thế.
-
-### 8.2. Comparator nhận phần tử để so sánh
-
-Trong ví dụ hoàn chỉnh, `Comparator<Number>` sắp xếp được `List<Integer>`.
-
-Bộ so sánh **nhận** hai phần tử của danh sách làm đối số. Một bộ so sánh xử lý được mọi `Number` cũng xử lý được `Integer`. Đây là lý do tham số bộ so sánh của thao tác sắp xếp có dạng `Comparator<? super E>`, với `E` là kiểu phần tử của danh sách.
-
-Chiều ngược lại không an toàn: `Comparator<Integer>` không thể xử lý mọi phần tử của `List<Number>`, vì danh sách đó có thể chứa `Double`. Bản thân `Comparator<T>` mô tả kiểu đối số nó nhận qua `compare(T, T)`; xem [API Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
-
-PECS không chỉ áp dụng cho nơi lưu trữ. Nó còn giúp đọc các API nhận hành vi: tham số hàm tiếp nhận dữ liệu và kết quả hàm cung cấp dữ liệu.
-
-## 9. Giới hạn kiểu và khả năng thay đổi là hai hợp đồng riêng
-
-Đoạn sau minh họa một lỗi lúc chạy, không phải lỗi generic:
-
-```java
-List<Integer> fixed = List.of(1, 2);
-List<? super Integer> destination = fixed;
-// destination.add(3); // UnsupportedOperationException
-```
-
-Hệ thống kiểu cho phép thêm `Integer` qua `? super Integer`. Nhưng đối tượng do `List.of` tạo ra không hỗ trợ thao tác thêm.
-
-Khi thiết kế phương thức ghi, cần nêu rõ yêu cầu về thao tác được hỗ trợ. Wildcard không thể bảo đảm rằng một tập hợp thực sự có thể thay đổi. Hợp đồng [Collection của Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html) quy định một số thao tác sửa là tùy chọn.
-
-Tương tự, một danh sách `ArrayList` có thể được thay đổi qua tham chiếu khác dù tham số hiện tại mang kiểu `? extends T`. Nếu yêu cầu nghiệp vụ là bảo vệ cấu trúc khỏi thay đổi, phải chọn cơ chế phù hợp riêng; PECS không thay thế yêu cầu đó.
-
-## 10. Những lỗi thiết kế thường gặp
-
-### Dùng List<T> ở cả hai phía khi muốn sao chép linh hoạt
-
-```java
-static <T> void strictCopy(List<T> source, List<T> destination) {
-    destination.addAll(source);
-}
-```
-
-Chữ ký này buộc hai danh sách cùng tham số kiểu. Nó không nhận cặp `List<Integer>` và `List<Number>`. Đổi thành nguồn `? extends T` và đích `? super T` thể hiện đúng quan hệ cần thiết.
-
-### Dùng ? extends T cho đích rồi ép kiểu để thêm
-
-Nếu công việc chính là đưa `T` vào đích, hãy mô tả đích bằng `? super T`. Ép kiểu để vượt giới hạn có thể phá an toàn dữ liệu và tạo cảnh báo không được kiểm tra.
-
-### Cho rằng ? super Integer trả về Integer
-
-Đích có thể là `List<Object>` chứa dữ liệu khác kiểu. Nếu cần lấy đúng giá trị vừa thêm, giữ tham chiếu `Integer` đó riêng hoặc thiết kế một kết quả trả về có kiểu rõ ràng; không suy luận toàn bộ đích chỉ chứa số nguyên.
-
-### Trả về wildcard theo thói quen
-
-Một phương thức tự tạo danh sách kết quả thường nên trả `List<T>` thay vì `List<? extends T>` khi kiểu chính xác đã biết. Wildcard trong kiểu trả về có thể đẩy việc xử lý kiểu chưa biết sang người gọi. Đây là lựa chọn thiết kế tùy hợp đồng, không phải lệnh cấm tuyệt đối.
-
-### Xem PECS là quy tắc chọn theo tên biến
-
-Tên `input`, `output`, `source` hay `target` chỉ là gợi ý. Cần xem phương thức thực sự đọc và ghi giá trị thuộc kiểu nào. Một cấu trúc cũng có thể là nguồn trong một phương thức và đích trong phương thức khác.
-
-## 11. Tự kiểm tra
-
-### Bài 1: Hoàn thiện chữ ký
-
-Cần viết phương thức `collect` duyệt nguồn, thêm từng phần tử vào đích. Điền giới hạn:
-
-```java
-static <T> void collect(
-        Iterable<? ... T> source,
-        Collection<? ... T> destination)
-```
-
-**Đáp án:** nguồn dùng `extends`, đích dùng `super`. Giá trị lấy ra như `T` có thể được đưa an toàn vào nơi nhận `T`.
-
-### Bài 2: Đọc và ghi với giới hạn dưới
-
-Với `List<? super Integer> values`:
-
-- Có thể thêm `Integer` không?
-- Có thể thêm `Double` không?
-- Có thể gán `values.get(0)` trực tiếp cho biến `Integer` không?
-
-**Đáp án:** hệ thống kiểu cho phép thêm `Integer`; không cho thêm `Double`; đọc tổng quát chỉ bảo đảm `Object`. Thao tác thêm thực tế còn phụ thuộc đối tượng hỗ trợ thay đổi hay không.
-
-### Bài 3: Phương thức sao chép nhận cặp nào?
-
-```java
+~~~java
+List<Integer> ints = List.of(1, 2, 3);
 List<Number> numbers = new ArrayList<>();
-List<Integer> integers = new ArrayList<>();
-```
 
-- `appendAll(integers, numbers)`: hợp lệ, `Number` chứa được `Integer`.
-- `appendAll(numbers, integers)`: không biên dịch, `Number` có thể là `Double`.
+numbers.addAll(ints); // Hợp lệ nhờ tham số Collection<? extends Number>.
+~~~
 
-Không dựa vào việc hai danh sách đang rỗng để cho phép lời gọi thứ hai. Kiểm tra kiểu dựa trên hợp đồng kiểu của tham chiếu, không dựa vào nội dung tại một thời điểm.
+Ở đây, `addAll` nhìn collection đối số như **producer** của phần tử cần thêm; kiểu `E` thuộc collection đích.
 
-### Bài 4: Nguồn có được clear không?
+### 7.2. `Collections.copy` có cả nguồn và đích
 
-```java
-List<? extends Number> source = new ArrayList<Integer>();
-source.clear();
-```
+API chuẩn có chữ ký (rút gọn):
 
-**Đáp án:** đoạn này hợp lệ và `ArrayList` hỗ trợ thao tác đó. `extends` không biến danh sách thành bất biến. Điều bị giới hạn là khả năng đưa giá trị mới vào kiểu phần tử chưa biết.
+~~~java
+public static <T> void copy(
+        List<? super T> destination,
+        List<? extends T> source);
+~~~
 
-Khi đọc một chữ ký generic, hãy xác định `T`, theo dõi dòng phần tử, rồi kiểm tra quyền đọc và ghi của từng tham số. Cách suy luận đó giúp dùng PECS chính xác hơn việc chỉ học thuộc hai từ khóa.
+Cách dùng:
+
+~~~java
+List<Number> destination =
+        new ArrayList<>(List.of(0, 0, 0));
+List<Integer> source = List.of(5, 6, 7);
+
+java.util.Collections.copy(destination, source);
+System.out.println(destination); // [5, 6, 7]
+~~~
+
+**Lưu ý khác biệt với `copyAll`:** `Collections.copy` dùng `set` để **ghi đè vị trí hiện có**, nên danh sách đích phải có ít nhất bằng số phần tử danh sách nguồn; chỉ tạo `new ArrayList<>(3)` là chưa đủ vì đó mới là dung lượng (*capacity*), không phải kích thước (*size*). Nếu cần **nối thêm**, dùng `addAll` hoặc một phương thức như `copyAll`.
+
+### 7.3. `Comparator<? super T>` là consumer
+
+`Comparator<T>` nhận hai giá trị kiểu `T` để so sánh. Vì vậy, API sắp xếp thường nhận `Comparator<? super T>`:
+
+~~~java
+List<Integer> scores = new ArrayList<>(List.of(12, 3, 20));
+Comparator<Number> byNumericValue =
+        Comparator.comparingDouble(Number::doubleValue);
+
+scores.sort(byNumericValue); // Hợp lệ: Comparator<Number> xử lý được Integer.
+System.out.println(scores); // [3, 12, 20]
+~~~
+
+Mặc dù comparator là đối số truyền vào `sort`, xét theo **giá trị kiểu `T`**, nó là *consumer*. Quy tắc PECS dựa trên luồng giá trị, không dựa trên chiều truyền đối số tại lời gọi.
+
+### 7.4. `Function<? super S, ? extends R>` kết hợp hai vai trò
+
+Một hàm chuyển đổi **nhận** giá trị kiểu `S` và **trả về** giá trị kiểu `R`:
+
+~~~java
+import java.util.function.Function;
+
+static <S, R> List<R> transform(
+        Iterable<? extends S> source,
+        Function<? super S, ? extends R> mapper) {
+    Objects.requireNonNull(source, "source");
+    Objects.requireNonNull(mapper, "mapper");
+    List<R> result = new ArrayList<>();
+    for (S item : source) {
+        result.add(mapper.apply(item));
+    }
+    return result;
+}
+
+List<Integer> numbers = List.of(2, 4, 6);
+Function<Number, String> format = Object::toString;
+List<String> formatted = transform(numbers, format);
+System.out.println(formatted); // [2, 4, 6]
+~~~
+
+`Function<? super S, ? extends R>` nói rằng mapper có thể **tiêu thụ `S`** và **cung cấp `R`**. Đây là dạng PECS trên giao diện hàm, không riêng collection. Những khai báo tương tự rất phổ biến ở `Stream.map`, `Optional.map` và các API nhận lambda.
+
+## 8. Chọn giữa `T`, `?`, `? extends T` và `? super T`
+
+Không phải lúc nào wildcard cũng tốt hơn tham số kiểu cụ thể. Hãy chọn theo hợp đồng mà phương thức cần thể hiện.
+
+| Nhu cầu API | Kiểu tham số nên cân nhắc | Vì sao |
+| --- | --- | --- |
+| Chỉ duyệt một danh sách bất kỳ và in phần tử | `List<?>` | Không cần biết hoặc giữ kiểu phần tử |
+| Chỉ đọc các số để tính toán | `Iterable<? extends Number>` | Chấp nhận Integer, Double, Number |
+| Thêm các giá trị Integer vào đích | `Collection<? super Integer>` | Cho phép đích của Integer, Number, Object |
+| Chuyển dữ liệu từ nguồn sang đích | `<T> copy(Iterable<? extends T>, Collection<? super T>)` | Liên hệ an toàn kiểu hai tham số |
+| Đọc và ghi giá trị cùng một kiểu cụ thể trong một collection | `List<T>` | Giữ khả năng đọc/ghi theo đúng kiểu `T` |
+| Nhận phép so sánh các giá trị `T` | `Comparator<? super T>` | Comparator của kiểu cha cũng so sánh được `T` |
+| Nhận hàm đổi `S` thành `R` | `Function<? super S, ? extends R>` | Đầu vào là consumer, đầu ra là producer |
+
+Ví dụ một phương thức cần đọc rồi ghi lại **cùng một kiểu**:
+
+~~~java
+static <T> void replaceFirst(List<T> values, T replacement) {
+    if (!values.isEmpty()) {
+        values.set(0, replacement);
+    }
+}
+
+List<String> names = new ArrayList<>(List.of("An", "Bình"));
+replaceFirst(names, "Lan");
+~~~
+
+`List<T>` phù hợp ở đây vì phương thức phải ghi giá trị kiểu `T` vào collection. Sử dụng `List<? extends T>` sẽ không cho phép `set(0, replacement)`: kiểu phần tử thực tế của wildcard không xác định.
+
+Trong một số trường hợp, phương thức chỉ đọc rồi lấy ra phần tử mà không cần giữ quan hệ kiểu với nơi khác:
+
+~~~java
+static void printAll(List<?> values) {
+    for (Object value : values) {
+        System.out.println(value);
+    }
+}
+~~~
+
+`List<?>` ngắn gọn và đúng mục đích. Khai báo `<T> void printAll(List<T>)` vẫn hợp lệ nhưng không cung cấp thêm mối quan hệ kiểu nào có giá trị cho người gọi.
+
+## 9. Những hiểu lầm thường gặp
+
+### 9.1. “`? extends T` là collection chỉ đọc tuyệt đối”
+
+Không chính xác. Nó **ngăn việc thêm tùy ý các phần tử không null bằng lời gọi như `add(T)`**. Tùy implementation, vẫn có thể gọi `clear`, `remove` hoặc `add(null)`. Muốn bất biến, hãy dùng danh sách bất biến hoặc cơ chế bảo vệ dữ liệu phù hợp.
+
+### 9.2. “`? super T` đọc được ra kiểu `T`”
+
+Không. Đọc từ `List<? super Integer>` chỉ được bảo đảm là `Object` vì collection thực có thể là `List<Object>`. Muốn lấy ra `Integer` cần thông tin kiểu khác hoặc cách thiết kế API phù hợp.
+
+### 9.3. “`? extends Number` nhận được cả `List<Object>`”
+
+Sai. `Object` là **kiểu cha** của `Number`, không phải kiểu con của `Number`. `List<Object>` phù hợp với `List<? super Number>`, còn `List<? extends Number>` phù hợp với `List<Number>` và các danh sách kiểu con của `Number`.
+
+### 9.4. “PECS chỉ dùng khi copy collection”
+
+PECS cũng áp dụng cho callback/function:
+
+~~~java
+java.util.function.Consumer<? super Integer> sink;
+java.util.function.Supplier<? extends Number> source;
+java.util.function.Function<? super Integer, ? extends Number> mapper;
+~~~
+
+`Consumer` nhận giá trị; `Supplier` trả giá trị; `Function` vừa nhận vừa trả. Hãy xem vai trò của kiểu `T` trong **phương thức của interface**, thay vì chỉ xem tên interface.
+
+### 9.5. “Chỉ cần ép kiểu là thay được wildcard”
+
+Ép kiểu thô hoặc sử dụng raw type có thể khiến kiểm tra an toàn kiểu bị trì hoãn đến runtime, dẫn tới `ClassCastException` hoặc dữ liệu sai kiểu trong collection. Khi có thể mô tả quan hệ kiểu bằng `? extends T` / `? super T`, hãy để trình biên dịch kiểm tra thay vì thêm ép kiểu không kiểm chứng.
+
+## 10. Wildcard capture: khi cần giữ chính xác kiểu chưa biết
+
+Với `List<?>`, ta không biết kiểu phần tử cụ thể, nhưng đôi khi vẫn muốn **đọc một phần tử và ghi lại chính phần tử đó vào cùng danh sách**. Tham số kiểu của phương thức trợ giúp có thể *capture* wildcard:
+
+~~~java
+static void swapFirstTwo(List<?> values) {
+    swapCaptured(values);
+}
+
+private static <T> void swapCaptured(List<T> values) {
+    if (values.size() < 2) {
+        return;
+    }
+    T first = values.get(0);
+    values.set(0, values.get(1));
+    values.set(1, first);
+}
+
+List<String> letters = new ArrayList<>(List.of("A", "B"));
+swapFirstTwo(letters);
+System.out.println(letters); // [B, A]
+~~~
+
+`swapCaptured` không cần biết kiểu cụ thể là `String` hay `Integer`, nhưng nó biết cả hai phần tử thuộc cùng một kiểu `T` của danh sách trong lời gọi này. Đây là ví dụ cho thấy **PECS là hướng dẫn lựa chọn wildcard theo vai trò**; khi cần đọc và ghi đúng cùng một kiểu chưa biết, một phương thức generic trợ giúp có thể diễn đạt hợp đồng tốt hơn.
+
+`Collections.swap(List<?>, int, int)` của Java đã cung cấp thao tác hoán đổi cho danh sách có thể sửa; đoạn trên chỉ minh họa nguyên lý capture, không có ý định thay thế API chuẩn.
+
+## 11. Bài tập thực hành
+
+### Bài 1 — Xác định hướng dữ liệu
+
+Cho các lời gọi:
+
+~~~java
+List<Integer> integers = List.of(1, 2, 3);
+List<Number> numbers = new ArrayList<>();
+List<Object> objects = new ArrayList<>();
+
+copyAll(integers, numbers); // (1)
+copyAll(integers, objects); // (2)
+copyAll(numbers, objects);  // (3)
+// copyAll(objects, integers); // (4): có biên dịch không?
+~~~
+
+**Gợi ý:** (1)–(3) hợp lệ vì dữ liệu nguồn có thể thêm vào đích. (4) không hợp lệ: dữ liệu `Object` tùy ý không thể ghi an toàn vào `List<Integer>`.
+
+### Bài 2 — Đọc và ghi với wildcard
+
+Dự đoán kết quả biên dịch:
+
+~~~java
+List<? extends Number> source = List.of(1, 2, 3);
+Number a = source.get(0);       // (1)
+// source.add(4);               // (2)
+
+List<? super Integer> sink = new ArrayList<Number>();
+sink.add(5);                    // (3)
+Object b = sink.get(0);         // (4)
+// Integer c = sink.get(0);     // (5)
+~~~
+
+**Đáp án:** (1), (3), (4) hợp lệ; (2), (5) không hợp lệ vì kiểu phần tử thực của wildcard không đủ cụ thể cho những thao tác ấy.
+
+### Bài 3 — Thiết kế API linh hoạt
+
+Viết `static <T> void transfer(Iterable<? extends T> source, Collection<? super T> destination)` để chuyển các phần tử từ nguồn sang đích bằng `add`. Kiểm tra với `List<String> -> List<CharSequence>` và `List<Integer> -> List<Number>`. Nếu mục tiêu là **di chuyển** (xóa từ nguồn sau khi thêm), cần thiết kế hợp đồng về mutability, thất bại giữa chừng và iterator; chữ ký trên mới chỉ thể hiện khả năng **sao chép/đọc–ghi**.
+
+### Bài 4 — Chọn wildcard cho callback
+
+Hoàn thiện chữ ký:
+
+~~~java
+static <T, R> List<R> convertAll(
+        Iterable<? extends T> input,
+        java.util.function.Function<? super T, ? extends R> converter) {
+    List<R> result = new ArrayList<>();
+    for (T item : input) {
+        result.add(converter.apply(item));
+    }
+    return result;
+}
+~~~
+
+Giải thích vì sao input và kết quả của converter dùng `extends`, còn tham số đầu vào của converter dùng `super`. Thử converter `Function<Number, String>` với đầu vào `List<Integer>` và kết quả `List<String>`.
+
+### Bài 5 — Hiểu đúng `Collections.copy`
+
+Vì sao đoạn dưới đây ném lỗi khi chạy, dù kiểu generic đều hợp lệ?
+
+~~~java
+List<Number> destination = new ArrayList<>();
+List<Integer> source = List.of(1, 2, 3);
+// Collections.copy(destination, source); // IndexOutOfBoundsException.
+~~~
+
+**Đáp án:** `Collections.copy` thay thế các vị trí hiện có trong đích; `destination.size() == 0`, không đủ chỗ để ghi ba giá trị. Cần chuẩn bị danh sách đích có ít nhất ba phần tử hoặc dùng `destination.addAll(source)` để nối thêm.
+
+## 12. Ghi nhớ và áp dụng
+
+**PECS = Producer Extends, Consumer Super.**
+
+- Nếu API **đọc các phần tử kiểu `T` từ một nguồn**, cân nhắc `? extends T`.
+- Nếu API **đưa các phần tử kiểu `T` vào một đích**, cân nhắc `? super T`.
+- Nếu API cần **đọc và ghi theo đúng một kiểu phần tử xác định**, cân nhắc `T` hoặc generic helper để giữ quan hệ kiểu.
+- Nếu kiểu phần tử hoàn toàn không quan trọng cho công việc chỉ quan sát, `?` thường là lựa chọn rõ ràng.
+- Wildcard chỉ kiểm tra kiểu; khả năng sửa collection, thứ tự, đồng thời và chính sách lỗi phụ thuộc hợp đồng API/implementation.
+
+Trong Java hiện đại, áp dụng PECS cho collection và functional interface giúp phương thức tái sử dụng tốt hơn với nhiều kiểu dữ liệu, đồng thời tránh ép kiểu thủ công và giữ việc kiểm tra lỗi ngay lúc biên dịch.

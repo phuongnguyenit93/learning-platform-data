@@ -350,7 +350,8 @@ where p.status in :statuses
 
 Repository:
 
-```@Query("""
+```java
+@Query("""
     select p
     from Product p
     where p.status in :statuses

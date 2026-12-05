@@ -1,553 +1,622 @@
 # Bác bỏ phát biểu bằng phản ví dụ
 
-Một phát biểu nói “mọi đầu vào hợp lệ đều được xử lý đúng” chỉ cần một đầu vào hợp lệ cho kết quả sai để bị bác bỏ. Tương tự, một mệnh đề toán học dạng “mọi số nguyên đều có tính chất này” sẽ sai nếu tìm được một số nguyên không có tính chất đó.
+Trong toán học, một phát biểu tổng quát thường khẳng định rằng một tính chất đúng với mọi đối tượng thuộc một miền xác định. Để bác bỏ phát biểu như vậy, ta chỉ cần tìm một đối tượng nằm trong miền nhưng không thỏa tính chất được nêu. Đối tượng đó được gọi là **phản ví dụ**.
 
-Trong chương **Phương pháp chứng minh** của nền tảng toán học cho khoa học máy tính, phản ví dụ là công cụ để kiểm tra ranh giới của giả thuyết, phát hiện điều kiện còn thiếu và bác bỏ một lập luận tổng quát. Bài học tập trung vào việc chọn đúng đối tượng, xác minh đầy đủ các điều kiện và trình bày rõ vì sao ví dụ ấy làm phát biểu sai.
+Phản ví dụ là một công cụ chứng minh có sức mạnh đặc biệt: một trường hợp vi phạm đủ bác bỏ một khẳng định phổ quát, dù khẳng định đó đúng với rất nhiều trường hợp khác. Tuy nhiên, phản ví dụ phải thỏa đúng các giả thiết và miền áp dụng của phát biểu. Một trường hợp nằm ngoài phạm vi hoặc không thỏa tiền đề không thể dùng để bác bỏ kết luận.
+
+Bài học thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Sau bài học, người học có thể:
+
+- Giải thích phản ví dụ và vai trò của nó trong chứng minh toán học.
+- Bác bỏ phát biểu phổ quát bằng một đối tượng cụ thể vi phạm tính chất.
+- Tìm phản ví dụ cho phát biểu có điều kiện bằng cách giữ đúng tiền đề và làm sai kết luận.
+- Phân biệt cách bác bỏ phát biểu phổ quát, tồn tại và duy nhất.
+- Dùng phản ví dụ để phân tích thuật toán, đặc tả, dữ liệu và kết quả kiểm thử.
 
 ## 1. Phản ví dụ là gì?
 
-Đối với một phát biểu phổ dụng:
+Giả sử một phát biểu có dạng:
 
 \[
-\forall x\in D\;P(x),
+\forall x\in D,\ P(x).
 \]
 
-một **phản ví dụ** là phần tử \(a\in D\) sao cho \(P(a)\) sai:
+Phát biểu này khẳng định tính chất \(P(x)\) đúng với mọi phần tử \(x\) thuộc miền \(D\).
+
+Một phần tử \(a\) là **phản ví dụ** nếu:
 
 \[
-a\in D
-\qquad\text{và}\qquad
-\neg P(a).
+a\in D\qquad\text{và}\qquad P(a)=F.
 \]
 
-Cơ sở logic là:
+Nói cách khác, \(a\) thuộc đúng miền đang xét nhưng không thỏa tính chất được khẳng định. Khi tìm được một phản ví dụ, ta có thể kết luận:
 
 \[
-\neg\bigl(\forall x\in D\;P(x)\bigr)
-\iff
-\exists x\in D\;\neg P(x).
+\neg\left(\forall x\in D,\ P(x)\right)
 \]
 
-Do đó, một phản ví dụ hợp lệ chính là một nhân chứng cho phủ định của phát biểu phổ dụng.
-
-Ví dụ, phát biểu:
-
-> Mọi số nguyên đều là số chẵn.
-
-bị bác bỏ bởi \(3\), vì \(3\in\mathbb Z\) nhưng \(3\) không chẵn.
-
-Không cần liệt kê mọi số lẻ. Một trường hợp vi phạm đã đủ làm lượng từ “mọi” sai.
-
-### 1.1. Ví dụ xác nhận và phản ví dụ có vai trò khác nhau
-
-Kiểm tra \(2,4,6\) đều chẵn không chứng minh mọi số nguyên chẵn. Ba ví dụ xác nhận chỉ cho biết ba trường hợp đúng.
-
-Ngược lại, kiểm tra \(3\) không chẵn đủ để bác bỏ phát biểu phổ dụng. Sự khác biệt xuất phát từ cấu trúc lượng từ, không phụ thuộc vào việc ví dụ lớn hay nhỏ.
-
-## 2. Với mệnh đề kéo theo, phải thỏa giả thiết và làm sai kết luận
-
-Rất nhiều định lý có dạng:
+hay tương đương:
 
 \[
-\forall x\in D\;(P(x)\to Q(x)).
+\exists x\in D,\ \neg P(x).
 \]
 
-Một phản ví dụ cần đồng thời đáp ứng:
+Đây là lý do một phản ví dụ đủ bác bỏ phát biểu phổ quát. Phát biểu “mọi phần tử đều có tính chất \(P\)” thất bại ngay khi tồn tại một phần tử không có tính chất đó.
 
-\[
-a\in D,
-\qquad
-P(a)\text{ đúng},
-\qquad
-Q(a)\text{ sai}.
-\]
-
-Vì:
-
-\[
-\neg(P(a)\to Q(a))
-\iff
-P(a)\land\neg Q(a).
-\]
-
-| Giả thiết \(P(a)\) | Kết luận \(Q(a)\) | Có bác bỏ \(P\to Q\) không? |
-|---|---|---|
-| Đúng | Đúng | Không |
-| Đúng | Sai | Có |
-| Sai | Đúng | Không |
-| Sai | Sai | Không |
-
-Một trường hợp không thỏa giả thiết nằm ngoài những tình huống mà phát biểu hứa bảo đảm kết luận.
-
-### Ví dụ: không được bỏ qua điều kiện khác \(0\)
+### 1.1. Ví dụ đơn giản
 
 Xét phát biểu:
 
+“Mọi số nguyên tố đều là số lẻ.”
+
+Số 2 là số nguyên tố nhưng không phải số lẻ. Ta có:
+
 \[
-\forall x\in\mathbb R,\quad x\ne0\to x^2>0.
+2\in\mathbb{P},\qquad 2\text{ là số chẵn}.
 \]
 
-Chọn \(x=0\) không tạo phản ví dụ. Đúng là \(0^2>0\) sai, nhưng giả thiết \(x\ne0\) cũng sai.
+Vì vậy, số 2 là phản ví dụ và phát biểu trên sai.
 
-Nếu phát biểu bị đổi thành “với mọi số thực \(x\), \(x^2>0\)” thì \(x=0\) lại là phản ví dụ hợp lệ, vì phiên bản đó không có điều kiện loại \(0\).
+Lưu ý rằng có rất nhiều số nguyên tố lẻ như 3, 5, 7, 11. Những ví dụ đó không làm phát biểu trở thành đúng, vì chỉ cần một số nguyên tố không lẻ là đủ bác bỏ từ “mọi”.
 
-## 3. Một quy trình tìm và trình bày phản ví dụ
-
-Có thể tiến hành theo năm bước:
-
-1. **Viết rõ phát biểu.** Xác định miền, giả thiết, kết luận và thứ tự lượng từ.
-2. **Viết phủ định cần chứng minh.** Điều này cho biết một ứng viên phải thỏa những gì.
-3. **Tìm ứng viên.** Thử trường hợp biên, đối tượng nhỏ, cấu trúc bất đối xứng hoặc tình huống làm kết luận khó đúng.
-4. **Kiểm tra từng điều kiện.** Ứng viên thuộc đúng miền và thỏa toàn bộ giả thiết chưa?
-5. **Chỉ ra chỗ thất bại.** Tính toán hoặc lập luận rõ kết luận sai, rồi kết luận phát biểu ban đầu sai.
-
-Một mẫu trình bày ngắn:
-
-```text
-Phát biểu là sai.
-Chọn ...
-Đối tượng này thuộc miền ... và thỏa các giả thiết vì ...
-Nhưng kết luận không đúng vì ...
-Vậy đây là một phản ví dụ.
-```
-
-Không cần giải thích cách đã nghĩ ra phản ví dụ nếu điều đó không giúp người đọc. Điều cần có là kiểm chứng để họ tự xác nhận được.
-
-## 4. Ví dụ số học: bình phương không bảo toàn thứ tự trên toàn bộ số thực
+### 1.2. Phản ví dụ phải nằm trong miền xác định
 
 Xét phát biểu:
 
+“Mọi số tự nhiên đều không âm.”
+
+Nếu miền \(D=\mathbb{N}=\{0,1,2,\ldots\}\), phát biểu đúng. Giá trị \(n=-1\) không thể dùng làm phản ví dụ, dù \(-1\) không thỏa tính chất không âm, vì \(-1\notin D\).
+
+Nếu thay miền bằng số nguyên \(\mathbb{Z}\), phát biểu trở thành:
+
 \[
-\forall a,b\in\mathbb R,\quad a<b\to a^2<b^2.
+\forall n\in\mathbb{Z},\quad n\geq0.
+\]
+
+Lúc này \(n=-1\) thuộc miền và không thỏa kết luận \(n\geq0\), nên \(-1\) là phản ví dụ. Cùng một tính chất có thể đúng hoặc sai tùy theo miền được nêu trong phát biểu.
+
+Ví dụ này nhấn mạnh rằng việc tìm phản ví dụ cần dựa vào miền và điều kiện toán học thực sự, không phải chỉ thử một giá trị có vẻ đặc biệt.
+
+## 2. Phản ví dụ cho phát biểu có điều kiện
+
+Nhiều phát biểu không chỉ nói \(P(x)\) đúng với mọi \(x\), mà có dạng:
+
+\[
+\forall x\in D,\quad A(x)\to B(x).
+\]
+
+Câu này nói rằng với mọi đối tượng thuộc miền, nếu điều kiện \(A(x)\) đúng thì kết luận \(B(x)\) cũng đúng.
+
+Một phản ví dụ phải thỏa mãn đồng thời:
+
+\[
+a\in D,\qquad A(a)=T,\qquad B(a)=F.
+\]
+
+Nếu \(A(a)\) sai thì phép kéo theo \(A(a)\to B(a)\) vẫn đúng trong logic cổ điển, bất kể \(B(a)\) đúng hay sai. Do đó, một đối tượng không thỏa tiền đề không thể bác bỏ phát biểu có điều kiện.
+
+### 2.1. Ví dụ: tích bằng không
+
+Xét phát biểu:
+
+“Với mọi số thực \(a,b\), nếu \(ab=0\) thì \(a=0\).”
+
+Dạng ký hiệu:
+
+\[
+\forall a,b\in\mathbb{R},\quad ab=0\to a=0.
 \]
 
 Chọn:
 
 \[
-a=-2,\qquad b=-1.
+a=1,\qquad b=0.
 \]
 
-Ta có:
+Khi đó:
 
 \[
--2<-1,
+ab=1\cdot0=0
 \]
 
-nên giả thiết đúng. Nhưng:
+nên tiền đề đúng, nhưng \(a=0\) sai vì \(a=1\). Đây là phản ví dụ hợp lệ.
+
+Tính chất đúng phải là:
 
 \[
-a^2=4,
-\qquad
-b^2=1,
+\forall a,b\in\mathbb{R},\quad ab=0\to(a=0\lor b=0).
 \]
 
-và \(4<1\) sai. Vì vậy, cặp \((-2,-1)\) là phản ví dụ.
+Ví dụ này cho thấy khi bác bỏ một mệnh đề kéo theo, phải giữ cho điều kiện trước “nếu” đúng và làm kết luận sau “thì” sai.
 
-### 4.1. Phản ví dụ gợi ý điều kiện cần xem xét
-
-Một phiên bản có thể chứng minh được là:
-
-\[
-0\le a<b\to a^2<b^2.
-\]
-
-Thật vậy, từ \(0\le a<b\), suy ra \(b-a>0\) và \(b+a>0\). Do đó:
-
-\[
-b^2-a^2=(b-a)(b+a)>0.
-\]
-
-Vậy \(a^2<b^2\).
-
-Việc tìm ra phản ví dụ không tự chứng minh phiên bản đã sửa. Sau khi thêm điều kiện, vẫn phải đưa ra lập luận cho phát biểu mới.
-
-## 5. Trường hợp biên thường làm lộ phát biểu quá mạnh
-
-Xét:
-
-\[
-\forall n\in\mathbb N\;(n^2>n),
-\]
-
-với \(\mathbb N=\{0,1,2,\ldots\}\).
-
-Chọn \(n=0\): \(0^2=0\), nên \(0^2>0\) sai. Chọn \(n=1\) cũng cho một phản ví dụ vì \(1^2=1\).
-
-Một phiên bản đúng là:
-
-\[
-\forall n\in\mathbb N,\quad n\ge2\to n^2>n.
-\]
-
-Với \(n\ge2\), ta có \(n>0\) và \(n-1>0\), nên:
-
-\[
-n^2-n=n(n-1)>0.
-\]
-
-Khi tìm phản ví dụ, những ứng viên hữu ích thường là:
-
-- \(0\), \(1\), số âm hoặc giá trị sát một ngưỡng.
-- Tập rỗng, tập một phần tử hoặc tập có hai phần tử.
-- Danh sách rỗng, phần tử lặp, phần tử bằng nhau.
-- Trường hợp hai đối tượng trùng nhau khi phát biểu không yêu cầu chúng phân biệt.
-- Trường hợp đạt dấu bằng trong một kết luận có dấu bất đẳng thức nghiêm ngặt.
-
-Đây là các hướng tìm kiếm, không phải bảo đảm rằng mọi phát biểu sai đều có phản ví dụ ở một trong những dạng đơn giản ấy.
-
-## 6. Ví dụ tập hợp: một chiều bao hàm không cho đẳng thức
+### 2.2. Ví dụ: bình phương là số chẵn
 
 Xét phát biểu:
 
+“Nếu bình phương của một số nguyên là số chẵn thì số nguyên đó là số lẻ.”
+
+Dạng ký hiệu:
+
 \[
-\forall A,B,\quad A\subseteq B\to A=B.
+\forall n\in\mathbb{Z},\quad
+2\mid n^2\to 2\nmid n.
 \]
+
+Chọn \(n=2\):
+
+\[
+n^2=4
+\]
+
+là số chẵn, nhưng \(n=2\) cũng là số chẵn, không phải số lẻ. Tiền đề đúng và kết luận sai, nên \(n=2\) là phản ví dụ.
+
+Một phát biểu đúng gần với nội dung trên là: nếu bình phương của một số nguyên là số chẵn thì số nguyên đó cũng là số chẵn.
+
+## 3. Phản ví dụ trong các lĩnh vực toán học
+
+Phản ví dụ có thể xuất hiện trong số học, đại số, hình học, giải tích, tập hợp và nghiên cứu hàm. Mỗi lĩnh vực có những dạng đối tượng đặc biệt thường giúp tìm trường hợp vi phạm.
+
+### 3.1. Số học: kiểm tra tính chẵn lẻ và chia hết
+
+Xét phát biểu:
+
+“Tổng của hai số nguyên lẻ luôn là số lẻ.”
+
+Chọn hai số lẻ 1 và 3:
+
+\[
+1+3=4.
+\]
+
+Kết quả là số chẵn, nên phát biểu sai.
+
+Có thể dùng định nghĩa số lẻ để xác định tính chất đúng thực sự:
+
+\[
+a=2m+1,\qquad b=2n+1,\qquad m,n\in\mathbb{Z}.
+\]
+
+Khi đó:
+
+\[
+a+b=2(m+n+1),
+\]
+
+nên tổng là số chẵn. Phản ví dụ đã bác bỏ khẳng định ban đầu; lập luận đại số cho thấy tính chất đúng thực sự là tổng hai số lẻ luôn chẵn.
+
+### 3.2. Đại số: kiểm tra quy tắc biến đổi
+
+Xét phát biểu:
+
+“Nếu \(a^2=b^2\) thì \(a=b\) với mọi số thực \(a,b\).”
 
 Chọn:
 
 \[
-A=\{1\},
-\qquad
-B=\{1,2\}.
+a=2,\qquad b=-2.
 \]
-
-Mọi phần tử của \(A\) đều thuộc \(B\), nên \(A\subseteq B\) đúng. Tuy nhiên, \(2\in B\) và \(2\notin A\), nên \(A\ne B\).
-
-Đây là phản ví dụ với hai đối tượng: một cặp tập hợp. Không phải phản ví dụ lúc nào cũng là một con số.
-
-Để bác bỏ đẳng thức \(A=B\), chỉ cần tìm một phần tử thuộc một tập mà không thuộc tập kia. Để bác bỏ bao hàm \(A\subseteq B\), hướng của nhân chứng phải là:
-
-\[
-\exists x\;(x\in A\land x\notin B).
-\]
-
-Một phần tử thuộc \(B\) nhưng không thuộc \(A\) không bác bỏ \(A\subseteq B\); nó bác bỏ chiều bao hàm ngược hoặc đẳng thức.
-
-## 7. Ví dụ quan hệ: chia sẻ kỹ năng không có tính bắc cầu
-
-Gọi \(R(x,y)\) là “người \(x\) và người \(y\) có ít nhất một kỹ năng chung”. Một người đề xuất:
-
-> Nếu \(x\) có kỹ năng chung với \(y\), và \(y\) có kỹ năng chung với \(z\), thì \(x\) có kỹ năng chung với \(z\).
-
-Đây là yêu cầu bắc cầu:
-
-\[
-\forall x,y,z,\quad
-(R(x,y)\land R(y,z))\to R(x,z).
-\]
-
-Xét:
-
-| Người | Kỹ năng |
-|---|---|
-| An | Java |
-| Bình | Java, Python |
-| Chi | Python |
 
 Ta có:
 
-- \(R(\text{An},\text{Bình})\) đúng vì cùng biết Java.
-- \(R(\text{Bình},\text{Chi})\) đúng vì cùng biết Python.
-- \(R(\text{An},\text{Chi})\) sai vì không có kỹ năng chung.
+\[
+a^2=4=b^2
+\]
 
-Vậy bộ ba \((\text{An},\text{Bình},\text{Chi})\) bác bỏ tính bắc cầu của quan hệ này.
+nhưng \(a\ne b\). Đây là phản ví dụ.
 
-Để bác bỏ một tính chất của quan hệ, phải kiểm tra đúng toàn bộ mẫu của tính chất đó. Chỉ tìm hai người không có kỹ năng chung không đủ bác bỏ bắc cầu, vì chưa có hai quan hệ tiền đề qua một người trung gian.
+Điều kiện \(a^2=b^2\) chỉ cho phép kết luận:
 
-## 8. Phản ví dụ cho tính chất của hàm
+\[
+a=b\quad\text{hoặc}\quad a=-b.
+\]
 
-### 8.1. Bác bỏ tính đơn ánh
+Khi biến đổi phương trình hoặc rút gọn biểu thức, phản ví dụ giúp phát hiện bước suy luận đã bỏ mất một trường hợp nghiệm.
 
-Hàm \(f:A\to B\) đơn ánh khi:
+### 3.3. Hình học: kiểm tra khẳng định về mọi hình
+
+Xét phát biểu:
+
+“Với mọi tam giác, luôn có ít nhất hai cạnh bằng nhau.”
+
+Một tam giác có độ dài ba cạnh 3, 4 và 5 là tam giác hợp lệ vì:
+
+\[
+3+4>5,\qquad 3+5>4,\qquad 4+5>3.
+\]
+
+Ba cạnh khác nhau nên tam giác này là tam giác thường, không cân. Nó là phản ví dụ cho phát biểu trên.
+
+Khi tìm phản ví dụ hình học, cần kiểm tra hình được chọn có thực sự tồn tại và thỏa các điều kiện của đối tượng. Chẳng hạn, ba độ dài tùy ý chưa chắc tạo thành một tam giác; phải thỏa bất đẳng thức tam giác.
+
+### 3.4. Giải tích: phân biệt tính liên tục và khả vi
+
+Xét phát biểu:
+
+“Mọi hàm số liên tục đều khả vi tại mọi điểm.”
+
+Xét hàm:
+
+\[
+f(x)=|x|.
+\]
+
+Hàm này liên tục tại \(x=0\), vì:
+
+\[
+\lim_{x\to0}|x|=0=f(0).
+\]
+
+Nhưng đạo hàm tại 0 không tồn tại. Đạo hàm trái và phải lần lượt là:
+
+\[
+f'_-(0)=-1,\qquad f'_+(0)=1.
+\]
+
+Hai giá trị không bằng nhau, nên đạo hàm tại 0 không tồn tại. Vì vậy, hàm \(f(x)=|x|\) là phản ví dụ cho phát biểu “mọi hàm liên tục đều khả vi”.
+
+### 3.5. Tập hợp: kiểm tra quan hệ bao hàm
+
+Xét phát biểu:
+
+“Nếu \(A\cap B=A\) thì \(B\subseteq A\).”
+
+Chọn:
+
+\[
+A=\{1\},\qquad B=\{1,2\}.
+\]
+
+Ta có:
+
+\[
+A\cap B=\{1\}=A
+\]
+
+nhưng \(B\not\subseteq A\), vì \(2\in B\) và \(2\notin A\). Do đó, đây là phản ví dụ.
+
+Lưu ý: điều kiện \(A\cap B=A\) thực ra cho biết \(A\subseteq B\). Muốn có \(B\subseteq A\), cần thêm điều kiện phù hợp, chẳng hạn \(A=B\).
+
+### 3.6. Hàm số: kiểm tra tính chất đơn ánh
+
+Một hàm \(f:A\to B\) là đơn ánh nếu:
 
 \[
 \forall x_1,x_2\in A,\quad
 f(x_1)=f(x_2)\to x_1=x_2.
 \]
 
-Muốn bác bỏ, cần hai đầu vào **khác nhau** có cùng đầu ra:
+Xét hàm \(f:\mathbb{Z}\to\mathbb{Z}\) được xác định bởi:
 
 \[
-x_1,x_2\in A,
-\qquad x_1\ne x_2,
-\qquad f(x_1)=f(x_2).
+f(x)=x^2.
 \]
 
-Ví dụ, với \(f:\mathbb Z\to\mathbb Z\), \(f(n)=n^2\):
+Chọn \(x_1=2\), \(x_2=-2\). Ta có:
 
 \[
-1\ne-1,
-\qquad
-f(1)=f(-1)=1.
+f(2)=4=f(-2)
 \]
 
-Do đó \(f\) không đơn ánh.
+nhưng \(2\ne-2\). Do đó, hàm bình phương trên tập số nguyên không đơn ánh.
 
-Chọn cùng một đầu vào hai lần không có tác dụng: \(f(a)=f(a)\) phù hợp hoàn toàn với tính đơn ánh.
+Một hàm có thể đơn ánh khi miền bị giới hạn. Ví dụ \(f(x)=x^2\) đơn ánh trên miền số thực không âm. Vì vậy, miền xác định của hàm là một phần quan trọng của phát biểu cần kiểm tra.
 
-### 8.2. Bác bỏ tính toàn ánh
+## 4. Bác bỏ phát biểu tồn tại và phát biểu duy nhất
 
-Hàm \(g:A\to B\) toàn ánh khi:
+Không phải phát biểu nào cũng có thể bị bác bỏ bằng một phản ví dụ đơn lẻ theo cùng một cách. Cần nhận diện lượng từ của câu trước khi chọn phương pháp.
+
+### 4.1. Phát biểu phổ quát
+
+Phát biểu phổ quát có dạng:
 
 \[
-\forall y\in B\;\exists x\in A\;(g(x)=y).
+\forall x\in D,\ P(x).
 \]
 
-Muốn bác bỏ, cần tìm một \(y\in B\) không có bất kỳ tiền ảnh nào:
+Để bác bỏ, chỉ cần tìm một phần tử:
 
 \[
-\exists y\in B\;\forall x\in A\;(g(x)\ne y).
+\exists a\in D,\ \neg P(a).
 \]
 
-Ví dụ, với \(g:\mathbb Z\to\mathbb Z\), \(g(n)=2n\), chọn \(y=1\). Không có số nguyên \(n\) nào thỏa \(2n=1\), vì điều đó đòi \(n=1/2\), không thuộc \(\mathbb Z\).
+Đây là trường hợp sử dụng phản ví dụ trực tiếp.
 
-Chỉ cho thấy \(g(0)\ne1\) là chưa đủ. Có thể một đầu vào khác vẫn cho ra \(1\); cần loại trừ tất cả đầu vào trong miền.
+### 4.2. Phát biểu tồn tại
 
-## 9. Lượng từ quyết định phản ví dụ phải chứa bao nhiêu thông tin
-
-Không phải mọi phát biểu có lượng từ đều bị bác bỏ bằng một cặp giá trị làm vị từ sai.
-
-| Phát biểu | Điều cần chứng minh để bác bỏ |
-|---|---|
-| \(\forall x\in X\;P(x)\) | Có một \(a\in X\) với \(\neg P(a)\) |
-| \(\forall x\in X\forall y\in Y\;R(x,y)\) | Có một cặp \((a,b)\in X\times Y\) với \(\neg R(a,b)\) |
-| \(\forall x\in X\exists y\in Y\;R(x,y)\) | Có một \(a\in X\) khiến mọi \(y\in Y\) đều thất bại |
-| \(\exists x\in X\forall y\in Y\;R(x,y)\) | Với mỗi \(x\in X\), có một \(y\in Y\) làm thất bại |
-| \(\exists x\in X\;P(x)\) | Mọi \(x\in X\) đều không thỏa \(P\) |
-
-### 9.1. “Mỗi tác vụ có máy phù hợp”
-
-Công thức:
+Phát biểu tồn tại có dạng:
 
 \[
-\forall t\in Tasks\;\exists m\in Machines\;Runs(m,t)
+\exists x\in D,\ P(x).
 \]
 
-không bị bác bỏ chỉ vì có một máy không chạy được một tác vụ. Một máy khác có thể chạy được tác vụ ấy.
+Để chứng minh phát biểu này đúng, chỉ cần đưa ra một **nhân chứng** \(a\in D\) thỏa \(P(a)\).
 
-Phản ví dụ đúng cần một tác vụ \(t_0\) mà **không máy nào** chạy được:
+Ngược lại, một phần tử không thỏa \(P\) không thể bác bỏ phát biểu tồn tại, vì có thể còn một phần tử khác thỏa tính chất. Muốn bác bỏ phát biểu tồn tại, cần chứng minh:
 
 \[
-t_0\in Tasks,
-\qquad
-\forall m\in Machines\;\neg Runs(m,t_0).
+\forall x\in D,\ \neg P(x).
 \]
 
-### 9.2. “Có một máy chạy mọi tác vụ”
+Ví dụ, phát biểu “Tồn tại một số nguyên có bình phương bằng 2” sai. Việc thử \(0\), \(1\), \(2\) chưa đủ bác bỏ; cần chứng minh không có số nguyên nào có bình phương bằng 2.
 
-Để bác bỏ:
+### 4.3. Phát biểu duy nhất
+
+Phát biểu “có đúng một đối tượng thỏa \(P\)” có dạng:
 
 \[
-\exists m\in Machines\;\forall t\in Tasks\;Runs(m,t),
+\exists!x\in D,\ P(x).
 \]
 
-cần cho thấy mỗi máy đều có ít nhất một tác vụ không chạy được. Tác vụ thất bại có thể khác nhau tùy máy.
+Nó bao gồm hai điều kiện:
 
-Đây không nhất thiết là một tác vụ chung làm mọi máy thất bại. Hai kiểu phủ định tương ứng với hai thứ tự lượng từ khác nhau.
+1. Tồn tại ít nhất một đối tượng thỏa \(P\).
+2. Không có hai đối tượng khác nhau cùng thỏa \(P\).
 
-## 10. Phản ví dụ thuật toán: chỉ kiểm tra đầu và cuối không đủ
-
-Giả sử cần kiểm tra một dãy số nguyên có không giảm hay không. Đặc tả là:
+Để bác bỏ tính duy nhất, chỉ cần tìm hai đối tượng phân biệt \(a,b\) sao cho:
 
 \[
-Sorted(a)
-\iff
-\forall i\in\{0,\ldots,n-2\}\;(a_i\le a_{i+1}),
+a\ne b,\qquad P(a),\qquad P(b).
 \]
 
-với \(n\) là độ dài dãy. Với \(n=0\) hoặc \(n=1\), tập chỉ số cần kiểm tra rỗng và điều kiện được coi là đúng.
+Ví dụ, phát biểu “phương trình \(x^2=1\) có đúng một nghiệm thực” sai, vì cả \(x=1\) và \(x=-1\) đều là nghiệm và hai nghiệm khác nhau.
 
-Một thuật toán được đề xuất:
+Tuy nhiên, nếu phát biểu sai vì không có nghiệm nào, việc bác bỏ phải chứng minh không tồn tại nhân chứng. Vì vậy, cần phân biệt phản ví dụ cho tính duy nhất với việc bác bỏ phần tồn tại.
 
-```text
-function is_sorted(a):
-    if length(a) <= 1:
-        return true
-    return a[0] <= a[length(a) - 1]
-```
+## 5. Phản ví dụ và miền áp dụng của định lý
 
-Phát biểu cần kiểm tra là:
+Một phản ví dụ chỉ có giá trị khi nó thuộc đúng miền mà phát biểu đang đề cập. Nhiều sai lầm trong chứng minh xuất phát từ việc bỏ qua miền, giả thiết hoặc điều kiện biên.
 
-> Với mọi dãy số nguyên hữu hạn, thuật toán trả về đúng giá trị của `Sorted(a)`.
+### 5.1. Không được chọn đối tượng ngoài miền
 
-Chọn:
+Xét phát biểu:
 
-```text
-a = [0, 1, 0]
-```
+“Với mọi số tự nhiên \(n\geq1\), \(n^2\geq n\).”
 
-Kiểm tra:
+Chọn \(n=-1\) không thể bác bỏ phát biểu, vì \(-1\) không thuộc miền số tự nhiên dương.
 
-1. Đây là dãy số nguyên hữu hạn, nên thuộc miền đầu vào.
-2. Độ dài bằng \(3\), nên thuật toán so sánh phần tử đầu và cuối.
-3. So sánh \(0\le0\) đúng, vì vậy thuật toán trả `true`.
-4. Nhưng cặp kề nhau ở vị trí \(1,2\) có \(1>0\), nên dãy không không giảm.
+Muốn bác bỏ, phải tìm \(n\in\mathbb{N}\), \(n\geq1\), sao cho \(n^2<n\). Không có số nào như vậy, nên phát biểu đúng.
 
-Đầu ra của thuật toán khác đặc tả. Dãy `[0, 1, 0]` là phản ví dụ đủ để bác bỏ tính đúng đắn được tuyên bố.
+### 5.2. Không được bỏ qua tiền đề
 
-### 10.1. Vì sao đây là phản ví dụ ngắn nhất theo độ dài?
+Xét:
 
-- Dãy độ dài \(0\) hoặc \(1\): thuật toán và đặc tả đều trả Đúng.
-- Dãy độ dài \(2\): chỉ có một cặp kề nhau, chính là cặp đầu–cuối. Thuật toán kiểm tra đúng điều kiện cần.
-- Dãy độ dài \(3\): có thể xuất hiện một chỗ giảm bên trong mà hai đầu vẫn thỏa thứ tự.
+“Với mọi số nguyên \(n\), nếu \(n\) chia hết cho 4 thì \(n\) là số chẵn.”
 
-Lập luận này cho thấy độ dài \(3\) là nhỏ nhất có thể gây lỗi cho thuật toán cụ thể trên. Việc tối giản phản ví dụ không cần thiết để bác bỏ, nhưng giúp nhìn rõ thông tin bị bỏ qua.
+Chọn \(n=3\) không phải phản ví dụ, vì 3 không chia hết cho 4. Tiền đề sai nên phát biểu kéo theo vẫn đúng với trường hợp này.
 
-### 10.2. Phải giữ đúng tiền điều kiện
+Muốn bác bỏ phải tìm số nguyên chia hết cho 4 nhưng không chẵn. Không có số như vậy, nên phát biểu đúng.
 
-Nếu một thuật toán tìm kiếm chỉ được cam kết đúng trên dãy đã sắp xếp, dùng dãy chưa sắp xếp không bác bỏ được cam kết đó. Muốn phản bác tính đúng đắn dưới tiền điều kiện, đầu vào phản ví dụ phải thỏa tiền điều kiện.
+### 5.3. Kiểm tra điều kiện biên
 
-Nếu cần chứng minh tiền điều kiện quá hạn chế so với nhu cầu sản phẩm, đó là một vấn đề khác với việc bác bỏ một thuật toán trong phạm vi đã đặc tả.
+Các giá trị nhỏ, bằng 0, âm hoặc ở biên miền thường giúp phát hiện phát biểu thiếu điều kiện.
 
-## 11. Tìm kiếm bằng máy có thể hỗ trợ, nhưng phải đọc đúng kết quả
+Ví dụ, xét phát biểu:
 
-Với các đối tượng hữu hạn nhỏ, có thể dùng mã giả để tìm ứng viên:
+“Với mọi số thực \(x\), \(x^2>x\).”
 
-```text
-for n from 0 to 3:
-    for a in every sequence of length n over values {0, 1}:
-        expected = check_every_adjacent_pair(a)
-        actual = proposed_algorithm(a)
-        if actual != expected:
-            report a, expected, actual
-            stop
-```
-
-Khi tìm được một ứng viên, vẫn cần kiểm tra:
-
-- Đối tượng thuộc miền và thỏa tiền điều kiện.
-- Phép tính kết quả mong đợi đúng định nghĩa.
-- Kết quả quan sát phản ánh đúng thuật toán đang được xét.
-
-Nếu không tìm thấy phản ví dụ trong phạm vi đã duyệt, chỉ có thể kết luận chưa có phản ví dụ trong phạm vi ấy. Không được suy ra đúng trên mọi kích thước hoặc mọi giá trị khi chưa có lập luận bổ sung.
-
-Một kết quả đối chiếu cũng phụ thuộc vào tính đúng của cách tính `expected`. Nếu cả thuật toán và hàm đối chiếu cùng sai theo một cách, việc chúng cho cùng kết quả không chứng minh đặc tả được đáp ứng.
-
-## 12. Với phát biểu tiệm cận, một giá trị lớn chưa chắc đã đủ
-
-Xét định nghĩa:
+Chọn \(x=0\):
 
 \[
-f\in O(n)
-\iff
-\exists c>0\;\exists n_0\ge1\;\forall n\ge n_0,
-\quad 0\le f(n)\le cn.
+0^2=0
 \]
 
-Muốn bác bỏ \(f\in O(n)\), cần phủ định đúng chuỗi lượng từ. Với hàm không âm:
+nên \(0>0\) sai. Đây là phản ví dụ. Chọn \(x=1\) cũng cho \(1>1\) sai. Phát biểu đúng cần giới hạn miền, chẳng hạn \(x>1\) hoặc \(x<0\) với bất đẳng thức phù hợp.
+
+Không nên mặc định giá trị biên là ngoại lệ có thể bỏ qua. Nếu phát biểu không loại trừ chúng, chúng vẫn thuộc phạm vi cần kiểm tra.
+
+## 6. Quy trình tìm phản ví dụ
+
+Khi cần bác bỏ một phát biểu, có thể áp dụng quy trình sau để tránh thử giá trị tùy tiện.
+
+### Bước 1: Viết lại phát biểu chính xác
+
+Xác định:
+
+- Miền đối tượng \(D\).
+- Các giả thiết hoặc điều kiện đầu vào.
+- Tính chất hoặc kết luận cần đúng.
+- Phát biểu đang dùng lượng từ phổ quát, tồn tại hay duy nhất.
+
+Ví dụ:
 
 \[
-\forall c>0\;\forall n_0\ge1\;\exists n\ge n_0,
-\quad f(n)>cn.
+\forall n\in\mathbb{Z},\quad n^2>n.
 \]
 
-Vì vậy, chỉ tìm một \(n\) khiến \(f(n)>10n\) chưa đủ. Có thể một hằng số \(c\) lớn hơn hoặc ngưỡng \(n_0\) khác vẫn làm định nghĩa đúng.
+Ở đây miền là số nguyên, không có giả thiết bổ sung.
 
-Ví dụ, để chứng minh \(n^2\notin O(n)\), lấy \(c>0\) và ngưỡng nguyên \(n_0\ge1\) tùy ý. Chọn một số nguyên \(n\ge n_0\) đồng thời \(n>c\). Khi đó:
+### Bước 2: Xác định điều kiện để phát biểu sai
+
+Với phát biểu phổ quát \(\forall x\in D,P(x)\), cần tìm:
 
 \[
-n^2>cn.
+x\in D,\qquad \neg P(x).
 \]
 
-Mọi lựa chọn hằng số và ngưỡng đều bị một \(n\) thích hợp làm thất bại. Đây là một lập luận tạo phản ví dụ theo từng lựa chọn, phù hợp với phủ định của định nghĩa.
-
-Ví dụ này nhấn mạnh rằng phải viết phủ định trước khi quyết định “một phản ví dụ” cần mang dạng gì.
-
-## 13. Phản ví dụ cho một suy luận cần làm đúng tiền đề và sai kết luận
-
-Đôi khi điều cần bác bỏ là một mẫu suy luận:
+Với phát biểu có điều kiện \(\forall x\in D(A(x)\to B(x))\), cần tìm:
 
 \[
-P_1,P_2,\ldots,P_k\;\therefore\;C.
+x\in D,\qquad A(x),\qquad \neg B(x).
 \]
 
-Muốn chứng minh suy luận không hợp lệ, cần một cách diễn giải làm **tất cả tiền đề đúng** và **kết luận sai**. Cách diễn giải ấy thường được gọi là một phản mô hình.
+Việc viết điều kiện sai giúp tập trung vào đúng trường hợp có khả năng bác bỏ.
 
-Ví dụ, mẫu suy luận:
+### Bước 3: Thử các trường hợp đơn giản
+
+Một số nhóm giá trị thường hữu ích:
+
+- \(0\), \(1\), \(-1\).
+- Số nhỏ nhất hoặc lớn nhất được phép.
+- Số chẵn và số lẻ.
+- Số âm và số dương.
+- Hai giá trị bằng nhau hoặc đối nhau.
+- Trường hợp tập rỗng, tập một phần tử hoặc hai phần tử.
+- Mảng rỗng, mảng một phần tử, phần tử lặp hoặc dữ liệu đã sắp xếp ngược.
+
+Đây là những gợi ý tìm kiếm, không phải bảo đảm rằng phản ví dụ luôn nằm trong các trường hợp nhỏ.
+
+### Bước 4: Tính toán và kiểm tra từng điều kiện
+
+Khi có một ứng viên \(a\), hãy xác nhận:
+
+1. \(a\) có thuộc miền không?
+2. \(a\) có thỏa mọi giả thiết không?
+3. Tính chất cần chứng minh có thực sự sai tại \(a\) không?
+
+Nếu bất kỳ điều kiện nào không thỏa, ứng viên đó không phải phản ví dụ.
+
+### Bước 5: Trình bày kết luận
+
+Một lời giải phản ví dụ rõ ràng thường có cấu trúc:
+
+1. Nêu phát biểu cần bác bỏ.
+2. Chọn đối tượng cụ thể.
+3. Kiểm tra đối tượng thuộc miền và thỏa giả thiết.
+4. Tính giá trị liên quan.
+5. Chỉ ra kết luận bị vi phạm.
+6. Kết luận phát biểu tổng quát là sai.
+
+Ví dụ:
+
+Xét phát biểu “Với mọi số nguyên \(n\), \(n^2>n\)”. Chọn \(n=1\), thuộc miền số nguyên. Khi đó \(n^2=1\), nên \(n^2>n\) trở thành \(1>1\), là sai. Vậy \(n=1\) là phản ví dụ và phát biểu đã cho sai.
+
+## 7. Phản ví dụ trong khoa học máy tính
+
+Trong khoa học máy tính, phản ví dụ giúp tìm đầu vào làm thuật toán thất bại, trạng thái vi phạm bất biến hoặc tình huống không thỏa đặc tả.
+
+### 7.1. Phát hiện tiền điều kiện bị bỏ qua
+
+Tìm kiếm nhị phân yêu cầu mảng đầu vào được sắp xếp. Nếu phát biểu “tìm kiếm nhị phân hoạt động đúng trên mọi mảng” được đưa ra mà không có điều kiện sắp xếp, ta có thể bác bỏ bằng mảng:
 
 \[
-\exists x\;P(x),
-\qquad
-\exists x\;Q(x)
-\quad\therefore\quad
-\exists x\;(P(x)\land Q(x))
+A=[2,1],\qquad target=1.
 \]
 
-không hợp lệ.
+Với cách cài đặt tìm kiếm nhị phân thông thường, phần tử giữa ban đầu là 2. Vì \(2>1\), thuật toán loại bỏ nửa phải và có thể kết thúc mà không tìm thấy 1, dù phần tử này có ở vị trí thứ hai.
 
-Lấy miền \(D=\{1,2\}\), đặt \(P(x)\) là “\(x=1\)” và \(Q(x)\) là “\(x=2\)”. Khi đó:
+Đầu vào trên là phản ví dụ cho phát biểu không kèm điều kiện. Đặc tả đúng phải nêu tiền điều kiện mảng đã được sắp xếp theo thứ tự không giảm.
 
-- \(\exists xP(x)\) đúng, với nhân chứng \(1\).
-- \(\exists xQ(x)\) đúng, với nhân chứng \(2\).
-- \(\exists x(P(x)\land Q(x))\) sai, vì không phần tử nào đồng thời bằng \(1\) và \(2\).
+### 7.2. Phát hiện lỗi ở trường hợp biên
 
-Phản mô hình cho thấy lỗi nằm ở việc ép hai nhân chứng tồn tại độc lập thành cùng một đối tượng.
+Giả sử một hàm tính trung bình được mô tả là “trả về trung bình cộng của mọi danh sách số”.
 
-## 14. Sau khi tìm được phản ví dụ, có thể kết luận đến đâu?
+Danh sách rỗng là trường hợp cần xem xét. Công thức trung bình:
 
-Phản ví dụ cho biết phát biểu ban đầu sai. Nó không tự cho biết:
+\[
+\bar{x}=\frac{x_1+x_2+\cdots+x_n}{n}
+\]
 
-- Mọi trường hợp khác đều sai hay đều đúng.
-- Điều kiện sửa lại nào là cần và đủ.
-- Thuật toán sai trên bao nhiêu phần trăm đầu vào.
-- Một phiên bản thay thế chắc chắn đúng.
+không xác định khi \(n=0\). Nếu đặc tả không loại trừ danh sách rỗng hoặc không quy định cách xử lý, hàm không thể đáp ứng yêu cầu như đã viết cho mọi danh sách.
 
-Sau khi có phản ví dụ, những bước tiếp theo có thể là thu hẹp miền, thêm giả thiết, làm yếu kết luận hoặc sửa thuật toán. Mỗi phiên bản mới vẫn cần được kiểm tra và chứng minh trong phạm vi của nó.
+Đây có thể là phản ví dụ cho đặc tả phổ quát “mọi danh sách đều có trung bình cộng được xác định”, hoặc là dấu hiệu đặc tả cần bổ sung miền đầu vào và cách xử lý trường hợp rỗng.
 
-Một phản ví dụ nhỏ thường có giá trị giải thích cao vì loại bỏ chi tiết không liên quan. Có thể thử giảm độ dài dữ liệu, bỏ phần tử hoặc thay giá trị bằng số đơn giản hơn, nhưng phải duy trì cả tính hợp lệ của đầu vào lẫn sự thất bại của kết luận.
+### 7.3. Phản ví dụ cho bất biến vòng lặp
 
-## 15. Bài tập có lời giải
+Một bất biến vòng lặp là thuộc tính được kỳ vọng đúng tại những điểm nhất định trong quá trình thực thi. Nếu có một trạng thái đạt tới mà bất biến sai, trạng thái đó là phản ví dụ cho khẳng định bất biến.
 
-### Bài 1: Kiểm tra đúng giả thiết
+Ví dụ, với thuật toán duyệt mảng, ta có thể phát biểu:
 
-Phát biểu: “Với mọi \(x\in\mathbb R\), nếu \(x>1\) thì \(x^2>x\).” Chọn \(x=0\) có phải phản ví dụ không?
+“Sau khi xử lý \(i\) phần tử đầu tiên, biến tổng bằng tổng của đúng \(i\) phần tử đó.”
 
-**Lời giải:** không, vì \(x>1\) sai. Thực tế, phát biểu đúng: khi \(x>1\), cả \(x\) và \(x-1\) đều dương, nên \(x^2-x=x(x-1)>0\).
+Một phản ví dụ có thể xuất hiện nếu vòng lặp bắt đầu từ chỉ số sai, cộng trùng phần tử đầu hoặc bỏ sót phần tử cuối. Để chứng minh bất biến, cần kiểm tra nó đúng trước vòng lặp, được bảo toàn sau mỗi lần lặp và đủ để suy ra kết quả khi vòng lặp kết thúc.
 
-### Bài 2: Phản ví dụ bằng một cặp số
+### 7.4. Kiểm thử dựa trên thuộc tính
 
-Bác bỏ: “Với mọi \(a,b\in\mathbb Z\), nếu \(a+b\) chẵn thì \(a\) và \(b\) đều chẵn.”
+Trong kiểm thử dựa trên thuộc tính (property-based testing), người kiểm thử mô tả tính chất cần đúng trên một miền đầu vào rồi sinh nhiều đầu vào để tìm trường hợp vi phạm.
 
-**Lời giải:** chọn \(a=b=1\). Tổng bằng \(2\), chẵn, nhưng cả hai số đều lẻ. Giả thiết đúng và kết luận sai.
+Ví dụ, với hàm sắp xếp \(sort(A)\), có thể kiểm tra các thuộc tính:
 
-### Bài 3: Bao hàm sai chiều
+- Kết quả có cùng số phần tử với đầu vào.
+- Kết quả chứa đúng các phần tử của đầu vào, kể cả số lần xuất hiện.
+- Kết quả được sắp xếp không giảm.
 
-Cho \(A=\{1\}\), \(B=\{1,2\}\). Phần tử \(2\) có bác bỏ \(A\subseteq B\) không?
+Một đầu vào khiến một trong các thuộc tính sai là phản ví dụ thực nghiệm cho hàm trên miền đã xét. Công cụ kiểm thử thường cố gắng **thu nhỏ phản ví dụ** (shrinking) để tìm đầu vào đơn giản hơn nhưng vẫn làm thuộc tính thất bại. Đầu vào nhỏ giúp người phát triển hiểu nguyên nhân lỗi nhanh hơn.
 
-**Lời giải:** không. Phần tử \(2\in B\setminus A\) bác bỏ \(B\subseteq A\) và đẳng thức \(A=B\), còn \(A\subseteq B\) vẫn đúng.
+Kiểm thử có thể tìm phản ví dụ nhưng việc không tìm thấy lỗi sau nhiều lần chạy không tự động chứng minh thuộc tính đúng với mọi đầu vào. Muốn có bảo đảm tổng quát, cần chứng minh hoặc dùng phương pháp xác minh phù hợp.
 
-### Bài 4: Lượng từ tồn tại bên trong
+### 7.5. Phân biệt lỗi thuật toán với lỗi đặc tả
 
-Muốn bác bỏ \(\forall x\in X\exists y\in YR(x,y)\), tìm được một cặp \((a,b)\) sao cho \(R(a,b)\) sai đã đủ chưa?
+Một trường hợp không thỏa yêu cầu có thể cho thấy thuật toán sai, nhưng cũng có thể cho thấy yêu cầu đã mô tả sai miền áp dụng.
 
-**Lời giải:** chưa. Phải tìm một \(a\in X\) mà mọi \(y\in Y\) đều làm \(R(a,y)\) sai. Một giá trị \(b\) thất bại không loại trừ các giá trị khác có thể thành công.
+Ví dụ, tìm kiếm nhị phân thất bại trên mảng chưa sắp xếp không chứng minh thuật toán tìm kiếm nhị phân sai theo đặc tả chuẩn, vì tiền điều kiện của thuật toán đã bị vi phạm. Nó chỉ bác bỏ phát biểu rộng hơn rằng thuật toán hoạt động đúng với mọi mảng.
 
-### Bài 5: Tính đơn ánh phụ thuộc miền
+Khi phân tích phản ví dụ, hãy xác định đang kiểm tra:
 
-Với \(f(x)=x^2\), cặp \((1,-1)\) có bác bỏ tính đơn ánh của \(f:\mathbb N\to\mathbb N\) không, khi \(\mathbb N=\{0,1,2,\ldots\}\)?
+- Tính đúng đắn của thuật toán theo tiền điều kiện đã nêu.
+- Tính đầy đủ của đặc tả.
+- Tính đúng đắn của chương trình cài đặt.
+- Hay một thuộc tính của dữ liệu hoặc trạng thái hệ thống.
 
-**Lời giải:** không, vì \(-1\notin\mathbb N\). Cặp đó hợp lệ để bác bỏ tính đơn ánh trên \(\mathbb Z\), nhưng không thuộc miền của hàm đang xét trên \(\mathbb N\).
+## 8. Phản ví dụ và các phương pháp chứng minh khác
 
-### Bài 6: Phản ví dụ của thuật toán
+Phản ví dụ thường được dùng để bác bỏ khẳng định, trong khi chứng minh trực tiếp, phản chứng và quy nạp thường được dùng để xác nhận khẳng định. Chúng bổ sung cho nhau trong quá trình lập luận.
 
-Một hàm trả `true` để kết luận mọi phần tử của danh sách đều dương nếu phần tử đầu tiên dương. Tìm phản ví dụ không rỗng.
+| Mục tiêu | Phương pháp phù hợp | Điều cần chỉ ra |
+|---|---|---|
+| Bác bỏ \(\forall x\,P(x)\) | Phản ví dụ | Một \(a\) sao cho \(\neg P(a)\) |
+| Chứng minh \(\exists x\,P(x)\) | Đưa ra nhân chứng | Một \(a\) sao cho \(P(a)\) |
+| Bác bỏ \(A\to B\) | Phản ví dụ có điều kiện | \(A\) đúng và \(B\) sai |
+| Chứng minh \(\forall x\,P(x)\) | Chứng minh tổng quát | \(P(a)\) với một đối tượng tùy ý trong miền |
+| Chứng minh không tồn tại đối tượng | Chứng minh phủ định tồn tại | \(\forall x\,\neg P(x)\) |
 
-**Lời giải:** `[1, 0]`. Phần tử đầu dương, nên hàm trả `true`, nhưng phần tử thứ hai không dương. Danh sách thỏa điều kiện không rỗng và vi phạm kết luận “mọi phần tử đều dương”.
+Một phản ví dụ không thay thế chứng minh cho các phát biểu đúng. Nếu đã thử hàng nghìn trường hợp mà không thấy phản ví dụ, ta vẫn chưa có chứng minh tổng quát trừ khi miền hữu hạn đã được kiểm tra đầy đủ hoặc có lập luận bảo đảm.
 
-### Bài 7: Tập rỗng
+Ngược lại, nếu tìm thấy một phản ví dụ hợp lệ, không cần tiếp tục kiểm tra những trường hợp khác để bác bỏ phát biểu phổ quát. Các trường hợp còn lại có thể hữu ích để tìm hiểu phạm vi đúng của tính chất, nhưng không thay đổi kết luận rằng phát biểu ban đầu sai.
 
-Bác bỏ suy luận: “Mọi phần tử của \(D\) thỏa \(P\), do đó có phần tử của \(D\) thỏa \(P\)” khi không biết \(D\) có phần tử hay không.
+## 9. Những lỗi thường gặp khi dùng phản ví dụ
 
-**Lời giải:** lấy \(D=\varnothing\). Tiền đề phổ dụng đúng do chân lý rỗng, còn kết luận tồn tại sai. Suy luận cần thêm giả thiết \(D\ne\varnothing\).
+**Chọn đối tượng ngoài miền.** Một số âm không thể bác bỏ phát biểu chỉ nói về số tự nhiên dương. Luôn kiểm tra miền trước khi tính toán.
 
-### Bài 8: Sửa phát biểu sau phản ví dụ
+**Không thỏa tiền đề.** Đối với phát biểu dạng nếu-thì, trường hợp làm tiền đề sai không phải phản ví dụ. Phải làm tiền đề đúng và kết luận sai.
 
-Phát biểu “\(a<b\) kéo theo \(a^2<b^2\) với mọi số thực” sai. Sau khi tìm phản ví dụ âm, có được khẳng định ngay phiên bản “với \(0\le a<b\), ta có \(a^2<b^2\)” đã đúng không?
+**Chỉ đưa ví dụ đúng.** Một ví dụ thỏa tính chất không chứng minh tính chất đúng với mọi đối tượng. Muốn chứng minh phổ quát cần lập luận tổng quát.
 
-**Lời giải:** phản ví dụ chỉ bác bỏ bản cũ. Bản mới cần chứng minh riêng; có thể dùng \(b^2-a^2=(b-a)(b+a)>0\) dưới giả thiết \(0\le a<b\).
+**Nhầm phản ví dụ với nhân chứng tồn tại.** Một phần tử thỏa \(P\) chứng minh \(\exists xP(x)\), không bác bỏ nó. Một phần tử không thỏa \(P\) cũng không đủ bác bỏ phát biểu tồn tại.
 
-## 16. Điểm cần giữ khi sử dụng phản ví dụ
+**Không tính toán đầy đủ.** Cần chỉ ra giá trị cụ thể và xác nhận kết luận thực sự sai. Một ví dụ được nêu mà không kiểm tra điều kiện có thể không có sức thuyết phục.
 
-Phản ví dụ phải đánh trúng phát biểu đang xét: đúng miền, đúng toàn bộ giả thiết và sai kết luận. Với mệnh đề có nhiều lượng từ, hãy phủ định công thức trước để biết cần một đối tượng, một bộ đối tượng hay một lập luận cho mọi ứng viên.
+**Bỏ qua giả thiết ẩn.** Một định lý có thể yêu cầu số nguyên dương, hàm liên tục, ma trận vuông hoặc mảng đã sắp xếp. Nếu bỏ qua giả thiết, ta có thể bác bỏ một phát biểu khác với phát biểu thực sự cần kiểm tra.
 
-Trong khoa học máy tính, một đầu vào hợp lệ cho kết quả trái đặc tả đủ để bác bỏ cam kết đúng trên mọi đầu vào. Khi đã có ví dụ ấy, hãy trình bày rõ dữ liệu, kết quả dự kiến, kết quả thực tế và điều kiện bị vi phạm. Một phản ví dụ được kiểm chứng kỹ vừa bác bỏ một khẳng định sai, vừa chỉ ra nơi cần điều chỉnh mô hình hoặc thuật toán.
+**Khái quát từ một phản ví dụ quá mức.** Một phản ví dụ bác bỏ phát biểu phổ quát đang xét, nhưng không tự chứng minh mệnh đề thay thế nào đúng. Sau khi bác bỏ, cần phát biểu lại điều kiện hoặc tính chất phù hợp và chứng minh riêng nếu cần.
+
+## 10. Bài tập tự kiểm tra
+
+Với mỗi phát biểu, hãy xác định miền, tìm phản ví dụ nếu có và giải thích vì sao trường hợp đó hợp lệ.
+
+**Bài 1 — Số học.** “Mọi số nguyên tố đều lớn hơn 2.”
+
+**Bài 2 — Chẵn lẻ.** “Tổng của hai số nguyên lẻ luôn là số lẻ.”
+
+**Bài 3 — Đại số.** “Nếu \(a^2=b^2\) thì \(a=b\) với mọi số thực \(a,b\).”
+
+**Bài 4 — Phát biểu có điều kiện.** “Với mọi số nguyên \(n\), nếu \(n^2\) là số chẵn thì \(n\) là số lẻ.”
+
+**Bài 5 — Hình học.** “Với mọi tam giác, luôn có ít nhất hai cạnh bằng nhau.”
+
+**Bài 6 — Hàm số.** “Hàm \(f:\mathbb{Z}\to\mathbb{Z}\), \(f(x)=x^2\), là đơn ánh.”
+
+**Bài 7 — Tập hợp.** “Nếu \(A\cap B=A\) thì \(B\subseteq A\).”
+
+**Bài 8 — Tồn tại.** “Tồn tại số nguyên \(n\) sao cho \(n^2=2\).” Một vài giá trị không thỏa có đủ bác bỏ phát biểu này không? Hãy nêu cách chứng minh thích hợp.
+
+**Bài 9 — Thuật toán.** “Tìm kiếm nhị phân hoạt động đúng trên mọi mảng số nguyên.” Hãy đưa ra một đầu vào phản ví dụ nếu thuật toán không có tiền điều kiện sắp xếp.
+
+**Bài 10 — Phân tích phạm vi.** Một thuật toán được chứng minh đúng với mọi mảng đã sắp xếp. Có thể dùng mảng chưa sắp xếp làm phản ví dụ cho định lý đó không? Giải thích.
+
+**Đáp án gợi ý:**
+
+1. Chọn số 2. Đây là số nguyên tố nhưng không lớn hơn 2.
+2. Chọn \(1\) và \(3\). Tổng bằng \(4\), là số chẵn.
+3. Chọn \(a=2,b=-2\). Bình phương bằng nhau nhưng hai số khác nhau.
+4. Chọn \(n=2\). Bình phương bằng 4 là số chẵn nhưng \(n\) không lẻ.
+5. Chọn tam giác có ba cạnh 3, 4 và 5. Các bất đẳng thức tam giác đều thỏa mãn nhưng ba cạnh khác nhau, nên đây là phản ví dụ.
+6. Chọn \(x_1=2,x_2=-2\). Hai đầu vào khác nhau nhưng cùng cho kết quả 4, nên hàm không đơn ánh.
+7. Chọn \(A=\{1\}\), \(B=\{1,2\}\). Khi đó \(A\cap B=A\) nhưng \(B\not\subseteq A\).
+8. Không. Một số giá trị không thỏa không chứng minh không tồn tại số nguyên nào. Giả sử \(n^2=2\). Khi đó \(n^2\) chẵn nên \(n\) chẵn; đặt \(n=2k\), ta được \(4k^2=2\), hay \(2k^2=1\), vô lý vì vế trái chẵn còn vế phải lẻ. Do đó không có số nguyên \(n\) thỏa mãn.
+9. Chọn mảng \([2,1]\), tìm giá trị 1. Với cách cài đặt nhị phân thông thường, thuật toán có thể loại bỏ nửa chứa giá trị cần tìm do mảng chưa sắp xếp.
+10. Không. Mảng chưa sắp xếp nằm ngoài miền đầu vào của định lý, nên không thể bác bỏ định lý. Nó chỉ cho thấy không được bỏ tiền điều kiện sắp xếp khi áp dụng thuật toán.
+
+## 11. Kết luận học tập
+
+Phản ví dụ là một đối tượng cụ thể thỏa miền và giả thiết nhưng làm tính chất được khẳng định trở thành sai. Với phát biểu phổ quát, chỉ một phản ví dụ hợp lệ đã đủ bác bỏ. Với phát biểu có điều kiện, phải giữ tiền đề đúng và làm kết luận sai. Với phát biểu tồn tại hoặc duy nhất, cần xét đúng cấu trúc lượng từ trước khi chọn cách bác bỏ.
+
+Trong khoa học máy tính, phản ví dụ giúp phát hiện đầu vào làm thuật toán thất bại, trạng thái vi phạm bất biến và điều kiện bị thiếu trong đặc tả. Một phản ví dụ tốt luôn đi kèm miền, giả thiết, phép tính và phần chỉ rõ kết luận bị vi phạm. Kỹ năng này giúp đánh giá lập luận một cách chặt chẽ và xây dựng những khẳng định chính xác hơn.

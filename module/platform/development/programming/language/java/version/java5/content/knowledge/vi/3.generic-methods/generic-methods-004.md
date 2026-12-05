@@ -1,326 +1,522 @@
-# Suy luận đối số kiểu từ lời gọi phương thức
+# Suy luận đối số kiểu từ lời gọi phương thức trong Java
 
-## 1. Không ghi đối số kiểu không có nghĩa là bỏ kiểm tra kiểu
+## 1. Suy luận đối số kiểu là gì?
 
-Với phương thức generic, bên gọi thường không phải ghi đối số kiểu tường minh. Trình biên dịch có thể xác định các đối số kiểu phù hợp từ biểu thức đối số và ngữ cảnh của lời gọi. Cơ chế này gọi là **suy luận kiểu (type inference)**.
+Trong Java, **phương thức generic** (generic method) khai báo một hoặc nhiều tham số kiểu riêng, ví dụ `<T>`, `<K, V>`, `<T, R>`. Khi gọi phương thức, lập trình viên thường không cần cung cấp đối số kiểu bằng tay: **trình biên dịch suy luận** kiểu phù hợp từ các biểu thức đối số, kiểu kết quả mà ngữ cảnh yêu cầu và các giới hạn đã khai báo.
+
+```java
+public class FirstInference {
+    static <T> T identity(T value) {
+        return value;
+    }
+
+    public static void main(String[] args) {
+        String label = identity("Java");
+        Integer count = identity(5);
+
+        System.out.println(label); // Java
+        System.out.println(count); // 5
+    }
+}
+```
+
+Với `identity("Java")`, trình biên dịch biết đối số `"Java"` có kiểu `String` và kiểm tra lời gọi với một kiểu `T` phù hợp. Với `identity(5)`, giá trị `int` được boxing sang `Integer` trước khi tham gia cơ chế generic. Nhờ vậy, phương thức trả về giá trị với kiểu phù hợp mà không phải ép kiểu từ `Object`.
+
+**Suy luận kiểu generic xảy ra khi biên dịch**, không phải thao tác dò kiểu dữ liệu lúc chạy. Cơ chế đã có từ Java 5 và tiếp tục là nền tảng của Collections, các API tiện ích, Stream, `Optional` và nhiều thư viện Java ngày nay. Bài học này chỉ tập trung vào hành vi còn hữu ích trong Java hiện đại.
+
+## 2. Phân biệt tham số kiểu, đối số kiểu và suy luận
+
+Xem khai báo và hai cách gọi:
+
+```java
+static <T> T identity(T value) {
+    return value;
+}
+
+String a = identity("Hello");
+String b = GenericMethodInference.<String>identity("Hello");
+```
+
+Ở khai báo, `T` là **tham số kiểu** (type parameter) của phương thức. Trong lời gọi `GenericMethodInference.<String>identity("Hello")`, `String` là **đối số kiểu được viết tường minh** (explicit type argument), còn `"Hello"` là **đối số giá trị** (value argument) truyền cho tham số `value`. Ở `identity("Hello")`, danh sách đối số kiểu được bỏ qua; trình biên dịch tự xác định ràng buộc phù hợp cho `T`.
+
+| Thành phần | Ví dụ | Vai trò |
+| --- | --- | --- |
+| Khai báo tham số kiểu | `static <T> T identity(T value)` | Mở ra một biến kiểu tên `T`, dùng trong đầu vào và kiểu trả về. |
+| Đối số giá trị | `identity("Hello")` | Cung cấp một biểu thức có kiểu đã biết hoặc có thể suy luận. |
+| Đối số kiểu tường minh | `GenericMethodInference.<String>identity("Hello")` | Yêu cầu sử dụng `String` cho tham số kiểu `T`. |
+| Đối số kiểu suy luận | `identity("Hello")` | Trình biên dịch tìm đối số kiểu thỏa các ràng buộc của lời gọi. |
+
+Các tham số kiểu của phương thức phải đặt **trước kiểu trả về**; chẳng hạn `static <T> T identity(...)`. Một phương thức generic có thể thuộc lớp thông thường, không cần lớp bao ngoài cũng generic:
+
+```java
+final class TextTools {
+    static <T> T first(T first, T second) {
+        return first;
+    }
+}
+
+String selected = TextTools.first("A", "B");
+```
+
+Ở đây, `first` là phương thức generic dù `TextTools` không có tham số kiểu.
+
+## 3. Trình biên dịch lấy thông tin từ đâu?
+
+Khi gặp lời gọi generic, trình biên dịch giải một tập các **ràng buộc kiểu**. Cách nhìn thực dụng là:
+
+1. Tìm các phương thức có thể được gọi dựa trên tên, số lượng và kiểu đối số; đồng thời xét các quy tắc chọn overload.
+2. Dùng kiểu của đối số giá trị để đặt điều kiện cho các biến kiểu (`T`, `R`, ...).
+3. Dùng giới hạn khai báo như `T extends Number` hoặc `T extends Comparable<? super T>` để loại kiểu không hợp lệ.
+4. Khi biểu thức nằm trong một ngữ cảnh có kiểu mong đợi, dùng thêm thông tin đó nếu quy tắc suy luận của Java cho phép (đặc biệt với lời gọi *poly expression* từ Java 8).
+5. Chọn kiểu phù hợp và kiểm tra toàn bộ lời gọi. Nếu các điều kiện không thể đồng thời thỏa mãn, mã không biên dịch.
+
+Đây là mô hình khái niệm; đặc tả Java có thuật toán suy luận chi tiết hơn. **Không nên hiểu suy luận kiểu là phép thay mọi `T` bằng kiểu runtime của một đối tượng**, và cũng không nhất thiết có đúng một cách gán kiểu duy nhất có thể diễn đạt đơn giản thành một lớp.
+
+### 3.1. Từ một đối số đầu vào
 
 ```java
 static <T> T echo(T value) {
     return value;
 }
+
+String name = echo("Linh");
+Long id = echo(100L);
 ```
 
-Khi dùng `String text = echo("hello")`, trình biên dịch có đủ dữ kiện để lời gọi trả về một giá trị phù hợp với `String`. Không cần viết `Example.<String>echo("hello")` trong trường hợp thông thường.
+Mối quan hệ giữa kiểu đối số và `T` giúp trình biên dịch xử lý lời gọi. `100L` là primitive `long`, được boxing sang `Long`.
 
-Điều được suy luận là **đối số kiểu tại thời điểm biên dịch**, không phải nội dung dữ liệu hoặc lớp thực tế được đoán khi chương trình đang chạy. Phương thức vẫn phải có khai báo `<T>` và một phần thân hợp lệ với các ràng buộc đã khai báo.
-
-Bài này dùng quy tắc Java hiện hành, với ví dụ chạy bằng Java 17 trở lên. Các đoạn ngắn minh họa câu lệnh đặt trong phương thức; phần chương trình đầy đủ có đủ import và lệnh chạy.
-
-## 2. Các nguồn dữ kiện của một lời gọi
-
-Một cách đọc hữu ích là xét đồng thời ba nhóm thông tin:
-
-| Nguồn dữ kiện | Ví dụ | Điều nó ràng buộc |
-| --- | --- | --- |
-| Kiểu tĩnh của đối số | `echo("hello")` | Đối số phải phù hợp với tham số `T` |
-| Kiểu đích khi ngữ cảnh hỗ trợ | `List<String> names = freshList()` | Kết quả lời gọi phải phù hợp với `List<String>` |
-| Giới hạn khai báo | `<T extends Number>` | Đối số kiểu phải thỏa điều kiện đã đặt |
-
-Trình biên dịch phải tìm cách thỏa các ràng buộc liên quan, không đơn giản “lấy kiểu của đối số đầu tiên”. Đối với lời gọi lồng nhau, suy luận còn có thể dùng thông tin từ ngữ cảnh của lời gọi bên ngoài.
-
-Đây là mô hình để đọc mã; quy trình hình thức của Java còn xét tính áp dụng của phương thức, các phép chuyển đổi được cho phép và việc chọn overload. Không cần tự triển khai thuật toán suy luận để dùng generic an toàn.
-
-## 3. Suy luận từ kiểu tĩnh của đối số
-
-### Một tham số kiểu, một đối số
-
-Với `echo` ở trên:
+### 3.2. Từ nhiều đối số đầu vào
 
 ```java
-String title = echo("Guide");
-Integer count = echo(4);
-```
-
-Ở dòng đầu, biểu thức đối số có kiểu `String`. Ở dòng sau, giá trị `int` được boxing thành `Integer` trong lời gọi generic; đối số kiểu là một kiểu tham chiếu, không phải `int`.
-
-Kết quả không cần ép kiểu ở bên gọi. Tuy nhiên, suy luận không chuyển dữ liệu sang một loại khác theo mong muốn tùy ý:
-
-```java
-// String text = echo(4); // Lỗi biên dịch: Integer không trở thành String.
-```
-
-Muốn có chuỗi biểu diễn số, cần thao tác chuyển đổi thật như `String.valueOf(4)`. Kiểu đích không tự thêm phép chuyển đổi nghiệp vụ đó.
-
-### Kiểu thực tế của đối tượng không thay thế kiểu tĩnh
-
-```java
-Object input = "Guide";
-var result = echo(input);
-// int length = result.length(); // Lỗi biên dịch: result có kiểu Object.
-```
-
-Biến `input` có kiểu tĩnh `Object`; trình biên dịch không dựa vào việc nó đang giữ một chuỗi để suy luận `T` thành `String` trong lời gọi này. `result` vì vậy có kiểu `Object`.
-
-Chỉ định `<String>` tường minh cũng không bỏ qua điều kiện đó: `Example.<String>echo(input)` không hợp lệ nếu `input` vẫn là biểu thức kiểu `Object`. Cần kiểm tra dữ liệu để có một biểu thức kiểu `String`, hoặc thiết kế lại kiểu của biến nguồn.
-
-## 4. Nhiều đối số cùng tham gia suy luận
-
-```java
-static <T> T chooseFirst(T first, T second) {
-    return first;
-}
-```
-
-Phương thức đặt cùng một `T` ở hai tham số và kiểu trả về. Nó không yêu cầu hai đối số phải có cùng lớp thực tế; chúng phải cùng phù hợp với một cách chọn `T` hợp lệ trong ngữ cảnh.
-
-```java
-Integer sameKind = chooseFirst(3, 5);
-Number mixedNumbers = chooseFirst(3, 5.5);
-```
-
-Lời gọi thứ hai hợp lệ: các giá trị được boxing thành `Integer` và `Double`, rồi dùng một kiểu tham chiếu chung phù hợp với ngữ cảnh `Number`. Kiểu chung được suy luận trong những trường hợp phức tạp có thể bao gồm các giao diện chung hoặc kiểu giao (intersection type); không nên khẳng định mọi tổ hợp khác kiểu đều luôn suy luận đúng bằng `Object` hay đúng bằng tên lớp cha mà ta nhìn thấy.
-
-Điều quan trọng về hành vi: phương thức trả lại đối tượng thứ nhất. `mixedNumbers` vẫn giữ một đối tượng `Integer`; suy luận generic không tự đổi số `3` thành đối tượng `Double` chỉ vì đối số thứ hai là `5.5`.
-
-Ngược lại:
-
-```java
-// Integer bad = chooseFirst(3, 5.5); // Lỗi biên dịch.
-```
-
-Lời gọi không có cách chọn kiểu đồng thời đáp ứng đối số `Double` và yêu cầu kết quả phù hợp với `Integer` theo hợp đồng đã khai báo. Không sửa bằng ép kiểu mù; hãy xem yêu cầu kết quả hoặc chữ ký phương thức có đúng ý định hay không.
-
-## 5. Kiểu đích giúp lời gọi không có dữ kiện từ đối số
-
-Xét một phương thức tạo danh sách rỗng có thể thay đổi:
-
-```java
-static <T> java.util.List<T> freshList() {
-    return new java.util.ArrayList<>();
-}
-```
-
-Nó không nhận tham số giá trị, nên không có đối số để cung cấp trực tiếp kiểu phần tử. Nhưng phép gán có thể cung cấp **kiểu đích (target type)**:
-
-```java
-java.util.List<String> words = freshList();
-words.add("hello");
-```
-
-Trong ngữ cảnh này, kết quả cần phù hợp với `List<String>`. Do `List` bất biến theo tham số kiểu, sự tương thích ấy xác định kiểu phần tử phù hợp cho lời gọi là `String`.
-
-Ngữ cảnh cũng có thể đến từ tham số của một phương thức bao ngoài. Ví dụ sau là các phương thức đặt trong cùng một lớp, với import `java.util.List`:
-
-```java
-static int countNames(List<String> names) {
-    return names.size();
+static <T> T chooseFirst(T left, T right) {
+    return left;
 }
 
-static int countEmptyNames() {
-    return countNames(freshList());
+String first = chooseFirst("An", "Bình");
+Number number = chooseFirst(10, 2.5);
+```
+
+Ở dòng cuối, `10` và `2.5` tương ứng với `Integer` và `Double` khi boxing. Trình biên dịch tìm một kiểu phù hợp với cả hai đối số và ngữ cảnh kết quả `Number`. Kết quả lời gọi là giá trị bên trái, có kiểu runtime `Integer`, dù biến `number` có kiểu khai báo `Number`.
+
+**Không nên kết luận rằng khi đối số khác lớp, `T` luôn được suy thành `Object`.** Kiểu chung thích hợp có thể là một lớp cha, interface hoặc kiểu giao (*intersection type*), tùy ràng buộc và ngữ cảnh.
+
+### 3.3. Từ nhiều tham số kiểu độc lập
+
+```java
+static <K, V> String describe(K key, V value) {
+    return key + " = " + value;
 }
+
+String result = describe("retries", 3);
+// "retries = 3"
 ```
 
-Tham số `List<String>` của `countNames` cung cấp ngữ cảnh cho lời gọi `freshList()` bên trong. Không cần tạo một biến tạm chỉ để ghi lại đối số kiểu, dù biến tạm có thể giúp đọc hoặc gỡ lỗi.
+`K` và `V` có thể nhận các đối số kiểu khác nhau; không bắt buộc cùng một lớp. Việc khai báo nhiều tham số kiểu có ích khi phương thức phải giữ quan hệ giữa nhiều vị trí đầu vào hoặc đầu ra.
 
-Thư viện chuẩn có những lời gọi tương tự như `List<String> empty = java.util.Collections.emptyList()`. Cần tách chuyện suy luận khỏi chuyện khả năng thay đổi: `Collections.emptyList()` không cho thêm phần tử, còn `freshList()` trong bài trả về `ArrayList` nên cho thêm.
+## 4. Suy luận từ kiểu kết quả mong đợi (target typing)
 
-## 6. var không cung cấp kiểu đích cho biểu thức khởi tạo
-
-So sánh:
+Không phải phương thức generic nào cũng có đối số giá trị đủ để xác định kiểu. Nhiều phương thức được thiết kế để tận dụng **kiểu mong đợi của nơi gọi**.
 
 ```java
-java.util.List<String> explicitTarget = freshList();
-var inferredWithoutTarget = freshList();
-```
-
-Dòng đầu đặt yêu cầu kết quả là `List<String>`. Trong dòng thứ hai, `var` yêu cầu suy ra kiểu của biến từ biểu thức khởi tạo; nó không cung cấp trước một kiểu phần tử mong muốn. Với phương thức `freshList` không giới hạn trong ví dụ, kết quả được suy luận thành `List<Object>`.
-
-Vì vậy:
-
-```java
-inferredWithoutTarget.add("hello");
-inferredWithoutTarget.add(7); // Hợp lệ: đây là List<Object>.
-```
-
-Điều đó không có nghĩa `var` luôn tạo `Object`. Khi đối số cung cấp thông tin cụ thể, kiểu có thể rất cụ thể:
-
-```java
-var word = echo("hello"); // String.
-int length = word.length();
-```
-
-Nếu một factory không có đối số thể hiện kiểu phần tử, thường nên ghi kiểu biến rõ ràng hoặc chỉ định đối số kiểu tại lời gọi khi đó là ý định của API. Đừng mong trình biên dịch nhìn các lệnh `add` trong tương lai để suy luận lại kiểu của biến đã khai báo.
-
-## 7. null cung cấp ít thông tin kiểu hơn một đối tượng cụ thể
-
-```java
-String text = echo(null);
-var unknown = echo(null);
-```
-
-Dòng đầu có kiểu đích `String`, nhưng giá trị kết quả vẫn là `null`. Dòng sau không có kiểu đích cụ thể và đối số `null` không xác định được một lớp tham chiếu riêng; với khai báo `echo` không giới hạn trong bài, kiểu của `unknown` là `Object`.
-
-Suy luận thành công không chứng minh dữ liệu an toàn để gọi phương thức. `text.length()` sẽ gây `NullPointerException` trong ví dụ đó. Việc chấp nhận `null`, cung cấp giá trị mặc định hoặc từ chối dữ liệu thiếu là hợp đồng cần thiết kế riêng.
-
-Không nên sửa một lỗi `null` bằng cách ép trình biên dịch chọn một kiểu cụ thể. Chọn đối số kiểu chỉ thay đổi kiểm tra kiểu tại lời gọi; nó không tạo ra một đối tượng khác `null`.
-
-## 8. Giới hạn kiểu và các kiểu generic hiện có vẫn được giữ
-
-### Suy luận phải tuân thủ giới hạn khai báo
-
-```java
-static <N extends Number> N keepNumber(N value) {
-    return value;
-}
-```
-
-`keepNumber(10)` hợp lệ, nhưng `keepNumber("10")` không hợp lệ vì `String` không đáp ứng giới hạn `Number`. Suy luận không chọn một kiểu bất kỳ chỉ để cho lời gọi vượt qua giới hạn.
-
-### Không tự mở rộng List<String> thành List<Object>
-
-```java
-static <T> void append(java.util.List<T> target, T value) {
-    target.add(value);
-}
-```
-
-Với `List<String> names`, kiểu của đối số danh sách ràng buộc `T` theo hợp đồng `List<T>`:
-
-```java
-java.util.List<String> names = new java.util.ArrayList<>();
-append(names, "Lan");
-// append(names, 20); // Lỗi biên dịch.
-```
-
-Trình biên dịch không chọn `T = Object` rồi bỏ qua việc `List<String>` không phải `List<Object>`. Nếu làm vậy, một số nguyên có thể bị đưa vào danh sách vốn hứa chỉ chứa chuỗi.
-
-Khi lỗi suy luận xuất hiện, hãy đọc toàn bộ các vị trí chứa cùng tham số kiểu: một đối số generic như `List<T>` có thể đặt ràng buộc mạnh hơn trực giác chỉ nhìn vào `T value`.
-
-Ngay cả lời gọi đúng kiểu cũng không bảo đảm `append` chạy được với mọi đối tượng danh sách. `append(List.of("a"), "b")` phù hợp về kiểu nhưng danh sách không cho thay đổi nên ném `UnsupportedOperationException`.
-
-## 9. Chỉ định đối số kiểu tường minh khi cần
-
-```java
-var names = TypeInferenceDemo.<String>freshList();
-```
-
-Cú pháp `<String>` nằm sau dấu chấm và trước tên phương thức. Nó chọn đối số kiểu rõ ràng cho lời gọi, nên `names` có kiểu `List<String>` dù dùng `var`.
-
-Cũng có thể viết `TypeInferenceDemo.<Number>chooseFirst(3, 5.5)` nếu muốn chọn chính xác `Number` cho tham số kiểu ở lời gọi đó. Những đối số giá trị vẫn phải phù hợp với `Number`.
-
-Dùng chỉ định tường minh để làm rõ ý định hoặc xử lý ngữ cảnh ít thông tin; không coi nó là công cụ ép một đối số sai kiểu trở thành hợp lệ. `TypeInferenceDemo.<String>echo(3)` vẫn sai. Không dùng kiểu nguyên thủy như `<int>`; dùng lớp bao phù hợp khi cần.
-
-Nếu tên lớp chứa phương thức khác với `TypeInferenceDemo`, thay phần tên lớp theo mã thực tế. Đây là chỉ định kiểu của **phương thức**, khác vị trí với đối số kiểu của lớp trong `new ArrayList<String>()`.
-
-## 10. Chương trình chạy đầy đủ
-
-Lưu thành **`TypeInferenceDemo.java`**:
-
-```java
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
-public class TypeInferenceDemo {
-    static <T> T echo(T value) {
-        return value;
-    }
-
-    static <T> T chooseFirst(T first, T second) {
-        return first;
-    }
-
-    static <T> List<T> freshList() {
-        return new ArrayList<>();
-    }
-
-    static <N extends Number> N keepNumber(N value) {
-        return value;
-    }
-
-    static <T> void append(List<T> target, T value) {
-        target.add(value);
-    }
-
-    static int countNames(List<String> names) {
-        return names.size();
+public class TargetTypingDemo {
+    static void showNames(List<String> names) {
+        System.out.println(names.size());
     }
 
     public static void main(String[] args) {
-        var title = echo("Guide");
-        Integer quantity = echo(4);
-        System.out.println("length=" + title.length());
-        System.out.println("quantity=" + quantity);
+        List<String> names = Collections.emptyList();
+        List<Integer> codes = Collections.emptyList();
 
-        Number selected = chooseFirst(3, 5.5);
-        System.out.println("selected=" + selected);
-        System.out.println("class=" + selected.getClass().getSimpleName());
+        showNames(Collections.emptyList());
 
-        List<String> names = freshList();
-        append(names, "Lan");
-        System.out.println("names=" + names);
-        System.out.println("empty count=" + countNames(freshList()));
-
-        var mixed = freshList();
-        mixed.add("x");
-        mixed.add(7);
-        System.out.println("mixed=" + mixed);
-
-        var typed = TypeInferenceDemo.<String>freshList();
-        typed.add("y");
-        System.out.println("typed=" + typed);
-        System.out.println("number=" + keepNumber(9));
+        List<Number> numbers = Collections.singletonList(42);
+        System.out.println(numbers.get(0)); // 42
     }
 }
 ```
 
-Biên dịch và chạy:
+`Collections.emptyList()` khai báo phương thức generic trả về `List<T>` mà không nhận đối số giá trị. Kiểu biến `List<String>` hoặc `List<Integer>` cung cấp thông tin để chọn `T` phù hợp. Trong `showNames(Collections.emptyList())`, tham số `List<String>` của phương thức bao ngoài cung cấp **ngữ cảnh đích** cho lời gọi nằm bên trong. Trong `List<Number> numbers = Collections.singletonList(42)`, `T` có thể được suy luận là `Number` vì `Integer` là phần tử hợp lệ của `List<Number>`.
 
-```shell
-javac --release 17 -Xlint:all TypeInferenceDemo.java
-java TypeInferenceDemo
+Lưu ý: `Collections.emptyList()` trả về danh sách rỗng không thể chỉnh sửa; `Collections.singletonList(...)` trả về danh sách một phần tử không thể chỉnh sửa. Những đặc tính này là hợp đồng của Collections, không do suy luận kiểu tạo ra.
+
+### Phần được cải thiện ở Java 8
+
+Java 5 đã có suy luận đối số kiểu cho phương thức generic. Java 8 mở rộng đáng kể khả năng sử dụng **ngữ cảnh đích**, nhất là đối với lời gọi phương thức lồng nhau, lambda, method reference và các biểu thức *poly*. Vì vậy, khi đọc mã Java hiện đại, một lời gọi generic không có đối số kiểu tường minh vẫn có thể nhận được thông tin kiểu từ vị trí xa hơn biểu thức đối số trực tiếp.
+
+```java
+static void consume(List<String> input) {
+    System.out.println(input.size());
+}
+
+consume(Collections.emptyList()); // Biên dịch trong Java hiện đại.
 ```
 
-Stdout chính xác:
+Không nên quy mọi trường hợp suy luận từ kết quả cho riêng Java 8: một số ngữ cảnh kết quả đã tham gia suy luận từ các phiên bản trước. Điểm cần nhớ là **quy tắc target typing của Java 8+ phong phú hơn**.
+
+## 5. Suy luận phải tôn trọng giới hạn kiểu (bounds)
+
+Khai báo `<T extends ...>` thu hẹp các đối số kiểu mà trình biên dịch được phép chọn:
+
+```java
+public class BoundedInference {
+    static <T extends Number> double twice(T number) {
+        return number.doubleValue() * 2;
+    }
+
+    static <T extends Comparable<? super T>> T max(T a, T b) {
+        return a.compareTo(b) >= 0 ? a : b;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(twice(7));        // 14.0
+        System.out.println(twice(2.5));      // 5.0
+        System.out.println(max("An", "Bình")); // Bình
+        System.out.println(max(4, 9));       // 9
+
+        // twice("7"); // Lỗi: String không thỏa T extends Number.
+    }
+}
+```
+
+- Với `twice(7)`, boxing tạo đối số kiểu tham chiếu phù hợp là `Integer`, một lớp con của `Number`.
+- Với `max("An", "Bình")`, `String` thỏa `Comparable<? super String>`; kết quả có thể gán cho `String`.
+- Việc phương thức nhận `T extends Number` không làm `String` hợp lệ chỉ vì biểu diễn chữ của nó trông giống một con số.
+
+`<T extends Comparable<? super T>>` là một mẫu còn được dùng rộng rãi để diễn tả giá trị có thứ tự tự nhiên. Dấu `? super T` cho phép cách khai báo `Comparable` linh hoạt với các kiểu cha thích hợp.
+
+## 6. Khi một kiểu `T` xuất hiện ở nhiều vị trí
+
+Xét phương thức sao chép dữ liệu:
+
+```java
+static <T> void copyStrict(List<T> destination, List<T> source) {
+    destination.addAll(source);
+}
+```
+
+Với hai danh sách cùng kiểu, lời gọi hoạt động:
+
+```java
+List<String> source = Arrays.asList("A", "B");
+List<String> destination = new ArrayList<>();
+copyStrict(destination, source);
+```
+
+Nhưng cặp sau **không tương thích**:
+
+```java
+List<Number> numbers = new ArrayList<>();
+List<Integer> integers = Arrays.asList(1, 2);
+
+// copyStrict(numbers, integers); // Lỗi biên dịch.
+```
+
+Ở kiểu `List<T>`, cả hai đối số đều áp đặt ràng buộc chặt lên cùng biến kiểu `T`. `List<Integer>` **không phải** kiểu con của `List<Number>`, dù `Integer` là kiểu con của `Number`; generic của Java thường có tính **bất biến** (*invariance*).
+
+Nếu yêu cầu nghiệp vụ là đọc dữ liệu kiểu `T` từ nguồn và thêm vào nơi có khả năng nhận `T`, chữ ký linh hoạt hơn là:
+
+```java
+static <T> void copyFlexible(
+        List<? super T> destination,
+        List<? extends T> source) {
+    destination.addAll(source);
+}
+
+List<Number> numbers = new ArrayList<>();
+List<Integer> integers = Arrays.asList(1, 2);
+
+copyFlexible(numbers, integers); // Hợp lệ.
+System.out.println(numbers);     // [1, 2]
+```
+
+Trong `copyFlexible`, `? super T` biểu thị một nơi nhận được `T`, còn `? extends T` biểu thị một nguồn cung cấp các giá trị có thể đọc như `T`. Trình biên dịch suy luận `T` sao cho cả hai điều kiện được thỏa mãn. Đây là ứng dụng thiết thực của nguyên tắc **PECS** (*Producer Extends, Consumer Super*).
+
+Đoạn mã rời ở mục này cần các import: `java.util.List`, `java.util.Arrays` và `java.util.ArrayList`.
+
+## 7. Tác động của overload đến suy luận kiểu
+
+Khi tồn tại các overload, trình biên dịch vừa xét khả năng gọi phương thức, vừa áp dụng các quy tắc chọn overload. Không nên hiểu rằng cứ thấy phương thức generic thì Java luôn ưu tiên nó.
+
+```java
+public class OverloadDemo {
+    static String format(String value) {
+        return "String: " + value;
+    }
+
+    static <T> String format(T value) {
+        return "Generic: " + value;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(format("Java")); // String: Java
+        System.out.println(format(42));     // Generic: 42
+    }
+}
+```
+
+Với `format("Java")`, overload nhận `String` là lựa chọn cụ thể hơn so với phương thức generic có thể nhận `String`. Với `format(42)`, overload nhận `String` không phù hợp nên phương thức generic được chọn. Trình biên dịch thực hiện những quyết định này **khi biên dịch**.
+
+Khi thiết kế API có nhiều overload gần giống nhau, đặc biệt có cả generic và varargs, hãy xem việc người dùng có hiểu được phương thức nào sẽ được gọi hay không. Sự rõ ràng của chữ ký thường quan trọng hơn việc khai báo quá nhiều overload.
+
+## 8. Khi nào viết đối số kiểu tường minh?
+
+Thông thường, nên để trình biên dịch suy luận. Khi cần diễn đạt ý định rõ ràng hoặc thiếu ngữ cảnh, Java hỗ trợ **explicit type witness**:
+
+```java
+import java.util.Collections;
+import java.util.List;
+
+public class ExplicitTypeArgsDemo {
+    static <T> T identity(T value) {
+        return value;
+    }
+
+    public static void main(String[] args) {
+        List<String> names = Collections.<String>emptyList();
+        String name = ExplicitTypeArgsDemo.<String>identity("Java");
+
+        System.out.println(names.size()); // 0
+        System.out.println(name);         // Java
+
+        // ExplicitTypeArgsDemo.<Integer>identity("Java");
+        // Lỗi biên dịch: "Java" không thể dùng như Integer.
+    }
+}
+```
+
+Cú pháp tổng quát cho phương thức `static` là `TênLớp.<Kiểu1, Kiểu2>tênPhươngThức(...)`. Với phương thức của một đối tượng, có thể viết `đốiTượng.<Kiểu>tênPhươngThức(...)`. Danh sách đối số kiểu của phương thức nằm ngay trước tên phương thức, **khác với** `new ArrayList<String>()`, nơi `String` là đối số kiểu của lớp.
+
+Một tình huống thực tế là khai báo biến cục bộ với `var` (Java 10+):
+
+```java
+var inferred = Collections.emptyList();
+// Kiểu suy luận của inferred là List<Object> vì không có target cụ thể hơn.
+
+var specified = Collections.<String>emptyList();
+// Kiểu của specified là List<String>.
+```
+
+Khi dùng `var`, trình biên dịch suy luận kiểu của biến từ biểu thức khởi tạo; tên biến không cung cấp thêm kiểu đích cho `Collections.emptyList()`. Nếu muốn `List<String>`, có thể khai báo `List<String> specified = Collections.emptyList()` hoặc dùng đối số kiểu tường minh như trên.
+
+**Không dùng ép kiểu unchecked** chỉ để làm im lỗi generic. Thay vào đó, làm rõ quan hệ kiểu của phương thức hoặc của biến nhận kết quả.
+
+## 9. Tương tác với lambda và method reference (Java 8+)
+
+Suy luận kiểu của phương thức generic đặc biệt hữu ích với API nhận hàm chuyển đổi. Ví dụ dưới đây dùng `Function`; cả kiểu phần tử đầu vào `T` lẫn kiểu kết quả `R` đều được xác định qua lời gọi:
+
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Function;
+
+public class GenericMapDemo {
+    static <T, R> List<R> map(
+            List<T> input,
+            Function<? super T, ? extends R> converter) {
+        List<R> result = new ArrayList<>();
+        for (T item : input) {
+            result.add(converter.apply(item));
+        }
+        return result;
+    }
+
+    public static void main(String[] args) {
+        List<Integer> numbers = Arrays.asList(2, 4, 6);
+
+        List<String> labels = map(numbers, n -> "ID-" + n);
+        List<Double> halves = map(numbers, n -> n / 2.0);
+
+        System.out.println(labels); // [ID-2, ID-4, ID-6]
+        System.out.println(halves); // [1.0, 2.0, 3.0]
+
+        List<String> labelsByReference = map(numbers, Object::toString);
+        System.out.println(labelsByReference); // [2, 4, 6]
+    }
+}
+```
+
+Tại `map(numbers, n -> "ID-" + n)`:
+
+- `numbers` là `List<Integer>` nên cung cấp ràng buộc cho `T`.
+- Tham số `n` của lambda được kiểm tra trong ngữ cảnh hàm nhận giá trị phù hợp với `T`.
+- Biểu thức lambda tạo `String`, hỗ trợ suy luận kiểu `R`; biến `labels` mong đợi `List<String>`.
+- Tương tự, ở lời gọi thứ hai, kiểu kết quả là `Double`. `Object::toString` minh họa method reference như đối số hàm có kiểu.
+
+Trong các trường hợp phức tạp, trình biên dịch phối hợp việc chọn overload, suy luận generic và kiểm tra lambda/method reference. Lời gọi nhiều tầng có thể khó đọc; khi cần, hãy khai báo biến trung gian có kiểu rõ ràng để giúp người đọc và trình biên dịch.
+
+## 10. Suy luận với phương thức varargs và factory
+
+`Arrays.asList` là ví dụ phương thức generic nhận varargs:
+
+```java
+import java.util.Arrays;
+import java.util.List;
+
+List<String> words = Arrays.asList("Java", "Generics");
+List<Integer> numbers = Arrays.asList(1, 2, 3);
+List<Number> mixed = Arrays.<Number>asList(1, 2.5);
+```
+
+Trong `mixed`, explicit type witness `<Number>` diễn đạt rõ ý định nhận cả `Integer` và `Double` như các phần tử `Number`. Với các đối số có kiểu khác nhau, việc suy luận kiểu chung có thể phức tạp hơn một kiểu lớp đơn giản; nên đặt kiểu phần tử đích rõ ràng nếu API cần nó.
+
+Đừng nhầm **mảng primitive** với các phần tử wrapper:
+
+```java
+List<Integer> many = Arrays.asList(1, 2, 3);       // 3 Integer.
+List<int[]> one = Arrays.asList(new int[] {1, 2, 3}); // 1 phần tử int[].
+
+System.out.println(many.size()); // 3
+System.out.println(one.size());  // 1
+```
+
+Khi truyền một mảng `int[]`, đối số kiểu có thể là chính kiểu mảng `int[]` (một kiểu tham chiếu hợp lệ); Java không tự biến các phần tử của mảng primitive thành từng `Integer` trong một `List<Integer>`.
+
+Một factory hiện đại khác là `List.of` (Java 9+):
+
+```java
+List<String> tags = List.of("java", "types");
+List<Integer> ids = List.of(10, 20);
+```
+
+`List.of` dùng kiểu phần tử suy luận qua lời gọi và trả về danh sách không thể chỉnh sửa. Phương thức factory này là API hiện đại; cơ chế suy luận generic cốt lõi bắt nguồn từ Java 5.
+
+## 11. Những lỗi dễ gặp khi đọc hoặc viết mã
+
+| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| --- | --- | --- |
+| `String s = identity(123);` | Kiểu đối số và kiểu kết quả mong đợi không có nghiệm phù hợp. | Sửa đầu vào hoặc kiểu biến theo dữ liệu thực. |
+| `twice("3");` với `T extends Number` | `String` không thỏa bound. | Chuyển đổi chuỗi thành `Number` phù hợp trước khi gọi. |
+| `copyStrict(List<Number>, List<Integer>)` | Các kiểu tham số hóa bất biến; `T` ở hai vị trí bị ràng buộc chặt. | Dùng wildcard `? super T` / `? extends T` đúng nhu cầu. |
+| `var list = Collections.emptyList();` tạo `List<Object>` | Không có ngữ cảnh phần tử cụ thể. | Khai báo `List<String> list` hoặc `Collections.<String>emptyList()`. |
+| `Arrays.asList(new int[]{1, 2})` có một phần tử | Đối số varargs được hiểu là phần tử kiểu `int[]`. | Dùng `Arrays.asList(1, 2)` nếu cần `List<Integer>`. |
+| Lời gọi generic trùng tên một overload chuyên biệt | Quy tắc chọn overload xét mức độ cụ thể và khả năng áp dụng. | Kiểm tra các chữ ký; dùng tên phương thức rõ ràng nếu API gây hiểu nhầm. |
+| Ép kiểu `(List<String>)` từ raw `List` | Bỏ qua kiểm tra kiểu, có thể gây `ClassCastException` khi dùng dữ liệu. | Khai báo đúng generic từ nguồn và kiểm tra dữ liệu ngoài tại ranh giới. |
+
+### Một số điều suy luận kiểu không làm
+
+- **Không tự chuyển đổi giá trị sai kiểu:** `String` không tự biến thành `Integer` chỉ vì kiểu đích yêu cầu `Integer`.
+- **Không đảo ngược tính bất biến:** `List<Integer>` vẫn không phải `List<Number>`.
+- **Không kiểm chứng phần tử lúc chạy:** generic chịu cơ chế *type erasure*; suy luận khi biên dịch không tự xác thực dữ liệu runtime đến từ raw type hoặc nguồn ngoài.
+- **Không tạo đối số kiểu primitive:** `T` trong một cách tham số hóa generic tương ứng với kiểu tham chiếu; boxing hỗ trợ `int` đến `Integer` khi phù hợp.
+- **Không yêu cầu luôn phải có target:** nhiều lời gọi như `identity("Java")` đã đủ thông tin chỉ từ đối số đầu vào.
+
+## 12. Ví dụ tổng hợp có thể chạy
+
+Đây là chương trình Java 8+ hoàn chỉnh kết hợp suy luận từ đầu vào, kiểu đích, bounds, wildcard và lambda:
+
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.function.Function;
+
+public class InferenceDemo {
+    static <T> T identity(T value) {
+        return value;
+    }
+
+    static <T extends Comparable<? super T>> T max(T a, T b) {
+        return a.compareTo(b) >= 0 ? a : b;
+    }
+
+    static <T> void copy(
+            List<? super T> destination,
+            List<? extends T> source) {
+        destination.addAll(source);
+    }
+
+    static <T, R> List<R> map(
+            List<T> source,
+            Function<? super T, ? extends R> converter) {
+        List<R> result = new ArrayList<>();
+        for (T item : source) {
+            result.add(converter.apply(item));
+        }
+        return result;
+    }
+
+    public static void main(String[] args) {
+        String name = identity("Mai");
+        Integer count = identity(3);
+
+        List<String> emptyNames = Collections.emptyList();
+        String greater = max("An", "Binh");
+
+        List<Integer> ids = Arrays.asList(10, 20);
+        List<Number> storedIds = new ArrayList<>();
+        copy(storedIds, ids);
+
+        List<String> labels = map(ids, id -> "ID-" + id);
+
+        System.out.println(name + ": " + count);
+        System.out.println(emptyNames);
+        System.out.println(greater);
+        System.out.println(storedIds);
+        System.out.println(labels);
+    }
+}
+```
+
+Kết quả:
 
 ```text
-length=5
-quantity=4
-selected=3
-class=Integer
-names=[Lan]
-empty count=0
-mixed=[x, 7]
-typed=[y]
-number=9
+Mai: 3
+[]
+Binh
+[10, 20]
+[ID-10, ID-20]
 ```
 
-Chương trình cho thấy dữ kiện có thể đến từ đối số, kiểu biến, lời gọi bao ngoài hoặc đối số kiểu được ghi tường minh. Dòng `class=Integer` kiểm chứng rằng suy luận một kiểu chung không chuyển đổi lớp thực tế của đối tượng được trả lại.
+Lưu tệp dưới tên `InferenceDemo.java`, biên dịch với JDK hỗ trợ Java 8+:
 
-## 11. Cách đọc một lỗi suy luận
+```bash
+javac InferenceDemo.java
+java InferenceDemo
+```
 
-Khi trình biên dịch thông báo các giới hạn không tương thích, kiểm tra theo thứ tự:
+Trong chương trình, các lời gọi `identity(...)`, `max(...)`, `copy(...)` và `map(...)` đều không viết đối số kiểu tường minh. Trình biên dịch vẫn xác định được quan hệ kiểu đủ chặt để kiểm tra mã, trong khi các biến `name`, `storedIds`, `labels` duy trì hợp đồng kiểu rõ ràng cho phần còn lại của ứng dụng.
 
-1. Tìm khai báo `<T>`, `<K, V>` hoặc giới hạn `extends` của phương thức đang gọi.
-2. Thay mỗi tham số giá trị bằng **kiểu tĩnh** của biểu thức đối số tại nơi gọi; đừng chỉ nhìn lớp của đối tượng khi chạy.
-3. Xét kiểu đích từ phép gán hoặc tham số bao ngoài nếu có. Với `var`, không giả định đã có kiểu đích mong muốn.
-4. Kiểm tra quan hệ kiểu của collection và các vị trí dùng cùng tham số kiểu; `List<String>` không tự trở thành `List<Object>`.
-5. Quyết định sửa dữ liệu, chữ ký hoặc ngữ cảnh kiểu theo đúng ý định. Chỉ thêm đối số kiểu tường minh nếu nó mô tả một lời gọi vốn hợp lệ.
+## 13. Phân biệt với các cơ chế suy luận khác của Java hiện đại
 
-Không dùng ép kiểu không được kiểm tra chỉ để làm biến mất thông báo. Một lỗi suy luận có thể đang chỉ ra rằng các yêu cầu đặt lên cùng một lời gọi mâu thuẫn với nhau.
+| Cơ chế | Ví dụ | Xuất hiện từ | Điều được suy luận |
+| --- | --- | --- | --- |
+| **Suy luận đối số kiểu của phương thức generic** | `identity("Java")` | Java 5 | Đối số kiểu tương ứng với `<T>` của phương thức. |
+| **Diamond operator** | `new ArrayList<String>()` → `new ArrayList<>()` | Java 7 | Đối số kiểu của lớp generic ở biểu thức khởi tạo. |
+| **Suy luận theo ngữ cảnh đích mở rộng, lambda** | `map(ids, id -> "ID-" + id)` | Java 8 | Ràng buộc generic kết hợp với kiểu của lambda, method reference và biểu thức poly. |
+| **Suy luận kiểu biến cục bộ** | `var count = 3;` | Java 10 | Kiểu khai báo của biến cục bộ từ biểu thức khởi tạo. |
 
-## 12. Tự thực hành
+Các cơ chế có liên quan, nhưng không đồng nhất. `var` không phải tham số kiểu của phương thức; `<>` khi `new ArrayList<>()` cũng không phải danh sách đối số kiểu của `identity(...)`.
 
-1. Từ chương trình đầy đủ, khai báo `Object source = "abc"; var result = echo(source);`. Giải thích vì sao không gọi trực tiếp được `result.length()`.
-2. So sánh `List<Integer> numbers = freshList()` với `var numbers = freshList()`. Thử thêm một chuỗi vào từng trường hợp và quan sát khác biệt khi biên dịch.
-3. Thử `Integer bad = chooseFirst(1, 2.5)` rồi giải thích những yêu cầu nào mâu thuẫn. Khôi phục mã hợp lệ trước khi chạy.
-4. Gọi `keepNumber` với `Long`, `Double` và `String`; xác định trường hợp không thỏa giới hạn khai báo.
-5. Thử `String value = echo(null)` nhưng không gọi phương thức trên giá trị đó. Phân biệt “có kiểu hợp lệ” với “có đối tượng khác null”.
+## 14. Tự kiểm tra
 
-Suy luận đối số kiểu giúp lời gọi gọn hơn, đồng thời giữ ràng buộc của generic. Để đoán đúng kết quả, cần đọc cả chữ ký, kiểu tĩnh của các đối số và ngữ cảnh dùng kết quả; không dựa riêng vào nội dung dữ liệu hoặc kiểu mong muốn của người viết.
+**Câu 1.** Với phương thức `static <T> T first(T a, T b)`, tại sao `first("A", "B")` không cần `<String>`?  
+**Gợi ý:** Hai đối số giá trị cung cấp ràng buộc cho cùng biến kiểu `T`.
 
-## Tài liệu đối chiếu
+**Câu 2.** Tại sao `List<String> names = Collections.emptyList()` hợp lệ dù `emptyList()` không nhận đối số giá trị?  
+**Gợi ý:** Kiểu kết quả mong đợi `List<String>` tạo ngữ cảnh để suy luận.
 
-- [JLS §18.5.1 — Invocation Applicability Inference](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html#jls-18.5.1): suy luận khi kiểm tra khả năng áp dụng phương thức.
-- [JLS §18.5.2 — Invocation Type Inference](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html#jls-18.5.2): suy luận kiểu của lời gọi và ngữ cảnh đích.
-- [JLS §15.12 — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): kiểm tra lời gọi ở thời điểm biên dịch và thực thi khi chạy.
+**Câu 3.** Vì sao `copyStrict(numbers, integers)` bị từ chối với `List<Number>` và `List<Integer>`, trong khi `copyFlexible(numbers, integers)` lại hợp lệ?  
+**Gợi ý:** So sánh `List<T>` với `List<? super T>` và `List<? extends T>`.
+
+**Câu 4.** Khi nào nên viết `Collections.<String>emptyList()`?  
+**Gợi ý:** Cần chỉ định `String` rõ ràng, đặc biệt khi không có ngữ cảnh đích như trong một số biểu thức khởi tạo biến `var`.
+
+## Ghi nhớ
+
+1. Phương thức generic khai báo `<T>`, `<T, R>`, ...; lời gọi có thể **bỏ qua đối số kiểu** để trình biên dịch suy luận từ các đối số giá trị và ngữ cảnh.
+2. Suy luận là bài toán thỏa **ràng buộc kiểu tại thời điểm biên dịch**, có xét bounds, overload và quan hệ generic; nó không đồng nghĩa với kiểm tra kiểu runtime.
+3. Kiểu kết quả mong đợi giúp suy luận cho nhiều phương thức factory như `Collections.emptyList()`. Java 8 mở rộng target typing, đặc biệt với lambda và lời gọi lồng nhau.
+4. Nếu API cần nhận nhiều kiểu tham số hóa liên quan, thiết kế chữ ký `? extends T` và `? super T` theo chiều đọc/ghi để trình biên dịch có ràng buộc phù hợp.
+5. Chỉ cung cấp đối số kiểu tường minh khi cần làm rõ ý định, ví dụ `Collections.<String>emptyList()`. Ưu tiên chữ ký phương thức và kiểu biến rõ ràng để mã dễ bảo trì.
+
+### Tài liệu tham khảo
+
+- [Java Language Specification — Type Inference, chương 18](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html)
+- [Java Language Specification — Method Invocation Expressions, mục 15.12](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12)
+- [Oracle Java Tutorials — Generic Methods](https://docs.oracle.com/javase/tutorial/java/generics/methods.html)
+- [Oracle Java Tutorials — Type Inference](https://docs.oracle.com/javase/tutorial/java/generics/genTypeInference.html)

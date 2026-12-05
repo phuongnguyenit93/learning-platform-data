@@ -1,604 +1,271 @@
 # Chứng minh bằng phản đảo
 
-Có những mệnh đề dạng “nếu $P$ thì $Q$” mà việc đi thẳng từ $P$ đến $Q$ không thuận tiện. Khi đó, ta có thể bắt đầu từ việc $Q$ không xảy ra và chứng minh rằng $P$ cũng không thể xảy ra.
+Chứng minh bằng phản đảo là phương pháp chứng minh một mệnh đề kéo theo bằng cách chứng minh mệnh đề tương đương với nó. Thay vì bắt đầu từ giả thiết `P` và cố gắng suy ra kết luận `Q`, ta giả sử `Q` sai rồi chứng minh `P` cũng phải sai. Trong logic mệnh đề cổ điển, hai phát biểu `P → Q` và `¬Q → ¬P` tương đương, nên chứng minh được phát biểu thứ hai cũng đủ để kết luận phát biểu ban đầu đúng.
 
-Ví dụ, muốn chứng minh “nếu bình phương một số nguyên là số chẵn thì số đó chẵn”, ta có thể chứng minh “nếu số đó lẻ thì bình phương của nó lẻ”. Hai phát biểu tương đương về mặt logic. Cách đi qua phát biểu thứ hai được gọi là **chứng minh bằng phản đảo**.
+Phương pháp này đặc biệt hữu ích khi phủ định kết luận tạo ra một điều kiện dễ xử lý hơn kết luận ban đầu. Trong toán rời rạc và khoa học máy tính, ta thường dùng phản đảo để chứng minh tính chất số nguyên, quan hệ chia hết, giới hạn của cấu trúc dữ liệu hoặc các mệnh đề về đầu vào và đầu ra của thuật toán.
 
-Phương pháp này hữu ích khi phủ định của kết luận cho ta một cấu trúc dễ sử dụng: số lẻ có dạng $2k+1$, một hàm không đơn ánh có hai đầu vào cụ thể trùng đầu ra, hoặc một chỉ số không nằm bên phải thì nằm ở bên trái hay đúng tại mốc đang xét.
+## 1. Cơ sở logic của phép phản đảo
 
-## 1. Mệnh đề phản đảo là gì?
+Cho hai mệnh đề `P` và `Q`. Mệnh đề kéo theo `P → Q` chỉ sai khi `P` đúng và `Q` sai. Mệnh đề phản đảo của nó là:
 
-Với mệnh đề:
-
-$$
-P\rightarrow Q,
-$$
-
-mệnh đề phản đảo là:
-
-$$
+\[
 \neg Q\rightarrow\neg P.
-$$
+\]
 
-Nó được tạo bằng hai thao tác cùng lúc:
+Mệnh đề phản đảo cũng chỉ sai khi `¬Q` đúng và `¬P` sai, tức là khi `Q` sai và `P` đúng. Đây chính là trường hợp làm `P → Q` sai. Vì hai mệnh đề sai ở cùng một cách gán giá trị, chúng có cùng bảng chân trị:
 
-1. Đổi vị trí tiền đề và kết luận.
-2. Phủ định cả hai.
+| `P` | `Q` | `P → Q` | `¬Q` | `¬P` | `¬Q → ¬P` |
+|---|---|---|---|---|---|
+| Đúng | Đúng | Đúng | Sai | Sai | Đúng |
+| Đúng | Sai | Sai | Đúng | Sai | Sai |
+| Sai | Đúng | Đúng | Sai | Đúng | Đúng |
+| Sai | Sai | Đúng | Đúng | Đúng | Đúng |
 
-Ví dụ:
+Do đó, trong logic cổ điển:
 
-| Mệnh đề ban đầu | Mệnh đề phản đảo |
-|---|---|
-| Nếu $n^2$ chẵn thì $n$ chẵn | Nếu $n$ không chẵn thì $n^2$ không chẵn |
-| Nếu tổng hai số ít nhất là 10 thì có một số ít nhất là 5 | Nếu cả hai số đều nhỏ hơn 5 thì tổng nhỏ hơn 10 |
-| Nếu một phép ghép hàm đơn ánh thì hàm đầu tiên đơn ánh | Nếu hàm đầu tiên không đơn ánh thì phép ghép không đơn ánh |
+\[
+\boxed{P\rightarrow Q\ \equiv\ \neg Q\rightarrow\neg P}
+\]
 
-Trong ví dụ số nguyên, “không chẵn” có thể viết thành “lẻ”. Việc thay bằng một khái niệm cụ thể phải dựa vào miền đang xét, không chỉ dựa vào cách dùng từ.
+Ký hiệu `≡` biểu thị tương đương logic: hai mệnh đề có cùng giá trị chân lý trong mọi cách gán cho các mệnh đề thành phần. Phản đảo không phải là một phỏng đoán hay một mẹo biến đổi; nó là hệ quả của định nghĩa phép kéo theo.
 
-## 2. Vì sao phép phản đảo bảo toàn ý nghĩa?
+## 2. Cấu trúc của một chứng minh phản đảo
 
-Trong logic cổ điển:
+Để chứng minh `P → Q` bằng phản đảo, ta thực hiện bốn bước:
 
-$$
-P\rightarrow Q
-\equiv
-\neg P\lor Q.
-$$
+1. Xác định rõ giả thiết `P` và kết luận `Q`.
+2. Viết phủ định của kết luận là `¬Q`.
+3. Giả sử `¬Q` đúng và dùng định nghĩa, giả thiết về miền hoặc các định lý đã biết để suy ra `¬P`.
+4. Kết luận `¬Q → ¬P` đúng; vì mệnh đề này tương đương với `P → Q`, mệnh đề cần chứng minh cũng đúng.
 
-Mặt khác:
+Có thể trình bày ngắn gọn theo mẫu:
 
-$$
-\neg Q\rightarrow\neg P
-\equiv
-\neg(\neg Q)\lor\neg P
-\equiv
-Q\lor\neg P.
-$$
+```text
+Mục tiêu: P -> Q.
 
-Hai phép tuyển cuối giống nhau theo tính giao hoán. Do đó:
+Chứng minh phản đảo:
+  Giả sử Q sai (¬Q).
+  Từ giả sử và các định nghĩa, suy ra P sai (¬P).
+  Vậy ¬Q -> ¬P đúng.
 
-$$
-(P\rightarrow Q)
-\equiv
-(\neg Q\rightarrow\neg P).
-$$
+Do P -> Q tương đương với ¬Q -> ¬P,
+ta có điều phải chứng minh.
+```
 
-Có thể kiểm tra bằng bảng chân lý:
+Điểm quan trọng là phải phủ định đúng kết luận, sau đó chứng minh được phủ định của tiền đề. Nếu chỉ chứng minh một phát biểu có vẻ gần giống `¬Q → ¬P`, ta chưa hoàn thành lập luận.
 
-| $P$ | $Q$ | $P\rightarrow Q$ | $\neg Q\rightarrow\neg P$ |
-|:---:|:---:|:---:|:---:|
-| Đúng | Đúng | Đúng | Đúng |
-| Đúng | Sai | Sai | Sai |
-| Sai | Đúng | Đúng | Đúng |
-| Sai | Sai | Đúng | Đúng |
+## 3. Ví dụ số học: bình phương chẵn thì số ban đầu chẵn
 
-Cả hai chỉ sai khi $P$ đúng nhưng $Q$ sai. Phản đảo không thay đổi những trường hợp vi phạm; nó chỉ đổi hướng trình bày lập luận.
-
-Vì vậy, khi đã chứng minh mệnh đề phản đảo, ta có thể kết luận mệnh đề ban đầu đúng mà không cần thêm một chứng minh độc lập theo chiều ban đầu.
-
-## 3. Phân biệt với mệnh đề đảo, phủ định và phản chứng
-
-### 3.1. Mệnh đề đảo không phải mệnh đề phản đảo
-
-Các biểu thức sau có vai trò khác nhau:
-
-| Biểu thức | Vai trò | Có luôn tương đương $P\rightarrow Q$ không? |
-|---|---|:---:|
-| $P\rightarrow Q$ | Mệnh đề ban đầu | Có |
-| $\neg Q\rightarrow\neg P$ | Mệnh đề phản đảo | Có |
-| $Q\rightarrow P$ | Mệnh đề đảo | Không |
-| $\neg P\rightarrow\neg Q$ | Phủ định tiền đề rồi kéo theo phủ định kết luận | Không |
-| $P\land\neg Q$ | Phủ định của mệnh đề ban đầu | Không |
-
-Ví dụ, với $n\in\mathbb Z$:
-
-$$
-4\mid n\rightarrow 2\mid n
-$$
-
-đúng, vì số chia hết cho 4 thì chia hết cho 2.
-
-Phản đảo là:
-
-$$
-2\nmid n\rightarrow 4\nmid n,
-$$
-
-cũng đúng.
-
-Nhưng mệnh đề đảo:
-
-$$
-2\mid n\rightarrow 4\mid n
-$$
-
-sai tại $n=2$.
-
-Tương tự, $4\nmid n\rightarrow 2\nmid n$ cũng sai tại $n=2$. Không được chỉ đổi chiều hoặc chỉ phủ định hai vế rồi coi đó là phép biến đổi tương đương.
-
-### 3.2. Phản đảo và phản chứng
-
-Để chứng minh $P\rightarrow Q$:
-
-- **Phản đảo:** giả sử $\neg Q$, rồi chứng minh $\neg P$.
-- **Phản chứng:** giả sử đồng thời $P$ và $\neg Q$, rồi suy ra mâu thuẫn.
-
-Hai cách có quan hệ gần gũi nhưng mục tiêu trực tiếp khác nhau. Một chứng minh phản đảo có thể chứa một bước phản chứng bên trong, chẳng hạn muốn chứng minh $\neg P$ thì tạm giả sử $P$ và dẫn đến mâu thuẫn.
-
-Khi trình bày bài giải, nên ghi rõ mệnh đề đang chứng minh để người đọc biết giả thiết nào được giữ và kết luận nào cần đạt.
-
-## 4. Quy trình thực hiện một chứng minh phản đảo
-
-Với định lý:
-
-$$
-\forall x\in D\;(P(x)\rightarrow Q(x)),
-$$
-
-ta có thể làm theo các bước:
-
-1. **Ghi miền và giả thiết chung.** Ví dụ $x$ là số nguyên, hoặc $f$ là hàm từ $A$ đến $B$.
-2. **Tách $P(x)$ và $Q(x)$.** Tránh để một phần của kết luận bị lẫn vào giả thiết chung.
-3. **Viết đúng phủ định.** Chuyển mục tiêu thành $\neg Q(x)\rightarrow\neg P(x)$.
-4. **Lấy $x$ tùy ý trong miền và giả sử $\neg Q(x)$.**
-5. **Dùng định nghĩa và giả thiết chung để suy ra $\neg P(x)$.**
-6. **Kết luận mệnh đề phản đảo, rồi suy ra định lý ban đầu.**
-
-Mẫu trình bày:
-
-> Ta chứng minh bằng phản đảo. Giữ các giả thiết chung và giả sử $\neg Q(x)$. Từ đó, theo …, suy ra …, tức $\neg P(x)$. Vậy $\neg Q(x)\rightarrow\neg P(x)$. Do tương đương phản đảo, $P(x)\rightarrow Q(x)$.
-
-Biến $x$ phải được chọn tùy ý. Một vài giá trị thỏa phản đảo chỉ là ví dụ, chưa phải chứng minh cho mọi phần tử của miền.
-
-## 5. Ví dụ số học: bình phương chẵn thì số ban đầu chẵn
-
-### 5.1. Phát biểu và phân tích
-
-Cần chứng minh:
-
-$$
-\forall n\in\mathbb Z\;(n^2\text{ chẵn}\rightarrow n\text{ chẵn}).
-$$
+**Mệnh đề:** Với mọi số nguyên `n`, nếu `n²` là số chẵn thì `n` là số chẵn.
 
 Đặt:
 
-$$
-P(n): n^2\text{ chẵn},
-\qquad
-Q(n): n\text{ chẵn}.
-$$
+- `P`: `n²` là số chẵn.
+- `Q`: `n` là số chẵn.
 
-Trên miền số nguyên, phủ định của “chẵn” là “lẻ”. Mệnh đề phản đảo là:
+Ta cần chứng minh `P → Q`. Phản đảo là: nếu `n` không chẵn thì `n²` không chẵn. Vì `n` là số nguyên, `n` không chẵn có nghĩa là `n` lẻ.
 
-$$
-n\text{ lẻ}\rightarrow n^2\text{ lẻ}.
-$$
+Giả sử `n` lẻ. Theo định nghĩa số lẻ, tồn tại số nguyên `k` sao cho:
 
-### 5.2. Chứng minh
-
-Giả sử $n$ là số nguyên lẻ. Theo định nghĩa, tồn tại $k\in\mathbb Z$ sao cho:
-
-$$
+\[
 n=2k+1.
-$$
+\]
 
-Khi đó:
+Bình phương hai vế:
 
-$$
+\[
 \begin{aligned}
-n^2
-&=(2k+1)^2\\
-&=4k^2+4k+1\\
-&=2(2k^2+2k)+1.
+n^2&=(2k+1)^2\\
+   &=4k^2+4k+1\\
+   &=2(2k^2+2k)+1.
 \end{aligned}
-$$
+\]
 
-Vì $2k^2+2k\in\mathbb Z$, biểu thức cuối có dạng $2m+1$ với $m$ nguyên. Do đó $n^2$ lẻ.
+Vì `2k² + 2k` là số nguyên nên `n²` có dạng `2m + 1` với `m` nguyên. Do đó `n²` lẻ, tức là không chẵn. Ta đã chứng minh `¬Q → ¬P`.
 
-Ta đã chứng minh “$n$ lẻ thì $n^2$ lẻ”. Theo phép phản đảo, nếu $n^2$ chẵn thì $n$ chẵn.
+Theo tính tương đương giữa mệnh đề kéo theo và phản đảo, suy ra:
 
-### 5.3. Vì sao cách này thuận tiện?
+\[
+\forall n\in\mathbb{Z},\quad n^2\text{ chẵn}\rightarrow n\text{ chẵn}.
+\]
 
-Giả thiết “$n$ lẻ” cho ngay biểu diễn $n=2k+1$, rồi bình phương và đưa về dạng lẻ.
+Trong ví dụ này, làm việc với giả thiết “`n` lẻ” giúp ta có ngay dạng `2k+1`, từ đó khai triển bình phương rất thuận tiện.
 
-Nếu bắt đầu từ $n^2=2k$, ta vẫn cần thêm một lập luận để suy ra $n$ chẵn. Việc chỉ viết $n=\sqrt{2k}$ không giải quyết được tính chẵn lẻ.
+## 4. Ví dụ về chia hết: nếu tích chia hết cho số nguyên tố thì có thừa số chia hết
 
-Phản đảo giúp chọn một hướng mà định nghĩa của giả thiết cung cấp trực tiếp công cụ cần dùng.
+**Mệnh đề:** Với số nguyên tố `p` và các số nguyên `a`, `b`, nếu `p` chia hết tích `ab` thì `p` chia hết `a` hoặc `p` chia hết `b`.
 
-## 6. Phủ định kết luận có “hoặc” và bất đẳng thức
+Ký hiệu `p | ab` nghĩa là tồn tại số nguyên `k` sao cho `ab = pk`. Kết luận là `p | a ∨ p | b`.
 
-Cần chứng minh với mọi $x,y\in\mathbb R$:
+Đặt:
 
-$$
-x+y\ge 10
+- `P`: `p | ab`.
+- `Q`: `p | a ∨ p | b`.
+
+Phản đảo của mệnh đề là:
+
+\[
+\neg(p\mid a\lor p\mid b)\rightarrow\neg(p\mid ab).
+\]
+
+Theo quy tắc De Morgan, giả thiết phản đảo tương đương với `p ∤ a` và `p ∤ b`. Vì `p` là số nguyên tố, nếu `p` không chia hết `a` thì `a` có nghịch đảo modulo `p`; tương tự, `b` cũng có nghịch đảo modulo `p`. Tích của hai phần tử khả nghịch modulo `p` vẫn khả nghịch, nên không thể đồng dư với 0 modulo `p`. Do đó `p ∤ ab`.
+
+Ta đã chứng minh phản đảo, nên mệnh đề ban đầu đúng. Ví dụ này cho thấy phản đảo có thể kết hợp với tính chất của một cấu trúc toán học như số học modulo.
+
+## 5. Ví dụ trong khoa học máy tính: tổng không âm
+
+Xét một mảng hữu hạn gồm các số thực `a[0], a[1], ..., a[n-1]`. Mệnh đề cần chứng minh là:
+
+> Nếu mọi phần tử của mảng đều không âm thì tổng các phần tử không âm.
+
+Viết bằng logic vị từ, với `n ≥ 0`:
+
+\[
+P:\quad\forall i\;(0\le i<n\rightarrow a_i\ge 0)
+\]
+
+\[
+Q:\quad\sum_{i=0}^{n-1}a_i\ge 0.
+\]
+
+Ta cần chứng minh `P → Q`. Phản đảo là:
+
+\[
+\sum_{i=0}^{n-1}a_i<0
 \quad\rightarrow\quad
-(x\ge 5\lor y\ge 5).
-$$
+\exists i\;(0\le i<n\land a_i<0).
+\]
 
-### 6.1. Viết phản đảo
+Giả sử tổng nhỏ hơn 0. Nếu tất cả phần tử đều không âm thì tổng hữu hạn của chúng phải không âm, mâu thuẫn với giả sử. Vì vậy phải có ít nhất một phần tử âm. Đây chính là `¬P`.
 
-Phủ định kết luận dùng luật De Morgan:
+Lập luận này giúp giải thích một phép kiểm tra trong chương trình: nếu tính tổng của một dãy hữu hạn và nhận được kết quả âm, ta biết chắc rằng có ít nhất một phần tử đầu vào âm. Khi dùng `double`, ví dụ dưới đây giả định các phần tử đều hữu hạn và không phải `NaN`; phép cộng số thực máy có thể làm tròn hoặc tràn, nên cần nêu rõ miền dữ liệu và tính chất số học mà chương trình dựa vào.
 
-$$
-\neg(x\ge 5\lor y\ge 5)
-\equiv
-x<5\land y<5.
-$$
+```java
+static boolean allNonNegative(double[] values) {
+    for (double value : values) {
+        if (!Double.isFinite(value) || value < 0) {
+            return false;
+        }
+    }
+    return true;
+}
 
-Phủ định tiền đề là:
+static double sum(double[] values) {
+    double total = 0.0;
+    for (double value : values) {
+        total += value;
+    }
+    return total;
+}
+```
 
-$$
-\neg(x+y\ge 10)
-\equiv
-x+y<10.
-$$
+Mệnh đề toán học giả định phép cộng trên số thực chính xác. Trong chương trình dùng `double`, sai số dấu phẩy động có thể ảnh hưởng kết quả gần 0; với kiểu số nguyên hữu hạn, tràn số cũng có thể làm sai dấu tổng. Do đó, khi chuyển chứng minh sang mã nguồn, cần nêu giả định về miền giá trị và cách biểu diễn.
 
-Mệnh đề phản đảo:
+## 6. Phản đảo với mệnh đề có lượng từ
 
-$$
-(x<5\land y<5)\rightarrow x+y<10.
-$$
+Trong nhiều bài toán, mệnh đề cần chứng minh có dạng tổng quát:
 
-### 6.2. Chứng minh
+\[
+\forall x\in D,\quad P(x)\rightarrow Q(x).
+\]
 
-Giả sử $x<5$ và $y<5$. Cộng hai bất đẳng thức, được:
+Ta có thể chứng minh bằng phản đảo theo từng phần tử:
 
-$$
-x+y<5+5=10.
-$$
+\[
+\forall x\in D,\quad \neg Q(x)\rightarrow\neg P(x).
+\]
 
-Vậy phản đảo đúng, nên mệnh đề ban đầu đúng.
+Quy trình là lấy một `x` tùy ý trong miền `D`, giả sử `Q(x)` sai, rồi suy ra `P(x)` sai. Vì `x` được chọn tùy ý, kết quả đúng với mọi phần tử trong `D`.
 
-### 6.3. Kiểm tra dấu và phép nối
+Ví dụ, mệnh đề “với mọi số nguyên `n`, nếu `n` chia hết cho 6 thì `n` chia hết cho 3” có phản đảo: “với mọi số nguyên `n`, nếu `n` không chia hết cho 3 thì `n` không chia hết cho 6”. Khi chứng minh, ta lấy một `n` tùy ý và dùng định nghĩa chia hết để lập luận.
 
-Phủ định của $x\ge 5$ là $x<5$, không phải $x\le 5$. Giá trị biên $x=5$ giúp phát hiện sự khác biệt.
+Với mệnh đề có nhiều lượng từ, cần phủ định toàn bộ kết luận một cách chính xác. Ví dụ:
 
-Phủ định của “$x\ge5$ hoặc $y\ge5$” là “$x<5$ và $y<5$”. Nếu dùng “hoặc” ở giả thiết phản đảo, mệnh đề mới sẽ sai: $x=4$, $y=100$ có ít nhất một số nhỏ hơn 5 nhưng tổng không nhỏ hơn 10.
+\[
+\neg\forall x\,P(x)\equiv\exists x\,\neg P(x),
+\]
 
-## 7. Ví dụ chia hết có phân chia trường hợp
+và
 
-Cần chứng minh:
+\[
+\neg\exists y\,Q(y)\equiv\forall y\,\neg Q(y).
+\]
 
-$$
-\forall n\in\mathbb Z\;(3\mid n^2\rightarrow 3\mid n).
-$$
+Không được thay `¬∀x P(x)` bằng `∀x ¬P(x)`: câu thứ nhất nói có ít nhất một phản ví dụ; câu thứ hai nói mọi phần tử đều không có tính chất đó. Hai ý nghĩa khác nhau.
 
-Ký hiệu $3\mid n$ nghĩa là tồn tại $k\in\mathbb Z$ sao cho $n=3k$.
+## 7. Phản đảo khác gì với chứng minh phản chứng?
 
-Phản đảo cần chứng minh là:
+Hai phương pháp có liên hệ gần gũi nhưng cần phân biệt mục tiêu lập luận.
 
-$$
-3\nmid n\rightarrow 3\nmid n^2.
-$$
-
-Theo phép chia có dư cho 3, mọi số nguyên có đúng một trong ba dạng:
-
-$$
-3k,\qquad 3k+1,\qquad 3k+2,
-\qquad k\in\mathbb Z.
-$$
-
-Giả sử $3\nmid n$. Ta còn hai trường hợp.
-
-**Trường hợp 1:** $n=3k+1$. Khi đó:
-
-$$
-n^2=9k^2+6k+1=3(3k^2+2k)+1.
-$$
-
-Vậy $n^2$ có dư 1 khi chia cho 3, nên không chia hết cho 3.
-
-**Trường hợp 2:** $n=3k+2$. Khi đó:
-
-$$
-n^2=9k^2+12k+4=3(3k^2+4k+1)+1.
-$$
-
-Một lần nữa, $n^2$ có dư 1 khi chia cho 3.
-
-Cả hai trường hợp đều cho $3\nmid n^2$. Mệnh đề phản đảo đúng, nên $3\mid n^2$ kéo theo $3\mid n$.
-
-Lập luận bao phủ cả số nguyên âm vì số thương $k$ được phép là số nguyên bất kỳ. Chỉ xét dạng $3k+1$ sẽ bỏ sót các số có dư 2; một chứng minh có phân chia trường hợp phải giải quyết hết những trường hợp được giả thiết cho phép.
-
-## 8. Phủ định một tính chất có lượng từ
-
-Khi $P$ hoặc $Q$ chứa lượng từ, không thể chỉ thêm chữ “không” rồi bỏ qua cấu trúc bên trong.
-
-Các quy tắc cơ bản là:
-
-$$
-\neg\forall x\,A(x)
-\equiv
-\exists x\,\neg A(x),
-$$
-
-$$
-\neg\exists x\,A(x)
-\equiv
-\forall x\,\neg A(x),
-$$
-
-$$
-\neg(A\land B)\equiv\neg A\lor\neg B,
-\qquad
-\neg(A\lor B)\equiv\neg A\land\neg B.
-$$
-
-Ví dụ, “mọi đầu vào đều có đầu ra hợp lệ” có dạng:
-
-$$
-\forall x\in D\;Valid(f(x)).
-$$
-
-Phủ định của nó là:
-
-$$
-\exists x\in D\;\neg Valid(f(x)).
-$$
-
-Nó nói có ít nhất một đầu vào vi phạm, không nói mọi đầu vào đều vi phạm.
-
-Với một định lý phổ quát:
-
-$$
-\forall x\in D\;(P(x)\rightarrow Q(x)),
-$$
-
-dạng phản đảo tương đương là:
-
-$$
-\forall x\in D\;(\neg Q(x)\rightarrow\neg P(x)).
-$$
-
-Còn phủ định của toàn bộ định lý là:
-
-$$
-\exists x\in D\;(P(x)\land\neg Q(x)).
-$$
-
-Phản đảo vẫn là một phát biểu tương đương cần chứng minh. Phủ định toàn bộ định lý mô tả cách tìm phản ví dụ để bác bỏ nó.
-
-## 9. Ứng dụng với hàm: tính đơn ánh của phép ghép
-
-### 9.1. Phát biểu
-
-Cho hai hàm:
-
-$$
-f:A\to B,
-\qquad
-g:B\to C.
-$$
-
-Phép ghép $g\circ f:A\to C$ được định nghĩa bởi:
-
-$$
-(g\circ f)(x)=g(f(x)).
-$$
-
-Cần chứng minh:
-
-> Nếu $g\circ f$ đơn ánh thì $f$ đơn ánh.
-
-Một hàm $f$ đơn ánh khi:
-
-$$
-\forall a\forall b\in A\;
-(f(a)=f(b)\rightarrow a=b).
-$$
-
-Phủ định của tính đơn ánh là:
-
-$$
-\exists a\exists b\in A\;
-(a\ne b\land f(a)=f(b)).
-$$
-
-Nghĩa là có hai đầu vào phân biệt bị ánh xạ vào cùng một đầu ra.
-
-### 9.2. Chứng minh bằng phản đảo
-
-Mệnh đề phản đảo:
-
-> Nếu $f$ không đơn ánh thì $g\circ f$ không đơn ánh.
-
-Giả sử $f$ không đơn ánh. Khi đó có $a,b\in A$ sao cho:
-
-$$
-a\ne b,
-\qquad f(a)=f(b).
-$$
-
-Áp dụng cùng hàm $g$ vào hai giá trị bằng nhau:
-
-$$
-g(f(a))=g(f(b)).
-$$
-
-Theo định nghĩa phép ghép:
-
-$$
-(g\circ f)(a)=(g\circ f)(b).
-$$
-
-Vì $a\ne b$, đây là hai nhân chứng cho thấy $g\circ f$ không đơn ánh.
-
-Vậy mệnh đề phản đảo đúng. Suy ra nếu $g\circ f$ đơn ánh thì $f$ đơn ánh.
-
-### 9.3. Ý nghĩa trong xử lý dữ liệu
-
-Có thể hình dung $f$ là bước chuyển đổi dữ liệu đầu vào thành một biểu diễn trung gian, còn $g$ là bước xử lý tiếp theo.
-
-Nếu hai đầu vào khác nhau đã bị $f$ gộp thành cùng một giá trị, một hàm $g$ chỉ nhận giá trị trung gian đó sẽ cho cùng kết quả ở cả hai trường hợp. Bước sau không thể phân biệt lại hai đầu vào chỉ từ cùng một giá trị nhận được.
-
-Lập luận này dựa vào giả thiết $g$ thật sự là hàm của đầu vào đã nêu. Nếu một chương trình còn đọc trạng thái ngoài hoặc nhận thêm thông tin, phải đưa các yếu tố đó vào mô hình trước khi áp dụng định lý.
-
-## 10. Ứng dụng vào bước loại bỏ của tìm kiếm nhị phân
-
-Cho mảng $A$ có $n$ phần tử, được sắp tăng không giảm:
-
-$$
-\forall i,j\in\{0,\ldots,n-1\}\;
-(i\le j\rightarrow A[i]\le A[j]).
-$$
-
-Giả sử đang xét chỉ số giữa $m$, và $j$ là một chỉ số chứa giá trị cần tìm $t$:
-
-$$
-A[j]=t.
-$$
-
-Các chỉ số $j,m$ đều nằm trong miền chỉ số hợp lệ.
-
-### 10.1. Nếu t lớn hơn A[m], vị trí của t phải ở bên phải
-
-Cần chứng minh:
-
-$$
-t>A[m]\rightarrow j>m.
-$$
-
-Giữ các giả thiết mảng đã sắp xếp và $A[j]=t$, ta chứng minh phản đảo:
-
-$$
-j\le m\rightarrow t\le A[m].
-$$
-
-Thật vậy, nếu $j\le m$, tính sắp xếp cho:
-
-$$
-A[j]\le A[m].
-$$
-
-Vì $A[j]=t$, suy ra $t\le A[m]$. Đây chính là phủ định của $t>A[m]$.
-
-Vậy nếu $t>A[m]$, không chỉ số nào ở đoạn từ 0 đến $m$ có thể chứa $t$. Thuật toán có thể loại phần ấy khỏi vùng tìm kiếm.
-
-### 10.2. Nếu t nhỏ hơn A[m], vị trí của t phải ở bên trái
-
-Tương tự, cần chứng minh:
-
-$$
-t<A[m]\rightarrow j<m.
-$$
-
-Phản đảo là:
-
-$$
-j\ge m\rightarrow t\ge A[m].
-$$
-
-Nếu $j\ge m$, tính sắp xếp cho $A[j]\ge A[m]$, và do $A[j]=t$, ta có kết luận.
-
-Đây là lập luận cục bộ giải thích vì sao mỗi bước loại bỏ giữ lại mọi vị trí có thể chứa giá trị cần tìm. Một chứng minh đầy đủ cho thuật toán còn cần nêu vùng tìm kiếm, bất biến qua vòng lặp và sự thu hẹp dẫn đến kết thúc.
-
-### 10.3. Giả thiết sắp xếp phải được giữ
-
-Nếu bỏ giả thiết sắp xếp, $j\le m$ không còn kéo theo $A[j]\le A[m]$. Ví dụ, với mảng `[9, 2, 5]`, chọn $m=1$ và $t=9$. Ta có $t>A[m]$ nhưng vị trí của $t$ là $j=0<m$.
-
-Phản đảo không cho phép bỏ các giả thiết chung. Nó chỉ thay thế một kéo theo bằng một kéo theo tương đương trong cùng bối cảnh.
-
-## 11. Khi nào nên chọn phản đảo?
-
-Phương pháp thường thuận tiện khi:
-
-- Phủ định kết luận có một dạng biểu diễn rõ, như số nguyên không chẵn thì có dạng $2k+1$.
-- Kết luận là một phép “hoặc”, khiến phủ định trở thành hai điều kiện đồng thời dễ kết hợp.
-- Phủ định của tính chất phổ quát tạo ra nhân chứng cụ thể, như hai đầu vào vi phạm tính đơn ánh.
-- Có một tính chất nền dễ dùng theo chiều ngược với phát biểu cần chứng minh, như tính đơn điệu của mảng đã sắp xếp.
-
-Một cách lựa chọn là viết cả hai mục tiêu:
-
-$$
-P\Rightarrow Q
-\qquad\text{và}\qquad
-\neg Q\Rightarrow\neg P,
-$$
-
-rồi xem bên nào cho giả thiết dễ khai thác hơn và cần ít bước phụ hơn.
-
-Nếu chứng minh trực tiếp đã ngắn, không cần chuyển qua phản đảo chỉ để thay hình thức. Giá trị của phương pháp nằm ở việc chọn đúng thông tin khởi đầu cho lập luận.
-
-## 12. Những lỗi cần tránh
-
-| Lỗi | Vì sao không hợp lệ? | Cách sửa |
+| Phương pháp | Cách bắt đầu | Điều cần đạt |
 |---|---|---|
-| Chứng minh $Q\rightarrow P$ | Đây là mệnh đề đảo, không tương đương nói chung | Viết rõ $\neg Q\rightarrow\neg P$ |
-| Chứng minh $\neg P\rightarrow\neg Q$ | Chỉ phủ định hai vế chưa phải phản đảo | Đổi cả vị trí hai vế |
-| Giả sử $\neg Q$ nhưng lại tìm cách suy ra $Q$ | Mục tiêu trực tiếp của phản đảo là $\neg P$ | Ghi mục tiêu trước khi biến đổi |
-| Phủ định “hoặc” vẫn giữ “hoặc” | Sai luật De Morgan | Đổi thành phép “và” giữa các phủ định |
-| Phủ định $x\ge a$ thành $x\le a$ | Sai ở điểm biên $x=a$ | Dùng $x<a$ |
-| Phủ định “mọi” thành “mọi đều không” | Thay đổi lượng từ không đúng | Dùng “có ít nhất một đối tượng không thỏa” |
-| Bỏ giả thiết miền hoặc giả thiết chung | Có thể áp dụng một định nghĩa ngoài phạm vi hợp lệ | Giữ toàn bộ bối cảnh khi chuyển sang phản đảo |
-| Chỉ xét một vài trường hợp thuận lợi | Chưa bao phủ các đối tượng tùy ý | Chứng minh tổng quát hoặc chia hết mọi trường hợp |
+| Chứng minh trực tiếp `P → Q` | Giả sử `P` đúng | Suy ra `Q` |
+| Chứng minh phản đảo | Giả sử `¬Q` đúng | Suy ra `¬P` |
+| Chứng minh phản chứng cho `P → Q` | Giả sử `P` và `¬Q` cùng đúng | Suy ra mâu thuẫn |
 
-Phương pháp cũng không biến một phát biểu sai thành đúng. Chẳng hạn, trên số thực:
+Khi chứng minh phản đảo, mục tiêu trung gian là một mệnh đề kéo theo tương đương `¬Q → ¬P`. Khi chứng minh phản chứng cho `P → Q`, ta giả sử đồng thời tiền đề đúng và kết luận sai, rồi chứng minh tổ hợp đó không thể xảy ra.
 
-$$
-x^2\ge 1\rightarrow x\ge 1
-$$
+Trong logic cổ điển, hai cách trình bày sau có thể dẫn đến cùng một chuỗi lập luận: giả sử `¬Q`; để chứng minh `¬P`, giả sử tiếp `P` và suy ra mâu thuẫn. Sau đó kết luận `¬P`, tức là hoàn thành phản đảo. Tuy vậy, việc gọi đúng tên phương pháp giúp người đọc biết rõ mục tiêu đang được chứng minh.
 
-sai tại $x=-1$. Phản đảo của nó là:
+## 8. Khi nào nên dùng chứng minh phản đảo?
 
-$$
-x<1\rightarrow x^2<1,
-$$
+Phản đảo thường thuận tiện khi:
 
-cũng sai tại $x=-1$. Tính tương đương bảo đảm cả hai cùng đúng hoặc cùng sai, không bảo đảm một phát biểu bất kỳ sẽ chứng minh được.
+- Phủ định kết luận tạo ra một dạng dễ sử dụng hơn kết luận ban đầu, chẳng hạn “không chẵn” tương đương “lẻ” trên số nguyên.
+- Giả sử kết luận sai giúp khai thác một định nghĩa, như không chia hết, không tồn tại hoặc không có phần tử thỏa mãn.
+- Mệnh đề phủ định của tiền đề có cấu trúc dễ chứng minh hơn tiền đề ban đầu.
+- Bài toán có một định lý đã biết ở dạng phản đảo hoặc có thể áp dụng trực tiếp khi biết kết luận không xảy ra.
 
-## 13. Bài tập tự kiểm tra
+Không nhất thiết phải dùng phản đảo cho mọi mệnh đề kéo theo. Nếu từ `P` có thể suy ra `Q` ngay bằng định nghĩa hoặc phép biến đổi đơn giản, chứng minh trực tiếp thường ngắn và dễ đọc hơn. Nên chọn cách chứng minh làm rõ nhất mối liên hệ giữa giả thiết và kết luận.
 
-### Bài 1: Viết đúng phản đảo
+## 9. Những lỗi thường gặp
 
-Với $n\in\mathbb Z$, hãy viết phản đảo của:
+**Phủ định sai kết luận.** Nếu `Q` là “`a > 0`”, phủ định phải là `a ≤ 0`, không phải `a < 0`. Nếu `Q` là “`A` và `B`”, phủ định là “không `A` hoặc không `B`”.
 
-> Nếu $n^2$ lẻ thì $n$ lẻ.
+**Chứng minh nhầm mệnh đề đảo.** Từ `P → Q`, phản đảo là `¬Q → ¬P`; mệnh đề đảo `Q → P` không tương đương nói chung. Đổi chỗ mà không phủ định là một lỗi logic.
 
-**Gợi ý đáp án:** nếu $n$ chẵn thì $n^2$ chẵn. Giả sử $n=2k$; khi đó $n^2=4k^2=2(2k^2)$ là số chẵn.
+**Chưa chứng minh được phủ định của tiền đề.** Giả sử `¬Q` rồi chỉ đưa ra một nhận xét liên quan đến `P` chưa đủ. Cần suy luận rõ ràng đến `¬P`.
 
-### Bài 2: Tích hai số nguyên lẻ
+**Không nêu miền xác định.** “Không chẵn thì lẻ” đúng với số nguyên, nhưng không phải mọi miền số đều được chia thành hai loại chẵn và lẻ. Mỗi chứng minh phải nêu đúng miền của biến.
 
-Chứng minh bằng phản đảo:
+**Dùng giả thiết ẩn.** Khi dùng định lý về số nguyên tố, tính chất thứ tự hoặc phép toán, phải bảo đảm các điều kiện của định lý được thỏa mãn.
 
-> Nếu $ab$ lẻ thì cả $a$ và $b$ đều lẻ.
+**Bỏ qua giới hạn biểu diễn khi áp dụng vào chương trình.** Chứng minh trên số nguyên hoặc số thực toán học không tự động chứng minh phép tính trong `int` hoặc `double` có cùng kết quả. Cần xem xét tràn số, làm tròn và miền đầu vào.
 
-**Gợi ý đáp án:** phủ định của “cả $a$ và $b$ lẻ” là “$a$ chẵn hoặc $b$ chẵn”. Nếu $a=2k$, thì $ab=2(kb)$ chẵn. Nếu $b=2k$, thì $ab=2(ak)$ chẵn. Vậy nếu có một thừa số chẵn thì tích không lẻ; suy ra phát biểu ban đầu.
+## 10. Quy trình tự kiểm tra một chứng minh phản đảo
 
-### Bài 3: Tổng của ba số thực
+Sau khi viết xong, hãy kiểm tra:
 
-Chứng minh:
+1. Mệnh đề gốc có được viết đúng dạng `P → Q` không?
+2. Phủ định `¬Q` có thực sự là phủ định đầy đủ của kết luận không?
+3. Các giả thiết về miền xác định và điều kiện áp dụng đã được nêu chưa?
+4. Từ `¬Q`, từng bước suy luận có dẫn đến `¬P` không?
+5. Có sử dụng một kết luận tương đương với điều đang cần chứng minh theo cách vòng quanh không?
+6. Kết luận đã nêu rõ vì sao `¬Q → ¬P` kéo theo `P → Q` chưa?
+7. Nếu chuyển sang chương trình, kiểu dữ liệu và phép toán có bảo toàn các giả định toán học không?
 
-$$
-x+y+z\ge 12
-\rightarrow
-(x\ge 4\lor y\ge 4\lor z\ge 4).
-$$
+Một chứng minh tốt phải cho người đọc thấy rõ giả thiết nào được sử dụng ở mỗi bước, chứ không chỉ đưa ra kết luận cuối cùng.
 
-**Gợi ý đáp án:** giả sử $x<4$, $y<4$, $z<4$. Cộng ba bất đẳng thức được $x+y+z<12$. Đây là phản đảo cần chứng minh.
+## 11. Tự kiểm tra
 
-### Bài 4: Phân biệt phản đảo với mệnh đề đảo
+1. Viết phản đảo của mệnh đề: “Nếu `n` chia hết cho 10 thì `n` chia hết cho 5”, với `n` là số nguyên.
+2. Chứng minh bằng phản đảo: nếu `n²` là số lẻ thì `n` là số lẻ.
+3. Phủ định mệnh đề “Mọi phần tử trong mảng đều không âm” bằng logic vị từ.
+4. Nếu tổng của một dãy hữu hạn các số thực âm, có thể kết luận điều gì về các phần tử của dãy? Hãy trình bày theo phản đảo.
+5. Phân biệt mục tiêu của chứng minh phản đảo và chứng minh phản chứng cho một mệnh đề `P → Q`.
+6. Vì sao cần nêu miền xác định khi chứng minh “không chẵn thì lẻ”?
+7. Khi cài đặt phép cộng bằng kiểu số nguyên hữu hạn, giả thiết nào cần kiểm tra trước khi dùng chứng minh về tổng không âm?
 
-Một người muốn chứng minh “nếu $n$ chia hết cho 6 thì $n$ chia hết cho 3” nhưng lại bắt đầu bằng “giả sử $n=3k$, ta chứng minh $n$ chia hết cho 6”. Người đó đang chứng minh mệnh đề nào?
+**Gợi ý trả lời:**
 
-**Gợi ý đáp án:** đó là mệnh đề đảo, và nó sai tại $n=3$. Phản đảo đúng phải là: nếu $n$ không chia hết cho 3 thì $n$ không chia hết cho 6.
+1. Nếu `n` không chia hết cho 5 thì `n` không chia hết cho 10.
+2. Giả sử `n` chẵn, viết `n = 2k`. Khi đó `n² = 4k² = 2(2k²)` chẵn. Đây là phản đảo của mệnh đề cần chứng minh.
+3. Tồn tại ít nhất một chỉ số hợp lệ `i` sao cho `a[i] < 0`.
+4. Ít nhất một phần tử phải âm; nếu mọi phần tử đều không âm thì tổng của chúng không thể âm.
+5. Phản đảo giả sử `¬Q` và suy ra `¬P`; phản chứng giả sử đồng thời `P` và `¬Q`, rồi suy ra mâu thuẫn.
+6. Vì tính chẵn lẻ được định nghĩa cho số nguyên; trên miền số thực, phát biểu đó không có cùng ý nghĩa.
+7. Cần bảo đảm tổng trung gian không tràn số và phép tính thực thi giữ được quan hệ thứ tự, dấu của các giá trị.
 
-### Bài 5: Bảo toàn khác biệt qua một hàm
+## Kết luận
 
-Cho một hàm $f:A\to B$. Chứng minh:
-
-$$
-f(a)\ne f(b)\rightarrow a\ne b.
-$$
-
-**Gợi ý đáp án:** phản đảo là $a=b\rightarrow f(a)=f(b)$, đúng vì cùng một đầu vào của hàm cho cùng một đầu ra. Phát biểu này không yêu cầu $f$ đơn ánh. Chiều $a\ne b\rightarrow f(a)\ne f(b)$ mới là tính chất cần giả thiết đơn ánh.
-
-## 14. Cách tự đọc lại một chứng minh phản đảo
-
-Trước khi kết luận, có thể đối chiếu bốn câu hỏi:
-
-1. Mệnh đề đang chứng minh có đúng dạng $\neg Q\rightarrow\neg P$ của phát biểu gốc không?
-2. Các phủ định, lượng từ và dấu bất đẳng thức đã được chuyển chính xác chưa?
-3. Lập luận có dùng một đối tượng tùy ý và bao phủ mọi trường hợp mà giả thiết cho phép không?
-4. Mọi giả thiết chung, như miền số nguyên, kiểu hàm hoặc tính sắp xếp, có được giữ nguyên không?
-
-Chứng minh phản đảo chuyển câu hỏi “vì sao $P$ bảo đảm $Q$?” thành “vì sao không có $Q$ thì không thể có $P$?”. Sự tương đương logic cho phép chọn hướng thuận tiện, còn tính chặt chẽ phụ thuộc vào cách viết phủ định và cách sử dụng đầy đủ các giả thiết.
+Chứng minh bằng phản đảo dựa trên tương đương logic `P → Q` và `¬Q → ¬P`. Phương pháp yêu cầu phủ định kết luận, giả sử phủ định đó đúng và suy ra phủ định của tiền đề. Nó hữu ích khi giả thiết phản đảo dễ khai thác hơn giả thiết ban đầu, đặc biệt trong chứng minh về số nguyên, chia hết, cấu trúc dữ liệu và tính chất của thuật toán. Để chứng minh chặt chẽ, cần xác định đúng miền, phủ định chính xác, trình bày từng bước suy luận và kiểm tra các giả định khi chuyển kết quả toán học sang chương trình.

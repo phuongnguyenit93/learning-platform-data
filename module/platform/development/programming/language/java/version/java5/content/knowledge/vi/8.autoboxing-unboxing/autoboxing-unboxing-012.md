@@ -1,254 +1,361 @@
 # Chi phí cấp phát và unboxing trong vòng lặp
 
-## 1. Chi phí nằm ở những phép chuyển nào?
+Trong Java, kiểu nguyên thủy như `int` lưu giá trị số trực tiếp, còn `Integer` là một kiểu tham chiếu bao bọc giá trị `int`. Từ Java 5, **autoboxing** cho phép chuyển `int` sang `Integer` một cách ngầm định; **unboxing** chuyển `Integer` về `int`. Tính năng này vẫn được dùng rộng rãi trong Java hiện đại, đặc biệt khi làm việc với generic collections như `List<Integer>` hoặc `Map<Integer, Long>`.
 
-Autoboxing làm cú pháp sử dụng số trong API đối tượng ngắn hơn, nhưng một vòng lặp vẫn có thể phải đi qua các bước chuyển giữa giá trị nguyên thủy và wrapper. Khi số lượt lặp lớn, cần phân biệt chi phí tính toán, lấy dữ liệu, mở hộp và giữ các đối tượng wrapper.
+Trong vòng lặp chạy nhiều lần, một phép chuyển đổi trông vô hại có thể dẫn đến thao tác tạo đối tượng, truy cập bộ nhớ gián tiếp hoặc áp lực lên bộ gom rác (GC). Tuy nhiên, **không được mặc định rằng mỗi lần boxing đều cấp phát một đối tượng mới**: `Integer.valueOf` có cơ chế cache và JIT có thể loại bỏ một số cấp phát. Cần phân biệt thao tác được viết trong mã nguồn với chi phí thực sự sau khi JVM tối ưu.
+
+**Phạm vi phiên bản:** autoboxing và unboxing có từ Java 5; một số API bổ trợ trong bài như `IntStream` (Java 8) và `List.of` (Java 9) được dùng để minh họa cách áp dụng kiến thức này trên Java hiện đại.
+
+## 1. Nhận diện boxing và unboxing trong vòng lặp
+
+Xét cách cộng các phần tử của một mảng `int[]`:
+
+```java
+int[] numbers = {10, 20, 30};
+
+long sum = 0;
+for (int number : numbers) {
+    sum += number;
+}
+System.out.println(sum); // 60
+```
+
+Ở đây, cả `number` và biến tích lũy `sum` đều là kiểu nguyên thủy. Phép cộng không cần tạo `Integer` hoặc gọi `intValue()`.
+
+Thay `sum` bằng `Integer` làm thay đổi các phép chuyển đổi ngầm định:
+
+```java
+int[] numbers = {10, 20, 30};
+
+Integer sum = 0;
+for (int number : numbers) {
+    sum += number;
+}
+System.out.println(sum); // 60
+```
+
+Về mặt ngữ nghĩa, câu lệnh `sum += number` tương đương gần đúng với:
+
+```java
+Integer sum = Integer.valueOf(0); // boxing
+for (int number : numbers) {
+    int oldValue = sum.intValue();             // unboxing
+    int newValue = oldValue + number;          // cộng int
+    sum = Integer.valueOf(newValue);           // boxing trở lại
+}
+```
+
+Chuỗi chuyển đổi lặp lại theo từng phần tử:
+
+```text
+Integer sum
+    |
+    | unboxing: intValue()
+    v
+  int + number
+    |
+    | boxing: Integer.valueOf(...)
+    v
+Integer sum (cho lần lặp kế tiếp)
+```
+
+Trong ví dụ ngắn, kết quả vẫn đúng và khác biệt thường không đáng kể. Trong đường xử lý hàng triệu bản ghi, kiểu của biến tích lũy có thể ảnh hưởng đến CPU, bộ nhớ và GC.
+
+**Nguyên tắc thực hành:** nếu biến dùng để đếm, tính tổng hoặc cập nhật số học và không cần biểu diễn `null`, hãy ưu tiên `int`, `long`, `double` hoặc kiểu nguyên thủy tương ứng.
+
+## 2. Chi phí nào có thể phát sinh?
+
+| Thao tác | Điều xảy ra về mặt ngữ nghĩa | Tác động có thể có |
+| --- | --- | --- |
+| `int x = 10;` | Dùng giá trị nguyên thủy | Không cần đối tượng wrapper |
+| `Integer x = 10;` | Boxing qua `Integer.valueOf(10)` | Thường lấy đối tượng trong cache; không kết luận có cấp phát mới |
+| `Integer x = largeValue;` | Boxing qua `Integer.valueOf(largeValue)` | Có thể tạo wrapper nếu giá trị không được cache và JIT không loại bỏ cấp phát |
+| `int x = boxedValue;` | Unboxing qua `intValue()` | Cần đọc giá trị từ wrapper; ném `NullPointerException` nếu tham chiếu bằng `null` |
+| `boxedSum += x;` | Unboxing, cộng, boxing lại | Chuyển đổi lặp lại; có thể kéo theo cấp phát và GC |
+
+### 2.1. Chi phí cấp phát và gom rác
+
+Khi một giá trị được boxing thành đối tượng mới, JVM phải bố trí bộ nhớ cho đối tượng đó. Các wrapper tồn tại trong thời gian ngắn có thể tăng lưu lượng cấp phát và khiến GC phải xử lý nhiều đối tượng hơn. Tác động phụ thuộc vào tốc độ xử lý, bộ thu gom rác, cấu hình heap và khả năng tối ưu của JIT.
+
+`Integer.valueOf(int)` bắt buộc cache ít nhất các giá trị từ **-128 đến 127** theo đặc tả Java; các triển khai có thể cache thêm. Vì vậy, vòng lặp dùng toàn các giá trị nhỏ có thể cho số liệu cấp phát rất khác với vòng lặp dùng giá trị lớn. Không nên dựa vào cache để thiết kế thuật toán hoặc đo hiệu năng.
+
+JIT của JVM hiện đại cũng có thể thực hiện **escape analysis** và **scalar replacement** để loại bỏ những đối tượng không cần tồn tại độc lập. Chẳng hạn, `Integer` chỉ dùng làm biến trung gian nội bộ đôi khi được tối ưu thành các phép toán nguyên thủy. Nhưng đây là khả năng tối ưu theo ngữ cảnh, không phải bảo đảm của ngôn ngữ Java. Đối tượng được lưu vào collection, trả ra ngoài phạm vi đang tối ưu hoặc đi qua đoạn mã khó phân tích có thể vẫn cần cấp phát.
+
+### 2.2. Chi phí truy cập bộ nhớ
+
+Xét hai cấu trúc sau:
+
+```java
+int[] primitiveValues = {100, 200, 300};
+Integer[] boxedValues = {100, 200, 300};
+```
+
+- `int[]` chứa trực tiếp các giá trị `int` trong cùng một mảng.
+- `Integer[]` chứa các **tham chiếu** đến `Integer`; các đối tượng wrapper thường nằm ở vị trí bộ nhớ riêng.
+
+Khi duyệt tuần tự, `int[]` thường có lợi thế về mức sử dụng bộ nhớ và tính liên tục của dữ liệu. `Integer[]` có thể tạo nhiều lần truy cập gián tiếp, giảm hiệu quả cache CPU. Kích thước chính xác của đối tượng, tham chiếu và mảng phụ thuộc JVM, căn chỉnh bộ nhớ và cấu hình compressed references, vì thế không nên ấn định một con số byte cho mọi hệ thống.
+
+### 2.3. Unboxing không đồng nghĩa với cấp phát
+
+Bản thân phép `Integer -> int` **không tạo wrapper mới**. Chi phí chính là lấy giá trị, khả năng truy cập gián tiếp và kiểm tra `null`. Chi phí cấp phát trong vòng lặp thường đến từ việc **boxing lại**, tạo phần tử wrapper hoặc xây dựng cấu trúc lưu trữ đối tượng.
 
 Ví dụ:
 
 ```java
-Long total = 0L;
-for (Integer value : values) {
-    total += value;
+List<Integer> values = List.of(10, 20, 30);
+long total = 0;
+
+for (int value : values) { // mỗi phần tử Integer được unbox sang int
+    total += value;        // total vẫn là long nguyên thủy
 }
 ```
 
-`values` ở đây là `List<Integer>`. Mỗi phép cập nhật có các bước ý nghĩa: mở hộp `total`, mở hộp `value`, cộng theo kiểu số phù hợp, boxing kết quả và lưu lại biến `total`.
+Vòng lặp này có unboxing trên mỗi phần tử nhưng không boxing biến tích lũy. Những đối tượng `Integer` trong `values` đã được tạo trước khi bắt đầu duyệt.
 
-Vì `Long` bất biến, câu lệnh không sửa giá trị bên trong đối tượng `Long` cũ. Nó cập nhật biến tham chiếu tới biểu diễn wrapper của kết quả.
+## 3. Những bẫy thường gặp
 
-Tuy nhiên, không được kết luận ngay rằng “mỗi lượt chắc chắn cấp phát một đối tượng trên heap”. Số phép chuyển thấy ở mã nguồn, cách biên dịch bytecode và lượng cấp phát vật lý sau tối ưu JVM là ba lớp cần được kiểm tra riêng.
+### 3.1. Dùng wrapper làm biến đếm hoặc biến tổng
 
-Bài này dùng cú pháp Java hiện hành, chạy ví dụ bằng JDK 17 trở lên và không giả định một tốc độ cố định cho boxing trên mọi JVM.
+```java
+// Không phù hợp cho vòng lặp tính toán lớn:
+Integer count = 0;
+for (int i = 0; i < 1_000_000; i++) {
+    count++; // unbox -> cộng -> box
+}
 
-## 2. Dùng bộ tích lũy nguyên thủy để tránh boxing kết quả lặp lại
+// Phù hợp hơn:
+int countPrimitive = 0;
+for (int i = 0; i < 1_000_000; i++) {
+    countPrimitive++;
+}
+```
 
-Đổi bộ tích lũy thành `long`:
+Lỗi thiết kế ở đây là wrapper không đem lại lợi ích: biến đếm không cần `null`, cũng không cần đi qua API nhận `Integer` trong mỗi lần lặp.
+
+### 3.2. Unboxing giá trị `null`
+
+```java
+List<Integer> values = new ArrayList<>();
+values.add(3);
+values.add(null);
+values.add(5);
+
+int total = 0;
+for (int value : values) {
+    total += value; // NullPointerException tại phần tử null
+}
+```
+
+Việc khai báo `int value` buộc JVM unbox từng phần tử `Integer`. Khi cần xử lý `null`, hãy nêu rõ quy tắc nghiệp vụ:
+
+```java
+long total = 0;
+for (Integer value : values) {
+    if (value == null) {
+        continue; // Chỉ dùng nếu nghiệp vụ cho phép bỏ qua giá trị thiếu
+    }
+    total += value; // unbox sau khi đã kiểm tra null
+}
+```
+
+Nếu `null` là dữ liệu sai, lựa chọn phù hợp hơn là từ chối đầu vào hoặc báo lỗi có thông điệp rõ ràng thay vì âm thầm bỏ qua.
+
+### 3.3. Boxing lặp lại khi đưa số vào collection
+
+```java
+List<Integer> ids = new ArrayList<>();
+for (int id = 0; id < 100_000; id++) {
+    ids.add(id); // int -> Integer để lưu vào List<Integer>
+}
+```
+
+`List<Integer>` bắt buộc chứa tham chiếu vì generic type của Java hiện nay không chấp nhận `List<int>`. Do đó, khi cần lưu từng giá trị vào `List<Integer>`, boxing là một phần của cấu trúc dữ liệu, không thể loại bỏ chỉ bằng cách đổi biến `id` thành kiểu `int`.
+
+Nếu nhu cầu là xử lý tuần tự các số mà không cần giữ collection, có thể dùng `int[]` hoặc luồng nguyên thủy:
+
+```java
+long sum = IntStream.range(0, 100_000)
+        .asLongStream()
+        .sum();
+```
+
+`IntStream` là API Java hiện đại hỗ trợ thao tác với `int` mà không cần boxing từng phần tử. Tuy nhiên, bản thân Stream vẫn có chi phí điều phối; vòng `for` đơn giản có thể nhanh hơn trong một số trường hợp. Chọn dựa trên mức độ rõ ràng và dữ liệu đo được.
+
+### 3.4. Dùng phép toán wrapper mà quên nguy cơ tràn số
+
+```java
+Integer total = 0;
+for (int value : numbers) {
+    total += value; // phép cộng thực hiện trên int, vẫn có thể overflow
+}
+```
+
+`Integer` không làm tăng miền giá trị so với `int`. Nếu tổng có thể vượt giới hạn `int`, nên dùng `long` ngay cho biến tích lũy:
 
 ```java
 long total = 0L;
-for (int value : values) {
+for (int value : numbers) {
     total += value;
 }
 ```
 
-Vòng lặp này vẫn đọc từ `List<Integer>`, nên mỗi phần tử cần được dùng như `int` qua unboxing. Nhưng `total` đã là `long`; kết quả mỗi phép cộng được giữ ở dạng nguyên thủy, không cần boxing lại tổng chỉ để tiếp tục cộng.
+Nếu cần phát hiện tràn `long`, dùng `Math.addExact` khi phù hợp với yêu cầu xử lý lỗi.
 
-So sánh về mặt thao tác ngôn ngữ:
+## 4. Tối ưu vòng lặp theo nhu cầu dữ liệu
 
-| Cách tổ chức | Mở hộp phần tử đầu vào | Boxing lại bộ tích lũy trong thân vòng lặp |
+| Trường hợp | Cách tiếp cận nên cân nhắc | Lưu ý |
 | --- | --- | --- |
-| `Long total` và nguồn `List<Integer>` | Có | Có về mặt chuyển đổi ngôn ngữ |
-| `long total` và nguồn `List<Integer>` | Có | Không |
-| `long total` và nguồn `int[]` | Không cần wrapper phần tử | Không |
+| Tính tổng hoặc đếm từ `int[]` | `int`/`long` cho biến tích lũy | Không boxing lại trên mỗi bước |
+| Duyệt `List<Integer>` đã có | `for (Integer value : list)` và unbox khi cần | Kiểm tra `null` theo hợp đồng dữ liệu |
+| Xử lý nhiều số nguyên liên tiếp | `int[]`, `IntStream` | Tránh tạo `List<Integer>` trung gian nếu không cần |
+| Giao tiếp với API dùng generic collection | Giữ `List<Integer>` hoặc `Map<Integer, ...>` ở ranh giới API | Chi phí wrapper có thể là cần thiết |
+| Cộng dồn nhiều khóa bằng `Map<Integer, Long>` | Cân nhắc cách tổ chức dữ liệu và tần suất cập nhật | `merge`, `compute` có thể liên quan boxing/unboxing; đo trước khi tối ưu |
+| Dữ liệu có trạng thái “không có giá trị” | Dùng wrapper khi `null` mang ý nghĩa rõ ràng | Không thay tùy tiện bằng 0 |
 
-Cả hai bộ tích lũy trong ví dụ đều sử dụng số học `long`. Điều này giúp tránh so sánh nhầm một phiên bản `int` bị tràn với một phiên bản `long` có kết quả khác.
+Một mẫu thiết kế thường hiệu quả là **giữ dữ liệu nguyên thủy trong phần tính toán dày đặc và boxing tại ranh giới API thật sự cần wrapper**.
 
-Việc dùng `Integer value` hay `int value` trong `for-each` cần đọc theo thao tác phía sau. Chỉ khai báo biến vòng lặp là `Integer` không tự tạo boxing mới khi lấy một phần tử đã là `Integer`; mở hộp xuất hiện khi cần giá trị nguyên thủy cho phép toán. Khi khai báo `int value`, bước mở hộp nằm ở việc nhận phần tử vào biến đó.
-
-JIT có thể tối ưu những cách viết gần nhau thành mã máy tương tự. Vì thế không chọn cú pháp vòng lặp chỉ từ một khẩu quyết rằng một bên luôn nhanh hơn; điều đáng loại bỏ trước là các phép chuyển không cần thiết do thiết kế kiểu dữ liệu.
-
-## 3. Collection wrapper và mảng nguyên thủy là hai mô hình lưu trữ
-
-### 3.1. Chi phí tạo dữ liệu và chi phí duyệt khác nhau
+Ví dụ chuyển từ `List<Integer>` sang tổng nguyên thủy:
 
 ```java
-List<Integer> boxed = new ArrayList<>();
-for (int i = 0; i < size; i++) {
-    boxed.add(i);
+List<Integer> values = List.of(12, 24, 36);
+
+// Vòng lặp rõ ràng, không boxing biến total:
+long total = 0L;
+for (Integer value : values) {
+    total += value; // một lần unboxing cho mỗi phần tử
 }
+
+// Cách diễn đạt bằng Stream, cũng unbox dữ liệu ở đầu pipeline:
+long streamTotal = values.stream()
+        .mapToLong(Integer::longValue)
+        .sum();
 ```
 
-Mỗi `add(i)` yêu cầu một biểu diễn `Integer` theo hợp đồng của danh sách. Chi phí tạo dữ liệu này nằm ở giai đoạn xây danh sách. Nếu sau đó duyệt danh sách đã có nhiều lần, không được tính lại mọi phần tử như thể chúng vừa được boxing trong mỗi lần đọc.
+Hai cách đều tính tổng là `72` với danh sách không chứa `null`. Việc `mapToLong` chuyển pipeline sang luồng nguyên thủy giúp các phép tính sau đó dùng `long`. Không nên tuyên bố cách viết Stream luôn nhanh hơn hoặc luôn chậm hơn vòng `for`.
 
-Khi đo một hàm tính tổng trên dữ liệu đã có, nên tạo dữ liệu ở bước chuẩn bị ngoài phần đo. Nếu mục tiêu là đo toàn bộ đường xử lý từ tạo dữ liệu tới kết quả, cần đo cả bước tạo nhưng ghi rõ phạm vi đó.
+## 5. Đo đúng chi phí bằng JMH
 
-`ArrayList` còn có mảng chứa các tham chiếu phần tử; những wrapper được giữ có thể tạo thêm nhu cầu bộ nhớ và truy cập qua tham chiếu so với dữ liệu nguyên thủy trực tiếp. Nhưng không có một số byte cố định áp dụng cho mọi JVM, cấu hình nén tham chiếu và cách tái sử dụng wrapper.
+Đo hiệu năng trên JVM cần xét khởi động JIT, loại bỏ mã không được dùng, tính đại diện của dữ liệu và nhiễu từ GC. Một vòng `System.nanoTime()` chạy một lần thường không đủ tin cậy. **JMH (Java Microbenchmark Harness)** hỗ trợ warmup, đo lặp lại, fork JVM và profiler.
 
-### 3.2. Integer[] vẫn chứa tham chiếu
-
-`Integer[]` không tương đương `int[]`. Mảng wrapper vẫn giữ các tham chiếu và có thể chứa `null`; dùng phần tử trong phép toán số vẫn có thể cần unboxing.
-
-`int[]` giữ giá trị `int`, không có phần tử `null` và có hợp đồng khác. Chuyển từ collection wrapper sang mảng nguyên thủy có thể hữu ích cho tính toán số lượng lớn, nhưng cũng có chi phí chuyển đổi và thay đổi API. Cần cân nhắc số lần sử dụng dữ liệu và yêu cầu thực tế.
-
-### 3.3. Giữ kết quả wrapper là một yêu cầu có thể hợp lệ
-
-Nếu thuật toán phải trả về danh sách các tổng trung gian, các giá trị cần đi vào API đối tượng:
+Ví dụ sau so sánh hai cặp: (1) biến tích lũy `int` với `Integer` trên cùng `int[]`; (2) đọc `int[]` với `Integer[]` bằng cùng biến tích lũy `long`. Dữ liệu được chuẩn bị trước thời gian đo:
 
 ```java
-result.add(total);
-```
+import java.util.concurrent.TimeUnit;
+import org.openjdk.jmh.annotations.*;
 
-Với `List<Long> result` và `long total`, câu lệnh này cần boxing. Đổi bộ tích lũy sang `long` vẫn tránh wrapper cho các phép tính nội bộ không cần lưu, nhưng không làm mất yêu cầu biểu diễn kết quả dưới dạng wrapper mà kiểu trả về đã đặt ra.
+@State(Scope.Thread)
+@BenchmarkMode(Mode.AverageTime)
+@OutputTimeUnit(TimeUnit.MICROSECONDS)
+@Warmup(iterations = 5)
+@Measurement(iterations = 5)
+@Fork(2)
+public class BoxingLoopBenchmark {
+    @Param({"10000"})
+    public int size;
 
-Khi các wrapper được giữ trong collection kết quả và kết quả được sử dụng bên ngoài, cơ hội JVM loại bỏ việc biểu diễn các đối tượng ấy có thể bị hạn chế hơn so với một wrapper trung gian không thoát ra khỏi phép tính.
+    private int[] primitiveValues;
+    private Integer[] boxedValues;
 
-## 4. Cache và JIT: không đếm đối tượng chỉ từ dấu +
-
-### 4.1. Boxing không luôn tạo danh tính mới
-
-API wrapper có thể dùng đối tượng được tái sử dụng. Chẳng hạn [Integer.valueOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html#valueOf(int)) có miền giá trị được bảo đảm dùng cache và có thể tái sử dụng thêm ngoài miền đó.
-
-Vì vậy một phép boxing về mặt ngôn ngữ không tự là bằng chứng một đối tượng mới vừa được cấp phát. Không dùng `==` giữa các wrapper làm công cụ đo bộ nhớ; danh tính đối tượng cũng không cho biết mọi cấp phát trung gian mà JVM đã tối ưu hay loại bỏ.
-
-### 4.2. JVM có thể loại bỏ một phần công việc
-
-JVM tối ưu có thể inline lời gọi, phân tích việc đối tượng có thoát khỏi phạm vi sử dụng hay không và loại bỏ một số cấp phát không còn cần thiết. Những tối ưu như phân tích thoát (escape analysis) phụ thuộc đường mã, kiểu dữ liệu quan sát được và môi trường JVM.
-
-Không có bảo đảm rằng mọi vòng lặp boxing đều được tối ưu sạch, cũng không có bảo đảm rằng mọi boxing trong mã nguồn đều trở thành cấp phát vật lý. Việc wrapper được lưu vào cấu trúc được trả về, đi qua một lời gọi khó tối ưu hoặc được dùng theo cách khác có thể ảnh hưởng khả năng tối ưu.
-
-Tham khảo mô tả tối ưu trong [tài liệu hiệu năng HotSpot](https://docs.oracle.com/en/java/javase/25/vm/java-hotspot-virtual-machine-performance-enhancements.html). Các kết luận về một JVM cụ thể cần được xác nhận bằng đo đạc, không coi chi tiết tối ưu là hợp đồng của mã Java.
-
-### 4.3. Áp lực GC khác với dữ liệu còn sống
-
-Nhiều wrapper ngắn hạn có thể làm tăng tốc độ cấp phát và công việc thu gom rác. Những wrapper còn được giữ trong collection lại đóng góp vào lượng dữ liệu sống. Hai vấn đề này có thể có dấu hiệu đo khác nhau.
-
-Một lượng wrapper được cấp phát nhiều nhưng chết nhanh không giống một collection lớn giữ mọi wrapper lâu dài. Cần đo cả lượng cấp phát và thời gian/độ trễ liên quan, thay vì chỉ nhìn dung lượng heap cuối chương trình.
-
-## 5. Chương trình kiểm tra cùng một phép tính
-
-Lưu thành `BoxingLoopCostDemo.java`. Chương trình này kiểm tra kết quả của các cách tổ chức dữ liệu và bộ tích lũy; nó không đo hay xếp hạng hiệu năng.
-
-```java
-import java.util.ArrayList;
-import java.util.List;
-
-public class BoxingLoopCostDemo {
-    static long boxedAccumulator(List<Integer> values) {
-        Long total = 0L;
-        for (Integer value : values) {
-            total += value;
-        }
-        return total;
-    }
-
-    static long primitiveAccumulator(List<Integer> values) {
-        long total = 0L;
-        for (int value : values) {
-            total += value;
-        }
-        return total;
-    }
-
-    static long primitiveArray(int[] values) {
-        long total = 0L;
-        for (int value : values) {
-            total += value;
-        }
-        return total;
-    }
-
-    static List<Long> prefixSums(List<Integer> values) {
-        List<Long> result = new ArrayList<>(values.size());
-        long total = 0L;
-        for (int value : values) {
-            total += value;
-            result.add(total);
-        }
-        return result;
-    }
-
-    public static void main(String[] args) {
-        int size = 10_000;
-        int[] array = new int[size];
-        List<Integer> boxed = new ArrayList<>(size);
+    @Setup(Level.Trial)
+    public void setup() {
+        primitiveValues = new int[size];
+        boxedValues = new Integer[size];
         for (int i = 0; i < size; i++) {
-            int value = 1000 + i;
-            array[i] = value;
-            boxed.add(value);
+            int value = i % 1_000;
+            primitiveValues[i] = value;
+            boxedValues[i] = value;
         }
+    }
 
-        long first = boxedAccumulator(boxed);
-        long second = primitiveAccumulator(boxed);
-        long third = primitiveArray(array);
-        List<Long> prefixes = prefixSums(boxed);
+    @Benchmark
+    public int primitiveAccumulator() {
+        int sum = 0;
+        for (int value : primitiveValues) {
+            sum += value;
+        }
+        return sum;
+    }
 
-        System.out.println("boxed accumulator=" + first);
-        System.out.println("primitive accumulator=" + second);
-        System.out.println("primitive array=" + third);
-        System.out.println("prefix count=" + prefixes.size());
-        System.out.println("last prefix=" + prefixes.get(prefixes.size() - 1));
+    @Benchmark
+    public int boxedAccumulator() {
+        Integer sum = 0;
+        for (int value : primitiveValues) {
+            sum += value;
+        }
+        return sum;
+    }
+
+    @Benchmark
+    public long primitiveArrayRead() {
+        long sum = 0;
+        for (int value : primitiveValues) {
+            sum += value;
+        }
+        return sum;
+    }
+
+    @Benchmark
+    public long boxedArrayRead() {
+        long sum = 0;
+        for (Integer value : boxedValues) {
+            sum += value;
+        }
+        return sum;
     }
 }
 ```
 
-Biên dịch và chạy:
+Đây là mã ví dụ dùng thư viện JMH; cần khai báo dependency và cấu hình runner JMH của dự án để thực thi. Có thể dùng profiler GC của JMH (ví dụ tùy chọn `-prof gc`) để quan sát số byte cấp phát trên mỗi lần gọi benchmark, bên cạnh thời gian trung bình.
 
-```shell
-javac --release 17 -Xlint:all -Werror BoxingLoopCostDemo.java
-java BoxingLoopCostDemo
+Khi diễn giải kết quả, cần chú ý:
+
+1. **`primitiveAccumulator` so với `boxedAccumulator`:** nếu JIT loại bỏ wrapper trung gian, kết quả có thể gần nhau; nếu wrapper cần tồn tại, thời gian và allocation có thể tăng.
+2. **`primitiveArrayRead` so với `boxedArrayRead`:** khác biệt gồm cả truy cập gián tiếp, vị trí dữ liệu trong bộ nhớ và unboxing; không thể quy toàn bộ chênh lệch cho riêng lệnh `intValue()`.
+3. **Dữ liệu benchmark đã tồn tại:** chi phí tạo `Integer[]` trong `setup()` không nằm trong thời gian đo của `boxedArrayRead`. Nếu ứng dụng thực tế phải tạo danh sách wrapper cho mỗi request, cần benchmark cả giai đoạn chuẩn bị dữ liệu.
+4. **Kết quả phụ thuộc môi trường:** phiên bản JDK/JVM, kiến trúc CPU, chế độ GC, kích thước dữ liệu và mẫu giá trị đều có thể thay đổi kết luận.
+
+Tránh tối ưu bằng cách thay tất cả wrapper thành primitive mà không xét API hoặc ý nghĩa `null`; hãy xác định vòng lặp nóng bằng profiling, tối ưu đúng chỗ và đo lại trong tải thực tế.
+
+## 6. Tình huống thực hành
+
+Một dịch vụ nhận các mã số hợp lệ từ nguồn dữ liệu, cần tính tổng nhiều lần mỗi giây. Mã ban đầu:
+
+```java
+public static Integer calculateTotal(int[] codes) {
+    Integer total = 0;
+    for (int code : codes) {
+        total += code;
+    }
+    return total;
+}
 ```
 
-Stdout:
+Mã cải tiến khi tổng có thể lớn hơn giới hạn `int` và giao diện nghiệp vụ cho phép trả về `long`:
 
-```text
-boxed accumulator=59995000
-primitive accumulator=59995000
-primitive array=59995000
-prefix count=10000
-last prefix=59995000
+```java
+public static long calculateTotal(int[] codes) {
+    long total = 0L;
+    for (int code : codes) {
+        total += code;
+    }
+    return total;
+}
 ```
 
-Ba tổng bằng nhau trên cùng dãy số. Phiên bản `primitiveAccumulator` vẫn có nguồn wrapper, còn `primitiveArray` thay cả mô hình đầu vào. `prefixSums` cho thấy trường hợp kết quả thật sự cần được lưu thành `List<Long>`.
+Phiên bản mới dùng một biến tích lũy nguyên thủy, tránh chuỗi unboxing/boxing ở từng lần lặp và tăng miền giá trị của tổng. Đây là một thay đổi **kiểu trả về của API**, nên ở mã sản phẩm phải kiểm tra các caller và hợp đồng tương thích trước khi áp dụng.
 
-Các số được chọn và tổng đều trong phạm vi phù hợp của những kiểu dùng ở đây. Không lấy việc chương trình chạy nhanh khi nhìn bằng mắt hoặc cùng in một kết quả làm bằng chứng về số đối tượng được cấp phát.
+Tự kiểm tra:
 
-Có thể dùng lệnh sau để xem bytecode sau khi biên dịch:
+1. Vì sao `for (int x : listOfInteger)` có unboxing nhưng không nhất thiết tạo `Integer` mới?
+2. Trong biểu thức `Integer total = 0; total += 200;`, thao tác nào là unboxing và thao tác nào là boxing?
+3. Vì sao không thể kết luận số đối tượng được tạo ra chỉ bằng cách đếm số lần `Integer.valueOf` trong mã nguồn?
+4. Khi nào nên giữ `List<Integer>` dù `int[]` thường tiết kiệm bộ nhớ hơn?
 
-```shell
-javap -c -p BoxingLoopCostDemo
-```
+**Đáp án gợi ý:** (1) lấy giá trị nguyên thủy từ wrapper hiện có; (2) `intValue()` trước phép cộng, `valueOf(...)` sau phép cộng; (3) do cache và tối ưu JIT; (4) khi hợp đồng API, thao tác collection hoặc ý nghĩa dữ liệu thực sự đòi hỏi kiểu tham chiếu.
 
-Các lời gọi như `intValue`, `longValue` hoặc `valueOf` giúp nhận diện đường unboxing/boxing trong bytecode. Bytecode không tự chứng minh rằng các lời gọi hoặc cấp phát tương ứng còn nguyên sau khi JIT biên dịch thành mã máy.
+## Ghi nhớ
 
-## 6. Đo bằng JMH thay vì một lần bấm giờ
-
-Để so sánh vòng lặp nhỏ, nên dùng một bộ đo vi mô như [OpenJDK JMH](https://github.com/openjdk/jmh). Một quy trình đo có ý nghĩa gồm:
-
-1. **Giữ cùng hợp đồng số học.** Cùng dữ liệu đầu vào, cùng kiểu bộ tích lũy và cùng chính sách `null`/tràn số. Đừng đổi thêm thuật toán khi mục tiêu chỉ là đo boxing.
-2. **Tách chuẩn bị khỏi phần cần đo.** Nếu đo duyệt danh sách sẵn có, tạo danh sách/mảng trong bước thiết lập của benchmark, không xây lại trong từng lần đo.
-3. **Giữ kết quả được sử dụng.** Trả kết quả từ phương thức benchmark hoặc sử dụng cơ chế tiêu thụ kết quả thích hợp của JMH để hạn chế việc phép tính bị loại bỏ vì không có tác dụng.
-4. **Dùng dữ liệu trạng thái phù hợp.** Không để toàn bộ phép tính chỉ dựa trên một hằng số mà JVM dễ tính trước.
-5. **Có warmup, nhiều lần đo và nhiều tiến trình JVM độc lập.** JIT, trạng thái heap và kết quả của một lần khởi động có thể ảnh hưởng kết luận.
-6. **Đo lượng cấp phát cùng thời gian.** Dùng profiler phù hợp như GC profiler của JMH; ghi rõ JDK, JVM flags, phần cứng, kích thước dữ liệu và đơn vị đo.
-
-Các bẫy loại bỏ mã không dùng và tính trước hằng số được minh họa trong các mẫu chính thức [Dead Code](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java) và [Constant Fold](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_10_ConstantFold.java).
-
-Sau khi có một dự án JMH đã thiết lập và tạo được JAR benchmark theo cấu hình của nó, profiler `gc` có thể được dùng để quan sát các chỉ số như lượng byte cấp phát chuẩn hóa trên mỗi phép benchmark. Cần đọc chính đơn vị và phạm vi “một phép” của benchmark; nếu một phép chạy cả danh sách, đó không tự là chi phí cho một phần tử.
-
-Tài liệu mẫu [JMH Profilers](https://github.com/openjdk/jmh/blob/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_35_Profilers.java) hướng dẫn các profiler và cách diễn giải.
-
-Không công bố một tỷ lệ như “wrapper chậm hơn X lần” từ một lần `System.nanoTime`, đặc biệt khi có in ra console, tạo dữ liệu, chưa warmup hoặc không dùng kết quả trong đoạn đo. Cũng không ép gọi `System.gc()` rồi coi phép đo đã được chuẩn hóa.
-
-## 7. Cải thiện theo phạm vi phù hợp
-
-| Tình huống | Hướng xem xét |
-| --- | --- |
-| Biến tổng chỉ dùng để tính số trong một phương thức | Dùng bộ tích lũy nguyên thủy nếu không cần trạng thái `null` |
-| Nguồn bắt buộc là List<Integer> | Chấp nhận bước mở hộp ở biên đọc; tránh boxing lại các trung gian không cần thiết |
-| Tính toán nhiều lần trên dữ liệu số lớn | Cân nhắc mảng/luồng nguyên thủy sau khi tính cả chi phí chuyển đổi |
-| Kết quả bắt buộc là collection wrapper | Giữ hợp đồng đầu ra; giảm những lần tạo/boxing trung gian không phục vụ kết quả |
-| Dữ liệu có thể chứa null | Xác định chính sách trước khi đổi sang tính toán nguyên thủy |
-| Đường mã chưa là điểm nghẽn được đo | Ưu tiên hợp đồng rõ ràng và tính đúng đắn; không thay mô hình dữ liệu chỉ vì thấy wrapper |
-
-Với stream, một nguồn `List<Integer>` vẫn phải lấy giá trị từ wrapper. Những bước primitive như `mapToInt`/`mapToLong` có thể giữ phần tính toán tiếp theo ở dạng nguyên thủy; gọi `boxed()` lại đưa dữ liệu về wrapper. Dùng stream không tự xóa mọi chi phí biểu diễn đối tượng, và cũng không tự bảo đảm nhanh hơn vòng lặp.
-
-Đổi từ wrapper sang nguyên thủy còn thay đổi khả năng biểu diễn thiếu dữ liệu. Không được vô tình biến `null` thành 0 chỉ để đạt một phép đo đẹp hơn; hai giá trị đó có thể khác ý nghĩa nghiệp vụ.
-
-## 8. Tự kiểm tra
-
-1. Dùng `long total` với nguồn `List<Integer>` có loại bỏ mọi unboxing của đầu vào không?
-2. Một lệnh boxing trong mã nguồn có luôn đồng nghĩa một đối tượng mới được cấp phát vật lý không?
-3. Vì sao nên tách việc tạo danh sách khỏi phép đo hàm duyệt danh sách đã có?
-4. `Integer[]` có cùng mô hình lưu trữ phần tử với `int[]` không?
-5. Bytecode có lời gọi `valueOf` có đủ để kết luận lượng cấp phát sau JIT không?
-
-Đáp án:
-
-1. Không. Nó tránh boxing lại bộ tích lũy, nhưng đọc giá trị số từ wrapper vẫn có thể cần unboxing.
-2. Không. Cache và các tối ưu JVM có thể thay đổi lượng cấp phát vật lý.
-3. Để phạm vi đo đúng với câu hỏi đặt ra; nếu không có thể đang so cả chi phí xây dữ liệu thay vì riêng việc duyệt.
-4. Không. Một bên chứa tham chiếu wrapper, một bên chứa giá trị nguyên thủy.
-5. Không. Cần đo hoặc phân tích mã thực thi trong môi trường JVM cụ thể.
-
-Hãy nhận diện đúng nơi dữ liệu đi từ giá trị nguyên thủy sang wrapper và ngược lại, loại những bước không phục vụ hợp đồng API, rồi đo trên môi trường thực tế trước khi kết luận về cấp phát hoặc tốc độ.
+- Boxing trong vòng lặp **có thể** làm tăng cấp phát và GC; unboxing tự nó không tạo đối tượng mới nhưng có thể gây `NullPointerException` và truy cập dữ liệu gián tiếp.
+- Dùng kiểu nguyên thủy cho biến tích lũy, biến đếm và dữ liệu tính toán dày đặc khi không cần `null`.
+- `List<Integer>` và `Integer[]` mang đặc điểm bộ nhớ khác `int[]`; ưu tiên thiết kế dữ liệu thích hợp trước khi tối ưu vi mô.
+- Cache của `Integer.valueOf` và tối ưu JIT khiến chi phí thực tế thay đổi; dùng profiler và JMH để xác nhận giả thuyết.

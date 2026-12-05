@@ -1,485 +1,370 @@
 # Hàm số, miền xác định, đối miền và tập ảnh
 
-Một hàm gán cho mỗi đầu vào thuộc một miền đã xác định đúng một đầu ra thuộc một đối miền đã chỉ rõ. Điều kiện “mỗi” bảo đảm không bỏ sót đầu vào; điều kiện “đúng một” bảo đảm kết quả được xác định duy nhất.
+Hàm số là một quy tắc gán mỗi đầu vào trong một tập xác định đúng một đầu ra thuộc một tập đích. Để mô tả một hàm đầy đủ, ta cần nêu **miền xác định**, **đối miền** và quy tắc ánh xạ. Tập các giá trị đầu ra thực sự nhận được gọi là **tập ảnh**. Đối miền và tập ảnh có liên quan nhưng không nhất thiết bằng nhau.
 
-Đối miền là nơi đầu ra được phép nằm, còn tập ảnh là những giá trị thực sự được hàm đạt tới. Chẳng hạn, hàm bình phương trên số thực có thể được khai báo nhận giá trị trong \(\mathbb R\), nhưng không bao giờ trả một số âm.
+Những khái niệm này là nền tảng để mô hình hóa phép tính, dữ liệu và quan hệ trong khoa học máy tính. Chúng giúp xác định đầu vào hợp lệ, giới hạn kết quả có thể xuất hiện, phân tích tính đơn ánh/toàn ánh và hiểu vì sao một kiểu dữ liệu đầu ra có thể cho phép nhiều giá trị hơn những giá trị chương trình thực sự tạo ra.
 
-Bài mở đầu chương **Hàm số** làm rõ ba tập này và cách chúng tham gia vào một định nghĩa hàm. Đây là nền tảng để mô tả phép biến đổi dữ liệu, kiểm tra hợp đồng đầu vào–đầu ra và lập luận về chương trình trong khoa học máy tính.
+## 1. Hàm số là một ánh xạ đơn trị
 
-## 1. Định nghĩa hàm
+Cho hai tập hợp `A` và `B`. Một hàm `f` từ `A` đến `B` là một quan hệ thỏa mãn điều kiện: với mỗi phần tử `x ∈ A`, tồn tại **đúng một** phần tử `y ∈ B` sao cho `y = f(x)`.
 
-Cho hai tập \(A,B\). Một hàm từ \(A\) đến \(B\), ký hiệu:
+Ta ký hiệu:
+
+\[
+f:A\rightarrow B.
+\]
+
+Trong ký hiệu này:
+
+- `A` là miền xác định (*domain*).
+- `B` là đối miền (*codomain*).
+- `f` là quy tắc ánh xạ.
+- `f(x)` là giá trị của hàm tại đầu vào `x`.
+
+Điều kiện “đúng một” bao gồm hai yêu cầu:
+
+1. **Tồn tại:** mọi `x ∈ A` đều phải có một đầu ra trong `B`.
+2. **Duy nhất:** một đầu vào không được gán đồng thời hai đầu ra khác nhau.
+
+Nhiều đầu vào khác nhau có thể cùng cho một đầu ra. Ví dụ, `f(x)=x²` có `f(2)=4` và `f(-2)=4`. Điều này không vi phạm định nghĩa hàm, vì mỗi đầu vào riêng lẻ vẫn có đúng một kết quả.
+
+Một quan hệ như `R = {(1,a),(1,b),(2,c)}` không phải là hàm từ `{1,2}` đến `{a,b,c}` vì đầu vào `1` được ghép với hai đầu ra khác nhau. Quan hệ `{(1,a),(2,a)}` lại là một hàm trên miền `{1,2}`: hai đầu vào cùng ánh xạ tới `a` là hoàn toàn hợp lệ.
+
+## 2. Miền xác định (domain)
+
+Miền xác định của hàm là tập hợp tất cả đầu vào mà hàm được định nghĩa. Trong ký hiệu `f:A→B`, miền xác định là `A`.
+
+Ví dụ:
+
+\[
+f:\mathbb{R}\rightarrow\mathbb{R},\qquad f(x)=x^2.
+\]
+
+Ở đây miền xác định là toàn bộ số thực `ℝ`, vì bình phương được xác định với mọi số thực.
+
+Với biểu thức:
+
+\[
+g(x)=\frac{1}{x-2},
+\]
+
+nếu xét trên số thực thì mẫu số không được bằng 0. Miền xác định tự nhiên của biểu thức là:
+
+\[
+D_g=\mathbb{R}\setminus\{2\}.
+\]
+
+Ta có thể định nghĩa:
+
+\[
+g:\mathbb{R}\setminus\{2\}\rightarrow\mathbb{R},
+\qquad g(x)=\frac{1}{x-2}.
+\]
+
+Nếu đề bài quy định miền xác định nhỏ hơn miền tự nhiên, ta phải dùng miền đã quy định. Chẳng hạn, cùng công thức `x²` nhưng hàm có miền `[0,+∞)` là một hàm khác với hàm có miền `ℝ`, dù công thức tính giống nhau.
+
+Miền xác định không chỉ là những giá trị mà ta tình cờ thử trong chương trình. Nó là tập đầu vào mà đặc tả yêu cầu hàm xử lý. Khi thiết kế thuật toán, cần phân biệt đầu vào hợp lệ với dữ liệu ngoài miền.
+
+## 3. Đối miền (codomain)
+
+Đối miền là tập đích được công bố trong định nghĩa hàm. Nếu:
 
 \[
 f:A\rightarrow B,
 \]
 
-gán cho mỗi \(a\in A\) đúng một giá trị \(f(a)\in B\).
-
-Có thể mô tả hàm qua một quan hệ \(F\subseteq A\times B\) thỏa:
-
-\[
-\forall a\in A,\exists!b\in B,\ (a,b)\in F.
-\]
-
-Ký hiệu \(\exists!\) có nghĩa tồn tại đúng một. Nó gồm hai nghĩa vụ:
-
-- **Tồn tại:** với mọi \(a\in A\), có ít nhất một \(b\in B\) được gán.
-- **Duy nhất:** nếu \((a,b_1)\in F\) và \((a,b_2)\in F\), thì \(b_1=b_2\).
-
-Không bắt buộc hai đầu vào khác nhau có đầu ra khác nhau. Cũng không bắt buộc mọi phần tử của \(B\) đều được sử dụng.
-
-## 2. Ba tập phải phân biệt
-
-Với \(f:A\rightarrow B\):
-
-| Thành phần | Ký hiệu | Ý nghĩa |
-|---|---|---|
-| Miền xác định | \(A\) | Tất cả đầu vào mà hàm được khai báo xử lý |
-| Đối miền | \(B\) | Tập chứa các giá trị đầu ra được phép |
-| Tập ảnh | \(f(A)\) hoặc \(\operatorname{Im}f\) | Những đầu ra thực sự nhận được từ các đầu vào trong \(A\) |
-
-Định nghĩa tập ảnh:
-
-\[
-\boxed{f(A)=\{f(a):a\in A\}.}
-\]
-
-Tương đương:
-
-\[
-f(A)=\{b\in B:\exists a\in A,\ f(a)=b\}.
-\]
-
-Luôn có:
-
-\[
-\boxed{f(A)\subseteq B.}
-\]
-
-Bao hàm có thể nghiêm ngặt. Định nghĩa hàm chỉ đòi mỗi đầu ra nằm trong \(B\), chưa đòi mọi \(b\in B\) có một đầu vào tạo ra nó.
-
-Một số tài liệu dùng “tập giá trị” hoặc từ *range* với quy ước khác nhau. Trong bài này, “tập ảnh” luôn chỉ đúng những giá trị thực sự đạt được, còn “đối miền” là tập ghi ở phía phải mũi tên.
-
-## 3. Ví dụ hữu hạn
-
-Cho:
-
-\[
-A=\{a,b,c\},
-\qquad B=\{1,2,3,4\},
-\]
-
-và quy tắc:
-
-\[
-f(a)=1,\qquad f(b)=2,\qquad f(c)=2.
-\]
-
-Bảng giá trị:
-
-| Đầu vào | Đầu ra |
-|---|---|
-| a | 1 |
-| b | 2 |
-| c | 2 |
-
-Đây là một hàm vì mỗi phần tử của \(A\) có đúng một đầu ra thuộc \(B\).
-
-Ta có:
-
-\[
-\operatorname{Dom}(f)=A,
-\qquad \operatorname{Im}f=\{1,2\}.
-\]
-
-Các giá trị 3 và 4 thuộc đối miền nhưng không thuộc tập ảnh. Giá trị 2 được tạo bởi hai đầu vào nhưng chỉ là một phần tử trong tập ảnh.
-
-```mermaid
-flowchart LR
-    subgraph Domain[Miền xác định A]
-        a[a]
-        b[b]
-        c[c]
-    end
-    subgraph Codomain[Đối miền B]
-        y1[1]
-        y2[2]
-        y3[3]
-        y4[4]
-    end
-    a --> y1
-    b --> y2
-    c --> y2
-```
-
-Điều kiện hàm thể hiện ở việc mỗi đỉnh phía đầu vào có đúng một mũi tên đi ra. Phía đầu ra có thể nhận nhiều mũi tên hoặc không nhận mũi tên nào.
-
-## 4. Khi một quan hệ không tạo thành hàm đã khai báo
-
-Vẫn dùng \(A=\{a,b,c\}\), \(B=\{1,2,3,4\}\).
-
-### 4.1. Một đầu vào có hai đầu ra khác nhau
-
-Quan hệ:
-
-\[
-\{(a,1),(a,2),(b,2),(c,2)\}
-\]
-
-không xác định hàm từ \(A\) đến \(B\), vì \(a\) nhận cả 1 và 2, vi phạm tính duy nhất.
-
-### 4.2. Một đầu vào chưa có đầu ra
-
-Quan hệ:
-
-\[
-\{(a,1),(b,2)\}
-\]
-
-chưa là hàm trên toàn bộ \(A\), vì thiếu giá trị ở \(c\). Nó có thể là một hàm với miền xác định \(\{a,b\}\).
-
-### 4.3. Giá trị ngoài đối miền
-
-Một quy tắc gán \(f(c)=5\) không phù hợp với khai báo đối miền \(B=\{1,2,3,4\}\). Cần thay quy tắc hoặc chọn đối miền có chứa toàn bộ các đầu ra thực tế.
-
-Như vậy, kiểm tra một hàm không chỉ là kiểm tra “có công thức”. Phải xét cả miền đầu vào, miền đầu ra và hai nghĩa vụ tồn tại–duy nhất.
-
-## 5. Công thức không tự xác định đầy đủ hàm
-
-Cùng công thức \(x\mapsto x^2\) có thể đi kèm những khai báo khác nhau:
-
-\[
-f:\mathbb R\rightarrow\mathbb R,
-\qquad f(x)=x^2,
-\]
-
-\[
-g:\mathbb R\rightarrow[0,+\infty),
-\qquad g(x)=x^2,
-\]
-
-\[
-h:[-2,1]\rightarrow\mathbb R,
-\qquad h(x)=x^2.
-\]
-
-Hai khai báo đầu gán cùng giá trị cho cùng đầu vào thực nhưng có đối miền khác nhau. Khai báo thứ ba thay cả miền xác định, nên tập ảnh cũng có thể thay đổi.
-
-Khi xem hàm kèm miền và đối miền như trong bài này, các thông tin đó là một phần của khai báo cần giữ khi so sánh hoặc sử dụng hàm.
-
-Tập ảnh của các hàm trên là:
-
-\[
-f(\mathbb R)=g(\mathbb R)=[0,+\infty),
-\]
-
-\[
-h([-2,1])=[0,4].
-\]
-
-Đối miền không nhất thiết là tập nhỏ nhất chứa đầu ra. Tập ảnh là tập nhỏ nhất chứa mọi giá trị mà quy tắc gán đạt được trên miền đã chọn.
-
-## 6. Tìm tập ảnh cần hai chiều
-
-Để chứng minh \(f(A)=Y\), cần:
-
-1. Mọi đầu ra của hàm đều thuộc \(Y\): \(f(A)\subseteq Y\).
-2. Mọi giá trị trong \(Y\) thực sự có một đầu vào tạo ra: \(Y\subseteq f(A)\).
-
-Chỉ chứng minh đầu ra không âm chưa đủ kết luận tập ảnh là toàn bộ các số không âm.
-
-### Ví dụ: Bình phương trên số thực
-
-Với \(f:\mathbb R\rightarrow\mathbb R\), \(f(x)=x^2\):
-
-- Với mọi \(x\in\mathbb R\), \(x^2\ge0\), nên \(f(\mathbb R)\subseteq[0,+\infty)\).
-- Với mọi \(y\ge0\), chọn \(x=\sqrt y\in\mathbb R\). Khi đó \(f(x)=y\), nên \([0,+\infty)\subseteq f(\mathbb R)\).
-
-Vậy tập ảnh đúng bằng \([0,+\infty)\).
-
-### Đổi sang miền số nguyên
-
-Với \(p:\mathbb Z\rightarrow\mathbb N\), \(p(n)=n^2\), quy ước \(\mathbb N=\{0,1,2,\ldots\}\), tập ảnh là:
-
-\[
-p(\mathbb Z)=\{0,1,4,9,16,\ldots\}.
-\]
-
-Nó không bằng toàn bộ \(\mathbb N\), vì 2 không là bình phương của số nguyên. Phép chọn \(n=\sqrt2\) không hợp lệ trong miền \(\mathbb Z\).
-
-Điều kiện “nhân chứng đầu vào thuộc đúng miền” quyết định chiều thứ hai có hoàn thành hay không.
-
-## 7. Ví dụ tập ảnh khi miền bị giới hạn
-
-Xét:
-
-\[
-h:[-2,1]\rightarrow\mathbb R,
-\qquad h(x)=x^2.
-\]
-
-Ta chứng minh:
-
-\[
-h([-2,1])=[0,4].
-\]
-
-**Chiều thứ nhất.** Nếu \(-2\le x\le1\), thì \(|x|\le2\), nên \(0\le x^2\le4\). Do đó mọi đầu ra thuộc \([0,4]\).
-
-**Chiều thứ hai.** Lấy \(y\in[0,4]\). Chọn:
-
-\[
-x=-\sqrt y.
-\]
-
-Khi đó \(x\in[-2,0]\subseteq[-2,1]\) và \(x^2=y\). Vậy mọi \(y\in[0,4]\) đều đạt được.
-
-Hai chiều cho đẳng thức tập ảnh. \(\square\)
-
-Nếu chỉ chọn \(x=\sqrt y\), với \(y>1\) đầu vào đó vượt cận 1 của miền. Kết luận về tập ảnh vẫn đúng, nhưng cách dựng nhân chứng cần dùng nhánh âm hoặc một cách chọn khác hợp lệ.
-
-## 8. Miền tự nhiên của một biểu thức và miền được khai báo
-
-Khi chỉ đưa một biểu thức, ta thường tìm miền lớn nhất trong một hệ số đã chọn để biểu thức có nghĩa. Có thể gọi đó là miền xác định tự nhiên của biểu thức.
-
-Trên số thực:
-
-| Biểu thức | Miền tự nhiên |
-|---|---|
-| \(1/x\) | \(\mathbb R\setminus\{0\}\) |
-| \(\sqrt{x-2}\) | \([2,+\infty)\) |
-| \(1/\sqrt{x-1}\) | \((1,+\infty)\) |
-
-Ở dòng cuối, cần \(x-1\ge0\) để căn bậc hai có nghĩa và cần mẫu khác 0. Kết hợp hai điều kiện cho \(x>1\).
-
-Một hàm được khai báo có thể dùng miền nhỏ hơn miền tự nhiên. Chẳng hạn, \(1/x\) có thể được xét riêng trên \([1,+\infty)\). Khi đó chỉ các đầu vào trong đoạn này thuộc hợp đồng của hàm, dù biểu thức còn có nghĩa ở nhiều giá trị khác.
-
-Miền tự nhiên cũng phụ thuộc hệ số đang dùng. Biểu thức căn bậc hai được xét trên số thực không có cùng phạm vi với một cách định nghĩa trên số phức.
-
-## 9. Tập ảnh của một tập con
-
-Nếu \(D\subseteq A\), định nghĩa:
-
-\[
-f(D)=\{f(x):x\in D\}.
-\]
-
-Đây là ảnh của tập con \(D\) qua \(f\). Tập ảnh của toàn bộ hàm là trường hợp \(D=A\).
-
-Với hàm bình phương trên \(\mathbb R\):
-
-\[
-f(\{-2,1,2\})=\{1,4\}.
-\]
-
-Có ba đầu vào được chọn nhưng chỉ hai giá trị khác nhau. Do đó số phần tử ảnh có thể nhỏ hơn số phần tử tập đầu vào.
-
-Nếu \(D=\varnothing\), không có giá trị đầu vào nào để sinh đầu ra, nên:
-
-\[
-f(\varnothing)=\varnothing.
-\]
-
-Cần phân biệt một giá trị \(f(x)\) với tập các giá trị \(f(D)\). Trong bài, cách dùng ký hiệu được xác định bởi việc đối số đang là một phần tử của miền hay một tập con của miền.
-
-## 10. Hàm không nhất thiết được cho bằng một công thức số học
-
-Một hàm có thể được mô tả bằng:
-
-- Bảng giá trị trên một miền hữu hạn.
-- Sơ đồ mũi tên.
-- Một công thức.
-- Quy tắc từng phần.
-- Một mô tả toán học bảo đảm đầu ra tồn tại và duy nhất.
-
-Ví dụ, hàm độ dài nhận một chuỗi và trả một số tự nhiên:
-
-\[
-length:Strings\rightarrow\mathbb N.
-\]
-
-Hàm này không cần đầu vào hoặc đầu ra đều là số thực. Khái niệm hàm cũng không yêu cầu một công thức đóng ngắn gọn. Việc định nghĩa quy tắc gán và việc tìm một cách tính hiệu quả là những câu hỏi riêng.
-
-### Đồ thị của hàm
-
-Tập:
-
-\[
-\Gamma_f=\{(a,f(a)):a\in A\}
-\]
-
-được gọi là đồ thị của hàm theo nghĩa tập các cặp đầu vào–đầu ra.
-
-Với hàm số thực một biến, có thể vẽ các điểm \((x,f(x))\) trong mặt phẳng. Tính duy nhất thể hiện ở việc mỗi hoành độ thuộc miền có đúng một điểm của đồ thị. Một đường thẳng đứng không được gặp hai điểm có tung độ khác nhau tại cùng đầu vào.
-
-Tuy nhiên, không phải hàm nào cũng cần được biểu diễn bằng đường cong trên mặt phẳng.
-
-## 11. Hàm từng phần và điều kiện bao phủ
-
-Xét hàm giá trị tuyệt đối:
-
-\[
-f:\mathbb R\rightarrow\mathbb R,
-\qquad
-f(x)=
-\begin{cases}
-x & \text{nếu }x\ge0,\\
--x & \text{nếu }x<0.
-\end{cases}
-\]
-
-Hai điều kiện bao phủ mọi số thực và rời nhau. Mỗi nhánh tạo một số thực duy nhất, nên định nghĩa hợp lệ.
-
-Nếu thay điều kiện bằng \(x>0\) và \(x<0\), giá trị tại 0 bị bỏ sót. Quy tắc đó chưa định nghĩa hàm trên toàn \(\mathbb R\), trừ khi bổ sung trường hợp 0 hoặc đổi miền thành \(\mathbb R\setminus\{0\}\).
-
-Nếu các điều kiện chồng nhau, các công thức phải thống nhất ở phần chồng. Chẳng hạn:
-
-\[
-f(x)=
-\begin{cases}
-1 & \text{nếu }x\ge0,\\
-0 & \text{nếu }x\le0
-\end{cases}
-\]
-
-không cho một giá trị duy nhất tại 0 theo cách định nghĩa toán học này.
-
-Một cấu trúc `if/else if` trong chương trình có quy tắc ưu tiên nhánh theo thứ tự thực thi. Nếu muốn dùng thứ tự đó để định nghĩa hàm toán học, cần viết rõ điều kiện thực sự của từng nhánh sau khi đã loại các nhánh trước.
-
-## 12. Một đầu ra có thể là một cấu trúc nhiều thành phần
-
-“Đúng một đầu ra” không buộc đầu ra là một số đơn lẻ. Đầu ra có thể là một cặp, một bản ghi hoặc một tập hợp.
+thì `B` là đối miền. Theo định nghĩa, mọi giá trị `f(x)` phải thuộc `B`, nhưng không bắt buộc mọi phần tử của `B` đều được hàm tạo ra.
 
 Ví dụ:
 
 \[
-f:\mathbb Z\times\mathbb Z\rightarrow\mathbb Z\times\mathbb Z,
+f:\mathbb{R}\rightarrow\mathbb{R},\qquad f(x)=x^2.
+\]
+
+Đối miền là `ℝ`. Tuy nhiên, `f(x)` không bao giờ âm, nên các số âm thuộc đối miền nhưng không phải giá trị đầu ra của hàm.
+
+Đối miền là một phần của đặc tả hàm, không thể suy ra chỉ từ công thức. Nếu đổi đối miền từ `ℝ` thành `[0,+∞)`, ta có một ánh xạ được mô tả khác:
+
+\[
+f_1:\mathbb{R}\rightarrow\mathbb{R},\quad f_1(x)=x^2,
 \]
 
 \[
-f(a,b)=(a+b,ab).
+f_2:\mathbb{R}\rightarrow[0,+\infty),\quad f_2(x)=x^2.
 \]
 
-Mỗi đầu vào là một cặp \((a,b)\), và mỗi đầu ra cũng là một cặp duy nhất. Việc đầu ra có hai trường không vi phạm định nghĩa hàm.
+Hai hàm có cùng miền và cùng quy tắc tính, nhưng đối miền khác nhau. Sự khác biệt này ảnh hưởng đến tính toàn ánh, như sẽ thấy ở phần sau.
 
-Tương tự, một người dùng có thể được gán một tập quyền:
+## 4. Tập ảnh (image/range)
+
+Tập ảnh của hàm `f:A→B` là tập gồm tất cả các giá trị mà hàm thực sự nhận được khi đầu vào chạy qua miền `A`:
 
 \[
-permissions:U\rightarrow\mathcal P(P),
+\boxed{f(A)=\operatorname{Im}(f)=\{f(x)\mid x\in A\}}.
 \]
 
-trong đó \(\mathcal P(P)\) là tập các tập con của miền quyền \(P\). Một người có nhiều quyền nhưng vẫn có đúng một tập quyền hiện tại theo mô hình đã chọn.
-
-Cần phân biệt “nhiều giá trị đầu ra cạnh tranh cho cùng một đầu vào” với “một đầu ra có cấu trúc chứa nhiều thành phần”.
-
-## 13. Các trường hợp đặc biệt và miền rỗng
-
-### Hàm đồng nhất
-
-Với tập \(A\), hàm:
+Theo định nghĩa:
 
 \[
-id_A:A\rightarrow A,
-\qquad id_A(a)=a
+f(A)\subseteq B.
 \]
 
-có tập ảnh bằng \(A\).
+Tập ảnh luôn là tập con của đối miền. Nó bằng đối miền khi và chỉ khi hàm là toàn ánh.
 
-### Hàm hằng
+Với hàm bình phương:
 
-Nếu \(b_0\in B\), có thể định nghĩa \(f:A\rightarrow B\) bằng \(f(a)=b_0\) với mọi \(a\in A\).
+\[
+f:\mathbb{R}\rightarrow\mathbb{R},\qquad f(x)=x^2,
+\]
 
-Nếu \(A\ne\varnothing\), tập ảnh là \(\{b_0\}\). Nếu \(A=\varnothing\), tập ảnh vẫn là rỗng vì không có đầu vào.
+ta có:
 
-### Hàm có miền rỗng
+\[
+\operatorname{Im}(f)=[0,+\infty).
+\]
 
-Từ \(\varnothing\) đến bất kỳ tập \(B\), có đúng một hàm: hàm có đồ thị rỗng. Điều kiện mỗi đầu vào có đúng một đầu ra không bị vi phạm vì không có đầu vào nào.
+Mọi số thực không âm đều là bình phương của căn bậc hai của nó, còn không có số thực âm nào là bình phương của một số thực. Vì vậy, tập ảnh là `[0,+∞)`, nhỏ hơn đối miền `ℝ`.
 
-Tập ảnh của nó là \(\varnothing\). Đặc biệt, có một hàm \(\varnothing\rightarrow\varnothing\).
+### Ví dụ với tập hữu hạn
 
-### Đối miền rỗng với miền không rỗng
+Cho:
 
-Nếu \(A\ne\varnothing\) và \(B=\varnothing\), không tồn tại hàm \(A\rightarrow B\), vì một đầu vào của \(A\) không thể được gán một phần tử của đối miền rỗng.
+\[
+A=\{1,2,3,4\},\qquad B=\{a,b,c,d\}
+\]
 
-## 14. Hàm toán học và hàm trong chương trình
+và hàm `f:A→B` được định nghĩa bởi:
 
-Một hàm toán học toàn phần trên \(A\) phải có đầu ra xác định cho mọi phần tử của \(A\). Một đoạn chương trình nhận tham số có thể cần thêm các điều kiện để có cùng ý nghĩa đó.
+\[
+f(1)=a,\quad f(2)=a,\quad f(3)=c,\quad f(4)=c.
+\]
 
-Ví dụ, thủ tục lấy phần tử đầu của một danh sách cần được xét trên miền danh sách không rỗng, hoặc phải có một kết quả quy định riêng cho trường hợp rỗng.
+Khi đó:
 
-Nếu một thủ tục có thể không kết thúc hoặc không có kết quả trên một số đầu vào, có thể mô hình hóa nó như một hàm bộ phận, hoặc thu hẹp miền, tùy mục tiêu. Muốn xem nó là hàm toàn phần trên một miền, cần bảo đảm kết thúc và đầu ra thuộc đối miền cho mọi đầu vào của miền ấy.
+- Miền xác định: `A = {1,2,3,4}`.
+- Đối miền: `B = {a,b,c,d}`.
+- Tập ảnh: `f(A) = {a,c}`.
 
-Nếu kết quả phụ thuộc trạng thái ẩn, thời gian hoặc nguồn ngẫu nhiên, chỉ ghi các tham số hiển thị có thể chưa xác định một giá trị duy nhất. Một mô hình phù hợp có thể đưa trạng thái hoặc thông tin nguồn chọn vào đầu vào và đưa trạng thái mới vào đầu ra.
+Hai phần tử `b` và `d` thuộc đối miền nhưng không thuộc tập ảnh. Hai đầu vào `1` và `2` cùng ánh xạ tới `a`; hai đầu vào `3` và `4` cùng ánh xạ tới `c`.
 
-Kiểu dữ liệu của chương trình cũng có giới hạn biểu diễn riêng. Một phép toán trên kiểu nguyên hữu hạn cần được mô hình hóa theo đúng hành vi thực thi nếu muốn so sánh với một hàm trên \(\mathbb Z\). Ký hiệu toán học không tự thay đổi quy tắc số học của ngôn ngữ.
+| Đầu vào `x` | `f(x)` |
+|---:|---|
+| 1 | a |
+| 2 | a |
+| 3 | c |
+| 4 | c |
 
-## 15. Những lỗi thường gặp
+## 5. Phân biệt miền xác định, đối miền và tập ảnh
 
-### Gọi đối miền là toàn bộ đầu ra thực tế
+Ba khái niệm trả lời ba câu hỏi khác nhau:
 
-Đối miền là tập được khai báo. Tập ảnh mới là các giá trị thực sự đạt được. Có thể có nhiều phần tử đối miền không nằm trong ảnh.
+| Khái niệm | Câu hỏi | Ký hiệu trong `f:A→B` |
+|---|---|---|
+| Miền xác định | Những đầu vào nào được phép? | `A` |
+| Đối miền | Đầu ra được quy định thuộc tập nào? | `B` |
+| Tập ảnh | Những đầu ra nào thực sự xuất hiện? | `f(A) ⊆ B` |
 
-### Nghĩ rằng hai đầu vào khác nhau phải có kết quả khác nhau
+Có thể ghi nhớ bằng ví dụ hàm bình phương trên số thực:
 
-Đó là một điều kiện thêm về tính đơn ánh, không phải định nghĩa chung của hàm. Ví dụ, \((-2)^2=2^2\) vẫn hoàn toàn phù hợp với một hàm bình phương.
+\[
+\underbrace{\mathbb{R}}_{\text{miền xác định}}
+\xrightarrow{\quad x\mapsto x^2\quad}
+\underbrace{\mathbb{R}}_{\text{đối miền}},
+\qquad
+\underbrace{[0,+\infty)}_{\text{tập ảnh}}.
+\]
 
-### Quên một đầu vào của miền
+Một cách hiểu sai thường gặp là gọi toàn bộ đối miền là tập ảnh. Điều này chỉ đúng khi hàm toàn ánh. Cũng không nên gọi miền xác định là “tập các kết quả”; đó là tập đầu vào.
 
-Một bảng thiếu dòng cho một phần tử hoặc một định nghĩa từng phần bỏ sót biên chưa cung cấp hàm toàn phần trên miền đã khai báo.
+## 6. Ảnh của một tập con và tiền ảnh
 
-### Cho đầu ra vượt đối miền
+Ngoài tập ảnh của toàn bộ miền, ta còn có thể xét ảnh của một tập con `S ⊆ A`:
 
-Một quy tắc gán đúng một kết quả vẫn không phù hợp với \(f:A\rightarrow B\) nếu kết quả nằm ngoài \(B\).
+\[
+f(S)=\{f(x)\mid x\in S\}.
+\]
 
-### Chỉ tìm cận của ảnh rồi kết luận đã biết ảnh
+Ví dụ, với `f(x)=x²` và `S=[-2,1]`, ta có:
 
-Từ \(f(x)\ge0\) mới có ảnh nằm trong tập không âm. Cần chứng minh mọi giá trị được tuyên bố thuộc ảnh đều có nhân chứng đầu vào hợp lệ.
+\[
+f(S)=[0,4].
+\]
 
-### Đổi miền nhưng giữ nguyên kết luận về tập ảnh
+Tiền ảnh của một tập con `T ⊆ B` là tập các đầu vào được ánh xạ vào `T`:
 
-Bình phương trên \(\mathbb R\), \(\mathbb Z\) và \([-2,1]\) cho các tập ảnh khác nhau. Miền là một phần của dữ kiện, không phải chi tiết có thể bỏ qua.
+\[
+f^{-1}(T)=\{x\in A\mid f(x)\in T\}.
+\]
 
-## 16. Bài tập có lời giải
+Ví dụ, với `f(x)=x²`, miền `ℝ` và `T=[1,4]`:
 
-### Bài 1: Đối miền và ảnh
+\[
+f^{-1}([1,4])=[-2,-1]\cup[1,2].
+\]
 
-Cho \(f:\{a,b,c\}\rightarrow\{0,1,2,3\}\), với \(f(a)=0,f(b)=1,f(c)=1\). Tìm tập ảnh.
+Ký hiệu `f⁻¹(T)` ở đây là **tiền ảnh của tập `T`**. Tiền ảnh luôn được xác định với mọi tập con `T` của đối miền, ngay cả khi `f` không có hàm ngược. Không được nhầm tiền ảnh với hàm ngược `f⁻¹:B→A`, vốn chỉ tồn tại như một hàm khi `f` là song ánh.
 
-**Lời giải:** \(f(A)=\{0,1\}\). Đối miền có bốn phần tử nhưng chỉ hai phần tử thực sự đạt được. Hai đầu vào \(b,c\) cùng cho 1 không làm mất tính hàm.
+## 7. Tập ảnh và tính đơn ánh, toàn ánh
 
-### Bài 2: Căn bậc hai
+Hai tính chất thường dùng để mô tả quan hệ giữa đầu vào, đầu ra và tập ảnh là đơn ánh và toàn ánh.
 
-Quy tắc \(f(x)=\sqrt x\) có định nghĩa một hàm \(\mathbb R\rightarrow\mathbb R\) theo căn thực không?
+### Đơn ánh (injective)
 
-**Lời giải:** Không, vì không có căn thực cho các đầu vào âm. Có thể chọn miền \([0,+\infty)\). Khi dùng ký hiệu \(\sqrt x\), đầu ra là căn không âm duy nhất; nó không có nghĩa đồng thời trả cả hai nghiệm của phương trình \(y^2=x\).
+Hàm `f:A→B` là đơn ánh nếu hai đầu vào khác nhau không thể có cùng đầu ra. Dạng logic tương đương là:
 
-### Bài 3: Tập ảnh trên đoạn
+\[
+\forall x_1,x_2\in A,\quad
+f(x_1)=f(x_2)\Rightarrow x_1=x_2.
+\]
 
-Tìm tập ảnh của \(g:[-1,2]\rightarrow\mathbb R\), \(g(x)=x^2\).
+Ví dụ, `f(x)=2x` từ `ℝ` đến `ℝ` là đơn ánh. Hàm `f(x)=x²` từ `ℝ` đến `ℝ` không đơn ánh vì `f(2)=f(-2)` nhưng `2≠-2`.
 
-**Lời giải:** Ảnh là \([0,4]\). Mọi bình phương trong đoạn nằm giữa 0 và 4. Với \(y\in[0,4]\), chọn \(x=\sqrt y\in[0,2]\subseteq[-1,2]\), nên mọi giá trị trong khoảng đó đạt được.
+### Toàn ánh (surjective)
 
-### Bài 4: Thiếu tính duy nhất
+Hàm `f:A→B` là toàn ánh nếu mọi phần tử của đối miền đều được ít nhất một đầu vào ánh xạ tới:
 
-Một quan hệ trên đầu vào \(\{a,b\}\) gồm \((a,1),(a,2),(b,3)\). Nó có là hàm với các đầu ra số nguyên không?
+\[
+\forall y\in B,\quad\exists x\in A,\quad f(x)=y.
+\]
 
-**Lời giải:** Không. Đầu vào \(a\) được gán hai số nguyên khác nhau. Dù mọi đầu vào đều có kết quả, điều kiện duy nhất bị vi phạm.
+Điều này tương đương với:
 
-### Bài 5: Đầu ra là một tập
+\[
+f(A)=B.
+\]
 
-Một người dùng được gán tập quyền \(\{read,write\}\). Điều này có nghĩa hàm gán quyền có hai đầu ra và vi phạm định nghĩa không?
+Hàm bình phương `f:ℝ→ℝ` không toàn ánh vì không có đầu vào thực nào tạo ra một số âm. Nhưng hàm:
 
-**Lời giải:** Không nếu đối miền là \(\mathcal P(P)\). Đầu ra là một tập duy nhất có hai phần tử. Chỉ khi cùng một đầu vào bị gán hai tập quyền khác nhau mà không có quy tắc xác định thì tính duy nhất mới gặp vấn đề.
+\[
+g:\mathbb{R}\rightarrow[0,+\infty),\qquad g(x)=x^2
+\]
 
-### Bài 6: Miền rỗng
+là toàn ánh vì mọi số thực không âm đều có căn bậc hai thực.
 
-Có bao nhiêu hàm từ \(\varnothing\) đến \(\{1,2\}\)? Có hàm từ \(\{a\}\) đến \(\varnothing\) không?
+### Song ánh (bijective)
 
-**Lời giải:** Có đúng một hàm trong trường hợp đầu, với đồ thị và tập ảnh đều rỗng. Trường hợp thứ hai không có hàm, vì đầu vào \(a\) không có đầu ra nào để nhận.
+Hàm vừa đơn ánh vừa toàn ánh là song ánh. Khi đó mỗi phần tử của đối miền có đúng một tiền ảnh. Hàm song ánh có hàm ngược từ đối miền về miền xác định.
 
-## 17. Cách kiểm tra một khai báo hàm
+Ví dụ:
 
-Khi gặp \(f:A\rightarrow B\), hãy xác định mỗi đầu vào của \(A\) có một kết quả hay không, kết quả có duy nhất không và có thuộc \(B\) không. Sau đó, nếu cần biết tập ảnh, tìm các giá trị thực sự đạt được và kiểm tra bằng cả hai chiều bao hàm.
+\[
+h:[0,+\infty)\rightarrow[0,+\infty),\qquad h(x)=x^2
+\]
 
-Giữ riêng miền xác định, đối miền và tập ảnh giúp mô tả chính xác điều một phép biến đổi dữ liệu cam kết xử lý, nơi kết quả được phép nằm và những kết quả nào thực sự có thể xuất hiện.
+là song ánh. Hàm ngược là `h⁻¹(y)=√y`.
+
+## 8. Vì sao đối miền là một phần của định nghĩa hàm?
+
+Đối miền không chỉ là một tập ghi thêm cho đủ ký hiệu. Nó ảnh hưởng đến câu hỏi hàm có toàn ánh hay không và hàm ngược có thể có miền đích nào.
+
+Xét cùng công thức `x²`:
+
+| Hàm | Miền xác định | Đối miền | Tập ảnh | Toàn ánh? |
+|---|---|---|---|---|
+| `f(x)=x²` | `ℝ` | `ℝ` | `[0,+∞)` | Không |
+| `g(x)=x²` | `ℝ` | `[0,+∞)` | `[0,+∞)` | Có |
+| `h(x)=x²` | `[0,+∞)` | `[0,+∞)` | `[0,+∞)` | Có |
+
+`g` và `h` đều toàn ánh, nhưng chỉ `h` đơn ánh. Vì thế `h` song ánh và có hàm ngược; `g` không có hàm ngược là một hàm từ `[0,+∞)` về `ℝ` vì một đầu ra dương có hai tiền ảnh đối nhau.
+
+Khi đặc tả một API hoặc phép biến đổi dữ liệu, việc nêu kiểu đầu ra rộng hơn tập giá trị thực tế có thể là chủ ý. Chẳng hạn một hàm có thể trả về kiểu `Number` nhưng trong điều kiện hiện tại chỉ tạo ra số không âm. Đối miền biểu diễn những giá trị được phép theo hợp đồng; tập ảnh mô tả những giá trị thực sự có thể xuất hiện từ quy tắc và miền đầu vào.
+
+## 9. Biểu diễn hàm trong khoa học máy tính
+
+Hàm toán học là một ánh xạ trừu tượng. Trong chương trình, ta có thể biểu diễn nó bằng phương thức, lambda, bảng ánh xạ hoặc cấu trúc dữ liệu, nhưng phải kiểm tra cách biểu diễn có giữ đúng điều kiện của hàm hay không.
+
+### Bảng ánh xạ trên miền hữu hạn
+
+Với miền hữu hạn, có thể lưu một hàm bằng bảng cặp đầu vào–đầu ra. Ví dụ:
+
+```java
+Map<Integer, String> names = Map.of(
+    1, "An",
+    2, "An",
+    3, "Bình",
+    4, "Bình"
+);
+```
+
+Nếu miền xác định được công bố là `{1,2,3,4}`, bảng trên biểu diễn hàm có tập ảnh `{"An", "Bình"}`. Đối miền có thể là một tập tên rộng hơn, chẳng hạn `String`, nên không phải mọi chuỗi đều thuộc tập ảnh.
+
+Một `Map<K,V>` thường bảo đảm mỗi khóa có tối đa một giá trị tại một thời điểm. Để biểu diễn một hàm toàn phần từ tập `A`, còn phải bảo đảm mọi khóa thuộc `A` đều có ánh xạ. Nếu thiếu khóa, cấu trúc đang biểu diễn một hàm từng phần trên các khóa đã có, hoặc cần một quy ước xử lý giá trị thiếu.
+
+### Hàm thuần và kiểu dữ liệu
+
+Một hàm thuần trong lập trình thường được hiểu là hàm trả kết quả xác định theo đầu vào và không gây tác động phụ quan sát được. Ý tưởng này gần với việc mô tả một ánh xạ toán học, nhưng chữ ký kiểu chưa đủ chứng minh hàm thực sự toàn phần hoặc không có tác động phụ.
+
+Ví dụ với Java:
+
+```java
+import java.util.function.Function;
+
+Function<Integer, Integer> square = x -> x * x;
+```
+
+Chữ ký `Function<Integer, Integer>` cho biết đầu vào và đầu ra đều có kiểu `Integer`. Nó chưa nói miền xác định toán học là tất cả số nguyên, cũng chưa bảo đảm mọi giá trị đầu vào đều được xử lý bình thường: phép toán có thể tràn số theo ngữ nghĩa `int` khi dùng kiểu nguyên thủy, hoặc hàm có thể ném ngoại lệ tùy cách triển khai. Muốn mô hình hóa chính xác, cần nêu miền hợp lệ và hành vi với giá trị ngoài miền.
+
+### Hàm từng phần và hàm toàn phần
+
+Hàm toán học `f:A→B` theo định nghĩa là toàn phần trên `A`: mọi phần tử trong miền đều có đầu ra. Một quy tắc chỉ được định nghĩa trên một phần miền là hàm từng phần nếu xét trên miền rộng hơn.
+
+Ví dụ `1/x` không được xác định tại `x=0`. Ta có hai cách mô tả rõ ràng:
+
+- Định nghĩa hàm toàn phần trên `ℝ\{0}` với đối miền `ℝ\{0}`.
+- Giữ miền ứng dụng rộng hơn nhưng mô hình hóa kết quả bằng kiểu có thể biểu thị thất bại, chẳng hạn `Optional<Double>` trong Java.
+
+Điều quan trọng là không âm thầm xem một quy tắc không có kết quả ở một đầu vào là hàm toàn phần trên miền chứa đầu vào đó.
+
+## 10. Cách xác định miền, đối miền và tập ảnh
+
+Khi gặp một hàm, có thể làm theo trình tự:
+
+1. **Xác định đầu vào:** biến đại diện cho đối tượng nào và những giá trị nào được phép?
+2. **Kiểm tra quy tắc:** với mỗi đầu vào hợp lệ, quy tắc có tạo ra đúng một kết quả không?
+3. **Chọn đối miền:** kết quả được quy định thuộc tập nào theo đặc tả?
+4. **Tìm tập ảnh:** xác định tất cả kết quả có thể nhận được khi đầu vào chạy trên toàn miền.
+5. **So sánh ảnh và đối miền:** nếu bằng nhau, hàm toàn ánh; nếu ảnh là tập con thực sự, hàm không toàn ánh.
+6. **Kiểm tra tính đơn ánh:** xem hai đầu vào khác nhau có thể tạo cùng đầu ra không.
+7. **Kiểm tra hàm ngược:** chỉ kết luận có hàm ngược trên toàn đối miền khi hàm song ánh.
+
+Với hàm số thực, việc tìm tập ảnh có thể cần giải phương trình `y=f(x)` hoặc phân tích miền giá trị của biểu thức. Với miền hữu hạn, có thể liệt kê các đầu vào và gom các kết quả phân biệt.
+
+## 11. Những nhầm lẫn thường gặp
+
+**Nhầm đối miền với tập ảnh.** Đối miền là tập đích được chỉ định; tập ảnh chỉ gồm giá trị thực sự đạt được. Tập ảnh luôn là tập con của đối miền, và chỉ bằng đối miền khi hàm toàn ánh.
+
+**Cho rằng mỗi đầu ra chỉ có một đầu vào.** Định nghĩa hàm yêu cầu mỗi đầu vào có đúng một đầu ra. Nhiều đầu vào có thể cùng ánh xạ tới một đầu ra; điều ngược lại chỉ đúng với hàm đơn ánh.
+
+**Chỉ nêu công thức mà không nêu miền.** Công thức `1/(x-2)` cần loại `x=2` khỏi miền thực. Công thức giống nhau trên các miền khác nhau có thể định nghĩa các hàm khác nhau.
+
+**Cho rằng kiểu trả về xác định chính xác tập ảnh.** Kiểu dữ liệu thường chỉ mô tả một tập giá trị cho phép rộng hơn các giá trị hàm thực sự tạo ra. Tập ảnh cần được xác định từ miền và quy tắc.
+
+**Nhầm tiền ảnh với hàm ngược.** Tiền ảnh của một tập con luôn có thể định nghĩa; hàm ngược đòi hỏi ánh xạ song ánh nếu muốn là hàm từ toàn bộ đối miền về miền xác định.
+
+**Bỏ qua đầu vào không hợp lệ hoặc thất bại.** Một hàm toàn phần phải có đầu ra cho mọi đầu vào thuộc miền. Nếu chương trình có thể ném ngoại lệ hoặc không trả kết quả, cần mô hình hóa miền và hành vi đó rõ ràng.
+
+## 12. Tự kiểm tra
+
+1. Cho `f:A→B`. Ba tập miền xác định, đối miền và tập ảnh khác nhau ở điểm nào?
+2. Với `f:ℝ→ℝ`, `f(x)=x²`, hãy xác định tập ảnh và cho biết hàm có toàn ánh không.
+3. Cho `A={1,2,3}`, `B={a,b,c,d}` và `f(1)=a`, `f(2)=a`, `f(3)=c`. Tập ảnh là gì? Hàm có toàn ánh không?
+4. Một đầu vào có thể ánh xạ tới hai đầu ra khác nhau không? Vì sao?
+5. Hai đầu vào khác nhau có thể có cùng đầu ra không? Tính chất nào bị mất nếu điều đó xảy ra?
+6. Tiền ảnh `f⁻¹(T)` có cần hàm `f` phải song ánh không?
+7. Vì sao `Map<K,V>` có thể chưa biểu diễn một hàm toàn phần trên miền `A`?
+8. Cùng quy tắc `x²` nhưng đổi đối miền từ `ℝ` thành `[0,+∞)` ảnh hưởng thế nào đến tính toàn ánh?
+
+**Gợi ý trả lời:**
+
+1. Miền xác định chứa đầu vào hợp lệ; đối miền là tập đích được quy định; tập ảnh gồm các giá trị đầu ra thực sự đạt được và luôn nằm trong đối miền.
+2. Tập ảnh là `[0,+∞)`. Hàm không toàn ánh lên `ℝ` vì không tạo ra số âm.
+3. Tập ảnh là `{a,c}`; hàm không toàn ánh vì `b` và `d` không có tiền ảnh. Nếu miền là `{1,2,3}` như đã cho, mỗi đầu vào đều có đúng một giá trị.
+4. Không. Nếu một đầu vào có hai đầu ra khác nhau, quan hệ đó không thỏa định nghĩa hàm.
+5. Có. Khi đó hàm không đơn ánh.
+6. Không. Tiền ảnh của `T` được định nghĩa bằng tập các đầu vào có ảnh thuộc `T`, không cần hàm ngược.
+7. `Map` có thể thiếu khóa trong `A`; khi đó không có giá trị cho mọi đầu vào của miền.
+8. Tập ảnh vẫn là `[0,+∞)`. Với đối miền `ℝ`, hàm không toàn ánh; với đối miền `[0,+∞)`, hàm toàn ánh.
+
+## Kết luận
+
+Một hàm `f:A→B` gán đúng một đầu ra thuộc `B` cho mỗi đầu vào thuộc `A`. Miền xác định cho biết đầu vào hợp lệ; đối miền là tập đích được công bố; tập ảnh gồm các đầu ra thực sự xuất hiện và luôn là tập con của đối miền. Sự phân biệt này quyết định cách đánh giá tính toàn ánh, đơn ánh, hàm ngược và cách mô hình hóa API hoặc cấu trúc dữ liệu. Khi phân tích một hàm, hãy nêu rõ miền, đối miền, quy tắc ánh xạ và tập ảnh thay vì chỉ dựa vào công thức hoặc kiểu trả về.

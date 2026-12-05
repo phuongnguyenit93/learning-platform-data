@@ -23,13 +23,13 @@ Ba kiểu trả về thường gặp:
 
 | Kiểu | Nội dung | Thông tin tổng số | Cách xác định còn trang sau |
 |---|---|---|---|
-| Page<T> | Các phần tử của trang hiện tại | Có totalElements và totalPages | Dựa trên tổng số kết quả |
-| Slice<T> | Các phần tử của lát dữ liệu hiện tại | Không có tổng số toàn bộ | Thường lấy thêm một phần tử để biết có trang sau |
-| List<T> với Pageable | Danh sách giới hạn theo Pageable | Không có metadata trang | Ứng dụng tự quyết định |
+| `Page<T>` | Các phần tử của trang hiện tại | Có totalElements và totalPages | Dựa trên tổng số kết quả |
+| `Slice<T>` | Các phần tử của lát dữ liệu hiện tại | Không có tổng số toàn bộ | Thường lấy thêm một phần tử để biết có trang sau |
+| `List<T>` với `Pageable` | Danh sách giới hạn theo `Pageable` | Không có metadata trang | Ứng dụng tự quyết định |
 
-Page<T> hữu ích khi giao diện cần hiển thị “trang 2 trên 8” hoặc tổng số kết quả. Để cung cấp metadata này, Spring Data thường cần count query bổ sung. Tuy nhiên, Spring Data có thể suy ra tổng số từ nội dung trang trong một số trường hợp và bỏ qua việc gọi count supplier, ví dụ trang đầu tiên có ít phần tử hơn page size. Vì vậy, không phải mọi lần gọi Page đều chắc chắn phát sinh COUNT SQL.
+`Page<T>` hữu ích khi giao diện cần hiển thị “trang 2 trên 8” hoặc tổng số kết quả. Để cung cấp metadata này, Spring Data thường cần count query bổ sung. Tuy nhiên, Spring Data có thể suy ra tổng số từ nội dung trang trong một số trường hợp và bỏ qua việc gọi count supplier, ví dụ trang đầu tiên có ít phần tử hơn page size. Vì vậy, không phải mọi lần gọi Page đều chắc chắn phát sinh COUNT SQL.
 
-Slice<T> phù hợp khi chỉ cần biết có thể tải tiếp hay không. Nó tránh nhu cầu tính tổng số toàn bộ, thường giúp giảm chi phí ở tập dữ liệu lớn. List<T> kết hợp Pageable cũng có thể giới hạn dữ liệu mà không cần metadata tổng số.
+`Slice<T>` phù hợp khi chỉ cần biết có thể tải tiếp hay không. Nó tránh nhu cầu tính tổng số toàn bộ, thường giúp giảm chi phí ở tập dữ liệu lớn. `List<T>` kết hợp `Pageable` cũng có thể giới hạn dữ liệu mà không cần metadata tổng số.
 
 Page number trong PageRequest bắt đầu từ 0. Ví dụ PageRequest.of(0, 10) là 10 phần tử đầu; PageRequest.of(1, 10) là trang thứ hai.
 
@@ -286,7 +286,7 @@ Nên dùng thứ tự ổn định khi phân trang. Nếu chỉ sort theo name v
 
 ### 5.1. Count query làm nhiệm vụ gì?
 
-Với Page<T>, ngoài truy vấn lấy nội dung trang, Spring Data có thể chạy một truy vấn đếm để tính totalElements. Ví dụ:
+Với `Page<T>`, ngoài truy vấn lấy nội dung trang, Spring Data có thể chạy một truy vấn đếm để tính totalElements. Ví dụ:
 
 ~~~sql
 select p
@@ -546,8 +546,8 @@ Với một truy vấn không có kết quả, Page thường có content rỗng
 
 Các kiểu trả về khác có semantics riêng:
 
-- Repository method trả List<T> thường trả danh sách rỗng khi không có hàng phù hợp, không nên trả null.
-- Method trả Optional<T> biểu thị rõ có hoặc không có một kết quả.
+- Repository method trả `List<T>` thường trả danh sách rỗng khi không có hàng phù hợp, không nên trả null.
+- Method trả `Optional<T>` biểu thị rõ có hoặc không có một kết quả.
 - Method trả entity đơn có thể trả null khi không tìm thấy, tùy kiểu method.
 - Projection Page hoặc Slice vẫn có thể có content rỗng và metadata tương ứng.
 - DTO projection cũng cần kiểm thử trường hợp không có hàng; không nên chỉ kiểm tra đường có dữ liệu.
@@ -564,7 +564,7 @@ void returnsEmptyCollectionAndOptionalWhenNoProductMatches() {
 }
 ~~~
 
-Test này giả định repository có thêm phương thức findBySku(String sku) trả Optional<Product>. Có thể thêm khai báo sau vào ProductRepository:
+Test này giả định repository có thêm phương thức `findBySku(String sku)` trả `Optional<Product>`. Có thể thêm khai báo sau vào `ProductRepository`:
 
 ~~~java
 import java.util.Optional;

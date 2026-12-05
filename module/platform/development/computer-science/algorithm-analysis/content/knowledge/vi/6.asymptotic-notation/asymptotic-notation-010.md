@@ -1,574 +1,536 @@
 # Cận đồng đều khi nhiều tham số cùng thay đổi
 
-Trong nhiều bài toán, kích thước đầu vào được mô tả bằng nhiều tham số. Một thuật toán xử lý ma trận phụ thuộc vào số hàng và số cột; thuật toán trên đồ thị phụ thuộc vào số đỉnh và số cạnh; thuật toán xử lý văn bản có thể phụ thuộc vào số chuỗi và tổng độ dài chuỗi. Khi các tham số cùng thay đổi, chỉ viết \(O(n)\) hoặc \(O(n^2)\) có thể che mất một phần quan trọng của chi phí.
+*Chương: Ký hiệu tiệm cận*
 
-Ký hiệu tiệm cận nhiều biến cho phép biểu diễn chi phí theo từng tham số. Tuy nhiên, cần chú ý đến tính **đồng đều** của cận: hằng số ẩn trong ký hiệu phải dùng được cho mọi giá trị tham số thuộc miền đang xét, thay vì thay đổi tùy ý theo một tham số khác.
+Khi phân tích thuật toán, ta thường viết thời gian chạy là \(T(n)\) và bỏ qua các hệ số hằng số trong ký pháp tiệm cận. Cách viết này thuận tiện khi kích thước đầu vào được mô tả bằng một tham số. Nhưng nhiều bài toán phụ thuộc đồng thời vào nhiều đại lượng: \(n\) phần tử và \(m\) truy vấn, \(V\) đỉnh và \(E\) cạnh, văn bản dài \(n\) và mẫu dài \(m\), hoặc dữ liệu chính có kích thước \(n\) cùng một tham số phụ \(k\).
 
-Bài học trình bày cách định nghĩa \(O\), \(\Omega\), \(\Theta\) cho hàm nhiều biến; xác định miền và chế độ tăng trưởng; phân biệt cận đồng đều với cận khi cố định một tham số; và áp dụng qua các ví dụ thuật toán.
+Trong trường hợp đó, phát biểu “\(T(n,m)=O(n)\) khi giữ \(m\) cố định” khác với phát biểu “\(T(n,m)=O(n)\) với một hằng số chung cho mọi \(m\) được phép”. Sự khác biệt nằm ở hằng số ẩn và ngưỡng bắt đầu áp dụng cận có được phụ thuộc vào tham số còn lại hay không. Nếu tham số đó cũng có thể tăng theo đầu vào, việc để nó ẩn trong ký pháp \(O\) có thể dẫn đến kết luận sai.
 
-## 1. Vì sao cần nhiều tham số?
+Bài học này thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Hiểu cận đồng đều giúp phát biểu giới hạn chi phí có hiệu lực trên toàn bộ miền đầu vào, kể cả khi nhiều tham số cùng thay đổi.
 
-Một tham số duy nhất phù hợp khi kích thước đầu vào được mô tả đầy đủ bằng một đại lượng. Nhưng nhiều cấu trúc dữ liệu có ít nhất hai chiều độc lập.
+## 1. Vì sao phải quan tâm đến tính đồng đều?
 
-| Bài toán hoặc cấu trúc | Các tham số | Chi phí điển hình |
+Ký pháp tiệm cận che đi các hệ số không phụ thuộc kích thước đang xét. Nếu chỉ có một tham số \(n\), phát biểu:
+
+\[
+T(n)=O(f(n))
+\]
+
+nghĩa là tồn tại các hằng số \(C>0\) và \(n_0\) sao cho:
+
+\[
+T(n)\le C f(n)\qquad\text{với mọi }n\ge n_0.
+\]
+
+Khi có thêm tham số \(m\), cần hỏi: \(C\) và \(n_0\) có được phép phụ thuộc vào \(m\) không?
+
+- Nếu \(m\) được cố định trước khi \(n\) tăng, ta có thể cho phép hằng số và ngưỡng phụ thuộc vào giá trị cố định đó.
+- Nếu \(m\) là một phần của đầu vào và có thể tăng cùng \(n\), cận cần có hằng số chung không phụ thuộc \(m\) trên miền đang xét.
+- Nếu đặc tả ràng buộc \(m\) theo \(n\), chẳng hạn \(1\le m\le n\), cận đồng đều phải đúng với mọi \(m\) trong miền ràng buộc đó.
+
+Tính đồng đều quan trọng vì phân tích thuật toán thường phải bảo đảm chi phí cho mọi đầu vào hợp lệ có kích thước đã cho. Một cận chỉ đúng khi tham số phụ được giữ cố định có thể không mô tả được trường hợp tham số ấy tăng.
+
+## 2. Cận điểm một tham số và cận đồng đều
+
+Xét một hàm chi phí \(T(n,m)\), trong đó \(n\) là kích thước chính và \(m\) là tham số bổ sung.
+
+### 2.1. Cận điểm theo từng m cố định
+
+Ta nói \(T(n,m)=O(f(n))\) theo từng \(m\) cố định nếu:
+
+\[
+\forall m\ \exists C_m>0,\ n_m\
+\forall n\ge n_m:\quad
+T(n,m)\le C_m f(n).
+\]
+
+Thứ tự lượng từ rất quan trọng: trước hết chọn \(m\), sau đó mới chọn hằng số \(C_m\) và ngưỡng \(n_m\). Cả hai có thể phụ thuộc vào \(m\).
+
+### 2.2. Cận đồng đều theo m
+
+Ta nói \(T(n,m)=O(f(n))\) **đồng đều theo \(m\)** trên miền tham số \(D\) nếu tồn tại một cặp hằng số \(C>0,n_0\) sao cho:
+
+\[
+\exists C>0,\ n_0\
+\forall n\ge n_0,\ \forall m\in D_n:\quad
+T(n,m)\le C f(n).
+\]
+
+Ở đây \(D_n\) là tập các giá trị \(m\) được phép ứng với kích thước \(n\). Cả \(C\) lẫn \(n_0\) phải độc lập với \(m\). Đây là điểm phân biệt cốt lõi: cận phải đúng đồng thời cho tất cả tham số phụ hợp lệ.
+
+Nếu miền tham số không phụ thuộc \(n\), có thể viết đơn giản \(m\in D\). Nếu miền là \(1\le m\le n\), ta viết rõ điều kiện đó để tránh nhầm với trường hợp \(m\) bị cố định.
+
+### 2.3. So sánh thứ tự lượng từ
+
+| Loại phát biểu | Thứ tự lượng từ | Hằng số và ngưỡng |
 |---|---|---|
-| Duyệt ma trận | \(r,c\) | \(\Theta(rc)\) |
-| Duyệt đồ thị bằng danh sách kề | \(V,E\) | \(\Theta(V+E)\) |
-| So sánh hai chuỗi | \(L_1,L_2\) | \(O(\min(L_1,L_2)+1)\) |
-| Xử lý \(n\) khóa chuỗi | \(n,L_{\text{total}}\) | Phụ thuộc số khóa và tổng độ dài |
-| Nhân ma trận \(r\times s\) với \(s\times c\) | \(r,s,c\) | \(\Theta(rsc)\) theo phép nhân vô hướng cơ bản |
-| Xử lý dữ liệu nén | \(m,n\) | Có thể phụ thuộc kích thước mã hóa và kích thước sau giải nén |
+| Cận điểm theo từng \(m\) | \(\forall m\ \exists C_m,n_m\ \forall n\ge n_m\) | Có thể phụ thuộc \(m\) |
+| Cận đồng đều theo \(m\) | \(\exists C,n_0\ \forall n\ge n_0,\forall m\in D_n\) | Không phụ thuộc \(m\) |
 
-Ví dụ, một ma trận \(r\times c\) có thể rất cao và hẹp, hoặc thấp và rộng. Nếu chỉ gọi kích thước là \(n\), ta phải nói rõ \(n\) đại diện cho số phần tử \(rc\), số hàng, số cột hay một giả định về quan hệ giữa chúng.
+Cận đồng đều mạnh hơn cận điểm trên cùng miền tham số: nếu một cận đúng đồng đều thì nó đúng cho từng \(m\) cố định. Chiều ngược lại không nhất thiết đúng.
 
-Giữ riêng các tham số giúp:
+## 3. Ví dụ: T(n,m)=nm
 
-- Diễn tả chính xác chi phí theo từng chiều dữ liệu.
-- So sánh các đầu vào có cùng số phần tử nhưng hình dạng khác nhau.
-- Nêu rõ giả định như \(c\leq r\) hoặc \(r=\Theta(c)\).
-- Tránh đưa ra cận chỉ đúng khi một tham số được giữ cố định.
-
-## 2. Hàm chi phí nhiều biến và miền tham số
-
-Thay vì viết \(T(n)\), ta có thể viết:
+Xét:
 
 \[
-T(n,m),\quad T(V,E),\quad T(r,s,c)
+T(n,m)=nm,\qquad n\ge1,\ m\ge1.
 \]
 
-để thể hiện chi phí phụ thuộc vào nhiều tham số.
-
-Một hàm nhiều biến luôn được xét trên một **miền tham số**. Chẳng hạn:
-
-- \(n,m\geq1\), nếu hai kích thước có thể thay đổi độc lập.
-- \(1\leq m\leq n\), nếu \(m\) luôn không lớn hơn \(n\).
-- \(E\leq V(V-1)/2\), nếu xét đồ thị vô hướng đơn.
-- \(r,s,c\geq1\), nếu ba kích thước ma trận có thể thay đổi độc lập.
-
-Miền này là một phần của phát biểu độ phức tạp. Một cận đúng trên toàn bộ miền \(n,m\geq1\) có thể không còn chặt khi áp dụng cho một miền con; ngược lại, một cận chỉ đúng dưới giả định \(m\leq n\) không được tự động dùng cho mọi cặp \(n,m\).
-
-### 2.1. Các tham số cùng lớn
-
-Một cách hiểu phổ biến của giới hạn nhiều biến là các tham số cùng tiến tới vô hạn. Ta cần xác định miền mà mọi tham số được xem là đủ lớn.
-
-Cho \(f,g:D\to\mathbb{R}_{\geq0}\), với \(D\subseteq\mathbb{N}^d\). Ta nói:
+Nếu giữ \(m\) cố định, ta có:
 
 \[
-f(\mathbf{x})=O(g(\mathbf{x}))
+T(n,m)=m n=O(n).
 \]
 
-đồng đều trên miền \(D\), nếu tồn tại hằng số \(C>0\) và các ngưỡng \(N_1,\ldots,N_d\) sao cho:
+Trong phát biểu này, hằng số ẩn là \(C_m=m\). Với \(m=3\), có thể chọn \(C_3=3\); với \(m=1000\), có thể chọn \(C_{1000}=1000\).
+
+Nhưng nếu \(m\) được phép tăng cùng \(n\), không tồn tại một hằng số \(C\) chung sao cho \(nm\le Cn\) với mọi \(m\). Chia hai vế cho \(n>0\), điều kiện đó đòi hỏi \(m\le C\), trái với việc \(m\) không bị chặn.
+
+Trên miền \(1\le m\le n\), chọn \(m=n\) cho:
 
 \[
-f(\mathbf{x})\leq Cg(\mathbf{x})
+T(n,n)=n^2.
 \]
 
-với mọi \(\mathbf{x}=(x_1,\ldots,x_d)\in D\) thỏa \(x_j\geq N_j\) cho mọi \(j\).
-
-Điểm quan trọng là \(C\) và các ngưỡng được chọn một lần cho cả miền đuôi đang xét. Chúng không được phụ thuộc vào giá trị cụ thể của các tham số sau khi đã vượt ngưỡng.
-
-Tương tự, \(f(\mathbf{x})=\Omega(g(\mathbf{x}))\) đồng đều nếu tồn tại \(c>0\) và các ngưỡng sao cho:
+Vì vậy không có cận \(O(n)\) đồng đều trên miền này. Cận đúng và đồng đều là:
 
 \[
-f(\mathbf{x})\geq cg(\mathbf{x})
+T(n,m)=O(nm).
 \]
 
-trên miền đuôi đó.
+Nếu muốn chỉ dùng \(n\) làm tham số chính trên miền \(m\le n\), cận xấu nhất là:
+
+\[
+\max_{1\le m\le n}T(n,m)=n^2,
+\]
+
+nên \(T(n,m)=O(n^2)\) đồng đều theo \(m\le n\).
+
+Ví dụ này cho thấy một biểu thức có thể là \(O(n)\) khi \(m\) cố định nhưng là \(O(n^2)\) trong trường hợp xấu nhất khi \(m\le n\).
+
+## 4. Cả hằng số và ngưỡng đều phải độc lập
+
+Khi nói một cận là đồng đều, không chỉ hằng số \(C\) mà cả ngưỡng \(n_0\) cũng phải được chọn độc lập với tham số phụ.
+
+Xét:
+
+\[
+T(n,m)=n+m,\qquad n,m\ge1.
+\]
+
+Với mỗi \(m\) cố định, khi \(n\ge m\):
+
+\[
+n+m\le 2n.
+\]
+
+Do đó \(T(n,m)=O(n)\) theo từng \(m\) cố định; ta có thể dùng hằng số \(C=2\), nhưng ngưỡng \(n_m=m\) phụ thuộc \(m\).
+
+Trên miền tất cả \(m\ge1\), không có ngưỡng \(n_0\) chung để bảo đảm \(n+m\le2n\) với mọi \(m\), vì với bất kỳ \(n\) nào cũng có thể chọn \(m>n\). Vì thế cận \(O(n)\) không đồng đều trên miền này.
+
+Nếu đặc tả giới hạn \(m\le n\), thì:
+
+\[
+n+m\le2n
+\]
+
+đúng cho mọi \(n\ge1\) và mọi \(m\) hợp lệ. Khi ấy \(O(n)\) là cận đồng đều.
+
+Khi kiểm tra một phát biểu tiệm cận, hãy xác định cả hai điều kiện: hằng số ẩn có chung không và ngưỡng bắt đầu áp dụng có chung không.
+
+## 5. Miền tham số quyết định cận nào đúng
+
+Một hàm \(T(n,m)\) không có một cận đồng đều duy nhất nếu chưa xác định miền các cặp \((n,m)\) hợp lệ. Cùng một biểu thức có thể có cận khác nhau trên các miền khác nhau.
+
+Xét lại \(T(n,m)=nm\):
+
+| Miền tham số | Cận theo n đồng đều |
+|---|---|
+| \(m=1\) | \(\Theta(n)\) |
+| \(1\le m\le 10\), với 10 là hằng số | \(\Theta(n)\) |
+| \(1\le m\le n^{1/2}\) | \(O(n^{3/2})\) |
+| \(1\le m\le n\) | \(\Theta(n^2)\) cho cận xấu nhất |
+| \(1\le m\le n^2\) | \(O(n^3)\) cho cận xấu nhất |
+| \(m\) không bị chặn độc lập với n | Không có cận chỉ theo n trên toàn miền |
+
+Mỗi dòng đang xét một tập đầu vào khác nhau. Không được dùng cận của miền hẹp rồi áp dụng cho miền rộng hơn.
+
+### 5.1. Miền có quan hệ đa thức
+
+Nếu \(m\le n^\alpha\) với \(\alpha\ge0\), thì:
+
+\[
+nm\le n^{1+\alpha}.
+\]
+
+Vì vậy \(T(n,m)=nm\) có cận \(O(n^{1+\alpha})\) đồng đều trên miền đó. Hằng số trong cận không phụ thuộc \(m\).
+
+### 5.2. Miền có quan hệ logarit
+
+Nếu \(m\le\log n\), thì:
+
+\[
+nm\le n\log n.
+\]
+
+Do đó \(nm=O(n\log n)\) đồng đều trên miền này. Nếu chỉ biết \(m\) “thường nhỏ” nhưng không có ràng buộc trong đặc tả, không thể sử dụng cận này như một bảo đảm.
+
+## 6. Cận đồng đều với nhiều tham số phụ
+
+Giả sử thuật toán phụ thuộc vào \(n\) và một vector tham số:
+
+\[
+\boldsymbol{\theta}=(m,k,r).
+\]
+
+Ta có thể mô tả miền tham số hợp lệ theo kích thước chính:
+
+\[
+D_n=\{(m,k,r):\text{các điều kiện của bài toán được thỏa}\}.
+\]
+
+Cận \(T(n,\boldsymbol{\theta})=O(f(n))\) đồng đều trên họ miền \(D_n\) nếu tồn tại \(C>0,n_0\) sao cho:
+
+\[
+\forall n\ge n_0,\ \forall\boldsymbol{\theta}\in D_n:
+\quad T(n,\boldsymbol{\theta})\le C f(n).
+\]
+
+Hằng số và ngưỡng không được phụ thuộc bất kỳ thành phần nào của vector tham số. Nếu có nhiều tham số chính cùng tăng độc lập, có thể giữ tất cả trong hàm, chẳng hạn \(T(n,m,k)=O(f(n,m,k))\), và yêu cầu hằng số chung trên miền các bộ ba hợp lệ.
+
+### 6.1. Ví dụ với hai kích thước đầu vào
+
+Một thuật toán nhận hai mảng độ dài \(n\) và \(m\), quét cả hai đúng một lần. Nếu mỗi lần xử lý một phần tử có chi phí hằng số, thời gian:
+
+\[
+T(n,m)=c_0+c_1n+c_2m.
+\]
 
 Ta có:
 
 \[
-f(\mathbf{x})=\Theta(g(\mathbf{x}))
+T(n,m)=O(n+m)
 \]
 
-khi tồn tại hai hằng số dương \(c,C\) và các ngưỡng thích hợp sao cho:
+đồng đều trên mọi \(n,m\ge1\), vì có thể chọn một hằng số đủ lớn không phụ thuộc vào \(n,m\).
+
+Nếu đặc tả cho biết \(m\le n\), ta tiếp tục có \(T(n,m)=O(n)\) đồng đều. Nếu không có quan hệ giữa hai độ dài, phải giữ \(n+m\) để mô tả tổng kích thước.
+
+### 6.2. Ví dụ với ba vòng lặp
+
+~~~python
+def xu_ly(A, B, C):
+    for a in A:
+        for b in B:
+            for c in C:
+                thao_tac_hang_so(a, b, c)
+~~~
+
+Gọi độ dài ba danh sách lần lượt là \(n,m,k\). Nếu **thao_tac_hang_so** có chi phí bị chặn bởi một hằng số độc lập với các phần tử và kích thước danh sách, số lần gọi là \(nmk\). Vì thế:
 
 \[
-cg(\mathbf{x})\leq f(\mathbf{x})\leq Cg(\mathbf{x})
+T(n,m,k)=\Theta(nmk)
 \]
 
-với mọi điểm thuộc miền đuôi đang xét.
+đồng đều trên mọi bộ kích thước dương. Nếu thân trong so sánh chuỗi có độ dài tối đa \(L\), giả thiết chi phí hằng số không còn đúng; cận phải bổ sung \(L\), ví dụ \(O(nmkL)\) trong trường hợp xấu nhất.
 
-Đây là cách phát biểu theo miền đuôi tọa độ. Nếu bài toán chỉ quan tâm đến một chế độ tăng trưởng khác, chẳng hạn \(m\leq n\) hoặc \(m/n\) nằm trong một khoảng cố định, cần nêu miền đó rõ ràng và đặt các lượng từ trên chính miền ấy.
+## 7. Cận đồng đều cho O, Ω và Θ
 
-### 2.2. Khi một số tham số không cần tiến tới vô hạn
+Tính đồng đều áp dụng cho cả ba ký pháp tiệm cận.
 
-Trong phân tích thuật toán, đôi khi ta muốn một cận theo \(n\) đúng với mọi \(m\) trong một tập cho trước, kể cả khi \(m\) nhỏ. Khi đó, cách phát biểu thích hợp là:
+### 7.1. O đồng đều
 
 \[
-\exists C,n_0\quad
-\forall n\geq n_0,\ \forall m\in M:
-\quad f(n,m)\leq Cg(n,m).
+T(n,m)=O(f(n,m))
 \]
 
-Đây cũng là một yêu cầu đồng đều: cùng một hằng số \(C\) phải dùng được cho mọi \(m\in M\).
-
-Có thể dùng các dạng lượng từ khác nhau tùy bài toán. Điều cần tránh là nói “đồng đều” nhưng lại cho phép hằng số ẩn thay đổi theo tham số mà ta đang muốn kiểm soát.
-
-## 3. Cận đồng đều và cận khi cố định tham số
-
-Đây là khác biệt dễ gây nhầm lẫn nhất trong phân tích nhiều biến.
-
-Xét:
+đồng đều trên miền \(D\) nếu tồn tại \(C,n_0\) chung sao cho:
 
 \[
-T(n,m)=mn.
+T(n,m)\le C f(n,m)
 \]
 
-Nếu cố định \(m\), ta có thể viết:
+với mọi cặp hợp lệ trong miền và mọi kích thước đủ lớn theo quy ước đã chọn.
+
+### 7.2. Ω đồng đều
 
 \[
-T(n,m)=O(n),
+T(n,m)=\Omega(g(n,m))
 \]
 
-vì với giá trị \(m\) đã cố định, \(m\) là một hằng số nhân.
-
-Nhưng cận này **không đồng đều theo \(m\)** khi \(m\) cũng có thể tăng. Để chứng minh \(mn=O(n)\) đồng đều trên mọi \(m\geq1\), phải có một hằng số \(C\) sao cho \(mn\leq Cn\), tức \(m\leq C\) cho mọi \(m\). Điều này không đúng nếu \(m\) không bị chặn.
-
-Cận phù hợp khi cả hai tham số thay đổi là:
+đồng đều nếu tồn tại \(c>0,n_0\) chung sao cho:
 
 \[
-T(n,m)=\Theta(nm).
+T(n,m)\ge c g(n,m)
 \]
 
-| Cách xét | Kết luận | Điều kiện |
+trên toàn bộ miền tham số được xét. Cận dưới đồng đều khẳng định mọi lựa chọn tham số hợp lệ đều cần ít nhất lượng công việc tương ứng.
+
+### 7.3. Θ đồng đều
+
+\[
+T(n,m)=\Theta(f(n,m))
+\]
+
+đồng đều nếu có hai hằng số \(c_1,c_2>0\) và một ngưỡng chung \(n_0\) sao cho:
+
+\[
+c_1 f(n,m)\le T(n,m)\le c_2 f(n,m)
+\]
+
+với mọi bộ tham số hợp lệ đủ lớn trong miền đã nêu.
+
+Không đủ để chứng minh cận trên đồng đều và cận dưới chỉ đúng khi một tham số được chọn đặc biệt. Hai phía của cận \(\Theta\) đều phải đúng trên miền mà phát biểu hướng tới.
+
+## 8. Cận đồng đều và trường hợp xấu nhất theo tham số phụ
+
+Một cách xây dựng cận đồng đều là lấy trường hợp xấu nhất theo tham số phụ.
+
+Giả sử \(D_n\) là tập hữu hạn các giá trị tham số phụ hợp lệ. Đặt:
+
+\[
+T_{\max}(n)=\max_{\boldsymbol{\theta}\in D_n}
+T(n,\boldsymbol{\theta}).
+\]
+
+Nếu chứng minh:
+
+\[
+T_{\max}(n)\le C f(n)
+\]
+
+với mọi \(n\ge n_0\), ta có cận \(O(f(n))\) đồng đều theo toàn bộ tham số phụ trong \(D_n\).
+
+Ngược lại, nếu muốn chứng minh không có cận đồng đều \(O(f(n))\), có thể tìm một dãy đầu vào hợp lệ \((n_t,\boldsymbol{\theta}_t)\) mà tỷ số:
+
+\[
+\frac{T(n_t,\boldsymbol{\theta}_t)}{f(n_t)}
+\]
+
+không bị chặn khi \(t\) tăng. Khi đó không tồn tại một hằng số chung \(C\) cho mọi đầu vào.
+
+### 8.1. Ví dụ
+
+Với \(T(n,m)=nm\) và \(1\le m\le n\):
+
+\[
+T_{\max}(n)=\max_{1\le m\le n}nm=n^2.
+\]
+
+Do đó cận xấu nhất theo \(m\) là \(\Theta(n^2)\). Nếu thuật toán có thêm điều kiện khiến trường hợp \(m=n\) không thể xảy ra, miền \(D_n\) phải phản ánh điều kiện đó; không được lấy cực đại trên một miền rộng hơn đặc tả.
+
+### 8.2. Khi miền tham số là vô hạn
+
+Nếu \(D_n\) vô hạn, có thể dùng supremum thay cho maximum:
+
+\[
+T_{\mathrm{sup}}(n)=
+\sup_{\boldsymbol{\theta}\in D_n}T(n,\boldsymbol{\theta}).
+\]
+
+Nếu supremum vô hạn, không thể có cận hữu hạn chỉ theo \(n\) trên toàn miền đó. Nếu supremum hữu hạn và được chặn bởi \(C f(n)\), ta có cận đồng đều.
+
+## 9. Cận đồng đều không đồng nghĩa với cận trung bình
+
+Cận đồng đều yêu cầu bất đẳng thức đúng cho mọi giá trị tham số phụ trong miền. Cận trung bình hoặc kỳ vọng chỉ mô tả chi phí sau khi đã xác định một phân phối.
+
+Giả sử \(M\) là tham số ngẫu nhiên và thời gian là \(T(n,M)\). Chi phí kỳ vọng:
+
+\[
+\mathbb{E}[T(n,M)]
+=\sum_m \Pr(M=m)\,T(n,m).
+\]
+
+Một kỳ vọng nhỏ không bảo đảm mọi giá trị \(m\) đều có chi phí nhỏ. Có thể tồn tại một số giá trị hiếm khiến thời gian rất lớn, nhưng đóng góp vào kỳ vọng không đáng kể nếu xác suất đủ thấp.
+
+Phân biệt:
+
+- **Cận đồng đều:** đúng với mọi tham số phụ hợp lệ.
+- **Cận xấu nhất:** lấy giá trị lớn nhất trên miền đầu vào hoặc tham số.
+- **Cận trung bình/kỳ vọng:** phụ thuộc phân phối đầu vào hoặc lựa chọn ngẫu nhiên.
+- **Cận với xác suất cao:** đúng với xác suất ít nhất một mức được nêu rõ.
+
+Không nên dùng một kết quả kỳ vọng để thay cho bảo đảm đồng đều nếu ứng dụng cần giới hạn cho mọi đầu vào.
+
+## 10. Liên hệ với thuật toán ngẫu nhiên
+
+Với thuật toán ngẫu nhiên, thời gian có thể phụ thuộc cả đầu vào \(x\) lẫn các lựa chọn ngẫu nhiên \(R\):
+
+\[
+T(x,R).
+\]
+
+Ta có thể nghiên cứu nhiều loại bảo đảm:
+
+1. Cận xấu nhất trên cả đầu vào và lựa chọn ngẫu nhiên.
+2. Cận kỳ vọng theo \(R\), với từng đầu vào cố định.
+3. Cận kỳ vọng đồng đều theo đầu vào, tức tồn tại một hằng số chung cho mọi đầu vào kích thước \(n\).
+4. Cận xác suất cao đồng đều, trong đó xác suất thất bại bị chặn cho mọi đầu vào hợp lệ.
+
+Ví dụ, một thuật toán băm ngẫu nhiên có thể có số lần va chạm kỳ vọng \(O(1)\) cho từng khóa dưới giả thiết hàm băm phù hợp. Nếu muốn bảo đảm tổng chi phí \(O(n)\) kỳ vọng cho mọi tập gồm \(n\) khóa, cần chứng minh cận kỳ vọng có hằng số chung trên mọi tập khóa được phép, theo mô hình chọn hàm băm.
+
+Nếu hằng số phụ thuộc vào tập khóa hoặc phân phối đầu vào, kết quả có thể chỉ là cận điểm. Phát biểu rõ lượng từ giúp tránh nhầm lẫn giữa kỳ vọng cho một đầu vào cụ thể và bảo đảm cho toàn bộ lớp đầu vào.
+
+## 11. Liên hệ với phân tích tham số hóa
+
+Trong phân tích tham số hóa, một bài toán có kích thước tổng \(n\) và tham số đặc biệt \(k\). Một thuật toán là fixed-parameter tractable (FPT) nếu thời gian có dạng:
+
+\[
+T(n,k)=f(k)n^c,
+\]
+
+trong đó \(c\) là hằng số độc lập với \(k\), còn \(f(k)\) chỉ phụ thuộc \(k\).
+
+Với mỗi \(k\) cố định, biểu thức này là đa thức theo \(n\). Nhưng hằng số hiệu dụng \(f(k)\) có thể tăng rất nhanh khi \(k\) tăng. Do đó:
+
+- Cận đa thức theo \(n\) với \(k\) cố định không tự động là cận đa thức đồng đều theo cả \(n,k\).
+- FPT cho phép một hệ số phụ thuộc \(k\), nhưng số mũ của \(n\) phải độc lập \(k\).
+- Nếu \(k\) cũng tăng theo \(n\), cần thay quan hệ đó vào \(f(k)n^c\) để đánh giá thời gian thực tế.
+
+### Ví dụ: T(n,k)=2^k n^2
+
+Với \(k\) cố định, thời gian là \(O(n^2)\) theo \(n\), nhưng hằng số ẩn có chứa \(2^k\).
+
+Nếu miền tham số giới hạn \(k\le\log_2 n\), thì:
+
+\[
+2^k n^2\le n\cdot n^2=n^3.
+\]
+
+Trên miền đó, ta có cận \(O(n^3)\) đồng đều. Nhưng nếu \(k\) không bị chặn theo \(n\), không thể bỏ \(2^k\) và khẳng định \(O(n^2)\) đồng đều.
+
+Đây là lý do phải phân biệt “đa thức khi tham số được cố định” với “một cận đồng đều trên mọi giá trị của tham số”.
+
+## 12. Hằng số ẩn trong các thuật toán thực tế
+
+Hằng số trong ký pháp tiệm cận có thể phụ thuộc vào các yếu tố được cố định bởi mô hình, chẳng hạn:
+
+- Kiểu dữ liệu có kích thước cố định.
+- Phần cứng hoặc mô hình máy đã chọn.
+- Một tham số cấu hình được cố định trong bài toán.
+- Một giới hạn độ dài được đặc tả là hằng số độc lập với kích thước đầu vào.
+
+Nhưng nếu yếu tố đó được phép tăng cùng đầu vào, không nên âm thầm đưa nó vào hằng số.
+
+Ví dụ, so sánh hai chuỗi dài tối đa \(L\) có cận \(O(L)\). Nếu \(L\) là hằng số cố định, có thể xem phép so sánh là \(O(1)\) theo số chuỗi \(n\). Nếu \(L\) thay đổi theo dữ liệu, thời gian sắp xếp \(n\) chuỗi bằng thuật toán so sánh cần giữ chi phí độ dài, với cận đơn giản \(O(nL\log n)\).
+
+Một cận đồng đều phải nói rõ liệu \(L\) nằm trong miền biến thiên hay bị chặn bởi một hằng số cố định.
+
+## 13. Cận đồng đều cho bộ nhớ
+
+Tính đồng đều không chỉ áp dụng cho thời gian. Giả sử thuật toán có bộ nhớ phụ trợ:
+
+\[
+S(n,m)=n+m.
+\]
+
+Trên miền \(m\le n\), ta có:
+
+\[
+S(n,m)\le2n,
+\]
+
+nên \(S(n,m)=O(n)\) đồng đều theo \(m\le n\). Trên miền \(m\) không bị chặn, không có cận \(O(n)\) đồng đều chỉ theo \(n\).
+
+Nếu thuật toán dùng một bảng kích thước \(k\) và một hàng đợi kích thước tối đa \(n\), bộ nhớ phụ trợ là \(O(n+k)\). Chỉ khi đặc tả bảo đảm \(k=O(n)\) mới rút gọn thành \(O(n)\) đồng đều.
+
+Với thuật toán song song, số worker \(p\) cũng có thể là tham số. Nếu mỗi worker dùng \(O(n)\) bộ nhớ riêng, tổng bộ nhớ có thể là \(O(pn)\). Chỉ khi \(p\) bị chặn bởi một hằng số hoặc có quan hệ cụ thể với \(n\), ta mới rút gọn theo \(n\).
+
+## 14. Cận đồng đều trong mô hình I/O và song song
+
+Khi nhiều tham số cùng thay đổi, chi phí I/O và giao tiếp cũng cần được phát biểu đồng đều.
+
+### 14.1. Mô hình I/O
+
+Giả sử dữ liệu có \(N\) phần tử, bộ nhớ trong chứa được \(M\) phần tử và mỗi khối truyền có \(B\) phần tử. Một lần quét tuần tự cần:
+
+\[
+\Theta(N/B)
+\]
+
+lần truyền khối, với giả thiết dữ liệu được lưu liên tục, các khối được đọc tuần tự và bộ nhớ trong chứa được ít nhất một khối.
+
+Nếu \(M\) hoặc \(B\) cũng thay đổi theo hệ thống, không được tự ý coi chúng là hằng số. Một cận đồng đều phải xác định miền các bộ \((N,M,B)\), ví dụ \(1\le B\le M\le N\), và chứng minh hằng số không phụ thuộc vào các giá trị hợp lệ đó.
+
+### 14.2. Thuật toán song song
+
+Thời gian chạy song song thường phụ thuộc vào:
+
+- \(W\): tổng lượng công việc.
+- \(D\): độ sâu hoặc đường găng.
+- \(P\): số bộ xử lý.
+
+Một cận lý tưởng thường được viết theo \(W/P+D\), nhưng bảo đảm thực tế còn phụ thuộc chi phí lập lịch, đồng bộ và giao tiếp. Nếu \(P\) được phép tăng, không thể giấu các chi phí liên quan đến \(P\) vào hằng số. Cần nêu rõ miền \(P\) và mô hình thực thi khi phát biểu cận.
+
+## 15. Cách kiểm tra một cận có đồng đều hay không
+
+Khi nhận một phát biểu như \(T(n,m)=O(f(n))\), hãy thực hiện các bước sau:
+
+1. **Xác định tham số nào đang biến thiên.** Phân biệt tham số chính, tham số phụ được giữ cố định và tham số phụ có thể tăng.
+2. **Viết miền hợp lệ.** Ví dụ \(1\le m\le n\), \(m\le\log n\), hoặc \(m\) độc lập với \(n\).
+3. **Viết rõ lượng từ.** Cận điểm có dạng \(\forall m\,\exists C_m,n_m\); cận đồng đều có dạng \(\exists C,n_0\,\forall m\).
+4. **Kiểm tra hằng số ẩn.** Tìm xem phép chứng minh có dùng một hệ số phụ thuộc tham số đang biến thiên không.
+5. **Kiểm tra ngưỡng.** Một điều kiện kiểu \(n\ge m\) có thể khiến ngưỡng bắt đầu phụ thuộc \(m\).
+6. **Tìm trường hợp biên của miền.** Chọn tham số phụ lớn nhất hoặc tăng nhanh nhất theo \(n\) để thử cận.
+7. **Lấy cực đại nếu cần.** Xét \(T_{\max}(n)=\max_{\theta\in D_n}T(n,\theta)\) rồi phân tích hàm một biến này.
+8. **Phân biệt bảo đảm với trung bình.** Nếu cận dựa trên phân phối, hãy ghi rõ kỳ vọng hoặc xác suất thay vì gọi là đồng đều.
+
+Nếu không thể tìm một hằng số và ngưỡng chung, hãy giữ các tham số trong biểu thức hoặc thay bằng cận xấu nhất trên miền tham số.
+
+## 16. Những lỗi thường gặp
+
+| Lỗi | Vì sao sai | Cách sửa |
 |---|---|---|
-| Giữ \(m\) cố định, cho \(n\) tăng | \(T(n,m)=O(n)\) | Hằng số có thể phụ thuộc vào giá trị \(m\) đã cố định |
-| Cho \(n,m\) cùng thay đổi | \(T(n,m)=\Theta(nm)\) | Hằng số không phụ thuộc vào \(n,m\) |
-| Giả sử \(m\leq M\) với \(M\) cố định | \(T(n,m)=O(n)\) đồng đều theo \(m\) | Có giới hạn chung \(M\) |
+| Giữ \(m\) cố định rồi kết luận cận đúng cho mọi \(m\) | Hằng số hoặc ngưỡng có thể phụ thuộc \(m\) | Nêu rõ cận là điểm hay đồng đều |
+| Bỏ tham số phụ vào hằng số dù nó tăng theo đầu vào | Hằng số không còn độc lập với kích thước | Giữ tham số trong hàm chi phí hoặc dùng cận miền |
+| Chỉ kiểm tra hằng số, bỏ qua ngưỡng | Ngưỡng \(n_0\) có thể phụ thuộc tham số phụ | Kiểm tra cả \(C\) và \(n_0\) |
+| Không nêu miền tham số | Không biết cận cần đúng cho những đầu vào nào | Định nghĩa \(D_n\) hoặc quan hệ giữa các tham số |
+| Dùng cận kỳ vọng như cận cho mọi đầu vào | Kỳ vọng không giới hạn mọi trường hợp riêng lẻ | Phân biệt kỳ vọng, trường hợp xấu nhất và cận xác suất cao |
+| Chứng minh cận trên đồng đều nhưng cận dưới chỉ cho một trường hợp | Chưa đủ để kết luận \(\Theta\) đồng đều | Chứng minh cả hai phía trên cùng miền |
+| Gọi một tham số “nhỏ” mà không có giới hạn | Tính nhỏ không được bảo đảm khi đầu vào thay đổi | Nêu quan hệ như \(m\le\log n\) hoặc \(m\le n^\alpha\) |
+| Gộp tham số rồi quên điều kiện gộp | Cận mới có thể chỉ đúng trên miền hẹp | Ghi rõ quan hệ và kiểm tra lại miền |
 
-Câu “\(m\) là hằng số” chỉ hợp lệ nếu bài toán thật sự giữ \(m\) cố định hoặc có một giới hạn độc lập với \(n\). Nếu \(m\) tăng theo \(n\), phải giữ quan hệ đó trong mô hình.
+## 17. Bài tập tự kiểm tra
 
-### 3.1. Ví dụ với số mũ phụ thuộc tham số
+### Bài 1
 
-Xét:
+Cho \(T(n,m)=nm\). Với mỗi \(m\) cố định, cận theo \(n\) là gì? Cận \(O(n)\) có đồng đều trên miền \(1\le m\le n\) không?
 
-\[
-f(n,m)=n^m.
-\]
+**Đáp án:** Với mỗi \(m\) cố định, \(T(n,m)=O(n)\) với hằng số \(C_m=m\). Cận đó không đồng đều trên \(1\le m\le n\), vì chọn \(m=n\) cho \(T=n^2\). Cận đồng đều có thể viết là \(O(nm)\), hoặc \(O(n^2)\) nếu chỉ dùng \(n\) trên miền này.
 
-Với mỗi \(m\) cố định, đây là một đa thức theo \(n\), có bậc \(m\). Nhưng nếu \(m\) cũng tăng, không có một bậc đa thức cố định nào mô tả được toàn bộ họ hàm này trên miền không giới hạn.
+### Bài 2
 
-Vì vậy, phát biểu “\(n^m\) là thời gian đa thức” chỉ đúng khi \(m\) được xem là hằng số. Nếu \(m\) là một phần của đầu vào, cần phân tích nó như một tham số biến.
+Cho \(T(n,m)=n+m\). Chứng minh cận \(O(n)\) đồng đều khi \(1\le m\le n\).
 
-## 4. Các ví dụ về cận nhiều biến
+**Đáp án:** Từ \(m\le n\), suy ra \(n+m\le2n\). Chọn \(C=2\), \(n_0=1\), độc lập với \(m\). Vì vậy cận là đồng đều.
 
-### 4.1. Duyệt ma trận chữ nhật
+### Bài 3
 
-Cho ma trận có \(r\) hàng và \(c\) cột. Thuật toán duyệt mọi ô:
+Cho \(T(n,m)=n+m\), nhưng \(m\) không bị chặn theo \(n\). Vì sao không có cận \(O(n)\) đồng đều?
 
-~~~text
-for i = 1 to r:
-    for j = 1 to c:
-        process(A[i][j])
-~~~
+**Đáp án:** Với mọi \(n\), có thể chọn \(m\) lớn hơn \(Cn\) với bất kỳ hằng số \(C\) nào. Do đó không tồn tại một hằng số chung chặn \(n+m\) bởi \(Cn\) trên toàn miền.
 
-Mỗi ô được xử lý một số lần hằng số. Tổng số ô là \(rc\), do đó:
+### Bài 4
 
-\[
-T(r,c)=\Theta(rc).
-\]
+Cho \(T(n,k)=2^k n^2\). Nếu \(k\le\log_2 n\), hãy tìm một cận chỉ theo \(n\), đồng đều theo \(k\).
 
-Nếu \(r=c=n\), ta có \(\Theta(n^2)\). Nếu ma trận có \(r=n\), \(c=1\), thời gian chỉ là \(\Theta(n)\). Kết luận \(\Theta(n^2)\) chỉ phù hợp với trường hợp hai chiều cùng tỷ lệ với \(n\).
+**Đáp án:** Vì \(2^k\le n\), ta có \(T(n,k)\le n^3\). Do đó \(O(n^3)\) là cận đồng đều trên miền \(k\le\log_2 n\).
 
-### 4.2. Duyệt đồ thị
+### Bài 5
 
-Với biểu diễn danh sách kề, một thuật toán duyệt đồ thị có thể thăm mỗi đỉnh và xét mỗi cạnh một số lần hằng số. Do đó:
+Một thuật toán dùng \(O(n+k)\) bộ nhớ. Điều kiện nào cho phép kết luận bộ nhớ \(O(n)\) đồng đều?
 
-\[
-T(V,E)=\Theta(V+E)
-\]
+**Đáp án:** Cần một quan hệ được bảo đảm như \(k=O(n)\), với hằng số trong quan hệ độc lập với đầu vào. Nếu \(k\) có thể tăng nhanh hơn \(n\), phải giữ \(k\) trong cận.
 
-cho một lượt duyệt đầy đủ trong mô hình chuẩn.
+### Bài 6
 
-Đối với đồ thị thưa, \(E=O(V)\), nên cận rút gọn là \(O(V)\). Đối với đồ thị dày, \(E=\Theta(V^2)\), nên thời gian là \(\Theta(V^2)\).
+Một thuật toán ngẫu nhiên có thời gian kỳ vọng \(O(n)\) cho từng đầu vào riêng. Điều đó có tự động bảo đảm một cận kỳ vọng đồng đều cho mọi đầu vào kích thước \(n\) không?
 
-Không thể thay \(V+E\) bằng \(V\) nếu chưa nêu giả định đồ thị thưa. Hai đồ thị có cùng số đỉnh nhưng số cạnh khác nhau có thể đòi hỏi lượng công việc rất khác nhau.
+**Đáp án:** Không nhất thiết. Hằng số ẩn có thể phụ thuộc đầu vào. Muốn có bảo đảm đồng đều, cần một hằng số chung cho mọi đầu vào hợp lệ có kích thước \(n\).
 
-### 4.3. Một tổng có hai chế độ tăng trưởng
+## 18. Kết luận
 
-Xét tổng:
+Cận tiệm cận với nhiều tham số chỉ rõ ý nghĩa khi ta xác định tham số nào được giữ cố định, tham số nào được phép thay đổi và miền đầu vào hợp lệ. Một cận theo từng tham số cố định có thể dùng hằng số hoặc ngưỡng phụ thuộc tham số đó. Cận đồng đều đòi hỏi cả hằng số lẫn ngưỡng chung, không phụ thuộc các tham số đang biến thiên.
 
-\[
-T(n,m)=\sum_{i=1}^{n}\min(i,m),
-\qquad n,m\geq1.
-\]
-
-Ta chia thành hai trường hợp.
-
-**Trường hợp \(n\leq m\):**
-
-Với mọi \(i\leq n\), ta có \(\min(i,m)=i\). Vì vậy:
-
-\[
-T(n,m)=\sum_{i=1}^{n}i
-=\frac{n(n+1)}{2}
-=\Theta(n^2).
-\]
-
-**Trường hợp \(n\geq m\):**
-
-Các số hạng đầu tăng từ 1 đến \(m\), sau đó mỗi số hạng bằng \(m\):
-
-\[
-\begin{aligned}
-T(n,m)
-&=\sum_{i=1}^{m}i+\sum_{i=m+1}^{n}m\\
-&=\frac{m(m+1)}{2}+m(n-m)\\
-&=mn-\frac{m(m-1)}{2}\\
-&=\Theta(nm).
-\end{aligned}
-\]
-
-Gộp hai trường hợp, ta có một biểu thức đồng đều trên toàn miền \(n,m\geq1\):
-
-\[
-\boxed{T(n,m)=\Theta\bigl(n\min(n,m)\bigr)}.
-\]
-
-Thật vậy, nếu \(n\leq m\), tổng bằng \(n(n+1)/2\), nằm giữa \(n^2/2\) và \(n^2\). Nếu \(n\geq m\), tổng bằng \(mn-m(m-1)/2\), nằm giữa \(nm/2\) và \(nm\). Có thể chọn cùng các hằng số cho cả hai miền.
-
-Ví dụ này cho thấy một công thức nhiều biến có thể có những chế độ tăng trưởng khác nhau. Viết từng trường hợp rồi tìm một biểu thức gộp giúp có cận rõ ràng trên toàn miền.
-
-### 4.4. Tổng hai kích thước
-
-Xét:
-
-\[
-f(n,m)=n+m.
-\]
-
-Với mọi \(n,m\geq0\):
-
-\[
-\max(n,m)\leq n+m\leq2\max(n,m).
-\]
-
-Vì vậy:
-
-\[
-n+m=\Theta(\max(n,m))
-\]
-
-đồng đều trên miền đang xét.
-
-Cũng có thể dùng \(n+m\) làm biểu thức đại diện cho chính tổng. Nhưng không thể kết luận \(\Theta(n)\) trên miền không giới hạn cả \(n\) lẫn \(m\), vì \(m\) có thể lớn hơn \(n\) tùy ý.
-
-### 4.5. Nhân ma trận chữ nhật
-
-Nhân ma trận \(A\) kích thước \(r\times s\) với ma trận \(B\) kích thước \(s\times c\) bằng thuật toán ba vòng lặp cơ bản:
-
-~~~text
-for i = 1 to r:
-    for j = 1 to c:
-        C[i][j] = 0
-        for k = 1 to s:
-            C[i][j] += A[i][k] * B[k][j]
-~~~
-
-Có \(r c\) ô kết quả và mỗi ô cần \(s\) phép nhân cộng. Do đó:
-
-\[
-T(r,s,c)=\Theta(rsc)
-\]
-
-trong mô hình phép toán số học có chi phí hằng số.
-
-Nếu ba chiều bằng nhau \(r=s=c=n\), ta thu được \(\Theta(n^3)\). Với ma trận chữ nhật, không nên thay cả ba tham số bằng một \(n\) nếu chưa có giả định về tỷ lệ giữa các chiều.
-
-## 5. Cách chứng minh cận đồng đều
-
-Để chứng minh một cận nhiều biến, ta vẫn dùng bất đẳng thức như trong trường hợp một biến. Khác biệt là mọi hằng số phải độc lập với tất cả tham số biến trên miền đã nêu.
-
-### 5.1. Chặn trên
-
-Muốn chứng minh:
-
-\[
-T(n,m)=O(g(n,m)),
-\]
-
-hãy tìm \(C>0\) sao cho:
-
-\[
-T(n,m)\leq Cg(n,m)
-\]
-
-với mọi cặp \((n,m)\) đủ lớn trong miền \(D\).
-
-Ví dụ, với \(n,m\geq1\):
-
-\[
-n+m\leq2\max(n,m).
-\]
-
-Hằng số 2 không phụ thuộc vào \(n\) hoặc \(m\), nên đây là cận đồng đều.
-
-### 5.2. Chặn dưới
-
-Muốn chứng minh:
-
-\[
-T(n,m)=\Omega(g(n,m)),
-\]
-
-hãy tìm \(c>0\) sao cho:
-
-\[
-T(n,m)\geq cg(n,m)
-\]
-
-trên toàn bộ miền đuôi.
-
-Với thuật toán duyệt mọi ô của ma trận, mỗi ô cần được xử lý, nên có ít nhất \(rc\) lần xử lý. Nếu mỗi lần có chi phí hằng số dương, ta có cận dưới \(\Omega(rc)\).
-
-### 5.3. Chặn chặt
-
-Muốn chứng minh \(\Theta(g(n,m))\), cần ghép hai bất đẳng thức:
-
-\[
-cg(n,m)\leq T(n,m)\leq Cg(n,m).
-\]
-
-Không đủ nếu chỉ chứng minh được chặn trên hoặc chỉ chứng minh được chặn dưới. Các hằng số \(c,C\) phải áp dụng đồng thời cho mọi cặp tham số trong miền đã chọn.
-
-### 5.4. Chia miền thành các trường hợp
-
-Nếu biểu thức chứa hàm min, max, điều kiện hoặc các ngưỡng phụ thuộc tham số, hãy chia miền theo quan hệ giữa các tham số.
-
-Ví dụ:
-
-\[
-\min(n,m)=
-\begin{cases}
-n, & n\leq m,\\
-m, & n>m.
-\end{cases}
-\]
-
-Ta chứng minh cận trong từng trường hợp. Nếu muốn một kết luận trên toàn miền, cần chọn các hằng số chung hoặc tìm một biểu thức gộp sao cho các bất đẳng thức đúng ở tất cả trường hợp.
-
-Không nên chọn một hằng số khác nhau tùy ý cho mỗi cặp \((n,m)\), vì như vậy không tạo ra cận đồng đều.
-
-## 6. Quan hệ giữa các tham số và chế độ tăng trưởng
-
-Một số bài toán có ràng buộc giữa các tham số. Ràng buộc này có thể giúp rút gọn công thức, nhưng phải được ghi rõ.
-
-### 6.1. Tham số độc lập
-
-Nếu \(n,m\) có thể tăng độc lập, ta giữ cả hai trong biểu thức. Ví dụ:
-
-\[
-T(n,m)=\Theta(nm).
-\]
-
-Không có cơ sở để thay \(m\) bằng \(n\) hoặc một hằng số.
-
-### 6.2. Tham số có quan hệ thứ tự
-
-Nếu miền đầu vào bảo đảm \(m\leq n\), ta có:
-
-\[
-n+m=\Theta(n).
-\]
-
-Cận này đồng đều trên miền \(1\leq m\leq n\), vì \(n\leq n+m\leq2n\).
-
-Nếu bảo đảm \(m\geq n\), thì:
-
-\[
-n+m=\Theta(m).
-\]
-
-### 6.3. Tham số cùng bậc
-
-Nếu \(m=\Theta(n)\), thì:
-
-\[
-nm=\Theta(n^2)
-\]
-
-và:
-
-\[
-n+m=\Theta(n).
-\]
-
-Đây là trường hợp có thể quy nhiều tham số về một tham số đại diện, vì quan hệ cùng bậc đã được nêu và chứng minh.
-
-### 6.4. Tham số tăng theo một hàm
-
-Nếu \(m=\Theta(\log n)\), thì:
-
-\[
-nm=\Theta(n\log n).
-\]
-
-Nếu \(m=\Theta(n^\alpha)\) với \(\alpha\geq0\) cố định, thì:
-
-\[
-nm=\Theta(n^{1+\alpha}).
-\]
-
-Khi một tham số là hàm của tham số khác, hãy thay thế sau khi ghi rõ quan hệ đó. Kết quả rút gọn chỉ áp dụng cho chế độ tăng trưởng đã giả định.
-
-## 7. Hằng số ẩn và tính đồng đều trong phân tích thuật toán
-
-Ký hiệu tiệm cận bỏ qua hệ số hằng số, nhưng điều đó không có nghĩa hằng số được phép tăng theo kích thước đầu vào.
-
-Xét phát biểu:
-
-\[
-T(n,m)\leq C(m)n.
-\]
-
-Nếu \(C(m)\) phụ thuộc vào \(m\), đây có thể là một cận \(O(n)\) khi cố định \(m\). Nhưng nó không chứng minh \(O(n)\) đồng đều theo \(m\).
-
-Một phát biểu đồng đều cần:
-
-\[
-T(n,m)\leq Cn
-\]
-
-với cùng một \(C\) cho mọi \(m\) thuộc miền được xét.
-
-### 7.1. Hằng số có thể phụ thuộc vào điều gì?
-
-Trong một bài toán nhiều tham số, hằng số ẩn có thể phụ thuộc vào:
-
-- Mô hình máy hoặc cách định nghĩa chi phí đã cố định.
-- Các hằng số cố định trong thuật toán.
-- Một giới hạn cố định được nêu rõ trong đặc tả.
-
-Hằng số không được phụ thuộc vào những tham số mà phát biểu đang cho phép tăng không giới hạn.
-
-Nếu một tham số được cố định trước khi xét giới hạn, ta có thể cho phép hằng số phụ thuộc vào nó. Khi đó, phải nói rõ đây là phân tích theo một tham số, với các tham số còn lại được giữ cố định.
-
-### 7.2. Phân biệt cận điểm và cận đồng đều
-
-Một cận điểm có thể đúng cho từng giá trị tham số riêng lẻ nhưng không có một hằng số chung. Ví dụ, với mỗi \(m\) cố định, \(mn=O(n)\), nhưng không có hằng số chung cho mọi \(m\geq1\).
-
-Khi đánh giá một kết quả, hãy hỏi:
-
-1. Những tham số nào đang tăng?
-2. Những tham số nào được giữ cố định?
-3. Hằng số ẩn có phụ thuộc vào tham số nào?
-4. Cận có đúng trên toàn miền đầu vào hay chỉ trên một miền con?
-
-Trả lời được bốn câu này sẽ làm rõ ý nghĩa của ký hiệu tiệm cận được sử dụng.
-
-## 8. Chặn đồng đều trong trường hợp tốt nhất, xấu nhất và trung bình
-
-Khi chi phí phụ thuộc cả kích thước lẫn nội dung đầu vào, ta có thể viết:
-
-\[
-T_{\text{best}}(n,m),\quad
-T_{\text{worst}}(n,m),\quad
-T_{\text{avg}}(n,m).
-\]
-
-Mỗi hàm mô tả một cách tổng hợp khác nhau:
-
-- Tốt nhất: lấy chi phí nhỏ nhất trong các đầu vào hợp lệ có kích thước \((n,m)\).
-- Xấu nhất: lấy chi phí lớn nhất trong các đầu vào hợp lệ có kích thước \((n,m)\).
-- Trung bình: lấy kỳ vọng theo một phân phối đầu vào được xác định trên tập dữ liệu có kích thước đó.
-
-Nếu phân phối xác suất thay đổi theo \(n,m\), hàm trung bình cũng phụ thuộc vào lựa chọn phân phối. Khi đưa ra một cận trung bình đồng đều, cần nêu giả định về phân phối và xác định các hằng số có độc lập với các tham số hay không.
-
-Ví dụ, thuật toán tìm kiếm có thể phụ thuộc vào số phần tử \(n\) và độ dài khóa \(L\). Nếu mỗi phép so sánh khóa tốn \(O(L)\) và có tối đa \(O(n)\) phép so sánh, ta có cận xấu nhất:
-
-\[
-T_{\text{worst}}(n,L)=O(nL).
-\]
-
-Cận này đồng đều nếu mọi khóa có độ dài không vượt quá \(L\) và chi phí so sánh mỗi ký tự bị chặn bởi cùng một hằng số.
-
-## 9. Các phép biến đổi hữu ích
-
-Khi thao tác với hàm nhiều biến, một số quy tắc quen thuộc vẫn đúng nếu các cận thành phần đều đồng đều trên cùng miền.
-
-### 9.1. Tổng
-
-Nếu:
-
-\[
-f_1(\mathbf{x})=O(g_1(\mathbf{x})),
-\qquad
-f_2(\mathbf{x})=O(g_2(\mathbf{x})),
-\]
-
-với các hằng số đồng đều, thì:
-
-\[
-f_1(\mathbf{x})+f_2(\mathbf{x})
-=
-O(g_1(\mathbf{x})+g_2(\mathbf{x})).
-\]
-
-Đặc biệt, với các hàm không âm:
-
-\[
-g_1+g_2=\Theta(\max(g_1,g_2))
-\]
-
-vì:
-
-\[
-\max(g_1,g_2)\leq g_1+g_2\leq2\max(g_1,g_2).
-\]
-
-### 9.2. Tích
-
-Nếu \(f_1=O(g_1)\) và \(f_2=O(g_2)\) đồng đều, thì:
-
-\[
-f_1f_2=O(g_1g_2)
-\]
-
-đồng đều trên miền mà các hàm không âm và các cận thành phần cùng áp dụng.
-
-### 9.3. Thay thế theo quan hệ tham số
-
-Nếu miền bảo đảm \(m\leq n\), ta có thể thay \(n+m\) bằng \(\Theta(n)\). Nếu miền không có ràng buộc đó, phép thay không còn đúng trên toàn miền.
-
-Mọi phép rút gọn phải dựa trên quan hệ tham số đã được nêu, không dựa vào một hình dung mặc định về dữ liệu.
-
-## 10. Quy trình tìm cận đồng đều
-
-Khi phân tích một thuật toán có nhiều tham số, hãy làm theo các bước:
-
-1. Liệt kê tất cả tham số kích thước và giải thích ý nghĩa của từng tham số.
-2. Xác định miền hợp lệ và mọi quan hệ ràng buộc giữa các tham số.
-3. Viết hàm chi phí theo các tham số trước khi thay thế hoặc gộp chúng.
-4. Xác định tham số nào cùng tăng, tham số nào được giữ cố định và tham số nào bị chặn.
-5. Chọn hàm \(g\) để làm cận trên hoặc cận dưới.
-6. Chứng minh bất đẳng thức với hằng số độc lập với mọi tham số đang biến thiên.
-7. Nếu biểu thức chứa hàm min, max hoặc ngưỡng, chia miền thành các trường hợp.
-8. Nếu muốn rút gọn về một tham số, chứng minh quan hệ giữa các tham số trước.
-9. Kiểm tra cả chặn trên và chặn dưới nếu kết luận \(\Theta\).
-10. Ghi rõ cận áp dụng cho trường hợp tốt nhất, xấu nhất hay trung bình.
-
-## 11. Những lỗi thường gặp
-
-- **Coi một tham số là hằng số mà không có giả định.** Cận \(O(n)\) có thể đúng khi cố định \(m\), nhưng không đồng đều khi \(m\) tăng.
-- **Không nêu miền tham số.** Công thức có thể đúng khi \(m\leq n\) nhưng sai trên miền độc lập.
-- **Dùng một tham số đại diện không phù hợp.** Ma trận chữ nhật không nhất thiết có hai chiều bằng nhau.
-- **Để hằng số ẩn phụ thuộc vào tham số đang biến thiên.** Khi đó cận không còn đồng đều.
-- **Chỉ xét một đường đi tăng trưởng.** Cận đúng khi \(m=n\) chưa chắc đúng khi \(m\) lớn hơn hoặc nhỏ hơn \(n\) nhiều lần.
-- **Gộp các trường hợp mà không kiểm tra hằng số chung.** Chứng minh riêng từng trường hợp cần được kết hợp thành một cận trên toàn miền.
-- **Nhầm cận xấu nhất với cận trung bình.** Kỳ vọng phụ thuộc vào phân phối đầu vào, còn trường hợp xấu nhất lấy trên mọi đầu vào hợp lệ.
-- **Rút gọn biểu thức quá sớm.** Giữ các tham số riêng giúp phát hiện thành phần chi phí bị chi phối bởi một chiều dữ liệu khác.
-
-## 12. Câu hỏi tự kiểm tra
-
-1. Một cận \(O(n)\) khi cố định \(m\) khác gì với cận \(O(n)\) đồng đều theo \(m\)?
-2. Vì sao thuật toán duyệt ma trận \(r\times c\) có thời gian \(\Theta(rc)\)?
-3. Trên miền \(1\leq m\leq n\), vì sao \(n+m=\Theta(n)\)?
-4. Với \(T(n,m)=\sum_{i=1}^{n}\min(i,m)\), vì sao cần chia trường hợp \(n\leq m\) và \(n\geq m\)?
-5. Khi nào có thể thay \(nm\) bằng \(n^2\) trong một cận tiệm cận?
-6. Hằng số ẩn trong ký hiệu \(O\) được phép phụ thuộc vào những đại lượng nào?
-7. Vì sao một cận trung bình nhiều biến cần nêu phân phối đầu vào?
-8. Nếu hai tham số cùng tăng nhưng không có quan hệ tỷ lệ cố định, vì sao không nên tự ý thay một tham số bằng tham số còn lại?
-
-Một cận nhiều biến chỉ có ý nghĩa khi người đọc biết miền đầu vào, chế độ tăng trưởng và phạm vi áp dụng của hằng số ẩn. Khi giữ các tham số riêng, chứng minh cận bằng một hằng số chung và chỉ rút gọn theo những quan hệ đã nêu, ta có thể mô tả chính xác chi phí thuật toán trên nhiều dạng đầu vào.
-
+Để phát biểu cận chính xác, hãy viết rõ miền tham số, giữ các đại lượng độc lập trong hàm chi phí, và chỉ rút gọn khi có quan hệ được đặc tả. Khi cần cận chỉ theo một kích thước chính, có thể lấy trường hợp xấu nhất trên các tham số phụ. Cũng cần phân biệt cận đồng đều với cận kỳ vọng, cận trung bình và cận xác suất cao. Những bước này giúp các kết luận \(O\), \(\Omega\), \(\Theta\) phản ánh đúng mọi đầu vào mà thuật toán được yêu cầu xử lý.

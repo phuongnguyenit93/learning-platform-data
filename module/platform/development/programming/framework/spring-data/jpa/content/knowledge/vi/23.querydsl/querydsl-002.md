@@ -37,18 +37,16 @@ Vì vậy, cấu hình Querydsl phải đồng bộ ở ba nơi:
 
 Không trộn artifact dành cho `javax.persistence` với entity và provider dùng `jakarta.persistence`.
 
-## 3. Chọn đúng dòng Querydsl
+## 3. Chọn đúng classifier cho Jakarta Persistence
 
-Hiện có hai lựa chọn thường gặp trong dự án Jakarta:
+Với dự án Spring Boot 3.x / Spring Data JPA 3.x dùng Querydsl 5.1.x (`com.querydsl`), cần phân biệt rõ hai dòng artifact theo namespace JPA:
 
-| Lựa chọn | Group ID | Cách bật Jakarta | Ghi chú |
+| Môi trường JPA | Group ID | Cách khai báo | Ghi chú |
 |---|---|---|---|
-| Querydsl upstream 5.1.x | `com.querydsl` | Dùng classifier `jakarta` cho `querydsl-jpa` và `querydsl-apt` | Được Spring Data reference minh họa |
-| OpenFeign Querydsl fork 6.x trở lên | `io.github.openfeign.querydsl` | Fork dùng namespace `jakarta.*` trực tiếp; annotation processor dùng classifier `jpa` | Fork duy trì tiếp sau khi upstream chậm phát triển; Spring Data hỗ trợ ở mức best effort |
+| Spring Boot 3.x / Jakarta Persistence 3.1 (`jakarta.persistence.*`) | `com.querydsl` | Thêm `<classifier>jakarta</classifier>` cho `querydsl-jpa` và `querydsl-apt` | Chuẩn tương thích Hibernate 6.x và Spring Data JPA 3.x |
+| Spring Boot 2.x / Java EE cũ (`javax.persistence.*`) | `com.querydsl` | Dùng artifact mặc định không có classifier `jakarta` | Chỉ dùng cho hệ thống cũ; không tương thích Spring Boot 3.x |
 
-Tài liệu Spring Data hiện hành lưu ý hoạt động bảo trì của Querydsl upstream đã chậm lại và cộng đồng đã fork dự án dưới group ID `io.github.openfeign.querydsl`. Spring Data hỗ trợ fork này theo best-effort. Cần kiểm tra phiên bản Spring Data, Spring Boot, JDK và JPA provider trong dự án trước khi chọn. Không trộn module từ hai group ID trong cùng một cấu hình.
-
-Các ví dụ dưới đây minh họa hai cấu hình riêng. Chọn một cấu hình duy nhất cho dự án.
+Cần kiểm tra phiên bản Spring Data JPA, Spring Boot, JDK (17–21) và JPA provider (Hibernate 6.x) trong dự án trước khi chọn. Không trộn artifact `javax` và `:jakarta` hoặc lệch phiên bản giữa `querydsl-jpa` và `querydsl-apt`.
 
 ## 4. Cấu hình Maven với Querydsl 5.1.x Jakarta classifier
 
@@ -98,22 +96,19 @@ Tiếp theo, khai báo annotation processor trong `maven-compiler-plugin`:
 
 Các version trong ví dụ là một bộ minh họa. Hãy chọn phiên bản Jakarta Persistence API do Spring Boot BOM hoặc JPA provider của dự án quản lý; không hạ hoặc nâng API riêng lẻ nếu điều đó làm lệch stack hiện tại.
 
-### Annotation processing trên JDK mới
+### Cấu hình annotation processing rõ ràng trong compiler plugin
 
-Từ JDK 22, cần chủ động cấu hình annotation processor qua `annotationProcessorPaths` hoặc cơ chế opt-in tương ứng. Không nên dựa vào việc `javac` tự dò processor trên compile classpath.
-
-Với JDK 23 trở lên, implicit annotation processing bị tắt mặc định. Nếu build dùng Maven Compiler Plugin và không chạy processor dù dependency đã khai báo, kiểm tra cấu hình processor rõ ràng; tài liệu OpenFeign minh họa thêm:
+Khi dùng Java 17–21 với Maven, nên khai báo annotation processor tường minh qua `<annotationProcessorPaths>` trong `maven-compiler-plugin` thay vì dựa vào việc `javac` tự dò processor trên compile classpath:
 
 ~~~xml
 <configuration>
-    <proc>full</proc>
     <annotationProcessorPaths>
-        <!-- Querydsl APT and Jakarta Persistence API paths -->
+        <!-- Đường dẫn querydsl-apt:jakarta và jakarta.persistence-api:3.1.0 -->
     </annotationProcessorPaths>
 </configuration>
 ~~~
 
-`<proc>full</proc>` bật annotation processing trong compiler. Vẫn phải khai báo đúng processor và API trên `annotationProcessorPaths`; chỉ thêm `proc` mà thiếu processor thì Q-type không được sinh.
+Cách khai báo này tách công cụ sinh mã lúc biên dịch khỏi runtime classpath của ứng dụng và đảm bảo build lặp lại ổn định giữa máy lập trình viên và CI. Nếu thiếu `querydsl-apt` hoặc thiếu `jakarta.persistence-api` trong `annotationProcessorPaths`, Q-type sẽ không được sinh dù ứng dụng vẫn biên dịch bình thường.
 
 ## 5. Cấu hình Gradle với Querydsl 5.1.x Jakarta classifier
 
@@ -151,65 +146,41 @@ dependencies {
 
 Không đặt `querydsl-apt` vào `implementation` để thay thế `annotationProcessor`. Processor là công cụ build, không phải thư viện runtime của ứng dụng.
 
-## 6. Dùng OpenFeign Querydsl fork
+## 6. Kiểm soát thư mục generated sources và tránh xung đột APT
 
-Với dự án mới hoặc dự án chọn OpenFeign fork, artifact có group ID `io.github.openfeign.querydsl`. Fork từ phiên bản 6 trở lên dùng `jakarta.*` trực tiếp nên không dùng classifier `jakarta` cho `querydsl-jpa`.
+Trong các dự án Spring Boot 3.x cũ hơn từng nâng cấp từ Spring Boot 2.x, có thể gặp cấu hình sử dụng `apt-maven-plugin` (`com.mysema.maven:apt-maven-plugin`) song song với `maven-compiler-plugin`. Khi dùng `annotationProcessorPaths` của `maven-compiler-plugin`, không nên cấu hình thêm plugin sinh Q-type trùng lặp vào cùng thư mục đích vì dễ gây lỗi duplicate class khi biên dịch.
 
-Ví dụ Gradle Groovy DSL theo tài liệu Querydsl OpenFeign:
-
-~~~groovy
-dependencies {
-    implementation 'io.github.openfeign.querydsl:querydsl-jpa:7.1'
-
-    annotationProcessor 'io.github.openfeign.querydsl:querydsl-apt:7.1:jpa'
-    annotationProcessor 'jakarta.persistence:jakarta.persistence-api'
-
-    testAnnotationProcessor 'io.github.openfeign.querydsl:querydsl-apt:7.1:jpa'
-    testAnnotationProcessor 'jakarta.persistence:jakarta.persistence-api'
-}
-~~~
-
-Ví dụ Maven:
+Nếu cần chỉ định thư mục output rõ ràng trong Maven:
 
 ~~~xml
-<dependencies>
-    <dependency>
-        <groupId>io.github.openfeign.querydsl</groupId>
-        <artifactId>querydsl-jpa</artifactId>
-        <version>7.1</version>
-    </dependency>
-</dependencies>
-
-<build>
-    <plugins>
-        <plugin>
-            <groupId>org.apache.maven.plugins</groupId>
-            <artifactId>maven-compiler-plugin</artifactId>
-            <version>3.15.0</version>
-            <configuration>
-                <proc>full</proc>
-                <annotationProcessorPaths>
-                    <path>
-                        <groupId>io.github.openfeign.querydsl</groupId>
-                        <artifactId>querydsl-apt</artifactId>
-                        <version>7.1</version>
-                        <classifier>jpa</classifier>
-                    </path>
-                    <path>
-                        <groupId>jakarta.persistence</groupId>
-                        <artifactId>jakarta.persistence-api</artifactId>
-                        <version>3.2.0</version>
-                    </path>
-                </annotationProcessorPaths>
-            </configuration>
-        </plugin>
-    </plugins>
-</build>
+<plugin>
+    <groupId>org.apache.maven.plugins</groupId>
+    <artifactId>maven-compiler-plugin</artifactId>
+    <version>3.13.0</version>
+    <configuration>
+        <generatedSourcesDirectory>${project.build.directory}/generated-sources/annotations</generatedSourcesDirectory>
+        <annotationProcessorPaths>
+            <path>
+                <groupId>com.querydsl</groupId>
+                <artifactId>querydsl-apt</artifactId>
+                <version>5.1.0</version>
+                <classifier>jakarta</classifier>
+            </path>
+            <path>
+                <groupId>jakarta.persistence</groupId>
+                <artifactId>jakarta.persistence-api</artifactId>
+                <version>3.1.0</version>
+            </path>
+        </annotationProcessorPaths>
+    </configuration>
+</plugin>
 ~~~
 
-Ở đây, classifier `jpa` chọn JPA annotation processor của fork. Nó không phải classifier `jakarta` của artifact upstream. Chọn phiên bản Jakarta Persistence API tương ứng với nền tảng dự án; `3.2.0` trong ví dụ Maven phù hợp với stack Jakarta Persistence 3.2, còn dự án Spring Boot/JPA cũ hơn có thể cần phiên bản API khác theo BOM.
+Một số điểm cần giữ nhất quán:
 
-Tài liệu Spring Data hiện hành cũng có ví dụ Maven và Gradle cho OpenFeign fork. Nếu dùng fork, giữ tất cả module Querydsl cùng group ID `io.github.openfeign.querydsl`, không trộn `querydsl-core` hoặc `querydsl-apt` upstream `com.querydsl` vào cấu hình đó.
+- Luôn đồng bộ phiên bản giữa `querydsl-jpa` và `querydsl-apt` (ví dụ cùng `5.1.0`).
+- Luôn giữ `<classifier>jakarta</classifier>` ở cả hai artifact `querydsl-jpa` và `querydsl-apt` trên nền tảng Jakarta Persistence 3.1.
+- Nếu dùng Lombok trong cùng dự án, khai báo `lombok` (và `lombok-mapstruct-binding` nếu có MapStruct) trong `annotationProcessorPaths` để các annotation processor không che khuất nhau trong quá trình biên dịch.
 
 ## 7. Đảm bảo entity dùng annotation Jakarta
 
@@ -434,14 +405,14 @@ Lỗi như `ClassNotFoundException: javax.persistence.Entity` hoặc `NoClassDef
 
 Kiểm tra dependency tree và loại bỏ cấu hình Querydsl cũ không tương thích. Không thêm cả `javax.persistence-api` lẫn `jakarta.persistence-api` để che lỗi namespace; hãy chọn một stack thống nhất.
 
-### 13.3. Dùng sai classifier
+### 13.3. Thiếu hoặc sai classifier `:jakarta`
 
 Hai cấu hình không tương đương:
 
-- Upstream `com.querydsl`: dùng classifier `jakarta` cho `querydsl-jpa` và `querydsl-apt`.
-- OpenFeign `io.github.openfeign.querydsl`: dùng artifact JPA thông thường và classifier `jpa` cho `querydsl-apt`.
+- Dự án Spring Boot 3.x / Jakarta Persistence 3.1: bắt buộc dùng `<classifier>jakarta</classifier>` cho cả `querydsl-jpa` và `querydsl-apt`.
+- Dự án Spring Boot 2.x / `javax.persistence`: dùng artifact không có classifier `jakarta`.
 
-Không thay classifier `jakarta` thành `jpa` trên upstream artifact, cũng không thêm classifier `jakarta` vào fork chỉ vì ứng dụng dùng Jakarta.
+Nếu thiếu `<classifier>jakarta</classifier>` trên `querydsl-apt`, processor sẽ tìm `javax.persistence.Entity` thay vì `jakarta.persistence.Entity` và bỏ qua toàn bộ entity Jakarta. Nếu thiếu classifier trên `querydsl-jpa`, runtime sẽ kéo lớp dùng `javax.persistence.EntityManager` gây lỗi biên dịch hoặc `NoSuchMethodError`.
 
 ### 13.4. Q-type có nhưng IDE báo không tìm thấy
 
@@ -461,33 +432,30 @@ Khi thêm Querydsl vào dự án Jakarta Persistence:
 
 1. Xác định dự án dùng Spring Boot/Spring Data JPA và JDK phiên bản nào.
 2. Xác nhận entity import `jakarta.persistence.*`.
-3. Chọn một dòng Querydsl: upstream với classifier `jakarta`, hoặc OpenFeign fork với processor classifier `jpa`.
+3. Xác nhận dùng đúng Querydsl `com.querydsl` phiên bản 5.1.x với classifier `jakarta` cho cả `querydsl-jpa` và `querydsl-apt`.
 4. Khai báo `querydsl-jpa` ở dependency compile/runtime phù hợp.
-5. Khai báo `querydsl-apt` trong annotation processor configuration, không chỉ trong implementation.
-6. Đưa Jakarta Persistence API vào processor path.
-7. Bảo đảm annotation processing được bật rõ ràng trên JDK mới.
-8. Chạy build sạch và xác nhận Q-type xuất hiện trong generated sources.
-9. Dùng Q-type trong một truy vấn thực tế hoặc repository test.
-10. Chạy test trên cùng JDK và build tool như CI.
+5. Khai báo `querydsl-apt` trong annotation processor path/configuration, không chỉ trong implementation.
+6. Đưa `jakarta.persistence-api` (theo version Spring Boot BOM quản lý, ví dụ `3.1.0`) vào processor path.
+7. Chạy build sạch (`mvn clean compile` / `./gradlew clean compileJava`) và xác nhận Q-type xuất hiện trong generated sources.
+8. Dùng Q-type trong một truy vấn thực tế hoặc `@DataJpaTest`.
+9. Kiểm tra trên cùng JDK (17–21) và build tool như CI.
 
 ## 15. Ghi nhớ
 
 - Q-type là metamodel Java được Querydsl sinh từ entity/domain model, ví dụ `Customer` thành `QCustomer`.
-- Spring Boot 3 / Spring Data JPA 3 dùng Jakarta Persistence; entity cần import `jakarta.persistence.*`.
+- Spring Boot 3.x / Spring Data JPA 3.x dùng Jakarta Persistence 3.1; entity cần import `jakarta.persistence.*`.
 - Namespace `javax.persistence` và `jakarta.persistence` không tương thích binary.
-- Upstream Querydsl 5.1.x cần classifier `jakarta` trên `querydsl-jpa` và `querydsl-apt`.
-- OpenFeign Querydsl fork dùng group ID `io.github.openfeign.querydsl`; fork từ 6.x dùng Jakarta trực tiếp và JPA processor có classifier `jpa`.
-- Không trộn group ID hoặc classifier giữa hai dòng Querydsl.
+- Querydsl 5.1.x (`com.querydsl`) trên Jakarta Persistence bắt buộc dùng classifier `jakarta` trên cả `querydsl-jpa` và `querydsl-apt`.
+- Không trộn artifact `javax` và `:jakarta` hoặc lệch phiên bản giữa `querydsl-jpa` và `querydsl-apt`.
 - `querydsl-apt` phải được cấu hình trong annotation processor path/configuration; nó không phải dependency runtime thông thường.
-- Đưa Jakarta Persistence API vào processor path để processor nhận diện annotation.
-- Với JDK 22+, cấu hình annotation processor rõ ràng; với JDK 23+, kiểm tra opt-in/`proc` theo Maven Compiler Plugin và tài liệu build tool.
+- Đưa `jakarta.persistence-api` vào processor path để processor nhận diện annotation `@Entity`, `@Embeddable`, `@MappedSuperclass`.
 - Q-type được sinh trong generated sources; không chỉnh sửa trực tiếp.
 - Sau khi đổi entity hoặc dependency, chạy clean build và xác nhận generated Q-type được cập nhật.
 - Kiểm thử cấu hình trên đúng JDK và build tool dùng trong CI.
 
 ## Tài liệu tham khảo
 
-- [Spring Data JPA — Querydsl Extension and Annotation Processing](https://docs.spring.io/spring-data/jpa/reference/repositories/core-extensions.html)
-- [OpenFeign Querydsl — Querying JPA and Maven Integration](https://openfeign.github.io/querydsl/tutorials/jpa/)
-- [OpenFeign Querydsl — Migration from javax to jakarta](https://github.com/OpenFeign/querydsl/blob/master/docs/migration.md)
-- [Spring Data JPA — QuerydslJpaPredicateExecutor API](https://www.springframework.org/spring-data/data-jpa/docs/current/api/org/springframework/data/jpa/repository/support/QuerydslJpaPredicateExecutor.html)
+- [Spring Data JPA — Querydsl Extension](https://docs.spring.io/spring-data/jpa/reference/repositories/core-extensions.html#core.extensions.querydsl)
+- [Querydsl Reference Guide](https://querydsl.com/static/querydsl/latest/reference/html_single/)
+- [Jakarta Persistence 3.1 Specification](https://jakarta.ee/specifications/persistence/3.1/)
+- [Hibernate ORM 6 User Guide](https://docs.jboss.org/hibernate/orm/6.4/userguide/html_single/Hibernate_User_Guide.html)

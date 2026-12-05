@@ -1,318 +1,491 @@
 # Exchanger và trao đổi dữ liệu giữa hai tác vụ
 
-## 1. Mô hình gặp nhau để đổi dữ liệu
+## 1. Exchanger giải quyết bài toán gì?
 
-Giả sử một tác vụ tạo dữ liệu vào bộ đệm, còn tác vụ khác xử lý dữ liệu đó. Sau một lượt:
+Trong một số pipeline, hai luồng không chỉ cần báo hiệu cho nhau mà cần **trao đổi trực tiếp dữ liệu**. Một luồng đưa ra object mà nó đang giữ và nhận về object do luồng còn lại cung cấp. Hai bên gặp nhau tại một điểm bàn giao rồi tiếp tục với dữ liệu vừa nhận.
 
-- Bên tạo có bộ đệm đầy và cần một bộ đệm rỗng.
-- Bên xử lý có bộ đệm rỗng và cần bộ đệm đầy.
+Java cung cấp `Exchanger<V>` trong `java.util.concurrent` cho mô hình này. Một lời gọi `exchange(value)` chờ một luồng khác cũng gọi exchange trên cùng Exchanger; khi ghép cặp thành công, mỗi luồng nhận về giá trị mà luồng kia đã gửi.
 
-Đây là nhu cầu **trao đổi hai chiều tại một điểm gặp**, thay vì chỉ gửi dữ liệu theo một chiều.
+Ví dụ:
 
-`Exchanger<V>` thuộc `java.util.concurrent` cho phép hai luồng gặp nhau, mỗi bên đưa một giá trị và nhận giá trị của bên còn lại:
+- Producer đổi buffer đã điền dữ liệu lấy buffer rỗng từ consumer.
+- Hai tác vụ đổi snapshot hoặc gói dữ liệu cần xử lý ở bước tiếp theo.
+- Hai worker trao đổi trạng thái trung gian trong một pipeline.
+- Một thuật toán song song cần chuyển giao hai vùng dữ liệu giữa hai nhóm xử lý.
 
-```text
-Trước khi gặp:
-Tác vụ A giữ X
-Tác vụ B giữ Y
+`Exchanger` được giới thiệu từ Java 5 và vẫn là API đồng thời tiêu chuẩn. Nó phù hợp khi hai phía cần trao đổi hai chiều theo từng cặp; nó không phải hàng đợi lưu backlog và không phải barrier cho một nhóm tùy ý.
 
-Trao đổi thành công:
-A đưa X ──────────→ B nhận X
-A nhận Y ←────────── B đưa Y
-```
+## 2. Cơ chế rendezvous hai chiều
 
-Bên đến trước chờ đối tác; khi hai bên ghép được với nhau, mỗi bên nhận dữ liệu do đối tác cung cấp. Xem [hợp đồng Exchanger](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Exchanger.html).
+Mỗi lần trao đổi có hai phía:
 
-Lớp này vẫn được hỗ trợ trên JDK hiện đại. Điểm quan trọng của nó là **ghép cặp và bàn giao**, không phải tạo thêm luồng hoặc tự tổ chức vòng đời tác vụ.
+1. Thread A gọi `exchange(a)` và chờ.
+2. Thread B gọi `exchange(b)` trên cùng Exchanger.
+3. Hai lời gọi được ghép thành một cặp.
+4. Thread A nhận `b`; Thread B nhận `a`.
+5. Cả hai tiếp tục sau khi trao đổi hoàn tất.
 
-## 2. Đưa một giá trị, nhận một giá trị khác
+~~~text
+Thread A                         Thread B
+--------                         --------
+exchange(object A)               exchange(object B)
+       |                                |
+       +----------- rendezvous --------+
+       |                                |
+nhận object B                    nhận object A
+       |                                |
+tiếp tục                         tiếp tục
+~~~
 
-Hai dạng lời gọi thường dùng:
+Exchanger không sao chép object. Hai bên nhận các tham chiếu đã được bên kia truyền vào. Nếu truyền object mutable, cả hai phía phải có quy ước rõ ràng về quyền sở hữu sau khi bàn giao.
 
-```java
-V received = exchanger.exchange(offered);
-V receivedWithTimeout =
-        exchanger.exchange(offered, 1, TimeUnit.SECONDS);
-```
+Một lời gọi exchange chỉ ghép với một lời gọi của một thread khác. Nhiều thread có thể cùng chờ trên một Exchanger, nhưng mỗi lần chỉ tạo một cặp trao đổi.
 
-Đoạn trên chỉ minh họa chữ ký sử dụng; `V` là kiểu dữ liệu của exchanger.
+## 3. Khởi tạo Exchanger và kiểu dữ liệu trao đổi
 
-| Tình huống | Kết quả |
-| --- | --- |
-| Đã có đối tác đang chờ | Hai bên trao đổi và nhận giá trị của nhau |
-| Chưa có đối tác | Chờ ở điểm trao đổi |
-| Đang chờ bị ngắt | Có thể ném `InterruptedException` |
-| Bản có thời hạn chờ hết thời gian | Ném `TimeoutException` |
+Exchanger là generic:
 
-Không nhầm `exchange` với một hàm sửa đối tượng được đưa vào. **Giá trị trả về** mới là giá trị nhận từ đối tác. Với bộ đệm có thể tái sử dụng, cách viết thường là:
-
-```java
-buffer = exchanger.exchange(buffer);
-```
-
-Gọi rồi bỏ qua giá trị trả về sẽ không cập nhật biến `buffer` thành bộ đệm mới nhận.
-
-Exchanger trao đổi giá trị tham chiếu, không sao chép sâu nội dung và không tự gọi `clear()` hoặc biến đổi dữ liệu.
-
-## 3. Vì sao mô hình hai bộ đệm hữu ích?
-
-Gọi X và Y là hai đối tượng bộ đệm khác nhau:
-
-```text
-Lượt 1:
-Bên tạo:    điền X → đổi X lấy Y
-Bên xử lý:         đổi Y lấy X → xử lý X → làm rỗng X
-
-Lượt 2:
-Bên tạo:    điền Y → đổi Y lấy X
-Bên xử lý:         đổi X lấy Y → xử lý Y → làm rỗng Y
-```
-
-Trong lúc bên xử lý đọc X, bên tạo có thể điền Y. Đến lần trao đổi tiếp theo, bên tạo chờ nếu bên xử lý chưa xong và ngược lại.
-
-Điểm lợi là hai đối tượng được dùng luân phiên. Chương trình có thể giảm việc tạo bộ đệm mới theo từng lượt, nhưng hiệu quả thực tế còn phụ thuộc kích thước dữ liệu, thời gian tính và mức cân bằng giữa hai bên.
-
-Không phải mọi bài toán tạo/xử lý dữ liệu đều hợp với nhịp gặp nhau này. Nếu bên tạo cần đi trước nhiều phần dữ liệu hoặc có nhiều bên xử lý độc lập, một hàng đợi có dung lượng phù hợp có thể diễn đạt bài toán tốt hơn.
-
-## 4. Ví dụ đầy đủ: đổi bộ đệm đầy lấy bộ đệm rỗng
-
-Chương trình có hai tác vụ và hai `ArrayList<Integer>` được tạo riêng:
-
-- Bên tạo điền hai số vào bộ đệm.
-- Hai bên trao đổi bộ đệm.
-- Bên xử lý tính tổng rồi làm rỗng bộ đệm vừa nhận.
-- Hai bên lặp lại đúng hai lượt.
-
-Tệp `ExchangerBufferDemo.java`, chạy trên JDK 17 trở lên:
-
-```java
-import java.util.ArrayList;
-import java.util.List;
+~~~java
 import java.util.concurrent.Exchanger;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 
-public class ExchangerBufferDemo {
-    public static void main(String[] args)
-            throws InterruptedException, ExecutionException {
-        Exchanger<List<Integer>> handoff = new Exchanger<>();
-        ExecutorService pool = Executors.newFixedThreadPool(2);
+Exchanger<String> exchanger = new Exchanger<String>();
+~~~
 
-        try {
-            Future<Void> producer = pool.submit(() -> {
-                List<Integer> buffer = new ArrayList<>();
-                for (int round = 1; round <= 2; round++) {
-                    buffer.add(round * 10);
-                    buffer.add(round * 10 + 1);
-                    buffer = handoff.exchange(buffer, 5, TimeUnit.SECONDS);
+Kiểu `V` xác định kiểu dữ liệu hai phía trao đổi. Hai thread phải dùng cùng một instance Exchanger để gặp nhau; hai instance riêng biệt không tạo rendezvous với nhau.
+
+Ví dụ dùng kiểu `String`:
+
+~~~java
+Exchanger<String> exchanger = new Exchanger<String>();
+
+// Cả hai thread đều gọi exchange trên chính exchanger này.
+String received = exchanger.exchange("message");
+~~~
+
+Một Exchanger có thể được tái sử dụng cho nhiều lần trao đổi tiếp theo. Sau khi một cặp hoàn tất, các thread có thể gọi exchange lần nữa để tạo cặp tiếp theo. Mỗi lần vẫn cần một lời gọi tương ứng từ thread khác.
+
+## 4. Phương thức exchange(V)
+
+Phương thức cơ bản:
+
+~~~java
+V exchange(V x) throws InterruptedException;
+~~~
+
+Ý nghĩa:
+
+- Thread đưa giá trị `x` vào điểm trao đổi.
+- Nếu chưa có thread ghép cặp, lời gọi chờ.
+- Khi một thread khác trao đổi thành công, lời gọi trả về giá trị mà thread kia đã gửi.
+- Nếu thread đang chờ bị interrupt, phương thức ném `InterruptedException`.
+
+Không có tham số timeout, nên lời gọi có thể chờ vô thời hạn nếu không có đối tác đến. Hãy cân nhắc overload có timeout nếu hệ thống cần giới hạn thời gian chờ.
+
+Giá trị trả về là dữ liệu của phía đối tác, không phải giá trị mà chính caller vừa gửi.
+
+## 5. Ví dụ hai thread đổi dữ liệu
+
+Ví dụ sau dùng hai thread để trao đổi hai chuỗi:
+
+~~~java
+import java.util.concurrent.Exchanger;
+
+public class ExchangerBasicDemo {
+    public static void main(String[] args) throws InterruptedException {
+        final Exchanger<String> exchanger =
+                new Exchanger<String>();
+
+        Thread first = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String received = exchanger.exchange("data-from-A");
+                    System.out.println("A nhận: " + received);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
                 }
-                return null;
-            });
+            }
+        }, "worker-A");
 
-            Future<List<Integer>> consumer = pool.submit(() -> {
-                List<Integer> buffer = new ArrayList<>();
-                List<Integer> sums = new ArrayList<>();
-                for (int round = 1; round <= 2; round++) {
-                    buffer = handoff.exchange(buffer, 5, TimeUnit.SECONDS);
-                    int sum = 0;
-                    for (int value : buffer) {
-                        sum += value;
-                    }
-                    sums.add(sum);
-                    buffer.clear();
+        Thread second = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String received = exchanger.exchange("data-from-B");
+                    System.out.println("B nhận: " + received);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
                 }
-                return sums;
-            });
+            }
+        }, "worker-B");
 
-            producer.get();
-            List<Integer> sums = consumer.get();
-            System.out.println("round1=" + sums.get(0));
-            System.out.println("round2=" + sums.get(1));
-            System.out.println("total=" + (sums.get(0) + sums.get(1)));
-        } finally {
-            pool.shutdownNow();
-        }
+        first.start();
+        second.start();
+
+        first.join();
+        second.join();
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+Kết quả logic:
 
-```shell
-javac --release 17 ExchangerBufferDemo.java
-java ExchangerBufferDemo
-```
+- Worker A nhận `data-from-B`.
+- Worker B nhận `data-from-A`.
 
-Kết quả khi hai lượt trao đổi hoàn tất trong thời hạn:
+Thứ tự hai dòng log có thể thay đổi tùy lịch chạy của thread. Điều được bảo đảm là sau khi exchange thành công, mỗi phía nhận giá trị từ đối tác của cặp đó.
 
-```text
-round1=21
-round2=41
-total=62
-```
+## 6. Exchanger có thể phục vụ nhiều cặp thread
 
-Lượt 1 đưa các số 10 và 11 nên tổng là 21. Lượt 2 đưa 20 và 21 nên tổng là 41.
+Một Exchanger không bị giới hạn chỉ có đúng hai thread trong suốt vòng đời. Nhiều thread có thể dùng cùng instance; các lời gọi đang chờ sẽ được ghép thành từng cặp.
 
-Nhóm thực thi có hai luồng để cả hai tác vụ có khả năng đến điểm trao đổi. Mỗi bên tự tạo bộ đệm ban đầu nên không có việc chúng cùng bắt đầu với một `ArrayList`.
+Ví dụ, bốn worker có thể tạo hai cặp trao đổi. Tuy nhiên, ứng dụng không nên giả định worker nào sẽ được ghép với worker nào nếu không có giao thức riêng.
 
-Biến `sums` chỉ thuộc bên xử lý cho đến khi tác vụ đó hoàn tất. Luồng chính lấy danh sách kết quả qua `Future.get()`, rồi in theo thứ tự lượt; thứ tự lập lịch không làm đảo các dòng kết quả.
+~~~text
+Cùng một Exchanger
+       |
+       +---- Thread A <----> Thread C
+       |
+       +---- Thread B <----> Thread D
+~~~
 
-Các ngoại lệ trong tác vụ, gồm timeout và ngắt khi trao đổi, được chuyển tới `Future`. `main` nhận lỗi qua `ExecutionException`, còn `finally` yêu cầu nhóm thực thi dừng. Đây là chương trình minh họa hữu hạn; tác vụ dài trong hệ thống thực tế cần thêm chính sách dừng và quản lý tài nguyên.
+Đây chỉ là ví dụ về hai cặp có thể hình thành. Khi nhiều thread cùng chờ, đối tác cụ thể phụ thuộc thứ tự đến và cách implementation ghép waiter; API không cung cấp lựa chọn partner theo ID hoặc cam kết thứ tự FIFO.
 
-## 5. Giao thức sở hữu dữ liệu mới là điều bảo vệ bộ đệm
+Nếu nghiệp vụ yêu cầu A phải trao đổi đúng với B, hãy dùng Exchanger riêng cho từng cặp hoặc xây dựng định tuyến/định danh ở tầng ứng dụng.
 
-Dùng `Exchanger` không tự biến `ArrayList` thành một cấu trúc có thể sửa đồng thời tùy ý. Ví dụ an toàn nhờ giao thức:
+## 7. Exchanger có thể được tái sử dụng
 
-1. Trước khi trao đổi, mỗi bên chỉ sửa bộ đệm mình đang giữ.
-2. Khi đã đưa bộ đệm vào một lần trao đổi, không có luồng phụ sửa nó trong lúc chờ.
-3. Sau trao đổi thành công, bên gửi ngừng sử dụng bộ đệm đã bàn giao.
-4. Bên nhận trở thành bên sử dụng độc quyền cho đến lần bàn giao tiếp.
-5. Bên xử lý làm rỗng bộ đệm trước khi đưa nó trở lại.
+Sau một lần exchange thành công, cùng instance có thể dùng cho vòng trao đổi tiếp theo:
 
-Một lỗi thường gặp là giữ thêm bí danh của bộ đệm đã gửi:
+~~~java
+Exchanger<String> exchanger = new Exchanger<String>();
 
-```java
-// Ví dụ sai nếu tiếp tục sửa sent sau trao đổi.
-List<Integer> sent = buffer;
-buffer = exchanger.exchange(buffer);
-sent.clear();
-```
+// Thread A
+String firstFromB = exchanger.exchange("A-1");
+String secondFromB = exchanger.exchange("A-2");
 
-`sent` vẫn trỏ đến bộ đệm vừa giao cho đối tác. Gọi `clear()` qua bí danh đó có thể phá dữ liệu mà bên kia đang đọc.
+// Thread B
+String firstFromA = exchanger.exchange("B-1");
+String secondFromA = exchanger.exchange("B-2");
+~~~
 
-Tương tự, nếu hai bên cùng đưa **chính một đối tượng dùng chung** vào exchanger, việc trao đổi không tạo ra hai vùng dữ liệu độc lập. Cần xác lập quyền sử dụng từ trước, không chỉ thêm một lời gọi đồng bộ.
+Lời gọi thứ nhất của A ghép với lời gọi thứ nhất của B; lời gọi tiếp theo ghép với lời gọi tiếp theo khi cả hai tiếp tục theo cùng giao thức.
 
-Quyền sử dụng độc quyền ở đây là quy ước của thiết kế, không phải quyền sở hữu được Java kiểm tra ở mức kiểu.
+Exchanger không lưu lại một giá trị để thread đến sau nhận bất kỳ lúc nào. Nếu một phía gọi lần thứ hai trước khi phía kia hoàn tất lần đầu, nó sẽ chờ tại lần trao đổi tiếp theo. Giao thức hai bên cần thống nhất số vòng và thứ tự trao đổi.
 
-## 6. Dữ liệu ghi trước trao đổi được công bố thế nào?
+## 8. Trao đổi buffer giữa producer và consumer
 
-Với một cặp trao đổi thành công, hành động trước `exchange()` ở mỗi bên có quan hệ **xảy ra trước (happens-before)** với hành động sau lần `exchange()` tương ứng trở về ở bên đối tác. Xem phần Memory consistency effects của [Exchanger](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Exchanger.html).
+Một ứng dụng điển hình là chuyển buffer qua lại giữa hai tác vụ. Producer điền dữ liệu vào buffer rồi đổi buffer đó lấy buffer rỗng. Consumer nhận buffer đã đầy, xử lý dữ liệu rồi đưa buffer trở lại trong lần trao đổi tiếp theo.
 
-```text
-Bên tạo điền bộ đệm X
-    ↓
-Bên tạo exchange(X)
-    ↓ happens-before
-Bên xử lý exchange(Y) nhận X
-    ↓
-Bên xử lý đọc nội dung X
-```
+Mã dưới đây minh họa một lần bàn giao:
 
-Quan hệ theo chiều ngược lại cũng quan trọng: bên xử lý làm rỗng bộ đệm trước khi đưa nó vào lượt đổi tiếp theo; bên tạo nhận được bộ đệm đã làm rỗng sau lượt trao đổi thành công.
+~~~java
+import java.util.concurrent.Exchanger;
 
-Đó là lý do ví dụ có thể bàn giao dữ liệu mà không cần đồng bộ hóa riêng từng lần `add()` hoặc `clear()`, miễn là giữ đúng quyền sử dụng một bên tại một thời điểm.
+final class DataBuffer {
+    private String payload;
 
-Nhưng bảo đảm công bố không bao phủ những lần sửa diễn ra **sau khi đã giao dữ liệu** mà bên gửi vẫn cố thực hiện. Exchanger tạo ranh giới bàn giao; nó không khóa đối tượng mãi sau ranh giới đó.
+    void fill(String value) {
+        payload = value;
+    }
 
-## 7. Timeout và ngắt không phải là dữ liệu phản hồi
+    String read() {
+        return payload;
+    }
 
-Phiên bản có thời hạn hữu ích khi đối tác có thể không đến:
-
-```java
-// Mã minh họa trong phương thức xử lý InterruptedException.
-try {
-    buffer = exchanger.exchange(buffer, 500, TimeUnit.MILLISECONDS);
-    processReceivedBuffer(buffer);
-} catch (TimeoutException timeout) {
-    reportMissingPartner();
+    void clear() {
+        payload = null;
+    }
 }
-```
 
-Nếu có timeout, lời gọi không trả về một bộ đệm đối tác để xử lý. Không được tiếp tục như thể `buffer` đã được thay bằng dữ liệu mới. Phép gán chỉ xảy ra nếu lời gọi trả về bình thường.
+public class BufferHandoffDemo {
+    public static void main(String[] args) throws InterruptedException {
+        final Exchanger<DataBuffer> exchanger =
+                new Exchanger<DataBuffer>();
 
-Thời hạn là thời gian chờ ghép đối tác, không phải thời hạn để đối tác xử lý xong dữ liệu. Một lần trao đổi thành công cũng chưa chứng minh bên nhận đã đọc hoặc ghi dữ liệu xuống hệ thống bên ngoài.
+        Thread producer = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    DataBuffer filled = new DataBuffer();
+                    filled.fill("batch-001");
 
-Khi bắt `InterruptedException` tại chỗ mà không chuyển tiếp, thông thường cần khôi phục cờ ngắt rồi kết thúc nhánh công việc:
+                    DataBuffer empty = exchanger.exchange(filled);
+                    // Producer nhận buffer do consumer gửi.
+                    System.out.println("Producer nhận buffer rỗng: " + empty.read());
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
 
-```java
-// Mã minh họa trong một tác vụ Runnable.
+        Thread consumer = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    DataBuffer empty = new DataBuffer();
+                    DataBuffer filled = exchanger.exchange(empty);
+
+                    System.out.println("Consumer xử lý: " + filled.read());
+                    filled.clear();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+
+        producer.start();
+        consumer.start();
+
+        producer.join();
+        consumer.join();
+    }
+}
+~~~
+
+Sau exchange:
+
+- Consumer nhận buffer đã chứa `batch-001`.
+- Producer nhận buffer rỗng mà consumer gửi.
+- Producer và consumer có thể tiếp tục với buffer vừa nhận theo giao thức ứng dụng.
+
+Trong ví dụ rút gọn, consumer clear buffer sau khi xử lý; để trao buffer đã xử lý trở lại producer cho vòng tiếp theo, hai bên sẽ gọi exchange thêm một lần theo cùng thứ tự giao thức.
+
+Không dùng cùng buffer mutable ở cả hai phía sau khi bàn giao nếu hai bên có thể sửa đồng thời. Exchanger chuyển tham chiếu; nó không tự tạo bản sao hay khóa object sau khi trả về.
+
+## 9. Quyền sở hữu dữ liệu sau khi trao đổi
+
+Một quy ước an toàn thường dùng là **single-owner handoff**:
+
+- Trước exchange, mỗi thread chỉ sửa object mà nó đang sở hữu.
+- Trong exchange, quyền sở hữu logic được chuyển sang thread nhận.
+- Sau khi exchange trả về, thread chỉ thao tác trên object vừa nhận.
+- Thread gửi không tiếp tục sửa object đã chuyển cho đối tác.
+- Nếu cần chia sẻ object cho nhiều thread sau bàn giao, phải dùng cơ chế đồng bộ phù hợp.
+
+Ví dụ:
+
+~~~java
+DataBuffer outgoing = createBuffer();
+fillBuffer(outgoing);
+
+DataBuffer incoming = exchanger.exchange(outgoing);
+
+// Từ đây incoming là buffer do đối tác gửi.
+// Không tiếp tục sửa outgoing như thể mình vẫn sở hữu nó.
+process(incoming);
+~~~
+
+Đây là quy ước ownership ở tầng ứng dụng, không phải cơ chế cưỡng chế của Exchanger. Nếu một thread vẫn giữ alias tới outgoing và tiếp tục sửa, thread nhận có thể quan sát dữ liệu thay đổi ngoài dự kiến.
+
+Với object immutable, việc chuyển tham chiếu thường dễ kiểm soát hơn vì không có cập nhật sau khi công bố.
+
+## 10. Timed exchange để giới hạn thời gian chờ
+
+Exchanger cung cấp overload:
+
+~~~java
+V exchange(V x, long timeout, TimeUnit unit)
+        throws InterruptedException, TimeoutException;
+~~~
+
+Nếu không có thread đối tác ghép cặp trong thời hạn, caller nhận `TimeoutException`. Timeout giới hạn thời gian caller chờ; nó không tự hủy thread khác hoặc dừng công việc nghiệp vụ.
+
+Ví dụ:
+
+~~~java
+import java.util.concurrent.Exchanger;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+Exchanger<String> exchanger = new Exchanger<String>();
+
 try {
-    buffer = exchanger.exchange(buffer);
-} catch (InterruptedException interrupted) {
+    String partnerData = exchanger.exchange(
+            "request",
+            2,
+            TimeUnit.SECONDS
+    );
+
+    process(partnerData);
+} catch (TimeoutException ex) {
+    handleMissingPartner();
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+    cancelCurrentOperation();
+}
+~~~
+
+Timed exchange hữu ích khi:
+
+- Đối tác có thể không khởi chạy.
+- Một worker có thể bị lỗi trước khi đến điểm trao đổi.
+- Hệ thống cần phát hiện partner chậm.
+- Caller phải đáp ứng deadline của request.
+
+Nếu timeout, lần trao đổi của caller không hoàn tất. Thread đối tác đang chờ có thể tiếp tục chờ cho đến khi có thread khác ghép cặp, timeout riêng hoặc bị interrupt. Thiết kế hai phía cần có chính sách timeout/cancel tương thích.
+
+## 11. Interrupt khi đang chờ đối tác
+
+`exchange` không timeout có thể chờ lâu. Nếu thread đang chờ bị interrupt, phương thức ném `InterruptedException`.
+
+~~~java
+try {
+    Object received = exchanger.exchange(outgoing);
+    process(received);
+} catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
     return;
 }
-```
+~~~
 
-Không bắt lỗi rồi lập tức lặp lại vô hạn nếu đối tác đã chết hoặc đã dừng. Việc thử lại cần gắn với chính sách phiên làm việc, số lượt và trách nhiệm tài nguyên còn giữ.
+Khi bắt `InterruptedException`, trạng thái interrupt thường đã được xóa. Nếu không truyền ngoại lệ lên mà muốn giữ yêu cầu dừng, khôi phục bằng `Thread.currentThread().interrupt()`.
 
-Exchanger không có trạng thái “broken” chung giống một barrier hỏng, cũng không có `close()` để tự báo cho bên còn lại rằng đối tác đã dừng. Khi một bên lỗi, bên kia có thể vẫn đang tính hoặc sẽ chờ ở lượt sau. Cần timeout, ngắt hoặc tín hiệu kết thúc ở cấp ứng dụng.
+Nếu Exchanger được dùng bên trong task của ExecutorService, Future.cancel(true) có thể gửi interrupt đến worker; task cần xử lý interrupt để kết thúc hợp tác.
 
-## 8. Giữ hai bên cùng hiểu một lượt trao đổi
+Không bắt ngoại lệ rồi gọi exchange tiếp vô hạn như thể chưa có yêu cầu hủy. Nếu một phía rời giao thức, phía còn lại cũng cần timeout hoặc một cơ chế dừng rõ ràng để không bị treo mãi.
 
-Exchanger không biết lượt thứ nhất nghĩa là “bộ đệm dữ liệu” và lượt thứ hai nghĩa là “xác nhận”. Nó chỉ ghép các lời gọi tương thích đang gặp nhau trên cùng đối tượng exchanger.
+## 12. Quan hệ bộ nhớ giữa hai phía trao đổi
 
-Trong giao thức hai bên cố định, cần thống nhất:
+Exchanger cung cấp bảo đảm memory consistency:
 
-- Cùng số lượt, hoặc cùng một quy tắc kết thúc.
-- Mỗi lượt đưa loại dữ liệu nào.
-- Khi lỗi, có thử lại lượt đó hay dừng toàn bộ phiên.
-- Bộ đệm nào đang được phép sửa.
-- Mốc nào biểu diễn dữ liệu đã nhận và mốc nào biểu diễn xử lý đã xong.
+**Các hành động trong mỗi thread trước khi gọi `exchange()` happen-before các hành động sau khi lời gọi exchange tương ứng trả về ở thread đối tác.**
 
-Nếu cần truyền danh tính lượt, có thể bọc dữ liệu trong một kiểu thông điệp chứa số thứ tự, loại thông điệp và nội dung. Exchanger không tự kiểm tra các trường này; bên nhận phải xác minh theo giao thức.
+Điều này có nghĩa dữ liệu được chuẩn bị trước khi gửi có thể được thread nhận nhìn thấy sau khi exchange thành công, theo Java Memory Model.
 
-Cũng không dùng `null` hoặc một giá trị đặc biệt làm tín hiệu kết thúc mà không định nghĩa rõ bên kia sẽ phản ứng thế nào. Với dữ liệu nghiệp vụ có thể trùng giá trị đó, nên có kiểu thông điệp phân biệt dữ liệu với lệnh dừng.
+Ví dụ:
 
-## 9. Nhiều hơn hai luồng không tạo thành một cuộc trao đổi nhóm
+~~~java
+final Exchanger<DataBuffer> exchanger =
+        new Exchanger<DataBuffer>();
 
-Một `Exchanger` có thể được nhiều luồng gọi, nhưng mỗi lần trao đổi thành công vẫn là **một cặp**. Không có bảo đảm “A luôn gặp B” chỉ vì hai luồng được đặt tên như vậy.
+// Thread A
+DataBuffer outgoing = new DataBuffer();
+outgoing.fill("prepared");
+DataBuffer received = exchanger.exchange(outgoing);
 
-Nếu A, B và C cùng dùng một exchanger, A có thể ghép với B còn C tiếp tục chờ. Với bốn bên, chúng có thể ghép thành hai cặp; đó không phải rào đồng bộ chờ cả bốn.
+// Thread B
+DataBuffer empty = new DataBuffer();
+DataBuffer incoming = exchanger.exchange(empty);
+System.out.println(incoming.read()); // prepared
+~~~
 
-Nếu giao thức chỉ cho phép hai tác vụ cụ thể gặp nhau, hãy cấp đối tượng exchanger riêng cho cặp đó hoặc thiết kế định tuyến ở lớp trên. Không dùng kiểu generic để thay cho việc định tuyến: `Exchanger<Message>` vẫn không biết thông điệp nào dành cho ai.
+Thread A ghi payload trước khi exchange. Thread B nhận tham chiếu tương ứng sau exchange và có thể quan sát trạng thái đã được chuẩn bị trước điểm trao đổi.
 
-Exchanger cũng không cung cấp hợp đồng thứ tự công bằng để suy ra lịch ghép cặp cố định theo thứ tự gọi.
+Bảo đảm này không biến object thành thread-safe cho các lần sửa sau exchange. Nếu thread A tiếp tục sửa outgoing trong khi B đọc incoming, đó vẫn là chia sẻ mutable không được bảo vệ. Giao thức ownership cần bảo đảm bên gửi dừng truy cập sau khi chuyển giao.
 
-## 10. Những vòng chờ cần tránh
+## 13. Exchanger không phải queue và không giữ backlog
 
-### Nhóm thực thi không đủ khả năng chạy cả hai bên
+Exchanger khác với queue ở chỗ không lưu phần tử để consumer lấy sau:
 
-```text
-Nhóm thực thi chỉ có 1 luồng
-Tác vụ A đang chạy → exchange() chờ B
-Tác vụ B đang nằm trong hàng đợi của cùng nhóm
-→ B không có chỗ để chạy
-```
+| Đặc điểm | Exchanger | BlockingQueue |
+| --- | --- | --- |
+| Mô hình | Trao đổi hai chiều giữa một cặp | Một chiều producer đưa, consumer lấy |
+| Buffer | Không lưu backlog | Có thể có hoặc không tùy implementation |
+| Kết quả gửi | Caller nhận object của đối tác | Producer không nhận object từ consumer |
+| Ghép đối tác | Hai lời gọi exchange ghép thành cặp | Producer và consumer thao tác độc lập |
+| Hợp với | Trao đổi buffer/snapshot qua lại | Pipeline có hàng đợi công việc |
 
-Không giải quyết bằng cách tăng thời gian chờ. Cần thiết kế đủ tài nguyên thực thi hoặc chuyển sang mô hình không buộc hai bên chiếm chỗ đồng thời tại điểm gặp.
+Nếu producer phải tiếp tục tạo task trong khi consumer xử lý dần, `BlockingQueue` thường phù hợp hơn. Nếu hai phía cần đổi buffer hoặc trạng thái trực tiếp và phải gặp nhau trước khi tiếp tục, Exchanger phù hợp.
 
-### Giữ khóa mà đối tác cần
+## 14. Exchanger và nguy cơ starvation trong thread pool
 
-Nếu A giữ một khóa rồi chờ exchanger, còn B cần khóa đó để chuẩn bị dữ liệu trước khi exchange, hai bên bị phụ thuộc vòng. Không giữ tài nguyên như vậy qua điểm chờ trừ khi đã chứng minh giao thức không thể tạo chu kỳ.
+Exchanger có thể gây đình trệ nếu hai task cần ghép cặp nhưng executor không có đủ worker để chạy đồng thời cả hai.
 
-### Dùng một tác vụ gọi hai lần liên tiếp để “tự trao đổi”
+Ví dụ nguy hiểm: một single-thread executor chạy task A. Task A gọi exchange và block; task B đang nằm trong queue của executor nên không bao giờ được chạy để ghép cặp với A.
 
-```java
-// Ví dụ sai: lời gọi đầu đã chờ, nên chưa đi đến lời gọi thứ hai.
-exchanger.exchange(first);
-exchanger.exchange(second);
-```
+~~~text
+Single-thread executor
+        |
+        v
+     Task A chạy
+        |
+     exchange()
+        |
+       chờ  <---- Task B nằm trong queue, chưa được chạy
+~~~
 
-Cần có một bên khác thực sự đến trong thời gian chờ. Exchanger không lưu giá trị đầu vào như một hàng đợi để cùng luồng lấy lại ở lời gọi sau.
+Nếu hai task cần trao đổi, executor phải có khả năng chạy đồng thời ít nhất hai task đó. Với nhiều cặp trao đổi cùng lúc, số worker và giới hạn tài nguyên phải đủ cho mức đồng thời dự kiến.
 
-## 11. Khi nào chọn công cụ khác?
+Có thể tránh bằng cách:
 
-| Nhu cầu | Công cụ đáng xem xét |
-| --- | --- |
-| Hai tác vụ đổi dữ liệu qua lại tại các điểm gặp | `Exchanger` |
-| Một bên giao, bên kia nhận, không cần giá trị trả ngược | `SynchronousQueue` |
-| Cần giữ một số phần dữ liệu chờ xử lý | Hàng đợi chặn có dung lượng phù hợp |
-| Một nhóm cố định chờ nhau ở cuối nhiều chặng | `CyclicBarrier` |
-| Chờ một số tín hiệu hoàn tất, không bàn giao giá trị từng cặp | `CountDownLatch` |
+- Dùng executor có đủ worker cho các bên cần rendezvous.
+- Không block worker của cùng pool trong khi partner chỉ có thể chạy trên chính pool đó nhưng không còn worker.
+- Dùng timeout và cancellation để giới hạn thời gian mắc kẹt.
+- Xem xét thiết kế bất đồng bộ hoặc queue nếu không cần rendezvous trực tiếp.
 
-`SynchronousQueue` không có dung lượng lưu trữ nội bộ; đưa dữ liệu phải gặp thao tác nhận tương ứng. Xem [SynchronousQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/SynchronousQueue.html).
+Tăng số thread không giới hạn cũng không phải giải pháp. Hãy tính số cặp trao đổi tối đa, thời gian xử lý và giới hạn tài nguyên.
 
-Các triển khai `BlockingQueue` có thể có dung lượng để tách nhịp bên tạo và bên xử lý; lựa chọn dung lượng ảnh hưởng lượng dữ liệu chờ và áp lực lên bên tạo. Xem [BlockingQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
+## 15. Pairing không đồng nghĩa với fairness hay định tuyến
 
-## 12. Bài tập tự kiểm tra
+Khi nhiều thread cùng chờ trên một Exchanger, API không cung cấp cách chỉ định partner cụ thể hoặc bảo đảm thứ tự ghép FIFO cho nghiệp vụ.
 
-1. Tăng cả hai vòng lặp lên ba lượt rồi bỏ `buffer.clear()` ở bên xử lý. Ở lượt thứ ba, bên tạo dùng lại bộ đệm từng chứa dữ liệu lượt thứ nhất; dữ liệu cũ còn lại có thể bị cộng chung với dữ liệu mới. Hãy sửa cả phần in kết quả để quan sát lượt thứ ba.
-2. Cho bên tạo chạy ba lượt nhưng bên xử lý chỉ chạy hai. Lượt trao đổi thứ ba của bên tạo sẽ không có đối tác; với bản có thời hạn, nó sẽ báo timeout.
-3. Đổi nhóm thực thi thành một luồng. Điểm chờ nào ngăn đối tác được chạy? Chính lời gọi `exchange()` của tác vụ được chạy trước.
-4. Sau khi trao đổi thành công, bên tạo có được giữ một bí danh rồi sửa bộ đệm vừa gửi không? Không nếu giao thức đã bàn giao quyền sử dụng cho bên xử lý.
+Không nên dựa vào các giả định:
 
-Mô hình cần nhớ là **mỗi bên đưa một dữ liệu, nhận dữ liệu đối tác và chuyển quyền sử dụng rõ ràng tại một lần ghép cặp thành công**.
+- Thread đến trước chắc chắn ghép với thread đến tiếp theo.
+- Worker A chắc chắn nhận dữ liệu từ worker B.
+- Hai thread có cùng tên hoặc cùng loại task sẽ được ghép.
+- Một lần exchange có thể phát dữ liệu cho nhiều receiver.
+
+Nếu cần trao đổi theo danh tính, hãy tạo các kênh Exchanger riêng cho từng cặp hoặc dùng một cơ chế định tuyến có khóa. Nếu cần broadcast, dùng một abstraction pub/sub hoặc fan-out khác.
+
+## 16. Khi nào chọn Exchanger?
+
+| Yêu cầu | Công cụ nên cân nhắc | Lý do |
+| --- | --- | --- |
+| Hai tác vụ đổi buffer trực tiếp | Exchanger | Mỗi bên gửi một object và nhận object còn lại |
+| Producer gửi nhiều task cho consumer xử lý sau | BlockingQueue | Có thể lưu backlog |
+| Một luồng chờ nhóm task hoàn tất | CountDownLatch | Phối hợp completion một lần |
+| Nhiều luồng gặp nhau ở nhiều phase | CyclicBarrier hoặc Phaser | Hỗ trợ đồng bộ theo phase |
+| Một task trả kết quả cho caller | Future | Mang kết quả, exception và cancellation |
+| Pipeline nhiều stage bất đồng bộ | CompletableFuture (Java 8+) | Kết hợp stage và callback |
+| Hai phía cần trao đổi nhưng có deadline | Exchanger timed exchange | Giới hạn thời gian rendezvous |
+
+Exchanger phù hợp nhất khi việc trao đổi hai chiều là một phần tự nhiên của thuật toán, chẳng hạn hai buffer luân phiên hoặc hai worker đổi snapshot.
+
+## 17. Những lỗi thường gặp
+
+| Sai lầm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Chỉ có một thread gọi exchange | Thread đó chờ mãi nếu không có partner | Đảm bảo có đối tác hoặc dùng timeout |
+| Dùng hai instance Exchanger khác nhau | Hai thread không bao giờ ghép cặp | Chia sẻ cùng một instance |
+| Nghĩ exchange trả lại object mình gửi | Caller nhận dữ liệu của đối tác | Dùng giá trị trả về để nhận object đã trao đổi |
+| Nghĩ Exchanger lưu object như queue | Không có backlog cho consumer đến sau | Dùng BlockingQueue nếu cần buffer |
+| Giả định partner cụ thể | Dữ liệu có thể ghép với thread khác | Định tuyến riêng hoặc tạo Exchanger riêng |
+| Tiếp tục sửa object sau khi chuyển giao | Hai bên có thể truy cập mutable object đồng thời | Áp dụng single-owner handoff hoặc đồng bộ object |
+| Nghĩ happens-before làm object luôn thread-safe | Chỉ công bố hành động trước exchange | Đồng bộ các lần sửa sau trao đổi |
+| Không xử lý timeout/interrupt | Một phía có thể chờ quá lâu | Dùng timed exchange và giao thức dừng |
+| Dùng pool một worker cho hai task trao đổi | Task đầu block, task đối tác không được chạy | Cấp đủ worker hoặc thay đổi mô hình |
+| Dùng Exchanger cho broadcast hoặc nhóm tùy ý | Semantics chỉ ghép từng cặp | Dùng queue, barrier, phaser hoặc pub/sub phù hợp |
+
+## 18. Bài tập thực hành
+
+**Bài tập 1 — Trao đổi hai giá trị.** Tạo một Exchanger<String> và hai thread gửi hai chuỗi khác nhau. Xác minh mỗi thread nhận chuỗi của thread còn lại.
+
+**Bài tập 2 — Tái sử dụng Exchanger.** Cho hai thread thực hiện ba vòng exchange. Gắn số vòng vào payload để xác minh hai phía giữ đúng thứ tự giao thức.
+
+**Bài tập 3 — Buffer handoff.** Tạo DataBuffer mutable. Producer điền dữ liệu rồi exchange; consumer nhận và xử lý. Quy định rõ thread nào sở hữu buffer trước và sau mỗi lần trao đổi.
+
+**Bài tập 4 — Timed exchange.** Cho một thread gọi exchange với timeout nhưng không khởi chạy partner. Xác minh TimeoutException và thiết kế cách dừng phía đối tác nếu nó đang chờ.
+
+**Bài tập 5 — Interrupt.** Cho thread chờ exchange rồi interrupt. Xử lý InterruptedException, khôi phục cờ interrupt và bảo đảm thread kết thúc.
+
+**Bài tập 6 — Memory visibility.** Thread A ghi payload trước exchange; thread B đọc sau exchange thành công. Giải thích happens-before và thử thêm một lần sửa sau exchange để nhận diện ranh giới bảo đảm.
+
+**Bài tập 7 — Thread pool starvation.** Chạy hai task exchange trên single-thread executor và quan sát task đầu bị block. Chuyển sang pool đủ hai worker, thêm timeout và giải thích vì sao cần đủ năng lực chạy đồng thời.
+
+**Bài tập 8 — Chọn abstraction.** So sánh Exchanger, BlockingQueue, CountDownLatch, Phaser và Future cho các yêu cầu trao đổi hai chiều, gửi backlog, chờ hoàn tất nhóm, đồng bộ nhiều phase và lấy kết quả task.
+
+## 19. Ghi nhớ
+
+- Exchanger là điểm rendezvous hai chiều: mỗi thread gửi một giá trị và nhận giá trị do thread đối tác gửi.
+- Hai bên phải gọi trên cùng instance; một lời gọi exchange cần một lời gọi đối ứng để hoàn tất.
+- Exchanger có thể tái sử dụng cho nhiều vòng và phục vụ nhiều cặp thread, nhưng không định tuyến partner theo danh tính hay bảo đảm FIFO cho nghiệp vụ.
+- `exchange(V)` có thể chờ vô hạn; overload timeout ném TimeoutException nếu caller không ghép cặp trong thời hạn.
+- Interrupt khi chờ được báo bằng InterruptedException; caller cần xử lý hủy và trạng thái interrupt có chủ đích.
+- Exchanger chuyển tham chiếu, không sao chép object. Dùng single-owner handoff hoặc đồng bộ riêng nếu object mutable.
+- Hành động trước exchange trong mỗi thread happens-before hành động sau exchange thành công ở thread đối tác; bảo đảm này không tự đồng bộ các lần sửa sau đó.
+- Exchanger không lưu backlog; dùng BlockingQueue khi producer và consumer cần hoạt động độc lập.
+- Bảo đảm executor có đủ worker cho các task cần ghép cặp; nếu partner không được chạy, task đang exchange có thể làm pool đình trệ.
+- Chọn Exchanger khi hai tác vụ thực sự cần đổi dữ liệu trực tiếp; dùng Future, CountDownLatch, Phaser hoặc CompletableFuture cho các mục tiêu phối hợp khác.
+

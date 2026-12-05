@@ -1,538 +1,284 @@
 # Phân biệt mô hình toán học với cách biểu diễn trên máy tính
 
-## 1. Một công thức đúng chưa bảo đảm một biểu thức chương trình đúng
+Trong khoa học máy tính, một bài toán thường được mô tả bằng các đối tượng toán học như số, tập hợp, quan hệ, hàm hoặc đồ thị. Khi triển khai chương trình, những đối tượng trừu tượng ấy phải được mã hóa thành bit, kiểu dữ liệu và cấu trúc dữ liệu hữu hạn. Hai lớp này có liên hệ chặt chẽ nhưng không đồng nhất: **mô hình toán học mô tả ý nghĩa và các quy tắc của bài toán; cách biểu diễn trên máy tính quy định chương trình lưu trữ và thao tác với mô hình đó như thế nào**.
 
-Trong toán học, nếu cạnh một hình vuông là \(50.000\), diện tích bằng:
+Phân biệt được hai lớp giúp ta chọn cấu trúc dữ liệu phù hợp, nhận ra giới hạn của kiểu dữ liệu, chứng minh thuật toán đúng và tránh nhầm một đặc điểm của cách cài đặt với bản chất của đối tượng toán học. Đây là kỹ năng nền tảng của module `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`: ta dùng logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc để mô hình hóa vấn đề bằng ký hiệu và cấu trúc toán học, lập luận về tính đúng đắn, đồng thời phân tích sự tăng trưởng của thuật toán.
+
+## 1. Mô hình toán học mô tả điều gì?
+
+Mô hình toán học là một mô tả trừu tượng của miền bài toán. Nó xác định:
+
+- **Đối tượng:** những thực thể cần xét, chẳng hạn số nguyên, người dùng, đỉnh của đồ thị hoặc trạng thái của một hệ thống.
+- **Tập hợp và miền giá trị:** đối tượng nào được phép xuất hiện, ví dụ tập đỉnh `V`, tập cạnh `E` hoặc miền xác định của một hàm.
+- **Quan hệ và phép toán:** cách các đối tượng liên hệ hoặc biến đổi, ví dụ quan hệ thứ tự `≤`, phép hợp tập hợp hoặc phép cộng số nguyên.
+- **Ràng buộc và tính chất:** điều kiện mà mô hình phải thỏa mãn, ví dụ đồ thị vô hướng có cạnh đối xứng, hoặc một hàm phải gán đúng một giá trị cho mỗi phần tử trong miền xác định.
+
+Mô hình tập trung vào ý nghĩa logic của bài toán. Nó không cần quyết định dữ liệu nằm ở vùng nhớ nào, được sắp xếp ra sao hay sử dụng bao nhiêu byte.
+
+Ví dụ, tập hợp `{2, 4, 6}` được xác định bởi các phần tử của nó. Theo định nghĩa toán học, thứ tự viết các phần tử không làm thay đổi tập hợp và một phần tử không xuất hiện nhiều lần. Ta có:
 
 \[
-50.000^2=2.500.000.000.
+\{2,4,6\}=\{6,2,4\}, \qquad 4\in\{2,4,6\}.
 \]
 
-Nhưng đoạn Java sau không lưu được kết quả đó vào `area` như mong đợi:
+Đây là các phát biểu về ý nghĩa của tập hợp, không phải mô tả một vùng nhớ cụ thể.
 
-```java
-int side = 50_000;
-long area = side * side;
+## 2. Cách biểu diễn trên máy tính quyết định điều gì?
+
+Cách biểu diễn là quy ước ánh xạ một đối tượng toán học sang dữ liệu mà máy tính có thể lưu và xử lý. Một biểu diễn cụ thể thường phụ thuộc vào:
+
+- Kiểu dữ liệu và miền giá trị mà ngôn ngữ hoặc phần cứng hỗ trợ.
+- Cấu trúc lưu trữ như mảng, danh sách liên kết, bảng băm, cây hoặc ma trận.
+- Quy tắc mã hóa, giải mã, so sánh và cập nhật dữ liệu.
+- Giới hạn bộ nhớ, độ chính xác số học và chi phí thời gian của các thao tác.
+
+Chẳng hạn, có thể biểu diễn tập hợp `{2, 4, 6}` bằng một mảng `[2, 4, 6]`, một danh sách, một cây tìm kiếm hoặc một bảng băm. Mảng có thứ tự vị trí và có thể chứa phần tử trùng lặp; tập hợp toán học thì không. Vì vậy, nếu dùng mảng để cài đặt tập hợp, chương trình phải duy trì quy ước rằng không thêm một phần tử đã tồn tại và không xem thứ tự mảng là ý nghĩa của tập hợp.
+
+| Khía cạnh | Mô hình toán học | Biểu diễn trên máy tính |
+|---|---|---|
+| Mục tiêu | Xác định ý nghĩa, đối tượng và quy tắc | Lưu trữ và thực thi các thao tác |
+| Phạm vi | Có thể trừu tượng hoặc vô hạn | Bị giới hạn bởi kiểu dữ liệu và tài nguyên |
+| Thứ tự | Chỉ có ý nghĩa khi mô hình quy định | Thường xuất hiện do cấu trúc lưu trữ |
+| Tính duy nhất | Theo định nghĩa của đối tượng | Phải được bảo đảm bằng cấu trúc hoặc mã lệnh |
+| Chi phí | Không tự quy định thời gian hay bộ nhớ | Có chi phí thời gian và không gian cụ thể |
+| Đúng đắn | Được xác định bằng định nghĩa và định lý | Cần bảo đảm dữ liệu và thao tác cài đặt phù hợp mô hình |
+
+## 3. Quan hệ giữa mô hình và biểu diễn
+
+Có thể hình dung quá trình giải quyết bài toán theo chuỗi:
+
+```text
+Miền bài toán thực tế
+        |
+        v
+Mô hình toán học
+(đối tượng, quan hệ, ràng buộc)
+        |
+        v
+Biểu diễn dữ liệu
+(kiểu dữ liệu, cấu trúc, mã hóa)
+        |
+        v
+Thuật toán và chương trình
+        |
+        v
+Kết quả được diễn giải theo miền bài toán
 ```
 
-Hai toán hạng của phép nhân đều có kiểu `int`, nên phép nhân được thực hiện trong kiểu `int`. Kết quả toán học vượt miền biểu diễn của kiểu đó. Việc gán sang `long` xảy ra sau phép nhân, khi giá trị đã tràn.
+Mô hình giúp xác định chương trình cần tính điều gì. Biểu diễn giúp quyết định cách tính điều đó trong môi trường hữu hạn. Một mô hình có thể có nhiều biểu diễn; lựa chọn khác nhau có thể làm thay đổi hiệu năng và mức độ phức tạp của mã nguồn, nhưng không được làm thay đổi ý nghĩa mà chương trình cần bảo toàn.
 
-Muốn thực hiện phép nhân trong kiểu `long`, cần chuyển kiểu trước phép toán:
+Để diễn đạt yêu cầu này, gọi `M` là tập các đối tượng hợp lệ của mô hình và `D` là tập các trạng thái dữ liệu hợp lệ trong chương trình. Một hàm giải mã hoặc hàm trừu tượng hóa có thể được ký hiệu:
 
-```java
-int side = 50_000;
-long area = (long) side * side;
-// area = 2_500_000_000L
+\[
+\alpha: D\rightarrow M.
+\]
+
+`α(d)` cho biết trạng thái dữ liệu `d` biểu diễn đối tượng toán học nào. Nếu `enc` là hàm mã hóa một đối tượng toán học thành dữ liệu, một yêu cầu cơ bản là:
+
+\[
+\alpha(enc(m))=m.
+\]
+
+Nói cách khác, mã hóa rồi giải mã phải khôi phục đúng đối tượng ban đầu trong phạm vi biểu diễn hỗ trợ. Với một phép toán toán học `f` và thao tác cài đặt tương ứng `f_D`, tính đúng đắn còn đòi hỏi kết quả sau khi thực thi phải mang cùng ý nghĩa:
+
+\[
+\alpha(f_D(d))=f(\alpha(d)),
+\]
+
+với những đầu vào hợp lệ mà phép toán được định nghĩa. Công thức này là cách nhìn tổng quát về việc cài đặt phải bảo toàn ngữ nghĩa của mô hình.
+
+## 4. Ví dụ: một đồ thị có nhiều cách biểu diễn
+
+Đồ thị vô hướng có thể được mô hình hóa bằng cặp:
+
+\[
+G=(V,E),
+\]
+
+trong đó `V` là tập đỉnh và `E` là tập các cạnh. Với đồ thị đơn vô hướng, mỗi cạnh là một cặp không thứ tự gồm hai đỉnh khác nhau. Nếu `{A,B}` thuộc `E`, thì cạnh nối `A` với `B` tồn tại; việc viết `{B,A}` không tạo ra một cạnh khác.
+
+Xét mô hình:
+
+\[
+V=\{A,B,C,D\},\qquad E=\{\{A,B\},\{A,C\},\{B,D\}\}.
+\]
+
+Đây là cấu trúc toán học. Ta có thể biểu diễn nó theo nhiều cách:
+
+**Danh sách kề** lưu các đỉnh láng giềng của từng đỉnh:
+
+```text
+A: B, C
+B: A, D
+C: A
+D: B
 ```
 
-Ví dụ này phân biệt hai lớp:
+**Ma trận kề** dùng một ma trận `A` với `A[i][j] = 1` khi có cạnh giữa hai đỉnh tương ứng:
 
-- **Mô hình toán học:** các đối tượng, phép toán và tính chất dùng để diễn đạt bài toán.
-- **Biểu diễn trên máy tính:** các giá trị, kiểu dữ liệu và thao tác cụ thể dùng để thực hiện mô hình.
+|   | A | B | C | D |
+|---|---:|---:|---:|---:|
+| A | 0 | 1 | 1 | 0 |
+| B | 1 | 0 | 0 | 1 |
+| C | 1 | 0 | 0 | 0 |
+| D | 0 | 1 | 0 | 0 |
 
-Trong chương **Bản đồ nền tảng toán** của module `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`, phân biệt hai lớp này giúp nối các lập luận về logic, tập hợp, hàm và tính đúng đắn với chương trình thật. Bạn cần biết một chứng minh đang nói về số nguyên toán học, số thực hay những giá trị hữu hạn mà máy đang lưu.
+Hai cấu trúc trên khác nhau về hình thức và chi phí, nhưng cùng biểu diễn một đồ thị. Với danh sách kề, việc duyệt các đỉnh kề `v` tốn thời gian tỷ lệ với bậc của `v`; bộ nhớ thường tỷ lệ với `|V| + |E|`. Với ma trận kề, kiểm tra một cạnh cụ thể có thể thực hiện trong thời gian hằng số, nhưng bộ nhớ tỷ lệ với `|V|²`. Vì thế, danh sách kề thường phù hợp với đồ thị thưa, còn ma trận kề có thể thuận tiện khi đồ thị dày hoặc cần kiểm tra cạnh thường xuyên.
 
-Sau bài học, bạn nên có thể xác định miền giá trị của một mô hình, phát hiện khác biệt với kiểu dữ liệu được chọn và giải thích vì sao mỗi phép toán cài đặt có hoặc không bảo toàn ý nghĩa toán học.
+Khi đổi từ danh sách kề sang ma trận kề, mô hình `G=(V,E)` không đổi. Nếu chương trình vô tình bỏ sót cạnh, thêm cạnh sai hoặc chỉ ghi một chiều cho đồ thị vô hướng, biểu diễn đã không còn phản ánh đúng mô hình.
 
-## 2. Mô hình, biểu diễn và phép diễn giải
+## 5. Ví dụ: số nguyên toán học và kiểu số nguyên hữu hạn
 
-### 2.1. Mô hình giữ lại những yếu tố cần cho câu hỏi
+Trong toán học, tập số nguyên `ℤ` không bị giới hạn trên hoặc dưới. Một kiểu số nguyên máy tính thông thường chỉ biểu diễn được một miền hữu hạn.
 
-Giả sử ta cần tính tổng số vé đã bán. Một mô hình đơn giản dùng:
-
-- Số lượng vé là số nguyên không âm.
-- Ghép hai nhóm vé tương ứng với phép cộng.
-- Kết quả tổng phải bằng tổng số vé của các nhóm.
-
-Mô hình không cần mô tả vị trí byte trong bộ nhớ hoặc cách màn hình hiển thị kết quả. Những chi tiết ấy chỉ cần đưa vào nếu chúng ảnh hưởng đến câu hỏi đang giải.
-
-Nếu chuyển sang tính chi phí vé, mô hình còn cần quy định đơn vị tiền, số chữ số thập phân, thuế và quy tắc làm tròn. Thay đổi câu hỏi có thể làm thay đổi mô hình cần dùng.
-
-### 2.2. Một giá trị lưu trữ cần có cách hiểu
-
-Một dãy bit tự nó chưa nói rõ đang biểu diễn gì. Cùng một mẫu bit có thể được diễn giải theo một kiểu số nguyên, một phần của số dấu phẩy động hoặc dữ liệu được mã hóa theo quy ước khác.
-
-Có thể mô tả mối liên hệ bằng hàm diễn giải:
+Ví dụ, số nguyên có dấu 32 bit theo biểu diễn bù hai thường có miền:
 
 \[
-\alpha:R_{\text{hợp lệ}}\to M,
+-2^{31}\leq n\leq 2^{31}-1.
 \]
 
-trong đó:
-
-- \(R_{\text{hợp lệ}}\) là các trạng thái biểu diễn hợp lệ.
-- \(M\) là các giá trị trong mô hình toán học.
-- \(\alpha(r)\) là ý nghĩa toán học của biểu diễn \(r\).
-
-Ví dụ, nếu một số nguyên `cents` biểu diễn số tiền theo đơn vị một phần trăm của đơn vị tiền chính, thì:
-
-\[
-\alpha(cents)=\frac{cents}{100}.
-\]
-
-Con số `1250` khi đó có nghĩa là 12,50 đơn vị tiền. Đổi đơn vị mà không đổi cách diễn giải sẽ tạo ra lỗi dù phép cộng số nguyên vẫn thực hiện đúng.
-
-### 2.3. Biểu diễn đúng cần cả giá trị lẫn phép toán đúng
-
-Giả sử phép toán toán học là \(f\), còn thao tác cài đặt là \(f_R\). Khi cần kết quả chính xác, ta mong muốn:
-
-\[
-\alpha(f_R(r_1,r_2))
-=
-f(\alpha(r_1),\alpha(r_2))
-\]
-
-với các đầu vào hợp lệ và thỏa điều kiện của phép toán.
-
-Có thể đọc công thức là: tính trên biểu diễn rồi diễn giải phải cho cùng kết quả với diễn giải trước rồi tính trong mô hình.
-
-Nếu dùng số gần đúng, dấu bằng thường được thay bằng một điều kiện sai số đã quy định. Nếu phép toán có thể thất bại, mô hình kết quả còn phải biểu diễn được trường hợp lỗi.
-
-## 3. Vô hạn trong toán học, hữu hạn trong bộ nhớ
-
-### 3.1. Số nguyên toán học không có giá trị lớn nhất
-
-Tập số nguyên:
-
-\[
-\mathbb{Z}=\{\ldots,-2,-1,0,1,2,\ldots\}
-\]
-
-không có phần tử lớn nhất hoặc nhỏ nhất. Cộng hai số nguyên bất kỳ vẫn thu được một số nguyên.
-
-Kiểu `int` của Java có 32 bit và miền giá trị:
-
-\[
--2^{31}\le x\le 2^{31}-1.
-\]
-
-Kiểu `long` có 64 bit và miền:
-
-\[
--2^{63}\le x\le 2^{63}-1.
-\]
-
-Mỗi kiểu chỉ biểu diễn được hữu hạn số nguyên. Vì thế, kiểu cố định độ rộng không thể bảo toàn mọi phép cộng và phép nhân trên toàn bộ \(\mathbb{Z}\).
-
-### 3.2. Đổi sang kiểu lớn hơn chỉ mở rộng miền
-
-Dùng `long` thay cho `int` có thể giải quyết một bài toán có giới hạn đầu vào cụ thể. Nó không tạo ra số nguyên không giới hạn.
-
-`BigInteger` cung cấp số nguyên có độ chính xác tùy ý theo nghĩa không bị cố định ở 32 hoặc 64 bit. Tuy nhiên, các giá trị thực tế vẫn chịu giới hạn tài nguyên và các giới hạn của cài đặt. Khi số bit tăng, chi phí phép toán cũng tăng; không thể mặc định mọi phép cộng hoặc nhân đều có chi phí hằng số.
-
-Điều cần chọn là kiểu đủ cho miền đầu vào và kết quả trung gian của bài toán, cùng một mô hình chi phí phù hợp.
-
-### 3.3. Số thực cũng không được lưu đầy đủ bằng một kiểu hữu hạn
-
-Tập số thực chứa vô hạn giá trị, trong đó có những số không thể viết bằng biểu diễn thập phân hữu hạn, chẳng hạn \(1/3\), và những số vô tỉ như \(\sqrt{2}\).
-
-Một kiểu có số bit hữu hạn chỉ có hữu hạn trạng thái, nên không thể biểu diễn chính xác mọi số thực. Kiểu `double` biểu diễn một tập hữu hạn các số hữu hạn theo cơ số hai, cùng các giá trị đặc biệt.
-
-Do đó, phép toán dấu phẩy động cần được hiểu là tính toán trên một hệ biểu diễn hữu hạn có quy tắc làm tròn, thay vì mặc nhiên đồng nhất với phép toán chính xác trên \(\mathbb{R}\).
-
-## 4. Tràn số làm thay đổi ý nghĩa phép toán
-
-### 4.1. Phép cộng số nguyên máy có thể không tăng giá trị
-
-Trong Java:
+Giá trị toán học `2^{31}` vẫn là một số nguyên hợp lệ trong `ℤ`, nhưng không thể biểu diễn chính xác bằng kiểu số nguyên có dấu 32 bit. Nếu phép cộng vượt giới hạn kiểu dữ liệu, kết quả phụ thuộc quy tắc của ngôn ngữ và môi trường thực thi. Trong Java, phép cộng hai giá trị `int` có thể tràn số và quay vòng theo biểu diễn 32 bit:
 
 ```java
-int x = Integer.MAX_VALUE;
-int y = x + 1;
-// y = Integer.MIN_VALUE
+int max = Integer.MAX_VALUE;
+int next = max + 1;
+
+System.out.println(next); // -2147483648
 ```
 
-Trên số nguyên toán học, \(x+1>x\). Với `int`, phép cộng trong ví dụ tràn và quay về giá trị âm nhỏ nhất. Một lập luận sử dụng “sau mỗi bước, biến đếm lớn hơn trước” cần chứng minh rằng biến không tràn trong toàn bộ quá trình.
+Kết quả này không mâu thuẫn với số học trên `ℤ`; nó cho thấy phép toán của kiểu `int` có ngữ nghĩa hữu hạn riêng. Nếu bài toán yêu cầu số nguyên lớn tùy ý, có thể dùng `BigInteger`. Nếu miền đầu vào được giới hạn, cần chứng minh mọi giá trị trung gian đều nằm trong miền kiểu dữ liệu đã chọn.
 
-Tương tự, điều kiện:
+Số thực dấu phẩy động cũng là biểu diễn hữu hạn. Nhiều giá trị thập phân, chẳng hạn `0.1`, không có biểu diễn nhị phân hữu hạn chính xác. Do đó, phép tính dấu phẩy động có thể tạo sai số làm tròn. Khi mô hình yêu cầu số học chính xác, chẳng hạn tiền tệ hoặc phân số hữu tỉ, cần cân nhắc biểu diễn bằng số nguyên theo đơn vị nhỏ nhất, phân số hoặc kiểu thập phân phù hợp thay vì mặc định dùng `float` hay `double`.
+
+## 6. Ví dụ: hàm toán học và cấu trúc `Map`
+
+Một hàm toán học `f: A → B` gán **chính xác một** phần tử của `B` cho mỗi phần tử trong miền `A`. Tính chất này là một phần định nghĩa của hàm.
+
+Một cấu trúc `Map<K,V>` thường lưu các cặp khóa–giá trị. Tuy nhiên, nó chỉ có giá trị cho những khóa đã được thêm vào. Vì vậy, một `Map` không tự động biểu diễn hàm toàn phần trên mọi phần tử của `A`.
+
+Giả sử mô hình yêu cầu hàm:
+
+\[
+f:\{1,2,3\}\rightarrow\{\text{đỏ},\text{xanh},\text{vàng}\}
+\]
+
+với `f(1) = đỏ`, `f(2) = xanh`, `f(3) = vàng`. Một bản đồ khóa–giá trị chỉ chứa khóa `1` và `2` là biểu diễn chưa đầy đủ hàm này. Nếu chương trình gọi `get(3)` và nhận `null`, đó là trạng thái thiếu dữ liệu so với mô hình, không phải một giá trị thứ tư của hàm.
+
+Khi dùng `Map` để biểu diễn hàm, cần xác định rõ:
+
+- Miền xác định của hàm gồm những khóa nào.
+- Có bắt buộc mọi khóa trong miền đều phải tồn tại hay không.
+- Giá trị `null` có được phép hay được dùng để báo thiếu dữ liệu.
+- Khóa có được phép trùng theo tiêu chuẩn bằng nhau của cấu trúc hay không.
+
+Nếu mô hình là hàm từng phần, việc một số đầu vào không có giá trị có thể là hợp lệ. Nếu mô hình là hàm toàn phần, chương trình cần kiểm tra tính đầy đủ của miền khóa hoặc dùng một biểu diễn bảo đảm mọi đầu vào hợp lệ đều có kết quả.
+
+## 7. Ví dụ: quan hệ toán học và dữ liệu lưu trữ
+
+Quan hệ hai ngôi `R` trên tập `A` là một tập con của tích Descartes `A × A`:
+
+\[
+R\subseteq A\times A.
+\]
+
+Ví dụ, quan hệ `≤` trên các số nguyên chứa cặp `(a,b)` khi và chỉ khi `a ≤ b`. Quan hệ này có các tính chất như phản xạ, phản đối xứng và bắc cầu.
+
+Trong chương trình, ta có thể cài đặt phép kiểm tra quan hệ bằng một hàm Boolean:
 
 ```java
-x + 1 > x
-```
-
-không đúng với mọi giá trị `int` của `x`.
-
-### 4.2. Kết quả cuối vừa kiểu chưa đủ
-
-Một biểu thức có thể có kết quả toán học nằm trong miền nhưng một phép tính trung gian lại vượt miền.
-
-Ví dụ công thức:
-
-\[
-S(n)=\frac{n(n+1)}{2}
-\]
-
-có phép nhân trước phép chia trong cách viết trực tiếp. Cần kiểm tra miền cho cả \(n+1\) và \(n(n+1)\), không chỉ cho \(S(n)\).
-
-Các cách xử lý có thể gồm:
-
-- Chọn kiểu đủ lớn trước khi tính.
-- Biến đổi công thức sao cho các giá trị trung gian nhỏ hơn, đồng thời giữ đúng ngữ nghĩa của phép chia.
-- Dùng số nguyên có độ chính xác tùy ý.
-- Dùng phép toán có kiểm tra và trả lỗi nếu vượt miền.
-
-Chẳng hạn `Math.addExact` và `Math.multiplyExact` trong Java phát hiện tràn đối với các phép toán tương ứng thay vì âm thầm nhận kết quả đã tràn. Chương trình vẫn cần xác định cách xử lý lỗi đó theo yêu cầu.
-
-### 4.3. So sánh bằng hiệu cũng là một phép toán cần kiểm tra
-
-Đoạn mã sau không phải cách so sánh đúng cho mọi cặp `int`:
-
-```java
-int comparison = a - b;
-```
-
-Nếu hiệu tràn, dấu của `comparison` có thể không phản ánh quan hệ thứ tự giữa `a` và `b`. Khi cần giá trị so sánh trong Java, có thể dùng:
-
-```java
-int comparison = Integer.compare(a, b);
-```
-
-Bài học ở đây là một phép biến đổi hợp lệ trên số nguyên toán học không nhất thiết là cách cài đặt hợp lệ trên số nguyên có giới hạn.
-
-## 5. Cùng ký hiệu chia nhưng khác phép toán
-
-### 5.1. Phép chia nguyên không phải phép chia số thực
-
-Trên số hữu tỉ:
-
-\[
-7/2=3{,}5.
-\]
-
-Trong Java, khi cả hai toán hạng là số nguyên:
-
-```java
-int a = 7 / 2;        // 3
-int b = -7 / 2;       // -3
-
-double c = 7 / 2;     // 3.0
-double d = 7.0 / 2;   // 3.5
-```
-
-Phép chia nguyên Java cắt phần thập phân theo hướng về 0. Trong dòng gán cho `c`, phép chia nguyên đã cho ra 3 trước khi giá trị được chuyển sang `double`.
-
-Vì thế, kiểu của nơi nhận kết quả không đủ để xác định ý nghĩa của toàn bộ biểu thức. Cần xem kiểu của các toán hạng tại lúc thực hiện phép toán.
-
-### 5.2. Phần dư và modulo cần có quy ước rõ ràng
-
-Với số chia dương \(m\), trong nhiều bài toán toán học ta chọn phần dư \(r\) thỏa:
-
-\[
-a=qm+r,\qquad 0\le r<m.
-\]
-
-Ví dụ:
-
-\[
--7=(-3)\cdot3+2,
-\]
-
-nên phần dư theo quy ước này là 2.
-
-Trong Java:
-
-```java
-int r1 = -7 % 3;               // -1
-int r2 = Math.floorMod(-7, 3); // 2
-```
-
-Toán tử `%` gắn với quy tắc chia nguyên cắt về 0. `Math.floorMod` với số chia dương phù hợp với miền phần dư không âm nói trên.
-
-Sự khác biệt ảnh hưởng đến vòng tròn chỉ số, thời gian tuần hoàn và ánh xạ một số về các vị trí từ 0 đến \(m-1\). Trước khi dùng `%`, hãy xác định giá trị đầu vào có thể âm không và mô hình yêu cầu quy ước nào.
-
-### 5.3. Miền xác định vẫn cần được bảo vệ
-
-Phép chia số nguyên cho 0 không có kết quả số nguyên hợp lệ. Trong Java, phép chia nguyên cho 0 phát sinh `ArithmeticException`.
-
-Nếu mô hình toán học chỉ định nghĩa \(f(a,b)=a/b\) khi \(b\ne0\), chương trình cần kiểm tra tiền điều kiện hoặc có cách biểu diễn thất bại. Một API nhận mọi cặp số nhưng không nêu hành vi tại \(b=0\) chưa có hợp đồng đầy đủ.
-
-## 6. Số gần đúng thay đổi những đẳng thức quen thuộc
-
-### 6.1. Một số thập phân hữu hạn có thể không hữu hạn trong cơ số hai
-
-Số \(0{,}1\) có biểu diễn thập phân hữu hạn, nhưng không có biểu diễn nhị phân hữu hạn. Kiểu `double` lưu một giá trị nhị phân gần nó.
-
-Ví dụ Java:
-
-```java
-boolean equal = (0.1 + 0.2 == 0.3);
-// false
-```
-
-Điều này không bác bỏ đẳng thức \(1/10+2/10=3/10\) trên số hữu tỉ. Các toán hạng và phép cộng trong chương trình đã trải qua biểu diễn và làm tròn theo dấu phẩy động.
-
-### 6.2. Phép cộng dấu phẩy động không bảo toàn tính kết hợp
-
-Trên số thực:
-
-\[
-(a+b)+c=a+(b+c).
-\]
-
-Với dấu phẩy động, kết quả trung gian có thể bị làm tròn khác nhau, nên hai vế không luôn bằng nhau.
-
-```java
-double a = 1e16;
-double b = -1e16;
-double c = 1.0;
-
-double left = (a + b) + c;  // 1.0
-double right = a + (b + c); // 0.0
-```
-
-Trong vế phải, cộng 1 vào một số có độ lớn rất lớn không tạo được thay đổi tương ứng ở độ phân giải của biểu diễn đó. Vì vậy, thay đổi thứ tự cộng hoặc chia công việc tổng hợp cho nhiều luồng có thể làm kết quả gần đúng thay đổi.
-
-### 6.3. Sai số cần được gắn với đại lượng cụ thể
-
-Nếu giá trị thật là \(x\), giá trị tính được là \(\hat{x}\), sai số tuyệt đối là:
-
-\[
-|\hat{x}-x|.
-\]
-
-Với \(x\ne0\), sai số tương đối là:
-
-\[
-\frac{|\hat{x}-x|}{|x|}.
-\]
-
-Một bài toán đo khoảng cách có thể chấp nhận sai số tuyệt đối nhỏ theo đơn vị đo; bài toán khác cần xét sai số tương đối theo độ lớn dữ liệu. Gần 0, sai số tương đối đòi hỏi cách xử lý riêng.
-
-Nếu dùng điều kiện so sánh gần đúng như:
-
-\[
-|a-b|\le\max(\varepsilon_{abs},\varepsilon_{rel}\max(|a|,|b|)),
-\]
-
-thì các ngưỡng phải xuất phát từ độ chính xác đầu vào và yêu cầu đầu ra. Một hằng số nhỏ tùy ý không tự tạo ra bảo đảm đúng cho mọi bài toán. Công thức này cũng không tự xử lý các giá trị không hữu hạn.
-
-Quan hệ “gần bằng trong một ngưỡng” thường không có tính bắc cầu. Có thể có \(a\) gần \(b\), \(b\) gần \(c\), nhưng \(a\) không gần \(c\). Vì vậy không nên mặc nhiên thay nó cho quan hệ bằng nhau khi phân nhóm hoặc xây khóa tập hợp.
-
-### 6.4. Giá trị đặc biệt không phải số thực thông thường
-
-`double` còn có các giá trị như vô cực và `NaN`.
-
-```java
-double invalid = Double.NaN;
-boolean same = (invalid == invalid); // false
-```
-
-Với số thực toán học, \(x=x\) luôn đúng. Giá trị `NaN` không tuân theo quy tắc so sánh số thực đó. Java có `Double.isNaN` để kiểm tra trường hợp này.
-
-Nếu một chứng minh giả sử mọi biến là số thực hữu hạn, cài đặt cần bảo đảm dữ liệu và các phép toán không đưa trạng thái ra ngoài miền đó, hoặc mô hình cần được mở rộng để nói rõ hành vi với giá trị đặc biệt.
-
-## 7. Số thập phân chính xác vẫn cần mô hình rõ
-
-`BigDecimal` có thể biểu diễn chính xác các số thập phân hữu hạn trong phạm vi tài nguyên và quy mô của nó. Tuy nhiên, nó không biểu diễn chính xác mọi số thực hoặc mọi kết quả chia.
-
-Ví dụ \(1/3\) không có biểu diễn thập phân hữu hạn. Nếu yêu cầu kết quả hữu hạn, cần quy định độ chính xác và cách làm tròn.
-
-```java
-BigDecimal one = new BigDecimal("1");
-BigDecimal three = new BigDecimal("3");
-BigDecimal result = one.divide(three, 2, RoundingMode.HALF_UP);
-// result biểu diễn 0.33
-```
-
-Cũng cần xem nguồn tạo giá trị:
-
-```java
-BigDecimal exactDecimal = new BigDecimal("0.1");
-BigDecimal fromBinary = new BigDecimal(0.1);
-```
-
-Câu lệnh đầu dùng chuỗi thập phân. Câu lệnh sau nhận giá trị `double` đã được biểu diễn gần đúng rồi chuyển giá trị đó thành `BigDecimal`; việc chuyển kiểu không khôi phục số thập phân dự định ban đầu.
-
-Đối với tiền, một mô hình có thể dùng số nguyên theo đơn vị nhỏ nhất đã quy định, hoặc số thập phân cùng quy tắc làm tròn. Cả hai đều cần nêu rõ đơn vị, miền giá trị, vị trí làm tròn và cách xử lý vượt giới hạn. Kiểu dữ liệu không thay thế các quyết định nghiệp vụ đó.
-
-## 8. Tập hợp toán học và cấu trúc dữ liệu không đồng nhất
-
-### 8.1. Tập hợp không có số lần xuất hiện hoặc thứ tự nội tại
-
-Trong toán học:
-
-\[
-\{2,2,5\}=\{2,5\}.
-\]
-
-Một danh sách `[2, 2, 5]` vẫn có ba phần tử, với hai lần xuất hiện của giá trị 2. Nếu mô hình cần giữ số lần xuất hiện, biểu diễn bằng một tập hợp có thể làm mất thông tin.
-
-Ngược lại, nếu mô hình chỉ quan tâm tập giá trị duy nhất, danh sách có thể được dùng làm biểu diễn nhưng thuật toán cần chủ động xử lý trùng. Cấu trúc lưu trữ không tự quyết định ý nghĩa toán học của dữ liệu.
-
-### 8.2. Chi phí thao tác thuộc về cách biểu diễn
-
-Ký hiệu \(x\in S\) nói rằng \(x\) thuộc tập \(S\). Ký hiệu này không quy định mất bao nhiêu bước để kiểm tra.
-
-Nếu lưu tập bằng một danh sách chưa sắp xếp, có thể cần duyệt nhiều phần tử. Nếu dùng cấu trúc băm hoặc cây tìm kiếm, chi phí và các điều kiện để có chi phí đó sẽ khác.
-
-Vì vậy, khi phân tích tăng trưởng thuật toán, cần phân biệt thao tác ở mức mô hình với thao tác ở mức cài đặt. Viết một phép kiểm tra thuộc tập không tự làm cho nó có thời gian hằng số.
-
-### 8.3. Bình đẳng của đối tượng phải phù hợp với mô hình
-
-Nếu mô hình xem hai người dùng có cùng mã định danh là một đối tượng, biểu diễn cần có quy tắc so sánh nhất quán với điều đó. So sánh vị trí tham chiếu của hai đối tượng trong bộ nhớ không nhất thiết trả lời câu hỏi “có cùng người dùng không?”.
-
-Trong Java, `==` trên tham chiếu và phương thức `equals` có vai trò khác nhau. Khi dùng cấu trúc băm, hợp đồng của `equals` và `hashCode` cũng cần phù hợp. Nếu ý nghĩa bằng nhau thay đổi trong khi đối tượng đang được dùng làm khóa, cấu trúc có thể không còn được sử dụng theo giả thiết thiết kế ban đầu.
-
-Một tập hợp toán học đã có quan hệ bằng nhau của phần tử. Một cấu trúc dữ liệu phải được cung cấp cách thực hiện quan hệ đó.
-
-## 9. Chuỗi ký tự cũng có nhiều tầng biểu diễn
-
-### 9.1. “Độ dài” cần xác định đang đếm đơn vị nào
-
-Trong Java, `String.length()` đếm đơn vị mã UTF-16. Một ký tự Unicode ngoài vùng biểu diễn bằng một đơn vị mã cần hai đơn vị mã.
-
-```java
-String text = "\uD83D\uDE00"; // 😀
-int codeUnits = text.length();                    // 2
-int codePoints = text.codePointCount(0, text.length()); // 1
-```
-
-Hai con số đều đúng cho đại lượng chúng đếm. Chúng không phải hai đáp án cạnh tranh cho cùng một định nghĩa độ dài.
-
-Mặt khác, một ký tự mà người dùng cảm nhận còn có thể gồm nhiều điểm mã, chẳng hạn chữ cái đi cùng dấu kết hợp. Đếm điểm mã cũng chưa luôn bằng đếm ký tự hiển thị.
-
-Nếu yêu cầu “tên người dùng tối đa 20 ký tự”, cần làm rõ đó là số byte, đơn vị mã, điểm mã hay đơn vị ký tự theo giao diện.
-
-### 9.2. Mã hóa là ánh xạ có quy ước
-
-Một chuỗi ký tự khi lưu thành byte cần có bảng mã, chẳng hạn UTF-8. Khi đọc lại, phải dùng cách giải mã tương ứng. Cùng dãy byte được giải mã theo quy ước khác có thể cho nội dung khác hoặc lỗi.
-
-Đây vẫn là vấn đề của hàm diễn giải: dữ liệu chỉ có ý nghĩa khi quy ước biểu diễn được giữ nhất quán giữa nơi ghi và nơi đọc.
-
-## 10. Giá trị thiếu và lỗi cần có chỗ trong mô hình
-
-Một mô hình có thể định nghĩa hàm:
-
-\[
-f:\text{Mã người dùng hợp lệ}\to\text{Người dùng}.
-\]
-
-Nhưng một thao tác tra cứu thực tế có thể nhận mã không tồn tại hoặc thất bại do kết nối. Nếu kiểu trả về chỉ nói “Người dùng”, mô hình chưa thể hiện đầy đủ các khả năng ấy.
-
-Có thể mô hình hóa rõ kết quả dưới dạng:
-
-\[
-\text{Kết quả}=\text{Tìm thấy}(u)\;\mid\;\text{Không tìm thấy}\;\mid\;\text{Lỗi}(e).
-\]
-
-Ký hiệu trên liệt kê các trường hợp kết quả, không phải phép cộng số học. Cài đặt có thể dùng kiểu kết quả riêng, ngoại lệ hoặc một cơ chế khác tùy hợp đồng.
-
-Nếu chọn dùng `null`, cần biết nó có nghĩa là không tìm thấy, chưa tính hay thất bại. Gộp nhiều ý nghĩa vào cùng một biểu diễn dễ khiến chương trình suy luận từ dữ liệu thiếu như thể đó là một giá trị hợp lệ.
-
-## 11. Ví dụ tổng hợp: tính trung bình một dãy số đo
-
-Giả sử yêu cầu đã được làm rõ:
-
-- Có từ 1 đến \(10^6\) số đo.
-- Mỗi số đo là số nguyên từ 0 đến \(10^9\).
-- Tổng phải chính xác.
-- Trung bình được trả về bằng `double`, với ý nghĩa giá trị gần đúng.
-
-### 11.1. Mô hình toán học
-
-Với \(n\) số đo \(x_0,\ldots,x_{n-1}\):
-
-\[
-S=\sum_{i=0}^{n-1}x_i,
-\qquad
-\mu=\frac{S}{n}.
-\]
-
-Vì \(n\ge1\), phép chia được xác định. Từ giới hạn đầu vào:
-
-\[
-0\le S\le10^6\cdot10^9=10^{15}.
-\]
-
-### 11.2. Chọn biểu diễn và kiểm tra từng phép toán
-
-Các số đo riêng lẻ vừa kiểu `int`. Tổng tối đa \(10^{15}\) không vừa `int` nhưng vừa `long`.
-
-Vì các số đo không âm, mọi tổng tiền tố cũng không vượt tổng giới hạn trên. Điều này bảo đảm cả các kết quả trung gian của vòng lặp đều vừa `long`.
-
-```java
-static double average(int[] values) {
-    if (values == null || values.length == 0
-            || values.length > 1_000_000) {
-        throw new IllegalArgumentException("Invalid sample count");
-    }
-
-    long sum = 0L;
-    for (int value : values) {
-        if (value < 0 || value > 1_000_000_000) {
-            throw new IllegalArgumentException("Invalid sample value");
-        }
-        sum += value;
-    }
-
-    return (double) sum / values.length;
+boolean lessThanOrEqual(int a, int b) {
+    return a <= b;
 }
 ```
 
-Chuyển sang `double` trước phép chia bảo đảm không thực hiện phép chia nguyên. Kết quả có thể gần đúng vì không phải mọi trung bình hữu tỉ đều biểu diễn chính xác bằng `double`.
+Hàm trên là một cách tính giá trị của quan hệ trong miền mà `int` hỗ trợ. Nếu mô hình yêu cầu quan hệ trên toàn bộ `ℤ`, miền kiểu `int` khiến phạm vi cài đặt hẹp hơn mô hình. Khi kiểm tra các tính chất của quan hệ, phải xét đúng miền và kiểu giá trị đang được dùng; không thể kết luận một cài đặt hữu hạn đã bao phủ mọi số nguyên chỉ từ vài trường hợp thử nghiệm.
 
-### 11.3. Phạm vi bảo đảm
+Một quan hệ cũng có thể được lưu dưới dạng danh sách các cặp, ma trận Boolean hoặc hàm kiểm tra. Cấu trúc lưu trữ không làm thay đổi định nghĩa quan hệ, nhưng chương trình phải bảo đảm các cặp được lưu đúng với quy tắc của quan hệ.
 
-Lập luận trên cho phép khẳng định tổng được tính chính xác với đầu vào đã quy định. Nó không biến kết quả trung bình thành số thực chính xác tuyệt đối.
+## 8. Biểu diễn ảnh hưởng đến hiệu năng
 
-Nếu yêu cầu đổi sang “kết quả phải làm tròn đến hai chữ số thập phân theo một quy tắc xác định”, cần thay đổi hợp đồng đầu ra và cách tính tương ứng. Nếu cho phép số đo âm hoặc tăng số lượng phần tử, cần kiểm tra lại chặn của các tổng trung gian.
+Các biểu diễn khác nhau có thể cùng đúng về ngữ nghĩa nhưng có chi phí rất khác nhau. Khi lựa chọn, hãy xét những thao tác mà thuật toán thực hiện thường xuyên.
 
-Đây là cách nối một chứng minh trên mô hình với các giới hạn cụ thể của chương trình.
+| Đối tượng toán học | Biểu diễn có thể dùng | Đặc điểm cần cân nhắc |
+|---|---|---|
+| Tập hợp hữu hạn | Mảng hoặc danh sách | Dễ duyệt; tìm kiếm tuyến tính nếu không có cấu trúc bổ trợ; phải xử lý phần tử trùng |
+| Tập hợp hữu hạn | Hash set | Kiểm tra thành viên thường có thời gian kỳ vọng `O(1)`; không dựa vào thứ tự duyệt |
+| Tập hợp có thứ tự | Cây tìm kiếm cân bằng | Duy trì thứ tự; tìm kiếm, thêm và xóa thường `O(log n)` |
+| Đồ thị | Danh sách kề | Tiết kiệm bộ nhớ với đồ thị thưa; thuận tiện duyệt láng giềng |
+| Đồ thị | Ma trận kề | Kiểm tra cạnh `O(1)`; cần `O(|V|²)` bộ nhớ |
+| Số nguyên lớn | Kiểu số nguyên máy | Nhanh và gọn trong miền giới hạn; có nguy cơ tràn số |
+| Số nguyên lớn | Số nguyên độ dài tùy ý | Hỗ trợ miền rộng; tốn bộ nhớ và thời gian hơn tùy kích thước số |
 
-## 12. Cách kiểm tra cầu nối giữa mô hình và chương trình
+Độ phức tạp của biểu diễn là một phần của phân tích thuật toán và phân tích tăng trưởng. Khi kích thước đầu vào tăng, các hàm như `O(1)`, `O(log n)`, `O(n)` và `O(n²)` mô tả mức tăng chi phí theo những giả định cụ thể. Mô hình cho biết cần thực hiện phép toán nào; cấu trúc dữ liệu quyết định chi phí thực tế của phép toán ấy. Khi phân tích, cần nêu rõ giả định về biểu diễn, chẳng hạn chi phí tra cứu bảng băm là kỳ vọng hay chi phí xấu nhất.
 
-Khi chuyển một công thức hoặc thuật toán sang mã, hãy đi qua các câu hỏi sau:
+## 9. Bảo toàn ngữ nghĩa khi cài đặt
 
-| Câu hỏi | Ví dụ điều cần xác định |
-| --- | --- |
-| Đối tượng toán học là gì? | Số nguyên, số hữu tỉ, số thực, tập hợp, dãy hay chuỗi |
-| Miền đầu vào đến đâu? | Có âm không, có rỗng không, tối đa bao nhiêu phần tử |
-| Mỗi giá trị lưu có nghĩa gì? | Đồng hay xu, mét hay milimét, byte hay điểm mã |
-| Kiểu dữ liệu biểu diễn được miền nào? | Giới hạn số, khả năng biểu diễn chính xác, giá trị đặc biệt |
-| Phép toán trung gian có an toàn không? | Tràn số, chia cho 0, mất thông tin khi chuyển kiểu |
-| Quan hệ bằng nhau có đúng ý nghĩa không? | Cùng giá trị, cùng mã định danh hay cùng tham chiếu |
-| Chi phí cài đặt là gì? | Phép thuộc tập cần duyệt, băm hay so sánh trên cây |
-| Đầu ra cần chính xác đến đâu? | Giá trị nguyên chính xác hoặc sai số được quy định |
-| Khi không có kết quả hợp lệ thì sao? | Trả trạng thái lỗi, giá trị tùy chọn hoặc ngoại lệ |
+Một biểu diễn tốt phải cho phép chương trình thực hiện các thao tác mà mô hình yêu cầu mà không làm sai ý nghĩa. Có thể kiểm tra điều đó theo ba lớp.
 
-Các câu hỏi này giúp bạn xác định điều phải chứng minh. Chúng cũng gợi ra các ca kiểm thử như giá trị gần giới hạn kiểu, đầu vào rỗng, số âm, dữ liệu trùng và số gần 0.
+**Tính hợp lệ của trạng thái:** mọi trạng thái dữ liệu được coi là hợp lệ phải tuân thủ quy ước biểu diễn. Ví dụ, danh sách dùng để biểu diễn tập hợp không được chứa hai bản sao của cùng một phần tử nếu thuật toán dựa vào tính duy nhất.
+
+**Tính đúng của thao tác:** mỗi thao tác cài đặt phải tương ứng với phép toán trong mô hình. Nếu `add(x)` được hiểu là phép thêm phần tử vào tập hợp, gọi thao tác hai lần với cùng `x` không được làm thay đổi ý nghĩa của tập hợp sau lần đầu.
+
+**Tính đúng của kết quả:** khi chuyển kết quả chương trình trở lại ngôn ngữ của mô hình, kết quả phải thỏa mãn đặc tả toán học. Với một thuật toán sắp xếp, chẳng hạn, kết quả phải chứa đúng các phần tử đầu vào và thỏa mãn quan hệ thứ tự đã chọn. Một mảng tăng dần nhưng bị mất hoặc nhân đôi phần tử không phải là kết quả đúng của bài toán sắp xếp.
+
+Trong các bài toán phức tạp hơn, ta thường nêu **bất biến biểu diễn**: một điều kiện luôn phải đúng đối với trạng thái dữ liệu hợp lệ. Bất biến giúp nối định nghĩa toán học với mã nguồn và là cơ sở để chứng minh từng thao tác bảo toàn tính đúng đắn.
+
+## 10. Chứng minh toán học, kiểm thử và giới hạn của chương trình
+
+Chứng minh toán học và kiểm thử chương trình trả lời những câu hỏi khác nhau.
+
+- Chứng minh dựa trên định nghĩa, giả thiết và lập luận logic để xác lập một tính chất cho mọi trường hợp thuộc phạm vi đã nêu.
+- Kiểm thử chạy chương trình trên một số đầu vào cụ thể để phát hiện lỗi trong cài đặt.
+- Phân tích biểu diễn xác định phạm vi đầu vào mà chương trình có thể xử lý đúng, cùng giới hạn về số học, bộ nhớ và tài nguyên.
+
+Quy nạp toán học là một công cụ để chứng minh mệnh đề theo kích thước cấu trúc hoặc số bước: chứng minh trường hợp cơ sở, giả sử mệnh đề đúng tại `n`, rồi chứng minh nó đúng tại `n + 1`. Khi phân tích một thuật toán xử lý dãy có `n` phần tử, quy nạp có thể giúp xác lập tính chất cho mọi `n` thuộc phạm vi mô hình. Sau đó vẫn cần kiểm tra cài đặt có giới hạn về độ dài mảng, chỉ số và kiểu dữ liệu hay không.
+
+Ví dụ, có thể chứng minh thuật toán tìm phần tử lớn nhất trong một mảng không rỗng bằng cách dùng bất biến: sau khi duyệt `i` phần tử đầu tiên, biến `max` lưu giá trị lớn nhất trong đoạn đã duyệt. Tuy nhiên, nếu dữ liệu đầu vào được đọc vào kiểu số có miền quá hẹp, giá trị có thể đã bị sai trước khi thuật toán bắt đầu. Chứng minh thuật toán trên mô hình số nguyên không tự động chứng minh bước đọc và biểu diễn dữ liệu là chính xác.
+
+Vì vậy, một lập luận đúng đắn cho chương trình cần nêu rõ tiền điều kiện, miền dữ liệu, quy ước biểu diễn, tính chất của thuật toán và hậu điều kiện. Với các kiểu số hữu hạn, cần xét cả tràn số, làm tròn và giá trị đặc biệt. Với cấu trúc dữ liệu, cần xét dữ liệu thiếu, trùng lặp, thứ tự và tính nhất quán của các liên kết.
+
+## 11. Quy trình chuyển từ mô hình sang biểu diễn
+
+Khi giải một bài toán, có thể thực hiện lần lượt các bước sau:
+
+1. **Xác định ý nghĩa bài toán:** mô tả thực thể, dữ liệu đầu vào, kết quả và các quy tắc trong ngôn ngữ miền bài toán.
+2. **Xây dựng mô hình:** chọn tập hợp, hàm, quan hệ, đồ thị hoặc cấu trúc toán học phù hợp; ghi rõ miền xác định và các ràng buộc.
+3. **Liệt kê thao tác cần hỗ trợ:** cần tìm kiếm, thêm, xóa, duyệt, so sánh, tính toán hay truy vấn quan hệ nào?
+4. **Chọn biểu diễn:** cân nhắc kiểu dữ liệu và cấu trúc lưu trữ theo miền giá trị, thao tác chủ yếu, thời gian và bộ nhớ.
+5. **Định nghĩa bất biến:** nêu điều kiện để một trạng thái dữ liệu đại diện đúng cho một đối tượng trong mô hình.
+6. **Kiểm tra giới hạn:** xem xét miền số, độ chính xác, kích thước đầu vào, dữ liệu thiếu và trường hợp biên.
+7. **Đối chiếu thao tác với mô hình:** chứng minh hoặc lập luận rằng các thao tác cài đặt bảo toàn ngữ nghĩa; bổ sung kiểm thử cho những trường hợp quan trọng.
+
+Không nên chọn cấu trúc dữ liệu chỉ vì nó quen thuộc. Cấu trúc cần phù hợp với mô hình và các thao tác mà bài toán thực sự yêu cầu.
+
+## 12. Những nhầm lẫn thường gặp
+
+**Cho rằng thứ tự lưu trữ luôn là thứ tự toán học.** Một mảng có vị trí từ `0` đến `n-1`, nhưng tập hợp toán học không có thứ tự mặc định. Nếu thứ tự quan trọng, mô hình phải thể hiện đó là dãy, bộ có thứ tự hoặc một cấu trúc tương ứng.
+
+**Cho rằng kiểu dữ liệu có cùng tên với đối tượng toán học thì có cùng miền giá trị.** `int` không đồng nhất với `ℤ`; `double` không đồng nhất với tập số thực `ℝ`. Tên gọi gợi liên tưởng nhưng miền biểu diễn và quy tắc phép toán có giới hạn cụ thể.
+
+**Cho rằng cấu trúc lưu trữ tự bảo đảm mọi tính chất của mô hình.** Một danh sách không tự trở thành tập hợp; một `Map` không tự trở thành hàm toàn phần; một ma trận không tự bảo đảm tính đối xứng của đồ thị vô hướng. Chương trình phải duy trì các bất biến tương ứng.
+
+**Cho rằng kiểm thử một số ví dụ là chứng minh tính đúng đắn.** Kiểm thử hữu ích để phát hiện lỗi, nhưng không thay thế chứng minh cho mọi đầu vào trong miền. Ngược lại, chứng minh trên mô hình cũng cần được nối với mã nguồn và giới hạn của biểu diễn.
+
+**Bỏ qua chi phí của biểu diễn.** Hai cách cài đặt có thể cho kết quả giống nhau nhưng có thời gian và bộ nhớ khác nhau đáng kể. Phân tích thuật toán phải gắn với cấu trúc dữ liệu thực tế.
 
 ## 13. Tự kiểm tra
 
-### Câu 1
+1. Tập hợp toán học `{a,b,c}` được lưu bằng mảng `[c,a,b]`. Việc đổi thứ tự mảng có làm thay đổi tập hợp được biểu diễn không? Vì sao?
+2. Một bài toán yêu cầu tính toán trên mọi số nguyên, nhưng chương trình dùng `int`. Cần nêu những giới hạn nào trước khi xem cài đặt là phù hợp?
+3. Khi dùng `Map` để biểu diễn hàm toàn phần `f: A → B`, điều kiện nào cần được bảo đảm đối với các khóa trong `A`?
+4. Với một đồ thị thưa, vì sao danh sách kề thường tiết kiệm bộ nhớ hơn ma trận kề?
+5. Một thuật toán đã được chứng minh đúng trên số nguyên toán học. Vì sao vẫn cần kiểm tra kiểu số và phép toán trong chương trình?
 
-Vì sao `long result = a * b;` vẫn có thể sai nếu `a` và `b` là `int`?
+**Gợi ý trả lời:**
 
-**Gợi ý trả lời:** Phép nhân được thực hiện với các toán hạng `int` trước khi chuyển kết quả sang `long`. Cần chuyển một toán hạng sang `long` trước phép nhân, đồng thời kiểm tra kết quả có vừa `long` không.
+1. Không. Tập hợp không phụ thuộc thứ tự liệt kê; mảng chỉ là một cách lưu trữ. Cần bảo đảm không có phần tử trùng nếu mảng được dùng như tập hợp.
+2. Cần xác định miền đầu vào và giá trị trung gian, kiểm tra nguy cơ tràn số, rồi chọn kiểu đủ rộng hoặc kiểu số nguyên độ dài tùy ý.
+3. Mỗi khóa thuộc `A` phải có đúng một giá trị tương ứng trong `B`; chương trình cần phân biệt rõ khóa bị thiếu với một giá trị hợp lệ.
+4. Danh sách kề lưu các cạnh hiện có, thường cần bộ nhớ `O(|V|+|E|)`, trong khi ma trận kề cần `O(|V|²)` ô.
+5. Vì kiểu dữ liệu máy tính có miền hữu hạn và quy tắc số học riêng. Tràn số hoặc sai số làm tròn có thể khiến chương trình không còn thực hiện đúng phép toán của mô hình.
 
-### Câu 2
+## Kết luận
 
-`double average = total / count;` có bảo đảm phép chia số thực không?
-
-**Gợi ý trả lời:** Không. Nếu `total` và `count` đều là kiểu số nguyên, phép chia nguyên xảy ra trước khi gán. Cần chuyển kiểu trước phép chia và xác định `count` khác 0.
-
-### Câu 3
-
-Từ \((a+b)+c=a+(b+c)\) trên số thực, có thể tự do đổi thứ tự cộng `double` mà vẫn bảo đảm cùng kết quả bit không?
-
-**Gợi ý trả lời:** Không. Làm tròn ở các bước trung gian có thể khác nhau.
-
-### Câu 4
-
-Dùng `BigDecimal` có tự làm cho \(1/3\) trở thành một số thập phân hữu hạn chính xác không?
-
-**Gợi ý trả lời:** Không. Cần một biểu diễn khác như phân số nếu muốn giữ chính xác giá trị đó, hoặc phải quy định độ chính xác và cách làm tròn khi dùng biểu diễn thập phân hữu hạn.
-
-### Câu 5
-
-Nếu \(x\in S\) chỉ là một ký hiệu toán học, vì sao chưa thể kết luận thao tác đó có chi phí \(O(1)\)?
-
-**Gợi ý trả lời:** Ký hiệu xác định ý nghĩa, không xác định cách lưu hoặc tìm kiếm. Chi phí phụ thuộc cấu trúc dữ liệu, cài đặt và các giả thiết liên quan.
-
-### Câu 6
-
-Một chuỗi Java có `length()` bằng 2 có chắc chứa hai ký tự mà người dùng nhìn thấy không?
-
-**Gợi ý trả lời:** Không. `length()` đếm đơn vị mã UTF-16. Một ký tự như emoji trong ví dụ có thể cần hai đơn vị mã, và một đơn vị ký tự hiển thị còn có thể gồm nhiều điểm mã.
-
-Khi dùng toán học để lý giải chương trình, hãy nói rõ đối tượng và phép toán ở mỗi lớp. Công thức cung cấp quan hệ cần giữ; biểu diễn và các điều kiện của cài đặt quyết định liệu chương trình có giữ được quan hệ đó hay không.
+Mô hình toán học xác định bài toán có ý nghĩa gì; biểu diễn trên máy tính biến mô hình thành dữ liệu và thao tác hữu hạn. Một chương trình đúng cần duy trì mối liên hệ giữa hai lớp: dữ liệu phải đại diện đúng đối tượng, thao tác phải bảo toàn các quy tắc của mô hình và kết quả phải được diễn giải chính xác. Khi luôn làm rõ mối liên hệ này, ta có cơ sở vững chắc để chọn cấu trúc dữ liệu, phân tích độ phức tạp và chứng minh tính đúng đắn của thuật toán.

@@ -1,559 +1,898 @@
 # Chỉ số tăng theo cộng, nhân hoặc lũy thừa
 
-Số lần một vòng lặp chạy phụ thuộc vào cách chỉ số thay đổi sau mỗi lượt. Nếu chỉ số tăng thêm một lượng cố định, số lượt thường tăng tuyến tính theo giới hạn. Nếu chỉ số được nhân với một hệ số lớn hơn 1, số lượt thường tăng theo logarit. Nếu mỗi lượt nâng chỉ số lên một lũy thừa, số lượt có thể giảm xuống cỡ \(\log\log n\), thậm chí chậm hơn theo hàm logarit lặp.
+Số vòng lặp của một thuật toán phụ thuộc trực tiếp vào cách chỉ số thay đổi sau mỗi lượt. Nếu chỉ số tăng thêm một lượng cố định, số lượt thường tăng tuyến tính theo giới hạn. Nếu chỉ số được nhân với một hệ số cố định lớn hơn \(1\), số lượt thường chỉ tăng theo logarit. Nếu mỗi lượt nâng chỉ số lên một lũy thừa, số lượt có thể giảm xuống mức \(\log\log n\) hoặc thậm chí chậm hơn.
 
-Để phân tích đúng, cần viết chỉ số sau \(k\) lần cập nhật, rồi tìm giá trị \(k\) nhỏ nhất khiến điều kiện vòng lặp không còn đúng. Cách làm này biến việc đếm vòng lặp thành giải một bất đẳng thức.
+Để phân tích đúng, ta cần phân biệt **số lần lặp** với **tổng công việc trong thân vòng lặp**. Một vòng lặp chỉ chạy \(\Theta(\log n)\) lượt vẫn có thể thực hiện \(\Theta(n)\) thao tác nếu mỗi lượt xử lý một lượng dữ liệu tăng theo cấp số nhân.
 
-Bài học tập trung vào ba quy luật tăng chỉ số: cộng, nhân và lũy thừa. Nội dung cũng phân biệt phép bình phương chỉ số với việc lấy số mũ của chính chỉ số, phân tích vòng lặp lồng nhau và chỉ ra vì sao số lượt lặp chưa phải lúc nào cũng bằng tổng thời gian chạy.
+Bài học thuộc môn **Computer Science Algorithm Analysis**, tập trung phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán theo quy mô đầu vào. Ta sẽ mô hình hóa các dãy chỉ số theo phép cộng, phép nhân và phép nâng lũy thừa; suy ra số vòng lặp bằng công thức hoặc truy hồi; kết hợp chi phí thân vòng lặp; và nhận diện các điều kiện để vòng lặp thật sự kết thúc.
 
-## 1. Mô hình chung: tìm thời điểm chỉ số vượt ngưỡng
+Sau bài học, bạn có thể:
 
-Xét một vòng lặp có chỉ số \(x\), bắt đầu từ \(x_0\), cập nhật theo một quy luật xác định và tiếp tục khi \(x\le n\).
+- Lập dãy giá trị của chỉ số từ câu lệnh cập nhật.
+- Tính số lượt của vòng lặp có bước tăng cộng hoặc nhân cố định.
+- Phân tích vòng lặp có chỉ số được bình phương hoặc nâng lên lũy thừa.
+- Phân biệt \(i\leftarrow i^p\) với \(i\leftarrow 2^i\).
+- Tính tổng chi phí khi thân vòng lặp không có chi phí hằng số.
+- Phân tích vòng lặp lồng nhau và nêu điều kiện về miền giá trị, kiểu số và tính kết thúc.
 
-Gọi \(x_k\) là giá trị chỉ số sau \(k\) lần cập nhật. Nếu mỗi lần lặp thực hiện một lượng công việc hằng số, số lần lặp chính là số giá trị \(x_k\) còn thỏa điều kiện vòng lặp.
+## 1. Bắt đầu từ dãy giá trị của chỉ số
 
-Ta tìm số nguyên nhỏ nhất \(k\) sao cho:
+Một vòng lặp có thể được mô tả bằng ba thành phần:
 
-\[
-x_k>n.
-\]
+1. **Khởi tạo:** giá trị đầu tiên của chỉ số.
+2. **Điều kiện tiếp tục:** kiểm tra xem vòng lặp có được thực hiện tiếp hay không.
+3. **Cập nhật:** quy tắc tạo giá trị chỉ số cho lượt kế tiếp.
 
-Khi đó, số lần lặp là \(k\), nếu điều kiện được kiểm tra trước mỗi lượt và chỉ số bắt đầu thỏa điều kiện.
+Ví dụ:
 
-Quy trình tổng quát:
-
-1. Ghi giá trị ban đầu \(x_0\).
-2. Viết quy luật cập nhật để biểu diễn \(x_k\).
-3. Giải bất đẳng thức \(x_k>n\).
-4. Lấy số nguyên nhỏ nhất thỏa mãn.
-5. Nhân số lượt lặp với chi phí thân vòng lặp, nếu mỗi lượt không có chi phí hằng số.
-
-Trong phân tích tiệm cận, các hằng số như giá trị ban đầu và bước tăng cố định thường không làm thay đổi bậc tăng trưởng. Tuy nhiên, chúng vẫn quan trọng để bảo đảm vòng lặp thực sự tiến triển và kết thúc.
-
-## 2. Chỉ số tăng theo phép cộng: Θ(n)
-
-Xét vòng lặp:
-
-~~~python
-i = 0
-while i < n:
-    process(i)
-    i += 1
-~~~
-
-Sau mỗi lượt, chỉ số tăng thêm 1. Sau \(k\) lần cập nhật:
-
-\[
-i_k=0+k=k.
-\]
-
-Vòng lặp tiếp tục khi \(i_k<n\), tức là \(k<n\). Với \(n\) nguyên dương, vòng lặp chạy đúng \(n\) lần:
-
-\[
-T(n)=\Theta(n)
-\]
-
-nếu process có chi phí hằng số.
-
-### Bước cộng là một hằng số bất kỳ
-
-Nếu mỗi lần tăng thêm \(c>0\):
-
-~~~python
-i = 3
-while i <= n:
-    process(i)
-    i += c
-~~~
-
-Sau \(k\) lần cập nhật:
-
-\[
-i_k=3+kc.
-\]
-
-Vòng lặp dừng khi \(3+kc>n\). Số lần lặp là:
-
-\[
-k_{\min}
-=
-\left\lfloor\frac{n-3}{c}\right\rfloor+1
-\]
-
-khi \(n\ge3\). Với \(c\) là hằng số dương:
-
-\[
-T(n)=\Theta(n).
-\]
-
-Bước tăng có thể là 1, 2, 10 hoặc một hằng số khác; số lượt vẫn cùng bậc tuyến tính. Nếu bước tăng phụ thuộc vào \(n\) hoặc vào \(i\), cần lập lại phương trình thay vì áp dụng kết luận này.
-
-### Cộng một lượng phụ thuộc chỉ số
-
-Không phải mọi cập nhật có dấu cộng đều là tăng tuyến tính. Ví dụ:
-
-~~~python
+~~~text
 i = 1
 while i <= n:
     process(i)
-    i += i
+    i = i + 3
 ~~~
 
-Cập nhật i += i tương đương nhân đôi, nên chỉ số tăng theo cấp số nhân và số lượt là \(\Theta(\log n)\). Cần phân loại theo công thức cập nhật thực tế, không chỉ dựa vào ký hiệu cộng.
+Chỉ số lần lượt nhận các giá trị:
 
-## 3. Chỉ số tăng theo phép nhân: Θ(log n)
+\[
+1,\ 4,\ 7,\ 10,\ 13,\ldots
+\]
 
-Xét vòng lặp:
+Nếu \(n=10\), thân vòng lặp chạy tại các giá trị \(1,4,7,10\), tức bốn lượt. Mỗi lần cập nhật cộng thêm \(3\).
 
-~~~python
+Một ví dụ khác:
+
+~~~text
 i = 1
 while i <= n:
     process(i)
-    i *= 2
+    i = 2 * i
 ~~~
 
-Sau mỗi lần cập nhật, chỉ số được nhân đôi. Sau \(k\) lần cập nhật:
+Dãy chỉ số là:
 
 \[
-i_k=2^k.
+1,\ 2,\ 4,\ 8,\ 16,\ 32,\ldots
 \]
 
-Vòng lặp dừng ở lần đầu tiên \(2^k>n\). Lấy logarit cơ số 2:
+Chỉ số tăng nhanh hơn vì mỗi lượt được nhân đôi.
 
-\[
-k>\log_2 n.
-\]
+Với vòng lặp tăng theo lũy thừa:
 
-Số lần lặp là:
-
-\[
-\lfloor\log_2 n\rfloor+1
-\]
-
-với \(n\ge1\). Vì vậy:
-
-\[
-T(n)=\Theta(\log n)
-\]
-
-nếu thân vòng lặp có chi phí hằng số.
-
-### Nhân với một hệ số cố định
-
-Tổng quát, nếu:
-
-\[
-i_{k+1}=q i_k,\qquad q>1,\quad i_0>0,
-\]
-
-thì:
-
-\[
-i_k=i_0q^k.
-\]
-
-Điều kiện dừng \(i_k>n\) tương đương:
-
-\[
-i_0q^k>n
-\quad\Longrightarrow\quad
-k>\log_q(n/i_0).
-\]
-
-Do đó:
-
-\[
-k_{\min}
-=
-\left\lfloor\log_q(n/i_0)\right\rfloor+1
-\]
-
-khi \(n\ge i_0\). Với \(q\) và \(i_0\) là các hằng số phù hợp:
-
-\[
-T(n)=\Theta(\log n).
-\]
-
-Cơ số logarit không ảnh hưởng bậc tiệm cận vì:
-
-\[
-\log_a n=\frac{\log_b n}{\log_b a}.
-\]
-
-Hai logarit khác cơ số chỉ chênh nhau một hệ số hằng số.
-
-### Điều kiện để vòng lặp kết thúc
-
-Kết luận trên cần \(q>1\) và \(i_0>0\). Nếu i bắt đầu từ 0 rồi nhân đôi, chỉ số luôn bằng 0. Nếu nhân với 1, chỉ số không thay đổi. Nếu nhân với hệ số nằm giữa 0 và 1, chỉ số giảm dần và có thể không bao giờ vượt ngưỡng trên.
-
-Vì vậy, trước khi đếm lượt lặp, phải xác nhận chỉ số tiến theo hướng làm điều kiện dừng trở thành sai.
-
-## 4. Chỉ số được nâng lên lũy thừa: Θ(log log n)
-
-Một quy luật khác là mỗi lượt lấy lũy thừa của chính chỉ số. Ví dụ, bình phương chỉ số:
-
-~~~python
+~~~text
 i = 2
 while i <= n:
     process(i)
     i = i * i
 ~~~
 
-Trong Python có thể viết i = i ** 2. Sau mỗi lượt, chỉ số được bình phương.
-
-Các giá trị đầu tiên:
+Dãy chỉ số là:
 
 \[
-2,\quad 4,\quad 16,\quad 256,\quad 65536,\ldots
+2,\ 4,\ 16,\ 256,\ 65536,\ldots
 \]
 
-Đặt \(i_0=2\) và:
+Mỗi giá trị mới là bình phương của giá trị trước. Đây là kiểu tăng rất nhanh; số lượt chỉ tăng theo \(\log\log n\).
+
+Hãy viết vài giá trị đầu tiên trước khi đoán độ phức tạp. Dãy số thường làm rõ ngay quy tắc cập nhật và giúp tránh nhầm giữa phép cộng, phép nhân và phép nâng lũy thừa.
+
+## 2. Chỉ số tăng theo phép cộng
+
+Xét vòng lặp:
+
+~~~text
+i = i0
+while i <= n:
+    process(i)
+    i = i + d
+~~~
+
+Trong đó \(i_0\) là giá trị ban đầu và \(d>0\) là bước tăng cố định.
+
+Sau \(k\) lần cập nhật, chỉ số có giá trị:
 
 \[
-i_{k+1}=i_k^2.
+i_k=i_0+kd.
 \]
 
-Ta có:
+Thân vòng lặp chạy khi:
 
 \[
-i_1=2^2,\qquad
-i_2=(2^2)^2=2^4,\qquad
-i_3=2^8.
-\]
-
-Tổng quát:
-
-\[
-i_k=2^{2^k}.
-\]
-
-Vòng lặp dừng khi:
-
-\[
-2^{2^k}>n.
-\]
-
-Lấy logarit cơ số 2 hai lần:
-
-\[
-2^k>\log_2 n,
-\]
-
-\[
-k>\log_2\log_2 n.
-\]
-
-Do đó, số lần lặp là:
-
-\[
-T(n)=\Theta(\log\log n).
-\]
-
-Đây là tốc độ tăng rất chậm. Khi \(n\) tăng mạnh, số lượt bình phương chỉ tăng thêm một lượng nhỏ.
-
-### Tổng quát: lũy thừa bậc p
-
-Xét:
-
-\[
-i_{k+1}=i_k^p,\qquad p>1,\quad i_0>1.
-\]
-
-Ta có:
-
-\[
-i_k=i_0^{p^k}.
-\]
-
-Điều kiện dừng \(i_k>n\) dẫn đến:
-
-\[
-p^k\log i_0>\log n.
+i_0+kd\leq n.
 \]
 
 Suy ra:
 
 \[
-k>\log_p\left(\frac{\log n}{\log i_0}\right).
+k\leq\frac{n-i_0}{d}.
 \]
 
-Với \(p\) và \(i_0>1\) là hằng số:
+Vì \(k\) là số nguyên không âm, số lượt thực hiện thân vòng lặp là:
 
 \[
-\boxed{T(n)=\Theta(\log\log n).}
+\boxed{
+N(n)=
+\left\lfloor\frac{n-i_0}{d}\right\rfloor+1
+}
 \]
 
-Điều kiện \(i_0>1\) rất quan trọng. Nếu bắt đầu từ 1, lũy thừa bậc nào cũng giữ chỉ số bằng 1 và vòng lặp có thể không kết thúc.
+khi \(i_0\leq n\). Nếu \(i_0>n\), vòng lặp không chạy và số lượt bằng \(0\).
 
-## 5. Lũy thừa của chỉ số khác với nâng chỉ số lên lũy thừa
-
-Cần phân biệt hai quy luật sau:
-
-**Bình phương chỉ số hiện tại:**
+Nếu \(i_0\) và \(d\) là các hằng số dương, ta có:
 
 \[
-i\leftarrow i^2.
+N(n)=\Theta(n).
 \]
 
-Nếu bắt đầu từ \(i_0>1\), sau \(k\) bước ta có \(i_k=i_0^{2^k}\), nên số lượt đến ngưỡng \(n\) là \(\Theta(\log\log n)\).
+### Ví dụ 1: Tăng từng đơn vị
 
-**Lấy chỉ số làm số mũ:**
+~~~text
+for i = 1 to n:
+    process(i)
+~~~
+
+Chỉ số nhận các giá trị \(1,2,\ldots,n\), nên có đúng \(n\) lượt:
 
 \[
-i\leftarrow 2^i.
+N(n)=n=\Theta(n).
 \]
 
-Hai quy luật tạo ra tốc độ tăng rất khác nhau. Với quy luật thứ hai:
+### Ví dụ 2: Tăng theo bước cố định lớn hơn một
 
-~~~python
+~~~text
+for i = 1 to n step 4:
+    process(i)
+~~~
+
+Số lượt là:
+
+\[
+N(n)=\left\lfloor\frac{n-1}{4}\right\rfloor+1
+\]
+
+với \(n\geq 1\). Vì bước \(4\) là hằng số:
+
+\[
+N(n)=\Theta(n).
+\]
+
+Bước tăng làm thay đổi số lượt và hệ số, nhưng không thay đổi bậc tuyến tính.
+
+### Ví dụ 3: Bước tăng phụ thuộc kích thước đầu vào
+
+~~~text
+for i = 0 to n step d:
+    process(i)
+~~~
+
+Nếu \(d\) cũng thay đổi theo \(n\), không được xem \(d\) là hằng số. Số lượt có dạng:
+
+\[
+N(n)=\left\lfloor\frac{n}{d}\right\rfloor+1.
+\]
+
+Chẳng hạn, nếu \(d=\sqrt n\), số lượt là \(\Theta(\sqrt n)\); nếu \(d=n/10\), số lượt là \(\Theta(1)\) với các giá trị phù hợp. Luôn giữ tham số bước trong biểu thức cho đến khi biết quan hệ của nó với \(n\).
+
+### Khi nào vòng lặp tăng cộng không kết thúc?
+
+Nếu \(d=0\), chỉ số không đổi. Nếu điều kiện tiếp tục vẫn đúng, vòng lặp sẽ lặp vô hạn. Nếu \(d<0\) trong khi điều kiện là \(i\leq n\) và chỉ số bắt đầu thỏa điều kiện, chỉ số càng giảm và có thể không bao giờ vượt qua giới hạn trên.
+
+Vì vậy, khi phân tích một vòng lặp tăng cộng với điều kiện \(i\leq n\), giả thiết thông dụng là \(d>0\).
+
+## 3. Chỉ số tăng theo phép nhân
+
+Xét:
+
+~~~text
+i = i0
+while i <= n:
+    process(i)
+    i = r * i
+~~~
+
+Giả sử:
+
+\[
+i_0>0,\qquad r>1
+\]
+
+và \(r\) là hằng số.
+
+Sau \(k\) lần cập nhật:
+
+\[
+i_k=i_0r^k.
+\]
+
+Điều kiện để thân vòng lặp chạy là:
+
+\[
+i_0r^k\leq n.
+\]
+
+Chia hai vế cho \(i_0\), rồi lấy logarit cơ số \(r\):
+
+\[
+k\leq\log_r\frac{n}{i_0}.
+\]
+
+Do đó, nếu \(i_0\leq n\), số lượt là:
+
+\[
+\boxed{
+N(n)=
+\left\lfloor\log_r\frac{n}{i_0}\right\rfloor+1
+}
+\]
+
+Với \(i_0\) và \(r>1\) cố định:
+
+\[
+\boxed{N(n)=\Theta(\log n).}
+\]
+
+### Ví dụ 1: Nhân đôi chỉ số
+
+~~~text
 i = 1
 while i <= n:
     process(i)
-    i = 2 ** i
+    i = 2 * i
 ~~~
 
-Dãy giá trị là:
+Dãy chỉ số là \(1,2,4,8,\ldots\). Sau \(k\) lần cập nhật, chỉ số là \(2^k\). Điều kiện tiếp tục:
 
 \[
-1,\quad 2,\quad 4,\quad 16,\quad 65536,\quad
-2^{65536},\ldots
+2^k\leq n.
 \]
 
-Để mô tả số lần lặp, dùng hàm logarit lặp:
+Số lượt:
 
 \[
-\log^* n
-=
-\min\{k\ge0:
-\underbrace{\log_2\log_2\cdots\log_2}_{k\text{ lần}}n
-\le1\}.
+N(n)=\lfloor\log_2 n\rfloor+1
 \]
 
-Số lần lặp của cập nhật \(i\leftarrow2^i\), với điểm bắt đầu cố định thích hợp, có bậc:
+với \(n\geq 1\). Vì vậy, số lượt là \(\Theta(\log n)\).
+
+### Ví dụ 2: Nhân với hệ số khác hai
+
+~~~text
+i = 3
+while i <= n:
+    process(i)
+    i = 5 * i
+~~~
+
+Chỉ số lần lượt là \(3,15,75,375,\ldots\). Số lượt:
 
 \[
-T(n)=\Theta(\log^* n).
+N(n)=
+\left\lfloor\log_5\frac{n}{3}\right\rfloor+1
 \]
 
-Hàm \(\log^* n\) tăng còn chậm hơn \(\log\log n\). Trong thực tế, nó chỉ tăng thêm một đơn vị khi ngưỡng đầu vào vượt qua một tháp lũy thừa cao hơn.
+khi \(n\geq 3\). Vì cơ số \(5\) là hằng số lớn hơn \(1\), kết quả vẫn là \(\Theta(\log n)\).
 
-Không nên dùng chung kết luận \(\Theta(\log\log n)\) cho mọi phép cập nhật có dấu mũ. Cần viết đúng truy hồi của chỉ số:
+Đổi cơ số logarit chỉ nhân số lượt với một hệ số cố định:
 
-- \(i\leftarrow i^2\): \(\Theta(\log\log n)\).
-- \(i\leftarrow 2^i\): \(\Theta(\log^* n)\).
+\[
+\log_r n=\frac{\log_2 n}{\log_2 r}.
+\]
 
-## 6. Bảng so sánh các quy luật tăng
+### Ví dụ 3: Hệ số nhân phụ thuộc \(n\)
 
-Giả sử chỉ số bắt đầu từ một hằng số hợp lệ, điều kiện vòng lặp là chỉ số chưa vượt \(n\), và thân vòng lặp tốn \(\Theta(1)\):
+Nếu hệ số nhân là \(r(n)>1\), số lượt không nhất thiết là \(\Theta(\log n)\). Với hệ số cố định theo từng kích thước, biểu thức gần đúng là:
 
-| Quy luật cập nhật | Dãy chỉ số điển hình | Số lần lặp |
+\[
+N(n)=\Theta\left(
+1+\frac{\log(n/i_0)}{\log r(n)}
+\right)
+\]
+
+khi \(i_0\) cố định và \(n\geq i_0\). Ví dụ, nếu hệ số nhân là \(n^{1/2}\), chỉ số có thể vượt giới hạn trong một số rất ít lượt. Không được bỏ qua sự phụ thuộc này.
+
+### Điều kiện để vòng lặp tăng nhân kết thúc
+
+Với điều kiện \(i\leq n\), cần \(i_0>0\) và \(r>1\). Nếu \(r=1\), chỉ số không đổi. Nếu \(0<r<1\), chỉ số giảm dần nên điều kiện \(i\leq n\) thường vẫn đúng và vòng lặp không kết thúc.
+
+Nếu chỉ số là số nguyên có độ rộng cố định, phép nhân có thể tràn số. Các công thức trên giả định phép toán số học không bị tràn hoặc miền đầu vào bảo đảm mọi giá trị trung gian được biểu diễn chính xác.
+
+## 4. Chỉ số được nâng lên lũy thừa
+
+Một kiểu cập nhật khác là lấy chính chỉ số hiện tại làm cơ số rồi nâng lên một lũy thừa cố định:
+
+~~~text
+i = a
+while i <= n:
+    process(i)
+    i = i * i
+~~~
+
+Ở đây, \(a>1\). Sau mỗi lượt, chỉ số được bình phương.
+
+### 4.1. Suy ra công thức dãy
+
+Với cập nhật:
+
+\[
+i_{k+1}=i_k^2,\qquad i_0=a,
+\]
+
+ta có:
+
+\[
+i_0=a,
+\]
+
+\[
+i_1=a^2,
+\]
+
+\[
+i_2=(a^2)^2=a^4,
+\]
+
+\[
+i_3=(a^4)^2=a^8.
+\]
+
+Do đó:
+
+\[
+\boxed{i_k=a^{2^k}.}
+\]
+
+Vòng lặp tiếp tục khi:
+
+\[
+a^{2^k}\leq n.
+\]
+
+Lấy logarit cơ số \(a\):
+
+\[
+2^k\leq\log_a n.
+\]
+
+Lấy logarit cơ số \(2\):
+
+\[
+k\leq\log_2(\log_a n).
+\]
+
+Số lượt là:
+
+\[
+N(n)=
+\left\lfloor\log_2(\log_a n)\right\rfloor+1
+\]
+
+khi \(n\geq a>1\). Vì \(a\) là hằng số:
+
+\[
+\boxed{N(n)=\Theta(\log\log n).}
+\]
+
+### 4.2. Ví dụ với chỉ số bắt đầu từ hai
+
+~~~text
+i = 2
+while i <= n:
+    process(i)
+    i = i * i
+~~~
+
+Dãy giá trị:
+
+\[
+2,\ 4,\ 16,\ 256,\ 65536,\ldots
+\]
+
+Nếu \(n=1000\), thân vòng lặp chạy tại \(2,4,16,256\), tức bốn lượt. Giá trị tiếp theo là \(65536\), vượt giới hạn.
+
+Số lượt chính xác theo công thức:
+
+\[
+N(n)=
+\left\lfloor\log_2(\log_2 n)\right\rfloor+1
+\]
+
+với \(n\geq2\). Khi \(n\) tăng rất lớn, số lượt chỉ tăng theo \(\Theta(\log\log n)\).
+
+### 4.3. Tổng quát hóa thành lũy thừa \(p\)
+
+Xét:
+
+\[
+i_{k+1}=i_k^p,\qquad p>1,\quad i_0=a>1.
+\]
+
+Ta có:
+
+\[
+i_k=a^{p^k}.
+\]
+
+Điều kiện \(i_k\leq n\) tương đương:
+
+\[
+p^k\leq\log_a n.
+\]
+
+Số lượt:
+
+\[
+N(n)=
+\left\lfloor\log_p(\log_a n)\right\rfloor+1.
+\]
+
+Với \(a,p\) cố định và lớn hơn \(1\):
+
+\[
+N(n)=\Theta(\log\log n).
+\]
+
+Giá trị \(p\) ảnh hưởng đến số lượt cụ thể nhưng không làm thay đổi bậc tiệm cận khi \(p\) cố định.
+
+### 4.4. Điều kiện khởi tạo rất quan trọng
+
+Nếu bắt đầu từ \(i_0=1\), cập nhật \(i\leftarrow i^p\) vẫn cho \(i=1\). Vòng lặp không tiến triển. Nếu \(0<i_0<1\), với \(p>1\), các giá trị tiến gần về \(0\) thay vì tăng. Vì vậy, để phân tích vòng lặp tăng theo lũy thừa trên số nguyên dương, cần bắt đầu từ một giá trị ít nhất là \(2\).
+
+## 5. Phân biệt \(i\leftarrow i^p\) với \(i\leftarrow 2^i\)
+
+Hai phép cập nhật này trông giống nhau vì đều dùng lũy thừa, nhưng dãy giá trị và số lượt khác nhau.
+
+**Nâng chỉ số hiện tại lên lũy thừa cố định:**
+
+\[
+i_{k+1}=i_k^p.
+\]
+
+Với \(i_0>1\), dãy có dạng:
+
+\[
+a,\ a^p,\ a^{p^2},\ a^{p^3},\ldots
+\]
+
+Số lượt đến ngưỡng \(n\) là \(\Theta(\log\log n)\).
+
+**Đưa chỉ số hiện tại vào số mũ:**
+
+\[
+i_{k+1}=2^{i_k}.
+\]
+
+Nếu bắt đầu từ \(i_0=1\), dãy là:
+
+\[
+1,\ 2,\ 4,\ 16,\ 65536,\ 2^{65536},\ldots
+\]
+
+Đây là tốc độ tăng kiểu tháp lũy thừa. Số lần lặp cần thiết để vượt \(n\) liên quan đến hàm logarit lặp \(\log^* n\).
+
+Hàm \(\log^* n\) là số lần phải áp dụng logarit cơ số \(2\) liên tiếp để giá trị giảm xuống không lớn hơn \(1\). Ví dụ:
+
+- Với \(n=16\): \(16\to4\to2\to1\), nên \(\log^*16=3\).
+- Với \(n=65536=2^{16}\): \(65536\to16\to4\to2\to1\), nên \(\log^*65536=4\).
+
+Do đó, vòng lặp dùng cập nhật \(i\leftarrow2^i\) có số lượt \(\Theta(\log^* n)\) theo quy ước ngưỡng và giá trị khởi tạo cố định thích hợp.
+
+Đây là một mức tăng nhanh hơn rất nhiều so với \(i\leftarrow i^p\). Khi đọc mã, hãy chú ý biến nằm ở cơ số hay số mũ.
+
+## 6. Bảng tổng hợp số lượt
+
+Giả sử các hằng số khởi tạo và bước cập nhật thỏa điều kiện kết thúc:
+
+| Cách cập nhật | Dãy điển hình | Số lượt đến ngưỡng \(n\) |
 |---|---|---:|
-| \(i\leftarrow i+c\), \(c>0\) cố định | \(i_0,i_0+c,i_0+2c,\ldots\) | \(\Theta(n)\) |
-| \(i\leftarrow qi\), \(q>1\) cố định | \(i_0,i_0q,i_0q^2,\ldots\) | \(\Theta(\log n)\) |
-| \(i\leftarrow i^p\), \(p>1\), \(i_0>1\) | \(i_0,i_0^p,i_0^{p^2},\ldots\) | \(\Theta(\log\log n)\) |
-| \(i\leftarrow a^i\), \(a>1\) cố định | \(i_0,a^{i_0},a^{a^{i_0}},\ldots\) | Cỡ logarit lặp; với \(a=2\) là \(\Theta(\log^* n)\) |
+| \(i\leftarrow i+d\), \(d>0\) cố định | \(i_0,i_0+d,i_0+2d,\ldots\) | \(\Theta(n)\) |
+| \(i\leftarrow r i\), \(r>1\) cố định | \(i_0,i_0r,i_0r^2,\ldots\) | \(\Theta(\log n)\) |
+| \(i\leftarrow i^p\), \(p>1\), \(i_0>1\) | \(a,a^p,a^{p^2},\ldots\) | \(\Theta(\log\log n)\) |
+| \(i\leftarrow 2^i\), khởi tạo thích hợp | \(1,2,4,16,\ldots\) | \(\Theta(\log^* n)\) |
 
-Bảng là quy tắc nhận diện nhanh. Khi áp dụng vào chương trình cụ thể, vẫn phải kiểm tra điểm bắt đầu, điều kiện dừng, phép làm tròn và khả năng tràn số.
+Bảng chỉ mô tả số lượt khi mỗi lượt cập nhật đúng theo quy tắc đã nêu. Nó chưa tính tổng chi phí trong thân vòng lặp.
 
-## 7. Số lượt lặp chưa chắc là tổng thời gian chạy
+## 7. Số lượt không phải lúc nào cũng là tổng thời gian
 
-Các kết quả ở trên giả định thân vòng lặp có chi phí hằng số. Nếu thân vòng lặp thực hiện công việc phụ thuộc vào chỉ số hoặc kích thước đầu vào, phải cộng chi phí qua mọi lượt.
+Giả sử vòng lặp nhân đôi chỉ thực hiện một thao tác hằng số:
 
-Gọi \(k(n)\) là số lượt và \(c(i,n)\) là chi phí thân vòng lặp ở lượt có chỉ số \(i\). Tổng thời gian là:
-
-\[
-T(n)=\sum_{\text{các lượt }i}c(i,n).
-\]
-
-Nếu \(c(i,n)=\Theta(1)\), ta có \(T(n)=\Theta(k(n))\). Nếu chi phí thay đổi, kết luận có thể khác.
-
-Ví dụ:
-
-~~~python
+~~~text
 i = 1
 while i <= n:
-    for j in range(i):
-        process(j)
-    i *= 2
+    do_constant_work()
+    i = 2 * i
 ~~~
 
-Chỉ số ngoài nhận các giá trị \(1,2,4,\ldots,2^m\), với \(2^m\le n<2^{m+1}\). Số lượt ngoài là \(\Theta(\log n)\), nhưng vòng trong chạy lần lượt \(1,2,4,\ldots,2^m\) lần.
-
-Tổng số lần gọi process là:
+Có \(\Theta(\log n)\) lượt và mỗi lượt tốn \(\Theta(1)\), nên tổng thời gian là:
 
 \[
-1+2+4+\cdots+2^m
-=2^{m+1}-1
+T(n)=\Theta(\log n).
+\]
+
+Nhưng nếu thân vòng lặp xử lý \(i\) phần tử:
+
+~~~text
+i = 1
+while i <= n:
+    for j = 1 to i:
+        process(j)
+    i = 2 * i
+~~~
+
+thì tổng công việc là:
+
+\[
+T(n)=1+2+4+\cdots+2^k
+\]
+
+với \(2^k\leq n<2^{k+1}\). Tổng hình học thỏa:
+
+\[
+1+2+\cdots+2^k
+=2^{k+1}-1
+=\Theta(2^k)
 =\Theta(n).
 \]
 
-Vì vậy, tổng thời gian là \(\Theta(n)\), không phải \(\Theta(n\log n)\). Ta phải cộng chi phí từng lượt thay vì nhân số lượt ngoài với số lượt lớn nhất của vòng trong.
+Vì vậy, vòng lặp ngoài có \(\Theta(\log n)\) lượt nhưng toàn bộ chương trình có thời gian \(\Theta(n)\).
+
+### Ví dụ: mỗi lượt quét từ đầu đến \(n\)
+
+~~~text
+i = 1
+while i <= n:
+    for j = 1 to n:
+        process(j)
+    i = 2 * i
+~~~
+
+Mỗi lượt ngoài thực hiện \(\Theta(n)\) thao tác. Số lượt ngoài là \(\Theta(\log n)\). Tổng thời gian:
+
+\[
+T(n)=\Theta(n\log n).
+\]
+
+Quy tắc tổng quát là:
+
+\[
+T(n)=\sum_{k=0}^{N(n)-1}C(i_k,n),
+\]
+
+trong đó \(i_k\) là giá trị chỉ số ở lượt \(k\), \(N(n)\) là số lượt và \(C(i_k,n)\) là chi phí thân vòng lặp tại lượt đó.
+
+Chỉ khi \(C(i_k,n)=\Theta(1)\) ở mọi lượt, ta mới có thể lấy thời gian bằng số lượt nhân với chi phí hằng số.
 
 ## 8. Phân tích vòng lặp lồng nhau
 
-Khi hai vòng lặp độc lập đều tăng theo phép nhân:
+Với vòng lặp lồng nhau, hãy xác định số lượt của vòng ngoài và chi phí bên trong mỗi lượt. Không phải lúc nào cũng có thể nhân trực tiếp số lượt của hai vòng; cần kiểm tra giới hạn vòng trong có phụ thuộc vào chỉ số ngoài hay không.
 
-~~~python
+### 8.1. Vòng ngoài cộng, vòng trong cộng
+
+~~~text
+for i = 1 to n:
+    for j = 1 to n:
+        process(i, j)
+~~~
+
+Vòng ngoài có \(n\) lượt. Mỗi lượt ngoài, vòng trong có \(n\) lượt. Tổng:
+
+\[
+T(n)=n\cdot n=\Theta(n^2).
+\]
+
+### 8.2. Vòng ngoài nhân, vòng trong cộng
+
+~~~text
+i = 1
+while i <= n:
+    for j = 1 to n:
+        process(i, j)
+    i = 2 * i
+~~~
+
+Vòng ngoài có \(\Theta(\log n)\) lượt. Mỗi lượt có \(\Theta(n)\) thao tác bên trong:
+
+\[
+T(n)=\Theta(n\log n).
+\]
+
+### 8.3. Vòng ngoài lũy thừa, vòng trong cộng
+
+~~~text
+i = 2
+while i <= n:
+    for j = 1 to n:
+        process(i, j)
+    i = i * i
+~~~
+
+Vòng ngoài có \(\Theta(\log\log n)\) lượt. Mỗi lượt thực hiện \(n\) thao tác bên trong:
+
+\[
+T(n)=\Theta(n\log\log n).
+\]
+
+### 8.4. Hai vòng lặp nhân độc lập
+
+~~~text
 i = 1
 while i <= n:
     j = 1
     while j <= n:
         process(i, j)
-        j *= 2
-    i *= 2
+        j = 2 * j
+    i = 2 * i
 ~~~
 
-Mỗi vòng chạy \(\Theta(\log n)\) lần. Nếu mỗi cặp \((i,j)\) tốn hằng số, tổng số lần thực hiện thân trong là:
+Mỗi vòng có \(\Theta(\log n)\) lượt. Vì vòng trong được chạy lại cho mỗi lượt ngoài:
 
 \[
-\Theta(\log n)\cdot\Theta(\log n)
-=\Theta((\log n)^2).
+T(n)=\Theta((\log n)^2).
 \]
 
-Nhưng nếu giới hạn vòng trong phụ thuộc vào chỉ số ngoài, cần tính tổng. Ví dụ:
+### 8.5. Giới hạn phụ thuộc chỉ số ngoài
 
-~~~python
-i = 1
-while i <= n:
+~~~text
+for i = 1 to n:
     j = 1
     while j <= i:
         process(i, j)
-        j *= 2
-    i *= 2
+        j = 2 * j
 ~~~
 
-Ở lượt ngoài thứ \(r\), \(i=2^r\), vòng trong chạy \(\Theta(r+1)\) lần. Tổng số lần thực hiện:
+Với mỗi \(i\), vòng trong có \(\Theta(\log i)\) lượt. Tổng là:
 
 \[
-\sum_{r=0}^{\lfloor\log_2 n\rfloor} \Theta(r+1)
-=\Theta((\log n)^2).
+T(n)=\sum_{i=1}^{n}\Theta(\log i)
+=\Theta(n\log n).
 \]
 
-Hai ví dụ có kết quả cùng bậc nhưng cách đếm khác nhau. Một ví dụ là tích số lượt của hai vòng độc lập; ví dụ còn lại là tổng số lượt vòng trong theo từng giá trị của vòng ngoài.
+Ở đây, không có một số lượt cố định giống hệt nhau cho mọi vòng trong. Ta phải cộng chi phí theo từng \(i\).
 
-## 9. So sánh vòng lặp tăng cộng và tăng nhân trong một chương trình
+## 9. Cách lập công thức tổng quát
 
-Xét hai cách duyệt các giá trị từ 1 đến \(n\):
+Một quy trình đáng tin cậy khi phân tích vòng lặp là:
 
-~~~python
-# Cách A: tăng cộng
+**Bước 1 — Ghi giá trị khởi tạo.** Xác định \(i_0\), không bỏ qua điều kiện ban đầu.
+
+**Bước 2 — Viết quy tắc cập nhật.** Ví dụ \(i_{k+1}=i_k+d\), \(i_{k+1}=ri_k\), hoặc \(i_{k+1}=i_k^p\).
+
+**Bước 3 — Tìm dạng tường minh của dãy.** Tính vài số hạng đầu rồi suy ra công thức theo \(k\).
+
+**Bước 4 — Giải điều kiện dừng.** Thay \(i_k\) vào điều kiện vòng lặp, giải bất đẳng thức để tìm \(k\) lớn nhất còn được thực hiện.
+
+**Bước 5 — Suy ra số lượt.** Đếm số chỉ số nguyên \(k\) thỏa điều kiện. Chú ý dấu \(<\) và \(\leq\), vì chúng có thể làm thay đổi số lượt chính xác một đơn vị.
+
+**Bước 6 — Tính chi phí thân vòng lặp.** Nếu mỗi lượt không phải chi phí hằng số, lập tổng \(T(n)=\sum C(i_k,n)\).
+
+**Bước 7 — Rút gọn tiệm cận.** Dùng tổng số học, tổng hình học hoặc tổng logarit phù hợp.
+
+**Bước 8 — Kiểm tra điều kiện kết thúc.** Xác nhận chỉ số thực sự tiến về phía làm sai điều kiện, và không bị kẹt do cập nhật hoặc tràn số.
+
+### Ví dụ đầy đủ: cập nhật nhân đôi và thân vòng lặp tuyến tính theo chỉ số
+
+~~~text
+i = 1
+count = 0
+while i <= n:
+    count = count + i
+    i = 2 * i
+~~~
+
+Dãy chỉ số là \(1,2,4,\ldots,2^k\), trong đó \(2^k\leq n<2^{k+1}\). Số lượt là \(\lfloor\log_2n\rfloor+1\).
+
+Tổng giá trị được cộng vào count:
+
+\[
+\begin{aligned}
+T(n)
+&=1+2+4+\cdots+2^k\\
+&=2^{k+1}-1.
+\end{aligned}
+\]
+
+Vì \(2^k\leq n<2^{k+1}\), ta có:
+
+\[
+2^k>\frac n2.
+\]
+
+Do đó:
+
+\[
+\frac n2<T(n)<2n.
+\]
+
+Suy ra:
+
+\[
+\boxed{T(n)=\Theta(n).}
+\]
+
+Nếu chỉ đếm số lượt, ta sẽ kết luận \(\Theta(\log n)\), nhưng đó không phải tổng chi phí của chương trình vì mỗi lượt cộng một giá trị khác nhau. Đây là lý do cần phân tích cả dãy chỉ số lẫn công việc trong thân vòng lặp.
+
+## 10. Điều kiện kết thúc và các lỗi triển khai
+
+Phân tích tiệm cận thường giả định phép toán số học diễn ra chính xác và miền số đủ lớn. Khi cài đặt thật, một số vấn đề có thể làm vòng lặp không hoạt động như mô hình toán học.
+
+### 10.1. Cập nhật không làm thay đổi chỉ số
+
+Nếu dùng:
+
+~~~text
 i = 1
 while i <= n:
     process(i)
-    i += 1
+    i = i * 1
+~~~
 
-# Cách B: tăng nhân
-i = 1
-while i <= n:
+thì \(i\) luôn bằng \(1\). Nếu điều kiện đúng ban đầu, vòng lặp không kết thúc.
+
+Tương tự, tăng cộng với bước \(0\) không làm tiến triển. Luôn kiểm tra rằng phép cập nhật thay đổi chỉ số theo hướng thoát khỏi miền điều kiện.
+
+### 10.2. Hệ số nhân không phù hợp
+
+Với điều kiện \(i\leq n\), cập nhật \(i\leftarrow ri\) cần \(r>1\) và \(i_0>0\) để chỉ số tăng vượt giới hạn. Hệ số \(r=1\) giữ nguyên chỉ số; \(0<r<1\) làm chỉ số giảm.
+
+Nếu điều kiện là \(i\geq n\), chiều tăng/giảm và điều kiện kết thúc phải được phân tích lại. Không thể áp dụng máy móc công thức logarit của vòng lặp nhân đôi.
+
+### 10.3. Khởi tạo bằng một trong vòng lặp lũy thừa
+
+Với cập nhật \(i\leftarrow i^p\), giá trị \(i=1\) là điểm bất động:
+
+\[
+1^p=1.
+\]
+
+Vòng lặp không tiến triển nếu điều kiện vẫn đúng. Hãy kiểm tra giá trị khởi tạo lớn hơn \(1\) trong bài toán số nguyên dương.
+
+### 10.4. Tràn số nguyên
+
+Với kiểu số nguyên có độ rộng cố định, phép nhân hoặc nâng lũy thừa có thể tràn trước khi chỉ số vượt \(n\). Giá trị bị tràn có thể trở thành số âm hoặc quay về một giá trị nhỏ, làm điều kiện tiếp tục đúng trở lại.
+
+Trong cài đặt, có thể kiểm tra trước phép cập nhật hoặc dùng kiểu số đủ rộng. Trong phân tích lý thuyết, phải nêu giả thiết rằng các giá trị cần thiết được biểu diễn chính xác.
+
+### 10.5. Phép toán dấu phẩy động
+
+Nếu chỉ số dùng số thực, phép nhân lặp có thể chịu sai số làm tròn. Một giá trị lý thuyết đúng ngưỡng có thể bị biểu diễn hơi lớn hơn hoặc nhỏ hơn. Với vòng lặp đếm lượt, nên dùng số nguyên khi có thể và thiết kế điều kiện dừng phù hợp.
+
+### 10.6. Chỉ số tăng nhưng điều kiện không bao giờ sai
+
+Một chỉ số tăng không đồng nghĩa vòng lặp chắc chắn kết thúc. Ví dụ, nếu cập nhật đúng nhưng điều kiện chỉ kiểm tra một biểu thức không phụ thuộc vào chỉ số, hoặc ngưỡng được thay đổi trong thân vòng lặp, cần phân tích toàn bộ trạng thái chương trình. Điều kiện kết thúc phụ thuộc vào quan hệ giữa cập nhật và biểu thức kiểm tra.
+
+## 11. Những lỗi thường gặp khi xác định độ phức tạp
+
+**Đếm số dòng thay cho số lượt.** Một dòng cập nhật nhân đôi có thể tạo ra \(\Theta(\log n)\) lượt, còn một dòng tăng đơn vị có thể tạo ra \(\Theta(n)\) lượt. Cần giải dãy chỉ số.
+
+**Nhầm phép nhân với phép cộng.** Dãy \(1,2,3,\ldots,n\) có \(n\) phần tử; dãy \(1,2,4,\ldots,2^k\) chỉ có khoảng \(\log_2 n\) phần tử đến ngưỡng \(n\).
+
+**Nhầm \(i\leftarrow i^2\) với \(i\leftarrow 2^i\).** Cập nhật thứ nhất tạo số lượt \(\Theta(\log\log n)\); cập nhật thứ hai có số lượt \(\Theta(\log^* n)\) dưới điều kiện khởi tạo thích hợp.
+
+**Chỉ nhân số lượt của các vòng lặp lồng nhau.** Nếu giới hạn vòng trong phụ thuộc vào chỉ số ngoài, hoặc chi phí thân vòng thay đổi theo chỉ số, cần lập tổng thay vì nhân hai con số cố định.
+
+**Bỏ qua chi phí thân vòng lặp.** Vòng lặp nhân đôi có \(\Theta(\log n)\) lượt nhưng có thể có tổng công việc \(\Theta(n)\) hoặc \(\Theta(n\log n)\), tùy thân vòng.
+
+**Quên bước tăng phụ thuộc \(n\).** Bước cộng hoặc hệ số nhân không phải lúc nào cũng là hằng số. Nếu nó thay đổi theo đầu vào, phải giữ tham số đó trong công thức.
+
+**Bỏ qua điều kiện kết thúc.** Bước tăng bằng \(0\), hệ số nhân không phù hợp hoặc khởi tạo tại điểm bất động có thể làm vòng lặp vô hạn. Độ phức tạp hữu hạn chỉ có ý nghĩa khi thuật toán kết thúc trên miền đầu vào được xét.
+
+**Không phân biệt mô hình toán học và cài đặt.** Tràn số, độ chính xác số thực và chi phí số học trên số lớn có thể làm thay đổi hành vi hoặc chi phí thực tế.
+
+## 12. Bài tập tự kiểm tra
+
+### Bài 1 — Tăng cộng
+
+~~~text
+for i = 2 to n step 5:
     process(i)
-    i *= 2
 ~~~
 
-Cách A xử lý mọi số nguyên trong đoạn, nên có \(\Theta(n)\) lượt. Cách B chỉ xử lý các lũy thừa của 2, nên có \(\Theta(\log n)\) lượt.
+Hãy viết số lượt chính xác theo \(n\) và xác định bậc tiệm cận.
 
-Hai vòng lặp không nhất thiết giải cùng một bài toán. Nếu mục tiêu là kiểm tra mọi giá trị, bỏ qua các giá trị trung gian có thể làm thay đổi kết quả. Phân tích hiệu năng phải đi cùng kiểm tra tính đúng: một vòng lặp nhanh hơn không có ý nghĩa nếu nó không thực hiện đủ công việc theo đặc tả.
+**Gợi ý:** Chỉ số có dạng \(2+5k\). Giải \(2+5k\leq n\).
 
-Ví dụ, kiểm tra một thuộc tính chỉ tại các mốc gấp đôi có thể phù hợp nếu bài toán chỉ yêu cầu lấy mẫu theo cấp số nhân; nó không thay thế việc kiểm tra mọi số nguyên khi cần bảo đảm cho toàn bộ miền.
+### Bài 2 — Nhân đôi
 
-## 10. Các lỗi thường gặp khi đếm vòng lặp
-
-### Nhầm số lượt với giá trị cuối của chỉ số
-
-Vòng lặp nhân đôi không chạy \(n\) lần chỉ vì chỉ số có thể đạt gần \(n\). Số lượt là số lần nhân cần thiết để vượt ngưỡng, tức logarit.
-
-### Quên giá trị bắt đầu
-
-Cập nhật i *= 2 bắt đầu từ 1 sẽ tăng, nhưng bắt đầu từ 0 sẽ không đổi. Cập nhật i *= i bắt đầu từ 1 cũng không đổi. Điều kiện tiến triển phải được kiểm tra trước khi áp dụng công thức.
-
-### Nhầm bình phương với lấy chỉ số làm số mũ
-
-Cập nhật i = i * i và i = 2 ** i có tốc độ tăng khác nhau. Cập nhật thứ nhất dẫn đến \(\log\log n\), cập nhật thứ hai dẫn đến logarit lặp.
-
-### Coi mọi vòng lặp lồng nhau là tích số lượt
-
-Nếu giới hạn vòng trong phụ thuộc vòng ngoài, phải cộng số lượt theo từng vòng ngoài. Tổng cấp số nhân có thể làm kết quả nhỏ hơn tích của hai cận lớn nhất.
-
-### Bỏ qua chi phí thân vòng lặp
-
-Một vòng lặp có \(\Theta(\log n)\) lượt nhưng mỗi lượt xử lý \(\Theta(n)\) phần tử thì tổng thời gian là \(\Theta(n\log n)\), không phải \(\Theta(\log n)\).
-
-### Bỏ qua kiểu số và điều kiện dừng
-
-Trong cài đặt thực tế, số nguyên có giới hạn hoặc kiểu số dấu phẩy động có thể tràn, mất chính xác hoặc không biểu diễn được giá trị tiếp theo. Phân tích toán học giả định cập nhật thực hiện đúng; chương trình cần chọn kiểu dữ liệu và điều kiện dừng phù hợp.
-
-## 11. Quy trình phân tích một vòng lặp theo chỉ số
-
-Khi gặp vòng lặp có chỉ số tăng theo một quy luật khác thường, hãy làm theo các bước:
-
-1. **Ghi giá trị bắt đầu:** xác định \(i_0\) và kiểm tra nó có thỏa điều kiện vòng lặp hay không.
-2. **Viết công thức cập nhật:** chuyển câu lệnh thành quan hệ giữa \(i_{k+1}\) và \(i_k\).
-3. **Suy ra \(i_k\):** tìm biểu thức chỉ số sau \(k\) lượt cập nhật.
-4. **Giải điều kiện dừng:** tìm \(k\) nhỏ nhất khiến điều kiện vòng lặp sai.
-5. **Xác định số lượt:** tính cả trường hợp biên và lượt cuối cùng còn thỏa điều kiện.
-6. **Tính chi phí thân:** nếu mỗi lượt không phải \(O(1)\), cộng chi phí qua tất cả lượt.
-7. **Phân tích vòng lặp lồng nhau:** dùng tích khi các số lượt độc lập; dùng tổng khi giới hạn hoặc chi phí phụ thuộc chỉ số ngoài.
-8. **Kiểm tra tính kết thúc:** bảo đảm cập nhật tiến đến điều kiện dừng và không bị đứng yên hoặc tràn số.
-9. **Đối chiếu đặc tả:** xác nhận các giá trị cần xử lý không bị bỏ qua.
-
-## 12. Bài tập minh họa có lời giải
-
-**Bài 1.** Vòng lặp sau chạy bao nhiêu lần?
-
-~~~python
-i = 5
-while i <= n:
-    work()
-    i += 5
-~~~
-
-Sau \(k\) lần cập nhật, \(i=5+5k\). Điều kiện dừng là \(5+5k>n\), nên số lượt là \(\Theta(n)\) với \(n\) tăng và bước 5 cố định.
-
-**Bài 2.** Vòng lặp sau có độ phức tạp gì?
-
-~~~python
+~~~text
 i = 3
 while i <= n:
-    work()
-    i *= 3
+    process(i)
+    i = 2 * i
 ~~~
 
-Sau \(k\) lần cập nhật, \(i=3^{k+1}\). Điều kiện dừng cho \(k=\Theta(\log_3 n)\), nên thời gian là \(\Theta(\log n)\).
+Hãy xác định số lượt và bậc tiệm cận.
 
-**Bài 3.** Vòng lặp bình phương chỉ số có bao nhiêu lượt?
+**Gợi ý:** Sau \(k\) lần cập nhật, \(i=3\cdot2^k\). Dùng logarit cơ số \(2\).
 
-~~~python
+### Bài 3 — Bình phương chỉ số
+
+~~~text
 i = 2
 while i <= n:
-    work()
-    i *= i
+    process(i)
+    i = i * i
 ~~~
 
-Sau \(k\) lần cập nhật, \(i=2^{2^k}\). Giải \(2^{2^k}>n\) cho \(k=\Theta(\log\log n)\).
+Hãy viết công thức \(i_k\) và chứng minh số lượt là \(\Theta(\log\log n)\).
 
-**Bài 4.** Vòng lặp lồng nhau sau có tổng thời gian bao nhiêu?
+**Gợi ý:** Dãy có dạng \(2,2^2,2^4,2^8,\ldots\), tức \(i_k=2^{2^k}\).
 
-~~~python
+### Bài 4 — Phân biệt hai cập nhật
+
+So sánh số lượt của hai vòng lặp:
+
+~~~text
+A:
+i = 2
+while i <= n:
+    process(i)
+    i = i * i
+
+B:
+i = 1
+while i <= n:
+    process(i)
+    i = 2^i
+~~~
+
+**Gợi ý:** Vòng A có số lượt \(\Theta(\log\log n)\); vòng B có số lượt \(\Theta(\log^* n)\) với quy ước logarit lặp đã nêu.
+
+### Bài 5 — Số lượt và tổng công việc
+
+~~~text
+i = 1
+while i <= n:
+    for j = 1 to i:
+        process(j)
+    i = 2 * i
+~~~
+
+Hãy xác định số lượt vòng ngoài và tổng số lần gọi process.
+
+**Gợi ý:** Vòng ngoài có \(\Theta(\log n)\) lượt. Tổng công việc là tổng hình học \(1+2+4+\cdots+2^k=\Theta(n)\).
+
+### Bài 6 — Vòng lặp lồng nhau
+
+~~~text
 i = 1
 while i <= n:
     j = 1
     while j <= n:
-        work()
-        j *= 2
-    i += 1
+        process(i, j)
+        j = 2 * j
+    i = 2 * i
 ~~~
 
-Vòng ngoài chạy \(\Theta(n)\) lần; mỗi lần, vòng trong chạy \(\Theta(\log n)\) lần. Hai số lượt độc lập, nên tổng thời gian là \(\Theta(n\log n)\).
+Hãy xác định tổng số thao tác.
 
-## 13. Những nhầm lẫn thường gặp
+**Đáp án:** Mỗi vòng có \(\Theta(\log n)\) lượt và hai vòng lồng nhau độc lập về giới hạn, nên tổng là \(\Theta((\log n)^2)\).
 
-| Nhầm lẫn | Cách hiểu chính xác |
-|---|---|
-| Chỉ số tăng thêm một lượng cố định nên luôn là \(O(n)\). | Chỉ đúng khi lượng tăng là hằng số dương và giới hạn tăng theo \(n\). |
-| Cập nhật có dấu cộng luôn là tăng tuyến tính. | Cập nhật \(i\leftarrow i+i\) là nhân đôi, nên số lượt là \(\Theta(\log n)\). |
-| Nhân chỉ số với 2 làm vòng lặp chạy \(O(n)\). | Chỉ số tăng theo cấp số nhân; số lượt là \(\Theta(\log n)\). |
-| Bình phương chỉ số và lấy chỉ số làm số mũ tương đương. | \(i\leftarrow i^2\) cho \(\Theta(\log\log n)\); \(i\leftarrow2^i\) cho \(\Theta(\log^* n)\). |
-| Vòng lặp có \(\log n\) lượt thì tổng thời gian luôn là \(O(\log n)\). | Cần tính chi phí thân vòng lặp ở từng lượt. |
-| Vòng lặp lồng nhau luôn có thời gian bằng tích hai số lượt tối đa. | Khi giới hạn vòng trong phụ thuộc vòng ngoài, phải tính tổng theo từng lượt ngoài. |
-| Chỉ cần giải bất đẳng thức mà không kiểm tra điều kiện đầu. | Một số giá trị bắt đầu khiến phép nhân hoặc lũy thừa không tiến triển, làm vòng lặp không kết thúc. |
+### Bài 7 — Kiểm tra tính kết thúc
 
-Khi phân tích chỉ số vòng lặp, hãy bắt đầu từ quy luật cập nhật và biểu diễn giá trị sau \(k\) lượt. Tăng cộng với bước cố định thường cho số lượt tuyến tính; tăng nhân với hệ số lớn hơn 1 cho số lượt logarit; bình phương chỉ số cho số lượt logarit kép; còn lặp phép lấy chỉ số làm số mũ dẫn đến logarit lặp. Sau khi đếm lượt, vẫn phải cộng chi phí thân vòng lặp và kiểm tra điều kiện dừng để kết luận đúng thời gian của toàn thuật toán.
+Xét vòng lặp:
+
+~~~text
+i = 1
+while i <= n:
+    process(i)
+    i = i * 1
+~~~
+
+Với \(n\geq1\), vòng lặp có kết thúc không? Giải thích.
+
+**Đáp án:** Không. Chỉ số luôn bằng \(1\), nên điều kiện \(i\leq n\) luôn đúng.
+
+## 13. Tiêu chí hoàn thành bài học
+
+Bạn đã nắm được cách phân tích chỉ số tăng theo cộng, nhân hoặc lũy thừa khi có thể:
+
+- Xác định giá trị khởi tạo, điều kiện tiếp tục và quy tắc cập nhật.
+- Viết dãy chỉ số theo số lượt \(k\).
+- Suy ra số lượt \(\Theta(n)\) cho bước cộng dương cố định.
+- Suy ra số lượt \(\Theta(\log n)\) cho phép nhân với hệ số cố định lớn hơn \(1\).
+- Suy ra số lượt \(\Theta(\log\log n)\) cho cập nhật \(i\leftarrow i^p\) với \(p>1\) và \(i_0>1\).
+- Phân biệt cập nhật \(i\leftarrow i^p\) với \(i\leftarrow2^i\).
+- Tính tổng chi phí khi thân vòng lặp phụ thuộc vào chỉ số.
+- Phân tích vòng lặp lồng nhau bằng phép nhân số lượt hoặc tổng lồng nhau khi phù hợp.
+- Kiểm tra điều kiện kết thúc, điểm bất động, tràn số và giả thiết về kiểu dữ liệu.
+
+Khi phân tích vòng lặp, quy tắc cập nhật quyết định dãy chỉ số, còn điều kiện dừng quyết định có bao nhiêu phần tử của dãy được thực hiện. Phép cộng cố định tạo số lượt tuyến tính; phép nhân cố định tạo số lượt logarit; nâng chỉ số hiện tại lên lũy thừa tạo số lượt logarit lặp. Sau khi xác định số lượt, hãy tính riêng công việc trong thân vòng lặp để thu được độ phức tạp thời gian đầy đủ.

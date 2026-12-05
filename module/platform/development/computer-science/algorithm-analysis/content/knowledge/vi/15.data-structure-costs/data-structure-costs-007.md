@@ -1,368 +1,573 @@
 # Cây cân bằng và số lần cập nhật thông tin phụ
 
-Cây tìm kiếm nhị phân lưu dữ liệu theo thứ tự để hỗ trợ tìm kiếm, chèn và xóa. Nếu cây bị lệch, chiều cao có thể tăng đến `Θ(n)`, khiến các thao tác vốn nhanh trở nên tuyến tính. Cây cân bằng giữ chiều cao ở mức `O(log n)` bằng cách cập nhật thông tin cân bằng và thực hiện các phép quay khi cần.
+*Chương: Chi phí cấu trúc dữ liệu*
 
-Ngoài thông tin cân bằng, một nút còn có thể lưu **thông tin phụ** (augmentation) như số nút trong cây con, tổng khóa, giá trị lớn nhất hoặc độ dài đoạn. Các trường này giúp hỗ trợ truy vấn thứ hạng, thống kê và truy vấn khoảng. Nhưng mỗi lần chèn, xóa hoặc quay cây, thuật toán phải cập nhật chúng để bảo toàn tính đúng đắn.
+Cây tìm kiếm nhị phân cân bằng giữ chiều cao ở mức \(O(\log n)\), nhờ đó tìm kiếm, chèn và xóa có thể thực hiện trong thời gian logarithm. Để duy trì tính cân bằng và hỗ trợ truy vấn phong phú, mỗi nút thường lưu thêm thông tin như chiều cao cây con, hệ số cân bằng, số nút con, tổng giá trị, giá trị nhỏ nhất/lớn nhất hoặc cận lớn nhất của một khoảng.
 
-Chi phí cập nhật thường được xác định bởi hai yếu tố: số nút bị ảnh hưởng trên đường từ vị trí thay đổi lên gốc, và số thao tác cần để tính lại metadata tại mỗi nút. Với cây có chiều cao `O(log n)` và mỗi lần tính lại tốn `O(1)`, cập nhật một trường phụ thường tốn `O(log n)`. Phép quay chỉ thay đổi một số liên kết cục bộ, nên metadata của các nút quay có thể được tính lại trong `O(1)` mỗi phép quay.
+Các trường bổ sung này được gọi là **thông tin phụ** (metadata hoặc augmentation). Chúng giúp trả lời truy vấn nhanh, nhưng phải được cập nhật khi cấu trúc cây thay đổi. Một phép chèn có thể làm thay đổi thông tin tại nút lá, các tổ tiên trên đường đi tìm kiếm và một số nút bị ảnh hưởng bởi phép quay. Vì cây cân bằng có chiều cao logarithm, số nút cần cập nhật thường cũng là \(O(\log n)\), với điều kiện mỗi lần tính lại metadata có chi phí hằng số.
 
-## 1. Vì sao cây tìm kiếm cần cân bằng?
+Bài học này thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời kết hợp cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào. Việc đếm số lần cập nhật metadata là một phần của phân tích chi phí thao tác trên cấu trúc dữ liệu.
 
-Trong cây tìm kiếm nhị phân (BST), mọi khóa ở cây con trái nhỏ hơn khóa tại nút, còn mọi khóa ở cây con phải lớn hơn khóa tại nút. Tìm kiếm, chèn và xóa đi theo một đường từ gốc xuống một nút hoặc vị trí lá.
+## 1. Vì sao cây cần thông tin phụ?
 
-Nếu cây cân bằng, chiều cao `h` là `O(log n)`, nên các thao tác đi theo một đường có chi phí `O(log n)`. Nếu chèn các khóa theo thứ tự tăng dần vào BST không cân bằng, cây có thể trở thành một danh sách liên kết với chiều cao `Θ(n)`.
+Cây tìm kiếm nhị phân lưu các khóa theo thứ tự: khóa ở cây con trái nhỏ hơn khóa tại nút, còn khóa ở cây con phải lớn hơn khóa tại nút. Nếu cây có chiều cao \(h\), tìm kiếm một khóa đi qua tối đa \(h+1\) nút.
 
-Các cây tự cân bằng như AVL và Red-Black duy trì điều kiện cấu trúc để chiều cao luôn `O(log n)`. Chúng làm điều này bằng cách cập nhật metadata cân bằng và thực hiện các phép quay cục bộ sau khi chèn hoặc xóa.
-
-## 2. Hai nhóm thông tin phụ trong nút
-
-Thông tin phụ trong cây cân bằng có thể chia thành hai nhóm.
-
-### Metadata dùng để duy trì cân bằng
-
-Metadata cân bằng giúp quyết định cây có cần quay hay không. Ví dụ:
-
-- **AVL:** lưu chiều cao hoặc hệ số cân bằng của nút.
-- **Red-Black:** lưu màu đỏ/đen và áp dụng các quy tắc màu cùng cấu trúc đường đi.
-
-Các giá trị này phục vụ trực tiếp cho điều kiện cân bằng. Chúng có thể thay đổi khi một cây con tăng hoặc giảm chiều cao, hoặc khi thuật toán sửa màu và quay cây.
-
-### Metadata mở rộng phục vụ truy vấn
-
-Một cây có thể lưu thêm thông tin được tính từ nút và hai cây con. Một dạng tổng quát là:
+Khi cây mất cân bằng, \(h\) có thể tăng đến \(n-1\), khiến thao tác tìm kiếm suy giảm thành \(O(n)\). Cây AVL và cây đỏ-đen (red-black tree) duy trì các điều kiện cân bằng để bảo đảm:
 
 \[
-M(v)=F\bigl(key(v),M(left(v)),M(right(v))\bigr).
+h=O(\log n).
 \]
+
+Ngoài các liên kết trái/phải và khóa, một nút có thể lưu:
+
+- Chiều cao cây con để kiểm tra cân bằng AVL.
+- Màu đỏ/đen hoặc thông tin liên quan đến bất biến của cây đỏ-đen.
+- Số nút trong cây con để tìm phần tử thứ \(k\).
+- Tổng, min, max hoặc một phép gộp khác trên cây con.
+- Đầu mút lớn nhất của các khoảng trong cây khoảng (interval tree).
+- Giá trị băm của chuỗi hoặc cấu trúc được biểu diễn bởi cây.
+
+Metadata làm tăng bộ nhớ mỗi nút và tạo thêm công việc khi cập nhật. Đổi lại, nó có thể biến một truy vấn phải duyệt nhiều nút thành truy vấn \(O(\log n)\).
+
+## 2. Metadata của một nút thường được tính từ đâu?
+
+Một cách thiết kế thuận tiện là định nghĩa thông tin phụ tại nút \(v\) bằng thông tin của chính nút và hai cây con:
+
+\[
+M(v)=F\bigl(value(v),M(left(v)),M(right(v))\bigr).
+\]
+
+Quy ước metadata của cây rỗng là một giá trị cơ sở thích hợp. Khi đó, sau khi thay đổi một nút con, ta có thể tính lại metadata của nút cha bằng cách gọi hàm kết hợp \(F\).
+
+Ví dụ, kích thước cây con:
+
+\[
+size(v)=1+size(left(v))+size(right(v)).
+\]
+
+Tổng các khóa trong cây con:
+
+\[
+sum(v)=key(v)+sum(left(v))+sum(right(v)).
+\]
+
+Giá trị lớn nhất trong cây con:
+
+\[
+max(v)=\max\{key(v),max(left(v)),max(right(v))\}.
+\]
+
+Chiều cao:
+
+\[
+height(v)=1+\max\{height(left(v)),height(right(v))\}.
+\]
+
+Nếu mỗi phép tính \(F\) chỉ dùng một số phép toán cố định, chi phí cập nhật metadata tại một nút là \(O(1)\).
+
+### 2.1. Metadata kết hợp được
+
+Một metadata phù hợp với cây thường có thể được tính từ metadata của hai cây con và dữ liệu tại nút cha. Tính chất này cho phép sửa một nhánh rồi cập nhật dần lên gốc.
 
 Ví dụ:
 
-- Kích thước cây con: `size(v)=1+size(left)+size(right)`.
-- Tổng khóa trong cây con: `sum(v)=key(v)+sum(left)+sum(right)`.
-- Giá trị lớn nhất: `max(v)=max(key(v),max(left),max(right))`.
-- Điểm kết thúc lớn nhất trong cây con của cây khoảng: `maxEnd(v)=max(end(v),maxEnd(left),maxEnd(right))`.
+| Metadata | Công thức tại nút | Chi phí tính lại thường gặp |
+|---|---|---:|
+| Số nút cây con | \(1+size(L)+size(R)\) | \(O(1)\) |
+| Tổng khóa | \(key+sum(L)+sum(R)\) | \(O(1)\) |
+| Min/max | min hoặc max của ba giá trị | \(O(1)\) |
+| Chiều cao | \(1+\max(height(L),height(R))\) | \(O(1)\) |
+| Tổng XOR | \(key\oplus xor(L)\oplus xor(R)\) | \(O(1)\) |
+| Hash cây con | Kết hợp hash hai con và khóa | \(O(1)\) nếu phép kết hợp có chi phí cố định |
+| Danh sách đã sắp xếp của cả cây con | Trộn hai danh sách con | Có thể \(O(size(v))\) |
 
-Nếu `F` có thể tính trong `O(1)` từ metadata của nút và hai con, một lần cập nhật tại một nút tốn `O(1)`. Nếu trường phụ phải quét toàn bộ cây con hoặc ghép một cấu trúc lớn, chi phí có thể cao hơn và cần được phân tích riêng.
+Không phải mọi trường phụ đều có thể tính trong \(O(1)\). Nếu mỗi lần cập nhật phải trộn một mảng lớn hoặc quét toàn bộ cây con, chi phí tổng thể có thể vượt \(O(\log n)\), dù số nút được thăm chỉ là logarithm.
 
-## 3. Cập nhật metadata dọc đường đi
+## 3. Vì sao chỉ một đường đi cần được cập nhật?
 
-Giả sử chèn một khóa mới vào BST. Thuật toán đi từ gốc đến vị trí lá thích hợp. Sau khi tạo nút mới, các nút tổ tiên có thể cần cập nhật metadata vì cây con của chúng đã thay đổi.
+Khi chèn khóa \(x\) vào cây tìm kiếm nhị phân, thuật toán đi từ gốc xuống lá theo các phép so sánh. Nút mới được gắn vào một vị trí rỗng trên đường đi đó.
 
-Với cây cân bằng, chiều cao đường đi là `h=O(log n)`. Nếu mỗi nút cần tính lại `q` trường metadata, mỗi trường mất `O(1)`, tổng công việc là:
+Chỉ các nút trên đường đi từ gốc đến vị trí chèn mới có cây con thay đổi. Các cây con nằm ngoài đường đi không bị thay đổi, nên metadata của chúng vẫn đúng.
 
-\[
-O(qh)=O(q\log n).
-\]
+Sau khi chèn, thuật toán cập nhật ngược từ nút mới lên gốc:
 
-Nếu `q` là hằng số, chi phí là `O(log n)`. Cận này áp dụng cho cả thông tin cân bằng lẫn các trường mở rộng được cập nhật trên đường đi.
+1. Tính lại metadata của nút cha từ hai cây con.
+2. Kiểm tra điều kiện cân bằng tại nút đó.
+3. Nếu cần, thực hiện phép quay hoặc tái cân bằng.
+4. Cập nhật metadata của các nút bị phép quay ảnh hưởng.
 
-Một thủ tục tổng quát có thể viết:
+Nếu chiều cao cây là \(h\), có tối đa \(h+1\) nút trên đường đi. Với cây cân bằng, \(h=O(\log n)\), nên số lần tính lại metadata trên đường đi là \(O(\log n)\).
 
-```text
-recompute(v):
-    v.size = 1 + size(v.left) + size(v.right)
-    v.sum  = v.key + sum(v.left) + sum(v.right)
-    v.max  = max(v.key, max(v.left), max(v.right))
-    v.height = 1 + max(height(v.left), height(v.right))
-```
+Xóa một nút cũng có cấu trúc tương tự. Trường hợp nút có hai con thường thay khóa hoặc nội dung bằng nút kế tiếp/nút tiền nhiệm theo thứ tự, rồi xóa nút thay thế ở một đường đi. Những tổ tiên có cây con thay đổi cần được cập nhật.
 
-Các giá trị của cây con rỗng được quy ước trước, chẳng hạn `size(null)=0`, `sum(null)=0`, `height(null)=0` và `max(null)=-∞` nếu miền giá trị cho phép quy ước này.
+## 4. Cập nhật metadata sau phép quay
 
-Sau một thao tác, thuật toán có thể đi ngược từ nút thay đổi lên gốc và gọi `recompute` tại từng nút. Khi metadata của một nút không đổi, một số triển khai có thể dừng lan truyền đối với trường đó. Tuy nhiên, việc dừng phải dựa trên tính chất cụ thể của metadata; không thể mặc định mọi trường đều ngừng thay đổi cùng lúc.
+Phép quay thay đổi một số liên kết cha-con nhưng giữ nguyên thứ tự duyệt giữa (in-order) của các khóa. Một phép quay trái chỉ thay đổi quan hệ giữa hai nút chính và một cây con trung gian.
 
-## 4. Chi phí theo đường đi và chi phí do phép quay
+Trước phép quay trái tại \(x\):
 
-Chèn hoặc xóa thường có hai phần công việc:
+~~~text
+        x
+       / \
+      A   y
+         / \
+        B   C
+~~~
 
-1. **Đi theo đường tìm kiếm:** tìm vị trí thay đổi và cập nhật metadata tại các tổ tiên.
-2. **Khôi phục cân bằng:** đổi liên kết con bằng một hoặc nhiều phép quay, đồng thời cập nhật metadata của các nút bị ảnh hưởng.
+Sau phép quay:
 
-Nếu đường đi có `O(log n)` nút và số trường cần cập nhật là hằng số, phần cập nhật dọc đường đi tốn `O(log n)`. Một phép quay chỉ thay đổi liên kết của một số nút cố định, nên có thể tính lại metadata tại các nút đó trong `O(1)` nếu công thức metadata có chi phí hằng số.
+~~~text
+          y
+         / \
+        x   C
+       / \
+      A   B
+~~~
 
-Với `r` phép quay, riêng việc tính lại metadata do quay tốn `O(r)`. Tổng chi phí vẫn thường là `O(log n)` khi `r=O(log n)` hoặc nhỏ hơn. Nhưng cần phân biệt số phép quay với số nút phải cập nhật trên đường đi: một thao tác có thể chỉ cần ít phép quay mà vẫn phải cập nhật metadata ở `Θ(log n)` tổ tiên.
+Chỉ metadata của \(x\) và \(y\) cần được tính lại trực tiếp. Thứ tự phải là:
 
-## 5. Cập nhật sau một phép quay phải theo đúng thứ tự
+1. Tính lại \(x\), vì cây con mới của \(x\) là \(A\) và \(B\).
+2. Tính lại \(y\), vì cây con mới của \(y\) gồm cây gốc \(x\) vừa cập nhật và \(C\).
 
-Xét phép quay phải quanh nút `y`, trong đó `x=y.left` trở thành gốc của cây con sau quay. Cây con `β=x.right` được chuyển thành con trái của `y`:
+Mã giả:
 
-```text
-        y                 x
-       / \               / \
-      x   C     ->      A   y
-     / \                   / \
-    A   β                 β   C
-```
+~~~text
+rotate_left(x):
+    y = x.right
+    B = y.left
 
-Sau phép quay, metadata của `y` phụ thuộc vào `β` và `C`; metadata của `x` lại phụ thuộc vào `A` và `y`. Vì vậy, phải cập nhật nút `y` trước, rồi mới cập nhật `x`:
+    x.right = B
+    y.left = x
 
-```text
-rotateRight(y):
-    x = y.left
-    beta = x.right
+    pull(x)       # cập nhật nút thấp hơn trước
+    pull(y)       # rồi cập nhật gốc mới
+    return y
+~~~
 
-    x.right = y
-    y.left = beta
+Trong đó **pull(v)** tính lại tất cả metadata của \(v\) từ khóa và metadata của hai con. Phép quay phải đối xứng với thứ tự cập nhật tương ứng.
 
-    recompute(y)   // nút cũ trở thành con
-    recompute(x)   // gốc mới dùng metadata vừa cập nhật của y
-    return x
-```
+Một phép quay đơn cần số phép tính metadata hằng số nếu mỗi trường phụ có hàm kết hợp \(O(1)\). Quay kép gồm hai phép quay đơn, nên cũng chỉ cần \(O(1)\) lần tính lại metadata tại các nút trực tiếp bị ảnh hưởng.
 
-Nếu tính `x` trước `y`, giá trị `x.size`, `x.sum` hoặc `x.height` có thể dùng metadata cũ của `y` và trở nên sai. Phép quay trái có thứ tự đối xứng: cập nhật nút cũ trở thành con trước, sau đó cập nhật gốc mới.
+## 5. Đếm số lần cập nhật: đường đi cộng phép quay
 
-Với một phép quay, số nút có cấu trúc con trực tiếp thay đổi là hằng số. Vì vậy, nếu `recompute` có chi phí `O(1)`, việc sửa metadata cục bộ cũng có chi phí `O(1)`.
+Đặt:
 
-## 6. Ví dụ: lưu kích thước cây con để tìm phần tử thứ k
+- \(h\): chiều cao cây trước hoặc trong thao tác.
+- \(r\): số phép quay đơn được thực hiện.
+- \(k\): số trường metadata lưu ở mỗi nút.
+- \(c\): chi phí tính lại một trường metadata.
 
-Giả sử mỗi nút lưu:
-
-\[
-size(v)=1+size(v.left)+size(v.right).
-\]
-
-Ta có thể tìm phần tử đứng ở vị trí `k` trong thứ tự tăng dần mà không cần duyệt toàn bộ cây:
-
-```text
-select(v, k):
-    leftSize = size(v.left)
-
-    if k == leftSize + 1:
-        return v
-    if k <= leftSize:
-        return select(v.left, k)
-    return select(v.right, k - leftSize - 1)
-```
-
-Mỗi bước loại bỏ một cây con và đi xuống một nhánh. Vì chiều cao là `O(log n)`, truy vấn `select` tốn `O(log n)`.
-
-Khi chèn một nút mới, kích thước cây con tăng một ở mọi tổ tiên trên đường từ vị trí chèn đến gốc. Có `O(log n)` tổ tiên, nên số lần cập nhật `size` là `O(log n)`. Khi xóa, các kích thước tương ứng giảm một và có cùng cận.
-
-Metadata `size` vì thế đổi một chi phí cập nhật `O(log n)` lấy khả năng trả lời truy vấn thứ hạng trong `O(log n)`, thay vì phải duyệt `Θ(n)` nút.
-
-## 7. Ví dụ: lưu tổng khóa trong mỗi cây con
-
-Một nút có thể lưu tổng các khóa trong cây con:
+Một cận tổng quát cho công việc cập nhật metadata là:
 
 \[
-sum(v)=key(v)+sum(v.left)+sum(v.right).
+O(khc+ krc).
 \]
 
-Sau khi chèn khóa `x`, tổng của mỗi tổ tiên trên đường đi tăng thêm `x`. Ta có thể cập nhật bằng cách tính lại từ hai con hoặc cộng trực tiếp nếu biết chính xác phần thay đổi. Cả hai cách đều cần `O(1)` cho mỗi nút, nên cập nhật dọc đường đi tốn `O(log n)`.
-
-Thông tin tổng hỗ trợ truy vấn tổng tiền tố hoặc tổng khóa trong một đoạn. Khi đi theo cây, thuật toán có thể cộng toàn bộ tổng của những cây con nằm trọn trong miền truy vấn, thay vì duyệt từng khóa.
-
-Nếu khóa là số nguyên độ dài tùy ý, phép cộng không còn mặc nhiên `O(1)` theo mô hình bit. Khi đó, chi phí `recompute` phụ thuộc số bit của các tổng được lưu; phân tích `O(log n)` lần cập nhật vẫn đúng về số nút, nhưng thời gian bit cần nhân với chi phí số học tương ứng.
-
-## 8. Cây khoảng và metadata maxEnd
-
-Một cây khoảng (interval tree) có thể lưu trong mỗi nút:
+Nếu \(k\) là hằng số, \(c=O(1)\), và số phép quay \(r=O(h)\), thì:
 
 \[
-maxEnd(v)=\max\{end(u):u\text{ thuộc cây con gốc }v\}.
+T_{\mathrm{metadata}}=O(h)=O(\log n).
 \]
 
-Ta tính lại bằng:
+Đây là cách đếm bảo thủ: một nút có thể được tính lại nhiều hơn một lần nếu nó vừa nằm trên đường đi vừa tham gia phép quay. Số lần tính lại vẫn bị chặn bởi số nút trên đường đi cộng một lượng hằng số cho mỗi phép quay.
+
+Số lần **ghi thực tế** có thể ít hơn số lần tính lại. Chẳng hạn, một giá trị min hoặc max có thể không đổi sau khi chèn. Một cài đặt có thể dừng lan truyền một số trường metadata khi giá trị không đổi, nhưng cận xấu nhất vẫn thường là \(O(\log n)\).
+
+## 6. Cây AVL: cập nhật chiều cao và hệ số cân bằng
+
+Cây AVL yêu cầu tại mỗi nút, độ chênh chiều cao giữa cây con trái và phải không vượt quá 1:
 
 \[
-maxEnd(v)=\max\bigl(end(v),maxEnd(v.left),maxEnd(v.right)\bigr).
+|height(left(v))-height(right(v))|\le1.
 \]
 
-Khi thêm hoặc xóa một khoảng, giá trị `maxEnd` có thể thay đổi ở các tổ tiên. Mỗi lần tính lại chỉ cần so sánh ba giá trị, nên cập nhật trên đường đi có chi phí `O(log n)` trong cây cân bằng.
-
-Metadata này hỗ trợ loại bỏ nhanh các cây con không thể chứa khoảng giao với truy vấn. Ví dụ, nếu `maxEnd` của một cây con nhỏ hơn điểm bắt đầu truy vấn, mọi khoảng trong cây con đều kết thúc trước truy vấn và có thể bỏ qua.
-
-Đây là ví dụ của augmentation: cấu trúc cân bằng đảm bảo đường đi ngắn, còn metadata bổ sung giúp truy vấn khai thác thông tin tổng hợp của từng cây con.
-
-## 9. AVL: cập nhật chiều cao và hệ số cân bằng
-
-Cây AVL yêu cầu chênh lệch chiều cao giữa hai cây con của mỗi nút không vượt quá `1`. Một nút thường lưu chiều cao:
+Thông tin phụ thường được lưu là chiều cao của mỗi cây con hoặc hệ số cân bằng:
 
 \[
-height(v)=1+\max(height(v.left),height(v.right)).
+bf(v)=height(left(v))-height(right(v)).
 \]
 
-Hệ số cân bằng có thể định nghĩa:
+Khi chèn hoặc xóa:
+
+- Đường đi tìm vị trí có chiều dài \(O(\log n)\).
+- Chiều cao và hệ số cân bằng của các tổ tiên có thể cần cập nhật.
+- Nếu xuất hiện nút mất cân bằng, thực hiện một trong các kiểu quay đơn hoặc quay kép.
+
+### 6.1. Chèn vào AVL
+
+Sau khi chèn một nút, độ cao thay đổi có thể truyền ngược lên các tổ tiên. Tại tổ tiên mất cân bằng đầu tiên trên đường đi từ dưới lên, một phép quay đơn hoặc kép khôi phục cân bằng. Trong thao tác chèn AVL chuẩn, chỉ cần một điểm tái cân bằng, tức tối đa hai phép quay đơn trong một phép quay kép.
+
+Tuy nhiên, các metadata khác như kích thước cây con hoặc tổng khóa vẫn có thể cần cập nhật dọc toàn bộ đường đi từ vị trí chèn lên gốc. Vì vậy không được kết luận số lần cập nhật mọi metadata là \(O(1)\) chỉ vì số điểm tái cân bằng sau chèn là hằng số.
+
+### 6.2. Xóa khỏi AVL
+
+Sau khi xóa, chiều cao cây con có thể giảm và làm nhiều tổ tiên lần lượt mất cân bằng. Việc tái cân bằng có thể tiếp tục ở nhiều mức, nên số phép quay đơn trong trường hợp xấu nhất là \(O(\log n)\).
+
+Mỗi phép quay vẫn chỉ sửa một số nút cố định. Tổng số nút bị cập nhật bởi đường đi và các phép quay vì thế vẫn là \(O(\log n)\), nếu metadata tại mỗi nút có chi phí tính lại hằng số.
+
+## 7. Cây đỏ-đen: màu, tái tô và metadata
+
+Cây đỏ-đen duy trì các bất biến về màu nút và số nút đen trên các đường đi từ gốc đến lá. Các bất biến này bảo đảm chiều cao \(O(\log n)\).
+
+Thông tin cân bằng chính là màu đỏ/đen cùng cấu trúc liên kết. Sau chèn hoặc xóa, thuật toán sửa vi phạm bằng:
+
+- Tái tô màu một số nút.
+- Thực hiện phép quay trái hoặc phải.
+- Tiếp tục kiểm tra các quan hệ màu ở tổ tiên khi cần.
+
+Trong thuật toán cây đỏ-đen chuẩn:
+
+- Chèn có thể cần \(O(\log n)\) bước tái tô, nhưng số phép quay bị chặn bởi một hằng số (thường tối đa hai phép quay đơn).
+- Xóa có thể cần \(O(\log n)\) bước sửa màu; số phép quay cũng bị chặn bởi một hằng số trong thuật toán chuẩn (thường tối đa ba phép quay đơn).
+
+Nếu cây đỏ-đen được tăng cường bằng **size**, **sum** hoặc **max**, các trường này vẫn phải được cập nhật trên đường đi bị ảnh hưởng. Vì vậy tổng công việc metadata vẫn là \(O(\log n)\), dù số phép quay là hằng số.
+
+## 8. Ví dụ: cây thứ tự thống kê
+
+Cây thứ tự thống kê (order-statistic tree) là cây tìm kiếm cân bằng lưu thêm kích thước cây con:
 
 \[
-bf(v)=height(v.left)-height(v.right).
+size(v)=1+size(left(v))+size(right(v)).
 \]
 
-Sau khi chèn hoặc xóa, thuật toán đi ngược đường tìm kiếm để cập nhật chiều cao và kiểm tra `bf`. Nếu một nút mất cân bằng, thực hiện quay đơn hoặc quay kép để khôi phục điều kiện AVL.
+Nhờ trường **size**, ta có thể tìm phần tử đứng thứ \(k\) theo thứ tự tăng dần mà không duyệt toàn bộ cây.
 
-### Chèn vào AVL
+Tại nút \(v\), đặt:
 
-Trong thuật toán AVL chuẩn, sau một lần chèn, điểm mất cân bằng đầu tiên trên đường đi từ nút mới lên gốc được sửa bằng một phép quay đơn hoặc kép. Một phép quay kép gồm hai phép quay đơn, nên số phép quay nguyên thủy tối đa cho một lần chèn là hai.
+\[
+L=size(left(v)).
+\]
 
-Sau khi cân bằng lại điểm đó, chiều cao của cây con được sửa trở về chiều cao trước khi chèn. Vì vậy, việc lan truyền cập nhật **chiều cao do cân bằng** có thể dừng ở phía trên điểm này. Tuy nhiên, các trường augmentation như `size` hoặc `sum` vẫn có thể thay đổi ở mọi tổ tiên đến gốc; không được dừng cập nhật chúng chỉ vì chiều cao đã ổn định.
+- Nếu \(k=L+1\), khóa tại \(v\) chính là phần tử thứ \(k\).
+- Nếu \(k\le L\), tiếp tục tìm trong cây con trái với cùng \(k\).
+- Nếu \(k>L+1\), tiếp tục tìm trong cây con phải với chỉ số mới \(k-L-1\).
 
-### Xóa khỏi AVL
+Mỗi bước đi xuống một mức của cây. Vì chiều cao \(O(\log n)\), truy vấn chọn phần tử thứ \(k\) có thời gian \(O(\log n)\).
 
-Sau khi xóa, chiều cao cây con có thể tiếp tục giảm qua nhiều tổ tiên. Nhiều nút trên đường đi có thể lần lượt mất cân bằng và cần quay. Do đó, xóa AVL có thể cần `O(log n)` phép quay trong trường hợp xấu nhất, nhưng vẫn chỉ xử lý `O(log n)` nút trên đường đi.
+### 8.1. Chi phí duy trì size
 
-Với số trường metadata cố định và mỗi lần tính lại `O(1)`, cả chèn và xóa AVL đều có thời gian `O(log n)`. Số phép quay của chèn và xóa khác nhau, nhưng cận tổng vẫn bị chi phối bởi chiều cao cây.
+Khi chèn một khóa, mọi tổ tiên trên đường đi đến vị trí chèn có kích thước cây con tăng 1. Có \(O(\log n)\) tổ tiên, nên có \(O(\log n)\) cập nhật **size**.
 
-## 10. Red-Black Tree: cập nhật màu và metadata mở rộng
+Khi xóa, kích thước các cây con liên quan giảm 1. Số nút cần cập nhật cũng là \(O(\log n)\).
 
-Cây Red-Black gán màu đỏ hoặc đen cho mỗi nút và duy trì các quy tắc để chiều cao là `O(log n)`. Sau chèn hoặc xóa, thuật toán sửa vi phạm bằng đổi màu và quay cây.
+Khi quay, kích thước của các nút trực tiếp tham gia quay được tính lại bằng hai phép cộng và một hằng số. Không cần đếm lại toàn bộ các nút trong cây con.
 
-Trong các thuật toán Red-Black chuẩn thường dùng:
+## 9. Ví dụ: cây khoảng lưu đầu mút lớn nhất
 
-- Chèn cần tối đa hai phép quay.
-- Xóa cần tối đa ba phép quay.
-- Quá trình đổi màu có thể lan truyền qua `O(log n)` mức.
+Một interval tree có thể lưu các khoảng \([low,high]\) tại các nút của cây tìm kiếm cân bằng. Mỗi nút giữ metadata:
 
-Các con số phép quay này là giới hạn của thuật toán Red-Black chuẩn; biến thể hoặc cách cài đặt khác có thể trình bày quy trình sửa khác nhau.
+\[
+maxHigh(v)=\max\{
+high(v),maxHigh(left(v)),maxHigh(right(v))
+\}.
+\]
 
-Nếu cây lưu thêm `size`, `sum` hoặc `maxEnd`, các trường này phải được cập nhật khi đường đi hoặc cấu trúc cây thay đổi. Số phép quay bị chặn bởi hằng số giúp phần cập nhật cục bộ do quay là `O(1)`, nhưng cập nhật augmentation dọc đường tìm kiếm vẫn có thể cần `O(log n)` lần.
+Metadata này cho phép bỏ qua một cây con khi đầu mút lớn nhất của nó nhỏ hơn điểm hoặc khoảng đang tìm. Nhờ vậy, một số truy vấn giao nhau có thể tránh duyệt những nhánh chắc chắn không chứa lời giải.
 
-Đổi màu không làm thay đổi `size`, `sum` hoặc `maxEnd` nếu các trường này chỉ phụ thuộc khóa và cây con. Nếu metadata được định nghĩa có phụ thuộc màu, mỗi lần đổi màu cũng có thể yêu cầu tính lại trường đó.
+Khi chèn hoặc xóa một khoảng, **maxHigh** có thể thay đổi tại các tổ tiên trên đường đi. Mỗi lần tính lại chỉ cần lấy max của ba giá trị, nên chi phí là \(O(1)\) mỗi nút và \(O(\log n)\) trên đường đi.
 
-## 11. Số lần cập nhật không đồng nghĩa với số trường thay đổi
+Nếu thực hiện phép quay, chỉ các nút trực tiếp tham gia quay cần được tính lại theo thứ tự từ dưới lên. Cây vẫn giữ cùng tập khoảng trong cây con được quay, nhưng cấu trúc phân cấp của các cây con thay đổi.
 
-Khi đếm chi phí, cần phân biệt:
+## 10. Nhiều trường metadata trên cùng một nút
 
-- **Số nút được thăm:** số nút thuật toán đi qua trên đường tìm kiếm hoặc sửa cân bằng.
-- **Số lần gọi recompute:** số lần tính lại metadata tại một nút.
-- **Số trường được tính:** một lần `recompute` có thể tính lại nhiều trường.
-- **Số giá trị thực sự thay đổi:** có trường được tính lại nhưng kết quả vẫn bằng giá trị cũ.
-- **Số phép quay:** số lần thay đổi cấu trúc cục bộ.
+Một nút có thể lưu đồng thời:
 
-Ví dụ, một thao tác chèn có thể đi qua `h` tổ tiên, gọi `recompute` tại mỗi nút và tính ba trường `size`, `sum`, `height`. Số lần gọi là `O(h)`, số phép tính trường là `O(3h)`, nhưng cả hai đều là `O(log n)` khi `h=O(log n)`.
+\[
+M(v)=(size(v),sum(v),min(v),max(v),height(v)).
+\]
 
-Nếu chỉ đếm số phép quay mà bỏ qua các lần cập nhật metadata trên đường đi, ta có thể đánh giá thấp chi phí cập nhật thực tế.
-
-## 12. Metadata có thể dừng lan truyền khi nào?
-
-Một số trường có tính chất cho phép dừng cập nhật sớm:
-
-- Với chiều cao AVL sau chèn, khi chiều cao cây con không còn thay đổi, các tổ tiên phía trên không cần cập nhật chiều cao vì lý do đó.
-- Với `size`, chèn hoặc xóa làm thay đổi kích thước của mọi cây con chứa vị trí thay đổi, nên thay đổi thường lan đến gốc.
-- Với `sum`, thay đổi một khóa thường ảnh hưởng tổng của mọi tổ tiên, trừ khi thay đổi ròng bằng `0`.
-- Với `max`, nếu giá trị cực đại của cây con không đổi sau cập nhật, các tổ tiên có thể không cần thay đổi trường `max`.
-
-Việc dừng sớm đòi hỏi thuật toán có thể xác định chắc chắn rằng giá trị tổng hợp không thay đổi. Nếu không, cách an toàn là cập nhật đến gốc. Khi phân tích độ phức tạp xấu nhất, thường dùng `O(log n)` lần cập nhật cho một đường đi trong cây cân bằng.
-
-## 13. Khi metadata không thể tính trong O(1)
-
-Kết luận `O(log n)` lần cập nhật chỉ dẫn đến thời gian `O(log n)` khi mỗi lần tính lại metadata có chi phí `O(1)`. Nếu trường phụ chứa cấu trúc lớn, chi phí có thể cao hơn.
+Nếu số trường là hằng số và mỗi trường có thể tính từ khóa cùng metadata hai con trong \(O(1)\), hàm **pull(v)** vẫn có chi phí \(O(1)\).
 
 Ví dụ:
 
-- Lưu một danh sách đã sắp xếp đầy đủ cho từng cây con có thể cần ghép hoặc sao chép `Θ(size(v))` phần tử tại nút `v`.
-- Lưu một chuỗi biểu diễn kết quả của cả cây con có thể khiến phép nối tạo bản sao tuyến tính theo độ dài chuỗi.
-- Lưu một số nguyên lớn có thể làm phép cộng tốn thời gian tỷ lệ với số bit.
-- Lưu một tập hợp lớn ở mỗi nút có thể khiến hợp nhất hai tập tốn thời gian phụ thuộc kích thước tập.
+~~~text
+pull(v):
+    size(v)   = 1 + size(left) + size(right)
+    sum(v)    = key(v) + sum(left) + sum(right)
+    min(v)    = min(key(v), min(left), min(right))
+    max(v)    = max(key(v), max(left), max(right))
+    height(v) = 1 + max(height(left), height(right))
+~~~
 
-Khi đó, tổng thời gian cập nhật là:
+Nếu có \(k\) trường độc lập, mỗi trường tính trong \(O(1)\), một lần **pull** tốn \(O(k)\). Khi \(k=O(1)\), cập nhật trên đường đi dài \(O(\log n)\) vẫn có thời gian \(O(\log n)\).
+
+Nếu \(k\) là tham số đầu vào, phải giữ \(k\) trong biểu thức. Ví dụ, một nút lưu \(k\) bộ đếm và cập nhật tất cả sau mỗi thay đổi có thể làm một thao tác tốn \(O(k\log n)\).
+
+## 11. Khi metadata không thể cập nhật trong thời gian hằng số
+
+Không phải metadata nào cũng có công thức gộp rẻ. Giả sử mỗi nút lưu toàn bộ danh sách khóa đã sắp xếp trong cây con. Sau một phép quay hoặc chèn, việc tạo lại danh sách có thể cần duyệt hoặc trộn một số lượng phần tử tỷ lệ với kích thước cây con.
+
+Khi đó, dù chỉ có \(O(\log n)\) nút trên đường đi, tổng chi phí không còn tự động là \(O(\log n)\). Nếu tại nút có cây con kích thước \(s\), chi phí cập nhật là \(O(s)\), tổng trên đường đi có thể lên đến \(O(n)\).
+
+Một số cách giảm chi phí:
+
+- Lưu một summary nhỏ thay vì toàn bộ dữ liệu.
+- Chọn phép kết hợp có tính kết hợp và chi phí cố định.
+- Dùng cấu trúc dữ liệu phụ riêng nếu cần truy vấn phức tạp.
+- Dùng lazy propagation khi cập nhật theo đoạn có thể trì hoãn.
+- Phân tích chi phí gộp và chi phí khấu hao nếu cập nhật có cấu trúc đặc biệt.
+
+Điều kiện để có \(O(\log n)\) không chỉ là cây cao logarithm; thao tác tính lại metadata tại mỗi nút cũng phải đủ rẻ.
+
+## 12. Đếm số lần ghi khác với số lần đọc
+
+Trong một thao tác cập nhật, thuật toán có thể:
+
+- Đọc metadata của các con để tính giá trị mới.
+- Ghi metadata mới tại nút cha.
+- Ghi màu hoặc hệ số cân bằng.
+- Sửa con trỏ trái/phải và liên kết cha.
+- Tính lại một số nút sau phép quay.
+
+Nếu phân tích số lần cập nhật thông tin phụ, hãy đếm số trường được ghi hoặc tính lại. Nếu phân tích thời gian, hãy tính cả phép đọc, phép so sánh, phép tính và thao tác con trỏ.
+
+Ví dụ, một đường đi có \(h+1\) nút, mỗi nút có \(k\) trường metadata. Cận đơn giản cho số lần ghi metadata là:
 
 \[
-T_{update}=\sum_{v\in P}C_{recompute}(v)+C_{rotations},
+W_{\mathrm{path}}\le k(h+1).
 \]
 
-trong đó `P` là tập nút trên đường đi và `C_recompute(v)` là chi phí tính lại metadata tại nút `v`. Không thể rút gọn thành `O(log n)` nếu các chi phí này không bị chặn bởi hằng số.
-
-Một thiết kế tốt thường tìm cách lưu một giá trị tổng hợp gọn, có thể tính từ hai con trong thời gian hằng số, hoặc dùng cấu trúc dữ liệu phụ có phép hợp nhất hiệu quả.
-
-## 14. Tổng chi phí của thao tác cập nhật
-
-Với cây cân bằng có chiều cao `h=O(log n)`, giả sử:
-
-- Đường tìm kiếm thăm `O(h)` nút.
-- Có `q` trường metadata, với `q` là hằng số.
-- Mỗi trường tính lại trong `O(1)`.
-- Mỗi phép quay cần cập nhật một số nút hằng số.
-- Số phép quay là `O(h)` trong trường hợp tổng quát.
-
-Khi đó:
+Nếu có \(r\) phép quay đơn, mỗi phép quay tính lại hai nút, ta có thêm tối đa \(2kr\) lần ghi:
 
 \[
-T_{update}(n)=O(hq+h)=O(\log n).
+W_{\mathrm{total}}=O(k(h+r)).
 \]
 
-Nếu dùng Red-Black chuẩn, số phép quay bị chặn bởi hằng số, nhưng đường đi và đổi màu vẫn có thể dài `O(log n)`. Nếu dùng AVL, chèn có số phép quay hằng số còn xóa có thể có `O(log n)` phép quay. Trong cả hai trường hợp, với augmentation chi phí hằng số, tổng thời gian cập nhật vẫn là `O(log n)`.
+Với \(k=O(1)\), \(h=O(\log n)\), \(r=O(\log n)\), số lần ghi là \(O(\log n)\).
 
-Chi phí bộ nhớ cho `q` trường có kích thước cố định ở mỗi nút là `O(qn)=O(n)`. Nếu metadata có kích thước biến đổi, phải cộng tổng kích thước biểu diễn của tất cả các nút.
+Đây là cận số lần cập nhật trường. Số byte ghi thực tế còn phụ thuộc kích thước mỗi trường và cách bố trí nút trong bộ nhớ.
 
-## 15. Ví dụ tổng hợp: cây cân bằng lưu size và sum
+## 13. Chứng minh bất biến metadata
 
-Giả sử mỗi nút lưu `key`, `left`, `right`, `height`, `size` và `sum`.
+Muốn tin rằng metadata luôn đúng, cần chứng minh nó được duy trì sau mọi thao tác.
 
-```text
-recompute(v):
-    v.height = 1 + max(height(v.left), height(v.right))
-    v.size = 1 + size(v.left) + size(v.right)
-    v.sum = v.key + sum(v.left) + sum(v.right)
+Với metadata dạng:
 
-insert(v, key):
-    if v is null:
-        return new node(key)
+\[
+M(v)=F(value(v),M(left(v)),M(right(v))),
+\]
 
-    if key < v.key:
-        v.left = insert(v.left, key)
-    else:
-        v.right = insert(v.right, key)
+ta có thể chứng minh bằng quy nạp cấu trúc:
 
-    recompute(v)
-    return rebalanceAVL(v)  // rotation also recomputes affected nodes
-```
+**Cơ sở:** Với cây rỗng, metadata được gán giá trị cơ sở đúng, chẳng hạn \(size(\varnothing)=0\), \(sum(\varnothing)=0\), \(height(\varnothing)=-1\) hoặc một quy ước tương đương.
 
-Trong cây AVL, đường tìm kiếm có `O(log n)` nút. Mỗi nút trên đường đi được tính lại một số trường cố định; mỗi phép quay tính lại metadata của một số nút cố định. Vì vậy, thao tác chèn có thời gian `O(log n)`.
+**Bước quy nạp:** Giả sử metadata của hai cây con đúng. Hàm **pull(v)** áp dụng đúng công thức \(F\), nên metadata tại \(v\) đúng.
 
-Sau khi chèn, `size` hỗ trợ `select(k)` và `rank(key)`; `sum` hỗ trợ truy vấn tổng tiền tố hoặc tổng theo đoạn. Việc lưu thêm hai trường làm tăng bộ nhớ mỗi nút một lượng hằng số nhưng giữ nguyên bậc tiệm cận của thao tác cập nhật.
+Sau một thao tác chèn/xóa, cập nhật từ dưới lên bảo đảm mỗi nút được tính từ các cây con đã đúng. Sau phép quay, thứ tự cập nhật các nút bị ảnh hưởng cũng phải đi từ nút thấp hơn đến gốc mới. Vì vậy bất biến metadata được khôi phục.
 
-## 16. Quy trình phân tích số lần cập nhật metadata
+Chứng minh này phụ thuộc việc mọi đường cập nhật đều gọi **pull** ở đúng các nút. Bỏ sót một tổ tiên hoặc cập nhật sai thứ tự sau phép quay có thể khiến metadata sai dù cấu trúc tìm kiếm vẫn giữ thứ tự.
 
-Khi đánh giá một cây cân bằng có thông tin phụ, hãy làm theo các bước:
+## 14. Ví dụ chi tiết: quay phải và cập nhật kích thước
 
-1. Xác định loại cây và bảo đảm chiều cao `h=O(log n)` theo bất biến cân bằng.
-2. Liệt kê metadata cân bằng như height, balance factor hoặc color.
-3. Liệt kê metadata mở rộng như size, sum, max hoặc maxEnd.
-4. Viết công thức tính lại mỗi trường từ nút và các cây con.
-5. Xác định chi phí tính lại tại một nút: `O(1)` hay phụ thuộc kích thước dữ liệu.
-6. Đếm số nút trên đường tìm kiếm và số nút có thể bị ảnh hưởng khi quay.
-7. Đếm riêng số phép quay, đổi màu và số lần gọi recompute.
-8. Cập nhật nút con trước rồi mới cập nhật nút cha sau phép quay.
-9. Xem trường nào có thể dừng lan truyền sớm và chứng minh điều kiện dừng.
-10. Cộng chi phí trên đường đi và chi phí cục bộ để có tổng thời gian.
+Xét cây:
 
-```mermaid
-flowchart TD
-    A[Chèn hoặc xóa khóa] --> B[Tìm vị trí theo đường cao O(log n)]
-    B --> C[Cập nhật metadata trên đường đi]
-    C --> D[Kiểm tra bất biến cân bằng]
-    D --> E{Cần quay?}
-    E -->|Không| H[Hoàn tất cập nhật]
-    E -->|Có| F[Thực hiện quay cục bộ]
-    F --> G[Cập nhật nút con trước, nút gốc mới sau]
-    G --> H
-    H --> I[Kiểm tra metadata và phân tích số lần cập nhật]
-```
+~~~text
+          30
+         /  \
+       20    40
+      /
+    10
+~~~
 
-## 17. Những lỗi thường gặp
+Metadata kích thước:
 
-- **Chỉ đếm phép quay:** cập nhật metadata trên toàn bộ đường đi có thể chiếm `O(log n)` dù số phép quay là hằng số.
-- **Coi mọi metadata là miễn phí:** mỗi lần tính lại có thể cần phép toán không hằng số hoặc duyệt dữ liệu lớn.
-- **Cập nhật sai thứ tự sau quay:** nút cha mới có thể dùng giá trị cũ của nút con vừa thay đổi.
-- **Dừng cập nhật mọi trường cùng lúc:** chiều cao có thể ổn định nhưng `size` hoặc `sum` vẫn thay đổi đến gốc.
-- **Nhầm số lần tính lại với số giá trị thay đổi:** một trường có thể được tính lại nhưng giữ nguyên giá trị; ngược lại, phải chứng minh trước khi bỏ qua cập nhật.
-- **Quên metadata của cây con sau phép quay kép:** mỗi phép quay đơn phải duy trì bất biến metadata trước khi phép quay tiếp theo sử dụng nó.
-- **Khẳng định mọi cây cân bằng có cùng số phép quay:** AVL và Red-Black có quy trình sửa và giới hạn quay khác nhau.
-- **Bỏ qua chi phí biểu diễn:** tổng hoặc chuỗi có kích thước biến đổi khiến `recompute` không còn `O(1)` theo mô hình bit hoặc byte.
-- **Không tính bộ nhớ metadata:** mỗi nút lưu thêm trường phụ làm tăng tổng bộ nhớ, dù thường không đổi bậc khi số trường cố định.
+- **size(10) = 1**.
+- **size(20) = 2**.
+- **size(40) = 1**.
+- **size(30) = 4**.
 
-## 18. Danh sách kiểm tra
+Sau khi quay phải tại 30:
 
-Trước khi kết luận chi phí cập nhật của cây cân bằng, hãy tự hỏi:
+~~~text
+          20
+         /  \
+       10    30
+               \
+                40
+~~~
 
-- Chiều cao cây có được bảo đảm `O(log n)` không?
-- Đường tìm kiếm hoặc đường sửa cân bằng đi qua bao nhiêu nút?
-- Mỗi nút lưu những trường cân bằng và trường mở rộng nào?
-- Có công thức tính lại metadata từ nút và hai con không?
-- Một lần tính lại tốn `O(1)` hay phụ thuộc kích thước cây con?
-- Số phép quay được đếm riêng với số lần cập nhật trên đường đi chưa?
-- Sau quay, đã tính lại nút con trước nút gốc mới chưa?
-- Trường nào có thể dừng lan truyền sớm và điều kiện dừng đã được chứng minh chưa?
-- Có phân biệt quy trình cập nhật của AVL với Red-Black không?
-- Bộ nhớ của metadata trên tất cả `n` nút đã được tính chưa?
+Ta tính lại nút 30 trước. Trong cấu trúc sau quay, con trái của 30 là cây con trung gian \(B\), ở ví dụ này rỗng; con phải là 40. Do đó:
 
-Cây cân bằng giới hạn số nút cần đi qua khi chèn, xóa hoặc tìm kiếm ở mức `O(log n)`. Nếu mỗi trường phụ có thể tính lại trong `O(1)`, cập nhật metadata dọc đường đi cũng tốn `O(log n)`, còn mỗi phép quay chỉ cần sửa một số nút cố định. Phân tích chính xác phải đếm riêng đường đi, phép quay, số trường và chi phí tính lại; đó là cơ sở để đánh giá đúng lợi ích và chi phí của việc mở rộng cây tìm kiếm.
+\[
+size(30)=1+0+1=2.
+\]
+
+Tiếp theo tính lại gốc mới 20:
+
+\[
+size(20)=1+size(10)+size(30)=1+1+2=4.
+\]
+
+Chỉ hai nút trực tiếp tham gia quay được tính lại. Không cần đếm lại toàn bộ bốn nút trong cây.
+
+## 15. So sánh chi phí cập nhật ở AVL và cây đỏ-đen
+
+| Thành phần | AVL | Cây đỏ-đen |
+|---|---|---|
+| Chiều cao | \(O(\log n)\) | \(O(\log n)\) |
+| Cập nhật metadata trên đường đi | \(O(\log n)\) | \(O(\log n)\) |
+| Chèn: số phép quay đơn | \(O(1)\), tối đa hai | \(O(1)\), tối đa hai trong thuật toán chuẩn |
+| Xóa: số phép quay đơn | Có thể \(O(\log n)\) | \(O(1)\), tối đa ba trong thuật toán chuẩn |
+| Sửa màu hoặc hệ số cân bằng | Cập nhật chiều cao/balance factor trên đường đi | Có thể tái tô \(O(\log n)\) nút |
+| Metadata gộp \(O(1)\) | Tổng cập nhật \(O(\log n)\) | Tổng cập nhật \(O(\log n)\) |
+
+Số phép quay không phải toàn bộ chi phí cập nhật. Ngay cả khi chỉ có một phép quay, metadata như kích thước cây con vẫn có thể phải cập nhật trên nhiều tổ tiên.
+
+## 16. Tối ưu cập nhật khi giá trị không thay đổi
+
+Một số metadata có thể ngừng lan truyền sớm nếu giá trị tại nút không đổi sau khi cập nhật cây con.
+
+Ví dụ, nếu metadata là giá trị lớn nhất và ta chèn một khóa nhỏ hơn max hiện tại vào cây con trái, giá trị max của nút cha có thể không đổi. Khi biết chắc metadata của nút cha không đổi, một số trường phụ thuộc chỉ vào max có thể không cần tính tiếp ở các tổ tiên.
+
+Tuy nhiên:
+
+- Metadata khác như **size** vẫn thay đổi.
+- Một phép quay có thể làm thay đổi chiều cao hoặc quan hệ cây con.
+- Xóa phần tử đang giữ giá trị min/max có thể làm giá trị thay đổi và lan truyền lên cao.
+- Cận tốt nhất theo dữ liệu cụ thể không thay thế cận xấu nhất.
+
+Nếu có nhiều trường metadata, có thể mỗi trường có điểm dừng lan truyền khác nhau. Một cài đặt tối ưu cần theo dõi trường nào đã ổn định, thay vì dừng toàn bộ cập nhật chỉ vì một trường không đổi.
+
+## 17. Chi phí xây dựng cây và cập nhật từng phần tử
+
+Nếu xây cây bằng cách chèn tuần tự \(n\) phần tử vào cây cân bằng, mỗi lần chèn có thể cần \(O(\log n)\) thời gian để tìm vị trí và cập nhật metadata. Tổng cận trên:
+
+\[
+T_{\mathrm{build}}(n)=O(n\log n).
+\]
+
+Nếu dữ liệu đã được sắp xếp và có thể xây trực tiếp cây cân bằng từ mảng bằng cách chọn phần tử giữa làm gốc đệ quy, mỗi nút chỉ được tạo và tính metadata một lần. Khi đó:
+
+\[
+T_{\mathrm{build}}(n)=O(n).
+\]
+
+Hai cách có cùng số nút cuối cùng nhưng số lần cập nhật metadata khác nhau. Cách xây trực tiếp cần biết trước thứ tự và có thể truy cập dữ liệu theo chỉ số; nó không áp dụng tự động cho luồng dữ liệu đến từng phần tử.
+
+## 18. Phân tích tổng chi phí của một chuỗi thao tác
+
+Giả sử thực hiện \(m\) thao tác chèn/xóa trên cây, và sau thao tác thứ \(j\), cây có \(n_j\) nút. Nếu mỗi thao tác cập nhật metadata trong \(O(\log n_j)\), tổng thời gian metadata là:
+
+\[
+T_{\mathrm{metadata}}
+=O\left(\sum_{j=1}^{m}\log(n_j+1)\right).
+\]
+
+Nếu kích thước cây luôn không vượt \(N\), ta có:
+
+\[
+T_{\mathrm{metadata}}=O(m\log(N+1)).
+\]
+
+Đây là tổng cận xấu nhất theo kích thước lớn nhất. Nếu kích thước cây thay đổi mạnh, biểu thức tổng theo từng \(n_j\) mô tả chính xác hơn.
+
+Với một chuỗi thao tác, có thể tách:
+
+- Chi phí tìm vị trí.
+- Chi phí sửa liên kết.
+- Chi phí cân bằng: quay, tái tô hoặc cập nhật balance factor.
+- Chi phí cập nhật metadata.
+- Chi phí giải phóng nút hoặc cấp phát nút mới.
+
+Không cộng cùng một phép tính hai lần nếu nó đã nằm trong hàm tính lại metadata hoặc thao tác quay. Nhưng cũng không được bỏ sót công việc lan truyền lên tổ tiên.
+
+## 19. Khi nào cập nhật metadata có thể trở thành nút thắt?
+
+Metadata có thể làm chi phí lớn trong các trường hợp:
+
+- Một trường phụ lưu danh sách hoặc tập lớn và phải sao chép khi cây thay đổi.
+- Mỗi lần tính lại phải truy vấn một cấu trúc dữ liệu phụ có chi phí \(O(\log n)\).
+- Một nút lưu nhiều thống kê với số trường tăng theo kích thước đầu vào.
+- Phép quay kích hoạt một phép tái tính toàn bộ cây con thay vì chỉ các nút bị ảnh hưởng.
+- Nhiều luồng cập nhật cùng nút cha, tạo tranh chấp khóa hoặc cần đồng bộ.
+
+Nếu chi phí kết hợp metadata tại một nút là \(c(n)\), cận đường đi trở thành:
+
+\[
+O(h\cdot c(n)).
+\]
+
+Với \(h=O(\log n)\), nếu \(c(n)=O(\log n)\), tổng có thể là \(O(\log^2 n)\). Nếu \(c(n)=O(size(v))\), cận có thể lên đến tuyến tính.
+
+Vì vậy, khi thiết kế cây tăng cường, hãy đánh giá công thức metadata trước khi chọn cấu trúc cân bằng. Một truy vấn nhanh không hữu ích nếu chi phí duy trì metadata làm thao tác cập nhật quá đắt.
+
+## 20. Quy trình phân tích số lần cập nhật thông tin phụ
+
+Khi gặp một cây cân bằng có metadata, hãy thực hiện:
+
+1. **Liệt kê trường phụ.** Nêu từng giá trị lưu tại nút và mục đích truy vấn.
+2. **Viết công thức tính lại.** Xác định metadata phụ thuộc vào khóa và hai cây con như thế nào.
+3. **Tính chi phí một lần tính lại.** Có thật sự \(O(1)\) hay phải duyệt dữ liệu?
+4. **Xác định chiều cao.** Dùng bảo đảm cân bằng của AVL, đỏ-đen hoặc cấu trúc đang xét.
+5. **Đếm đường đi cập nhật.** Chèn/xóa làm thay đổi các tổ tiên nào?
+6. **Đếm phép quay.** Bao nhiêu nút trực tiếp bị thay đổi trong mỗi phép quay?
+7. **Cập nhật theo thứ tự đúng.** Tính nút thấp hơn trước rồi đến gốc mới.
+8. **Đếm trường được ghi.** Phân biệt số nút, số trường và số byte.
+9. **Tách chi phí cân bằng và metadata.** Quay, tái tô và tính lại metadata là các loại công việc khác nhau.
+10. **Phân tích chuỗi thao tác.** Cộng chi phí theo kích thước cây ở từng thời điểm.
+11. **Kiểm tra bất biến.** Chứng minh metadata đúng trước và sau chèn, xóa, quay.
+12. **Xem xét bộ nhớ.** Mỗi trường phụ làm tăng dung lượng nút và ảnh hưởng cache.
+
+## 21. Những lỗi thường gặp
+
+| Lỗi | Vì sao sai | Cách sửa |
+|---|---|---|
+| Chỉ đếm số phép quay | Bỏ qua cập nhật metadata trên đường đi | Đếm cả tổ tiên và nút quay |
+| Thấy cây cân bằng nên kết luận mọi cập nhật là \(O(\log n)\) | Một lần tính lại metadata có thể tốn hơn \(O(1)\) | Phân tích chi phí tính lại |
+| Nghĩ phép quay phải tính lại cả cây con | Chỉ một số nút trực tiếp đổi quan hệ cha-con | Tính lại các nút bị ảnh hưởng theo thứ tự dưới lên |
+| Cập nhật gốc mới trước nút thấp hơn | Metadata của con có thể còn cũ | Tính nút thấp trước |
+| Cho rằng chèn AVL chỉ có \(O(1)\) lần cập nhật metadata | Tổ tiên trên đường đi vẫn cần cập nhật size/sum | Tách số phép quay khỏi số lần cập nhật đường đi |
+| Bỏ qua chi phí tái tô cây đỏ-đen | Tái tô có thể lan truyền qua \(O(\log n)\) mức | Đếm bước sửa màu riêng |
+| Coi số trường phụ luôn là hằng số | Metadata có thể tăng theo tham số khác | Giữ số trường \(k\) trong biểu thức |
+| Dừng lan truyền vì một trường không đổi | Trường khác vẫn có thể thay đổi | Theo dõi điểm dừng riêng cho từng metadata |
+| Dùng metadata không có công thức gộp rẻ | Có thể phải quét hoặc sao chép cây con lớn | Chọn summary có chi phí kết hợp phù hợp |
+
+## 22. Bài tập tự kiểm tra
+
+### Bài 1
+
+Một cây AVL có \(n\) nút và lưu kích thước cây con tại mỗi nút. Một phép chèn làm thay đổi kích thước của các tổ tiên trên đường đi. Có tối đa bao nhiêu nút cần cập nhật theo bậc tiệm cận?
+
+**Đáp án:** \(O(\log n)\), vì chiều cao AVL là \(O(\log n)\) và chỉ các tổ tiên trên đường đi bị ảnh hưởng.
+
+### Bài 2
+
+Với công thức \(size(v)=1+size(left)+size(right)\), chi phí tính lại kích thước tại một nút là bao nhiêu?
+
+**Đáp án:** \(O(1)\), vì chỉ cần hai phép đọc kích thước con, một phép cộng và một phép ghi.
+
+### Bài 3
+
+Sau phép quay trái, vì sao phải cập nhật nút \(x\) trước nút \(y\)?
+
+**Đáp án:** Vì \(y\) trở thành gốc mới và cây con trái của \(y\) là nút \(x\). Metadata của \(y\) phụ thuộc metadata mới của \(x\), nên phải tính \(x\) trước.
+
+### Bài 4
+
+Một cây cân bằng có chiều cao \(O(\log n)\), mỗi nút lưu \(k\) trường metadata, mỗi trường tính trong \(O(1)\). Cận cập nhật metadata trên một đường đi là gì?
+
+**Đáp án:** \(O(k\log n)\). Nếu \(k\) là hằng số, cận rút gọn thành \(O(\log n)\).
+
+### Bài 5
+
+Vì sao số phép quay hằng số trong thao tác chèn cây đỏ-đen không có nghĩa tổng công việc cập nhật là \(O(1)\)?
+
+**Đáp án:** Vì thuật toán vẫn có thể đi qua và tái tô hoặc cập nhật metadata trên \(O(\log n)\) tổ tiên. Số phép quay chỉ là một thành phần của tổng chi phí.
+
+### Bài 6
+
+Nếu việc tính lại metadata tại một nút phải trộn hai danh sách đã sắp xếp có tổng cộng \(s\) phần tử, cận thời gian cập nhật tại nút đó có thể là bao nhiêu?
+
+**Đáp án:** \(O(s)\). Khi đó không thể nhân đơn giản số nút trên đường đi với \(O(1)\); phải cộng chi phí theo kích thước cây con.
+
+### Bài 7
+
+Một chuỗi có \(m\) thao tác cập nhật trên cây, kích thước luôn không vượt \(N\). Nếu mỗi thao tác cần \(O(\log N)\) lần tính lại metadata, tổng chi phí là gì?
+
+**Đáp án:** \(O(m\log(N+1))\).
+
+## 23. Kết luận
+
+Cây cân bằng giữ chiều cao \(O(\log n)\), nhưng chi phí cập nhật thông tin phụ còn phụ thuộc số trường metadata và chi phí tính lại từng trường. Khi chèn hoặc xóa, các tổ tiên trên đường đi có thể cần được cập nhật; khi quay, chỉ một số nút trực tiếp bị ảnh hưởng cần tính lại theo thứ tự từ dưới lên.
+
+Nếu mỗi nút lưu một số hằng trường metadata và mỗi trường được tính từ khóa cùng thông tin của hai cây con trong \(O(1)\), tổng số lần cập nhật trên một thao tác vẫn là \(O(\log n)\), kể cả khi việc cân bằng cần nhiều bước trên đường đi. Số phép quay không đại diện cho toàn bộ số lần cập nhật. Hãy phân tích riêng đường đi, phép quay, tái tô, số trường được ghi và chi phí kết hợp metadata; đó là cách đánh giá đúng chi phí của cây cân bằng được tăng cường.

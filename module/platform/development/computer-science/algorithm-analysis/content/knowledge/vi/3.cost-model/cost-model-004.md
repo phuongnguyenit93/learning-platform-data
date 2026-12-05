@@ -1,249 +1,460 @@
 # Chi phí đơn vị và khi nào giả định hằng số không còn phù hợp
 
-Phân tích độ phức tạp thường đếm số phép toán cơ bản và giả định mỗi phép toán có chi phí hằng số. Giả định này giúp ta tập trung vào cách số bước tăng theo kích thước đầu vào, nhưng nó chỉ chính xác trong một mô hình tính toán đã xác định. Một phép cộng hai số nguyên có độ dài cố định có thể được xem là một thao tác đơn vị; phép cộng hai số nguyên hàng triệu bit thì không thể được xem như cùng một lượng công việc.
+*Chương: Mô hình tính chi phí*
 
-Vì vậy, trước khi đếm phép toán, cần xác định **đơn vị chi phí**: thao tác nào được tính là một bước, dữ liệu có kích thước ra sao, và tài nguyên nào đang được đo. Khi dữ liệu lớn, toán hạng có độ dài biến đổi, hoặc dữ liệu phải đi qua các tầng lưu trữ và mạng, mô hình đơn vị đơn giản có thể che khuất phần chi phí chi phối thời gian thực hiện.
+Khi phân tích một thuật toán, ta thường nói một phép cộng, một phép so sánh hoặc một lần truy cập mảng có chi phí \(O(1)\). Cách đơn giản hóa này rất hữu ích: nó cho phép đếm số thao tác thay vì phải mô phỏng từng chu kỳ của bộ xử lý. Tuy nhiên, một thao tác chỉ có thể được xem là hằng số khi mô hình tính toán và kích thước dữ liệu bảo đảm chi phí của nó không tăng theo đầu vào.
 
-## 1. Mô hình chi phí đơn vị
+Nếu một phép toán xử lý số nguyên có hàng triệu bit, so sánh hai chuỗi dài, đọc một khối dữ liệu từ đĩa hoặc gửi một thông điệp lớn qua mạng, chi phí của thao tác phụ thuộc vào lượng dữ liệu liên quan. Khi ấy, coi mỗi thao tác là một đơn vị hằng số có thể làm sai kết luận về tốc độ tăng trưởng của thuật toán.
 
-Trong mô hình chi phí đơn vị (unit-cost model), mỗi thao tác cơ bản được quy ước có chi phí bằng một đơn vị, bất kể giá trị cụ thể của toán hạng. Các thao tác thường được xem là cơ bản gồm:
+Bài học này thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module đánh giá tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, khấu hao và xác suất; đồng thời xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Hiểu rõ chi phí đơn vị giúp chọn mô hình phù hợp trước khi đếm thao tác và so sánh các giải pháp theo quy mô đầu vào.
+
+## 1. Chi phí đơn vị là gì?
+
+**Chi phí đơn vị** (unit cost) là quy ước gán một đơn vị chi phí cho mỗi thao tác nguyên thủy được mô hình coi là có thời gian hằng số. Ví dụ, trong một mô hình cơ bản, các thao tác sau có thể được tính là một đơn vị:
 
 - Gán một giá trị vào biến.
-- Cộng, trừ hoặc so sánh các số có kích thước cố định.
-- Đọc hoặc ghi một ô mảng bằng chỉ số.
-- Rẽ nhánh theo một điều kiện.
-- Truy cập một trường dữ liệu có kích thước cố định.
+- Cộng, trừ hoặc so sánh hai số nguyên nằm trong một từ máy.
+- Đọc hoặc ghi một phần tử mảng qua chỉ số hợp lệ.
+- Thực hiện một phép kiểm tra điều kiện đơn giản.
+- Tính địa chỉ của một phần tử trong mảng có phần tử kích thước cố định.
 
-Nếu thuật toán thực hiện \(k(n)\) thao tác cơ bản trên đầu vào kích thước \(n\), chi phí của thuật toán trong mô hình này là:
-
-\[
-T(n)=\sum_{i=1}^{k(n)}1=k(n)
-\]
-
-Ví dụ, vòng lặp sau thực hiện một phép cộng và một phép gán cho mỗi lần lặp:
-
-    sum = 0
-    for i = 1 to n:
-        sum = sum + a[i]
-
-Nếu truy cập phần tử mảng theo chỉ số, phép cộng và phép gán đều có chi phí đơn vị, thời gian chạy là \(\Theta(n)\). Nếu chỉ xét số lần truy cập mảng, thuật toán cũng đọc đúng \(n\) phần tử.
-
-“Hằng số” ở đây có nghĩa là chi phí không tăng theo tham số kích thước đầu vào trong mô hình đã chọn. Nó không có nghĩa mỗi thao tác trên phần cứng luôn mất đúng cùng một số nano giây. Bộ nhớ đệm, phân nhánh, tải hệ thống, trình biên dịch và nhiều yếu tố khác có thể làm thời gian thực tế thay đổi.
-
-## 2. Mô hình RAM và giới hạn của thao tác hằng số
-
-Mô hình RAM (Random Access Machine) trừu tượng hóa máy tính thành bộ xử lý thao tác trên các từ nhớ. Trong mô hình RAM đơn giản, một số phép toán trên từ máy và truy cập một ô nhớ được tính là \(O(1)\). Mô hình này hữu ích khi dữ liệu và kết quả trung gian nằm trong các từ có độ dài cố định hoặc được giả định đủ lớn cho các giá trị đang xét.
-
-Một phiên bản thường dùng trong phân tích thuật toán là word-RAM. Gọi \(w\) là số bit trong một từ máy. Nếu \(w=\Theta(\log n)\), một từ có thể chứa chỉ số của \(O(n)\) phần tử hoặc một số nguyên có giá trị đa thức theo \(n\). Các thao tác được mô hình hóa trên một từ như đọc, ghi, so sánh, phép toán bit và thường cả phép cộng có thể được tính \(O(1)\), tùy tập thao tác mà mô hình quy định.
-
-Giả định này có phạm vi:
-
-- Một toán hạng phải vừa trong số từ mà mô hình cho phép thao tác.
-- Chỉ số truy cập phải biểu diễn được bằng từ máy.
-- Kết quả trung gian không được âm thầm tăng lên thành số lượng bit tùy ý mà vẫn tính như một thao tác.
-- Cần nêu rõ mô hình có tính phép nhân, chia, dịch bit hoặc phép toán số học nào là thao tác đơn vị.
-
-Khi dùng word-RAM, hãy nêu rõ độ rộng từ hoặc giả định rằng các số đang xử lý vừa trong một từ. Nếu số nguyên có thể dài tùy ý, cần tính thêm chi phí theo số bit của chúng.
-
-## 3. Khi toán hạng có độ dài biến đổi
-
-Một phép toán số học trên số nguyên lớn không nhất thiết có chi phí hằng số. Gọi \(b\) là số bit cần để biểu diễn một toán hạng. Khi \(b\) tăng theo kích thước đầu vào, chi phí xử lý số đó cũng có thể tăng.
-
-### Cộng và so sánh số nguyên lớn
-
-Để cộng hai số nguyên không âm có tối đa \(b\) bit, thuật toán cộng nhị phân phải xử lý các bit từ thấp lên cao và truyền bit nhớ. Vì vậy, phép cộng có chi phí \(O(b)\). So sánh hai số nguyên lớn có thể cần kiểm tra độ dài rồi lần lượt so sánh các bit; trong trường hợp xấu nhất, chi phí cũng là \(O(b)\).
-
-Nếu hai toán hạng có độ dài lần lượt là \(b_1\) và \(b_2\), có thể viết cận cộng tổng quát là \(O(\max(b_1,b_2))\).
-
-### Nhân số nguyên lớn
-
-Với cách nhân phổ thông theo từng chữ số nhị phân, nhân hai số \(b\) bit cần \(O(b^2)\) thao tác bit. Các thuật toán nhân nhanh có thể cải thiện tốc độ tăng trưởng; vì vậy trong phân tích tổng quát, đôi khi ký hiệu \(M(b)\) để chỉ chi phí nhân hai số \(b\) bit bằng thuật toán đang xét.
-
-Điểm quan trọng là một phép nhân số nguyên lớn không thể tự động tính là \(O(1)\). Nếu thuật toán thực hiện \(n\) phép nhân và mỗi phép nhân xử lý số có \(b(n)\) bit, phần chi phí số học có thể là \(O(n\,M(b(n)))\), thay vì chỉ \(O(n)\).
-
-### Ví dụ: tính tổng các số rất lớn
-
-Giả sử có \(n\) số nguyên, mỗi số dài tối đa \(b\) bit. Tổng của chúng có thể cần đến \(b+\lceil\log_2 n\rceil\) bit. Cộng tuần tự cần \(n-1\) phép cộng; mỗi phép cộng xử lý tối đa \(O(b+\log n)\) bit, nên cận tổng quát là \(O(n(b+\log n))\) thao tác bit. Khi \(b=\Omega(\log n)\), cận này rút gọn thành \(O(nb)\). Nếu chỉ đếm số phép cộng như thao tác đơn vị, kết quả là \(O(n)\), nhưng kết quả này bỏ qua độ dài của toán hạng.
-
-Hai kết quả không mâu thuẫn. Chúng trả lời hai câu hỏi theo hai mô hình khác nhau:
-
-| Mô hình | Đơn vị được đếm | Cận cho ví dụ |
-|---|---|---:|
-| Chi phí đơn vị | Số phép cộng số nguyên | \(O(n)\) |
-| Chi phí bit | Số thao tác trên bit | \(O(n(b+\log n))\) |
-
-Nếu độ dài \(b\) bị chặn bởi hằng số, hai cách phân tích chỉ khác nhau ở một hệ số hằng số. Nếu \(b\) tăng theo \(n\), bỏ qua \(b\) có thể làm sai bậc tăng trưởng.
-
-## 4. Đầu vào có cấu trúc phức tạp hơn một tham số
-
-Không phải mọi đầu vào đều được mô tả đầy đủ bằng một số \(n\). Một thuật toán có thể xử lý \(n\) phần tử, mỗi phần tử là một chuỗi dài tối đa \(L\), hoặc một đồ thị có \(V\) đỉnh và \(E\) cạnh. Khi đó, cần dùng các tham số phản ánh kích thước thực sự của dữ liệu.
-
-### Chuỗi ký tự
-
-So sánh hai chuỗi có thể dừng ngay tại ký tự khác nhau đầu tiên. Tuy nhiên, trong trường hợp xấu nhất, hai chuỗi giống nhau hoặc chỉ khác ở ký tự cuối, nên cần đọc đến \(L\) ký tự. Vì vậy, phép so sánh chuỗi dài \(L\) có chi phí \(O(L)\), chứ không phải luôn là \(O(1)\).
-
-Nếu sắp xếp \(n\) chuỗi, số lần so sánh có thể là \(O(n\log n)\), nhưng mỗi lần so sánh còn có chi phí phụ thuộc độ dài chuỗi. Với độ dài tối đa \(L\), một cận đơn giản là \(O(nL\log n)\). Cận thực tế phụ thuộc phân bố độ dài, tiền tố chung và cách triển khai thuật toán sắp xếp.
-
-Tương tự, tính mã băm (hash) của một chuỗi thường phải đọc toàn bộ chuỗi, nên tốn \(O(L)\). Tra cứu bảng băm có thể có số lần dò kỳ vọng \(O(1)\) theo mô hình phù hợp, nhưng chi phí tính mã băm và so sánh khóa vẫn phụ thuộc kích thước khóa.
-
-### Đồ thị
-
-Với đồ thị biểu diễn bằng danh sách kề, duyệt BFS hoặc DFS có thời gian \(O(V+E)\), vì thuật toán xử lý các đỉnh và cạnh theo số lượng của chúng. Chỉ dùng \(V\) làm tham số sẽ không mô tả đủ chi phí khi số cạnh thay đổi đáng kể.
-
-Nếu nhãn đỉnh là số nguyên lớn hoặc mỗi cạnh mang một chuỗi nhãn dài, việc đọc và so sánh nhãn còn tạo ra chi phí theo số bit hoặc độ dài chuỗi. Khi đó, \(O(V+E)\) thường mô tả số thao tác trên cấu trúc đồ thị trong giả định nhãn có kích thước cố định; cần bổ sung chi phí xử lý nhãn nếu giả định này không đúng.
-
-### Dữ liệu có kích thước khác nhau
-
-Với một tập bản ghi, có thể cần phân biệt:
-
-- \(n\): số lượng bản ghi.
-- \(L_i\): độ dài của bản ghi thứ \(i\).
-- \(N=\sum_{i=1}^{n}L_i\): tổng số ký tự hoặc byte của dữ liệu.
-- \(B\): kích thước một khối truyền hoặc đọc.
-
-Một thao tác quét toàn bộ dữ liệu thường tốn \(O(N)\) thời gian theo số ký tự/byte, dù số bản ghi chỉ là \(n\). Mô hình hóa đầu vào bằng tổng kích thước dữ liệu giúp tránh đánh giá thấp chi phí đọc, phân tích cú pháp và sao chép.
-
-## 5. Khi dữ liệu không nằm vừa trong bộ nhớ chính
-
-Mô hình RAM thường giả định truy cập bộ nhớ có chi phí đơn vị. Máy tính thực tế có nhiều tầng lưu trữ: thanh ghi, cache, RAM, SSD hoặc ổ đĩa mạng. Khi dữ liệu lớn hơn RAM, thuật toán phải chuyển các khối dữ liệu giữa bộ nhớ chính và thiết bị lưu trữ. Số lần chuyển khối có thể chi phối hiệu năng.
-
-### Mô hình I/O hoặc external-memory
-
-Trong mô hình I/O, gọi:
-
-- \(M\) là dung lượng bộ nhớ chính có thể giữ dữ liệu đang xử lý.
-- \(B\) là số phần tử trong một khối được đọc hoặc ghi trong một lần I/O.
-- \(N\) là số phần tử của dữ liệu.
-
-Một lần chuyển một khối giữa bộ nhớ chính và lưu trữ ngoài được tính là một phép I/O. Thuật toán được đánh giá theo số phép I/O, bên cạnh hoặc thay cho số phép toán CPU.
-
-Nếu chỉ quét tuần tự \(N\) phần tử, số khối cần đọc xấp xỉ:
+Nếu thuật toán thực hiện \(k(n)\) thao tác nguyên thủy và mỗi thao tác được tính một đơn vị, tổng chi phí là:
 
 \[
-\Theta\left(\left\lceil\frac{N}{B}\right\rceil\right)
-=\Theta(N/B)
+T(n)=k(n)
 \]
 
-Vì một lần đọc có thể lấy về cả khối, quét tuần tự có thể hiệu quả hơn nhiều lần truy cập rời rạc dù cả hai cùng chạm đến \(N\) phần tử.
-
-Sắp xếp dữ liệu ngoài bộ nhớ thường cần nhiều lượt đọc ghi. Với mô hình external-memory tiêu chuẩn và các giả định phù hợp, số I/O của sắp xếp so sánh tối ưu có dạng:
+Nếu mỗi loại thao tác có một trọng số cố định khác nhau, ta có mô hình chi phí có trọng số:
 
 \[
-\Theta\left(\frac{N}{B}\log_{M/B}\frac{N}{B}\right)
+T(n)=\sum_{i=1}^{m} c_i\,k_i(n)
 \]
 
-Biểu thức trên mô tả số lần chuyển khối theo mô hình, không phải số phép so sánh CPU. Nó cho thấy kích thước bộ nhớ \(M\) và khối \(B\) ảnh hưởng đến thiết kế thuật toán.
+Trong đó \(k_i(n)\) là số lần thao tác loại \(i\) được thực hiện và \(c_i\) là chi phí cố định của loại thao tác đó. Khi các \(c_i\) không phụ thuộc \(n\), việc rút gọn tiệm cận thường vẫn dựa trên số lần thao tác tăng nhanh nhất.
 
-### Cache và truy cập không tuần tự
-
-Ngay cả khi toàn bộ dữ liệu vừa trong RAM, thứ tự truy cập vẫn có thể ảnh hưởng mạnh đến số cache miss. Duyệt mảng liên tiếp thường tận dụng tính cục bộ không gian: một lần nạp cache line mang theo các phần tử lân cận. Truy cập theo con trỏ ngẫu nhiên có thể khiến mỗi lần đọc phải chờ một cache line khác.
-
-Do đó, hai thuật toán có cùng số phép toán tiệm cận có thể có thời gian thực nghiệm rất khác nhau. Phân tích cache-aware hoặc cache-oblivious bổ sung cách nhìn về luồng dữ liệu và số lần truy cập các tầng nhớ.
-
-## 6. Chi phí truyền thông trong hệ thống phân tán
-
-Trong thuật toán phân tán, một thao tác gửi thông điệp không có chi phí cố định độc lập với kích thước thông điệp và trạng thái mạng. Một mô hình đơn giản thường tách:
-
-- \(\alpha\): độ trễ khởi tạo hoặc chi phí cố định cho một thông điệp.
-- \(\beta\): chi phí truyền mỗi byte hoặc mỗi đơn vị dữ liệu.
-- \(m\): kích thước thông điệp.
-
-Chi phí truyền một thông điệp có thể được mô hình hóa là:
+Ví dụ, một vòng lặp thực hiện \(n\) lần, mỗi lần có một phép đọc mảng, một phép cộng và một phép tăng biến đếm. Nếu ba thao tác đều có chi phí hằng số, tổng thời gian có dạng:
 
 \[
-T_{\text{message}}=\alpha+\beta m
+T(n)=c_0+n(c_1+c_2+c_3)=\Theta(n)
 \]
 
-Nếu một thuật toán gửi \(q\) thông điệp có kích thước lần lượt \(m_1,\ldots,m_q\), tổng chi phí truyền thông theo mô hình này là:
+Các hằng số \(c_i\) có thể khác nhau trên phần cứng thực tế. Ký pháp tiệm cận bỏ qua các hệ số cố định để mô tả xu hướng tăng khi \(n\) lớn.
+
+## 2. Mô hình tính toán quyết định thao tác nào là hằng số
+
+Không có danh sách thao tác hằng số đúng cho mọi mô hình. Một phép toán có thể là \(O(1)\) trong mô hình này nhưng cần \(O(n)\) trong mô hình khác vì mô hình dùng đơn vị đo hoặc giả thiết khác nhau.
+
+### 2.1. Mô hình RAM với từ máy cố định
+
+Trong mô hình RAM (Random Access Machine) thường dùng khi học phân tích thuật toán, máy có một tập từ nhớ. Một từ chứa được một số nguyên hoặc địa chỉ trong phạm vi đang xét. Các phép toán cơ bản trên một số cố định từ máy được giả định có chi phí hằng số.
+
+Giả sử từ máy có \(w\) bit. Nếu các giá trị và địa chỉ được xử lý đều nằm trong phạm vi có thể biểu diễn bằng một số cố định từ, mô hình có thể xem các phép cộng, so sánh, gán và truy cập mảng là \(O(1)\). Một mảng gồm \(n\) phần tử kích thước cố định vì thế có thể được truy cập ngẫu nhiên trong thời gian hằng số theo mô hình này.
+
+Đây là mô hình phù hợp với nhiều thuật toán xử lý số nguyên 32 bit hoặc 64 bit, chỉ số mảng và cấu trúc dữ liệu có kích thước phần tử cố định.
+
+### 2.2. Mô hình chi phí theo bit
+
+Nếu đầu vào có thể chứa số nguyên với số bit tăng theo kích thước bài toán, ta cần đếm chi phí theo số bit. Trong mô hình này, đọc, so sánh hoặc cộng một số có \(b\) bit có thể cần thời gian phụ thuộc \(b\).
+
+Ví dụ:
+
+- Cộng hai số nguyên \(b\) bit bằng thuật toán thông thường cần \(O(b)\) thời gian.
+- So sánh hai số nguyên \(b\) bit trong trường hợp xấu nhất cần \(O(b)\) thời gian, vì có thể phải xét nhiều bit trước khi xác định số nào lớn hơn.
+- Nhân hai số \(b\) bit bằng phương pháp nhân phổ thông cần \(O(b^2)\) phép toán bit; các thuật toán nhân nhanh có thể đạt cận tốt hơn.
+
+Vì vậy, nếu kích thước dữ liệu được đo bằng số bit, không thể mặc nhiên tính một phép toán số học trên số nguyên tùy ý là \(O(1)\).
+
+### 2.3. Mô hình bộ nhớ ngoài và I/O
+
+Khi dữ liệu lớn hơn RAM, chi phí đọc và ghi khối dữ liệu có thể chi phối thời gian chạy. Mô hình bộ nhớ ngoài thường dùng:
+
+- \(N\): số phần tử hoặc lượng dữ liệu cần xử lý.
+- \(M\): dung lượng bộ nhớ trong có thể dùng.
+- \(B\): số phần tử hoặc byte được truyền trong một khối I/O.
+
+Một lần đọc một khối có thể được tính là một phép truyền khối, dù khối đó chứa nhiều phần tử. Khi đó, chi phí không chỉ là số phép toán CPU mà còn là số lần truyền khối giữa bộ nhớ trong và bộ nhớ ngoài.
+
+Mô hình RAM, mô hình bit và mô hình I/O trả lời các câu hỏi khác nhau. Khi nêu độ phức tạp, cần nói rõ đang đếm thao tác nào và kích thước đầu vào được đo ra sao.
+
+## 3. Đếm thao tác trong mô hình chi phí đơn vị
+
+Để phân tích thời gian, trước hết hãy xác định thao tác nào được tính là nguyên thủy trong mô hình đã chọn. Sau đó đếm số lần thực hiện theo kích thước đầu vào.
+
+### 3.1. Ví dụ: tính tổng mảng số nguyên cố định
+
+~~~python
+def tinh_tong(a):
+    tong = 0
+    for i in range(len(a)):
+        tong = tong + a[i]
+    return tong
+~~~
+
+Giả sử mảng có \(n\) số nguyên máy và mô hình xem phép đọc phần tử, phép cộng, phép gán, so sánh chỉ số và tăng chỉ số là chi phí hằng số.
+
+- Khởi tạo biến tổng: một số cố định thao tác.
+- Khởi tạo chỉ số: một số cố định thao tác.
+- Thân vòng lặp: thực hiện \(n\) lần.
+- Kiểm tra điều kiện vòng lặp: thực hiện \(n+1\) lần.
+- Trả kết quả: một số cố định thao tác.
+
+Do đó, có thể biểu diễn:
 
 \[
-T_{\text{comm}}=q\alpha+\beta\sum_{i=1}^{q}m_i
+T(n)=c_0+c_1n+c_2(n+1)=\Theta(n)
 \]
 
-Mô hình này vẫn là một phép xấp xỉ: độ trễ có thể thay đổi do tắc nghẽn, định tuyến, cạnh tranh băng thông và lỗi truyền. Tuy nhiên, tách số thông điệp khỏi tổng lượng dữ liệu giúp thấy vì sao nhiều thông điệp nhỏ có thể tốn thời gian hơn một vài thông điệp lớn có cùng tổng kích thước.
+Nếu chuyển sang mô hình số nguyên tùy ý, chi phí phép cộng có thể tăng theo độ dài bit của biến tổng. Khi đó, cần phân tích lại thao tác cộng thay vì giữ nguyên kết luận từ mô hình từ máy.
 
-Khi phân tích thuật toán song song hoặc phân tán, cần xem xét ít nhất tổng công việc tính toán, thời gian trên mỗi bộ xử lý, lượng dữ liệu trao đổi và số lượt đồng bộ. Chỉ đếm phép toán CPU có thể bỏ sót phần chi phí chi phối.
+### 3.2. Ví dụ: hai vòng lặp lồng nhau
 
-## 7. Mô hình chi phí có trọng số
+~~~python
+def cap_nhat_ma_tran(n):
+    for i in range(n):
+        for j in range(n):
+            xu_ly_o(i, j)
+~~~
 
-Không phải mọi thao tác đều có cùng mức chi phí. Trong mô hình có trọng số (weighted-cost model), mỗi loại thao tác \(i\) được gán chi phí \(c_i\), và thuật toán thực hiện thao tác đó \(k_i(n)\) lần. Tổng chi phí được tính:
+Nếu mỗi lần gọi hàm xử lý một ô có chi phí hằng số và hai vòng lặp đều chạy đủ \(n\) lần, thao tác xử lý ô được thực hiện \(n^2\) lần. Chi phí là:
 
 \[
-T(n)=\sum_i c_i\,k_i(n)
+T(n)=c_0+c_1n+c_2n^2=\Theta(n^2)
 \]
 
-Ví dụ, trong một thuật toán xử lý dữ liệu, có thể gán trọng số riêng cho:
+Kết luận này phụ thuộc vào giả thiết **xu_ly_o** có chi phí \(O(1)\). Nếu hàm đó so sánh hai chuỗi dài \(L\), hoặc tìm kiếm tuyến tính trong danh sách \(n\) phần tử, chi phí thân vòng lặp không còn hằng số. Khi ấy, tổng thời gian phải nhân thêm chi phí của thao tác bên trong.
 
-- Phép tính số học.
-- Truy cập bộ nhớ.
-- Đọc hoặc ghi khối dữ liệu.
-- So sánh chuỗi.
-- Gửi thông điệp và đồng bộ.
+### 3.3. Ví dụ: vòng lặp gọi phép xử lý có kích thước thay đổi
 
-Nếu các trọng số \(c_i\) là hằng số độc lập với \(n\), mô hình có trọng số thường cho cùng bậc tiệm cận với mô hình đơn vị khi số loại thao tác hữu hạn. Tuy nhiên, mô hình có trọng số giúp dự đoán tốt hơn khi một thao tác đắt hơn đáng kể so với thao tác khác.
+~~~python
+def dem_ky_tu(chuoi):
+    dem = 0
+    for ky_tu in chuoi:
+        if ky_tu == "a":
+            dem += 1
+    return dem
+~~~
 
-Nếu chi phí của một loại thao tác phụ thuộc kích thước toán hạng hoặc trạng thái hệ thống, \(c_i\) không còn là hằng số. Khi đó, phải thay \(c_i\) bằng hàm chi phí, ví dụ \(c_i(b)\) cho số bit \(b\), hoặc tách thao tác thành các bước nhỏ hơn.
+Nếu chuỗi có \(n\) ký tự và phép đọc một ký tự, so sánh ký tự, tăng biến đếm đều được coi là hằng số, thời gian là \(\Theta(n)\). Nếu mỗi lần lặp lại tính một biểu thức tạo bản sao toàn bộ chuỗi, chi phí có thể thành \(\Theta(n^2)\). Khi phân tích mã thực tế, cần biết ngữ nghĩa của từng thao tác trong ngôn ngữ và thư viện đang dùng.
 
-## 8. Ví dụ so sánh hai cách phân tích
+## 4. Khi phép toán số học không còn là hằng số
 
-Xét việc tìm một khóa trong danh sách \(n\) chuỗi, mỗi chuỗi dài tối đa \(L\). Thuật toán lần lượt so sánh khóa cần tìm với từng phần tử và dừng khi tìm thấy.
+Một giả định thường gặp là cộng, trừ, nhân và chia đều có chi phí \(O(1)\). Giả định này phù hợp khi toán hạng có kích thước cố định trong mô hình từ máy. Nó không phù hợp với số nguyên độ chính xác tùy ý hoặc số có độ dài tăng theo đầu vào.
 
-Trong mô hình coi một phép so sánh chuỗi là đơn vị, số lần so sánh tối đa là \(n\), nên ta viết \(O(n)\). Nhưng nếu chuỗi có thể dài \(L\), mỗi phép so sánh tốn \(O(L)\) trong trường hợp xấu nhất. Khi đó, chi phí theo số ký tự là:
+### 4.1. Cộng và so sánh số nguyên lớn
+
+Một số nguyên có \(b\) bit cần khoảng \(b\) bit để biểu diễn. Cộng hai số có độ dài tối đa \(b\) bit cần xử lý từ bit thấp đến bit cao và lan truyền số nhớ, nên thuật toán cộng thông thường có thời gian \(O(b)\).
+
+So sánh hai số nguyên lớn có thể dừng sớm nếu độ dài hoặc các bit cao khác nhau. Tuy nhiên, trong trường hợp xấu nhất, hai số có nhiều bit đầu giống nhau và phải xét đến \(O(b)\) bit. Vì vậy cận xấu nhất là \(O(b)\).
+
+Nếu cộng \(n\) số nguyên, mỗi số có tối đa \(b\) bit, tổng trung gian có thể cần đến \(b+\lceil\log_2 n\rceil\) bit. Với phép cộng thông thường, một cận đơn giản cho toàn bộ quá trình là:
 
 \[
-T(n,L)=O(nL)
+O\bigl(n(b+\log n)\bigr)
 \]
 
-Nếu các chuỗi có độ dài khác nhau \(L_1,\ldots,L_n\), một cận theo tổng độ dài là \(O(\sum_i L_i)\) cho việc so sánh với toàn bộ phần tử, cộng thêm chi phí đọc khóa truy vấn tùy cách cài đặt. Cận này mô tả dữ liệu thực tế sát hơn khi độ dài chuỗi chênh lệch lớn.
+Đây là cận theo số bit, giả sử biểu diễn số nguyên có độ dài tương ứng và không có giới hạn tràn số kiểu máy.
 
-| Câu hỏi | Mô hình phù hợp | Kết quả |
+### 4.2. Nhân số nguyên lớn
+
+Với hai số có \(b\) bit:
+
+- Nhân theo phương pháp phổ thông cần \(O(b^2)\) phép toán bit.
+- Các phương pháp chia để trị hoặc nhân nhanh có thể giảm số phép toán khi \(b\) rất lớn.
+
+Do đó, một vòng lặp thực hiện \(n\) phép nhân không nhất thiết có thời gian \(\Theta(n)\). Nếu mỗi phép nhân xử lý số có độ dài \(b(n)\), thời gian có dạng \(O(n\cdot M(b(n)))\), trong đó \(M(b)\) biểu diễn chi phí nhân hai số \(b\) bit theo thuật toán số học đang dùng.
+
+### 4.3. Lũy thừa và phép chia
+
+Tính lũy thừa có thể tạo ra kết quả ngày càng dài. Ngay cả khi thuật toán dùng lũy thừa nhanh với \(O(\log e)\) phép nhân để tính \(a^e\), mỗi phép nhân có chi phí phụ thuộc độ dài bit của các toán hạng. Đếm số phép nhân thôi chưa đủ để biết tổng thời gian theo mô hình bit.
+
+Tương tự, phép chia số nguyên lớn có chi phí phụ thuộc độ dài bit của số bị chia và số chia. Cần dùng mô hình số học phù hợp với kích thước toán hạng thay vì xem tất cả phép chia là một thao tác như nhau.
+
+## 5. Chuỗi và dữ liệu có độ dài thay đổi
+
+Chuỗi thường được xem là một đối tượng, nhưng nhiều thao tác trên chuỗi phải đọc hoặc tạo ra một số lượng ký tự phụ thuộc độ dài.
+
+| Thao tác | Chi phí thường gặp | Điều kiện hoặc giả thiết |
+|---|---:|---|
+| Lấy độ dài chuỗi | \(O(1)\) | Độ dài được lưu sẵn trong đối tượng |
+| Truy cập ký tự theo chỉ số | \(O(1)\) | Biểu diễn hỗ trợ truy cập ngẫu nhiên và ký tự có đơn vị lưu trữ cố định |
+| Duyệt toàn bộ chuỗi dài \(L\) | \(O(L)\) | Mỗi ký tự được xử lý trong thời gian hằng số |
+| Sao chép chuỗi dài \(L\) | \(O(L)\) | Phải ghi \(L\) ký tự vào vùng mới |
+| So sánh hai chuỗi dài tối đa \(L\) | \(O(L)\) | Cận xấu nhất khi phải xét gần hết ký tự |
+| Tính mã băm từ toàn bộ chuỗi | \(O(L)\) | Không có mã băm được lưu sẵn |
+
+Ví dụ, kiểm tra một chuỗi có bằng chuỗi khác hay không có thể dừng ngay ở ký tự đầu tiên khác nhau. Nhưng nếu hai chuỗi giống nhau hoặc chỉ khác ở cuối, thuật toán phải kiểm tra gần hết nội dung. Vì vậy, cận xấu nhất phụ thuộc \(L\).
+
+Nếu thuật toán sắp xếp \(n\) chuỗi có độ dài tối đa \(L\) bằng phép so sánh từ điển, số phép so sánh có thể là \(O(n\log n)\), nhưng mỗi phép so sánh có thể tốn \(O(L)\). Một cận đơn giản là \(O(nL\log n)\). Trong một số bài toán, có thể phân tích tinh hơn dựa trên tổng số ký tự được xét, nhưng không nên bỏ qua chi phí so sánh chuỗi.
+
+## 6. Truy cập mảng, danh sách và cấu trúc dữ liệu
+
+Không phải mọi thao tác trông giống nhau ở cấp độ mã nguồn đều có cùng chi phí.
+
+### 6.1. Truy cập mảng
+
+Trong mô hình RAM, nếu phần tử có kích thước cố định và địa chỉ được tính trực tiếp từ chỉ số, truy cập \(a[i]\) có chi phí \(O(1)\). Với mảng liên tục, địa chỉ phần tử thường được tính từ địa chỉ đầu, kích thước phần tử và chỉ số.
+
+Tuy nhiên, nếu một phần tử là một đối tượng có độ dài thay đổi, việc lấy tham chiếu đến đối tượng có thể \(O(1)\), còn đọc, giải mã hoặc sao chép toàn bộ nội dung đối tượng có thể tốn thời gian tỷ lệ với kích thước của nó.
+
+### 6.2. Danh sách liên kết
+
+Với danh sách liên kết đơn, muốn lấy phần tử ở vị trí thứ \(i\), ta phải đi qua các nút trước đó. Truy cập theo chỉ số có thể tốn \(O(i)\), và cận xấu nhất là \(O(n)\). Việc lấy phần tử đầu danh sách thường là \(O(1)\).
+
+Vì vậy, một vòng lặp dùng chỉ số trên mảng và một vòng lặp mô phỏng cùng cách truy cập trên danh sách liên kết có thể có chi phí khác nhau. Cần xác định cấu trúc dữ liệu thực tế.
+
+### 6.3. Bảng băm và cây tìm kiếm
+
+Tra cứu bảng băm thường được mô tả là \(O(1)\) kỳ vọng hoặc trung bình theo giả thiết phân phối băm phù hợp và tải bảng được kiểm soát. Nhưng:
+
+- Tính mã băm cho khóa có thể tốn thời gian tỷ lệ với độ dài khóa.
+- So sánh hai khóa có thể tốn thời gian tỷ lệ với kích thước khóa trong trường hợp xấu nhất.
+- Va chạm nhiều có thể làm thao tác tra cứu chậm hơn, thậm chí \(O(n)\) trong trường hợp xấu với một số cách triển khai.
+
+Với cây tìm kiếm cân bằng, số bước đi qua cây thường là \(O(\log n)\), nhưng mỗi phép so sánh khóa vẫn có thể phụ thuộc kích thước khóa. Nếu khóa là chuỗi dài \(L\), một cận đơn giản cho tìm kiếm là \(O(L\log n)\).
+
+## 7. Cấp phát, sao chép và thao tác thư viện
+
+Một lời gọi hàm thư viện có thể trông như một thao tác duy nhất trong mã nguồn, nhưng bên trong nó có thể thực hiện nhiều công việc.
+
+Ví dụ:
+
+- Nối hai chuỗi có thể phải cấp phát vùng mới và sao chép nội dung, nên chi phí phụ thuộc tổng độ dài chuỗi.
+- Sao chép một mảng có \(n\) phần tử cần \(O(n)\) thời gian nếu phải ghi từng phần tử.
+- Thêm phần tử vào mảng động thường có chi phí \(O(1)\) khấu hao trong một chuỗi thao tác, nhưng một lần mở rộng dung lượng có thể cần \(O(n)\) để cấp phát và sao chép.
+- Sắp xếp thư viện có thể dùng \(O(n\log n)\) phép so sánh, và chi phí mỗi phép so sánh còn phụ thuộc kiểu dữ liệu.
+- Phân tích cú pháp một tệp có \(N\) byte thường cần ít nhất \(O(N)\) thời gian để đọc hết dữ liệu; cấu trúc cú pháp tạo ra cũng cần bộ nhớ tương ứng.
+
+Khi đọc mã, đừng chỉ đếm số dòng hoặc số lần gọi hàm. Hãy tìm hợp đồng và độ phức tạp của thao tác thư viện, cấu trúc dữ liệu, kiểu dữ liệu và cách quản lý bộ nhớ mà chương trình sử dụng.
+
+## 8. Khi truy cập bộ nhớ không còn giống một thao tác đồng nhất
+
+Mô hình RAM cơ bản xem truy cập một ô nhớ là chi phí hằng số. Trên máy thật, bộ nhớ có nhiều tầng:
+
+- Thanh ghi và bộ nhớ đệm gần lõi xử lý có độ trễ thấp.
+- Các mức cache lớn hơn có thể chậm hơn.
+- RAM chính có độ trễ cao hơn cache.
+- SSD và ổ đĩa có chi phí truy cập khác xa RAM.
+
+Hai thuật toán cùng thực hiện \(O(n)\) phép đọc có thể có thời gian thực tế rất khác nhau. Một thuật toán quét mảng tuần tự thường tận dụng tính cục bộ không gian và cache tốt. Một thuật toán nhảy ngẫu nhiên giữa nhiều vị trí có thể gây nhiều cache miss.
+
+Trong mô hình RAM, cả hai có thể vẫn được mô tả là \(O(n)\) lần truy cập. Nếu cần giải thích hiệu năng thực tế, có thể dùng mô hình cache hoặc mô hình I/O để tính số lần truyền khối, cache miss hoặc truy cập thiết bị ngoài.
+
+Không nên thay đổi mô hình giữa chừng mà không nói rõ. Nếu một phân tích đếm mỗi truy cập RAM là một đơn vị, hãy giữ giả thiết đó trong toàn bộ lập luận. Nếu muốn mô hình hóa chi phí cache, cần định nghĩa thêm kích thước khối, dung lượng cache và chính sách truy cập.
+
+## 9. Chi phí I/O và truyền dữ liệu
+
+Đối với dữ liệu lớn, đọc hoặc ghi dữ liệu có thể tốn nhiều thời gian hơn các phép toán số học đơn giản. Một thao tác đọc một khối có chi phí phụ thuộc thiết bị, vị trí dữ liệu, kích thước khối và trạng thái hệ thống.
+
+### 9.1. Mô hình truyền khối
+
+Trong mô hình I/O, giả sử bộ nhớ trong có thể giữ \(M\) phần tử và mỗi lần truyền chuyển được \(B\) phần tử. Đọc tuần tự \(N\) phần tử cần khoảng:
+
+\[
+\Theta\left(\frac{N}{B}\right)
+\]
+
+lần truyền khối, nếu dữ liệu được bố trí liên tục và các khối được đọc tuần tự.
+
+Nếu thuật toán đọc từng phần tử ở vị trí ngẫu nhiên và mỗi lần truy cập gây một lần nạp khối khác nhau, số lần truyền có thể lớn hơn nhiều. Vì vậy, số phép truy cập phần tử và số lần I/O khối là hai đại lượng khác nhau.
+
+### 9.2. Mô hình độ trễ và băng thông
+
+Đối với truyền dữ liệu qua mạng, một mô hình đơn giản thường dùng:
+
+\[
+T(m)=\alpha+\beta m
+\]
+
+Trong đó:
+
+- \(m\) là lượng dữ liệu truyền.
+- \(\alpha\) là chi phí độ trễ cố định của việc khởi tạo một lần truyền.
+- \(\beta\) là chi phí trên mỗi đơn vị dữ liệu, liên quan đến băng thông.
+
+Nếu gửi một thông điệp rất nhỏ, độ trễ \(\alpha\) có thể chi phối. Nếu gửi dữ liệu lớn, thành phần \(\beta m\) trở nên đáng kể. Vì vậy, gom nhiều dữ liệu thành ít thông điệp có thể giảm số lần trả chi phí độ trễ, nhưng có thể làm tăng bộ nhớ đệm hoặc thời gian chờ gom dữ liệu.
+
+Đây là mô hình gần đúng để suy luận thuật toán phân tán; thời gian mạng thực tế còn chịu ảnh hưởng của tắc nghẽn, định tuyến, truyền lại và tải hệ thống.
+
+## 10. Chi phí đồng bộ và thuật toán song song
+
+Trong thuật toán song song, không thể luôn coi việc tạo tác vụ, khóa, chờ hoặc trao đổi kết quả là chi phí bằng không.
+
+Một thao tác đồng bộ có thể gồm:
+
+- Tạo và lập lịch một tác vụ.
+- Chờ một luồng khác hoàn tất.
+- Giành hoặc nhả khóa.
+- Trao đổi dữ liệu giữa các worker.
+- Đồng bộ tại một hàng rào (barrier).
+
+Nếu thuật toán tạo \(p\) tác vụ nhưng mỗi tác vụ chỉ làm một lượng công việc rất nhỏ, chi phí lập lịch và đồng bộ có thể lớn hơn phần tính toán hữu ích. Một mô hình thời gian song song cần tính cả công việc \(W\), độ sâu phụ thuộc \(D\), số bộ xử lý \(P\) và chi phí điều phối thích hợp. Công thức lý tưởng như \(W/P\) chỉ là một cận tham khảo khi bỏ qua nhiều chi phí thực thi.
+
+Tương tự, một phép cộng nguyên thủy có thể được xem là \(O(1)\), nhưng phép cộng kết quả trên nhiều worker có thể cần truyền dữ liệu và đồng bộ. Khi phân tích, hãy tách chi phí tính toán cục bộ khỏi chi phí giao tiếp.
+
+## 11. Chi phí kỳ vọng, khấu hao và trường hợp xấu nhất
+
+Một số thao tác không có chi phí hằng số trong mọi trường hợp, nhưng vẫn có thể có chi phí hằng số theo một thước đo khác.
+
+### 11.1. Chi phí kỳ vọng
+
+Tra cứu bảng băm có thể là \(O(1)\) kỳ vọng khi hàm băm phân bố khóa đủ tốt, hệ số tải được kiểm soát và khóa có kích thước cố định. Cần nêu rõ giả thiết về phân phối hoặc hành vi của hàm băm. Nếu khóa dài \(L\), việc tính mã băm có thể cần \(O(L)\) thời gian, dù số lần dò trung bình trong bảng là hằng số.
+
+### 11.2. Chi phí khấu hao
+
+Thêm phần tử vào mảng động thường có chi phí \(O(1)\) khấu hao trên một chuỗi thao tác. Một lần thêm có thể gây mở rộng và sao chép \(O(n)\) phần tử, nhưng các lần mở rộng thưa dần theo chiến lược tăng dung lượng hình học.
+
+Chi phí khấu hao là cận cho tổng chi phí của một chuỗi thao tác, chia cho số thao tác. Nó không nói rằng từng thao tác riêng lẻ đều mất thời gian hằng số.
+
+### 11.3. Trường hợp xấu nhất
+
+Khi hệ thống có thể nhận đầu vào đối kháng hoặc dữ liệu có cấu trúc đặc biệt, cận kỳ vọng có thể không đủ. Ví dụ, một bảng băm có thể gặp nhiều va chạm; một thuật toán sắp xếp có thể gặp đầu vào khiến phân hoạch mất cân bằng; một phép so sánh chuỗi có thể phải đọc gần hết chuỗi.
+
+Khi báo cáo, cần phân biệt rõ:
+
+- Cận xấu nhất: chi phí lớn nhất trên đầu vào hợp lệ có kích thước đã cho.
+- Cận trung bình: chi phí trung bình theo một phân phối đầu vào được xác định.
+- Cận kỳ vọng: kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán hoặc phân phối đã nêu.
+- Cận khấu hao: chi phí trung bình trên một chuỗi thao tác, theo phương pháp phân tích khấu hao.
+
+Không nên dùng từ “trung bình” chung chung nếu chưa nói rõ trung bình theo đối tượng nào.
+
+## 12. Từ chi phí thao tác đến độ phức tạp tiệm cận
+
+Sau khi chọn mô hình và xác định chi phí từng thao tác, ta xây dựng biểu thức thời gian. Ví dụ, một thuật toán thực hiện:
+
+- \(n\) phép truy cập mảng.
+- \(n\) phép cộng số nguyên máy.
+- \(n\) phép so sánh điều kiện.
+- Một số cố định thao tác khởi tạo.
+
+Trong mô hình từ máy:
+
+\[
+T(n)=c_0+c_1n+c_2n+c_3n
+=\Theta(n)
+\]
+
+Nếu thay mỗi phần tử bằng một số nguyên \(b\) bit và phép cộng tốn \(O(b)\), biểu thức có thể đổi thành:
+
+\[
+T(n,b)=O(nb)
+\]
+
+Nếu dữ liệu nằm trên đĩa và thuật toán đọc tuần tự, ngoài chi phí CPU còn có số lần truyền khối:
+
+\[
+I/O(N)=\Theta(N/B)
+\]
+
+Ba biểu thức này không cạnh tranh với nhau; chúng mô tả cùng một chương trình theo các mô hình và đại lượng khác nhau.
+
+### Hệ số cố định và bậc tăng trưởng
+
+Trong cùng một mô hình, nếu:
+
+\[
+T_1(n)=3n+20,\qquad T_2(n)=100n+5
+\]
+
+thì cả hai đều có độ phức tạp \(\Theta(n)\). Tuy nhiên, \(T_2\) có thể chậm hơn trên nhiều kích thước thực tế vì hệ số lớn. Ký pháp tiệm cận mô tả tốc độ tăng, không dự đoán chính xác thời gian chạy ở mọi kích thước.
+
+Khi so sánh triển khai thực tế, hệ số, hằng số chi phí, cache, trình biên dịch và dữ liệu đầu vào có thể quan trọng. Khi chứng minh xu hướng tiệm cận, ta quan tâm bậc tăng trưởng và các giả thiết của mô hình.
+
+## 13. Cách quyết định có thể xem một thao tác là hằng số hay không
+
+Khi gặp một phép toán trong mã hoặc giả mã, hãy lần lượt đặt các câu hỏi:
+
+1. **Kích thước toán hạng có bị giới hạn không?** Nếu số, chuỗi hoặc khóa có thể dài tùy theo đầu vào, chi phí có thể phụ thuộc độ dài.
+2. **Thao tác có phải xử lý toàn bộ dữ liệu không?** Sao chép, băm, mã hóa, giải mã hoặc so sánh toàn bộ đối tượng thường phụ thuộc kích thước đối tượng.
+3. **Cấu trúc dữ liệu có bảo đảm thao tác đó không?** Truy cập mảng thường là \(O(1)\), nhưng truy cập theo chỉ số trên danh sách liên kết là \(O(n)\).
+4. **Có giả thiết xác suất hoặc khấu hao không?** Nếu có, cần nêu rõ đó là cận kỳ vọng, trung bình hay khấu hao; không gọi nó là cận xấu nhất.
+5. **Dữ liệu có nằm trong RAM không?** Nếu phải đọc đĩa, truyền mạng hoặc trao đổi giữa worker, hãy tính thêm chi phí I/O hoặc giao tiếp.
+6. **Có tạo bản sao hoặc cấp phát lại không?** Một lệnh duy nhất có thể sao chép nhiều phần tử hoặc mở rộng vùng nhớ.
+7. **Mô hình đang dùng đo gì?** Số thao tác CPU, số bit, lần truy cập bộ nhớ, lần truyền khối hay thời gian thực tế?
+
+Nếu câu trả lời cho thấy kích thước thao tác tăng theo đầu vào, hãy thay giả định \(O(1)\) bằng hàm chi phí phù hợp. Nếu thao tác thật sự xử lý một lượng dữ liệu bị chặn bởi hằng số độc lập với đầu vào, giả định hằng số có thể hợp lý.
+
+## 14. Ví dụ tổng hợp: sắp xếp các chuỗi
+
+Giả sử có \(n\) chuỗi, mỗi chuỗi dài tối đa \(L\), và cần sắp xếp chúng theo thứ tự từ điển.
+
+Một phân tích sơ bộ cho thuật toán sắp xếp so sánh:
+
+1. Có \(O(n\log n)\) phép so sánh chuỗi.
+2. Một phép so sánh có cận xấu nhất \(O(L)\), nếu phải xét gần hết chuỗi.
+3. Do đó, cận trên đơn giản cho thời gian là \(O(nL\log n)\).
+
+Nếu mọi chuỗi có độ dài bị chặn bởi một hằng số cố định \(L_0\), phép so sánh có thể được xem là \(O(1)\) theo \(n\), và ta thu được \(O(n\log n)\). Nhưng nếu \(L\) tăng theo \(n\), không thể bỏ \(L\) khỏi biểu thức.
+
+Giả sử sau đó thuật toán cần sao chép chuỗi vào một mảng kết quả. Việc sao chép toàn bộ nội dung có thể cần \(O(nL)\) thời gian và \(O(nL)\) bộ nhớ đầu ra. Nếu chỉ sắp xếp các tham chiếu đến chuỗi, phần hoán đổi tham chiếu có thể là \(O(1)\) mỗi lần, nhưng so sánh nội dung chuỗi vẫn phụ thuộc \(L\).
+
+Ví dụ này minh họa ba loại chi phí cần tách: số lần so sánh, chi phí mỗi lần so sánh và chi phí sao chép dữ liệu.
+
+## 15. Đo thực nghiệm và giới hạn của mô hình
+
+Mô hình lý thuyết giúp giải thích xu hướng; đo thực nghiệm cho biết một triển khai cụ thể hoạt động thế nào trên máy và dữ liệu cụ thể.
+
+Một quy trình đo có thể gồm:
+
+1. Xác định mô hình lý thuyết và thao tác được xem là đơn vị.
+2. Tạo bộ dữ liệu với kích thước tăng dần; nếu có chuỗi hoặc số nguyên lớn, tăng riêng cả số lượng phần tử và độ dài từng phần tử.
+3. Đo thời gian hoặc số thao tác bằng công cụ phù hợp. Phân biệt thời gian CPU, thời gian đồng hồ thực, thời gian I/O và thời gian chờ.
+4. Lặp lại phép đo trong điều kiện ổn định, ghi nhận cấu hình máy, runtime, phiên bản thư viện và cách tạo dữ liệu.
+5. So sánh xu hướng với dự đoán tiệm cận; kiểm tra xem có chi phí ẩn như cấp phát, sao chép, cache miss hoặc I/O không.
+6. Báo cáo cả mô hình, giả thiết và phạm vi đo, tránh kết luận vượt quá dữ liệu đã quan sát.
+
+Ví dụ, nếu một thuật toán có thời gian gần tuyến tính khi số phần tử tăng nhưng thời gian tăng mạnh khi độ dài chuỗi tăng, có thể chi phí so sánh hoặc băm chuỗi là thành phần đáng kể. Nếu thời gian thay đổi lớn giữa truy cập tuần tự và ngẫu nhiên, mô hình RAM có thể chưa giải thích đầy đủ hành vi cache và bộ nhớ.
+
+Đo thực nghiệm không thay thế chứng minh độ phức tạp. Một vài lần chạy không chứng minh cận tiệm cận cho mọi đầu vào. Ngược lại, mô hình lý thuyết cũng không dự đoán chính xác mọi hằng số và hiệu ứng phần cứng. Cần dùng hai cách tiếp cận để trả lời đúng câu hỏi đang đặt ra.
+
+## 16. Bảng tham khảo nhanh
+
+| Tình huống | Có thể dùng chi phí hằng số khi... | Cần mô hình chi tiết hơn khi... |
 |---|---|---|
-| Có bao nhiêu phần tử cần thử? | Đếm phép so sánh chuỗi như một thao tác | \(O(n)\) |
-| Cần đọc tối đa bao nhiêu ký tự? | Chi phí theo độ dài chuỗi | \(O(nL)\) |
-| Dữ liệu nằm ngoài RAM và đọc theo khối? | Mô hình I/O | Phụ thuộc \(M\), \(B\), cách bố trí dữ liệu |
+| Cộng số nguyên | Số nguyên vừa trong số cố định từ máy | Số nguyên có độ dài bit tăng theo đầu vào |
+| Truy cập mảng | Phần tử có kích thước cố định, chỉ số hợp lệ | Cần giải mã hoặc sao chép đối tượng có kích thước thay đổi |
+| So sánh khóa | Khóa có kích thước cố định | Khóa là chuỗi hoặc cấu trúc lớn |
+| Tra cứu bảng băm | Phân tích kỳ vọng, khóa cố định và giả thiết băm được nêu | Khóa dài, va chạm xấu hoặc cần cận xấu nhất |
+| Nối chuỗi | Độ dài hai chuỗi bị chặn bởi hằng số | Độ dài tăng theo đầu vào và phải sao chép nội dung |
+| Thêm vào mảng động | Phân tích khấu hao trên chuỗi thao tác | Xét thời gian xấu nhất của một lần mở rộng |
+| Đọc dữ liệu | Dữ liệu đã ở RAM và thao tác trên một từ | Đọc tệp, khối đĩa hoặc luồng mạng |
+| Giao tiếp song song | Chỉ tính phép toán cục bộ trong mô hình lý tưởng | Có lập lịch, đồng bộ hoặc truyền dữ liệu giữa worker |
+| Cấp phát đối tượng | Mô hình trừu tượng quy ước chi phí cố định | Cần tính kích thước, sao chép, thu gom rác hoặc áp lực bộ nhớ |
 
-Một kết luận đúng cần nói rõ nó được đo theo đơn vị nào. Viết “tìm kiếm có thời gian \(O(n)\)” là phù hợp nếu mỗi phép so sánh khóa được giả định có chi phí hằng số. Nếu khóa là chuỗi dài tùy ý và chi phí đọc chuỗi được tính, cần bổ sung tham số độ dài.
+## 17. Bài tập tự kiểm tra
 
-## 9. Khi nào nên rời mô hình đơn vị?
+### Bài 1
 
-Mô hình đơn vị vẫn rất hữu ích cho nhiều bài toán với số nguyên máy, mảng và cấu trúc dữ liệu có kích thước phần tử cố định. Cần mở rộng mô hình khi một trong các dấu hiệu sau xuất hiện:
+Một thuật toán duyệt \(n\) số nguyên 64 bit và cộng chúng vào biến tổng 64 bit. Theo mô hình RAM từ máy, có thể xem phép cộng là hằng số không? Nếu thay bằng số nguyên độ chính xác tùy ý, điều gì thay đổi?
 
-1. **Toán hạng tăng kích thước:** số nguyên lớn, phân số chính xác, số đa thức hoặc số bit của kết quả tăng theo đầu vào.
-2. **Phần tử có độ dài thay đổi:** chuỗi, tài liệu, bản ghi hoặc khóa có thể dài tùy ý.
-3. **Dữ liệu vượt dung lượng RAM:** thuật toán phải đọc và ghi dữ liệu theo khối trên thiết bị lưu trữ.
-4. **Truy cập bộ nhớ không đồng nhất:** cache miss, truy cập ngẫu nhiên hoặc cấu trúc dữ liệu phân tán làm chi phí truy cập khác nhau đáng kể.
-5. **Có truyền thông hoặc đồng bộ:** các tiến trình phải gửi dữ liệu, chờ thông điệp hoặc phối hợp qua mạng.
-6. **Một thao tác trừu tượng bao gồm nhiều công việc:** ví dụ so sánh hai đối tượng phức tạp, sao chép mảng, phân tích cú pháp hoặc tính mã băm.
-7. **Cần đánh giá hiệu năng triển khai:** mục tiêu là dự đoán thời gian, bộ nhớ hoặc I/O trên một môi trường cụ thể, không chỉ bậc tăng trưởng.
+**Đáp án:** Với giả thiết mỗi số và tổng vừa trong một từ 64 bit, phép cộng được xem là \(O(1)\), nên một lượt duyệt có thời gian \(\Theta(n)\). Với số nguyên tùy ý, chi phí cộng phụ thuộc số bit của tổng trung gian; phải dùng mô hình bit và tính thêm độ dài toán hạng.
 
-Không cần thay mô hình chỉ vì máy tính có nhiều tầng phần cứng. Nếu câu hỏi là tốc độ tăng trưởng theo \(n\) và mọi thao tác đang xét có chi phí bị chặn bởi hằng số, mô hình RAM có thể đủ. Mở rộng mô hình khi giả định đơn vị không còn phản ánh đúng tài nguyên mà bài toán cần đánh giá.
+### Bài 2
 
-## 10. Quy trình chọn mô hình chi phí
+Một vòng lặp chạy \(n\) lần. Mỗi lần so sánh hai chuỗi có độ dài tối đa \(L\). Cận trên đơn giản cho thời gian là bao nhiêu?
 
-Trước khi kết luận độ phức tạp, hãy lần lượt xác định:
+**Đáp án:** \(O(nL)\), vì có \(n\) phép so sánh và mỗi phép so sánh có thể cần \(O(L)\) thời gian trong trường hợp xấu nhất.
 
-1. **Đầu vào được mã hóa thế nào?** Đếm số phần tử, số bit, tổng số ký tự, số cạnh hay tổng byte.
-2. **Tham số nào có thể tăng?** Ngoài \(n\), có thể cần độ dài khóa \(L\), số bit \(b\), dung lượng dữ liệu \(N\), số cạnh \(E\), kích thước RAM \(M\) hoặc khối I/O \(B\).
-3. **Đang đo tài nguyên gì?** Thời gian CPU, số thao tác bit, bộ nhớ, I/O, truyền thông hay đồng bộ.
-4. **Thao tác nào được xem là đơn vị?** Ghi rõ phép toán số học, truy cập bộ nhớ, so sánh, thao tác trên chuỗi và phép truyền dữ liệu.
-5. **Chi phí thao tác có phụ thuộc dữ liệu không?** Nếu có, biểu diễn bằng hàm theo độ dài hoặc kích thước toán hạng.
-6. **Có cần mô hình nhiều tầng không?** Khi dữ liệu vượt RAM hoặc giao tiếp qua mạng, đếm số khối hoặc thông điệp bên cạnh phép toán CPU.
-7. **Kết luận có nêu rõ giả định không?** Ghi mô hình, đơn vị đếm và các giới hạn để người đọc hiểu phạm vi của kết quả.
+### Bài 3
 
-Khi báo cáo, nên trình bày cả mô hình và kết quả. Ví dụ: “Trong word-RAM với từ đủ chứa chỉ số và giá trị của mảng, thuật toán thực hiện \(O(n)\) thao tác từ máy. Nếu cộng \(n\) số nguyên, mỗi số dài tối đa \(b\) bit, và phép cộng được tính theo bit, phần cộng có cận \(O(n(b+\log n))\).” Cách viết này giúp người đọc biết chính xác điều gì đã được tính.
+Một thuật toán thực hiện \(n\) lần tra cứu bảng băm. Có thể kết luận thời gian là \(O(n)\) trong mọi trường hợp không?
 
-## 11. Kết nối mô hình lý thuyết với đo thực nghiệm
+**Đáp án:** Không. Có thể kết luận \(O(n)\) kỳ vọng nếu giả thiết băm phù hợp, hệ số tải được kiểm soát và khóa có kích thước cố định. Trường hợp va chạm xấu có thể khiến một lần tra cứu tốn \(O(n)\), làm cận tổng xấu nhất lớn hơn.
 
-Phân tích theo mô hình chi phí trả lời câu hỏi thuật toán tăng trưởng ra sao khi quy mô đầu vào thay đổi. Đo thực nghiệm trả lời chương trình cụ thể chạy thế nào trên phần cứng, trình biên dịch, hệ điều hành và dữ liệu đã chọn.
+### Bài 4
 
-Để so sánh có ý nghĩa, cần kiểm soát hoặc ghi lại:
+Một chương trình đọc tuần tự tệp có \(N\) phần tử, mỗi khối chứa \(B\) phần tử. Theo mô hình I/O, số lần truyền khối có bậc nào?
 
-- Kích thước và cấu trúc dữ liệu đầu vào.
-- Phần cứng, dung lượng RAM và thiết bị lưu trữ.
-- Phiên bản trình biên dịch hoặc môi trường chạy.
-- Cách tạo dữ liệu, trạng thái cache và số lần lặp đo.
-- Thời gian chạy, bộ nhớ cực đại, số lần đọc ghi hoặc lượng dữ liệu truyền nếu các chỉ số đó quan trọng.
+**Đáp án:** \(\Theta(N/B)\), nếu các phần tử được bố trí tuần tự và mỗi lần đọc chuyển được một khối.
 
-Một phép đo duy nhất không chứng minh được độ phức tạp tiệm cận. Ngược lại, một mô hình lý thuyết đơn giản cũng không dự đoán đầy đủ hằng số thực tế và tác động của cache hay I/O. Kết hợp phân tích và đo lường giúp xác định liệu mô hình có phù hợp với tình huống triển khai hay cần bổ sung tài nguyên khác.
+### Bài 5
 
-Khi một thuật toán được mô tả là \(O(n)\), câu hỏi tiếp theo nên là: tuyến tính theo số phần tử, số bit, tổng số byte hay số khối I/O? Câu trả lời xác định cách hiểu đúng của kết quả và cho biết giả định chi phí đơn vị có còn phù hợp hay không.
+Một lời gọi hàm thư viện có một dòng trong mã nguồn. Vì sao không thể tự động tính nó là \(O(1)\)?
+
+**Đáp án:** Hàm có thể duyệt, sao chép, sắp xếp, băm hoặc cấp phát dữ liệu có kích thước phụ thuộc đầu vào. Cần xem hợp đồng và độ phức tạp của hàm, kiểu dữ liệu và cấu trúc mà nó thao tác.
+
+## 18. Kết luận
+
+Chi phí đơn vị là một giả định của mô hình tính toán, không phải thuộc tính mặc định của mọi câu lệnh. Trong mô hình RAM với từ máy cố định, nhiều phép toán trên giá trị có kích thước cố định có thể được tính là \(O(1)\). Khi kích thước số nguyên, chuỗi, khóa hoặc đối tượng tăng theo đầu vào, chi phí xử lý chúng có thể tăng theo số bit hoặc số phần tử. Khi dữ liệu đi qua cache, đĩa, mạng hoặc nhiều worker, cần tính thêm chi phí truy cập, truyền và đồng bộ phù hợp.
+
+Một phân tích đáng tin cậy luôn nêu đơn vị đo, mô hình, kích thước đầu vào và giả thiết về từng thao tác. Sau đó mới đếm số lần thao tác, nhân với chi phí của chúng và rút gọn theo ký pháp tiệm cận. Nhờ vậy, kết luận không chỉ đúng trong một mô hình được chọn rõ ràng mà còn giúp nhận ra khi nào cần mô hình chi tiết hơn để đánh giá thuật toán trên dữ liệu thực tế.

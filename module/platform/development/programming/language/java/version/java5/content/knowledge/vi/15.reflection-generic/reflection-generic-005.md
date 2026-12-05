@@ -1,177 +1,84 @@
-# Vai trò của Type trong mô hình reflection
+# Vai trò của `Type` trong mô hình reflection Java
 
-## Khái niệm: vì sao Class<?> chưa đủ?
+## 1. Vì sao reflection cần `Type`?
 
-`Class<?>` rất phù hợp để biểu diễn một lớp, interface, kiểu mảng cụ thể hoặc kiểu nguyên thủy tại lúc chạy. Tuy nhiên, một khai báo Java còn có thể chứa các hình thức kiểu như:
+Generics được giới thiệu từ Java 5, giúp Java kiểm tra kiểu của collection, API và các cấu trúc dữ liệu ngay khi biên dịch. Chúng ta có thể khai báo `List<String>`, `Map<String, List<Integer>>` hoặc một phương thức trả về `Optional<User>` thay vì chỉ làm việc với `List`, `Map` và `Optional` không có tham số kiểu.
 
-- `List<String>`: kiểu được gắn tham số kiểu.
-- `T`: biến kiểu.
-- `? extends Number`: wildcard có giới hạn.
-- `T[]`: mảng có kiểu thành phần là biến kiểu.
+Khi cần **đọc mô tả kiểu trong mã đã biên dịch** bằng reflection, riêng `Class<?>` chưa đủ: `List<String>` và `List<Integer>` đều có cùng lớp thô là `List.class`, nhưng hai khai báo có **tham số kiểu khác nhau**. Giao diện `java.lang.reflect.Type` là điểm chung để API reflection biểu diễn các kiểu được khai báo, bao gồm tham số kiểu, wildcard, biến kiểu và mảng generic.
 
-Không thể biểu diễn tất cả các cấu trúc đó bằng một `Class<?>` duy nhất mà vẫn giữ nguyên thông tin generic.
+Chủ đề này áp dụng trực tiếp trong mã Java hiện đại khi xây dựng công cụ đọc schema, framework ánh xạ JSON, dependency injection, phân tích cấu hình, bộ tạo tài liệu API hoặc annotation processor kết hợp reflection.
 
-`java.lang.reflect.Type` là interface chung cho mô hình mô tả kiểu trong reflection. `Class` là một cách triển khai `Type`; bên cạnh đó còn có các interface dành cho những dạng kiểu generic khác.
+Sau bài học, bạn có thể:
 
-Vai trò quan trọng của `Type` là cho phép API trả về **một mô tả kiểu tổng quát**, sau đó người đọc phân biệt cấu trúc cụ thể để lấy thông tin cần dùng.
+- Giải thích vì sao `Type` là **mô hình mô tả kiểu** và `Class<?>` chỉ là một phần của mô hình đó.
+- Nhận diện năm dạng chính: `Class<?>`, `ParameterizedType`, `TypeVariable<?>`, `WildcardType` và `GenericArrayType`.
+- Lấy và phân tích `Type` từ field, phương thức, tham số, superclass và interface.
+- Hiểu giới hạn do **type erasure**: reflection thường quan sát được chữ ký generic đã khai báo, nhưng không thể tự suy ra mọi đối số kiểu của một đối tượng đang chạy.
+- Phân biệt `Type` với `AnnotatedType` khi kiểu được gắn annotation.
 
-Đây là API vẫn áp dụng trong Java hiện đại. Chương trình trong bài chạy trên JDK 17 trở lên và không cần thư viện ngoài.
+## 2. `Type` là giao diện gốc của mô hình kiểu trong reflection
 
-## Từ một lớp đến một biểu thức kiểu có cấu trúc
-
-So sánh hai câu hỏi về field:
-
-```java
-List<String> labels;
-```
-
-Đây là một khai báo minh họa, chưa phải chương trình độc lập.
-
-- “Field này dùng lớp hoặc interface nào sau xóa kiểu?” → `List`.
-- “Field này được khai báo với thông tin generic nào?” → `List<String>`.
-
-Với đối tượng `Field` tương ứng:
-
-| API | Kiểu kết quả | Thông tin |
-| --- | --- | --- |
-| `getType()` | `Class<?>` | Kiểu của field ở mức lớp sau xóa kiểu |
-| `getGenericType()` | `Type` | Kiểu khai báo, có thể giữ cấu trúc generic |
-
-Vì vậy, `getGenericType()` không hứa rằng kết quả luôn là `Class`. Trong ví dụ này, kết quả là một `ParameterizedType`.
-
-Nếu người viết ép mọi `Type` về `Class<?>`, mã có thể chạy với field kiểu `String`, rồi thất bại khi gặp `List<String>` hoặc `T`.
-
-Đọc định nghĩa chung tại [Type](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/Type.html) và API field tại [Field.getGenericType](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/Field.html#getGenericType()).
-
-## Các dạng chính trong mô hình Type
+`java.lang.reflect.Type` là một **interface**. Các đối tượng đại diện cho kiểu trong mô hình reflection có thể thuộc các dạng khác nhau:
 
 ```text
-Type
-├── Class
-├── ParameterizedType
-├── TypeVariable
-├── WildcardType
-└── GenericArrayType
+java.lang.reflect.Type
+├── Class<?>              Ví dụ: String.class, int.class, String[].class
+├── ParameterizedType     Ví dụ: List<String>, Map<String, Integer>
+├── TypeVariable<?>       Ví dụ: T trong class Repository<T>
+├── WildcardType          Ví dụ: ? extends Number, ? super Integer
+└── GenericArrayType      Ví dụ: T[], List<String>[]
 ```
 
-Sơ đồ thể hiện các dạng chính mà mã reflection cần nhận diện. `Class` là lớp triển khai, còn bốn tên còn lại là các interface mở rộng `Type`.
+**Điểm quan trọng:** `Type` không phải một kiểu dữ liệu chứa trực tiếp các phần tử của `List<String>`. Nó là **đối tượng mô tả cấu trúc kiểu** của một vị trí khai báo. Mã xử lý cần nhận diện dạng thực tế rồi truy vấn các thành phần bên trong.
 
-| Dạng | Ví dụ khai báo được mô tả | Câu hỏi để đọc tiếp |
-| --- | --- | --- |
-| `Class<?>` | `String`, `int`, `String[]`, hoặc `List` không kèm đối số kiểu | Lớp/interface nào? Có phải mảng không? |
-| `ParameterizedType` | `List<String>`, `Map<String, List<Integer>>` | Kiểu gốc, đối số kiểu và kiểu sở hữu là gì? |
-| `TypeVariable<?>` | `T` trong `Box<T>` | Biến kiểu do khai báo nào tạo ra? Giới hạn là gì? |
-| `WildcardType` | `?`, `? extends Number`, `? super Integer` | Giới hạn trên/dưới là gì? |
-| `GenericArrayType` | `T[]`, `List<String>[]` | Kiểu thành phần generic là gì? |
+Phương thức `getTypeName()` của `Type` trả tên mô tả kiểu ở dạng chuỗi, hữu ích khi log hoặc trình bày. Tuy nhiên, đừng phân tích cú pháp chuỗi này để hiểu cấu trúc generic; hãy sử dụng đúng các interface tương ứng.
 
-Wildcard thường xuất hiện bên trong danh sách đối số kiểu của một `ParameterizedType`; không nên trông chờ mọi field có wildcard sẽ trả trực tiếp `WildcardType` ở nút ngoài cùng.
-
-Ví dụ, `List<? extends Number>` có nút ngoài là `ParameterizedType`; đối số thứ nhất mới là `WildcardType`.
-
-## 1. Class cũng là Type
-
-Khi khai báo chỉ cần một kiểu lớp cụ thể, kết quả `Type` có thể chính là `Class<?> `.
-
-Ví dụ:
-
-- `String` → `String.class`.
-- `String[]` → đối tượng `Class` của kiểu mảng `String[]`.
-- `int` → `int.class`.
-
-Không phải mọi kiểu mảng đều là `GenericArrayType`. Mảng `String[]` có kiểu thành phần cụ thể nên được mô tả bằng `Class`.
-
-Một biến có kiểu tĩnh `Type` vẫn có thể chứa `String.class`. Tuy nhiên, muốn gọi các API riêng của `Class`, như `isAssignableFrom` hoặc `getDeclaredMethods`, cần kiểm tra dạng thực tế trước.
-
-`Type` không cung cấp một phép `cast` đối tượng tương đương `Class.cast`. Nó chủ yếu mô tả cấu trúc kiểu; các phép thao tác theo lớp thuộc API `Class`.
-
-## 2. ParameterizedType: kiểu được gắn đối số kiểu
-
-Với `List<String>`:
-
-- `getRawType()` trả kiểu khai báo gốc, ở đây tương ứng `List.class`.
-- `getActualTypeArguments()` trả các đối số kiểu, ở đây có một phần tử tương ứng `String.class`.
-- `getOwnerType()` cung cấp kiểu sở hữu nếu đây là một kiểu thành viên của kiểu khác; với kiểu ở mức cao nhất như `List`, kết quả là `null`.
-
-Tên “actual type arguments” không có nghĩa mỗi phần tử luôn là một lớp cụ thể. Với `List<T>`, đối số là `TypeVariable`; với `List<? extends Number>`, đối số là `WildcardType`.
-
-Với `Map<String, List<Integer>>`, cấu trúc cần được đọc nhiều cấp:
-
-```text
-ParameterizedType: Map
-├── Class: String
-└── ParameterizedType: List
-    └── Class: Integer
-```
-
-Nếu viết bộ đọc dùng chung, không nên chỉ lấy đối số đầu rồi ép thẳng sang `Class`.
-
-Đối với kiểu lồng nhau có generic, thông tin kiểu có thể còn nằm ở `getOwnerType()`. Một công cụ chỉ đọc `getActualTypeArguments()` mà bỏ kiểu sở hữu có thể làm mất ngữ cảnh. Xem [ParameterizedType](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/ParameterizedType.html).
-
-## 3. TypeVariable: ký hiệu kiểu chưa được thay thế theo ngữ cảnh
-
-Giả sử:
+### `Class<?>` cũng là một `Type`
 
 ```java
-class Box<T extends Number> {
-    T value;
-}
+import java.lang.reflect.Type;
+
+Type stringType = String.class;
+Type primitiveType = int.class;
+Type arrayType = String[].class;
+
+System.out.println(stringType instanceof Class<?>);    // true
+System.out.println(primitiveType instanceof Class<?>); // true
+System.out.println(arrayType instanceof Class<?>);     // true
 ```
 
-Đây là khai báo minh họa.
+`Class<?>` mô tả một lớp, interface, kiểu nguyên thủy, `void` hoặc kiểu mảng tương ứng. Khi kiểu cần mô tả đã là một `Class` cụ thể như `String` hoặc `String[]`, không cần đối tượng `ParameterizedType`.
 
-`value` được khai báo bằng biến kiểu `T`. Đọc `getGenericType()` của field này trả một `TypeVariable`, không tự đổi thành `Number.class`.
+Ngược lại, **`List<String>` không phải một `Class` riêng biệt**: chỉ có `List.class` là đối tượng `Class` biểu diễn lớp thô, còn tham số `String` có thể được mô tả bằng `ParameterizedType` trong chữ ký generic.
 
-Các thông tin chính:
+## 3. Năm dạng `Type` và thông tin có thể đọc
 
-- `getName()`: tên biến kiểu, ở đây là `T`.
-- `getBounds()`: các giới hạn trên, ở đây có `Number`.
-- `getGenericDeclaration()`: lớp, phương thức hoặc constructor đã khai báo biến kiểu.
-
-`T extends Number` không có nghĩa `T` chính là `Number`. Giới hạn cho biết một ràng buộc, không xác định một lựa chọn cụ thể.
-
-Nếu không viết giới hạn trên tường minh, giới hạn mặc định là `Object`. Nếu có nhiều giới hạn như `T extends Number & Comparable<T>`, mảng giới hạn cần được đọc đầy đủ.
-
-Hai biến kiểu cùng được đặt tên `T` ở hai khai báo khác nhau không tự trở thành cùng một biến kiểu. Khi ánh xạ biến kiểu, phải dùng danh tính khai báo của chúng, không dùng riêng chuỗi `"T"` làm khóa toàn cục.
-
-Xem [TypeVariable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/TypeVariable.html).
-
-## 4. WildcardType: mô tả khoảng ràng buộc của đối số kiểu
-
-Trong `List<? extends Number>`, wildcard nói rằng kiểu phần tử có một giới hạn trên phù hợp với `Number`. Nó không hứa rằng mọi phần tử có lớp thực tế đúng bằng `Number`.
-
-Các API chính:
-
-- `getUpperBounds()`: giới hạn trên.
-- `getLowerBounds()`: giới hạn dưới.
-
-Ví dụ:
-
-| Wildcard | Giới hạn trên | Giới hạn dưới |
+| Dạng | Ví dụ vị trí khai báo | Cách đọc thông tin |
 | --- | --- | --- |
-| `?` | `Object` | Mảng rỗng |
-| `? extends Number` | `Number` | Mảng rỗng |
-| `? super Integer` | `Object` | `Integer` |
+| `Class<?>` | `String name;`, `String[] names;` | `getName()`, `getComponentType()`, `isArray()`, `isPrimitive()`. |
+| `ParameterizedType` | `List<String> names;`, `Map<Long, User> users;` | `getRawType()`, `getActualTypeArguments()`, `getOwnerType()`. |
+| `TypeVariable<?>` | `T item;` bên trong `class Box<T>` | `getName()`, `getBounds()`, `getGenericDeclaration()`. |
+| `WildcardType` | `List<? extends Number> values;` | `getUpperBounds()`, `getLowerBounds()`. |
+| `GenericArrayType` | `T[] elements;`, `List<String>[] groups;` | `getGenericComponentType()`. |
 
-Không nên thay mọi wildcard bằng giới hạn trên rồi coi như đã giữ nguyên ý nghĩa. `List<? super Integer>` không đồng nghĩa với `List<Object>`, dù giới hạn trên được phản chiếu là `Object`.
+Một mô tả kiểu có thể **lồng nhiều lớp**. Ví dụ `Map<String, List<? extends Number>>` có cấu trúc:
 
-Các giới hạn là mô tả ràng buộc kiểu. API không tự sinh đối tượng thỏa mãn ràng buộc và không tự kiểm tra toàn bộ phần tử trong danh sách. Xem [WildcardType](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/WildcardType.html).
+```text
+ParameterizedType: Map<String, List<? extends Number>>
+├── rawType = Map.class
+└── actualTypeArguments
+    ├── [0] Class: String.class
+    └── [1] ParameterizedType: List<? extends Number>
+            ├── rawType = List.class
+            └── [0] WildcardType
+                    └── upperBound = Number.class
+```
 
-## 5. GenericArrayType: giữ thông tin thành phần generic
+Muốn kiểm tra ràng buộc `? extends Number`, phải đi qua nhiều tầng. Một lời gọi `getTypeName()` duy nhất cho biết chuỗi dễ đọc nhưng không cung cấp hợp đồng truy vấn từng phần tử của cây kiểu.
 
-`GenericArrayType` mô tả mảng có kiểu thành phần là biến kiểu hoặc kiểu được gắn tham số generic.
+## 4. Phân tích `Type` bằng ví dụ Java hoàn chỉnh
 
-- `T[]`: thành phần là biến kiểu `T`.
-- `List<String>[]`: thành phần là `ParameterizedType` mô tả `List<String>`.
-
-Dùng `getGenericComponentType()` để đọc thành phần dưới dạng `Type`, rồi tiếp tục phân loại.
-
-Việc reflection mô tả được một khai báo như `List<String>[]` không có nghĩa Java cho phép biểu thức tạo mảng trực tiếp `new List<String>[10]`. Khả năng khai báo một dạng kiểu và quy tắc tạo giá trị cho kiểu đó là hai vấn đề riêng.
-
-Xem [GenericArrayType](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/GenericArrayType.html).
-
-## Chương trình đầy đủ: đối chiếu Type với kiểu sau xóa kiểu
-
-Lưu thành `TypeModelDemo.java`:
+Đặt đoạn sau trong tệp `TypeReflectionDemo.java`. Chương trình dùng các API reflection tiêu chuẩn, không cần framework bên ngoài:
 
 ```java
 import java.lang.reflect.Field;
@@ -181,264 +88,367 @@ import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
 import java.lang.reflect.WildcardType;
 import java.util.List;
+import java.util.Map;
 
-public class TypeModelDemo {
-    static class Box<T extends Number> {
-        String name;
-        List<String> labels;
-        T value;
-        List<? extends Number> numbers;
-        T[] values;
-        String[] names;
+public class TypeReflectionDemo {
 
-        List<T> items() {
-            return List.of();
-        }
+    static class Sample<T extends Number & Comparable<T>> {
+        Map<String, List<? extends Number>> records;
+        List<? super Integer> receiver;
+        T current;
+        List<String>[] batches;
+        String[] labels;
     }
 
-    static class IntegerBox extends Box<Integer> {
-    }
+    static void printType(String label, Type type, String indent) {
+        System.out.println(indent + label + ": " + type.getTypeName());
 
-    static String kind(Type type) {
-        if (type instanceof Class<?>) {
-            return "Class";
-        }
         if (type instanceof ParameterizedType) {
-            return "ParameterizedType";
+            ParameterizedType p = (ParameterizedType) type;
+            System.out.println(indent + "  raw: " + p.getRawType());
+
+            Type[] arguments = p.getActualTypeArguments();
+            for (int i = 0; i < arguments.length; i++) {
+                printType("arg[" + i + "]", arguments[i], indent + "  ");
+            }
+        } else if (type instanceof WildcardType) {
+            WildcardType wildcard = (WildcardType) type;
+            for (Type upper : wildcard.getUpperBounds()) {
+                System.out.println(indent + "  extends: " + upper.getTypeName());
+            }
+            for (Type lower : wildcard.getLowerBounds()) {
+                System.out.println(indent + "  super: " + lower.getTypeName());
+            }
+        } else if (type instanceof TypeVariable<?>) {
+            TypeVariable<?> variable = (TypeVariable<?>) type;
+            System.out.println(indent + "  variable: " + variable.getName());
+            for (Type bound : variable.getBounds()) {
+                System.out.println(indent + "  bound: " + bound.getTypeName());
+            }
+        } else if (type instanceof GenericArrayType) {
+            GenericArrayType array = (GenericArrayType) type;
+            printType(
+                    "component", array.getGenericComponentType(), indent + "  ");
+        } else if (type instanceof Class<?>) {
+            Class<?> clazz = (Class<?>) type;
+            System.out.println(indent + "  class: " + clazz.getName());
         }
-        if (type instanceof TypeVariable<?>) {
-            return "TypeVariable";
-        }
-        if (type instanceof WildcardType) {
-            return "WildcardType";
-        }
-        if (type instanceof GenericArrayType) {
-            return "GenericArrayType";
-        }
-        return "other";
     }
 
-    public static void main(String[] args)
-            throws ReflectiveOperationException {
-        String[] fieldNames = {
-                "name", "labels", "value", "numbers", "values", "names"
-        };
-        for (String fieldName : fieldNames) {
-            Field field = Box.class.getDeclaredField(fieldName);
-            Type genericType = field.getGenericType();
-            System.out.println(fieldName + ":kind=" + kind(genericType)
-                    + ",type=" + genericType.getTypeName()
-                    + ",raw=" + field.getType().getTypeName());
+    public static void main(String[] args) throws NoSuchFieldException {
+        for (String fieldName : new String[]{
+                "records", "receiver", "current", "batches", "labels"}) {
+            Field field = Sample.class.getDeclaredField(fieldName);
+            printType(fieldName, field.getGenericType(), "");
         }
-
-        ParameterizedType listType = (ParameterizedType)
-                Box.class.getDeclaredField("numbers").getGenericType();
-        Type argument = listType.getActualTypeArguments()[0];
-        WildcardType wildcard = (WildcardType) argument;
-        System.out.println("argument.kind=" + kind(argument));
-        System.out.println("wildcard.upper="
-                + wildcard.getUpperBounds()[0].getTypeName());
-
-        TypeVariable<?> variable = Box.class.getTypeParameters()[0];
-        System.out.println("T.bound="
-                + variable.getBounds()[0].getTypeName());
-        System.out.println("return="
-                + Box.class.getDeclaredMethod("items")
-                        .getGenericReturnType().getTypeName());
-
-        ParameterizedType parent = (ParameterizedType)
-                IntegerBox.class.getGenericSuperclass();
-        System.out.println("parent.argument="
-                + parent.getActualTypeArguments()[0].getTypeName());
-        System.out.println("inherited.field="
-                + IntegerBox.class.getSuperclass().getDeclaredField("value")
-                        .getGenericType().getTypeName());
     }
 }
 ```
 
-Biên dịch và chạy:
+Các điểm cần kiểm chứng từ ví dụ:
 
-```shell
-javac -encoding UTF-8 TypeModelDemo.java
-java TypeModelDemo
+1. `records` trả về `ParameterizedType` cho `Map<String, List<? extends Number>>`. Đối số thứ hai lại là `ParameterizedType` chứa một `WildcardType`.
+2. `receiver` trả về `ParameterizedType`; đối số `? super Integer` có cận dưới là `Integer.class`. Cận trên mặc định của wildcard này là `Object.class`.
+3. `current` có kiểu `T` nên `getGenericType()` trả `TypeVariable<?>` với tên `T`; `getBounds()` chứa `Number` và `Comparable<T>`.
+4. `batches` khai báo `List<String>[]` nên kiểu generic là `GenericArrayType` có thành phần là `ParameterizedType`.
+5. `labels` là `String[]`, được biểu diễn bởi chính đối tượng `Class<?>` tương ứng với `String[].class`.
+
+**Vì sao `printType` không tự đệ quy qua mọi cận của biến kiểu?** Một số cận có thể tự tham chiếu, ví dụ `E extends Enum<E>`. Một trình duyệt cây `Type` tổng quát cần cơ chế phát hiện chu trình nếu muốn phân tích đệ quy toàn bộ cận, superclass và owner.
+
+## 5. Phân biệt `getType()` và `getGenericType()`
+
+Với field, hai API có ý nghĩa khác nhau:
+
+```java
+import java.lang.reflect.Field;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.util.List;
+
+public class FieldTypeDemo {
+    static class UserFields {
+        List<String> tags;
+    }
+
+    public static void main(String[] args) throws NoSuchFieldException {
+        Field field = UserFields.class.getDeclaredField("tags");
+        Class<?> raw = field.getType();
+        Type declared = field.getGenericType();
+
+        System.out.println(raw == List.class); // true
+        System.out.println(declared instanceof ParameterizedType); // true
+    }
+}
 ```
 
-Kết quả:
+Trong các API tương tự:
 
-```text
-name:kind=Class,type=java.lang.String,raw=java.lang.String
-labels:kind=ParameterizedType,type=java.util.List<java.lang.String>,raw=java.util.List
-value:kind=TypeVariable,type=T,raw=java.lang.Number
-numbers:kind=ParameterizedType,type=java.util.List<? extends java.lang.Number>,raw=java.util.List
-values:kind=GenericArrayType,type=T[],raw=java.lang.Number[]
-names:kind=Class,type=java.lang.String[],raw=java.lang.String[]
-argument.kind=WildcardType
-wildcard.upper=java.lang.Number
-T.bound=java.lang.Number
-return=java.util.List<T>
-parent.argument=java.lang.Integer
-inherited.field=T
-```
-
-### Vì sao chương trình phân loại trước?
-
-Hàm `kind` dùng `instanceof` với các interface/lớp công khai của mô hình reflection. Nó không phụ thuộc vào tên lớp triển khai nội bộ của JDK.
-
-Ví dụ, một đối tượng triển khai `ParameterizedType` có thể được JDK biểu diễn bằng một lớp nội bộ. Tên lớp nội bộ đó không phải giao diện mà ứng dụng nên dùng để phân nhánh.
-
-Những phép ép kiểu bên dưới phần in danh sách field dựa trên các khai báo đã cố định trong chính chương trình: `numbers` là `List<? extends Number>`, nên nút ngoài là `ParameterizedType` và đối số là `WildcardType`. Với đầu vào tùy ý, cần kiểm tra dạng trước khi ép.
-
-### Ý nghĩa của hai cột type và raw
-
-Trong output:
-
-- `type` đến từ `getGenericType()`.
-- `raw` là nhãn do ví dụ chọn để in kết quả `getType()`.
-
-`T` có giới hạn `Number`, nên kiểu sau xóa kiểu của field `value` là `Number`. Mô tả generic vẫn là biến `T`.
-
-Tương tự, field `values` có mô tả `T[]`, còn kiểu sau xóa kiểu là `Number[]`.
-
-Field `names` được khai báo là `String[]`, nên cả hai cách đọc cùng mô tả một kiểu mảng cụ thể và nút kết quả là `Class`.
-
-Mã chỉ đọc khai báo; nó không đọc giá trị field, không tạo đối tượng `Box` và không cần mở quyền truy cập bằng `setAccessible`.
-
-## Các cửa vào mô hình Type
-
-Ngoài field, reflection cung cấp mô tả kiểu generic ở nhiều vị trí:
-
-| Phần tử | API tiêu biểu | Nội dung |
+| Vị trí cần phân tích | Kiểu thông thường (erasure) | Thông tin generic |
 | --- | --- | --- |
-| Field | `Field.getGenericType()` | Kiểu khai báo của field |
-| Kiểu trả về | `Method.getGenericReturnType()` | Kiểu trả về có thông tin generic |
-| Tham số | `Executable.getGenericParameterTypes()` | Các kiểu tham số theo thứ tự |
-| Ngoại lệ | `Executable.getGenericExceptionTypes()` | Các kiểu ngoại lệ khai báo |
-| Lớp cha | `Class.getGenericSuperclass()` | Kiểu lớp cha cùng đối số generic nếu có |
-| Interface | `Class.getGenericInterfaces()` | Các kiểu interface cùng đối số generic nếu có |
-| Tham số kiểu được khai báo | `getTypeParameters()` trên khai báo phù hợp | Các `TypeVariable` do khai báo đó tạo ra |
+| Field | `Field.getType()` | `Field.getGenericType()` |
+| Kiểu trả về phương thức | `Method.getReturnType()` | `Method.getGenericReturnType()` |
+| Kiểu tham số phương thức | `Method.getParameterTypes()` | `Method.getGenericParameterTypes()` |
+| Ngoại lệ được khai báo | `Method.getExceptionTypes()` | `Method.getGenericExceptionTypes()` |
+| Superclass | `Class.getSuperclass()` | `Class.getGenericSuperclass()` |
+| Interface triển khai | `Class.getInterfaces()` | `Class.getGenericInterfaces()` |
 
-`getTypeParameters()` không đồng nghĩa `getActualTypeArguments()`:
+Khi mục tiêu là phân tích schema của `List<String>`, lựa chọn `getType()` rồi gọi `getTypeName()` **không thể khôi phục `String`**; phải lấy thông tin generic qua `getGenericType()` và phân rã `ParameterizedType`.
 
-- Khai báo `Box<T>` tạo ra tham số kiểu `T`.
-- Việc dùng `Box<Integer>` cung cấp đối số kiểu `Integer`.
-
-Đây là hai phía của quan hệ generic, tương tự phân biệt tham số và đối số của một lời gọi hàm.
-
-## Thông tin generic có thể được giữ lại dù Java dùng xóa kiểu
-
-Xóa kiểu (type erasure) không có nghĩa mọi dấu vết generic trong class file đều biến mất.
-
-Các khai báo generic có thể được lưu trong metadata chữ ký của tệp class. Reflection đọc phần mô tả đó thông qua các API generic, trong khi các API trả `Class` phản ánh kiểu sau xóa kiểu.
-
-Nhưng reflection không khôi phục một cách tổng quát các đối số generic từ mọi đối tượng:
+Với phương thức, cần chú ý phân biệt hai thứ:
 
 ```java
-// Mảnh minh họa:
-Object value = new java.util.ArrayList<String>();
-Class<?> runtimeClass = value.getClass();
-```
+import java.util.List;
+import java.util.Map;
 
-`runtimeClass` cho biết lớp `ArrayList`; nó không tự trở thành một token riêng mô tả `ArrayList<String>` của biểu thức tạo đối tượng.
-
-Cũng không có class literal hợp lệ `List<String>.class`. `Type` mô tả thông tin kiểu lấy từ khai báo hoặc ngữ cảnh được lưu, không tạo ra một lớp lúc chạy riêng cho mọi tổ hợp generic.
-
-Nền tảng của xóa kiểu nằm tại [JLS §4.6](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.6).
-
-## TypeVariable cần được phân giải theo ngữ cảnh
-
-Trong ví dụ:
-
-```java
-static class IntegerBox extends Box<Integer> {
+class Directory {
+    Map<String, List<Integer>> find(List<Long> ids) {
+        throw new UnsupportedOperationException();
+    }
 }
 ```
 
-Mô tả lớp cha cho biết `Box` được dùng với đối số `Integer`. Vì vậy, output có `parent.argument=java.lang.Integer`.
+`Method.getGenericReturnType()` của `find` mô tả `Map<String, List<Integer>>`; `Method.getGenericParameterTypes()[0]` mô tả `List<Long>`. Nhưng `Method.getReturnType()` chỉ trả `Map.class` và `getParameterTypes()[0]` chỉ trả `List.class`.
 
-Tuy nhiên, field `value` được khai báo tại `Box` bằng `T`. Khi lấy đúng field đó qua lớp cha, `field.getGenericType()` vẫn trả `T`, nên dòng cuối là `inherited.field=T`.
+## 6. Type erasure: `Type` không khôi phục mọi kiểu runtime
 
-Muốn kết luận “kiểu field trong ngữ cảnh `IntegerBox` là `Integer`”, một công cụ cần kết hợp:
-
-1. Khai báo biến kiểu `T` của `Box`.
-2. Quan hệ `IntegerBox extends Box<Integer>`.
-3. Phép thay thế `T → Integer`.
-4. Việc áp dụng phép thay thế vào kiểu field.
-
-Nếu có nhiều cấp kế thừa hoặc các kiểu generic lồng nhau, cần tiếp tục truyền ánh xạ qua các cấp. API trả `Type` cung cấp dữ liệu để làm việc đó, không tự thực hiện mọi phép phân giải theo ngữ cảnh.
-
-Trong mã, dùng `IntegerBox.class.getSuperclass().getDeclaredField("value")` để lấy field của `Box`. Gọi trực tiếp `IntegerBox.class.getDeclaredField("value")` sẽ không đúng vì `getDeclaredField` chỉ tìm field khai báo tại chính lớp đó.
-
-## Cấu trúc Type có thể lồng nhau và có vòng tham chiếu
-
-Một bộ duyệt dùng chung phải biết đi vào các nút con:
-
-- Đối số và kiểu sở hữu của `ParameterizedType`.
-- Các giới hạn của `TypeVariable`.
-- Giới hạn trên/dưới của `WildcardType`.
-- Kiểu thành phần của `GenericArrayType`.
-- Kiểu thành phần của `Class` nếu đó là mảng cụ thể.
-
-Nhưng không nên triển khai đệ quy vô hạn. Ví dụ:
+Java generics dùng cơ chế **type erasure**. Khi chạy, hai biến đối tượng được tạo bằng `new ArrayList<String>()` và `new ArrayList<Integer>()` không mang hai đối tượng `Class` khác nhau.
 
 ```java
-// Khai báo minh họa:
-class Item<T extends Comparable<T>> {
+import java.util.ArrayList;
+import java.util.List;
+
+// Đặt các câu lệnh trong một phương thức hoặc khối thực thi.
+List<String> words = new ArrayList<>();
+List<Integer> numbers = new ArrayList<>();
+
+System.out.println(words.getClass() == numbers.getClass()); // true
+System.out.println(words.getClass().getTypeParameters().length); // 1: E
+```
+
+Lệnh `getTypeParameters()` trên lớp `ArrayList` mô tả **biến kiểu được khai báo** (ví dụ `E`), không trả lời đối tượng `words` có `String` còn `numbers` có `Integer`.
+
+Thông tin generic mà reflection quan sát được chủ yếu đến từ **chữ ký khai báo** còn lưu trong class file. Ví dụ:
+
+```java
+class Metadata {
+    List<String> names;
 }
 ```
 
-Đọc giới hạn của `T` dẫn đến `Comparable<T>`, rồi gặp lại `T`. Nếu cứ mở rộng tất cả giới hạn, bộ duyệt có thể lặp không dừng.
+`Metadata.class.getDeclaredField("names").getGenericType()` cho biết field được **khai báo** là `List<String>`. Nó không kiểm tra hoặc chứng minh rằng tất cả đối tượng thực tế được gán vào field trong quá trình chạy đều chỉ chứa `String`, nhất là khi chương trình sử dụng raw type hoặc unchecked conversion.
 
-Công cụ thực tế cần ghi nhận các nút đã xét hoặc có quy tắc dừng phù hợp. Dùng quan hệ `equals` của các mô tả kiểu khi cần so sánh; không dựa vào việc mọi lần đọc đều trả đúng cùng một đối tượng theo `==`. Đặc biệt, API `TypeVariable` không yêu cầu người dùng dựa vào danh tính đối tượng triển khai.
+**Kết luận thực dụng:** `Type` giúp mô tả chữ ký generic; không phải bằng chứng rằng dữ liệu runtime đã được kiểm tra đúng kiểu phần tử. Khi xử lý dữ liệu ngoài hệ thống, vẫn cần validation và conversion phù hợp.
 
-Hàm `kind` trong ví dụ chỉ phân loại, không mở rộng đệ quy các giới hạn, nên không vướng vấn đề đó.
+## 7. `TypeVariable` và kiểu được ràng buộc qua kế thừa
 
-## getTypeName để hiển thị, API cấu trúc để xử lý
+Một nguồn nhầm lẫn thường gặp là nghĩ rằng field `T` của một lớp cha generic sẽ tự biến thành `String.class` nếu phản chiếu qua một lớp con đã gán `T = String`.
 
-`Type.getTypeName()` hữu ích cho log, bảng kiểm tra và giải thích như output của bài. Nó trả chuỗi mô tả kiểu.
+```java
+import java.lang.reflect.Field;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
 
-Không nên xây bộ phân tích generic bằng cách tách chuỗi theo dấu `<`, `>` hoặc dấu phẩy. Kiểu có thể lồng sâu, có wildcard, mảng và kiểu sở hữu.
+class Repository<T> {
+    T value;
+}
 
-Nếu cần xử lý chính xác, hãy dùng các interface cấu trúc. Ví dụ, lấy đối số của `List<Map<String, Integer>>` bằng `getActualTypeArguments()`, không tìm dấu phẩy đầu tiên trong chuỗi.
+class StringRepository extends Repository<String> {
+}
 
-Cũng không dùng tên kiểu hiển thị như một định danh duy nhất trong môi trường nhiều bộ nạp lớp. Hai kiểu cùng tên có thể thuộc các ngữ cảnh nạp khác nhau.
+public class InheritedGenericDemo {
+    public static void main(String[] args) throws NoSuchFieldException {
+        Field field = Repository.class.getDeclaredField("value");
+        System.out.println(field.getGenericType().getTypeName()); // T
 
-## Type và AnnotatedType phục vụ các câu hỏi khác nhau
+        Type parent = StringRepository.class.getGenericSuperclass();
+        ParameterizedType actualParent = (ParameterizedType) parent;
+        System.out.println(actualParent.getActualTypeArguments()[0]);
+        // class java.lang.String
+    }
+}
+```
 
-`Type` mô tả cấu trúc kiểu generic. Nếu khai báo có annotation trên vị trí sử dụng kiểu, chẳng hạn `List<@Marker String>`, việc đọc các annotation đó cần mô hình `AnnotatedType` và các API `getAnnotated...` phù hợp.
+`Repository.value` được **khai báo** với biến kiểu `T`, nên `getGenericType()` của field đó vẫn trả một `TypeVariable`. Bên cạnh đó, `StringRepository` khai báo extends `Repository<String>`, nên `getGenericSuperclass()` mô tả phần gán cụ thể là `String`.
 
-Không coi việc có `Type` là đã tự thu thập tất cả annotation trong cây khai báo. Ngược lại, annotation của chính field cũng không phải annotation của mọi nút kiểu nằm bên trong field đó.
+Để suy ra kiểu hiệu dụng của `T` khi xét ngữ cảnh `StringRepository`, một thư viện thường phải **xây ánh xạ từ `TypeVariable` sang `Type` cụ thể**, rồi áp dụng ánh xạ dọc theo các tầng kế thừa. Reflection chuẩn cung cấp các thành phần của thông tin đó nhưng không tự động thay thế `T` trong kết quả `Field.getGenericType()`.
 
-Khi xây công cụ đọc mô hình, cần xác định đang muốn:
+`TypeVariable.getGenericDeclaration()` giúp xác định `T` thuộc khai báo lớp, phương thức hay constructor nào. Điều này quan trọng vì hai biến kiểu có cùng tên `T` nhưng được khai báo ở hai nơi khác nhau **không phải cùng một biến kiểu**.
 
-- Kiểu khai báo.
-- Annotation của phần tử khai báo.
-- Annotation tại các vị trí sử dụng kiểu.
+## 8. `Type` khi đọc generic array, wildcard và owner type
 
-Ba nguồn này liên quan nhau nhưng không thể thay thế nhau bằng một lệnh gọi duy nhất.
+### Mảng với thành phần generic
 
-## Lỗi thường gặp và giới hạn
-
-| Hiểu nhầm | Cách đọc đúng |
+| Khai báo | Kiểu có thể nhận được từ `getGenericType()` |
 | --- | --- |
-| Mọi `Type` đều ép được sang `Class` | Phân loại dạng trước khi dùng API riêng |
-| `getGenericType` luôn trả `ParameterizedType` | Kiểu không generic có thể trả `Class`; biến kiểu trả `TypeVariable` |
-| `T extends Number` nghĩa là `T = Number` | Giới hạn chỉ là ràng buộc |
-| Đối số của `ParameterizedType` luôn là lớp cụ thể | Đối số có thể là biến kiểu, wildcard hoặc kiểu lồng |
-| Mọi mảng đều là `GenericArrayType` | `String[]` được mô tả bằng `Class` |
-| `getClass()` trả đối số generic của đối tượng | Nó trả lớp lúc chạy, không tự giữ mọi cách gắn generic |
-| Lấy field qua lớp con là tự thay `T` | Cần phân giải biến kiểu theo ngữ cảnh |
-| Đọc chữ ký là đã kiểm chứng nội dung đối tượng | Cần kiểm tra dữ liệu thực tế nếu đó là yêu cầu |
+| `String[] names;` | `Class<?>` đại diện `String[].class`. |
+| `List<String>[] groups;` | `GenericArrayType`, thành phần là `ParameterizedType`. |
+| `T[] items;` với `T` là biến kiểu | `GenericArrayType`, thành phần là `TypeVariable<?>`. |
 
-Metadata chữ ký cũng có thể không hợp lệ hoặc tham chiếu kiểu không còn tồn tại trong đầu ra trộn phiên bản. Các API generic có thể phát sinh những lỗi như `GenericSignatureFormatError`, `TypeNotPresentException` hoặc `MalformedParameterizedTypeException`, tùy thao tác. Đừng bắt tất cả rồi tự coi kiểu là `Object` nếu việc đó làm mất một ràng buộc bắt buộc của công cụ.
+Không nên ép mọi `Type` có dấu `[]` thành `Class<?>`. Nếu muốn tìm thành phần của một kiểu mảng bất kỳ, cần kiểm tra hai nhánh: `Class.isArray()` cho mảng có thành phần reifiable và `GenericArrayType.getGenericComponentType()` cho trường hợp generic.
 
-## Thực hành kiểm chứng
+### Wildcard có cận trên hoặc cận dưới
 
-1. Chạy chương trình, phân biệt sáu field theo dạng `Type` và kiểu sau xóa kiểu.
-2. Đổi `List<String> labels` thành `List<Integer> labels`. Cấu trúc đối số thay đổi nhưng `getType()` vẫn là `List`.
-3. Đổi giới hạn thành `T extends CharSequence`, đồng thời thay lớp con bằng kiểu phù hợp như `Box<String>`. Kiểm tra thay đổi ở `raw` của `value` và `values`.
-4. Đổi wildcard sang `? super Integer`, rồi đọc cả mảng giới hạn trên và dưới bằng API tương ứng.
-5. Thêm field `List<List<String>>`; mô tả cây kiểu mà không ép mọi nút về `Class`.
-6. Giải thích vì sao `parent.argument=Integer` và `inherited.field=T` có thể cùng đúng trong một chương trình.
+```java
+class BoundsExample {
+    List<? extends Number> producers;
+    List<? super Integer> consumers;
+    List<?> unknown;
+}
+```
 
-Điều cần nắm là vai trò của `Type` như **ngôn ngữ mô tả cấu trúc kiểu trong reflection**. Nó cung cấp dữ liệu cho việc phân tích chữ ký, ánh xạ kiểu và công cụ generic; nó không tự kiểm chứng nội dung đối tượng hoặc giải quyết mọi biến kiểu theo ngữ cảnh.
+Đối số kiểu của cả ba field là `WildcardType`. Quy tắc khi đọc:
+
+- `? extends Number` có cận trên `Number.class` và không có cận dưới tường minh.
+- `? super Integer` có cận dưới `Integer.class` và cận trên `Object.class`.
+- `?` có cận trên mặc định `Object.class`, không có cận dưới.
+
+`WildcardType.getUpperBounds()` và `getLowerBounds()` trả về mảng `Type[]`; do đó một cận cũng có thể là kiểu có tham số, không nhất thiết là `Class<?>`.
+
+### Owner type cho kiểu lồng nhau
+
+`ParameterizedType.getOwnerType()` mô tả **kiểu chứa** khi kiểu hiện tại là member type của một kiểu khác. Ví dụ với `Outer<String>.Inner<Integer>`, việc phản chiếu kiểu này có thể cần cả các đối số kiểu của `Inner` và owner `Outer<String>`.
+
+Khi xây bộ phân tích generic đầy đủ cho kiểu lồng nhau, đừng chỉ đọc `getRawType()` và `getActualTypeArguments()` rồi bỏ qua `getOwnerType()`. Với các kiểu đứng độc lập ở top level, owner thường là `null`.
+
+## 9. Khi cần giữ đối số kiểu: ý tưởng type token
+
+Do `new ArrayList<String>().getClass()` không giữ được `String` như một đối số kiểu của đối tượng, nhiều thư viện Java hiện đại sử dụng **type token**: tạo một subclass ẩn danh có superclass được khai báo với đối số kiểu cụ thể rồi đọc `getGenericSuperclass()`.
+
+Mẫu cơ bản:
+
+```java
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.util.List;
+import java.util.Map;
+
+abstract class TypeRef<T> {
+    private final Type type;
+
+    protected TypeRef() {
+        Type parent = getClass().getGenericSuperclass();
+        if (!(parent instanceof ParameterizedType)) {
+            throw new IllegalStateException("Thiếu đối số kiểu");
+        }
+        this.type = ((ParameterizedType) parent)
+                .getActualTypeArguments()[0];
+    }
+
+    public final Type getType() {
+        return type;
+    }
+}
+
+public class TypeTokenDemo {
+    public static void main(String[] args) {
+        Type type = new TypeRef<Map<String, List<Integer>>>() {}
+                .getType();
+        System.out.println(type.getTypeName());
+        // java.util.Map<java.lang.String, java.util.List<java.lang.Integer>>
+    }
+}
+```
+
+Đây là cơ chế được dùng trong các thư viện thao tác dữ liệu có generic phức tạp, nhưng nó **không xóa bỏ type erasure**. Nếu type token khai báo bằng biến kiểu chưa được gán, ví dụ một `TypeRef<List<T>>` bên trong phương thức generic, kết quả reflection vẫn có thể chứa `T`. Đồng thời, đây là mẫu **giữ chữ ký trong superclass**, không phải chứng minh các phần tử của một đối tượng runtime đã đúng kiểu.
+
+Với ứng dụng thực tế, hãy ưu tiên công cụ đọc kiểu có sẵn của thư viện đang dùng khi nó hỗ trợ type token, thay vì tự xây toàn bộ bộ giải cấu trúc `Type` chỉ để ánh xạ dữ liệu đơn giản.
+
+## 10. `Type` và `AnnotatedType` là hai góc nhìn khác nhau
+
+`Type` biểu diễn **cấu trúc kiểu**. Từ Java 8, `AnnotatedType` bổ sung khả năng đọc **annotation tại vị trí sử dụng kiểu** (`TYPE_USE`), kể cả annotation gắn vào đối số generic.
+
+Ví dụ:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+import java.lang.reflect.AnnotatedParameterizedType;
+import java.lang.reflect.Field;
+import java.util.List;
+
+public class AnnotatedGenericDemo {
+    @Target(ElementType.TYPE_USE)
+    @Retention(RetentionPolicy.RUNTIME)
+    @interface Important {}
+
+    List<@Important String> labels;
+
+    public static void main(String[] args) throws NoSuchFieldException {
+        Field field = AnnotatedGenericDemo.class.getDeclaredField("labels");
+
+        AnnotatedParameterizedType annotated =
+                (AnnotatedParameterizedType) field.getAnnotatedType();
+
+        boolean marked = annotated
+                .getAnnotatedActualTypeArguments()[0]
+                .isAnnotationPresent(Important.class);
+
+        System.out.println(marked); // true
+        System.out.println(field.getGenericType().getTypeName());
+        // java.util.List<java.lang.String>
+    }
+}
+```
+
+Trong ví dụ này, `field.getGenericType()` mô tả `List<String>` nhưng bản thân `Type` không chứa đầy đủ vị trí của `@Important`. Muốn lấy annotation trên đối số kiểu `String`, sử dụng `Field.getAnnotatedType()` và `AnnotatedParameterizedType`.
+
+Không nhầm annotation gắn trên **field** (`field.getAnnotations()`) với annotation gắn trên **kiểu được khai báo của field** (`field.getAnnotatedType()`). Hai nhóm API có mục đích riêng.
+
+## 11. Những lỗi thường gặp khi làm việc với `Type`
+
+| Cách làm | Vấn đề | Hướng xử lý |
+| --- | --- | --- |
+| Ép mọi `Type` thành `Class<?>` | `ClassCastException` nếu gặp `ParameterizedType`, `WildcardType`, `TypeVariable` hoặc `GenericArrayType`. | Kiểm tra dạng bằng `instanceof` trước khi ép kiểu. |
+| Dùng `field.getType()` để tìm `String` trong `List<String>` | `getType()` chỉ trả `List.class`. | Dùng `getGenericType()` rồi truy vấn `getActualTypeArguments()`. |
+| Tin rằng `list.getClass()` biết `String` trong `List<String>` | Type erasure không lưu đối số kiểu cho từng thể hiện thông thường. | Đọc chữ ký khai báo hoặc truyền một `Type`/type token riêng. |
+| Chỉ dùng `type.getTypeName()` rồi tách chuỗi dấu `<`, `>` | Dễ sai với kiểu lồng nhau, wildcard, owner và mảng. | Đi theo cây `Type` thông qua các interface tương ứng. |
+| Giả định `T` trong lớp cha tự đổi thành `String` khi xem subclass | `Field.getGenericType()` mô tả khai báo gốc. | Lập ánh xạ biến kiểu từ generic superclass/interface. |
+| Coi `GenericArrayType` là `Class<?>` | Mảng có thành phần generic không nhất thiết là `Class`. | Dùng `getGenericComponentType()`. |
+| Bỏ qua `getOwnerType()` | Có thể mất thông tin generic của kiểu chứa. | Xem owner khi xử lý member type. |
+| Dùng `Type` để tìm `@TYPE_USE` annotation | `Type` không cung cấp vị trí annotation trên kiểu. | Dùng `AnnotatedType` và các kiểu con. |
+
+Đối với class được tải động từ module hoặc plugin, một số chữ ký generic có thể không phân giải được vì thiếu type phụ thuộc hoặc metadata không hợp lệ. API reflection có thể ném lỗi khi phân tích chữ ký như `TypeNotPresentException` hoặc `MalformedParameterizedTypeException`. Công cụ xử lý class của nguồn không tin cậy cần có chính sách bắt và báo lỗi thích hợp, thay vì giả định mọi generic signature đều đọc được.
+
+## 12. Bài tập tự kiểm tra
+
+**Câu 1.** Với field `Map<String, Integer> counts;`, hai lời gọi `getType()` và `getGenericType()` trả kiểu thông tin nào?
+
+**Đáp án:** `getType()` trả `Map.class` (kiểu thô); `getGenericType()` thường trả `ParameterizedType` chứa đối số `String.class` và `Integer.class`.
+
+**Câu 2.** `List<?>` được biểu diễn bằng `ParameterizedType` hay `WildcardType`?
+
+**Đáp án:** Cả hai ở các tầng khác nhau: `List<?>` là `ParameterizedType`, còn đối số kiểu nằm trong `getActualTypeArguments()[0]` là `WildcardType`.
+
+**Câu 3.** Kiểu field `T[] items;` trong `class Box<T>` thuộc nhánh nào của `Type`?
+
+**Đáp án:** `GenericArrayType`; `getGenericComponentType()` cho một `TypeVariable` tương ứng với `T`.
+
+**Câu 4.** Vì sao `new ArrayList<String>().getClass()` không cho biết `String` là đối số kiểu của đối tượng?
+
+**Đáp án:** Vì type erasure; đối tượng `Class` biểu diễn runtime class `ArrayList` chứ không được chuyên biệt hóa theo `String` cho từng đối tượng.
+
+**Câu 5.** Field `T value` trong `Repository<T>` có tự đổi thành `String.class` khi truy vấn từ `StringRepository extends Repository<String>` không?
+
+**Đáp án:** Không. Field vẫn được khai báo với `T`; phải đọc quan hệ `Repository<String>` từ generic superclass và ánh xạ `T` sang `String` theo ngữ cảnh.
+
+**Câu 6.** Khi cần đọc `@Important` trong `List<@Important String>`, `Field.getGenericType()` có đủ không?
+
+**Đáp án:** Không. Dùng `Field.getAnnotatedType()` rồi duyệt `AnnotatedParameterizedType.getAnnotatedActualTypeArguments()`.
+
+**Câu 7.** Có thể xử lý `Type` bằng cách ép kiểu thẳng thành `ParameterizedType` rồi gọi `getActualTypeArguments()` cho mọi field không?
+
+**Đáp án:** Không. Một field `String name` hoặc `int counter` trả `Class<?>`; `T value` trả `TypeVariable`; `T[] values` có thể trả `GenericArrayType`. Phải phân nhánh theo dạng thực tế.
+
+## Ghi nhớ
+
+`Type` là **giao diện gốc của mô hình kiểu generic trong Java reflection**. `Class<?>` chỉ biểu diễn kiểu thô hoặc kiểu reifiable; `ParameterizedType` giữ đối số kiểu khai báo, `TypeVariable` mô tả biến kiểu, `WildcardType` mô tả cận, và `GenericArrayType` mô tả mảng có thành phần generic. Khi phân tích API Java hiện đại, dùng `getGeneric*()` để giữ metadata generic, kiểm tra chính xác dạng `Type` trước khi truy vấn sâu, và nhớ rằng **type erasure không cho phép suy ra mọi đối số kiểu từ đối tượng runtime**. Đối với annotation trên vị trí sử dụng kiểu, dùng họ `AnnotatedType` riêng.
+
+### Tài liệu tham khảo
+
+- [Java SE API — `Type`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Type.html): giao diện gốc biểu diễn kiểu.
+- [Java SE API — `ParameterizedType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/ParameterizedType.html), [`TypeVariable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/TypeVariable.html), [`WildcardType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/WildcardType.html), [`GenericArrayType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/GenericArrayType.html): các nhánh của mô hình generic reflection.
+- [Java SE API — `Field.getGenericType()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html#getGenericType()): đọc kiểu generic khai báo trên field.
+- [Java SE API — `AnnotatedType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedType.html): đọc annotation trên vị trí sử dụng kiểu.
+- [Java Language Specification, mục 4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): nền tảng của giới hạn generic runtime.

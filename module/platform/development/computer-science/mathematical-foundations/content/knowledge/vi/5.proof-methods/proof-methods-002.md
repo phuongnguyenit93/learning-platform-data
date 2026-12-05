@@ -1,487 +1,484 @@
 # Chứng minh trực tiếp từ định nghĩa và giả thiết
 
-Biết một số là chẵn nghĩa là có thể viết nó dưới dạng \(2k\) với \(k\) nguyên. Muốn chứng minh bình phương của số ấy cũng chẵn, ta thay biểu diễn này vào bình phương và chỉ ra một nhân chứng nguyên mới. Đó là một chứng minh trực tiếp: đi từ thông tin đã có đến đúng điều cần kết luận bằng những bước hợp lệ.
+Trong toán học, một kết luận không trở thành đúng chỉ vì nhiều ví dụ cho kết quả phù hợp. Muốn xác lập một tính chất, ta cần chỉ ra vì sao kết luận phải đúng trong mọi trường hợp thuộc phạm vi đã nêu. **Chứng minh trực tiếp** thực hiện điều đó bằng cách bắt đầu từ giả thiết, khai triển các định nghĩa liên quan và dùng những quy tắc suy luận hợp lệ để đi đến kết luận.
 
-Bài học thuộc chương **Phương pháp chứng minh**, trong nền tảng toán học cho khoa học máy tính. Ta sẽ dùng định nghĩa và giả thiết để xây dựng chứng minh trong số học, tập hợp, hàm và phân tích tăng trưởng thuật toán. Trọng tâm là làm rõ mỗi bước dùng thông tin nào, vì sao bước đó đúng và vì sao kết quả cuối đáp ứng chính xác mệnh đề cần chứng minh.
+Đây là phương pháp cơ bản khi học chứng minh trong nền tảng toán học cho khoa học máy tính. Nó rèn cách đọc chính xác điều kiện, xác định miền của biến, chọn định nghĩa phù hợp và trình bày từng bước lập luận. Những kỹ năng này được dùng khi chứng minh tính chất của số nguyên, tập hợp, quan hệ, hàm số và khi xác lập tính đúng đắn của chương trình.
 
 ## 1. Chứng minh trực tiếp là gì?
 
-Để chứng minh một mệnh đề dạng:
+### 1.1. Cấu trúc của một phát biểu cần chứng minh
+
+Một yêu cầu chứng minh thường có dạng:
 
 \[
-P\to Q,
+P\rightarrow Q,
 \]
 
-phương pháp trực tiếp có cấu trúc:
+trong đó \(P\) là giả thiết và \(Q\) là kết luận. Chứng minh trực tiếp có cấu trúc:
 
 1. Giả sử \(P\) đúng.
-2. Khai thác định nghĩa, giả thiết và các kết quả đã biết.
-3. Suy ra \(Q\).
+2. Từ \(P\), các định nghĩa và những kết quả đã được chấp nhận, suy ra các mệnh đề trung gian.
+3. Chỉ ra rằng các mệnh đề trung gian dẫn đến \(Q\).
+4. Kết luận \(P\rightarrow Q\).
 
-Một mô hình đơn giản là:
+Ví dụ, phát biểu “nếu \(n\) là số chẵn thì \(n^2\) là số chẵn” có:
 
-\[
-P
-\Longrightarrow R_1
-\Longrightarrow R_2
-\Longrightarrow\cdots
-\Longrightarrow Q.
-\]
+- Giả thiết \(P\): \(n\) là số nguyên chẵn.
+- Kết luận \(Q\): \(n^2\) là số chẵn.
 
-Mỗi mũi tên phải có lý do. Lý do có thể là khai triển định nghĩa, thay một biểu thức bằng biểu thức bằng nó, áp dụng một định lý đã biết hoặc thực hiện phép biến đổi đại số hợp lệ.
+Ta bắt đầu bằng định nghĩa số chẵn, thay biểu diễn đó vào \(n^2\), rồi biến đổi để nhận được dạng của một số chẵn.
 
-Chứng minh trực tiếp không đòi hỏi mọi bài đều chỉ có một chuỗi tính toán. Một bài có thể cần chọn nhân chứng, lấy phần tử tùy ý, kết hợp nhiều giả thiết hoặc chứng minh hai thành phần của một phép hội. Điểm chung là lập luận tiến đến kết luận từ những điều đã được bảo đảm.
+### 1.2. Chứng minh một phát biểu có lượng từ
 
-### 1.1. Phân biệt kiểm tra ví dụ và chứng minh
-
-Mệnh đề:
+Nếu cần chứng minh:
 
 \[
-\forall n\in\mathbb Z\;\bigl(Even(n)\to Even(n^2)\bigr)
+\forall x\in D,\;P(x),
 \]
 
-nói về mọi số nguyên. Kiểm tra \(n=2,4,6\) chỉ xác nhận ba trường hợp. Để chứng minh, phải xét một số nguyên chẵn tùy ý và lập luận không dựa vào giá trị riêng của nó.
+ta chọn một phần tử \(a\) bất kỳ thuộc \(D\), rồi chứng minh \(P(a)\). Vì \(a\) không có tính chất đặc biệt nào ngoài việc thuộc \(D\), kết luận đúng cho mọi phần tử của miền.
 
-Ví dụ thường giúp tìm ý tưởng. Chứng minh phải bao quát toàn bộ miền được phát biểu.
+Nếu phát biểu là:
 
-## 2. Trước khi viết: tách miền, giả thiết và mục tiêu
+\[
+\forall x\in D,\; A(x)\rightarrow B(x),
+\]
 
-Xét phát biểu:
+ta chọn \(a\in D\), giả sử \(A(a)\) đúng và chứng minh \(B(a)\).
 
-> Với mọi số nguyên \(a,b\), nếu \(a\) và \(b\) lẻ thì \(a+b\) chẵn.
+Điểm quan trọng là phải giữ nguyên phạm vi của giả thiết. Không được tự ý thêm điều kiện cho \(a\), chẳng hạn chọn \(a\) là số dương khi đề chỉ cho biết \(a\) là số nguyên.
 
-Có thể phân tích thành:
+### 1.3. Chứng minh tồn tại
 
-| Thành phần | Nội dung |
+Với phát biểu:
+
+\[
+\exists x\in D,\;P(x),
+\]
+
+ta có thể chứng minh trực tiếp bằng cách đưa ra một nhân chứng \(a\in D\) và xác nhận \(P(a)\) đúng. Đây là cách xây dựng cụ thể một đối tượng thỏa yêu cầu.
+
+Ví dụ, để chứng minh tồn tại số nguyên chẵn lớn hơn 20, chọn \(a=22\). Ta có \(22\in\mathbb{Z}\), 22 chẵn và \(22>20\). Vì vậy, 22 là nhân chứng.
+
+### 1.4. Phân biệt chứng minh với kiểm tra ví dụ
+
+Kiểm tra một số trường hợp có thể giúp tìm quy luật hoặc phát hiện phản ví dụ, nhưng thường không đủ để chứng minh một phát biểu tổng quát.
+
+Ví dụ, kiểm tra \(n=2,4,6\) cho thấy bình phương của các số này đều chẵn. Những phép thử đó không chứng minh rằng bình phương của mọi số nguyên chẵn đều chẵn. Chứng minh phải dùng một số nguyên chẵn tùy ý \(n\), rồi lập luận từ định nghĩa.
+
+Với miền hữu hạn nhỏ, liệt kê tất cả phần tử có thể là một chứng minh đầy đủ nếu đã xác nhận miền không còn trường hợp nào khác. Với miền vô hạn, kiểm tra hữu hạn ví dụ không thay thế được lập luận tổng quát.
+
+## 2. Bắt đầu từ định nghĩa
+
+Định nghĩa là cầu nối giữa cách diễn đạt bằng lời và dạng toán học có thể biến đổi. Khi đề bài sử dụng một thuật ngữ đã được định nghĩa, hãy viết lại thuật ngữ đó thành biểu thức cụ thể trước khi suy luận.
+
+### 2.1. Một số định nghĩa thường gặp
+
+| Khái niệm | Định nghĩa |
 |---|---|
-| Miền | \(a,b\in\mathbb Z\) |
-| Giả thiết | \(Odd(a)\land Odd(b)\) |
-| Kết luận | \(Even(a+b)\) |
-| Điều phải bảo đảm | Lập luận đúng với mọi cặp số nguyên thỏa giả thiết |
+| \(n\) là số chẵn | Tồn tại \(k\in\mathbb{Z}\) sao cho \(n=2k\) |
+| \(n\) là số lẻ | Tồn tại \(k\in\mathbb{Z}\) sao cho \(n=2k+1\) |
+| \(a\mid b\) (\(a\) là ước của \(b\), với \(a\ne0\)) | Tồn tại \(k\in\mathbb{Z}\) sao cho \(b=ak\) |
+| \(A\) là tập con của \(B\) | Mọi phần tử của \(A\) đều thuộc \(B\) |
+| Hàm \(f\) là đơn ánh | Với mọi \(x,y\) trong miền xác định, \(f(x)=f(y)\) kéo theo \(x=y\) |
+| Quan hệ \(R\) có tính phản xạ trên \(A\) | Với mọi \(a\in A\), \(aRa\) |
 
-Việc tách ba phần giúp tránh dùng điều chưa được cho, quên miền của biến hoặc chứng minh một mệnh đề khác.
+Định nghĩa cần được dùng đúng miền. Chẳng hạn, biểu diễn số chẵn \(n=2k\) giả định \(n\) và \(k\) là số nguyên. Không thể áp dụng nguyên xi định nghĩa này cho một số thực bất kỳ.
 
-Một dòng chuẩn bị hữu ích là:
+### 2.2. Tách giả thiết thành những thông tin có thể dùng
 
-```text
-Đã có: a, b nguyên; a lẻ; b lẻ.
-Cần có: một số nguyên t sao cho a + b = 2t.
-```
-
-Dòng “cần có” được lấy trực tiếp từ định nghĩa số chẵn. Nó biến một mục tiêu bằng lời thành một cấu trúc cụ thể để xây dựng.
-
-## 3. Khai triển định nghĩa ở hai đầu chứng minh
-
-Định nghĩa có hai vai trò:
-
-- **Mở giả thiết:** chuyển thông tin đã biết thành dữ liệu có thể dùng.
-- **Nhận diện kết luận:** xác định điều kiện nào đủ để kết thúc chứng minh.
-
-Các ví dụ cơ bản:
-
-| Khái niệm | Định nghĩa dùng trong chứng minh |
-|---|---|
-| \(n\) chẵn | Có \(k\in\mathbb Z\) sao cho \(n=2k\) |
-| \(n\) lẻ | Có \(k\in\mathbb Z\) sao cho \(n=2k+1\) |
-| \(d\mid a\), với \(d\ne0\) | Có \(k\in\mathbb Z\) sao cho \(a=dk\) |
-| \(A\subseteq B\) | Với mọi \(x\), nếu \(x\in A\) thì \(x\in B\) |
-| \(f:A\to B\) đơn ánh | Với mọi \(x,y\in A\), \(f(x)=f(y)\) kéo theo \(x=y\) |
-| \(r\) hữu tỉ | Có \(p,q\in\mathbb Z\), \(q\ne0\), sao cho \(r=p/q\) |
-
-Trong bài này, ký hiệu chia hết \(d\mid a\) được dùng với số chia \(d\ne0\). Các bài toán phải giữ điều kiện miền và điều kiện khác \(0\) tương ứng.
-
-### 3.1. Một mục tiêu tồn tại cần một nhân chứng
-
-Muốn chứng minh \(Even(E)\), cần biểu diễn:
+Giả sử đề cho \(a\) là số chẵn và \(b\) là số lẻ, với \(a,b\in\mathbb{Z}\). Từ định nghĩa, ta có thể viết:
 
 \[
-E=2t
-\qquad\text{với }t\in\mathbb Z.
-\]
-
-Chỉ viết “\(E\) chia cho \(2\)” hoặc “\(E\) có dạng chẵn” chưa đủ nếu chưa chỉ ra dạng đó. Biểu thức của \(t\) và tính nguyên của nó là phần hoàn thành chứng minh.
-
-### 3.2. Các giả thiết tồn tại có thể cho các nhân chứng khác nhau
-
-Từ \(Odd(a)\) và \(Odd(b)\), phải viết:
-
-\[
-a=2r+1,\qquad b=2s+1
-\]
-
-với \(r,s\in\mathbb Z\). Không được tự dùng cùng một biến \(k\) trong cả hai biểu diễn, vì điều đó sẽ ép \(a=b\), điều giả thiết không cung cấp.
-
-Hai nhân chứng có thể tình cờ bằng nhau, nhưng chứng minh phải cho phép chúng khác nhau.
-
-## 4. Ví dụ 1: tổng của hai số lẻ là số chẵn
-
-**Mệnh đề.** Với mọi \(a,b\in\mathbb Z\), nếu \(a\) và \(b\) lẻ thì \(a+b\) chẵn.
-
-**Chứng minh.** Lấy \(a,b\) là hai số nguyên lẻ bất kỳ. Theo định nghĩa, tồn tại \(r,s\in\mathbb Z\) sao cho:
-
-\[
-a=2r+1,
+\exists m\in\mathbb{Z}: a=2m,
 \qquad
-b=2s+1.
+\exists n\in\mathbb{Z}: b=2n+1.
+\]
+
+Đây là những thông tin cụ thể có thể thay vào biểu thức cần phân tích. Việc đặt tên \(m,n\) riêng giúp tránh nhầm lẫn giữa hai nhân chứng.
+
+Khi có nhiều giả thiết, nên ghi lại từng giả thiết dưới dạng phù hợp trước khi bắt đầu biến đổi. Điều này giúp kiểm soát chính xác những gì được phép sử dụng.
+
+## 3. Ví dụ chứng minh trực tiếp về số nguyên
+
+### 3.1. Tổng của hai số chẵn là số chẵn
+
+**Mệnh đề:** Với mọi \(a,b\in\mathbb{Z}\), nếu \(a\) và \(b\) đều chẵn thì \(a+b\) chẵn.
+
+**Chứng minh.** Giả sử \(a,b\) là hai số nguyên chẵn. Theo định nghĩa số chẵn, tồn tại \(m,n\in\mathbb{Z}\) sao cho:
+
+\[
+a=2m,\qquad b=2n.
 \]
 
 Khi đó:
 
 \[
-\begin{aligned}
-a+b
-&=(2r+1)+(2s+1)\\
-&=2r+2s+2\\
-&=2(r+s+1).
-\end{aligned}
+a+b=2m+2n=2(m+n).
 \]
 
-Vì \(r+s+1\in\mathbb Z\), đặt \(t=r+s+1\). Ta có \(a+b=2t\) với \(t\) nguyên. Theo định nghĩa, \(a+b\) chẵn. \(\square\)
+Vì \(m,n\) là số nguyên nên \(m+n\in\mathbb{Z}\). Do đó \(a+b\) có dạng \(2k\) với \(k\) nguyên, nên \(a+b\) là số chẵn. \(\square\)
 
-### Vì sao đây là chứng minh tổng quát?
+Điểm cốt lõi của chứng minh là đưa tổng về đúng dạng trong định nghĩa số chẵn. Ta không cần liệt kê các số chẵn cụ thể.
 
-Các biến \(a,b\) không được chọn theo một giá trị cụ thể. Ta chỉ dùng đúng tính nguyên và tính lẻ của chúng. Do đó, mọi cặp số nguyên thỏa giả thiết đều đi qua được cùng chuỗi suy luận.
+### 3.2. Tổng của một số chẵn và một số lẻ là số lẻ
 
-Bước cuối không chỉ là biến đổi biểu thức: nó đối chiếu kết quả với định nghĩa cần chứng minh.
+**Mệnh đề:** Nếu \(a\) chẵn và \(b\) lẻ, với \(a,b\in\mathbb{Z}\), thì \(a+b\) lẻ.
 
-## 5. Ví dụ 2: bình phương của số lẻ là số lẻ
+**Chứng minh.** Vì \(a\) chẵn và \(b\) lẻ, tồn tại \(m,n\in\mathbb{Z}\) sao cho:
 
-**Mệnh đề.** Nếu \(n\in\mathbb Z\) lẻ thì \(n^2\) lẻ.
+\[
+a=2m,\qquad b=2n+1.
+\]
 
-**Chứng minh.** Vì \(n\) lẻ, có \(k\in\mathbb Z\) sao cho \(n=2k+1\). Suy ra:
+Suy ra:
+
+\[
+a+b=2m+(2n+1)=2(m+n)+1.
+\]
+
+Do \(m+n\) là số nguyên, tổng \(a+b\) có dạng \(2k+1\), nên là số lẻ theo định nghĩa. \(\square\)
+
+### 3.3. Tích của hai số lẻ là số lẻ
+
+**Mệnh đề:** Nếu \(a,b\in\mathbb{Z}\) đều lẻ thì \(ab\) lẻ.
+
+**Chứng minh.** Vì \(a,b\) lẻ, tồn tại \(m,n\in\mathbb{Z}\) sao cho:
+
+\[
+a=2m+1,\qquad b=2n+1.
+\]
+
+Nhân hai biểu thức:
 
 \[
 \begin{aligned}
-n^2
-&=(2k+1)^2\\
-&=4k^2+4k+1\\
-&=2(2k^2+2k)+1.
+ab
+&=(2m+1)(2n+1)\\
+&=4mn+2m+2n+1\\
+&=2(2mn+m+n)+1.
 \end{aligned}
 \]
 
-Đặt \(m=2k^2+2k\). Vì \(k\in\mathbb Z\), ta có \(m\in\mathbb Z\). Vậy \(n^2=2m+1\), nên \(n^2\) lẻ. \(\square\)
+Vì \(2mn+m+n\) là số nguyên nên \(ab\) có dạng \(2k+1\). Vậy \(ab\) lẻ. \(\square\)
 
-Nhân chứng \(m\) được xây dựng từ nhân chứng \(k\) của giả thiết. Đây là một mẫu thường gặp: khai triển giả thiết tồn tại, tính toán, rồi tạo nhân chứng cho kết luận tồn tại.
+### 3.4. Tích hai số nguyên liên tiếp là số chẵn
 
-Không có bước nào trong chứng minh trên cho phép tự kết luận “nếu \(n^2\) lẻ thì \(n\) lẻ”. Đó là chiều khác của một mệnh đề, cần được chứng minh riêng nếu bài toán yêu cầu.
+**Mệnh đề:** Với mọi \(n\in\mathbb{Z}\), tích \(n(n+1)\) là số chẵn.
 
-## 6. Ví dụ 3: kết hợp hai giả thiết chia hết
+**Chứng minh.** Xét hai trường hợp theo tính chẵn lẻ của \(n\).
 
-**Mệnh đề.** Cho \(d,a,b\in\mathbb Z\), \(d\ne0\). Nếu \(d\mid a\) và \(d\mid b\), thì \(d\mid(a+b)\).
+- Nếu \(n\) chẵn thì \(n=2k\) với \(k\in\mathbb{Z}\). Khi đó \(n(n+1)=2k(n+1)\), nên tích chẵn.
+- Nếu \(n\) lẻ thì \(n=2k+1\) với \(k\in\mathbb{Z}\). Khi đó \(n+1=2(k+1)\), nên \(n(n+1)=2n(k+1)\), cũng là số chẵn.
 
-**Phân tích mục tiêu.** Theo định nghĩa, cần tìm \(t\in\mathbb Z\) sao cho:
+Mọi số nguyên đều chẵn hoặc lẻ, nên hai trường hợp trên bao phủ toàn bộ miền \(\mathbb{Z}\). Do đó \(n(n+1)\) luôn chẵn. \(\square\)
 
-\[
-a+b=dt.
-\]
+Đây vẫn là chứng minh trực tiếp: ta chia các trường hợp theo định nghĩa, rồi trong mỗi trường hợp biến đổi giả thiết để đạt kết luận.
 
-**Chứng minh.** Vì \(d\mid a\), có \(r\in\mathbb Z\) sao cho \(a=dr\). Vì \(d\mid b\), có \(s\in\mathbb Z\) sao cho \(b=ds\). Khi đó:
+### 3.5. Tính bắc cầu của quan hệ chia hết
 
-\[
-a+b=dr+ds=d(r+s).
-\]
+**Mệnh đề:** Nếu \(a\mid b\) và \(b\mid c\), với \(a,b,c\in\mathbb{Z}\), thì \(a\mid c\). Theo quy ước chia hết, số chia khác 0.
 
-Do \(r+s\in\mathbb Z\), biểu thức này cho một nhân chứng nguyên của định nghĩa chia hết. Vậy \(d\mid(a+b)\). \(\square\)
-
-Cùng ý tưởng còn cho:
+**Chứng minh.** Theo định nghĩa chia hết, từ \(a\mid b\) suy ra tồn tại \(k\in\mathbb{Z}\) sao cho:
 
 \[
-d\mid(ua+vb)
-\qquad\text{với mọi }u,v\in\mathbb Z,
+b=ak.
 \]
 
-vì:
+Từ \(b\mid c\), tồn tại \(\ell\in\mathbb{Z}\) sao cho:
 
 \[
-ua+vb=u(dr)+v(ds)=d(ur+vs),
+c=b\ell.
 \]
 
-và \(ur+vs\) nguyên. Đây là một mở rộng trực tiếp của cùng cấu trúc chứng minh, không cần một kỹ thuật mới.
-
-## 7. Ví dụ 4: tổng của hai số hữu tỉ là số hữu tỉ
-
-**Mệnh đề.** Nếu \(r,s\in\mathbb Q\), thì \(r+s\in\mathbb Q\).
-
-**Chứng minh.** Theo định nghĩa số hữu tỉ, có các số nguyên \(a,b,c,d\), với \(b\ne0\) và \(d\ne0\), sao cho:
+Thay biểu thức của \(b\) vào:
 
 \[
-r=\frac ab,
-\qquad
-s=\frac cd.
+c=(ak)\ell=a(k\ell).
 \]
 
-Khi đó:
+Vì \(k,\ell\in\mathbb{Z}\) nên \(k\ell\in\mathbb{Z}\). Theo định nghĩa chia hết, \(a\mid c\). \(\square\)
+
+Ví dụ này cho thấy cách dùng hai giả thiết độc lập: khai triển từng định nghĩa, rồi kết hợp các biểu thức để tạo ra đúng dạng cần chứng minh.
+
+## 4. Chứng minh trực tiếp về tập hợp và quan hệ
+
+### 4.1. Chứng minh một tập là tập con
+
+Theo định nghĩa:
 
 \[
-r+s
-=\frac ab+\frac cd
-=\frac{ad+bc}{bd}.
+A\subseteq B
+\quad\Longleftrightarrow\quad
+\forall x\;(x\in A\rightarrow x\in B).
 \]
 
-Vì các số nguyên đóng với phép cộng và phép nhân, \(ad+bc\in\mathbb Z\) và \(bd\in\mathbb Z\). Hơn nữa, \(b\ne0\) và \(d\ne0\) kéo theo \(bd\ne0\).
+Để chứng minh \(A\subseteq B\), ta lấy một phần tử tùy ý \(x\in A\), rồi chứng minh \(x\in B\).
 
-Vậy \(r+s\) có biểu diễn bằng một phân số có tử và mẫu nguyên, mẫu khác \(0\). Theo định nghĩa, \(r+s\in\mathbb Q\). \(\square\)
-
-Điều kiện mẫu khác \(0\) là một phần của định nghĩa, nên chứng minh phải kiểm tra nó. Chỉ viết một phân số rồi kết luận “hữu tỉ” sẽ thiếu bước nếu chưa biết mẫu hợp lệ.
-
-## 8. Ví dụ 5: tính bắc cầu của quan hệ bao hàm
-
-**Mệnh đề.** Nếu \(A\subseteq B\) và \(B\subseteq C\), thì \(A\subseteq C\).
-
-**Phân tích mục tiêu.** Muốn chứng minh \(A\subseteq C\), cần chỉ ra rằng mọi phần tử của \(A\) cũng thuộc \(C\).
-
-**Chứng minh.** Xét một đối tượng \(x\) tùy ý và giả sử \(x\in A\). Vì \(A\subseteq B\), suy ra \(x\in B\). Vì \(B\subseteq C\), suy ra \(x\in C\).
-
-Vậy \(x\in A\) kéo theo \(x\in C\) với mọi \(x\). Theo định nghĩa bao hàm, \(A\subseteq C\). \(\square\)
-
-### Vì sao không cần biết các tập có bao nhiêu phần tử?
-
-Lập luận chỉ dùng định nghĩa bao hàm. Nó áp dụng cho tập hữu hạn, tập vô hạn và cả \(A=\varnothing\). Cách viết “xét \(x\) tùy ý và giả sử \(x\in A\)” chứng minh một mệnh đề kéo theo; nó không đòi phải khẳng định trước rằng \(A\) có phần tử.
-
-Không được tự đổi kết luận thành \(A=C\). Bao hàm theo một chiều chưa đủ cho đẳng thức tập hợp; cần thêm \(C\subseteq A\).
-
-## 9. Ví dụ 6: hợp thành hai hàm đơn ánh
-
-**Mệnh đề.** Cho \(f:A\to B\) và \(g:B\to C\). Nếu \(f\) và \(g\) đều đơn ánh, thì \(g\circ f:A\to C\) đơn ánh.
-
-Ở đây:
+Ví dụ, chứng minh:
 
 \[
-(g\circ f)(x)=g(f(x)).
+A\cap B\subseteq A.
 \]
 
-**Phân tích mục tiêu.** Theo định nghĩa đơn ánh, cần chứng minh:
+**Chứng minh.** Lấy \(x\) tùy ý thuộc \(A\cap B\). Theo định nghĩa giao của hai tập hợp, \(x\in A\) và \(x\in B\). Đặc biệt, \(x\in A\). Vì \(x\) được chọn tùy ý, suy ra \(A\cap B\subseteq A\). \(\square\)
+
+### 4.2. Chứng minh tính bắc cầu của quan hệ
+
+Một quan hệ \(R\) trên tập \(A\) có tính bắc cầu nếu:
 
 \[
-\forall x_1,x_2\in A,\quad
-(g\circ f)(x_1)=(g\circ f)(x_2)
-\Longrightarrow x_1=x_2.
+\forall x,y,z\in A,\;
+(xRy\land yRz)\rightarrow xRz.
 \]
 
-**Chứng minh.** Lấy \(x_1,x_2\in A\) tùy ý và giả sử:
+Ví dụ, quan hệ \(\leq\) trên số nguyên có tính bắc cầu.
+
+**Chứng minh.** Lấy \(x,y,z\in\mathbb{Z}\) tùy ý và giả sử \(x\leq y\), \(y\leq z\). Theo định nghĩa thứ tự:
 
 \[
-(g\circ f)(x_1)=(g\circ f)(x_2).
+y-x\geq0,\qquad z-y\geq0.
 \]
 
-Theo định nghĩa hợp thành:
+Cộng hai bất đẳng thức:
 
 \[
-g(f(x_1))=g(f(x_2)).
+z-x=(y-x)+(z-y)\geq0.
 \]
 
-Vì \(f(x_1),f(x_2)\in B\) và \(g\) đơn ánh, suy ra:
+Do đó \(x\leq z\). Vì \(x,y,z\) được chọn tùy ý, quan hệ \(\leq\) có tính bắc cầu trên \(\mathbb{Z}\). \(\square\)
+
+Khi một tính chất đã được chứng minh hoặc là kết quả nền tảng đã được phép sử dụng, có thể viện dẫn nó. Không cần chứng minh lại mọi định lý cơ bản trong mỗi bài, nhưng phải tránh dùng chính kết luận đang cần chứng minh như một giả thiết.
+
+### 4.3. Chứng minh hai tập hợp bằng nhau
+
+Hai tập hợp bằng nhau khi và chỉ khi chúng có cùng phần tử:
 
 \[
-f(x_1)=f(x_2).
+A=B
+\quad\Longleftrightarrow\quad
+\forall x\;(x\in A\leftrightarrow x\in B).
 \]
 
-Vì \(f\) đơn ánh, suy ra \(x_1=x_2\). Điều phải chứng minh đúng với mọi \(x_1,x_2\in A\), nên \(g\circ f\) đơn ánh. \(\square\)
+Một cách chứng minh phổ biến là chứng minh hai bao hàm:
 
-Mỗi giả thiết có một vị trí sử dụng rõ ràng: tính đơn ánh của \(g\) loại bỏ lớp ngoài, sau đó tính đơn ánh của \(f\) cho đẳng thức đầu vào. Điều kiện miền cũng được kiểm tra trước khi áp dụng tính đơn ánh của \(g\).
+1. Chứng minh \(A\subseteq B\).
+2. Chứng minh \(B\subseteq A\).
 
-## 10. Ví dụ 7: chứng minh một chặn tăng trưởng từ định nghĩa
-
-Một ứng dụng trong khoa học máy tính là chứng minh hàm chi phí có một chặn tiệm cận.
-
-Với các hàm không âm trên số nguyên dương, nói \(T\in O(n)\) nghĩa là tồn tại các hằng số \(c>0\) và \(n_0\ge1\) sao cho:
+Ví dụ:
 
 \[
-\forall n\ge n_0,\qquad 0\le T(n)\le cn.
+A\cap B=B\cap A.
 \]
 
-**Mệnh đề.** Nếu \(T(n)=3n+7\) với \(n\) nguyên dương, thì \(T\in O(n)\).
-
-**Phân tích mục tiêu.** Định nghĩa đòi hai nhân chứng \(c,n_0\), sau đó là một bất đẳng thức đúng với mọi \(n\) từ ngưỡng đó trở đi.
-
-**Chứng minh.** Chọn \(c=10\), \(n_0=1\). Với mọi số nguyên \(n\ge1\), ta có \(7\le7n\). Vì thế:
+Với mọi phần tử \(x\):
 
 \[
-0\le T(n)=3n+7\le3n+7n=10n=cn.
+\begin{aligned}
+x\in A\cap B
+&\leftrightarrow (x\in A\land x\in B)\\
+&\leftrightarrow (x\in B\land x\in A)\\
+&\leftrightarrow x\in B\cap A.
+\end{aligned}
 \]
 
-Các hằng số đã chọn thỏa \(c>0\), \(n_0\ge1\), và bất đẳng thức đúng với mọi \(n\ge n_0\). Theo định nghĩa, \(T\in O(n)\). \(\square\)
+Vì hai tập hợp có cùng phần tử, chúng bằng nhau. \(\square\)
 
-Không cần tìm hằng số \(c\) nhỏ nhất. Mục tiêu tồn tại chỉ yêu cầu một lựa chọn hợp lệ.
+## 5. Chứng minh trực tiếp về hàm số
 
-Thứ tự lựa chọn quan trọng: \(c\) và \(n_0\) phải là hằng số dùng được cho mọi \(n\) đủ lớn. Không được chọn \(c\) lại theo từng \(n\) rồi coi đó là chứng minh đúng định nghĩa.
+### 5.1. Chứng minh một hàm là đơn ánh
 
-## 11. Từ hợp đồng chương trình đến chứng minh trực tiếp
-
-Xét mã giả làm việc trên số nguyên toán học:
-
-```text
-function make_odd(n):
-    require n is an integer
-    return 2*n + 1
-```
-
-Hợp đồng cần chứng minh:
+Hàm \(f:A\rightarrow B\) được gọi là đơn ánh nếu:
 
 \[
-n\in\mathbb Z
-\Longrightarrow
-\text{giá trị trả về là số nguyên lẻ}.
+\forall x,y\in A,\;f(x)=f(y)\rightarrow x=y.
 \]
 
-**Chứng minh.** Lấy đầu vào \(n\in\mathbb Z\) tùy ý. Hàm trả về \(r=2n+1\). Theo tính đóng của số nguyên, \(r\in\mathbb Z\). Hơn nữa, \(r\) có dạng \(2k+1\) với nhân chứng nguyên \(k=n\). Theo định nghĩa, \(r\) lẻ.
+Để chứng minh đơn ánh, ta bắt đầu bằng giả sử \(f(x)=f(y)\) với \(x,y\) tùy ý thuộc miền xác định, rồi biến đổi để suy ra \(x=y\).
 
-Lập luận đi từ tiền điều kiện đến hậu điều kiện:
+Ví dụ, xét hàm \(f:\mathbb{Z}\rightarrow\mathbb{Z}\) xác định bởi:
 
 \[
-\{n\in\mathbb Z\}
-\quad r:=2n+1\quad
-\{r\in\mathbb Z\land Odd(r)\}.
+f(x)=3x+2.
 \]
 
-Ký hiệu trên mô tả rằng khi tiền điều kiện đúng, phép gán tạo ra trạng thái thỏa hậu điều kiện. Mô hình ở đây dùng số nguyên toán học; nếu triển khai bằng kiểu số có miền giá trị hữu hạn, hợp đồng cần nêu điều kiện để các phép tính biểu diễn được kết quả dự kiến.
-
-Ví dụ này cho thấy định nghĩa toán học có thể trở thành hậu điều kiện có thể kiểm tra. Với thuật toán có vòng lặp hoặc đệ quy, thường cần thêm bất biến hoặc quy nạp; nhưng từng bước bên trong vẫn sử dụng các suy luận trực tiếp tương tự.
-
-## 12. Cách tìm đường chứng minh khi chưa thấy ngay
-
-### 12.1. Viết lại mục tiêu dưới dạng đủ cụ thể
-
-Thay vì nhìn mục tiêu “biểu thức này chẵn”, hãy viết “cần biểu thức này bằng \(2t\) với \(t\) nguyên”.
-
-Thay vì nhìn mục tiêu “\(A\subseteq C\)”, hãy viết “cần chứng minh \(x\in A\Rightarrow x\in C\) với \(x\) tùy ý”.
-
-Thay vì nhìn mục tiêu “hàm đơn ánh”, hãy viết “giả sử hai đầu ra bằng nhau, cần suy ra hai đầu vào bằng nhau”.
-
-Mỗi lần khai triển như vậy làm lộ kiểu bước tiếp theo cần thực hiện.
-
-### 12.2. Liệt kê những gì giả thiết cho phép lấy ra
-
-Với hai số lẻ, giả thiết cho hai biểu diễn \(2r+1\), \(2s+1\). Với hai quan hệ bao hàm, giả thiết cho hai quy tắc chuyển phần tử từ tập này sang tập kia. Với tính đơn ánh, giả thiết cho phép đi từ đẳng thức đầu ra đến đẳng thức đầu vào.
-
-Khi chưa dùng được một giả thiết, hãy xem công thức hiện tại đã đúng mẫu để áp dụng nó chưa.
-
-### 12.3. Suy nghĩ ngược để tìm ý tưởng, viết xuôi để chứng minh
-
-Có thể tự hỏi “muốn có \(Q\), chỉ cần điều gì?” để tìm một kết quả trung gian. Đây là cách khám phá hướng đi.
-
-Khi trình bày, phải bảo đảm các kết quả trung gian đã thực sự được suy ra từ giả thiết. Không được lấy \(Q\) làm giả thiết rồi suy ra một điều đúng và kết luận \(Q\) đúng.
-
-Ví dụ, muốn chứng minh:
+**Chứng minh \(f\) đơn ánh.** Lấy \(x,y\in\mathbb{Z}\) tùy ý và giả sử \(f(x)=f(y)\). Khi đó:
 
 \[
-a^2+b^2\ge2ab
-\qquad(a,b\in\mathbb R),
+3x+2=3y+2.
 \]
 
-ta nhận thấy hiệu hai vế là \((a-b)^2\). Bản chứng minh trực tiếp nên viết:
+Trừ 2 ở hai vế, rồi chia hai vế cho 3, ta được \(x=y\). Vì điều này đúng với mọi \(x,y\in\mathbb{Z}\), hàm \(f\) là đơn ánh. \(\square\)
+
+Miền xác định là một phần của định nghĩa. Một biểu thức có thể đơn ánh trên miền này nhưng không đơn ánh trên miền khác. Ví dụ \(f(x)=x^2\) không đơn ánh trên \(\mathbb{Z}\), vì \(f(1)=f(-1)\) nhưng \(1\ne-1\).
+
+### 5.2. Chứng minh một hàm bảo toàn tính chất
+
+Giả sử \(f:\mathbb{Z}\rightarrow\mathbb{Z}\) được định nghĩa bởi \(f(n)=2n\). Ta chứng minh mọi giá trị đầu ra đều chẵn.
+
+Lấy \(n\in\mathbb{Z}\) tùy ý. Theo định nghĩa:
 
 \[
-(a-b)^2\ge0
-\Longrightarrow
- a^2-2ab+b^2\ge0
-\Longrightarrow
- a^2+b^2\ge2ab.
+f(n)=2n.
 \]
 
-Điểm bắt đầu là sự kiện đã biết “bình phương của số thực không âm”. Mọi bước sau đưa đến mục tiêu.
+Vì \(n\) là số nguyên, biểu thức \(2n\) có dạng \(2k\) với \(k=n\in\mathbb{Z}\). Do đó \(f(n)\) là số chẵn. Kết luận đúng với mọi đầu vào của hàm.
 
-## 13. Những lỗi thường gặp và cách sửa
+## 6. Tổ chức một bài chứng minh rõ ràng
 
-### 13.1. Dùng chính kết luận làm lý do
+Một bài chứng minh dễ kiểm tra thường có bốn phần:
 
-“Vì \(a+b\) chẵn nên \(a+b=2t\), do đó \(a+b\) chẵn” không chứng minh được gì. Biểu diễn \(2t\) phải được suy ra từ giả thiết ban đầu.
+1. **Phát biểu mục tiêu:** nêu chính xác điều cần chứng minh, gồm miền biến và điều kiện.
+2. **Giả thiết:** ghi lại những điều được phép sử dụng.
+3. **Lập luận:** khai triển định nghĩa, thực hiện các phép biến đổi và giải thích các bước cần thiết.
+4. **Kết luận:** liên hệ kết quả vừa thu được với phát biểu ban đầu.
 
-**Cách sửa:** khai triển tính lẻ của \(a,b\), rồi xây dựng \(t\).
+Có thể dùng mẫu sau cho một phát biểu kéo theo:
 
-### 13.2. Bỏ quên miền của nhân chứng
+    Chứng minh: Với mọi x thuộc D, nếu P(x) thì Q(x).
 
-Viết \(E=2t\) chưa đủ để kết luận \(E\) chẵn nếu chưa biết \(t\in\mathbb Z\). Mọi số thực \(E\) đều có thể viết \(E=2(E/2)\), nhưng điều đó không làm mọi số thực thành số nguyên chẵn.
+    Lấy x thuộc D tùy ý.
+    Giả sử P(x) đúng.
+    Theo định nghĩa ..., ta có ...
+    Từ giả thiết và phép biến đổi ..., suy ra Q(x).
+    Vì x tùy ý, kết luận phát biểu đúng với mọi x thuộc D.
 
-**Cách sửa:** chỉ ra \(t\) nguyên bằng các giả thiết và tính đóng của số nguyên.
+Không phải bài nào cũng cần viết đủ các câu theo mẫu, nhưng người đọc phải xác định được đâu là giả thiết, đâu là bước suy luận và đâu là kết luận.
 
-### 13.3. Dùng cùng tên cho hai nhân chứng chưa biết có trùng nhau
+### 6.1. Chọn đúng định nghĩa để bắt đầu
 
-Từ “\(a,b\) chẵn”, viết \(a=2k,b=2k\) vô tình thêm giả thiết \(a=b\).
+Một số từ khóa trong đề thường gợi ý định nghĩa cần dùng:
 
-**Cách sửa:** dùng \(a=2r,b=2s\) với hai biến riêng.
+| Cụm từ trong đề | Hướng khai triển |
+|---|---|
+| Số chẵn | Viết \(n=2k\), \(k\in\mathbb{Z}\) |
+| Số lẻ | Viết \(n=2k+1\), \(k\in\mathbb{Z}\) |
+| Chia hết | Viết một số bằng tích của số kia với số nguyên |
+| Thuộc giao hai tập | Viết đồng thời thuộc cả hai tập |
+| Tập con | Lấy phần tử tùy ý của tập thứ nhất |
+| Đơn ánh | Giả sử hai ảnh bằng nhau và chứng minh hai đầu vào bằng nhau |
+| Phản xạ | Lấy phần tử tùy ý và chứng minh nó có quan hệ với chính nó |
 
-### 13.4. Biến đổi đại số thiếu điều kiện
+Nếu định nghĩa chứa một lượng từ tồn tại, hãy giới thiệu nhân chứng và nêu miền của nhân chứng. Nếu định nghĩa chứa lượng từ với mọi, hãy lấy đối tượng tùy ý và giữ tính tùy ý trong toàn bộ lập luận.
 
-Chia hai vế cho \(a-b\) cần biết \(a-b\ne0\). Nhân bất đẳng thức với một số cần biết dấu của số ấy để xác định giữ hay đổi chiều. Lấy căn bậc hai trong số thực cần kiểm tra biểu thức không âm.
+### 6.2. Khi cần chia trường hợp
 
-**Cách sửa:** nêu điều kiện trước khi thực hiện phép biến đổi. Nếu điều kiện không được bảo đảm, chọn phép biến đổi khác hoặc xử lý các trường hợp cần thiết.
+Chia trường hợp phù hợp khi miền được bao phủ bởi một số trường hợp đã xác định và mỗi trường hợp có thể được xử lý riêng. Ví dụ, một số nguyên bất kỳ là chẵn hoặc lẻ.
 
-### 13.5. Chứng minh nhầm chiều
+Để lập luận đầy đủ, cần chứng minh:
 
-Chứng minh \(P\to Q\) không tự chứng minh \(Q\to P\). Nếu đề bài là \(P\iff Q\), phải chứng minh cả hai chiều, mỗi chiều có giả thiết và mục tiêu riêng.
+- Các trường hợp bao phủ mọi khả năng trong miền.
+- Trong mỗi trường hợp, kết luận đều đúng.
 
-**Cách sửa:** ghi rõ “giả sử” và “cần chứng minh” cho từng chiều.
+Không được bỏ sót trường hợp hoặc giả định hai trường hợp loại trừ nhau nếu điều đó không đúng.
 
-### 13.6. Kiểm tra nhiều ví dụ rồi khái quát
+### 6.3. Dùng kết quả đã biết
 
-Một số lượng hữu hạn ví dụ không đủ cho mệnh đề phổ dụng trên miền vô hạn.
+Trong chứng minh, có thể dùng định nghĩa, tiên đề và định lý đã được chứng minh trước đó. Khi viện dẫn một kết quả, cần bảo đảm:
 
-**Cách sửa:** dùng biến tùy ý và chỉ dựa vào những thuộc tính được giả thiết chung bảo đảm.
+- Kết quả thực sự đã được thiết lập hoặc được phép dùng.
+- Các giả thiết của kết quả được thỏa trong bài hiện tại.
+- Kết luận được viện dẫn đúng với miền đang xét.
 
-## 14. Một khung viết chứng minh có thể dùng lại
+Nếu định lý chỉ đúng với số nguyên dương, không thể áp dụng cho mọi số nguyên mà không kiểm tra điều kiện.
 
-```text
-Mệnh đề: Với mọi đối tượng trong miền D, nếu P thì Q.
+## 7. Ứng dụng trong khoa học máy tính
 
-Chứng minh:
-Lấy các đối tượng tùy ý trong D và giả sử P đúng.
-Theo định nghĩa/giả thiết ..., ta có ...
-Từ đó suy ra ... vì ...
-Đặt nhân chứng ... nếu kết luận yêu cầu tồn tại.
-Kiểm tra nhân chứng thuộc đúng miền và thỏa mọi điều kiện.
-Kết quả thu được đúng định nghĩa của Q.
-Vậy Q đúng dưới giả thiết P. Kết thúc chứng minh.
-```
+### 7.1. Chứng minh một hàm xử lý dữ liệu thỏa đặc tả
 
-Không cần giữ nguyên khung này trong mọi bài. Khi lập luận ngắn, có thể viết gọn. Tuy nhiên, một bản chứng minh hoàn chỉnh vẫn phải thể hiện được miền, giả thiết, những bước suy ra quan trọng và lý do kết thúc.
+Giả sử yêu cầu của hàm là: với danh sách số nguyên không rỗng, trả về một phần tử nhỏ nhất của danh sách.
 
-## 15. Bài tập tự luyện có lời giải
+Để chứng minh kết quả \(m\) là phần tử nhỏ nhất, cần xác lập hai thuộc tính:
 
-### Bài 1: Bình phương số chẵn
+\[
+m\in A
+\]
 
-Chứng minh rằng nếu \(n\in\mathbb Z\) chẵn thì \(n^2\) chẵn.
+và
 
-**Lời giải:** vì \(n\) chẵn, có \(k\in\mathbb Z\) sao cho \(n=2k\). Khi đó \(n^2=4k^2=2(2k^2)\). Vì \(2k^2\in\mathbb Z\), suy ra \(n^2\) chẵn.
+\[
+\forall x\in A,\;m\leq x.
+\]
 
-### Bài 2: Tổng số chẵn và số lẻ
+Thuộc tính thứ nhất bảo đảm kết quả thực sự là phần tử trong danh sách. Thuộc tính thứ hai bảo đảm không có phần tử nào nhỏ hơn nó. Chỉ chứng minh một trong hai thuộc tính là chưa đủ.
 
-Chứng minh tổng của một số nguyên chẵn và một số nguyên lẻ là số lẻ.
+Khi thiết kế thuật toán duyệt danh sách không rỗng, ta có thể khởi tạo giá trị nhỏ nhất bằng phần tử đầu tiên. Bất biến vòng lặp khi đó nói rằng sau khi xử lý \(i\) phần tử đầu tiên (với \(i\geq1\)), biến lưu giá trị nhỏ nhất trong đoạn đã xử lý. Bất biến được chứng minh bằng quy nạp theo số lần lặp; ở bước cập nhật, so sánh phần tử mới với giá trị nhỏ nhất hiện tại để duy trì tính chất.
 
-**Lời giải:** viết \(a=2r\), \(b=2s+1\) với \(r,s\in\mathbb Z\). Khi đó \(a+b=2(r+s)+1\). Vì \(r+s\in\mathbb Z\), tổng là số lẻ.
+### 7.2. Chứng minh điều kiện tiền đề và hậu điều kiện
 
-### Bài 3: Một tổ hợp chia hết
+Một chương trình hoặc hàm có thể được mô tả bằng:
 
-Cho \(d,a,b\in\mathbb Z\), \(d\ne0\), \(d\mid a\), \(d\mid b\). Chứng minh \(d\mid(3a-2b)\).
+- **Tiền điều kiện:** điều phải đúng trước khi thực thi.
+- **Hậu điều kiện:** điều phải đúng sau khi thực thi nếu chương trình kết thúc theo giả định.
 
-**Lời giải:** có \(r,s\in\mathbb Z\) sao cho \(a=dr,b=ds\). Suy ra \(3a-2b=d(3r-2s)\). Vì \(3r-2s\) nguyên, kết luận đúng theo định nghĩa chia hết.
+Để chứng minh tính đúng đắn một phần, ta giả sử tiền điều kiện đúng, rồi dùng các câu lệnh và quy tắc ngữ nghĩa của chúng để suy ra hậu điều kiện.
 
-### Bài 4: Bao hàm của giao
+Ví dụ, hàm tăng một số nguyên:
 
-Chứng minh \(A\cap B\subseteq A\).
+    def increment(x):
+        return x + 1
 
-**Lời giải:** xét \(x\) tùy ý và giả sử \(x\in A\cap B\). Theo định nghĩa giao, \(x\in A\) và \(x\in B\). Đặc biệt, \(x\in A\). Do đó mọi phần tử của \(A\cap B\) thuộc \(A\), nên \(A\cap B\subseteq A\).
+Nếu tiền điều kiện là \(x\in\mathbb{Z}\), hậu điều kiện cần chứng minh là kết quả \(r\) thuộc \(\mathbb{Z}\) và \(r>x\). Theo định nghĩa hàm, \(r=x+1\). Vì \(x\) nguyên nên \(x+1\) nguyên; đồng thời \(x+1>x\). Do đó hậu điều kiện được thỏa mãn.
 
-### Bài 5: Tìm lỗi chứng minh
+Đây là một chứng minh trực tiếp: lấy tiền điều kiện, khai triển hành vi chương trình và suy ra hậu điều kiện.
 
-Một bài viết: “Vì \(a,b\) lẻ nên \(a=2k+1,b=2k+1\). Do đó \(a-b=0\), là số chẵn.” Đâu là lỗi, và kết luận “hiệu hai số lẻ là số chẵn” có đúng không?
+### 7.3. Chứng minh bất biến vòng lặp
 
-**Lời giải:** lỗi là dùng cùng một nhân chứng \(k\), làm mất các trường hợp \(a\ne b\). Kết luận vẫn đúng: viết \(a=2r+1,b=2s+1\), suy ra \(a-b=2(r-s)\), trong đó \(r-s\in\mathbb Z\).
+Một bất biến vòng lặp là mệnh đề phải được duy trì qua các lần lặp. Chứng minh bất biến thường có ba bước:
 
-### Bài 6: Chứng minh một chặn tuyến tính
+1. **Khởi tạo:** chứng minh bất biến đúng trước lần lặp đầu tiên.
+2. **Duy trì:** giả sử bất biến đúng ở đầu một lần lặp và chứng minh nó vẫn đúng sau thân vòng lặp.
+3. **Kết thúc:** kết hợp bất biến với điều kiện dừng để suy ra hậu điều kiện.
 
-Cho \(T(n)=5n+4\) với \(n\ge1\). Dùng định nghĩa để chứng minh \(T\in O(n)\).
+Hai bước đầu là những chứng minh trực tiếp từ trạng thái hiện tại và quy tắc cập nhật. Bước kết thúc kết nối thông tin đã được duy trì với kết quả cần chứng minh.
 
-**Lời giải:** chọn \(c=9\), \(n_0=1\). Với mọi \(n\ge1\), ta có \(4\le4n\), nên \(0\le T(n)=5n+4\le9n\). Các hằng số thỏa định nghĩa, do đó \(T\in O(n)\).
+### 7.4. Kiểm thử và chứng minh
 
-### Bài 7: Hợp đồng của một phép tính
+Kiểm thử chạy chương trình trên các đầu vào cụ thể. Nó có thể phát hiện lỗi và cung cấp bằng chứng rằng một số trường hợp hoạt động đúng. Chứng minh toán học lập luận trên toàn bộ miền đầu vào đã nêu và các giả định của mô hình.
 
-Với đầu vào nguyên \(n\), hàm trả \(r=4n+2\). Chứng minh kết quả chẵn bằng cách chỉ ra nhân chứng.
+Vì vậy, kiểm thử và chứng minh có vai trò bổ sung:
 
-**Lời giải:** \(r=2(2n+1)\). Vì \(n\in\mathbb Z\), nhân chứng \(2n+1\) là số nguyên. Do đó \(r\) chẵn trong mô hình số nguyên toán học.
+- Kiểm thử giúp phát hiện phản ví dụ thực tế, lỗi triển khai và sai lệch so với đặc tả.
+- Chứng minh xác lập tính chất tổng quát nếu các giả thiết và lập luận đều hợp lệ.
 
-## 16. Điểm cần giữ khi thực hành
+Một bộ kiểm thử vượt qua không tự động chứng minh chương trình đúng với mọi đầu vào.
 
-Một chứng minh trực tiếp tốt biến giả thiết thành dữ liệu cụ thể, rồi biến dữ liệu ấy thành đúng cấu trúc mà kết luận yêu cầu. Định nghĩa là cầu nối ở cả hai đầu: nó cho biết được phép khai thác gì và cần tạo ra gì.
+## 8. Những lỗi thường gặp khi chứng minh trực tiếp
 
-Khi hoàn thành bài, hãy xác định đối tượng tùy ý đang xét, nhân chứng đã chọn, điều kiện miền và lý do của bước suy ra quan trọng. Nếu các phần này rõ ràng, lập luận thường ngắn, có thể kiểm tra và dễ áp dụng lại cho chứng minh về tập hợp, hàm, đặc tả hoặc tăng trưởng thuật toán.
+- **Dùng điều cần chứng minh làm giả thiết:** đây là lập luận vòng quanh. Mỗi bước phải dựa trên giả thiết ban đầu hoặc kết quả đã được chứng minh.
+- **Chỉ đưa ví dụ:** một vài trường hợp đúng không chứng minh phát biểu tổng quát trên miền vô hạn.
+- **Bỏ qua miền của biến:** định nghĩa số chẵn, tính thứ tự hoặc tính đơn ánh phải được áp dụng trên đúng miền.
+- **Không khai báo nhân chứng:** từ định nghĩa tồn tại cần nêu rõ số nguyên hoặc đối tượng nào được chọn.
+- **Chọn phần tử có tính chất đặc biệt:** khi chứng minh với mọi, phần tử phải tùy ý trong miền.
+- **Nhảy bước suy luận:** người đọc cần thấy vì sao biểu thức sau được suy ra từ biểu thức trước.
+- **Chia trường hợp thiếu:** các trường hợp phải bao phủ toàn bộ miền đang xét.
+- **Dùng định lý sai điều kiện:** luôn kiểm tra giả thiết của kết quả được viện dẫn.
+- **Chứng minh chưa đủ đặc tả:** chẳng hạn chứng minh một kết quả là nhỏ nhất nhưng quên chứng minh nó thuộc tập đầu vào.
+
+Một cách tự kiểm tra hữu ích là đọc lại chứng minh theo chiều từ đầu đến cuối và hỏi ở mỗi bước: “Thông tin này đến từ giả thiết, định nghĩa hay kết quả nào?”. Nếu không trả lời được, bước đó cần được giải thích hoặc thay thế.
+
+## 9. Tự kiểm tra
+
+1. Trong chứng minh trực tiếp \(P\rightarrow Q\), ta bắt đầu từ đâu và cần đạt đến điều gì?
+2. Theo định nghĩa, một số nguyên chẵn có dạng nào?
+3. Vì sao từ \(a=2m\), \(b=2n+1\) có thể kết luận \(a+b\) là số lẻ?
+4. Muốn chứng minh \(A\cap B\subseteq A\), ta cần chọn phần tử từ tập nào?
+5. Muốn chứng minh hàm \(f\) đơn ánh, cần bắt đầu từ giả thiết nào?
+6. Vì sao kiểm tra một nghìn đầu vào không tự động chứng minh một hàm đúng với mọi đầu vào?
+7. Ba bước chính để chứng minh bất biến vòng lặp là gì?
+
+**Gợi ý trả lời:**
+
+1. Giả sử giả thiết \(P\) đúng, rồi dùng định nghĩa và quy tắc suy luận để suy ra \(Q\).
+2. \(n=2k\) với \(k\in\mathbb{Z}\).
+3. Tổng bằng \(2m+2n+1=2(m+n)+1\), có dạng định nghĩa số lẻ.
+4. Lấy \(x\) tùy ý thuộc \(A\cap B\), rồi dùng định nghĩa giao để suy ra \(x\in A\).
+5. Giả sử \(f(x)=f(y)\) với \(x,y\) tùy ý trong miền xác định, rồi suy ra \(x=y\).
+6. Vì vẫn có thể còn đầu vào chưa kiểm tra; chứng minh tổng quát phải bao phủ toàn bộ miền theo giả thiết.
+7. Khởi tạo, duy trì và kết thúc.
+
+## 10. Kết nối với các chủ đề tiếp theo
+
+Chứng minh trực tiếp là nền tảng để học các phương pháp chứng minh khác, bởi mọi phương pháp đều cần xác định giả thiết, miền xét và kết luận. Việc khai triển định nghĩa giúp biến những khái niệm như số chẵn, chia hết, tập con hoặc đơn ánh thành các điều kiện cụ thể có thể suy luận.
+
+Trong khoa học máy tính, cùng cách lập luận được dùng để chứng minh đặc tả hàm, tính chất cấu trúc dữ liệu, bất biến vòng lặp và hậu điều kiện. Khi gặp một yêu cầu chứng minh, hãy bắt đầu bằng việc viết rõ miền và giả thiết, chọn định nghĩa liên quan, rồi tạo một chuỗi suy luận có thể kiểm tra đến kết luận.

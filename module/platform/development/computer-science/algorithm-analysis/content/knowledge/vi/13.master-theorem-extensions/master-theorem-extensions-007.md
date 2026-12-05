@@ -1,471 +1,648 @@
 # Điều kiện chính quy trong trường hợp f(n) chiếm ưu thế
 
-Định lý Master giúp giải nhiều truy hồi chia để trị có dạng \(T(n)=aT(n/b)+f(n)\). Trong trường hợp phần việc ngoài đệ quy \(f(n)\) tăng nhanh hơn đáng kể so với tổng chi phí ở các lời gọi con, ta kỳ vọng chi phí tại mức gốc sẽ chi phối toàn bộ thuật toán. Tuy nhiên, chỉ biết \(f(n)\) lớn hơn một lũy thừa của \(n\) vẫn chưa đủ để áp dụng trường hợp này của định lý.
+Trong định lý Master, có một trường hợp mà chi phí xử lý tại mỗi lời gọi đệ quy \(f(n)\) lớn hơn đáng kể chi phí chuẩn của các lá \(n^{\log_b a}\). Khi đó, ta muốn kết luận tổng thời gian có cùng bậc với \(f(n)\). Tuy nhiên, chỉ biết \(f(n)\) lớn hơn hàm chuẩn một khoảng cách đa thức vẫn chưa đủ trong phiên bản định lý Master tổng quát thường dùng.
 
-Ta còn cần **điều kiện chính quy** (regularity condition): tồn tại một hằng số \(c<1\) sao cho \(a f(n/b)\leq c f(n)\) khi \(n\) đủ lớn. Điều kiện này bảo đảm tổng công việc ở các mức sâu hơn giảm theo cấp số nhân. Bài học giải thích ý nghĩa của điều kiện, cách kiểm tra bằng tỉ số, các ví dụ thỏa mãn và không thỏa mãn, cùng cách tránh áp dụng sai trường hợp 3 của định lý Master.
-
-## 1. Dạng truy hồi và số mũ tới hạn
-
-Xét truy hồi chia để trị chuẩn:
+Ta còn cần **điều kiện chính quy** (regularity condition):
 
 \[
-T(n)=aT(n/b)+f(n)
+a f(n/b)\le c f(n)
 \]
 
-với các giả định cơ bản:
+với một hằng số \(c<1\), đúng với mọi \(n\) đủ lớn. Điều kiện này nói rằng tổng chi phí của toàn bộ các bài toán con ở mức kế tiếp không vượt quá một tỷ lệ cố định nhỏ hơn 1 so với chi phí tại nút cha. Vì vậy, tổng chi phí ở các mức trong giảm theo cấp số nhân khi đi xuống cây đệ quy.
 
-- \(a\geq1\) là số bài toán con ở mỗi lời gọi.
+Bài học thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, nơi người học phân tích tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, hệ thức truy hồi, phân tích vòng lặp, phân tích khấu hao và xác suất. Phạm vi học tập còn kết hợp cận dưới, độ khó tính toán, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào. Bài này tập trung vào điều kiện chính quy trong trường hợp chi phí \(f(n)\) chi phối, cách chứng minh điều kiện, cách diễn giải và những tình huống không thể áp dụng máy móc.
+
+## 1. Bối cảnh: trường hợp chi phí ngoài đệ quy chi phối
+
+Xét truy hồi chia để trị:
+
+\[
+T(n)=aT(n/b)+f(n),
+\]
+
+trong đó:
+
+- \(a\ge1\) là số bài toán con ở mỗi lời gọi.
 - \(b>1\) là hệ số giảm kích thước.
-- \(f(n)\) là chi phí không đệ quy tại một lời gọi, không âm từ một ngưỡng đủ lớn.
-- Các trường hợp cơ sở có chi phí bị chặn bởi hằng số dương.
-
-Để trình bày đơn giản, trước hết giả sử \(n\) là lũy thừa của \(b\), nhờ đó mỗi mức giảm kích thước chính xác theo \(n/b\). Các dạng có floor hoặc ceiling thường được xử lý tương tự khi việc làm tròn chỉ thay đổi kích thước theo một lượng bị chặn và các điều kiện cần vẫn được bảo đảm.
+- \(f(n)\ge0\) là chi phí tại nút hiện tại, gồm chia bài toán, xử lý phụ và kết hợp kết quả.
+- \(T(1)=\Theta(1)\) là chi phí trường hợp cơ sở.
 
 Đặt:
 
 \[
-p=\log_b a
+d=\log_b a.
 \]
 
-Khi đó:
+Số lá của cây đệ quy có bậc:
 
 \[
-a=b^p,\qquad a^i=(b^i)^p
+a^{\log_b n}=n^{\log_b a}=n^d.
 \]
 
-Đại lượng \(n^p=n^{\log_b a}\) là mốc tăng trưởng để so sánh chi phí \(f(n)\) với tổng chi phí của các bài toán con.
+Vì mỗi lá có chi phí hằng số, tổng chi phí lá là \(\Theta(n^d)\). Đại lượng \(n^d\) là hàm chuẩn để so sánh với \(f(n)\).
 
-## 2. Trường hợp f(n) chiếm ưu thế trong định lý Master
-
-Một dạng phát biểu phổ biến của trường hợp 3 định lý Master là:
-
-Nếu tồn tại hằng số \(\varepsilon>0\) sao cho:
+Trường hợp 3 của định lý Master cho kết quả:
 
 \[
-f(n)=\Omega(n^{p+\varepsilon})
+T(n)=\Theta(f(n))
 \]
 
-và tồn tại hằng số \(c<1\), \(c>0\), cùng ngưỡng \(n_0\) sao cho:
+khi hai nhóm điều kiện sau cùng được thỏa:
+
+1. \(f(n)\) lớn hơn hàm chuẩn một khoảng cách đa thức: tồn tại \(\varepsilon>0\) sao cho
+   \[
+   f(n)=\Omega(n^{d+\varepsilon}).
+   \]
+2. Điều kiện chính quy: tồn tại hằng số \(c<1\) sao cho
+   \[
+   a f(n/b)\le c f(n)
+   \]
+   với mọi \(n\) đủ lớn.
+
+Cả \(\varepsilon\) và \(c\) đều là hằng số độc lập với \(n\). Không được chọn chúng thay đổi theo kích thước đầu vào.
+
+## 2. Ý nghĩa trực quan của điều kiện chính quy
+
+Ở nút gốc, chi phí xử lý tại nút là \(f(n)\).
+
+Nút gốc tạo ra \(a\) bài toán con, mỗi bài toán có kích thước \(n/b\). Tổng chi phí xử lý ngay tại các nút con là:
 
 \[
-\boxed{a f(n/b)\leq c f(n)}
-\qquad\text{với mọi }n\geq n_0,
+a f(n/b).
 \]
 
-thì:
+Điều kiện chính quy yêu cầu:
 
 \[
-\boxed{T(n)=\Theta(f(n))}
+a f(n/b)\le c f(n),\qquad 0<c<1.
 \]
 
-Điều kiện thứ nhất yêu cầu \(f(n)\) lớn hơn \(n^p\) một khoảng đa thức. Điều kiện thứ hai yêu cầu chi phí ở mức kế tiếp, sau khi tính cả \(a\) bài toán con, giảm ít nhất theo một tỷ lệ cố định nhỏ hơn 1.
+Như vậy, tổng chi phí ở mức con không vượt quá \(c\) lần chi phí ở gốc. Áp dụng tiếp cho từng nút ở các mức sau, tổng chi phí của mức kế tiếp lại giảm ít nhất theo cùng tỷ lệ.
 
-Hai điều kiện có vai trò khác nhau và phải được kiểm tra riêng. Không thể dùng điều kiện chính quy để thay thế khoảng cách đa thức; cũng không thể chỉ dùng khoảng cách đa thức để bỏ qua điều kiện chính quy.
+Ta có thể hình dung:
 
-## 3. Ý nghĩa của điều kiện chính quy
+~~~text
+Mức 0:       f(n)                         <= f(n)
+             /   \
+Mức 1:   tổng chi phí các nút con          <= c f(n)
+           /   \   /   \
+Mức 2:   tổng chi phí mức 2                <= c^2 f(n)
+             ...
+Mức i:   tổng chi phí mức i                <= c^i f(n)
+~~~
 
-Ở mức gốc, chi phí không đệ quy là \(f(n)\). Ở mức tiếp theo, có \(a\) bài toán con kích thước \(n/b\), nên tổng chi phí không đệ quy tại mức đó là:
+Vì \(c<1\), các lũy thừa \(c^i\) tiến về 0. Tổng chi phí các nút trong bị chặn bởi một cấp số nhân hội tụ.
+
+Điều kiện này không đơn thuần nói \(f(n)\) tăng nhanh. Nó nói rằng khi chia kích thước đầu vào, **tổng chi phí tại các bài toán con giảm theo một tỷ lệ cố định**.
+
+## 3. Chứng minh bằng cây đệ quy
+
+Xét mức \(i\) của cây đệ quy. Nếu mỗi nút có \(a\) con và kích thước giảm từ \(n\) xuống \(n/b\), mức \(i\) có:
+
+- \(a^i\) nút.
+- Kích thước mỗi nút là \(n/b^i\).
+- Tổng chi phí xử lý tại mức đó là:
+  \[
+  C_i=a^i f(n/b^i).
+  \]
+
+Từ điều kiện chính quy:
 
 \[
-a f(n/b)
+a f(n/b)\le c f(n).
 \]
 
-Điều kiện chính quy nói rằng:
+Áp dụng lặp lại:
 
 \[
-a f(n/b)\leq c f(n),\qquad c<1
+a^2 f(n/b^2)\le c^2 f(n),
 \]
 
-Nghĩa là tổng công việc không đệ quy ở mức tiếp theo không vượt quá \(c\) lần công việc tại mức gốc. Áp dụng lặp lại:
+và tổng quát:
+
+\[
+a^i f(n/b^i)\le c^i f(n).
+\]
+
+Do đó:
+
+\[
+C_i\le c^i f(n).
+\]
+
+Nếu cây có \(L=\Theta(\log n)\) mức trong, tổng chi phí các nút trong là:
 
 \[
 \begin{aligned}
-a f(n/b)&\leq c f(n)\\
-a^2 f(n/b^2)&\leq c^2 f(n)\\
-a^3 f(n/b^3)&\leq c^3 f(n)\\
-&\ \vdots
+\sum_{i=0}^{L-1}C_i
+&\le f(n)\sum_{i=0}^{L-1}c^i\\
+&\le f(n)\frac{1}{1-c}.
 \end{aligned}
 \]
 
-Vì \(0<c<1\), các mức sâu hơn có chi phí giảm theo cấp số nhân. Tổng chi phí không đệ quy trên mọi mức bị chặn bởi:
+Vì \(c<1\), \(1/(1-c)\) là một hằng số. Suy ra:
 
 \[
-f(n)+cf(n)+c^2f(n)+\cdots
+\sum_{i=0}^{L-1}C_i=O(f(n)).
 \]
 
-Đây là cấp số nhân hội tụ:
+Mặt khác, riêng nút gốc đã tốn \(\Omega(f(n))\). Vì vậy, tổng chi phí các nút trong là \(\Theta(f(n))\).
+
+Ta còn phải xét các lá. Tổng chi phí lá là \(\Theta(n^d)\). Điều kiện khoảng cách đa thức cho:
 
 \[
-\sum_{i=0}^{\infty}c^i f(n)
-=\frac{f(n)}{1-c}
-=\Theta(f(n))
+f(n)=\Omega(n^{d+\varepsilon}),
 \]
 
-Vì vậy, tổng chi phí ở các mức không vượt quá một hằng số nhân với \(f(n)\). Đồng thời, ngay tại gốc thuật toán đã thực hiện chi phí \(\Theta(f(n))\), nên tổng thời gian có cận dưới \(\Omega(f(n))\). Kết hợp hai phía, ta thu được \(\Theta(f(n))\), sau khi tính cả chi phí các lá.
-
-## 4. Vì sao cần khoảng cách đa thức?
-
-Điều kiện chính quy kiểm soát các mức trong của cây đệ quy. Nhưng tại mức lá, thuật toán có khoảng \(a^{\log_b n}=n^p\) lời gọi cơ sở. Nếu mỗi lá tốn chi phí hằng số, tổng chi phí lá là:
+nên:
 
 \[
-\Theta(n^p)
+n^d=O(f(n)).
 \]
 
-Điều kiện:
+Chi phí lá không lớn hơn bậc của chi phí nút trong. Kết hợp hai phần:
 
 \[
-f(n)=\Omega(n^{p+\varepsilon})
+\boxed{T(n)=\Theta(f(n)).}
 \]
 
-đảm bảo:
+Đây là lý do trường hợp 3 cần cả khoảng cách đa thức lẫn điều kiện chính quy.
+
+## 4. Kiểm tra điều kiện bằng tỷ số
+
+Khi \(f(n)>0\), có thể xét tỷ số:
 
 \[
-n^p=O(f(n))
+R(n)=\frac{a f(n/b)}{f(n)}.
 \]
 
-Do đó chi phí lá cũng không lớn hơn bậc của \(f(n)\). Nếu chỉ biết \(f(n)=\Omega(n^p)\), chi phí lá có thể cùng bậc hoặc lớn hơn theo hệ số logarit; khi đó kết luận \(T(n)=\Theta(f(n))\) có thể sai.
-
-Như vậy, hai điều kiện bổ sung cho nhau:
-
-- Khoảng cách đa thức bảo đảm chi phí lá được \(f(n)\) chi phối.
-- Điều kiện chính quy bảo đảm tổng chi phí ở các mức bên trong được \(f(n)\) chi phối.
-
-## 5. Cách kiểm tra điều kiện bằng tỉ số
-
-Khi \(f(n)>0\) từ một ngưỡng đủ lớn, chia hai vế của điều kiện chính quy cho \(f(n)\):
+Điều kiện chính quy đúng nếu tồn tại một hằng số \(c<1\) sao cho:
 
 \[
-\frac{a f(n/b)}{f(n)}\leq c<1
+R(n)\le c
 \]
 
-Đặt:
+với mọi \(n\) đủ lớn.
+
+Một cách kiểm tra thuận tiện là chứng minh:
 
 \[
-R(n)=\frac{a f(n/b)}{f(n)}
+\limsup_{n\to\infty}R(n)<1.
 \]
 
-Ta cần tìm một hằng số \(c<1\) sao cho \(R(n)\leq c\) với mọi \(n\) đủ lớn.
+Khi giới hạn trên này nhỏ hơn 1, ta có thể chọn một hằng số \(c\) nằm giữa nó và 1.
 
-Một cách thuận tiện là tính giới hạn:
+Cần phân biệt:
+
+- \(R(n)\to0\): điều kiện được thỏa.
+- \(R(n)\to r\) với \(0<r<1\): điều kiện được thỏa.
+- \(R(n)\to1\): không có hằng số cố định \(c<1\) thỏa điều kiện này.
+- \(R(n)\) không bị chặn hoặc có các giá trị lớn hơn 1 tùy ý: điều kiện không được thỏa.
+- \(R(n)<1\) tại từng \(n\), nhưng tiến dần đến 1: vẫn chưa đủ.
+
+Ví dụ, nếu:
 
 \[
-\lim_{n\to\infty}R(n)=L
+R(n)=1-\frac{1}{\log n},
 \]
 
-Nếu \(L<1\), điều kiện chính quy được thỏa mãn: chọn bất kỳ \(c\) cố định nào nằm giữa \(L\) và 1, rồi chọn \(n_0\) đủ lớn để \(R(n)\leq c\) khi \(n\geq n_0\).
+thì \(R(n)<1\) với \(n\) đủ lớn, nhưng không tồn tại một hằng số cố định \(c<1\) chặn trên \(R(n)\) cho mọi \(n\) đủ lớn. Với mọi \(c<1\), khi \(n\) đủ lớn, \(1-1/\log n\) sẽ vượt \(c\).
 
-Nếu \(R(n)\to1\), không tồn tại một hằng số cố định \(c<1\) chặn \(R(n)\) từ phía trên cho mọi \(n\) đủ lớn. Điều kiện chính quy không được thỏa mãn theo cách phát biểu này.
-
-Nếu giới hạn không tồn tại, cần xét giới hạn trên:
-
-\[
-\limsup_{n\to\infty}R(n)
-\]
-
-Nếu giới hạn trên nhỏ hơn 1, vẫn có thể chọn được \(c<1\). Nếu giới hạn trên bằng hoặc lớn hơn 1, phép kiểm tra này không chứng minh được điều kiện chính quy.
-
-Không nên chỉ thử vài giá trị nhỏ của \(n\) rồi kết luận. Điều kiện phải đúng từ một ngưỡng trở đi với cùng một hằng số \(c<1\).
-
-## 6. Ví dụ 1: f(n)=n² thỏa mãn điều kiện chính quy
+## 5. Ví dụ cơ bản: f(n) là hàm lũy thừa
 
 Xét:
 
 \[
-T(n)=3T(n/2)+n^2
+T(n)=aT(n/b)+n^p,
+\]
+
+với:
+
+\[
+p>\log_b a=d.
 \]
 
 Ta có:
 
 \[
-a=3,\qquad b=2,\qquad p=\log_2 3
+f(n)=n^p.
 \]
 
-Và \(f(n)=n^2\). Trước hết, kiểm tra khoảng cách đa thức. Vì:
+Vì \(p>d\), đặt \(\varepsilon=p-d>0\), suy ra:
 
 \[
-2>\log_2 3
+f(n)=n^{d+\varepsilon}.
 \]
 
-ta có thể chọn:
-
-\[
-\varepsilon=2-\log_2 3>0
-\]
-
-Do đó:
-
-\[
-f(n)=n^2=\Omega(n^{p+\varepsilon})
-\]
-
-Tiếp theo, kiểm tra điều kiện chính quy:
-
-\[
-\begin{aligned}
-a f(n/b)
-&=3(n/2)^2\\
-&=\frac34n^2\\
-&=\frac34 f(n)
-\end{aligned}
-\]
-
-Ta chọn \(c=3/4<1\). Cả hai điều kiện đều được thỏa mãn, nên:
-
-\[
-\boxed{T(n)=\Theta(n^2)}
-\]
-
-Ở đây tổng chi phí tại mỗi mức giảm ít nhất theo tỷ lệ \(3/4\). Vì thế công việc tại gốc chi phối tổng công việc của cây đệ quy.
-
-## 7. Ví dụ 2: f(n)=n² log n
-
-Xét:
-
-\[
-T(n)=2T(n/2)+n^2\log_2 n
-\]
-
-Ta có \(a=2\), \(b=2\), nên \(p=\log_2 2=1\). Đặt:
-
-\[
-f(n)=n^2\log_2 n
-\]
-
-Với mọi \(\varepsilon\) thỏa \(0<\varepsilon<1\), ta có:
-
-\[
-n^2\log n=\Omega(n^{1+\varepsilon})
-\]
-
-vì \(n^{1-\varepsilon}\log n\) tăng không giới hạn. Do đó điều kiện khoảng cách đa thức được thỏa mãn.
+Điều kiện khoảng cách đa thức được thỏa.
 
 Kiểm tra điều kiện chính quy:
 
 \[
 \begin{aligned}
-\frac{a f(n/b)}{f(n)}
-&=\frac{2(n/2)^2\log_2(n/2)}
-{n^2\log_2 n}\\
-&=\frac12\left(1-\frac{1}{\log_2 n}\right)
+a f(n/b)
+&=a(n/b)^p\\
+&=\frac{a}{b^p}n^p\\
+&=b^{d-p}f(n)\\
+&=b^{-\varepsilon}f(n).
 \end{aligned}
 \]
 
-Với \(n\geq2\), tỉ số này không vượt quá \(1/2\). Có thể chọn \(c=1/2\). Vì cả hai điều kiện đều đúng:
+Vì \(b>1\) và \(\varepsilon>0\):
 
 \[
-\boxed{T(n)=\Theta(n^2\log n)}
+c=b^{-\varepsilon}<1.
 \]
 
-Lưu ý rằng số mũ của \(n\) trong \(f(n)\) là 2, lớn hơn số mũ tới hạn \(p=1\). Hệ số logarit không làm mất khoảng cách đa thức.
+Do đó điều kiện chính quy được thỏa, và:
 
-## 8. Ví dụ 3: f(n)=n log n không thỏa trường hợp 3
+\[
+\boxed{T(n)=\Theta(n^p).}
+\]
+
+### 5.1. Ví dụ cụ thể
 
 Xét:
 
 \[
-T(n)=2T(n/2)+n\log_2 n
+T(n)=2T(n/2)+n^2.
 \]
 
-Vẫn có \(a=2\), \(b=2\), \(p=1\), nhưng:
+Ta có:
 
 \[
-f(n)=n\log_2 n
+a=2,\quad b=2,\quad d=\log_2 2=1.
 \]
 
-Hàm này không lớn hơn \(n^{1+\varepsilon}\) với bất kỳ \(\varepsilon>0\) cố định nào. Vì vậy điều kiện khoảng cách đa thức không được thỏa mãn.
+Hàm chuẩn là \(n\). Chi phí ngoài đệ quy là \(f(n)=n^2\), lớn hơn \(n\) một khoảng cách đa thức với \(\varepsilon=1\).
 
-Tỉ số chính quy là:
+Tỷ số:
 
 \[
 \begin{aligned}
 R(n)
-&=\frac{2(n/2)\log_2(n/2)}
-{n\log_2 n}\\
-&=1-\frac{1}{\log_2 n}
+&=\frac{2f(n/2)}{f(n)}\\
+&=\frac{2(n/2)^2}{n^2}\\
+&=\frac12.
 \end{aligned}
 \]
 
-Khi \(n\) tăng:
+Chọn \(c=1/2\). Kết luận:
 
 \[
-\lim_{n\to\infty}R(n)=1
+T(n)=\Theta(n^2).
 \]
 
-Do tỉ số tiến đến 1, không thể chọn một hằng số cố định \(c<1\) để chặn nó từ phía trên cho mọi \(n\) đủ lớn. Điều kiện chính quy cũng không được thỏa mãn.
+Trực quan, chi phí ở gốc là \(n^2\), tổng chi phí mức tiếp theo là \(n^2/2\), mức sau là \(n^2/4\), rồi tiếp tục giảm. Tổng các mức trong là một cấp số nhân có tổng \(O(n^2)\).
 
-Không thể dùng trường hợp 3 để kết luận \(T(n)=\Theta(n\log n)\). Thực tế, truy hồi này thuộc trường hợp 2 của định lý Master:
+## 6. Ví dụ có thêm thừa số logarit
+
+Xét:
 
 \[
-T(n)=\Theta(n\log^2 n)
+f(n)=n^p\log^k n,
 \]
 
-Ví dụ này cho thấy nếu \(f(n)\) chỉ lớn hơn \(n^p\) bởi một hệ số logarit, tổng công việc qua nhiều mức có thể tạo thêm một hệ số logarit nữa.
+với \(p>d\) và \(k\) là hằng số không âm.
 
-## 9. Ví dụ 4: khoảng cách đa thức chưa đủ nếu f tăng thất thường
-
-Điều kiện \(f(n)=\Omega(n^{p+\varepsilon})\) không tự động kéo theo điều kiện chính quy. Để thấy lý do, xét truy hồi trên các kích thước \(n=2^k\):
+Đầu tiên, vì \(p=d+\varepsilon\) với \(\varepsilon>0\), ta có:
 
 \[
-T(n)=2T(n/2)+f(n)
+f(n)=\Omega(n^{d+\varepsilon})
 \]
 
-Đặt:
+nếu \(n\) đủ lớn.
 
-\[
-f(2^k)=
-\begin{cases}
-(2^k)^2, & k\text{ chẵn}\\
-3(2^k)^2, & k\text{ lẻ}
-\end{cases}
-\]
-
-Ta luôn có \(f(n)\geq n^2\), trong khi \(p=\log_2 2=1\). Vì vậy \(f(n)=\Omega(n^{1+\varepsilon})\), chẳng hạn với \(\varepsilon=1/2\).
-
-Nhưng tỉ số chính quy thay đổi theo tính chẵn lẻ của \(k\). Nếu \(k\) chẵn:
-
-\[
-\frac{2f(2^{k-1})}{f(2^k)}
-=\frac{2\cdot3(2^{k-1})^2}{(2^k)^2}
-=\frac32
-\]
-
-Tỉ số bằng \(3/2>1\) ở vô hạn giá trị \(n\). Vì thế không tồn tại \(c<1\) thỏa điều kiện chính quy từ một ngưỡng trở đi.
-
-Hàm ví dụ này tăng thất thường và không phải dạng chi phí trơn thường gặp trong thuật toán thực tế. Nó minh họa rằng khoảng cách đa thức và điều kiện chính quy là hai giả định độc lập. Khi \(f(n)\) có dao động hoặc cấu trúc bất thường, cần kiểm tra trực tiếp tỉ số thay vì suy ra từ bậc tăng trưởng.
-
-## 10. Điều kiện chính quy và tính chất đa thức
-
-Một lớp hàm phổ biến tự động thỏa điều kiện chính quy là:
-
-\[
-f(n)=n^k(\log n)^q
-\]
-
-với \(k,q\) là các hằng số cố định và \(k>p=\log_b a\). Khi đó:
+Tiếp theo, xét tỷ số:
 
 \[
 \begin{aligned}
-\frac{a f(n/b)}{f(n)}
-&=a\frac{(n/b)^k(\log(n/b))^q}
-{n^k(\log n)^q}\\
-&=\frac{a}{b^k}
-\left(\frac{\log(n/b)}{\log n}\right)^q
+R(n)
+&=\frac{a(n/b)^p\log^k(n/b)}
+{n^p\log^k n}\\
+&=\frac{a}{b^p}
+\left(\frac{\log(n/b)}{\log n}\right)^k\\
+&=b^{d-p}
+\left(1-\frac{\log b}{\log n}\right)^k.
 \end{aligned}
 \]
 
-Khi \(n\) tiến đến vô hạn:
+Khi \(n\to\infty\):
 
 \[
-\left(\frac{\log(n/b)}{\log n}\right)^q
-\longrightarrow1
+R(n)\longrightarrow b^{d-p}=b^{-\varepsilon}<1.
 \]
+
+Vì giới hạn nhỏ hơn 1, tồn tại \(c<1\) sao cho điều kiện chính quy đúng với \(n\) đủ lớn.
 
 Do đó:
 
 \[
-\lim_{n\to\infty}\frac{a f(n/b)}{f(n)}
-=\frac{a}{b^k}
-=b^{p-k}
-<1
+T(n)=\Theta(n^p\log^k n).
 \]
 
-Vì giới hạn nhỏ hơn 1, tồn tại một hằng số \(c<1\) phù hợp. Đồng thời, vì \(k>p\), có thể chọn \(0<\varepsilon<k-p\) để:
+Ví dụ:
 
 \[
-n^k(\log n)^q=\Omega(n^{p+\varepsilon})
+T(n)=2T(n/2)+n^{3/2}\log n.
 \]
 
-với \(n\) đủ lớn. Vì vậy, các hàm dạng này thỏa hai điều kiện của trường hợp 3 khi \(k>p\).
-
-Nếu \(k=p\), giới hạn tỉ số là 1. Khi đó không có khoảng cách đa thức và điều kiện chính quy dạng trên thường không thỏa. Cần xem xét trường hợp khác của định lý Master hoặc một phương pháp giải khác.
-
-## 11. Phân biệt điều kiện chính quy với tính đơn điệu
-
-Tính đơn điệu của \(f(n)\) có thể giúp so sánh \(f(n/b)\) với \(f(n)\), nhưng tính đơn điệu riêng lẻ không đủ để chứng minh điều kiện chính quy.
-
-Nếu \(f\) không giảm, ta biết:
+Ở đây \(d=1\), \(p=3/2\), nên \(p-d=1/2>0\). Hàm ngoài đệ quy lớn hơn hàm chuẩn một khoảng cách đa thức và tỷ số regularity tiến tới \(2^{-1/2}<1\). Kết quả:
 
 \[
-f(n/b)\leq f(n)
+T(n)=\Theta(n^{3/2}\log n).
 \]
 
-và do đó:
+## 7. Vì sao n^d log n không thỏa điều kiện chính quy?
+
+Xét:
 
 \[
-a f(n/b)\leq a f(n)
+f(n)=n^d\log^k n
 \]
 
-Nhưng hệ số \(a\) lớn hơn hoặc bằng 1, nên bất đẳng thức này chưa cho một hệ số \(c<1\). Điều kiện chính quy đòi hỏi \(f\) tăng đủ nhanh để bù số lượng \(a\) bài toán con.
+với \(k\ge0\). Tỷ số regularity là:
 
-Ngược lại, việc một hàm không đơn điệu không tự động có nghĩa là điều kiện chính quy thất bại. Điều cần kiểm tra là tỉ số \(a f(n/b)/f(n)\) có bị chặn bởi một hằng số nhỏ hơn 1 từ một ngưỡng trở đi hay không.
+\[
+\begin{aligned}
+R(n)
+&=\frac{a(n/b)^d\log^k(n/b)}
+{n^d\log^k n}\\
+&=\frac{a}{b^d}
+\left(\frac{\log(n/b)}{\log n}\right)^k\\
+&=\left(1-\frac{\log b}{\log n}\right)^k.
+\end{aligned}
+\]
 
-## 12. Cách áp dụng trường hợp 3 một cách có kiểm soát
+Vì \(a=b^d\), hệ số đa thức triệt tiêu. Khi \(n\to\infty\):
 
-Khi gặp truy hồi \(T(n)=aT(n/b)+f(n)\), hãy kiểm tra theo trình tự:
+\[
+R(n)\longrightarrow1.
+\]
 
-1. **Xác định tham số:** ghi rõ \(a\), \(b\), điều kiện cơ sở và miền kích thước.
-2. **Tính số mũ tới hạn:** \(p=\log_b a\).
-3. **Kiểm tra khoảng cách đa thức:** tìm một \(\varepsilon>0\) sao cho \(f(n)=\Omega(n^{p+\varepsilon})\).
-4. **Lập tỉ số chính quy:** tính \(R(n)=a f(n/b)/f(n)\).
-5. **Tìm hằng số cố định:** chứng minh tồn tại \(c<1\) và \(n_0\) sao cho \(R(n)\leq c\) với mọi \(n\geq n_0\).
-6. **Kiểm tra chi phí lá:** xác nhận \(n^p=O(f(n))\), điều này được bảo đảm bởi khoảng cách đa thức.
-7. **Kết luận:** chỉ khi cả hai điều kiện đều đúng mới áp dụng \(T(n)=\Theta(f(n))\) từ trường hợp 3.
+Do đó không có hằng số cố định \(c<1\) chặn trên tỷ số này cho mọi \(n\) đủ lớn. Điều kiện chính quy không được thỏa.
 
-Nếu tỉ số tiến đến 1, lớn hơn 1 hoặc dao động vượt 1 ở vô hạn giá trị, không được khẳng định điều kiện chính quy. Hãy kiểm tra các trường hợp khác của định lý Master, dùng cây đệ quy hoặc khai triển truy hồi để giải.
+Điều này phù hợp với trường hợp cân bằng của định lý Master:
+
+\[
+T(n)=\Theta(n^d\log^{k+1}n),
+\]
+
+chứ không phải \(\Theta(f(n))\).
+
+Ví dụ:
+
+\[
+T(n)=2T(n/2)+n\log n
+\]
+
+có \(d=1\), \(f(n)=n\log n\). Kết quả là:
+
+\[
+T(n)=\Theta(n\log^2 n).
+\]
+
+Ở đây chi phí mỗi mức không giảm theo một tỷ lệ cố định nhỏ hơn 1; nhiều mức vẫn đóng góp đáng kể.
+
+## 8. Điều kiện chính quy không phải điều kiện đơn điệu
+
+Một số tài liệu trình bày định lý Master với giả định \(f(n)\) không âm và không giảm. Điều kiện chính quy là một yêu cầu khác.
+
+- **Đơn điệu:** khi \(n\) tăng, \(f(n)\) không giảm.
+- **Chính quy:** khi kích thước giảm từ \(n\) xuống \(n/b\), tổng chi phí các nút con giảm ít nhất theo một tỷ lệ cố định.
+
+Một hàm có thể đơn điệu nhưng không thỏa regularity. Ví dụ:
+
+\[
+f(n)=n^d\log n
+\]
+
+tăng với \(n\) đủ lớn, nhưng tỷ số regularity tiến tới 1.
+
+Ngược lại, khi một hàm không đơn điệu, điều kiện regularity vẫn có thể được kiểm tra trực tiếp bằng bất đẳng thức. Tuy nhiên, trong các bài toán có kích thước làm tròn hoặc nhánh không đều, phải dùng đúng kích thước con thực tế.
+
+Không nên thay điều kiện chính quy bằng câu “\(f(n)\) tăng nhanh”. Tăng nhanh là mô tả trực giác; regularity là bất đẳng thức định lượng.
+
+## 9. Phản ví dụ: lớn hơn đa thức nhưng không chính quy
+
+Ta cần thấy vì sao điều kiện chính quy có vai trò thực sự. Chỉ có khoảng cách đa thức vẫn chưa đủ để kết luận chi phí ở gốc chi phối toàn cây.
+
+Xét truy hồi trên các kích thước \(n=2^k\):
+
+\[
+T(n)=2T(n/2)+f(n),
+\]
+
+và định nghĩa:
+
+\[
+f(2^k)=
+\begin{cases}
+(2^k)^2,& k\text{ chẵn},\\
+(2^k)^3,& k\text{ lẻ}.
+\end{cases}
+\]
+
+Với mọi \(n=2^k\), ta có:
+
+\[
+f(n)\ge n^2.
+\]
+
+Trong truy hồi này \(a=2,b=2,d=1\), nên \(f(n)=\Omega(n^{1+1})\). Điều kiện khoảng cách đa thức được thỏa với \(\varepsilon=1\).
+
+Nhưng khi \(k\) chẵn, \(f(n)=n^2\), còn \(k-1\) lẻ nên:
+
+\[
+f(n/2)=(n/2)^3.
+\]
+
+Tỷ số regularity là:
+
+\[
+\frac{2f(n/2)}{f(n)}
+=\frac{2(n/2)^3}{n^2}
+=\frac n4.
+\]
+
+Tỷ số này tăng không bị chặn, nên không tồn tại \(c<1\) thỏa điều kiện chính quy.
+
+Hơn nữa, riêng hai bài toán con ở mức kế tiếp đã có tổng chi phí:
+
+\[
+2f(n/2)=\frac{n^3}{4},
+\]
+
+lớn hơn bậc \(f(n)=n^2\) tại nút gốc. Do đó \(T(n)\) không thể bị chặn trên bởi \(O(f(n))\) trên dãy kích thước có \(k\) chẵn.
+
+Ví dụ này cho thấy điều kiện khoảng cách đa thức chỉ so sánh \(f(n)\) với chi phí lá. Nó không kiểm soát việc chi phí có thể tăng đột ngột khi chuyển sang kích thước bài toán con. Điều kiện chính quy bổ sung chính sự kiểm soát đó.
+
+## 10. Điều kiện chính quy là đủ, không phải luôn cần thiết
+
+Điều kiện regularity là điều kiện đủ trong phiên bản trường hợp 3 của định lý Master. Nếu một hàm không thỏa điều kiện này, ta không thể áp dụng trường hợp 3 theo phát biểu đó.
+
+Tuy nhiên, điều này **không có nghĩa** kết quả \(T(n)=\Theta(f(n))\) chắc chắn sai. Có thể một truy hồi cụ thể vẫn có kết quả đó nhờ cấu trúc khác hoặc một chứng minh riêng.
+
+Cần phân biệt ba kết luận:
+
+1. **Đã chứng minh regularity:** có thể dùng trường hợp 3 nếu khoảng cách đa thức và các giả định còn lại cũng đúng.
+2. **Không chứng minh được regularity:** chưa đủ cơ sở để dùng trường hợp 3; cần phân tích thêm.
+3. **Regularity thực sự sai:** kết luận trường hợp 3 vẫn có thể đúng hoặc sai; phải giải truy hồi bằng cây đệ quy, phương pháp thế hoặc công cụ khác.
+
+Không nên biến việc một điều kiện của định lý không được thỏa thành kết luận rằng thuật toán chắc chắn có độ phức tạp khác.
+
+## 11. Truy hồi có floor, ceil hoặc các nhánh không đều
+
+Trong mã nguồn, kích thước bài toán con thường là số nguyên. Nếu chia một bài toán thành hai phần có kích thước:
+
+\[
+n_1=\lfloor n/2\rfloor,
+\qquad
+n_2=\lceil n/2\rceil,
+\]
+
+thì tổng chi phí ở mức kế tiếp là:
+
+\[
+f(n_1)+f(n_2).
+\]
+
+Điều kiện chính quy phù hợp trực tiếp là:
+
+\[
+f(\lfloor n/2\rfloor)+f(\lceil n/2\rceil)
+\le c f(n)
+\]
+
+với một hằng số \(c<1\) và \(n\) đủ lớn.
+
+Với \(a\) nhánh có kích thước \(n_1,\ldots,n_a\), điều kiện tổng quát là:
+
+\[
+\sum_{j=1}^{a}f(n_j)\le c f(n).
+\]
+
+Nếu các nhánh có kích thước không vượt quá \(\lceil n/b\rceil\) và \(f\) không giảm, ta có thể kiểm tra một cận đủ:
+
+\[
+a f(\lceil n/b\rceil)\le c f(n).
+\]
+
+Đây là dạng cần chú ý khi thuật toán chia dữ liệu không đều. Không nên dùng \(a f(n/b)\) một cách máy móc nếu mã nguồn thực tế tạo ra kích thước con khác nhau.
+
+### 11.1. Ví dụ với chia đôi và f(n) = n²
+
+Với hai nhánh có kích thước floor và ceil:
+
+\[
+\begin{aligned}
+&f(\lfloor n/2\rfloor)+f(\lceil n/2\rceil)\\
+&=\lfloor n/2\rfloor^2+\lceil n/2\rceil^2.
+\end{aligned}
+\]
+
+Nếu \(n=2k\), tổng bằng:
+
+\[
+2k^2=\frac{n^2}{2}.
+\]
+
+Nếu \(n=2k+1\), tổng bằng:
+
+\[
+k^2+(k+1)^2
+=\frac{n^2+1}{2}.
+\]
+
+Với \(n\ge2\), biểu thức này không vượt quá một hằng số \(c<1\) nhân \(n^2\); chẳng hạn có thể chọn \(c=3/4\). Do đó điều kiện chính quy vẫn đúng khi chia không đều một phần tử.
+
+## 12. Cách kiểm tra regularity trong bài giải
+
+Khi cần áp dụng trường hợp 3, hãy trình bày đủ các bước:
+
+**Bước 1 — Xác định hàm chuẩn.**
+
+\[
+d=\log_b a,\qquad g(n)=n^d.
+\]
+
+**Bước 2 — Chứng minh khoảng cách đa thức.**
+
+Tìm một hằng số \(\varepsilon>0\) sao cho:
+
+\[
+f(n)=\Omega(n^{d+\varepsilon}).
+\]
+
+**Bước 3 — Viết bất đẳng thức regularity.**
+
+\[
+a f(n/b)\le c f(n).
+\]
+
+**Bước 4 — Tính tỷ số.**
+
+Nếu \(f(n)>0\), tính:
+
+\[
+R(n)=\frac{a f(n/b)}{f(n)}.
+\]
+
+**Bước 5 — Tìm một hằng số nhỏ hơn 1.**
+
+Chứng minh tồn tại \(c<1\) sao cho \(R(n)\le c\) với mọi \(n\) đủ lớn. Nếu giới hạn của \(R(n)\) nhỏ hơn 1, có thể chọn \(c\) lớn hơn giới hạn nhưng vẫn nhỏ hơn 1.
+
+**Bước 6 — Kết luận.**
+
+Chỉ sau khi cả khoảng cách đa thức và regularity được chứng minh, mới kết luận:
+
+\[
+T(n)=\Theta(f(n)).
+\]
+
+Nếu không tìm được \(c<1\), hãy dừng việc áp dụng trường hợp 3 và chuyển sang phân tích cây đệ quy hoặc phương pháp thế.
 
 ## 13. Những lỗi thường gặp
 
-**Chỉ kiểm tra \(f(n)\) lớn hơn \(n^p\).** Trường hợp 3 còn yêu cầu một khoảng cách đa thức \(n^\varepsilon\) và điều kiện chính quy.
-
-**Chọn \(c\) phụ thuộc vào \(n\).** Điều kiện yêu cầu một hằng số cố định \(c<1\), không phải \(c(n)\) tiến dần đến 1.
-
-**Chấp nhận \(c=1\).** Nếu chỉ chứng minh \(a f(n/b)\leq f(n)\), tổng chi phí qua các mức chưa chắc hội tụ thành một cấp số nhân giảm. Trường hợp 3 yêu cầu nghiêm ngặt \(c<1\).
-
-**Kiểm tra tỉ số tại vài giá trị nhỏ.** Điều kiện phải đúng với mọi \(n\) đủ lớn. Cần chứng minh bằng giới hạn, bất đẳng thức hoặc một lập luận tổng quát.
-
-**Nhầm số lượng bài toán con với thời gian chạy song song.** Trong truy hồi tuần tự, tổng chi phí của \(a\) bài toán con được tính bằng \(aT(n/b)\). Không được bỏ hệ số \(a\) khi kiểm tra điều kiện chính quy.
-
-**Dùng điều kiện chính quy thay cho khoảng cách đa thức.** Hai điều kiện phục vụ hai phần khác nhau của cây đệ quy; thiếu một điều kiện thì chưa thể viện dẫn trường hợp 3.
-
-**Áp dụng định lý khi dạng truy hồi không phù hợp.** Truy hồi có kích thước con không đều, hệ số thay đổi hoặc trạng thái phụ thuộc dữ liệu có thể cần một phiên bản mở rộng hay phương pháp khác.
+- **Chỉ chứng minh \(f(n)\) lớn hơn \(n^d\).** Cần có khoảng cách đa thức với một \(\varepsilon>0\) cố định.
+- **Quên điều kiện chính quy.** Trường hợp 3 yêu cầu tổng chi phí ở các con giảm theo một tỷ lệ cố định nhỏ hơn 1.
+- **Chọn \(c\) phụ thuộc vào \(n\).** Một giá trị \(c(n)<1\) tiến dần đến 1 không thay thế được hằng số cố định \(c<1\).
+- **Nhầm regularity với tính đơn điệu.** Hàm tăng vẫn có thể không thỏa regularity.
+- **Nhầm điều kiện đủ với điều kiện cần.** Không thỏa regularity chỉ có nghĩa không được dùng trường hợp 3 theo dạng này; cần phân tích riêng.
+- **Chỉ kiểm tra một vài giá trị nhỏ.** Bất đẳng thức phải đúng với mọi \(n\) đủ lớn.
+- **Bỏ qua tổng chi phí ở mức con.** Cần so sánh \(a f(n/b)\) với \(f(n)\), không chỉ so sánh một lời gọi con.
+- **Bỏ qua phần làm tròn.** Với các nhánh floor/ceil, dùng kích thước con thực tế hoặc một cận trên đã được chứng minh.
+- **Quên chi phí lá.** Muốn kết luận \(T(n)=\Theta(f(n))\), phải chứng minh chi phí lá \(O(f(n))\), thường nhờ điều kiện khoảng cách đa thức.
+- **Kết luận từ trực giác đồ thị.** Đồ thị hữu hạn có thể gợi ý nhưng không thay thế chứng minh bất đẳng thức tiệm cận.
 
 ## 14. Bài tập tự kiểm tra
 
-**Bài 1.** Với \(T(n)=3T(n/2)+n^2\), hãy tính \(p\) và tỉ số chính quy.
+1. Phát biểu điều kiện chính quy cho truy hồi \(T(n)=aT(n/b)+f(n)\).
+2. Điều kiện \(a f(n/b)\le c f(n)\) cần những đặc điểm nào của hằng số \(c\)?
+3. Vì sao tổng chi phí ở mức \(i\) được chặn bởi \(c^i f(n)\)?
+4. Với \(f(n)=n^p\) và \(p>\log_b a\), hãy tính tỷ số regularity.
+5. Với \(f(n)=n^d\log n\), tỷ số regularity tiến tới giá trị nào?
+6. Vì sao điều kiện khoảng cách đa thức vẫn cần thiết bên cạnh regularity?
+7. Nếu \(R(n)<1\) với mọi \(n\) lớn nhưng \(R(n)\to1\), điều kiện regularity có được thỏa không?
+8. Regularity không được thỏa có chứng minh kết quả \(T(n)=\Theta(f(n))\) sai không?
+9. Với hai nhánh floor/ceil, hãy viết điều kiện regularity phù hợp.
+10. Khi không chứng minh được regularity, nên tiếp tục phân tích bằng cách nào?
 
-Đáp án:
+**Đáp án gợi ý**
 
-\[
-p=\log_2 3,\qquad
-\frac{3(n/2)^2}{n^2}=\frac34
-\]
+1. Tồn tại hằng số \(c<1\) sao cho \(a f(n/b)\le c f(n)\) với mọi \(n\) đủ lớn.
+2. \(c\) phải là hằng số không phụ thuộc \(n\), không âm và nhỏ hơn 1.
+3. Ở mức đầu, tổng chi phí không vượt \(c f(n)\); áp dụng cùng bất đẳng thức cho từng nút ở mức sau làm tổng giảm thêm hệ số \(c\) mỗi mức.
+4. \(R(n)=a(n/b)^p/n^p=b^{\log_b a-p}=b^{-(p-d)}<1\).
+5. Tỷ số tiến tới 1, nên không có hằng số cố định \(c<1\) chặn trên nó cho mọi \(n\) đủ lớn.
+6. Regularity kiểm soát tổng chi phí các nút trong; khoảng cách đa thức bảo đảm chi phí lá \(n^d\) không lớn hơn bậc \(f(n)\).
+7. Không. Vì với mọi \(c<1\), tỷ số cuối cùng sẽ vượt \(c\).
+8. Không. Đây là điều kiện đủ của định lý; khi không thỏa, cần dùng cây đệ quy, phương pháp thế hoặc chứng minh riêng.
+9. \(f(\lfloor n/2\rfloor)+f(\lceil n/2\rceil)\le c f(n)\), với \(c<1\) cố định và \(n\) đủ lớn.
+10. Tính tổng chi phí theo từng mức hoặc dùng phương pháp thế; không kết luận theo trường hợp 3 khi thiếu điều kiện.
 
-Chọn \(c=3/4<1\). Vì \(2>\log_2 3\), điều kiện khoảng cách đa thức cũng đúng; suy ra \(T(n)=\Theta(n^2)\).
+## 15. Ghi nhớ
 
-**Bài 2.** Với \(T(n)=2T(n/2)+n\log_2 n\), tỉ số chính quy tiến đến giá trị nào?
+Điều kiện chính quy kiểm soát tốc độ giảm của **tổng chi phí các bài toán con** so với chi phí tại nút cha. Khi \(a f(n/b)\le c f(n)\) với một hằng số \(c<1\), chi phí các mức trong tạo thành một cấp số nhân có tổng \(O(f(n))\). Nếu đồng thời \(f(n)=\Omega(n^{d+\varepsilon})\), chi phí lá cũng bị chặn bởi \(O(f(n))\), và nút gốc cung cấp cận dưới \(\Omega(f(n))\). Vì vậy \(T(n)=\Theta(f(n))\).
 
-Đáp án:
-
-\[
-R(n)=1-\frac{1}{\log_2 n}\longrightarrow1
-\]
-
-Không có hằng số cố định \(c<1\) thỏa điều kiện từ một ngưỡng trở đi; trường hợp 3 không áp dụng.
-
-**Bài 3.** Tại sao \(f(n)=n^2\log n\) thỏa điều kiện khoảng cách đa thức khi \(p=1\)?
-
-Đáp án: Chọn một \(\varepsilon\) cố định trong khoảng \(0<\varepsilon<1\). Khi đó \(n^2\log n/n^{1+\varepsilon}=n^{1-\varepsilon}\log n\) tăng không giới hạn, nên \(f(n)=\Omega(n^{1+\varepsilon})\).
-
-**Bài 4.** Nếu \(f(n)\) không giảm, có thể kết luận điều kiện chính quy đúng không?
-
-Đáp án: Không. Tính không giảm chỉ cho \(f(n/b)\leq f(n)\), từ đó có hệ số \(a\geq1\), chưa tạo được hằng số \(c<1\).
-
-**Bài 5.** Nếu \(R(n)\to0{,}8\), có thể chọn \(c=0{,}9\) không?
-
-Đáp án: Có. Vì giới hạn là \(0{,}8<0{,}9<1\), tồn tại \(n_0\) sao cho \(R(n)\leq0{,}9\) với mọi \(n\geq n_0\).
-
-## 15. Kết luận
-
-Trong trường hợp \(f(n)\) chiếm ưu thế của định lý Master, kết luận \(T(n)=\Theta(f(n))\) cần cả khoảng cách đa thức \(f(n)=\Omega(n^{\log_b a+\varepsilon})\) và điều kiện chính quy \(a f(n/b)\leq c f(n)\) với một hằng số \(c<1\).
-
-Điều kiện chính quy bảo đảm tổng công việc ở các mức sâu hơn giảm hình học; khoảng cách đa thức bảo đảm chi phí tại các lá không vượt quá bậc của chi phí ở gốc. Khi kiểm tra truy hồi, hãy tính số mũ tới hạn, chứng minh riêng hai điều kiện và chỉ áp dụng trường hợp 3 sau khi cả hai đều được xác nhận.
+Khi áp dụng trường hợp 3 của định lý Master, hãy chứng minh riêng khoảng cách đa thức và điều kiện chính quy. Nếu tỷ số regularity tiến tới 1, dao động hoặc không có một cận cố định nhỏ hơn 1, hãy phân tích cây đệ quy thay vì ép truy hồi vào trường hợp này.

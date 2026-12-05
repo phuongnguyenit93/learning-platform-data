@@ -1,527 +1,397 @@
 # Hợp đếm được, tích hữu hạn và điều kiện bảo toàn tính đếm được
 
-Từ những tập đếm được, ta có thể tạo ra tập mới bằng phép hợp, tích hoặc lấy các cấu trúc hữu hạn. Nhưng không phải mọi cách kết hợp đều giữ tính đếm được.
+Trong khoa học máy tính, nhiều tập hợp được tạo ra bằng cách kết hợp các tập nhỏ hơn: tập các tệp thuộc nhiều thư mục, tập các trạng thái có thể đạt tới, tập các chuỗi hữu hạn trên một bảng chữ cái, hoặc tập các cặp dữ liệu lấy từ hai miền. Một câu hỏi quan trọng là: nếu từng tập thành phần có thể liệt kê được, tập hợp kết quả có còn liệt kê được không? Khái niệm **tính đếm được** giúp trả lời câu hỏi này và cho biết khi nào một phép xây dựng tạo ra tập hữu hạn hoặc đếm được, cũng như khi nào nó có thể tạo ra tập không đếm được.
 
-Hai kết quả cơ bản là:
+Bài học này thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây dựng nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Hiểu hợp đếm được, tích hữu hạn và các điều kiện bảo toàn tính đếm được giúp lập luận về kích thước của không gian trạng thái, tập dữ liệu, chuỗi hữu hạn và cấu trúc tổ hợp.
 
-- Hợp của một họ đếm được các tập đếm được vẫn đếm được trong khuôn khổ giả thiết thông thường được nêu trong bài.
-- Tích của một số hữu hạn các tập đếm được vẫn đếm được.
+## 1. Tập hữu hạn, đếm được và không đếm được
 
-Điểm khác biệt quan trọng là **hữu hạn** và **đếm được vô hạn** không thể tự thay thế cho nhau trong mọi phép toán. Tập mọi chuỗi nhị phân hữu hạn đếm được, còn tập mọi chuỗi nhị phân vô hạn thì không.
+Hai tập \(A\) và \(B\) có cùng lực lượng nếu tồn tại một song ánh giữa chúng. Với tập vô hạn, ta dùng cách so sánh này để phân biệt các kích thước vô hạn.
 
-## 1. Quy ước về đếm được
+Trong bài học này, **tập đếm được** được hiểu theo nghĩa *không quá đếm được*: tập hữu hạn hoặc tập có thể liệt kê thành một dãy vô hạn. Một tập vô hạn có thể đặt tương ứng một-một với \(\mathbb{N}_0=\{0,1,2,\ldots\}\) được gọi là **đếm được vô hạn**.
 
-Trong bài, “đếm được” nghĩa là **hữu hạn hoặc vô hạn đếm được**, còn gọi là nhiều nhất đếm được.
+Một số ví dụ:
 
-Một tập $A$ đếm được nếu có một đơn ánh:
+- \(\varnothing\) và mọi tập hữu hạn đều đếm được.
+- \(\mathbb{N}_0\) là đếm được vô hạn.
+- \(\mathbb{Z}\) là đếm được vô hạn, vì có thể liệt kê \(0,1,-1,2,-2,\ldots\).
+- \(\mathbb{Q}\) là đếm được vô hạn, dù giữa hai số hữu tỉ bất kỳ luôn có vô số số hữu tỉ khác.
+- \(\mathbb{R}\) là không đếm được.
 
-$$
-e:A\to\mathbb N,
-$$
+Một tập \(A\) là đếm được khi và chỉ khi có thể xây dựng một đơn ánh từ \(A\) vào \(\mathbb{N}_0\). Với tập đếm được vô hạn, điều này tương đương với việc có một song ánh từ \(\mathbb{N}_0\) đến \(A\). Cách nhìn bằng hàm đơn ánh đặc biệt hữu ích khi chứng minh một tập con hoặc một tập được xây dựng từ các tập đếm được vẫn đếm được.
 
-với:
+## 2. Hợp đếm được
 
-$$
-\mathbb N=\{0,1,2,\ldots\}.
-$$
+Cho một họ tập hợp \((A_i)_{i\in I}\). Hợp của họ tập hợp là:
 
-Nếu $A$ vô hạn và có song ánh với $\mathbb N$, ta gọi rõ là vô hạn đếm được.
+\[
+\bigcup_{i\in I}A_i
+=\{x\mid \exists i\in I:\ x\in A_i\}.
+\]
 
-Các trường hợp cần giữ riêng:
+Nếu \(I\) là tập đếm được và mỗi \(A_i\) đều đếm được, thì trong toán học thông thường với nguyên lý chọn đếm được, hợp của chúng là đếm được:
 
-- Tập rỗng đếm được.
-- Một tập hữu hạn không nhất thiết có song ánh với $\mathbb N$.
-- Một tập đếm được không nhất thiết vô hạn.
+\[
+\boxed{
+I\text{ đếm được},\quad
+\forall i\in I,\ A_i\text{ đếm được}
+\ \Longrightarrow\
+\bigcup_{i\in I}A_i\text{ đếm được}.
+}
+\]
 
-Với tập đếm được không rỗng, có thể biểu diễn mọi phần tử qua một dãy đánh chỉ số bởi số tự nhiên, cho phép lặp nếu tập hữu hạn. Một dãy có lặp vẫn đủ chứng minh khả năng liệt kê, nếu mọi phần tử đều xuất hiện.
+Kết quả này được gọi là **định lý hợp đếm được**. Trường hợp hợp hữu hạn là hệ quả trực tiếp của nó.
 
-## 2. Công cụ nền: các cặp số tự nhiên đếm được
+### Ý tưởng chứng minh bằng liệt kê
 
-Xét các cặp:
+Giả sử \(I=\mathbb{N}_0\), và với mỗi \(i\), ta đã có một cách liệt kê các phần tử của \(A_i\):
 
-$$
-\mathbb N\times\mathbb N.
-$$
+\[
+A_i=\{a_{i,0},a_{i,1},a_{i,2},\ldots\}.
+\]
 
-Nếu liệt kê hết hàng đầu rồi mới sang hàng tiếp theo, ta sẽ mắc mãi ở hàng đầu vì mỗi hàng có vô hạn phần tử.
+Nếu một tập \(A_i\) hữu hạn và không rỗng, ta có thể liệt kê các phần tử của nó rồi lặp lại phần tử đã liệt kê để tạo thành một dãy vô hạn; nếu tập rỗng thì bỏ hàng tương ứng. Ta có thể hình dung các phần tử được sắp thành một bảng:
 
-Thay vào đó, liệt kê theo tổng hai tọa độ:
+\[
+\begin{array}{cccc}
+a_{0,0}&a_{0,1}&a_{0,2}&\cdots\\
+a_{1,0}&a_{1,1}&a_{1,2}&\cdots\\
+a_{2,0}&a_{2,1}&a_{2,2}&\cdots\\
+\vdots&\vdots&\vdots&\ddots
+\end{array}
+\]
 
-| Tổng $i+j$ | Các cặp trong một thứ tự liệt kê |
-|---:|---|
-| 0 | $(0,0)$ |
-| 1 | $(1,0),(0,1)$ |
-| 2 | $(2,0),(1,1),(0,2)$ |
-| 3 | $(3,0),(2,1),(1,2),(0,3)$ |
-| $s$ | $(s,0),(s-1,1),\ldots,(0,s)$ |
+Không thể liệt kê hết hàng thứ nhất rồi mới chuyển sang hàng thứ hai, vì hàng đầu tiên có thể vô hạn. Thay vào đó, ta đi theo các đường chéo có tổng chỉ số không đổi:
 
-Mỗi đường chéo có hữu hạn $s+1$ cặp. Cặp $(i,j)$ nằm trên đường chéo $s=i+j$, nên được tới sau hữu hạn bước.
+~~~text
+(0,0)
 
-### 2.1. Một công thức mã hóa cụ thể
+(1,0) (0,1)
 
-Đặt:
+(2,0) (1,1) (0,2)
 
-$$
-\pi(i,j)=\frac{(i+j)(i+j+1)}2+j.
-$$
+(3,0) (2,1) (1,2) (0,3)
 
-Với $s=i+j$, các cặp trên đường chéo được đưa tới những số liên tiếp:
-
-$$
-\frac{s(s+1)}2,
-\frac{s(s+1)}2+1,
-\ldots,
-\frac{s(s+1)}2+s.
-$$
-
-Đường chéo tiếp theo bắt đầu ngay tại số kế tiếp vì:
-
-$$
-\frac{(s+1)(s+2)}2
-=\frac{s(s+1)}2+s+1.
-$$
-
-Các khối này không chồng nhau và phủ hết số tự nhiên. Vì vậy $\pi$ là song ánh từ $\mathbb N^2$ lên $\mathbb N$.
-
-Đây là cách biến hai chỉ số tự nhiên thành một chỉ số mà không gộp hai cặp khác nhau.
-
-## 3. Hợp đếm được của các tập đếm được
-
-Cho họ tập:
-
-$$
-A_0,A_1,A_2,\ldots
-$$
-
-và xét:
-
-$$
-A=\bigcup_{n\in\mathbb N}A_n.
-$$
-
-Giả sử với mỗi $n$, đã có một mã hóa đơn ánh:
-
-$$
-e_n:A_n\to\mathbb N.
-$$
-
-Các tập $A_n$ có thể hữu hạn, vô hạn đếm được, rỗng hoặc chồng lấn nhau.
-
-### 3.1. Mã hóa một phần tử bằng hai chỉ số
-
-Với $x\in A$, tồn tại ít nhất một $n$ sao cho $x\in A_n$. Chọn chỉ số xuất hiện đầu tiên:
-
-$$
-n(x)=\min\{n\in\mathbb N\mid x\in A_n\}.
-$$
-
-Định nghĩa:
-
-$$
-E(x)=\bigl(n(x),e_{n(x)}(x)\bigr).
-$$
-
-Tọa độ thứ nhất cho biết tập thành viên được chọn. Tọa độ thứ hai cho biết mã của $x$ trong tập đó.
-
-### 3.2. Chứng minh mã hóa đơn ánh
-
-Giả sử $E(x)=E(y)$. Hai tọa độ thứ nhất bằng nhau, nên $n(x)=n(y)=n$.
-
-Hai tọa độ thứ hai cho:
-
-$$
-e_n(x)=e_n(y).
-$$
-
-Vì $e_n$ đơn ánh, suy ra $x=y$.
-
-Vậy $E:A\to\mathbb N^2$ đơn ánh. Hợp thành với $\pi:\mathbb N^2\to\mathbb N$ tạo một đơn ánh từ $A$ vào $\mathbb N$.
-
-Do đó $A$ đếm được.
-
-### 3.3. Vì sao cần xử lý việc chồng lấn?
-
-Một phần tử có thể thuộc nhiều $A_n$. Chọn chỉ số nhỏ nhất làm mã của nó được xác định duy nhất.
-
-Không cần các tập thành viên rời nhau. Sự lặp trong những danh sách thành viên cũng không làm phát sinh thêm phần tử của phép hợp, vì hợp là một tập.
-
-### 3.4. Hợp không nhất thiết vô hạn
-
-Nếu mọi $A_n=\{0\}$, thì:
-
-$$
-\bigcup_n A_n=\{0\}.
-$$
-
-Kết luận đúng là nhiều nhất đếm được, không phải luôn vô hạn đếm được.
-
-Nếu mọi $A_n=\varnothing$, phép hợp là tập rỗng.
-
-## 4. Nhìn phép hợp qua một bảng hai chiều
-
-Nếu mỗi tập có một cách liệt kê, có thể hình dung các phần tử trong bảng:
-
-```text
-A0:  a00  a01  a02  a03  ...
-A1:  a10  a11  a12  a13  ...
-A2:  a20  a21  a22  a23  ...
 ...
-```
+~~~
 
-Ta đi qua các vị trí theo đường chéo, thay vì hoàn thành từng hàng.
+Mỗi cặp chỉ số \((i,j)\in\mathbb{N}_0\times\mathbb{N}_0\) sẽ xuất hiện sau hữu hạn bước. Khi đọc phần tử \(a_{i,j}\) theo thứ tự này, ta thu được một dãy chứa mọi phần tử của hợp. Một phần tử có thể xuất hiện nhiều lần nếu nó thuộc nhiều tập hoặc xuất hiện nhiều lần trong các phép liệt kê; bỏ các lần lặp không làm mất phần tử nào. Vì vậy hợp là đếm được.
 
-Một phần tử ở hàng $n$, vị trí $k$ được xét khi tới đường chéo $n+k$. Vì vậy không hàng nào bị bỏ lại mãi.
+Lập luận này dựa trên việc có thể chọn một phép liệt kê cho mỗi tập \(A_i\). Trong các bài toán rời rạc và khoa học máy tính, các phép liệt kê thường được cho tường minh hoặc được xây dựng từ dữ liệu; khi đó ta có ngay cách liệt kê chung. Trong lý thuyết tập hợp tổng quát, mệnh đề “hợp đếm được của các tập đếm được là đếm được” gắn với nguyên lý chọn đếm được, nên cần hiểu giả thiết nền tảng khi làm việc trong các hệ tiên đề khác nhau.
 
-Nếu một hàng hữu hạn, có thể bỏ qua những vị trí ngoài danh sách của hàng đó. Nếu một phần tử đã xuất hiện, có thể bỏ lần lặp khi muốn tạo danh sách không trùng.
+### Hàm ghép cặp Cantor
 
-Hình dung này giải thích ý tưởng. Chứng minh bằng cặp chỉ số ở phần trước làm rõ tại sao mọi phần tử đều được mã hóa mà không cần các tập phải có cùng độ lớn.
+Việc liệt kê theo đường chéo cũng cho thấy \(\mathbb{N}_0\times\mathbb{N}_0\) là đếm được. Một cách đánh số các cặp là hàm ghép cặp Cantor:
 
-## 5. Điều kiện về việc chọn các mã hóa
+\[
+\pi(i,j)=\frac{(i+j)(i+j+1)}{2}+j.
+\]
 
-Chứng minh hợp đếm được sử dụng **một họ mã hóa $e_n$ đã được chọn đồng thời** cho mọi $n$.
+Hàm này gán một số tự nhiên khác nhau cho mỗi cặp \((i,j)\), và mọi số tự nhiên đều nhận được từ đúng một cặp. Vì thế:
 
-Trong lý thuyết tập hợp thông thường có tiên đề chọn, định lý “hợp đếm được của các tập đếm được là đếm được” được sử dụng với sự bảo đảm này. Tiên đề chọn đếm được là một giả thiết đủ để chọn đồng thời các mã hóa cần thiết.
+\[
+\mathbb{N}_0\times\mathbb{N}_0\sim\mathbb{N}_0.
+\]
 
-Nếu không dùng những nguyên lý chọn như vậy, cần phân biệt:
+Nếu mỗi phần tử của hợp được gắn với một cặp chỉ số xuất hiện trong bảng, ta có thể dùng cách đánh số các cặp để sắp xếp toàn bộ các ứng viên theo một dãy.
 
-- Biết riêng lẻ rằng mỗi $A_n$ có một mã hóa.
-- Đã có một họ mã hóa $n\mapsto e_n$ dùng được cho toàn bộ chứng minh.
+## 3. Ví dụ: tập số hữu tỉ là đếm được
 
-Trong các ứng dụng có công thức hoặc danh sách thành viên được cung cấp rõ ràng, họ mã hóa thường đã nằm trong dữ liệu bài toán.
+Mọi số hữu tỉ có thể viết dưới dạng:
 
-Điều này còn khác với yêu cầu thuật toán: có một họ mã hóa về mặt toán học chưa tự bảo đảm có một chương trình thống nhất tính $e_n(x)$ hoặc sinh phần tử thứ $k$ của mọi hàng.
+\[
+\frac{p}{q},\quad p\in\mathbb{Z},\ q\in\mathbb{N},\ q>0.
+\]
 
-## 6. Tích của hai tập đếm được
+Với mỗi mẫu số dương \(q\), đặt:
 
-Cho $A,B$ đếm được, với các đơn ánh:
+\[
+A_q=\left\{\frac{p}{q}\mid p\in\mathbb{Z}\right\}.
+\]
 
-$$
-e_A:A\to\mathbb N,
-\qquad e_B:B\to\mathbb N.
-$$
+Vì \(\mathbb{Z}\) đếm được và ánh xạ \(p\mapsto p/q\) có ảnh đếm được, mỗi \(A_q\) là đếm được. Hơn nữa:
+
+\[
+\mathbb{Q}=\bigcup_{q=1}^{\infty}A_q.
+\]
+
+Do \(\mathbb{N}\) là tập chỉ số đếm được, định lý hợp đếm được suy ra \(\mathbb{Q}\) đếm được.
+
+Một số hữu tỉ có thể xuất hiện trong nhiều tập \(A_q\), ví dụ \(1/2=2/4\). Việc lặp lại này không ảnh hưởng đến tính đếm được; ta chỉ cần một dãy chứa mọi số hữu tỉ, không cần mỗi số xuất hiện đúng một lần. Nếu muốn liệt kê không lặp, có thể rút gọn phân số và chọn biểu diễn chuẩn.
+
+## 4. Tích Descartes của hai tập đếm được
+
+Với hai tập \(A,B\), tích Descartes là:
+
+\[
+A\times B=\{(a,b)\mid a\in A,\ b\in B\}.
+\]
+
+Nếu \(A\) và \(B\) đếm được thì \(A\times B\) cũng đếm được.
+
+### Chứng minh bằng hàm ghép cặp
+
+Vì \(A,B\) đếm được, tồn tại các đơn ánh:
+
+\[
+f:A\rightarrow\mathbb{N}_0,\qquad
+g:B\rightarrow\mathbb{N}_0.
+\]
 
 Định nghĩa:
 
-$$
-F:A\times B\to\mathbb N^2,
+\[
+h:A\times B\rightarrow\mathbb{N}_0,
 \qquad
-F(a,b)=(e_A(a),e_B(b)).
-$$
+h(a,b)=\pi(f(a),g(b)).
+\]
 
-Nếu $F(a,b)=F(a',b')$, tính đơn ánh của từng mã hóa cho:
+Nếu \(h(a_1,b_1)=h(a_2,b_2)\), tính đơn ánh của hàm ghép cặp cho:
 
-$$
-a=a',\qquad b=b'.
-$$
+\[
+f(a_1)=f(a_2),\qquad g(b_1)=g(b_2).
+\]
 
-Vậy $F$ đơn ánh. Ghép với hàm mã hóa cặp $\pi$ tạo đơn ánh:
+Vì \(f\) và \(g\) đều đơn ánh, suy ra \(a_1=a_2\) và \(b_1=b_2\). Do đó \(h\) đơn ánh. Vậy \(A\times B\) có thể nhúng đơn ánh vào \(\mathbb{N}_0\), nên là tập đếm được.
 
-$$
-A\times B\to\mathbb N.
-$$
+Nếu một trong hai tập rỗng thì tích Descartes rỗng, kết quả vẫn đúng. Nếu cả hai tập hữu hạn thì tích cũng hữu hạn.
 
-Do đó $A\times B$ đếm được.
+### Ví dụ
 
-Nếu một trong hai tập rỗng, tích rỗng và vẫn đếm được. Chứng minh không yêu cầu các tập phải vô hạn hoặc không rỗng.
+Vì \(\mathbb{Z}\) và \(\mathbb{N}_0\) đều đếm được, tập các cặp số nguyên không âm và số nguyên:
 
-## 7. Tích của một số hữu hạn tập đếm được
+\[
+\mathbb{N}_0\times\mathbb{Z}
+\]
 
-Cho một số hữu hạn $k$ tập đếm được:
+là đếm được. Điều này cho phép liệt kê các cấu hình gồm hai thành phần, chẳng hạn một vị trí và một giá trị số nguyên, hoặc một cặp tọa độ nguyên.
 
-$$
-A_1,A_2,\ldots,A_k.
-$$
+## 5. Tích hữu hạn các tập đếm được
 
-Ta chứng minh tích:
+Kết quả cho hai tập có thể mở rộng cho bất kỳ số hữu hạn tập đếm được nào:
 
-$$
-A_1\times\cdots\times A_k
-$$
+\[
+\boxed{
+A_1,A_2,\ldots,A_k\text{ đếm được}
+\Longrightarrow
+\prod_{i=1}^{k}A_i\text{ đếm được}.
+}
+\]
 
-đếm được bằng quy nạp theo số thừa số:
+Ở đây:
 
-- Với một thừa số, kết luận chính là giả thiết tập đó đếm được.
-- Nếu tích $k$ thừa số đếm được, lấy tích với $A_{k+1}$ và áp dụng kết quả cho hai tập.
+\[
+\prod_{i=1}^{k}A_i
+=A_1\times A_2\times\cdots\times A_k
+\]
 
-Vậy mọi tích hữu hạn như trên đều đếm được.
+là tập các bộ \(k\) thành phần \((a_1,\ldots,a_k)\), với \(a_i\in A_i\).
 
-Có thể mã hóa bộ nhiều thành phần bằng cách lặp phép ghép cặp:
+### Chứng minh bằng quy nạp theo số thừa số
 
-$$
-(a_1,a_2,a_3)
-\mapsto
-\pi(\pi(e_1(a_1),e_2(a_2)),e_3(a_3)).
-$$
+- **Cơ sở \(k=1\):** tích chỉ là \(A_1\), vốn đếm được.
+- **Bước quy nạp:** giả sử \(A_1\times\cdots\times A_k\) đếm được. Vì \(A_{k+1}\) cũng đếm được và tích của hai tập đếm được là đếm được, nên:
 
-Các dấu ngoặc xác định cách ghép, và tính đơn ánh được giữ qua mỗi lần hợp thành.
+\[
+(A_1\times\cdots\times A_k)\times A_{k+1}
+\]
 
-### 7.1. Những trường hợp biên
+đếm được. Đây chính là tích \(k+1\) tập.
 
-- Nếu có một thừa số rỗng, toàn bộ tích rỗng.
-- Nếu mọi thừa số hữu hạn, tích hữu hạn.
-- Nếu một thừa số vô hạn đếm được và các thừa số còn lại không rỗng, tích hữu hạn đó vô hạn đếm được.
-- Theo quy ước, tích không có thừa số chứa đúng một bộ rỗng $()$, nên hữu hạn.
+Theo nguyên lý quy nạp, tích của mọi số hữu hạn tập đếm được là đếm được.
 
-### 7.2. Thừa số không đếm được cần được xét cẩn thận
+Đặc biệt, nếu \(A\) đếm được thì mọi lũy thừa hữu hạn:
 
-Nếu $A$ không đếm được và $B\ne\varnothing$, chọn $b_0\in B$. Hàm:
+\[
+A^k=\underbrace{A\times A\times\cdots\times A}_{k\text{ lần}}
+\]
 
-$$
-a\mapsto(a,b_0)
-$$
+đều đếm được. Nếu \(A\) hữu hạn với \(|A|=n\), ta có \(|A^k|=n^k\). Nếu \(A\) đếm được vô hạn, \(A^k\) vẫn đếm được vô hạn khi \(k\geq1\).
 
-nhúng $A$ vào $A\times B$, nên tích không thể đếm được.
+## 6. Các phép xây dựng bảo toàn tính đếm được
 
-Nhưng nếu $B=\varnothing$, tích lại rỗng. Vì vậy câu “có một thừa số không đếm được thì tích không đếm được” cần điều kiện những thừa số khác không rỗng.
+Từ định lý hợp đếm được và tích hữu hạn, ta có một số quy tắc thường dùng.
 
-## 8. Tích đếm được vô hạn có thể không đếm được
+### Tập con của tập đếm được
 
-Xét:
+Nếu \(A\) đếm được và \(B\subseteq A\), thì \(B\) đếm được.
 
-$$
-X=\{0,1\}^{\mathbb N},
-$$
+Lý do: một đơn ánh từ \(A\) vào \(\mathbb{N}_0\), khi hạn chế trên \(B\), vẫn là đơn ánh. Vì vậy \(B\) cũng có thể nhúng vào tập số tự nhiên.
 
-tập mọi dãy nhị phân vô hạn:
+Ví dụ, tập các số nguyên chẵn:
 
-$$
-(x_0,x_1,x_2,\ldots),\qquad x_i\in\{0,1\}.
-$$
+\[
+2\mathbb{Z}=\{2n\mid n\in\mathbb{Z}\}
+\]
 
-Mỗi thừa số $\{0,1\}$ chỉ có hai phần tử. Nhưng tích của đếm được vô hạn thừa số này không đếm được.
+là tập con của \(\mathbb{Z}\), nên đếm được.
 
-### 8.1. Chứng minh bằng đường chéo
+### Ảnh của tập đếm được qua một hàm
 
-Giả sử có thể liệt kê mọi dãy:
+Nếu \(A\) đếm được và \(f:A\rightarrow B\) là một hàm, thì ảnh:
 
-$$
+\[
+f(A)=\{f(a)\mid a\in A\}
+\]
+
+đếm được. Nếu liệt kê \(A\) thành \(a_0,a_1,\ldots\), ta có dãy \(f(a_0),f(a_1),\ldots\) chứa mọi phần tử của ảnh. Một số giá trị có thể lặp lại, nhưng ảnh vẫn là đếm được.
+
+Ví dụ, \(\{n^2\mid n\in\mathbb{N}_0\}\), tập các số chính phương, là ảnh của \(\mathbb{N}_0\) qua hàm \(f(n)=n^2\), nên đếm được.
+
+### Hợp hữu hạn và hợp đếm được
+
+Nếu \(A_1,\ldots,A_k\) đều đếm được thì:
+
+\[
+A_1\cup\cdots\cup A_k
+\]
+
+đếm được. Tổng quát hơn, nếu có một họ tập đếm được được đánh chỉ số bởi một tập đếm được, hợp của cả họ vẫn đếm được theo định lý hợp đếm được.
+
+Ví dụ, tập các số nguyên là hợp của tập số nguyên không âm và tập số nguyên âm; cả hai tập thành phần đều đếm được.
+
+### Tập các dãy hữu hạn trên bảng chữ cái đếm được
+
+Cho bảng chữ cái \(A\) đếm được. Tập các chuỗi có đúng \(k\) ký tự là \(A^k\), nên đếm được với mỗi \(k\) hữu hạn. Tập tất cả chuỗi hữu hạn:
+
+\[
+A^*=\bigcup_{k=0}^{\infty}A^k
+\]
+
+là hợp đếm được của các tập đếm được, do đó cũng đếm được.
+
+Đây là kết quả quan trọng trong khoa học máy tính: nếu bảng chữ cái đếm được, tập tất cả chương trình hoặc chuỗi ký hiệu có độ dài hữu hạn được xây dựng từ bảng chữ cái đó là đếm được, miễn là cú pháp chỉ chọn một tập con của các chuỗi hữu hạn.
+
+## 7. Phân biệt tích hữu hạn và tích vô hạn
+
+Không được suy rộng kết quả tích hữu hạn sang tích vô hạn một cách tự động. Tích đếm được vô hạn các tập có thể không đếm được.
+
+Ví dụ:
+
+\[
+\{0,1\}^{\mathbb{N}}
+\]
+
+là tập tất cả các dãy vô hạn chỉ gồm \(0\) và \(1\). Tập này không đếm được.
+
+### Chứng minh bằng lập luận đường chéo Cantor
+
+Giả sử ngược lại rằng mọi dãy nhị phân vô hạn đều có thể liệt kê:
+
+\[
 s_0,s_1,s_2,\ldots
-$$
+\]
 
-với $s_n(k)$ là bit ở vị trí $k$ của dãy thứ $n$.
+trong đó \(s_i(j)\) là bit ở vị trí \(j\) của dãy thứ \(i\). Xây dựng dãy \(t\) bằng cách đổi bit trên đường chéo:
 
-Tạo dãy $t$ bằng:
+\[
+t(i)=1-s_i(i).
+\]
 
-$$
-t(n)=1-s_n(n).
-$$
+Với mỗi \(i\), dãy \(t\) khác \(s_i\) tại ít nhất vị trí \(i\). Vì thế \(t\) không trùng với bất kỳ dãy nào trong danh sách, mâu thuẫn với giả thiết đã liệt kê hết. Do đó \(\{0,1\}^{\mathbb{N}}\) không đếm được.
 
-Dãy $t$ vẫn là dãy nhị phân vô hạn. Nhưng với mọi $n$, nó khác $s_n$ tại vị trí $n$.
+Sự khác biệt là:
 
-Vì vậy $t$ không bằng bất kỳ dãy nào trong danh sách, trái với giả sử đã liệt kê mọi dãy. Do đó $X$ không đếm được.
+- Tích hữu hạn \(A_1\times\cdots\times A_k\) chỉ tạo bộ có số thành phần cố định và hữu hạn.
+- Tích vô hạn \(\prod_{i=0}^{\infty}A_i\) tạo các dãy có vô hạn tọa độ; số lượng có thể vượt quá đếm được.
 
-### 8.2. Vì sao kết quả tích hữu hạn không áp dụng?
+## 8. Một số phép xây dựng không bảo toàn tính đếm được
 
-Với mỗi $k$ cố định, tập các dãy nhị phân dài $k$ có $2^k$ phần tử và hữu hạn.
+Các quy tắc ở trên cần được áp dụng đúng điều kiện. Không phải mọi thao tác trên tập đếm được đều cho kết quả đếm được.
 
-Một dãy vô hạn không phải một bộ dài $k$ nào đó với $k$ rất lớn. Nó có vô hạn tọa độ. Chuyển từ mọi độ dài hữu hạn sang một đối tượng vô hạn làm thay đổi phép xây dựng.
+### Tập lũy thừa
 
-### 8.3. Không phải mọi tích vô hạn đều không đếm được
+Nếu \(A\) là tập đếm được vô hạn thì tập lũy thừa \(\mathcal{P}(A)\), gồm tất cả tập con của \(A\), là không đếm được. Theo định lý Cantor, không có song ánh từ \(A\) đến \(\mathcal{P}(A)\); mạnh hơn, không có toàn ánh từ \(A\) lên tập lũy thừa của nó.
 
-Nếu mỗi thừa số là một tập một phần tử, toàn bộ tích chỉ có một dãy. Nếu có thừa số rỗng, tích rỗng.
+Với \(A=\mathbb{N}_0\), mỗi tập con tương ứng với một dãy nhị phân vô hạn chỉ ra phần tử nào được chọn. Vì tập các dãy nhị phân vô hạn không đếm được, \(\mathcal{P}(\mathbb{N}_0)\) cũng không đếm được.
 
-Kết luận đúng là không có quy tắc bảo toàn tính đếm được chung cho tích đếm được vô hạn các tập đếm được. Tập dãy nhị phân cung cấp một phản ví dụ.
+### Hợp không đếm được các tập đếm được
 
-## 9. Số lượng tập trong phép hợp cũng là điều kiện thiết yếu
+Nếu tập chỉ số không đếm được, kết luận của định lý hợp đếm được không áp dụng. Ví dụ:
 
-Không thể bỏ điều kiện họ chỉ số đếm được rồi kết luận mọi hợp của các tập đếm được đều đếm được.
+\[
+\mathbb{R}=\bigcup_{x\in\mathbb{R}}\{x\}.
+\]
 
-Dùng tập không đếm được $X=\{0,1\}^{\mathbb N}$ vừa chứng minh. Với mỗi $s\in X$, tập $\{s\}$ chỉ có một phần tử, nên hữu hạn.
+Mỗi tập đơn phần tử \(\{x\}\) là hữu hạn, nhưng hợp được đánh chỉ số bởi \(\mathbb{R}\) là không đếm được.
 
-Nhưng:
+Vì vậy, cần kiểm tra cả hai điều kiện: tập chỉ số phải đếm được và mỗi tập thành phần phải đếm được.
 
-$$
-\bigcup_{s\in X}\{s\}=X,
-$$
+## 9. Ứng dụng trong khoa học máy tính
 
-không đếm được.
+### Không gian trạng thái hữu hạn hoặc đếm được
 
-Mỗi tập thành viên nhỏ chưa đủ. Còn phải kiểm tra có bao nhiêu tập đang được hợp lại.
+Một trạng thái chương trình có thể được mô tả bằng một bộ gồm giá trị của các biến. Nếu mỗi biến nhận giá trị từ một tập đếm được và số biến là hữu hạn, không gian các bộ trạng thái là tích hữu hạn của các tập đếm được, nên đếm được.
 
-Tóm lại, hai điều kiện của định lý hợp là:
+Ví dụ, chương trình có ba biến nguyên \(x,y,z\) có không gian giá trị:
 
-1. Họ chỉ số nhiều nhất đếm được.
-2. Mỗi tập thành viên nhiều nhất đếm được, với các mã hóa đồng thời theo giả thiết của định lý.
+\[
+\mathbb{Z}\times\mathbb{Z}\times\mathbb{Z},
+\]
 
-## 10. Ảnh và tập con của tập đếm được
+đếm được. Một tập trạng thái hợp lệ được xác định bằng điều kiện trên bộ ba là tập con của không gian này, do đó vẫn đếm được.
 
-Hai kết quả phụ thường giúp áp dụng các định lý trên.
+Nếu chương trình có một biến nhận giá trị là dãy nhị phân vô hạn tùy ý, miền giá trị của biến đó có thể không đếm được. Khi đó không gian trạng thái có thể không còn đếm được.
 
-### 10.1. Tập con
+### Tập chương trình và chuỗi hữu hạn
 
-Nếu $B\subseteq A$ và $A$ đếm được, hạn chế một đơn ánh $A\to\mathbb N$ về $B$ cho một đơn ánh $B\to\mathbb N$.
+Với một bảng chữ cái ký hiệu đếm được, tập các chuỗi hữu hạn là hợp đếm được của các tập chuỗi có độ dài \(0,1,2,\ldots\). Tập chương trình hợp lệ là tập con của tập chuỗi đó, nên cũng đếm được. Kết quả này cho phép nói rằng có thể liệt kê tất cả chương trình hữu hạn về mặt cú pháp, dù việc liệt kê không có nghĩa là ta có thể quyết định mọi thuộc tính của chúng.
 
-Vậy mọi tập con của tập đếm được đều đếm được.
+### Các cặp dữ liệu và cấu trúc hữu hạn
 
-### 10.2. Ảnh qua một hàm
+Nếu tập khóa và tập giá trị đều đếm được, tập các cặp khóa–giá trị là đếm được. Tập các bản ghi có số trường cố định và mỗi trường lấy giá trị từ một tập đếm được cũng đếm được. Nếu cho phép bản ghi có độ dài hữu hạn tùy ý, ta lấy hợp đếm được theo độ dài và kết quả vẫn đếm được.
 
-Nếu $A$ đếm được và $f:A\to B$ là hàm, ảnh $f(A)$ đếm được.
+## 10. Bảng tổng hợp các điều kiện bảo toàn
 
-Có thể nhìn qua một cách liệt kê của $A$: áp dụng $f$ lên các phần tử được liệt kê tạo danh sách phủ hết ảnh. Các giá trị có thể lặp; sự lặp không làm ảnh lớn hơn.
+| Phép xây dựng | Giả thiết | Kết quả |
+|---|---|---|
+| Lấy tập con \(B\subseteq A\) | \(A\) đếm được | \(B\) đếm được |
+| Lấy ảnh \(f(A)\) | \(A\) đếm được | \(f(A)\) đếm được |
+| Hợp hữu hạn | Mỗi tập thành phần đếm được | Hợp đếm được |
+| Hợp đếm được | Tập chỉ số và từng tập thành phần đều đếm được | Hợp đếm được |
+| Tích hai tập | Cả hai tập đếm được | Tích đếm được |
+| Tích hữu hạn | Mỗi thừa số đếm được, số thừa số hữu hạn | Tích đếm được |
+| Tập chuỗi hữu hạn \(A^*\) | \(A\) đếm được | \(A^*\) đếm được |
+| Tập lũy thừa \(\mathcal{P}(A)\) | \(A\) đếm được vô hạn | \(\mathcal{P}(A)\) không đếm được |
+| Tích vô hạn \(\{0,1\}^{\mathbb{N}}\) | Mỗi tọa độ có hai giá trị | Không đếm được |
 
-Nếu cần một mã hóa không trùng, gán mỗi giá trị trong ảnh chỉ số nhỏ nhất của một đầu vào liệt kê tạo ra nó. Chỉ số nhỏ nhất tồn tại vì nằm trong số tự nhiên.
+Khi sử dụng bảng, hãy đọc đầy đủ cột giả thiết. Chẳng hạn, “hợp các tập đếm được là đếm được” chỉ đúng trong kết quả đang xét khi có không quá đếm được tập thành phần; không đúng với một họ được đánh chỉ số bởi toàn bộ số thực.
 
-Đây là lý do một cách biểu diễn có nhiều bản sao cho cùng đối tượng vẫn có thể chứng minh tập các đối tượng đó đếm được.
+## 11. Quy trình chứng minh một tập là đếm được
 
-## 11. Ứng dụng: số hữu tỉ
+Khi gặp một tập được định nghĩa bằng phép xây dựng, có thể chọn một trong các cách sau:
 
-Mỗi số hữu tỉ có dạng:
+1. **Tìm phép liệt kê:** mô tả một dãy chứa mọi phần tử của tập.
+2. **Tìm đơn ánh vào \(\mathbb{N}_0\):** gán cho mỗi phần tử một mã số tự nhiên khác nhau.
+3. **Dùng tính đóng:** biểu diễn tập như tập con, ảnh, hợp đếm được hoặc tích hữu hạn của những tập đã biết là đếm được.
+4. **Dùng quy nạp:** với tích hữu hạn, quy nạp theo số thừa số; với chuỗi hữu hạn, xét theo độ dài.
+5. **Kiểm tra giả thiết:** xác nhận tập chỉ số đếm được, số thừa số hữu hạn và mọi miền thành phần đều đếm được.
 
-$$
-\frac ab,
-\qquad a\in\mathbb Z,
-\quad b\in\mathbb N_{>0}.
-$$
+Nếu muốn chứng minh một tập không đếm được, có thể tìm một tập con đã biết là không đếm được hoặc dùng lập luận đường chéo để chỉ ra rằng không một danh sách đếm được nào chứa hết các phần tử.
 
-Hai miền $\mathbb Z$ và $\mathbb N_{>0}$ đều vô hạn đếm được. Vì vậy tích:
+## 12. Bài tập tự kiểm tra
 
-$$
-\mathbb Z\times\mathbb N_{>0}
-$$
+**Bài 1.** Giải thích vì sao \(\mathbb{Z}\) là đếm được bằng cách viết ra một phép liệt kê.
 
-đếm được.
+**Bài 2.** Cho \(A\) và \(B\) đếm được. Hãy nêu cách xây dựng đơn ánh từ \(A\times B\) vào \(\mathbb{N}_0\).
 
-Hàm:
+**Bài 3.** Chứng minh tích \(A_1\times A_2\times A_3\) đếm được nếu cả ba tập đều đếm được.
 
-$$
-f(a,b)=\frac ab
-$$
+**Bài 4.** Cho mỗi \(n\in\mathbb{N}_0\), tập \(A_n\) là hữu hạn. Hợp \(\bigcup_{n=0}^{\infty}A_n\) có đếm được không? Nêu lý do.
 
-có ảnh là toàn bộ $\mathbb Q$. Theo tính đếm được của ảnh, $\mathbb Q$ đếm được.
+**Bài 5.** Vì sao tập tất cả chuỗi nhị phân hữu hạn đếm được, trong khi tập tất cả dãy nhị phân vô hạn không đếm được?
 
-Các cặp $(1,2)$ và $(2,4)$ tạo cùng số hữu tỉ. Điều này không phá chứng minh: ta cần một danh sách phủ hết $\mathbb Q$, chưa cần mỗi biểu diễn phân số là duy nhất.
+**Bài 6.** Tập con của một tập đếm được có luôn đếm được không? Hãy giải thích bằng tính đơn ánh.
 
-Vì $\mathbb Q$ chứa bản sao của $\mathbb N$, nó không hữu hạn. Do đó $\mathbb Q$ vô hạn đếm được.
+### Đáp án gợi ý
 
-## 12. Ứng dụng: chuỗi hữu hạn và cấu trúc hữu hạn
+1. Liệt kê \(0,1,-1,2,-2,3,-3,\ldots\). Mỗi số nguyên xuất hiện sau hữu hạn vị trí.
+2. Chọn đơn ánh \(f:A\to\mathbb{N}_0\) và \(g:B\to\mathbb{N}_0\). Dùng \(h(a,b)=\pi(f(a),g(b))\), với \(\pi\) là hàm ghép cặp Cantor. Tính đơn ánh của ba hàm suy ra \(h\) đơn ánh.
+3. Trước hết \(A_1\times A_2\) đếm được theo kết quả tích hai tập. Tích của tập này với \(A_3\) tiếp tục đếm được; do đó tích ba tập đếm được.
+4. Có, vì tập chỉ số \(\mathbb{N}_0\) đếm được và mỗi \(A_n\) hữu hạn nên đếm được; áp dụng định lý hợp đếm được.
+5. Chuỗi hữu hạn có thể nhóm theo độ dài \(n\). Với mỗi độ dài, chỉ có hữu hạn \(2^n\) chuỗi; hợp đếm được theo \(n\) vẫn đếm được. Dãy vô hạn tạo thành tích vô hạn \(\{0,1\}^{\mathbb{N}}\), không đếm được theo lập luận đường chéo Cantor.
+6. Có. Hạn chế một đơn ánh từ tập lớn vào \(\mathbb{N}_0\) trên tập con vẫn là đơn ánh, nên tập con cũng đếm được.
 
-### 12.1. Mọi chuỗi hữu hạn trên bảng chữ cái đếm được
+## Kết luận
 
-Cho bảng chữ cái $\Sigma$ hữu hạn hoặc đếm được. Tập chuỗi dài đúng $k$ là:
-
-$$
-\Sigma^k.
-$$
-
-Với mỗi $k$ hữu hạn, đây là một tích hữu hạn các tập đếm được, nên đếm được.
-
-Tập mọi chuỗi hữu hạn là:
-
-$$
-\Sigma^*=\bigcup_{k\ge0}\Sigma^k.
-$$
-
-Đây là hợp đếm được của các tập đếm được. Vì vậy $\Sigma^*$ đếm được.
-
-Với $k=0$, có đúng một chuỗi rỗng $\varepsilon$. Nếu $\Sigma$ không rỗng, chọn một ký tự $a$: các chuỗi $\varepsilon,a,aa,aaa,\ldots$ cho thấy $\Sigma^*$ vô hạn.
-
-Nếu $\Sigma=\varnothing$, chỉ có chuỗi rỗng và $\Sigma^*$ hữu hạn.
-
-Mã chương trình hữu hạn trên một bảng ký hiệu như vậy là một tập con của $\Sigma^*$, nên có nhiều nhất đếm được các mã. Đây là một kết luận về khả năng đánh chỉ số các chuỗi, chưa nói mọi tính chất của chương trình đều quyết định được.
-
-### 12.2. Các tập con hữu hạn của số tự nhiên
-
-Với mỗi $k$, các bộ $k$ số tự nhiên tạo thành tập đếm được $\mathbb N^k$.
-
-Ánh xạ:
-
-$$
-(n_1,\ldots,n_k)\mapsto\{n_1,\ldots,n_k\}
-$$
-
-cho thấy họ các tập con có thể biểu diễn bằng $k$ phần tử là đếm được. Hợp theo mọi $k\ge0$ cho họ mọi tập con hữu hạn của $\mathbb N$, nên họ này đếm được.
-
-Ngược lại, tập mọi tập con của $\mathbb N$ tương ứng với các dãy nhị phân vô hạn qua hàm chỉ thị:
-
-$$
-s_A(n)=
-\begin{cases}
-1,&n\in A,\\
-0,&n\notin A.
-\end{cases}
-$$
-
-Vì tập các dãy như vậy không đếm được, $\mathcal P(\mathbb N)$ không đếm được.
-
-Mọi tập con hữu hạn và mọi tập con nói chung là hai họ khác nhau. Đếm được mọi kích thước hữu hạn không bao phủ các lựa chọn vô hạn.
-
-## 13. Tính đếm được khác với khả năng sinh bằng chương trình
-
-Định nghĩa đếm được yêu cầu có một mã hóa hoặc cách ghép về mặt toán học. Nó không tự yêu cầu mã hóa đó tính được bằng một chương trình.
-
-Trong một ứng dụng muốn liệt kê hợp bằng đường chéo, cần thêm những dữ liệu thực thi như:
-
-- Có cách thống nhất sinh phần tử theo hai chỉ số hàng và vị trí.
-- Có cách xử lý hàng hữu hạn hoặc rỗng.
-- Nếu muốn loại lặp, có cách so sánh các đối tượng theo mô hình đã chọn.
-
-Ngay cả khi có thuật toán sinh, số bước cần để đến một đối tượng cụ thể và dung lượng lưu cũng là vấn đề riêng.
-
-Kết luận lực lượng cho biết không gian đối tượng có thể được đánh chỉ số bởi số tự nhiên. Nó không tự cung cấp một cách tìm kiếm nhanh hoặc quyết định mọi tính chất trên không gian đó.
-
-## 14. Bảng điều kiện bảo toàn
-
-| Phép xây dựng | Có bảo toàn tính đếm được không? | Điều kiện hoặc điểm cần nhớ |
-|---|:---:|---|
-| Tập con | Có | Tập ban đầu đếm được |
-| Ảnh qua một hàm | Có | Miền của hàm đếm được |
-| Hợp hữu hạn | Có | Mọi tập thành viên đếm được |
-| Hợp đếm được | Có trong giả thiết đã nêu | Họ chỉ số đếm được và có các mã hóa đồng thời phù hợp |
-| Tích hữu hạn | Có | Mọi thừa số đếm được |
-| Hợp với họ chỉ số bất kỳ | Không nói chung | Hợp các tập một phần tử vẫn có thể không đếm được |
-| Tích đếm được vô hạn | Không nói chung | Các dãy nhị phân vô hạn là phản ví dụ |
-| Tập lũy thừa của một tập đếm được | Không nói chung | $\mathcal P(\mathbb N)$ không đếm được |
-
-Các từ chỉ số lượng và kiểu phép xây dựng là một phần của định lý. Bỏ một điều kiện có thể làm kết luận sai.
-
-## 15. Bài tập tự kiểm tra
-
-### Bài 1: Hợp các tập hữu hạn
-
-Cho $A_n=\{-n,n\}$ với $n\in\mathbb N$. Phép hợp của chúng là tập nào và có đếm được không?
-
-**Gợi ý đáp án:** hợp là $\mathbb Z$. Mỗi $A_n$ hữu hạn và họ chỉ số đếm được, nên hợp đếm được. Tại $n=0$, tập thành viên chỉ có một phần tử 0.
-
-### Bài 2: Tích với hai màu
-
-Chứng minh $\mathbb N\times\{red,blue\}$ vô hạn đếm được.
-
-**Gợi ý đáp án:** mã hóa $(n,red)\mapsto2n$, $(n,blue)\mapsto2n+1$. Đây là song ánh lên $\mathbb N$.
-
-### Bài 3: Chuỗi hữu hạn và vô hạn
-
-Vì sao việc mỗi tập chuỗi nhị phân dài $k$ hữu hạn không chứng minh tập chuỗi nhị phân vô hạn đếm được?
-
-**Gợi ý đáp án:** hợp theo $k$ tạo mọi chuỗi có độ dài hữu hạn. Một chuỗi vô hạn không thuộc bất kỳ tập độ dài hữu hạn nào. Nó thuộc một tích vô hạn khác, bị lập luận đường chéo chứng minh không đếm được.
-
-### Bài 4: Tập con hữu hạn
-
-Tập mọi tập con hữu hạn của $\mathbb N$ có đếm được không? Có bằng $\mathcal P(\mathbb N)$ không?
-
-**Gợi ý đáp án:** có đếm được, bằng cách phân nhóm theo kích thước hữu hạn và dùng các bộ hữu hạn. Nó không bằng $\mathcal P(\mathbb N)$ vì thiếu những tập con vô hạn.
-
-### Bài 5: Số lượng tập thành viên
-
-Một người nói “mỗi tập một phần tử đều hữu hạn, nên hợp của mọi tập một phần tử phải đếm được”. Còn thiếu điều kiện nào?
-
-**Gợi ý đáp án:** cần kiểm soát họ chỉ số có đếm được hay không. Với một tập không đếm được $X$, hợp $\bigcup_{x\in X}\{x\}=X$ vẫn không đếm được.
-
-### Bài 6: Thừa số rỗng
-
-Nếu $A$ không đếm được, tích $A\times\varnothing$ có không đếm được không?
-
-**Gợi ý đáp án:** không. Tích đó rỗng, nên hữu hạn. Kết luận tích chứa một bản sao của $A$ cần thừa số còn lại không rỗng.
-
-## 16. Quy trình kiểm tra một phép xây dựng
-
-Khi xét tập mới, có thể hỏi:
-
-1. Đây là hợp, tích, ảnh hay một họ các tập con?
-2. Họ chỉ số là hữu hạn, đếm được hay chưa được giới hạn?
-3. Mỗi thành phần có đếm được không và các mã hóa được cung cấp thế nào?
-4. Mỗi đối tượng kết quả có hữu hạn hay vô hạn thành phần?
-5. Có phần tử rỗng hoặc thừa số rỗng làm thay đổi trường hợp không?
-6. Kết luận là nhiều nhất đếm được hay đã chứng minh thêm tính vô hạn?
-7. Nếu cần thuật toán, những mã hóa và phép liệt kê có thực hiện được theo cách thống nhất không?
-
-Hợp đếm được và tích hữu hạn cho phép xây dựng nhiều không gian dữ liệu đếm được từ những thành phần đơn giản. Sự khác biệt giữa một họ có đếm được chỉ số, một bộ hữu hạn và một dãy vô hạn quyết định khi nào lập luận ấy tiếp tục hợp lệ.
+Hợp đếm được của một họ đếm được các tập đếm được vẫn đếm được, và tích của một số hữu hạn tập đếm được cũng đếm được. Các kết quả này kéo theo những quy tắc bảo toàn quan trọng: tập con, ảnh của hàm, hợp đếm được, tích hữu hạn và tập các chuỗi hữu hạn trên bảng chữ cái đếm được đều đếm được. Tuy nhiên, hợp được đánh chỉ số bởi một tập không đếm được, tập lũy thừa của tập đếm được vô hạn và tích vô hạn có thể không đếm được. Kiểm tra đúng miền chỉ số, số thừa số và loại phép xây dựng là bước thiết yếu khi lập luận về lực lượng của một tập.

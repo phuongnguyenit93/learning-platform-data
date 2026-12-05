@@ -2,7 +2,7 @@
 
 Nullability mô tả một tham số hoặc giá trị trả về có được phép là `null` hay không. Trong Spring Data, hợp đồng này ảnh hưởng trực tiếp tới cách khai báo repository method, cách xử lý khi query không tìm thấy bản ghi, cách truyền tham số tùy chọn và khả năng phát hiện lỗi ngay tại thời điểm gọi method.
 
-Cách biểu đạt nullability đã thay đổi theo các thế hệ Spring Data. Từ Spring Data 2.0, các CRUD method trả về một aggregate đơn lẻ sử dụng Java `Optional`; các phiên bản 2.x và 3.x thường dùng annotation nullability của Spring Framework dựa trên JSR-305; từ Spring Framework 7 và Spring Data 4, JSpecify là hướng được khuyến nghị và annotation nullability cũ của Spring đã bị deprecated.
+Cách biểu đạt nullability đã thay đổi theo các thế hệ Spring Data. Trong Spring Data 1.x, các CRUD method đơn lẻ như `findOne(ID)` có thể trả về `null`; từ Spring Data 2.0 trở đi, các CRUD method trả về một aggregate đơn lẻ chuyển sang dùng Java `Optional`; đồng thời Spring Data 2.x và 3.x (trên nền Spring Framework 5/6) sử dụng bộ annotation nullability của Spring (`@NonNullApi`, `@NonNull`, `@Nullable`) dựa trên JSR-305 để định nghĩa hợp đồng ở cấp package, method và tham số.
 
 Bài này tập trung vào Spring Data JPA, Java và Kotlin. Cần đối chiếu phiên bản Spring Data Commons đi kèm dự án vì phần lớn hợp đồng repository được định nghĩa ở module Commons, còn Spring Data JPA sử dụng lại chúng.
 
@@ -76,8 +76,7 @@ Không gọi `get()` khi chưa xác định Optional có giá trị. Có thể d
 |---|---|---|
 | Spring Data 1.x | CRUD single-result API cũ như findOne có thể trả null | Chưa có hợp đồng Optional hiện đại của CRUD API |
 | Spring Data 2.x | Optional cho CRUD single aggregate; Spring nullability annotations | Có thể dùng @NonNullApi, @NonNull, @Nullable để khai báo và kiểm tra |
-| Spring Data 3.x | Tiếp tục Optional; Spring Framework 6 nullability annotations | Phổ biến với Spring Boot 3 và Java 17+; annotation Spring vẫn là cách thường gặp |
-| Spring Data 4.x / Spring Framework 7 | Optional vẫn được hỗ trợ; JSpecify là hướng nullability được khuyến nghị | Spring @NonNullApi/@Nullable cũ đã deprecated để chuyển sang @NullMarked/@Nullable của JSpecify |
+| Spring Data 3.x | Tiếp tục `Optional`; Spring Framework 6 nullability annotations | Chuẩn mực trên Spring Boot 3 và Java 17+; dùng `@NonNullApi`, `@NonNull`, `@Nullable` của `org.springframework.lang` |
 
 Bảng trên mô tả thay đổi chính của hợp đồng nullability, không phải danh sách mọi thay đổi API giữa các major version. Một số wrapper như Guava Optional, Scala Option và Vavr Option cũng được hỗ trợ cho query methods tùy module/classpath. Với code Java mới, ưu tiên `java.util.Optional`.
 
@@ -296,7 +295,7 @@ Với nhiều bộ lọc tùy chọn, có thể dùng Specification, Criteria AP
 
 ## 10. Nullability của parameter và nullability của dữ liệu database là hai lớp khác nhau
 
-Các annotation repository như `@Nullable`, `@NonNullApi` hoặc JSpecify mô tả hợp đồng của method Java. Chúng không tự tạo constraint trong database.
+Các annotation repository như `@Nullable`, `@NonNull` hoặc `@NonNullApi` mô tả hợp đồng của method Java. Chúng không tự tạo constraint trong database.
 
 Phân biệt:
 
@@ -328,88 +327,7 @@ public class Customer {
 
 Trong hệ thống thực tế, nên đồng bộ cả ba lớp: hợp đồng API Java, validation nghiệp vụ và constraint database. Database constraint vẫn là lớp bảo vệ cuối cùng trước các thao tác đồng thời hoặc ghi dữ liệu ngoài ứng dụng.
 
-## 11. Spring Data 4.x: chuyển sang JSpecify
-
-Từ **Spring Framework 7 và Spring Data 4**, JSpecify là cách được khuyến nghị để mô tả nullability. Các annotation nullability cũ của Spring như `@NonNullApi` và `org.springframework.lang.Nullable` đã deprecated để chuyển sang JSpecify.
-
-Các annotation chính:
-
-| Annotation | Ý nghĩa |
-|---|---|
-| `@NullMarked` | Đặt mặc định non-null ở module, package hoặc class |
-| `@Nullable` | Kiểu/giá trị có thể là null |
-| `@NonNull` | Kiểu/giá trị bắt buộc non-null |
-| `@NullUnmarked` | Bỏ phạm vi null-marked trước đó, chuyển về trạng thái chưa xác định |
-
-Khai báo package-level bằng `package-info.java`:
-
-```java
-@NullMarked
-package com.example.customer;
-
-import org.jspecify.annotations.NullMarked;
-```
-
-Repository trong package đó:
-
-```java
-package com.example.customer;
-
-import java.util.Optional;
-import org.jspecify.annotations.Nullable;
-
-public interface CustomerRepository
-        extends JpaRepository<Customer, Long> {
-
-    Optional<Customer> findByEmail(String email);
-
-    @Nullable
-    Customer findByLegacyCode(@Nullable String legacyCode);
-
-    List<Customer> findAllByActiveTrue();
-}
-```
-
-Ý nghĩa giống mô hình non-null mặc định trước đây:
-
-- email mặc định không nullable.
-- Optional luôn là wrapper biểu diễn kết quả có thể vắng mặt.
-- legacyCode được phép null.
-- kết quả Customer của findByLegacyCode được phép null.
-- collection trả về dùng collection rỗng khi không có dữ liệu.
-
-Với JSpecify, `@Nullable` là type-use annotation. Cách đặt annotation ngay trước kiểu liên quan giúp phân biệt rõ nullability của giá trị trả về, tham số, generic argument hoặc phần tử mảng.
-
-Ví dụ về ý nghĩa type-use:
-
-```java
-@Nullable String findNickname();   // Kết quả String có thể null.
-
-List<@Nullable String> labels();   // List không null, phần tử có thể null.
-
-@Nullable List<String> loadLabels(); // Bản thân List có thể null.
-```
-
-Trong repository thông thường, collection return type của Spring Data được bảo đảm không null, vì vậy không nên cố khai báo collection có thể null nếu không có một API riêng thực sự yêu cầu điều đó.
-
-## 12. @NullUnmarked và phạm vi nullability trong JSpecify
-
-`@NullMarked` có thể được đặt ở module, package hoặc class. Phạm vi này giúp áp dụng non-null mặc định cho API mà không phải đánh dấu từng vị trí.
-
-Nếu một vùng code cần giữ trạng thái nullability chưa xác định, có thể dùng `@NullUnmarked` ở package, class hoặc method phù hợp:
-
-```java
-@NullUnmarked
-class LegacyCustomerAdapter {
-    // Nullness trong phạm vi này không được suy ra từ @NullMarked bên ngoài.
-}
-```
-
-Không nên dùng `@NullUnmarked` rộng để né việc khai báo nullability. Nó làm giảm thông tin mà compiler, IDE và công cụ kiểm tra có thể sử dụng. Khi chuyển một codebase lớn sang JSpecify, có thể dùng nó như ranh giới tương thích có chủ đích rồi thu hẹp dần.
-
-Khi override method, hãy lặp lại nullness annotation phù hợp. Nullability annotation không nên bị xem là tự động kế thừa trong mọi tình huống override.
-
-## 13. Kotlin repository và null-safety
+## 11. Kotlin repository và null-safety
 
 Kotlin biểu diễn nullability ngay trong kiểu:
 
@@ -439,7 +357,7 @@ Kotlin compiler có thể cảnh báo hoặc từ chối lời gọi truyền nu
 
 Trong Kotlin, không cần dùng Java Optional cho mọi kết quả vắng mặt; nullable type thường diễn đạt tự nhiên hơn. Tuy nhiên, khi gọi API Java trả Optional, vẫn cần chuyển đổi và xử lý đúng hợp đồng của API đó.
 
-## 14. Kiểm tra phiên bản thực tế của dự án
+## 12. Kiểm tra phiên bản thực tế của dự án
 
 Không quyết định annotation chỉ dựa vào phiên bản Spring Boot ghi trong README cũ. Hãy xem dependency thực sự được resolve:
 
@@ -467,11 +385,11 @@ Nên để Spring Boot dependency management hoặc Spring Data BOM quản lý c
 
 Quy tắc thực hành:
 
-- Dự án Spring Data 2.x/3.x: thường dùng `org.springframework.lang.NonNullApi`, `NonNull`, `Nullable`.
-- Dự án Spring Data 4.x / Spring Framework 7: ưu tiên `org.jspecify.annotations.NullMarked`, `Nullable`, `NonNull`.
-- Khi nâng cấp major version: kiểm tra warning deprecated, cập nhật package-info và kiểm thử repository method trả về không có kết quả.
+- Dự án Spring Data 1.x cũ: rà soát các method `findOne` và các lời gọi có thể nhận về `null`.
+- Dự án Spring Data 2.x/3.x (trên Spring Boot 2.x/3.x): dùng `Optional<T>` cho kết quả đơn có thể vắng mặt và `org.springframework.lang.NonNullApi`, `NonNull`, `Nullable` cho hợp đồng nullability.
+- Khi nâng cấp từ 1.x/2.x lên 3.x: kiểm tra dependency alignment, cập nhật chữ ký `Optional` và kiểm thử lại hành vi runtime trong package `@NonNullApi`.
 
-## 15. Thiết kế repository method theo ý nghĩa nghiệp vụ
+## 13. Thiết kế repository method theo ý nghĩa nghiệp vụ
 
 Chọn kiểu trả về theo số lượng kết quả và ý nghĩa của việc không tìm thấy:
 
@@ -510,24 +428,22 @@ public interface CustomerRepository
 
 Không dùng Optional cho boolean hoặc count: `existsByEmail` đã diễn đạt true/false; `countByStatus` trả số lượng. Cũng không dùng null để thay thế một collection rỗng.
 
-## 16. Các lỗi thường gặp
+## 14. Các lỗi thường gặp
 
 | Biểu hiện | Nguyên nhân | Cách xử lý |
 |---|---|---|
 | Gọi get() trên Optional gây lỗi | Optional.empty() nhưng caller không kiểm tra | Dùng orElseThrow, ifPresent hoặc map |
 | findBy... trả null ngoài dự kiến | Method trả entity trực tiếp và không có non-null contract | Dùng Optional hoặc khai báo @Nullable/@NonNullApi rõ ràng |
-| Query không có kết quả ném EmptyResultDataAccessException | Method được khai báo non-null trong package @NonNullApi/@NullMarked | Dùng Optional hoặc đánh dấu return @Nullable nếu nghiệp vụ cho phép |
+| Query không có kết quả ném EmptyResultDataAccessException | Method được khai báo non-null trong package @NonNullApi | Dùng Optional hoặc đánh dấu return @Nullable nếu nghiệp vụ cho phép |
 | Truyền null bị IllegalArgumentException | Parameter nằm trong non-null scope | Đánh dấu @Nullable nếu null hợp lệ hoặc từ chối input ở boundary |
-| Package con không nhận nullability mặc định | package-info ở package cha không áp dụng đệ quy | Khai báo annotation ở package con hoặc module scope JSpecify |
+| Package con không nhận nullability mặc định | package-info ở package cha không áp dụng đệ quy | Khai báo annotation @NonNullApi ở từng package con chứa repository |
 | Collection bị kiểm tra null không cần thiết | Nhầm empty collection với null | Dùng isEmpty() |
 | Optional nhận nhiều kết quả | Query không bảo đảm tối đa một hàng | Dùng List hoặc bổ sung constraint/điều kiện duy nhất |
 | @Nullable parameter bị hiểu là bỏ filter | Nhầm hợp đồng null với logic query động | Xử lý null rõ trong service/Specification |
-| Dùng annotation Spring trên Spring Data 4 | Annotation cũ đã deprecated từ Spring Framework 7 | Chuyển sang JSpecify |
-| Dùng JSpecify trong dự án cũ không đồng bộ | Dependency/tooling không hỗ trợ cùng mức | Kiểm tra version và dùng annotation phù hợp release train |
 | @Column(nullable=false) nhưng repository vẫn nhận null | Nhầm mapping database với method contract | Khai báo nullability ở cả repository và entity/validation/database |
 | Kotlin code vẫn gặp null runtime | Thiếu kotlin-reflect hoặc metadata không được nhận diện | Kiểm tra dependency và nullability của Kotlin signature |
 
-## 17. Checklist khi nâng cấp Spring Data
+## 15. Checklist khi nâng cấp Spring Data
 
 Trước khi nâng cấp từ Spring Data 1.x lên 2.x:
 
@@ -541,21 +457,10 @@ Khi nâng từ Spring Data 2.x lên 3.x:
 
 1. Kiểm tra yêu cầu Java 17 và Spring Framework 6.
 2. Rà soát import annotation nullability từ `org.springframework.lang`.
-3. Kiểm tra runtime validation trong package @NonNullApi.
-4. Kiểm thử lại repository query và Kotlin metadata nếu có.
+3. Kiểm tra runtime validation trong package `@NonNullApi`.
+4. Kiểm thử lại repository query (trả về không có kết quả, tham số null, collection rỗng) và Kotlin metadata nếu có.
 
-Khi nâng từ Spring Data 3.x lên 4.x:
-
-1. Kiểm tra Spring Framework 7 và phiên bản JDK phù hợp.
-2. Chuyển package-level `@NonNullApi` sang `@NullMarked` của JSpecify.
-3. Chuyển `org.springframework.lang.Nullable` sang `org.jspecify.annotations.Nullable`.
-4. Rà soát `@NonNull` và `@NullUnmarked` theo phạm vi type/package/class.
-5. Cập nhật IDE, compiler và static analysis để nhận JSpecify.
-6. Chạy test cho tham số null, kết quả không tìm thấy và collection rỗng.
-
-Không nâng cấp bằng cách thay toàn bộ import một cách máy móc. Hãy xác nhận ý nghĩa nullability trước và sau khi đổi, đặc biệt ở package dùng default non-null.
-
-## 18. Kiểm thử hợp đồng nullability
+## 16. Kiểm thử hợp đồng nullability
 
 Nên có test cho cả parameter và result:
 
@@ -608,10 +513,9 @@ assertThatThrownBy(() -> repository.findOptionalByEmail(null))
 
 Không nên chỉ kiểm tra code compile. Hãy kiểm tra runtime behavior của repository proxy vì nullability validation có thể diễn ra khi method được gọi.
 
-## 19. Tài liệu tham khảo chính thức
+## 17. Tài liệu tham khảo chính thức
 
-- [Spring Data JPA 3.5 — Null Handling of Repository Methods](https://docs.spring.io/spring-data/data-jpa/reference/3.5/repositories/null-handling.html): hợp đồng Optional, @NonNullApi, @Nullable và runtime validation trong thế hệ Spring Data 3.x.
-- [Spring Data Commons 4.1 — Null Handling of Repository Methods](https://docs.spring.io/spring-data/commons/reference/repositories/null-handling.html): JSpecify, wrapper return types, runtime validation và Kotlin null-safety trong Spring Data 4.x.
-- [Spring Data Commons 2.0 — Reference Documentation](https://docs.spring.io/spring-data/commons/docs/2.0.13.RELEASE/reference/html/): mốc lịch sử Optional và nullability annotations từ Spring Data 2.0.
+- [Spring Data JPA 3.5 — Null Handling of Repository Methods](https://docs.spring.io/spring-data/data-jpa/reference/3.5/repositories/null-handling.html): hợp đồng `Optional`, `@NonNullApi`, `@Nullable` và runtime validation trong thế hệ Spring Data 3.x.
+- [Spring Data Commons 2.0 — Reference Documentation](https://docs.spring.io/spring-data/commons/docs/2.0.13.RELEASE/reference/html/): mốc lịch sử `Optional` và nullability annotations từ Spring Data 2.0.
 
-**Nguyên tắc xuyên suốt:** chọn kiểu trả về để thể hiện đúng việc có thể không có kết quả; dùng Optional cho một kết quả đơn lẻ có thể vắng mặt, collection rỗng cho nhiều kết quả, và @Nullable khi null thực sự là một phần của hợp đồng. Spring Data 2.x/3.x thường dùng Spring nullability annotations với @NonNullApi; Spring Data 4.x chuyển sang JSpecify với @NullMarked. Luôn kiểm tra version Spring Data Commons thực tế, phạm vi package và runtime behavior của repository thay vì dựa vào giả định về null.
+**Nguyên tắc xuyên suốt:** chọn kiểu trả về để thể hiện đúng việc có thể không có kết quả; dùng `Optional` cho một kết quả đơn lẻ có thể vắng mặt, collection rỗng cho nhiều kết quả, và `@Nullable` khi `null` thực sự là một phần của hợp đồng. Spring Data 2.x/3.x sử dụng Spring nullability annotations (`org.springframework.lang.*`) với `@NonNullApi` ở cấp package; luôn kiểm tra phiên bản Spring Data Commons thực tế, phạm vi package và hành vi runtime của repository proxy thay vì dựa vào giả định ngầm về `null`.

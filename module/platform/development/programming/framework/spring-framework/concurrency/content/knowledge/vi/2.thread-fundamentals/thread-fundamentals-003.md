@@ -228,7 +228,7 @@ public class FailureDemo {
         System.out.println("Nguồn lỗi: " + original.isCompletedExceptionally());
 
         String status = original.handle((value, error) ->
-                error == null ? "Thành công: " + value : "Thất bại");
+                error == null ? "Thành công: " + value : "Thất bại").join();
         System.out.println(status);
     }
 }

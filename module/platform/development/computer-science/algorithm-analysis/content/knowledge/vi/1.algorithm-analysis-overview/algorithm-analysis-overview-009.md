@@ -1,307 +1,584 @@
 # Bản đồ thuật ngữ: cận trên, cận dưới, tiệm cận, kỳ vọng và khấu hao
 
-Phân tích thuật toán giúp trả lời hai câu hỏi gắn liền với nhau: một thuật toán có cho kết quả đúng hay không, và chi phí để tạo ra kết quả đó tăng như thế nào khi đầu vào lớn dần? Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ta đánh giá tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng mô hình chi phí, ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Ta cũng cần hiểu cận dưới, độ khó của bài toán, thuật toán song song, chi phí I/O và đo thực nghiệm để chọn giải pháp phù hợp với quy mô đầu vào.
+Khi đánh giá một thuật toán, ta cần trả lời nhiều câu hỏi khác nhau: thời gian chạy tăng nhanh đến đâu khi đầu vào lớn lên, có thể bảo đảm chi phí không vượt quá mức nào, có giới hạn nào mà mọi thuật toán trong một mô hình đều phải chịu, và chi phí trung bình của một chuỗi thao tác được tính ra sao? Các thuật ngữ **cận trên**, **cận dưới**, **tiệm cận**, **kỳ vọng** và **khấu hao** giúp diễn đạt những câu hỏi đó một cách chính xác.
 
-Bài này xây dựng bản đồ cho năm nhóm thuật ngữ thường xuất hiện cùng nhau: **cận trên**, **cận dưới**, **tiệm cận**, **kỳ vọng** và **khấu hao**. Chúng trả lời những câu hỏi khác nhau. Cận trên giới hạn mức tăng của chi phí; cận dưới cho biết chi phí không thể thấp hơn một mức nào đó; ký pháp tiệm cận mô tả tốc độ tăng khi kích thước đầu vào đủ lớn; kỳ vọng mô tả chi phí trung bình theo một phân phối xác suất; còn khấu hao phân tích chi phí trung bình trên một chuỗi thao tác, kể cả khi từng thao tác có chi phí rất khác nhau.
+Các thuật ngữ này liên quan với nhau nhưng không thay thế cho nhau. Ký pháp tiệm cận mô tả quan hệ tăng trưởng giữa các hàm. Kỳ vọng mô tả giá trị trung bình theo một phân phối xác suất. Phân tích khấu hao giới hạn tổng chi phí của một chuỗi thao tác. Muốn đọc hoặc viết một kết luận về độ phức tạp đúng cách, trước hết phải biết kết luận đang nói về hàm chi phí nào, đầu vào nào, mô hình thực thi nào và loại bảo đảm nào.
 
-Sau bài học, người học có thể:
+## 1. Mục tiêu học tập
 
-- Xác định đại lượng đầu vào và mô hình chi phí cần phân tích.
-- Phân biệt \(O\), \(\Omega\) và \(\Theta\), đồng thời phát biểu rõ trường hợp đang xét.
-- Giải thích vì sao \(O(n^2)\) vẫn là một cận trên hợp lệ cho một thuật toán có chi phí \(\Theta(n)\).
-- Phân biệt chi phí kỳ vọng với chi phí khấu hao.
-- Dùng ví dụ tìm kiếm, sắp xếp và mảng động để đọc đúng các kết luận về độ phức tạp.
+Sau bài học, bạn có thể:
 
-## 1. Bắt đầu từ đại lượng cần đo
+- Phân biệt cận trên \(O\), cận dưới \(\Omega\), cận chặt \(\Theta\), cận trên nghiêm ngặt \(o\) và cận dưới nghiêm ngặt \(\omega\).
+- Hiểu ý nghĩa của việc bỏ qua hệ số hằng và các số hạng bậc thấp khi xét tăng trưởng tiệm cận.
+- Phân biệt trường hợp tốt nhất, xấu nhất, trung bình và thời gian kỳ vọng.
+- Xác định phân phối xác suất nào đang được dùng khi một kết quả nói về kỳ vọng.
+- Giải thích vì sao thời gian kỳ vọng và thời gian khấu hao là hai khái niệm khác nhau.
+- Nhận diện ba cách phân tích khấu hao: tổng hợp, kế toán và thế năng.
+- Đọc một kết luận độ phức tạp và kiểm tra xem nó đang mô tả cận nào, trường hợp nào và mô hình nào.
 
-Trước khi viết \(O(n)\) hay \(\Theta(n\log n)\), cần xác định \(n\) đại diện cho điều gì. Với một mảng, \(n\) thường là số phần tử. Với đồ thị, kích thước đầu vào thường được mô tả bằng cả số đỉnh \(V\) và số cạnh \(E\). Với một số nguyên rất lớn, số bit biểu diễn số đó mới là thước đo thích hợp; giá trị số học của nó có thể lớn hơn rất nhiều so với độ dài đầu vào. Với chuỗi, kích thước thường là số ký tự hoặc số byte.
+## 2. Hàm chi phí và tăng trưởng tiệm cận
 
-Một thuật toán có thể được đánh giá theo nhiều loại chi phí:
+Trước khi dùng ký pháp, cần xác định đại lượng được đo. Gọi \(n\) là kích thước đầu vào và \(T(n)\) là số đơn vị công việc mà thuật toán thực hiện với đầu vào kích thước \(n\). Tùy bài toán, \(T(n)\) có thể đếm phép so sánh, phép gán, thao tác số học, lần truy cập bộ nhớ hoặc một đơn vị chi phí khác.
 
-| Đại lượng | Ý nghĩa | Câu hỏi điển hình |
-|---|---|---|
-| Thời gian \(T(n)\) | Số phép toán cơ bản hoặc thời gian thực thi theo mô hình đã chọn | Khi đầu vào tăng gấp đôi, lượng công việc tăng ra sao? |
-| Bộ nhớ \(S(n)\) | Lượng bộ nhớ thuật toán cần dùng | Cần bao nhiêu ô nhớ, byte hoặc khung ngăn xếp? |
-| Chi phí I/O | Số lần đọc/ghi hoặc số khối dữ liệu phải truyền giữa các tầng lưu trữ | Dữ liệu lớn hơn bộ nhớ chính sẽ tốn bao nhiêu lần truy cập đĩa? |
-| Chi phí song song | Công việc tổng cộng và độ dài đường thực thi phụ thuộc tuần tự | Có thể rút ngắn thời gian bằng cách dùng nhiều bộ xử lý đến mức nào? |
+Trong mô hình phân tích thuật toán, ta thường giả định mỗi thao tác cơ bản có chi phí hằng số. Khi đó, số thao tác là một cách đại diện cho thời gian chạy. Với thuật toán thực tế, thời gian còn phụ thuộc bộ xử lý, trình biên dịch, bộ nhớ đệm, hệ điều hành, dữ liệu và cách triển khai. Kết quả tiệm cận cho biết xu hướng tăng trưởng theo quy mô đầu vào; nó không dự đoán chính xác số mili giây trên một máy cụ thể.
 
-Trong phân tích lý thuyết, ta thường đếm số phép toán cơ bản thay vì đo giây. Một phép so sánh, phép gán hoặc phép truy cập phần tử có thể được xem là một đơn vị chi phí trong mô hình đơn giản. Đây là một giả định: trên máy thật, phép toán số nguyên lớn, truy cập bộ nhớ và đọc dữ liệu từ đĩa không có cùng thời gian. Mô hình phải phù hợp với câu hỏi cần trả lời.
+**Tăng trưởng tiệm cận** nghiên cứu hành vi của hàm khi \(n\) đủ lớn. Chẳng hạn, nếu:
 
-Ta cũng cần nêu rõ đang phân tích trường hợp nào:
+\[
+T(n)=3n^2+12n+40,
+\]
 
-- **Trường hợp tốt nhất**: chi phí nhỏ nhất trong các đầu vào có cùng kích thước.
-- **Trường hợp xấu nhất**: chi phí lớn nhất trong các đầu vào có cùng kích thước.
-- **Trường hợp trung bình**: chi phí trung bình theo một phân phối đầu vào được xác định.
-- **Trường hợp kỳ vọng của thuật toán ngẫu nhiên**: lấy trung bình theo các lựa chọn ngẫu nhiên của thuật toán, có thể giữ cố định đầu vào hoặc lấy trung bình thêm trên phân phối đầu vào.
+thì khi \(n\) tăng, số hạng \(3n^2\) chi phối các số hạng còn lại. Ta có thể mô tả tốc độ tăng trưởng bằng \(\Theta(n^2)\). Hệ số \(3\), hệ số \(12\) và số hạng hằng \(40\) vẫn có ảnh hưởng đến thời gian thực tế, nhưng không thay đổi lớp tăng trưởng tiệm cận.
 
-Các cụm từ này không thay thế cho ký pháp \(O\), \(\Omega\) hay \(\Theta\). Chẳng hạn, “thời gian xấu nhất là \(O(n^2)\)” nói về một hàm chi phí xấu nhất và một cận trên của hàm đó. “Thời gian tốt nhất là \(\Theta(n)\)” nói về một hàm chi phí tốt nhất có tốc độ tăng tuyến tính. Cần ghi rõ cả hàm và trường hợp để tránh kết luận mơ hồ.
+Một kết luận tiệm cận luôn phải gắn với một biến kích thước và một hàm chi phí. Ví dụ, \(O(n\log n)\) có ý nghĩa khi ta biết \(n\) đo số phần tử, số bit, số đỉnh hay một đại lượng khác. Nếu đầu vào có nhiều tham số độc lập, chẳng hạn số đỉnh \(V\) và số cạnh \(E\), cần giữ cả hai tham số khi chúng ảnh hưởng đến chi phí.
 
-## 2. Cận trên: \(O(g(n))\)
+## 3. Cận trên \(O\), cận dưới \(\Omega\) và cận chặt \(\Theta\)
 
-Ký pháp Big-O biểu diễn một **cận trên tiệm cận**. Với các hàm không âm kể từ một kích thước đủ lớn, ta nói
+Ba ký pháp thường gặp nhất là \(O\), \(\Omega\) và \(\Theta\). Chúng mô tả quan hệ giữa các hàm không âm khi kích thước đầu vào đủ lớn.
+
+### 3.1. Cận trên tiệm cận — Big-O
+
+Với các hàm không âm \(f(n)\) và \(g(n)\), ta viết:
 
 \[
 f(n)\in O(g(n))
 \]
 
-nếu tồn tại các hằng số \(c>0\) và \(n_0\) sao cho
+nếu tồn tại hai hằng số \(c>0\) và \(n_0\) sao cho:
 
 \[
-0\le f(n)\le c\,g(n)\qquad\text{với mọi }n\ge n_0.
+0\le f(n)\le c\,g(n)
+\qquad\text{với mọi }n\ge n_0.
 \]
 
-Nói bằng lời: từ một kích thước đầu vào nào đó trở đi, \(f(n)\) không vượt quá một bội hằng số của \(g(n)\). Hằng số \(c\) và ngưỡng \(n_0\) không cần được nêu trong cách viết Big-O thông thường, nhưng chúng phải tồn tại.
+Nói cách khác, từ một kích thước đủ lớn trở đi, \(f(n)\) không vượt quá \(g(n)\) nhân với một hệ số hằng.
 
-Ví dụ, nếu một thuật toán thực hiện khoảng \(3n+7\) phép toán thì chi phí của nó là \(O(n)\). Với mọi \(n\ge1\), ta có \(3n+7\le10n\), nên có thể chọn \(c=10\) và \(n_0=1\). Big-O bỏ qua hệ số và các số hạng bậc thấp vì chúng không làm thay đổi tốc độ tăng khi \(n\) đủ lớn.
-
-Một điểm quan trọng: cận trên không nhất thiết phải chặt. Nếu \(f(n)=3n+7\), cả hai phát biểu sau đều đúng:
+Ví dụ, xét:
 
 \[
-f(n)\in O(n),\qquad f(n)\in O(n^2).
+f(n)=3n^2+12n+40.
 \]
 
-Phát biểu \(O(n)\) hữu ích hơn vì nó mô tả sát hơn tốc độ tăng của hàm. Phát biểu \(O(n^2)\) vẫn đúng về mặt toán học, nhưng quá lỏng để so sánh chính xác với một thuật toán tuyến tính khác.
-
-### Ví dụ: vòng lặp tuyến tính
-
-    count = 0
-    for i = 0 .. n - 1:
-        count = count + 1
-
-Thân vòng lặp chạy đúng \(n\) lần. Nếu mỗi lượt có chi phí hằng số, ta có thể viết
+Với \(n\ge1\), ta có \(12n\le12n^2\) và \(40\le40n^2\), nên:
 
 \[
-T(n)=an+b
+f(n)\le55n^2.
 \]
 
-với các hằng số thích hợp \(a>0\), \(b\ge0\). Vì vậy \(T(n)\in O(n)\). Nếu vòng lặp luôn chạy đủ \(n\) lượt và mỗi lượt thực hiện công việc có chi phí hằng số dương, ta còn có thể chứng minh cận dưới tuyến tính; khi kết hợp hai phía, kết quả là \(\Theta(n)\).
+Do đó:
 
-## 3. Cận dưới: \(\Omega(g(n))\)
+\[
+f(n)\in O(n^2).
+\]
 
-Ký pháp Big-Omega biểu diễn một **cận dưới tiệm cận**. Ta nói
+Ta cũng có thể nói \(f(n)\in O(n^3)\), vì \(n^2\le n^3\) khi \(n\ge1\). Tuy nhiên, \(O(n^3)\) là một cận trên lỏng hơn. Nếu có thể chứng minh cận \(O(n^2)\), kết luận đó hữu ích hơn cho việc đánh giá tốc độ tăng trưởng.
+
+**Big-O là một loại cận trên, không tự động có nghĩa là trường hợp xấu nhất.** Ta có thể dùng \(O\) cho thời gian tốt nhất, xấu nhất, trung bình, kỳ vọng, bộ nhớ hoặc bất kỳ hàm nào đang được xét. Cụm từ “thời gian xấu nhất \(O(n^2)\)” kết hợp hai thông tin: hàm được xét là chi phí xấu nhất, còn \(O(n^2)\) là cận trên của hàm đó.
+
+### 3.2. Cận dưới tiệm cận — Big-Omega
+
+Ta viết:
 
 \[
 f(n)\in\Omega(g(n))
 \]
 
-nếu tồn tại các hằng số \(c>0\) và \(n_0\) sao cho
+nếu tồn tại hai hằng số \(c>0\) và \(n_0\) sao cho:
 
 \[
-0\le c\,g(n)\le f(n)\qquad\text{với mọi }n\ge n_0.
+0\le c\,g(n)\le f(n)
+\qquad\text{với mọi }n\ge n_0.
 \]
 
-Nói cách khác, từ một kích thước đủ lớn trở đi, \(f(n)\) ít nhất bằng một bội hằng số của \(g(n)\). Ví dụ, \(3n+7\in\Omega(n)\), vì \(3n+7\ge3n\) với mọi \(n\ge1\).
+Điều này có nghĩa \(f(n)\) tăng ít nhất nhanh bằng \(g(n)\), sai khác tối đa bởi một hệ số hằng theo chiều cận dưới.
 
-Cần phân biệt **cận dưới của một thuật toán** với **cận dưới của một bài toán**. Cận dưới của một hàm chi phí cho biết chính hàm đó tăng ít nhất nhanh đến đâu. Cận dưới của bài toán mạnh hơn: nó chứng minh mọi thuật toán thuộc một mô hình tính toán đã xác định đều phải tốn ít nhất một mức chi phí nào đó trong trường hợp đang xét. Chẳng hạn, trong mô hình sắp xếp bằng so sánh, cận dưới \(\Omega(n\log n)\) cho biết không thuật toán sắp xếp dựa hoàn toàn vào so sánh nào có thể đạt thời gian xấu nhất tốt hơn bậc đó trên mọi đầu vào. Kết luận này phụ thuộc vào mô hình; nó không áp dụng nguyên xi cho mọi cách sắp xếp, chẳng hạn các thuật toán khai thác miền giá trị khóa bị giới hạn.
+Với:
 
-Big-Omega cũng không đồng nghĩa với “trường hợp tốt nhất”. Một hàm thời gian xấu nhất vẫn có thể có cận dưới \(\Omega(n\log n)\). Ngược lại, ta có thể dùng Big-Omega để mô tả cận dưới của hàm thời gian tốt nhất nếu đã định nghĩa hàm đó. Ký hiệu chỉ nói về quan hệ giữa các hàm; ý nghĩa tốt nhất, xấu nhất hay trung bình đến từ hàm chi phí được chọn.
+\[
+f(n)=3n^2+12n+40,
+\]
 
-### Ví dụ: tìm kiếm tuần tự
+ta có ngay \(f(n)\ge3n^2\) với mọi \(n\ge1\). Vì thế:
 
-    for i = 0 .. n - 1:
-        if A[i] == target:
-            return i
-    return NOT_FOUND
+\[
+f(n)\in\Omega(n^2).
+\]
 
-- Nếu phần tử cần tìm ở vị trí đầu tiên, thuật toán chỉ kiểm tra một phần tử: chi phí tốt nhất là \(\Theta(1)\).
-- Nếu phần tử ở cuối hoặc không tồn tại, thuật toán kiểm tra gần như toàn bộ mảng: chi phí xấu nhất là \(\Theta(n)\).
-- Nếu vị trí xuất hiện được phân bố đều và chắc chắn có phần tử cần tìm, số lần kiểm tra trung bình là \((n+1)/2\), cũng có bậc \(\Theta(n)\).
+Một cận dưới có thể yếu hơn vẫn đúng. Chẳng hạn \(f(n)\in\Omega(n)\), nhưng \(\Omega(n^2)\) mô tả sát hơn tốc độ tăng của hàm này.
 
-Do đó, chỉ nói “tìm kiếm tuần tự là \(O(n)\)” thường ngầm nói đến cận trên của trường hợp xấu nhất hoặc một mô hình chi phí cụ thể. Khi cần phân tích kỹ, hãy nêu rõ trường hợp.
+### 3.3. Cận chặt tiệm cận — Big-Theta
 
-## 4. Cận chặt: \(\Theta(g(n))\)
-
-Ký pháp Big-Theta biểu diễn một **cận chặt tiệm cận**. Ta nói
+Ta viết:
 
 \[
 f(n)\in\Theta(g(n))
 \]
 
-nếu tồn tại các hằng số \(c_1,c_2>0\) và \(n_0\) sao cho
+nếu tồn tại các hằng số \(c_1,c_2>0\) và \(n_0\) sao cho:
 
 \[
 0\le c_1g(n)\le f(n)\le c_2g(n)
 \qquad\text{với mọi }n\ge n_0.
 \]
 
-Điều đó tương đương với việc \(f(n)\) vừa thuộc \(O(g(n))\), vừa thuộc \(\Omega(g(n))\). Hàm chi phí được chặn cả phía trên lẫn phía dưới bởi các bội hằng số của cùng một hàm \(g(n)\), nên hai hàm có cùng tốc độ tăng tiệm cận.
+Như vậy, \(g(n)\) vừa là cận dưới vừa là cận trên của \(f(n)\), trong phạm vi các hệ số hằng. Có thể hiểu:
+
+\[
+f(n)\in\Theta(g(n))
+\iff
+f(n)\in O(g(n))
+\text{ và }
+f(n)\in\Omega(g(n)).
+\]
+
+Với ví dụ trên:
+
+\[
+3n^2\le3n^2+12n+40\le55n^2
+\qquad(n\ge1),
+\]
+
+nên:
+
+\[
+\boxed{f(n)\in\Theta(n^2)}.
+\]
+
+Khi nói “hàm có tốc độ tăng trưởng bậc hai”, ký pháp \(\Theta(n^2)\) thường diễn đạt rõ hơn một cận trên đơn thuần \(O(n^2)\), vì nó cho biết cả cận trên lẫn cận dưới cùng bậc.
+
+### 3.4. Cận nghiêm ngặt — little-o và little-omega
+
+Ngoài ba ký pháp chính, còn có hai ký pháp dùng để nói rằng một hàm tăng chậm hơn hoặc nhanh hơn một hàm khác theo nghĩa nghiêm ngặt.
+
+Ta viết:
+
+\[
+f(n)\in o(g(n))
+\]
+
+nếu với mọi hằng số \(c>0\), tồn tại \(n_0\) sao cho:
+
+\[
+0\le f(n)<c\,g(n)
+\qquad(n\ge n_0).
+\]
+
+Ký pháp \(o(g(n))\) có nghĩa \(f\) nhỏ hơn \(g\) về tốc độ tăng trưởng một cách nghiêm ngặt. Ví dụ:
+
+\[
+n\in o(n^2),\qquad \log n\in o(n).
+\]
+
+Tương tự:
+
+\[
+f(n)\in\omega(g(n))
+\]
+
+nếu với mọi \(c>0\), từ một kích thước đủ lớn trở đi:
+
+\[
+f(n)>c\,g(n).
+\]
 
 Ví dụ:
 
 \[
-5n^2+2n+9\in\Theta(n^2),
-\qquad 4n\log_2 n+3n\in\Theta(n\log n).
+n^2\in\omega(n),\qquad n\log n\in\omega(n).
 \]
 
-Với vòng lặp lồng nhau sau, số lượt thực hiện thân trong cùng một mô hình chi phí là
-
-    for i = 1 .. n:
-        for j = 1 .. n:
-            do_constant_work()
-
-Hai vòng lặp có tổng cộng \(n\times n=n^2\) lượt. Vì mỗi lượt làm công việc hằng số, tổng chi phí là \(\Theta(n^2)\). Nếu vòng lặp trong chỉ chạy từ \(1\) đến \(i\), tổng số lượt là
+Nếu các hàm dương và giới hạn tồn tại, có thể dùng tỉ số để kiểm tra:
 
 \[
-1+2+\cdots+n=\frac{n(n+1)}2\in\Theta(n^2).
+\lim_{n\to\infty}\frac{f(n)}{g(n)}=
+\begin{cases}
+0 &\Rightarrow f(n)\in o(g(n)),\\
+c,\ 0<c<\infty &\Rightarrow f(n)\in\Theta(g(n)),\\
++\infty &\Rightarrow f(n)\in\omega(g(n)).
+\end{cases}
 \]
 
-Không nên kết luận rằng cứ có hai vòng lặp lồng nhau thì độ phức tạp luôn là \(O(n^2)\). Giới hạn của vòng lặp trong có thể phụ thuộc vào biến khác; vòng lặp có thể giảm một nửa miền tìm kiếm ở mỗi lượt; hoặc một vòng lặp có thể chạy theo kích thước khác \(m\). Hãy đếm số lượt thực tế rồi mới rút gọn biểu thức.
+Nếu giới hạn tỉ số không tồn tại, không thể kết luận chỉ bằng bảng trên; cần quay lại định nghĩa hoặc dùng phương pháp khác.
 
-## 5. “Tiệm cận” nói về điều gì?
+### 3.5. Bảng đối chiếu
 
-Trong phân tích thuật toán, “tiệm cận” nói đến hành vi của hàm chi phí khi kích thước đầu vào tiến tới vô hạn. Ta quan tâm xu hướng tăng dài hạn thay vì thời gian của một kích thước đơn lẻ. Các lớp thường gặp gồm:
-
-| Lớp | Ví dụ tăng trưởng | Trực giác |
+| Ký pháp | Ý nghĩa | Câu hỏi được trả lời |
 |---|---|---|
-| Hằng số | \(\Theta(1)\) | Chi phí không tăng theo \(n\) trong mô hình đã chọn |
-| Logarit | \(\Theta(\log n)\) | Mỗi bước thu nhỏ đáng kể không gian tìm kiếm |
-| Tuyến tính | \(\Theta(n)\) | Mỗi phần tử được xử lý số lần hằng số |
-| Tuyến tính nhân logarit | \(\Theta(n\log n)\) | Thường gặp khi chia để trị và xử lý toàn bộ dữ liệu ở mỗi mức |
-| Bậc hai | \(\Theta(n^2)\) | Thường gặp khi xét mọi cặp phần tử |
-| Lũy thừa cao hơn | \(\Theta(n^k)\), \(k>2\) | Chi phí tăng nhanh theo một lũy thừa của kích thước |
-| Hàm mũ | \(\Theta(2^n)\) | Mỗi phần tử mới có thể làm số trường hợp tăng theo cấp số nhân |
-| Giai thừa | \(\Theta(n!)\) | Liệt kê mọi hoán vị của \(n\) phần tử |
+| \(O(g(n))\) | Cận trên tiệm cận | Hàm không tăng nhanh hơn mức nào, tính đến hệ số hằng? |
+| \(\Omega(g(n))\) | Cận dưới tiệm cận | Hàm tăng ít nhất ở mức nào? |
+| \(\Theta(g(n))\) | Cận trên và dưới cùng bậc | Hàm có tốc độ tăng trưởng cùng bậc với hàm nào? |
+| \(o(g(n))\) | Cận trên nghiêm ngặt | Hàm có tăng chậm hơn \(g(n)\) một cách tiệm cận không? |
+| \(\omega(g(n))\) | Cận dưới nghiêm ngặt | Hàm có tăng nhanh hơn \(g(n)\) một cách tiệm cận không? |
 
-Với cơ số logarit cố định lớn hơn 1, các hàm logarit chỉ khác nhau bởi một hệ số hằng số. Vì vậy \(\log_2 n\), \(\log_{10}n\) và \(\ln n\) cùng thuộc lớp \(\Theta(\log n)\). Tương tự, trong Big-O, Big-Omega và Big-Theta, ta thường bỏ qua hệ số hằng số và các số hạng bậc thấp.
+Các ký pháp này là quan hệ giữa các hàm. Chúng không tự nói thuật toán có đúng hay không, cũng không cho biết trường hợp đầu vào nào đang được xét.
 
-Ký pháp tiệm cận rất hữu ích để đánh giá khả năng mở rộng, nhưng không phải đồng hồ bấm giờ. Với đầu vào nhỏ, một thuật toán \(O(n^2)\) có thể chạy nhanh hơn thuật toán \(O(n\log n)\) vì hằng số triển khai, chi phí cấp phát, khả năng tận dụng bộ nhớ đệm hoặc cấu trúc dữ liệu. Khi đầu vào đủ lớn, tốc độ tăng thường trở thành yếu tố chi phối. Đo thực nghiệm vẫn cần thiết để kiểm tra hiệu năng trong môi trường triển khai thực tế.
+## 4. Cách đọc các kết luận về độ phức tạp
 
-## 6. Kỳ vọng: trung bình theo xác suất
+Một kết luận có ý nghĩa cần xác định ít nhất ba yếu tố:
 
-Kỳ vọng là giá trị trung bình có trọng số theo một phân phối xác suất. Nếu biến ngẫu nhiên rời rạc \(X\) nhận các giá trị \(x_i\) với xác suất \(p_i\), thì
+1. **Đại lượng đo:** thời gian, bộ nhớ, số phép so sánh, số lần truy cập I/O hay một tài nguyên khác.
+2. **Trường hợp đầu vào hoặc mô hình xác suất:** tốt nhất, xấu nhất, trung bình theo phân phối nào, hoặc kỳ vọng theo lựa chọn ngẫu nhiên nào.
+3. **Loại cận:** cận trên, cận dưới hay cận chặt.
 
-\[
-\mathbb{E}[X]=\sum_i p_i x_i.
-\]
+Ví dụ, câu “thuật toán có độ phức tạp \(O(n^2)\)” chưa nói rõ hàm nào đang được chặn. Câu “thời gian chạy xấu nhất của thuật toán là \(O(n^2)\) trong mô hình mỗi phép so sánh có chi phí hằng số” cung cấp nhiều thông tin hơn.
 
-Trong phân tích thuật toán, \(X\) có thể là số phép so sánh, số lần thử, thời gian chạy theo mô hình chi phí hoặc lượng bộ nhớ sử dụng. Để kết luận có ý nghĩa, cần nói rõ nguồn ngẫu nhiên đến từ đâu: dữ liệu đầu vào được lấy theo phân phối nào, thuật toán tự chọn ngẫu nhiên, hay cả hai.
+### 4.1. Trường hợp tốt nhất, xấu nhất và trung bình
 
-### Ví dụ đơn giản: số lần tung đồng xu
+Với tập đầu vào có kích thước \(n\), gọi \(C(x)\) là chi phí khi thuật toán xử lý đầu vào cụ thể \(x\). Ta có thể định nghĩa:
 
-Giả sử tung một đồng xu công bằng cho đến khi xuất hiện mặt ngửa đầu tiên. Gọi \(X\) là số lần tung. Xác suất lần đầu xuất hiện mặt ngửa ở lượt \(k\) là \((1/2)^k\), nên
+- Chi phí tốt nhất là giá trị nhỏ nhất của \(C(x)\) trên các đầu vào kích thước \(n\).
+- Chi phí xấu nhất là giá trị lớn nhất của \(C(x)\) trên các đầu vào kích thước \(n\).
+- Chi phí trung bình là kỳ vọng của \(C(x)\) theo một phân phối đầu vào đã xác định.
 
-\[
-\mathbb{E}[X]=\sum_{k=1}^{\infty}k\left(\frac12\right)^k=2.
-\]
-
-Kết quả kỳ vọng bằng 2 không có nghĩa mọi lần thử đều dừng sau hai lượt. Một lần thử cụ thể có thể dừng ngay lượt đầu hoặc kéo dài hơn nhiều. Kỳ vọng mô tả mức trung bình trên nhiều lần thử theo giả định xác suất đã nêu.
-
-### Ví dụ trong thuật toán: QuickSort ngẫu nhiên
-
-QuickSort chọn một phần tử làm chốt, phân hoạch các phần tử nhỏ hơn và lớn hơn chốt, rồi sắp xếp đệ quy hai phần. Nếu chọn chốt ngẫu nhiên, thứ tự đầu vào cố định vẫn có thể dẫn đến nhiều cây phân hoạch khác nhau. Trong mô hình chuẩn, số phép so sánh kỳ vọng của QuickSort ngẫu nhiên là \(\Theta(n\log n)\), trong khi trường hợp xấu nhất vẫn có thể là \(\Theta(n^2)\) nếu các lần chọn chốt liên tục tạo phân hoạch rất lệch.
-
-Hai kết luận này không mâu thuẫn: một kết luận nói về trung bình theo lựa chọn ngẫu nhiên của thuật toán; kết luận kia nói về một diễn biến bất lợi có thể xảy ra. Kỳ vọng tốt không tự động bảo đảm mọi lần chạy đều nhanh. Khi hệ thống có yêu cầu thời gian đáp ứng nghiêm ngặt, cần xem thêm xác suất đuôi, giới hạn trường hợp xấu nhất và chính sách xử lý khi thời gian chạy vượt ngưỡng.
-
-## 7. Khấu hao: trung bình trên một chuỗi thao tác
-
-Phân tích khấu hao (amortized analysis) nghiên cứu tổng chi phí của một chuỗi thao tác. Một thao tác riêng lẻ có thể rất tốn kém, nhưng nếu thao tác đó hiếm khi xảy ra thì chi phí trung bình trên cả chuỗi vẫn có thể thấp. Kết quả khấu hao là một bảo đảm tất định cho mọi chuỗi thao tác hợp lệ theo mô hình phân tích; nó không cần giả định xác suất.
-
-### Ví dụ: thêm phần tử vào mảng động
-
-Mảng động giữ một vùng nhớ liên tục với hai đại lượng:
-
-- **size**: số phần tử hiện có.
-- **capacity**: số phần tử tối đa có thể chứa trước khi phải cấp phát vùng nhớ lớn hơn.
-
-Khi còn chỗ, thao tác thêm phần tử ghi giá trị mới vào ô kế tiếp, có chi phí hằng số. Khi mảng đầy, thao tác phải cấp phát vùng nhớ mới, sao chép các phần tử cũ rồi thêm phần tử mới. Một lần tăng kích thước có thể tốn \(\Theta(n)\), nhưng nếu dung lượng được nhân đôi mỗi lần đầy thì việc sao chép không xảy ra ở mọi lần thêm.
-
-Giả sử mảng bắt đầu có dung lượng 1 và tăng gấp đôi khi đầy. Sau \(m\) lần thêm, tổng số lần sao chép bị chặn bởi
+Ký hiệu:
 
 \[
-1+2+4+\cdots+2^k < 2m,
+T_{\mathrm{best}}(n)=\min_{|x|=n}C(x),
 \]
-
-với \(2^k\) là dung lượng lớn nhất đã được sao chép và nhỏ hơn \(m\) theo chuỗi tăng trưởng tương ứng. Ngoài chi phí sao chép, mỗi lần thêm còn ghi một phần tử, tổng cộng \(m\) lần ghi. Vì vậy tổng chi phí của \(m\) lần thêm là \(O(m)\). Chi phí khấu hao trên mỗi lần thêm là
 
 \[
-\frac{O(m)}{m}=O(1).
+T_{\mathrm{worst}}(n)=\max_{|x|=n}C(x),
 \]
 
-Một lần thêm đúng lúc mảng đầy vẫn có thể tốn \(\Theta(n)\). Kết luận \(O(1)\) khấu hao có nghĩa là tổng chi phí của bất kỳ chuỗi \(m\) lần thêm nào trong mô hình này tăng tuyến tính theo \(m\), không có nghĩa mỗi thao tác đều mất thời gian hằng số.
+và nếu \(X_n\) là đầu vào ngẫu nhiên theo phân phối \(P_n\):
 
-### Ba cách chứng minh chi phí khấu hao
+\[
+T_{\mathrm{avg}}(n)=\mathbb{E}_{X_n\sim P_n}[C(X_n)].
+\]
 
-1. **Phương pháp tổng hợp (aggregate)**: tính trực tiếp tổng chi phí của \(m\) thao tác rồi chia cho \(m\). Với mảng động, tổng số lần sao chép là tuyến tính theo số lần thêm.
-2. **Phương pháp ghi công (accounting)**: thu một khoản “tín dụng” lớn hơn chi phí thực ở các thao tác rẻ, giữ phần dư để trả cho thao tác đắt trong tương lai. Tín dụng không được phép âm.
-3. **Phương pháp thế năng (potential)**: gán một hàm thế năng \(\Phi(D)\) cho trạng thái cấu trúc dữ liệu \(D\). Chi phí khấu hao của thao tác thứ \(i\) được định nghĩa là
+Trường hợp tốt nhất và xấu nhất chỉ xét các đầu vào cùng kích thước theo mô hình đã chọn. Trường hợp trung bình cần nêu rõ phân phối; nếu không có phân phối, khái niệm “trung bình” chưa được xác định đầy đủ.
 
-   \[
-   \widehat c_i=c_i+\Phi(D_i)-\Phi(D_{i-1}),
-   \]
+### 4.2. Ví dụ: tìm kiếm tuyến tính
 
-   trong đó \(c_i\) là chi phí thực. Nếu thế năng ban đầu bằng 0 và luôn không âm, tổng chi phí khấu hao từ thao tác 1 đến \(m\) không nhỏ hơn tổng chi phí thực; do đó một cận trên cho tổng chi phí khấu hao cũng cho ta cận trên tương ứng cho tổng chi phí thực.
+Xét mảng có \(n\) phần tử và thuật toán tìm kiếm tuyến tính từ đầu đến cuối. Nếu đếm số phép so sánh:
 
-Phân tích khấu hao đặc biệt hữu ích cho cấu trúc dữ liệu có chi phí biến động theo trạng thái, chẳng hạn mảng động, ngăn xếp có thao tác lấy nhiều phần tử liên tiếp, hàng đợi ưu tiên hoặc cấu trúc hợp nhất tập hợp rời nhau. Khi áp dụng, phải xác định rõ chuỗi thao tác được phép và trạng thái ban đầu.
+- Tìm thấy phần tử ở vị trí đầu tiên: một phép so sánh, nên chi phí tốt nhất là \(\Theta(1)\).
+- Phần tử ở vị trí cuối hoặc không có trong mảng: tối đa \(n\) phép so sánh, nên chi phí xấu nhất là \(\Theta(n)\).
+- Nếu chắc chắn phần tử có trong mảng và vị trí của nó phân bố đều trong \(n\) vị trí, số phép so sánh kỳ vọng là:
 
-## 8. Kỳ vọng và khấu hao khác nhau ở đâu?
+\[
+\mathbb{E}[C]
+=\frac{1+2+\cdots+n}{n}
+=\frac{n+1}{2}
+=\Theta(n).
+\]
 
-Hai khái niệm đều có thể tạo ra một con số trung bình, nhưng trung bình theo hai cơ sở khác nhau.
+Nếu truy vấn không thành công và thuật toán luôn quét hết mảng, chi phí là \(n\). Nếu phân phối truy vấn trộn cả trường hợp thành công và thất bại, kỳ vọng phụ thuộc xác suất của từng trường hợp.
 
-| Tiêu chí | Chi phí kỳ vọng | Chi phí khấu hao |
+Ví dụ này cho thấy cùng một thuật toán có thể có thời gian tốt nhất \(\Theta(1)\), xấu nhất \(\Theta(n)\) và trung bình \(\Theta(n)\) theo một phân phối cụ thể. Không có mâu thuẫn: các kết luận đang mô tả các hàm chi phí khác nhau.
+
+## 5. Kỳ vọng và thời gian chạy kỳ vọng
+
+Kỳ vọng là giá trị trung bình có trọng số theo xác suất. Với biến ngẫu nhiên rời rạc \(X\), kỳ vọng được tính bằng:
+
+\[
+\mathbb{E}[X]=\sum_x x\,\Pr(X=x).
+\]
+
+Nếu biến ngẫu nhiên liên tục có mật độ xác suất \(p(x)\), kỳ vọng được biểu diễn bằng tích phân:
+
+\[
+\mathbb{E}[X]=\int_{-\infty}^{+\infty}x\,p(x)\,dx,
+\]
+
+khi tích phân tồn tại.
+
+Trong phân tích thuật toán, biến ngẫu nhiên có thể là đầu vào, các lựa chọn ngẫu nhiên bên trong thuật toán hoặc cả hai. Vì vậy, cần nói rõ nguồn gốc của tính ngẫu nhiên.
+
+### 5.1. Kỳ vọng theo phân phối đầu vào
+
+Nếu thuật toán là xác định nhưng đầu vào được lấy ngẫu nhiên từ một phân phối \(P_n\), ta tính:
+
+\[
+\mathbb{E}_{X_n\sim P_n}[T(X_n)].
+\]
+
+Đây thường là thời gian trung bình theo phân phối đầu vào. Ví dụ tìm kiếm tuyến tính ở trên có thời gian kỳ vọng \((n+1)/2\) khi vị trí cần tìm phân bố đều và luôn tồn tại.
+
+Nếu thay đổi phân phối, kết quả có thể thay đổi. Một thuật toán có thể hoạt động tốt trên dữ liệu thường gặp nhưng có trường hợp xấu rất tốn kém. Vì thế, một kết luận trung bình chỉ có giá trị trong phạm vi giả định xác suất được nêu.
+
+### 5.2. Kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán
+
+Một thuật toán ngẫu nhiên có thể dùng bộ sinh số ngẫu nhiên để chọn pivot, lấy mẫu, hoán vị dữ liệu hoặc quyết định bước tiếp theo. Khi giữ cố định đầu vào \(x\), thời gian chạy vẫn có thể thay đổi theo kết quả ngẫu nhiên \(R\):
+
+\[
+\mathbb{E}_{R}[T(x,R)].
+\]
+
+Ví dụ, Quicksort ngẫu nhiên chọn pivot bằng một quy tắc ngẫu nhiên. Với cách phân tích chuẩn trên \(n\) khóa phân biệt và chi phí đếm số phép so sánh, số phép so sánh kỳ vọng có bậc \(\Theta(n\log n)\). Tuy nhiên, vẫn có những chuỗi lựa chọn pivot dẫn đến phân hoạch rất mất cân bằng và thời gian \(\Theta(n^2)\). Kết quả kỳ vọng không loại bỏ khả năng xảy ra trường hợp xấu.
+
+### 5.3. Kỳ vọng không phải bảo đảm cho từng lần chạy
+
+Giả sử thời gian chạy kỳ vọng là \(O(n\log n)\). Điều đó nói rằng trung bình theo phép lấy kỳ vọng đã xác định, chi phí bị chặn bởi một hàm có bậc \(n\log n\). Nó không nói mọi lần chạy đều hoàn thành trong \(O(n\log n)\).
+
+Để mô tả rủi ro của các lần chạy riêng lẻ, đôi khi cần thêm xác suất vượt ngưỡng, cận đuôi hoặc một bảo đảm xác suất cao. Chẳng hạn, bất đẳng thức Markov cho biến ngẫu nhiên không âm \(X\):
+
+\[
+\Pr(X\ge t)\le\frac{\mathbb{E}[X]}{t}
+\qquad(t>0).
+\]
+
+Đây là một cận xác suất suy ra từ kỳ vọng; nó không thay thế việc phân tích đầy đủ phân phối thời gian chạy.
+
+## 6. Cận dưới của thuật toán và cận dưới của bài toán
+
+Cận dưới có hai cách dùng thường gặp, cần phân biệt rõ.
+
+**Cận dưới của một thuật toán** nói về chi phí mà một thuật toán cụ thể phải chịu. Ví dụ, nếu thời gian xấu nhất của thuật toán \(A\) là \(T_A(n)\) và ta chứng minh \(T_A(n)\in\Omega(n)\), điều đó nói rằng chi phí xấu nhất của chính thuật toán \(A\) ít nhất có bậc tuyến tính.
+
+**Cận dưới của bài toán** nói về mọi thuật toán thuộc một mô hình tính toán đã xác định. Ví dụ, trong mô hình sắp xếp dựa trên so sánh, với \(n\) khóa phân biệt, mọi thuật toán đúng trong trường hợp xấu nhất cần \(\Omega(n\log n)\) phép so sánh. Đây là cận dưới của lớp bài toán trong mô hình đó. Nó không áp dụng nguyên trạng cho mọi mô hình, chẳng hạn thuật toán có thể khai thác miền khóa nguyên bị giới hạn bằng phương pháp không dựa hoàn toàn trên so sánh.
+
+Khi đặt cận dưới của bài toán cạnh cận trên của một thuật toán, ta có thể đánh giá thuật toán đã đạt đến giới hạn lý thuyết hay chưa. Nếu một thuật toán có cận trên \(O(n\log n)\) và bài toán có cận dưới \(\Omega(n\log n)\) trong cùng mô hình, thuật toán đạt bậc tối ưu tiệm cận trong mô hình đó.
+
+Cần kiểm tra các giả định trước khi so sánh: loại đầu vào, yêu cầu đầu ra, mô hình tính toán, tài nguyên được đo và trường hợp đang xét phải tương thích. Nếu các giả định khác nhau, hai cận có thể không tạo thành một kết luận tối ưu hợp lệ.
+
+## 7. Phân tích khấu hao — Amortized analysis
+
+Phân tích khấu hao nghiên cứu chi phí của một **chuỗi thao tác**. Một thao tác riêng lẻ có thể rất tốn kém, nhưng nếu những thao tác đắt tiền xảy ra không thường xuyên, tổng chi phí của cả chuỗi vẫn có thể được giới hạn tốt.
+
+Giả sử một cấu trúc dữ liệu nhận chuỗi \(m\) thao tác:
+
+\[
+\sigma=(op_1,op_2,\ldots,op_m).
+\]
+
+Gọi \(c_i\) là chi phí thực tế của thao tác thứ \(i\). Phân tích khấu hao tìm một cận cho:
+
+\[
+C(\sigma)=\sum_{i=1}^{m}c_i.
+\]
+
+Nếu với mọi chuỗi thao tác hợp lệ có độ dài \(m\), ta chứng minh được:
+
+\[
+C(\sigma)\le K m
+\]
+
+với một hằng số \(K\), thì chi phí khấu hao trung bình trên mỗi thao tác là \(O(1)\).
+
+Điểm quan trọng là cận này áp dụng cho mọi chuỗi hợp lệ theo mô hình đã nêu. Nó không cần giả định rằng các thao tác được chọn ngẫu nhiên. Một thao tác riêng lẻ vẫn có thể tốn \(\Theta(n)\), miễn là tổng chi phí của chuỗi được kiểm soát.
+
+### 7.1. Ví dụ: thêm phần tử vào mảng động
+
+Mảng động có sức chứa hữu hạn. Khi còn chỗ, thao tác thêm một phần tử chỉ cần ghi vào ô tiếp theo, có chi phí \(O(1)\). Khi mảng đầy, cấu trúc dữ liệu cấp phát vùng nhớ lớn hơn, sao chép các phần tử cũ sang vùng mới rồi thêm phần tử. Một lần mở rộng có thể tốn \(\Theta(n)\).
+
+Giả sử sức chứa ban đầu là \(1\), và mỗi lần đầy thì sức chứa được nhân đôi. Xét chuỗi \(m\) lần thêm phần tử.
+
+Số lần sao chép ở các lần mở rộng lần lượt không vượt quá:
+
+\[
+1,\ 2,\ 4,\ 8,\ \ldots,\ 2^k,
+\]
+
+với \(2^k<m\). Tổng số phần tử được sao chép bị chặn bởi cấp số nhân:
+
+\[
+1+2+4+\cdots+2^k
+=2^{k+1}-1
+<2m.
+\]
+
+Ngoài chi phí sao chép, mỗi thao tác thêm còn ghi một phần tử mới, tổng cộng \(m\) lần ghi. Vì thế tổng chi phí của \(m\) lần thêm là \(O(m)\), và chi phí khấu hao mỗi lần thêm là:
+
+\[
+\boxed{O(1)}.
+\]
+
+Điều này không có nghĩa mọi lần thêm đều tốn hằng số. Một lần làm đầy mảng và mở rộng vẫn có thể tốn \(\Theta(n)\). Kết luận \(O(1)\) nói về chi phí trung bình khấu hao trên một chuỗi thao tác.
+
+## 8. Ba phương pháp phân tích khấu hao
+
+Có ba phương pháp phổ biến để chứng minh cận khấu hao. Mỗi phương pháp diễn đạt cùng một mục tiêu bằng một cách nhìn khác.
+
+### 8.1. Phương pháp tổng hợp (aggregate method)
+
+Ta cộng trực tiếp chi phí của toàn bộ chuỗi thao tác rồi chia cho số thao tác.
+
+Nếu mọi chuỗi có \(m\) thao tác đều thỏa:
+
+\[
+\sum_{i=1}^{m}c_i\le K m,
+\]
+
+thì chi phí khấu hao của mỗi thao tác không vượt quá \(K\) theo nghĩa trung bình trên chuỗi.
+
+Với mảng động, tổng số phần tử phải sao chép qua mọi lần tăng sức chứa là nhỏ hơn \(2m\), còn \(m\) lần ghi phần tử mới tạo thêm chi phí tuyến tính. Do đó tổng chi phí là \(O(m)\). Phương pháp này đơn giản khi có thể tính trực tiếp tổng chi phí bằng một chuỗi hoặc một cấp số.
+
+### 8.2. Phương pháp kế toán (accounting method)
+
+Ta gán cho mỗi thao tác một khoản phí khấu hao. Khoản phí có thể lớn hơn chi phí thực tế của thao tác hiện tại; phần dư được giữ lại dưới dạng tín dụng để trả cho thao tác đắt tiền trong tương lai.
+
+Với mảng động, có thể thu ba đơn vị tín dụng cho mỗi lần thêm:
+
+- Một đơn vị trả cho việc ghi phần tử mới.
+- Hai đơn vị còn lại được giữ làm tín dụng.
+
+Khi mảng đầy ở sức chứa \(C\), có \(C\) phần tử cũ cần sao chép. Các thao tác thêm trước đó đã tích lũy đủ tín dụng để thanh toán chi phí sao chép theo quy tắc này. Vì mỗi thao tác chỉ bị thu một khoản phí hằng số, tổng phí khấu hao của \(m\) thao tác là \(O(m)\).
+
+Một chứng minh kế toán phải bảo đảm số tín dụng tích lũy luôn không âm và mỗi chi phí thực tế đều được thanh toán. Nếu có thời điểm tài khoản âm, cách gán phí đó chưa chứng minh được cận mong muốn.
+
+### 8.3. Phương pháp thế năng (potential method)
+
+Phương pháp thế năng gán cho trạng thái cấu trúc dữ liệu một giá trị \(\Phi\), gọi là thế năng. Thế năng đại diện cho lượng công việc đã được tích lũy hoặc có thể dùng để thanh toán chi phí trong tương lai.
+
+Nếu trạng thái trước thao tác \(i\) có thế năng \(\Phi_{i-1}\), trạng thái sau thao tác có thế năng \(\Phi_i\), và chi phí thực tế là \(c_i\), ta định nghĩa chi phí khấu hao:
+
+\[
+\widehat c_i=c_i+\Phi_i-\Phi_{i-1}.
+\]
+
+Cộng cho \(m\) thao tác:
+
+\[
+\begin{aligned}
+\sum_{i=1}^{m}\widehat c_i
+&=\sum_{i=1}^{m}c_i+
+\sum_{i=1}^{m}(\Phi_i-\Phi_{i-1})\\
+&=\sum_{i=1}^{m}c_i+\Phi_m-\Phi_0.
+\end{aligned}
+\]
+
+Các số hạng thế năng ở giữa triệt tiêu nhau. Nếu thế năng ban đầu được cố định và thế năng luôn không âm, thì:
+
+\[
+\sum_{i=1}^{m}c_i
+\le
+\sum_{i=1}^{m}\widehat c_i+\Phi_0.
+\]
+
+Do đó, nếu mỗi chi phí khấu hao được chặn bởi một hằng số, tổng chi phí thực tế của chuỗi là tuyến tính theo \(m\).
+
+Với mảng động chỉ tăng sức chứa bằng cách nhân đôi, gọi \(s\) là số phần tử hiện có và \(C\) là sức chứa. Có thể dùng hàm thế năng:
+
+\[
+\Phi=2s-C+1
+\]
+
+cho trạng thái có sức chứa ban đầu \(1\) và chỉ thực hiện thao tác thêm. Hàm này không âm trên các trạng thái đạt được của quá trình thêm: ban đầu \(s=0,C=1\), nên \(\Phi=0\); sau mỗi lần mở rộng, số phần tử đã vượt quá một nửa sức chứa mới, và giữa hai lần mở rộng thế năng tiếp tục tăng.
+
+- Nếu mảng còn chỗ, chi phí thực tế là \(1\), số phần tử tăng một và sức chứa không đổi. Thế năng tăng \(2\), nên chi phí khấu hao là \(1+2=3\).
+- Nếu mảng đầy với sức chứa \(C\), thao tác thêm sao chép \(C\) phần tử rồi ghi phần tử mới, nên chi phí thực tế là \(C+1\). Sau thao tác, sức chứa là \(2C\), số phần tử là \(C+1\). Thế năng thay đổi từ \(C+1\) thành \(3\), tức giảm \(C-2\). Chi phí khấu hao là:
+
+\[
+(C+1)+(3-(C+1))=3.
+\]
+
+Vậy mỗi thao tác có chi phí khấu hao không quá \(3\) trong mô hình đếm chi phí này. Tổng chi phí của \(m\) lần thêm là \(O(m)\).
+
+Hàm thế năng không phải một đại lượng vật lý; ta chọn nó để làm cho phép chứng minh thuận tiện. Một hàm thế năng hợp lệ cần được xác định trên các trạng thái liên quan và thỏa điều kiện ban đầu, không âm hoặc có cận dưới thích hợp, cùng phép tính thay đổi thế năng chính xác.
+
+## 9. Phân biệt kỳ vọng và khấu hao
+
+Đây là hai khái niệm dễ bị nhầm vì cả hai đều có thể tạo ra một con số “trung bình” trên nhiều thao tác hoặc nhiều lần chạy.
+
+| Tiêu chí | Thời gian kỳ vọng | Chi phí khấu hao |
 |---|---|---|
-| Cơ sở lấy trung bình | Phân phối xác suất của đầu vào hoặc lựa chọn ngẫu nhiên | Chuỗi thao tác hợp lệ và trạng thái cấu trúc dữ liệu |
-| Có cần ngẫu nhiên không? | Có, cần một biến ngẫu nhiên và phân phối xác suất | Không; phân tích có thể hoàn toàn tất định |
-| Bảo đảm nói về | Giá trị trung bình theo mô hình xác suất | Tổng chi phí trên chuỗi thao tác, thường được chặn bởi số thao tác nhân một cận khấu hao |
-| Một thao tác đắt có thể xuất hiện không? | Có; kỳ vọng không giới hạn riêng từng lần chạy | Có; thao tác đắt được bù bởi các thao tác rẻ trong chuỗi |
-| Ví dụ | Số phép so sánh kỳ vọng của QuickSort ngẫu nhiên | Chi phí khấu hao \(O(1)\) cho thao tác thêm vào mảng động tăng gấp đôi dung lượng |
+| Nguồn gốc của phép trung bình | Phân phối xác suất trên đầu vào hoặc lựa chọn ngẫu nhiên | Tổng chi phí trên một chuỗi thao tác |
+| Có cần xác suất không? | Có, phải xác định biến ngẫu nhiên và phân phối | Không |
+| Bảo đảm nói về điều gì? | Giá trị kỳ vọng của chi phí | Cận tổng chi phí của mọi chuỗi hợp lệ theo giả định |
+| Một lần chạy hoặc thao tác riêng lẻ | Có thể vượt xa kỳ vọng | Có thể đắt hơn chi phí khấu hao |
+| Ví dụ | Pivot ngẫu nhiên trong Quicksort | Mở rộng mảng động khi đầy |
 
-Có thể kết hợp cả hai phương pháp. Một cấu trúc dữ liệu ngẫu nhiên có thể cần phân tích kỳ vọng trên các lựa chọn ngẫu nhiên và khấu hao trên chuỗi thao tác. Khi đó phải chỉ rõ đang lấy kỳ vọng của chi phí khấu hao, hay đang chứng minh một cận khấu hao cho từng kết quả ngẫu nhiên; hai phát biểu có lượng từ và mức bảo đảm khác nhau.
+Giả sử một cấu trúc dữ liệu có một thao tác thỉnh thoảng tốn \(\Theta(n)\) để mở rộng mảng. Phân tích khấu hao có thể chứng minh mọi chuỗi \(m\) lần thêm đều tốn \(O(m)\), không cần xác suất. Nếu một thuật toán khác chọn pivot ngẫu nhiên, thời gian kỳ vọng của nó được tính bằng cách lấy trung bình theo các lựa chọn ngẫu nhiên.
 
-## 9. Đọc các ký hiệu qua những ví dụ quen thuộc
+Một thuật toán có thể đồng thời cần cả hai kiểu phân tích. Chẳng hạn, cấu trúc dữ liệu ngẫu nhiên có thể có cận khấu hao cho chuỗi thao tác và thêm một kỳ vọng theo lựa chọn ngẫu nhiên. Khi đó, phải ghi rõ cận nào đến từ chuỗi thao tác và cận nào đến từ xác suất.
 
-| Bài toán hoặc thao tác | Kết luận điển hình | Điều kiện cần nhớ |
-|---|---|---|
-| Truy cập phần tử mảng theo chỉ số | \(\Theta(1)\) | Mô hình giả định truy cập chỉ số có chi phí hằng số |
-| Tìm kiếm tuần tự, trường hợp xấu nhất | \(\Theta(n)\) | Có thể phải kiểm tra toàn bộ phần tử |
-| Tìm kiếm nhị phân, trường hợp xấu nhất | \(\Theta(\log n)\) | Dữ liệu đã được sắp xếp và truy cập giữa có chi phí phù hợp |
-| MergeSort, trường hợp xấu nhất | \(\Theta(n\log n)\) | Chia bài toán thành hai nửa và trộn tuyến tính ở mỗi mức |
-| Sắp xếp bằng so sánh, cận dưới trong trường hợp xấu nhất | \(\Omega(n\log n)\) | Áp dụng cho mô hình so sánh khóa tổng quát |
-| Thêm phần tử vào mảng động | \(O(1)\) khấu hao | Dung lượng tăng theo cấp số nhân; một lần mở rộng vẫn có thể tốn tuyến tính |
+## 10. Những nhầm lẫn thường gặp
 
-Với tìm kiếm nhị phân, mỗi lần so sánh loại bỏ khoảng một nửa miền còn có thể chứa đáp án. Sau \(k\) bước, kích thước miền còn lại xấp xỉ \(n/2^k\). Để miền này còn không quá một phần tử, cần \(2^k\ge n\), tương đương \(k\ge\log_2 n\). Vì thế số bước là \(\Theta(\log n)\) trong trường hợp xấu nhất. Nếu phần tử cần tìm nằm ngay giữa ở lần kiểm tra đầu tiên, trường hợp tốt nhất là \(\Theta(1)\).
+- **Đồng nhất \(O\) với trường hợp xấu nhất.** \(O\) chỉ là cận trên của một hàm. Phải nói rõ hàm đó là thời gian tốt nhất, xấu nhất, trung bình, kỳ vọng hay bộ nhớ.
+- **Dùng \(O\) như thể đó luôn là cận chặt.** \(f(n)\in O(n^3)\) không có nghĩa \(f(n)\in\Theta(n^3)\). Muốn kết luận cận chặt, cần cả cận trên và cận dưới cùng bậc.
+- **Nghĩ rằng cận dưới của thuật toán là cận dưới của bài toán.** Cận của một thuật toán chỉ nói về thuật toán đó; cận của bài toán phải áp dụng cho mọi thuật toán trong mô hình đã nêu.
+- **Nói thời gian trung bình mà không chỉ rõ phân phối.** Trung bình theo dữ liệu đều, dữ liệu thực tế hay lựa chọn ngẫu nhiên của thuật toán có thể cho kết quả khác nhau.
+- **Coi thời gian kỳ vọng là giới hạn của từng lần chạy.** Kỳ vọng không ngăn một số lần chạy có chi phí cao.
+- **Coi chi phí khấu hao là chi phí thực tế của từng thao tác.** Một thao tác có thể đắt hơn nhiều; điều được chặn là tổng chi phí trên chuỗi.
+- **Dùng từ “trung bình” cho khấu hao như thể có xác suất.** Phân tích khấu hao không cần phân phối xác suất; phép chia tổng chi phí cho số thao tác là cách diễn giải cận trên trên chuỗi.
+- **Bỏ qua mô hình tính toán.** Một cận dưới trong mô hình so sánh không tự động áp dụng cho mô hình có phép toán mạnh hơn hoặc giả định đầu vào khác.
+- **Bỏ qua tài nguyên được đo.** Thời gian, bộ nhớ, số phép so sánh và số lần truy cập đĩa có thể có các hàm độ phức tạp khác nhau.
 
-Các dòng trong bảng mô tả những hàm chi phí hoặc bảo đảm khác nhau. Ví dụ, \(\Omega(n\log n)\) của sắp xếp bằng so sánh là cận dưới cho cả lớp thuật toán trong một mô hình; còn \(\Theta(n\log n)\) của MergeSort mô tả tốc độ tăng của một thuật toán cụ thể. Khi một thuật toán đạt cả cận dưới của bài toán và cận trên tương ứng, ta có bằng chứng rằng nó tối ưu tiệm cận trong mô hình đó.
+## 11. Quy trình đọc và viết một kết luận độ phức tạp
 
-## 10. Các lỗi diễn giải thường gặp
+Khi gặp một kết luận trong tài liệu hoặc khi tự phân tích, hãy kiểm tra theo trình tự:
 
-**Cho rằng \(O\) luôn là độ phức tạp chính xác.** \(O\) chỉ nêu cận trên. Nếu biết cả cận trên và cận dưới cùng bậc, dùng \(\Theta\) để diễn đạt cận chặt.
+1. **Xác định đầu vào.** \(n\) đo đại lượng nào? Có thêm tham số như số cạnh, số bit hoặc số truy vấn không?
+2. **Xác định tài nguyên.** Kết luận đang đo thời gian, bộ nhớ, phép so sánh, I/O hay một chi phí khác?
+3. **Xác định hàm đang xét.** Đó là chi phí của một đầu vào cụ thể, tốt nhất, xấu nhất, trung bình hay kỳ vọng?
+4. **Xác định giả định xác suất.** Nếu dùng kỳ vọng, biến ngẫu nhiên nào được lấy trung bình và theo phân phối nào?
+5. **Xác định loại cận.** \(O\) cho cận trên, \(\Omega\) cho cận dưới, \(\Theta\) cho cận chặt; \(o\) và \(\omega\) là các cận nghiêm ngặt.
+6. **Nếu là khấu hao, xác định chuỗi thao tác.** Cận tổng chi phí áp dụng cho mọi chuỗi hợp lệ nào và có độ dài bao nhiêu?
+7. **Kiểm tra mô hình.** Các giả định về phép toán, biểu diễn dữ liệu, máy tính và cách thực thi có phù hợp với kết luận không?
 
-**Cho rằng Big-Omega luôn là trường hợp tốt nhất.** Big-Omega là ký hiệu cận dưới của một hàm. Trường hợp tốt nhất và xấu nhất là cách chọn hàm chi phí trước khi áp dụng ký hiệu.
+Một câu kết luận tốt có thể viết như sau:
 
-**Nói một thuật toán là \(O(n^2)\) mà không nêu trường hợp.** Hãy cho biết đó là thời gian xấu nhất, trung bình, kỳ vọng hay một hàm chi phí khác; đồng thời nêu mô hình đầu vào khi cần.
+> Trong mô hình mỗi phép so sánh có chi phí hằng số, thời gian xấu nhất của thuật toán sắp xếp này là \(\Theta(n\log n)\) phép so sánh.
 
-**Nhầm kỳ vọng với bảo đảm cho từng lần chạy.** Kỳ vọng là trung bình theo phân phối. Một lần chạy có thể chậm hơn nhiều so với giá trị kỳ vọng.
+Hoặc:
 
-**Nhầm khấu hao với trung bình thực nghiệm.** Khấu hao là chứng minh toán học về tổng chi phí của chuỗi thao tác. Đo nhiều lần rồi lấy trung bình là một phép đo thống kê và phụ thuộc dữ liệu, môi trường đo.
+> Với mảng động tăng sức chứa bằng cách nhân đôi, mọi chuỗi \(m\) thao tác thêm đều có tổng chi phí \(O(m)\), nên chi phí khấu hao mỗi thao tác là \(O(1)\).
 
-**Bỏ qua mô hình tính toán.** \(O(1)\) cho một phép nhân số nguyên có thể không còn đúng nếu số nguyên có độ dài bit tăng theo \(n\). Tương tự, một thuật toán đọc dữ liệu từ đĩa cần tính chi phí I/O nếu dữ liệu không nằm trong bộ nhớ chính.
+Hoặc:
 
-**Dùng kết quả tiệm cận để dự đoán thời gian cụ thể.** Ký pháp tiệm cận cho biết xu hướng tăng. Để dự đoán thời gian trên một máy cụ thể, cần đo thực nghiệm hoặc xây dựng mô hình chi phí chi tiết hơn.
+> Với đầu vào cố định và pivot được chọn ngẫu nhiên độc lập theo quy tắc đã nêu, số phép so sánh kỳ vọng của thuật toán là \(O(n\log n)\).
 
-## 11. Quy trình chọn đúng thuật ngữ
+Mỗi câu xác định rõ đối tượng, trường hợp hoặc giả định, tài nguyên và loại cận.
 
-Khi đọc hoặc viết một kết luận về độ phức tạp, hãy đi theo thứ tự sau:
+## 12. Bài tập tự kiểm tra
 
-1. **Chọn kích thước đầu vào.** \(n\) là số phần tử, số bit, số đỉnh/cạnh hay một đại lượng khác?
-2. **Chọn đại lượng chi phí.** Đang đếm phép toán, bộ nhớ phụ, I/O hay thời gian thực thi?
-3. **Xác định trường hợp.** Tốt nhất, xấu nhất, trung bình theo đầu vào hay kỳ vọng theo lựa chọn ngẫu nhiên?
-4. **Lập hàm chi phí.** Đếm vòng lặp, thiết lập hệ thức truy hồi hoặc mô tả chuỗi thao tác.
-5. **Chọn loại cận.** Dùng \(O\) cho cận trên, \(\Omega\) cho cận dưới, \(\Theta\) khi có cả hai cận cùng bậc.
-6. **Kiểm tra giả định.** Mô hình có bỏ qua chi phí truy cập bộ nhớ, I/O, phép toán trên số lớn hoặc phân phối xác suất nào không?
-7. **Diễn giải phạm vi kết luận.** Nêu rõ kết quả áp dụng cho thuật toán cụ thể hay cho mọi thuật toán giải cùng bài toán trong một mô hình.
+### Bài 1: Phân biệt các ký pháp
 
-Nếu chi phí của từng thao tác thay đổi theo trạng thái và một vài thao tác đắt được bù bởi nhiều thao tác rẻ, hãy cân nhắc phân tích khấu hao. Nếu thuật toán có lựa chọn ngẫu nhiên hoặc dữ liệu được mô hình hóa bằng phân phối xác suất, hãy xác định biến ngẫu nhiên và tính kỳ vọng. Hai kỹ thuật này bổ sung cho phân tích tiệm cận, chứ không thay thế việc xác định đầu vào và mô hình chi phí.
+Cho:
 
-## 12. Tự kiểm tra cách hiểu
+\[
+f(n)=5n^2+7n+9.
+\]
 
-**Tình huống 1.** Một thuật toán có hàm chi phí \(f(n)=7n+20\). Có thể phát biểu \(f(n)\in O(n^2)\) không? Có, vì \(n^2\) cuối cùng lớn hơn mọi bội tuyến tính cố định. Tuy nhiên, \(\Theta(n)\) là mô tả chặt hơn và hữu ích hơn.
+Hãy chọn các kết luận đúng trong số sau:
 
-**Tình huống 2.** Một thao tác có thể tốn \(n\) bước, nhưng tổng chi phí của \(n\) thao tác liên tiếp luôn không quá \(5n+10\). Có thể kết luận chi phí khấu hao là \(O(1)\) trên mỗi thao tác không? Có. Cận tổng tuyến tính chia cho số thao tác cho cận khấu hao hằng số; điều đó không làm cho thao tác đắt riêng lẻ trở thành \(O(1)\).
+- \(f(n)\in O(n^2)\).
+- \(f(n)\in\Omega(n^2)\).
+- \(f(n)\in\Theta(n^2)\).
+- \(f(n)\in o(n^2)\).
 
-**Tình huống 3.** Một thuật toán ngẫu nhiên có thời gian chạy kỳ vọng \(O(n\log n)\). Điều đó có chứng minh mọi lần chạy đều không quá \(O(n\log n)\) không? Không. Cần phân tích thêm trường hợp xấu nhất hoặc xác suất xảy ra các lần chạy rất chậm.
+**Lời giải.** Ba kết luận đầu đúng: với \(n\) đủ lớn, \(f(n)\) bị chặn trên và dưới bởi các bội hằng của \(n^2\), nên \(f(n)\in\Theta(n^2)\). Kết luận cuối sai vì:
 
-**Tình huống 4.** Một bài toán có cận dưới \(\Omega(n\log n)\) trong mô hình so sánh và một thuật toán giải nó có cận trên \(O(n\log n)\). Kết luận gì có thể rút ra? Thuật toán đạt độ phức tạp tối ưu tiệm cận trong mô hình đó, vì cận trên của thuật toán khớp với cận dưới của bài toán.
+\[
+\lim_{n\to\infty}\frac{5n^2+7n+9}{n^2}=5\ne0.
+\]
 
-## Kết luận
+### Bài 2: Big-O có luôn là trường hợp xấu nhất không?
 
-Cận trên, cận dưới và cận chặt là các cách mô tả quan hệ tăng trưởng giữa hàm chi phí và một hàm tham chiếu. Kỳ vọng đưa xác suất vào phân tích để mô tả chi phí trung bình theo một phân phối đã nêu. Khấu hao nhìn vào cả chuỗi thao tác để chứng minh chi phí trung bình trên mỗi thao tác, kể cả khi có những bước riêng lẻ rất đắt. Dùng đúng thuật ngữ đòi hỏi phải xác định kích thước đầu vào, đại lượng chi phí, trường hợp đang xét và mô hình tính toán trước khi đưa ra ký hiệu.
+Một tài liệu viết rằng thời gian tốt nhất của thuật toán là \(O(n)\). Câu này có sai không?
+
+**Lời giải.** Không sai về mặt ký pháp. \(O(n)\) là cận trên của hàm thời gian tốt nhất. Tuy nhiên, cần xem tác giả có muốn diễn đạt cận chặt hay không. Nếu thời gian tốt nhất thực sự là \(\Theta(n)\), nên nêu cả cận dưới để thể hiện chính xác bậc tăng trưởng.
+
+### Bài 3: Tính thời gian trung bình của tìm kiếm tuyến tính
+
+Một phần tử chắc chắn có trong mảng \(n\) phần tử và vị trí của nó phân bố đều. Tính số phép so sánh kỳ vọng.
+
+**Lời giải.** Vị trí có thể là \(1,2,\ldots,n\), mỗi vị trí có xác suất \(1/n\). Vì vậy:
+
+\[
+\mathbb{E}[C]
+=\sum_{i=1}^{n}i\cdot\frac1n
+=\frac{n(n+1)}{2n}
+=\frac{n+1}{2}.
+\]
+
+Số phép so sánh kỳ vọng là \(\Theta(n)\).
+
+### Bài 4: Kỳ vọng hay khấu hao?
+
+Một thao tác thêm vào mảng động thường tốn một phép ghi, nhưng thỉnh thoảng phải sao chép toàn bộ mảng khi tăng sức chứa. Ta chứng minh mọi chuỗi \(m\) thao tác thêm đều tốn \(O(m)\). Đây là phân tích kỳ vọng hay khấu hao?
+
+**Lời giải.** Đây là phân tích khấu hao. Chứng minh áp dụng cho mọi chuỗi thao tác hợp lệ và không dùng xác suất. Một lần thêm riêng lẻ vẫn có thể tốn \(\Theta(n)\).
+
+### Bài 5: Cận dưới của bài toán
+
+Một thuật toán sắp xếp dựa trên so sánh có thời gian xấu nhất \(O(n\log n)\). Trong mô hình so sánh, cận dưới của bài toán sắp xếp là \(\Omega(n\log n)\). Có thể kết luận thuật toán tối ưu tiệm cận trong mô hình này không?
+
+**Lời giải.** Có, nếu thuật toán đáp ứng đúng bài toán và hai kết quả dùng cùng mô hình, loại đầu vào và trường hợp xấu nhất. Cận trên của thuật toán và cận dưới của bài toán cùng bậc \(n\log n\), nên thời gian xấu nhất của thuật toán là \(\Theta(n\log n)\), đạt bậc tối ưu trong mô hình so sánh.
+
+## 13. Kết luận
+
+Ký pháp \(O\), \(\Omega\) và \(\Theta\) mô tả cận trên, cận dưới và cận chặt của các hàm chi phí. Các ký pháp \(o\) và \(\omega\) diễn đạt quan hệ tăng trưởng nghiêm ngặt. Chúng chỉ có ý nghĩa khi xác định rõ hàm, biến kích thước và tài nguyên đang đo.
+
+Trường hợp tốt nhất, xấu nhất và trung bình xác định cách chọn đầu vào để lập hàm chi phí. Kỳ vọng yêu cầu một mô hình xác suất cụ thể. Phân tích khấu hao giới hạn tổng chi phí trên chuỗi thao tác và không cần xác suất. Khi đọc một kết luận về thuật toán, hãy luôn hỏi: hàm nào đang được xét, cận nào đang được khẳng định, và kết luận dựa trên giả định nào?

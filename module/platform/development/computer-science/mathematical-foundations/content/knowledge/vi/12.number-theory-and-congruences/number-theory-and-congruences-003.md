@@ -1,206 +1,172 @@
 # Số nguyên tố, hợp số và phân tích thừa số
 
-Các số nguyên dương có thể được xây dựng bằng phép nhân, nhưng không phải mọi số đều tiếp tục tách được thành những thừa số lớn hơn \(1\). Chẳng hạn \(12=3\cdot4=2\cdot2\cdot3\), còn \(2\) và \(3\) không thể tách tiếp theo cách đó. Những “viên gạch” không tách được này là **số nguyên tố**.
+Số nguyên tố là những viên gạch cơ bản của số học. Mọi số nguyên lớn hơn 1 đều là số nguyên tố hoặc có thể phân tích thành tích các số nguyên tố. Định lý cơ bản của số học còn khẳng định rằng cách phân tích này là duy nhất nếu không xét thứ tự các thừa số.
 
-Điểm quan trọng không chỉ là khả năng phân tích một số thành các số nguyên tố. Cách phân tích đó còn **duy nhất nếu bỏ qua thứ tự các thừa số**. Nhờ vậy, nhiều câu hỏi về chia hết, ước chung, bội chung hoặc số lượng ước có thể chuyển thành những phép so sánh đơn giản trên số mũ.
+Việc nhận biết số nguyên tố và phân tích một số thành thừa số nguyên tố giúp giải bài toán chia hết, tìm ước chung lớn nhất, bội chung nhỏ nhất, rút gọn phân số và xây dựng nhiều thuật toán. Trong khoa học máy tính, các khái niệm này xuất hiện trong mật mã học, kiểm tra số học, xử lý số nguyên lớn và các bài toán làm việc với chu kỳ.
 
-Trong khoa học máy tính, các khái niệm này giúp xây dựng thuật toán số học, chứng minh tính đúng đắn của phép chia thử và hiểu vì sao chi phí xử lý một số phải được xét cùng độ dài biểu diễn của nó.
+Bài học thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Sau bài học, người học có thể:
 
-## 1. Nền tảng: ước và bội
+- Phân biệt số nguyên tố, hợp số và số 1.
+- Vận dụng các tính chất chia hết và bổ đề Euclid.
+- Giải thích định lý cơ bản của số học về sự tồn tại và tính duy nhất của phân tích thừa số nguyên tố.
+- Phân tích một số nguyên dương thành tích các lũy thừa của số nguyên tố.
+- Dùng phân tích thừa số để tính ước chung lớn nhất và bội chung nhỏ nhất.
+- Kiểm tra tính nguyên tố bằng phép chia thử và sàng Eratosthenes.
+- Liên hệ chia hết, số nguyên tố và phân tích thừa số với đồng dư và ứng dụng khoa học máy tính.
 
-Với các số nguyên \(a,b\), ký hiệu:
+## 1. Chia hết và ước số
+
+Các khái niệm số nguyên tố và hợp số được xây dựng từ quan hệ chia hết.
+
+Với hai số nguyên \(a,b\), trong đó \(a\ne0\), ta nói \(a\) **là ước của** \(b\), ký hiệu:
 
 \[
-a\mid b
+a\mid b,
 \]
 
-có nghĩa là tồn tại số nguyên \(k\) sao cho \(b=ak\). Ta nói \(a\) là một ước của \(b\), hoặc \(b\) chia hết cho \(a\).
-
-Với số nguyên dương \(n\), các **ước dương** là những số nguyên dương \(d\) thỏa \(d\mid n\). Ví dụ:
+nếu tồn tại số nguyên \(k\) sao cho:
 
 \[
-\operatorname{Div}(12)=\{1,2,3,4,6,12\}.
+b=ak.
 \]
 
-Mọi \(n\geq1\) đều có các ước \(1\) và \(n\); với \(n=1\), hai tên này chỉ cùng một ước.
+Khi \(a\mid b\), \(a\) được gọi là ước của \(b\), còn \(b\) là bội của \(a\).
 
-Trong bài học, “ước” dùng trong các định nghĩa nguyên tố và hợp số được hiểu là ước dương.
+Ví dụ:
+
+\[
+3\mid 18
+\]
+
+vì \(18=3\cdot6\), nhưng:
+
+\[
+4\nmid 18
+\]
+
+vì không tồn tại số nguyên \(k\) sao cho \(18=4k\).
+
+Trong bài học về số nguyên tố, ta thường xét các ước dương của một số nguyên dương.
+
+### 1.1. Một số tính chất chia hết
+
+Với \(a,b,c\in\mathbb{Z}\):
+
+- \(a\mid a\), vì \(a=a\cdot1\).
+- Nếu \(a\mid b\) và \(b\mid c\), thì \(a\mid c\).
+- Nếu \(a\mid b\) và \(a\mid c\), thì \(a\mid(b+c)\) và \(a\mid(b-c)\).
+- Nếu \(a\mid b\), thì \(a\mid bc\) với mọi \(c\in\mathbb{Z}\).
+- Nếu \(a\mid b\) và \(b\ne0\), thì \(|a|\leq|b|\).
+
+Ví dụ, vì \(5\mid20\) và \(5\mid35\), nên:
+
+\[
+5\mid(20+35)=55
+\]
+
+và:
+
+\[
+5\mid(35-20)=15.
+\]
+
+Các tính chất này được dùng để chứng minh bổ đề về số nguyên tố và biến đổi biểu thức chia hết.
+
+### 1.2. Ước dương và số lượng ước
+
+Với \(n>0\), tập ước dương của \(n\) là:
+
+\[
+D(n)=\{d\in\mathbb{Z}_{>0}\mid d\mid n\}.
+\]
+
+Ví dụ:
+
+\[
+D(12)=\{1,2,3,4,6,12\}.
+\]
+
+Mọi số nguyên dương đều có ít nhất hai ước dương \(1\) và chính nó, trừ số 1 chỉ có một ước dương.
+
+Số lượng ước dương của \(n\), thường ký hiệu \(\tau(n)\), sẽ được tính dễ dàng khi biết phân tích thừa số nguyên tố của \(n\).
 
 ## 2. Số nguyên tố và hợp số
 
-### 2.1. Số nguyên tố
+### 2.1. Định nghĩa số nguyên tố
 
-Số nguyên dương \(p>1\) là **số nguyên tố** nếu nó có đúng hai ước dương phân biệt: \(1\) và \(p\).
-
-Tương đương, không tồn tại cách viết:
+Một số nguyên dương \(p>1\) là **số nguyên tố** nếu nó có đúng hai ước dương:
 
 \[
-p=ab\quad\text{với }1<a<p,\ 1<b<p.
+1\quad\text{và}\quad p.
 \]
-
-Các số nguyên tố đầu tiên là:
-
-\[
-2,3,5,7,11,13,17,19,23,29,31,\ldots
-\]
-
-### 2.2. Hợp số
-
-Số nguyên dương \(n>1\) là **hợp số** nếu nó không phải số nguyên tố. Tương đương, \(n\) có một ước \(d\) với:
-
-\[
-1<d<n.
-\]
-
-Khi đó \(n=d(n/d)\), trong đó cả hai thừa số đều lớn hơn \(1\).
 
 Ví dụ:
 
 \[
-4=2\cdot2,\qquad9=3\cdot3,\qquad
-21=3\cdot7,\qquad49=7\cdot7.
+2,3,5,7,11,13,17,19
 \]
 
-Mọi số nguyên lớn hơn \(1\) thuộc đúng một trong hai loại: nguyên tố hoặc hợp số.
+đều là số nguyên tố.
 
-### 2.3. Vì sao \(1\) không phải số nguyên tố?
+Số 2 là số nguyên tố chẵn duy nhất. Mọi số chẵn lớn hơn 2 đều chia hết cho 2 và có ước dương khác 1 và chính nó, nên là hợp số.
 
-Số \(1\) chỉ có một ước dương, nên không đáp ứng định nghĩa nguyên tố. Nó cũng không là hợp số vì hợp số phải lớn hơn \(1\).
+### 2.2. Định nghĩa hợp số
 
-Việc loại \(1\) còn phù hợp với tính duy nhất của phân tích thừa số. Nếu cho phép \(1\) làm thừa số nguyên tố, ta có thể chèn tùy ý các số \(1\):
-
-\[
-6=2\cdot3=1\cdot2\cdot3=1\cdot1\cdot2\cdot3=\cdots.
-\]
-
-Trong quy ước thông thường, các số âm và \(0\) cũng không được gọi là số nguyên tố hay hợp số. Khi phân tích số nguyên âm khác \(0\), ta tách riêng dấu rồi phân tích giá trị tuyệt đối.
-
-### 2.4. Số chẵn và số lẻ
-
-Số \(2\) là số nguyên tố chẵn duy nhất. Một số chẵn lớn hơn \(2\) có ước \(2\) khác \(1\) và chính nó, nên là hợp số.
-
-Nhưng “lẻ” không có nghĩa là “nguyên tố”: \(9,15,21,25,27\) đều là hợp số lẻ.
-
-## 3. Vì sao chỉ cần tìm ước đến căn bậc hai?
-
-Nếu \(n\) là hợp số, ta có:
-
-\[
-n=ab,\qquad1<a\leq b<n.
-\]
-
-Từ \(a\leq b\), suy ra:
-
-\[
-a^2\leq ab=n,
-\]
-
-nên:
-
-\[
-a\leq\sqrt n.
-\]
-
-Vì thế:
-
-> Mọi hợp số \(n>1\) có một ước \(d\) thỏa \(2\leq d\leq\sqrt n\).
-
-Do đó, nếu không có số nguyên nào trong đoạn này chia hết \(n\), thì \(n\) là số nguyên tố.
-
-### 3.1. Ví dụ kiểm tra \(97\)
-
-Ta có \(\sqrt{97}<10\). Chỉ cần xét các số nguyên tố không vượt quá căn: \(2,3,5,7\).
-
-Số \(97\) không chia hết cho số nào trong các số đó, nên là số nguyên tố. Không cần thử các ước từ \(10\) đến \(96\).
-
-Thử mọi số nguyên từ \(2\) đến \(\lfloor\sqrt n\rfloor\) vẫn đúng; chỉ thử số nguyên tố giúp giảm số phép chia nếu đã có danh sách nguyên tố.
-
-### 3.2. Phải bao gồm điểm bằng căn
-
-Với \(49\), ta có \(\sqrt{49}=7\). Nếu chỉ kiểm tra \(d<\sqrt n\), thuật toán sẽ bỏ sót ước \(7\) và kết luận sai.
-
-Điều kiện vòng lặp đúng là \(d\leq\sqrt n\), hoặc điều kiện số nguyên tương đương được trình bày trong phần cài đặt.
-
-## 4. Phân tích thành thừa số nguyên tố
-
-**Phân tích thừa số nguyên tố** của \(n>1\) là biểu diễn:
-
-\[
-n=p_1p_2\cdots p_k,
-\]
-
-trong đó mọi \(p_i\) là số nguyên tố. Các thừa số có thể lặp lại.
+Một số nguyên dương \(n>1\) là **hợp số** nếu nó có một ước dương khác 1 và khác chính nó.
 
 Ví dụ:
 
-\[
-360=36\cdot10
-=(2\cdot2\cdot3\cdot3)(2\cdot5)
-=2^3\cdot3^2\cdot5.
-\]
+- \(4=2\cdot2\).
+- \(6=2\cdot3\).
+- \(12=3\cdot4\).
+- \(21=3\cdot7\).
 
-Gom các thừa số bằng nhau, ta viết dạng chuẩn:
+Các số này đều có nhiều hơn hai ước dương, nên là hợp số.
 
-\[
-n=p_1^{\alpha_1}p_2^{\alpha_2}\cdots p_r^{\alpha_r},
-\]
+### 2.3. Số 1 không phải số nguyên tố cũng không phải hợp số
 
-với:
+Số 1 chỉ có đúng một ước dương là 1. Vì định nghĩa số nguyên tố yêu cầu đúng hai ước dương và định nghĩa hợp số yêu cầu có ước dương khác 1 và chính nó, nên:
 
 \[
-p_1<p_2<\cdots<p_r,
-\qquad\alpha_i\geq1.
+\boxed{1\text{ không phải số nguyên tố cũng không phải hợp số.}}
 \]
 
-Ở đây, \(r\) là số thừa số nguyên tố **phân biệt**, còn \(\alpha_1+\cdots+\alpha_r\) là số thừa số nguyên tố khi tính cả số lần lặp.
+Quy ước này rất quan trọng để định lý phân tích thừa số nguyên tố có tính duy nhất.
 
-Với \(360\), có ba thừa số nguyên tố phân biệt \(2,3,5\), nhưng có sáu thừa số nếu tính cả lần lặp.
+### 2.4. Bảng phân loại
 
-### 4.1. Cây phân tích có thể khác nhau
+| Số \(n\) | Các ước dương | Phân loại |
+|---:|---|---|
+| 1 | \(1\) | Không nguyên tố, không hợp số |
+| 2 | \(1,2\) | Nguyên tố |
+| 3 | \(1,3\) | Nguyên tố |
+| 4 | \(1,2,4\) | Hợp số |
+| 5 | \(1,5\) | Nguyên tố |
+| 9 | \(1,3,9\) | Hợp số |
+| 11 | \(1,11\) | Nguyên tố |
+| 15 | \(1,3,5,15\) | Hợp số |
 
-Ta có thể bắt đầu bằng:
+Mọi số nguyên dương lớn hơn 1 thuộc đúng một trong hai loại: nguyên tố hoặc hợp số.
 
-```text
-360 = 36 × 10
-    = (6 × 6) × (2 × 5)
-    = (2 × 3) × (2 × 3) × 2 × 5
-```
+## 3. Các tính chất quan trọng của số nguyên tố
 
-hoặc:
+Số nguyên tố có những tính chất giúp phân tích và chứng minh các kết quả số học.
 
-```text
-360 = 8 × 45
-    = (2 × 2 × 2) × (5 × 9)
-    = 2 × 2 × 2 × 5 × 3 × 3
-```
+### 3.1. Mọi số nguyên lớn hơn 1 có ít nhất một ước nguyên tố
 
-Thứ tự tách và hình dạng cây không giống nhau, nhưng các lá nguyên tố trùng nhau nếu tính cả số lần xuất hiện. Đó là điều định lý cơ bản của số học bảo đảm.
+Với mọi số nguyên \(n>1\), tồn tại một số nguyên tố \(p\) sao cho:
 
-## 5. Định lý cơ bản của số học
+\[
+p\mid n.
+\]
 
-**Định lý:** Mọi số nguyên \(n>1\) đều có thể phân tích thành tích các số nguyên tố. Phân tích này duy nhất nếu bỏ qua thứ tự các thừa số.
+**Lý do:** Trong các ước dương lớn hơn 1 của \(n\), chọn ước nhỏ nhất \(d\). Nếu \(d\) là hợp số thì \(d=uv\) với \(1<u<d\), \(1<v<d\). Vì \(d\mid n\), ta có \(u\mid n\), trái với tính nhỏ nhất của \(d\). Do đó \(d\) phải là số nguyên tố.
 
-Định lý có hai phần khác nhau:
+Kết quả này bảo đảm rằng khi bắt đầu phân tích một số lớn hơn 1, ta luôn tìm được thừa số nguyên tố đầu tiên.
 
-1. **Tồn tại:** quá trình phân tích luôn có một kết quả gồm toàn số nguyên tố.
-2. **Duy nhất:** không có hai bộ thừa số nguyên tố khác nhau cho cùng một số.
+### 3.2. Bổ đề Euclid
 
-Một thuật toán tìm được một phân tích chỉ trực tiếp cho thấy sự tồn tại đối với đầu vào đó. Để biết kết quả là dạng chuẩn duy nhất, cần thêm phần chứng minh duy nhất.
-
-### 5.1. Chứng minh tồn tại bằng quy nạp mạnh
-
-Với \(n=2\), số \(2\) đã nguyên tố.
-
-Giả sử mọi số từ \(2\) đến \(n-1\) đều có phân tích nguyên tố. Xét \(n\):
-
-- Nếu \(n\) nguyên tố, phân tích chỉ gồm chính \(n\).
-- Nếu \(n\) hợp số, viết \(n=ab\) với \(1<a<n\), \(1<b<n\). Theo giả thiết quy nạp, cả \(a\) và \(b\) đều phân tích được thành tích nguyên tố. Ghép hai tích cho phân tích của \(n\).
-
-Quy nạp mạnh phù hợp vì các thừa số \(a,b\) có thể là bất kỳ số nhỏ hơn \(n\), không chỉ riêng \(n-1\).
-
-### 5.2. Bổ đề Euclid
-
-Nếu \(p\) là số nguyên tố và:
+**Bổ đề Euclid:** Nếu \(p\) là số nguyên tố và:
 
 \[
 p\mid ab,
@@ -209,338 +175,42 @@ p\mid ab,
 thì:
 
 \[
-p\mid a\quad\text{hoặc}\quad p\mid b.
+\boxed{p\mid a\quad\text{hoặc}\quad p\mid b.}
 \]
 
-Giả thiết nguyên tố không thể bỏ. Ví dụ \(6\mid2\cdot3\), nhưng \(6\nmid2\) và \(6\nmid3\).
+Ví dụ, \(7\mid 42=6\cdot7\), và 7 chia hết thừa số thứ hai. Nếu \(5\mid 30=6\cdot5\), tương tự 5 chia hết thừa số thứ hai.
 
-Một cách chứng minh bổ đề dùng đẳng thức Bézout. Nếu \(p\nmid a\), do \(p\) nguyên tố, \(a,p\) không có ước chung dương nào lớn hơn \(1\). Khi đó tồn tại số nguyên \(u,v\) sao cho:
+Điều quan trọng của bổ đề không nằm ở ví dụ có một thừa số hiển nhiên chia hết cho \(p\), mà ở kết luận tổng quát: một số nguyên tố chia tích thì phải chia ít nhất một thừa số.
+
+**Chứng minh phác thảo:** Giả sử \(p\nmid a\). Vì \(p\) nguyên tố, ước chung lớn nhất của \(p\) và \(a\) bằng 1:
 
 \[
-up+va=1.
+\gcd(p,a)=1.
 \]
 
-Nhân với \(b\):
+Theo hệ thức Bézout, tồn tại \(x,y\in\mathbb{Z}\) sao cho:
 
 \[
-upb+vab=b.
+xp+ya=1.
 \]
 
-Cả hai hạng ở vế trái đều chia hết cho \(p\), nên \(p\mid b\).
-
-Để thấy vì sao đẳng thức Bézout tồn tại trong trường hợp này, xét số dương nhỏ nhất \(d\) có dạng \(up+va\); tập các số dương như vậy không rỗng vì chứa \(p\). Chia \(p\) cho \(d\), số dư cũng có dạng tổ hợp nguyên của \(p,a\). Nếu số dư dương, nó nhỏ hơn \(d\), trái tính nhỏ nhất; vì vậy \(d\mid p\). Lập luận tương tự cho \(a\) cho \(d\mid a\). Do \(a,p\) không có ước chung lớn hơn \(1\), phải có \(d=1\).
-
-### 5.3. Chứng minh duy nhất
-
-Giả sử:
+Nhân hai vế với \(b\):
 
 \[
-n=p_1\cdots p_k=q_1\cdots q_m,
+xpb+yab=b.
 \]
 
-với tất cả \(p_i,q_j\) đều nguyên tố.
+Vì \(p\mid xpb\) và giả thiết \(p\mid ab\) cho \(p\mid yab\), nên \(p\) chia tổng ở vế trái. Do đó \(p\mid b\).
 
-Vì \(p_1\mid q_1\cdots q_m\), áp dụng bổ đề Euclid nhiều lần cho thấy \(p_1\mid q_j\) với một \(j\). Do \(q_j\) nguyên tố và \(p_1>1\), ta có \(p_1=q_j\).
+Vậy nếu \(p\) không chia \(a\), nó phải chia \(b\), chứng minh bổ đề.
 
-Đổi chỗ các thừa số để đặt hai thừa số bằng nhau cùng đầu, rồi khử chúng. Tiếp tục tương tự với tích còn lại.
+Điều kiện \(p\) là số nguyên tố rất quan trọng. Nếu thay bằng hợp số 6, kết luận tương tự không còn đúng: \(6\mid2\cdot3\), nhưng \(6\nmid2\) và \(6\nmid3\).
 
-Hai phía phải hết thừa số cùng lúc: nếu một phía còn tích các số lớn hơn \(1\) còn phía kia bằng \(1\), đẳng thức không thể đúng. Vì vậy, hai phân tích có cùng các số nguyên tố với cùng số lần lặp.
+### 3.3. Có vô hạn số nguyên tố
 
-## 6. Số \(1\), số âm và số \(0\) trong phân tích
+Tập số nguyên tố không có phần tử lớn nhất; có vô hạn số nguyên tố.
 
-| Giá trị | Cách xử lý |
-|---|---|
-| \(n>1\) | Có phân tích nguyên tố duy nhất theo định lý |
-| \(n=1\) | Dùng tích rỗng, có giá trị quy ước bằng \(1\) |
-| \(n<-1\) | Tách dấu \(-1\), rồi phân tích \(|n|\) |
-| \(n=-1\) | Chỉ có dấu \(-1\) nhân với tích rỗng |
-| \(n=0\) | Không có phân tích thành tích hữu hạn các số nguyên tố |
-
-Ví dụ:
-
-\[
--72=-1\cdot2^3\cdot3^2.
-\]
-
-Tích hữu hạn các số nguyên tố luôn dương và khác \(0\), nên không thể bằng \(0\). Việc mọi số nguyên tố đều là ước của \(0\) cũng không tạo ra một phân tích nguyên tố hữu hạn cho \(0\).
-
-## 7. Chia thử để tìm phân tích nguyên tố
-
-Ý tưởng là chia hết số đang xét cho thừa số nhỏ nhất có thể, rồi tiếp tục trên phần còn lại.
-
-Ví dụ với \(756\):
-
-| Thừa số đang thử | Phép chia | Phần còn lại |
-|---|---|---:|
-| \(2\) | \(756/2\) | 378 |
-| \(2\) | \(378/2\) | 189 |
-| \(3\) | \(189/3\) | 63 |
-| \(3\) | \(63/3\) | 21 |
-| \(3\) | \(21/3\) | 7 |
-
-Phần còn lại \(7\) là nguyên tố, nên:
-
-\[
-756=2^2\cdot3^3\cdot7.
-\]
-
-### 7.1. Vì sao cần chia lặp cùng một thừa số?
-
-Nếu chỉ chia cho \(2\) một lần ở \(756\), ta sẽ bỏ sót một lần xuất hiện của \(2\). Vòng lặp trong phải tiếp tục khi phần còn lại vẫn chia hết cho thừa số đang thử.
-
-Bằng cách đó, số lần chia thành công chính là số mũ của thừa số.
-
-### 7.2. Vì sao số còn lại cuối cùng là nguyên tố?
-
-Giả sử đã loại hết mọi thừa số nhỏ hơn \(d\), còn phần dư \(m>1\), và:
-
-\[
-d^2>m.
-\]
-
-Nếu \(m\) hợp số, nó phải có một ước nguyên tố không vượt quá \(\sqrt m<d\). Nhưng các thừa số nhỏ hơn \(d\) đã được loại hết, mâu thuẫn.
-
-Vì vậy, \(m\) là nguyên tố và phải được thêm vào kết quả.
-
-Điều kiện dừng có thể dùng căn của **phần còn lại**, không cần giữ căn của số ban đầu. Khi phần còn lại nhỏ đi nhanh, việc này giảm số phép thử.
-
-### 7.3. Vì sao có thể thử cả số lẻ hợp số?
-
-Một thuật toán đơn giản thử \(2\), rồi lần lượt \(3,5,7,9,11,\ldots\). Dù \(9\) là hợp số, việc thử nó không làm kết quả sai.
-
-Nếu một số hợp số \(d\) chia hết phần còn lại, một thừa số nguyên tố của \(d\) cũng chia hết phần còn lại. Thừa số nguyên tố đó nhỏ hơn \(d\) và đã được loại hết trước đó, nên trường hợp này không thể xảy ra. Các số hợp số chỉ tạo phép thử dư thừa, không trở thành thừa số được ghi nhận.
-
-## 8. Cài đặt Java và tránh tràn số
-
-### 8.1. Kiểm tra nguyên tố bằng chia thử
-
-```java
-public class PrimeCheck {
-    static boolean isPrime(long n) {
-        if (n < 2) {
-            return false;
-        }
-        if (n % 2 == 0) {
-            return n == 2;
-        }
-
-        for (long d = 3; d <= n / d; d += 2) {
-            if (n % d == 0) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    public static void main(String[] args) {
-        System.out.println(isPrime(1));  // false
-        System.out.println(isPrime(2));  // true
-        System.out.println(isPrime(49)); // false
-        System.out.println(isPrime(97)); // true
-    }
-}
-```
-
-Với \(n,d>0\), điều kiện:
-
-\[
-d\leq\left\lfloor\frac nd\right\rfloor
-\]
-
-tương đương \(d^2\leq n\). Dùng `d <= n / d` tránh tính `d * d`, vốn có thể tràn kiểu số nguyên trước khi phép so sánh được thực hiện.
-
-Điều kiện dùng số nguyên cũng tránh phụ thuộc sai số làm tròn của căn bậc hai dạng dấu phẩy động.
-
-### 8.2. Phân tích thừa số
-
-```java
-import java.util.LinkedHashMap;
-import java.util.Map;
-
-public class PrimeFactorization {
-    static Map<Long, Integer> factorize(long n) {
-        if (n < 1) {
-            throw new IllegalArgumentException("n must be positive");
-        }
-
-        Map<Long, Integer> factors = new LinkedHashMap<>();
-        long remaining = n;
-
-        for (long d = 2; d <= remaining / d;
-                d = (d == 2 ? 3 : d + 2)) {
-            int exponent = 0;
-            while (remaining % d == 0) {
-                remaining /= d;
-                exponent++;
-            }
-            if (exponent > 0) {
-                factors.put(d, exponent);
-            }
-        }
-
-        if (remaining > 1) {
-            factors.put(remaining, 1);
-        }
-        return factors;
-    }
-
-    public static void main(String[] args) {
-        System.out.println(factorize(360)); // {2=3, 3=2, 5=1}
-        System.out.println(factorize(756)); // {2=2, 3=3, 7=1}
-        System.out.println(factorize(97));  // {97=1}
-        System.out.println(factorize(1));   // {}
-    }
-}
-```
-
-Hàm chỉ nhận số nguyên dương. Kết quả rỗng ở đầu vào \(1\) biểu diễn tích rỗng, không có nghĩa \(1\) là nguyên tố.
-
-Bất biến chính của vòng lặp là:
-
-\[
-\text{đầu vào ban đầu}
-=\left(\prod\text{các thừa số đã lấy ra}\right)
-\cdot\texttt{remaining}.
-\]
-
-Mỗi phép chia thành công lấy ra đúng một thừa số và giảm `remaining`. Khi vòng ngoài dừng, phần còn lại bằng \(1\) hoặc là một số nguyên tố, theo lập luận ở phần trước.
-
-### 8.3. Chi phí và độ dài đầu vào
-
-Trong trường hợp xấu, chẳng hạn đầu vào nguyên tố, chia thử cần \(O(\sqrt n)\) lần kiểm tra chia hết. Đây là số phép toán số học trong mô hình xem mỗi phép chia là một thao tác.
-
-Nhưng nếu \(n\) được biểu diễn bằng \(L\) bit, thì \(n\) có độ lớn xấp xỉ \(2^L\), nên:
-
-\[
-\sqrt n\approx2^{L/2}.
-\]
-
-Vì vậy, thuật toán không có thời gian đa thức theo số bit đầu vào. Khi phân tích thuật toán số học, phải phân biệt **giá trị của số** với **độ dài biểu diễn số**. Với số nguyên độ dài tùy ý, chi phí một phép chia cũng không còn là hằng số.
-
-## 9. Tìm nhiều số nguyên tố bằng sàng Eratosthenes
-
-Nếu cần các số nguyên tố không vượt quá \(N\), kiểm tra riêng từng số bằng chia thử sẽ lặp lại nhiều công việc. Sàng Eratosthenes đánh dấu các bội của số nguyên tố.
-
-Mã giả, với \(N\geq2\):
-
-```text
-isPrime[0 .. N] = true
-isPrime[0] = false
-isPrime[1] = false
-
-for p from 2 while p * p <= N:
-    if isPrime[p]:
-        for multiple from p * p to N, step p:
-            isPrime[multiple] = false
-```
-
-Tại sao bắt đầu từ \(p^2\)? Những bội \(2p,3p,\ldots,(p-1)p\) đã có một thừa số nhỏ hơn \(p\) và đã bị đánh dấu khi xử lý các số nguyên tố nhỏ hơn.
-
-Sau khi xử lý đến \(\sqrt N\), mọi hợp số không vượt quá \(N\) đã bị đánh dấu vì nó có một thừa số nguyên tố không vượt quá căn của nó.
-
-Sàng cơ bản dùng \(O(N)\) bộ nhớ và \(O(N\log\log N)\) thời gian theo mô hình thông thường. Mã giả sử dụng số nguyên toán học; trong cài đặt với kiểu cố định vẫn cần xử lý tràn ở `p * p` và bước tăng chỉ số khi giới hạn lớn.
-
-Sàng và chia thử giải hai nhu cầu khác nhau: sàng tạo thông tin cho cả một đoạn số; chia thử xử lý trực tiếp một đầu vào. Một danh sách nguyên tố từ sàng cũng có thể dùng để thử các ước nguyên tố khi phân tích nhiều số.
-
-## 10. Khai thác dạng phân tích thừa số
-
-Giả sử:
-
-\[
-n=\prod_p p^{\alpha_p},
-\]
-
-trong đó chỉ có hữu hạn số mũ khác \(0\). Với số nguyên tố không xuất hiện trong phân tích, đặt số mũ bằng \(0\).
-
-### 10.1. Kiểm tra chia hết bằng số mũ
-
-Với:
-
-\[
-a=\prod_p p^{\alpha_p},
-\qquad b=\prod_p p^{\beta_p},
-\]
-
-và \(a,b\) nguyên dương, ta có:
-
-\[
-a\mid b\iff\alpha_p\leq\beta_p
-\quad\text{với mọi số nguyên tố }p.
-\]
-
-Ví dụ \(12=2^2\cdot3\) là ước của \(360=2^3\cdot3^2\cdot5\), vì mọi số mũ của \(12\) không vượt quá số mũ tương ứng của \(360\).
-
-Trong khi đó, \(16=2^4\) không là ước của \(360\), vì cần bốn thừa số \(2\) nhưng \(360\) chỉ có ba.
-
-### 10.2. Ước chung lớn nhất và bội chung nhỏ nhất
-
-Ta có:
-
-\[
-\gcd(a,b)=\prod_p p^{\min(\alpha_p,\beta_p)},
-\]
-
-\[
-\operatorname{lcm}(a,b)
-=\prod_p p^{\max(\alpha_p,\beta_p)}.
-\]
-
-Với:
-
-\[
-360=2^3\cdot3^2\cdot5,
-\qquad756=2^2\cdot3^3\cdot7,
-\]
-
-suy ra:
-
-\[
-\gcd(360,756)=2^2\cdot3^2=36,
-\]
-
-\[
-\operatorname{lcm}(360,756)
-=2^3\cdot3^3\cdot5\cdot7=7560.
-\]
-
-Các công thức này giải thích cấu trúc của gcd và lcm. Chúng không có nghĩa rằng phải phân tích nguyên tố trước khi tính gcd; thuật toán Euclid tính gcd trực tiếp mà không cần biết các thừa số.
-
-### 10.3. Đếm số ước dương
-
-Nếu:
-
-\[
-n=p_1^{\alpha_1}\cdots p_r^{\alpha_r},
-\]
-
-thì mỗi ước dương có dạng:
-
-\[
-d=p_1^{e_1}\cdots p_r^{e_r},
-\qquad0\leq e_i\leq\alpha_i.
-\]
-
-Có \(\alpha_i+1\) lựa chọn cho mỗi số mũ; các lựa chọn độc lập và cho các ước khác nhau nhờ tính duy nhất. Theo quy tắc nhân:
-
-\[
-\tau(n)=\prod_{i=1}^r(\alpha_i+1).
-\]
-
-Với \(360=2^3\cdot3^2\cdot5\):
-
-\[
-\tau(360)=(3+1)(2+1)(1+1)=24.
-\]
-
-### 10.4. Nhận biết số chính phương
-
-Một số nguyên dương là chính phương khi và chỉ khi mọi số mũ trong phân tích nguyên tố đều chẵn.
-
-Nếu \(n=m^2\), bình phương làm mọi số mũ của \(m\) tăng gấp đôi, nên chúng chẵn. Ngược lại, nếu tất cả số mũ chẵn, chia đôi từng số mũ cho một số nguyên \(m\) thỏa \(m^2=n\).
-
-Ví dụ \(144=2^4\cdot3^2\) là chính phương, còn \(72=2^3\cdot3^2\) thì không.
-
-## 11. Có vô hạn số nguyên tố
+**Chứng minh bằng phản chứng (ý tưởng Euclid):**
 
 Giả sử chỉ có hữu hạn số nguyên tố:
 
@@ -548,96 +218,706 @@ Giả sử chỉ có hữu hạn số nguyên tố:
 p_1,p_2,\ldots,p_k.
 \]
 
-Xét:
+Xét số:
 
 \[
 N=p_1p_2\cdots p_k+1.
 \]
 
-Vì \(N>1\), nó có ít nhất một ước nguyên tố \(q\). Nhưng khi chia \(N\) cho bất kỳ \(p_i\), số dư là \(1\). Do đó \(q\) không thể là một số nào trong danh sách, mâu thuẫn giả thiết danh sách đã chứa mọi số nguyên tố.
+Theo tính chất ở phần trước, \(N>1\) có ít nhất một ước nguyên tố \(q\). Nhưng khi chia \(N\) cho bất kỳ \(p_i\), ta đều có số dư 1. Vì vậy không \(p_i\) nào chia hết \(N\), nghĩa là \(q\) không nằm trong danh sách đã liệt kê. Điều này mâu thuẫn với giả thiết danh sách chứa mọi số nguyên tố.
 
-Vậy có vô hạn số nguyên tố.
+Do đó, có vô hạn số nguyên tố.
 
-Cần chú ý: chứng minh không khẳng định \(N\) luôn nguyên tố. Chẳng hạn:
+Số \(N\) trong chứng minh không nhất thiết là số nguyên tố; điều cần thiết là nó có một ước nguyên tố không xuất hiện trong danh sách giả định.
+
+## 4. Định lý cơ bản của số học
+
+Định lý cơ bản của số học khẳng định:
+
+**Mọi số nguyên dương \(n>1\) có thể biểu diễn thành tích các số nguyên tố, và biểu diễn đó là duy nhất nếu không xét thứ tự các thừa số.**
+
+Nói cách khác, tồn tại các số nguyên tố phân biệt \(p_1,\ldots,p_k\) và các số mũ nguyên dương \(e_1,\ldots,e_k\) sao cho:
 
 \[
-2\cdot3\cdot5\cdot7\cdot11\cdot13+1
-=30031=59\cdot509.
+\boxed{
+n=p_1^{e_1}p_2^{e_2}\cdots p_k^{e_k}.
+}
 \]
 
-Điều cần là \(N\) có một ước nguyên tố nằm ngoài danh sách, không phải chính \(N\) nguyên tố.
+Biểu diễn này gọi là **phân tích thừa số nguyên tố** (prime factorization).
+
+Ví dụ:
+
+\[
+360=2^3\cdot3^2\cdot5.
+\]
+
+Không có cách phân tích nào khác thành tích các số nguyên tố với bộ số mũ khác, ngoại trừ đổi thứ tự các thừa số.
+
+### 4.1. Vì sao luôn tồn tại phân tích?
+
+Có thể chứng minh bằng quy nạp mạnh theo \(n\).
+
+- Nếu \(n\) là số nguyên tố, bản thân \(n\) đã là tích của một số nguyên tố.
+- Nếu \(n\) là hợp số, viết \(n=ab\) với \(1<a<n\), \(1<b<n\). Theo giả thiết quy nạp, \(a\) và \(b\) đều phân tích được thành tích các số nguyên tố. Nhân hai biểu diễn đó lại, ta được phân tích của \(n\).
+
+Vì vậy mọi \(n>1\) đều có phân tích thừa số nguyên tố.
+
+### 4.2. Vì sao phân tích là duy nhất?
+
+Giả sử một số có hai biểu diễn:
+
+\[
+n=p_1p_2\cdots p_r
+=q_1q_2\cdots q_s,
+\]
+
+trong đó mọi \(p_i,q_j\) đều là số nguyên tố, cho phép lặp lại thừa số.
+
+Vì \(p_1\mid q_1q_2\cdots q_s\), theo bổ đề Euclid, \(p_1\) phải chia một trong các \(q_j\). Do \(q_j\) là số nguyên tố, suy ra \(p_1=q_j\). Ta có thể đổi thứ tự để đặt hai thừa số bằng nhau cạnh nhau rồi khử chúng ở hai vế.
+
+Lặp lại quá trình này, các thừa số nguyên tố ở hai biểu diễn phải trùng nhau với cùng số lần xuất hiện. Vì vậy phân tích là duy nhất nếu không xét thứ tự.
+
+### 4.3. Dạng chuẩn theo số mũ
+
+Thay vì viết một thừa số lặp lại nhiều lần, ta gom các thừa số giống nhau thành lũy thừa:
+
+\[
+\begin{aligned}
+72&=2\cdot2\cdot2\cdot3\cdot3\\
+&=2^3\cdot3^2.
+\end{aligned}
+\]
+
+Dạng chuẩn này giúp tính toán dễ hơn, đặc biệt khi tìm ước, bội, ước chung lớn nhất và bội chung nhỏ nhất.
+
+Với \(n=1\), có thể xem phân tích thừa số nguyên tố là tích rỗng, bằng 1. Quy ước này hữu ích trong một số công thức tổng quát, dù 1 không có thừa số nguyên tố.
+
+## 5. Phương pháp phân tích một số thành thừa số nguyên tố
+
+Cách cơ bản để phân tích một số nguyên dương là chia thử lần lượt cho các số nguyên tố nhỏ.
+
+### 5.1. Quy trình chia thử
+
+Với số cần phân tích \(n>1\):
+
+1. Bắt đầu từ số nguyên tố nhỏ nhất là 2.
+2. Nếu số đang xét chia hết cho \(p\), chia liên tiếp cho \(p\) đến khi không còn chia hết.
+3. Ghi lại số lần chia, đó là số mũ của \(p\).
+4. Chuyển sang số nguyên tố tiếp theo.
+5. Dừng khi \(p^2\) lớn hơn phần còn lại.
+6. Nếu phần còn lại lớn hơn 1, phần đó là một số nguyên tố và được thêm vào phân tích.
+
+Chỉ cần thử đến căn bậc hai của số đang xét. Nếu số còn lại là hợp số, nó phải có ít nhất một ước nguyên tố không vượt quá căn bậc hai của nó.
+
+### 5.2. Ví dụ: phân tích 7560
+
+Ta lần lượt chia:
+
+| Phép chia | Kết quả | Số lần xuất hiện |
+|---|---:|---:|
+| \(7560\div2\) | 3780 | |
+| \(3780\div2\) | 1890 | |
+| \(1890\div2\) | 945 | \(2^3\) |
+| \(945\div3\) | 315 | |
+| \(315\div3\) | 105 | |
+| \(105\div3\) | 35 | \(3^3\) |
+| \(35\div5\) | 7 | \(5^1\) |
+| \(7\div7\) | 1 | \(7^1\) |
+
+Do đó:
+
+\[
+\boxed{7560=2^3\cdot3^3\cdot5\cdot7.}
+\]
+
+Kiểm tra:
+
+\[
+2^3\cdot3^3\cdot5\cdot7
+=8\cdot27\cdot5\cdot7
+=7560.
+\]
+
+### 5.3. Ví dụ: phân tích 1001
+
+Thử chia cho các số nguyên tố nhỏ:
+
+\[
+1001\div7=143.
+\]
+
+Tiếp tục:
+
+\[
+143\div11=13.
+\]
+
+Cả 7, 11 và 13 đều là số nguyên tố, nên:
+
+\[
+\boxed{1001=7\cdot11\cdot13.}
+\]
+
+### 5.4. Vì sao chỉ cần thử đến căn bậc hai?
+
+Nếu \(n\) là hợp số, ta có thể viết:
+
+\[
+n=ab,\qquad1<a\leq b<n.
+\]
+
+Nếu cả \(a\) và \(b\) đều lớn hơn \(\sqrt n\), tích của chúng sẽ lớn hơn \(n\), mâu thuẫn. Vì vậy:
+
+\[
+a\leq\sqrt n.
+\]
+
+Do \(a\) có ít nhất một ước nguyên tố, \(n\) phải có một ước nguyên tố không vượt quá \(\sqrt n\).
+
+Vì vậy, nếu không có số nguyên tố nào \(p\leq\sqrt n\) chia hết \(n\), thì \(n\) là số nguyên tố.
+
+### 5.5. Mã giả phân tích thừa số
+
+~~~text
+factorize(n):
+    factors = []
+    p = 2
+
+    while p * p <= n:
+        exponent = 0
+
+        while n % p == 0:
+            n = n div p
+            exponent = exponent + 1
+
+        if exponent > 0:
+            append (p, exponent) to factors
+
+        p = next integer
+
+    if n > 1:
+        append (n, 1) to factors
+
+    return factors
+~~~
+
+Đây là mã giả đơn giản, thử mọi số nguyên làm ứng viên. Khi cài đặt thực tế, có thể chỉ duyệt các số nguyên tố để giảm số phép thử. Phép chia trong mã giả được hiểu là chia nguyên vì chỉ thực hiện khi số dư bằng 0.
+
+## 6. Tính số ước từ phân tích thừa số nguyên tố
+
+Nếu:
+
+\[
+n=p_1^{e_1}p_2^{e_2}\cdots p_k^{e_k},
+\]
+
+thì mỗi ước dương của \(n\) có dạng:
+
+\[
+d=p_1^{a_1}p_2^{a_2}\cdots p_k^{a_k}
+\]
+
+với:
+
+\[
+0\leq a_i\leq e_i.
+\]
+
+Mỗi số mũ \(a_i\) có \(e_i+1\) lựa chọn độc lập. Vì vậy số ước dương của \(n\) là:
+
+\[
+\boxed{
+\tau(n)=(e_1+1)(e_2+1)\cdots(e_k+1).
+}
+\]
+
+Ví dụ:
+
+\[
+360=2^3\cdot3^2\cdot5^1.
+\]
+
+Số ước dương là:
+
+\[
+\tau(360)=(3+1)(2+1)(1+1)=24.
+\]
+
+Không cần liệt kê cả 24 ước để biết số lượng.
+
+### 6.1. Ví dụ liệt kê các ước
+
+Với:
+
+\[
+12=2^2\cdot3,
+\]
+
+mỗi ước có dạng \(2^a3^b\), trong đó \(a\in\{0,1,2\}\), \(b\in\{0,1\}\).
+
+Các ước là:
+
+\[
+1,2,3,4,6,12.
+\]
+
+Có:
+
+\[
+(2+1)(1+1)=6
+\]
+
+ước dương.
+
+## 7. Ước chung lớn nhất và bội chung nhỏ nhất
+
+Phân tích thừa số nguyên tố giúp tính nhanh hai đại lượng quan trọng: ước chung lớn nhất (GCD) và bội chung nhỏ nhất (LCM).
+
+### 7.1. Quy tắc số mũ
+
+Giả sử hai số nguyên dương có phân tích:
+
+\[
+a=\prod_i p_i^{\alpha_i},\qquad
+b=\prod_i p_i^{\beta_i}.
+\]
+
+Khi đó:
+
+\[
+\boxed{
+\gcd(a,b)=\prod_i p_i^{\min(\alpha_i,\beta_i)}
+}
+\]
+
+và:
+
+\[
+\boxed{
+\operatorname{lcm}(a,b)=\prod_i p_i^{\max(\alpha_i,\beta_i)}.
+}
+\]
+
+Với số nguyên tố không xuất hiện trong một phân tích, ta xem số mũ tương ứng bằng 0.
+
+GCD lấy số mũ nhỏ hơn vì một ước chung không thể chứa nhiều thừa số nguyên tố hơn số có ít thừa số đó. LCM lấy số mũ lớn hơn để là bội của cả hai số.
+
+### 7.2. Ví dụ
+
+Cho:
+
+\[
+360=2^3\cdot3^2\cdot5
+\]
+
+và:
+
+\[
+840=2^3\cdot3\cdot5\cdot7.
+\]
+
+Ước chung lớn nhất:
+
+\[
+\begin{aligned}
+\gcd(360,840)
+&=2^3\cdot3^1\cdot5^1\\
+&=120.
+\end{aligned}
+\]
+
+Bội chung nhỏ nhất:
+
+\[
+\begin{aligned}
+\operatorname{lcm}(360,840)
+&=2^3\cdot3^2\cdot5\cdot7\\
+&=2520.
+\end{aligned}
+\]
+
+Ta có thể kiểm tra bằng hệ thức:
+
+\[
+\boxed{
+\gcd(a,b)\cdot\operatorname{lcm}(a,b)=ab
+}
+\]
+
+với \(a,b\) là số nguyên dương. Trong ví dụ:
+
+\[
+120\cdot2520=360\cdot840.
+\]
+
+### 7.3. Quan hệ chia hết qua số mũ
+
+Cho:
+
+\[
+a=\prod_i p_i^{\alpha_i},\qquad
+b=\prod_i p_i^{\beta_i}.
+\]
+
+Khi đó:
+
+\[
+\boxed{
+a\mid b
+\iff
+\alpha_i\leq\beta_i\text{ với mọi }i.
+}
+\]
+
+Ví dụ:
+
+\[
+12=2^2\cdot3,\qquad
+60=2^2\cdot3\cdot5.
+\]
+
+Các số mũ của 12 không vượt quá số mũ tương ứng trong 60, nên \(12\mid60\).
+
+Ngược lại, \(18=2\cdot3^2\) không chia hết 60 vì số mũ của 3 trong 18 là 2, lớn hơn số mũ 1 của 3 trong 60.
+
+## 8. Chia hết và đồng dư
+
+Số nguyên tố liên hệ trực tiếp với phép đồng dư. Với số nguyên \(a,b\) và số nguyên dương \(m\), ta viết:
+
+\[
+a\equiv b\pmod m
+\]
+
+nếu \(m\mid(a-b)\).
+
+Điều này có nghĩa \(a\) và \(b\) có cùng số dư khi chia cho \(m\).
+
+Đặc biệt:
+
+\[
+n\equiv0\pmod p
+\iff p\mid n.
+\]
+
+Vì vậy, kiểm tra một số có chia hết cho \(p\) hay không chính là kiểm tra số dư của nó theo modulo \(p\).
+
+### 8.1. Dấu hiệu chia hết cho 3 và 9
+
+Trong hệ thập phân, viết:
+
+\[
+n=a_0+10a_1+10^2a_2+\cdots+10^ka_k.
+\]
+
+Vì:
+
+\[
+10\equiv1\pmod9
+\]
+
+và:
+
+\[
+10\equiv1\pmod3,
+\]
+
+nên:
+
+\[
+n\equiv a_0+a_1+\cdots+a_k\pmod9
+\]
+
+và tương tự modulo 3.
+
+Do đó, một số chia hết cho 3 (hoặc 9) khi và chỉ khi tổng các chữ số của nó chia hết cho 3 (hoặc 9).
+
+Ví dụ, \(7560\) có tổng chữ số:
+
+\[
+7+5+6+0=18.
+\]
+
+Vì 18 chia hết cho 9, nên 7560 chia hết cho 9.
+
+### 8.2. Dấu hiệu chia hết cho 11
+
+Ta có:
+
+\[
+10\equiv-1\pmod{11}.
+\]
+
+Vì vậy, các lũy thừa của 10 luân phiên đồng dư với 1 và \(-1\). Một số chia hết cho 11 nếu hiệu giữa tổng các chữ số ở vị trí xen kẽ chia hết cho 11.
+
+Ví dụ, với 121:
+
+\[
+1-2+1=0.
+\]
+
+Do đó \(121\equiv0\pmod{11}\), hay \(11\mid121\).
+
+Các dấu hiệu chia hết là ứng dụng của đồng dư, giúp phát hiện một số nguyên tố nhỏ có phải là ước của một số lớn hay không.
+
+## 9. Kiểm tra tính nguyên tố
+
+Một bài toán thường gặp là xác định một số nguyên dương \(n>1\) có phải số nguyên tố hay không.
+
+### 9.1. Phép chia thử
+
+Theo kết quả ở phần 5, chỉ cần kiểm tra các số nguyên tố \(p\leq\sqrt n\).
+
+- Nếu có một \(p\) chia hết \(n\), thì \(n\) là hợp số.
+- Nếu không có số nguyên tố nào trong phạm vi đó chia hết \(n\), thì \(n\) là số nguyên tố.
+
+Ví dụ, kiểm tra 97:
+
+\[
+\sqrt{97}\approx9.85.
+\]
+
+Chỉ cần thử các số nguyên tố 2, 3, 5 và 7:
+
+- 97 không chia hết cho 2.
+- Tổng chữ số là 16, nên không chia hết cho 3.
+- Chữ số cuối không phải 0 hoặc 5, nên không chia hết cho 5.
+- \(97=7\cdot13+6\), nên không chia hết cho 7.
+
+Vì không có ước nguyên tố nào không vượt quá căn bậc hai, 97 là số nguyên tố.
+
+### 9.2. Độ phức tạp của phép chia thử
+
+Nếu thử mọi số nguyên từ 2 đến \(\lfloor\sqrt n\rfloor\), số phép thử là \(O(\sqrt n)\). Nếu chỉ thử các số nguyên tố, số ứng viên ít hơn, nhưng cận đơn giản \(O(\sqrt n)\) vẫn mô tả được mức tăng trưởng cơ bản.
+
+Phép chia thử phù hợp với số nhỏ và vừa. Với số nguyên rất lớn, số phép thử có thể quá nhiều; khi đó cần các thuật toán kiểm tra nguyên tố chuyên dụng.
+
+### 9.3. Phân biệt kiểm tra nguyên tố và phân tích thừa số
+
+Hai bài toán có liên quan nhưng không giống nhau:
+
+- **Kiểm tra nguyên tố:** chỉ cần trả lời \(n\) là nguyên tố hay hợp số.
+- **Phân tích thừa số:** cần tìm toàn bộ các thừa số nguyên tố và số mũ của chúng.
+
+Biết một số là hợp số không đồng nghĩa đã biết cách phân tích nó. Một thuật toán có thể xác định hợp số mà chưa trả về các thừa số.
+
+## 10. Sàng Eratosthenes
+
+Nếu cần liệt kê tất cả số nguyên tố không vượt quá \(N\), sàng Eratosthenes hiệu quả hơn việc kiểm tra từng số bằng phép chia thử.
+
+### 10.1. Ý tưởng
+
+1. Viết danh sách các số từ 2 đến \(N\).
+2. Chọn số nhỏ nhất chưa bị đánh dấu, bắt đầu với 2. Số đó là nguyên tố.
+3. Đánh dấu các bội lớn hơn hoặc bằng bình phương của số đang chọn là hợp số.
+4. Chuyển sang số chưa bị đánh dấu tiếp theo.
+5. Dừng khi số đang chọn lớn hơn \(\sqrt N\).
+6. Các số chưa bị đánh dấu là số nguyên tố.
+
+Ta bắt đầu đánh dấu từ \(p^2\) vì các bội nhỏ hơn \(p^2\) đã có một ước nguyên tố nhỏ hơn \(p\) và được đánh dấu ở bước trước.
+
+### 10.2. Ví dụ với \(N=30\)
+
+Bắt đầu với các số từ 2 đến 30.
+
+- Chọn 2, đánh dấu 4, 6, 8, ..., 30.
+- Chọn số chưa đánh dấu tiếp theo là 3, đánh dấu 9, 12, 15, ..., 30.
+- Số chưa đánh dấu tiếp theo là 5, đánh dấu 25 và các bội còn lại không vượt quá 30.
+- Vì \(7>\sqrt{30}\), có thể dừng.
+
+Các số nguyên tố còn lại là:
+
+\[
+\boxed{2,3,5,7,11,13,17,19,23,29.}
+\]
+
+### 10.3. Mã giả sàng
+
+~~~text
+sieve(N):
+    isPrime[0..N] = true
+    isPrime[0] = false
+    isPrime[1] = false
+
+    p = 2
+    while p * p <= N:
+        if isPrime[p]:
+            multiple = p * p
+            while multiple <= N:
+                isPrime[multiple] = false
+                multiple = multiple + p
+        p = p + 1
+
+    return all i where isPrime[i] is true
+~~~
+
+Sàng Eratosthenes có thời gian chạy:
+
+\[
+O(N\log\log N)
+\]
+
+và cần bộ nhớ:
+
+\[
+O(N).
+\]
+
+Nó phù hợp khi cần tạo bảng số nguyên tố trong một giới hạn đã biết hoặc trả lời nhiều truy vấn nguyên tố trong cùng phạm vi.
+
+## 11. Ứng dụng trong khoa học máy tính
+
+### 11.1. Mật mã khóa công khai
+
+Một số hệ mật mã khóa công khai, điển hình là RSA, sử dụng hai số nguyên tố lớn \(p,q\) để tạo tích:
+
+\[
+n=pq.
+\]
+
+Tích \(n\) được công khai trong khóa, trong khi các thừa số nguyên tố được giữ bí mật. Với tham số được lựa chọn đúng, việc phân tích một số bán nguyên tố đủ lớn thành hai thừa số nguyên tố là bài toán tính toán khó đối với các máy tính cổ điển hiện nay.
+
+Phân tích thừa số nguyên tố vì vậy có vai trò trong thiết kế và đánh giá hệ mật mã. Việc chọn số nguyên tố, tạo khóa và triển khai mật mã cần các thuật toán cùng quy trình bảo mật chuyên dụng; chỉ chọn hai số nguyên tố bất kỳ không tự động tạo ra một hệ thống an toàn.
+
+### 11.2. Tính GCD và rút gọn phân số
+
+Phân tích thừa số hoặc thuật toán Euclid có thể tìm ước chung lớn nhất để rút gọn phân số.
+
+Ví dụ:
+
+\[
+\frac{84}{126}.
+\]
+
+Ta có:
+
+\[
+84=2^2\cdot3\cdot7,\qquad
+126=2\cdot3^2\cdot7.
+\]
+
+Do đó:
+
+\[
+\gcd(84,126)=2\cdot3\cdot7=42.
+\]
+
+Chia cả tử và mẫu cho 42:
+
+\[
+\frac{84}{126}=\frac{2}{3}.
+\]
+
+Trong chương trình, thuật toán Euclid thường hiệu quả hơn việc phân tích đầy đủ cả hai số khi mục tiêu chỉ là tìm GCD.
+
+### 11.3. Chu kỳ và lịch lặp
+
+Bội chung nhỏ nhất giúp xác định thời điểm các chu kỳ cùng lặp lại.
+
+Ví dụ, hai tác vụ chạy lần lượt mỗi 12 giây và 18 giây. Thời điểm sớm nhất chúng cùng chạy lại là:
+
+\[
+\operatorname{lcm}(12,18)=36\text{ giây}.
+\]
+
+Phân tích thừa số:
+
+\[
+12=2^2\cdot3,\qquad18=2\cdot3^2.
+\]
+
+Lấy số mũ lớn nhất:
+
+\[
+\operatorname{lcm}(12,18)=2^2\cdot3^2=36.
+\]
+
+Đây là một ứng dụng trực tiếp của phân tích thừa số nguyên tố trong lập lịch và đồng bộ chu kỳ.
+
+### 11.4. Xử lý số nguyên lớn
+
+Các thư viện số học thường cần:
+
+- Kiểm tra nguyên tố khi tạo tham số mật mã.
+- Phân tích hoặc kiểm tra các thừa số của số nguyên.
+- Tính GCD để rút gọn và kiểm tra tính nguyên tố cùng nhau.
+- Tính modulo để xử lý các phép toán trên số lớn.
+
+Phân tích thừa số giúp hiểu cấu trúc của một số nguyên và hỗ trợ lựa chọn thuật toán phù hợp. Tuy nhiên, đối với số rất lớn, cần phân biệt bài toán toán học với chi phí tính toán của thuật toán thực tế.
 
 ## 12. Những nhầm lẫn thường gặp
 
-| Nhầm lẫn | Cách hiểu đúng |
-|---|---|
-| \(1\) là nguyên tố vì chỉ chia hết cho \(1\) và chính nó | Hai ước phải phân biệt; \(1\) chỉ có một ước dương |
-| Mọi số lẻ đều nguyên tố | \(9,15,21,25\) là phản ví dụ |
-| Chỉ cần thử \(d<\sqrt n\) | Phải cho phép dấu bằng để bắt các số như \(49\) |
-| Không chia hết cho \(2,3,5\) thì nguyên tố | \(49\) và \(77\) vẫn là hợp số |
-| Một thừa số chỉ cần chia một lần | Phải chia lặp để lấy đủ số mũ |
-| Tính duy nhất cấm đổi thứ tự hoặc đổi cây phân tích | Định lý chỉ nói các thừa số nguyên tố và số lần lặp là duy nhất |
-| Bổ đề Euclid đúng với mọi số chia | Cần giả thiết số chia nguyên tố; \(6\mid2\cdot3\) là phản ví dụ nếu bỏ giả thiết |
-| Chia thử có thời gian đa thức vì là \(O(\sqrt n)\) | Cần xét độ dài đầu vào \(L\); \(\sqrt n\) tăng theo cấp số nhân của \(L\) |
-| Tích các số nguyên tố cộng \(1\) luôn nguyên tố | Nó chỉ được bảo đảm có ước nguyên tố mới so với các số trong tích |
+**Cho rằng 1 là số nguyên tố.** Số nguyên tố phải có đúng hai ước dương; 1 chỉ có một ước dương.
+
+**Cho rằng mọi số lẻ đều là số nguyên tố.** 9, 15 và 21 là số lẻ nhưng là hợp số.
+
+**Cho rằng 2 không phải số nguyên tố vì là số chẵn.** 2 có đúng hai ước dương là 1 và 2, nên là số nguyên tố chẵn duy nhất.
+
+**Dừng chia thử trước căn bậc hai.** Nếu chưa kiểm tra hết các số nguyên tố không vượt quá \(\sqrt n\), chưa thể kết luận \(n\) là nguyên tố bằng phép chia thử.
+
+**Quên chia lặp lại một thừa số.** Ví dụ \(72=2^3\cdot3^2\); chỉ chia một lần cho 2 và một lần cho 3 sẽ không thu được phân tích đầy đủ.
+
+**Nhầm kiểm tra nguyên tố với phân tích thừa số.** Biết \(n\) là hợp số chưa đủ để biết các thừa số nguyên tố của nó.
+
+**Cho rằng thứ tự thừa số làm thay đổi phân tích.** \(2\cdot3\cdot5\) và \(5\cdot2\cdot3\) là cùng một phân tích nếu không xét thứ tự.
+
+**Dùng GCD và LCM sai số mũ.** GCD lấy số mũ nhỏ nhất; LCM lấy số mũ lớn nhất của từng số nguyên tố.
+
+**Cho rằng số \(p_1p_2\cdots p_k+1\) trong chứng minh Euclid luôn là số nguyên tố.** Số đó chỉ cần có một ước nguyên tố mới; bản thân nó có thể là hợp số.
 
 ## 13. Bài tập tự kiểm tra
 
-### Bài 1. Phân loại
+**Bài 1 — Phân loại.** Trong các số \(1,2,9,17,21,29\), số nào là nguyên tố, số nào là hợp số, số nào không thuộc hai loại?
 
-Phân loại \(0,1,2,9,17,25\) thành số nguyên tố, hợp số hoặc không thuộc hai loại này.
+**Bài 2 — Ước nguyên tố.** Giải thích vì sao mọi số nguyên \(n>1\) đều có ít nhất một ước nguyên tố.
 
-**Đáp án:** Nguyên tố: \(2,17\). Hợp số: \(9,25\). Số \(0,1\) không thuộc hai loại theo định nghĩa trong bài.
+**Bài 3 — Bổ đề Euclid.** Có thể kết luận \(7\mid a\) từ \(7\mid7\cdot6a\) không? Hãy nêu một phản ví dụ. Sau đó, nếu \(5\mid6a\), hãy dùng bổ đề Euclid kết luận gì về \(a\).
 
-### Bài 2. Phân tích thừa số
-
-Tìm phân tích nguyên tố của \(840\).
-
-**Lời giải:**
+**Bài 4 — Phân tích thừa số.** Phân tích các số sau thành tích lũy thừa của số nguyên tố:
 
 \[
-840=84\cdot10=(2^2\cdot3\cdot7)(2\cdot5)
-=2^3\cdot3\cdot5\cdot7.
+180,\qquad 504,\qquad 1001.
 \]
 
-### Bài 3. Kiểm tra nguyên tố
-
-Số \(143\) có nguyên tố không?
-
-**Đáp án:** Không. Vì \(\sqrt{143}<12\), chỉ cần xét \(2,3,5,7,11\); tìm được \(143=11\cdot13\).
-
-### Bài 4. Đếm ước
-
-Số \(72\) có bao nhiêu ước dương?
-
-**Đáp án:** \(72=2^3\cdot3^2\), nên có \((3+1)(2+1)=12\) ước dương.
-
-### Bài 5. Chia hết bằng số mũ
-
-Số \(2^4\cdot3\) có là ước của \(2^5\cdot3^2\cdot7\) không? Số \(2^4\cdot3^3\) thì sao?
-
-**Đáp án:** Số thứ nhất là ước vì \(4\leq5\), \(1\leq2\), và số mũ của \(7\) ở số chia bằng \(0\). Số thứ hai không là ước vì số mũ \(3\) của thừa số nguyên tố \(3\) vượt quá \(2\).
-
-### Bài 6. Tạo số chính phương
-
-Cần nhân \(180\) với số nguyên dương nhỏ nhất nào để được số chính phương?
-
-**Lời giải:**
+**Bài 5 — Số lượng ước.** Tính số ước dương của \(360\), biết:
 
 \[
-180=2^2\cdot3^2\cdot5.
+360=2^3\cdot3^2\cdot5.
 \]
 
-Chỉ số mũ của \(5\) là lẻ, nên cần thêm một thừa số \(5\). Số cần tìm là \(5\), và \(180\cdot5=900=30^2\).
+**Bài 6 — GCD và LCM.** Tính \(\gcd(84,126)\) và \(\operatorname{lcm}(84,126)\) bằng phân tích thừa số nguyên tố.
 
-### Bài 7. Tìm lỗi trong thuật toán
+**Bài 7 — Chia hết.** Cho \(a=2^2\cdot3\cdot5\) và \(b=2^3\cdot3^2\cdot5\cdot7\). Xác định \(a\mid b\) hay không và giải thích bằng số mũ.
 
-Một hàm kiểm tra nguyên tố thử \(d=2,3,\ldots\) trong khi `d * d < n`. Nó kết luận `49` nguyên tố. Lỗi nằm ở đâu?
+**Bài 8 — Kiểm tra nguyên tố.** Dùng phép chia thử để xác định 101 có phải số nguyên tố không. Chỉ ra phạm vi số nguyên tố cần kiểm tra.
 
-**Đáp án:** Dấu `<` bỏ sót \(d=7\). Cần điều kiện bao gồm dấu bằng. Với kiểu số nguyên cố định và đầu vào dương, dùng `d <= n / d` còn tránh tràn ở tích `d * d`.
+**Bài 9 — Đồng dư.** Dùng tổng chữ số hoặc đồng dư để xác định 873 có chia hết cho 3 và 9 không.
 
-## 14. Các mốc cần nắm
+**Bài 10 — Sàng Eratosthenes.** Liệt kê các số nguyên tố không vượt quá 30 và mô tả những bội bị đánh dấu trong từng lượt của sàng.
 
-Số nguyên tố lớn hơn \(1\) và có đúng hai ước dương; hợp số lớn hơn \(1\) và tách được thành tích hai số nhỏ hơn chính nó, đều lớn hơn \(1\). Mọi số nguyên lớn hơn \(1\) có một phân tích nguyên tố duy nhất nếu bỏ qua thứ tự.
+**Bài 11 — Chứng minh Euclid.** Trình bày ý tưởng chứng minh có vô hạn số nguyên tố và giải thích vì sao số \(N=p_1p_2\cdots p_k+1\) không nhất thiết là nguyên tố.
 
-Giới hạn căn bậc hai xuất phát từ việc các ước đi thành cặp. Dạng phân tích theo số mũ biến chia hết thành so sánh từng tọa độ, gcd thành lấy số mũ nhỏ nhất, lcm thành lấy số mũ lớn nhất và đếm ước thành áp dụng quy tắc nhân. Khi đưa các lập luận vào chương trình, cần giữ đúng miền đầu vào, dấu bằng ở điều kiện dừng và giới hạn biểu diễn số nguyên.
+**Bài 12 — Ứng dụng chu kỳ.** Hai tác vụ lặp lại sau mỗi 20 phút và 30 phút. Sau bao lâu chúng cùng lặp lại lần đầu kể từ thời điểm bắt đầu?
+
+**Đáp án gợi ý:**
+
+1. 1 không phải nguyên tố cũng không phải hợp số; 2, 17 và 29 là nguyên tố; 9 và 21 là hợp số.
+2. Chọn ước dương nhỏ nhất lớn hơn 1 của \(n\). Nếu ước này là hợp số, nó có ước nhỏ hơn nhưng lớn hơn 1 cũng chia \(n\), mâu thuẫn. Do đó ước được chọn là nguyên tố.
+3. Không thể kết luận \(7\mid a\): chọn \(a=1\), khi đó \(7\mid7\cdot6\) nhưng \(7\nmid1\). Với \(5\mid6a\), vì \(5\nmid6\), bổ đề Euclid buộc \(5\mid a\).
+4. \(180=2^2\cdot3^2\cdot5\); \(504=2^3\cdot3^2\cdot7\); \(1001=7\cdot11\cdot13\).
+5. \(\tau(360)=(3+1)(2+1)(1+1)=24\).
+6. \(84=2^2\cdot3\cdot7\), \(126=2\cdot3^2\cdot7\). GCD \(=2\cdot3\cdot7=42\); LCM \(=2^2\cdot3^2\cdot7=252\).
+7. Có. Mỗi số mũ trong phân tích của \(a\) không vượt quá số mũ tương ứng của \(b\), nên \(a\mid b\).
+8. \(\sqrt{101}\approx10.05\). Chỉ cần thử 2, 3, 5 và 7. Không số nào chia hết 101, nên 101 là số nguyên tố.
+9. Tổng chữ số \(8+7+3=18\), chia hết cho 9 và 3. Do đó 873 chia hết cho cả 3 và 9.
+10. Các số nguyên tố là \(2,3,5,7,11,13,17,19,23,29\). Chọn lần lượt 2, 3 và 5 để đánh dấu bội bắt đầu từ bình phương; sau đó không còn số nguyên tố cần xét vì \(7>\sqrt{30}\).
+11. Giả sử có danh sách hữu hạn các số nguyên tố rồi cộng 1 vào tích của chúng. Một ước nguyên tố của số mới không thể là bất kỳ số nào trong danh sách vì chia cho mỗi số trong danh sách đều dư 1. Vì vậy danh sách không đầy đủ. Số mới có thể hợp số, nhưng vẫn có ước nguyên tố mới.
+12. \(\operatorname{lcm}(20,30)=60\) phút, tức 1 giờ.
+
+## 14. Kết luận học tập
+
+Số nguyên tố là số nguyên dương lớn hơn 1 có đúng hai ước dương; hợp số là số nguyên dương lớn hơn 1 có thêm ước khác 1 và chính nó; số 1 không thuộc hai loại. Bổ đề Euclid giải thích cách số nguyên tố chia một tích và là nền tảng để chứng minh tính duy nhất của phân tích thừa số.
+
+Định lý cơ bản của số học bảo đảm mọi số nguyên dương lớn hơn 1 có một phân tích duy nhất thành tích các lũy thừa nguyên tố. Từ phân tích đó, ta tính được số lượng ước, GCD, LCM và kiểm tra quan hệ chia hết. Phép chia thử và sàng Eratosthenes cung cấp các cách cơ bản để kiểm tra hoặc liệt kê số nguyên tố.
+
+Trong khoa học máy tính, các kiến thức này hỗ trợ số học modulo, xử lý số nguyên lớn, mật mã, rút gọn phân số và đồng bộ chu kỳ. Khi giải bài toán, hãy xác định rõ miền số đang xét, dùng định nghĩa chia hết, kiểm tra đủ các ước nguyên tố cần thiết và trình bày phân tích theo dạng chuẩn với số mũ.

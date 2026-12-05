@@ -1,651 +1,380 @@
 # So sánh lực lượng bằng đơn ánh và song ánh
 
-Với tập hữu hạn, ta có thể đếm số phần tử rồi so sánh hai con số. Với tập vô hạn, việc ghép các phần tử bằng hàm trở thành công cụ cơ bản: có thể đặt mỗi phần tử của tập này vào một vị trí riêng trong tập kia hay không, và có thể ghép đôi mà không bỏ sót bên nào hay không?
+Khi hai tập hợp đều hữu hạn, ta thường so sánh số phần tử bằng cách đếm. Nhưng với tập hợp lớn hoặc vô hạn, việc đếm trực tiếp không còn phù hợp. Ta cần một cách so sánh dựa trên việc ghép các phần tử của hai tập hợp với nhau.
 
-Hai loại hàm giữ vai trò chính là:
+Trong toán học, **đơn ánh** và **song ánh** cung cấp công cụ để so sánh lực lượng (cardinality) của các tập hợp. Một đơn ánh cho biết tập nguồn có thể được ghép vào tập đích mà không trùng đầu ra; một song ánh ghép mỗi phần tử của tập này với đúng một phần tử của tập kia và sử dụng hết cả hai tập. Các ý tưởng này giúp phân biệt kích thước của tập hữu hạn, tập vô hạn đếm được và tập vô hạn không đếm được.
 
-- **Đơn ánh:** giúp chứng minh một tập không có lực lượng lớn hơn tập kia.
-- **Song ánh:** giúp chứng minh hai tập có cùng lực lượng.
+## 1. Lực lượng của tập hợp
 
-Phương pháp này cũng làm rõ vì sao một tập vô hạn có thể cùng lực lượng với một tập con thực sự của nó.
+**Lực lượng** của một tập hợp \(A\), ký hiệu \(|A|\), mô tả số phần tử của tập hợp đó.
 
-## 1. Lực lượng và ý nghĩa của việc ghép đôi
+Với tập hữu hạn, lực lượng là một số nguyên không âm:
 
-Ký hiệu $|A|$ biểu diễn lực lượng của tập $A$.
+\[
+|\{a,b,c\}|=3,\qquad |\varnothing|=0
+\]
 
-Với tập hữu hạn, lực lượng chính là số phần tử. Chẳng hạn:
+Hai tập hữu hạn có cùng lực lượng khi chúng có cùng số phần tử. Tuy nhiên, khi tập hợp vô hạn, không thể xác định lực lượng bằng cách đếm đến phần tử cuối cùng, vì tập vô hạn không có phần tử cuối cùng theo cách đếm thông thường.
 
-$$
-|\{a,b,c\}|=3.
-$$
+Ta mở rộng khái niệm “cùng số phần tử” bằng **tương ứng một-một**: nếu có thể ghép từng phần tử của \(A\) với đúng một phần tử của \(B\), đồng thời không bỏ sót phần tử nào ở cả hai tập, thì hai tập có cùng lực lượng.
 
-Hai tập không cần có cùng phần tử để có cùng lực lượng. Ví dụ $\{1,2,3\}$ và $\{a,b,c\}$ có thể được ghép:
+## 2. Đơn ánh, toàn ánh và song ánh
 
-$$
-1\leftrightarrow a,
-\qquad2\leftrightarrow b,
-\qquad3\leftrightarrow c.
-$$
+Cho hai tập hợp \(A\) và \(B\), một hàm \(f:A\to B\) có thể có các tính chất sau.
 
-Ý tưởng ghép đôi này mở rộng sang tập vô hạn mà không cần kết thúc một quá trình đếm từng phần tử.
+### Đơn ánh
 
-Trong bài, quy ước:
+Hàm \(f\) là **đơn ánh** (injective) nếu:
 
-$$
-\mathbb N=\{0,1,2,\ldots\}.
-$$
+\[
+\forall a_1,a_2\in A,\quad
+f(a_1)=f(a_2)\Rightarrow a_1=a_2
+\]
 
-## 2. Đơn ánh biểu diễn không lớn hơn về lực lượng
+Nói cách khác, hai đầu vào khác nhau không thể có cùng đầu ra. Mỗi phần tử của \(A\) được ghép với một phần tử riêng biệt trong \(B\), nhưng có thể còn phần tử của \(B\) không được ghép tới.
 
-Ta viết:
+Ví dụ, hàm:
 
-$$
-|A|\le|B|
-$$
+\[
+f:\{1,2\}\to\{a,b,c\}
+\]
 
-khi tồn tại một đơn ánh:
+với \(f(1)=a\), \(f(2)=c\) là đơn ánh. Hai đầu ra khác nhau, nhưng phần tử \(b\) của tập đích không có phần tử nào ánh xạ đến.
 
-$$
-f:A\to B.
-$$
+### Toàn ánh
 
-Đơn ánh nghĩa là:
+Hàm \(f:A\to B\) là **toàn ánh** (surjective) nếu:
 
-$$
-f(x_1)=f(x_2)\rightarrow x_1=x_2.
-$$
+\[
+\forall b\in B,\quad \exists a\in A:\ f(a)=b
+\]
 
-Mỗi phần tử của $A$ được gán một vị trí riêng trong $B$. Không có hai phần tử phân biệt của $A$ phải dùng chung một vị trí.
+Mọi phần tử của \(B\) đều là đầu ra của ít nhất một phần tử trong \(A\). Một phần tử của \(B\) có thể nhận đầu vào từ nhiều phần tử khác nhau.
 
-Một số phần tử của $B$ có thể chưa được dùng. Điều đó không ảnh hưởng kết luận $|A|\le|B|$.
+Ví dụ, hàm \(g:\{1,2,3\}\to\{a,b\}\) với:
 
-### 2.1. Ví dụ hữu hạn
+\[
+g(1)=a,\quad g(2)=a,\quad g(3)=b
+\]
+
+là toàn ánh nhưng không đơn ánh, vì cả 1 và 2 đều được ánh xạ đến \(a\).
+
+### Song ánh
+
+Hàm \(f:A\to B\) là **song ánh** (bijective) nếu vừa đơn ánh vừa toàn ánh. Khi đó:
+
+- Mỗi phần tử của \(A\) được ghép với đúng một phần tử của \(B\).
+- Mỗi phần tử của \(B\) được ghép với đúng một phần tử của \(A\).
+
+Do đó, song ánh tạo ra một tương ứng một-một giữa hai tập hợp.
+
+Ví dụ, hàm \(h:\{1,2,3\}\to\{a,b,c\}\) với:
+
+\[
+h(1)=a,\quad h(2)=b,\quad h(3)=c
+\]
+
+là song ánh.
+
+| Tính chất | Đầu vào khác nhau có thể cùng đầu ra? | Có phần tử đích không được nhận? |
+|---|---|---|
+| Đơn ánh | Không | Có thể |
+| Toàn ánh | Có thể | Không |
+| Song ánh | Không | Không |
+
+## 3. So sánh lực lượng bằng đơn ánh
+
+Ta nói lực lượng của \(A\) **không lớn hơn** lực lượng của \(B\), ký hiệu:
+
+\[
+|A|\le |B|
+\]
+
+nếu tồn tại một đơn ánh từ \(A\) vào \(B\).
+
+Ý nghĩa: mỗi phần tử của \(A\) có thể được ghép với một phần tử riêng biệt của \(B\). Tập \(A\) có thể được đặt vào trong \(B\), dù có thể còn phần tử của \(B\) chưa được ghép.
+
+Ví dụ, có đơn ánh:
+
+\[
+f:\{1,2\}\to\{a,b,c\}
+\]
+
+với \(f(1)=a\), \(f(2)=b\). Vì vậy:
+
+\[
+|\{1,2\}|\le|\{a,b,c\}|
+\]
+
+và thực tế \(2<3\).
+
+Với tập hữu hạn, một đơn ánh từ \(A\) đến \(B\) bảo đảm \(|A|\le|B|\). Ngược lại, nếu \(|A|\le|B|\), ta có thể chọn đủ phần tử khác nhau của \(B\) để ghép với mọi phần tử của \(A\).
+
+### Toàn ánh cũng so sánh được tập hữu hạn
+
+Với hai tập hữu hạn, nếu tồn tại toàn ánh \(f:A\to B\), thì:
+
+\[
+|A|\ge|B|
+\]
+
+Vì mỗi phần tử của \(B\) phải được nhận ít nhất một lần, tập nguồn cần có ít nhất bằng số phần tử của tập đích. Nhiều phần tử nguồn có thể cùng ánh xạ đến một phần tử đích.
+
+Khi xử lý tập vô hạn, cách định nghĩa so sánh lực lượng thường dùng nhất là đơn ánh. Toàn ánh vẫn hữu ích, nhưng cần tránh suy luận chỉ dựa trên trực giác đếm của tập hữu hạn.
+
+## 4. So sánh lực lượng bằng song ánh
+
+Hai tập hợp \(A\) và \(B\) có **cùng lực lượng**, ký hiệu:
+
+\[
+|A|=|B|
+\]
+
+nếu tồn tại một song ánh:
+
+\[
+f:A\to B
+\]
+
+Song ánh ghép từng phần tử của \(A\) với đúng một phần tử của \(B\), không trùng và không bỏ sót. Vì thế, hai tập có cùng số phần tử theo nghĩa tổng quát, kể cả khi chúng vô hạn.
+
+### Ví dụ với hai tập hữu hạn
 
 Cho:
 
-$$
-A=\{a,b\},
-\qquad B=\{1,2,3\}.
-$$
+\[
+A=\{1,2,3\},\qquad B=\{x,y,z\}
+\]
 
-Định nghĩa:
+Hàm \(f:A\to B\) xác định bởi:
 
-$$
-f(a)=1,\qquad f(b)=2.
-$$
+\[
+f(1)=x,\quad f(2)=y,\quad f(3)=z
+\]
 
-Đây là đơn ánh, nên $|A|\le|B|$. Phần tử 3 chưa được dùng vẫn phù hợp với yêu cầu.
+là song ánh. Do đó \(|A|=|B|=3\).
 
-### 2.2. Tập con cho một đơn ánh tự nhiên
+### Song ánh và hàm ngược
 
-Nếu $A\subseteq B$, hàm bao hàm:
+Một hàm \(f:A\to B\) có hàm ngược \(f^{-1}:B\to A\) là một hàm toàn phần khi và chỉ khi \(f\) song ánh.
 
-$$
-i:A\to B,\qquad i(a)=a
-$$
+Nếu \(f\) song ánh, mỗi \(b\in B\) có đúng một \(a\in A\) sao cho \(f(a)=b\). Ta định nghĩa \(f^{-1}(b)=a\). Khi đó:
 
-là đơn ánh. Do đó:
+\[
+f^{-1}(f(a))=a,\qquad f(f^{-1}(b))=b
+\]
 
-$$
-A\subseteq B\rightarrow |A|\le|B|.
-$$
+Hàm ngược cho thấy song ánh không chỉ là một cách ghép phần tử mà còn cho phép đi ngược từ mỗi đầu ra về duy nhất đầu vào tương ứng.
 
-Nhưng bao hàm thực sự $A\subsetneq B$ chưa tự cho lực lượng nhỏ hơn nghiêm ngặt khi các tập vô hạn.
+## 5. Định lý Cantor–Bernstein–Schröder
 
-### 2.3. Hướng của hàm phải khớp với kết luận
+Với tập hữu hạn, nếu có đơn ánh từ \(A\) vào \(B\) và đơn ánh từ \(B\) vào \(A\), hai tập phải có cùng số phần tử. Kết quả này vẫn đúng với tập vô hạn và được phát biểu trong **định lý Cantor–Bernstein–Schröder**:
 
-Muốn chứng minh $|A|\le|B|$, cần đặt các phần tử của $A$ vào $B$, tức xây dựng đơn ánh **từ $A$ sang $B$**.
+> Nếu tồn tại đơn ánh \(f:A\to B\) và đơn ánh \(g:B\to A\), thì tồn tại một song ánh từ \(A\) đến \(B\).
 
-Đơn ánh theo chiều ngược chứng minh bất đẳng thức ngược. Ghi rõ miền và tập đích giúp tránh đảo hướng khi so sánh.
+Có thể viết:
 
-## 3. Song ánh biểu diễn cùng lực lượng
+\[
+|A|\le|B|\land|B|\le|A|
+\Rightarrow |A|=|B|
+\]
 
-Ta viết:
+Định lý rất hữu ích khi việc xây dựng trực tiếp một song ánh khó khăn, nhưng ta dễ tìm được hai phép nhúng đơn ánh theo hai chiều.
 
-$$
-|A|=|B|
-$$
+### Cách dùng định lý
 
-khi tồn tại một song ánh:
+Để chứng minh hai tập có cùng lực lượng:
 
-$$
-f:A\to B.
-$$
+1. Tìm một đơn ánh \(f:A\to B\).
+2. Tìm một đơn ánh \(g:B\to A\).
+3. Kiểm tra tính đơn ánh của cả hai hàm.
+4. Áp dụng định lý Cantor–Bernstein–Schröder để kết luận tồn tại song ánh.
 
-Song ánh vừa đơn ánh vừa toàn ánh:
+Định lý bảo đảm có song ánh, dù ta không nhất thiết phải viết tường minh công thức của song ánh đó.
 
-- Mỗi phần tử của $A$ có một đối tác riêng trong $B$.
-- Mọi phần tử của $B$ đều được ghép với một phần tử của $A$.
+## 6. Tập vô hạn và nghịch lý trực giác đếm
 
-Tương đương:
+Một tập \(A\) là **vô hạn** nếu nó không có số phần tử hữu hạn. Một tính chất đáng chú ý của tập vô hạn là có thể tồn tại song ánh giữa tập đó và một tập con thực sự của chính nó.
 
-$$
-\forall b\in B\;\exists!a\in A:\quad f(a)=b.
-$$
-
-Không cần tất cả các hàm từ $A$ sang $B$ đều song ánh. Chỉ cần tìm được **một** song ánh.
-
-Cũng không cần song ánh đó duy nhất. Có thể có nhiều cách ghép đôi cùng chứng minh một đẳng thức lực lượng.
-
-### Hai cách chứng minh một ứng viên là song ánh
-
-1. Chứng minh đơn ánh và toàn ánh riêng.
-2. Đưa ra hàm ngược và kiểm tra hai hợp thành là các hàm đồng nhất.
-
-Cách thứ hai thường thuận tiện khi công thức ghép và công thức khôi phục đều rõ ràng.
-
-## 4. Số tự nhiên và tập số chẵn có cùng lực lượng
+### Số tự nhiên và các số chẵn
 
 Đặt:
 
-$$
-E=\{0,2,4,6,\ldots\}.
-$$
+\[
+\mathbb{N}_0=\{0,1,2,3,\ldots\}
+\]
 
-Tập $E$ là tập con thực sự của $\mathbb N$. Xét:
+và tập số tự nhiên chẵn không âm:
 
-$$
-f:\mathbb N\to E,\qquad f(n)=2n.
-$$
+\[
+E=\{0,2,4,6,\ldots\}
+\]
 
-### 4.1. Đơn ánh
+Ta có \(E\subsetneq\mathbb{N}_0\), vì chẳng hạn \(1\notin E\). Tuy nhiên, xét hàm:
 
-Nếu $f(m)=f(n)$ thì $2m=2n$, nên $m=n$.
+\[
+f:\mathbb{N}_0\to E,\qquad f(n)=2n
+\]
 
-### 4.2. Toàn ánh lên E
+Hàm này đơn ánh vì:
 
-Lấy $e\in E$ tùy ý. Vì $e$ chẵn và không âm, có $n\in\mathbb N$ sao cho $e=2n$. Do đó $f(n)=e$.
+\[
+f(m)=f(n)\Rightarrow2m=2n\Rightarrow m=n
+\]
 
-Vậy $f$ song ánh và:
+Hàm cũng toàn ánh lên \(E\): mọi số chẵn không âm đều có dạng \(2n\) với \(n\in\mathbb{N}_0\). Do đó \(f\) là song ánh và:
 
-$$
-|\mathbb N|=|E|.
-$$
+\[
+|\mathbb{N}_0|=|E|
+\]
 
-Bảng ghép đôi có dạng:
+Điều này không xảy ra với tập hữu hạn không rỗng. Nó cho thấy trực giác “tập con thực sự phải có ít phần tử hơn” không áp dụng cho mọi tập vô hạn.
 
-| Số tự nhiên | Số chẵn tương ứng |
+## 7. Tập đếm được
+
+Một tập hợp được gọi là **đếm được** nếu nó hữu hạn hoặc có thể thiết lập một song ánh với \(\mathbb{N}_0\). Một tập vô hạn có song ánh với \(\mathbb{N}_0\) được gọi là **vô hạn đếm được**.
+
+Tương đương, một tập là nhiều nhất đếm được nếu có thể xây dựng một đơn ánh từ nó vào \(\mathbb{N}_0\).
+
+### Số nguyên là vô hạn đếm được
+
+Tập số nguyên:
+
+\[
+\mathbb{Z}=\{\ldots,-2,-1,0,1,2,\ldots\}
+\]
+
+có vẻ “dày” hơn \(\mathbb{N}_0\), vì chứa cả số âm. Tuy nhiên, ta có thể liệt kê các số nguyên theo thứ tự:
+
+\[
+0,-1,1,-2,2,-3,3,\ldots
+\]
+
+Một song ánh cụ thể \(f:\mathbb{Z}\to\mathbb{N}_0\) là:
+
+\[
+f(z)=
+\begin{cases}
+2z,&z\ge0\\
+-2z-1,&z<0
+\end{cases}
+\]
+
+Một vài giá trị:
+
+| \(z\) | \(f(z)\) |
 |---:|---:|
 | 0 | 0 |
+| -1 | 1 |
 | 1 | 2 |
+| -2 | 3 |
 | 2 | 4 |
+| -3 | 5 |
 | 3 | 6 |
-| $n$ | $2n$ |
 
-### 4.3. Vì sao không mâu thuẫn với bao hàm?
+Các số nguyên không âm được ánh xạ đến số chẵn; các số nguyên âm được ánh xạ đến số lẻ. Hai nhóm ảnh không giao nhau và cùng phủ hết \(\mathbb{N}_0\). Vì vậy \(f\) là song ánh và \(\mathbb{Z}\) cũng vô hạn đếm được.
 
-Bao hàm nói về phần tử nào nằm trong tập nào. Lực lượng nói về sự tồn tại của cách ghép đôi.
+### Tích của hai tập đếm được
 
-Trong tập hữu hạn, bỏ đi ít nhất một phần tử làm giảm lực lượng. Tập vô hạn có thể được ghép lại để vẫn dùng mỗi phần tử của hai phía đúng một lần.
+Tập các cặp số tự nhiên:
 
-Điều này không có nghĩa hai tập bằng nhau:
+\[
+\mathbb{N}_0\times\mathbb{N}_0
+\]
 
-$$
-E\ne\mathbb N,
-$$
+cũng là vô hạn đếm được. Có thể liệt kê các cặp theo đường chéo:
 
-vì chẳng hạn $1\in\mathbb N$ nhưng $1\notin E$. Chúng chỉ có cùng lực lượng.
+\[
+(0,0),(0,1),(1,0),(0,2),(1,1),(2,0),\ldots
+\]
 
-## 5. Một đơn ánh không toàn ánh chưa chứng minh nhỏ hơn nghiêm ngặt
+Mỗi cặp xuất hiện ở một đường chéo \(m+n=k\), và mỗi đường chéo chỉ có hữu hạn cặp. Liệt kê lần lượt theo \(k=0,1,2,\ldots\) sẽ đưa mọi cặp vào một danh sách có chỉ số tự nhiên.
 
-Xét cùng công thức:
+Ví dụ này cho thấy việc một tập có nhiều thành phần hoặc nhiều tọa độ không nhất thiết làm nó có lực lượng lớn hơn tập số tự nhiên.
 
-$$
-f:\mathbb N\to\mathbb N,\qquad f(n)=2n.
-$$
+## 8. Không phải mọi tập vô hạn đều có cùng lực lượng
 
-Hàm đơn ánh nhưng không toàn ánh vì bỏ sót các số lẻ. Tuy nhiên, miền và tập đích ở đây đều là $\mathbb N$, nên rõ ràng chúng có cùng lực lượng; hàm đồng nhất là một song ánh khác.
+Có những tập vô hạn không thể ghép song ánh với \(\mathbb{N}_0\). Tập như vậy được gọi là **không đếm được**.
 
-Vì vậy không thể lập luận:
+Một kết quả quan trọng là tập số thực trong đoạn \([0,1]\) không đếm được. Ý tưởng chứng minh đường chéo Cantor cho thấy không thể liệt kê hết các số thực trong đoạn này thành một danh sách \(x_0,x_1,x_2,\ldots\).
 
-> Đã tìm được một đơn ánh bỏ sót phần tử đích, nên lực lượng miền nhỏ hơn lực lượng đích.
+Giả sử có một danh sách đầy đủ và chọn một biểu diễn thập phân không kết thúc bằng vô hạn chữ số 9 cho mỗi số:
 
-Hàm đang xét có thể không dùng hết tập đích, trong khi một cách ghép khác dùng hết.
+\[
+x_0=0.d_{00}d_{01}d_{02}\ldots
+\]
 
-Để viết:
+\[
+x_1=0.d_{10}d_{11}d_{12}\ldots
+\]
 
-$$
-|A|<|B|,
-$$
+\[
+x_2=0.d_{20}d_{21}d_{22}\ldots
+\]
 
-cần chứng minh:
+\[
+\vdots
+\]
 
-1. Có một đơn ánh từ $A$ sang $B$.
-2. Không có song ánh nào từ $A$ sang $B$.
+Ta xây dựng một số \(y=0.c_0c_1c_2\ldots\) bằng cách chọn:
 
-Việc không tìm được song ánh trong vài lần thử không phải bằng chứng rằng không tồn tại song ánh.
-
-## 6. Ghép số nguyên với số tự nhiên
-
-Có thể ghép các số nguyên theo thứ tự:
-
-$$
-0,1,-1,2,-2,3,-3,\ldots
-$$
-
-Định nghĩa $e:\mathbb N\to\mathbb Z$:
-
-$$
-e(0)=0,
-$$
-
-$$
-e(2k-1)=k\quad(k\ge1),
-$$
-
-$$
-e(2k)=-k\quad(k\ge1).
-$$
-
-Bảng đầu:
-
-| $n$ | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| $e(n)$ | 0 | 1 | $-1$ | 2 | $-2$ | 3 | $-3$ |
-
-Mỗi số nguyên có đúng một vị trí:
-
-- 0 ở chỉ số 0.
-- Số dương $k$ ở chỉ số $2k-1$.
-- Số âm $-k$ ở chỉ số $2k$.
-
-Vậy $e$ song ánh và:
-
-$$
-|\mathbb Z|=|\mathbb N|.
-$$
-
-Một hàm ngược cụ thể là:
-
-$$
-e^{-1}(z)=
+\[
+c_n=
 \begin{cases}
-0,&z=0,\\
-2z-1,&z>0,\\
--2z,&z<0.
+1,&d_{nn}\ne1\\
+2,&d_{nn}=1
 \end{cases}
-$$
+\]
 
-Định nghĩa theo trường hợp đã bao phủ mọi số nguyên và cho đúng một chỉ số. Một danh sách gợi ý vài số đầu chưa đủ; công thức và lập luận bao phủ mới xác nhận song ánh.
+Số \(y\) thuộc \([0,1]\), nhưng khác \(x_n\) ở vị trí thập phân thứ \(n+1\) (với chỉ số danh sách bắt đầu từ 0). Vì vậy \(y\) khác mọi số trong danh sách, mâu thuẫn với giả sử danh sách chứa tất cả số thực trong \([0,1]\).
 
-## 7. Hai đơn ánh ngược chiều: định lý Cantor–Schröder–Bernstein
+Do đó \([0,1]\) không đếm được. Kết quả này cho thấy có nhiều mức lực lượng vô hạn khác nhau.
 
-Một công cụ quan trọng là:
+## 9. Cách chọn công cụ để so sánh hai tập
 
-> Nếu có đơn ánh $f:A\to B$ và đơn ánh $g:B\to A$, thì có một song ánh giữa $A$ và $B$.
+Khi cần so sánh lực lượng \(A\) và \(B\), có thể dùng trình tự:
 
-Do đó:
+1. **Xác định loại tập:** tập hữu hạn, vô hạn đếm được hay chưa biết.
+2. **Muốn chứng minh \(|A|\le|B|\):** xây dựng đơn ánh \(A\to B\).
+3. **Muốn chứng minh \(|A|=|B|\):** xây dựng song ánh \(A\to B\), hoặc tìm đơn ánh theo cả hai chiều rồi dùng định lý Cantor–Bernstein–Schröder.
+4. **Muốn bác bỏ một song ánh cụ thể:** tìm hai phần tử khác nhau có cùng ảnh, hoặc tìm phần tử đích không có tiền ảnh.
+5. **Muốn chứng minh một tập không đếm được:** chứng minh không tồn tại cách liệt kê đầy đủ, thường bằng lập luận đường chéo.
+6. **Kiểm tra miền và công thức:** bảo đảm hàm được xác định trên toàn bộ miền nguồn và ảnh nằm trong miền đích.
 
-$$
-|A|\le|B|\land|B|\le|A|
-\rightarrow |A|=|B|.
-$$
+Một công thức ánh xạ chỉ là ứng viên. Muốn dùng nó làm chứng minh, cần kiểm tra đúng các tính chất mà kết luận yêu cầu.
 
-Định lý cho phép chứng minh cùng lực lượng mà không phải đoán ngay công thức của một song ánh.
+## 10. Những lỗi thường gặp
 
-### 7.1. Hai đơn ánh không nhất thiết là hai hàm ngược
+- **Nhầm đơn ánh với song ánh:** đơn ánh không yêu cầu mọi phần tử đích phải được sử dụng.
+- **Nhầm toàn ánh với đơn ánh:** toàn ánh cho phép nhiều phần tử nguồn cùng ánh xạ đến một phần tử đích.
+- **Kết luận hai tập cùng lực lượng chỉ từ một đơn ánh:** một đơn ánh chỉ chứng minh chiều \(|A|\le|B|\).
+- **Đếm phần tử theo trực giác với tập vô hạn:** tập con thực sự của một tập vô hạn vẫn có thể có cùng lực lượng với tập ban đầu.
+- **Quên kiểm tra toàn ánh:** công thức có thể đơn ánh nhưng bỏ sót phần tử của miền đích.
+- **Quên kiểm tra đơn ánh:** mọi phần tử đích có thể đạt tới nhưng một số được nhận từ nhiều đầu vào.
+- **Nhầm miền đích với tập giá trị:** để chứng minh toàn ánh, phải chứng minh tập giá trị bằng toàn bộ miền đích.
+- **Dùng liệt kê một đoạn hữu hạn để chứng minh đếm được:** cần một cách liệt kê bao phủ mọi phần tử, không chỉ các phần tử đầu.
+- **Dùng định lý Cantor–Bernstein mà thiếu một chiều đơn ánh:** phải có đơn ánh theo cả hai hướng.
 
-Không được tự kết luận $g=f^{-1}$. Hai đơn ánh chỉ cho thấy mỗi tập đặt được vào tập kia mà không gộp phần tử. Định lý bảo đảm tồn tại một cách ghép song ánh, có thể khác cả $f$ lẫn $g$.
+## 11. Tự kiểm tra
 
-### 7.2. Ý tưởng xây dựng song ánh
+**Bài 1.** Hàm \(f:\{1,2\}\to\{a,b,c\}\) với \(f(1)=a\), \(f(2)=c\) có tính chất gì?
 
-Giả sử đã có hai đơn ánh như trên. Đặt:
+Hàm là đơn ánh nhưng không toàn ánh, vì \(a,c\) có tiền ảnh còn \(b\) không có.
 
-$$
-A_0=A\setminus g(B),
-$$
+**Bài 2.** Hàm \(g:\{1,2,3\}\to\{a,b\}\) với \(g(1)=a\), \(g(2)=a\), \(g(3)=b\) có tính chất gì?
 
-$$
-A_{n+1}=g(f(A_n)),
-$$
+Hàm là toàn ánh nhưng không đơn ánh, vì mọi phần tử đích đều được nhận nhưng 1 và 2 có cùng ảnh.
 
-và:
+**Bài 3.** Vì sao \(n\mapsto2n\) chứng minh \(\mathbb{N}_0\) và tập số chẵn không âm có cùng lực lượng?
 
-$$
-C=\bigcup_{n\ge0}A_n.
-$$
+Vì hàm này đơn ánh và toàn ánh lên tập số chẵn không âm: mỗi \(n\) cho một số chẵn riêng, và mọi số chẵn không âm đều có dạng \(2n\).
 
-Ở đây $f(A_n)$ và $g(B)$ là ảnh của các tập tương ứng.
+**Bài 4.** Muốn chứng minh \(|A|=|B|\) bằng định lý Cantor–Bernstein–Schröder, cần xây dựng những gì?
 
-Định nghĩa $h:A\to B$:
+Cần một đơn ánh từ \(A\) đến \(B\) và một đơn ánh từ \(B\) đến \(A\). Định lý bảo đảm tồn tại song ánh giữa hai tập.
 
-$$
-h(a)=
-\begin{cases}
-f(a),&a\in C,\\
-g^{-1}(a),&a\notin C.
-\end{cases}
-$$
+**Bài 5.** Vì sao một danh sách vô hạn \(x_0,x_1,\ldots\) vẫn có thể bỏ sót số thực trong \([0,1]\)?
 
-Ký hiệu $g^{-1}(a)$ ở nhánh thứ hai là phần tử duy nhất của $B$ được $g$ đưa tới $a$. Nó có nghĩa vì:
+Vì lập luận đường chéo có thể tạo ra một số \(y\) khác \(x_n\) ở vị trí thập phân thứ \(n+1\) với mọi \(n\ge0\). Do đó \(y\) không nằm ở bất kỳ vị trí nào trong danh sách.
 
-- $a\notin C$ nên $a\notin A_0$, do đó $a\in g(B)$.
-- $g$ đơn ánh nên đầu vào đó duy nhất.
-
-### 7.3. Vì sao h đơn ánh?
-
-Trong phần $C$, hàm $h$ dùng đơn ánh $f$. Trong phần ngoài $C$, nó dùng phép đảo của đơn ánh $g$ trên ảnh, nên cũng không gộp hai đầu vào.
-
-Hai phần cũng không thể va chạm nhau. Nếu $a\in C$, $b\notin C$ mà:
-
-$$
-f(a)=g^{-1}(b),
-$$
-
-thì $b=g(f(a))$. Nhưng $a$ thuộc một $A_n$, nên $g(f(a))\in A_{n+1}\subseteq C$, trái với $b\notin C$.
-
-Vậy $h$ đơn ánh.
-
-### 7.4. Vì sao h toàn ánh?
-
-Lấy $b\in B$ tùy ý.
-
-- Nếu $g(b)\notin C$, nhánh thứ hai cho $h(g(b))=b$.
-- Nếu $g(b)\in C$, nó không thuộc $A_0$ vì nằm trong $g(B)$. Do đó nó thuộc một $A_{n+1}=g(f(A_n))$. Có $a\in A_n$ với $g(b)=g(f(a))$. Tính đơn ánh của $g$ cho $b=f(a)=h(a)$.
-
-Mọi phần tử của $B$ đều được đạt tới. Vậy $h$ song ánh.
-
-Phần xây dựng này giải thích vì sao hai chiều đơn ánh đủ cho kết luận, dù hai hàm ban đầu không trực tiếp là nghịch đảo của nhau.
-
-## 8. Ví dụ dùng hai đơn ánh: cặp số tự nhiên
-
-Ta chứng minh:
-
-$$
-|\mathbb N\times\mathbb N|=|\mathbb N|.
-$$
-
-### 8.1. Đơn ánh từ số tự nhiên vào các cặp
-
-Đặt:
-
-$$
-i:\mathbb N\to\mathbb N\times\mathbb N,
-\qquad i(n)=(n,0).
-$$
-
-Nếu $(m,0)=(n,0)$ thì $m=n$, nên $i$ đơn ánh.
-
-### 8.2. Đơn ánh từ các cặp vào số tự nhiên
-
-Đặt:
-
-$$
-j(m,n)=2^m(2n+1).
-$$
-
-Giá trị là một số tự nhiên dương, nên thuộc $\mathbb N$.
-
-Giả sử:
-
-$$
-2^m(2n+1)=2^p(2q+1).
-$$
-
-Nếu $m<p$, chia cho $2^m$ sẽ cho một số lẻ bằng một số chẵn, điều không thể. Trường hợp $p<m$ cũng không thể. Do đó $m=p$.
-
-Khử $2^m$ được $2n+1=2q+1$, nên $n=q$. Vậy $j$ đơn ánh.
-
-### 8.3. Kết luận
-
-Có đơn ánh theo cả hai chiều. Theo Cantor–Schröder–Bernstein:
-
-$$
-|\mathbb N\times\mathbb N|=|\mathbb N|.
-$$
-
-Hàm $j$ không dùng đầu ra 0, nhưng không cần toàn ánh để áp dụng phương pháp hai đơn ánh. Định lý cung cấp kết luận về sự tồn tại của một song ánh khác.
-
-## 9. Cùng lực lượng không có nghĩa cùng độ dài hình học
-
-Có một song ánh giữa $\mathbb R$ và khoảng $(-1,1)$:
-
-$$
-h:\mathbb R\to(-1,1),
-\qquad h(x)=\frac{x}{1+|x|}.
-$$
-
-Ta có:
-
-$$
-|h(x)|=\frac{|x|}{1+|x|}<1,
-$$
-
-nên đầu ra thật sự nằm trong khoảng.
-
-Ứng viên ngược là:
-
-$$
-k:(-1,1)\to\mathbb R,
-\qquad k(y)=\frac{y}{1-|y|}.
-$$
-
-Mẫu số dương vì $|y|<1$.
-
-Kiểm tra:
-
-$$
-k(h(x))
-=\frac{x/(1+|x|)}{1-|x|/(1+|x|)}
-=x,
-$$
-
-và:
-
-$$
-h(k(y))
-=\frac{y/(1-|y|)}{1+|y|/(1-|y|)}
-=y.
-$$
-
-Vậy hai hàm ngược nhau và:
-
-$$
-|\mathbb R|=|(-1,1)|.
-$$
-
-Khoảng bị chặn và toàn bộ trục số có cùng lực lượng. Điều đó không khẳng định chúng có cùng độ dài hoặc cùng các tính chất hình học. Lực lượng chỉ đo khả năng ghép đôi phần tử theo song ánh.
-
-## 10. Chứng minh lực lượng nhỏ hơn: ví dụ tập lũy thừa
-
-Với mọi tập $A$, ta có:
-
-$$
-|A|<|\mathcal P(A)|,
-$$
-
-trong đó $\mathcal P(A)$ là tập mọi tập con của $A$.
-
-Cần làm đủ hai phần.
-
-### 10.1. Có đơn ánh từ A vào tập lũy thừa
-
-Đặt:
-
-$$
-s:A\to\mathcal P(A),\qquad s(a)=\{a\}.
-$$
-
-Nếu $\{a\}=\{b\}$ thì $a=b$, nên $s$ đơn ánh. Vậy:
-
-$$
-|A|\le|\mathcal P(A)|.
-$$
-
-### 10.2. Không có toàn ánh từ A lên tập lũy thừa
-
-Giả sử có toàn ánh:
-
-$$
-f:A\to\mathcal P(A).
-$$
-
-Xây dựng tập:
-
-$$
-D=\{a\in A\mid a\notin f(a)\}.
-$$
-
-Vì $D\subseteq A$, ta có $D\in\mathcal P(A)$. Tính toàn ánh cho một $d\in A$ sao cho $f(d)=D$.
-
-Theo định nghĩa của $D$:
-
-$$
-d\in D
-\quad\leftrightarrow\quad
-d\notin f(d)
-\quad\leftrightarrow\quad
-d\notin D.
-$$
-
-Mâu thuẫn. Vậy không có toàn ánh như giả sử, và đặc biệt không có song ánh từ $A$ lên $\mathcal P(A)$.
-
-Kết hợp với đơn ánh đã xây dựng, suy ra bất đẳng thức nghiêm ngặt.
-
-Lập luận này áp dụng cả với tập vô hạn. Nó cho thấy không phải mọi tập vô hạn đều có cùng lực lượng.
-
-## 11. Các quy tắc so sánh cơ bản
-
-### 11.1. Phản xạ
-
-Hàm đồng nhất là song ánh, nên:
-
-$$
-|A|=|A|.
-$$
-
-### 11.2. Đối xứng của cùng lực lượng
-
-Nếu $f:A\to B$ song ánh, hàm ngược $f^{-1}:B\to A$ cũng song ánh. Vì vậy:
-
-$$
-|A|=|B|\rightarrow |B|=|A|.
-$$
-
-### 11.3. Bắc cầu qua hợp thành
-
-Nếu $f:A\to B$ và $g:B\to C$ đều đơn ánh thì $g\circ f$ đơn ánh. Do đó:
-
-$$
-|A|\le|B|\land|B|\le|C|
-\rightarrow |A|\le|C|.
-$$
-
-Nếu cả hai là song ánh, hợp thành cũng song ánh, cho tính bắc cầu của đẳng thức lực lượng.
-
-### 11.4. Hai chiều không lớn hơn cho cùng lực lượng
-
-Theo Cantor–Schröder–Bernstein:
-
-$$
-|A|\le|B|\land|B|\le|A|
-\rightarrow |A|=|B|.
-$$
-
-Vì vậy, khi đã có đơn ánh $A\to B$, muốn chứng minh nhỏ hơn nghiêm ngặt cũng có thể loại khả năng tồn tại đơn ánh $B\to A$.
-
-Mỗi cách loại khả năng cần một lập luận tổng quát, không phải chỉ thử một vài công thức không thành công.
-
-## 12. Trường hợp hữu hạn và ý nghĩa trong mã hóa
-
-Nếu $A,B$ hữu hạn, có $m,n$ phần tử tương ứng, thì:
-
-$$
-|A|\le|B|\leftrightarrow m\le n,
-$$
-
-và:
-
-$$
-|A|=|B|\leftrightarrow m=n.
-$$
-
-Nếu $m\le n$, liệt kê $A=\{a_1,\ldots,a_m\}$, $B=\{b_1,\ldots,b_n\}$ và gán $a_i\mapsto b_i$ tạo một đơn ánh.
-
-Nếu $m>n$, nguyên lý chuồng bồ câu ngăn một đơn ánh vì phải có hai đầu vào dùng chung một phần tử đích.
-
-### 12.1. Không gian mã cần đủ lớn
-
-Có $2^k$ chuỗi bit độ dài đúng $k$. Nếu muốn mã hóa phân biệt mọi đối tượng của một tập hữu hạn $A$ bằng các mã đó, cần:
-
-$$
-|A|\le2^k.
-$$
-
-Nếu số đối tượng lớn hơn số mã, không thể có mã hóa đơn ánh trên toàn tập.
-
-Ngược lại, số mã đủ lớn mới là điều kiện về khả năng chứa. Một phép mã hóa cụ thể vẫn phải được kiểm tra để bảo đảm không tạo va chạm.
-
-### 12.2. Song ánh toán học chưa nói chi phí tính toán
-
-Một chứng minh tồn tại song ánh xác lập cùng lực lượng. Nó chưa tự cho một cách mã hóa nhanh, một công thức dễ tính hoặc một cài đặt dùng ít bộ nhớ.
-
-Để dùng cách ghép trong chương trình, cần thêm biểu diễn, thuật toán và phân tích chi phí phù hợp.
-
-### 12.3. Tập rỗng
-
-Có một đơn ánh rỗng từ $\varnothing$ vào mọi tập $B$, nên:
-
-$$
-0=|\varnothing|\le|B|.
-$$
-
-Nếu $B\ne\varnothing$, không có song ánh từ $\varnothing$ lên $B$. Nếu cả hai tập rỗng, hàm rỗng là song ánh.
-
-## 13. Những lỗi thường gặp
-
-| Lỗi | Vấn đề | Cách sửa |
-|---|---|---|
-| Tập con thực sự thì luôn có lực lượng nhỏ hơn | Sai với tập vô hạn | Kiểm tra sự tồn tại của song ánh |
-| Có đơn ánh không toàn ánh thì hai lực lượng khác nhau | Có thể còn một song ánh khác | Phải loại mọi song ánh để chứng minh nhỏ hơn |
-| Đặt sai hướng của đơn ánh | Chứng minh bất đẳng thức ngược | Ghi rõ miền và tập đích trước khi xây dựng |
-| Có hai đơn ánh rồi coi chúng là nghịch đảo | Định lý chỉ bảo đảm tồn tại song ánh | Dùng Cantor–Schröder–Bernstein đúng nội dung |
-| Có một công thức nhưng không kiểm tra miền | Giá trị có thể ra ngoài tập đích | Kiểm tra tính xác định trước khi chứng minh đơn ánh |
-| Chỉ viết vài cặp đầu của một danh sách | Chưa bao phủ toàn bộ tập vô hạn | Đưa công thức hoặc quy tắc và chứng minh không sót, không trùng |
-| Không tìm thấy song ánh rồi kết luận không tồn tại | Thất bại tìm kiếm chưa phải chứng minh | Dùng phản chứng hoặc một định lý loại trừ |
-| Đồng nhất lực lượng với độ dài hoặc diện tích | Các khái niệm đo khác nhau | Dùng định nghĩa qua ghép đôi phần tử |
-
-## 14. Bài tập tự kiểm tra
-
-### Bài 1: Số tự nhiên dương
-
-Chứng minh $\mathbb N$ và $\{1,2,3,\ldots\}$ có cùng lực lượng.
-
-**Gợi ý đáp án:** dùng song ánh $f(n)=n+1$, với hàm ngược $g(m)=m-1$ trên số nguyên dương.
-
-### Bài 2: Bội không âm của 3
-
-Chứng minh $\{0,3,6,9,\ldots\}$ có cùng lực lượng với $\mathbb N$.
-
-**Gợi ý đáp án:** dùng $f(n)=3n$. Hai đầu ra bằng nhau suy ra hai đầu vào bằng nhau; mọi bội không âm của 3 đều có dạng $3n$.
-
-### Bài 3: Một suy luận sai
-
-Một người dùng $f(n)=n+1$ từ $\mathbb N$ sang $\mathbb N$, thấy bỏ sót 0 rồi kết luận $|\mathbb N|<|\mathbb N|$. Sai ở đâu?
-
-**Gợi ý đáp án:** một đơn ánh không toàn ánh không loại trừ song ánh khác. Hàm đồng nhất là song ánh từ $\mathbb N$ tới chính nó.
-
-### Bài 4: Hai chiều đơn ánh
-
-Để chứng minh $|A|=|B|$, bạn đã có đơn ánh $A\to B$ và đơn ánh $B\to A$. Còn phải đoán trực tiếp một song ánh không?
-
-**Gợi ý đáp án:** có thể áp dụng Cantor–Schröder–Bernstein để kết luận tồn tại song ánh. Không được tự coi hai đơn ánh đã có là hàm ngược của nhau.
-
-### Bài 5: Khả năng chứa của mã
-
-Có 300 đối tượng phân biệt, mỗi đối tượng cần một mã nhị phân dài đúng 8 bit. Có thể gán mã đơn ánh không?
-
-**Gợi ý đáp án:** không. Chỉ có $2^8=256$ mã, ít hơn 300 đối tượng. Cần một không gian mã lớn hơn để có khả năng gán phân biệt mọi đối tượng.
-
-## 15. Quy trình chọn cách so sánh lực lượng
-
-Có thể thực hiện theo thứ tự:
-
-1. Ghi chính xác hai tập và kết luận cần chứng minh: không lớn hơn, cùng lực lượng hay nhỏ hơn.
-2. Với “không lớn hơn”, tìm đơn ánh đúng hướng.
-3. Với “cùng lực lượng”, tìm song ánh trực tiếp hoặc hai đơn ánh ngược chiều.
-4. Kiểm tra miền, tính đơn ánh và tính phủ hết nếu cần.
-5. Với “nhỏ hơn”, bổ sung bằng chứng không thể có song ánh.
-6. Phân biệt bao hàm tập hợp, lực lượng và các đại lượng hình học hoặc chi phí tính toán.
-
-Đơn ánh và song ánh biến việc so sánh số phần tử thành một bài toán xây dựng hàm. Chúng giữ nguyên trực giác ghép đôi của tập hữu hạn, đồng thời cho phép lý giải những hiện tượng của tập vô hạn mà cách đếm thông thường chưa mô tả được.
+Đơn ánh giúp chứng minh một tập có thể được ghép vào tập khác; song ánh xác nhận hai tập có cùng lực lượng. Khi làm việc với tập vô hạn, các ánh xạ này thay thế cách đếm trực tiếp và cho phép phân biệt những mức vô hạn khác nhau bằng lập luận toán học chặt chẽ.

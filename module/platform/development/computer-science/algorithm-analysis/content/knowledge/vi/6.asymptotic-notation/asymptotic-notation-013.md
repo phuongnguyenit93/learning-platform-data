@@ -1,283 +1,435 @@
 # Vì sao Big O không đồng nghĩa với trường hợp xấu nhất
 
-Khi đọc một phân tích thuật toán, ta thường gặp câu “thuật toán có độ phức tạp \(O(n^2)\) trong trường hợp xấu nhất”. Cách nói này dễ khiến người học nghĩ rằng Big O chính là ký hiệu của trường hợp xấu nhất. Thực ra, hai khái niệm trả lời hai câu hỏi khác nhau:
+Trong tài liệu thuật toán, ta thường đọc những câu như “tìm kiếm tuyến tính có độ phức tạp \(O(n)\)” hoặc “sắp xếp chèn có độ phức tạp \(O(n^2)\)”. Nhiều người hiểu ngay rằng Big O chính là thời gian chạy ở trường hợp xấu nhất. Cách hiểu đó không chính xác về mặt toán học. **Big O mô tả một cận trên tiệm cận của một hàm; trường hợp tốt nhất, trung bình hay xấu nhất cho biết hàm chi phí được tạo ra bằng cách nào từ các đầu vào.** Hai khái niệm trả lời hai câu hỏi khác nhau.
 
-- **Trường hợp xấu nhất (worst case)** cho biết ta chọn hàm chi phí nào: chi phí lớn nhất trong tất cả đầu vào hợp lệ có cùng kích thước.
-- **Big O** mô tả một quan hệ cận trên tiệm cận của hàm chi phí đã chọn.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ta dùng ký pháp tiệm cận để mô tả thời gian, bộ nhớ, số phép toán và các tài nguyên khác khi kích thước đầu vào tăng. Muốn đọc đúng một kết luận như \(O(n\log n)\), cần biết hàm nào đang được chặn: hàm chi phí tốt nhất, xấu nhất, trung bình hay kỳ vọng. Bài học này tách riêng hai trục đó, giải thích cách xây dựng từng hàm và đưa ra cách viết kết luận rõ ràng khi phân tích hoặc so sánh thuật toán.
 
-Vì vậy, ta có thể dùng Big O để mô tả hàm chi phí trường hợp tốt nhất, xấu nhất, trung bình hoặc kỳ vọng. Muốn hiểu một kết luận như \(O(n^2)\), trước tiên phải biết hàm nào đang được phân tích.
+## 1. Hai câu hỏi độc lập trong phân tích độ phức tạp
 
-## 1. Hai câu hỏi cần tách biệt
+Khi phân tích một thuật toán, ta cần trả lời hai câu hỏi:
 
-Giả sử \(A\) là một thuật toán và \(x\) là một đầu vào hợp lệ. Gọi:
+1. **Đang xét loại trường hợp nào?** Đầu vào thuận lợi nhất, bất lợi nhất, trung bình theo một phân phối, hay kỳ vọng theo tính ngẫu nhiên?
+2. **Ta đang mô tả hàm chi phí bằng cận tiệm cận nào?** Cận trên \(O\), cận dưới \(\Omega\), cận chặt \(\Theta\), hay các quan hệ nghiêm ngặt \(o,\omega\)?
 
-\[
-C_A(x)=\text{chi phí khi chạy thuật toán }A\text{ trên đầu vào }x.
-\]
+Đây là hai trục độc lập. Trường hợp xấu nhất có thể là \(O(n^2)\), \(\Theta(n^2)\) hoặc thậm chí chỉ có một cận trên \(O(n^3)\) nếu ta chưa chứng minh được cận chặt. Trường hợp tốt nhất cũng có thể được mô tả bằng \(O\), \(\Omega\) hoặc \(\Theta\). Không có ký hiệu nào trong \(O,\Omega,\Theta,o,\omega\) tự nó chọn trường hợp tốt nhất hay xấu nhất.
 
-Chi phí có thể là số phép toán, số phép so sánh, thời gian chạy trong một mô hình, số lần truy cập bộ nhớ hoặc một đại lượng khác. Ta phải xác định đại lượng đang đếm trước khi phân tích.
+Ví dụ, nếu một thuật toán có thời gian xấu nhất \(\Theta(n^2)\), thì phát biểu “thời gian xấu nhất là \(O(n^2)\)” đúng. Nhưng \(O(n^2)\) là cách nêu cận trên cho hàm thời gian xấu nhất; cụm “xấu nhất” đến từ hàm đang xét, không đến từ ký hiệu \(O\).
 
-Với mỗi kích thước \(n\), gọi \(I_n\) là tập các đầu vào hợp lệ có kích thước \(n\). Từ hàm chi phí theo từng đầu vào, ta có thể định nghĩa nhiều hàm khác nhau:
+## 2. Từ từng đầu vào đến hàm chi phí
 
-**Trường hợp tốt nhất:**
+Gọi \(\mathcal I_n\) là tập các đầu vào hợp lệ có kích thước \(n\). Với thuật toán \(A\), ký hiệu:
 
 \[
-T_{\mathrm{best}}(n)=\min_{x\in I_n} C_A(x).
+C_A(x)
 \]
 
-Đây là chi phí nhỏ nhất mà thuật toán có thể đạt trên một đầu vào kích thước \(n\).
+là chi phí thực hiện thuật toán trên một đầu vào cụ thể \(x\). Chi phí có thể là số phép toán, số lần so sánh, số byte bộ nhớ cực đại, số lần truyền khối I/O hoặc một đại lượng khác. Cần xác định đơn vị trước khi phân tích.
 
-**Trường hợp xấu nhất:**
+Vì các đầu vào cùng kích thước \(n\) có thể khác nhau, \(C_A(x)\) không nhất thiết có cùng giá trị cho mọi \(x\in\mathcal I_n\). Ta có thể tạo ra các hàm theo \(n\) bằng những cách khác nhau.
+
+### 2.1. Trường hợp tốt nhất
+
+Chi phí tốt nhất là chi phí nhỏ nhất trong các đầu vào có kích thước \(n\):
 
 \[
-T_{\mathrm{worst}}(n)=\max_{x\in I_n} C_A(x).
+T_{\mathrm{best}}(n)
+=\min_{x\in\mathcal I_n} C_A(x).
 \]
 
-Đây là chi phí lớn nhất trên mọi đầu vào hợp lệ có kích thước \(n\). Nó cung cấp một bảo đảm về chi phí cho mọi đầu vào thuộc miền đang xét.
+Hàm này trả lời: trong những đầu vào hợp lệ có cùng kích thước, thuật toán có thể chạy nhanh đến mức nào? Nó mô tả tình huống thuận lợi nhất.
 
-**Trường hợp trung bình:**
+### 2.2. Trường hợp xấu nhất
 
-Nếu có một phân phối xác suất \(p(x)\) trên các đầu vào kích thước \(n\), chi phí trung bình là:
+Chi phí xấu nhất là chi phí lớn nhất trong các đầu vào có kích thước \(n\):
 
 \[
-T_{\mathrm{avg}}(n)=
-\sum_{x\in I_n}p(x)C_A(x).
+T_{\mathrm{worst}}(n)
+=\max_{x\in\mathcal I_n} C_A(x).
 \]
 
-Trường hợp trung bình phụ thuộc vào phân phối đã chọn. Nếu chưa nói rõ đầu vào được lấy theo phân phối nào, cụm từ “trường hợp trung bình” chưa xác định đầy đủ một hàm chi phí.
+Hàm này trả lời: với một đầu vào có kích thước \(n\), ta cần dự trù tối đa bao nhiêu chi phí? Đây là lựa chọn phổ biến khi muốn có bảo đảm cho mọi đầu vào hợp lệ.
 
-Ba hàm trên đều xuất phát từ cùng một thuật toán, nhưng chúng tổng hợp chi phí theo những cách khác nhau. Big O chỉ được áp dụng sau khi ta xác định hàm cần phân tích.
+### 2.3. Trường hợp trung bình
 
-## 2. Big O là quan hệ cận trên tiệm cận
+Nếu có một phân phối xác suất \(D_n\) trên các đầu vào kích thước \(n\), chi phí trung bình là:
 
-Cho hai hàm không âm \(f(n)\) và \(g(n)\), trong đó \(g(n)>0\) khi \(n\) đủ lớn. Ta nói:
+\[
+T_{\mathrm{avg}}(n)
+=\mathbb E_{X\sim D_n}[C_A(X)].
+\]
+
+Với tập đầu vào hữu hạn và xác suất \(p_x\), biểu thức này là:
+
+\[
+T_{\mathrm{avg}}(n)
+=\sum_{x\in\mathcal I_n}p_x C_A(x),
+\qquad
+\sum_{x\in\mathcal I_n}p_x=1.
+\]
+
+Không có một giá trị “trung bình” duy nhất nếu chưa nói rõ phân phối đầu vào. Trung bình trên các hoán vị đồng xác suất có thể khác trung bình trên dữ liệu gần như đã sắp xếp. Khi dùng thuật ngữ average-case, cần công bố giả định về phân phối hoặc mô hình sinh dữ liệu.
+
+## 3. Big O là cận trên tiệm cận
+
+Cho hai hàm \(f(n)\) và \(g(n)\), với \(g(n)>0\) từ một chỉ số đủ lớn. Ta nói:
 
 \[
 f(n)=O(g(n))
 \]
 
-nếu tồn tại hằng số \(c>0\) và ngưỡng \(n_0\) sao cho:
+nếu tồn tại các hằng số \(c>0\) và \(n_0\) sao cho:
 
 \[
 0\le f(n)\le c\,g(n)
 \qquad\text{với mọi }n\ge n_0.
 \]
 
-Nói cách khác, từ một kích thước đầu vào đủ lớn, \(f(n)\) không vượt quá \(g(n)\) nhân với một hằng số cố định.
+Nói cách khác, từ một kích thước đủ lớn, \(g(n)\) nhân với một hệ số hằng số là cận trên của \(f(n)\). Hằng số \(c\) và ngưỡng \(n_0\) không cần áp dụng cho mọi giá trị nhỏ của \(n\).
 
-Định nghĩa này không nhắc đến đầu vào tốt nhất, xấu nhất hay trung bình. Nó chỉ xét quan hệ giữa hai hàm. Do đó, có thể viết:
-
-\[
-T_{\mathrm{worst}}(n)=O(g(n)),
-\]
-
-hoặc:
+Định nghĩa này không chứa phép lấy min, max hay kỳ vọng trên đầu vào. Nó chỉ nói về quan hệ giữa hai hàm. Vì vậy, ta có thể áp dụng Big O cho bất kỳ hàm chi phí nào đã xác định, chẳng hạn:
 
 \[
 T_{\mathrm{best}}(n)=O(g(n)),
 \]
 
-hoặc:
+\[
+T_{\mathrm{worst}}(n)=O(g(n)),
+\]
 
 \[
 T_{\mathrm{avg}}(n)=O(g(n)).
 \]
 
-Mỗi biểu thức đều hợp lệ nếu hàm ở vế trái thỏa định nghĩa cận trên.
+Mỗi dòng là một phát biểu khác nhau vì hàm ở vế trái khác nhau, dù cùng sử dụng ký hiệu \(O\).
 
-Trong nhiều giáo trình, người viết mặc định phân tích hàm chi phí trường hợp xấu nhất nếu không nói thêm. Đó là một quy ước trình bày phổ biến, không phải ý nghĩa nằm trong ký hiệu \(O\). Khi đề bài hoặc tài liệu không nêu rõ quy ước, cần tìm phần định nghĩa hàm chi phí thay vì tự suy ra từ Big O.
+### 3.1. Big O không nhất thiết là cận chặt
 
-### Big O không nhất thiết là cận chặt
-
-Big O chỉ yêu cầu một cận trên. Nó không yêu cầu hàm phải tăng cùng bậc với \(g(n)\).
-
-Ví dụ:
+Nếu \(f(n)=\Theta(n)\), thì cũng đúng khi nói:
 
 \[
-f(n)=n.
+f(n)=O(n),\qquad f(n)=O(n^2),\qquad f(n)=O(n^3).
 \]
 
-Ta có \(n\le n^2\) với mọi \(n\ge1\), nên:
+Các cận \(O(n^2)\) và \(O(n^3)\) đúng nhưng lỏng hơn. Do đó, khi muốn nói hàm tăng đúng theo bậc \(n\), ta thường dùng \(\Theta(n)\), vì ký hiệu này cho cả cận trên lẫn cận dưới.
 
-\[
-n=O(n^2).
-\]
+Big O không có nghĩa là “bằng đúng” hàm được viết bên trong. Chẳng hạn, \(O(n^2)\) không có nghĩa thuật toán luôn thực hiện \(n^2\) phép toán; nó chỉ có nghĩa chi phí bị chặn trên bởi một bội hằng số của \(n^2\) khi \(n\) đủ lớn.
 
-Nhưng cận này không chặt. Vì \(n^2\) tăng nhanh hơn \(n\), không tồn tại hằng số \(c_1>0\) để \(c_1n^2\le n\) với mọi \(n\) đủ lớn. Do đó:
+### 3.2. Quan hệ với các ký hiệu khác
 
-\[
-n\ne\Theta(n^2).
-\]
+| Ký hiệu | Vai trò |
+|---|---|
+| \(O(g(n))\) | Cận trên tiệm cận |
+| \(\Omega(g(n))\) | Cận dưới tiệm cận |
+| \(\Theta(g(n))\) | Cận trên và dưới cùng bậc |
+| \(o(g(n))\) | Nhỏ hơn \(g\) theo nghĩa tỉ số tiến về 0 |
+| \(\omega(g(n))\) | Lớn hơn \(g\) theo nghĩa tỉ số tiến đến vô cực |
 
-Cận chặt được biểu diễn bằng \(\Theta\), tức là cần cả cận trên và cận dưới:
+Những ký hiệu này mô tả quan hệ tăng trưởng giữa các hàm. Chúng không mã hóa loại trường hợp đầu vào.
 
-\[
-f(n)=\Theta(g(n))
-\iff
-f(n)=O(g(n))\text{ và }f(n)=\Omega(g(n)).
-\]
+## 4. Bảng kết hợp hai trục
 
-Vì thế, ngay cả khi đã biết hàm chi phí thuộc trường hợp nào, kết luận Big O vẫn có thể là một cận lỏng.
+Ta có thể đặt loại trường hợp ở một trục và ký hiệu tiệm cận ở trục còn lại:
 
-## 3. Ví dụ: Insertion Sort có nhiều hàm chi phí
+| Hàm chi phí được xét | Ví dụ phát biểu |
+|---|---|
+| Tốt nhất | \(T_{\mathrm{best}}(n)=O(n)\) |
+| Xấu nhất | \(T_{\mathrm{worst}}(n)=O(n^2)\) |
+| Trung bình | \(T_{\mathrm{avg}}(n)=\Theta(n\log n)\) |
+| Kỳ vọng theo ngẫu nhiên | \(\mathbb E[T(n)]=O(n\log n)\) |
 
-Insertion Sort xây dựng dần một đoạn đầu đã được sắp xếp. Ở mỗi bước, thuật toán lấy phần tử tiếp theo và dịch các phần tử lớn hơn sang phải để chèn phần tử đó vào vị trí thích hợp.
+Các phát biểu trên có ý nghĩa khác nhau. Cụm “tốt nhất”, “xấu nhất”, “trung bình” hoặc “kỳ vọng” xác định cách tạo hàm chi phí. Ký hiệu \(O\) hoặc \(\Theta\) xác định mức độ chặt của cận.
 
-~~~python
-def insertion_sort(a):
-    for i in range(1, len(a)):
-        key = a[i]
-        j = i - 1
+Trong nhiều sách và bài tập, câu “thuật toán có độ phức tạp \(O(f(n))\)” thường được dùng theo quy ước ngầm là đang nói đến thời gian xấu nhất. Đó là quy ước trình bày phổ biến, không phải định nghĩa của Big O. Khi có khả năng gây nhầm lẫn, hãy viết rõ \(T_{\mathrm{worst}}(n)=O(f(n))\) hoặc \(T_{\mathrm{avg}}(n)=O(f(n))\).
 
-        while j >= 0 and a[j] > key:
-            a[j + 1] = a[j]
-            j -= 1
+## 5. Ví dụ 1: Tìm kiếm tuyến tính
 
-        a[j + 1] = key
+Cho mảng \(A\) có \(n\) phần tử và cần tìm giá trị \(x\). Tìm kiếm tuyến tính kiểm tra lần lượt từ đầu mảng:
+
+~~~text
+linearSearch(A, x):
+    for i = 0 to n - 1:
+        if A[i] == x:
+            return i
+    return NOT_FOUND
 ~~~
 
-Ta xét số phép so sánh giữa các khóa. Đặt \(n\) là số phần tử.
+Chi phí ở đây được đo bằng số lần so sánh \(A[i]==x\).
 
-**Trường hợp tốt nhất:** dãy đã được sắp xếp tăng dần. Ở mỗi lượt của vòng ngoài, điều kiện so sánh a[j] > key thất bại ngay lần đầu. Có \(n-1\) phép so sánh khóa, do đó:
+### Trường hợp tốt nhất
+
+Nếu \(x\) nằm ở vị trí đầu tiên, thuật toán chỉ cần một phép so sánh:
 
 \[
-T_{\mathrm{best}}(n)=n-1=\Theta(n).
+T_{\mathrm{best}}(n)=1=\Theta(1).
 \]
 
-**Trường hợp xấu nhất:** dãy được sắp xếp giảm dần và các khóa phân biệt. Khi chèn phần tử ở vị trí \(i\), thuật toán phải so sánh nó với tất cả \(i\) phần tử đứng trước. Tổng số phép so sánh là:
+Vì \(\Theta(1)\) cũng là \(O(n)\) với \(n\ge1\), ta có thể viết \(T_{\mathrm{best}}(n)=O(n)\), nhưng đó là một cận lỏng. Cận chặt hữu ích hơn là \(\Theta(1)\).
+
+### Trường hợp xấu nhất
+
+Nếu \(x\) nằm ở cuối mảng hoặc không xuất hiện, thuật toán có thể kiểm tra cả \(n\) phần tử:
 
 \[
-T_{\mathrm{worst}}(n)
-=1+2+\cdots+(n-1)
+T_{\mathrm{worst}}(n)=n=\Theta(n).
+\]
+
+Do đó phát biểu “thời gian xấu nhất của tìm kiếm tuyến tính là \(O(n)\)” là chính xác. Nhưng \(O(n)\) không tự mang ý nghĩa xấu nhất; ta đã xác định hàm xấu nhất trước khi áp dụng cận trên.
+
+### Trường hợp trung bình
+
+Giả sử chắc chắn \(x\) có trong mảng và vị trí của nó được chọn đồng xác suất trong \(n\) vị trí. Số phép so sánh lần lượt là \(1,2,\ldots,n\), nên:
+
+\[
+T_{\mathrm{avg}}(n)
+=\frac1n\sum_{i=1}^{n}i
+=\frac{n+1}{2}
+=\Theta(n).
+\]
+
+Trong mô hình này, thời gian trung bình cũng có bậc tuyến tính. Nếu phân phối vị trí khác, hoặc xác suất \(x\) không tồn tại khác 0, biểu thức trung bình thay đổi; tuy nhiên, với phân phối đồng đều vừa nêu, kết luận là \(\Theta(n)\).
+
+| Trường hợp | Số phép so sánh | Cận chặt |
+|---|---:|---|
+| Tốt nhất | \(1\) | \(\Theta(1)\) |
+| Xấu nhất | \(n\) | \(\Theta(n)\) |
+| Trung bình, vị trí thành công đồng đều | \((n+1)/2\) | \(\Theta(n)\) |
+
+Ví dụ này cho thấy cùng một thuật toán có nhiều hàm chi phí. Big O chỉ mô tả cận trên của hàm mà ta chọn.
+
+## 6. Ví dụ 2: Sắp xếp chèn
+
+Sắp xếp chèn (Insertion Sort) xây dựng đoạn đã sắp xếp bằng cách lấy từng phần tử tiếp theo và chèn nó vào đúng vị trí:
+
+~~~text
+insertionSort(A):
+    for i = 1 to n - 1:
+        key = A[i]
+        j = i - 1
+        while j >= 0 and A[j] > key:
+            A[j + 1] = A[j]
+            j = j - 1
+        A[j + 1] = key
+~~~
+
+### Trường hợp tốt nhất
+
+Nếu mảng đã được sắp xếp tăng không giảm, điều kiện A[j] > key sai ngay ở lần kiểm tra đầu tiên của mỗi lượt. Vòng ngoài chạy \(n-1\) lần, nên:
+
+\[
+T_{\mathrm{best}}(n)=\Theta(n).
+\]
+
+### Trường hợp xấu nhất
+
+Nếu mảng được sắp xếp theo thứ tự giảm nghiêm ngặt, phần tử ở lượt thứ \(i\) phải đi qua \(i\) phần tử trước đó. Tổng số lần dịch chuyển tỷ lệ với:
+
+\[
+1+2+\cdots+(n-1)
 =\frac{n(n-1)}2
 =\Theta(n^2).
 \]
 
-Ta có hai kết luận khác nhau:
+Vì vậy:
 
 \[
-T_{\mathrm{best}}(n)=\Theta(n),
-\qquad
 T_{\mathrm{worst}}(n)=\Theta(n^2).
 \]
 
-Bây giờ áp dụng Big O cho từng hàm:
+### Trường hợp trung bình
+
+Giả sử mọi hoán vị của \(n\) khóa phân biệt đều có xác suất như nhau. Số nghịch thế kỳ vọng của một hoán vị là:
 
 \[
-T_{\mathrm{best}}(n)=O(n),
-\qquad
-T_{\mathrm{worst}}(n)=O(n^2).
+\mathbb E[I]=\frac{n(n-1)}4.
 \]
 
-Ta cũng có thể viết \(T_{\mathrm{best}}(n)=O(n^2)\), vì \(n\le n^2\) với \(n\ge1\). Phát biểu đó đúng nhưng lỏng, không cho biết cận tăng trưởng sát nhất của trường hợp tốt nhất.
-
-Ví dụ này cho thấy “trường hợp tốt nhất/xấu nhất” xác định hàm chi phí, còn \(O\) hoặc \(\Theta\) mô tả tốc độ tăng của hàm đó.
-
-## 4. Ví dụ: tìm kiếm nhị phân và cận Big O lỏng
-
-Tìm kiếm nhị phân tìm một giá trị trong dãy đã sắp xếp bằng cách liên tục loại bỏ một nửa vùng tìm kiếm.
-
-Với \(n\) phần tử:
-
-- **Trường hợp tốt nhất:** phần tử cần tìm nằm ngay giữa dãy ở lần so sánh đầu tiên. Số phép so sánh là hằng số, nên \(T_{\mathrm{best}}(n)=\Theta(1)\).
-- **Trường hợp xấu nhất:** thuật toán tiếp tục chia đôi cho đến khi tìm thấy phần tử hoặc vùng tìm kiếm rỗng. Số phép so sánh tăng theo \(\log_2 n\), nên \(T_{\mathrm{worst}}(n)=\Theta(\log n)\).
-
-Vì \(\Theta(1)\) cũng thuộc \(O(\log n)\) khi \(n\) đủ lớn, phát biểu:
+Mỗi nghịch thế tạo ra một lần dịch chuyển trong quá trình chèn. Ngoài ra còn có chi phí tuyến tính để duyệt các phần tử. Do đó thời gian trung bình là:
 
 \[
-T_{\mathrm{best}}(n)=O(\log n)
+T_{\mathrm{avg}}(n)=\Theta(n^2).
 \]
 
-là đúng, nhưng kém chặt hơn kết luận \(T_{\mathrm{best}}(n)=\Theta(1)\).
+Ở ví dụ này, thời gian tốt nhất là \(\Theta(n)\), còn trung bình và xấu nhất đều là \(\Theta(n^2)\). Nói “Insertion Sort là \(O(n^2)\)” thường có nghĩa là cận trên cho trường hợp xấu nhất theo quy ước phổ biến. Nếu muốn mô tả đầy đủ, cần ghi rõ từng trường hợp.
 
-Tương tự, kết luận:
+## 7. Ví dụ 3: Tìm kiếm nhị phân
+
+Tìm kiếm nhị phân yêu cầu mảng đã được sắp xếp. Mỗi lần so sánh, thuật toán loại bỏ khoảng một nửa vùng tìm kiếm còn lại.
+
+~~~text
+binarySearch(A, x):
+    left = 0
+    right = n - 1
+    while left <= right:
+        mid = left + floor((right - left) / 2)
+        if A[mid] == x:
+            return mid
+        if x < A[mid]:
+            right = mid - 1
+        else:
+            left = mid + 1
+    return NOT_FOUND
+~~~
+
+Nếu phần tử ở chính giữa ngay lần kiểm tra đầu tiên, chi phí tốt nhất là \(\Theta(1)\). Nếu phải tiếp tục chia đôi cho đến khi vùng tìm kiếm rỗng hoặc chỉ còn một phần tử, số lần so sánh là \(\Theta(\log n)\). Vì vậy:
 
 \[
-T_{\mathrm{worst}}(n)=O(\log n)
+T_{\mathrm{best}}(n)=\Theta(1),\qquad
+T_{\mathrm{worst}}(n)=\Theta(\log n).
 \]
 
-là một cận trên chặt cho trường hợp xấu nhất của tìm kiếm nhị phân. Chỉ nhìn vào biểu thức \(O(\log n)\) mà không có định nghĩa của hàm \(T\), ta không thể biết đó là best case hay worst case.
+Nếu chọn đồng đều một trong \(n\) vị trí thành công, hoặc đồng đều một trong \(n+1\) khoảng chèn cho truy vấn không thành công, thời gian trung bình cũng có bậc \(\Theta(\log n)\). Nhưng giá trị trung bình cụ thể phụ thuộc phân phối truy vấn.
 
-## 5. Trường hợp trung bình và kỳ vọng cũng dùng được Big O
+Ta có thể nói thời gian xấu nhất là \(O(\log n)\), hoặc thời gian tốt nhất là \(O(1)\). Cũng đúng về mặt cận trên khi nói \(T_{\mathrm{best}}(n)=O(\log n)\), nhưng phát biểu đó không chặt bằng \(\Theta(1)\).
 
-Trường hợp trung bình và kỳ vọng thường bị nhầm với trường hợp xấu nhất. Chúng có thể liên quan đến xác suất, nhưng vẫn là những hàm chi phí riêng.
+## 8. Ví dụ 4: Bảng băm và thời gian kỳ vọng
 
-### Trường hợp trung bình của đầu vào
+Bảng băm lưu khóa trong một số ô hữu hạn bằng cách áp dụng hàm băm. Nếu hệ số tải được giữ ở mức phù hợp và hàm băm phân phối khóa đủ đều theo mô hình giả định, thao tác tìm kiếm, chèn hoặc xóa thường có thời gian kỳ vọng \(O(1)\).
 
-Với thuật toán xác định và phân phối đầu vào \(p(x)\), ta lấy trung bình chi phí qua các đầu vào cùng kích thước:
+Tuy nhiên, nếu nhiều khóa va chạm vào cùng một vị trí và được lưu trong một chuỗi dài, một thao tác có thể phải kiểm tra đến \(n\) khóa. Vì vậy, thời gian xấu nhất của tra cứu có thể đạt:
 
 \[
-T_{\mathrm{avg}}(n)
-=\mathbb{E}_{x}[C_A(x)].
+T_{\mathrm{worst}}(n)=\Theta(n).
 \]
 
-Ví dụ, nếu các hoán vị của một dãy \(n\) khóa phân biệt được xem là đồng xác suất, có thể phân tích số phép so sánh trung bình của Insertion Sort theo phân phối đó. Kết quả có bậc \(\Theta(n^2)\). Kết luận này dựa trên giả định về phân phối hoán vị; nó không có nghĩa mọi đầu vào riêng lẻ đều cần bậc \(n^2\).
-
-### Kỳ vọng của thuật toán ngẫu nhiên
-
-Với thuật toán ngẫu nhiên, cùng một đầu vào có thể dẫn đến các đường chạy khác nhau do các lựa chọn ngẫu nhiên. Gọi \(r\) là kết quả của các lựa chọn ngẫu nhiên, ta có thể xét:
+Trong mô hình băm tốt, thời gian kỳ vọng có thể là:
 
 \[
-\mathbb{E}_{r}[C_A(x,r)]
+\mathbb E[T(n)]=O(1).
 \]
 
-cho một đầu vào cố định \(x\). Nếu muốn một bảo đảm kỳ vọng trên mọi đầu vào, ta xét:
+Hai phát biểu không mâu thuẫn vì chúng mô tả hai hàm khác nhau. Khi nói “bảng băm có \(O(1)\)”, người viết thường đang nói đến thời gian kỳ vọng hoặc thời gian khấu hao của một thao tác dưới những giả định cụ thể. Nếu không nêu giả định, câu đó có thể gây hiểu nhầm là mọi thao tác đều có cận xấu nhất hằng số.
+
+## 9. Trung bình theo đầu vào và kỳ vọng theo ngẫu nhiên là gì?
+
+Hai khái niệm thường bị gọi chung là “average” nhưng có thể khác nhau.
+
+### 9.1. Trung bình theo phân phối đầu vào
+
+Với thuật toán xác định, cùng một đầu vào luôn tạo ra cùng một đường thực thi. Ta chọn ngẫu nhiên đầu vào \(X\) theo phân phối \(D_n\), rồi tính:
 
 \[
-T_{\mathrm{exp,worst}}(n)
-=
-\max_{x\in I_n}\mathbb{E}_{r}[C_A(x,r)].
+\mathbb E_{X\sim D_n}[C_A(X)].
 \]
 
-Với các khóa phân biệt và cách phân hoạch chuẩn, Quick Sort chọn pivot ngẫu nhiên có số phép so sánh kỳ vọng \(O(n\log n)\) cho mọi đầu vào cố định kích thước \(n\). Tuy nhiên, vẫn tồn tại chuỗi lựa chọn pivot dẫn đến chi phí \(\Theta(n^2)\). Vì vậy, ta có thể đồng thời nói:
+Đây là phân tích trung bình theo đầu vào. Kết quả phụ thuộc vào \(D_n\). Nếu thay đổi cách dữ liệu được sinh, thời gian trung bình có thể thay đổi.
 
-- Chi phí kỳ vọng theo lựa chọn pivot là \(O(n\log n)\).
-- Cận xấu nhất trên cả đầu vào và các kết quả lựa chọn pivot là \(O(n^2)\), và có trường hợp đạt bậc \(\Theta(n^2)\).
+### 9.2. Kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán
 
-Hai phát biểu không mâu thuẫn vì chúng đo hai hàm chi phí khác nhau.
+Với thuật toán ngẫu nhiên, một đầu vào cố định có thể tạo ra các đường thực thi khác nhau tùy kết quả tung đồng xu, chọn pivot hoặc lấy mẫu. Khi giữ đầu vào \(x\) cố định, ta có thể xét:
 
-## 6. Cách đọc chính xác một phát biểu Big O
+\[
+\mathbb E_R[C_A(x,R)],
+\]
 
-Khi gặp phát biểu như:
+trong đó \(R\) đại diện cho các lựa chọn ngẫu nhiên nội bộ của thuật toán.
 
-> Thuật toán \(A\) có thời gian \(O(n\log n)\).
+Ví dụ, Quick Sort ngẫu nhiên chọn pivot ngẫu nhiên. Với một đầu vào cố định gồm các khóa phân biệt, kỳ vọng theo lựa chọn pivot có thể là \(\Theta(n\log n)\), trong khi vẫn tồn tại chuỗi lựa chọn pivot làm số phép so sánh đạt \(\Theta(n^2)\).
 
-Hãy đặt các câu hỏi sau:
+### 9.3. Kết hợp cả hai nguồn ngẫu nhiên
 
-1. **Hàm chi phí là gì?** Đang đếm thời gian, phép so sánh, số phép toán, bộ nhớ hay số lần I/O?
-2. **Hàm chi phí được xác định theo cách nào?** Best case, worst case, average case hay expected cost?
-3. **Đầu vào thuộc miền nào?** Có điều kiện về thứ tự, miền khóa, kích thước dữ liệu hay phân phối xác suất không?
-4. **Cận Big O có chặt không?** Có thể chứng minh thêm cận dưới để kết luận \(\Theta(n\log n)\) không?
-5. **Mô hình tính toán là gì?** RAM, phép so sánh, I/O hay mô hình khác?
+Nếu cả đầu vào và thuật toán đều ngẫu nhiên, ta có thể lấy kỳ vọng theo cả hai:
 
-Một phát biểu rõ ràng hơn sẽ có dạng:
+\[
+\mathbb E_{X\sim D_n,R}[C_A(X,R)].
+\]
 
-> Với mọi đầu vào hợp lệ gồm \(n\) phần tử, số phép so sánh trong trường hợp xấu nhất của thuật toán \(A\) không vượt quá \(c\,n\log n\) khi \(n\ge n_0\). Do đó, \(T_{\mathrm{worst}}(n)=O(n\log n)\).
+Nếu muốn bảo đảm cho mọi đầu vào nhưng vẫn cho phép thuật toán ngẫu nhiên, một đại lượng khác là kỳ vọng xấu nhất:
 
-Cách viết này xác định rõ hàm chi phí, trường hợp phân tích và cận đang được khẳng định.
+\[
+\max_{x\in\mathcal I_n}\mathbb E_R[C_A(x,R)].
+\]
 
-## 7. Những cách nói dễ gây hiểu nhầm
+Khi trình bày kết quả kỳ vọng, hãy nói rõ ngẫu nhiên đến từ đầu vào, từ thuật toán hay từ cả hai.
 
-| Cách nói | Vấn đề | Cách diễn đạt rõ hơn |
-|---|---|---|
-| “Big O là độ phức tạp trường hợp xấu nhất.” | Nhầm quan hệ cận trên với cách chọn hàm chi phí. | “Big O mô tả cận trên; ở đây ta áp dụng nó cho hàm chi phí trường hợp xấu nhất.” |
-| “Thuật toán chạy \(O(n^2)\).” | Chưa rõ đang đếm tài nguyên nào và xét trường hợp nào. | “Số phép so sánh trường hợp xấu nhất là \(O(n^2)\) trong mô hình phép so sánh.” |
-| “Trường hợp tốt nhất là \(O(n)\), trường hợp xấu nhất là \(\Theta(n^2)\).” | Có thể đúng, nhưng nên nêu hai hàm chi phí để tránh hiểu \(O\) là tên gọi của best case. | “\(T_{\mathrm{best}}(n)=\Theta(n)\) và \(T_{\mathrm{worst}}(n)=\Theta(n^2)\).” |
-| “Đã có \(O(n^2)\) nên đã có cận chặt.” | Cận trên không cung cấp cận dưới. | Chứng minh thêm \(\Omega(n^2)\) nếu muốn kết luận \(\Theta(n^2)\). |
-| “Trung bình là trường hợp xấu nhất thường gặp.” | Trung bình cần phân phối xác suất; worst case lấy cực đại trên các đầu vào. | Nêu phân phối đầu vào hoặc xác định rõ phép lấy kỳ vọng. |
+### 9.4. Phân tích khấu hao không phải phân tích trung bình theo xác suất
 
-## 8. Quy trình phân tích để tránh nhầm lẫn
+Phân tích khấu hao (amortized analysis) cũng nói về chi phí trung bình trên nhiều thao tác, nhưng không cần giả định đầu vào được chọn ngẫu nhiên. Ta xét tổng chi phí của một chuỗi thao tác bất kỳ rồi chia cho số thao tác để thu được cận khấu hao trên mỗi thao tác.
 
-Khi đánh giá một thuật toán, hãy thực hiện theo thứ tự:
+Ví dụ, một mảng động có sức chứa tăng gấp đôi khi đầy. Hầu hết thao tác thêm phần tử chỉ ghi vào ô kế tiếp, chi phí \(O(1)\). Khi mảng đầy, thao tác thêm phải cấp phát vùng mới và sao chép \(n\) phần tử, nên riêng thao tác đó tốn \(O(n)\). Tuy vậy, trong \(m\) lần thêm liên tiếp, các lần sao chép xảy ra ở sức chứa 1, 2, 4, 8, ...; tổng số phần tử được sao chép bị chặn bởi một cấp số nhân có tổng \(O(m)\). Vì thế tổng chi phí của \(m\) thao tác là \(O(m)\), và chi phí khấu hao mỗi thao tác là \(O(1)\).
 
-1. Xác định đầu vào hợp lệ và kích thước \(n\).
-2. Chọn đại lượng cần đo, ví dụ số phép so sánh hoặc thời gian theo mô hình RAM.
-3. Định nghĩa hàm chi phí theo từng đầu vào \(C_A(x)\).
-4. Nếu cần, xây dựng các hàm \(T_{\mathrm{best}}(n)\), \(T_{\mathrm{worst}}(n)\), \(T_{\mathrm{avg}}(n)\) hoặc hàm chi phí kỳ vọng.
-5. Phân tích hàm đã chọn và tìm cận trên bằng \(O\).
-6. Nếu cần cận chặt, chứng minh thêm cận dưới bằng \(\Omega\), rồi kết luận \(\Theta\).
-7. Ghi rõ giả định về dữ liệu, phân phối và mô hình tính toán trong kết quả.
+Đây là bảo đảm trên chuỗi thao tác, không phải kỳ vọng theo một phân phối xác suất. Một thao tác riêng lẻ vẫn có thể tốn \(O(n)\). Khi nói “thao tác thêm vào mảng động có chi phí khấu hao \(O(1)\)”, Big O đang chặn hàm chi phí khấu hao; nó không khẳng định mọi lần thêm đều có thời gian xấu nhất \(O(1)\), cũng không nói dữ liệu được chọn ngẫu nhiên.
 
-Thứ tự này giữ riêng việc chọn hàm chi phí và việc mô tả tốc độ tăng. Nó cũng giúp so sánh các thuật toán công bằng: hai kết quả chỉ có thể so sánh trực tiếp khi chúng đo cùng loại tài nguyên, cùng trường hợp phân tích và cùng giả định về đầu vào.
+## 10. Vì sao cách dùng Big O thường gắn với trường hợp xấu nhất?
 
-Big O không tự nói thuật toán đang được xét ở trường hợp tốt nhất, xấu nhất hay trung bình. Nó chỉ nói hàm được đặt ở vế trái có một cận trên tiệm cận theo hàm ở vế phải. Muốn đọc đúng một kết luận độ phức tạp, hãy tìm định nghĩa của hàm chi phí trước, rồi mới diễn giải ký hiệu tiệm cận.
+Trong các bài nhập môn, người ta thường chọn trường hợp xấu nhất vì một số lý do:
+
+- Nó đưa ra bảo đảm cho mọi đầu vào hợp lệ có cùng kích thước.
+- Nó không cần giả định phân phối xác suất của dữ liệu.
+- Nó giúp dự trù giới hạn thời gian và bộ nhớ trong tình huống bất lợi.
+- Nó tạo cơ sở để so sánh thuật toán một cách thận trọng.
+
+Vì vậy, nhiều tài liệu rút gọn câu “hàm thời gian xấu nhất thuộc \(O(g(n))\)” thành “độ phức tạp thời gian là \(O(g(n))\)”. Cách rút gọn này tiện khi ngữ cảnh đã quy ước phân tích xấu nhất.
+
+Nhưng nếu ngữ cảnh chưa rõ, câu “thuật toán là \(O(n^2)\)” chưa xác định được đang nói đến:
+
+- thời gian tốt nhất;
+- thời gian xấu nhất;
+- thời gian trung bình;
+- thời gian kỳ vọng;
+- bộ nhớ phụ;
+- hay một đại lượng khác.
+
+Do đó, cách trình bày đầy đủ nên ghi cả hàm chi phí lẫn loại cận.
+
+## 11. Cách viết kết luận không gây nhầm lẫn
+
+Thay vì chỉ viết:
+
+> Thuật toán có độ phức tạp \(O(n^2)\).
+
+Hãy viết cụ thể hơn:
+
+- “Số phép so sánh ở trường hợp xấu nhất là \(T_{\mathrm{worst}}(n)=O(n^2)\).”
+- “Với đầu vào đã sắp xếp, thời gian tốt nhất của Insertion Sort là \(\Theta(n)\).”
+- “Nếu các hoán vị đầu vào đồng xác suất, thời gian trung bình của Insertion Sort là \(\Theta(n^2)\).”
+- “Với giả định băm đều và hệ số tải bị chặn, thời gian kỳ vọng cho một lần tra cứu là \(O(1)\).”
+- “Bộ nhớ phụ của thuật toán là \(O(n)\), không phụ thuộc vào việc đang xét thời gian tốt nhất hay xấu nhất nếu lượng bộ nhớ cấp phát không đổi theo đường thực thi.”
+
+Một báo cáo tốt cũng cần ghi:
+
+1. Kích thước đầu vào được đo bằng gì.
+2. Tài nguyên được đếm là thời gian, phép so sánh, bộ nhớ hay I/O.
+3. Hàm chi phí thuộc loại trường hợp nào.
+4. Ký hiệu tiệm cận là cận trên, cận dưới hay cận chặt.
+5. Các giả định về phân phối dữ liệu hoặc tính ngẫu nhiên.
+
+## 12. Những lỗi thường gặp
+
+- **Nói Big O chính là worst-case.** Big O là cận trên; worst-case là cách lấy cực đại trên các đầu vào cùng kích thước.
+- **Bỏ qua hàm đang được chặn.** \(T_{\mathrm{best}}\), \(T_{\mathrm{avg}}\) và \(T_{\mathrm{worst}}\) là các hàm khác nhau.
+- **Xem \(O(g(n))\) là cận chặt.** Nếu muốn mô tả đúng bậc, cần chứng minh cả cận trên và cận dưới để dùng \(\Theta(g(n))\).
+- **Dùng “trung bình” mà không nêu phân phối.** Giá trị trung bình không được xác định nếu không biết xác suất của các đầu vào.
+- **Nhầm kỳ vọng theo đầu vào với kỳ vọng theo thuật toán.** Một bên ngẫu nhiên hóa dữ liệu, bên kia ngẫu nhiên hóa đường thực thi.
+- **So sánh các đại lượng không cùng loại.** Ví dụ số phép so sánh của thuật toán này với số byte I/O của thuật toán khác.
+- **Suy ra thời gian thực chỉ từ bậc tiệm cận.** Hằng số, bộ nhớ đệm, truy cập dữ liệu và phần cứng vẫn có thể quyết định kết quả ở quy mô thực tế.
+- **Quên điều kiện tiền đề của thuật toán.** Tìm kiếm nhị phân chỉ đúng khi dữ liệu được sắp xếp theo cùng quy tắc so sánh.
+
+## 13. Tự kiểm tra
+
+**Câu 1.** Big O mô tả điều gì?
+
+**Đáp án:** Big O mô tả cận trên tiệm cận của một hàm. Nó không tự xác định hàm đó là thời gian tốt nhất, xấu nhất, trung bình hay kỳ vọng.
+
+**Câu 2.** Nếu \(T_{\mathrm{worst}}(n)=\Theta(n^2)\), có thể viết \(T_{\mathrm{worst}}(n)=O(n^2)\) không?
+
+**Đáp án:** Có. \(\Theta(n^2)\) bao gồm cả cận trên và cận dưới, nên kéo theo \(O(n^2)\).
+
+**Câu 3.** Vì sao phát biểu \(T_{\mathrm{best}}(n)=O(n^2)\) có thể đúng nhưng không hữu ích?
+
+**Đáp án:** Vì một hàm tốt nhất \(\Theta(n)\) cũng là \(O(n^2)\). Cận đó đúng nhưng quá lỏng; \(\Theta(n)\) mô tả chính xác hơn.
+
+**Câu 4.** Tìm kiếm tuyến tính có thời gian tốt nhất và xấu nhất lần lượt là bao nhiêu?
+
+**Đáp án:** Nếu tìm thấy ngay phần tử đầu tiên, tốt nhất là \(\Theta(1)\). Nếu phần tử ở cuối hoặc không tồn tại, xấu nhất là \(\Theta(n)\).
+
+**Câu 5.** Có thể nói thời gian trung bình của một thuật toán là \(\Theta(n)\) mà không nêu phân phối đầu vào không?
+
+**Đáp án:** Không nên. Cần chỉ rõ phân phối xác suất hoặc mô hình đầu vào dùng để lấy trung bình.
+
+**Câu 6.** Thời gian kỳ vọng của Quick Sort ngẫu nhiên có nhất thiết bằng thời gian xấu nhất trên mọi lựa chọn pivot không?
+
+**Đáp án:** Không. Kỳ vọng lấy trung bình trên các lựa chọn ngẫu nhiên của thuật toán; trường hợp xấu nhất xét lựa chọn bất lợi nhất. Hai đại lượng có thể khác bậc.
+
+---
+
+Big O là ngôn ngữ mô tả cận trên của một hàm chi phí. Trường hợp tốt nhất, xấu nhất, trung bình và kỳ vọng là những cách khác nhau để xác định hàm chi phí đó. Khi viết hoặc đọc một kết luận độ phức tạp, hãy xác định rõ hàm đang xét trước, rồi mới chọn \(O\), \(\Omega\), \(\Theta\), \(o\) hoặc \(\omega\). Cách tách bạch này giúp kết luận chính xác, dễ kiểm chứng và có ý nghĩa khi so sánh thuật toán theo quy mô đầu vào.

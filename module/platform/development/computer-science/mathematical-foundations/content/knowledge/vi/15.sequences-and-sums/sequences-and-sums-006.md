@@ -1,684 +1,726 @@
 # Tổng điều hòa và cách xây dựng cận
 
-Tổng các nghịch đảo
+Trong phân tích thuật toán, nhiều vòng lặp không thực hiện cùng một số thao tác ở mỗi lượt. Có lượt chỉ làm một thao tác, lượt khác làm khoảng \(n/2\), \(n/3\), hoặc \(n/k\) thao tác. Khi cộng chi phí của các lượt, ta thường gặp tổng:
 
-$$
-1+\frac12+\frac13+\cdots+\frac1n
-$$
+\[
+H_n=1+\frac12+\frac13+\cdots+\frac1n
+=\sum_{k=1}^{n}\frac1k
+\]
 
-xuất hiện trong nhiều phép đếm và phân tích thuật toán. Các số hạng nhỏ dần, nhưng tổng vẫn tăng không bị chặn. Tốc độ tăng của nó là cỡ logarit, không phải tuyến tính và cũng không phải một hằng số.
+Đây là **số điều hòa thứ \(n\)**. Tổng điều hòa tăng chậm hơn mọi hàm lũy thừa dương, nhưng vẫn tăng không giới hạn. Cận quan trọng nhất là:
 
-Bài học tập trung vào cách chứng minh điều đó bằng cận: nhóm các số hạng, so sánh với tích phân và xử lý những tổng có lấy phần nguyên hoặc chỉ chạy trên một đoạn chỉ số.
+\[
+\boxed{\ln(n+1)\le H_n\le 1+\ln n}
+\qquad(n\ge1)
+\]
 
-## 1. Định nghĩa và các tính chất đầu tiên
+Vì vậy:
 
-Với số nguyên $n\ge1$, **số điều hòa thứ $n$** là
+\[
+H_n=\Theta(\log n)
+\]
 
-$$
-H_n=\sum_{k=1}^{n}\frac1k.
-$$
+Bài học này giải thích cách xây dựng cận cho tổng điều hòa bằng so sánh tích phân, cách chứng minh tổng điều hòa phân kỳ, cách làm chặt cận bằng hằng số Euler, và cách dùng kết quả để phân tích thuật toán. Đây là một công cụ toán học nền tảng của module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, giúp chuyển một tổng nhiều hạng tử thành cận tăng trưởng có thể so sánh.
 
-Ta quy ước thêm $H_0=0$ cho tổng rỗng. Không có số hạng $1/0$ trong định nghĩa.
+## 1. Ký hiệu tổng và số điều hòa
 
-Một vài giá trị:
+Với dãy số \(a_1,a_2,\ldots,a_n\), ký hiệu:
 
-| $n$ | $H_n$ |
-|---|---|
-| $1$ | $1$ |
-| $2$ | $3/2=1.5$ |
-| $3$ | $11/6\approx1.8333$ |
-| $4$ | $25/12\approx2.0833$ |
-| $8$ | $761/280\approx2.7179$ |
+\[
+\sum_{k=1}^{n}a_k
+\]
 
-Ta có truy hồi
+có nghĩa là:
 
-$$
-H_{n+1}=H_n+\frac1{n+1}.
-$$
+\[
+a_1+a_2+\cdots+a_n
+\]
 
-Vì số hạng thêm vào luôn dương, $(H_n)$ tăng nghiêm ngặt. Tuy nhiên, tăng nghiêm ngặt chưa đủ để kết luận tổng không bị chặn; cần một lập luận về cận dưới.
+Chỉ số \(k\) là biến chạy, 1 là cận dưới và \(n\) là cận trên. Ví dụ:
 
-Cũng không thể kết luận tổng hội tụ chỉ vì $1/n\to0$. Điều kiện số hạng tiến về $0$ là cần cho một chuỗi hội tụ, nhưng riêng nó chưa đủ.
+\[
+\sum_{k=1}^{4}\frac1k
+=1+\frac12+\frac13+\frac14
+=\frac{25}{12}
+\]
 
-## 2. Cận thô: đúng nhưng chưa cho thấy tốc độ tăng
+Số điều hòa thứ \(n\) được định nghĩa:
 
-Với $1\le k\le n$:
+\[
+H_n=\sum_{k=1}^{n}\frac1k,\qquad n\ge1
+\]
 
-$$
-\frac1n\le\frac1k\le1.
-$$
+Đôi khi đặt thêm \(H_0=0\) để thuận tiện khi viết công thức truy hồi. Theo định nghĩa:
 
-Cộng $n$ bất đẳng thức:
+\[
+H_n=H_{n-1}+\frac1n
+\]
 
-$$
-1\le H_n\le n.
-$$
+với \(H_0=0\).
 
-Cận này đúng nhưng quá rộng để xác định tốc độ tăng. Nó phù hợp để kiểm tra một kết quả rất bất thường, nhưng chưa cho biết $H_n$ tăng cỡ $\log n$.
+Một vài giá trị đầu:
 
-Một mục tiêu khi xây dựng cận là giữ đủ thông tin về việc các số hạng giảm dần. Nếu thay mọi số hạng bằng $1$, ta đã bỏ mất gần như toàn bộ cấu trúc của tổng.
+| \(n\) | \(H_n\) |
+|---:|---:|
+| 1 | \(1\) |
+| 2 | \(3/2=1.5\) |
+| 3 | \(11/6\approx1.8333\) |
+| 4 | \(25/12\approx2.0833\) |
+| 5 | \(137/60\approx2.2833\) |
+| 10 | \(\approx2.9290\) |
 
-## 3. Nhóm theo các lũy thừa của $2$
+Các số hạng \(1/k\) giảm dần khi \(k\) tăng, nhưng tổng vẫn tăng vì mỗi số hạng đều dương. Điều cần xác định là tổng tăng nhanh đến mức nào.
 
-Phương pháp này chỉ dùng so sánh các tổng hữu hạn.
+## 2. So sánh tổng với diện tích dưới đồ thị
 
-Xét $n=2^m$ với $m\ge0$. Tách tổng thành các khối:
+Công cụ chính để chặn \(H_n\) là hàm:
 
-$$
+\[
+f(x)=\frac1x,\qquad x\ge1
+\]
+
+Hàm này dương và giảm. Tính giảm cho phép so sánh mỗi số hạng \(1/k\) với diện tích hình chữ nhật hoặc tích phân trên một khoảng đơn vị.
+
+Trên khoảng \([k,k+1]\), ta có \(1/x\le1/k\). Do đó:
+
+\[
+\int_k^{k+1}\frac{1}{x}\,dx\le\frac1k
+\]
+
+Cộng từ \(k=1\) đến \(n\):
+
+\[
+\int_1^{n+1}\frac1x\,dx
+\le\sum_{k=1}^{n}\frac1k
+\]
+
+Suy ra:
+
+\[
+\boxed{\ln(n+1)\le H_n}
+\]
+
+Đây là cận dưới của tổng điều hòa.
+
+Để có cận trên, xét khoảng \([k-1,k]\) với \(k\ge2\). Trên khoảng này \(1/x\ge1/k\), nên:
+
+\[
+\frac1k\le\int_{k-1}^{k}\frac1x\,dx
+\]
+
+Cộng từ \(k=2\) đến \(n\):
+
+\[
+\sum_{k=2}^{n}\frac1k
+\le\int_1^n\frac1x\,dx
+\]
+
+Thêm số hạng đầu tiên bằng 1:
+
+\[
+H_n
+=1+\sum_{k=2}^{n}\frac1k
+\le1+\int_1^n\frac1x\,dx
+\]
+
+Suy ra:
+
+\[
+\boxed{H_n\le1+\ln n}
+\]
+
+Kết hợp hai phía, với mọi \(n\ge1\):
+
+\[
+\boxed{\ln(n+1)\le H_n\le1+\ln n}
+\]
+
+Ở đây \(\ln\) là logarit tự nhiên, tức logarit cơ số \(e\).
+
+### 2.1. Vì sao so sánh tích phân có hiệu lực?
+
+Mỗi số hạng \(1/k\) có thể xem là chiều cao của một hình chữ nhật rộng 1. Vì \(1/x\) giảm dần:
+
+- Hình chữ nhật trên khoảng \([k,k+1]\) có chiều cao \(1/k\), nên nằm phía trên đồ thị.
+- Hình chữ nhật trên khoảng \([k-1,k]\) có chiều cao \(1/k\), nên nằm phía dưới đồ thị.
+
+Cộng diện tích các hình chữ nhật tạo ra hai bất đẳng thức. Phương pháp này không cần tính chính xác từng số hạng; chỉ cần biết hàm liên tục tương ứng dương và đơn điệu.
+
+### 2.2. Trường hợp \(n=1\)
+
+Khi \(n=1\), tổng chỉ có \(H_1=1\). Hai cận trở thành:
+
+\[
+\ln2\le1\le1+\ln1
+\]
+
+và đều đúng. Cận trên cũng đúng vì \(\ln1=0\).
+
+## 3. Kết luận tốc độ tăng trưởng
+
+Từ bất đẳng thức tích phân:
+
+\[
+\ln(n+1)\le H_n\le1+\ln n
+\]
+
+Ta có thể kết luận \(H_n=\Theta(\log n)\).
+
+Để thấy điều này, với \(n\ge2\):
+
+\[
+\ln(n+1)\ge\ln n
+\]
+
+nên:
+
+\[
+\ln n\le H_n\le1+\ln n
+\]
+
+Vì \(\ln n\ge\ln2\), hằng số 1 có thể được chặn bởi một bội cố định của \(\ln n\). Do đó tồn tại các hằng số dương \(c_1,c_2\) sao cho:
+
+\[
+c_1\ln n\le H_n\le c_2\ln n
+\]
+
+với mọi \(n\) đủ lớn. Đây chính là định nghĩa của:
+
+\[
+H_n=\Theta(\ln n)=\Theta(\log n)
+\]
+
+Cơ số logarit không ảnh hưởng đến lớp \(\Theta\), vì với \(a,b>1\):
+
+\[
+\log_a n=\frac{\log_b n}{\log_b a}
+\]
+
+Hai hàm logarit chỉ khác nhau bởi một hằng số nhân.
+
+## 4. Một cách xây dựng cận khác: chia thành các khối lũy thừa của 2
+
+So sánh tích phân thường cho cận gọn nhất, nhưng chia tổng thành các khối có kích thước tăng gấp đôi là một cách trực quan khác. Cách này hữu ích khi không có nguyên hàm dễ tính hoặc khi muốn chứng minh trực tiếp tốc độ tăng trưởng.
+
+Chia các chỉ số thành những khối:
+
+\[
+[1],\ [2,3],\ [4,7],\ [8,15],\ldots
+\]
+
+Khối thứ \(j\), bắt đầu từ \(2^j\), có nhiều nhất \(2^j\) số hạng. Mỗi số hạng trong khối đó không lớn hơn \(1/2^j\). Vì vậy tổng của mỗi khối không vượt quá 1:
+
+\[
+\sum_{k=2^j}^{2^{j+1}-1}\frac1k
+\le 2^j\cdot\frac1{2^j}=1
+\]
+
+Nếu \(m=\lfloor\log_2 n\rfloor\), các khối từ \(j=0\) đến \(j=m\) bao phủ các chỉ số từ 1 đến \(n\), với khối cuối có thể chỉ chứa một phần. Có \(m+1\) khối, mỗi khối có tổng không vượt quá 1. Do đó:
+
+\[
+\boxed{H_n\le1+\lfloor\log_2 n\rfloor}
+\]
+
+Đây là một cận trên đủ để kết luận \(H_n=O(\log n)\).
+
+Ta cũng có thể lấy cận dưới bằng cách xét các khối đầy đủ. Trong khối:
+
+\[
+2^j\le k\le2^{j+1}-1
+\]
+
+có \(2^j\) số hạng và mỗi số hạng ít nhất là \(1/2^{j+1}\). Tổng khối ít nhất:
+
+\[
+2^j\cdot\frac1{2^{j+1}}=\frac12
+\]
+
+Vì có số khối đầy đủ tăng theo \(\log_2 n\), tổng \(H_n\) có cận dưới tỷ lệ với \(\log n\). Cách chia khối do đó cũng chứng minh được:
+
+\[
+H_n=\Theta(\log n)
+\]
+
+Điểm cốt lõi của cách chia khối là mỗi khối có số phần tử gấp đôi khối trước, trong khi độ lớn mỗi số hạng giảm tương ứng. Tổng của từng khối vì vậy vẫn ở mức hằng số.
+
+## 5. Tổng điều hòa phân kỳ
+
+Một dãy tổng riêng phần \(H_n\) được gọi là phân kỳ đến vô hạn nếu tăng không giới hạn khi \(n\) tăng.
+
+Từ cận dưới đã chứng minh:
+
+\[
+H_n\ge\ln(n+1)
+\]
+
+Mà:
+
+\[
+\lim_{n\to\infty}\ln(n+1)=+\infty
+\]
+
+nên:
+
+\[
+\boxed{\lim_{n\to\infty}H_n=+\infty}
+\]
+
+Do đó chuỗi điều hòa:
+
+\[
+\sum_{k=1}^{\infty}\frac1k
+\]
+
+phân kỳ.
+
+Điều này đáng chú ý vì số hạng \(1/k\) tiến về 0 khi \(k\to\infty\), nhưng tổng vô hạn vẫn không hội tụ. Điều kiện số hạng tiến về 0 là điều kiện cần để một chuỗi hội tụ, chứ không phải điều kiện đủ.
+
+### 5.1. Chứng minh phân kỳ bằng nhóm số hạng
+
+Có thể chứng minh không cần tích phân bằng cách nhóm các số hạng:
+
+\[
+\begin{aligned}
 H_{2^m}
-=1+\sum_{j=1}^{m}
-\sum_{k=2^{j-1}+1}^{2^j}\frac1k.
-$$
+&=1+\frac12\\
+&\quad+\left(\frac13+\frac14\right)\\
+&\quad+\left(\frac15+\cdots+\frac18\right)\\
+&\quad+\cdots\\
+&\quad+\left(
+\frac1{2^{m-1}+1}+\cdots+\frac1{2^m}
+\right)
+\end{aligned}
+\]
 
-Khối thứ $j$ có đúng $2^{j-1}$ số hạng.
+Khối thứ \(j\), từ \(2^{j-1}+1\) đến \(2^j\), có \(2^{j-1}\) số hạng. Mỗi số hạng không nhỏ hơn \(1/2^j\), nên tổng khối ít nhất:
 
-### 3.1. Cận dưới của mỗi khối
+\[
+2^{j-1}\cdot\frac1{2^j}=\frac12
+\]
 
-Trong khối,
+Có \(m\) khối sau số hạng đầu tiên, vì vậy:
 
-$$
-k\le2^j\quad\Longrightarrow\quad\frac1k\ge\frac1{2^j}.
-$$
+\[
+H_{2^m}\ge1+\frac m2
+\]
 
-Vì có $2^{j-1}$ số hạng:
+Khi \(m\to\infty\), vế phải tiến đến vô hạn. Suy ra tổng điều hòa phân kỳ.
 
-$$
-\sum_{k=2^{j-1}+1}^{2^j}\frac1k
-\ge2^{j-1}\cdot\frac1{2^j}=\frac12.
-$$
+Cách chứng minh này cho thấy chỉ cần gom số hạng theo các khoảng có độ dài tăng gấp đôi là có thể nhận ra sự tăng không giới hạn.
 
-Do đó
+## 6. Cận cho một đoạn tổng điều hòa
 
-$$
-\boxed{H_{2^m}\ge1+\frac m2.}
-$$
+Trong nhiều bài toán, tổng không bắt đầu từ 1 mà từ một chỉ số \(m\). Đặt:
+
+\[
+S_{m,n}=\sum_{k=m}^{n}\frac1k,\qquad 1\le m\le n
+\]
+
+Ta áp dụng cùng cách so sánh tích phân.
+
+Với hàm \(1/x\) giảm:
+
+\[
+\int_m^{n+1}\frac1x\,dx
+\le\sum_{k=m}^{n}\frac1k
+\]
+
+và:
+
+\[
+\sum_{k=m}^{n}\frac1k
+\le\frac1m+\int_m^n\frac1x\,dx
+\]
+
+Suy ra:
+
+\[
+\boxed{
+\ln\frac{n+1}{m}
+\le
+\sum_{k=m}^{n}\frac1k
+\le
+\frac1m+\ln\frac nm
+}
+\]
+
+Đặc biệt, nếu \(m\) và \(n\) có tỷ lệ cố định, cận này mô tả tổng theo logarit của tỷ số hai đầu mút.
 
 Ví dụ:
 
-$$
-H_8
-=1+\frac12+\left(\frac13+\frac14\right)
-+\left(\frac15+\frac16+\frac17+\frac18\right).
-$$
+\[
+\sum_{k=n}^{2n}\frac1k
+\]
 
-Sau số $1$ ban đầu, mỗi khối đóng góp ít nhất $1/2$.
+có cận dưới:
 
-Khi $m$ tăng, $1+m/2$ tăng không bị chặn. Vậy tổng điều hòa phân kỳ, dù các số hạng tiến về $0$.
+\[
+\ln\frac{2n+1}{n}>\ln2
+\]
 
-### 3.2. Cận trên của mỗi khối
+và cận trên:
 
-Trong cùng khối, $k>2^{j-1}$ nên
+\[
+\frac1n+\ln2
+\]
 
-$$
-\frac1k\le\frac1{2^{j-1}}.
-$$
+Do đó tổng trên nằm giữa hai hằng số dương khi \(n\) tăng. Nó có cấp \(\Theta(1)\), dù có khoảng \(n+1\) số hạng. Mỗi số hạng chỉ có độ lớn xấp xỉ \(1/n\), nên tổng không tăng như \(n\).
 
-Vì có $2^{j-1}$ số hạng, tổng khối không vượt quá $1$. Suy ra
+## 7. Xấp xỉ chính xác hơn bằng hằng số Euler–Mascheroni
 
-$$
-\boxed{H_{2^m}\le1+m.}
-$$
+Cận tích phân đủ để xác định lớp \(\Theta(\log n)\). Nếu cần xấp xỉ chính xác hơn, ta dùng hằng số Euler–Mascheroni:
 
-Kết hợp:
+\[
+\gamma=\lim_{n\to\infty}(H_n-\ln n)
+\]
 
-$$
-1+\frac m2\le H_{2^m}\le1+m.
-$$
+Giới hạn này tồn tại. Để thấy điều đó, đặt:
 
-Vì $m=\log_2 n$ trên các giá trị $n=2^m$, ta đã thấy nguồn gốc của tốc độ logarit: mỗi lần nhân đôi phạm vi chỉ số, chỉ thêm một khối có đóng góp bị chặn bởi các hằng số.
+\[
+a_n=H_n-\ln n
+\]
 
-## 4. Mở rộng cận theo khối cho mọi $n$
+Ta có:
 
-Với $n\ge1$, đặt
+\[
+\begin{aligned}
+a_n-a_{n+1}
+&=\ln\left(1+\frac1n\right)-\frac1{n+1}
+\end{aligned}
+\]
 
-$$
-m=\lfloor\log_2 n\rfloor.
-$$
+Vì:
 
-Khi đó
-
-$$
-2^m\le n<2^{m+1}.
-$$
-
-Do $H_n$ tăng:
-
-$$
-H_n\ge H_{2^m}\ge1+\frac12\lfloor\log_2 n\rfloor.
-$$
-
-Để có cận trên, lấy $r=\lceil\log_2 n\rceil$, nên $n\le2^r$. Khi ấy
-
-$$
-H_n\le H_{2^r}\le1+\lceil\log_2 n\rceil.
-$$
-
-Vậy
-
-$$
-\boxed{
-1+\frac12\lfloor\log_2 n\rfloor
-\le H_n
-\le1+\lceil\log_2 n\rceil.
-}
-$$
-
-Các cận này chưa sát về hằng số, nhưng đủ cho nhiều bài toán phân tích tăng trưởng và không cần dùng tích phân.
-
-Điều cần kiểm tra khi nhóm khối là số lượng số hạng và hai đầu mút. Chẳng hạn, đoạn từ $2^{j-1}+1$ đến $2^j$ có $2^{j-1}$ phần tử, không phải $2^{j-1}+1$.
-
-## 5. Cận tích phân: so sánh bằng tính giảm
-
-Nếu sử dụng tích phân, hàm
-
-$$
-f(x)=\frac1x
-$$
-
-trên $x>0$ cho một cách ngắn gọn để xây dựng cận.
-
-Vì hàm giảm, trên đoạn $[k,k+1]$:
-
-$$
-\frac1{k+1}\le\frac1x\le\frac1k.
-$$
-
-Tích phân trên đoạn có độ dài $1$ cho
-
-$$
-\frac1{k+1}
-\le\int_k^{k+1}\frac{dx}{x}
-\le\frac1k.
-$$
-
-Đây là bất đẳng thức nền tảng. Dấu so sánh đến từ giá trị lớn nhất ở đầu trái và nhỏ nhất ở đầu phải.
-
-### 5.1. Cận dưới cho $H_n$
-
-Với mỗi $k=1,\ldots,n$:
-
-$$
-\int_k^{k+1}\frac{dx}{x}\le\frac1k.
-$$
-
-Cộng lại:
-
-$$
-\int_1^{n+1}\frac{dx}{x}\le H_n.
-$$
-
-Do đó
-
-$$
-\boxed{\ln(n+1)\le H_n.}
-$$
-
-### 5.2. Cận trên cho $H_n$
-
-Với $k\ge2$, trên $[k-1,k]$ ta có $1/x\ge1/k$, nên
-
-$$
-\frac1k\le\int_{k-1}^{k}\frac{dx}{x}.
-$$
-
-Tách số hạng đầu rồi cộng:
-
-$$
-H_n=1+\sum_{k=2}^{n}\frac1k
-\le1+\int_1^n\frac{dx}{x}.
-$$
-
-Suy ra
-
-$$
-\boxed{H_n\le1+\ln n.}
-$$
-
-Cả hai cận cùng đúng với $n=1$, trong đó cận trên đạt đẳng thức.
-
-### Kết quả cần nhớ
-
-$$
-\boxed{\ln(n+1)\le H_n\le1+\ln n\qquad(n\ge1).}
-$$
-
-Ký hiệu $\ln$ là logarit tự nhiên. Không thay nó bằng logarit cơ số khác trong một bất đẳng thức có hằng số cụ thể mà không đổi hệ số tương ứng.
-
-## 6. Từ cận cụ thể đến kết luận tiệm cận
-
-Với $n\ge3$, $\ln n\ge1$, nên
-
-$$
-\ln n\le H_n\le1+\ln n\le2\ln n.
-$$
-
-Vậy
-
-$$
-\boxed{H_n=\Theta(\log n).}
-$$
-
-Trong ký hiệu tiệm cận, cơ số logarit bất kỳ cố định lớn hơn $1$ đều cho cùng lớp tăng trưởng, vì đổi cơ số chỉ nhân với một hằng số.
-
-Từ cận tích phân còn có:
-
-$$
-0<H_n-\ln n\le1,
-$$
-
-nên
-
-$$
-H_n=\ln n+O(1).
-$$
-
-Chia cho $\ln n$ khi $n\to\infty$:
-
-$$
-\frac{H_n}{\ln n}\to1.
-$$
-
-Ta viết kết quả mạnh hơn này là
-
-$$
-H_n\sim\ln n.
-$$
-
-Ba phát biểu có mức thông tin khác nhau:
-
-- $H_n=O(\log n)$ chỉ cho cận trên theo bậc tăng trưởng.
-- $H_n=\Theta(\log n)$ cho cả cận trên và dưới cùng bậc.
-- $H_n\sim\ln n$ cho tỉ số tiến đến $1$.
-
-Không phát biểu nào trong số đó nói $H_n$ bằng đúng $\ln n$ tại từng $n$.
-
-## 7. Cận cho tổng trên một đoạn chỉ số
-
-Trong thuật toán, tổng có thể không bắt đầu từ $1$. Cho $1\le m\le n$, đặt
-
-$$
-S_{m,n}=\sum_{k=m}^{n}\frac1k.
-$$
-
-Cùng cách so sánh cho cận dưới:
-
-$$
-\int_m^{n+1}\frac{dx}{x}\le S_{m,n},
-$$
-
-nên
-
-$$
-S_{m,n}\ge\ln\frac{n+1}{m}.
-$$
-
-Để có cận trên hợp lệ cả khi $m=1$, tách số hạng $1/m$:
-
-$$
-S_{m,n}
-\le\frac1m+\int_m^n\frac{dx}{x}
-=\frac1m+\ln\frac nm.
-$$
-
-Do đó
-
-$$
-\boxed{
-\ln\frac{n+1}{m}
-\le\sum_{k=m}^{n}\frac1k
-\le\frac1m+\ln\frac nm.
-}
-$$
-
-Với $1\le m<n$, một cách viết thường gặp là
-
-$$
-\boxed{
-\ln\frac{n+1}{m+1}
-\le H_n-H_m
-\le\ln\frac nm.
-}
-$$
-
-Công thức sau xét các số hạng từ $m+1$ đến $n$. Việc đổi điểm bắt đầu làm thay đổi các cận tích phân.
-
-### Ví dụ: nửa sau của tổng chỉ có độ lớn hằng số
-
-Xét
-
-$$
-H_{2m}-H_m=\sum_{k=m+1}^{2m}\frac1k.
-$$
-
-Có $m$ số hạng, mỗi số hạng nằm giữa $1/(2m)$ và $1/(m+1)$. Vậy
-
-$$
-\frac12\le H_{2m}-H_m\le\frac{m}{m+1}<1.
-$$
-
-Do đó tổng trên nửa sau có bậc $\Theta(1)$, không phải $\Theta(\log m)$.
-
-Cận tích phân còn cho
-
-$$
-\ln\frac{2m+1}{m+1}
-\le H_{2m}-H_m
-\le\ln2,
-$$
-
-nên hiệu này tiến đến $\ln2$ khi $m\to\infty$.
-
-## 8. Dịch chỉ số và thay đổi hệ số
-
-Một vài phép biến đổi giúp nhận diện tổng điều hòa trong biểu thức khác.
-
-### 8.1. Mẫu số chẵn
-
-$$
-\sum_{k=1}^{n}\frac1{2k}=\frac12H_n.
-$$
-
-Tổng vẫn có bậc $\Theta(\log n)$, với hệ số khác.
-
-### 8.2. Mẫu số lẻ
-
-Tách số hạng chẵn và lẻ của $H_{2n}$:
-
-$$
-H_{2n}
-=\sum_{k=1}^{n}\frac1{2k-1}
-+\sum_{k=1}^{n}\frac1{2k}.
-$$
-
-Vậy
-
-$$
-\sum_{k=1}^{n}\frac1{2k-1}
-=H_{2n}-\frac12H_n.
-$$
-
-### 8.3. Dịch mẫu số
-
-Với số nguyên cố định $a\ge0$:
-
-$$
-\sum_{k=1}^{n}\frac1{k+a}=H_{n+a}-H_a.
-$$
-
-Nếu $a$ cố định và $n$ tăng, tổng có bậc logarit. Nhưng nếu $a$ cũng phụ thuộc vào $n$, cần phân tích lại. Ví dụ, $a=n$ cho
-
-$$
-H_{2n}-H_n=\Theta(1).
-$$
-
-Không nên bỏ qua việc tham số nào cố định và tham số nào tăng.
-
-## 9. Ứng dụng vào vòng lặp có bước nhảy thay đổi
-
-Xét mã giả với mỗi thao tác bên trong có chi phí hằng số:
-
-```text
-for step from 1 to n:
-    for j = step; j <= n; j = j + step:
-        doOneUnitOfWork()
-```
-
-Với một `step = k`, vòng trong ghé các giá trị
-
-$$
-k,2k,3k,\ldots,\left\lfloor\frac nk\right\rfloor k.
-$$
-
-Số lần chạy chính xác là
-
-$$
-\left\lfloor\frac nk\right\rfloor.
-$$
-
-Do đó tổng số thao tác là
-
-$$
-T(n)=\sum_{k=1}^{n}\left\lfloor\frac nk\right\rfloor.
-$$
-
-Đây chưa bằng đúng $nH_n$, vì có phép lấy phần nguyên.
-
-### 9.1. Cận trên
-
-Vì $\lfloor x\rfloor\le x$:
-
-$$
-T(n)\le\sum_{k=1}^{n}\frac nk=nH_n.
-$$
-
-### 9.2. Cận dưới cùng bậc
-
-Với $x\ge1$, ta có
-
-$$
-\lfloor x\rfloor\ge\frac x2.
-$$
-
-Nếu $1\le x<2$, vế trái bằng $1$. Nếu $x\ge2$, dùng $\lfloor x\rfloor\ge x-1\ge x/2$.
-
-Vì $n/k\ge1$ trên miền tổng:
-
-$$
-T(n)\ge\frac n2\sum_{k=1}^{n}\frac1k=\frac n2H_n.
-$$
-
-Kết hợp:
-
-$$
-\frac n2H_n\le T(n)\le nH_n.
-$$
-
-Vậy
-
-$$
-\boxed{T(n)=\Theta(n\log n).}
-$$
-
-### 9.3. Cận sai số do lấy phần nguyên
-
-Từ $x-1<\lfloor x\rfloor\le x$:
-
-$$
-nH_n-n<T(n)\le nH_n.
-$$
-
-Do đó $T(n)=nH_n+O(n)$. Phép thay tổng lấy phần nguyên bằng $nH_n$ có thể dùng trong phân tích tiệm cận nếu ghi rõ sai số; không nên viết thành đẳng thức chính xác.
-
-## 10. Cách chọn cận theo mục tiêu
-
-Không phải bài toán nào cũng cần một xấp xỉ sát. Hãy xác định kết luận mong muốn trước khi chọn công cụ.
-
-| Mục tiêu | Công cụ phù hợp |
-|---|---|
-| Chứng minh tổng không bị chặn | Nhóm các khối có đóng góp ít nhất $1/2$ |
-| Chứng minh bậc tăng trưởng logarit | Cận theo khối hoặc cận tích phân hai phía |
-| Ước lượng $H_n$ với sai số cộng bị chặn | $\ln(n+1)\le H_n\le1+\ln n$ |
-| Phân tích một tổng từ $m$ đến $n$ | Tích phân trên đúng đoạn chỉ số hoặc hiệu hai số điều hòa |
-| Xử lý vòng lặp có lấy phần nguyên | Chặn phần nguyên trước, rồi dùng cận của $H_n$ |
-| Cần xấp xỉ chính xác hơn hằng số cộng | Phân tích phần sai khác $H_n-\ln n$ |
-
-Một cận trên tốt không thay thế cho cận dưới nếu cần kết luận $\Theta$. Ngược lại, nếu chỉ cần chứng minh không vượt quá một ngân sách, cận trên có thể là thông tin chính.
-
-## 11. Mở rộng: phần sai khác với logarit
-
-Đặt
-
-$$
-\gamma_n=H_n-\ln n\qquad(n\ge1).
-$$
-
-Ta đã biết $0<\gamma_n\le1$. Hơn nữa:
-
-$$
-\gamma_{n+1}-\gamma_n
-=\frac1{n+1}-\ln\left(1+\frac1n\right).
-$$
-
-Do $1/x$ giảm:
-
-$$
+\[
 \ln\left(1+\frac1n\right)
-=\int_n^{n+1}\frac{dx}{x}
->\frac1{n+1}.
-$$
+=\int_n^{n+1}\frac1x\,dx
+>\frac1{n+1}
+\]
 
-Vậy $(\gamma_n)$ giảm nghiêm ngặt và bị chặn dưới. Nó hội tụ đến một hằng số, gọi là hằng số Euler–Mascheroni:
+nên \(a_n>a_{n+1}\): dãy giảm nghiêm ngặt.
 
-$$
-\gamma=\lim_{n\to\infty}(H_n-\ln n)\approx0.5772.
-$$
+Mặt khác, cận dưới tích phân cho:
+
+\[
+a_n=H_n-\ln n
+\ge\ln(n+1)-\ln n
+=\ln\left(1+\frac1n\right)>0
+\]
+
+Dãy \(a_n\) giảm và bị chặn dưới bởi 0, nên hội tụ. Giới hạn của nó được ký hiệu là \(\gamma\).
+
+Hằng số này có giá trị xấp xỉ:
+
+\[
+\gamma\approx0.57721
+\]
+
+Ta còn có thể xây dựng cận sai số. Vì \(\ln(1+1/k)<1/k\):
+
+\[
+\begin{aligned}
+0<a_k-a_{k+1}
+&=\ln\left(1+\frac1k\right)-\frac1{k+1}\\
+&<\frac1k-\frac1{k+1}\\
+&=\frac1{k(k+1)}
+\end{aligned}
+\]
+
+Cộng từ \(k=n\) đến vô hạn, vế phải là tổng rút gọn:
+
+\[
+\sum_{k=n}^{\infty}\frac1{k(k+1)}
+=\frac1n
+\]
+
+Suy ra:
+
+\[
+0<a_n-\gamma<\frac1n
+\]
+
+hay:
+
+\[
+\boxed{
+\ln n+\gamma
+<
+H_n
+<
+\ln n+\gamma+\frac1n
+}
+\]
+
+Vì vậy:
+
+\[
+H_n=\ln n+\gamma+O\left(\frac1n\right)
+\]
+
+Đây là xấp xỉ chặt hơn cận \( \ln(n+1)\le H_n\le1+\ln n \). Trong phân tích độ phức tạp tiệm cận, hạng \(\gamma\) và sai số \(O(1/n)\) thường không làm thay đổi lớp \(\Theta(\log n)\), nhưng hữu ích khi cần ước lượng số thao tác cụ thể.
+
+## 8. Tổng điều hòa tổng quát
+
+Một dạng mở rộng là tổng điều hòa bậc \(p\):
+
+\[
+H_n^{(p)}=\sum_{k=1}^{n}\frac1{k^p}
+\]
+
+với \(p>0\). Ta tiếp tục dùng hàm giảm \(f(x)=1/x^p\) và so sánh tích phân:
+
+\[
+\int_1^{n+1}\frac1{x^p}\,dx
+\le H_n^{(p)}
+\le
+1+\int_1^n\frac1{x^p}\,dx
+\]
+
+Nếu \(p=1\), ta trở lại tổng điều hòa và có tốc độ \(\Theta(\log n)\).
+
+Nếu \(0<p<1\), tích phân có giá trị:
+
+\[
+\int_1^n x^{-p}\,dx
+=\frac{n^{1-p}-1}{1-p}
+\]
 
 Do đó:
 
-$$
-H_n=\ln n+\gamma+\varepsilon_n,
-$$
+\[
+H_n^{(p)}=\Theta(n^{1-p})
+\]
 
-với $\varepsilon_n\to0$.
+Nếu \(p>1\), tích phân:
 
-Một cận đơn giản cho phần dư là
+\[
+\int_1^\infty x^{-p}\,dx=\frac1{p-1}
+\]
 
-$$
-0<\varepsilon_n<\frac1n.
-$$
+hữu hạn. Vì tổng riêng phần tăng và bị chặn trên, chuỗi:
 
-Có thể thấy điều này từ:
+\[
+\sum_{k=1}^{\infty}\frac1{k^p}
+\]
 
-$$
-0<\gamma_k-\gamma_{k+1}
-=\ln\left(1+\frac1k\right)-\frac1{k+1}
-<\frac1k-\frac1{k+1},
-$$
+hội tụ. Trường hợp \(p=1\) là ranh giới: tổng điều hòa phân kỳ, còn mọi \(p>1\) thì chuỗi hội tụ.
 
-rồi cộng từ $k=n$ trở đi; vế phải là một tổng rút gọn có giá trị $1/n$.
+Bảng tóm tắt:
 
-Phần mở rộng này hữu ích khi cần xấp xỉ sát. Để chứng minh $H_n=\Theta(\log n)$, các cận sơ cấp trước đó đã đủ.
+| Giá trị \(p\) | Tăng trưởng của \(H_n^{(p)}\) | Hành vi khi \(n\to\infty\) |
+|---|---|---|
+| \(0<p<1\) | \(\Theta(n^{1-p})\) | Tăng không giới hạn |
+| \(p=1\) | \(\Theta(\log n)\) | Tăng không giới hạn |
+| \(p>1\) | \(\Theta(1)\) | Hội tụ đến một giới hạn hữu hạn |
 
-## 12. Vì sao số mũ $1$ là một trường hợp đặc biệt?
+Với \(p>1\), ký hiệu giới hạn là hàm zeta Riemann tại \(p\):
 
-Xét họ tổng
+\[
+\zeta(p)=\sum_{k=1}^{\infty}\frac1{k^p}
+\]
 
-$$
-H_n^{(p)}=\sum_{k=1}^{n}\frac1{k^p},\qquad p\ge0.
-$$
+Không cần tính giá trị chính xác của \(\zeta(p)\) để kết luận chuỗi hội tụ; cận tích phân đã đủ.
 
-Với $p>0$, hàm $x^{-p}$ giảm, nên có thể áp dụng cùng cách so sánh tích phân. Khi $p\ne1$:
+## 9. Ứng dụng: phân tích vòng lặp có bước nhảy theo bội số
 
-$$
-\int x^{-p}\,dx=\frac{x^{1-p}}{1-p}+C.
-$$
+Xét đoạn giả mã:
 
-Khi $p=1$, nguyên hàm là $\ln x$. Vì vậy xuất hiện ba kiểu tăng trưởng:
+~~~text
+count = 0
+for i = 1 to n:
+    for j = i; j <= n; j = j + i:
+        count = count + 1
+~~~
 
-| Miền của $p$ | Bậc tăng trưởng của tổng |
-|---|---|
-| $0\le p<1$ | $\Theta(n^{1-p})$ |
-| $p=1$ | $\Theta(\log n)$ |
-| $p>1$ | $\Theta(1)$, các tổng riêng bị chặn |
+Vòng ngoài chọn \(i\) từ 1 đến \(n\). Với một giá trị \(i\) cố định, vòng trong nhận các giá trị:
 
-Ví dụ, $\sum1/\sqrt{k}$ tăng cỡ $\sqrt n$, còn $\sum1/k^2$ bị chặn. Không thể suy ra mọi tổng có số hạng tiến về $0$ đều tăng logarit; hình dạng cụ thể của số hạng quyết định cận.
+\[
+i,2i,3i,\ldots,\left\lfloor\frac ni\right\rfloor i
+\]
 
-Đây cũng là một bài học phương pháp: nhận diện một tổng gần giống điều hòa là bước đầu, nhưng cần kiểm tra số mũ và phạm vi chỉ số trước khi áp dụng kết quả.
+Vì vậy số lần lặp của vòng trong là:
 
-## 13. Những lỗi thường gặp khi xây dựng cận
+\[
+\left\lfloor\frac ni\right\rfloor
+\]
 
-| Lỗi | Cách sửa |
-|---|---|
-| $1/k\to0$ nên tổng điều hòa hội tụ | Kiểm tra tổng tích lũy; nhóm khối cho cận dưới không bị chặn. |
-| Viết $H_n=\ln n$ | Dùng cận, $\Theta$, $O(1)$ hoặc $\sim$ theo đúng ý nghĩa. |
-| Đảo chiều cận tích phân của hàm giảm | Trên $[k,k+1]$, giá trị đầu trái $1/k$ là cận trên. |
-| Tích phân qua $0$ khi tổng bắt đầu từ $1$ | Tách số hạng đầu hoặc chọn đúng đoạn tích phân dương. |
-| Đếm sai số hạng trong một khối | Đoạn $a$ đến $b$ có $b-a+1$ chỉ số nguyên. |
-| Có cận trên logarit rồi kết luận $\Theta(\log n)$ | Cần thêm cận dưới cùng bậc. |
-| Thay $\lfloor n/k\rfloor$ bằng $n/k$ như đẳng thức | Ghi rõ bất đẳng thức hoặc sai số cộng. |
-| Mọi đoạn của tổng điều hòa đều có bậc logarit | Đoạn từ $n+1$ đến $2n$ chỉ có bậc hằng số. |
-| Đổi cơ số logarit nhưng giữ nguyên hằng số trong cận chính xác | Dùng công thức đổi cơ số. |
-| Áp dụng công thức $\ln n$ tại $n=0$ | Xử lý tổng rỗng $H_0=0$ riêng. |
+Tổng số lần thực hiện câu lệnh tăng biến đếm là:
 
-## 14. Bài tập tự kiểm tra
+\[
+T(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor
+\]
 
-### Bài 1: Chứng minh phân kỳ không dùng tích phân
+Dùng bất đẳng thức:
 
-Giải thích vì sao $H_{2^m}\ge1+m/2$.
+\[
+\frac{x}{2}\le\lfloor x\rfloor\le x
+\qquad(x\ge1)
+\]
 
-**Lời giải:** Chia phần sau số hạng đầu thành các khối từ $2^{j-1}+1$ đến $2^j$. Mỗi khối có $2^{j-1}$ số hạng, mỗi số hạng ít nhất $1/2^j$, nên đóng góp ít nhất $1/2$. Có $m$ khối.
+Bất đẳng thức dưới đúng vì nếu \(1\le x<2\) thì \(\lfloor x\rfloor=1\ge x/2\); nếu \(x\ge2\) thì \(\lfloor x\rfloor\ge x-1\ge x/2\). Bất đẳng thức trên là tính chất cơ bản của phép lấy phần nguyên.
 
-### Bài 2: Dùng cận tích phân
+ta có:
 
-Cho một cận dưới và một cận trên cho $H_{100}$ chỉ dùng logarit.
+\[
+\frac{n}{2i}
+\le
+\left\lfloor\frac ni\right\rfloor
+\le
+\frac ni
+\]
 
-**Lời giải:**
+Cộng theo \(i=1,\ldots,n\):
 
-$$
-\ln101\le H_{100}\le1+\ln100.
-$$
+\[
+\frac n2\sum_{i=1}^{n}\frac1i
+\le T(n)\le
+n\sum_{i=1}^{n}\frac1i
+\]
 
-Đây là cận, không phải một công thức bằng đúng.
+Do đó:
 
-### Bài 3: Tổng trên nửa sau
+\[
+\frac n2 H_n\le T(n)\le nH_n
+\]
 
-Xác định bậc tăng trưởng của
+Mà \(H_n=\Theta(\log n)\), nên:
 
-$$
-S_n=\sum_{k=n+1}^{2n}\frac1k.
-$$
+\[
+\boxed{T(n)=\Theta(n\log n)}
+\]
 
-**Lời giải:** Có $n$ số hạng và mỗi số hạng nằm giữa $1/(2n)$ và $1/(n+1)$. Vì thế $1/2\le S_n<1$, nên $S_n=\Theta(1)$.
+Ví dụ này cho thấy tổng điều hòa xuất hiện tự nhiên khi số lần lặp của vòng trong tỷ lệ với \(n/i\). Nếu chỉ nhìn vòng ngoài và vòng trong như hai vòng lặp lồng nhau, ta có thể kết luận nhầm là \(O(n^2)\). Cần đếm số lượt thực tế theo từng giá trị \(i\) rồi cộng lại.
 
-### Bài 4: Hệ số bên ngoài
+## 10. Cách xây dựng cận cho một tổng trong phân tích thuật toán
 
-Tìm bậc tăng trưởng của
+Khi gặp tổng có dạng gần với tổng điều hòa, hãy thực hiện theo các bước:
 
-$$
-A_n=\sum_{k=1}^{n}\frac{3n}{k}.
-$$
+1. **Viết tổng bằng ký hiệu sigma:** xác định chính xác chỉ số bắt đầu, chỉ số kết thúc và số hạng tổng quát.
+2. **Xác định hàm so sánh:** kiểm tra số hạng có thể viết hoặc chặn bởi \(f(k)\), thường là hàm dương và giảm.
+3. **Chọn cách chia khoảng:** dùng khoảng đơn vị cho so sánh tích phân, hoặc khối lũy thừa của 2 cho chứng minh theo nhóm.
+4. **Xây dựng cận dưới:** tìm một tổng nhỏ hơn hoặc một tích phân nằm dưới tổng cần xét.
+5. **Xây dựng cận trên:** tìm một tổng lớn hơn hoặc một tích phân nằm trên tổng cần xét.
+6. **Tính tích phân hoặc tổng so sánh:** rút kết quả về hàm quen thuộc như \(\ln n\), \(n^\alpha\) hoặc hằng số.
+7. **Đối chiếu hai phía:** nếu hai cận cùng cấp tăng trưởng, kết luận \(\Theta\).
+8. **Giữ đúng miền chỉ số:** kiểm tra số hạng đầu, số hạng cuối và các trường hợp \(n=1\) hoặc \(n=0\).
 
-**Lời giải:** $A_n=3nH_n=\Theta(n\log n)$.
+Ví dụ, với tổng:
 
-### Bài 5: Tổng lấy phần nguyên
+\[
+S(n)=\sum_{k=1}^{n}\frac{3}{2k+1}
+\]
 
-Vì sao
+Ta có thể so sánh với \(1/k\). Với \(k\ge1\):
 
-$$
-\sum_{k=1}^{n}\left\lfloor\frac nk\right\rfloor
-\le nH_n
-$$
+\[
+\frac{1}{k+1}\le\frac{3}{2k+1}\le\frac{3}{2k}
+\]
 
-và tại sao riêng bất đẳng thức này chưa đủ chứng minh $\Theta(n\log n)$?
+Do đó:
 
-**Lời giải:** Mỗi phần nguyên không vượt giá trị ban đầu. Cận đó chỉ chứng minh $O(n\log n)$. Muốn kết luận $\Theta$, cần cận dưới, chẳng hạn $\lfloor n/k\rfloor\ge n/(2k)$ trên miền $1\le k\le n$.
+\[
+\sum_{k=1}^{n}\frac1{k+1}
+\le S(n)\le
+\frac32H_n
+\]
 
-### Bài 6: Dịch chỉ số
+Vế trái là \(H_{n+1}-1\), có cấp \(\Theta(\log n)\); vế phải cũng có cấp \(\Theta(\log n)\). Suy ra:
 
-Viết
+\[
+S(n)=\Theta(\log n)
+\]
 
-$$
-\sum_{k=1}^{n}\frac1{k+4}
-$$
+Kỹ thuật so sánh không yêu cầu tổng phải giống hệt \(H_n\). Chỉ cần tìm được hai tổng có cận cùng cấp tăng trưởng.
 
-bằng các số điều hòa và nêu bậc tăng trưởng.
+## 11. Phân biệt cận trên, cận dưới và cận tiệm cận
 
-**Lời giải:** Tổng bằng $H_{n+4}-H_4$. Vì $4$ cố định, nó có bậc $\Theta(\log n)$.
+Khi trình bày kết quả, cần nói rõ loại cận đang chứng minh.
 
-### Bài 7: Chọn đúng chiều so sánh
+- \(H_n\le1+\ln n\) là một cận trên cụ thể.
+- \(H_n\ge\ln(n+1)\) là một cận dưới cụ thể.
+- \(H_n=O(\log n)\) nói rằng \(H_n\) không tăng nhanh hơn một bội hằng số của logarit khi \(n\) đủ lớn.
+- \(H_n=\Omega(\log n)\) nói rằng \(H_n\) ít nhất tăng theo một bội hằng số của logarit.
+- \(H_n=\Theta(\log n)\) kết hợp cả hai phía.
 
-Điền quan hệ đúng giữa $1/(k+1)$, $\int_k^{k+1}dx/x$ và $1/k$ với $k\ge1$.
+Không nên dùng \(O(\log n)\) để thay cho một đẳng thức chính xác. Ký hiệu Big-O mô tả cận tiệm cận, không nói \(H_n\) bằng đúng \(\log n\).
 
-**Lời giải:**
+Cũng cần phân biệt:
 
-$$
-\frac1{k+1}\le\int_k^{k+1}\frac{dx}{x}\le\frac1k.
-$$
+\[
+H_n=\Theta(\log n)
+\]
 
-Hàm giảm nên hình chữ nhật theo giá trị đầu phải nằm dưới đồ thị, còn theo giá trị đầu trái nằm trên đồ thị.
+với:
 
-## 15. Cách xây dựng cận trong một bài toán mới
+\[
+H_n\approx\ln n+\gamma
+\]
 
-Trước hết viết đúng tổng, miền chỉ số và các tham số đang tăng. Kiểm tra tính dương, tính đơn điệu rồi chọn cách nhóm số hạng hoặc so sánh với tích phân. Khi cần kết luận cùng bậc, xây dựng cả hai phía và giữ nguyên chiều bất đẳng thức ở từng bước.
+Biểu thức thứ nhất mô tả lớp tăng trưởng; biểu thức thứ hai là xấp xỉ có sai số nhỏ hơn và chứa hằng số Euler–Mascheroni.
 
-Với tổng điều hòa, các cận $\ln(n+1)\le H_n\le1+\ln n$ là một công cụ nền tảng. Giá trị lớn hơn của bài học nằm ở phương pháp: giữ cấu trúc giảm của số hạng, đếm đúng số phần tử mỗi khối và kiểm soát sai số khi chuyển từ phép đếm rời rạc sang một biểu thức dễ phân tích hơn.
+## 12. Những lỗi thường gặp
+
+1. **Cho rằng số hạng tiến về 0 thì tổng hội tụ:** \(1/k\to0\), nhưng chuỗi điều hòa vẫn phân kỳ.
+2. **Nhầm tổng điều hòa với tổng cấp số nhân:** các số hạng \(1/k\) không có công bội cố định.
+3. **Đảo chiều bất đẳng thức tích phân:** hàm \(1/x\) giảm, nên phải xác định rõ hình chữ nhật nằm trên hay dưới đồ thị.
+4. **Bỏ sót số hạng đầu:** cận trên \(H_n\le1+\ln n\) cần tách riêng số hạng \(1\).
+5. **Dùng logarit không nêu cơ số:** trong chứng minh tích phân dùng \(\ln\); trong lớp \(\Theta\), có thể đổi cơ số vì chỉ khác hằng số.
+6. **Kết luận \(\Theta\) từ một phía:** chỉ có cận trên cho \(O\), chỉ có cận dưới cho \(\Omega\); cần cả hai để kết luận \(\Theta\).
+7. **Bỏ qua phần nguyên trong số lượt lặp:** số lần lặp nguyên thường là \(\lfloor n/i\rfloor\), không phải chính xác \(n/i\).
+8. **Nhầm cận tiệm cận với giá trị chính xác:** \(H_n\) không bằng \(\ln n\), mà có thêm hằng số và sai số.
+9. **Không kiểm tra miền áp dụng:** các cận được nêu ở đây dùng \(n\ge1\); nếu dùng \(H_0\), cần theo quy ước riêng.
+
+## 13. Bài tập tự kiểm tra
+
+**Bài 1.** Dùng cận tích phân để chứng minh:
+
+\[
+\ln(n+1)\le H_n\le1+\ln n
+\]
+
+**Gợi ý:** xét \(f(x)=1/x\), rồi so sánh \(1/k\) với tích phân trên \([k,k+1]\) và \([k-1,k]\).
+
+**Bài 2.** Chứng minh:
+
+\[
+\sum_{k=1}^{n}\frac1{2k}
+=\frac12H_n
+\]
+
+Từ đó xác định cấp tăng trưởng của tổng.
+
+**Đáp án:** tổng bằng \(\frac12H_n\), nên có cấp \(\Theta(\log n)\).
+
+**Bài 3.** Xác định cấp tăng trưởng của:
+
+\[
+S(n)=\sum_{k=1}^{n}\frac1{k+3}
+\]
+
+**Gợi ý:** viết tổng thành \(H_{n+3}-H_3\). Việc bỏ hoặc thêm một số hữu hạn số hạng không thay đổi cấp \(\Theta(\log n)\).
+
+**Bài 4.** Một thuật toán thực hiện \(\lfloor n/i\rfloor\) thao tác ở lượt thứ \(i\), với \(i=1,\ldots,n\). Hãy xác định tổng số thao tác.
+
+**Đáp án:** tổng là \(\sum_{i=1}^{n}\lfloor n/i\rfloor\). Dùng \(\frac{n}{2i}\le\lfloor n/i\rfloor\le n/i\), suy ra tổng có cấp \(\Theta(n\log n)\).
+
+## Kết luận
+
+Số điều hòa:
+
+\[
+H_n=\sum_{k=1}^{n}\frac1k
+\]
+
+là một tổng cơ bản trong toán rời rạc và phân tích thuật toán. Vì hàm \(1/x\) dương và giảm, so sánh diện tích cho ta cận:
+
+\[
+\ln(n+1)\le H_n\le1+\ln n
+\]
+
+Từ đó suy ra \(H_n=\Theta(\log n)\) và chuỗi điều hòa phân kỳ. Chia các số hạng thành khối lũy thừa của 2 cũng cho một cách chứng minh trực quan. Khi cần xấp xỉ chặt hơn, hằng số Euler–Mascheroni cho:
+
+\[
+H_n=\ln n+\gamma+O(1/n)
+\]
+
+Trong phân tích thuật toán, tổng điều hòa thường xuất hiện khi số thao tác ở lượt thứ \(i\) tỷ lệ với \(n/i\). Nhận ra dạng tổng, xây dựng cận ở cả hai phía và kiểm tra miền chỉ số giúp xác định đúng cấp tăng trưởng của thuật toán.

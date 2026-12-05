@@ -1,562 +1,315 @@
 # Bước cơ sở, giả thiết quy nạp và bước chuyển
 
-Chứng minh quy nạp không phải là kiểm tra một vài giá trị rồi đoán rằng các giá trị tiếp theo cũng đúng. Nó tạo một chuỗi bảo đảm: có một điểm bắt đầu đúng, và từ mỗi điểm đúng ta đi được tới điểm kế tiếp.
+Trong module **Computer Science Mathematical Foundations**, quy nạp toán học là phương pháp chứng minh một mệnh đề đúng với mọi số nguyên trong một miền liên tiếp, thường là mọi số tự nhiên từ một giá trị bắt đầu. Phương pháp này có ba thành phần gắn chặt với nhau: bước cơ sở, giả thiết quy nạp và bước chuyển. Hiểu đúng vai trò của từng phần giúp ta chứng minh công thức tổng, tính chất chia hết, cũng như tính đúng đắn của thuật toán đệ quy và vòng lặp.
 
-Ba thành phần cần phân biệt là:
+## 1. Nguyên lý quy nạp toán học
 
-- **Bước cơ sở:** xác lập điểm bắt đầu.
-- **Giả thiết quy nạp:** tạm giả sử phát biểu đúng tại một chỉ số tùy ý đang xét.
-- **Bước chuyển:** dùng giả thiết đó để chứng minh phát biểu đúng tại chỉ số kế tiếp.
+Giả sử `P(n)` là một mệnh đề phụ thuộc vào số nguyên `n`, và ta muốn chứng minh `P(n)` đúng với mọi `n ≥ n₀`, trong đó `n₀` là số nguyên bắt đầu của miền xét. Nguyên lý quy nạp phát biểu rằng nếu thỏa mãn hai điều kiện:
 
-Hiểu rõ vai trò và phạm vi của từng phần giúp tránh chứng minh vòng quanh, bỏ sót chỉ số đầu và áp dụng công thức ngoài miền hợp lệ.
+1. **Bước cơ sở:** `P(n₀)` đúng.
+2. **Bước chuyển:** với mọi số nguyên `k ≥ n₀`, nếu `P(k)` đúng thì `P(k + 1)` cũng đúng.
 
-## 1. Phát biểu chính xác nguyên lý quy nạp
-
-Cho $n_0$ là một số nguyên cố định và $P(n)$ là một phát biểu có nghĩa với mọi số nguyên $n\ge n_0$.
-
-Nếu:
-
-$$
-P(n_0)
-$$
-
-đúng, và:
-
-$$
-\forall k\ge n_0\;
-(P(k)\rightarrow P(k+1))
-$$
-
-đúng, thì:
-
-$$
-\forall n\ge n_0\;P(n)
-$$
-
-đúng, trong đó các chỉ số đều là số nguyên.
-
-Có thể hình dung chuỗi:
-
-$$
-P(n_0)
-\Rightarrow P(n_0+1)
-\Rightarrow P(n_0+2)
-\Rightarrow\cdots
-$$
-
-Bước cơ sở cho phần tử đầu. Bước chuyển không phải một liên kết riêng lẻ mà là quy tắc áp dụng tại mọi $k\ge n_0$.
-
-Quy nạp theo bước cộng 1 bao phủ dãy chỉ số rời rạc $n_0,n_0+1,\ldots$. Nó không tự là nguyên lý chứng minh cho mọi số thực lớn hơn $n_0$.
-
-## 2. Bước cơ sở: chọn đúng nơi chuỗi bắt đầu
-
-Bước cơ sở là chứng minh trực tiếp:
-
-$$
-P(n_0).
-$$
-
-Ta thay $n=n_0$ vào phát biểu và kiểm tra đầy đủ cả điều kiện xác định lẫn kết luận.
-
-### 2.1. Chỉ số đầu không mặc nhiên là 0 hoặc 1
-
-Nếu định lý nói “với mọi $n\ge4$”, bước cơ sở tự nhiên là $n=4$.
-
-Nếu công thức chứa $\frac1n$, việc thử $n=0$ có thể không có nghĩa. Nếu công thức nói về tổng của 0 phần tử, có thể dùng quy ước tổng rỗng bằng 0 và bắt đầu từ 0.
-
-Chỉ số đầu phải được chọn từ miền của định lý, không phải từ thói quen viết bài giải.
-
-### 2.2. Một bước cơ sở không phải một mẫu đại diện
-
-Chứng minh $P(0)$ không tự cho biết $P(1)$ đúng. Vai trò của cơ sở là cung cấp tiền đề đầu tiên để bước chuyển được áp dụng.
-
-Ngay cả kiểm tra $P(0),P(1),\ldots,P(100)$ cũng chưa thay thế bước chuyển cho mọi chỉ số. Nếu không có quy tắc bao phủ phần còn lại, $P(101)$ vẫn chưa được xác lập.
-
-### 2.3. Không được lấy bước cơ sở từ giả thiết quy nạp
-
-Ở bước cơ sở, ta chưa được giả sử phát biểu cần chứng minh đúng. Phải dùng định nghĩa, phép tính trực tiếp hoặc những kết quả đã được xác lập độc lập.
-
-Nếu dùng $P(n_0)$ để chứng minh chính $P(n_0)$, chuỗi chưa có điểm bắt đầu được bảo đảm.
-
-## 3. Giả thiết quy nạp: một giả sử cục bộ
-
-Để chứng minh bước chuyển, chọn một số nguyên $k\ge n_0$ **tùy ý** rồi giả sử:
-
-$$
-P(k).
-$$
-
-Đây là giả thiết quy nạp. Mục tiêu trong phần đó là:
-
-$$
-P(k+1).
-$$
-
-Giả thiết quy nạp không có nghĩa “ta đã biết định lý đúng với mọi chỉ số”. Nó là tiền đề tạm thời để chứng minh kéo theo:
-
-$$
-P(k)\rightarrow P(k+1).
-$$
-
-### 3.1. Vì sao điều này không phải lập luận vòng quanh?
-
-Ta không dùng kết luận tổng quát để chứng minh lại chính nó. Ta chứng minh một điều kiện:
-
-> Nếu phát biểu đúng tại $k$ thì nó đúng tại $k+1$.
-
-Sau khi có điều kiện này cho mọi $k$ và có cơ sở, nguyên lý quy nạp mới cho phép kết luận phát biểu đúng ở toàn bộ miền.
-
-### 3.2. Phải giả sử đúng phát biểu P(k)
-
-Nếu:
-
-$$
-P(n):\quad 1+3+\cdots+(2n-1)=n^2,
-$$
-
-thì giả thiết quy nạp là:
-
-$$
-1+3+\cdots+(2k-1)=k^2.
-$$
-
-Không phải $P(k+1)$, cũng không phải một công thức khác gần giống nhưng mạnh hơn mà chưa được chứng minh.
-
-### 3.3. k phải tùy ý
-
-Chứng minh $P(5)\rightarrow P(6)$ chỉ là một liên kết. Bước chuyển cần áp dụng tại mọi $k\ge n_0$, nên lập luận phải dùng một biến tùy ý và các điều kiện chung của nó.
-
-## 4. Bước chuyển: nối đúng từ k sang k + 1
-
-Bước chuyển thường có ba thao tác:
-
-1. Viết rõ $P(k+1)$ cần chứng minh.
-2. Biểu diễn đối tượng ở chỉ số $k+1$ thông qua đối tượng ở chỉ số $k$.
-3. Dùng giả thiết quy nạp và các điều kiện như $k\ge n_0$ để hoàn tất.
-
-Ví dụ, nếu $S_n$ là tổng $n$ số hạng đầu, thì:
-
-$$
-S_{k+1}=S_k+\text{số hạng thứ }k+1.
-$$
-
-Nếu có lũy thừa:
-
-$$
-a^{k+1}=a\cdot a^k.
-$$
-
-Nếu có giai thừa:
-
-$$
-(k+1)!=(k+1)k!.
-$$
-
-Các đẳng thức này tạo chỗ để sử dụng thông tin tại chỉ số $k$.
-
-Trong bài giải, nên chỉ ra vị trí dùng giả thiết quy nạp. Nếu nó không xuất hiện, có thể ta đã tìm được một chứng minh trực tiếp, hoặc có thể bước chuyển chưa thật sự xử lý quan hệ giữa hai chỉ số.
-
-## 5. Ví dụ đầy đủ: tổng n số lẻ đầu tiên
-
-Cần chứng minh với mọi $n\in\mathbb N=\{0,1,2,\ldots\}$:
-
-$$
-\sum_{i=1}^{n}(2i-1)=n^2.
-$$
-
-Với $n=0$, tổng bên trái là tổng rỗng, được quy ước bằng 0.
-
-### 5.1. Xác định phát biểu
-
-Đặt:
-
-$$
-P(n):\quad \sum_{i=1}^{n}(2i-1)=n^2.
-$$
-
-Miền cần chứng minh là $n\ge0$.
-
-### 5.2. Bước cơ sở
-
-Tại $n=0$:
-
-$$
-\sum_{i=1}^{0}(2i-1)=0=0^2.
-$$
-
-Vậy $P(0)$ đúng.
-
-### 5.3. Giả thiết quy nạp
-
-Lấy $k\ge0$ tùy ý và giả sử:
-
-$$
-\sum_{i=1}^{k}(2i-1)=k^2.
-$$
-
-### 5.4. Bước chuyển
-
-Cần chứng minh:
-
-$$
-\sum_{i=1}^{k+1}(2i-1)=(k+1)^2.
-$$
-
-Tách số hạng cuối:
-
-$$
-\begin{aligned}
-\sum_{i=1}^{k+1}(2i-1)
-&=\sum_{i=1}^{k}(2i-1)+\bigl(2(k+1)-1\bigr)\\
-&=k^2+(2k+1)\\
-&=(k+1)^2.
-\end{aligned}
-$$
-
-Dòng thứ hai sử dụng đúng giả thiết quy nạp để thay tổng $k$ số hạng bằng $k^2$.
-
-Vậy $P(k+1)$ đúng nếu $P(k)$ đúng.
-
-### 5.5. Kết luận
-
-Có $P(0)$ và có bước chuyển $P(k)\rightarrow P(k+1)$ với mọi $k\ge0$. Theo nguyên lý quy nạp, công thức đúng với mọi số tự nhiên $n$.
-
-### 5.6. Lỗi chỉ số dễ gặp
-
-Số lẻ thứ $k+1$ là:
-
-$$
-2(k+1)-1=2k+1,
-$$
-
-không phải $2k-1$. Số $2k-1$ đã là số hạng cuối của tổng ở chỉ số $k$.
-
-Viết riêng mục tiêu $P(k+1)$ trước khi biến đổi giúp tránh thêm nhầm số hạng.
-
-## 6. Ví dụ với bước cơ sở bắt đầu từ 4
-
-Cần chứng minh:
-
-$$
-\forall n\in\mathbb Z,\ n\ge4:\quad 2^n\ge n^2.
-$$
-
-### 6.1. Bước cơ sở
-
-Tại $n=4$:
-
-$$
-2^4=16=4^2.
-$$
-
-Vậy phát biểu đúng ở chỉ số đầu cần xét.
-
-### 6.2. Giả thiết quy nạp
-
-Lấy $k\ge4$ tùy ý. Giả sử:
-
-$$
-2^k\ge k^2.
-$$
-
-### 6.3. Bước chuyển
-
-Ta có:
-
-$$
-2^{k+1}=2\cdot2^k\ge2k^2.
-$$
-
-Để đi đến kết luận, cần so sánh $2k^2$ với $(k+1)^2$:
-
-$$
-\begin{aligned}
-2k^2-(k+1)^2
-&=k^2-2k-1\\
-&=(k-1)^2-2.
-\end{aligned}
-$$
-
-Vì $k\ge4$, ta có $k-1\ge3$, nên:
-
-$$
-(k-1)^2-2\ge9-2=7>0.
-$$
-
-Do đó $2k^2\ge(k+1)^2$, và:
-
-$$
-2^{k+1}\ge(k+1)^2.
-$$
-
-Bước chuyển hoàn tất. Suy ra $2^n\ge n^2$ với mọi $n\ge4$.
-
-### 6.4. Vì sao không thể chỉ bắt đầu từ 0?
-
-Tại $n=0,1,2$, bất đẳng thức đều đúng, nhưng tại $n=3$:
-
-$$
-2^3=8<9=3^2.
-$$
-
-Vì vậy không thể có một bước chuyển hợp lệ từ mọi $k\ge0$ cho phát biểu này. Riêng liên kết $P(2)\rightarrow P(3)$ đã sai.
-
-Một vài giá trị đầu đúng không bảo đảm chuỗi không bị đứt. Miền $n\ge4$ và điều kiện $k\ge4$ trong bước chuyển là những phần thực sự được sử dụng trong chứng minh.
-
-## 7. Ví dụ chia hết: dùng giả thiết dưới dạng nhân chứng nguyên
-
-Chứng minh:
-
-$$
-\forall n\ge0:\quad 3\mid(4^n-1),
-$$
-
-với $n$ là số nguyên.
-
-### 7.1. Bước cơ sở
-
-Tại $n=0$:
-
-$$
-4^0-1=0=3\cdot0.
-$$
-
-Vậy 3 chia hết biểu thức tại chỉ số đầu. Một số nguyên khác 0 vẫn chia hết 0, vì 0 là bội của nó.
-
-### 7.2. Giả thiết quy nạp
-
-Lấy $k\ge0$ tùy ý. Giả sử:
-
-$$
-3\mid(4^k-1).
-$$
-
-Theo định nghĩa chia hết, tồn tại $t\in\mathbb Z$ sao cho:
-
-$$
-4^k-1=3t.
-$$
-
-### 7.3. Bước chuyển
-
-Biến đổi biểu thức ở chỉ số $k+1$ để lộ biểu thức ở chỉ số $k$:
-
-$$
-\begin{aligned}
-4^{k+1}-1
-&=4\cdot4^k-1\\
-&=4(4^k-1)+3\\
-&=4\cdot3t+3\\
-&=3(4t+1).
-\end{aligned}
-$$
-
-Vì $4t+1\in\mathbb Z$, ta có $3\mid(4^{k+1}-1)$.
-
-Suy ra phát biểu đúng với mọi $n\ge0$.
-
-Đối với tính chia hết, giả thiết quy nạp thường được khai thác bằng cách đưa vào một số nguyên làm nhân chứng. Việc chỉ viết “theo giả thiết thì biểu thức tiếp theo cũng chia hết” mà không chỉ ra quan hệ giữa chúng sẽ bỏ qua bước cần chứng minh.
-
-## 8. Ba thành phần không thay thế được cho nhau
-
-### 8.1. Có cơ sở nhưng thiếu bước chuyển
-
-Đặt:
-
-$$
-P(n):\quad n\le100.
-$$
-
-Ta kiểm tra được $P(0)$, thậm chí $P(1),\ldots,P(100)$. Nhưng $P(101)$ sai. Không có bước chuyển hợp lệ cho mọi $k\ge0$.
-
-### 8.2. Có bước chuyển nhưng không có cơ sở
-
-Đặt:
-
-$$
-Q(n):\quad 2^n=0.
-$$
-
-Nếu giả sử $2^k=0$, thì:
-
-$$
-2^{k+1}=2\cdot2^k=0.
-$$
-
-Kéo theo $Q(k)\rightarrow Q(k+1)$ là hợp lệ. Nhưng $Q(0)$ sai vì $2^0=1$. Không có điểm bắt đầu đúng để truyền tính chất đi.
-
-Một bước chuyển là mệnh đề điều kiện. Nó không tự làm tiền đề của nó đúng.
-
-### 8.3. Chuyển nhảy hai bước không bao phủ mọi chỉ số từ một cơ sở
-
-Nếu có $P(0)$ và chỉ chứng minh được:
-
-$$
-P(k)\rightarrow P(k+2),
-$$
-
-thì chuỗi bắt đầu từ 0 chỉ đi qua các chỉ số:
-
-$$
-0,2,4,6,\ldots
-$$
-
-Các chỉ số lẻ chưa được bao phủ. Nếu cùng một bước chuyển đúng cho mọi $k\ge0$, cần thêm $P(1)$ để khởi động chuỗi $1,3,5,\ldots$.
-
-Số bước cơ sở cần thiết phụ thuộc vào dạng bước chuyển. Không phải mọi lập luận có chữ “quy nạp” đều dùng đúng một cơ sở và bước cộng 1.
-
-## 9. Một bước chuyển tưởng đúng nhưng bị hổng ở đầu
-
-Xét phát biểu sai:
-
-> Mọi danh sách gồm $n\ge1$ số nguyên đều có các phần tử bằng nhau.
-
-Tại $n=1$, phát biểu đúng. Một lập luận sai có thể tiếp tục:
-
-- Giả sử mọi danh sách $k$ phần tử đều có các phần tử bằng nhau.
-- Với danh sách $k+1$ phần tử, xét $k$ phần tử đầu và $k$ phần tử cuối.
-- Theo giả thiết, mỗi danh sách con có các phần tử bằng nhau.
-- Hai danh sách con có phần tử chung, nên mọi phần tử của danh sách lớn bằng nhau.
-
-Lỗi nằm ở câu khẳng định có phần tử chung. Hai danh sách con giao nhau ở $k-1$ vị trí, nên chỉ chắc chắn có vị trí chung khi $k\ge2$.
-
-Ở bước đầu $k=1$, danh sách lớn có hai phần tử. Danh sách con đầu chỉ chứa phần tử thứ nhất; danh sách con cuối chỉ chứa phần tử thứ hai. Chúng không có phần tử chung.
-
-Ví dụ `[1, 2]` cho thấy cả hai danh sách một phần tử đều đồng nhất riêng, nhưng không thể suy ra $1=2$.
-
-Lập luận không chứng minh được $P(1)\rightarrow P(2)$. Vì chuỗi đứt ngay sau cơ sở, nó không thể xác lập kết luận tổng quát.
-
-Khi đọc một bước chuyển, phải kiểm tra nó hoạt động tại **giá trị nhỏ nhất của $k$**, chứ không chỉ tại các giá trị đủ lớn.
-
-## 10. Liên hệ với vòng lặp tính tổng
-
-Quy nạp theo số phần tử đã xử lý giải thích cấu trúc của nhiều chứng minh bất biến.
-
-Cho một mảng hữu hạn $A$ gồm $n$ số nguyên, không thay đổi trong lúc tính. Dùng số nguyên toán học để mô tả phép cộng:
+thì có thể kết luận:
 
 ```text
-sum = 0
-i = 0
-
-while i < n:
-    sum = sum + A[i]
-    i = i + 1
-
-return sum
+∀n ≥ n₀, P(n)
 ```
 
-Cần chứng minh sau khi xử lý $k$ phần tử, với $0\le k\le n$:
+Ý tưởng có thể hình dung như một dãy mắt xích: bước cơ sở xác nhận mắt xích đầu tiên; bước chuyển bảo đảm mỗi mắt xích đúng kéo theo mắt xích kế tiếp cũng đúng. Vì vậy mọi mắt xích bắt đầu từ `n₀` đều đúng.
 
-$$
-i=k,
-\qquad
-sum=\sum_{j=0}^{k-1}A[j].
-$$
+Điều kiện thứ hai thường được viết:
 
-### 10.1. Cơ sở tương ứng với khởi tạo
+```text
+∀k ≥ n₀, P(k) ⇒ P(k + 1)
+```
 
-Trước khi xử lý phần tử nào, $k=0$, $i=0$ và `sum = 0`. Tổng rỗng bằng 0, nên phát biểu đúng.
+Đây là một phát biểu tổng quát về mọi `k` trong miền. Ta không cần kiểm tra riêng từng số vô hạn; ta chứng minh một quy tắc chuyển tiếp áp dụng được cho một số nguyên tùy ý `k`.
 
-### 10.2. Giả thiết quy nạp tương ứng với trạng thái trước một lượt
+## 2. Bước cơ sở
 
-Giả sử đã xử lý $k$ phần tử và:
+Bước cơ sở xác nhận mệnh đề đúng tại giá trị đầu tiên của miền cần chứng minh. Nếu miền bắt đầu từ `n₀ = 1`, ta kiểm tra `P(1)`. Nếu miền bắt đầu từ `n₀ = 0`, ta phải kiểm tra `P(0)`.
 
-$$
-sum=\sum_{j=0}^{k-1}A[j],
-\qquad i=k.
-$$
+Ví dụ, muốn chứng minh công thức:
 
-Muốn thực hiện lượt tiếp theo, cần $k<n$. Điều này bảo đảm chỉ số $A[k]$ hợp lệ.
+```text
+1 + 2 + ... + n = n(n + 1) / 2
+```
 
-### 10.3. Bước chuyển tương ứng với thân vòng lặp
+với mọi `n ≥ 1`, bước cơ sở là thay `n = 1`:
 
-Sau lệnh cộng:
+```text
+Vế trái = 1
+Vế phải = 1(1 + 1) / 2 = 1
+```
 
-$$
-sum_{new}
-=\sum_{j=0}^{k-1}A[j]+A[k]
-=\sum_{j=0}^{k}A[j].
-$$
+Hai vế bằng nhau, nên `P(1)` đúng.
 
-Sau lệnh tăng chỉ số, $i_{new}=k+1$. Phát biểu đúng sau khi xử lý $k+1$ phần tử.
+Không được bỏ qua bước cơ sở. Một quy tắc chuyển tiếp có thể đúng nhưng không bảo đảm mệnh đề đúng nếu điểm bắt đầu sai. Chẳng hạn, mệnh đề `P(n): n > 0` có tính chất “nếu `P(k)` thì `P(k + 1)`”, nhưng nếu xét miền bắt đầu từ `n₀ = 0`, bước cơ sở `P(0)` sai. Vì thế không thể kết luận `P(n)` đúng với mọi `n ≥ 0`.
 
-### 10.4. Kết luận ở thời điểm dừng
+### Chọn đúng điểm bắt đầu
 
-Mỗi lượt tăng $i$ đúng 1 và chỉ chạy khi $i<n$, nên sau hữu hạn lượt ta đạt $i=n$. Khi đó:
+Giá trị `n₀` phải khớp với miền mà đề bài yêu cầu và miền mà công thức có nghĩa. Một số lưu ý:
 
-$$
-sum=\sum_{j=0}^{n-1}A[j].
-$$
+- Nếu đề bài nói “với mọi `n ≥ 1`”, kiểm tra `P(1)`.
+- Nếu đề bài nói “với mọi `n ≥ 0`”, kiểm tra `P(0)`.
+- Nếu công thức chỉ có nghĩa từ một giá trị nhất định, không được tự mở rộng kết luận về các giá trị nhỏ hơn.
+- Nếu quan hệ truy hồi phụ thuộc vào hai giá trị trước, có thể cần hai hoặc nhiều trường hợp cơ sở.
 
-Với mảng rỗng $n=0$, cơ sở đã cho ngay kết quả 0 và vòng lặp không thực hiện lượt nào.
+## 3. Giả thiết quy nạp
 
-Trong bài toán này, bước chuyển chỉ cần chứng minh với $0\le k<n$, vì miền chỉ số cần bao phủ là đoạn hữu hạn từ 0 đến $n$. Nếu cài đặt bằng kiểu số có giới hạn, cần kiểm tra thêm phép cộng có khớp với mô hình số nguyên đã dùng hay không.
+Trong bước chuyển, ta chọn một số nguyên `k` tùy ý thuộc miền đang xét và **giả sử tạm thời** `P(k)` đúng. Giả sử này được gọi là **giả thiết quy nạp** (inductive hypothesis).
 
-## 11. Những lỗi thường gặp và cách sửa
+```text
+Giả thiết quy nạp: P(k) đúng
+```
 
-| Lỗi | Vấn đề | Cách sửa |
+Giả thiết quy nạp là điểm tựa để chứng minh `P(k + 1)`. Nó không phải kết luận cuối cùng, cũng không có nghĩa ta được giả sử điều cần chứng minh đúng với mọi số.
+
+Ví dụ với công thức tổng:
+
+```text
+P(k): 1 + 2 + ... + k = k(k + 1) / 2
+```
+
+Trong bước chuyển, ta giả sử:
+
+```text
+1 + 2 + ... + k = k(k + 1) / 2
+```
+
+Ta cần dùng đẳng thức này để suy ra công thức tương ứng khi tổng có thêm số hạng `k + 1`.
+
+### Phân biệt giả thiết quy nạp và điều cần chứng minh
+
+- Giả thiết quy nạp nói về `k`: `P(k)`.
+- Mục tiêu của bước chuyển nói về số kế tiếp: `P(k + 1)`.
+- Kết luận của toàn bộ chứng minh nói về mọi `n ≥ n₀`.
+
+Không được bắt đầu bước chuyển bằng cách giả sử `P(k + 1)` đúng, vì như vậy ta đã giả sử chính điều cần chứng minh ở bước đó.
+
+## 4. Bước chuyển
+
+Bước chuyển (inductive step) chứng minh rằng với một số nguyên `k` bất kỳ trong miền, mệnh đề `P(k)` kéo theo `P(k + 1)`:
+
+```text
+P(k) ⇒ P(k + 1)
+```
+
+Cách thực hiện thường gồm:
+
+1. Chọn `k ≥ n₀` tùy ý.
+2. Giả sử `P(k)` đúng.
+3. Viết rõ `P(k + 1)` cần chứng minh.
+4. Dùng giả thiết quy nạp, định nghĩa và các phép biến đổi hợp lệ để suy ra mục tiêu.
+5. Kết luận `P(k + 1)` đúng.
+
+Vì `k` được chọn tùy ý, ta đã chứng minh quy tắc chuyển tiếp đúng với mọi `k ≥ n₀`.
+
+## 5. Ví dụ đầy đủ: chứng minh công thức tổng từ 1 đến n
+
+Ta chứng minh với mọi số nguyên `n ≥ 1`:
+
+```text
+1 + 2 + ... + n = n(n + 1) / 2
+```
+
+Đặt:
+
+```text
+P(n): 1 + 2 + ... + n = n(n + 1) / 2
+```
+
+**Bước cơ sở:**
+
+Với `n = 1`, vế trái bằng `1`; vế phải bằng `1(1 + 1)/2 = 1`. Vậy `P(1)` đúng.
+
+**Giả thiết quy nạp:**
+
+Chọn `k ≥ 1` tùy ý và giả sử `P(k)` đúng, nghĩa là:
+
+```text
+1 + 2 + ... + k = k(k + 1) / 2
+```
+
+**Bước chuyển:**
+
+Ta cần chứng minh `P(k + 1)`:
+
+```text
+1 + 2 + ... + k + (k + 1)
+= (k + 1)(k + 2) / 2
+```
+
+Từ giả thiết quy nạp:
+
+```text
+1 + 2 + ... + k + (k + 1)
+= k(k + 1) / 2 + (k + 1)
+= (k + 1)(k / 2 + 1)
+= (k + 1)(k + 2) / 2
+```
+
+Đây chính là công thức cần chứng minh cho `k + 1`. Vậy `P(k) ⇒ P(k + 1)`.
+
+**Kết luận:**
+
+Vì `P(1)` đúng và `P(k) ⇒ P(k + 1)` đúng với mọi `k ≥ 1`, theo nguyên lý quy nạp toán học, công thức đúng với mọi số nguyên `n ≥ 1`.
+
+## 6. Ví dụ khác: tổng n số lẻ đầu tiên
+
+Ta chứng minh:
+
+```text
+1 + 3 + 5 + ... + (2n - 1) = n², với n ≥ 1
+```
+
+Đặt `P(n)` là đẳng thức trên.
+
+**Bước cơ sở:** với `n = 1`, vế trái bằng `1` và vế phải bằng `1² = 1`. Do đó `P(1)` đúng.
+
+**Giả thiết quy nạp:** giả sử với một `k ≥ 1` bất kỳ:
+
+```text
+1 + 3 + ... + (2k - 1) = k²
+```
+
+**Bước chuyển:** số hạng lẻ tiếp theo là `2(k + 1) - 1 = 2k + 1`. Khi cộng số hạng này vào tổng:
+
+```text
+1 + 3 + ... + (2k - 1) + (2k + 1)
+= k² + 2k + 1       (theo giả thiết quy nạp)
+= (k + 1)²
+```
+
+Vậy `P(k + 1)` đúng. Từ bước cơ sở và bước chuyển, đẳng thức đúng với mọi `n ≥ 1`.
+
+Ví dụ này minh họa cách nhận ra phần thay đổi giữa `P(k)` và `P(k + 1)`: chỉ cần thêm đúng một số hạng mới.
+
+## 7. Ví dụ về tính chia hết
+
+Ta chứng minh `3^n - 1` là số chẵn với mọi số nguyên `n ≥ 0`.
+
+Đặt `P(n): 3ⁿ - 1` chia hết cho `2`.
+
+**Bước cơ sở:** với `n = 0`, `3⁰ - 1 = 0`, mà `0` chia hết cho `2`. Vậy `P(0)` đúng.
+
+**Giả thiết quy nạp:** giả sử `P(k)` đúng, tức tồn tại số nguyên `m` sao cho:
+
+```text
+3^k - 1 = 2m
+```
+
+**Bước chuyển:**
+
+```text
+3^(k + 1) - 1
+= 3 · 3^k - 1
+= 3(3^k - 1) + 2
+= 3 · 2m + 2
+= 2(3m + 1)
+```
+
+Vì `3m + 1` là số nguyên, `3^(k + 1) - 1` chia hết cho `2`. Do đó `P(k + 1)` đúng.
+
+Kết luận, `3^n - 1` là số chẵn với mọi `n ≥ 0`.
+
+## 8. Vì sao ba thành phần phải đi cùng nhau?
+
+Ba thành phần có chức năng khác nhau:
+
+| Thành phần | Câu hỏi cần trả lời | Thiếu thành phần sẽ dẫn đến |
 |---|---|---|
-| Không định nghĩa $P(n)$ | Khó biết chính xác đang giả sử và chứng minh gì | Viết phát biểu cùng miền ngay từ đầu |
-| Chọn cơ sở ngoài miền | Biểu thức có thể không xác định hoặc không liên quan | Dùng chỉ số đầu thực sự của định lý |
-| Bỏ cơ sở | Có quy tắc truyền nhưng chưa có điểm khởi đầu đúng | Chứng minh trực tiếp $P(n_0)$ |
-| Giả sử $P(k+1)$ để chứng minh $P(k+1)$ | Lập luận vòng quanh | Chỉ giả sử $P(k)$ trong bước quy nạp thường |
-| Chỉ xét một giá trị cụ thể của $k$ | Chưa chứng minh bước chuyển cho mọi chỉ số | Lấy $k$ tùy ý với điều kiện miền rõ ràng |
-| Viết sai số hạng cuối | Bước chuyển không còn đúng với $P(k+1)$ | Thay chỉ số vào công thức trước khi rút gọn |
-| Dùng điều kiện $k\ge2$ nhưng bắt đầu từ 0 | Có thể hổng ở các liên kết đầu | Kiểm tra riêng hoặc điều chỉnh miền và cơ sở |
-| Chuyển $k$ sang $k+2$ nhưng chỉ có một cơ sở | Bỏ sót một lớp chỉ số | Khởi tạo đủ các chuỗi chỉ số cần bao phủ |
-| Kiểm tra nhiều số rồi gọi là quy nạp | Thiếu lập luận cho chỉ số tùy ý | Chứng minh kéo theo $P(k)\rightarrow P(k+1)$ |
-| Không ghi kết luận theo nguyên lý quy nạp | Chưa nối các phần thành phát biểu tổng quát | Nêu rõ cơ sở, bước chuyển và miền kết luận |
+| Bước cơ sở | Mệnh đề đúng ở điểm bắt đầu chưa? | Không có điểm đầu để khởi động chuỗi suy luận |
+| Giả thiết quy nạp | Ta được phép tạm giả sử điều gì ở `k`? | Không có điểm tựa rõ ràng để suy ra trường hợp kế tiếp |
+| Bước chuyển | Từ `P(k)` có suy ra được `P(k + 1)` không? | Không bảo đảm mệnh đề tiếp tục đúng ở các giá trị sau |
 
-## 12. Bài tập tự kiểm tra
+Chỉ kiểm tra vài giá trị đầu không chứng minh được một mệnh đề trên miền vô hạn. Ngược lại, chỉ chứng minh bước chuyển mà bỏ bước cơ sở cũng không đủ. Kết luận quy nạp chỉ hợp lệ khi cả hai điều kiện của nguyên lý đều được xác nhận.
 
-### Bài 1: Xác định ba thành phần
+## 9. Quy nạp mạnh và nhiều bước cơ sở
 
-Với công thức:
+Trong **quy nạp mạnh**, thay vì chỉ giả sử `P(k)` đúng, ta giả sử mọi trường hợp từ điểm bắt đầu đến `k` đều đúng:
 
-$$
-1+2+\cdots+n=\frac{n(n+1)}2,
-\qquad n\ge1,
-$$
+```text
+P(n₀), P(n₀ + 1), ..., P(k)
+```
 
-hãy viết bước cơ sở, giả thiết quy nạp và mục tiêu bước chuyển.
+Sau đó dùng các giả thiết này để chứng minh `P(k + 1)`. Cách này hữu ích khi trường hợp kế tiếp phụ thuộc vào nhiều trường hợp trước đó, chẳng hạn chứng minh tính chất của dãy Fibonacci hoặc một số thuật toán phân rã bài toán.
 
-**Gợi ý đáp án:** cơ sở $n=1$ cho $1=1\cdot2/2$. Giả sử tổng đến $k$ bằng $k(k+1)/2$ với $k\ge1$ tùy ý. Cần chứng minh tổng đến $k+1$ bằng $(k+1)(k+2)/2$; cộng thêm $k+1$ vào tổng cũ và rút gọn.
+Nếu bước chuyển cần hai giá trị trước, có thể phải chứng minh hai bước cơ sở liên tiếp, ví dụ `P(0)` và `P(1)`, rồi chứng minh từ `P(k)` và `P(k + 1)` suy ra `P(k + 2)`. Số bước cơ sở phải đủ để khởi động đúng quy tắc truy hồi.
 
-### Bài 2: Một bất đẳng thức đơn giản
+Quy nạp mạnh và quy nạp đơn giản có sức mạnh tương đương về khả năng chứng minh các mệnh đề trên số tự nhiên, nhưng mỗi dạng có thể thuận tiện hơn cho một cấu trúc bài toán cụ thể.
 
-Chứng minh $2^n\ge n+1$ với mọi số nguyên $n\ge0$.
+## 10. Liên hệ với thuật toán và bất biến vòng lặp
 
-**Gợi ý đáp án:** cơ sở $n=0$ cho $1\ge1$. Nếu $2^k\ge k+1$, thì $2^{k+1}\ge2k+2\ge k+2$ vì $k\ge0$.
+Quy nạp xuất hiện tự nhiên khi phân tích thuật toán theo kích thước đầu vào hoặc số lần lặp.
 
-### Bài 3: Lỗi bỏ cơ sở
+**Thuật toán đệ quy:** để chứng minh một hàm đệ quy đúng, ta thường chứng minh trường hợp nhỏ nhất (base case), sau đó giả sử lời gọi với đầu vào nhỏ hơn đã đúng và chứng minh lời gọi hiện tại trả kết quả đúng. Cấu trúc này tương tự bước cơ sở và bước chuyển của quy nạp.
 
-Một người chỉ viết: “Nếu $5^k=0$ thì $5^{k+1}=5\cdot5^k=0$; vậy $5^n=0$ với mọi $n\ge0$.” Sai ở đâu?
+Ví dụ, với hàm tính giai thừa:
 
-**Gợi ý đáp án:** bước chuyển là kéo theo hợp lệ, nhưng không có cơ sở đúng. Tại $n=0$, $5^0=1\ne0$. Không thể dùng một kéo theo để tự suy ra tiền đề của nó.
+```java
+long factorial(int n) {
+    if (n == 0) return 1;
+    return n * factorial(n - 1);
+}
+```
 
-### Bài 4: Thêm sai số hạng
+Ta có thể chứng minh hàm trả `n!` với mọi số nguyên `n ≥ 0`: trường hợp `n = 0` trả `1 = 0!`; với `n > 0`, giả sử lời gọi `factorial(n - 1)` trả `(n - 1)!`, thì hàm trả `n × (n - 1)! = n!`. Lập luận này cần thêm giả thiết rằng đầu vào hợp lệ và lời gọi đệ quy kết thúc.
 
-Khi chứng minh tổng $n$ số lẻ đầu tiên bằng $n^2$, một người cộng $2k-1$ vào tổng ở chỉ số $k$ để chuyển sang $k+1$. Cần sửa gì?
+**Vòng lặp:** bất biến vòng lặp là một mệnh đề cần đúng trước và sau mỗi lần lặp. Ta thường chứng minh:
 
-**Gợi ý đáp án:** tổng ở chỉ số $k$ đã chứa số hạng $2k-1$. Số hạng cần thêm là $2(k+1)-1=2k+1$.
+1. Bất biến đúng trước lần lặp đầu tiên (khởi tạo).
+2. Nếu bất biến đúng trước một lần lặp và điều kiện lặp cho phép thực hiện thân vòng lặp, nó vẫn đúng sau lần lặp đó (duy trì).
+3. Khi vòng lặp kết thúc, kết hợp bất biến với điều kiện dừng để suy ra kết quả mong muốn.
 
-### Bài 5: Bước nhảy hai đơn vị
+Đây là cách dùng lập luận kiểu quy nạp theo số lần lặp. Bước khởi tạo tương ứng với bước cơ sở; bước duy trì tương ứng với bước chuyển. Cần phân biệt bất biến với điều kiện kết thúc: bất biến mô tả điều luôn giữ đúng, còn điều kiện kết thúc cho biết khi nào vòng lặp dừng.
 
-Biết $P(2)$ và có $P(k)\rightarrow P(k+2)$ với mọi $k\ge2$. Có đủ kết luận $P(n)$ với mọi $n\ge2$ không?
+## 11. Những lỗi thường gặp
 
-**Gợi ý đáp án:** chưa. Từ cơ sở 2 chỉ đến được 2, 4, 6, … Cần thêm cơ sở 3 để bao phủ 3, 5, 7, …, hoặc có một bước chuyển khác nối được các chỉ số còn thiếu.
+1. **Chọn sai điểm bắt đầu:** chứng minh `P(1)` nhưng lại kết luận cho mọi `n ≥ 0`.
+2. **Quên bước cơ sở:** có bước chuyển đúng vẫn chưa đủ để kết luận toàn bộ dãy mệnh đề đúng.
+3. **Giả sử điều cần chứng minh:** trong bước chuyển, giả sử `P(k)` chứ không phải `P(k + 1)`.
+4. **Không nêu rõ giả thiết quy nạp:** cần viết chính xác biểu thức `P(k)` đang được giả sử.
+5. **Không chứng minh được bước chuyển tổng quát:** kiểm tra `k = 1`, `2`, `3` không thay thế được chứng minh với `k` tùy ý.
+6. **Biến đổi sai số hạng kế tiếp:** khi chuyển từ `P(k)` sang `P(k + 1)`, phải xác định chính xác phần mới được thêm hoặc thay đổi.
+7. **Bỏ qua điều kiện miền:** nếu `k ≥ n₀`, mọi phép chia, căn hoặc thao tác trong chứng minh phải hợp lệ trên miền đó.
+8. **Thiếu trường hợp cơ sở cho truy hồi nhiều bước:** nếu `P(k + 2)` phụ thuộc vào cả `P(k)` và `P(k + 1)`, một trường hợp cơ sở thường không đủ.
 
-## 13. Mẫu tự kiểm tra một bài quy nạp
+## 12. Quy trình viết một chứng minh quy nạp
 
-Trước khi hoàn tất, có thể đối chiếu:
+Trước khi viết, hãy xác định rõ:
 
-1. $P(n)$ đã ghi đầy đủ và có nghĩa trên miền nào?
-2. Cơ sở có đúng tại chỉ số đầu của miền đó không?
-3. $k$ trong bước chuyển có được chọn tùy ý với đúng điều kiện không?
-4. Giả thiết đang dùng có chính xác là $P(k)$ không?
-5. Mục tiêu có chính xác là $P(k+1)$ không?
-6. Chỗ dùng giả thiết quy nạp nằm ở dòng nào?
-7. Bước chuyển có hoạt động ngay từ giá trị nhỏ nhất của $k$ không?
-8. Các cơ sở và bước nhảy có bao phủ mọi chỉ số cần kết luận không?
+- Mệnh đề `P(n)` cần chứng minh là gì?
+- Miền của `n` bắt đầu từ giá trị nào?
+- Công thức hoặc thuật toán thay đổi ra sao khi chuyển từ `k` sang `k + 1`?
+- Bước chuyển cần giả thiết quy nạp nào?
+- Có cần nhiều bước cơ sở hay quy nạp mạnh không?
 
-Bước cơ sở xác lập điểm bắt đầu, giả thiết quy nạp cung cấp thông tin cục bộ, và bước chuyển chứng minh thông tin đó truyền sang chỉ số kế tiếp. Khi ba phần khớp nhau về phát biểu và miền chỉ số, nguyên lý quy nạp cho phép kết luận cho toàn bộ dãy trường hợp được yêu cầu.
+Khi trình bày, nên dùng cấu trúc nhất quán:
+
+```text
+Đặt P(n) là ... với n ≥ n₀.
+
+Bước cơ sở:
+Kiểm tra P(n₀).
+
+Giả thiết quy nạp:
+Giả sử P(k) đúng với k ≥ n₀.
+
+Bước chuyển:
+Từ giả thiết quy nạp, chứng minh P(k + 1).
+
+Kết luận:
+Theo nguyên lý quy nạp, P(n) đúng với mọi n ≥ n₀.
+```
+
+## 13. Tự kiểm tra
+
+1. Muốn chứng minh `P(n)` đúng với mọi `n ≥ 1`, bước cơ sở cần kiểm tra trường hợp nào? Đáp án: `P(1)`.
+2. Trong bước chuyển, ta giả sử điều gì? Đáp án: `P(k)` đúng với một `k` tùy ý thuộc miền, rồi chứng minh `P(k + 1)`.
+3. Vì sao không được giả sử `P(k + 1)` ngay từ đầu? Vì đó chính là điều cần chứng minh của bước chuyển.
+4. Chứng minh bước chuyển nhưng bỏ bước cơ sở có đủ không? Không, vì không có trường hợp đầu tiên được xác nhận.
+5. Nếu một dãy truy hồi cần hai giá trị trước để tính giá trị tiếp theo, cần lưu ý gì? Có thể cần hai bước cơ sở và giả thiết quy nạp đủ mạnh.
+6. Bất biến vòng lặp liên hệ với quy nạp như thế nào? Khởi tạo tương ứng bước cơ sở; duy trì tương ứng bước chuyển qua mỗi lần lặp.
+
+Quy nạp toán học là một khuôn mẫu chứng minh chặt chẽ: xác nhận trường hợp đầu, giả sử một trường hợp tùy ý đúng và chứng minh trường hợp kế tiếp cũng đúng. Khi viết đủ và đúng ba thành phần — bước cơ sở, giả thiết quy nạp, bước chuyển — ta có thể suy ra mệnh đề đúng trên toàn bộ miền số nguyên liên tiếp đã xác định.

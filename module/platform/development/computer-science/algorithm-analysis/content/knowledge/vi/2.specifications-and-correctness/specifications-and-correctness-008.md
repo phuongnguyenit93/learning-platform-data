@@ -1,375 +1,335 @@
 # Chứng minh bằng trao đổi trong thuật toán tham lam
 
-Thuật toán tham lam xây dựng lời giải bằng cách lặp lại một lựa chọn có vẻ tốt nhất ở thời điểm hiện tại. Cách làm này thường đơn giản và hiệu quả, nhưng một lựa chọn tốt cục bộ chưa chắc dẫn đến lời giải tốt nhất toàn cục. Muốn kết luận thuật toán tham lam đúng, ta phải chứng minh rằng lựa chọn tham lam luôn có thể xuất hiện trong ít nhất một lời giải tối ưu.
+Thuật toán tham lam xây dựng lời giải từng bước bằng cách chọn phương án có vẻ tốt nhất tại thời điểm hiện tại. Cách làm này thường đơn giản và hiệu quả, nhưng một lựa chọn tốt trước mắt không tự động dẫn đến lời giải tốt nhất toàn cục. Muốn chứng minh thuật toán tham lam đúng, ta phải chỉ ra rằng lựa chọn mà thuật toán đưa ra luôn có thể xuất hiện trong ít nhất một lời giải tối ưu.
 
-**Lập luận trao đổi** (exchange argument) là một kỹ thuật chứng minh thường dùng cho mục tiêu đó. Ta bắt đầu từ một lời giải tối ưu bất kỳ, thay một quyết định của lời giải ấy bằng quyết định tham lam, rồi chứng minh phép thay thế vẫn tạo ra lời giải hợp lệ và không làm kết quả xấu đi. Lặp lại lập luận này cho các quyết định tiếp theo sẽ cho thấy thuật toán tham lam có thể tạo ra một lời giải tối ưu.
+**Chứng minh bằng trao đổi (exchange argument)** là một kỹ thuật quan trọng để lập luận điều đó. Ta bắt đầu từ một lời giải tối ưu bất kỳ, thay một phần quyết định của nó bằng lựa chọn tham lam, rồi chứng minh lời giải sau khi thay vẫn hợp lệ và không kém tốt hơn. Nếu có thể lặp lại việc thay thế cho từng bước, ta biến được một lời giải tối ưu thành lời giải do thuật toán tham lam tạo ra.
 
-Bài học tập trung vào cách xây dựng và kiểm tra phép trao đổi, với hai ví dụ tiêu biểu: chọn hoạt động không giao nhau và thuật toán Kruskal tìm cây khung nhỏ nhất.
+Bài học thuộc chương **Đặc tả và tính đúng** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module này nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Trong bài học này, trọng tâm là cách chứng minh tính đúng đắn của một thuật toán tham lam bằng cách so sánh lời giải do thuật toán tạo ra với lời giải tối ưu.
 
-## 1. Vì sao thuật toán tham lam cần chứng minh?
+## Mục tiêu học tập
 
-Một thuật toán tham lam thường có ba thành phần:
+Sau bài học, bạn có thể:
 
-1. Một tập các lựa chọn đang còn khả thi.
-2. Một quy tắc chọn ứng viên được xem là tốt nhất theo tiêu chí cục bộ.
-3. Một cách cập nhật trạng thái sau khi chấp nhận ứng viên, rồi tiếp tục cho đến khi dừng.
+- Giải thích lựa chọn tham lam và vì sao cần chứng minh tính đúng đắn của nó.
+- Mô tả cấu trúc của một chứng minh bằng trao đổi.
+- Xác định phần tử hoặc quyết định cần thay trong một lời giải tối ưu.
+- Chứng minh phép thay thế giữ tính khả thi và không làm xấu giá trị mục tiêu.
+- Dùng lập luận trao đổi để chứng minh thuật toán chọn hoạt động kết thúc sớm nhất.
+- Nhận biết các trường hợp không thể áp dụng trực tiếp một lập luận trao đổi và các lỗi chứng minh thường gặp.
 
-Ví dụ, khi chọn các hoạt động không trùng thời gian, ta có thể ưu tiên hoạt động kết thúc sớm nhất. Khi xây dựng cây khung nhỏ nhất, Kruskal ưu tiên cạnh có trọng số nhỏ nhất mà không tạo chu trình.
+## 1. Bài toán tối ưu và lựa chọn tham lam
 
-Các quy tắc này nghe hợp lý, nhưng trực giác không đủ để chứng minh tính đúng đắn. Một lựa chọn hiện tại có thể chiếm tài nguyên cần thiết cho nhiều lựa chọn có lợi hơn về sau. Thuật toán tham lam chỉ đúng khi quy tắc lựa chọn có một tính chất an toàn: ta có thể đưa lựa chọn đó vào một lời giải tối ưu mà không làm giảm chất lượng lời giải.
+Một bài toán tối ưu yêu cầu tìm một lời giải hợp lệ làm cực đại hoặc cực tiểu một hàm mục tiêu. Có thể mô tả bài toán bằng ba thành phần:
 
-Cần phân biệt ba yêu cầu:
+1. **Tập đầu vào:** dữ liệu mà bài toán nhận.
+2. **Tập lời giải khả thi:** các phương án thỏa mọi ràng buộc của bài toán.
+3. **Hàm mục tiêu:** giá trị dùng để so sánh các lời giải khả thi.
 
-- **Tính khả thi:** lời giải tạo ra thỏa mãn mọi ràng buộc của bài toán.
-- **Tính tối ưu:** lời giải khả thi đạt giá trị mục tiêu tốt nhất trong tất cả lời giải khả thi.
-- **Tính đúng của thuật toán:** thuật toán dừng và trả về một lời giải đáp ứng yêu cầu, bao gồm cả tính khả thi và tính tối ưu nếu bài toán yêu cầu tối ưu.
+Ví dụ, trong bài toán lập lịch hoạt động, đầu vào là một tập hoạt động, mỗi hoạt động có thời điểm bắt đầu và kết thúc. Một lịch khả thi là tập các hoạt động không chồng lấn. Mục tiêu là chọn được số hoạt động lớn nhất.
 
-Một chứng minh chỉ cho thấy thuật toán luôn tạo ra lời giải hợp lệ chưa đủ để kết luận lời giải đó tối ưu.
+Thuật toán tham lam xây dựng lời giải bằng cách lặp lại một quy tắc lựa chọn cục bộ. Ở mỗi bước, thuật toán:
 
-## 2. Ý tưởng của lập luận trao đổi
+- Xem xét những lựa chọn còn khả thi trong trạng thái hiện tại.
+- Chọn một lựa chọn được đánh giá là tốt nhất theo quy tắc tham lam.
+- Cố định lựa chọn đó và cập nhật trạng thái.
+- Tiếp tục cho đến khi hoàn thành lời giải.
 
-Giả sử bài toán cần tối thiểu hóa chi phí hoặc tối đa hóa lợi ích. Gọi:
+Ví dụ, khi lập lịch hoạt động để chọn được nhiều hoạt động nhất, một quy tắc tự nhiên là luôn chọn hoạt động kết thúc sớm nhất trong số các hoạt động hiện còn khả thi. Lựa chọn này để lại nhiều thời gian cho các hoạt động tiếp theo. Tuy nhiên, trực giác đó chưa phải là chứng minh: ta cần chỉ ra vì sao một lịch tối ưu luôn có thể được điều chỉnh để bắt đầu bằng hoạt động mà thuật toán chọn.
 
-- \(G\) là lời giải do thuật toán tham lam xây dựng.
-- \(O\) là một lời giải tối ưu.
-- \(g\) là lựa chọn tiếp theo của thuật toán tham lam.
-- \(o\) là lựa chọn tương ứng trong lời giải tối ưu.
+### Hai thuộc tính cần quan tâm
 
-Ta tìm cách biến đổi \(O\) thành một lời giải tối ưu khác có chứa \(g\). Phép biến đổi đó được gọi là **trao đổi**.
+Khi chứng minh một thuật toán tham lam, thường cần làm rõ hai ý:
 
-Một phép trao đổi hợp lệ cần chứng minh hai điều:
+- **Lựa chọn tham lam có thể thuộc một lời giải tối ưu:** tồn tại ít nhất một lời giải tối ưu chứa lựa chọn mà thuật toán vừa đưa ra.
+- **Bài toán còn lại có cấu trúc phù hợp:** sau khi cố định lựa chọn đó, phần việc chưa giải vẫn là một bài toán con mà ta có thể giải theo cùng nguyên tắc.
 
-1. Sau khi thay \(o\) bằng \(g\), mọi ràng buộc của bài toán vẫn được thỏa mãn.
-2. Giá trị mục tiêu của lời giải mới không xấu hơn lời giải cũ.
+Ý thứ nhất thường được chứng minh bằng trao đổi. Ý thứ hai liên quan đến cấu trúc con tối ưu: phần còn lại của một lời giải tối ưu phải là lời giải tối ưu cho bài toán con tương ứng. Nếu phần còn lại chưa tối ưu, ta có thể thay nó bằng lời giải tốt hơn và cải thiện lời giải ban đầu, trái với giả thiết tối ưu.
 
-Vì \(O\) đã tối ưu, nếu lời giải mới có giá trị không xấu hơn \(O\) thì lời giải mới cũng phải tối ưu. Như vậy, ta chứng minh được tồn tại một lời giải tối ưu có chứa lựa chọn tham lam \(g\).
+## 2. Ý tưởng của chứng minh bằng trao đổi
 
-Sau đó, ta cố định lựa chọn \(g\), xét phần bài toán còn lại và áp dụng lập luận tương tự. Khi thuật toán kết thúc, lời giải tham lam phải trùng với một lời giải tối ưu.
+Giả sử thuật toán tham lam chọn \(g\) ở bước đầu. Gọi \(O\) là một lời giải tối ưu bất kỳ. Nếu \(O\) đã chứa \(g\), ta có thể giữ nguyên. Nếu chưa, ta tìm một quyết định \(o\) trong \(O\) có thể thay bằng \(g\).
 
-### 2.1. Khuôn mẫu chứng minh
-
-Một chứng minh bằng trao đổi thường có cấu trúc sau:
-
-1. **Chọn lời giải tối ưu:** lấy một lời giải tối ưu bất kỳ \(O\). Nếu có nhiều lời giải tối ưu, ta được quyền chọn một lời giải thuận tiện cho lập luận.
-2. **Xác định điểm khác nhau đầu tiên:** so sánh quyết định của thuật toán tham lam với quyết định tương ứng trong \(O\).
-3. **Thực hiện phép trao đổi:** thay quyết định của \(O\) bằng quyết định tham lam.
-4. **Kiểm tra tính khả thi:** chứng minh các ràng buộc vẫn được giữ nguyên sau khi thay thế.
-5. **So sánh giá trị mục tiêu:** chứng minh lời giải sau trao đổi có giá trị bằng hoặc tốt hơn.
-6. **Lặp lại hoặc quy nạp:** chứng minh có thể giữ nguyên các quyết định tham lam đã chọn và tiếp tục trao đổi ở bước sau.
-7. **Kết luận:** khi không còn quyết định nào, lời giải do thuật toán tạo ra là tối ưu.
-
-Điểm quan trọng nhất thường nằm ở bước 4 và bước 5. Nếu chỉ nói rằng lựa chọn tham lam “có vẻ tốt hơn”, ta chưa chứng minh được phép trao đổi.
-
-### 2.2. Trao đổi phải giữ nguyên phần lời giải còn lại
-
-Một phép thay thế có thể làm thay đổi những lựa chọn phía sau. Chẳng hạn, thay một hoạt động bằng hoạt động khác có thời điểm kết thúc muộn hơn có thể khiến một hoạt động tiếp theo không còn tương thích.
-
-Vì vậy, ta phải kiểm tra ảnh hưởng của phép trao đổi lên toàn bộ phần lời giải còn lại. Với bài toán chọn hoạt động, ta dùng hoạt động kết thúc sớm hơn để bảo đảm mọi hoạt động vốn bắt đầu sau hoạt động cũ vẫn có thể bắt đầu sau hoạt động mới.
-
-Với bài toán cây khung nhỏ nhất, ta thay cạnh trên một chu trình bằng cạnh được thuật toán chọn và chứng minh cấu trúc vẫn là cây khung.
-
-Không có một phép trao đổi dùng chung cho mọi bài toán. Phép trao đổi phải xuất phát từ ràng buộc và hàm mục tiêu cụ thể.
-
-## 3. Ví dụ chính: chọn nhiều hoạt động không giao nhau nhất
-
-### 3.1. Phát biểu bài toán
-
-Có \(n\) hoạt động. Mỗi hoạt động \(i\) có:
-
-- Thời điểm bắt đầu \(s_i\).
-- Thời điểm kết thúc \(f_i\), với \(s_i < f_i\).
-
-Ta cần chọn số lượng hoạt động lớn nhất sao cho không có hai hoạt động được chọn nào trùng thời gian.
-
-Quy ước mỗi hoạt động chiếm khoảng thời gian nửa mở \([s_i,f_i)\). Vì vậy, nếu hoạt động \(i\) kết thúc đúng lúc hoạt động \(j\) bắt đầu, tức là \(f_i \leq s_j\), hai hoạt động vẫn tương thích.
-
-Mục tiêu là tối đa hóa số hoạt động được chọn:
+Ta tạo lời giải mới:
 
 \[
-\max |A|
+O' = (O \setminus \{o\}) \cup \{g\}
 \]
 
-với \(A\) là tập hoạt động đôi một tương thích.
+Ký hiệu trên chỉ minh họa phép thay một phần tử; trong bài toán khác, phép trao đổi có thể thay một cạnh, đổi thứ tự một số phần tử hoặc thay cả một nhóm quyết định.
 
-### 3.2. Quy tắc tham lam
+Để phép trao đổi có ích, cần chứng minh hai điều:
 
-Ta chọn hoạt động có thời điểm kết thúc sớm nhất trong số các hoạt động còn tương thích với những hoạt động đã chọn.
+1. **Tính khả thi:** \(O'\) vẫn thỏa tất cả ràng buộc của bài toán.
+2. **Chất lượng không giảm:** với bài toán cực đại, giá trị mục tiêu của \(O'\) không nhỏ hơn \(O\); với bài toán cực tiểu, giá trị mục tiêu của \(O'\) không lớn hơn \(O\).
 
-Lý do trực giác: hoạt động kết thúc sớm để lại khoảng thời gian còn lại dài hơn cho các hoạt động tiếp theo. Tuy nhiên, trực giác này chỉ gợi ý một chiến lược; phần tiếp theo sẽ chứng minh chiến lược đó tối ưu.
+Vì \(O\) đã tối ưu, không thể có một lời giải khả thi tốt hơn nó. Do đó, nếu \(O'\) không kém hơn \(O\), thì \(O'\) cũng là một lời giải tối ưu. Ta đã chứng minh tồn tại một lời giải tối ưu chứa lựa chọn tham lam \(g\).
 
-Thuật toán:
+Sau đó, ta cố định \(g\), loại bỏ những lựa chọn không còn khả thi và xét bài toán con. Lặp lại lập luận cho từng bước sẽ cho thấy luôn tồn tại một lời giải tối ưu có cùng các lựa chọn với thuật toán tham lam. Vì thế, lời giải do thuật toán tạo ra là tối ưu.
 
-1. Sắp xếp các hoạt động theo thời điểm kết thúc tăng dần.
-2. Chọn hoạt động đầu tiên.
-3. Duyệt các hoạt động còn lại theo thứ tự đã sắp xếp.
-4. Chọn hoạt động \(i\) nếu \(s_i \geq f_{\text{last}}\), trong đó \(f_{\text{last}}\) là thời điểm kết thúc của hoạt động được chọn gần nhất.
-5. Cập nhật \(f_{\text{last}} = f_i\) và tiếp tục.
+### Mẫu lập luận tổng quát
 
-Mã giả:
+Một chứng minh trao đổi thường có cấu trúc sau:
+
+1. Chọn một lời giải tối ưu \(O\) của bài toán hiện tại.
+2. Gọi \(g\) là lựa chọn tham lam ở bước kế tiếp.
+3. Nếu \(O\) chưa chứa \(g\), xác định quyết định \(o\) sẽ được thay thế.
+4. Xây dựng lời giải \(O'\) bằng cách thay \(o\) bằng \(g\).
+5. Chứng minh \(O'\) vẫn khả thi.
+6. So sánh hàm mục tiêu để chứng minh \(O'\) không kém hơn \(O\).
+7. Kết luận \(O'\) cũng tối ưu và có chứa \(g\).
+8. Xét bài toán còn lại sau khi cố định \(g\), rồi dùng quy nạp hoặc lặp lại lập luận.
+
+Điểm khó nhất thường nằm ở bước 4 đến bước 6: phải tìm được phép thay cụ thể và chứng minh nó giữ mọi ràng buộc. Không thể chỉ nói rằng lựa chọn tham lam “có vẻ tốt hơn”.
+
+## 3. Ví dụ đầy đủ: chọn nhiều hoạt động không chồng lấn nhất
+
+Cho \(n\) hoạt động. Hoạt động \(i\) có thời điểm bắt đầu \(s_i\) và thời điểm kết thúc \(f_i\), với \(s_i < f_i\). Hai hoạt động tương thích nếu hoạt động trước kết thúc không muộn hơn thời điểm hoạt động sau bắt đầu.
+
+Ta cần chọn tập hoạt động có số lượng lớn nhất sao cho không có hai hoạt động được chọn nào chồng lấn.
+
+### Thuật toán tham lam
+
+Quy tắc tham lam là chọn hoạt động kết thúc sớm nhất trong số các hoạt động hiện còn khả thi. Sau khi chọn một hoạt động, chỉ giữ lại những hoạt động bắt đầu từ hoặc sau thời điểm kết thúc của hoạt động vừa chọn.
 
 ~~~text
-sort activities by increasing finish time
+ACTIVITY-SELECTION(activities):
+    sort activities by nondecreasing finish time
+    selected = []
+    last_finish = -infinity
 
-selected = []
-lastFinish = -infinity
+    for activity in activities:
+        if activity.start >= last_finish:
+            append activity to selected
+            last_finish = activity.finish
 
-for activity in activities:
-    if activity.start >= lastFinish:
-        selected.append(activity)
-        lastFinish = activity.finish
-
-return selected
+    return selected
 ~~~
 
-### 3.3. Ví dụ chạy thuật toán
+Việc sắp xếp bảo đảm các hoạt động được xét theo thứ tự kết thúc không giảm. Điều kiện start >= last_finish bảo đảm hoạt động mới không chồng lấn với hoạt động đã chọn gần nhất.
+
+### Chứng minh lựa chọn đầu tiên là an toàn
+
+Gọi \(g\) là hoạt động có thời điểm kết thúc sớm nhất trong toàn bộ tập hoạt động. Ta cần chứng minh tồn tại một lịch tối ưu có chứa \(g\).
+
+Xét một lịch tối ưu bất kỳ \(O\). Sắp các hoạt động trong \(O\) theo thứ tự thời gian. Gọi \(o\) là hoạt động đầu tiên của lịch này.
+
+Vì \(g\) có thời điểm kết thúc sớm nhất trong tất cả hoạt động nên:
+
+\[
+f_g \leq f_o
+\]
+
+Nếu \(O\) đã chứa \(g\), kết luận đã đúng. Nếu chưa, thay \(o\) bằng \(g\), thu được lịch \(O'\).
+
+Ta kiểm tra hai điều kiện:
+
+- **Lịch vẫn khả thi:** \(g\) là hoạt động đầu tiên nên không có hoạt động nào trong lịch phải đứng trước nó. Mọi hoạt động tiếp theo trong \(O\) bắt đầu không sớm hơn \(f_o\). Vì \(f_g \leq f_o\), chúng cũng bắt đầu không sớm hơn \(f_g\), nên không chồng lấn với \(g\).
+- **Số hoạt động không đổi:** ta chỉ thay một hoạt động bằng một hoạt động khác, nên \(|O'|=|O|\).
+
+Do \(O\) là tối ưu và \(O'\) vẫn khả thi với cùng số hoạt động, \(O'\) cũng tối ưu. Như vậy, luôn tồn tại một lịch tối ưu bắt đầu bằng hoạt động \(g\) mà thuật toán tham lam chọn.
+
+Đây chính là bước trao đổi: thay hoạt động đầu tiên của một lịch tối ưu bằng hoạt động kết thúc sớm nhất, mà không làm giảm số hoạt động có thể chọn.
+
+### Chứng minh các bước tiếp theo
+
+Sau khi chọn \(g\), các hoạt động còn có thể chọn là những hoạt động \(i\) thỏa:
+
+\[
+s_i \geq f_g
+\]
+
+Gọi tập này là \(R_g\). Phần còn lại của một lịch tối ưu có chứa \(g\) phải là một lịch tối ưu cho bài toán chọn hoạt động trên \(R_g\). Nếu phần còn lại không tối ưu, ta có thể thay nó bằng một lịch tốt hơn trên \(R_g\), vẫn ghép được với \(g\), và thu được lịch ban đầu tốt hơn. Điều đó mâu thuẫn với tính tối ưu.
+
+Vì vậy, sau khi cố định \(g\), bài toán còn lại có cùng dạng với bài toán ban đầu nhưng trên một tập hoạt động nhỏ hơn. Ta có thể áp dụng lại lập luận trao đổi cho lựa chọn tham lam tiếp theo. Theo quy nạp trên số hoạt động còn lại, mọi lựa chọn của thuật toán đều có thể nằm trong một lời giải tối ưu.
+
+Do thuật toán dừng khi không còn hoạt động khả thi, tập hoạt động cuối cùng là một lịch tối ưu.
+
+### Ví dụ với dữ liệu cụ thể
 
 Xét các hoạt động sau:
 
-| Hoạt động | Bắt đầu | Kết thúc |
-|---|---:|---:|
-| A | 1 | 3 |
-| B | 2 | 5 |
-| C | 3 | 4 |
-| D | 4 | 7 |
-| E | 6 | 8 |
-| F | 7 | 9 |
-| G | 8 | 10 |
+| Hoạt động | Bắt đầu \(s_i\) | Kết thúc \(f_i\) |
+| --- | ---: | ---: |
+| A | 1 | 4 |
+| B | 3 | 5 |
+| C | 0 | 6 |
+| D | 5 | 7 |
+| E | 8 | 9 |
+| F | 5 | 9 |
+| G | 6 | 10 |
+| H | 8 | 11 |
 
-Theo thời điểm kết thúc tăng dần, thứ tự xét là A, C, B, D, E, F, G.
+Thuật toán xét theo thời điểm kết thúc:
 
-- Chọn A vì đây là hoạt động kết thúc sớm nhất. **lastFinish = 3**.
-- Chọn C vì C bắt đầu lúc 3, đúng thời điểm A kết thúc. **lastFinish = 4**.
-- B bị bỏ qua vì bắt đầu lúc 2, trước khi C kết thúc.
-- Chọn D vì D bắt đầu lúc 4. **lastFinish = 7**.
-- E bị bỏ qua vì bắt đầu lúc 6, trước khi D kết thúc.
-- Chọn F vì F bắt đầu lúc 7. **lastFinish = 9**.
-- G bị bỏ qua vì bắt đầu lúc 8, trước khi F kết thúc.
+1. Chọn A, kết thúc tại 4.
+2. B và C bắt đầu trước 4 nên bỏ qua.
+3. Chọn D vì bắt đầu tại 5, không sớm hơn thời điểm kết thúc 4.
+4. Chọn E vì bắt đầu tại 8, không sớm hơn thời điểm kết thúc 7.
 
-Thuật toán trả về tập \(\{A,C,D,F\}\), gồm bốn hoạt động tương thích.
+Kết quả là lịch \(\{A,D,E\}\), gồm ba hoạt động. Chứng minh trao đổi ở trên bảo đảm không có lịch khả thi nào chọn được nhiều hơn ba hoạt động.
 
-### 3.4. Chứng minh bằng trao đổi
+### Độ phức tạp
 
-Ta chứng minh rằng thuật toán chọn hoạt động kết thúc sớm nhất luôn tạo ra một tập có số lượng hoạt động lớn nhất.
-
-**Bước 1: Xét lựa chọn đầu tiên.**
-
-Gọi \(g_1\) là hoạt động mà thuật toán tham lam chọn đầu tiên. Theo quy tắc, \(g_1\) có thời điểm kết thúc nhỏ nhất trong tất cả hoạt động:
+Sắp xếp \(n\) hoạt động tốn \(O(n\log n)\). Vòng quét sau đó kiểm tra mỗi hoạt động một lần, tốn \(O(n)\). Tổng thời gian là:
 
 \[
-f_{g_1} \leq f_i
+O(n\log n) + O(n) = O(n\log n)
 \]
 
-với mọi hoạt động \(i\).
+Nếu cần lưu danh sách hoạt động đã sắp xếp và danh sách kết quả, bộ nhớ phụ phụ thuộc vào cách cài đặt; bản thân vòng quét chỉ cần một số biến và danh sách đầu ra. Phần phân tích này mô tả chi phí của thuật toán. Chứng minh trao đổi ở trên mới là phần bảo đảm thuật toán trả về lời giải tối ưu.
 
-Lấy \(O\) là một lời giải tối ưu bất kỳ. Sắp xếp các hoạt động trong \(O\) theo thứ tự thời gian; gọi hoạt động đầu tiên là \(o_1\).
+## 4. Ví dụ khác: chứng minh Kruskal tìm cây khung nhỏ nhất
 
-Vì \(g_1\) kết thúc sớm nhất nên:
+Lập luận trao đổi cũng xuất hiện trong thuật toán Kruskal. Cho đồ thị vô hướng liên thông có trọng số. Mục tiêu là tìm cây khung có tổng trọng số nhỏ nhất, gọi là cây khung nhỏ nhất (MST).
+
+Kruskal sắp xếp các cạnh theo trọng số tăng dần. Duyệt lần lượt từng cạnh và thêm cạnh vào rừng hiện tại nếu hai đầu cạnh đang thuộc hai thành phần liên thông khác nhau. Nếu hai đầu đã cùng thành phần, bỏ qua cạnh vì thêm nó sẽ tạo chu trình.
+
+### Bất biến cần chứng minh
+
+Ta dùng bất biến:
+
+**Sau mỗi lần Kruskal thêm cạnh, rừng hiện tại là một phần của ít nhất một cây khung nhỏ nhất.**
+
+Ban đầu, rừng không có cạnh và có thể nằm trong mọi cây khung. Giả sử bất biến đúng trước khi xét cạnh \(e\). Nếu hai đầu của \(e\) đã cùng thành phần, thuật toán bỏ qua và bất biến không đổi.
+
+Xét trường hợp \(e=(u,v)\) nối hai thành phần khác nhau của rừng. Theo giả thiết quy nạp, tồn tại một cây khung nhỏ nhất \(T\) chứa tất cả cạnh của rừng hiện tại.
+
+Nếu \(e\) đã thuộc \(T\), ta có thể thêm \(e\) vào rừng mà vẫn giữ \(T\) chứa rừng mới.
+
+Nếu \(e\) chưa thuộc \(T\), thêm \(e\) vào \(T\) tạo ra đúng một chu trình. Trên đường đi trong \(T\) nối \(u\) với \(v\), phải có ít nhất một cạnh \(f\) nối hai thành phần khác nhau của rừng hiện tại. Cạnh \(f\) không thuộc rừng hiện tại, vì các cạnh của rừng chỉ nối những đỉnh bên trong cùng một thành phần.
+
+Kruskal đã chọn cạnh \(e\) có trọng số nhỏ nhất trong các cạnh đang nối hai thành phần khác nhau. Do đó:
 
 \[
-f_{g_1} \leq f_{o_1}.
+w(e) \leq w(f)
 \]
 
-Nếu \(g_1\) đã thuộc \(O\), ta không cần thay đổi gì. Nếu chưa, ta tạo lời giải \(O'\) bằng cách thay \(o_1\) bằng \(g_1\).
-
-Ta cần chứng minh \(O'\) vẫn khả thi. Do các hoạt động trong \(O\) không giao nhau và \(o_1\) là hoạt động đầu tiên, mọi hoạt động còn lại trong \(O\) đều bắt đầu tại hoặc sau \(f_{o_1}\). Mà:
+Loại \(f\) khỏi \(T\) và thêm \(e\), ta thu được:
 
 \[
-f_{g_1} \leq f_{o_1}.
+T' = T - \{f\} + \{e\}
 \]
 
-Do đó, mọi hoạt động còn lại cũng bắt đầu tại hoặc sau thời điểm \(g_1\) kết thúc. Chúng vẫn tương thích với \(g_1\).
-
-Phép thay thế không làm thay đổi số lượng hoạt động. Vì \(O\) tối ưu, \(O'\) cũng là lời giải tối ưu. Ta đã chứng minh rằng **tồn tại một lời giải tối ưu có chứa lựa chọn tham lam đầu tiên \(g_1\)**.
-
-**Bước 2: Xét các lựa chọn tiếp theo.**
-
-Giả sử thuật toán đã chọn được \(k\) hoạt động đầu tiên:
+Đồ thị \(T'\) vẫn liên thông và không có chu trình, nên vẫn là cây khung. Trọng số của nó không lớn hơn \(T\):
 
 \[
-g_1,g_2,\ldots,g_k.
+w(T') = w(T) - w(f) + w(e) \leq w(T)
 \]
 
-Theo lập luận quy nạp, giả sử tồn tại một lời giải tối ưu \(O_k\) chứa toàn bộ \(k\) hoạt động này.
+Vì \(T\) là cây khung nhỏ nhất, \(T'\) cũng phải là cây khung nhỏ nhất. Đồng thời, \(T'\) chứa các cạnh của rừng mới vì \(f\) không nằm trong rừng và \(e\) đã được thêm vào. Bất biến được duy trì.
 
-Các hoạt động tham lam này cũng phải là một tiền tố theo thứ tự thời gian của \(O_k\). Không thể có hoạt động của \(O_k\) đứng trước \(g_1\), vì \(g_1\) có thời điểm kết thúc nhỏ nhất toàn cục. Cũng không thể có hoạt động \(x\) của \(O_k\) nằm giữa \(g_{j-1}\) và \(g_j\): khi đó \(x\) tương thích với tiền tố \(g_1,\ldots,g_{j-1}\), đồng thời \(f_x \leq s_{g_j} < f_{g_j}\), trái với quy tắc chọn \(g_j\) có thời điểm kết thúc nhỏ nhất trong các hoạt động tương thích với tiền tố đó. Vì vậy, phần còn lại của \(O_k\) (nếu có) nằm sau \(g_k\).
+Khi thuật toán kết thúc trên đồ thị liên thông, rừng có một thành phần và là cây khung. Theo bất biến, nó nằm trong một cây khung nhỏ nhất; vì cả hai đều là cây khung có cùng số cạnh, rừng đó chính là một cây khung nhỏ nhất.
 
-Xét phần còn lại của \(O_k\). Nếu phần này không rỗng, gọi hoạt động đầu tiên trong phần còn lại là \(o\).
+Đây cũng là một chứng minh trao đổi: nếu cạnh tham lam chưa nằm trong cây tối ưu đang xét, ta loại một cạnh thích hợp trên chu trình và thay bằng cạnh tham lam có trọng số không lớn hơn.
 
-Thuật toán tham lam chọn hoạt động \(g_{k+1}\) có thời điểm kết thúc sớm nhất trong các hoạt động tương thích với tiền tố:
+## 5. Một quy tắc tham lam sai: chọn đồng xu lớn nhất trước
+
+Không phải mọi quy tắc chọn cục bộ đều có thể được chứng minh bằng trao đổi. Xét hệ tiền có các mệnh giá \(1\), \(3\) và \(4\), và cần tạo tổng \(6\) bằng số đồng ít nhất.
+
+Quy tắc tham lam “luôn lấy đồng có mệnh giá lớn nhất không vượt quá số tiền còn lại” chọn:
 
 \[
-g_1,g_2,\ldots,g_k.
+4 + 1 + 1 = 6
 \]
 
-Vì \(o\) cũng tương thích với tiền tố đó, ta có:
+Kết quả dùng ba đồng. Nhưng lời giải tối ưu là:
 
 \[
-f_{g_{k+1}} \leq f_o.
+3 + 3 = 6
 \]
 
-Ta thay \(o\) bằng \(g_{k+1}\). Mọi hoạt động đứng sau \(o\) trong \(O_k\) đều bắt đầu tại hoặc sau \(f_o\). Do \(f_{g_{k+1}} \leq f_o\), chúng vẫn tương thích với hoạt động mới.
+chỉ dùng hai đồng.
 
-Vậy phép trao đổi giữ nguyên tính khả thi và số lượng hoạt động. Lời giải mới vẫn tối ưu, đồng thời chứa \(k+1\) lựa chọn tham lam đầu tiên.
+Ở đây, lựa chọn đồng \(4\) đầu tiên không thể được trao đổi để tạo ra một lời giải tối ưu có chứa đồng \(4\), bởi mọi cách biểu diễn tổng \(6\) có chứa đồng \(4\) cần ít nhất hai đồng \(1\) nữa. Lời giải tối ưu \(\{3,3\}\) không thể thay một đồng \(3\) bằng đồng \(4\) mà vẫn giữ tổng bằng \(6\).
 
-**Bước 3: Kết luận.**
+Ví dụ này cho thấy trực giác “chọn phần tử lớn nhất” không đủ để chứng minh. Một thuật toán tham lam chỉ đúng với những bài toán có cấu trúc cho phép lựa chọn cục bộ được mở rộng thành lời giải tối ưu. Một hệ mệnh giá khác có thể khiến cùng quy tắc tham lam đúng, nhưng cần chứng minh cho hệ mệnh giá và giả định cụ thể đó.
 
-Theo quy nạp, sau mỗi bước chọn, luôn tồn tại một lời giải tối ưu chứa toàn bộ tiền tố mà thuật toán tham lam đã chọn.
+## 6. Cách tìm phép trao đổi phù hợp
 
-Khi thuật toán dừng, không còn hoạt động nào tương thích với hoạt động được chọn cuối cùng. Nếu một lời giải tối ưu chứa tiền tố tham lam vẫn còn hoạt động bổ sung, hoạt động tiếp theo đó phải tương thích với tiền tố và thuật toán đã có thể chọn nó. Điều này mâu thuẫn với điều kiện dừng.
+Khi thiết kế chứng minh, hãy bắt đầu từ đặc điểm của lựa chọn tham lam và ràng buộc của lời giải:
 
-Vì vậy, lời giải tối ưu đang xét chỉ gồm các hoạt động tham lam đã chọn. Thuật toán tham lam trả về một lời giải tối ưu.
+### Với bài toán lập lịch
 
-### 3.5. Độ phức tạp
+Nếu lựa chọn tham lam kết thúc sớm, hãy xem thời điểm kết thúc đó ảnh hưởng thế nào đến các hoạt động sau. Thay hoạt động đầu tiên của lịch tối ưu bằng hoạt động kết thúc sớm hơn thường giữ được mọi hoạt động phía sau.
 
-Với \(n\) hoạt động:
+Nếu lựa chọn tham lam bắt đầu sớm nhất hoặc có thời lượng ngắn nhất, cần kiểm tra kỹ hơn. Những tiêu chí này không tự động giữ được không gian cho phần còn lại và có thể dẫn đến phản ví dụ.
 
-- Sắp xếp theo thời điểm kết thúc cần \(O(n\log n)\) thời gian.
-- Duyệt danh sách và kiểm tra tương thích cần \(O(n)\) thời gian.
-- Danh sách kết quả có thể chứa tối đa \(n\) hoạt động.
+### Với bài toán cây và đồ thị
 
-Tổng thời gian là \(O(n\log n)\), bộ nhớ phụ tùy cách cài đặt sắp xếp và lưu kết quả. Nếu đầu vào đã được sắp xếp theo thời điểm kết thúc, bước chọn chỉ cần \(O(n)\) thời gian.
+Nếu lựa chọn tham lam là một cạnh, hãy xét việc thêm cạnh đó tạo chu trình nào hoặc cắt nào trong đồ thị. Có thể tìm một cạnh khác trên chu trình để loại bỏ, sao cho cấu trúc vẫn hợp lệ và tổng trọng số không tăng.
 
-Phân tích độ phức tạp cho biết chi phí thực thi. Chứng minh trao đổi ở trên trả lời một câu hỏi khác: vì sao kết quả có số lượng hoạt động lớn nhất. Hai phần bổ sung cho nhau khi đánh giá một thuật toán.
+### Với bài toán phân bổ
 
-## 4. Ví dụ thứ hai: chứng minh lựa chọn của Kruskal
+Nếu lựa chọn tham lam phân bổ một lượng tài nguyên cho một đối tượng, hãy so sánh với một phân bổ tối ưu. Cần chứng minh có thể chuyển một phần tài nguyên từ đối tượng này sang đối tượng khác mà không vi phạm giới hạn và không làm mục tiêu xấu đi.
 
-Lập luận trao đổi cũng áp dụng cho bài toán cây khung nhỏ nhất.
+### Với bài toán có thứ tự
 
-### 4.1. Bài toán và quy tắc tham lam
+Nếu lời giải là một chuỗi quyết định, hãy so sánh vị trí đầu tiên mà lời giải tối ưu khác lời giải tham lam. Một phép đổi thứ tự hai quyết định có thể tạo ra lời giải bắt đầu giống tham lam mà vẫn giữ tính khả thi và chi phí.
 
-Cho đồ thị vô hướng, liên thông, có trọng số cạnh. Cây khung là một tập cạnh nối tất cả đỉnh và không chứa chu trình. Cây khung nhỏ nhất (MST) là cây khung có tổng trọng số cạnh nhỏ nhất.
+Trong mọi trường hợp, đừng chọn phép trao đổi chỉ vì nó dễ viết. Phải kiểm tra tất cả ràng buộc có thể bị ảnh hưởng, bao gồm ràng buộc với phần trước, phần sau và toàn bộ lời giải.
 
-Thuật toán Kruskal sắp xếp cạnh theo trọng số tăng dần. Nó lần lượt xét từng cạnh và thêm cạnh vào rừng hiện tại nếu cạnh đó nối hai thành phần liên thông khác nhau, tức là không tạo chu trình.
+## 7. Những điều phải chứng minh trong một lập luận trao đổi
 
-### 4.2. Bất biến cần chứng minh
+Một phép thay thế hợp lệ cần được kiểm tra có hệ thống:
 
-Ta chứng minh bất biến sau:
+| Câu hỏi | Điều cần chỉ ra |
+| --- | --- |
+| Lời giải ban đầu là gì? | Đó là một lời giải tối ưu bất kỳ, hoặc tối ưu cho bài toán con hiện tại |
+| Lựa chọn tham lam là gì? | Nêu rõ quy tắc và tập lựa chọn đang khả thi |
+| Quyết định nào được thay? | Xác định phần tử, cạnh, vị trí hoặc nhóm quyết định cụ thể |
+| Tính khả thi có được giữ không? | Kiểm tra mọi ràng buộc sau khi thay |
+| Hàm mục tiêu thay đổi ra sao? | Chứng minh không xấu hơn theo hướng cực đại hoặc cực tiểu |
+| Vì sao vẫn tối ưu? | Lời giải mới khả thi và không kém lời giải tối ưu ban đầu |
+| Các bước sau có áp dụng được không? | Xác định bài toán con và chứng minh phần còn lại tối ưu |
 
-**Sau mỗi lần Kruskal thêm cạnh, rừng cạnh đã chọn là tập con của ít nhất một cây khung nhỏ nhất.**
+Với bài toán cực đại, nếu \(F(O') \geq F(O)\) và \(O\) đã tối đa hóa \(F\), thì \(O'\) cũng tối ưu. Với bài toán cực tiểu, dùng chiều bất đẳng thức ngược lại: \(F(O') \leq F(O)\). Việc so sánh phải dựa trên đúng hàm mục tiêu, không chỉ số lượng quyết định nếu bài toán tối ưu một đại lượng khác.
 
-Ban đầu, rừng rỗng là tập con của mọi cây khung nhỏ nhất, nên bất biến đúng.
+Nếu có nhiều lời giải tối ưu hoặc nhiều lựa chọn tham lam đồng hạng, ta chỉ cần chứng minh tồn tại một lời giải tối ưu tương thích với lựa chọn được thuật toán chọn. Không cần chứng minh mọi lời giải tối ưu đều đã chứa lựa chọn đó.
 
-Giả sử bất biến đúng trước khi thuật toán chọn cạnh \(e\). Gọi \(F\) là rừng hiện tại và \(T\) là một cây khung nhỏ nhất chứa mọi cạnh trong \(F\).
+## 8. Dùng quy nạp để hoàn tất chứng minh
 
-Nếu \(e\) đã thuộc \(T\), bất biến tiếp tục đúng sau khi thêm \(e\) vào \(F\).
+Trao đổi thường chứng minh được rằng có một lời giải tối ưu chứa lựa chọn tham lam ở bước hiện tại. Để chứng minh toàn bộ thuật toán đúng, ta kết hợp kết quả này với quy nạp.
 
-Nếu \(e\) chưa thuộc \(T\), thêm \(e\) vào \(T\) sẽ tạo ra một chu trình. Trên đường đi trong \(T\) nối hai đầu mút của \(e\), phải có một cạnh \(f\) nối hai thành phần khác nhau của rừng \(F\). Nếu không có cạnh như vậy, hai đầu mút của \(e\) đã nằm trong cùng một thành phần của \(F\), trái với điều kiện Kruskal chỉ chọn cạnh nối hai thành phần khác nhau.
+Một cách trình bày phổ biến là quy nạp theo số quyết định còn lại:
 
-Vì \(f\) nối hai thành phần khác nhau của \(F\), cạnh \(f\) không thuộc \(F\) và là một cạnh có thể được thêm vào rừng mà không tạo chu trình. Do Kruskal chọn cạnh có trọng số nhỏ nhất trong các cạnh còn khả thi:
+- **Cơ sở:** nếu không còn lựa chọn hoặc bài toán con có kích thước bằng không, lời giải rỗng là tối ưu cho bài toán con đó.
+- **Giả thiết quy nạp:** thuật toán tham lam tạo lời giải tối ưu cho mọi bài toán con có ít hơn \(k\) lựa chọn.
+- **Bước quy nạp:** với bài toán có \(k\) lựa chọn, phép trao đổi cho biết tồn tại một lời giải tối ưu bắt đầu bằng lựa chọn tham lam \(g\). Phần còn lại của lời giải tối ưu đó phải tối ưu cho bài toán con sau khi cố định \(g\). Theo giả thiết quy nạp, thuật toán tham lam giải bài toán con này tối ưu. Ghép \(g\) với lời giải con thu được lời giải tối ưu cho bài toán ban đầu.
 
-\[
-w(e) \leq w(f).
-\]
+Một cách tương đương là duy trì bất biến: sau mỗi bước, tồn tại ít nhất một lời giải tối ưu chứa toàn bộ các lựa chọn mà thuật toán đã cố định. Phép trao đổi bảo đảm bất biến tiếp tục đúng ở bước kế tiếp. Khi thuật toán dừng, toàn bộ lời giải tham lam là một lời giải tối ưu.
 
-Ta tạo cây \(T'\) bằng cách bỏ \(f\) khỏi \(T \cup \{e\}\). Vì đã bỏ một cạnh trên chu trình, \(T'\) vẫn liên thông và không có chu trình; do đó \(T'\) là cây khung.
+## 9. Các lỗi thường gặp khi chứng minh tham lam
 
-Tổng trọng số thỏa mãn:
+- **Chỉ mô tả trực giác:** nói lựa chọn “để lại nhiều cơ hội hơn” nhưng không chứng minh bằng bất đẳng thức hoặc quan hệ khả thi cụ thể.
+- **Không chọn một lời giải tối ưu để so sánh:** phép trao đổi cần xuất phát từ lời giải tối ưu, không phải một lời giải bất kỳ.
+- **Không xác định phần bị thay:** cần nói rõ thay quyết định nào và xây dựng lời giải mới ra sao.
+- **Chỉ kiểm tra mục tiêu mà quên tính khả thi:** lời giải có giá trị tốt hơn nhưng vi phạm ràng buộc thì không hợp lệ.
+- **Không kiểm tra phần còn lại:** một lựa chọn an toàn ở bước đầu chưa đủ nếu phần bài toán còn lại không được giải tối ưu.
+- **Dùng sai chiều bất đẳng thức:** bài toán cực đại và cực tiểu có hướng so sánh khác nhau.
+- **Cho rằng mọi tối ưu đều phải chứa lựa chọn tham lam:** thông thường chỉ cần chứng minh có ít nhất một lời giải tối ưu chứa lựa chọn đó.
+- **Bỏ qua trường hợp bằng nhau:** nếu nhiều lựa chọn có cùng giá trị, cần bảo đảm quy tắc xử lý hòa vẫn thỏa lập luận.
+- **Khái quát từ một ví dụ:** một ví dụ thành công chỉ minh họa kỹ thuật, không chứng minh quy tắc tham lam đúng cho mọi đầu vào.
 
-\[
-w(T') = w(T) + w(e) - w(f) \leq w(T).
-\]
+## 10. Quy trình viết chứng minh bằng trao đổi
 
-Nhưng \(T\) đã là cây khung nhỏ nhất, nên không thể tồn tại cây khung có trọng số nhỏ hơn. Suy ra \(T'\) cũng là cây khung nhỏ nhất. Hơn nữa, \(T'\) chứa toàn bộ cạnh trong \(F\) và cạnh \(e\).
+Khi hoàn thiện lời giải cho một bài toán tham lam, có thể dùng trình tự sau:
 
-Bất biến được duy trì sau khi thêm \(e\). Khi Kruskal kết thúc trên đồ thị liên thông, rừng đã chọn là một cây khung. Vì nó là tập con của một cây khung nhỏ nhất và bản thân nó cũng đã là cây khung, nó phải là cây khung nhỏ nhất.
-
-### 4.3. Phép trao đổi trong ví dụ Kruskal
-
-Trong chứng minh trên:
-
-- Cạnh \(e\) là lựa chọn tham lam.
-- Cạnh \(f\) là cạnh trong cây khung tối ưu hiện tại cần được thay thế.
-- Chu trình tạo ra khi thêm \(e\) cho biết có thể bỏ cạnh nào để giữ cấu trúc cây.
-- Điều kiện chọn cạnh nhỏ nhất bảo đảm \(w(e) \leq w(f)\).
-- Sau khi trao đổi, ta vẫn có cây khung và tổng trọng số không tăng.
-
-Đây là cùng một cấu trúc lập luận như bài toán chọn hoạt động: bắt đầu từ một lời giải tối ưu, thay một quyết định bằng lựa chọn tham lam, rồi chứng minh lời giải mới vẫn hợp lệ và không kém tối ưu.
-
-## 5. Khi nào phép trao đổi là hợp lệ?
-
-Trước khi chấp nhận một chứng minh trao đổi, hãy kiểm tra các điểm sau.
-
-### 5.1. Xác định đúng đối tượng được thay
-
-Phải chỉ rõ lựa chọn nào trong lời giải tối ưu sẽ được thay bằng lựa chọn tham lam. Nếu không xác định được đối tượng trao đổi, lập luận dễ trở thành mô tả trực giác.
-
-### 5.2. Chứng minh mọi ràng buộc vẫn được giữ
-
-Hãy xem xét toàn bộ điều kiện của bài toán:
-
-- Có tạo ra hoạt động bị trùng thời gian không?
-- Có tạo chu trình trong cây hoặc đồ thị không?
-- Có vượt quá dung lượng hoặc ngân sách không?
-- Có vi phạm thứ tự phụ thuộc giữa các công việc không?
-
-Chỉ kiểm tra điều kiện cục bộ của lựa chọn mới là chưa đủ.
-
-### 5.3. So sánh đúng hàm mục tiêu
-
-Với bài toán tối đa hóa, cần chứng minh giá trị sau trao đổi không giảm. Với bài toán tối thiểu hóa, cần chứng minh chi phí không tăng.
-
-Nếu phép trao đổi giữ nguyên giá trị mục tiêu, lời giải mới chắc chắn vẫn tối ưu. Nếu giá trị tốt hơn lời giải tối ưu cũ, ta đã tạo ra một mâu thuẫn với giả định lời giải cũ tối ưu; trong một chứng minh đúng, trường hợp này không thể xảy ra.
-
-### 5.4. Duy trì khả năng trao đổi ở bước tiếp theo
-
-Một phép trao đổi đầu tiên thành công chưa đủ để chứng minh toàn bộ thuật toán. Ta cần một lập luận lặp lại được: sau khi cố định lựa chọn tham lam hiện tại, phần bài toán còn lại vẫn có thể giải bằng cùng quy tắc hoặc cùng kiểu chứng minh.
-
-Đây là lý do nhiều chứng minh dùng quy nạp hoặc một bất biến về tiền tố đã chọn.
-
-### 5.5. Xử lý trường hợp có nhiều lựa chọn cùng tốt
-
-Nếu nhiều ứng viên có cùng thời điểm kết thúc hoặc cùng trọng số, thuật toán có thể chọn bất kỳ ứng viên nào theo quy tắc phá hòa. Chứng minh phải dùng quan hệ không nghiêm ngặt như \(f_g \leq f_o\) hoặc \(w(e) \leq w(f)\), thay vì giả định lựa chọn tham lam luôn duy nhất.
-
-## 6. Những sai lầm thường gặp
-
-**Cho rằng lựa chọn có vẻ tốt nhất đương nhiên an toàn.** Một ứng viên tốt theo tiêu chí cục bộ có thể làm mất nhiều cơ hội ở các bước sau. Cần chứng minh có thể thay lựa chọn của một lời giải tối ưu bằng ứng viên đó.
-
-**Chỉ chứng minh lựa chọn tham lam là khả thi.** Khả thi không đồng nghĩa với tối ưu. Phải chứng minh giá trị mục tiêu không xấu đi sau trao đổi.
-
-**Không kiểm tra phần lời giải còn lại.** Thay một hoạt động hoặc cạnh có thể ảnh hưởng đến các lựa chọn phía sau. Chứng minh cần chỉ ra vì sao phần còn lại vẫn hợp lệ.
-
-**Chỉ so sánh hai ứng viên.** Việc \(g\) tốt hơn \(o\) theo một tiêu chí chưa đủ. Cần giải thích phép thay \(o\) bằng \(g\) tác động ra sao đến toàn bộ lời giải.
-
-**Dùng một ví dụ để thay cho chứng minh.** Ví dụ giúp minh họa, nhưng không bao phủ tất cả đầu vào hợp lệ. Chứng minh phải dựa trên các điều kiện tổng quát.
-
-**Bỏ qua điều kiện dừng.** Sau khi chứng minh mỗi tiền tố tham lam có thể xuất hiện trong một lời giải tối ưu, vẫn cần kết luận khi thuật toán kết thúc thì lời giải tham lam đã đầy đủ và tối ưu.
-
-**Nhầm phân tích trao đổi với phân tích độ phức tạp.** Lập luận trao đổi chứng minh chất lượng lời giải. Nó không tự động cho biết thời gian hoặc bộ nhớ của thuật toán; các tài nguyên đó cần được phân tích riêng.
-
-## 7. Trao đổi và các cách chứng minh tham lam khác
-
-Trao đổi là một kỹ thuật phổ biến, nhưng không phải cách duy nhất để chứng minh thuật toán tham lam.
-
-- **Chứng minh bằng bất biến:** chỉ ra một mệnh đề luôn đúng trước và sau mỗi bước. Trong chứng minh Kruskal, bất biến là rừng đã chọn luôn nằm trong một cây khung nhỏ nhất.
-- **Chứng minh “đi trước” (stays ahead):** so sánh tiến độ của lời giải tham lam với tiến độ của một lời giải tối ưu sau mỗi bước. Ta chứng minh lời giải tham lam luôn đạt ít nhất cùng mức tiến triển theo một đại lượng thích hợp.
-- **Quy nạp trên kích thước bài toán:** chứng minh lựa chọn đầu tiên an toàn, rồi phần bài toán còn lại có cùng cấu trúc và có thể áp dụng giả thiết quy nạp.
-
-Các kỹ thuật có thể kết hợp. Một chứng minh trao đổi thường dùng quy nạp để duy trì tiền tố tham lam trong một lời giải tối ưu; một chứng minh bất biến có thể dùng chính phép trao đổi để chứng minh bước cập nhật giữ được bất biến.
-
-## 8. Quy trình tự xây dựng chứng minh trao đổi
-
-Khi gặp một thuật toán tham lam, hãy thực hiện lần lượt:
-
-1. Viết rõ hàm mục tiêu: cần tối đa hóa hay tối thiểu hóa đại lượng nào?
-2. Nêu chính xác tập lựa chọn khả thi ở mỗi bước.
-3. Phát biểu quy tắc tham lam bằng một tiêu chí có thể kiểm tra.
-4. Chọn một lời giải tối ưu bất kỳ và sắp xếp các quyết định theo thứ tự phù hợp.
-5. Tìm quyết định đầu tiên khác với quyết định tham lam.
-6. Xác định phần tử hoặc cấu trúc có thể thay thế để đưa lựa chọn tham lam vào lời giải tối ưu.
-7. Chứng minh lời giải sau thay thế vẫn thỏa mãn mọi ràng buộc.
+1. Phát biểu chính xác bài toán tối ưu, các ràng buộc và hàm mục tiêu.
+2. Mô tả quy tắc tham lam và xác định tập lựa chọn khả thi tại mỗi trạng thái.
+3. Xác định trạng thái hoặc bài toán con sau khi cố định một lựa chọn.
+4. Chọn một lời giải tối ưu bất kỳ cho trạng thái hiện tại.
+5. So sánh lựa chọn đầu tiên của lời giải tối ưu với lựa chọn tham lam.
+6. Xây dựng phép trao đổi cụ thể.
+7. Chứng minh lời giải sau trao đổi vẫn khả thi.
 8. Chứng minh giá trị mục tiêu không xấu đi.
-9. Thiết lập quy nạp hoặc bất biến để lặp lại phép trao đổi.
-10. Kết nối điều kiện dừng với kết luận rằng thuật toán đã tạo ra lời giải tối ưu.
+9. Kết luận tồn tại một lời giải tối ưu có lựa chọn tham lam.
+10. Dùng cấu trúc con tối ưu và quy nạp hoặc bất biến để chứng minh mọi bước còn lại.
+11. Sau khi chứng minh đúng, phân tích riêng thời gian, bộ nhớ và các tài nguyên liên quan.
 
-Nếu không tìm được phép trao đổi bảo toàn tính khả thi, đó là dấu hiệu cần xem lại quy tắc tham lam hoặc tìm một kỹ thuật chứng minh khác. Không nên bỏ qua một ràng buộc khó xử lý chỉ để giữ nguyên trực giác ban đầu.
+Chứng minh tính đúng đắn và phân tích độ phức tạp trả lời hai câu hỏi khác nhau. Phép trao đổi bảo đảm thuật toán giải đúng bài toán tối ưu; phân tích vòng lặp hoặc cấu trúc dữ liệu cho biết thuật toán cần bao nhiêu tài nguyên.
 
-## 9. Câu hỏi tự kiểm tra
+## Kết luận
 
-1. Vì sao chứng minh một lựa chọn tham lam là khả thi chưa đủ để chứng minh thuật toán tối ưu?
-2. Trong bài toán chọn hoạt động, tại sao thời điểm kết thúc sớm hơn bảo đảm các hoạt động phía sau vẫn tương thích sau phép trao đổi?
-3. Trong chứng minh Kruskal, cạnh \(f\) được chọn trên chu trình có vai trò gì? Vì sao có thể thay \(f\) bằng \(e\)?
-4. Nếu hai ứng viên có cùng giá trị theo tiêu chí tham lam, chứng minh cần điều chỉnh như thế nào?
-5. Sau khi chứng minh mỗi tiền tố tham lam có thể nằm trong một lời giải tối ưu, cần lập luận gì ở bước kết thúc?
+Chứng minh bằng trao đổi cho thấy lựa chọn tham lam có thể được đưa vào một lời giải tối ưu mà không làm mất tính khả thi hoặc làm xấu hàm mục tiêu. Khi lặp lại lập luận này cho từng bước và chứng minh phần bài toán còn lại vẫn được giải tối ưu, ta có thể kết luận thuật toán tham lam tạo ra lời giải tối ưu toàn cục.
 
-Một chứng minh trao đổi tốt luôn trả lời được ba câu hỏi cốt lõi: ta thay quyết định nào, vì sao lời giải vẫn hợp lệ, và vì sao chất lượng lời giải không giảm. Khi ba điểm này được thiết lập cho từng bước, trực giác tham lam được chuyển thành một lập luận toán học về tính tối ưu.
-
+Để lập luận chặt chẽ, luôn bắt đầu từ một lời giải tối ưu, xác định chính xác phần cần thay, kiểm tra mọi ràng buộc, so sánh hàm mục tiêu và hoàn tất bằng quy nạp hoặc bất biến. Nếu không tìm được phép trao đổi hợp lệ, trực giác tham lam chưa đủ để kết luận thuật toán đúng; cần tìm một cấu trúc chứng minh khác hoặc kiểm tra quy tắc lựa chọn bằng phản ví dụ.

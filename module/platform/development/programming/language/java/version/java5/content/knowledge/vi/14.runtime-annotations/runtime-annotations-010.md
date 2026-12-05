@@ -1,100 +1,129 @@
 # Giới hạn giữa siêu dữ liệu và cơ chế thực thi nghiệp vụ
 
-## Khái niệm: annotation mô tả, thành phần xử lý mới tạo hành vi
+## 1. Vấn đề cốt lõi: annotation mô tả, mã thực thi mới hành động
 
-Annotation là siêu dữ liệu gắn vào khai báo hoặc vị trí sử dụng kiểu trong chương trình. Nó có thể biểu thị một quy tắc, một cấu hình hoặc một ý định cần công cụ khác hiểu.
+Annotation là một cách gắn **siêu dữ liệu (metadata)** có cấu trúc vào kiểu, phương thức, trường, tham số hoặc vị trí được ngôn ngữ hỗ trợ. Từ Java 5, annotation đã giúp chương trình biểu đạt những thông tin như “phương thức này yêu cầu một quyền”, “đối tượng này cần được kiểm tra” hoặc “thao tác này cần ghi nhận nhật ký”.
 
-Ví dụ, `@TextRule(rejectBlank = true)` có thể mô tả yêu cầu không chấp nhận chuỗi rỗng. Nhưng riêng dòng annotation đó không chèn câu lệnh `if`, không tạo ngoại lệ và không chặn bất kỳ lời gọi nào.
+Khi annotation được giữ lại ở runtime bằng `@Retention(RetentionPolicy.RUNTIME)`, chương trình có thể đọc nó qua reflection. Tuy nhiên, **sự hiện diện của annotation không tự động chạy một quy tắc nghiệp vụ**. Mã chuyên trách phải tìm metadata, diễn giải giá trị, quyết định hành động và thực sự thực hiện hành động đó.
 
-Muốn có hành vi khi chạy, phải có mã:
+Ví dụ một phương thức có:
 
-1. Tìm đúng phần tử được gắn annotation.
-2. Đọc giá trị siêu dữ liệu.
-3. Diễn giải giá trị theo một quy tắc đã xác định.
-4. Thực hiện việc kiểm tra, điều phối hoặc gọi nghiệp vụ ở đúng thời điểm.
-
-Đặc tả Java trình bày annotation như một hình thức cung cấp thông tin cho công cụ tại [JLS §9.7](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.7). Khi sử dụng annotation trong thiết kế, cần luôn chỉ ra thành phần nào đọc và áp dụng thông tin đó.
-
-Bài dùng Java hiện đại, với ví dụ chạy được trên JDK 17 trở lên và không cần thư viện ngoài.
-
-## Vì sao sự phân biệt này quan trọng?
-
-Một khai báo trông có vẻ đầy đủ chưa chắc tạo ra đúng hành vi thực tế. Chương trình có thể có annotation đúng cú pháp nhưng:
-
-- Không có thành phần nào biết kiểu annotation đó.
-- Thành phần xử lý chưa được khởi tạo.
-- Lời gọi đi thẳng vào đối tượng nghiệp vụ, không qua điểm xử lý.
-- Công cụ đọc một phương thức khác với nơi annotation được khai báo.
-- Giá trị cấu hình được đọc nhưng cách áp dụng chưa được triển khai.
-
-Những trường hợp này thường không phải lỗi cú pháp của annotation. Chúng là vấn đề kết nối giữa **khai báo ý định** và **đường thực thi**.
-
-Một câu hỏi hữu ích khi đọc mã là: “Nếu bỏ bộ xử lý, phần hành vi nào sẽ biến mất?” Nếu không chỉ ra được bộ xử lý cụ thể, đừng mặc nhiên coi annotation là một cơ chế thực thi.
-
-## Ba trách nhiệm cần tách rõ
-
-| Thành phần | Trách nhiệm | Không tự làm thay phần khác |
-| --- | --- | --- |
-| Kiểu annotation và lần sử dụng | Biểu diễn tên quy tắc, tùy chọn và giá trị cấu hình | Không tự chạy nghiệp vụ hoặc chặn lời gọi |
-| Bộ xử lý annotation | Đọc, kiểm tra và diễn giải cấu hình; điều khiển phần việc được giao | Không tự biết mọi hợp đồng nghiệp vụ chỉ từ tên annotation |
-| Mã nghiệp vụ | Thực hiện thao tác của miền ứng dụng và giữ các điều kiện cần của thao tác đó | Không mặc nhiên được bảo vệ ở mọi đường gọi chỉ vì có annotation |
-
-Ví dụ, annotation có thuộc tính `boolean rejectBlank() default true;`. Gọi `annotation.rejectBlank()` chỉ đọc một giá trị boolean. Nó không kiểm tra một chuỗi nào cả.
-
-Tương tự, một annotation có thuộc tính kiểu `Class<?>` chỉ cung cấp một giá trị tham chiếu kiểu. Java không tự tạo đối tượng của lớp đó và không tự gọi phương thức xử lý của nó. Nếu thiết kế dùng lớp được chỉ định như một bộ xử lý, phần tạo và gọi bộ xử lý vẫn phải được triển khai.
-
-## Chuỗi từ khai báo đến tác động
-
-Một cơ chế xử lý lúc chạy có thể được hình dung như sau:
-
-```text
-Khai bao annotation
-        |
-        v
-Tim dung lop / phuong thuc / tham so
-        |
-        v
-Doc va kiem tra gia tri metadata
-        |
-        v
-Dien giai quy tac
-        |
-        v
-Loi goi di qua diem ap dung
-        |
-        v
-Kiem tra / dieu phoi / goi nghiep vu
+```java
+@RequiresRole(Role.ADMIN)
+public void approveInvoice(long invoiceId) {
+    // Phê duyệt hóa đơn.
+}
 ```
 
-Mỗi mũi tên đều là việc mà chương trình hoặc framework phải thực hiện. `@Retention(RUNTIME)` chỉ giúp annotation còn sẵn cho reflection; nó không tự nối toàn bộ chuỗi này.
+Dòng `@RequiresRole(Role.ADMIN)` **không tự chặn** người không có quyền `ADMIN` gọi `approveInvoice`. Để có kiểm soát truy cập, một thành phần tin cậy phải kiểm tra quyền tại mọi đường gọi cần bảo vệ. Nếu có một đường gọi bỏ qua thành phần này, annotation không cứu được hệ thống.
 
-API [AnnotatedElement](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/AnnotatedElement.html) cung cấp khả năng đọc annotation. Các phương thức như `getAnnotation` trả thông tin, không thay cho lời gọi phương thức nghiệp vụ.
+Bài học đặt trong nền tảng annotation của module `JAVA_VERSION_JAVA5`, tập trung vào các nguyên tắc vẫn có giá trị trong Java hiện đại: retention, reflection, chính sách thực thi, phạm vi áp dụng, tương tác với kế thừa/proxy và kiểm thử hành vi thực tế.
 
-## Retention quyết định khả năng đọc, không quyết định hành vi
+Sau bài học, bạn cần trả lời được:
 
-| Retention | Siêu dữ liệu tồn tại đến đâu | Hệ quả thực hành |
+1. Annotation có lưu lại đến runtime hay không, và có thể đọc ở đâu?
+2. Một framework hoặc mã ứng dụng phải làm gì để biến metadata thành hành vi?
+3. Vì sao gọi trực tiếp, self-invocation hoặc định vị sai phương thức có thể bỏ qua logic dựa trên annotation?
+4. Khi nào annotation chỉ đóng vai trò mô tả, khi nào có thành phần thực thi đủ đáng tin cậy?
+5. Cách kiểm thử để chứng minh một chính sách **thực sự được áp dụng** thay vì chỉ tồn tại trên mã nguồn.
+
+## 2. Ba tầng cần phân biệt
+
+Hãy chia hệ thống dùng runtime annotation thành ba tầng:
+
+| Tầng | Câu hỏi nó trả lời | Ví dụ |
 | --- | --- | --- |
-| `SOURCE` | Có trong nguồn, bị trình biên dịch loại khỏi đầu ra annotation | Có thể phục vụ công cụ xử lý nguồn; reflection lúc chạy không đọc được annotation đó |
-| `CLASS` | Được ghi vào tệp class | Công cụ đọc class có thể dùng; không đủ cho reflection lúc chạy |
-| `RUNTIME` | Được giữ lại cho JVM và reflection | Bộ xử lý lúc chạy có thể đọc, nhưng vẫn phải có mã áp dụng |
+| **Khai báo metadata** | Phần tử này được gắn quy tắc/thông tin gì? | `@RequiresRole(Role.ADMIN)` |
+| **Đọc và diễn giải** | Có annotation không, giá trị là gì, quy tắc ánh xạ ra sao? | `method.getAnnotation(RequiresRole.class)` |
+| **Thực thi nghiệp vụ** | Phải chặn, cho phép, ghi log, validate hay bắt đầu transaction? | `if (role != required) throw new SecurityException(...)` |
 
-Theo [RetentionPolicy](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/annotation/RetentionPolicy.html), đây là chính sách giữ annotation.
+Hai tầng đầu **không thay thế** tầng thực thi. Có thể minh họa bằng luồng xử lý:
 
-Một công cụ xử lý lúc biên dịch có thể đọc annotation rồi sinh mã thực thi. Khi ứng dụng chạy, chính **mã đã sinh** thực hiện công việc; không phải vì annotation nguồn tự chạy.
+```mermaid
+flowchart TD
+    A["Mã nguồn gắn annotation"] --> B["Compiler lưu metadata theo retention"]
+    B --> C["Runtime: thành phần đọc metadata"]
+    C --> D{"Có cơ chế diễn giải và áp dụng?"}
+    D -->|Có| E["Thực thi kiểm tra/transaction/logging/validation"]
+    D -->|Không| F["Chỉ là metadata; hành vi nghiệp vụ không thay đổi"]
+    E --> G["Phương thức nghiệp vụ được gọi theo chính sách"]
+```
 
-Do đó, cũng không được suy ra “không có annotation lúc chạy thì không thể có hành vi liên quan”. Cần biết cơ chế dùng siêu dữ liệu ở giai đoạn nào.
+Đây là mô hình logic, không hàm ý mọi framework đều dùng cùng một cơ chế. Thành phần xử lý có thể là interceptor, proxy, filter, invoker, mã reflection, mã được sinh lúc biên dịch hoặc kiểm tra trực tiếp trong phương thức.
 
-## Ví dụ đầy đủ: một annotation, hai đường gọi
+**Điều cần thận trọng:** annotation mang tên `@RequiresRole` hoặc `@Validated` không có đặc quyền của ngôn ngữ Java. Tên annotation không tạo hiệu ứng tự động; cơ chế thực thi phải được thiết kế và kiểm thử.
 
-Thí nghiệm tạo một annotation `@TextRule` và một phương thức `submit(String)`.
+## 3. `@Retention` quyết định khả năng đọc, không quyết định hành vi
 
-- Đường gọi trực tiếp chỉ chạy phương thức.
-- Đường gọi qua `invokeChecked` đọc annotation, kiểm tra chuỗi rồi mới gọi phương thức.
-- Bộ đếm `calls` cho thấy nghiệp vụ đã được thực hiện bao nhiêu lần.
+Mỗi annotation type có một chính sách lưu giữ:
 
-Phần thân `submit` cố ý không tự kiểm tra chuỗi rỗng để quan sát rõ giới hạn của annotation. Đây là mô hình thử nghiệm, không phải khuyến nghị bỏ điều kiện quan trọng khỏi mã nghiệp vụ.
+| Chính sách | Có trong mã nguồn | Có trong file `.class` | Reflection runtime tiêu chuẩn đọc được? |
+| --- | --- | --- | --- |
+| `RetentionPolicy.SOURCE` | Có | Không được giữ lại | Không |
+| `RetentionPolicy.CLASS` | Có | Có | Không |
+| `RetentionPolicy.RUNTIME` | Có | Có | Có, ở vị trí reflection phù hợp |
 
-Lưu thành `MetadataExecutionDemo.java`:
+Nếu không ghi `@Retention`, mặc định là `CLASS`.
+
+Ví dụ một annotation phục vụ kiểm tra lúc chạy:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface RequiresRole {
+    Role value();
+}
+
+enum Role {
+    USER, ADMIN
+}
+```
+
+`@Target(ElementType.METHOD)` giới hạn vị trí gắn ở **khai báo phương thức**. `@Retention(RUNTIME)` cho phép reflection tìm thấy metadata trên phương thức. Cả hai là hợp đồng ở mức ngôn ngữ/metadata; không có dòng nào ở trên tự đọc danh tính người gọi hoặc so sánh quyền.
+
+### 3.1. Thay đổi retention sẽ ảnh hưởng gì?
+
+Với annotation định nghĩa như sau:
+
+```java
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+
+@Retention(RetentionPolicy.CLASS)
+@interface InternalHint {
+}
+```
+
+Nếu gắn `@InternalHint` lên class, đoạn này không tìm được nó bằng reflection runtime tiêu chuẩn:
+
+```java
+@InternalHint
+class Handler {
+}
+
+System.out.println(
+    Handler.class.isAnnotationPresent(InternalHint.class)
+); // false
+```
+
+Điều đó **không có nghĩa metadata không nằm trong file class**: `CLASS` cho phép các công cụ đọc bytecode xử lý metadata, nhưng nó không được cung cấp qua API reflection runtime theo hợp đồng.
+
+Ngược lại, `RUNTIME` chỉ cho phép API đọc; không có nghĩa JVM tự viết log, đo thời gian, phân quyền hoặc khởi tạo transaction.
+
+### 3.2. Compiler biết annotation và runtime có thể không biết
+
+`@Override` được trình biên dịch dùng để kiểm tra quan hệ override; chương trình thông thường không cần tìm nó bằng reflection. `@SuppressWarnings` cũng chủ yếu điều chỉnh việc phát warning khi biên dịch. Các annotation runtime do ứng dụng tự định nghĩa có hợp đồng khác: phải có **người tiêu thụ metadata**.
+
+Vì vậy, không nên chọn `RUNTIME` cho mọi annotation “để chắc chắn”. Chọn retention theo **giai đoạn thực sự sử dụng metadata** và xem xét khả năng tương thích khi thay đổi annotation công khai.
+
+## 4. Ví dụ hoàn chỉnh: đọc chính sách và thực thi tại một điểm gọi
+
+Ví dụ dưới đây tách rõ metadata và mã thực thi. Có thể lưu thành file `RuntimeAnnotationBoundaryDemo.java`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -102,236 +131,579 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import java.lang.reflect.Method;
+import java.util.Objects;
 
-public class MetadataExecutionDemo {
-    @Retention(RetentionPolicy.RUNTIME)
-    @Target(ElementType.METHOD)
-    @interface TextRule {
-        boolean rejectBlank() default true;
+enum Role {
+    USER, ADMIN
+}
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface RequiresRole {
+    Role value();
+}
+
+final class InvoiceService {
+    @RequiresRole(Role.ADMIN)
+    public void approve(long invoiceId) {
+        System.out.println("Approved invoice " + invoiceId);
     }
+}
 
-    public static class SubmissionService {
-        private int calls;
+public final class RuntimeAnnotationBoundaryDemo {
+    // Một điểm gọi do ứng dụng kiểm soát.
+    static void approveThroughGuard(
+            InvoiceService service, Role actorRole, long invoiceId)
+            throws NoSuchMethodException {
 
-        @TextRule
-        public String submit(String text) {
-            calls++;
-            return "accepted:" + text.length();
+        Objects.requireNonNull(service, "service");
+        Objects.requireNonNull(actorRole, "actorRole");
+
+        Method method = InvoiceService.class.getMethod(
+                "approve", long.class);
+
+        // Bước 1: đọc siêu dữ liệu.
+        RequiresRole requirement =
+                method.getAnnotation(RequiresRole.class);
+
+        // Bước 2: diễn giải hợp đồng. Ở điểm gọi bắt buộc có chính sách,
+        // thiếu annotation là lỗi cấu hình, không mặc định cho phép.
+        if (requirement == null) {
+            throw new IllegalStateException("Missing role policy");
         }
 
-        public int calls() {
-            return calls;
-        }
-    }
-
-    static String invokeChecked(SubmissionService target, String text)
-            throws ReflectiveOperationException {
-        Method method = SubmissionService.class.getDeclaredMethod(
-                "submit", String.class);
-        TextRule rule = method.getAnnotation(TextRule.class);
-
-        if (rule != null && rule.rejectBlank()
-                && (text == null || text.isBlank())) {
-            throw new IllegalArgumentException("text must not be blank");
+        // Bước 3: thực thi quyết định truy cập.
+        if (actorRole != requirement.value()) {
+            throw new SecurityException("Access denied");
         }
 
-        return (String) method.invoke(target, text);
+        // Bước 4: chỉ gọi nghiệp vụ sau khi qua kiểm tra.
+        service.approve(invoiceId);
     }
 
     public static void main(String[] args)
-            throws ReflectiveOperationException {
-        SubmissionService service = new SubmissionService();
-        Method method = SubmissionService.class.getDeclaredMethod(
-                "submit", String.class);
+            throws NoSuchMethodException {
 
-        System.out.println("annotationPresent="
-                + method.isAnnotationPresent(TextRule.class));
-        System.out.println("calls.before=" + service.calls());
-
-        System.out.println("direct=" + service.submit(""));
-        System.out.println("calls.afterDirect=" + service.calls());
+        InvoiceService service = new InvoiceService();
 
         try {
-            invokeChecked(service, "");
-            System.out.println("guarded=unexpected-success");
-        } catch (IllegalArgumentException ex) {
-            System.out.println("guarded="
-                    + ex.getClass().getSimpleName());
+            approveThroughGuard(service, Role.USER, 101L);
+        } catch (SecurityException rejected) {
+            System.out.println(rejected.getMessage());
         }
-        System.out.println("calls.afterRejected=" + service.calls());
 
-        System.out.println("guarded.valid="
-                + invokeChecked(service, "book"));
-        System.out.println("calls.afterValid=" + service.calls());
+        approveThroughGuard(service, Role.ADMIN, 102L);
+
+        // service.approve(103L);
+        // Nếu gọi trực tiếp như trên, annotation không tự kiểm tra quyền.
     }
 }
 ```
 
-Biên dịch và chạy:
-
-```shell
-javac -encoding UTF-8 MetadataExecutionDemo.java
-java MetadataExecutionDemo
-```
-
-Kết quả:
+Đầu ra dự kiến:
 
 ```text
-annotationPresent=true
-calls.before=0
-direct=accepted:0
-calls.afterDirect=1
-guarded=IllegalArgumentException
-calls.afterRejected=1
-guarded.valid=accepted:4
-calls.afterValid=2
+Access denied
+Approved invoice 102
 ```
 
-## Đọc kết quả theo từng ranh giới
+Ở ví dụ này, đối tượng `RequiresRole` chỉ chứa một giá trị `Role.ADMIN`. Quyết định từ chối đến từ lệnh `throw new SecurityException(...)` trong `approveThroughGuard`. Nếu xóa khối kiểm tra mà giữ annotation, không còn cơ chế cưỡng chế quyền ở đường gọi này.
 
-### 1. Đọc annotation chưa làm nghiệp vụ chạy
+**Giới hạn của ví dụ:** đây là minh họa cơ chế, không phải mô hình bảo mật production. `InvoiceService.approve(...)` vẫn có thể bị gọi trực tiếp bởi mã khác. Trong hệ thống thật, mọi đường có khả năng thay đổi dữ liệu nhạy cảm phải đi qua điểm kiểm soát được bảo vệ, hoặc service phải tự kiểm tra quyền dựa trên ngữ cảnh tin cậy. Không nên nhận `actorRole` như một chuỗi hoặc enum tự do do client tự khai báo rồi coi đó là bằng chứng danh tính; role phải được suy ra từ cơ chế xác thực và phân quyền được tin cậy.
 
-`method.isAnnotationPresent(TextRule.class)` trả `true`, nhưng `calls.before=0`.
+### 4.1. Thiết kế thực thi nghiệp vụ ngay trong service
 
-Điều này cho thấy việc kiểm tra siêu dữ liệu không gọi `submit`. Không có đối tượng nghiệp vụ nào được xử lý chỉ vì annotation được tìm thấy.
+Nếu không thể bảo đảm mọi caller đều đi qua guard, đưa kiểm tra vào service hoặc một cơ chế bắt buộc của tầng nghiệp vụ:
 
-### 2. Gọi trực tiếp không tự kích hoạt bộ xử lý
+```java
+final class ProtectedInvoiceService {
+    void approve(long invoiceId, Role authenticatedRole) {
+        // authenticatedRole phải có nguồn từ ngữ cảnh xác thực tin cậy.
+        if (authenticatedRole != Role.ADMIN) {
+            throw new SecurityException("Access denied");
+        }
+        System.out.println("Approved invoice " + invoiceId);
+    }
+}
+```
 
-Lệnh `service.submit("")` in `direct=accepted:0` và làm bộ đếm thành 1.
+Ở đây **logic kiểm tra nằm trong mã thực thi**, hoạt động dù có annotation hay không. Nếu kết hợp annotation với interceptor/framework, vẫn phải bảo đảm mọi đường gọi thực sự chịu cùng chính sách.
 
-Annotation vẫn nằm trên phương thức, nhưng lời gọi này không đi qua `invokeChecked`. Vì phần thân `submit` không có điều kiện từ chối chuỗi rỗng, lời gọi vẫn thực thi.
+## 5. Reflection đọc những gì và không đọc những gì?
 
-Không có quy tắc tổng quát của Java rằng “mọi lời gọi đến một phương thức có annotation đều phải bị chặn trước”.
+Các API trong `java.lang.reflect` và `java.lang.reflect.AnnotatedElement` hỗ trợ tìm metadata của class, method, field, constructor, parameter và những loại phần tử phản chiếu tương ứng.
 
-### 3. Bộ xử lý quyết định chặn trước khi gọi
+Một số phương thức thường dùng:
 
-`invokeChecked(service, "")` đọc `TextRule`, thấy `rejectBlank = true`, rồi ném `IllegalArgumentException` trước khi gọi `method.invoke`.
+| API | Công dụng | Điểm chú ý |
+| --- | --- | --- |
+| `element.isAnnotationPresent(A.class)` | Kiểm tra sự hiện diện phù hợp hợp đồng reflection | Không thực thi hành vi của annotation |
+| `element.getAnnotation(A.class)` | Lấy một annotation kiểu `A` hoặc `null` | Cần retention `RUNTIME` và đúng phần tử |
+| `element.getDeclaredAnnotation(A.class)` | Chỉ xét annotation khai báo trực tiếp trên phần tử | Có khác biệt khi class có annotation thừa kế |
+| `element.getAnnotations()` | Lấy các annotation có thể nhìn thấy theo hợp đồng | Không đồng nghĩa “mọi annotation trong mã nguồn” |
+| `element.getAnnotationsByType(A.class)` | Lấy các annotation kiểu `A`, gồm hỗ trợ repeatable | Thích hợp khi annotation được phép lặp |
+| `method.getParameterAnnotations()` | Lấy annotation gắn trên từng khai báo tham số | Không thay thế metadata ở vị trí `TYPE_USE` |
+| `field.getAnnotatedType()` | Truy cập metadata tại kiểu của field | Dùng cho annotation có `TYPE_USE` |
 
-`calls.afterRejected=1` chứng minh lần bị từ chối không chạy phần thân `submit`. Nếu chỉ kiểm tra rằng có ngoại lệ mà không xem tác động, có thể bỏ sót việc kiểm tra đã diễn ra quá muộn.
+Ví dụ tìm annotation runtime từ phương thức:
 
-### 4. Đầu vào hợp lệ đi qua kiểm tra rồi mới chạy nghiệp vụ
+```java
+Method m = InvoiceService.class.getMethod("approve", long.class);
 
-`invokeChecked(service, "book")` qua được điều kiện, gọi phương thức và trả `accepted:4`. Bộ đếm tăng lên 2.
+System.out.println(
+    m.isAnnotationPresent(RequiresRole.class)
+); // true
 
-Tác động này đến từ các câu lệnh trong `invokeChecked` và `submit`. Annotation cung cấp một tùy chọn cho các câu lệnh đó.
+RequiresRole policy = m.getAnnotation(RequiresRole.class);
+System.out.println(policy.value()); // ADMIN
+```
 
-## Reflection cũng không tự hiểu quy tắc nghiệp vụ
+Kết quả đúng với lớp và phương thức được đánh dấu ở phần 4. Tuy nhiên, nhận được `policy.value()` không phải một quyết định cho phép truy cập. Đây mới là **dữ liệu đầu vào** cho quyết định của chương trình.
 
-`Method.invoke` thực hiện một lời gọi phản chiếu. Nó không tự xem mọi annotation trên phương thức rồi chọn cách áp dụng.
+### 5.1. `getAnnotation()` trả `null` không luôn có nghĩa “không cần quy tắc”
 
-Trong ví dụ, nếu bỏ khối đọc `TextRule` và điều kiện `if`, giữ lại mỗi `method.invoke(target, text)`, đường gọi phản chiếu cũng sẽ chấp nhận chuỗi rỗng như gọi trực tiếp.
+Có thể xảy ra nhiều nguyên nhân khi không tìm được annotation:
 
-Ngoài ra, phương thức nghiệp vụ ném lỗi trong quá trình gọi phản chiếu có thể được bọc trong `InvocationTargetException`. Cần phân biệt:
+- Annotation type không có `RUNTIME` retention.
+- Đang tìm sai phần tử, ví dụ tìm trên **class** thay vì **method**.
+- Annotation nằm trên **method của interface** nhưng đang tìm trên method implementation.
+- Phương thức bị override và annotation không được gắn lại.
+- Framework đang dùng một lớp proxy hoặc phương thức cầu nối khác với phương thức bạn tra cứu.
+- Annotation là repeatable và cần cách truy xuất phù hợp bằng `getAnnotationsByType`.
 
-- Lỗi do bộ xử lý tự tạo trước khi gọi nghiệp vụ.
-- Lỗi do nghiệp vụ ném ra khi đang được gọi.
-- Lỗi do chính thao tác phản chiếu, như quyền truy cập hoặc đối số không phù hợp.
+Khi quy tắc là bắt buộc, **không nên tự động coi “không đọc thấy metadata” là “cho phép”**. Phải có hợp đồng rõ: thiếu metadata là lỗi cấu hình, hay phương thức thực sự không yêu cầu chính sách?
 
-Ví dụ chính dùng điều kiện để ném lỗi trước lời gọi; nó không triển khai một cơ chế chuẩn hóa mọi loại lỗi phản chiếu. Chi tiết lời gọi có tại [Method.invoke](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/Method.html#invoke(java.lang.Object,java.lang.Object...)).
+### 5.2. Metadata kiểu và metadata khai báo là hai nơi khác nhau
 
-`invokeChecked` cũng được viết riêng cho `SubmissionService.submit(String)`, không phải một bộ thực thi tổng quát cho mọi chữ ký. Nếu phát triển thành công cụ dùng chung, phải xác định rõ chữ ký được hỗ trợ, cách tìm phương thức và cách xử lý giá trị trả về, ngoại lệ.
+`@Target(ElementType.TYPE_USE)` cho phép gắn annotation lên **vị trí sử dụng kiểu**, ví dụ kiểu generic hoặc kiểu trả về. Nó không tự biến metadata thành một annotation gắn trên `Field` theo nghĩa declaration.
 
-## Điểm chặn và đường gọi quan trọng hơn hình thức khai báo
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 
-Một bộ xử lý có thể được đặt dưới nhiều hình thức:
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE_USE)
+@interface ReviewedType {
+}
 
-| Cách triển khai | Nơi hành vi thực sự nằm |
+class ProductRow {
+    java.util.List<@ReviewedType String> labels;
+}
+```
+
+Để đọc `@ReviewedType` trên phần tử kiểu `String`, phải đi qua `AnnotatedType` và loại con phù hợp như `AnnotatedParameterizedType`; không thể suy ra rằng `getAnnotation(ReviewedType.class)` gọi trên `Field labels` sẽ trả về annotation ấy.
+
+Annotation type-use thường được công cụ kiểm tra kiểu hoặc các thư viện metadata sử dụng. Sự hiện diện của nó không làm JVM tự động kiểm tra nullability hoặc validation khi truy cập dữ liệu.
+
+## 6. Kế thừa và override: annotation không tự lan theo mọi cách
+
+Một nguồn lỗi phổ biến là nghĩ rằng mọi annotation ở class cha hoặc method của interface đều tự xuất hiện trên class con khi dùng reflection.
+
+### 6.1. `@Inherited` chỉ có phạm vi riêng
+
+`@Inherited` hỗ trợ một số lần tìm annotation **ở mức class** thông qua superclass. Nó không khiến annotation được kế thừa từ interface và không áp dụng cơ chế đó cho annotation gắn ở phương thức.
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Inherited;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Inherited
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface Region {
+    String value();
+}
+
+@Region("apac")
+class BaseApi {
+}
+
+class ChildApi extends BaseApi {
+}
+```
+
+```java
+System.out.println(
+    ChildApi.class.getAnnotation(Region.class).value()
+); // apac
+
+System.out.println(
+    ChildApi.class.getDeclaredAnnotation(Region.class)
+); // null: ChildApi không khai báo trực tiếp.
+```
+
+Nếu thay superclass bằng một interface có annotation, `@Inherited` không tự làm annotation ấy xuất hiện trên lớp implement theo hợp đồng reflection chuẩn. Framework có thể có quy tắc riêng để tìm trên interface.
+
+### 6.2. Annotation trên method không tự “override theo” method
+
+```java
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+
+@Retention(RetentionPolicy.RUNTIME)
+@interface Audited {
+}
+
+class ParentHandler {
+    @Audited
+    public void handle() {
+    }
+}
+
+class ChildHandler extends ParentHandler {
+    @Override
+    public void handle() {
+    }
+}
+```
+
+```java
+java.lang.reflect.Method childMethod =
+        ChildHandler.class.getMethod("handle");
+
+System.out.println(childMethod.isAnnotationPresent(Audited.class));
+// false: method override không được gắn @Audited.
+```
+
+Bộ quét metadata tự viết cần xác định chính sách của nó: chỉ công nhận annotation gắn trực tiếp trên method thực thi, hay đi tìm annotation trên method tương ứng trong superclass/interface? **Reflection chuẩn không tự áp một quy tắc kế thừa method annotation tổng quát.**
+
+Khi annotation phục vụ chính sách bắt buộc, quy tắc định vị method và thừa kế phải được kiểm thử riêng. Việc dựa vào “framework chắc sẽ tự tìm” dễ tạo ra một đường thực thi sai chính sách.
+
+## 7. Proxy, interceptor và đường gọi bỏ qua xử lý annotation
+
+Nhiều framework biến annotation thành hành vi bằng cách bọc lời gọi:
+
+```text
+Caller
+  -> Proxy / Interceptor
+      -> Đọc hoặc tra metadata đã lưu
+      -> Áp dụng chính sách (validate, transaction, authorization...)
+      -> Gọi phương thức thật
+```
+
+Ví dụ một framework có thể đọc `@Transactional` rồi mở transaction trước khi gọi phương thức; framework khác có thể dùng `@Cacheable` để truy vấn cache. Các annotation này không phải từ khóa thực thi của ngôn ngữ Java; tác dụng đến từ **thành phần cung cấp framework** và cấu hình được bật.
+
+Điểm cần kiểm tra trong từng framework:
+
+- **Lời gọi nào được đi qua proxy/interceptor?** Lời gọi trực tiếp đến đối tượng gốc có thể đi vòng qua nó.
+- **Self-invocation:** trong cơ chế proxy phổ biến, một phương thức gọi một phương thức khác qua `this` có thể bỏ qua interceptor. Cơ chế weaving hoặc cách triển khai khác có thể có hành vi khác.
+- **Method visibility và loại phương thức:** public/private/final/static có thể được xử lý khác tùy công nghệ proxy và framework.
+- **Annotation được đọc ở đâu?** Interface, implementation, superclass hay method cụ thể?
+- **Thời điểm đọc:** lúc khởi tạo bean, lần đầu gọi hay mỗi lần gọi? Có cache metadata không?
+- **Phạm vi hiệu lực:** chỉ với đối tượng được framework quản lý hay cả đối tượng tạo bằng `new`?
+
+Không suy luận từ tên `@Transactional`, `@Validated` hoặc `@Cacheable` rằng mọi phương thức mang tên ấy luôn có hành vi mong muốn. Cần kiểm tra **documentation đúng phiên bản và cấu hình framework** cùng với kiểm thử ở ranh giới vào thực tế.
+
+## 8. Annotation không thay thế logic kiểm tra và bất biến nghiệp vụ
+
+Có những quy tắc nên nằm trong code nghiệp vụ hoặc domain model thay vì chỉ được biểu diễn bằng metadata, nhất là:
+
+1. **Bất biến dữ liệu:** số tiền không âm, tồn kho không thể trừ quá mức, trạng thái phải chuyển hợp lệ.
+2. **Phân quyền quan trọng:** yêu cầu xác thực và kiểm tra quyền tại mọi lối vào dữ liệu nhạy cảm.
+3. **Tính toàn vẹn giao dịch:** những cập nhật phải được thực thi atomically theo ranh giới transaction đúng.
+4. **Điều kiện theo trạng thái runtime:** chính sách thay đổi theo đối tượng, thời điểm, tenant, cấu hình hoặc người dùng.
+5. **Quy tắc cần có kiểm thử trực tiếp:** kết quả đầu vào/đầu ra và ngoại lệ phải kiểm chứng được mà không phụ thuộc một bộ quét metadata không rõ cấu hình.
+
+Ví dụ quy tắc dữ liệu bắt buộc:
+
+```java
+public final class TransferService {
+    public void transfer(long amount) {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("amount must be positive");
+        }
+
+        // Thực thi giao dịch qua cơ chế giao dịch đáng tin cậy.
+    }
+}
+```
+
+Có thể bổ sung annotation để framework xử lý validation đầu vào hoặc hiển thị tài liệu, nhưng **kiểm tra cốt lõi trong tầng nghiệp vụ vẫn cần được bảo đảm** khi có đường gọi không đi qua framework.
+
+Cũng không nên đưa dữ liệu thay đổi theo từng request vào giá trị annotation vì phần tử annotation thông thường cần giá trị thích hợp **tại thời điểm biên dịch**. Annotation mô tả quy tắc tĩnh; thành phần thực thi mới kết hợp metadata với trạng thái runtime.
+
+## 9. Một mô hình thực tế: annotation để mô tả, policy engine để quyết định
+
+Giả sử có nhiều loại tác vụ:
+
+```java
+enum Operation {
+    CREATE, APPROVE, CANCEL
+}
+```
+
+Hệ thống có thể dùng annotation chỉ để **gán metadata định danh** cho handler:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface HandlesOperation {
+    Operation value();
+}
+```
+
+```java
+final class OrderHandler {
+    @HandlesOperation(Operation.APPROVE)
+    public void approve(long orderId) {
+        System.out.println("Approved " + orderId);
+    }
+}
+```
+
+Để xây dựng cơ chế hoàn chỉnh, cần thêm các bước độc lập:
+
+| Bước | Công việc của thành phần xử lý | Ví dụ lỗi cần phát hiện |
+| --- | --- | --- |
+| Khám phá | Chọn đúng class/method có annotation, theo phạm vi khai báo | Quét nhầm method ở interface và bỏ sót implementation |
+| Kiểm tra cấu hình | Xác thực metadata không trùng, thiếu hoặc mâu thuẫn | Hai handler cùng khai báo xử lý `APPROVE` |
+| Đăng ký | Xây bảng ánh xạ operation → handler | Không có handler cho operation bắt buộc |
+| Xác thực dữ liệu | Xác định người gọi, đầu vào và trạng thái nghiệp vụ | Dữ liệu giả mạo, `orderId` không hợp lệ |
+| Áp dụng chính sách | Kiểm tra quyền và quy tắc domain | Gọi handler khi trạng thái không được phép |
+| Thực thi | Gọi đúng method trong ranh giới phù hợp | Gọi nhầm method hoặc bỏ qua transaction |
+| Quan sát và kiểm thử | Ghi log, metric và xác nhận các luồng thành công/thất bại | “Có annotation” nhưng request thực tế không đi qua engine |
+
+Bản thân `@HandlesOperation` chỉ hỗ trợ bước **mô tả**. Có thể dùng registry tường minh thay cho quét annotation nếu hệ thống nhỏ, cần luồng xử lý dễ theo dõi hoặc cần kiểm soát tính đúng đắn ở compile time.
+
+Với những tác vụ yêu cầu an toàn cao, nên **fail closed** khi metadata chính sách bắt buộc bị thiếu hoặc không hợp lệ. “Không tìm thấy annotation” không được ngầm biến thành “không cần kiểm tra” trừ khi đó thực sự là hợp đồng rõ ràng và đã được xem xét.
+
+## 10. Xử lý lỗi reflection và hiệu năng tra cứu
+
+Khi dùng reflection, các điều kiện lỗi không chỉ là “annotation có hay không”:
+
+- `getMethod(...)` ném `NoSuchMethodException` nếu tên/chữ ký không khớp.
+- `getAnnotation(...)` có thể trả `null` nếu annotation không hiện diện theo quy tắc reflection.
+- Nếu metadata runtime nhắc đến kiểu không còn khả dụng, việc đọc phần tử annotation có thể phát sinh các ngoại lệ liên quan đến kiểu hoặc phiên bản.
+- Khi truy cập member không public hoặc hoạt động giữa các module, quy tắc access của Java Platform Module System vẫn được áp dụng. Retention runtime **không cấp quyền truy cập riêng**.
+- Nếu reflection trực tiếp gọi method qua `Method.invoke`, lỗi từ method được bọc theo hợp đồng `InvocationTargetException`; cần phân biệt lỗi thực thi nghiệp vụ với lỗi tra cứu metadata.
+
+Trong framework cần quét nhiều class, metadata có thể được đọc lúc khởi động rồi lưu vào một registry/descriptor đã kiểm tra. Khi cache:
+
+- Khóa phải xác định đúng `Method`, `Class`, class loader hoặc phạm vi liên quan.
+- Tránh giữ tham chiếu tới class loader cũ khi ứng dụng hỗ trợ reload.
+- Nếu chia sẻ cache giữa các luồng, dùng cấu trúc và cơ chế công bố dữ liệu an toàn.
+- Đừng cache **quyết định phân quyền theo người gọi** như thể nó là metadata tĩnh của method. Metadata `@RequiresRole(ADMIN)` có thể cố định, nhưng role thật của từng người gọi phải được kiểm tra ở từng yêu cầu liên quan.
+
+Tối ưu metadata lookup không quan trọng hơn tính đúng đắn của điểm cưỡng chế chính sách. Chỉ tối ưu sau khi xác định nơi thực tế chiếm thời gian.
+
+## 11. Lặp lại và vị trí annotation: cần chọn API reflection phù hợp
+
+### 11.1. Annotation lặp lại
+
+Java hiện đại hỗ trợ `@Repeatable`:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Repeatable;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@Repeatable(Labels.class)
+@interface Label {
+    String value();
+}
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface Labels {
+    Label[] value();
+}
+
+@Label("api")
+@Label("internal")
+class Endpoint {
+}
+```
+
+```java
+Label[] tags = Endpoint.class.getAnnotationsByType(Label.class);
+System.out.println(tags.length); // 2
+```
+
+Nếu công cụ của bạn chỉ kiểm tra `getAnnotation(Label.class)`, nó có thể không thu thập đúng tập metadata lặp. Dùng `getAnnotationsByType` cho quy tắc cần đọc nhiều annotation cùng loại, rồi xác định logic gộp chính sách theo hợp đồng.
+
+### 11.2. Annotation đặt tại vị trí sử dụng kiểu
+
+Metadata `TYPE_USE` xuất hiện trên cách dùng kiểu, không nhất thiết là annotation của khai báo trường/phương thức:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE_USE)
+@interface Reviewed {
+}
+
+class Ticket {
+    java.util.List<@Reviewed String> tags;
+}
+```
+
+Nếu cần đọc annotation của `String` trong `List<String>`, phải duyệt qua API `AnnotatedType`/`AnnotatedParameterizedType` ở đúng vị trí. Gọi `Ticket.class.getDeclaredField("tags").getAnnotation(Reviewed.class)` không tương đương việc đọc annotation ở type argument.
+
+Điều này cũng cho thấy một nguyên tắc chung: **metadata có vị trí chính xác trong mô hình kiểu**. Một framework chỉ quét class-level hoặc method-level annotation không mặc nhiên hiểu mọi annotation type-use.
+
+## 12. Kiểm thử cơ chế thực thi, không chỉ kiểm thử metadata
+
+Một bài kiểm tra như sau chỉ chứng minh annotation hiện diện:
+
+```java
+Method method = InvoiceService.class.getMethod("approve", long.class);
+
+if (!method.isAnnotationPresent(RequiresRole.class)) {
+    throw new AssertionError("Missing annotation");
+}
+```
+
+Nó **chưa** chứng minh người dùng không có quyền sẽ bị chặn. Khi quy tắc liên quan đến phân quyền, validation, transaction hoặc ghi log, cần kiểm thử thêm hành vi:
+
+| Nhóm kiểm thử | Câu hỏi cần xác nhận |
 | --- | --- |
-| Hàm gọi bao như ví dụ | Mã kiểm tra trước/sau lời gọi |
-| Đối tượng bao hoặc proxy | Phương thức của đối tượng trung gian mà lời gọi đi qua |
-| Bộ điều phối của framework | Mã tìm thành phần, đọc cấu hình và điều phối thực thi |
-| Mã sinh lúc biên dịch | Các lớp/phương thức được công cụ tạo ra |
-| Biến đổi bytecode có chủ đích | Mã đã được công cụ chèn hoặc thay đổi |
+| Metadata | Annotation có retention đúng, giá trị đúng và nằm đúng vị trí? |
+| Điều hướng | Lời gọi từ entry point thật có đi qua thành phần xử lý chính sách? |
+| Trường hợp cho phép | Người dùng/ngữ cảnh hợp lệ được thực thi chính xác? |
+| Trường hợp từ chối | Người dùng/ngữ cảnh sai bị ngăn **trước** khi có side effect? |
+| Thiếu cấu hình | Nếu annotation bắt buộc vắng mặt, hệ thống báo lỗi hay fail closed? |
+| Đường gọi phụ | Gọi nội bộ, scheduler, message consumer, test utility có đi qua cùng chính sách? |
+| Phương thức kế thừa/proxy | Metadata được tìm đúng trên method/class thực thi? |
+| Đồng thời và transaction | Chính sách có được áp dụng ổn định khi có lỗi hoặc nhiều yêu cầu cùng lúc? |
 
-Các cơ chế này không có cùng phạm vi tác động. Phải xét cơ chế thực tế và cấu hình đang dùng.
+Trong ví dụ `approveThroughGuard`, các kiểm tra cần thiết tối thiểu là:
 
-Ví dụ, một proxy theo kiểu ủy quyền có thể xử lý các lời gọi đi qua chính proxy đó. Một lời gọi trực tiếp đến đối tượng đích có thể đi ngoài đường này. Không được từ đó suy ra quy tắc cho mọi framework, mọi dạng proxy hoặc mọi cách biến đổi bytecode; cần đọc hợp đồng của công cụ cụ thể.
+1. Role `USER` bị từ chối, service không in dòng `Approved ...`.
+2. Role `ADMIN` được cho phép.
+3. Thiếu `@RequiresRole` ở nơi chính sách là bắt buộc phải phát hiện lỗi cấu hình.
+4. Một lời gọi trực tiếp đến `InvoiceService.approve` **có thể bỏ qua** guard minh họa; thiết kế production phải loại bỏ hoặc kiểm soát đường này.
 
-Cùng tên annotation cũng không đủ tạo cùng hành vi trong hai thư viện. Bộ xử lý phải nhận diện đúng kiểu annotation và hỗ trợ đúng ngữ nghĩa của nó.
+Đó là lý do các bài test chỉ quét annotation bằng reflection dễ tạo **cảm giác đã được bảo vệ** trong khi đường chạy thực tế không áp dụng policy.
 
-## Điều kiện nghiệp vụ cốt lõi nên được bảo vệ ở đâu?
+## 13. Sai lầm phổ biến và cách sửa
 
-Nếu một điều kiện phải đúng với **mọi cách gọi hợp lệ**, chỉ đặt annotation trên một phương thức không đủ chứng minh điều kiện đó được giữ.
-
-Có thể bảo vệ điều kiện bằng:
-
-- Kiểm tra trực tiếp trong phương thức hoặc đối tượng miền phù hợp.
-- Kiểu dữ liệu đầu vào đã được xác thực và có quy trình tạo đối tượng rõ ràng.
-- Một ranh giới gọi bắt buộc, được kiến trúc và khả năng truy cập bảo đảm.
-- Cơ chế framework được cấu hình, kiểm chứng và áp dụng đúng phạm vi.
-
-Lựa chọn phụ thuộc thiết kế, nhưng cần chỉ ra bằng chứng rằng mọi đường cần bảo vệ đều đi qua chỗ kiểm tra.
-
-Ví dụ này cho thấy vì sao chỉ kiểm thử đường `invokeChecked` chưa đủ nếu mã khác vẫn được phép gọi trực tiếp `submit`. Nếu yêu cầu thật là “`submit` luôn từ chối chuỗi rỗng”, cần sửa ranh giới nghiệp vụ để bản thân yêu cầu ấy được giữ.
-
-Không nhất thiết sao chép cùng một khối kiểm tra vào mọi nơi. Có thể dùng chung hàm kiểm tra hoặc kiểu dữ liệu phù hợp, đồng thời tách rõ kiểm tra đầu vào ở biên hệ thống và điều kiện của miền nghiệp vụ.
-
-## Khi nào annotation là một lựa chọn phù hợp?
-
-Annotation hữu ích khi cùng một loại quy tắc hoặc cấu hình cần được gắn có cấu trúc vào nhiều khai báo và có một cơ chế xử lý thống nhất.
-
-Ví dụ về **ý định có thể được biểu diễn**, tùy công cụ triển khai:
-
-- Đánh dấu phương thức cần đo thời gian.
-- Mô tả cách ánh xạ dữ liệu vào tham số.
-- Đánh dấu một thao tác để bộ điều phối ghi nhận sự kiện.
-- Cấu hình một chính sách kiểm tra lặp lại ở nhiều điểm.
-
-Trong từng trường hợp vẫn cần thiết kế hành vi cụ thể. Chẳng hạn, “đo thời gian” phải xác định đo đoạn nào và ghi kết quả ở đâu; “ghi nhận sự kiện” phải xác định ghi trước, sau hay khi lỗi.
-
-Nếu chỉ có một nhánh điều kiện đơn giản ở một nơi, một hàm gọi trực tiếp có thể dễ hiểu hơn việc tạo thêm annotation, bộ quét và quy tắc ưu tiên. Không nên chọn annotation chỉ vì cú pháp ngắn hoặc tạo cảm giác khai báo hoàn chỉnh.
-
-## Hợp đồng của bộ xử lý cần được định nghĩa
-
-Để một annotation có ý nghĩa ổn định, nên trả lời được:
-
-1. Nó được đọc trên lớp, phương thức, tham số hay một vị trí sử dụng kiểu?
-2. Khi không có annotation, điều gì xảy ra?
-3. Khi annotation có giá trị không hợp lệ hoặc không đọc được, xử lý ra sao?
-4. Có xét interface, lớp cha hoặc phương thức ghi đè không?
-5. Nếu nhiều nguồn cùng cung cấp cấu hình, nguồn nào ưu tiên?
-6. Kiểm tra diễn ra trước hay sau khi nghiệp vụ đã tạo tác động?
-7. Những đường gọi nào được bảo đảm đi qua bộ xử lý?
-
-Trong ví dụ, `rule == null` có nghĩa là không áp dụng điều kiện từ chối chuỗi rỗng. Đây là quyết định của `invokeChecked`, không phải một quy tắc mặc định chung của Java.
-
-Tương tự, `default true` trong khai báo `TextRule` chỉ là giá trị mặc định của thuộc tính annotation. Nó chỉ tác động đến hành vi vì bộ xử lý đã đọc và dùng giá trị ấy.
-
-## Lỗi phổ biến và cách kiểm tra
-
-| Hiểu nhầm | Điều cần đối chiếu |
+| Nhầm lẫn | Thực tế/cách xử lý |
 | --- | --- |
-| Có `RUNTIME` là tự thực thi | Tìm mã đọc annotation và mã áp dụng |
-| Annotation đúng cú pháp thì cơ chế đã hoạt động | Kiểm tra khởi tạo và cấu hình thành phần xử lý |
-| Reflection gọi phương thức sẽ tự áp dụng annotation | Kiểm tra phần xử lý có được gọi trước `Method.invoke` không |
-| Mọi đường gọi đều được bảo vệ | Vẽ đường gọi trực tiếp, qua đối tượng bao và qua bộ điều phối |
-| Đọc được annotation là cấu hình hợp lệ | Kiểm tra các thuộc tính cần dùng và ngữ nghĩa của chúng |
-| Annotation trên khai báo nào cũng được công cụ tìm thấy | Xác định đúng phần tử được đọc và quy tắc tìm nguồn |
-| Ngoại lệ xuất hiện là chứng minh đã chặn đúng lúc | Kiểm tra tác động nghiệp vụ có xảy ra trước ngoại lệ không |
+| “Có `@Retention(RUNTIME)` là quy tắc tự chạy.” | Retention chỉ quyết định khả năng đọc metadata bằng reflection. |
+| “Method gắn `@RequiresRole` sẽ tự từ chối người không có quyền.” | Phải có guard/interceptor/service kiểm tra quyền và bao phủ mọi đường gọi. |
+| “Dùng `getAnnotation` tìm được metadata là kiểm thử bảo mật đã xong.” | Cần kiểm thử hành vi cho phép/từ chối tại entry point. |
+| “Annotation không tìm thấy nghĩa là không cần kiểm tra.” | Nếu chính sách bắt buộc, thiếu annotation phải được phát hiện theo hướng fail closed. |
+| “`@Inherited` áp dụng cho cả method và interface.” | `@Inherited` có quy tắc riêng ở class qua superclass. |
+| “Annotation trên method interface luôn hiện trên method implementation.” | Reflection tiêu chuẩn không tự áp quy tắc kế thừa đó; framework có thể tìm theo chính sách riêng. |
+| “Framework proxy chắc chắn chặn được lời gọi qua `this`.” | Một số cơ chế proxy bỏ qua self-invocation; cần kiểm tra công nghệ thực tế. |
+| “Annotation chứa mã quyền nên có thể tin giá trị role từ client.” | Danh tính và quyền của caller phải đến từ cơ chế xác thực tin cậy. |
+| “Annotation `TYPE_USE` tìm được bằng `Field.getAnnotation`.” | Đọc đúng `AnnotatedType` và thành phần kiểu tương ứng. |
+| “Annotation lặp đọc được hết bằng `getAnnotation`.” | Dùng `getAnnotationsByType` khi muốn thu thập toàn bộ annotation lặp. |
+| “Đổi retention sang runtime là đủ cho annotation processor hoặc bytecode tool.” | Chọn retention/consumer theo giai đoạn; xử lý metadata vẫn là trách nhiệm của công cụ. |
+| “Dựa vào annotation để lưu trạng thái thay đổi theo request.” | Giá trị annotation là metadata tĩnh; trạng thái runtime thuộc logic/config/runtime context. |
 
-Không sửa triệu chứng bằng cách thêm annotation ở nhiều nơi mà chưa biết bộ xử lý đang đọc phần tử nào. Trước tiên hãy xác định chính xác điểm nối bị thiếu.
+## 14. Bài tập vận dụng
 
-## Kiểm chứng hành vi thay vì chỉ kiểm tra sự hiện diện
+### Bài 1. Phân biệt metadata với chính sách
 
-Một kiểm tra như `isAnnotationPresent(...) == true` chỉ chứng minh metadata được nhìn thấy qua API đó. Nó không chứng minh quy tắc đã được thực hiện.
+Cho:
 
-Các trường hợp kiểm chứng có ý nghĩa gồm:
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface Verified {
+}
 
-- Đầu vào hợp lệ được xử lý đúng một lần.
-- Đầu vào không hợp lệ bị chặn trước tác động nghiệp vụ.
-- Tùy chọn annotation thay đổi đúng phần hành vi đã định nghĩa.
-- Việc thiếu annotation có kết quả đúng hợp đồng.
-- Những đường gọi nằm trong phạm vi thiết kế thực sự đi qua cơ chế áp dụng.
-- Lỗi từ nghiệp vụ được phân biệt với lỗi của bộ xử lý.
+class PaymentService {
+    @Verified
+    void send(long amount) {
+        System.out.println("Sent " + amount);
+    }
+}
+```
 
-Bộ đếm trong ví dụ là một bằng chứng đơn giản cho thứ tự thực thi. Với hệ thống khác, bằng chứng có thể là một thay đổi trạng thái, lời gọi tới thành phần phụ thuộc hoặc sự kiện được ghi nhận theo hợp đồng.
+Câu hỏi:
 
-## Thực hành kiểm chứng
+1. Lời gọi `new PaymentService().send(-10)` có bị Java tự ngăn không?
+2. Có thể dùng reflection tìm `@Verified` ở runtime không?
+3. Cần thay đổi gì nếu muốn bảo đảm `amount > 0` ở mọi đường gọi?
 
-1. Chạy chương trình và đối chiếu đủ tám dòng output.
-2. Đổi thành `@TextRule(rejectBlank = false)`. Khi đó `invokeChecked(service, "")` sẽ không ném lỗi kiểm tra, dòng `guarded=unexpected-success` xuất hiện và bộ đếm tiếp tục tăng. Dòng này là dấu hiệu từ bộ thử nghiệm, không phải lỗi mà Java tự tạo.
-3. Khôi phục annotation, rồi gọi trực tiếp `method.invoke(service, "")` mà không qua khối kiểm tra; xác nhận reflection không tự áp dụng quy tắc.
-4. Chuyển kiểm tra chuỗi rỗng vào đầu `submit`, trước `calls++`. Đối chiếu cách gọi trực tiếp cũng được bảo vệ khi điều kiện nằm trong ranh giới nghiệp vụ.
-5. Bỏ annotation và mô tả hành vi của bộ xử lý theo nhánh `rule == null`, thay vì dự đoán từ tên hàm.
+**Đáp án:** (1) Không; code trên vẫn in dữ liệu. (2) Có nếu tra cứu đúng `Method` và dùng `RUNTIME` retention. (3) Đặt kiểm tra trong phương thức hoặc tại mọi điểm thực thi bắt buộc, kèm kiểm thử các đường gọi. Tên annotation không tạo điều kiện kiểm tra.
 
-Điều cần nắm là mối nối cụ thể: **siêu dữ liệu biểu diễn quy tắc; mã xử lý và đường gọi quyết định quy tắc có được thực thi, ở đâu và vào lúc nào**.
+### Bài 2. Annotation ở interface
+
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface Trace {
+}
+
+interface Processor {
+    @Trace
+    void run();
+}
+
+class ProcessorImpl implements Processor {
+    @Override
+    public void run() {
+    }
+}
+```
+
+Hỏi:
+
+- `Processor.class.getMethod("run").isAnnotationPresent(Trace.class)` trả gì?
+- `ProcessorImpl.class.getMethod("run").isAnnotationPresent(Trace.class)` trả gì?
+
+**Đáp án:** Lần đầu trả `true` vì annotation gắn trực tiếp vào method của interface; lần hai trả `false` vì annotation method không tự kế thừa sang method implementation. Bộ quét/framework muốn gộp thông tin từ interface phải thực hiện chính sách tra cứu riêng.
+
+### Bài 3. Reflection tìm thấy nhưng cơ chế bị vòng qua
+
+Một controller gọi service qua proxy có áp dụng kiểm tra `@RequiresRole`; một scheduler khác tạo `new InvoiceService()` rồi gọi trực tiếp `approve`. Tại sao annotation không đủ bảo vệ scheduler?
+
+**Đáp án:** Proxy/controller là nơi mã kiểm tra quyền được thực thi, còn scheduler gọi đối tượng khác và không đi qua thành phần đó. Cần đặt kiểm tra ở điểm bắt buộc dùng chung, bảo vệ mọi đường cập nhật hoặc chủ động phân chia những đường system task được tin cậy với hợp đồng rõ ràng. Chỉ gắn annotation ở phương thức không đảm bảo các đường gọi đều bị chặn.
+
+### Bài 4. Chọn retention phù hợp
+
+Hệ thống có hai annotation:
+
+- `@GenerateMapper` chỉ được annotation processor đọc khi biên dịch.
+- `@RuntimeRoute` được router đọc qua reflection khi ứng dụng khởi động.
+
+**Đáp án:** `@GenerateMapper` có thể dùng `SOURCE` nếu chỉ cần trong giai đoạn xử lý mã nguồn; `@RuntimeRoute` cần `RUNTIME` để reflection đọc được. Cả hai vẫn cần thành phần xử lý riêng; retention không thay thế hành động tạo mã hoặc điều hướng request.
+
+## 15. Checklist thiết kế và review
+
+Trước khi đưa một annotation runtime vào luồng nghiệp vụ, hãy trả lời các câu hỏi sau:
+
+1. **Ý nghĩa metadata:** Annotation mô tả chính sách nào, phần tử và giá trị mặc định có rõ ràng không?
+2. **Vị trí và retention:** `@Target`, `@Retention` có phù hợp cách xử lý không?
+3. **Consumer:** Thành phần nào đọc annotation, lúc nào, bằng API nào?
+4. **Điểm cưỡng chế:** Logic nào thực sự chặn hoặc biến đổi hành vi, và xảy ra trước side effect hay không?
+5. **Bao phủ đường gọi:** HTTP, batch, scheduler, message consumer, gọi nội bộ và test utility có cùng quy tắc không?
+6. **Thiếu annotation:** Khi bắt buộc có policy, hệ thống fail closed hay có thể rơi vào default cho phép?
+7. **Quy tắc tra cứu:** Có kế thừa, override, interface, proxy, method bridge hoặc annotation lặp không?
+8. **Ngữ cảnh runtime:** Người gọi, tenant, quyền, transaction và dữ liệu nghiệp vụ được kiểm tra từ nguồn đáng tin cậy như thế nào?
+9. **Kiểm thử:** Có test cho cả cho phép, từ chối, lỗi cấu hình và đường gọi bypass không?
+10. **Vận hành:** Có log/metric phù hợp để phát hiện chính sách không được thực thi hoặc cấu hình sai không?
+
+Để code dễ bảo trì, hãy coi annotation là **một hợp đồng metadata được diễn giải có chủ đích**, không phải “một phép màu” làm Java tự đổi hành vi. Khi cơ chế xử lý đủ rõ, annotation giúp giảm lặp cấu hình và nhất quán quy tắc; khi thiếu cơ chế ấy, nó chỉ là thông tin đính kèm.
+
+## 16. Tài liệu tham khảo
+
+- [Java Language Specification `9.6 — Annotation Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6): cú pháp annotation type, các meta-annotation và quy tắc giá trị.
+- [Java Language Specification `9.7 — Annotations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.7): vị trí sử dụng và ngữ nghĩa annotation.
+- [Java SE 25 API — `Retention`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Retention.html): retention policy của một annotation type.
+- [Java SE 25 API — `Inherited`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Inherited.html): quy tắc thừa kế annotation ở mức class.
+- [Java SE 25 API — `AnnotatedElement`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedElement.html): hợp đồng các phương thức `getAnnotation`, `getDeclaredAnnotation`, `getAnnotationsByType`.
+- [Java SE 25 API — `Method`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): reflection đối với phương thức và lời gọi `invoke`.
+
+**Ghi nhớ:** Annotation runtime giúp **đọc siêu dữ liệu**, còn việc thực thi quy tắc nghiệp vụ là trách nhiệm của **thành phần xử lý tại đường gọi thực tế**. Hãy kiểm tra đúng nơi metadata được lưu, xác định điểm cưỡng chế, thiết kế lỗi cấu hình theo hướng an toàn và kiểm thử cả hành vi lẫn khả năng đi vòng qua cơ chế.

@@ -1,371 +1,760 @@
 # Kiểm tra chữ ký generic bằng các trường hợp biên dịch hợp lệ và không hợp lệ
 
-## 1. Chữ ký generic là một hợp đồng có thể kiểm tra
+> **Chương:** Thiết kế API generic  
+> **Phạm vi:** Generics và wildcard xuất hiện từ Java 5 và vẫn là nền tảng để thiết kế API cho collections, cấu trúc dữ liệu, tác vụ đồng thời và thư viện Java hiện đại. Bài này hướng dẫn **kiểm chứng hợp đồng kiểu ngay tại thời điểm biên dịch**: trường hợp hợp lệ phải biên dịch được, trường hợp không hợp lệ phải bị trình biên dịch từ chối.  
+> **Môi trường:** Một JDK còn được nhà cung cấp duy trì, ví dụ JDK 21 hoặc JDK 25. Mã minh họa tập trung vào các tính năng/API vẫn có giá trị hiện nay; không cần cài JDK 5.
 
-Một API generic không chỉ cần biên dịch được phần triển khai. Nó còn cần:
+## 1. Vì sao thiết kế generic API phải thử cả trường hợp hợp lệ và không hợp lệ?
 
-- Chấp nhận những cách dùng mà thiết kế muốn hỗ trợ.
-- Từ chối những cách dùng vi phạm quan hệ kiểu.
-- Giữ đủ thông tin kiểu cho nơi gọi, gồm cả kiểu trả về.
-- Không dựa vào cast unchecked để làm các ví dụ có vẻ hợp lệ.
+Một phương thức có chữ ký generic tốt không chỉ giải quyết được dữ liệu đầu vào “đúng kiểu”. Nó còn phải **từ chối những lời gọi mà thân phương thức không thể xử lý an toàn**.
 
-Vì nhiều quy tắc generic được kiểm tra trước khi chương trình chạy, kiểm thử lúc chạy không đủ để xác nhận hợp đồng này. Cần những chương trình nhỏ mà kết quả mong đợi chính là **biên dịch thành công** hoặc **bị từ chối tại một lời gọi cụ thể**.
-
-Một ca không hợp lệ là một thành công của bộ kiểm tra khi trình biên dịch từ chối nó vì đúng lý do đã dự kiến. Đừng đặt các ca này vào cùng lượt biên dịch với chương trình phải chạy bình thường.
-
-Bài dùng `javac` của một JDK hiện đại, đặt mức ngôn ngữ/API mục tiêu là Java 17 bằng `--release 17`. Các tùy chọn được mô tả trong [tài liệu javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
-
-## 2. Viết ma trận kỳ vọng trước khi chạy trình biên dịch
-
-Giả sử API có ba khả năng:
-
-1. Chép thêm phần tử từ nguồn sang đích phù hợp kiểu.
-2. Lấy phần tử đầu và giữ quan hệ kiểu trả về.
-3. Tìm phần tử lớn nhất theo thứ tự tự nhiên, kể cả khi khả năng so sánh được kế thừa từ kiểu cha.
-
-Ma trận cần kiểm tra:
-
-| Trường hợp | Kỳ vọng | Quan hệ được kiểm tra |
-| --- | --- | --- |
-| `List<Integer>` → đích `List<Integer>` | Biên dịch được | Cùng kiểu |
-| `List<Integer>` → đích `List<Number>` | Biên dịch được | Đích nhận được kiểu nguồn |
-| `List<Integer>` → đích `List<Object>` | Biên dịch được | Đích rộng hơn vẫn dùng được |
-| `first(List<Integer>)` gán vào `Integer` | Biên dịch được | Giữ kiểu phần tử |
-| `first(List<Integer>)` gán vào `Number` | Biên dịch được | Kết quả dùng được như kiểu cha |
-| Tìm max của `Manager` kế thừa `Comparable<Employee>` | Biên dịch được | Cận `Comparable<? super T>` |
-| `List<Number>` → đích `List<Integer>` | Bị từ chối | Không ghi mọi Number vào danh sách Integer |
-| `first(List<String>)` gán vào `Integer` | Bị từ chối | Không hứa kiểu trả về không liên quan |
-| Tìm max tự nhiên của kiểu không `Comparable` | Bị từ chối | Ràng buộc so sánh phải được thỏa mãn |
-
-Ma trận giúp phát hiện hai dạng lỗi thiết kế khác nhau:
-
-- Nếu ca hợp lệ bị từ chối, chữ ký có thể quá chặt.
-- Nếu ca không hợp lệ biên dịch được mà không cần cảnh báo, chữ ký có thể làm mất ràng buộc cần giữ hoặc kỳ vọng ban đầu cần được xem lại.
-
-Kết quả phải được giải thích từ quan hệ kiểu, không chỉ điều chỉnh kỳ vọng cho khớp trình biên dịch.
-
-## 3. API được kiểm tra
-
-Lưu tệp `GenericApi.java`:
+Ví dụ, bạn muốn sao chép giá trị từ một danh sách các số nguyên sang một danh sách chứa mọi loại số:
 
 ```java
+List<Integer> source = new ArrayList<Integer>();
+List<Number> destination = new ArrayList<Number>();
+```
+
+Nếu viết:
+
+```java
+static <T> void copyExact(List<T> source, List<T> destination) {
+    destination.addAll(source);
+}
+```
+
+Lời gọi `copyExact(source, destination)` **không hợp lệ**: hai tham số `List<T>` cần cùng một tham số kiểu, trong khi `List<Integer>` và `List<Number>` không phải cùng một kiểu. Generics Java **bất biến** (*invariant*): `Integer extends Number` không dẫn đến `List<Integer> extends List<Number>`.
+
+Một chữ ký linh hoạt hơn là:
+
+```java
+static <T> void appendAll(
+        Collection<? extends T> source,
+        Collection<? super T> destination) {
+
+    for (T value : source) {
+        destination.add(value);
+    }
+}
+```
+
+`appendAll(source, destination)` được chấp nhận: nguồn cung cấp `Integer`, đích chứa được `Number`, và compiler có thể suy luận quan hệ kiểu phù hợp. Trong khi đó, `appendAll(List<Integer>, List<String>)` phải bị từ chối vì không có kiểu `T` phù hợp để dữ liệu nguồn `Integer` được ghi an toàn vào đích `String`.
+
+**Hai câu hỏi phải kiểm tra khi xem một chữ ký generic:**
+
+1. **Positive case:** Có chấp nhận mọi lời gọi đúng theo yêu cầu nghiệp vụ không?
+2. **Negative case:** Có từ chối các lời gọi có thể vi phạm an toàn kiểu không?
+
+Bộ kiểm tra tốt cần cả hai nhóm, cùng với việc giải thích *tại sao* compiler đưa ra kết quả như vậy.
+
+## 2. Cách đọc hợp đồng kiểu trong chữ ký phương thức
+
+Một chữ ký generic có thể gồm nhiều dạng ràng buộc:
+
+| Thành phần | Ví dụ | Ý nghĩa thực tế |
+| --- | --- | --- |
+| Tham số kiểu có tên | `<T> T first(List<T> values)` | `T` được liên kết giữa tham số và kiểu trả về. |
+| Upper bound | `<T extends Number>` | `T` phải là subtype của `Number`. |
+| Nhiều upper bounds | `<T extends Identified & Comparable<? super T>>` | `T` phải thỏa đồng thời hai yêu cầu; nếu có bound là lớp thì lớp đứng trước giao diện. |
+| Wildcard nguồn | `Collection<? extends T>` | Các phần tử được đọc an toàn dưới dạng `T`. |
+| Wildcard đích | `Collection<? super T>` | Có thể ghi một phần tử kiểu `T` vào collection. |
+| Không quan tâm kiểu phần tử | `Collection<?>` | Đọc như `Object`; không thêm phần tử khác `null` theo cách an toàn thông thường. |
+| Hai biến kiểu | `<K, V>` | Khóa và giá trị là hai tham số kiểu độc lập, có thể liên hệ giữa nhiều tham số phương thức. |
+
+Nguyên tắc **PECS** (*Producer Extends, Consumer Super*) là điểm xuất phát: nguồn được **đọc** thường dùng `? extends T`, đích được **ghi** thường dùng `? super T`. Nếu cùng một loại dữ liệu cần xuất hiện ở nhiều vị trí trong chữ ký, hãy dùng tham số kiểu có tên `T`, `K`, `V`.
+
+Phải đọc **toàn bộ chữ ký**. Một tham số kiểu có tên không tự buộc hai đối tượng có cùng lớp runtime. Compiler có thể suy luận một supertype chung khi điều kiện của phương thức cho phép; điều cần kiểm tra là quan hệ subtype và các ràng buộc thực tế.
+
+## 3. Thiết lập quy trình kiểm tra bằng trình biên dịch
+
+Sử dụng chính `javac` của JDK đang được hỗ trợ:
+
+```sh
+java -version
+javac -version
+javac --help
+```
+
+Trong bài này, các ví dụ dùng cú pháp và API tồn tại từ Java 5; có thể biên dịch với mức tương thích Java 8 trên JDK hiện đại để thực hành:
+
+```sh
+javac -encoding UTF-8 --release 8 -Xlint:all GenericSignatureValid.java
+java GenericSignatureValid
+```
+
+Ý nghĩa:
+
+- `-encoding UTF-8` bảo đảm đọc nội dung nguồn bằng UTF-8.
+- `--release 8` yêu cầu kiểm tra cú pháp, API nền tảng và định dạng class theo Java 8, vốn chứa các tính năng generics từ Java 5; nó **không** kiểm thử ứng dụng trên JVM Java 8.
+- `-Xlint:all` hiện cảnh báo như `rawtypes`, `unchecked`, `varargs` và những cảnh báo còn áp dụng.
+- Tệp **positive** cần biên dịch thành công và chạy ra đầu ra dự kiến.
+- Tệp **negative** cần bị compiler từ chối với các chẩn đoán thuộc đúng nguyên nhân thiết kế; không chạy tệp negative.
+
+Không ghép các đoạn mã **cố ý sai** ở phần dưới vào tệp positive. Các thông điệp lỗi chính xác khác nhau giữa các phiên bản `javac`; hãy kiểm tra quy tắc bị vi phạm thay vì phụ thuộc một câu thông báo duy nhất.
+
+## 4. Chương trình positive: các chữ ký hợp lệ và lời gọi được chấp nhận
+
+Lưu toàn bộ ví dụ sau thành **`GenericSignatureValid.java`**. Đây là một chương trình độc lập, dùng collections và generic API vẫn phổ biến hiện nay.
+
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.NoSuchElementException;
+import java.util.Map;
 
-public final class GenericApi {
-    private GenericApi() {}
+public final class GenericSignatureValid {
 
-    public static <T> void appendAll(Collection<? extends T> source,
-                                      Collection<? super T> destination) {
-        destination.addAll(source);
+    private GenericSignatureValid() {
     }
 
-    public static <T> T first(List<T> values) {
+    interface Identified {
+        String id();
+    }
+
+    static final class Order implements Identified, Comparable<Order> {
+        private final String code;
+
+        Order(String code) {
+            this.code = code;
+        }
+
+        @Override
+        public String id() {
+            return code;
+        }
+
+        @Override
+        public int compareTo(Order other) {
+            return code.compareTo(other.code);
+        }
+    }
+
+    // Nguồn sản xuất T, đích tiêu thụ T.
+    static <T> void appendAll(
+            Collection<? extends T> source,
+            Collection<? super T> destination) {
+
+        for (T value : source) {
+            destination.add(value);
+        }
+    }
+
+    // Liên hệ hai kiểu K và V giữa hai Map.
+    static <K, V> void copyEntries(
+            Map<? extends K, ? extends V> source,
+            Map<? super K, ? super V> destination) {
+
+        for (Map.Entry<? extends K, ? extends V> entry
+                : source.entrySet()) {
+            destination.put(entry.getKey(), entry.getValue());
+        }
+    }
+
+    // Chỉ đọc các phần tử Number.
+    static double sum(Collection<? extends Number> values) {
+        double result = 0.0;
+        for (Number value : values) {
+            result += value.doubleValue();
+        }
+        return result;
+    }
+
+    // T thỏa đồng thời hai hợp đồng.
+    static <T extends Identified & Comparable<? super T>>
+    T later(T left, T right) {
+        return left.compareTo(right) >= 0 ? left : right;
+    }
+
+    // Trả về kiểu T được liên hệ với kiểu phần tử đầu vào.
+    static <T> T first(List<? extends T> values) {
         if (values.isEmpty()) {
-            throw new NoSuchElementException("List must be nonempty");
+            throw new IllegalArgumentException("List must not be empty");
         }
         return values.get(0);
     }
 
-    public static <T extends Comparable<? super T>> T maxNatural(
-            Collection<? extends T> values) {
-        return Collections.max(values);
-    }
-}
-```
-
-Đọc ba chữ ký:
-
-- `appendAll`: nguồn cung cấp giá trị đọc được như `T`; đích nhận được `T`.
-- `first`: `T` nối kiểu phần tử nguồn với kiểu trả về.
-- `maxNatural`: phần tử phải so sánh được với `T` hoặc kiểu cha của `T`.
-
-`maxNatural` dùng [Collections.max](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#max(java.util.Collection)) để không trộn bài kiểm tra chữ ký với một thuật toán tìm max mới.
-
-Các hàm có điều kiện lúc chạy riêng. `appendAll` yêu cầu đích hỗ trợ thêm phần tử; ví dụ dùng nguồn và đích riêng, không sửa đồng thời. `first` yêu cầu danh sách không rỗng. Chữ ký generic không tự bảo đảm những điều kiện này.
-
-## 4. Các trường hợp phải biên dịch được
-
-Lưu tệp `PositiveCases.java` cùng thư mục:
-
-```java
-import java.util.ArrayList;
-import java.util.List;
-
-public class PositiveCases {
-    static class Employee implements Comparable<Employee> {
-        final int level;
-        Employee(int level) { this.level = level; }
-        @Override
-        public int compareTo(Employee other) {
-            return Integer.compare(level, other.level);
-        }
-    }
-
-    static final class Manager extends Employee {
-        Manager(int level) { super(level); }
+    // Trường hợp không cần biết kiểu phần tử.
+    static void describe(List<?> values) {
+        System.out.println("Count: " + values.size());
     }
 
     public static void main(String[] args) {
-        List<Integer> source = List.of(1, 2);
-        List<Integer> same = new ArrayList<>();
-        List<Number> numbers = new ArrayList<>();
-        List<Object> objects = new ArrayList<>();
-        GenericApi.appendAll(source, same);
-        GenericApi.appendAll(source, numbers);
-        GenericApi.appendAll(source, objects);
+        List<Integer> integers = Arrays.asList(2, 3);
+        List<Number> numbers = new ArrayList<Number>();
+        List<Object> objects = new ArrayList<Object>();
 
-        Integer firstInteger = GenericApi.first(source);
-        Number firstNumber = GenericApi.first(source);
-        Manager best = GenericApi.maxNatural(List.of(new Manager(1), new Manager(3)));
-        System.out.println("same = " + same);
-        System.out.println("numbers = " + numbers);
-        System.out.println("objects = " + objects);
-        System.out.println("first integer = " + firstInteger);
-        System.out.println("first as Number = " + firstNumber);
-        System.out.println("manager level = " + best.level);
+        appendAll(integers, numbers);
+        appendAll(integers, objects);
+
+        System.out.println("Numbers: " + numbers);
+        System.out.println("Objects: " + objects);
+        System.out.println("Sum: " + sum(integers));
+
+        Map<Integer, String> names =
+                new LinkedHashMap<Integer, String>();
+        names.put(7, "seven");
+
+        Map<Number, CharSequence> display =
+                new LinkedHashMap<Number, CharSequence>();
+
+        copyEntries(names, display);
+        System.out.println("Copy: " + display);
+
+        Order winner = later(new Order("A"), new Order("B"));
+        System.out.println("Winner: " + winner.id());
+
+        String firstWord = first(Arrays.asList("alpha", "beta"));
+        System.out.println("First: " + firstWord);
+
+        describe(integers);
     }
 }
 ```
 
-Những phép gán có kiểu tường minh là một phần của phép kiểm tra:
+Lệnh biên dịch và chạy:
 
-```java
-Integer firstInteger = GenericApi.first(source);
-Number firstNumber = GenericApi.first(source);
-Manager best = GenericApi.maxNatural(List.of(new Manager(1), new Manager(3)));
+```sh
+javac -encoding UTF-8 --release 8 -Xlint:all GenericSignatureValid.java
+java GenericSignatureValid
 ```
 
-Chúng xác nhận API cho nơi gọi giữ được kiểu mong muốn. Nếu chỉ dùng `var` hoặc bỏ kết quả trả về, một thay đổi làm kết quả trở nên quá rộng có thể khó nhận ra hơn.
-
-Trường hợp `Manager` cũng quan trọng: nếu thay cận thành `T extends Comparable<T>` trong một chữ ký quá chặt, lớp con có thể bị loại dù khả năng so sánh với kiểu cha là đủ cho thuật toán.
-
-### Biên dịch và chạy trên PowerShell
-
-Ở thư mục chứa các tệp:
-
-```powershell
-New-Item -ItemType Directory -Path out -Force | Out-Null
-javac --release 17 -Xlint:all -Werror -encoding UTF-8 -d out GenericApi.java PositiveCases.java
-if ($LASTEXITCODE -ne 0) { throw "Positive compilation failed" }
-java -cp out PositiveCases
-if ($LASTEXITCODE -ne 0) { throw "Positive execution failed" }
-```
-
-Kết quả chuẩn:
+**Đầu ra dự kiến:**
 
 ```text
-same = [1, 2]
-numbers = [1, 2]
-objects = [1, 2]
-first integer = 1
-first as Number = 1
-manager level = 3
+Numbers: [2, 3]
+Objects: [2, 3]
+Sum: 5.0
+Copy: {7=seven}
+Winner: B
+First: alpha
+Count: 2
 ```
 
-`-Xlint:all` bật các nhóm cảnh báo; `-Werror` khiến cảnh báo làm lượt biên dịch thất bại. Nhờ đó, một lời gọi chỉ “thành công” vì có phép chuyển đổi unchecked không bị xem nhầm là bằng chứng an toàn kiểu.
+Tại sao những lời gọi trên hợp lệ?
 
-Mức cảnh báo cần được chọn phù hợp dự án. Với các tệp nhỏ ở bài này, chúng biên dịch sạch với các tùy chọn trên. Đừng thêm `@SuppressWarnings` để biến một ca generic đáng lẽ không an toàn thành ca thành công.
+- `appendAll(integers, numbers)`: `Integer` đọc được như `Number`, và `List<Number>` nhận được `Integer`.
+- `appendAll(integers, objects)`: `List<Object>` nhận được mọi `Integer`.
+- `sum(integers)`: `Integer` là subtype của `Number` nên có thể đọc từng phần tử dưới dạng `Number`.
+- `copyEntries(names, display)`: khóa nguồn `Integer` phù hợp đích `Number`, giá trị `String` phù hợp đích `CharSequence`.
+- `later(Order, Order)`: `Order` triển khai `Identified` và `Comparable<Order>`, đáp ứng cả hai bound.
+- `first(List<String>)`: compiler suy luận kiểu trả về phù hợp là `String`.
+- `describe(integers)`: `List<?>` chấp nhận danh sách có bất kỳ tham số kiểu nào và chỉ đọc kích thước.
 
-## 5. Ca bị từ chối thứ nhất: nguồn rộng hơn đích
+Ví dụ `first` chủ động từ chối danh sách rỗng. **Biên dịch hợp lệ chỉ chứng minh hợp đồng kiểu**, không tự chứng minh các điều kiện nghiệp vụ như “danh sách luôn có phần tử” hay “khóa luôn khác null”.
 
-Lưu tệp `WrongDestination.java`:
+## 5. Lập bảng kiểm thử positive/negative trước khi sửa API
+
+Lấy ba phương thức ở phần 4 làm hợp đồng kiểm tra. Khi xem bảng, hiểu `List<Integer>` là một đối tượng đã khai báo đúng kiểu, không phải thao tác ép kiểu thủ công.
+
+| Trường hợp gọi hoặc gán | Kỳ vọng | Nguyên nhân |
+| --- | --- | --- |
+| `appendAll(List<Integer>, List<Number>)` | **PASS** | Đích có thể nhận `Integer`. |
+| `appendAll(List<Integer>, List<Object>)` | **PASS** | Đích `Object` có thể nhận `Integer`. |
+| `appendAll(List<Number>, List<Integer>)` | **FAIL** | Không thể bảo đảm ghi một `Number` bất kỳ vào danh sách `Integer`. |
+| `appendAll(List<Integer>, List<String>)` | **FAIL** | Hai họ kiểu không có quan hệ phù hợp cho thao tác ghi. |
+| `sum(List<Integer>)` | **PASS** | Phần tử là subtype của `Number`. |
+| `sum(List<Double>)` | **PASS** | `Double` cũng là subtype của `Number`. |
+| `sum(List<String>)` | **FAIL** | `String` không kế thừa `Number`. |
+| `describe(List<Integer>)` | **PASS** | `List<?>` không yêu cầu kiểu phần tử cụ thể. |
+| `Map<Integer, String>` → `Map<Number, CharSequence>` qua `copyEntries` | **PASS** | Hai cặp kiểu nguồn/đích tương thích theo PECS. |
+| `Map<String, Integer>` → `Map<Number, CharSequence>` qua `copyEntries` | **FAIL** | Khóa và giá trị nguồn không ghi an toàn vào kiểu đích. |
+| `later(Order, Order)` | **PASS** | Thỏa `Identified` và `Comparable<? super Order>`. |
+| `later(String, String)` | **FAIL** | `String` không triển khai `Identified`. |
+| `List<Number> numbers = new ArrayList<Integer>()` | **FAIL** | Generic bất biến; không có quan hệ subtype giữa hai `List<...>` này. |
+| `List<? extends Number> numbers = new ArrayList<Integer>()` | **PASS** | Wildcard cho phép loại phần tử là subtype của `Number`. |
+
+**Chú ý:** Mỗi ô trên biểu đạt một **trường hợp kiểm thử**, không nhất thiết là mã Java có thể copy nguyên một dòng: các biểu thức dùng `List<Integer>` trong tham số là cách ghi ngắn cho một biến của kiểu đó. Để kiểm chứng thực tế, tạo biến và lời gọi tương ứng trong lớp thử nghiệm.
+
+Mục tiêu không phải “làm cho mọi trường hợp đều PASS”. Nếu một lời gọi không thể được bảo đảm an toàn mà vẫn biên dịch, API đang nhận phạm vi rộng hơn dự định và cần xem lại hợp đồng kiểu.
+
+## 6. Negative case A: invariant generic và wildcard
+
+Đây là các đoạn mã **cố ý không hợp lệ**. Từng đoạn chỉ nên chép vào một lớp thử nghiệm riêng khi cần quan sát lỗi.
+
+### 6.1. `List<Integer>` không phải là `List<Number>`
+
+```java
+List<Integer> integers = new ArrayList<Integer>();
+
+// Lỗi biên dịch: hai tham số generic không tương thích.
+// List<Number> numbers = integers;
+
+// Hợp lệ khi chỉ cần đọc phần tử như Number:
+List<? extends Number> reader = integers;
+Number value = reader.get(0);
+```
+
+Nếu `List<Integer>` tự động là `List<Number>`, code nhận `List<Number>` có thể thêm `Double` vào một danh sách vốn phải chỉ có `Integer`. Wildcard `? extends Number` khắc phục vấn đề bằng cách cho phép **đọc** kiểu `Number` nhưng hạn chế việc **ghi**.
+
+### 6.2. `? extends T` là nguồn đọc, không phải nơi chèn tùy ý
+
+```java
+List<Integer> integers = new ArrayList<Integer>();
+List<? extends Number> reader = integers;
+
+// Hợp lệ:
+Number value = reader.isEmpty() ? 0 : reader.get(0);
+
+// Lỗi biên dịch: kiểu phần tử chính xác chưa biết.
+// reader.add(Integer.valueOf(5));
+```
+
+`reader` có thể trỏ đến `List<Integer>`, `List<Double>` hoặc `List<BigDecimal>`. Trình biên dịch không thể cho thêm một `Integer` tùy ý mà vẫn bảo đảm tất cả những khả năng này đều an toàn.
+
+### 6.3. `? super T` là nơi ghi, nhưng không bảo đảm kiểu khi đọc
+
+```java
+List<? super Integer> destination = new ArrayList<Number>();
+
+destination.add(5);        // Hợp lệ.
+Object saved = destination.get(0); // Hợp lệ.
+
+// Lỗi biên dịch: giá trị đọc được chỉ chắc chắn là Object.
+// Integer number = destination.get(0);
+```
+
+Nếu phương thức cần **đọc và ghi với cùng kiểu cụ thể**, cân nhắc `List<Integer>` hoặc một tham số kiểu có tên. Chọn `? super Integer` chỉ khi hợp đồng cho phép các đích là `List<Integer>`, `List<Number>` hoặc `List<Object>`.
+
+## 7. Negative case B: kiểm tra suy luận tham số kiểu giữa nguồn và đích
+
+Phương thức:
+
+```java
+static <T> void appendAll(
+        Collection<? extends T> source,
+        Collection<? super T> destination) {
+    for (T value : source) {
+        destination.add(value);
+    }
+}
+```
+
+Những lời gọi sau được thiết kế để **không** biên dịch:
+
+```java
+List<Number> numbers = new ArrayList<Number>();
+List<Integer> integers = new ArrayList<Integer>();
+List<String> words = new ArrayList<String>();
+
+// Sai: Number có thể chứa Double nên không ghi vào List<Integer>.
+// appendAll(numbers, integers);
+
+// Sai: Integer không thể được ghi an toàn vào List<String>.
+// appendAll(integers, words);
+```
+
+Đừng sửa bằng raw type hoặc ép kiểu không kiểm chứng:
+
+```java
+// Không nên dùng để "chữa" lỗi generic:
+// appendAll((Collection) integers, (Collection) words);
+```
+
+Đoạn ép kiểu raw có thể khiến compiler chỉ phát cảnh báo `unchecked`, nhưng cho phép dữ liệu sai loại chảy vào collection. Nếu sau đó đọc phần tử dưới dạng `String`, chương trình có thể ném `ClassCastException`.
+
+### Vì sao `<T>` không luôn buộc hai đối số có cùng lớp?
+
+Xét:
+
+```java
+static <T> T chooseLeft(T left, T right) {
+    return left;
+}
+
+Object chosen = chooseLeft(1, "one"); // Có thể hợp lệ.
+```
+
+Compiler có thể suy luận một kiểu chung phù hợp (`Object` hoặc một supertype thích hợp) để tiếp nhận cả `Integer` lẫn `String`. Khai báo `<T>` không có nghĩa hai đối số phải có **cùng lớp runtime chính xác**.
+
+Trong `appendAll`, điều kiện mới đáng chú ý: `T` đồng thời phải phù hợp với dữ liệu **đọc từ nguồn** và dữ liệu **ghi được vào đích**. Chính ràng buộc định hướng qua hai wildcard mới khiến các lời gọi không an toàn bị loại bỏ.
+
+## 8. Negative case C: bounds và intersection bounds
+
+Một chữ ký cần ít nhất hai khả năng:
+
+```java
+interface Identified {
+    String id();
+}
+
+static <T extends Identified & Comparable<? super T>>
+T later(T left, T right) {
+    return left.compareTo(right) >= 0 ? left : right;
+}
+```
+
+Chữ ký đòi hỏi `T` phải:
+
+- Là subtype của `Identified` để có thể gọi `id()`.
+- Có khả năng so sánh với `T` hoặc một supertype của `T` nhờ `Comparable<? super T>`.
+
+Một kiểu chỉ triển khai `Comparable` sẽ chưa đủ.
+
+```java
+String a = "A";
+String b = "B";
+
+// Sai: String triển khai Comparable<String> nhưng không triển khai Identified.
+// String laterWord = later(a, b);
+```
+
+Một kiểu chỉ triển khai `Identified` nhưng không triển khai `Comparable` cũng bị từ chối.
+
+### Thứ tự lớp/giao diện trong nhiều giới hạn
+
+```java
+// Hợp lệ: Number (lớp) đứng trước Comparable (giao diện).
+static <T extends Number & Comparable<? super T>>
+T maxNumber(T left, T right) {
+    return left.compareTo(right) >= 0 ? left : right;
+}
+
+// Sai: không được đặt lớp Number sau giao diện Comparable.
+// static <T extends Comparable<T> & Number> T broken(T value) {
+//     return value;
+// }
+```
+
+Nếu có một class bound, nó phải đứng **đầu tiên**, theo sau là những interface bounds. Nhiều bounds cũng phải thực sự tương thích. Với hai interface, thứ tự có thể làm thay đổi erasure của biến kiểu, do đó đổi thứ tự trong **API công khai** có thể ảnh hưởng tương thích nhị phân, ngay cả khi các lời gọi nguồn vẫn hợp lệ.
+
+### Không cần thêm bound nếu thân phương thức không dùng đến
+
+Nếu một phương thức chỉ trả về phần tử đầu tiên của danh sách thì:
+
+```java
+static <T> T first(List<? extends T> values) {
+    return values.get(0);
+}
+```
+
+đã đủ; việc buộc `T extends Number` sẽ **loại bỏ không cần thiết** trường hợp `List<String>`. Hãy thiết kế tập bound tối thiểu để giữ các positive case cần thiết mà vẫn bảo đảm mọi thao tác trong thân hàm hợp lệ.
+
+## 9. Negative case D: nhiều tham số kiểu và collection lồng nhau
+
+Khi API làm việc với `Map<K, V>` hoặc nested generic, phải xét **từng tham số kiểu** và **từng tầng collection**.
+
+Phương thức chuyển entry:
+
+```java
+static <K, V> void copyEntries(
+        Map<? extends K, ? extends V> source,
+        Map<? super K, ? super V> destination) {
+    for (Map.Entry<? extends K, ? extends V> entry
+            : source.entrySet()) {
+        destination.put(entry.getKey(), entry.getValue());
+    }
+}
+```
+
+**Positive case:**
+
+```java
+Map<Integer, String> source = new HashMap<Integer, String>();
+Map<Number, CharSequence> target =
+        new HashMap<Number, CharSequence>();
+
+copyEntries(source, target);
+```
+
+**Negative case:**
+
+```java
+Map<String, Integer> source = new HashMap<String, Integer>();
+Map<Number, CharSequence> target =
+        new HashMap<Number, CharSequence>();
+
+// Sai: String không thể là khóa Number; Integer không là CharSequence.
+// copyEntries(source, target);
+```
+
+Không chỉ cần chung supertype `Object`: đích được khai báo có **giới hạn loại khóa/giá trị rõ ràng**, nên phép ghi cần tôn trọng cả hai.
+
+### Thử sai ở tầng `List` bên ngoài
+
+```java
+List<List<Integer>> nested =
+        new ArrayList<List<Integer>>();
+
+// Sai: wildcard ở List bên trong không biến List bên ngoài thành hiệp biến.
+// List<List<? extends Number>> wrong = nested;
+
+// Hợp lệ khi chỉ đọc những List con:
+List<? extends List<? extends Number>> reader = nested;
+```
+
+Với generic lồng nhau, compiler kiểm tra lần lượt các mức bất biến và wildcard; một wildcard ở tầng trong **không tự áp dụng** cho tầng ngoài. Một API nhận nested collection cần định nghĩa rõ nó chỉ đọc cấu trúc ngoài, thay đổi các collection con hay thêm collection con mới.
+
+## 10. Negative case E: type erasure và các chữ ký xung đột
+
+Java generics sử dụng **type erasure**. Sau khi biên dịch, `List<String>` và `List<Integer>` đều có raw type là `List`, nên không thể overload hai phương thức chỉ dựa vào đối số kiểu này.
+
+```java
+// Hai khai báo đặt trong cùng một lớp: lỗi name clash.
+static void inspect(List<String> words) {
+    System.out.println(words.size());
+}
+
+static void inspect(List<Integer> ids) {
+    System.out.println(ids.size());
+}
+```
+
+Cả hai bị xóa kiểu thành tham số `List` trong chữ ký JVM, dẫn tới xung đột. Việc compiler từ chối ở đây là điều cần có để tránh hai phương thức không thể phân biệt qua erasure.
+
+**Cách thiết kế phù hợp:**
+
+```java
+static void inspectWords(List<String> words) {
+    System.out.println(words.size());
+}
+
+static void inspectIds(List<Integer> ids) {
+    System.out.println(ids.size());
+}
+```
+
+Nếu việc xử lý giống nhau cho mọi kiểu phần tử, dùng một phương thức tổng quát:
+
+```java
+static void inspectAny(List<?> values) {
+    System.out.println(values.size());
+}
+```
+
+Một vấn đề liên quan:
+
+```java
+Object object = new ArrayList<String>();
+
+// Không hợp lệ: không thể kiểm tra tham số String của List tại runtime.
+// boolean isStringList = object instanceof List<String>;
+
+// Hợp lệ: kiểm tra được phần raw List, không biết kiểu phần tử.
+boolean isList = object instanceof List<?>;
+```
+
+Không sử dụng `instanceof List<String>` để giải quyết lỗi compile-time của chữ ký; runtime không có thông tin tham số `String` trong đối tượng list theo cách cần thiết cho kiểm tra này.
+
+### Cảnh báo unchecked vẫn khác lỗi biên dịch
+
+```java
+List<String> words = new ArrayList<String>();
+List raw = words;
+raw.add(123); // Có thể biên dịch với cảnh báo unchecked.
+```
+
+Với `-Xlint:rawtypes -Xlint:unchecked`, trình biên dịch cảnh báo rằng hợp đồng kiểu đã bị suy yếu; nó **không nhất thiết từ chối** source nếu chưa dùng `-Werror`. Dữ liệu trong `words` có thể bị nhiễm bẩn heap và gây `ClassCastException` khi đọc phần tử như `String`.
+
+Khi thử một **negative case bắt buộc thất bại**, đừng dựa vào warning do raw type. Hãy chọn một thao tác thực sự trái với quan hệ generic được compiler bảo đảm, hoặc bật chính sách `-Werror` để xử lý cảnh báo như lỗi sau khi đội phát triển đã thống nhất.
+
+## 11. Bài thực hành âm tính: tạo một tệp cố ý biên dịch lỗi
+
+Để quan sát compiler từ chối trường hợp bất biến, tạo một tệp **riêng** tên `GenericSignatureInvalid.java`:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
-public class WrongDestination {
-    static void rejected() {
-        List<Number> source = List.of(1.5);
-        List<Integer> destination = new ArrayList<>();
-        GenericApi.appendAll(source, destination);
+public final class GenericSignatureInvalid {
+
+    private GenericSignatureInvalid() {
+    }
+
+    public static void main(String[] args) {
+        List<Integer> integers = new ArrayList<Integer>();
+        integers.add(10);
+
+        // Cố ý sai: List<Integer> không phải List<Number>.
+        List<Number> numbers = integers;
+
+        System.out.println(numbers.size());
     }
 }
 ```
 
-Lời gọi ở dòng 8 phải bị từ chối. Nguồn có kiểu tĩnh `List<Number>`, có thể cung cấp một `Double`; đích chỉ nhận `Integer`.
+Biên dịch độc lập với tệp positive:
 
-Có thể hình dung các điều kiện đặt lên `T`:
-
-```text
-Number phải phù hợp với T
-T phải ghi được vào Integer
+```sh
+javac -encoding UTF-8 --release 8 -Xlint:all GenericSignatureInvalid.java
 ```
 
-Không có cách chọn `T` thỏa mãn quan hệ đó cho hai biến đã khai báo.
+**Kỳ vọng:** `javac` trả về **mã thoát khác 0** và báo lỗi kiểu không tương thích, vì không thể chuyển `List<Integer>` thành `List<Number>`. Không có tệp class hợp lệ để chạy từ lần biên dịch thất bại này.
 
-Việc ghi rõ biến nguồn là `List<Number>` rất quan trọng. Nếu chỉ dùng một biểu thức tạo danh sách ngay trong lời gọi, suy luận kiểu có thể chọn đối số kiểu theo ngữ cảnh khác với điều người viết đang muốn kiểm tra. Ca kiểm tra nên cố định đúng giả thiết đầu vào của hợp đồng.
-
-## 6. Ca bị từ chối thứ hai: kết quả không phù hợp
-
-Lưu tệp `WrongReturn.java`:
+Để kiểm tra bản sửa, thay **duy nhất** dòng sai bằng:
 
 ```java
-import java.util.List;
-
-public class WrongReturn {
-    static void rejected() {
-        List<String> names = List.of("Java");
-        Integer value = GenericApi.first(names);
-    }
-}
+List<? extends Number> numbers = integers;
 ```
 
-Lời gọi ở dòng 6 phải bị từ chối. `first` nhận `List<String>`, nên không thể hứa trả một giá trị phù hợp để gán vào `Integer`.
+Giữ `System.out.println(numbers.size())` và biên dịch lại; chương trình hợp lệ vì chỉ đọc kích thước. Nếu cố thêm `numbers.add(3)` vào bản sửa này, compiler lại từ chối do wildcard `extends` không cho ghi giá trị cụ thể tùy ý.
 
-Ca này kiểm tra cả đầu vào lẫn ngữ cảnh đích của lời gọi generic. Chỉ kiểm tra rằng `first(names)` có thể xuất hiện như một câu lệnh sẽ không chứng minh rằng quan hệ kiểu trả về đã được giữ chính xác.
+### Thêm negative case theo từng vòng
 
-Ngữ cảnh đích có thể tham gia suy luận kiểu, nhưng nó không biến những ràng buộc không tương thích thành hợp lệ. Cơ chế suy luận được đặc tả trong [JLS Chương 18](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html).
+Sau khi thử trường hợp đầu, sửa **tệp thử nghiệm** để mỗi lần chỉ có một sai phạm chủ đích:
 
-## 7. Ca bị từ chối thứ ba: thiếu khả năng so sánh tự nhiên
+1. Đổi thành `List<? extends Number> numbers = integers; numbers.add(5);` và kỳ vọng bị từ chối.
+2. Thử gán `List<? super Integer> destination = new ArrayList<Number>(); Integer x = destination.get(0);` và kỳ vọng lỗi ở phép gán `Integer`.
+3. Thêm một phương thức `sum(Collection<? extends Number>)` rồi truyền `List<String>`, kỳ vọng không tương thích bound.
+4. Thêm hai overload `inspect(List<String>)` và `inspect(List<Integer>)`, kỳ vọng `name clash` do erasure.
+5. Thay một giao diện bound ở `later` bằng kiểu không thỏa ràng buộc, kỳ vọng lỗi suy luận kiểu.
 
-Lưu tệp `WrongNaturalOrder.java`:
+Không gom tất cả sai phạm vào một lần biên dịch nếu mục tiêu là học một quy tắc: một lỗi có thể kéo theo nhiều chẩn đoán khác, làm khó nhận biết nguyên nhân đầu tiên.
+
+## 12. Viết bảng kiểm tra như một hợp đồng API
+
+Với mỗi phương thức generic quan trọng trong thư viện, có thể lập bảng test tương tự:
+
+| Mã | Đầu vào / lời gọi | Dự kiến | Điều đang kiểm tra |
+| --- | --- | --- | --- |
+| P01 | `appendAll(List<Integer>, List<Number>)` | PASS | Source/destination PECS |
+| P02 | `appendAll(List<Integer>, List<Object>)` | PASS | Consumer nhận subtype |
+| N01 | `appendAll(List<Number>, List<Integer>)` | FAIL | Consumer không nhận supertype rộng hơn |
+| N02 | `appendAll(List<Integer>, List<String>)` | FAIL | Quan hệ kiểu không an toàn |
+| P03 | `sum(List<Double>)` | PASS | Upper bound `Number` |
+| N03 | `sum(List<String>)` | FAIL | Không thỏa upper bound |
+| P04 | `later(Order, Order)` | PASS | Multiple bounds |
+| N04 | `later(String, String)` | FAIL | Thiếu `Identified` |
+| P05 | `copyEntries(Map<Integer,String>, Map<Number,CharSequence>)` | PASS | Hai tham số kiểu có quan hệ |
+| N05 | `copyEntries(Map<String,Integer>, Map<Number,CharSequence>)` | FAIL | Sai cả khóa và giá trị |
+| N06 | Hai overload khác `List<String>` và `List<Integer>` | FAIL | Erasure và name clash |
+| P06 | `describe(List<Integer>)` | PASS | Wildcard không yêu cầu biết loại phần tử |
+
+Trong pipeline build, nhóm **positive** phải luôn biên dịch thành công; nhóm **negative** là các tệp test/fixture tách khỏi source sản phẩm và được kiểm tra theo **kỳ vọng compiler thất bại**. Nếu dùng công cụ kiểm thử biên dịch hoặc một build script riêng, hãy xác nhận cả mã thoát lẫn nguyên nhân chẩn đoán.
+
+Không đặt negative fixtures vào cùng nguồn sản phẩm rồi bỏ qua lỗi: cách đó sẽ làm các bước build thông thường thất bại. Đây là **kiểm tra hợp đồng kiểu** độc lập, bổ sung cho unit test runtime.
+
+### Khi nào nên thay đổi chữ ký?
+
+Một thay đổi từ:
 
 ```java
-import java.util.List;
-
-public class WrongNaturalOrder {
-    record Ticket(int priority) {}
-
-    static void rejected() {
-        Ticket best = GenericApi.maxNatural(List.of(new Ticket(1), new Ticket(2)));
-    }
-}
+static <T> void appendAll(Collection<T> source, Collection<T> destination)
 ```
 
-Lời gọi ở dòng 7 phải bị từ chối. Record `Ticket` có trường số không có nghĩa nó tự thực hiện `Comparable<Ticket>`. Thuật toán không thể tự quyết định rằng cần so sánh theo `priority`.
+sang:
 
-Nếu nghiệp vụ muốn chọn vé theo độ ưu tiên, có thể thiết kế một overload nhận `Comparator<? super T>` hoặc dùng một thuật toán thư viện có comparator. Đừng bỏ ràng buộc khỏi `maxNatural` chỉ để làm ca này biên dịch được, vì thân hàm vẫn cần một quy tắc so sánh hợp lệ.
-
-## 8. Biên dịch từng ca không hợp lệ riêng biệt
-
-Sau khi nhóm hợp lệ đã biên dịch thành công và có `GenericApi.class` trong `out`, chạy từng lệnh riêng:
-
-```powershell
-javac --release 17 -Xlint:all -Werror -Xdiags:verbose -encoding UTF-8 -cp out -d out WrongDestination.java
+```java
+static <T> void appendAll(
+        Collection<? extends T> source,
+        Collection<? super T> destination)
 ```
 
-```powershell
-javac --release 17 -Xlint:all -Werror -Xdiags:verbose -encoding UTF-8 -cp out -d out WrongReturn.java
-```
+mở rộng được tập lời gọi hợp lệ. Nhưng trước khi sửa một API đã công bố, cần kiểm tra:
 
-```powershell
-javac --release 17 -Xlint:all -Werror -Xdiags:verbose -encoding UTF-8 -cp out -d out WrongNaturalOrder.java
-```
+- **Hành vi trong thân phương thức:** chữ ký mới có vẫn cho phép những thao tác cần thiết không?
+- **Tương thích mã nguồn:** các lời gọi hiện có và các overload xung quanh có còn suy luận không mơ hồ không?
+- **Erasure và tương thích nhị phân:** chữ ký JVM, kiểu trả về bị erase và các bound có đổi không?
+- **Giao ước nghiệp vụ:** việc nhận kiểu nguồn/đích rộng hơn có thể gây hành vi bị cấm, chẳng hạn tự ý thay thế dữ liệu đã có hay không?
 
-Mỗi lệnh trong ví dụ phải trả mã thoát `1` và báo lỗi tại lời gọi được đánh dấu ở trên. Đây là kết quả dự kiến của các ca không hợp lệ, không phải lỗi cần “sửa” bằng cast.
+Không phải thay đổi wildcard nào cũng đổi chữ ký JVM sau erasure; nhưng vì generic API có thể tương tác với overload resolution, type inference, reflection và binary clients, vẫn cần đánh giá theo cả source compatibility lẫn binary compatibility khi phát hành thư viện.
 
-Thông báo thường mô tả những ràng buộc không tương thích, chẳng hạn không thể áp dụng `appendAll` cho `List<Number>` và `List<Integer>`, hoặc biến suy luận `T` có các cận mâu thuẫn. Nội dung chẩn đoán đầy đủ có thể khác theo JDK, ngôn ngữ hiển thị và tùy chọn compiler; không dùng toàn bộ chuỗi thông báo như một chuẩn bất biến.
+## 13. Các lỗi thường gặp khi thiết kế bài kiểm tra
 
-Không dùng `javac *.java` trong thư mục chứa cả các ca cố tình sai rồi mong toàn bộ lượt biên dịch thành công. Liệt kê đúng nhóm tệp của từng phép kiểm tra.
-
-## 9. Không phải mọi lượt biên dịch thất bại đều chứng minh hợp đồng đúng
-
-Ví dụ một ca đáng lẽ bị từ chối vì kiểu có thể thất bại vì:
-
-- Chưa biên dịch `GenericApi` hoặc đặt sai classpath.
-- Thiếu import, sai tên tệp hoặc thiếu dấu ngoặc.
-- Gọi sai tên phương thức.
-- Dùng một JDK hoặc `--release` không phù hợp với cú pháp đang kiểm tra.
-- Không ghi được thư mục đầu ra.
-
-Nếu chỉ kiểm tra “mã thoát khác 0”, những lỗi này có thể làm ca kiểm tra báo thành công giả.
-
-Với bộ ví dụ này, cần đối chiếu:
-
-| Tệp | Vị trí lời gọi | Nguyên nhân phải xuất hiện trong chẩn đoán |
+| Nhầm lẫn | Vì sao sai | Cách sửa |
 | --- | --- | --- |
-| `WrongDestination.java` | Dòng 8 | Quan hệ nguồn `Number` và đích `Integer` không thỏa chữ ký `appendAll` |
-| `WrongReturn.java` | Dòng 6 | Kiểu nguồn `String` không phù hợp kết quả yêu cầu `Integer` |
-| `WrongNaturalOrder.java` | Dòng 7 | `Ticket` không thỏa cận `Comparable<? super T>` |
+| “Chạy được tức là chữ ký đúng.” | Runtime test không bao phủ những lời gọi phải bị từ chối trước khi chạy. | Có cả positive và negative compilation. |
+| “`List<Integer>` là `List<Number>` vì `Integer extends Number`.” | Generic bất biến. | Dùng `? extends Number` cho nguồn đọc. |
+| “`? super Integer` đọc chắc chắn ra `Integer`.” | Đích có thể là `List<Object>`. | Đọc như `Object` hoặc dùng loại phần tử cụ thể. |
+| “`<T>` bắt buộc mọi đối số cùng một lớp runtime.” | Compiler có thể suy luận một supertype chung. | Xác định chính xác các ràng buộc cần giữa tham số/kiểu trả về. |
+| “Hai overload khác nhau bởi `List<String>` và `List<Integer>`.” | Erasure khiến chữ ký xung đột. | Đổi tên hoặc dùng một phương thức generic chung. |
+| “Không compile vì `-Xlint` nên đó là negative test.” | Warning không nhất thiết là lỗi. | Phân biệt compiler error với warning; chỉ dùng `-Werror` khi có chính sách rõ. |
+| “Ép kiểu raw là cách làm cho API linh hoạt hơn.” | Có thể làm mất an toàn kiểu và gây heap pollution. | Dùng tham số kiểu, wildcard và validation tại ranh giới. |
+| “Dùng thêm nhiều bound luôn tốt hơn.” | Thu hẹp lời gọi hợp lệ và có thể ảnh hưởng erasure. | Chỉ khai báo bound thân hàm thật sự cần. |
 
-Dòng và cột là thông tin định vị của phiên bản tệp hiện tại; phải cập nhật nếu sửa tệp. Không nên cố giữ nguyên hàng loạt dòng trống chỉ để một số dòng cũ tiếp tục khớp.
+## 14. Bài tập tự thực hành
 
-Một kiểm tra tự động đáng tin cần vừa xác nhận nhóm hợp lệ thành công, vừa xác nhận nhóm không hợp lệ có chẩn đoán lỗi đúng tại biểu thức mục tiêu. Khi công cụ hỗ trợ đối tượng chẩn đoán có cấu trúc, có thể dùng loại lỗi, nguồn và vị trí thay vì so khớp nguyên văn thông báo.
+### Bài 1 — Thiết kế chữ ký để đạt bảng kỳ vọng
 
-## 10. Tổ chức để có thể đưa vào CI
+Viết phương thức `moveValues` sao cho:
 
-Có thể tách nguồn theo ý nghĩa:
+- Nhận `List<Integer>` → `List<Number>`: **PASS**.
+- Nhận `List<Integer>` → `List<Object>`: **PASS**.
+- Nhận `List<String>` → `List<CharSequence>`: **PASS**.
+- Nhận `List<Number>` → `List<Integer>`: **FAIL**.
+- Nhận `List<String>` → `List<Integer>`: **FAIL**.
 
-```text
-api/       → các lớp API được kiểm tra
-positive/  → các chương trình phải biên dịch được
-negative/  → các chương trình phải bị từ chối
+**Gợi ý:** Dùng `<T>` với producer `Collection<? extends T>` và consumer `Collection<? super T>`. Sau đó viết một chương trình positive và một chương trình negative riêng để quan sát kết quả.
+
+### Bài 2 — Sửa ràng buộc đang quá rộng
+
+Đoạn sau không bảo đảm mọi phần tử đều so sánh được:
+
+```java
+static <T> T larger(T left, T right) {
+    // Không thể gọi left.compareTo(right) với T chưa bị ràng buộc.
+    return left;
+}
 ```
 
-Quy trình CI tương ứng:
+Yêu cầu sửa để có thể gọi `compareTo` một cách an toàn. Kiểm chứng `String` và `Integer` khi dùng riêng từng cặp; thử một lớp không triển khai `Comparable`.
 
-1. Ghi nhận phiên bản `javac`, mức `--release`, classpath và các tùy chọn cảnh báo.
-2. Biên dịch API và các ca hợp lệ vào thư mục đầu ra dành cho lượt kiểm tra.
-3. Nếu nhóm hợp lệ thất bại, dừng và báo lỗi thiết lập hoặc hợp đồng bị thu hẹp ngoài ý muốn.
-4. Biên dịch từng ca không hợp lệ riêng, giữ chẩn đoán cùng tên ca.
-5. Một ca không hợp lệ biên dịch được phải làm bộ kiểm tra thất bại.
-6. Một ca thất bại vì lỗi thiết lập hoặc lỗi khác với mục tiêu cũng phải được báo là không đạt.
+**Gợi ý:** `<T extends Comparable<? super T>>` là một bound thông dụng.
 
-Khi tự động hóa bằng `javax.tools.JavaCompiler`, có thể lấy các `Diagnostic` có cấu trúc. Khi dùng công cụ kiểm tra biên dịch chuyên dụng, phải cấu hình cùng phiên bản Java và classpath thực tế. Bài không cần thư viện bổ sung; `javac` là đủ để thực hành nguyên tắc.
+### Bài 3 — Kiểm tra nested generic
 
-`--release 17` đặt mức ngôn ngữ, API chuẩn và class file mục tiêu phù hợp; nó không có nghĩa đang chạy chính trình biên dịch JDK 17. Nếu phải hỗ trợ nhiều compiler/JDK, cần chạy các lượt tương ứng thay vì chỉ đổi `--release` rồi coi mọi hành vi chẩn đoán giống hệt nhau.
+Tạo:
 
-Không thêm tệp cố tình sai vào source set sản phẩm hoặc bộ biên dịch thông thường mà không có một bước kiểm tra riêng hiểu kỳ vọng bị từ chối của chúng.
+```java
+List<List<Integer>> groups =
+        new ArrayList<List<Integer>>();
+```
 
-## 11. Giữ giả thiết của ca kiểm tra đủ rõ
+Hãy giải thích vì sao phép gán sang `List<List<? extends Number>>` bị từ chối, nhưng sang `List<? extends List<? extends Number>>` có thể hợp lệ. Kiểm tra xem có được thêm một `List<Double>` vào biến thứ hai không, và vì sao.
 
-### Dùng kiểu biến và kết quả tường minh khi đó là điều cần kiểm tra
+### Bài 4 — Thiết kế phương thức sao chép `Map`
 
-`Manager best = ...` kiểm tra API giữ được kiểu lớp con. `var best = ...` có thể vẫn biên dịch dù một sửa đổi làm kiểu trả về rộng hơn điều thiết kế muốn.
+Viết `copyEntries` nhận `Map<Integer, String>` làm nguồn và `Map<Number, CharSequence>` làm đích, nhưng từ chối `Map<String, Integer>` ghi vào `Map<Number, CharSequence>`. Không dùng raw type hoặc unchecked cast.
 
-### Mỗi ca không hợp lệ chỉ nên nhắm một quan hệ chính
+**Gợi ý:** `<K, V>` với wildcard `extends` ở nguồn và `super` ở đích.
 
-Một tệp chứa nhiều lỗi có thể làm chẩn đoán dây chuyền che mất nguyên nhân. Ba tệp sai trong bài được tách để mỗi ca có một lời gọi cần bị từ chối.
+### Bài 5 — Phân loại warning và error
 
-### Không biến ca không hợp lệ thành hợp lệ bằng thay đổi giả thiết
+Đọc ba trường hợp:
 
-Đổi `List<Number>` thành `List<Integer>` trong ca nguồn–đích sẽ tạo một bài toán khác, không chứng minh API từ chối ghi số bất kỳ vào danh sách số nguyên.
+```java
+List<String> names = new ArrayList<String>();
 
-### Xét suy luận kiểu thay vì chỉ nhìn tên `T`
+// A: lỗi biên dịch nếu bỏ comment.
+// names.add(99);
 
-Một `T` xuất hiện ở nhiều tham số không nhất thiết yêu cầu mọi đối tượng có cùng lớp thực tế. Trình biên dịch có thể chọn một kiểu cha chung nếu ràng buộc cho phép. Kỳ vọng từ chối phải dựa trên quan hệ generic đầy đủ, gồm tính bất biến của container và ngữ cảnh trả về.
+// B: cảnh báo khi bật -Xlint:rawtypes/-Xlint:unchecked.
+List raw = names;
+raw.add(99);
 
-### Không để cảnh báo mất an toàn kiểu bị bỏ qua
+// C: lỗi ở runtime có thể xuất hiện khi đọc phần tử đã bị chèn sai.
+// String second = names.get(0);
+```
 
-Một cast unchecked hoặc kiểu thô có thể làm một lời gọi “qua được compiler” mà đã phá bảo đảm của API. Các ca hợp lệ nên thành công sạch theo chính sách cảnh báo đã chọn.
+**Lưu ý khi thực hành:** với đoạn trên, `names` ban đầu rỗng nên phải cân nhắc chỉ số phần tử thực sự được thêm. Sau `raw.add(99)`, phần tử sai kiểu nằm ở chỉ số 0. Hãy phân biệt lúc compiler báo warning ở B với lúc phép đọc gây `ClassCastException` ở C nếu bỏ comment.
 
-## 12. Kiểm tra biên dịch và kiểm thử lúc chạy bổ sung cho nhau
+### Bài 6 — Đánh giá một thay đổi thư viện
 
-Các ca trong bài xác nhận giới hạn kiểu, không chứng minh toàn bộ hành vi API:
+Một nhóm đề xuất đổi phương thức thư viện từ `Collection<T>` sang `Collection<? extends T>` để chấp nhận nhiều caller hơn. Hãy liệt kê positive cases được mở rộng, các thao tác `add` trong thân hàm có thể không còn biên dịch, và những điểm cần kiểm tra với overload/type inference trước khi phát hành bản mới.
 
-| Vấn đề | Cần loại bằng chứng nào? |
-| --- | --- |
-| Có chép `Integer` sang đích `Number` được không? | Kiểm tra biên dịch |
-| Có từ chối chép `Number` sang đích `Integer` không? | Ca biên dịch bị từ chối |
-| Kết quả `first` có giữ kiểu phần tử không? | Phép gán có kiểu tường minh khi biên dịch |
-| Thứ tự phần tử sau sao chép có đúng không? | Kiểm thử lúc chạy |
-| Đích không hỗ trợ thêm phần tử thì xảy ra gì? | Hợp đồng và kiểm thử lúc chạy |
-| Nguồn rỗng, `null`, phần tử `null` được xử lý ra sao? | Hợp đồng và kiểm thử lúc chạy |
+## 15. Checklist trước khi chấp nhận chữ ký generic
 
-Hệ thống kiểu chứng minh một số quan hệ trước khi chạy. Nó không thay thế việc kiểm tra trạng thái dữ liệu và khả năng của đối tượng cụ thể khi thực thi.
+Tự trả lời được các câu hỏi sau:
 
-## 13. Tự kiểm tra
+1. **Đọc hay ghi?** Mỗi tham số collection trong phương thức là producer, consumer, hay cả hai?
+2. **Có quan hệ nào giữa tham số không?** Nếu có, các biến `T`/`K`/`V` có liên kết được quan hệ đó không?
+3. **Cần bound nào?** Bound lớp/giao diện có phản ánh đúng phương thức được sử dụng không?
+4. **Tập lời gọi hợp lệ đã đủ rộng chưa?** Positive cases của caller thường gặp có biên dịch không?
+5. **Tập lời gọi bị cấm có thực sự bị từ chối không?** Negative cases có báo lỗi biên dịch đúng nguyên nhân không?
+6. **Có chạm vào erasure không?** Overload, bridge method, raw type và bound đầu tiên có thể ảnh hưởng API không?
+7. **Có cảnh báo unchecked không?** Nếu có, có phải vì một ranh giới legacy cần validation, hay chữ ký đang được thiết kế thiếu an toàn?
+8. **Mã runtime có điều kiện ngoài hệ kiểu không?** Null, danh sách rỗng, khóa trùng, thread-safety và các quy tắc nghiệp vụ vẫn phải kiểm thử riêng.
 
-**Câu 1.** Một ca không hợp lệ báo “không tìm thấy GenericApi” có được xem là đã kiểm tra ràng buộc generic thành công không?
+## 16. Tài liệu chính thức
 
-Không. Nó thất bại vì thiết lập không đúng, chưa tới quan hệ kiểu cần kiểm tra.
+- [Java Language Specification `4.4 — Type Variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4): tham số kiểu và bounds.
+- [Java Language Specification `4.5 — Parameterized Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5): kiểu tham số hóa, wildcard và quan hệ kiểu.
+- [Java Language Specification `4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): chữ ký sau erasure.
+- [Java Language Specification `5.1.10 — Capture Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.10): cách compiler xử lý wildcard.
+- [Java Language Specification `8.4.4 — Generic Methods](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4): khai báo type parameter của phương thức.
+- [Java Language Specification `15.12 — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): điều kiện áp dụng method và overload resolution.
+- [Tài liệu `javac` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): kiểm tra `--release`, `-Xlint` và các tùy chọn biên dịch.
+- [API `Collection<E>` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html): mô hình phương thức collection và chữ ký generic hiện hành.
 
-**Câu 2.** Vì sao phải giữ các ca hợp lệ khi đã có nhiều ca bị từ chối?
-
-Một chữ ký quá chặt có thể từ chối cả trường hợp cần hỗ trợ. Chỉ kiểm tra việc từ chối không chứng minh API đủ linh hoạt.
-
-**Câu 3.** Vì sao nên dùng `Manager best = ...` thay vì chỉ bỏ qua kết quả của hàm max?
-
-Phép gán xác nhận kết quả vẫn mang kiểu lớp con mà hợp đồng muốn giữ, không chỉ xác nhận lời gọi có thể xuất hiện.
-
-**Câu 4.** Có nên so khớp nguyên văn toàn bộ lỗi `javac` giữa mọi JDK không?
-
-Không. Cần tập trung vào lỗi đúng quan hệ kiểu, nguồn và vị trí mục tiêu. Cách diễn đạt chẩn đoán có thể thay đổi.
-
-**Câu 5.** Các ca biên dịch có chứng minh `appendAll` làm việc với mọi đối tượng `Collection` không?
-
-Không. Generic bảo đảm tương thích kiểu; đích vẫn có thể không hỗ trợ thêm, dữ liệu có thể vi phạm điều kiện về `null`, hoặc có sửa đổi đồng thời. Các vấn đề đó cần hợp đồng và bằng chứng lúc chạy riêng.
+**Kết quả mong muốn của một API generic tốt:** Những lời gọi đúng theo hợp đồng có thể được compiler chứng minh là an toàn, và những lời gọi phá vỡ hợp đồng bị phát hiện **trước khi chạy**. Dùng bảng positive/negative compilation song song với ví dụ runtime là một cách trực tiếp để kiểm chứng thiết kế này trong Java hiện đại.

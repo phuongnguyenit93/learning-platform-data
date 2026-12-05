@@ -1,629 +1,450 @@
 # Dàn đầy đủ và các ví dụ bằng tập hợp
 
-Nhiều mô hình trong khoa học máy tính biểu diễn một trạng thái bằng tập hợp: tập giá trị có thể xuất hiện, tập quyền, tập quan hệ giữa các đối tượng hoặc tập thuộc tính đã suy ra. Khi cần gộp nhiều trạng thái hay tìm phần thông tin chung của chúng, ta cần những phép toán được xác định nhất quán với quan hệ thứ tự.
+Trong toán học rời rạc, ta thường so sánh các đối tượng bằng quan hệ thứ tự bộ phận. Ví dụ, một tập hợp có thể là tập con của tập khác, một số có thể chia hết cho số khác, hoặc một không gian con có thể nằm trong một không gian con lớn hơn. Với hai đối tượng, ta có thể tìm một cận trên nhỏ nhất và một cận dưới lớn nhất. **Dàn đầy đủ** mở rộng ý tưởng đó: không chỉ hai phần tử, mà mọi tập con đều có cận trên nhỏ nhất và cận dưới lớn nhất.
 
-Dàn đầy đủ cung cấp một bảo đảm mạnh: **mọi họ phần tử, kể cả họ vô hạn và họ rỗng, đều có cận trên đúng và cận dưới đúng**. Bài học này xây dựng định nghĩa đó từ thứ tự bộ phận, sau đó dùng tập lũy thừa và các họ tập đóng để thấy khi nào phép gộp là hợp thông thường, khi nào phải bổ sung một bước đóng.
+Dàn đầy đủ là một cấu trúc quan trọng trong đại số thứ tự và khoa học máy tính. Nó xuất hiện trong phân tích dữ liệu trừu tượng, ngữ nghĩa chương trình, tính điểm cố định, mô hình hóa tập trạng thái và các phép hợp nhất thông tin. Bài học này xây dựng khái niệm từ quan hệ thứ tự, giải thích supremum và infimum, rồi khảo sát các ví dụ tiêu biểu bằng tập hợp.
 
-## 1. Nhắc lại ba tầng cấu trúc
+## 1. Ôn lại tập có thứ tự bộ phận
 
-Cho một tập không rỗng \(L\) với thứ tự bộ phận \(\preceq\). Với \(A\subseteq L\):
+Một **tập có thứ tự bộ phận** (partially ordered set, viết tắt là poset) là cặp \((P,\le)\), trong đó \(P\) là tập hợp và quan hệ \(\le\) thỏa mãn ba tính chất:
 
-- Một cận trên của \(A\) là phần tử \(u\in L\) thỏa \(a\preceq u\) với mọi \(a\in A\).
-- Cận trên đúng \(\sup A\) là cận trên nhỏ nhất: nó nằm dưới mọi cận trên khác.
-- Cận dưới đúng \(\inf A\) là cận dưới lớn nhất.
+1. **Phản xạ:** \(a\le a\) với mọi \(a\in P\).
+2. **Phản đối xứng:** nếu \(a\le b\) và \(b\le a\), thì \(a=b\).
+3. **Bắc cầu:** nếu \(a\le b\) và \(b\le c\), thì \(a\le c\).
 
-Ta thường dùng các ký hiệu:
+Tên “thứ tự bộ phận” nhấn mạnh rằng không phải mọi cặp phần tử đều so sánh được. Có thể tồn tại \(a,b\in P\) sao cho cả \(a\le b\) lẫn \(b\le a\) đều sai.
 
-\[
-\bigvee A=\sup A,\qquad \bigwedge A=\inf A.
-\]
+**Ví dụ:** tập lũy thừa \(\mathcal P(X)\) được sắp thứ tự bởi quan hệ bao hàm \(\subseteq\). Hai tập \(\{a\}\) và \(\{b\}\) không so sánh được nếu \(a\ne b\), vì không tập nào là tập con của tập còn lại.
 
-Khi \(A=\{x,y\}\), viết gọn:
+Một thứ tự toàn phần là trường hợp đặc biệt mà mọi cặp phần tử đều so sánh được. Dàn đầy đủ không yêu cầu thứ tự phải toàn phần.
 
-\[
-x\vee y=\sup\{x,y\},\qquad x\wedge y=\inf\{x,y\}.
-\]
+## 2. Cận trên và cận dưới của một tập con
 
-Hai phép toán lần lượt gọi là **join** và **meet**.
+Cho poset \((P,\le)\) và tập con \(S\subseteq P\).
 
-| Cấu trúc | Điều kiện tồn tại cận đúng |
-|---|---|
-| Tập có thứ tự bộ phận | Không bảo đảm mọi cặp có join hoặc meet |
-| Dàn | Mọi cặp phần tử có join và meet |
-| Dàn đầy đủ | Mọi tập con có supremum và infimum |
+- Phần tử \(u\in P\) là **cận trên** (upper bound) của \(S\) nếu mọi \(s\in S\) đều thỏa \(s\le u\).
+- Phần tử \(l\in P\) là **cận dưới** (lower bound) của \(S\) nếu mọi \(s\in S\) đều thỏa \(l\le s\).
 
-Trong bài này, dàn được hiểu là một cấu trúc không rỗng. Điều kiện không rỗng cũng tự suy ra từ định nghĩa dàn đầy đủ, vì cận đúng của tập rỗng phải là phần tử của cấu trúc.
+Cận trên hoặc cận dưới không nhất thiết thuộc \(S\). Chúng chỉ cần thuộc poset \(P\) và thỏa điều kiện tương ứng.
 
-## 2. Định nghĩa dàn đầy đủ
+### 2.1. Cận trên nhỏ nhất
 
-Một tập có thứ tự bộ phận \((L,\preceq)\) là **dàn đầy đủ** nếu với mọi \(A\subseteq L\), cả hai phần tử sau đều tồn tại trong \(L\):
+Một phần tử \(u\in P\) là **cận trên nhỏ nhất** (least upper bound, supremum) của \(S\) nếu:
+
+1. \(u\) là cận trên của \(S\).
+2. Với mọi cận trên \(v\) của \(S\), ta có \(u\le v\).
+
+Ký hiệu:
 
 \[
-\bigvee A\quad\text{và}\quad\bigwedge A.
+u=\sup S.
 \]
 
-Từ “mọi” bao gồm:
+Supremum là cận trên nhỏ nhất theo thứ tự của poset. Nếu supremum thuộc chính \(S\), nó cũng là phần tử lớn nhất (maximum) của \(S\). Nhưng supremum có thể không thuộc \(S\).
 
-- Tập một phần tử.
-- Tập có hai phần tử.
-- Mọi tập hữu hạn.
-- Mọi tập vô hạn là tập con của \(L\).
-- Tập rỗng.
+### 2.2. Cận dưới lớn nhất
 
-Nếu \(A\) là một họ được đánh chỉ số \((x_i)_{i\in I}\), ta cũng viết:
+Một phần tử \(l\in P\) là **cận dưới lớn nhất** (greatest lower bound, infimum) của \(S\) nếu:
+
+1. \(l\) là cận dưới của \(S\).
+2. Với mọi cận dưới \(v\) của \(S\), ta có \(v\le l\).
+
+Ký hiệu:
 
 \[
-\bigvee_{i\in I}x_i,\qquad \bigwedge_{i\in I}x_i.
+l=\inf S.
 \]
 
-Đây là cận đúng của tập các giá trị xuất hiện trong họ; việc một giá trị lặp lại không làm thay đổi kết quả.
+Nếu infimum thuộc \(S\), nó là phần tử nhỏ nhất (minimum) của \(S\). Nếu không, infimum vẫn có thể tồn tại bên ngoài \(S\).
 
-Không nên diễn giải “đầy đủ” thành “có nhiều phần tử” hoặc “chứa mọi tập hợp có thể nghĩ ra”. Đầy đủ là một tính chất của **khả năng lấy cận đúng đối với mọi tập con trong một thứ tự đã chọn**.
+### 2.3. Ví dụ trên trục số
 
-## 3. Tập rỗng tạo ra đáy và đỉnh
-
-Với tập rỗng, điều kiện “mọi phần tử của tập rỗng nằm dưới \(u\)” đúng với mọi \(u\in L\). Vì vậy, mọi phần tử của \(L\) đều là cận trên của \(\varnothing\).
-
-Cận trên nhỏ nhất của tập rỗng chính là phần tử nhỏ nhất của toàn bộ \(L\), ký hiệu \(\bot\), đọc là **đáy**:
+Xét \(S=(0,1)\) trong poset \((\mathbb R,\le)\). Các cận trên gồm mọi số thực lớn hơn hoặc bằng 1; cận trên nhỏ nhất là 1. Các cận dưới gồm mọi số thực nhỏ hơn hoặc bằng 0; cận dưới lớn nhất là 0.
 
 \[
-\boxed{\bigvee\varnothing=\bot}.
+\sup(0,1)=1,\qquad \inf(0,1)=0.
 \]
 
-Đối ngẫu, mọi phần tử đều là cận dưới của tập rỗng. Cận dưới lớn nhất của nó là phần tử lớn nhất của \(L\), ký hiệu \(\top\), đọc là **đỉnh**:
+Ở đây 1 và 0 không thuộc khoảng mở \((0,1)\), nên tập này không có phần tử lớn nhất hoặc nhỏ nhất, dù supremum và infimum vẫn tồn tại.
+
+Điều này giúp phân biệt ba khái niệm: cận trên, phần tử lớn nhất và cận trên nhỏ nhất. Một tập có thể có nhiều cận trên, không có phần tử lớn nhất, nhưng vẫn có đúng một supremum.
+
+## 3. Dàn
+
+Một poset \((L,\le)\) được gọi là **dàn** (lattice) nếu với mọi cặp \(a,b\in L\), hai phần tử sau đều tồn tại:
+
+- **Join** \(a\vee b\): cận trên nhỏ nhất của tập \(\{a,b\}\).
+- **Meet** \(a\wedge b\): cận dưới lớn nhất của tập \(\{a,b\}\).
+
+Nói cách khác:
 
 \[
-\boxed{\bigwedge\varnothing=\top}.
+a\vee b=\sup\{a,b\},\qquad
+a\wedge b=\inf\{a,b\}.
 \]
 
-Mọi dàn đầy đủ do đó có đáy và đỉnh, thỏa:
+Một dàn bảo đảm mọi cặp phần tử có thể được hợp nhất theo cách nhỏ nhất đủ bao phủ cả hai, và giao theo cách lớn nhất vẫn nằm dưới cả hai.
+
+Các phép join và meet có những tính chất cơ bản:
+
+- **Giao hoán:** \(a\vee b=b\vee a\), \(a\wedge b=b\wedge a\).
+- **Kết hợp:** \((a\vee b)\vee c=a\vee(b\vee c)\), và tương tự với meet.
+- **Lũy đẳng:** \(a\vee a=a\), \(a\wedge a=a\).
+- **Hấp thụ:** \(a\vee(a\wedge b)=a\), \(a\wedge(a\vee b)=a\).
+
+Những tính chất này cho phép thay đổi cách nhóm phép hợp nhất mà không làm đổi kết quả.
+
+## 4. Dàn đầy đủ
+
+Một dàn \(L\) được gọi là **dàn đầy đủ** (complete lattice) nếu với mọi tập con \(S\subseteq L\), kể cả tập rỗng, supremum và infimum đều tồn tại trong \(L\).
+
+Viết bằng ký hiệu:
 
 \[
-\forall x\in L,\qquad \bot\preceq x\preceq\top.
+\forall S\subseteq L,\quad
+\sup S\in L\ \text{và}\ \inf S\in L.
 \]
 
-Ngoài ra:
+Với tập con bất kỳ, ta cũng dùng ký hiệu:
 
 \[
-\bigvee L=\top,\qquad \bigwedge L=\bot.
+\bigvee S=\sup S,\qquad
+\bigwedge S=\inf S.
 \]
 
-Cần phân biệt:
+\(\bigvee S\) là join của toàn bộ các phần tử trong \(S\), còn \(\bigwedge S\) là meet của chúng.
 
-- \(\bigvee\varnothing\) tìm cận trên nhỏ nhất của một tập không có phần tử nào.
-- \(\bigvee L\) tìm cận trên nhỏ nhất của toàn bộ không gian.
+Điểm mở rộng quan trọng là: dàn thông thường chỉ yêu cầu join và meet cho mọi cặp; dàn đầy đủ yêu cầu chúng tồn tại cho cả những tập con vô hạn.
 
-Hai kết quả lần lượt là đáy và đỉnh, không phải cùng một giá trị trừ trường hợp dàn chỉ có một phần tử.
+### 4.1. Tập rỗng và phần tử đáy, phần tử đỉnh
 
-## 4. Chỉ cần chứng minh một phía tồn tại
-
-Một tiêu chuẩn hữu ích là:
-
-> Nếu mọi tập con của một tập có thứ tự bộ phận đều có supremum, thì mọi tập con cũng có infimum. Phát biểu đối ngẫu cũng đúng.
-
-Điều kiện “mọi tập con” ở đây bao gồm tập rỗng.
-
-Giả sử mọi tập con của \(L\) đều có supremum. Với \(A\subseteq L\), đặt tập các cận dưới của \(A\) là:
-
-\[
-B=\{b\in L\mid \forall a\in A,\ b\preceq a\}.
-\]
-
-Theo giả thiết, \(m=\bigvee B\) tồn tại. Ta chứng minh \(m=\inf A\).
-
-1. Mỗi \(a\in A\) là một cận trên của \(B\), vì mọi \(b\in B\) đều thỏa \(b\preceq a\). Do \(m\) là cận trên nhỏ nhất của \(B\), suy ra \(m\preceq a\) với mọi \(a\in A\). Vậy \(m\) là cận dưới của \(A\).
-2. Nếu \(b\) là cận dưới bất kỳ của \(A\), thì \(b\in B\), nên \(b\preceq\bigvee B=m\). Vậy \(m\) là cận dưới lớn nhất.
+Điều kiện “mọi tập con” bao gồm cả \(S=\varnothing\). Theo logic, mọi phần tử của \(L\) đều là cận trên của tập rỗng, vì không có phần tử nào trong tập để vi phạm điều kiện cận trên. Tương tự, mọi phần tử đều là cận dưới của tập rỗng.
 
 Do đó:
 
-\[
-\boxed{\inf A=\sup\{b\in L\mid \forall a\in A,\ b\preceq a\}}.
-\]
-
-Chứng minh này vẫn đúng khi \(A\) hoặc \(B\) rỗng. Nó cho phép kiểm tra tính đầy đủ chỉ bằng một trong hai loại cận đúng, miễn là không bỏ qua các trường hợp biên.
-
-## 5. Ví dụ trung tâm: tập lũy thừa
-
-Cho một tập bất kỳ \(X\). Tập lũy thừa của \(X\) là:
-
-\[
-\mathcal P(X)=\{S\mid S\subseteq X\}.
-\]
-
-Xét thứ tự bao hàm \(\subseteq\). Với mọi họ tập hợp \(\mathcal A\subseteq\mathcal P(X)\):
-
-\[
-\boxed{\bigvee\mathcal A=\bigcup_{S\in\mathcal A}S},
-\]
-
-\[
-\boxed{\bigwedge\mathcal A=\bigcap_{S\in\mathcal A}S}.
-\]
-
-Cả hợp và giao đều là tập con của \(X\), nên kết quả vẫn thuộc không gian đang xét.
-
-### 5.1. Vì sao hợp là supremum?
-
-Đặt \(U=\bigcup\mathcal A\).
-
-- Với mọi \(S\in\mathcal A\), có \(S\subseteq U\), nên \(U\) là cận trên.
-- Nếu \(V\) là cận trên khác, thì \(S\subseteq V\) với mọi \(S\in\mathcal A\). Mọi phần tử thuộc \(U\) đều thuộc một tập \(S\) nào đó trong họ, nên thuộc \(V\). Vì vậy \(U\subseteq V\).
-
-Hai điều kiện cho thấy \(U\) là cận trên nhỏ nhất.
-
-### 5.2. Vì sao giao là infimum?
-
-Đặt \(M=\bigcap\mathcal A\).
-
-- Theo định nghĩa giao, \(M\subseteq S\) với mọi \(S\in\mathcal A\).
-- Nếu \(N\) là cận dưới khác, nghĩa là \(N\subseteq S\) với mọi \(S\in\mathcal A\), thì mọi phần tử của \(N\) thuộc tất cả các tập trong họ, nên \(N\subseteq M\).
-
-Do đó \(M\) là cận dưới lớn nhất.
-
-Với họ rỗng, giao được hiểu tương đối với \(X\):
-
-\[
-\bigcup\varnothing=\varnothing,\qquad \bigcap\varnothing=X.
-\]
-
-Bởi vậy:
-
-\[
-\bot=\varnothing,\qquad\top=X.
-\]
-
-Nếu \(X=\varnothing\), thì \(\mathcal P(X)=\{\varnothing\}\) là dàn đầy đủ chỉ có một phần tử; đáy và đỉnh trùng nhau.
-
-## 6. Tách rõ một tập và một họ các tập
-
-Cho \(X=\{a,b,c\}\), và họ:
-
-\[
-\mathcal A=\{\{a,b\},\{b,c\}\}.
-\]
-
-Các phần tử của \(\mathcal A\) là **hai tập hợp**, không phải ba ký hiệu \(a,b,c\).
+- \(\sup\varnothing\) là phần tử nhỏ nhất của \(L\), gọi là **phần tử đáy** (bottom), ký hiệu \(\bot\).
+- \(\inf\varnothing\) là phần tử lớn nhất của \(L\), gọi là **phần tử đỉnh** (top), ký hiệu \(\top\).
 
 Ta có:
 
 \[
-\bigvee\mathcal A=\{a,b,c\},\qquad
-\bigwedge\mathcal A=\{b\}.
+\bigvee\varnothing=\bot,\qquad
+\bigwedge\varnothing=\top.
 \]
 
-Kết quả không cần là một trong các thành viên của họ. Trong ví dụ này, cả supremum lẫn infimum đều không thuộc \(\mathcal A\).
+Vì vậy, mọi dàn đầy đủ đều có phần tử đáy và phần tử đỉnh. Đây là lý do phải tính cả tập rỗng khi định nghĩa dàn đầy đủ.
 
-Một số trường hợp dễ nhầm:
+## 5. Ví dụ quan trọng: dàn tập lũy thừa
 
-| Họ tập con của \(X\) | Supremum | Infimum |
+Cho tập hợp \(X\). Tập lũy thừa \(\mathcal P(X)\) là tập gồm tất cả tập con của \(X\). Xét thứ tự bao hàm:
+
+\[
+(\mathcal P(X),\subseteq).
+\]
+
+Với một họ tập con \(\mathcal A\subseteq\mathcal P(X)\), ta có:
+
+\[
+\bigvee\mathcal A=\bigcup_{A\in\mathcal A}A,
+\]
+
+\[
+\bigwedge\mathcal A=\bigcap_{A\in\mathcal A}A.
+\]
+
+Hợp là cận trên nhỏ nhất vì nó chứa mọi tập trong họ, và nằm trong mọi tập khác cũng chứa toàn bộ họ. Giao là cận dưới lớn nhất vì nó nằm trong mọi tập của họ, và mọi tập khác nằm dưới tất cả các phần tử của họ đều phải là tập con của giao.
+
+Với họ rỗng, dùng các quy ước:
+
+\[
+\bigcup\varnothing=\varnothing,\qquad
+\bigcap\varnothing=X.
+\]
+
+Do đó:
+
+\[
+\bot=\varnothing,\qquad \top=X.
+\]
+
+Mọi họ tập con của \(X\), kể cả họ vô hạn và họ rỗng, đều có hợp và giao thuộc \(\mathcal P(X)\). Vì vậy \((\mathcal P(X),\subseteq)\) là dàn đầy đủ.
+
+### 5.1. Ví dụ hữu hạn
+
+Cho \(X=\{a,b\}\). Khi đó:
+
+\[
+\mathcal P(X)=\{\varnothing,\{a\},\{b\},\{a,b\}\}.
+\]
+
+Sơ đồ thứ tự bao hàm:
+
+~~~text
+          {a,b}
+          /   \
+        {a}   {b}
+          \   /
+            {}
+~~~
+
+Trong sơ đồ Hasse, một đường đi lên biểu thị quan hệ bao hàm. Phần tử \(\varnothing\) là đáy, còn \(\{a,b\}=X\) là đỉnh.
+
+Ví dụ:
+
+\[
+\{a\}\vee\{b\}=\{a,b\},
+\qquad
+\{a\}\wedge\{b\}=\varnothing.
+\]
+
+Nếu lấy họ \(\mathcal A=\{\{a\},\{a,b\}\}\), ta có:
+
+\[
+\bigvee\mathcal A=\{a,b\},\qquad
+\bigwedge\mathcal A=\{a\}.
+\]
+
+## 6. Dàn đầy đủ trên đoạn số thực
+
+Xét \(L=[0,1]\) với thứ tự thông thường \(\le\). Với mọi tập con \(S\subseteq[0,1]\):
+
+- Nếu \(S\ne\varnothing\), supremum và infimum tồn tại theo tính đầy đủ của \(\mathbb R\), đồng thời vẫn thuộc \([0,1]\).
+- Nếu \(S=\varnothing\), supremum là 0 và infimum là 1 theo quy ước của dàn.
+
+Vì vậy \([0,1]\) là dàn đầy đủ, với:
+
+\[
+\bot=0,\qquad\top=1.
+\]
+
+Ví dụ, với \(S=[0,1/2)\cup\{1\}\):
+
+\[
+\sup S=1,\qquad\inf S=0.
+\]
+
+Tập \(\mathbb R\) với thứ tự thông thường không phải dàn đầy đủ theo định nghĩa này: nó không có phần tử nhỏ nhất hoặc lớn nhất, nên supremum của tập rỗng và infimum của tập rỗng không tồn tại trong \(\mathbb R\). Ngoài ra, các tập con không bị chặn cũng không có đủ cận trong \(\mathbb R\).
+
+Điều này cho thấy tính đầy đủ phụ thuộc vào cả tập nền và quan hệ thứ tự, không chỉ phụ thuộc vào công thức so sánh.
+
+## 7. Ví dụ: các ước dương của một số nguyên
+
+Cho \(n\) là số nguyên dương và \(D_n\) là tập các ước dương của \(n\). Xét quan hệ chia hết:
+
+\[
+a\preceq b\iff a\mid b.
+\]
+
+Đây là một thứ tự bộ phận trên \(D_n\). Với hai ước \(a,b\) của \(n\):
+
+- Meet là ước chung lớn nhất: \(a\wedge b=\gcd(a,b)\).
+- Join là bội chung nhỏ nhất: \(a\vee b=\operatorname{lcm}(a,b)\).
+
+Vì cả gcd và lcm của hai ước của \(n\) vẫn là ước của \(n\), mọi cặp đều có meet và join. Tập \(D_n\) hữu hạn, nên mọi tập con hữu hạn đều có meet và join bằng cách kết hợp các phép hai ngôi. Phần tử đáy là 1, phần tử đỉnh là \(n\). Do đó \(D_n\) là dàn đầy đủ.
+
+Với một họ không rỗng \(S\subseteq D_n\), ta có:
+
+\[
+\bigwedge S=\gcd\{s\mid s\in S\},\qquad
+\bigvee S=\operatorname{lcm}\{s\mid s\in S\}.
+\]
+
+Với họ rỗng, \(\bigvee\varnothing=1\) và \(\bigwedge\varnothing=n\), phù hợp với quy ước đáy và đỉnh.
+
+**Ví dụ:** \(n=12\), khi đó \(D_{12}=\{1,2,3,4,6,12\}\). Với \(S=\{2,3,4\}\):
+
+\[
+\bigwedge S=\gcd(2,3,4)=1,\qquad
+\bigvee S=\operatorname{lcm}(2,3,4)=12.
+\]
+
+## 8. Dàn đầy đủ của các không gian con
+
+Cho \(V\) là một không gian vector trên một trường. Xét tập tất cả không gian con của \(V\), sắp thứ tự theo quan hệ bao hàm.
+
+Với một họ không gian con \(\mathcal U\):
+
+- Meet là giao của chúng:
+  \[
+  \bigwedge\mathcal U=\bigcap_{U\in\mathcal U}U.
+  \]
+- Join là không gian con nhỏ nhất chứa tất cả các không gian con trong họ:
+  \[
+  \bigvee\mathcal U=\operatorname{span}\left(\bigcup_{U\in\mathcal U}U\right).
+  \]
+
+Giao của các không gian con vẫn là không gian con. Hợp của các không gian con nói chung không phải không gian con, vì có thể không đóng với phép cộng; do đó cần lấy không gian sinh của hợp để có join.
+
+Với họ rỗng:
+
+- Giao rỗng được quy ước là toàn bộ \(V\), là phần tử đỉnh.
+- Không gian sinh của hợp rỗng là không gian không \(\{0\}\), là phần tử đáy.
+
+Vì mọi họ không gian con đều có giao và không gian sinh của hợp, tập các không gian con của \(V\) tạo thành một dàn đầy đủ.
+
+## 9. Dàn tích
+
+Cho hai dàn đầy đủ \(L_1,L_2\). Trên tích \(L_1\times L_2\), định nghĩa thứ tự theo từng tọa độ:
+
+\[
+(a_1,a_2)\le(b_1,b_2)
+\iff a_1\le b_1\land a_2\le b_2.
+\]
+
+Với họ các cặp \(\mathcal S\subseteq L_1\times L_2\), join và meet được tính theo từng tọa độ:
+
+\[
+\bigvee\mathcal S=
+\left(
+\bigvee_{(a,b)\in\mathcal S}a,\
+\bigvee_{(a,b)\in\mathcal S}b
+\right),
+\]
+
+\[
+\bigwedge\mathcal S=
+\left(
+\bigwedge_{(a,b)\in\mathcal S}a,\
+\bigwedge_{(a,b)\in\mathcal S}b
+\right).
+\]
+
+Vì mỗi thành phần đều có supremum và infimum, tích cũng có đủ hai phép toán cho mọi tập con. Phần tử đáy là \((\bot_1,\bot_2)\), còn phần tử đỉnh là \((\top_1,\top_2)\).
+
+Kết quả mở rộng tương tự cho tích hữu hạn hoặc tích bất kỳ của các dàn đầy đủ, với thứ tự và phép join/meet được xác định theo từng tọa độ.
+
+## 10. Dàn đầy đủ và dàn hữu hạn
+
+Mọi dàn đầy đủ đều là dàn, nhưng chiều ngược lại không đúng với dàn vô hạn nói chung. Dàn đầy đủ yêu cầu join và meet cho cả tập con vô hạn.
+
+Một kết quả hữu ích là **mọi dàn hữu hạn đều là dàn đầy đủ**. Thật vậy, mọi tập con của một tập hữu hạn đều hữu hạn. Nếu tập con không rỗng, có thể lần lượt lấy join của các phần tử để thu được join của cả tập; tương tự với meet. Dàn hữu hạn cũng có phần tử đáy và đỉnh, lần lượt là meet và join của toàn bộ các phần tử. Tập rỗng được xử lý bằng hai phần tử này.
+
+Ngược lại, một dàn vô hạn có thể thiếu supremum hoặc infimum cho một tập con vô hạn. Ví dụ, xét các số hữu tỉ trong đoạn \([0,2]\) theo thứ tự thông thường. Tập:
+
+\[
+S=\{q\in\mathbb Q\mid 0\le q\le2,\ q^2<2\}
+\]
+
+có cận trên nhỏ nhất trong \(\mathbb R\) là \(\sqrt2\), nhưng \(\sqrt2\notin\mathbb Q\). Trong poset \(\mathbb Q\cap[0,2]\), tập \(S\) không có supremum: mọi cận trên hữu tỉ đều lớn hơn \(\sqrt2\), và do tính trù mật của \(\mathbb Q\), giữa \(\sqrt2\) và bất kỳ cận trên hữu tỉ nào luôn có một cận trên hữu tỉ nhỏ hơn. Vì vậy không có cận trên hữu tỉ nhỏ nhất, nên poset này không phải dàn đầy đủ.
+
+## 11. Tính chất và cách tính join, meet của các họ
+
+Với các họ tập con \(\mathcal A,\mathcal B\) trong một dàn đầy đủ:
+
+- Nếu \(\mathcal A\subseteq\mathcal B\), thì \(\bigvee\mathcal A\le\bigvee\mathcal B\).
+- Nếu \(\mathcal A\subseteq\mathcal B\), thì \(\bigwedge\mathcal B\le\bigwedge\mathcal A\).
+- Join của hợp hai họ bằng join của các join:
+  \[
+  \bigvee(\mathcal A\cup\mathcal B)
+  =(\bigvee\mathcal A)\vee(\bigvee\mathcal B).
+  \]
+- Meet của hợp hai họ bằng meet của các meet:
+  \[
+  \bigwedge(\mathcal A\cup\mathcal B)
+  =(\bigwedge\mathcal A)\wedge(\bigwedge\mathcal B).
+  \]
+
+Trong dàn tập lũy thừa, các quy tắc này tương ứng với tính chất hợp và giao của tập hợp. Chẳng hạn, nếu \(\mathcal A\) là một họ các tập con thì join của họ là hợp của mọi thành viên; thêm một tập mới vào họ chỉ có thể làm hợp lớn hơn hoặc bằng theo quan hệ bao hàm.
+
+Không nên suy ra rằng mọi dàn đầy đủ đều phân phối. Tính đầy đủ bảo đảm mọi join và meet tồn tại; tính phân phối là một điều kiện đại số bổ sung và có thể đúng hoặc sai tùy dàn.
+
+## 12. Ứng dụng trong khoa học máy tính
+
+### 12.1. Phân tích dữ liệu trừu tượng
+
+Trong phân tích tĩnh, ta thường không chạy chương trình với mọi giá trị cụ thể. Thay vào đó, ta dùng một miền trừu tượng để mô tả thông tin như:
+
+- Giá trị có thể âm, bằng 0 hay dương.
+- Một biến có thể nhận những hằng số nào.
+- Một biểu thức có chắc chắn khác 0 hay không.
+- Một tập trạng thái có thể đạt được.
+
+Các thông tin trừu tượng thường được sắp theo mức độ thông tin. Một phần tử lớn hơn có thể biểu diễn một tập trạng thái cụ thể rộng hơn hoặc một mô tả kém chính xác hơn, tùy quy ước thứ tự. Join được dùng để hợp nhất thông tin từ nhiều nhánh điều khiển; meet có thể dùng để kết hợp các ràng buộc.
+
+Ví dụ, khi hai nhánh chương trình đi đến cùng một điểm:
+
+- Nhánh thứ nhất cho biết biến \(x\) thuộc miền \(\{1,2\}\).
+- Nhánh thứ hai cho biết \(x\) thuộc miền \(\{2,3\}\).
+
+Nếu miền trừu tượng được sắp theo quan hệ bao hàm của tập giá trị có thể, join là hợp:
+
+\[
+\{1,2\}\vee\{2,3\}=\{1,2,3\}.
+\]
+
+Phép hợp giữ lại mọi khả năng có thể xuất hiện ở một trong hai nhánh.
+
+### 12.2. Tính điểm cố định
+
+Một hàm \(F:L\rightarrow L\) có điểm cố định \(x\) nếu:
+
+\[
+F(x)=x.
+\]
+
+Định lý điểm cố định Knaster–Tarski phát biểu rằng mọi hàm đơn điệu trên một dàn đầy đủ đều có điểm cố định nhỏ nhất và lớn nhất. Ở đây, đơn điệu nghĩa là:
+
+\[
+x\le y\Rightarrow F(x)\le F(y).
+\]
+
+Kết quả này là nền tảng toán học cho nhiều phân tích luồng dữ liệu, ngữ nghĩa đệ quy và tính toán tập trạng thái ổn định.
+
+Trong thực hành, ta có thể bắt đầu từ phần tử đáy rồi lặp áp dụng \(F\) để tìm một điểm cố định nhỏ nhất khi có thêm điều kiện thích hợp, chẳng hạn tính liên tục Scott hoặc tính chất bảo đảm quá trình lặp đạt giới hạn theo miền đang xét. Không nên suy ra rằng mọi phép lặp đơn điệu trên mọi dàn đầy đủ đều phải ổn định sau hữu hạn bước.
+
+### 12.3. Hợp nhất thông tin
+
+Một hệ thống có thể nhận thông tin từ nhiều nguồn. Nếu thứ tự biểu diễn mức thông tin và join được định nghĩa phù hợp, join cho phép hợp nhất các kết quả mà không làm mất thông tin cần giữ. Dàn đầy đủ cung cấp một khuôn khổ để nói về việc hợp nhất cả một họ thông tin, kể cả họ vô hạn.
+
+Ví dụ, trong phân tích quyền truy cập, một trạng thái có thể mô tả tập quyền đã biết. Nếu hai nhánh cung cấp hai tập quyền, hợp của chúng biểu diễn tất cả quyền có thể xuất hiện ở ít nhất một nhánh. Với một bài toán cần quyền chung ở mọi nhánh, giao của các tập có thể là phép meet thích hợp. Việc chọn join hay meet phụ thuộc vào ý nghĩa của thứ tự và mục tiêu phân tích.
+
+## 13. Quy trình kiểm tra một poset có phải dàn đầy đủ
+
+Khi được cho một tập có thứ tự \((P,\le)\), có thể kiểm tra theo trình tự:
+
+1. **Xác minh thứ tự bộ phận:** kiểm tra phản xạ, phản đối xứng và bắc cầu.
+2. **Xác minh dàn:** với mọi cặp \(a,b\), tìm cận trên nhỏ nhất và cận dưới lớn nhất.
+3. **Xét tập con tùy ý:** kiểm tra có supremum và infimum cho mọi \(S\subseteq P\), không chỉ tập con hữu hạn.
+4. **Kiểm tra tập rỗng:** xác định phần tử đáy và đỉnh.
+5. **Dùng cấu trúc đặc biệt nếu có:** với tập lũy thừa, thử hợp và giao; với tập số, dùng tính đầy đủ của miền; với không gian con, dùng giao và không gian sinh.
+
+Với poset hữu hạn, chỉ cần kiểm tra các tập con hữu hạn và xác nhận có đáy, đỉnh; mọi dàn hữu hạn đều đầy đủ. Với poset vô hạn, cần lập luận riêng cho các họ vô hạn.
+
+## 14. Những lỗi thường gặp
+
+| Lỗi | Vì sao sai | Cách khắc phục |
 |---|---|---|
-| \(\varnothing\) | \(\varnothing\) | \(X\) |
-| \(\{\varnothing\}\) | \(\varnothing\) | \(\varnothing\) |
-| \(\{X\}\) | \(X\) | \(X\) |
-| \(\mathcal P(X)\) | \(X\) | \(\varnothing\) |
+| Chỉ kiểm tra join và meet của từng cặp rồi kết luận dàn đầy đủ | Chưa xét các tập con vô hạn | Kiểm tra supremum và infimum của mọi tập con |
+| Quên tập rỗng | Dàn đầy đủ phải có cả đáy và đỉnh | Dùng \(\bigvee\varnothing=\bot\), \(\bigwedge\varnothing=\top\) |
+| Nhầm supremum với phần tử lớn nhất | Supremum có thể không thuộc tập đang xét | Kiểm tra riêng điều kiện thuộc tập |
+| Cho rằng hợp của không gian con luôn là không gian con | Hợp có thể không đóng dưới phép cộng | Lấy không gian sinh của hợp để tạo join |
+| Cho rằng mọi dàn đầy đủ đều phân phối | Tính đầy đủ không kéo theo tính phân phối | Kiểm tra tính phân phối như điều kiện riêng |
+| Cho rằng mọi poset vô hạn đều không đầy đủ | Một poset vô hạn như \([0,1]\) vẫn là dàn đầy đủ | Xét cấu trúc và miền cụ thể |
+| Nghĩ lặp hàm đơn điệu luôn dừng sau hữu hạn bước | Dàn có thể chứa chuỗi tăng vô hạn | Phân biệt định lý điểm cố định với điều kiện hội tụ của thuật toán lặp |
 
-Họ rỗng \(\varnothing\) không có thành viên. Họ \(\{\varnothing\}\) có đúng một thành viên là tập rỗng. Sự khác biệt này làm thay đổi kết quả infimum khi \(X\ne\varnothing\).
+## 15. Bài tập tự kiểm tra
 
-## 7. Họ vô hạn: nơi tính đầy đủ có thêm sức mạnh
+**Câu 1.** Phát biểu định nghĩa dàn đầy đủ bằng supremum và infimum của mọi tập con.
 
-Xét \(\mathcal P(\mathbb N)\). Với họ các tập một phần tử:
+**Câu 2.** Trong \((\mathcal P(X),\subseteq)\), join và meet của một họ tập con là gì? Hai phép toán ứng xử thế nào với họ rỗng?
 
-\[
-\mathcal A=\{\{n\}\mid n\in\mathbb N\},
-\]
+**Câu 3.** Vì sao \([0,1]\) với thứ tự thông thường là dàn đầy đủ, còn \(\mathbb R\) với thứ tự thông thường không phải dàn đầy đủ theo định nghĩa có tính cả tập rỗng?
 
-ta có:
+**Câu 4.** Cho \(D_{18}\) là tập các ước dương của 18, sắp theo quan hệ chia hết. Tìm join và meet của \(\{2,3,6\}\), đồng thời xác định đáy và đỉnh.
 
-\[
-\bigvee\mathcal A=\mathbb N.
-\]
+**Câu 5.** Với các không gian con \(U,W\) của \(V\), meet và join là gì? Vì sao hợp \(U\cup W\) nói chung không phải join?
 
-Không có hợp của hữu hạn thành viên nào bằng \(\mathbb N\). Khả năng lấy join cho mọi cặp, dù cho phép lặp hữu hạn lần, chưa trực tiếp cung cấp phép lấy supremum của cả họ vô hạn.
+**Câu 6.** Phát biểu ngắn gọn định lý Knaster–Tarski và định nghĩa hàm đơn điệu trên một dàn.
 
-Với họ các đuôi:
+### Gợi ý đáp án
 
-\[
-T_n=\{k\in\mathbb N\mid k\ge n\},
-\]
+1. Poset \(L\) là dàn đầy đủ nếu mọi \(S\subseteq L\), kể cả \(S=\varnothing\), đều có \(\sup S\) và \(\inf S\) thuộc \(L\).
+2. Join là hợp, meet là giao. Hợp rỗng bằng \(\varnothing\), giao rỗng bằng \(X\).
+3. Mọi tập con của \([0,1]\) có supremum và infimum trong đoạn, với đáy 0 và đỉnh 1. \(\mathbb R\) không có phần tử nhỏ nhất/lớn nhất nên không có supremum/infimum của tập rỗng trong \(\mathbb R\).
+4. \(\gcd(2,3,6)=1\), \(\operatorname{lcm}(2,3,6)=6\). Đáy là 1, đỉnh là 18.
+5. Meet là \(U\cap W\), join là \(\operatorname{span}(U\cup W)\). Hợp có thể không đóng dưới phép cộng và nhân vô hướng nên chưa chắc là không gian con.
+6. Mọi hàm đơn điệu từ một dàn đầy đủ vào chính nó có điểm cố định nhỏ nhất và lớn nhất. Đơn điệu nghĩa là \(x\le y\Rightarrow F(x)\le F(y)\).
 
-mỗi \(T_n\) đều không rỗng, nhưng:
+## Kết luận
 
-\[
-\bigwedge_{n\in\mathbb N}T_n=\bigcap_{n\in\mathbb N}T_n=\varnothing.
-\]
-
-Thật vậy, với bất kỳ \(k\in\mathbb N\), tập \(T_{k+1}\) không chứa \(k\). Không có số tự nhiên nào nằm trong tất cả các đuôi.
-
-Các ví dụ này cho thấy không thể kiểm tra mọi tình huống vô hạn bằng cách chỉ nhìn một vài cặp phần tử.
-
-## 8. Dàn đầy đủ hữu hạn và một phản ví dụ vô hạn
-
-### 8.1. Mọi dàn hữu hạn không rỗng đều đầy đủ
-
-Trong một dàn hữu hạn \(L=\{x_1,\ldots,x_n\}\), có thể lần lượt lấy meet của toàn bộ phần tử để tìm đáy và join của toàn bộ phần tử để tìm đỉnh:
-
-\[
-\bot=x_1\wedge\cdots\wedge x_n,
-\qquad
-\top=x_1\vee\cdots\vee x_n.
-\]
-
-Mọi tập con không rỗng của \(L\) đều hữu hạn, nên supremum và infimum thu được bằng cách lặp phép join và meet hai ngôi. Tập rỗng đã có đáy và đỉnh làm cận đúng. Vì vậy \(L\) đầy đủ.
-
-Tính kết hợp của join và meet trong dàn bảo đảm kết quả không phụ thuộc cách đặt ngoặc.
-
-**Hữu hạn một mình chưa đủ:** một thứ tự hữu hạn có hai phần tử không có cận trên chung thì chưa phải dàn, và do đó chưa thể là dàn đầy đủ.
-
-### 8.2. Một dàn vô hạn có thể không đầy đủ
-
-Xét:
-
-\[
-\operatorname{Fin}(\mathbb N)=\{S\subseteq\mathbb N\mid S\text{ hữu hạn}\},
-\]
-
-với thứ tự bao hàm.
-
-Với mọi cặp tập hữu hạn \(A,B\), cả \(A\cup B\) và \(A\cap B\) vẫn hữu hạn. Vì vậy đây là một dàn.
-
-Tuy nhiên, họ \(\{\{n\}\mid n\in\mathbb N\}\) không có cận trên trong \(\operatorname{Fin}(\mathbb N)\): một cận trên phải chứa mọi số tự nhiên, nên không thể hữu hạn. Dàn này không đầy đủ.
-
-Nó còn không có đỉnh, vì với mọi tập hữu hạn luôn có thể thêm một số tự nhiên mới.
-
-## 9. Các họ tập đóng: infimum là giao, supremum là hợp rồi đóng
-
-Không phải miền dữ liệu nào cũng cho phép mọi tập con của \(X\). Ta có thể chỉ chấp nhận các tập thỏa một hệ ràng buộc.
-
-Cho \(\mathcal F\subseteq\mathcal P(X)\), giả sử:
-
-1. \(X\in\mathcal F\).
-2. Giao của mọi họ thành viên của \(\mathcal F\) vẫn thuộc \(\mathcal F\).
-
-Khi nói “mọi họ” bao gồm họ rỗng, điều kiện thứ hai đã bao hàm điều kiện thứ nhất, vì giao rỗng là \(X\). Việc ghi riêng \(X\in\mathcal F\) làm rõ rằng luôn có ít nhất một tập được chấp nhận.
-
-Một họ như vậy gọi là **hệ đóng** theo phép giao. Với \(S\subseteq X\), định nghĩa bao đóng:
-
-\[
-\operatorname{cl}(S)
-=
-\bigcap\{F\in\mathcal F\mid S\subseteq F\}.
-\]
-
-Tập các \(F\) trong công thức không rỗng, vì luôn chứa \(X\). Bao đóng là tập nhỏ nhất thuộc \(\mathcal F\) chứa \(S\).
-
-Với thứ tự bao hàm trên \(\mathcal F\), ta có một dàn đầy đủ:
-
-\[
-\boxed{\bigwedge_{\mathcal F}\mathcal A=\bigcap\mathcal A},
-\]
-
-\[
-\boxed{\bigvee_{\mathcal F}\mathcal A
-=\operatorname{cl}\left(\bigcup\mathcal A\right)}.
-\]
-
-Phép giao dùng trực tiếp được vì kết quả vẫn thuộc \(\mathcal F\). Hợp thông thường có thể vi phạm ràng buộc, nên cần đóng.
-
-### 9.1. Chứng minh công thức join
-
-Đặt \(J=\operatorname{cl}(\bigcup\mathcal A)\).
-
-- Mỗi \(A\in\mathcal A\) nằm trong \(\bigcup\mathcal A\), nên nằm trong \(J\). Do đó \(J\) là một cận trên thuộc \(\mathcal F\).
-- Nếu \(U\in\mathcal F\) là cận trên của \(\mathcal A\), thì \(\bigcup\mathcal A\subseteq U\). Vì \(J\) là tập đóng nhỏ nhất chứa hợp đó, suy ra \(J\subseteq U\).
-
-Vậy \(J\) là cận trên nhỏ nhất trong đúng không gian \(\mathcal F\).
-
-### 9.2. Đáy không nhất thiết là tập rỗng
-
-Trong dàn này:
-
-\[
-\top=X,\qquad
-\bot=\operatorname{cl}(\varnothing)=\bigcap_{F\in\mathcal F}F.
-\]
-
-Nếu mọi tập được chấp nhận đều phải chứa một tập cố định \(K\), tức:
-
-\[
-\mathcal F=\{S\subseteq X\mid K\subseteq S\},
-\]
-
-thì \(\bot=K\). Do đó, dù các phần tử của dàn là những tập hợp, đáy vẫn có thể khác \(\varnothing\).
-
-## 10. Ví dụ hệ đóng bằng quy tắc suy diễn
-
-Cho \(X=\{a,b,c\}\), và chỉ chấp nhận các tập thỏa quy tắc:
-
-\[
-\{a,b\}\subseteq S\quad\Longrightarrow\quad c\in S.
-\]
-
-Hiểu đơn giản: có đồng thời hai thuộc tính \(a,b\) thì phải có thuộc tính \(c\).
-
-Họ được chấp nhận là:
-
-\[
-\mathcal F=
-\{\varnothing,\{a\},\{b\},\{c\},\{a,c\},\{b,c\},\{a,b,c\}\}.
-\]
-
-Tập duy nhất trong \(\mathcal P(X)\) bị loại là \(\{a,b\}\).
-
-### 10.1. Vì sao giao bảo toàn quy tắc?
-
-Nếu giao của một họ các tập đóng chứa cả \(a\) và \(b\), thì mỗi tập thành viên đều chứa cả hai. Mỗi tập đó phải chứa \(c\), nên giao cũng chứa \(c\).
-
-Đối với họ rỗng, giao là \(X\), và \(X\) cũng thỏa quy tắc. Do đó \(\mathcal F\) là hệ đóng.
-
-### 10.2. Hợp hai tập đóng chưa chắc đóng
-
-Hai tập \(A=\{a\}\) và \(B=\{b\}\) đều thuộc \(\mathcal F\). Nhưng:
-
-\[
-A\cup B=\{a,b\}\notin\mathcal F.
-\]
-
-Join trong dàn \(\mathcal F\) là:
-
-\[
-A\vee_{\mathcal F}B
-=\operatorname{cl}(\{a,b\})
-=\{a,b,c\}.
-\]
-
-Meet vẫn là:
-
-\[
-A\wedge_{\mathcal F}B=A\cap B=\varnothing.
-\]
-
-Cùng một cặp tập nhưng thay không gian từ \(\mathcal P(X)\) sang \(\mathcal F\) đã làm thay đổi supremum. Đây là lý do phải ghi rõ miền dữ liệu khi định nghĩa phép gộp trong một chương trình.
-
-### 10.3. Tính bao đóng trên một tập hữu hạn
-
-Với nhiều quy tắc dạng “nếu có đủ tiền đề thì thêm kết luận”, có thể tính bao đóng bằng cách lặp đến khi không còn thêm phần tử:
-
-```text
-function closure(X, rules, initial):
-    require initial is a subset of X
-    require all rule symbols belong to X
-
-    result = copy(initial)
-    repeat:
-        changed = false
-        for each rule (premises -> conclusion) in rules:
-            if premises is a subset of result:
-                if conclusion is not in result:
-                    add conclusion to result
-                    changed = true
-    until changed == false
-    return result
-```
-
-Nếu \(X\) hữu hạn, thuật toán kết thúc vì chỉ thêm phần tử, không xóa phần tử, và chỉ có tối đa \(|X|\) phần tử để thêm.
-
-Kết quả là tập đóng nhỏ nhất chứa đầu vào:
-
-- Khi dừng, mọi quy tắc đều được thỏa mãn.
-- Mọi tập đóng chứa đầu vào đều phải chứa từng phần tử được thêm ở mỗi bước. Điều này chứng minh bằng quy nạp theo số lần thêm.
-
-Như vậy, thuật toán không chỉ tìm được một tập thỏa ràng buộc; nó tìm đúng bao đóng, tức phần bổ sung nhỏ nhất cần cho phép join.
-
-## 11. Dàn đầy đủ của các quan hệ tương đương
-
-Cho tập \(X\). Một quan hệ tương đương trên \(X\) là một tập con của \(X\times X\) có tính phản xạ, đối xứng và bắc cầu. Xét họ:
-
-\[
-\operatorname{Eq}(X)=\{R\subseteq X\times X\mid R\text{ là quan hệ tương đương}\},
-\]
-
-với thứ tự bao hàm giữa các quan hệ.
-
-Giao của mọi họ quan hệ tương đương vẫn là quan hệ tương đương:
-
-- Mỗi quan hệ đều chứa mọi cặp \((x,x)\), nên giao có tính phản xạ.
-- Nếu một cặp nằm trong mọi quan hệ thì cặp đảo cũng nằm trong mọi quan hệ.
-- Nếu \((x,y)\) và \((y,z)\) cùng nằm trong giao, thì trong từng quan hệ có \((x,z)\), nên cặp đó nằm trong giao.
-
-Với họ rỗng, giao là \(X\times X\), cũng là quan hệ tương đương. Do đó đây là một hệ đóng trong \(\mathcal P(X\times X)\), và là một dàn đầy đủ.
-
-Các phép toán là:
-
-\[
-\bigwedge\mathcal R=\bigcap\mathcal R,
-\]
-
-\[
-\bigvee\mathcal R
-=\text{quan hệ tương đương nhỏ nhất chứa }\bigcup\mathcal R.
-\]
-
-Đáy là quan hệ bằng nhau:
-
-\[
-\Delta_X=\{(x,x)\mid x\in X\},
-\]
-
-còn đỉnh là \(X\times X\). Khi \(X\ne\varnothing\), đáy không phải quan hệ rỗng.
-
-### Ví dụ gộp các lớp tương đương
-
-Cho \(X=\{1,2,3\}\):
-
-- Quan hệ \(R\) có các lớp \(\{1,2\}\), \(\{3\}\).
-- Quan hệ \(S\) có các lớp \(\{1\}\), \(\{2,3\}\).
-
-Hợp \(R\cup S\) chứa \((1,2)\) và \((2,3)\), nhưng không chứa \((1,3)\), nên chưa bắc cầu. Join phải thêm các cặp cần thiết để tạo một lớp chung \(\{1,2,3\}\). Vì vậy:
-
-\[
-R\vee S=X\times X.
-\]
-
-Meet là:
-
-\[
-R\wedge S=R\cap S=\Delta_X.
-\]
-
-Đây là mô hình tự nhiên cho việc gộp các yêu cầu “hai đối tượng phải thuộc cùng một nhóm”: phải tính cả các hệ quả bắc cầu, không thể chỉ hợp các cặp đã nêu.
-
-## 12. Dàn đầy đủ của các tập đóng xuống
-
-Cho một tập có thứ tự bộ phận \((P,\preceq)\). Một tập \(D\subseteq P\) gọi là **đóng xuống** nếu:
-
-\[
-x\in D\text{ và }y\preceq x\quad\Longrightarrow\quad y\in D.
-\]
-
-Ký hiệu họ tất cả các tập đóng xuống là \(\mathcal D(P)\), sắp theo bao hàm.
-
-Hợp tùy ý của các tập đóng xuống vẫn đóng xuống: nếu \(x\) thuộc hợp, nó thuộc một tập thành viên; mọi \(y\preceq x\) thuộc chính tập đó, nên thuộc hợp.
-
-Giao tùy ý cũng đóng xuống: nếu \(x\) thuộc tất cả các tập, thì mọi \(y\preceq x\) cũng thuộc tất cả các tập.
-
-Do đó \(\mathcal D(P)\) là dàn đầy đủ, với:
-
-\[
-\bigvee\mathcal A=\bigcup\mathcal A,\qquad
-\bigwedge\mathcal A=\bigcap\mathcal A,
-\qquad
-\bot=\varnothing,\quad\top=P.
-\]
-
-Ví dụ, nếu \(y\preceq x\) nghĩa là tác vụ \(y\) là điều kiện tiên quyết của tác vụ \(x\), thì một tập tác vụ đã hoàn thành hợp lệ cần đóng xuống. Gộp hai tập hoàn thành hợp lệ bằng hợp vẫn bảo toàn điều kiện có đủ tiền đề.
-
-Các tập đóng xuống không bị yêu cầu có phần tử lớn nhất hay có tính định hướng. Không nên tự bổ sung các điều kiện đó khi sử dụng kết quả trên.
-
-## 13. Tính đầy đủ không đồng nghĩa tính phân phối
-
-Trong tập lũy thừa, phép hợp và giao có tính phân phối. Tuy nhiên, không được kết luận mọi dàn đầy đủ đều phân phối.
-
-Xét dàn gồm năm phần tử:
-
-\[
-L=\{\bot,p,q,r,\top\},
-\]
-
-trong đó \(p,q,r\) đôi một không so sánh được, mỗi phần tử đều nằm trên \(\bot\) và dưới \(\top\).
-
-Với hai phần tử khác nhau trong \(\{p,q,r\}\), join là \(\top\), meet là \(\bot\). Đây là dàn hữu hạn nên đầy đủ. Nhưng:
-
-\[
-p\wedge(q\vee r)=p\wedge\top=p,
-\]
-
-trong khi:
-
-\[
-(p\wedge q)\vee(p\wedge r)=\bot\vee\bot=\bot.
-\]
-
-Vì \(p\ne\bot\), luật phân phối thất bại.
-
-Một phép biến đổi dùng luật của tập hợp chỉ hợp lệ khi cấu trúc cụ thể thực sự có luật đó. Tính đầy đủ chỉ bảo đảm các cận đúng tồn tại.
-
-## 14. Ý nghĩa trong phân tích chương trình
-
-Giả sử \(States\) là tập các trạng thái cụ thể có thể có của chương trình. Miền:
-
-\[
-(\mathcal P(States),\subseteq)
-\]
-
-là dàn đầy đủ.
-
-Một phần tử \(S\subseteq States\) mô tả các trạng thái có thể xảy ra tại một vị trí trong chương trình. Khi nhiều nhánh đi vào cùng một điểm, kết quả nhỏ nhất chứa mọi khả năng là:
-
-\[
-\bigvee_i S_i=\bigcup_i S_i.
-\]
-
-Nếu chỉ xét các tập trạng thái biểu diễn được bằng một hệ ràng buộc và hệ đó tạo thành một hệ đóng \(\mathcal F\), phép gộp trở thành:
-
-\[
-\bigvee_{\mathcal F,i}S_i
-=\operatorname{cl}\left(\bigcup_i S_i\right).
-\]
-
-Bao đóng có thể thêm trạng thái so với hợp ban đầu. Ý nghĩa là miền biểu diễn đã buộc phải xấp xỉ kết quả bằng tập được chấp nhận nhỏ nhất chứa toàn bộ khả năng đầu vào.
-
-Cũng cần xác định chiều thứ tự. Nếu dùng bao hàm ngược để diễn tả lượng thông tin, join và meet đổi vai trò. Trong thứ tự bao hàm ngược trên \(\mathcal P(States)\):
-
-\[
-\bigvee\mathcal A=\bigcap\mathcal A,
-\qquad
-\bigwedge\mathcal A=\bigcup\mathcal A,
-\]
-
-đồng thời đáy là \(States\), đỉnh là \(\varnothing\).
-
-Một cấu trúc có thể vẫn đầy đủ sau khi đảo thứ tự, nhưng ý nghĩa của các phép toán và các phần tử biên phải được diễn giải lại cho đúng mô hình.
-
-## 15. Quy trình chứng minh một cấu trúc là dàn đầy đủ
-
-Khi gặp một miền dữ liệu mới, có thể dùng năm bước sau:
-
-1. **Nêu không gian và thứ tự.** Phần tử là số, tập, quan hệ hay cấu trúc nào? So sánh bằng \(\le\), \(\subseteq\), bao hàm ngược hay quan hệ khác?
-2. **Lấy một tập con tùy ý.** Không chỉ xét một cặp hoặc một ví dụ hữu hạn thuận tiện.
-3. **Đề xuất công thức cận đúng.** Với tập hợp thường là hợp/giao; với hệ đóng có thể là bao đóng của hợp.
-4. **Chứng minh tính chất phổ quát.** Ứng viên phải là một cận, rồi phải nhỏ nhất hoặc lớn nhất trong tất cả các cận thuộc miền.
-5. **Kiểm tra họ rỗng và họ vô hạn.** Ghi rõ đáy, đỉnh và việc ứng viên có nằm trong miền hay không.
-
-Chỉ chứng minh “kết quả bao gồm mọi đầu vào” mới xác nhận một cận trên. Để có supremum, phải chứng minh không có cận trên nào trong miền nằm chặt dưới kết quả theo thứ tự đang dùng.
-
-## 16. Bài tập tự luyện có hướng dẫn
-
-### Bài 1: Tập lũy thừa hữu hạn
-
-Cho \(X=\{1,2,3,4\}\) và:
-
-\[
-\mathcal A=\{\{1,2\},\{2,3\},\{2,4\}\}.
-\]
-
-Tìm join, meet, đáy và đỉnh trong \(\mathcal P(X)\).
-
-**Hướng dẫn:**
-
-\[
-\bigvee\mathcal A=X,\qquad\bigwedge\mathcal A=\{2\},
-\qquad\bot=\varnothing,\quad\top=X.
-\]
-
-### Bài 2: Họ rỗng khác họ chứa tập rỗng
-
-Với \(X=\{a,b\}\), so sánh \(\bigwedge\varnothing\) và \(\bigwedge\{\varnothing\}\).
-
-**Hướng dẫn:** Trong \(\mathcal P(X)\), giá trị thứ nhất là \(X\); giá trị thứ hai là \(\varnothing\). Một giá trị dùng giao của không tập nào, giá trị kia dùng giao của đúng một tập.
-
-### Bài 3: Đáy của một miền có phần bắt buộc
-
-Cho \(X=\{a,b,c\}\), \(K=\{a\}\), và:
-
-\[
-\mathcal F=\{S\subseteq X\mid K\subseteq S\}.
-\]
-
-Chứng minh \(\mathcal F\) đầy đủ và xác định \(\bigvee_{\mathcal F}\varnothing\).
-
-**Hướng dẫn:** Mọi giao của các tập chứa \(K\) vẫn chứa \(K\), kể cả giao rỗng là \(X\). Đây là hệ đóng; đáy là \(K\), nên join của họ rỗng bằng \(\{a\}\). Đối với họ không rỗng, hợp thông thường đã chứa \(K\); đối với họ rỗng, phải áp dụng bao đóng để bổ sung \(K\).
-
-### Bài 4: Join không phải hợp trực tiếp
-
-Trong hệ quy tắc \(\{a,b\}\Rightarrow c\) ở mục 10, hãy tính join và meet của \(\{a\}\) với \(\{b\}\).
-
-**Hướng dẫn:** Join là \(\{a,b,c\}\), meet là \(\varnothing\). Tập \(\{a,b\}\) không được phép là kết quả vì không thuộc dàn đang xét.
-
-### Bài 5: Số thực có phải dàn đầy đủ không?
-
-Xét \((\mathbb R,\le)\). Mọi cặp số thực có join là maximum và meet là minimum. Cấu trúc này có đầy đủ không?
-
-**Hướng dẫn:** Không. Tập \(\mathbb R\) không có cận trên là số thực, nên không có supremum trong chính \(\mathbb R\). Tập rỗng cũng thiếu cả hai cận đúng. Tính chất “mọi tập không rỗng bị chặn trên có supremum” của số thực yếu hơn yêu cầu của dàn đầy đủ. Ngược lại, đoạn \([0,1]\) với thứ tự thông thường là dàn đầy đủ: các tập con không rỗng có cận đúng trong đoạn, và họ rỗng có supremum \(0\), infimum \(1\).
-
-### Bài 6: Gộp quan hệ tương đương
-
-Trên \(X=\{a,b,c,d\}\), quan hệ \(R\) có các lớp \(\{a,b\}\), \(\{c\}\), \(\{d\}\); quan hệ \(S\) có các lớp \(\{a\}\), \(\{b,c\}\), \(\{d\}\). Join của chúng có các lớp nào?
-
-**Hướng dẫn:** Join có hai lớp \(\{a,b,c\}\), \(\{d\}\). Các yêu cầu \(a\sim b\) và \(b\sim c\) buộc \(a\sim c\). Không yêu cầu nào buộc \(d\) ghép với nhóm kia, nên tính nhỏ nhất giữ \(d\) thành một lớp riêng.
-
-Khả năng nhận ra đúng không gian, chiều thứ tự và phép đóng cần thiết giúp biến các thao tác trên tập hợp thành lập luận chính xác về mô hình dữ liệu. Đó là cơ sở để thiết kế các phép gộp, kiểm tra bất biến và chứng minh các kết quả phân tích trong khoa học máy tính.
+Dàn đầy đủ là poset trong đó mọi tập con đều có cận trên nhỏ nhất và cận dưới lớn nhất. Hai phép toán tổng quát là join \(\bigvee\) và meet \(\bigwedge\); với tập rỗng, chúng lần lượt cho phần tử đáy và phần tử đỉnh. Dàn tập lũy thừa dùng hợp và giao, dàn các ước dùng lcm và gcd, còn dàn không gian con dùng không gian sinh của hợp và giao. Cấu trúc này cung cấp ngôn ngữ toán học để hợp nhất thông tin, phân tích trạng thái và nghiên cứu điểm cố định trong khoa học máy tính.

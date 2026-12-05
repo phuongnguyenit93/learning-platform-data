@@ -108,9 +108,9 @@ public interface Specification<T> {
 
 Ba tham số quan trọng:
 
-- **Root<T> root**: entity gốc trong FROM; dùng để truy cập thuộc tính entity.
-- **CriteriaQuery<?> query**: query đang được xây dựng; có thể dùng để đặt distinct hoặc tạo subquery.
-- **CriteriaBuilder cb**: tạo điều kiện như equal, like, greaterThan, between, and, or và not.
+- **`Root<T> root`**: entity gốc trong FROM; dùng để truy cập thuộc tính entity.
+- **`CriteriaQuery<?> query`**: query đang được xây dựng; có thể dùng để đặt distinct hoặc tạo subquery.
+- **`CriteriaBuilder cb`**: tạo điều kiện như equal, like, greaterThan, between, and, or và not.
 
 Ví dụ lọc theo trạng thái:
 

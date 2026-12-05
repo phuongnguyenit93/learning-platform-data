@@ -195,7 +195,7 @@ Nhược điểm:
 
 Có thể cấu hình schema trên connection khi lấy connection, ví dụ qua Connection.setSchema(schemaName) nếu driver/database hỗ trợ. Một số hệ quản trị có cơ chế riêng như search_path.
 
-Phải bảo đảm schema name được lấy từ registry tenant đáng tin cậy và ánh xạ từ tenant ID đã xác thực. Không nối chuỗi trực tiếp một header client vào SQL như SET search_path TO <giá trị client>.
+Phải bảo đảm schema name được lấy từ registry tenant đáng tin cậy và ánh xạ từ tenant ID đã xác thực. Không nối chuỗi trực tiếp một header client vào SQL như `SET search_path TO <giá trị client>`.
 
 Connection pool tái sử dụng connection. Vì vậy, schema được thiết lập cho một request phải được reset về trạng thái an toàn khi connection trả về pool hoặc được thiết lập lại chắc chắn mỗi lần mượn connection. Nếu connection của tenant A được tái sử dụng cho tenant B mà schema cũ còn sót, dữ liệu có thể bị truy cập nhầm.
 

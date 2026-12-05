@@ -1,455 +1,573 @@
 # Giới hạn tạo mảng kiểu tham số hóa
 
-## 1. Vì sao new String[] được nhưng new List<String>[] không được?
+**Generics** được đưa vào Java 5 và vẫn là nền tảng của Java hiện đại. Một quy tắc thường gây bất ngờ là Java cho phép tạo `String[]`, `Integer[]` hoặc `List<?>[]`, nhưng **không cho tạo trực tiếp** `List<String>[]` bằng biểu thức `new List<String>[n]`. Tương tự, trong lớp hay phương thức generic, không được viết `new T[n]`.
 
-Mảng và generic bảo vệ kiểu theo hai cơ chế khác nhau:
+Quy tắc này bắt nguồn từ sự khác biệt giữa **mảng** và **generics**: mảng biết kiểu thành phần khi chạy và kiểm tra phép gán phần tử; còn đối số kiểu generic thường bị xóa bởi **type erasure**. Nếu cho phép tạo tùy ý mảng có thành phần là một kiểu tham số hóa cụ thể, việc kiểm tra của mảng tại runtime sẽ không bảo đảm được hợp đồng generic mà trình biên dịch đã đặt ra.
 
-- **Mảng** giữ kiểu thành phần tại lúc chạy. Một đối tượng `String[]` biết nó là mảng của `String`.
-- **Generic** kiểm tra đối số kiểu chủ yếu tại lúc biên dịch. Sau xóa kiểu, `List<String>` và `List<Integer>` không trở thành hai lớp `List` runtime riêng.
+Bài học này giải thích nguyên nhân, các khai báo hợp lệ, những lỗi có thể gặp, và những cách thiết kế vẫn được khuyến nghị hiện nay. Những API xuất hiện sau Java 5 được ghi rõ thời điểm bổ sung.
 
-Vì vậy, Java cho phép:
+## 1. Hiện tượng: khai báo được nhưng không tạo trực tiếp được
 
-```java
-String[] names = new String[3];
-```
-
-Nhưng không cho phép tạo trực tiếp:
+Xét một chương trình muốn chứa nhiều danh sách chuỗi:
 
 ```java
-// List<String>[] groups = new List<String>[3]; // Loi: generic array creation
-```
+import java.util.List;
 
-Trong một lớp generic, cũng không được viết:
+class Example {
+    List<String>[] groups; // Khai báo biến/trường: hợp lệ
 
-```java
-class Buffer<T> {
-    // T[] values = new T[3]; // Loi: generic array creation
-}
-```
-
-Các dòng bị chú thích là những biểu thức cố ý không hợp lệ. Giới hạn này vẫn tồn tại trong Java hiện nay; nó không phải một quy tắc chỉ liên quan tới phiên bản Java cũ.
-
-Bài tập trung vào việc **tạo đối tượng mảng**, lý do bị giới hạn và các lựa chọn có thể dùng trong mã Java 17 trở lên.
-
-## 2. Kiểu có thể biểu diễn đầy đủ lúc chạy: reifiable type
-
-Một kiểu **có thể biểu diễn đầy đủ lúc chạy (reifiable type)** còn đủ thông tin cần thiết trong runtime để xác định kiểu đó theo các quy tắc của Java.
-
-Các ví dụ quan trọng:
-
-| Kiểu | Có tính reifiable? | Hệ quả đối với tạo mảng |
-| --- | --- | --- |
-| `String` | Có | Tạo được `new String[n]` |
-| `Integer` | Có | Tạo được `new Integer[n]` |
-| `int` | Có | Tạo được `new int[n]` |
-| `List<String>` | Không | Không tạo trực tiếp `new List<String>[n]` |
-| `T` là tham số kiểu | Không | Không tạo trực tiếp `new T[n]` |
-| `List<?>` | Có | Tạo được `new List<?>[n]` |
-| `List<? extends Number>` | Không | Không tạo trực tiếp mảng có kiểu thành phần này |
-
-Đối với kiểu generic có đối số kiểu, trường hợp tất cả đối số là wildcard không giới hạn như `List<?>` đáp ứng quy tắc reifiable. Việc “có dấu `?`” nói chung không đủ: giới hạn cụ thể như `? extends Number` không còn là trường hợp đó.
-
-Theo [JLS: Array Creation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.10.1), kiểu thành phần dùng để tạo mảng phải đáp ứng điều kiện reifiable liên quan. Khái niệm này được định nghĩa trong [JLS: Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7).
-
-Không nên diễn giải thành “generic không bao giờ đi cùng mảng”. Cần xét chính xác kiểu nào được khai báo và kiểu nào đang được dùng trong biểu thức `new`.
-
-## 3. Tại sao mảng cần biết kiểu thành phần?
-
-Mảng kiểu tham chiếu có tính **hiệp biến (covariance)**. Nếu `String` là kiểu con của `Object`, thì `String[]` có thể được gán cho `Object[]`.
-
-Đoạn minh họa sau biên dịch được:
-
-```java
-Object[] values = new String[1];
-// values[0] = 123; // Neu chay: ArrayStoreException
-```
-
-Kiểu tĩnh của `values` là `Object[]` nên trình biên dịch cho phép một phép gán `Integer` qua tham chiếu đó. Nhưng đối tượng mảng thực tế vẫn là `String[]`.
-
-Khi thực hiện phép ghi, runtime phát hiện `Integer` không phù hợp với kiểu thành phần `String` và ném `ArrayStoreException`.
-
-Dòng thời gian:
-
-```text
-Bien Object[] tham chieu doi tuong String[]
-        |
-        | ghi mot Integer
-        v
-Kiem tra kieu thanh phan runtime: String
-        |
-        v
-Tu choi bang ArrayStoreException
-```
-
-Việc kiểm tra này là một phần cơ chế an toàn kiểu của mảng. Nó cần kiểu thành phần thực sự có thể được kiểm tra lúc chạy.
-
-## 4. Điều gì sẽ sai nếu được tạo List<String>[]?
-
-Xét chuỗi thao tác **giả định** sau. Mã không biên dịch ngay ở dòng tạo mảng:
-
-```java
-// Minh hoa gia dinh; Java khong cho phep dong new nay.
-List<String>[] textGroups = new List<String>[1];
-Object[] alias = textGroups;
-alias[0] = List.of(123);
-String text = textGroups[0].get(0);
-```
-
-Nếu tạo được mảng như vậy:
-
-1. Theo quan hệ kiểu của mảng, nó có thể được nhìn qua `Object[]`.
-2. Đối tượng `List.of(123)` là một danh sách số nguyên.
-3. Runtime có thể nhận biết nó là một `List`, nhưng không có một kiểu lớp runtime riêng `List<String>` để dùng cho kiểm tra ghi mảng.
-4. Một danh sách số nguyên có thể lọt vào vị trí mà người dùng `textGroups` tin là `List<String>`.
-5. Khi lấy phần tử như `String`, phép kiểm tra ép kiểu có thể thất bại.
-
-Tình trạng một biến có kiểu tham số hóa tham chiếu tới dữ liệu không phù hợp với hợp đồng kiểu của nó liên quan tới **ô nhiễm vùng nhớ kiểu (heap pollution)**.
-
-Java chặn biểu thức tạo mảng không reifiable để ngăn lỗ hổng này trong cách sử dụng thông thường được kiểm tra đầy đủ.
-
-Điểm khác với `String[]`: runtime có thể phân biệt một `String` với `Integer`, nhưng không thể chỉ dựa trên lớp `List` để chứng minh toàn bộ danh sách chứa `String`.
-
-## 5. Khai báo kiểu mảng và tạo mảng là hai việc khác nhau
-
-Các khai báo dưới đây hợp lệ:
-
-```java
-class Container<T> {
-    T[] values;
-    List<String>[] groups;
-}
-```
-
-Đây là đoạn khai báo minh họa, cần import `java.util.List`. Các trường chưa được cấp đối tượng mảng mới.
-
-Giới hạn không phải là “cấm viết `T[]` hoặc `List<String>[]` ở mọi nơi”. Nó nằm ở biểu thức tạo mảng như `new T[n]` hoặc `new List<String>[n]`.
-
-Một phương thức generic có thể nhận mảng đã được tạo với kiểu cụ thể ở bên gọi:
-
-```java
-static <T> T first(T[] values) {
-    return values[0];
-}
-```
-
-Ví dụ sử dụng trong một phương thức:
-
-```java
-String[] words = {"alpha", "beta"};
-String firstWord = first(words);
-```
-
-Trong trường hợp này, đối tượng mảng được tạo với kiểu thành phần cụ thể `String`. Phương thức generic chỉ nhận và đọc nó.
-
-Hợp đồng của `first` vẫn cần nêu điều kiện mảng khác `null` và có ít nhất một phần tử; generic không tự bảo đảm kích thước.
-
-Ngay cả `T extends Number` cũng không cho phép `new T[n]`. Biết `T` thuộc họ `Number` không có nghĩa biết `T` cụ thể là `Integer`, `Double` hay một kiểu khác.
-
-## 6. Trường hợp hợp lệ: mảng List<?>[]
-
-Có thể tạo:
-
-```java
-List<?>[] groups = new List<?>[2];
-groups[0] = List.of("text");
-groups[1] = List.of(7);
-```
-
-Tại mỗi vị trí, `List<?>` chỉ cam kết đó là một danh sách có kiểu phần tử chưa biết. Việc một vị trí chứa `List<String>` và vị trí khác chứa `List<Integer>` không vi phạm hợp đồng.
-
-Khi đọc:
-
-```java
-Object first = groups[0].get(0);
-// String text = groups[0].get(0); // Khong bien dich neu khong kiem tra them
-```
-
-Nó không phải một cách tạo `List<String>[]` được bảo đảm an toàn. Đổi kết quả thành kiểu mảng mạnh hơn bằng một phép ép kiểu không được kiểm tra sẽ đưa trở lại điều cần chứng minh.
-
-Tính reifiable ở đây cũng không cho phép ghi mọi đối tượng vào mảng. Đối tượng mảng vẫn có kiểu thành phần runtime là `List`; nếu nhìn qua `Object[]` rồi ghi một chuỗi trực tiếp vào vị trí mảng, runtime sẽ từ chối vì chuỗi không phải `List`.
-
-### Đừng biến wildcard thành một bước trung gian để ép kiểu
-
-Không nên coi “tạo `List<?>[]` rồi ép thành `List<String>[]`” là tương đương với việc tạo một mảng runtime có thể kiểm tra danh sách chuỗi. Runtime vẫn chỉ biết kiểu thành phần là `List`.
-
-Nếu cần bảo đảm mọi nhóm có phần tử `String`, cấu trúc như `List<List<String>>` thường phù hợp hơn.
-
-## 7. Cách thay thế thứ nhất: dùng List thay vì mảng generic
-
-Nếu không bị một API yêu cầu mảng, hãy cân nhắc:
-
-```java
-List<List<String>> rows = new ArrayList<>();
-rows.add(List.of("An", "Binh"));
-rows.add(List.of("Chi"));
-```
-
-Trình biên dịch kiểm tra phần tử ngoài là `List<String>`. Thêm một `List<Integer>` vào `rows` không được chấp nhận trong cách sử dụng generic thông thường.
-
-Ưu điểm:
-
-- Không cần tạo mảng có kiểu thành phần không reifiable.
-- Giữ quan hệ kiểu giữa các tầng.
-- Không cần phép ép kiểu không được kiểm tra.
-- Dễ tăng giảm số nhóm.
-
-Đây không phải khẳng định rằng mọi mảng phải đổi sang `List`. Mảng vẫn hữu ích khi API yêu cầu mảng, cần kích thước cố định hoặc cần làm việc trực tiếp với mảng nguyên thủy. Hãy chọn theo yêu cầu dữ liệu.
-
-## 8. Cách thay thế thứ hai: để bên gọi cung cấp cách tạo mảng
-
-Khi đã có tập hợp phần tử, dùng một hàm tạo mảng có kiểu thành phần cụ thể:
-
-```java
-List<String> words = List.of("alpha", "beta");
-String[] result = words.toArray(String[]::new);
-```
-
-`String[]::new` biết cách tạo đối tượng `String[]`. Kiểu thành phần cụ thể được cung cấp bởi biểu thức của bên gọi, thay vì yêu cầu phương thức generic tự tạo `new T[n]`.
-
-Một phương thức tiện ích có thể nhận `IntFunction<T[]>`:
-
-```java
-static <T> T[] copyToArray(
-        List<T> source,
-        IntFunction<T[]> arrayFactory) {
-    return source.toArray(arrayFactory);
-}
-```
-
-Đây là khai báo minh họa trong lớp có import `List` và `IntFunction`. `IntFunction` nhận độ dài kiểu `int` và tạo mảng. Bản đầy đủ có trong chương trình bên dưới.
-
-Không viết hàm tạo với giả định nó chỉ được gọi đúng một lần hoặc luôn nhận đúng `source.size()`; hãy cung cấp một hàm tạo mảng thông thường theo hợp đồng `toArray`.
-
-### Không ép kết quả toArray() không đối số thành String[]
-
-```java
-List<String> words = List.of("alpha", "beta");
-// String[] wrong = (String[]) words.toArray(); // ClassCastException
-```
-
-`toArray()` không đối số tạo `Object[]`. Một `Object[]` đang chứa các chuỗi không vì thế trở thành đối tượng `String[]`.
-
-### Hàm tạo sai kiểu vẫn có thể gây lỗi lúc chạy
-
-API `Collection.toArray(IntFunction<T[]>)` có tham số kiểu của riêng phương thức. Vì vậy, lời gọi trực tiếp sau có thể biên dịch:
-
-```java
-List<String> words = List.of("alpha", "beta");
-// Integer[] wrong = words.toArray(Integer[]::new); // ArrayStoreException
-```
-
-Mảng đích không chứa được các chuỗi của nguồn. Khi chuyển phần tử, runtime phát hiện sự không tương thích.
-
-Do đó, dùng hàm tạo không có nghĩa mọi lựa chọn hàm tạo đều đúng. Phải cung cấp kiểu mảng phù hợp với dữ liệu. Hợp đồng được mô tả trong [Collection.toArray](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html#toArray(java.util.function.IntFunction)).
-
-## 9. Cách thay thế thứ ba: Class<T> và tạo mảng bằng reflection
-
-Khi chỉ có độ dài và một kiểu lớp cụ thể, có thể dùng `Array.newInstance`.
-
-Ví dụ tạo mảng tham chiếu:
-
-```java
-static <T> T[] newReferenceArray(Class<T> componentType, int length) {
-    Objects.requireNonNull(componentType, "componentType");
-    if (componentType.isPrimitive()) {
-        throw new IllegalArgumentException("reference component required");
+    void create() {
+        // groups = new List<String>[3]; // LỖI BIÊN DỊCH
     }
-    @SuppressWarnings("unchecked")
-    T[] result = (T[]) Array.newInstance(componentType, length);
-    return result;
 }
 ```
 
-Ở đây có một phép ép kiểu không được kiểm tra, nhưng nó được đặt trong phạm vi nhỏ và có lập luận cụ thể:
+Java cho phép **khai báo kiểu biến** `List<String>[]` nhưng từ chối **biểu thức tạo mảng** `new List<String>[3]`. Tương tự:
 
-- `Array.newInstance` tạo mảng với đúng kiểu thành phần do `componentType` chỉ ra.
-- `Class<T>` liên kết kiểu thành phần được truyền vào với `T` của kết quả.
-- Helper chỉ hỗ trợ kiểu thành phần tham chiếu; kiểm tra `isPrimitive()` ngăn việc tạo `int[]` rồi coi nó như một mảng `T[]` của generic.
-- Không dùng phép ép để giả vờ một `Object[]` đã trở thành `String[]`.
+```java
+class Bucket<T> {
+    private T[] elements; // Khai báo được
 
-Kiểm tra kiểu nguyên thủy là cần thiết vì các biểu thức như `int.class` có thể đi vào API dùng `Class<T>` với kiểu wrapper tương ứng ở hệ generic. Mảng `int[]` không phải `Integer[]` và cũng không phải `Object[]`.
+    Bucket(int size) {
+        // elements = new T[size]; // LỖI BIÊN DỊCH: generic array creation
+    }
+}
+```
+
+Không có mâu thuẫn: cú pháp khai báo một biến có kiểu mảng và cú pháp cấp phát một mảng mới tuân theo các quy tắc khác nhau. Vấn đề nằm ở việc **kiểm tra kiểu thành phần** tại thời điểm tạo và sử dụng mảng.
+
+Các ví dụ dưới đây cho thấy giới hạn cụ thể:
+
+| Biểu thức | Hợp lệ? | Lý do |
+| --- | --- | --- |
+| `new String[3]` | Có | `String` là kiểu thành phần biết được ở runtime. |
+| `new int[3]` | Có | Kiểu nguyên thủy `int` được biểu diễn trực tiếp ở runtime. |
+| `new List<?>[3]` | Có | `List<?>` là kiểu *reifiable* theo quy tắc của Java. |
+| `new Map<?, ?>[3]` | Có | Mọi đối số kiểu đều là wildcard không giới hạn. |
+| `new List[3]` | Có về cú pháp | Đây là mảng của **raw type**, dễ làm mất kiểm tra kiểu; không nên dùng trong mã mới. |
+| `new List<String>[3]` | Không | `List<String>` không phải kiểu thành phần reifiable. |
+| `new ArrayList<Integer>[3]` | Không | Đối số kiểu cụ thể `Integer` không được giữ đầy đủ khi chạy. |
+| `new List<? extends Number>[3]` | Không | Wildcard có cận trên này không phải kiểu reifiable. |
+| `new List<? super Integer>[3]` | Không | Wildcard có cận dưới này không phải kiểu reifiable. |
+| `new T[3]` với `<T>` generic | Không | `T` là biến kiểu, không phải kiểu thành phần reifiable. |
+
+**Điểm then chốt:** lệnh `new List<?>[3]` hợp lệ không có nghĩa có thể bảo đảm các phần tử là `List<String>`. Chúng chỉ được bảo đảm là các đối tượng phù hợp với `List<?>`.
+
+## 2. Vì sao mảng và generics có quy tắc khác nhau?
+
+### 2.1. Mảng kiểm tra kiểu thành phần tại runtime
+
+Mảng Java là **covariant**: nếu `String` là kiểu con của `Object`, thì `String[]` có thể được gán cho biến `Object[]`. Tuy nhiên, đối tượng mảng thực tế vẫn nhớ kiểu thành phần `String` và kiểm tra khi ghi:
+
+```java
+Object[] objects = new String[2];
+objects[0] = "hợp lệ";
+
+try {
+    objects[1] = Integer.valueOf(42); // Biên dịch được
+} catch (ArrayStoreException ex) {
+    System.out.println("Mảng thực tế chỉ nhận String");
+}
+```
+
+Phép gán `Object[] objects = new String[2]` hợp lệ do tính covariance. Việc ghi `Integer` không hợp lệ **theo kiểu thành phần thật của mảng** nên Java ném `ArrayStoreException`, ngăn chặn việc lưu sai kiểu.
+
+### 2.2. Generics kiểm tra kiểu chủ yếu khi biên dịch
+
+Ngược lại, generics Java là **invariant**:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+List<String> words = new ArrayList<String>();
+// List<Object> objects = words; // LỖI BIÊN DỊCH
+List<?> unknown = words;         // Hợp lệ: wildcard
+```
+
+Ở runtime, `new ArrayList<String>()` và `new ArrayList<Integer>()` đều là các đối tượng của lớp `ArrayList`. Thông tin `String` hoặc `Integer` trong đối số kiểu phần lớn được sử dụng để kiểm tra mã nguồn rồi bị xóa khi biên dịch (*type erasure*). Runtime không có một lớp mảng riêng mang đầy đủ ý nghĩa “mảng chứa chính xác các `List<String>`”.
+
+### 2.3. Nếu `new List<String>[n]` được cho phép thì sao?
+
+Giả sử biểu thức không hợp lệ này được Java cho phép:
+
+```java
+// GIẢ ĐỊNH — đoạn mã sau không thể biên dịch nguyên trạng:
+// List<String>[] array = new List<String>[1];
+// Object[] aliases = array;
+// aliases[0] = Arrays.asList(123);
+// String item = array[0].get(0);
+```
+
+Tại runtime, mảng nhiều khả năng chỉ có khả năng kiểm tra đối tượng phần tử là `List`. Một `List<Integer>` vẫn là `List`, nên phép gán qua `Object[]` có thể vượt qua kiểm tra của mảng. Nhưng khi đọc qua biến `List<String>[]`, mã gọi lại mong đợi một `String` và có thể nhận `ClassCastException`.
+
+Java cấm cấp phát trực tiếp kiểu mảng không *reifiable* để không tạo ra tình huống mâu thuẫn này ngay từ một phép `new` tưởng như an toàn. Quy tắc giúp giảm nguy cơ **heap pollution**: một biến có kiểu tham số hóa nhưng tham chiếu tới dữ liệu không đáp ứng hợp đồng kiểu đó.
+
+## 3. Kiểu *reifiable* là gì?
+
+Một kiểu được gọi là *reifiable* khi có đủ thông tin cần thiết để kiểm tra kiểu đó tại runtime. Trong bối cảnh tạo mảng, các nhóm quan trọng gồm:
+
+- Kiểu nguyên thủy, như `int`, `double`.
+- Kiểu lớp hoặc giao diện **không generic**, như `String`, `Number`.
+- **Raw type**, như `List`: reifiable về mặt kỹ thuật nhưng thường làm suy yếu kiểm tra kiểu ở mã nguồn.
+- Kiểu tham số hóa mà **tất cả đối số kiểu đều là wildcard không giới hạn**, như `List<?>` hoặc `Map<?, ?>`.
+- Mảng có kiểu thành phần reifiable, như `String[]` hoặc `List<?>[]`.
+
+`List<String>` **không reifiable** vì runtime không thể kiểm tra đầy đủ đối số kiểu `String`. `List<? extends Number>` cũng không reifiable: nó ràng buộc wildcard với `Number`, vượt quá dạng wildcard không giới hạn mà runtime có thể biểu diễn đầy đủ theo quy tắc này.
 
 Ví dụ:
 
 ```java
-String[] names = newReferenceArray(String.class, 2);
+List<?>[] unknownLists = new List<?>[2];
+List<String> words = new ArrayList<String>();
+words.add("Java");
+unknownLists[0] = words;
+
+List<Integer> numbers = new ArrayList<Integer>();
+numbers.add(42);
+unknownLists[1] = numbers;
+
+Object firstFromSecondList = unknownLists[1].get(0);
+System.out.println(firstFromSecondList); // 42
 ```
 
-Điều này tạo đúng `String[]`.
+Đoạn trên biên dịch và chạy được khi import các kiểu collection tương ứng. Giá trị đọc qua `unknownLists[1].get(0)` được bảo đảm ở mức kiểu tĩnh `Object`; lập trình viên không được tự giả định mọi danh sách đều chứa `String`. Ngay cả khi biết một phần tử hiện đang tham chiếu `List<String>`, ta vẫn không được tự đổi kiểu của cả `unknownLists` thành `List<String>[]` mà bỏ qua kiểm tra.
 
-Ngược lại, không có class literal `List<String>.class`. `List.class` không mang đối số `String` để runtime kiểm tra toàn bộ thành phần của từng danh sách. Reflection không tự phục hồi đối số kiểu đã xóa.
+**Phân biệt với `instanceof`:** `value instanceof List<?>` được phép; `value instanceof List<String>` không được phép, vì `List<String>` không reifiable. Đây cũng là hệ quả của nguyên tắc runtime không biết đầy đủ đối số kiểu cụ thể.
 
-`length` âm vẫn gây `NegativeArraySizeException` theo hợp đồng tạo mảng. Helper không tạo cơ chế thay đổi kích thước hay tự khởi tạo phần tử; các vị trí mảng tham chiếu mới có giá trị `null`.
+## 4. Nhìn thấy heap pollution và lỗi runtime trong ví dụ thực tế
 
-Xem [Array.newInstance](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Array.html#newInstance(java.lang.Class,int)).
+Không nên tạo mảng generic bằng ép kiểu không kiểm tra. Đoạn sau **cố ý minh họa kỹ thuật nguy hiểm** để thấy lý do quy tắc tồn tại:
 
-## 10. Chương trình đầy đủ: đối chiếu các giải pháp và lỗi runtime
+```java
+import java.util.ArrayList;
+import java.util.List;
 
-Lưu thành `GenericArrayLimitsDemo.java`:
+public class UnsafeArrayDemo {
+    public static void main(String[] args) {
+        @SuppressWarnings("unchecked")
+        List<String>[] strings =
+                (List<String>[]) new List<?>[1]; // Ép kiểu unchecked
+
+        Object[] alias = strings;
+        List<Integer> numbers = new ArrayList<Integer>();
+        numbers.add(123);
+        alias[0] = numbers; // Runtime chỉ kiểm tra là một List
+
+        try {
+            String value = strings[0].get(0); // ClassCastException
+            System.out.println(value);
+        } catch (ClassCastException ex) {
+            System.out.println("Mảng chứa List<Integer>, không phải List<String>");
+        }
+    }
+}
+```
+
+Phân tích:
+
+1. `new List<?>[1]` hợp lệ vì kiểu thành phần là reifiable.
+2. Ép kiểu thành `List<String>[]` không thể được kiểm tra đầy đủ, nên trình biên dịch phát ra cảnh báo `unchecked`. Annotation ở đây chỉ dùng để giữ ví dụ tập trung vào hành vi, **không khiến ép kiểu trở nên an toàn**.
+3. Biến `alias` có kiểu `Object[]`. Runtime chấp nhận đối tượng `List<Integer>` vì kiểu thành phần runtime của mảng là `List`.
+4. Biểu thức `strings[0].get(0)` được trình biên dịch nhìn nhận là `String`. Khi nhận một `Integer`, phép kiểm tra kiểu trên kết quả đọc thất bại và gây `ClassCastException`.
+
+So sánh hai trường hợp:
+
+| Tình huống | Kiểm tra nào thất bại? | Lỗi thường thấy |
+| --- | --- | --- |
+| Ghi `Integer` vào đối tượng mảng `String[]` qua biến `Object[]` | Kiểu thành phần runtime `String` | `ArrayStoreException` ngay khi ghi |
+| Ghi `List<Integer>` vào mảng runtime `List[]` nhưng lại sử dụng qua biến `List<String>[]` | Kiểu generic mà mã nguồn tin tưởng bị vi phạm | Có thể `ClassCastException` khi đọc phần tử bên trong |
+
+Vì vậy, **đừng dùng unchecked cast để lách quy tắc tạo mảng generic** chỉ nhằm tránh viết một collection lồng nhau. Phần lớn trường hợp có một cách biểu diễn an toàn và dễ hiểu hơn.
+
+## 5. Cách nên chọn: `List<List<T>>` thay cho mảng của danh sách generic
+
+Nếu muốn quản lý một nhóm danh sách, phương án thường phù hợp nhất là **collection lồng nhau**:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class GroupsExample {
+    public static void main(String[] args) {
+        List<List<String>> groups = new ArrayList<List<String>>();
+
+        List<String> teamA = new ArrayList<String>();
+        teamA.add("An");
+        teamA.add("Bình");
+        groups.add(teamA);
+
+        List<String> teamB = new ArrayList<String>();
+        teamB.add("Chi");
+        groups.add(teamB);
+
+        String firstName = groups.get(0).get(0);
+        System.out.println(firstName); // An
+
+        for (List<String> group : groups) {
+            System.out.println(group);
+        }
+    }
+}
+```
+
+Ưu điểm:
+
+1. `List<List<String>>` mô tả **đầy đủ hai tầng kiểu** tại nơi sử dụng mà không cần cấp phát mảng có kiểu thành phần không reifiable.
+2. Có thể thêm hoặc xóa nhóm khi cần, tùy implementation.
+3. Mỗi phần tử trả về từ `groups.get(index)` có kiểu tĩnh `List<String>`; giá trị bên trong cũng là `String`.
+4. Không cần ép kiểu không kiểm tra hoặc suppression của cảnh báo `unchecked`.
+
+Nếu số nhóm cố định, có thể chủ động tạo đủ các danh sách ngay từ đầu:
+
+```java
+int groupCount = 3;
+List<List<String>> groups = new ArrayList<List<String>>(groupCount);
+
+for (int i = 0; i < groupCount; i++) {
+    groups.add(new ArrayList<String>());
+}
+
+groups.get(1).add("Java");
+```
+
+**Chú ý:** Tham số `groupCount` truyền vào constructor `ArrayList` chỉ đặt **dung lượng ban đầu** (*capacity*), chưa làm `size()` trở thành `groupCount`. Vòng lặp `add` mới tạo ra ba phần tử để có thể dùng `get(1)`.
+
+Trong Java 7 trở lên, có thể viết gọn `new ArrayList<>()` nhờ cú pháp *diamond*. Ví dụ ở trên dùng cách viết tương thích Java 5.
+
+## 6. Khi thực sự cần một mảng: ưu tiên kiểu thành phần cụ thể
+
+Quy tắc cấm `new List<String>[n]` **không cấm** tạo mảng của kiểu thường như `String`, `Integer` hoặc `BigDecimal`. Khi API yêu cầu mảng của phần tử thông thường, hãy dùng đúng kiểu runtime:
+
+```java
+String[] names = new String[2];
+names[0] = "An";
+names[1] = "Bình";
+```
+
+Nếu đang có một `List<String>` và cần chuyển sang `String[]`:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+List<String> names = new ArrayList<String>();
+names.add("An");
+names.add("Bình");
+
+String[] array = names.toArray(new String[0]);
+System.out.println(array[1]); // Bình
+```
+
+`Collection.toArray(T[] array)` là API có từ trước Java 5 và được sử dụng với chữ ký generic trong Java 5. Mảng mẫu `new String[0]` cung cấp **kiểu thành phần runtime `String`**, cho phép thư viện tạo mảng có kiểu đúng khi cần.
+
+Điều này **không giải quyết trực tiếp** bài toán tạo `List<String>[]`: viết `new List<String>[0]` làm đối số `toArray` vẫn bị cấm. Khi phần tử của collection chính là một kiểu generic tham số hóa, ưu tiên giữ cấu trúc `List<List<String>>`.
+
+Java 11 bổ sung overload `Collection.toArray(IntFunction<T[]>)`, thường dùng dưới dạng `names.toArray(String[]::new)`. Đây là lựa chọn hiện đại khi dự án hỗ trợ Java 11+, nhưng bản chất vẫn cần một cách tạo mảng có **kiểu thành phần runtime cụ thể**.
+
+## 7. Tham số kiểu `T` trong lớp generic: ba cách giải quyết
+
+Giả sử một lớp generic muốn chứa `T[]`:
+
+```java
+class Buffer<T> {
+    private T[] elements; // Hợp lệ
+
+    Buffer(int size) {
+        // elements = new T[size]; // Không hợp lệ
+    }
+}
+```
+
+Có ba hướng thiết kế phổ biến, tùy hợp đồng API.
+
+### 7.1. Lưu `List<T>` thay vì `T[]`
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+final class SafeBuffer<T> {
+    private final List<T> values = new ArrayList<T>();
+
+    void add(T value) {
+        values.add(value);
+    }
+
+    T get(int index) {
+        return values.get(index);
+    }
+}
+
+SafeBuffer<String> buffer = new SafeBuffer<String>();
+buffer.add("hello");
+String value = buffer.get(0);
+```
+
+Đây là cách đơn giản khi không có yêu cầu bắt buộc về mảng. Trình biên dịch bảo vệ quan hệ kiểu giữa `add` và `get`.
+
+### 7.2. Nhận sẵn mảng đúng kiểu từ người gọi
+
+```java
+final class ArrayBuffer<T> {
+    private final T[] values;
+
+    ArrayBuffer(T[] values) {
+        this.values = values;
+    }
+
+    T get(int index) {
+        return values[index];
+    }
+
+    void set(int index, T value) {
+        values[index] = value;
+    }
+}
+
+ArrayBuffer<String> buffer =
+        new ArrayBuffer<String>(new String[3]);
+buffer.set(0, "Java");
+System.out.println(buffer.get(0)); // Java
+```
+
+Lớp không phải tự viết `new T[3]`. Người gọi đã cung cấp `String[]` với kiểu runtime cụ thể. Mảng được đưa vào constructor có thể bị chỉnh sửa qua tham chiếu khác; nếu cần kiểm soát tính bất biến hoặc quyền sở hữu dữ liệu, thiết kế nên cân nhắc **sao chép phòng vệ**.
+
+### 7.3. Truyền `Class<T>` và tạo mảng bằng reflection
+
+Khi cần cấp phát mảng trong mã generic và có thể biết kiểu thành phần runtime, `java.lang.reflect.Array.newInstance` là một lựa chọn:
 
 ```java
 import java.lang.reflect.Array;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Objects;
-import java.util.function.IntFunction;
 
-public class GenericArrayLimitsDemo {
-    static <T> T[] copyToArray(
-            List<T> source, IntFunction<T[]> arrayFactory) {
-        return source.toArray(arrayFactory);
+public final class ArrayFactory {
+    private ArrayFactory() {
     }
 
-    static <T> T[] newReferenceArray(Class<T> componentType, int length) {
-        Objects.requireNonNull(componentType, "componentType");
-        if (componentType.isPrimitive()) {
-            throw new IllegalArgumentException("reference component required");
-        }
+    public static <T> T[] create(Class<T> componentType, int length) {
         @SuppressWarnings("unchecked")
         T[] result = (T[]) Array.newInstance(componentType, length);
         return result;
     }
 
     public static void main(String[] args) {
-        List<List<String>> rows = new ArrayList<>();
-        rows.add(List.of("An", "Binh"));
-        rows.add(List.of("Chi"));
-        System.out.println("rows = " + rows);
+        String[] values = create(String.class, 3);
+        values[0] = "Java";
+        System.out.println(values.getClass().getComponentType()); // class java.lang.String
+    }
+}
+```
 
-        List<?>[] mixedGroups = new List<?>[2];
-        mixedGroups[0] = List.of("text");
-        mixedGroups[1] = List.of(7);
-        System.out.println("mixed groups = " + Arrays.toString(mixedGroups));
+Vì `String.class` cho biết kiểu thành phần runtime, `Array.newInstance` tạo đúng đối tượng mảng `String[]`. Phép ép kiểu sang `T[]` vẫn phát ra cảnh báo `unchecked` do `T` là tham số kiểu; annotation ở đây được giới hạn đúng trên biến cục bộ nơi phát sinh cảnh báo.
 
-        List<String> words = List.of("alpha", "beta");
-        String[] copied = copyToArray(words, String[]::new);
-        System.out.println("copied = " + Arrays.toString(copied));
-        System.out.println("copied component = "
-                + copied.getClass().getComponentType().getTypeName());
+**Giới hạn quan trọng:** Không có `List<String>.class` trong Java. `List.class` chỉ mô tả lớp/giao diện `List`, không mang thông tin về đối số kiểu `String`. Vì vậy, đưa `List.class` vào factory không biến việc tạo mảng `List<String>[]` thành một thao tác kiểm tra đầy đủ kiểu generic tại runtime. Cách dùng `Class<T>` phù hợp nhất khi `T` tương ứng với kiểu runtime có thể mô tả cụ thể, như `String`.
 
-        String[] allocated = newReferenceArray(String.class, 2);
-        allocated[0] = "left";
-        allocated[1] = "right";
-        System.out.println("allocated = " + Arrays.toString(allocated));
+## 8. Generic varargs: trường hợp liên quan đến mảng không reifiable
 
-        Object[] covariant = new String[1];
-        try {
-            covariant[0] = 7;
-        } catch (ArrayStoreException exception) {
-            System.out.println("wrong element rejected");
-        }
+Cú pháp **varargs** xuất hiện trong Java 5. Khi gọi một phương thức có tham số cuối `T...`, trình biên dịch có thể tạo một mảng để truyền các đối số. Đây là lý do generic varargs có liên hệ chặt chẽ với giới hạn tạo mảng kiểu tham số hóa:
 
-        try {
-            String[] wrong = (String[]) words.toArray();
-            System.out.println(wrong.length);
-        } catch (ClassCastException exception) {
-            System.out.println("Object[] cannot become String[]");
-        }
+```java
+import java.util.List;
 
-        try {
-            Integer[] wrong = words.toArray(Integer[]::new);
-            System.out.println(wrong.length);
-        } catch (ArrayStoreException exception) {
-            System.out.println("wrong array factory rejected");
-        }
-
-        try {
-            newReferenceArray(int.class, 2);
-        } catch (IllegalArgumentException exception) {
-            System.out.println("primitive component rejected");
+class Reports {
+    static void printGroups(List<String>... groups) {
+        for (List<String> group : groups) {
+            System.out.println(group);
         }
     }
 }
 ```
 
-Biên dịch và chạy:
+Phương thức trên có thể biên dịch nhưng thường nhận **cảnh báo về kiểu varargs không reifiable** tại khai báo hoặc nơi gọi. Dù tên kiểu khai báo là `List<String>...`, tham số varargs được biểu diễn bằng mảng khi chạy, và mảng này không thể kiểm tra đầy đủ đối số kiểu `String`.
 
-```shell
-javac --release 17 -Xlint:all GenericArrayLimitsDemo.java
-java GenericArrayLimitsDemo
+Đây không chỉ là cảnh báo hình thức. Ví dụ sau cố ý tạo **heap pollution**:
+
+```java
+import java.util.Arrays;
+import java.util.List;
+
+public class VarargsRisk {
+    static void unsafe(List<String>... groups) {
+        Object[] alias = groups;
+        alias[0] = Arrays.asList(Integer.valueOf(99));
+
+        String text = groups[0].get(0); // ClassCastException
+        System.out.println(text);
+    }
+
+    public static void main(String[] args) {
+        unsafe(Arrays.asList("safe"));
+    }
+}
 ```
 
-Stdout:
+Trình biên dịch có thể phát cảnh báo khi khai báo/gọi `unsafe`; đoạn mã này được đưa ra để minh họa rủi ro, không phải mẫu triển khai nên dùng. Mảng varargs có thể bị gán đối tượng `List<Integer>` qua bí danh `Object[]`, trong khi phương thức vẫn xử lý phần tử như `String`.
+
+### 8.1. Khi cần varargs generic trong Java hiện đại
+
+Từ **Java 7**, Java có annotation `@SafeVarargs` để tác giả xác nhận một phương thức/hàm tạo varargs không thực hiện những thao tác không an toàn với mảng varargs. Có thể dùng annotation này cho `static` và `final` methods hoặc constructors; từ **Java 9**, các phương thức instance `private` phù hợp cũng được hỗ trợ.
+
+Ví dụ phương thức chỉ **đọc** các nhóm rồi chép phần tử sang một danh sách mới:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public final class GroupJoiner {
+    private GroupJoiner() {
+    }
+
+    @SafeVarargs // Java 7+
+    public static <T> List<T> join(List<? extends T>... groups) {
+        List<T> result = new ArrayList<T>();
+        for (List<? extends T> group : groups) {
+            result.addAll(group);
+        }
+        return result;
+    }
+}
+```
+
+Phần thân không ghi một `List` không tương thích vào mảng `groups` và không đưa mảng `groups` ra ngoài phạm vi phương thức. Annotation giúp tránh những cảnh báo cho lời gọi an toàn; nó **không kiểm tra và sửa lỗi** cho một triển khai không an toàn. Không dùng `@SafeVarargs` để che cảnh báo khi phương thức thực sự làm lộ mảng hoặc gây heap pollution.
+
+Nếu không cần varargs, `List<List<T>>` hoặc `Collection<? extends Collection<? extends T>>` thường dễ kiểm soát hơn vì không tạo ra mảng varargs không reifiable.
+
+## 9. Ví dụ hoàn chỉnh: lựa chọn cấu trúc an toàn
+
+Tệp `GenericArrayLimitsDemo.java` sau chạy được bằng các khả năng có từ Java 5. Nó cho thấy danh sách lồng nhau, mảng reifiable và mảng wildcard hợp lệ:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public final class GenericArrayLimitsDemo {
+    private GenericArrayLimitsDemo() {
+    }
+
+    public static void main(String[] args) {
+        // 1. Nhiều danh sách chuỗi: dùng List<List<String>>.
+        List<List<String>> groups = new ArrayList<List<String>>();
+
+        List<String> firstGroup = new ArrayList<String>();
+        firstGroup.add("A");
+        firstGroup.add("B");
+        groups.add(firstGroup);
+
+        List<String> secondGroup = new ArrayList<String>();
+        secondGroup.add("C");
+        groups.add(secondGroup);
+
+        System.out.println(groups.get(0).get(1)); // B
+
+        // 2. Muốn mảng String[] thực sự: cấp phát hoặc toArray.
+        String[] texts = firstGroup.toArray(new String[0]);
+        System.out.println(texts[0]); // A
+
+        // 3. Mảng List<?>[] được phép, nhưng không bảo đảm kiểu bên trong.
+        List<?>[] unknown = new List<?>[2];
+        unknown[0] = firstGroup;
+
+        List<Integer> numbers = new ArrayList<Integer>();
+        numbers.add(20);
+        unknown[1] = numbers;
+
+        Object value = unknown[1].get(0);
+        System.out.println(value); // 20
+    }
+}
+```
+
+Chạy chương trình sẽ in:
 
 ```text
-rows = [[An, Binh], [Chi]]
-mixed groups = [[text], [7]]
-copied = [alpha, beta]
-copied component = java.lang.String
-allocated = [left, right]
-wrong element rejected
-Object[] cannot become String[]
-wrong array factory rejected
-primitive component rejected
+B
+A
+20
 ```
 
-Giải thích:
+Trong ví dụ, `groups` duy trì hợp đồng `List<List<String>>` xuyên suốt hai tầng truy cập; `texts` là `String[]` có kiểm tra runtime với thành phần `String`; còn `unknown` chỉ bảo đảm mỗi phần tử là một `List<?>`, nên khi lấy phần tử từ một danh sách bên trong, kiểu an toàn chung là `Object`.
 
-1. `rows` thể hiện các nhóm chuỗi bằng `List<List<String>>`.
-2. `mixedGroups` là `List<?>[]` hợp lệ; các nhóm có thể chứa kiểu phần tử khác nhau.
-3. `copyToArray(words, String[]::new)` tạo `String[]` thật, thể hiện qua `getComponentType()`.
-4. Helper reflection tạo mảng mới với kiểu thành phần `String`.
-5. Ghi `Integer` vào đối tượng `String[]` qua tham chiếu `Object[]` gây `ArrayStoreException`.
-6. Ép `Object[]` từ `toArray()` thành `String[]` gây `ClassCastException`.
-7. Yêu cầu `Integer[]` để chứa các chuỗi gây `ArrayStoreException`.
-8. Helper từ chối `int.class` theo hợp đồng chỉ tạo mảng tham chiếu.
+## 10. Các lỗi thường gặp và cách xử lý
 
-Các ngoại lệ được bắt để chương trình minh họa tiếp tục chạy. Trong mã ứng dụng, nên chọn đúng kiểu dữ liệu và đúng hàm tạo ngay từ đầu.
+| Tình huống | Vấn đề | Hướng xử lý |
+| --- | --- | --- |
+| `new List<String>[10]` | Kiểu thành phần `List<String>` không reifiable. | Dùng `List<List<String>>` hoặc thay thiết kế dữ liệu. |
+| `new T[10]` bên trong `class Box<T>` | Không có kiểu thành phần runtime cho biến kiểu `T`. | Lưu `List<T>`, nhận sẵn `T[]` hoặc dùng factory với `Class<T>` thích hợp. |
+| `new List<? extends Number>[10]` | Wildcard có cận không reifiable. | Dùng collection lồng nhau; `List<?>[]` chỉ khi chấp nhận mất thông tin cụ thể. |
+| Ép `(List<String>[]) new List<?>[n]` | Unchecked cast không đảm bảo giá trị của các phần tử phù hợp. | Tránh cast; biểu diễn bằng `List<List<String>>`. |
+| Dùng `List[]` rồi gán `List<String>[]` | Dẫn đến unchecked conversion và nguy cơ heap pollution. | Dùng generics ở cả hai tầng. |
+| Gọi `toArray(new List<String>[0])` | Vẫn phải tạo mảng không reifiable, nên lỗi biên dịch. | Giữ `List<List<String>>` hoặc điều chỉnh API nhận collection. |
+| Tưởng `new ArrayList<List<String>>(10)` đã tạo 10 phần tử | Constructor chỉ đặt *capacity*. | Thêm 10 phần tử tường minh nếu cần kích thước thực. |
+| Tưởng `List<?>[]` đảm bảo mọi danh sách chứa `String` | `?` biểu diễn một kiểu chưa biết, không cam kết `String`. | Giữ tham số kiểu trong `List<List<String>>` nếu cần hợp đồng đó. |
+| Generic varargs ghi `List<Integer>` vào mảng `List<String>...` | Heap pollution có thể dẫn đến `ClassCastException`. | Không viết/làm lộ mảng varargs; cân nhắc API nhận collection. |
+| Dùng `@SuppressWarnings("unchecked")` hoặc `@SafeVarargs` để bỏ mọi cảnh báo | Cảnh báo bị ẩn nhưng tính an toàn không được bảo đảm. | Thiết kế để tránh thao tác nguy hiểm; chỉ dùng annotation khi có căn cứ rõ ràng. |
+| Cho rằng mảng Java và `List<T>` cùng bất biến về kiểu | Mảng có covariance, generics invariant. | Phân biệt kiểm tra kiểu runtime của mảng và kiểm tra generic khi biên dịch. |
 
-## 11. Vì sao (T[]) new Object[n] không phải lời giải tổng quát?
+## 11. Tự kiểm tra
 
-Phép ép kiểu không thay đổi loại đối tượng mảng đã được cấp phát.
+### Câu 1. Chọn các biểu thức cấp phát hợp lệ
 
-`new Object[n]` tạo một `Object[]`. Dù thêm phép ép sang `T[]` và tắt cảnh báo, đối tượng runtime vẫn là `Object[]`.
+```java
+new String[4]
+new List<String>[4]
+new List<?>[4]
+new List<? extends Number>[4]
+new Map<?, ?>[4]
+```
 
-Một helper tự nhận trả `String[]` thông qua việc suy luận `T = String` có thể chỉ trả được `Object[]` rồi thất bại ở phép ép do bên gọi cần `String[]`. Nếu `T` có giới hạn như `Number`, lỗi còn có thể xuất hiện ngay khi ép một `Object[]` sang `Number[]` trong helper.
+**Đáp án:** `new String[4]`, `new List<?>[4]` và `new Map<?, ?>[4]` hợp lệ. Hai biểu thức còn lại không hợp lệ vì thành phần của mảng không reifiable. Với các ví dụ có `List`/`Map` cần import tương ứng.
 
-Đây là lý do không nên sửa lỗi `new T[n]` bằng một công thức ép kiểu áp dụng mọi nơi.
+### Câu 2. Vì sao khai báo được nhưng không tạo được?
 
-Một cấu trúc generic có thể dùng `Object[]` như **bộ nhớ nội bộ** nếu chứng minh và bảo vệ các quy tắc ghi/đọc của riêng nó, không để lộ nó như một `T[]` giả. Thiết kế đó có trách nhiệm khác với API hứa trả một mảng có kiểu thành phần runtime cụ thể.
+```java
+class Registry<T> {
+    T[] values;
 
-Nếu cần trả `T[]` thật, hãy nhận hàm tạo mảng, nhận một mảng mẫu phù hợp hoặc nhận `Class<T>` theo hợp đồng rõ ràng.
+    // void init(int length) {
+    //     values = new T[length];
+    // }
+}
+```
 
-## 12. Chọn cách nào?
+**Đáp án:** Java cho phép biểu diễn trường kiểu `T[]` trong mã nguồn. Nhưng `T` không có thông tin kiểu thành phần cụ thể tại runtime do erasure, nên `new T[length]` bị cấm. Có thể nhận `T[]` từ người gọi hoặc dùng `List<T>`.
 
-| Nhu cầu | Lựa chọn thường phù hợp |
-| --- | --- |
-| Nhiều nhóm dữ liệu có cùng kiểu phần tử generic | `List<List<T>>` |
-| Các vị trí có thể chứa danh sách khác kiểu phần tử | `List<?>[]` khi thực sự cần mảng |
-| Chuyển một tập hợp chuỗi thành mảng chuỗi | `toArray(String[]::new)` |
-| Thuật toán generic cần bên gọi quyết định loại mảng | Nhận `IntFunction<T[]>` |
-| Chỉ biết kiểu lớp thành phần lúc chạy | `Class<T>` và `Array.newInstance` với hợp đồng chặt |
-| Dữ liệu nguyên thủy như `int` cần mảng | `int[]` trực tiếp; không coi đó là `Integer[]` |
+### Câu 3. Lỗi nào có thể xảy ra?
 
-Các tham số `T...` trong phương thức varargs là một chủ đề liên quan: chúng có thể đưa mảng của kiểu không reifiable vào quá trình gọi và sinh cảnh báo. Điều đó không cấp quyền viết `new T[n]` trong thân phương thức. Không dùng `@SafeVarargs` như một cách làm cho biểu thức tạo mảng bị cấm trở nên hợp lệ.
+```java
+Object[] a = new String[1];
+a[0] = Integer.valueOf(1);
+```
 
-## 13. Tự kiểm tra
+**Đáp án:** `ArrayStoreException` xuất hiện khi gán, vì đối tượng mảng thực tế có kiểu thành phần `String`. Đây là cơ chế kiểm tra runtime của mảng.
 
-### Bài 1: Khai báo và cấp phát
+### Câu 4. Hãy sửa một thiết kế sai
 
-Trong một lớp generic, `T[] values;` và `values = new T[3];` có cùng tình trạng hợp lệ không?
+Ý tưởng ban đầu:
 
-**Đáp án:** không. Khai báo biến kiểu `T[]` hợp lệ; biểu thức `new T[3]` bị cấm vì `T` không reifiable.
+```java
+// List<Integer>[] buckets = new List<Integer>[3]; // Không hợp lệ
+```
 
-### Bài 2: Mảng wildcard
+**Một cách sửa an toàn:**
 
-Có thể tạo `new List<?>[3]` không? Có thể đọc phần tử bên trong một danh sách rồi gán trực tiếp cho `String` không?
+```java
+List<List<Integer>> buckets = new ArrayList<List<Integer>>();
+for (int i = 0; i < 3; i++) {
+    buckets.add(new ArrayList<Integer>());
+}
+buckets.get(0).add(12);
+```
 
-**Đáp án:** tạo được. Nhưng đọc qua `List<?>` chỉ bảo đảm kiểu tổng quát `Object`; không tự có quyền coi phần tử là `String`.
+**Giải thích:** Cấu trúc mới cho phép truy cập theo chỉ số và giữ được kiểu `Integer` ở tầng danh sách bên trong mà không cần tạo mảng generic.
 
-### Bài 3: T extends Number
+### Câu 5. `@SafeVarargs` có bảo đảm an toàn tuyệt đối không?
 
-Đổi `<T>` thành `<T extends Number>` có cho phép `new T[3]` không?
+**Đáp án:** Không. Annotation là cam kết từ người viết rằng phần thân không làm những thao tác nguy hiểm liên quan mảng varargs. Nó không biến một phép ghi sai kiểu hoặc làm lộ mảng thành hợp lệ. Cần xem xét triển khai thực tế trước khi dùng annotation.
 
-**Đáp án:** không. Kiểu cụ thể vẫn chưa được biết. `new Number[3]` tạo `Number[]`, không phải tự động tạo một `Integer[]` nếu bên gọi chọn `T = Integer`.
+## 12. Ghi nhớ để áp dụng
 
-### Bài 4: Tất cả phần tử là String có đủ để ép Object[] không?
+Khi gặp lỗi **`generic array creation`**, hãy xác định kiểu thành phần của mảng có *reifiable* hay không. `String` và `List<?>` đáp ứng quy tắc đó; `T` và `List<String>` thì không. Sự khác biệt này phản ánh việc **mảng kiểm tra kiểu thành phần khi chạy**, trong khi **generics chủ yếu kiểm tra quan hệ kiểu lúc biên dịch rồi bị erasure**.
 
-**Đáp án:** không. Một đối tượng `Object[]` chứa toàn chuỗi vẫn có loại mảng runtime là `Object[]`. Phải cấp phát `String[]` thật hoặc dùng API chuyển đổi có hàm tạo phù hợp.
+Trong đa số bài toán, dùng `List<List<T>>` thay cho mảng các `List<T>` sẽ đơn giản và giữ được tính an toàn kiểu. Nếu một API thực sự yêu cầu mảng, hãy cung cấp kiểu thành phần runtime cụ thể bằng mảng do người gọi truyền vào, `toArray(new String[0])` cho phần tử reifiable, hoặc `Class<T>` và reflection khi thích hợp. Với generic varargs, cần hiểu nguy cơ heap pollution và chỉ sử dụng `@SafeVarargs` khi phần thân thật sự an toàn.
 
-### Bài 5: Tại sao helper reflection phải loại kiểu nguyên thủy?
-
-**Đáp án:** `Array.newInstance(int.class, n)` tạo `int[]`. Generic `T[]` mô tả mảng kiểu tham chiếu, không thể biến `int[]` thành `Integer[]`. Kiểm tra giúp helper giữ đúng hợp đồng đã công bố.
-
-Khi gặp lỗi tạo mảng generic, hãy hỏi đối tượng mảng phải mang kiểu thành phần runtime nào và ai có thông tin để cung cấp kiểu đó. Câu trả lời thường dẫn tới cấu trúc `List`, một hàm tạo mảng từ bên gọi hoặc một token `Class<T>` có giới hạn rõ ràng.
+Những quy tắc này bắt đầu cùng generics từ Java 5 và vẫn có ý nghĩa trực tiếp khi thiết kế API, sử dụng collections, varargs và mã generic trong Java hiện đại.

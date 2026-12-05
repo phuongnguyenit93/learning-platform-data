@@ -1,545 +1,776 @@
 # Bao đóng phản xạ, đối xứng và bắc cầu
 
-Một quan hệ có thể thiếu những cặp cần thiết để thỏa một tính chất. Chẳng hạn, đồ thị có cạnh $1\to2$ và $2\to3$ nhưng chưa có cặp $1\to3$ trong quan hệ đang lưu. Nếu muốn quan hệ biểu diễn cả khả năng đi qua nhiều bước, ta cần bổ sung cặp đó.
+Một quan hệ trên tập \(A\) có thể thiếu một số cặp cần thiết để thỏa mãn tính phản xạ, đối xứng hoặc bắc cầu. **Bao đóng** của quan hệ là quan hệ nhỏ nhất chứa quan hệ ban đầu và có thêm tính chất đang yêu cầu. Ta tạo bao đóng bằng cách bổ sung những cặp có thứ tự còn thiếu, đồng thời giữ lại mọi cặp vốn có.
 
-**Bao đóng** cung cấp cách bổ sung có kiểm soát: giữ mọi cặp ban đầu, thêm những cặp bắt buộc và thu được quan hệ nhỏ nhất có tính chất yêu cầu.
+Ba loại bao đóng thường gặp là:
 
-Bài học trình bày bao đóng phản xạ, đối xứng và bắc cầu trên một tập nền cố định, cùng cách tính và ý nghĩa của chúng trong đồ thị, truy vấn quan hệ và mô hình dữ liệu.
+- **Bao đóng phản xạ:** bổ sung mọi cặp \((a,a)\) để mỗi phần tử có quan hệ với chính nó.
+- **Bao đóng đối xứng:** bổ sung cặp đảo \((b,a)\) mỗi khi đã có \((a,b)\).
+- **Bao đóng bắc cầu:** bổ sung \((a,c)\) khi có thể đi từ \(a\) đến \(c\) qua một hoặc nhiều bước quan hệ.
 
-## 1. Bao đóng là quan hệ nhỏ nhất theo bao hàm
+Các phép xây dựng này có ý nghĩa trực tiếp trong khoa học máy tính. Chúng giúp mô hình hóa khả năng đạt tới trong đồ thị, quan hệ phụ thuộc, kết nối hai chiều, và các nhóm đối tượng tương đương.
 
-Cho tập $A$ và quan hệ:
+Bài học thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Sau bài học, người học có thể:
 
-$$
+- Nhận biết tính phản xạ, đối xứng và bắc cầu của một quan hệ.
+- Xây dựng bao đóng nhỏ nhất cho từng tính chất.
+- Giải thích vì sao công thức bao đóng chứa quan hệ ban đầu, thỏa tính chất và là nhỏ nhất.
+- Tính bao đóng bắc cầu bằng phép hợp thành quan hệ hoặc thuật toán trên ma trận kề.
+- Phân biệt bao đóng bắc cầu \(R^+\) với bao đóng phản xạ bắc cầu \(R^*\).
+- Kết hợp các bao đóng để xây dựng quan hệ tương đương và ứng dụng vào bài toán đồ thị.
+
+## 1. Quan hệ và ba tính chất cần bao đóng
+
+Trong bài học này, \(A\) là một tập hợp và \(R\) là quan hệ hai ngôi trên \(A\), nghĩa là:
+
+\[
 R\subseteq A\times A.
-$$
+\]
 
-Một bao đóng của $R$ đối với tính chất đang xét phải đáp ứng:
+Nếu \((a,b)\in R\), ta cũng viết \(aRb\), đọc là “\(a\) có quan hệ \(R\) với \(b\)”.
 
-1. **Chứa quan hệ ban đầu:** $R\subseteq C$.
-2. **Có tính chất yêu cầu:** chẳng hạn $C$ phản xạ, đối xứng hoặc bắc cầu.
-3. **Nhỏ nhất theo bao hàm:** nếu $S$ cũng chứa $R$ và có tính chất đó, thì $C\subseteq S$.
+Ba tính chất được xét:
 
-Điều kiện thứ ba loại việc thêm những cặp không cần thiết. Bao đóng không chỉ là một quan hệ lớn hơn nào đó có tính chất mong muốn.
+### 1.1. Tính phản xạ
 
-Nếu có hai quan hệ cùng đáp ứng điều kiện nhỏ nhất, mỗi quan hệ phải là tập con của quan hệ kia, nên chúng bằng nhau. Vì vậy bao đóng, khi được xác định như trên, là duy nhất.
+Quan hệ \(R\) **phản xạ** nếu mọi phần tử đều có quan hệ với chính nó:
 
-Tập nền $A$ phải được giữ rõ. Đặc biệt, bao đóng phản xạ cần biết cả những phần tử chưa xuất hiện trong bất kỳ cặp nào của $R$.
+\[
+\forall a\in A,\quad (a,a)\in R.
+\]
 
-## 2. Ví dụ xuyên suốt
+Ví dụ, quan hệ “bằng” trên tập số nguyên là phản xạ vì \(a=a\) với mọi số nguyên \(a\).
+
+Quan hệ “nhỏ hơn” trên số nguyên không phản xạ, vì không có số nguyên nào nhỏ hơn chính nó.
+
+### 1.2. Tính đối xứng
+
+Quan hệ \(R\) **đối xứng** nếu:
+
+\[
+\forall a,b\in A,\quad
+(a,b)\in R\Rightarrow(b,a)\in R.
+\]
+
+Ví dụ, quan hệ “có cùng ngày sinh” là đối xứng: nếu người \(a\) có cùng ngày sinh với người \(b\), thì \(b\) cũng có cùng ngày sinh với \(a\).
+
+Quan hệ “là cha/mẹ của” không đối xứng: nếu \(a\) là cha/mẹ của \(b\), thì \(b\) không vì thế mà là cha/mẹ của \(a\).
+
+### 1.3. Tính bắc cầu
+
+Quan hệ \(R\) **bắc cầu** nếu:
+
+\[
+\forall a,b,c\in A,\quad
+(a,b)\in R\land(b,c)\in R
+\Rightarrow(a,c)\in R.
+\]
+
+Ví dụ, quan hệ “nhỏ hơn” trên số nguyên là bắc cầu: nếu \(a<b\) và \(b<c\), thì \(a<c\).
+
+Quan hệ “là bạn trực tiếp của” trong một mạng xã hội không nhất thiết bắc cầu. Nếu \(a\) là bạn của \(b\) và \(b\) là bạn của \(c\), chưa chắc \(a\) là bạn của \(c\).
+
+### 1.4. Bao đóng là gì?
+
+Với một tính chất \(P\), **bao đóng của \(R\) theo tính chất \(P\)** là quan hệ \(S\) thỏa mãn:
+
+1. \(R\subseteq S\): giữ nguyên mọi cặp ban đầu.
+2. \(S\) có tính chất \(P\).
+3. Với mọi quan hệ \(T\) chứa \(R\) và có tính chất \(P\), ta có \(S\subseteq T\).
+
+Điều kiện thứ ba thể hiện tính **nhỏ nhất theo quan hệ bao hàm**. Ta chỉ thêm những cặp bắt buộc để đạt tính chất, không thêm tùy ý những cặp không cần thiết.
+
+## 2. Bao đóng phản xạ
+
+Bao đóng phản xạ của \(R\) là quan hệ nhận được bằng cách thêm tất cả cặp \((a,a)\) còn thiếu trên tập \(A\).
+
+Đặt:
+
+\[
+I_A=\{(a,a)\mid a\in A\}
+\]
+
+là **quan hệ đồng nhất** trên \(A\). Khi đó:
+
+\[
+\boxed{R_{\mathrm{ref}}=R\cup I_A}
+\]
+
+### 2.1. Ví dụ
 
 Cho:
 
-$$
-A=\{1,2,3,4\},
-$$
+\[
+A=\{a,b,c,d\}
+\]
 
-$$
-R=\{(1,2),(2,3)\}.
-$$
+và:
 
-Có thể đọc đồ thị quan hệ là:
+\[
+R=\{(a,b),(b,c),(c,d)\}.
+\]
 
-```text
-1 -> 2 -> 3       4
-```
-
-Phần tử 4 vẫn thuộc tập nền, dù không có cạnh nào gắn với nó.
-
-Ba loại bao đóng sẽ thêm các cặp vì những lý do khác nhau:
-
-- Phản xạ thêm liên hệ của mỗi phần tử với chính nó.
-- Đối xứng thêm chiều ngược của từng liên hệ.
-- Bắc cầu thêm liên hệ suy ra từ các chuỗi nhiều bước.
-
-Không nên coi ba cách bổ sung này là cùng một thao tác.
-
-## 3. Bao đóng phản xạ
-
-Quan hệ phản xạ trên $A$ phải chứa mọi cặp $(a,a)$ với $a\in A$.
-
-Đặt quan hệ đường chéo:
-
-$$
-\Delta_A=\{(a,a)\mid a\in A\}.
-$$
-
-Bao đóng phản xạ của $R$ là:
-
-$$
-Ref(R)=R\cup\Delta_A.
-$$
-
-### 3.1. Tính trên ví dụ
-
-Với $A=\{1,2,3,4\}$:
-
-$$
-\Delta_A=\{(1,1),(2,2),(3,3),(4,4)\}.
-$$
-
-Do đó:
-
-$$
-Ref(R)=\{(1,2),(2,3),(1,1),(2,2),(3,3),(4,4)\}.
-$$
-
-Phải thêm cả $(4,4)$ dù phần tử 4 không xuất hiện trong $R$.
-
-Nếu một cặp đường chéo đã có sẵn, phép hợp chỉ giữ nó một lần. Không có khái niệm thêm trùng một phần tử vào quan hệ tập hợp.
-
-### 3.2. Vì sao đây là bao đóng nhỏ nhất?
-
-- Nó chứa $R$ theo định nghĩa phép hợp.
-- Nó phản xạ vì chứa toàn bộ $\Delta_A$.
-- Mọi quan hệ phản xạ $S$ trên $A$ đều phải chứa $\Delta_A$. Nếu $S$ còn chứa $R$, thì $R\cup\Delta_A\subseteq S$.
-
-Vậy công thức đáp ứng đủ ba điều kiện của bao đóng.
-
-## 4. Bao đóng đối xứng
-
-Quan hệ đảo của $R$ là:
-
-$$
-R^{-1}=\{(b,a)\mid(a,b)\in R\}.
-$$
-
-Bao đóng đối xứng:
-
-$$
-Sym(R)=R\cup R^{-1}.
-$$
-
-Nó bổ sung cặp ngược của mỗi cặp ban đầu.
-
-### 4.1. Tính trên ví dụ
+Quan hệ \(R\) chưa phản xạ vì thiếu các cặp \((a,a)\), \((b,b)\), \((c,c)\), \((d,d)\).
 
 Ta có:
 
-$$
-R^{-1}=\{(2,1),(3,2)\}.
-$$
+\[
+I_A=\{(a,a),(b,b),(c,c),(d,d)\}.
+\]
 
-Vậy:
+Do đó:
 
-$$
-Sym(R)=\{(1,2),(2,1),(2,3),(3,2)\}.
-$$
+\[
+\begin{aligned}
+R_{\mathrm{ref}}=\{&
+(a,b),(b,c),(c,d),\\
+&(a,a),(b,b),(c,c),(d,d)\}.
+\end{aligned}
+\]
 
-Bao đóng đối xứng không tự thêm cặp đường chéo hoặc cặp $(1,3)$. Những cặp đó chưa bị yêu cầu bởi tính đối xứng.
+Mọi phần tử trong \(A\) đều có cặp tự liên hệ, nên \(R_{\mathrm{ref}}\) phản xạ.
 
-### 4.2. Vì sao đây là bao đóng nhỏ nhất?
+### 2.2. Vì sao đây là bao đóng nhỏ nhất?
 
-Nếu $(a,b)$ thuộc $R$, cặp đảo $(b,a)$ thuộc $R^{-1}$. Nếu $(a,b)$ thuộc $R^{-1}$, cặp đảo của nó thuộc $R$. Vì vậy hợp của hai quan hệ là đối xứng.
+- \(R_{\mathrm{ref}}\) chứa \(R\), vì phép hợp không loại bỏ cặp ban đầu.
+- \(R_{\mathrm{ref}}\) phản xạ, vì đã thêm mọi cặp trong \(I_A\).
+- Nếu \(T\) là một quan hệ phản xạ chứa \(R\), thì \(T\) bắt buộc chứa mọi cặp \((a,a)\) với \(a\in A\). Vì vậy \(T\) chứa cả \(R\cup I_A\).
 
-Bất kỳ quan hệ đối xứng $S$ nào chứa $R$ đều phải chứa cặp ngược của mọi cặp trong $R$, tức phải chứa cả $R^{-1}$. Do đó:
+Suy ra \(R_{\mathrm{ref}}\subseteq T\) với mọi quan hệ phản xạ \(T\) chứa \(R\). Đây chính là tính nhỏ nhất.
 
-$$
-R\cup R^{-1}\subseteq S.
-$$
+### 2.3. Khi nào cần bao đóng phản xạ?
 
-Vậy đây là quan hệ đối xứng nhỏ nhất chứa $R$.
+Bao đóng phản xạ phù hợp khi mô hình yêu cầu mỗi đối tượng tự liên hệ với chính nó:
 
-## 5. Bao đóng bắc cầu và đường đi có độ dài dương
+- Quan hệ “có thể đạt tới” nếu cho phép đứng yên mà không đi qua cạnh nào.
+- Quan hệ tương đương cần bao gồm mỗi phần tử trong lớp của chính nó.
+- Quan hệ thứ tự cần thỏa điều kiện mọi phần tử nhỏ hơn hoặc bằng chính nó.
+- Mô hình trạng thái cần biểu diễn thao tác không làm thay đổi trạng thái.
 
-Quan hệ $C$ bắc cầu nếu:
+Cần phân biệt việc thêm cặp \((a,a)\) theo yêu cầu toán học với việc một đồ thị ban đầu có vòng lặp tại đỉnh \(a\). Bao đóng phản xạ chủ động thêm vòng lặp cho mọi đỉnh, kể cả khi đồ thị chưa có cạnh tự nối.
 
-$$
-\forall a,b,c\in A:\quad
-(aCb\land bCc)\rightarrow aCc.
-$$
+## 3. Bao đóng đối xứng
 
-Để tạo bao đóng bắc cầu, không chỉ xét các cặp ban đầu theo từng bước rời rạc. Một cặp vừa được suy ra có thể tiếp tục kết hợp với các cặp khác để buộc thêm cặp mới.
+Bao đóng đối xứng của \(R\) được tạo bằng cách bổ sung cặp đảo cho mọi cặp đã có.
 
-### 5.1. Các lũy thừa quan hệ
+Quan hệ đảo (quan hệ nghịch đảo) của \(R\) được định nghĩa:
 
-Đặt:
+\[
+R^{-1}=\{(b,a)\mid(a,b)\in R\}.
+\]
 
-$$
-R^1=R.
-$$
+Khi đó:
 
-Với $k\ge1$, định nghĩa:
+\[
+\boxed{R_{\mathrm{sym}}=R\cup R^{-1}}
+\]
 
-$$
-R^{k+1}
-=\{(a,c)\mid\exists b\in A:\ (a,b)\in R^k\land(b,c)\in R\}.
-$$
+### 3.1. Ví dụ
 
-Như vậy $(a,c)\in R^k$ khi có một dãy đúng $k$ cạnh của $R$ đi từ $a$ đến $c$. Các đỉnh trong dãy được phép lặp.
+Với:
 
-Bao đóng bắc cầu được ký hiệu:
+\[
+R=\{(a,b),(b,c),(c,d)\},
+\]
 
-$$
-R^+=\bigcup_{k\ge1}R^k.
-$$
+ta có:
 
-Nó chứa cặp $(a,b)$ khi đi được từ $a$ đến $b$ bằng **ít nhất một bước** của quan hệ ban đầu.
+\[
+R^{-1}=\{(b,a),(c,b),(d,c)\}.
+\]
 
-### 5.2. Tính trên ví dụ
+Vì vậy:
 
-Với $R=\{(1,2),(2,3)\}$:
+\[
+\begin{aligned}
+R_{\mathrm{sym}}=\{&
+(a,b),(b,a),\\
+&(b,c),(c,b),\\
+&(c,d),(d,c)\}.
+\end{aligned}
+\]
 
-$$
-R^1=\{(1,2),(2,3)\},
-$$
+Mỗi cặp có trong quan hệ đều có cặp đảo tương ứng. Do đó quan hệ mới đối xứng.
 
-$$
-R^2=\{(1,3)\}.
-$$
+### 3.2. Vì sao đây là bao đóng nhỏ nhất?
 
-Không có chuỗi dài hơn vì 3 không có cạnh đi ra. Do đó:
+- \(R_{\mathrm{sym}}\) chứa \(R\).
+- Nếu \((a,b)\in R_{\mathrm{sym}}\), thì cặp \((b,a)\) cũng thuộc \(R_{\mathrm{sym}}\): nếu cặp ban đầu đến từ \(R\), cặp đảo nằm trong \(R^{-1}\); nếu cặp đến từ \(R^{-1}\), cặp đảo nằm trong \(R\).
+- Nếu \(T\) đối xứng và chứa \(R\), thì với mọi \((a,b)\in R\), tính đối xứng buộc \((b,a)\in T\). Vì vậy \(T\) chứa \(R^{-1}\) và chứa \(R\cup R^{-1}\).
 
-$$
-R^+=\{(1,2),(2,3),(1,3)\}.
-$$
+Do đó \(R_{\mathrm{sym}}\) là quan hệ đối xứng nhỏ nhất chứa \(R\).
 
-Không có cặp $(4,4)$, và cũng không có cặp $(1,1)$. Đường đi 0 bước chưa được tính vào $R^+$.
+### 3.3. Biểu diễn bằng đồ thị
 
-### 5.3. Vì sao R cộng bắc cầu?
+Một quan hệ hai ngôi có thể biểu diễn bằng đồ thị có hướng: mỗi phần tử là một đỉnh và \((a,b)\) là một cạnh có hướng từ \(a\) đến \(b\).
 
-Giả sử $(a,b)\in R^+$ và $(b,c)\in R^+$. Có một chuỗi dương số bước từ $a$ đến $b$ và một chuỗi dương số bước từ $b$ đến $c$.
+Bao đóng đối xứng bổ sung cạnh ngược chiều cho mỗi cạnh hiện có. Trong ví dụ trên, các cạnh:
 
-Ghép hai chuỗi tạo một chuỗi dương số bước từ $a$ đến $c$. Vì vậy $(a,c)\in R^+$.
+\[
+a\to b,\quad b\to c,\quad c\to d
+\]
 
-Ngoài ra, $R\subseteq R^+$ vì các chuỗi một bước được lấy vào hợp.
+được bổ sung thành:
 
-### 5.4. Vì sao đây là quan hệ nhỏ nhất?
+\[
+a\leftrightarrow b,\quad
+b\leftrightarrow c,\quad
+c\leftrightarrow d.
+\]
 
-Cho $S$ là một quan hệ bắc cầu chứa $R$.
+Các cạnh hai chiều biểu thị quan hệ có thể đi theo cả hai hướng. Tuy nhiên, bao đóng đối xứng chưa bảo đảm tính bắc cầu: từ \(aRb\) và \(bRc\), ta vẫn chưa bắt buộc có \(aRc\).
 
-- Mọi chuỗi một bước của $R$ có hai đầu liên hệ trong $S$ vì $R\subseteq S$.
-- Nếu hai đầu của một chuỗi $k$ bước đã liên hệ trong $S$, ghép thêm một cạnh của $R$ rồi dùng tính bắc cầu của $S$ cho kết luận ở chuỗi $k+1$ bước.
+## 4. Bao đóng bắc cầu
 
-Theo quy nạp trên độ dài chuỗi, mọi cặp trong mọi $R^k$ đều thuộc $S$. Vậy:
+Bao đóng bắc cầu bổ sung những cặp cần thiết để mọi đường đi gồm nhiều bước được rút gọn thành một quan hệ trực tiếp giữa điểm đầu và điểm cuối.
 
-$$
-R^+\subseteq S.
-$$
+Với quan hệ \(R\), định nghĩa lũy thừa quan hệ:
 
-Bao đóng bắc cầu được xác định bởi các chuỗi của quan hệ gốc, không phải bởi việc thêm tùy ý những cạnh có vẻ hữu ích.
+\[
+R^1=R
+\]
 
-## 6. R cộng và R sao khác nhau ở đường đi 0 bước
+và:
 
-Đặt:
+\[
+R^{n+1}=R^n\circ R.
+\]
 
-$$
-R^0=\Delta_A.
-$$
+Ở đây, hợp thành quan hệ được hiểu là:
 
-Bao đóng phản xạ bắc cầu là:
+\[
+(a,c)\in P\circ Q
+\iff
+\exists b\in A:
+(a,b)\in P\land(b,c)\in Q.
+\]
 
-$$
-R^*=\bigcup_{k\ge0}R^k
-=\Delta_A\cup R^+.
-$$
+Nói cách khác, \((a,c)\in R^2\) nếu có một phần tử \(b\) sao cho \(aRb\) và \(bRc\).
 
-$(a,b)\in R^*$ nghĩa là có chuỗi từ $a$ đến $b$ bằng **0 bước hoặc nhiều hơn**. Một phần tử luôn đến chính nó trong 0 bước, nên mọi cặp đường chéo đều thuộc $R^*$.
+Bao đóng bắc cầu là:
 
-Trên ví dụ chính:
+\[
+\boxed{
+R^+=\bigcup_{n\geq1}R^n
+=R\cup R^2\cup R^3\cup\cdots
+}
+\]
 
-$$
-R^*=\{(1,1),(2,2),(3,3),(4,4),(1,2),(2,3),(1,3)\}.
-$$
+Nó chứa mọi cặp \((a,c)\) mà có một đường đi từ \(a\) đến \(c\) gồm ít nhất một bước quan hệ.
 
-| Ký hiệu | Loại chuỗi được tính | Tự động chứa toàn bộ đường chéo? |
-|---|---|:---:|
-| $R^+$ | Độ dài ít nhất 1 | Không |
-| $R^*$ | Độ dài ít nhất 0 | Có |
-
-### 6.1. R cộng vẫn có thể chứa cặp đường chéo
-
-Xét:
-
-$$
-Q=\{(1,2),(2,1)\}
-$$
-
-trên $A=\{1,2,3\}$.
-
-Có chuỗi $1\to2\to1$ và $2\to1\to2$, nên:
-
-$$
-Q^+=\{(1,2),(2,1),(1,1),(2,2)\}.
-$$
-
-Các cặp tự liên hệ xuất hiện do chu trình có độ dài dương. Cặp $(3,3)$ vẫn không thuộc $Q^+$ vì đỉnh 3 không có chuỗi dương số bước trở về nó.
-
-Vì vậy không nên mô tả $R^+$ là “quan hệ đạt được nhưng bỏ mọi cặp đường chéo”. Nó chỉ không tự thêm đường đi 0 bước; chu trình vẫn có thể tạo các cặp đường chéo.
-
-### 6.2. Ứng dụng phát hiện chu trình
-
-Trong đồ thị có hướng, $(v,v)\in R^+$ cho biết có một chuỗi dương số bước trở về $v$.
-
-Nếu dùng $R^*$, mọi đỉnh đều có cặp $(v,v)$ ngay cả khi đồ thị không có chu trình. Cần chọn đúng bao đóng khi dùng đường chéo để kiểm tra chu trình.
-
-## 7. Cách tính bắc cầu bằng bổ sung đến khi ổn định
-
-Với tập hữu hạn $A$, một cách hiểu thuật toán là:
-
-1. Bắt đầu với $C=R$.
-2. Nếu có $(a,b),(b,c)\in C$ mà $(a,c)\notin C$, thêm $(a,c)$.
-3. Tiếp tục cho đến khi không còn cặp mới bắt buộc.
-
-Mỗi cặp được thêm nối hai chuỗi đã có, nên vẫn biểu diễn một chuỗi của $R$. Vì vậy không thêm cặp ngoài $R^+$.
-
-Khi quá trình ổn định, $C$ bắc cầu và chứa $R$. Theo tính nhỏ nhất, $R^+\subseteq C$. Kết hợp hai chiều bao hàm, kết quả đúng là $R^+$.
-
-Có nhiều nhất $|A|^2$ cặp khác nhau trên $A$, và mỗi lần bổ sung thật sự làm tăng số cặp. Vì vậy quá trình dừng nếu được thực hiện với cách tìm và thêm đầy đủ.
-
-Điều quan trọng là phải tiếp tục xét những cặp suy ra qua nhiều bước. Chỉ bổ sung từ các chuỗi hai cạnh ban đầu có thể bỏ sót những chuỗi dài hơn.
-
-## 8. Thuật toán Warshall trên ma trận Boolean
+### 4.1. Ví dụ tính bao đóng bắc cầu
 
 Cho:
 
-$$
-A=\{a_1,\ldots,a_n\}.
-$$
+\[
+A=\{a,b,c,d\}
+\]
 
-Khởi tạo ma trận Boolean $M$ bằng quan hệ ban đầu:
+và:
 
-$$
-M[i][j]=\text{đúng}
-\quad\leftrightarrow\quad
-(a_i,a_j)\in R.
-$$
+\[
+R=\{(a,b),(b,c),(c,d)\}.
+\]
 
-Giả mã:
+Các cặp ban đầu biểu diễn ba bước:
 
-```text
-for k from 1 to n:
-    for i from 1 to n:
-        for j from 1 to n:
-            M[i][j] = M[i][j]
-                      OR (M[i][k] AND M[k][j])
-```
+\[
+a\to b,\qquad b\to c,\qquad c\to d.
+\]
 
-### 8.1. Ý nghĩa của mỗi mức k
+Từ đường đi hai bước, ta bổ sung:
 
-Ở mức $k$, ta cho phép sử dụng thêm đỉnh $a_k$ làm đỉnh trung gian.
+\[
+(a,c),\qquad(b,d).
+\]
 
-Một liên hệ từ $a_i$ đến $a_j$ được giữ nếu đã biết, hoặc được bổ sung khi có thể đi từ $a_i$ đến $a_k$ rồi từ $a_k$ đến $a_j$.
+Từ đường đi ba bước, ta bổ sung:
 
-Công thức Boolean tương ứng là:
+\[
+(a,d).
+\]
 
-$$
-M^{(k)}_{ij}
-=M^{(k-1)}_{ij}
-\lor
-\left(M^{(k-1)}_{ik}\land M^{(k-1)}_{kj}\right).
-$$
+Vì vậy:
 
-Sau khi cho phép mọi đỉnh làm trung gian, ma trận biểu diễn mọi cặp có chuỗi dương số bước, tức $R^+$.
+\[
+\boxed{
+R^+=\{
+(a,b),(b,c),(c,d),
+(a,c),(b,d),(a,d)
+\}
+}
+\]
 
-### 8.2. Khởi tạo đường chéo quyết định loại kết quả
+Quan hệ này bắc cầu. Ví dụ, có \((a,b)\) và \((b,c)\), nên đã có \((a,c)\); có \((a,c)\) và \((c,d)\), nên đã có \((a,d)\).
 
-- Nếu khởi tạo đúng theo $R$, thuật toán tính $R^+$. Các ô đường chéo có thể trở thành đúng do chu trình.
-- Nếu trước vòng lặp đặt mọi $M[i][i]$ thành đúng, ta đã thêm $\Delta_A$ và thuật toán tính $R^*$.
+### 4.2. Vì sao đây là bao đóng nhỏ nhất?
 
-Không nên tự đặt đường chéo thành đúng nếu đặc tả cần phân biệt chuỗi dương số bước với đường đi 0 bước.
+Ta cần chứng minh ba điều kiện.
 
-### 8.3. Chi phí
+**Thứ nhất, \(R^+\) chứa \(R\).**
 
-Có ba vòng lặp theo $n$ đỉnh, nên thời gian là $O(n^3)$. Ma trận cần $O(n^2)$ bộ nhớ.
+Vì \(R^1=R\) là một thành phần của hợp:
 
-Một cách khác là tìm các đỉnh đạt được từ từng nguồn bằng duyệt đồ thị. Khi dùng cách đó, cũng cần quy định nguồn có được tính là đạt được ngay trong 0 bước hay chỉ khi có chuỗi dương số bước quay lại.
+\[
+R\subseteq R^+.
+\]
 
-Cả hai cách đều phải bám cùng định nghĩa quan hệ kết quả.
+**Thứ hai, \(R^+\) bắc cầu.**
 
-## 9. Tính chất chung của ba phép bao đóng
+Giả sử \((a,b)\in R^+\) và \((b,c)\in R^+\). Khi đó tồn tại \(i,j\geq1\) sao cho:
 
-Với từng phép $Cl$ là bao đóng phản xạ, đối xứng hoặc bắc cầu trên cùng tập nền, ta có:
+\[
+(a,b)\in R^i,\qquad(b,c)\in R^j.
+\]
 
-### 9.1. Mở rộng
+Theo định nghĩa hợp thành:
 
-$$
-R\subseteq Cl(R).
-$$
+\[
+(a,c)\in R^{i+j}.
+\]
 
-Không cặp ban đầu nào bị xóa.
+Vì \(i+j\geq1\), ta có \((a,c)\in R^+\). Do đó \(R^+\) bắc cầu.
 
-### 9.2. Đơn điệu theo bao hàm
+**Thứ ba, \(R^+\) là nhỏ nhất.**
 
-$$
-R\subseteq S
-\quad\Rightarrow\quad
-Cl(R)\subseteq Cl(S).
-$$
+Giả sử \(T\) là một quan hệ bắc cầu chứa \(R\). Vì \(R\subseteq T\), ta có \(R^1\subseteq T\).
 
-Khi thêm các cặp đầu vào, bao đóng không mất những cặp đã được suy ra trước đó.
+Dùng tính bắc cầu, nếu \(R^k\subseteq T\) thì \(R^{k+1}=R^k\circ R\subseteq T\). Theo quy nạp, mọi \(R^k\) đều nằm trong \(T\).
 
-Với bắc cầu, điều này có thể nhìn qua chuỗi: mọi chuỗi dùng cạnh của $R$ cũng là chuỗi dùng cạnh của $S$.
+Vì thế:
 
-### 9.3. Lũy đẳng
+\[
+R^+=\bigcup_{k\geq1}R^k\subseteq T.
+\]
 
-$$
-Cl(Cl(R))=Cl(R).
-$$
+Vậy \(R^+\) là bao đóng bắc cầu nhỏ nhất chứa \(R\).
 
-Sau khi đã có tính chất yêu cầu và đã thêm đủ những cặp bắt buộc, áp dụng cùng phép bao đóng lần nữa không làm đổi kết quả.
+### 4.3. Bao đóng bắc cầu không nhất thiết phản xạ
 
-Nếu một quan hệ đã phản xạ, đối xứng hoặc bắc cầu tương ứng, bao đóng cùng loại trả lại chính quan hệ đó.
+Trong ví dụ đường đi \(a\to b\to c\to d\), không có đường đi nào quay lại một đỉnh đã đi qua. Vì vậy \(R^+\) không chứa các cặp:
 
-### 9.4. Quan hệ rỗng
+\[
+(a,a),(b,b),(c,c),(d,d).
+\]
 
-Trên tập nền $A$:
+Do đó \(R^+\) không phản xạ.
 
-$$
-Ref(\varnothing)=\Delta_A,
-$$
+Nếu một đỉnh nằm trên một chu trình có độ dài dương, bao đóng bắc cầu sẽ chứa cặp tự liên hệ của đỉnh đó. Chẳng hạn, nếu có \(aRb\) và \(bRa\), thì \((a,a)\in R^2\).
 
-$$
-Sym(\varnothing)=\varnothing,
-\qquad
-\varnothing^+=\varnothing.
-$$
+Điều này cho thấy bao đóng bắc cầu chỉ thêm các cặp có đường đi dương tính; nó không tự động thêm cặp tự liên hệ cho mọi phần tử.
 
-Ngoài ra:
+## 5. Phân biệt \(R^+\) và \(R^*\)
 
-$$
-\varnothing^*=\Delta_A.
-$$
+Trong nhiều tài liệu, ta gặp hai ký hiệu:
 
-Quan hệ rỗng đã đối xứng và bắc cầu vì không có tiền đề nào tạo yêu cầu bổ sung. Nó chỉ phản xạ khi tập nền rỗng.
+- \(R^+\): bao đóng bắc cầu, ứng với đường đi có ít nhất một bước.
+- \(R^*\): bao đóng phản xạ bắc cầu, ứng với đường đi có thể có không bước nào.
 
-## 10. Kết hợp nhiều loại bao đóng cần chú ý thứ tự
+Bao đóng phản xạ bắc cầu được định nghĩa:
 
-Thêm cặp để đạt một tính chất có thể tạo ra yêu cầu mới cho tính chất khác.
+\[
+\boxed{R^*=I_A\cup R^+}
+\]
 
-Xét:
+Trong lý thuyết đồ thị, \(R^+\) thường tương ứng với khả năng đi từ một đỉnh đến đỉnh khác qua một hoặc nhiều cạnh; \(R^*\) cho phép cả đường đi độ dài 0, nên mỗi đỉnh luôn đạt tới chính nó.
 
-$$
-R=\{(1,2),(1,3)\}
-$$
+Với ví dụ \(R=\{(a,b),(b,c),(c,d)\}\):
 
-trên $A=\{1,2,3\}$.
+\[
+R^+=\{
+(a,b),(b,c),(c,d),(a,c),(b,d),(a,d)
+\}
+\]
 
-$R$ đã bắc cầu vì không có chuỗi hai cạnh nối tiếp. Vì vậy $R^+=R$.
+và:
 
-Nếu sau đó chỉ lấy bao đóng đối xứng, ta có:
+\[
+R^*=R^+\cup
+\{(a,a),(b,b),(c,c),(d,d)\}.
+\]
 
-$$
-Sym(R^+)=\{(1,2),(2,1),(1,3),(3,1)\}.
-$$
+Không nên dùng hai ký hiệu này thay thế cho nhau nếu bài toán phân biệt đường đi có độ dài dương và đường đi có thể bằng 0.
 
-Quan hệ này không bắc cầu: có $2\to1$ và $1\to3$ nhưng thiếu $2\to3$.
+## 6. Tính bao đóng trên tập hữu hạn
 
-Ngược lại, nếu lấy đối xứng trước rồi lấy bắc cầu, các chuỗi trong đồ thị hai chiều tạo ra thêm những cặp đó. Do đó nói chung:
+Khi \(A\) có \(n\) phần tử, ta có thể tính bao đóng bắc cầu bằng cách liệt kê các đường đi hoặc dùng ma trận.
 
-$$
-Sym(R^+)\ne(Sym(R))^+.
-$$
+### 6.1. Giới hạn số bước cần xét
 
-Không thể tự đổi thứ tự các phép bao đóng hoặc hợp các kết quả riêng lẻ rồi kết luận đã có mọi tính chất kết hợp.
+Nếu \(A\) hữu hạn với \(n\) đỉnh, mọi cặp có đường đi giữa hai đỉnh khác nhau đều có thể được nối bằng một đường đi đơn, không lặp đỉnh, có độ dài không vượt quá \(n-1\).
 
-### Tạo quan hệ phản xạ, đối xứng và bắc cầu
+Với cặp \((a,a)\), nếu cần xác định có đường đi dương quay về \(a\), chỉ cần xét một chu trình đơn có độ dài không vượt quá \(n\).
 
-Một công thức phù hợp là:
+Do đó, có thể tính:
 
-$$
-(R\cup R^{-1})^*.
-$$
+\[
+R^+=R\cup R^2\cup\cdots\cup R^n.
+\]
 
-- Việc thêm quan hệ đảo làm các cạnh hai chiều.
-- Tính đạt được qua chuỗi trong quan hệ đối xứng cũng đối xứng, vì có thể đảo ngược chuỗi.
-- Dấu sao thêm đường đi 0 bước và bảo đảm bắc cầu.
+Giới hạn này áp dụng cho quan hệ trên tập hữu hạn. Với tập vô hạn, không thể mặc định có một số mũ hữu hạn chung như vậy.
 
-Kết quả là quan hệ tương đương nhỏ nhất chứa $R$. Trong đồ thị, nó gom các đỉnh nối được với nhau khi cho phép đi theo cạnh theo cả hai chiều, kể cả các đỉnh đứng riêng.
+### 6.2. Cách lặp bằng hợp thành quan hệ
 
-Điều quan trọng là chứng minh kết quả cuối có đủ các tính chất, không chỉ ghi tên các phép đã áp dụng.
+Có thể xây dựng lần lượt:
 
-## 11. Ý nghĩa trong mô hình dữ liệu và thuật toán
+\[
+T_1=R,
+\]
 
-### 11.1. Liên hệ trực tiếp và liên hệ suy ra
+\[
+T_{k+1}=T_k\cup(T_k\circ R).
+\]
 
-Nếu $R$ mô tả phụ thuộc trực tiếp, $R^+$ mô tả phụ thuộc qua một hoặc nhiều bước.
+Khi đó:
 
-Có thể giữ quan hệ trực tiếp làm dữ liệu gốc và tính quan hệ suy ra khi truy vấn. Hai lớp thông tin trả lời những câu hỏi khác nhau: liên kết nào được ghi trực tiếp và liên kết nào có thể đi tới qua chuỗi.
+\[
+T_k=R\cup R^2\cup\cdots\cup R^k.
+\]
 
-### 11.2. Có tính chính đối tượng hiện tại hay không?
+Ta tiếp tục đến \(k=n\) với tập hữu hạn \(n\) phần tử. Kết quả là \(T_n=R^+\).
 
-Trong cây thư mục, câu hỏi “các thư mục đi tới được từ thư mục này” cần nói rõ có tính thư mục hiện tại không.
+Cách này dễ hiểu theo định nghĩa: mỗi vòng lặp thêm những cặp đạt được bằng cách nối một đường đi đã biết với một bước quan hệ nữa.
 
-Dùng ý nghĩa 0 bước tương ứng với $R^*$. Chỉ tính ít nhất một bước tương ứng với $R^+$. Lựa chọn phải theo yêu cầu truy vấn.
+## 7. Thuật toán Warshall trên ma trận
 
-### 11.3. Bỏ hướng của liên hệ
+Với tập hữu hạn \(A=\{v_1,\ldots,v_n\}\), biểu diễn quan hệ \(R\) bằng ma trận Boolean \(M\):
 
-Bao đóng đối xứng phù hợp khi ta muốn xét khả năng kết nối mà không quan tâm hướng cạnh. Nhưng với một quan hệ vốn mang ý nghĩa một chiều, cặp đảo là thông tin mới của mô hình suy ra, không tự là một sự kiện trực tiếp đã xảy ra.
+\[
+M[i,j]=
+\begin{cases}
+1 & \text{nếu }(v_i,v_j)\in R,\\
+0 & \text{nếu không.}
+\end{cases}
+\]
 
-### 11.4. Không phải mọi tính chất đều sửa được bằng cách thêm cặp
+Thuật toán Warshall cập nhật khả năng đi từ \(v_i\) đến \(v_j\) thông qua các đỉnh trung gian.
 
-Nếu một quan hệ đã có $(a,b)$ và $(b,a)$ với $a\ne b$, việc thêm cặp không thể làm nó phản đối xứng. Vi phạm cũ vẫn còn.
+Khi cho phép đỉnh \(v_k\) làm đỉnh trung gian, công thức cập nhật là:
 
-Ba bao đóng trong bài có thể được tạo bằng bổ sung. Không nên suy rằng mọi yêu cầu về tính chất quan hệ đều có một bao đóng cùng kiểu chỉ cần thêm liên kết.
+\[
+\boxed{
+M[i,j]\leftarrow
+M[i,j]\lor(M[i,k]\land M[k,j])
+}
+\]
 
-## 12. Những lỗi thường gặp
+Nếu đã có đường từ \(v_i\) đến \(v_j\), giữ nguyên giá trị 1. Nếu chưa có, nhưng có đường từ \(v_i\) đến \(v_k\) và từ \(v_k\) đến \(v_j\), thì bổ sung đường đi mới.
 
-| Lỗi | Vấn đề | Cách sửa |
-|---|---|---|
-| Bỏ phần tử không xuất hiện trong cặp khi thêm phản xạ | Thiếu cặp tự liên hệ của phần tử thuộc miền | Dùng toàn bộ tập nền $A$ |
-| Thêm chiều ngược rồi gọi là bắc cầu | Đang thực hiện đối xứng | Kiểm tra các chuỗi hai bước và dài hơn |
-| Chỉ thêm cặp từ hai cạnh ban đầu | Có thể thiếu chuỗi dài | Tiếp tục đến ổn định hoặc dùng thuật toán đầy đủ |
-| Đồng nhất $R^+$ với $R^*$ | Sai ở đường đi 0 bước | Ghi rõ độ dài chuỗi tối thiểu |
-| Cho rằng $R^+$ không có cặp đường chéo | Chu trình có thể tạo cặp tự liên hệ | Phân biệt đường đi 0 bước với chuỗi quay lại dương số bước |
-| Thêm quá nhiều cặp rồi gọi là bao đóng nhỏ nhất | Chưa chứng minh tính nhỏ nhất | Chứng minh mọi quan hệ hợp lệ khác đều chứa kết quả |
-| Đổi thứ tự các phép bao đóng tùy ý | Cặp mới có thể tạo yêu cầu mới | Kiểm tra tính chất của kết quả cuối |
-| Đặt sẵn đường chéo khi cần phát hiện chu trình qua $R^+$ | Mọi đỉnh sẽ tự đạt được trong 0 bước | Khởi tạo theo đúng quan hệ ban đầu |
+### 7.1. Mã giả
 
-## 13. Bài tập tự kiểm tra
+~~~text
+Warshall(M, n):
+    for k = 1 to n:
+        for i = 1 to n:
+            for j = 1 to n:
+                M[i][j] = M[i][j] OR
+                          (M[i][k] AND M[k][j])
+    return M
+~~~
 
-### Bài 1: Tính ba bao đóng
+- Nếu khởi tạo \(M\) bằng ma trận kề của \(R\) và giữ nguyên đường chéo ban đầu, kết quả biểu diễn bao đóng bắc cầu \(R^+\).
+- Nếu đặt \(M[i,i]=1\) cho mọi \(i\) trước khi chạy, kết quả biểu diễn bao đóng phản xạ bắc cầu \(R^*\).
 
-Cho $A=\{a,b,c\}$ và $R=\{(a,b),(b,c)\}$. Tính bao đóng phản xạ, đối xứng và bắc cầu.
+Thuật toán sử dụng ba vòng lặp lồng nhau, nên thời gian chạy là:
 
-**Gợi ý đáp án:**
+\[
+O(n^3).
+\]
 
-$$
-Ref(R)=R\cup\{(a,a),(b,b),(c,c)\},
-$$
+Ma trận cần bộ nhớ:
 
-$$
-Sym(R)=\{(a,b),(b,a),(b,c),(c,b)\},
-$$
+\[
+O(n^2).
+\]
 
-$$
-R^+=\{(a,b),(b,c),(a,c)\}.
-$$
+### 7.2. Ví dụ ma trận
 
-### Bài 2: Chu trình và đường chéo
+Với thứ tự đỉnh \(a,b,c,d\) và:
 
-Cho $A=\{1,2,3\}$ và $R=\{(1,2),(2,1)\}$. Cặp $(3,3)$ có thuộc $R^+$ không? Có thuộc $R^*$ không?
+\[
+R=\{(a,b),(b,c),(c,d)\},
+\]
 
-**Gợi ý đáp án:** không thuộc $R^+$ vì không có chuỗi dương số bước từ 3 về 3. Nó thuộc $R^*$ do đường đi 0 bước. Các cặp $(1,1),(2,2)$ thuộc cả hai vì có chu trình hai bước.
+ma trận ban đầu là:
 
-### Bài 3: Bao đóng đã ổn định
+\[
+M_R=
+\begin{bmatrix}
+0&1&0&0\\
+0&0&1&0\\
+0&0&0&1\\
+0&0&0&0
+\end{bmatrix}.
+\]
 
-Nếu $R$ đã đối xứng, áp dụng $Sym$ hai lần có thêm cặp nào không?
+Sau khi chạy Warshall, ma trận bao đóng bắc cầu là:
 
-**Gợi ý đáp án:** không. Đã có $Sym(R)=R$, nên $Sym(Sym(R))=R$.
+\[
+M_{R^+}=
+\begin{bmatrix}
+0&1&1&1\\
+0&0&1&1\\
+0&0&0&1\\
+0&0&0&0
+\end{bmatrix}.
+\]
 
-### Bài 4: Phân biệt nhỏ nhất và một quan hệ có tính chất
+Các số 1 mới tương ứng với:
 
-Với $R=\{(1,2)\}$ trên $A=\{1,2,3\}$, quan hệ $A\times A$ có phản xạ và chứa $R$ không? Nó có phải bao đóng phản xạ của $R$ không?
+\[
+(a,c),\qquad(b,d),\qquad(a,d).
+\]
 
-**Gợi ý đáp án:** có phản xạ và có chứa $R$, nhưng không phải nhỏ nhất. Chỉ cần thêm $(1,1),(2,2),(3,3)$; các cặp khác trong $A\times A$ chưa được tính phản xạ bắt buộc.
+Nếu tính \(R^*\), ta đặt thêm 1 trên đường chéo chính:
 
-### Bài 5: Vì sao một lượt hai bước chưa đủ?
+\[
+M_{R^*}=
+\begin{bmatrix}
+1&1&1&1\\
+0&1&1&1\\
+0&0&1&1\\
+0&0&0&1
+\end{bmatrix}.
+\]
 
-Cho $R=\{(1,2),(2,3),(3,4)\}$. Nếu chỉ thêm các cặp có chuỗi đúng hai cạnh của $R$, còn thiếu cặp nào trong bao đóng bắc cầu?
+### 7.3. Cách khác bằng tìm kiếm đồ thị
 
-**Gợi ý đáp án:** thiếu $(1,4)$, được tạo bởi chuỗi ba cạnh. Bao đóng bắc cầu phải chứa cả cặp này.
+Nếu đồ thị được lưu bằng danh sách kề, có thể chạy BFS hoặc DFS từ từng đỉnh nguồn:
 
-## 14. Cách tổ chức một lời giải về bao đóng
+1. Chọn một đỉnh \(s\).
+2. Duyệt tất cả đỉnh có thể đạt tới từ \(s\).
+3. Với mỗi đỉnh \(t\) được thăm, thêm \((s,t)\) vào bao đóng.
+4. Lặp lại với mọi đỉnh nguồn.
 
-Có thể thực hiện theo trình tự:
+Với \(n\) đỉnh và \(m\) cạnh, cách làm này có độ phức tạp xấp xỉ:
 
-1. Xác định tập nền và quan hệ gốc.
-2. Ghi chính xác tính chất cần bổ sung.
-3. Đề xuất công thức hoặc thuật toán cho quan hệ kết quả.
-4. Chứng minh kết quả chứa quan hệ gốc.
-5. Chứng minh kết quả có tính chất yêu cầu.
-6. Chứng minh mọi quan hệ khác cùng đáp ứng yêu cầu đều chứa kết quả.
-7. Khi tính bằng chương trình, kiểm tra quy ước đường chéo và độ dài chuỗi.
+\[
+O(n(n+m)).
+\]
 
-Bao đóng phản xạ thêm các cặp tự liên hệ, bao đóng đối xứng thêm chiều ngược, còn bao đóng bắc cầu thêm các liên hệ qua chuỗi. Điều kiện nhỏ nhất giúp xác định chính xác thông tin nào được suy ra từ quan hệ ban đầu và tính chất đã yêu cầu.
+Cách dùng ma trận thuận tiện khi đồ thị dày hoặc cần truy vấn nhiều cặp. BFS/DFS từ từng đỉnh thường phù hợp hơn khi đồ thị thưa và được lưu bằng danh sách kề.
+
+## 8. Kết hợp các bao đóng
+
+Một quan hệ có thể cần thỏa nhiều tính chất cùng lúc. Khi đó, chỉ lấy một bao đóng riêng lẻ có thể chưa đủ.
+
+### 8.1. Bao đóng phản xạ và đối xứng
+
+Để tạo một quan hệ vừa phản xạ vừa đối xứng, có thể dùng:
+
+\[
+S=R\cup I_A\cup R^{-1}.
+\]
+
+Quan hệ này chứa \(R\), có đủ mọi cặp tự liên hệ và mọi cặp đảo.
+
+Tuy nhiên, \(S\) chưa chắc bắc cầu. Nếu cần thêm tính bắc cầu, phải tiếp tục lấy bao đóng bắc cầu.
+
+### 8.2. Bao đóng tương đương
+
+Quan hệ tương đương là quan hệ đồng thời:
+
+- Phản xạ.
+- Đối xứng.
+- Bắc cầu.
+
+Bao đóng tương đương nhỏ nhất chứa \(R\) có thể xây dựng bằng cách trước hết thêm các cặp phản xạ và đối xứng, sau đó lấy bao đóng bắc cầu:
+
+\[
+\boxed{
+R_{\mathrm{eq}}=
+(R\cup I_A\cup R^{-1})^+
+}
+\]
+
+Vì quan hệ bên trong đã phản xạ và đối xứng, bao đóng bắc cầu của nó vẫn phản xạ và đối xứng, đồng thời có tính bắc cầu. Đây là quan hệ tương đương nhỏ nhất chứa \(R\).
+
+### 8.3. Ví dụ về bao đóng tương đương
+
+Cho:
+
+\[
+A=\{a,b,c,d\},\qquad R=\{(a,b),(b,c)\}.
+\]
+
+Thêm các cặp tự liên hệ và cặp đảo, ta có các quan hệ hai chiều giữa \(a,b\) và giữa \(b,c\). Khi lấy bao đóng bắc cầu, ta có thêm quan hệ giữa \(a,c\) và chiều ngược lại.
+
+Các phần tử \(a,b,c\) trở thành một lớp tương đương; \(d\) là lớp riêng vì không có cặp nào nối \(d\) với các phần tử còn lại.
+
+Quan hệ tương đương thu được có các cặp trong:
+
+\[
+\{a,b,c\}\times\{a,b,c\}
+\]
+
+và cặp \((d,d)\).
+
+Cách xây dựng này xuất hiện khi gom các đối tượng theo chuỗi điều kiện tương đương, ví dụ các phần tử được nối với nhau bởi những quan hệ ban đầu và ta muốn coi toàn bộ nhóm là cùng một lớp.
+
+## 9. Ứng dụng trong khoa học máy tính
+
+### 9.1. Khả năng đạt tới trong đồ thị có hướng
+
+Trong đồ thị có hướng, quan hệ cạnh trực tiếp \(R\) thường không bắc cầu. Nếu có cạnh \(a\to b\) và \(b\to c\), đồ thị có thể không chứa cạnh trực tiếp \(a\to c\).
+
+Bao đóng bắc cầu bổ sung mọi cặp đỉnh mà có đường đi giữa chúng. Nhờ đó, ta có thể trả lời câu hỏi:
+
+- Từ một trạng thái có thể đi đến trạng thái nào?
+- Một đỉnh có phụ thuộc gián tiếp vào đỉnh nào?
+- Một dịch vụ có thể gọi tới dịch vụ nào thông qua nhiều bước?
+- Có đường đi giữa hai thành phần hay không?
+
+Trong đồ thị có chu trình, bao đóng bắc cầu có thể chứa cặp \((v,v)\) nếu tồn tại chu trình dương xuất phát và quay lại \(v\).
+
+### 9.2. Quan hệ phụ thuộc và thứ tự công việc
+
+Giả sử \(aRb\) biểu thị công việc \(a\) phải hoàn tất trước công việc \(b\). Nếu:
+
+\[
+aRb,\qquad bRc,
+\]
+
+thì \(a\) cũng là tiền đề gián tiếp của \(c\). Bao đóng bắc cầu giúp truy vấn toàn bộ quan hệ phụ thuộc gián tiếp.
+
+Nếu quan hệ phụ thuộc có chu trình, điều đó có thể báo hiệu một vòng phụ thuộc khiến lịch thực thi không thể sắp xếp theo thứ tự topo. Bao đóng bắc cầu hỗ trợ phát hiện các cặp \((a,a)\) do chu trình dương tạo ra.
+
+### 9.3. Quan hệ hai chiều và đồ thị vô hướng
+
+Nếu một quan hệ biểu diễn kết nối trực tiếp hai chiều, tính đối xứng là yêu cầu tự nhiên. Bao đóng đối xứng bổ sung cạnh ngược để biểu diễn mọi kết nối theo cả hai hướng.
+
+Ví dụ, dữ liệu ban đầu có thể ghi nhận \(a\) kết nối với \(b\) nhưng thiếu bản ghi chiều ngược. Nếu ngữ nghĩa của bài toán yêu cầu kết nối hai chiều, bao đóng đối xứng giúp chuẩn hóa quan hệ.
+
+Không nên áp dụng bao đóng đối xứng cho quan hệ có hướng về mặt ngữ nghĩa như “gửi yêu cầu tới”, “là tiền nhiệm của” hoặc “phụ thuộc vào”, vì thêm cạnh ngược có thể làm thay đổi ý nghĩa dữ liệu.
+
+### 9.4. Chuẩn hóa và phân nhóm dữ liệu
+
+Trong xử lý dữ liệu, quan hệ tương đương được dùng để xác định những đối tượng được xem là cùng nhóm. Ví dụ:
+
+- Hai mã định danh được xem là tương đương sau khi chuẩn hóa.
+- Hai trạng thái được gom vào cùng lớp theo quy tắc nghiệp vụ.
+- Các phần tử được nối với nhau qua một chuỗi quan hệ và cần xác định thành phần liên thông.
+
+Bao đóng phản xạ, đối xứng và bắc cầu giúp biến một tập liên kết ban đầu thành quan hệ tương đương khi ngữ nghĩa bài toán yêu cầu.
+
+### 9.5. Phân tích chương trình và luồng điều khiển
+
+Một chương trình có thể được biểu diễn bằng đồ thị luồng điều khiển. Bao đóng bắc cầu cho biết khối lệnh nào có thể được đi tới từ một khối lệnh khác qua một hoặc nhiều nhánh.
+
+Thông tin này hỗ trợ:
+
+- Phân tích khả năng thực thi một đoạn mã.
+- Tìm khối lệnh có thể ảnh hưởng tới khối khác qua nhiều bước.
+- Kiểm tra đường đi tới một trạng thái kết thúc.
+- Xác định vùng có thể đạt tới khi phân tích tĩnh.
+
+Các kết luận này phụ thuộc vào đồ thị đã mô hình hóa. Nếu đồ thị bỏ sót nhánh, ngoại lệ hoặc luồng bất đồng bộ, bao đóng cũng không thể tự khôi phục thông tin đã thiếu.
+
+## 10. Những nhầm lẫn thường gặp
+
+**Cho rằng bao đóng là thay thế quan hệ ban đầu.** Bao đóng phải chứa toàn bộ cặp ban đầu; nó chỉ được phép bổ sung cặp.
+
+**Nhầm bao đóng phản xạ với bao đóng bắc cầu.** Phản xạ thêm mọi cặp tự liên hệ; bắc cầu thêm cặp nối đầu và cuối của các đường đi nhiều bước.
+
+**Cho rằng bao đóng đối xứng tự động bắc cầu.** Bổ sung cạnh đảo không tạo ra mọi cạnh nối qua hai bước. Cần tính bắc cầu riêng nếu bài toán yêu cầu.
+
+**Cho rằng \(R^+\) luôn phản xạ.** Một phần tử chỉ có cặp tự liên hệ trong \(R^+\) nếu tồn tại đường đi dương quay lại chính nó. Muốn mọi phần tử có cặp tự liên hệ, dùng \(R^*=I_A\cup R^+\).
+
+**Nhầm đường đi có độ dài 0 với đường đi dương.** \(R^*\) bao gồm khả năng đứng yên; \(R^+\) yêu cầu ít nhất một bước quan hệ.
+
+**Thêm cặp ngoài tập nền.** Bao đóng của quan hệ trên \(A\) chỉ gồm các cặp thuộc \(A\times A\). Không được tự tạo phần tử mới.
+
+**Bỏ qua tính nhỏ nhất.** Một quan hệ bất kỳ có tính chất yêu cầu và chứa \(R\) chưa chắc là bao đóng. Cần chứng minh không có quan hệ nhỏ hơn nào vẫn chứa \(R\) và thỏa tính chất đó.
+
+**Áp dụng tính đối xứng cho quan hệ có hướng.** Chỉ bổ sung cặp đảo khi ngữ nghĩa bài toán yêu cầu quan hệ hai chiều.
+
+## 11. Quy trình giải bài toán bao đóng
+
+Khi được yêu cầu tìm bao đóng của một quan hệ, có thể làm theo trình tự:
+
+1. **Xác định tập nền:** ghi rõ \(A\) và bảo đảm mọi cặp thuộc \(A\times A\).
+2. **Viết quan hệ ban đầu:** liệt kê các cặp có thứ tự hoặc lập ma trận Boolean.
+3. **Xác định tính chất cần đạt:** phản xạ, đối xứng, bắc cầu hay kết hợp nhiều tính chất.
+4. **Áp dụng công thức phù hợp:**
+   - Phản xạ: \(R\cup I_A\).
+   - Đối xứng: \(R\cup R^{-1}\).
+   - Bắc cầu: \(R^+=\bigcup_{k\geq1}R^k\).
+5. **Kiểm tra tính chất:** xác nhận các cặp bắt buộc đã có.
+6. **Kiểm tra tính nhỏ nhất:** giải thích mọi cặp được thêm đều bị tính chất yêu cầu bắt buộc.
+7. **Nếu tập hữu hạn:** dùng phép hợp thành, ma trận Warshall hoặc tìm kiếm đồ thị để tính hiệu quả.
+8. **Nếu cần nhiều tính chất:** chọn thứ tự xây dựng phù hợp và kiểm tra lại tất cả tính chất sau cùng.
+
+Khi dùng ma trận, hãy xác định thứ tự các phần tử trước khi điền hàng và cột. Một ma trận có thể đúng về hình thức nhưng sai quan hệ nếu thứ tự đỉnh không thống nhất.
+
+## 12. Bài tập tự kiểm tra
+
+**Bài 1 — Bao đóng phản xạ.** Cho \(A=\{1,2,3\}\) và \(R=\{(1,2),(2,3)\}\). Tìm bao đóng phản xạ của \(R\).
+
+**Bài 2 — Bao đóng đối xứng.** Với quan hệ \(R\) ở Bài 1, tìm \(R_{\mathrm{sym}}\).
+
+**Bài 3 — Bao đóng bắc cầu.** Với quan hệ \(R\) ở Bài 1, tìm \(R^+\).
+
+**Bài 4 — Phân biệt \(R^+\) và \(R^*\).** Với quan hệ \(R\) ở Bài 1, hãy liệt kê các cặp có trong \(R^*\) nhưng không có trong \(R^+\).
+
+**Bài 5 — Kiểm tra tính chất.** Cho \(A=\{a,b,c\}\) và:
+
+\[
+R=\{(a,a),(b,b),(c,c),(a,b),(b,a)\}.
+\]
+
+Quan hệ này có phản xạ, đối xứng và bắc cầu không? Nếu thiếu tính chất nào, hãy tìm bao đóng tương ứng.
+
+**Bài 6 — Quan hệ bắc cầu.** Cho \(R=\{(1,2),(2,3),(3,1)\}\) trên \(A=\{1,2,3\}\). Tìm \(R^+\). Có cặp tự liên hệ nào trong kết quả không?
+
+**Bài 7 — Ma trận.** Cho ma trận kề theo thứ tự \(a,b,c\):
+
+\[
+M=
+\begin{bmatrix}
+0&1&0\\
+0&0&1\\
+0&0&0
+\end{bmatrix}.
+\]
+
+Tính ma trận bao đóng bắc cầu và giải thích các số 1 mới được thêm.
+
+**Bài 8 — Kết hợp tính chất.** Cho \(A=\{a,b,c\}\), \(R=\{(a,b),(b,c)\}\). Hãy mô tả cách xây dựng bao đóng tương đương nhỏ nhất chứa \(R\), rồi liệt kê các cặp của quan hệ thu được.
+
+**Bài 9 — Ứng dụng đồ thị.** Một đồ thị có hướng có các cạnh \(u\to v\), \(v\to w\), \(w\to z\). Hãy nêu các cặp mới được thêm vào bao đóng bắc cầu.
+
+**Bài 10 — Chọn mô hình.** Một quan hệ biểu diễn “dịch vụ A gọi trực tiếp dịch vụ B”. Có nên tự động lấy bao đóng đối xứng không? Giải thích theo ngữ nghĩa của quan hệ.
+
+**Đáp án gợi ý:**
+
+1. Thêm \((1,1),(2,2),(3,3)\). Kết quả là \(R\cup\{(1,1),(2,2),(3,3)\}\).
+2. Thêm các cặp đảo \((2,1),(3,2)\) vào \(R\).
+3. Bổ sung \((1,3)\), vì có đường \(1\to2\to3\). Do đó \(R^+=\{(1,2),(2,3),(1,3)\}\).
+4. \(R^*\) có thêm \((1,1),(2,2),(3,3)\), là các cặp của quan hệ đồng nhất.
+5. Quan hệ phản xạ vì có đủ ba cặp tự liên hệ; đối xứng vì \((a,b)\) có cặp đảo \((b,a)\); bắc cầu vì các cặp nối được không tạo yêu cầu cặp nào bị thiếu. Đây đã là quan hệ tương đương.
+6. Đường đi tạo chu trình \(1\to2\to3\to1\). Bao đóng chứa mọi cặp có thứ tự trên \(A\): \(A\times A\), bao gồm \((1,1),(2,2),(3,3)\).
+7. Ma trận kết quả là:
+   \[
+   \begin{bmatrix}
+   0&1&1\\
+   0&0&1\\
+   0&0&0
+   \end{bmatrix}.
+   \]
+   Cặp mới là \((a,c)\), do đường đi \(a\to b\to c\).
+8. Thêm các cặp tự liên hệ và các cặp đảo; sau đó lấy bao đóng bắc cầu. Vì \(a,b,c\) được nối thành một chuỗi hai chiều sau bước đối xứng, kết quả là \(A\times A\), gồm 9 cặp.
+9. Các cặp mới là \((u,w)\), \((v,z)\) và \((u,z)\).
+10. Không. “Gọi trực tiếp” là quan hệ có hướng; A gọi B không có nghĩa B gọi A. Chỉ lấy bao đóng đối xứng nếu nghiệp vụ định nghĩa quan hệ là kết nối hai chiều.
+
+## 13. Kết luận học tập
+
+Bao đóng phản xạ, đối xứng và bắc cầu là cách bổ sung tối thiểu các cặp có thứ tự để một quan hệ đạt tính chất mong muốn. Với quan hệ \(R\) trên tập \(A\), các công thức cơ bản lần lượt là:
+
+\[
+R_{\mathrm{ref}}=R\cup I_A,\qquad
+R_{\mathrm{sym}}=R\cup R^{-1},\qquad
+R^+=\bigcup_{n\geq1}R^n.
+\]
+
+Bao đóng phản xạ bắc cầu \(R^*=I_A\cup R^+\) cho phép cả đường đi độ dài 0. Khi cần một quan hệ tương đương, ta kết hợp các cặp tự liên hệ, cặp đảo và bao đóng bắc cầu.
+
+Trong khoa học máy tính, các bao đóng giúp giải quyết bài toán khả năng đạt tới, phụ thuộc gián tiếp, kết nối hai chiều và phân nhóm dữ liệu. Khi áp dụng, cần xác định tập nền, ý nghĩa của từng cặp và loại đường đi mà bài toán cho phép; sau đó kiểm tra cả tính chất lẫn tính nhỏ nhất của quan hệ kết quả.

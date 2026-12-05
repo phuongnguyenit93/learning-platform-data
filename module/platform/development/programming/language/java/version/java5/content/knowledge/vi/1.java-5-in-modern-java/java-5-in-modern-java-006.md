@@ -1,416 +1,235 @@
 # Phân biệt nguồn gốc Java 5 với API được bổ sung ở phiên bản sau
 
-## 1. Vì sao cần phân biệt nguồn gốc?
+## 1. Vì sao cần phân biệt?
 
-Một ví dụ học generics có thể viết:
+Java 5 (J2SE 5.0, còn được gọi là JDK 1.5, phát hành năm 2004) đặt nền móng cho nhiều cách viết Java vẫn được sử dụng hằng ngày: **generics, enum, annotation, enhanced for, autoboxing/unboxing, varargs và static import**. Cùng thời điểm, thư viện chuẩn bổ sung các thành phần quan trọng của **Collections Framework** và **`java.util.concurrent`**, gồm `Executor`, `Future`, `Lock` và các lớp atomic. Bản đặc tả **Java Memory Model** cũng được sửa đổi đáng kể trong Java 5.
 
-```java
-List<String> names = List.of("An", "Binh");
-```
+Tuy nhiên, đoạn mã chạy trên JDK hiện đại có thể kết hợp thành phần của nhiều đời Java. Chẳng hạn, `List<String>` mang generics từ Java 5 nhưng `List.of(...)` chỉ xuất hiện ở Java 9. Nhầm hai nguồn gốc này dẫn tới nhận định sai về khả năng tương thích khi đọc code, phỏng vấn, nâng cấp hệ thống hoặc xác định mức Java tối thiểu của thư viện.
 
-Dòng này kết hợp hai phần thuộc hai mốc:
+**Mục tiêu:** Sau bài học, bạn có thể nhận ra tính năng nào thực sự bắt đầu từ Java 5, tính năng nào được bổ sung sau đó, và chọn cách sử dụng phù hợp trên Java hiện đại. Các API cũ chỉ xuất hiện khi cần làm rõ mốc lịch sử; trọng tâm là những kiến thức vẫn có giá trị sử dụng.
 
-- `List<String>` dùng tham số kiểu, một nền tảng ngôn ngữ từ Java 5.
-- `List.of(...)` là phương thức tạo danh sách được bổ sung ở Java 9.
+### Ba lớp cần phân biệt
 
-Vì vậy, “ví dụ giải thích tính năng Java 5” không có nghĩa “toàn bộ mã trong ví dụ chỉ dùng API có từ Java 5”.
-
-Phân biệt nguồn gốc giúp:
-
-1. Giải thích đúng phần kiến thức đang học.
-2. Chọn mức Java đích phù hợp khi biên dịch.
-3. Đọc chính xác tài liệu và ví dụ.
-4. Tránh nhầm phiên bản của một lớp với phiên bản của từng phương thức.
-5. Dùng tiện ích hiện đại mà vẫn hiểu nền tảng chúng dựa trên.
-
-Bài chỉ dùng các cơ chế và API còn áp dụng trong Java hiện đại. Không cần cài môi trường Java 5 hay viết lại chương trình theo phong cách cũ để chứng minh nguồn gốc của một tính năng.
-
-## 2. Có ít nhất ba loại mốc khác nhau
-
-### 2.1. Mốc của cơ chế ngôn ngữ
-
-Ví dụ:
-
-- Generics: cách khai báo và sử dụng tham số kiểu.
-- Enum: khai báo một kiểu có tập hằng xác định.
-- Enhanced for: vòng lặp duyệt từng phần tử.
-- Autoboxing/unboxing: chuyển đổi giữa kiểu nguyên thủy và wrapper theo ngữ cảnh.
-- Varargs: tham số nhận số đối số thay đổi.
-- Static import: sử dụng thành viên tĩnh mà không luôn ghi tên lớp.
-
-Bản tổng hợp [cải tiến ngôn ngữ của Oracle](https://docs.oracle.com/javase/8/docs/technotes/guides/language/enhancements.html) đặt các cơ chế trên ở Java 5; nó cũng phân biệt diamond ở Java 7 và lambda/method reference ở Java 8.
-
-Cú pháp `new ArrayList<>()` có dấu `<>` suy luận ở vị trí tạo đối tượng, nhưng điều đó không làm generics trở thành tính năng chỉ có từ Java 7. Cơ chế gốc và tiện ích suy luận được mở rộng có mốc khác nhau.
-
-### 2.2. Mốc của lớp hoặc giao diện
-
-Một lớp/giao diện có thể đã tồn tại từ lâu, sau đó mới được mở rộng.
-
-Ví dụ `List` không phải được tạo ra lần đầu cùng generics. Bộ thư viện được tham số hóa để phối hợp với cơ chế kiểu mới. Khi xem `Since` ở đầu trang `List`, không được dùng riêng mốc đó để định tuổi cho toàn bộ các cách sử dụng hiện tại.
-
-Tương tự, `String` đã tồn tại rất lâu nhưng không phải mọi phương thức hiện nay của `String` đều có từ đầu.
-
-### 2.3. Mốc của một thành viên cụ thể
-
-Một API có thể thêm phương thức ở phiên bản sau:
-
-| Kiểu chứa | Thành viên cần hỏi | Mốc |
+| Lớp | Câu hỏi cần trả lời | Ví dụ |
 | --- | --- | --- |
-| `List` | `of(...)` | Java 9 |
-| `List` | `copyOf(...)` | Java 10 |
-| `Optional` | `isEmpty()` | Java 11 |
-| `String` | `repeat(int)` | Java 11 |
-| `Stream` | `toList()` | Java 16 |
+| **Cú pháp và quy tắc ngôn ngữ** | `javac` bắt đầu hiểu cú pháp này từ phiên bản nào? | `enum` và `for (T x : items)`: Java 5; lambda `x -> x + 1`: Java 8 |
+| **Kiểu hoặc lớp trong thư viện chuẩn** | Lớp/giao diện có mặt từ phiên bản nào? | `Future`: Java 5; `CompletableFuture`: Java 8 |
+| **Phương thức bổ sung vào kiểu đã có** | Kiểu có thể rất cũ, nhưng phương thức này được thêm khi nào? | `Map` có trước Java 5; `Map.computeIfAbsent`: Java 8; `List.of`: Java 9 |
 
-Để biết một lời gọi có sử dụng được ở mức Java đích hay không, phải xem đúng thành viên và đúng chữ ký. Chỉ nhìn tên package hoặc dòng `Since` đầu trang chưa đủ.
+**Nguyên tắc kiểm chứng:** Tra API Javadoc chính thức, xem mục **`Since: 1.5`** ở lớp hoặc **`Since: 1.8`** ở chính phương thức. `Since: 1.5` tương ứng Java 5, `1.6` là Java 6, `1.7` là Java 7, `1.8` là Java 8. Không suy ra phiên bản của một phương thức chỉ từ tuổi đời của lớp chứa nó. Đối với cú pháp, tra lịch sử thay đổi của ngôn ngữ/JLS thay vì tra Javadoc.
 
-## 3. Cách đọc Since trong tài liệu API
+## 2. Chính xác những gì thuộc ngôn ngữ Java 5?
 
-Khi cần kiểm tra một lời gọi:
-
-1. Xác định tên đầy đủ của kiểu, chẳng hạn `java.util.stream.Stream`.
-2. Tới tài liệu của đúng kiểu.
-3. Mở phần chi tiết đúng phương thức, không chỉ xem bảng tóm tắt.
-4. Kiểm tra `Since` của thành viên.
-5. Đọc hợp đồng và các ghi chú liên quan.
-
-Ví dụ, [List](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html) ghi `Since: 9` cho các factory `of` và `Since: 10` cho `copyOf`. Không thể kết luận cả hai có cùng mốc chỉ vì chúng đều tạo danh sách không cho sửa cấu trúc.
-
-[Optional](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Optional.html) có mốc lớp là `1.8`, còn `isEmpty()` ghi `Since: 11`. Mốc `1.8` ở đây tương ứng Java 8, không phải một phiên bản Java riêng có tên “1 chấm 8” khác bản Java 8.
-
-Một thành viên không ghi `Since` riêng không có nghĩa là mới nhất. Cần đọc ngữ cảnh tài liệu và mốc của kiểu; khi vẫn chưa chắc, đối chiếu tài liệu phiên bản hoặc ghi chú phát hành chính thức.
-
-Nếu có nhiều overload, phải xem đúng overload đang gọi. Một phương thức cùng tên có thể có các dạng được bổ sung ở các phiên bản khác nhau.
-
-## 4. Những tổ hợp thường gặp trong mã hiện đại
-
-### 4.1. Generics và diamond
-
-```java
-List<String> names = new ArrayList<>();
-```
-
-Phân tích:
-
-| Phần | Ý nghĩa | Nguồn gốc |
+| Tính năng từ Java 5 | Ví dụ ngắn | Giá trị trong Java hiện đại và ranh giới với phiên bản sau |
 | --- | --- | --- |
-| `List<String>` | Danh sách dùng với phần tử `String` | Generics từ Java 5 |
-| `new ArrayList<>()` | Suy luận đối số kiểu khi tạo đối tượng | Diamond từ Java 7 |
-| Kiểu `List`/`ArrayList` | Thư viện tập hợp | Có lịch sử riêng, không đồng nhất với mốc diamond |
+| **Generics** | `List<String> names`, `class Box<T>`, `List<? extends Number>` | Kiểm tra kiểu ở thời điểm biên dịch, làm API rõ ràng; **diamond `<>`** khi tạo object chỉ có từ Java 7. |
+| **Enhanced for (for-each)** | `for (String name : names) { ... }` | Duyệt mảng và `Iterable`; **`Iterable.forEach(Consumer)`**, lambda và Stream là Java 8. |
+| **Autoboxing / unboxing** | `Integer n = 10; int x = n;` | Chuyển tự động `int` ↔ `Integer`...; **không** loại bỏ chi phí boxing hoặc nguy cơ `NullPointerException` khi unbox `null`. |
+| **`enum`** | `enum State { NEW, DONE }` | Mô hình tập giá trị hữu hạn, dùng với `EnumSet`/`EnumMap`; `switch` trên enum có từ Java 5, còn **switch expression** dùng `->` và trả giá trị được chuẩn hóa ở Java 14. |
+| **Annotation** | `@Override`, `@Deprecated`, `@interface Audit` | Metadata và công cụ xử lý; `@SafeVarargs` là Java 7, `@FunctionalInterface`/`@Repeatable` là Java 8, API `javax.annotation.processing` chuẩn là Java 6. |
+| **Varargs** | `int sum(int... values)` | Lời gọi truyền số đối số linh hoạt, bên trong biểu diễn bằng mảng; không gán `@SafeVarargs` cho Java 5. |
+| **Static import** | `import static java.lang.Math.max;` | Gọi `max(a, b)` trực tiếp; dùng có chọn lọc để tránh giảm khả năng đọc code. |
 
-Viết ví dụ này trong bài generics hiện đại là phù hợp nếu giải thích đúng các lớp. Không cần làm mã dài hơn chỉ để nó trông giống một thời kỳ cũ.
+Generics của Java 5 sử dụng **type erasure**: phần lớn thông tin tham số kiểu bị xóa khi biên dịch để tương thích với bytecode cũ. Vì thế không thể sử dụng `List<int>` (phải dùng `List<Integer>`), và `List<String>` **không** là kiểu con của `List<Object>`. Dấu `? extends T` và `? super T` đã là một phần của mô hình generics này, không phải bổ sung từ lambda hay Stream.
 
-### 4.2. Generics và factory danh sách
-
-```java
-List<String> names = List.of("An", "Binh");
-List<String> snapshot = List.copyOf(names);
-```
-
-Generics diễn tả kiểu phần tử. Hai phương thức `of` và `copyOf` là API thư viện bổ sung ở Java 9 và Java 10.
-
-Ngoài mốc, còn phải hiểu hợp đồng: các danh sách này không cho thêm, xóa hoặc thay phần tử và không chấp nhận phần tử `null`. Phần tử nếu là đối tượng có thể thay đổi thì bản thân đối tượng đó không tự trở nên bất biến.
-
-Nguồn gốc API không thay thế việc đọc hợp đồng dữ liệu.
-
-### 4.3. Enhanced for và Stream là hai cơ chế khác nhau
+### Ví dụ chỉ dùng những thành phần đã có ở Java 5
 
 ```java
-for (String name : names) {
-    System.out.println(name);
-}
-```
-
-là vòng lặp mở rộng. Còn:
-
-```java
-names.stream().filter(name -> name.length() > 2).count();
-```
-
-kết hợp API Stream và lambda, thuộc bước phát triển Java 8.
-
-Hai đoạn có thể cùng xuất hiện trong một tệp hiện đại. Việc chúng cùng xử lý danh sách không làm chúng có cùng nguồn gốc.
-
-Cũng không nên gọi `Stream.forEach` là chính vòng lặp enhanced for chỉ vì cả hai đều “duyệt phần tử”. Một cái là cú pháp của ngôn ngữ; cái còn lại là lời gọi API nhận hành vi.
-
-### 4.4. Stream và phương thức kết thúc được bổ sung sau
-
-`Stream` có từ Java 8, nhưng [Stream.toList()](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html#toList()) được bổ sung ở Java 16.
-
-```java
-List<String> selected = names.stream()
-        .filter(name -> name.length() > 2)
-        .toList();
-```
-
-Phần pipeline phía trước có thể dùng những cơ chế Java 8; phương thức kết thúc phía sau nâng yêu cầu API của toàn đoạn lên ít nhất mức có `toList`.
-
-Không suy rằng mọi phương thức xuất hiện trên `Stream` trong tài liệu JDK hiện tại đều dùng được trên Java 8.
-
-### 4.5. Annotation và annotation cụ thể
-
-Nền tảng annotation có từ Java 5, nhưng một annotation cụ thể hoặc vị trí sử dụng mở rộng có thể ra đời sau.
-
-Ví dụ `@FunctionalInterface` gắn với mô hình giao diện hàm được bổ sung ở Java 8. Không nên nói “mọi annotation đều có từ Java 5” chỉ vì cú pháp `@...` là quen thuộc.
-
-Cần hỏi riêng:
-
-- Cơ chế annotation xuất hiện khi nào?
-- Annotation đang dùng thuộc JDK hay thư viện ngoài?
-- Nó được bổ sung ở phiên bản nào?
-- Bên nào diễn giải nó?
-
-Một annotation của một framework không được xác định phiên bản bằng số phiên bản Java. Nó còn có vòng đời của thư viện cung cấp annotation đó.
-
-## 5. Một bảng phân loại gọn để tra cứu
-
-| Thành phần | Mốc hoặc lớp nguồn gốc cần nhớ | Quan hệ với nền tảng Java 5 |
-| --- | --- | --- |
-| Tham số kiểu `<T>` | Java 5 | Trực tiếp |
-| Enum, enhanced for, boxing, varargs, static import | Java 5 | Trực tiếp |
-| Cơ chế annotation | Java 5 | Trực tiếp, còn có mở rộng về sau |
-| `Callable<V>`, `Future<V>`, `ExecutorService` | Java 5 | API đồng thời có kiểu |
-| Diamond `<>` khi tạo đối tượng | Java 7 | Tiện ích suy luận cho kiểu tổng quát |
-| Lambda và method reference | Java 8 | Cách biểu đạt hành vi bổ sung sau |
-| `Stream`, `Optional`, `java.time` | Java 8 | API mới dùng cùng nhiều nền tảng kiểu trước đó |
-| `List.of` | Java 9 | Factory bổ sung trên giao diện đã tồn tại |
-| `List.copyOf` | Java 10 | Thành viên mới, không đồng mốc với `of` |
-| `String.repeat`, `Optional.isEmpty` | Java 11 | Phương thức bổ sung trên kiểu có trước |
-| `Stream.toList` | Java 16 | Phương thức kết thúc bổ sung sau Stream |
-| `Executors.newVirtualThreadPerTaskExecutor` | Java 21 | Cơ chế thực thi mới trên lớp tiện ích có từ trước |
-
-Bảng tập trung vào những ví dụ còn dùng được. Nó không phải danh sách toàn bộ thay đổi của từng bản Java.
-
-Ví dụ cuối đặc biệt hữu ích: [Executors](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html#newVirtualThreadPerTaskExecutor()) có phương thức tạo executor cho virtual thread từ Java 21. Mốc của lớp `Executors` không thể dùng để tuyên bố phương thức đó có từ Java 5.
-
-Một API mới cũng không tự động thay mọi lựa chọn cũ còn phù hợp. Cần đọc yêu cầu và hợp đồng, chẳng hạn tải công việc, tác vụ chặn hay CPU, giới hạn tài nguyên và vòng đời.
-
-## 6. Chương trình Java 17+ kết hợp nhiều mốc
-
-Lưu thành `FeatureOriginDemo.java`:
-
-```java
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
-import java.util.Optional;
 
-public class FeatureOriginDemo {
-    enum Origin {
-        JAVA_5_FOUNDATION,
-        LATER_ADDITION
-    }
+public class Java5Foundations {
+    enum State { NEW, DONE } // enum: Java 5
 
-    static <T> T first(List<T> values) {
-        if (values.isEmpty()) {
-            throw new IllegalArgumentException("Empty list");
+    static int sum(Integer... numbers) { // varargs: Java 5
+        int result = 0;
+        for (Integer number : numbers) { // enhanced for: Java 5
+            if (number != null) {
+                result += number; // unboxing: Java 5
+            }
         }
-        return values.get(0);
+        return result;
     }
 
     public static void main(String[] args) {
-        List<String> topics = List.of("generics", "enum", "annotations");
+        // Generics và EnumMap đều thuộc Java 5.
+        EnumMap<State, List<String>> tasks =
+                new EnumMap<State, List<String>>(State.class);
 
-        List<String> selected = topics.stream()
-                .filter(topic -> topic.length() >= 7)
-                .toList();
+        List<String> queue = new ArrayList<String>();
+        queue.add("Kiểm tra dữ liệu");
+        tasks.put(State.NEW, queue);
 
-        Optional<String> firstSelected = selected.stream().findFirst();
-
-        System.out.println("foundation = " + Origin.JAVA_5_FOUNDATION);
-        System.out.println("all topics = " + topics);
-        System.out.println("selected = " + selected);
-        System.out.println("generic first = " + first(selected));
-        System.out.println("optional empty = " + firstSelected.isEmpty());
-        System.out.println("separator = " + "=".repeat(8));
-
-        for (String topic : selected) {
-            System.out.println("topic = " + topic);
+        for (String task : tasks.get(State.NEW)) {
+            System.out.println(task);
         }
+        System.out.println(sum(1, 2, 3)); // 6; boxing các đối số int
+    }
+}
+```
 
+Mẫu khởi tạo `new ArrayList<String>()` thể hiện cú pháp Java 5. Viết `new ArrayList<>()` ngắn hơn là hoàn toàn hợp lý trong dự án hiện đại, nhưng đó là **diamond operator của Java 7**. Ví dụ trên không dùng lambda, Stream hoặc API của các phiên bản sau nên làm rõ được ranh giới lịch sử.
+
+## 3. Thư viện chuẩn Java 5: còn hữu ích đến nay
+
+### Collections: phân biệt bộ khung cũ với phần mở rộng Java 5
+
+`List`, `Set`, `Map`, `ArrayList` và `HashMap` **đã có trước Java 5**; Java 5 bổ sung tham số kiểu cho các API đó. Bên cạnh việc tích hợp generics, Java 5 thực sự **bổ sung** các thành phần sau:
+
+| Thành phần bổ sung trong Java 5 | Công dụng hiện nay |
+| --- | --- |
+| `Queue<E>`, `PriorityQueue<E>` | Biểu diễn hàng đợi và hàng đợi ưu tiên; không nên đánh đồng với `Deque`/`ArrayDeque` (Java 6). |
+| `EnumSet<E>`, `EnumMap<K, V>` | Tập hợp và ánh xạ hiệu quả khi phần tử/khóa là enum. |
+| `BlockingQueue<E>`, `ArrayBlockingQueue<E>`, `LinkedBlockingQueue<E>` | Chuyển việc giữa các thread, phối hợp producer–consumer hoặc tạo hàng đợi có giới hạn. |
+| `ConcurrentMap<K, V>`, `ConcurrentHashMap<K, V>` | Truy cập map đồng thời, với các thao tác nguyên tử cơ bản; `computeIfAbsent` là phương thức được thêm ở Java 8. |
+| `CopyOnWriteArrayList<E>`, `CopyOnWriteArraySet<E>` | Phù hợp tình huống đọc rất nhiều, ghi ít; mỗi lần ghi tạo bản sao nên không phù hợp cập nhật dày đặc. |
+
+**Đừng suy từ kiểu sang phương thức:** `ConcurrentHashMap` có từ Java 5, nhưng cách viết hiện đại `map.computeIfAbsent(key, k -> new LongAdder())` đòi hỏi **Java 8** vì có cả phương thức `computeIfAbsent`, lambda và `LongAdder`.
+
+### Concurrency: nền móng Java 5 và các mở rộng sau
+
+| Khả năng | Có từ Java 5 | Phần bổ sung sau cần tách biệt |
+| --- | --- | --- |
+| Giao và quản lý tác vụ | `Executor`, `ExecutorService`, `Executors`, `Callable<V>`, `Future<V>`, `ScheduledExecutorService` | `CompletableFuture` và `CompletionStage` (Java 8); virtual threads và `Executors.newVirtualThreadPerTaskExecutor()` (Java 21). |
+| Đồng bộ và điều phối | `Lock`, `ReentrantLock`, `Condition`, `ReadWriteLock`, `ReentrantReadWriteLock`, `CountDownLatch`, `Semaphore`, `CyclicBarrier` | `Phaser` và `ForkJoinPool` (Java 7); `StampedLock` (Java 8). |
+| Trạng thái nguyên tử | `AtomicInteger`, `AtomicLong`, `AtomicReference` và các thao tác compare-and-set | `LongAdder`, `LongAccumulator` (Java 8); `VarHandle` (Java 9). |
+| Bộ nhớ giữa các thread | **Bản Java Memory Model cập nhật** theo JSR 133 | `synchronized` và `volatile` đã có từ trước; Java 5 làm rõ và tăng cường ngữ nghĩa hiển thị/thứ tự, không tạo mới hai từ khóa này. |
+
+`Future<V>` biểu diễn kết quả của một tác vụ có thể chưa hoàn tất; `get()` thường **chặn** thread gọi trong lúc chờ. `CompletableFuture`, được bổ sung ở Java 8, hỗ trợ kết hợp các bước không đồng bộ bằng `thenApply`, `thenCompose`, `allOf`... Đây là hai thế hệ API khác nhau, dù đều liên quan đến việc lấy kết quả tác vụ.
+
+`AtomicInteger.incrementAndGet()` thực hiện tăng nguyên tử; ngược lại, một trường `volatile int count` **không** làm cho `count++` trở thành phép tăng nguyên tử. Java Memory Model quy định quan hệ **happens-before**: chẳng hạn, một lần ghi `volatile` happens-before lần đọc tương ứng xảy ra sau đó trong thứ tự đồng bộ. Nó là nền tảng để hiểu vì sao mã đa luồng đúng hoặc sai trên mọi JDK hiện đại.
+
+### Ví dụ Executor/Future với API có từ Java 5
+
+```java
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+public class FutureFromJava5 {
+    public static void main(String[] args) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            selected.add("another");
-        } catch (UnsupportedOperationException ex) {
-            System.out.println("toList result = unmodifiable");
+            Future<Integer> result = pool.submit(new Callable<Integer>() {
+                public Integer call() {
+                    return 40 + 2;
+                }
+            });
+            System.out.println(result.get()); // 42
+        } finally {
+            pool.shutdown();
         }
     }
 }
 ```
 
-Biên dịch và chạy:
+Ở đây `ExecutorService`, `Callable`, `Future` và `Executors.newFixedThreadPool` đều có từ Java 5. Lớp vô danh đã có từ trước Java 5 và vẫn hợp lệ. Ví dụ không đặt `@Override` lên `call()` vì **Java 5 chưa cho phép dùng annotation này cho phương thức triển khai từ interface**; khả năng đó được chấp nhận từ Java 6. Trên Java 8+, biểu thức `() -> 40 + 2` có thể thay phần triển khai `Callable`; bản thân **lambda không thuộc Java 5**. Với pool có vòng đời dài, cần quản lý giới hạn tác vụ/hàng đợi và shutdown đúng cách.
 
-```shell
-javac --release 17 -d out17 FeatureOriginDemo.java
-java -cp out17 FeatureOriginDemo
-```
+## 4. Dòng thời gian: các thành phần thường bị gán nhầm cho Java 5
 
-Stdout:
+| Phiên bản bổ sung | Cú pháp và API còn sử dụng phổ biến | Đối chiếu với nền tảng Java 5 |
+| --- | --- | --- |
+| **Java 6** | `Deque`, `ArrayDeque`, `NavigableMap`, `NavigableSet`; API xử lý annotation chuẩn `javax.annotation.processing` | `Queue` và cú pháp annotation có từ Java 5; biến thể deque và API processor chuẩn có sau. |
+| **Java 7** | Diamond `<>`, `try-with-resources`, multi-catch, `@SafeVarargs`, `java.nio.file.Path`/`Files`, `ForkJoinPool` | Generics và varargs là Java 5; cú pháp rút gọn và quản lý tài nguyên tự động là Java 7. |
+| **Java 8** | Lambda, method reference, Stream API, `java.util.function`, default methods trong interface, `Optional`, `java.time`, `CompletableFuture`, `LongAdder`, `Map.computeIfAbsent` | For-each, `Future`, atomic cơ bản và Map dạng generic có từ Java 5; các cách xử lý hàm và bất đồng bộ mới có từ Java 8. |
+| **Java 9** | `List.of`, `Set.of`, `Map.of`; `Flow`, `VarHandle`, Java Platform Module System | Không nhầm phương thức factory mới với `List`/`Set`/`Map` vốn có từ trước Java 5. |
+| **Java 10** | `var` cho biến cục bộ; `List.copyOf`, `Set.copyOf`, `Map.copyOf` | `var` là suy luận kiểu biến cục bộ, không phải generics và không phải kiểu động. |
+| **Java 14–17** | Switch expression (14), text blocks (15), records và pattern matching cho `instanceof` (16), `Stream.toList()` (16), sealed classes (17) | Có thể kết hợp với enum/generics từ Java 5; không được suy ra chúng đã tồn tại ở Java 5. |
+| **Java 21** | Virtual threads; `SequencedCollection`; pattern matching trong `switch` và record patterns ở dạng hoàn chỉnh | `ExecutorService` đã có từ Java 5; API tạo executor cho virtual threads chỉ có từ Java 21. |
 
-```text
-foundation = JAVA_5_FOUNDATION
-all topics = [generics, enum, annotations]
-selected = [generics, annotations]
-generic first = generics
-optional empty = false
-separator = ========
-topic = generics
-topic = annotations
-toList result = unmodifiable
-```
+Các mốc trên là **phiên bản xuất hiện chính thức của khả năng được nêu**, không đồng nghĩa rằng mọi chi tiết liên quan đều ra đời cùng lúc. Ví dụ, `Stream` đã xuất hiện ở Java 8, nhưng phương thức tiện ích `Stream.toList()` chỉ có ở Java 16.
 
-Trong ví dụ:
+## 5. Đọc một đoạn Java hiện đại và gắn đúng nguồn gốc
 
-| Dòng hoặc cơ chế | Nguồn gốc cần phân biệt |
-| --- | --- |
-| `enum Origin` | Nền tảng enum Java 5 |
-| `static <T> T first(List<T> values)` | Phương thức generic Java 5 |
-| `for (String topic : selected)` | Enhanced for Java 5 |
-| `List.of(...)` | API Java 9 |
-| `stream()`, lambda `->` và `findFirst()` | Các cơ chế/API thuộc nền tảng xử lý Java 8 |
-| `firstSelected.isEmpty()` | Phương thức từ Java 11 |
-| `"=".repeat(8)` | Phương thức từ Java 11 |
-| `Stream.toList()` | Phương thức từ Java 16 |
-
-Không có mâu thuẫn khi một chương trình sử dụng tất cả các phần này. Java hiện đại được xây bằng các cơ chế và API tích lũy qua nhiều phiên bản. Điều cần tránh là gán toàn bộ đoạn mã cho mốc của chủ đề đang giải thích.
-
-Giá trị enum `JAVA_5_FOUNDATION` trong ví dụ chỉ là nhãn dữ liệu minh họa; nó không phải một cơ chế Java tự phân tích nguồn gốc tính năng. Việc phân loại cần dựa trên tài liệu và chữ ký thật.
-
-## 7. Dùng --release để kiểm chứng mức API đích
-
-Tài liệu [javac](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html) mô tả `--release` để biên dịch theo mức nền tảng được chỉ định trong các mức mà trình biên dịch hỗ trợ. Nó phối hợp kiểm tra cú pháp, dạng mã lớp và API nền tảng của mức đích.
-
-Thử biên dịch cùng chương trình với:
-
-```shell
-javac --release 11 -d out11 FeatureOriginDemo.java
-```
-
-Đây là **phép thử dự kiến thất bại**, không phải lệnh chạy thành công của chương trình. Trình biên dịch không tìm được `Stream.toList()` vì API Java 11 chưa có phương thức đó.
-
-Phần cốt lõi của thông báo lỗi:
-
-```text
-cannot find symbol
-symbol: method toList()
-location: interface Stream<String>
-```
-
-Vị trí dòng, cách trình bày và ngôn ngữ của thông báo có thể khác theo môi trường. Điều được kiểm chứng là phương thức `toList` không thuộc API nền tảng Java 11.
-
-Các lời gọi `List.of`, `String.repeat` và `Optional.isEmpty` trong ví dụ không phải nguyên nhân của phép thử Java 11 này vì chúng đã có ở mức đó. Nhờ chỉ giữ một điểm vượt mức, ví dụ cho thấy lỗi có nguyên nhân cụ thể.
-
-### 7.1. Vì sao máy cài JDK mới vẫn có thể báo thiếu phương thức?
-
-JDK dùng để chạy trình biên dịch và mức Java mà mã đang nhắm tới không nhất thiết giống nhau.
-
-Một JDK mới có thể biết `Stream.toList` trong thư viện của chính nó, nhưng khi biên dịch với `--release 11`, nó phải kiểm tra mã theo API nền tảng của Java 11. Việc từ chối là đúng và có ích.
-
-Ngược lại, nếu chỉ biên dịch theo JDK đang cài mà không giữ mức đích của dự án, một người phát triển có thể vô tình thêm lời gọi mới hơn mức môi trường triển khai cho phép.
-
-### 7.2. --release không cài môi trường chạy cũ
-
-Phép thử không yêu cầu chạy chương trình trên JDK 11 thật và không cài thêm môi trường nào. Nó sử dụng cơ chế kiểm tra mức nền tảng của trình biên dịch hiện tại.
-
-`--release` cũng không phải bộ mô phỏng toàn bộ hành vi môi trường triển khai. Chạy kiểm chứng trên runtime mà dự án hỗ trợ vẫn có giá trị, nhất là khi có hành vi thư viện, dữ liệu vùng, hệ điều hành hoặc phụ thuộc ngoài liên quan.
-
-Không phải mọi JDK đều hỗ trợ nhắm đến mọi phiên bản Java trong lịch sử. Dùng `javac --help` để biết các mức được hỗ trợ. Bài không yêu cầu ép một JDK hiện đại biên dịch về Java 5.
-
-### 7.3. Không đánh đồng --source, --target và --release
-
-Kiểm tra cú pháp nguồn hoặc đặt phiên bản mã lớp không tự đồng nghĩa đã kiểm tra đúng tập API nền tảng đích.
-
-`--release` là lựa chọn phù hợp khi muốn kiểm soát đồng thời những phần này theo một mức phát hành được hỗ trợ. Không dùng việc “cú pháp này biên dịch được” làm bằng chứng rằng mọi lời gọi API đều tồn tại trên runtime thấp hơn.
-
-Mặt khác, `--release` không xác định phiên bản tối thiểu của mọi thư viện bên ngoài. Phụ thuộc ngoài còn cần cấu hình và kiểm chứng riêng; không có cơ chế nào biến một JAR mới thành tương thích chỉ nhờ giảm mức Java nguồn của mã ứng dụng.
-
-## 8. Nếu phải thay một lời gọi, đọc cả hợp đồng
-
-Giả sử một dự án hợp lệ đang nhắm Java 11 nên không dùng được `Stream.toList`. Có thể chọn cách thu thập khác tồn tại ở mức đích, nhưng không thay máy móc chỉ để hết lỗi biên dịch.
-
-Ví dụ minh họa hai ý định khác nhau:
+Đoạn mã dưới đây dùng Java 9+ và cố ý trộn tính năng nhiều thế hệ:
 
 ```java
-List<String> mutableResults = names.stream()
-        .filter(name -> name.length() > 2)
-        .collect(java.util.stream.Collectors.toCollection(
-                java.util.ArrayList::new));
+import java.util.EnumMap;
+import java.util.List;
 
-List<String> resultsWithCollector = names.stream()
-        .filter(name -> name.length() > 2)
-        .collect(java.util.stream.Collectors.toList());
+public class FeatureTimeline {
+    enum State { NEW, DONE } // Java 5
+
+    public static void main(String[] args) {
+        // EnumMap + generics: Java 5; <> ở vế phải: Java 7.
+        EnumMap<State, List<String>> messages = new EnumMap<>(State.class);
+
+        // List.of: Java 9; không phải Java 5.
+        messages.put(State.NEW, List.of("created", "reviewed"));
+
+        // Enhanced for: Java 5.
+        for (String message : messages.get(State.NEW)) {
+            System.out.println(message);
+        }
+
+        // stream(), filter(), lambda và count(): Java 8.
+        long matching = messages.get(State.NEW).stream()
+                .filter(message -> message.startsWith("r"))
+                .count();
+        System.out.println(matching); // 1
+    }
+}
 ```
 
-Đây là đoạn rời với `names` đã có. Cách đầu yêu cầu một `ArrayList` có thể sửa. Với `Collectors.toList`, không nên dựa vào giả định kiểu triển khai hoặc tính có thể sửa nếu hợp đồng không bảo đảm điều đó.
+Mã này **không** thể được gọi là “ví dụ Java 5” chỉ vì có `enum`, `List<String>` và `EnumMap`. Phiên bản tối thiểu của cả đoạn là **Java 9** do `List.of`; nếu thay `List.of` bằng `Arrays.asList` thì vẫn cần ít nhất **Java 8** do Stream/lambda; nếu bỏ cả các phần bổ sung sau, ta mới có thể viết mã dùng riêng tập tính năng Java 5.
 
-Trong khi đó, `Stream.toList` công bố kết quả không cho sửa. Nếu mã trước đó gọi `add` trên danh sách thu được, đổi sang `toList` có thể làm hành vi thay đổi dù tên hai API đều chứa `toList`.
+Một ví dụ phân biệt API bất đồng bộ:
 
-Điểm học tập là **mốc phiên bản và ngữ nghĩa đều cần kiểm tra**. Đáp ứng phiên bản tối thiểu nhưng thay sai hợp đồng vẫn là một lỗi.
+```java
+// Java 8: CompletableFuture + lambda, không thuộc Java 5.
+CompletableFuture<Integer> answer =
+        CompletableFuture.supplyAsync(() -> 40 + 2);
+System.out.println(answer.join());
+```
 
-Nếu dự án đã chọn Java 17 hoặc cao hơn và các ràng buộc đều phù hợp, không cần tránh `Stream.toList` chỉ vì đang học generics. Hãy dùng tiện ích hiện đại và ghi đúng nguồn gốc.
+Trong khi đó, nếu chạy trên **Java 21+**, có thể sử dụng virtual threads thông qua executor:
 
-## 9. Đọc ví dụ, tài liệu và mã dự án một cách có phương pháp
+```java
+// Java 21+: virtual-thread executor; var xuất hiện từ Java 10.
+try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+    var answer = executor.submit(() -> 40 + 2);
+    System.out.println(answer.get());
+}
+```
 
-Với một đoạn mã cần phân loại, có thể làm lần lượt:
+Đoạn Java 21+ giả định đã import `java.util.concurrent.Executors`; ví dụ Java 8 cần import `java.util.concurrent.CompletableFuture`. `try-with-resources` xuất hiện từ Java 7, còn việc `ExecutorService` có thể dùng trong `try-with-resources` là khả năng được hỗ trợ ở JDK hiện đại. Không dùng ví dụ Java 21 để suy luận rằng API virtual threads đã có từ Java 5.
 
-1. Tách cú pháp đặc biệt khỏi lời gọi phương thức.
-2. Ghi tên đầy đủ của lớp/giao diện và chữ ký đang gọi.
-3. Xác định mốc cơ chế ngôn ngữ bằng tài liệu chính thức.
-4. Xác định mốc thành viên bằng `Since`, không chỉ mốc lớp.
-5. Kiểm tra mức Java đích của dự án.
-6. Biên dịch ở mức đó để phát hiện những API vượt mức.
-7. Nếu cần điều chỉnh, so sánh hợp đồng trước–sau.
-8. Nêu rõ cơ sở của kết luận thay vì suy đoán từ phong cách mã.
+## 6. Những nhầm lẫn thường gặp khi học và review code
 
-Ví dụ mô tả chính xác:
-
-> Đoạn mã minh họa generics từ Java 5 và dùng `List.of` của Java 9 để tạo dữ liệu; chương trình được biên dịch ở mức Java 17.
-
-Mô tả gây nhầm:
-
-> Đây là toàn bộ cú pháp/API của Java 5 vì mục bài học là Java 5.
-
-Một tài liệu hiện tại có thể bổ sung nhiều API mới vào lớp có nguồn gốc cũ. Đó là lý do phải đọc chi tiết, không lấy trang JDK hiện tại rồi suy rằng toàn bộ thành viên đã tồn tại từ ngày đầu của lớp.
-
-## 10. Nguồn gốc khác với trạng thái sử dụng hiện tại
-
-Ba nhận định phải tách:
-
-| Nhận định | Câu hỏi thực sự |
+| Nhận định dễ nhầm | Cách hiểu chính xác |
 | --- | --- |
-| “Có từ Java 5” | Nó bắt đầu xuất hiện ở mốc nào? |
-| “Còn áp dụng hiện nay” | Nó còn thuộc hợp đồng và phù hợp cách dùng hiện hành không? |
-| “Phù hợp nhất cho yêu cầu này” | Nó có đáp ứng ràng buộc và mục đích cụ thể không? |
+| “Collections được tạo ra ở Java 5.” | Collections Framework đã có trước; Java 5 đưa **generics** vào các interface/lớp cũ và bổ sung `Queue`, `EnumSet`, `EnumMap`, concurrent collections... |
+| “Có `List<String>` thì dùng được `List.of(...)`.” | Generics là Java 5; `List.of` là Java 9, trả về list **không cho phép sửa đổi**, không chấp nhận phần tử `null`. |
+| “`forEach` và Stream là for-each của Java 5.” | Cú pháp `for (T x : iterable)` là Java 5; `Iterable.forEach`, lambda và Stream là Java 8. |
+| “`Future` và `CompletableFuture` cùng xuất hiện ở Java 5.” | `Future`: Java 5; `CompletableFuture`: Java 8, hỗ trợ kết hợp và xử lý chuỗi tác vụ. |
+| “`volatile` ra đời ở Java 5, nên `volatile int` tăng được an toàn bằng `++`.” | `volatile` có từ trước; Java 5 cập nhật JMM. `++` vẫn là chuỗi đọc–sửa–ghi, không nguyên tử; dùng `AtomicInteger` hoặc giải pháp đồng bộ thích hợp. |
+| “Generics cho phép `List<int>` hoặc `List<String>` là `List<Object>`.” | Generics của Java 5 dùng reference types, có tính bất biến kiểu (invariance); cần `Integer` và wildcard thích hợp. |
+| “Mọi annotation đều có từ Java 5.” | Cú pháp annotation có từ Java 5; `@SafeVarargs` (7), `@FunctionalInterface` và `@Repeatable` (8) có sau. |
+| “`Arrays.asList` giống `List.of`.” | `Arrays.asList` trả về list có kích thước cố định, được hậu thuẫn bởi mảng; `List.of` (Java 9) trả về list không cho phép sửa đổi. Hai API có ngữ nghĩa khác nhau. |
 
-Một cơ chế xuất hiện từ lâu như generics hoặc enum vẫn là nền tảng hiện tại. Một API mới hơn không tự động là lựa chọn đúng cho mọi bài toán.
+### Cách tự xác định yêu cầu phiên bản của đoạn mã
 
-Cũng không suy rằng có trong JDK hiện tại nghĩa là mọi cách dùng đều được khuyến khích. Cần đọc trạng thái deprecated, mô tả và hướng dẫn cụ thể khi lựa chọn API. Phạm vi bài này tập trung vào các kiến thức còn dùng, không cần học những công cụ đã được thay thế chỉ để lấp đầy một bảng lịch sử.
+1. **Tách cú pháp khỏi API:** Liệt kê các construct như diamond, lambda, `var`; sau đó xác định lớp **và từng phương thức** được gọi.
+2. **Tra phiên bản đầu tiên:** Với API, kiểm tra Javadoc `Since` ở đúng phần tử; với syntax, kiểm tra tài liệu thay đổi ngôn ngữ. Đối với code gọi framework bên thứ ba, kiểm tra tài liệu phiên bản của chính framework.
+3. **Lấy mốc cao nhất:** Đoạn mã cần tối thiểu phiên bản Java cao nhất trong các thành phần được dùng, và vẫn phải xét dependency cùng yêu cầu runtime.
+4. **Kiểm tra bằng toolchain đúng mục tiêu:** Khi cần tạo mã tương thích một bản Java cũ còn được hỗ trợ, sử dụng `javac --release <phiên-bản>` (cú pháp tùy bản JDK), giúp kiểm tra cả ngôn ngữ lẫn API có sẵn của bản đích; chỉ đặt `-source`/`-target` có thể chưa đủ để bắt lỗi dùng nhầm API mới. Một JDK hiện đại có thể không còn hỗ trợ biên dịch trực tiếp cho các release rất cũ như Java 5.
 
-Với tính năng từng có giai đoạn preview, cần phân biệt lần xuất hiện thử nghiệm với lần trở thành tính năng chính thức khi nêu phiên bản tối thiểu. Không coi một ví dụ phải bật preview là tương đương một tính năng ổn định mặc định. Nếu chưa cần tính năng đó cho bài toán, không mở rộng bảng lịch sử một cách tùy tiện.
+Ví dụ câu hỏi review: “`Map<String, Integer> counts = new HashMap<>();` cần ít nhất Java nào?” — `Map`/`HashMap` đã cũ, generics từ **5**, nhưng `<>` ở constructor bắt đầu ở **7**, nên toàn biểu thức cần **ít nhất Java 7**.
 
-## 11. Những lỗi thường gặp
+## 7. Ghi nhớ để dùng đúng trong Java hiện đại
 
-| Lỗi | Hệ quả | Cách sửa |
-| --- | --- | --- |
-| Nhìn `List<String>` rồi gọi toàn bộ dòng là Java 5 | Gán nhầm `List.of` hoặc tiện ích khác | Tách cơ chế kiểu và lời gọi API |
-| Lấy `Since` của lớp cho mọi phương thức | Bỏ sót thành viên thêm sau | Mở đúng chi tiết phương thức |
-| Thấy Stream nên cho `toList` có từ Java 8 | Lỗi biên dịch ở mức API thấp hơn | Kiểm tra `Since: 16` của phương thức |
-| Dùng JDK mới nhưng quên mức đích | Vô tình phụ thuộc API mới hơn triển khai | Cố định mức biên dịch phù hợp |
-| Chỉ giảm phiên bản mã lớp | Có thể vẫn dùng API không tồn tại ở runtime đích | Kiểm tra bằng mức nền tảng phù hợp |
-| Nghĩ `--release` kiểm soát mọi JAR bên ngoài | Bỏ sót yêu cầu của phụ thuộc | Kiểm tra phụ thuộc riêng |
-| Thay API bằng tên gần giống mà không đọc hợp đồng | Thay đổi tính có thể sửa/null/thứ tự | So sánh ngữ nghĩa |
-| Coi mọi tính năng lâu đời đều lỗi thời | Bỏ qua nền tảng đang sử dụng | Phân biệt lịch sử và mức phù hợp hiện tại |
-| Coi mọi annotation có cùng mốc | Nhầm annotation cụ thể với cơ chế | Xác minh nguồn và phiên bản của annotation |
-| Gán lịch sử từ một ví dụ không ghi baseline | Kết luận thiếu căn cứ | Ghi rõ nguồn và mức biên dịch |
+- **Nền tảng Java 5 vẫn nên nắm vững:** generics (gồm wildcard và type erasure), enum, annotations, for-each, boxing, varargs; `EnumSet`/`EnumMap`, `Queue`, `ExecutorService`/`Future`, `Lock`, atomic và JMM.
+- **Ưu tiên API hiện đại khi phù hợp với phiên bản dự án:** `List.of`/`List.copyOf` cho tập hợp không cần sửa đổi, Stream/lambda cho thao tác tập hợp dễ đọc, `CompletableFuture` cho việc kết hợp tác vụ bất đồng bộ, virtual threads (Java 21+) cho nhiều tác vụ blocking phù hợp.
+- **Chọn theo ngữ nghĩa, không theo tuổi đời:** `Future`, `AtomicInteger` hay enhanced for không lỗi thời chỉ vì có từ Java 5; trong nhiều trường hợp chúng vẫn là giải pháp đơn giản, chính xác. Ngược lại, việc một lớp đã có từ Java 5 không chứng minh mọi phương thức hiện tại của nó đều có trong Java 5.
 
-## 12. Tự kiểm chứng và thực hành
+## Tài liệu chuẩn để đối chiếu
 
-1. Phân tích `List<String> values = List.of("A")` thành cơ chế kiểu và lời gọi API. Nêu mốc của từng phần.
-2. So sánh `List.of` với `List.copyOf` trong tài liệu; kiểm tra hai mốc khác nhau trên cùng giao diện.
-3. Tìm `Since` đầu trang `Optional` và `Since` của `isEmpty`. Giải thích vì sao không mâu thuẫn.
-4. Chạy chương trình ở `--release 17` rồi thực hiện phép biên dịch dự kiến thất bại ở `--release 11`. Xác định đúng biểu tượng bị thiếu.
-5. Thay riêng `Stream.toList` bằng một cách thu thập phù hợp yêu cầu Java 11. Kiểm tra lại tính có thể sửa của kết quả, không chỉ kết quả các phần tử.
-6. Chọn một phương thức mới trên `String` và đọc `Since` của chính nó. Không dùng mốc của lớp `String` thay câu trả lời.
-7. Tìm một đoạn mã có lambda gửi cho `Callable`. Phân biệt mốc của giao diện tác vụ với mốc của cú pháp lambda.
-8. Trong một dự án hiện đại, xác định JDK dùng để biên dịch, mức Java đích và runtime được hỗ trợ. Đây có thể là ba thông tin cần đọc riêng.
-9. Với một annotation framework, chỉ ra thư viện cung cấp và phiên bản thư viện; không gán phiên bản chỉ bằng tuổi của cú pháp `@`.
-10. Viết một mô tả ngắn cho ví dụ dùng nhiều mốc: chủ đề nền tảng nào được minh họa, tiện ích về sau nào được dùng và mức Java nào đã kiểm chứng.
-
-Phân loại đúng nguồn gốc giúp dùng Java hiện đại có chủ đích: giữ nền tảng kiểu và mô hình từ Java 5, nhận diện những tiện ích bổ sung và xác minh chính xác yêu cầu API của mã đang viết.
+1. [Oracle — Java Programming Language Enhancements (Java 5, 7, 8)](https://docs.oracle.com/javase/8/docs/technotes/guides/language/enhancements.html): danh sách tính năng ngôn ngữ theo phiên bản.
+2. [Oracle — Collections Framework Enhancements in JDK 5](https://docs.oracle.com/javase/8/docs/technotes/guides/collections/changes5.html): các interface/lớp collections bổ sung thực sự ở Java 5.
+3. [Oracle — Collections Framework Enhancements in Java SE 6](https://docs.oracle.com/javase/8/docs/technotes/guides/collections/changes6.html): `Deque`, `ArrayDeque`, `NavigableMap` và các phần mở rộng khác.
+4. [Oracle — Concurrency Utilities Overview](https://docs.oracle.com/javase/8/docs/technotes/guides/concurrency/overview.html) và [Concurrency Enhancements in Java 7](https://docs.oracle.com/javase/8/docs/technotes/guides/concurrency/changes7.html): nền tảng đồng thời và mốc `ForkJoinPool`.
+5. [Java Language Specification, Chương 17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html): quy tắc happens-before, `volatile`, đồng bộ và `final`.
+6. [Oracle — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/21/core/creating-immutable-lists-sets-and-maps.html): sự khác biệt của các phương thức factory từ Java 9.
+7. [Javadoc — Executors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executors.html), [CompletableFuture](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html) và [Deque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html): tra `Since` ở từng API.

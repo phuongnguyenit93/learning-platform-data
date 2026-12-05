@@ -1,308 +1,328 @@
-# Tác động của IDENTITY và SEQUENCE đến khả năng batching
+# Phương thức Repository có tham gia công bố sự kiện và các ngoại lệ
 
-## 1. JDBC batching trong Spring Data JPA
+Trong Spring Data JPA, việc gắn `@DomainEvents` hoặc kế thừa `AbstractAggregateRoot` mới chỉ là một nửa cơ chế công bố sự kiện miền. Nửa còn lại phụ thuộc hoàn toàn vào việc ứng dụng có gọi đúng phương thức trên Spring Data repository proxy hay không. Nếu thao tác ghi hoặc xóa rơi vào các trường hợp ngoại lệ, sự kiện sẽ âm thầm nằm lại trong bộ nhớ của aggregate và không bao giờ được phát hành tới bất kỳ listener nào.
 
-Khi lưu nhiều entity, ứng dụng có thể phát sinh hàng trăm hoặc hàng nghìn câu lệnh INSERT. Nếu gửi từng câu lệnh riêng lẻ, mỗi lần thực thi có thể tạo thêm chi phí gọi JDBC và giao tiếp giữa ứng dụng với database. **JDBC batching** cho phép gom nhiều lần thực thi cùng một prepared statement thành một batch rồi gửi xuống database theo nhóm.
+Hiểu rõ danh sách phương thức được hỗ trợ cùng các ngoại lệ giúp tránh mất sự kiện khi xóa theo ID, khi dùng JPA dirty checking mà quên gọi `save(...)`, hoặc khi thực thi câu lệnh bulk update/delete.
 
-Ví dụ, thay vì gửi lần lượt 100 câu INSERT cho 100 đơn hàng, Hibernate có thể chuẩn bị cùng một mẫu INSERT, gán bộ tham số cho từng đơn hàng rồi gọi cơ chế batch của JDBC. Database vẫn xử lý các bản ghi theo từng lệnh INSERT; batching chủ yếu giảm số lần trao đổi và chi phí gọi JDBC, không biến chúng thành một câu SQL duy nhất.
+## 1. Vì sao việc công bố phụ thuộc vào phương thức Repository?
 
-Trong Spring Data JPA, Hibernate thường là JPA provider. Hibernate quản lý entity trong persistence context, sau đó phát SQL khi flush. Khả năng gom INSERT vào JDBC batch phụ thuộc vào:
+Spring Data triển khai cơ chế công bố domain event thông qua `EventPublishingRepositoryProxyPostProcessor` (thuộc Spring Data Commons). Khi khởi tạo repository bean, hạ tầng tạo một lớp bọc proxy xung quanh cài đặt thực tế (như `SimpleJpaRepository`).
 
-- Cấu hình batch size của Hibernate.
-- Chiến lược sinh identifier (khóa chính) của entity.
-- Các câu SQL có cùng hình dạng để gom vào cùng batch hay không.
-- Thời điểm flush, transaction boundary và hành vi của JDBC driver.
-- Cấu hình database, dialect và phiên bản Hibernate.
+Khi ứng dụng gọi một phương thức thuộc tập quy ước được proxy theo dõi, luồng xử lý diễn ra theo trình tự:
 
-JPA specification không bắt buộc mọi provider phải triển khai JDBC batching theo cùng một cách. Phần giải thích dưới đây tập trung vào Hibernate, là provider phổ biến trong các ứng dụng Spring Data JPA.
+1. Cho phép phương thức repository thực thi thao tác lưu hoặc xóa đối tượng aggregate được truyền vào.
+2. Đọc các sự kiện từ phương thức gắn `@DomainEvents` trên từng aggregate root ở tham số truyền vào.
+3. Phát từng sự kiện thông qua `ApplicationEventPublisher` của Spring.
+4. Gọi phương thức gắn `@AfterDomainEventPublication` trên aggregate để dọn danh sách sự kiện.
 
-## 2. IDENTITY hoạt động như thế nào?
+Do cơ chế này bám vào **Spring Data repository proxy** và **tham số là aggregate instance**, bất kỳ thao tác nào bỏ qua lớp proxy ngoài cùng hoặc không truyền aggregate root làm đối số đều không kích hoạt bước thu thập và phát sự kiện.
 
-Với chiến lược IDENTITY, database tự sinh khóa chính khi thực hiện INSERT. Ứng dụng chưa biết giá trị ID trước khi câu INSERT được thực thi.
+## 2. Các phương thức Repository tham gia công bố sự kiện
 
-Ví dụ entity dùng cột tự tăng:
+Theo tài liệu chuẩn của Spring Data JPA 3.x, proxy hỗ trợ thu thập và công bố `@DomainEvents` với các phương thức thao tác trên aggregate root hoặc tập hợp aggregate root:
 
-~~~java
+| Phương thức Repository | Kiểu tham số | Có công bố `@DomainEvents`? | Ghi chú thực thi |
+| --- | --- | --- | --- |
+| `save(entity)` | Một aggregate root | Có | Phát các sự kiện đã đăng ký trên `entity`. |
+| `saveAll(entities)` | `Iterable` các aggregate | Có | Duyệt qua từng aggregate trong `entities` để phát sự kiện. |
+| `saveAndFlush(entity)` | Một aggregate root | Có | Thuộc nhóm `save*` nhận một aggregate; flush ngay sau lưu và phát sự kiện qua proxy. |
+| `saveAllAndFlush(entities)` | `Iterable` các aggregate | Có | Thuộc nhóm `save*` nhận tập hợp aggregate; flush và phát sự kiện. |
+| `delete(entity)` | Một aggregate root | Có | Phát sự kiện đăng ký trên `entity` trước/khi hoàn tất thao tác xóa qua proxy. |
+| `deleteAll(entities)` | `Iterable` các aggregate | Có | Duyệt qua từng phần tử trong `entities` để thu thập và phát sự kiện. |
+| `deleteAllInBatch(entities)` | `Iterable` các aggregate | Có | Xóa batch ở tầng SQL nhưng proxy vẫn đọc được danh sách `entities` được truyền vào để phát sự kiện. |
+| `deleteInBatch(entities)` | `Iterable` các aggregate | Có | Đã deprecated từ Spring Data JPA 2.5+, nên chuyển sang `deleteAllInBatch(entities)`. |
+
+Điểm chung của tất cả phương thức trên là lời gọi đi trực tiếp qua repository interface proxy và truyền vào thể hiện aggregate đang giữ danh sách sự kiện trong bộ nhớ.
+
+## 3. Các ngoại lệ không tự động công bố sự kiện
+
+Nhiều lỗi trong dự án thực tế xuất phát từ giả định rằng "cứ thay đổi hoặc xóa bản ghi qua JPA/Spring Data thì domain event tự phát". Dưới đây là những ngoại lệ quan trọng nhất.
+
+### 3.1. Xóa theo khóa chính: `deleteById`, `deleteAllById`, `deleteAllByIdInBatch`
+
+Các phương thức xóa chỉ nhận ID như `deleteById(id)`, `deleteAllById(ids)` và `deleteAllByIdInBatch(ids)` **không kích hoạt** `@DomainEvents`.
+
+Lý do có hai lớp:
+
+- Chữ ký phương thức chỉ nhận ID (hoặc tập ID), hoàn toàn không có aggregate instance nào để proxy đọc `@DomainEvents`.
+- Ngay cả khi bên trong `SimpleJpaRepository.deleteById(id)` có gọi `findById(id)` rồi gọi nội bộ `delete(entity)`, lời gọi nội bộ (`this.delete(entity)`) diễn ra trực tiếp trên target bean chứ **không quay lại lớp proxy** của Spring Data. Do đó interceptor công bố sự kiện không được gọi.
+
+Cách làm đúng khi xóa một aggregate cần phát sự kiện:
+
+```java
+@Transactional
+public void cancelOrder(Long orderId, String reason) {
+    PurchaseOrder order = orders.findById(orderId)
+            .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderId));
+
+    order.cancel(reason); // Đăng ký sự kiện OrderCancelled trên aggregate
+    orders.delete(order); // Truyền aggregate instance qua proxy để phát sự kiện
+}
+```
+
+### 3.2. Xóa không tham số: `deleteAll()` và `deleteAllInBatch()`
+
+`deleteAll()` (không đối số) và `deleteAllInBatch()` (không đối số) không nhận bất kỳ aggregate root nào làm tham số. Tương tự `deleteById`, lời gọi nội bộ trong `SimpleJpaRepository` (nếu có) không đi ngược ra repository proxy, nên không có `@DomainEvents` nào được phát ra.
+
+### 3.3. Dirty checking trên managed entity mà không gọi `save(...)`
+
+Trong JPA, khi entity đã ở trạng thái *managed* bên trong một `@Transactional`, chỉ cần gọi setter hoặc phương thức nghiệp vụ làm thay đổi field thì Hibernate sẽ tự động `UPDATE` xuống database khi flush/commit (cơ chế *dirty checking*).
+
+Tuy nhiên, **Spring Data không can thiệp vào Hibernate dirty checking**. Nếu ứng dụng chỉ làm như sau:
+
+```java
+@Transactional
+public void confirmWithoutSave(Long orderId) {
+    PurchaseOrder order = orders.findById(orderId).orElseThrow();
+    order.confirm(); // Gọi registerEvent(new OrderConfirmed(...))
+    // Không gọi orders.save(order)!
+}
+```
+
+Kết quả:
+
+- Database vẫn được `UPDATE` trạng thái mới khi transaction flush.
+- Phương thức `orders.save(...)` không bao giờ được gọi, nên proxy không thu thập `@DomainEvents`.
+- Sự kiện `OrderConfirmed` nằm lại trong bộ nhớ của object `order` và biến mất khi persistence context kết thúc.
+
+**Quy tắc bắt buộc:** mỗi khi phương thức nghiệp vụ của aggregate đăng ký domain event, service phải gọi `repository.save(aggregate)` một cách tường minh, kể cả khi entity đang ở trạng thái managed.
+
+### 3.4. Truy vấn `@Modifying` (JPQL / Native SQL) và Derived Delete Query
+
+Các phương thức sửa đổi hàng loạt như:
+
+```java
+@Modifying
+@Query("update PurchaseOrder o set o.status = :status where o.createdAt < :cutoff")
+int expireOldOrders(@Param("status") OrderStatus status, @Param("cutoff") Instant cutoff);
+```
+
+hoặc phương thức xóa theo quy ước tên như `long deleteByStatus(OrderStatus status)` đều thực thi trực tiếp truy vấn xuống database hoặc xóa thông qua implementation nội bộ của query method mà không nhận aggregate instance chứa `@DomainEvents`.
+
+Nếu một tác vụ bulk bắt buộc phải phát thông báo nghiệp vụ (ví dụ báo cáo các đơn hàng đã hết hạn), ứng dụng cần:
+
+- Hoặc đọc danh sách aggregate theo từng batch nhỏ, gọi phương thức domain và `saveAll(batch)` / `deleteAll(batch)`,
+- Hoặc chủ động tạo event DTO và công bố qua `ApplicationEventPublisher` / ghi trực tiếp vào bảng `outbox_event` trong cùng transaction.
+
+### 3.5. Dùng trực tiếp `EntityManager`, JDBC hoặc Custom Fragment Method
+
+Các thao tác dưới đây hoàn toàn bỏ qua `EventPublishingRepositoryProxyPostProcessor`:
+
+- Gọi `entityManager.persist(entity)`, `entityManager.merge(entity)`, `entityManager.remove(entity)`.
+- Dùng `JdbcTemplate`, `JdbcClient` hoặc `NamedParameterJdbcTemplate`.
+- Viết phương thức trong custom repository fragment (ví dụ `CustomOrderRepositoryImpl.archiveOrder(PurchaseOrder)`). Nếu đặt tên không khớp quy ước `save*`/`delete*` trên repository interface hoặc thực thi bằng `EntityManager` bên trong fragment, proxy sẽ không thu thập `@DomainEvents`, trừ khi chính custom implementation inject `ApplicationEventPublisher` hoặc gọi lại Spring Data CRUD method qua repository proxy.
+
+## 4. Lưu ý tinh tế khi dùng `save(entity)` với detached entity và sinh khóa
+
+### 4.1. Dùng instance nào sau khi `save(entity)`?
+
+Khi lưu một *detached* entity bằng `SimpleJpaRepository.save(entity)`, JPA thực hiện `entityManager.merge(entity)` và trả về **một thể hiện managed khác** (`saved`), trong khi `EventPublishingRepositoryProxyPostProcessor` đọc `@DomainEvents` và gọi `@AfterDomainEventPublication` trên **đối số truyền vào** (`entity`).
+
+Vì vậy:
+
+- Luôn sử dụng biến trả về `PurchaseOrder saved = orders.save(order)` cho các bước xử lý tiếp theo trong cùng transaction.
+- Nếu tiếp tục thay đổi nghiệp vụ trên đối tượng vừa lưu, hãy thao tác trên `saved` và gọi `orders.save(saved)` lần nữa; tránh tiếp tục gọi method nghiệp vụ trên instance `order` cũ đã detached.
+
+### 4.2. Giá trị `@Id` khi tạo sự kiện trước khi gọi `save(entity)`
+
+Với entity mới dùng `@GeneratedValue(strategy = GenerationType.IDENTITY)`, trường `id` vẫn còn `null` cho tới khi Hibernate thực thi lệnh `INSERT` trong lúc `save(...)`.
+
+Nếu tạo `new OrderPlaced(this.id)` ngay trong constructor hoặc method domain trước lúc `save(...)`:
+
+- Tại thời điểm gọi `orders.save(order)`, proxy thực thi `SimpleJpaRepository.save(order)` trước rồi mới đọc `@DomainEvents`.
+- Tuy nhiên, nếu `this.id` đã bị chụp vào một event record tại thời điểm `id == null` (trước khi `persist` gán giá trị vào field `id`), payload của event vẫn mang `orderId = null`!
+
+Giải pháp an toàn:
+
+- Hoặc cấp phát ID phía ứng dụng (`UUID` gán ngay trong constructor của aggregate),
+- Hoặc dùng `GenerationType.SEQUENCE` để Hibernate cấp ID trước khi insert, hoặc tạo event payload lấy ID sau khi entity đã có ID hợp lệ.
+
+## 5. Ví dụ hoàn chỉnh và kiểm thử đối chiếu
+
+### 5.1. Aggregate root và Repository
+
+```java
+package com.example.orders;
+
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import org.springframework.data.domain.AbstractAggregateRoot;
 
 @Entity
-public class PurchaseOrder {
+public class PurchaseOrder extends AbstractAggregateRoot<PurchaseOrder> {
+
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @GeneratedValue(strategy = GenerationType.SEQUENCE)
     private Long id;
 
-    private String customerName;
+    @Enumerated(EnumType.STRING)
+    private OrderStatus status = OrderStatus.DRAFT;
 
     protected PurchaseOrder() {
     }
 
-    public PurchaseOrder(String customerName) {
-        this.customerName = customerName;
-    }
-}
-~~~
-
-Các hệ quản trị có thể triển khai kiểu này bằng cột identity hoặc auto-increment, chẳng hạn MySQL AUTO_INCREMENT hay SQL Server IDENTITY.
-
-### 2.1. Vì sao IDENTITY cản trở insert batching trong Hibernate?
-
-Sau khi INSERT, Hibernate cần biết ID database vừa tạo để định danh entity trong persistence context, quản lý quan hệ và xử lý các thao tác tiếp theo. Với IDENTITY, giá trị này chỉ có sau khi database thực hiện INSERT và trả generated key.
-
-Do cần lấy ID từ database, Hibernate thường phải thực thi INSERT riêng cho entity dùng IDENTITY. Hibernate vì vậy **vô hiệu hóa JDBC insert batching cho các entity sử dụng identity identifier generator**. Dù đã đặt batch size lớn hơn 0, các INSERT của nhóm entity này vẫn không được gom thành JDBC insert batch.
-
-Hệ quả thực tế:
-
-- Gọi save() nhiều lần hoặc saveAll() không làm cho INSERT IDENTITY tự động trở thành một JDBC batch.
-- Tăng hibernate.jdbc.batch_size không khắc phục được giới hạn insert batching của IDENTITY trong Hibernate.
-- Các thao tác UPDATE và DELETE vẫn có thể được batch nếu thỏa các điều kiện batching khác.
-- Các entity khác dùng SEQUENCE vẫn có thể insert theo batch trong cùng ứng dụng.
-
-Đây là giới hạn của đường thực thi IDENTITY trong Hibernate, không phải quy tắc rằng mọi thao tác SQL trong transaction đều mất batching. Provider JPA khác có thể có cách triển khai riêng, vì vậy cần kiểm tra tài liệu provider đang dùng.
-
-### 2.2. Khi nào IDENTITY vẫn hợp lý?
-
-IDENTITY đơn giản, dễ cấu hình và phù hợp khi database đã chuẩn hóa việc sinh ID bằng cột tự tăng, lượng insert không lớn hoặc hiệu năng insert chưa phải nút thắt. Nó cũng phù hợp khi tính tương thích với schema hiện hữu quan trọng hơn khả năng batch insert.
-
-Không nên đổi chiến lược chỉ dựa trên giả định rằng sequence luôn nhanh hơn. Hãy đo workload thực tế, xét database đang triển khai và cân nhắc khả năng batching có đem lại lợi ích đáng kể hay không.
-
-## 3. SEQUENCE hoạt động như thế nào?
-
-Với chiến lược SEQUENCE, Hibernate lấy giá trị từ một database sequence trước khi INSERT entity. Vì đã có ID trước lúc gửi INSERT, Hibernate có thể xếp nhiều entity vào persistence context và gom các INSERT tương ứng thành JDBC batch khi flush.
-
-Ví dụ khai báo sequence generator:
-
-~~~java
-import jakarta.persistence.Entity;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.SequenceGenerator;
-
-@Entity
-public class PurchaseOrder {
-    @Id
-    @SequenceGenerator(
-        name = "purchase_order_seq_gen",
-        sequenceName = "purchase_order_seq",
-        allocationSize = 50
-    )
-    @GeneratedValue(
-        strategy = GenerationType.SEQUENCE,
-        generator = "purchase_order_seq_gen"
-    )
-    private Long id;
-
-    private String customerName;
-
-    protected PurchaseOrder() {
+    public Long getId() {
+        return id;
     }
 
-    public PurchaseOrder(String customerName) {
-        this.customerName = customerName;
-    }
-}
-~~~
-
-Trong ví dụ, purchase_order_seq_gen là tên generator được tham chiếu trong mapping JPA; purchase_order_seq là tên sequence ở database. allocationSize là số định danh mà provider có thể cấp phát theo cơ chế allocation/optimizer. Giá trị mặc định của allocationSize trong JPA là 50 nếu không khai báo.
-
-### 3.1. Vì sao SEQUENCE cho phép batching?
-
-Quy trình khái quát:
-
-1. Hibernate lấy trước một hoặc nhiều ID từ sequence.
-2. Entity được gắn ID và quản lý trong persistence context.
-3. Khi flush, Hibernate phát các INSERT có cùng hình dạng SQL.
-4. Các INSERT phù hợp được gom thành batch theo cấu hình JDBC.
-5. JDBC driver gửi batch đến database.
-
-Hibernate không cần chờ INSERT hoàn tất mới biết ID của entity. Đây là khác biệt then chốt giúp SEQUENCE thuận lợi cho insert batching.
-
-Nếu allocationSize bằng 1, provider có thể phải lấy sequence value thường xuyên hơn. Dù vậy, việc đã biết ID trước INSERT vẫn cho phép gom các INSERT; allocationSize và JDBC batch size là hai thiết lập độc lập.
-
-### 3.2. allocationSize không phải batch size
-
-Hai tham số thường bị nhầm lẫn:
-
-| Tham số | Chức năng |
-|---|---|
-| allocationSize | Số ID được cấp phát theo cơ chế sequence allocation của JPA provider. |
-| hibernate.jdbc.batch_size | Số lệnh JDBC tối đa Hibernate cố gắng gom vào một batch. |
-
-Ví dụ allocationSize bằng 50 và batch_size bằng 50 không có nghĩa hai tính năng là một. Một tham số điều khiển cấp phát ID; tham số còn lại điều khiển số câu lệnh JDBC trong batch.
-
-Hibernate có thể dùng sequence optimizer để cấp phát một block ID, nhờ đó giảm số lần gọi sequence. Cần bảo đảm cấu hình sequence vật lý trên database tương thích với allocationSize và optimizer mà phiên bản Hibernate sử dụng. Nếu tự tạo sequence bằng DDL, hãy kiểm tra giá trị INCREMENT BY và cấu hình mapping theo đúng hướng dẫn của provider; không tự ý thay đổi increment mà chưa kiểm tra.
-
-Sequence allocation có thể tạo khoảng trống trong dãy ID do rollback, block đã cấp nhưng chưa dùng hết, cache của database hoặc ứng dụng dừng giữa chừng. ID sinh tự động không phải số thứ tự nghiệp vụ liên tục và không nên dùng để bảo đảm không có khoảng trống.
-
-## 4. So sánh IDENTITY và SEQUENCE đối với batching
-
-| Tiêu chí | IDENTITY | SEQUENCE |
-|---|---|---|
-| Thời điểm có ID | Sau khi database thực hiện INSERT | Trước INSERT, sau khi lấy sequence value |
-| Cách sinh ID | Database sinh từ cột identity/auto-increment | Database cấp từ sequence |
-| Insert batching trong Hibernate | Bị vô hiệu hóa cho entity dùng IDENTITY | Có thể gom INSERT vào JDBC batch |
-| Cấp phát trước nhiều ID | Không theo cơ chế sequence allocation | Có thể dùng allocationSize/optimizer |
-| Khả năng phụ thuộc database | Cần kiểu cột identity hoặc tương đương | Database phải hỗ trợ sequence và provider phải hỗ trợ |
-| Tình huống phù hợp | Schema đơn giản, lượng insert vừa phải, ưu tiên auto-increment | Import nhiều bản ghi, insert throughput quan trọng, database hỗ trợ sequence |
-
-Ví dụ, một service import 10.000 entity dùng IDENTITY có thể phải gửi từng INSERT riêng lẻ qua Hibernate. Nếu entity dùng SEQUENCE và cấu hình batching đúng, Hibernate có thể gửi các nhóm INSERT bằng JDBC batch. Kết quả thực tế còn phụ thuộc driver, network, index, constraint, transaction và tải database; không thể suy ra tốc độ tăng theo một tỷ lệ cố định chỉ từ chiến lược ID.
-
-**Kết luận kỹ thuật:** trong Hibernate, SEQUENCE thường là lựa chọn thuận lợi hơn cho workload insert số lượng lớn vì ID được biết trước khi INSERT. IDENTITY vẫn có thể là lựa chọn phù hợp khi yêu cầu schema hoặc workload không cần insert batching.
-
-## 5. Bật JDBC batching trong Spring Boot
-
-Khi dùng Spring Boot với Hibernate, có thể cấu hình trong application.properties:
-
-~~~properties
-spring.jpa.properties.hibernate.jdbc.batch_size=50
-spring.jpa.properties.hibernate.order_inserts=true
-spring.jpa.properties.hibernate.order_updates=true
-~~~
-
-Ý nghĩa:
-
-- hibernate.jdbc.batch_size: số lệnh JDBC tối đa Hibernate gom vào một batch. Giá trị 50 chỉ là điểm bắt đầu để đo thử, không phải con số tối ưu cho mọi hệ thống.
-- hibernate.order_inserts: yêu cầu Hibernate sắp xếp các thao tác INSERT để các lệnh cùng loại có cơ hội nằm cạnh nhau và tạo batch tốt hơn.
-- hibernate.order_updates: sắp xếp thao tác UPDATE để tăng khả năng gom batch và có thể giúp giảm một số xung đột khóa theo thứ tự nhất quán.
-
-Sắp xếp thao tác có chi phí riêng, vì vậy nên benchmark trước và sau khi bật. Các lệnh khác nhau về bảng, cột hoặc hình dạng SQL không nhất thiết gom chung được vào một batch.
-
-Cấu hình batch_size không tự đảm bảo batching đã xảy ra. Nếu entity dùng IDENTITY, giới hạn insert batching vẫn tồn tại trong Hibernate. Nếu transaction flush quá sớm, câu lệnh không cùng nhóm hoặc driver có hành vi đặc biệt, batch thực tế có thể nhỏ hơn mong đợi.
-
-### 5.1. Cấu hình driver
-
-Một số JDBC driver có tùy chọn tối ưu batch riêng. Ví dụ, PostgreSQL JDBC có tùy chọn reWriteBatchedInserts; MySQL Connector/J có rewriteBatchedStatements. Các tùy chọn này có thể giúp driver chuyển đổi hoặc tối ưu cách gửi batch, nhưng cú pháp, mặc định và hiệu quả phụ thuộc phiên bản driver.
-
-Đây là bước tối ưu bổ sung. Trước tiên cần xác nhận Hibernate thật sự gọi JDBC batch; sau đó mới thử tùy chọn driver và đo lại. Không sao chép tùy chọn của một driver sang database khác.
-
-## 6. Ví dụ lưu nhiều entity theo từng nhóm
-
-Giả sử entity mới dùng SEQUENCE và repository kế thừa JpaRepository:
-
-~~~java
-import java.util.List;
-
-import jakarta.persistence.EntityManager;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-@Service
-public class OrderImportService {
-    private static final int CHUNK_SIZE = 50;
-
-    private final PurchaseOrderRepository repository;
-    private final EntityManager entityManager;
-
-    public OrderImportService(
-            PurchaseOrderRepository repository,
-            EntityManager entityManager) {
-        this.repository = repository;
-        this.entityManager = entityManager;
+    public OrderStatus getStatus() {
+        return status;
     }
 
-    @Transactional
-    public void importOrders(List<PurchaseOrder> orders) {
-        for (int start = 0; start < orders.size(); start += CHUNK_SIZE) {
-            int end = Math.min(start + CHUNK_SIZE, orders.size());
-            List<PurchaseOrder> chunk = orders.subList(start, end);
-
-            repository.saveAll(chunk);
-
-            entityManager.flush();
-            entityManager.clear();
+    public void confirm() {
+        if (this.status != OrderStatus.DRAFT) {
+            throw new IllegalStateException("Only draft orders can be confirmed");
         }
+        this.status = OrderStatus.CONFIRMED;
+        registerEvent(new OrderConfirmedEvent(this.id));
+    }
+
+    public void cancel() {
+        if (this.status == OrderStatus.CANCELLED) {
+            return;
+        }
+        this.status = OrderStatus.CANCELLED;
+        registerEvent(new OrderCancelledEvent(this.id));
     }
 }
-~~~
+```
 
-Ví dụ giả định các đối tượng trong danh sách đều là entity mới, repository đã được khai báo và mapping identifier dùng SEQUENCE. Phương thức import chạy trong một transaction của service; các lời gọi saveAll tham gia transaction đó theo propagation mặc định.
+```java
+package com.example.orders;
 
-- saveAll() lưu các entity vào persistence context. Bản thân saveAll() chủ yếu lặp qua các entity và gọi cơ chế save; tên phương thức không bảo đảm database nhận một câu INSERT hàng loạt.
-- flush() yêu cầu EntityManager đồng bộ các thay đổi đang chờ xuống database. Hibernate có thể gửi các INSERT đã đủ điều kiện bằng JDBC batch.
-- clear() xóa toàn bộ entity đang được quản lý khỏi persistence context, giúp giới hạn bộ nhớ khi import lượng lớn. Các entity sau đó trở thành detached.
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
-Phải flush trước clear để không làm mất các thay đổi còn đang chờ đồng bộ. Sau clear, không nên tiếp tục giả định các entity cũ vẫn được quản lý hoặc các thay đổi tiếp theo trên chúng sẽ tự động được lưu.
+public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long> {
 
-CHUNK_SIZE trong ví dụ là kích thước nhóm xử lý ở tầng ứng dụng; hibernate.jdbc.batch_size là kích thước JDBC batch. Hai giá trị có thể bằng nhau để dễ theo dõi, nhưng không bắt buộc phải giống nhau.
+    @Modifying
+    @Query("update PurchaseOrder o set o.status = :status where o.id = :id")
+    int updateStatusDirectly(@Param("id") Long id, @Param("status") OrderStatus status);
+}
+```
 
-### 6.1. Flush và commit khác nhau
+```java
+package com.example.orders;
 
-flush() đẩy SQL xuống database trong transaction hiện tại, nhưng không commit transaction. Các thay đổi vẫn có thể rollback cho đến khi transaction commit.
+public record OrderConfirmedEvent(Long orderId) {
+}
+```
 
-Nếu toàn bộ import nằm trong một transaction, việc flush và clear theo nhóm giúp giảm lượng entity giữ trong persistence context, nhưng không làm transaction ngắn hơn. Khóa database, log transaction và phạm vi rollback vẫn có thể kéo dài đến cuối import.
+```java
+package com.example.orders;
 
-Nếu cần commit từng nhóm để giới hạn thời gian transaction, phải thiết kế ranh giới transaction riêng cho từng nhóm. Cách này thay đổi tính nguyên tử: nhóm trước có thể đã commit dù nhóm sau thất bại. Không nên thêm REQUIRES_NEW hoặc gọi transaction nội bộ một cách tùy tiện; cần thiết kế rõ cách xử lý lỗi, retry và dữ liệu đã commit.
+public record OrderCancelledEvent(Long orderId) {
+}
+```
 
-## 7. saveAll(), saveAllAndFlush() và JDBC batch
+### 5.2. Kiểm thử hành vi công bố và ngoại lệ bằng `@RecordApplicationEvents`
 
-Các phương thức repository thường bị hiểu nhầm:
+Spring Test cung cấp `@RecordApplicationEvents` và bean `ApplicationEvents` để đếm chính xác những sự kiện thực sự được công bố trong từng ca kiểm thử:
 
-- **saveAll(entities):** lưu từng entity thông qua cơ chế save của Spring Data JPA. Nó không tự biến danh sách thành một câu SQL multi-row INSERT và cũng không bảo đảm JDBC batch.
-- **saveAllAndFlush(entities):** gọi lưu danh sách rồi flush persistence context. Flush có thể khiến Hibernate thực thi JDBC batch nếu cấu hình và identifier strategy cho phép.
-- **EntityManager.persist(entity):** đánh dấu entity mới để persistence provider quản lý. Đây là API JPA trực tiếp; dùng persist trong vòng lặp không tự bảo đảm batching nếu provider hoặc ID strategy không hỗ trợ.
+```java
+package com.example.orders;
 
-Spring Data JPA xác định entity mới hay đã tồn tại để chọn persist hoặc merge. Nếu entity bị nhận diện là đã tồn tại, merge có thể phát sinh SELECT hoặc xử lý khác với đường persist cho entity mới. Khi tối ưu import, hãy kiểm tra trạng thái entity và cách Spring Data xác định isNew.
+import static org.assertj.core.api.Assertions.assertThat;
 
-Nếu cần cập nhật nhiều hàng theo cùng một điều kiện, JPQL bulk UPDATE hoặc DELETE có thể phù hợp hơn batching các entity. Tuy nhiên bulk DML có ngữ nghĩa khác: nó thực thi trực tiếp ở database, không cập nhật từng entity đang nằm trong persistence context và có thể bỏ qua lifecycle callback hoặc cơ chế version theo cách thao tác entity thông thường. Cần đồng bộ hoặc clear persistence context phù hợp sau bulk DML.
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 
-## 8. Những yếu tố khác ảnh hưởng đến batching
+@DataJpaTest
+@RecordApplicationEvents
+class RepositoryEventPublicationTest {
 
-Ngoài IDENTITY và SEQUENCE, hãy kiểm tra các yếu tố sau:
+    @Autowired
+    private PurchaseOrderRepository orders;
 
-1. **Transaction boundary:** Các thao tác phải nằm trong transaction phù hợp. Gọi từng repository method trong nhiều transaction nhỏ có thể làm mất cơ hội gom các lệnh vào cùng batch.
-2. **Flush mode và thời điểm flush:** Hibernate có thể flush trước một số truy vấn hoặc khi transaction commit. Flush quá thường xuyên làm batch nhỏ lại.
-3. **Cùng hình dạng SQL:** Hibernate chỉ gom được các lệnh tương thích về câu SQL. Entity khác loại hoặc câu INSERT có tập cột khác nhau có thể thuộc các batch khác nhau.
-4. **Thứ tự thao tác:** order_inserts và order_updates có thể cải thiện việc nhóm lệnh. Quan hệ khóa ngoại và thứ tự phụ thuộc dữ liệu vẫn phải được provider xử lý hợp lệ.
-5. **Optimistic locking:** Entity dùng @Version có thể được UPDATE kèm điều kiện version. Việc batch các UPDATE có version phụ thuộc khả năng driver trả update count chính xác và cấu hình Hibernate tương ứng. Hãy kiểm tra phiên bản provider và driver trước khi thay đổi tùy chọn batch cho versioned data.
-6. **Driver và database:** Giới hạn kích thước packet, tham số, khả năng batch rewrite và cách driver triển khai executeBatch có thể ảnh hưởng hiệu năng.
-7. **Index và constraint:** Database vẫn phải duy trì index, kiểm tra khóa ngoại và constraint cho từng bản ghi. Batching giảm chi phí giao tiếp nhưng không loại bỏ chi phí này.
-8. **Kích thước persistence context:** Giữ hàng chục nghìn entity managed cùng lúc có thể tiêu tốn nhiều bộ nhớ. Dùng flush/clear theo nhóm khi cần, đồng thời hiểu tác động của clear đến các entity đang được quản lý.
+    @Autowired
+    private ApplicationEvents events;
 
-Không nên chọn batch size quá lớn ngay từ đầu. Batch quá lớn có thể tăng bộ nhớ phía ứng dụng/driver, kích thước request và thời gian xử lý một lần. Hãy đo với dữ liệu và tải gần production, thử nhiều mức hợp lý như 20, 50 hoặc 100 rồi chọn theo kết quả.
+    @Test
+    void savePublishesDomainEvent() {
+        PurchaseOrder order = orders.save(new PurchaseOrder());
+        order.confirm();
 
-## 9. Kiểm tra batching có thực sự hoạt động
+        orders.save(order);
 
-Để xác minh, không chỉ nhìn vào số lần gọi save() hoặc saveAll(). Cần quan sát việc Hibernate gửi batch qua JDBC.
+        assertThat(events.stream(OrderConfirmedEvent.class))
+                .extracting(OrderConfirmedEvent::orderId)
+                .containsExactly(order.getId());
+    }
 
-Quy trình kiểm tra gợi ý:
+    @Test
+    void dirtyCheckingWithoutSaveDoesNotPublishEvent() {
+        PurchaseOrder order = orders.saveAndFlush(new PurchaseOrder());
+        order.confirm(); // Chỉ sửa managed entity, không gọi orders.save(order)
+        orders.flush();
 
-1. Dùng cùng một database engine và JDBC driver với môi trường triển khai. Testcontainers giúp integration test chạy trên database thật thay vì chỉ dựa vào H2.
-2. Tạo một lượng entity đủ lớn, ví dụ vài trăm bản ghi, và thực hiện trong một transaction.
-3. Thử riêng mapping IDENTITY và SEQUENCE, giữ các điều kiện còn lại tương đương.
-4. Bật cấu hình hibernate.jdbc.batch_size và kiểm tra log/metrics của Hibernate, JDBC driver hoặc datasource proxy để thấy các lần executeBatch.
-5. So sánh số batch, số lần round trip, thời gian, lượng bộ nhớ và kết quả dữ liệu.
-6. Kiểm tra thêm rollback, lỗi constraint và quan hệ khóa ngoại để chắc chắn tối ưu không làm thay đổi tính đúng đắn.
+        assertThat(events.stream(OrderConfirmedEvent.class)).isEmpty();
+    }
 
-Có thể bật Hibernate statistics trong môi trường kiểm thử:
+    @Test
+    void deleteWithAggregatePublishesButDeleteByIdDoesNot() {
+        PurchaseOrder first = orders.save(new PurchaseOrder());
+        first.cancel();
+        orders.delete(first);
 
-~~~properties
-spring.jpa.properties.hibernate.generate_statistics=true
-~~~
+        assertThat(events.stream(OrderCancelledEvent.class))
+                .extracting(OrderCancelledEvent::orderId)
+                .containsExactly(first.getId());
 
-Statistics và log giúp quan sát hoạt động ORM; để xác nhận chính xác JDBC batch, có thể dùng datasource proxy hoặc công cụ quan sát JDBC có hiển thị executeBatch. Log SQL đơn thuần có thể in từng câu INSERT riêng biệt dù driver đã nhận chúng qua batch, vì vậy cần xem đúng lớp đo lường.
+        events.clear();
 
-Một phép đo nên so sánh ít nhất ba trường hợp: IDENTITY với batching bật, SEQUENCE với batch_size bằng 1, và SEQUENCE với batch_size lớn hơn 1. Cách so sánh này giúp tách ảnh hưởng của identifier generation khỏi lợi ích của JDBC batching.
+        PurchaseOrder second = orders.save(new PurchaseOrder());
+        orders.deleteById(second.getId());
 
-## 10. Khả năng hỗ trợ theo database và cách chọn chiến lược
+        assertThat(events.stream(OrderCancelledEvent.class)).isEmpty();
+    }
 
-Khả năng dùng SEQUENCE phụ thuộc hệ quản trị cơ sở dữ liệu:
+    @Test
+    void bulkModifyingQueryDoesNotPublishEvent() {
+        PurchaseOrder order = orders.save(new PurchaseOrder());
 
-| Database | Sequence và identity | Lưu ý |
-|---|---|---|
-| PostgreSQL | Hỗ trợ sequence và identity column | SEQUENCE là lựa chọn tự nhiên cho Hibernate insert batching; cần cấu hình sequence/optimizer phù hợp. |
-| Oracle Database | Hỗ trợ sequence | Sequence thường được dùng để cấp ID trước INSERT; có thể kết hợp JDBC batching. |
-| Microsoft SQL Server | Hỗ trợ sequence và IDENTITY | Có thể chọn sequence object nếu schema và ứng dụng cho phép. |
-| MySQL | Dùng AUTO_INCREMENT; không có sequence object native | IDENTITY/AUTO_INCREMENT là lựa chọn phổ biến; không giả định GenerationType.SEQUENCE có cùng khả năng như PostgreSQL hoặc Oracle. |
+        orders.updateStatusDirectly(order.getId(), OrderStatus.CANCELLED);
 
-Cách chọn:
+        assertThat(events.stream(OrderCancelledEvent.class)).isEmpty();
+    }
+}
+```
 
-- **Chọn IDENTITY** nếu schema hiện tại dùng auto-increment, lượng insert không lớn hoặc sự đơn giản quan trọng hơn insert throughput. Chấp nhận rằng Hibernate thường không batch INSERT cho entity IDENTITY.
-- **Chọn SEQUENCE** nếu database hỗ trợ sequence và ứng dụng thường insert nhiều entity. Kết hợp allocationSize phù hợp với optimizer để giảm số lần lấy ID và bật JDBC batching để gom INSERT.
-- **Đừng dựa vào AUTO khi cần hành vi hiệu năng dự đoán được:** provider có thể chọn chiến lược khác nhau tùy database và dialect. Với workload nhạy cảm, khai báo rõ chiến lược và kiểm tra schema.
-- **Đo trên database đích:** không kết luận chỉ từ unit test hoặc H2, vì cách sinh ID, locking, sequence và batching phụ thuộc engine/driver.
-- **Giữ tính đúng đắn của transaction:** tối ưu batch không được làm mất kiểm soát rollback, khóa ngoại, optimistic locking hay trạng thái persistence context.
+Lưu ý khi áp dụng test trên:
 
-Khi import dữ liệu lớn bằng Spring Data JPA và Hibernate, lựa chọn SEQUENCE thường tạo điều kiện tốt hơn cho JDBC insert batching vì ID có trước khi INSERT. Tuy nhiên hiệu quả cuối cùng chỉ xuất hiện khi identifier generator, batch size, transaction, flush/clear và JDBC driver được cấu hình đồng bộ và được đo kiểm trong môi trường gần production.
+- Trong `@DataJpaTest`, mỗi `@Test` chạy trong một transaction mặc định tự rollback sau khi test xong. `ApplicationEvents` vẫn ghi nhận được sự kiện đã publish vào `ApplicationContext` vì việc publish diễn ra ngay trong lời gọi repository, trước khi transaction kết thúc.
+- Để kiểm tra listener `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`, cần test ở ranh giới commit thật bằng `TransactionTemplate` (không rollback tự động).
+
+## 6. Bảng tổng hợp xử lý tình huống thực tế
+
+| Tình huống trong nghiệp vụ | Có tự phát `@DomainEvents` không? | Giải pháp thay thế an toàn |
+| --- | --- | --- |
+| Tạo mới hoặc cập nhật aggregate rồi gọi `save(entity)` | Có | Giữ nguyên; bảo đảm ID có giá trị trước khi tạo event payload. |
+| Sửa nhiều aggregate rồi gọi `saveAll(entities)` | Có | Giữ nguyên; tránh đặt nghiệp vụ nặng bên trong `@EventListener` đồng bộ. |
+| Sửa managed entity trong `@Transactional` và bỏ qua `save(...)` | Không | Luôn gọi `repository.save(entity)` tường minh sau hành vi domain. |
+| Xóa theo ID bằng `deleteById(id)` hoặc `deleteAllById(ids)` | Không | Tải aggregate (`findById`), gọi hành vi domain đánh dấu xóa, rồi gọi `delete(entity)`. |
+| Xóa không tham số `deleteAll()` / `deleteAllInBatch()` | Không | Nếu cần event, tải từng batch aggregate rồi gọi `deleteAll(batch)` / `deleteAllInBatch(batch)`. |
+| Dùng `@Modifying @Query` hoặc native SQL | Không | Chủ động phát event DTO qua `ApplicationEventPublisher` hoặc ghi vào bảng outbox trong cùng transaction. |
+| Cần bảo đảm không mất sự kiện khi process crash sau commit | Không (chỉ là event in-memory) | Kết hợp mẫu transactional outbox thay vì chỉ dựa vào `ApplicationEventPublisher`. |
+
+## 7. Checklist rà soát trong code review
+
+- [ ] Mọi luồng nghiệp vụ gọi phương thức thay đổi trạng thái có đăng ký `@DomainEvents` đều gọi tường minh `repository.save(...)` hoặc `saveAll(...)`, không dựa vào dirty checking ngầm.
+- [ ] Không dùng `deleteById(...)`, `deleteAllById(...)`, `deleteAll()` hoặc `deleteAllInBatch()` (0 tham số) ở nơi yêu cầu phát sự kiện xóa aggregate.
+- [ ] Khi thay đổi dữ liệu bằng `@Modifying` query hoặc `EntityManager`/`JdbcClient`, có phương án phát sự kiện hoặc ghi outbox tường minh nếu module khác cần biết.
+- [ ] Với entity dùng `merge` (detached), code luôn giữ lại tham chiếu trả về từ `save(...)` và bảo đảm `@Id` đã có trước khi khởi tạo payload sự kiện.
+- [ ] Có unit/integration test (`@RecordApplicationEvents`) xác nhận cả ca có gọi `save`/`delete` lẫn ca ngoại lệ không vô tình bỏ sót event.
+
+## Tài liệu tham khảo
+
+- [Spring Data JPA — Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/jpa/reference/repositories/core-domain-events.html) — danh sách phương thức repository tham gia công bố sự kiện và quy ước `@DomainEvents` / `@AfterDomainEventPublication`.
+- [Spring Data Commons — Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/commons/reference/repositories/core-domain-events.html) — cơ chế `EventPublishingRepositoryProxyPostProcessor` của Spring Data repository proxy.
+- [Spring Framework — Testing with ApplicationEvents](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/application-events.html) — hướng dẫn kiểm thử sự kiện bằng `@RecordApplicationEvents`.

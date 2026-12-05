@@ -1,647 +1,1021 @@
 # Bất đẳng thức cơ bản và đánh giá cận của tổng
 
-Không phải tổng nào cũng cần được tính chính xác. Khi phân tích thuật toán, ta thường chỉ cần biết tổng không vượt quá một mức tài nguyên hoặc tăng theo bậc nào. Một cận tốt có thể được suy ra từ tính chất của số hạng, cách chia miền chỉ số hoặc một bất đẳng thức tổng quát.
+Khi phân tích một dãy hoặc một thuật toán, ta thường không cần biết chính xác tổng có giá trị bao nhiêu. Nhiều khi chỉ cần chứng minh tổng không vượt quá một cận trên, không nhỏ hơn một cận dưới, hoặc tăng theo cấp độ nào khi kích thước đầu vào lớn. Bất đẳng thức cung cấp công cụ để thực hiện các lập luận đó.
 
-Bài học xây dựng những công cụ đó và nhấn mạnh hai yêu cầu: giữ đúng điều kiện về dấu, và phân biệt một cận đúng với một cận đủ chặt để trả lời câu hỏi đang xét.
+Trong toán rời rạc và khoa học máy tính, đánh giá cận của tổng xuất hiện khi đếm số lần lặp, phân tích vòng lặp lồng nhau, ước lượng số phép toán, chứng minh giới hạn bộ nhớ và so sánh tốc độ tăng trưởng. Bài học này trình bày các quy tắc bất đẳng thức thường dùng, các công thức tổng cơ bản và cách kết hợp chúng để tìm cận.
 
-## 1. Phạm vi và ký hiệu
+## 1. Quy tắc biến đổi bất đẳng thức
 
-Xét các tổng hữu hạn của số thực:
+### 1.1. Cộng cùng một số
 
-\[
-S=\sum_{i=1}^{n}a_i,
-\qquad n\ge0.
-\]
-
-Tổng rỗng bằng 0. Khi dùng trung bình hoặc chia cho \(n\), ta yêu cầu \(n\ge1\).
-
-Một **cận dưới** \(L\) và **cận trên** \(U\) của tổng thỏa:
+Với các số thực \(a,b,c\), nếu:
 
 \[
-L\le S\le U.
-\]
-
-Không phải mọi cận đều có cùng mức hữu ích. Nếu biết \(S\le n^3\), điều đó không tự cho biết \(S\) có thật sự tăng theo bậc \(n^3\) hay chỉ là một hằng số nằm dưới cận đó.
-
-Các giả thiết như \(a_i\ge0\), \(x_i>0\), hoặc một số mũ được giữ cố định sẽ được nêu tại nơi sử dụng.
-
-## 2. Các quy tắc bất đẳng thức cần giữ đúng
-
-### 2.1. Cộng hai vế
-
-Nếu \(a\le b\), thì với mọi \(c\in\mathbb R\):
-
-\[
-a+c\le b+c.
-\]
-
-Nếu \(a\le b\) và \(c\le d\), thì:
-
-\[
-a+c\le b+d.
-\]
-
-### 2.2. Nhân với một số
-
-- Nếu \(c\ge0\), từ \(a\le b\) suy ra \(ca\le cb\).
-- Nếu \(c<0\), chiều bất đẳng thức đảo lại: \(ca\ge cb\).
-
-Đặc biệt, từ \(0\le a\le A\) và \(0\le b\le B\), có thể suy ra \(ab\le AB\). Nếu bỏ điều kiện không âm, cách nhân các cận như vậy có thể sai.
-
-### 2.3. Lấy nghịch đảo của số dương
-
-Nếu:
-
-\[
-0<a\le b,
+a\leq b,
 \]
 
 thì:
 
 \[
-\boxed{\frac1a\ge\frac1b}.
+a+c\leq b+c.
 \]
 
-Mẫu lớn hơn tạo phân số nhỏ hơn khi tử là một số dương cố định. Quy tắc này rất thường dùng để chặn các tổng phân số, đồng thời cũng là nguồn lỗi nếu quên đảo chiều.
+Cộng hoặc trừ cùng một số ở hai vế không làm đổi chiều bất đẳng thức.
 
-### 2.4. Bình phương không giữ thứ tự trên toàn số thực
+Ví dụ, từ \(n\leq 2n+3\), ta có thể trừ \(n\) ở hai vế để được \(0\leq n+3\).
 
-Từ \(a\le b\) không luôn suy ra \(a^2\le b^2\). Ví dụ \(-3\le2\), nhưng \(9>4\). Nếu \(0\le a\le b\), kết luận bình phương mới hợp lệ theo chiều đó.
+### 1.2. Nhân hoặc chia với số dương
 
-## 3. So sánh từng số hạng rồi cộng
-
-Nếu với mọi \(i\):
+Nếu \(a\leq b\) và \(c>0\), thì:
 
 \[
-\ell_i\le a_i\le u_i,
+ac\leq bc,\qquad \frac{a}{c}\leq\frac{b}{c}.
 \]
 
-thì:
+Chiều bất đẳng thức được giữ nguyên khi nhân hoặc chia với số dương.
+
+### 1.3. Nhân hoặc chia với số âm
+
+Nếu \(a\leq b\) và \(c<0\), thì:
 
 \[
-\boxed{\sum_{i=1}^{n}\ell_i
-\le\sum_{i=1}^{n}a_i
-\le\sum_{i=1}^{n}u_i}.
+ac\geq bc.
 \]
 
-Quy tắc cộng cận này không yêu cầu các số hạng không âm. Nó chỉ yêu cầu từng bất đẳng thức riêng đúng.
-
-Trường hợp có cận chung \(m\le a_i\le M\):
-
-\[
-\boxed{nm\le S\le nM}.
-\]
-
-Ví dụ nếu mỗi trong 100 phép xử lý có chi phí từ 3 đến 7 đơn vị, tổng chi phí nằm từ 300 đến 700 đơn vị.
-
-### Tổng có trọng số
-
-Nếu \(w_i\ge0\) và \(m\le a_i\le M\), thì:
-
-\[
-\boxed{m\sum_iw_i\le\sum_iw_ia_i\le M\sum_iw_i}.
-\]
-
-Điều kiện trọng số không âm cho phép nhân mà không đổi chiều. Với trọng số âm, cần đảo chiều ở những hạng đó hoặc xử lý chúng riêng.
-
-## 4. Tổng không âm và số hạng lớn nhất
-
-Nếu mọi \(a_i\ge0\), với \(n\ge1\), đặt:
-
-\[
-M=\max_i a_i.
-\]
-
-Khi đó:
-
-\[
-\boxed{M\le\sum_{i=1}^{n}a_i\le nM}.
-\]
-
-Cận dưới đúng vì tổng chứa số hạng lớn nhất cùng các hạng không âm khác. Cận trên đúng vì mỗi hạng không vượt quá \(M\).
-
-Nếu có số hạng âm, cận dưới \(M\le S\) có thể sai. Ví dụ \(10+(-100)=-90\), nhỏ hơn số hạng lớn nhất 10.
-
-Khoảng từ \(M\) đến \(nM\) có thể còn rộng. Muốn có cận chặt hơn, ta cần khai thác thêm cấu trúc của dãy thay vì chỉ biết một giá trị lớn nhất.
-
-## 5. Dùng một phần miền để tạo cận dưới tốt
-
-Với các số hạng không âm, bỏ bớt số hạng tạo cận dưới:
-
-\[
-\sum_{i=1}^{n}a_i\ge\sum_{i\in J}a_i
-\]
-
-cho mọi \(J\subseteq\{1,\ldots,n\}\).
-
-Ví dụ tổng bình phương:
-
-\[
-S_n=\sum_{k=1}^{n}k^2.
-\]
-
-Cận trên đơn giản:
-
-\[
-S_n\le n\cdot n^2=n^3.
-\]
-
-Để có cận dưới cùng bậc, chỉ lấy nửa cuối. Có ít nhất \(n/2\) chỉ số thỏa \(k\ge n/2\), nên với \(n\ge2\):
-
-\[
-S_n\ge\frac n2\left(\frac n2\right)^2=\frac{n^3}{8}.
-\]
-
-Vậy:
-
-\[
-\boxed{\frac{n^3}{8}\le S_n\le n^3\quad(n\ge2)}.
-\]
-
-Không cần công thức chính xác vẫn nhận diện được bậc tăng trưởng.
-
-Tổng quát, với số mũ nguyên không âm \(p\) cố định:
-
-\[
-\boxed{\frac{n^{p+1}}{2^{p+1}}
-\le\sum_{k=1}^{n}k^p\le n^{p+1}\quad(n\ge2)}.
-\]
-
-Hằng số của cận dưới phụ thuộc \(p\), nên phát biểu giữ \(p\) cố định khi xét \(n\) tăng.
-
-## 6. Bất đẳng thức tam giác và các tổng có dấu
-
-Với số thực:
-
-\[
-|a+b|\le|a|+|b|.
-\]
-
-Lặp lại cho tổng hữu hạn:
-
-\[
-\boxed{\left|\sum_{i=1}^{n}a_i\right|
-\le\sum_{i=1}^{n}|a_i|}.
-\]
-
-Đây là cách lấy cận trên cho độ lớn của tổng khi các hạng có dấu khác nhau. Nếu \(|a_i|\le M_i\), thì:
-
-\[
-\left|\sum_i a_i\right|\le\sum_iM_i.
-\]
-
-Ví dụ các sai lệch \(\varepsilon_i\) thỏa \(|\varepsilon_i|\le\delta\) thì tổng sai lệch có độ lớn không vượt quá \(n\delta\).
-
-### Cận đúng có thể rất lỏng
-
-Xét:
-
-\[
-A_n=\sum_{k=1}^{n}(-1)^k.
-\]
-
-Bất đẳng thức tam giác cho \(|A_n|\le n\), nhưng ghép từng cặp cho thấy \(A_n\) chỉ bằng 0 hoặc \(-1\). Vì vậy có cận mạnh hơn:
-
-\[
-|A_n|\le1.
-\]
-
-Các giá trị tuyệt đối loại bỏ thông tin triệt tiêu. Đây có thể là lựa chọn thuận tiện cho cận an toàn, nhưng chưa đủ để suy ra tốc độ tăng chính xác.
-
-## 7. Hai số không âm và AM–GM
-
-Với \(x,y\ge0\):
-
-\[
-(\sqrt x-\sqrt y)^2\ge0.
-\]
-
-Khai triển:
-
-\[
-x+y\ge2\sqrt{xy}.
-\]
-
-Do đó:
-
-\[
-\boxed{\frac{x+y}{2}\ge\sqrt{xy}}.
-\]
-
-Đây là bất đẳng thức trung bình cộng–trung bình nhân cho hai số, thường gọi là AM–GM. Dấu bằng xảy ra khi \(x=y\).
-
-Một cách viết hữu ích khác:
-
-\[
-\boxed{xy\le\frac{(x+y)^2}{4}}.
-\]
-
-Nếu biết tổng của hai số không âm, tích của chúng đạt lớn nhất khi chúng bằng nhau.
-
-Với hai số thực bất kỳ \(a,b\), áp dụng bình phương cho trị tuyệt đối cho:
-
-\[
-\boxed{2|ab|\le a^2+b^2}.
-\]
-
-Bất đẳng thức này giúp thay các tích hỗn hợp bởi bình phương để tạo cận dễ cộng hơn.
-
-## 8. Bất đẳng thức Cauchy–Schwarz
-
-Với các số thực \(a_1,\ldots,a_n\), \(b_1,\ldots,b_n\):
-
-\[
-\boxed{
-\left(\sum_{i=1}^{n}a_ib_i\right)^2
-\le
-\left(\sum_{i=1}^{n}a_i^2\right)
-\left(\sum_{i=1}^{n}b_i^2\right).
-}
-\]
-
-### Một chứng minh bằng tổng các bình phương
-
-Đặt:
-
-\[
-A=\sum_i a_ib_i,
-\qquad B=\sum_i b_i^2.
-\]
-
-Nếu \(B=0\), mọi \(b_i=0\), nên hai vế của bất đẳng thức bằng 0.
-
-Nếu \(B>0\), chọn \(t=A/B\). Vì tổng bình phương không âm:
-
-\[
-\sum_i(a_i-tb_i)^2\ge0.
-\]
-
-Khai triển và thay \(t\):
-
-\[
-\sum_i a_i^2-2tA+t^2B
-=\sum_i a_i^2-\frac{A^2}{B}\ge0.
-\]
-
-Nhân với \(B>0\) cho kết quả.
-
-### 8.1. Chặn tổng bằng tổng bình phương
-
-Lấy \(b_i=1\), với \(n\ge1\):
-
-\[
-\boxed{\left(\sum_i a_i\right)^2\le n\sum_i a_i^2}.
-\]
-
-Tương đương:
-
-\[
-\boxed{\sum_i a_i^2\ge\frac{(\sum_i a_i)^2}{n}}.
-\]
-
-Nếu ba số thực có tổng 12, tổng bình phương của chúng ít nhất là \(12^2/3=48\). Cận đạt được khi cả ba bằng 4.
-
-### 8.2. Tổng các nghịch đảo dương
-
-Nếu \(x_i>0\), lấy \(a_i=\sqrt{x_i}\), \(b_i=1/\sqrt{x_i}\). Khi đó \(\sum_i a_ib_i=n\), nên:
-
-\[
-\boxed{\left(\sum_i x_i\right)
-\left(\sum_i\frac1{x_i}\right)\ge n^2}.
-\]
-
-Vì \(\sum_i x_i>0\):
-
-\[
-\boxed{\sum_i\frac1{x_i}\ge\frac{n^2}{\sum_i x_i}}.
-\]
-
-Ví dụ ba số dương có tổng 12 thì tổng nghịch đảo ít nhất là \(9/12=3/4\), đạt tại \(4,4,4\).
-
-Điều kiện dương không chỉ giúp chứng minh; nó còn bảo đảm các căn và nghịch đảo đang dùng có nghĩa theo mô hình thực này.
-
-## 9. Tổng điều hòa: chia thành các khối để thấy logarithm
-
-Đặt:
-
-\[
-H_n=\sum_{k=1}^{n}\frac1k,
-\qquad n\ge1.
-\]
-
-Cận \(1\le H_n\le n\) đúng nhưng quá rộng để nhận ra tăng trưởng. Ta chia chỉ số thành các khối có kích thước tăng gấp đôi.
-
-Đặt:
-
-\[
-m=\lfloor\log_2 n\rfloor,
-\qquad2^m\le n<2^{m+1}.
-\]
-
-Tách số hạng đầu 1. Với mỗi \(j=1,\ldots,m\), xét khối:
-
-\[
-2^{j-1}+1,\ldots,2^j.
-\]
-
-Khối có \(2^{j-1}\) số hạng. Trong khối:
-
-\[
-\frac1{2^j}\le\frac1k\le\frac1{2^{j-1}}.
-\]
-
-Vì thế tổng mỗi khối nằm từ \(1/2\) đến 1.
-
-Sau các khối đầy đủ, phần đuôi từ \(2^m+1\) đến \(n\) có ít hơn \(2^m\) số hạng, mỗi hạng không quá \(1/2^m\), nên tổng đuôi không quá 1.
-
-Kết quả:
-
-\[
-\boxed{1+\frac m2\le H_n\le m+2}.
-\]
-
-Do số khối tăng theo \(\log n\), tổng điều hòa cũng tăng theo bậc logarithm. Đây là một chứng minh chỉ dùng so sánh các hạng và đếm số phần tử trong từng khối.
-
-## 10. Một tổng phân số bị chặn bởi hằng số
-
-Xét:
-
-\[
-Q_n=\sum_{k=1}^{n}\frac1{k^2},
-\qquad n\ge1.
-\]
-
-Với \(k\ge2\):
-
-\[
-\frac1{k^2}\le\frac1{k(k-1)}
-=\frac1{k-1}-\frac1k.
-\]
-
-Cộng các cận:
-
-\[
-\begin{aligned}
-Q_n
-&\le1+\sum_{k=2}^{n}\left(\frac1{k-1}-\frac1k\right)\\
-&=1+1-\frac1n\\
-&=2-\frac1n.
-\end{aligned}
-\]
-
-Vì số hạng đầu bằng 1 và mọi hạng không âm:
-
-\[
-\boxed{1\le Q_n\le2-\frac1n<2}.
-\]
-
-Tổng có ngày càng nhiều số hạng nhưng vẫn bị chặn bởi một hằng số. Không cần biết giá trị giới hạn chính xác để chứng minh cận này.
-
-So sánh với \(H_n\) cho thấy việc mỗi số hạng tiến gần 0 không đủ quyết định tổng tiền tố bị chặn hay tăng không giới hạn. Tốc độ giảm và số lượng hạng ở mỗi thang kích thước đều quan trọng.
-
-## 11. Tổng hình học và số hạng lớn nhất
-
-Với \(q>1\) cố định và \(h\ge0\) nguyên:
-
-\[
-G_h=1+q+\cdots+q^h.
-\]
-
-Cận dưới trực tiếp:
-
-\[
-G_h\ge q^h.
-\]
-
-Từ công thức tổng hình học:
-
-\[
-G_h=\frac{q^{h+1}-1}{q-1}
-\le\frac{q}{q-1}q^h.
-\]
-
-Do đó:
-
-\[
-\boxed{q^h\le G_h\le\frac{q}{q-1}q^h}.
-\]
-
-Tổng chỉ lớn hơn số hạng cuối bởi một hệ số hằng khi \(q\) được giữ cố định. Cận đơn giản \(G_h\le(h+1)q^h\) vẫn đúng nhưng chưa chặt bằng.
-
-Nếu \(q=1\), tổng bằng \(h+1\); không được dùng công thức có mẫu \(q-1\) hoặc kết luận bị chặn bởi một hằng số lần \(q^h\).
-
-Mẫu này xuất hiện khi tổng hợp công việc qua các tầng có kích thước tăng hoặc giảm theo cấp số nhân.
-
-## 12. Từ cận số học đến ký hiệu tăng trưởng
-
-Với các hàm không âm khi \(n\) đủ lớn:
-
-- \(S(n)=O(g(n))\) nghĩa là có hằng số \(C>0\) và \(n_0\) sao cho \(S(n)\le Cg(n)\) với mọi \(n\ge n_0\).
-- \(S(n)=\Omega(g(n))\) nghĩa là có \(c>0,n_0\) sao cho \(S(n)\ge cg(n)\) với mọi \(n\ge n_0\).
-- \(S(n)=\Theta(g(n))\) khi có cả hai cận cùng bậc.
+Chiều bất đẳng thức bị đảo khi nhân hoặc chia với số âm.
 
 Ví dụ:
 
 \[
-\frac{n^3}{8}\le\sum_{k=1}^{n}k^2\le n^3
+2<5\quad\Longrightarrow\quad -2>-5.
 \]
 
-cho:
+Một lỗi thường gặp là nhân hai vế với biểu thức chứa biến mà không xét dấu của biểu thức đó. Trước khi nhân hoặc chia, phải xác định biểu thức dương, âm hay có thể bằng 0.
+
+### 1.4. Lấy nghịch đảo
+
+Nếu \(0<a\leq b\), thì:
+
+\[
+\frac1a\geq\frac1b.
+\]
+
+Trên các số dương, hàm \(1/x\) giảm: số ban đầu càng lớn thì nghịch đảo càng nhỏ.
+
+Ví dụ, với \(k\geq1\):
+
+\[
+\frac1{k+1}\leq\frac1k.
+\]
+
+### 1.5. Bình phương
+
+Nếu \(0\leq a\leq b\), thì:
+
+\[
+a^2\leq b^2.
+\]
+
+Điều kiện không âm rất quan trọng. Nếu cho phép số âm, bình phương không bảo toàn thứ tự trên toàn trục số: chẳng hạn \(-3<-2\) nhưng \(9>4\).
+
+### 1.6. So sánh từng phần tử rồi cộng
+
+Nếu:
+
+\[
+a_k\leq b_k\qquad (1\leq k\leq n),
+\]
+
+thì:
+
+\[
+\sum_{k=1}^{n}a_k\leq
+\sum_{k=1}^{n}b_k.
+\]
+
+Đây là nguyên tắc so sánh tổng quan trọng nhất: chỉ cần chặn từng số hạng theo cùng một chiều rồi cộng lại.
+
+Nếu \(0\leq a_k\leq b_k\), tổng của các số hạng không âm cũng thỏa:
+
+\[
+0\leq\sum_{k=1}^{n}a_k
+\leq\sum_{k=1}^{n}b_k.
+\]
+
+## 2. Bất đẳng thức tam giác và so sánh trị tuyệt đối
+
+### 2.1. Trị tuyệt đối
+
+Với số thực \(x\):
+
+\[
+|x|=
+\begin{cases}
+x,&x\geq0,\\
+-x,&x<0.
+\end{cases}
+\]
+
+Trị tuyệt đối biểu diễn khoảng cách từ \(x\) đến 0. Một số tính chất cơ bản:
+
+\[
+|x|\geq0,\qquad |-x|=|x|,\qquad |xy|=|x||y|.
+\]
+
+### 2.2. Bất đẳng thức tam giác
+
+Với hai số thực hoặc hai số phức \(a,b\):
+
+\[
+\boxed{|a+b|\leq|a|+|b|.}
+\]
+
+Áp dụng lặp lại cho \(n\) số:
+
+\[
+\left|\sum_{k=1}^{n}a_k\right|
+\leq\sum_{k=1}^{n}|a_k|.
+\]
+
+Vì:
+
+\[
+-|a_k|\leq a_k\leq|a_k|,
+\]
+
+nên tổng cũng thỏa:
+
+\[
+-\sum_{k=1}^{n}|a_k|
+\leq\sum_{k=1}^{n}a_k
+\leq\sum_{k=1}^{n}|a_k|.
+\]
+
+### 2.3. Ứng dụng khi các số hạng có dấu
+
+Nếu tổng có cả số hạng dương và âm, không thể chỉ cộng các cận trên của từng số hạng dương mà bỏ qua số hạng âm. Bất đẳng thức tam giác cho một cận trên an toàn:
+
+\[
+\left|a_1+a_2+\cdots+a_n\right|
+\leq |a_1|+|a_2|+\cdots+|a_n|.
+\]
+
+Cận này đôi khi chưa chặt, vì nó bỏ qua khả năng triệt tiêu giữa các số hạng trái dấu. Tuy nhiên, nó luôn hữu ích khi cần một cận đơn giản.
+
+## 3. Bất đẳng thức trung bình cộng – trung bình nhân
+
+### 3.1. Phát biểu
+
+Với \(n\) số thực không âm \(x_1,\ldots,x_n\):
+
+\[
+\boxed{
+\frac{x_1+x_2+\cdots+x_n}{n}
+\geq
+\sqrt[n]{x_1x_2\cdots x_n}.
+}
+\]
+
+Đây là bất đẳng thức **trung bình cộng – trung bình nhân** (AM–GM).
+
+Viết tương đương:
+
+\[
+\sum_{k=1}^{n}x_k
+\geq n\sqrt[n]{\prod_{k=1}^{n}x_k}.
+\]
+
+Dấu bằng xảy ra khi và chỉ khi các số \(x_1,\ldots,x_n\) bằng nhau.
+
+### 3.2. Trường hợp hai số
+
+Với \(a,b\geq0\):
+
+\[
+\frac{a+b}{2}\geq\sqrt{ab}.
+\]
+
+Bình phương hai vế không âm, ta được:
+
+\[
+\frac{(a+b)^2}{4}\geq ab
+\]
+
+hay:
+
+\[
+(a-b)^2\geq0.
+\]
+
+Đẳng thức xảy ra khi \(a=b\).
+
+### 3.3. Dùng AM–GM để chặn tổng
+
+Giả sử \(x_1,\ldots,x_n>0\) và tích của chúng đã biết:
+
+\[
+\prod_{k=1}^{n}x_k=P.
+\]
+
+AM–GM cho:
+
+\[
+\sum_{k=1}^{n}x_k\geq nP^{1/n}.
+\]
+
+Đây là cận dưới của tổng. Ví dụ, nếu \(x_1x_2x_3x_4=16\), thì:
+
+\[
+x_1+x_2+x_3+x_4
+\geq4\sqrt[4]{16}=8.
+\]
+
+### 3.4. Ứng dụng để chặn biểu thức dạng \(x+n/x\)
+
+Với \(x>0\) và \(n>0\):
+
+\[
+x+\frac{n}{x}
+\geq2\sqrt{x\cdot\frac{n}{x}}
+=2\sqrt n.
+\]
+
+AM–GM giúp tìm cận dưới mà không cần giải bài toán tối ưu bằng đạo hàm.
+
+## 4. Bất đẳng thức Cauchy–Schwarz
+
+### 4.1. Phát biểu
+
+Với hai dãy số thực \(a_1,\ldots,a_n\) và \(b_1,\ldots,b_n\):
+
+\[
+\boxed{
+\left(\sum_{k=1}^{n}a_kb_k\right)^2
+\leq
+\left(\sum_{k=1}^{n}a_k^2\right)
+\left(\sum_{k=1}^{n}b_k^2\right).
+}
+\]
+
+Đây là bất đẳng thức **Cauchy–Schwarz**.
+
+Một trường hợp đặc biệt, chọn \(b_k=1\):
+
+\[
+\boxed{
+\left(\sum_{k=1}^{n}a_k\right)^2
+\leq n\sum_{k=1}^{n}a_k^2.
+}
+\]
+
+Do đó:
+
+\[
+\left|\sum_{k=1}^{n}a_k\right|
+\leq\sqrt{n\sum_{k=1}^{n}a_k^2}.
+\]
+
+### 4.2. Ví dụ
+
+Cho \(a_1,\ldots,a_n\) là các số thực. Nếu:
+
+\[
+\sum_{k=1}^{n}a_k^2\leq M,
+\]
+
+thì:
+
+\[
+\left|\sum_{k=1}^{n}a_k\right|
+\leq\sqrt{nM}.
+\]
+
+Ta đã chuyển một cận về tổng bình phương thành cận về trị tuyệt đối của tổng.
+
+### 4.3. Dấu bằng
+
+Dấu bằng trong Cauchy–Schwarz xảy ra khi hai vector \((a_1,\ldots,a_n)\) và \((b_1,\ldots,b_n)\) phụ thuộc tuyến tính, tức một vector là bội của vector kia (bao gồm trường hợp vector không).
+
+Trong trường hợp đặc biệt \(b_k=1\), dấu bằng xảy ra khi mọi \(a_k\) bằng nhau.
+
+### 4.4. Khi nào dùng?
+
+Cauchy–Schwarz hữu ích khi:
+
+- Cần chặn tổng của tích hai dãy.
+- Biết tổng bình phương nhưng cần chặn tổng thường.
+- Phân tích sai số hoặc tổng các thành phần.
+- Chuyển một biểu thức nhiều biến thành tích của hai đại lượng dễ đánh giá.
+
+## 5. Bất đẳng thức Bernoulli và logarit
+
+### 5.1. Bất đẳng thức Bernoulli
+
+Với số nguyên \(n\geq0\) và số thực \(x\geq-1\):
+
+\[
+\boxed{(1+x)^n\geq1+nx.}
+\]
+
+Ví dụ, với \(x\geq0\):
+
+\[
+(1+x)^n\geq1+nx.
+\]
+
+Bất đẳng thức này thường được dùng để chặn lũy thừa hoặc chứng minh một dãy tăng.
+
+### 5.2. Hai cận logarit cơ bản
+
+Với \(x>-1\):
+
+\[
+\boxed{\ln(1+x)\leq x.}
+\]
+
+Với \(x\geq0\), ta còn có:
+
+\[
+\boxed{\frac{x}{1+x}\leq\ln(1+x)\leq x.}
+\]
+
+Các cận này cho phép thay logarit bằng biểu thức hữu tỉ đơn giản hơn khi cần đánh giá tổng.
+
+Thay \(x=1/k\), với \(k\geq1\):
+
+\[
+\frac{1}{k+1}
+\leq\ln\left(1+\frac1k\right)
+\leq\frac1k.
+\]
+
+Đây là một bước then chốt để đánh giá tổng điều hòa.
+
+### 5.3. Cận cho hàm mũ
+
+Với mọi số thực \(x\):
+
+\[
+1+x\leq e^x.
+\]
+
+Đặc biệt, với \(x\geq0\), lũy thừa \((1+x)^n\) có thể được chặn trên bởi \(e^{nx}\):
+
+\[
+(1+x)^n\leq e^{nx}.
+\]
+
+Kết hợp với Bernoulli:
+
+\[
+1+nx\leq(1+x)^n\leq e^{nx}
+\qquad(x\geq0).
+\]
+
+Các cận này hữu ích khi phân tích tích nhiều thừa số gần 1 hoặc xác suất và tăng trưởng theo từng bước.
+
+## 6. Tổng cấp số cộng
+
+### 6.1. Tổng các số tự nhiên đầu tiên
+
+Tổng:
+
+\[
+S_n=1+2+\cdots+n
+\]
+
+có công thức:
+
+\[
+\boxed{S_n=\frac{n(n+1)}2.}
+\]
+
+Một cách chứng minh là ghép số đầu và số cuối:
+
+\[
+1+n=2+(n-1)=\cdots=n+1.
+\]
+
+Có \(n\) số hạng; ghép theo cặp cho tổng \(n(n+1)\), rồi chia đôi vì mỗi số hạng được tính hai lần.
+
+### 6.2. Tổng một cấp số cộng bất kỳ
+
+Với cấp số cộng có số hạng đầu \(a\), công sai \(d\), và \(n\) số hạng:
+
+\[
+a+(a+d)+\cdots+(a+(n-1)d)
+=\frac{n}{2}\left(2a+(n-1)d\right).
+\]
+
+### 6.3. Cận tăng trưởng
+
+Với \(n\geq1\):
+
+\[
+\frac{n^2}{2}
+\leq\frac{n(n+1)}2
+\leq n^2.
+\]
+
+Vì vậy:
+
+\[
+\sum_{k=1}^{n}k=\Theta(n^2).
+\]
+
+Ở đây \(\Theta(n^2)\) nghĩa là tổng bị chặn dưới và trên bởi các hằng số dương nhân với \(n^2\), khi \(n\) đủ lớn.
+
+## 7. Tổng bình phương và tổng lập phương
+
+### 7.1. Tổng bình phương
+
+Ta có:
+
+\[
+\boxed{
+\sum_{k=1}^{n}k^2
+=1^2+2^2+\cdots+n^2
+=\frac{n(n+1)(2n+1)}6.
+}
+\]
+
+Khai triển cho thấy số hạng bậc cao nhất là \(n^3/3\). Do đó:
 
 \[
 \sum_{k=1}^{n}k^2=\Theta(n^3).
 \]
 
-Từ các phần trước:
+### 7.2. Tổng lập phương
+
+Một công thức đẹp là:
 
 \[
-H_n=\Theta(\log n),
+\boxed{
+\sum_{k=1}^{n}k^3
+=\left(\frac{n(n+1)}2\right)^2.
+}
 \]
+
+Vì tổng các số tự nhiên là \(\Theta(n^2)\), bình phương của tổng đó là \(\Theta(n^4)\). Do vậy:
 
 \[
-\sum_{k=1}^{n}\frac1{k^2}=\Theta(1),
+\sum_{k=1}^{n}k^3=\Theta(n^4).
 \]
+
+### 7.3. Tổng lũy thừa tổng quát
+
+Với số thực cố định \(p\geq0\):
 
 \[
-\sum_{k=0}^{h}q^k=\Theta(q^h)\quad(q>1\text{ cố định}).
+\boxed{
+\sum_{k=1}^{n}k^p=\Theta(n^{p+1}).
+}
 \]
 
-Một cận trên đơn lẻ chỉ chứng minh \(O\), không chứng minh \(\Theta\). Chẳng hạn \(H_n\le n\) cho \(H_n=O(n)\), nhưng cận bậc tuyến tính đó không mô tả chặt sự tăng thực của tổng.
+Kết quả này có thể chứng minh bằng cách so sánh với tích phân của hàm tăng \(x^p\). Ta sẽ dùng phương pháp tích phân ở phần sau.
 
-Nếu tổng có thể âm, cần xác định đang xét giá trị có dấu hay độ lớn. Trong phân tích số lần thực hiện công việc, các đại lượng đếm vốn không âm.
+## 8. Tổng cấp số nhân
 
-## 13. Ứng dụng: tổng số lần duyệt các bội
+### 8.1. Công thức tổng hữu hạn
 
-Xét mã giả với \(n\ge1\):
-
-```text
-for i from 1 to n:
-    j = i
-    while j <= n:
-        perform one operation
-        j = j + i
-```
-
-Với \(i\) cố định, các giá trị \(j\) là:
+Với \(r\ne1\):
 
 \[
-i,2i,3i,\ldots,\left\lfloor\frac ni\right\rfloor i.
+\boxed{
+\sum_{k=0}^{n}r^k
+=1+r+r^2+\cdots+r^n
+=\frac{r^{n+1}-1}{r-1}.
+}
 \]
 
-Số lần chạy là \(\lfloor n/i\rfloor\), nên:
+Nếu \(r=1\), tổng có \(n+1\) số hạng bằng 1, nên tổng là \(n+1\).
+
+### 8.2. Trường hợp \(0\leq r<1\)
+
+Với \(0\leq r<1\):
 
 \[
-T(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor.
+1+r+\cdots+r^n
+\leq\frac{1}{1-r}.
 \]
 
-Cận trên:
+Khi \(n\rightarrow\infty\), tổng tiến đến:
 
 \[
-T(n)\le\sum_{i=1}^{n}\frac ni=nH_n.
+\boxed{\sum_{k=0}^{\infty}r^k=\frac1{1-r}.}
 \]
 
-Để có cận dưới đơn giản, dùng:
+Đây là ví dụ về một tổng vô hạn có giá trị hữu hạn.
+
+### 8.3. Trường hợp \(r>1\)
+
+Với \(r>1\), tổng tăng cùng cấp với số hạng lớn nhất:
 
 \[
-\lfloor x\rfloor\ge\frac x2\quad(x\ge1).
+\sum_{k=0}^{n}r^k=\Theta(r^n).
 \]
 
-Thật vậy, khi \(1\le x<2\), phần nguyên là 1; khi \(x\ge2\), có \(\lfloor x\rfloor\ge x-1\ge x/2\).
-
-Vì \(n/i\ge1\):
+Vì:
 
 \[
-T(n)\ge\frac n2H_n.
+r^n\leq\sum_{k=0}^{n}r^k
+\leq\frac{r^{n+1}}{r-1}.
 \]
 
-Vậy:
+Đối với phân tích thuật toán, một vòng lặp có số lần lặp tăng theo lũy thừa thường tạo ra chi phí tăng theo cấp số nhân.
+
+## 9. Tổng điều hòa
+
+### 9.1. Định nghĩa
+
+Tổng điều hòa thứ \(n\) là:
 
 \[
-\boxed{\frac n2H_n\le T(n)\le nH_n},
+\boxed{
+H_n=\sum_{k=1}^{n}\frac1k
+=1+\frac12+\frac13+\cdots+\frac1n.
+}
 \]
 
-suy ra:
+Tổng này tăng chậm hơn mọi lũy thừa dương của \(n\), nhưng vẫn không bị chặn khi \(n\) tiến tới vô hạn.
+
+### 9.2. Cận dưới bằng logarit
+
+Từ:
 
 \[
-\boxed{T(n)=\Theta(n\log n)}.
+\ln\left(1+\frac1k\right)\leq\frac1k,
 \]
 
-Không cần tính chính xác tổng các phần nguyên. Chỉ cần đặt nó giữa hai bội hằng của một tổng đã biết bậc tăng trưởng.
-
-Đánh giá này giả sử công việc bên trong có chi phí hằng số. Khi hiện thực bằng kiểu số nguyên cố định, phép tăng chỉ số và điều kiện dừng còn phải giữ đúng miền giá trị của chương trình.
-
-## 14. Cận bằng tích phân khi đã có kiến thức giải tích
-
-Một công cụ bổ sung là so sánh diện tích với các hình chữ nhật. Nếu \(f\) không âm, giảm trên miền thích hợp, thì:
+cộng từ \(k=1\) đến \(n\):
 
 \[
-\boxed{\int_1^{n+1}f(x)\,dx
-\le\sum_{k=1}^{n}f(k)
-\le f(1)+\int_1^n f(x)\,dx}.
+\sum_{k=1}^{n}\ln\left(1+\frac1k\right)
+\leq H_n.
 \]
 
-Lý do: trên mỗi đoạn đơn vị, giá trị hàm giảm bị chặn giữa hai giá trị tại đầu mút. Cộng các cận diện tích tạo hai bất đẳng thức.
-
-Với \(f(x)=1/x\):
+Các logarit ở vế trái triệt tiêu theo tính chất logarit:
 
 \[
-\boxed{\ln(n+1)\le H_n\le1+\ln n}.
+\ln2+\ln\frac32+\cdots+\ln\frac{n+1}{n}
+=\ln(n+1).
 \]
 
-Các cận này sắc hơn cách chia khối về hệ số, nhưng kết luận bậc logarithm đã có thể chứng minh hoàn toàn bằng khối chỉ số ở phần 9.
+Suy ra:
 
-Trước khi dùng phép so sánh tích phân, cần xác định hàm đơn điệu theo chiều nào và các đoạn đơn vị đang dùng. Vẽ nhầm vị trí hình chữ nhật có thể đảo cận trên với cận dưới.
+\[
+\boxed{\ln(n+1)\leq H_n.}
+\]
 
-## 15. Lựa chọn một chiến lược đánh giá cận
+### 9.3. Cận trên bằng logarit
 
-Một quy trình thường hiệu quả:
+Với \(k\geq2\):
 
-1. Kiểm tra dấu của các số hạng và các tham số.
-2. Xác định cần cận trên, cận dưới hay hai cận cùng bậc.
-3. Thử so sánh từng số hạng với một biểu thức dễ cộng.
-4. Nếu một cận chung quá lỏng, chia miền thành các khối có kích thước phù hợp.
-5. Với cận dưới của tổng không âm, chọn một phần miền có nhiều hạng đủ lớn.
-6. Với tổng có dấu, kiểm tra triệt tiêu trước khi thay bằng tổng trị tuyệt đối.
-7. Với tích hoặc bình phương của tổng, cân nhắc AM–GM hoặc Cauchy–Schwarz.
-8. Kiểm tra các hằng số có phụ thuộc tham số đang tăng hay không.
+\[
+\frac1k\leq\int_{k-1}^{k}\frac1x\,dx.
+\]
 
-Không phải bài nào cũng cần công thức đóng. Một chứng minh bằng hai cận thường ngắn hơn và trực tiếp hơn khi câu hỏi chỉ yêu cầu bậc tăng trưởng.
+Cộng từ \(k=2\) đến \(n\):
+
+\[
+\sum_{k=2}^{n}\frac1k
+\leq\int_1^n\frac1x\,dx
+=\ln n.
+\]
+
+Do đó:
+
+\[
+\boxed{H_n\leq1+\ln n.}
+\]
+
+Kết hợp hai cận:
+
+\[
+\boxed{\ln(n+1)\leq H_n\leq1+\ln n.}
+\]
+
+Vì vậy:
+
+\[
+H_n=\Theta(\log n).
+\]
+
+### 9.4. Ý nghĩa trong thuật toán
+
+Tổng điều hòa thường xuất hiện khi vòng lặp trong chạy khoảng \(n/i\) lần ở vòng ngoài thứ \(i\):
+
+\[
+\sum_{i=1}^{n}\frac{n}{i}
+=nH_n
+=\Theta(n\log n).
+\]
+
+Đây là một nguồn phổ biến của độ phức tạp \(O(n\log n)\).
+
+## 10. Đánh giá tổng bằng tích phân
+
+### 10.1. Nguyên tắc so sánh
+
+Cho \(f(x)\geq0\) là hàm giảm trên \([1,\infty)\). Với mỗi số nguyên \(k\geq1\), trên đoạn \([k,k+1]\):
+
+\[
+f(k+1)\leq f(x)\leq f(k).
+\]
+
+Lấy tích phân và cộng các đoạn, ta thu được:
+
+\[
+\boxed{
+\int_1^{n+1}f(x)\,dx
+\leq\sum_{k=1}^{n}f(k)
+\leq f(1)+\int_1^nf(x)\,dx.
+}
+\]
+
+Đây là tiêu chuẩn tích phân cho cận tổng của hàm giảm không âm.
+
+### 10.2. Ví dụ với tổng điều hòa
+
+Chọn \(f(x)=1/x\), là hàm dương và giảm trên \([1,\infty)\). Ta nhận được:
+
+\[
+\int_1^{n+1}\frac1x\,dx
+\leq H_n
+\leq1+\int_1^n\frac1x\,dx.
+\]
+
+Do đó:
+
+\[
+\ln(n+1)\leq H_n\leq1+\ln n.
+\]
+
+### 10.3. Tổng nghịch đảo bình phương
+
+Chọn \(f(x)=1/x^2\):
+
+\[
+\sum_{k=1}^{n}\frac1{k^2}
+\leq1+\int_1^n\frac1{x^2}\,dx.
+\]
+
+Với \(n\geq1\):
+
+\[
+\int_1^n\frac1{x^2}\,dx
+=1-\frac1n<1.
+\]
+
+Suy ra:
+
+\[
+\sum_{k=1}^{n}\frac1{k^2}<2.
+\]
+
+Như vậy tổng nghịch đảo bình phương bị chặn trên bởi một hằng số độc lập với \(n\). Tổng vô hạn \(\sum_{k=1}^{\infty}1/k^2\) hội tụ; việc chứng minh giá trị chính xác của nó không cần thiết để có cận trên này.
+
+### 10.4. Tổng lũy thừa bằng tích phân
+
+Trường hợp \(p=0\), tổng bằng \(n\), nên kết quả đúng. Với \(p>0\), hàm \(f(x)=x^p\) không giảm trên \([0,\infty)\). Trên đoạn \([k-1,k]\), ta có \(x^p\leq k^p\), nên:
+
+\[
+\int_0^n x^p\,dx
+\leq\sum_{k=1}^{n}k^p.
+\]
+
+Mặt khác, trên \([k,k+1]\), \(x^p\geq k^p\), nên:
+
+\[
+\sum_{k=1}^{n}k^p
+\leq\int_1^{n+1}x^p\,dx.
+\]
+
+Tính tích phân:
+
+\[
+\frac{n^{p+1}}{p+1}
+\leq\sum_{k=1}^{n}k^p
+\leq\frac{(n+1)^{p+1}-1}{p+1}.
+\]
+
+Hai cận đều có cấp \(n^{p+1}\), vì vậy:
+
+\[
+\sum_{k=1}^{n}k^p=\Theta(n^{p+1}).
+\]
+
+## 11. Tổng dạng telescoping
+
+### 11.1. Ý tưởng triệt tiêu
+
+Một tổng có dạng:
+
+\[
+\sum_{k=1}^{n}(a_k-a_{k+1})
+\]
+
+được gọi là tổng telescoping nếu các số hạng ở giữa triệt tiêu khi khai triển:
+
+\[
+(a_1-a_2)+(a_2-a_3)+\cdots+(a_n-a_{n+1})
+=a_1-a_{n+1}.
+\]
+
+Do đó:
+
+\[
+\boxed{
+\sum_{k=1}^{n}(a_k-a_{k+1})
+=a_1-a_{n+1}.
+}
+\]
+
+### 11.2. Ví dụ phân tích phân thức
+
+Ta có:
+
+\[
+\frac1{k(k+1)}
+=\frac1k-\frac1{k+1}.
+\]
+
+Vì vậy:
+
+\[
+\begin{aligned}
+\sum_{k=1}^{n}\frac1{k(k+1)}
+&=\sum_{k=1}^{n}\left(\frac1k-\frac1{k+1}\right)\\
+&=1-\frac1{n+1}\\
+&=\frac{n}{n+1}.
+\end{aligned}
+\]
+
+Suy ra tổng luôn nhỏ hơn 1 và tiến đến 1 khi \(n\) tăng vô hạn.
+
+### 11.3. Khi nào tìm dạng telescoping?
+
+Nếu số hạng có mẫu là tích của hai biểu thức liên tiếp, hoặc có dạng hiệu giữa hai phân thức gần giống nhau, hãy thử phân tích thành:
+
+\[
+a_k-a_{k+1}.
+\]
+
+Phương pháp này thường cho công thức chính xác, chặt hơn việc chặn từng số hạng riêng lẻ.
+
+## 12. So sánh tổng theo số hạng
+
+### 12.1. Cận trên đơn giản
+
+Nếu \(0\leq a_k\leq M\) với mọi \(1\leq k\leq n\), thì:
+
+\[
+0\leq\sum_{k=1}^{n}a_k\leq nM.
+\]
+
+Nếu \(a_k\leq M_k\), ta có:
+
+\[
+\sum_{k=1}^{n}a_k\leq\sum_{k=1}^{n}M_k.
+\]
+
+Đây là cách chặn trực tiếp khi mỗi số hạng có một cận dễ tính.
+
+### 12.2. Chia miền tổng thành các đoạn
+
+Đôi khi một cận đơn lẻ không phù hợp cho mọi chỉ số. Ta có thể chia tổng:
+
+\[
+\sum_{k=1}^{n}a_k
+=\sum_{k=1}^{m}a_k+\sum_{k=m+1}^{n}a_k
+\]
+
+và dùng hai cận khác nhau trên hai đoạn.
+
+Ví dụ, nếu \(a_k\leq1\) với mọi \(k\), nhưng \(a_k\leq1/k\) khi \(k\geq m\), thì:
+
+\[
+\sum_{k=1}^{n}a_k
+\leq m+\sum_{k=m+1}^{n}\frac1k.
+\]
+
+Việc chia đoạn hữu ích khi số hạng thay đổi hành vi theo ngưỡng.
+
+### 12.3. Tách số hạng lớn nhất
+
+Với các số không âm:
+
+\[
+\sum_{k=1}^{n}a_k
+\leq n\max_{1\leq k\leq n}a_k.
+\]
+
+Đôi khi có thể dùng cận chặt hơn bằng cách tách số hạng lớn nhất hoặc một số ít số hạng đầu:
+
+\[
+\sum_{k=1}^{n}a_k
+=a_1+\sum_{k=2}^{n}a_k.
+\]
+
+Các số hạng đầu có thể lớn, trong khi phần đuôi có thể giảm nhanh và dễ chặn bằng tích phân hoặc cấp số nhân.
+
+## 13. Tổng trong phân tích thuật toán
+
+### 13.1. Vòng lặp lồng nhau tuyến tính
+
+Xét:
+
+    count = 0
+    for i in range(1, n + 1):
+        for j in range(1, i + 1):
+            count += 1
+
+Vòng ngoài chạy \(n\) lần. Ở vòng ngoài thứ \(i\), vòng trong chạy \(i\) lần. Tổng số lần thực hiện thân vòng trong là:
+
+\[
+T(n)=\sum_{i=1}^{n}i
+=\frac{n(n+1)}2
+=\Theta(n^2).
+\]
+
+Không nên chỉ nhân số lần lặp tối đa của hai vòng là \(n\cdot n\) rồi kết luận chính xác; cách đếm theo tổng cho biết số lần thực tế và cấp tăng trưởng.
+
+### 13.2. Vòng lặp có số lần lặp giảm theo chỉ số
+
+Xét:
+
+    count = 0
+    for i in range(1, n + 1):
+        for j in range(1, n // i + 1):
+            count += 1
+
+Vòng trong chạy \(\lfloor n/i\rfloor\) lần ở vòng ngoài thứ \(i\). Vì:
+
+\[
+\frac ni-1
+\leq\left\lfloor\frac ni\right\rfloor
+\leq\frac ni,
+\]
+
+nên:
+
+\[
+nH_n-n
+\leq T(n)
+\leq nH_n.
+\]
+
+Với \(H_n=\Theta(\log n)\), suy ra:
+
+\[
+T(n)=\Theta(n\log n).
+\]
+
+### 13.3. Vòng lặp nhân đôi
+
+Xét:
+
+    i = 1
+    while i <= n:
+        process(i)
+        i *= 2
+
+Sau \(k\) lần cập nhật, \(i=2^k\). Vòng lặp dừng khi:
+
+\[
+2^k>n.
+\]
+
+Suy ra:
+
+\[
+k>\log_2 n.
+\]
+
+Số lần lặp là \(\lfloor\log_2 n\rfloor+1\) với \(n\geq1\), nên:
+
+\[
+T(n)=\Theta(\log n).
+\]
+
+### 13.4. Tổng hình học trong thuật toán chia để trị
+
+Nếu mỗi mức của một quá trình có chi phí giảm một nửa:
+
+\[
+n+\frac n2+\frac n4+\cdots+1,
+\]
+
+thì đây là tổng cấp số nhân với công bội \(1/2\), nên:
+
+\[
+n+\frac n2+\frac n4+\cdots+1<2n.
+\]
+
+Tổng chi phí của tất cả các mức là \(O(n)\), mặc dù có nhiều mức.
+
+### 13.5. Tổng điều hòa trong các vòng lặp theo ước
+
+Một mẫu thường gặp là:
+
+    for i in range(1, n + 1):
+        for j in range(i, n + 1, i):
+            process(j)
+
+Ở vòng ngoài thứ \(i\), vòng trong xử lý các bội của \(i\) không vượt quá \(n\), có \(\lfloor n/i\rfloor\) phần tử. Tổng số lần xử lý:
+
+\[
+T(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor
+=\Theta(n\log n).
+\]
+
+Đây là một ví dụ cho thấy phân tích một thuật toán có thể cần kết hợp cận của số nguyên lấy phần nguyên với tổng điều hòa.
+
+## 14. Chọn cận phù hợp
+
+Khi cần đánh giá một tổng, hãy cân nhắc các công cụ theo đặc điểm của số hạng:
+
+| Dạng tổng hoặc số hạng | Công cụ thường phù hợp | Cận hoặc kết quả điển hình |
+|---|---|---|
+| \(1+2+\cdots+n\) | Công thức cấp số cộng | \(\Theta(n^2)\) |
+| \(1^2+2^2+\cdots+n^2\) | Công thức tổng bình phương | \(\Theta(n^3)\) |
+| \(r^0+r^1+\cdots+r^n\) | Cấp số nhân | \(O(1)\) nếu \(0\leq r<1\); \(\Theta(r^n)\) nếu \(r>1\) cố định |
+| \(\sum 1/k\) | So sánh tích phân hoặc logarit | \(\Theta(\log n)\) |
+| \(\sum 1/k^p,\;p>1\) | So sánh tích phân | Bị chặn trên bởi hằng số |
+| \(\sum k^p,\;p\geq0\) | So sánh tích phân | \(\Theta(n^{p+1})\) |
+| \(\sum(a_k-a_{k+1})\) | Telescoping | Chỉ còn hai số hạng biên |
+| Tổng có số hạng trái dấu | Bất đẳng thức tam giác | \(\left|\sum a_k\right|\leq\sum|a_k|\) |
+| Tổng tích của hai dãy | Cauchy–Schwarz | Chặn bằng tích hai chuẩn bình phương |
+
+Một cận tốt phải vừa đúng vừa đủ hữu ích. Cận quá lỏng vẫn có thể chứng minh được một giới hạn, nhưng có thể không đủ để xác định cấp tăng trưởng.
+
+## 15. Quy trình đánh giá cận của tổng
+
+Có thể giải một bài toán tổng theo trình tự:
+
+1. **Xác định miền chỉ số:** tổng bắt đầu từ đâu, kết thúc ở đâu, có bỏ qua chỉ số nào không.
+2. **Kiểm tra dấu:** các số hạng không âm hay có cả số âm; điều này quyết định có thể so sánh trực tiếp hay cần trị tuyệt đối.
+3. **Tìm cấu trúc:** cấp số cộng, cấp số nhân, tổng lũy thừa, điều hòa, telescoping hay tổng có dạng khác.
+4. **Chọn công cụ:** dùng công thức, so sánh từng số hạng, AM–GM, Cauchy–Schwarz, logarit hoặc tích phân.
+5. **Tách đoạn nếu cần:** xử lý riêng các số hạng đầu và phần đuôi, hoặc chia tại một ngưỡng.
+6. **Cộng các cận:** giữ đúng chiều bất đẳng thức và điều kiện áp dụng.
+7. **Rút gọn cấp tăng trưởng:** bỏ các hằng số và số hạng bậc thấp khi mục tiêu là \(\Theta\), \(O\) hoặc \(\Omega\).
+8. **Kiểm tra cận:** thử với các giá trị nhỏ và kiểm tra dấu bằng hoặc điều kiện biên để phát hiện lỗi chỉ số.
+
+Khi chứng minh \(T(n)=\Theta(g(n))\), phải có cả cận trên và cận dưới:
+
+\[
+c_1g(n)\leq T(n)\leq c_2g(n)
+\]
+
+với các hằng số \(c_1,c_2>0\) và mọi \(n\) đủ lớn. Chỉ chứng minh một chiều thì mới có \(O\) hoặc \(\Omega\), chưa đủ để kết luận \(\Theta\).
 
 ## 16. Những lỗi thường gặp
 
-| Lỗi | Cách kiểm tra |
-|---|---|
-| Nhân bất đẳng thức với số âm mà giữ chiều | Đảo chiều khi nhân hoặc chia bởi số âm. |
-| Lấy nghịch đảo các số dương mà giữ chiều | Mẫu lớn hơn cho nghịch đảo nhỏ hơn. |
-| Dùng tổng lớn hơn số hạng lớn nhất khi có hạng âm | Giả thiết không âm là cần thiết cho cận đó. |
-| Có cận trên \(O(g)\) rồi kết luận \(\Theta(g)\) | Cần thêm cận dưới cùng bậc. |
-| Dùng số hạng nhỏ nhất làm cận dưới dù quá yếu | Thử lấy nửa cuối hoặc chia khối để thu được nhiều hạng đủ lớn. |
-| Coi \(|\sum a_i|=\sum|a_i|\) trong mọi trường hợp | Chỉ có bất đẳng thức nói chung; dấu khác nhau có thể triệt tiêu. |
-| Từ hai tổng cùng \(\Theta(n^3)\) suy hiệu cũng \(\Theta(n^3)\) | Các hạng đầu có thể bị khử. |
-| Bỏ điều kiện dương trong tổng nghịch đảo | Kiểm tra cả miền xác định và chiều bất đẳng thức. |
-| Coi mọi số mũ hoặc tỉ số là hằng số trong phân tích | Nêu rõ tham số nào cố định, tham số nào tăng. |
-| Cận số học đúng nên mọi mã máy đều thực hiện đúng nó | Kiểu dữ liệu và phép làm tròn hoặc tràn cần phù hợp mô hình. |
+- **Nhân với biểu thức chưa biết dấu:** có thể làm đảo chiều bất đẳng thức.
+- **Lấy nghịch đảo mà không yêu cầu số dương:** quy tắc nghịch đảo cần điều kiện thích hợp.
+- **Bình phương hai vế có số âm:** bình phương không bảo toàn thứ tự trên toàn trục số.
+- **Cộng cận sai chiều:** khi cộng các bất đẳng thức, phải giữ cùng hướng.
+- **Bỏ qua trị tuyệt đối:** tổng có số hạng âm có thể triệt tiêu; nếu cần chặn độ lớn, dùng \(\left|\sum a_k\right|\leq\sum|a_k|\).
+- **Nhầm tổng điều hòa với tổng nghịch đảo bình phương:** \(H_n\) tăng như \(\log n\), còn \(\sum 1/k^2\) bị chặn.
+- **Áp dụng công thức cấp số nhân khi \(r=1\):** trường hợp này phải xử lý riêng.
+- **Quên chỉ số bắt đầu:** tổng từ \(k=0\) có thể khác tổng từ \(k=1\) một số hạng.
+- **Dùng tích phân mà không kiểm tra đơn điệu:** cận tích phân phụ thuộc hàm tăng hay giảm và miền xét.
+- **Kết luận \(\Theta\) từ một cận:** cần cả cận trên lẫn cận dưới.
+- **Dùng cận quá lỏng:** cận \(O(n^2)\) không thay thế được kết luận \(\Theta(n\log n)\) nếu cần cấp chính xác hơn.
 
-## 17. Bài tập tự luyện có hướng dẫn
+## 17. Tự kiểm tra
 
-### Bài 1: Cận chung
+1. Khi nhân hai vế bất đẳng thức với số âm, điều gì xảy ra?
+2. Nếu \(0<a\leq b\), so sánh \(1/a\) và \(1/b\).
+3. Phát biểu bất đẳng thức tam giác cho tổng \(n\) số.
+4. AM–GM cho cận nào của tổng khi biết tích các số không âm?
+5. Viết trường hợp đặc biệt của Cauchy–Schwarz với \(b_k=1\).
+6. Tính \(1+2+\cdots+n\).
+7. Tổng \(1+2+\cdots+n\) thuộc cấp tăng trưởng nào?
+8. Tổng \(1+1/2+\cdots+1/n\) có cận trên và dưới logarit nào?
+9. Vì sao tổng \(\sum_{k=1}^{n}1/k^2\) bị chặn trên độc lập với \(n\)?
+10. Tổng telescoping \(\sum_{k=1}^{n}(a_k-a_{k+1})\) rút gọn thành gì?
+11. Vì sao vòng lặp có số lần lặp trong là \(\lfloor n/i\rfloor\) tạo tổng \(\Theta(n\log n)\)?
+12. Muốn kết luận \(T(n)=\Theta(g(n))\), cần chứng minh những gì?
 
-Có 40 số thực, mỗi số nằm trong đoạn \([-2,5]\). Chặn tổng của chúng.
+**Gợi ý trả lời:**
 
-**Hướng dẫn:** \(-80\le S\le200\). Không cần các số đều dương để cộng các cận từng hạng.
+1. Chiều bất đẳng thức bị đảo.
+2. \(1/a\geq1/b\).
+3. \(\left|\sum_{k=1}^{n}a_k\right|\leq\sum_{k=1}^{n}|a_k|\).
+4. \(\sum x_k\geq n(\prod x_k)^{1/n}\).
+5. \((\sum a_k)^2\leq n\sum a_k^2\).
+6. \(n(n+1)/2\).
+7. \(\Theta(n^2)\).
+8. \(\ln(n+1)\leq H_n\leq1+\ln n\).
+9. So sánh tích phân cho \(\sum 1/k^2<2\).
+10. \(a_1-a_{n+1}\).
+11. Vì tổng nằm giữa \(nH_n-n\) và \(nH_n\), mà \(H_n=\Theta(\log n)\).
+12. Cả cận dưới \(c_1g(n)\leq T(n)\) và cận trên \(T(n)\leq c_2g(n)\) với các hằng số dương khi \(n\) đủ lớn.
 
-### Bài 2: Nửa cuối của tổng
+## 18. Kết nối với các chủ đề tiếp theo
 
-Không dùng công thức đóng, chứng minh \(\sum_{k=1}^{n}k^3=\Theta(n^4)\).
+Bất đẳng thức cho phép thay một biểu thức khó xử lý bằng biểu thức đơn giản hơn nhưng vẫn kiểm soát được cận trên hoặc cận dưới. Khi kết hợp công thức tổng, so sánh từng số hạng, tích phân và phép triệt tiêu telescoping, ta có thể đánh giá nhiều tổng thường xuất hiện trong phân tích thuật toán.
 
-**Hướng dẫn:** Cận trên \(n\cdot n^3=n^4\); nửa cuối cho cận dưới \((n/2)(n/2)^3=n^4/16\) với \(n\ge2\).
-
-### Bài 3: Trị tuyệt đối
-
-Nếu \(|a_i|\le2/i\), \(1\le i\le n\), hãy chặn \(|\sum_i a_i|\).
-
-**Hướng dẫn:** Bất đẳng thức tam giác cho \(|\sum_i a_i|\le2H_n\), nên độ lớn có cận trên \(O(\log n)\). Chưa đủ kết luận độ lớn là \(\Theta(\log n)\), vì các dấu có thể triệt tiêu.
-
-### Bài 4: Cauchy–Schwarz
-
-Bốn số thực có tổng 20. Tổng bình phương của chúng ít nhất bao nhiêu?
-
-**Hướng dẫn:** Ít nhất \(20^2/4=100\), đạt khi cả bốn bằng 5.
-
-### Bài 5: Tổng nghịch đảo
-
-Năm số dương có tổng 25. Chặn dưới tổng các nghịch đảo.
-
-**Hướng dẫn:** Ít nhất \(5^2/25=1\), đạt khi cả năm bằng 5.
-
-### Bài 6: Cận không chặt
-
-Từ \(H_n\le n\), có thể kết luận tổng điều hòa tăng tuyến tính không?
-
-**Hướng dẫn:** Không. Đây chỉ là cận trên; chia khối cho thấy bậc chặt là logarithm.
-
-### Bài 7: Tổng bị chặn
-
-Chứng minh \(\sum_{k=1}^{n}1/k^2<2\) bằng một tổng khử liên tiếp.
-
-**Hướng dẫn:** Với \(k\ge2\), so sánh với \(1/(k-1)-1/k\). Cộng cùng số hạng đầu 1 được cận \(2-1/n<2\).
-
-### Bài 8: Số hạng cuối của tổng hình học
-
-Với \(h\ge0\), chặn \(1+2+\cdots+2^h\) giữa hai bội hằng của \(2^h\).
-
-**Hướng dẫn:** \(2^h\le S\le2\cdot2^h\). Từ đó \(S=\Theta(2^h)\).
-
-### Bài 9: Phần nguyên
-
-Giải thích vì sao \(\sum_{i=1}^{n}\lfloor n/i\rfloor\) có cùng bậc với \(nH_n\).
-
-**Hướng dẫn:** Vì \(n/i\ge1\), mỗi phần nguyên nằm giữa \(n/(2i)\) và \(n/i\). Cộng các cận cho hai bội hằng của \(nH_n\).
-
-### Bài 10: Triệt tiêu
-
-Hai tổng \(A_n=\sum_{k=1}^{n}k^2\), \(B_n=\sum_{k=1}^{n}(k-1)^2\) đều bậc ba. Tính chính xác \(A_n-B_n\).
-
-**Hướng dẫn:** Các bình phương trung gian triệt tiêu, còn \(n^2\). Hiệu có bậc hai, cho thấy không thể trừ các ký hiệu \(\Theta\) như các đa thức cụ thể.
-
-Đánh giá cận của tổng là việc chọn thông tin đủ cho câu hỏi: cận từng hạng, phần miền đủ lớn, cấu trúc khối hay bất đẳng thức toàn cục. Một lời giải chặt chẽ nêu rõ giả thiết về dấu và tham số, rồi chỉ ra từng cận bảo đảm điều gì về giá trị hoặc tốc độ tăng của tổng.
+Hãy chú ý điều kiện của từng bất đẳng thức, đặc biệt là dấu của biến và chiều của phép biến đổi. Trong phân tích độ phức tạp, một cận đúng nhưng quá lỏng có thể che khuất tốc độ tăng thật; mục tiêu là tìm cận đủ chặt để phân biệt tổng tuyến tính, logarit, đa thức và cấp số nhân.

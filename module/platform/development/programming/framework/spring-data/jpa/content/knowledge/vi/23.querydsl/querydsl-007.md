@@ -32,7 +32,7 @@ Pageable pageable = PageRequest.of(
 
 Đây là trang đầu tiên, tối đa 20 phần tử, sắp xếp theo name rồi id. Việc thêm id làm tiêu chí phụ giúp thứ tự xác định khi nhiều khách hàng có cùng tên.
 
-Với Querydsl, Spring Data có thể chuyển Pageable thành giới hạn và sắp xếp cho truy vấn. Nếu trả về Page<T>, framework còn phải cung cấp totalElements và totalPages, nên có thể cần truy vấn đếm riêng.
+Với Querydsl, Spring Data có thể chuyển `Pageable` thành giới hạn và sắp xếp cho truy vấn. Nếu trả về `Page<T>`, framework còn phải cung cấp `totalElements` và `totalPages`, nên có thể cần truy vấn đếm riêng.
 
 ## 2. Dùng QuerydslPredicateExecutor với Pageable
 
@@ -85,9 +85,9 @@ boolean hasNext = page.hasNext();
 
 | Kiểu trả về | Dữ liệu trang | Tổng số chính xác | Count query |
 |---|---|---|---|
-| Page<T> | Có | Có | Có thể cần |
-| Slice<T> | Có | Không | Không cần đếm toàn bộ |
-| List<T> với Pageable | Có giới hạn | Không | Không cần đếm toàn bộ |
+| `Page<T>` | Có | Có | Có thể cần |
+| `Slice<T>` | Có | Không | Không cần đếm toàn bộ |
+| `List<T>` với `Pageable` | Có giới hạn | Không | Không cần đếm toàn bộ |
 
 Page phù hợp khi giao diện cần hiển thị tổng số bản ghi hoặc tổng số trang. Slice phù hợp với nút “Tải thêm” hoặc chuyển trang tiếp theo mà không cần biết tổng số. List với Pageable chỉ trả nội dung giới hạn.
 
@@ -226,7 +226,7 @@ List<Customer> content = queryFactory
 
 pageable.getOffset() trả về long, phù hợp với offset của Querydsl. Pageable dùng chỉ số trang bắt đầu từ 0.
 
-Đây mới là truy vấn nội dung. Nếu muốn trả Page<Customer>, còn phải tính totalElements bằng một count query tương ứng hoặc dùng tiện ích Spring Data để trì hoãn việc đếm.
+Đây mới là truy vấn nội dung. Nếu muốn trả `Page<Customer>`, còn phải tính `totalElements` bằng một count query tương ứng hoặc dùng tiện ích Spring Data để trì hoãn việc đếm.
 
 ## 8. Viết count query riêng
 
@@ -263,7 +263,7 @@ Ví dụ này giả định mỗi Customer xuất hiện một lần trong truy 
 
 ## 9. Dùng PageableExecutionUtils để tránh count không cần thiết
 
-Spring Data cung cấp PageableExecutionUtils.getPage(). Tiện ích này nhận content, Pageable và một Supplier<Long> để chỉ chạy count khi không thể suy ra tổng số từ nội dung trang.
+Spring Data cung cấp `PageableExecutionUtils.getPage()`. Tiện ích này nhận content, `Pageable` và một `Supplier<Long>` để chỉ chạy count khi không thể suy ra tổng số từ nội dung trang.
 
 Ví dụ:
 

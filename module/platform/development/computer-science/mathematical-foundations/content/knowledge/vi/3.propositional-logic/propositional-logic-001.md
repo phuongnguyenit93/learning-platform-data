@@ -1,475 +1,382 @@
 # Mệnh đề, giá trị chân lý và phát biểu không phải mệnh đề
 
-Logic mệnh đề bắt đầu từ những phát biểu có thể được đánh giá là đúng hoặc sai. Trước khi kết hợp điều kiện, lập bảng chân lý hay kiểm tra một lập luận, ta phải biết đơn vị đang sử dụng có thật sự là một **mệnh đề** hay không.
+Logic mệnh đề là nền tảng để diễn đạt điều kiện, kiểm tra tính đúng sai và lập luận về hành vi của chương trình. Trước khi kết hợp các phát biểu bằng những phép nối logic, cần xác định phát biểu nào thực sự là **mệnh đề**, mệnh đề nhận giá trị chân lý nào và những câu nào không thuộc phạm vi mệnh đề.
 
-Trong khoa học máy tính, câu hỏi này xuất hiện khi viết điều kiện kiểm tra dữ liệu, mô tả trạng thái chương trình hoặc phát biểu tính đúng đắn của thuật toán. “Chỉ số i hợp lệ” có ý nghĩa khác với “hãy kiểm tra chỉ số i”; một công thức chứa biến chưa được xác định cũng khác với một khẳng định về trạng thái cụ thể.
+Trong khoa học máy tính, một điều kiện như “người dùng đã đăng nhập”, một khẳng định như “mọi phần tử trong mảng đều không âm” hay một thuộc tính như “chương trình kết thúc với đầu vào đã cho” đều có thể được phân tích bằng tư duy mệnh đề. Ngược lại, câu hỏi, lệnh thực thi, biểu thức còn phụ thuộc biến chưa xác định hoặc phát biểu mơ hồ chưa chắc đã là mệnh đề.
 
-Bài học này mở đầu chương **Logic mệnh đề**. Ta làm việc trong mô hình logic cổ điển hai giá trị: mỗi mệnh đề được diễn giải đầy đủ có đúng một trong hai giá trị chân lý, đúng hoặc sai. Mục tiêu là nhận diện mệnh đề và phân biệt tính đúng/sai với mức độ hiểu biết của người đọc.
+Bài học thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Sau bài học, người học có thể:
+
+- Định nghĩa mệnh đề và giải thích hai giá trị chân lý trong logic cổ điển.
+- Phân biệt mệnh đề đúng, mệnh đề sai và phát biểu chưa xác định được ngữ cảnh.
+- Nhận diện câu hỏi, mệnh lệnh, biểu thức chứa biến tự do và phát biểu mơ hồ không phải mệnh đề.
+- Phân biệt việc một mệnh đề có giá trị chân lý với việc con người đã biết hoặc chứng minh được giá trị đó.
+- Phân loại các phát biểu thường gặp trong đặc tả, kiểm thử và chương trình máy tính.
 
 ## 1. Mệnh đề là gì?
 
-Một **mệnh đề** là một phát biểu khẳng định có giá trị chân lý xác định trong ngữ cảnh đang xét. Trong logic hai giá trị của bài học, nó hoặc đúng hoặc sai.
+**Mệnh đề** là một phát biểu có nội dung xác định và có thể gán đúng một trong hai giá trị chân lý: **đúng** hoặc **sai** theo logic cổ điển.
+
+Một câu thường được xem là mệnh đề khi thỏa mãn các điều kiện sau:
+
+1. Câu đó đưa ra một khẳng định có thể đánh giá đúng hoặc sai.
+2. Nội dung và ngữ cảnh đủ rõ để xác định đang nói về đối tượng, thời điểm và điều kiện nào.
+3. Trong cách diễn giải cổ điển, câu đó nhận một giá trị chân lý duy nhất: đúng hoặc sai.
 
 Ví dụ:
 
-| Phát biểu | Là mệnh đề? | Giá trị chân lý |
+- “2 là số chẵn.” là mệnh đề đúng.
+- “9 là số nguyên tố.” là mệnh đề sai.
+- “Mọi số nguyên đều lớn hơn 0.” là mệnh đề sai, vì tồn tại số nguyên bằng 0 và các số nguyên âm.
+
+Điểm quan trọng là **mệnh đề không bắt buộc phải đúng**. Một phát biểu sai vẫn là mệnh đề, miễn là nó có thể được đánh giá là sai. Nếu chỉ chấp nhận những câu đúng, ta sẽ không thể dùng logic để phát hiện mâu thuẫn, bác bỏ giả thuyết hoặc chứng minh một khẳng định không đúng.
+
+Mệnh đề cũng không nhất thiết phải là một câu trong ngôn ngữ tự nhiên. Ký hiệu toán học như \(2+3=5\), \(n\in\mathbb{N}\) khi \(n\) đã được xác định, hoặc biểu thức logic được diễn giải rõ ràng đều có thể biểu đạt mệnh đề.
+
+## 2. Giá trị chân lý
+
+Trong logic mệnh đề cổ điển, mỗi mệnh đề có một trong hai giá trị:
+
+| Ký hiệu | Tên | Ý nghĩa |
 |---|---|---|
-| 2 + 3 = 5 | Có | Đúng |
-| 2 + 3 = 6 | Có | Sai |
-| 7 là một số nguyên | Có | Đúng |
-| Mọi số nguyên đều dương | Có | Sai |
+| \(T\) hoặc \(1\) | Đúng (True) | Phát biểu phù hợp với sự thật hoặc mô hình đang xét |
+| \(F\) hoặc \(0\) | Sai (False) | Phát biểu không phù hợp với sự thật hoặc mô hình đang xét |
 
-Điểm quan trọng là **mệnh đề không bắt buộc phải đúng**. Câu “2 + 3 = 6” sai nhưng vẫn là mệnh đề vì nó đưa ra một khẳng định rõ ràng và có thể đánh giá là sai.
+Ví dụ, xét hai mệnh đề:
 
-Ngược lại, một câu không phải mệnh đề không được xếp vào nhóm “mệnh đề sai” chỉ vì nó chưa có giá trị đúng/sai. Một câu hỏi hoặc mệnh lệnh có vai trò khác với một khẳng định.
+- \(p\): “5 lớn hơn 3.”
+- \(q\): “5 là số chẵn.”
 
-### 1.1. Câu chữ và nội dung khẳng định
+Khi đó:
 
-Mệnh đề là nội dung được khẳng định, không chỉ là hình thức câu chữ. Cùng một nội dung có thể được diễn đạt bằng lời hoặc ký hiệu:
+\[
+p=T,\qquad q=F.
+\]
 
-```text
-Năm nhỏ hơn tám.
-5 < 8.
-```
+Ta có thể đặt tên cho một mệnh đề bằng chữ cái như \(p\), \(q\), \(r\). Tên ký hiệu giúp lập luận ngắn gọn hơn mà không cần lặp lại câu chữ. Khi dùng ký hiệu, cần xác định rõ mỗi chữ đại diện cho phát biểu nào.
 
-Trong ngữ cảnh số nguyên thông thường, hai cách diễn đạt truyền tải cùng một khẳng định.
+### 2.1. Giá trị chân lý không phụ thuộc vào cảm nhận
 
-Tuy nhiên, hai khẳng định cùng đúng chưa chắc có cùng nội dung. “2 là số chẵn” và “3 là số nguyên” đều đúng, nhưng nói về những tính chất và đối tượng khác nhau. Chỉ biết giá trị chân lý không khôi phục được toàn bộ ý nghĩa của câu.
+Một phát biểu không trở thành đúng chỉ vì nhiều người tin nó, cũng không trở thành sai chỉ vì chưa có ai kiểm tra. Giá trị chân lý phụ thuộc vào nội dung phát biểu và cách diễn giải, không phụ thuộc vào mức độ tự tin của người nói.
 
-### 1.2. Phải xác định phạm vi của mô hình
+Chẳng hạn:
 
-Bài học dùng logic cổ điển hai giá trị để tạo nền tảng cho việc lập luận. Trong những hệ thống khác, người ta có thể thiết kế thêm các giá trị hoặc cách diễn giải riêng cho sự thiếu thông tin. Điều đó không thay đổi quy ước đang dùng ở đây: “chưa biết” là tình trạng kiến thức, không phải giá trị chân lý thứ ba của một mệnh đề cổ điển.
+- “Một tuần có 7 ngày” là mệnh đề đúng theo quy ước lịch thông dụng.
+- “Một tuần có 8 ngày” là mệnh đề sai theo cùng quy ước.
 
-Nhận rõ mô hình giúp ta không trộn các quy tắc của những hệ thống khác nhau khi đọc điều kiện và chứng minh.
+Nếu người học chưa biết một phát biểu đúng hay sai, điều đó chỉ phản ánh giới hạn hiểu biết hiện tại. Nó không tự động tạo ra giá trị thứ ba trong logic cổ điển.
 
-## 2. Giá trị chân lý: đúng và sai
+### 2.2. Chưa biết giá trị không đồng nghĩa không có giá trị
 
-### 2.1. Ký hiệu thường dùng
+Cần phân biệt ba trạng thái:
 
-Hai giá trị chân lý có thể được ghi:
+- **Đã xác định đúng:** có bằng chứng hoặc lập luận xác nhận mệnh đề đúng.
+- **Đã xác định sai:** có bằng chứng hoặc lập luận bác bỏ mệnh đề.
+- **Chưa biết:** hiện chưa đủ thông tin hoặc chưa tìm được cách xác định giá trị.
 
-| Giá trị | Các cách viết thường gặp |
-|---|---|
-| Đúng | True, T, đúng |
-| Sai | False, F, sai |
+“Chưa biết” là trạng thái tri thức của người quan sát. Trong logic cổ điển, một mệnh đề đã được xác định nội dung vẫn là đúng hoặc sai, dù người quan sát chưa biết giá trị nào.
 
-Trong một số ngữ cảnh mã hóa, người viết dùng 1 và 0. Đó là quy ước biểu diễn; không nên mặc nhiên đồng nhất mọi phép toán trên số 0, 1 với phép toán logic nếu chưa định nghĩa.
+Ví dụ, câu “Chương trình P kết thúc khi chạy với đầu vào I” có thể là một mệnh đề nếu chương trình, đầu vào và cách thực thi đã được xác định. Việc ta chưa chạy chương trình hoặc chưa chứng minh được nó kết thúc không làm câu này trở thành câu hỏi hay mệnh lệnh. Nó vẫn là một khẳng định có giá trị chân lý trong mô hình thực thi đã chọn.
 
-Ta thường dùng các chữ `p, q, r` để đặt tên cho mệnh đề:
+## 3. Mệnh đề đơn và ký hiệu hóa phát biểu
 
-```text
-p: 6 là số chẵn.
-q: 6 là số âm.
-```
+Một mệnh đề đơn diễn đạt một khẳng định mà ta đang xem như một đơn vị trong phép phân tích logic. Ta có thể đặt ký hiệu để thuận tiện cho việc tham chiếu.
 
-Trong cách diễn giải này, p đúng còn q sai. Chữ p không tự nó có nghĩa “đúng”; ở ngữ cảnh khác p có thể đặt tên cho một mệnh đề sai.
+Ví dụ, trong một hệ thống xác thực:
 
-### 2.2. Sai vẫn là một giá trị xác định
+- \(p\): “Thông tin đăng nhập hợp lệ.”
+- \(q\): “Tài khoản chưa bị khóa.”
+- \(r\): “Người dùng được cấp quyền truy cập.”
 
-Câu “mọi số nguyên đều dương” là sai vì số 0 là số nguyên nhưng không dương. Đây là một phản ví dụ đủ để bác bỏ khẳng định phổ quát đó.
+Mỗi ký hiệu đại diện cho một phát biểu cụ thể. Trong một tình huống và thời điểm đã xác định, mỗi phát biểu nhận giá trị đúng hoặc sai.
 
-Ta có thể phân biệt ba nhận xét:
+Ký hiệu hóa giúp tách nội dung phát biểu khỏi cách viết tự nhiên. Sau khi có các mệnh đề thành phần, logic mệnh đề có thể kết hợp chúng bằng các phép nối như phủ định, hội, tuyển và kéo theo. Các phép nối này sẽ được nghiên cứu ở những nội dung tiếp theo.
 
-```text
-“2 + 3 = 6” là một mệnh đề.
-Mệnh đề đó có giá trị sai.
-Ta biết nó sai bằng phép tính số học.
-```
-
-Nhận xét thứ nhất nói về loại phát biểu. Nhận xét thứ hai nói về chân lý. Nhận xét thứ ba nói về căn cứ để người đọc biết giá trị ấy. Không nên gộp cả ba thành một câu hỏi duy nhất.
-
-## 3. Chưa biết đúng hay sai không có nghĩa không phải mệnh đề
-
-### 3.1. Phân biệt sự thật với kiến thức của người quan sát
-
-Giả sử một tấm thẻ đã được đặt úp, trên đó ghi đúng một số nguyên. Xét câu:
-
-> Số trên tấm thẻ là số chẵn.
-
-Nếu tấm thẻ và số trên nó đã được xác định, câu này có một giá trị chân lý theo số thật sự được ghi. Người chưa lật thẻ có thể chưa biết giá trị đó.
-
-Việc thiếu thông tin của người quan sát không làm câu mất tính mệnh đề. Ngược lại, khi lật thẻ, kiến thức của người quan sát thay đổi; số trên thẻ không nhất thiết thay đổi.
-
-### 3.2. Phân loại mệnh đề không đòi hỏi giải xong nó
-
-Một phát biểu toán học có thể khó chứng minh hoặc khó bác bỏ. Độ khó không tự làm nó thành câu không phải mệnh đề. Điều cần xác định trước là phát biểu có ý nghĩa rõ, miền rõ và một khẳng định đúng/sai theo cách diễn giải đang dùng hay không.
-
-Trong thực hành, nên ghi riêng:
-
-```text
-Loại: mệnh đề.
-Giá trị: chưa được xác định trong phần làm việc hiện tại.
-Cần thêm: dữ liệu, phép tính hoặc lập luận.
-```
-
-Cách ghi này trung thực hơn việc tự gán sai cho mọi điều chưa được kiểm chứng.
-
-### 3.3. “Không có bằng chứng đúng” khác “có bằng chứng sai”
-
-Nếu chưa kiểm tra một dãy đã sắp xếp hay chưa, ta chưa có căn cứ để kết luận nó đã sắp xếp. Nhưng cũng chưa có căn cứ để kết luận nó chưa sắp xếp.
-
-Một trạng thái kiểm tra chưa hoàn tất không đồng nhất với kết quả kiểm tra sai. Trong thiết kế phần mềm, nếu cần phân biệt “chưa kiểm tra” và “đã kiểm tra nhưng không đạt”, dữ liệu trạng thái phải thể hiện được sự khác nhau đó. Đây là vấn đề mô hình hóa thông tin, không phải thay đổi giá trị chân lý của khẳng định về dãy đã được cố định.
+Cần tránh nhầm ký hiệu mệnh đề với tên biến chương trình. Chữ \(p\) trong một bài toán logic đại diện cho nội dung một phát biểu; biến Boolean trong chương trình có thể lưu giá trị đúng hoặc sai của điều kiện đó tại một trạng thái chạy cụ thể. Hai khái niệm có liên hệ nhưng không hoàn toàn đồng nhất: mệnh đề là nội dung được diễn đạt, còn biến chương trình là một vị trí lưu trữ giá trị.
 
 ## 4. Những phát biểu không phải mệnh đề
 
+Không phải câu nào cũng có giá trị chân lý. Một số câu không khẳng định điều gì, một số câu còn thiếu thông tin để xác định nội dung, và một số biểu thức phụ thuộc vào biến chưa được gán giá trị.
+
 ### 4.1. Câu hỏi
 
-Ví dụ:
-
-```text
-Số 7 có chẵn không?
-Dãy này có bao nhiêu phần tử?
-```
-
-Câu hỏi yêu cầu thông tin; bản thân nó không khẳng định một nội dung để được gán đúng hoặc sai. Câu trả lời có thể chứa một mệnh đề:
-
-```text
-7 không phải số chẵn.
-Dãy đã chỉ định có 4 phần tử.
-```
-
-Không nên nhầm việc một câu hỏi có câu trả lời đúng với việc câu hỏi tự nó là mệnh đề đúng.
-
-### 4.2. Mệnh lệnh, yêu cầu và lời khuyên
+Câu hỏi dùng để yêu cầu thông tin, không khẳng định một nội dung đúng hoặc sai.
 
 Ví dụ:
 
-```text
-Hãy sắp xếp dãy a.
-Đọc phần tử tiếp theo.
-Nên kiểm tra miền của biến trước khi tính.
-```
+- “Máy chủ có đang hoạt động không?”
+- “Bạn đã chạy kiểm thử chưa?”
+- “Thuật toán này có độ phức tạp bao nhiêu?”
 
-Các câu này yêu cầu hoặc đề nghị một hành động. Chúng không trực tiếp khẳng định hành động đã diễn ra hay một trạng thái đang tồn tại.
+Các câu trên không phải mệnh đề. Chúng có thể được chuyển thành mệnh đề bằng cách đưa ra câu trả lời hoặc viết lại thành khẳng định:
 
-So sánh:
+- “Máy chủ đang hoạt động tại thời điểm 10:00 UTC.”
+- “Bộ kiểm thử đã chạy thành công.”
+- “Thuật toán có thời gian chạy \(O(n\log n)\) trong mô hình đang xét.”
 
-| Câu | Vai trò |
-|---|---|
-| Hãy sắp xếp dãy a | Yêu cầu thực hiện hành động |
-| Dãy a đã được sắp xếp không giảm | Khẳng định về trạng thái của a, nếu a đã xác định |
-| Thuật toán này sắp xếp đúng mọi đầu vào thuộc miền D | Khẳng định tổng quát, nếu thuật toán và miền D đã xác định |
+Các câu khẳng định mới có thể được đánh giá đúng hoặc sai khi ngữ cảnh đủ rõ.
 
-### 4.3. Biểu thức đứng riêng
+### 4.2. Mệnh lệnh và yêu cầu
 
-Các cách viết:
-
-```text
-2 + 3
-x²
-length(a)
-```
-
-là biểu thức tạo giá trị khi được xác định đủ ngữ cảnh. Chúng không tự khẳng định một quan hệ đúng/sai.
-
-Thêm quan hệ có thể tạo phát biểu:
-
-```text
-2 + 3 = 5
-length(a) = 0
-```
-
-Dòng thứ hai còn cần xác định a. Một biểu thức có thể tính được không đồng nghĩa bản thân biểu thức là một câu khẳng định.
-
-### 4.4. Câu chứa biến chưa được xác định
-
-Xét:
-
-```text
-x + 1 = 3
-```
-
-Nếu chưa gán x và chưa có ngữ cảnh cố định x hoặc lượng từ ràng buộc nó, đây là một **điều kiện chứa biến**, thường gọi là công thức mở hoặc vị từ theo x. Nó đúng với một số giá trị và sai với những giá trị khác.
-
-```text
-x = 2 → điều kiện đúng
-x = 0 → điều kiện sai
-```
-
-Vì vậy, trong ngữ cảnh chưa xác định x, không gán ngay một giá trị chân lý duy nhất cho toàn bộ cách viết đó.
-
-Điều này không có nghĩa mọi câu có chữ cái đều không phải mệnh đề. Chữ cái có thể đã được gán giá trị, được cố định bởi ngữ cảnh hoặc được ràng buộc bởi lượng từ. Ta phải đọc cả phần khai báo, không chỉ nhìn một dòng công thức.
-
-### 4.5. Phát biểu mơ hồ hoặc thiếu đối tượng tham chiếu
+Mệnh lệnh yêu cầu người khác thực hiện hành động, không mô tả một sự việc để đánh giá đúng sai.
 
 Ví dụ:
 
-```text
-Thuật toán này rất nhanh.
-Dữ liệu đó lớn.
-Phần tử này tốt hơn.
-```
+- “Khởi động lại máy chủ.”
+- “Nhập một số nguyên dương.”
+- “Hãy kiểm tra giá trị trả về.”
 
-Nếu chưa biết thuật toán nào, thước đo tốc độ nào hoặc thế nào là “lớn”, ta chưa có một khẳng định toán học đủ rõ để gán giá trị theo mô hình đang xây dựng.
+Đây là chỉ dẫn, không phải mệnh đề. Có thể chuyển chúng thành phát biểu về hành động hoặc trạng thái:
 
-Không phải mọi từ ngữ đời thường đều bị loại khỏi logic. Ta có thể làm rõ:
+- “Máy chủ đã được khởi động lại.”
+- “Giá trị đầu vào là số nguyên dương.”
+- “Giá trị trả về đã được kiểm tra.”
 
-```text
-Trên đầu vào a đã chỉ định, số phép so sánh của thuật toán A không vượt 100.
-Tệp F đã chỉ định có kích thước lớn hơn 10 MB theo quy ước đơn vị đang dùng.
-```
+Những phát biểu sau có thể nhận giá trị chân lý nếu đối tượng và điều kiện được xác định.
 
-Các tiêu chí và đối tượng cụ thể biến một mô tả mơ hồ thành một khẳng định có thể kiểm tra. Đối tượng có thể đã xác định dù người đọc chưa biết kết quả đo.
+### 4.3. Câu cảm thán, mong muốn hoặc lời chúc
 
-## 5. Vai trò của ngữ cảnh, miền và thời điểm
+Các câu như “Thật tuyệt!”, “Ước gì chương trình chạy nhanh hơn!” hoặc “Chúc bạn thành công!” thể hiện cảm xúc, mong muốn hay lời chúc. Chúng không trực tiếp khẳng định một sự kiện có thể đánh giá đúng hoặc sai nên không phải mệnh đề trong cách phân tích thông thường.
 
-### 5.1. Miền thay đổi có thể làm chân lý thay đổi
+Một câu cảm thán vẫn có thể chứa một mệnh đề nếu bên trong nó có khẳng định xác định. Khi phân loại, cần xem nội dung được khẳng định, thay vì chỉ nhìn dấu chấm than hoặc hình thức câu.
 
-So sánh:
+### 4.4. Biểu thức chứa biến chưa xác định
 
-```text
-A. Tồn tại số nguyên x sao cho 2x = 1.
-B. Tồn tại số thực x sao cho 2x = 1.
-```
+Xét phát biểu:
 
-A sai còn B đúng. Cả hai đều là mệnh đề vì miền và lượng từ đã rõ. Khác biệt nằm ở tập đối tượng được phép chọn.
+\[
+x>10.
+\]
 
-Tương tự, câu “mọi phần tử của a đều dương” cần biết dãy a cụ thể hoặc cần được đặt trong một phát biểu lượng hóa đầy đủ về các dãy.
+Nếu chưa biết \(x\) là gì, biểu thức này chưa xác định một mệnh đề cụ thể. Nó là **mệnh đề chứa biến** hay **vị từ** (predicate), có giá trị phụ thuộc vào giá trị được gán cho biến.
 
-### 5.2. Một câu có thể chưa đủ đứng riêng nhưng đủ trong đoạn văn
+Khi gán \(x=15\), ta được:
 
-Xét đoạn:
+\[
+15>10,
+\]
 
-```text
-Cho n = 4.
-Xét khẳng định: n là số chẵn.
-```
+đây là mệnh đề đúng. Khi gán \(x=4\), ta được:
 
-Khẳng định thứ hai là mệnh đề đúng trong ngữ cảnh đó. Nếu bỏ dòng khai báo n mà không có thông tin thay thế, nó có thể trở thành điều kiện mở theo n.
+\[
+4>10,
+\]
 
-Nếu ngữ cảnh đã cố định một số n nhưng chưa tiết lộ giá trị cho người đọc, “n là số chẵn” vẫn có chân lý theo giá trị đã cố định. Không cần n luôn được viết ra bằng một chữ số cụ thể; cần sự diễn giải đủ xác định.
+đây là mệnh đề sai.
 
-### 5.3. Khẳng định về trạng thái cần cố định trạng thái đang xét
+Một vị từ có thể trở thành mệnh đề theo hai cách phổ biến:
 
-Câu “hàng đợi Q đang rỗng” có thể đúng ở một thời điểm và sai ở thời điểm khác. Điều đó không mâu thuẫn với mô hình hai giá trị: hai lần xét có thể nói về hai trạng thái khác nhau.
-
-Ta có thể viết rõ:
-
-```text
-p: Trong trạng thái S₀, hàng đợi Q có 0 phần tử.
-q: Trong trạng thái S₁, hàng đợi Q có 0 phần tử.
-```
-
-p và q là các khẳng định về những trạng thái đã chỉ định. Khi chương trình thay đổi trạng thái, điều kiện được đánh giá lại trên một đối tượng diễn giải khác.
-
-Đây là lý do các đặc tả thường phân biệt trạng thái trước và sau thao tác thay vì nói chung chung “điều kiện đổi từ đúng thành sai” mà không nói dữ liệu đã thay đổi ra sao.
-
-## 6. Từ điều kiện chứa biến đến mệnh đề
-
-### 6.1. Gán giá trị hoặc cố định đối tượng
-
-Cho điều kiện:
-
-```text
-P(x): x > 0, với x là số thực.
-```
-
-P(x) phụ thuộc x. Nhưng:
-
-```text
-P(3): 3 > 0, đúng.
-P(−2): −2 > 0, sai.
-```
-
-đều là mệnh đề có giá trị chân lý xác định.
-
-Trong một chương trình, điều kiện `x > 0` được đánh giá khi x đã có giá trị trong trạng thái hiện tại. Ở lần đánh giá đó, chương trình đang kiểm tra một trường hợp cụ thể của P.
-
-### 6.2. Dùng lượng từ
-
-Lượng từ cũng có thể biến một điều kiện chứa biến thành một phát biểu đầy đủ:
-
-```text
-∀x ∈ ℝ, x > 0
-∃x ∈ ℝ, x > 0
-```
-
-Dòng đầu nói mọi số thực đều dương và là mệnh đề sai. Dòng sau nói tồn tại ít nhất một số thực dương và là mệnh đề đúng.
-
-Ký hiệu:
-
-- `∀` đọc là “với mọi”.
-- `∃` đọc là “tồn tại”.
-
-Ta chưa cần học toàn bộ quy tắc của logic vị từ để nhận ra điểm cơ bản: miền và cách ràng buộc biến quyết định nội dung khẳng định. Chỉ thêm một lượng từ khác đã có thể tạo một mệnh đề có giá trị chân lý khác.
-
-### 6.3. Nếu còn biến tự do, phát biểu vẫn cần thêm ngữ cảnh
+- **Gán giá trị cho biến:** thay biến bằng một giá trị cụ thể.
+- **Dùng lượng từ:** khẳng định vị từ đúng với mọi phần tử hoặc tồn tại ít nhất một phần tử trong miền xác định.
 
 Ví dụ:
 
-```text
-∀x ∈ ℤ, x + y > x
-```
+\[
+\forall x\in\mathbb{R},\;x^2\geq0
+\]
 
-x đã được lượng từ ràng buộc, nhưng y chưa được xác định. Tính đúng/sai còn phụ thuộc y. Với y bằng 1, khẳng định về mọi x là đúng; với y bằng 0, nó sai.
+là mệnh đề đúng, vì bình phương của mọi số thực đều không âm.
 
-Không phải cứ xuất hiện “với mọi” hoặc “tồn tại” là toàn bộ công thức đã thành một mệnh đề độc lập với ngữ cảnh. Cần kiểm tra tất cả các biến còn lại.
+\[
+\exists x\in\mathbb{Z},\;x^2=2
+\]
 
-## 7. Biểu thức không xác định không tự trở thành mệnh đề sai
+là mệnh đề sai, vì không có số nguyên nào có bình phương bằng 2.
 
-### 7.1. Ví dụ phép chia cho 0
+Lượng từ và vị từ sẽ được nghiên cứu sâu hơn trong logic vị từ. Ở đây, điều cần nhớ là một biểu thức còn biến tự do chưa được xác định không tự động là một mệnh đề.
 
-Trong số thực với phép chia thông thường, biểu thức `1/0` không được xác định. Vì vậy không nên coi:
+### 4.5. Phát biểu mơ hồ hoặc thiếu ngữ cảnh
 
-```text
-1/0 = 0
-```
+Một câu có thể có hình thức khẳng định nhưng chưa biểu đạt một nội dung đủ rõ để đánh giá.
 
-là một phép so sánh số thực bình thường rồi tự gán sai chỉ vì không tính được vế trái. Cách viết không tạo được một mệnh đề số học được diễn giải đầy đủ trong mô hình này.
+Ví dụ:
 
-Ta cần sửa miền, sửa biểu thức hoặc định nghĩa rõ một cơ chế khác. Không được âm thầm thêm giá trị mới vào số thực chỉ để hoàn tất phép đánh giá.
+- “Hệ thống này rất nhanh.”
+- “Dữ liệu gần đây đã được cập nhật.”
+- “Máy chủ đang hoạt động.”
+- “Thuật toán này tốt hơn.”
 
-### 7.2. Ví dụ truy cập dãy
+Các câu này thiếu một hoặc nhiều yếu tố: nhanh theo tiêu chí nào, gần đây là khoảng thời gian nào, máy chủ nào và tại thời điểm nào, tốt hơn theo độ chính xác hay thời gian chạy.
 
-Cho a là dãy hai phần tử, đánh số từ 0. Chỉ số hợp lệ là 0 và 1. Biểu thức:
+Ta có thể làm rõ bằng cách quy định tiêu chí và phạm vi:
 
-```text
-a[2] = 7
-```
+- “API trả về phản hồi trong không quá 200 ms ở phân vị 95 trên bộ tải kiểm thử T.”
+- “Bảng dữ liệu D được cập nhật sau 08:00 UTC ngày 05-12-2026.”
+- “Máy chủ S có trạng thái health-check là healthy tại 10:00 UTC.”
+- “Thuật toán A thực hiện không quá \(3n^2+2n\) phép so sánh với đầu vào kích thước \(n\).”
 
-không phải một khẳng định hợp lệ về giá trị phần tử trong mô hình dãy đó, vì `a[2]` chưa có nghĩa.
+Khi nội dung và điều kiện được xác định, các câu này có thể được đánh giá đúng hoặc sai.
 
-Một chương trình có thể phát sinh lỗi hoặc xử lý trường hợp này theo một hợp đồng cụ thể. Hành vi đó phải được mô tả riêng; nó không tự đồng nhất với một giá trị logic sai của phép so sánh toán học.
+Không phải mọi câu phụ thuộc ngữ cảnh đều vĩnh viễn không phải mệnh đề. “Hôm nay trời mưa” có thể biểu đạt một mệnh đề trong một cuộc trò chuyện khi người nói và địa điểm đã rõ. Khi tách câu ra khỏi ngữ cảnh, ta có thể không còn biết nó đang đề cập ngày nào và nơi nào. Vì vậy, cần xem xét ngữ cảnh sử dụng trước khi kết luận.
 
-### 7.3. Phân biệt ba tình huống
+### 4.6. Phát biểu tự mâu thuẫn hoặc nghịch lý
 
-| Tình huống | Ví dụ | Cách hiểu |
+Một số câu có dạng khẳng định nhưng tạo ra vấn đề khi tự tham chiếu, ví dụ:
+
+“Phát biểu này là sai.”
+
+Nếu giả sử câu đó đúng thì nội dung của nó yêu cầu nó sai; nếu giả sử nó sai thì nội dung lại khiến nó đúng. Đây là một dạng nghịch lý nói dối.
+
+Logic mệnh đề cổ điển giả định mỗi mệnh đề có một giá trị chân lý xác định. Câu tự tham chiếu kiểu trên không được xem như một mệnh đề thông thường có thể gán nhất quán một trong hai giá trị. Khi gặp loại câu này, cần xem xét cách xây dựng ngôn ngữ và quy tắc diễn giải, thay vì tùy tiện gán đúng hoặc sai.
+
+## 5. Bảng phân loại ví dụ
+
+Bảng sau tổng hợp những dạng phát biểu thường gặp:
+
+| Phát biểu | Có phải mệnh đề? | Giải thích |
 |---|---|---|
-| Mệnh đề sai | 2 + 3 = 6 | Có ý nghĩa và có giá trị sai |
-| Mệnh đề chưa được người đọc kiểm chứng | Số trên tấm thẻ đã cố định là chẵn | Có chân lý nhưng người đọc thiếu thông tin |
-| Biểu thức chưa được định nghĩa trong mô hình | 1/0 = 0 trên số thực thông thường | Chưa thể đánh giá như phép so sánh số thực hợp lệ |
+| “12 chia hết cho 3.” | Có | Khẳng định xác định, đúng |
+| “15 là số chẵn.” | Có | Khẳng định xác định, sai |
+| “Mọi số nguyên tố lớn hơn 2 đều là số lẻ.” | Có | Khẳng định có thể đánh giá, đúng |
+| “Máy chủ S phản hồi HTTP 200 tại thời điểm T.” | Có | Đối tượng và thời điểm đã xác định |
+| “Chương trình P kết thúc với đầu vào I.” | Có | Là khẳng định có giá trị chân lý, dù có thể khó xác định |
+| “Hãy chạy chương trình P.” | Không | Mệnh lệnh |
+| “Chương trình P có kết thúc không?” | Không | Câu hỏi |
+| \(x+1=5\) khi chưa biết \(x\) | Chưa phải mệnh đề cụ thể | Vị từ còn biến tự do |
+| \(\exists x\in\mathbb{Z}:x+1=5\) | Có | Mệnh đề đúng |
+| “Ứng dụng này rất tốt.” | Chưa đủ rõ | Thiếu tiêu chí đánh giá |
+| “Chúc hệ thống triển khai thành công!” | Không | Lời chúc |
+| “Phát biểu này là sai.” | Không phải mệnh đề cổ điển thông thường | Tạo nghịch lý tự tham chiếu |
 
-Phân biệt này giúp thiết kế điều kiện kiểm tra đầu vào: trước khi kiểm tra một tính chất của kết quả, phải bảo đảm phép tính tạo kết quả có nghĩa.
+Một cách kiểm tra nhanh là hỏi: “Câu này đang khẳng định điều gì cụ thể, và có thể đánh giá nó đúng hoặc sai theo cùng một cách diễn giải hay không?” Nếu câu là yêu cầu, câu hỏi hoặc biểu thức còn biến tự do thì nó chưa phải mệnh đề. Nếu câu khẳng định nhưng thiếu tiêu chí hay ngữ cảnh, cần làm rõ trước khi phân loại.
 
-## 8. Ký hiệu mệnh đề và bước đầu kết hợp mệnh đề
+## 6. Mệnh đề trong khoa học máy tính
 
-### 8.1. Mỗi ký hiệu cần giữ một ý nghĩa nhất quán
+Logic mệnh đề có mặt trong đặc tả phần mềm, điều kiện điều khiển, kiểm thử, xác minh chương trình và thiết kế mạch số. Việc phân biệt mệnh đề với biểu thức chưa xác định giúp tránh sai sót khi mô hình hóa hành vi.
+
+### 6.1. Điều kiện Boolean và trạng thái chương trình
+
+Một biểu thức điều kiện có thể được đánh giá thành đúng hoặc sai khi các biến và trạng thái thực thi đã được xác định.
+
+Ví dụ, xét điều kiện:
+
+~~~java
+int age = 20;
+boolean eligible = age >= 18;
+~~~
+
+Trong trạng thái đang xét, biểu thức *age >= 18* có giá trị đúng vì *age* bằng 20. Nếu chỉ viết biểu thức *age >= 18* mà chưa xác định *age*, đây là điều kiện phụ thuộc biến. Khi giá trị biến đã được gán, biểu thức được đánh giá thành một giá trị Boolean cụ thể.
+
+Cần phân biệt **biểu thức Boolean** với **mệnh đề toán học**. Trong chương trình, biểu thức Boolean là cấu trúc tính toán tạo ra *true* hoặc *false* khi thực thi. Trong logic, mệnh đề là nội dung khẳng định có giá trị chân lý. Một biểu thức Boolean có thể hiện thực hóa việc đánh giá một mệnh đề trong trạng thái cụ thể.
+
+### 6.2. Đặc tả yêu cầu và kiểm thử
+
+Giả sử một API có yêu cầu:
+
+“Với mọi yêu cầu hợp lệ trong bộ kiểm thử T, máy chủ trả về mã HTTP 200.”
+
+Đây là mệnh đề vì phạm vi yêu cầu và điều kiện kiểm tra đã được quy định. Ta có thể kiểm tra nó bằng cách chạy bộ kiểm thử và quan sát kết quả.
+
+Tuy nhiên, việc một bộ kiểm thử không phát hiện lỗi không tự động chứng minh mệnh đề đúng với mọi yêu cầu trong mọi môi trường. Cần phân biệt:
+
+- Mệnh đề được phát biểu trong đặc tả.
+- Bằng chứng thực nghiệm từ các lần kiểm thử.
+- Chứng minh hình thức, nếu có, cho thấy thuộc tính được bảo đảm theo mô hình và giả định đã chọn.
+
+Logic giúp diễn đạt thuộc tính rõ ràng, còn kiểm thử và chứng minh cung cấp những cách khác nhau để đánh giá thuộc tính đó.
+
+### 6.3. Tính đúng đắn và tính kết thúc của chương trình
+
+Các câu sau có thể là mệnh đề khi chương trình và miền đầu vào được xác định:
+
+- “Hàm sắp xếp trả về một hoán vị của đầu vào.”
+- “Mảng kết quả được sắp xếp theo thứ tự không giảm.”
+- “Chương trình kết thúc với mọi đầu vào thuộc miền D.”
+- “Nếu đầu vào không hợp lệ thì hàm trả về lỗi E.”
+
+Mỗi câu là một khẳng định có thể đúng hoặc sai. Độ khó trong việc chứng minh không ảnh hưởng đến việc nó có phải mệnh đề hay không.
+
+Đây là điểm quan trọng trong khoa học máy tính lý thuyết: một thuộc tính có thể có giá trị chân lý xác định nhưng không có thuật toán tổng quát để quyết định thuộc tính đó cho mọi chương trình và đầu vào. “Chưa biết cách quyết định” khác với “không phải mệnh đề”.
+
+### 6.4. Giá trị UNKNOWN trong hệ thống dữ liệu
+
+Logic mệnh đề cổ điển sử dụng hai giá trị đúng và sai. Tuy nhiên, một số hệ thống thực tế có trạng thái chưa biết hoặc thiếu dữ liệu. Chẳng hạn, trong SQL, phép so sánh với *NULL* thường tạo ra kết quả *UNKNOWN* theo logic ba giá trị của SQL.
 
 Ví dụ:
 
-```text
-p: Độ dài của dãy a đã chỉ định bằng 0.
-q: Dãy a đã chỉ định được sắp xếp không giảm.
-```
+~~~sql
+SELECT *
+FROM users
+WHERE age > 18;
+~~~
 
-Một khi đã đặt nghĩa, mọi lần xuất hiện của p trong phần lập luận phải nói về cùng khẳng định đó. Không được lúc đầu dùng p cho “dãy rỗng”, sau đó lặng lẽ dùng p cho “dãy có một phần tử”.
+Nếu *age* là *NULL*, điều kiện *age > 18* không được đánh giá thành *TRUE* hay *FALSE*, mà thành *UNKNOWN* theo quy tắc của SQL. Hàng đó không được chọn bởi mệnh đề *WHERE* chỉ giữ những hàng có điều kiện là *TRUE*.
 
-Khi làm việc với những chữ p, q trừu tượng, một phép gán chân lý cho biết chúng được xét là đúng hay sai trong trường hợp hình thức đang phân tích. Khi p đã gắn với một khẳng định cụ thể, giá trị phải phù hợp với cách diễn giải cụ thể đó; chẳng hạn không thể vừa giữ nghĩa “2 + 3 = 5” trong số học thông thường vừa coi nó sai.
+Điều này không có nghĩa logic cổ điển tự nhiên có ba giá trị. SQL chọn một hệ thống đánh giá mở rộng để xử lý dữ liệu thiếu. Khi phân tích một hệ thống phần mềm, cần biết đang dùng logic hai giá trị hay một quy tắc nhiều giá trị cụ thể. Không nên đồng nhất *UNKNOWN* do thiếu thông tin với giá trị sai.
 
-### 8.2. Mệnh đề đơn và mệnh đề kết hợp
+## 7. Quy trình nhận diện một mệnh đề
 
-Ở mức phân tích đang xét, ta có thể lấy một khẳng định làm đơn vị cơ bản rồi kết hợp bằng các từ nối:
+Khi đọc một câu trong bài toán toán học hoặc tài liệu kỹ thuật, có thể dùng quy trình sau:
 
-```text
-p: 6 là số chẵn.
-q: 6 là số dương.
+1. **Xác định loại câu:** câu đang khẳng định, hỏi, ra lệnh, bày tỏ cảm xúc hay mong muốn?
+2. **Tìm nội dung khẳng định:** nếu là câu khẳng định, hãy diễn đạt rõ sự kiện hoặc quan hệ mà câu muốn nói.
+3. **Kiểm tra biến:** có biến nào chưa được gán giá trị hoặc chưa bị ràng buộc bởi lượng từ không?
+4. **Kiểm tra ngữ cảnh:** đối tượng, thời điểm, phạm vi và thuật ngữ đánh giá đã rõ chưa?
+5. **Xác định khả năng đánh giá:** theo một cách diễn giải nhất quán, câu có thể được gán đúng hoặc sai không?
+6. **Ghi lại giả định:** nếu câu phụ thuộc mô hình, dữ liệu hoặc quy ước, hãy nêu rõ những điều kiện đó.
 
-p và q: 6 là số chẵn và 6 là số dương.
-Không p: 6 không phải số chẵn.
-```
+Ví dụ, câu “Dịch vụ hoạt động tốt” chưa đủ rõ. Ta có thể sửa thành “Trong 10.000 yêu cầu của bộ tải kiểm thử T, ít nhất 99,9% yêu cầu hoàn thành trong 300 ms”. Sau khi xác định bộ tải, cách đo và điều kiện chạy, câu sửa đổi trở thành mệnh đề có thể đánh giá bằng dữ liệu.
 
-Mệnh đề kết hợp cũng có giá trị chân lý dựa trên những mệnh đề thành phần và ý nghĩa của phép kết hợp. Các bài tiếp theo sẽ xét có hệ thống phủ định, hội, tuyển, kéo theo và bảng chân lý.
+Quy trình này đặc biệt hữu ích khi chuyển yêu cầu ngôn ngữ tự nhiên thành điều kiện trong chương trình hoặc thuộc tính cần kiểm thử. Một đặc tả rõ ràng giúp người phát triển, người kiểm thử và người đánh giá hiểu cùng một nội dung.
 
-Ở đây chỉ cần nhớ: trước khi áp dụng phép logic, những thành phần phải là các mệnh đề được diễn giải phù hợp. Một câu hỏi không trở thành mệnh đề chỉ vì ta đặt chữ “và” trước nó.
+## 8. Những nhầm lẫn thường gặp
 
-### 8.3. Đừng dùng phép nối để che một điều kiện chưa có nghĩa
+**Cho rằng chỉ mệnh đề đúng mới là mệnh đề.** Mệnh đề sai vẫn là mệnh đề. Giá trị chân lý là kết quả đánh giá, không phải điều kiện để một phát biểu được gọi là mệnh đề.
 
-Giả sử muốn nói về nghịch đảo của x. Cách an toàn là nêu miền:
+**Cho rằng chưa biết thì không có giá trị chân lý.** Trong logic cổ điển, chưa biết là trạng thái tri thức. Một khẳng định vẫn có thể đúng hoặc sai dù ta chưa biết kết quả.
 
-```text
-Với x là số thực khác 0, xét khẳng định 1/x > 0.
-```
+**Đồng nhất câu khẳng định với mệnh đề.** Câu có dạng khẳng định nhưng mơ hồ, thiếu ngữ cảnh hoặc tự mâu thuẫn có thể không biểu đạt một mệnh đề cổ điển xác định.
 
-Nếu x còn thay đổi, đây là điều kiện theo x trên miền đã xác định; nếu x đã cố định, nó cho một mệnh đề. Khi lập trình, thứ tự kiểm tra và quy tắc đánh giá biểu thức phải bảo đảm không tính `1/x` tại x bằng 0.
+**Coi biểu thức chứa biến tự do là mệnh đề.** Biểu thức \(x>0\) phụ thuộc vào giá trị của \(x\). Cần gán giá trị hoặc dùng lượng từ để tạo thành mệnh đề.
 
-Logic mệnh đề cơ bản không tự giải quyết vấn đề của các hàm hoặc phép toán chưa xác định. Miền và cách diễn giải vẫn phải được thiết lập trước.
+**Đồng nhất câu hỏi với câu khẳng định.** “Máy chủ có hoạt động không?” là câu hỏi; “Máy chủ đang hoạt động tại thời điểm T” là khẳng định có thể đánh giá.
 
-## 9. Một quy trình nhận diện mệnh đề
+**Cho rằng không thể kiểm tra được thì không phải mệnh đề.** Một phát biểu có thể rất khó kiểm tra hoặc không có thuật toán quyết định tổng quát, nhưng vẫn có thể là mệnh đề nếu nội dung và cách diễn giải xác định.
 
-Có thể kiểm tra theo các bước sau:
+**Đồng nhất UNKNOWN trong SQL với FALSE.** SQL có quy tắc ba giá trị để xử lý *NULL*. Trạng thái *UNKNOWN* cần được xử lý theo ngữ nghĩa của hệ quản trị cơ sở dữ liệu.
 
-1. **Xác định vai trò của câu.** Nó khẳng định, hỏi, yêu cầu hành động hay chỉ là một biểu thức?
-2. **Xác định đối tượng tham chiếu.** Các từ “này”, “đó”, tên dãy hoặc thuật toán có được cố định không?
-3. **Kiểm tra biến và miền.** Biến đã được gán, cố định hoặc lượng hóa đủ chưa?
-4. **Kiểm tra điều kiện xác định.** Mọi phép toán và truy cập dữ liệu đều có nghĩa không?
-5. **Kiểm tra tiêu chí.** Những từ như nhanh, lớn hoặc tốt đã có nghĩa đủ rõ trong mô hình chưa?
-6. **Tách việc phân loại khỏi việc tìm chân lý.** Nếu câu đã là mệnh đề, ta có thể tiếp tục tính, đo hoặc chứng minh để biết đúng/sai.
+## 9. Bài tập tự kiểm tra
 
-Bảng ví dụ:
+Với mỗi phát biểu dưới đây, hãy xác định có phải mệnh đề theo logic cổ điển hay không. Nếu là mệnh đề, hãy xác định giá trị chân lý khi có đủ thông tin. Nếu chưa phải mệnh đề, hãy nêu lý do.
 
-| Cách viết | Kết luận trong ngữ cảnh nêu ở đây |
-|---|---|
-| 9 là số chẵn | Mệnh đề sai |
-| Hãy kiểm tra 9 có chẵn không | Yêu cầu, không phải mệnh đề |
-| 9 có chẵn không? | Câu hỏi, không phải mệnh đề |
-| x là số chẵn, chưa có ngữ cảnh cho x | Điều kiện mở theo x |
-| Với mọi số nguyên x, x² ≥ 0 | Mệnh đề đúng |
-| n là số chẵn, sau khi đã cho n = 8 | Mệnh đề đúng trong ngữ cảnh đó |
-| 3 + 4 | Biểu thức số học |
-| 1/0 = 0 trên số thực thông thường | Chưa có diễn giải phép chia hợp lệ |
+**Bài 1.** “17 là số nguyên tố.”
 
-Các câu tự tham chiếu có thể tạo nghịch lý, chẳng hạn một câu tự khẳng định chính nó sai. Chúng cần được xử lý bằng một phân tích về ngôn ngữ và ngữ nghĩa riêng. Không nên dùng những câu như vậy làm mệnh đề cơ bản trong mô hình hai giá trị nhập môn rồi gán chân lý một cách tùy tiện.
+**Bài 2.** “21 là số nguyên tố.”
 
-## 10. Bài tập tự kiểm tra
+**Bài 3.** “Hãy nhập một số nguyên.”
 
-### Bài 1: Phân loại
+**Bài 4.** “\(n\) là số chẵn” khi chưa biết giá trị của \(n\).
 
-Với từng câu, cho biết là mệnh đề, điều kiện chứa biến hay không phải câu khẳng định. Nếu là mệnh đề dễ xác định, nêu giá trị chân lý.
+**Bài 5.** “Mọi số nguyên chia hết cho 2 đều là số chẵn.”
 
-```text
-A. 4 + 5 = 9.
-B. 4 + 5 = 10.
-C. Hãy tính 4 + 5.
-D. x + 2 = 7, chưa có ngữ cảnh cho x.
-E. Có tồn tại số nguyên âm không?
-F. Tồn tại số nguyên âm.
-```
+**Bài 6.** “API A trả về mã HTTP 200 cho yêu cầu R tại thời điểm T trong môi trường E.”
 
-### Bài 2: Chưa biết hay không có chân lý?
+**Bài 7.** “Ứng dụng này rất thân thiện.”
 
-Một hộp đã được đóng kín và đã chứa một số lượng viên bi xác định. Người quan sát chưa biết số lượng. Câu “số viên bi trong hộp là số chẵn” có phải mệnh đề không? Việc mở hộp để đếm làm thay đổi điều gì nếu không thêm hay lấy bi ra?
+**Bài 8.** “Chương trình P kết thúc với đầu vào I theo mô hình thực thi M”, trong trường hợp hiện tại chưa có ai xác định được chương trình có kết thúc hay không.
 
-### Bài 3: Cố định biến
+**Đáp án gợi ý:**
 
-Cho `P(x): x² = 4`, với x là số nguyên. Đánh giá `P(2)`, `P(−2)` và `P(3)`. Sau đó đánh giá hai mệnh đề “tồn tại số nguyên x sao cho P(x)” và “với mọi số nguyên x, P(x)”.
+1. Là mệnh đề đúng.
+2. Là mệnh đề sai.
+3. Không phải mệnh đề vì đây là mệnh lệnh.
+4. Chưa phải mệnh đề cụ thể vì biến \(n\) chưa được xác định và chưa có lượng từ.
+5. Là mệnh đề đúng theo định nghĩa số chẵn.
+6. Là mệnh đề nếu các đối tượng và điều kiện đã được xác định; giá trị đúng hay sai phụ thuộc kết quả thực tế.
+7. Chưa đủ rõ để đánh giá vì “thân thiện” chưa có tiêu chí cụ thể.
+8. Là mệnh đề. Việc chưa biết hoặc chưa chứng minh được tính kết thúc không làm mất giá trị chân lý của phát biểu.
 
-### Bài 4: Tìm biến còn chưa được xác định
+**Bài 9 — Tự chuyển đổi.** Hãy viết lại ba câu sau thành mệnh đề có thể kiểm tra:
 
-Trong công thức:
+- “Máy chủ phản hồi nhanh.”
+- “Dữ liệu mới đã được nhập.”
+- “Thuật toán sắp xếp hoạt động chính xác.”
 
-```text
-∀x ∈ ℤ, x + y = x
-```
+*Gợi ý:* thêm đối tượng, tiêu chí đo, thời điểm, tập đầu vào và điều kiện thực thi. Chẳng hạn, có thể thay “phản hồi nhanh” bằng một ngưỡng thời gian cụ thể trong một bộ tải xác định.
 
-biến nào đã được lượng hóa, biến nào vẫn cần ngữ cảnh? Nếu cố định y bằng 0 thì khẳng định về mọi x đúng hay sai? Nếu y bằng 1 thì sao?
+## 10. Kết luận học tập
 
-### Bài 5: Sửa phát biểu mơ hồ
+Mệnh đề là đơn vị cơ bản của logic mệnh đề: một phát biểu xác định có thể nhận giá trị đúng hoặc sai. Mệnh đề sai vẫn là mệnh đề; việc con người chưa biết giá trị cũng không làm phát biểu mất đi giá trị chân lý trong logic cổ điển.
 
-Hãy sửa câu “dãy này lớn” thành một khẳng định toán học rõ ràng bằng cách xác định dãy, thước đo và ngưỡng. Có cần biết ngay câu đã sửa đúng hay sai mới được xem nó là mệnh đề không?
+Câu hỏi, mệnh lệnh, lời chúc, biểu thức còn biến tự do và phát biểu mơ hồ không phải là mệnh đề xác định theo cách phân tích thông thường. Khi gặp chúng, cần chuyển thành khẳng định rõ ràng, xác định biến và bổ sung ngữ cảnh trước khi lập luận.
 
-### Bài 6: Sai và không xác định
-
-So sánh hai cách viết trong số thực thông thường:
-
-```text
-A. 1/2 = 0.
-B. 1/0 = 0.
-```
-
-Vì sao không nên xếp cả hai vào cùng một loại “mệnh đề sai do kết quả phép chia không bằng 0”?
-
-## 11. Gợi ý lời giải
-
-**Bài 1.** A là mệnh đề đúng. B là mệnh đề sai. C là yêu cầu hành động. D là điều kiện chứa biến x chưa được xác định. E là câu hỏi. F là mệnh đề đúng, chẳng hạn −1 là một số nguyên âm.
-
-**Bài 2.** Có, với giả thiết hộp và số lượng đã cố định, phát biểu có một giá trị chân lý theo số lượng thật. Đếm giúp thay đổi kiến thức của người quan sát; nếu không thay đổi số bi, nội dung sự thật về số lượng được giữ nguyên.
-
-**Bài 3.** `P(2)` và `P(−2)` đúng; `P(3)` sai. Mệnh đề tồn tại đúng vì có thể chọn 2. Mệnh đề phổ quát sai vì 3 là một phản ví dụ.
-
-**Bài 4.** x được lượng hóa, y chưa được xác định. Khi y bằng 0, khẳng định đúng với mọi số nguyên x. Khi y bằng 1, đẳng thức không đúng với bất kỳ số nguyên x nào, nên khẳng định phổ quát sai.
-
-**Bài 5.** Một cách sửa là: “Dãy a đã chỉ định có hơn 100 phần tử.” Cần a đã được xác định và “số phần tử” là thước đo được chọn. Không cần người đọc đã biết độ dài để phân loại là mệnh đề; tính mệnh đề và việc biết chân lý là hai vấn đề khác nhau.
-
-**Bài 6.** A là mệnh đề số học có nghĩa và sai vì 1/2 khác 0. Ở B, phép chia cho 0 không được định nghĩa trong mô hình số thực đang dùng, nên không thể xem nó là một phép so sánh số thực thông thường đã tính được rồi nhận giá trị sai. Cần giải quyết vấn đề miền trước khi đánh giá quan hệ.
-
-Nhận diện mệnh đề giúp tách những khẳng định có thể lập luận khỏi câu hỏi, yêu cầu, biểu thức và điều kiện còn thiếu ngữ cảnh. Khi đối tượng, miền và cách diễn giải đã rõ, ta có thể đặt tên cho các mệnh đề, kết hợp chúng bằng phép logic và kiểm tra xem kết luận có được hỗ trợ bởi các giả thiết hay không.
+Trong khoa học máy tính, kỹ năng nhận diện mệnh đề giúp viết đặc tả chính xác, xây dựng điều kiện Boolean, thiết kế kiểm thử và phát biểu thuộc tính cần chứng minh. Khi mỗi khẳng định đều có phạm vi và ý nghĩa rõ ràng, các phép lập luận logic ở những bài học tiếp theo mới có nền tảng vững chắc.

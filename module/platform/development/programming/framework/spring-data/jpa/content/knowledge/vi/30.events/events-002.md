@@ -358,7 +358,7 @@ Khi viết test, cần đảm bảo aggregate được truyền vào phương th
 
 ## Tài liệu tham khảo
 
-- [Spring Data JPA — Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/jpa/reference/4.0/repositories/core-domain-events.html)
+- [Spring Data JPA — Publishing Events from Aggregate Roots](https://docs.spring.io/spring-data/jpa/reference/repositories/core-domain-events.html)
 - [Spring Data Commons — AfterDomainEventPublication API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/AfterDomainEventPublication.html)
 - [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html)
 - [Spring Data Commons — AbstractAggregateRoot source](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/domain/AbstractAggregateRoot.java)

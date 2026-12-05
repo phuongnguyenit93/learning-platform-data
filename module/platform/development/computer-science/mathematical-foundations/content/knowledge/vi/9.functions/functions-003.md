@@ -1,601 +1,536 @@
 # Hàm một biến, nhiều biến và hàm nhận giá trị có cấu trúc
 
-Một hàm có thể nhận hai số và trả một số, nhận một danh sách và trả một bản tóm tắt, hoặc nhận một người dùng và trả tập tài liệu được phép đọc. Trong mọi trường hợp, yêu cầu cốt lõi vẫn giống nhau: mỗi đầu vào thuộc miền phải xác định đúng một giá trị đầu ra trong tập đích đã nêu.
+Hàm số là một cách mô tả quy tắc gán cho mỗi đầu vào hợp lệ đúng một đầu ra. Trong toán học và khoa học máy tính, đầu vào có thể là một giá trị đơn, một bộ gồm nhiều thành phần hoặc một đối tượng phức tạp; đầu ra cũng có thể là một số, một vector, một bản ghi, một ma trận hay một cấu trúc dữ liệu.
 
-Bài học thuộc chương **Hàm số**, trong nền tảng toán học cho khoa học máy tính. Mục tiêu là dùng tích Descartes và các kiểu dữ liệu có cấu trúc để mô tả hàm một biến, nhiều biến và nhiều thành phần kết quả. Ta sẽ phân biệt số vị trí đầu vào, cấu trúc đầu ra và tính duy nhất của giá trị, đồng thời liên hệ với hợp đồng chương trình.
+Phân biệt hàm một biến, hàm nhiều biến và hàm nhận giá trị có cấu trúc giúp ta mô hình hóa dữ liệu chính xác, đọc kiểu của hàm và xác định rõ kết quả mà thuật toán cam kết trả về. Bài học này xây dựng các khái niệm từ miền xác định và miền đích, sau đó mở rộng sang tích Descartes, hàm nhiều biến và các kiểu đầu ra có cấu trúc.
 
-## 1. Miền và tập đích quyết định kiểu của hàm
+## 1. Hàm số và cách ký hiệu
 
-Một hàm toàn phần:
+Cho hai tập hợp \(A\) và \(B\). Một **hàm số** từ \(A\) đến \(B\), ký hiệu:
 
 \[
 f:A\to B
 \]
 
-gán cho mỗi \(a\in A\) đúng một giá trị \(f(a)\in B\).
+là một quy tắc gán cho mỗi phần tử \(a\in A\) đúng một phần tử \(b\in B\). Ta viết \(f(a)=b\).
 
-Tập \(A\) hoặc \(B\) không nhất thiết là tập số. Chúng có thể gồm:
+Ba thành phần cần phân biệt:
 
-- Chuỗi hữu hạn.
-- Bộ có thứ tự.
-- Bản ghi có các trường được đặt tên.
-- Danh sách hoặc tập hợp.
-- Những hàm khác.
+- **Miền xác định (domain)** \(A\): tập hợp tất cả đầu vào mà hàm nhận.
+- **Miền đích (codomain)** \(B\): tập hợp mà các đầu ra được quy định thuộc về.
+- **Tập giá trị (image/range)** \(f(A)\): tập hợp các đầu ra thực sự xuất hiện khi đầu vào chạy qua \(A\).
 
-Do đó, “một đầu vào” không đồng nghĩa “một con số”, và “một giá trị đầu ra” không đồng nghĩa “một thành phần đơn giản”. Một cấu trúc hoàn chỉnh vẫn là một phần tử của tập đích tương ứng.
+Theo định nghĩa:
 
-Ví dụ, \((3,2)\) là một giá trị trong \(\mathbb N\times\mathbb N\), dù có hai thành phần.
+\[
+f(A)=\{f(a)\mid a\in A\}\subseteq B
+\]
+
+Ví dụ, xét:
+
+\[
+f:\mathbb{R}\to\mathbb{R},\qquad f(x)=x^2
+\]
+
+Miền xác định và miền đích đều là \(\mathbb{R}\), nhưng tập giá trị là:
+
+\[
+f(\mathbb{R})=[0,+\infty)
+\]
+
+Vì bình phương một số thực không âm, hàm không tạo ra số âm. Miền đích không nhất thiết bằng tập giá trị.
+
+### Điều kiện để một quy tắc là hàm
+
+Một quy tắc từ \(A\) đến \(B\) phải thỏa hai yêu cầu:
+
+1. Mỗi đầu vào thuộc \(A\) đều có đầu ra.
+2. Mỗi đầu vào thuộc \(A\) chỉ có một đầu ra.
+
+Nếu một đầu vào có hai đầu ra khác nhau, quy tắc đó không phải hàm. Nếu có đầu vào trong \(A\) không được gán đầu ra, quy tắc đó không phải hàm toàn phần trên \(A\).
+
+Ví dụ, quan hệ:
+
+\[
+R=\{(1,a),(1,b),(2,a)\}
+\]
+
+không phải đồ thị của một hàm từ \(\{1,2\}\) đến \(\{a,b\}\), vì đầu vào 1 liên hệ với cả \(a\) và \(b\).
 
 ## 2. Hàm một biến
 
-Một hàm một biến thường được viết:
+**Hàm một biến** nhận một đầu vào, thường ký hiệu:
 
 \[
-f:A\to B,
-\qquad y=f(x).
+f:A\to B,\qquad y=f(x)
 \]
 
-Nó nhận một đối tượng \(x\) từ miền \(A\).
+Trong đó \(x\) là biến đầu vào và \(y\) là đầu ra tương ứng.
+
+Ví dụ:
+
+- \(f:\mathbb{R}\to\mathbb{R}\), \(f(x)=2x+3\).
+- \(g:\mathbb{N}\to\mathbb{N}\), \(g(n)=n^2\).
+- \(h:\mathbb{R}\setminus\{0\}\to\mathbb{R}\), \(h(x)=1/x\).
+
+Hàm \(h\) có miền xác định loại bỏ 0 vì phép chia cho 0 không được xác định trong số thực.
+
+### Một biểu thức có thể có nhiều miền xác định
+
+Xét biểu thức \(p(x)=\sqrt{x-2}\). Nếu làm việc trên số thực, miền xác định tự nhiên là:
+
+\[
+A=[2,+\infty)
+\]
+
+Ta có thể xem \(p\) là hàm:
+
+\[
+p:[2,+\infty)\to\mathbb{R},\qquad p(x)=\sqrt{x-2}
+\]
+
+Tập giá trị của hàm là \([0,+\infty)\). Nếu đổi miền xác định hoặc miền đích, ta đang mô tả một hàm có đặc tả khác, dù công thức có thể giống nhau.
+
+### Hàm đơn ánh, toàn ánh và song ánh
+
+Các tính chất này mô tả cách hàm liên kết miền xác định với miền đích:
+
+- **Đơn ánh (injective):** nếu \(f(a_1)=f(a_2)\) thì \(a_1=a_2\). Hai đầu vào khác nhau không thể có cùng đầu ra.
+- **Toàn ánh (surjective):** với mọi \(b\in B\), tồn tại \(a\in A\) sao cho \(f(a)=b\). Mọi phần tử miền đích đều được đạt tới.
+- **Song ánh (bijective):** vừa đơn ánh vừa toàn ánh. Mỗi phần tử của \(B\) tương ứng với đúng một phần tử của \(A\).
+
+Ví dụ, \(f:\mathbb{R}\to\mathbb{R}\), \(f(x)=x^2\) không đơn ánh vì \(f(1)=f(-1)\), và không toàn ánh vì không có số thực nào được ánh xạ đến số âm. Nhưng hàm \(g:\mathbb{R}\to[0,+\infty)\), \(g(x)=x^2\) vẫn không đơn ánh, dù nó toàn ánh lên miền đích đã chọn.
+
+Tính đơn ánh và toàn ánh phụ thuộc cả công thức lẫn miền xác định, miền đích.
+
+## 3. Hàm nhiều biến
+
+Một **hàm nhiều biến** nhận đồng thời nhiều đầu vào. Nếu các biến lần lượt thuộc \(A_1,A_2,\ldots,A_n\), miền đầu vào tự nhiên được biểu diễn bằng tích Descartes:
+
+\[
+A_1\times A_2\times\cdots\times A_n
+\]
+
+Một hàm \(n\) biến có dạng:
+
+\[
+f:A_1\times A_2\times\cdots\times A_n\to B
+\]
+
+và được viết:
+
+\[
+f(x_1,x_2,\ldots,x_n)
+\]
+
+Mỗi bộ đầu vào hợp lệ \((x_1,\ldots,x_n)\) phải được gán đúng một đầu ra trong \(B\).
+
+### Ví dụ: khoảng cách trong mặt phẳng
+
+Hàm tính bình phương khoảng cách từ điểm \((x,y)\) đến gốc tọa độ:
+
+\[
+d^2:\mathbb{R}\times\mathbb{R}\to\mathbb{R}
+\]
+
+\[
+d^2(x,y)=x^2+y^2
+\]
+
+Ở đây đầu vào là một cặp số thực. Với \((3,4)\), ta có \(d^2(3,4)=9+16=25\), nên khoảng cách là \(5\).
+
+Nếu muốn trả về khoảng cách thay vì bình phương khoảng cách, ta định nghĩa:
+
+\[
+d(x,y)=\sqrt{x^2+y^2}
+\]
+
+Hai hàm có cùng đầu vào nhưng biểu diễn hai đại lượng khác nhau.
+
+### Ví dụ: giá trị phụ thuộc vào nhiều đại lượng
+
+Giả sử chi phí giao hàng phụ thuộc vào quãng đường \(d\), khối lượng \(w\) và loại dịch vụ \(s\). Có thể mô hình hóa:
+
+\[
+Cost:D\times W\times S\to\mathbb{R}_{\ge0}
+\]
+
+\[
+Cost(d,w,s)=Base(s)+Rate(s)\cdot d+WeightFee(w,s)
+\]
+
+Miền đầu vào là tích của ba tập: quãng đường hợp lệ, khối lượng hợp lệ và các loại dịch vụ. Việc nêu miền rõ ràng giúp tránh những đầu vào không có ý nghĩa như khối lượng âm hoặc loại dịch vụ không tồn tại.
+
+### Nhiều biến là một bộ đầu vào
+
+Về mặt tập hợp, hàm nhiều biến có thể xem là hàm nhận một bộ:
+
+\[
+f:A\times B\to C
+\]
+
+Mỗi đầu vào là một cặp \((a,b)\). Cách viết \(f(a,b)\) chỉ là ký hiệu thuận tiện để nhấn mạnh hai thành phần của bộ.
+
+Chẳng hạn, \(f(x,y)=x+y\) có thể xem là hàm trên các cặp số thực:
+
+\[
+f:\mathbb{R}^2\to\mathbb{R}
+\]
+
+Điều này hữu ích trong lập trình: hàm nhận hai tham số có thể được mô hình hóa như một hàm nhận một giá trị kiểu tuple chứa hai thành phần.
+
+## 4. Miền xác định của hàm nhiều biến
+
+Miền xác định của hàm nhiều biến thường là một tập con của tích Descartes, được giới hạn bởi các điều kiện trên từng biến hoặc điều kiện kết hợp giữa nhiều biến.
 
 Ví dụ:
 
 \[
-s:\mathbb R\to\mathbb R,
-\qquad s(x)=x^2,
+f(x,y)=\frac{1}{x-y}
 \]
+
+Nếu xét trên số thực, mẫu số phải khác 0. Miền xác định là:
 
 \[
-length:\Sigma^*\to\mathbb N,
-\qquad length(w)=|w|.
+D_f=\{(x,y)\in\mathbb{R}^2\mid x\ne y\}
 \]
 
-Hàm đầu nhận một số thực; hàm sau nhận một chuỗi hữu hạn. Một chuỗi có nhiều ký tự nhưng vẫn là một đối tượng đầu vào của hàm `length`.
-
-Tương tự, một hàm nhận một bản ghi người dùng có thể được xem là hàm một biến trên tập các bản ghi, dù bản ghi có tên, tuổi và trạng thái. Cấu trúc bên trong đầu vào không tự quyết định số đối số được khai báo.
-
-## 3. Hàm nhiều biến được mô hình hóa bằng miền tích
-
-Một hàm hai biến có thể viết:
+Một ví dụ khác:
 
 \[
-f:A\times B\to C,
-\qquad f(a,b).
+g(x,y)=\sqrt{9-x^2-y^2}
 \]
 
-Đầu vào toán học là cặp có thứ tự \((a,b)\), với hai tọa độ thuộc hai miền tương ứng.
-
-Tổng quát, hàm \(k\) biến có miền:
+Để căn bậc hai có nghĩa trong số thực, cần:
 
 \[
-f:A_1\times\cdots\times A_k\to B.
+x^2+y^2\le9
 \]
 
-Giá trị \(f(a_1,\ldots,a_k)\) phụ thuộc vào một bộ đầu vào hợp lệ.
+Do đó miền xác định là hình tròn đặc bán kính 3, gồm cả đường biên.
 
-### Ví dụ hai số thực
+Không nên mặc định miền xác định là toàn bộ tích Descartes. Phải xét các phép toán trong công thức và các ràng buộc nghiệp vụ của bài toán.
+
+## 5. Hàm nhận giá trị có cấu trúc
+
+Miền đích của một hàm không nhất thiết là tập số. Nó có thể là một tập gồm các đối tượng có nhiều thành phần. Một hàm như vậy vẫn gán đúng một giá trị cho mỗi đầu vào, nhưng giá trị đó là một cấu trúc.
+
+### Hàm trả về một bộ (tuple)
+
+Xét hàm:
 
 \[
-add:\mathbb R^2\to\mathbb R,
-\qquad add(x,y)=x+y.
+F:\mathbb{R}\to\mathbb{R}\times\mathbb{R},\qquad
+F(t)=(t,t^2)
 \]
+
+Mỗi đầu vào \(t\) cho ra một cặp gồm hai thành phần: \(t\) và \(t^2\). Ví dụ:
 
 \[
-d:\mathbb R^2\to[0,\infty),
-\qquad d(x,y)=x^2+y^2.
+F(3)=(3,9)
 \]
 
-Hai hàm đều có hai tọa độ đầu vào và một kết quả là số. Số tọa độ đầu vào không ép kết quả phải có cùng số thành phần.
+Đầu ra là một giá trị duy nhất thuộc \(\mathbb{R}\times\mathbb{R}\), dù giá trị đó chứa hai thành phần.
 
-### 3.1. Nhiều biến có thể thuộc các miền khác nhau
+### Hàm vector
 
-Một hàm nối thêm một ký tự vào cuối chuỗi có kiểu:
+Một hàm có thể trả về vector \(m\) chiều:
 
 \[
-append:\Sigma^*\times\Sigma\to\Sigma^*.
+F:\mathbb{R}^n\to\mathbb{R}^m
 \]
 
-Vị trí đầu là chuỗi, vị trí sau là một ký tự. Không nên đổi hai đối số vì vai trò và kiểu của chúng khác nhau.
-
-### 3.2. Miền hợp lệ có thể chỉ là một tập con của tích
-
-Phép chia số thực có thể được mô tả như hàm toàn phần:
+Ví dụ, phép biến đổi tuyến tính trong mặt phẳng:
 
 \[
-div:D\to\mathbb R,
+T(x,y)=(2x-y,\ x+3y)
 \]
 
-với:
+Hàm nhận một vector hai chiều và trả về một vector hai chiều khác. Ta có thể viết:
 
 \[
-D=\{(a,b)\in\mathbb R^2\mid b\ne0\},
-\qquad div(a,b)=a/b.
+T:\mathbb{R}^2\to\mathbb{R}^2
 \]
 
-Không phải mọi cặp số thực đều là đầu vào hợp lệ. Ràng buộc giữa các thành phần cần được giữ trong miền hoặc tiền điều kiện.
-
-## 4. Một cặp đầu vào và hai đối số trong cách gọi
-
-Về mô hình tập hợp, \(f:A\times B\to C\) nhận một phần tử của \(A\times B\), tức một cặp. Theo tọa độ, ta gọi đó là hàm hai biến.
-
-Trong một ngôn ngữ lập trình, hai cách gọi sau có thể có giao diện khác nhau:
-
-```text
-f(a, b)
-```
-
-```text
-f(pair(a, b))
-```
-
-Có thể chuyển đổi giữa hai cách đóng gói bằng một hàm bao, nhưng không nên mặc nhiên coi hai chữ ký chương trình là giống nhau.
-
-Điểm cần phân biệt:
-
-- **Mô hình toán học:** miền gồm các bộ đầu vào nào?
-- **Giao diện gọi:** chương trình truyền các thành phần bằng bao nhiêu đối số và đóng gói ra sao?
-
-Khi ghi rõ miền tích và ý nghĩa từng vị trí, sự khác biệt cách đóng gói không làm mơ hồ hàm đang mô tả.
-
-## 5. Hàm nhận giá trị là bộ có thứ tự
-
-Một hàm có tập đích là tích:
+và mô tả bằng ma trận:
 
 \[
-f:A\to B_1\times\cdots\times B_m
+T(\mathbf{x})=
+\begin{bmatrix}
+2&-1\\
+1&3
+\end{bmatrix}
+\mathbf{x}
 \]
 
-trả một bộ gồm \(m\) thành phần:
+Với \(\mathbf{x}=(x,y)^T\), kết quả là vector có hai tọa độ.
+
+### Hàm trả về bản ghi (record)
+
+Trong phần mềm, đầu ra thường là một bản ghi có các trường mang tên. Ví dụ, hàm tính thông tin đơn hàng có thể trả về:
 
 \[
-f(a)=(f_1(a),\ldots,f_m(a)).
+Summary:\ Order\to
+String\times\mathbb{N}\times\mathbb{R}_{\ge0}
 \]
 
-Mỗi \(f_i\) là hàm thành phần từ \(A\) đến \(B_i\).
+Giá trị trả về có thể chứa mã đơn hàng, số lượng sản phẩm và tổng tiền. Trong mã nguồn, cấu trúc này thường được biểu diễn bằng một record hoặc object:
 
-Ví dụ:
-
-\[
-h:\mathbb R^2\to\mathbb R^2,
-\qquad h(x,y)=(x+y,x-y).
-\]
-
-Đây là hàm hai biến nhận giá trị là một cặp số thực. Với đầu vào \((5,2)\):
-
-\[
-h(5,2)=(7,3).
-\]
-
-Hàm không có hai giá trị đầu ra độc lập. Nó có một giá trị đầu ra là cặp \((7,3)\).
-
-### 5.1. Hàm chiếu lấy từng thành phần
-
-Với tích \(B_1\times\cdots\times B_m\), đặt:
-
-\[
-\pi_i(b_1,\ldots,b_m)=b_i.
-\]
-
-Khi đó:
-
-\[
-f_i=\pi_i\circ f.
-\]
-
-Ta có thể xem hàm trả bộ như việc gom các hàm thành phần, hoặc lấy từng hàm thành phần bằng phép chiếu.
-
-Điều này yêu cầu các thành phần được xác định trên cùng miền đầu vào cần dùng. Nếu một thành phần chưa có giá trị tại một đầu vào, chưa thể tự tạo bộ đầy đủ ở đầu vào ấy nếu không có cách biểu diễn bổ sung.
-
-## 6. Ví dụ: thương và số dư là một cặp kết quả
-
-Cho:
-
-\[
-D=\{(a,b)\in\mathbb N^2\mid b>0\},
-\]
-
-với \(\mathbb N=\{0,1,2,\ldots\}\). Định nghĩa:
-
-\[
-divmod:D\to\mathbb N\times\mathbb N,
-\]
-
-\[
-divmod(a,b)=(q,r),
-\]
-
-trong đó:
-
-\[
-a=bq+r,
-\qquad0\le r<b.
-\]
-
-Theo tính chất chia có dư, cặp \((q,r)\) là duy nhất.
-
-Ví dụ:
-
-\[
-divmod(17,5)=(3,2),
-\]
-
-vì \(17=5\cdot3+2\) và \(0\le2<5\).
-
-Hợp đồng có thể viết:
-
-```text
-Đầu vào: a, b nguyên; a >= 0; b > 0.
-Đầu ra: một cặp (q, r) nguyên không âm.
-Bảo đảm: a = b*q + r và 0 <= r < b.
-```
-
-Nếu chỉ yêu cầu \(a=bq+r\) mà bỏ cận của \(r\), nhiều cặp có thể thỏa. Chẳng hạn, ngoài \((3,2)\), cặp \((2,7)\) cũng cho \(17=5\cdot2+7\). Điều kiện số dư giúp chọn đúng một cặp theo đặc tả.
-
-Đây là ví dụ cho thấy đầu ra có cấu trúc vẫn phải đáp ứng tính tồn tại và duy nhất của hàm.
-
-## 7. Bản ghi có tên trường
-
-Một bộ có thứ tự xác định thành phần bằng vị trí. Một bản ghi xác định thành phần bằng tên trường.
-
-Ví dụ, với một danh sách số thực không rỗng \(v\), có thể trả:
-
-```text
-{
-    count: số phần tử,
-    minimum: phần tử nhỏ nhất,
-    maximum: phần tử lớn nhất,
-    mean: trung bình cộng
+~~~text
+OrderSummary {
+    orderCode: String
+    itemCount: Integer
+    total: Decimal
 }
-```
+~~~
 
-Về toán học, sau khi cố định các tên trường và kiểu của chúng, có thể mô hình hóa tập bản ghi bằng một tích tương ứng. Tên trường giúp giữ rõ ý nghĩa từng tọa độ.
+Record và tuple đều là cấu trúc nhiều thành phần. Tuple thường dựa vào vị trí của thành phần; record dựa vào tên trường, giúp ý nghĩa của từng thành phần rõ ràng hơn.
 
-Đặt \(D\) là tập các danh sách số thực hữu hạn không rỗng. Khi đó:
+### Hàm trả về ma trận hoặc cấu trúc dữ liệu
 
-\[
-summary:D\to
-\mathbb N_{>0}\times\mathbb R\times\mathbb R\times\mathbb R.
-\]
-
-Với \(v=[2,4,9]\), kết quả là bản ghi tương ứng với:
+Một hàm có thể nhận ma trận và trả về ma trận đã biến đổi:
 
 \[
-(3,2,9,5).
+Transpose:\mathbb{R}^{m\times n}\to\mathbb{R}^{n\times m}
 \]
 
-Mỗi thành phần có định nghĩa duy nhất, nên toàn bộ bản ghi được xác định duy nhất.
-
-### 7.1. Tại sao phải có điều kiện không rỗng?
-
-Giá trị nhỏ nhất, lớn nhất và trung bình cộng theo các định nghĩa thông thường không được xác định cho danh sách rỗng. Nếu muốn nhận mọi danh sách, cần đổi kiểu hoặc đặc tả đầu ra, chẳng hạn biểu diễn các trường có thể không có giá trị.
-
-Không thể chỉ thêm một cấu trúc bao bên ngoài rồi bỏ qua điều kiện xác định của từng trường.
-
-## 8. Hàm nhận giá trị là tập hợp
-
-Cho quan hệ quyền đọc:
+Hoặc một hàm phân loại có thể trả về tập nhãn:
 
 \[
-R\subseteq Users\times Documents.
+Labels:Input\to\mathcal{P}(Label)
 \]
 
-Có thể định nghĩa hàm:
+Trong đó \(\mathcal{P}(Label)\) là tập lũy thừa của \(Label\), tức tập hợp tất cả các tập con của tập nhãn. Mỗi đầu vào được ánh xạ đến một tập nhãn cụ thể.
 
-\[
-readable:Users\to\mathcal P(Documents),
-\]
+Đầu ra là một tập hợp vẫn là một giá trị duy nhất của hàm. Điều này khác với một quan hệ đa trị tùy ý, trong đó một đầu vào có thể được liên hệ với nhiều đầu ra riêng biệt mà không gom chúng thành một giá trị có cấu trúc.
 
-\[
-readable(u)=\{d\in Documents\mid(u,d)\in R\}.
-\]
+## 6. Hàm nhiều biến và hàm có đầu ra nhiều thành phần
 
-Ký hiệu \(\mathcal P(Documents)\) là tập mọi tập con của \(Documents\).
+Hai khái niệm này dễ bị nhầm vì đều có nhiều giá trị xuất hiện trong ký hiệu, nhưng chúng mô tả hai phía khác nhau của ánh xạ.
 
-Mỗi người dùng có đúng một **tập** tài liệu phù hợp. Tập đó có thể không có phần tử, có một phần tử hoặc có nhiều phần tử.
+| Loại hàm | Cấu trúc đầu vào | Cấu trúc đầu ra | Ví dụ |
+|---|---|---|---|
+| Một biến, một đầu ra | Một giá trị \(x\) | Một giá trị \(y\) | \(f(x)=x^2\) |
+| Nhiều biến, một đầu ra | Bộ \((x,y)\) | Một giá trị | \(g(x,y)=x+y\) |
+| Một biến, đầu ra có cấu trúc | Một giá trị \(t\) | Một bộ \((u,v)\) | \(F(t)=(t,t^2)\) |
+| Nhiều biến, đầu ra có cấu trúc | Bộ nhiều đầu vào | Bộ hoặc record | \(H(x,y)=(x+y,xy)\) |
 
 Ví dụ:
 
 \[
-readable(\text{An})=\{d_1,d_2\},
-\qquad
-readable(\text{Chi})=\varnothing.
+H:\mathbb{R}^2\to\mathbb{R}^2,\qquad
+H(x,y)=(x+y,xy)
 \]
 
-Hàm vẫn toàn phần trên tập người dùng nếu tập kết quả được xác định cho mọi người. Giá trị tập rỗng là một đầu ra hợp lệ trong tập đích lũy thừa.
+Hàm này nhận hai số và trả về một cặp gồm tổng và tích. Với \((2,5)\), đầu ra là \((7,10)\).
 
-### 8.1. Nhiều phần tử trong tập kết quả không phá tính duy nhất
+Số lượng biến đầu vào không quyết định số thành phần đầu ra. Một hàm một biến có thể trả về vector; một hàm nhiều biến có thể chỉ trả về một số.
 
-Quan hệ \(R\) có thể liên hệ An với hai tài liệu. Nếu cố coi \(R\) là hàm từ người dùng đến **một tài liệu**, nó không đáp ứng tính duy nhất.
+## 7. Phép chiếu và tách các thành phần đầu ra
 
-Nhưng `readable` có tập đích là **các tập tài liệu**. Đầu ra của An là một đối tượng duy nhất: tập \(\{d_1,d_2\}\).
-
-Hai mô hình có tập đích khác nhau và trả lời hai câu hỏi khác nhau.
-
-## 9. Tập nghiệm là một giá trị có cấu trúc
-
-Định nghĩa:
+Nếu một hàm trả về cặp:
 
 \[
-Roots:\mathbb R\to\mathcal P(\mathbb R),
+F:A\to B\times C
 \]
 
-\[
-Roots(t)=\{x\in\mathbb R\mid x^2=t\}.
-\]
-
-Khi ấy:
+ta có thể lấy riêng từng thành phần bằng các hàm chiếu:
 
 \[
-Roots(4)=\{-2,2\},
+\pi_1:B\times C\to B,\qquad \pi_1(b,c)=b
 \]
 
 \[
-Roots(0)=\{0\},
+\pi_2:B\times C\to C,\qquad \pi_2(b,c)=c
+\]
+
+Từ đó định nghĩa:
+
+\[
+f_1=\pi_1\circ F:A\to B
 \]
 
 \[
-Roots(-1)=\varnothing.
+f_2=\pi_2\circ F:A\to C
 \]
 
-Mỗi đầu vào có đúng một tập nghiệm, nên `Roots` là một hàm toàn phần vào tập các tập con của \(\mathbb R\).
-
-Điều này không có nghĩa phương trình \(x^2=4\) có một nghiệm duy nhất. Nó có hai nghiệm, nhưng **tập gồm tất cả nghiệm** là duy nhất.
-
-Nếu muốn chọn một nghiệm làm kết quả số thực, cần một quy tắc khác, chẳng hạn chọn căn không âm và giới hạn miền đầu vào phù hợp.
-
-## 10. Danh sách và bộ độ dài cố định là các kiểu khác nhau
-
-Một bộ cố định \(m\) thành phần lấy giá trị trong:
+và:
 
 \[
-B^m=B\times\cdots\times B.
+F(a)=(f_1(a),f_2(a))
 \]
 
-Một danh sách hữu hạn có thể có độ dài thay đổi. Tập các danh sách hữu hạn trên \(B\) có thể mô tả:
+Như vậy, một hàm trả về cặp có thể được mô tả bằng hai hàm thành phần cùng miền xác định.
+
+Ví dụ, với \(F(t)=(t,t^2)\), ta có:
 
 \[
-B^*=\bigcup_{n\ge0}B^n,
+f_1(t)=t,\qquad f_2(t)=t^2
 \]
 
-với quy ước \(B^0\) chứa đúng bộ rỗng. Mỗi dãy được hiểu có kèm số vị trí của nó.
+Hai hàm thành phần cùng xác định đầu ra tuple. Cách phân tích này hữu ích khi một kết quả cần được kiểm tra hoặc xử lý riêng từng trường.
 
-Một hàm lọc danh sách có thể có kiểu:
+## 8. Biểu diễn trong lập trình
+
+### Hàm nhận nhiều tham số
+
+Trong nhiều ngôn ngữ lập trình, hàm nhiều biến được viết bằng nhiều tham số:
+
+~~~text
+function distance(x, y) {
+    return sqrt(x * x + y * y);
+}
+~~~
+
+Về mặt toán học, hàm có kiểu:
 
 \[
-filter:B^*\to B^*.
+distance:\mathbb{R}^2\to\mathbb{R}_{\ge0}
 \]
 
-Độ dài đầu ra tùy đầu vào, nhưng vẫn là một danh sách duy nhất theo quy tắc lọc.
+với miền xác định là các cặp số thực.
 
-Tập hợp và danh sách cũng khác nhau:
+### Hàm trả về cấu trúc
 
-- Danh sách giữ thứ tự và số lần xuất hiện.
-- Tập hợp chỉ giữ tư cách thành viên.
+Một hàm có thể trả về một object chứa nhiều kết quả:
 
-Đầu ra `[a, a, b]` không chứa cùng lượng thông tin như tập \(\{a,b\}\). Kiểu kết quả phải phản ánh điều bài toán cần giữ.
+~~~text
+function summarizeOrder(order) {
+    return {
+        code: order.code,
+        itemCount: order.items.length,
+        total: calculateTotal(order.items)
+    };
+}
+~~~
 
-## 11. Kết quả theo nhiều nhánh khác với một bộ chứa đủ mọi trường
-
-Một kiểu tích \(B\times C\) nghĩa là kết quả có **cả** thành phần thuộc \(B\) và thành phần thuộc \(C\).
-
-Một kiểu có lựa chọn có thể viết:
+Có thể mô hình hóa:
 
 \[
-Result(B,E)
-=\{Success(b)\mid b\in B\}
-\cup\{Error(e)\mid e\in E\}.
+summarizeOrder:Order\to
+OrderCode\times\mathbb{N}\times Money
 \]
 
-Đầu ra là một trong hai dạng được gắn nhãn:
+Hợp đồng kiểu này cho biết mỗi đơn hàng hợp lệ tạo ra một bản tóm tắt có đủ ba thành phần. Cần xác định rõ quy tắc tính tổng và miền giá trị hợp lệ của từng trường.
 
-- Kết quả thành công chứa \(b\).
-- Kết quả lỗi chứa \(e\).
+### Hàm có thể thất bại
 
-Đây không phải cặp \((b,e)\) chứa đồng thời cả hai.
-
-Tương tự:
+Một hàm toán học toàn phần phải trả về một giá trị cho mọi đầu vào trong miền xác định. Trong chương trình, phép phân tích chuỗi hoặc tra cứu có thể thất bại. Thay vì bỏ qua trường hợp này, ta có thể mở rộng miền đích để biểu diễn kết quả có thể có:
 
 \[
-Option(B)=\{None\}\cup\{Some(b)\mid b\in B\}
+parseInt:String\to Option(\mathbb{Z})
 \]
 
-biểu diễn kết quả có thể không có giá trị thuộc \(B\).
+Trong đó Option có thể là Some(n) nếu phân tích thành công hoặc None nếu không hợp lệ. Hàm vẫn trả về đúng một giá trị thuộc kiểu Option cho mỗi chuỗi đầu vào.
 
-Ví dụ, hàm tìm kiếm có thể trả `Some(index)` hoặc `None`. Nó trả đúng một giá trị trong kiểu lựa chọn, không phải nhiều giá trị không xác định. Nếu dùng kiểu này để mô tả hàm toàn phần của chương trình, còn cần chương trình kết thúc với mọi đầu vào thuộc miền.
-
-## 12. Hàm cũng có thể là một giá trị đầu ra
-
-Tập các hàm từ \(B\) đến \(C\) được ký hiệu ở đây là \(C^B\). Một hàm:
+Một cách mô hình hóa khác là:
 
 \[
-F:A\to C^B
+lookup:Key\to Result(Value,Error)
 \]
 
-nhận \(a\in A\) và trả một hàm \(B\to C\).
+Kết quả là một giá trị có cấu trúc biểu diễn thành công hoặc lỗi. Điều này khác với việc nói hàm không có đầu ra; ta đã đưa trạng thái thất bại vào miền đích của hàm.
 
-Ví dụ:
+### Hàm từng phần và hàm toàn phần
+
+Trong toán học, một quy tắc chỉ xác định trên một phần của tập đầu vào có thể được mô hình hóa thành hàm từ miền con:
 
 \[
-F:\mathbb R\to(\mathbb R\to\mathbb R),
+f:A'\to B,\qquad A'\subseteq A
 \]
+
+Nếu muốn dùng toàn bộ \(A\) làm miền đầu vào, cần quy định rõ hành vi cho những trường hợp còn lại, chẳng hạn trả về Option, Result hoặc một giá trị mặc định có ý nghĩa. Không nên âm thầm xem một phép tính không xác định là đầu ra hợp lệ.
+
+## 9. Các phép toán và tính chất của hàm
+
+### Hợp thành hàm
+
+Cho \(f:A\to B\) và \(g:B\to C\). Hàm hợp thành:
 
 \[
-F(a)(x)=a+x.
+g\circ f:A\to C
 \]
 
-Với \(a=3\), kết quả \(F(3)\) là hàm cộng \(3\):
+được định nghĩa:
 
 \[
-F(3)(4)=7.
+(g\circ f)(a)=g(f(a))
 \]
 
-Giá trị \(F(3)\) chưa phải một số thực. Nó là một hàm, có thể được áp dụng tiếp cho một số thực.
-
-### 12.1. Liên hệ với hàm hai biến
-
-Từ:
+Ta thực hiện \(f\) trước rồi đưa kết quả vào \(g\). Phép hợp thành kết hợp:
 
 \[
-f:A\times B\to C,
+h\circ(g\circ f)=(h\circ g)\circ f
 \]
 
-có thể định nghĩa:
+miễn là miền và miền đích khớp nhau.
+
+### Hàm bằng nhau
+
+Hai hàm \(f:A\to B\) và \(g:A\to B\) bằng nhau khi chúng có cùng miền xác định, cùng miền đích và:
 
 \[
-F:A\to C^B,
-\qquad
-F(a)(b)=f(a,b).
+\forall x\in A,\quad f(x)=g(x)
 \]
 
-Ngược lại, từ \(F\) có thể lấy lại \(f(a,b)=F(a)(b)\). Cách chuyển từ nhận một cặp sang trả một hàm được gọi là *currying*.
+Đây là nguyên tắc bằng nhau theo từng đầu vào (extensional equality). Hai cách cài đặt khác nhau có thể biểu diễn cùng một hàm nếu cho cùng đầu ra với mọi đầu vào thuộc miền xác định.
 
-Hai cách mô tả chứa cùng thông tin trong mô hình các hàm toàn phần, nhưng có kiểu trung gian khác nhau. Với \(f\), cần cặp \((a,b)\) để nhận kết quả thuộc \(C\); với \(F\), sau bước đầu ta nhận một hàm \(B\to C\).
+### Hàm hằng và hàm đồng nhất
 
-### 12.2. Cố định một đối số
+- Hàm hằng \(c:A\to B\) luôn trả về một giá trị \(b_0\in B\): \(c(a)=b_0\).
+- Hàm đồng nhất \(id_A:A\to A\) giữ nguyên đầu vào: \(id_A(a)=a\).
 
-Với \(a_0\) cố định, đặt:
+Hàm đồng nhất là phần tử đơn vị của phép hợp thành:
 
 \[
-f_{a_0}:B\to C,
-\qquad f_{a_0}(b)=f(a_0,b).
+f\circ id_A=f,\qquad id_B\circ f=f
 \]
 
-Đây là một hàm một biến được tạo từ hàm hai biến bằng cách giữ một tọa độ không đổi. Nó không có nghĩa hàm ban đầu chỉ có một biến.
+## 10. Quy trình mô hình hóa một hàm
 
-## 13. Cấu trúc đầu vào và đầu ra trong đồ thị của hàm
+Khi chuyển một yêu cầu thành định nghĩa hàm hoặc chữ ký hàm trong chương trình, hãy thực hiện:
 
-Nếu:
+1. **Xác định đầu vào:** có bao nhiêu thành phần, kiểu dữ liệu gì và mỗi thành phần thuộc miền nào?
+2. **Xác định miền xác định:** có điều kiện nào như mẫu khác 0, số không âm hoặc mã định danh phải tồn tại?
+3. **Xác định đầu ra:** hàm trả về một giá trị đơn, tuple, record, vector, ma trận, tập hợp hay kiểu kết quả có thể lỗi?
+4. **Xác định miền đích:** mô tả kiểu và giới hạn của mọi đầu ra hợp lệ.
+5. **Viết quy tắc ánh xạ:** nêu rõ mỗi đầu vào được chuyển thành đầu ra nào.
+6. **Kiểm tra tính đơn trị:** cùng một đầu vào trong cùng điều kiện phải có đúng một kết quả theo định nghĩa hàm.
+7. **Kiểm tra ví dụ và biên:** thử các giá trị thông thường, rỗng, cực trị và trường hợp lỗi để tìm điểm thiếu trong đặc tả.
 
-\[
-f:A\times B\to C\times D,
-\]
+Một chữ ký hàm rõ ràng có thể được xem như một hợp đồng toán học: nó mô tả những gì hàm nhận và loại kết quả mà hàm phải trả.
 
-đồ thị của hàm là tập con:
+## 11. Những nhầm lẫn thường gặp
 
-\[
-G_f\subseteq(A\times B)\times(C\times D).
-\]
+- **Nhầm miền đích với tập giá trị:** miền đích là tập đầu ra cho phép; tập giá trị chỉ gồm những đầu ra thực sự đạt được.
+- **Không nêu miền xác định:** cùng công thức có thể tạo ra các hàm khác nhau khi miền đầu vào thay đổi.
+- **Nhầm hàm nhiều biến với hàm nhiều đầu ra:** nhiều biến nói về đầu vào; cấu trúc đầu ra nói về giá trị được trả về.
+- **Cho rằng tuple gồm nhiều kết quả riêng:** tuple là một giá trị duy nhất có nhiều thành phần.
+- **Nhầm quan hệ với hàm:** một quan hệ có thể gán nhiều đầu ra cho cùng một đầu vào hoặc không gán đầu ra nào.
+- **Bỏ qua kiểu của thành phần:** record trả về phải xác định kiểu và ý nghĩa của từng trường.
+- **Ẩn lỗi ngoài miền:** phép tính không xác định cần được loại khỏi miền hoặc biểu diễn rõ bằng kiểu kết quả.
+- **Cho rằng hàm ngược luôn tồn tại:** hàm ngược toàn phần cần hàm ban đầu song ánh.
 
-Một phần tử đồ thị có dạng:
+## 12. Tự kiểm tra
 
-\[
-((a,b),(c,d)).
-\]
+**Bài 1.** Cho \(f:\mathbb{R}\to\mathbb{R}\), \(f(x)=x^2\). Miền xác định, miền đích và tập giá trị là gì?
 
-Có thể chuyển cách biểu diễn thành bộ bốn \((a,b,c,d)\) nếu đã thống nhất vai trò. Nhưng không được coi bốn vị trí là bốn đầu vào độc lập. Hai vị trí đầu xác định đầu vào, hai vị trí sau tạo một giá trị kết quả.
+Miền xác định là \(\mathbb{R}\), miền đích là \(\mathbb{R}\), tập giá trị là \([0,+\infty)\).
 
-Điều kiện hàm vẫn là:
+**Bài 2.** Hàm \(g(x,y)=x+y\) có bao nhiêu biến đầu vào và kiểu đầu ra là gì nếu \(x,y\in\mathbb{R}\)?
 
-> Với mỗi cặp đầu vào hợp lệ \((a,b)\), tồn tại đúng một cặp đầu ra \((c,d)\).
+Hàm có hai biến đầu vào và một đầu ra thuộc \(\mathbb{R}\). Có thể viết \(g:\mathbb{R}^2\to\mathbb{R}\).
 
-Một tập bộ bốn bất kỳ chưa chắc đáp ứng điều kiện này. Kiểu và hướng diễn giải giúp xác định thuộc tính nào cần chứng minh.
+**Bài 3.** Hàm \(F(t)=(t,t^2)\) có phải là hàm hai biến không?
 
-## 14. Cách viết hợp đồng cho hàm có cấu trúc
+Không. Hàm chỉ nhận một biến \(t\); đầu ra là một cặp có hai thành phần. Có thể viết \(F:\mathbb{R}\to\mathbb{R}^2\).
 
-Một hợp đồng hữu ích thường nêu:
+**Bài 4.** Vì sao \(f(x)=1/x\) không phải hàm từ toàn bộ \(\mathbb{R}\) đến \(\mathbb{R}\) theo công thức đã cho?
 
-1. Miền của từng thành phần đầu vào.
-2. Các ràng buộc kết hợp giữa chúng.
-3. Kiểu của toàn bộ giá trị đầu ra.
-4. Ý nghĩa từng thành phần hoặc từng nhánh kết quả.
-5. Quan hệ giữa đầu vào và đầu ra.
+Vì công thức không xác định tại \(x=0\). Có thể giới hạn miền xác định thành \(\mathbb{R}\setminus\{0\}\).
 
-Ví dụ cho hàm tóm tắt danh sách:
+**Bài 5.** Một hàm trả về Result<Data, Error> có thể được xem là hàm toàn phần không?
 
-```text
-Đầu vào:
-    Một danh sách số thực hữu hạn, không rỗng.
+Có, nếu với mọi đầu vào thuộc miền xác định, hàm luôn trả về đúng một giá trị thuộc kiểu Result<Data, Error>. Trường hợp lỗi được biểu diễn như một loại đầu ra hợp lệ.
 
-Đầu ra:
-    Một bản ghi với count, minimum, maximum, mean.
-
-Bảo đảm:
-    count bằng độ dài đầu vào.
-    minimum và maximum là các giá trị cực trị của đầu vào.
-    mean bằng tổng chia cho count.
-```
-
-Tính duy nhất đến từ việc các trường đều được định nghĩa duy nhất. Điều kiện không rỗng bảo đảm các trường cực trị và trung bình có nghĩa.
-
-Số lượng đối số hoặc thành phần kết quả không tự cho biết độ phức tạp thuật toán. Một giá trị kết quả là danh sách dài vẫn có thể cần nhiều bước để tạo. Khi phân tích tăng trưởng, cần nêu kích thước dữ liệu và mô hình chi phí riêng.
-
-## 15. Những nhầm lẫn thường gặp
-
-### 15.1. Cho rằng hàm nhiều biến có nhiều kết quả không duy nhất
-
-Nhiều tọa độ đầu vào không thay đổi yêu cầu một giá trị đầu ra cho mỗi bộ đầu vào.
-
-### 15.2. Coi một bộ kết quả là nhiều giá trị cạnh tranh
-
-\((q,r)\) là một phần tử của tập đích tích. Nó khác việc một đầu vào được gán hai đầu ra riêng rẽ mà chưa có quy tắc chọn.
-
-### 15.3. Nhầm tập nghiệm duy nhất với nghiệm duy nhất
-
-Tập \(\{-2,2\}\) là một tập nghiệm duy nhất, nhưng chứa hai nghiệm. Hàm trả tập và hàm chọn một số có tập đích khác nhau.
-
-### 15.4. Bỏ điều kiện miền của một trường
-
-Trả bản ghi có nhiều trường không làm các phép tính như trung bình hoặc giá trị nhỏ nhất tự xác định trên dữ liệu rỗng.
-
-### 15.5. Nhầm kiểu tích và kiểu lựa chọn
-
-Một bộ chứa đủ các thành phần; một kết quả có nhãn chọn một nhánh. Cần mô hình đúng sự xuất hiện đồng thời hay thay thế của thông tin.
-
-### 15.6. Coi số đối số trong mã là định nghĩa duy nhất của số biến toán học
-
-Đóng gói một cặp trong một tham số là lựa chọn giao diện. Miền tích và ý nghĩa các tọa độ mới thể hiện đầy đủ mô hình.
-
-## 16. Bài tập có lời giải
-
-### Bài 1: Xác định kiểu
-
-Hàm \(f(x,y)=(x+y,x-y)\) trên số thực có miền và tập đích tự nhiên nào?
-
-**Lời giải:** \(f:\mathbb R^2\to\mathbb R^2\). Nó có hai tọa độ đầu vào và trả một cặp số thực.
-
-### Bài 2: Một chuỗi có phải nhiều đối số không?
-
-Hàm `length` nhận chuỗi `"Java"`. Vì chuỗi có bốn ký tự, có phải đây là hàm bốn biến không?
-
-**Lời giải:** không. Miền là tập chuỗi, mỗi chuỗi là một đối tượng đầu vào. Hàm một biến có thể nhận đối tượng có cấu trúc bên trong.
-
-### Bài 3: Thương và số dư
-
-Tính \(divmod(23,4)\) theo điều kiện \(23=4q+r\), \(0\le r<4\).
-
-**Lời giải:** \((q,r)=(5,3)\). Cặp \((4,7)\) cũng thỏa phương trình nhưng không thỏa cận số dư, nên không là kết quả theo đặc tả.
-
-### Bài 4: Tập kết quả rỗng
-
-Một hàm \(F:A\to\mathcal P(B)\) nhận đầu vào \(a\) và trả \(\varnothing\). Có phải \(F\) không có giá trị tại \(a\) không?
-
-**Lời giải:** không. Giá trị tại \(a\) là tập rỗng, một phần tử hợp lệ của \(\mathcal P(B)\). Điều đó khác với hàm chưa xác định tại \(a\).
-
-### Bài 5: Số nghiệm và tập nghiệm
-
-Với \(Roots(t)=\{x\in\mathbb R:x^2=t\}\), xác định \(Roots(9)\), \(Roots(0)\), \(Roots(-4)\).
-
-**Lời giải:** lần lượt là \(\{-3,3\}\), \(\{0\}\), \(\varnothing\). Mỗi đầu vào có một tập nghiệm duy nhất.
-
-### Bài 6: Lấy hàm thành phần
-
-Nếu \(h(x)=(x,x^2)\), hàm lấy thành phần thứ hai là gì?
-
-**Lời giải:** \(h_2=\pi_2\circ h\), nên \(h_2(x)=x^2\). Hàm chiếu lấy đúng vị trí trong bộ kết quả.
-
-### Bài 7: Hàm trả hàm
-
-Cho \(F(a)(b)=a+b\). \(F(2)\) là số hay hàm? \(F(2)(5)\) bằng bao nhiêu?
-
-**Lời giải:** \(F(2)\) là hàm \(b\mapsto2+b\). Áp dụng tiếp cho \(5\) cho giá trị \(7\).
-
-### Bài 8: Tìm điều kiện miền còn thiếu
-
-Một hàm trả bản ghi gồm số phần tử, nhỏ nhất, lớn nhất và trung bình của danh sách số thực. Nếu giữ các định nghĩa thông thường cho mọi trường, cần điều kiện đầu vào nào?
-
-**Lời giải:** danh sách hữu hạn phải không rỗng. Nếu muốn nhận danh sách rỗng, cần đổi đặc tả hoặc kiểu của những trường chưa có giá trị trong trường hợp đó.
-
-## 17. Điều cần giữ khi mô hình hóa hàm
-
-Số biến mô tả các tọa độ đầu vào; cấu trúc tập đích mô tả loại giá trị đầu ra. Một hàm có thể trả bộ, bản ghi, tập, danh sách hoặc một hàm khác mà vẫn gán đúng một giá trị cho mỗi đầu vào hợp lệ.
-
-Hãy ghi rõ miền, ràng buộc giữa các thành phần và kiểu của toàn bộ kết quả. Khi những phần này được phân biệt, ta có thể nối mô hình toán học với chữ ký chương trình mà không nhầm nhiều thành phần dữ liệu với nhiều kết quả không duy nhất.
+Hàm một biến, hàm nhiều biến và hàm nhận giá trị có cấu trúc đều tuân theo cùng một nguyên tắc: mỗi đầu vào thuộc miền xác định phải được gán đúng một đầu ra thuộc miền đích. Khi mô tả rõ miền, kiểu đầu vào và cấu trúc đầu ra, ta có thể xây dựng công thức toán học, chữ ký hàm và hợp đồng chương trình chính xác hơn.

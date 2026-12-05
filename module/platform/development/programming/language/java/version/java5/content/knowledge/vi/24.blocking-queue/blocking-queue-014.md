@@ -1,214 +1,481 @@
 # Lựa chọn hàng đợi theo thứ tự, dung lượng và chiến lược chờ
 
-## 1. Chọn theo hợp đồng xử lý trước khi chọn tên lớp
+Chọn một hàng đợi đồng thời không chỉ là chọn cấu trúc lưu phần tử. Trong Java, các implementation của `BlockingQueue` và các interface liên quan quyết định **thứ tự phần tử được lấy ra, số phần tử có thể chờ, cách producer phối hợp với consumer và hành vi khi hệ thống quá tải**. Chọn sai queue có thể làm backlog tăng không kiểm soát, làm mất thứ tự nghiệp vụ hoặc khiến worker chờ lâu ngoài dự kiến.
 
-Hàng đợi nằm giữa bên tạo dữ liệu (producer) và bên xử lý (consumer). Nó quyết định công việc nào được lấy tiếp theo, cho phép tích lũy bao nhiêu việc, và bên gọi phải làm gì khi chưa thể thêm hoặc lấy. Ba quyết định này tác động trực tiếp tới tính đúng đắn, độ trễ và khả năng chịu quá tải.
+Bài thuộc chương **BlockingQueue** của module `JAVA_VERSION_JAVA5`. Mục tiêu của module là hệ thống hóa các API Java 5 vẫn hữu ích trong Java hiện đại; vì vậy bài tập trung vào các queue concurrent còn được sử dụng như `ArrayBlockingQueue`, `LinkedBlockingQueue`, `SynchronousQueue`, `PriorityBlockingQueue`, `DelayQueue`, `LinkedTransferQueue` và `LinkedBlockingDeque`.
 
-Không có một lớp `BlockingQueue` tốt nhất cho mọi bài toán. Cũng không thể chỉ chọn một lớp có chữ `Blocking` rồi coi như hệ thống đã có giới hạn bộ nhớ và cơ chế dừng. Cần chọn cả loại hàng đợi lẫn cách gọi API của nó.
+## 1. Ba câu hỏi trước khi chọn queue
 
-Bài này dùng các API vẫn áp dụng trong Java hiện đại và ví dụ biên dịch được bằng Java 17 trở lên.
+Trước khi chọn implementation, hãy xác định ba yêu cầu:
 
-## 2. Ba câu hỏi nền tảng
+1. **Thứ tự lấy phần tử:** FIFO, theo độ ưu tiên, theo thời điểm hết hạn hay chuyển giao trực tiếp cho consumer?
+2. **Dung lượng:** cần buffer hữu hạn để giới hạn backlog hay cần queue không giới hạn theo hợp đồng API?
+3. **Chiến lược khi không thể thêm ngay:** producer chờ, thử thêm và nhận kết quả, chờ có timeout hay chuyển giao trực tiếp?
 
-| Trục quyết định | Câu hỏi cần trả lời | Ví dụ yêu cầu |
-| --- | --- | --- |
-| Thứ tự và điều kiện được lấy | Việc đến trước, việc ưu tiên hơn, việc đến hạn hay một lần giao trực tiếp sẽ được nhận? | Giữ FIFO hoặc xử lý mức khẩn cấp trước |
-| Dung lượng | Có cho phép tích lũy không, tối đa bao nhiêu phần tử, khi đầy sẽ làm gì? | Chỉ giữ tối đa 500 việc chờ |
-| Chiến lược chờ | Thử ngay, chờ có giới hạn hay chờ cho đến khi có thể tiếp tục? | Consumer chờ việc; producer chỉ được chờ tối đa 100 ms |
+Ba câu hỏi này thường quyết định phần lớn lựa chọn. Sau đó mới cân nhắc fairness, bộ nhớ, throughput, độ trễ và cách vận hành.
 
-Thứ tự lấy không đồng nghĩa thứ tự hoàn tất. Dù hàng đợi FIFO, hai consumer có thể lấy A rồi B nhưng B xử lý xong trước vì tốn ít thời gian hơn. Nếu nghiệp vụ bắt buộc hoàn tất theo thứ tự, cần thiết kế việc xử lý và tổng hợp kết quả tương ứng, không chỉ thay loại hàng đợi.
+## 2. Bảng so sánh các implementation phổ biến
 
-## 3. So sánh những lựa chọn chính
+| Queue | Thứ tự lấy phần tử | Dung lượng | Hành vi đặc trưng |
+| --- | --- | --- | --- |
+| `ArrayBlockingQueue` | FIFO | Bounded, capacity cố định | Buffer dạng mảng; có tùy chọn fairness |
+| `LinkedBlockingQueue` | FIFO | Có thể bounded; mặc định capacity rất lớn | Buffer liên kết; phù hợp producer-consumer |
+| `SynchronousQueue` | Không lưu phần tử | Không có buffer, capacity bằng 0 | Direct handoff giữa producer và consumer |
+| `PriorityBlockingQueue` | Theo priority/comparator | Không giới hạn theo capacity nghiệp vụ | Phần tử ưu tiên cao hơn được lấy trước |
+| `DelayQueue` | Theo thời điểm delay hết hạn | Không giới hạn theo capacity nghiệp vụ | Chỉ lấy được phần tử đã đến hạn |
+| `LinkedTransferQueue` | FIFO theo thứ tự queue | Không giới hạn theo capacity nghiệp vụ | Hỗ trợ transfer để producer chờ consumer nhận |
+| `LinkedBlockingDeque` | Hai đầu deque | Có thể bounded; mặc định capacity rất lớn | Thêm/lấy ở đầu hoặc cuối |
 
-| Loại | Thứ tự/điều kiện lấy | Dung lượng | Khi nên cân nhắc | Điểm dễ hiểu sai |
-| --- | --- | --- | --- | --- |
-| `ArrayBlockingQueue` | FIFO | Cố định, phải chỉ định khi tạo | Cần vùng đệm hữu hạn với giới hạn phần tử rõ ràng | Dung lượng không tự tăng |
-| `LinkedBlockingQueue` | FIFO | Có thể chỉ định; mặc định `Integer.MAX_VALUE` | Cần FIFO với cấu trúc nút liên kết và giới hạn được lựa chọn rõ | Constructor không đối số không tạo một giới hạn nhỏ an toàn |
-| `PriorityBlockingQueue` | Theo thứ tự tự nhiên hoặc `Comparator` | Không giới hạn logic theo số phần tử | Việc cần được lấy theo độ ưu tiên | Đối số constructor là dung lượng ban đầu, không phải mức tối đa |
-| `DelayQueue` | Chỉ lấy phần tử đã đến hạn; đầu hàng đợi theo thời điểm hết trì hoãn | Không giới hạn logic theo số phần tử | Dữ liệu chỉ được nhận sau một khoảng trì hoãn | `size()>0` vẫn có thể chưa lấy được phần tử nào |
-| `SynchronousQueue` | Ghép một lần giao với một lần nhận | Không có vùng đệm, kể cả một chỗ | Cần chuyển giao trực tiếp giữa hai bên | `size()==0` không có nghĩa một lần giao không thể thành công |
+Các queue này đều có mục đích riêng. “Không giới hạn” trong bảng mô tả hợp đồng capacity của API, không có nghĩa bộ nhớ máy tính vô hạn. Queue không giới hạn vẫn có thể làm heap tăng đến mức gây áp lực GC hoặc hết bộ nhớ nếu producer vượt consumer trong thời gian dài.
 
-“Không giới hạn logic” không có nghĩa RAM vô hạn. Khi tốc độ vào vượt tốc độ xử lý kéo dài, số phần tử hoặc tài nguyên liên quan vẫn có thể tăng cho đến khi ứng dụng mất khả năng hoạt động.
+## 3. FIFO: chọn `ArrayBlockingQueue` hoặc `LinkedBlockingQueue`
 
-## 4. Chọn theo thứ tự và thời điểm dữ liệu sẵn sàng
+Nếu nghiệp vụ yêu cầu phần tử được lấy theo thứ tự đưa vào, hai lựa chọn phổ biến là `ArrayBlockingQueue` và `LinkedBlockingQueue`.
 
-### FIFO: ArrayBlockingQueue hoặc LinkedBlockingQueue
+### `ArrayBlockingQueue`
 
-FIFO nghĩa là phần tử xếp trước được lấy trước. Đây thường là lựa chọn phù hợp khi công việc không có quy tắc ưu tiên riêng và cần giữ thứ tự tiếp nhận ở tầng hàng đợi.
-
-`ArrayBlockingQueue` dùng mảng với số chỗ cố định. `LinkedBlockingQueue` dùng các nút liên kết và có constructor nhận giới hạn. Không kết luận một lớp luôn nhanh hơn lớp kia trong mọi tải; hãy đo với số producer/consumer, kích thước công việc, mức tranh chấp và cấu hình JVM thực tế.
-
-Chính sách `fair=true` của `ArrayBlockingQueue` liên quan tới thứ tự phục vụ các luồng chờ. Nó khác FIFO của dữ liệu: hàng đợi vẫn FIFO ngay cả khi dùng chính sách không công bằng mặc định. Công bằng có thể đổi thông lượng lấy việc giảm chênh lệch chờ giữa các luồng. Xem hợp đồng của [ArrayBlockingQueue — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html).
-
-### Ưu tiên: PriorityBlockingQueue
-
-`PriorityBlockingQueue` trả phần tử nhỏ nhất theo thứ tự so sánh đã cấu hình. “Nhỏ nhất” mang nghĩa của comparator, không tự có nghĩa là ít khẩn cấp nhất hay khẩn cấp nhất. Nếu quy ước số 1 khẩn cấp hơn số 2, comparator tăng dần theo số có thể phù hợp; nếu hệ thống dùng quy ước ngược thì cần comparator khác.
-
-Các phần tử có cùng độ ưu tiên không tự được bảo đảm FIFO. Nếu cần kết quả xác định giữa chúng, thêm khóa phụ như số thứ tự ổn định. Không sửa trường dùng để so sánh của một đối tượng khi nó vẫn nằm trong hàng đợi rồi mong hàng đợi tự sắp xếp lại.
-
-Thứ tự duyệt iterator hoặc in toàn bộ collection cũng không phải bằng chứng thứ tự lấy theo ưu tiên. Hãy kiểm tra bằng các thao tác lấy. Việc ưu tiên không tự ngắt một công việc ít ưu tiên đã được consumer lấy ra và đang chạy; cũng cần cân nhắc khả năng việc ít ưu tiên chờ lâu khi việc khẩn liên tục tới. Xem [PriorityBlockingQueue — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/PriorityBlockingQueue.html).
-
-### Đến hạn mới được lấy: DelayQueue
-
-`DelayQueue` dành cho phần tử thực hiện `Delayed`. Phần tử có thời gian còn lại nhỏ hơn hoặc bằng 0 mới đủ điều kiện được lấy bởi `poll`, `take` hoặc các cách lấy đầu tương ứng. `take` có thể phải chờ thời gian trì hoãn kết thúc dù trong hàng đợi đã có phần tử.
-
-Vì vậy, nó không chỉ là “hàng đợi ưu tiên có thêm `sleep`”. Có sự khác biệt giữa đứng đầu và đã đủ điều kiện nhận. `size()` đếm cả phần tử chưa đến hạn, còn `peek()` có thể thấy đầu chưa đến hạn; `poll()` lúc đó vẫn có thể trả `null`.
-
-Chọn nó khi ứng dụng cần quản lý dữ liệu đến hạn và tự có consumer xử lý, chẳng hạn một lần thử lại chỉ được phép bắt đầu sau một mốc. Với nhu cầu lập lịch tác vụ định kỳ hoặc quản lý vòng đời bộ thực thi, nên đánh giá công cụ lập lịch tương ứng thay vì tự xây tất cả chỉ bằng một hàng đợi. Hợp đồng lấy phần tử đến hạn nằm trong [DelayQueue — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/DelayQueue.html).
-
-### Chuyển giao trực tiếp: SynchronousQueue
-
-`SynchronousQueue` không tích lũy công việc trong vùng đệm. `put(e)` chờ một bên nhận; `take()` chờ một bên giao; `offer(e)` chỉ thành công khi có thể giao ngay cho bên nhận đang chờ. Chọn nó khi ứng dụng muốn một lần gửi phải gặp khả năng nhận, thay vì cho phép gửi vào một danh sách chờ.
-
-Không dùng nó như hàng đợi một chỗ. Với một chỗ đệm, producer có thể để lại dữ liệu trước khi consumer đến; với chuyển giao trực tiếp, không có bước để lại ấy. `size()` và `remainingCapacity()` đều bằng 0 không ngăn một cặp thao tác giao–nhận thành công; xem [SynchronousQueue — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/SynchronousQueue.html).
-
-## 5. Chọn dung lượng như một phần của chính sách quá tải
-
-### Giới hạn rõ ràng khi cần vùng đệm hữu hạn
+`ArrayBlockingQueue` là bounded FIFO queue dùng một mảng có kích thước cố định:
 
 ```java
-// Các khai báo minh họa; cả hai đều giữ tối đa 500 phần tử đang xếp hàng.
-BlockingQueue<Job> arrayBuffer = new ArrayBlockingQueue<>(500);
-BlockingQueue<Job> linkedBuffer = new LinkedBlockingQueue<>(500);
+BlockingQueue<Job> jobs = new ArrayBlockingQueue<Job>(500);
 ```
 
-Cả hai giới hạn đều áp dụng cho số phần tử còn ở trong hàng đợi. Chúng không tính công việc consumer đã lấy ra đang xử lý, dữ liệu producer còn đang giữ vì chưa thêm được, hoặc dữ liệu tồn ở tầng khác. Giới hạn số phần tử cũng không phải giới hạn byte vì mỗi phần tử có thể tham chiếu lượng dữ liệu khác nhau.
+Đặc điểm:
 
-Dung lượng lớn hơn có thể hấp thụ một đợt tăng tải tạm thời lớn hơn, nhưng đồng thời giữ nhiều dữ liệu hơn và có thể tăng thời gian xếp hàng. Nếu tốc độ nhận dài hạn luôn vượt tốc độ xử lý dài hạn, tăng dung lượng chỉ dời thời điểm đầy.
-
-`new LinkedBlockingQueue<>()` mặc định có giới hạn `Integer.MAX_VALUE`, không phải một vùng đệm nhỏ tự điều chỉnh. Dù không cấp sẵn từng ấy nút ngay lúc tạo, nó vẫn cho phép tích lũy một lượng dữ liệu rất lớn nếu không có giới hạn khác. Khi cần dung lượng hữu hạn có ý nghĩa với ứng dụng, truyền rõ con số vào constructor; xem [LinkedBlockingQueue — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/LinkedBlockingQueue.html).
-
-### Đừng nhầm initialCapacity với dung lượng tối đa
-
-`new PriorityBlockingQueue<>(100)` chỉ đặt dung lượng lưu ban đầu, không giới hạn hàng đợi ở 100 phần tử. `PriorityBlockingQueue` và `DelayQueue` không tự tạo backpressure bằng cách chờ chỗ trống ở phía thêm. Nếu vừa cần ưu tiên/đến hạn vừa cần giới hạn lượng công việc, phải có cơ chế tiếp nhận hữu hạn riêng và xác định rõ khi nào trả lại quyền tiếp nhận.
-
-Không thay tạm bằng FIFO hữu hạn rồi coi như đã đáp ứng yêu cầu ưu tiên. Ngược lại, cũng không chọn ưu tiên không giới hạn rồi bỏ qua yêu cầu giới hạn tài nguyên.
-
-## 6. Chọn chiến lược chờ bằng phương thức gọi
-
-Với hàng đợi FIFO hữu hạn, các chính sách điển hình là:
-
-| Yêu cầu của bên gọi | Phía thêm | Phía lấy | Kết quả cần xử lý |
-| --- | --- | --- | --- |
-| Không thể thực hiện là lỗi của giả định chương trình | `add(e)` | `remove()` | Ngoại lệ khi đầy/rỗng |
-| Thử ngay, chưa được thì làm việc khác | `offer(e)` | `poll()` | `false` hoặc `null` |
-| Chờ cho đến khi có thể tiếp tục | `put(e)` | `take()` | Thành công hoặc bị ngắt |
-| Chỉ dành một khoảng thời gian để chờ | `offer(e, timeout, unit)` | `poll(timeout, unit)` | Thành công, hết thời gian, hoặc bị ngắt |
-
-Loại hàng đợi quyết định điều kiện có thể thực hiện: chỗ trống đối với FIFO hữu hạn, bên đối ứng đối với `SynchronousQueue`, và thời điểm đến hạn đối với cách lấy của `DelayQueue`. Không suy từ chữ `put` rằng mọi lớp đều chờ khi thêm: hàng đợi không giới hạn logic không chờ một chỗ trống theo dung lượng.
-
-`offer` thất bại không tự thử lại, lưu bền vững hay báo lỗi tới người dùng. `poll` trả `null` không chứng minh luồng dữ liệu đã kết thúc. Ứng dụng cần viết rõ nhánh xử lý các kết quả này.
-
-Timed `offer`/`poll` giới hạn lần chờ thêm/lấy, không giới hạn thời gian xử lý sau khi lấy. Các thao tác chờ có thể ném `InterruptedException`; cần chuyển yêu cầu ngắt lên hoặc kết thúc tác vụ theo chính sách hủy, không nuốt ngoại lệ rồi lặp lại vô hạn.
-
-## 7. Ví dụ chạy đầy đủ: những lựa chọn có hợp đồng khác nhau
-
-Lưu vào `QueueSelectionDemo.java`. Chương trình không tạo luồng phụ, để kiểm tra các hợp đồng về thứ tự và dung lượng mà không phụ thuộc lịch chạy.
+- Capacity phải được chỉ định khi tạo queue và không thay đổi.
+- Không cần tạo node liên kết cho từng phần tử; bộ nhớ lưu trữ queue được cấp theo capacity.
+- Khi đầy, `put` chờ, `offer` trả `false` hoặc timed `offer` chờ trong giới hạn.
+- Constructor có thể nhận tham số fairness để điều phối các producer/consumer đang chờ.
 
 ```java
-import java.util.Comparator;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.PriorityBlockingQueue;
-import java.util.concurrent.SynchronousQueue;
+BlockingQueue<Job> fairJobs =
+    new ArrayBlockingQueue<Job>(500, true);
+```
 
-public class QueueSelectionDemo {
-    record Job(int priority, long sequence, String name) {}
+Nên cân nhắc khi cần giới hạn backlog rõ ràng, muốn biết trước dung lượng buffer và cần FIFO. Capacity cần được chọn theo tốc độ đến, tốc độ xử lý, bộ nhớ cho mỗi job và thời gian chờ chấp nhận được.
 
-    private static void check(boolean condition) {
-        if (!condition) {
-            throw new AssertionError("Unexpected queue result");
-        }
+### `LinkedBlockingQueue`
+
+`LinkedBlockingQueue` dùng các node liên kết và cho phép chỉ định capacity:
+
+```java
+BlockingQueue<Job> jobs =
+    new LinkedBlockingQueue<Job>(500);
+```
+
+Nếu không truyền capacity, constructor mặc định dùng giới hạn rất lớn `Integer.MAX_VALUE`. Vì vậy, khi cần backpressure hữu hạn, nên chỉ định capacity rõ ràng.
+
+Đặc điểm:
+
+- FIFO.
+- Có thể dùng như bounded queue khi truyền capacity.
+- Có thể tạo số node theo số phần tử đang được lưu, thay vì cấp trước một mảng có capacity cố định.
+- API không cung cấp tham số fairness như `ArrayBlockingQueue`.
+
+### Chọn giữa hai queue FIFO
+
+| Tiêu chí | `ArrayBlockingQueue` | `LinkedBlockingQueue` |
+| --- | --- | --- |
+| Cấu trúc | Mảng vòng có kích thước cố định | Node liên kết |
+| Capacity | Bắt buộc chỉ định | Có thể chỉ định; mặc định rất lớn |
+| Bộ nhớ queue | Vùng lưu trữ theo capacity | Node phát sinh theo phần tử |
+| Fairness | Có lựa chọn fairness trong constructor | Không có tham số fairness tương ứng |
+| Dùng khi | Muốn capacity cố định, dễ kiểm soát buffer | Muốn FIFO và có thể chọn capacity theo tải |
+
+Không nên kết luận queue nào luôn nhanh hơn. Hiệu năng phụ thuộc số producer/consumer, contention, kích thước phần tử, GC, fairness và tải thực tế. Hãy benchmark workload đại diện nếu throughput là yêu cầu quan trọng.
+
+## 4. Direct handoff: chọn `SynchronousQueue`
+
+`SynchronousQueue` không lưu phần tử để consumer lấy sau. Mỗi thao tác thêm cần được ghép với một consumer nhận phần tử:
+
+```java
+BlockingQueue<Runnable> handoff =
+    new SynchronousQueue<Runnable>();
+```
+
+Các phương thức thêm có ý nghĩa:
+
+- `offer(task)` thành công khi có consumer nhận ngay; nếu không có thì trả `false`.
+- `put(task)` chờ cho đến khi consumer nhận hoặc producer bị interrupt.
+- `offer(task, timeout, unit)` chờ consumer trong thời hạn rồi trả `false` nếu không có handoff.
+- `add(task)` ném `IllegalStateException` nếu không thể chuyển giao ngay.
+
+Queue này phù hợp khi producer chỉ muốn giao công việc khi có worker sẵn sàng nhận. Nó được dùng trong một số cấu hình executor có khả năng mở rộng worker theo nhu cầu.
+
+Không chọn `SynchronousQueue` nếu cần buffer để hấp thụ burst. Vì không lưu backlog, producer có thể phải chờ hoặc nhận kết quả từ chối thường xuyên khi consumer không sẵn sàng.
+
+## 5. Priority: chọn `PriorityBlockingQueue`
+
+Khi phần tử cần được lấy theo mức ưu tiên thay vì FIFO, dùng `PriorityBlockingQueue`:
+
+```java
+BlockingQueue<Job> jobs =
+    new PriorityBlockingQueue<Job>(32, jobComparator);
+```
+
+Queue lấy phần tử có thứ tự ưu tiên theo `Comparable` hoặc `Comparator`. Phần tử có thứ tự ưu tiên cao hơn theo quy tắc comparator sẽ nằm ở đầu và được lấy trước.
+
+Các điểm cần nhớ:
+
+- `PriorityBlockingQueue` không giới hạn số phần tử theo capacity nghiệp vụ; constructor capacity chỉ là gợi ý kích thước ban đầu.
+- `put` không chờ vì queue đầy theo capacity; queue không có giới hạn đầy hữu hạn để áp dụng backpressure.
+- `offer` thông thường nhận phần tử, trừ các lỗi như null hoặc lỗi so sánh.
+- Iterator không bảo đảm duyệt theo thứ tự priority; muốn lấy theo priority, dùng `poll()` hoặc `take()` lặp lại.
+- Các phần tử có cùng mức ưu tiên không được bảo đảm FIFO nếu comparator không thêm tiêu chí phụ.
+
+Ví dụ comparator:
+
+```java
+final class Job {
+    final int priority;
+    final long sequence;
+    final String name;
+
+    Job(int priority, long sequence, String name) {
+        this.priority = priority;
+        this.sequence = sequence;
+        this.name = name;
+    }
+}
+
+Comparator<Job> order =
+    Comparator.comparingInt((Job job) -> job.priority)
+              .thenComparingLong(job -> job.sequence);
+```
+
+Ví dụ trên sắp xếp priority tăng dần; nếu quy ước số nhỏ hơn là ưu tiên cao hơn, job có priority nhỏ được lấy trước. `sequence` tạo thứ tự phụ ổn định cho các job cùng mức ưu tiên. Nếu số lớn hơn mới là ưu tiên cao, cần đảo comparator theo quy ước nghiệp vụ.
+
+Priority queue có thể gây starvation: job ưu tiên thấp có thể chờ rất lâu nếu job ưu tiên cao liên tục đến. Nếu cần bảo đảm thời gian chờ, cân nhắc aging (tăng priority theo thời gian), chia nhiều queue theo mức ưu tiên hoặc scheduler có chính sách công bằng.
+
+## 6. Delay: chọn `DelayQueue`
+
+`DelayQueue` là queue không giới hạn chứa phần tử triển khai `Delayed`. Phần tử chỉ có thể được lấy khi delay của nó đã hết:
+
+```java
+public interface Delayed extends Comparable<Delayed> {
+    long getDelay(TimeUnit unit);
+}
+```
+
+Ví dụ một phần tử hết hạn theo thời gian tương đối:
+
+```java
+final class ExpiringTask implements Delayed {
+    private final long deadlineNanos;
+    private final String id;
+
+    ExpiringTask(String id, long delay, TimeUnit unit) {
+        this.id = id;
+        this.deadlineNanos =
+            System.nanoTime() + unit.toNanos(delay);
     }
 
-    public static void main(String[] args) {
-        ArrayBlockingQueue<String> fifo = new ArrayBlockingQueue<>(2);
-        check(fifo.offer("B"));
-        check(fifo.offer("A"));
-        check(!fifo.offer("C"));
-        System.out.println("bounded third offer: false");
-        System.out.println("FIFO removal: " + fifo.poll() + ", " + fifo.poll());
+    public long getDelay(TimeUnit unit) {
+        long remaining = deadlineNanos - System.nanoTime();
+        return unit.convert(remaining, TimeUnit.NANOSECONDS);
+    }
 
-        LinkedBlockingQueue<String> defaultLinked = new LinkedBlockingQueue<>();
-        System.out.println("default linked remaining: "
-                + defaultLinked.remainingCapacity());
+    public int compareTo(Delayed other) {
+        if (other == this) {
+            return 0;
+        }
+        ExpiringTask that = (ExpiringTask) other;
+        return Long.compare(this.deadlineNanos, that.deadlineNanos);
+    }
 
-        Comparator<Job> order = Comparator.comparingInt(Job::priority)
-                .thenComparingLong(Job::sequence);
-        PriorityBlockingQueue<Job> priority =
-                new PriorityBlockingQueue<>(2, order);
-
-        priority.add(new Job(2, 0, "A"));
-        priority.add(new Job(1, 1, "B"));
-        priority.add(new Job(1, 2, "C"));
-        check(priority.size() == 3);
-        System.out.println("priority size after three inserts: " + priority.size());
-
-        String names = priority.remove().name() + ", "
-                + priority.remove().name() + ", " + priority.remove().name();
-        check("B, C, A".equals(names));
-        System.out.println("priority removal: " + names);
-
-        SynchronousQueue<String> direct = new SynchronousQueue<>();
-        check(!direct.offer("X"));
-        System.out.println("direct offer without receiver: false");
-        System.out.println("direct size: " + direct.size());
+    public String getId() {
+        return id;
     }
 }
 ```
 
-Biên dịch và chạy:
+Sử dụng:
 
-```shell
-javac --release 17 QueueSelectionDemo.java
-java QueueSelectionDemo
+```java
+DelayQueue<ExpiringTask> expirations =
+    new DelayQueue<ExpiringTask>();
+
+expirations.put(
+    new ExpiringTask("session-42", 30, TimeUnit.SECONDS)
+);
+
+ExpiringTask expired = expirations.take();
 ```
 
-Stdout:
+`take()` chờ cho đến khi phần tử ở đầu queue hết delay. Phần tử có thời gian còn lại ngắn nhất được xét trước.
 
-```text
-bounded third offer: false
-FIFO removal: B, A
-default linked remaining: 2147483647
-priority size after three inserts: 3
-priority removal: B, C, A
-direct offer without receiver: false
-direct size: 0
+Phù hợp với:
+
+- Quản lý tác vụ cần chạy sau một khoảng delay.
+- Hết hạn session/cache entry theo thời gian tương đối.
+- Retry có lịch chờ hoặc tác vụ trì hoãn trong một process.
+
+Không dùng `DelayQueue` như một bộ lập lịch bền vững. Phần tử nằm trong heap của process; khi process dừng, queue trong bộ nhớ không tự lưu lại lịch. Nếu cần lịch tồn tại qua restart, cần lưu deadline ở storage bền vững hoặc dùng scheduler chuyên dụng.
+
+## 7. Transfer: chọn `LinkedTransferQueue`
+
+`LinkedTransferQueue` triển khai `TransferQueue` và `BlockingQueue`. Nó hỗ trợ cả enqueue thông thường lẫn thao tác chuyển giao có thể chờ consumer:
+
+```java
+TransferQueue<Message> messages =
+    new LinkedTransferQueue<Message>();
 ```
 
-`fifo` chứa B trước A nên lấy B trước A, không sắp xếp theo chữ cái. Nó đã đủ hai chỗ khi thêm C nên lần `offer` thứ ba thất bại.
+Các thao tác đáng chú ý:
 
-Hàng đợi liên kết mặc định báo sức chứa còn lại là `Integer.MAX_VALUE` lúc rỗng. Đây là giới hạn số phần tử của constructor, không phải lượng RAM khả dụng đã được đo.
+| Phương thức | Ý nghĩa |
+| --- | --- |
+| `put(e)` | Đưa phần tử vào queue; không chờ consumer nhận |
+| `offer(e)` | Đưa phần tử vào queue ngay |
+| `transfer(e)` | Chờ cho đến khi consumer nhận phần tử |
+| `tryTransfer(e)` | Chỉ chuyển giao nếu consumer có thể nhận ngay; nếu không trả `false` |
+| `tryTransfer(e, timeout, unit)` | Chờ consumer nhận trong thời hạn |
+| `hasWaitingConsumer()` | Ước lượng có consumer đang chờ nhận hay không |
 
-Ở hàng đợi ưu tiên, số 2 trong constructor không ngăn chèn phần tử thứ ba. Comparator cho mức 1 đi trước mức 2; B và C cùng mức 1 được phân định bằng `sequence`, nên kết quả lấy là B, C, A. Thứ tự ổn định đến từ quy tắc so sánh của chương trình.
+Khác biệt quan trọng: `LinkedTransferQueue` có thể giữ phần tử trong queue, nhưng `transfer` yêu cầu producer đợi đến khi consumer nhận. Đây là lựa chọn khi một số message cần xác nhận handoff ở mức consumer đã lấy, trong khi các message khác có thể enqueue bình thường.
 
-`direct` không có consumer nào đang nhận nên không thể giao X; nó không giữ X lại cho tương lai. Chương trình không dùng `put` ở đây vì sẽ không có luồng khác để ghép nhận.
+Queue này không có capacity hữu hạn để tạo backpressure theo số phần tử. Nếu producer liên tục dùng `put` hoặc `offer` mà consumer không theo kịp, backlog vẫn có thể tăng. Dùng `transfer` không thay thế chính sách timeout, lưu bền vững hay giới hạn tải toàn hệ thống.
 
-## 8. Ghép yêu cầu thực tế với lựa chọn
+## 8. Hai đầu: chọn `LinkedBlockingDeque`
 
-| Bài toán | Hướng lựa chọn | Điều cần quyết định thêm |
+`BlockingDeque` mở rộng `BlockingQueue` và cho phép thêm/lấy phần tử ở cả đầu và cuối. `LinkedBlockingDeque` là implementation liên kết, có thể bounded:
+
+```java
+BlockingDeque<String> deque =
+    new LinkedBlockingDeque<String>(100);
+```
+
+Các thao tác tiêu biểu:
+
+- `putFirst(e)` / `putLast(e)`: chờ capacity rồi thêm ở đầu/cuối.
+- `offerFirst(e)` / `offerLast(e)`: thử thêm ngay.
+- `takeFirst()` / `takeLast()`: chờ phần tử rồi lấy ở đầu/cuối.
+- `pollFirst(timeout, unit)` / `pollLast(timeout, unit)`: chờ lấy phần tử trong thời hạn.
+
+Deque có thể được dùng như FIFO khi thêm cuối và lấy đầu, hoặc như LIFO khi thêm/lấy cùng một đầu. LIFO hữu ích trong một số thuật toán work stack, nhưng có thể khiến phần tử cũ chờ lâu nếu phần tử mới liên tục được thêm vào.
+
+Chỉ dùng deque khi nghiệp vụ thật sự cần thao tác hai đầu hoặc cần mô hình work queue/stack. Nếu chỉ cần FIFO producer-consumer, `BlockingQueue` thường thể hiện ý định rõ hơn.
+
+## 9. Chọn theo dung lượng và backpressure
+
+Dung lượng queue quyết định số công việc có thể chờ trong bộ nhớ:
+
+| Nhu cầu | Lựa chọn thường phù hợp |
+| --- | --- |
+| Phải giới hạn backlog hữu hạn | `ArrayBlockingQueue` hoặc `LinkedBlockingQueue(capacity)` |
+| Không cần buffer, chỉ giao khi consumer sẵn sàng | `SynchronousQueue` |
+| Ưu tiên theo comparator, chấp nhận không có capacity hữu hạn | `PriorityBlockingQueue` |
+| Chờ đến thời điểm hết delay | `DelayQueue` |
+| Có enqueue bình thường và handoff chờ consumer | `LinkedTransferQueue` |
+| Cần thêm/lấy từ cả hai đầu và có thể giới hạn capacity | `LinkedBlockingDeque(capacity)` |
+
+Khi queue bounded đầy, lựa chọn thao tác thêm quyết định backpressure:
+
+- `put` chặn producer đến khi có chỗ.
+- `offer` trả `false` ngay để caller xử lý overload.
+- `offer(timeout, unit)` chờ trong ngân sách thời gian rồi trả `false` nếu vẫn đầy.
+- `add` ném exception nếu không thêm được ngay.
+
+Với queue không giới hạn theo API như `PriorityBlockingQueue` hoặc `LinkedTransferQueue`, `put` không tạo backpressure do capacity. Cần một giới hạn ở tầng khác như semaphore, rate limiter, admission control hoặc queue bounded phía trước nếu cần kiểm soát lượng công việc đang chờ.
+
+## 10. Fairness: công bằng giữa luồng chờ
+
+Fairness là chính sách chọn producer/consumer đang chờ được tiếp cận queue. Nó khác với thứ tự phần tử:
+
+- FIFO là thứ tự các phần tử được lấy ra.
+- Priority là thứ tự phần tử theo comparator.
+- Fairness là chính sách phân phối cơ hội cho các luồng đang chờ.
+
+`ArrayBlockingQueue` cho phép chọn fairness trong constructor:
+
+```java
+BlockingQueue<Job> queue =
+    new ArrayBlockingQueue<Job>(100, true);
+```
+
+`SynchronousQueue` cũng có constructor nhận fairness. Fairness có thể giảm starvation giữa các luồng đang chờ, nhưng thường làm giảm throughput hoặc tăng chi phí điều phối.
+
+Không nên suy ra rằng mọi queue FIFO đều công bằng giữa các producer. `LinkedBlockingQueue` không cung cấp tham số fairness tương ứng. Chỉ bật fairness khi tính công bằng giữa các luồng là yêu cầu có ý nghĩa, và đo lại hiệu năng.
+
+## 11. Chiến lược chờ khi lấy phần tử
+
+Chọn queue còn cần quyết định consumer chờ như thế nào:
+
+| Phương thức lấy | Khi queue rỗng |
+| --- | --- |
+| `remove()` | Ném `NoSuchElementException` |
+| `poll()` | Trả `null` ngay |
+| `take()` | Chờ đến khi có phần tử |
+| `poll(timeout, unit)` | Chờ trong thời hạn; hết hạn trả `null` |
+
+`null` không phải message hợp lệ của `BlockingQueue`. Vì vậy, `poll()` trả `null` có thể được dùng để biểu thị chưa có phần tử; với `take()`, luồng chỉ trở về khi đã lấy được phần tử hoặc bị interrupt.
+
+Ví dụ consumer dùng timeout để kiểm tra tín hiệu dừng:
+
+```java
+while (!Thread.currentThread().isInterrupted()) {
+    Job job = queue.poll(500, TimeUnit.MILLISECONDS);
+    if (job != null) {
+        process(job);
+    } else {
+        checkShutdownSignal();
+    }
+}
+```
+
+Nếu dùng `take()`, consumer có thể chờ vô hạn khi queue rỗng và cần interrupt hoặc một giao thức sentinel để dừng. Chọn cách chờ theo yêu cầu latency, tải và vòng đời consumer.
+
+## 12. Ví dụ chọn queue cho pipeline xử lý công việc
+
+Giả sử hệ thống nhận job từ API và xử lý ở worker:
+
+```java
+BlockingQueue<Job> queue =
+    new ArrayBlockingQueue<Job>(300);
+
+ExecutorService consumers = Executors.newFixedThreadPool(4);
+
+for (int i = 0; i < 4; i++) {
+    consumers.submit(() -> {
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
+                Job job = queue.take();
+                process(job);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    });
+}
+
+boolean accepted = queue.offer(
+    incomingJob, 100, TimeUnit.MILLISECONDS
+);
+
+if (!accepted) {
+    respondOverloaded();
+}
+```
+
+Lựa chọn ở đây:
+
+- FIFO bảo toàn thứ tự enqueue trong queue.
+- Capacity 300 giới hạn số job chờ trong bộ nhớ.
+- Timed `offer` giới hạn thời gian request producer phải chờ.
+- Consumer dùng `take` để chờ khi queue rỗng.
+- Nếu queue đầy quá 100 ms, API phản hồi overload thay vì giữ request thread vô hạn.
+
+Ví dụ minh họa chính sách queue, chưa phải toàn bộ thiết kế shutdown của service. Trong ứng dụng thật, cần xác định cách dừng consumer, xử lý job đang chạy, bảo đảm dữ liệu không mất và đóng executor theo đúng owner.
+
+## 13. Memory consistency và quyền sở hữu phần tử
+
+`BlockingQueue` có memory consistency effect: **các hành động của luồng A trước khi đặt object vào queue happen-before các hành động của luồng B sau khi truy cập hoặc lấy object đó khỏi queue**. Quan hệ happens-before này công bố các thay đổi đã thực hiện trước enqueue; nó không đồng bộ những lần sửa object diễn ra sau đó.
+
+Ví dụ:
+
+```java
+final class Job {
+    int input;
+}
+
+Job job = new Job();
+job.input = 42;
+queue.put(job);
+```
+
+Consumer:
+
+```java
+Job received = queue.take();
+System.out.println(received.input); // 42
+```
+
+Các thay đổi trước khi enqueue được công bố cho consumer theo hợp đồng memory consistency. Tuy nhiên, queue không làm object mutable trở thành thread-safe:
+
+- Producer không nên tiếp tục sửa object sau khi enqueue nếu consumer có thể đọc cùng lúc.
+- Nếu nhiều consumer cùng nhận một tham chiếu qua kênh khác và sửa object, cần đồng bộ riêng.
+- Ưu tiên message immutable hoặc quy ước chuyển quyền sở hữu rõ ràng sau enqueue.
+
+## 14. Các tiêu chí vận hành cần theo dõi
+
+Không chọn queue chỉ từ benchmark throughput. Trong vận hành, cần theo dõi:
+
+| Chỉ số | Điều cần biết |
+| --- | --- |
+| Queue depth | Backlog đang tăng hay giảm? |
+| Enqueue wait time | Producer phải chờ bao lâu để thêm phần tử? |
+| Offer rejection count | Bao nhiêu công việc bị từ chối do queue đầy hoặc không có consumer? |
+| Queue residence time | Công việc chờ bao lâu trước khi consumer lấy? |
+| Consumer processing time | Consumer xử lý có chậm hơn tốc độ producer không? |
+| Oldest item age | Có phần tử nào bị chờ quá lâu hoặc bị starvation không? |
+| Heap/GC pressure | Backlog có giữ quá nhiều object trong bộ nhớ không? |
+
+Với `PriorityBlockingQueue`, theo dõi thời gian chờ theo từng mức ưu tiên để phát hiện starvation. Với `DelayQueue`, theo dõi số phần tử đến hạn nhưng chưa được xử lý. Với `SynchronousQueue`, theo dõi số lần handoff thất bại hoặc producer phải chờ.
+
+## 15. Những lỗi thường gặp khi chọn queue
+
+| Lỗi | Hậu quả | Cách khắc phục |
 | --- | --- | --- |
-| Xử lý nền FIFO, chỉ cho phép một lượng việc chờ hữu hạn | `ArrayBlockingQueue(capacity)` hoặc `LinkedBlockingQueue(capacity)` | Dung lượng, từ chối hay chờ khi đầy, cơ chế dừng |
-| Việc khẩn phải được lấy trước việc thường đang chờ | `PriorityBlockingQueue` với comparator rõ ràng | Khóa phụ khi bằng ưu tiên và giới hạn tiếp nhận ở ngoài |
-| Việc chỉ được lấy sau một mốc trì hoãn | `DelayQueue` | Cách biểu diễn thời gian, giới hạn tổng việc và vòng đời consumer |
-| Giao trực tiếp khi bên kia có thể nhận | `SynchronousQueue` | Chờ hay thử ngay, thời hạn ghép và khả năng hủy |
-| Cần một luồng chuyên đợi dữ liệu thay vì tự quay liên tục | Loại phù hợp kết hợp `take` hoặc timed `poll` | Đừng dùng vòng `poll` rỗng để giả lập chờ |
+| Dùng queue không giới hạn cho tải có thể tăng đột biến | Backlog tăng đến khi gây áp lực heap/GC | Dùng bounded queue và chính sách overload rõ ràng |
+| Dùng `PriorityBlockingQueue` nhưng kỳ vọng FIFO | Thứ tự xử lý khác thứ tự enqueue | Dùng FIFO queue hoặc comparator thể hiện thứ tự nghiệp vụ |
+| Kỳ vọng iterator của priority queue theo thứ tự ưu tiên | Iterator không bảo đảm thứ tự priority | Dùng `poll()`/`take()` để lấy theo priority |
+| Dùng `SynchronousQueue` làm buffer | Producer không thể tích lũy task khi consumer bận | Chọn queue bounded nếu cần hấp thụ burst |
+| Dùng `DelayQueue` cho lịch bền vững qua restart | Phần tử trong queue chỉ ở bộ nhớ process | Lưu deadline bền vững và khôi phục lịch khi khởi động |
+| Dùng `LinkedTransferQueue.put()` nhưng nghĩ producer chờ consumer nhận | `put()` chỉ enqueue, không chờ handoff | Dùng `transfer()` nếu cần đợi consumer nhận |
+| Chọn fairness mặc định mà không đo | Có thể giảm throughput hoặc không giải quyết đúng starvation | Xác định yêu cầu công bằng và benchmark |
+| Dùng deque nhưng không quy định đầu thêm/lấy | Thứ tự FIFO/LIFO không rõ ràng | Quy định rõ `putFirst/putLast` và `takeFirst/takeLast` |
+| Chỉ đo queue size | Không thấy thời gian chờ và độ trễ xử lý | Theo dõi residence time, enqueue wait và oldest age |
+| Cho rằng queue thread-safe bảo vệ object bên trong | Có thể phát sinh data race khi object tiếp tục bị sửa | Dùng immutable message hoặc ownership transfer |
 
-Không dùng `remainingCapacity()` để đặt trước chỗ: producer khác có thể thay đổi hàng đợi trước lần thêm. Không dùng `isEmpty()` rồi `remove()` như một thao tác lấy nguyên tử: consumer khác có thể lấy mất phần tử giữa hai lời gọi. Quyết định dựa vào kết quả của chính thao tác thêm/lấy.
+## 16. Bài thực hành
 
-## 9. Kiểm chứng lựa chọn bằng hành vi của hệ thống
+### Bài 1: Chọn FIFO bounded
 
-Sau khi đã chọn đúng hợp đồng, hãy đo thời gian công việc nằm chờ, số lần bị từ chối, thời gian producer chờ, số công việc đang xử lý và bộ nhớ thực tế. Độ sâu hàng đợi chỉ là một tín hiệu; với `SynchronousQueue`, nó luôn bằng 0 nên không phản ánh số producer đang chờ giao.
+Một pipeline cần giữ thứ tự nhận job và giới hạn tối đa 1.000 job chờ trong bộ nhớ.
 
-Nếu consumer có thể chết do lỗi, cần báo lỗi và giải phóng hoặc hủy các producer đang chờ. Nếu mọi luồng trong cùng bộ thực thi đều chờ thêm trong khi consumer còn đợi được cấp luồng, hàng đợi không tự sửa vòng phụ thuộc ấy.
+**Gợi ý:** `ArrayBlockingQueue` hoặc `LinkedBlockingQueue<>(1000)`. Chọn theo đặc điểm contention, fairness và benchmark; cả hai đều đáp ứng FIFO bounded.
 
-Cuối cùng, mọi `BlockingQueue` trong phạm vi này đều cấm phần tử `null` và không cung cấp giao thức đóng luồng dữ liệu thống nhất. Hãy thiết kế riêng việc ngừng nhận việc mới, thông báo kết thúc/hủy, đợi xử lý hoàn tất và quản lý công việc thất bại. Với hàng đợi ưu tiên hoặc trì hoãn, một dấu kết thúc đơn giản cũng phải tuân theo quy tắc lấy tương ứng; không mặc định nó sẽ đi sau mọi việc đã gửi.
+### Bài 2: Chuyển giao trực tiếp
 
-## 10. Tự kiểm tra
+Producer chỉ được gửi job khi có consumer sẵn sàng nhận ngay, không muốn lưu backlog.
 
-1. Cần FIFO và tối đa 200 việc chờ: có thể bắt đầu bằng lớp nào? `ArrayBlockingQueue<>(200)` hoặc `LinkedBlockingQueue<>(200)`, rồi chọn chính sách lúc đầy.
-2. `PriorityBlockingQueue<>(200)` có giới hạn 200 việc không? Không; đó là dung lượng ban đầu.
-3. `DelayQueue.size()==1` nhưng `poll()==null` có nhất thiết là lỗi không? Không; phần tử có thể chưa đến hạn.
-4. Chọn `SynchronousQueue` có làm producer luôn trả về ngay không? Không; `put` có thể chờ bên nhận.
-5. Muốn chỉ chờ tối đa một khoảng để lấy việc thì chọn gì? `poll(timeout, unit)`, rồi xử lý cả `null` và ngắt luồng.
-6. FIFO có bảo đảm hai consumer hoàn tất theo thứ tự lấy không? Không; thời gian xử lý của chúng có thể khác nhau.
+**Đáp án:** `SynchronousQueue`. Dùng `offer` nếu muốn thử ngay hoặc `put` nếu producer được phép chờ consumer nhận.
+
+### Bài 3: Ưu tiên job khẩn cấp
+
+Job có mức ưu tiên, số nhỏ hơn nghĩa là khẩn cấp hơn. Nếu cùng priority, job đến trước cần được lấy trước.
+
+**Gợi ý:** `PriorityBlockingQueue` với comparator sắp priority tăng dần rồi sequence tăng dần. Nếu cần giới hạn backlog, bổ sung admission control hoặc queue bounded ở tầng tiếp nhận.
+
+### Bài 4: Tác vụ chỉ được chạy sau thời điểm hết hạn
+
+Mỗi phần tử có deadline tương đối và consumer không được lấy trước khi hết delay.
+
+**Đáp án:** `DelayQueue` với phần tử triển khai `Delayed`; tính delay bằng thời gian đơn điệu như `System.nanoTime()`.
+
+### Bài 5: Chờ đến khi consumer nhận message
+
+Một producer phải biết consumer đã nhận message trước khi tiếp tục.
+
+**Đáp án:** `LinkedTransferQueue.transfer(e)` hoặc timed `tryTransfer` nếu cần giới hạn thời gian. `put(e)` không có bảo đảm chờ consumer nhận.
+
+### Bài 6: Chọn FIFO hay LIFO
+
+Một thuật toán cần xử lý phần tử mới nhất trước để mô phỏng stack công việc.
+
+**Gợi ý:** `LinkedBlockingDeque`; thêm và lấy cùng một đầu để có hành vi LIFO. Nếu cần FIFO, thêm cuối và lấy đầu.
+
+## 17. Quy tắc áp dụng trong Java hiện đại
+
+1. Bắt đầu từ yêu cầu thứ tự: FIFO dùng `ArrayBlockingQueue`/`LinkedBlockingQueue`; priority dùng `PriorityBlockingQueue`; delay dùng `DelayQueue`; direct handoff dùng `SynchronousQueue`.
+2. Dùng queue bounded khi cần giới hạn backlog và tạo backpressure; đặt capacity hữu hạn rõ ràng cho `LinkedBlockingQueue` nếu dùng implementation này.
+3. Hiểu queue không giới hạn theo API vẫn có giới hạn bộ nhớ thực tế; theo dõi backlog và có admission control khi cần.
+4. Chọn `put`, `offer` hoặc timed `offer` theo ngân sách chờ và chính sách khi quá tải.
+5. Dùng `LinkedTransferQueue.transfer` khi cần producer chờ consumer nhận; `put` chỉ enqueue phần tử.
+6. Dùng `LinkedBlockingDeque` khi nghiệp vụ cần thao tác hai đầu; quy định rõ FIFO hay LIFO.
+7. Bật fairness chỉ khi cần công bằng giữa các luồng chờ và đã đánh giá ảnh hưởng hiệu năng.
+8. Không dựa vào iterator của priority queue để lấy thứ tự ưu tiên; dùng thao tác lấy phần tử.
+9. Ưu tiên message immutable hoặc chuyển quyền sở hữu sau enqueue; memory consistency của queue không bảo vệ các thay đổi tiếp theo.
+10. Đo queue depth, thời gian chờ, rejection, residence time và oldest item age để xác nhận queue phù hợp với tải thực tế.
+
+Lựa chọn queue tốt bắt đầu từ **thứ tự xử lý, giới hạn backlog và cách producer chịu tải ngược**. Khi các yêu cầu này được xác định rõ, implementation của Java giúp thể hiện chính sách đồng thời ngay trong API và làm cho pipeline producer-consumer dễ dự đoán, giám sát và vận hành hơn.

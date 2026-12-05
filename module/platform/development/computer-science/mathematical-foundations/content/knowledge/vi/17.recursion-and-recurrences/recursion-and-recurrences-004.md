@@ -1,536 +1,513 @@
 # Dự đoán nghiệm và kiểm chứng bằng quy nạp
 
-Một quan hệ truy hồi cho biết giá trị hiện tại phụ thuộc vào những giá trị trước hoặc vào các bài toán nhỏ hơn như thế nào. Tuy nhiên, dạng truy hồi thường chưa cho thấy rõ giá trị ở chỉ số lớn hoặc tốc độ tăng trưởng. Ta muốn chuyển từ quy tắc từng bước sang một công thức tường minh hoặc một cận dễ sử dụng hơn.
+Nhiều bài toán trong khoa học máy tính mô tả một đại lượng bằng cách liên hệ giá trị hiện tại với một hoặc nhiều giá trị trước đó. Ví dụ, số bước của một thuật toán đệ quy, số cách tạo cấu hình ở kích thước \(n\), hoặc số phần tử được xử lý sau mỗi vòng lặp có thể được mô tả bằng **hệ thức truy hồi**. Từ vài giá trị đầu, ta có thể nhận ra quy luật và dự đoán một công thức tường minh. Tuy nhiên, các giá trị đầu chỉ gợi ý một giả thuyết; để xác nhận công thức đúng với mọi chỉ số cần xét, ta thường dùng **quy nạp toán học**.
 
-Một phương pháp cơ bản gồm hai giai đoạn: **dự đoán nghiệm** bằng quan sát, khai triển hoặc biến đổi; sau đó **kiểm chứng bằng quy nạp**. Hai giai đoạn có nhiệm vụ khác nhau. Dự đoán giúp tìm ứng viên, còn quy nạp chứng minh ứng viên thực sự đúng trên toàn bộ miền.
+Bài học này thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây dựng nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Kết hợp dự đoán nghiệm của truy hồi với chứng minh quy nạp giúp chuyển từ quan sát mẫu sang lập luận có căn cứ, đồng thời hỗ trợ phân tích thuật toán và chứng minh công thức về số bước thực hiện.
 
-## 1. Cần biết gì trước khi đoán?
+## 1. Dãy truy hồi và công thức tường minh
 
-Xét truy hồi:
+Một **dãy số** là một hàm có miền xác định là các chỉ số nguyên, thường là \(\mathbb{N}_0=\{0,1,2,\ldots\}\) hoặc \(\mathbb{N}=\{1,2,3,\ldots\}\). Giá trị tại chỉ số \(n\) được ký hiệu \(a_n\).
 
-\[
-a_0=3,
-\qquad a_n=2a_{n-1}+1\quad(n\ge1).
-\]
+Một dãy có thể được mô tả bằng:
 
-Một phát biểu đầy đủ cần có:
+- **Công thức tường minh:** tính trực tiếp \(a_n\) từ \(n\), ví dụ \(a_n=3n+2\).
+- **Hệ thức truy hồi:** tính \(a_n\) từ một hoặc nhiều giá trị trước đó, kèm các giá trị ban đầu, ví dụ \(a_0=2\), \(a_n=a_{n-1}+3\) với \(n\geq1\).
 
-- Miền chỉ số, ở đây là \(n\in\mathbb N_0=\{0,1,2,\ldots\}\).
-- Giá trị khởi đầu, ở đây là \(a_0=3\).
-- Quy tắc áp dụng, ở đây cho mọi số nguyên \(n\ge1\).
-
-Nếu bỏ giá trị khởi đầu, có nhiều dãy khác nhau thỏa mãn cùng quy tắc. Chẳng hạn, \(a_0=0\) và \(a_0=3\) tạo hai dãy khác nhau dù đều dùng bước \(a_n=2a_{n-1}+1\).
-
-Đối với truy hồi nhiều bước như:
+Với ví dụ thứ hai, các giá trị đầu là:
 
 \[
-a_n=a_{n-1}+a_{n-2}\quad(n\ge2),
+a_0=2,\quad a_1=5,\quad a_2=8,\quad a_3=11,\quad a_4=14.
 \]
 
-thường cần biết cả \(a_0\) và \(a_1\). Khi kiểm chứng nghiệm, phải kiểm tra đủ các điều kiện đầu đã xác định dãy.
-
-## 2. Quan sát giá trị để hình thành giả thuyết
-
-Với ví dụ trên:
-
-| \(n\) | \(a_n\) | \(a_n+1\) |
-|---:|---:|---:|
-| 0 | 3 | 4 |
-| 1 | 7 | 8 |
-| 2 | 15 | 16 |
-| 3 | 31 | 32 |
-| 4 | 63 | 64 |
-
-Cột \(a_n+1\) là các lũy thừa liên tiếp của `2`. Điều này gợi ý:
+Ta nhận thấy mỗi bước tăng thêm \(3\), nên dự đoán:
 
 \[
-a_n=4\cdot2^n-1=2^{n+2}-1.
+\boxed{a_n=3n+2.}
 \]
 
-Đây mới là ứng viên. Một số giá trị đầu không thể loại trừ khả năng công thức sai ở một chỉ số lớn hơn.
+Công thức tường minh giúp tính trực tiếp một giá trị mà không cần lần lượt tính mọi giá trị trước đó. Nhưng việc kiểm tra một vài số hạng chưa đủ để chứng minh công thức đúng với mọi \(n\).
 
-### Những đại lượng nên thử quan sát
+## 2. Dự đoán công thức từ các giá trị đầu
 
-| Dấu hiệu trong dãy hoặc truy hồi | Thao tác gợi ý |
+Khi chỉ biết một số giá trị đầu, hãy tìm cấu trúc của dãy trước khi chọn công thức. Một vài dấu hiệu thường gặp:
+
+| Dấu hiệu quan sát | Dạng có thể dự đoán |
 |---|---|
-| Hiệu liên tiếp gần như hằng số | Xét \(a_n-a_{n-1}\), thử dạng tuyến tính |
-| Hiệu tăng tuyến tính | Thử dạng bậc hai |
-| Tỉ số liên tiếp gần như hằng số | Thử dạng hàm mũ |
-| Nhân một hằng số rồi cộng một hằng số | Dịch dãy bằng cách cộng hoặc trừ một hằng số |
-| Chia đôi kích thước ở mỗi bước | Xét chỉ số theo \(\log n\) hoặc đặt \(n=2^k\) |
-| Mỗi mức cộng cùng một lượng sau chuẩn hóa | Chia cho hệ số tăng trưởng chính rồi lấy tổng |
+| Hiệu \(a_n-a_{n-1}\) không đổi | Công thức bậc nhất theo \(n\) |
+| Hiệu cấp một thay đổi đều, hiệu cấp hai không đổi | Công thức bậc hai |
+| Tỉ số \(a_n/a_{n-1}\) không đổi (khi mẫu khác \(0\)) | Dạng lũy thừa hoặc cấp số nhân |
+| Mỗi giá trị phụ thuộc vào nhiều giá trị trước | Dùng hệ thức truy hồi nhiều bước |
+| Giá trị tăng theo một hệ số cộng thêm hằng số | Truy hồi tuyến tính không thuần nhất |
 
-Các dấu hiệu này không phải định lý tự động quyết định nghiệm. Chúng hướng dẫn việc tìm một ứng viên phù hợp với cấu trúc truy hồi.
+Đây là các dấu hiệu để hình thành giả thuyết, không phải kết luận tự động. Một số hữu hạn giá trị luôn có thể phù hợp với nhiều công thức khác nhau.
 
-## 3. Khai triển truy hồi để tìm dạng nghiệm
+### Dùng sai phân để nhận ra đa thức
 
-Từ:
-
-\[
-a_n=2a_{n-1}+1,
-\]
-
-thay tiếp \(a_{n-1}=2a_{n-2}+1\):
+Xét dãy:
 
 \[
-a_n=2^2a_{n-2}+2+1.
+0,\ 1,\ 4,\ 9,\ 16,\ 25,\ldots
 \]
 
-Thêm một bước:
+Hiệu cấp một:
 
 \[
-a_n=2^3a_{n-3}+2^2+2+1.
+1,\ 3,\ 5,\ 7,\ 9,\ldots
 \]
 
-Sau `k` bước, ta dự đoán dạng trung gian:
+Hiệu cấp hai:
 
 \[
-a_n=2^ka_{n-k}+\sum_{j=0}^{k-1}2^j,
-\qquad0\le k\le n.
+2,\ 2,\ 2,\ 2,\ldots
 \]
 
-Cho `k = n`:
+Hiệu cấp hai không đổi gợi ý một công thức bậc hai. Các giá trị cũng là bình phương của chỉ số, vì vậy ta dự đoán:
 
 \[
-a_n=2^na_0+\sum_{j=0}^{n-1}2^j.
+a_n=n^2,\qquad n\geq0.
 \]
 
-Vì \(a_0=3\) và tổng cấp số nhân bằng \(2^n-1\):
+Sau đó, ta cần kiểm chứng dự đoán này bằng định nghĩa dãy hoặc bằng quy nạp.
+
+### Dùng phép khai triển truy hồi
+
+Với truy hồi:
 
 \[
-a_n=3\cdot2^n+2^n-1=4\cdot2^n-1.
+a_0=4,\qquad a_n=a_{n-1}+5\quad(n\geq1),
 \]
 
-Khai triển giúp tìm công thức và lý do xuất hiện của nó. Khi trình bày một lời giải, ta có thể chứng minh dạng khai triển theo `k`, hoặc kiểm chứng trực tiếp công thức cuối theo `n`.
-
-Không nên dùng dấu “...” để che một bước chưa rõ số lần lặp hoặc chưa xác định điểm dừng.
-
-## 4. Kiểm chứng nghiệm chính xác bằng quy nạp
-
-Muốn chứng minh:
-
-\[
-a_n=4\cdot2^n-1\qquad(n\ge0),
-\]
-
-ta làm như sau.
-
-### Cơ sở
-
-Tại `n = 0`:
-
-\[
-4\cdot2^0-1=3=a_0.
-\]
-
-Ứng viên thỏa mãn điều kiện đầu.
-
-### Bước quy nạp
-
-Giả sử với một số nguyên \(n\ge0\):
-
-\[
-a_n=4\cdot2^n-1.
-\]
-
-Từ truy hồi:
+ta khai triển:
 
 \[
 \begin{aligned}
-a_{n+1}
-&=2a_n+1\\
-&=2(4\cdot2^n-1)+1\\
-&=4\cdot2^{n+1}-1.
+a_1&=a_0+5=4+5,\\
+a_2&=a_1+5=4+5+5,\\
+a_3&=a_2+5=4+5+5+5.
 \end{aligned}
 \]
 
-Đây chính là công thức cần có tại `n + 1`. Suy ra công thức đúng với mọi \(n\ge0\).
-
-### Vì sao đây là kiểm chứng nghiệm của truy hồi?
-
-Truy hồi cùng điều kiện đầu xác định duy nhất dãy theo từng chỉ số. Ứng viên có cùng giá trị đầu và được giữ đúng qua mỗi bước chuyển, nên không thể khác dãy ban đầu ở bất kỳ chỉ số nào.
-
-Lập luận này cũng có thể diễn đạt bằng phản chứng: nếu có chỉ số khác nhau đầu tiên, các giá trị trước đó bằng nhau và cùng một truy hồi phải tạo ra cùng giá trị tại chỉ số ấy, dẫn đến mâu thuẫn.
-
-## 5. Tìm nghiệm bằng cách biến đổi đại lượng
-
-Với:
+Sau \(n\) bước, số \(5\) được cộng \(n\) lần. Vì thế dự đoán:
 
 \[
-a_n=2a_{n-1}+1,
+a_n=4+5n.
 \]
 
-cộng `1` hai vế:
+Khai triển truy hồi giúp nhìn ra số lần một thành phần được cộng hoặc nhân. Khi số bước lớn, hãy mô tả mẫu tổng quát thay vì chỉ viết thêm nhiều dòng.
+
+## 3. Quy nạp toán học dùng để làm gì?
+
+**Nguyên lý quy nạp toán học** cho phép chứng minh một mệnh đề \(P(n)\) đúng với mọi số nguyên \(n\geq n_0\) bằng hai phần:
+
+1. **Cơ sở quy nạp:** chứng minh \(P(n_0)\) đúng.
+2. **Bước quy nạp:** giả sử \(P(k)\) đúng với một \(k\geq n_0\), rồi chứng minh \(P(k+1)\) cũng đúng.
+
+Khi cả hai phần được chứng minh, ta kết luận:
 
 \[
-a_n+1=2(a_{n-1}+1).
+\forall n\geq n_0,\quad P(n)\text{ đúng}.
 \]
 
-Đặt \(b_n=a_n+1\). Khi đó:
+Giả thiết \(P(k)\) trong bước quy nạp được gọi là **giả thiết quy nạp**. Ta được phép sử dụng giả thiết đó để chứng minh trường hợp kế tiếp, nhưng không được giả định luôn điều cần chứng minh cho \(k+1\).
+
+### Vì sao hai phần là cần thiết?
+
+- Nếu thiếu cơ sở, ta chưa xác định được điểm bắt đầu. Một mệnh đề có thể được kéo theo từ trường hợp trước nhưng sai ngay tại \(n_0\).
+- Nếu thiếu bước quy nạp, ta chỉ biết một trường hợp riêng lẻ, không có lý do để kết luận các trường hợp tiếp theo đúng.
+
+Trong bài toán dãy truy hồi, các giá trị ban đầu đóng vai trò cơ sở. Bước quy nạp thường sử dụng chính hệ thức truy hồi để liên hệ \(a_{k+1}\) với \(a_k\).
+
+## 4. Quy trình dự đoán rồi chứng minh nghiệm truy hồi
+
+Một cách làm có hệ thống gồm các bước:
+
+1. **Đọc miền chỉ số và điều kiện đầu.** Xác định dãy bắt đầu ở \(0\) hay \(1\), và truy hồi có hiệu lực từ chỉ số nào.
+2. **Tính vài giá trị đầu.** Dùng chúng để phát hiện hiệu, tỉ số hoặc mẫu lặp.
+3. **Khai triển truy hồi.** Viết một vài bước để thấy thành phần nào được cộng hoặc nhân lặp lại.
+4. **Đề xuất công thức.** Dự đoán dạng tuyến tính, đa thức, lũy thừa hoặc dạng khác phù hợp với cấu trúc.
+5. **Thử công thức ở các chỉ số nhỏ.** Nếu sai, sửa giả thuyết trước khi chứng minh.
+6. **Đặt mệnh đề quy nạp.** Phát biểu chính xác điều cần chứng minh, chẳng hạn \(P(n):a_n=3n+2\).
+7. **Chứng minh cơ sở và bước quy nạp.** Dùng điều kiện đầu và hệ thức truy hồi.
+8. **Kết luận đúng miền chỉ số.** Ghi rõ công thức đã được chứng minh với mọi \(n\geq n_0\).
+
+Thử các giá trị đầu là bước kiểm tra lỗi tính toán và hỗ trợ tìm công thức. Nó không thay thế chứng minh tổng quát.
+
+## 5. Ví dụ 1: truy hồi cộng hằng số
+
+Cho dãy:
 
 \[
-b_0=4,
-\qquad b_n=2b_{n-1}.
+a_0=2,\qquad a_n=a_{n-1}+3\quad(n\geq1).
 \]
 
-Dãy `b` là cấp số nhân:
+Các số hạng đầu:
 
 \[
-b_n=4\cdot2^n,
+2,\ 5,\ 8,\ 11,\ 14,\ldots
 \]
 
-nên \(a_n=b_n-1=4\cdot2^n-1\).
-
-Đây là ví dụ của việc chọn một đại lượng mới để làm truy hồi đơn giản hơn. Sau biến đổi, vẫn cần theo dõi điều kiện đầu: bỏ qua việc \(b_0=a_0+1\) có thể làm sai hệ số của nghiệm.
-
-### Khái quát cho truy hồi tuyến tính một bước
-
-Nếu:
+Mỗi bước tăng \(3\), nên dự đoán:
 
 \[
-a_n=r a_{n-1}+b,
+\boxed{a_n=3n+2.}
 \]
 
-với \(r\ne1\), ta tìm một hằng số `s` thỏa mãn:
+### Chứng minh bằng quy nạp
+
+Đặt \(P(n)\) là mệnh đề \(a_n=3n+2\).
+
+**Cơ sở \(n=0\):**
 
 \[
-s=rs+b.
+a_0=2=3\cdot0+2.
 \]
 
-Khi đó \(s=b/(1-r)\), và:
+Vậy \(P(0)\) đúng.
+
+**Bước quy nạp:** giả sử \(P(k)\) đúng, tức là:
 
 \[
-a_n-s=r(a_{n-1}-s).
+a_k=3k+2.
 \]
 
-Dạng này gợi ý:
-
-\[
-a_n=s+(a_0-s)r^n.
-\]
-
-Để tránh trường hợp ký hiệu \(0^0\), có thể phát biểu công thức này cho \(n\ge1\), còn \(a_0\) dùng trực tiếp giá trị ban đầu; nếu \(r\ne0\), công thức cũng dùng được tại `n = 0` theo định nghĩa lũy thừa thông thường.
-
-Riêng khi \(r=1\), quy tắc trở thành \(a_n=a_{n-1}+b\), nên ứng viên phù hợp là:
-
-\[
-a_n=a_0+nb.
-\]
-
-Việc tách `r = 1` là cần thiết vì công thức cho `s` có mẫu \(1-r\).
-
-## 6. Dự đoán đa thức từ phần tăng thêm
-
-Xét:
-
-\[
-a_0=0,
-\qquad a_n=a_{n-1}+2n-1\quad(n\ge1).
-\]
-
-Phần tăng thêm là các số lẻ:
-
-\[
-1,3,5,7,\ldots
-\]
-
-Các giá trị đầu của dãy là:
-
-\[
-0,1,4,9,16,\ldots
-\]
-
-Ta đoán \(a_n=n^2\).
-
-### Kiểm chứng
-
-Cơ sở: \(a_0=0=0^2\).
-
-Giả sử \(a_n=n^2\). Khi đó:
-
-\[
-a_{n+1}=a_n+2(n+1)-1
-=n^2+2n+1=(n+1)^2.
-\]
-
-Vậy \(a_n=n^2\) với mọi \(n\ge0\).
-
-### Kiểm tra ứng viên bằng hiệu
-
-Với một truy hồi dạng:
-
-\[
-a_n=a_{n-1}+h(n),
-\]
-
-ứng viên \(F(n)\) phải thỏa mãn:
-
-\[
-F(0)=a_0,
-\qquad F(n)-F(n-1)=h(n)\quad(n\ge1).
-\]
-
-Đây là cách kiểm chứng ngắn gọn: cùng giá trị đầu và cùng phần tăng thì tạo ra cùng một dãy.
-
-Nếu hiệu của ứng viên không khớp `h(n)`, không cần tiếp tục thử nhiều giá trị để biết ứng viên không thể là nghiệm tổng quát.
-
-## 7. Đoán cận tăng trưởng thay vì công thức chính xác
-
-Trong phân tích thuật toán, ta thường chỉ cần một cận như \(O(n)\), \(O(n\log n)\) hoặc \(\Theta(n^2)\). Khi đó giả thuyết quy nạp là một bất đẳng thức, không phải một đẳng thức.
-
-Xét:
-
-\[
-T(1)=d,
-\qquad T(n)=T(n-1)+n\quad(n\ge2),
-\]
-
-với hằng số \(d>0\).
-
-Khai triển gợi ý tổng các số từ `2` đến `n`, nên ta đoán \(T(n)=O(n^2)\).
-
-### Chọn một mệnh đề đủ cụ thể
-
-Không nên chỉ giả sử “\(T(n)=O(n^2)\)” rồi biến đổi ký hiệu một cách mơ hồ. Hãy đặt mệnh đề:
-
-\[
-T(n)\le Cn^2
-\]
-
-với một hằng số `C` sẽ được chọn để xử lý cả cơ sở và bước chuyển.
-
-Cơ sở `n = 1` yêu cầu \(d\le C\).
-
-Giả sử \(T(n)\le Cn^2\). Khi đó:
-
-\[
-T(n+1)\le Cn^2+n+1.
-\]
-
-Để suy ra \(T(n+1)\le C(n+1)^2\), chỉ cần:
-
-\[
-n+1\le C(2n+1).
-\]
-
-Với \(n\ge1\), điều này đúng nếu \(C\ge1\). Vì vậy chọn:
-
-\[
-C=\max(d,1)
-\]
-
-sẽ làm cả cơ sở và bước quy nạp hợp lệ.
-
-Kết luận \(T(n)=O(n^2)\). Muốn kết luận \(\Theta(n^2)\), cần thêm cận dưới; chẳng hạn khai triển cho:
-
-\[
-T(n)=d+\sum_{k=2}^{n}k,
-\]
-
-và tổng này có cận dưới bậc hai khi `n` đủ lớn.
-
-## 8. Đoán sai cũng cung cấp thông tin
-
-Xét truy hồi trên các kích thước là lũy thừa của `2`:
-
-\[
-T(1)=d,
-\qquad T(n)=2T(n/2)+n\quad(n=2^k,\ k\ge1),
-\]
-
-với \(d>0\).
-
-Ta thử đoán \(T(n)\le Cn\). Dùng giả thiết cho `n/2`:
-
-\[
-T(n)\le2C(n/2)+n=Cn+n.
-\]
-
-Biểu thức này không nằm dưới `Cn`. Hạng cộng `n` không có phần chênh lệch nào trong giả thuyết để hấp thụ.
-
-Một bước chứng minh không khép lại chưa tự nó chứng minh dự đoán sai; có thể ta đã chặn quá thô hoặc chọn mệnh đề quy nạp chưa phù hợp. Nhưng ở đây nó gợi ý cần thêm một thừa số tăng theo số mức chia đôi.
-
-### Chuẩn hóa để tìm dự đoán mới
-
-Đặt:
-
-\[
-S_k=T(2^k).
-\]
-
-Khi đó:
-
-\[
-S_0=d,
-\qquad S_k=2S_{k-1}+2^k.
-\]
-
-Chia cho \(2^k\), đặt \(B_k=S_k/2^k\):
-
-\[
-B_k=B_{k-1}+1,
-\qquad B_0=d.
-\]
-
-Ta đoán \(B_k=d+k\), nên:
-
-\[
-T(n)=n(d+\log_2 n).
-\]
-
-### Kiểm chứng trên miền đã cho
-
-Tại `n = 1`, công thức cho \(T(1)=d\).
-
-Giả sử công thức đúng tại `n/2`, với `n` là lũy thừa của `2` lớn hơn `1`:
+Theo hệ thức truy hồi:
 
 \[
 \begin{aligned}
-T(n)
-&=2\left[\frac n2\left(d+\log_2\frac n2\right)\right]+n\\
-&=n(d+\log_2 n-1)+n\\
-&=n(d+\log_2 n).
+a_{k+1}
+&=a_k+3\\
+&=(3k+2)+3\\
+&=3(k+1)+2.
 \end{aligned}
 \]
 
-Vậy nghiệm đúng trên các kích thước \(n=2^k\), và có bậc \(\Theta(n\log n)\) khi `n` tăng qua miền đó.
+Vậy \(P(k+1)\) đúng. Theo nguyên lý quy nạp:
 
-Kết quả này cũng xác nhận dự đoán tuyến tính ban đầu sai: \(T(n)/n=d+\log_2 n\) tăng không bị chặn.
+\[
+\boxed{a_n=3n+2\quad\text{với mọi }n\geq0.}
+\]
 
-### Không tự động mở rộng miền
-
-Ta chưa chứng minh công thức chính xác cho mọi số nguyên dương. Nếu thuật toán chia một kích thước lẻ thành hai phần có sàn và trần, truy hồi phải mô tả các kích thước ấy. Có thể bậc tăng trưởng vẫn giữ nguyên, nhưng cần thêm lập luận chứ không chỉ bỏ điều kiện “lũy thừa của `2`”.
-
-## 9. Khi nào cần quy nạp mạnh?
-
-Quy nạp thường giả sử tính chất ở chỉ số `n` để chứng minh ở `n + 1`. Quy nạp mạnh cho phép giả sử tính chất đúng ở mọi chỉ số nhỏ hơn chỉ số đang xét.
-
-Với truy hồi phụ thuộc \(n-1\), quy nạp thường thường đủ. Với truy hồi phụ thuộc nhiều chỉ số hoặc kích thước như \(\lfloor n/2\rfloor\), quy nạp mạnh giúp trình bày giả thiết trực tiếp hơn.
-
-### Ví dụ: một truy hồi chia đôi có lấy phần nguyên
+## 6. Ví dụ 2: truy hồi tạo ra bình phương
 
 Cho:
 
 \[
-a_0=0,
-\qquad a_n=a_{\lfloor n/2\rfloor}+1\quad(n\ge1).
+a_0=0,\qquad a_n=a_{n-1}+2n-1\quad(n\geq1).
 \]
 
-Các giá trị đầu:
+Tính một số giá trị:
 
 \[
-a_1=1,\quad a_2=a_3=2,\quad
- a_4=a_5=a_6=a_7=3.
+\begin{aligned}
+a_0&=0,\\
+a_1&=0+1=1,\\
+a_2&=1+3=4,\\
+a_3&=4+5=9,\\
+a_4&=9+7=16.
+\end{aligned}
 \]
 
-Ta dự đoán:
+Ta nhận được dãy \(0,1,4,9,16,\ldots\), gợi ý:
 
 \[
-a_n=\lfloor\log_2 n\rfloor+1\qquad(n\ge1),
+\boxed{a_n=n^2.}
 \]
 
-và vẫn giữ riêng \(a_0=0\).
+### Chứng minh bằng quy nạp
 
-Cơ sở `n = 1`: \(a_1=a_0+1=1\), khớp công thức.
+Đặt \(P(n):a_n=n^2\).
 
-Với \(n\ge2\), giả sử công thức đúng cho mọi số nguyên dương nhỏ hơn `n`. Đặt:
+**Cơ sở \(n=0\):**
 
 \[
-k=\lfloor\log_2 n\rfloor,
-\qquad 2^k\le n<2^{k+1}.
+a_0=0=0^2.
 \]
 
-Khi đó:
+**Bước quy nạp:** giả sử \(a_k=k^2\). Khi đó:
 
 \[
-2^{k-1}\le\lfloor n/2\rfloor<2^k,
+\begin{aligned}
+a_{k+1}
+&=a_k+2(k+1)-1\\
+&=k^2+2k+1\\
+&=(k+1)^2.
+\end{aligned}
 \]
 
-nên:
+Vậy \(P(k+1)\) đúng. Suy ra:
 
 \[
-\left\lfloor\log_2\lfloor n/2\rfloor\right\rfloor=k-1.
+\boxed{a_n=n^2\quad\text{với mọi }n\geq0.}
 \]
 
-Do \(1\le\lfloor n/2\rfloor<n\), áp dụng giả thiết quy nạp mạnh:
+Ví dụ này cho thấy một dãy có hiệu cấp một là các số lẻ liên tiếp có thể dẫn đến công thức bình phương. Bước quy nạp kiểm chứng chính xác dự đoán đó.
+
+## 7. Ví dụ 3: truy hồi nhân với hằng số và cộng thêm hằng số
+
+Cho:
 
 \[
-a_n=a_{\lfloor n/2\rfloor}+1
-=((k-1)+1)+1=k+1.
+a_0=1,\qquad a_n=3a_{n-1}+2\quad(n\geq1).
 \]
 
-Đó là công thức cần chứng minh. Việc tách riêng `n = 1` tránh áp dụng công thức logarit cho đối số `0`.
+Các giá trị đầu là:
 
-## 10. Những lỗi thường gặp khi kiểm chứng
+\[
+1,\ 5,\ 17,\ 53,\ 161,\ldots
+\]
 
-### Chỉ kiểm tra vài số hạng
+Ta có thể thử nhận ra biểu thức \(a_n+1\):
 
-Một công thức khớp `5` hay `100` giá trị đầu vẫn có thể sai về sau. Cần chứng minh rằng truy hồi bảo toàn công thức trên toàn bộ miền.
+\[
+a_n+1=3a_{n-1}+3=3(a_{n-1}+1).
+\]
 
-### Bỏ điều kiện đầu
+Như vậy dãy \(b_n=a_n+1\) thỏa:
 
-Cùng một quy tắc \(a_n=2a_{n-1}+1\) có họ nghiệm phụ thuộc \(a_0\). Kiểm tra quy tắc mà không kiểm tra cơ sở có thể xác nhận nhầm một dãy khác.
+\[
+b_0=2,\qquad b_n=3b_{n-1}.
+\]
 
-### Giả sử điều cần chứng minh
+Đây là cấp số nhân, nên dự đoán \(b_n=2\cdot3^n\). Suy ra:
 
-Trong bước chứng minh ở `n + 1`, chỉ được dùng giả thiết hợp lệ ở các chỉ số đã cho phép, không được thay ngay \(a_{n+1}\) bằng công thức đích rồi coi đó là đẳng thức đã biết.
+\[
+\boxed{a_n=2\cdot3^n-1.}
+\]
 
-### Chọn hằng số phụ thuộc n
+### Chứng minh bằng quy nạp
 
-Muốn chứng minh \(T(n)\le Cn^2\), `C` phải cố định. Không được chọn lại `C` ở từng bước hoặc đặt \(C=n\).
+Đặt \(P(n):a_n=2\cdot3^n-1\).
 
-### Quên cơ sở khi tăng sức mạnh giả thuyết
+**Cơ sở \(n=0\):**
 
-Một bất đẳng thức mạnh hơn có thể thuận lợi cho bước chuyển nhưng lại sai ở chỉ số đầu. Sau khi sửa giả thuyết, phải kiểm tra lại đủ các cơ sở cần thiết.
+\[
+a_0=1=2\cdot3^0-1.
+\]
 
-### Dùng giả thiết ở ngoài miền
+**Bước quy nạp:** giả sử:
 
-Nếu giả thiết chỉ có cho các kích thước là lũy thừa của `2`, không thể áp dụng nó cho một kích thước tùy ý. Nếu giả thiết chỉ có cho chỉ số dương, không thể thay đối số `0` vào công thức logarit.
+\[
+a_k=2\cdot3^k-1.
+\]
 
-### Coi thất bại của một cách chặn là phản ví dụ
+Áp dụng truy hồi:
 
-Từ việc suy ra một cận trên quá lớn không thể kết luận ngay ứng viên sai. Cần phân biệt “chưa chứng minh được bằng bất đẳng thức này” với “đã tìm được giá trị vi phạm”. Phân tích lại phép chặn hoặc tìm nghiệm chính xác sẽ giúp quyết định.
+\[
+\begin{aligned}
+a_{k+1}
+&=3a_k+2\\
+&=3(2\cdot3^k-1)+2\\
+&=2\cdot3^{k+1}-1.
+\end{aligned}
+\]
 
-## 11. Quy trình thực hành
+Vậy \(P(k+1)\) đúng, nên công thức được chứng minh với mọi \(n\geq0\).
 
-1. **Viết đủ truy hồi:** miền, điều kiện đầu và phạm vi áp dụng.
-2. **Tính một số giá trị nhỏ:** dùng để phát hiện dạng và kiểm tra chỉ số.
-3. **Khai triển hoặc biến đổi:** xác định số mức, phần cộng thêm và điểm dừng.
-4. **Phát biểu ứng viên rõ ràng:** công thức chính xác hay bất đẳng thức với hằng số?
-5. **Chọn dạng quy nạp:** thường, mạnh hoặc theo chỉ số mới như \(k=\log_2 n\).
-6. **Kiểm tra cơ sở:** đủ số điều kiện đầu và đúng miền.
-7. **Thay ứng viên vào truy hồi:** chỉ dùng giả thiết tại các đầu vào nhỏ hơn được phép.
-8. **Khép bước chuyển:** đưa kết quả đúng về dạng đích, với các hằng số cố định.
-9. **Kết luận đúng phạm vi:** phân biệt nghiệm chính xác, cận trên và cận chặt.
+Mẹo biến đổi \(a_n+1\) giúp nhận ra cấu trúc nhân thuần nhất. Với truy hồi dạng \(a_n=ra_{n-1}+c\), đôi khi có thể chọn một hằng số dịch chuyển để biến dãy thành cấp số nhân. Dù dự đoán bằng cách nào, công thức cuối cùng vẫn cần được kiểm chứng.
 
-Khi dự đoán thay đổi, hãy quay lại phát biểu mệnh đề và điều kiện đầu. Không chỉ sửa vài dòng ở giữa chứng minh rồi giữ nguyên một kết luận không còn phù hợp.
+## 8. Ví dụ 4: dự đoán tổng bằng một truy hồi
 
-## 12. Bài tập tự luyện
+Đặt:
 
-### Bài 1: truy hồi cộng hằng số
+\[
+S_n=\sum_{i=1}^{n}i,\qquad S_0=0.
+\]
 
-Cho \(a_0=5\), \(a_n=a_{n-1}+3\) với \(n\ge1\). Hãy đoán công thức tường minh và chứng minh bằng quy nạp.
+Từ định nghĩa tổng:
 
-**Gợi ý:** theo dõi số lần đã cộng thêm `3`.
+\[
+S_n=S_{n-1}+n.
+\]
 
-### Bài 2: dịch dãy
+Các giá trị đầu \(0,1,3,6,10,\ldots\) gợi ý công thức:
 
-Cho \(a_0=2\), \(a_n=3a_{n-1}+2\) với \(n\ge1\). Hãy thử xét \(a_n+1\), tìm ứng viên và kiểm chứng đủ cơ sở lẫn bước chuyển.
+\[
+\boxed{S_n=\frac{n(n+1)}{2}.}
+\]
 
-### Bài 3: số gia gợi ý bình phương
+**Chứng minh bằng quy nạp:**
 
-Cho \(a_0=0\), \(a_n=a_{n-1}+2n\). Hãy đoán một đa thức bậc hai, rồi kiểm tra hiệu giữa hai giá trị liên tiếp của đa thức đó.
+Đặt \(P(n):S_n=n(n+1)/2\).
 
-### Bài 4: cận trên chưa phải cận chặt
+Cơ sở:
 
-Với \(T(1)=1\), \(T(n)=T(n-1)+n\), một bạn chứng minh \(T(n)\le n^2\). Đã đủ kết luận \(T(n)=\Theta(n^2)\) chưa? Hãy bổ sung phần còn thiếu.
+\[
+S_0=0=\frac{0(0+1)}{2}.
+\]
 
-### Bài 5: kiểm tra miền chia đôi
+Giả sử \(S_k=k(k+1)/2\). Khi đó:
 
-Với \(a_0=0\), \(a_n=a_{\lfloor n/2\rfloor}+1\), vì sao công thức \(a_n=\log_2 n+1\) chỉ đúng tại một số kích thước, còn công thức có dấu phần nguyên mới phù hợp cho mọi số nguyên dương?
+\[
+\begin{aligned}
+S_{k+1}
+&=S_k+(k+1)\\
+&=\frac{k(k+1)}{2}+(k+1)\\
+&=\frac{(k+1)(k+2)}{2}.
+\end{aligned}
+\]
 
-## 13. Điều cần nắm vững
+Đây chính là công thức cần chứng minh tại \(k+1\). Do đó:
 
-Dự đoán nghiệm là bước sáng tạo dựa trên dữ liệu nhỏ, khai triển và cấu trúc của truy hồi. Kiểm chứng bằng quy nạp là bước lập luận bảo đảm ứng viên thỏa mãn điều kiện đầu và được duy trì qua mọi bước phụ thuộc.
+\[
+\boxed{\sum_{i=1}^{n}i=\frac{n(n+1)}{2}\quad(n\geq0).}
+\]
 
-Một lời giải đáng tin cậy phải nói rõ đang chứng minh công thức chính xác hay một cận tăng trưởng, dùng giả thiết ở đâu và kết luận trên miền nào. Chính sự rõ ràng đó cho phép chuyển một quan sát về dãy số thành bằng chứng về hành vi của thuật toán.
+Ví dụ này minh họa cách dùng định nghĩa tổng để tạo truy hồi, dự đoán công thức đóng từ các giá trị đầu và xác nhận bằng quy nạp.
+
+## 9. Khi truy hồi phụ thuộc vào nhiều số hạng trước
+
+Không phải mọi truy hồi chỉ phụ thuộc vào \(a_{n-1}\). Ví dụ dãy Fibonacci được xác định bởi:
+
+\[
+F_0=0,\qquad F_1=1,
+\]
+
+\[
+F_n=F_{n-1}+F_{n-2}\quad(n\geq2).
+\]
+
+Các số hạng đầu là:
+
+\[
+0,\ 1,\ 1,\ 2,\ 3,\ 5,\ 8,\ 13,\ldots
+\]
+
+Để chứng minh một tính chất của \(F_n\), ta thường cần biết đồng thời hai trường hợp trước. Khi đó **quy nạp mạnh** là công cụ tự nhiên.
+
+### Quy nạp mạnh
+
+Để chứng minh \(P(n)\) đúng với mọi \(n\geq n_0\), quy nạp mạnh gồm:
+
+1. Chứng minh các trường hợp cơ sở cần thiết.
+2. Giả sử \(P(j)\) đúng với mọi \(j\) từ \(n_0\) đến \(k\).
+3. Dùng toàn bộ các giả thiết đó để chứng minh \(P(k+1)\).
+
+Với truy hồi bậc hai như Fibonacci, cần chứng minh hai trường hợp đầu vì \(F_{k+1}\) sử dụng \(F_k\) và \(F_{k-1}\).
+
+### Ví dụ chứng minh một cận cho Fibonacci
+
+Ta chứng minh:
+
+\[
+F_n\leq2^{n-1}\quad\text{với mọi }n\geq1.
+\]
+
+**Cơ sở:** \(F_1=1\leq1=2^0\), và \(F_2=1\leq2=2^1\).
+
+**Bước quy nạp mạnh:** giả sử với mọi \(j\) từ \(1\) đến \(k\), mệnh đề đúng, trong đó \(k\geq2\). Khi đó:
+
+\[
+\begin{aligned}
+F_{k+1}
+&=F_k+F_{k-1}\\
+&\leq2^{k-1}+2^{k-2}\\
+&=3\cdot2^{k-2}\\
+&\leq4\cdot2^{k-2}\\
+&=2^k.
+\end{aligned}
+\]
+
+Vậy \(F_{k+1}\leq2^k\), hoàn tất bước quy nạp. Do đó cận trên được chứng minh.
+
+Lưu ý: đây là một cận tăng trưởng, không phải công thức tường minh chính xác cho \(F_n\). Cần phân biệt việc dự đoán nghiệm bằng một công thức bằng nhau với việc chứng minh một bất đẳng thức bao trên hoặc bao dưới.
+
+## 10. Dự đoán công thức cho số bước của thuật toán
+
+Hệ thức truy hồi thường xuất hiện khi phân tích thuật toán đệ quy. Chẳng hạn, một thuật toán xử lý \(n\) phần tử bằng cách gọi một bài toán con kích thước \(n-1\) và thực hiện thêm \(c\) thao tác có thể có số thao tác:
+
+\[
+T(0)=d,\qquad T(n)=T(n-1)+c.
+\]
+
+Khai triển:
+
+\[
+T(n)=d+\underbrace{c+c+\cdots+c}_{n\text{ lần}}=d+cn.
+\]
+
+Ta dự đoán \(T(n)=d+cn\), rồi chứng minh bằng quy nạp giống ví dụ truy hồi cộng hằng số.
+
+Nếu mỗi bước nhân số lượng công việc với một hệ số \(r\), ta có thể gặp:
+
+\[
+T(0)=d,\qquad T(n)=rT(n-1).
+\]
+
+Khi đó dự đoán \(T(n)=dr^n\). Quy nạp xác nhận công thức:
+
+\[
+T(k+1)=rT(k)=r(dr^k)=dr^{k+1}.
+\]
+
+Những công thức này giúp phân biệt tăng trưởng tuyến tính và tăng trưởng theo lũy thừa. Với truy hồi phức tạp hơn, việc tìm nghiệm có thể cần phương trình đặc trưng, cây đệ quy hoặc định lý Master; quy nạp vẫn là cách xác nhận một công thức hoặc cận đã dự đoán.
+
+## 11. Kiểm tra giả thuyết bằng chương trình
+
+Có thể viết chương trình tạo các giá trị đầu để phát hiện lỗi tính toán hoặc đánh giá một giả thuyết:
+
+~~~python
+def sequence_terms(count):
+    values = [1]
+    for _ in range(1, count):
+        values.append(3 * values[-1] + 2)
+    return values
+
+terms = sequence_terms(8)
+for n, value in enumerate(terms):
+    predicted = 2 * (3 ** n) - 1
+    assert value == predicted
+~~~
+
+Đoạn mã kiểm tra tám trường hợp đầu của truy hồi \(a_0=1\), \(a_n=3a_{n-1}+2\). Nó hữu ích để kiểm tra việc tính toán và phát hiện một công thức dự đoán sai sớm. Tuy nhiên, chương trình hữu hạn chỉ kiểm tra hữu hạn trường hợp; nó không chứng minh mệnh đề đúng với mọi số nguyên không âm. Chứng minh quy nạp cung cấp lập luận tổng quát đó.
+
+## 12. Những lỗi thường gặp khi dự đoán và chứng minh
+
+- **Coi vài giá trị đầu là bằng chứng đầy đủ:** nhiều dãy khác nhau có thể trùng nhau ở một số hữu hạn vị trí.
+- **Quên chỉ số bắt đầu:** công thức đúng từ \(n=1\) có thể không đúng tại \(n=0\); phải kiểm tra đúng miền.
+- **Thiếu điều kiện đầu:** một hệ thức truy hồi thường chưa xác định duy nhất dãy nếu thiếu đủ giá trị ban đầu.
+- **Dùng sai giả thiết quy nạp:** trong bước quy nạp, chỉ được giả sử mệnh đề ở \(k\) (hoặc các chỉ số trước \(k+1\) trong quy nạp mạnh) đúng theo phát biểu.
+- **Chứng minh vòng tròn:** không được dùng chính kết luận \(P(k+1)\) như một giả thiết để chứng minh \(P(k+1)\).
+- **Quên một trường hợp cơ sở:** truy hồi bậc hai thường cần ít nhất hai giá trị đầu.
+- **Nhầm công thức chính xác với cận:** \(a_n= f(n)\) mạnh hơn \(a_n\leq f(n)\); phải chứng minh đúng loại phát biểu đã nêu.
+- **Bỏ qua miền xác định:** công thức có mẫu số, căn hoặc lũy thừa cần được xét trên miền mà biểu thức có nghĩa.
+
+## 13. Quy trình kiểm chứng một nghiệm dự đoán
+
+Giả sử cần chứng minh công thức \(a_n=f(n)\) cho một dãy được cho bằng truy hồi:
+
+1. Viết mệnh đề \(P(n)\) dưới dạng \(a_n=f(n)\), kèm miền chỉ số.
+2. Thay chỉ số đầu vào công thức và so sánh với điều kiện ban đầu.
+3. Giả sử \(a_k=f(k)\).
+4. Dùng hệ thức truy hồi để biểu diễn \(a_{k+1}\) theo các giá trị trước.
+5. Thay giả thiết quy nạp vào biểu thức vừa có.
+6. Biến đổi đại số để thu được \(f(k+1)\).
+7. Kết luận bằng nguyên lý quy nạp.
+
+Với truy hồi phụ thuộc nhiều số hạng, hãy dùng quy nạp mạnh hoặc thiết kế mệnh đề quy nạp đủ mạnh để bao phủ mọi giá trị cần dùng.
+
+## 14. Bài tập tự kiểm tra
+
+**Bài 1.** Cho \(a_0=5\), \(a_n=a_{n-1}+2\) với \(n\geq1\). Dự đoán công thức tường minh và chứng minh bằng quy nạp.
+
+**Bài 2.** Cho \(b_0=1\), \(b_n=b_{n-1}+2n+1\) với \(n\geq1\). Tính năm số hạng đầu, dự đoán công thức và chứng minh.
+
+**Bài 3.** Cho \(c_0=2\), \(c_n=2c_{n-1}\) với \(n\geq1\). Dự đoán nghiệm và chứng minh.
+
+**Bài 4.** Cho \(S_0=0\), \(S_n=S_{n-1}+n\). Dự đoán công thức cho \(S_n\) và kiểm chứng bằng quy nạp.
+
+**Bài 5.** Cho \(F_0=0,F_1=1,F_n=F_{n-1}+F_{n-2}\). Vì sao cần hai trường hợp cơ sở khi dùng quy nạp để chứng minh tính chất cho mọi \(n\geq1\)?
+
+**Bài 6.** Một thuật toán có số thao tác \(T(0)=4\), \(T(n)=T(n-1)+7\). Dự đoán \(T(n)\), rồi chứng minh công thức.
+
+### Đáp án gợi ý
+
+1. \(a_n=2n+5\). Cơ sở \(a_0=5\). Nếu \(a_k=2k+5\), thì \(a_{k+1}=a_k+2=2k+7=2(k+1)+5\).
+2. Các số hạng đầu: \(1,4,9,16,25\). Dự đoán \(b_n=(n+1)^2\). Cơ sở \(b_0=1\). Nếu \(b_k=(k+1)^2\), thì \(b_{k+1}=b_k+2(k+1)+1=(k+2)^2\).
+3. \(c_n=2^{n+1}\). Cơ sở \(c_0=2=2^1\). Nếu \(c_k=2^{k+1}\), thì \(c_{k+1}=2c_k=2^{k+2}\).
+4. \(S_n=n(n+1)/2\). Cơ sở \(S_0=0\). Nếu \(S_k=k(k+1)/2\), thì \(S_{k+1}=S_k+k+1=(k+1)(k+2)/2\).
+5. Vì công thức \(F_n\) sử dụng đồng thời \(F_{n-1}\) và \(F_{n-2}\). Để bắt đầu bước quy nạp đầu tiên có đủ dữ liệu, phải xác nhận hai trường hợp đầu \(F_0,F_1\) (hoặc hai chỉ số đầu trong miền đang xét).
+6. \(T(n)=4+7n\). Cơ sở \(T(0)=4\). Nếu \(T(k)=4+7k\), thì \(T(k+1)=T(k)+7=4+7(k+1)\).
+
+## Kết luận
+
+Dự đoán nghiệm của một hệ thức truy hồi bắt đầu bằng việc tính các giá trị đầu, quan sát sai phân hoặc tỉ số, và khai triển truy hồi để nhận ra mẫu. Những quan sát này tạo giả thuyết chứ chưa chứng minh công thức. Quy nạp toán học xác nhận công thức bằng cách kiểm tra trường hợp cơ sở và chứng minh mỗi trường hợp kéo theo trường hợp kế tiếp. Khi truy hồi phụ thuộc nhiều số hạng trước, quy nạp mạnh thường phù hợp hơn. Cách làm này giúp kiểm chứng công thức của dãy, tổng và số thao tác trong thuật toán một cách có hệ thống.

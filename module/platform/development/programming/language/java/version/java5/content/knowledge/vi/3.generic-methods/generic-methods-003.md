@@ -1,312 +1,431 @@
 # Hàm tạo generic và phạm vi tham số kiểu riêng
 
-## 1. Khi kiểu chỉ cần cho quá trình tạo đối tượng
+## 1. Mục tiêu bài học
 
-Một đối tượng có thể nhận dữ liệu đầu vào thuộc nhiều kiểu nhưng sau khi được tạo chỉ giữ một biểu diễn cố định. Ví dụ, một bản chụp văn bản có thể được tạo từ danh sách số hoặc danh sách từ; sau khi định dạng xong, đối tượng chỉ cần giữ danh sách chuỗi.
+**Generic constructor (hàm tạo generic)** là hàm tạo tự khai báo một hoặc nhiều **tham số kiểu riêng**, được trình biên dịch suy luận hoặc kiểm tra mỗi khi tạo đối tượng. Cơ chế này có từ Java 5 và vẫn hữu ích trong Java hiện đại, đặc biệt khi dữ liệu đầu vào có kiểu khác kiểu mà đối tượng cần lưu.
 
-Không nhất thiết biến cả lớp thành generic chỉ để diễn đạt kiểu của dữ liệu đầu vào. Java cho phép **hàm tạo generic** (generic constructor): hàm tạo tự khai báo tham số kiểu phục vụ quan hệ giữa các đối số trong quá trình tạo đối tượng.
+Bài học thuộc chương **Phương thức generic** của module `JAVA_VERSION_JAVA5`. Khác với phương thức thông thường, hàm tạo không có kiểu trả về và có tên trùng với tên lớp; tuy vậy, nó vẫn có thể khai báo tham số kiểu độc lập theo cùng nguyên tắc của phương thức generic.
 
-Tiêu chí nhận biết là danh sách tham số kiểu nằm **trước tên hàm tạo**:
+Sau bài học, bạn sẽ biết:
 
-```java
-public <E> Snapshot(List<E> source, Function<E, String> formatter) {
-    List<String> result = new ArrayList<>();
-    for (E item : source) {
-        result.add(formatter.apply(item));
-    }
-    this.lines = List.copyOf(result);
-}
-```
+- Viết đúng cú pháp `<S> TenLop(S input)` và sử dụng ràng buộc kiểu cho hàm tạo.
+- Phân biệt tham số kiểu **của lớp** với tham số kiểu **của riêng hàm tạo**, kể cả khi lớp không generic.
+- Hiểu phạm vi nhìn thấy, cách suy luận kiểu khi gọi `new` và vấn đề che khuất tên tham số kiểu (*shadowing*).
+- Biết khi nào nên chọn hàm tạo generic, khi nào nên dùng lớp generic hoặc phương thức factory generic.
+- Nhận diện các giới hạn thực tế của generic do *type erasure* và cách tránh raw type.
 
-Đây là đoạn thành viên minh họa trong một lớp `Snapshot` có trường `List<String> lines`, cần các import `List`, `ArrayList` và `Function`. Chương trình hoàn chỉnh nằm ở mục 6.
+## 2. Cú pháp và ý nghĩa
 
-`E` nối kiểu phần tử của `source` với kiểu đầu vào mà `formatter` nhận. Với nguồn số nguyên, hàm định dạng phải nhận được phần tử theo hợp đồng tương ứng; với nguồn chuỗi, có thể dùng một hàm xử lý chuỗi. Sau chuyển đổi, lớp chỉ lưu `List<String>`.
+Một hàm tạo thông thường:
 
-`Snapshot` ở đây không khai báo tham số kiểu cấp lớp. Cùng một lớp có thể được tạo qua nhiều lần gọi hàm tạo, mỗi lần chọn một `E` khác nhau, nhưng kiểu của các biến kết quả đều là `Snapshot`.
+~~~java
+final class TextValue {
+    private final String text;
 
-Cơ chế này vẫn có trong Java hiện hành. Các ví dụ trong bài dùng JDK 17 trở lên.
-
-## 2. Phân biệt ba nơi khai báo generic
-
-| Nơi khai báo | Dạng minh họa | Tham số thuộc về đâu? |
-| --- | --- | --- |
-| Lớp generic | `class Holder<T>` | `T` là tham số của lớp |
-| Phương thức generic | `<R> R identity(R value)` | `R` là tham số của phương thức |
-| Hàm tạo generic | `<S> Holder(S source)` | `S` là tham số của hàm tạo |
-
-Các dạng trong bảng minh họa vị trí cú pháp; muốn viết mã chạy phải cung cấp đầy đủ chữ ký và thân tương ứng.
-
-Một hàm tạo dùng tham số kiểu của lớp không tự trở thành hàm tạo generic. Ví dụ:
-
-```java
-class Holder<T> {
-    private final T value;
-
-    Holder(T value) {
-        this.value = value;
-    }
-
-    T value() {
-        return value;
+    TextValue(String text) {
+        this.text = text;
     }
 }
-```
+~~~
 
-`Holder(T value)` dùng `T` của lớp, nhưng không tự khai báo danh sách `<...>` riêng. Ngược lại, `public <E> Snapshot(...)` tự khai báo `E` nên là hàm tạo generic dù lớp `Snapshot` không generic.
+Một **hàm tạo generic** đặt danh sách tham số kiểu **trước tên hàm tạo**:
 
-Hàm tạo không có kiểu trả về. Không viết `public <E> E Snapshot(...)`: thêm `E` vào vị trí kiểu trả về không làm hàm tạo trả về dữ liệu kiểu `E`; nó khiến khai báo mang dạng một phương thức có tên giống lớp. Biểu thức `new Snapshot(...)` tạo đối tượng `Snapshot`, không tạo đối tượng kiểu `E`.
+~~~java
+final class DisplayText {
+    private final String text;
 
-Đối chiếu định nghĩa tại [JLS §8.8.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.4): hàm tạo có thể generic độc lập với việc lớp chứa nó có generic hay không.
+    public <S> DisplayText(S source) {
+        this.text = String.valueOf(source);
+    }
 
-## 3. Phạm vi của tham số kiểu hàm tạo
-
-Với `<E> Snapshot(List<E> source, Function<E, String> formatter)`, tên `E` dùng được trong phạm vi khai báo hàm tạo đó, bao gồm kiểu của đối số và mã trong thân hàm tạo theo các quy tắc phạm vi của Java.
-
-Ví dụ vòng lặp `for (E item : source)` dùng cùng `E` đã khai báo trước tên hàm tạo. Không cần và không được khai báo thêm một `E` mới cho mỗi vị trí sử dụng.
-
-Tuy nhiên, `E` không trở thành tham số kiểu cấp lớp. Đoạn sau cố ý không hợp lệ:
-
-```java
-class InvalidScope {
-    private E saved; // Lỗi: E chưa được khai báo ở phạm vi trường
-
-    <E> InvalidScope(E source) {
-        E local = source;
+    public String text() {
+        return text;
     }
 }
-```
 
-Khai báo `<E>` trên hàm tạo không đưa tên `E` vào phạm vi của các trường hay những phương thức khác trong lớp. Muốn một trường giữ dữ liệu với kiểu được chọn và công khai kiểu đó qua API sau khi tạo đối tượng, thường cần tham số kiểu cấp lớp như `class Holder<E>`.
+DisplayText a = new DisplayText(123);
+DisplayText b = new DisplayText("Java");
+System.out.println(a.text()); // 123
+System.out.println(b.text()); // Java
+~~~
 
-Việc tên `E` chỉ thuộc phạm vi hàm tạo không có nghĩa giá trị đầu vào bắt buộc biến mất sau khi hàm tạo kết thúc. Có thể lưu dữ liệu dưới một kiểu trường hợp lệ như `Object`, một interface thích hợp, hoặc chuyển sang biểu diễn khác như `String`; điều bị giới hạn là **phạm vi tên kiểu và hợp đồng kiểu**, không phải sự tồn tại của đối tượng đầu vào.
+Ở đây:
 
-Mỗi hàm tạo hoặc phương thức có danh sách tham số kiểu riêng tạo ra phạm vi riêng. Hai hàm tạo đều dùng tên `E` không chia sẻ một biến kiểu chung. Nếu không ghi giới hạn, `E` có giới hạn trên mặc định là `Object`; thân hàm tạo không được giả định `E` luôn là `String` để gọi các phương thức riêng của chuỗi.
+- `DisplayText` là lớp **không generic**: không khai báo `<T>` sau tên lớp.
+- `<S>` sau từ khóa `public` là **khai báo tham số kiểu của hàm tạo**. Nó tồn tại để mô tả kiểu của `source` trong lần gọi đó.
+- `new DisplayText(123)` khiến trình biên dịch suy luận `S` từ đối số (trong trường hợp này là `Integer` do boxing); `new DisplayText("Java")` suy luận `S` là `String`.
+- Đối tượng tạo ra luôn mang kiểu `DisplayText`. Việc hàm tạo có tham số kiểu không biến lớp thành `DisplayText<Integer>` hay `DisplayText<String>`.
 
-Có thể đặt giới hạn, chẳng hạn `<N extends Number>`, khi hợp đồng tạo đối tượng chỉ chấp nhận các kiểu phù hợp với `Number`. Nhưng nếu chỉ cần nhận một `Number` và không cần nối kiểu với đối số khác, một hàm tạo nhận `Number` trực tiếp có thể đơn giản hơn việc thêm tham số kiểu.
+**Đúng cú pháp:**
 
-Tham khảo phạm vi tên tại [JLS §6.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3).
+~~~java
+// <S> đứng trước tên hàm tạo, không có kiểu trả về.
+public <S> DisplayText(S source) { /* ... */ }
+~~~
 
-## 4. Hàm tạo generic bên trong lớp generic
+**Sai cú pháp nếu muốn khai báo hàm tạo:**
 
-Một lớp có thể cần giữ kiểu giá trị trong suốt quá trình sử dụng, đồng thời chỉ cần kiểu của khóa đầu vào trong lúc tạo đối tượng. Khi đó dùng hai tham số ở hai cấp khác nhau:
+~~~java
+// public DisplayText<S>(S source) { } // Vị trí <S> sai.
+// public <S> void DisplayText(S source) { } // Đây là phương thức, không phải constructor.
+~~~
 
-```java
-static final class Labelled<T> {
-    private final String label;
-    private final T value;
+Hàm tạo generic cũng có thể khai báo nhiều tham số kiểu:
 
-    public <K> Labelled(K key, Function<K, String> formatKey, T value) {
-        this.label = formatKey.apply(key);
-        this.value = value;
+~~~java
+final class PairDescription {
+    private final String description;
+
+    public <A, B> PairDescription(A first, B second) {
+        this.description = first + " | " + second;
     }
 
-    String label() {
-        return label;
-    }
-
-    T value() {
-        return value;
+    public String description() {
+        return description;
     }
 }
-```
 
-Đoạn này đặt trong một lớp bao ngoài và cần `import java.util.function.Function;`. `Function<A, B>` mô tả hàm nhận đầu vào kiểu `A` và cho kết quả kiểu `B`.
+PairDescription pair = new PairDescription(100, "đơn hàng");
+~~~
 
-`T` được khai báo bởi lớp `Labelled<T>`, dùng cho trường và kiểu trả về `value()`. `K` được khai báo bởi hàm tạo, nối kiểu của `key` với kiểu đầu vào của `formatKey`. Sau khi tạo, khóa được biểu diễn thành trường `String label`; các phương thức của lớp không cần biết tên kiểu `K`.
+Khi cần lưu cả hai giá trị và trả lại với **kiểu chính xác**, nên khai báo chính lớp là `Pair<A, B>`. Ví dụ `PairDescription` chỉ cần dùng kiểu tổng quát để tạo ra chuỗi.
 
-Ví dụ một đối tượng `Labelled<String>` có thể tạo nhãn từ một số `Integer` và giữ giá trị `String` là `"ready"`. Một đối tượng `Labelled<String>` khác có thể tạo nhãn từ khóa `String` và giữ `"queued"`. Hai đối tượng có cùng kiểu giá trị công khai nhưng nhận kiểu khóa đầu vào khác nhau.
+## 3. Hàm tạo generic trong lớp generic: hai phạm vi kiểu độc lập
 
-Không có quan hệ tự động giữa `K` và `T`. Nếu muốn gán trực tiếp một giá trị `K` vào trường `T`, trình biên dịch cần có một quan hệ kiểu phù hợp; chỉ vì cả hai cùng là chữ cái generic không khiến chúng tương thích.
+Lớp generic khai báo tham số kiểu sau tên lớp; hàm tạo generic khai báo tham số kiểu trước tên hàm tạo. Hai danh sách này **không đồng nhất**.
 
-### Tránh khai báo trùng tên với tham số của lớp
+Ví dụ sau lưu một giá trị kiểu `T`, nhưng cho phép dựng giá trị đó từ nguồn đầu vào kiểu `S`:
 
-Trong `class Holder<T>`, một hàm tạo có danh sách `<T>` riêng sẽ khai báo một `T` mới và che tên `T` của lớp trong phạm vi hàm tạo. Hai tên giống nhau nhưng không chỉ cùng một tham số kiểu.
-
-Điều đó dễ dẫn tới việc đối số hàm tạo mang `T` của hàm tạo nhưng trường mang `T` của lớp, khiến phép gán không hợp lệ. Chọn tên khác như `K`, `S` giúp đọc rõ nguồn khai báo; nếu muốn dùng đúng `T` của lớp thì không khai báo lại `<T>` trên hàm tạo.
-
-## 5. Suy luận và truyền đối số kiểu tường minh
-
-### 5.1. Để trình biên dịch suy luận
-
-Với lớp `Snapshot` không generic:
-
-```java
-Snapshot numbers = new Snapshot(List.of(10, 15), Integer::toHexString);
-```
-
-Trong ngữ cảnh này, trình biên dịch suy luận tham số kiểu của hàm tạo từ nguồn và hàm định dạng. Không có đối số kiểu cấp lớp cần cung cấp cho `Snapshot`.
-
-Với lớp `Labelled<T>` generic:
-
-```java
-Labelled<String> item = new Labelled<>(7, n -> "row-" + n, "ready");
-```
-
-`<>` sau `Labelled` liên quan tới đối số kiểu **của lớp**. Tham số kiểu riêng `K` của hàm tạo cũng được suy luận từ các ràng buộc của lần gọi. Đây là hai nhóm tham số khác nhau, dù cùng tham gia một biểu thức tạo đối tượng.
-
-### 5.2. Chỉ rõ đối số kiểu của hàm tạo
-
-Đối số kiểu tường minh của hàm tạo nằm **ngay sau từ khóa `new`**:
-
-```java
-Snapshot numbers =
-        new <Integer> Snapshot(List.of(10, 15), Integer::toHexString);
-```
-
-`<Integer>` chọn `E` của hàm tạo. Không viết `new Snapshot<Integer>(...)`, vì `Snapshot` không phải lớp generic.
-
-Nếu lớp cũng generic, phân biệt hai vị trí:
-
-```java
-Labelled<String> item =
-        new <Integer> Labelled<String>(7, n -> "row-" + n, "ready");
-```
-
-- `<Integer>` sau `new` là đối số cho `K` của hàm tạo.
-- `<String>` sau `Labelled` là đối số cho `T` của lớp.
-
-Biểu thức tạo ra một `Labelled<String>`, không phải `Labelled<Integer>`.
-
-Không kết hợp đối số kiểu hàm tạo tường minh với dấu diamond của lớp trong cùng biểu thức. Dạng `new <Integer> Labelled<>(...)` bị từ chối. Khi đã ghi rõ nhóm đối số kiểu của hàm tạo, dùng nhóm đối số kiểu lớp đầy đủ nếu lớp generic, như `Labelled<String>` ở ví dụ trên.
-
-Trong mã thường ngày, suy luận thường đủ rõ. Cách viết tường minh hữu ích để giải thích hai phạm vi hoặc kiểm tra một ràng buộc cụ thể, không phải yêu cầu phải thêm mọi nơi.
-
-Đối chiếu cú pháp và quy tắc diamond tại [JLS §15.9](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.9).
-
-## 6. Chương trình chạy đầy đủ
-
-Lưu thành `GenericConstructorDemo.java`:
-
-```java
-import java.util.ArrayList;
-import java.util.List;
+~~~java
+import java.util.Objects;
 import java.util.function.Function;
 
-public class GenericConstructorDemo {
-    static final class Snapshot {
-        private final List<String> lines;
+final class Box<T> {
+    private final T value;
 
-        public <E> Snapshot(List<E> source, Function<E, String> formatter) {
-            List<String> result = new ArrayList<>();
-            for (E item : source) {
-                result.add(formatter.apply(item));
-            }
-            this.lines = List.copyOf(result);
-        }
-
-        List<String> lines() {
-            return lines;
-        }
+    // Constructor thông thường: sử dụng T của lớp, không khai báo T mới.
+    public Box(T value) {
+        this.value = Objects.requireNonNull(value, "value");
     }
 
-    static final class Labelled<T> {
-        private final String label;
-        private final T value;
-
-        public <K> Labelled(K key, Function<K, String> formatKey, T value) {
-            this.label = formatKey.apply(key);
-            this.value = value;
-        }
-
-        String label() {
-            return label;
-        }
-
-        T value() {
-            return value;
-        }
+    // Constructor generic: khai báo S độc lập với T của lớp.
+    public <S> Box(S source, Function<? super S, ? extends T> converter) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(converter, "converter");
+        this.value = Objects.requireNonNull(
+                converter.apply(source), "converted value");
     }
 
-    public static void main(String[] args) {
-        Snapshot numbers = new <Integer> Snapshot(
-                List.of(10, 15), Integer::toHexString);
-        Snapshot words = new Snapshot(
-                List.of("java", "type"), s -> s.length() + ":" + s);
-
-        System.out.println("numbers=" + numbers.lines());
-        System.out.println("words=" + words.lines());
-
-        Labelled<String> first = new <Integer> Labelled<String>(
-                7, n -> "row-" + n, "ready");
-        Labelled<String> second = new Labelled<>(
-                "A", s -> "row-" + s, "queued");
-
-        System.out.println(first.label() + "=" + first.value());
-        System.out.println(second.label() + "=" + second.value());
+    public T get() {
+        return value;
     }
 }
-```
 
-Biên dịch và chạy:
+public class GenericConstructorDemo {
+    public static void main(String[] args) {
+        Box<String> direct = new Box<>("nội dung");
 
-```shell
-javac --release 17 -Xlint:all -Werror GenericConstructorDemo.java
+        // S = String; T = Long.
+        Box<Long> parsed = new Box<>("42", Long::valueOf);
+
+        // S = Integer; T = String.
+        Box<String> formatted = new Box<>(2026, Object::toString);
+
+        String text = direct.get();
+        Long number = parsed.get();
+        String output = formatted.get();
+
+        System.out.println(text);   // nội dung
+        System.out.println(number); // 42
+        System.out.println(output); // 2026
+    }
+}
+~~~
+
+Bạn có thể lưu toàn bộ đoạn trên vào `GenericConstructorDemo.java` rồi chạy:
+
+~~~bash
+javac GenericConstructorDemo.java
 java GenericConstructorDemo
-```
+~~~
 
-Stdout:
+**Phân tích kiểu:**
 
-```text
-numbers=[a, f]
-words=[4:java, 4:type]
-row-7=ready
-row-A=queued
-```
+1. Trong `class Box<T>`, `T` thuộc về **kiểu đối tượng**: `Box<Long>` lưu và trả về `Long`, `Box<String>` lưu và trả về `String`.
+2. `public Box(T value)` **không phải hàm tạo generic**. Nó chỉ dùng tham số kiểu `T` đã khai báo ở lớp.
+3. `public <S> Box(S source, Function<? super S, ? extends T> converter)` **là hàm tạo generic**. `S` chỉ mô tả dữ liệu nhập vào của lần gọi `new`.
+4. `Function<? super S, ? extends T>` có thể nhận `S` và cung cấp kết quả phù hợp với `T`. Hai wildcard giúp chấp nhận hàm chuyển đổi có kiểu tham số tổng quát hơn hoặc kiểu trả về chuyên biệt hơn.
+5. Hàm `get()` trả về `T` vì `T` thuộc phạm vi lớp. Nó không thể tự trả về `S` của constructor: `S` không tồn tại trong chữ ký của phương thức này.
 
-`numbers` dùng hàm tạo với `E = Integer`; hai số 10 và 15 được định dạng thành hệ thập lục phân. `words` suy luận `E = String` và tạo chuỗi có độ dài đứng trước. Dù nguồn khác nhau, cả hai đối tượng đều chỉ công khai danh sách chuỗi qua `lines()`.
+Trong ví dụ, `Long::valueOf` và `Object::toString` là *method reference* có từ Java 8. Toán tử diamond `<>` có từ Java 7. Hai tiện ích này vẫn được dùng rộng rãi hiện nay; nền tảng tham số kiểu của hàm tạo đã có từ Java 5.
 
-`first` dùng `T = String` của lớp và `K = Integer` của hàm tạo. `second` vẫn có `T = String`, còn kiểu khóa được suy luận từ chuỗi `"A"`. Phương thức `value()` của cả hai trả về `String` theo kiểu tĩnh.
+> **Điểm cốt lõi:** Kiểu đầu vào `S` và kiểu lưu trữ `T` có thể khác nhau. Nhưng hàm tạo phải thực sự chuyển đổi được từ `S` sang `T`; generic không tự thực hiện phép chuyển đổi.
 
-Trong `Snapshot`, `List.copyOf` tạo bản danh sách không cho sửa sau khi đã định dạng. Nó không chấp nhận phần tử `null`; một hàm định dạng trả về `null` có thể khiến hàm tạo thất bại. Generic không bảo đảm hàm định dạng luôn trả chuỗi khác `null` hay không ném ngoại lệ.
+## 4. Phạm vi (scope) của tham số kiểu hàm tạo
 
-## 7. Lỗi thường gặp và cách kiểm tra
+Tham số kiểu của hàm tạo có hiệu lực trong **phần khai báo tham số kiểu, chữ ký và thân hàm tạo đó**. Nó không được khai báo cho toàn bộ lớp, và không thể được dùng làm kiểu của field hoặc phương thức khác trong lớp.
 
-### 7.1. Cung cấp nguồn và hàm định dạng không tương thích
+~~~java
+final class InputSummary {
+    private final String description;
 
-Với `Snapshot`, nếu nguồn là `List<String>` nhưng truyền một `Function<Integer, String>` thì hai đối số không thỏa mãn cùng quan hệ `E`. Đây là lỗi biên dịch, không phải một lời hứa rằng chương trình sẽ thử chuyển mọi chuỗi sang số lúc chạy.
+    // U chỉ được khai báo trong phạm vi constructor này.
+    public <U> InputSummary(U input) {
+        this.description = String.valueOf(input);
+    }
 
-Có thể thử trong `main` của chương trình trên:
+    public String description() {
+        return description;
+    }
 
-```java
-Function<Integer, String> hex = Integer::toHexString;
-// Snapshot invalid = new Snapshot(List.of("10"), hex);
-// Bỏ dấu chú thích ở dòng trên để quan sát lỗi biên dịch.
-```
+    // private U previousInput; // Sai: U không nằm trong phạm vi field.
+    // public U read() { ... }    // Sai: U không nằm trong phạm vi method.
+}
+~~~
 
-Muốn định dạng chuỗi như một số, cần cung cấp một hàm có đầu vào `String` và chuyển đổi nội dung một cách rõ ràng. Việc đó còn cần xử lý chuỗi không hợp lệ; tham số kiểu không tự thực hiện chuyển đổi dữ liệu.
+Nếu một phương thức khác cũng cần tham số kiểu, hãy **tự khai báo kiểu cho phương thức**:
 
-### 7.2. Nhầm cú pháp hàm tạo với cú pháp phương thức generic
+~~~java
+final class Utilities {
+    public <S> Utilities(S initialValue) {
+        System.out.println(initialValue);
+    }
 
-Phương thức generic có kiểu trả về, còn hàm tạo generic có tên lớp và không có kiểu trả về. Khi gọi phương thức generic tường minh, đối số kiểu đứng trước tên phương thức; khi dùng `new` với hàm tạo generic, nó đứng ngay sau `new`.
+    public <R> R passthrough(R value) {
+        return value;
+    }
+}
+~~~
 
-Hàm tạo không thể là `static`, và không được kế thừa thành hàm tạo của lớp con. Nếu hàm tạo lớp con gọi một hàm tạo generic của lớp cha qua `super(...)`, đó là một lời gọi tới hàm tạo cha; các tham số kiểu riêng vẫn thuộc khai báo hàm tạo cha, không tự biến thành tham số của lớp con.
+`S` thuộc constructor, `R` thuộc phương thức `passthrough`. Không có quan hệ kiểu ràng buộc nào giữa chúng dù cùng ở trong một lớp.
 
-### 7.3. Đổi tên tham số không tạo một overload mới
+### Tránh đặt trùng tên tham số kiểu với lớp
 
-Hai hàm tạo có cùng dạng đối số nhưng chỉ đổi `<E>` thành `<S>` không tạo ra hai chữ ký khác nhau. Tương tự, không thể nạp chồng chỉ bằng việc đổi `List<String>` thành `List<Integer>` nếu chữ ký sau xóa kiểu bị trùng.
+Java cho phép tham số kiểu của hàm tạo **che khuất** tham số kiểu cùng tên của lớp (*shadowing*). Điều này thường làm mã khó hiểu và có thể khiến chương trình không biên dịch:
 
-Khi nhiều cách tạo đối tượng có ý nghĩa khác nhau, cân nhắc đổi dạng đối số thực sự hoặc dùng những phương thức tạo đối tượng có tên rõ ràng. Một phương thức tạo đối tượng generic trả về `Labelled<T>` cũng có thể dễ đọc hơn cú pháp hai nhóm đối số kiểu tường minh.
+~~~java
+final class ConfusingBox<T> {
+    private T value; // T của lớp.
 
-### 7.4. Không thêm tham số kiểu khi nó không diễn đạt quan hệ
+    // Không nên: T ở đây là T MỚI của constructor.
+    public <T> ConfusingBox(T input) {
+        // this.value = input;
+        // Lỗi biên dịch: T của constructor khác T của lớp.
+    }
+}
+~~~
 
-Hàm tạo `<E> Item(E source)` mà chỉ gọi `source.toString()` rồi lưu chuỗi có thể không cần generic; nhận `Object` có thể đã mô tả đủ yêu cầu. Trong `Snapshot`, generic hữu ích vì nó nối `List<E>` với `Function<E, String>`, giúp ngăn một hàm định dạng không phù hợp với nguồn.
+Có thể hiểu chúng như hai tham số kiểu khác nhau: `T_class` và `T_constructor`. Tên giống nhau không khiến chúng là cùng một kiểu.
 
-Quyết định dùng generic nên dựa trên quan hệ kiểu cần bảo vệ. Việc thêm nhiều chữ cái trong `<...>` không tự làm API an toàn hoặc linh hoạt hơn.
+**Cách viết rõ ràng hơn:**
 
-## 8. Tự kiểm tra
+~~~java
+// S là nguồn, T là kiểu được lưu.
+public <S> Box(S source, Function<? super S, ? extends T> converter) {
+    this.value = converter.apply(source);
+}
+~~~
 
-1. Một lớp không generic có thể có hàm tạo generic không?
-2. `Holder(T value)` trong `class Holder<T>` có tự khai báo tham số kiểu riêng không?
-3. Trong `new <Integer> Labelled<String>(...)`, nhóm nào thuộc hàm tạo và nhóm nào thuộc lớp?
-4. Có thể dùng `K` chỉ được khai báo trên hàm tạo làm kiểu của một trường khác trong lớp không?
-5. Vì sao `Snapshot` cần quan hệ `E` giữa nguồn và hàm định dạng?
+Khi dữ liệu đầu vào đã đúng kiểu `T`, chỉ cần constructor thường `Box(T value)`. Đừng khai báo thêm một tham số kiểu chỉ để lặp lại tên của `T`.
 
-Đáp án:
+## 5. Ràng buộc kiểu (bounded type parameter) cho hàm tạo
 
-1. Có. `Snapshot` trong chương trình là ví dụ.
-2. Không. Nó dùng lại `T` của lớp; muốn là hàm tạo generic phải tự khai báo danh sách tham số kiểu.
-3. `Integer` chọn tham số hàm tạo; `String` chọn tham số lớp. Đối tượng kết quả có kiểu `Labelled<String>`.
-4. Không. Tên `K` không thuộc phạm vi khai báo trường; nếu cần giữ kiểu đó qua API thì phải thiết kế một tham số cấp lớp phù hợp.
-5. Để mỗi phần tử lấy từ nguồn có kiểu phù hợp với đầu vào mà hàm định dạng nhận, thay vì chờ lỗi xảy ra khi chạy.
+Không phải hàm tạo generic nào cũng chấp nhận mọi kiểu tham chiếu. Có thể thêm ràng buộc với `extends` để yêu cầu kiểu đầu vào hỗ trợ một số thao tác:
 
-Khi đọc một hàm tạo generic, hãy tách tham số của lớp khỏi tham số của chính hàm tạo, rồi theo dõi nhóm nào cần xuất hiện trong API sau khi đối tượng được tạo. Cách phân biệt này giúp chọn đúng phạm vi cho từng quan hệ kiểu.
+~~~java
+import java.util.Objects;
+
+final class OrderedRangeDescription {
+    private final String text;
+
+    public <N extends Number & Comparable<? super N>>
+            OrderedRangeDescription(N lower, N upper) {
+        Objects.requireNonNull(lower, "lower");
+        Objects.requireNonNull(upper, "upper");
+        if (lower.compareTo(upper) > 0) {
+            throw new IllegalArgumentException("lower phải <= upper");
+        }
+        this.text = lower + " đến " + upper;
+    }
+
+    public String text() {
+        return text;
+    }
+}
+
+OrderedRangeDescription valid = new OrderedRangeDescription(1, 10);
+// new OrderedRangeDescription("a", "z"); // Sai: String không extends Number.
+~~~
+
+Ràng buộc `N extends Number & Comparable<? super N>` cho phép sử dụng cả `Number` lẫn `compareTo` trên `N`. Khi viết nhiều giới hạn, **giới hạn lớp** (nếu có) phải đứng trước các interface. Dấu `&` ở đây nối các ràng buộc kiểu, không phải phép toán AND trên đối tượng.
+
+Lưu ý: đoạn mã trên yêu cầu hai đối số tương thích với **cùng một** `N` đáp ứng các ràng buộc. Việc so sánh chỉ có nghĩa khi chúng có ngữ nghĩa thứ tự phù hợp; không nên suy ra quy tắc so sánh số của mọi hệ thống từ một constructor minh họa.
+
+Với một ràng buộc đơn giản:
+
+~~~java
+public <C extends CharSequence> DisplayText(C source) {
+    this.text = source.toString();
+}
+~~~
+
+`String` và `StringBuilder` đều đáp ứng `CharSequence`. Tuy nhiên, đây là **một phương án thay thế** cho constructor `<S> DisplayText(S source)` đã minh họa ở mục 2; nếu đặt cả hai trong cùng lớp, cần cân nhắc tập overload và hành vi mong muốn.
+
+## 6. Trình biên dịch suy luận kiểu khi gọi constructor
+
+Thông thường không cần chỉ định tham số kiểu constructor. Java suy luận dựa trên đối số, ràng buộc kiểu và ngữ cảnh gọi:
+
+~~~java
+DisplayText first = new DisplayText(42);     // S = Integer.
+DisplayText second = new DisplayText("abc"); // S = String.
+
+Box<Long> parsed = new Box<>("900", Long::valueOf);
+// T = Long do Box<Long>; S = String do "900".
+~~~
+
+Nếu cần, Java cho phép chỉ định tường minh tham số kiểu của constructor **ngay sau `new`**:
+
+~~~java
+DisplayText text = new <Integer> DisplayText(42);
+// new <Integer> DisplayText("42"); // Sai: String không phải Integer.
+~~~
+
+Phân biệt hai vị trí:
+
+| Cú pháp | Ý nghĩa |
+| --- | --- |
+| `class Box<T>` | `T` là tham số kiểu của **lớp** |
+| `public <S> Box(S source, ...)` | `S` là tham số kiểu của **constructor** |
+| `new Box<String>(...)` | Chỉ rõ `T = String` của lớp |
+| `new Box<>(...)` | Nhờ trình biên dịch suy luận `T` của lớp (*diamond*) |
+| `new <Integer> DisplayText(42)` | Chỉ rõ `S = Integer` của constructor |
+
+Kiểu của constructor có thể được suy luận khác nhau ở các lần gọi; **kiểu tham số của lớp đã chọn vẫn nhất quán trên đối tượng tạo ra**. Khi suy luận kiểu gặp lỗi, hãy xem thông báo trình biên dịch rồi bổ sung kiểu cho biến, dùng lambda có kiểu rõ ràng hoặc chọn phương thức chuyển đổi phù hợp; không nên che lỗi bằng raw type hay ép kiểu thiếu kiểm chứng.
+
+## 7. Hàm tạo generic và factory method generic
+
+Hàm tạo generic thường phù hợp khi nhiệm vụ của nó là **biến một đầu vào thành trạng thái khởi tạo hợp lệ**. Factory method generic lại hữu ích nếu bạn cần đặt tên cho thao tác, kiểm soát kết quả trả về hoặc tổ chức API dễ đọc hơn.
+
+Ví dụ phương thức factory bên trong `Box<T>`:
+
+~~~java
+// Đặt bên trong class Box<T> của mục 3.
+public static <S, R> Box<R> from(
+        S source, java.util.function.Function<? super S, ? extends R> converter) {
+    java.util.Objects.requireNonNull(converter, "converter");
+    return new Box<>(converter.apply(source));
+}
+~~~
+
+Cách dùng:
+
+~~~java
+Box<Long> parsed = Box.from("42", Long::valueOf);
+~~~
+
+Vì `from` là **static**, nó không thể dùng trực tiếp `T` của `Box<T>`; nó tự khai báo `<S, R>`. Kiểu kết quả `Box<R>` hiện rõ trong chữ ký phương thức, khiến lời gọi thuận tiện khi nhà phát triển muốn diễn đạt phép chuyển đổi bằng tên.
+
+| Tiêu chí | Constructor generic | Factory method generic |
+| --- | --- | --- |
+| Khai báo | `<S> Box(S source, ...)` | `static <S, R> Box<R> from(...)` |
+| Giá trị trả về | Tạo đối tượng của chính lớp chứa constructor | Có kiểu trả về được khai báo tường minh |
+| Cách gọi | `new Box<>(...)` | `Box.from(...)` |
+| Nên cân nhắc khi | Cách khởi tạo tự nhiên và ngắn gọn | Muốn tên thể hiện ý nghĩa phép tạo/chuyển đổi |
+
+Đừng dùng generic constructor chỉ vì muốn một API trông tổng quát. Nếu hàm tạo cần chính xác một `String` hoặc `Long`, hãy khai báo đúng kiểu ấy: mã sẽ dễ đọc và báo lỗi rõ hơn.
+
+## 8. Những giới hạn và lỗi hay gặp
+
+### 8.1. Type erasure vẫn áp dụng cho constructor
+
+Generic của Java được kiểm tra chủ yếu tại thời điểm biên dịch. Các tham số kiểu không phải một đối tượng `Class` riêng được tự động lưu cùng mỗi instance.
+
+~~~java
+final class TypeName {
+    // S chỉ dùng tại compile time trong constructor này.
+    public <S> TypeName(S value) {
+        // S created = new S();    // Sai: không thể new tham số kiểu.
+        // S[] values = new S[3]; // Sai: không thể tạo generic array như vậy.
+        // if (value instanceof S) { } // Sai: không kiểm tra S theo cách này.
+    }
+}
+~~~
+
+Nếu thật sự cần biết kiểu tại runtime (ví dụ để tạo đối tượng qua reflection hoặc kiểm tra `Class#isInstance`), API có thể nhận tường minh một `Class<S>` hoặc một mô tả kiểu đầy đủ phù hợp. Constructor không tự bảo toàn tham số kiểu `S` sau khi chạy.
+
+### 8.2. Overload có cùng chữ ký sau khi xóa kiểu
+
+Hai constructor dưới đây không thể cùng tồn tại:
+
+~~~java
+// Ví dụ KHÔNG hợp lệ:
+// final class InvalidOverloads {
+//     <S> InvalidOverloads(S input) {}
+//     InvalidOverloads(Object input) {}
+// }
+~~~
+
+Do `S` không có bound nên bị xóa thành `Object`; cả hai constructor có chữ ký giống nhau sau erasure. Nếu muốn hai hành vi khác nhau, dùng tên factory khác nhau hoặc thiết kế các tham số thực sự khác biệt.
+
+### 8.3. Đừng nhầm tham số constructor với kiểu của đối tượng
+
+~~~java
+DisplayText value = new DisplayText(123); // Đúng.
+// DisplayText<Integer> wrong = new DisplayText(123);
+// Sai: DisplayText không phải lớp generic.
+~~~
+
+Kể cả khi constructor nhận `Integer`, điều đó không làm `DisplayText` thành lớp generic. Nếu người dùng API cần lấy lại giá trị với kiểu được bảo đảm bởi trình biên dịch, hãy dùng lớp generic như `Box<T>`.
+
+### 8.4. Kiểu nguyên thủy và null
+
+Tham số kiểu của Java phải là **kiểu tham chiếu**. Khi gọi `new DisplayText(123)`, Java dùng boxing để `S` có thể là `Integer`; không tồn tại kiểu tham số `S = int`. Với `null`, suy luận kiểu có thể thiếu thông tin và một số overload có thể mơ hồ. Hãy quy định rõ chính sách `null`, ví dụ kiểm tra `Objects.requireNonNull` khi đầu vào bắt buộc có giá trị.
+
+### 8.5. Raw type và unchecked conversion
+
+Nếu lớp cũng generic, tránh khai báo biến như `Box raw = ...`. Raw type làm mất một phần kiểm tra kiểu; ép kiểu unchecked có thể tạo lỗi `ClassCastException` về sau. Giữ `Box<Long>`, `Box<String>` hoặc wildcard phù hợp và để trình biên dịch hướng dẫn.
+
+## 9. Quy tắc thiết kế thực tế
+
+1. **Chỉ khai báo tham số kiểu constructor khi có quan hệ kiểu cần thể hiện.** Nếu constructor chỉ định dạng đầu vào bất kỳ thành chuỗi, `<S>` có thể hợp lý; nếu chỉ cần gọi `String.valueOf` và không liên hệ kiểu với tham số nào khác, một tham số `Object` cũng có thể đơn giản hơn.
+2. **Phân biệt kiểu nguồn và kiểu lưu.** Dùng tên `S` (source) và `T` (target) để dễ theo dõi; tránh shadowing `<T>` của lớp.
+3. **Giữ an toàn kiểu qua phép chuyển đổi.** Chữ ký `Function<? super S, ? extends T>` yêu cầu đầu ra phù hợp với `T` mà không cần ép kiểu unchecked.
+4. **Dùng bound khi cần gọi hành vi cụ thể.** `<N extends Number & Comparable<? super N>>` cho phép gọi các phương thức từ những giới hạn ấy.
+5. **Ưu tiên API dễ đọc.** Constructor generic, constructor thông thường và factory method đều là lựa chọn hợp lệ; chọn cách diễn đạt đúng hợp đồng công khai của kiểu.
+6. **Tận dụng công cụ Java hiện đại.** Diamond, lambda, method reference và `Objects.requireNonNull` làm cách sử dụng generic được phát triển từ Java 5 gọn và dễ kiểm tra hơn.
+
+## 10. Bài tập tự luyện có định hướng
+
+**Bài 1 — Nhận diện phạm vi:** Cho lớp:
+
+~~~java
+final class Holder<T> {
+    private final T item;
+
+    Holder(T item) {
+        this.item = item;
+    }
+
+    <U> Holder(U source, java.util.function.Function<? super U, ? extends T> mapping) {
+        this.item = mapping.apply(source);
+    }
+}
+~~~
+
+Xác định `T`, `U` thuộc phạm vi nào. Vì sao trong constructor thứ hai, `mapping.apply(source)` có thể gán cho field `item`? **Gợi ý:** `mapping` được khai báo trả về kiểu phù hợp với `T`.
+
+**Bài 2 — Dự đoán kiểu:** Với `Box<T>` ở mục 3:
+
+~~~java
+Box<Integer> a = new Box<>("123", Integer::valueOf);
+Box<String> b = new Box<>(true, Object::toString);
+// Box<Integer> c = new Box<>("abc", Object::toString);
+~~~
+
+Hãy chỉ ra `T` và `S` trong từng lời gọi. Hai dòng đầu hợp lệ; dòng `c` không biên dịch vì hàm chuyển đổi trả về `String` nhưng đối tượng phải lưu `Integer`.
+
+**Bài 3 — Thiết kế:** Viết lớp `CanonicalCode` không generic, lưu `String code` bất biến. Tạo constructor generic `<S extends CharSequence> CanonicalCode(S source)` có nhiệm vụ `trim()` chuỗi đầu vào và loại bỏ mã rỗng. Kiểm thử với `String` và `StringBuilder`. Suy nghĩ xem việc chỉ dùng `CharSequence` thay cho constructor generic có làm hợp đồng đơn giản hơn không.
+
+**Bài 4 — Chọn mô hình:** Cần API tạo `Result<T>` từ dữ liệu đầu vào `S` thông qua `Function<S, T>` và trả lại kết quả kiểu `T`. So sánh cách dùng constructor `<S> Result(S source, Function<? super S, ? extends T> mapper)` với factory `static <S, T> Result<T> from(...)`. Lựa chọn nào khiến mã gọi dễ hiểu hơn trong dự án của bạn?
+
+**Ghi nhớ:** Một constructor có thể generic ngay cả khi lớp chứa nó không generic. Tham số kiểu khai báo trước tên constructor chỉ có phạm vi trong constructor đó; kiểu của lớp chỉ được quyết định bởi khai báo lớp và cách tham số hóa lớp. Khi cần diễn đạt chuyển đổi từ kiểu nguồn sang kiểu đích, phối hợp hai phạm vi một cách tường minh sẽ đem lại API an toàn kiểu, dễ duy trì trên Java hiện đại.

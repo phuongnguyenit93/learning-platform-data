@@ -1,35 +1,86 @@
 # Cú pháp for-each cho mảng và Iterable
 
-## 1. For-each diễn tả việc gì?
+## 1. For-each là gì và được dùng khi nào?
 
-Vòng lặp **for-each**, còn gọi là **enhanced for**, diễn tả yêu cầu “lần lượt xử lý từng phần tử của một nguồn dữ liệu”.
+**Vòng lặp for-each**, còn gọi là *enhanced for statement*, được bổ sung trong **Java 5** để duyệt tuần tự các phần tử của **mảng** hoặc đối tượng triển khai giao diện **`Iterable`**. Đây vẫn là cú pháp nền tảng trong Java hiện đại, dùng nhiều với `List`, `Set`, các collection khác và mảng kiểu nguyên thủy.
 
-Nếu công việc chỉ cần giá trị phần tử, không cần tính toán chỉ số, cú pháp này làm rõ ý định:
+Giả sử cần tính tổng của một mảng số:
 
 ```java
-int[] scores = {7, 8, 9};
+int[] scores = {8, 9, 10};
+int sum = 0;
 
 for (int score : scores) {
-    System.out.println(score);
+    sum += score;
+}
+
+System.out.println(sum); // 27
+```
+
+Ở đây, vòng lặp nói rõ **điều cần làm với mỗi phần tử** mà không phải tự quản lý biến chỉ số. Cách viết này giúp giảm các lỗi như sai điều kiện dừng hay truy cập nhầm vị trí trong mảng.
+
+For-each phù hợp khi thuật toán chỉ cần lấy lần lượt các phần tử. Nếu cần truy cập **chỉ số**, duyệt theo thứ tự ngược, thao tác trực tiếp với vị trí trong mảng hoặc xóa phần tử thông qua iterator, cần cân nhắc cách duyệt khác.
+
+### Mục tiêu học tập
+
+Sau bài này, bạn có thể:
+
+1. Viết đúng cú pháp for-each cho mảng và `Iterable<T>`, kể cả mảng nguyên thủy.
+2. Giải thích vì sao `List`/`Set` dùng được nhưng một `Iterator` riêng lẻ hoặc `Map` không thể đặt trực tiếp sau dấu `:`.
+3. Hiểu cách for-each duyệt mảng và gọi `iterator()` khi duyệt `Iterable`.
+4. Phân biệt **gán lại biến vòng lặp** với **thay đổi phần tử trong mảng hoặc collection**.
+5. Dùng `break`, `continue`, vòng lặp lồng nhau và xử lý `null` đúng cách.
+6. Nhận biết nguy cơ thay đổi cấu trúc collection khi đang duyệt và lựa chọn API thích hợp.
+
+## 2. Cú pháp tổng quát và điều kiện biên dịch
+
+Hình thức của enhanced for:
+
+```java
+for (KiểuPhầnTử biếnPhầnTử : biểuThứcMảngHoặcIterable) {
+    // Xử lý biếnPhầnTử
 }
 ```
 
-Đây là đoạn mã đặt bên trong một phương thức. Mỗi lượt lặp nhận một giá trị từ `scores`, gán vào biến cục bộ `score` rồi thực hiện thân vòng lặp.
+Chú ý ba thành phần:
 
-Ba giá trị được in theo thứ tự `7`, `8`, `9`.
+| Thành phần | Vai trò | Ví dụ |
+| --- | --- | --- |
+| `KiểuPhầnTử` | Kiểu có thể nhận phần tử được duyệt | `int`, `String`, `User`, `Map.Entry<String, Integer>` |
+| `biếnPhầnTử` | Biến cục bộ đại diện cho phần tử ở lượt hiện tại | `number`, `name`, `entry` |
+| `biểuThứcMảngHoặcIterable` | Biểu thức tạo ra mảng hoặc đối tượng có kiểu triển khai `Iterable` | `numbers`, `names`, `map.entrySet()` |
 
-Trong Java, nguồn ở bên phải dấu `:` phải là:
+Một chương trình có thể dùng cú pháp giống nhau với hai nhóm nguồn khác nhau:
 
-- Một **mảng**.
-- Hoặc một biểu thức có kiểu phù hợp với **`Iterable`**.
+```java
+int[] numbers = {1, 2, 3};
+for (int n : numbers) {
+    System.out.println(n);
+}
 
-Không phải mọi đối tượng “có nhiều dữ liệu” đều tự động dùng trực tiếp được với for-each. Kiểu tĩnh của biểu thức phải đáp ứng quy tắc của ngôn ngữ.
+java.util.List<String> names = java.util.List.of("An", "Bình");
+for (String name : names) {
+    System.out.println(name);
+}
+```
 
-Cú pháp và điều kiện được định nghĩa trong [JLS: The enhanced for statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2).
+Ở **thời điểm biên dịch**, biểu thức sau dấu `:` phải có kiểu mảng hoặc kiểu con của `java.lang.Iterable`. Chỉ vì một đối tượng “có nhiều phần tử” không có nghĩa nó tự động phù hợp với enhanced for.
 
-## 2. Đọc từng thành phần của cú pháp
+Ví dụ không hợp lệ:
 
-Trong:
+```java
+// int count = 5;
+// for (int x : count) { } // int không phải mảng hoặc Iterable
+
+// java.util.Iterator<String> iterator = names.iterator();
+// for (String name : iterator) { } // Iterator không phải Iterable
+```
+
+**`Iterable<T>` khác `Iterator<T>`:** `Iterable` cung cấp một cách tạo iterator qua `iterator()`, còn `Iterator` thực hiện việc lấy từng phần tử. Java for-each nhận đối tượng `Iterable`, không nhận trực tiếp một `Iterator`.
+
+### Về dấu `:`
+
+Trong vòng lặp for-each, `:` có thể đọc nôm na là “trong”:
 
 ```java
 for (String name : names) {
@@ -37,562 +88,780 @@ for (String name : names) {
 }
 ```
 
-- `String` là kiểu của biến lặp.
-- `name` là một biến được khai báo cho các lượt lặp.
-- `names` là biểu thức nguồn.
-- Dấu `:` tách khai báo biến với nguồn.
-- Khối `{ ... }` chứa công việc thực hiện cho mỗi phần tử.
-
-Đoạn này giả định `names` là mảng chuỗi hoặc một `Iterable` có phần tử phù hợp, chẳng hạn `List<String>`.
-
-Khác vòng `for` cơ bản, phần trong ngoặc của for-each không có ba vế khởi tạo, điều kiện và cập nhật chỉ số. Cơ chế duyệt được xác định từ loại nguồn.
-
-### Biến lặp phải được khai báo tại đó
-
-Cách thông thường là `for (String name : names)`, không phải bỏ kiểu rồi dùng một biến cũ ở ngoài:
+Không nhầm `:` với dấu `;` của vòng `for` truyền thống:
 
 ```java
-// String name;
-// for (name : names) { } // Khong bien dich
-```
-
-Đây là các dòng minh họa cú pháp không hợp lệ, được chú thích để không bị hiểu là chương trình chạy.
-
-Biến lặp có phạm vi trong phần thân vòng lặp. Sau vòng lặp, không sử dụng chính biến đó như một biến kết quả bên ngoài.
-
-Nếu cần tổng, số lượng hoặc một kết quả tìm kiếm, khai báo biến tích lũy riêng ở ngoài vòng lặp.
-
-### Nên dùng khối lệnh rõ ràng
-
-Dù một thân chỉ có một câu lệnh có thể bỏ ngoặc nhọn, giữ `{ }` giúp việc thêm lệnh và đọc phạm vi của biến dễ hơn.
-
-Không đặt dấu `;` ngay sau dấu `)` theo thói quen. Một thân rỗng như `for (int value : values);` có thể hợp lệ về cú pháp nhưng không thực hiện khối xử lý mà người viết tưởng nằm trong vòng lặp.
-
-## 3. Duyệt mảng: phần tử đi theo thứ tự chỉ số
-
-For-each áp dụng cho mảng nguyên thủy lẫn mảng tham chiếu.
-
-### Mảng nguyên thủy
-
-```java
-int[] values = {10, 20, 30};
-int total = 0;
-
-for (int value : values) {
-    total += value;
+for (int i = 0; i < names.size(); i++) {
+    System.out.println(names.get(i));
 }
 ```
 
-Sau vòng lặp, `total` bằng `60`. Giá trị được lấy lần lượt từ vị trí `0` tới `length - 1`.
+Hai cách có thể duyệt cùng một danh sách, nhưng cơ chế hoạt động và những thao tác có thể thực hiện thuận tiện không hoàn toàn giống nhau.
 
-Ta không viết hoặc cập nhật chỉ số thủ công. Biến `value` nhận giá trị của từng phần tử.
+## 3. Duyệt mảng: cả kiểu nguyên thủy và kiểu tham chiếu
 
-### Mảng tham chiếu
+Mảng là nhóm đầu vào đầu tiên được Java for-each hỗ trợ. Mảng **không cần triển khai `Iterable`**; trình biên dịch xử lý mảng theo quy tắc riêng.
+
+### 3.1. Mảng kiểu nguyên thủy
 
 ```java
-String[] names = {"An", "Binh"};
+int[] temperatures = {28, 30, 31, 29};
+
+int highest = Integer.MIN_VALUE;
+for (int temperature : temperatures) {
+    if (temperature > highest) {
+        highest = temperature;
+    }
+}
+
+System.out.println(highest); // 31
+```
+
+Cũng có thể duyệt `long[]`, `double[]`, `boolean[]`, `char[]` và các mảng nguyên thủy khác:
+
+```java
+double[] prices = {12.5, 19.0, 7.25};
+double total = 0;
+for (double price : prices) {
+    total += price;
+}
+
+char[] letters = {'J', 'a', 'v', 'a'};
+for (char letter : letters) {
+    System.out.print(letter);
+}
+// In ra Java
+```
+
+Việc duyệt `int[]` bằng `for (int n : array)` không đòi hỏi phải đóng gói mỗi phần tử thành `Integer`. Lưu ý rằng những phép toán ở thân vòng lặp vẫn có thể cần xử lý riêng về tràn số hoặc sai số dấu phẩy động, tùy nghiệp vụ.
+
+### 3.2. Mảng kiểu tham chiếu
+
+```java
+String[] cities = {"Hà Nội", "Đà Nẵng", "TP. Hồ Chí Minh"};
+
+for (String city : cities) {
+    System.out.println(city.toUpperCase());
+}
+```
+
+Nếu mảng chứa phần tử `null`, biến vòng lặp ở lượt tương ứng cũng nhận `null`:
+
+```java
+String[] names = {"An", null, "Chi"};
+
+for (String name : names) {
+    if (name != null) {
+        System.out.println(name.length());
+    }
+}
+```
+
+**Phần tử `null` khác với mảng `null`.** Mảng có thể tồn tại và chứa một số phần tử `null`; nếu chính biểu thức mảng là `null` thì for-each không thể duyệt và sẽ ném `NullPointerException` khi đánh giá vòng lặp.
+
+### 3.3. Mảng rỗng
+
+```java
+int[] empty = {};
+int count = 0;
+
+for (int ignored : empty) {
+    count++;
+}
+
+System.out.println(count); // 0
+```
+
+Mảng rỗng có độ dài bằng 0, nên thân vòng lặp không thực thi lần nào. Không cần thêm điều kiện kiểm tra riêng chỉ vì mảng rỗng.
+
+## 4. Duyệt `Iterable<T>`: List, Set và các collection
+
+Nhóm đầu vào thứ hai của for-each là các đối tượng có kiểu triển khai `Iterable<T>`. `java.util.Collection<E>` mở rộng `Iterable<E>`, vì vậy những collection chuẩn như `List` và `Set` có thể dùng trực tiếp.
+
+```java
+import java.util.List;
+import java.util.Set;
+
+List<String> languages = List.of("Java", "Kotlin", "Scala");
+for (String language : languages) {
+    System.out.println(language);
+}
+
+Set<Integer> uniqueIds = Set.of(10, 20, 30);
+for (Integer id : uniqueIds) {
+    System.out.println(id);
+}
+```
+
+Với `List`, trình tự duyệt thông thường tuân theo thứ tự phần tử của danh sách. Với `Set`, **không được giả định thứ tự duyệt** nếu loại set đó không cam kết thứ tự. Chẳng hạn `HashSet` không bảo đảm thứ tự lặp cụ thể, còn `LinkedHashSet` giữ thứ tự chèn và `TreeSet` duyệt theo thứ tự sắp xếp của nó.
+
+Trong ví dụ `Set.of(...)`, các phần tử là duy nhất, nhưng API này không cam kết thứ tự lặp; đừng viết kiểm tra hoặc logic nghiệp vụ phụ thuộc vào thứ tự in ra.
+
+### 4.1. Generics giúp biến vòng lặp an toàn kiểu
+
+```java
+List<Integer> scores = List.of(7, 8, 9);
+
+for (Integer score : scores) {
+    System.out.println(score + 1);
+}
+```
+
+Trình biên dịch biết `scores` là `Iterable<Integer>`, nên một phần tử đọc từ iterator được dùng với kiểu `Integer`, và khi tính `score + 1` Java tự unboxing sang `int`.
+
+Nếu viết:
+
+```java
+// for (String score : scores) { } // Lỗi biên dịch
+```
+
+thì chương trình không thỏa hợp đồng kiểu: `Integer` không thể gán trực tiếp cho `String`.
+
+### 4.2. Duyệt nguồn chỉ có interface `Iterable<T>`
+
+Một API chỉ cần khả năng duyệt lần lượt có thể khai báo tham số `Iterable<T>` thay vì yêu cầu `List<T>`:
+
+```java
+static int totalLength(Iterable<String> values) {
+    int result = 0;
+    for (String value : values) {
+        result += value.length();
+    }
+    return result;
+}
+
+int length = totalLength(List.of("An", "Bình")); // 2 + 4 = 6
+```
+
+Chọn `Iterable` giúp hợp đồng tập trung vào khả năng cần dùng: **duyệt phần tử**. Phương thức không cần truy cập chỉ số hay chỉnh sửa collection. Nếu chỉ cần đọc từng chuỗi, có thể tăng tính linh hoạt bằng:
+
+```java
+static void printAll(Iterable<?> values) {
+    for (Object value : values) {
+        System.out.println(value);
+    }
+}
+```
+
+Wildcard `?` biểu đạt rằng phương thức không yêu cầu một kiểu phần tử cụ thể. Đây là ứng dụng tự nhiên của generics và for-each trong Java hiện đại.
+
+## 5. Cơ chế thực thi: mảng và Iterable có cách duyệt khác nhau
+
+Hai biểu thức đều sử dụng cú pháp `for (T item : source)`, nhưng biên dịch theo những quy tắc khác nhau.
+
+### 5.1. Với mảng: tương đương một vòng lặp theo chỉ số
+
+```java
+String[] names = {"An", "Bình"};
 
 for (String name : names) {
     System.out.println(name);
 }
 ```
 
-Biến `name` giữ tham chiếu tới phần tử hiện tại. Nó không phải một bản sao sâu của đối tượng chuỗi.
-
-### Mảng nhiều chiều
-
-Với `int[][]`, phần tử của mảng ngoài là một `int[]`:
+Có thể hiểu về mặt hành vi như:
 
 ```java
-int[][] matrix = {{1, 2}, {3}};
+String[] array = names;
+for (int i = 0; i < array.length; i++) {
+    String name = array[i];
+    System.out.println(name);
+}
+```
+
+Đây là **mô hình minh họa**, không yêu cầu trình biên dịch sinh đúng từng dòng Java này. Điểm quan trọng là nguồn mảng được đánh giá một lần để phục vụ vòng lặp; sau đó các phần tử được lấy theo chỉ số tăng dần từ 0 tới `length - 1`.
+
+Nếu biểu thức nguồn có tác dụng phụ, nó không được gọi lại ở mỗi lượt:
+
+```java
+static int[] generateNumbers() {
+    System.out.println("Tạo mảng");
+    return new int[] {1, 2, 3};
+}
+
+for (int number : generateNumbers()) {
+    System.out.println(number);
+}
+// "Tạo mảng" chỉ được in một lần
+```
+
+### 5.2. Với Iterable: tạo iterator rồi gọi `hasNext()`/`next()`
+
+```java
+List<String> names = List.of("An", "Bình");
+
+for (String name : names) {
+    System.out.println(name);
+}
+```
+
+Có thể hình dung tương đương:
+
+```java
+java.util.Iterator<String> iterator = names.iterator();
+while (iterator.hasNext()) {
+    String name = iterator.next();
+    System.out.println(name);
+}
+```
+
+Với một `Iterable`, Java lấy iterator từ `iterator()` rồi lặp đến khi `hasNext()` trả `false`. Điều này giải thích vì sao bản thân `Iterator` không được chấp nhận trực tiếp trong cú pháp for-each: nó chưa phải một `Iterable`.
+
+Sự tương đương trên minh họa cách duyệt tuần tự; các chi tiết như kiểu generic, biến sinh bởi trình biên dịch và giới hạn phạm vi biến được Java xử lý theo quy tắc ngôn ngữ.
+
+### 5.3. Sự khác biệt đáng nhớ
+
+| Vấn đề | For-each trên mảng | For-each trên Iterable |
+| --- | --- | --- |
+| Cấu trúc nguồn | Kiểu mảng, ví dụ `int[]` hoặc `String[]` | Đối tượng có kiểu triển khai `Iterable<T>` |
+| Cách lấy phần tử | Theo chỉ số phần tử mảng | Qua `Iterator.next()` |
+| Thứ tự | Từ chỉ số 0 tăng dần | Do implementation `iterator()` quyết định |
+| Cần triển khai `Iterable`? | Không | Có |
+| Có thể dùng trên dữ liệu rỗng? | Có | Có nếu implementation iterator đúng |
+| Xử lý nguồn `null` | `NullPointerException` | `NullPointerException` |
+
+## 6. Tự triển khai Iterable để dùng cú pháp for-each
+
+Một lớp tự định nghĩa cũng có thể xuất hiện sau dấu `:` nếu triển khai `Iterable<T>` và trả về iterator thích hợp.
+
+Ví dụ một dãy số nguyên từ `startInclusive` đến `endExclusive`, không cần lưu sẵn toàn bộ phần tử:
+
+```java
+import java.util.Iterator;
+import java.util.NoSuchElementException;
+
+final class IntRange implements Iterable<Integer> {
+    private final int startInclusive;
+    private final int endExclusive;
+
+    IntRange(int startInclusive, int endExclusive) {
+        if (startInclusive > endExclusive) {
+            throw new IllegalArgumentException("Khoảng không hợp lệ");
+        }
+        this.startInclusive = startInclusive;
+        this.endExclusive = endExclusive;
+    }
+
+    @Override
+    public Iterator<Integer> iterator() {
+        return new Iterator<Integer>() {
+            private int current = startInclusive;
+
+            @Override
+            public boolean hasNext() {
+                return current < endExclusive;
+            }
+
+            @Override
+            public Integer next() {
+                if (!hasNext()) {
+                    throw new NoSuchElementException();
+                }
+                return current++;
+            }
+        };
+    }
+}
+```
+
+Sử dụng như các collection chuẩn:
+
+```java
+for (int n : new IntRange(2, 5)) {
+    System.out.println(n);
+}
+// 2
+// 3
+// 4
+```
+
+Ví dụ này cố ý có giới hạn nhỏ để minh họa cơ chế. Trong quá trình lấy giá trị, `Integer` được boxing khi `next()` trả về và tự unboxing khi gán cho `int n`. Nếu xử lý số lượng lớn và nhạy cảm hiệu năng, các API chuyên kiểu nguyên thủy như `IntStream.range(2, 5)` có thể phù hợp hơn.
+
+Một implementation `Iterable` tốt cần tuân thủ hợp đồng `Iterator`: `hasNext()` cho biết có phần tử tiếp theo không; `next()` trả về phần tử hoặc ném `NoSuchElementException` khi đã hết. Mỗi lần gọi `iterator()` trong ví dụ trả về iterator mới, do đó có thể duyệt lại dãy số.
+
+Không nên mặc định mọi implementation `Iterable` đều có khả năng lặp lại: một số nguồn là *one-shot* hoặc phụ thuộc tài nguyên/luồng dữ liệu bên ngoài. Khả năng duyệt nhiều lần là hợp đồng cụ thể của từng implementation, không được chính giao diện bảo đảm tuyệt đối.
+
+## 7. Vòng lặp lồng nhau và mảng nhiều chiều
+
+Trong Java, một mảng hai chiều thường là **mảng chứa các mảng**. Với `int[][]`, mỗi phần tử của mảng ngoài có kiểu `int[]`; vì vậy cần hai vòng for-each nếu muốn duyệt từng số:
+
+```java
+int[][] matrix = {
+    {1, 2, 3},
+    {4, 5},
+    {6}
+};
 
 for (int[] row : matrix) {
+    for (int value : row) {
+        System.out.print(value + " ");
+    }
+    System.out.println();
+}
+// 1 2 3
+// 4 5
+// 6
+```
+
+Các hàng có thể dài ngắn khác nhau; không cần giả định đây là ma trận chữ nhật. Mảng ngoài cũng có thể chứa một hàng `null`, trong trường hợp đó vòng lặp bên trong sẽ ném `NullPointerException`. Nếu dữ liệu cho phép hàng rỗng hoặc `null`, cần kiểm tra:
+
+```java
+for (int[] row : matrix) {
+    if (row == null) {
+        continue;
+    }
     for (int value : row) {
         System.out.println(value);
     }
 }
 ```
 
-Một vòng lặp ngoài không tự động làm phẳng toàn bộ ma trận. Cần vòng lặp trong để đi qua các phần tử của mỗi hàng.
+For-each giúp tập trung vào nội dung từng hàng và từng phần tử. Nếu cần biết tọa độ hàng/cột để thay đổi giá trị `matrix[i][j]` hoặc in chỉ số, vòng `for` thông thường sẽ dễ hiểu hơn.
 
-Các hàng có thể có độ dài khác nhau. Nếu một hàng là `null`, vòng lặp trong trên hàng đó sẽ gặp `NullPointerException`; phải chọn chính sách xử lý dữ liệu thiếu riêng.
+## 8. Duyệt Map: dùng `entrySet()`, `keySet()` hoặc `values()`
 
-### Mảng không cần cài đặt Iterable
-
-Mảng dùng được với for-each nhờ quy tắc riêng của ngôn ngữ Java. Điều đó không có nghĩa `int[]` tự trở thành một đối tượng `Iterable<Integer>` hoặc tự có phương thức `iterator()` mà mã nguồn gọi được.
-
-Đây là hai con đường hỗ trợ cú pháp, cùng cho phép viết for-each nhưng không phải cùng một quan hệ kiểu.
-
-## 4. Duyệt Iterable: đi theo bộ lặp của nguồn
-
-`Iterable<T>` là hợp đồng cho một đối tượng có thể cung cấp bộ lặp `Iterator<T>`.
-
-Ví dụ:
+`Map<K, V>` **không triển khai `Iterable`**, nên không thể viết:
 
 ```java
-Iterable<String> names = List.of("An", "Binh");
+java.util.Map<String, Integer> stock = java.util.Map.of(
+        "book", 4,
+        "pen", 10
+);
 
+// for (var entry : stock) { } // Không biên dịch: Map không phải Iterable
+```
+
+Để duyệt mỗi cặp khóa–giá trị, dùng `entrySet()`:
+
+```java
+for (java.util.Map.Entry<String, Integer> entry : stock.entrySet()) {
+    System.out.println(entry.getKey() + " = " + entry.getValue());
+}
+```
+
+Để chỉ duyệt khóa hoặc giá trị:
+
+```java
+for (String key : stock.keySet()) {
+    System.out.println(key);
+}
+
+for (Integer quantity : stock.values()) {
+    System.out.println(quantity);
+}
+```
+
+**Khi cần cả khóa và giá trị, ưu tiên `entrySet()`** để truy cập trực tiếp cặp dữ liệu đang được duyệt. Không cần lặp `keySet()` rồi gọi `get(key)` ở mỗi lượt nếu đã có `entrySet()`.
+
+Thứ tự duyệt phụ thuộc loại `Map`. `HashMap` không bảo đảm thứ tự; `LinkedHashMap` giữ thứ tự theo hợp đồng của nó; `TreeMap` duyệt theo thứ tự khóa. `Map.of(...)` (Java 9+) cũng không hứa thứ tự duyệt cụ thể.
+
+## 9. `break`, `continue`, `return` và phạm vi biến
+
+For-each là câu lệnh vòng lặp thông thường của Java nên hỗ trợ các cấu trúc điều khiển:
+
+### 9.1. `continue` bỏ qua lượt hiện tại
+
+```java
+int[] values = {-1, 0, 3, 5};
+
+for (int value : values) {
+    if (value <= 0) {
+        continue;
+    }
+    System.out.println(value);
+}
+// 3
+// 5
+```
+
+### 9.2. `break` dừng vòng lặp đang bao quanh
+
+```java
+String[] names = {"An", "Bình", "Chi"};
+
+for (String name : names) {
+    if (name.equals("Bình")) {
+        System.out.println("Đã tìm thấy");
+        break;
+    }
+}
+```
+
+### 9.3. `return` kết thúc phương thức đang thực thi
+
+```java
+static boolean containsNegative(int[] values) {
+    for (int value : values) {
+        if (value < 0) {
+            return true;
+        }
+    }
+    return false;
+}
+```
+
+Với vòng lặp lồng nhau, một `break` thông thường chỉ thoát vòng lặp gần nhất. Java có `break` với nhãn khi cần thoát một vòng ngoài, tuy nhiên nên ưu tiên cấu trúc dễ đọc như tách thành phương thức và `return` nếu phù hợp.
+
+Biến phần tử được khai báo ở đầu vòng lặp chỉ tồn tại trong phạm vi câu lệnh vòng lặp và được gán giá trị cho từng lượt. Không thể dùng biến đó sau khi vòng lặp kết thúc:
+
+```java
+for (String name : names) {
+    System.out.println(name);
+}
+// System.out.println(name); // Lỗi: name nằm ngoài phạm vi
+```
+
+## 10. Gán lại biến vòng lặp không thay đổi phần tử nguồn
+
+Đây là một trong những điểm dễ nhầm nhất của enhanced for. Với mảng nguyên thủy:
+
+```java
+int[] numbers = {1, 2, 3};
+
+for (int number : numbers) {
+    number *= 10;
+}
+
+System.out.println(java.util.Arrays.toString(numbers));
+// [1, 2, 3]
+```
+
+Biến `number` nhận **giá trị phần tử** ở lượt hiện tại. Phép gán `number *= 10` chỉ thay đổi biến cục bộ, không ghi ngược lại ô mảng.
+
+Nếu cần sửa trực tiếp các phần tử theo vị trí, dùng vòng `for` có chỉ số:
+
+```java
+for (int i = 0; i < numbers.length; i++) {
+    numbers[i] *= 10;
+}
+
+System.out.println(java.util.Arrays.toString(numbers));
+// [10, 20, 30]
+```
+
+Với mảng tham chiếu cũng tương tự: gán lại **tham chiếu cục bộ** không thay đổi tham chiếu đang lưu trong mảng.
+
+```java
+String[] labels = {"a", "b"};
+
+for (String label : labels) {
+    label = label.toUpperCase();
+}
+
+System.out.println(java.util.Arrays.toString(labels));
+// [a, b]
+```
+
+Muốn thay thế các chuỗi, sử dụng `labels[i] = labels[i].toUpperCase()` trong vòng `for` có chỉ số.
+
+### Phân biệt với sửa trạng thái đối tượng được tham chiếu
+
+Nếu phần tử là **đối tượng có thể thay đổi trạng thái**, biến vòng lặp và collection đang trỏ tới **cùng một đối tượng**, nên lời gọi thay đổi trạng thái có thể quan sát được qua collection:
+
+```java
+final class Counter {
+    int value;
+    Counter(int value) { this.value = value; }
+}
+
+java.util.List<Counter> counters =
+        new java.util.ArrayList<>(java.util.List.of(new Counter(1)));
+
+for (Counter counter : counters) {
+    counter.value += 5; // Thay đổi trạng thái của cùng đối tượng
+}
+
+System.out.println(counters.get(0).value); // 6
+```
+
+Khác biệt này xuất phát từ ngữ nghĩa **biến cục bộ nhận bản sao của giá trị**: với kiểu nguyên thủy là bản sao giá trị số; với kiểu tham chiếu là bản sao của tham chiếu đến đối tượng. Dù theo cách nào, gán lại biến vòng lặp không tự cập nhật một vị trí trong mảng hoặc collection.
+
+## 11. Thay đổi cấu trúc collection trong lúc duyệt: điểm cần thận trọng
+
+Với nhiều collection thông dụng, việc **thêm hoặc xóa phần tử trực tiếp từ collection** trong lúc đang duyệt bằng iterator có thể khiến iterator phát hiện thay đổi cấu trúc và ném `ConcurrentModificationException`. Đây không phải cơ chế khóa hay bảo đảm phát hiện mọi tình huống; nhiều iterator được mô tả là *fail-fast theo khả năng tốt nhất*.
+
+Ví dụ nên tránh:
+
+```java
+java.util.List<String> names =
+        new java.util.ArrayList<>(java.util.List.of("An", "Bình", "Chi"));
+
+// Không nên sửa cấu trúc trực tiếp trong enhanced for:
+// for (String name : names) {
+//     if (name.equals("Bình")) {
+//         names.remove(name);
+//     }
+// }
+```
+
+Tùy loại collection, vị trí thay đổi và trạng thái iterator, lỗi có thể xuất hiện; **không dựa vào việc nó nhất định ném ngoại lệ** để kiểm chứng mã đúng.
+
+### 11.1. Khi muốn xóa theo điều kiện: `removeIf`
+
+Từ Java 8, `Collection.removeIf` là API phù hợp để xóa theo điều kiện trên collection có hỗ trợ thao tác này:
+
+```java
+java.util.List<String> names =
+        new java.util.ArrayList<>(java.util.List.of("An", "Bình", "Chi"));
+
+names.removeIf(name -> name.startsWith("B"));
+System.out.println(names); // [An, Chi]
+```
+
+Với collection không hỗ trợ sửa đổi, ví dụ kết quả trực tiếp của `List.of(...)`, thao tác xóa sẽ ném `UnsupportedOperationException`. Khi cần xóa, hãy dùng một collection có thể thay đổi hoặc tạo bản sao trước.
+
+### 11.2. Khi cần điều khiển thao tác xóa: dùng Iterator trực tiếp
+
+```java
+java.util.List<Integer> numbers =
+        new java.util.ArrayList<>(java.util.List.of(1, 2, 3, 4));
+
+java.util.Iterator<Integer> iterator = numbers.iterator();
+while (iterator.hasNext()) {
+    if (iterator.next() % 2 == 0) {
+        iterator.remove();
+    }
+}
+
+System.out.println(numbers); // [1, 3]
+```
+
+Ở đây `iterator.remove()` là thao tác xóa qua **chính iterator đang duyệt**. Không phải mọi iterator đều hỗ trợ `remove()`; nếu không hỗ trợ, phương thức có thể ném `UnsupportedOperationException`. Lựa chọn tùy hợp đồng collection và iterator cụ thể.
+
+**For-each không cho bạn truy cập trực tiếp iterator mà trình biên dịch tạo ra**, vì vậy nếu cần gọi `remove()` của iterator hoặc điều khiển quá trình duyệt theo trạng thái cụ thể, hãy viết vòng `while` với iterator rõ ràng.
+
+### 11.3. Không đánh đồng mọi implementation collection
+
+Một số collection dành cho lập trình đồng thời có cơ chế iterator khác, ví dụ *weakly consistent* hoặc snapshot. Vì vậy không thể khẳng định rằng mọi thay đổi cấu trúc trong lúc for-each đều gây ngoại lệ. Cần đọc hợp đồng của collection cụ thể và sử dụng API thread-safe phù hợp nếu nhiều luồng cùng truy cập.
+
+## 12. Vấn đề null, unboxing, thứ tự và hiệu năng
+
+### 12.1. Đối tượng nguồn null
+
+```java
+java.util.List<String> names = null;
+
+// for (String name : names) { } // Ném NullPointerException
+```
+
+Nếu API cho phép nguồn vắng mặt, hãy xử lý rõ ràng, ví dụ kiểm tra `names != null` hoặc trả về collection rỗng theo hợp đồng. Không nên âm thầm coi `null` và collection rỗng là cùng một ý nghĩa khi nghiệp vụ cần phân biệt chúng.
+
+### 12.2. Unboxing giá trị null
+
+```java
+java.util.List<Integer> values = new java.util.ArrayList<>();
+values.add(10);
+values.add(null);
+
+// for (int value : values) {
+//     System.out.println(value); // Có thể NPE tại phần tử null
+// }
+```
+
+Biến `int value` yêu cầu Java tự unboxing phần tử kiểu `Integer`. Nếu phần tử `null`, thao tác unboxing ném `NullPointerException`. Khi dữ liệu có thể chứa `null`, duyệt bằng `Integer` và xử lý giá trị thiếu:
+
+```java
+for (Integer value : values) {
+    if (value == null) {
+        continue;
+    }
+    System.out.println(value);
+}
+```
+
+### 12.3. Không mặc định thứ tự của Set/Map
+
+Enhanced for chỉ lặp theo thứ tự mà nguồn cung cấp. Nó không tự sắp xếp danh sách, tập hợp hay map. Nếu bài toán cần thứ tự xác định, chọn cấu trúc có thứ tự theo hợp đồng hoặc sắp xếp bản sao dữ liệu bằng API phù hợp.
+
+### 12.4. Chi phí duyệt phụ thuộc cấu trúc
+
+For-each trên mảng thường tương đương một vòng truy cập chỉ số. Với `Iterable`, chi phí phụ thuộc triển khai `iterator()` và `next()`. Không nên giả định mọi `Iterable` đều có thể truy cập ngẫu nhiên hay có số phần tử hữu hạn.
+
+Với danh sách liên kết, for-each thường dễ hiểu và có thể tránh một cách duyệt chỉ số kém hiệu quả (chẳng hạn liên tục gọi `get(i)` trên `LinkedList`). Với mảng số nguyên lớn, for-each giúp đọc mã rõ ràng mà không buộc phải boxing phần tử. Muốn tối ưu, cần đo trên dữ liệu và JVM thực tế; việc đổi từ vòng `for` sang for-each **không tự bảo đảm** cải thiện hiệu năng.
+
+## 13. Khác gì với phương thức `forEach(Consumer)` từ Java 8?
+
+Trong Java hiện đại, ta còn gặp lời gọi:
+
+```java
+java.util.List<String> names = java.util.List.of("An", "Bình");
+
+names.forEach(name -> System.out.println(name));
+```
+
+Đây là **phương thức** `Iterable.forEach(Consumer<? super T>)` được bổ sung trong Java 8, khác với **cú pháp ngôn ngữ**:
+
+```java
 for (String name : names) {
     System.out.println(name);
 }
 ```
 
-Đoạn này cần import `java.util.List` khi đặt trong chương trình.
-
-Biến `names` được khai báo ở mức `Iterable<String>` cũng đủ. Không bắt buộc kiểu tĩnh phải là `ArrayList` hoặc `List`.
-
-Cơ chế có thể hiểu là:
-
-1. Lấy đối tượng nguồn.
-2. Lấy bộ lặp từ nguồn qua `iterator()`.
-3. Khi bộ lặp còn phần tử, lấy phần tử kế tiếp.
-4. Gán nó cho biến lặp và thực hiện thân.
-
-Đây là giải thích cơ chế; không cần tự viết các bước đó khi for-each đã mô tả đúng tác vụ.
-
-Các kiểu `List`, `Set` và nhiều kiểu tập hợp khác hỗ trợ `Iterable`. Một lớp tự viết cũng dùng được nếu thực hiện đúng hợp đồng này. Xem [API Iterable](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Iterable.html).
-
-### Iterable khác Iterator
-
-- `Iterable` mô tả nguồn có thể cấp bộ lặp.
-- `Iterator` mô tả trạng thái của một lần duyệt, với các thao tác như `hasNext()` và `next()`.
-
-Một biến chỉ có kiểu `Iterator<String>` không phải một biểu thức nguồn for-each hợp lệ chỉ vì nó có `next()`:
-
-```java
-Iterator<String> iterator = List.of("An").iterator();
-// for (String name : iterator) { } // Khong bien dich
-```
-
-Đây là đoạn minh họa; cần các import tương ứng. Khi đã chủ động quản lý một `Iterator`, có thể dùng vòng `while` và các thao tác bộ lặp thích hợp.
-
-## 5. Kiểu biến lặp phải phù hợp với phần tử
-
-Trình biên dịch kiểm tra việc một phần tử được đưa vào biến lặp. Không phải chọn kiểu bất kỳ đều hợp lệ.
-
-| Nguồn | Khai báo biến lặp | Ý nghĩa |
+| Tiêu chí | Câu lệnh `for (T x : source)` | Phương thức `source.forEach(action)` |
 | --- | --- | --- |
-| `int[]` | `int value` | Nhận giá trị nguyên |
-| `int[]` | `long value` | Nhận qua chuyển đổi mở rộng số nguyên |
-| `String[]` | `String value` | Nhận tham chiếu chuỗi |
-| `List<Integer>` | `Integer value` | Nhận đối tượng wrapper |
-| `List<Integer>` | `int value` | Mở hộp từ `Integer` sang `int` |
-| `List<Integer>` | `Number value` | Nhìn số nguyên qua kiểu cha `Number` |
-| `List<?>` | `Object value` | Phần tử chưa biết kiểu cụ thể, dùng như `Object` |
+| Có từ phiên bản nào? | Java 5 | `Iterable.forEach` từ Java 8 |
+| Đầu vào | Mảng hoặc `Iterable` | Đối tượng có phương thức `forEach` tương ứng |
+| Viết thân xử lý | Khối lệnh trong vòng lặp | `Consumer` / lambda / method reference |
+| `break` hoặc `continue` trực tiếp? | Có | Không áp dụng trực tiếp như vòng lặp |
+| `return` trong thân xử lý | Trả về từ phương thức bao quanh | `return` trong lambda chỉ kết thúc lần gọi lambda đó |
+| Dùng trực tiếp với `int[]` | Có | Mảng không có phương thức instance `forEach` |
 
-Ví dụ sai:
-
-```java
-// for (String value : new int[] {1, 2}) { } // int khong tu doi thanh String
-```
-
-For-each không biến số thành văn bản và không bỏ qua kiểm tra kiểu.
-
-### Mở hộp có thể gặp null
-
-`List<Integer>` có thể chứa `null` nếu cách cài đặt và cách tạo danh sách cho phép. Khi lặp với `int value`, một phần tử `null` không thể được mở hộp và gây `NullPointerException`.
-
-Nếu cần kiểm tra dữ liệu thiếu trước, dùng biến lặp `Integer`:
+Ví dụ tìm phần tử đầu tiên thỏa điều kiện có thể dùng `break`:
 
 ```java
-for (Integer value : values) {
-    if (value != null) {
-        total += value;
+String found = null;
+for (String name : names) {
+    if (name.startsWith("B")) {
+        found = name;
+        break;
     }
 }
 ```
 
-Đây là đoạn minh họa giả định `values` là một `Iterable<Integer>` và `total` là biến tổng bên ngoài. Việc bỏ qua `null` là một chính sách cụ thể; một ứng dụng khác có thể cần báo lỗi thay vì bỏ qua.
-
-### Có thể dùng var khi kiểu vẫn dễ hiểu
-
-Trong Java hiện nay:
+Với `forEach` nhận lambda, không thể viết một câu lệnh `break` để thoát khỏi toàn bộ quá trình duyệt:
 
 ```java
-for (var word : List.of("java", "loop")) {
-    System.out.println(word.length());
-}
+// names.forEach(name -> {
+//     if (name.startsWith("B")) break; // Không biên dịch
+// });
 ```
 
-`word` được suy luận là `String` trong ví dụ này. `var` không làm biến đổi thành kiểu động; trình biên dịch vẫn xác định kiểu của nó.
+Đừng nhầm `Iterable.forEach` với `Stream.forEach`. Stream là API xử lý dữ liệu theo chuỗi phép toán và có ngữ nghĩa riêng, đặc biệt khi chạy song song; `Stream` cũng **không** trực tiếp là `Iterable` để dùng cú pháp enhanced for. Chỉ chọn stream khi các phép biến đổi hoặc tổng hợp thực sự làm mã rõ hơn.
 
-Nếu nguồn là `List<?>`, `var` không tự đoán kiểu cụ thể của từng đối tượng runtime để cho gọi mọi phương thức riêng. Nó suy luận từ thông tin kiểu có sẵn tại mã nguồn.
+## 14. Khi nào nên dùng for-each, khi nào nên dùng vòng lặp khác?
 
-## 6. Chương trình đầy đủ: mảng, Iterable và các tình huống cú pháp
+| Yêu cầu | Lựa chọn phù hợp | Lý do |
+| --- | --- | --- |
+| Đọc tuần tự mọi phần tử mảng/collection | Enhanced for | Ngắn gọn, tránh quản lý chỉ số thủ công. |
+| Tìm phần tử đầu tiên rồi dừng | Enhanced for + `break` hoặc `return` | Cho phép kết thúc sớm rõ ràng. |
+| Cần sửa trực tiếp `array[i]` | `for` theo chỉ số | Có vị trí để ghi lại vào mảng. |
+| Cần sử dụng chỉ số, bước nhảy hoặc duyệt ngược | `for` theo chỉ số, hoặc iterator thích hợp | Kiểm soát thứ tự và vị trí. |
+| Xóa phần tử collection theo điều kiện | `removeIf` hoặc `Iterator.remove()` | Phù hợp với hợp đồng chỉnh sửa khi duyệt. |
+| Duyệt Map và cần khóa lẫn giá trị | Enhanced for trên `entrySet()` | Có trực tiếp cặp khóa–giá trị. |
+| Cần xử lý dữ liệu qua chuỗi phép toán | Stream API khi phù hợp | Các phép `map`, `filter`, `reduce` có thể dễ kết hợp. |
+| Tự tạo nguồn dữ liệu có thể duyệt | Triển khai `Iterable<T>` và `Iterator<T>` | Dùng được với cú pháp for-each của Java. |
 
-Lưu thành `ForEachSyntaxDemo.java`:
+Không có một lựa chọn duy nhất luôn tốt hơn. **Ưu tiên cú pháp diễn tả rõ thao tác mà thuật toán cần thực hiện**, rồi cân nhắc đặc điểm nguồn dữ liệu và yêu cầu hiệu năng.
+
+## 15. Ví dụ hoàn chỉnh: tổng hợp dữ liệu bằng mảng, List và Map
+
+Chương trình Java 9+ sau dùng cùng cú pháp enhanced for với mảng nguyên thủy, danh sách generic và tập entry của map. Trong bài, các giá trị `List.of`/`Map.of` được dùng để trình bày ngắn gọn; hai API này xuất hiện từ Java 9, còn cú pháp enhanced for đã có từ Java 5.
 
 ```java
-import java.util.Arrays;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-public class ForEachSyntaxDemo {
-    static final class LabelGroup implements Iterable<String> {
-        private final List<String> labels;
-
-        LabelGroup(List<String> labels) {
-            this.labels = List.copyOf(labels);
+public class EnhancedForDemo {
+    static int sum(int[] values) {
+        int result = 0;
+        for (int value : values) {
+            result += value;
         }
-
-        @Override
-        public Iterator<String> iterator() {
-            return labels.iterator();
-        }
+        return result;
     }
 
-    static int[] makeValues() {
-        System.out.println("source created");
-        return new int[] {3, 5};
+    static List<String> filterByPrefix(
+            Iterable<String> names, String prefix) {
+        List<String> filtered = new ArrayList<>();
+        for (String name : names) {
+            if (name != null && name.startsWith(prefix)) {
+                filtered.add(name);
+            }
+        }
+        return filtered;
+    }
+
+    static void printStock(Map<String, Integer> stock) {
+        for (Map.Entry<String, Integer> entry : stock.entrySet()) {
+            System.out.println(entry.getKey() + ": " + entry.getValue());
+        }
     }
 
     public static void main(String[] args) {
-        int[] values = {10, 20, 30};
-        int total = 0;
-        for (int value : values) {
-            total += value;
-        }
-        System.out.println("array sum = " + total);
+        int[] scores = {6, 7, 8, 9};
+        System.out.println("Tổng điểm: " + sum(scores)); // 30
 
-        Iterable<String> names = List.of("An", "Binh");
-        for (String name : names) {
-            System.out.println("name = " + name);
-        }
+        List<String> names = List.of("An", "Bình", "Chi", "Bảo");
+        List<String> selected = filterByPrefix(names, "B");
+        System.out.println(selected); // [Bình, Bảo]
 
-        for (String label : new LabelGroup(List.of("red", "blue"))) {
-            System.out.println("label = " + label);
-        }
-
-        for (int value : makeValues()) {
-            System.out.println("generated = " + value);
-        }
-
-        List<Integer> integers = List.of(2, 4, 6);
-        int unboxedTotal = 0;
-        for (int value : integers) {
-            unboxedTotal += value;
-        }
-        System.out.println("unboxed sum = " + unboxedTotal);
-
-        for (var word : List.of("java", "loop")) {
-            System.out.println("word length = " + word.length());
-        }
-
-        Map<String, Integer> scores = new LinkedHashMap<>();
-        scores.put("An", 8);
-        scores.put("Binh", 9);
-        for (Map.Entry<String, Integer> entry : scores.entrySet()) {
-            System.out.println(entry.getKey() + " = " + entry.getValue());
-        }
-
-        int[][] matrix = {{1, 2}, {3}};
-        int matrixTotal = 0;
-        for (int[] row : matrix) {
-            for (int value : row) {
-                matrixTotal += value;
-            }
-        }
-        System.out.println("matrix sum = " + matrixTotal);
-
-        for (int value : values) {
-            value = 0;
-        }
-        System.out.println("array after local assignment = "
-                + Arrays.toString(values));
-
-        List<StringBuilder> builders =
-                List.of(new StringBuilder("a"), new StringBuilder("b"));
-        for (StringBuilder builder : builders) {
-            builder.append("!");
-        }
-        System.out.println("mutated objects = " + builders);
-
-        for (int value : new int[] {1, 2, 3, 4, 5}) {
-            if (value == 4) {
-                break;
-            }
-            if (value == 2) {
-                continue;
-            }
-            System.out.println("picked = " + value);
-        }
-
-        int visits = 0;
-        for (String ignored : List.<String>of()) {
-            visits++;
-        }
-        System.out.println("empty visits = " + visits);
-
-        try {
-            for (int value : Arrays.asList(1, null, 3)) {
-                total += value;
-            }
-        } catch (NullPointerException exception) {
-            System.out.println("unboxing null rejected");
-        }
-
-        int[] missing = null;
-        try {
-            for (int value : missing) {
-                total += value;
-            }
-        } catch (NullPointerException exception) {
-            System.out.println("null source rejected");
-        }
+        Map<String, Integer> stock = Map.of("pen", 12, "book", 4);
+        printStock(stock); // Thứ tự các dòng không được Map.of cam kết
     }
 }
 ```
 
-Biên dịch và chạy:
+Trong ví dụ này:
 
-```shell
-javac --release 17 -Xlint:all -Werror ForEachSyntaxDemo.java
-java ForEachSyntaxDemo
-```
+1. `sum` dùng mảng `int[]`, vì vậy không phải chuyển phần tử sang `Integer`.
+2. `filterByPrefix` nhận `Iterable<String>` nên không bị ràng buộc vào riêng `ArrayList` hay `LinkedList`; dữ liệu đầu vào chỉ được đọc.
+3. `printStock` duyệt `stock.entrySet()` vì `Map` không trực tiếp là `Iterable`.
+4. `List.of` không chấp nhận `null`, nhưng `filterByPrefix` vẫn kiểm tra `null` để có thể hoạt động với những implementation `Iterable<String>` cho phép phần tử rỗng.
 
-Stdout:
+Đoạn mã có thể chạy trong một tệp tên `EnhancedForDemo.java`. Để sử dụng với Java 5 đúng nguyên gốc, cần thay các API tạo collection mới hơn bằng cách khởi tạo tương ứng; cú pháp enhanced for và giao diện `Iterable` không thay đổi về nguyên tắc.
 
-```text
-array sum = 60
-name = An
-name = Binh
-label = red
-label = blue
-source created
-generated = 3
-generated = 5
-unboxed sum = 12
-word length = 4
-word length = 4
-An = 8
-Binh = 9
-matrix sum = 6
-array after local assignment = [10, 20, 30]
-mutated objects = [a!, b!]
-picked = 1
-picked = 3
-empty visits = 0
-unboxing null rejected
-null source rejected
-```
+## 16. Những lỗi và hiểu lầm thường gặp
 
-### Lớp tự viết không cần là Collection
-
-`LabelGroup` chỉ thực hiện `Iterable<String>` và cung cấp `iterator()`. Nó không cần kế thừa `ArrayList` hoặc thực hiện toàn bộ API của `Collection`.
-
-Trong ví dụ, phương thức `iterator()` ủy quyền cho danh sách nhãn nội bộ. Vì danh sách được sao chép khi tạo nhóm, người gọi không dùng được danh sách nguồn để sửa cấu trúc bên trong sau đó.
-
-Điều làm cho vòng lặp hợp lệ là hợp đồng `Iterable`, không phải tên lớp hay sự tồn tại ngẫu nhiên của một phương thức có tên `next`.
-
-### Biểu thức nguồn được tính một lần khi vào vòng lặp
-
-`makeValues()` in `source created` rồi trả mảng có hai phần tử. Dòng đó xuất hiện đúng một lần, sau đó hai phần tử được xử lý.
-
-For-each không gọi lại `makeValues()` cho mỗi phần tử. Quy tắc này quan trọng khi biểu thức nguồn có chi phí hoặc tác dụng phụ.
-
-Dù vậy, mã dễ đọc vẫn nên tránh gộp quá nhiều tác dụng phụ vào biểu thức nguồn khi có thể đặt tên biến rõ ràng trước vòng lặp.
-
-## 7. Gán biến lặp không thay phần tử trong nguồn
-
-Chương trình có:
-
-```java
-for (int value : values) {
-    value = 0;
-}
-```
-
-Sau đó, mảng vẫn là `[10, 20, 30]`.
-
-`value` là biến cục bộ nhận bản sao của giá trị phần tử. Gán `0` cho biến không ghi ngược vào `values`.
-
-Tương tự:
-
-```java
-String[] names = {"An", "Binh"};
-
-for (String name : names) {
-    name = "changed";
-}
-```
-
-không thay hai tham chiếu được lưu ở các vị trí mảng.
-
-Nếu muốn thay từng vị trí của mảng, dùng vòng lặp có chỉ số:
-
-```java
-for (int index = 0; index < values.length; index++) {
-    values[index] = 0;
-}
-```
-
-Đoạn này giả định `values` là mảng số nguyên đã có. Nó ghi trực tiếp vào từng phần tử của mảng.
-
-### Thay trạng thái đối tượng là chuyện khác
-
-Trong chương trình:
-
-```java
-for (StringBuilder builder : builders) {
-    builder.append("!");
-}
-```
-
-biến `builder` giữ tham chiếu tới đối tượng đang nằm trong danh sách. `append` sửa chính đối tượng đó, nên danh sách được in thành `[a!, b!]`.
-
-Sự khác nhau là:
-
-- Gán biến lặp sang một đối tượng khác chỉ đổi biến cục bộ.
-- Gọi phương thức làm thay đổi đối tượng có thể ảnh hưởng đối tượng mà nguồn đang tham chiếu.
-
-Một danh sách không cho thêm/xóa phần tử vẫn có thể chứa các đối tượng phần tử có trạng thái thay đổi được, như `StringBuilder` trong ví dụ.
-
-## 8. Map không phải nguồn for-each trực tiếp
-
-`Map<K,V>` không thực hiện `Iterable` để chọn sẵn việc duyệt khóa, giá trị hay cặp ánh xạ.
-
-Vì vậy:
-
-```java
-// for (Object item : scores) { } // Khong bien dich neu scores la Map
-```
-
-Hãy chọn cách nhìn cần duyệt:
-
-```java
-for (String key : scores.keySet()) {
-    System.out.println(key);
-}
-
-for (Integer score : scores.values()) {
-    System.out.println(score);
-}
-
-for (Map.Entry<String, Integer> entry : scores.entrySet()) {
-    System.out.println(entry.getKey() + " = " + entry.getValue());
-}
-```
-
-Các đoạn giả định `scores` là `Map<String, Integer>`. `keySet`, `values` và `entrySet` cung cấp các collection view phù hợp, theo [API Map](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html).
-
-Chương trình đầy đủ dùng `LinkedHashMap` để thứ tự xuất hiện của hai cặp dữ liệu ổn định theo thứ tự thêm. Không suy ra mọi loại `Map` đều có cùng thứ tự duyệt.
-
-## 9. Các nguồn thường bị hiểu nhầm
-
-### String không tự là Iterable<Character>
-
-Không thể viết trực tiếp `for (char ch : text)` nếu `text` là `String`.
-
-Nếu thực sự cần duyệt các đơn vị `char`, có thể dùng `text.toCharArray()`:
-
-```java
-for (char ch : "abc".toCharArray()) {
-    System.out.println(ch);
-}
-```
-
-`char` là đơn vị mã UTF-16, không bảo đảm tương ứng với một ký tự Unicode hoàn chỉnh mà người dùng nhìn thấy. Chọn cách duyệt Unicode là một yêu cầu dữ liệu riêng; for-each không tự giải quyết nó.
-
-### Một phương thức iterator() có tên đúng chưa đủ
-
-Một lớp không thực hiện `Iterable` không tự dùng được trong for-each chỉ vì có một phương thức tự đặt tên `iterator`. Java kiểm tra quan hệ kiểu đã được khai báo.
-
-### Biến Object có thể che mất kiểu nguồn
-
-Nếu một đối tượng mảng hoặc danh sách được giữ trong biến chỉ có kiểu `Object`, trình biên dịch không thể mặc định coi biểu thức đó là nguồn for-each phù hợp.
-
-Cần giữ kiểu phù hợp trong API hoặc kiểm tra, thu hẹp kiểu theo hợp đồng trước khi duyệt. Không dùng ép kiểu tùy tiện để bỏ qua việc xác định nguồn.
-
-## 10. Rỗng, null và điều khiển luồng
-
-### Nguồn rỗng
-
-Mảng có độ dài `0` hoặc `Iterable` không có phần tử khiến thân vòng lặp không được thực hiện lần nào. Đó là trạng thái hợp lệ, không phải lỗi.
-
-### Nguồn null
-
-Nếu chính mảng hoặc đối tượng `Iterable` là `null`, vòng lặp gặp `NullPointerException` khi bắt đầu duyệt. For-each không tự xem `null` là một tập hợp rỗng.
-
-Cần quy định API trả nguồn rỗng hay cho phép thiếu nguồn; không tự gộp hai ý nghĩa nếu nghiệp vụ cần phân biệt.
-
-### Phần tử null
-
-Với biến lặp tham chiếu như `String name`, một phần tử `null` có thể được gán vào biến. Gọi `name.length()` sau đó sẽ lỗi nếu không kiểm tra.
-
-Với biến primitive nhận wrapper qua mở hộp, lỗi có thể xảy ra ngay lúc phần tử `null` được gán cho biến lặp.
-
-### break và continue
-
-Trong chương trình:
-
-- `value == 2` dẫn tới `continue`, bỏ phần còn lại của lượt đó.
-- `value == 4` dẫn tới `break`, kết thúc vòng lặp.
-- Vì vậy chỉ in `picked = 1` và `picked = 3`.
-
-`return` trong thân vẫn kết thúc phương thức đang chứa vòng lặp theo quy tắc Java thông thường.
-
-Câu lệnh `for (T item : source)` khác với lời gọi `source.forEach(...)` nhận một hàm. Không chuyển máy móc `break`, `continue` hoặc ý nghĩa `return` giữa hai cú pháp.
-
-## 11. For-each không tự tạo snapshot hoặc bảo đảm an toàn luồng
-
-Thứ tự và khả năng quan sát thay đổi phụ thuộc nguồn:
-
-- Mảng đi theo chỉ số.
-- `List` đi theo thứ tự duyệt của danh sách.
-- Những nguồn không cam kết thứ tự không tự có thứ tự ổn định nhờ for-each.
-- Cách xử lý thay đổi đồng thời phụ thuộc hợp đồng của nguồn và bộ lặp.
-
-Không tự thêm hoặc xóa cấu trúc của một `ArrayList` qua tham chiếu danh sách ngay trong for-each rồi dựa vào việc “lần này chưa lỗi”. Một số bộ lặp có thể báo `ConcurrentModificationException`; hành vi phát hiện đó không phải cơ chế đồng bộ hoặc một bảo đảm phát hiện mọi sai lệch.
-
-Nếu tác vụ là xóa theo điều kiện, cân nhắc API như `removeIf`. Nếu cần điều khiển chính bộ lặp và xóa qua nó, dùng `Iterator` tường minh theo hợp đồng của nguồn.
-
-Những lựa chọn đó không làm for-each kém phù hợp cho việc đọc từng phần tử. Chúng cho thấy nên chọn kiểu vòng lặp theo thao tác thật sự cần thực hiện.
-
-## 12. Khi nào nên chọn vòng lặp khác?
-
-| Nhu cầu | Cách tiếp cận phù hợp |
+| Viết hoặc hiểu sai | Điều đúng cần nhớ |
 | --- | --- |
-| Xử lý lần lượt từng giá trị | For-each |
-| Cần chỉ số để ghi lại từng ô mảng | `for` có chỉ số |
-| Cần đi lùi hoặc nhảy bước theo vị trí | Vòng có chỉ số hoặc API duyệt phù hợp |
-| Cần so sánh phần tử hiện tại với vị trí trước/sau | Chỉ số hoặc trạng thái duyệt tường minh |
-| Cần điều khiển thao tác xóa qua bộ lặp | `Iterator` tường minh |
-| Cần duyệt cặp khóa-giá trị của Map | For-each trên `entrySet()` |
+| Cho rằng for-each chạy với mọi đối tượng có phương thức `next()` | Biểu thức sau `:` phải là **mảng** hoặc triển khai **`Iterable`** theo kiểu tĩnh. |
+| Cho rằng mảng phải triển khai `Iterable` | Mảng được ngôn ngữ hỗ trợ riêng; không cần triển khai interface này. |
+| Viết `for (var entry : map)` | `Map` không triển khai `Iterable`; duyệt `entrySet()`, `keySet()` hoặc `values()`. |
+| Gán `item = ...` và kỳ vọng phần tử nguồn thay đổi | Chỉ biến cục bộ thay đổi. Muốn ghi ngược vào mảng/list cần thao tác qua vị trí hoặc API thích hợp. |
+| Xóa trực tiếp bằng `collection.remove(item)` ngay trong for-each | Có thể làm iterator mất hiệu lực; cân nhắc `removeIf` hoặc `Iterator.remove()`. |
+| Mặc định mọi `Set` duyệt theo thứ tự chèn | Thứ tự do loại Set cụ thể quyết định; một số loại không cam kết thứ tự. |
+| Nghĩ collection rỗng sẽ ném lỗi khi for-each | Nguồn rỗng hợp lệ; thân lặp đơn giản không chạy. |
+| Nghĩ `null` trong nguồn và phần tử `null` giống nhau | Nguồn `null` gây `NullPointerException`; phần tử `null` có thể được trả về và cần xử lý riêng. |
+| Nghĩ for-each tự boxing mọi mảng `int[]` | Duyệt mảng nguyên thủy với biến `int` không cần boxing. |
+| Nghĩ `forEach(lambda)` là một cú pháp khác của cùng câu lệnh | Đây là lời gọi phương thức API, có khác biệt về điều khiển luồng và xử lý lambda. |
+| Dùng `List.get(i)` để duyệt mọi loại List mà không xét chi phí | Enhanced for dựa trên iterator và thường phù hợp hơn với List không có truy cập ngẫu nhiên hiệu quả. |
 
-For-each không mặc định nhanh hơn mọi vòng lặp khác. Giá trị chính của cú pháp là diễn tả rõ việc duyệt từng phần tử và tránh quản lý chỉ số khi không cần.
+### Bài tập tự kiểm tra
 
-## 13. Tự kiểm tra
+**Câu 1.** Vì sao mã sau biên dịch được?
 
-### Bài 1: Nguồn nào hợp lệ?
+```java
+int[] raw = {1, 2, 3};
+for (int value : raw) {
+    System.out.println(value);
+}
+```
 
-Xét `int[]`, `List<String>`, `Iterable<String>`, `Iterator<String>` và `Map<String, Integer>`.
+**Trả lời:** Vì mảng được câu lệnh enhanced for hỗ trợ trực tiếp. `int[]` không cần triển khai `Iterable` và các giá trị `int` được đọc theo từng chỉ số.
 
-**Đáp án:** ba kiểu đầu dùng được trực tiếp với for-each. Một `Iterator` đơn thuần và một `Map` không dùng trực tiếp theo cùng cách; cần chọn cách duyệt tương ứng.
+**Câu 2.** Vì sao không thể viết `for (String value : iterator)` nếu `iterator` có kiểu `Iterator<String>`?
 
-### Bài 2: Thay giá trị mảng
+**Trả lời:** `Iterator` không phải `Iterable`. For-each yêu cầu mảng hoặc kiểu triển khai `Iterable`; hãy duyệt bằng `while (iterator.hasNext())` hoặc dùng đối tượng `Iterable` vốn tạo ra iterator.
 
-Vì sao `for (int value : values) { value++; }` không tăng các phần tử trong mảng?
+**Câu 3.** Vì sao đoạn sau vẫn in ra `[2, 4]`?
 
-**Đáp án:** chỉ tăng biến cục bộ nhận giá trị của phần tử. Muốn sửa các vị trí mảng, phải ghi vào chúng, thường bằng chỉ số.
+```java
+int[] values = {2, 4};
+for (int value : values) {
+    value++;
+}
+System.out.println(java.util.Arrays.toString(values)); // [2, 4]
+```
 
-### Bài 3: Mở hộp
+**Trả lời:** `value` là biến cục bộ chứa bản sao giá trị đọc từ mảng. Gán lại `value` không thay đổi `values[i]`.
 
-`for (int value : list)` có an toàn nếu `list` là `List<Integer>` có phần tử `null` không?
+**Câu 4.** Cần xóa các chuỗi trống khỏi một `ArrayList<String>` thì nên dùng gì?
 
-**Đáp án:** không. Mở hộp `null` gây `NullPointerException`. Dùng biến wrapper nếu cần xử lý `null` trước, rồi áp dụng chính sách phù hợp.
+**Trả lời:** Có thể dùng `items.removeIf(String::isEmpty)` nếu đã bảo đảm mọi phần tử khác `null`; nếu cho phép `null` thì điều kiện phải xử lý chúng rõ ràng. Khi cần điều khiển trực tiếp iterator, dùng vòng `while` và `iterator.remove()` trên iterator có hỗ trợ.
 
-### Bài 4: Tính biểu thức nguồn
+**Câu 5.** Vì sao vòng `for (Map.Entry<K, V> e : map.entrySet())` hợp lệ, còn `for (Map.Entry<K, V> e : map)` không?
 
-Với `for (int value : makeValues())`, hàm tạo nguồn có được gọi lại cho mỗi giá trị không?
+**Trả lời:** `map.entrySet()` trả về một `Set<Map.Entry<K, V>>`, mà `Set` triển khai `Iterable`. Bản thân `Map` không triển khai `Iterable`.
 
-**Đáp án:** không. Biểu thức nguồn được tính một lần khi bắt đầu vòng lặp đó.
+**Câu 6.** Khi nào vòng `for` có chỉ số là lựa chọn rõ ràng hơn enhanced for?
 
-### Bài 5: Lớp tự viết
+**Trả lời:** Khi cần thay đổi phần tử tại một vị trí cụ thể, sử dụng chỉ số trong kết quả, duyệt ngược hoặc bước nhảy không tuần tự.
 
-`LabelGroup` phải kế thừa `ArrayList` để dùng for-each không?
+**Câu 7.** Có thể giả định rằng for-each trên `HashSet` sẽ luôn trả phần tử đúng thứ tự đã chèn không?
 
-**Đáp án:** không. Thực hiện `Iterable<String>` và cung cấp bộ lặp đúng hợp đồng là đủ.
+**Trả lời:** Không. Thứ tự duyệt do `HashSet` quyết định và không được nó cam kết theo thứ tự chèn; dùng cấu trúc có hợp đồng thứ tự phù hợp nếu nghiệp vụ cần.
 
-Khi viết for-each, hãy xác định kiểu nguồn, kiểu phần tử và thao tác trong thân. Nếu chỉ cần đi qua từng phần tử, cú pháp này giữ ý định rõ ràng; nếu cần vị trí hoặc điều khiển cấu trúc đang duyệt, hãy chọn công cụ thể hiện đúng nhu cầu đó.
+## Ghi nhớ
+
+Enhanced for là cú pháp duyệt **mảng** và **`Iterable`** được bổ sung từ Java 5 và còn thiết thực trong Java hiện đại. Với mảng, Java lấy phần tử tuần tự theo chỉ số; với `Iterable`, Java sử dụng iterator do `iterator()` cung cấp. Sử dụng for-each khi mục tiêu là **xử lý từng phần tử**, đồng thời nhớ rằng gán lại biến vòng lặp không ghi ngược vào nguồn, và việc thay đổi cấu trúc collection trong lúc duyệt cần tuân thủ hợp đồng của iterator. Chọn vòng `for` có chỉ số, iterator tường minh hoặc API collection chuyên dụng khi bài toán cần những thao tác mà for-each không biểu đạt trực tiếp.

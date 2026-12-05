@@ -1,825 +1,557 @@
 # Quy tắc biến đổi các cận và ý nghĩa của hằng số
 
-Khi một thuật toán gồm nhiều giai đoạn, các vòng lặp lồng nhau hoặc những đại lượng được tính bằng thương và lũy thừa, ta cần kết hợp nhiều cận tiệm cận. Việc này không chỉ là “bỏ hằng số và giữ số hạng lớn nhất”: mỗi phép biến đổi có điều kiện, và một hằng số chỉ được bỏ qua theo đúng vai trò của nó.
+Khi phân tích tốc độ tăng trưởng của một hàm, ta thường bỏ qua những hệ số cố định và các phần nhỏ hơn khi đầu vào đủ lớn. Ví dụ, `3n²+7n+4` có cùng bậc tăng trưởng với `n²`; `log₂ n` và `ln n` cũng có cùng bậc tăng trưởng. Tuy nhiên, không phải mọi phép thay đổi đều vô hại: thay `n` bằng `2n` trong hàm đa thức chỉ làm thay đổi hệ số, nhưng trong hàm mũ `2ⁿ`, thay `n` bằng `2n` tạo ra `4ⁿ`, một tốc độ tăng trưởng khác.
 
-Bài học này trình bày cách biến đổi các cận \(O\), \(\Omega\), \(\Theta\) bằng bất đẳng thức. Mục tiêu là giúp bạn vừa rút gọn biểu thức tăng trưởng, vừa giải thích được vì sao phép rút gọn đúng trong mô hình đang xét.
+Để biến đổi cận một cách đúng đắn, ta cần hiểu vai trò của hai hằng số trong ký hiệu tiệm cận: hằng số nhân `c` và ngưỡng `n₀`. Chúng cho phép bỏ qua một đoạn đầu hữu hạn của hàm và so sánh tốc độ tăng trưởng từ một điểm đủ lớn trở đi. Bài học này thuộc chương **Tăng trưởng hàm** của module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, nơi các cận tiệm cận được dùng để mô tả mức tăng của số phép toán và tài nguyên thuật toán.
 
-Sau bài học này, bạn có thể:
+Sau bài học, bạn có thể:
 
-- Kết hợp cận của tổng, tích, thương và lũy thừa dưới các giả thiết phù hợp.
-- Nhận ra khi nào một số hạng có thể được loại khỏi biểu thức tiệm cận.
-- Phân biệt hệ số hằng với hằng số nằm trong số mũ hoặc cơ số hàm mũ.
-- Kiểm soát việc hằng số chứng minh phụ thuộc vào những tham số nào.
-- Tránh các sai lầm khi trừ các cận, lấy logarit, lấy hàm mũ và cộng một số lượng hạng tăng theo đầu vào.
+- Giải thích ý nghĩa của hằng số nhân và ngưỡng trong O, Ω và Θ.
+- Chọn hoặc điều chỉnh hằng số cận mà không làm thay đổi kết luận tiệm cận.
+- Dùng các bất đẳng thức để chứng minh một hàm bị chặn trên, chặn dưới hoặc bị kẹp giữa hai hàm.
+- Nhận biết các phép biến đổi hợp lệ như bỏ hệ số cố định, đổi cơ số logarit và dịch đầu vào một lượng cố định.
+- Phân biệt thay đổi đầu vào theo hệ số cố định đối với đa thức, logarit và hàm mũ.
+- Tránh các lỗi như bỏ ngưỡng, để hằng số phụ thuộc vào n hoặc loại bỏ một hạng không phải bậc thấp hơn.
 
-## 1. Cơ sở: cận tiệm cận là bất đẳng thức có ngưỡng
+## 1. Nhắc lại định nghĩa cận tiệm cận
 
-Trong bài này, \(n\) là kích thước đầu vào nguyên dương. Các hàm chi phí không âm khi \(n\) đủ lớn; các hàm dùng làm mẫu số hoặc hàm so sánh tỷ số sẽ được yêu cầu dương khi cần.
+Trong bài này, các hàm được xét là không âm từ một ngưỡng nào đó trở đi. Với hai hàm `f(n)` và `g(n)`, ta giả sử `g(n)>0` khi n đủ lớn.
 
-Ta dùng ba định nghĩa:
+### Cận trên Big-O
 
-$$
+Ta nói:
+
+\[
 f(n)=O(g(n))
-\quad\Longleftrightarrow\quad
-\exists C>0,\exists n_0:\ 
-0\le f(n)\le Cg(n)\ \text{với mọi }n\ge n_0.
-$$
+\]
 
-$$
+nếu tồn tại các hằng số `c>0` và số nguyên `n₀` sao cho:
+
+\[
+\boxed{0\le f(n)\le c\,g(n)\quad\text{với mọi }n\ge n_0.}
+\]
+
+Ý nghĩa: từ một ngưỡng đủ lớn, f không vượt quá một bội cố định của g.
+
+### Cận dưới Big-Omega
+
+Ta nói:
+
+\[
 f(n)=\Omega(g(n))
-\quad\Longleftrightarrow\quad
-\exists c>0,\exists n_0:\ 
-0\le cg(n)\le f(n)\ \text{với mọi }n\ge n_0.
-$$
+\]
 
-$$
+nếu tồn tại `c>0` và `n₀` sao cho:
+
+\[
+\boxed{0\le c\,g(n)\le f(n)\quad\text{với mọi }n\ge n_0.}
+\]
+
+Ý nghĩa: từ một ngưỡng đủ lớn, f ít nhất bằng một bội cố định của g.
+
+### Cận chặt Big-Theta
+
+Ta nói:
+
+\[
 f(n)=\Theta(g(n))
-\quad\Longleftrightarrow\quad
-\exists c_1,c_2>0,\exists n_0:\ 
-c_1g(n)\le f(n)\le c_2g(n)\ \text{với mọi }n\ge n_0.
-$$
+\]
 
-Một cận \(\Theta\) kết hợp cả cận trên và cận dưới cùng bậc. Ký hiệu quen thuộc \(f(n)=O(g(n))\) biểu thị quan hệ thuộc một lớp hàm, không phải đẳng thức chính xác giữa hai hàm.
+nếu tồn tại hai hằng số `c₁,c₂>0` và `n₀` sao cho:
 
-### 1.1. Có thể thống nhất các ngưỡng
+\[
+\boxed{0\le c_1g(n)\le f(n)\le c_2g(n)\quad\text{với mọi }n\ge n_0.}
+\]
 
-Giả sử một cận đúng từ \(n_1\), cận khác đúng từ \(n_2\). Khi cần dùng cả hai, chọn:
+Ý nghĩa: f và g tăng trưởng cùng bậc, vì f vừa bị chặn dưới vừa bị chặn trên bởi các bội cố định của g.
 
-$$
-n_0=\max(n_1,n_2).
-$$
+| Ký hiệu | Điều cần chứng minh | Vai trò của hằng số |
+|---|---|---|
+| `O(g)` | `f(n)≤c g(n)` khi n đủ lớn | c là hệ số chặn trên |
+| `Ω(g)` | `f(n)≥c g(n)` khi n đủ lớn | c là hệ số chặn dưới |
+| `Θ(g)` | `c₁g(n)≤f(n)≤c₂g(n)` khi n đủ lớn | Hai hệ số kẹp f ở cả hai phía |
 
-Với \(n\ge n_0\), hai bất đẳng thức đều đúng. Đây là thao tác nền tảng khi chứng minh các quy tắc kết hợp cận.
+Điểm quan trọng là các bất đẳng thức chỉ cần đúng từ `n₀` trở đi. Một số giá trị nhỏ của n có thể không thỏa mà vẫn không ảnh hưởng đến kết luận tiệm cận.
 
-### 1.2. Thứ tự quan hệ phải được giữ đúng
+## 2. Hằng số nhân c và ngưỡng n₀ có ý nghĩa gì?
 
-Từ định nghĩa:
+Trong định nghĩa Big-O, hai hằng số có vai trò khác nhau:
 
-$$
-f=\Theta(g)\Longrightarrow f=O(g)\text{ và }f=\Omega(g).
-$$
+- `c` điều chỉnh độ cao của hàm chặn. Chọn c lớn hơn sẽ làm cận trên rộng hơn.
+- `n₀` xác định điểm bắt đầu mà từ đó bất đẳng thức phải đúng liên tục với mọi n lớn hơn hoặc bằng nó.
 
-Ngoài ra:
+Hai hằng số này phải cố định đối với bài toán đang xét. Chúng có thể phụ thuộc vào các tham số được xem là cố định, nhưng không được thay đổi theo n.
 
-$$
-f=O(g)\Longleftrightarrow g=\Omega(f).
-$$
+### Ví dụ: chứng minh `3n²+7n+4=O(n²)`
 
-Nếu \(f=O(g)\) và \(g=O(h)\), thì \(f=O(h)\). Thật vậy, từ \(f\le C_1g\), \(g\le C_2h\), ta có \(f\le C_1C_2h\) sau ngưỡng chung. Tính bắc cầu tương tự đúng cho \(\Omega\) và \(\Theta\).
+Với `n≥1`, ta có:
 
-## 2. Nhân với hằng số dương
-
-Với \(k>0\) cố định:
-
-$$
-f(n)=O(g(n))\Longleftrightarrow kf(n)=O(g(n)),
-$$
-
-và kết quả tương tự đúng cho \(\Omega\), \(\Theta\).
-
-Ví dụ, nếu \(f(n)\le Cg(n)\), thì:
-
-$$
-kf(n)\le kC g(n).
-$$
-
-Vì \(kC\) vẫn là một hằng số dương độc lập với \(n\), cận trên được giữ nguyên về bậc. Chiều ngược lại dùng hệ số \(1/k\).
+\[
+7n\le7n^2,\qquad4\le4n^2.
+\]
 
 Do đó:
 
-$$
-7n=\Theta(n),\qquad
-\frac{n^2}{1000}=\Theta(n^2).
-$$
+\[
+3n^2+7n+4\le3n^2+7n^2+4n^2=14n^2.
+\]
 
-Điều kiện \(k>0\) cần được giữ rõ ràng. Nhân với 0 có thể làm một hàm đang tăng trở thành hàm 0, làm mất cận dưới dương theo hàm so sánh. Nhân với hệ số âm đưa ta ra ngoài quy ước chi phí không âm đang dùng.
+Chọn `c=14` và `n₀=1`. Theo định nghĩa:
 
-### Hằng số cộng cũng có thể bị hấp thụ, nhưng cần điều kiện
+\[
+3n^2+7n+4=O(n^2).
+\]
 
-Nếu \(f(n)\ge1\) khi \(n\) đủ lớn và \(b\ge0\) là hằng số, thì:
+Ta không cần tìm c nhỏ nhất. Bất kỳ cận trên hợp lệ nào cũng đủ để chứng minh Big-O.
 
-$$
-f(n)\le f(n)+b\le(1+b)f(n).
-$$
+### Ví dụ: chứng minh cùng hàm thuộc Θ(n²)
 
-Vì vậy:
+Với `n≥1`, các hạng `7n` và 4 không âm nên:
 
-$$
-f(n)+b=\Theta(f(n)).
-$$
+\[
+3n^2\le3n^2+7n+4.
+\]
 
-Ví dụ, \(n+1000=\Theta(n)\). Tuy nhiên, không thể áp dụng vô điều kiện cho hàm tiến về 0: \(1/n+1=\Theta(1)\), trong khi \(1/n\) không cùng bậc với 1.
+Kết hợp với cận trên vừa chứng minh:
 
-## 3. Quy tắc cộng: các giai đoạn nối tiếp
+\[
+3n^2\le3n^2+7n+4\le14n^2.
+\]
 
-Giả sử các hàm liên quan không âm khi \(n\) đủ lớn. Nếu:
+Chọn `c₁=3`, `c₂=14`, `n₀=1`. Vậy:
 
-$$
-f_1(n)=O(g_1(n)),\qquad f_2(n)=O(g_2(n)),
-$$
+\[
+\boxed{3n^2+7n+4=\Theta(n^2).}
+\]
 
-thì:
+### Có thể tăng c hoặc n₀ không?
 
-$$
-f_1(n)+f_2(n)=O(g_1(n)+g_2(n)).
-$$
+Nếu `f(n)≤c g(n)` đúng với mọi `n≥n₀`, thì:
 
-### 3.1. Chứng minh cận trên của tổng
+- Với mọi `C≥c`, bất đẳng thức `f(n)≤C g(n)` cũng đúng từ n₀ trở đi.
+- Với mọi `N≥n₀`, bất đẳng thức vẫn đúng khi chỉ xét `n≥N`.
 
-Từ hai cận đã cho, sau một ngưỡng chung:
+Vì vậy, cận trên có thể được nới rộng bằng cách tăng hệ số hoặc tăng ngưỡng. Đối với cận dưới, nếu `f(n)≥c g(n)` thì thay c bằng một hằng số dương nhỏ hơn hoặc bằng c vẫn giữ được cận dưới; tăng c có thể làm bất đẳng thức sai.
 
-$$
-f_1(n)\le C_1g_1(n),\qquad
-f_2(n)\le C_2g_2(n).
-$$
+Với Θ, có thể tăng `c₂`, giảm `c₁` hoặc tăng `n₀` mà vẫn giữ được cận chặt, miễn các hằng số vẫn dương và thứ tự hai cận được duy trì.
 
-Chọn \(C=\max(C_1,C_2)\). Vì \(g_1,g_2\ge0\):
+## 3. Hằng số không cần tối ưu
 
-$$
-f_1+f_2\le C_1g_1+C_2g_2\le C(g_1+g_2).
-$$
+Ký hiệu tiệm cận mô tả bậc tăng trưởng, không nhằm tìm hệ số tốt nhất. Chẳng hạn, nếu đã chứng minh:
 
-Cũng với điều kiện không âm, ta có:
+\[
+f(n)\le14n^2\quad(n\ge1),
+\]
 
-$$
-f_1=\Omega(g_1),\ f_2=\Omega(g_2)
-\Longrightarrow
-f_1+f_2=\Omega(g_1+g_2).
-$$
+thì cũng có thể kết luận:
 
-Chỉ cần chọn hệ số dưới bằng giá trị nhỏ hơn trong hai hệ số chứng minh. Kết hợp hai phía:
+\[
+f(n)=O(20n^2),\quad f(n)=O(100n^2).
+\]
 
-$$
-f_1=\Theta(g_1),\ f_2=\Theta(g_2)
-\Longrightarrow
-f_1+f_2=\Theta(g_1+g_2).
-$$
+Những cận này kém chặt hơn về hệ số nhưng vẫn đúng. Trong chứng minh Big-O, chọn c đơn giản thường tốt hơn việc cố tìm c nhỏ nhất.
 
-### 3.2. Tổng và số hạng lớn nhất
+Tương tự, nếu `f(n)≥3n²` với mọi `n≥1`, thì cũng có thể dùng `f(n)≥n²` để chứng minh `f(n)=Ω(n²)`. Cận dưới yếu hơn vẫn hợp lệ.
 
-Với \(g_1,g_2\ge0\):
+### Hằng số phải độc lập với n
 
-$$
-\max(g_1,g_2)\le g_1+g_2\le2\max(g_1,g_2).
-$$
+Không được chọn `c=n` để làm bất đẳng thức đúng, vì c trong định nghĩa phải là một hằng số cố định. Ví dụ, biểu thức:
 
-Vì vậy:
+\[
+n^2\le n\cdot n
+\]
 
-$$
-g_1(n)+g_2(n)=\Theta(\max(g_1(n),g_2(n))).
-$$
+đúng với mọi n, nhưng nó không chứng minh `n²=O(n)` vì hệ số ở đây chính là n và tăng theo đầu vào. Thực tế:
 
-Đối với một số lượng hạng cố định \(m\), ta có tổng quát:
+\[
+n^2\notin O(n),
+\]
 
-$$
-\max_{1\le i\le m}g_i(n)
-\le\sum_{i=1}^{m}g_i(n)
-\le m\max_{1\le i\le m}g_i(n).
-$$
+vì không tồn tại một hằng số c cố định sao cho `n²≤cn` với mọi n đủ lớn.
 
-Việc \(m\) cố định khiến hệ số \(m\) có thể bị hấp thụ. Nếu số lượng hạng tăng theo \(n\), phải giữ lại ảnh hưởng của nó.
+Chia hai vế cho n dương cho thấy điều kiện đó tương đương `n≤c`; không thể đúng với mọi n không bị chặn.
 
-### 3.3. Ví dụ các giai đoạn nối tiếp
+## 4. Bỏ hệ số nhân cố định
 
-Một thuật toán có ba giai đoạn với thời gian lần lượt:
+Với hằng số `a>0`:
 
-$$
-T_1(n)=\Theta(n),\qquad
-T_2(n)=\Theta(n\log n),\qquad
-T_3(n)=\Theta(n).
-$$
+\[
+\boxed{a\,g(n)=\Theta(g(n)).}
+\]
 
-Nếu ba giai đoạn đều được thực hiện nối tiếp trên đầu vào kích thước \(n\), thì:
+Thật vậy, chọn `c₁=c₂=a` và bất kỳ ngưỡng phù hợp nào. Vì vậy:
 
-$$
-T(n)=T_1(n)+T_2(n)+T_3(n)
-=\Theta(n+n\log n+n)
-=\Theta(n\log n).
-$$
+\[
+5n^2=\Theta(n^2),\qquad
+0.01n^3=\Theta(n^3),\qquad
+1000n=\Theta(n).
+\]
 
-Nếu ban đầu chỉ biết các cận \(O\), kết luận tương ứng cũng chỉ là \(O(n\log n)\). Không được tự nâng một cận trên thành cận chặt.
+Khi phân tích thuật toán, hệ số cố định thường phụ thuộc số phép toán thực hiện trong mỗi lượt. Ký hiệu Θ bỏ qua khác biệt về hệ số này để tập trung vào xu hướng tăng khi kích thước đầu vào lớn.
 
-## 4. Số hạng trội và việc loại bỏ phần nhỏ hơn
+### Hệ số 0 là trường hợp khác
 
-Nếu \(g(n)=O(f(n))\) và \(f,g\) không âm khi \(n\) đủ lớn, thì:
+Không thể dùng quy tắc trên với `a=0` để kết luận `0=Θ(g(n))` cho một hàm g dương. Hàm 0 không có cận dưới dương theo g. Do đó điều kiện `a>0` là thiết yếu.
 
-$$
-f(n)+g(n)=\Theta(f(n)).
-$$
+## 5. Bỏ các hạng bậc thấp hơn
 
-Lý do là \(f+g\ge f\), còn \(g\le Cf\) kéo theo \(f+g\le(1+C)f\).
+Với đa thức có hệ số dẫn đầu dương:
+
+\[
+f(n)=a_dn^d+a_{d-1}n^{d-1}+\cdots+a_1n+a_0,
+\qquad a_d>0,
+\]
+
+ta có:
+
+\[
+\boxed{f(n)=\Theta(n^d).}
+\]
+
+Khi n đủ lớn, hạng `n^d` tăng nhanh hơn các hạng có số mũ nhỏ hơn. Các hệ số và hạng bậc thấp chỉ làm thay đổi cận nhân và ngưỡng.
 
 Ví dụ:
 
-$$
-6n^3+4n^2+9n+100=\Theta(n^3).
-$$
+\[
+6n^4+2n^3+9n+20=\Theta(n^4).
+\]
 
-Với \(n\ge1\), mỗi số hạng đều bị chặn trên bởi hệ số tương ứng nhân \(n^3\), nên:
+Đây không phải là phép xóa hạng trong một đẳng thức đại số. Hai biểu thức không bằng nhau; chúng chỉ có cùng bậc tăng trưởng theo Θ.
 
-$$
-6n^3\le6n^3+4n^2+9n+100\le119n^3.
-$$
+### Khi nào không được bỏ một hạng?
 
-Ta không chỉ “giữ số mũ cao nhất”; ta đang chứng minh phần còn lại không làm thay đổi cận hai phía.
+Không thể bỏ một hạng nếu nó có bậc tăng trưởng bằng hoặc cao hơn hạng đang giữ. Ví dụ:
 
-### 4.1. Số hạng âm cần được kiểm soát
+\[
+n^3+5n^4=\Theta(n^4),
+\]
 
-Xét:
+không phải Θ(n³), vì `5n⁴` tăng nhanh hơn. Nếu hệ số dẫn đầu bằng 0, phải xác định lại hạng có bậc cao nhất thực sự khác 0.
 
-$$
-f(n)=5n^3-2n^2+7.
-$$
+Với các hàm không âm, tổng của hai hàm có bậc khác nhau thường có cùng bậc với hàm lớn hơn. Chẳng hạn:
 
-Với \(n\ge1\), \(2n^2\le2n^3\), nên:
+\[
+n^2+n\log n+n=\Theta(n^2).
+\]
 
-$$
-f(n)\ge3n^3.
-$$
+## 6. Cộng các hàm và chọn hạng tăng nhanh nhất
 
-Đồng thời:
+Nếu f và g không âm từ một ngưỡng trở đi, ta có quy tắc:
 
-$$
-f(n)\le5n^3+7\le12n^3.
-$$
+\[
+\boxed{f(n)+g(n)=\Theta(\max\{f(n),g(n)\})}
+\]
 
-Suy ra \(f(n)=\Theta(n^3)\).
+khi biểu thức `max` được hiểu theo giá trị tại từng n. Lý do:
 
-Với biểu thức có số hạng âm, cần kiểm tra sự triệt tiêu trước khi loại bỏ số hạng. Ví dụ:
+\[
+\max(f,g)\le f+g\le2\max(f,g).
+\]
 
-$$
-(n^3+n)-n^3=n,
-$$
-
-nên kết quả là \(\Theta(n)\), dù từng biểu thức đem trừ đều có bậc \(n^3\).
-
-### 4.2. Một tiêu chuẩn qua tỷ số
-
-Nếu \(f(n)>0\) khi \(n\) đủ lớn và:
-
-$$
-\frac{h(n)}{f(n)}\longrightarrow0,
-$$
-
-thì:
-
-$$
-f(n)+h(n)=\Theta(f(n)).
-$$
-
-Ở đây \(h\) có thể mang dấu âm. Vì tỷ số tiến về 0, từ một ngưỡng trở đi:
-
-$$
-\left|\frac{h(n)}{f(n)}\right|\le\frac12.
-$$
-
-Suy ra:
-
-$$
-\frac12f(n)\le f(n)+h(n)\le\frac32f(n).
-$$
-
-Điều này giải thích vì sao một phần nhỏ hơn hẳn về tỷ lệ không làm thay đổi bậc tăng trưởng của tổng.
-
-## 5. Quy tắc nhân: công việc được lặp nhiều lần
-
-Nếu:
-
-$$
-f_1(n)=O(g_1(n)),\qquad f_2(n)=O(g_2(n)),
-$$
-
-và các hàm không âm khi \(n\) đủ lớn, thì:
-
-$$
-f_1(n)f_2(n)=O(g_1(n)g_2(n)).
-$$
-
-Bởi vì:
-
-$$
-f_1f_2\le C_1g_1\cdot C_2g_2
-=C_1C_2g_1g_2.
-$$
-
-Cùng cách nhân các bất đẳng thức cho ta quy tắc tương ứng với \(\Omega\) và \(\Theta\).
+Vì 1 và 2 là hằng số dương, tổng có cùng bậc với hàm lớn hơn.
 
 Ví dụ:
 
-$$
-(3n^2+n)(5\log_2 n+7)
-=\Theta(n^2\log n),
-$$
+\[
+T(n)=4n^3+9n^2+20n+7.
+\]
 
-vì hai thừa số lần lượt là \(\Theta(n^2)\) và \(\Theta(\log n)\) với \(n\ge2\).
+Hạng `n³` tăng nhanh nhất, nên:
 
-### Khi nào được nhân cận của hai vòng lặp?
+\[
+T(n)=\Theta(n^3).
+\]
 
-Xét:
+Quy tắc này hữu ích khi cộng chi phí của các đoạn chương trình chạy tuần tự. Nếu các hàm có thể âm và triệt tiêu nhau, không thể áp dụng trực tiếp bất đẳng thức trên; trong phân tích thời gian chạy, chi phí thường không âm.
 
-```text
-for i = 1 to n:
-    for j = 1 to n:
-        work()
-```
+## 7. Đổi cơ số logarit
 
-Có \(n\) lượt ngoài, mỗi lượt gọi `work` đúng \(n\) lần. Nếu chi phí mỗi lần gọi là \(\Theta(1)\), tổng chi phí là \(\Theta(n^2)\).
+Với hai cơ số cố định a,b thỏa `a>0`, `a≠1`, `b>0`, `b≠1`, ta có công thức đổi cơ số:
 
-Nhưng với:
+\[
+\log_a n=\frac{\log_b n}{\log_b a}.
+\]
 
-```text
-for i = 1 to n:
-    for j = 1 to i:
-        work()
-```
+Vì `1/log_b(a)` là một hằng số khác 0, nên với các cơ số lớn hơn 1 thường dùng trong phân tích thuật toán:
 
-số lượt bên trong thay đổi theo \(i\), nên cách mô hình hóa tự nhiên là:
+\[
+\boxed{\log_a n=\Theta(\log_b n).}
+\]
 
-$$
-\sum_{i=1}^{n}i=\frac{n(n+1)}2=\Theta(n^2).
-$$
+Do đó:
 
-Dùng \(n\cdot n\) vẫn cho một cận trên \(O(n^2)\), nhưng không tự cung cấp cận dưới. Muốn kết luận \(\Theta\), cần chứng minh thêm, chẳng hạn đếm tổng chính xác như trên.
+\[
+\log_2 n=\Theta(\log_{10}n)=\Theta(\ln n).
+\]
 
-## 6. Quy tắc chia và nghịch đảo
+Khác biệt về cơ số chỉ tạo ra một hệ số nhân cố định. Khi viết độ phức tạp tiệm cận, ta thường viết `Θ(log n)` mà không ghi cơ số.
 
-Giả sử các mẫu số dương khi \(n\) đủ lớn.
+Điều kiện cơ số phải cố định. Nếu cơ số hoặc tham số của logarit thay đổi theo n, không được tự động áp dụng quy tắc đổi cơ số như thể hệ số là hằng số.
 
-Nếu:
+## 8. Dịch đầu vào một lượng cố định
 
-$$
-f(n)=O(g(n)),\qquad h(n)=\Omega(k(n)),
-$$
+Với các hàm tăng trưởng thông dụng và hằng số d cố định, dịch đầu vào từ n thành `n+d` thường không thay đổi bậc tăng trưởng, miễn biểu thức được xác định và dương khi n đủ lớn.
 
-thì:
+Ví dụ với đa thức bậc d:
 
-$$
-\frac{f(n)}{h(n)}=O\left(\frac{g(n)}{k(n)}\right).
-$$
-
-Thật vậy, từ \(f\le Cg\), \(h\ge ck>0\):
-
-$$
-\frac fh\le\frac{Cg}{ck}=\frac Cc\frac gk.
-$$
-
-Chú ý: để tìm **cận trên của thương**, ta dùng **cận trên của tử** và **cận dưới của mẫu**.
+\[
+(n+5)^3=n^3+15n^2+75n+125=\Theta(n^3).
+\]
 
 Tương tự:
 
-$$
-f=\Omega(g),\ h=O(k)
-\Longrightarrow
-\frac fh=\Omega\left(\frac gk\right),
-$$
+\[
+\log(n+5)=\Theta(\log n),
+\]
 
-khi các hàm cần chia đều dương từ một ngưỡng thích hợp. Kết hợp hai phía:
+và với cơ số mũ cố định `a>1`:
 
-$$
-f=\Theta(g),\ h=\Theta(k)
-\Longrightarrow
-\frac fh=\Theta\left(\frac gk\right).
-$$
+\[
+a^{n+5}=a^5a^n=\Theta(a^n).
+\]
+
+Một dịch chuyển cố định chỉ ảnh hưởng đến một hệ số hoặc các hạng bậc thấp đối với những lớp hàm này. Đây không phải quy tắc đúng cho mọi hàm tăng trưởng. Chẳng hạn:
+
+\[
+(n+1)!=(n+1)n!,
+\]
+
+nên `(n+1)!` không thuộc `Θ(n!)`: tỷ số `(n+1)!/n!=n+1` không bị chặn bởi một hằng số. Vì vậy, khi dịch đầu vào, phải xét loại hàm cụ thể.
+
+### Ngưỡng mới sau khi dịch
+
+Nếu một bất đẳng thức chỉ đúng khi `n≥n₀`, sau khi thay biến `m=n+d`, cần bảo đảm m vẫn nằm trong miền đã chứng minh. Ví dụ, nếu `m≥m₀` và d cố định thì chọn n đủ lớn sao cho `n+d≥m₀`. Không được bỏ qua miền xác định khi dịch đầu vào.
+
+## 9. Nhân đầu vào với một hằng số: đa thức và logarit
+
+Với hằng số `a>0` cố định:
+
+### Đối với đa thức
+
+\[
+(an)^d=a^dn^d.
+\]
+
+Vì `a^d` là hằng số dương:
+
+\[
+\boxed{(an)^d=\Theta(n^d).}
+\]
 
 Ví dụ:
 
-$$
-\frac{6n^3+4n+9}{2n^2+7}=\Theta(n).
-$$
+\[
+(4n)^3=64n^3=\Theta(n^3).
+\]
 
-Tử số có bậc \(n^3\), mẫu số có bậc \(n^2\), và mẫu dương trên miền xét.
+### Đối với logarit
 
-### Chỉ biết hai cận trên chưa đủ để chia
+\[
+\log(an)=\log n+\log a.
+\]
 
-Nếu chỉ có \(f=O(g)\), \(h=O(k)\), không được kết luận \(f/h=O(g/k)\).
+`log a` là hằng số, nên:
 
-Chọn:
+\[
+\boxed{\log(an)=\Theta(\log n).}
+\]
 
-$$
-f(n)=n,\quad g(n)=n,\quad h(n)=1,\quad k(n)=n.
-$$
+Ví dụ `log(10n)=log n+1` nếu dùng log cơ số 10; hạng cộng 1 không làm thay đổi bậc tăng trưởng.
 
-Hai cận trên đều đúng, nhưng:
+### Đối với hàm mũ
 
-$$
-\frac{f(n)}{h(n)}=n,
+Không được áp dụng cùng kết luận cho hàm mũ. Với `a>1` và hằng số nhân đầu vào k nguyên dương:
+
+\[
+a^{kn}=(a^k)^n.
+\]
+
+Đây là hàm mũ có cơ số `a^k`, lớn hơn a khi k>1. Ví dụ:
+
+\[
+2^{2n}=4^n,
+\]
+
+và `4ⁿ` không thuộc `Θ(2ⁿ)`, vì tỷ số `4ⁿ/2ⁿ=2ⁿ` không bị chặn bởi một hằng số.
+
+Vì vậy, phải xét loại hàm trước khi kết luận phép thay n bằng kn có bảo toàn bậc tăng trưởng hay không.
+
+## 10. Làm tròn xuống, làm tròn lên và cận nguyên
+
+Trong thuật toán, số vòng lặp thường là số nguyên nên cận có thể chứa hàm sàn `⌊x⌋` hoặc hàm trần `⌈x⌉`.
+
+Với hằng số `k>0` cố định:
+
+\[
+\left\lfloor\frac nk\right\rfloor=\Theta(n),
 \qquad
-\frac{g(n)}{k(n)}=1.
-$$
+\left\lceil\frac nk\right\rceil=\Theta(n).
+\]
 
-Hàm \(n\) không thuộc \(O(1)\). Thiếu cận dưới của mẫu là nguyên nhân khiến phép chia cận thất bại.
+Chẳng hạn, với `n≥2`:
 
-Một hệ quả là lấy nghịch đảo sẽ đổi chiều cận: nếu \(f,g>0\) và \(f=O(g)\), thì \(1/f=\Omega(1/g)\).
+\[
+\frac n3\le\left\lfloor\frac n2\right\rfloor\le\frac n2.
+\]
 
-## 7. Lũy thừa, logarit và hàm mũ
+Do đó `⌊n/2⌋=Θ(n)`. Một vòng lặp chạy `⌊n/2⌋` lượt vẫn có số lượt tuyến tính theo n.
 
-### 7.1. Lũy thừa cố định dương giữ loại cận
+Khi dùng cận nguyên, có thể nới lỏng thành bất đẳng thức dễ xử lý. Ví dụ, `⌈n/2⌉≤n` với n dương. Nhưng cần giữ cận đủ chặt ở phía cần chứng minh; một cận trên quá rộng có thể không đủ để suy ra Θ.
 
-Với \(p>0\) cố định và các hàm không âm:
+## 11. Kết hợp các quy tắc để chứng minh cận
 
-$$
-f=O(g)\Longrightarrow f^p=O(g^p).
-$$
+Các phép biến đổi thường được dùng cùng nhau. Xét:
 
-Từ \(f\le Cg\), nâng hai vế lên \(p\) được:
+\[
+T(n)=5(n+2)^2+3n\log_2 n+8.
+\]
 
-$$
-f^p\le C^p g^p.
-$$
+Khai triển:
 
-Các quy tắc tương tự đúng với \(\Omega\), \(\Theta\). Ví dụ:
+\[
+T(n)=5n^2+20n+20+3n\log_2 n+8.
+\]
 
-$$
-(n+5)^3=\Theta(n^3),
-$$
+Với `n≥1`, ta có `log₂ n≤n`, `n≤n²` và `1≤n²`. Vì vậy:
 
-$$
-\sqrt{4n^2+3n}=\Theta(n).
-$$
+\[
+\begin{aligned}
+T(n)&=5n^2+20n+20+3n\log_2n+8\\
+&\le5n^2+20n^2+20n^2+3n^2+8n^2\\
+&=56n^2.
+\end{aligned}
+\]
 
-Số mũ \(p\) phải cố định. Từ \(2n=\Theta(n)\) không được nâng hai vế lên số mũ \(n\) rồi giữ nguyên kết luận, vì:
+Hạng bậc hai cũng tạo cận dưới vì:
 
-$$
-\frac{(2n)^n}{n^n}=2^n
-$$
+\[
+T(n)\ge5n^2.
+\]
 
-không bị chặn bởi hằng số.
+Kết hợp hai phía, chọn `c₁=5`, `c₂=56` và `n₀=1`. Vì vậy:
 
-### 7.2. Đổi cơ số logarit
+\[
+\boxed{T(n)=\Theta(n^2).}
+\]
 
-Với các cơ số cố định \(a,b>1\):
+Ta không cần tìm hằng số tối ưu; chỉ cần chọn các hằng số cố định và một ngưỡng đủ lớn để bất đẳng thức đúng.
 
-$$
-\log_a n=\frac{\log_b n}{\log_b a}.
-$$
+### Tính bắc cầu của cận
 
-Hệ số \(1/\log_b a\) dương và độc lập với \(n\), do đó:
+Nếu:
 
-$$
-\log_a n=\Theta(\log_b n).
-$$
-
-Đây là lý do có thể bỏ cơ số trong nhiều phát biểu về bậc tăng trưởng logarit. Nếu cơ số thay đổi theo \(n\), lý do đó không còn đúng. Ví dụ \(\log_n n=1\) với \(n>1\).
-
-### 7.3. Lấy logarit của hai hàm cùng bậc
-
-Giả sử \(f(n)=\Theta(g(n))\), \(g(n)\to+\infty\), và dùng cơ số cố định \(a>1\). Khi \(n\) đủ lớn:
-
-$$
-c_1g(n)\le f(n)\le c_2g(n).
-$$
-
-Lấy logarit:
-
-$$
-\log_a g(n)+\log_a c_1
-\le\log_a f(n)
-\le\log_a g(n)+\log_a c_2.
-$$
-
-Hai số hạng \(\log_a c_1\), \(\log_a c_2\) là hằng số, còn \(\log_a g(n)\to+\infty\). Vì vậy:
-
-$$
-\log_a f(n)=\Theta(\log_a g(n)).
-$$
-
-Ví dụ:
-
-$$
-\log_2(7n^3+2n)=\Theta(\log n).
-$$
-
-Điều kiện tăng không giới hạn giúp tránh những tình huống logarit gần 0 hoặc đổi dấu. Không nên dùng quy tắc này mà bỏ qua miền xác định và hành vi của đối số.
-
-Chiều ngược lại không đúng: \(\log(n^2)=2\log n=\Theta(\log n)\), nhưng \(n^2\) không thuộc \(\Theta(n)\).
-
-### 7.4. Hàm mũ không giữ bậc khi thay số mũ bằng một hàm cùng Θ
-
-Từ \(f=\Theta(g)\), nói chung không suy ra \(2^f=\Theta(2^g)\).
-
-Ví dụ:
-
-$$
-f(n)=2n,\qquad g(n)=n.
-$$
-
-Dù \(f=\Theta(g)\), ta có:
-
-$$
-\frac{2^{f(n)}}{2^{g(n)}}=2^n\to+\infty.
-$$
-
-Một hệ số hằng trong số mũ có thể thay đổi bậc tăng trưởng của toàn bộ hàm.
-
-Cũng vậy, không thể bỏ qua cơ số cố định của hàm mũ:
-
-$$
-\frac{3^n}{2^n}=\left(\frac32\right)^n\to+\infty.
-$$
-
-Vì thế \(3^n\) và \(2^n\) không cùng bậc \(\Theta\), dù cả hai đều là hàm mũ.
-
-## 8. Phép trừ không có quy tắc “giữ số hạng lớn nhất” chung
-
-Giả sử \(f=\Theta(g)\), \(h=\Theta(g)\). Hiệu \(f-h\) có thể có nhiều dạng:
-
-| \(f(n)\) | \(h(n)\) | \(f(n)-h(n)\) |
-| --- | --- | --- |
-| \(2n^2\) | \(n^2\) | \(n^2\) |
-| \(n^2+n\) | \(n^2\) | \(n\) |
-| \(n^2+1\) | \(n^2\) | \(1\) |
-| \(n^2\) | \(n^2\) | \(0\) |
-
-Trong tất cả các dòng, hai hàm đem trừ đều có bậc \(n^2\), nhưng hiệu có thể giảm mạnh do triệt tiêu.
-
-Nếu chỉ cần cận trên cho trị tuyệt đối, từ \(f=O(g)\), \(h=O(g)\) và \(f,h\ge0\) có thể suy ra:
-
-$$
-|f-h|\le f+h=O(g).
-$$
-
-Tuy nhiên, điều đó không cho một cận dưới tương ứng. Khi gặp phép trừ, nên rút gọn biểu thức chính xác trước, hoặc đánh giá mức chênh lệch bằng một lập luận riêng.
-
-## 9. Hằng số có thể phụ thuộc vào đâu?
-
-Trong định nghĩa \(O\), \(\Omega\), \(\Theta\), các hệ số chứng minh và ngưỡng phải độc lập với biến đang tiến tới vô hạn.
-
-Chúng có thể phụ thuộc vào các yếu tố đã được giữ cố định, chẳng hạn một thuật toán cụ thể, một cấu hình cố định hoặc một tham số cố định. Nhưng nếu một yếu tố cũng là đầu vào có thể tăng, phải xem xét sự phụ thuộc ấy.
-
-### 9.1. Một tham số cố định và một tham số đầu vào
-
-Xét:
-
-$$
-T(n,k)=kn+k^2,\qquad n,k\ge1.
-$$
-
-Nếu giữ \(k\) là một số nguyên cố định và chỉ cho \(n\to\infty\), thì:
-
-$$
-T(n,k)=\Theta(n).
-$$
-
-Hệ số và ngưỡng chứng minh có thể phụ thuộc \(k\). Chẳng hạn:
-
-$$
-kn\le kn+k^2\le(k+k^2)n\qquad(n\ge1).
-$$
-
-Nếu \(k\) cũng là kích thước đầu vào, phát biểu \(\Theta(n)\) không còn đúng một cách đồng đều. Chọn \(k=n\), ta có \(T(n,n)=2n^2\).
-
-Một biểu diễn giữ đủ hai tham số là:
-
-$$
-T(n,k)=\Theta(k(n+k)).
-$$
-
-Để viết cận nhiều biến, cần nói rõ miền các tham số và yêu cầu các hằng số độc lập với tất cả biến đầu vào được phép tăng.
-
-### 9.2. Hệ số khác với số mũ
-
-Một số cố định xuất hiện trong biểu thức không có nghĩa là có thể xóa nó ở mọi vị trí:
-
-| Biểu thức | Vai trò của số cố định | Bậc tăng trưởng |
-| --- | --- | --- |
-| \(5n\) | Hệ số nhân | \(\Theta(n)\) |
-| \(n+5\) | Số hạng cộng | \(\Theta(n)\) |
-| \(n^5\) | Số mũ | \(\Theta(n^5)\) |
-| \(5^n\) | Cơ số hàm mũ | Không thể đổi tùy ý thành \(2^n\) trong cận \(\Theta\) |
-| \(\log_5 n\) | Cơ số logarit cố định lớn hơn 1 | \(\Theta(\log n)\) |
-
-Quy tắc “bỏ hằng số” chỉ là cách nói ngắn cho những phép biến đổi đã có chứng minh, không phải quyền xóa mọi số không phụ thuộc \(n\).
-
-### 9.3. Hằng số của mô hình tính toán
-
-Khi tính một phép cộng hay nhân là \(O(1)\), ta đang dùng một giả thiết về kiểu dữ liệu hoặc mô hình tính toán. Với các số nguyên có số bit tăng không giới hạn, chi phí phép toán có thể phụ thuộc độ dài biểu diễn.
-
-Do đó, trước khi coi một thao tác là hằng số, cần xác định những đối tượng mà nó xử lý có kích thước bị chặn hay có thể tăng theo đầu vào.
-
-## 10. Cộng nhiều cận có số lượng hạng phụ thuộc n
-
-Xét một họ hàm:
-
-$$
-f_i(n)=in.
-$$
-
-Với mỗi \(i\) cố định, ta có \(f_i(n)=O(n)\), nhưng hệ số chứng minh có thể là \(C_i=i\).
-
-Nếu cộng từ \(i=1\) đến \(i=n\):
-
-$$
-\sum_{i=1}^{n}f_i(n)
-=\sum_{i=1}^{n}in
-=n\frac{n(n+1)}2
-=\Theta(n^3).
-$$
-
-Không được lập luận “có \(n\) hạng, mỗi hạng \(O(n)\), nên tổng \(O(n^2)\)” trong tình huống này. Cận \(O(n)\) của từng hạng không dùng một hệ số chung độc lập với \(i\).
-
-### Khi nào cách nhân số hạng với cận mỗi hạng là hợp lệ?
-
-Nếu tồn tại cùng một \(C>0\), cùng một \(n_0\), sao cho:
-
-$$
-f_i(n)\le Cg(n)
-\qquad\text{với mọi }n\ge n_0\text{ và mọi }1\le i\le n,
-$$
+\[
+f(n)=O(g(n)),\qquad g(n)=O(h(n)),
+\]
 
 thì:
 
-$$
-\sum_{i=1}^{n}f_i(n)\le nC g(n),
-$$
+\[
+f(n)=O(h(n)).
+\]
 
-nên tổng là \(O(ng(n))\).
+Thật vậy, nếu `f(n)≤c₁g(n)` từ `n₁` và `g(n)≤c₂h(n)` từ `n₂`, thì:
 
-Yêu cầu hệ số chung là điểm quan trọng. Đây cũng là lý do khi phân tích vòng lặp lồng nhau, cần kiểm tra cận chi phí bên trong có áp dụng đồng đều cho mọi lượt của vòng ngoài hay không.
+\[
+f(n)\le c_1c_2h(n)
+\]
 
-## 11. Vì sao hằng số vẫn quan trọng trong thực tế?
+với mọi `n≥max(n₁,n₂)`. Hệ số mới là tích hai hằng số và ngưỡng mới là ngưỡng lớn hơn.
 
-Cận tiệm cận mô tả xu hướng khi kích thước tăng, còn thời gian hoặc số phép toán cụ thể vẫn phụ thuộc hệ số và số hạng phụ.
+Tương tự, quan hệ Θ có tính bắc cầu. Có thể dùng các cận trung gian đơn giản để tránh chứng minh trực tiếp một bất đẳng thức phức tạp.
 
-Giả sử hai cách giải có số phép toán theo mô hình:
+## 12. Các phép biến đổi không hợp lệ nếu thiếu điều kiện
 
-$$
-T_A(n)=100n,\qquad T_B(n)=n^2.
-$$
+| Phép biến đổi | Có bảo toàn bậc không? | Lý do |
+|---|---|---|
+| Nhân đầu ra với hằng số dương | Có | Chỉ đổi hệ số |
+| Cộng hằng số vào hàm đa thức tăng vô hạn | Có cùng bậc với hạng trội | Hằng số là hạng bậc thấp |
+| Đổi cơ số log cố định lớn hơn 1 | Có | Công thức đổi cơ số tạo hệ số cố định |
+| Thay n bằng `n+d` với d cố định | Có với các lớp hàm thông dụng nêu trong bài | Chỉ dịch điểm bắt đầu |
+| Thay n bằng `kn` trong đa thức, k dương cố định | Có | `(kn)^d=k^dn^d` |
+| Thay n bằng `kn` trong `aⁿ`, k>1 | Không nói chung | Cơ số hiệu dụng thành `a^k` |
+| Nhân đầu ra với n | Không nói chung | Hệ số không còn cố định |
+| Chọn c phụ thuộc n | Không hợp lệ | Vi phạm định nghĩa cận tiệm cận |
 
-| \(n\) | \(T_A(n)\) | \(T_B(n)\) |
-| --- | --- | --- |
-| 50 | 5000 | 2500 |
-| 100 | 10000 | 10000 |
-| 1000 | 100000 | 1000000 |
+### Phản ví dụ: nhân đầu ra với n
 
-Cách \(A\) có bậc tăng trưởng tốt hơn, nhưng ở \(n=50\), cách \(B\) dùng ít phép toán hơn theo các công thức đã cho. Điểm giao ở đây là \(n=100\).
+Ta có `f(n)=n²=Θ(n²)`. Nếu nhân đầu ra với n, ta nhận được `n³`, không còn Θ(n²). Vì n tăng không giới hạn, nó không phải một hệ số cố định có thể hấp thụ.
 
-### 11.1. Hệ số c và ngưỡng n₀ có thể đổi cho nhau
+### Phản ví dụ: bỏ hạng trội
 
-Với:
+Với `f(n)=n⁴+n³`, ta có `f(n)=Θ(n⁴)`, không phải Θ(n³). Việc giữ hạng bậc thấp hơn sẽ tạo cận không đủ lớn khi n tăng.
 
-$$
-T(n)=10n+1000,
-$$
+## 13. Hằng số trong phân tích thuật toán
 
-ta có thể chứng minh \(T=O(n)\) bằng nhiều cặp hằng số:
+Khi phân tích thời gian chạy, ta thường viết:
 
-- Chọn \(C=1010\), \(n_0=1\), vì \(1000\le1000n\) với \(n\ge1\).
-- Chọn \(C=20\), \(n_0=100\), vì \(1000\le10n\) với \(n\ge100\).
+\[
+T(n)=O(n^2)
+\]
 
-Định nghĩa chỉ yêu cầu một cặp tồn tại. Nó không đưa ra duy nhất một hệ số hoặc một ngưỡng tối ưu.
+thay vì ghi một công thức chi tiết cho từng phép toán. Hằng số c trong Big-O có thể gộp chi phí của:
 
-### 11.2. Một cận trên không đủ để so sánh tốc độ thực tế
+- Số phép toán cố định trong thân vòng lặp.
+- Chi phí gọi hàm hoặc truy cập cấu trúc dữ liệu nếu bị chặn bởi hằng số.
+- Các hệ số do số nhánh hoặc số câu lệnh cố định.
 
-Nếu chỉ biết thuật toán \(A\) có cận \(O(n^2)\), thuật toán \(B\) có cận \(O(n)\), ta chưa biết hàm thực tế của \(A\) có thực sự bậc hai hay chỉ được mô tả bằng một cận trên lỏng.
+Ngưỡng n₀ cho biết từ kích thước đầu vào nào cận đã chọn bắt đầu có hiệu lực. Đối với đầu vào nhỏ, thuật toán có thể chịu chi phí khởi tạo hoặc nhánh đặc biệt khiến công thức tiệm cận chưa phản ánh chính xác.
 
-Để so sánh xu hướng chính xác hơn, cần cận chặt hoặc thông tin chi tiết về chi phí. Để chọn cách triển khai cho một miền đầu vào hữu hạn, còn cần xem các hệ số, bộ nhớ và đặc điểm thực thi trong miền đó.
+Ví dụ, nếu:
 
-## 12. Ví dụ rút gọn tổng hợp
+\[
+T(n)=12n^2+50n+100,
+\]
 
-Xét biểu thức chi phí:
+thì `T(n)=Θ(n²)`. Hệ số 12 và các hạng còn lại ảnh hưởng thời gian thực tế; Θ chỉ nói rằng khi n tăng đủ lớn, thời gian chạy tỷ lệ với n² trong phạm vi hai hằng số dương.
 
-$$
-T(n)=5n+12+
-\frac{(3n^2+4n)(2\log_2 n+9)}{n+1},
-\qquad n\ge2.
-$$
+Nếu so sánh hai thuật toán có cùng bậc Θ, ký hiệu này không đủ để xác định thuật toán nào chạy nhanh hơn trên kích thước đầu vào thực tế. Khi đó cần xem hệ số, chi phí bộ nhớ, cách truy cập dữ liệu và kích thước đầu vào dự kiến.
 
-Ta phân tích từng phần:
+## 14. Quy trình chọn hằng số và chứng minh cận
 
-1. \(3n^2+4n=\Theta(n^2)\), vì số hạng tuyến tính bị chặn bởi một hằng số nhân \(n^2\).
-2. \(2\log_2 n+9=\Theta(\log n)\), vì \(\log_2 n\ge1\) trên miền này.
-3. \(n+1=\Theta(n)\), và mẫu dương.
+Khi cần chứng minh một hàm thuộc O, Ω hoặc Θ, hãy làm theo quy trình:
 
-Dùng quy tắc tích và thương:
+1. **Xác định miền:** n là số tự nhiên dương hay có miền bắt đầu khác? Hàm có không âm và g có dương khi n đủ lớn không?
+2. **Tìm hạng trội:** với đa thức, chọn bậc cao nhất; với tổng các chi phí không âm, xét thành phần tăng nhanh nhất.
+3. **Viết bất đẳng thức:** dùng điều kiện như `n≥1`, `n≥n₀` để chặn các hạng còn lại.
+4. **Chọn c:** chọn một hằng số dương đơn giản đủ lớn cho cận trên hoặc đủ nhỏ cho cận dưới.
+5. **Chọn n₀:** lấy ngưỡng mà từ đó tất cả bất đẳng thức trung gian đều đúng.
+6. **Kiểm tra tính cố định:** xác nhận c không phụ thuộc n và n₀ là một giá trị cố định.
+7. **Kết luận:** dùng một cận cho O hoặc Ω; dùng cả hai phía cho Θ.
+8. **Kiểm tra phép biến đổi:** nếu đã đổi cơ số, dịch hoặc co giãn đầu vào, xác nhận điều kiện của quy tắc tương ứng.
 
-$$
-\frac{(3n^2+4n)(2\log_2 n+9)}{n+1}
-=\Theta(n\log n).
-$$
+Ví dụ, để chứng minh `4n²+3n=Θ(n²)`, với `n≥1`:
 
-Phần còn lại \(5n+12=\Theta(n)\). Vì \(n=O(n\log n)\) với \(n\ge2\), quy tắc cộng cho:
+\[
+4n^2\le4n^2+3n\le7n^2.
+\]
 
-$$
-\boxed{T(n)=\Theta(n\log n)}.
-$$
+Chọn `c₁=4`, `c₂=7`, `n₀=1`. Cả hai cận đều có hệ số cố định và đúng từ ngưỡng đó.
 
-Nếu đây là mô hình thời gian thuật toán, kết luận còn dựa trên việc công thức đã đo đủ công việc cần tính và dùng nhất quán một mô hình chi phí.
+## 15. Bài tập tự kiểm tra
 
-## 13. Bài tập tự kiểm tra
+**Bài 1 – Chọn hằng số.** Chứng minh `5n²+4n+9=O(n²)` bằng cách tìm một cặp `(c,n₀)` đơn giản. Không cần tìm c nhỏ nhất.
 
-### Bài 1 — Tổng và tích
+**Bài 2 – Cận chặt.** Chứng minh `5n²+4n+9=Θ(n²)` bằng hai bất đẳng thức. Nêu rõ c₁, c₂ và n₀.
 
-Rút gọn về cận \(\Theta\), với \(n\ge2\):
+**Bài 3 – Hằng số phụ thuộc n.** Một lời giải viết `n²≤n·n` rồi kết luận `n²=O(n)`. Giải thích lỗi nằm ở đâu và chứng minh kết luận đúng hoặc sai bằng định nghĩa.
 
-$$
-A(n)=(4n^2+7n+3)(6\log_2 n+8)+100n.
-$$
+**Bài 4 – Đổi cơ số logarit.** Dùng công thức đổi cơ số để chứng minh `log₂ n=Θ(ln n)`. Hệ số nhân giữa hai hàm là bao nhiêu?
 
-### Bài 2 — Thương
+**Bài 5 – Dịch đầu vào.** Xác định bậc tăng trưởng của `(n+4)^3+2(n+4)^2`. Giải thích vì sao dịch đầu vào một hằng số không đổi bậc của đa thức.
 
-Tìm cận chặt của:
+**Bài 6 – Co giãn đầu vào.** So sánh `n^4` với `(3n)^4`, rồi so sánh `2^n` với `2^(3n)`. Cặp nào có cùng bậc Θ? Giải thích.
 
-$$
-B(n)=\frac{5n^3+2n^2+1}{n^2+4n+10}.
-$$
+**Bài 7 – Hàm sàn.** Chứng minh `⌊n/3⌋=Θ(n)` với n đủ lớn bằng hai cận tuyến tính.
 
-Nêu điều kiện giúp phép chia các cận hợp lệ.
+**Bài 8 – Hạng trội.** Tìm bậc Θ của `7n^5+2n^3 log n+100n²+9`. Giải thích vì sao các hạng còn lại không làm thay đổi kết luận.
 
-### Bài 3 — Triệt tiêu
+**Bài tập tổng hợp:** Một thuật toán có thời gian chạy:
 
-Rút gọn chính xác trước khi xác định bậc:
+\[
+T(n)=8(n+3)^2+5n\log_2(4n)+12n+30.
+\]
 
-$$
-C(n)=(7n^3+4n^2+n)-(7n^3+4n^2).
-$$
+Hãy khai triển hoặc biến đổi từng thành phần, xác định hạng trội, chứng minh `T(n)=Θ(n²)` bằng một cặp cận cụ thể và một ngưỡng n₀. Sau đó giải thích điều gì thay đổi nếu phần đầu được thay bằng `8·2^(2n)`.
 
-### Bài 4 — Hằng số chứng minh
-
-Với \(T(n)=20n+400\), hãy tìm một cặp \((C,n_0)\) chứng minh \(T=O(n)\), đồng thời nêu một cận dưới để kết luận \(\Theta(n)\).
-
-### Bài 5 — Tham số
-
-Cho \(T(n,k)=nk+k^2\). Vì sao có thể viết \(\Theta(n)\) khi \(k\ge1\) cố định, nhưng không thể dùng kết luận đó đồng đều khi \(k\) là một đầu vào tùy ý?
-
-### Bài 6 — Hàm mũ
-
-Đúng hay sai: từ \(f(n)=\Theta(n)\), luôn suy ra \(2^{f(n)}=\Theta(2^n)\)? Cho một ví dụ chứng minh câu trả lời.
-
-### Bài 7 — Tổng nhiều hạng
-
-Với \(f_i(n)=in\), tại sao từng \(f_i\) có cận \(O(n)\) khi \(i\) cố định, nhưng \(\sum_{i=1}^{n}f_i(n)\) không có cận \(O(n^2)\)?
-
-### Bài 8 — Logarit và lũy thừa
-
-Tìm cận chặt cho hai biểu thức:
-
-$$
-D(n)=\log_2(n^5+3n),
-\qquad
-E(n)=2^{\log_2(n^5+3n)}.
-$$
-
-### Gợi ý và đáp án
-
-**Bài 1.** Hai thừa số lần lượt có bậc \(n^2\) và \(\log n\); tích có bậc \(n^2\log n\). Số hạng \(100n\) bị chi phối, nên:
-
-$$
-A(n)=\Theta(n^2\log n).
-$$
-
-**Bài 2.** Tử có bậc \(n^3\), mẫu có bậc \(n^2\), mẫu dương. Vì có cận hai phía cho cả tử lẫn mẫu:
-
-$$
-B(n)=\Theta(n).
-$$
-
-**Bài 3.** Các số hạng bậc ba và bậc hai triệt tiêu hoàn toàn:
-
-$$
-C(n)=n=\Theta(n).
-$$
-
-Không thể lấy bậc của hai biểu thức ban đầu rồi giữ nguyên cho hiệu.
-
-**Bài 4.** Với \(n\ge20\), \(400\le20n\), nên:
-
-$$
-20n\le T(n)\le40n.
-$$
-
-Chọn cận trên \(C=40\), \(n_0=20\). Cận dưới có thể chọn \(c=20\), nên \(T=\Theta(n)\).
-
-**Bài 5.** Khi \(k\) cố định, các hệ số trong \(kn+k^2\) không đổi theo \(n\), và \(kn\le T(n,k)\le(k+k^2)n\). Nếu cho \(k=n\), chi phí trở thành \(2n^2\), không còn bậc tuyến tính theo \(n\). Cận hai tham số phải giữ sự phụ thuộc vào \(k\).
-
-**Bài 6.** Sai. Chọn \(f(n)=2n\). Khi đó \(f=\Theta(n)\), nhưng \(2^{f(n)}/2^n=2^n\to+\infty\).
-
-**Bài 7.** Cận của từng hạng dùng hệ số \(i\), không có một hệ số chung cho mọi \(1\le i\le n\). Tính trực tiếp:
-
-$$
-\sum_{i=1}^{n}in=n\frac{n(n+1)}2=\Theta(n^3).
-$$
-
-**Bài 8.** Vì \(n^5+3n=\Theta(n^5)\) và tăng không giới hạn:
-
-$$
-D(n)=\Theta(\log n).
-$$
-
-Với biểu thức thứ hai, dùng đẳng thức ngược của logarit và lũy thừa:
-
-$$
-E(n)=n^5+3n=\Theta(n^5).
-$$
-
-Không nên chỉ thay \(D(n)\) bằng một ký hiệu \(\Theta(\log n)\) rồi tùy ý suy ra giá trị của hàm mũ; đẳng thức chính xác cho kết luận rõ ràng hơn.
-
-## 14. Những ý chính cần nhớ
-
-- Các quy tắc biến đổi cận xuất phát từ bất đẳng thức áp dụng sau một ngưỡng chung.
-- Tổng các hàm không âm được chi phối bởi số hạng lớn nhất khi số lượng hạng cố định; tích kết hợp các cận cùng phía.
-- Cận trên của một thương cần cận trên của tử và cận dưới của mẫu. Có cận \(\Theta\) cho cả hai thì có thể chia bậc khi mẫu dương.
-- Phép trừ có thể làm triệt tiêu các số hạng trội. Hãy rút gọn hoặc đánh giá chênh lệch trước khi kết luận.
-- Hệ số nhân cố định được hấp thụ, còn số mũ và cơ số hàm mũ có thể quyết định bậc tăng trưởng.
-- Hằng số chứng minh phải độc lập với mọi biến đầu vào đang được xét. Khi số lượng hạng hoặc tham số tăng theo \(n\), cần kiểm tra cận có áp dụng đồng đều hay không.
-- Bậc tăng trưởng và chi phí cụ thể trả lời hai câu hỏi khác nhau; hệ số và ngưỡng vẫn có ý nghĩa khi lựa chọn cách triển khai.
+Các hằng số trong ký hiệu tiệm cận là công cụ để chứng minh một bất đẳng thức đúng từ một ngưỡng cố định trở đi. Có thể nới cận bằng cách chọn hệ số phù hợp và bỏ qua một đoạn đầu hữu hạn, nhưng không được để hệ số phụ thuộc vào n. Trước khi bỏ hạng, đổi cơ số hoặc thay đầu vào, hãy xác định loại hàm và kiểm tra phép biến đổi có thật sự chỉ tạo ra một hệ số cố định hay không.

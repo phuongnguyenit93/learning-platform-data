@@ -1,0 +1,1038 @@
+quiz:
+- groupID: 1
+  groupName: Abstract Class và kế thừa lớp trừu tượng
+  questions:
+  - index: 0
+    question: Với khai báo `abstract class Device`, thao tác nào đúng khi sử dụng kiểu `Device`?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-007
+      - type-foundations-001
+      - abstract-classes-002
+      - abstract-classes-003
+      - abstract-methods-002
+      - polymorphism-001
+      - testing-and-diagnostics-008
+      - reference-004
+      - reference-001
+    answers:
+    - id: A
+      answer: Có thể tạo `new Device()` nếu mọi method trong lớp có body.
+      explanation: Sai vì lớp được đánh dấu `abstract` luôn bị trình biên dịch cấm khởi tạo trực tiếp bằng `new
+        Device()`, kể cả khi lớp đó không có phương thức `abstract` nào.
+    - id: B
+      answer: Có thể khởi tạo `new Device()` khi constructor được khai báo public.
+      explanation: Sai vì constructor `public` của lớp trừu tượng chỉ phục vụ lớp con gọi qua `super(...)` hoặc
+        tạo anonymous subclass, không cho phép `new Device()` trực tiếp.
+    - id: C
+      answer: Có thể khai báo biến `Device d` nhưng không tạo `new Device()`.
+      explanation: Đúng vì `abstract class` vẫn là một kiểu tham chiếu hợp lệ để khai báo biến, tham số hoặc kiểu
+        trả về nhằm giữ instance của lớp con cụ thể, nhưng không thể khởi tạo trực tiếp bằng `new Device()`.
+    - id: D
+      answer: Có thể dùng `new Device()` sau khi lớp được nạp vào JVM.
+      explanation: Sai vì quy tắc cấm khởi tạo trực tiếp `abstract class` được kiểm tra ngay ở compile-time và cũng
+        không được JVM cho phép tạo instance trực tiếp.
+    correctAnswerId: C
+  - index: 1
+    question: Một abstract class trong Java có thể khai báo constructor để làm gì?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-007
+      - type-foundations-003
+      - abstract-classes-007
+      - abstract-classes-002
+      - abstract-methods-002
+      - object-initialization-001
+      - object-initialization-002
+      - object-initialization-004
+      - object-initialization-007
+      - reference-001
+      - reference-004
+    answers:
+    - id: A
+      answer: Constructor abstract được gọi trước khi class con tồn tại.
+      explanation: Sai vì constructor chỉ chạy khi khởi tạo một đối tượng thuộc lớp con cụ thể, trong chuỗi gọi
+        `super(...)` từ constructor của lớp con.
+    - id: B
+      answer: Constructor base chạy qua `super(...)` khi tạo object lớp con.
+      explanation: Đúng vì dù không thể `new` trực tiếp abstract class, constructor của nó được gọi thông qua `super(...)`
+        để khởi tạo các trường trạng thái và bất biến chung trước khi thân constructor lớp con chạy.
+    - id: C
+      answer: Constructor abstract biến method abstract thành default method.
+      explanation: Sai vì constructor chỉ khởi tạo trạng thái đối tượng, không thể chuyển đổi phương thức `abstract`
+        thành `default` method.
+    - id: D
+      answer: Constructor abstract cho phép tạo instance trực tiếp bằng `new`.
+      explanation: Sai vì mọi `abstract class` đều không thể khởi tạo trực tiếp bằng `new` bất kể có khai báo constructor
+        hay không.
+    correctAnswerId: B
+  - index: 2
+    question: Trong `abstract class Report`, nhận định nào đúng về phương thức có phần thân?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-007
+      - type-foundations-003
+      - abstract-classes-003
+      - abstract-classes-005
+      - abstract-methods-002
+      - reference-004
+    answers:
+    - id: A
+      answer: Lớp abstract phải để mọi instance method ở dạng abstract.
+      explanation: Sai vì abstract class có thể chứa hoàn toàn các phương thức có thân, hoặc kết hợp cả phương thức
+        cụ thể lẫn phương thức `abstract`.
+    - id: B
+      answer: Lớp abstract có cả method có body lẫn abstract method.
+      explanation: Đúng vì abstract class cho phép định nghĩa các phương thức cụ thể dùng chung (có phần thân) song
+        song với các phương thức `abstract` để lớp con tự cài đặt.
+    - id: C
+      answer: Lớp abstract chỉ được chứa static method có phần thân.
+      explanation: Sai vì abstract class hoàn toàn có thể chứa instance method có phần thân (thường dùng cho mẫu
+        Template Method).
+    - id: D
+      answer: Lớp abstract không có method cụ thể được lớp con kế thừa.
+      explanation: Sai vì các phương thức cụ thể (`public`/`protected`/package-private) của abstract class đều được
+        lớp con kế thừa bình thường.
+    correctAnswerId: B
+  - index: 3
+    question: Một lớp `Invoice` extends abstract `Document` nhưng chưa hiện thực `print()` abstract; điều gì đúng?
+    readmeRelated:
+      anchorList:
+      - overview-003
+      - overview-004
+      - overview-007
+      - type-foundations-004
+      - type-foundations-005
+      - type-foundations-007
+      - abstract-classes-009
+      - abstract-classes-003
+      - abstract-methods-002
+      - contract-implementation-001
+      - testing-and-diagnostics-006
+      - testing-and-diagnostics-008
+    answers:
+    - id: A
+      answer: Class dùng `print()` tự sinh, trả về null ở runtime.
+      explanation: Sai vì trình biên dịch Java không bao giờ tự sinh cài đặt mặc định trả về `null` cho phương thức
+        `abstract`.
+    - id: B
+      answer: Class được JVM sinh method `print()` rỗng khi load.
+      explanation: Sai vì lỗi thiếu cài đặt phương thức `abstract` sẽ bị trình biên dịch báo lỗi ngay ở compile-time
+        chứ JVM không tự sinh thân rỗng.
+    - id: C
+      answer: Class phải implement `print()` hoặc khai báo `abstract`.
+      explanation: Đúng vì một lớp cụ thể (concrete class) không được phép còn phương thức `abstract` chưa cài đặt;
+        `Invoice` buộc phải ghi đè `print()` hoặc tự đánh dấu là `abstract class Invoice`.
+    - id: D
+      answer: Class luôn cụ thể khi đã extends một abstract superclass.
+      explanation: Sai vì một lớp kế thừa lớp trừu tượng vẫn phải được khai báo `abstract` nếu nó không cài đặt
+        hết các phương thức trừu tượng kế thừa.
+    correctAnswerId: C
+  - index: 4
+    question: Khai báo method abstract nào hợp lệ trong một abstract class?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - type-foundations-006
+      - abstract-classes-010
+      - abstract-classes-006
+      - abstract-methods-004
+      - abstract-methods-005
+      - method-overriding-007
+      - testing-and-diagnostics-006
+      - reference-002
+    answers:
+    - id: A
+      answer: 'Hợp lệ: `private abstract void draw();` trong class.'
+      explanation: Sai vì phương thức `private` không thể được lớp con nhìn thấy hay ghi đè, mâu thuẫn với mục đích
+        của `abstract`.
+    - id: B
+      answer: 'Hợp lệ: `protected abstract void draw();`.'
+      explanation: Đúng vì `protected` cho phép các lớp con (kể cả ở khác package) kế thừa và ghi đè để cung cấp
+        cài đặt cho phương thức `abstract`.
+    - id: C
+      answer: 'Hợp lệ: `static abstract void draw();`.'
+      explanation: Sai vì phương thức `static` gắn với lớp và không tham gia đa hình ghi đè (override), nên không
+        thể kết hợp `static` với `abstract`.
+    - id: D
+      answer: 'Hợp lệ: `final abstract void draw();`.'
+      explanation: Sai vì `final` cấm lớp con ghi đè trong khi `abstract` bắt buộc lớp con phải ghi đè, nên hai
+        từ khóa này loại trừ nhau.
+    correctAnswerId: B
+  - index: 5
+    question: Một Java class thông thường muốn kế thừa hai abstract class độc lập thì sao?
+    readmeRelated:
+      anchorList:
+      - overview-002
+      - overview-004
+      - type-foundations-004
+      - type-foundations-005
+      - abstract-classes-001
+      - abstract-classes-008
+      - reference-001
+      - reference-004
+    answers:
+    - id: A
+      answer: Class có thể `extends A implements B` khi B là abstract class.
+      explanation: Sai vì từ khóa `implements` chỉ áp dụng cho `interface`, không thể dùng với `abstract class`.
+    - id: B
+      answer: Class có thể `implements A, B` để dùng constructor của hai lớp.
+      explanation: Sai vì `implements` không dùng cho `abstract class` và Java cũng không hỗ trợ đa kế thừa lớp.
+    - id: C
+      answer: Class có thể `extends A, B` nếu cả A và B đều abstract.
+      explanation: Sai vì cú pháp Java không cho phép liệt kê nhiều hơn một lớp sau từ khóa `extends`, bất kể lớp
+        đó có `abstract` hay không.
+    - id: D
+      answer: Class không được `extends` đồng thời hai superclass trực tiếp.
+      explanation: Đúng vì Java chỉ hỗ trợ đơn kế thừa cho class (kể cả `abstract class`) để tránh nhập nhằng trạng
+        thái và vấn đề kim cương.
+    correctAnswerId: D
+  - index: 6
+    question: Một abstract class implements `Runnable` nhưng không định nghĩa `run()` thì điều gì đúng?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - type-foundations-002
+      - type-foundations-005
+      - type-foundations-007
+      - abstract-classes-001
+      - abstract-classes-009
+      - abstract-methods-002
+      - interface-declaration-005
+      - contract-implementation-003
+    answers:
+    - id: A
+      answer: Lớp abstract có thể để lớp con cụ thể thực hiện `run()`.
+      explanation: Đúng vì `abstract class` được phép trì hoãn việc cài đặt các phương thức của `interface` mà nó
+        triển khai, chuyển nghĩa vụ hiện thực `run()` cho lớp con cụ thể.
+    - id: B
+      answer: Lớp abstract phải implement `run()` trước khi có subclass.
+      explanation: Sai vì chính tính chất `abstract` cho phép lớp giữ lại các phương thức chưa có cài đặt từ interface.
+    - id: C
+      answer: Lớp con có thể bỏ `run()` nếu đã khai báo constructor.
+      explanation: Sai vì việc có constructor không miễn trừ nghĩa vụ phải cài đặt `run()` nếu lớp con là concrete
+        class.
+    - id: D
+      answer: Lớp được cung cấp `run()` từ lớp `Thread` mặc định.
+      explanation: Sai vì `Runnable` là một interface độc lập, việc `implements Runnable` không tự động kế thừa
+        bất kỳ cài đặt nào từ `Thread`.
+    correctAnswerId: A
+- groupID: 2
+  groupName: Interface, hợp đồng kiểu và triển khai
+  questions:
+  - index: 0
+    question: Với biến kiểu `Animal` và class con `Dog`, điều gì quyết định method nào được phép gọi trực tiếp qua
+      biến?
+    readmeRelated:
+      anchorList:
+      - overview-003
+      - overview-005
+      - overview-007
+      - type-foundations-001
+      - abstract-classes-008
+      - object-initialization-008
+      - method-overriding-001
+      - method-overriding-002
+      - polymorphism-003
+    answers:
+    - id: A
+      answer: Kiểu khai báo `Animal` quyết định tập member truy cập ở compile time.
+      explanation: Đúng vì trình biên dịch kiểm tra tính hợp lệ của lời gọi phương thức dựa trên kiểu tham chiếu
+        khai báo (`Animal`); các method chỉ có ở `Dog` không thể gọi trực tiếp nếu không ép kiểu.
+    - id: B
+      answer: Kiểu thực tế `Dog` làm mọi method riêng của Dog gọi được trực tiếp.
+      explanation: Sai vì kiểu thực tế lúc chạy (`Dog`) quyết định phiên bản override nào được thực thi (dynamic
+        dispatch), nhưng không mở rộng tập method được phép gọi ở compile-time.
+    - id: C
+      answer: Tên object tại heap quyết định mọi method được trình biên dịch cho qua.
+      explanation: Sai vì trình biên dịch phân tích kiểu tĩnh tại compile-time chứ không kiểm tra object thực trên
+        heap.
+    - id: D
+      answer: Class loader quyết định method mới được thêm vào biến tại runtime.
+      explanation: Sai vì `ClassLoader` chỉ nạp bytecode lớp chứ không quyết định danh sách phương thức được phép
+        gọi trên biến tại thời điểm biên dịch.
+    correctAnswerId: A
+  - index: 1
+    question: Một class Java muốn thực hiện cả `Readable` lẫn `Closeable` là interface thì khai báo nào phù hợp?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-007
+      - type-foundations-004
+      - type-foundations-005
+      - interface-declaration-005
+      - reference-004
+      - reference-001
+    answers:
+    - id: A
+      answer: Dùng `class FileTask extends Readable, Closeable`.
+      explanation: Sai vì một `class` không dùng từ khóa `extends` để triển khai `interface` và cũng không thể `extends`
+        nhiều kiểu cùng lúc.
+    - id: B
+      answer: Dùng `interface FileTask implements Readable, Closeable`.
+      explanation: Sai vì một `interface` kế thừa `interface` khác bằng `extends`, không dùng `implements`, và đề
+        bài đang hỏi khai báo cho một `class`.
+    - id: C
+      answer: Dùng `class FileTask implements Readable extends Closeable`.
+      explanation: Sai cú pháp Java vì nếu có cả hai mệnh đề thì `extends` (dành cho superclass) phải đứng trước
+        `implements` (dành cho các interface).
+    - id: D
+      answer: Dùng `class FileTask implements Readable, Closeable`.
+      explanation: Đúng vì một `class` có thể triển khai nhiều `interface` cùng lúc bằng từ khóa `implements` và
+        phân tách các tên interface bởi dấu phẩy.
+    correctAnswerId: D
+  - index: 2
+    question: Một interface `Combined` muốn kế thừa hai interface `A` và `B`, cú pháp nào đúng?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-007
+      - type-foundations-004
+      - type-foundations-005
+      - interface-declaration-004
+      - reference-004
+    answers:
+    - id: A
+      answer: Dùng `interface Combined extends A, B`.
+      explanation: Đúng vì trong Java một `interface` được phép đa kế thừa từ nhiều `interface` cha bằng từ khóa
+        `extends`.
+    - id: B
+      answer: Dùng `class Combined extends A, B` để kế thừa.
+      explanation: Sai vì `class` không thể dùng `extends` với nhiều kiểu hoặc với `interface`.
+    - id: C
+      answer: Dùng `interface Combined implements A, B`.
+      explanation: Sai vì một `interface` không `implements` interface khác mà phải dùng `extends`.
+    - id: D
+      answer: Dùng `interface Combined extends A implements B`.
+      explanation: Sai cú pháp vì `interface` không có mệnh đề `implements`; mọi superinterface đều liệt kê sau
+        `extends`.
+    correctAnswerId: A
+  - index: 3
+    question: Trong Java, field khai báo `int LIMIT = 10;` bên trong interface có đặc tính nào?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-005
+      - overview-007
+      - type-foundations-004
+      - type-foundations-005
+      - type-foundations-006
+      - interface-declaration-006
+      - interface-members-003
+      - reference-002
+    answers:
+    - id: A
+      answer: Field là `private static` khi interface không ghi access modifier.
+      explanation: Sai vì mọi trường trong interface đều bắt buộc là `public`; viết `private` hoặc `protected` cho
+        field trong interface sẽ lỗi biên dịch.
+    - id: B
+      answer: Field là `protected final` và được sửa trong constructor lớp con.
+      explanation: Sai vì interface không có constructor, không cho phép `protected` field và các hằng số `static
+        final` của interface không thuộc từng instance lớp con.
+    - id: C
+      answer: Field được xem là `public static final` dù không viết tường minh.
+      explanation: Đúng vì đặc tả ngôn ngữ Java quy định mọi trường khai báo trong interface đều ngầm định là hằng
+        số `public static final` và phải được gán giá trị ngay lúc khai báo.
+    - id: D
+      answer: Field là biến instance có thể khác nhau giữa các object triển khai.
+      explanation: Sai vì interface không lưu trữ instance state nên không có biến instance riêng cho từng đối tượng.
+    correctAnswerId: C
+  - index: 4
+    question: Một interface khai báo `void send();` mà không có body hay modifier thì method có tính chất nào?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-007
+      - type-foundations-005
+      - type-foundations-006
+      - abstract-methods-001
+      - abstract-methods-004
+      - interface-declaration-002
+      - interface-members-002
+      - interface-members-001
+      - contract-implementation-002
+      - reference-002
+    answers:
+    - id: A
+      answer: Method được ngầm định `public default` trong interface.
+      explanation: Sai vì `default` method bắt buộc phải có từ khóa `default` tường minh và có phần thân `{ ...
+        }`.
+    - id: B
+      answer: Method được ngầm định `private static` trong interface.
+      explanation: Sai vì phương thức `private` hoặc `static` trong interface đều phải khai báo từ khóa rõ ràng
+        và có phần thân.
+    - id: C
+      answer: Method được ngầm định `public abstract` trong interface.
+      explanation: Đúng vì mọi phương thức không có thân (và không mang từ khóa `private`/`static`/`default`) trong
+        interface đều mặc định là `public abstract`.
+    - id: D
+      answer: Method được ngầm định `protected abstract` trong interface.
+      explanation: Sai vì phương thức trừu tượng trong interface luôn có mức truy cập `public`, không cho phép `protected`.
+    correctAnswerId: C
+  - index: 5
+    question: Khi class implement `interface Job { void run(); }`, method `run()` trong class phải có visibility
+      nào?
+    readmeRelated:
+      anchorList:
+      - overview-003
+      - overview-004
+      - overview-007
+      - type-foundations-004
+      - type-foundations-005
+      - type-foundations-006
+      - type-foundations-007
+      - abstract-methods-001
+      - abstract-methods-004
+      - interface-declaration-005
+      - interface-declaration-001
+      - interface-members-002
+      - contract-implementation-002
+      - method-overriding-003
+      - testing-and-diagnostics-006
+    answers:
+    - id: A
+      answer: Method `run()` được để protected vì interface thiếu modifier.
+      explanation: Sai vì dù `Job.run()` không viết từ khóa nhưng nó ngầm định là `public`, nên đặt `protected`
+        trong class sẽ thu hẹp quyền truy cập và gây lỗi biên dịch.
+    - id: B
+      answer: Method `run()` implement interface phải là `public`.
+      explanation: Đúng vì `run()` trong interface `Job` là `public abstract`, và quy tắc ghi đè trong Java không
+        cho phép giảm mức visibility nên cài đặt trong class phải là `public`.
+    - id: C
+      answer: Method `run()` được để package-private nếu class cùng package.
+      explanation: Sai vì package-private hẹp hơn `public` của method trong interface, khiến trình biên dịch báo
+        lỗi ngay cả khi cùng package.
+    - id: D
+      answer: Method `run()` được để private khi class dùng nội bộ.
+      explanation: Sai vì `private` thu hẹp quyền truy cập so với `public` của hợp đồng interface.
+    correctAnswerId: B
+  - index: 6
+    question: Lợi ích kỹ thuật của `@Override` khi hiện thực method interface là gì?
+    readmeRelated:
+      anchorList:
+      - overview-002
+      - overview-003
+      - type-foundations-003
+      - type-foundations-006
+      - type-foundations-007
+      - abstract-methods-003
+      - abstract-methods-007
+      - interface-declaration-005
+      - contract-implementation-007
+      - method-overriding-008
+      - testing-and-diagnostics-006
+    answers:
+    - id: A
+      answer: Annotation đổi method thành final ngay khi class được nạp.
+      explanation: Sai vì `@Override` là annotation kiểm tra lúc biên dịch (`RetentionPolicy.SOURCE`), không thay
+        đổi modifier `final` hay bytecode thực thi.
+    - id: B
+      answer: Annotation cho phép giảm visibility khi override method.
+      explanation: Sai vì quy tắc Java vẫn nghiêm cấm giảm mức truy cập khi ghi đè bất kể có `@Override` hay không.
+    - id: C
+      answer: Annotation cấp body mặc định khi method chưa được hiện thực.
+      explanation: Sai vì `@Override` không sinh code mà chỉ kiểm chứng chữ ký phương thức.
+    - id: D
+      answer: '`@Override` báo lỗi nếu method không thật sự override.'
+      explanation: Đúng vì `@Override` yêu cầu trình biên dịch xác minh method này thực sự ghi đè hoặc triển khai
+        một method từ lớp cha/interface, giúp phát hiện sớm lỗi gõ sai tên hoặc sai kiểu tham số.
+    correctAnswerId: D
+- groupID: 3
+  groupName: Default, Static, Private methods và xung đột
+  questions:
+  - index: 0
+    question: Từ Java 8, cú pháp nào mô tả đúng một default method trong interface?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-008
+      - type-foundations-004
+      - type-foundations-006
+      - interface-members-001
+      - interface-members-007
+      - default-methods-002
+      - api-evolution-001
+      - reference-002
+    answers:
+    - id: A
+      answer: Dùng `default void ping() { ... }` để cung cấp phần thân.
+      explanation: Đúng vì từ Java 8, từ khóa `default` kèm phần thân `{ ... }` cho phép interface cung cấp cài
+        đặt mặc định (ngầm định là `public`) mà các lớp triển khai có thể kế thừa hoặc ghi đè.
+    - id: B
+      answer: Dùng `private default void ping() { ... }` để khai báo method.
+      explanation: Sai vì `default` method trong interface luôn là `public` để lớp triển khai kế thừa, không thể
+        kết hợp với `private`.
+    - id: C
+      answer: Dùng `abstract default void ping();` để cung cấp phần thân.
+      explanation: Sai vì `default` method có phần thân còn `abstract` không có phần thân, hai từ khóa này mâu thuẫn
+        nhau.
+    - id: D
+      answer: Dùng `static default void ping() { ... }` để khai báo method.
+      explanation: Sai vì `default` gắn với instance method có thể override còn `static` gắn với kiểu interface,
+        không thể kết hợp cả hai.
+    correctAnswerId: A
+  - index: 1
+    question: Một class implements `Notifier` có `default void notifyUser()`; class có thể làm gì?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-007
+      - type-foundations-003
+      - type-foundations-006
+      - interface-members-001
+      - contract-implementation-002
+      - method-overriding-003
+      - method-overriding-007
+      - default-methods-004
+      - api-evolution-001
+      - api-evolution-006
+      - reference-002
+      - reference-003
+    answers:
+    - id: A
+      answer: Class override default method bằng method `final abstract`.
+      explanation: Sai vì một method không thể vừa `final` vừa `abstract`, và trong class thông thường từ khóa `default`
+        cũng không dùng để khai báo method.
+    - id: B
+      answer: Class có thể override default method bằng method `public` của nó.
+      explanation: Đúng vì `default` method của interface là phương thức instance `public`, nên lớp triển khai có
+        thể giữ nguyên mặc định hoặc ghi đè bằng phương thức `public` (không ghi từ khóa `default`).
+    - id: C
+      answer: Class override default method bằng method `private` cùng tên.
+      explanation: Sai vì giảm mức truy cập từ `public` xuống `private` khi ghi đè phương thức interface sẽ gây
+        lỗi biên dịch.
+    - id: D
+      answer: Class override default method bằng method `static` cùng tên.
+      explanation: Sai vì không thể ghi đè một instance method từ interface bằng một `static` method cùng chữ ký
+        trong class.
+    correctAnswerId: B
+  - index: 2
+    question: Superclass đã có method instance `public void save()`, interface có default method cùng chữ ký; phương
+      án nào thắng?
+    readmeRelated:
+      anchorList:
+      - overview-007
+      - type-foundations-004
+      - interface-members-001
+      - contract-implementation-004
+      - contract-implementation-005
+      - method-overriding-010
+      - default-methods-004
+      - multiple-inheritance-004
+      - api-evolution-001
+      - api-evolution-006
+      - reference-003
+      - reference-004
+    answers:
+    - id: A
+      answer: JVM buộc subclass override lại cả hai method vì không có ưu tiên.
+      explanation: Sai vì Java đã có quy tắc "class wins" (lớp thắng interface) nên không phát sinh xung đột bắt
+        buộc override trong trường hợp này.
+    - id: B
+      answer: Method cụ thể từ class hierarchy được ưu tiên hơn interface default.
+      explanation: Đúng vì theo quy tắc phân giải phương thức mặc định của Java, cài đặt từ superclass (hoặc chính
+        lớp đó) luôn được ưu tiên hơn `default` method từ interface.
+    - id: C
+      answer: Phương thức được gọi phụ thuộc thứ tự tên interface trong implements.
+      explanation: Sai vì thứ tự liệt kê interface sau `implements` không có ý nghĩa ưu tiên nào trong Java.
+    - id: D
+      answer: Default method interface luôn thay thế method class khi trùng tên.
+      explanation: 'Sai vì quy tắc thực tế ngược lại: phương thức trên class hierarchy thắng `default` method của
+        interface.'
+    correctAnswerId: B
+  - index: 3
+    question: Class `C implements A, B`, trong đó A và B không liên quan đều có `default void f()`; xử lý nào cần
+      thiết?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-007
+      - type-foundations-004
+      - type-foundations-005
+      - interface-members-001
+      - contract-implementation-005
+      - method-overriding-010
+      - default-methods-005
+      - default-methods-007
+      - multiple-inheritance-006
+      - multiple-inheritance-009
+      - api-evolution-001
+      - api-evolution-006
+      - testing-and-diagnostics-007
+      - practice-004
+      - reference-003
+      - reference-004
+    answers:
+    - id: A
+      answer: '`C` override `f()` để giải quyết xung đột default method.'
+      explanation: Đúng vì khi hai interface ngang hàng không có quan hệ kế thừa cùng cung cấp `default void f()`,
+        trình biên dịch báo lỗi nhập nhằng và yêu cầu `C` phải tự override `f()` (có thể gọi rõ `A.super.f()` hoặc
+        `B.super.f()` nếu cần).
+    - id: B
+      answer: '`C` nhận hai method cùng signature và chọn ngẫu nhiên khi gọi.'
+      explanation: Sai vì Java không bao giờ chọn ngẫu nhiên giữa hai bản cài đặt xung đột; mã nguồn sẽ không biên
+        dịch được.
+    - id: C
+      answer: JVM chọn default method của A vì A đứng trước B.
+      explanation: Sai vì thứ tự viết `implements A, B` không tạo ra quyền ưu tiên giữa các interface.
+    - id: D
+      answer: JVM chọn default method theo thứ tự interface được nạp.
+      explanation: Sai vì xung đột được phát hiện ngay tại thời điểm biên dịch và không phụ thuộc thứ tự nạp lớp
+        của JVM.
+    correctAnswerId: A
+  - index: 4
+    question: '`Child extends Parent` là interface và cả hai có default method `m()`; class implements Child thường
+      nhận bản nào?'
+    readmeRelated:
+      anchorList:
+      - type-foundations-004
+      - interface-members-001
+      - method-overriding-010
+      - default-methods-005
+      - multiple-inheritance-005
+      - api-evolution-001
+      - api-evolution-006
+      - reference-003
+      - reference-004
+    answers:
+    - id: A
+      answer: Default của Parent được ưu tiên vì Parent xuất hiện trước.
+      explanation: Sai vì theo quy tắc mức độ cụ thể hơn (most specific default-providing interface), giao diện
+        con `Child` ghi đè `Parent` sẽ thắng.
+    - id: B
+      answer: Class phải override m vì có hai interface cùng method.
+      explanation: Sai vì chỉ khi hai interface không có quan hệ kế thừa nhau mới xảy ra xung đột; ở đây `Child`
+        kế thừa trực tiếp `Parent` nên đã ghi đè `m()` một cách rõ ràng.
+    - id: C
+      answer: Default của Child được chọn nhờ tính đặc hiệu trong hierarchy.
+      explanation: Đúng vì khi `Child` mở rộng `Parent` và cung cấp lại `default m()`, bản của `Child` cụ thể hơn
+        nên được chọn mặc định cho các lớp triển khai `Child`.
+    - id: D
+      answer: JVM chạy cả Parent.m lẫn Child.m khi gọi một lần.
+      explanation: Sai vì mỗi lời gọi `m()` chỉ thực thi đúng một phương thức được chọn chứ không tự động nối chuỗi
+        hai bản `default`.
+    correctAnswerId: C
+  - index: 5
+    question: Interface `Utility` có `static int version()`, cách gọi hợp lệ từ bên ngoài là gì?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-007
+      - overview-008
+      - type-foundations-004
+      - type-foundations-005
+      - interface-members-001
+      - method-overriding-002
+      - method-overriding-007
+      - static-and-private-001
+      - static-and-private-002
+      - static-and-private-003
+      - api-evolution-001
+      - reference-003
+      - reference-004
+    answers:
+    - id: A
+      answer: Gọi `Utility.version()` qua tên interface đã khai báo method.
+      explanation: Đúng vì phương thức `static` trong interface gắn trực tiếp với chính kiểu interface đó và được
+        gọi qua tên `Utility.version()`.
+    - id: B
+      answer: Gọi `Utility.super.version()` trong class bất kỳ implements Utility.
+      explanation: Sai vì cú pháp `InterfaceName.super.method()` chỉ dùng để gọi `default` instance method của interface
+        từ lớp con, không dùng cho `static` method.
+    - id: C
+      answer: Gọi `Impl.version()` khi Impl implements Utility và không khai báo.
+      explanation: Sai vì phương thức `static` của interface không được lớp triển khai `Impl` kế thừa.
+    - id: D
+      answer: Gọi `new Utility().version()` vì method static có sẵn.
+      explanation: Sai vì không thể khởi tạo trực tiếp `new Utility()` cho một interface và cũng không gọi static
+        method của interface qua biến tham chiếu.
+    correctAnswerId: A
+  - index: 6
+    question: Một class `Impl implements Utility`, với Utility có static method `help()`; điều gì đúng?
+    readmeRelated:
+      anchorList:
+      - overview-007
+      - overview-008
+      - type-foundations-004
+      - type-foundations-005
+      - interface-members-001
+      - method-overriding-007
+      - method-overriding-008
+      - static-and-private-002
+      - static-and-private-003
+      - api-evolution-001
+      - reference-003
+      - reference-004
+    answers:
+    - id: A
+      answer: Static method interface không được `Impl` kế thừa.
+      explanation: Đúng vì theo thiết kế của Java 8, phương thức `static` thuộc riêng về interface khai báo nó,
+        nên lớp `Impl` không kế thừa và phải gọi qua `Utility.help()`.
+    - id: B
+      answer: '`Impl` kế thừa method và gọi qua `new Impl().help()`.'
+      explanation: Sai vì `Impl` không kế thừa `help()` từ interface `Utility`, nên `new Impl().help()` và `Impl.help()`
+        đều không biên dịch được.
+    - id: C
+      answer: '`Impl` override method bằng cách dùng annotation `@Override`.'
+      explanation: Sai vì phương thức `static` không tham gia cơ chế ghi đè (`@Override` sẽ báo lỗi biên dịch).
+    - id: D
+      answer: Method của interface biến thành instance method trong Impl.
+      explanation: Sai vì `static` method của interface không bao giờ tự chuyển thành instance method trên lớp triển
+        khai.
+    correctAnswerId: A
+  - index: 7
+    question: Từ Java 9, private method trong interface hữu ích cho tình huống nào?
+    readmeRelated:
+      anchorList:
+      - overview-003
+      - overview-004
+      - overview-008
+      - type-foundations-004
+      - type-foundations-005
+      - type-foundations-006
+      - interface-members-001
+      - interface-members-007
+      - static-and-private-004
+      - static-and-private-005
+      - static-and-private-006
+      - functional-interfaces-005
+      - api-evolution-002
+    answers:
+    - id: A
+      answer: Thay thế constructor của interface để khởi tạo instance state.
+      explanation: Sai vì interface vẫn không có constructor và cũng không lưu trữ instance field.
+    - id: B
+      answer: Được gọi trực tiếp từ instance của class implement interface.
+      explanation: Sai vì `private` method trong interface chỉ có phạm vi truy cập bên trong chính thân interface
+        đó.
+    - id: C
+      answer: Trở thành method được class triển khai override bắt buộc.
+      explanation: Sai vì phương thức `private` trong interface có phần thân cụ thể và không nhìn thấy được từ lớp
+        triển khai để override.
+    - id: D
+      answer: Chia sẻ logic nội bộ giữa các default hoặc static method.
+      explanation: Đúng vì Java 9 bổ sung `private` và `private static` method trong interface để tách nhỏ và tái
+        sử dụng mã dùng chung giữa các `default`/`static` method mà không làm lộ ra API công khai.
+    correctAnswerId: D
+  - index: 8
+    question: Nếu interface khai báo `int count = 0`, class implement có thể tăng `count++` trực tiếp hay không?
+    readmeRelated:
+      anchorList:
+      - overview-004
+      - overview-005
+      - overview-007
+      - type-foundations-004
+      - type-foundations-005
+      - type-foundations-006
+      - interface-declaration-006
+      - interface-members-003
+      - reference-002
+    answers:
+    - id: A
+      answer: Có, vì biến interface trở thành field instance của class.
+      explanation: Sai vì biến khai báo trong interface không phải là instance field mà là hằng số tĩnh thuộc interface.
+    - id: B
+      answer: Không, field trong interface là final nên không thể gán lại.
+      explanation: Đúng vì `int count = 0` trong interface ngầm định là `public static final`, nên mọi phép gán
+        lại như `count++` đều bị trình biên dịch từ chối.
+    - id: C
+      answer: Có, vì từ Java 8 interface cho phép field thay đổi trạng thái.
+      explanation: Sai vì từ Java 8 trở đi interface chỉ thêm `default`/`static`/`private` method chứ quy tắc field
+        luôn là `public static final` vẫn giữ nguyên.
+    - id: D
+      answer: Có, nếu class implement không khai báo method abstract.
+      explanation: Sai vì tính chất `final` của trường trong interface không phụ thuộc vào việc lớp triển khai có
+        phải abstract hay không.
+    correctAnswerId: B
+  - index: 9
+    question: Hai interface độc lập đều khai báo `void execute();` abstract với cùng signature; class implement
+      cả hai cần gì?
+    readmeRelated:
+      anchorList:
+      - type-foundations-004
+      - type-foundations-005
+      - interface-declaration-004
+      - contract-implementation-005
+      - multiple-inheritance-002
+      - functional-interfaces-003
+      - reference-003
+    answers:
+    - id: A
+      answer: Một method `public void execute()` có thể thỏa cả hai.
+      explanation: Đúng vì cả hai interface có cùng chữ ký abstract và kiểu trả về tương thích nên một cài đặt `public
+        void execute()` duy nhất trong class đã đáp ứng hợp đồng của cả hai.
+    - id: B
+      answer: Không thể implement hai interface có cùng chữ ký abstract.
+      explanation: Sai vì Java cho phép triển khai đồng thời nhiều interface có chung phương thức trừu tượng cùng
+        chữ ký và kiểu trả về tương thích.
+    - id: C
+      answer: Cần hai method execute riêng phân biệt theo từng interface.
+      explanation: Sai vì Java không hỗ trợ cú pháp triển khai tường minh riêng rẽ cho hai phương thức cùng chữ
+        ký trong một class.
+    - id: D
+      answer: Chỉ cần method `protected execute()` cho cả hai interface.
+      explanation: Sai vì phương thức trong interface ngầm định là `public`, nên mức `protected` sẽ bị lỗi giảm
+        visibility.
+    correctAnswerId: A
+- groupID: 4
+  groupName: Đa hình, ghi đè và lựa chọn thiết kế
+  questions:
+  - index: 0
+    question: Với `Shape shape = new Circle();` và `draw()` được override, lệnh `shape.draw()` chọn logic nào?
+    readmeRelated:
+      anchorList:
+      - overview-003
+      - overview-005
+      - overview-006
+      - type-foundations-001
+      - object-initialization-008
+      - method-overriding-001
+      - method-overriding-002
+      - polymorphism-002
+    answers:
+    - id: A
+      answer: Gọi constructor Shape để chọn implementation của draw.
+      explanation: Sai vì constructor chỉ chạy lúc tạo đối tượng `new Circle()`, không tham gia chọn phương thức
+        khi gọi `shape.draw()`.
+    - id: B
+      answer: Gọi bản `Shape.draw()` vì biến được khai báo kiểu Shape.
+      explanation: Sai vì chỉ các phương thức `static`, `private` hoặc `final` mới liên kết tĩnh theo kiểu khai
+        báo; instance method được override dùng liên kết động.
+    - id: C
+      answer: Gọi method theo tên class của file nguồn chứa lệnh gọi.
+      explanation: Sai vì vị trí file mã nguồn chứa câu lệnh gọi không ảnh hưởng đến cơ chế đa hình đối tượng.
+    - id: D
+      answer: Dispatch gọi `Circle.draw()` theo object runtime.
+      explanation: Đúng vì cơ chế dynamic dispatch của JVM nhìn vào kiểu thực tế của đối tượng tại runtime (`Circle`)
+        để gọi bản `draw()` đã ghi đè trong `Circle`.
+    correctAnswerId: D
+  - index: 1
+    question: Khi nhiều implementation không chung cây class cần hợp đồng `PaymentProcessor`, nên ưu tiên cách nào?
+    readmeRelated:
+      anchorList:
+      - overview-001
+      - overview-004
+      - type-foundations-002
+      - type-foundations-003
+      - type-foundations-004
+      - abstract-classes-003
+      - abstract-classes-004
+      - interface-declaration-001
+      - interface-declaration-006
+      - abstraction-choices-002
+      - abstraction-choices-001
+      - practice-001
+      - reference-001
+    answers:
+    - id: A
+      answer: Tạo các static method trong một enum rồi thay đa hình.
+      explanation: Sai vì dồn nhánh xử lý vào các `static` method làm mất khả năng mở rộng đa hình theo các lớp
+        độc lập mới.
+    - id: B
+      answer: Định nghĩa một lớp final để các lớp khác extends trực tiếp.
+      explanation: Sai vì lớp `final` không thể được kế thừa bởi bất kỳ lớp nào khác.
+    - id: C
+      answer: Buộc mọi class extends một base class chỉ để khai báo chữ ký.
+      explanation: Sai vì mỗi class chỉ được `extends` một lớp cha duy nhất, ép dùng base class sẽ chiếm mất quyền
+        kế thừa của các lớp không liên quan.
+    - id: D
+      answer: Tạo interface để các class độc lập cùng implement hợp đồng.
+      explanation: Đúng vì `interface` định nghĩa hợp đồng hành vi thuần túy và cho phép mọi lớp ở các nhánh kế
+        thừa khác nhau cùng triển khai linh hoạt.
+    correctAnswerId: D
+  - index: 2
+    question: Khi nhiều lớp con cần dùng trạng thái bảo vệ và constructor khởi tạo chung, lựa chọn nào thích hợp?
+    readmeRelated:
+      anchorList:
+      - overview-002
+      - overview-004
+      - overview-005
+      - type-foundations-003
+      - type-foundations-004
+      - type-foundations-005
+      - abstract-classes-004
+      - abstract-classes-007
+      - object-initialization-001
+      - object-initialization-002
+      - object-initialization-004
+      - interface-declaration-006
+      - interface-declaration-001
+      - abstraction-choices-003
+      - abstraction-choices-001
+      - practice-002
+      - reference-001
+    answers:
+    - id: A
+      answer: Dùng interface với instance field private và constructor.
+      explanation: Sai vì interface trong Java không được phép có instance field hay constructor.
+    - id: B
+      answer: Dùng interface với constructor và mutable instance field.
+      explanation: Sai vì interface chỉ hỗ trợ hằng số `public static final` và không thể khai báo constructor.
+    - id: C
+      answer: Dùng abstract class khi cần state và constructor chung.
+      explanation: Đúng vì `abstract class` cho phép khai báo instance field với mức truy cập `protected`/`private`
+        và constructor dùng chung để chuẩn hóa trạng thái khởi tạo cho mọi lớp con.
+    - id: D
+      answer: Dùng final class với constructor cùng abstract method.
+      explanation: Sai vì lớp `final` không thể kế thừa và cũng không thể chứa `abstract` method.
+    correctAnswerId: C
+  - index: 3
+    question: Khi override method `Number result()` trong subclass, return type nào hợp lệ?
+    readmeRelated:
+      anchorList:
+      - overview-003
+      - type-foundations-007
+      - abstract-classes-009
+      - abstract-classes-010
+      - abstract-methods-003
+      - contract-implementation-005
+      - contract-implementation-006
+      - method-overriding-004
+      - polymorphism-001
+      - polymorphism-002
+      - testing-and-diagnostics-007
+    answers:
+    - id: A
+      answer: Return `Object` là covariant vì Object là supertype Number.
+      explanation: Sai vì `Object` rộng hơn `Number` (supertype), vi phạm hợp đồng kiểu trả về của phương thức gốc.
+    - id: B
+      answer: Return `String` là covariant vì cùng là reference type.
+      explanation: Sai vì `String` không phải là lớp con của `Number` nên không tương thích kiểu trả về.
+    - id: C
+      answer: Return `int` là covariant vì int có thể được boxing thành Integer.
+      explanation: Sai vì covariant return type trong Java chỉ áp dụng cho kiểu tham chiếu (reference type), không
+        áp dụng cho kiểu nguyên thủy như `int` thay thế `Number`.
+    - id: D
+      answer: Return `Integer` là covariant vì Integer là subtype của Number.
+      explanation: Đúng vì `Integer` kế thừa `Number`, nên lớp con được phép thu hẹp kiểu trả về sang kiểu con cụ
+        thể hơn (covariant return type).
+    correctAnswerId: D
+  - index: 4
+    question: Superclass khai báo `void load() throws IOException`; subclass override có thể làm gì với checked
+      exception?
+    readmeRelated:
+      anchorList:
+      - overview-003
+      - type-foundations-007
+      - abstract-classes-009
+      - abstract-methods-003
+      - contract-implementation-005
+      - method-overriding-005
+    answers:
+    - id: A
+      answer: Dùng `throws SQLException` vì đều là checked exception trong Java.
+      explanation: Sai vì `SQLException` không phải lớp con của `IOException`, nên khai báo nó khi override sẽ phá
+        vỡ cam kết xử lý ngoại lệ của kiểu cha.
+    - id: B
+      answer: '`throws FileNotFoundException` hợp lệ vì là subtype IOException.'
+      explanation: Đúng vì lớp con ghi đè được phép ném tập con hẹp hơn (`FileNotFoundException` kế thừa `IOException`)
+        hoặc thậm chí không ném checked exception nào.
+    - id: C
+      answer: '`throws Throwable` hợp lệ vì bao phủ IOException.'
+      explanation: Sai vì `Throwable` rộng hơn `IOException`, khiến caller giữ tham chiếu lớp cha không lường trước
+        được ngoại lệ mới.
+    - id: D
+      answer: '`throws Exception` hợp lệ vì rộng hơn IOException.'
+      explanation: Sai vì ghi đè không được mở rộng checked exception sang kiểu tổng quát hơn như `Exception`.
+    correctAnswerId: B
+  - index: 5
+    question: Superclass có `public final void lock()`; subclass muốn đổi hành vi `lock()` thì sao?
+    readmeRelated:
+      anchorList:
+      - overview-002
+      - overview-004
+      - overview-006
+      - type-foundations-001
+      - type-foundations-003
+      - type-foundations-005
+      - type-foundations-006
+      - abstract-classes-006
+      - abstract-classes-010
+      - abstract-methods-005
+      - abstract-methods-008
+      - method-overriding-007
+      - method-overriding-008
+    answers:
+    - id: A
+      answer: Abstract subclass vẫn có thể override final method.
+      explanation: Sai vì quy tắc cấm ghi đè phương thức `final` áp dụng cho mọi lớp con, kể cả lớp con là `abstract`.
+    - id: B
+      answer: Thêm `@Override` cho phép override final method.
+      explanation: Sai vì `@Override` chỉ kiểm chứng quy tắc ghi đè và càng khiến trình biên dịch báo lỗi rõ hơn
+        khi cố ghi đè phương thức `final`.
+    - id: C
+      answer: '`final` ngăn subclass override method `lock()`.'
+      explanation: Đúng vì từ khóa `final` trên phương thức khóa chặt cài đặt ở lớp cha, đảm bảo không lớp con nào
+        có thể thay đổi hành vi của `lock()`.
+    - id: D
+      answer: Đánh dấu synchronized cho phép override final method.
+      explanation: Sai vì `synchronized` chỉ điều phối đồng bộ luồng, không thể vượt qua ràng buộc `final`.
+    correctAnswerId: C
+  - index: 6
+    question: Interface có một abstract method `convert()` cùng vài default/static method; điều gì đúng về lambda?
+    readmeRelated:
+      anchorList:
+      - overview-007
+      - overview-008
+      - interface-declaration-002
+      - interface-members-001
+      - interface-members-002
+      - functional-interfaces-001
+      - functional-interfaces-002
+      - functional-interfaces-005
+      - functional-interfaces-006
+      - api-evolution-001
+    answers:
+    - id: A
+      answer: Lambda biến interface thành abstract class ở compile time.
+      explanation: Sai vì biểu thức lambda chỉ hợp lệ với functional interface (và tại runtime được liên kết qua
+        `invokedynamic`), không chuyển interface thành abstract class.
+    - id: B
+      answer: Default/static method được tính nên interface không còn functional.
+      explanation: Sai vì phương thức `default`, `static` và các phương thức public kế thừa từ `Object` không tính
+        vào số lượng abstract method của SAM.
+    - id: C
+      answer: Chỉ interface có đúng một method tổng cộng mới nhận được lambda.
+      explanation: Sai vì điều kiện của functional interface là có đúng một phương thức trừu tượng (Single Abstract
+        Method), vẫn có thể kèm nhiều `default`/`static`/`private` method.
+    - id: D
+      answer: Interface vẫn là functional interface và có thể làm đích lambda.
+      explanation: Đúng vì interface chỉ có duy nhất một phương thức trừu tượng `convert()` vẫn thỏa mãn định nghĩa
+        functional interface và dùng được với lambda hoặc method reference.
+    correctAnswerId: D
+  - index: 7
+    question: Tại sao gọi method có thể override từ constructor abstract class cần thận trọng?
+    readmeRelated:
+      anchorList:
+      - type-foundations-003
+      - abstract-classes-007
+      - abstract-classes-004
+      - abstract-methods-002
+      - object-initialization-001
+      - object-initialization-003
+      - object-initialization-005
+      - contract-implementation-003
+      - polymorphism-002
+      - design-patterns-002
+    answers:
+    - id: A
+      answer: Method luôn gọi bản superclass trước khi tạo object lớp con.
+      explanation: Sai vì lời gọi dynamic dispatch bên trong constructor vẫn gọi bản ghi đè ở lớp con chứ không
+        gọi bản lớp cha.
+    - id: B
+      answer: Field subclass được khởi tạo trước khi gọi super constructor.
+      explanation: Sai vì thứ tự khởi tạo của Java luôn chạy constructor lớp cha (`super(...)`) hoàn tất trước rồi
+        mới chạy bộ khởi tạo trường và thân constructor lớp con.
+    - id: C
+      answer: Override có thể chạy trước khi field subclass khởi tạo.
+      explanation: Đúng vì khi constructor của abstract class gọi phương thức có thể ghi đè, Java điều phối tới
+        bản của lớp con vào lúc các trường của lớp con vẫn đang mang giá trị mặc định (`0`/`false`/`null`), dễ gây
+        `NullPointerException` hoặc sai bất biến.
+    - id: D
+      answer: JVM bỏ qua override cho tới khi constructor kết thúc.
+      explanation: Sai vì JVM thực hiện gọi ngay phương thức override theo kiểu thực tế của đối tượng ngay cả khi
+        constructor lớp cha chưa chạy xong.
+    correctAnswerId: C

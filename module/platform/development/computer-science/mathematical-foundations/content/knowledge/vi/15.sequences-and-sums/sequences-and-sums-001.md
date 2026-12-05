@@ -1,638 +1,866 @@
 # Dãy hữu hạn, dãy vô hạn và chỉ số
 
-Một dãy mô tả các phần tử theo vị trí. Thứ tự và số lần xuất hiện đều có ý nghĩa: dãy \((2,5,2)\) khác \((2,2,5)\), dù chúng chứa cùng những giá trị. Cách nhìn theo chỉ số giúp viết chính xác các số hạng, phần đầu của dãy, đoạn dữ liệu và phạm vi vòng lặp.
+Một **dãy** là một danh sách các phần tử được sắp theo thứ tự, trong đó mỗi phần tử được gắn với một chỉ số. Dãy có thể kết thúc sau một số hữu hạn phần tử hoặc tiếp tục vô hạn. Chỉ số cho biết vị trí của phần tử trong dãy và là công cụ để mô tả, truy cập, so sánh, sinh và tính toán trên các phần tử.
 
-Trong khoa học máy tính, mảng, danh sách và dòng dữ liệu đều có thể được mô hình hóa bằng dãy. Bài học xây dựng định nghĩa toán học của dãy hữu hạn và vô hạn, sau đó dùng nó để giải thích đổi chỉ số và các lỗi lệch một thường gặp.
+Trong toán học rời rạc, dãy thường được xem như một hàm từ tập chỉ số vào tập giá trị. Cách nhìn này làm rõ sự khác nhau giữa dãy và tập hợp: dãy có thứ tự và có thể lặp giá trị, còn tập hợp không ghi nhận thứ tự hay số lần xuất hiện của một phần tử.
 
-## 1. Dãy là một hàm từ tập chỉ số
+Trong khoa học máy tính, dãy xuất hiện dưới dạng mảng, danh sách, chuỗi ký tự, luồng dữ liệu, kết quả lặp của thuật toán và các trạng thái được đánh số theo thời gian. Hiểu đúng miền chỉ số giúp tránh lỗi lệch một vị trí, truy cập ngoài phạm vi và nhầm lẫn giữa số lượng phần tử với chỉ số cuối cùng.
 
-Cho tập giá trị \(A\) và một tập chỉ số \(I\). Một dãy gán cho mỗi chỉ số \(i\in I\) đúng một phần tử của \(A\):
+Bài học thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Sau bài học, người học có thể:
 
-\[
-a:I\longrightarrow A.
-\]
+- Định nghĩa dãy như một hàm trên tập chỉ số.
+- Phân biệt dãy hữu hạn, dãy vô hạn và dãy rỗng.
+- Đọc và sử dụng ký hiệu \(a_i\), chỉ số đầu, chỉ số cuối và độ dài dãy.
+- Chuyển đổi chính xác giữa cách đánh chỉ số bắt đầu từ 0 và bắt đầu từ 1.
+- Phân biệt dãy với tập hợp, tập giá trị và dãy con.
+- Mô tả dãy bằng công thức tường minh hoặc công thức truy hồi.
+- Sử dụng ký hiệu tổng cho dãy hữu hạn và tổng riêng phần của dãy vô hạn.
+- Áp dụng chỉ số đúng trong mảng, vòng lặp và thuật toán.
 
-Ta viết:
+## 1. Dãy là một hàm có chỉ số
 
-\[
-a_i=a(i)
-\]
-
-và gọi \(a_i\) là **số hạng tại chỉ số \(i\)**.
-
-Hai thành phần phải được phân biệt:
-
-- \(i\) là chỉ số, dùng để chỉ vị trí.
-- \(a_i\) là giá trị nằm ở vị trí đó.
-
-Ví dụ với dãy \((7,4,7)\), nếu bắt đầu chỉ số từ 0:
+Cho \(A\) là một tập hợp các giá trị. Một dãy trên \(A\) là một hàm từ tập chỉ số \(I\) vào \(A\):
 
 \[
-a_0=7,\qquad a_1=4,\qquad a_2=7.
+a:I\to A.
 \]
 
-Các chỉ số 0 và 2 khác nhau nhưng có cùng giá trị. Dãy không bị yêu cầu là hàm đơn ánh.
+Với mỗi chỉ số \(i\in I\), giá trị \(a(i)\) thường được viết gọn là:
 
-Trong bài, quy ước mặc định là chỉ số bắt đầu từ 0. Khi một ví dụ dùng chỉ số bắt đầu từ 1, điều đó sẽ được nêu rõ.
+\[
+a_i.
+\]
 
-## 2. Dãy hữu hạn và độ dài
+Ta gọi \(a_i\) là **số hạng** hoặc **phần tử thứ \(i\)** của dãy.
 
-Với số nguyên \(n\ge0\), đặt:
+Ví dụ, xét công thức:
+
+\[
+a_n=2n+1,\qquad n\in\mathbb{N}_0,
+\]
+
+trong đó \(\mathbb{N}_0=\{0,1,2,\ldots\}\). Khi đó:
+
+\[
+a_0=1,\quad a_1=3,\quad a_2=5,\quad a_3=7,\ldots
+\]
+
+Dãy có thể được viết:
+
+\[
+(a_n)_{n\geq0}=(1,3,5,7,9,\ldots).
+\]
+
+Ký hiệu \((a_n)\) nhấn mạnh đây là cả dãy; ký hiệu \(a_n\) chỉ một số hạng tại chỉ số \(n\).
+
+### 1.1. Thứ tự là một phần của dãy
+
+Dãy ghi nhận cả giá trị lẫn vị trí của chúng. Chẳng hạn:
+
+\[
+(2,5,2)\ne(2,2,5).
+\]
+
+Hai dãy này có cùng tập giá trị \(\{2,5\}\), nhưng khác nhau vì giá trị ở từng vị trí không giống nhau.
+
+Một giá trị có thể xuất hiện nhiều lần:
+
+\[
+(4,4,4,4)
+\]
+
+là dãy có bốn số hạng, dù chỉ có một giá trị phân biệt.
+
+Vì thế, không được bỏ các phần tử lặp hoặc sắp xếp lại dãy nếu bài toán yêu cầu giữ nguyên thứ tự.
+
+### 1.2. Dãy không nhất thiết gồm số
+
+Tập giá trị \(A\) có thể chứa nhiều loại đối tượng:
+
+- Số nguyên: \(0,1,2,3,\ldots\).
+- Ký tự: \(c,a,t\).
+- Trạng thái: idle, running, done.
+- Cặp tọa độ: \((x_i,y_i)\).
+- Các nút hoặc định danh trong một cấu trúc dữ liệu.
+
+Ví dụ, dãy ký tự:
+
+\[
+(c_0,c_1,c_2,c_3)=(C,O,S,3)
+\]
+
+cũng là một dãy hữu hạn. Chỉ số vẫn cho biết vị trí của từng ký tự.
+
+## 2. Dãy hữu hạn
+
+Một **dãy hữu hạn** có số lượng số hạng hữu hạn. Nếu dãy có \(n\) số hạng và đánh chỉ số từ 0, tập chỉ số là:
 
 \[
 I_n=\{0,1,\ldots,n-1\}.
 \]
 
-Khi \(n=0\), hiểu \(I_0=\varnothing\).
-
-Một **dãy hữu hạn độ dài \(n\)** trong \(A\) là một hàm:
-
-\[
-a:I_n\to A.
-\]
-
-Ký hiệu liệt kê:
+Dãy được viết:
 
 \[
 (a_0,a_1,\ldots,a_{n-1}).
 \]
 
-Với \(n>0\):
+Số \(n\) là **độ dài** của dãy, ký hiệu \(|a|=n\) hoặc \(\operatorname{len}(a)=n\).
 
-- Chỉ số đầu là 0.
-- Chỉ số cuối là \(n-1\).
-- Có đúng \(n\) số hạng.
-
-Ví dụ \((3,8,-1,8)\) có độ dài 4, không phải độ dài 3 chỉ vì chỉ số cuối bằng 3.
-
-| Vị trí theo cách đếm thông thường | Chỉ số bắt đầu từ 0 | Số hạng |
-|---|---:|---|
-| Thứ nhất | 0 | \(a_0\) |
-| Thứ hai | 1 | \(a_1\) |
-| Thứ ba | 2 | \(a_2\) |
-| Thứ \(n\) | \(n-1\) | \(a_{n-1}\) |
-
-Cụm “số hạng thứ \(k\)” có thể gây nhầm nếu không biết quy ước. Trong công thức, dùng “số hạng tại chỉ số \(k\)” và ký hiệu \(a_k\) thường rõ ràng hơn.
-
-### Dãy rỗng
-
-Dãy độ dài 0 không có số hạng nào. Nó là hàm có miền xác định rỗng và được viết \(()\), hoặc bằng ký hiệu dãy rỗng tùy tài liệu.
-
-Dãy rỗng không có chỉ số đầu hoặc cuối hợp lệ. Không diễn giải \(n-1=-1\) thành một vị trí chứa phần tử khi \(n=0\).
-
-Dãy rỗng khác dãy một phần tử chứa 0:
+Ví dụ:
 
 \[
-()\ne(0).
+a=(7,4,9,4,2)
 \]
 
-Độ dài của chúng lần lượt là 0 và 1.
+có độ dài 5. Theo cách đánh chỉ số từ 0:
+
+| Chỉ số \(i\) | 0 | 1 | 2 | 3 | 4 |
+|---|---:|---:|---:|---:|---:|
+| Số hạng \(a_i\) | 7 | 4 | 9 | 4 | 2 |
+
+Chỉ số cuối là 4, nhưng độ dài là 5. Hai đại lượng này khác nhau một đơn vị.
+
+### 2.1. Dãy hữu hạn đánh chỉ số từ 1
+
+Trong nhiều tài liệu toán học, dãy hữu hạn gồm \(n\) số hạng được đánh chỉ số từ 1:
+
+\[
+(a_1,a_2,\ldots,a_n).
+\]
+
+Tập chỉ số khi đó là:
+
+\[
+\{1,2,\ldots,n\}.
+\]
+
+Ví dụ, cùng dãy ở trên có thể được viết với:
+
+\[
+b_1=7,\ b_2=4,\ b_3=9,\ b_4=4,\ b_5=2.
+\]
+
+Giá trị dãy không đổi; chỉ quy ước tên chỉ số thay đổi. Khi làm bài, cần đọc rõ dãy bắt đầu từ chỉ số nào.
+
+### 2.2. Dãy rỗng
+
+Dãy hữu hạn có thể có độ dài 0. Dãy này gọi là **dãy rỗng**, thường ký hiệu \(()\) hoặc \(\varepsilon\) tùy ngữ cảnh.
+
+Tập chỉ số của dãy rỗng là tập rỗng:
+
+\[
+I_0=\varnothing.
+\]
+
+Dãy rỗng không có số hạng đầu hay số hạng cuối. Độ dài của nó bằng 0:
+
+\[
+\operatorname{len}(())=0.
+\]
+
+Trong lập trình, mảng hoặc danh sách rỗng là cấu trúc hợp lệ. Cần kiểm tra độ dài trước khi truy cập phần tử đầu tiên hoặc phần tử cuối cùng.
+
+### 2.3. Chỉ số hợp lệ và truy cập ngoài phạm vi
+
+Với dãy có \(n>0\) số hạng, đánh chỉ số từ 0, chỉ số hợp lệ là:
+
+\[
+0\leq i<n.
+\]
+
+Chỉ số \(n\) không hợp lệ vì phần tử cuối có chỉ số \(n-1\).
+
+Nếu đánh chỉ số từ 1, điều kiện hợp lệ là:
+
+\[
+1\leq i\leq n.
+\]
+
+Bảng sau minh họa cùng một dãy năm phần tử:
+
+| Ý nghĩa | Đánh chỉ số từ 0 | Đánh chỉ số từ 1 |
+|---|---:|---:|
+| Số hạng đầu | \(a_0\) | \(a_1\) |
+| Số hạng thứ hai | \(a_1\) | \(a_2\) |
+| Số hạng cuối | \(a_4\) | \(a_5\) |
+| Độ dài | 5 | 5 |
+| Điều kiện chỉ số hợp lệ | \(0\leq i<5\) | \(1\leq i\leq5\) |
+
+Độ dài không phụ thuộc quy ước đánh chỉ số.
 
 ## 3. Dãy vô hạn
 
-Đặt:
+Một **dãy vô hạn** có một số hạng cho mỗi chỉ số trong một tập chỉ số vô hạn, thường là:
 
 \[
-\mathbb N_0=\{0,1,2,\ldots\}.
-\]
-
-Một **dãy vô hạn** trong \(A\), theo quy ước của bài, là một hàm:
-
-\[
-a:\mathbb N_0\to A.
-\]
-
-Ký hiệu:
-
-\[
-(a_i)_{i\ge0}
-\quad\text{hoặc}\quad
-(a_0,a_1,a_2,\ldots).
-\]
-
-Ví dụ:
-
-\[
-a_i=2i+1
-\quad\Longrightarrow\quad
-(1,3,5,7,\ldots),
-\]
-
-\[
-b_i=(-1)^i
-\quad\Longrightarrow\quad
-(1,-1,1,-1,\ldots),
-\]
-
-\[
-c_i=0
-\quad\Longrightarrow\quad
-(0,0,0,0,\ldots).
-\]
-
-Dãy vô hạn có vô hạn vị trí, không bắt buộc có vô hạn giá trị phân biệt. Dãy hằng 0 vẫn vô hạn vì nó có một số hạng tại mọi chỉ số tự nhiên.
-
-Nó cũng không nhất thiết có giá trị lớn dần hoặc không bị chặn. Dãy \((-1)^i\) chỉ nhận hai giá trị.
-
-### Không có số hạng cuối
-
-Với mỗi chỉ số \(i\), vẫn có chỉ số \(i+1\). Vì vậy dãy vô hạn không có vị trí cuối cùng. Ký hiệu \(a_\infty\) không phải một số hạng được định nghĩa bởi miền \(\mathbb N_0\).
-
-Muốn bàn về giới hạn của dãy cần một khái niệm riêng; không thể xem “vô hạn” như một chỉ số cuối để thay vào công thức.
-
-## 4. So sánh dãy hữu hạn và dãy vô hạn
-
-| Đặc điểm | Dãy hữu hạn độ dài \(n\) | Dãy vô hạn bắt đầu từ 0 |
-|---|---|---|
-| Tập chỉ số | \(\{0,\ldots,n-1\}\) | \(\mathbb N_0\) |
-| Số vị trí | Hữu hạn | Vô hạn đếm được |
-| Có số hạng cuối? | Có nếu \(n>0\) | Không |
-| Có thể liệt kê toàn bộ trong hữu hạn bước? | Có, theo độ dài | Không |
-| Có thể mô tả bằng công thức? | Có thể | Có thể |
-| Có thể chứa giá trị lặp? | Có | Có |
-
-Độ dài là thuộc tính của miền chỉ số, không được xác định bằng số giá trị khác nhau.
-
-Chẳng hạn \((5,5,5,5)\) có độ dài 4 dù tập các giá trị chỉ là \(\{5\}\). Một dãy vô hạn toàn số 5 cũng có đúng một giá trị phân biệt nhưng vô hạn số hạng.
-
-## 5. Dãy khác tập hợp
-
-Tập hợp ghi nhận việc một phần tử có thuộc hay không. Nó không ghi thứ tự và không ghi số lần xuất hiện.
-
-Ba dãy:
-
-\[
-(1,2,1),\qquad(1,1,2),\qquad(1,2)
-\]
-
-khác nhau, nhưng đều có tập các giá trị là \(\{1,2\}\).
-
-Đối với dãy hữu hạn, hai dãy bằng nhau khi:
-
-1. Có cùng độ dài.
-2. Có cùng giá trị ở mọi chỉ số tương ứng.
-
-Nếu \(a,b:I_n\to A\), điều kiện là:
-
-\[
-\boxed{a=b\iff\forall i\in I_n,\ a_i=b_i}.
-\]
-
-Không cần các giá trị ở những chỉ số khác nhau phải khác nhau. Hai vị trí bằng giá trị vẫn là hai vị trí của dãy.
-
-Khi mô hình hóa sự kiện theo thời gian hoặc nội dung một mảng, thay dãy bằng tập hợp có thể làm mất thông tin cần thiết về thứ tự và bản sao lặp.
-
-## 6. Cách mô tả một dãy
-
-### 6.1. Liệt kê đầy đủ
-
-Đối với dãy hữu hạn, liệt kê mọi giá trị xác định toàn bộ dãy:
-
-\[
-(4,1,4,7,2).
-\]
-
-Cần công bố quy ước chỉ số để liên hệ danh sách này với các ký hiệu \(a_i\).
-
-### 6.2. Công thức theo chỉ số
-
-Ví dụ:
-
-\[
-a_i=3i+2,\qquad i\ge0.
-\]
-
-Một số số hạng đầu:
-
-\[
-a_0=2,\ a_1=5,\ a_2=8,\ a_3=11.
-\]
-
-Cùng công thức nhưng đổi miền chỉ số sẽ cho một đối tượng khác. Nếu chỉ lấy \(0\le i<4\), ta có dãy hữu hạn \((2,5,8,11)\); nếu lấy mọi \(i\ge0\), ta có dãy vô hạn.
-
-### 6.3. Quy tắc truy hồi và điều kiện đầu
-
-Ví dụ:
-
-\[
-a_0=2,\qquad a_{i+1}=a_i+3\quad(i\ge0).
-\]
-
-Điều kiện đầu và quy tắc tạo số hạng tiếp theo xác định dãy \((2,5,8,11,\ldots)\).
-
-Nếu chỉ viết \(a_{i+1}=a_i+3\) mà không nêu số hạng đầu, chưa xác định một dãy duy nhất. Mọi lựa chọn \(a_0=c\) đều tạo một dãy dạng \(a_i=c+3i\).
-
-### 6.4. Hai cách mô tả có thể cho cùng một dãy
-
-Chứng minh quy tắc truy hồi ở trên tương đương với \(a_i=3i+2\) bằng quy nạp:
-
-- Tại \(i=0\), \(a_0=2=3\cdot0+2\).
-- Giả sử \(a_i=3i+2\). Khi đó:
-
-\[
-a_{i+1}=a_i+3=3i+5=3(i+1)+2.
-\]
-
-Vì vậy công thức đúng với mọi chỉ số. Đây là một chứng minh bình đẳng của hai dãy vô hạn, thay vì chỉ so sánh vài số hạng đầu.
-
-## 7. Dấu ba chấm không tự xác định một quy luật
-
-Một phần đầu hữu hạn thường gợi ý quy luật nhưng không xác định duy nhất dãy vô hạn.
-
-Ví dụ ba giá trị đầu:
-
-\[
-1,2,4
-\]
-
-phù hợp với:
-
-\[
-a_i=2^i,
-\]
-
-nhưng cũng phù hợp với:
-
-\[
-b_i=\frac{i^2+i+2}{2}.
-\]
-
-Tại \(i=0,1,2\), hai dãy giống nhau. Tại \(i=3\):
-
-\[
-a_3=8,\qquad b_3=7.
-\]
-
-Vì vậy, để định nghĩa một dãy trong một bài toán hoặc hợp đồng thuật toán, cần công thức, truy hồi đủ điều kiện đầu, hoặc một quy tắc xác định rõ cho mọi chỉ số.
-
-Dấu “...” chỉ hữu ích khi quy luật đã được nêu hoặc đã được xác định không mơ hồ từ ngữ cảnh.
-
-## 8. Điều kiện miền xác định của công thức
-
-Công thức phải có giá trị tại mọi chỉ số thuộc miền.
-
-Ví dụ:
-
-\[
-a_i=\frac1i,\qquad i\in\mathbb N_0
-\]
-
-không xác định một dãy số thực trên toàn \(\mathbb N_0\), vì \(i=0\) làm mẫu bằng 0.
-
-Có thể sửa theo hai cách khác nhau:
-
-\[
-a_i=\frac1i,\qquad i\ge1,
+\mathbb{N}_0=\{0,1,2,\ldots\}
 \]
 
 hoặc:
 
 \[
-b_i=\frac1{i+1},\qquad i\ge0.
+\mathbb{N}=\{1,2,3,\ldots\}.
 \]
 
-Hai mô tả tạo cùng danh sách giá trị \((1,1/2,1/3,\ldots)\) sau khi liên hệ chỉ số đúng, nhưng miền và công thức không giống nhau.
-
-Tương tự, các công thức có căn, logarit hoặc phép chia khác đều cần kiểm tra miền. Chỉ số hợp lệ và công thức có nghĩa là hai yêu cầu phải đồng thời được thỏa mãn.
-
-## 9. Bắt đầu từ 0 hay từ 1 và cách đổi chỉ số
-
-Hai quy ước thường dùng cho dãy độ dài \(n\):
+Ví dụ:
 
 \[
-(a_0,a_1,\ldots,a_{n-1})
+a_n=n^2,\qquad n\in\mathbb{N}_0
+\]
+
+tạo thành dãy:
+
+\[
+0,1,4,9,16,25,\ldots
+\]
+
+Dãy này không có số hạng cuối. Với mỗi chỉ số \(n\), luôn tồn tại chỉ số lớn hơn \(n\), chẳng hạn \(n+1\).
+
+### 3.1. Dãy bắt đầu từ chỉ số khác 0 hoặc 1
+
+Không phải dãy nào cũng bắt đầu từ 0 hoặc 1. Một dãy có thể được xác định từ một chỉ số \(n_0\):
+
+\[
+(a_n)_{n\geq n_0}.
+\]
+
+Ví dụ:
+
+\[
+a_n=\frac{1}{n},\qquad n\geq1.
+\]
+
+Dãy là:
+
+\[
+1,\frac12,\frac13,\frac14,\ldots
+\]
+
+Một dãy trạng thái theo thời gian có thể bắt đầu tại thời điểm \(t=5\), khi đó các chỉ số là \(5,6,7,\ldots\). Khi viết định nghĩa, phải nêu rõ miền chỉ số thay vì ngầm hiểu luôn bắt đầu từ 0.
+
+### 3.2. Mỗi dãy vô hạn có vô số số hạng, nhưng một số hạng vẫn hữu hạn
+
+Dãy vô hạn không có nghĩa mỗi phần tử mang giá trị vô hạn. Chẳng hạn:
+
+\[
+a_n=\frac{1}{n+1},\qquad n\geq0
+\]
+
+có vô hạn số hạng, nhưng từng số hạng đều là một số thực hữu hạn.
+
+Cần phân biệt:
+
+- **Số lượng số hạng:** vô hạn.
+- **Giá trị của một số hạng cụ thể:** được xác định bởi công thức tại chỉ số đó.
+- **Tập giá trị:** có thể hữu hạn hoặc vô hạn, tùy dãy.
+
+Ví dụ, dãy vô hạn:
+
+\[
+(1,1,1,1,\ldots)
+\]
+
+chỉ có một giá trị phân biệt là 1.
+
+### 3.3. Dãy hữu hạn là một đoạn đầu của dãy vô hạn
+
+Với dãy vô hạn \((a_n)_{n\geq0}\), ta có thể lấy \(n\) số hạng đầu để tạo thành dãy hữu hạn:
+
+\[
+(a_0,a_1,\ldots,a_{n-1}).
+\]
+
+Dãy hữu hạn này được gọi là **đoạn đầu độ dài \(n\)** hay tiền tố độ dài \(n\) của dãy vô hạn.
+
+Ví dụ, với \(a_n=2^n\), năm số hạng đầu là:
+
+\[
+(1,2,4,8,16).
+\]
+
+Mỗi đoạn đầu là hữu hạn, dù dãy ban đầu vô hạn.
+
+## 4. Hai quy ước đánh chỉ số thường gặp
+
+Trong toán học và lập trình, hai quy ước phổ biến nhất là bắt đầu từ 1 và bắt đầu từ 0.
+
+### 4.1. Chỉ số bắt đầu từ 1
+
+Cách viết:
+
+\[
+a_1,a_2,\ldots,a_n.
+\]
+
+Thường gặp trong sách giáo khoa, ký hiệu dãy toán học và một số công thức tổng.
+
+Ví dụ, cấp số cộng có số hạng tổng quát:
+
+\[
+a_n=a_1+(n-1)d,\qquad n\geq1.
+\]
+
+Ở đây \(a_1\) là số hạng đầu và \(d\) là công sai.
+
+### 4.2. Chỉ số bắt đầu từ 0
+
+Cách viết:
+
+\[
+a_0,a_1,\ldots,a_{n-1}.
+\]
+
+Thường gặp trong lập trình, mảng và các định nghĩa truy hồi.
+
+Ví dụ, dãy lũy thừa của 2:
+
+\[
+a_n=2^n,\qquad n\geq0
+\]
+
+bắt đầu bằng \(a_0=1\).
+
+### 4.3. Chuyển đổi giữa hai quy ước
+
+Giả sử cùng một dãy được viết theo chỉ số từ 1 là \(a_1,a_2,\ldots\), và theo chỉ số từ 0 là \(b_0,b_1,\ldots\). Khi đó:
+
+\[
+\boxed{b_k=a_{k+1}\quad(k\geq0).}
+\]
+
+Ngược lại:
+
+\[
+\boxed{a_n=b_{n-1}\quad(n\geq1).}
+\]
+
+Ví dụ, nếu:
+
+\[
+a_n=3n+2,\qquad n\geq1,
+\]
+
+thì dãy bắt đầu:
+
+\[
+5,8,11,14,\ldots
+\]
+
+Theo chỉ số bắt đầu từ 0, cùng dãy được viết:
+
+\[
+b_k=3(k+1)+2=3k+5,\qquad k\geq0.
+\]
+
+Không được đổi chỉ số mà giữ nguyên công thức nếu công thức phụ thuộc vào vị trí.
+
+### 4.4. Đổi chỉ số trong tổng
+
+Nếu một dãy có các số hạng tương ứng, hai cách viết sau biểu diễn cùng tổng:
+
+\[
+\sum_{n=1}^{N}a_n
+=
+\sum_{k=0}^{N-1}a_{k+1}.
+\]
+
+Biến chỉ số \(n\) hoặc \(k\) chỉ là tên biến chạy; giới hạn và biểu thức số hạng mới quyết định các phần tử được cộng.
+
+Đây là nguyên nhân cần đặc biệt cẩn thận khi chuyển công thức toán học sang vòng lặp trong chương trình.
+
+## 5. Cách mô tả một dãy
+
+Một dãy có thể được mô tả theo nhiều cách. Cách chọn phụ thuộc vào việc có công thức trực tiếp cho số hạng hay số hạng mới được xác định từ các số hạng trước.
+
+### 5.1. Liệt kê các số hạng
+
+Với dãy hữu hạn, có thể liệt kê toàn bộ:
+
+\[
+(3,6,9,12,15).
+\]
+
+Với dãy vô hạn, chỉ liệt kê một số hạng đầu và dùng dấu ba chấm:
+
+\[
+(3,6,9,12,15,\ldots).
+\]
+
+Dấu ba chấm chỉ gợi ý quy luật tiếp tục; nếu quy luật chưa rõ, cần nêu thêm công thức hoặc quy tắc sinh dãy.
+
+### 5.2. Công thức tường minh
+
+Một công thức tường minh cho phép tính trực tiếp \(a_n\) từ chỉ số \(n\), không cần tính toàn bộ các số hạng trước đó.
+
+Ví dụ:
+
+\[
+a_n=5n-2,\qquad n\geq0.
+\]
+
+Ta tính được:
+
+\[
+a_{10}=5\cdot10-2=48
+\]
+
+mà không cần liệt kê \(a_0,a_1,\ldots,a_9\).
+
+Một ví dụ khác:
+
+\[
+b_n=2^n,\qquad n\geq0.
+\]
+
+Số hạng tại chỉ số 20 là \(b_{20}=2^{20}\), có thể tính trực tiếp bằng lũy thừa.
+
+### 5.3. Công thức truy hồi
+
+Một **công thức truy hồi** xác định số hạng mới từ một hoặc nhiều số hạng trước đó. Để xác định duy nhất một dãy, công thức truy hồi cần có các giá trị ban đầu phù hợp.
+
+Ví dụ:
+
+\[
+a_0=2,\qquad a_{n+1}=3a_n\quad(n\geq0).
+\]
+
+Ta tính lần lượt:
+
+\[
+a_0=2,\quad a_1=6,\quad a_2=18,\quad a_3=54,\ldots
+\]
+
+Công thức \(a_{n+1}=3a_n\) mà không có giá trị ban đầu thì chưa xác định được một dãy duy nhất.
+
+### 5.4. Ví dụ dãy Fibonacci
+
+Dãy Fibonacci được xác định bởi:
+
+\[
+F_0=0,\qquad F_1=1
 \]
 
 và:
 
 \[
-(b_1,b_2,\ldots,b_n).
+F_n=F_{n-1}+F_{n-2},\qquad n\geq2.
 \]
 
-Để mô tả cùng một danh sách giá trị theo cùng thứ tự, đặt:
+Các số hạng đầu:
 
 \[
-\boxed{b_k=a_{k-1}\quad(1\le k\le n)},
+0,1,1,2,3,5,8,13,21,\ldots
 \]
 
-hoặc tương đương:
+Để tính một số hạng, ta cần hai số hạng đứng trước. Vì truy hồi phụ thuộc hai số hạng, cần cung cấp hai giá trị ban đầu.
+
+### 5.5. So sánh công thức tường minh và truy hồi
+
+| Tiêu chí | Tường minh | Truy hồi |
+|---|---|---|
+| Cách xác định | Tính trực tiếp từ chỉ số | Dựa trên số hạng trước |
+| Giá trị ban đầu | Không cần nếu công thức đủ xác định | Cần đủ điều kiện ban đầu |
+| Tính một số hạng xa | Thường trực tiếp | Có thể phải tính các số hạng trung gian |
+| Ví dụ | \(a_n=2^n\) | \(a_0=1,\ a_{n+1}=2a_n\) |
+| Ứng dụng | Tính trực tiếp, phân tích công thức | Mô phỏng, quy hoạch động, sinh trạng thái |
+
+Hai cách mô tả có thể tương đương về mặt toán học. Chẳng hạn, truy hồi \(a_0=1,\ a_{n+1}=2a_n\) tạo ra cùng dãy với công thức tường minh \(a_n=2^n\).
+
+## 6. Dãy bằng nhau, đoạn đầu và dãy con
+
+### 6.1. Hai dãy bằng nhau
+
+Hai dãy có cùng tập chỉ số được xem là bằng nhau nếu các số hạng tương ứng bằng nhau tại mọi chỉ số.
+
+Với hai dãy \(a:I\to A\) và \(b:I\to A\):
 
 \[
-\boxed{a_i=b_{i+1}\quad(0\le i<n)}.
-\]
-
-Ví dụ dãy bắt đầu từ 0 có:
-
-\[
-a_i=3i+1.
-\]
-
-Khi chuyển sang chỉ số bắt đầu từ 1, công thức đúng là:
-
-\[
-b_k=3(k-1)+1=3k-2.
-\]
-
-Nếu giữ nguyên \(b_k=3k+1\), số hạng đầu sẽ trở thành 4 thay vì 1; ta đã thay dãy giá trị, không chỉ đổi nhãn chỉ số.
-
-Quy tắc thực hành là viết rõ mối liên hệ giữa chỉ số cũ và mới, thay vào công thức, rồi kiểm tra số hạng đầu và số hạng cuối nếu dãy hữu hạn.
-
-## 10. Đoạn chỉ số đóng và đoạn nửa mở
-
-### 10.1. Đoạn đóng
-
-Các chỉ số nguyên từ \(l\) đến \(r\), tính cả hai đầu, là:
-
-\[
-[l,r]\cap\mathbb Z.
-\]
-
-Nếu \(l\le r\), số chỉ số là:
-
-\[
-r-l+1.
-\]
-
-Với dãy độ dài \(n>0\), toàn bộ chỉ số có thể viết là \([0,n-1]\cap\mathbb Z\).
-
-### 10.2. Đoạn nửa mở
-
-Đoạn nửa mở \([l,r)\) gồm các chỉ số:
-
-\[
-l,l+1,\ldots,r-1.
-\]
-
-Nếu \(l\le r\), số chỉ số là:
-
-\[
-\boxed{r-l}.
-\]
-
-Để chọn một đoạn của dãy độ dài \(n\), điều kiện là:
-
-\[
-\boxed{0\le l\le r\le n}.
-\]
-
-Toàn bộ dãy ứng với \([0,n)\). Cận phải \(n\) được phép trong cách mô tả đoạn, nhưng \(n\) không phải một chỉ số phần tử hợp lệ.
-
-Ví dụ dãy \((4,1,4,7,2)\), độ dài 5:
-
-| Đoạn | Chỉ số được chọn | Giá trị | Độ dài |
-|---|---|---|---:|
-| \([0,5)\) | 0,1,2,3,4 | \((4,1,4,7,2)\) | 5 |
-| \([1,4)\) | 1,2,3 | \((1,4,7)\) | 3 |
-| \([2,2)\) | Không có | Dãy rỗng | 0 |
-| \([4,5)\) | 4 | \((2)\) | 1 |
-
-Đoạn nửa mở làm trường hợp rỗng xuất hiện tự nhiên khi hai cận bằng nhau.
-
-### Chia hai đoạn không trùng và không thiếu
-
-Với \(0\le k\le n\):
-
-\[
-[0,n)=[0,k)\cup[k,n),
-\]
-
-hai phần không có chỉ số chung. Độ dài thỏa:
-
-\[
-k+(n-k)=n.
-\]
-
-Đây là lý do đoạn nửa mở thuận tiện cho chia để trị và xử lý các khối dữ liệu liên tiếp.
-
-## 11. Tiền tố, hậu tố và đoạn con liên tiếp
-
-Với dãy \(a=(a_0,\ldots,a_{n-1})\):
-
-- **Tiền tố độ dài \(k\)** là đoạn \([0,k)\), với \(0\le k\le n\).
-- **Hậu tố bắt đầu tại \(l\)** là đoạn \([l,n)\), với \(0\le l\le n\).
-- **Đoạn con liên tiếp** là một đoạn \([l,r)\) bất kỳ hợp lệ.
-
-Nếu muốn đánh chỉ số đoạn con lại từ 0, đặt:
-
-\[
-\boxed{b_j=a_{l+j},\qquad0\le j<r-l}.
-\]
-
-Đoạn con \(b\) có độ dài \(r-l\), chỉ số cục bộ \(j\) và chỉ số trong dãy gốc \(l+j\).
-
-Ví dụ đoạn \([1,4)\) của \((4,1,4,7,2)\) là \(b=(1,4,7)\), với:
-
-\[
-b_0=a_1,\qquad b_1=a_2,\qquad b_2=a_3.
-\]
-
-Cần phân biệt chỉ số cục bộ và chỉ số gốc khi truyền một đoạn sang thuật toán con hoặc diễn giải vị trí kết quả trả về.
-
-Dãy vô hạn cũng có tiền tố hữu hạn độ dài \(k\), gồm \(a_0,\ldots,a_{k-1}\). Việc lấy một tiền tố không làm toàn bộ dãy vô hạn có một số hạng cuối.
-
-## 12. Dãy con không nhất thiết liên tiếp
-
-Một **dãy con** giữ thứ tự các vị trí được chọn nhưng có thể bỏ qua vị trí giữa chúng.
-
-Với dãy hữu hạn, có thể viết:
-
-\[
-b_j=a_{i_j},
-\qquad
-0\le i_0<i_1<\cdots<i_{m-1}<n.
-\]
-
-Điều kiện tăng nghiêm ngặt bảo đảm:
-
-- Thứ tự gốc được giữ.
-- Không dùng lại cùng một vị trí nhiều lần.
-
-Ví dụ từ:
-
-\[
-a=(4,1,4,7,2),
-\]
-
-chọn chỉ số \(0,2,4\) được dãy con:
-
-\[
-(4,4,2).
-\]
-
-Nó không là một đoạn liên tiếp. Dãy \((1,4,7)\) vừa là dãy con vừa là đoạn liên tiếp.
-
-Dãy \((2,1)\) không thể là dãy con của ví dụ này, vì 2 nằm sau 1 trong dãy gốc. Cùng có các giá trị cần tìm chưa đủ; thứ tự cũng phải phù hợp.
-
-Với dãy vô hạn, một dãy con vô hạn được mô tả bằng hàm chỉ số tăng nghiêm ngặt:
-
-\[
-\phi:\mathbb N_0\to\mathbb N_0,
-\qquad b_j=a_{\phi(j)}.
-\]
-
-Ví dụ chọn \(\phi(j)=2j\) lấy các số hạng ở chỉ số chẵn.
-
-## 13. Dãy vô hạn và phần có thể tính theo nhu cầu
-
-Một dãy vô hạn không cần được lưu toàn bộ để có ý nghĩa toán học. Một công thức có thể cho phép tính một số hạng tại chỉ số được yêu cầu; một quy tắc truy hồi có thể tạo thêm số hạng khi cần.
-
-Ví dụ Java tính chính xác số hạng của \(a_i=3i+2\):
-
-```java
-import java.math.BigInteger;
-
-static BigInteger term(BigInteger index) {
-    if (index.signum() < 0) {
-        throw new IllegalArgumentException("index must be nonnegative");
-    }
-    return index.multiply(BigInteger.valueOf(3)).add(BigInteger.valueOf(2));
+\boxed{
+a=b\iff \forall i\in I,\ a_i=b_i.
 }
-```
-
-Phương thức được đặt trong một lớp Java và giả sử đối số khác `null`. Nó tính một số hạng, không tạo toàn bộ dãy.
-
-Đối với một mô tả truy hồi, tính số hạng tại chỉ số \(k\) có thể cần sinh các số hạng trước. Ký hiệu \(a_k\) tự nó không khẳng định thời gian truy cập là hằng số.
-
-Tương tự, cùng một dãy hữu hạn có thể được lưu bằng mảng hoặc danh sách liên kết, với chi phí truy cập theo vị trí khác nhau. Định nghĩa dãy mô tả dữ liệu trừu tượng; biểu diễn quyết định nhiều chi tiết thuật toán.
-
-## 14. Chỉ số trong vòng lặp và lỗi lệch một
-
-Với mảng Java có độ dài \(n\), các chỉ số hợp lệ là \(0,\ldots,n-1\). Vòng lặp phù hợp:
-
-```java
-for (int i = 0; i < values.length; i++) {
-    System.out.println(values[i]);
-}
-```
-
-Nếu dùng `i <= values.length`, chương trình sẽ có lúc truy cập `values[n]`, nằm ngoài miền chỉ số. Nếu mảng rỗng, điều kiện `0 < 0` sai ngay, đúng với việc không có phần tử nào để xử lý.
-
-### Một bất biến đơn giản
-
-Ở đầu mỗi vòng, các vị trí thuộc \([0,i)\) đã được xử lý và các vị trí thuộc \([i,n)\) chưa được xử lý.
-
-- Ban đầu \(i=0\): phần đã xử lý rỗng.
-- Mỗi vòng xử lý vị trí \(i\), rồi tăng \(i\) lên 1, mở rộng phần đã xử lý đúng một vị trí.
-- Khi dừng tại \(i=n\), toàn bộ \([0,n)\) đã được xử lý.
-
-Mô hình đoạn nửa mở giúp viết bất biến trực tiếp và bao gồm cả trường hợp độ dài 0.
-
-### Kiểm tra ba mốc
-
-Khi viết công thức hoặc vòng lặp trên dãy hữu hạn, nên kiểm tra:
-
-1. Chỉ số đầu có được xử lý không?
-2. Chỉ số cuối hợp lệ có được xử lý đúng một lần không?
-3. Có truy cập cận ngoài như \(n\) hoặc \(-1\) không?
-
-Một công thức đúng ở giữa dãy vẫn có thể sai tại biên.
-
-## 15. So sánh hai dãy vô hạn
-
-Hai dãy \(a,b:\mathbb N_0\to A\) bằng nhau khi:
-
-\[
-\boxed{\forall i\ge0,\quad a_i=b_i}.
 \]
 
-So sánh một số hữu hạn giá trị đầu không đủ chứng minh điều này nếu không có thêm thông tin.
+Đối với dãy hữu hạn, hai dãy bằng nhau phải có cùng độ dài và cùng giá trị ở từng vị trí.
 
-Với bất kỳ độ dài kiểm tra \(L\), xét:
-
-\[
-a_i=0\quad\text{với mọi }i,
-\]
-
-và:
+Ví dụ:
 
 \[
-b_i=
-\begin{cases}
-0,&i<L,\\
-1,&i\ge L.
-\end{cases}
+(1,3,5)=(1,3,5),
 \]
 
-Hai dãy có cùng tiền tố độ dài \(L\) nhưng khác nhau từ chỉ số \(L\). Vì vậy kiểm tra một tiền tố chỉ xác nhận sự bằng nhau trên miền chỉ số đã kiểm tra.
+nhưng:
 
-Để chứng minh hai dãy vô hạn bằng nhau, có thể dùng công thức tổng quát, quy nạp, hoặc chứng minh chúng có cùng điều kiện đầu và cùng quy tắc xác định duy nhất các số hạng tiếp theo.
+\[
+(1,3,5)\ne(5,3,1).
+\]
 
-## 16. Những nhầm lẫn thường gặp
+Nếu hai dãy dùng hai quy ước chỉ số khác nhau, cần đổi chỉ số về cùng miền trước khi so sánh.
 
-| Nhầm lẫn | Cách kiểm tra |
-|---|---|
-| Độ dài bằng chỉ số cuối | Với chỉ số từ 0 và dãy không rỗng, chỉ số cuối là \(n-1\). |
-| Dãy giống tập hợp nên bỏ thứ tự và bản sao | Dãy ghi giá trị tại từng vị trí, bao gồm vị trí lặp giá trị. |
-| Dãy vô hạn phải có vô hạn giá trị khác nhau | Dãy hằng là phản ví dụ. |
-| Vô hạn nghĩa là giá trị tăng không giới hạn | Chỉ miền chỉ số vô hạn; các giá trị có thể bị chặn. |
-| Có thể lấy \(a_\infty\) như số hạng cuối | \(\infty\) không thuộc miền chỉ số \(\mathbb N_0\). |
-| Đổi bắt đầu từ 0 sang 1 mà giữ nguyên công thức | Thay chỉ số cũ bằng biểu thức theo chỉ số mới. |
-| Đoạn \([l,r)\) có \(r-l+1\) phần tử | Nó có \(r-l\) phần tử; công thức cộng 1 dành cho đoạn đóng. |
-| Cận phải \(n\) hợp lệ nên `a[n]` hợp lệ | \(n\) là cận ngoài của đoạn nửa mở, không phải một vị trí. |
-| Dãy con phải liên tiếp | Dãy con chỉ yêu cầu chỉ số tăng; đoạn con liên tiếp có yêu cầu mạnh hơn. |
-| Một vài số đầu xác định duy nhất quy luật vô hạn | Cần công thức hoặc quy tắc đầy đủ. |
-| Công thức tạo dãy không cần kiểm tra miền | Mọi chỉ số hợp lệ phải cho một giá trị có nghĩa trong tập đích. |
+### 6.2. Đoạn đầu của một dãy
 
-## 17. Bài tập tự luyện có hướng dẫn
+Với dãy:
 
-### Bài 1: Chỉ số và độ dài
+\[
+a=(a_0,a_1,\ldots,a_{n-1}),
+\]
 
-Cho \(a=(9,3,9,1)\), chỉ số từ 0. Tìm độ dài, \(a_0\), \(a_2\), và chỉ số cuối.
+đoạn đầu độ dài \(k\), trong đó \(0\leq k\leq n\), là:
 
-**Hướng dẫn:** Độ dài 4, \(a_0=9\), \(a_2=9\), chỉ số cuối 3. Hai giá trị bằng nhau ở chỉ số 0 và 2 không làm giảm độ dài.
+\[
+(a_0,a_1,\ldots,a_{k-1}).
+\]
 
-### Bài 2: Đổi chỉ số
+- Khi \(k=0\), ta có dãy rỗng.
+- Khi \(k=n\), ta có toàn bộ dãy.
+- Khi \(0<k<n\), ta có một đoạn đầu thực sự ngắn hơn dãy ban đầu.
 
-Dãy vô hạn có \(a_i=5i-2\), \(i\ge0\). Viết công thức \(b_k\), \(k\ge1\), cho cùng danh sách giá trị.
+Ví dụ, với \(a=(4,7,2,9,5)\), đoạn đầu độ dài 3 là \((4,7,2)\).
 
-**Hướng dẫn:** \(b_k=a_{k-1}=5(k-1)-2=5k-7\). Số hạng đầu \(b_1=-2=a_0\).
+### 6.3. Dãy con
 
-### Bài 3: Đoạn nửa mở
+Một **dãy con** được tạo bằng cách chọn một số vị trí theo thứ tự tăng dần, không bắt buộc các vị trí phải liên tiếp.
 
-Với dãy \((2,4,6,8,10,12)\), viết đoạn \([2,5)\) và độ dài của nó.
+Với dãy \(a_0,a_1,a_2,\ldots\), chọn các chỉ số:
 
-**Hướng dẫn:** Các chỉ số 2,3,4 cho dãy \((6,8,10)\), độ dài \(5-2=3\).
+\[
+i_0<i_1<i_2<\cdots
+\]
 
-### Bài 4: Dãy rỗng
+thì dãy:
 
-Một đoạn \([4,4)\) có phần tử nào không? Với dãy độ dài 4, đoạn này có hợp lệ không?
+\[
+(a_{i_0},a_{i_1},a_{i_2},\ldots)
+\]
 
-**Hướng dẫn:** Không có phần tử nào. Nó vẫn là đoạn hợp lệ vì \(0\le4\le4\le4\). Điều đó không cho phép truy cập phần tử tại chỉ số 4.
+là một dãy con.
 
-### Bài 5: Dãy con và đoạn liên tiếp
+Ví dụ, từ:
 
-Từ dãy \((1,3,5,7,9)\), \((1,5,9)\) là dãy con không? Có là đoạn liên tiếp không?
+\[
+a=(2,5,7,5,9,4)
+\]
 
-**Hướng dẫn:** Là dãy con, dùng các chỉ số 0,2,4. Không là đoạn liên tiếp vì bỏ qua những vị trí ở giữa.
+ta có thể chọn các vị trí 0, 2, 4 để tạo dãy con:
 
-### Bài 6: Miền xác định
+\[
+(2,7,9).
+\]
 
-Công thức \(a_i=1/(i-1)\), \(i\ge0\), có định nghĩa một dãy số thực trên toàn \(\mathbb N_0\) không?
+Dãy con giữ thứ tự tương đối của các phần tử đã chọn. Nó không được hoán đổi vị trí.
 
-**Hướng dẫn:** Không, vì chỉ số 1 làm mẫu bằng 0. Cần sửa miền hoặc sửa công thức, đồng thời nêu rõ dãy mới được định nghĩa như thế nào.
+### 6.4. Dãy con và đoạn con liên tiếp trong lập trình
 
-### Bài 7: Dãy vô hạn có ít giá trị
+Trong lập trình, cần phân biệt:
 
-Cho \(a_i=i\bmod3\), \(i\ge0\). Viết sáu số hạng đầu và tập các giá trị của dãy.
+- **Dãy con (subsequence):** chọn các phần tử theo thứ tự, có thể bỏ qua phần tử ở giữa.
+- **Đoạn con liên tiếp (subarray):** chọn các phần tử ở những chỉ số liên tiếp.
 
-**Hướng dẫn:** \((0,1,2,0,1,2,\ldots)\), tập các giá trị là \(\{0,1,2\}\). Dãy vẫn có vô hạn vị trí.
+Với dãy \((2,5,7,5,9,4)\):
 
-### Bài 8: Truy hồi và công thức
+- \((2,7,9)\) là dãy con.
+- \((5,7,5)\) là một đoạn con liên tiếp.
+- \((2,7,5)\) là dãy con nhưng không phải đoạn con liên tiếp.
 
-Cho \(a_0=4\), \(a_{i+1}=a_i+2\). Đề xuất công thức và chứng minh bằng quy nạp.
+Sự phân biệt này rất quan trọng trong bài toán tìm dãy con tăng dài nhất, tổng lớn nhất của đoạn liên tiếp và xử lý chuỗi.
 
-**Hướng dẫn:** \(a_i=4+2i\). Kiểm tra tại 0, rồi dùng \(a_{i+1}=4+2i+2=4+2(i+1)\).
+## 7. Ký hiệu tổng trên dãy
 
-### Bài 9: Phát hiện lỗi vòng lặp
+Dãy là một danh sách có thứ tự; khi cộng các số hạng, ta dùng ký hiệu tổng Sigma:
 
-Một mảng có độ dài \(n\), nhưng vòng lặp xử lý các chỉ số từ 1 đến \(n\), tính cả hai đầu. Với quy ước chỉ số từ 0, lỗi là gì?
+\[
+\sum_{i=m}^{n}a_i.
+\]
 
-**Hướng dẫn:** Bỏ sót chỉ số 0 và cố truy cập chỉ số \(n\) không hợp lệ. Duyệt từ 0 với điều kiện nhỏ hơn \(n\) bao phủ đúng các vị trí.
+Ký hiệu này có nghĩa là cộng các số hạng \(a_i\) khi chỉ số \(i\) chạy từ \(m\) đến \(n\), bao gồm cả hai đầu mút.
 
-### Bài 10: Một tiền tố chưa đủ
+Ví dụ:
 
-Hai dãy vô hạn khớp ở một triệu số hạng đầu. Có thể kết luận chúng bằng nhau không?
+\[
+\sum_{i=1}^{4}i=1+2+3+4=10.
+\]
 
-**Hướng dẫn:** Chưa, nếu không có thêm lập luận về quy tắc của dãy. Chúng có thể bắt đầu khác nhau ở chỉ số tiếp theo hoặc một chỉ số xa hơn.
+Với dãy đánh chỉ số từ 0:
 
-Một mô hình dãy chính xác luôn nêu được tập chỉ số, tập giá trị và quy tắc gán giá trị cho từng vị trí. Giữ rõ ba thành phần đó giúp chuyển giữa công thức toán học, đoạn dữ liệu và vòng lặp mà không mất thứ tự, bỏ sót phần tử hoặc truy cập ngoài miền.
+\[
+\sum_{i=0}^{3}2^i=1+2+4+8=15.
+\]
+
+### 7.1. Tổng của dãy hữu hạn
+
+Với dãy \(a_1,\ldots,a_n\), tổng của toàn bộ dãy là:
+
+\[
+S=\sum_{i=1}^{n}a_i.
+\]
+
+Nếu dùng chỉ số từ 0:
+
+\[
+S=\sum_{i=0}^{n-1}a_i.
+\]
+
+Hai công thức cộng cùng \(n\) số hạng nếu cách đánh chỉ số được chuyển đổi chính xác.
+
+### 7.2. Tổng rỗng
+
+Nếu cận dưới lớn hơn cận trên, không có số hạng nào được cộng. Theo quy ước:
+
+\[
+\sum_{i=m}^{n}a_i=0\qquad\text{khi }m>n.
+\]
+
+Đây gọi là **tổng rỗng**. Quy ước này phù hợp với vai trò của 0 là phần tử trung hòa của phép cộng.
+
+Ví dụ:
+
+\[
+\sum_{i=1}^{0}a_i=0.
+\]
+
+Trong chương trình, vòng lặp không chạy lần nào cũng tạo ra tổng 0 nếu biến tích lũy được khởi tạo bằng 0.
+
+### 7.3. Tổng riêng phần của dãy vô hạn
+
+Với dãy vô hạn \((a_n)\), ta có thể xét tổng của \(n\) số hạng đầu:
+
+\[
+S_n=\sum_{i=0}^{n-1}a_i.
+\]
+
+Dãy \((S_n)\) được gọi là **dãy tổng riêng phần**.
+
+Ví dụ, với \(a_n=1\) cho mọi \(n\geq0\):
+
+\[
+S_n=\sum_{i=0}^{n-1}1=n.
+\]
+
+Dãy tổng riêng phần là:
+
+\[
+0,1,2,3,4,\ldots
+\]
+
+trong đó \(S_0=0\), \(S_1=1\), \(S_2=2\), v.v.
+
+Một dãy vô hạn không tự động có một tổng hữu hạn. Muốn nói về tổng vô hạn hoặc chuỗi hội tụ, cần nghiên cứu giới hạn của dãy tổng riêng phần; đây là vấn đề riêng với việc chỉ định nghĩa dãy số hạng.
+
+## 8. Dãy trong thuật toán và cấu trúc dữ liệu
+
+### 8.1. Mảng có chỉ số từ 0
+
+Nhiều ngôn ngữ lập trình đánh chỉ số mảng từ 0. Với mảng có \(n\) phần tử:
+
+- Phần tử đầu có chỉ số 0.
+- Phần tử cuối có chỉ số \(n-1\).
+- Điều kiện hợp lệ là \(0\leq i<n\).
+
+Ví dụ Python:
+
+~~~python
+values = [7, 4, 9, 4, 2]
+
+n = len(values)
+for i in range(n):
+    print(i, values[i])
+~~~
+
+Vòng lặp range(n) tạo các chỉ số 0 đến \(n-1\). Khi \(n=0\), vòng lặp không chạy, nên không truy cập phần tử ngoài phạm vi.
+
+### 8.2. Duyệt từ 1 trong mô hình toán học
+
+Nếu công thức toán học dùng \(a_1,\ldots,a_n\), có thể chuyển sang mảng 0-based bằng:
+
+\[
+\text{values}[i]=a_{i+1}.
+\]
+
+Ví dụ Python:
+
+~~~python
+# Mathematical terms: a_1, a_2, ..., a_n
+values = [5, 8, 11, 14, 17]
+
+# values[0] represents a_1
+for i in range(len(values)):
+    mathematical_index = i + 1
+    print(mathematical_index, values[i])
+~~~
+
+Tên biến mathematical_index làm rõ chỉ số theo công thức toán học, tránh nhầm với chỉ số mảng.
+
+### 8.3. Lỗi lệch một đơn vị
+
+Một lỗi phổ biến là nhầm số lượng phần tử với chỉ số cuối cùng.
+
+Với mảng dài \(n=5\), chỉ số hợp lệ là 0, 1, 2, 3, 4. Vòng lặp sau sẽ bỏ qua phần tử đầu và cố truy cập chỉ số 5 ở lượt cuối:
+
+~~~python
+for i in range(1, n + 1):
+    print(values[i])
+~~~
+
+Cách đúng nếu muốn duyệt toàn bộ mảng:
+
+~~~python
+for i in range(n):
+    print(values[i])
+~~~
+
+Nếu muốn duyệt chỉ số toán học từ 1 đến \(n\), dùng:
+
+~~~python
+for i in range(1, n + 1):
+    print(values[i - 1])
+~~~
+
+### 8.4. Dãy trạng thái theo thời gian
+
+Một thuật toán lặp có thể tạo ra dãy trạng thái:
+
+\[
+x_0,x_1,x_2,\ldots
+\]
+
+trong đó \(x_0\) là trạng thái ban đầu, \(x_1\) là trạng thái sau lần cập nhật đầu tiên, v.v.
+
+Nếu quy tắc chuyển trạng thái là:
+
+\[
+x_{n+1}=F(x_n),
+\]
+
+thì đây là một dãy xác định bằng truy hồi. Dãy này giúp mô tả quá trình thực thi và chứng minh tính chất của thuật toán theo từng bước.
+
+Ví dụ, số lượng phần tử trong một hàng đợi có thể được ghi thành dãy \(q_0,q_1,\ldots\), mỗi số hạng là số phần tử sau một thao tác. Chỉ số là số bước đã thực hiện, không nhất thiết là vị trí phần tử trong hàng đợi.
+
+## 9. Chỉ số và chứng minh bằng quy nạp
+
+Dãy thường được định nghĩa trên các số nguyên không âm hoặc số nguyên dương, nên quy nạp toán học là công cụ tự nhiên để chứng minh một mệnh đề đúng với mọi số hạng.
+
+Ví dụ, xét dãy:
+
+\[
+a_n=2n+1,\qquad n\geq0.
+\]
+
+Ta muốn chứng minh mọi số hạng đều là số lẻ.
+
+- **Cơ sở:** với \(n=0\), \(a_0=1\), là số lẻ.
+- **Bước quy nạp:** giả sử \(a_n=2n+1\). Khi đó:
+  \[
+  a_{n+1}=2(n+1)+1=2n+3=a_n+2.
+  \]
+  Tổng của một số lẻ và 2 vẫn là số lẻ.
+
+Do đó mọi số hạng \(a_n\) đều là số lẻ.
+
+### 9.1. Quy nạp và chỉ số bắt đầu
+
+Nếu dãy bắt đầu từ \(n=0\), cơ sở quy nạp thường là \(n=0\). Nếu dãy bắt đầu từ \(n=1\), cơ sở thường là \(n=1\).
+
+Ví dụ, dãy Fibonacci dùng hai giá trị ban đầu \(F_0,F_1\) và truy hồi bắt đầu từ \(n=2\). Khi chứng minh mệnh đề về Fibonacci, cần chọn cơ sở đủ để bao phủ số lượng giá trị ban đầu mà truy hồi sử dụng.
+
+Đây là lý do miền chỉ số phải được ghi rõ trong định nghĩa dãy và trong phát biểu định lý.
+
+## 10. Quy trình đọc và xây dựng một dãy
+
+Khi gặp một bài toán về dãy, có thể làm theo các bước:
+
+1. **Xác định tập giá trị:** các số hạng thuộc số nguyên, số thực, ký tự, trạng thái hay tập đối tượng nào?
+2. **Xác định miền chỉ số:** bắt đầu từ 0, 1 hay một chỉ số \(n_0\); dãy hữu hạn hay vô hạn?
+3. **Xác định độ dài nếu hữu hạn:** nếu có \(n\) số hạng, đánh chỉ số từ 0 thì chỉ số cuối là \(n-1\).
+4. **Đọc cách định nghĩa:** dãy được liệt kê, cho bằng công thức tường minh hay truy hồi?
+5. **Kiểm tra dữ liệu ban đầu:** với truy hồi, đã có đủ số hạng ban đầu chưa?
+6. **Tính một vài số hạng:** thay chỉ số vào công thức hoặc áp dụng truy hồi theo đúng thứ tự.
+7. **Kiểm tra quy ước chỉ số:** khi chuyển sang mảng hoặc vòng lặp, ánh xạ chỉ số toán học sang chỉ số chương trình.
+8. **Phân biệt thao tác:** đoạn đầu, dãy con và đoạn con liên tiếp có ý nghĩa khác nhau.
+9. **Khi tính tổng:** ghi rõ cận dưới, cận trên và số hạng nào được bao gồm.
+
+Ví dụ, nếu đề bài cho \(a_n=3n+1\) với \(0\leq n<4\), thì tập chỉ số là \(\{0,1,2,3\}\), độ dài bằng 4 và dãy là:
+
+\[
+(1,4,7,10).
+\]
+
+Không có số hạng \(a_4\) trong dãy hữu hạn được chỉ định, dù công thức có thể tính giá trị \(a_4\) nếu mở rộng miền.
+
+## 11. Những nhầm lẫn thường gặp
+
+**Nhầm chỉ số với giá trị số hạng.** Trong \(a_3=10\), số 3 là chỉ số; số 10 là giá trị số hạng.
+
+**Nhầm độ dài với chỉ số cuối.** Dãy 5 phần tử đánh chỉ số từ 0 có chỉ số cuối bằng 4, không phải 5.
+
+**Cho rằng dãy và tập hợp giống nhau.** Dãy giữ thứ tự và số lần lặp; tập hợp không giữ hai thông tin đó.
+
+**Cho rằng dãy vô hạn phải có vô hạn giá trị phân biệt.** Dãy hằng \(1,1,1,\ldots\) có vô hạn số hạng nhưng chỉ một giá trị phân biệt.
+
+**Dùng dấu ba chấm khi quy luật chưa rõ.** Dấu ba chấm không thay thế định nghĩa; cần cho công thức hoặc quy tắc sinh dãy khi có thể có nhiều cách tiếp tục.
+
+**Viết truy hồi nhưng thiếu điều kiện ban đầu.** Một công thức phụ thuộc số hạng trước thường cần đủ số hạng ban đầu để xác định duy nhất dãy.
+
+**Chuyển từ 1-based sang 0-based mà không đổi công thức.** Nếu \(a_n\) bắt đầu từ 1, mảng 0-based cần ánh xạ \(\text{values}[i]=a_{i+1}\).
+
+**Dùng điều kiện vòng lặp sai.** Với mảng 0-based dài \(n\), điều kiện \(i<n\) an toàn hơn \(i\leq n\).
+
+**Nhầm dãy con với đoạn con liên tiếp.** Dãy con được phép bỏ qua vị trí ở giữa; đoạn con liên tiếp thì không.
+
+**Cho rằng dãy vô hạn luôn có tổng hữu hạn.** Tổng riêng phần tạo thành một dãy mới; tổng vô hạn cần xét giới hạn của dãy tổng riêng phần.
+
+## 12. Bài tập tự kiểm tra
+
+**Bài 1 — Đọc chỉ số.** Cho dãy \(a_n=2n+3\) với \(0\leq n\leq4\). Viết toàn bộ dãy, cho biết độ dài và chỉ số cuối.
+
+**Bài 2 — Chuyển quy ước.** Dãy được cho bởi \(b_n=4n-1\), \(n\geq1\). Viết ba số hạng đầu. Viết lại cùng dãy bằng chỉ số bắt đầu từ 0.
+
+**Bài 3 — Dãy hữu hạn hay vô hạn.** Phân loại các mô tả sau:
+- \(a_n=n^2\), \(n\geq0\).
+- \((3,6,9,12)\).
+- \(c_n=1\), \(n\geq0\).
+- Dãy rỗng.
+
+**Bài 4 — Dãy không phải tập hợp.** Giải thích vì sao \((1,2,1)\) khác \((1,1,2)\), dù hai dãy có cùng tập giá trị.
+
+**Bài 5 — Truy hồi.** Cho \(a_0=3\), \(a_{n+1}=2a_n+1\). Tính \(a_1,a_2,a_3\).
+
+**Bài 6 — Fibonacci.** Cho \(F_0=0,F_1=1\) và \(F_n=F_{n-1}+F_{n-2}\) với \(n\geq2\). Tính \(F_2,F_3,F_4,F_5,F_6\).
+
+**Bài 7 — Dãy con.** Cho \(a=(4,7,2,9,5,8)\). Dãy \((4,2,5)\) có phải dãy con không? Có phải đoạn con liên tiếp không? Giải thích.
+
+**Bài 8 — Tổng hữu hạn.** Tính:
+
+\[
+\sum_{i=0}^{4}(i+1).
+\]
+
+**Bài 9 — Tổng rỗng.** Theo quy ước tổng rỗng, giá trị của \(\sum_{i=3}^{2}a_i\) là bao nhiêu? Vì sao?
+
+**Bài 10 — Chỉ số mảng.** Một mảng có 8 phần tử và đánh chỉ số từ 0. Chỉ số hợp lệ nhỏ nhất và lớn nhất là bao nhiêu? Điều kiện tổng quát để truy cập hợp lệ là gì?
+
+**Bài 11 — Ánh xạ chỉ số.** Dãy toán học có \(a_1=10,a_2=20,a_3=30\). Nếu lưu trong mảng 0-based, các phần tử được đặt ở chỉ số nào?
+
+**Bài 12 — Chứng minh theo chỉ số.** Với \(a_n=5n\), \(n\geq0\), giải thích vì sao mọi số hạng đều chia hết cho 5.
+
+**Đáp án gợi ý:**
+
+1. Dãy là \((3,5,7,9,11)\), độ dài 5, chỉ số cuối là 4.
+2. Ba số hạng đầu là 3, 7, 11. Đổi chỉ số \(k=n-1\), ta có \(c_k=b_{k+1}=4k+3\), \(k\geq0\).
+3. Dãy \(n^2\) là vô hạn; \((3,6,9,12)\) là hữu hạn độ dài 4; dãy hằng \(c_n=1\) là vô hạn; dãy rỗng là hữu hạn độ dài 0.
+4. Vì số hạng ở từng vị trí khác nhau: chỉ số 1 của dãy thứ nhất là 2, còn chỉ số 1 của dãy thứ hai là 1.
+5. \(a_1=7\), \(a_2=15\), \(a_3=31\).
+6. \(F_2=1,F_3=2,F_4=3,F_5=5,F_6=8\).
+7. Có. Chọn các vị trí 0, 2, 4 để được \((4,2,5)\). Không phải đoạn con liên tiếp vì các chỉ số được chọn không liên tiếp.
+8. \(1+2+3+4+5=15\).
+9. Bằng 0 vì cận dưới lớn hơn cận trên nên không có số hạng nào được cộng.
+10. Chỉ số nhỏ nhất là 0, lớn nhất là 7; điều kiện hợp lệ là \(0\leq i<8\).
+11. values[0] = 10, values[1] = 20, values[2] = 30.
+12. Với mọi \(n\geq0\), \(a_n=5n\) là bội của 5 theo định nghĩa chia hết.
+
+## 13. Kết luận học tập
+
+Dãy là một hàm trên tập chỉ số, nên việc xác định miền chỉ số là một phần của định nghĩa. Dãy hữu hạn có độ dài xác định, dãy vô hạn không có số hạng cuối, và dãy rỗng có độ dài 0. Dãy giữ thứ tự và số lần xuất hiện của các giá trị, vì vậy không thể xem nó như một tập hợp.
+
+Chỉ số có thể bắt đầu từ 0, từ 1 hoặc từ một giá trị khác được nêu rõ. Khi chuyển đổi quy ước, phải đổi cả chỉ số lẫn công thức để giữ nguyên số hạng tương ứng. Công thức tường minh cho phép tính trực tiếp; công thức truy hồi cần dữ liệu ban đầu và quy tắc sinh số hạng mới.
+
+Trong khoa học máy tính, hiểu đúng độ dài, chỉ số hợp lệ, đoạn đầu, dãy con và tổng trên dãy giúp thiết kế vòng lặp và xử lý mảng chính xác. Khi đọc hoặc xây dựng một dãy, hãy ghi rõ tập giá trị, miền chỉ số, cách xác định số hạng và quy ước đánh chỉ số trước khi thực hiện phép tính.

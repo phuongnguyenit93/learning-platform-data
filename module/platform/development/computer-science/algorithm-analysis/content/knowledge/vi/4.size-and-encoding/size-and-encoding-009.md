@@ -1,313 +1,437 @@
 # Kích thước đầu ra và giới hạn khi phải liệt kê nhiều kết quả
 
-Khi phân tích một thuật toán, ta thường tập trung vào kích thước đầu vào \(n\). Tuy nhiên, có những bài toán yêu cầu tạo ra rất nhiều kết quả: liệt kê mọi tập con, mọi hoán vị, mọi đường đi thỏa điều kiện hoặc tất cả bản ghi khớp truy vấn. Trong các bài toán này, kích thước đầu ra có thể lớn hơn đầu vào theo cấp số nhân. Dù thuật toán tìm được cách tính toán rất hiệu quả, nó vẫn phải dành thời gian để tạo và ghi những kết quả mà người dùng yêu cầu.
+Khi phân tích một thuật toán, ta thường tập trung vào kích thước đầu vào. Tuy nhiên, có những bài toán yêu cầu thuật toán tạo ra rất nhiều kết quả: liệt kê mọi tập con, mọi hoán vị, mọi đường đi thỏa điều kiện hoặc mọi nghiệm hợp lệ. Trong các trường hợp này, chính kích thước đầu ra có thể chi phối thời gian chạy và bộ nhớ.
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, việc đánh giá thuật toán cần xét cả tính đúng đắn, thời gian, bộ nhớ, chi phí I/O và quy mô đầu vào. Với bài toán liệt kê, ta cần mở rộng cách nhìn bằng cách đo số lượng kết quả và tổng lượng dữ liệu phải xuất. Hai đại lượng đó giúp giải thích vì sao một thuật toán có thể nhanh ở bước tìm kiếm nhưng vẫn mất nhiều thời gian để hoàn tất việc trả kết quả.
+Nếu đề bài yêu cầu ghi từng kết quả một cách tường minh, thuật toán phải dành ít nhất đủ thời gian để xuất các ký tự, bit hoặc bản ghi đó. Vì vậy, một bài toán có đầu vào ngắn vẫn có thể buộc thuật toán tạo ra đầu ra rất lớn. Muốn đánh giá đúng giới hạn này, cần phân biệt số lượng kết quả, độ dài biểu diễn của mỗi kết quả, tổng kích thước đầu ra và chi phí tạo ra kết quả.
 
-Sau bài học, người học có thể:
+## 1. Mục tiêu học tập
+
+Sau bài học, bạn có thể:
 
 - Phân biệt kích thước đầu vào, số lượng kết quả và tổng kích thước đầu ra.
-- Giải thích cận dưới thời gian do yêu cầu xuất kết quả tạo ra.
-- Nhận biết các bài toán có số kết quả tăng theo cấp số nhân hoặc giai thừa.
-- Phân biệt thời gian tổng, thời gian tạo từng kết quả, độ trễ và bộ nhớ khi liệt kê.
-- Chọn cách trả kết quả phù hợp như phát trực tiếp, phân trang, giới hạn số lượng, đếm hoặc biểu diễn nén.
-- Nêu rõ khi một giới hạn đầu ra làm thay đổi yêu cầu của bài toán.
+- Giải thích vì sao việc xuất tường minh \(L\) đơn vị dữ liệu cần ít nhất \(\Omega(L)\) thời gian trong mô hình xuất tuần tự.
+- Viết độ phức tạp theo kích thước đầu ra và nhận diện thuật toán có thời gian đa thức theo đầu ra.
+- Phân tích các bài toán liệt kê có số lượng kết quả tăng theo hàm mũ hoặc giai thừa.
+- Phân biệt bài toán quyết định, đếm, tìm một nghiệm và liệt kê tất cả nghiệm.
+- Hiểu các khái niệm thời gian trễ (delay), thời gian trước kết quả đầu tiên và thời gian kết thúc sau kết quả cuối.
+- Phân biệt bộ nhớ làm việc với bộ nhớ dùng để lưu toàn bộ đầu ra.
+- Chọn cách xuất tuần tự, nén hoặc biểu diễn ngầm phù hợp với yêu cầu của bài toán.
+- Trình bày giới hạn do đầu ra áp đặt và các giả định về cách mã hóa kết quả.
 
-## 1. Đầu ra là một phần của công việc
+## 2. Ba đại lượng cần tách biệt
 
-Một thuật toán không chỉ thực hiện các phép tính nội bộ. Nó còn phải tạo ra kết quả theo định dạng mà chương trình gọi, hệ thống lưu trữ hoặc người dùng có thể tiếp nhận. Nếu yêu cầu chỉ là kiểm tra xem có tồn tại nghiệm hay không, thuật toán có thể dừng ngay khi tìm thấy một nghiệm. Nếu yêu cầu là liệt kê tất cả nghiệm, nó phải tiếp tục cho đến khi đã phát ra mọi nghiệm hợp lệ.
+Gọi:
 
-Hãy phân biệt ba yêu cầu:
+- \(n\) là kích thước đầu vào theo một cách đo đã nêu, chẳng hạn số bit hoặc số phần tử.
+- \(K\) là số kết quả hợp lệ mà thuật toán phải xuất.
+- \(\ell_i\) là độ dài biểu diễn của kết quả thứ \(i\).
+- \(L\) là tổng độ dài đầu ra, bao gồm nội dung các kết quả và phần phân cách cần thiết.
 
-1. **Quyết định**: trả lời có hay không. Ví dụ: có tồn tại đường đi từ đỉnh \(s\) đến đỉnh \(t\) không?
-2. **Tìm một nghiệm**: trả về một đối tượng thỏa điều kiện. Ví dụ: tìm một đường đi từ \(s\) đến \(t\).
-3. **Liệt kê tất cả nghiệm**: trả về mọi đối tượng thỏa điều kiện. Ví dụ: liệt kê tất cả đường đi đơn từ \(s\) đến \(t\).
-
-Ba yêu cầu có thể có độ khó và chi phí đầu ra rất khác nhau. Tìm được một nghiệm không chứng minh rằng đã tìm đủ mọi nghiệm. Ngược lại, nếu đề bài yêu cầu liệt kê đầy đủ, dừng sau một số kết quả tùy ý sẽ không đáp ứng hợp đồng đầu ra.
-
-Một ví dụ đơn giản là tìm các bản ghi phù hợp trong một bảng dữ liệu. Nếu chỉ cần biết có bản ghi nào hay không, hệ thống có thể dừng sau lần khớp đầu tiên. Nếu cần trả về tất cả bản ghi, thời gian truyền kết quả và dung lượng phản hồi có thể trở thành phần chi phí lớn nhất.
-
-## 2. Ba đại lượng cần theo dõi
-
-Để mô tả một bài toán liệt kê, ngoài kích thước đầu vào \(n\), hãy dùng thêm hai đại lượng:
-
-- \(K\): số lượng kết quả hợp lệ cần liệt kê.
-- \(L\): tổng kích thước của tất cả kết quả sau khi biểu diễn theo định dạng đầu ra đã chọn.
-
-Có thể đo \(L\) bằng bit, byte, ký tự, từ máy hoặc khối I/O. Đơn vị phải nhất quán với mô hình chi phí đang dùng. Nếu các kết quả có độ dài khác nhau, \(K\) không đủ để mô tả khối lượng đầu ra: mười kết quả ngắn và mười kết quả chứa hàng triệu phần tử có chi phí ghi rất khác nhau.
-
-Ví dụ, một truy vấn có thể trả về \(K=100\) bản ghi. Nếu mỗi bản ghi chỉ gồm một mã định danh ngắn thì \(L\) nhỏ. Nếu mỗi bản ghi chứa nội dung văn bản dài, ảnh được mã hóa hoặc một cấu trúc lồng nhau, \(L\) có thể lớn hơn rất nhiều dù \(K\) không đổi.
-
-Kích thước đầu ra cũng phụ thuộc vào cách mã hóa. Một số nguyên có thể được biểu diễn bằng chuỗi thập phân, chuỗi nhị phân, hoặc một trường số trong định dạng dữ liệu. Một ký tự Unicode có thể chiếm số byte UTF-8 khác nhau. Khi ước lượng dung lượng truyền hoặc lưu trữ, phải tính theo byte thực tế sau tuần tự hóa, không chỉ đếm số đối tượng ở mức logic.
-
-Một mô hình hữu ích là:
+Ta có thể viết:
 
 \[
-T(n,K,L)=T_{\text{tìm kiếm}}+T_{\text{tạo}}+T_{\text{mã hóa}}+T_{\text{ghi}}.
+L=\sum_{i=1}^{K}\ell_i + D,
 \]
 
-Các thành phần có thể chồng lấp nếu hệ thống vừa tạo vừa truyền kết quả. Công thức này dùng để nhắc rằng chi phí xuất dữ liệu là một phần của tổng thời gian; khi đo thực nghiệm, cần xác định rõ thời gian nào đã được tính.
+trong đó \(D\) là tổng số đơn vị dùng cho dấu phân cách, nhãn, độ dài bản ghi hoặc cấu trúc định dạng khác.
 
-## 3. Cận dưới do kích thước đầu ra
+Ba đại lượng \(n\), \(K\) và \(L\) trả lời ba câu hỏi khác nhau:
 
-Giả sử bài toán yêu cầu xuất tường minh \(L\) đơn vị dữ liệu. Nếu mô hình tính toán tính một thao tác ghi cho mỗi đơn vị đầu ra, thuật toán cần ít nhất một lượng công việc tỷ lệ với \(L\):
+| Đại lượng | Ý nghĩa | Điều cần biết |
+|---|---|---|
+| \(n\) | Kích thước đầu vào | Thuật toán phải đọc và xử lý dữ liệu ban đầu đến mức nào? |
+| \(K\) | Số lượng kết quả | Có bao nhiêu nghiệm hoặc bản ghi cần xuất? |
+| \(L\) | Tổng kích thước biểu diễn đầu ra | Phải ghi bao nhiêu bit, ký tự, byte hoặc đơn vị dữ liệu? |
+
+Nếu mọi kết quả đều có độ dài bị chặn bởi một hằng số, \(L\) thường tỷ lệ với \(K\). Nhưng nếu kết quả dài khác nhau, chỉ biết \(K\) chưa đủ để ước lượng chi phí xuất.
+
+Ví dụ, một thuật toán có thể tạo 100 đường đi, mỗi đường đi chỉ chứa 2 đỉnh; thuật toán khác cũng tạo 100 đường đi nhưng mỗi đường có hàng triệu đỉnh. Số lượng kết quả bằng nhau nhưng tổng kích thước đầu ra rất khác nhau.
+
+Trong bài học này, khi nói \(L\), ta đo theo đơn vị mà mô hình xuất quy định: bit, byte, ký tự, từ máy hoặc bản ghi. Nếu dữ liệu dùng mã hóa biến độ dài, cần nói rõ đang đếm ký tự hay byte.
+
+## 3. Cận dưới do việc xuất đầu ra áp đặt
+
+Giả sử đầu ra phải được ghi tường minh qua một kênh tuần tự và mỗi bước chỉ có thể ghi một số hằng đơn vị dữ liệu. Nếu đầu ra có độ dài \(L\), thuật toán cần ít nhất một lượng thao tác tỷ lệ với \(L\):
 
 \[
-T(n,K,L)\in\Omega(L).
+\boxed{T(n,L)=\Omega(L)}
 \]
 
-Đây là **cận dưới do đầu ra**. Nó không phụ thuộc vào việc thuật toán tìm ra các kết quả bằng tìm kiếm, quy hoạch động hay một kỹ thuật thông minh khác. Khi hợp đồng yêu cầu ghi mọi đơn vị dữ liệu, các đơn vị đó vẫn phải được tạo và chuyển đến nơi nhận.
+Đây là cận dưới xuất phát từ yêu cầu đầu ra, không phụ thuộc thuật toán tìm nghiệm cụ thể. Dù thuật toán tính được đáp án bằng một công thức rất nhanh, nếu đề bài yêu cầu in toàn bộ \(L\) ký tự thì nó vẫn phải ghi đủ lượng dữ liệu đó.
 
-Đơn vị của \(L\) phải khớp với mô hình:
+Nếu mỗi lần truyền có thể ghi một khối \(B\) đơn vị và mô hình đo số lần truyền khối, cận tương ứng là \(\Omega(L/B)\) lần truyền, với giả định mỗi khối có thể được ghi đầy đủ. Nếu mô hình đếm từng ký tự hoặc bit được xuất, cận tự nhiên là \(\Omega(L)\).
 
-- Nếu đo \(L\) bằng từ máy và mỗi lần ghi một từ có chi phí hằng số, cận dưới là \(\Omega(L)\) thao tác ghi từ.
-- Nếu đo bằng bit, trong mô hình đếm thao tác trên từng bit, cận dưới là \(\Omega(L)\) thao tác bit. Trong mô hình từ máy có độ rộng \(w\), số lần ghi từ tối thiểu có thể được biểu diễn là \(\Omega(\lceil L/w\rceil)\), nhưng hệ thống vẫn phải chuyển đủ \(L\) bit.
-- Nếu truyền dữ liệu theo khối có kích thước \(B\), riêng số lần chuyển khối cần ít nhất \(\Omega(\lceil L/B\rceil)\) I/O trong mô hình khối.
+### 3.1. Ví dụ: in một chuỗi dài
 
-Nếu mỗi kết quả có kích thước cố định ít nhất \(c>0\), thì \(L\ge cK\). Khi đó:
+Nếu thuật toán đã có sẵn một chuỗi gồm \(L\) ký tự và cần ghi toàn bộ chuỗi ra đầu ra, thao tác ghi từng ký tự cần \(O(L)\) thời gian và cũng phải mất ít nhất \(\Omega(L)\) thời gian trong mô hình xuất tuần tự. Do đó, chi phí xuất là \(\Theta(L)\).
+
+Không thể gọi thao tác xuất chuỗi là \(O(1)\) chỉ vì lời gọi hàm xuất hiện một lần trong mã nguồn. Một lệnh ghi văn bản có thể thực hiện công việc tỷ lệ với độ dài nội dung.
+
+### 3.2. Cận dưới không đồng nghĩa với tổng thời gian
+
+Cận \(\Omega(L)\) chỉ cho biết phần xuất không thể nhanh hơn mức đó. Thuật toán còn có thể phải tìm nghiệm, kiểm tra điều kiện, sắp xếp kết quả hoặc loại bỏ trùng lặp.
+
+Một cách mô tả tổng quát là:
 
 \[
-T(n,K,L)\in\Omega(K).
+T(n,L)=T_{\mathrm{compute}}(n,L)+T_{\mathrm{write}}(L),
 \]
 
-Cận \(\Omega(K)\) chỉ đủ để phản ánh số kết quả khi kích thước mỗi kết quả được giới hạn dưới bởi một hằng số. Với kết quả có độ dài biến thiên, cận theo \(L\) thường chính xác hơn.
+với \(T_{\mathrm{write}}(L)=\Omega(L)\) trong mô hình xuất tuần tự. Tùy thuật toán, phần tính toán có thể lớn hơn phần xuất, hoặc phần xuất có thể là chi phí chi phối.
 
-Cận dưới này giúp đánh giá một thuật toán có thể tối ưu đến đâu. Nếu riêng việc ghi đầu ra đã cần \(\Omega(L)\), không thể kỳ vọng tổng thời gian nhỏ hơn bậc đó trong cùng mô hình. Mục tiêu hợp lý là giảm phần tính toán ngoài chi phí bắt buộc của đầu ra, hoặc thay đổi hình thức kết quả khi yêu cầu cho phép.
+Khi có cận trên cho cả hai phần, ta có thể cộng chúng để thu được cận trên tổng thời gian. Không được chỉ cộng các bậc tiệm cận khi các phần có sự phụ thuộc phức tạp vào nhau; hãy dùng một biểu thức đủ rõ trước khi rút gọn.
 
-## 4. Khi số kết quả tăng rất nhanh
+## 4. Ví dụ về đầu ra có kích thước lớn
 
-Một số bài toán có số nghiệm tăng theo cấp số nhân hoặc giai thừa. Khi đó, liệt kê tất cả nghiệm có thể trở nên bất khả thi với đầu vào chỉ lớn hơn một chút.
+### 4.1. Liệt kê tất cả tập con
 
-### Ví dụ 1: liệt kê mọi tập con
-
-Một tập có \(n\) phần tử có \(2^n\) tập con. Mỗi phần tử có hai lựa chọn độc lập: có mặt hoặc không có mặt. Do đó:
-
-\[
-K=2^n.
-\]
-
-Nếu biểu diễn mỗi tập con bằng một vector bit có đúng \(n\) bit, tổng kích thước đầu ra là:
-
-\[
-L=n2^n\text{ bit}.
-\]
-
-Chỉ riêng việc ghi tất cả các vector bit đã cần \(\Omega(n2^n)\) thao tác bit. Một thuật toán không thể liệt kê tường minh mọi tập con trong thời gian đa thức theo \(n\), bởi số bit đầu ra tự nó đã tăng theo cấp số nhân.
-
-Với \(n=3\), có tám tập con: tập rỗng, ba tập chứa một phần tử, ba tập chứa hai phần tử và tập gồm cả ba phần tử. Khi \(n\) tăng lên 10, số tập con là 1.024; khi \(n\) tăng lên 20, số tập con đã vượt một triệu. Việc tăng gấp đôi số phần tử làm số tập con tăng gấp bốn lần.
-
-### Ví dụ 2: liệt kê mọi hoán vị
-
-Một tập gồm \(n\) phần tử có:
-
-\[
-K=n!
-\]
-
-hoán vị. Nếu mỗi hoán vị được ghi dưới dạng danh sách gồm \(n\) phần tử, tổng số lần xuất hiện phần tử trong đầu ra là \(n\cdot n!\). Nếu mỗi phần tử cần một số bit để mã hóa, kích thước thực tế còn phụ thuộc vào độ dài mã hóa đó.
-
-Vì giai thừa tăng rất nhanh, việc liệt kê toàn bộ hoán vị chỉ phù hợp với \(n\) nhỏ hoặc khi người dùng thực sự cần từng hoán vị.
-
-### Ví dụ 3: liệt kê đường đi trong đồ thị
-
-Một đồ thị có thể chứa rất nhiều đường đi đơn giữa hai đỉnh. Trong một số họ đồ thị, số đường đi tăng theo cấp số nhân theo số đỉnh. Vì thế, thuật toán tìm đường đi đầu tiên có thể kết thúc nhanh, trong khi thuật toán liệt kê tất cả đường đi phải xử lý và xuất một lượng kết quả khổng lồ.
-
-Điểm chung của ba ví dụ là số kết quả \(K\) có thể tăng nhanh hơn nhiều so với kích thước đầu vào \(n\). Khi đó, thời gian chạy cần được mô tả theo cả \(n\) và kích thước đầu ra.
-
-## 5. Phân tích thời gian cho thuật toán liệt kê
-
-Một cách phân tích hữu ích là tách thời gian thành:
-
-- \(P(n)\): chi phí chuẩn bị hoặc tiền xử lý.
-- \(G(n,K)\): chi phí tìm và tạo các kết quả, chưa tính phần ghi đầu ra nếu mô hình tách riêng.
-- \(E(L)\): chi phí mã hóa và ghi \(L\) đơn vị dữ liệu.
-
-Khi các giai đoạn được thực hiện tuần tự, ta có:
-
-\[
-T(n,K,L)=P(n)+G(n,K)+E(L).
-\]
-
-Nếu mỗi đơn vị đầu ra được ghi với chi phí hằng số, \(E(L)=\Theta(L)\). Một thuật toán có thể có phần tìm kiếm rất hiệu quả nhưng vẫn có tổng thời gian ít nhất \(\Omega(L)\).
-
-Với kết quả có kích thước gần như cố định, đôi khi có thể viết:
-
-\[
-T(n,K)=P(n)+O(K\cdot C(n)),
-\]
-
-trong đó \(C(n)\) là chi phí trung bình để tìm và tạo một kết quả. Cách viết này cần nêu rõ \(C(n)\) có bao gồm mã hóa và ghi kết quả hay không.
-
-Không nên chỉ báo một con số \(O(n^2)\) cho thuật toán liệt kê nếu số kết quả có thể lớn hơn \(n^2\). Chẳng hạn, thuật toán tạo mọi tập con cần ít nhất thời gian tỷ lệ với tổng đầu ra tường minh. Một cận chỉ phụ thuộc \(n\) có thể che khuất chi phí bắt buộc này.
-
-### Thời gian tổng và độ trễ giữa các kết quả
-
-Ngoài tổng thời gian, một số ứng dụng cần biết khi nào kết quả đầu tiên xuất hiện và khoảng cách giữa hai kết quả liên tiếp:
-
-- **Thời gian đến kết quả đầu tiên**: từ lúc bắt đầu đến khi phát ra kết quả hợp lệ đầu tiên.
-- **Độ trễ (delay)**: thời gian giữa hai kết quả liên tiếp; cũng có thể xét khoảng từ lúc bắt đầu đến kết quả đầu tiên và từ kết quả cuối đến khi thuật toán kết thúc.
-- **Tổng thời gian**: thời gian để hoàn tất việc liệt kê toàn bộ kết quả theo yêu cầu.
-
-Một thuật toán có thể có tổng thời gian tốt nhưng phải chờ rất lâu mới có kết quả đầu tiên. Ngược lại, thuật toán có thể phát kết quả đầu tiên nhanh rồi mất nhiều thời gian giữa các kết quả tiếp theo.
-
-Với bài toán cần tương tác, độ trễ thấp thường quan trọng: người dùng muốn thấy kết quả sớm trong lúc hệ thống tiếp tục tìm. Với tác vụ xử lý hàng loạt, tổng thời gian và thông lượng có thể quan trọng hơn.
-
-Một thuật toán **đa thức theo kích thước đầu ra** (output-polynomial) có tổng thời gian được chặn bởi một đa thức theo kích thước đầu vào cộng kích thước đầu ra, chẳng hạn \(O((n+L)^c)\) với một hằng số \(c\). Một thuật toán **đa thức độ trễ** (polynomial delay) bảo đảm khoảng thời gian trước kết quả đầu tiên, giữa các kết quả liên tiếp và sau kết quả cuối đều được chặn bởi một đa thức theo kích thước đầu vào. Đây là hai tiêu chí khác nhau: tổng thời gian tốt không tự động bảo đảm độ trễ giữa các kết quả nhỏ.
-
-## 6. Bộ nhớ: giữ tất cả hay phát từng phần?
-
-Cách triển khai đầu ra ảnh hưởng trực tiếp đến bộ nhớ.
-
-**Tích lũy tất cả kết quả rồi mới trả về** thường cần bộ nhớ tỷ lệ với tổng kích thước đầu ra, tức có thể là \(\Theta(L)\), ngoài bộ nhớ làm việc của thuật toán. Cách này tiện nếu cần sắp xếp, loại trùng hoặc xử lý toàn bộ kết quả trước khi trả về, nhưng dễ vượt giới hạn bộ nhớ khi \(L\) lớn.
-
-**Phát kết quả từng phần (streaming)** chuyển mỗi kết quả đến nơi nhận ngay khi tạo xong. Nếu thuật toán có thể sinh kết quả mà không cần giữ toàn bộ các kết quả trước đó, bộ nhớ làm việc có thể nhỏ hơn nhiều so với \(L\). Bộ nhớ vẫn cần cho trạng thái tìm kiếm, ngăn xếp đệ quy, cấu trúc chống trùng và bộ đệm truyền dữ liệu. Vì vậy không thể mặc định mọi thuật toán streaming đều dùng \(O(1)\) bộ nhớ.
-
-**Ghi ra tệp hoặc kho dữ liệu theo lô** giúp tránh giữ toàn bộ đầu ra trong RAM. Hệ thống có thể ghi tuần tự, chia tệp thành nhiều phần hoặc lưu từng trang kết quả. Khi làm việc với dữ liệu lớn hơn bộ nhớ chính, chi phí I/O và kích thước khối cần được tính vào mô hình.
-
-Ví dụ, một chương trình tạo hàng triệu bản ghi có thể phát từng bản ghi thành một dòng JSON vào tệp. Bộ nhớ chỉ cần giữ trạng thái sinh và một bộ đệm nhỏ, trong khi tệp lưu toàn bộ kết quả. Nếu chương trình gom tất cả bản ghi vào một danh sách rồi mới tuần tự hóa, bộ nhớ có thể tăng theo kích thước toàn bộ danh sách và cả bản sao tạm trong quá trình mã hóa.
-
-## 7. Cách kiểm soát đầu ra lớn
-
-Không phải ứng dụng nào cũng cần nhận toàn bộ kết quả trong một lần. Có nhiều chiến lược, nhưng mỗi chiến lược cần được thể hiện rõ trong hợp đồng đầu ra.
-
-### Giới hạn số kết quả
-
-Tham số giới hạn như \(K_{\max}\) cho phép trả tối đa một số kết quả nhất định. Đây là lựa chọn phù hợp khi giao diện chỉ cần một danh sách ngắn hoặc người dùng chỉ muốn xem một phần.
-
-Phải nói rõ hệ thống đã tìm đủ kết quả hay chỉ dừng ở giới hạn. Nếu có thể còn kết quả khác, phản hồi nên có trạng thái cho biết danh sách bị giới hạn và cách yêu cầu phần tiếp theo.
-
-### Phân trang
-
-Phân trang chia kết quả thành các trang có kích thước \(b\). Mỗi lần gọi chỉ trả một phần, giúp giới hạn kích thước phản hồi và bộ nhớ phía nhận.
-
-- **Offset pagination** yêu cầu bỏ qua một số kết quả đầu tiên. Cách này dễ hiểu nhưng có thể tốn kém nếu phải duyệt qua nhiều kết quả bị bỏ qua.
-- **Cursor pagination** dùng một điểm tiếp tục hoặc trạng thái duyệt để lấy trang kế tiếp. Cách này thường ổn định hơn với tập kết quả lớn hoặc thay đổi liên tục, nhưng cần xác định cách cursor gắn với thứ tự và phiên truy vấn.
-
-Nếu dữ liệu thay đổi trong lúc phân trang, hệ thống cần quy định các trang có phản ánh cùng một ảnh chụp dữ liệu hay mỗi trang đọc trạng thái mới. Nếu không, người dùng có thể thấy bản ghi lặp hoặc bị bỏ sót.
-
-### Lọc trước khi liệt kê
-
-Bộ lọc giúp giảm số kết quả cần trả. Ví dụ, thay vì liệt kê mọi đường đi, người dùng có thể yêu cầu đường đi có độ dài tối đa \(d\), chỉ xét một vùng đồ thị hoặc chỉ lấy kết quả thỏa thêm điều kiện.
-
-Lọc có thể giảm \(K\) và \(L\), nhưng chi phí kiểm tra điều kiện vẫn phải được tính. Một bộ lọc không chọn lọc có thể buộc thuật toán duyệt gần như toàn bộ không gian tìm kiếm.
-
-### Đếm thay vì liệt kê
-
-Nếu người dùng chỉ cần biết có bao nhiêu nghiệm, hãy tính số lượng thay vì tạo từng nghiệm. Một bài toán đếm có thể có thuật toán hiệu quả hơn nhiều so với bài toán liệt kê, tùy cấu trúc bài toán. Không được suy ra rằng đếm luôn dễ hơn: một số bài toán đếm cũng rất khó. Tuy vậy, khi yêu cầu chỉ là số lượng, việc tạo và truyền từng đối tượng là công việc không cần thiết.
-
-### Lấy mẫu hoặc chọn một phần
-
-Lấy mẫu ngẫu nhiên, lấy một số kết quả đại diện hoặc chỉ lấy \(k\) kết quả đầu tiên có thể phù hợp cho khám phá dữ liệu. Kết quả lấy mẫu cần được đánh dấu rõ; nó không phải danh sách đầy đủ. Nếu dùng lấy mẫu ngẫu nhiên để ước lượng số lượng hoặc tính chất của toàn bộ tập nghiệm, cần mô tả phương pháp lấy mẫu và mức bất định.
-
-### Biểu diễn nén hoặc mô tả có cấu trúc
-
-Đôi khi có thể mô tả một tập kết quả bằng công thức, cây quyết định, biểu thức chính quy, DAG chia sẻ tiền tố hoặc một cấu trúc nén. Ví dụ, thay vì ghi tất cả chuỗi nhị phân có độ dài \(n\), có thể mô tả rằng tập kết quả là toàn bộ chuỗi thuộc \(\{0,1\}^n\).
-
-Biểu diễn nén chỉ thay thế việc liệt kê khi người nhận chấp nhận dạng mô tả đó và có thể sử dụng nó. Nếu hợp đồng yêu cầu từng kết quả tường minh, một công thức nén không đáp ứng cùng yêu cầu. Cần phân biệt kích thước của mô tả nén với kích thước khi giải nén toàn bộ kết quả.
-
-## 8. Ví dụ: sinh mọi chuỗi nhị phân độ dài n
-
-Bài toán yêu cầu sinh tất cả chuỗi gồm \(n\) bit. Mỗi vị trí có hai lựa chọn, nên số kết quả là:
+Cho tập \(S\) có \(n\) phần tử. Số tập con của \(S\) là:
 
 \[
 K=2^n.
 \]
 
-Mỗi kết quả có đúng \(n\) bit, do đó tổng đầu ra có:
+Nếu biểu diễn mỗi tập con bằng một chuỗi bit độ dài \(n\), trong đó bit thứ \(i\) cho biết phần tử thứ \(i\) có thuộc tập con hay không, thì mỗi kết quả cần \(n\) bit. Tổng kích thước đầu ra là:
 
 \[
-L=n2^n\text{ bit}.
+L=n2^n
 \]
 
-Một cách sinh đơn giản là duyệt các số từ 0 đến \(2^n-1\), rồi biểu diễn mỗi số bằng đúng \(n\) bit. Mã giả:
+bit, chưa tính dấu phân cách hoặc nhãn.
 
-    for value = 0 .. 2^n - 1:
-        bits = binary_representation(value, width = n)
-        emit(bits)
+Vì thế, bất kỳ thuật toán nào phải in tường minh tất cả các tập con theo cách mã hóa này đều cần ít nhất:
 
-Nếu phép tạo và ghi một chuỗi \(n\) bit tốn \(\Theta(n)\), tổng thời gian là \(\Theta(n2^n)\). Cận này khớp với kích thước đầu ra tường minh, nên thuật toán đạt mức tối ưu theo bậc đối với yêu cầu xuất mọi chuỗi trong mô hình đó.
+\[
+\Omega(n2^n)
+\]
 
-Nếu chương trình lưu tất cả chuỗi vào một danh sách, bộ nhớ đầu ra là \(\Theta(n2^n)\) bit, chưa tính cấu trúc quản lý. Nếu chỉ phát từng chuỗi rồi giải phóng bộ đệm, bộ nhớ có thể giảm xuống còn phần trạng thái và bộ đệm \(O(n)\), tùy cách cài đặt. Tổng lượng dữ liệu phải truyền vẫn là \(n2^n\) bit.
+thao tác xuất bit. Ngay cả khi có thể xác định tập con tiếp theo bằng một số thao tác hằng số, việc ghi chuỗi bit của nó vẫn tốn thời gian tỷ lệ với \(n\).
 
-Nếu giao diện chỉ cần xem 20 chuỗi đầu tiên, hệ thống có thể dừng sau 20 kết quả. Khi đó, tác vụ thực tế đã đổi thành “lấy tối đa 20 kết quả theo thứ tự sinh”. Cần ghi rõ giới hạn này và không mô tả nó là đã liệt kê toàn bộ \(2^n\) chuỗi.
+Một vòng lặp duyệt các mặt nạ bit có thể có dạng:
 
-## 9. Đầu ra trong API, tệp và giao diện người dùng
+~~~text
+ENUMERATE-SUBSETS(n):
+    for mask = 0 to 2^n - 1:
+        for i = 0 to n - 1:
+            output bit i of mask
+        output separator
+~~~
 
-Giới hạn đầu ra không chỉ là vấn đề lý thuyết. Các hệ thống thực tế thường có giới hạn về kích thước phản hồi HTTP, thời gian chờ, bộ nhớ, dung lượng lưu trữ và khả năng hiển thị.
+Vòng ngoài có \(2^n\) lần lặp, vòng trong ghi \(n\) bit. Thời gian xuất là \(\Theta(n2^n)\) theo mô hình này.
 
-Khi thiết kế API trả danh sách lớn, cần xác định:
+### 4.2. Liệt kê tất cả hoán vị
 
-- Kích thước trang tối đa và cách lấy trang tiếp theo.
-- Thứ tự kết quả có ổn định giữa các lần gọi hay không.
-- Cursor có hết hạn hoặc phụ thuộc phiên truy vấn không.
-- Phản hồi có thông tin tổng số kết quả hay chỉ báo còn dữ liệu.
-- Hệ thống xử lý thế nào nếu người dùng ngắt kết nối giữa chừng.
-- Có giới hạn thời gian, giới hạn số kết quả hoặc giới hạn byte không.
+Với \(n\) phần tử phân biệt, số hoán vị là:
 
-Kích thước phản hồi phải tính trên dữ liệu sau tuần tự hóa. Một danh sách 1.000 đối tượng có thể lớn hơn nhiều so với 1.000 mã định danh vì JSON thêm tên trường, dấu ngoặc, dấu phẩy, chuỗi thoát và biểu diễn Unicode. Nếu mỗi đối tượng chứa nội dung dài, kích thước byte có thể tăng nhanh hơn số lượng bản ghi.
+\[
+K=n!.
+\]
 
-Với tệp đầu ra, có thể ghi tuần tự theo luồng và báo tiến độ bằng số kết quả đã ghi hoặc số byte đã ghi. Nên xác định cách xử lý khi hết dung lượng, lỗi I/O hoặc tiến trình bị dừng giữa chừng. Nếu cần tệp hoàn chỉnh, có thể ghi vào tệp tạm rồi đổi tên sau khi ghi thành công; thao tác này cần phù hợp với tính nguyên tử của hệ thống tệp đang dùng.
+Mỗi hoán vị chứa \(n\) phần tử. Nếu mỗi phần tử được biểu diễn bằng một mã có độ dài hằng số, đầu ra có kích thước \(\Theta(n\cdot n!)\) đơn vị, chưa tính dấu phân cách. Nếu mỗi phần tử cần \(\Theta(\log n)\) bit để biểu diễn chỉ số, tổng kích thước bit là:
 
-Với giao diện, không nên cố dựng hàng triệu phần tử cùng lúc. Có thể dùng phân trang, tải thêm khi cuộn, tìm kiếm thu hẹp hoặc hiển thị thống kê trước khi người dùng yêu cầu xem chi tiết. Những lựa chọn này giúp hệ thống phản hồi tốt hơn và người dùng tập trung vào phần dữ liệu có ích.
+\[
+L=\Theta(n!\,n\log n).
+\]
 
-## 10. Đo và báo cáo hiệu năng đúng cách
+Vì vậy, việc liệt kê mọi hoán vị có cận dưới thời gian do đầu ra áp đặt tương ứng với \(L\). Một thuật toán chạy theo thời gian đa thức của \(n\) không thể xuất tường minh tất cả hoán vị khi \(n\) tăng không giới hạn, vì riêng đầu ra đã có kích thước giai thừa.
 
-Một phép đo hữu ích cần tách các giai đoạn:
+### 4.3. Liệt kê các đường đi trong đồ thị
 
-1. Tiền xử lý hoặc xây dựng cấu trúc dữ liệu.
-2. Tìm kiếm và tạo kết quả.
-3. Tuần tự hóa hoặc mã hóa kết quả.
-4. Ghi ra tệp hoặc truyền qua mạng.
-5. Phía nhận phân tích và hiển thị kết quả, nếu phần này thuộc phạm vi đo.
+Một đồ thị có thể có số lượng đường đi đơn (không lặp đỉnh) rất lớn. Với một số họ đồ thị, số đường đi có thể tăng theo hàm mũ của số đỉnh.
 
-Nếu chỉ đo thời gian tạo đối tượng trong bộ nhớ rồi công bố đó là thời gian trả toàn bộ kết quả qua mạng, phép đo đã bỏ qua một phần chi phí đáng kể.
+Khi liệt kê đường đi, độ dài mỗi kết quả phụ thuộc số đỉnh trên đường đi. Nếu \(P_i\) là đường đi thứ \(i\), tổng số đỉnh phải ghi là:
 
-Khi benchmark, hãy ghi lại ít nhất kích thước đầu vào \(n\), số kết quả \(K\), kích thước đầu ra \(L\), thời gian tiền xử lý, thời gian sinh, thời gian ghi và bộ nhớ đỉnh. Nếu dùng phân trang, ghi cả kích thước trang và số trang. Với đầu ra ngẫu nhiên, cần mô tả hạt giống hoặc cách lấy mẫu để có thể tái lập phép đo.
+\[
+L_{\mathrm{vertices}}=\sum_{i=1}^{K}|P_i|.
+\]
 
-Một báo cáo tốt có thể trình bày tốc độ tạo dữ liệu theo kết quả mỗi giây hoặc byte mỗi giây. Hai số đo này trả lời hai câu hỏi khác nhau: kết quả mỗi giây phản ánh tốc độ sinh đối tượng, còn byte mỗi giây phản ánh tốc độ tạo hoặc chuyển dữ liệu. Khi kích thước mỗi kết quả thay đổi, chỉ số byte mỗi giây thường giúp so sánh chi phí truyền chính xác hơn.
+Nếu cần ghi cả nhãn cạnh, dấu phân cách hoặc trọng số, các phần đó cũng phải được tính vào kích thước đầu ra. Chỉ báo cáo \(O(K)\) có thể đánh giá thấp chi phí khi các đường đi dài.
 
-## 11. Các lỗi thường gặp
+### 4.4. In các số từ 1 đến \(N\)
 
-**Chỉ phân tích theo kích thước đầu vào.** Với bài toán liệt kê, phải tính thêm số kết quả \(K\) và tổng kích thước \(L\). Nếu không, cận thời gian có thể bỏ qua phần công việc bắt buộc.
+Giả sử đầu vào chỉ là số nguyên \(N\), được mã hóa nhị phân. Độ dài đầu vào là:
 
-**Cho rằng thuật toán nhanh thì đầu ra sẽ nhỏ.** Thời gian tìm một nghiệm và thời gian xuất mọi nghiệm là hai yêu cầu khác nhau. Một thuật toán có thể tìm từng nghiệm hiệu quả nhưng vẫn phải xuất lượng dữ liệu khổng lồ.
+\[
+m=\Theta(\log N).
+\]
 
-**Dùng \(O(K)\) khi kết quả có kích thước biến thiên.** Số lượng kết quả không phản ánh độ dài từng kết quả. Hãy dùng tổng kích thước \(L\), hoặc nêu rõ giả định mỗi kết quả có kích thước bị chặn.
+Nếu đề bài yêu cầu in tất cả các số từ \(1\) đến \(N\), mỗi số ở dạng nhị phân, tổng số bit được ghi có bậc:
 
-**Gom toàn bộ kết quả vào RAM.** Cách làm này có thể tạo thêm bản sao trong quá trình tuần tự hóa và làm bộ nhớ tăng vượt dự kiến. Hãy cân nhắc streaming hoặc ghi theo lô nếu không cần giữ toàn bộ kết quả.
+\[
+L=\Theta(N\log N).
+\]
 
-**Cắt bớt kết quả mà không thông báo.** Trả tối đa một số phần tử không đồng nghĩa với liệt kê đầy đủ. Phản hồi cần thể hiện giới hạn và cách tiếp tục nếu còn dữ liệu.
+Vì \(N\) có thể xấp xỉ \(2^m\), kích thước đầu ra có thể là hàm mũ theo độ dài mã hóa đầu vào \(m\). Thuật toán có thời gian tuyến tính theo \(N\) vẫn có thể là thời gian mũ theo \(m\).
 
-**Nhầm mô tả nén với danh sách đầy đủ.** Một biểu thức có thể đại diện cho rất nhiều kết quả, nhưng chỉ đáp ứng yêu cầu khi người nhận chấp nhận và có thể sử dụng biểu thức đó.
+Nếu \(N\) được mã hóa ở dạng một chuỗi gồm \(N\) ký hiệu đơn vị (mã hóa đơn phân), kích thước đầu vào đã là \(\Theta(N)\). Cùng một nhiệm vụ khi đó có thể có thời gian đa thức theo kích thước đầu vào. Ví dụ này cho thấy cách mã hóa đầu vào cũng ảnh hưởng đến ý nghĩa của “đa thức”.
 
-**Bỏ qua chi phí mã hóa và I/O.** Đếm số đối tượng được tạo không đủ để ước lượng thời gian truyền. Cần đo số byte thực tế và số lần chuyển khối khi phù hợp.
+## 5. Quy mô đầu ra có thể lớn hơn đầu vào rất nhiều
 
-## 12. Quy trình phân tích một bài toán liệt kê
+Một thuật toán có thể nhận đầu vào kích thước \(n\) nhưng tạo ra \(2^n\), \(n!\) hoặc nhiều kết quả hơn theo một hàm tăng nhanh khác. Điều này không nhất thiết là lỗi của thuật toán. Có thể chính yêu cầu bài toán đòi hỏi liệt kê tất cả kết quả.
 
-Khi gặp bài toán phải tạo nhiều kết quả, hãy lần lượt trả lời:
+Cần phân biệt hai nhận định:
 
-1. **Đầu vào được đo bằng gì?** Xác định \(n\), hoặc các đại lượng như số đỉnh \(V\), số cạnh \(E\).
-2. **Yêu cầu đầu ra là gì?** Quyết định, tìm một nghiệm, đếm nghiệm hay liệt kê tất cả nghiệm?
-3. **Có bao nhiêu kết quả?** Xác định \(K\), hoặc tìm một cận trên/cận dưới cho \(K\) theo \(n\).
-4. **Mỗi kết quả dài bao nhiêu?** Ước lượng tổng kích thước \(L\) theo định dạng mã hóa.
-5. **Cận dưới do đầu ra là gì?** Với đầu ra tường minh, đưa chi phí ghi \(L\) vào phân tích.
-6. **Đo những loại thời gian nào?** Tách tiền xử lý, tìm kiếm, tạo kết quả, mã hóa và ghi.
-7. **Bộ nhớ được quản lý ra sao?** Quyết định giữ tất cả, phát trực tiếp hay ghi theo lô.
-8. **Có thể thay đổi cách trả kết quả không?** Xem xét phân trang, giới hạn, lọc, đếm, lấy mẫu hoặc biểu diễn nén; ghi rõ thay đổi đó trong hợp đồng đầu ra.
-9. **Báo cáo giới hạn thế nào?** Nêu số kết quả đã trả, tổng byte, trạng thái còn kết quả và cách tiếp tục.
+- “Thuật toán không hiệu quả” có thể là nhận định về cách nó tìm hoặc tạo kết quả.
+- “Đầu ra quá lớn để có thể xuất trong thời gian đa thức theo \(n\)” có thể là giới hạn tất yếu do yêu cầu liệt kê tường minh.
 
-## 13. Tự kiểm tra cách hiểu
+Nếu mọi kết quả đều phải được ghi ra, không có thuật toán nào tránh được cận dưới do độ dài đầu ra áp đặt. Tối ưu hóa có thể giảm công việc ngoài phần xuất, giảm hằng số, giảm dữ liệu lặp hoặc thay đổi cách biểu diễn nếu đề bài cho phép; nó không thể loại bỏ lượng thông tin mà yêu cầu đầu ra bắt buộc phải cung cấp.
 
-**Tình huống 1.** Một thuật toán phải xuất 50.000 chuỗi, mỗi chuỗi dài 200 ký tự. Nếu mỗi ký tự được ghi với chi phí hằng số, riêng việc ghi đầu ra cần ít nhất bao nhiêu thao tác theo mô hình đếm ký tự? Cần ít nhất \(50.000\times200=10.000.000\) thao tác ghi ký tự, chưa tính dấu phân cách và chi phí mã hóa.
+## 6. Độ phức tạp nhạy theo đầu ra
 
-**Tình huống 2.** Một bài toán có \(2^n\) nghiệm, mỗi nghiệm được mã hóa bằng \(n\) bit. Tổng kích thước đầu ra là bao nhiêu? Là \(n2^n\) bit. Vì thế, thuật toán liệt kê tường minh mọi nghiệm có cận dưới \(\Omega(n2^n)\) thao tác bit trong mô hình ghi từng bit.
+Khi đầu ra thay đổi theo đầu vào, chỉ viết thời gian theo \(n\) có thể che mất bản chất. Ta có thể biểu diễn thời gian bằng:
 
-**Tình huống 3.** Một API trả về 100 kết quả đầu tiên và có thể còn nhiều kết quả khác. Có thể ghi trạng thái tác vụ là “đã liệt kê tất cả” không? Không. API chỉ trả một trang hoặc một phần bị giới hạn; cần báo còn kết quả và cung cấp cách tiếp tục nếu hỗ trợ.
+\[
+T(n,L),
+\]
 
-**Tình huống 4.** Một chương trình phát từng kết quả ra tệp, không giữ danh sách trong RAM. Điều đó có làm tổng kích thước dữ liệu phải ghi giảm đi không? Không. Streaming có thể giảm bộ nhớ đỉnh, nhưng tổng lượng đầu ra \(L\) và chi phí ghi vẫn còn.
+trong đó \(n\) là kích thước đầu vào và \(L\) là kích thước đầu ra. Cách phân tích này gọi là **độ phức tạp nhạy theo đầu ra** (output-sensitive complexity).
 
-**Tình huống 5.** Người dùng chỉ cần số lượng nghiệm. Có nhất thiết phải tạo từng nghiệm rồi đếm không? Không. Có thể tìm một thuật toán đếm trực tiếp nếu cấu trúc bài toán cho phép; độ khó của bài toán đếm cần được phân tích riêng.
+Một thuật toán có thời gian:
 
-## Kết luận
+\[
+T(n,L)=O(p(n)+L)
+\]
 
-Với bài toán liệt kê, kích thước đầu vào chưa đủ để mô tả toàn bộ chi phí. Cần theo dõi số lượng kết quả \(K\) và tổng kích thước dữ liệu \(L\). Khi phải xuất tường minh mọi kết quả, riêng thao tác ghi đầu ra đã tạo ra cận dưới tỷ lệ với \(L\) theo mô hình chi phí phù hợp. Streaming, phân trang, lọc, giới hạn số lượng, đếm và biểu diễn nén giúp kiểm soát bộ nhớ hoặc lượng dữ liệu phải truyền khi hợp đồng cho phép. Một phân tích tốt luôn nêu rõ đang tìm một nghiệm hay liệt kê tất cả, đầu ra được mã hóa thế nào và phần chi phí nào đã được tính.
+với \(p(n)\) là một đa thức theo \(n\), có phần chi phí tính toán đa thức theo đầu vào và phần xuất tuyến tính theo đầu ra. Đây là một dạng hiệu quả thường mong muốn trong bài toán liệt kê.
+
+Nếu mỗi kết quả có độ dài hằng số, ta có thể thay \(L\) bằng \(K\) trong biểu thức. Nếu độ dài kết quả không cố định, nên giữ \(L\) hoặc mô tả cả \(K\) lẫn độ dài các bản ghi.
+
+### 6.1. Thời gian đa thức theo đầu ra
+
+Một thuật toán có thời gian đa thức theo đầu ra (output-polynomial) nếu tổng thời gian được chặn bởi một đa thức theo kích thước đầu vào và kích thước đầu ra, ví dụ:
+
+\[
+T(n,L)=O((n+L)^c)
+\]
+
+với một hằng số \(c\) không phụ thuộc đầu vào.
+
+Điều này không có nghĩa thuật toán chạy trong thời gian đa thức theo riêng \(n\). Nếu \(L\) tăng theo hàm mũ của \(n\), tổng thời gian vẫn có thể tăng theo hàm mũ của \(n\), nhưng nó chỉ lớn hơn kích thước dữ liệu bắt buộc phải xuất một lượng đa thức.
+
+Cách đánh giá này phù hợp với bài toán liệt kê, vì một thuật toán không thể được xem là không hiệu quả chỉ vì nó cần thời gian tương ứng với lượng kết quả mà đề bài bắt buộc phải ghi.
+
+### 6.2. Ví dụ: tìm mọi giao điểm
+
+Trong hình học tính toán, một thuật toán có thể nhận \(n\) đoạn thẳng và phải liệt kê tất cả giao điểm của chúng. Gọi \(K\) là số giao điểm. Một thuật toán output-sensitive có thể có thời gian phụ thuộc cả \(n\) và \(K\), thay vì chỉ phụ thuộc \(n\).
+
+Nếu không có giao điểm, \(K=0\), thuật toán tốt có thể hoàn thành nhanh hơn nhiều so với trường hợp có rất nhiều giao điểm. Nếu có \(K\) giao điểm, việc xuất chúng vẫn cần ít nhất \(\Omega(K)\) bản ghi hoặc \(\Omega(L)\) đơn vị dữ liệu, tùy cách biểu diễn.
+
+Đây là lý do biểu thức như \(O(n\log n+K)\) có thể diễn đạt tốt hơn \(O(n^2)\) khi thuật toán thực sự chỉ làm công việc tỷ lệ với số giao điểm được tìm thấy.
+
+## 7. Phân biệt quyết định, đếm, tìm và liệt kê
+
+Các bài toán có cùng đối tượng toán học nhưng yêu cầu đầu ra khác nhau có thể có độ phức tạp rất khác.
+
+| Loại bài toán | Đầu ra yêu cầu | Chi phí cần phân tích |
+|---|---|---|
+| Quyết định (decision) | Có hay không có nghiệm | Chi phí tìm đủ thông tin để trả lời đúng |
+| Tìm một nghiệm (search) | Một nghiệm hợp lệ nếu tồn tại | Chi phí tìm và xuất một nghiệm |
+| Đếm (counting) | Số lượng nghiệm | Chi phí tính số đếm và biểu diễn số đếm |
+| Liệt kê (enumeration) | Tất cả nghiệm | Chi phí tìm, duy trì trạng thái và xuất mọi nghiệm |
+
+Ví dụ, với bài toán tập con có tổng bằng một giá trị mục tiêu:
+
+- Bài toán quyết định hỏi có tập con nào thỏa điều kiện không.
+- Bài toán tìm yêu cầu đưa ra một tập con thỏa điều kiện.
+- Bài toán đếm yêu cầu trả về số tập con thỏa điều kiện.
+- Bài toán liệt kê yêu cầu ghi ra mọi tập con thỏa điều kiện.
+
+Nếu có \(K\) nghiệm, đầu ra của bài toán liệt kê có thể lớn theo \(K\) và tổng độ dài các nghiệm. Bài toán đếm chỉ cần ghi một số nguyên, có thể cần \(\Theta(\log(K+1))\) bit để biểu diễn số lượng, dù việc tính số lượng vẫn có thể khó.
+
+Không thể suy luận rằng bài toán đếm dễ chỉ vì đầu ra ngắn; việc tính số lượng có thể cần rất nhiều công việc. Ngược lại, bài toán liệt kê có thể cần thời gian ít nhất tỷ lệ với đầu ra ngay cả khi việc tìm nghiệm tiếp theo rất dễ.
+
+## 8. Thời gian trễ trong thuật toán liệt kê
+
+Với bài toán liệt kê, tổng thời gian không phải thước đo duy nhất. Người dùng có thể muốn biết thuật toán có đưa ra kết quả đầu tiên nhanh không, có bị ngừng lâu giữa hai kết quả không và có kết thúc nhanh sau kết quả cuối không.
+
+**Thời gian trễ (delay)** là thời gian giữa hai lần xuất liên tiếp, thường được tính cả:
+
+- Thời gian từ lúc bắt đầu đến kết quả đầu tiên.
+- Thời gian giữa hai kết quả liên tiếp.
+- Thời gian từ kết quả cuối cùng đến khi thuật toán xác nhận đã hết kết quả.
+
+Một thuật toán có **độ trễ đa thức** (polynomial delay) nếu mọi khoảng thời gian nói trên đều bị chặn bởi một đa thức theo kích thước đầu vào \(n\), không phụ thuộc số thứ tự của kết quả.
+
+### 8.1. Vì sao delay hữu ích?
+
+Giả sử một bài toán có hàng tỷ kết quả. Người dùng có thể không cần chờ toàn bộ danh sách hoàn tất; họ muốn nhận kết quả đầu tiên và tiếp tục nhận kết quả đều đặn.
+
+Hai thuật toán có cùng tổng thời gian nhưng trải nghiệm khác nhau:
+
+- Thuật toán A mất rất lâu để tìm kết quả đầu tiên rồi xuất nhanh phần còn lại.
+- Thuật toán B tìm kết quả đầu tiên nhanh và tiếp tục xuất từng kết quả với khoảng cách thời gian được giới hạn.
+
+Đối với hệ thống tương tác, B có thể hữu ích hơn dù tổng thời gian hai thuật toán tương tự nhau.
+
+### 8.2. Delay và output-polynomial
+
+Độ trễ đa thức là một bảo đảm mạnh về tiến độ xuất từng kết quả. Nếu mỗi kết quả có biểu diễn không rỗng và phần xuất được tính vào delay, một thuật toán có delay đa thức thường có tổng thời gian đa thức theo \(n\) và số lượng kết quả \(K\). Vì \(K\) không vượt quá kích thước đầu ra \(L\) theo đơn vị bản ghi có dấu phân cách, tổng thời gian cũng có thể được chặn đa thức theo \(n+L\).
+
+Chiều ngược lại không luôn đúng. Một thuật toán có tổng thời gian đa thức theo \(n+L\) vẫn có thể dành một khoảng rất dài trước khi xuất kết quả đầu tiên rồi mới ghi phần lớn đầu ra. Tổng thời gian tốt theo kích thước đầu ra không tự động bảo đảm delay nhỏ theo kích thước đầu vào.
+
+Khi đọc một kết quả nghiên cứu về thuật toán liệt kê, hãy kiểm tra tác giả đang chứng minh tổng thời gian, thời gian trung bình giữa các kết quả hay delay tối đa.
+
+## 9. Bộ nhớ khi liệt kê nhiều kết quả
+
+Đầu ra lớn tạo ra một câu hỏi khác: thuật toán có cần giữ toàn bộ kết quả trong bộ nhớ trước khi trả về không?
+
+### 9.1. Lưu toàn bộ kết quả
+
+Nếu chương trình tạo một danh sách chứa tất cả \(K\) kết quả, bộ nhớ dành cho đầu ra có thể cần \(\Theta(L)\) đơn vị. Nếu \(L\) tăng theo hàm mũ, việc lưu toàn bộ đầu ra có thể vượt quá bộ nhớ khả dụng dù thuật toán có thể tạo từng kết quả một cách nhanh chóng.
+
+Một API trả về một mảng dữ liệu chứa tất cả kết quả thường phải giữ cấu trúc đầu ra cho đến khi hoàn tất việc tạo dữ liệu hoặc chuyển giao nó cho tầng tiếp theo. Khi đánh giá bộ nhớ, phải tính cả phần dữ liệu này nếu nó tồn tại đồng thời.
+
+### 9.2. Xuất tuần tự (streaming)
+
+Nếu giao diện cho phép ghi từng kết quả ngay khi tìm thấy, thuật toán có thể dùng cách xuất tuần tự:
+
+1. Tìm kết quả tiếp theo.
+2. Ghi kết quả đó ra đầu ra.
+3. Giải phóng hoặc tái sử dụng bộ đệm của kết quả vừa ghi.
+4. Tiếp tục tìm kết quả tiếp theo.
+
+Cách này có thể giảm bộ nhớ đầu ra đang giữ từ \(O(L)\) xuống còn \(O(\ell_{\max})\), trong đó \(\ell_{\max}\) là kích thước bản ghi lớn nhất đang được tạo, cộng với bộ nhớ trạng thái của thuật toán và bộ đệm I/O.
+
+Streaming không tự làm giảm tổng số bit phải xuất hoặc tổng thời gian xuất. Nó chủ yếu giảm nhu cầu giữ toàn bộ danh sách và cho phép người dùng nhận kết quả sớm.
+
+### 9.3. Bộ nhớ làm việc và bộ nhớ đầu ra
+
+Khi báo cáo không gian, cần tách:
+
+- **Bộ nhớ làm việc:** dữ liệu và trạng thái thuật toán cần để tiếp tục tính toán.
+- **Bộ nhớ đệm đầu ra:** vùng tạm để định dạng hoặc gom dữ liệu trước khi ghi.
+- **Bộ nhớ lưu kết quả:** vùng giữ những kết quả đã tạo nhưng chưa chuyển đi.
+- **Bộ nhớ đầu vào:** dữ liệu ban đầu.
+
+Một thuật toán có thể dùng \(O(n)\) bộ nhớ làm việc và streaming các kết quả, trong khi một phiên bản khác dùng \(O(L)\) bộ nhớ để lưu tất cả. Không nên gộp các phần này nếu mục tiêu là đánh giá khả năng xử lý đầu ra lớn.
+
+## 10. Nén và biểu diễn ngầm kết quả
+
+Cận dưới \(\Omega(L)\) áp dụng khi yêu cầu phải xuất đầu ra tường minh có độ dài \(L\) trong mô hình xuất đã chọn. Nếu đề bài cho phép một biểu diễn nén hoặc mô tả ngầm, kích thước dữ liệu phải xuất có thể nhỏ hơn nhiều.
+
+Ví dụ, tập tất cả chuỗi nhị phân độ dài \(n\) có \(2^n\) phần tử. Nếu yêu cầu ghi từng chuỗi, đầu ra có ít nhất \(n2^n\) bit, chưa kể dấu phân cách. Nhưng nếu được phép trả về mô tả “mọi chuỗi nhị phân có độ dài \(n\)”, mô tả đó có kích thước chỉ tỷ lệ với \(\log n\) hoặc kích thước tham số cần mã hóa, tùy định dạng.
+
+Hai kết quả này không giải cùng một hợp đồng đầu ra:
+
+- Danh sách tường minh cho phép người nhận truy cập từng chuỗi ngay mà không cần tự sinh.
+- Mô tả ngầm yêu cầu người nhận hiểu quy tắc và có thể phải tự sinh các phần tử khi cần.
+
+Khi dùng nén, cần công bố:
+
+- Định dạng nén và kích thước biểu diễn.
+- Thời gian tạo biểu diễn.
+- Thời gian giải nén hoặc sinh một kết quả.
+- Bộ nhớ cần cho giải nén.
+- Người nhận có chấp nhận biểu diễn ngầm hay bắt buộc nhận danh sách tường minh.
+
+Không được dùng kích thước mô tả nén để báo cáo chi phí của nhiệm vụ yêu cầu xuất từng kết quả nếu người nhận vẫn phải giải nén toàn bộ danh sách.
+
+## 11. Thứ tự kết quả, trùng lặp và định dạng
+
+Yêu cầu đầu ra có thể làm thay đổi đáng kể chi phí ngoài việc ghi nội dung.
+
+### 11.1. Có yêu cầu thứ tự không?
+
+Nếu kết quả có thể được xuất theo bất kỳ thứ tự nào, thuật toán có thể tạo chúng theo thứ tự tự nhiên của quá trình tìm kiếm. Nếu đề bài yêu cầu sắp xếp kết quả theo một khóa, thuật toán có thể phải lưu hoặc sắp xếp chúng.
+
+Nếu có \(K\) kết quả và mỗi kết quả được xem là một bản ghi có khóa so sánh, việc sắp xếp có thể cần \(O(K\log K)\) phép so sánh trong mô hình so sánh, ngoài chi phí xuất \(L\). Nếu khóa hoặc bản ghi có độ dài biến đổi, chi phí so sánh cũng có thể phụ thuộc độ dài dữ liệu.
+
+### 11.2. Có thể có kết quả trùng lặp không?
+
+Một quá trình tìm kiếm có thể tạo cùng một nghiệm qua nhiều nhánh. Nếu đầu ra yêu cầu mỗi nghiệm chỉ xuất một lần, thuật toán cần tránh hoặc loại bỏ trùng lặp.
+
+Một tập đã thăm, bảng băm hoặc cấu trúc sắp xếp có thể giúp loại trùng, nhưng chúng cần thời gian và bộ nhớ. Nếu đầu ra cho phép trùng lặp, chi phí và tính đúng đắn của thuật toán được định nghĩa khác.
+
+### 11.3. Định dạng cũng là đầu ra
+
+Nếu mỗi bản ghi cần nhãn, dấu ngoặc, dấu phẩy, dấu xuống dòng hoặc mã hóa Unicode, các thành phần đó đều đóng góp vào \(L\). Chuyển số nguyên sang chuỗi thập phân có chi phí phụ thuộc số chữ số. Mã hóa ký tự Unicode sang UTF-8 có thể cần số byte khác số ký tự.
+
+Vì vậy, khi ước lượng kích thước đầu ra, không nên chỉ đếm số giá trị logic. Hãy tính cả định dạng mà hệ thống thực sự phải ghi hoặc truyền.
+
+## 12. Quy trình phân tích bài toán liệt kê
+
+Có thể dùng trình tự sau khi đánh giá một thuật toán phải tạo nhiều kết quả:
+
+1. **Xác định hợp đồng đầu ra.** Cần một kết quả, số lượng kết quả hay tất cả kết quả? Có yêu cầu thứ tự và loại bỏ trùng lặp không?
+2. **Xác định cách mã hóa.** Mỗi kết quả được biểu diễn bằng bit, byte, ký tự, chỉ số, danh sách hay cấu trúc nén?
+3. **Tính số lượng kết quả \(K\).** Tìm một công thức hoặc cận trên phù hợp theo đầu vào.
+4. **Tính độ dài từng kết quả.** Nếu độ dài thay đổi, xác định tổng \(L=\sum_i\ell_i+D\).
+5. **Áp dụng cận dưới xuất.** Với đầu ra tường minh và xuất tuần tự, tổng thời gian ít nhất là \(\Omega(L)\).
+6. **Phân tích phần tìm kiếm.** Đếm chi phí để tìm nghiệm, kiểm tra, loại trùng và duy trì trạng thái.
+7. **Phân tích delay.** Xác định thời gian trước kết quả đầu tiên, giữa các kết quả và sau kết quả cuối.
+8. **Phân tích bộ nhớ.** Tách bộ nhớ làm việc, bộ đệm, đầu vào và vùng lưu kết quả.
+9. **Kiểm tra khả năng streaming hoặc nén.** Chỉ dùng khi hợp đồng đầu ra cho phép.
+10. **Báo cáo theo đầu vào và đầu ra.** Dùng \(T(n,L)\), \(T(n,K)\) hoặc biểu thức tương đương phù hợp với độ dài bản ghi.
+
+## 13. Ví dụ tổng hợp: liệt kê các nghiệm thỏa điều kiện
+
+Giả sử một bài toán có đầu vào kích thước \(n\) và có \(K\) nghiệm. Mỗi nghiệm \(i\) có độ dài \(\ell_i\), tổng độ dài là \(L\). Một thuật toán liệt kê có thể gồm:
+
+- Tiền xử lý đầu vào với chi phí \(P(n)\).
+- Tìm hoặc cập nhật trạng thái để tạo nghiệm kế tiếp.
+- Định dạng và ghi nghiệm.
+- Kết thúc khi không còn nghiệm.
+
+Nếu thuật toán có delay tối đa \(d(n)\) cho mỗi kết quả, bao gồm cả thời gian trước kết quả đầu và sau kết quả cuối, một dạng cận tổng thời gian là:
+
+\[
+T(n,K,L)=O(P(n)+(K+1)d(n)+L),
+\]
+
+nếu việc ghi \(L\) đơn vị đầu ra chưa được tính đầy đủ trong \(d(n)\). Nếu delay đã bao gồm toàn bộ định dạng và xuất của từng kết quả, không cộng lại \(L\) lần nữa.
+
+Biểu thức này cho thấy ba nguồn chi phí: tiền xử lý, khoảng thời gian để tìm từng kết quả và tổng lượng dữ liệu phải ghi. Cần định nghĩa delay thật rõ để tránh đếm hai lần hoặc bỏ sót phần xuất.
+
+Nếu \(K=0\), thuật toán vẫn có thể cần thời gian tiền xử lý và thời gian xác nhận không có nghiệm. Nếu \(K\) lớn, tổng thời gian tăng theo số kết quả và kích thước biểu diễn. Nếu các nghiệm dài khác nhau, \(L\) là tham số phản ánh chính xác hơn \(K\).
+
+## 14. Những lỗi thường gặp
+
+- **Chỉ phân tích theo kích thước đầu vào.** Với bài toán liệt kê, tổng đầu ra có thể lớn hơn đầu vào theo hàm mũ hoặc giai thừa.
+- **Đồng nhất số lượng kết quả với kích thước đầu ra.** Một kết quả có thể là một bit hoặc một đường đi dài hàng nghìn đỉnh.
+- **Bỏ qua cận dưới xuất.** Nếu phải ghi tường minh \(L\) đơn vị dữ liệu, thuật toán không thể hoàn thành phần xuất trong thời gian \(o(L)\) theo mô hình tuần tự.
+- **Gọi mọi thuật toán output-polynomial là polynomial-time theo đầu vào.** Đầu ra có thể lớn theo hàm mũ của kích thước đầu vào.
+- **Dùng \(K\) thay cho \(L\) khi độ dài bản ghi biến đổi.** Cần tính tổng độ dài thực tế hoặc một cận đủ chặt.
+- **Nhầm tổng thời gian với delay.** Tổng thời gian tốt không bảo đảm kết quả đầu tiên xuất hiện sớm hoặc khoảng cách giữa các kết quả ngắn.
+- **Cho rằng streaming làm giảm tổng lượng xuất.** Streaming giảm bộ nhớ lưu kết quả và có thể cải thiện thời gian nhận kết quả đầu tiên; nó không xóa cận dưới \(\Omega(L)\).
+- **Không tính dấu phân cách và mã hóa.** Dữ liệu định dạng thực tế có thể lớn hơn số giá trị logic.
+- **Không tính chi phí sắp xếp hoặc loại trùng.** Yêu cầu thứ tự và duy nhất có thể tạo thêm thời gian, bộ nhớ.
+- **Dùng mô tả nén cho nhiệm vụ yêu cầu danh sách tường minh.** Phải tuân thủ hợp đồng đầu ra và tính cả chi phí giải nén nếu người nhận cần mọi phần tử.
+- **Nhầm bài toán đếm với liệt kê.** Trả về số nghiệm thường có đầu ra ngắn hơn rất nhiều so với xuất từng nghiệm, nhưng chi phí tính số nghiệm vẫn cần phân tích riêng.
+
+## 15. Bài tập tự kiểm tra
+
+### Bài 1: Liệt kê tập con
+
+Một tập có \(n\) phần tử. Thuật toán phải xuất mọi tập con dưới dạng chuỗi bit độ dài \(n\). Hãy tính số kết quả và kích thước đầu ra.
+
+**Lời giải.** Có \(K=2^n\) tập con. Mỗi tập con cần \(n\) bit, nên tổng đầu ra là \(L=n2^n\) bit, chưa tính dấu phân cách. Do đó, thời gian xuất tường minh có cận dưới \(\Omega(n2^n)\).
+
+### Bài 2: Số lượng kết quả không đủ để ước lượng đầu ra
+
+Hai thuật toán đều xuất \(K\) đường đi. Thuật toán A có đường đi dài trung bình 3 đỉnh, thuật toán B có đường đi dài trung bình \(n/2\) đỉnh. Đại lượng nào cần dùng để so sánh chi phí xuất?
+
+**Lời giải.** Cần dùng tổng độ dài các đường đi \(L=\sum_i |P_i|\), cùng phần định dạng. Với giả định trung bình đã nêu, A có tổng số đỉnh đầu ra xấp xỉ \(3K\), còn B xấp xỉ \(Kn/2\). Chỉ biết \(K\) không đủ.
+
+### Bài 3: Đầu vào nhị phân
+
+Đầu vào là số nguyên \(N\) được mã hóa nhị phân, thuật toán phải in tất cả số từ 1 đến \(N\). Vì sao thời gian tuyến tính theo \(N\) có thể là thời gian mũ theo kích thước đầu vào?
+
+**Lời giải.** Độ dài mã hóa đầu vào là \(m=\Theta(\log N)\), nên \(N\) có thể tăng như \(2^m\). Chỉ riêng việc in \(N\) số đã cần ít nhất \(\Omega(N)\) bản ghi và thường \(\Theta(N\log N)\) ký tự hoặc bit theo cách biểu diễn. Do đó, thời gian tuyến tính theo giá trị \(N\) là mũ theo \(m\).
+
+### Bài 4: Delay và tổng thời gian
+
+Một thuật toán hoàn thành toàn bộ danh sách trong thời gian đa thức theo \(n+L\), nhưng chỉ xuất kết quả đầu tiên sau thời gian \(2^n\). Có thể kết luận thuật toán có polynomial delay không?
+
+**Lời giải.** Không. Polynomial delay yêu cầu cả thời gian trước kết quả đầu tiên, giữa các kết quả và sau kết quả cuối đều được chặn bởi một đa thức theo kích thước đầu vào \(n\). Khoảng chờ \(2^n\) trước kết quả đầu tiên vi phạm điều kiện này, dù tổng thời gian có thể đa thức theo kích thước đầu ra \(L\).
+
+### Bài 5: Streaming và bộ nhớ
+
+Một thuật toán có thể tìm từng nghiệm và ghi ngay ra tệp. Vì sao bộ nhớ của nó có thể nhỏ hơn phiên bản lưu toàn bộ kết quả?
+
+**Lời giải.** Phiên bản lưu toàn bộ phải giữ khoảng \(L\) đơn vị dữ liệu đầu ra cùng lúc. Phiên bản streaming chỉ cần trạng thái tìm kiếm, bộ đệm ghi và bộ nhớ cho bản ghi đang tạo, có thể là \(O(S+\ell_{\max})\) với \(S\) là bộ nhớ làm việc và \(\ell_{\max}\) là kích thước bản ghi lớn nhất. Tổng thời gian và tổng lượng dữ liệu ghi vẫn phải tính đủ.
+
+## 16. Kết luận
+
+Với bài toán yêu cầu liệt kê nhiều kết quả, kích thước đầu ra là một phần thiết yếu của phân tích độ phức tạp. Số lượng kết quả \(K\) và tổng độ dài biểu diễn \(L\) là hai đại lượng khác nhau; nếu kết quả có độ dài biến đổi, cần theo dõi cả hai hoặc dùng trực tiếp \(L\).
+
+Khi phải xuất tường minh \(L\) đơn vị dữ liệu, phần xuất có cận dưới \(\Omega(L)\). Vì vậy, nên mô tả thời gian theo cả kích thước đầu vào và đầu ra, đồng thời xét delay, bộ nhớ làm việc, định dạng, thứ tự, trùng lặp và khả năng streaming. Nếu dùng biểu diễn nén hoặc ngầm, phải nói rõ hợp đồng đầu ra đã thay đổi như thế nào. Một phân tích tốt cho biết phần chi phí nào do thuật toán tạo ra và phần nào là giới hạn không thể tránh khỏi của lượng kết quả mà bài toán yêu cầu.

@@ -1,468 +1,362 @@
 # Tập có thứ tự và sơ đồ Hasse
 
-Quan hệ bao hàm giữa các tập hoặc quan hệ chia hết giữa các số có thể chứa nhiều cặp suy ra từ nhau. Nếu vẽ tất cả các cặp, hình nhanh chóng rối vì có cả vòng tự nối và những cạnh bắc cầu dư. Sơ đồ Hasse giữ lại các liên hệ trực tiếp cần thiết để đọc một thứ tự hữu hạn.
+Trong nhiều bài toán, ta cần so sánh các đối tượng theo một tiêu chí nhưng không phải lúc nào cũng so sánh được mọi cặp. Ví dụ, một tập quyền có thể bao hàm một tập quyền khác; một số nguyên dương có thể là ước của số khác; một công việc có thể phải hoàn thành trước công việc khác. Những quan hệ này tạo ra một **thứ tự bộ phận**: một số cặp có thể so sánh, một số cặp không thể so sánh, nhưng quan hệ vẫn tuân theo các quy tắc nhất quán.
 
-Bài học thuộc chương **Thứ tự và dàn**, trong nền tảng toán học cho khoa học máy tính. Mục tiêu là hiểu tập có thứ tự bộ phận, định nghĩa quan hệ phủ, dựng và đọc sơ đồ Hasse. Các ví dụ về tập con, ước số và phụ thuộc tác vụ cho thấy cách phân biệt một cạnh được vẽ với toàn bộ quan hệ thứ tự mà các đường đi biểu diễn.
+Một tập hợp đi kèm thứ tự bộ phận được gọi là **tập có thứ tự bộ phận** (partially ordered set, viết tắt là poset). Với tập hữu hạn, **sơ đồ Hasse** là cách biểu diễn trực quan các quan hệ thứ tự quan trọng mà không cần vẽ mọi quan hệ suy ra từ tính bắc cầu.
 
-## 1. Tập có thứ tự bộ phận
+Bài học thuộc chương **Thứ tự và dàn** của module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**. Nội dung tập trung vào định nghĩa thứ tự bộ phận, phân biệt thứ tự bộ phận với thứ tự toàn phần, quan hệ phủ, cách dựng và đọc sơ đồ Hasse, cùng các ứng dụng trong cấu trúc tập hợp và lập lịch phụ thuộc.
 
-Một **tập có thứ tự bộ phận**, hay *poset*, là một cặp:
+Sau bài học, bạn có thể:
 
-\[
-(P,\preceq),
-\]
+- Kiểm tra một quan hệ có phải là thứ tự bộ phận hay không.
+- Phân biệt hai phần tử so sánh được và không so sánh được.
+- Nhận biết phần tử nhỏ nhất/lớn nhất, tối tiểu/tối đại và các cận.
+- Xác định quan hệ phủ và dựng sơ đồ Hasse cho một poset hữu hạn.
+- Đọc quan hệ thứ tự từ sơ đồ Hasse mà không nhầm cạnh trực tiếp với quan hệ thứ tự nói chung.
+- Dùng poset và sơ đồ Hasse để mô hình hóa bao hàm tập hợp, tính chia hết và phụ thuộc công việc.
 
-trong đó \(\preceq\) là quan hệ trên \(P\) thỏa:
+## 1. Quan hệ thứ tự bộ phận
 
-1. Phản xạ: \(x\preceq x\).
-2. Phản đối xứng: \(x\preceq y\land y\preceq x\Rightarrow x=y\).
-3. Bắc cầu: \(x\preceq y\land y\preceq z\Rightarrow x\preceq z\).
+Cho tập X và quan hệ hai ngôi `≤` trên X. Quan hệ `≤` là **thứ tự bộ phận** nếu thỏa mãn ba tính chất sau:
 
-Các phần tử \(x,y\) **so sánh được** nếu \(x\preceq y\) hoặc \(y\preceq x\). Nếu không có cả hai chiều, chúng không so sánh được.
-
-Thứ tự toàn phần yêu cầu mọi cặp đều so sánh được. Thứ tự bộ phận cho phép những cặp độc lập theo quan hệ đang xét.
-
-Phần chặt của thứ tự là:
+1. **Phản xạ:** mỗi phần tử có quan hệ với chính nó.
 
 \[
-x\prec y\iff x\preceq y\land x\ne y.
+\forall x\in X,\quad x\le x.
 \]
 
-### Ví dụ
-
-Trên \(\mathcal P(\{a,b\})\), quan hệ \(\subseteq\) là thứ tự bộ phận. Hai tập \(\{a\}\), \(\{b\}\) không so sánh được, dù cả hai đều nằm trong \(\{a,b\}\).
-
-Trên các số nguyên dương, quan hệ chia hết cũng là một thứ tự bộ phận. Số \(2\) và \(3\) không chia hết lẫn nhau.
-
-## 2. Vì sao không vẽ mọi cặp của quan hệ?
-
-Trên \(P=\{1,2,3\}\) với thứ tự số học, các cặp thuộc \(\le\) là:
+2. **Phản đối xứng:** nếu x đứng trước y và y đứng trước x thì hai phần tử phải bằng nhau.
 
 \[
-(1,1),(2,2),(3,3),(1,2),(2,3),(1,3).
+\forall x,y\in X,\quad
+(x\le y\land y\le x)\Rightarrow x=y.
 \]
 
-Nếu vẽ toàn bộ, ta có ba vòng tự nối và ba mũi tên giữa các đỉnh. Nhưng:
-
-- Các vòng tự nối đã được bảo đảm bởi tính phản xạ.
-- Liên hệ \(1\le3\) đã suy ra từ \(1\le2\le3\).
-
-Sơ đồ Hasse không vẽ các phần thông tin có thể suy ra ấy. Nó chỉ giữ cạnh giữa các phần tử không có phần tử trung gian theo thứ tự.
-
-Không được hiểu việc bỏ cạnh trực tiếp \(1\to3\) là xóa \((1,3)\) khỏi quan hệ. Cặp vẫn thuộc thứ tự, chỉ không cần được vẽ riêng.
-
-## 3. Quan hệ phủ
-
-Nói \(y\) **phủ** \(x\), ký hiệu trong bài:
+3. **Bắc cầu:** nếu x đứng trước y và y đứng trước z thì x đứng trước z.
 
 \[
-x\mathrel{\lessdot}y,
+\forall x,y,z\in X,\quad
+(x\le y\land y\le z)\Rightarrow x\le z.
 \]
 
-khi:
+Một cặp `(X,≤)` thỏa ba tính chất trên được gọi là **poset**. Ký hiệu `≤` chỉ vai trò của quan hệ thứ tự; nó không nhất thiết là phép so sánh số học thông thường.
+
+### Ví dụ: quan hệ bao hàm tập hợp
+
+Với một tập nền U, xét họ các tập con của U và quan hệ `⊆`. Quan hệ này là thứ tự bộ phận:
+
+- `A⊆A` nên có tính phản xạ.
+- Nếu `A⊆B` và `B⊆A` thì `A=B`, nên có tính phản đối xứng.
+- Nếu `A⊆B` và `B⊆C` thì `A⊆C`, nên có tính bắc cầu.
+
+Do đó `(𝒫(U),⊆)` là một poset, trong đó `𝒫(U)` là tập lũy thừa của U.
+
+### Ví dụ: quan hệ chia hết
+
+Trên tập các số nguyên dương, định nghĩa `a≤_d b` khi a là ước của b, tức tồn tại số nguyên dương k sao cho `b=ka`. Đây là thứ tự bộ phận:
+
+- Mọi số nguyên dương a là ước của chính nó vì `a=1·a`.
+- Nếu a là ước của b và b là ước của a thì với a,b dương, hai điều kiện buộc `a=b`.
+- Nếu a là ước của b và b là ước của c thì a là ước của c.
+
+Quan hệ này khác thứ tự số học. Chẳng hạn 2 và 3 không so sánh được theo quan hệ chia hết: 2 không là ước của 3 và 3 cũng không là ước của 2.
+
+## 2. Thứ tự bộ phận và thứ tự toàn phần
+
+Hai phần tử x và y trong poset được gọi là **so sánh được** nếu `x≤y` hoặc `y≤x`. Nếu cả hai điều kiện đều sai, chúng **không so sánh được**.
+
+Một thứ tự bộ phận là **thứ tự toàn phần** (total order, linear order) nếu mọi cặp phần tử đều so sánh được:
 
 \[
-x\prec y
+\forall x,y\in X,\quad x\le y\lor y\le x.
 \]
 
-và không có \(z\in P\) thỏa:
+Ví dụ:
+
+- Thứ tự `≤` thông thường trên số nguyên là thứ tự toàn phần.
+- Quan hệ bao hàm `⊆` trên `𝒫({a,b})` là thứ tự bộ phận nhưng không toàn phần, vì `{a}` và `{b}` không bao hàm nhau.
+- Quan hệ chia hết trên các số nguyên dương là thứ tự bộ phận nhưng không toàn phần, vì 2 và 3 không so sánh được.
+
+Thứ tự toàn phần cho phép đặt mọi phần tử vào một hàng duy nhất. Thứ tự bộ phận cho phép nhiều nhánh: một phần tử có thể đứng trên một phần tử khác theo quan hệ, nhưng không nhất thiết có vị trí so sánh với mọi phần tử còn lại.
+
+### Chuỗi và phản chuỗi
+
+Trong một poset:
+
+- **Chuỗi** (chain) là tập con mà mọi cặp phần tử đều so sánh được. Thứ tự trên chuỗi là thứ tự toàn phần.
+- **Phản chuỗi** (antichain) là tập con mà mọi cặp phần tử khác nhau đều không so sánh được.
+
+Trong poset chia hết trên các ước dương của 12, tập `{1,2,4,12}` là một chuỗi vì `1|2`, `2|4`, `4|12`. Tập `{2,3}` là một phản chuỗi vì 2 và 3 không là ước của nhau.
+
+Chuỗi thể hiện một dãy phụ thuộc hoặc thứ tự có thể so sánh; phản chuỗi thể hiện các phần tử độc lập theo quan hệ đang xét.
+
+## 3. Thứ tự nghiêm ngặt và quan hệ phủ
+
+Từ thứ tự bộ phận `≤`, ta định nghĩa thứ tự nghiêm ngặt `<` bằng:
 
 \[
-x\prec z\prec y.
+x<y\quad\Longleftrightarrow\quad x\le y\land x\ne y.
 \]
 
-Công thức đầy đủ:
+Trong poset, `<` có tính bất phản xạ (`x<x` không bao giờ đúng) và bắc cầu. Ta dùng `<` khi nói x nhỏ hơn y nhưng không bằng y.
+
+Một phần tử y được gọi là **phủ** (covers) x nếu:
 
 \[
-\boxed{
-x\lessdot y
-\iff
-x\prec y\land
-\neg\exists z\in P,\quad x\prec z\land z\prec y.
-}
+\boxed{x<y\quad\text{và không tồn tại }z\in X\text{ sao cho }x<z<y.}
 \]
 
-Đây là liên hệ trực tiếp của thứ tự trên chính tập \(P\) đang xét.
+Khi y phủ x, ta nói x được y phủ. Quan hệ phủ chỉ giữ những bước thứ tự trực tiếp, không có phần tử trung gian nằm giữa.
 
-### 3.1. Phủ không đồng nghĩa nhỏ hơn
+Ví dụ, trong thứ tự chia hết trên các ước dương của 12:
 
-Trên \(\{1,2,3\}\) theo thứ tự số:
+- 2 phủ 1 vì `1|2` và không có ước nào của 12 nằm thực sự giữa 1 và 2 theo quan hệ chia hết.
+- 4 phủ 2 vì `2|4` và không có phần tử z trong poset sao cho `2|z`, `z|4` nhưng z khác 2 và 4.
+- 12 không phủ 2 vì có phần tử trung gian 4: `2|4|12`.
+
+Quan hệ phủ là thành phần cơ bản để dựng sơ đồ Hasse.
+
+## 4. Sơ đồ Hasse là gì?
+
+**Sơ đồ Hasse** (Hasse diagram) là biểu diễn đồ thị của một poset hữu hạn. Mỗi phần tử được vẽ thành một nút. Ta nối hai nút x và y bằng một đoạn thẳng khi phần tử lớn hơn phủ phần tử nhỏ hơn.
+
+Theo quy ước thường dùng:
+
+- Phần tử nhỏ hơn được đặt thấp hơn.
+- Phần tử lớn hơn được đặt cao hơn.
+- Đường nối giữa hai nút biểu diễn quan hệ phủ.
+- Không vẽ mũi tên; hướng từ dưới lên thể hiện chiều tăng của thứ tự.
+- Không vẽ vòng lặp phản xạ và không vẽ các cạnh có thể suy ra từ tính bắc cầu.
+
+Do đó, sơ đồ Hasse là biểu diễn rút gọn của thứ tự. Không có cạnh trực tiếp giữa x và z không có nghĩa x và z không có quan hệ; có thể tồn tại một đường đi đi lên từ x đến z qua các phần tử trung gian.
+
+## 5. Ví dụ dựng sơ đồ Hasse: các ước dương của 12
+
+Xét tập:
 
 \[
-1\lessdot2,
-\qquad2\lessdot3,
+P=\{1,2,3,4,6,12\}
 \]
 
-nhưng không có \(1\lessdot3\), vì \(2\) nằm giữa. Dù vậy, \(1\prec3\) vẫn đúng.
+với quan hệ chia hết `|`. Ta viết `a≤_d b` khi `a|b`.
 
-### 3.2. Phủ phụ thuộc tập đang xét
+### Bước 1: xác định các cặp có quan hệ
 
-Trên tập \(P=\{1,3\}\) với thứ tự số học, \(3\) phủ \(1\), vì không có phần tử nào của \(P\) nằm giữa.
-
-Việc số \(2\) tồn tại ở bên ngoài \(P\) không cản quan hệ phủ trên \(P\). Khi xác định phần tử trung gian, phải giữ đúng miền của poset.
-
-## 4. Quy ước của sơ đồ Hasse hữu hạn
-
-Với một poset hữu hạn, sơ đồ Hasse được dựng như sau:
-
-1. Mỗi phần tử của \(P\) là một đỉnh có nhãn.
-2. Nối \(x\) với \(y\) nếu \(y\) phủ \(x\).
-3. Đặt phần tử nhỏ hơn ở phía dưới, phần tử lớn hơn ở phía trên.
-4. Không vẽ vòng tự nối.
-5. Không vẽ cạnh chỉ thể hiện một liên hệ bắc cầu đã có đường qua các đỉnh khác.
-
-Thông thường không cần mũi tên vì chiều đi lên đã chỉ chiều của thứ tự.
-
-Một sơ đồ có thể có nhiều cách bố trí hình học. Khoảng cách, góc cạnh và độ dài nét vẽ không phải giá trị toán học của thứ tự, trừ khi bài toán bổ sung ý nghĩa khác.
-
-### 4.1. Giữ cả những đỉnh không có cạnh
-
-Một phần tử không so sánh được với phần tử khác vẫn phải xuất hiện như một đỉnh riêng. Sơ đồ không chỉ là tập cạnh; nó còn phải thể hiện toàn bộ tập đỉnh \(P\).
-
-## 5. Ví dụ 1: các tập con của một tập hai phần tử
-
-Cho:
+Vì 1 là ước của mọi phần tử trong P, ta có `1|2`, `1|3`, `1|4`, `1|6` và `1|12`. Ngoài ra:
 
 \[
-P=\mathcal P(\{a,b\})
-=\{\varnothing,\{a\},\{b\},\{a,b\}\},
-\]
-
-với thứ tự \(\subseteq\).
-
-Các cặp phủ là:
-
-\[
-\varnothing\lessdot\{a\},
-\quad
-\varnothing\lessdot\{b\},
+2|4,\quad 2|6,\quad 2|12,
 \]
 
 \[
-\{a\}\lessdot\{a,b\},
-\quad
-\{b\}\lessdot\{a,b\}.
+3|6,\quad 3|12,\quad 4|12,\quad 6|12.
 \]
 
-Sơ đồ:
+Ta chưa vẽ tất cả các cặp này vì nhiều quan hệ có thể suy ra qua phần tử trung gian.
+
+### Bước 2: giữ lại các quan hệ phủ
+
+Các quan hệ phủ là:
+
+\[
+1\prec2,\quad 1\prec3,
+\]
+
+\[
+2\prec4,\quad 2\prec6,\quad 3\prec6,
+\]
+
+\[
+4\prec12,\quad 6\prec12.
+\]
+
+Không vẽ cạnh `1–4` vì có trung gian 2; không vẽ cạnh `2–12` vì có trung gian 4 hoặc 6; không vẽ cạnh `3–12` vì có trung gian 6.
+
+### Bước 3: đặt các phần tử theo tầng
+
+Một cách bố trí sơ đồ Hasse:
 
 ```mermaid
 flowchart BT
-    e["∅"] --- a["{a}"]
-    e --- b["{b}"]
-    a --- ab["{a,b}"]
-    b --- ab
+    one[1] --- two[2]
+    one --- three[3]
+    two --- four[4]
+    two --- six[6]
+    three --- six
+    four --- twelve[12]
+    six --- twelve
 ```
 
-Đọc được:
+Mỗi nút ở dưới là ước của các nút được nối ngay phía trên nó. Có thể thay đổi khoảng cách hoặc vị trí ngang của các nút, miễn là giữ đúng quan hệ phủ và hướng tăng từ dưới lên.
 
-- \(\varnothing\subseteq\{a\}\subseteq\{a,b\}\).
-- \(\varnothing\subseteq\{b\}\subseteq\{a,b\}\).
-- \(\{a\}\), \(\{b\}\) không so sánh được.
-- \(\varnothing\subseteq\{a,b\}\) dù không có một cạnh trực tiếp nối hai đỉnh này.
+### Đọc quan hệ từ sơ đồ
 
-Có bốn cạnh phủ. Quan hệ không chặt đầy đủ có chín cặp: bốn cặp tự nối và năm cặp chặt. Hai đường khác nhau từ \(\varnothing\) lên \(\{a,b\}\) vẫn chỉ biểu diễn một cặp thứ tự đầu–cuối.
+- Có đường đi đi lên từ 1 đến 12, nên `1|12`.
+- Có đường đi từ 2 đến 12 qua 4 hoặc qua 6, nên `2|12`.
+- Không có đường đi đi lên giữa 2 và 3 theo cả hai chiều, nên hai phần tử không so sánh được.
+- 4 và 6 cũng không so sánh được: 4 không là ước của 6 và 6 không là ước của 4.
 
-## 6. Cách đọc quan hệ từ đường đi lên
+Đường đi trong sơ đồ Hasse biểu diễn quan hệ thứ tự bắc cầu; một cạnh đơn lẻ chỉ biểu diễn quan hệ phủ.
 
-Trong sơ đồ Hasse của một poset hữu hạn:
+## 6. Ví dụ sơ đồ Hasse theo quan hệ bao hàm
 
-\[
-\boxed{
-x\preceq y
-\iff
-x=y\text{ hoặc có đường đi lên từ }x\text{ đến }y.
-}
-\]
-
-Nếu đường có ít nhất một cạnh, ta có \(x\prec y\).
-
-### 6.1. Từ đường đi đến thứ tự
-
-Mỗi cạnh đi lên là một cặp phủ, nên là một cặp chặt. Ghép các cạnh và dùng bắc cầu, ta suy ra phần tử đầu nhỏ hơn phần tử cuối.
-
-### 6.2. Từ thứ tự đến đường phủ
-
-Giả sử \(x\prec y\). Nếu \(y\) phủ \(x\), đã có một cạnh.
-
-Nếu không, có một phần tử nằm giữa. Tiếp tục chèn phần tử trung gian vào chuỗi từ \(x\) đến \(y\) khi còn có thể. Vì \(P\) hữu hạn, quá trình không thể chèn vô hạn phần tử phân biệt.
-
-Khi dừng, mỗi cặp liên tiếp không có phần tử trung gian, nên là một cặp phủ. Chuỗi ấy tạo đường đi lên từ \(x\) đến \(y\).
-
-Tính hữu hạn là cơ sở để phép dựng này hoàn tất.
-
-## 7. Ví dụ 2: các ước dương của 12
-
-Xét:
+Xét tập nền `U={a,b}` và poset `(𝒫(U),⊆)`. Tập lũy thừa là:
 
 \[
-P=\{1,2,3,4,6,12\},
+\mathcal P(U)=\{\varnothing,\{a\},\{b\},\{a,b\}\}.
 \]
 
-với:
-
-\[
-a\preceq b\iff a\mid b.
-\]
-
-Các cặp phủ:
-
-\[
-1\lessdot2,\quad1\lessdot3,
-\]
-
-\[
-2\lessdot4,\quad2\lessdot6,\quad3\lessdot6,
-\]
-
-\[
-4\lessdot12,\quad6\lessdot12.
-\]
-
-Sơ đồ:
+Quan hệ bao hàm cho sơ đồ Hasse dạng hình kim cương:
 
 ```mermaid
 flowchart BT
-    d1["1"] --- d2["2"]
-    d1 --- d3["3"]
-    d2 --- d4["4"]
-    d2 --- d6["6"]
-    d3 --- d6
-    d4 --- d12["12"]
-    d6 --- d12
+    empty[∅] --- aonly[{a}]
+    empty --- bonly[{b}]
+    aonly --- both[{a,b}]
+    bonly --- both
 ```
 
-Một số kết luận:
+Tập rỗng nằm dưới cùng vì `∅⊆A` với mọi A. Tập `{a,b}` nằm trên cùng vì mọi tập con của U đều là tập con của `{a,b}`. Hai tập `{a}` và `{b}` không so sánh được vì không tập nào bao hàm tập còn lại.
 
-- \(2\preceq12\) vì có đường \(2\to4\to12\), hoặc \(2\to6\to12\).
-- \(3\preceq12\) qua \(6\).
-- \(3\) và \(4\) không so sánh được theo chia hết.
-- \(4\) và \(6\) không so sánh được, dù cùng nằm dưới \(12\).
+Sơ đồ này thể hiện rõ cấu trúc phân nhánh của thứ tự bộ phận: từ tập rỗng có thể thêm a hoặc b; sau đó hai nhánh cùng dẫn đến tập `{a,b}`.
 
-Không vẽ cạnh \(1\) đến \(12\), vì có nhiều phần tử trung gian. Nhưng \(1\mid12\) vẫn thuộc thứ tự.
+## 7. Phần tử tối tiểu, tối đại, nhỏ nhất và lớn nhất
 
-Giá trị số lớn hơn không tự tạo một cạnh hoặc quan hệ chia hết. Sơ đồ đang biểu diễn thứ tự theo chia hết, không phải thứ tự số học thông thường.
+Các khái niệm này có vẻ gần nhau nhưng không đồng nghĩa.
 
-## 8. Dựng sơ đồ từ tập cặp
+Cho poset `(P,≤)`:
 
-Giả sử đã có một quan hệ thứ tự không chặt \(R\) trên tập hữu hạn \(P\).
+- `m` là **phần tử nhỏ nhất** (least/minimum) nếu `m≤x` với mọi `x∈P`.
+- `M` là **phần tử lớn nhất** (greatest/maximum) nếu `x≤M` với mọi `x∈P`.
+- `m` là **tối tiểu** (minimal) nếu không tồn tại `x∈P` sao cho `x<m`.
+- `M` là **tối đại** (maximal) nếu không tồn tại `x∈P` sao cho `M<x`.
 
-Một quy trình:
+Phần tử nhỏ nhất luôn là tối tiểu, nhưng một phần tử tối tiểu không nhất thiết là phần tử nhỏ nhất. Tương tự, phần tử lớn nhất luôn là tối đại, nhưng một phần tử tối đại không nhất thiết là phần tử lớn nhất.
 
-1. Kiểm tra \(R\) thật sự phản xạ, phản đối xứng và bắc cầu.
-2. Bỏ các cặp đường chéo \((x,x)\) khỏi danh sách cần vẽ.
-3. Với mỗi \(x\prec y\), tìm xem có \(z\) thỏa \(x\prec z\prec y\) không.
-4. Chỉ giữ cặp không có phần tử trung gian.
-5. Bố trí các đỉnh sao cho cạnh đi từ nhỏ lên lớn.
+### Ví dụ: một poset có hai phần tử tối tiểu
 
-Mã giả tìm các cặp phủ:
+Xét `P={2,3,6}` với quan hệ chia hết. Ta có:
 
-```text
-function covers(P, leq):
-    edges = empty set
+- 2 và 3 đều tối tiểu vì không có phần tử nào khác trong P là ước của chúng.
+- 6 là tối đại vì không có phần tử nào khác trong P là bội của 6.
+- Không có phần tử nhỏ nhất: 2 không là ước của 3 và 3 không là ước của 2.
+- 6 là phần tử lớn nhất vì 2 và 3 đều là ước của 6.
 
-    for each x in P:
-        for each y in P:
-            if x == y or not leq(x, y):
-                continue
+Ví dụ này cho thấy một poset có thể có nhiều phần tử tối tiểu nhưng không có phần tử nhỏ nhất. Với poset hữu hạn không rỗng, luôn tồn tại ít nhất một phần tử tối tiểu và ít nhất một phần tử tối đại; nhưng không nhất thiết có phần tử nhỏ nhất hoặc lớn nhất.
 
-            has_middle = false
-            for each z in P:
-                if z != x and z != y and leq(x, z) and leq(z, y):
-                    has_middle = true
-                    break
+### Cách đọc trên sơ đồ Hasse
 
-            if not has_middle:
-                add (x, y) to edges
+Theo quy ước phần tử lớn hơn nằm cao hơn:
 
-    return edges
-```
+- Nút không có cạnh đi xuống đến nút thấp hơn là phần tử tối tiểu.
+- Nút không có cạnh đi lên đến nút cao hơn là phần tử tối đại.
+- Phần tử nhỏ nhất, nếu tồn tại, nằm dưới mọi nút và có đường đi đi lên đến mọi phần tử.
+- Phần tử lớn nhất, nếu tồn tại, nằm trên mọi nút và có đường đi đi lên từ mọi phần tử.
 
-Các kiểm tra `leq` dùng quan hệ thứ tự ban đầu, không chỉ các cạnh đã vẽ. Với \(n\) phần tử và phép kiểm tra quan hệ có chi phí hằng số, cách duyệt có chặn trên \(O(n^3)\).
+Một nút ở đáy sơ đồ có thể chỉ là tối tiểu chứ chưa chắc là nhỏ nhất; cần kiểm tra nó có nằm dưới tất cả các nút hay không.
 
-### 8.1. Không xóa một liên hệ chỉ vì có chung đỉnh
+## 8. Cận trên, cận dưới và phần tử biên
 
-Muốn bỏ cạnh \(x\) đến \(y\), phải có một đường thay thế **theo chiều đi lên**. Việc hai đỉnh cùng nối tới một đỉnh thứ ba không đủ.
+Cho tập con `S⊆P` của một poset `(P,≤)`.
 
-Ví dụ, trong hình kim cương, \(\{a\}\) và \(\{b\}\) cùng nối lên \(\{a,b\}\), nhưng điều đó không làm chúng so sánh được với nhau.
+- `u∈P` là **cận trên** (upper bound) của S nếu `s≤u` với mọi `s∈S`.
+- `l∈P` là **cận dưới** (lower bound) của S nếu `l≤s` với mọi `s∈S`.
+- **Cận trên bé nhất** (least upper bound, supremum) là cận trên nhỏ hơn hoặc bằng mọi cận trên khác.
+- **Cận dưới lớn nhất** (greatest lower bound, infimum) là cận dưới lớn hơn hoặc bằng mọi cận dưới khác.
 
-## 9. Khôi phục thứ tự từ sơ đồ
+Cận trên hoặc cận dưới có thể nằm ngoài S nhưng vẫn thuộc P. Cận trên bé nhất và cận dưới lớn nhất, nếu tồn tại, là duy nhất theo tính phản đối xứng.
 
-Với tập đỉnh \(P\) và các cạnh phủ đã hướng ngầm từ dưới lên, quan hệ thứ tự được khôi phục bằng:
+Ví dụ, trong poset các ước dương của 12 theo quan hệ chia hết, xét `S={2,3}`:
 
-- Thêm mọi cặp \((x,x)\).
-- Thêm mọi cặp \((x,y)\) có đường đi lên từ \(x\) đến \(y\).
+- 6 và 12 đều là cận trên vì cả 2 và 3 đều là ước của các số đó.
+- 6 là cận trên bé nhất vì `6|12` và không có cận trên nào nhỏ hơn 6 theo quan hệ chia hết.
+- 1 là cận dưới lớn nhất vì 1 là ước chung của 2 và 3; không có cận dưới nào lớn hơn 1 theo quan hệ này.
 
-Có thể diễn đạt là lấy quan hệ đường đi rồi bổ sung đường chéo.
+Trên sơ đồ Hasse, cận trên của S là nút có đường đi đi lên từ mọi phần tử trong S. Cận trên bé nhất là cận trên nằm thấp nhất theo thứ tự, không nhất thiết là nút có tọa độ hình học thấp nhất nếu sơ đồ được bố trí không chuẩn.
 
-Các đường không được đi xuống rồi đi lên tùy ý. Trong hình kim cương, đường hình học từ \(\{a\}\) xuống \(\varnothing\) rồi lên \(\{b\}\) không chứng minh \(\{a\}\subseteq\{b\}\), vì nó không đi lên toàn bộ.
+Các khái niệm cận trên bé nhất và cận dưới lớn nhất là nền tảng để nghiên cứu **dàn** (lattice). Một poset là dàn nếu mọi cặp phần tử đều có cận trên bé nhất và cận dưới lớn nhất. Bài học này dùng các khái niệm cận để đọc sơ đồ Hasse; tính chất dàn sẽ được phân tích sâu hơn trong nội dung về cấu trúc dàn.
 
-### 9.1. Một hình có chu trình không hướng vẫn có thể hợp lệ
+## 9. Quy trình dựng sơ đồ Hasse
 
-Hình kim cương tạo một vòng nếu bỏ qua chiều cao. Điều đó không vi phạm thứ tự. Vấn đề bị cấm là chu trình theo chiều đi lên, vì nó sẽ làm một phần tử nhỏ hơn chặt chính nó.
+Với một poset hữu hạn `(P,≤)`, hãy thực hiện theo thứ tự:
 
-Sơ đồ Hasse không bắt buộc là một cây. Một đỉnh có thể phủ nhiều đỉnh dưới và được nhiều đỉnh trên phủ.
+1. **Kiểm tra quan hệ:** xác nhận phản xạ, phản đối xứng và bắc cầu trên P.
+2. **Tìm quan hệ nghiêm ngặt:** xét `x<y` khi `x≤y` và `x≠y`.
+3. **Tìm quan hệ phủ:** giữ cặp `x<y` nếu không có z nào nằm giữa x và y.
+4. **Đặt tầng:** phần tử thấp hơn ở dưới, phần tử cao hơn ở trên; các phần tử không so sánh được có thể đặt cùng tầng nếu bố cục phù hợp.
+5. **Nối cạnh:** nối đúng các cặp quan hệ phủ; không vẽ mũi tên.
+6. **Rà soát tính bắc cầu:** nếu một quan hệ đã được thể hiện bằng đường đi, không thêm cạnh trực tiếp giữa hai đầu mút.
+7. **Kiểm tra lại:** đọc từ sơ đồ để bảo đảm mọi quan hệ thứ tự ban đầu đều được suy ra bằng đường đi đi lên.
 
-## 10. Chuỗi và phản chuỗi trên sơ đồ
+### Mẹo xác định cạnh phủ
 
-Một **chuỗi** là tập con mà mọi cặp phần tử đều so sánh được.
+Khi xét `x<y`, hãy tìm tất cả phần tử z thỏa `x<z<y`. Nếu có ít nhất một z, không vẽ cạnh trực tiếp x–y. Nếu không có z nào, x và y là một cặp phủ và phải được nối.
 
-Trong ví dụ các ước của \(12\):
+Không nên chỉ dựa vào khoảng cách số học hoặc độ dài đoạn thẳng để quyết định có cạnh hay không. Quan hệ phủ phụ thuộc vào các phần tử nằm trong poset, không phụ thuộc vào những đối tượng bên ngoài tập P.
 
-\[
-\{1,2,4,12\}
-\]
+## 10. Ứng dụng trong khoa học máy tính
 
-là một chuỗi vì:
+### Phụ thuộc công việc và thứ tự thực hiện
 
-\[
-1\mid2\mid4\mid12.
-\]
-
-Một **phản chuỗi** là tập con mà mọi cặp phần tử phân biệt đều không so sánh được. Ví dụ:
+Giả sử một dự án có các công việc A, B, C, D. Công việc A phải hoàn thành trước B và C; cả B và C phải hoàn thành trước D. Ta có quan hệ:
 
 \[
-\{4,6\}
+A<B,\quad A<C,\quad B<D,\quad C<D.
 \]
 
-là phản chuỗi trong thứ tự chia hết đang xét.
+B và C không so sánh được: thứ tự bộ phận không yêu cầu chúng phải có thứ tự trước-sau với nhau. Sơ đồ Hasse có A ở dưới, B và C ở giữa, D ở trên.
 
-Khi đọc hình, phải kiểm tra đường đi chứ không chỉ vị trí tương đối. Một đỉnh được vẽ cao hơn đỉnh khác chưa đủ suy ra quan hệ giữa chúng; cần có đường đi lên nối hai đỉnh.
+Một lịch thực thi hợp lệ có thể là `A, B, C, D` hoặc `A, C, B, D`. Mỗi lịch là một thứ tự toàn phần mở rộng (linear extension) của thứ tự bộ phận ban đầu. Sơ đồ Hasse cho biết những ràng buộc bắt buộc; nó không áp đặt thứ tự cho các công việc độc lập.
 
-Các phần tử không so sánh được không nhất thiết phải được đặt cùng độ cao. Cách bố trí có thể được thay đổi để hình dễ đọc mà không đổi quan hệ.
+Trong hệ thống xây dựng phần mềm, các bước biên dịch, kiểm thử và đóng gói cũng có quan hệ phụ thuộc. Có thể dùng đồ thị có hướng không chu trình (DAG) để biểu diễn thứ tự; một phép sắp xếp topo tạo ra một thứ tự thực hiện thỏa mọi phụ thuộc.
 
-## 11. Đọc các phần tử ở biên của thứ tự
+### Bao hàm quyền và tập tính năng
 
-Một phần tử \(m\) là **tối tiểu** nếu không có \(x\prec m\). Trong sơ đồ hữu hạn, đó là đỉnh không có cạnh đi xuống từ nó.
+Giả sử mỗi vai trò có một tập quyền. Đặt `R₁≤R₂` khi tập quyền `R₁⊆R₂`. Nếu quyền của vai trò đọc là `{view}`, quyền của vai trò biên tập là `{view,edit}` và quyền quản trị là `{view,edit,delete}`, ta có một chuỗi:
 
-Một phần tử \(M\) là **tối đại** nếu không có \(M\prec x\). Đó là đỉnh không có cạnh đi lên từ nó.
+\[
+\{view\}\subseteq\{view,edit\}
+\subseteq\{view,edit,delete\}.
+\]
 
-Điều này khác với:
+Nếu có hai vai trò với các quyền `{view,export}` và `{view,edit}`, chúng có thể không so sánh được: mỗi vai trò có một quyền mà vai trò kia không có. Poset giúp biểu diễn quan hệ bao hàm mà không cần gán một điểm số tổng quát cho mọi vai trò.
 
-- **Nhỏ nhất:** \(m\preceq x\) với mọi \(x\in P\).
-- **Lớn nhất:** \(x\preceq M\) với mọi \(x\in P\).
+### Quan hệ chia hết và cấu trúc ước
 
-Ví dụ, nếu \(P=\{a,b,c\}\) và chỉ có các so sánh chặt \(a\prec c\), \(b\prec c\), thì:
+Sơ đồ Hasse của quan hệ ước số giúp quan sát cách một số được tạo từ các thừa số và các ước trung gian. Đây là nền tảng cho một số bài toán về phân tích thừa số, ước chung và bội chung. Với các số dương, quan hệ chia hết tạo ra một poset; các nút và đường đi cho thấy quan hệ ước số trực tiếp và gián tiếp.
 
-- \(a,b\) đều tối tiểu.
-- Không có phần tử nhỏ nhất, vì \(a,b\) không so sánh được.
-- \(c\) là phần tử lớn nhất.
+### Trạng thái và mức hoàn thiện
 
-Vị trí thấp nhất trong cách vẽ chưa thay thế định nghĩa “nhỏ hơn mọi phần tử”. Để kết luận nhỏ nhất, phải có đường lên từ phần tử đó tới mọi đỉnh khác.
+Trong một quy trình, trạng thái x có thể được xem là nhỏ hơn trạng thái y nếu y chứa mọi thông tin hoặc bước hoàn thành đã có trong x. Quan hệ bao hàm trạng thái có thể tạo thành poset. Các trạng thái không thể so sánh được có thể phản ánh hai nhánh tiến triển khác nhau, chẳng hạn hai cấu hình đã hoàn thành những phần việc khác nhau.
 
-## 12. Khi dữ liệu ban đầu là một đồ thị phụ thuộc
+## 11. Những lỗi thường gặp
 
-Giả sử tác vụ có các cạnh phụ thuộc trực tiếp:
+- **Chỉ kiểm tra tính phản xạ và bắc cầu:** còn phải kiểm tra phản đối xứng để có thứ tự bộ phận.
+- **Nhầm phản đối xứng với đối xứng:** phản đối xứng không nói rằng `x≤y` kéo theo `y≤x`; nó chỉ yêu cầu nếu cả hai chiều cùng đúng thì x=y.
+- **Cho rằng mọi cặp đều phải so sánh được:** điều đó chỉ đúng với thứ tự toàn phần.
+- **Vẽ tất cả quan hệ vào sơ đồ Hasse:** sơ đồ chỉ vẽ quan hệ phủ; quan hệ bắc cầu được biểu diễn bằng đường đi.
+- **Bỏ cạnh phủ:** nếu không có phần tử trung gian, hai phần tử phải được nối trực tiếp.
+- **Nhầm nút tối tiểu với phần tử nhỏ nhất:** tối tiểu chỉ nói không có phần tử thấp hơn nó; nhỏ nhất phải thấp hơn mọi phần tử.
+- **Nhầm cận trên với phần tử lớn nhất:** cận trên chỉ cần lớn hơn mọi phần tử trong tập con S đang xét; phần tử lớn nhất phải lớn hơn mọi phần tử của toàn poset P.
+- **Dựa vào vị trí hình học thay cho quan hệ:** chiều cao và khoảng cách trong sơ đồ chỉ là cách bố trí; quan hệ được xác định bởi cạnh và đường đi.
+- **Quên miền của quan hệ:** cùng một công thức quan hệ có thể có tính chất khác nhau trên các tập nền khác nhau.
 
-```text
-A → B → C
-A → C
-```
+## 12. Bài tập tự kiểm tra
 
-Nếu ý nghĩa thứ tự là “có một đường phụ thuộc từ tác vụ trước đến tác vụ sau”, thì cạnh trực tiếp \(A\to C\) dư về mặt mô tả khả năng đi đến. Sơ đồ Hasse của thứ tự này chỉ cần \(A\to B\), \(B\to C\).
+**Bài 1 – Kiểm tra thứ tự bộ phận.** Trên tập số nguyên, xét quan hệ `aRb` khi `a≤b` theo thứ tự số học. Chứng minh R phản xạ, phản đối xứng và bắc cầu. Quan hệ này có phải thứ tự toàn phần không?
 
-Tuy nhiên, cần xác định đúng ngữ nghĩa:
+**Bài 2 – Bao hàm tập hợp.** Với `U={a,b,c}`, xét họ `𝒫(U)` theo quan hệ `⊆`. Cho hai phần tử `{a}` và `{b,c}`. Chúng có so sánh được không? Nêu lý do.
 
-- Nếu một cạnh chỉ ghi có quan hệ trước–sau, đường bắc cầu có thể làm cạnh trực tiếp dư.
-- Nếu cạnh còn mang dữ liệu riêng như nhãn hoặc một yêu cầu độc lập, xóa cạnh khỏi mô hình thực thi có thể làm mất thông tin ngoài thứ tự.
+**Bài 3 – Chia hết.** Trên `P={1,2,3,4,6,12}`, dùng quan hệ chia hết. Liệt kê tất cả cặp phủ và giải thích vì sao không có cạnh trực tiếp từ 2 đến 12.
 
-Sơ đồ Hasse rút gọn **thông tin thứ tự**, không tự bảo đảm giữ mọi thuộc tính phụ của một đồ thị ứng dụng.
+**Bài 4 – Tối tiểu và nhỏ nhất.** Xét `P={2,3,6}` theo quan hệ chia hết. Xác định các phần tử tối tiểu, tối đại, phần tử nhỏ nhất và phần tử lớn nhất (nếu có).
 
-Đồ thị có chu trình phụ thuộc giữa hai tác vụ khác nhau không trực tiếp cho một thứ tự bộ phận qua khả năng đi đến: có thể có hai chiều mà hai tác vụ vẫn khác nhau, vi phạm phản đối xứng. Cần xử lý hoặc mô hình hóa cấu trúc ấy riêng trước khi gọi nó là poset.
+**Bài 5 – Cận.** Trong poset các ước dương của 12 theo quan hệ chia hết, xét `S={2,3}`. Tìm tất cả cận trên trong P, cận trên bé nhất, các cận dưới và cận dưới lớn nhất.
 
-## 13. Các quy ước hình học cần đọc đúng
+**Bài 6 – Dựng sơ đồ Hasse.** Xét tập `𝒫({a,b})` theo quan hệ bao hàm. Vẽ sơ đồ Hasse, xác định phần tử nhỏ nhất, lớn nhất và hai phần tử không so sánh được.
 
-### 13.1. Nét giao nhau không tự tạo đỉnh
+**Bài 7 – Phụ thuộc công việc.** Một quy trình có các ràng buộc A trước C, B trước C, C trước D và C trước E. Vẽ sơ đồ Hasse và liệt kê hai thứ tự toàn phần hợp lệ. Những cặp công việc nào không bị ràng buộc thứ tự trực tiếp?
 
-Nếu hai cạnh cắt nhau trên hình nhưng không có đỉnh hoặc nhãn tại điểm cắt, điểm đó không phải phần tử của poset. Không được đổi hướng đi sang cạnh khác tại một giao điểm không phải đỉnh.
+**Bài tập tổng hợp:** Một hệ thống cấp quyền có các vai trò với tập quyền `R₁={read}`, `R₂={read,write}`, `R₃={read,export}` và `R₄={read,write,export,admin}`. Định nghĩa quan hệ thứ tự bằng bao hàm tập quyền; kiểm tra đây là poset; dựng sơ đồ Hasse; xác định các cặp không so sánh được; và giải thích vì sao không thể xếp mọi vai trò thành một chuỗi theo mức quyền mà không làm mất thông tin.
 
-### 13.2. Không có cạnh trực tiếp chưa đủ kết luận không so sánh được
-
-Có thể tồn tại đường đi qua nhiều đỉnh. Cần kiểm tra cả hai chiều đường đi lên.
-
-### 13.3. Cao hơn không tự có nghĩa lớn hơn
-
-Tọa độ hình học chỉ phục vụ cách vẽ. Quan hệ được đọc từ cạnh và đường đi, không từ khoảng cách hoặc việc một nhãn nằm cao hơn nhãn khác.
-
-### 13.4. Không phải mọi cạnh chặt đều là cạnh phủ
-
-Nếu có \(x\prec z\prec y\), liên hệ \(x\prec y\) không được vẽ thành cạnh phủ. Vẽ thêm nó có thể tạo một đồ thị biểu diễn thứ tự, nhưng chưa là sơ đồ Hasse tối giản theo định nghĩa.
-
-## 14. Giới hạn khi chuyển sang poset vô hạn
-
-Bài học tập trung vào poset hữu hạn, nơi mọi so sánh chặt đều có thể đi qua hữu hạn cạnh phủ.
-
-Với poset vô hạn, các cạnh phủ không luôn đủ khôi phục toàn bộ thứ tự. Trên \(\mathbb Q\) với thứ tự \(\le\), giữa mọi \(x<y\) có số hữu tỉ \((x+y)/2\). Vì vậy không cặp nào là cặp phủ, dù có rất nhiều cặp so sánh chặt.
-
-Ngược lại, trên \(\mathbb N\), các cạnh \(n\lessdot n+1\) vẫn cho đường hữu hạn từ mỗi \(n\) đến mỗi số tự nhiên lớn hơn nó.
-
-Do đó, không nên áp dụng cách đọc “có đường phủ khi và chỉ khi có thứ tự” cho mọi poset vô hạn mà không kiểm tra thêm điều kiện. Tính hữu hạn là một bảo đảm đủ trong các ví dụ và thuật toán của bài.
-
-## 15. Quy trình đọc hoặc kiểm tra một sơ đồ Hasse
-
-1. Xác định tập đỉnh và ý nghĩa quan hệ thứ tự.
-2. Đọc chiều tăng: thông thường từ dưới lên.
-3. Ghi nhớ mọi phần tử so sánh được với chính nó dù không có vòng vẽ.
-4. Dùng đường đi lên để suy các so sánh bắc cầu.
-5. Chỉ kết luận không so sánh được khi không có đường đi lên theo cả hai chiều.
-6. Kiểm tra cạnh vẽ có thật là phủ, không có phần tử trung gian.
-7. Giữ các đỉnh cô lập và phân biệt giao điểm nét với đỉnh.
-8. Với sơ đồ dựng từ dữ liệu, xác nhận quan hệ thật sự là thứ tự bộ phận trước khi rút gọn.
-
-Các bước này giúp tách cấu trúc toán học khỏi những lựa chọn trình bày trên hình.
-
-## 16. Bài tập có lời giải
-
-### Bài 1: Chuỗi ba phần tử
-
-Với \(P=\{1,2,3\}\) theo \(\le\), cần những cạnh phủ nào? Có vẽ cạnh \(1\) đến \(3\) không?
-
-**Lời giải:** các cạnh phủ là \(1\lessdot2\), \(2\lessdot3\). Không vẽ cạnh \(1\) đến \(3\) vì có \(2\) nằm giữa, nhưng vẫn đọc được \(1\le3\) qua đường đi.
-
-### Bài 2: Phủ phụ thuộc miền
-
-Trên \(P=\{1,3\}\) theo thứ tự số học, \(3\) có phủ \(1\) không?
-
-**Lời giải:** có. Không phần tử nào của \(P\) nằm giữa hai số. Số \(2\) không thuộc miền nên không ngăn quan hệ phủ trên \(P\).
-
-### Bài 3: Hình kim cương
-
-Trong sơ đồ \(\mathcal P(\{a,b\})\), vì sao có hai đường từ \(\varnothing\) đến \(\{a,b\}\) mà chỉ có một cặp thứ tự đầu–cuối?
-
-**Lời giải:** quan hệ là tập các cặp, không phải tập các đường có đếm lặp. Hai đường cùng chứng minh cặp \((\varnothing,\{a,b\})\) thuộc quan hệ.
-
-### Bài 4: Không có cạnh
-
-Nếu hai đỉnh không có cạnh trực tiếp, có thể kết luận chúng không so sánh được không?
-
-**Lời giải:** chưa. Có thể tồn tại đường đi lên nhiều cạnh. Chỉ khi không có đường đi lên theo cả hai chiều mới không so sánh được trong sơ đồ hữu hạn.
-
-### Bài 5: Các ước của 6
-
-Dựng các cặp phủ trên \(\{1,2,3,6\}\) theo chia hết.
-
-**Lời giải:** \(1\lessdot2\), \(1\lessdot3\), \(2\lessdot6\), \(3\lessdot6\). Cặp \(1\mid6\) không là phủ vì có \(2\) hoặc \(3\) ở giữa. Sơ đồ có dạng kim cương.
-
-### Bài 6: Tối tiểu và nhỏ nhất
-
-Cho các so sánh chặt \(a\prec c\), \(b\prec c\), với \(a,b\) không so sánh được. Những phần tử tối tiểu là gì? Có phần tử nhỏ nhất không?
-
-**Lời giải:** \(a,b\) đều tối tiểu. Không có phần tử nhỏ nhất vì không phần tử nào trong hai phần tử này nhỏ hơn phần tử còn lại.
-
-### Bài 7: Một đỉnh cô lập
-
-Một poset có phần tử \(z\) không so sánh được với mọi phần tử khác. Có được bỏ \(z\) vì nó không tạo cạnh phủ nào không?
-
-**Lời giải:** không. \(z\) vẫn là phần tử của poset và phải được vẽ như một đỉnh riêng. Các cặp phản xạ cũng được hiểu có mặt.
-
-### Bài 8: Poset vô hạn dày đặc
-
-Tại sao cạnh phủ không khôi phục được thứ tự trên \(\mathbb Q\) theo \(\le\)?
-
-**Lời giải:** giữa mọi \(x<y\) có số hữu tỉ trung gian, nên không cặp nào là phủ. Dù vậy, các cặp \(x<y\) vẫn tồn tại. Giả thiết hữu hạn đã được dùng để bảo đảm phân rã so sánh thành các cạnh phủ.
-
-## 17. Điều cần giữ khi dùng sơ đồ Hasse
-
-Sơ đồ Hasse hữu hạn biểu diễn tập có thứ tự bằng các cạnh phủ, bỏ vòng tự nối và cạnh bắc cầu dư. Quan hệ đầy đủ được đọc bằng bằng nhau hoặc đường đi lên, không chỉ bằng các cạnh trực tiếp.
-
-Hãy giữ rõ miền, chiều thứ tự và định nghĩa phủ. Khi đọc hình, dùng các đỉnh và đường đi thay cho trực giác về khoảng cách, độ cao hoặc giao điểm nét. Những nguyên tắc này giúp sơ đồ trở thành một công cụ lập luận chính xác về bao hàm, chia hết và phụ thuộc giữa các đối tượng.
+Khi đọc hoặc dựng sơ đồ Hasse, hãy bắt đầu từ ba tính chất của thứ tự bộ phận. Sau đó xác định các cặp phủ và chỉ nối những cặp không có phần tử trung gian. Đọc một đường đi đi lên như quan hệ thứ tự được suy ra qua tính bắc cầu; phân biệt rõ các nút tối tiểu/tối đại với phần tử nhỏ nhất/lớn nhất để tránh kết luận sai từ hình vẽ.

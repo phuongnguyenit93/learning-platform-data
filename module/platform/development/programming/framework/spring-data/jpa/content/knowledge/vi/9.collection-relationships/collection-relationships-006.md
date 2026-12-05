@@ -453,6 +453,6 @@ Không nhầm `jakarta.persistence.OrderBy` với API sắp xếp chuyên biệt
 - Cả hai đều thuộc Jakarta Persistence; Spring Data JPA dùng các mapping này cùng Hibernate hoặc provider JPA được cấu hình. Để chứng minh đúng, hãy luôn **ghi rồi nạp lại** trong integration test.
 
 Tài liệu chuẩn và giải thích chuyên sâu:
-- Jakarta Persistence 3.2 — `OrderBy`: https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/orderby
-- Jakarta Persistence 3.2 — `OrderColumn`: https://javadoc.io/static/jakarta.persistence/jakarta.persistence-api/3.2.0/jakarta.persistence/jakarta/persistence/OrderColumn.html
+- Jakarta Persistence 3.1 — `OrderBy`: https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/orderby
+- Jakarta Persistence 3.1 — `OrderColumn`: https://javadoc.io/static/jakarta.persistence/jakarta.persistence-api/3.1.0/jakarta.persistence/jakarta/persistence/OrderColumn.html
 - Hibernate ORM User Guide — Collections/Ordered Lists: https://docs.hibernate.org/orm/6.6/userguide/html_single/#collections

@@ -1,541 +1,333 @@
 # Bất biến và cách phát hiện đại lượng được bảo toàn
 
-Một quá trình có thể thay đổi nhiều thành phần của trạng thái nhưng vẫn giữ nguyên một điều gì đó. Chuyển một viên bi từ hộp này sang hộp khác không đổi tổng số bi. Hoán đổi hai phần tử của mảng không đổi số lần xuất hiện của từng giá trị. Một phép biến đổi có thể đổi số lượng cụ thể nhưng giữ nguyên tính chẵn lẻ.
+Khi một hệ thống thay đổi trạng thái qua nhiều bước, không phải mọi đặc điểm của trạng thái đều thay đổi. Có những tính chất luôn đúng sau mỗi chuyển trạng thái; ta gọi chúng là **bất biến**. Trong số đó, có những đại lượng giữ nguyên giá trị qua mọi bước, được gọi là **đại lượng được bảo toàn**. Nhận ra các tính chất này giúp ta chứng minh một quá trình không thể đi đến trạng thái nhất định, kiểm tra thuật toán và phát hiện lỗi trong mô hình.
 
-Những tính chất không bị phá vỡ bởi các thao tác được phép gọi là **bất biến**. Khi tìm được một đại lượng có giá trị không đổi, ta có một cách đặc biệt hữu ích để tạo bất biến: giá trị hiện tại luôn bằng giá trị ban đầu.
+Trong khoa học máy tính, bất biến xuất hiện trong vòng lặp, thuật toán trên đồ thị, cấu trúc dữ liệu, phép biến đổi dữ liệu và chứng minh bằng quy nạp. Kỹ năng quan trọng là xác định trạng thái, mô tả các thao tác được phép, đề xuất đại lượng ứng viên rồi chứng minh rằng thao tác không làm mất tính chất đó.
 
-Bất biến giúp chứng minh thuật toán giữ được điều kiện đúng, phát hiện trạng thái không thể đạt và tìm ra cấu trúc ẩn sau những phép biến đổi rời rạc.
+## 1. Trạng thái và chuyển trạng thái
 
-## 1. Trạng thái, thao tác và bất biến
+Để tìm bất biến, trước hết cần mô tả hệ thống bằng trạng thái và quy tắc thay đổi.
 
-Gọi $S$ là tập trạng thái. Viết:
+- **Trạng thái** chứa thông tin cần thiết để mô tả hệ thống tại một thời điểm, chẳng hạn vị trí các phần tử trong mảng, số lượng vật ở mỗi ngăn hoặc các đỉnh đã được duyệt.
+- **Chuyển trạng thái** là một thao tác biến trạng thái hiện tại thành trạng thái tiếp theo, chẳng hạn đổi chỗ hai phần tử, di chuyển một vật hoặc tăng biến đếm.
+- **Trạng thái ban đầu** là trạng thái mà quá trình bắt đầu.
+- **Trạng thái đạt được** là trạng thái có thể xuất hiện sau một số hữu hạn chuyển trạng thái hợp lệ từ trạng thái ban đầu.
 
-$$
-s\longrightarrow s'
-$$
+Ký hiệu `S` là tập trạng thái và `T` là quan hệ chuyển trạng thái. Nếu từ trạng thái `s` có thể thực hiện một bước để đến `s'`, ta viết:
 
-nếu một thao tác hợp lệ có thể biến trạng thái $s$ thành $s'$.
+\[
+s\;T\;s'.
+\]
 
-Một tính chất $Inv(s)$ là bất biến đối với quá trình bắt đầu tại $s_0$ nếu nó đúng ở mọi trạng thái đạt được từ $s_0$.
+Một quá trình là một dãy:
 
-Cách chứng minh quen thuộc gồm:
+\[
+s_0\;T\;s_1\;T\;s_2\;T\;\cdots\;T\;s_k.
+\]
 
-1. **Khởi tạo:** $Inv(s_0)$ đúng.
-2. **Bảo toàn:** với mọi bước hợp lệ đang xét,
+Trong đó `s₀` là trạng thái ban đầu. Bất biến là tính chất được duy trì trên mọi trạng thái đạt được, chứ không chỉ đúng ở một vài thời điểm được quan sát.
 
-$$
-Inv(s)\land(s\longrightarrow s')
-\rightarrow Inv(s').
-$$
+## 2. Bất biến là gì?
 
-Khi đó, theo quy nạp trên số bước, $Inv$ đúng sau mọi số bước hữu hạn.
+Một vị từ `I(s)` là bất biến nếu:
 
-Nếu có nhiều trạng thái ban đầu được phép, bước khởi tạo phải đúng với tất cả các trạng thái đó.
+1. **Khởi tạo:** `I(s₀)` đúng với mọi trạng thái ban đầu được phép.
+2. **Bảo toàn:** với mọi chuyển trạng thái hợp lệ `s T s'`, nếu `I(s)` đúng thì `I(s')` cũng đúng.
 
-### Bất biến không nhất thiết là một con số không đổi
+Từ hai điều kiện này, bằng quy nạp theo số bước chuyển trạng thái, ta suy ra `I` đúng ở mọi trạng thái đạt được.
 
-Ví dụ, “mọi số lượng đều không âm” có thể là bất biến dù các số lượng liên tục thay đổi.
+\[
+I(s_0)\land
+\forall s,s'\;(I(s)\land sTs'\Rightarrow I(s'))
+\Rightarrow
+\forall k\ge 0,\ I(s_k).
+\]
 
-Một **đại lượng được bảo toàn** là hàm $F$ trên trạng thái sao cho:
+Bất biến không nhất thiết là một con số. Nó có thể là một quan hệ, một giới hạn, một điều kiện logic hoặc một cấu trúc dữ liệu luôn được duy trì. Ví dụ:
 
-$$
-s\longrightarrow s'
-\quad\Rightarrow\quad
-F(s')=F(s).
-$$
+- Mọi chỉ số trong một đoạn đã xử lý đều nằm trong giới hạn mảng.
+- Tập phần tử hiện có luôn bằng một hoán vị của tập phần tử ban đầu.
+- Tổng số token trong hai ngăn luôn bằng tổng ban đầu.
+- Mỗi đỉnh trong đồ thị được đánh dấu đã thăm đều có thể đi tới từ đỉnh bắt đầu theo một đường đi hợp lệ.
 
-Khi đó ta có bất biến:
+Một tính chất đúng ở trạng thái ban đầu chưa chắc là bất biến. Ta còn phải chứng minh mọi thao tác được phép đều duy trì nó.
 
-$$
-F(s)=F(s_0)
-$$
+## 3. Đại lượng được bảo toàn là gì?
 
-trên mọi trạng thái đạt được.
+Đại lượng được bảo toàn là một hàm đo trạng thái có giá trị không đổi qua mọi chuyển trạng thái hợp lệ. Gọi:
 
-Vì vậy, đại lượng bảo toàn là một cách xây dựng bất biến. Khái niệm bất biến còn bao gồm các điều kiện, bất đẳng thức và quan hệ giữa nhiều thành phần trạng thái.
+\[
+f:S\rightarrow A
+\]
 
-## 2. Ví dụ đầu tiên: chuyển bi giữa hai hộp
+là hàm từ tập trạng thái sang một miền giá trị `A`. Đại lượng `f` được bảo toàn nếu:
 
-Trạng thái là cặp số nguyên không âm:
+\[
+\forall s,s'\in S,\quad sTs'\Rightarrow f(s')=f(s).
+\]
 
-$$
-s=(a,b),
-$$
+Nếu hệ thống bắt đầu ở `s₀`, ta có:
 
-trong đó $a,b$ là số bi trong hai hộp.
+\[
+f(s_k)=f(s_{k-1})=\cdots=f(s_0).
+\]
 
-Thao tác duy nhất được phép là chuyển một bi từ hộp A sang hộp B:
+Điều này cho biết giá trị của đại lượng không phụ thuộc số bước đã thực hiện.
 
-$$
-(a,b)\longrightarrow(a-1,b+1),
-\qquad a\ge1.
-$$
+**Đại lượng được bảo toàn là một dạng bất biến:** vị từ `I(s): f(s)=c`, với `c=f(s₀)`, luôn đúng. Nhưng không phải mọi bất biến đều là một đại lượng số không đổi. Ví dụ, giới hạn `0 ≤ i ≤ n` của chỉ số vòng lặp có thể vẫn đúng trong khi `i` tăng sau mỗi bước.
 
-### 2.1. Tổng số bi được bảo toàn
+| Khái niệm | Nội dung | Ví dụ |
+|---|---|---|
+| Bất biến | Một tính chất luôn đúng trên mọi trạng thái đạt được | `0 ≤ i ≤ n` |
+| Đại lượng được bảo toàn | Giá trị của một hàm trạng thái luôn không đổi | Tổng số token ở hai ngăn |
+| Đại lượng thay đổi có quy luật | Giá trị thay đổi nhưng có thể giúp xây dựng bất biến khác | Số phần tử đã xử lý tăng mỗi vòng |
 
-Đặt:
+Sự phân biệt này giúp chọn đúng mục tiêu chứng minh. Khi tìm một đại lượng bảo toàn, ta tìm hàm `f` không đổi. Khi tìm bất biến nói chung, ta có thể tìm bất kỳ vị từ nào được khởi tạo đúng và được bảo toàn.
 
-$$
-F(a,b)=a+b.
-$$
+## 4. Ví dụ cơ bản: di chuyển token giữa hai ngăn
 
-Sau một bước:
+Giả sử có hai ngăn `A` và `B` chứa lần lượt `a` và `b` token. Mỗi thao tác chuyển một token từ ngăn này sang ngăn kia. Trạng thái là cặp `(a,b)`, với `a,b` là số nguyên không âm.
 
-$$
-F(a-1,b+1)
-=(a-1)+(b+1)
-=a+b
-=F(a,b).
-$$
+Nếu chuyển một token từ `A` sang `B`, trạng thái thay đổi:
 
-Vậy tổng số bi không đổi.
+\[
+(a,b)\rightarrow(a-1,b+1),\quad a>0.
+\]
 
-Nếu bắt đầu tại $(5,5)$, mọi trạng thái đạt được đều thỏa:
+Nếu chuyển một token từ `B` sang `A`:
 
-$$
-a+b=10.
-$$
+\[
+(a,b)\rightarrow(a+1,b-1),\quad b>0.
+\]
 
-Trạng thái $(3,8)$ có tổng 11 nên không thể đạt được.
+Xét đại lượng:
 
-### 2.2. Tính không âm cũng là bất biến
+\[
+f(a,b)=a+b.
+\]
 
-Trước thao tác, $a,b\ge0$. Điều kiện áp dụng $a\ge1$ bảo đảm $a-1\ge0$, còn $b+1\ge0$.
+Với thao tác thứ nhất:
 
-Do đó “cả hai hộp đều có số bi không âm” được bảo toàn. Các giá trị $a,b$ không cố định, nhưng vị từ không âm vẫn đúng.
+\[
+f(a-1,b+1)=(a-1)+(b+1)=a+b=f(a,b).
+\]
 
-### 2.3. Điều kiện bảo toàn chưa đủ để kết luận đạt được
+Với thao tác thứ hai:
 
-Trạng thái $(7,3)$ có tổng 10 và cả hai số không âm. Tuy nhiên, nó không thể đạt từ $(5,5)$ bằng thao tác đã cho, vì $a$ chỉ giảm, không thể tăng từ 5 lên 7.
+\[
+f(a+1,b-1)=(a+1)+(b-1)=a+b=f(a,b).
+\]
 
-Ngược lại, $(0,10)$ đạt được sau năm lần chuyển.
+Vậy tổng số token được bảo toàn. Nếu ban đầu có 12 token, mọi trạng thái đạt được đều thỏa `a+b=12`. Từ đó có thể kết luận trạng thái `(5,6)` không thể đạt được vì tổng của nó bằng 11.
 
-Bất biến tổng cho một **điều kiện cần** của khả năng đạt được. Để chứng minh một trạng thái đạt được, cần đưa ra chuỗi thao tác hoặc lập luận khác bảo đảm có chuỗi như vậy.
+Đây là cách sử dụng đại lượng bảo toàn để chứng minh một trạng thái không thể xảy ra: xác định một điều kiện cần mà mọi trạng thái đạt được phải thỏa, rồi chỉ ra trạng thái đích vi phạm điều kiện đó.
 
-## 3. Tìm đại lượng bảo toàn bằng cách tính độ thay đổi
+## 5. Ví dụ: tính chẵn lẻ khi lật hai bit
 
-Với một ứng viên $F$, tính:
+Một chuỗi bit có thể được xem là trạng thái. Giả sử thao tác được phép là chọn đúng hai vị trí khác nhau và đảo bit ở cả hai vị trí (`0` thành `1`, `1` thành `0`).
 
-$$
-\Delta F=F(s')-F(s).
-$$
+Xét số lượng bit `1` trong chuỗi. Mỗi thao tác có thể:
 
-- Nếu $\Delta F=0$ với mọi thao tác hợp lệ, $F$ được bảo toàn.
-- Nếu $\Delta F$ không luôn bằng 0, $F$ không được bảo toàn chính xác.
-- Nếu $\Delta F$ luôn là bội của một số $m$, phần dư của $F$ modulo $m$ được bảo toàn.
+- Giảm số bit `1` đi 2 nếu cả hai bit được chọn đều là `1`.
+- Tăng số bit `1` lên 2 nếu cả hai bit đều là `0`.
+- Giữ nguyên số bit `1` nếu một bit là `0` và bit kia là `1`.
 
-Trong ví dụ chuyển bi:
+Vì số lượng bit `1` chỉ thay đổi thêm hoặc bớt 2, tính chẵn lẻ của số lượng bit `1` được bảo toàn. Nếu trạng thái đầu có số bit `1` chẵn, mọi trạng thái đạt được cũng có số bit `1` chẵn. Vì thế, chuỗi đích có đúng một bit `1` là không thể đạt được.
 
-| Ứng viên | Độ thay đổi sau một bước | Kết luận |
-|---|---:|---|
-| $a+b$ | $-1+1=0$ | Được bảo toàn |
-| $a-b$ | $-1-1=-2$ | Không giữ nguyên giá trị |
-| Phần dư của $a-b$ khi chia 2 | Thay đổi bởi bội của 2 | Được bảo toàn |
+Đại lượng được bảo toàn ở đây không phải số lượng bit `1` chính xác, vì số lượng có thể thay đổi. Đại lượng được bảo toàn là phần dư modulo 2:
 
-Các thao tác thường làm lộ những phần tăng và giảm có thể triệt tiêu nhau. Đây là lý do nên viết thao tác bằng công thức trước khi đoán bất biến.
+\[
+f(s)=\#1(s)\bmod 2.
+\]
 
-Phải kiểm tra **mọi loại thao tác**, kèm điều kiện được phép áp dụng. Một ứng viên giữ nguyên trong loại thao tác đầu nhưng bị loại thứ hai làm đổi thì chưa phải đại lượng bảo toàn của toàn quá trình.
+Ví dụ này minh họa một kỹ thuật tìm bất biến rất hữu ích: khi giá trị thay đổi theo bội số của một số `m`, hãy thử xét phần dư modulo `m`.
 
-## 4. Tổng có trọng số: khi tổng thông thường không giữ nguyên
+## 6. Cách phát hiện đại lượng được bảo toàn
 
-Giả sử trạng thái $(a,b,c)$ ghi số lượng ba loại tài nguyên A, B, C. Có hai phép chuyển đổi:
+Không có một công thức duy nhất để tìm bất biến cho mọi bài toán. Tuy nhiên, có thể sử dụng một quy trình có hệ thống.
 
-1. Đổi 2 đơn vị A thành 1 đơn vị B:
+### Bước 1: Xác định trạng thái và thao tác
 
-$$
-(a,b,c)\longrightarrow(a-2,b+1,c),
-\qquad a\ge2.
-$$
+Liệt kê những thành phần nào có thể thay đổi và chính xác từng thao tác làm gì. Đừng chỉ mô tả chung chung rằng “hệ thống cập nhật dữ liệu”; hãy viết phép cập nhật cụ thể.
 
-2. Đổi 3 đơn vị B thành 1 đơn vị C:
+Ví dụ, nếu thao tác chuyển một phần tử từ danh sách `A` sang `B`, trạng thái phải bao gồm nội dung của cả hai danh sách. Nếu chỉ theo dõi `A`, ta có thể bỏ sót thông tin được chuyển sang `B`.
 
-$$
-(a,b,c)\longrightarrow(a,b-3,c+1),
-\qquad b\ge3.
-$$
+### Bước 2: Tìm những thứ không bị tạo thêm hoặc mất đi
 
-Tổng $a+b+c$ giảm lần lượt 1 hoặc 2, nên không được bảo toàn.
+Hỏi:
 
-### 4.1. Đặt một ứng viên có hệ số chưa biết
+- Tổng số đối tượng có giữ nguyên không?
+- Mỗi đối tượng có còn xuất hiện đúng một lần không?
+- Tổng trọng lượng, tổng giá trị hoặc tổng số lượng có thay đổi không?
+- Các thao tác chỉ di chuyển, hoán đổi hay phân phối lại đối tượng?
+- Có thuộc tính nào chỉ thay đổi theo một lượng cố định hoặc theo bội số của `m` không?
 
-Thử:
+Các câu hỏi này gợi ý những ứng viên như tổng, số lượng, đa tập, phần dư, số lượng phần tử theo loại hoặc một quan hệ thứ tự.
 
-$$
-F(a,b,c)=\alpha a+\beta b+\gamma c.
-$$
+### Bước 3: Tính ảnh hưởng của một thao tác
 
-Để phép chuyển thứ nhất giữ nguyên $F$, cần:
+Với đại lượng ứng viên `f`, hãy tính:
 
-$$
--2\alpha+\beta=0.
-$$
+\[
+\Delta f=f(s')-f(s).
+\]
 
-Để phép chuyển thứ hai giữ nguyên $F$, cần:
+Nếu `Δf = 0` với mọi thao tác hợp lệ, `f` là ứng viên đại lượng được bảo toàn. Nếu `Δf` không luôn bằng 0 nhưng luôn là bội của `m`, hãy thử `f mod m`.
 
-$$
--3\beta+\gamma=0.
-$$
+Ví dụ, nếu thao tác luôn tăng một số lượng thêm 2 hoặc giảm 2, số lượng chính xác không bảo toàn nhưng tính chẵn lẻ được bảo toàn.
 
-Chọn $\alpha=1$, ta được:
+### Bước 4: Kiểm tra trạng thái ban đầu
 
-$$
-\beta=2,\qquad\gamma=6.
-$$
+Tính giá trị của đại lượng ở trạng thái ban đầu. Đại lượng bảo toàn có giá trị hằng số bằng giá trị này. Với một bất biến dạng vị từ, kiểm tra vị từ đúng ở tất cả trạng thái ban đầu hợp lệ.
 
-Vậy ứng viên là:
+### Bước 5: Chứng minh cho mọi thao tác
 
-$$
-F(a,b,c)=a+2b+6c.
-$$
+Không chỉ kiểm tra một vài thao tác mẫu. Cần phân loại tất cả trường hợp chuyển trạng thái có thể xảy ra và chứng minh đại lượng hoặc vị từ được giữ nguyên trong từng trường hợp.
 
-### 4.2. Xác minh
+### Bước 6: Dùng bất biến để suy ra điều cần biết
 
-Với phép chuyển thứ nhất:
+Sau khi chứng minh bất biến, so sánh nó với điều kiện của trạng thái đích hoặc hậu điều kiện thuật toán. Nếu trạng thái đích vi phạm bất biến, trạng thái đó không thể đạt được. Nếu bất biến kết hợp với điều kiện dừng suy ra hậu điều kiện, ta có một phần chứng minh tính đúng đắn.
 
-$$
-(a-2)+2(b+1)+6c=a+2b+6c.
-$$
+## 7. Những mẫu đại lượng bảo toàn thường gặp
 
-Với phép chuyển thứ hai:
+| Mẫu thao tác | Ứng viên nên kiểm tra | Lý do |
+|---|---|---|
+| Hoán đổi vị trí phần tử | Đa tập phần tử, số lần xuất hiện từng giá trị, tổng | Hoán đổi thay đổi vị trí nhưng không tạo hoặc xóa phần tử |
+| Chuyển đối tượng giữa các nhóm | Tổng số đối tượng trong tất cả nhóm | Một nhóm giảm đúng lượng nhóm kia tăng |
+| Cộng hoặc trừ bội số của `m` | Phần dư modulo `m` | Thay đổi không làm đổi phần dư |
+| Lật đồng thời hai bit | Tính chẵn lẻ số bit `1` | Số bit `1` thay đổi một lượng chẵn |
+| Di chuyển trên lưới theo một số bước | Màu ô hoặc tọa độ modulo | Mỗi bước có thể đổi màu hoặc thay đổi phần dư theo quy luật |
+| Biến đổi cấu trúc nhưng giữ liên kết | Tính chất về số thành phần hoặc quan hệ reachability | Cần phân tích xem thao tác có thêm/bớt liên kết hay không |
 
-$$
-a+2(b-3)+6(c+1)=a+2b+6c.
-$$
+Đây là các gợi ý, không phải khẳng định rằng mọi thao tác cùng loại đều bảo toàn các đại lượng trên. Ví dụ, hoán đổi phần tử bảo toàn đa tập nhưng thao tác xóa phần tử thì không. Phải kiểm tra đúng quy tắc của bài toán.
 
-Cả hai đều giữ nguyên $F$.
+## 8. Bất biến trong thuật toán sắp xếp
 
-Có thể hiểu 1 đơn vị B tương ứng 2 đơn vị A, còn 1 đơn vị C tương ứng 3 đơn vị B, tức 6 đơn vị A. Trọng số biểu diễn một lượng tài nguyên quy đổi chung.
+Thuật toán sắp xếp thay đổi vị trí phần tử nhưng phải bảo toàn nội dung đầu vào. Một cách mô hình hóa là xem mảng như một đa tập: với mỗi giá trị `v`, số lần xuất hiện của `v` trước và sau khi sắp xếp phải bằng nhau.
 
-### 4.3. Dùng để kiểm tra mục tiêu
+Gọi `count(A,v)` là số lần giá trị `v` xuất hiện trong mảng `A`. Bất biến cần giữ là:
 
-Từ trạng thái $(6,0,0)$, giá trị bảo toàn bằng 6.
+\[
+\forall v,\quad count(A_{current},v)=count(A_{initial},v).
+\]
 
-- Mục tiêu $(0,0,1)$ cũng có giá trị 6. Thực tế có thể đổi ba lần A thành B rồi đổi một lần B thành C.
-- Mục tiêu $(0,1,1)$ có giá trị $2+6=8$, nên không thể đạt được.
+Đại lượng được bảo toàn là số lần xuất hiện của từng giá trị, hay toàn bộ đa tập phần tử. Tổng các phần tử cũng được bảo toàn khi chỉ hoán đổi, nhưng chỉ bảo toàn tổng là chưa đủ để chứng minh không mất hoặc thêm phần tử. Ví dụ, mảng `[1,4]` và `[2,3]` có cùng tổng nhưng khác đa tập.
 
-Việc giải các phương trình hệ số giúp phát hiện bất biến có trọng số mà tổng thông thường không cho thấy.
+Để chứng minh thuật toán sắp xếp đúng, ngoài bất biến bảo toàn phần tử, ta còn cần chứng minh kết quả có thứ tự không giảm:
 
-Nghiệm mọi hệ số đều bằng 0 cũng tạo một hàm bảo toàn, nhưng không phân biệt được trạng thái nào. Mục tiêu là tìm đại lượng vừa bảo toàn vừa cung cấp thông tin hữu ích cho bài toán.
+\[
+\forall i\;(0\le i<n-1\Rightarrow A[i]\le A[i+1]).
+\]
 
-## 5. Tính chẵn lẻ: giữ lại thông tin khi số lượng thay đổi
+Hai tính chất bổ sung cho nhau: một tính chất bảo đảm kết quả được sắp xếp; tính chất kia bảo đảm kết quả chứa đúng dữ liệu ban đầu.
 
-Xét chuỗi nhị phân dài cố định $n$. Mỗi thao tác lật đúng hai vị trí phân biệt: `0` thành `1`, hoặc `1` thành `0`.
+## 9. Bất biến vòng lặp và quy nạp
 
-Gọi $w(s)$ là số bit `1` trong chuỗi.
+Một bất biến vòng lặp là vị từ về các biến chương trình, đúng trước và sau mỗi lần lặp trong phạm vi thực thi. Nó được chứng minh bằng cấu trúc quy nạp:
 
-Một bước có ba khả năng:
+- **Cơ sở:** bất biến đúng trước lần lặp đầu tiên.
+- **Bước quy nạp:** giả sử bất biến đúng ở đầu một lần lặp; chứng minh thân vòng lặp và cập nhật giữ nó đúng ở đầu lần tiếp theo.
+- **Kết thúc:** khi điều kiện vòng lặp sai, kết hợp bất biến với điều kiện dừng để suy ra hậu điều kiện.
 
-| Hai bit trước khi lật | Độ thay đổi số bit `1` |
-|---|---:|
-| `00` | $+2$ |
-| `11` | $-2$ |
-| `01` hoặc `10` | $0$ |
+Ví dụ, thuật toán tính tổng `n` phần tử đầu mảng:
 
-Số bit `1` không được bảo toàn chính xác. Nhưng mọi thay đổi đều chẵn, nên:
+```java
+static long sum(int[] values) {
+    long total = 0;
+    int i = 0;
 
-$$
-w(s)\bmod2
-$$
+    while (i < values.length) {
+        total += values[i];
+        i++;
+    }
 
-được bảo toàn.
-
-Từ chuỗi:
-
-```text
-0000
+    return total;
+}
 ```
 
-không thể đạt:
+Một bất biến phù hợp ở đầu mỗi vòng lặp là:
 
-```text
-1000
-```
+\[
+0\le i\le n
+\quad\land\quad
+total=\sum_{j=0}^{i-1}values[j],
+\]
 
-vì số bit `1` chuyển từ chẵn sang lẻ.
+trong đó `n = values.length`.
 
-Chuỗi `1100` có thể đạt bằng cách lật hai vị trí đầu. Với một mục tiêu cụ thể khác có cùng tính chẵn lẻ, riêng kết quả “cùng chẵn lẻ” mới cho biết mục tiêu không bị bất biến này loại trừ; muốn kết luận đạt được cần chứng minh thêm.
+**Khởi tạo:** ban đầu `i = 0`, `total = 0`; tổng trên đoạn rỗng được quy ước bằng 0, nên bất biến đúng.
 
-Bất biến chẵn lẻ thường hữu ích khi mỗi thao tác thay đổi đại lượng bởi một số chẵn, hoặc khi trạng thái có thể chia thành hai lớp màu hay hai loại vị trí.
+**Bảo toàn:** nếu bất biến đúng và `i < n`, thân vòng lặp cộng `values[i]` vào `total` rồi tăng `i` lên 1. Giá trị mới của `total` bằng tổng các phần tử từ `0` đến chỉ số mới trừ 1, nên bất biến tiếp tục đúng.
 
-## 6. Tổng quát hóa sang phần dư modulo m
+**Kết thúc:** vòng lặp dừng khi `i < n` sai. Kết hợp `i ≤ n` từ bất biến, ta có `i = n`. Khi đó `total` bằng tổng tất cả phần tử của mảng.
 
-Hai số nguyên $u,v$ có cùng phần dư khi chia cho $m>0$ khi và chỉ khi $u-v$ chia hết cho $m$. Ký hiệu:
+Ở đây `i` không phải đại lượng được bảo toàn vì nó tăng mỗi vòng. Bất biến là quan hệ giữa `i` và `total`: giá trị `total` luôn khớp với phần tiền tố đã xử lý. Đây là ví dụ cho thấy bất biến rộng hơn đại lượng không đổi.
 
-$$
-u\equiv v\pmod m.
-$$
+## 10. Phân tích độ phức tạp khi kiểm tra bất biến
 
-Nếu mọi thao tác làm đại lượng $F$ thay đổi bởi một bội của $m$, thì:
+Một bất biến có thể rất hữu ích về mặt chứng minh nhưng việc kiểm tra trực tiếp nó trong chương trình có thể tốn kém. Ví dụ, kiểm tra đa tập của hai mảng bằng cách đếm mọi giá trị có thể tốn thời gian lớn nếu làm lại sau mỗi lần hoán đổi.
 
-$$
-F(s')\equiv F(s)\pmod m.
-$$
+Khi phân tích thuật toán, cần phân biệt:
 
-Vì vậy lớp phần dư được bảo toàn.
+- **Bất biến dùng trong chứng minh:** tính chất toán học được lập luận là luôn đúng.
+- **Kiểm tra bất biến lúc chạy:** phép tính bổ sung để phát hiện trạng thái sai trong debug hoặc kiểm thử.
+- **Cách duy trì bất biến:** cấu trúc dữ liệu hoặc cập nhật cho phép bảo toàn tính chất mà không phải tính lại toàn bộ.
 
-### Ví dụ
+Nếu một lần cập nhật làm thay đổi một lượng nhỏ dữ liệu, có thể cập nhật đại lượng tổng hợp bằng phần chênh lệch thay vì tính lại từ đầu. Chẳng hạn, khi chuyển `k` đối tượng từ nhóm `A` sang nhóm `B`, tổng số đối tượng của hai nhóm không đổi; không cần duyệt tất cả đối tượng nếu chỉ cần theo dõi hai bộ đếm.
 
-Trạng thái là một số nguyên không âm $x$. Ta được phép:
+Độ phức tạp phải được phân tích theo cách biểu diễn và thao tác thực tế. Một bất biến không tự động làm thuật toán nhanh hơn; giá trị của nó là cung cấp một thuộc tính có thể dùng để chứng minh, kiểm tra hoặc thiết kế cập nhật.
 
-- thay $x$ bằng $x+6$;
-- thay $x$ bằng $x-9$ nếu $x\ge9$.
+## 11. Những lỗi thường gặp khi tìm bất biến
 
-Các thay đổi $+6$ và $-9$ đều chia hết cho 3, nên $x\bmod3$ không đổi.
+**Chỉ kiểm tra trạng thái ban đầu.** Một tính chất đúng ban đầu chưa chắc được duy trì sau thao tác. Cần chứng minh bước bảo toàn cho mọi chuyển trạng thái.
 
-Từ $x=4$, không thể đạt $x=8$ vì:
+**Nhầm đại lượng không đổi với bất biến nói chung.** Một chỉ số có thể tăng liên tục nhưng vẫn thỏa `0 ≤ i ≤ n`. Tính chất này là bất biến dù giá trị `i` không được bảo toàn.
 
-$$
-4\equiv1\pmod3,
-\qquad
-8\equiv2\pmod3.
-$$
+**Chọn đại lượng quá yếu.** Tổng phần tử được bảo toàn không chứng minh đa tập được bảo toàn. Hai mảng khác nhau vẫn có thể có cùng tổng. Hãy chọn đại lượng đủ mạnh để loại trừ trạng thái sai đang quan tâm.
 
-Ở đây, chính $x$ thay đổi. Đối tượng giữ nguyên là phần dư của nó. Nêu rõ đang bảo toàn giá trị nào giúp tránh phát biểu sai rằng “$x$ là bất biến”.
+**Bỏ qua một loại thao tác.** Nếu hệ thống có cả thao tác di chuyển và xóa, tổng số đối tượng chỉ được bảo toàn bởi thao tác di chuyển. Cần kiểm tra mọi thao tác được phép.
 
-Khi quan sát các mức tăng giảm, có thể thử một môđun cùng chia hết mọi độ thay đổi. Môđun càng phân biệt được nhiều lớp trạng thái thì có thể cung cấp thông tin mạnh hơn, nhưng vẫn phải kiểm tra toàn bộ thao tác.
+**Quên điều kiện biên.** Trạng thái rỗng, chỉ có một phần tử, chỉ số ở đầu hoặc cuối miền có thể làm bất biến sai nếu không được định nghĩa cẩn thận.
 
-## 7. Tô màu để làm lộ đại lượng bảo toàn
+**Dùng quan sát hữu hạn thay cho chứng minh.** Thử nhiều lần thấy tổng không đổi không bảo đảm mọi chuỗi thao tác đều giữ tổng. Cần chứng minh công thức chuyển trạng thái.
 
-Một bài toán hình học rời rạc có thể khó nhìn dưới dạng tổng số ô, nhưng trở nên rõ khi chia ô thành các màu.
+**Bỏ qua tràn số hoặc kiểu dữ liệu.** Một tổng được bảo toàn trong số học nguyên không giới hạn có thể không được biểu diễn đúng bằng kiểu số nguyên hữu hạn nếu phép tính trung gian tràn.
 
-### 7.1. Bàn cờ mất hai góc đối diện
+## 12. Quy trình tìm và sử dụng bất biến
 
-Xét bàn cờ $8\times8$, tô đen trắng xen kẽ. Mỗi màu có 32 ô.
+Khi giải một bài toán, có thể áp dụng trình tự sau:
 
-Bỏ hai ô góc đối diện $(1,1)$ và $(8,8)$. Nếu ô có tổng tọa độ chẵn được tô đen, cả hai góc này đều đen. Phần còn lại có:
+1. **Mô tả trạng thái:** liệt kê những giá trị cần thiết để biết hệ thống đang ở đâu.
+2. **Liệt kê chuyển trạng thái:** viết rõ mọi thao tác hợp lệ và điều kiện thực hiện.
+3. **Đề xuất ứng viên:** thử tổng, số lượng, phần dư, đa tập, quan hệ thứ tự, giới hạn hoặc khả năng đạt tới.
+4. **Tính thay đổi:** so sánh ứng viên trước và sau từng thao tác; tìm đại lượng có `Δf = 0` hoặc có phần dư không đổi.
+5. **Kiểm tra cơ sở:** xác nhận tính chất đúng ở mọi trạng thái ban đầu.
+6. **Chứng minh bảo toàn:** chứng minh mọi thao tác duy trì tính chất.
+7. **Suy ra kết luận:** dùng bất biến để loại trừ trạng thái không thể đạt được, chứng minh hậu điều kiện hoặc giải thích giới hạn của thuật toán.
+8. **Kiểm tra phạm vi cài đặt:** xét kiểu dữ liệu, tràn số, dữ liệu rỗng và chi phí duy trì bất biến.
 
-$$
-30\text{ ô đen},\qquad32\text{ ô trắng}.
-$$
+Nếu một ứng viên không được bảo toàn, đừng cố giữ nó bằng mọi giá. Hãy xem phần thay đổi có quy luật nào: giá trị có thể đổi theo bội số, giữ nguyên phần dư, bị chặn trong một khoảng hoặc kết hợp với biến khác thành một bất biến.
 
-Mỗi quân đôminô phải phủ đúng hai ô kề cạnh, không chồng lấn và không phủ ô đã bỏ.
+## 13. Tự kiểm tra
 
-### 7.2. Chọn đại lượng
+1. Một thao tác chuyển một token từ ngăn `A` sang ngăn `B`. Đại lượng nào được bảo toàn nếu không có thao tác tạo hoặc xóa token?
+2. Một chuỗi bit cho phép lật đồng thời hai bit. Vì sao tính chẵn lẻ của số bit `1` không đổi?
+3. Trong thuật toán sắp xếp chỉ dùng phép hoán đổi, vì sao tổng các phần tử được bảo toàn nhưng chưa đủ để chứng minh kết quả là hoán vị của đầu vào?
+4. Với vòng lặp tính tổng tiền tố, viết một bất biến liên hệ `i` và `total`.
+5. Nêu ba điều kiện cần chứng minh để xác lập bất biến vòng lặp.
+6. Nếu một đại lượng thay đổi mỗi bước nhưng luôn thay đổi thêm hoặc bớt bội số của 5, ta nên thử bất biến nào?
+7. Vì sao thử một số trạng thái không đủ để chứng minh đại lượng được bảo toàn?
 
-Gọi $B,W$ là số ô đen và trắng chưa được phủ. Đặt:
+**Gợi ý trả lời:**
 
-$$
-D=B-W.
-$$
+1. Tổng số token `a+b` trong hai ngăn.
+2. Mỗi lần lật hai bit làm số bit `1` thay đổi `-2`, `0` hoặc `+2`, nên phần dư modulo 2 không đổi.
+3. Hai mảng khác nhau có thể có cùng tổng; ví dụ `[1,4]` và `[2,3]`. Cần bảo toàn số lần xuất hiện của từng giá trị, tức đa tập phần tử.
+4. `0 ≤ i ≤ n` và `total = Σ(j=0 đến i-1) a[j]` ở đầu mỗi vòng.
+5. Khởi tạo, bảo toàn qua một bước lặp và kết hợp bất biến với điều kiện kết thúc để suy ra hậu điều kiện.
+6. Phần dư của đại lượng đó modulo 5.
+7. Vì còn những chuyển trạng thái khác chưa được thử; phải chứng minh quy tắc cập nhật cho mọi thao tác hợp lệ.
 
-Hai ô kề cạnh luôn khác màu. Mỗi quân đôminô phủ một ô đen và một ô trắng, nên:
+## Kết luận
 
-$$
-(B,W)\longrightarrow(B-1,W-1).
-$$
-
-Do đó:
-
-$$
-D_{new}=(B-1)-(W-1)=B-W=D.
-$$
-
-### 7.3. So sánh đầu và đích
-
-| Trạng thái | Ô đen chưa phủ | Ô trắng chưa phủ | $D$ |
-|---|---:|---:|---:|
-| Ban đầu | 30 | 32 | $-2$ |
-| Sau $k$ quân hợp lệ | $30-k$ | $32-k$ | $-2$ |
-| Phủ kín nếu thực hiện được | 0 | 0 | 0 |
-
-Giá trị $D$ phải giữ nguyên, nhưng trạng thái phủ kín đòi giá trị khác ban đầu. Vì vậy không thể phủ kín.
-
-Số ô còn lại là 62, một số chẵn, nên kiểm tra diện tích đơn thuần không phát hiện trở ngại. Tô màu bổ sung thông tin về cách một quân buộc phải tương tác với các loại ô.
-
-## 8. Hoán đổi bảo toàn đa tập giá trị
-
-Trong sắp xếp mảng, các phần tử thay vị trí nhưng phải giữ nguyên những giá trị ban đầu và số lần xuất hiện của chúng.
-
-Gọi:
-
-$$
-count(A,v)=\text{số vị trí trong mảng }A\text{ có giá trị }v.
-$$
-
-Sau một phép hoán đổi hai vị trí, với mọi $v$:
-
-$$
-count(A_{after},v)=count(A_{before},v).
-$$
-
-Thật vậy, hai vị trí chỉ đổi giá trị cho nhau; các vị trí còn lại giữ nguyên. Không có giá trị nào được thêm hoặc mất.
-
-Do đó, sau mọi chuỗi hoán đổi hoàn chỉnh:
-
-$$
-\forall v:\quad count(A,v)=count(A_{initial},v).
-$$
-
-Đây là bảo toàn **đa tập**, tức tập hợp có tính đến số lần lặp.
-
-### 8.1. Tại sao chỉ kiểm tra tổng là quá yếu?
-
-Hai mảng:
-
-```text
-[1, 2, 3]
-[0, 3, 3]
-```
-
-đều có tổng 6 nhưng không có cùng đa tập giá trị.
-
-Hai mảng:
-
-```text
-[1, 1, 2]
-[1, 2, 2]
-```
-
-có cùng tập giá trị phân biệt là $\{1,2\}$, nhưng số lần xuất hiện khác nhau.
-
-Một đặc tả sắp xếp thường cần cả:
-
-1. Kết quả có thứ tự mong muốn.
-2. Kết quả giữ nguyên đa tập đầu vào.
-
-Nếu chỉ chứng minh có thứ tự, một hàm trả toàn số 0 có thể tạo dãy không giảm mà vẫn không sắp xếp đúng dữ liệu.
-
-### 8.2. Chọn đúng ranh giới của thao tác
-
-Một hoán đổi có thể được cài đặt bằng ba lệnh:
-
-```text
-temp = A[i]
-A[i] = A[j]
-A[j] = temp
-```
-
-Đa tập của riêng mảng được giữ nguyên sau khi cả phép hoán đổi hoàn tất. Ở giữa ba lệnh, mảng có thể tạm thời chứa hai bản sao của một giá trị, trong khi giá trị còn lại đang nằm trong `temp`.
-
-Vì vậy phải nói rõ bất biến được yêu cầu ở đầu vòng lặp, sau mỗi phép hoán đổi hoàn chỉnh hay sau từng lệnh. Mức chi tiết của quan hệ chuyển trạng thái là một phần của mô hình chứng minh.
-
-## 9. Một quy trình phát hiện bất biến
-
-### Bước 1: Mô tả trạng thái bằng các biến phù hợp
-
-Tùy bài toán, có thể dùng số lượng từng loại, vị trí, chuỗi bit, màu ô hoặc số lần xuất hiện của giá trị.
-
-Nếu chỉ ghi tổng số đối tượng, có thể đánh mất thông tin cần thiết để tìm bất biến mạnh hơn.
-
-### Bước 2: Viết mọi thao tác và điều kiện áp dụng
-
-Ví dụ:
-
-$$
-(a,b,c)\rightarrow(a-2,b+1,c),\qquad a\ge2.
-$$
-
-Công thức cho thấy chính xác thành phần nào tăng và giảm.
-
-### Bước 3: Thử các nhóm ứng viên
-
-| Cấu trúc thao tác | Ứng viên thường đáng thử |
-|---|---|
-| Chuyển đối tượng giữa các nhóm | Tổng số lượng |
-| Đổi nhiều đối tượng loại này lấy loại khác | Tổng có trọng số |
-| Thêm, bớt hoặc lật theo từng nhóm | Chẵn lẻ, phần dư modulo một số |
-| Hoán đổi hoặc sắp xếp lại | Đa tập, số lần xuất hiện |
-| Di chuyển trên lưới | Màu ô, tính chẵn lẻ của tọa độ |
-| Đổi dấu hoặc hoán vị tọa độ | Tổng bình phương hoặc biểu thức đối xứng |
-
-Đây là gợi ý tìm kiếm, không phải bảo đảm rằng mọi ứng viên trong bảng đều là bất biến.
-
-### Bước 4: Tính độ thay đổi
-
-Tính $F(s')-F(s)$ hoặc so sánh trực tiếp $F(s')$ với $F(s)$. Nếu cần, giải các điều kiện để tìm hệ số chưa biết.
-
-### Bước 5: Thử một bước có khả năng phá ứng viên
-
-Một thao tác hợp lệ làm ứng viên đổi giá trị đủ để bác bỏ nó. Nên thử các điều kiện biên và mọi loại thao tác, thay vì chỉ kiểm tra một vài chuỗi thuận lợi.
-
-### Bước 6: Chứng minh bảo toàn tổng quát
-
-Lấy trạng thái và thao tác hợp lệ tùy ý. Chứng minh ứng viên giữ nguyên hoặc vị từ bất biến tiếp tục đúng.
-
-### Bước 7: Dùng bất biến đúng mục đích
-
-So sánh trạng thái đầu với mục tiêu, hoặc kết hợp bất biến với điều kiện dừng để suy ra hậu điều kiện của thuật toán.
-
-## 10. Những điều bất biến không tự bảo đảm
-
-### 10.1. Cùng giá trị bất biến chưa đủ cho khả năng đạt được
-
-Trong ví dụ chuyển bi một chiều, $(5,5)$ và $(7,3)$ có cùng tổng nhưng không nối được theo thao tác đã cho.
-
-Một bất biến thường chia trạng thái thành các lớp mà quá trình không thể đi ra ngoài. Bên trong một lớp, vẫn có thể có những trở ngại khác.
-
-### 10.2. Bất biến không tự chứng minh kết thúc
-
-Trong bài lật hai bit:
-
-```text
-0000 -> 1100 -> 0000 -> 1100 -> ...
-```
-
-tính chẵn lẻ luôn được bảo toàn nhưng quá trình có thể lặp mãi.
-
-Để chứng minh kết thúc, thường cần một đại lượng khác giảm nghiêm ngặt trong một miền không cho phép giảm vô hạn. Đại lượng giảm để chứng minh kết thúc và đại lượng giữ nguyên có vai trò khác nhau.
-
-### 10.3. Bất biến quá yếu có thể không giúp giải bài
-
-Hàm hằng $F(s)=0$ luôn được bảo toàn, nhưng không phân biệt trạng thái đầu và mục tiêu.
-
-Giữ nguyên tổng có thể chưa đủ cho sắp xếp; giữ nguyên đa tập cung cấp thông tin cần thiết hơn. Việc chọn bất biến phải bám vào kết luận cần đạt, không chỉ vào khả năng tìm được một điều đúng.
-
-### 10.4. Một quy tắc mới có thể phá bất biến cũ
-
-Nếu ngoài hoán đổi còn cho phép xóa phần tử, đa tập không còn được bảo toàn. Nếu phép lật bit được đổi thành lật một bit, tính chẵn lẻ số bit `1` không còn giữ nguyên.
-
-Khi tập thao tác thay đổi, chứng minh bảo toàn phải được đối chiếu lại với mọi thao tác được phép.
-
-## 11. Bài tập tự kiểm tra
-
-### Bài 1: Tổng chưa đủ
-
-Trạng thái $(x,y)$ gồm hai số nguyên không âm. Mỗi bước chuyển 2 đơn vị từ $y$ sang $x$:
-
-$$
-(x,y)\rightarrow(x+2,y-2),\qquad y\ge2.
-$$
-
-Từ $(1,5)$ có đạt $(2,4)$ không?
-
-**Gợi ý đáp án:** cả hai có tổng 6, nhưng $x$ luôn tăng bởi 2 nên tính chẵn lẻ của $x$ được bảo toàn. Ban đầu $x$ lẻ, mục tiêu $x$ chẵn; vì vậy không thể đạt.
-
-### Bài 2: Tìm trọng số
-
-Mỗi bước đổi 3 đơn vị A thành 2 đơn vị B. Tìm một tổng có trọng số được bảo toàn.
-
-**Gợi ý đáp án:** đặt $F(a,b)=\alpha a+\beta b$. Cần $-3\alpha+2\beta=0$. Chọn $\alpha=2$, $\beta=3$, được $F=2a+3b$.
-
-### Bài 3: Phản ví dụ cho ứng viên bất biến
-
-Nếu mỗi thao tác lật đúng ba bit phân biệt, tính chẵn lẻ số bit `1` còn được bảo toàn không?
-
-**Gợi ý đáp án:** không. `000` có 0 bit `1`, còn sau khi lật cả ba bit được `111` có 3 bit `1`. Một bước hợp lệ đã đổi chẵn thành lẻ.
-
-### Bài 4: Sắp xếp và tổng
-
-Một hàm trả mảng tăng không giảm và có cùng tổng với đầu vào. Đã đủ chứng minh đó là kết quả sắp xếp đúng chưa?
-
-**Gợi ý đáp án:** chưa. Đầu vào `[1, 2, 3]` và đầu ra `[0, 3, 3]` có cùng tổng, đầu ra không giảm nhưng thay đổi đa tập. Cần bảo toàn số lần xuất hiện của từng giá trị.
-
-### Bài 5: Hiểu đúng bất biến tô màu
-
-Nếu một vùng ô có số ô đen bằng số ô trắng, riêng bất biến màu có đủ chứng minh phủ được bằng đôminô không?
-
-**Gợi ý đáp án:** chưa. Nó cho biết vùng không bị loại bởi điều kiện cân bằng màu. Muốn chứng minh phủ được, cần một cách xếp cụ thể hoặc một định lý bổ sung có đủ giả thiết cho hình dạng đang xét.
-
-## 12. Cách trình bày một lời giải bằng bất biến
-
-Một bài giải rõ ràng nên nêu:
-
-1. Trạng thái và thao tác hợp lệ là gì.
-2. Đại lượng hoặc vị từ nào được đề xuất làm bất biến.
-3. Nó đúng hoặc có giá trị nào ở trạng thái ban đầu.
-4. Vì sao mỗi loại thao tác bảo toàn nó.
-5. Kết luận được suy ra như thế nào từ trạng thái mục tiêu hoặc điều kiện dừng.
-
-Nếu mục tiêu là chứng minh không thể đạt, cần chỉ ra giá trị hoặc tính chất ở mục tiêu mâu thuẫn với bất biến. Nếu mục tiêu là chứng minh thuật toán đúng, cần nối bất biến với hậu điều kiện. Nếu mục tiêu là tìm cách biến đổi, bất biến giúp loại các mục tiêu bất khả thi và định hướng việc tìm một chuỗi thao tác hợp lệ.
-
-Bất biến cho phép nhìn xuyên qua những thay đổi bề mặt của quá trình. Việc mô tả thao tác chính xác, tính độ thay đổi và chọn đúng mức thông tin được bảo toàn giúp biến một bài toán nhiều bước thành một lập luận có thể kiểm tra được.
+Bất biến là tính chất đúng ở trạng thái ban đầu và được duy trì qua mọi chuyển trạng thái hợp lệ. Đại lượng được bảo toàn là trường hợp đặc biệt trong đó một hàm của trạng thái giữ nguyên giá trị. Để tìm chúng, hãy mô tả trạng thái và thao tác, thử các đại lượng như tổng, số lượng, đa tập hoặc phần dư, rồi chứng minh khởi tạo và bảo toàn. Trong thuật toán, bất biến vòng lặp nối trạng thái ban đầu với hậu điều kiện bằng lập luận quy nạp. Khi áp dụng vào chương trình, cần kiểm tra thêm miền dữ liệu, kiểu số và chi phí của cách duy trì tính chất.

@@ -997,15 +997,15 @@ class EmployeeSearchRepositoryTest {
 
         entityManager.persist(new Employee(
                 tenantA, userA, "An", EmployeeStatus.ACTIVE,
-                Instant.parse("2026-01-10T00:00:00Z")
+                Instant.parse("2025-01-10T00:00:00Z")
         ));
         entityManager.persist(new Employee(
                 tenantA, userB, "Binh", EmployeeStatus.ACTIVE,
-                Instant.parse("2026-01-11T00:00:00Z")
+                Instant.parse("2025-01-11T00:00:00Z")
         ));
         entityManager.persist(new Employee(
                 tenantB, userA, "Chi", EmployeeStatus.ACTIVE,
-                Instant.parse("2026-01-12T00:00:00Z")
+                Instant.parse("2025-01-12T00:00:00Z")
         ));
 
         entityManager.flush();

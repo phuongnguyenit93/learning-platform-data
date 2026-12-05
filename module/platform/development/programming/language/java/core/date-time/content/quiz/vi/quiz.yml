@@ -1,0 +1,1155 @@
+quiz:
+- groupID: 1
+  groupName: Mô hình ngày giờ, thời điểm và múi giờ
+  questions:
+  - index: 0
+    question: Khi biểu diễn ngày sinh 15/04/2026 mà không kèm giờ hay múi giờ, kiểu `java.time` nào phù hợp?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-001
+      - date-time-overview-002
+      - date-time-overview-006
+      - java-time-introduction-001
+      - java-time-introduction-002
+      - local-date-001
+      - local-date-009
+      - business-time-design-001
+      - business-time-design-006
+      - business-time-design-007
+      - date-time-exercises-010
+    answers:
+    - id: A
+      answer: '`Instant` lưu ngày lịch nhưng không cần UTC timestamp.'
+      explanation: Sai. `Instant` biểu diễn một thời điểm tuyệt đối trên trục UTC (tính bằng giây/nanosecond từ
+        epoch), không phải kiểu chỉ lưu ngày lịch.
+    - id: B
+      answer: '`LocalTime` lưu ngày lịch nhưng bỏ thông tin giờ.'
+      explanation: Sai. Ngược lại, `LocalTime` chỉ lưu giờ-phút-giây trong ngày và hoàn toàn không chứa thông tin
+        ngày-tháng-năm.
+    - id: C
+      answer: '`LocalDate` lưu ngày lịch mà không kèm giờ hay zone.'
+      explanation: Đúng. `LocalDate` mô hình hóa chính xác một ngày theo lịch (năm, tháng, ngày) như ngày sinh mà
+        không gắn giờ trong ngày hay múi giờ.
+    - id: D
+      answer: '`OffsetDateTime` lưu ngày lịch nhưng bỏ thông tin offset.'
+      explanation: Sai. `OffsetDateTime` bắt buộc chứa đầy đủ ngày, giờ và `ZoneOffset`.
+    correctAnswerId: C
+  - index: 1
+    question: '`LocalTime.of(14, 30)` biểu diễn dữ liệu nào trong `java.time`?'
+    readmeRelated:
+      anchorList:
+      - date-time-overview-002
+      - date-time-overview-003
+      - java-time-introduction-001
+      - java-time-introduction-002
+      - local-time-001
+    answers:
+    - id: A
+      answer: Thời điểm 14:30 UTC với mốc epoch cố định.
+      explanation: Sai. `LocalTime` không gắn với ngày cụ thể hay mốc epoch UTC nên không xác định một `Instant`.
+    - id: B
+      answer: Giờ 14:30 trong ngày, không kèm ngày hay zone.
+      explanation: Đúng. `LocalTime.of(14, 30)` chỉ đại diện cho thời gian trên đồng hồ (14:30:00) trong ngày, không
+        có thông tin ngày lịch hay múi giờ.
+    - id: C
+      answer: Ngày hiện tại tại địa phương kèm giờ 14:30.
+      explanation: Sai. Kiểu lưu cả ngày và giờ địa phương là `LocalDateTime`, còn `LocalTime` không lưu ngày hiện
+        tại.
+    - id: D
+      answer: Giờ 14:30 gắn với offset mặc định của JVM.
+      explanation: Sai. Kiểu giờ kèm UTC offset là `OffsetTime`, còn `LocalTime` không mang bất kỳ offset nào.
+    correctAnswerId: B
+  - index: 2
+    question: Muốn chuyển một `LocalDateTime` thành `Instant` xác định, thông tin nào cần bổ sung?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-003
+      - date-time-overview-004
+      - time-foundations-003
+      - java-time-introduction-001
+      - java-time-introduction-002
+      - java-time-introduction-005
+      - local-date-time-001
+      - local-date-time-006
+      - instant-001
+      - instant-005
+      - instant-008
+      - time-zones-001
+      - time-zones-002
+      - time-zones-003
+      - zoned-date-time-001
+      - zoned-date-time-002
+      - temporal-conversions-001
+      - temporal-conversions-003
+      - temporal-conversions-004
+      - business-time-design-001
+      - business-time-design-002
+    answers:
+    - id: A
+      answer: Ngày trong tuần vì LocalDateTime chưa có dữ liệu này.
+      explanation: Sai. Ngày trong tuần có thể suy ra trực tiếp từ ngày-tháng-năm trong `LocalDateTime`, nhưng vẫn
+        không xác định được mốc UTC nếu thiếu múi giờ.
+    - id: B
+      answer: Múi giờ hoặc UTC offset để quy đổi giờ địa phương.
+      explanation: Đúng. `LocalDateTime` chỉ là ngày-giờ trên đồng hồ địa phương; phải gắn thêm `ZoneId` (qua `atZone`)
+        hoặc `ZoneOffset` (qua `atOffset`/`toInstant`) mới quy đổi được sang `Instant` trên trục UTC.
+    - id: C
+      answer: Độ phân giải nanosecond của đồng hồ hệ điều hành.
+      explanation: Sai. `LocalDateTime` đã hỗ trợ đến độ phân giải nanosecond; thứ còn thiếu để xác định thời điểm
+        tuyệt đối là múi giờ hoặc UTC offset.
+    - id: D
+      answer: Định dạng `DateTimeFormatter` dùng lúc tạo giá trị.
+      explanation: Sai. `DateTimeFormatter` chỉ phục vụ trình bày hoặc phân tích chuỗi văn bản, không mang thông
+        tin để chuyển `LocalDateTime` thành `Instant`.
+    correctAnswerId: B
+  - index: 3
+    question: Trong `java.time`, `Instant` chủ yếu dùng để đại diện thông tin nào?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-002
+      - date-time-overview-003
+      - time-foundations-003
+      - time-foundations-004
+      - java-time-introduction-001
+      - java-time-introduction-002
+      - instant-001
+      - business-time-design-002
+      - business-time-design-006
+    answers:
+    - id: A
+      answer: Quy tắc chuyển giờ mùa hè của một múi giờ vùng.
+      explanation: Sai. Quy tắc chuyển giờ mùa hè (DST) và lịch sử thay đổi offset được biểu diễn bởi `ZoneRules`
+        gắn với `ZoneId`.
+    - id: B
+      answer: Ngày theo lịch địa phương không kèm giờ phút.
+      explanation: Sai. Ngày theo lịch địa phương không kèm giờ phút là vai trò của `LocalDate`.
+    - id: C
+      answer: Giờ đồng hồ của một thành phố không chứa ngày lịch.
+      explanation: Sai. Giờ đồng hồ không chứa ngày lịch là vai trò của `LocalTime`.
+    - id: D
+      answer: Một thời điểm xác định trên dòng thời gian UTC.
+      explanation: Đúng. `Instant` biểu diễn một điểm tức thời duy nhất trên dòng thời gian chuẩn UTC (epoch `1970-01-01T00:00:00Z`),
+        phù hợp để lưu dấu thời gian và so sánh sự kiện.
+    correctAnswerId: D
+  - index: 4
+    question: Khi cần xử lý thay đổi UTC offset theo lịch sử và DST của Paris, nên giữ thông tin nào?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-003
+      - date-time-overview-004
+      - time-foundations-003
+      - time-foundations-007
+      - java-time-introduction-001
+      - java-time-introduction-008
+      - local-date-time-006
+      - time-zones-001
+      - time-zones-002
+      - time-zones-004
+      - time-zones-007
+      - zoned-date-time-001
+      - offset-date-time-004
+      - business-time-design-001
+      - business-time-design-002
+      - business-time-design-003
+    answers:
+    - id: A
+      answer: '`LocalDateTime.now()` để truy ra quy tắc vùng Paris.'
+      explanation: Sai. `LocalDateTime` không chứa thông tin múi giờ nên không thể tự suy ra quy tắc DST hay lịch
+        sử offset của Paris.
+    - id: B
+      answer: '`ZoneId.of("Europe/Paris")` để dùng các quy tắc vùng.'
+      explanation: Đúng. `ZoneId` dạng vùng IANA như `"Europe/Paris"` chứa `ZoneRules` đầy đủ các quy tắc chuyển
+        giờ mùa hè/mùa đông (DST) và thay đổi lịch sử của khu vực đó.
+    - id: C
+      answer: '`ZoneOffset.of("+01:00")` để theo đổi mọi quy tắc mùa hè.'
+      explanation: Sai. `ZoneOffset` chỉ là độ lệch cố định `+01:00`, không tự chuyển sang `+02:00` khi Paris vào
+        giờ mùa hè (DST).
+    - id: D
+      answer: '`Duration.ofHours(1)` để mô tả lịch sử offset của Paris.'
+      explanation: Sai. `Duration` chỉ biểu diễn một khoảng thời gian trôi qua, không chứa quy tắc múi giờ hay lịch
+        sử DST.
+    correctAnswerId: B
+  - index: 5
+    question: Điểm khác biệt hữu ích giữa `OffsetDateTime` và `ZonedDateTime` là gì?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-002
+      - date-time-overview-006
+      - time-foundations-003
+      - java-time-introduction-001
+      - java-time-introduction-002
+      - local-date-time-006
+      - time-zones-001
+      - time-zones-002
+      - time-zones-009
+      - zoned-date-time-001
+      - offset-date-time-001
+      - offset-date-time-004
+      - temporal-conversions-001
+      - temporal-conversions-006
+      - date-time-exercises-010
+    answers:
+    - id: A
+      answer: '`OffsetDateTime` chỉ có ngày lịch, không có giờ phút.'
+      explanation: Sai. Cả `OffsetDateTime` và `ZonedDateTime` đều lưu đầy đủ ngày, giờ-phút-giây-nano.
+    - id: B
+      answer: '`ZonedDateTime` có zone vùng; `OffsetDateTime` có UTC offset.'
+      explanation: Đúng. `ZonedDateTime` gắn với `ZoneId` (biết quy tắc DST và chuyển đổi vùng), còn `OffsetDateTime`
+        chỉ giữ một `ZoneOffset` cố định so với UTC (thường dùng khi truyền qua API/DB).
+    - id: C
+      answer: '`OffsetDateTime` có zone vùng; ZonedDateTime chỉ có offset.'
+      explanation: 'Sai. Vai trò của hai lớp bị đảo ngược: `ZonedDateTime` mới là lớp giữ `ZoneId` vùng và `ZoneRules`.'
+    - id: D
+      answer: '`ZonedDateTime` không thể đổi thành Instant vì thiếu offset.'
+      explanation: Sai. `ZonedDateTime` luôn có một `ZoneOffset` xác định (tính từ `ZoneId` và ngày giờ) nên gọi
+        `toInstant()` hoàn toàn trực tiếp.
+    correctAnswerId: B
+  - index: 6
+    question: Gọi `toInstant()` trên `ZonedDateTime` trả kết quả nào?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-002
+      - date-time-overview-003
+      - java-time-introduction-001
+      - java-time-introduction-005
+      - local-date-time-006
+      - instant-008
+      - time-zones-001
+      - time-zones-003
+      - zoned-date-time-001
+      - temporal-conversions-001
+      - temporal-conversions-009
+      - business-time-design-006
+    answers:
+    - id: A
+      answer: Instant của nửa đêm UTC theo ngày địa phương.
+      explanation: Sai. `toInstant()` bảo toàn chính xác giờ-phút-giây-nano và offset của `ZonedDateTime`, không
+        cắt về nửa đêm UTC.
+    - id: B
+      answer: LocalDateTime giữ giờ phút và loại bỏ offset cũ.
+      explanation: Sai. Phương thức trả về `LocalDateTime` là `toLocalDateTime()`, còn `toInstant()` trả về `Instant`.
+    - id: C
+      answer: ZoneOffset được đọc từ múi giờ mặc định của JVM.
+      explanation: Sai. `toInstant()` dùng chính `ZoneOffset` đang gắn trên `ZonedDateTime` đó, không phụ thuộc
+        múi giờ mặc định của JVM.
+    - id: D
+      answer: Instant ứng với ngày giờ và offset của giá trị gốc.
+      explanation: Đúng. `ZonedDateTime.toInstant()` quy đổi chính xác ngày, giờ địa phương và `ZoneOffset` của
+        đối tượng gốc về thời điểm tuyệt đối `Instant` trên trục UTC.
+    correctAnswerId: D
+  - index: 7
+    question: Trong chuỗi `2026-11-26T08:00:00Z` dùng với `Instant.parse`, hậu tố `Z` nói lên điều gì?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-001
+      - date-time-overview-003
+      - date-time-overview-004
+      - time-foundations-003
+      - java-time-introduction-002
+      - instant-005
+      - instant-001
+      - time-zones-002
+      - text-parsing-002
+      - text-parsing-007
+    answers:
+    - id: A
+      answer: Giờ biểu diễn theo múi giờ của người dùng.
+      explanation: Sai. Ký hiệu `Z` không phụ thuộc múi giờ người dùng mà luôn cố định ở mốc UTC.
+    - id: B
+      answer: Giờ biểu diễn theo zone của máy đang chạy.
+      explanation: Sai. `Z` là chuẩn ISO 8601 đại diện cho UTC (`+00:00`), hoàn toàn độc lập với múi giờ máy chạy.
+    - id: C
+      answer: Giờ biểu diễn với UTC offset bằng không.
+      explanation: Đúng. Theo chuẩn ISO 8601, hậu tố `Z` (Zulu time) biểu thị `ZoneOffset.UTC` với độ lệch bằng
+        `+00:00`.
+    - id: D
+      answer: Giờ biểu diễn tại một region không có DST.
+      explanation: Sai. Nhiều vùng không có DST (như `+07:00` ở Việt Nam) vẫn có offset khác 0; `Z` chỉ riêng mốc
+        offset `0` (UTC).
+    correctAnswerId: C
+- groupID: 2
+  groupName: Phép toán lịch và chuyển đổi múi giờ DST
+  questions:
+  - index: 0
+    question: Kết quả nào đúng với `LocalDate.of(2024, 2, 29)`?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-003
+      - date-time-overview-008
+      - time-foundations-002
+      - java-time-introduction-002
+      - java-time-introduction-003
+      - local-date-002
+      - local-date-004
+      - temporal-adjustments-008
+      - day-parts-001
+      - day-parts-004
+      - date-time-exercises-009
+    answers:
+    - id: A
+      answer: Ném DateTimeException do tháng 2 chỉ có 28 ngày.
+      explanation: Sai. Năm 2024 chia hết cho 4 (và không chia hết cho 100) nên là năm nhuận, tháng 2 có 29 ngày.
+    - id: B
+      answer: Tự chuyển giá trị sang ngày 01/03/2024.
+      explanation: Sai. `LocalDate.of` không tự động cuộn ngày sang tháng sau; nếu ngày không hợp lệ nó sẽ ném `DateTimeException`.
+    - id: C
+      answer: Tạo được LocalDate vì năm 2024 là năm nhuận.
+      explanation: Đúng. Năm 2024 là năm nhuận nên ngày `2024-02-29` hợp lệ và `LocalDate.of(2024, 2, 29)` trả về
+        đối tượng `LocalDate` tương ứng.
+    - id: D
+      answer: Tạo ngày 29/02/2025 vì điều chỉnh năm nhuận.
+      explanation: Sai. Phương thức giữ nguyên năm 2024 được truyền vào, không tự chuyển sang năm 2025 (hơn nữa
+        2025 không phải năm nhuận).
+    correctAnswerId: C
+  - index: 1
+    question: Kết quả của `LocalDate.of(2025, 1, 31).plusMonths(1)` là ngày nào?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-001
+      - date-time-overview-002
+      - date-time-overview-006
+      - time-foundations-002
+      - java-time-introduction-004
+      - java-time-introduction-006
+      - local-date-004
+      - local-date-005
+      - local-date-006
+      - period-006
+      - period-001
+      - time-calculations-001
+      - time-calculations-002
+      - temporal-adjustments-008
+      - day-parts-002
+      - date-time-exercises-002
+      - date-time-exercises-009
+      - date-time-exercises-010
+    answers:
+    - id: A
+      answer: '`2025-02-28`, ngày cuối tháng đích hợp lệ.'
+      explanation: Đúng. Khi cộng 1 tháng từ `2025-01-31`, tháng 2 năm 2025 chỉ có 28 ngày nên `plusMonths(1)` tự
+        động kẹp về ngày cuối cùng hợp lệ của tháng đích là `2025-02-28`.
+    - id: B
+      answer: '`2025-02-31`, vì API giữ nguyên ngày trong tháng.'
+      explanation: Sai. `LocalDate` luôn đảm bảo ngày lịch hợp lệ, không bao giờ tạo ra ngày không tồn tại như `2025-02-31`.
+    - id: C
+      answer: '`2025-03-01`, do tràn một ngày sau tháng 2.'
+      explanation: Sai. `plusMonths` kẹp về cuối tháng (28/02) thay vì cộng tràn sang đầu tháng 3.
+    - id: D
+      answer: '`2025-03-03`, do cộng đủ 31 ngày vào tháng 1.'
+      explanation: Sai. Cộng 31 ngày là hành vi của `plusDays(31)`, còn `plusMonths(1)` thao tác theo tháng lịch
+        rồi kẹp ngày nếu vượt cuối tháng.
+    correctAnswerId: A
+  - index: 2
+    question: Sau `LocalDate b = a.plusDays(1)`, trong đó `a` là LocalDate, nhận định nào đúng?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-005
+      - date-time-overview-007
+      - java-time-introduction-004
+      - java-time-introduction-006
+      - local-date-001
+      - local-date-005
+      - date-time-exercises-008
+      - date-time-exercises-010
+    answers:
+    - id: A
+      answer: '`a` được tăng một ngày và `b` dùng chung object.'
+      explanation: Sai. Các lớp giá trị trong `java.time` như `LocalDate` đều bất biến (`immutable`), không tự thay
+        đổi giá trị bên trong `a`.
+    - id: B
+      answer: '`a` chỉ đổi khi JVM chạy garbage collection.'
+      explanation: Sai. Garbage collector chỉ thu hồi đối tượng không còn tham chiếu, không bao giờ làm thay đổi
+        giá trị ngày của `LocalDate`.
+    - id: C
+      answer: '`a` không đổi; `b` tham chiếu giá trị ngày mới.'
+      explanation: Đúng. Vì `LocalDate` là immutable, `a.plusDays(1)` giữ nguyên đối tượng `a` ban đầu và trả về
+        một đối tượng `LocalDate` mới gắn vào `b`.
+    - id: D
+      answer: '`b` chứa giờ hệ thống còn `a` giữ ngày cũ.'
+      explanation: Sai. Cả `a` và `b` đều là `LocalDate` nên hoàn toàn không lưu thông tin giờ hệ thống.
+    correctAnswerId: C
+  - index: 3
+    question: Ở New York, ngày 08/03/2026 lúc 02:30 rơi vào DST gap; gọi `atZone` trên LocalDateTime đó thường cho
+      gì?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-003
+      - date-time-overview-006
+      - date-time-overview-008
+      - time-foundations-007
+      - java-time-introduction-001
+      - java-time-introduction-005
+      - local-date-008
+      - local-date-time-001
+      - local-date-time-006
+      - time-zones-001
+      - time-zones-008
+      - time-zones-009
+      - zoned-date-time-003
+      - zoned-date-time-005
+      - temporal-conversions-002
+      - temporal-conversions-003
+      - business-time-design-001
+      - business-time-design-002
+      - business-time-design-003
+      - date-time-exercises-004
+    answers:
+    - id: A
+      answer: 02:30 cùng ngày với offset `-05:00` dù DST gap.
+      explanation: Sai. Lúc 02:00 ngày 08/03/2026, đồng hồ New York nhảy thẳng lên 03:00 (`-04:00`), nên 02:30 không
+        tồn tại trên đồng hồ địa phương.
+    - id: B
+      answer: 01:30 cùng ngày với offset `-05:00` khi lùi giờ.
+      explanation: Sai. DST gap là khi đồng hồ nhảy tiến lên 1 giờ chứ không lùi lại về 01:30.
+    - id: C
+      answer: 02:30 hôm sau với offset `-04:00` do DST gap.
+      explanation: Sai. `atZone` chỉ đẩy tiến thời gian bằng độ dài của khoảng nhảy DST (1 giờ trong cùng ngày),
+        không đẩy sang ngày hôm sau.
+    - id: D
+      answer: 03:30 cùng ngày với offset `-04:00` vì DST gap.
+      explanation: Đúng. Khi `LocalDateTime` rơi vào DST gap (mất khoảng 02:00–03:00), `ZonedDateTime.of` / `atZone`
+        mặc định đẩy tiến thêm độ dài khoảng gap (1 giờ) thành `03:30` cùng ngày với offset mùa hè `-04:00`.
+    correctAnswerId: D
+  - index: 4
+    question: New York có giờ 01:30 lặp lại ngày 01/11/2026; `withLaterOffsetAtOverlap()` ưu tiên offset nào?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-003
+      - date-time-overview-008
+      - time-foundations-007
+      - java-time-introduction-001
+      - java-time-introduction-005
+      - local-date-008
+      - local-date-time-001
+      - local-date-time-006
+      - time-zones-008
+      - time-zones-009
+      - zoned-date-time-004
+      - zoned-date-time-006
+      - offset-date-time-004
+      - offset-date-time-007
+      - temporal-conversions-003
+      - temporal-conversions-004
+      - business-time-design-003
+    answers:
+    - id: A
+      answer: Offset `-05:00` ứng với lần xuất hiện 01:30 muộn hơn.
+      explanation: 'Đúng. Khi kết thúc DST (02:00 lùi về 01:00), giờ `01:30` xuất hiện 2 lần: lần đầu ở `-04:00`
+        và lần sau ở `-05:00`; `withLaterOffsetAtOverlap()` chọn offset muộn hơn về mặt thời gian là `-05:00`.'
+    - id: B
+      answer: Offset `-06:00` do áp dụng hai lần chỉnh giờ mùa đông.
+      explanation: Sai. Chuyển giờ mùa đông tại New York chỉ đổi từ `-04:00` sang `-05:00`, không có offset `-06:00`.
+    - id: C
+      answer: Offset `+00:00` do hai thời điểm cùng đổi về UTC.
+      explanation: Sai. `withLaterOffsetAtOverlap()` chọn một trong hai offset hợp lệ của múi giờ tại thời điểm
+        overlap (`-04:00` hoặc `-05:00`), không chuyển về `+00:00`.
+    - id: D
+      answer: Offset `-04:00` ứng với lần xuất hiện 01:30 sớm hơn.
+      explanation: Sai. Offset `-04:00` là lần xuất hiện sớm hơn (thuộc về `withEarlierOffsetAtOverlap()`), còn
+        `withLaterOffsetAtOverlap()` chọn `-05:00`.
+    correctAnswerId: A
+  - index: 5
+    question: Khi đổi `ZonedDateTime` sang zone khác bằng `withZoneSameInstant`, yếu tố nào được giữ?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-002
+      - date-time-overview-007
+      - date-time-overview-008
+      - java-time-introduction-001
+      - java-time-introduction-005
+      - java-time-introduction-006
+      - local-date-time-006
+      - instant-008
+      - time-zones-001
+      - time-zones-003
+      - time-zones-009
+      - zoned-date-time-008
+      - temporal-conversions-001
+      - temporal-conversions-003
+      - business-time-design-006
+    answers:
+    - id: A
+      answer: Giữ Instant, có thể đổi giờ địa phương.
+      explanation: Đúng. `withZoneSameInstant(newZone)` giữ nguyên thời điểm tuyệt đối (`Instant`) và tính lại ngày
+        giờ địa phương cùng `ZoneOffset` tương ứng ở múi giờ mới.
+    - id: B
+      answer: Giữ giờ hiển thị và offset bất kể vùng mới.
+      explanation: Sai. Khi chuyển sang múi giờ khác mà giữ cùng `Instant`, giờ hiển thị và offset sẽ thay đổi theo
+        múi giờ đích.
+    - id: C
+      answer: Giữ LocalDateTime, có thể đổi Instant.
+      explanation: Sai. Hành vi giữ `LocalDateTime` và đổi `Instant` là của `withZoneSameLocal`, không phải `withZoneSameInstant`.
+    - id: D
+      answer: Giữ offset ban đầu và thay đổi zone vùng.
+      explanation: Sai. Offset phải được cập nhật theo `ZoneRules` của múi giờ mới tại `Instant` đó.
+    correctAnswerId: A
+  - index: 6
+    question: Khi dùng `withZoneSameLocal` trên một `ZonedDateTime`, ý nghĩa chính là gì?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-002
+      - date-time-overview-007
+      - date-time-overview-008
+      - java-time-introduction-001
+      - java-time-introduction-005
+      - java-time-introduction-006
+      - local-date-time-006
+      - instant-008
+      - time-zones-001
+      - time-zones-003
+      - time-zones-009
+      - zoned-date-time-009
+      - temporal-conversions-001
+      - temporal-conversions-003
+      - business-time-design-006
+    answers:
+    - id: A
+      answer: Giữ offset cũ dù vùng đích có quy tắc DST khác.
+      explanation: Sai. Offset sẽ được phân giải lại theo `ZoneRules` của `ZoneId` đích chứ không giữ nguyên offset
+        cũ.
+    - id: B
+      answer: Giữ Instant và chuyển giờ địa phương theo zone mới.
+      explanation: Sai. Đó là hành vi của `withZoneSameInstant`, còn `withZoneSameLocal` có thể làm thay đổi `Instant`.
+    - id: C
+      answer: Giữ ZoneId cũ và thay cách format thời gian.
+      explanation: Sai. `withZoneSameLocal` thay đổi `ZoneId` sang múi giờ mới được truyền vào, không liên quan
+        đến định dạng chuỗi.
+    - id: D
+      answer: Cố giữ giờ địa phương, resolve offset theo zone mới.
+      explanation: Đúng. `withZoneSameLocal(newZone)` giữ nguyên ngày giờ địa phương (`LocalDateTime` gốc, trừ trường
+        hợp rơi vào DST gap) và áp dụng `ZoneOffset` phù hợp tại múi giờ mới.
+    correctAnswerId: D
+- groupID: 3
+  groupName: Khoảng thời gian với Duration, Period và ChronoUnit
+  questions:
+  - index: 0
+    question: Khi mô hình hóa khoảng 90 phút thực trôi qua, kiểu nào phù hợp hơn?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-002
+      - date-time-overview-006
+      - java-time-introduction-001
+      - java-time-introduction-004
+      - duration-001
+      - duration-002
+      - time-calculations-001
+      - time-calculations-009
+      - business-time-design-001
+      - business-time-design-008
+    answers:
+    - id: A
+      answer: '`LocalDate` vì lưu số phút giữa hai thời điểm tuyệt đối.'
+      explanation: Sai. `LocalDate` chỉ biểu diễn một ngày theo lịch (năm-tháng-ngày), không lưu giờ phút hay khoảng
+        thời gian.
+    - id: B
+      answer: '`Period` vì mô tả lượng thời gian theo năm/tháng/ngày.'
+      explanation: Sai. `Period` chỉ hỗ trợ đơn vị theo lịch là năm, tháng và ngày; nó không có trường giờ, phút
+        hay giây.
+    - id: C
+      answer: '`ZoneOffset` vì đo trực tiếp thời gian trôi giữa hai event.'
+      explanation: Sai. `ZoneOffset` biểu diễn độ lệch múi giờ cố định so với UTC, không dùng để đo khoảng thời
+        gian trôi qua.
+    - id: D
+      answer: '`Duration` vì mô tả lượng thời gian dựa trên giây/nano.'
+      explanation: Đúng. `Duration` biểu diễn một lượng thời gian chính xác trên dòng thời gian dựa trên giây và
+        nanosecond, phù hợp để đo khoảng 90 phút thực trôi qua.
+    correctAnswerId: D
+  - index: 1
+    question: Giữa Instant `2026-01-01T00:00:00Z` và `2026-01-01T01:30:00Z`, `Duration.between` bằng gì?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-002
+      - date-time-overview-005
+      - instant-001
+      - instant-006
+      - duration-003
+      - duration-002
+    answers:
+    - id: A
+      answer: '`Duration.ofMinutes(30)` cho khoảng thời gian nửa giờ.'
+      explanation: Sai. Chênh lệch từ `00:00:00Z` đến `01:30:00Z` là 1 giờ 30 phút (90 phút), không phải 30 phút.
+    - id: B
+      answer: '`Duration.ofMinutes(60)` cho khoảng thời gian một giờ.'
+      explanation: Sai. 60 phút mới chỉ đến `01:00:00Z`, thiếu 30 phút so với `01:30:00Z`.
+    - id: C
+      answer: '`Duration.ofMinutes(90)` cho khoảng thời gian một giờ rưỡi.'
+      explanation: Đúng. Khoảng thời gian từ `00:00:00Z` đến `01:30:00Z` là 1 giờ 30 phút = `90` phút (`PT1H30M`).
+    - id: D
+      answer: '`Duration.ofMinutes(150)` cho khoảng thời gian hai giờ rưỡi.'
+      explanation: Sai. 150 phút tương đương 2 giờ 30 phút (`02:30:00Z`), vượt quá 1 giờ.
+    correctAnswerId: C
+  - index: 2
+    question: '`Period.between(2026-01-15, 2026-03-20)` theo ISO calendar cho giá trị nào?'
+    readmeRelated:
+      anchorList:
+      - date-time-overview-001
+      - date-time-overview-002
+      - local-date-005
+      - local-date-007
+      - period-003
+      - period-004
+    answers:
+    - id: A
+      answer: '`Period.of(0, 2, 5)` là hai tháng năm ngày.'
+      explanation: Đúng. Từ `2026-01-15` cộng 2 tháng ra `2026-03-15`, cộng thêm 5 ngày ra `2026-03-20`, nên `Period.between`
+        trả về `0` năm, `2` tháng, `5` ngày (`P2M5D`).
+    - id: B
+      answer: '`Period.of(0, 3, 5)` là ba tháng năm ngày.'
+      explanation: Sai. Từ tháng 1 đến tháng 3 chỉ cách 2 tháng, không phải 3 tháng.
+    - id: C
+      answer: '`Period.of(0, 2, 4)` là hai tháng bốn ngày.'
+      explanation: Sai. Hiệu số ngày từ ngày 15 đến ngày 20 là `20 - 15 = 5` ngày, không phải 4 ngày.
+    - id: D
+      answer: '`Period.of(0, 1, 35)` là một tháng 35 ngày.'
+      explanation: Sai. `Period.between` tính tối đa số tháng tròn trước rồi mới tính số ngày dư còn lại trong tháng
+        đích (2 tháng 5 ngày).
+    correctAnswerId: A
+  - index: 3
+    question: Tại New York từ trưa 07/03/2026 qua DST bắt đầu, `plus(Period.ofDays(1))` khác `plus(Duration.ofDays(1))`
+      thế nào?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-002
+      - date-time-overview-003
+      - date-time-overview-006
+      - time-foundations-007
+      - time-foundations-009
+      - java-time-introduction-004
+      - local-date-time-004
+      - local-date-time-006
+      - instant-006
+      - zoned-date-time-010
+      - duration-008
+      - duration-001
+      - period-008
+      - period-001
+      - time-calculations-001
+      - time-calculations-006
+      - time-calculations-009
+      - fields-units-007
+      - business-time-design-003
+      - business-time-design-004
+      - business-time-design-008
+      - date-time-exercises-010
+    answers:
+    - id: A
+      answer: Period cho 13:00; Duration cho 12:00 hôm sau.
+      explanation: 'Sai. Kết quả bị đảo ngược: `Period` giữ nguyên giờ trên đồng hồ (12:00), còn `Duration` cộng
+        đúng 24 giờ thực tế nên sang 13:00.'
+    - id: B
+      answer: Period và Duration đều cho 13:00 hôm sau.
+      explanation: Sai. `Period.ofDays(1)` cộng 1 ngày theo lịch (`LocalDateTime` giữ nguyên `12:00` rồi mới áp
+        dụng múi giờ), nên không thành `13:00`.
+    - id: C
+      answer: Period và Duration đều cho 12:00 hôm sau.
+      explanation: Sai. Vì sáng 08/03/2026 đồng hồ nhảy bỏ qua 02:00–03:00 nên ngày hôm đó chỉ dài 23 giờ; cộng
+        `Duration.ofDays(1)` (24 giờ thực tế) sẽ đẩy đến `13:00` hôm sau.
+    - id: D
+      answer: Period cho 12:00; Duration cho 13:00 hôm sau.
+      explanation: Đúng. `Period.ofDays(1)` cộng 1 ngày lịch nên vẫn giữ 12:00 hôm sau (chỉ trôi qua 23 giờ thực),
+        còn `Duration.ofDays(1)` cộng chính xác 24 giờ thực tế nên sang 13:00 hôm sau.
+    correctAnswerId: D
+  - index: 4
+    question: Giá trị của `ChronoUnit.DAYS.between(LocalDate.of(2026,3,1), LocalDate.of(2026,3,4))` là bao nhiêu?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-002
+      - date-time-overview-003
+      - date-time-overview-008
+      - java-time-introduction-001
+      - local-date-005
+      - local-date-007
+      - period-004
+      - time-calculations-005
+      - fields-units-002
+      - fields-units-003
+    answers:
+    - id: A
+      answer: Giá trị `2` vì chỉ tính ngày nằm ở giữa.
+      explanation: Sai. `ChronoUnit.DAYS.between` tính hiệu số ngày giữa hai mốc (nửa khoảng `[start, end)`), nên
+        `4 - 1 = 3` chứ không chỉ đếm các ngày ở giữa.
+    - id: B
+      answer: Giá trị `4` vì tính cả ngày đầu và ngày cuối.
+      explanation: Sai. Để ra `4` là đếm số ngày bao gồm cả hai đầu mút; `between(start, end)` trả về khoảng cách
+        giữa hai mốc là `3`.
+    - id: C
+      answer: Giá trị `72` vì phương thức trả về số giờ.
+      explanation: Sai. Đơn vị đang gọi là `ChronoUnit.DAYS` nên kết quả là số ngày (`3`), không phải số giờ (`72`).
+    - id: D
+      answer: Giá trị `3` vì từ ngày 1 đến ngày 4 cách ba ngày.
+      explanation: Đúng. `ChronoUnit.DAYS.between` trả về số ngày trọn vẹn giữa `2026-03-01` và `2026-03-04` là
+        `3`.
+    correctAnswerId: D
+- groupID: 4
+  groupName: Định dạng và phân tích chuỗi với DateTimeFormatter
+  questions:
+  - index: 0
+    question: Trong `DateTimeFormatter` pattern, `MM` khác `mm` ở điểm nào?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-001
+      - date-time-overview-003
+      - date-time-overview-005
+      - java-time-introduction-001
+      - java-time-introduction-002
+      - local-date-001
+      - local-date-time-003
+      - date-time-formatting-001
+      - date-time-formatting-003
+      - date-time-formatting-005
+      - text-parsing-001
+      - text-parsing-002
+      - custom-formats-001
+      - date-time-exercises-010
+    answers:
+    - id: A
+      answer: '`MM` là phút, còn `mm` là tháng.'
+      explanation: 'Sai. Ý nghĩa bị đảo ngược: chữ hoa `M` dùng cho tháng và chữ thường `m` dùng cho phút.'
+    - id: B
+      answer: '`MM` là tháng, còn `mm` là phút.'
+      explanation: Đúng. Trong mẫu định dạng của `DateTimeFormatter`, `MM` là tháng trong năm (`month-of-year`)
+        còn `mm` là phút trong giờ (`minute-of-hour`).
+    - id: C
+      answer: '`MM` là múi giờ, còn `mm` là tháng.'
+      explanation: Sai. Ký hiệu múi giờ là `VV`, `z`, hoặc `Z`/`X`, không phải `MM`.
+    - id: D
+      answer: '`MM` là ngày, còn `mm` là giây.'
+      explanation: Sai. Ký hiệu ngày trong tháng là `dd` và giây là `ss`, không phải `MM` hay `mm`.
+    correctAnswerId: B
+  - index: 1
+    question: Điều nào đúng khi dùng chung `DateTimeFormatter` bất biến giữa nhiều thread?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-005
+      - date-time-overview-007
+      - java-time-introduction-001
+      - java-time-introduction-002
+      - date-time-formatting-001
+      - date-time-formatting-002
+      - date-time-formatting-003
+      - date-time-formatting-006
+      - text-parsing-003
+      - text-parsing-006
+      - custom-formats-001
+      - custom-formats-008
+      - date-time-exercises-001
+      - date-time-exercises-008
+      - date-time-exercises-010
+    answers:
+    - id: A
+      answer: Dùng chung được vì formatter bất biến và thread-safe.
+      explanation: Đúng. `DateTimeFormatter` được thiết kế hoàn toàn bất biến (`immutable`) và an toàn đa luồng
+        (`thread-safe`), phù hợp khai báo làm hằng số `static final` dùng chung.
+    - id: B
+      answer: Cần clone trước mỗi lần parse để phòng race condition.
+      explanation: Sai. Vì không có trạng thái thay đổi bên trong khi `format` hoặc `parse`, không cần clone `DateTimeFormatter`.
+    - id: C
+      answer: Cần synchronized mỗi lần dùng vì formatter thay đổi state.
+      explanation: Sai. Đó là nhược điểm của `SimpleDateFormat` cũ, còn `DateTimeFormatter` không thay đổi trạng
+        thái nội bộ nên không cần `synchronized`.
+    - id: D
+      answer: Cần tạo formatter mới cho từng thread mỗi khi format.
+      explanation: Sai. Không cần tạo mới theo từng thread như `ThreadLocal<SimpleDateFormat>`; một `DateTimeFormatter`
+        dùng chung cho toàn ứng dụng.
+    correctAnswerId: A
+  - index: 2
+    question: Muốn parse chuỗi `26/11/2026` thành LocalDate, đoạn nào phù hợp?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-001
+      - date-time-overview-005
+      - date-time-overview-008
+      - java-time-introduction-001
+      - java-time-introduction-002
+      - local-date-001
+      - local-date-004
+      - local-date-009
+      - date-time-formatting-001
+      - date-time-formatting-003
+      - date-time-formatting-004
+      - date-time-formatting-005
+      - text-parsing-001
+      - text-parsing-005
+      - custom-formats-001
+      - custom-formats-002
+      - date-time-exercises-001
+    answers:
+    - id: A
+      answer: '`Instant.parse(s, DateTimeFormatter.ofPattern("dd/MM/uuuu"))`.'
+      explanation: Sai. `Instant.parse` chỉ nhận một tham số `CharSequence` theo chuẩn ISO-8601 UTC và bản thân
+        `26/11/2026` cũng không có giờ và múi giờ để tạo `Instant`.
+    - id: B
+      answer: '`LocalDate.parse(s, DateTimeFormatter.ofPattern("dd/MM/uuuu"))`.'
+      explanation: Đúng. `LocalDate.parse(CharSequence, DateTimeFormatter)` phân tích đúng chuỗi ngày-tháng-năm
+        theo mẫu `dd/MM/uuuu` thành `LocalDate`.
+    - id: C
+      answer: '`ZoneId.of(s, DateTimeFormatter.ofPattern("dd/MM/uuuu"))`.'
+      explanation: Sai. `ZoneId.of` chỉ nhận tên/mã múi giờ (`String`), không có overload nhận `DateTimeFormatter`.
+    - id: D
+      answer: '`LocalTime.parse(s, DateTimeFormatter.ofPattern("dd/MM/uuuu"))`.'
+      explanation: Sai. `LocalTime.parse` tạo đối tượng giờ trong ngày, không chứa thông tin ngày-tháng-năm nên
+        sẽ ném `DateTimeParseException`.
+    correctAnswerId: B
+  - index: 3
+    question: Chuỗi `2026-11-26T15:00:00+07:00` cần parse cả thời gian và UTC offset; dùng gì?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-003
+      - date-time-overview-004
+      - date-time-overview-005
+      - java-time-introduction-002
+      - local-date-time-006
+      - local-date-time-008
+      - instant-005
+      - time-zones-002
+      - offset-date-time-001
+      - offset-date-time-002
+      - date-time-formatting-002
+      - date-time-formatting-008
+      - text-parsing-002
+      - text-parsing-007
+    answers:
+    - id: A
+      answer: Dùng `LocalDate.parse(...)` để lưu cả giờ phút và offset.
+      explanation: Sai. `LocalDate` không chứa giờ phút hay offset và `LocalDate.parse` với chuỗi có giờ và offset
+        chuẩn ISO mặc định sẽ ném `DateTimeParseException`.
+    - id: B
+      answer: Dùng `LocalDateTime.parse(...)` để lưu UTC offset của chuỗi.
+      explanation: Sai. `LocalDateTime` không lưu `ZoneOffset`, nên `LocalDateTime.parse` theo định dạng mặc định
+        sẽ từ chối phần `+07:00`.
+    - id: C
+      answer: Dùng `OffsetDateTime.parse(...)` để đọc ngày giờ và offset.
+      explanation: Đúng. Chuỗi `2026-11-26T15:00:00+07:00` khớp chuẩn `ISO_OFFSET_DATE_TIME`, nên `OffsetDateTime.parse(...)`
+        đọc trọn vẹn cả ngày, giờ và offset `+07:00`.
+    - id: D
+      answer: Dùng `Instant.ofEpochMilli(...)` để parse ISO offset string.
+      explanation: Sai. `Instant.ofEpochMilli` nhận tham số số `long` (milliseconds), không nhận chuỗi văn bản để
+        parse.
+    correctAnswerId: C
+  - index: 4
+    question: Khi `LocalDate.parse("2025-02-29")` với ISO default, điều gì xảy ra?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-005
+      - date-time-overview-008
+      - time-foundations-002
+      - java-time-introduction-001
+      - java-time-introduction-002
+      - java-time-introduction-007
+      - local-date-001
+      - local-date-004
+      - date-time-formatting-001
+      - date-time-formatting-002
+      - text-parsing-002
+      - text-parsing-003
+      - text-parsing-004
+      - custom-formats-007
+      - day-parts-001
+      - date-time-exercises-001
+      - date-time-exercises-009
+      - date-time-exercises-010
+    answers:
+    - id: A
+      answer: Trả `2025-02-28` do tự điều chỉnh về cuối tháng.
+      explanation: Sai. Chỉ chế độ `ResolverStyle.LENIENT` mới cố điều chỉnh ngày không hợp lệ; formatter mặc định
+        `ISO_LOCAL_DATE` không tự cắt về `2025-02-28`.
+    - id: B
+      answer: Trả null do default parser bỏ qua ngày không hợp lệ.
+      explanation: Sai. Các phương thức `parse` trong `java.time` không trả `null` khi gặp dữ liệu sai mà ném ngoại
+        lệ.
+    - id: C
+      answer: Ném `DateTimeParseException` vì 2025 không nhuận.
+      explanation: Đúng. Năm 2025 không phải năm nhuận nên tháng 2 chỉ có 28 ngày; `LocalDate.parse("2025-02-29")`
+        sẽ ném `DateTimeParseException`.
+    - id: D
+      answer: Trả `2025-03-01` do tự chuyển sang tháng sau.
+      explanation: Sai. Bộ phân tích mặc định không tự động cuộn ngày vượt quá số ngày trong tháng sang tháng tiếp
+        theo.
+    correctAnswerId: C
+- groupID: 5
+  groupName: Lưu trữ, so sánh, chuyển đổi và kiểm thử thời gian
+  questions:
+  - index: 0
+    question: Muốn kiểm thử mã gọi `LocalDate.now(clock)` không phụ thuộc thời gian thật, nên tạo Clock nào?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-001
+      - date-time-overview-005
+      - date-time-overview-008
+      - time-foundations-006
+      - time-foundations-009
+      - java-time-introduction-002
+      - java-time-introduction-008
+      - local-date-001
+      - local-date-003
+      - local-date-009
+      - instant-002
+      - time-zones-005
+      - time-zones-009
+      - clock-testing-001
+      - clock-testing-002
+      - clock-testing-004
+      - business-time-design-004
+      - business-time-design-005
+      - date-time-exercises-007
+      - date-time-exercises-010
+    answers:
+    - id: A
+      answer: '`Clock.fixed(instant, zone)` tạo đồng hồ ổn định cho test.'
+      explanation: Đúng. `Clock.fixed(instant, zone)` luôn trả về cùng một thời điểm `instant` và múi giờ `zone`,
+        giúp unit test tái lập kết quả chính xác bất kể thời điểm chạy.
+    - id: B
+      answer: '`Clock.systemDefaultZone()` cố định giờ khi test chạy.'
+      explanation: Sai. `Clock.systemDefaultZone()` đọc trực tiếp đồng hồ hệ thống thực và múi giờ mặc định của
+        máy chạy nên không cố định thời gian cho test.
+    - id: C
+      answer: '`Clock.offset(clock, duration)` tạo đồng hồ ngừng chạy.'
+      explanation: Sai. `Clock.offset` chỉ cộng thêm độ lệch `duration` vào một `Clock` gốc; nếu đồng hồ gốc đang
+        chạy theo thời gian thực thì kết quả vẫn thay đổi.
+    - id: D
+      answer: '`Clock.tickSeconds(zone)` cố định giờ từ lần đọc đầu.'
+      explanation: Sai. `Clock.tickSeconds` chỉ làm tròn đồng hồ hệ thống xuống đơn vị giây chứ vẫn tiến theo thời
+        gian thực.
+    correctAnswerId: A
+  - index: 1
+    question: Khi dùng `ZoneId.systemDefault()` để tạo lịch hẹn tại server, rủi ro gì cần chú ý?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-004
+      - date-time-overview-006
+      - date-time-overview-008
+      - java-time-introduction-002
+      - java-time-introduction-005
+      - java-time-introduction-008
+      - local-date-time-006
+      - local-date-time-008
+      - instant-002
+      - instant-008
+      - time-zones-001
+      - time-zones-004
+      - time-zones-005
+      - business-time-design-003
+      - business-time-design-004
+      - business-time-design-008
+    answers:
+    - id: A
+      answer: Zone mặc định là zone của user HTTP hiện tại.
+      explanation: Sai. `ZoneId.systemDefault()` lấy múi giờ cấu hình của máy chủ/JVM, hoàn toàn không tự biết múi
+        giờ của người dùng gửi request HTTP.
+    - id: B
+      answer: Zone mặc định tùy cấu hình từng máy và môi trường chạy.
+      explanation: Đúng. `ZoneId.systemDefault()` phụ thuộc cài đặt hệ điều hành hoặc tham số JVM `-Duser.timezone`,
+        dễ gây sai lệch giữa môi trường local, container và production.
+    - id: C
+      answer: Zone được suy ra từ request nên không thể thay đổi.
+      explanation: Sai. `ZoneId.systemDefault()` không suy ra từ HTTP request và có thể bị thay đổi bởi cấu hình
+        môi trường hoặc `TimeZone.setDefault`.
+    - id: D
+      answer: Zone mặc định luôn là UTC dù máy có zone riêng.
+      explanation: Sai. `ZoneId.systemDefault()` trả về múi giờ riêng của máy nếu máy chủ không cấu hình UTC (ví
+        dụ `Asia/Ho_Chi_Minh`).
+    correctAnswerId: B
+  - index: 2
+    question: Đâu là kết quả của `Instant.ofEpochMilli(1000)`?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-001
+      - date-time-overview-003
+      - time-foundations-004
+      - time-foundations-005
+      - java-time-introduction-002
+      - instant-003
+      - instant-001
+      - date-time-storage-exchange-003
+      - business-time-design-008
+    answers:
+    - id: A
+      answer: '`1970-01-02T00:00:00Z` vì 1000 ms là 1 ngày.'
+      explanation: Sai. 1 ngày có `86.400.000` milliseconds, còn `1000` milliseconds chỉ bằng đúng 1 giây.
+    - id: B
+      answer: '`1970-01-01T00:00:01Z` vì 1000 ms bằng một giây.'
+      explanation: Đúng. `Instant.ofEpochMilli(1000)` cộng `1000` milliseconds (`1` giây) vào mốc Unix epoch `1970-01-01T00:00:00Z`,
+        cho ra `1970-01-01T00:00:01Z`.
+    - id: C
+      answer: '`1970-01-01T00:16:40Z` vì 1000 ms là 1000 giây.'
+      explanation: Sai. `1970-01-01T00:16:40Z` là kết quả của `Instant.ofEpochSecond(1000)` (16 phút 40 giây), không
+        phải `ofEpochMilli(1000)`.
+    - id: D
+      answer: '`1970-01-01T00:00:00Z` vì milli bị loại khi parse.'
+      explanation: Sai. `ofEpochMilli` giữ chính xác độ phân giải millisecond; giá trị 1000 ms tương ứng tăng thêm
+        1 giây.
+    correctAnswerId: B
+  - index: 3
+    question: Hai bản ghi lưu cùng sự kiện theo hai zone khác nhau; cách nào so sánh thứ tự thời gian chính xác?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-003
+      - date-time-overview-007
+      - java-time-introduction-003
+      - java-time-introduction-005
+      - local-date-time-001
+      - local-date-time-008
+      - instant-001
+      - instant-008
+      - instant-009
+      - time-zones-001
+      - time-zones-003
+      - time-zones-006
+      - zoned-date-time-001
+      - zoned-date-time-008
+      - comparisons-intervals-001
+      - comparisons-intervals-002
+      - comparisons-intervals-003
+      - comparisons-intervals-004
+      - business-time-design-006
+      - business-time-design-007
+    answers:
+    - id: A
+      answer: So sánh chuỗi giờ địa phương sau khi bỏ UTC offset.
+      explanation: Sai. Bỏ UTC offset làm mất mốc tham chiếu chung; ví dụ `10:00` ở Tokyo diễn ra sớm hơn `09:00`
+        cùng ngày ở London.
+    - id: B
+      answer: So sánh LocalDateTime dù hai giá trị ở hai zone khác nhau.
+      explanation: Sai. `LocalDateTime` chỉ so sánh con số trên đồng hồ địa phương mà bỏ qua múi giờ, dẫn tới sai
+        thứ tự vật lý giữa hai zone.
+    - id: C
+      answer: So sánh Instant thay vì đồng hồ địa phương ở từng zone.
+      explanation: Đúng. Quy đổi về `Instant` (hoặc gọi `ZonedDateTime.toInstant().compareTo(...)`) đặt cả hai sự
+        kiện lên cùng trục thời gian UTC để so sánh chính xác.
+    - id: D
+      answer: So sánh tên ZoneId vì thứ tự tên quyết định thời điểm.
+      explanation: Sai. Tên múi giờ theo bảng chữ cái (ví dụ `America/...` so với `Asia/...`) không có ý nghĩa xác
+        định thời điểm nào xảy ra trước.
+    correctAnswerId: C
+  - index: 4
+    question: Khi lưu thời điểm giao dịch để hiển thị ở nhiều múi giờ, thiết kế nào hợp lý?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-001
+      - date-time-overview-004
+      - date-time-overview-006
+      - java-time-introduction-001
+      - java-time-introduction-005
+      - java-time-introduction-008
+      - local-date-time-006
+      - local-date-time-008
+      - instant-008
+      - instant-009
+      - time-zones-001
+      - time-zones-003
+      - time-zones-006
+      - time-zones-009
+      - zoned-date-time-001
+      - zoned-date-time-008
+      - temporal-conversions-001
+      - temporal-conversions-005
+      - date-time-storage-exchange-001
+      - date-time-storage-exchange-004
+      - business-time-design-001
+      - business-time-design-002
+      - business-time-design-006
+    answers:
+    - id: A
+      answer: Lưu `LocalDateTime` theo zone của server rồi coi đó là UTC.
+      explanation: Sai. Coi giờ địa phương của server là UTC sẽ làm lệch hoàn toàn mốc thời gian thực của giao dịch
+        khi server không chạy ở UTC.
+    - id: B
+      answer: Lưu tên zone và bỏ mốc thời điểm tuyệt đối của giao dịch.
+      explanation: Sai. Chỉ lưu tên múi giờ mà bỏ mất thời điểm xảy ra giao dịch thì không thể khôi phục hay hiển
+        thị giao dịch.
+    - id: C
+      answer: Lưu `LocalDate` rồi lấy giờ hệ thống khi người dùng xem.
+      explanation: Sai. Mất hoàn toàn thời gian chính xác lúc giao dịch phát sinh và hiển thị sai giờ theo máy người
+        xem.
+    - id: D
+      answer: Lưu `Instant`; giữ zone mong muốn riêng cho việc hiển thị.
+      explanation: Đúng. Lưu `Instant` bảo toàn chính xác thời điểm giao dịch xảy ra trên trục UTC, còn `ZoneId`
+        (nếu cần) được dùng ở tầng trình bày để quy đổi sang giờ địa phương của từng người dùng.
+    correctAnswerId: D
+  - index: 5
+    question: Khi chuyển từ `java.util.Date` cũ sang `java.time.Instant`, cách nào phù hợp?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-005
+      - instant-003
+      - instant-007
+      - temporal-conversions-001
+      - temporal-conversions-009
+      - legacy-date-time-001
+      - legacy-date-time-008
+      - date-time-storage-exchange-007
+      - date-time-storage-exchange-003
+      - date-time-exercises-008
+    answers:
+    - id: A
+      answer: Gọi `date.toInstant()` để giữ cùng mốc thời điểm.
+      explanation: Đúng. Kể từ Java 8, `java.util.Date` cung cấp sẵn phương thức `toInstant()` để chuyển đổi trực
+        tiếp sang `Instant` với cùng mốc thời gian từ epoch.
+    - id: B
+      answer: Gọi `LocalDateTime.of(date)` để giữ cùng mốc thời điểm.
+      explanation: Sai. `LocalDateTime` không có phương thức `of(Date)` và cũng không đại diện cho mốc thời điểm
+        tuyệt đối như `Instant`.
+    - id: C
+      answer: Gọi `Instant.ofEpochSecond(date.getTime())` để đổi mili-giây.
+      explanation: Sai. `date.getTime()` trả về số milliseconds chứ không phải giây, nên truyền vào `ofEpochSecond`
+        sẽ làm mốc thời gian bị nhân lên 1000 lần.
+    - id: D
+      answer: Gọi `date.toLocalDate()` để giữ cùng mốc thời điểm.
+      explanation: Sai. `java.util.Date` không có phương thức `toLocalDate()` (chỉ `java.sql.Date` mới có) và `LocalDate`
+        làm mất phần giờ phút.
+    correctAnswerId: A
+  - index: 6
+    question: Với `ZoneRules.getValidOffsets(localDateTime)` của một region, kết quả biểu thị điều gì?
+    readmeRelated:
+      anchorList:
+      - date-time-overview-001
+      - date-time-overview-003
+      - date-time-overview-004
+      - date-time-overview-008
+      - time-foundations-003
+      - time-foundations-007
+      - java-time-introduction-001
+      - java-time-introduction-005
+      - java-time-introduction-007
+      - java-time-introduction-008
+      - local-date-008
+      - local-time-007
+      - local-date-time-006
+      - local-date-time-007
+      - instant-008
+      - time-zones-001
+      - time-zones-007
+      - time-zones-008
+      - zoned-date-time-001
+      - zoned-date-time-003
+      - zoned-date-time-004
+      - zoned-date-time-005
+      - offset-date-time-004
+      - offset-date-time-002
+      - temporal-conversions-003
+      - temporal-conversions-004
+      - business-time-design-001
+      - business-time-design-002
+      - business-time-design-003
+      - date-time-exercises-004
+      - date-time-exercises-009
+      - date-time-exercises-010
+    answers:
+    - id: A
+      answer: Trả danh sách 0, 1 hoặc 2 offset cho gap, thường, overlap.
+      explanation: Đúng. Tùy `LocalDateTime` rơi vào khoảng nhảy DST gap (0 offset hợp lệ), giờ bình thường (1 offset)
+        hay khoảng lặp overlap (2 offset), `getValidOffsets` trả về `List<ZoneOffset>` có kích thước tương ứng 0,
+        1 hoặc 2.
+    - id: B
+      answer: Trả một Instant cho mỗi offset hợp lệ trong ngày.
+      explanation: Sai. Kiểu trả về của `ZoneRules.getValidOffsets` là `List<ZoneOffset>`, không phải danh sách
+        `Instant`.
+    - id: C
+      answer: Trả các Duration để tính chênh lệch DST trong vùng.
+      explanation: Sai. `getValidOffsets` trả về các `ZoneOffset` hợp lệ tại `LocalDateTime` cụ thể, không trả về
+        `Duration`.
+    - id: D
+      answer: Trả một offset dù local time rơi vào khoảng overlap.
+      explanation: Sai. Khi rơi vào khoảng lặp overlap của DST, có hai thời điểm thực khác nhau ứng với cùng một
+        giờ địa phương nên danh sách trả về chứa đủ `2` offset.
+    correctAnswerId: A

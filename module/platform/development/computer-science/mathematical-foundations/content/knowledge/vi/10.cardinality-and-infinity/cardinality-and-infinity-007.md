@@ -1,527 +1,625 @@
 # Lực lượng của tập lũy thừa và định lý Cantor
 
-Một tập có \(n\) phần tử có \(2^n\) tập con. Với tập vô hạn, không thể chỉ dựa vào trực giác rằng “mọi thứ đều vô hạn nên bằng nhau”. Định lý Cantor cho một kết luận mạnh hơn: với bất kỳ tập \(A\) nào, tập tất cả các tập con của \(A\) luôn có lực lượng lớn hơn \(A\).
+Khi đếm một tập hữu hạn, ta thường chỉ cần xác định tập có bao nhiêu phần tử. Nhưng với tập vô hạn, câu hỏi “hai tập có cùng số phần tử hay không?” cần một cách hiểu khác: ta so sánh chúng bằng cách ghép từng phần tử của tập này với đúng một phần tử của tập kia. Nếu có một phép ghép một-một và phủ hết cả hai tập, hai tập có cùng **lực lượng** (cardinality).
 
-Bài học thuộc chương **Lực lượng và vô hạn**, trong nền tảng toán học cho khoa học máy tính. Ta sẽ đếm tập lũy thừa hữu hạn, chứng minh định lý Cantor bằng một lập luận đường chéo và tìm hiểu hệ quả đối với các tập con của số tự nhiên, chuỗi bit vô hạn và không gian hàm Boolean.
+Một cấu trúc quan trọng khi nghiên cứu lực lượng là **tập lũy thừa**. Với tập A, tập lũy thừa \(\mathcal P(A)\) gồm tất cả tập con của A. Nếu A có n phần tử thì \(\mathcal P(A)\) có \(2^n\) phần tử. Điều đáng chú ý hơn là kết quả của Cantor: với mọi tập A, kể cả tập vô hạn, tập lũy thừa của A luôn có lực lượng lớn hơn A.
 
-## 1. Tập lũy thừa và cấp độ đối tượng
+Định lý Cantor cho thấy không tồn tại một cách liệt kê toàn bộ các tập con của A bằng chính các phần tử của A. Nó là một kết quả nền tảng của lý thuyết tập hợp, đồng thời giải thích vì sao các cấu trúc tổ hợp và không gian trạng thái có thể lớn hơn rất nhiều so với tập phần tử ban đầu.
 
-Tập lũy thừa của \(A\) là:
+Bài học thuộc module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, giúp người học dùng lực lượng tập hợp để phân tích số cấu hình, không gian tìm kiếm và tăng trưởng của các bài toán trong khoa học máy tính.
 
-\[
-\boxed{\mathcal P(A)=\{S\mid S\subseteq A\}.}
-\]
+## Mục tiêu học tập
 
-Mỗi phần tử của \(\mathcal P(A)\) là một **tập con** của \(A\).
+Sau bài học, người học có thể:
 
-Ví dụ:
+- Định nghĩa tập lũy thừa \(\mathcal P(A)\) và phân biệt phần tử của A với phần tử của \(\mathcal P(A)\).
+- Tính tập lũy thừa và lực lượng của nó với một tập hữu hạn.
+- Giải thích vì sao tập có n phần tử có đúng \(2^n\) tập con.
+- Dùng song ánh để so sánh lực lượng của hai tập.
+- Diễn giải tập con bằng hàm đặc trưng hoặc chuỗi bit.
+- Trình bày và chứng minh định lý Cantor bằng lập luận đường chéo.
+- Giải thích vì sao tập lũy thừa của một tập vô hạn vẫn có lực lượng lớn hơn tập ban đầu.
+- Liên hệ số lượng tập con với không gian trạng thái, bitmask và độ phức tạp thuật toán.
 
-\[
-A=\{a,b\},
-\]
+## 1. Lực lượng của tập hợp
 
-\[
-\mathcal P(A)=\{\varnothing,\{a\},\{b\},\{a,b\}\}.
-\]
-
-Cần phân biệt:
-
-\[
-a\in A,
-\qquad
-\{a\}\subseteq A,
-\qquad
-\{a\}\in\mathcal P(A).
-\]
-
-Tập lũy thừa chứa cả tập rỗng và chính \(A\), vì cả hai đều là tập con của \(A\).
-
-### 1.1. Trường hợp tập rỗng
+**Lực lượng** của một tập A, ký hiệu \(|A|\), là số phần tử của A nếu A hữu hạn. Ví dụ:
 
 \[
-\mathcal P(\varnothing)=\{\varnothing\}.
+A=\{red,green,blue\}\quad\Longrightarrow\quad |A|=3
 \]
 
-Tập lũy thừa có một phần tử, không rỗng. Không có phần tử trong \(A\) vẫn có một cách chọn tập con: chọn không phần tử nào.
+Với tập vô hạn, không thể xác định lực lượng bằng cách đếm đến phần tử cuối cùng. Thay vào đó, ta dùng khái niệm song ánh.
 
-## 2. Lực lượng của tập lũy thừa hữu hạn
+### 1.1. Hai tập có cùng lực lượng
 
-Nếu \(|A|=n\), thì:
+Một hàm \(f:A\rightarrow B\) là **song ánh** (bijection) nếu đồng thời:
+
+- Đơn ánh: hai phần tử khác nhau của A không bị ánh xạ đến cùng một phần tử của B.
+- Toàn ánh: mọi phần tử của B đều là ảnh của ít nhất một phần tử trong A.
+
+Nếu tồn tại song ánh từ A đến B, ta nói A và B có cùng lực lượng, ký hiệu:
 
 \[
-\boxed{|\mathcal P(A)|=2^n.}
+|A|=|B|
 \]
 
-Với mỗi phần tử của \(A\), khi tạo một tập con có hai lựa chọn:
-
-- Đưa phần tử vào.
-- Không đưa phần tử vào.
-
-Các lựa chọn độc lập cho \(n\) phần tử tạo \(2^n\) tập con phân biệt.
-
-### 2.1. Song ánh với bộ bit
-
-Đánh số:
+Ví dụ, tập các số tự nhiên dương \(\mathbb N^+=\{1,2,3,\ldots\}\) và tập các số chẵn dương \(E=\{2,4,6,\ldots\}\) có cùng lực lượng. Hàm:
 
 \[
-A=\{a_0,a_1,\ldots,a_{n-1}\}.
+f(n)=2n
 \]
 
-Mỗi tập con \(S\subseteq A\) tương ứng với bộ bit:
+là song ánh từ \(\mathbb N^+\) đến E. Mỗi số tự nhiên dương được ghép với đúng một số chẵn dương và mọi số chẵn dương đều xuất hiện.
+
+Kết quả này có thể gây bất ngờ: tập E là tập con thực sự của \(\mathbb N^+\), nhưng hai tập vẫn có cùng lực lượng. Đây là một đặc điểm của tập vô hạn; với tập hữu hạn, một tập con thực sự luôn có ít phần tử hơn tập ban đầu.
+
+### 1.2. Đơn ánh và so sánh lực lượng
+
+Nếu có một hàm đơn ánh từ A vào B, ta có thể xem A được nhúng vào B mà không làm hai phần tử khác nhau nhập làm một. Ký hiệu:
 
 \[
-(\chi_S(a_0),\ldots,\chi_S(a_{n-1})),
+|A|\leq|B|
 \]
 
-trong đó:
-
-\[
-\chi_S(a)=
-\begin{cases}
-1,&a\in S,\\
-0,&a\notin S.
-\end{cases}
-\]
-
-Hai tập con khác nhau có ít nhất một quyết định thành viên khác nhau, nên cho hai bộ bit khác nhau. Ngược lại, một bộ bit xác định duy nhất tập những phần tử có bit \(1\). Đây là một song ánh.
-
-### 2.2. Một vài giá trị
-
-| \(|A|\) | \(|\mathcal P(A)|\) |
-|---|---|
-| 0 | 1 |
-| 1 | 2 |
-| 2 | 4 |
-| 3 | 8 |
-| 4 | 16 |
-
-Với \(n=0\), bộ bit rỗng là một đối tượng duy nhất, tương ứng tập con rỗng. Công thức \(2^0=1\) vẫn đúng.
-
-## 3. So sánh lực lượng bằng ánh xạ
-
-Ta viết:
-
-\[
-|A|\le|B|
-\]
-
-khi có một đơn ánh từ \(A\) vào \(B\).
-
-Hai tập có cùng lực lượng khi có song ánh giữa chúng. Ký hiệu:
+Trong lý thuyết lực lượng quen thuộc, nếu có đơn ánh A vào B nhưng không có song ánh giữa hai tập thì B có lực lượng lớn hơn A:
 
 \[
 |A|<|B|
 \]
 
-nghĩa là có đơn ánh từ \(A\) vào \(B\), nhưng không có song ánh giữa hai tập.
+Định lý Cantor sẽ cho ta một trường hợp đặc biệt: luôn có đơn ánh từ A vào \(\mathcal P(A)\), nhưng không thể có song ánh từ A đến \(\mathcal P(A)\).
 
-Để chứng minh \(\mathcal P(A)\) lớn hơn \(A\), ta sẽ làm hai việc:
+## 2. Tập lũy thừa
 
-1. Đưa mỗi phần tử \(A\) vào \(\mathcal P(A)\) theo một cách đơn ánh.
-2. Chứng minh không có hàm toàn ánh từ \(A\) đến \(\mathcal P(A)\), nên đặc biệt không có song ánh.
-
-Bước thứ hai phải nói về **mọi hàm có thể có**, không chỉ một hàm cụ thể bị thiếu giá trị.
-
-## 4. Luôn có một đơn ánh vào tập lũy thừa
-
-Định nghĩa:
+Với một tập A, **tập lũy thừa** của A là tập gồm tất cả các tập con của A:
 
 \[
-i:A\to\mathcal P(A),
-\qquad
- i(a)=\{a\}.
+\mathcal P(A)=\{S\mid S\subseteq A\}
 \]
 
-Nếu \(i(a)=i(b)\), thì \(\{a\}=\{b\}\), suy ra \(a=b\). Vậy \(i\) đơn ánh:
+Mỗi phần tử của \(\mathcal P(A)\) là một tập con của A. Vì vậy, cần phân biệt:
+
+- \(a\in A\): a là một phần tử của tập A.
+- \(S\subseteq A\): S là một tập con của A.
+- \(S\in\mathcal P(A)\): S là một phần tử của tập lũy thừa, tức S là một tập con của A.
+
+### 2.1. Ví dụ với tập rỗng
+
+Tập rỗng không có phần tử nào:
 
 \[
-|A|\le|\mathcal P(A)|.
+A=\varnothing
 \]
 
-Đối với \(A=\varnothing\), hàm rỗng từ \(A\) vào \(\mathcal P(A)\) cũng đơn ánh.
-
-Hàm tập một phần tử không toàn ánh vì không nhận tập rỗng làm giá trị. Nhưng chỉ riêng việc hàm \(i\) không toàn ánh chưa chứng minh không có một song ánh khác. Cần lập luận Cantor ở phần tiếp theo.
-
-## 5. Định lý Cantor
-
-**Định lý.** Với mọi tập \(A\):
+Tập con duy nhất của tập rỗng là chính tập rỗng. Do đó:
 
 \[
-\boxed{|A|<|\mathcal P(A)|.}
+\mathcal P(\varnothing)=\{\varnothing\}
 \]
 
-Phần cốt lõi là:
-
-> Không có hàm toàn ánh \(f:A\to\mathcal P(A)\).
-
-### 5.1. Lấy một hàm bất kỳ
-
-Giả sử đã có một hàm:
+Suy ra:
 
 \[
-f:A\to\mathcal P(A).
+|\mathcal P(\varnothing)|=1=2^0
 \]
 
-Với mỗi \(a\in A\), giá trị \(f(a)\) là một tập con của \(A\). Vì vậy, câu hỏi \(a\in f(a)\) có nghĩa.
+Lưu ý \(\varnothing\) là một phần tử của \(\mathcal P(\varnothing)\), dù bản thân nó không chứa phần tử nào.
 
-Ta xây tập:
-
-\[
-\boxed{D=\{a\in A\mid a\notin f(a)\}.}
-\]
-
-Đây là một tập con của \(A\), nên:
-
-\[
-D\in\mathcal P(A).
-\]
-
-### 5.2. Chứng minh D không là giá trị của f
-
-Giả sử có \(d\in A\) sao cho:
-
-\[
-f(d)=D.
-\]
-
-Theo định nghĩa \(D\):
-
-\[
-d\in D
-\iff
- d\notin f(d)
-\iff
- d\notin D.
-\]
-
-Đó là mâu thuẫn. Có thể tách thành hai trường hợp:
-
-- Nếu \(d\in D\), định nghĩa cho \(d\notin f(d)=D\), mâu thuẫn.
-- Nếu \(d\notin D\), từ \(f(d)=D\) có \(d\notin f(d)\). Vì \(d\in A\), định nghĩa lại cho \(d\in D\), mâu thuẫn.
-
-Vậy không có \(d\in A\) nào thỏa \(f(d)=D\). Hàm \(f\) không toàn ánh.
-
-### 5.3. Kết luận
-
-Hàm \(f\) được lấy tùy ý, nên không hàm nào từ \(A\) đến \(\mathcal P(A)\) toàn ánh. Do đó không có song ánh.
-
-Kết hợp với đơn ánh \(a\mapsto\{a\}\), suy ra:
-
-\[
-|A|<|\mathcal P(A)|.
-\]
-
-Chứng minh không cần giả sử \(A\) hữu hạn hay đếm được. \(\square\)
-
-## 6. Vì sao đây là một lập luận đường chéo?
-
-Nếu tạm hình dung \(A\) được dùng làm cả nhãn hàng và nhãn cột, hàng \(a\) mô tả tập \(f(a)\). Ô ở hàng \(a\), cột \(x\) ghi việc \(x\in f(a)\) có đúng hay không.
-
-Đường chéo kiểm tra ô:
-
-\[
-a\in f(a).
-\]
-
-Tập \(D\) đảo quyết định trên đường chéo:
-
-\[
-a\in D\iff a\notin f(a).
-\]
-
-Do đó, với mỗi hàng \(a\), tập \(D\) khác \(f(a)\) ít nhất tại phần tử \(a\).
-
-Không cần biết các ô khác. Một khác biệt về thành viên đã đủ chứng minh hai tập không bằng nhau.
-
-Cách nhìn bằng bảng giúp hình dung; định nghĩa của \(D\) mới là chứng minh tổng quát, áp dụng cả khi không thể vẽ hay đánh số toàn bộ tập \(A\).
-
-## 7. Ví dụ hữu hạn minh họa tập đường chéo
+### 2.2. Ví dụ với một tập có hai phần tử
 
 Cho:
 
 \[
-A=\{1,2,3\},
+A=\{a,b\}
 \]
 
-và một hàm vào tập lũy thừa:
+Các tập con của A là:
 
 \[
-f(1)=\{1,3\},
-\qquad f(2)=\varnothing,
-\qquad f(3)=\{2,3\}.
+\mathcal P(A)=
+\{\varnothing,\{a\},\{b\},\{a,b\}\}
 \]
 
-Bảng thành viên:
-
-| Tập ở hàng | Chứa 1? | Chứa 2? | Chứa 3? |
-|---|---|---|---|
-| \(f(1)=\{1,3\}\) | 1 | 0 | 1 |
-| \(f(2)=\varnothing\) | 0 | 0 | 0 |
-| \(f(3)=\{2,3\}\) | 0 | 1 | 1 |
-
-Đường chéo là \(1,0,1\). Đảo thành \(0,1,0\), nên:
+Có bốn tập con, nên:
 
 \[
-D=\{2\}.
+|\mathcal P(A)|=4=2^2
 \]
 
-Ta kiểm tra:
+### 2.3. Ví dụ với ba phần tử
 
-- \(D\ne f(1)\) vì \(1\) thuộc \(f(1)\) nhưng không thuộc \(D\).
-- \(D\ne f(2)\) vì \(2\) thuộc \(D\) nhưng không thuộc \(f(2)\).
-- \(D\ne f(3)\) vì \(3\) thuộc \(f(3)\) nhưng không thuộc \(D\).
-
-Với tập ba phần tử, có tám tập con. Ví dụ chỉ cho ba giá trị của \(f\); tập đường chéo chỉ ra cụ thể một tập con bị bỏ sót.
-
-## 8. Tập đường chéo phụ thuộc vào hàm đang xét
-
-Cấu trúc lượng từ của chứng minh là:
+Cho:
 
 \[
-\forall f:A\to\mathcal P(A)\;\exists D\subseteq A,
-\quad D\notin f(A).
+A=\{a,b,c\}
 \]
 
-Tập \(D\) được tạo từ chính \(f\), nên có thể thay đổi khi \(f\) thay đổi.
-
-Không phải ta đã tìm một tập con cố định bị mọi hàm bỏ sót. Khi \(A\ne\varnothing\), một tập con cụ thể \(T\subseteq A\) có thể là giá trị của hàm hằng \(f(a)=T\).
-
-Điều Cantor chứng minh là không một hàm duy nhất nào nhận được **tất cả** tập con làm giá trị. Mỗi phương án lập danh sách đều có một tập con phù hợp để thoát khỏi danh sách đó.
-
-## 9. Hệ quả: tập các tập con của số tự nhiên không đếm được
-
-Áp dụng định lý với \(A=\mathbb N\):
+Tập lũy thừa gồm:
 
 \[
-\boxed{|\mathbb N|<|\mathcal P(\mathbb N)|.}
+\begin{aligned}
+\mathcal P(A)=\{&
+\varnothing,\\
+&\{a\},\{b\},\{c\},\\
+&\{a,b\},\{a,c\},\{b,c\},\\
+&\{a,b,c\}\}
+\end{aligned}
 \]
 
-Nếu \(\mathcal P(\mathbb N)\) đếm được vô hạn, có thể viết mọi tập con thành danh sách:
+Có 8 tập con, đúng bằng:
 
 \[
-S_0,S_1,S_2,\ldots.
+|\mathcal P(A)|=2^3=8
 \]
 
-Đặt:
+Các tập con được chia theo số phần tử: có một tập rỗng, ba tập có một phần tử, ba tập có hai phần tử và một tập có ba phần tử. Tổng số là \(1+3+3+1=8\).
+
+## 3. Vì sao tập có n phần tử có \(2^n\) tập con?
+
+Giả sử A có n phần tử phân biệt:
 
 \[
-D=\{n\in\mathbb N\mid n\notin S_n\}.
+A=\{a_1,a_2,\ldots,a_n\}
 \]
 
-Với mọi \(k\), tập \(D\) khác \(S_k\) tại vị trí \(k\), nên không bằng bất kỳ mục nào trong danh sách. Danh sách không bao phủ mọi tập con.
+Để tạo một tập con S của A, với mỗi phần tử \(a_i\), ta có đúng hai lựa chọn:
 
-Kết quả không chỉ nói rằng một cách liệt kê cụ thể chưa tốt. Công thức đường chéo áp dụng cho bất kỳ danh sách giả định nào.
+1. Chọn \(a_i\) để đưa vào S.
+2. Không chọn \(a_i\), tức \(a_i\) không thuộc S.
 
-Cho phép danh sách có các tập lặp lại cũng không giúp: chứng minh chỉ cần \(S_n\) là giá trị ở mỗi vị trí, và vẫn tạo một tập \(D\) không có trong toàn bộ danh sách.
-
-## 10. Hàm đặc trưng và số mũ lực lượng
-
-Với bất kỳ tập \(A\), mỗi tập con \(S\subseteq A\) tương ứng với hàm đặc trưng:
+Các quyết định này độc lập với nhau. Theo quy tắc nhân, số cách chọn là:
 
 \[
-\chi_S:A\to\{0,1\}.
+\underbrace{2\times2\times\cdots\times2}_{n\text{ lần}}=2^n
 \]
 
-Ngược lại, từ một hàm \(h:A\to\{0,1\}\), lấy:
+Vì mỗi cách chọn xác định duy nhất một tập con và mỗi tập con tương ứng với đúng một cách chọn, suy ra:
 
 \[
-S_h=\{a\in A\mid h(a)=1\}.
+\boxed{|\mathcal P(A)|=2^n\quad\text{khi }|A|=n}
 \]
 
-Hai thao tác là ngược nhau, nên:
+### 3.1. Chứng minh bằng quy nạp
+
+Ta cũng có thể chứng minh công thức bằng quy nạp theo n.
+
+**Cơ sở.** Khi n = 0, A là tập rỗng. Ta đã biết:
 
 \[
-\mathcal P(A)
-\quad\text{tương ứng song ánh với}\quad
-\{0,1\}^{A},
+|\mathcal P(A)|=1=2^0
 \]
 
-trong đó \(\{0,1\}^{A}\) là tập mọi hàm từ \(A\) đến \(\{0,1\}\).
-
-Vì vậy, ký hiệu lực lượng thường dùng là:
+**Bước quy nạp.** Giả sử mọi tập có n phần tử có \(2^n\) tập con. Thêm vào A một phần tử mới x chưa thuộc A, ta được:
 
 \[
-\boxed{|\mathcal P(A)|=2^{|A|}.}
+A'=A\cup\{x\}
 \]
 
-Với tập hữu hạn, đây là phép đếm \(2^n\) quen thuộc. Với tập vô hạn, số mũ lực lượng được hiểu qua không gian hàm, không phải một phép tính số thực thông thường.
+Các tập con của A' được chia thành hai nhóm:
 
-Đặc biệt:
+- Nhóm không chứa x: chính là các tập con của A, có \(2^n\) phần tử.
+- Nhóm có chứa x: mỗi tập có dạng \(S\cup\{x\}\), với S là một tập con của A; nhóm này cũng có \(2^n\) phần tử.
+
+Hai nhóm rời nhau và bao phủ toàn bộ \(\mathcal P(A')\). Vì vậy:
 
 \[
-|\mathcal P(\mathbb N)|=2^{\aleph_0}>\aleph_0.
+|\mathcal P(A')|=2^n+2^n=2^{n+1}
 \]
 
-## 11. Chuỗi bit vô hạn không thể được liệt kê hết
+Theo nguyên lý quy nạp, công thức đúng với mọi số nguyên n không âm.
 
-Một chuỗi bit vô hạn là một hàm:
+### 3.2. Biểu diễn bằng chuỗi bit
+
+Nếu cố định thứ tự các phần tử của A, mỗi tập con có thể được mã hóa bằng một chuỗi n bit:
+
+- Bit thứ i bằng 1 nếu \(a_i\) thuộc tập con.
+- Bit thứ i bằng 0 nếu \(a_i\) không thuộc tập con.
+
+Ví dụ, với \(A=\{a,b,c\}\), chọn thứ tự a, b, c:
+
+| Chuỗi bit | Tập con |
+|---|---|
+| 000 | \(\varnothing\) |
+| 001 | \(\{c\}\) |
+| 010 | \(\{b\}\) |
+| 011 | \(\{b,c\}\) |
+| 100 | \(\{a\}\) |
+| 101 | \(\{a,c\}\) |
+| 110 | \(\{a,b\}\) |
+| 111 | \(\{a,b,c\}\) |
+
+Mỗi chuỗi bit xác định đúng một tập con và ngược lại. Vì có n vị trí, mỗi vị trí có hai giá trị, số chuỗi bit là \(2^n\).
+
+### 3.3. Biểu diễn bằng hàm đặc trưng
+
+Một tập con S của A cũng có thể được biểu diễn bằng **hàm đặc trưng**:
 
 \[
-b:\mathbb N\to\{0,1\}.
+\chi_S:A\rightarrow\{0,1\}
 \]
 
-Nó tương ứng với tập vị trí có bit \(1\):
+được định nghĩa:
 
 \[
-S_b=\{n\in\mathbb N\mid b(n)=1\}.
+\chi_S(x)=
+\begin{cases}
+1 & \text{nếu }x\in S,\\
+0 & \text{nếu }x\notin S.
+\end{cases}
 \]
 
-Do đó, tập mọi chuỗi bit vô hạn có cùng lực lượng với \(\mathcal P(\mathbb N)\) và không đếm được.
-
-Nếu giả sử có danh sách các chuỗi:
+Mỗi tập con S tạo ra một hàm đặc trưng duy nhất. Ngược lại, mỗi hàm từ A đến \(\{0,1\}\) xác định một tập con gồm những phần tử được gán giá trị 1. Do đó có một song ánh:
 
 \[
-b_0,b_1,b_2,\ldots,
+\mathcal P(A)\longleftrightarrow\{0,1\}^{A}
 \]
 
-thì chuỗi mới:
+Ký hiệu \(\{0,1\}^{A}\) là tập tất cả các hàm từ A đến \(\{0,1\}\). Với A hữu hạn có n phần tử, có \(2^n\) hàm như vậy.
+
+## 4. Từ tập hữu hạn đến tập vô hạn
+
+Với tập hữu hạn, công thức \(2^n\) cho số tập con. Với tập vô hạn, không thể thay n bằng một số nguyên hữu hạn. Ta cần ký hiệu lực lượng và dùng lập luận về hàm.
+
+Nếu \(|A|=\kappa\), lực lượng của tập lũy thừa được ký hiệu:
 
 \[
-d(n)=1-b_n(n)
+|\mathcal P(A)|=2^\kappa
 \]
 
-khác chuỗi thứ \(n\) tại bit thứ \(n\). Nó không nằm trong danh sách.
+Ở đây \(2^\kappa\) là lũy thừa lực lượng, có thể hiểu là lực lượng của tập tất cả hàm từ A đến \(\{0,1\}\). Khi \(\kappa\) hữu hạn, ký hiệu này trùng với số mũ thông thường.
 
-### 11.1. Chuỗi hữu hạn và chuỗi vô hạn khác nhau
+Ví dụ, tập số tự nhiên \(\mathbb N\) là vô hạn đếm được. Tập \(\mathcal P(\mathbb N)\) gồm mọi tập con của số tự nhiên: các tập hữu hạn, tập vô hạn và cả những tập như tập số chẵn hoặc tập số nguyên tố (nếu xét miền tương ứng).
 
-Tập mọi chuỗi bit **hữu hạn** đếm được: liệt kê theo độ dài \(0,1,2,\ldots\), và trong mỗi độ dài có hữu hạn chuỗi để duyệt.
+Định lý Cantor khẳng định \(\mathcal P(\mathbb N)\) không thể có cùng lực lượng với \(\mathbb N\). Vì vậy, không thể liệt kê tất cả tập con của số tự nhiên thành một danh sách \(S_0,S_1,S_2,\ldots\) sao cho mọi tập con đều xuất hiện.
 
-Tập mọi chuỗi bit **vô hạn** không đếm được theo lập luận trên.
+## 5. Định lý Cantor
 
-Không thể suy từ “mỗi tiền tố hữu hạn có thể liệt kê” thành “mọi chuỗi vô hạn có thể liệt kê”. Một chuỗi vô hạn chứa quyết định cho toàn bộ các vị trí tự nhiên, không chỉ một đoạn hữu hạn.
-
-## 12. Luôn có một lực lượng lớn hơn
-
-Bắt đầu từ một tập \(A\), ta có chuỗi bất đẳng thức:
+**Định lý Cantor.** Với mọi tập A, tập lũy thừa của A có lực lượng lớn hơn A:
 
 \[
-|A|
-<|\mathcal P(A)|
-<|\mathcal P(\mathcal P(A))|
-<\cdots.
+\boxed{|A|<|\mathcal P(A)|}
 \]
 
-Mỗi bước áp dụng lại định lý Cantor cho tập ở bước trước.
+Định lý đúng cho cả tập hữu hạn lẫn tập vô hạn. Phần hữu hạn phù hợp với công thức \(2^n>n\) khi n là số nguyên không âm. Phần quan trọng của định lý là chứng minh tổng quát không dựa vào việc A hữu hạn.
 
-Vì vậy, không có một lực lượng tập hợp lớn nhất: từ bất kỳ tập nào, tập lũy thừa của nó cho một tập có lực lượng lớn hơn.
+Ta sẽ chứng minh hai điều:
 
-Kết luận này không cần biết một công thức số học cụ thể cho lực lượng ở mỗi bước. Nó dựa trên cùng một chứng minh không có toàn ánh ở mọi cấp.
+1. Có một đơn ánh từ A vào \(\mathcal P(A)\).
+2. Không có hàm toàn ánh từ A đến \(\mathcal P(A)\).
 
-### 12.1. Không phải mọi tập con đều lớn hơn tập gốc
+### 5.1. Có đơn ánh từ A vào \(\mathcal P(A)\)
 
-Định lý nói về tập \(\mathcal P(A)\) gồm **tất cả tập con**, không nói từng \(S\subseteq A\) lớn hơn \(A\).
-
-Ví dụ, \(\varnothing\subseteq A\) có thể rất nhỏ. Một phần tử của tập lũy thừa và toàn bộ tập lũy thừa là hai cấp đối tượng khác nhau.
-
-## 13. Một hệ quả cho không gian hàm và chương trình
-
-Tập mọi hàm Boolean toàn phần trên số tự nhiên:
+Xét hàm:
 
 \[
-\{f\mid f:\mathbb N\to\{0,1\}\}
+g:A\rightarrow\mathcal P(A),\qquad g(a)=\{a\}
 \]
 
-không đếm được, vì tương ứng với \(\mathcal P(\mathbb N)\).
+Hàm g ánh xạ mỗi phần tử a vào tập đơn \(\{a\}\).
 
-Trong khi đó, các mô tả chương trình hữu hạn trên một bảng ký hiệu hữu hạn tạo thành một tập đếm được: có thể liệt kê mọi chuỗi ký hiệu theo độ dài, rồi theo một thứ tự cố định trong từng độ dài.
+Nếu \(g(a)=g(b)\), thì:
 
-Với một mô hình thực thi tất định đã cố định, một chương trình xác định nhiều nhất một hàm đầu vào–đầu ra. Những chương trình kết thúc và trả Boolean cho mọi đầu vào chỉ là một phần trong các mô tả hữu hạn đó.
+\[
+\{a\}=\{b\}
+\]
 
-Do đó, các hàm Boolean toàn phần có thể được tính bằng chương trình trong mô hình ấy nhiều nhất là đếm được. Vì toàn bộ không gian hàm Boolean không đếm được, tồn tại hàm Boolean toàn phần không được tính bởi bất kỳ chương trình hữu hạn nào của mô hình.
+Suy ra a = b. Vì vậy, g là đơn ánh.
 
-Đây là một lập luận về sự tồn tại bằng lực lượng. Nó chưa chỉ ra một hàm cụ thể không tính được, cũng không tự cho một thuật toán nhận biết mọi chương trình toàn phần.
+Do đó:
 
-## 14. Các nhầm lẫn thường gặp
+\[
+|A|\leq|\mathcal P(A)|
+\]
 
-### 14.1. Dùng công thức hữu hạn mà không giải thích trường hợp vô hạn
+Điều này cho thấy A có thể được nhúng vào tập lũy thừa. Để chứng minh bất đẳng thức là nghiêm ngặt, ta cần chứng minh không có song ánh.
 
-\(|\mathcal P(A)|=2^{|A|}\) ở lực lượng vô hạn cần hiểu bằng tập các hàm đặc trưng. Không nên chỉ nói “hai mũ vô hạn lớn hơn vô hạn” mà không có định nghĩa và chứng minh.
+### 5.2. Không có hàm toàn ánh từ A đến \(\mathcal P(A)\)
 
-### 14.2. Chứng minh một hàm không toàn ánh rồi kết luận không có song ánh nào
+Giả sử ngược lại tồn tại một hàm toàn ánh:
 
-Một hàm thất bại không loại mọi hàm khác. Lập luận Cantor bắt đầu từ \(f\) tùy ý và tạo \(D\) riêng cho nó.
+\[
+f:A\rightarrow\mathcal P(A)
+\]
 
-### 14.3. Cho rằng tập đường chéo nằm ngoài tập lũy thừa
+Vì giá trị f(a) luôn là một tập con của A, ta có thể hỏi một câu cho mỗi a:
 
-\(D\subseteq A\), nên \(D\in\mathcal P(A)\). Nó nằm ngoài **ảnh của hàm \(f\)**, không nằm ngoài tập đích \(\mathcal P(A)\).
+“a có thuộc tập f(a) hay không?”
 
-### 14.4. Cho rằng D phải không rỗng
+Dựa trên câu hỏi này, xây dựng tập:
 
-Tập \(D\) có thể rỗng hoặc không rỗng tùy \(f\). Điều quan trọng là nó khác mọi \(f(a)\) tại phần tử \(a\), không phải kích thước riêng của \(D\).
+\[
+D=\{a\in A\mid a\notin f(a)\}
+\]
 
-### 14.5. Nhầm chuỗi bit hữu hạn với chuỗi bit vô hạn
+Vì D là tập con của A, theo định nghĩa:
 
-Tập các chuỗi hữu hạn đếm được, nhưng tập các chuỗi vô hạn không đếm được. Phải giữ giới hạn độ dài trong mô hình.
+\[
+D\in\mathcal P(A)
+\]
 
-### 14.6. Coi việc gán chỉ số cho một số tập con là liệt kê tất cả
+Do f được giả sử là toàn ánh, phải tồn tại một phần tử \(d\in A\) sao cho:
 
-Có thể liệt kê nhiều họ tập con, chẳng hạn tất cả các tập một phần tử. Điều đó không bao phủ toàn bộ \(\mathcal P(\mathbb N)\). Tập đường chéo tìm đúng một phần tử nằm ngoài danh sách giả định đầy đủ.
+\[
+f(d)=D
+\]
 
-## 15. Cách trình bày một chứng minh Cantor
+Xét xem d có thuộc D hay không. Theo định nghĩa của D:
 
-Một bản chứng minh ngắn nhưng đầy đủ cần có:
+\[
+d\in D\quad\Longleftrightarrow\quad d\notin f(d)
+\]
 
-1. Hàm tùy ý \(f:A\to\mathcal P(A)\).
-2. Định nghĩa \(D=\{a\in A:a\notin f(a)\}\).
-3. Kiểm tra \(D\subseteq A\), nên \(D\) thuộc tập đích.
-4. Giả sử \(f(d)=D\) và suy ra \(d\in D\iff d\notin D\).
-5. Kết luận \(f\) không toàn ánh.
-6. Kết hợp đơn ánh \(a\mapsto\{a\}\) để có bất đẳng thức lực lượng nghiêm ngặt.
+Nhưng \(f(d)=D\), nên:
 
-Nếu thiếu bước 3, người đọc chưa thấy vật được tạo thuộc đúng loại đối tượng cần liệt kê. Nếu thiếu tính tùy ý của \(f\), kết luận chỉ áp dụng cho một hàm cụ thể.
+\[
+d\in D\quad\Longleftrightarrow\quad d\notin D
+\]
 
-## 16. Bài tập có lời giải
+Ta nhận được mâu thuẫn: d vừa thuộc D khi và chỉ khi d không thuộc D. Vì vậy, giả sử f toàn ánh là sai.
 
-### Bài 1: Đếm tập lũy thừa hữu hạn
+Suy ra không tồn tại hàm toàn ánh từ A đến \(\mathcal P(A)\).
 
-Nếu \(A=\{a,b,c,d\}\), tập lũy thừa có bao nhiêu phần tử?
+### 5.3. Kết luận định lý
 
-**Lời giải:** \(2^4=16\), vì mỗi trong bốn phần tử có hai lựa chọn được chọn hoặc không chọn.
+Ta đã chứng minh:
 
-### Bài 2: Tập rỗng
+- Có đơn ánh \(g:A\rightarrow\mathcal P(A)\).
+- Không có toàn ánh \(f:A\rightarrow\mathcal P(A)\), nên không thể có song ánh từ A đến \(\mathcal P(A)\).
 
-Tính \(|\mathcal P(\varnothing)|\) và kiểm tra định lý Cantor trong trường hợp này.
+Vì vậy, \(\mathcal P(A)\) có lực lượng lớn hơn A:
 
-**Lời giải:** \(\mathcal P(\varnothing)=\{\varnothing\}\), có lực lượng \(1\). Định lý cho \(0<1\), đúng.
+\[
+|A|<|\mathcal P(A)|
+\]
 
-### Bài 3: Tạo tập đường chéo
+Đây là định lý Cantor. \(\square\)
 
-Cho \(A=\{1,2\}\), \(f(1)=\{1,2\}\), \(f(2)=\{1\}\). Tìm \(D\).
+## 6. Trực giác về lập luận đường chéo
 
-**Lời giải:** \(1\in f(1)\), nên \(1\notin D\). Còn \(2\notin f(2)\), nên \(2\in D\). Vậy \(D=\{2\}\), không bằng giá trị nào của \(f\).
+Chứng minh Cantor còn được gọi là **lập luận đường chéo** (diagonal argument). Ý tưởng là giả sử đã liệt kê được mọi tập con, rồi tạo ra một tập mới khác từng tập trong danh sách ít nhất tại một phần tử.
 
-### Bài 4: Tập D có thể rỗng không?
+Trong ví dụ này, quy ước \(\mathbb N=\{0,1,2,\ldots\}\). Giả sử A là tập số tự nhiên và ta cố liệt kê mọi tập con:
 
-Nếu \(f(a)=\{a\}\) với mọi \(a\in A\), tập đường chéo là gì?
+\[
+S_0,S_1,S_2,\ldots
+\]
 
-**Lời giải:** mọi \(a\) đều thuộc \(f(a)\), nên \(D=\varnothing\). Hàm tập một phần tử không nhận tập rỗng làm giá trị.
+Ta tạo tập D bằng cách:
 
-### Bài 5: Phân biệt tập đích và ảnh
+\[
+n\in D\quad\Longleftrightarrow\quad n\notin S_n
+\]
 
-Vì sao câu “\(D\) không nằm trong \(\mathcal P(A)\)” là sai trong chứng minh Cantor?
+So sánh D với từng tập trong danh sách:
 
-**Lời giải:** \(D\) được định nghĩa chỉ lấy phần tử từ \(A\), nên \(D\subseteq A\) và thuộc \(\mathcal P(A)\). Điều được chứng minh là \(D\notin f(A)\).
+- D khác \(S_0\) ít nhất ở phần tử 0.
+- D khác \(S_1\) ít nhất ở phần tử 1.
+- D khác \(S_2\) ít nhất ở phần tử 2.
+- Tổng quát, D khác \(S_n\) ở phần tử n.
 
-### Bài 6: Đảo bit đường chéo
+Vì vậy, D không thể trùng với bất kỳ tập nào trong danh sách. Mọi danh sách được đề xuất đều bỏ sót ít nhất một tập con.
 
-Nếu chuỗi thứ \(n\) trong một danh sách là \(b_n\), công thức nào tạo chuỗi khác mọi mục?
+| Chỉ số n | Tập được liệt kê | Quy tắc tạo D | D và \(S_n\) |
+|---:|---|---|---|
+| 0 | \(S_0\) | 0 thuộc D khi 0 không thuộc \(S_0\) | Khác nhau tại 0 |
+| 1 | \(S_1\) | 1 thuộc D khi 1 không thuộc \(S_1\) | Khác nhau tại 1 |
+| 2 | \(S_2\) | 2 thuộc D khi 2 không thuộc \(S_2\) | Khác nhau tại 2 |
+| n | \(S_n\) | n thuộc D khi n không thuộc \(S_n\) | Khác nhau tại n |
 
-**Lời giải:** \(d(n)=1-b_n(n)\). Với mỗi \(k\), chuỗi \(d\) khác \(b_k\) tại vị trí \(k\).
+Lập luận không cần biết danh sách cụ thể gồm những tập nào. Nó chỉ cần giả sử mỗi tập con được gán một vị trí và sau đó tạo D bằng cách đảo quyết định ở vị trí tương ứng.
 
-### Bài 7: Hữu hạn và vô hạn
+## 7. Vì sao \(\mathcal P(\mathbb N)\) không đếm được?
 
-Tại sao liệt kê mọi chuỗi bit theo độ dài không liệt kê mọi chuỗi bit vô hạn?
+Một tập được gọi là **đếm được** nếu nó hữu hạn hoặc có thể thiết lập song ánh với tập số tự nhiên \(\mathbb N\). Một tập vô hạn đếm được có thể được liệt kê thành dãy:
 
-**Lời giải:** mỗi giai đoạn độ dài chỉ tạo các chuỗi hữu hạn. Một chuỗi vô hạn không thuộc bất kỳ tập chuỗi độ dài hữu hạn nào, nên không xuất hiện như một mục hoàn chỉnh trong phép liệt kê đó.
+\[
+x_0,x_1,x_2,\ldots
+\]
 
-### Bài 8: Một hàm không toàn ánh đã đủ chưa?
+Giả sử \(\mathcal P(\mathbb N)\) đếm được. Khi đó, có thể liệt kê mọi tập con của \(\mathbb N\):
 
-Biết \(a\mapsto\{a\}\) không toàn ánh, có thể kết luận ngay \(|A|<|\mathcal P(A)|\) không?
+\[
+S_0,S_1,S_2,\ldots
+\]
 
-**Lời giải:** chưa chỉ bằng dữ kiện đó. Cần loại khả năng có một song ánh khác. Lập luận đường chéo cho mọi \(f:A\to\mathcal P(A)\) mới bảo đảm không có toàn ánh nào.
+Áp dụng lập luận đường chéo, tạo:
 
-## 17. Điều cần giữ khi dùng định lý Cantor
+\[
+D=\{n\in\mathbb N\mid n\notin S_n\}
+\]
 
-Tập lũy thừa hữu hạn có \(2^n\) phần tử, và hàm đặc trưng mở rộng cách nhìn ấy sang tập bất kỳ. Định lý Cantor chứng minh mọi tập lũy thừa đều có lực lượng lớn hơn tập gốc bằng cách tạo một tập con khác mọi giá trị của hàm giả định.
+D là một tập con của \(\mathbb N\), nhưng khác \(S_n\) tại phần tử n với mọi n. Do đó D không xuất hiện trong danh sách, mâu thuẫn với giả sử danh sách chứa mọi tập con.
 
-Hãy giữ rõ các cấp đối tượng: phần tử \(a\), tập con \(f(a)\), tập đường chéo \(D\) và tập tất cả tập con \(\mathcal P(A)\). Cấu trúc “khác mục thứ \(a\) tại vị trí \(a\)” là ý tưởng trung tâm giúp chứng minh không một danh sách nào bao phủ toàn bộ không gian tập con hoặc hàm Boolean tương ứng.
+Vậy:
+
+\[
+\mathcal P(\mathbb N)\text{ là tập không đếm được}
+\]
+
+Điều này cho thấy có nhiều tập con của số tự nhiên hơn số tự nhiên, dù bản thân \(\mathbb N\) đã là vô hạn.
+
+### 7.1. Liên hệ với chuỗi nhị phân vô hạn
+
+Mỗi tập con S của \(\mathbb N\) tương ứng với một chuỗi bit vô hạn:
+
+\[
+b_0b_1b_2\ldots
+\]
+
+trong đó \(b_n=1\) nếu n thuộc S và \(b_n=0\) nếu n không thuộc S.
+
+Vì vậy, tập tất cả chuỗi bit vô hạn có cùng lực lượng với \(\mathcal P(\mathbb N)\). Định lý Cantor nói rằng không thể liệt kê tất cả chuỗi bit vô hạn thành một danh sách đếm được.
+
+Đây là một kết quả có ý nghĩa trong tin học lý thuyết: các đối tượng được mô tả bằng vô hạn quyết định nhị phân có thể tạo thành một không gian lớn hơn tập các chỉ số hữu hạn dùng để liệt kê chúng.
+
+## 8. Hệ quả và ý nghĩa của định lý Cantor
+
+### 8.1. Không có tập vô hạn lớn nhất
+
+Với bất kỳ tập A nào, ta có thể tạo tập lũy thừa \(\mathcal P(A)\) có lực lượng lớn hơn A. Sau đó lại có:
+
+\[
+|\mathcal P(\mathcal P(A))|>|\mathcal P(A)|
+\]
+
+Và quá trình này có thể tiếp tục. Vì thế, không có một lực lượng tập hợp lớn nhất trong hệ thống các tập hợp thông thường.
+
+### 8.2. Dãy lực lượng tăng nghiêm ngặt
+
+Bắt đầu từ một tập A, ta có chuỗi:
+
+\[
+A,\quad\mathcal P(A),\quad
+\mathcal P(\mathcal P(A)),\quad\ldots
+\]
+
+Lực lượng tăng nghiêm ngặt sau mỗi lần lấy tập lũy thừa. Điều này đúng dù A ban đầu hữu hạn hay vô hạn.
+
+Với A hữu hạn có n phần tử, bước đầu cho \(2^n\) tập con. Với A vô hạn, định lý Cantor vẫn bảo đảm tập lũy thừa lớn hơn, dù không thể mô tả kết quả chỉ bằng một số đếm hữu hạn.
+
+### 8.3. Phân biệt vô hạn đếm được và không đếm được
+
+Các ví dụ thường gặp:
+
+- \(\mathbb N\): vô hạn đếm được.
+- \(\mathbb Z\): vô hạn đếm được.
+- \(\mathbb Q\): vô hạn đếm được.
+- \(\mathcal P(\mathbb N)\): không đếm được theo định lý Cantor.
+
+Các tập vô hạn không nhất thiết có cùng lực lượng. Việc một tập vô hạn là tập con của tập khác cũng không bảo đảm chúng có cùng lực lượng hoặc lực lượng khác nhau; cần dùng song ánh, đơn ánh và các định lý phù hợp để so sánh.
+
+## 9. Ứng dụng trong khoa học máy tính
+
+Lực lượng tập lũy thừa xuất hiện bất cứ khi nào một hệ thống cần biểu diễn mọi cách chọn, mọi cấu hình bật/tắt hoặc mọi tập con của một nhóm đối tượng.
+
+### 9.1. Không gian trạng thái dạng bitmask
+
+Giả sử một ứng dụng có n tính năng, mỗi tính năng có thể bật hoặc tắt. Một cấu hình được biểu diễn bằng tập các tính năng đang bật. Vì mỗi tính năng có hai lựa chọn độc lập, số cấu hình là:
+
+\[
+2^n
+\]
+
+Với 10 tính năng có \(2^{10}=1024\) cấu hình. Với 30 tính năng có hơn một tỷ cấu hình. Số cấu hình tăng theo hàm mũ, nên việc liệt kê toàn bộ có thể nhanh chóng trở nên tốn kém.
+
+Một bitmask n bit biểu diễn một tập con bằng cách dùng bit 1 cho phần tử được chọn và bit 0 cho phần tử không được chọn. Các phép toán trên tập có thể được thực hiện bằng phép OR, AND, XOR và NOT trên bitmask, tùy theo miền bit được quy định.
+
+### 9.2. Liệt kê mọi tập con
+
+Một thuật toán liệt kê tất cả tập con của mảng n phần tử có thể dùng các mặt nạ từ 0 đến \(2^n-1\):
+
+~~~text
+for mask from 0 to (1 << n) - 1:
+    subset = []
+    for i from 0 to n - 1:
+        if bit i of mask is 1:
+            add A[i] to subset
+    output subset
+~~~
+
+Có \(2^n\) mặt nạ. Nếu chỉ cần sinh biểu diễn bitmask, số trạng thái cần duyệt là \(2^n\). Nếu phải xuất toàn bộ phần tử của từng tập con, tổng thời gian còn phụ thuộc vào số phần tử được xuất; tổng số lần xuất phần tử qua mọi tập con là \(n2^{n-1}\) với n dương.
+
+### 9.3. Bài toán chọn hoặc không chọn
+
+Các bài toán như chọn dự án, chọn vật phẩm, chọn tính năng hoặc chọn tập đỉnh thường có một quyết định nhị phân cho mỗi phần tử. Nếu không có ràng buộc, n phần tử tạo ra \(2^n\) tập lựa chọn.
+
+Một thuật toán vét cạn có thể thử tất cả tập con. Đây là cách đơn giản và hữu ích khi n nhỏ, nhưng không phù hợp khi n lớn. Nhiều thuật toán quy hoạch động, quay lui có cắt tỉa hoặc heuristic được phát triển để tránh duyệt toàn bộ không gian này trong các trường hợp có cấu trúc.
+
+### 9.4. Không gian các hàm Boolean
+
+Hàm Boolean trên n biến nhận đầu vào là một trong \(2^n\) bộ bit. Mỗi bộ có hai lựa chọn cho đầu ra, 0 hoặc 1. Vì vậy, số hàm Boolean khác nhau trên n biến là:
+
+\[
+2^{2^n}
+\]
+
+Có thể hiểu mỗi hàm Boolean là một bảng chân trị gồm \(2^n\) dòng; mỗi dòng có hai lựa chọn đầu ra. Do đó, số bảng chân trị có thể có là \(2^{2^n}\).
+
+Kết quả này là một ví dụ khác về việc lấy tập lũy thừa: các hàm Boolean tương ứng với các tập con của tập tất cả bộ đầu vào.
+
+### 9.5. Giới hạn của việc liệt kê
+
+Định lý Cantor là một kết quả về lực lượng tập hợp, không trực tiếp khẳng định mọi bài toán trên tập vô hạn đều không thể tính được. Nó cho biết không thể liệt kê mọi tập con của A bằng một ánh xạ toàn ánh từ A đến \(\mathcal P(A)\). Các câu hỏi về khả năng tính toán, thuật toán và độ phức tạp cần thêm mô hình tính toán và định nghĩa về cách biểu diễn đầu vào.
+
+Trong thực tế, một chương trình hữu hạn chỉ xử lý được dữ liệu và biểu diễn hữu hạn theo tài nguyên cho phép. Phân biệt lực lượng toán học với khả năng tính toán giúp tránh kết luận quá mức từ định lý Cantor.
+
+## 10. Những lỗi thường gặp
+
+**Nhầm phần tử của A với phần tử của tập lũy thừa.** Phần tử của \(\mathcal P(A)\) là một tập con của A. Ví dụ, nếu \(A=\{a,b\}\), thì \(\{a\}\in\mathcal P(A)\), còn a là phần tử của A.
+
+**Quên tập rỗng.** Tập rỗng luôn là tập con của mọi tập A, kể cả chính tập rỗng.
+
+**Đếm tập con có lặp.** Hai cách liệt kê khác nhau không tạo ra hai tập con nếu chúng có cùng các phần tử. Tập hợp không quan tâm thứ tự hoặc số lần lặp.
+
+**Cho rằng tập con thực sự luôn có lực lượng nhỏ hơn.** Điều này đúng với tập hữu hạn nhưng không đúng với tập vô hạn. Tập số chẵn dương là tập con thực sự của số tự nhiên dương nhưng có cùng lực lượng.
+
+**Cho rằng mọi tập vô hạn đều có cùng lực lượng.** Có tập vô hạn đếm được và tập vô hạn không đếm được. Định lý Cantor cung cấp một ví dụ không đếm được là \(\mathcal P(\mathbb N)\).
+
+**Nhầm không có toàn ánh với không có đơn ánh.** Cantor chứng minh không có toàn ánh từ A đến \(\mathcal P(A)\), nhưng vẫn có đơn ánh \(a\mapsto\{a\}\). Chính sự kết hợp hai kết quả cho thấy lực lượng tập lũy thừa lớn hơn.
+
+**Cho rằng lập luận đường chéo chỉ là một phép liệt kê.** Nó không cố liệt kê tất cả tập con; nó chứng minh rằng bất kỳ danh sách nào được giả sử là đầy đủ đều bỏ sót một tập được xây dựng từ chính danh sách đó.
+
+**Dùng \(2^n\) cho tập vô hạn như số mũ thông thường.** Với tập vô hạn, \(2^{|A|}\) là ký hiệu lũy thừa lực lượng, không phải phép tính số nguyên hữu hạn.
+
+**Suy luận khả năng tính toán chỉ từ lực lượng.** Không đếm được không đồng nghĩa với mọi phần tử đều không thể mô tả hoặc mọi bài toán liên quan đều không thể giải. Cần xác định mô hình tính toán và cách biểu diễn cụ thể.
+
+## 11. Quy trình giải bài toán về tập lũy thừa và lực lượng
+
+Khi gặp bài toán, hãy tiến hành:
+
+1. **Xác định tập nền A.** Ghi rõ các phần tử hoặc miền đang xét.
+2. **Viết đúng định nghĩa tập lũy thừa.** \(\mathcal P(A)\) gồm mọi tập con, kể cả tập rỗng và chính A.
+3. **Nếu A hữu hạn, xác định n.** Dùng \(2^n\) để tính số tập con; nếu cần, liệt kê hoặc dùng bitmask để kiểm tra.
+4. **Nếu A vô hạn, tránh đếm theo kiểu hữu hạn.** So sánh lực lượng bằng đơn ánh, toàn ánh và song ánh.
+5. **Muốn chứng minh hai tập cùng lực lượng, xây dựng song ánh.** Kiểm tra cả đơn ánh lẫn toàn ánh.
+6. **Muốn áp dụng Cantor, kiểm tra hai hướng.** Dùng \(a\mapsto\{a\}\) để có đơn ánh; dùng tập đường chéo để chứng minh không có toàn ánh.
+7. **Diễn giải hệ quả đúng phạm vi.** Kết luận về lực lượng tập hợp không tự động là kết luận về khả năng tính toán của mọi phần tử.
+
+## 12. Bài tập tự kiểm tra
+
+### Bài 1: Liệt kê tập lũy thừa
+
+Cho \(A=\{1,2\}\). Hãy viết \(\mathcal P(A)\) và xác định lực lượng.
+
+**Đáp án:** \(\mathcal P(A)=\{\varnothing,\{1\},\{2\},\{1,2\}\}\), nên có 4 phần tử.
+
+### Bài 2: Đếm cấu hình
+
+Một hệ thống có 8 cờ Boolean độc lập. Có bao nhiêu cấu hình bật/tắt?
+
+**Đáp án:** Mỗi cờ có 2 trạng thái, nên số cấu hình là \(2^8=256\).
+
+### Bài 3: Hàm đặc trưng
+
+Với \(A=\{a,b,c\}\), tập con \(S=\{a,c\}\) tương ứng với chuỗi bit nào nếu thứ tự phần tử là a, b, c?
+
+**Đáp án:** Chuỗi 101, vì a và c thuộc S còn b không thuộc S.
+
+### Bài 4: So sánh hai tập vô hạn
+
+Giải thích vì sao tập số tự nhiên dương và tập số chẵn dương có cùng lực lượng.
+
+**Đáp án:** Hàm \(f(n)=2n\) là song ánh từ \(\mathbb N^+\) đến tập số chẵn dương.
+
+### Bài 5: Ý tưởng đường chéo
+
+Giả sử đã liệt kê các tập con của \(\mathbb N\) thành \(S_0,S_1,\ldots\). Định nghĩa tập D nào để chứng minh danh sách bỏ sót một tập con?
+
+**Đáp án:** Đặt \(D=\{n\in\mathbb N\mid n\notin S_n\}\). Với mỗi n, D khác \(S_n\) tại phần tử n, nên D không trùng bất kỳ tập nào trong danh sách.
+
+### Bài 6: Phân biệt đơn ánh và toàn ánh
+
+Trong chứng minh Cantor, hàm \(g(a)=\{a\}\) có vai trò gì? Nó có mâu thuẫn với định lý không?
+
+**Đáp án:** g là đơn ánh từ A vào \(\mathcal P(A)\), chứng minh \(|A|\leq|\mathcal P(A)|\). Nó không phải toàn ánh vì định lý Cantor chứng minh không có hàm toàn ánh từ A đến \(\mathcal P(A)\). Hai kết quả bổ sung nhau.
+
+### Bài 7: Số hàm Boolean
+
+Có bao nhiêu hàm Boolean khác nhau trên 3 biến?
+
+**Đáp án:** Có \(2^3=8\) bộ đầu vào. Mỗi bộ có hai lựa chọn đầu ra, nên có \(2^8=256\) hàm Boolean.
+
+## Kết luận
+
+Tập lũy thừa \(\mathcal P(A)\) gồm tất cả tập con của A. Nếu A có n phần tử thì mỗi phần tử có hai lựa chọn độc lập là được chọn hoặc không được chọn, nên \(|\mathcal P(A)|=2^n\). Với tập vô hạn, định lý Cantor cho kết quả mạnh hơn: luôn có đơn ánh từ A vào \(\mathcal P(A)\), nhưng không có toàn ánh từ A đến tập lũy thừa. Lập luận đường chéo xây dựng một tập con khác mọi tập trong bất kỳ danh sách được đề xuất nào. Kết quả này giải thích sự tồn tại của nhiều mức vô hạn và giúp nhận diện sự tăng trưởng theo hàm mũ trong không gian cấu hình, tập con và các bài toán tổ hợp của khoa học máy tính.

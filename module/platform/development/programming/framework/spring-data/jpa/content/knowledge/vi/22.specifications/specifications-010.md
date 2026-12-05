@@ -613,9 +613,13 @@ Kết hợp:
 
 ~~~java
 Specification<Post> spec = Specification
-        .where(PostSpecifications.hasStatus(PostStatus.PUBLISHED))
-        .and(PostSpecifications.hasApprovedComment());
+        .allOf(
+                PostSpecifications.hasStatus(PostStatus.PUBLISHED),
+                PostSpecifications.hasApprovedComment()
+        );
 ~~~
+
+Lưu ý: Từ Spring Data JPA 3.5, `Specification.where(...)` đã bị deprecate; nên dùng `Specification.allOf(...)`, `Specification.anyOf(...)` hoặc `Specification.unrestricted().and(...)` khi ghép điều kiện.
 
 Đây là filter-only Specification. Không thêm root.fetch("comments") vào cùng Specification dùng cho Page.
 

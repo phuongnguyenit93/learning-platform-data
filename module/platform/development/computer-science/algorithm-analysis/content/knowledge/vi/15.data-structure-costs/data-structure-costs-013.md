@@ -1,267 +1,667 @@
 # Phối hợp nhiều cấu trúc và cộng chi phí cập nhật các chỉ mục
 
-Một ứng dụng thường lưu cùng một dữ liệu theo nhiều cách để phục vụ các thao tác khác nhau. Một cấu trúc giữ bản ghi theo mã định danh, cấu trúc khác hỗ trợ tìm theo thứ tự, còn cấu trúc thứ ba gom các bản ghi theo nhãn hoặc danh mục. Mỗi cấu trúc phụ giúp một loại truy vấn nhanh hơn, nhưng khi dữ liệu thay đổi, mọi cấu trúc liên quan đều phải được cập nhật.
+Một ứng dụng thường lưu cùng một tập dữ liệu theo nhiều cách để hỗ trợ các kiểu truy vấn khác nhau. Ví dụ, hồ sơ người dùng có thể được lưu trong bảng chính theo mã định danh, đồng thời có một bảng băm để tìm theo email, một cây tìm kiếm để duyệt theo thời gian tạo và một chỉ mục đảo để tìm theo nhãn. Mỗi cấu trúc giải quyết một nhu cầu truy vấn riêng, nhưng khi dữ liệu gốc thay đổi, các cấu trúc phụ có liên quan cũng phải được cập nhật.
 
-Vì vậy, chi phí của một thao tác logic thường là tổng chi phí của nhiều thao tác vật lý. Muốn phân tích đúng, cần xác định dữ liệu nào được thay đổi, chỉ mục nào bị ảnh hưởng, số lần cập nhật trên từng chỉ mục và chi phí của mỗi lần cập nhật.
+Vì vậy, chi phí của một thao tác cập nhật không chỉ là chi phí sửa bản ghi chính. Ta phải cộng chi phí duy trì tất cả chỉ mục bị ảnh hưởng, cộng thêm chi phí phối hợp để bảo đảm chúng cùng phản ánh một phiên bản dữ liệu hợp lệ. Nếu một bản ghi được cập nhật trong \(k\) chỉ mục, thời gian của thao tác thường là tổng chi phí của các lần cập nhật đó, không phải chỉ là chi phí của cấu trúc chậm nhất.
 
-## 1. Vì sao cần phối hợp nhiều cấu trúc?
+Bài học thuộc chương **Chi phí cấu trúc dữ liệu** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module phân tích tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xem xét cận dưới, độ khó tính toán, thuật toán song song, chi phí I/O và đo thực nghiệm. Bài này tập trung vào cách phối hợp dữ liệu gốc với nhiều chỉ mục, cộng chi phí cập nhật, duy trì tính nhất quán và đánh đổi giữa tốc độ truy vấn với chi phí ghi.
 
-Một cấu trúc dữ liệu thường tối ưu cho một kiểu truy cập nhất định:
+## 1. Vì sao một tập dữ liệu cần nhiều cấu trúc?
 
-- Bảng băm tra cứu bản ghi theo khóa nhanh theo kỳ vọng.
-- Cây tìm kiếm cân bằng duy trì thứ tự và hỗ trợ tìm phần tử nhỏ nhất, lớn nhất hoặc theo khoảng.
-- Danh sách liên kết cho phép chèn, xóa một nút đã biết vị trí trong O(1).
-- Tập hợp hoặc danh sách kề gom các phần tử có quan hệ với nhau.
-- Chỉ mục đảo ánh xạ một từ khóa hoặc thuộc tính sang tập bản ghi chứa thuộc tính đó.
+Một cấu trúc dữ liệu thường tối ưu cho một nhóm thao tác nhất định:
 
-Một hệ thống có thể phối hợp các cấu trúc này để đáp ứng nhiều loại truy vấn. Ví dụ, danh mục sản phẩm cần tìm sản phẩm theo mã, liệt kê theo giá và lọc theo nhãn. Ta có thể dùng:
+- Bảng băm hỗ trợ tìm theo khóa với thời gian kỳ vọng \(O(1)\) khi các giả định về hash và hệ số tải phù hợp.
+- Cây tìm kiếm cân bằng hỗ trợ tìm, chèn, xóa và duyệt theo thứ tự với \(O(\log n)\).
+- Mảng hoặc vector hỗ trợ truy cập theo chỉ số nhanh, nhưng chèn/xóa giữa mảng có thể phải dịch chuyển nhiều phần tử.
+- Heap hỗ trợ lấy phần tử ưu tiên cao nhất hoặc thấp nhất nhanh, nhưng không thay thế một chỉ mục tìm kiếm tổng quát.
+- Chỉ mục đảo ánh xạ một từ hoặc nhãn sang danh sách tài liệu/bản ghi chứa nó.
+- Cây không gian hỗ trợ truy vấn theo vùng hoặc vị trí.
 
-1. Bảng băm **id → product** làm kho tra cứu chính.
-2. Cây cân bằng chứa cặp **(price, id)** để duyệt sản phẩm theo giá.
-3. Bảng ánh xạ **tag → set(id)** để tìm sản phẩm theo nhãn.
+Một hệ thống có thể cần nhiều cấu trúc đồng thời vì không có một cấu trúc duy nhất tối ưu cho mọi truy vấn.
 
-Ba cấu trúc cùng biểu diễn một tập sản phẩm nhưng phục vụ ba cách truy cập khác nhau. Chúng phải mô tả cùng một trạng thái logic. Nếu giá của một sản phẩm thay đổi mà cây theo giá chưa được cập nhật, truy vấn theo giá sẽ trả về kết quả sai dù kho chính đã chứa giá mới.
+### 1.1. Ví dụ: quản lý hồ sơ người dùng
 
-## 2. Mô hình kho chính và các chỉ mục phụ
-
-Gọi D là kho dữ liệu chính và I₁, I₂, ..., Iᵣ là r chỉ mục phụ. Mỗi chỉ mục lưu một cách biểu diễn hoặc một quan hệ được suy ra từ D.
-
-Một thao tác cập nhật bản ghi thường gồm các bước:
-
-1. Tìm và đọc phiên bản cũ của bản ghi trong D.
-2. Xác định các khóa hoặc quan hệ cũ cần xóa khỏi chỉ mục.
-3. Xác định giá trị mới và các khóa hoặc quan hệ mới.
-4. Cập nhật D.
-5. Cập nhật mọi chỉ mục bị ảnh hưởng.
-6. Hoàn tất thao tác khi kho chính và các chỉ mục nhất quán.
-
-Không phải cập nhật nào cũng ảnh hưởng mọi chỉ mục. Nếu chỉ thay đổi phần mô tả không được lập chỉ mục, có thể chỉ cần sửa D. Nếu thay đổi giá, chỉ mục theo giá phải được cập nhật. Nếu thay đổi danh sách nhãn, chỉ mục đảo theo nhãn phải xóa các liên kết cũ và thêm liên kết mới.
-
-Để phân tích, cần lập bản đồ từ trường dữ liệu đến các chỉ mục phụ thuộc vào trường đó. Bản đồ này giúp đếm chính xác số thao tác phát sinh từ một thay đổi.
-
-## 3. Công thức cộng chi phí cập nhật
-
-Giả sử thao tác logic U cập nhật kho chính và một số chỉ mục. Gọi:
-
-- T_D là chi phí cập nhật kho chính.
-- T_j là tổng chi phí cập nhật chỉ mục I_j.
-- T_C là chi phí kiểm tra, điều phối hoặc duy trì tính nhất quán trong mô hình đang xét.
-
-Nếu các bước được thực hiện tuần tự, tổng chi phí là:
+Giả sử hệ thống lưu \(n\) hồ sơ:
 
 \[
-T_U = T_D + \sum_{j=1}^{r} T_j + T_C
+\text{User}=(id,email,createdAt,displayName,tags).
 \]
 
-Chỉ mục không bị ảnh hưởng có T_j = 0 trong thao tác đó. Không được cộng chi phí của một chỉ mục nếu thao tác không cần sửa chỉ mục ấy.
+Ta có thể duy trì:
 
-Nếu có r chỉ mục và mỗi chỉ mục cần một số thao tác bị chặn, ta cộng chi phí của từng thao tác. Chẳng hạn, nếu kho chính cập nhật trong O(1) kỳ vọng và ba cây cân bằng đều cần xóa một khóa cũ rồi chèn một khóa mới, thì:
+1. **Bảng chính** ánh xạ \(id\) đến hồ sơ.
+2. **Chỉ mục email** để tìm người dùng theo email.
+3. **Chỉ mục thời gian** để liệt kê người dùng theo \(createdAt\).
+4. **Chỉ mục đảo tag** để tìm người dùng có một nhãn.
+5. **Chỉ mục tên chuẩn hóa** để hỗ trợ tìm kiếm theo tên.
+
+Một truy vấn theo email có thể dùng bảng băm; truy vấn khoảng thời gian dùng cây có thứ tự; truy vấn theo tag dùng chỉ mục đảo. Các cấu trúc phụ giúp truy vấn nhanh hơn, nhưng chúng tạo thêm công việc khi bản ghi được chèn, sửa hoặc xóa.
+
+### 1.2. Dữ liệu gốc và chỉ mục
+
+Ta phân biệt:
+
+- **Dữ liệu gốc (base data):** nội dung chính thức của bản ghi.
+- **Chỉ mục (index):** cấu trúc phụ lưu thông tin đủ để định vị hoặc lọc bản ghi.
+- **Dữ liệu dẫn xuất:** kết quả được tính từ một hay nhiều trường, ví dụ tên chuẩn hóa, khóa ghép hoặc tập từ khóa.
+
+Chỉ mục thường không phải nguồn chân lý độc lập. Nó phải phản ánh dữ liệu gốc theo một quy tắc xác định. Nếu chỉ mục không được cập nhật khi dữ liệu thay đổi, truy vấn có thể trả kết quả cũ, thiếu bản ghi hoặc trỏ đến bản ghi không còn tồn tại.
+
+## 2. Mô hình chi phí của một thao tác cập nhật
+
+Giả sử có một cấu trúc dữ liệu gốc \(D\) và \(k\) chỉ mục:
 
 \[
-T_U = O(1) + 3 \cdot (O(\log n) + O(\log n))
-     = O(\log n)
+I_1,I_2,\ldots,I_k.
 \]
 
-Hệ số 3 không làm thay đổi bậc tăng trưởng vì số chỉ mục cố định. Nhưng nếu số chỉ mục r là tham số đầu vào và tăng theo n, không thể bỏ r khỏi công thức. Khi mỗi chỉ mục cần O(log n), tổng có thể là O(r log n).
+Một thao tác cập nhật \(u\) có thể ảnh hưởng đến một tập con các chỉ mục. Gọi \(A(u)\) là tập các chỉ mục cần thay đổi.
 
-Cần phân biệt số chỉ mục với số mục ghi trong từng chỉ mục. Một bản ghi có thể mang d nhãn; cập nhật bản ghi có thể cần thêm hoặc xóa nhiều liên kết trong chỉ mục nhãn. Khi mỗi liên kết tốn O(log n), chi phí phần này là O(d log n), không chỉ O(log n).
+Tổng chi phí có thể mô hình hóa:
 
-## 4. Ví dụ: cập nhật sản phẩm trong ba chỉ mục
+\[
+C_{\text{update}}(u)
+=
+C_D(u)
++\sum_{i\in A(u)}C_{I_i}(u)
++C_{\text{coord}}(u),
+\]
 
-Xét kho sản phẩm có n bản ghi. Mỗi bản ghi gồm **id**, **price** và tập nhãn **tags**. Ta dùng:
+trong đó:
 
-- Bảng băm **byId**, ánh xạ id sang bản ghi.
-- Cây cân bằng **byPrice**, lưu cặp (price, id) để xử lý giá trùng nhau và duyệt theo thứ tự.
-- Bảng **byTag**, ánh xạ mỗi nhãn sang một tập id; giả sử mỗi tập id là cây cân bằng.
+- \(C_D(u)\): chi phí cập nhật dữ liệu gốc.
+- \(C_{I_i}(u)\): chi phí cập nhật chỉ mục thứ \(i\).
+- \(C_{\text{coord}}(u)\): chi phí phối hợp như kiểm tra ràng buộc, ghi log, khóa, commit hoặc phát sự kiện.
 
-Giả sử cập nhật giá và tập nhãn của sản phẩm p. Gọi A = old.tags, B = newTags, s = |A| + |B| là tổng số nhãn cần so sánh và d = |A trừ B| + |B trừ A| là số liên kết thực sự cần thêm hoặc xóa. Nếu hai tập được lưu bằng bảng băm hoặc dạng đã sắp xếp, có thể xác định hai hiệu tập hợp trong O(s). Một cách triển khai là:
+Nếu mọi cập nhật đều ảnh hưởng đến cả \(k\) chỉ mục, công thức trở thành:
+
+\[
+C_{\text{update}}
+=
+C_D+\sum_{i=1}^{k}C_{I_i}+C_{\text{coord}}.
+\]
+
+Đây là tổng công việc phải hoàn thành để trạng thái hệ thống nhất quán sau cập nhật.
+
+### 2.1. Vì sao phải cộng thay vì lấy giá trị lớn nhất?
+
+Nếu hệ thống lần lượt cập nhật dữ liệu gốc, chỉ mục email, chỉ mục thời gian và chỉ mục tag, nó phải thực hiện tất cả các công việc đó. Nếu chi phí lần lượt là:
+
+\[
+O(1),\quad O(1),\quad O(\log n),\quad O(t),
+\]
+
+thì tổng là:
+
+\[
+O(1+1+\log n+t)=O(\log n+t).
+\]
+
+Không thể chỉ ghi \(O(\log n)\) nếu thao tác còn phải duyệt hoặc sửa \(t\) mục trong chỉ mục tag.
+
+Với số cấu trúc cố định và các chi phí có thứ tự tăng trưởng rõ ràng, tổng có thể rút gọn về hạng lớn nhất. Nhưng viết tổng trước giúp tránh bỏ sót thành phần, đặc biệt khi số chỉ mục \(k\) tăng theo quy mô hệ thống hoặc khi các chi phí phụ thuộc những tham số khác nhau.
+
+### 2.2. Số chỉ mục là tham số của bài toán
+
+Nếu mỗi chỉ mục có chi phí cập nhật \(O(\log n)\), và một bản ghi phải được cập nhật trong \(k\) chỉ mục, tổng chi phí là:
+
+\[
+O(k\log n).
+\]
+
+Nếu \(k\) là hằng số, có thể rút gọn thành \(O(\log n)\) theo \(n\). Nếu hệ thống cho phép số chỉ mục tăng theo \(n\), không được bỏ tham số \(k\).
+
+Đây là điểm quan trọng khi so sánh một chương trình nhỏ với dịch vụ cho phép người quản trị tạo nhiều chỉ mục tùy biến.
+
+## 3. Cập nhật một bản ghi có thể cần xóa khóa cũ và chèn khóa mới
+
+Giả sử một hồ sơ có email cũ \(e_{\text{old}}\) và được sửa thành \(e_{\text{new}}\). Chỉ mục email lưu ánh xạ:
+
+\[
+email\longrightarrow id.
+\]
+
+Để duy trì chỉ mục, cần:
+
+1. Xóa ánh xạ của email cũ.
+2. Kiểm tra ràng buộc duy nhất đối với email mới.
+3. Thêm ánh xạ email mới đến cùng \(id\).
+4. Cập nhật bản ghi chính.
+
+Nếu chỉ ghi email mới vào chỉ mục mà không xóa email cũ, cả hai email có thể cùng trỏ đến một người dùng. Truy vấn theo email cũ sẽ trả kết quả không còn đúng với dữ liệu gốc.
+
+### 3.1. Mã giả cập nhật chỉ mục
 
 ~~~text
-updateProduct(id, newPrice, newTags):
-    old = byId[id]
-    removedTags = old.tags trừ newTags
-    addedTags = newTags trừ old.tags
+UPDATE_USER(id, new_record):
+    old_record = primary_store[id]
 
-    xóa (old.price, id) khỏi byPrice
-    với mỗi tag trong removedTags:
-        xóa id khỏi byTag[tag]
+    affected = DETERMINE_AFFECTED_INDEXES(old_record, new_record)
 
-    old.price = newPrice
-    old.tags = newTags
-    byId[id] = old
+    VALIDATE(new_record, affected)
 
-    chèn (newPrice, id) vào byPrice
-    với mỗi tag trong addedTags:
-        thêm id vào byTag[tag]
+    BEGIN_TRANSACTION()
+
+    primary_store[id] = new_record
+
+    for each index in affected:
+        REMOVE_OLD_ENTRY(index, old_record, id)
+        ADD_NEW_ENTRY(index, new_record, id)
+
+    COMMIT_TRANSACTION()
 ~~~
 
-Đoạn giả mã trên chỉ xóa và thêm các nhãn khác biệt giữa hai tập, thay vì xóa rồi thêm lại tất cả nhãn không thay đổi.
+Mã giả cho thấy chi phí cập nhật phụ thuộc vào các chỉ mục thực sự bị ảnh hưởng. Nếu chỉ trường displayName thay đổi và chỉ mục thời gian chỉ dựa trên createdAt, chỉ mục thời gian có thể không cần thay đổi. Nếu chỉ mục tên dùng displayName, chỉ mục đó cần xóa khóa cũ và thêm khóa mới.
 
-Giả sử mỗi thao tác trên một tập id trong byTag dùng cây cân bằng. Chi phí các thành phần là:
+### 3.2. Chỉ mục ghép
 
-| Thành phần | Số thao tác | Chi phí mỗi thao tác | Tổng |
-|---|---:|---:|---:|
-| Tra cứu bản ghi trong **byId** | 1 | O(1) kỳ vọng | O(1) kỳ vọng |
-| Tính hiệu hai tập nhãn | 1 | O(s) kỳ vọng hoặc O(s) khi đã sắp xếp | O(s) |
-| Xóa cặp giá cũ | 1 | O(log n) | O(log n) |
-| Chèn cặp giá mới | 1 | O(log n) | O(log n) |
-| Thêm hoặc xóa d liên kết nhãn | O(d) | O(log n) | O(d log n) |
-| Ghi lại bản ghi trong **byId** | 1 | O(1) kỳ vọng | O(1) kỳ vọng |
-
-Tổng chi phí kỳ vọng là:
+Một chỉ mục có thể dùng nhiều trường làm khóa, chẳng hạn:
 
 \[
-T_U(n,s,d) = O(1) + O(s) + O(\log n) + O(d\log n)
-           = O(s + (d+1)\log n)
+(createdAt,email).
 \]
 
-Nếu tập nhãn cũ và mới đều có kích thước O(1), thì s = O(1), d = O(1), và cập nhật có chi phí O(log n) kỳ vọng. Nếu một bản ghi có thể chứa O(n) nhãn, bước so sánh tập có thể tốn O(n), còn việc sửa O(n) liên kết trong cây cân bằng có thể tốn O(n log n).
+Nếu bất kỳ thành phần nào của khóa ghép thay đổi, vị trí của bản ghi trong chỉ mục có thể thay đổi. Cần xóa khóa ghép cũ và chèn khóa ghép mới.
 
-Kết luận này phụ thuộc vào cách cài đặt đã nêu: bảng băm có chi phí kỳ vọng O(1), còn các tập và cây theo giá là cây cân bằng có thao tác O(log n) trong trường hợp xấu nhất. Nếu thay một cấu trúc bằng danh sách tuyến tính, cận phải được tính lại.
+Nếu chỉ một trường không nằm trong khóa thay đổi, chỉ mục có thể không cần di chuyển phần tử, trừ khi trường đó được lưu kèm trong nút lá hoặc được dùng để lọc.
 
-## 5. Chỉ cập nhật phần thực sự thay đổi
+### 3.3. Chỉ mục có điều kiện
 
-Một thao tác có thể được tối ưu bằng cách so sánh giá trị cũ và mới, sau đó chỉ cập nhật các chỉ mục phụ thuộc vào trường đã đổi.
+Một chỉ mục có thể chỉ lưu các bản ghi thỏa điều kiện, ví dụ:
+
+\[
+status=\text{ACTIVE}.
+\]
+
+Khi trạng thái đổi từ ACTIVE sang DISABLED, bản ghi phải bị xóa khỏi chỉ mục. Khi đổi từ DISABLED sang ACTIVE, bản ghi phải được thêm vào.
+
+Do đó, tập chỉ mục bị ảnh hưởng không chỉ phụ thuộc vào trường nào thay đổi, mà còn phụ thuộc điều kiện thành viên của từng chỉ mục trước và sau cập nhật.
+
+## 4. Ví dụ cộng chi phí với nhiều loại chỉ mục
+
+Giả sử có \(n\) hồ sơ và ba chỉ mục:
+
+- Bảng băm email: tìm và xóa theo email có thời gian kỳ vọng \(O(1)\).
+- Cây cân bằng theo thời gian: tìm, xóa, chèn \(O(\log n)\).
+- Chỉ mục đảo theo tag: một hồ sơ có \(t\) tag; thêm hoặc xóa liên kết tag–id có chi phí phụ thuộc cách lưu danh sách.
+
+Khi cập nhật email, thời gian kỳ vọng có thể là:
+
+\[
+O(1)_{\text{base}}+O(1)_{\text{email}}=O(1)
+\]
+
+nếu trường thời gian và tag không đổi và các chỉ mục đó không bị ảnh hưởng.
+
+Khi cập nhật thời gian tạo (giả sử hệ thống cho phép sửa trường này), phải xóa và chèn khóa trong cây:
+
+\[
+O(1)_{\text{base}}+O(\log n)_{\text{time}}
+=O(\log n).
+\]
+
+Khi thay toàn bộ tập tag, có thể phải xóa \(t_{\text{old}}\) liên kết cũ và thêm \(t_{\text{new}}\) liên kết mới:
+
+\[
+O(t_{\text{old}}+t_{\text{new}})
+\]
+
+nếu mỗi liên kết được thêm/xóa trong thời gian hằng số kỳ vọng. Nếu danh sách posting cần tìm vị trí hoặc loại bỏ phần tử tuyến tính, phải cộng chi phí tìm kiếm tương ứng.
+
+Điểm mấu chốt là không gán một độ phức tạp chung cho “cập nhật hồ sơ” nếu các loại thay đổi có tập chỉ mục bị ảnh hưởng khác nhau.
+
+## 5. Cộng chi phí cho cả một chuỗi cập nhật
+
+Giả sử hệ thống nhận \(q\) thao tác cập nhật. Gọi \(A(u_j)\) là tập chỉ mục bị ảnh hưởng bởi thao tác thứ \(j\). Tổng công việc:
+
+\[
+W(q)=
+\sum_{j=1}^{q}
+\left(
+C_D(u_j)
++\sum_{i\in A(u_j)}C_{I_i}(u_j)
++C_{\text{coord}}(u_j)
+\right).
+\]
+
+Nếu mỗi thao tác đều ảnh hưởng đến \(k\) chỉ mục và mỗi chỉ mục có cùng chi phí \(C_I(n)\), mô hình đơn giản là:
+
+\[
+W(q)=O(q(C_D+kC_I+C_{\text{coord}})).
+\]
+
+Nếu chi phí của từng chỉ mục khác nhau, giữ tổng:
+
+\[
+W(q)=O\left(
+qC_D+q\sum_{i=1}^{k}C_{I_i}+qC_{\text{coord}}
+\right)
+\]
+
+khi các cận trên không đổi theo từng thao tác.
+
+Nếu chỉ một tỷ lệ thao tác ảnh hưởng đến mỗi chỉ mục, có thể dùng \(q_i\) là số lần chỉ mục \(i\) thực sự được cập nhật:
+
+\[
+W(q)=O\left(qC_D+\sum_{i=1}^{k}q_iC_{I_i}+qC_{\text{coord}}\right)
+\]
+
+cộng thêm chi phí điều phối tương ứng. Cách viết này tránh tính thừa chi phí cho chỉ mục không bị ảnh hưởng.
+
+## 6. Ví dụ định lượng theo Big-O
+
+Giả sử một bản ghi được cập nhật trong:
+
+- Bảng chính: \(O(1)\).
+- Một chỉ mục băm: \(O(1)\) kỳ vọng.
+- Hai cây cân bằng: mỗi cây \(O(\log n)\).
+- Một chỉ mục đảo cần sửa \(t\) liên kết: \(O(t)\) theo mô hình danh sách posting có thao tác thêm/xóa liên kết hằng số.
+
+Tổng chi phí:
+
+\[
+\begin{aligned}
+C_{\text{update}}(n,t)
+&=O(1)+O(1)+O(\log n)\\
+&\quad+O(\log n)+O(t)\\
+&=O(\log n+t).
+\end{aligned}
+\]
+
+Nếu \(t=O(1)\), kết quả là \(O(\log n)\). Nếu một bản ghi có thể gắn \(O(n)\) tag và tất cả liên kết phải cập nhật, chi phí có thể tăng lên \(O(n)\).
+
+Một thao tác nhìn bề ngoài chỉ “sửa một hồ sơ” có thể có chi phí tăng theo số thuộc tính dẫn xuất hoặc số chỉ mục cần duy trì.
+
+## 7. Tính nhất quán giữa dữ liệu gốc và các chỉ mục
+
+Phối hợp nhiều cấu trúc không chỉ là vấn đề thời gian. Các cấu trúc phải thỏa một tập bất biến (invariants).
 
 Ví dụ:
 
-- Nếu chỉ tên hiển thị thay đổi và tên không được lập chỉ mục, chỉ cần cập nhật bản ghi chính.
-- Nếu giá thay đổi, xóa khóa (oldPrice, id) và thêm (newPrice, id) vào chỉ mục giá.
-- Nếu nhãn thay đổi, xóa các liên kết thuộc oldTags trừ newTags và thêm các liên kết thuộc newTags trừ oldTags.
-- Nếu id thay đổi và id là khóa chính, cần cập nhật kho chính cùng mọi chỉ mục lưu id đó.
+- Mỗi email duy nhất ánh xạ đến đúng một id.
+- Mọi id trong chỉ mục thời gian đều tồn tại trong bảng chính.
+- Khóa trong chỉ mục phải khớp với trường tương ứng của bản ghi.
+- Mỗi tag của bản ghi phải có liên kết tương ứng trong chỉ mục đảo.
+- Bản ghi đã xóa không được xuất hiện trong chỉ mục đang được dùng cho truy vấn chính xác.
 
-Với hai tập nhãn A và B, số liên kết cần sửa là:
+Một thao tác cập nhật chỉ hoàn tất hợp lệ khi các bất biến cần thiết được khôi phục.
+
+### 7.1. Cập nhật từng phần có thể tạo trạng thái sai
+
+Giả sử một bản ghi được sửa trong bảng chính, nhưng tiến trình dừng trước khi cập nhật chỉ mục email. Khi đó:
+
+- Bảng chính chứa email mới.
+- Chỉ mục email vẫn chứa email cũ.
+- Truy vấn qua bảng chính và truy vấn qua chỉ mục có thể cho kết quả khác nhau.
+
+Đây là lỗi nhất quán. Chi phí phối hợp cần tính đến cơ chế bảo đảm cập nhật nhiều cấu trúc cùng thành công hoặc có thể phục hồi.
+
+### 7.2. Giao dịch và log
+
+Một hệ thống có thể dùng giao dịch để nhóm các thay đổi:
+
+1. Bắt đầu giao dịch.
+2. Kiểm tra điều kiện và ràng buộc.
+3. Ghi thay đổi dữ liệu gốc.
+4. Cập nhật tất cả chỉ mục bị ảnh hưởng.
+5. Ghi log cần thiết.
+6. Commit khi mọi bước thành công.
+7. Rollback hoặc phục hồi nếu có lỗi.
+
+Giao dịch tạo thêm chi phí ghi log, khóa, kiểm tra xung đột và commit. Vì vậy, mô hình tổng quát nên có thành phần \(C_{\text{coord}}\), thay vì giả định việc cập nhật chỉ mục là miễn phí.
+
+### 7.3. Cập nhật đồng bộ và bất đồng bộ
+
+**Đồng bộ:** chỉ trả lời thành công sau khi dữ liệu gốc và các chỉ mục bắt buộc đã được cập nhật. Truy vấn sau commit có thể dựa vào trạng thái nhất quán theo cam kết của hệ thống.
+
+**Bất đồng bộ:** ghi dữ liệu gốc trước, sau đó phát sự kiện để worker cập nhật chỉ mục. Cách này giảm độ trễ ghi ở đường chính nhưng chỉ mục có thể tạm thời cũ.
+
+Nếu dùng cập nhật bất đồng bộ, đặc tả phải nêu rõ truy vấn có chấp nhận kết quả trễ hay không, thời gian trễ mục tiêu và cách xử lý sự kiện bị lặp hoặc đến sai thứ tự.
+
+## 8. Cập nhật nhiều chỉ mục tuần tự hay song song?
+
+Nếu các chỉ mục độc lập và hệ thống có thể cập nhật song song, tổng công việc vẫn là tổng chi phí:
 
 \[
-d = |A \setminus B| + |B \setminus A|
+W=\sum_{i=1}^{k}C_{I_i}.
 \]
 
-Các nhãn thuộc giao A ∩ B được giữ nguyên nên không phát sinh thao tác xóa và thêm. Gọi s = |A| + |B|. Khi tập nhãn lớn nhưng chỉ thay đổi ít phần tử, cách tính theo hiệu tập hợp có thể giảm đáng kể số cập nhật chỉ mục: thay vì sửa O(s) liên kết, ta chỉ sửa d liên kết.
+Nhưng thời gian hoàn tất (latency) có thể khác.
 
-Tuy nhiên, việc tính hiệu hai tập cũng có chi phí O(s): nếu A và B là tập băm, có thể tạo hiệu trong O(|A| + |B|) kỳ vọng; nếu chúng đã được sắp xếp, có thể duyệt đồng thời trong O(|A| + |B|). Do đó tổng chi phí phần nhãn là O(s + d log n) với tập id cân bằng. Nếu yêu cầu cập nhật nhận trực tiếp hai danh sách nhãn cần thêm và xóa, không cần so sánh toàn bộ A và B, chi phí phần này có thể chỉ còn O(d log n).
+### 8.1. Cập nhật tuần tự
 
-## 6. Ví dụ: LRU cache kết hợp bảng băm và danh sách liên kết
+Nếu cập nhật từng chỉ mục theo thứ tự:
 
-LRU cache cần tìm một khóa nhanh, đồng thời đưa phần tử vừa được truy cập lên đầu danh sách và loại bỏ phần tử ít được dùng gần đây nhất khi cache đầy.
+\[
+T_{\text{serial}}
+\approx
+C_D+\sum_{i=1}^{k}C_{I_i}+C_{\text{coord}}.
+\]
 
-Một cấu trúc phù hợp kết hợp:
+Độ trễ xấp xỉ tổng thời gian của các bước, bỏ qua chồng lấp.
 
-- Bảng băm **map[key] → node** để tìm nút theo khóa.
-- Danh sách liên kết đôi để duy trì thứ tự sử dụng gần đây.
+### 8.2. Cập nhật song song
 
-Một thao tác **get(key)** gồm tra cứu bảng băm và di chuyển nút đã biết vị trí lên đầu danh sách. Tra cứu có O(1) kỳ vọng; tháo nút và nối lại nút trong danh sách có O(1). Tổng là O(1) kỳ vọng.
+Nếu các chỉ mục có thể cập nhật độc lập và có đủ tài nguyên:
 
-Khi **put(key, value)** thêm khóa mới và cache đã đầy, thuật toán lấy nút cuối danh sách, xóa khóa tương ứng khỏi bảng băm và xóa nút khỏi danh sách. Mỗi thao tác trên danh sách là O(1), còn xóa trong bảng băm là O(1) kỳ vọng. Tổng chi phí của thao tác vẫn là O(1) kỳ vọng.
+\[
+T_{\text{parallel}}
+\approx
+C_D+\max_i C_{I_i}+C_{\text{coord}}.
+\]
 
-Ví dụ này cho thấy phối hợp nhiều cấu trúc có thể tạo ra thao tác mà một cấu trúc riêng lẻ khó hỗ trợ hiệu quả. Nhưng mỗi lần thay đổi trạng thái cache phải cập nhật cả bảng băm lẫn danh sách để duy trì quan hệ giữa khóa và nút.
+Đây là mô hình lý tưởng cho thời gian hoàn tất, không phải tổng công việc. Trong thực tế, tranh chấp khóa, băng thông bộ nhớ, I/O và giới hạn số luồng có thể làm thời gian lớn hơn.
 
-## 7. Chi phí truy vấn khi có nhiều chỉ mục
+Phân tích thuật toán song song cần phân biệt:
 
-Chỉ mục phụ thường được tạo để giảm chi phí truy vấn. Khi có nhiều chỉ mục, thuật toán có thể chọn một chỉ mục phù hợp hoặc kết hợp kết quả từ nhiều chỉ mục.
+- **Work:** tổng số công việc của mọi tác vụ.
+- **Span hoặc critical path:** độ dài đường thực thi phụ thuộc dài nhất.
+- **Latency:** thời gian thực tế dưới số bộ xử lý và tài nguyên giới hạn.
 
-Giả sử cần tìm sản phẩm có nhãn "sale" và giá trong khoảng [L, R]. Ta có thể:
+Cập nhật song song có thể giảm latency nhưng không xóa chi phí duy trì các chỉ mục.
 
-1. Dùng chỉ mục giá để lấy các id có giá trong khoảng.
-2. Dùng chỉ mục nhãn để lấy các id có nhãn "sale".
-3. Giao hai tập id để tạo kết quả.
+### 8.3. Thứ tự và xung đột
 
-Nếu hai danh sách id đã được sắp xếp, phép giao có thể thực hiện trong O(a+b), với a và b là độ dài hai danh sách. Nếu dùng tập băm, phép giao có thể kiểm tra các phần tử của tập nhỏ hơn trong tập lớn hơn với chi phí kỳ vọng phụ thuộc kích thước tập.
+Hai cập nhật có thể cùng sửa một chỉ mục hoặc cùng một khóa. Khi đó, cần khóa, phân vùng dữ liệu hoặc cơ chế đồng bộ để tránh ghi đè lẫn nhau.
 
-Chi phí truy vấn phải bao gồm cả việc lấy ứng viên từ chỉ mục và kết hợp kết quả. Một chỉ mục có thể giúp thu hẹp ứng viên nhưng không miễn phí; việc đọc một tập kết quả rất lớn vẫn tốn thời gian tỷ lệ với số phần tử phải duyệt hoặc trả về.
+Nếu chỉ mục phụ thuộc vào kết quả của một chỉ mục khác, chúng không thể được cập nhật song song hoàn toàn. Đồ thị phụ thuộc xác định những bước nào có thể chạy đồng thời.
 
-Khi nhiều chỉ mục cùng hỗ trợ một truy vấn, ta có thể lựa chọn đường truy vấn có chi phí ước lượng thấp hơn. Việc lựa chọn này là một phần của thuật toán truy vấn, còn chi phí duy trì các chỉ mục vẫn xuất hiện ở các thao tác ghi.
+## 9. Write amplification: một thay đổi nhỏ tạo nhiều lần ghi
 
-## 8. Chi phí bộ nhớ của cấu trúc kết hợp
+Khi một bản ghi thay đổi, hệ thống có thể ghi:
 
-Mỗi chỉ mục lưu thêm thông tin ngoài kho chính. Nếu kho chính chứa n bản ghi và mỗi chỉ mục lưu O(n) khóa hoặc tham chiếu, r chỉ mục có thể cần O(rn) bộ nhớ phụ.
+- Bản ghi trong kho dữ liệu chính.
+- Entry trong một hoặc nhiều chỉ mục.
+- Trang cây hoặc bucket liên quan.
+- Log giao dịch.
+- Bản sao hoặc dữ liệu dẫn xuất.
 
-Với chỉ mục đảo, một bản ghi có thể xuất hiện trong nhiều danh sách. Gọi M là tổng số liên kết giữa bản ghi và nhãn trên toàn bộ dữ liệu. Khi đó bộ nhớ chỉ mục nhãn thường là O(M), ngoài chi phí lưu các nút hoặc tập hợp.
+Số lần ghi vật lý có thể lớn hơn số lần cập nhật logic. Hiện tượng này thường được gọi là **write amplification**.
 
-Ví dụ, nếu mỗi bản ghi có tối đa c nhãn với c là hằng số, M = O(n), nên chỉ mục đảo cần O(n) bộ nhớ. Nếu số nhãn trung bình tăng theo n, M có thể lớn hơn n đáng kể.
+Nếu mỗi thao tác logic tạo trung bình \(w\) thao tác ghi vật lý và có \(q\) thao tác cập nhật:
 
-Khi đánh giá thiết kế, cần cộng cả bộ nhớ kho chính, các chỉ mục, bản sao khóa, con trỏ liên kết và phần dung lượng dự phòng của cấu trúc động. Một truy vấn nhanh hơn có thể phải trả bằng bộ nhớ lớn hơn và chi phí cập nhật cao hơn.
+\[
+W_{\text{physical}}=O(qw).
+\]
 
-## 9. Duy trì nhất quán khi cập nhật nhiều cấu trúc
+Giá trị \(w\) phụ thuộc cấu trúc, kích thước trang, cách ghi log, cơ chế copy-on-write và cách gom lô. Không nên giả định một bản ghi logic luôn tương ứng một lần ghi đĩa.
 
-Một thao tác cập nhật nhiều cấu trúc có thể thất bại giữa chừng. Ví dụ, kho chính đã đổi giá nhưng thao tác chèn vào cây giá gặp lỗi. Nếu tiếp tục cho phép truy vấn, hệ thống có thể trả về kết quả không nhất quán.
+### 9.1. Chi phí I/O khác chi phí CPU
 
-Một cách tiếp cận là coi cập nhật logic như một giao dịch:
+Một thao tác trên cây có thể có \(O(\log n)\) phép so sánh, nhưng nếu cây nằm trên đĩa, số lần đọc/ghi trang mới là yếu tố quan trọng. Cập nhật nhiều chỉ mục có thể tạo nhiều I/O ngẫu nhiên.
 
-- Kiểm tra dữ liệu mới và xác định mọi thay đổi trước khi ghi.
-- Ghi lại thông tin cần thiết để có thể hoàn tác.
-- Thực hiện các thay đổi trên kho chính và chỉ mục.
-- Chỉ công bố trạng thái mới sau khi mọi thay đổi thành công.
-- Nếu có bước thất bại, hoàn tác các bước đã thực hiện hoặc khôi phục từ bản ghi giao dịch.
+Khi dữ liệu lớn hơn RAM, cần mô hình hóa:
 
-Việc hoàn tác cũng có chi phí. Nếu một cập nhật đã thay đổi k chỉ mục và phải đảo ngược, có thể cần thực hiện lại k thao tác xóa hoặc chèn. Vì vậy, phân tích trường hợp thành công và trường hợp lỗi có thể cho hai cận khác nhau.
+\[
+T_{\text{total}}
+=
+T_{\text{CPU}}
++
+T_{\text{I/O}}
++
+T_{\text{coord}}.
+\]
 
-Trong mô hình thuật toán tuần tự cơ bản, có thể xem các bước cập nhật được thực hiện lần lượt và cộng chi phí. Hệ thống đồng thời còn có chi phí khóa, chờ, phiên bản và đồng bộ; những chi phí này cần được mô hình hóa riêng nếu bài toán yêu cầu phân tích chúng.
+Một chỉ mục làm truy vấn nhanh hơn nhưng tăng số lần ghi đĩa có thể làm hệ thống tổng thể chậm đi nếu tải ghi chiếm ưu thế.
 
-## 10. Cập nhật từng phần tử hay xây dựng lại chỉ mục theo lô?
+## 10. Cập nhật từng phần hay xây lại chỉ mục?
 
-Khi có nhiều thay đổi, có hai cách xử lý:
+Có hai cách duy trì chỉ mục:
 
-- Cập nhật từng bản ghi và sửa các chỉ mục bị ảnh hưởng.
-- Tạo lại một chỉ mục từ tập dữ liệu sau khi đã cập nhật.
+**Cập nhật tăng dần:** mỗi thay đổi dữ liệu lập tức sửa các entry liên quan. Phù hợp khi cần chỉ mục luôn mới và lượng thay đổi không quá lớn.
 
-Giả sử cây chỉ mục chứa n khóa và có b bản ghi cần thay đổi. Nếu mỗi bản ghi yêu cầu xóa và chèn một khóa trong cây cân bằng, cập nhật từng phần tử có chi phí O(b log n).
+**Xây lại (rebuild):** thu thập dữ liệu gốc rồi tạo lại chỉ mục từ đầu. Phù hợp khi có nhiều thay đổi, chỉ mục bị phân mảnh hoặc chi phí sửa từng entry tích lũy quá cao.
 
-Nếu xây dựng lại chỉ mục bằng cách sắp xếp n khóa, chi phí thường là O(n log n). Nếu dữ liệu đầu vào đã được sắp xếp hoặc có cấu trúc hỗ trợ xây dựng tuyến tính, cận có thể khác.
+### 10.1. So sánh chi phí
 
-Với b nhỏ so với n, cập nhật từng phần tử thường có tổng chi phí thấp hơn. Khi b gần n, xây dựng lại có thể cạnh tranh hoặc thuận lợi hơn tùy cách tạo chỉ mục, bộ nhớ tạm và yêu cầu thời gian ngừng phục vụ truy vấn. Đây là bài toán so sánh hai biểu thức chi phí theo kích thước thực tế, không có một lựa chọn tối ưu cho mọi trường hợp.
+Giả sử có \(n\) bản ghi, một chỉ mục cây có chi phí cập nhật mỗi bản ghi \(O(\log n)\).
 
-## 11. Phân biệt trường hợp xấu nhất, kỳ vọng và khấu hao
+Cập nhật riêng lẻ \(q\) bản ghi có chi phí:
 
-Khi cộng chi phí nhiều cấu trúc, phải giữ nguyên cơ sở của từng cận:
+\[
+O(q\log n).
+\]
 
-- Cây cân bằng thường có cận O(log n) cho tìm, chèn và xóa trong trường hợp xấu nhất.
-- Bảng băm thường có O(1) kỳ vọng cho thao tác cơ bản dưới mô hình băm phù hợp; trường hợp xấu nhất có thể là O(n).
-- Mảng động có thể cần O(n) khi tăng dung lượng, nhưng chi phí thêm phần tử có thể là O(1) khấu hao trên một chuỗi thao tác.
-- Danh sách liên kết có thao tác O(1) khi đã có tham chiếu đến nút; tìm nút theo khóa trong danh sách vẫn có thể tốn O(n).
+Xây lại bằng cách sắp xếp khóa rồi dựng chỉ mục có thể tốn:
 
-Nếu một cập nhật thực hiện nhiều thao tác kỳ vọng, có thể cộng các kỳ vọng để thu được cận kỳ vọng cho tổng chi phí. Không được trình bày kết quả đó như cận trường hợp xấu nhất. Tương tự, một thao tác khấu hao O(1) không bảo đảm rằng mọi lần cập nhật riêng lẻ đều tốn O(1).
+\[
+O(n\log n)
+\]
 
-## 12. Quy trình phân tích một cấu trúc dữ liệu kết hợp
+theo cách xây dựng tổng quát; một số cây hỗ trợ dựng cân bằng từ dữ liệu đã sắp xếp trong \(O(n)\) sau bước sắp xếp hoặc khi đầu vào đã có thứ tự.
 
-Khi đánh giá một thiết kế có kho chính và nhiều chỉ mục, hãy lần lượt thực hiện:
+Nếu \(q\) gần \(n\), rebuild có thể cạnh tranh với cập nhật từng phần. Nếu \(q\) nhỏ, cập nhật tăng dần thường ít công việc hơn. Phải so sánh theo thuật toán xây chỉ mục thực tế, không mặc định rebuild luôn tuyến tính.
 
-1. **Liệt kê cấu trúc:** kho chính, chỉ mục phụ và loại dữ liệu mỗi cấu trúc lưu.
-2. **Nêu bất biến liên kết:** mỗi bản ghi phải xuất hiện ở đâu, khóa phụ được suy ra từ trường nào và quan hệ giữa các cấu trúc là gì.
-3. **Xác định phạm vi thay đổi:** thao tác sửa trường nào, thêm hoặc xóa bản ghi nào.
-4. **Lập danh sách cập nhật:** với từng chỉ mục, đếm số lần tìm, xóa, chèn hoặc cập nhật.
-5. **Gắn chi phí:** dùng cận đúng của thao tác trên từng cấu trúc, gồm cả kỳ vọng hoặc khấu hao nếu có.
-6. **Cộng chi phí:** cộng các bước tuần tự; giữ lại tham số như r chỉ mục, s nhãn cần so sánh hoặc d liên kết thay đổi khi chúng không phải hằng số.
-7. **Tính bộ nhớ:** cộng dữ liệu chính, bản sao khóa, nút chỉ mục và số liên kết phụ.
-8. **Xét trường hợp lỗi:** nếu cần bảo đảm nhất quán, tính thêm chi phí ghi nhận, hoàn tác hoặc khôi phục.
-9. **Đánh giá truy vấn:** tính chi phí lấy ứng viên, kết hợp kết quả và xuất kết quả.
-10. **Nêu giả định:** kích thước n, số chỉ mục r, số thuộc tính thay đổi d, loại cấu trúc và mô hình phân tích phải rõ ràng.
+### 10.2. Batch update
 
-Có thể dùng bảng sau để tránh bỏ sót một thành phần:
+Nếu có nhiều cập nhật, hệ thống có thể gom thành một lô:
 
-| Thành phần | Số thao tác | Chi phí mỗi thao tác | Chi phí tổng |
-|---|---:|---:|---:|
-| Kho chính | 1 | O(1) kỳ vọng | O(1) kỳ vọng |
-| Chỉ mục thứ tự | 2 | O(log n) | O(log n) |
-| So sánh tập nhãn | 1 | O(s) | O(s) |
-| Chỉ mục đảo | d | O(log n) | O(d log n) |
-| **Cập nhật logic** |  |  | **O(s + (d+1) log n)** |
+1. Thu thập thay đổi.
+2. Chuẩn hóa và loại bỏ thay đổi trùng.
+3. Sắp xếp các khóa cần cập nhật nếu cấu trúc hưởng lợi từ thứ tự.
+4. Áp dụng theo lô hoặc merge với chỉ mục hiện có.
+5. Công bố phiên bản chỉ mục mới sau khi hoàn tất.
 
-Bảng là một mô hình ví dụ; khi thay cấu trúc dữ liệu hoặc cách biểu diễn chỉ mục, phải thay chi phí từng hàng tương ứng.
+Batching có thể giảm chi phí điều phối, khóa và I/O, nhưng tăng độ trễ trước khi thay đổi xuất hiện trong chỉ mục.
 
-## 13. Những lỗi phân tích thường gặp
+## 11. Số chỉ mục và đánh đổi đọc–ghi
 
-- **Chỉ tính kho chính:** cập nhật bản ghi xong chưa có nghĩa thao tác hoàn tất nếu các chỉ mục phụ vẫn còn khóa cũ.
-- **Lấy chi phí lớn nhất thay cho tổng:** khi các chỉ mục được cập nhật tuần tự, phải cộng chi phí từng chỉ mục.
-- **Bỏ qua số liên kết thay đổi:** một bản ghi có thể có nhiều nhãn hoặc quan hệ; số cập nhật có thể phụ thuộc d.
-- **Coi số chỉ mục luôn là hằng số:** nếu r tăng theo kích thước đầu vào, cần giữ r trong biểu thức.
-- **Dùng sai bảo đảm của cấu trúc:** O(1) kỳ vọng của bảng băm không phải O(1) trường hợp xấu nhất.
-- **Quên chi phí tìm vị trí:** thao tác xóa nút trong danh sách là O(1) khi đã có nút, nhưng tìm nút trước đó có thể tốn O(n).
-- **Bỏ qua việc xác định phần thay đổi:** so sánh hai tập nhãn hoặc hai danh sách thuộc tính cũng có chi phí.
-- **Không tính bộ nhớ phụ:** mỗi chỉ mục tăng dung lượng lưu trữ và có thể giữ nhiều tham chiếu đến cùng bản ghi.
-- **Không xét cập nhật dở dang:** nếu một bước thất bại, cần xác định trạng thái và chi phí hoàn tác để giữ các cấu trúc nhất quán.
+Mỗi chỉ mục bổ sung có thể giảm chi phí của một loại truy vấn, nhưng làm tăng:
 
-## 14. Ghi nhớ
+- Bộ nhớ để lưu entry.
+- Thời gian chèn và xóa.
+- Chi phí cập nhật khi trường được lập chỉ mục thay đổi.
+- Chi phí xây dựng và phục hồi.
+- Khả năng tranh chấp khóa và I/O.
+- Độ phức tạp kiểm tra tính nhất quán.
 
-Khi một thao tác logic cập nhật nhiều cấu trúc dữ liệu, tổng chi phí được hình thành từ kho chính, từng chỉ mục bị ảnh hưởng và phần việc điều phối cần thiết. Hãy đếm số thao tác thực tế trên mỗi cấu trúc, nhân với chi phí của thao tác tương ứng rồi cộng các bước tuần tự.
+Một mô hình đơn giản cho tổng chi phí trong một giai đoạn:
 
-Giữ lại các tham số như số chỉ mục r, số nhãn s cần so sánh và số liên kết d thay đổi nếu chúng có thể tăng theo đầu vào. Đồng thời kiểm tra bất biến giữa các cấu trúc, bộ nhớ phụ và cơ sở của từng bảo đảm. Cách phân tích này cho biết một chỉ mục giúp truy vấn nhanh hơn phải trả bao nhiêu chi phí khi dữ liệu thay đổi.
+\[
+C_{\text{system}}
+=
+q_r C_{\text{read}}
++
+q_w C_{\text{write}}
++
+C_{\text{build}}
++
+C_{\text{maintenance}},
+\]
+
+trong đó \(q_r\) là số truy vấn đọc và \(q_w\) là số cập nhật ghi.
+
+Thêm chỉ mục có thể giảm \(C_{\text{read}}\), nhưng thường làm tăng \(C_{\text{write}}\), \(C_{\text{build}}\) và bộ nhớ. Quyết định nên dựa trên tỷ lệ đọc/ghi và loại truy vấn thực tế.
+
+### 11.1. Ví dụ tải đọc nhiều và tải ghi nhiều
+
+- Hệ thống phân tích dữ liệu chủ yếu đọc, cập nhật theo lô: nhiều chỉ mục có thể hợp lý vì chi phí ghi được trả ít thường xuyên.
+- Hệ thống thu thập sự kiện liên tục: nhiều chỉ mục đồng bộ có thể làm đường ghi trở thành nút thắt.
+- Hệ thống giao dịch cân bằng đọc và ghi: cần chọn chỉ mục theo các truy vấn quan trọng và chi phí duy trì có thể chấp nhận.
+
+Không có số lượng chỉ mục tối ưu chung cho mọi hệ thống.
+
+## 12. Bộ nhớ khi phối hợp nhiều cấu trúc
+
+Nếu dữ liệu gốc cần \(S_D(n)\) bộ nhớ và các chỉ mục cần \(S_{I_i}(n)\), tổng bộ nhớ là:
+
+\[
+S_{\text{total}}(n)
+=
+S_D(n)+\sum_{i=1}^{k}S_{I_i}(n)+S_{\text{coord}}(n).
+\]
+
+Ví dụ:
+
+- Bảng chính lưu \(n\) bản ghi: \(O(n)\).
+- Hash index có \(n\) entry: \(O(n)\).
+- Cây có thứ tự có \(n\) node: \(O(n)\).
+- Inverted index có tổng \(p\) liên kết posting: \(O(p)\).
+
+Tổng bộ nhớ:
+
+\[
+O(n+n+n+p)=O(n+p).
+\]
+
+Nếu mỗi bản ghi có trung bình \(t\) tag, số liên kết posting có thể là \(p=O(nt)\), nên bộ nhớ có thể là \(O(n+nt)\).
+
+Không nên tính mỗi chỉ mục chỉ là một hằng số bộ nhớ. Một số chỉ mục lưu bản sao khóa, con trỏ, metadata hoặc danh sách posting có kích thước đáng kể.
+
+## 13. Cập nhật an toàn khi có khóa duy nhất và ràng buộc
+
+Giả sử một bản ghi đổi email. Trước khi thêm email mới, cần kiểm tra email đó chưa thuộc bản ghi khác.
+
+Nếu kiểm tra bằng chỉ mục email, chi phí tra cứu có thể kỳ vọng \(O(1)\). Nhưng thao tác vẫn phải bảo đảm hai cập nhật không xảy ra đồng thời theo cách cả hai cùng nhận email giống nhau.
+
+Một trình tự khái niệm:
+
+~~~text
+CHANGE_EMAIL(id, new_email):
+    old_email = primary_store[id].email
+
+    BEGIN_TRANSACTION()
+
+    owner = email_index.find(new_email)
+
+    if owner exists and owner != id:
+        ROLLBACK()
+        return DUPLICATE_EMAIL
+
+    email_index.remove(old_email)
+    primary_store[id].email = new_email
+    email_index.insert(new_email, id)
+
+    COMMIT()
+~~~
+
+Trong hệ thống đồng thời, kiểm tra rồi chèn phải được bảo vệ bởi ràng buộc duy nhất hoặc cơ chế đồng bộ tương đương. Chỉ kiểm tra trước mà không có bảo đảm nguyên tử có thể tạo race condition.
+
+Phân tích chi phí phải tính cả truy vấn kiểm tra, xóa entry cũ, chèn entry mới và chi phí giao dịch.
+
+## 14. Chi phí khi một chỉ mục lưu nhiều tham chiếu
+
+Một bản ghi có thể xuất hiện trong nhiều nhóm hoặc nhiều posting list. Ví dụ, bài viết được gắn 20 tag. Khi xóa bài viết, hệ thống phải loại id bài viết khỏi tất cả 20 posting list.
+
+Nếu mỗi thao tác xóa liên kết là \(O(1)\) kỳ vọng hoặc \(O(1)\) khi đã có con trỏ đến entry, tổng chi phí là \(O(t)\), với \(t\) là số tag. Nếu phải tìm id trong mỗi danh sách dài \(p_i\), chi phí có thể là:
+
+\[
+O\left(\sum_{i=1}^{t}p_i\right).
+\]
+
+Do đó, cần xem cấu trúc bên trong của chỉ mục đảo. Chỉ nói “cập nhật một chỉ mục đảo” chưa đủ để biết chi phí.
+
+### 14.1. Duy trì số đếm phụ
+
+Nếu chỉ mục lưu thêm số lượng bản ghi cho mỗi tag, khi thêm hoặc xóa liên kết cần cập nhật cả posting list lẫn bộ đếm. Chi phí bộ đếm thường \(O(1)\), nhưng nó là một thành phần riêng cần giữ đúng.
+
+Nếu bộ đếm có thể được tái tính từ posting list, ta có thể giảm công việc cập nhật bằng cách tính lại theo lô, đổi lại truy vấn bộ đếm có thể chậm hoặc dữ liệu tạm thời không mới.
+
+## 15. Cập nhật có thể phát sinh tái cân bằng hoặc resize
+
+Một lần cập nhật chỉ mục cây có thể kích hoạt xoay cây hoặc tái cân bằng. Một lần chèn vào hash table có thể kích hoạt resize và rehash. Một lần cập nhật mảng động có thể kích hoạt cấp phát vùng mới và sao chép dữ liệu.
+
+Vì vậy, cần phân biệt:
+
+- **Chi phí thường gặp của một cập nhật:** ví dụ \(O(\log n)\) trên cây cân bằng.
+- **Chi phí xấu nhất của một cập nhật riêng lẻ:** có thể lớn hơn do rebuild hoặc resize.
+- **Chi phí khấu hao:** tổng chi phí của chuỗi cập nhật chia cho số thao tác.
+
+Nếu một trong nhiều chỉ mục có resize, chi phí của thao tác cập nhật toàn hệ thống có thể tăng mạnh ở lần đó. Phân tích khấu hao của từng cấu trúc có thể được cộng lại nếu các giả định về chuỗi thao tác phù hợp.
+
+Ví dụ, nếu \(k\) bảng băm đều tăng dung lượng theo cấp số nhân, mỗi bảng có chi phí chèn khấu hao \(O(1)\), tổng chi phí chèn vào tất cả bảng là \(O(k)\) khấu hao, cộng chi phí dữ liệu gốc và điều phối.
+
+## 16. Đo thực nghiệm chi phí cập nhật đa chỉ mục
+
+Phân tích tiệm cận cần được đối chiếu với đo đạc. Một benchmark hữu ích nên ghi riêng:
+
+- Thời gian cập nhật dữ liệu gốc.
+- Thời gian cập nhật từng chỉ mục.
+- Số entry bị xóa và chèn.
+- Số lần rehash, split hoặc tái cân bằng.
+- Số byte hoặc trang được ghi.
+- Thời gian chờ khóa và commit.
+- Tổng latency của thao tác.
+- Tổng throughput khi có nhiều cập nhật đồng thời.
+
+Một bảng đo có thể dùng:
+
+| Số bản ghi | Số chỉ mục bị ảnh hưởng | Số entry sửa | CPU time | I/O writes | Latency |
+|---:|---:|---:|---:|---:|---:|
+| \(n_1\) | \(k_1\) | \(r_1\) | ... | ... | ... |
+| \(n_2\) | \(k_2\) | \(r_2\) | ... | ... | ... |
+| \(n_3\) | \(k_3\) | \(r_3\) | ... | ... | ... |
+
+Cần đo riêng thao tác bình thường và thao tác kích hoạt resize/rebuild. Nếu chỉ lấy trung bình mà không ghi các lần đột biến, hệ thống có thể có độ trễ đuôi cao dù thời gian trung bình thấp.
+
+## 17. Quy trình phân tích một thiết kế nhiều chỉ mục
+
+Khi đánh giá một thao tác cập nhật trong hệ thống có nhiều cấu trúc, hãy làm theo các bước:
+
+1. **Xác định nguồn dữ liệu gốc.** Bản ghi chính nằm ở đâu và trường nào được cập nhật?
+2. **Liệt kê các chỉ mục.** Mỗi chỉ mục phục vụ truy vấn nào và được xây từ trường nào?
+3. **Xác định tập chỉ mục bị ảnh hưởng.** Trường thay đổi có nằm trong khóa, điều kiện hoặc payload của chỉ mục không?
+4. **Xác định công việc trên mỗi chỉ mục.** Có phải xóa entry cũ, chèn entry mới, cập nhật posting hoặc tính lại khóa dẫn xuất không?
+5. **Phân tích từng chi phí riêng.** Dùng expected, worst-case hoặc amortized phù hợp với cấu trúc.
+6. **Cộng chi phí.** Dùng tổng \(C_D+\sum C_{I_i}+C_{\text{coord}}\).
+7. **Kiểm tra bất biến.** Sau cập nhật, mọi chỉ mục phải phản ánh đúng dữ liệu gốc theo cam kết nhất quán.
+8. **Xem xét đồng thời.** Xác định các bước có thể chạy song song và các điểm cần khóa hoặc commit.
+9. **Tính bộ nhớ và I/O.** Cộng bộ nhớ từng cấu trúc, số lần ghi và chi phí truy cập trang.
+10. **Đánh giá theo tải đọc/ghi.** Xem lợi ích truy vấn có bù chi phí cập nhật và lưu trữ hay không.
+11. **Đo thực nghiệm.** Ghi riêng từng chỉ mục và các lần resize/rebuild.
+12. **So sánh phương án.** Có thể bỏ chỉ mục ít dùng, cập nhật bất đồng bộ hoặc xây lại theo lô nếu đặc tả cho phép.
+
+## 18. Những sai lầm thường gặp
+
+- **Chỉ tính chi phí dữ liệu gốc.** Cập nhật chỉ mục có thể chiếm phần lớn công việc.
+- **Lấy chi phí lớn nhất thay cho tổng.** Nếu mọi chỉ mục đều phải cập nhật tuần tự, cần cộng chi phí của chúng.
+- **Bỏ tham số số chỉ mục \(k\).** Nếu \(k\) tăng theo quy mô hệ thống, nó ảnh hưởng trực tiếp đến tổng chi phí.
+- **Cập nhật khóa mới mà quên xóa khóa cũ.** Chỉ mục có thể trả kết quả lỗi thời hoặc trùng.
+- **Cập nhật mọi chỉ mục dù không bị ảnh hưởng.** Việc xác định chính xác tập chỉ mục bị ảnh hưởng giúp tránh công việc thừa.
+- **Bỏ qua chỉ mục ghép và chỉ mục có điều kiện.** Một thay đổi trường có thể làm bản ghi chuyển vị trí hoặc vào/ra khỏi chỉ mục.
+- **Nhầm tổng công việc với độ trễ.** Cập nhật song song có thể giảm latency nhưng tổng work vẫn là tổng các tác vụ.
+- **Bỏ qua giao dịch và tính nhất quán.** Dữ liệu gốc và chỉ mục có thể lệch nhau nếu cập nhật một phần.
+- **Không tính write amplification.** Một cập nhật logic có thể gây nhiều lần ghi vật lý.
+- **Coi rebuild luôn rẻ hơn cập nhật từng phần.** Phải so sánh \(q\) cập nhật với chi phí xây lại toàn bộ.
+- **Bỏ qua chi phí khóa và commit.** Phối hợp nhiều cấu trúc có thể tạo contention.
+- **Chỉ benchmark đường đi trung bình.** Resize, split hoặc rebuild có thể tạo độ trễ đột biến.
+
+## 19. Bài tập tự kiểm tra
+
+1. Một bản ghi được cập nhật trong bảng chính \(O(1)\), một hash index \(O(1)\) kỳ vọng và hai cây cân bằng \(O(\log n)\) mỗi cây. Tổng chi phí cập nhật là bao nhiêu?
+2. Vì sao không thể chỉ lấy chi phí của cây cân bằng khi thao tác còn phải sửa hash index?
+3. Một bản ghi có \(t\) tag và mỗi liên kết tag–id được thêm/xóa trong \(O(1)\). Thay toàn bộ tập tag có chi phí bao nhiêu?
+4. Khi email thay đổi, vì sao phải xóa entry email cũ trước hoặc trong cùng giao dịch với việc thêm entry mới?
+5. Nếu một trường không tham gia khóa, điều kiện hay payload của chỉ mục, có nhất thiết phải cập nhật chỉ mục đó không?
+6. Phân biệt tổng work và latency khi cập nhật \(k\) chỉ mục song song.
+7. Nếu \(q\) bản ghi cần cập nhật trong một cây có chi phí \(O(\log n)\) mỗi entry, tổng cập nhật tăng dần có chi phí bao nhiêu?
+8. Khi nào rebuild chỉ mục có thể cạnh tranh với cập nhật từng phần?
+9. Vì sao tombstone, resize hoặc split có thể làm một cập nhật riêng lẻ chậm hơn cận khấu hao?
+10. Nêu ba bất biến có thể cần duy trì giữa dữ liệu gốc và chỉ mục.
+
+**Đáp án gợi ý**
+
+1. \(O(1)+O(1)+O(\log n)+O(\log n)=O(\log n)\).
+2. Vì cập nhật hash index cũng là công việc bắt buộc; tổng phải chứa cả hai chi phí.
+3. \(O(t_{\text{old}}+t_{\text{new}})\), nếu phải xóa các liên kết cũ và thêm các liên kết mới.
+4. Nếu không xóa khóa cũ, truy vấn theo email cũ có thể vẫn tìm thấy bản ghi sau khi email đã đổi; giao dịch giúp tránh trạng thái cập nhật một phần.
+5. Không. Chỉ mục không phụ thuộc trường đó thường không cần thay đổi.
+6. Tổng work vẫn là \(\sum_i C_i\); latency lý tưởng có thể gần \(\max_i C_i\) cộng chi phí phối hợp.
+7. \(O(q\log n)\), nếu mỗi entry được cập nhật độc lập và kích thước cây xấp xỉ \(n\).
+8. Khi số thay đổi lớn, gần kích thước dữ liệu, hoặc cấu trúc hiện tại bị phân mảnh; cần so sánh với chi phí xây lại thực tế.
+9. Vì một thao tác có thể kích hoạt việc di chuyển nhiều entry, dù tổng chi phí của chuỗi thao tác vẫn được khấu hao.
+10. Mỗi email duy nhất ánh xạ đến đúng id; mọi id trong chỉ mục đều tồn tại ở bảng chính; khóa trong chỉ mục khớp với trường tương ứng của bản ghi.
+
+## 20. Ghi nhớ
+
+Một hệ thống dùng nhiều cấu trúc dữ liệu để phục vụ nhiều loại truy vấn phải trả chi phí duy trì tất cả cấu trúc bị ảnh hưởng khi dữ liệu thay đổi. Mô hình cơ bản là:
+
+\[
+C_{\text{update}}
+=
+C_D+\sum_{i\in A(u)}C_{I_i}+C_{\text{coord}}.
+\]
+
+Hãy xác định đúng tập chỉ mục bị ảnh hưởng, tính cả thao tác xóa khóa cũ và chèn khóa mới, rồi cộng chi phí theo từng cấu trúc. Phân biệt tổng work với latency, expected với worst-case và amortized; đồng thời tính bộ nhớ, I/O, write amplification và chi phí giao dịch.
+
+Thêm chỉ mục có thể làm truy vấn nhanh hơn, nhưng cũng tăng thời gian ghi, bộ nhớ và độ phức tạp nhất quán. Một thiết kế tốt chọn chỉ mục theo tải đọc/ghi thực tế và có quy trình cập nhật bảo đảm mọi cấu trúc cùng phản ánh dữ liệu gốc theo đúng cam kết của hệ thống.

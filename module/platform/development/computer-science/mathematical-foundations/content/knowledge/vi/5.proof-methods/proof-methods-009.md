@@ -1,493 +1,330 @@
 # Chứng minh tính duy nhất
 
-Tìm được một đối tượng thỏa yêu cầu mới chứng minh rằng đối tượng đó **tồn tại**. Muốn khẳng định **duy nhất**, ta còn phải chứng minh không có đối tượng khác cùng thỏa yêu cầu.
+Trong chương **Phương pháp chứng minh**, bài học này trình bày cách chứng minh một đối tượng thỏa mãn điều kiện là duy nhất. Trọng tâm là phân biệt sự tồn tại với tính duy nhất, phát biểu đúng lượng từ và xây dựng lập luận cho thấy hai đối tượng bất kỳ cùng thỏa mãn điều kiện phải là một đối tượng.
 
-Ví dụ, $x=2$ thỏa phương trình $x^2=4$, nhưng không phải nghiệm duy nhất trên số thực vì $x=-2$ cũng thỏa. Ngược lại, phương trình $3x+2=14$ có đúng một nghiệm thực là 4.
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc; đồng thời rèn khả năng lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. Chứng minh tính duy nhất giúp xác lập rằng một đặc tả xác định đúng một kết quả, một cấu trúc có đúng một phần tử đặc biệt hoặc một bài toán có một nghiệm duy nhất.
 
-Trong khoa học máy tính, tính duy nhất giúp xác định khi nào một đặc tả thật sự chỉ ra một kết quả: một mã có xác định đúng một bản ghi không, phép chia có một cặp thương và số dư không, hay một bài toán tối ưu có một giá trị tối ưu nhưng nhiều đối tượng cùng đạt giá trị đó?
+Sau bài học, người học có thể:
 
-## 1. Duy nhất nghĩa là nhiều nhất một
+- Phân biệt “có ít nhất một”, “có nhiều nhất một” và “có đúng một” đối tượng.
+- Viết phát biểu tồn tại duy nhất bằng lượng từ và vị từ.
+- Tách chứng minh duy nhất thành phần tồn tại và phần nhiều nhất một.
+- Chứng minh hai đối tượng tùy ý cùng thỏa một tính chất phải bằng nhau.
+- Chọn cách lập luận trực tiếp, phản chứng hoặc sử dụng tính đơn ánh và các tính chất cấu trúc.
+- Phân biệt duy nhất theo nghĩa bằng nhau với duy nhất đến một quan hệ tương đương.
+- Áp dụng tư duy duy nhất khi chứng minh tính đúng đắn của đặc tả và thuật toán.
 
-Với miền $D$ và tính chất $P(x)$, điều kiện duy nhất là:
+## 1. Ba yêu cầu khác nhau: tồn tại, nhiều nhất một và duy nhất
 
-$$
-\forall a,b\in D\;
-\bigl((P(a)\land P(b))\rightarrow a=b\bigr).
-$$
+Cho miền đối tượng `D` và vị từ `P(x)`, biểu thị rằng `x` có tính chất cần xét. Có ba phát biểu cần phân biệt:
 
-Công thức nói: nếu lấy bất kỳ hai đối tượng cùng thỏa $P$, chúng phải trùng nhau.
+| Phát biểu | Ý nghĩa | Ký hiệu |
+|---|---|---|
+| Tồn tại | Có ít nhất một đối tượng thỏa `P` | `∃x ∈ D: P(x)` |
+| Nhiều nhất một | Không có hai đối tượng khác nhau cùng thỏa `P` | `∀x,y ∈ D: (P(x) ∧ P(y)) → x = y` |
+| Tồn tại duy nhất | Có ít nhất một đối tượng thỏa `P` và mọi đối tượng thỏa `P` đều bằng nó | `∃!x ∈ D: P(x)` |
 
-Điều kiện này chỉ bảo đảm **nhiều nhất một** đối tượng. Nếu không có đối tượng nào thỏa $P$, công thức vẫn đúng vì không thể tìm hai đối tượng cùng thỏa điều kiện để làm phản ví dụ.
+“Nhiều nhất một” cho phép không có đối tượng nào. “Tồn tại duy nhất” yêu cầu có một đối tượng và không có đối tượng thứ hai khác nó.
 
-Để có **đúng một**, cần cả:
+Ví dụ, trong một tập rỗng, phát biểu “có nhiều nhất một phần tử thỏa `P`” đúng một cách hiển nhiên, nhưng phát biểu “có duy nhất một phần tử thỏa `P`” sai vì không có phần tử nào. Vì vậy, chỉ chứng minh rằng hai đối tượng cùng thỏa điều kiện thì bằng nhau chưa đủ để kết luận đối tượng tồn tại duy nhất.
 
-$$
-\exists x\in D\;P(x)
-$$
+## 2. Định nghĩa hình thức của tồn tại duy nhất
 
-và:
+Ký hiệu `∃!x ∈ D: P(x)` được khai triển thành:
 
-$$
-\forall a,b\in D\;
-((P(a)\land P(b))\rightarrow a=b).
-$$
+\[
+\exists x \in D\;\left(
+P(x) \land \forall y \in D\,(P(y) \to y=x)
+\right).
+\]
 
-Hai phần ghép lại được ký hiệu:
+Đọc theo lời:
 
-$$
-\exists!x\in D\;P(x).
-$$
+> Có một đối tượng `x` thuộc `D` thỏa mãn `P`, và mọi đối tượng `y` thuộc `D` nếu cũng thỏa mãn `P` thì phải bằng `x`.
 
-| Số đối tượng thỏa yêu cầu | Tồn tại | Nhiều nhất một | Tồn tại duy nhất |
-|---:|:---:|:---:|:---:|
-| 0 | Sai | Đúng | Sai |
-| 1 | Đúng | Đúng | Đúng |
-| Từ 2 trở lên | Đúng | Sai | Sai |
+Một cách viết tương đương, tách rõ hai phần, là:
 
-Khi một định lý khẳng định “có duy nhất”, bài giải phải xác lập cả hai phần, dù chúng có thể được trình bày chung trong một lập luận.
+\[
+\underbrace{\exists x \in D\;P(x)}_{\text{tồn tại}}
+\quad\land\quad
+\underbrace{\forall x,y \in D\,
+((P(x)\land P(y))\to x=y)}_{\text{nhiều nhất một}}.
+\]
 
-## 2. Cách thứ nhất: lấy hai đối tượng tùy ý rồi chứng minh bằng nhau
+Do đó, quy trình chứng minh một đối tượng tồn tại duy nhất luôn gồm hai nhiệm vụ:
 
-Muốn chứng minh nhiều nhất một đối tượng thỏa $P$:
+1. **Chứng minh tồn tại:** tìm hoặc xây dựng một đối tượng cụ thể và xác minh nó thỏa điều kiện.
+2. **Chứng minh tính duy nhất:** giả sử có hai đối tượng bất kỳ cùng thỏa điều kiện rồi suy ra chúng bằng nhau.
 
-1. Lấy $a,b\in D$ tùy ý.
-2. Giả sử cả $P(a)$ và $P(b)$ đều đúng.
-3. Từ các tính chất đó, suy ra $a=b$.
-4. Kết luận có nhiều nhất một đối tượng thỏa $P$.
+Hai nhiệm vụ có thể được trình bày trong cùng một chứng minh, nhưng cần bảo đảm cả hai đều có căn cứ.
 
-Mẫu trình bày:
+## 3. Cách chứng minh phần tồn tại
 
-> Giả sử $a$ và $b$ đều thỏa điều kiện. Khi đó … Từ đó suy ra $a=b$. Vậy hai đối tượng bất kỳ thỏa điều kiện đều trùng nhau, nên đối tượng thỏa điều kiện là duy nhất nếu tồn tại.
+Phần tồn tại thường được chứng minh bằng cách đưa ra một nhân chứng cụ thể. Gọi đối tượng được chọn là `a`; ta cần xác nhận:
 
-Ở bước đầu, không cần giả sử $a$ và $b$ khác nhau. Ta cho phép chúng bằng nhau và chứng minh rằng đó là khả năng duy nhất.
+\[
+a \in D \quad\text{và}\quad P(a).
+\]
 
-Cũng không cần giả sử rằng thật sự đã có hai đối tượng khác nhau. Lập luận là một kéo theo: bất kỳ khi nào có hai ứng viên hợp lệ thì chúng phải bằng nhau.
+Ví dụ, để chứng minh phương trình `3x + 5 = 20` có nghiệm thực, chọn `x = 5`. Ta có `3·5 + 5 = 20`, nên `5` là một nghiệm thuộc `ℝ`.
 
-## 3. Cách thứ hai: so sánh mọi ứng viên với một nhân chứng cố định
+Trong các bài toán phức tạp, nhân chứng có thể được tạo ra bằng một phép dựng, một thuật toán hoặc một định lý tồn tại đã biết. Dù dùng cách nào, cần nêu rõ đối tượng thuộc miền nào và vì sao nó thỏa điều kiện.
 
-Nếu đã tìm được một nhân chứng $c$, có thể tổ chức chứng minh như sau:
+Nếu đề bài đã cho sẵn một đối tượng và yêu cầu chứng minh nó là duy nhất, không cần chứng minh lại sự tồn tại của đối tượng đó nếu sự tồn tại đã được giả thiết. Tuy nhiên, khi kết luận “tồn tại duy nhất”, phải xác định rõ phần tồn tại dựa trên giả thiết hay đã được chứng minh trong bài.
 
-1. Chứng minh $c\in D$ và $P(c)$.
-2. Lấy $x\in D$ tùy ý thỏa $P(x)$.
-3. Chứng minh $x=c$.
-4. Kết luận $c$ là đối tượng duy nhất.
+## 4. Cách chứng minh tính nhiều nhất một
 
-Mẫu:
+Đây là phần cốt lõi của chứng minh duy nhất. Ta lấy hai đối tượng tùy ý `x` và `y` trong miền `D`, giả sử cả hai đều thỏa `P`, rồi chứng minh `x = y`:
 
-> Đối tượng $c$ thỏa điều kiện vì … Bây giờ giả sử $x$ cũng thỏa điều kiện. Ta có …, suy ra $x=c$. Vậy $c$ tồn tại và mọi đối tượng thỏa điều kiện đều bằng $c$.
+\[
+\text{Lấy tùy ý }x,y\in D.\quad
+P(x),P(y)\quad\Rightarrow\quad x=y.
+\]
 
-Cách này thường ngắn khi đã có một công thức xây dựng rõ ràng. Cách lấy hai ứng viên tùy ý thường thuận tiện khi muốn chứng minh tính duy nhất trước, hoặc chưa biết dạng cụ thể của đối tượng.
+Vì `x` và `y` được chọn tùy ý, kết luận đúng với mọi cặp đối tượng thỏa điều kiện. Không được chọn hai đối tượng có thêm tính chất đặc biệt mà đề bài không bảo đảm.
 
-Hai cách có cùng mục tiêu logic. Điểm khác nhau chủ yếu là có dùng một nhân chứng cố định làm mốc hay không.
-
-## 4. Ví dụ đầy đủ: một phương trình tuyến tính
-
-Chứng minh phương trình:
-
-$$
-3x+2=14
-$$
-
-có duy nhất một nghiệm trên $\mathbb R$.
-
-### 4.1. Tồn tại
-
-Chọn $x=4$. Ta có:
-
-$$
-3\cdot4+2=14.
-$$
-
-Vậy 4 là một nghiệm thực.
-
-### 4.2. Duy nhất bằng hai ứng viên
-
-Giả sử $a,b\in\mathbb R$ đều là nghiệm:
-
-$$
-3a+2=14,
-\qquad
-3b+2=14.
-$$
-
-Suy ra:
-
-$$
-3a+2=3b+2,
-$$
-
-nên $3(a-b)=0$. Vì $3\ne0$, ta được $a-b=0$, tức $a=b$.
-
-Vậy có nhiều nhất một nghiệm. Kết hợp với việc 4 là nghiệm, phương trình có duy nhất nghiệm 4.
-
-### 4.3. Duy nhất bằng nhân chứng cố định
-
-Cũng có thể lấy một nghiệm $x$ bất kỳ:
-
-$$
-3x+2=14
-\Rightarrow 3x=12
-\Rightarrow x=4.
-$$
-
-Mọi nghiệm đều bằng 4, nên 4 là nghiệm duy nhất.
-
-Trong ví dụ này, biến đổi đại số ngắn đã chứa cả việc xác định nghiệm và loại trừ nghiệm khác. Tuy nhiên, vẫn cần kiểm tra giá trị cuối đáp ứng phương trình ban đầu, nhất là khi phép biến đổi có điều kiện hoặc chỉ đi được theo một chiều.
-
-## 5. Chứng minh duy nhất bằng phản chứng
-
-Một cách tương đương là giả sử có hai đối tượng **phân biệt** cùng thỏa yêu cầu, rồi suy ra mâu thuẫn.
-
-Cấu trúc:
-
-1. Giả sử $P(a)$, $P(b)$ và $a\ne b$.
-2. Dùng các điều kiện để suy ra $a=b$ hoặc một mâu thuẫn khác.
-3. Kết luận không thể có hai đối tượng phân biệt cùng thỏa $P$.
-
-Với phương trình tuyến tính, từ hai phương trình nghiệm ta vẫn suy ra $a=b$, trái với $a\ne b$.
-
-Phần phản chứng này chỉ loại trừ khả năng có ít nhất hai đối tượng. Nó không tự cung cấp đối tượng nào. Nếu đề bài khẳng định tồn tại duy nhất, vẫn cần phần tồn tại.
-
-### Một phát biểu có nhiều nhất một nghiệm nhưng không có nghiệm
-
-Trên miền số nguyên, phương trình:
-
-$$
-2x=1
-$$
-
-không có nghiệm vì $2x$ chẵn còn 1 lẻ. Tuy nhiên, nếu $a,b$ cùng là nghiệm thì $2a=2b$, nên $a=b$. Điều kiện “nhiều nhất một” đúng nhưng không thể kết luận “có đúng một”.
-
-## 6. Ví dụ: tính duy nhất của thương và số dư
-
-Cho $a\in\mathbb Z$ và $b\in\mathbb Z$ với $b>0$. Một biểu diễn phép chia hợp lệ có dạng:
-
-$$
-a=bq+r,
-\qquad q,r\in\mathbb Z,
-\qquad 0\le r<b.
-$$
-
-Ta chứng minh: nếu có biểu diễn như vậy, cặp $(q,r)$ là duy nhất. Việc xác lập sự tồn tại của biểu diễn là một phần riêng của định lý phép chia có dư.
-
-### 6.1. Giả sử có hai cặp hợp lệ
-
-Giả sử:
-
-$$
-a=bq_1+r_1=bq_2+r_2,
-$$
-
-với:
-
-$$
-0\le r_1<b,
-\qquad 0\le r_2<b.
-$$
-
-Trừ hai biểu diễn:
-
-$$
-b(q_1-q_2)=r_2-r_1.
-$$
-
-Từ các giới hạn của số dư:
-
-$$
--b<r_2-r_1<b.
-$$
-
-### 6.2. Dùng cấu trúc số nguyên
-
-Vế trái là một bội nguyên của $b$.
-
-Nếu $q_1-q_2\ge1$, thì:
-
-$$
-b(q_1-q_2)\ge b,
-$$
-
-trái với $r_2-r_1<b$.
-
-Nếu $q_1-q_2\le-1$, thì:
-
-$$
-b(q_1-q_2)\le-b,
-$$
-
-trái với $r_2-r_1>-b$.
-
-Vì $q_1-q_2$ là số nguyên, chỉ còn khả năng:
-
-$$
-q_1-q_2=0.
-$$
-
-Vậy $q_1=q_2$. Thay vào đẳng thức ban đầu được $r_1=r_2$.
-
-Cả hai thành phần trùng nhau, nên cặp thương và số dư là duy nhất.
-
-### 6.3. Vì sao giới hạn số dư quan trọng?
-
-Nếu bỏ $0\le r<b$, từ một biểu diễn:
-
-$$
-a=bq+r
-$$
-
-có thể tạo biểu diễn khác:
-
-$$
-a=b(q+1)+(r-b).
-$$
-
-Chẳng hạn:
-
-$$
-17=5\cdot3+2=5\cdot2+7.
-$$
-
-Giới hạn $0\le r<5$ chọn biểu diễn đầu và loại biểu diễn thứ hai.
-
-Tính duy nhất thường đến từ việc kết hợp phương trình với một điều kiện chuẩn hóa. Khi đặc tả thiếu điều kiện chuẩn hóa, nhiều biểu diễn có thể cùng hợp lệ.
-
-## 7. Ví dụ phi số học: phần tử trung hòa hai phía
-
-Cho một tập $D$ cùng phép toán hai ngôi $\star:D\times D\to D$.
-
-Phần tử $e\in D$ được gọi là trung hòa hai phía nếu:
-
-$$
-\forall x\in D\;(e\star x=x\land x\star e=x).
-$$
-
-Chứng minh: nếu phần tử trung hòa hai phía tồn tại thì nó duy nhất.
-
-### 7.1. Chứng minh
-
-Giả sử $e$ và $f$ đều là phần tử trung hòa hai phía.
-
-Vì $e$ trung hòa ở bên trái:
-
-$$
-e\star f=f.
-$$
-
-Vì $f$ trung hòa ở bên phải:
-
-$$
-e\star f=e.
-$$
-
-Hai đẳng thức cho:
-
-$$
-e=f.
-$$
-
-Vậy có nhiều nhất một phần tử trung hòa hai phía.
-
-Chứng minh không cần biết cụ thể $\star$ là cộng, nhân hay phép toán khác; cũng không dùng tính giao hoán hoặc kết hợp. Nó sử dụng đúng hai tính chất đã có trong định nghĩa.
-
-### 7.2. Không được bỏ chữ hai phía
-
-Chỉ yêu cầu trung hòa bên trái có thể không đủ để có duy nhất. Xét tập $D$ có ít nhất hai phần tử và phép toán:
-
-$$
-x\star y=y.
-$$
-
-Với mọi $e\in D$, ta có $e\star x=x$ cho mọi $x$. Vì vậy mọi phần tử đều là trung hòa bên trái.
-
-Tính duy nhất của phần tử trung hòa hai phía không tự mở rộng sang một điều kiện yếu hơn. Trước khi áp dụng một chứng minh, phải kiểm tra đối tượng có thật sự thỏa toàn bộ định nghĩa đã dùng hay không.
-
-## 8. Dùng tính đơn ánh để chứng minh nghiệm duy nhất
-
-Cho hàm $f:A\to B$. Hàm $f$ đơn ánh khi:
-
-$$
-\forall x,y\in A\;
-(f(x)=f(y)\rightarrow x=y).
-$$
-
-Nếu $f$ đơn ánh, thì với một giá trị $b\in B$ cố định, phương trình:
-
-$$
-f(x)=b
-$$
-
-có nhiều nhất một nghiệm trong $A$.
-
-Thật vậy, nếu $f(x_1)=b$ và $f(x_2)=b$ thì $f(x_1)=f(x_2)$, nên $x_1=x_2$.
-
-### 8.1. Tồn tại cần được xác định riêng
-
-Nếu $b$ không nằm trong tập giá trị mà $f$ đạt tới, phương trình không có nghiệm. Muốn có đúng một nghiệm, cần thêm điều kiện:
-
-$$
-\exists x\in A\;f(x)=b.
-$$
-
-Nếu $f$ vừa đơn ánh vừa toàn ánh từ $A$ đến $B$, thì với mọi $b\in B$, phương trình có đúng một nghiệm.
-
-### 8.2. Không được khử một hàm tùy ý
-
-Từ:
-
-$$
-f(x_1)=f(x_2)
-$$
-
-không luôn suy ra $x_1=x_2$. Chẳng hạn, trên $\mathbb R$, hàm $f(x)=x^2$ cho:
-
-$$
-f(2)=f(-2)=4,
-$$
-
-nhưng $2\ne-2$.
-
-Một chứng minh “khử hàm” phải dựa vào tính đơn ánh hoặc một tính chất cụ thể khác bảo đảm phép khử hợp lệ trên miền đang xét.
-
-Tính đơn ánh là điều kiện đủ để mọi phương trình $f(x)=b$ có nhiều nhất một nghiệm. Một phương trình riêng vẫn có thể có nghiệm duy nhất dù $f$ không đơn ánh trên toàn miền; ví dụ $x^2=0$ trên số thực.
-
-## 9. Giá trị lớn nhất duy nhất nhưng vị trí đạt nó có thể không duy nhất
-
-Đây là phân biệt quan trọng trong thuật toán và dữ liệu.
-
-Cho mảng số thực hữu hạn không rỗng $A$. Một giá trị lớn nhất $m$ phải đáp ứng:
-
-1. $m$ là một giá trị xuất hiện trong mảng.
-2. Mọi phần tử của mảng đều không lớn hơn $m$.
-
-### 9.1. Chứng minh giá trị lớn nhất là duy nhất
-
-Giả sử $u$ và $v$ đều là giá trị lớn nhất.
-
-Vì $u$ xuất hiện trong mảng và $v$ lớn hơn hoặc bằng mọi phần tử:
-
-$$
-u\le v.
-$$
-
-Tương tự:
-
-$$
-v\le u.
-$$
-
-Tính phản đối xứng của thứ tự trên số thực cho $u=v$.
-
-Vậy giá trị lớn nhất, nếu có, là duy nhất. Với mảng hữu hạn không rỗng, có thể xác lập tồn tại bằng cách bắt đầu từ phần tử đầu tiên và lần lượt giữ giá trị lớn hơn giữa ứng viên hiện tại với phần tử tiếp theo.
-
-### 9.2. Chỉ số đạt giá trị lớn nhất có thể có nhiều
-
-Xét mảng:
+Một khung chứng minh thường dùng:
 
 ```text
-[7, 2, 7]
+Giả sử x và y đều thuộc miền D và cùng thỏa mãn P.
+Từ P(x), suy ra các hệ thức hoặc tính chất cần thiết.
+Từ P(y), suy ra các hệ thức hoặc tính chất tương ứng.
+Kết hợp các hệ thức để chứng minh x = y.
+Vậy có nhiều nhất một đối tượng thỏa mãn P.
 ```
 
-Giá trị lớn nhất là 7, nhưng cả chỉ số 0 và chỉ số 2 đều đạt giá trị đó.
+Điểm kết thúc phải là **bằng nhau** theo đúng khái niệm bằng nhau trong bài toán. Nếu chỉ chứng minh hai đối tượng có cùng một tính chất phụ, chưa chắc đã đủ để kết luận chúng bằng nhau.
 
-Nếu đặc tả yêu cầu “trả một chỉ số có giá trị lớn nhất”, có nhiều kết quả hợp lệ. Một cài đặt luôn chọn chỉ số 0 không chứng minh rằng chỉ số đạt cực đại là duy nhất; nó chỉ cho biết cài đặt đã chọn một trong các kết quả hợp lệ.
+## 5. Ví dụ 1: phương trình có nghiệm duy nhất
 
-Nếu muốn đặc tả xác định một chỉ số duy nhất, có thể thêm quy tắc:
+Xét phương trình trên tập số thực:
 
-> Trả chỉ số nhỏ nhất trong các vị trí đạt giá trị lớn nhất.
+\[
+3x+5=20.
+\]
 
-Giả sử $i,j$ đều thỏa quy tắc. Vì $i$ là nhỏ nhất trong tập chỉ số đạt cực đại, $i\le j$. Vì $j$ cũng nhỏ nhất trong cùng tập, $j\le i$. Suy ra $i=j$.
+Ta chứng minh phương trình có đúng một nghiệm.
 
-### 9.3. Điều kiện thuộc tập không thể bỏ
+**Bước 1 — Tồn tại.** Chọn `x = 5`. Thay vào phương trình:
 
-Nếu chỉ yêu cầu một số $m$ lớn hơn hoặc bằng mọi phần tử, ta mới có một chặn trên. Với mảng `[2, 5]`, cả 5, 6 và 100 đều là chặn trên.
+\[
+3\cdot 5+5=20.
+\]
 
-Điều kiện “$m$ xuất hiện trong mảng” giúp phân biệt giá trị lớn nhất với một chặn trên bất kỳ. Khi chứng minh duy nhất, phải dùng đúng định nghĩa đối tượng mà đặc tả đang yêu cầu.
+Vậy `5` là một nghiệm thực.
 
-## 10. Miền và tiêu chuẩn bằng nhau
+**Bước 2 — Duy nhất.** Giả sử `x` và `y` đều là nghiệm thực. Khi đó:
 
-Tính duy nhất luôn được xét trong một miền cụ thể.
+\[
+3x+5=20,\qquad 3y+5=20.
+\]
 
-Ví dụ:
+Trừ hai đẳng thức cho nhau:
 
-$$
-x^2=4
-$$
+\[
+3x-3y=0
+\quad\Rightarrow\quad
+3(x-y)=0.
+\]
 
-có hai nghiệm trên $\mathbb R$ là 2 và $-2$, nhưng có duy nhất một nghiệm trên $[0,+\infty)$ là 2.
+Vì `3 ≠ 0`, suy ra `x-y=0`, tức `x=y`.
 
-Tương tự:
+Hai phần trên chứng minh có nghiệm và mọi nghiệm đều bằng `5`. Do đó phương trình có duy nhất một nghiệm thực là `x=5`.
 
-$$
-2x=1
-$$
+**Nhận xét:** Trong phần duy nhất, ta không chỉ thay `x=5` rồi kết luận. Việc thay giá trị chứng minh một nghiệm tồn tại; phép so sánh hai nghiệm bất kỳ mới chứng minh không có nghiệm khác.
 
-có duy nhất nghiệm $\tfrac12$ trên $\mathbb R$, nhưng không có nghiệm trên $\mathbb Z$.
+## 6. Ví dụ 2: phần tử đơn vị của một phép toán là duy nhất
 
-Với dữ liệu, còn phải xác định khi nào hai đối tượng được coi là bằng nhau:
+Một **monoid** là một tập `M` cùng phép toán hai ngôi `⋆` thỏa tính kết hợp và có phần tử đơn vị hai phía. Phần tử `e` là đơn vị nếu với mọi `a ∈ M`:
 
-- Hai bản ghi có cùng tên hiển thị chưa chắc là cùng bản ghi.
-- Hai danh sách có cùng tập phần tử nhưng khác thứ tự chưa chắc bằng nhau theo đặc tả danh sách.
-- Hai đồ thị có cùng tính chất chưa chắc có cùng tập cạnh.
+\[
+e\star a=a\quad\text{và}\quad a\star e=a.
+\]
 
-Một bài toán trả đối tượng có thể cho phép nhiều biểu diễn của cùng một ý nghĩa. Khi đó cần nói rõ đang chứng minh duy nhất của biểu diễn, của giá trị hay của một lớp đối tượng được xem là tương đương.
+Ta chứng minh phần tử đơn vị là duy nhất.
 
-## 11. Các lỗi thường gặp
+Giả sử `e` và `e'` đều là phần tử đơn vị của cùng monoid. Vì `e` là đơn vị, áp dụng tính chất với `a=e'`:
 
-| Lỗi | Điều còn thiếu hoặc sai | Cách sửa |
+\[
+e\star e'=e'.
+\]
+
+Vì `e'` cũng là đơn vị, áp dụng tính chất với `a=e`:
+
+\[
+e\star e'=e.
+\]
+
+Hai vế trái là cùng một biểu thức, nên:
+
+\[
+e=e\star e'=e'.
+\]
+
+Vậy bất kỳ hai phần tử đơn vị nào cũng bằng nhau; monoid có nhiều nhất một phần tử đơn vị. Theo định nghĩa monoid, phần tử đơn vị tồn tại, nên phần tử đơn vị là duy nhất.
+
+Ví dụ này minh họa một kỹ thuật quan trọng: **đưa hai đối tượng đặc biệt vào cùng một biểu thức**. Từ định nghĩa của từng đối tượng, ta chứng minh biểu thức ấy bằng cả đối tượng thứ nhất lẫn đối tượng thứ hai.
+
+## 7. Ví dụ 3: phần tử lớn nhất trong một thứ tự bộ phận là duy nhất
+
+Cho tập có quan hệ thứ tự bộ phận `≤`. Phần tử `m` được gọi là **phần tử lớn nhất** nếu:
+
+\[
+\forall x\in D,\quad x\le m.
+\]
+
+Giả sử `m` và `n` đều là phần tử lớn nhất. Vì `m` lớn nhất và `n ∈ D`, ta có `n ≤ m`. Vì `n` lớn nhất và `m ∈ D`, ta có `m ≤ n`. Tính phản đối xứng của quan hệ thứ tự bộ phận cho:
+
+\[
+m\le n\land n\le m\quad\Rightarrow\quad m=n.
+\]
+
+Vậy một tập có nhiều nhất một phần tử lớn nhất. Kết luận này không khẳng định tập nào cũng có phần tử lớn nhất; sự tồn tại phải được chứng minh riêng.
+
+**Phân biệt phần tử lớn nhất và phần tử tối đại:** phần tử lớn nhất phải lớn hơn hoặc bằng mọi phần tử. Phần tử tối đại chỉ không có phần tử nào lớn hơn nó một cách nghiêm ngặt. Một tập có thể có nhiều phần tử tối đại, nên không thể áp dụng chứng minh duy nhất của phần tử lớn nhất cho mọi phần tử tối đại.
+
+## 8. Các chiến lược chứng minh tính duy nhất
+
+Không có một kỹ thuật duy nhất phù hợp cho mọi bài toán. Ta chọn chiến lược dựa trên định nghĩa của đối tượng và thông tin mà giả thiết cung cấp.
+
+### 8.1. Chứng minh trực tiếp bằng đẳng thức
+
+Đây là cách phổ biến nhất:
+
+1. Giả sử `x` và `y` cùng thỏa điều kiện.
+2. Viết các hệ thức suy ra từ điều kiện của `x` và `y`.
+3. Biến đổi để thu được `x=y`.
+
+Cách này phù hợp với phương trình, nghiệm của hệ phương trình, phần tử đơn vị và các đối tượng được xác định bằng đẳng thức.
+
+### 8.2. Chứng minh bằng phản chứng
+
+Ta giả sử tồn tại hai đối tượng khác nhau cùng thỏa `P`, tức:
+
+\[
+P(x)\land P(y)\land x\ne y.
+\]
+
+Sau đó suy ra mâu thuẫn với giả thiết, định nghĩa hoặc một định lý đã biết. Vì không thể có hai đối tượng khác nhau cùng thỏa điều kiện, tính nhiều nhất một được xác lập.
+
+Phản chứng hữu ích khi giả thiết `x ≠ y` tạo ra một cấu trúc dễ khai thác, chẳng hạn hai nghiệm khác nhau dẫn đến hai giá trị mâu thuẫn hoặc hai phần tử cực trị vi phạm tính phản đối xứng.
+
+### 8.3. Quy về tính đơn ánh
+
+Một hàm `f: A → B` là đơn ánh nếu:
+
+\[
+\forall x,y\in A,\quad f(x)=f(y)\Rightarrow x=y.
+\]
+
+Nếu điều kiện cần chứng minh có thể được biểu diễn thành `f(x)=c`, ta có thể dùng tính đơn ánh để chứng minh có nhiều nhất một nghiệm: nếu `f(x)=c` và `f(y)=c` thì `f(x)=f(y)`, do đó `x=y`.
+
+Ví dụ, hàm `f(x)=3x+5` trên `ℝ` là đơn ánh vì:
+
+\[
+3x+5=3y+5\Rightarrow 3x=3y\Rightarrow x=y.
+\]
+
+Vì vậy, phương trình `f(x)=20` có nhiều nhất một nghiệm. Kết hợp với nhân chứng `x=5`, ta có nghiệm duy nhất.
+
+### 8.4. Dùng tính phản đối xứng hoặc tính duy nhất của cấu trúc
+
+Trong tập có thứ tự bộ phận, nếu hai phần tử cùng lớn nhất thì mỗi phần tử phải nhỏ hơn hoặc bằng phần tử kia; tính phản đối xứng cho chúng bằng nhau. Trong các cấu trúc đại số, có thể dùng tính kết hợp, phần tử đơn vị hoặc nghịch đảo để đưa hai ứng viên về cùng biểu thức.
+
+Khi dùng một tính chất cấu trúc, cần nêu đúng tiên đề hoặc định lý cho phép kết luận bằng nhau. Chẳng hạn, tính phản xạ và bắc cầu không đủ để suy ra hai phần tử bằng nhau; cần tính phản đối xứng.
+
+## 9. Chứng minh duy nhất của giá trị hàm và kết quả thuật toán
+
+Một hàm toán học gán cho mỗi đầu vào đúng một đầu ra. Tính duy nhất của đầu ra được thể hiện bởi:
+
+\[
+\forall x\in A,\;\exists!y\in B:\;R(x,y),
+\]
+
+trong đó `R(x,y)` mô tả quan hệ giữa đầu vào và đầu ra. Phát biểu này gồm:
+
+- Với mỗi `x ∈ A`, có ít nhất một `y ∈ B` sao cho `R(x,y)`.
+- Với mỗi `x ∈ A`, nếu `y₁` và `y₂` đều liên hệ với `x`, thì `y₁=y₂`.
+
+Hai phần bảo đảm quan hệ xác định một hàm toàn phần từ `A` đến `B`. Nếu chỉ chứng minh nhiều nhất một đầu ra mà không chứng minh có đầu ra, quan hệ có thể là hàm từng phần hoặc không xác định tại một số đầu vào.
+
+Trong kiểm chứng thuật toán, có thể phát biểu:
+
+> Với mỗi đầu vào hợp lệ `x`, tồn tại duy nhất kết quả `y` thỏa đặc tả `Spec(x,y)`.
+
+Để chứng minh, cần chứng minh thuật toán luôn tạo ra một kết quả hợp lệ và không thể có hai kết quả khác nhau cùng thỏa đặc tả. Phần tồn tại thường gắn với tính kết thúc và tính đúng đắn của thuật toán; phần duy nhất gắn với mức độ xác định của đặc tả.
+
+Nếu đặc tả cho phép nhiều kết quả hợp lệ, thuật toán vẫn có thể đúng khi trả về một trong số đó. Khi ấy, yêu cầu là tồn tại một kết quả hợp lệ, không phải tồn tại duy nhất một kết quả.
+
+## 10. Duy nhất theo nghĩa bằng nhau và duy nhất đến tương đương
+
+Không phải bài toán nào cũng yêu cầu hai biểu diễn phải bằng nhau từng ký hiệu. Đôi khi điều cần chứng minh là hai đối tượng tương đương theo một quan hệ `~` đã xác định.
+
+Ví dụ, hai phân số `1/2` và `2/4` có cách viết khác nhau nhưng biểu diễn cùng một số hữu tỉ. Nếu đối tượng được xét là cặp số nguyên dùng để biểu diễn phân số, có thể có nhiều cặp khác nhau. Nếu đối tượng được xét là lớp tương đương của các cặp theo quan hệ đồng giá trị, chúng biểu diễn cùng một phần tử của tập số hữu tỉ.
+
+Khi đề bài yêu cầu **duy nhất đến tương đương**, điều cần chứng minh là:
+
+\[
+P(x)\land P(y)\Rightarrow x\sim y,
+\]
+
+chứ không nhất thiết `x=y` theo biểu diễn thô. Cần xác định quan hệ tương đương trước khi chứng minh và kiểm tra nó thực sự là quan hệ tương đương (phản xạ, đối xứng, bắc cầu) nếu lập luận dựa trên lớp tương đương.
+
+Một ví dụ khác là cấu trúc chỉ được xác định duy nhất đến đẳng cấu. Hai đồ thị có thể có tên đỉnh hoặc cách biểu diễn khác nhau nhưng đẳng cấu. Khi nói “đồ thị được xác định duy nhất đến đẳng cấu”, ta chứng minh mọi hai cấu trúc thỏa điều kiện đều đẳng cấu, không nhất thiết bằng nhau như các tập có nhãn.
+
+Vì vậy, trước khi bắt đầu chứng minh, cần hỏi “duy nhất theo quan hệ nào?”: bằng nhau, cùng giá trị, cùng lớp tương đương hay đẳng cấu.
+
+## 11. Phạm vi của tính duy nhất và vai trò của giả thiết
+
+Tính duy nhất luôn phụ thuộc vào miền và các điều kiện của bài toán. Một đối tượng có thể duy nhất trong một miền nhưng không duy nhất trong miền lớn hơn.
+
+Ví dụ, phương trình `x²=1` có hai nghiệm trong `ℝ`, là `1` và `-1`. Nếu thêm điều kiện `x>0`, phương trình chỉ còn nghiệm `1`. Kết luận duy nhất chỉ đúng khi miền và điều kiện đã được nêu rõ.
+
+Khi phát biểu một kết quả duy nhất, hãy ghi rõ:
+
+- Miền của các đối tượng đang xét.
+- Các giả thiết mà đối tượng phải thỏa mãn.
+- Khái niệm bằng nhau hoặc tương đương được dùng.
+- Kết luận là tồn tại duy nhất, nhiều nhất một hay duy nhất đến một quan hệ tương đương.
+
+Không được loại một ứng viên bằng cách dùng giả thiết mạnh hơn những gì đề bài cung cấp. Cũng không được mở rộng kết luận ra ngoài miền đã chứng minh.
+
+## 12. Những lỗi thường gặp
+
+| Lỗi | Vì sao chưa đủ hoặc sai? | Cách khắc phục |
 |---|---|---|
-| Tìm được một nghiệm rồi kết luận duy nhất | Chưa loại trừ nghiệm khác | Lấy nghiệm bất kỳ và chứng minh nó bằng nghiệm đã tìm |
-| Chỉ chứng minh nhiều nhất một rồi khẳng định có đúng một | Có thể không có đối tượng nào | Bổ sung phần tồn tại |
-| Chỉ kiểm tra vài ứng viên khác không thỏa | Chưa xét mọi ứng viên trong miền | Dùng đối tượng tùy ý và lập luận tổng quát |
-| Giả sử hai ứng viên khác nhau rồi không tạo được mâu thuẫn | Chưa hoàn tất phản chứng | Chỉ ra rõ mâu thuẫn với điều kiện nào |
-| Khử biểu thức mà không kiểm tra điều kiện | Có thể dùng phép biến đổi sai | Kiểm tra khác 0, tính đơn ánh hoặc miền xác định |
-| Với một cặp, chỉ chứng minh một thành phần bằng nhau | Hai cặp vẫn có thể khác thành phần còn lại | Chứng minh bằng nhau ở mọi thành phần |
-| Dùng tính chất không có trong định nghĩa | Chứng minh một mệnh đề có giả thiết mạnh hơn | Nêu giả thiết bổ sung hoặc bỏ bước không được phép |
-| Nhầm kết quả cài đặt cố định với nghiệm duy nhất của đặc tả | Cài đặt có thể chọn một trong nhiều nghiệm | Phân biệt quy tắc lựa chọn với tính duy nhất toán học |
+| Chỉ tìm được một đối tượng thỏa điều kiện | Chứng minh tồn tại, chưa loại trừ đối tượng khác | So sánh hai đối tượng tùy ý cùng thỏa điều kiện |
+| Chỉ chứng minh hai ứng viên phải bằng nhau | Chứng minh nhiều nhất một; có thể không có ứng viên nào | Bổ sung phần tồn tại |
+| Chọn một ứng viên đặc biệt khi chứng minh duy nhất | Không đại diện cho mọi đối tượng thỏa điều kiện | Lấy hai ứng viên tùy ý và chỉ dùng giả thiết chung |
+| Chứng minh hai đối tượng có cùng một tính chất phụ rồi kết luận bằng nhau | Tính chất phụ có thể không xác định duy nhất đối tượng | Dùng định nghĩa hoặc tính chất đủ để suy ra đẳng thức |
+| Quên miền xét | Tính duy nhất có thể thay đổi theo miền | Ghi miền và điều kiện ngay trong phát biểu |
+| Nhầm duy nhất với duy nhất đến tương đương | Đòi hỏi kết luận mạnh hơn hoặc yếu hơn đề bài | Xác định quan hệ so sánh trước khi chứng minh |
+| Dùng tính phản xạ thay cho phản đối xứng | `x≤y` và `y≤x` chưa đủ nếu quan hệ không phản đối xứng | Nêu rõ tính phản đối xứng của quan hệ thứ tự |
 
-Một dấu hiệu hữu ích là hỏi: “Nếu có một đối tượng khác cũng đáp ứng mọi điều kiện, lập luận nào buộc nó phải trùng với đối tượng tôi đã chọn?” Nếu chưa trả lời được, phần duy nhất có thể còn thiếu.
+## 13. Quy trình viết chứng minh tính duy nhất
 
-## 12. Bài tập tự kiểm tra
+Khi gặp yêu cầu “chứng minh đối tượng thỏa điều kiện là duy nhất”, có thể dùng quy trình sau:
 
-### Bài 1: Một nghiệm thực duy nhất
+1. **Xác định vị từ:** viết điều kiện của đối tượng thành `P(x)` và ghi miền `D`.
+2. **Tách mục tiêu:** xác định đề bài cần tồn tại duy nhất hay chỉ cần nhiều nhất một.
+3. **Chứng minh tồn tại nếu cần:** đưa ra nhân chứng `a ∈ D` và kiểm tra `P(a)`.
+4. **Lấy hai ứng viên tùy ý:** giả sử `x,y ∈ D` và `P(x), P(y)` cùng đúng.
+5. **So sánh hai ứng viên:** khai thác định nghĩa, phương trình, tính đơn ánh hoặc tính chất cấu trúc để suy ra `x=y` (hoặc `x~y` nếu đề bài yêu cầu duy nhất đến tương đương).
+6. **Kết luận đúng phạm vi:** nêu rõ đã chứng minh tồn tại, nhiều nhất một hay tồn tại duy nhất trong miền nào.
 
-Chứng minh phương trình $5x-3=12$ có duy nhất một nghiệm thực.
+Trước khi hoàn tất, tự kiểm tra:
 
-**Gợi ý đáp án:** $x=3$ là nghiệm. Nếu $a$ là một nghiệm bất kỳ, $5a-3=12$ suy ra $5a=15$, nên $a=3$. Vậy nghiệm tồn tại và duy nhất.
+- Đã chứng minh có đối tượng hay mới chỉ chứng minh không thể có hai đối tượng khác nhau?
+- Hai ứng viên được chọn có thật sự tùy ý không?
+- Mọi bước biến đổi có sử dụng đúng giả thiết và định nghĩa không?
+- Kết luận bằng nhau có đúng với loại đối tượng đang xét không?
+- Nếu chỉ duy nhất đến tương đương, quan hệ tương đương đã được xác định rõ chưa?
 
-### Bài 2: Nhiều nhất một nhưng không tồn tại
+## 14. Ghi nhớ
 
-Trên miền số nguyên, phương trình $4x=3$ có đúng một nghiệm không? Phần “nhiều nhất một” có đúng không?
-
-**Gợi ý đáp án:** không có nghiệm vì $4x$ chia hết cho 4 còn 3 không chia hết cho 4. Nhưng nếu $a,b$ cùng là nghiệm, $4a=4b$ suy ra $a=b$. Vậy nhiều nhất một đúng, tồn tại duy nhất sai.
-
-### Bài 3: Số dư cần được chuẩn hóa
-
-Chỉ với điều kiện $a=bq+r$, hãy tạo hai cặp $(q,r)$ khác nhau cho $a=23$, $b=7$.
-
-**Gợi ý đáp án:** $(q,r)=(3,2)$ và $(2,9)$. Khi thêm $0\le r<7$, cặp thứ hai bị loại.
-
-### Bài 4: Vị trí nhỏ nhất
-
-Cho một mảng hữu hạn và giả sử giá trị $t$ xuất hiện trong mảng. Chứng minh chỉ số nhỏ nhất có giá trị bằng $t$ là duy nhất.
-
-**Gợi ý đáp án:** nếu $i,j$ đều là chỉ số nhỏ nhất trong cùng tập vị trí có giá trị $t$, thì $i\le j$ và $j\le i$, nên $i=j$. Phần tồn tại đến từ việc tập chỉ số đó hữu hạn và không rỗng.
-
-### Bài 5: Điều kiện khử hàm
-
-Một người viết: “Vì $f(a)=f(b)$ nên $a=b$; do đó phương trình có nghiệm duy nhất.” Cần hỏi thêm những gì?
-
-**Gợi ý đáp án:** cần biết vì sao được suy ra $a=b$, chẳng hạn $f$ có đơn ánh trên miền đang xét hay không. Còn phải kiểm tra đã có nghiệm chưa, vì phép khử chỉ giúp chứng minh nhiều nhất một.
-
-## 13. Quy trình chứng minh tính duy nhất
-
-Có thể tổ chức bài giải theo thứ tự:
-
-1. Xác định miền và toàn bộ tính chất đối tượng phải thỏa.
-2. Phân biệt đề bài yêu cầu nhiều nhất một hay tồn tại duy nhất.
-3. Nếu cần tồn tại, đưa ra nhân chứng hoặc viện dẫn một kết quả đã xác lập.
-4. Chọn hai ứng viên tùy ý, hoặc so sánh một ứng viên tùy ý với nhân chứng đã có.
-5. Dùng đúng các điều kiện để suy ra hai đối tượng bằng nhau.
-6. Nếu đối tượng có nhiều thành phần, kiểm tra mọi thành phần.
-7. Kết luận riêng phần duy nhất và ghép với phần tồn tại khi cần.
-
-Chứng minh tính duy nhất xác lập rằng đặc tả không cho phép hai đáp án phân biệt. Khi đi cùng chứng minh tồn tại, nó bảo đảm đối tượng được mô tả có mặt và được xác định một cách duy nhất trong miền đã chọn.
+- “Tồn tại duy nhất” gồm hai phần: có ít nhất một đối tượng và có nhiều nhất một đối tượng thỏa điều kiện.
+- Để chứng minh nhiều nhất một, lấy hai đối tượng tùy ý cùng thỏa điều kiện và suy ra chúng bằng nhau.
+- Chứng minh trực tiếp, phản chứng, tính đơn ánh và các tính chất cấu trúc là những chiến lược thường dùng.
+- Tính duy nhất phụ thuộc vào miền, giả thiết và khái niệm bằng nhau được chọn.
+- “Duy nhất đến tương đương” chỉ yêu cầu hai ứng viên tương đương theo quan hệ đã nêu, không nhất thiết bằng nhau trong cách biểu diễn.
+- Trong đặc tả phần mềm, cần chứng minh cả việc kết quả tồn tại và việc không có hai kết quả khác nhau cùng thỏa đặc tả nếu yêu cầu là kết quả duy nhất.

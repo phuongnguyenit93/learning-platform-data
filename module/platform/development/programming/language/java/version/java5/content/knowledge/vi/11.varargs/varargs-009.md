@@ -1,362 +1,429 @@
 # Varargs generic, kiểu không reifiable và cảnh báo an toàn kiểu
 
-## 1. Vấn đề: cú pháp gọn vẫn phải đi qua một mảng
+## 1. Bài toán: vì sao `List<String>...` cần thận trọng?
 
-Varargs giúp gọi phương thức bằng một dãy đối số, nhưng tham số mà thân phương thức nhận vẫn là mảng. Khi kết hợp với generic, hai cơ chế gặp nhau:
+Java 5 giới thiệu đồng thời **generics** và **varargs** (đối số có số lượng thay đổi). Hai tính năng vẫn được dùng rộng rãi trong Java hiện đại: generics giúp kiểm tra kiểu ở thời điểm biên dịch, còn varargs giúp API nhận một số lượng đối số linh hoạt.
 
-- Mảng giữ thông tin về kiểu thành phần tại lúc chạy và kiểm tra kiểu khi ghi phần tử.
-- Generic kiểm tra nhiều ràng buộc tại lúc biên dịch; thông tin đối số kiểu thường bị xóa khỏi biểu diễn kiểu tại lúc chạy.
+Tuy nhiên, kết hợp chúng có một điểm dễ bị bỏ qua:
 
-Vì vậy, `String...` và `List<String>...` không có cùng mức thông tin kiểm tra kiểu trong mảng. Mảng biết nó chứa `String` hay chứa `List`; một đối tượng mảng không phân biệt được “mỗi phần tử phải là `List<String>`” với “mỗi phần tử là `List<Long>`”.
+```java
+static void printGroups(List<String>... groups) {
+    for (List<String> group : groups) {
+        System.out.println(group);
+    }
+}
+```
 
-Bài này đi theo chuỗi: **kiểu còn nhận diện được khi chạy → mảng varargs được tạo thế nào → nguy cơ làm sai giả định về kiểu → đọc cảnh báo → chứng minh một phương thức an toàn**. Mã sử dụng Java 17+; các quy tắc được trình bày vẫn áp dụng hiện nay.
+Phương thức trên **được phép khai báo**, nhưng trình biên dịch thường đưa ra cảnh báo về kiểu phần tử varargs không *reifiable*. Lý do không nằm ở câu lệnh `println`, mà ở việc **varargs được biểu diễn bằng mảng** trong khi thông tin tham số kiểu generic không được giữ đầy đủ ở thời gian chạy. Một cách thao tác mảng sai có thể gây **heap pollution** và dẫn đến `ClassCastException` tại vị trí tưởng như an toàn.
 
-## 2. Kiểu reifiable và không reifiable
+Bài học tập trung vào quy tắc vẫn có giá trị trong Java hiện đại: hiểu cơ chế chuyển đổi varargs thành mảng, xác định kiểu không reifiable, đọc cảnh báo và chỉ sử dụng `@SafeVarargs` khi thân phương thức thật sự an toàn.
 
-**Kiểu reifiable** là kiểu có đủ thông tin để được biểu diễn tại lúc chạy theo quy tắc của ngôn ngữ. Có thể hiểu thực dụng rằng JVM không cần khôi phục một đối số kiểu đã bị xóa để nhận diện kiểu đó.
+Sau bài học, bạn có thể:
 
-**Kiểu không reifiable** thiếu một phần thông tin kiểu ấy tại lúc chạy. Ví dụ, JVM có thể nhận diện một đối tượng là `List`, nhưng không thể dùng một kiểm tra kiểu trực tiếp để xác minh toàn bộ đối tượng ấy là `List<String>`.
+- Giải thích sự khác biệt giữa `String...`, `T...`, `List<String>...` và `List<?>...`.
+- Nhận biết cảnh báo tại **khai báo phương thức** và **vị trí gọi phương thức**.
+- Chỉ ra đường đi từ alias kiểu `Object[]` đến heap pollution.
+- Đánh giá điều kiện sử dụng `@SafeVarargs` và viết phương thức varargs generic an toàn.
+- Chọn phương án thay thế bằng `Collection` hoặc `List` khi không cần cú pháp varargs.
 
-Một số trường hợp thường gặp:
+## 2. Varargs là mảng ở bên trong
 
-| Kiểu | Reifiable? | Ý nghĩa trong bài |
-|---|---|---|
-| `String` | Có | Mảng `String[]` kiểm tra phần tử ghi vào theo kiểu `String` |
-| `Object` | Có | `Object...` không tạo cảnh báo generic-varargs chỉ vì kiểu phần tử |
-| `int` | Có | `int...` dùng mảng `int[]` |
-| `List<?>` | Có | Không khẳng định đối số kiểu cụ thể của từng danh sách |
-| `List<String>` | Không | Đối số kiểu `String` không tồn tại trong kiểu thành phần mảng lúc chạy |
-| `List<? extends Number>` | Không | Wildcard có cận này không tương đương wildcard không giới hạn `?` |
-| `T` trong phương thức generic | Không | Không có một kiểu thành phần cụ thể cho mọi lần gọi |
-| `String[]` | Có | Kiểu mảng có thành phần reifiable |
+Một khai báo dạng `T...` cho phép người gọi cung cấp không đối số, một đối số hoặc nhiều đối số cùng kiểu. Trong thân phương thức, tham số có kiểu **mảng `T[]`**.
+
+```java
+public final class Numbers {
+    static int sum(int... values) {
+        int total = 0;
+        for (int value : values) {
+            total = Math.addExact(total, value);
+        }
+        return total;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(sum());         // 0
+        System.out.println(sum(10));       // 10
+        System.out.println(sum(10, 20));   // 30
+
+        int[] existing = {3, 4};
+        System.out.println(sum(existing)); // 7
+    }
+}
+```
+
+Tại thời gian chạy, tham số `values` là `int[]`. Khi gọi `sum(10, 20)`, trình biên dịch sử dụng một mảng để chuyển các đối số; khi gọi `sum(existing)`, có thể truyền trực tiếp mảng sẵn có. Điều này quan trọng nếu thân phương thức thay đổi nội dung mảng: người gọi truyền mảng của họ có thể quan sát tác dụng phụ.
+
+Quy tắc cú pháp:
+
+- Mỗi khai báo phương thức hoặc constructor chỉ có tối đa **một** tham số varargs, và tham số đó phải **đứng cuối**.
+- Có thể truyền trực tiếp một mảng thích hợp như đối số cuối.
+- `T... values` trong thân phương thức được xử lý như `T[] values`.
+- `null` có thể mang nghĩa **mảng null** thay vì một phần tử null; khi cần phân biệt phải ép kiểu tường minh.
+
+```java
+static void show(String... names) {
+    System.out.println(names == null ? "null array" : names.length);
+}
+
+show((String[]) null); // in "null array"
+show((String) null);   // in 1: mảng gồm một phần tử null
+show();                // in 0
+```
+
+Varargs đơn thuần không mang thêm bảo đảm an toàn khi giá trị đầu vào `null`; API cần quy định rõ có cho phép `null` hay không.
+
+## 3. Kiểu reifiable và non-reifiable
+
+**Reifiable type** là kiểu mà thông tin kiểu cần thiết vẫn có thể kiểm tra tại thời gian chạy. Ngược lại, **non-reifiable type** là kiểu không thể kiểm tra đầy đủ thông tin kiểu ở thời gian chạy, thường do **type erasure** (xóa kiểu generic khi biên dịch).
+
+Xét:
+
+```java
+List<String> words = new ArrayList<>();
+List<Integer> numbers = new ArrayList<>();
+```
+
+Trong bytecode và ở thời gian chạy, hai đối tượng danh sách đều thuộc họ `List`; JVM không giữ cách phân biệt đầy đủ `List<String>` với `List<Integer>`. Hệ thống generic kiểm tra phần lớn tính đúng đắn này **ở thời điểm biên dịch**.
+
+| Ví dụ kiểu | Reifiable? | Lý do |
+| --- | --- | --- |
+| `int`, `long`, `boolean` | Có | Kiểu nguyên thủy được biết tại runtime |
+| `String`, `Integer` | Có | Lớp không có tham số kiểu |
+| `String[]` | Có | Thành phần `String` reifiable |
+| `List` (raw type) | Có | Runtime nhận biết lớp/giao diện gốc, dù raw type có rủi ro riêng |
+| `List<?>` | Có | Mọi tham số kiểu đều là unbounded wildcard |
 | `List<?>[]` | Có | Thành phần `List<?>` reifiable |
-| `List<String>[]` | Không | Thành phần `List<String>` không reifiable |
+| `List<String>` | Không | Đối số kiểu `String` bị xóa |
+| `List<Integer>[]` | Không | Thành phần `List<Integer>` không reifiable |
+| `T` trong phương thức generic | Thường không | Tham số kiểu bị erasure và không biết kiểu cụ thể tại runtime |
 
-Phân loại chính thức nằm trong [JLS §4.7](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.7). Không đồng nhất “có generic” với “luôn không reifiable”: `List<?>` là phản ví dụ cần nhớ.
-
-### Liên hệ với việc tạo mảng
-
-Đoạn minh họa sau có chủ đích chứa dòng không biên dịch:
+Vì vậy:
 
 ```java
-// Giả sử đã import java.util.List.
-List<?>[] allowed = new List<?>[2]; // Hợp lệ.
-// List<String>[] rejected = new List<String>[2]; // Lỗi generic array creation.
+String[] names = new String[2];   // hợp lệ
+List<?>[] groups = new List<?>[2]; // hợp lệ
+
+// List<String>[] invalid = new List<String>[2];
+// Lỗi biên dịch: generic array creation
 ```
 
-Có thể khai báo biến hoặc tham số có kiểu `List<String>[]`, nhưng không được trực tiếp tạo mảng bằng `new List<String>[2]`. Với `T` là biến kiểu của phương thức, `new T[2]` cũng không hợp lệ.
+Mảng Java kiểm tra kiểu phần tử tại runtime (*array store check*), còn `List<String>` không thể được kiểm tra đầy đủ như vậy. Java hạn chế việc tự tạo mảng của kiểu generic không reifiable để tránh tạo ra cảm giác an toàn kiểu giả.
 
-Chuyển sang `List<?>[]` không giúp lấy lại ràng buộc “mọi danh sách chỉ chứa chuỗi”: khi đọc phần tử của `List<?>`, mã chỉ biết kết quả là `Object`, trừ khi có thông tin bổ sung được kiểm tra hợp lệ.
+Một điểm dễ nhầm: `List<?>` không có nghĩa là mảng có thể tự do thêm mọi kiểu phần tử vào mỗi danh sách. Khi chỉ biết `List<?>`, bạn có thể đọc phần tử dưới kiểu `Object`, nhưng không thể thêm đối tượng tùy ý (ngoại trừ `null`) mà không có thêm thông tin kiểu.
 
-## 3. Vì sao generic-varargs hợp lệ nhưng có cảnh báo?
+## 4. Tại sao generic varargs lại được khai báo dù không thể tạo mảng tương ứng?
 
-Hai khai báo sau là các mảnh mã để đặt trong một lớp:
+Java cho phép tham số varargs có thành phần generic, ví dụ `List<String>...` hoặc `T...`, nhằm hỗ trợ API linh hoạt. Tuy nhiên, phần varargs phải được chuyển thành mảng khi gọi theo dạng nhiều đối số.
 
 ```java
-static <T> void process(T... values) {
-    // values có kiểu khai báo T[].
+static void inspect(List<String>... groups) {
+    System.out.println(groups.length);
 }
 
-static void processGroups(java.util.List<String>... groups) {
-    // groups có kiểu khai báo List<String>[].
-}
+inspect(List.of("a"), List.of("b"));
 ```
 
-Ngôn ngữ cho phép các khai báo này. Khi một lời gọi varargs cần tạo mảng với kiểu thành phần không reifiable, trình biên dịch không thể tạo đối tượng mảng có đủ thông tin đối số kiểu như kiểu khai báo đòi hỏi.
+Ở lời gọi trên, trình biên dịch cần chuẩn bị một mảng mang các tham chiếu đến `List<String>`. Vì `List<String>` không reifiable, không thể dựa vào kiểm tra kiểu mảng để xác nhận phần tử thật sự chứa danh sách chuỗi. Trình biên dịch phát cảnh báo **unchecked** thay vì coi thao tác là an toàn tuyệt đối.
 
-Ví dụ quan sát được trong các chương trình ở dưới:
+Khác biệt quan trọng:
 
-- `processGroups(List.of("A"), List.of("B"))` cần mảng varargs có thành phần lúc chạy là `List`, không phải một kiểu riêng biệt `List<String>`.
-- Một lời gọi trực tiếp `asArray("A", "B")` có thể tạo `String[]`, vì kiểu cụ thể được xác định ngay ở lời gọi.
-- Trong thân một phương thức generic `forward(T value)`, lời gọi `asArray(value)` không biết `T` là `String`. Với `T` không có cận tường minh như ví dụ, mảng được tạo có thành phần `Object`.
+| Khai báo | Tình trạng |
+| --- | --- |
+| `void print(String... values)` | Thành phần `String` reifiable; không có cảnh báo riêng do generic varargs |
+| `<T> void print(T... values)` | `T` không reifiable; có thể xuất hiện cảnh báo tại khai báo hoặc lời gọi |
+| `void print(List<String>... values)` | `List<String>` không reifiable; có thể xuất hiện cảnh báo |
+| `void print(List<?>... values)` | `List<?>` reifiable; không có cảnh báo non-reifiable varargs chỉ vì kiểu này |
 
-Do đó, không được kết luận rằng mọi `T...` đều nhận một đối tượng `Object[]`. Kiểu thực tế phụ thuộc vào lời gọi, kiểu đã suy luận và việc mảng có được truyền trực tiếp hay không. Với biến kiểu có cận, kiểu xóa còn có thể là cận tương ứng, chẳng hạn `Number`.
+**Cảnh báo không có nghĩa phương thức chắc chắn sai.** Nó chỉ ra rằng trình biên dịch không thể kiểm tra đầy đủ tính an toàn của mảng varargs generic. Có những phương thức chỉ đọc mảng và dùng đúng kiểu, nhưng cũng có những phương thức tạo ra lỗi tại thời gian chạy.
 
-Cảnh báo là tín hiệu rằng trình biên dịch không thể xác minh trọn vẹn ràng buộc kiểu qua cơ chế mảng này. Nó không có nghĩa mọi lời gọi chắc chắn hỏng, cũng không chứng minh rằng một thân phương thức cụ thể đã an toàn.
+### Cảnh báo phát sinh ở hai nơi
 
-## 4. Nhiễm bẩn vùng nhớ heap là gì?
+Với phương thức có tham số varargs không reifiable, có thể gặp:
 
-**Nhiễm bẩn vùng nhớ heap (heap pollution)** xảy ra khi một biến có kiểu tham số hóa tham chiếu tới đối tượng không đáp ứng kiểu tham số hóa mà mã đang giả định.
+1. **Ở khai báo**: ví dụ thông điệp về `Possible heap pollution from parameterized vararg type ...`.
+2. **Ở lời gọi** theo dạng nhiều đối số: ví dụ thông điệp về `unchecked generic array creation for varargs parameter ...`.
 
-Trong generic-varargs, tình huống dễ quan sát là:
+Vị trí, câu chữ và mức hiển thị có thể khác nhau giữa phiên bản trình biên dịch và tùy chọn cảnh báo. Khi kiểm tra một dự án, có thể bật `javac -Xlint:unchecked -Xlint:varargs` để nhận thêm thông tin. Tên các tùy chọn này vẫn được hỗ trợ trong Java hiện đại.
 
-1. Phương thức nhận một mảng được nhìn như `List<String>[]`.
-2. Cùng mảng ấy bị truy cập qua tham chiếu rộng hơn là `Object[]`.
-3. Mã ghi một `List<Long>` vào một vị trí.
-4. Kiểm tra ghi mảng chỉ thấy “đây là một `List`”, nên không chặn được sự khác biệt `String`/`Long`.
-5. Khi đọc theo giả định `List<String>`, phép ép kiểu do trình biên dịch chèn vào có thể thất bại bằng `ClassCastException`.
+## 5. Heap pollution: khi một tham chiếu generic không còn đúng kiểu dữ liệu thực
 
-Nơi gây sai kiểu và nơi phát hiện sai kiểu có thể nằm ở hai câu lệnh khác nhau. Vì thế, thấy ngoại lệ khi đọc một chuỗi chưa có nghĩa câu lệnh đọc là nguyên nhân ban đầu.
+**Heap pollution** xảy ra khi một biến có kiểu generic tham số hóa tham chiếu tới giá trị không đúng với kiểu tham số hóa mà mã nguồn đang giả định. Trong trường hợp generic varargs, một **mảng alias** có thể đưa đối tượng không phù hợp vào vị trí vốn được hiểu là `List<String>`.
 
-### So sánh với kiểm tra của mảng String[]
-
-Nếu mảng thực tế là `String[]`, việc ghi một `Long` qua tham chiếu `Object[]` bị chặn ngay bằng `ArrayStoreException`. Với mảng thành phần `List`, cả `List<String>` và `List<Long>` đều vượt qua kiểm tra thành phần mảng. Kiểm tra mảng vẫn hoạt động, nhưng nó không có thông tin đối số generic để kiểm tra sâu hơn.
-
-## 5. Thí nghiệm có chủ đích không an toàn
-
-Chương trình sau dùng để quan sát cảnh báo và ngoại lệ. Không lấy các phương thức `readSecondGroup`, `asArray` và `forward` làm mẫu API an toàn.
-
-Lưu tệp `GenericVarargsRiskDemo.java`:
+Ví dụ sau cố ý không an toàn để giải thích cơ chế:
 
 ```java
 import java.util.List;
 
-public class GenericVarargsRiskDemo {
-    static String readSecondGroup(List<String>... groups) {
-        System.out.println("component=" + groups.getClass().getComponentType().getName());
-        Object[] exposed = groups;
-        exposed[1] = List.of(99L);
-        return groups[1].get(0);
-    }
+public final class UnsafeVarargsDemo {
+    static void corrupt(List<String>... groups) {
+        Object[] aliases = groups; // Hợp lệ: mảng tham chiếu là Object[]
 
-    static <T> T[] asArray(T... values) {
-        return values;
-    }
+        // Hợp lệ tại runtime vì đối tượng thực là một List.
+        // Nhưng đó là List<Integer>, không phải List<String>.
+        aliases[0] = List.of(42);
 
-    static <T> T[] forward(T value) {
-        return asArray(value);
+        // Trình biên dịch tin groups[0] chứa String.
+        String text = groups[0].get(0); // ClassCastException tại runtime
+        System.out.println(text);
     }
 
     public static void main(String[] args) {
-        try {
-            String text = readSecondGroup(List.of("A"), List.of("B"));
-            System.out.println(text);
-        } catch (ClassCastException ex) {
-            System.out.println("generic list read: ClassCastException");
-        }
-        try {
-            Object[] actualStrings = new String[] {"A"};
-            actualStrings[0] = 99L;
-        } catch (ArrayStoreException ex) {
-            System.out.println("String array write: ArrayStoreException");
-        }
-        String[] direct = asArray("A", "B");
-        System.out.println("direct component="
-                + direct.getClass().getComponentType().getName());
-        try {
-            String[] indirect = forward("A");
-            System.out.println(indirect.length);
-        } catch (ClassCastException ex) {
-            System.out.println("forwarded array: ClassCastException");
-        }
+        corrupt(List.of("hello"), List.of("world"));
     }
 }
 ```
 
-Biên dịch và chạy:
+Phân tích từng bước:
 
-```shell
-javac --release 17 -Xlint:unchecked,varargs GenericVarargsRiskDemo.java
-java GenericVarargsRiskDemo
-```
+1. Kiểu nguồn `groups` là `List<String>[]`, nhưng dạng mảng ở runtime chỉ kiểm tra được loại `List[]`.
+2. Mảng tham chiếu có thể gán cho `Object[]` do tính **covariance** của mảng Java.
+3. `aliases[0] = List.of(42)` vượt qua kiểm tra kiểu mảng, vì `List<Integer>` vẫn là một `List` tại runtime.
+4. `groups[0].get(0)` mang kiểu khai báo `String`. Khi JVM ép giá trị thực `Integer` về `String`, `ClassCastException` xuất hiện.
 
-Ở bước biên dịch, `javac` cảnh báo tại:
+Điểm nguy hiểm là lỗi có thể xảy ra **sau thao tác sai và tại một dòng đọc dữ liệu**, chứ không nhất thiết ở vị trí làm hỏng mảng. Vì thế không nên bỏ qua cảnh báo chỉ vì tất cả các lời gọi hiện tại đều truyền danh sách cùng kiểu.
 
-- Khai báo `List<String>... groups`: nguy cơ heap pollution từ kiểu phần tử tham số hóa.
-- Khai báo `T... values`: nguy cơ tương tự với biến kiểu.
-- Lời gọi `asArray(value)` trong `forward`: tạo mảng generic cho varargs mà không thể kiểm tra đầy đủ.
-- Lời gọi `readSecondGroup(...)`: tạo mảng varargs cho kiểu `List<String>[]`.
+Lưu ý: nội dung trên dùng `List.of` từ Java 9 cho dễ đọc; cơ chế heap pollution và vấn đề varargs generic đã tồn tại từ Java 5.
 
-Cách trình bày và số dòng của chẩn đoán có thể khác giữa phiên bản trình biên dịch. Với mã trên, `javac` JDK 21 phát ra bốn cảnh báo `[unchecked]`. Chương trình vẫn biên dịch được vì lệnh này không dùng `-Werror`.
+## 6. `@SafeVarargs`: lời cam kết của người viết API
 
-Stdout khi chạy:
+Java cung cấp annotation `@SafeVarargs` (từ Java 7) để lập trình viên **khẳng định đã kiểm tra tính an toàn** của thân phương thức/constructor với tham số varargs không reifiable.
 
-```text
-component=java.util.List
-generic list read: ClassCastException
-String array write: ArrayStoreException
-direct component=java.lang.String
-forwarded array: ClassCastException
-```
+`@SafeVarargs` giúp trình biên dịch bỏ cảnh báo unchecked liên quan đến kiểu varargs không reifiable **ở khai báo** và **ở các lời gọi** phương thức đó. Annotation **không tự tạo cơ chế kiểm tra runtime** và không sửa một phần triển khai vốn gây heap pollution.
 
-### Thí nghiệm 1: List[] không kiểm tra đối số kiểu
-
-`component=java.util.List` cho thấy mảng nhận được trong `readSecondGroup` có thành phần thực tế là `List`. Lệnh ghi `List.of(99L)` qua `exposed[1]` hợp lệ đối với kiểm tra ghi của đối tượng mảng này. Lệnh đọc `groups[1].get(0)` lại được sử dụng như một chuỗi; giá trị thực tế là `Long`, nên phát sinh `ClassCastException`.
-
-Trong thí nghiệm riêng với `String[]`, việc ghi `99L` bị chặn ngay và in ra `ArrayStoreException`. Hai loại ngoại lệ phản ánh hai vị trí kiểm tra khác nhau.
-
-### Thí nghiệm 2: trả mảng T[] làm lộ một giả định sai
-
-Lời gọi trực tiếp:
-
-```java
-String[] direct = asArray("A", "B");
-```
-
-tạo mảng `String[]`, như stdout đã cho thấy. Nhưng đường đi gián tiếp là:
-
-```text
-main yêu cầu String[]
-    → forward("A")
-        → trong forward, tham số chỉ có kiểu T
-            → asArray(value) tạo Object[] trong ví dụ này
-                → trả về rồi bị dùng như String[]
-                    → ClassCastException
-```
-
-Không có thao tác ghi phần tử sai kiểu nào trong `asArray`; rủi ro ở đây là **trả nguyên mảng varargs ra ngoài**, khiến nơi gọi kỳ vọng một kiểu mảng cụ thể mà đối tượng thực tế không có.
-
-Bài học là “không sửa mảng” chưa đủ để kết luận an toàn. Phải xét cả việc mảng bị trả về, được lưu vào một trường hay được chuyển cho đoạn mã khác. Sao chép bằng `clone()` cũng giữ kiểu mảng thực tế; nó không tự biến `Object[]` thành `String[]`.
-
-## 6. @SafeVarargs là lời cam kết của người viết
-
-`@SafeVarargs` cho biết tác giả đã kiểm tra rằng thân phương thức hoặc constructor không thực hiện thao tác có thể làm mất an toàn kiểu trên tham số varargs.
-
-Theo [tài liệu API SafeVarargs](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/SafeVarargs.html), annotation này bỏ các cảnh báo unchecked liên quan tới kiểu phần tử varargs không reifiable và việc tạo mảng tham số hóa ở nơi gọi. Nó không thêm kiểm tra kiểu tại lúc chạy và không biến mảng thành cấu trúc lưu giữ đối số generic.
-
-Trên Java 17+, có thể đặt annotation trên:
-
-| Nơi khai báo | Điều kiện |
-|---|---|
-| Phương thức `static` | Phải là phương thức varargs |
-| Phương thức `final` | Phải là phương thức varargs |
-| Phương thức `private` | Phải là phương thức varargs |
-| Constructor | Phải là constructor varargs |
-
-Phương thức thực thể có thể bị override, không phải `final` hay `private`, không được dùng annotation này. Phương thức không có varargs cũng không được dùng nó.
-
-Các mảnh khai báo dưới đây chỉ minh họa điều kiện đặt annotation:
-
-```java
-@SafeVarargs
-static <T> void staticMethod(T... items) { }
-
-@SafeVarargs
-final <T> void finalMethod(T... items) { }
-
-@SafeVarargs
-private <T> void privateMethod(T... items) { }
-
-// Không hợp lệ: phương thức thực thể này có thể bị override.
-// @SafeVarargs
-// public <T> void overridableMethod(T... items) { }
-```
-
-Đối với `String...`, `Object...` hoặc `int...`, kiểu phần tử đã reifiable; annotation không cần thiết để xử lý vấn đề generic-varargs và `javac -Xlint:varargs` có thể báo nó dư thừa.
-
-### Chứng minh an toàn trước khi gắn annotation
-
-Với một phương thức generic-varargs, hãy lần theo mảng đầu vào:
-
-- Có ghi phần tử thông qua một tham chiếu rộng hơn hoặc một phép ép kiểu không kiểm tra không?
-- Có trả chính mảng ấy hoặc lưu mảng vào nơi mã khác có thể truy cập không?
-- Có truyền mảng cho phương thức khác không? Nếu có, hợp đồng và cách dùng mảng ở nơi nhận đã được kiểm tra chưa?
-- Kết quả trả về có độc lập với cấu trúc mảng đầu vào không?
-- Những ràng buộc về null và kiểu phần tử có được giải thích riêng không?
-
-Đây là cách thẩm định, không phải một bộ quy tắc cú pháp bảo đảm tự động. Có thể chuyển mảng cho một hàm hỗ trợ đã được chứng minh an toàn; không được suy ra an toàn chỉ vì tên hàm ấy trông có vẻ chỉ đọc.
-
-Gắn `@SafeVarargs` lên mã sai có thể làm im đi tín hiệu quan trọng tại nơi gọi. Trình biên dịch có thể phát hiện một số cách sử dụng nguy hiểm trong thân phương thức, nhưng việc không còn cảnh báo không thay thế cho phân tích luồng tham chiếu.
-
-## 7. Ví dụ an toàn: gom nội dung vào List mới
-
-Mục tiêu của phương thức dưới đây là nhận nhiều danh sách và trả về một danh sách kết quả mới. Nó không cần trả mảng `T[]`.
-
-Lưu tệp `SafeGenericVarargsDemo.java`:
+### 6.1. Ví dụ an toàn: chỉ đọc các nhóm và sao chép phần tử
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-public class SafeGenericVarargsDemo {
+public final class GroupUtils {
+    private GroupUtils() {
+    }
+
     @SafeVarargs
-    static <T> List<T> combine(List<? extends T>... groups) {
+    public static <T> List<T> flatten(List<? extends T>... groups) {
         Objects.requireNonNull(groups, "groups");
+
         List<T> result = new ArrayList<>();
         for (List<? extends T> group : groups) {
-            result.addAll(Objects.requireNonNull(group, "group"));
+            Objects.requireNonNull(group, "group");
+            result.addAll(group);
         }
         return result;
     }
 
     public static void main(String[] args) {
-        List<String> words = combine(List.of("Java"), List.of("generics", "varargs"));
-        List<Number> numbers = SafeGenericVarargsDemo.<Number>combine(
-                List.of(1, 2), List.of(3.5));
-        List<String> empty = combine();
-        System.out.println(words);
-        System.out.println(numbers);
-        System.out.println(empty);
-        words.add("safe");
-        System.out.println(words);
+        List<Number> values = flatten(
+            List.of(1, 2),
+            List.of(3.5, 4.5)
+        );
+        System.out.println(values); // [1, 2, 3.5, 4.5]
     }
 }
 ```
 
-Biên dịch nghiêm ngặt và chạy:
+Phương thức này phù hợp với `@SafeVarargs` vì:
 
-```shell
-javac --release 17 -Xlint:all -Werror SafeGenericVarargsDemo.java
-java SafeGenericVarargsDemo
+- Không ghi giá trị vào mảng `groups`, kể cả qua alias kiểu `Object[]`.
+- Không trả về mảng `groups`, không lưu nó vào trường dữ liệu và không làm rò rỉ tham chiếu mảng cho mã bên ngoài.
+- Không chuyển mảng sang một phương thức khác có thể sửa hoặc giữ lại mảng.
+- Chỉ đọc từng `List<? extends T>` rồi **sao chép các phần tử** vào danh sách kết quả mới.
+
+Việc thêm phần tử vào `result` không phải là sửa mảng varargs. Đây là thao tác an toàn theo hợp đồng generic `List<? extends T>`.
+
+**Giới hạn của ví dụ:** các phần tử kiểu `T` có thể là đối tượng mutable; sao chép các tham chiếu vào danh sách mới không đồng nghĩa tạo bản sao sâu cho từng đối tượng.
+
+### 6.2. `@SafeVarargs` được đặt ở đâu?
+
+Trong Java hiện đại, annotation này chỉ hợp lệ với:
+
+| Vị trí | Có thể dùng? | Ghi chú |
+| --- | --- | --- |
+| Phương thức `static` có varargs | Có | Ví dụ `GroupUtils.flatten` |
+| Phương thức instance `final` có varargs | Có | Không thể bị override |
+| Phương thức instance `private` có varargs | Có | Được cho phép từ Java 9 |
+| Constructor có varargs | Có | Constructor không thể bị override |
+| Phương thức instance có thể override | Không | Bị từ chối khi biên dịch |
+| Phương thức không có tham số varargs | Không | Bị từ chối khi biên dịch |
+
+Ví dụ:
+
+```java
+class MessageCollector {
+    @SafeVarargs
+    public final <T> void printAll(T... values) {
+        for (T value : values) {
+            System.out.println(value);
+        }
+    }
+
+    // Không hợp lệ nếu bỏ final và vẫn giữ @SafeVarargs:
+    // @SafeVarargs
+    // public <T> void extensible(T... values) { }
+}
 ```
 
-Kết quả:
+Chú ý: **được phép gắn annotation** không đồng nghĩa **nội dung thật sự an toàn**. Trình biên dịch có thể cảnh báo thêm với một số thao tác nguy hiểm, nhưng không thể phát hiện mọi cách làm rò rỉ hoặc sửa mảng.
 
-```text
-[Java, generics, varargs]
-[1, 2, 3.5]
-[]
-[Java, generics, varargs, safe]
+### 6.3. Ví dụ không được gắn `@SafeVarargs`
+
+```java
+import java.util.List;
+
+// Cố ý không an toàn: KHÔNG thêm @SafeVarargs.
+static void unsafe(List<String>... groups) {
+    Object[] alias = groups;
+    alias[0] = List.of(123);
+}
 ```
 
-Vì sao lời cam kết an toàn phù hợp với `combine`?
+Nếu gắn `@SafeVarargs` lên `unsafe`, cảnh báo liên quan đến generic varargs ở lời gọi có thể bị ẩn dù dữ liệu vẫn bị làm hỏng. Annotation là **cam kết API với người gọi**, nên chỉ dùng sau khi hiểu và kiểm tra đường đi của mảng varargs.
 
-1. Phương thức chỉ duyệt mảng `groups`; nó không ghi danh sách khác kiểu vào các vị trí của mảng.
-2. Nó không trả mảng varargs, không lưu mảng vào trường và không đưa cả mảng cho nơi khác giữ.
-3. Mỗi danh sách có kiểu `List<? extends T>`: các phần tử đọc được có thể thêm vào danh sách đích `List<T>` một cách hợp lệ.
-4. Kết quả là `ArrayList<T>` mới, không phải một cách đổi nhãn kiểu cho mảng đầu vào.
+## 7. Phân biệt `@SafeVarargs` và `@SuppressWarnings("unchecked")`
 
-Ví dụ `Number` cho phép kết hợp danh sách số nguyên và danh sách số thực dưới kiểu kết quả `List<Number>`. Mã chỉ rõ đối số kiểu `<Number>` để người học nhìn thấy ràng buộc này.
+Hai annotation có vai trò khác nhau:
 
-Phương thức cấm mảng `groups` null và cấm một danh sách nguồn null. Nó không tự cấm phần tử null bên trong một danh sách nguồn; `ArrayList` đích có thể chứa chúng. Đó là hợp đồng null riêng, không phải điều mà `@SafeVarargs` xác nhận.
+| Tiêu chí | `@SafeVarargs` | `@SuppressWarnings("unchecked")` |
+| --- | --- | --- |
+| Ý nghĩa | Cam kết thân phương thức varargs an toàn với mảng không reifiable | Bỏ qua một nhóm cảnh báo unchecked trong phạm vi khai báo |
+| Ảnh hưởng đến lời gọi | Có, các cảnh báo do tạo mảng varargs generic tại lời gọi có thể bị ẩn | Không cam kết an toàn cho lời gọi và không tự xử lý cảnh báo bên ngoài phạm vi |
+| Điều kiện sử dụng | Chỉ constructor hoặc phương thức varargs không thể override | Áp dụng được cho các khai báo/đơn vị được hỗ trợ theo mục tiêu của annotation |
+| Kiểm tra runtime | Không | Không |
+| Khi nên dùng | Đã kiểm tra thân phương thức không gây heap pollution qua varargs | Một phép ép kiểu/đoạn mã cụ thể thực sự cần thiết và đã được chứng minh an toàn |
 
-Danh sách kết quả có cấu trúc mới, nhưng các phần tử vẫn là cùng những tham chiếu được đọc từ nguồn. Đây không phải bản sao sâu của từng đối tượng. Việc thêm `"safe"` trong ví dụ chỉ sửa danh sách kết quả.
+Không nên dùng `@SuppressWarnings("unchecked")` để che toàn bộ lớp chỉ vì một lời gọi gây cảnh báo. Cần truy ngược nguyên nhân và thu hẹp phạm vi xử lý.
 
-## 8. Đọc và xử lý cảnh báo đúng chỗ
+Đặc biệt, các cảnh báo về **unchecked cast** ở đoạn mã khác vẫn cần giải quyết riêng. `@SafeVarargs` không phải công tắc vô hiệu hóa mọi cảnh báo generic.
 
-| Dấu hiệu | Câu hỏi cần kiểm tra | Hướng xử lý |
-|---|---|---|
-| `Possible heap pollution from parameterized vararg type` tại khai báo | Thân phương thức dùng mảng như thế nào? | Sửa thiết kế hoặc chứng minh an toàn trước khi đặt `@SafeVarargs` |
-| `unchecked generic array creation` tại lời gọi | Lời gọi có cần tạo mảng thành phần không reifiable không? | Kiểm tra hợp đồng của phương thức và phương án dùng collection |
-| `[varargs]` trong thân phương thức đã có annotation | Mảng có bị lộ, bị ép kiểu hay bị dùng theo cách nguy hiểm không? | Sửa luồng tham chiếu; không bỏ qua chỉ vì đã có annotation |
-| Không có cảnh báo | Toàn bộ đường đi của dữ liệu đã hợp lệ chưa? | Vẫn xem xét logic; annotation là cam kết của người viết |
+## 8. Khi không cần varargs: dùng Collection rõ ràng hơn
 
-`@SuppressWarnings("unchecked")` và `@SafeVarargs` không cùng ý nghĩa:
+Nếu API tự nhiên nhận **một tập các nhóm có sẵn**, một tham số `Collection` thường dễ kiểm tra hơn việc nhận `List<T>...`. Cách này tránh nhu cầu tạo mảng varargs generic:
 
-- `@SuppressWarnings` yêu cầu trình biên dịch bỏ chẩn đoán trong phạm vi được đánh dấu; nó không phát biểu hợp đồng an toàn của varargs.
-- `@SafeVarargs` dành riêng cho cam kết về thao tác trên mảng varargs và ảnh hưởng cả cảnh báo liên quan tại nơi gọi.
+```java
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 
-Không nên thay việc phân tích bằng một annotation bỏ cảnh báo rộng. Đặc biệt, không thêm `@SuppressWarnings({"unchecked", "varargs"})` chỉ để làm một phương thức trả `T[]` trông sạch cảnh báo.
+static <T> List<T> flattenCollection(
+        Collection<? extends List<? extends T>> groups) {
+    List<T> result = new ArrayList<>();
+    for (List<? extends T> group : groups) {
+        result.addAll(group);
+    }
+    return result;
+}
 
-Nếu không cần cú pháp nhiều đối số, một API nhận `List<List<String>>` hoặc một collection phù hợp có thể tránh nhu cầu tạo mảng generic-varargs. Chọn kiểu collection theo yêu cầu đọc/ghi thực tế; không đổi sang collection rồi thực hiện các phép ép kiểu unchecked tương tự.
+List<List<String>> source = List.of(
+    List.of("alpha", "beta"),
+    List.of("gamma")
+);
 
-Nếu thật sự phải tạo một mảng kết quả có kiểu thành phần cụ thể, thiết kế API có thể nhận bộ tạo mảng như `IntFunction<T[]>`. Khi đó người gọi cung cấp cách tạo, chẳng hạn `String[]::new`, thay vì yêu cầu mã generic đoán kiểu thành phần đã bị xóa. Đây là một lựa chọn thiết kế khác, không phải tác dụng của `@SafeVarargs`.
+List<String> flattened = flattenCollection(source);
+System.out.println(flattened); // [alpha, beta, gamma]
+```
 
-## 9. Bài tập tự kiểm tra
+Trong ví dụ trên, người gọi cung cấp đúng một collection thay vì một chuỗi đối số. Không có bước tạo mảng `List<String>[]` ngầm tại lời gọi.
 
-### Câu 1
+Đối với API thao tác trên các **phần tử đơn lẻ** thay vì các nhóm, có thể dùng `Collection<? extends T>` trực tiếp. Nếu việc gọi `flatten(list1, list2, list3)` rất thường xuyên và giúp mã dễ đọc, một phương thức varargs được kiểm tra cẩn thận và gắn `@SafeVarargs` là lựa chọn hợp lý.
 
-Vì sao `List<?>...` không có cùng cảnh báo về kiểu phần tử không reifiable như `List<String>...`?
+Một trường hợp khác: khi chỉ muốn xem các nhóm mà không giả định kiểu phần tử cụ thể, khai báo `List<?>...` có **kiểu thành phần reifiable**, nên không có cảnh báo generic varargs chỉ vì thành phần của mảng.
 
-**Đáp án:** `List<?>` là kiểu reifiable và không khẳng định một đối số kiểu cụ thể như `String`. Đổi sang `List<?>` cũng làm thay đổi những gì thân phương thức có thể biết về phần tử của từng danh sách; nó không phải cách viết khác giữ nguyên toàn bộ hợp đồng `List<String>`.
+```java
+static int countAll(List<?>... groups) {
+    int count = 0;
+    for (List<?> group : groups) {
+        count = Math.addExact(count, group.size());
+    }
+    return count;
+}
 
-### Câu 2
+int total = countAll(List.of("a", "b"), List.of(1, 2, 3)); // 5
+```
 
-Một phương thức `static <T> T[] keep(T... values)` chỉ trả `values`, không sửa phần tử. Có đủ cơ sở để đặt `@SafeVarargs` không?
+Tuy nhiên, `List<?>` không đáp ứng các API cần biết hoặc trả về một kiểu phần tử `T` cụ thể. Chọn wildcard dựa trên hợp đồng kiểu, không chỉ nhằm bỏ cảnh báo.
 
-**Đáp án:** Không chỉ dựa vào lý do “không ghi”. Trả nguyên mảng làm lộ mảng varargs; đường gọi qua phương thức generic có thể tạo mảng với kiểu thực tế không đáp ứng kỳ vọng kiểu mảng cụ thể của nơi nhận. Thí nghiệm `forward` cho thấy lỗi này.
+## 9. Quy trình đánh giá an toàn cho một phương thức generic varargs
 
-### Câu 3
+Khi đọc code hoặc viết thư viện, kiểm tra theo thứ tự:
 
-Đặt `@SafeVarargs` có khiến JVM kiểm tra rằng mọi phần tử của một `List<String>` thật sự là `String` không?
+1. **Xác định kiểu thành phần:** `T`, `List<String>`, `List<? extends T>` là non-reifiable; `String` và `List<?>` là reifiable.
+2. **Tìm các điểm sửa mảng:** kiểm tra `args[index] = ...`, các phép ép mảng, hoặc alias `Object[]`.
+3. **Tìm chỗ mảng thoát ra ngoài:** trả về mảng, lưu vào trường, đưa vào collection/view giữ tham chiếu mảng, hoặc chuyển cho phương thức khác có thể sửa/lưu.
+4. **Kiểm tra kiểu phần tử khi đọc:** liệu một thao tác trước đó có thể đưa đối tượng khác kiểu vào mảng hay không?
+5. **Kiểm tra lời gọi:** đối số có thể là mảng có sẵn và bị sửa qua alias; `null` có thể là mảng null; generic inference có phù hợp với API không?
+6. **Chọn cách khai báo:** dùng `Collection` nếu phù hợp; chỉ gắn `@SafeVarargs` khi đã bảo đảm thân phương thức an toàn.
+7. **Giữ cảnh báo có giá trị:** dùng `-Xlint:unchecked` và `-Xlint:varargs` để xem vị trí cần xem xét; tránh che cảnh báo trên diện rộng.
 
-**Đáp án:** Không. Annotation không thêm bộ kiểm tra kiểu phần tử lúc chạy; nó thể hiện kết luận đã được người viết thẩm định.
+Ví dụ ngắn để phân biệt *đọc an toàn* và *giữ mảng có rủi ro*:
 
-### Câu 4
+```java
+// Có thể an toàn nếu không sửa/để lộ mảng.
+@SafeVarargs
+static <T> int countNonNull(T... elements) {
+    int result = 0;
+    for (T element : elements) {
+        if (element != null) {
+            result++;
+        }
+    }
+    return result;
+}
 
-Phương thức `combine` trả danh sách mới thì có phải sao chép sâu mọi phần tử không?
+// Không nên khẳng định @SafeVarargs nếu trả mảng đầu vào ra ngoài:
+static <T> T[] expose(T... elements) {
+    return elements; // Mảng varargs thoát khỏi phương thức.
+}
+```
 
-**Đáp án:** Không. Nó tạo cấu trúc danh sách kết quả độc lập và chép tham chiếu phần tử. An toàn của việc dùng mảng varargs, quyền sửa cấu trúc collection và khả năng biến đổi đối tượng phần tử là những vấn đề cần phân biệt.
+Không phải mọi phương thức trả về mảng đều ngay lập tức gây heap pollution, nhưng việc đưa mảng varargs generic ra ngoài khiến việc kiểm soát nơi sử dụng/sửa mảng trở nên khó khăn. Đây là điểm cần xem lại khi đánh giá an toàn của một API.
 
-Khi gặp generic-varargs, hãy xác định **kiểu mảng thực tế**, rồi theo dõi **mọi nơi có thể ghi hoặc giữ mảng**. Chỉ sau đó mới quyết định giữ thiết kế, thay bằng collection hay công bố lời cam kết `@SafeVarargs`.
+## 10. Tự kiểm tra
+
+### Câu 1: Kiểu nào là reifiable?
+
+Với các kiểu `String`, `List<?>`, `List<String>`, `T`, `List<?>[]`, kiểu nào reifiable?
+
+**Đáp án:** `String`, `List<?>` và `List<?>[]` là reifiable. `List<String>` và tham số kiểu `T` thông thường không reifiable.
+
+### Câu 2: Điều gì xảy ra khi chạy?
+
+```java
+static void broken(List<String>... values) {
+    Object[] alias = values;
+    alias[0] = List.of(10);
+    System.out.println(values[0].get(0).length());
+}
+
+broken(List.of("hello"));
+```
+
+**Đáp án:** Đoạn khai báo có thể phát cảnh báo về non-reifiable varargs; lời gọi cũng có thể phát cảnh báo unchecked. Khi chạy, câu gán vào `alias` làm vị trí đầu chứa `List<Integer>`, nhưng biểu thức `values[0].get(0)` được coi là `String`. JVM thực hiện ép kiểu để gọi `length()` và ném `ClassCastException`. Lỗi không bị ngăn bởi generic type checking tại thời gian chạy.
+
+### Câu 3: Có nên thêm `@SafeVarargs`?
+
+```java
+static <T> List<T> copy(T... values) {
+    List<T> result = new ArrayList<>();
+    for (T value : values) {
+        result.add(value);
+    }
+    return result;
+}
+```
+
+**Đáp án:** Có thể dùng `@SafeVarargs` cho phương thức `static` này sau khi kiểm tra rằng phần thân chỉ đọc phần tử từ mảng và đưa chúng vào danh sách mới; không sửa hay công bố tham chiếu mảng. Cần có import `java.util.ArrayList` và `java.util.List`.
+
+### Câu 4: Vì sao không dùng `@SafeVarargs` cho mọi phương thức varargs?
+
+**Đáp án:** Annotation có điều kiện áp dụng về khả năng override và phải phản ánh sự an toàn thực sự của thân phương thức. Nếu gắn vào mã có thao tác gây heap pollution, các cảnh báo ở người gọi có thể bị che mất mà lỗi runtime vẫn tồn tại.
+
+## 11. Tài liệu chính thức để đối chiếu
+
+- [Java Language Specification, mục 4.7 — Reifiable Types](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.7): phạm vi kiểu còn có thể kiểm tra ở runtime.
+- [Java Language Specification, mục 8.4.1 — Formal Parameters](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.4.1): khai báo và cảnh báo liên quan đến varargs.
+- [Java Language Specification, mục 9.6.4.7 — @SafeVarargs](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.6.4.7): tác dụng, hạn chế và ý nghĩa của annotation.
+- [Java SE 26 API — SafeVarargs](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/SafeVarargs.html): các loại phương thức/constructor được phép và cảnh báo đối với mã nguy hiểm.
+- [Oracle — Non-Reifiable Types](https://docs.oracle.com/javase/tutorial/java/generics/nonReifiableVarargsType.html): ví dụ heap pollution và lý do generic varargs phát cảnh báo.
+
+**Điều cần ghi nhớ:** generic varargs hợp lệ về mặt cú pháp nhưng việc biểu diễn chúng bằng mảng có thể làm suy yếu kiểm tra kiểu ở thời gian chạy. Giải pháp là thiết kế API không làm hỏng hoặc rò rỉ mảng, xem xét dùng collection khi phù hợp và chỉ dùng `@SafeVarargs` như một cam kết đã được kiểm chứng.

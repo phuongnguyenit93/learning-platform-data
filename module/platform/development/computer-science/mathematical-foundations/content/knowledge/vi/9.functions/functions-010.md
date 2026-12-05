@@ -1,668 +1,455 @@
 # Hàm sàn, hàm trần và phần nguyên trong bài toán rời rạc
 
-Nhiều bài toán tạo ra một tỉ số thực nhưng cần câu trả lời nguyên: cần bao nhiêu trang để chứa dữ liệu, có bao nhiêu bội số trong một khoảng, hoặc chọn chỉ số nào làm điểm giữa của một đoạn?
+Trong bài toán rời rạc, ta thường cần chuyển một giá trị thực thành số nguyên để đếm nhóm, xác định chỉ số, chia dữ liệu thành lô hoặc đếm số lần một sự kiện xuất hiện. Hai phép toán cơ bản là **hàm sàn** (*floor*) và **hàm trần** (*ceiling*). Hàm sàn lấy số nguyên lớn nhất không vượt quá giá trị đầu vào; hàm trần lấy số nguyên nhỏ nhất không nhỏ hơn giá trị đầu vào.
 
-Hai công cụ cơ bản là:
+Các phép toán này có vẻ giống thao tác “bỏ phần thập phân”, nhưng chúng khác nhau với số âm. Phân biệt chúng với phép cắt về 0 trong ngôn ngữ lập trình giúp tránh lỗi khi tính chỉ số, số trang, số nhóm, số bội số và các giới hạn nguyên. Đây là một phần của nền tảng hàm số và toán rời rạc trong module `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`, nơi ta mô hình hóa bài toán bằng ký hiệu, cấu trúc toán học và lập luận về tính đúng đắn của thuật toán.
 
-- **Hàm sàn:** lấy số nguyên lớn nhất không vượt quá giá trị đang xét.
-- **Hàm trần:** lấy số nguyên nhỏ nhất không nhỏ hơn giá trị đang xét.
+## 1. Hàm sàn (floor)
 
-Chúng không giống phép làm tròn gần nhất và cũng không luôn giống thao tác bỏ phần thập phân của ngôn ngữ lập trình. Sự khác biệt xuất hiện rõ nhất với số âm và tại các điểm biên.
+Với số thực `x`, hàm sàn của `x`, ký hiệu `⌊x⌋`, là số nguyên lớn nhất không vượt quá `x`:
 
-## 1. Định nghĩa hàm sàn
+\[
+\boxed{\lfloor x\rfloor=\max\{n\in\mathbb{Z}\mid n\le x\}}.
+\]
 
-Với $x\in\mathbb R$, hàm sàn của $x$ là:
+Định nghĩa này tương đương với điều kiện:
 
-$$
-\lfloor x\rfloor
-=\text{số nguyên lớn nhất không vượt quá }x.
-$$
-
-Nếu $m=\lfloor x\rfloor$, đặc trưng chính xác là:
-
-$$
-m\le x<m+1.
-$$
+\[
+\boxed{\lfloor x\rfloor\le x<\lfloor x\rfloor+1}.
+\]
 
 Ví dụ:
 
-$$
-\lfloor2{,}7\rfloor=2,
-\qquad
-\lfloor2\rfloor=2,
-$$
+| `x` | `⌊x⌋` | Giải thích |
+|---:|---:|---|
+| `4.8` | `4` | Số nguyên lớn nhất không vượt quá 4.8 là 4 |
+| `4` | `4` | Bản thân 4 là số nguyên |
+| `0.2` | `0` | `0 ≤ 0.2 < 1` |
+| `-0.2` | `-1` | `-1 ≤ -0.2 < 0` |
+| `-3.7` | `-4` | `-4 ≤ -3.7 < -3` |
 
-$$
-\lfloor-2{,}7\rfloor=-3,
-\qquad
-\lfloor-0{,}2\rfloor=-1.
-$$
+Với số dương không nguyên, hàm sàn thường trùng với thao tác bỏ phần thập phân. Với số âm, kết quả đi về phía âm vô cùng: `⌊-3.7⌋ = -4`, chứ không phải `-3`.
 
-Với $x=-2{,}7$, số $-2$ lớn hơn $x$, nên không thể là sàn. Trong các số nguyên không vượt quá $-2{,}7$, số lớn nhất là $-3$.
+## 2. Hàm trần (ceiling)
 
-Hàm sàn ánh xạ:
+Hàm trần của `x`, ký hiệu `⌈x⌉`, là số nguyên nhỏ nhất không nhỏ hơn `x`:
 
-$$
-\lfloor\cdot\rfloor:\mathbb R\to\mathbb Z.
-$$
+\[
+\boxed{\lceil x\rceil=\min\{n\in\mathbb{Z}\mid n\ge x\}}.
+\]
 
-Nó là một hàm bậc thang: trên mỗi khoảng $[m,m+1)$, giá trị bằng $m$.
+Tương đương:
 
-## 2. Định nghĩa hàm trần
-
-Với $x\in\mathbb R$, hàm trần của $x$ là:
-
-$$
-\lceil x\rceil
-=\text{số nguyên nhỏ nhất không nhỏ hơn }x.
-$$
-
-Nếu $m=\lceil x\rceil$, đặc trưng chính xác là:
-
-$$
-m-1<x\le m.
-$$
+\[
+\boxed{\lceil x\rceil-1<x\le\lceil x\rceil}.
+\]
 
 Ví dụ:
 
-$$
-\lceil2{,}7\rceil=3,
-\qquad
-\lceil2\rceil=2,
-$$
+| `x` | `⌈x⌉` | Giải thích |
+|---:|---:|---|
+| `4.2` | `5` | Số nguyên nhỏ nhất không nhỏ hơn 4.2 là 5 |
+| `4` | `4` | Bản thân 4 là số nguyên |
+| `0.2` | `1` | `0 < 0.2 ≤ 1` |
+| `-0.2` | `0` | `-1 < -0.2 ≤ 0` |
+| `-3.7` | `-3` | `-4 < -3.7 ≤ -3` |
 
-$$
-\lceil-2{,}7\rceil=-2,
-\qquad
-\lceil-0{,}2\rceil=0.
-$$
+Với số không nguyên, hàm trần đi về phía dương vô cùng. Vì thế `⌈-3.7⌉ = -3`.
 
-Với $x=-2{,}7$, số nguyên nhỏ nhất nằm phía trên hoặc bằng $x$ là $-2$.
+## 3. Quan hệ giữa hàm sàn, hàm trần và phần nguyên
 
-Trên mỗi khoảng $(m-1,m]$, hàm trần có giá trị $m$.
+Với mọi số thực `x`, ta có:
 
-### Tại số nguyên không có bước dịch thêm
+\[
+\lfloor x\rfloor\le x\le\lceil x\rceil.
+\]
 
-Nếu $x\in\mathbb Z$:
+Nếu `x` là số nguyên thì:
 
-$$
+\[
 \lfloor x\rfloor=\lceil x\rceil=x.
-$$
+\]
 
-Hàm trần không có nghĩa “luôn cộng thêm 1”. Với $x$ không nguyên, mới có:
+Nếu `x` không phải số nguyên thì:
 
-$$
+\[
+\lfloor x\rfloor < x < \lceil x\rceil
+\quad\text{và}\quad
 \lceil x\rceil=\lfloor x\rfloor+1.
-$$
+\]
 
-## 3. Phần nguyên, cắt về 0 và phần lẻ
+Một đẳng thức hữu ích là:
 
-Thuật ngữ “phần nguyên” có thể được dùng theo những quy ước khác nhau. Trong một số tài liệu nó chỉ hàm sàn; trong lập trình, thao tác bỏ phần thập phân thường cắt về 0.
+\[
+\boxed{\lceil x\rceil=-\lfloor -x\rfloor}.
+\]
 
-Vì vậy nên dùng ký hiệu rõ ràng và phân biệt ba phép:
+Đẳng thức này cho phép tính hàm trần thông qua hàm sàn. Ví dụ:
 
-| $x$ | $\lfloor x\rfloor$ | $\lceil x\rceil$ | Cắt phần thập phân về 0 |
+\[
+\lceil 2.3\rceil=-\lfloor-2.3\rfloor=-(-3)=3.
+\]
+
+Với `x` không nguyên, phần lẻ theo cách phân tích bằng hàm sàn là:
+
+\[
+\{x\}=x-\lfloor x\rfloor,
+\qquad 0\le\{x\}<1.
+\]
+
+Ví dụ `x=-2.3` thì `⌊x⌋=-3` và `{x}=0.7`. Phần lẻ theo định nghĩa này luôn nằm trong `[0,1)`, kể cả khi `x` âm.
+
+### “Phần nguyên” có thể mang hai nghĩa
+
+Trong toán học rời rạc, khi nói đến phần nguyên của một số thực, nhiều tài liệu dùng `⌊x⌋`. Tuy nhiên, trong một số ngữ cảnh lập trình, “lấy phần nguyên” lại có nghĩa là **cắt phần thập phân về phía 0** (*truncation toward zero*). Hai cách hiểu khác nhau với số âm không nguyên.
+
+Gọi `trunc(x)` là phép cắt về 0. Khi đó:
+
+| `x` | Hàm sàn `⌊x⌋` | Hàm trần `⌈x⌉` | Cắt về 0 `trunc(x)` |
 |---:|---:|---:|---:|
-| $2{,}7$ | 2 | 3 | 2 |
-| $2$ | 2 | 2 | 2 |
-| $0$ | 0 | 0 | 0 |
-| $-0{,}2$ | $-1$ | 0 | 0 |
-| $-2$ | $-2$ | $-2$ | $-2$ |
-| $-2{,}7$ | $-3$ | $-2$ | $-2$ |
+| `3.7` | `3` | `4` | `3` |
+| `3` | `3` | `3` | `3` |
+| `-3.7` | `-4` | `-3` | `-3` |
+| `-3` | `-3` | `-3` | `-3` |
+| `-0.4` | `-1` | `0` | `0` |
 
-Với số không âm, cắt về 0 trùng hàm sàn. Với số không dương, cắt về 0 trùng hàm trần.
+Với `x ≥ 0`, hàm sàn và phép cắt về 0 cho cùng kết quả. Với `x < 0` không nguyên, chúng khác nhau. Vì vậy, khi đọc đề bài hoặc viết mã, cần xác định rõ đang cần floor hay truncation.
 
-### 3.1. Phần lẻ theo quy ước dùng hàm sàn
+## 4. Các tính chất quan trọng của hàm sàn và hàm trần
 
-Định nghĩa:
+### Tính đơn điệu
 
-$$
-frac(x)=x-\lfloor x\rfloor.
-$$
+Nếu `x ≤ y` thì:
 
-Từ đặc trưng của sàn:
-
-$$
-0\le frac(x)<1.
-$$
-
-Ta có phân rã:
-
-$$
-x=\lfloor x\rfloor+frac(x).
-$$
-
-Với $x=-2{,}7$:
-
-$$
--2{,}7=-3+0{,}3.
-$$
-
-Phần lẻ theo định nghĩa này là $0{,}3$, không phải $-0{,}7$. Giá trị $x$ trừ đi kết quả cắt về 0 là một đại lượng khác khi $x<0$.
-
-### 3.2. Không phải làm tròn gần nhất
-
-Làm tròn gần nhất có mục tiêu giảm khoảng cách tới một số nguyên gần x. Sàn và trần có mục tiêu giữ một phía của bất đẳng thức.
-
-Ví dụ, $2{,}1$ gần 2 hơn 3, nhưng $\lceil2{,}1\rceil=3$. Trong bài toán sức chứa, chọn 2 vì gần hơn có thể khiến không đủ chỗ.
-
-## 4. Các tính chất cơ bản
-
-### 4.1. Giới hạn sai lệch
-
-Với mọi $x\in\mathbb R$:
-
-$$
-x-1<\lfloor x\rfloor\le x
-\le\lceil x\rceil<x+1.
-$$
-
-Sàn và trần cách $x$ ít hơn 1, trừ phía có thể bằng khi $x$ là số nguyên.
-
-### 4.2. Đổi dấu trao đổi sàn và trần
-
-$$
-\lceil x\rceil=-\lfloor-x\rfloor,
-$$
-
-$$
-\lfloor x\rfloor=-\lceil-x\rceil.
-$$
-
-Khi đổi dấu, hướng bất đẳng thức đổi. Số nguyên lớn nhất không vượt quá $-x$, sau khi đổi dấu, trở thành số nguyên nhỏ nhất không nhỏ hơn $x$.
-
-Ví dụ:
-
-$$
-\lceil-2{,}7\rceil
-=-\lfloor2{,}7\rfloor
-=-2.
-$$
-
-### 4.3. Tịnh tiến bởi số nguyên
-
-Với $k\in\mathbb Z$:
-
-$$
-\lfloor x+k\rfloor=\lfloor x\rfloor+k,
-$$
-
-$$
-\lceil x+k\rceil=\lceil x\rceil+k.
-$$
-
-Chẳng hạn, nếu $m\le x<m+1$, cộng $k$ vào được:
-
-$$
-m+k\le x+k<m+k+1.
-$$
-
-Vậy sàn của $x+k$ là $m+k$.
-
-Giả thiết $k$ nguyên quan trọng. Không thể dùng công thức này như một quy tắc phân phối tùy ý qua phép cộng số thực.
-
-### 4.4. Đơn điệu
-
-Nếu $x\le y$, thì:
-
-$$
+\[
 \lfloor x\rfloor\le\lfloor y\rfloor,
 \qquad
 \lceil x\rceil\le\lceil y\rceil.
-$$
+\]
 
-Bất đẳng thức có thể không nghiêm dù $x<y$. Ví dụ $\lfloor1{,}2\rfloor=\lfloor1{,}8\rfloor=1$.
+Tăng đầu vào không thể làm giá trị sàn hoặc trần giảm. Tuy nhiên, hàm không tăng nghiêm ngặt: nhiều giá trị đầu vào khác nhau có cùng kết quả nguyên.
 
-## 5. Làm tròn trước hay sau khi cộng có thể khác nhau
+### Dịch chuyển bởi số nguyên
 
-Nói chung:
+Với mọi số nguyên `k`:
 
-$$
-\lfloor x+y\rfloor
-\ne\lfloor x\rfloor+\lfloor y\rfloor.
-$$
+\[
+\lfloor x+k\rfloor=\lfloor x\rfloor+k,
+\]
 
-Ví dụ:
+\[
+\lceil x+k\rceil=\lceil x\rceil+k.
+\]
 
-$$
-\lfloor0{,}6+0{,}6\rfloor=1,
-$$
+Ví dụ `⌊2.4+5⌋ = 7 = ⌊2.4⌋+5`.
 
-nhưng:
+### Tổng của hai hàm sàn
 
-$$
-\lfloor0{,}6\rfloor+\lfloor0{,}6\rfloor=0.
-$$
+Với mọi số thực `x,y`:
 
-Ta có giới hạn chính xác:
-
-$$
+\[
 \lfloor x\rfloor+\lfloor y\rfloor
 \le\lfloor x+y\rfloor
 \le\lfloor x\rfloor+\lfloor y\rfloor+1.
-$$
+\]
 
-Để thấy điều này, viết:
+Để hiểu điều này, viết `x = m + a`, `y = n + b`, trong đó `m=⌊x⌋`, `n=⌊y⌋` và `0≤a,b<1`. Khi đó:
 
-$$
-x=m+u,\qquad y=n+v,
-$$
+\[
+\lfloor x+y\rfloor=m+n+\lfloor a+b\rfloor,
+\]
 
-với $m,n$ nguyên và $0\le u,v<1$. Khi đó $0\le u+v<2$, nên sàn của $u+v$ chỉ có thể là 0 hoặc 1.
+mà `a+b` nằm trong `[0,2)`, nên `⌊a+b⌋` chỉ có thể là 0 hoặc 1.
 
-Tương tự:
+### Phân loại theo khoảng nguyên
 
-$$
-\lceil x\rceil+\lceil y\rceil-1
-\le\lceil x+y\rceil
-\le\lceil x\rceil+\lceil y\rceil.
-$$
+Với `n ∈ ℤ`:
 
-Trong tính toán rời rạc, làm tròn từng phần rồi cộng có thể khác làm tròn tổng. Cần chọn thứ tự theo đúng ý nghĩa bài toán.
+\[
+\lfloor x\rfloor=n
+\quad\Longleftrightarrow\quad
+n\le x<n+1,
+\]
 
-## 6. Chia có dư bằng hàm sàn
+\[
+\lceil x\rceil=n
+\quad\Longleftrightarrow\quad
+n-1<x\le n.
+\]
 
-Cho $a\in\mathbb Z$ và $b\in\mathbb Z$ với $b>0$. Đặt:
+Các tương đương này thường được dùng để chuyển một điều kiện có hàm sàn hoặc hàm trần thành bất đẳng thức không có hàm.
 
-$$
-q=\left\lfloor\frac ab\right\rfloor,
+## 5. Hàm sàn và hàm trần của thương hai số nguyên
+
+Với số nguyên `a` và số nguyên dương `b`, ta có:
+
+\[
+\left\lfloor\frac{a}{b}\right\rfloor
+\]
+
+là thương nguyên theo hướng xuống, còn:
+
+\[
+\left\lceil\frac{a}{b}\right\rceil
+\]
+
+là số nguyên nhỏ nhất không nhỏ hơn thương chính xác.
+
+Ví dụ với `a=17`, `b=5`:
+
+\[
+\left\lfloor\frac{17}{5}\right\rfloor=3,
 \qquad
-r=a-bq.
-$$
+\left\lceil\frac{17}{5}\right\rceil=4.
+\]
 
-Từ định nghĩa sàn:
+Với `a=-17`, `b=5`:
 
-$$
-q\le\frac ab<q+1.
-$$
-
-Nhân với $b>0$:
-
-$$
-bq\le a<bq+b.
-$$
-
-Trừ $bq$:
-
-$$
-0\le a-bq<b.
-$$
-
-Vậy:
-
-$$
-a=bq+r,\qquad0\le r<b.
-$$
-
-Công thức này áp dụng cả khi $a$ âm.
-
-### Ví dụ số âm
-
-Với $a=-7$, $b=3$:
-
-$$
-q=\left\lfloor-\frac73\right\rfloor=-3,
-$$
-
-$$
-r=-7-3(-3)=2.
-$$
-
-Ta có:
-
-$$
--7=3(-3)+2.
-$$
-
-Nếu cắt thương về 0, thương là $-2$ và phần còn lại là $-1$:
-
-$$
--7=3(-2)-1.
-$$
-
-Đẳng thức vẫn đúng, nhưng số dư không thỏa điều kiện không âm $0\le r<3$. Hai quy ước chia khác nhau cần được phân biệt.
-
-## 7. Số nhóm, trang hoặc khối cần có
-
-Giả sử có $n$ đối tượng, mỗi nhóm chứa nhiều nhất $c$ đối tượng, với:
-
-$$
-n\in\mathbb Z,\quad n\ge0,
+\[
+\left\lfloor\frac{-17}{5}\right\rfloor=-4,
 \qquad
-c\in\mathbb Z,\quad c>0.
-$$
+\left\lceil\frac{-17}{5}\right\rceil=-3.
+\]
 
-Nếu dùng $k$ nhóm, cần:
+Trong bài toán chia dữ liệu không âm, thường gặp `a≥0`, `b>0`, nên công thức quen thuộc:
 
-$$
-kc\ge n.
-$$
+\[
+\left\lceil\frac{a}{b}\right\rceil
+=\left\lfloor\frac{a+b-1}{b}\right\rfloor
+\]
 
-Số nhóm nguyên không âm nhỏ nhất thỏa điều kiện là:
+đúng khi `a,b` là số nguyên và `b>0`. Tuy nhiên, `a+b-1` có thể tràn số trong kiểu số hữu hạn. Khi viết chương trình tổng quát, nên dùng thương và phần dư hoặc phép toán có kiểm soát tràn.
 
-$$
-k=\left\lceil\frac nc\right\rceil.
-$$
+## 6. Chia nguyên trong ngôn ngữ lập trình và vấn đề số âm
 
-Ví dụ:
-
-| $n$ | $c$ | Số nhóm |
-|---:|---:|---:|
-| 0 | 5 | 0 |
-| 10 | 5 | 2 |
-| 12 | 5 | 3 |
-| 1 | 5 | 1 |
-
-Làm tròn xuống cho $n=12$, $c=5$ chỉ tạo 2 nhóm, tổng sức chứa 10, không đáp ứng yêu cầu.
-
-### 7.1. Công thức dùng thương và số dư
-
-Viết:
-
-$$
-n=cq+r,\qquad0\le r<c.
-$$
-
-Khi đó:
-
-$$
-\left\lceil\frac nc\right\rceil
-=
-\begin{cases}
-q,&r=0,\\
-q+1,&r>0.
-\end{cases}
-$$
-
-Nếu còn phần dư, cần thêm một nhóm. Nếu chia hết, không thêm nhóm thừa.
-
-### 7.2. Cài đặt số nguyên trong Java
+Không phải ngôn ngữ nào cũng dùng cùng quy tắc khi chia hai số nguyên âm. Trong Java, phép chia số nguyên `/` cắt thương về 0, không phải luôn lấy hàm sàn.
 
 ```java
-static int ceilDivNonnegative(int n, int capacity) {
-    if (n < 0 || capacity <= 0) {
-        throw new IllegalArgumentException("Invalid grouping input");
+System.out.println(17 / 5);    // 3
+System.out.println(-17 / 5);   // -3: cắt về 0
+System.out.println(Math.floorDiv(-17, 5)); // -4: làm tròn xuống
+```
+
+Với số dương, hai kết quả thường trùng nhau. Với `-17/5`, thương chính xác là `-3.4`; cắt về 0 cho `-3`, còn hàm sàn cho `-4`.
+
+Java cung cấp `Math.floorDiv(a,b)` và `Math.floorMod(a,b)` cho phép chia theo quy tắc floor. Với `b` khác 0, chúng thỏa mãn:
+
+\[
+a=b\cdot\operatorname{floorDiv}(a,b)+\operatorname{floorMod}(a,b).
+\]
+
+Phần dư theo `floorMod` có cùng dấu với `b` hoặc bằng 0. Điều này khác với toán tử `%` của Java, vốn cho phần dư có dấu của số bị chia.
+
+```java
+System.out.println(-17 % 5);                 // -2
+System.out.println(Math.floorMod(-17, 5));   // 3
+System.out.println(Math.floorDiv(-17, 5));   // -4
+```
+
+Khi chỉ xử lý số nguyên không âm và số chia dương, `/` trong Java cho kết quả giống floor division. Khi miền có số âm, hãy chọn rõ quy tắc cần dùng.
+
+## 7. Tính ceil division an toàn
+
+Trong nhiều bài toán, ta cần số nhóm tối thiểu để chứa `n` phần tử, mỗi nhóm có sức chứa `k`. Với `n≥0`, `k>0`, số nhóm là:
+
+\[
+groups=\left\lceil\frac{n}{k}\right\rceil.
+\]
+
+Ví dụ `n=17`, `k=5` thì cần 4 nhóm: ba nhóm đủ 5 phần tử và một nhóm còn 2 phần tử.
+
+Công thức `(n + k - 1) / k` thường dùng trong mã nguồn cho số không âm, nhưng phép cộng `n+k-1` có thể tràn. Một cách tránh phép cộng đó là dùng thương và phần dư:
+
+```java
+static long ceilDivNonNegative(long n, long k) {
+    if (n < 0 || k <= 0) {
+        throw new IllegalArgumentException("Require n >= 0 and k > 0");
     }
-    return n / capacity + (n % capacity == 0 ? 0 : 1);
+    long q = n / k;
+    long r = n % k;
+    return q + (r == 0 ? 0 : 1);
 }
 ```
 
-Tiền điều kiện số không âm làm thương nguyên trong ví dụ trùng với hàm sàn toán học.
+Hàm này dùng điều kiện `n≥0` và `k>0`, nên phép chia `/` của Java chính là floor division. Nếu có phần dư, cần thêm một nhóm.
 
-Công thức toán học khác thường gặp là:
-
-$$
-\left\lceil\frac nc\right\rceil
-=\left\lfloor\frac{n+c-1}{c}\right\rfloor
-$$
-
-cho $n\ge0$, $c>0$ nguyên. Khi cài đặt bằng kiểu nguyên có giới hạn, biểu thức `n + c - 1` có thể tràn dù kết quả cuối còn nhỏ. Cách dùng thương và số dư tránh phép cộng trung gian đó.
-
-Cũng không nên dùng `Math.ceil(n / capacity)` với hai toán hạng kiểu nguyên rồi cho rằng phần lẻ được giữ lại: phép chia nguyên đã bỏ phần lẻ trước khi hàm trần nhận giá trị.
-
-## 8. Đếm số nguyên trong một khoảng
-
-### 8.1. Khoảng đóng
-
-Với $a,b\in\mathbb R$, $a\le b$, một số nguyên $k$ thuộc $[a,b]$ khi:
-
-$$
-\lceil a\rceil\le k\le\lfloor b\rfloor.
-$$
-
-Do đó số lượng là:
-
-$$
-\max\left(0,\lfloor b\rfloor-\lceil a\rceil+1\right).
-$$
-
-Ví dụ, trong $[1{,}2,4]$ có các số nguyên 2, 3, 4:
-
-$$
-4-2+1=3.
-$$
-
-Trong $[1{,}2,1{,}8]$, không có số nguyên:
-
-$$
-\max(0,1-2+1)=0.
-$$
-
-### 8.2. Khoảng nửa mở
-
-Với $[a,b)$, điều kiện $k<b$ tương đương:
-
-$$
-k\le\lceil b\rceil-1.
-$$
-
-Số lượng là:
-
-$$
-\max\left(0,\lceil b\rceil-\lceil a\rceil\right).
-$$
-
-Ví dụ, $[1{,}2,4)$ chỉ chứa 2 và 3, nên có $4-2=2$ số nguyên.
-
-### 8.3. Bảng các kiểu đầu mút
-
-Với $a\le b$:
-
-| Khoảng | Số phần tử nguyên |
-|---|---|
-| $[a,b]$ | $\max(0,\lfloor b\rfloor-\lceil a\rceil+1)$ |
-| $[a,b)$ | $\max(0,\lceil b\rceil-\lceil a\rceil)$ |
-| $(a,b]$ | $\max(0,\lfloor b\rfloor-\lfloor a\rfloor)$ |
-| $(a,b)$ | $\max(0,\lceil b\rceil-\lfloor a\rfloor-1)$ |
-
-Dấu cộng 1 phụ thuộc việc hai đầu có được lấy hay không và các đầu có phải số nguyên không. Không nên thêm hoặc bỏ 1 theo thói quen mà chưa giải điều kiện cho chỉ số nguyên.
-
-## 9. Đếm bội số trong đoạn nguyên
-
-Cho $L,R,d\in\mathbb Z$, với $L\le R$ và $d>0$. Bội số cần tìm có dạng $dk$ với $k\in\mathbb Z$.
-
-Điều kiện:
-
-$$
-L\le dk\le R
-$$
-
-tương đương:
-
-$$
-\left\lceil\frac Ld\right\rceil
-\le k\le
-\left\lfloor\frac Rd\right\rfloor.
-$$
-
-Vậy số bội của $d$ trong $[L,R]$ là:
-
-$$
-\max\left(
-0,
-\left\lfloor\frac Rd\right\rfloor
--\left\lceil\frac Ld\right\rceil+1
-\right).
-$$
-
-Vì $L$ nguyên, cũng có công thức:
-
-$$
-\left\lfloor\frac Rd\right\rfloor
--\left\lfloor\frac{L-1}{d}\right\rfloor.
-$$
-
-### Ví dụ có cả số âm
-
-Với $L=-7$, $R=7$, $d=3$, các bội là:
-
-$$
--6,-3,0,3,6.
-$$
-
-Công thức cho:
-
-$$
-\left\lfloor\frac73\right\rfloor
--\left\lfloor-\frac83\right\rfloor
-=2-(-3)=5.
-$$
-
-Nếu dùng phép chia cắt về 0 cho thương âm, kết quả có thể sai. Khi cài đặt, phải dùng đúng quy ước sàn hoặc chuyển đổi công thức theo quy tắc phép chia của ngôn ngữ.
-
-## 10. Chỉ số trang và chỉ số giữa
-
-### 10.1. Ánh xạ chỉ số phần tử sang nhóm
-
-Cho chỉ số phần tử bắt đầu từ 0, $i\ge0$, mỗi nhóm chứa $c>0$ phần tử. Chỉ số nhóm bắt đầu từ 0 là:
-
-$$
-page(i)=\left\lfloor\frac ic\right\rfloor.
-$$
-
-Vị trí trong nhóm là:
-
-$$
-offset(i)=i-c\left\lfloor\frac ic\right\rfloor,
-$$
-
-và:
-
-$$
-0\le offset(i)<c.
-$$
-
-Nếu hiển thị số trang bắt đầu từ 1, dùng $page(i)+1$. Cần phân biệt số trang hiển thị với chỉ số trang trong chương trình.
-
-### 10.2. Chọn chỉ số giữa làm tròn xuống
-
-Với các chỉ số nguyên $0\le left\le right$, chọn:
-
-$$
-mid=\left\lfloor\frac{left+right}{2}\right\rfloor.
-$$
-
-Nhờ tính chất tịnh tiến bởi số nguyên:
-
-$$
-mid=left+\left\lfloor\frac{right-left}{2}\right\rfloor.
-$$
-
-Cách viết thứ hai thuận tiện khi cài đặt với chỉ số không âm có giới hạn, vì tránh cộng trực tiếp `left + right`.
-
-Trong Java, dưới các điều kiện chỉ số trên:
+Với số nguyên có thể âm, ta có thể định nghĩa phép chia sàn và chia trần tổng quát bằng `BigInteger`, tránh cả sai khác do cắt về 0 và giới hạn tràn của kiểu `long`:
 
 ```java
-int mid = left + (right - left) / 2;
+import java.math.BigInteger;
+
+static BigInteger floorDiv(BigInteger a, BigInteger b) {
+    if (b.signum() == 0) {
+        throw new ArithmeticException("division by zero");
+    }
+
+    BigInteger[] qr = a.divideAndRemainder(b);
+    boolean signsDiffer = a.signum() != b.signum();
+    if (qr[1].signum() != 0 && signsDiffer) {
+        return qr[0].subtract(BigInteger.ONE);
+    }
+    return qr[0];
+}
+
+static BigInteger ceilDiv(BigInteger a, BigInteger b) {
+    if (b.signum() == 0) {
+        throw new ArithmeticException("division by zero");
+    }
+
+    BigInteger q = floorDiv(a, b);
+    BigInteger r = a.subtract(q.multiply(b));
+    return r.signum() == 0 ? q : q.add(BigInteger.ONE);
+}
 ```
 
-cho giá trị làm tròn xuống cần dùng.
+`BigInteger.divideAndRemainder` chia theo hướng cắt về 0. Nếu phần dư khác 0 và hai toán hạng trái dấu, thương cắt về 0 lớn hơn thương sàn một đơn vị, nên hàm `floorDiv` trừ 1. Sau đó, phần dư theo thương sàn là `a-q*b`; nếu khác 0, thương trần bằng thương sàn cộng 1. Các hàm trên nhận số chia dương hoặc âm, miễn là khác 0.
 
-### 10.3. Cách làm tròn phải khớp với bước cập nhật
+## 8. Ứng dụng: chia dữ liệu thành nhóm và phân trang
 
-Nếu $left=2$, $right=3$, trung điểm làm tròn xuống là 2. Một vòng lặp cập nhật `left = mid` có thể không làm đoạn thu hẹp.
+Giả sử có `n` bản ghi và mỗi trang hiển thị tối đa `k` bản ghi, với `n≥0`, `k>0`. Số trang cần thiết là:
 
-Cần chọn quy tắc cập nhật phù hợp, chẳng hạn tiến qua `mid` khi loại nó, hoặc dùng trung điểm làm tròn lên nếu đặc tả nhánh yêu cầu giữ `mid` làm cận trái mới.
+\[
+pages=\left\lceil\frac{n}{k}\right\rceil.
+\]
 
-Sàn và trần không chỉ ảnh hưởng giá trị trả về. Chúng còn ảnh hưởng bằng chứng tiến triển và kết thúc của thuật toán trên chỉ số rời rạc.
+Nếu `n=0`, số trang là 0. Nếu `n=20`, `k=10`, số trang là 2. Nếu `n=21`, `k=10`, số trang là 3.
 
-## 11. Đối chiếu với phép toán trong Java
+Chỉ số trang thường bắt đầu từ 0. Trang có chỉ số `p` chứa các phần tử tại vị trí từ `p·k` đến `min((p+1)·k,n)-1`, nếu khoảng này không rỗng. Hàm sàn và phép nhân/chia nguyên giúp ánh xạ vị trí phần tử sang trang:
 
-Với các số nguyên, phép chia `/` trong Java cắt thương về 0. Ví dụ:
+\[
+pageIndex(i)=\left\lfloor\frac{i}{k}\right\rfloor,
+\qquad 0\le i<n.
+\]
 
-```java
-int q1 = -7 / 3;                // -2
-int r1 = -7 % 3;                // -1
+Ví dụ với `k=10`, các chỉ số từ 0 đến 9 thuộc trang 0, từ 10 đến 19 thuộc trang 1, và chỉ số 20 thuộc trang 2.
 
-int q2 = Math.floorDiv(-7, 3);  // -3
-int r2 = Math.floorMod(-7, 3);  // 2
-```
+Ứng dụng tương tự xuất hiện khi chia công việc thành batch, chia tệp thành khối, phân phối yêu cầu vào worker hoặc xác định số thùng tối thiểu để chứa hàng.
 
-Với số chia dương như trong bài, `floorDiv` và `floorMod` khớp với biểu diễn:
+## 9. Ứng dụng: đếm bội số trong một đoạn số nguyên
 
-$$
-a=bq+r,\qquad0\le r<b.
-$$
+Với số nguyên dương `k`, số bội của `k` trong đoạn `[1,N]` là:
 
-Với số thực dấu phẩy động:
+\[
+\left\lfloor\frac{N}{k}\right\rfloor,
+\qquad N\ge0.
+\]
 
-```java
-Math.floor(-2.7);  // -3.0
-Math.ceil(-2.7);   // -2.0
-```
+Ví dụ từ 1 đến 20 có `⌊20/3⌋ = 6` bội của 3: `3,6,9,12,15,18`.
 
-Các hàm này trả kết quả dưới dạng số dấu phẩy động, dù giá trị trong ví dụ là giá trị nguyên.
+Trong đoạn số nguyên bất kỳ `[L,R]`, với `L≤R` và `k>0`, số bội của `k` là:
 
-Mô hình toán học xét các số thực chính xác. Một biến dấu phẩy động lưu một giá trị xấp xỉ cụ thể, nên các giá trị gần ranh giới nguyên cần được đối chiếu với biểu diễn thực sự đang tính. Với bài toán đếm nguyên, cách dùng phép chia và số dư nguyên phù hợp thường giữ ý nghĩa rời rạc rõ hơn.
+\[
+\boxed{
+\left\lfloor\frac{R}{k}\right\rfloor
+-
+\left\lfloor\frac{L-1}{k}\right\rfloor
+}.
+\]
 
-Các đầu vào ngoài miền số thực hữu hạn, hoặc phép toán không được xác định, cần được xử lý theo đặc tả chương trình; chúng không thuộc trực tiếp định nghĩa $\mathbb R\to\mathbb Z$ đang dùng trong bài.
+Ở đây phải dùng phép chia sàn cho cả hai thương nếu `L` có thể âm. Ví dụ, trong đoạn `[-5,5]`, các bội của 3 là `-3,0,3`, và công thức cho:
+
+\[
+\lfloor5/3\rfloor-\lfloor-6/3\rfloor=1-(-2)=3.
+\]
+
+Trong chương trình, cần chú ý `L-1` có thể tràn nếu `L` là giá trị nhỏ nhất của kiểu số nguyên. Có thể dùng `BigInteger` hoặc một cách biểu diễn giới hạn tương đương để xử lý miền cực trị.
+
+## 10. Ứng dụng: ánh xạ tọa độ vào ô lưới
+
+Giả sử mặt phẳng được chia thành các ô vuông có cạnh dài `s>0`, với các khoảng theo trục được quy ước là:
+
+\[
+[ks,(k+1)s),\qquad k\in\mathbb{Z}.
+\]
+
+Một tọa độ `x` thuộc ô có chỉ số:
+
+\[
+cell(x)=\left\lfloor\frac{x}{s}\right\rfloor.
+\]
+
+Ví dụ, nếu `s=10`:
+
+- `x=23` thuộc ô 2 vì `20≤23<30`.
+- `x=20` thuộc ô 2 vì đầu trái được tính vào ô.
+- `x=-1` thuộc ô -1 vì `-10≤-1<0`.
+- `x=-10` thuộc ô -1 vì `-10≤-10<0`.
+
+Nếu dùng phép chia nguyên cắt về 0 cho `-1/10`, chương trình nhận 0, trong khi ô đúng có chỉ số -1. Đây là lỗi thường gặp trong hệ thống lưới, bản đồ ô vuông, phân vùng không gian và xử lý tọa độ âm.
+
+## 11. Cận và phân tích thuật toán bằng hàm sàn, hàm trần
+
+Hàm sàn và hàm trần thường xuất hiện trong công thức đếm và phân tích độ phức tạp. Chúng giúp chuyển một đại lượng thực hoặc tỷ lệ thành số bước nguyên.
+
+Ví dụ, nếu mỗi vòng xử lý `k` phần tử và có `n` phần tử, số vòng cần thiết là `⌈n/k⌉`. Với `k` cố định và `n` tăng, số vòng có tốc độ tăng tuyến tính theo `n`, tức `Θ(n)`.
+
+Nếu một thuật toán chia đôi khoảng tìm kiếm ở mỗi bước, sau `t` bước kích thước khoảng không vượt quá xấp xỉ `n/2^t`. Số bước để kích thước còn không quá 1 được xác định bằng một biểu thức logarithm kết hợp floor/ceiling, thường có bậc `Θ(log n)`.
+
+Trong nhiều phân tích tiệm cận, floor và ceiling không làm thay đổi lớp độ phức tạp vì:
+
+\[
+x-1<\lfloor x\rfloor\le x
+\]
+
+và
+
+\[
+x\le\lceil x\rceil<x+1.
+\]
+
+Sai khác nhỏ hơn 1 thường không làm thay đổi bậc tăng trưởng khi `x` lớn. Tuy nhiên, trong công thức chỉ số, số nhóm, giới hạn vòng lặp hoặc điều kiện biên, sai khác một đơn vị có thể làm thuật toán bỏ sót hoặc xử lý lặp phần tử. Vì vậy không được bỏ floor/ceiling tùy tiện trong cài đặt chỉ vì chúng không ảnh hưởng đến Big-O.
 
 ## 12. Những lỗi thường gặp
 
-| Lỗi | Vấn đề | Cách sửa |
-|---|---|---|
-| Cắt về 0 rồi coi là hàm sàn | Sai với số âm không nguyên | Dùng định nghĩa số nguyên lớn nhất không vượt quá giá trị |
-| Luôn cộng 1 để lấy trần | Tạo kết quả thừa khi đã là số nguyên | Chỉ thêm khi có phần dư phù hợp |
-| Dùng làm tròn gần nhất cho sức chứa | Có thể thiếu nhóm | Dùng trần vì cần số nhóm nhỏ nhất đủ chứa |
-| Làm tròn từng số rồi cho rằng tổng không đổi | Phần lẻ có thể cộng thành phần nguyên mới | Giữ đúng thứ tự phép toán và dùng bất đẳng thức phù hợp |
-| Bỏ qua loại đầu mút của khoảng | Đếm thừa hoặc thiếu một phần tử | Giải điều kiện cho chỉ số nguyên trước khi đếm |
-| Dùng thương cắt về 0 trong công thức sàn có số âm | Thương và số dư theo quy ước khác | Dùng phép chia sàn hoặc điều chỉnh công thức |
-| Gọi trần sau khi đã chia nguyên | Phần lẻ đã bị mất | Dùng thương và số dư, hoặc phép chia thực đúng mục tiêu |
-| Dùng công thức đúng số học nhưng làm tràn biểu thức trung gian | Cài đặt không khớp mô hình số nguyên | Chọn dạng tính phù hợp với miền kiểu dữ liệu |
-| Chọn trung điểm nhưng không kiểm tra tiến triển | Vòng lặp có thể giữ nguyên cận | Đối chiếu cách làm tròn với quy tắc cập nhật |
+**Nhầm floor với cắt về 0.** Với `x=-2.6`, floor là `-3`, còn cắt về 0 là `-2`. Chúng chỉ trùng nhau khi `x≥0` hoặc `x` nguyên.
 
-## 13. Bài tập tự kiểm tra
+**Dùng công thức ceil division khi có số âm.** Công thức `(a+b-1)/b` chỉ áp dụng trực tiếp trong trường hợp `a≥0`, `b>0` với phép chia nguyên phù hợp. Không dùng nó như công thức tổng quát cho mọi dấu.
 
-### Bài 1: Sàn, trần và cắt về 0
+**Để tràn số khi cộng `k-1`.** Công thức `(n+k-1)/k` có thể vượt giới hạn kiểu dù kết quả cuối cùng nằm trong miền. Có thể dùng thương và phần dư để tránh phép cộng trung gian.
 
-Tính ba giá trị cho $x=-3{,}4$.
+**Dùng `%` khi cần phần dư theo floor division.** Trong Java, `%` có dấu của số bị chia; `Math.floorMod` có quy tắc phần dư gắn với `floorDiv`. Hãy chọn đúng phép toán theo công thức.
 
-**Gợi ý đáp án:** sàn bằng $-4$, trần bằng $-3$, cắt về 0 bằng $-3$.
+**Sai biên khoảng.** Khoảng `[ks,(k+1)s)` chứa đầu trái nhưng không chứa đầu phải. Thay đổi quy ước thành khoảng đóng hoặc nửa mở có thể làm thay đổi chỉ số ở đúng biên.
 
-### Bài 2: Chia có dư với số âm
+**Bỏ qua trường hợp chia cho 0.** Hàm chia thương chỉ được xác định khi số chia khác 0. Đặc tả và mã nguồn cần kiểm tra điều kiện này.
 
-Tìm $q,r$ sao cho:
+**Bỏ floor/ceiling trong công thức đếm.** Một nhóm cuối có thể chưa đầy nhưng vẫn cần được tính. Dùng floor thay cho ceiling có thể thiếu một nhóm.
 
-$$
--11=4q+r,\qquad0\le r<4.
-$$
+## 13. Quy trình chọn hàm sàn hay hàm trần
 
-**Gợi ý đáp án:** $q=\lfloor-11/4\rfloor=-3$, $r=-11-4(-3)=1$.
+Khi chuyển một bài toán sang công thức nguyên, hãy tự hỏi:
 
-### Bài 3: Số trang
+1. **Cần số nguyên lớn nhất không vượt quá giá trị hay số nguyên nhỏ nhất không nhỏ hơn giá trị?** Chọn `⌊x⌋` hoặc `⌈x⌉` theo đúng yêu cầu.
+2. **Đầu vào có thể âm không?** Nếu có, không giả định phép chia nguyên của ngôn ngữ tương đương floor division.
+3. **Khoảng có chứa biên trái và biên phải không?** Xác định rõ `[a,b]`, `[a,b)`, `(a,b]` hay `(a,b)`.
+4. **Có nguy cơ tràn số không?** Kiểm tra phép cộng bù, phép nhân và giá trị trung gian.
+5. **Đối miền của hàm là gì?** Floor và ceiling trả về số nguyên, còn đầu vào có thể là số thực hoặc tỷ số.
+6. **Có thể kiểm tra bằng ví dụ biên không?** Thử số nguyên chính xác, số ngay trên/dưới số nguyên, số âm và số 0.
 
-Có 101 bản ghi, mỗi trang chứa tối đa 20 bản ghi. Cần bao nhiêu trang? Nếu có đúng 100 bản ghi thì sao?
+Một bộ ca kiểm tra nhỏ nên có các giá trị như `3`, `3.2`, `-3`, `-3.2`, `0` và các trường hợp sát biên. Các ví dụ này thường phát hiện nhầm lẫn giữa floor, ceiling và truncation.
 
-**Gợi ý đáp án:** lần lượt $\lceil101/20\rceil=6$ và $\lceil100/20\rceil=5$. Trường hợp chia hết không cần thêm trang.
+## 14. Tự kiểm tra
 
-### Bài 4: Đếm bội số
+1. Tính `⌊4.9⌋`, `⌈4.9⌉`, `⌊-4.9⌋` và `⌈-4.9⌉`.
+2. Vì sao `⌊-2.4⌋` không bằng phép cắt phần thập phân về 0?
+3. Viết điều kiện tương đương với `⌊x⌋ = 7`.
+4. Với `n=23` phần tử và sức chứa mỗi nhóm `k=5`, cần ít nhất bao nhiêu nhóm?
+5. Trong đoạn `[-8,8]`, có bao nhiêu bội số của 4? Dùng công thức floor.
+6. Nếu ô lưới có cạnh 10 và khoảng ô là `[10k,10(k+1))`, tọa độ `x=-1` thuộc ô nào?
+7. Trong Java, `-17 / 5` và `Math.floorDiv(-17,5)` khác nhau thế nào?
+8. Vì sao `(n+k-1)/k` có thể không an toàn với kiểu số nguyên hữu hạn?
 
-Có bao nhiêu bội của 5 trong đoạn nguyên $[-12,13]$?
+**Gợi ý trả lời:**
 
-**Gợi ý đáp án:** các bội là $-10,-5,0,5,10$, có 5 số. Công thức cho $\lfloor13/5\rfloor-\lfloor-13/5\rfloor=2-(-3)=5$.
+1. `4`, `5`, `-5`, `-4`.
+2. Vì floor lấy số nguyên lớn nhất không vượt quá đầu vào, nên `⌊-2.4⌋=-3`; cắt về 0 cho `-2`.
+3. `7 ≤ x < 8`.
+4. `⌈23/5⌉ = 5` nhóm.
+5. `⌊8/4⌋ - ⌊(-8-1)/4⌋ = 2 - ⌊-9/4⌋ = 2 - (-3) = 5` bội số: `-8,-4,0,4,8`.
+6. Ô `k=-1`, vì `-10 ≤ -1 < 0`.
+7. `-17 / 5` cho `-3` do cắt về 0; `Math.floorDiv(-17,5)` cho `-4` do làm tròn xuống.
+8. Phép cộng `n+k-1` có thể vượt giới hạn kiểu trước khi phép chia được thực hiện. Dùng thương và phần dư hoặc kiểu số rộng hơn/BigInteger.
 
-### Bài 5: Đầu mút mở và đóng
+## Kết luận
 
-So sánh số số nguyên trong $[2,5]$ và $[2,5)$.
-
-**Gợi ý đáp án:** khoảng đóng có 2, 3, 4, 5 nên có 4 số. Khoảng nửa mở không lấy 5 nên có 3 số.
-
-### Bài 6: Một đẳng thức sai
-
-Có đúng rằng $\lfloor x+y\rfloor=\lfloor x\rfloor+\lfloor y\rfloor$ với mọi số thực không?
-
-**Gợi ý đáp án:** không. Lấy $x=y=0{,}6$, vế trái bằng 1 còn vế phải bằng 0.
-
-## 14. Quy trình chọn sàn hoặc trần
-
-Khi bài toán yêu cầu một kết quả nguyên, nên đi theo thứ tự:
-
-1. Viết điều kiện mà kết quả nguyên phải thỏa.
-2. Xác định cần số nguyên lớn nhất ở phía dưới hay nhỏ nhất ở phía trên.
-3. Chuyển thành hàm sàn hoặc trần bằng định nghĩa.
-4. Kiểm tra các giá trị nguyên đúng biên, có phần dư và bằng 0.
-5. Nếu có số âm, phân biệt với cắt về 0.
-6. Khi cài đặt, đối chiếu quy tắc phép chia, biểu diễn số và các biểu thức trung gian.
-7. Với vòng lặp, kiểm tra cách làm tròn có giữ tiến triển hay không.
-
-Hàm sàn và hàm trần đưa một điều kiện liên tục về một lựa chọn nguyên chính xác. Bắt đầu từ bất đẳng thức cần đáp ứng giúp xác định đúng hướng làm tròn và tránh những sai lệch một đơn vị thường gặp trong bài toán rời rạc.
+Hàm sàn `⌊x⌋` trả về số nguyên lớn nhất không vượt quá `x`; hàm trần `⌈x⌉` trả về số nguyên nhỏ nhất không nhỏ hơn `x`. Chúng khác phép cắt về 0 khi đầu vào âm không nguyên. Trong bài toán rời rạc, các hàm này giúp tính số nhóm, số trang, chỉ số ô lưới, số bội số và giới hạn vòng lặp. Khi triển khai, cần xét ngữ nghĩa chia nguyên của ngôn ngữ, dấu của toán hạng, biên khoảng và nguy cơ tràn số để bảo đảm chương trình thực hiện đúng mô hình toán học.

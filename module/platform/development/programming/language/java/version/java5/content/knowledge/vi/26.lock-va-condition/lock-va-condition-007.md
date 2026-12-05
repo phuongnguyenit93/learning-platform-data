@@ -1,111 +1,210 @@
-# `Condition` và hàng đợi chờ theo điều kiện
+# Condition và hàng đợi chờ theo điều kiện
 
-## 1. Có khóa chưa chắc đã đủ điều kiện làm việc
+## 1. Condition giải quyết vấn đề gì?
 
-Khóa giúp một luồng kiểm tra và sửa trạng thái dùng chung một cách có phối hợp. Nhưng có những lúc luồng đã lấy được khóa mà vẫn chưa thể tiếp tục:
+Trong chương trình nhiều luồng, một luồng thường chỉ có thể tiếp tục khi một điều kiện trạng thái trở thành đúng. Ví dụ:
 
-- Bên lấy dữ liệu thấy bộ đệm đang trống.
-- Bên đưa dữ liệu thấy bộ đệm đã đầy.
-- Một tác vụ thấy tài nguyên chưa được chuẩn bị xong.
+- Consumer chỉ lấy dữ liệu khi buffer không rỗng.
+- Producer chỉ thêm dữ liệu khi buffer còn chỗ.
+- Một worker chỉ xử lý khi tài nguyên đã sẵn sàng.
+- Một luồng chỉ tiếp tục khi tác vụ trước đã hoàn tất.
 
-Nếu luồng giữ khóa rồi liên tục kiểm tra, bên khác có thể không lấy được khóa để làm điều kiện thay đổi. Nếu nhả khóa rồi tự ngủ một khoảng, chương trình lại phải đoán thời gian và có thể bỏ lỡ thời điểm phù hợp.
+`java.util.concurrent.locks.Condition` cung cấp cơ chế để luồng đang giữ một `Lock` tạm thời nhường khóa và chờ điều kiện. Khi một luồng khác thay đổi trạng thái, nó có thể báo hiệu bằng `signal()` hoặc `signalAll()`.
 
-`Condition` cung cấp cách chờ gắn với một khóa: luồng tạm nhả khóa trong lúc chờ, rồi lấy lại khóa trước khi tiếp tục kiểm tra trạng thái. Một khóa có thể gắn nhiều `Condition`, giúp tách các nhóm luồng chờ những điều kiện khác nhau.
+`Condition` được đưa vào cùng framework `Lock` từ Java 5 và vẫn là API chuẩn trong Java hiện đại. Nó đặc biệt hữu ích khi một lock cần nhiều hàng đợi chờ cho các điều kiện khác nhau, chẳng hạn một hàng đợi cho consumer chờ dữ liệu và một hàng đợi cho producer chờ chỗ trống.
 
-Ví dụ một ô đệm:
+Sau bài học, bạn có thể:
 
-```text
-cùng một khóa bảo vệ: có dữ liệu hay không, dữ liệu là gì
-        ├── Condition có dữ liệu: bên lấy chờ ở đây khi ô trống
-        └── Condition còn chỗ: bên đưa chờ ở đây khi ô đầy
-```
+- Tạo `Condition` từ `Lock.newCondition()`.
+- Giải thích cách `await()` nhường lock và lấy lại lock trước khi tiếp tục.
+- Viết vòng chờ bằng `while` để xử lý spurious wakeup và thay đổi điều kiện.
+- Phân biệt `signal()` với `signalAll()`.
+- Tránh lost signal bằng cách kiểm tra predicate và chờ dưới cùng một lock.
+- Dùng timed wait và xử lý interrupt đúng cách.
+- Xây dựng bounded buffer với hai condition độc lập.
 
-`Condition` không chứa thay một biến boolean cho nghiệp vụ. Nó quản lý việc chờ và phát tín hiệu; điều kiện thật sự vẫn là một biểu thức trên trạng thái được khóa bảo vệ.
+## 2. Tạo Condition từ Lock
 
-## 2. Tạo `Condition` từ đúng khóa
-
-Với `ReentrantLock`:
+`Condition` được gắn với một đối tượng `Lock`. Thông thường, ứng dụng tạo lock và condition cùng nhau:
 
 ```java
-private final ReentrantLock lock = new ReentrantLock();
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+
+public class ConditionSetup {
+    private final Lock lock = new ReentrantLock();
+    private final Condition changed = lock.newCondition();
+}
+```
+
+Một `Condition` không phải là một lock độc lập. Nó đại diện cho hàng đợi chờ gắn với lock đã tạo ra nó. Luồng phải giữ đúng lock đó khi gọi `await()`, `signal()` hoặc `signalAll()`.
+
+Nếu gọi `await()` hay `signal()` khi không giữ lock tương ứng, implementation như `ReentrantLock` sẽ ném `IllegalMonitorStateException`.
+
+### 2.1. Một lock có thể có nhiều condition
+
+Một lock có thể tạo nhiều `Condition`, mỗi condition đại diện một nhóm luồng chờ predicate riêng:
+
+```java
+private final Lock lock = new ReentrantLock();
 private final Condition notEmpty = lock.newCondition();
 private final Condition notFull = lock.newCondition();
 ```
 
-Đây là các khai báo trường để đặt trong một lớp, với import từ `java.util.concurrent.locks`. Hai condition đều gắn với chính `lock`.
+- `notEmpty`: consumer chờ khi không có phần tử.
+- `notFull`: producer chờ khi buffer đã đầy.
 
-Không tạo condition từ khóa A rồi bảo vệ dữ liệu bằng khóa B. Khi dùng condition do `ReentrantLock` tạo, luồng phải đang giữ khóa liên quan để gọi các phương thức chờ hoặc phát tín hiệu; dùng sai gây `IllegalMonitorStateException`.
+Khi producer thêm phần tử, nó báo hiệu `notEmpty`. Khi consumer lấy phần tử, nó báo hiệu `notFull`. Hai nhóm luồng không cần đánh thức lẫn nhau khi predicate của nhóm kia chưa thay đổi.
 
-Quy tắc gắn condition với khóa và cách chờ được mô tả trong [Java SE `Condition`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/locks/Condition.html). Các phương thức trong bài vẫn được hỗ trợ trên JDK hiện hành; [hợp đồng `ReentrantLock.newCondition`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html#newCondition()) nêu hành vi cụ thể của condition được dùng ở đây.
+Đây là khác biệt quan trọng so với một wait set duy nhất trên intrinsic monitor: `Condition` cho phép một lock có nhiều hàng đợi chờ được đặt tên theo điều kiện nghiệp vụ.
 
-Không nhầm monitor của chính đối tượng condition với cơ chế này. `synchronized(notEmpty)`, `notEmpty.wait()` hoặc `notEmpty.notify()` dùng monitor của đối tượng Java đó, không phải cơ chế `await`/`signal` liên kết với `lock`.
+## 3. await(): nhường lock và chờ
 
-## 3. Một lần `await()` thực hiện những gì?
+`await()` thực hiện một chuỗi hành động gắn kết:
 
-Mẫu căn bản:
+1. Luồng đang giữ lock gọi `await()`.
+2. Lock được nhả ra một cách nguyên tử cùng lúc luồng đi vào trạng thái chờ của condition.
+3. Luồng được đánh thức bởi `signal()`, `signalAll()`, interrupt hoặc một lần thức dậy ngoài dự kiến.
+4. Trước khi `await()` trả về hoặc ném `InterruptedException`, luồng phải lấy lại lock.
+5. Luồng tiếp tục thực thi trong khi vẫn giữ lock.
+
+Điều này cho phép luồng khác lấy cùng lock, thay đổi trạng thái dùng chung và báo hiệu. Nếu `await()` chỉ tạm dừng mà không nhả lock, producer sẽ không thể lấy lock để làm điều kiện chờ trở thành đúng.
+
+Ví dụ tối giản:
 
 ```java
-lock.lockInterruptibly();
+lock.lock();
 try {
     while (!ready) {
         readyCondition.await();
     }
-    useReadyState();
+
+    useReadyResource();
 } finally {
     lock.unlock();
 }
 ```
 
-Đây là đoạn minh họa, giả định `readyCondition` được tạo từ `lock`, `ready` là trạng thái dùng chung và `useReadyState` thuộc ứng dụng.
+`await()` khai báo `throws InterruptedException`. Luồng có thể được yêu cầu dừng trong khi chờ; caller cần truyền exception lên hoặc xử lý theo giao thức interrupt của ứng dụng.
 
-Dòng thời gian khi `ready` chưa đúng:
+## 4. Luôn kiểm tra predicate trong vòng while
 
-1. Luồng A giữ khóa và kiểm tra điều kiện.
-2. A gọi `await`: thao tác chờ phối hợp việc nhả khóa với đưa A vào trạng thái chờ condition.
-3. Luồng B có thể lấy khóa, cập nhật trạng thái và gọi `signal` hoặc `signalAll`.
-4. A được đánh thức nhưng còn phải lấy lại khóa; nó chưa lập tức chạy vùng tới hạn cùng B.
-5. Sau khi lấy lại khóa, A kiểm tra điều kiện trong vòng `while` rồi mới quyết định tiếp tục hoặc chờ lại.
-
-Có thể hình dung hai nhóm chờ:
-
-```text
-đang chờ Condition
-        ↓ được đánh thức / chờ lại khóa
-đang tranh quyền lấy Lock
-        ↓ lấy được
-kiểm tra lại trạng thái trong vùng khóa
-```
-
-Đây là mô hình để hiểu quyền chạy, không yêu cầu ứng dụng tự thao tác vào hàng chờ nội bộ của thư viện.
-
-Trong lúc A chờ condition, khóa liên quan được nhả. Nếu A còn giữ một khóa ứng dụng khác, `await` không tự nhả khóa khác đó. Giữ thêm khóa mà B cần có thể tạo chu trình chờ dù đã dùng condition đúng ở lớp ngoài.
-
-## 4. Vì sao bắt buộc kiểm tra bằng `while`?
-
-Không nên viết:
+Không viết:
 
 ```java
-if (!ready) {
-    readyCondition.await();
+lock.lock();
+try {
+    if (!itemsAvailable) {
+        notEmpty.await();
+    }
+    consumeItem();
+} finally {
+    lock.unlock();
 }
-useReadyState();
 ```
 
-Đây là đoạn minh họa lỗi trong giao thức chờ. Có ít nhất hai lý do phải kiểm tra lại:
+Hãy dùng:
 
-**Đánh thức không do tín hiệu mong đợi:** API cho phép đánh thức giả (spurious wakeup), nên `await` có thể trở về mà trạng thái chưa đáp ứng.
+```java
+lock.lock();
+try {
+    while (!itemsAvailable) {
+        notEmpty.await();
+    }
+    consumeItem();
+} finally {
+    lock.unlock();
+}
+```
 
-**Trạng thái thay đổi trước lúc lấy lại khóa:** một bên khác có thể dùng mất tài nguyên trước khi luồng vừa được đánh thức lấy lại khóa. Ví dụ hai bên lấy cùng chờ dữ liệu, một phần tử được thêm, nhưng chỉ một bên lấy được phần tử đó.
+Có ba lý do chính:
 
-Vì vậy, ý nghĩa đúng là “được nhắc kiểm tra lại”, không phải “đã được cấp chắc chắn tài nguyên”. `while` thể hiện điều kiện cho phép tiến hành và tiếp tục bảo vệ nó dưới cùng khóa.
+1. **Spurious wakeup:** `await()` có thể trả về dù không có signal tương ứng. Luồng phải kiểm tra lại điều kiện thực tế.
+2. **Nhiều waiter cùng được đánh thức:** sau `signalAll()`, nhiều luồng tranh nhau lock. Luồng lấy lock trước có thể tiêu thụ tài nguyên khiến predicate trở lại false trước khi waiter tiếp theo chạy.
+3. **Điều kiện có thể thay đổi trước khi luồng lấy lại lock:** signal chỉ làm waiter đủ điều kiện cạnh tranh để lấy lock; nó không bảo đảm predicate vẫn đúng khi waiter tiếp tục.
 
-Việc đọc biến điều kiện ở ngoài khóa rồi chỉ khóa quanh `await` cũng không tạo cùng giao thức: trạng thái có thể đổi giữa lần kiểm tra và lúc bắt đầu chờ. Hãy giữ cả kiểm tra, chờ, cập nhật liên quan và phát tín hiệu trong cấu trúc được thiết kế bằng cùng khóa.
+`Condition` không lưu một “vé cho phép” để mọi lần signal tương lai tự động làm await kế tiếp bỏ qua việc chờ. Predicate dùng chung mới là nguồn sự thật; signal chỉ giúp waiter kiểm tra lại predicate.
 
-## 5. `signal` không chuyển giao khóa và không lưu một vé cho tương lai
+## 5. signal() và signalAll()
 
-`signal()` chọn một luồng đang chờ condition để đánh thức. `signalAll()` đánh thức tất cả bên đang chờ condition đó. Sau khi được đánh thức, các luồng vẫn cần lấy lại khóa và kiểm tra điều kiện.
+Hai phương thức báo hiệu đều phải được gọi khi đang giữ lock liên kết:
 
-Phía tạo điều kiện thường làm:
+- `signal()`: đánh thức một luồng đang chờ trên condition, nếu có.
+- `signalAll()`: đánh thức tất cả luồng đang chờ trên condition.
+
+Luồng được báo hiệu chưa lập tức chạy tiếp. Nó phải cạnh tranh để lấy lại lock; chỉ sau khi lấy được lock thì `await()` mới hoàn tất và luồng mới tiếp tục.
+
+| Tiêu chí | `signal()` | `signalAll()` |
+| --- | --- | --- |
+| Số waiter được chuyển khỏi hàng đợi condition | Một waiter nếu có | Tất cả waiter hiện có |
+| Khi phù hợp | Một thay đổi trạng thái thường chỉ cho phép một waiter tiến triển | Thay đổi trạng thái có thể ảnh hưởng mọi waiter |
+| Chi phí đánh thức | Thường thấp hơn | Có thể tạo nhiều tranh chấp lock |
+| Có bảo đảm waiter chạy ngay không? | Không | Không |
+| Có bảo đảm thứ tự waiter không? | Không nên giả định thứ tự nếu hợp đồng implementation không quy định | Không nên giả định thứ tự |
+
+### 5.1. Gọi signal sau khi cập nhật trạng thái
+
+Mẫu phổ biến:
+
+```java
+lock.lock();
+try {
+    ready = true;
+    readyCondition.signal();
+} finally {
+    lock.unlock();
+}
+```
+
+Luồng chờ kiểm tra `ready` và gọi `await()` dưới cùng lock. Luồng báo hiệu cập nhật `ready` và gọi `signal()` khi giữ lock đó. Nhờ vậy, việc kiểm tra predicate, nhường lock và cập nhật trạng thái được phối hợp, tránh khoảng trống khiến signal bị mất giữa lần kiểm tra và lúc bắt đầu chờ.
+
+### 5.2. Khi nào cần signalAll?
+
+Dùng `signalAll()` khi một thay đổi trạng thái có thể làm nhiều waiter đủ điều kiện, hoặc khi đóng tài nguyên và muốn mọi waiter thức dậy để quan sát trạng thái đóng.
+
+Ví dụ, khi một buffer chuyển sang trạng thái `closed`, cả producer đang chờ buffer có chỗ và consumer đang chờ dữ liệu đều cần được đánh thức. Trong trường hợp này, có thể gọi `signalAll()` trên từng condition liên quan.
+
+Không dùng `signalAll()` một cách máy móc sau mỗi thao tác thêm một phần tử vào buffer. Nếu chỉ có một phần tử mới, đánh thức một consumer thường đủ; các waiter khác sẽ tiếp tục chờ.
+
+## 6. Tránh lost signal
+
+Một signal được gửi khi chưa có waiter không được lưu lại để dành cho lần `await()` sau. Vì vậy, đoạn code kiểm tra predicate ngoài lock rồi mới chờ có thể mất tín hiệu:
+
+```java
+// Sai: kiểm tra trạng thái ngoài lock
+if (!ready) {
+    lock.lock();
+    try {
+        readyCondition.await();
+    } finally {
+        lock.unlock();
+    }
+}
+```
+
+Lịch chạy có thể xảy ra như sau:
+
+1. Consumer kiểm tra `ready == false`.
+2. Producer đặt `ready = true` và gọi `signal()` khi chưa có waiter.
+3. Consumer lấy lock rồi gọi `await()`.
+4. Không còn signal nào khác; consumer có thể chờ mãi dù `ready` đã true.
+
+Mẫu đúng là kiểm tra predicate và gọi await trong cùng một vùng giữ lock:
+
+```java
+lock.lock();
+try {
+    while (!ready) {
+        readyCondition.await();
+    }
+    useReadyResource();
+} finally {
+    lock.unlock();
+}
+```
+
+Producer cũng phải cập nhật predicate và báo hiệu dưới cùng lock:
 
 ```java
 lock.lock();
@@ -117,213 +216,255 @@ try {
 }
 ```
 
-Đoạn này giả định các biến đã khai báo phù hợp. Cập nhật trạng thái trước rồi báo dưới cùng khóa làm ý định rõ ràng. Phát tín hiệu không tự sửa biến `ready`; chỉ `signalAll()` mà vẫn giữ `ready == false` sẽ khiến các bên được đánh thức quay lại chờ.
+`await()` nhả lock nguyên tử khi bắt đầu chờ, nên producer không thể chen vào giữa lần kiểm tra predicate bên trong vùng lock và thao tác nhường lock mà làm mất signal.
 
-Nếu chưa có ai chờ, `signal` không tích trữ một “vé đánh thức”. Điều giữ lại ý nghĩa cho bên đến sau là trạng thái đã được cập nhật. Bên đến sau lấy khóa, thấy `ready == true` và không gọi `await`.
+## 7. Ví dụ đầy đủ: bounded buffer với hai Condition
 
-Không gọi `signal` ngoài khóa liên quan khi dùng condition của `ReentrantLock`. Cũng không giữ khóa sau khi báo rồi chờ bên nhận làm tiếp: nó chưa thể tiến vào vùng khóa cho đến khi bên báo nhả.
+Bounded buffer là một ví dụ điển hình:
 
-## 6. Ví dụ Java 17+: một ô đệm và hai nhóm chờ
-
-Lưu thành `ConditionSlotDemo.java`. Ô đệm giữ tối đa một số nguyên. Bên đưa chờ `notFull` khi đầy; bên lấy chờ `notEmpty` khi trống. Biến `full` và `value` đều được bảo vệ bằng cùng khóa.
+- Producer chờ khi buffer đầy.
+- Consumer chờ khi buffer rỗng.
+- Khi producer thêm một phần tử, nó báo hiệu condition `notEmpty`.
+- Khi consumer lấy một phần tử, nó báo hiệu condition `notFull`.
 
 ```java
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
-public class ConditionSlotDemo {
-    static final class IntSlot {
-        private final ReentrantLock lock = new ReentrantLock();
-        private final Condition notEmpty = lock.newCondition();
-        private final Condition notFull = lock.newCondition();
-        private boolean full;
-        private int value;
+public final class BoundedBuffer<E> {
+    private final Object[] elements;
+    private int putIndex;
+    private int takeIndex;
+    private int count;
 
-        void put(int next) throws InterruptedException {
-            lock.lockInterruptibly();
-            try {
-                while (full) {
-                    notFull.await();
-                }
-                value = next;
-                full = true;
-                notEmpty.signal();
-            } finally {
-                lock.unlock();
-            }
+    private final Lock lock = new ReentrantLock();
+    private final Condition notEmpty = lock.newCondition();
+    private final Condition notFull = lock.newCondition();
+
+    public BoundedBuffer(int capacity) {
+        if (capacity <= 0) {
+            throw new IllegalArgumentException("capacity must be positive");
+        }
+        elements = new Object[capacity];
+    }
+
+    public void put(E element) throws InterruptedException {
+        if (element == null) {
+            throw new NullPointerException("element");
         }
 
-        int take(CountDownLatch firstWait) throws InterruptedException {
-            lock.lockInterruptibly();
-            try {
-                while (!full) {
-                    firstWait.countDown();
-                    notEmpty.await();
-                }
-                int result = value;
-                full = false;
-                notFull.signal();
-                return result;
-            } finally {
-                lock.unlock();
+        lock.lockInterruptibly();
+        try {
+            while (count == elements.length) {
+                notFull.await();
             }
+
+            elements[putIndex] = element;
+            putIndex = (putIndex + 1) % elements.length;
+            count++;
+
+            notEmpty.signal();
+        } finally {
+            lock.unlock();
         }
     }
 
-    public static void main(String[] args) throws Exception {
-        IntSlot slot = new IntSlot();
-        CountDownLatch firstWait = new CountDownLatch(1);
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        Future<List<Integer>> consumer = null;
-        Future<Void> producer = null;
-
+    @SuppressWarnings("unchecked")
+    public E take() throws InterruptedException {
+        lock.lockInterruptibly();
         try {
-            consumer = pool.submit(() -> {
-                List<Integer> received = new ArrayList<>();
-                for (int i = 0; i < 3; i++) {
-                    received.add(slot.take(firstWait));
-                }
-                return received;
-            });
-
-            if (!firstWait.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("consumer did not reach wait");
+            while (count == 0) {
+                notEmpty.await();
             }
-            producer = pool.submit((Callable<Void>) () -> {
-                slot.put(10);
-                slot.put(20);
-                slot.put(30);
-                return null;
-            });
 
-            producer.get(5, TimeUnit.SECONDS);
-            List<Integer> received = consumer.get(5, TimeUnit.SECONDS);
-            System.out.println("received: " + received);
-            System.out.println("sum: "
-                    + received.stream().mapToInt(Integer::intValue).sum());
+            E element = (E) elements[takeIndex];
+            elements[takeIndex] = null;
+            takeIndex = (takeIndex + 1) % elements.length;
+            count--;
+
+            notFull.signal();
+            return element;
         } finally {
-            if (producer != null) {
-                producer.cancel(true);
-            }
-            if (consumer != null) {
-                consumer.cancel(true);
-            }
-            pool.shutdownNow();
-            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("workers did not terminate");
-            }
+            lock.unlock();
+        }
+    }
+
+    public int size() {
+        lock.lock();
+        try {
+            return count;
+        } finally {
+            lock.unlock();
         }
     }
 }
 ```
 
-Biên dịch và chạy:
+### 7.1. Phân tích put()
 
-```shell
-javac --release 17 ConditionSlotDemo.java
-java ConditionSlotDemo
-```
+`put()` lấy lock interruptibly, sau đó kiểm tra `count == elements.length` trong vòng `while`. Nếu buffer đầy, producer gọi `notFull.await()`:
 
-Stdout khi hai tác vụ hoàn tất trong thời hạn minh họa:
+1. Producer nhường lock và chờ.
+2. Consumer lấy phần tử, giảm `count`.
+3. Consumer gọi `notFull.signal()`.
+4. Producer được đánh thức, lấy lại lock.
+5. Producer kiểm tra lại `count`; chỉ thêm phần tử khi buffer thực sự còn chỗ.
 
-```text
-received: [10, 20, 30]
-sum: 60
-```
+### 7.2. Phân tích take()
 
-Điểm cần đọc từ ví dụ:
+`take()` cũng dùng vòng `while`, nhưng chờ `notEmpty` khi `count == 0`. Sau khi lấy một phần tử, consumer giảm `count` và gọi `notFull.signal()` để một producer đang chờ có thể tiếp tục.
 
-1. Trước khi cho bên đưa chạy, luồng chính đợi bên lấy đến bước chờ ô trống. `firstWait` chỉ là công cụ điều phối ví dụ, không phải trạng thái nghiệp vụ của ô đệm.
-2. Bên lấy gọi `countDown` khi vẫn đang giữ khóa, ngay trước `await`. Dù bên đưa được lập lịch ngay sau đó, nó vẫn phải lấy khóa; quá trình chờ condition phối hợp nhả khóa nên không phải một khoảng “nhả trước, đăng ký chờ sau” do ứng dụng tự ghép.
-3. Sau khi `put` ghi giá trị và đặt `full = true`, nó báo `notEmpty`. Sau khi `take` lấy giá trị và đặt `full = false`, nó báo `notFull`.
-4. Các thay đổi của `full` và `value` nằm dưới cùng khóa. Không cần đánh dấu hai trường là `volatile` nếu mọi truy cập đều tuân theo đúng giao thức này.
-5. Không cần `sleep` để đoán đã có dữ liệu. Bên lấy chỉ tiếp tục khi vòng `while` xác nhận điều kiện dưới khóa.
+Hai condition tách biệt giúp thao tác thêm đánh thức consumer, còn thao tác lấy đánh thức producer. Nếu dùng một condition duy nhất rồi chỉ gọi `signal()`, implementation có thể đánh thức nhầm loại waiter: producer được đánh thức dù buffer vẫn đầy, trong khi consumer đủ điều kiện vẫn ngủ. Khi đó tiến độ có thể bị đình trệ.
 
-Chương trình biết trước có đúng ba phần tử và ba lần lấy, nên kết thúc hữu hạn. `IntSlot` không có giao thức đóng hay nhiều nguồn dữ liệu; không dùng nó như một hàng đợi tổng quát có vòng đời hoàn chỉnh. Trong ứng dụng cần hàng đợi tiêu chuẩn, ưu tiên `BlockingQueue` phù hợp thay vì tự viết lại cấu trúc chỉ để dùng condition.
+### 7.3. Vì sao count và index không cần volatile?
 
-## 7. Chọn `signal` hay `signalAll` theo điều kiện
+Các field `count`, `putIndex`, `takeIndex` và mảng `elements` chỉ được đọc/ghi khi giữ cùng `lock`. `ReentrantLock` cung cấp quan hệ đồng bộ giữa unlock và lần lock thành công tiếp theo, nên không cần khai báo các field này là `volatile`.
 
-`signal` có thể phù hợp khi mỗi lần cập nhật chỉ tạo điều kiện cho một bên chờ và các bên trong cùng nhóm có cùng điều kiện chờ. Ví dụ một lần đưa tạo một phần tử cho nhóm đang chờ `notEmpty`; một lần lấy tạo một chỗ cho nhóm đang chờ `notFull`.
+Không truy cập trực tiếp các field đó ngoài vùng lock. Nếu thêm phương thức quan sát hoặc cập nhật trạng thái, phải tiếp tục tuân thủ cùng quy tắc bảo vệ.
 
-`signalAll` thường cần cân nhắc khi:
+## 8. Chờ có thời hạn
 
-- Một thay đổi cho phép nhiều bên tiếp tục, chẳng hạn tài nguyên đã khởi tạo xong cho toàn bộ người đọc.
-- Cùng một condition được dùng cho nhiều biểu thức chờ khác nhau mà không bảo đảm bên được chọn có thể tiến triển.
-- Trạng thái chuyển sang đóng/dừng khiến mọi bên đang chờ phải thức dậy để thoát theo chính sách.
+Không phải lúc nào luồng cũng nên chờ vô hạn. `Condition` cung cấp các API timed wait:
 
-Dùng `signalAll` không bỏ được vòng `while`: các bên cùng thức sẽ tranh khóa, và điều kiện có thể chỉ còn đúng với một số bên. Đánh thức nhiều bên không cần thiết cũng có chi phí.
+- `awaitNanos(long nanosTimeout)`: chờ theo thời lượng nano giây và trả về ước lượng thời gian còn lại.
+- `await(long time, TimeUnit unit)`: chờ theo thời lượng và trả về `true` nếu được báo hiệu trước khi timeout, `false` nếu hết thời hạn.
+- `awaitUntil(Date deadline)`: chờ tới một thời điểm tuyệt đối biểu diễn bằng `Date`.
 
-Không giải thích việc chọn luồng chỉ bằng tên `Condition`. Hợp đồng giao diện cho phép các triển khai có chính sách riêng. Với condition của `ReentrantLock`, thư viện có quy tắc báo theo thứ tự chờ, nhưng việc được báo và việc được lập lịch/lấy lại khóa vẫn là các bước khác nhau. Đừng dựa vào một thứ tự chạy toàn hệ thống mà API không cam kết.
-
-## 8. Chờ có thời hạn vẫn phải kiểm tra lại trạng thái
-
-Một mẫu dùng `awaitNanos`:
+Với timeout theo thời lượng, `awaitNanos()` thường thuận tiện vì có thể truyền phần thời gian còn lại qua nhiều vòng kiểm tra predicate:
 
 ```java
-lock.lockInterruptibly();
-try {
-    long remaining = timeoutNanos;
-    while (!ready) {
-        if (remaining <= 0) {
-            return false;
+public boolean awaitReady(long timeout, TimeUnit unit)
+        throws InterruptedException {
+    long nanos = unit.toNanos(timeout);
+
+    lock.lockInterruptibly();
+    try {
+        while (!ready) {
+            if (nanos <= 0L) {
+                return false;
+            }
+            nanos = readyCondition.awaitNanos(nanos);
         }
-        remaining = readyCondition.awaitNanos(remaining);
+        return true;
+    } finally {
+        lock.unlock();
     }
-    return true;
-} finally {
-    lock.unlock();
 }
 ```
 
-Đây là thân phương thức minh họa, cần đặt trong ngữ cảnh có kiểu trả về `boolean`, khai báo `InterruptedException`, cùng các biến phù hợp. Giá trị thời gian còn lại được đưa vào vòng sau, thay vì bắt đầu lại toàn bộ timeout sau mỗi lần đánh thức.
+Không đặt lại toàn bộ timeout sau mỗi lần thức dậy. Nếu làm vậy, nhiều spurious wakeup hoặc signal không làm predicate đúng có thể kéo dài tổng thời gian chờ vượt quá thời hạn caller yêu cầu.
 
-Không dùng một lần trở về từ `await` như chứng nhận rằng `ready` đã đúng. Với `await(time, unit)`, boolean trả về cũng liên quan đến kết quả chờ chứ không tự đánh giá biến nghiệp vụ. Luôn kiểm tra lại biểu thức trạng thái trong giao thức đã khóa.
+`awaitNanos()` có thể trả về số âm nếu thời hạn đã hết. Sau khi thức dậy, vẫn phải kiểm tra predicate trong `while`; việc được signal không đồng nghĩa điều kiện đã đúng.
 
-Mẫu trên chỉ đặt ngân sách cho bước chờ condition theo cách thể hiện. Nó không tính thời gian lấy khóa ban đầu vào cùng một ngân sách tổng. Nếu yêu cầu thời hạn tổng từ lúc bắt đầu phương thức, cần tính phần còn lại bằng một mốc thời gian chung và giới hạn cả các bước liên quan.
+### 8.1. Dùng awaitUninterruptibly()
 
-Luồng còn phải lấy lại khóa trước khi hoàn tất chờ, nên timeout không bảo đảm nó sẽ trở về đúng mốc đồng hồ nếu khóa còn đang bị giữ hoặc luồng được lập lịch muộn.
+`awaitUninterruptibly()` chờ cho tới khi được báo hiệu, không ném `InterruptedException`. Nếu luồng bị interrupt trong khi chờ, trạng thái interrupt được giữ và có thể được quan sát sau khi phương thức trở về.
 
-## 9. Ngắt, dừng và đường thoát
+Chỉ dùng phương thức này khi hợp đồng nghiệp vụ yêu cầu luồng tiếp tục chờ dù có interrupt. Nó không phù hợp với worker cần phản hồi nhanh yêu cầu dừng của executor hoặc ứng dụng.
 
-`await()` hỗ trợ `InterruptedException`. Với condition của `ReentrantLock`, khi việc chờ thoát vì ngắt, luồng lấy lại khóa trước khi ngoại lệ được đưa ra; khối `finally` vẫn có trách nhiệm nhả khóa đã sở hữu.
+## 9. Xử lý InterruptedException
 
-Đây là điểm khác với ngắt trong `lockInterruptibly` ở ngay trước `try`: nếu chưa lấy được khóa ban đầu thì chưa vào khối cần nhả. Giữ đúng cấu trúc giúp không nhả thiếu hoặc nhả khóa chưa sở hữu.
+Các phương thức `await()`, `awaitNanos()` và timed `await(...)` có thể ném `InterruptedException`. Khi exception được ném, luồng đã lấy lại lock trước khi thoát khỏi phương thức chờ; khối `finally` vẫn phải unlock như bình thường.
 
-Một lớp có thể truyền `InterruptedException` ra để tầng quản lý quyết định. Nếu ở biên `Runnable` và quyết định dừng, thường khôi phục cờ ngắt rồi thoát theo chính sách. Không bắt ngắt rồi quay lại chờ vô hạn nếu mục tiêu là cho phép hủy.
+Trong phương thức có thể truyền checked exception:
 
-Khi có trạng thái đóng, một vòng chờ có thể cần biểu thức như “chưa có dữ liệu và chưa đóng”. Phương thức đóng phải cập nhật trạng thái dưới khóa và đánh thức những nhóm cần kiểm tra lại. Chỉ đặt một cờ ngoài khóa nhưng không đánh thức sẽ để các luồng còn ngủ không biết đã cần dừng.
+```java
+public void waitUntilReady() throws InterruptedException {
+    lock.lockInterruptibly();
+    try {
+        while (!ready) {
+            readyCondition.await();
+        }
+        useReadyResource();
+    } finally {
+        lock.unlock();
+    }
+}
+```
 
-`signal` không phải cơ chế khôi phục lỗi của cả hệ thống. Nếu bên được giao tạo dữ liệu đã lỗi, cần tầng quản lý phát hiện và quyết định đóng, hủy hoặc thử lại. Một giao thức condition đúng cục bộ vẫn có thể chờ mãi nếu không ai còn khả năng làm điều kiện thay đổi.
+Trong callback không thể khai báo checked exception, có thể khôi phục cờ interrupt rồi kết thúc:
 
-## 10. Các lỗi cần nhận diện
+```java
+try {
+    lock.lockInterruptibly();
+    try {
+        while (!ready) {
+            readyCondition.await();
+        }
+        useReadyResource();
+    } finally {
+        lock.unlock();
+    }
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+    return;
+}
+```
 
-| Lỗi | Hệ quả |
-| --- | --- |
-| Dùng `if` thay `while` | Tiếp tục khi điều kiện chưa đúng sau đánh thức hoặc tranh chấp |
-| Kiểm tra trạng thái ngoài khóa rồi chờ | Có khoảng đua giữa kiểm tra và đăng ký chờ |
-| Gọi `await`/`signal` mà không giữ khóa liên quan | Lỗi quyền sở hữu với condition của `ReentrantLock` |
-| Chỉ báo mà không cập nhật trạng thái | Bên chờ thức rồi phải chờ lại |
-| Báo nhầm condition | Nhóm có thể tiến triển vẫn không được đánh thức |
-| Nghĩ `signal` lưu vé khi chưa có ai chờ | Bên đến sau chờ mãi nếu không có trạng thái để nhận biết |
-| Giữ khóa rồi `sleep` thay cho `await` | Bên khác không lấy được khóa để thay đổi điều kiện |
-| Đợi bên được báo làm tiếp trong khi chưa nhả khóa | Bên đó chưa lấy lại được khóa nên không tiến triển |
-| Quên `unlock` trong `finally` | Ngoại lệ có thể giữ khóa và chặn cả hệ thống |
+Không bắt `InterruptedException` rồi tiếp tục vòng chờ mà không ghi nhận tín hiệu. Điều đó làm luồng khó dừng và có thể khiến shutdown của executor kéo dài.
 
-## 11. Tự kiểm tra
+## 10. Condition so với wait/notify
 
-1. `Condition` có tự chứa biến boolean mà ứng dụng đang chờ không?
-2. Một luồng vừa được `signal` có thể chạy ngay vùng tới hạn đồng thời với bên báo không?
-3. Vì sao luồng đến sau một lần báo không cần “vé đánh thức” nếu trạng thái đã đúng?
-4. Khi `await` chờ, nó có nhả mọi khóa mà luồng đang giữ không?
-5. Có thể dùng `signalAll` để bỏ vòng `while` không?
-6. Tại sao bộ đệm dùng hai condition dù cùng một khóa bảo vệ?
+`Condition` và `Object.wait()/notify()` cùng giải quyết việc chờ một điều kiện, nhưng có mô hình khóa khác nhau:
 
-Gợi ý: (1) Không, biểu thức điều kiện nằm trên trạng thái của ứng dụng. (2) Không, nó cần lấy lại khóa. (3) Nó kiểm tra trạng thái dưới khóa rồi không cần chờ. (4) Chỉ nhả khóa liên quan theo hợp đồng, không tự nhả khóa khác. (5) Không. (6) Để phân biệt nhóm cần dữ liệu với nhóm cần chỗ trống và báo đúng nhóm có thể tiến triển.
+| Tiêu chí | `Object.wait()/notify()` | `Condition.await()/signal()` |
+| --- | --- | --- |
+| Cơ chế khóa | Intrinsic monitor của object | Một `Lock` tường minh |
+| Điều kiện gọi | Phải sở hữu monitor tương ứng | Phải giữ lock liên kết với condition |
+| Chờ | `wait()` nhả monitor và lấy lại trước khi trả về | `await()` nhả lock và lấy lại trước khi trả về |
+| Báo hiệu | `notify()` hoặc `notifyAll()` | `signal()` hoặc `signalAll()` |
+| Nhiều wait set cho một khóa | Một wait set trên mỗi object monitor | Có thể tạo nhiều Condition trên một Lock |
+| Timed wait | `wait(long, int)` | `awaitNanos`, `await(time, unit)`, `awaitUntil` |
+| Chờ interruptible | Có | Có |
+
+`wait/notify` vẫn là API Java hợp lệ. Khi ứng dụng đã dùng `Lock` và cần nhiều hàng đợi chờ theo predicate, `Condition` thể hiện cấu trúc rõ ràng hơn. Không trộn lẫn monitor của object với lock của condition: gọi `synchronized(lock)` không thay thế việc gọi `lock.lock()`.
+
+## 11. Những lỗi thường gặp
+
+| Lỗi | Hậu quả | Cách làm đúng |
+| --- | --- | --- |
+| Gọi `await()` khi không giữ lock liên kết | `IllegalMonitorStateException` | Giữ đúng Lock trước khi await |
+| Dùng `if` thay vì `while` | Spurious wakeup hoặc waiter khác tiêu thụ tài nguyên có thể làm predicate sai | Luôn kiểm tra lại predicate trong vòng while |
+| Cập nhật predicate ngoài lock | Data race hoặc mất tín hiệu | Bảo vệ predicate và signal bằng cùng lock |
+| Nghĩ signal làm waiter chạy ngay | Waiter còn phải lấy lại lock | Nhả lock sau khi cập nhật và báo hiệu |
+| Dùng `signal()` cho nhiều nhóm waiter trên cùng condition | Có thể đánh thức waiter không đủ điều kiện trong khi waiter phù hợp vẫn ngủ | Dùng condition riêng cho predicate hoặc signalAll khi thích hợp |
+| Gọi `signal()` trước khi cập nhật trạng thái | Waiter có thể thức dậy nhưng predicate vẫn false | Cập nhật trạng thái rồi signal trong vùng lock |
+| Dùng `signalAll()` mọi lúc | Nhiều waiter tranh lock dù chỉ một waiter có thể tiến triển | Chọn signal hay signalAll theo thay đổi predicate |
+| Reset timeout sau mỗi lần thức dậy | Tổng thời gian chờ có thể vượt giới hạn | Dùng thời gian còn lại từ awaitNanos |
+| Nuốt `InterruptedException` | Worker có thể không dừng theo yêu cầu | Truyền exception hoặc khôi phục interrupt rồi kết thúc |
+| Nghĩ Condition tự bảo vệ object được chia sẻ | Field ngoài lock vẫn có thể race | Bảo vệ mọi truy cập predicate bằng cùng lock |
+
+## 12. Bài tập tự kiểm tra
+
+1. Tạo một `ReentrantLock` và hai condition `notEmpty`, `notFull`. Giải thích vì sao chúng thuộc cùng lock nhưng có hàng đợi chờ khác nhau.
+2. Viết một luồng chờ `readyCondition.await()` và một luồng đặt `ready = true` rồi gọi `signal()`. Chỉ ra vùng lock cần thiết ở cả hai luồng.
+3. Vì sao phải dùng `while (!ready)` thay vì `if (!ready)` trước `await()`?
+4. Tạo hai waiter trên cùng condition, sau đó gọi `signal()`. Điều gì được bảo đảm và điều gì không được bảo đảm về waiter được chọn?
+5. Khi nào `signalAll()` phù hợp hơn `signal()`? Nêu một ví dụ khi đóng buffer.
+6. Dùng `awaitNanos()` để chờ predicate trong tối đa hai giây. Vì sao phải dùng giá trị thời gian còn lại thay vì đặt lại hai giây sau mỗi lần thức dậy?
+7. Nếu producer signal trước khi consumer gọi await, vì sao consumer có thể chờ mãi? Hãy sửa bằng cùng một lock.
+8. Trong bounded buffer, vì sao put báo hiệu `notEmpty`, còn take báo hiệu `notFull`?
+9. Một consumer bị interrupt trong lúc await. Mô tả việc lock được lấy lại và cách caller xử lý exception.
+10. So sánh một wait set của intrinsic monitor với nhiều Condition trên một Lock.
+
+## 13. Nguyên tắc áp dụng trong Java hiện đại
+
+- Tạo `Condition` từ chính `Lock` bảo vệ predicate.
+- Kiểm tra predicate và gọi `await()` dưới cùng lock.
+- Cập nhật predicate và gọi `signal()`/`signalAll()` dưới cùng lock.
+- Luôn đặt `await()` trong vòng `while`, không dựa vào một lần thức dậy.
+- Dùng condition riêng cho các nhóm waiter có predicate khác nhau.
+- Dùng `signal()` khi một thay đổi thường chỉ cho phép một waiter tiến triển; dùng `signalAll()` khi mọi waiter cần đánh giá lại trạng thái.
+- Chọn timed wait khi cần giới hạn thời gian và dùng thời gian còn lại để tránh kéo dài timeout.
+- Xử lý interrupt như một phần của giao thức dừng.
+- Không coi signal là dữ liệu được lưu; predicate mới quyết định luồng có thể tiếp tục hay chưa.
+- Bảo vệ mọi truy cập trạng thái dùng chung bằng cùng lock hoặc cơ chế đồng bộ được thiết kế rõ ràng.
+
+## Tài liệu tham khảo
+
+- [Java SE 25 API – Condition](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/Condition.html) — hợp đồng await, signal, timed wait và spurious wakeup.
+- [Java SE 25 API – Lock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/Lock.html) — đồng bộ tường minh và quan hệ bộ nhớ của lock.
+- [Java SE 25 API – ReentrantLock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html) — triển khai Lock có hỗ trợ Condition.
+- [Java SE 25 API – TimeUnit](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/TimeUnit.html) — chuyển đổi đơn vị thời gian cho timed wait.
+- [Java Language Specification, Java SE 25 – §17.2 Wait Sets and Notification](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.2) — wait set và notification của intrinsic monitor để đối chiếu.

@@ -339,5 +339,5 @@ Kiểm thử hiệu năng với database và dữ liệu gần thực tế giúp
 
 - [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html)
 - [Testcontainers for Java — PostgreSQL module](https://github.com/testcontainers/testcontainers-java/blob/main/docs/modules/databases/postgres.md)
-- [Hibernate ORM — Statistics API](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/stat/Statistics.html)
+- [Hibernate ORM — Statistics API](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html)
 - [PostgreSQL — Using EXPLAIN](https://www.postgresql.org/docs/current/using-explain.html)

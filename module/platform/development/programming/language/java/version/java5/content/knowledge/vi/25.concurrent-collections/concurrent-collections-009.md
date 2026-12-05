@@ -1,248 +1,407 @@
-# CopyOnWriteArraySet và trường hợp tập ít thay đổi
+# `CopyOnWriteArraySet` và trường hợp tập ít thay đổi
 
-## 1. Bài toán: một tập đăng ký nhỏ, được duyệt rất nhiều lần
+`CopyOnWriteArraySet<E>` là một triển khai `Set` an toàn cho nhiều luồng, phù hợp khi **số lần đọc và duyệt tập hợp nhiều hơn rất nhiều so với số lần thêm hoặc xóa**. Cấu trúc này dựa trên nguyên tắc copy-on-write: thao tác thay đổi tạo một bản mảng mới, còn các luồng đọc và iterator tiếp tục sử dụng snapshot ổn định.
 
-Giả sử một ứng dụng giữ danh sách các bộ xử lý đăng ký nhận sự kiện. Mỗi sự kiện cần được gửi tới các bộ xử lý hiện có. Việc phát sự kiện xảy ra liên tục, còn đăng ký hoặc hủy đăng ký chỉ xảy ra thỉnh thoảng. Ta muốn tránh phần tử trùng và muốn một lượt duyệt tiếp tục ổn định dù có đăng ký thay đổi trong lúc đó.
+Đặc tính đó giúp duyệt tập hợp mà không cần khóa bên ngoài và không bị ảnh hưởng bởi thay đổi cấu trúc diễn ra đồng thời. Đổi lại, mỗi lần ghi có chi phí tìm kiếm và sao chép mảng, nên lớp này phù hợp nhất với tập nhỏ, ít thay đổi như danh sách listener, subscriber hoặc thành phần đăng ký nhận sự kiện.
 
-`CopyOnWriteArraySet<E>` là một lựa chọn cho mô hình ấy: một `Set` an toàn cho nhiều luồng, không chứa phần tử trùng theo quy tắc bằng nhau, và cung cấp iterator theo ảnh chụp (snapshot). Nó dùng `CopyOnWriteArrayList` bên trong, đánh đổi chi phí cập nhật để việc đọc/duyệt thuận lợi.
+Bài thuộc chương **Collection đồng thời** của module `JAVA_VERSION_JAVA5`. `CopyOnWriteArraySet` được đưa vào Java 5 và vẫn có giá trị trong Java hiện đại khi workload thiên về đọc. Nội dung tập trung vào snapshot iteration, chi phí cập nhật, bảo đảm đồng thời và cách chọn cấu trúc thay thế khi tập lớn hoặc ghi thường xuyên.
 
-Điều kiện “ít thay đổi” là tương đối so với số lần đọc và kích thước tập. Một tập hàng trăm nghìn phần tử dù chỉ thay đổi vài lần mỗi giây vẫn có thể tốn đáng kể chi phí sao chép. Đừng chỉ nhìn tên lớp rồi dùng nó cho mọi dữ liệu chia sẻ.
+## 1. `CopyOnWriteArraySet` giải quyết vấn đề gì?
 
-API này vẫn phù hợp với các trường hợp nêu trên trong Java hiện đại. Ví dụ trong bài chạy được với Java 17 trở lên.
+Một `HashSet` thông thường không hỗ trợ nhiều luồng cùng đọc/ghi nếu không có đồng bộ phù hợp. Nếu dùng khóa chung, luồng duyệt có thể phải giữ khóa trong suốt vòng lặp, làm chậm luồng thêm hoặc xóa phần tử.
 
-## 2. Cơ chế copy-on-write
+`CopyOnWriteArraySet` chọn cách tổ chức khác:
 
-Hãy hình dung một mảng tham chiếu chứa `[alpha, beta]`. Khi một luồng tạo iterator, iterator giữ phiên bản mảng đó. Nếu luồng khác thêm `gamma`, thao tác cập nhật tạo/xuất bản phiên bản chứa dữ liệu mới; iterator cũ tiếp tục dùng phiên bản cũ.
+1. Các thao tác đọc quan sát một mảng backing hiện tại.
+2. Iterator giữ snapshot của mảng tại thời điểm iterator được tạo.
+3. Khi thêm hoặc xóa, thao tác ghi tạo mảng mới chứa trạng thái cập nhật.
+4. Các iterator đã tồn tại tiếp tục duyệt snapshot cũ; iterator mới quan sát snapshot mới.
 
-```text
-Phiên bản đang dùng lúc tạo iterator I1: [alpha, beta]
+Nhờ vậy, việc duyệt không cần khóa và không ném `ConcurrentModificationException` do cập nhật đồng thời. Đổi lại, cập nhật có chi phí cao hơn so với các set thông thường.
 
-Thêm gamma vào set:
-Set hiện tại:                         [alpha, beta, gamma]
-I1 tiếp tục duyệt:                    [alpha, beta]
-```
+## 2. Tạo và sử dụng cơ bản
 
-Không phải mỗi lần đọc đều sao chép toàn bộ tập. Chi phí sao chép chủ yếu xuất hiện khi thay đổi cấu trúc có hiệu lực. Thêm một phần tử đã có trả `false` và không làm tăng tập; không nên mô tả nó như một lần luôn tạo phiên bản lớn hơn.
-
-Các luồng cập nhật phải phối hợp để không tạo phần tử trùng hoặc làm mất thay đổi của nhau. Copy-on-write không có nghĩa mọi thao tác đều không dùng khóa hay mọi cập nhật đều chạy đồng thời không tranh chấp.
-
-Tính chất, trường hợp phù hợp và iterator ảnh chụp được quy định trong [CopyOnWriteArraySet — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CopyOnWriteArraySet.html).
-
-## 3. Quy tắc Set vẫn là phần cốt lõi
-
-| Thao tác | Ý nghĩa và kết quả |
-| --- | --- |
-| `add(e)` | Thêm nếu chưa có phần tử bằng `e`; trả `true` khi tập thay đổi, `false` nếu đã có |
-| `remove(e)` | Xóa phần tử bằng `e` nếu có; trả `true` khi đã xóa |
-| `contains(e)` | Kiểm tra phần tử bằng `e` có trong tập tại lần quan sát |
-| `size()` | Số phần tử của phiên bản được quan sát |
-| `iterator()` | Duyệt ảnh chụp các phần tử theo thứ tự được thêm |
-
-Sự duy nhất dựa vào so sánh bằng nhau (`equals`), không phải luôn dựa vào cùng địa chỉ đối tượng. Hai đối tượng `String` khác nhau nhưng cùng nội dung không trở thành hai phần tử riêng.
-
-`CopyOnWriteArraySet` không phải một bảng băm. Việc kiểm tra tồn tại cần tìm trên cấu trúc mảng và có thể thực hiện nhiều phép so sánh; không mặc định `contains` có chi phí trung bình giống `HashSet`.
-
-Lớp cho phép phần tử `null`, và vì là set nên nhiều lần thêm `null` không tạo nhiều phần tử `null`. Điều này khác với tập khóa của `ConcurrentHashMap`. Tuy nhiên, nếu tập đại diện cho các bộ xử lý có thể gọi, thường nên chặn đăng ký `null` ở API ứng dụng để vòng phát sự kiện không gặp `NullPointerException`.
-
-Thứ tự iterator là thứ tự thêm của phiên bản được giữ. Xóa một phần tử rồi thêm lại là một lần thêm mới ở cuối; thêm trùng không chuyển phần tử cũ xuống cuối. Tính bằng nhau của hai set vẫn không phụ thuộc thứ tự duyệt như một list.
-
-## 4. Ảnh chụp ổn định có ý nghĩa gì với một lượt phát sự kiện?
-
-Một vòng `for-each` tạo iterator để duyệt. Nếu vòng đó đã lấy ảnh chụp `[alpha, beta]`, sau đó một luồng khác xóa alpha và thêm gamma, vòng đang chạy vẫn có thể gửi tới alpha và beta. Vòng được tạo sau thay đổi sẽ thấy phiên bản mới.
-
-Điều này thường phù hợp với quy tắc “mỗi lượt phát sử dụng tập đăng ký tại lúc bắt đầu duyệt”. Nó tránh việc tập đích bị thay đổi giữa lượt. Nhưng nó không đáp ứng một yêu cầu mạnh hơn là “sau khi hủy đăng ký trả về, tuyệt đối không còn lượt gọi nào tới bộ xử lý đó”.
-
-Muốn bảo đảm không còn lần gọi đang diễn ra hoặc sắp thực hiện từ ảnh chụp cũ, cần giao thức vòng đời riêng: trạng thái hoạt động, theo dõi lượt gọi đang chạy, chờ hoàn tất hoặc cơ chế phối hợp phù hợp. Chỉ đổi loại collection không tự cung cấp bảo đảm đó.
-
-Iterator cũng không tự phân phối độc quyền công việc. Nếu hai luồng đồng thời phát hai sự kiện hoặc cùng duyệt để xử lý một sự kiện, một bộ xử lý có thể được gọi đồng thời. Bản thân bộ xử lý vẫn phải an toàn theo cách ứng dụng sử dụng nó.
-
-## 5. Chương trình chạy đầy đủ
-
-Chương trình dùng tên người đăng ký để tập trung vào cấu trúc tập. Nó kiểm tra thêm trùng, ảnh chụp của lượt đang chạy, cách xóa hợp lệ và việc hai luồng cùng thêm một phần tử.
-
-Lưu vào `RarelyChangedSetDemo.java`:
+Tạo tập rỗng:
 
 ```java
-import java.util.ArrayList;
-import java.util.Iterator;
-import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicInteger;
 
-public class RarelyChangedSetDemo {
-    private static void check(boolean condition) {
-        if (!condition) {
-            throw new AssertionError("Unexpected set result");
-        }
-    }
+Set<String> features = new CopyOnWriteArraySet<>();
 
-    public static void main(String[] args) throws InterruptedException {
-        CopyOnWriteArraySet<String> subscribers = new CopyOnWriteArraySet<>();
-        check(subscribers.add("alpha"));
-        check(subscribers.add("beta"));
-        boolean duplicate = subscribers.add(new String("alpha"));
-        check(!duplicate);
-        System.out.println("duplicate add: " + duplicate);
+features.add("search");
+features.add("report");
+features.add("export");
 
-        Iterator<String> inFlight = subscribers.iterator();
-        check(subscribers.remove("alpha"));
-        check(subscribers.add("gamma"));
-
-        List<String> oldRound = new ArrayList<>();
-        inFlight.forEachRemaining(oldRound::add);
-        check(oldRound.equals(List.of("alpha", "beta")));
-        System.out.println("in-flight round: " + oldRound);
-        System.out.println("current subscribers: " + subscribers);
-
-        Iterator<String> readOnly = subscribers.iterator();
-        readOnly.next();
-        try {
-            readOnly.remove();
-            throw new AssertionError("iterator.remove must be unsupported");
-        } catch (UnsupportedOperationException expected) {
-            System.out.println("iterator.remove: UnsupportedOperationException");
-        }
-
-        CountDownLatch start = new CountDownLatch(1);
-        AtomicInteger successfulAdds = new AtomicInteger();
-        Runnable register = () -> {
-            try {
-                start.await();
-                if (subscribers.add("delta")) {
-                    successfulAdds.incrementAndGet();
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        };
-
-        Thread one = new Thread(register, "one");
-        Thread two = new Thread(register, "two");
-        one.start();
-        two.start();
-        start.countDown();
-        one.join();
-        two.join();
-
-        check(successfulAdds.get() == 1);
-        System.out.println("successful concurrent adds: " + successfulAdds.get());
-        System.out.println("final subscribers: " + subscribers);
-
-        CopyOnWriteArraySet<String> nullable = new CopyOnWriteArraySet<>();
-        check(nullable.add(null));
-        check(!nullable.add(null));
-        System.out.println("null elements after two adds: " + nullable.size());
-    }
-}
+System.out.println(features.contains("report")); // true
+System.out.println(features.size());              // 3
 ```
 
-Biên dịch và chạy:
+Có thể tạo từ collection ban đầu:
 
-```shell
-javac --release 17 RarelyChangedSetDemo.java
-java RarelyChangedSetDemo
+```java
+List<String> initial = List.of("search", "report", "search");
+CopyOnWriteArraySet<String> features =
+    new CopyOnWriteArraySet<>(initial);
 ```
 
-Stdout:
+`Set` loại bỏ phần tử trùng nhau theo quy tắc `equals`. Nếu collection đầu vào chứa nhiều phần tử bằng nhau, tập kết quả chỉ giữ một phần tử cho mỗi giá trị theo equality.
+
+Các thao tác quen thuộc:
+
+| Phương thức | Ý nghĩa |
+| --- | --- |
+| `add(e)` | Thêm nếu chưa có phần tử bằng `e`; trả `true` nếu tập thay đổi |
+| `remove(o)` | Xóa phần tử bằng `o` nếu có |
+| `contains(o)` | Kiểm tra phần tử có tồn tại |
+| `size()` | Trả số phần tử hiện tại |
+| `isEmpty()` | Kiểm tra tập rỗng |
+| `clear()` | Xóa toàn bộ phần tử |
+| `iterator()` | Trả iterator snapshot |
+| `addAll(c)` | Thêm các phần tử chưa có từ collection |
+
+API có hình dạng của `Set` thông thường; điểm khác biệt quan trọng nằm ở chi phí cập nhật và semantics của iterator.
+
+## 3. Copy-on-write: đọc snapshot, ghi tạo mảng mới
+
+Giả sử tập hiện tại chứa:
 
 ```text
-duplicate add: false
-in-flight round: [alpha, beta]
-current subscribers: [beta, gamma]
-iterator.remove: UnsupportedOperationException
-successful concurrent adds: 1
-final subscribers: [beta, gamma, delta]
-null elements after two adds: 1
+Snapshot A: [listener-1, listener-2, listener-3]
 ```
 
-`new String("alpha")` tạo một đối tượng khác nhưng bằng chuỗi đã lưu, nên `add` trả `false`. Việc này cho thấy tính duy nhất dùng quy tắc bằng nhau của phần tử.
+Một luồng đang duyệt snapshot A. Trong lúc đó, luồng khác thêm `listener-4`. Thao tác ghi tạo trạng thái mới:
 
-`inFlight` được tạo trước khi xóa alpha và thêm gamma, nên nó vẫn duyệt `[alpha, beta]`. Dòng in tập hiện hành được thực hiện sau các thay đổi ấy và thấy `[beta, gamma]`. Đây là hai phiên bản khác nhau, không phải bằng chứng rằng thao tác xóa thất bại.
+```text
+Iterator cũ --------> Snapshot A
+                       [listener-1, listener-2, listener-3]
 
-`iterator.remove()` không được hỗ trợ. Muốn thay tập, gọi phương thức của set như `remove(value)`, không sửa ảnh chụp qua iterator.
+Set hiện tại --------> Snapshot B
+                       [listener-1, listener-2, listener-3, listener-4]
+```
 
-Hai luồng được mở bằng `CountDownLatch` để cùng có cơ hội thêm delta. Lịch chạy không bảo đảm chúng thực hiện cùng một thời điểm, nhưng vì không có bên xóa delta nên chỉ một lời gọi `add` trả `true`. `join()` đợi cả hai luồng trước khi in kết quả; do đó phần tử delta xuất hiện đúng một lần ở cuối.
+Iterator cũ tiếp tục thấy ba phần tử ban đầu. Một iterator được tạo sau thao tác thêm sẽ thấy bốn phần tử. Việc ghi không sửa mảng mà iterator cũ đang đọc.
 
-Phép thử `null` dùng một tập riêng, giúp phân biệt khả năng của collection với quy tắc thường cần có của một API đăng ký bộ xử lý.
+Đây là lý do iterator an toàn khi có cập nhật đồng thời. Tuy nhiên, snapshot chỉ ổn định về **các tham chiếu và cấu trúc tập hợp**; nó không đóng băng trạng thái mutable bên trong từng object.
 
-## 6. Không cần contains rồi mới add
+## 4. Iterator là snapshot tại thời điểm tạo
+
+Ví dụ:
 
 ```java
-// Đoạn minh họa không cần thiết; subscribers là CopyOnWriteArraySet<String>.
-if (!subscribers.contains("delta")) {
-    subscribers.add("delta");
+CopyOnWriteArraySet<String> roles =
+    new CopyOnWriteArraySet<>();
+
+roles.add("reader");
+roles.add("operator");
+
+Iterator<String> iterator = roles.iterator();
+
+roles.add("admin");
+roles.remove("reader");
+
+while (iterator.hasNext()) {
+    System.out.println(iterator.next());
 }
 ```
 
-Bản thân `add` đã biểu diễn đúng thao tác “thêm nếu chưa có” và trả kết quả. Bước `contains` phía trước vừa thêm một lượt tìm kiếm vừa không giữ chỗ cho bên gọi: luồng khác có thể thay tập sau khi `contains` trả về.
+Iterator trên vẫn duyệt `reader` và `operator` vì snapshot được tạo trước khi thêm `admin` và xóa `reader`. Iterator mới được tạo sau các thao tác đó sẽ thấy `operator` và `admin`.
 
-```java
-// Đoạn minh họa trong một phương thức.
-boolean newlyRegistered = subscribers.add("delta");
-if (newlyRegistered) {
-    System.out.println("Registration was added by this call");
-}
-```
+Các điểm cần nhớ:
 
-Set không tạo trùng chỉ vì hai bên cùng thực hiện đoạn kiểm tra rồi thêm, nhưng các tác động nghiệp vụ đặt trong nhánh `if (!contains(...))` có thể bị thực hiện nhiều lần. Khi cần biết chính lời gọi của mình có thêm được hay không, dựa vào giá trị trả về của `add`.
+- Iterator không phản ánh cập nhật sau thời điểm tạo.
+- Iterator không ném `ConcurrentModificationException` do thay đổi cấu trúc đồng thời.
+- `Iterator.remove()` không được hỗ trợ và ném `UnsupportedOperationException`.
+- Muốn xóa phần tử, gọi `set.remove(element)` trên tập hiện tại.
 
-Thành công cũng chỉ áp dụng tại thao tác đó. Một luồng khác có thể xóa đăng ký ngay sau khi `add` trả về. Không dùng kết quả ấy để suy rằng toàn bộ một quy trình nhiều bước được giữ nguyên trạng thái.
+Snapshot iteration rất hữu ích khi cần duyệt danh sách listener trong lúc listener có thể đăng ký hoặc hủy đăng ký. Nhưng cần chấp nhận rằng thay đổi trong lúc duyệt chỉ có hiệu lực với các lần duyệt tiếp theo.
 
-## 7. Các giới hạn quan trọng của ảnh chụp
+## 5. Vì sao phù hợp với tập nhỏ và ít ghi?
 
-### Chỉ chụp tham chiếu, không sao chép sâu phần tử
+`CopyOnWriteArraySet` dùng mảng làm nền tảng, do đó các thao tác tìm kiếm và cập nhật có chi phí tuyến tính theo số phần tử:
 
-Nếu phần tử là một đối tượng mutable, ảnh chụp cũ và set hiện tại vẫn có thể trỏ tới cùng đối tượng đó. Luồng khác sửa trường bên trong không tự tạo một phần tử bất biến cho iterator cũ.
-
-Ví dụ một bộ xử lý chứa `enabled` hoặc cấu hình có thể đổi, collection không tự đồng bộ mọi lần đọc/ghi các trường ấy. Cần dữ liệu bất biến, `volatile`, khóa hoặc giao thức phù hợp với chính đối tượng. Cũng nên giữ những thuộc tính tham gia `equals` ổn định trong thời gian phần tử nằm trong set; đổi chúng có thể làm quy tắc duy nhất và tìm/xóa trở nên khó dự đoán.
-
-### Iterator không sửa được phiên bản đang duyệt
-
-`remove()` trên iterator ném `UnsupportedOperationException`. Gọi `set.remove(element)` trong khi duyệt là thao tác thay đổi set hiện hành; nó không thay ảnh chụp iterator đang giữ. Điều đó có thể đúng mục đích, nhưng không dùng nó để mong những phần tử còn lại trong ảnh chụp tự biến mất.
-
-### Giữ ảnh chụp lâu có thể giữ bộ nhớ lâu
-
-Khi iterator còn được giữ, phiên bản mảng cũ và những tham chiếu nó chứa có thể còn được giữ lại. Một phần tử đã xóa khỏi set hiện tại chưa chắc đã được thu gom nếu ảnh chụp cũ còn trỏ tới nó. Tránh lưu iterator dài hạn nếu không có nhu cầu rõ ràng.
-
-Nguyên tắc ảnh chụp của cấu trúc nền được giải thích trong [CopyOnWriteArrayList — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html).
-
-## 8. Chi phí và điều kiện lựa chọn
-
-| Đặc điểm tải | Đánh giá |
+| Thao tác | Đặc điểm chi phí thường gặp |
 | --- | --- |
-| Tập nhỏ, phát sự kiện/duyệt nhiều, đăng ký ít đổi | Thường là trường hợp phù hợp để cân nhắc |
-| Tập lớn, cần kiểm tra tồn tại liên tục | Cần cân nhắc chi phí tìm tuyến tính |
-| Thêm/xóa liên tục | Chi phí sao chép, cấp phát và thu gom bộ nhớ có thể lớn |
-| Cần một phiên bản tập ổn định cho mỗi lượt duyệt | Iterator ảnh chụp đáp ứng ở mức cấu trúc/tham chiếu |
-| Cần đối tượng bên trong bất biến hoặc lệnh hủy có hiệu lực tức thì với mọi lượt gọi | Cần thiết kế thêm, collection không tự bảo đảm |
+| `contains(e)` | Tìm tuyến tính, khoảng `O(n)` |
+| `add(e)` | Tìm phần tử trùng và tạo mảng mới khi thêm, khoảng `O(n)` |
+| `remove(e)` | Tìm phần tử và tạo mảng mới khi xóa, khoảng `O(n)` |
+| Duyệt iterator | Duyệt snapshot, khoảng `O(n)`; không cần khóa bên ngoài |
+| `size()` | Đọc kích thước snapshot hiện tại |
 
-Với `n` phần tử, tìm một phần tử có thể phải so sánh với nhiều phần tử, còn một cập nhật thay đổi mảng thường phải sao chép lượng tham chiếu tỷ lệ với `n`. Bộ nhớ cho mỗi mảng cũng tỷ lệ với số phần tử. Chi phí thực tế còn phụ thuộc tần suất ghi, số ảnh chụp còn sống và chi phí `equals` của phần tử.
+Khi tập nhỏ và đọc nhiều, việc đọc snapshot rẻ và không phải tranh chấp khóa với writer. Khi ghi thường xuyên, mỗi lần thêm/xóa có thể phải cấp phát và sao chép một mảng mới, tạo allocation pressure và tăng công việc cho garbage collector.
 
-Không có một ngưỡng số lượng “nhỏ” đúng cho mọi hệ thống. Đo số lần duyệt so với ghi, thời gian thêm/xóa, độ trễ lúc tranh chấp, lượng cấp phát và áp lực GC trong tải thực tế. Một vòng benchmark chỉ đọc không chứng minh lớp phù hợp với một hệ thống thực tế thay đổi thành viên liên tục.
+Không nên chọn lớp này cho tập có hàng trăm nghìn phần tử và cập nhật liên tục chỉ vì nó thread-safe. Hãy đánh giá kích thước thực tế, tỷ lệ đọc/ghi và chi phí bộ nhớ.
 
-## 9. So sánh với các lựa chọn gần
+## 6. Ví dụ thực tế: registry listener
 
-| Lựa chọn | Điểm phù hợp | Khác biệt cần nhớ |
+Một event dispatcher thường có nhiều lần phát sự kiện nhưng listener chỉ thay đổi khi module khởi động, dừng hoặc đăng ký thêm handler. Đây là workload phù hợp:
+
+```java
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
+
+interface EventListener {
+    void onEvent(String event);
+}
+
+final class EventRegistry {
+    private final Set<EventListener> listeners =
+        new CopyOnWriteArraySet<>();
+
+    public boolean subscribe(EventListener listener) {
+        return listeners.add(Objects.requireNonNull(listener));
+    }
+
+    public boolean unsubscribe(EventListener listener) {
+        return listeners.remove(listener);
+    }
+
+    public void publish(String event) {
+        for (EventListener listener : listeners) {
+            listener.onEvent(event);
+        }
+    }
+}
+```
+
+Ưu điểm:
+
+- Nhiều luồng có thể gọi `publish` đồng thời mà không cần khóa registry trong lúc duyệt.
+- Listener có thể đăng ký hoặc hủy đăng ký trong khi một lượt publish đang diễn ra.
+- Một listener không bị gọi hai lần trong cùng snapshot chỉ vì nó được đăng ký trùng theo `equals`.
+- Thao tác duyệt không giữ khóa của set trong lúc gọi callback.
+
+Vì iterator là snapshot, listener bị hủy đăng ký sau khi `publish` đã tạo iterator vẫn có thể nhận sự kiện của lượt publish hiện tại. Listener mới đăng ký giữa lượt publish sẽ chỉ được thấy ở snapshot sau.
+
+Nếu hợp đồng yêu cầu “sau khi unsubscribe trả về thì tuyệt đối không có callback nào bắt đầu nữa”, snapshot iteration đơn thuần không đáp ứng yêu cầu đó. Cần thêm cơ chế đồng bộ vòng đời listener, ví dụ trạng thái active kết hợp giao thức khóa phù hợp, hoặc một dispatcher quản lý việc đăng ký và phát sự kiện trong cùng ranh giới đồng bộ.
+
+## 7. Tính duy nhất dựa trên `equals` và `hashCode`
+
+`CopyOnWriteArraySet` tuân theo hợp đồng `Set`: hai phần tử được xem là trùng nếu chúng bằng nhau theo `equals`. Nó không bảo đảm duy nhất theo identity của object.
+
+Ví dụ:
+
+```java
+Set<String> names = new CopyOnWriteArraySet<>();
+
+System.out.println(names.add(new String("worker"))); // true
+System.out.println(names.add(new String("worker"))); // false
+System.out.println(names.size());                    // 1
+```
+
+Hai object `String` khác nhau về identity nhưng bằng nhau theo `equals`, nên phần tử thứ hai không được thêm.
+
+Điều này quan trọng với listener hoặc plugin:
+
+- Nếu hai instance có cùng logic `equals`, set chỉ giữ một instance.
+- Nếu nghiệp vụ muốn đăng ký nhiều instance bằng nhau, dùng `CopyOnWriteArrayList` hoặc một khóa định danh riêng.
+- Không thay đổi các trường tham gia `equals`/`hashCode` trong khi object đang ở trong set; việc đó có thể làm hành vi tìm kiếm và loại bỏ trở nên khó dự đoán.
+
+## 8. Thao tác đơn lẻ thread-safe, chuỗi thao tác chưa chắc nguyên tử
+
+Các method của `CopyOnWriteArraySet` an toàn cho nhiều luồng. Nhưng ghép nhiều method thành một chuỗi không tự tạo thành một giao dịch nguyên tử.
+
+Ví dụ không cần thiết:
+
+```java
+if (!listeners.contains(listener)) {
+    listeners.add(listener);
+}
+```
+
+Một luồng khác có thể thêm listener sau lần `contains` và trước lần `add`. Cách đơn giản hơn là dùng kết quả của chính thao tác thêm:
+
+```java
+boolean added = listeners.add(listener);
+if (added) {
+    recordSubscription();
+}
+```
+
+`add` tự bảo đảm tập không nhận thêm một phần tử bằng phần tử đã tồn tại và trả về kết quả thay đổi.
+
+Tương tự, không nên giả định chuỗi `if (set.size() < limit) set.add(value)` bảo đảm giới hạn. Hai luồng có thể cùng đọc một size rồi cùng thêm. Nếu giới hạn kích thước là bất biến nghiệp vụ, cần một cơ chế đồng bộ hoặc admission control riêng bao trùm cả kiểm tra và cập nhật.
+
+## 9. Memory consistency và trạng thái của phần tử
+
+`CopyOnWriteArraySet` có memory consistency effect theo hợp đồng concurrent collection: **các hành động của một luồng trước khi đặt một object vào set happen-before các hành động của luồng khác sau khi truy cập hoặc lấy object đó khỏi set**.
+
+Ví dụ:
+
+```java
+final class Configuration {
+    final String endpoint;
+    int retryLimit;
+
+    Configuration(String endpoint, int retryLimit) {
+        this.endpoint = endpoint;
+        this.retryLimit = retryLimit;
+    }
+}
+
+CopyOnWriteArraySet<Configuration> configurations =
+    new CopyOnWriteArraySet<>();
+
+Configuration config = new Configuration("https://service", 3);
+configurations.add(config);
+```
+
+Luồng khác lấy phần tử từ set có thể quan sát các hành động khởi tạo đã xảy ra trước khi thêm object vào set theo quan hệ happens-before.
+
+Tuy nhiên, set không bảo vệ các thay đổi sau khi object được thêm:
+
+```java
+config.retryLimit = 5; // Không tự động thread-safe chỉ vì config nằm trong set.
+```
+
+Nếu nhiều luồng cùng đọc/ghi trường mutable này, cần dùng object immutable, field volatile/atomic phù hợp hoặc khóa bảo vệ trạng thái. Snapshot của set chỉ bảo vệ cấu trúc tập hợp, không biến các phần tử thành immutable.
+
+## 10. So sánh với các concurrent set khác
+
+Không có một set đồng thời phù hợp cho mọi workload:
+
+| Lựa chọn | Điểm mạnh | Hạn chế/đặc điểm |
 | --- | --- | --- |
-| `CopyOnWriteArraySet` | Tập nhỏ, ít thay đổi, muốn lượt duyệt theo ảnh chụp | Tìm tuyến tính và cập nhật thường sao chép mảng |
-| `ConcurrentHashMap.newKeySet()` | Tập đồng thời cần nhiều cập nhật/tìm kiếm, không cần thứ tự thêm | Iterator nhất quán yếu, không phải cùng ảnh chụp cố định; không cho phần tử `null` |
-| `Collections.synchronizedSet(...)` | Có thể chấp nhận phối hợp bằng khóa chung | Khi duyệt phải giữ khóa wrapper đúng hợp đồng; bên ghi có thể phải chờ |
-| `CopyOnWriteArrayList` | Cần danh sách thay vì tập, cho phép phần tử trùng hoặc cần vị trí | Không tự mang quy tắc duy nhất của set |
+| `CopyOnWriteArraySet` | Snapshot iterator, duyệt không cần khóa ngoài, giữ thứ tự thêm | Tập nên nhỏ và ít ghi; cập nhật sao chép mảng |
+| `ConcurrentHashMap.newKeySet()` | Phù hợp tập lớn và cập nhật thường xuyên; thao tác concurrent có khả năng mở rộng | Không bảo đảm thứ tự; iterator weakly consistent, không phải snapshot |
+| `ConcurrentSkipListSet` | Set có thứ tự sắp xếp và các thao tác điều hướng | Chi phí thao tác thường khoảng `O(log n)`; iterator weakly consistent |
+| `Collections.synchronizedSet(...)` | Wrapper đồng bộ hóa các method trên một monitor | Khi duyệt phải đồng bộ thủ công trên chính wrapper |
 
-Tập khóa đồng thời là một lựa chọn khác được cung cấp trong [ConcurrentHashMap — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html#newKeySet()). Không thay giữa các loại chỉ dựa trên tên “thread-safe”: thứ tự, cách duyệt, quy tắc `null` và chi phí đều có thể khác.
+Ví dụ tạo key set từ `ConcurrentHashMap`:
 
-## 10. Lưu ý khi dùng cho bộ xử lý sự kiện
+```java
+Set<String> activeIds = ConcurrentHashMap.newKeySet();
+```
 
-Set giúp quản lý thành viên, không tự định nghĩa cách gọi callback. Nếu một callback ném ngoại lệ, vòng gọi thông thường có thể dừng trước các phần tử sau; ứng dụng cần chọn rõ cách cô lập lỗi. Nếu callback có thể bị gọi đồng thời từ nhiều lượt phát, cần thiết kế khả năng chịu gọi đồng thời của nó.
+Ví dụ set có thứ tự:
 
-Việc một callback đăng ký/hủy đăng ký trong lúc chạy không sửa tập đích của chính iterator đang dùng. Đây thường là lợi ích của ảnh chụp, nhưng cũng cần được ghi thành hợp đồng API để người dùng biết thay đổi sẽ áp dụng cho lượt nào.
+```java
+NavigableSet<String> sortedIds = new ConcurrentSkipListSet<>();
+```
 
-## 11. Tự kiểm tra
+Nếu chọn wrapper đồng bộ:
 
-1. Hai đối tượng khác nhau nhưng `equals` trả `true` có thể cùng tồn tại như hai phần tử riêng không? Không, nếu quy tắc bằng nhau của chúng ổn định và hợp lệ.
-2. Xóa một phần tử sau khi tạo iterator có làm iterator cũ chắc chắn bỏ qua nó không? Không; iterator cũ giữ ảnh chụp.
-3. Gọi `iterator.remove()` có hợp lệ không? Không; dùng thao tác của set khi muốn thay đổi set hiện hành.
-4. Vì sao tập lớn và ghi liên tục thường không phù hợp? Vì tìm kiếm và việc sao chép mảng khi cập nhật có chi phí đáng kể.
-5. Xóa bộ xử lý khỏi set có bảo đảm nó không còn được gọi từ một lượt phát đang chạy không? Không.
-6. Copy-on-write có làm mọi trường mutable của phần tử tự an toàn cho nhiều luồng không? Không.
+```java
+Set<String> synchronizedSet =
+    Collections.synchronizedSet(new HashSet<>());
+
+synchronized (synchronizedSet) {
+    for (String value : synchronizedSet) {
+        process(value);
+    }
+}
+```
+
+Với wrapper đồng bộ, khối synchronized khi duyệt phải dùng đúng object wrapper. `CopyOnWriteArraySet` không yêu cầu kiểu khóa ngoài này khi duyệt.
+
+## 11. Khi nào nên dùng `CopyOnWriteArraySet`?
+
+Phù hợp khi phần lớn các điều kiện sau đúng:
+
+- Tập hợp có số phần tử nhỏ hoặc vừa.
+- Đọc, kiểm tra membership và duyệt xảy ra thường xuyên.
+- Thêm/xóa hiếm hơn nhiều so với đọc.
+- Luồng đọc cần snapshot ổn định trong suốt một lượt duyệt.
+- Không muốn giữ khóa trong lúc gọi callback hoặc xử lý phần tử.
+- Thứ tự duyệt theo thứ tự thêm là phù hợp với yêu cầu.
+
+Các ví dụ thực tế:
+
+| Trường hợp | Vì sao phù hợp |
+| --- | --- |
+| Registry listener/subscriber | Nhiều lần phát sự kiện, ít thay đổi đăng ký |
+| Tập plugin hoặc handler đã nạp | Đọc/duyệt nhiều trong lúc runtime |
+| Danh sách thành phần quan sát trạng thái | Nhiều lần thông báo, ít thay đổi observer |
+| Tập cấu hình hoặc capability đã công bố | Đọc thường xuyên, cập nhật theo đợt |
+| Registry callback của component | Tránh khóa registry trong lúc duyệt callback |
+
+## 12. Khi nào không nên dùng?
+
+Không phù hợp khi:
+
+- Tập có kích thước lớn và `contains` được gọi rất thường xuyên.
+- Producer thêm/xóa liên tục.
+- Cần giới hạn memory allocation hoặc GC pressure nghiêm ngặt.
+- Cần iterator phản ánh cập nhật mới trong lúc đang duyệt.
+- Cần thao tác nguyên tử trên nhiều bước hoặc nhiều cấu trúc dữ liệu.
+- Cần thứ tự sắp xếp theo comparator thay vì thứ tự thêm.
+
+Trong các trường hợp đó, cân nhắc `ConcurrentHashMap.newKeySet()`, `ConcurrentSkipListSet` hoặc một cấu trúc có khóa và giao thức cập nhật rõ ràng.
+
+## 13. Chi phí bộ nhớ và contention khi ghi
+
+Mỗi thay đổi cấu trúc cần tạo snapshot mảng mới. Nếu tập có `n` phần tử, một thao tác thêm/xóa có thể phải sao chép một lượng tham chiếu tỷ lệ với `n`. Nhiều writer đồng thời cũng phải phối hợp để tránh mất cập nhật, nên thao tác ghi có thể tranh chấp và thực hiện tuần tự.
+
+Điều đó tạo ra ba loại chi phí:
+
+1. **CPU:** tìm phần tử bằng nhau và sao chép tham chiếu.
+2. **Allocation:** tạo backing array mới khi cấu trúc thay đổi.
+3. **GC:** các snapshot cũ chỉ được thu hồi khi không còn iterator hoặc reader giữ tham chiếu.
+
+Đọc thường nhẹ vì reader chỉ truy cập snapshot hiện tại; iterator giữ snapshot riêng về mặt tham chiếu mà không cần sao chép thêm toàn bộ mảng khi tạo iterator.
+
+Nếu ứng dụng cập nhật hàng nghìn lần mỗi giây, hãy đo allocation rate, GC và latency của writer trước khi chọn copy-on-write.
+
+## 14. Bài thực hành
+
+### Bài 1: Iterator thấy phần tử nào?
+
+```java
+CopyOnWriteArraySet<String> set = new CopyOnWriteArraySet<>();
+set.add("A");
+set.add("B");
+
+Iterator<String> it = set.iterator();
+set.add("C");
+set.remove("A");
+
+while (it.hasNext()) {
+    System.out.println(it.next());
+}
+```
+
+**Đáp án:** Iterator đã được tạo trước cập nhật nên vẫn duyệt `A` và `B`. Iterator mới sẽ thấy `B` và `C`.
+
+### Bài 2: Có thể gọi `iterator.remove()` không?
+
+**Đáp án:** Không. Iterator snapshot không hỗ trợ remove. Hãy gọi `set.remove(element)` để thay đổi tập hiện tại; iterator đang tồn tại vẫn giữ snapshot cũ.
+
+### Bài 3: Chọn cấu trúc cho registry listener
+
+Một ứng dụng có 12 listener, mỗi giây phát hàng nghìn sự kiện, listener chỉ thay đổi khi module bật/tắt.
+
+**Gợi ý:** `CopyOnWriteArraySet` là lựa chọn hợp lý vì tập nhỏ, đọc/duyệt áp đảo ghi. Cần chấp nhận listener bị xóa vẫn có thể xuất hiện trong snapshot của lượt phát sự kiện đã bắt đầu.
+
+### Bài 4: Chọn cấu trúc cho tập ID lớn
+
+Một hệ thống lưu hàng trăm nghìn ID đang hoạt động và cập nhật liên tục.
+
+**Gợi ý:** cân nhắc `ConcurrentHashMap.newKeySet()` thay vì copy-on-write vì workload có nhiều ghi và tập lớn. Không kỳ vọng thứ tự duyệt cố định.
+
+### Bài 5: Phát hiện chuỗi thao tác không nguyên tử
+
+```java
+if (set.size() < 100) {
+    set.add(value);
+}
+```
+
+**Câu hỏi:** Vì sao đoạn này không bảo đảm tập không vượt 100 phần tử khi nhiều luồng chạy đồng thời?
+
+**Đáp án:** Kiểm tra size và add là hai thao tác riêng. Nhiều luồng có thể cùng thấy size nhỏ hơn 100 rồi cùng thêm. Cần một khóa hoặc admission-control nguyên tử bao trùm cả kiểm tra và cập nhật.
+
+## 15. Quy tắc áp dụng trong Java hiện đại
+
+1. Dùng `CopyOnWriteArraySet` cho tập nhỏ, đọc/duyệt nhiều và thay đổi ít.
+2. Hiểu mỗi lần thêm/xóa có thể sao chép backing array; không dùng cho tập lớn hoặc workload ghi cao.
+3. Iterator là snapshot tại thời điểm tạo; thay đổi sau đó chỉ xuất hiện trong iterator mới.
+4. Không gọi `Iterator.remove()`; dùng method của set để thay đổi trạng thái hiện tại.
+5. Dựa vào `add()` để kiểm tra việc thêm phần tử duy nhất; tránh chuỗi `contains()+add()` không cần thiết.
+6. Nhớ tính duy nhất dựa trên `equals`/`hashCode`; nếu cần identity hoặc cho phép phần tử bằng nhau, chọn cấu trúc khác.
+7. Memory consistency công bố các hành động trước khi thêm object, nhưng không bảo vệ các thay đổi mutable sau khi object đã nằm trong set.
+8. Chọn `ConcurrentHashMap.newKeySet()` cho tập lớn/ghi thường xuyên, `ConcurrentSkipListSet` khi cần thứ tự sắp xếp, hoặc synchronized wrapper khi muốn một monitor chung.
+9. Với registry listener, xác định rõ semantics unsubscribe: snapshot hiện tại có thể vẫn gọi listener đã bị xóa.
+10. Đo tỷ lệ đọc/ghi, kích thước tập, allocation và GC bằng workload đại diện trước khi quyết định.
+
+`CopyOnWriteArraySet` phù hợp khi tập hợp đóng vai trò registry nhỏ được đọc thường xuyên và cập nhật theo đợt. Snapshot iteration đơn giản hóa việc duyệt đồng thời; chi phí sao chép khi ghi là phần đánh đổi cần được chấp nhận và đo lường.

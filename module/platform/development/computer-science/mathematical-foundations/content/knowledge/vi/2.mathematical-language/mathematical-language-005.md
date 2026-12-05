@@ -1,685 +1,426 @@
 # Khoảng, đoạn, giá trị tuyệt đối và khoảng cách
 
-## 1. Diễn đạt chính xác “nằm trong phạm vi” và “ở gần”
+Trong toán học cho khoa học máy tính, ta thường cần mô tả một giá trị nằm trong miền nào, đo độ lệch giữa hai giá trị, hoặc xác định một kết quả có đủ gần với mục tiêu hay không. Khoảng và đoạn biểu diễn miền giá trị; giá trị tuyệt đối biểu diễn độ lớn của một số có dấu; khoảng cách đo mức tách biệt giữa hai điểm. Đây là những công cụ cơ bản khi mô hình hóa dữ liệu số, kiểm tra điều kiện, phân tích sai số và thiết kế thuật toán.
 
-Những yêu cầu như “tuổi từ 18 đến 60”, “xử lý phần tử từ vị trí đầu đến vị trí cuối” hoặc “sai lệch không quá 0,01” đều có một điểm cần làm rõ: các giá trị ở biên có được chấp nhận không?
+Bài học thuộc module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, nơi người học xây dựng ngôn ngữ toán học để mô hình hóa vấn đề, lập luận về tính đúng đắn và phân tích thuật toán. Ta tập trung vào các số thực trên trục số, sau đó liên hệ với miền dữ liệu và chương trình.
 
-Khoảng và đoạn mô tả miền giá trị. Giá trị tuyệt đối mô tả độ lớn không phụ thuộc dấu. Khoảng cách dùng những ý tưởng đó để định lượng sự gần nhau giữa các đối tượng.
+## 1. Trục số và miền giá trị
 
-Trong chương **Ngôn ngữ toán học** của module `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`, các khái niệm này giúp viết điều kiện logic, miền của hàm, ràng buộc dữ liệu và các lập luận về thuật toán bằng ký hiệu rõ ràng.
+Tập số thực được ký hiệu là \(\mathbb{R}\). Mỗi số thực tương ứng với một điểm trên trục số. Với hai số thực \(a\) và \(b\), nếu \(a < b\), điểm biểu diễn \(a\) nằm bên trái điểm biểu diễn \(b\).
 
-Sau bài học, bạn nên có thể:
+Một miền giá trị là tập hợp các số thỏa mãn một hoặc nhiều điều kiện. Chẳng hạn:
 
-1. Chuyển giữa ký hiệu khoảng, bất đẳng thức và điều kiện trong chương trình.
-2. Xác định đúng việc bao gồm hoặc loại bỏ các đầu mút.
-3. Biến đổi điều kiện chứa giá trị tuyệt đối thành miền nghiệm.
-4. Dùng khoảng cách trên trục số và nhận biết một số cách đo khoảng cách trong nhiều chiều.
-5. Phân biệt miền liên tục của số thực với tập chỉ số nguyên của một dãy.
+- \(x \ge 0\) mô tả mọi số thực không âm.
+- \(2 < x < 5\) mô tả các số thực nằm giữa 2 và 5, không lấy hai đầu mút.
+- \(2 \le x \le 5\) mô tả các số thực từ 2 đến 5, có lấy cả hai đầu mút.
 
-## 2. Khoảng và đoạn trên trục số thực
+Khoảng và đoạn là cách viết ngắn gọn, trực quan cho các miền như vậy. Chúng đặc biệt hữu ích khi mô tả giới hạn đầu vào, miền tìm kiếm, ngưỡng chấp nhận và phạm vi kết quả.
 
-### 2.1. Bốn kiểu đầu mút
+## 2. Khoảng, đoạn và cách viết đầu mút
 
-Với \(a,b\in\mathbb{R}\) và \(a<b\), ta có:
+Trong bài học này, ta dùng **khoảng mở** cho miền không chứa hai đầu mút và **đoạn** cho miền chứa cả hai đầu mút. Ngoặc tròn biểu thị đầu mút không được lấy; ngoặc vuông biểu thị đầu mút được lấy.
 
-| Ký hiệu | Điều kiện tương đương | Tên gọi và đầu mút |
-| --- | --- | --- |
-| \((a,b)\) | \(a<x<b\) | Khoảng mở, loại cả hai đầu mút |
-| \([a,b]\) | \(a\le x\le b\) | Đoạn đóng, lấy cả hai đầu mút |
-| \([a,b)\) | \(a\le x<b\) | Nửa mở, lấy đầu trái và loại đầu phải |
-| \((a,b]\) | \(a<x\le b\) | Nửa mở, loại đầu trái và lấy đầu phải |
+| Ký hiệu | Điều kiện tương đương | Ý nghĩa |
+|---|---|---|
+| \((a,b)\) | \(a < x < b\) | Khoảng mở, không chứa \(a\) và \(b\) |
+| \([a,b]\) | \(a \le x \le b\) | Đoạn đóng, chứa cả \(a\) và \(b\) |
+| \([a,b)\) | \(a \le x < b\) | Nửa khoảng, lấy \(a\), bỏ \(b\) |
+| \((a,b]\) | \(a < x \le b\) | Nửa khoảng, bỏ \(a\), lấy \(b\) |
 
-Mỗi ký hiệu ở đây chỉ một **tập các số thực**, chẳng hạn:
+Ví dụ, với \(a=2\), \(b=5\):
+
+- \(x \in (2,5)\) nghĩa là \(2 < x < 5\). Hai giá trị 2 và 5 không thuộc miền.
+- \(x \in [2,5]\) nghĩa là \(2 \le x \le 5\). Cả 2 và 5 đều thuộc miền.
+- \(x \in [2,5)\) nghĩa là 2 được chấp nhận, còn 5 bị loại.
+
+Có thể hình dung hai kiểu đầu mút như sau:
+
+~~~text
+Khoảng mở (a, b):
+       o----------------o
+       a                b
+
+Đoạn đóng [a, b]:
+       ●----------------●
+       a                b
+
+Nửa khoảng [a, b):
+       ●----------------o
+       a                b
+~~~
+
+Trong hình, vòng tròn rỗng biểu thị đầu mút không thuộc miền; chấm đặc biểu thị đầu mút thuộc miền.
+
+### 2.1. Khoảng không bị chặn
+
+Một miền có thể kéo dài vô hạn về một phía hoặc cả hai phía:
+
+| Ký hiệu | Điều kiện | Mô tả |
+|---|---|---|
+| \((-\infty,a)\) | \(x < a\) | Mọi số nhỏ hơn \(a\) |
+| \((-\infty,a]\) | \(x \le a\) | Mọi số không lớn hơn \(a\) |
+| \((a,+\infty)\) | \(x > a\) | Mọi số lớn hơn \(a\) |
+| \([a,+\infty)\) | \(x \ge a\) | Mọi số không nhỏ hơn \(a\) |
+| \((-\infty,+\infty)\) | \(x \in \mathbb{R}\) | Toàn bộ trục số thực |
+
+Vô cực không phải là một số thực nên không thể là phần tử đầu mút được lấy. Vì vậy, ký hiệu với \(-\infty\) hoặc \(+\infty\) luôn dùng ngoặc tròn ở phía vô cực, chẳng hạn \([a,+\infty)\).
+
+### 2.2. Trường hợp đặc biệt
+
+Nếu hai đầu mút bằng nhau:
+
+- \([a,a]\) chỉ chứa một phần tử là \(a\), tức \(\{a\}\).
+- \((a,a)\), \([a,a)\) và \((a,a]\) đều là tập rỗng.
+- Nếu cận dưới lớn hơn cận trên, chẳng hạn \([5,2]\), miền cũng là tập rỗng theo cách hiểu thông thường.
+
+Những trường hợp này quan trọng khi xử lý dữ liệu biên. Một thuật toán có thể thu hẹp miền tìm kiếm đến một điểm duy nhất hoặc làm miền trở thành rỗng; hai trạng thái đó mang ý nghĩa khác nhau.
+
+## 3. Biểu diễn miền bằng bất đẳng thức và tập hợp
+
+Ký hiệu khoảng có thể chuyển đổi qua lại với bất đẳng thức. Ví dụ:
 
 \[
-[2,5)=\{x\in\mathbb{R}:2\le x<5\}.
+x \in [3,8) \iff 3 \le x < 8
 \]
 
-Quy tắc dễ nhớ là:
-
-- Ngoặc vuông `[` hoặc `]` tại một đầu: lấy đầu mút đó.
-- Ngoặc tròn `(` hoặc `)` tại một đầu: loại đầu mút đó.
-
-Ví dụ với \([2,5)\):
-
-- 2 thuộc tập.
-- 3,5 thuộc tập.
-- 5 không thuộc tập.
-- 1,99 không thuộc tập.
-
-Dấu phẩy trong ký hiệu khoảng phân cách hai đầu mút. Khi viết số thập phân trong ký hiệu có thể dùng dạng như \([2;3{,}5)\) theo quy ước dấu chấm phẩy để tránh nhầm; điều quan trọng là công bố và giữ cách viết nhất quán.
-
-### 2.2. Hình dung bằng trục số
-
-Trong sơ đồ chữ dưới đây, `●` là đầu mút được lấy, `○` là đầu mút bị loại:
-
-```text
-(a, b)      a ○────────○ b
-[a, b]      a ●────────● b
-[a, b)      a ●────────○ b
-(a, b]      a ○────────● b
-```
-
-Hình vẽ hỗ trợ trực giác, còn định nghĩa bằng bất đẳng thức quyết định chính xác tập phần tử.
-
-### 2.3. Đầu mút trùng nhau
-
-Nếu mở rộng các ký hiệu bằng định nghĩa tập hợp ở trên tới trường hợp \(a=b\), ta có:
+Cũng có thể viết miền dưới dạng mô tả tập hợp:
 
 \[
-[a,a]=\{a\},
+[3,8) = \{x \in \mathbb{R} \mid 3 \le x < 8\}
 \]
 
+Cách viết này làm rõ hai thành phần: miền nền là \(\mathbb{R}\), còn điều kiện lọc là \(3 \le x < 8\).
+
+Khi kết hợp nhiều điều kiện, ta thường dùng phép giao và phép hợp:
+
+- **Giao** \(A \cap B\): các phần tử đồng thời thuộc cả \(A\) và \(B\).
+- **Hợp** \(A \cup B\): các phần tử thuộc \(A\), thuộc \(B\), hoặc thuộc cả hai.
+
+Ví dụ, cho \(A=[1,6]\) và \(B=(4,9)\):
+
 \[
-(a,a)=[a,a)=(a,a]=\varnothing.
+A \cap B = (4,6]
 \]
 
-Một giá trị không thể đồng thời thỏa \(a\le x<a\). Ngược lại, \(a\le x\le a\) chỉ đúng khi \(x=a\).
-
-Nếu đầu trái lớn hơn đầu phải, các điều kiện dạng \(a\le x\le b\) cũng không có nghiệm. Trong nhiều tài liệu, ký hiệu khoảng chỉ được giới thiệu với điều kiện thứ tự đầu mút; khi đó cần kiểm tra điều kiện trước khi viết hoặc sử dụng ký hiệu.
-
-## 3. Khoảng không bị chặn và ký hiệu vô cực
-
-Các tập sau mô tả những miền chỉ có một biên hữu hạn:
-
-| Ký hiệu | Điều kiện |
-| --- | --- |
-| \((a,+\infty)\) | \(x>a\) |
-| \([a,+\infty)\) | \(x\ge a\) |
-| \((-\infty,b)\) | \(x<b\) |
-| \((-\infty,b]\) | \(x\le b\) |
-| \((-\infty,+\infty)\) | \(x\in\mathbb{R}\) |
-
-Ở đây, \(+\infty\) và \(-\infty\) không phải số thực để đưa vào làm phần tử đầu mút. Vì vậy phía vô cực dùng ngoặc tròn.
-
-Ví dụ:
+vì các giá trị chung phải lớn hơn 4 và không vượt quá 6. Trong khi đó:
 
 \[
-\{x\in\mathbb{R}:x\ge0\}=[0,+\infty).
+A \cup B = [1,9)
 \]
 
-Đó là tập số thực không âm. Còn các số nguyên không âm là:
+vì hai miền chồng lên nhau và hợp của chúng kéo dài từ 1 đến trước 9.
+
+Nếu một điều kiện cho phép hai miền rời nhau, kết quả có thể là hợp của hai khoảng. Chẳng hạn:
 
 \[
-[0,+\infty)\cap\mathbb{Z}.
+x \le -2 \quad \text{hoặc} \quad x \ge 3
 \]
 
-Thêm điều kiện \(x\in\mathbb{Z}\) làm thay đổi miền từ liên tục thành rời rạc.
-
-## 4. Miền số thực và đoạn chỉ số nguyên
-
-### 4.1. Cùng hai đầu mút nhưng phần tử khác nhau
-
-Đoạn thực \([2,5]\) chứa 2, 2,1, 2,5, \(\pi\), 5 và vô số giá trị khác.
-
-Tập:
+được biểu diễn bởi:
 
 \[
-[2,5]\cap\mathbb{Z}=\{2,3,4,5\}
+(-\infty,-2] \cup [3,+\infty)
 \]
 
-chỉ có bốn phần tử. Không thể dùng số đầu mút để suy ra số phần tử nếu chưa xác định miền.
+Cách biểu diễn bằng tập hợp giúp tránh nhầm lẫn giữa “và” với “hoặc”, nhất là khi điều kiện có nhiều nhánh.
 
-Với \(l,r\in\mathbb{Z}\), \(l\le r\):
+## 4. Giá trị tuyệt đối: độ lớn không phụ thuộc dấu
 
-\[
-\#([l,r]\cap\mathbb{Z})=r-l+1,
-\]
+Với số thực \(x\), giá trị tuyệt đối của \(x\), ký hiệu \(|x|\), là khoảng cách từ \(x\) đến 0 trên trục số:
 
 \[
-\#([l,r)\cap\mathbb{Z})=r-l.
-\]
-
-Ký hiệu \(\#S\) là số phần tử của tập hữu hạn \(S\).
-
-### 4.2. Vì sao đoạn chỉ số nửa mở thuận tiện?
-
-Một dãy có độ dài \(n\) và đánh chỉ số từ 0 có tập chỉ số:
-
-\[
-[0,n)\cap\mathbb{Z}.
-\]
-
-Trong lập trình, người ta thường viết gọn “đoạn `[l, r)`” để chỉ các chỉ số nguyên \(l,l+1,\ldots,r-1\). Khi dùng cách viết gọn này, cần hiểu rằng miền là số nguyên, không phải toàn bộ số thực trong khoảng.
-
-Đoạn nửa mở có các tính chất tiện dụng:
-
-- Số chỉ số là \(r-l\).
-- Đoạn rỗng được biểu diễn bằng \([l,l)\).
-- Hai đoạn \([l,m)\) và \([m,r)\) ghép thành \([l,r)\) mà không xử lý trùng chỉ số \(m\).
-
-Ví dụ, với mảng độ dài 8, đoạn chỉ số `[2, 5)` gồm 2, 3, 4, có ba phần tử.
-
-```java
-for (int i = left; i < right; i++) {
-    process(a[i]);
-}
-```
-
-Để truy cập hợp lệ, cần tiền điều kiện:
-
-\[
-0\le left\le right\le a.length.
-\]
-
-Nếu `right == a.length`, không được truy cập `a[right]`; nó là biên ngoài của đoạn, không phải phần tử cuối.
-
-## 5. Giao, hợp và tính nhất quán tại biên
-
-### 5.1. Giao là thỏa đồng thời hai điều kiện
-
-Ví dụ:
-
-\[
-[1,5)\cap(3,7]=(3,5).
-\]
-
-Một số thuộc giao phải vừa thỏa \(1\le x<5\), vừa thỏa \(3<x\le7\). Kết hợp lại được \(3<x<5\).
-
-Nếu hai đoạn chỉ chạm nhau:
-
-\[
-[1,3]\cap[3,6)=\{3\},
-\]
-
-nhưng:
-
-\[
-[1,3)\cap[3,6)=\varnothing.
-\]
-
-Giá trị 3 có thuộc cả hai tập hay không quyết định kết quả.
-
-Với hai đoạn đóng \([a,b]\) và \([c,d]\), trong đó \(a\le b\), \(c\le d\), đặt:
-
-\[
-L=\max(a,c),\qquad R=\min(b,d).
-\]
-
-Nếu \(L\le R\), giao là \([L,R]\); nếu \(L>R\), giao rỗng. Đối với đầu mút mở, ngoài thứ tự còn phải kiểm tra việc lấy hay loại từng biên.
-
-### 5.2. Hợp không nhất thiết là một khoảng duy nhất
-
-Ta có:
-
-\[
-[0,1)\cup[1,2]=[0,2].
-\]
-
-Điểm 1 được tập thứ hai chứa, nên không có lỗ hổng.
-
-Nhưng:
-
-\[
-[0,1)\cup(1,2]
-\]
-
-không chứa 1, nên không bằng \([0,2]\) và không thể viết thành một khoảng duy nhất với hai đầu 0 và 2.
-
-Trong các bài toán lịch, vùng giá trị hoặc bộ lọc, cần kiểm tra điều kiện ở điểm nối trước khi gộp hai miền.
-
-## 6. Giá trị tuyệt đối: độ lớn không phụ thuộc dấu
-
-### 6.1. Định nghĩa trên số thực
-
-Với \(x\in\mathbb{R}\):
-
-\[
-|x|=
+|x| =
 \begin{cases}
-x,&x\ge0,\\
--x,&x<0.
+x, & x \ge 0,\\
+-x, & x < 0.
 \end{cases}
 \]
 
-Ví dụ:
+Do đó:
+
+- \(|7|=7\).
+- \(|-7|=7\).
+- \(|0|=0\).
+
+Giá trị tuyệt đối luôn không âm. Nó giữ lại độ lớn và bỏ qua dấu của số. Ví dụ, số dư \(-4\) và \(4\) có giá trị tuyệt đối bằng nhau vì chúng cách 0 cùng một khoảng.
+
+### 4.1. Các tính chất cơ bản
+
+Với \(x,y \in \mathbb{R}\), ta có:
+
+1. **Không âm:** \(|x| \ge 0\).
+2. **Bằng 0 khi và chỉ khi:** \(|x|=0 \iff x=0\).
+3. **Đối xứng:** \(|-x|=|x|\).
+4. **Tích:** \(|xy|=|x||y|\).
+5. **Thương:** nếu \(y \ne 0\), \(\left|\frac{x}{y}\right|=\frac{|x|}{|y|}\).
+6. **Bất đẳng thức tam giác:** \(|x+y| \le |x|+|y|\).
+
+Bất đẳng thức tam giác nói rằng độ lớn của tổng không vượt quá tổng độ lớn của từng số. Ví dụ, \(|5+(-8)|=3\), còn \(|5|+|-8|=13\), nên \(3 \le 13\).
+
+Một lưu ý về ký hiệu: \(|x|\) thường là giá trị tuyệt đối khi \(x\) là số; \(|A|\) đôi khi biểu thị số phần tử của tập hữu hạn \(A\). Cần dựa vào kiểu đối tượng và ngữ cảnh để đọc đúng ký hiệu.
+
+### 4.2. Giải bất đẳng thức có giá trị tuyệt đối
+
+Giả sử \(r \ge 0\). Từ định nghĩa hình học của giá trị tuyệt đối, ta có:
 
 \[
-|5|=5,\qquad|-5|=5,\qquad|0|=0.
+|x| < r \iff -r < x < r
 \]
 
-Trên trục số, \(|x|\) là khoảng cách từ \(x\) đến 0.
-
-Không nên nói “giá trị tuyệt đối luôn dương”, vì \(|0|=0\). Phát biểu chính xác là:
-
 \[
-|x|\ge0,
-\]
-
-và:
-
-\[
-|x|=0\iff x=0.
-\]
-
-### 6.2. Các tính chất cơ bản
-
-Với \(x,y\in\mathbb{R}\):
-
-\[
-|-x|=|x|,
+|x| \le r \iff -r \le x \le r
 \]
 
 \[
-|xy|=|x||y|,
+|x| > r \iff x < -r \text{ hoặc } x > r
 \]
 
 \[
-|x|^2=x^2,
-\qquad
-\sqrt{x^2}=|x|.
-\]
-
-Nếu \(y\ne0\):
-
-\[
-\left|\frac xy\right|=\frac{|x|}{|y|}.
-\]
-
-Đẳng thức \(\sqrt{x^2}=x\) chỉ đúng khi \(x\ge0\). Với \(x=-3\), vế trái là 3 chứ không phải \(-3\).
-
-Giá trị tuyệt đối cũng không phân phối qua phép cộng:
-
-\[
-|x+y|\ne|x|+|y|
-\]
-
-trong trường hợp tổng quát. Chọn \(x=2,y=-2\): vế trái là 0, vế phải là 4.
-
-## 7. Biến đổi bất đẳng thức chứa giá trị tuyệt đối
-
-### 7.1. Bên trong một vùng đối xứng
-
-Với \(r\ge0\):
-
-\[
-|x|\le r\iff-r\le x\le r.
-\]
-
-Với \(r>0\):
-
-\[
-|x|<r\iff-r<x<r.
+|x| \ge r \iff x \le -r \text{ hoặc } x \ge r
 \]
 
 Ví dụ:
 
 \[
-|x|\le3\iff x\in[-3,3].
+|x-4| \le 2
 \]
 
-Giá trị tuyệt đối đo độ lệch về cả hai phía. Vì vậy điều kiện “không vượt quá 3” tạo ra một đoạn đối xứng quanh 0.
-
-### 7.2. Di chuyển tâm từ 0 đến \(c\)
-
-Với \(c\in\mathbb{R}\), \(r\ge0\):
+tương đương:
 
 \[
-|x-c|\le r
-\iff c-r\le x\le c+r.
+-2 \le x-4 \le 2
 \]
 
-Nếu \(r>0\):
+Cộng 4 vào cả ba vế:
 
 \[
-|x-c|<r
-\iff x\in(c-r,c+r).
+2 \le x \le 6
 \]
 
-Ví dụ “nhiệt độ sai lệch không quá 2 so với mức 20” trở thành:
+Vậy nghiệm là \(x \in [2,6]\).
+
+Nếu đổi dấu thành \(|x-4|<2\), hai đầu mút không được lấy và nghiệm là \(x \in (2,6)\).
+
+Điều kiện \(r \ge 0\) cần được chú ý. Nếu \(r<0\), bất đẳng thức \(|x|<r\) và \(|x|\le r\) không có nghiệm vì giá trị tuyệt đối không âm. Với \(|x|>r\) và \(r<0\), mọi số thực đều thỏa mãn.
+
+## 5. Khoảng cách trên trục số
+
+Khoảng cách giữa hai điểm \(a\) và \(b\) trên trục số là:
 
 \[
-|x-20|\le2
-\iff x\in[18,22].
+d(a,b)=|a-b|=|b-a|
 \]
 
-Ở đây 20 là tâm và 2 là bán kính theo khoảng cách trên trục số.
-
-### 7.3. Bên ngoài một vùng đối xứng
-
-Với \(r\ge0\):
+Khoảng cách luôn không âm và không phụ thuộc thứ tự lấy hiệu. Ví dụ, khoảng cách giữa \(-3\) và \(5\) là:
 
 \[
-|x-c|\ge r
-\iff x\le c-r\ \lor\ x\ge c+r,
+d(-3,5)=|-3-5|=|-8|=8
 \]
 
+Ta cũng có thể tính bằng \(d(-3,5)=|5-(-3)|=8\). Hiệu có dấu cho biết hướng di chuyển; giá trị tuyệt đối cho biết độ dài quãng đường.
+
+### 5.1. Khoảng cách đến một điểm cố định
+
+Điều kiện “\(x\) cách \(a\) không quá \(r\)” được viết:
+
 \[
-|x-c|>r
-\iff x<c-r\ \lor\ x>c+r.
+|x-a| \le r
 \]
 
-Ví dụ:
+với \(r \ge 0\). Chuyển đổi thành khoảng:
 
 \[
-|x-4|>2
-\iff x<2\ \lor\ x>6,
+a-r \le x \le a+r
 \]
 
-nên tập nghiệm là:
+hay:
 
 \[
-(-\infty,2)\cup(6,+\infty).
+x \in [a-r,a+r]
 \]
 
-Điều kiện bên trong là hai bất đẳng thức cùng đúng; điều kiện bên ngoài là ít nhất một trong hai phía đúng. Nhầm `và` với `hoặc` sẽ làm thay đổi hoàn toàn miền nghiệm.
-
-### 7.4. Trường hợp bán kính bằng 0 hoặc âm
-
-Nếu \(r=0\):
+Nếu yêu cầu “cách \(a\) ít hơn \(r\)” thì:
 
 \[
-|x-c|\le0\iff x=c,
+|x-a|<r \iff x \in (a-r,a+r)
 \]
 
-còn \(|x-c|<0\) không có nghiệm.
-
-Nếu \(r<0\), cả \(|x-c|\le r\) và \(|x-c|<r\) đều không có nghiệm vì vế trái không âm. Không nên áp dụng một công thức có điều kiện \(r>0\) mà bỏ qua điều kiện đó.
-
-### 7.5. Ví dụ biến đổi đầy đủ
-
-Giải bất đẳng thức:
+Ví dụ, một cảm biến có giá trị mục tiêu là 100 và sai lệch cho phép không quá 3 đơn vị. Giá trị đo \(x\) được chấp nhận khi:
 
 \[
-|2x-3|\le5.
+|x-100|\le 3
 \]
 
-Vì 5 không âm:
+tức là:
 
 \[
--5\le2x-3\le5.
+x \in [97,103]
 \]
 
-Cộng 3 vào cả ba vế:
+Cách viết bằng khoảng cho thấy trực tiếp toàn bộ miền giá trị hợp lệ.
+
+### 5.2. Các tính chất của khoảng cách
+
+Khoảng cách trên trục số thỏa mãn các tính chất:
+
+- **Không âm:** \(d(a,b)\ge 0\).
+- **Đồng nhất:** \(d(a,b)=0\) khi và chỉ khi \(a=b\).
+- **Đối xứng:** \(d(a,b)=d(b,a)\).
+- **Bất đẳng thức tam giác:** \(d(a,c)\le d(a,b)+d(b,c)\).
+
+Bất đẳng thức tam giác có thể hiểu bằng việc đi từ \(a\) đến \(c\) trực tiếp không dài hơn việc đi từ \(a\) đến \(b\), rồi từ \(b\) đến \(c\). Trên trục số, nó tương ứng với:
 
 \[
--2\le2x\le8.
+|a-c| \le |a-b|+|b-c|
 \]
 
-Chia cho 2, một số dương:
+Tính chất này hữu ích khi chứng minh giới hạn sai số, chặn độ lệch và phân tích thuật toán dựa trên khoảng cách.
+
+## 6. Khoảng cách trong không gian nhiều chiều
+
+Trong khoa học máy tính, dữ liệu có thể là một số, một cặp tọa độ hoặc một vector nhiều chiều. Giá trị tuyệt đối đo khoảng cách trong một chiều; với vector, ta có thể dùng các cách đo khác nhau.
+
+Cho hai điểm \(p=(x_1,y_1)\) và \(q=(x_2,y_2)\) trên mặt phẳng:
+
+- **Khoảng cách Euclid** là độ dài đoạn thẳng nối hai điểm:
 
 \[
--1\le x\le4.
+d_2(p,q)=\sqrt{(x_1-x_2)^2+(y_1-y_2)^2}
 \]
 
-Tập nghiệm thực là \([-1,4]\). Nếu bài toán yêu cầu \(x\in\mathbb{Z}\), tập nghiệm trở thành \(\{-1,0,1,2,3,4\}\).
-
-## 8. Khoảng cách trên trục số
-
-### 8.1. Hiệu có dấu và khoảng cách khác nhau
-
-Với \(a,b\in\mathbb{R}\), khoảng cách giữa chúng là:
+- **Khoảng cách Manhattan** là tổng độ lớn chênh lệch theo từng trục:
 
 \[
-d(a,b)=|a-b|.
+d_1(p,q)=|x_1-x_2|+|y_1-y_2|
 \]
 
-Chẳng hạn:
+Ví dụ, từ \(p=(1,2)\) đến \(q=(4,6)\):
 
 \[
-d(-2,5)=|-2-5|=7,
-\]
-
-\[
-d(5,-2)=|5-(-2)|=7.
-\]
-
-Hiệu \(b-a\) giữ thông tin hướng từ \(a\) đến \(b\), còn khoảng cách chỉ giữ độ lớn. Đổi thứ tự hai điểm đổi dấu của hiệu, nhưng không đổi khoảng cách.
-
-### 8.2. Ba tính chất quan trọng
-
-Khoảng cách trên trục số có:
-
-1. **Không âm và phân biệt điểm:** \(d(a,b)\ge0\), đồng thời \(d(a,b)=0\iff a=b\).
-2. **Đối xứng:** \(d(a,b)=d(b,a)\).
-3. **Bất đẳng thức tam giác:** \(d(a,c)\le d(a,b)+d(b,c)\).
-
-Tính chất thứ ba nói rằng đi qua một điểm trung gian không ngắn hơn khoảng cách trực tiếp giữa hai đầu.
-
-Ví dụ:
-
-\[
-d(1,7)=6,
+d_2(p,q)=\sqrt{3^2+4^2}=5
 \]
 
 \[
-d(1,4)+d(4,7)=3+3=6.
+d_1(p,q)=|3|+|4|=7
 \]
 
-Nhưng nếu đi qua 10:
+Hai kết quả khác nhau vì chúng đo theo hai cách khác nhau. Khoảng cách Euclid tương ứng với đường thẳng nối hai điểm; Manhattan tương ứng với tổng quãng đường di chuyển song song theo các trục. Chọn loại khoảng cách phải dựa trên ý nghĩa của dữ liệu và bài toán.
+
+## 7. Ứng dụng trong khoa học máy tính
+
+### 7.1. Kiểm tra ngưỡng và miền đầu vào
+
+Một hệ thống có thể quy định nhiệt độ hợp lệ trong đoạn \([18,30]\), điểm số trong \([0,10]\), hoặc thời gian chờ trong \([0,500]\) mili giây. Điều kiện dạng khoảng giúp kiểm tra dữ liệu trước khi xử lý:
+
+~~~text
+if lower <= value and value <= upper:
+    accept(value)
+else:
+    reject(value)
+~~~
+
+Cần xác định rõ hai đầu mút có được chấp nhận hay không. Dùng nhầm đoạn đóng với khoảng mở có thể làm chương trình xử lý sai đúng tại giá trị biên.
+
+### 7.2. Miền tìm kiếm và chỉ số
+
+Trong một số thuật toán, miền ứng viên được biểu diễn bằng hai cận. Ví dụ, tìm kiếm nhị phân có thể duy trì đoạn chỉ số đang xét. Sau mỗi bước, thuật toán loại bỏ một phần miền và giữ lại phần có thể chứa đáp án.
+
+Khi cài đặt, nhiều API dùng đoạn nửa mở \([l,r)\): chỉ số \(l\) được lấy, còn \(r\) là cận loại trừ. Khi đó số phần tử trong miền là \(r-l\), và miền rỗng khi \(l=r\). Cách biểu diễn này giúp tính độ dài và chia miền thuận tiện, nhưng quy ước cụ thể phụ thuộc vào thuật toán hoặc API. Không được mặc định rằng mọi ngôn ngữ hay mọi hàm đều dùng cùng quy ước.
+
+### 7.3. Dung sai và sai số số học
+
+Trong tính toán số, một kết quả có thể lệch khỏi giá trị lý thuyết do làm tròn hoặc biểu diễn số hữu hạn. Thay vì luôn kiểm tra hai số thực có bằng nhau tuyệt đối hay không, chương trình có thể kiểm tra độ lệch:
 
 \[
-d(1,10)+d(10,7)=9+3=12>6.
+|x-y|\le \varepsilon
 \]
 
-Trên trục số, dấu bằng xảy ra khi điểm trung gian nằm trong đoạn đóng giữa hai điểm đầu và cuối.
+Trong đó \(\varepsilon \ge 0\) là dung sai tuyệt đối đã chọn theo yêu cầu của bài toán. Ví dụ, nếu \(\varepsilon=0.001\), hai kết quả được xem là đủ gần khi chênh lệch không vượt quá một phần nghìn.
 
-### 8.3. Vì sao có bất đẳng thức tam giác?
-
-Với mọi số thực \(u\):
+Với dữ liệu có quy mô rất khác nhau, dung sai tuyệt đối có thể chưa phù hợp. Sai số tương đối thường được định nghĩa, khi giá trị tham chiếu \(y\ne 0\), là:
 
 \[
--|u|\le u\le|u|.
+\frac{|x-y|}{|y|}
 \]
 
-Cộng các bất đẳng thức cho \(u,v\):
+Một quy tắc kết hợp thường gặp là:
 
 \[
--(|u|+|v|)\le u+v\le|u|+|v|.
+|x-y|\le \varepsilon_{\text{abs}}+
+\varepsilon_{\text{rel}}|y|
 \]
 
-Vì \(|u|+|v|\ge0\), suy ra:
+Trong đó \(\varepsilon_{\text{abs}}\) kiểm soát sai lệch ở vùng gần 0, còn \(\varepsilon_{\text{rel}}\) kiểm soát sai lệch theo quy mô của giá trị tham chiếu. Hai ngưỡng phải được chọn dựa trên độ chính xác cần thiết và đơn vị đo; không có một dung sai đúng cho mọi bài toán.
+
+### 7.4. Mô tả sai số và giới hạn kết quả
+
+Nếu một phép đo được báo cáo là \(m\) với sai số tối đa \(e\), giá trị thực được giả định nằm trong:
 
 \[
-|u+v|\le|u|+|v|.
+[m-e,m+e]
 \]
 
-Đặt \(u=a-b\), \(v=b-c\), ta được:
+Chẳng hạn, đo được 12.4 giây với sai số tối đa 0.2 giây thì giá trị nằm trong đoạn \([12.2,12.6]\) giây theo mô hình sai số đã cho. Khoảng này biểu diễn thông tin ta biết về kết quả; nó không khẳng định mọi giá trị bên trong đều có khả năng như nhau.
+
+Khoảng cũng có thể giúp truyền giới hạn qua phép tính. Nếu \(x \in [1.9,2.1]\) và \(y \in [3.9,4.1]\), thì:
 
 \[
-|a-c|\le|a-b|+|b-c|.
+x+y \in [1.9+3.9,2.1+4.1]=[5.8,6.2]
 \]
 
-Một hệ quả hữu ích là:
+Đây là một cách tính cận an toàn cho tổng khi chỉ biết miền của hai đầu vào. Với phép nhân hoặc biểu thức phức tạp, cần xét dấu và các đầu mút thích hợp; không thể luôn nhân riêng cận dưới với cận dưới rồi cận trên với cận trên nếu các khoảng có thể chứa số âm.
+
+## 8. Những nhầm lẫn thường gặp
+
+1. **Nhầm đầu mút mở và đóng:** \((a,b)\) không chứa \(a,b\), còn \([a,b]\) chứa cả hai. Hãy chuyển ký hiệu thành bất đẳng thức để kiểm tra.
+2. **Dùng ngoặc vuông với vô cực:** vô cực không phải số thực nên không được lấy làm đầu mút.
+3. **Quên điều kiện bán kính không âm:** các quy tắc đổi \(|x-a|\le r\) thành một đoạn giả định \(r\ge0\).
+4. **Nhầm hiệu có dấu với khoảng cách:** \(a-b\) có thể âm; \(|a-b|\) luôn không âm.
+5. **Cho rằng mọi khoảng đều chứa vô hạn số thực trong lập trình:** một miền thực như \([1,2]\) có vô hạn số thực, trong khi miền chỉ số nguyên từ 1 đến 2 chỉ có hai phần tử. Cần nói rõ miền đang xét là số thực hay số nguyên.
+6. **Giả định mọi API dùng cùng quy ước cận:** có API lấy cả hai đầu, có API lấy đầu trái và loại đầu phải. Cần đọc hợp đồng của thao tác đang dùng.
+7. **Chọn dung sai tùy tiện:** ngưỡng so sánh phải phù hợp đơn vị, quy mô và độ chính xác mà ứng dụng yêu cầu.
+
+## 9. Quy trình giải bài toán với khoảng và khoảng cách
+
+Khi một yêu cầu có giới hạn hoặc độ lệch, có thể thực hiện theo trình tự:
+
+1. Xác định miền nền: số thực, số nguyên, chỉ số mảng hay tọa độ.
+2. Xác định cận dưới, cận trên và việc có lấy từng đầu mút hay không.
+3. Viết điều kiện bằng bất đẳng thức trước khi chuyển sang ký hiệu khoảng.
+4. Nếu yêu cầu nói về độ lệch quanh một giá trị mục tiêu, biểu diễn bằng giá trị tuyệt đối.
+5. Chuyển bất đẳng thức giá trị tuyệt đối thành khoảng hoặc hợp các khoảng.
+6. Kiểm tra các trường hợp biên, miền rỗng và miền chỉ có một phần tử.
+7. Khi áp dụng trong chương trình, xác nhận quy ước chỉ số, đơn vị và dung sai.
+
+Ví dụ tổng hợp: một dịch vụ chỉ chấp nhận thời gian phản hồi \(t\) từ 80 đến 200 mili giây, kể cả hai cận. Miền hợp lệ là:
 
 \[
-\big||a|-|b|\big|\le|a-b|.
+t \in [80,200]
 \]
 
-Độ chênh giữa khoảng cách của hai điểm đến 0 không vượt quá khoảng cách giữa chính hai điểm đó.
-
-## 9. Khoảng cách đến một đoạn đóng
-
-Cho đoạn \([a,b]\) với \(a\le b\). Khoảng cách từ \(x\) đến đoạn là khoảng cách nhỏ nhất từ \(x\) đến một điểm thuộc đoạn:
+Nếu dịch vụ muốn thời gian phản hồi cách mục tiêu 140 mili giây không quá 30 mili giây, điều kiện là:
 
 \[
-d(x,[a,b])=\min_{y\in[a,b]}|x-y|.
+|t-140|\le30
 \]
 
-Trong trường hợp này:
+Giải ra:
 
 \[
-d(x,[a,b])=
-\begin{cases}
-a-x,&x<a,\\
-0,&a\le x\le b,\\
-x-b,&x>b.
-\end{cases}
+110\le t\le170
 \]
 
-Ví dụ, khoảng cách đến \([3,8]\):
-
-- Từ 1 là 2.
-- Từ 5 là 0.
-- Từ 8 là 0.
-- Từ 11 là 3.
-
-Điểm gần nhất có thể viết bằng phép giới hạn vào đoạn:
+Nếu cả hai điều kiện cùng phải đúng, miền cuối cùng là giao:
 
 \[
-p=\min(\max(x,a),b).
+[80,200]\cap[110,170]=[110,170]
 \]
 
-Khi đó \(d(x,[a,b])=|x-p|\). Ý tưởng này xuất hiện khi giới hạn một giá trị vào miền hợp lệ hoặc đo mức vi phạm một ràng buộc.
+Việc viết từng điều kiện riêng rồi lấy giao làm cho yêu cầu rõ ràng và dễ kiểm tra.
 
-Lập luận ở đây dành cho đoạn đóng. Với miền mở, một khoảng cách nhỏ nhất không nhất thiết đạt được tại một điểm trong miền; không nên tự chuyển nguyên định nghĩa dùng `min` sang mọi tập bất kỳ.
+## Kết luận
 
-## 10. Nhiều chiều có nhiều cách đo khoảng cách
+Khoảng và đoạn mô tả miền giá trị cùng quy tắc lấy đầu mút. Giá trị tuyệt đối đo độ lớn của một số không phụ thuộc dấu, còn khoảng cách đo độ tách biệt giữa hai điểm. Các khái niệm này liên kết trực tiếp với bất đẳng thức, tập hợp và hình học trên trục số.
 
-Cho hai điểm trong mặt phẳng:
+Trong khoa học máy tính, chúng được dùng để xác định miền đầu vào, quản lý cận của thuật toán, đo độ lệch, kiểm tra dung sai và mô tả sai số. Đọc đúng ký hiệu, xác định rõ miền nền và xử lý chính xác các đầu mút là điều kiện để chuyển một yêu cầu số học thành chương trình đáng tin cậy.
 
-\[
-p=(p_1,p_2),\qquad q=(q_1,q_2).
-\]
-
-Ba cách đo thường gặp là:
-
-| Cách đo | Công thức | Cách hiểu |
-| --- | --- | --- |
-| Euclid | \(\sqrt{(p_1-q_1)^2+(p_2-q_2)^2}\) | Khoảng cách theo đoạn thẳng trong mặt phẳng |
-| Manhattan | \(|p_1-q_1|+|p_2-q_2|\) | Tổng độ lệch theo từng trục |
-| Chebyshev | \(\max(|p_1-q_1|,|p_2-q_2|)\) | Độ lệch lớn nhất trên một trục |
-
-Với \(p=(0,0)\), \(q=(3,4)\), ba kết quả lần lượt là 5, 7 và 4.
-
-Không có mâu thuẫn: mỗi công thức định nghĩa một cách đo khác nhau. Chọn cách đo phải dựa vào ý nghĩa của bài toán. Chuyển động chỉ theo các cạnh ô vuông và chuyển động tự do trong mặt phẳng không có cùng mô hình đường đi.
-
-Một hàm khoảng cách thỏa các tính chất ở phần trước được gọi là một **metric**. Khái niệm này cho phép nói về khoảng cách giữa các đối tượng khác, không chỉ giữa các số hoặc điểm tọa độ.
-
-### Bình phương khoảng cách không có mọi tính chất của khoảng cách
-
-Với khoảng cách Euclid không âm, so sánh hai khoảng cách có thể chuyển sang so sánh bình phương của chúng:
-
-\[
-d_1<d_2\iff d_1^2<d_2^2.
-\]
-
-Tuy nhiên, bình phương khoảng cách Euclid không phải metric. Trên trục số, với ba điểm 0, 1, 2:
-
-\[
-d(0,2)^2=4,
-\]
-
-nhưng:
-
-\[
-d(0,1)^2+d(1,2)^2=1+1=2.
-\]
-
-Bất đẳng thức tam giác không còn đúng. Một phép biến đổi bảo toàn thứ tự so sánh không nhất thiết bảo toàn mọi tính chất toán học.
-
-## 11. Chuyển điều kiện sang chương trình
-
-### 11.1. Kiểm tra miền nửa mở
-
-Với các giá trị số nguyên:
-
-```java
-boolean inside = lower <= x && x < upper;
-```
-
-Đây là điều kiện \(x\in[lower,upper)\cap\mathbb{Z}\). Đổi `< upper` thành `<= upper` tạo ra miền khác.
-
-Với dữ liệu số thực gần đúng, ngoài việc chọn biên mở hay đóng còn cần xét độ chính xác và các giá trị đặc biệt của kiểu biểu diễn. Định nghĩa toán học trên số thực không tự mô tả toàn bộ hành vi dấu phẩy động.
-
-### 11.2. Độ lệch tuyệt đối trên số nguyên máy
-
-Toán học cho \(|a-b|\ge0\), nhưng phép trừ trên kiểu có giới hạn có thể tràn trước khi tính giá trị tuyệt đối.
-
-Với hai biến `int` trong Java, có thể tính hiệu trong `long` trước:
-
-```java
-long distance = Math.abs((long) a - b);
-```
-
-Mọi hiệu của hai giá trị `int` đều vừa `long`, nên cách tính này tránh tràn cho trường hợp đã nêu.
-
-Ngược lại:
-
-```java
-long distance = Math.abs(a - b);
-```
-
-vẫn thực hiện phép trừ bằng `int` trước khi gán kết quả. Ngoài ra, trị tuyệt đối của giá trị nhỏ nhất trong một kiểu số nguyên có dấu cố định độ rộng có thể không biểu diễn được trong chính kiểu đó.
-
-### 11.3. So sánh với một ngưỡng
-
-Nếu yêu cầu là khoảng cách không quá \(r\), điều kiện toán học là:
-
-\[
-d\le r.
-\]
-
-Nếu chuyển sang bình phương khoảng cách Euclid, với \(r\ge0\), cần so sánh:
-
-\[
-d^2\le r^2.
-\]
-
-So sánh \(d^2\le r\) là thay đổi ngưỡng. Cài đặt còn phải bảo đảm các phép bình phương không tràn hoặc gây sai số vượt yêu cầu.
-
-## 12. Các lỗi thường gặp
-
-| Lỗi | Cách sửa |
-| --- | --- |
-| Viết “từ 1 đến 5” nhưng không nói có lấy 1 và 5 không | Dùng ký hiệu khoảng hoặc bất đẳng thức rõ đầu mút |
-| Đếm phần tử đoạn nguyên nửa mở bằng \(r-l+1\) | Với \([l,r)\cap\mathbb{Z}\), số phần tử là \(r-l\) khi \(l\le r\) |
-| Coi \([a,a]\) là rỗng | Đây là tập một phần tử \(\{a\}\) |
-| Viết đầu mút vô cực với ngoặc vuông trong khoảng thực | Vô cực không phải phần tử số thực được lấy làm đầu mút |
-| Thay \(\sqrt{x^2}\) bằng \(x\) mà không xét dấu | Kết quả tổng quát là \(|x|\) |
-| Biến \(|x|>r\) thành \(x>r\) | Còn có nhánh \(x<-r\) khi \(r\ge0\) |
-| Coi khoảng cách là hiệu có dấu | Khoảng cách trên trục số là \(|a-b|\) |
-| Coi bình phương khoảng cách là metric | Nó không luôn thỏa bất đẳng thức tam giác |
-| Cho rằng lấy trị tuyệt đối luôn sửa được phép trừ tràn | Cần chọn kiểu và kiểm tra phép trừ trước khi lấy trị tuyệt đối |
-
-## 13. Tự kiểm tra
-
-### Câu 1
-
-Viết dưới dạng tập số thực: “\(x\) lớn hơn \(-2\) và không vượt quá 4”.
-
-**Gợi ý trả lời:** \(x\in(-2,4]\).
-
-### Câu 2
-
-Đoạn chỉ số nguyên `[3, 8)` chứa những chỉ số nào và có bao nhiêu chỉ số?
-
-**Gợi ý trả lời:** 3, 4, 5, 6, 7; có \(8-3=5\) chỉ số.
-
-### Câu 3
-
-Tính \([0,4]\cap(4,7)\) và \([0,4]\cap[4,7)\).
-
-**Gợi ý trả lời:** Lần lượt là \(\varnothing\) và \(\{4\}\).
-
-### Câu 4
-
-Giải \(|x+1|<3\) trên số thực.
-
-**Gợi ý trả lời:** \(-3<x+1<3\), nên \(-4<x<2\). Tập nghiệm là \((-4,2)\).
-
-### Câu 5
-
-Giải \(|x-2|\ge4\) trên số thực.
-
-**Gợi ý trả lời:** \(x\le-2\) hoặc \(x\ge6\), tức \((-\infty,-2]\cup[6,+\infty)\).
-
-### Câu 6
-
-Khoảng cách từ \(-3\) đến 5 là bao nhiêu? Khoảng cách từ \(-3\) đến đoạn \([1,4]\) là bao nhiêu?
-
-**Gợi ý trả lời:** Lần lượt là 8 và 4.
-
-### Câu 7
-
-Hai điểm \((1,2)\), \((4,6)\) có khoảng cách Euclid và Manhattan bằng bao nhiêu?
-
-**Gợi ý trả lời:** Độ lệch hai tọa độ là 3 và 4, nên khoảng cách Euclid là 5, Manhattan là 7.
-
-### Câu 8
-
-Với \(x=-5\), hai biểu thức \(\sqrt{x^2}\) và \(x\) có bằng nhau không?
-
-**Gợi ý trả lời:** Không. \(\sqrt{x^2}=5=|x|\), trong khi \(x=-5\).
-
-Hãy đọc một miền giá trị bằng ba lớp thông tin: đang xét loại số nào, các đầu mút có được lấy không và phép đo nào được dùng. Ba câu hỏi đó giúp bạn giữ đúng ý nghĩa khi chuyển giữa câu chữ, ký hiệu và điều kiện trong mã.

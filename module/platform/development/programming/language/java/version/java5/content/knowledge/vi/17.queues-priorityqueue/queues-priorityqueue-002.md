@@ -1,273 +1,454 @@
-# Phân biệt add, offer và cách biểu diễn thất bại
+# Phân biệt `add`, `offer` và cách biểu diễn thất bại
 
-`Queue` cung cấp hai cách đưa một phần tử vào hàng đợi: `add(e)` và `offer(e)`. Cả hai đều có thể thêm thành công và trả `true`. Khác biệt quan trọng nằm ở cách biểu diễn việc **không thể thêm vì giới hạn dung lượng**:
+Trong Java, `Queue<E>` mô tả một hàng đợi dùng để đưa phần tử vào và lấy phần tử ra theo một chính sách nhất định. Từ Java 5, giao diện `Queue` và các triển khai như `PriorityQueue` đã cung cấp hai thao tác rất giống nhau về mục đích: **`add(e)` và `offer(e)` đều cố gắng chèn phần tử vào hàng đợi**. Điểm khác biệt quan trọng là **cách báo thất bại khi không thể thêm phần tử ngay vì giới hạn sức chứa**.
 
-- `add(e)` ném `IllegalStateException`.
-- `offer(e)` trả `false`.
+Điều này ảnh hưởng đến cách viết mã xử lý công việc, thông điệp và các hàng đợi có sức chứa giới hạn. Nếu ứng dụng muốn từ chối một yêu cầu khi hàng đợi đầy, giá trị `false` từ `offer` thường phù hợp hơn; nếu việc không thêm được phần tử phải được xem là lỗi của thao tác, `add` có thể phù hợp. Tuy nhiên, **`offer` không hứa rằng mọi nguyên nhân thất bại đều được biến thành `false`**.
 
-`offer` phù hợp khi hàng đợi đầy là tình huống bình thường mà chương trình cần xử lý theo một nhánh điều khiển rõ ràng. Tuy nhiên, `false` không thay thế mọi ngoại lệ: phần tử không hợp lệ vẫn có thể gây lỗi.
+**Mục tiêu bài học:** giải thích hợp đồng `add` và `offer`; phân biệt thất bại do đầy hàng đợi với lỗi do dữ liệu không hợp lệ; quan sát hành vi của `ArrayBlockingQueue` và `PriorityQueue`; chọn cách xử lý phù hợp; và tránh nhầm `offer` với các thao tác chờ của `BlockingQueue`.
 
-## 1. Cùng mục đích, khác hợp đồng thất bại
+> Phạm vi: tập trung vào `Queue`, `PriorityQueue` và những API Java còn sử dụng thực tế hiện nay. `Queue` và `PriorityQueue` xuất hiện từ Java 5; `BlockingQueue` cũng có từ Java 5 và được đề cập để giải thích hàng đợi hữu hạn trong ứng dụng đa luồng.
 
-Hai phương thức đều có kiểu trả về `boolean`:
+## 1. Hợp đồng của `Queue.add(e)` và `Queue.offer(e)`
+
+Giả sử `Queue<String> queue` là một hàng đợi hợp lệ:
 
 ```java
-boolean add(E element);
-boolean offer(E element);
+boolean added = queue.add("job-A");
+boolean offered = queue.offer("job-B");
 ```
 
-Đây là chữ ký minh họa của API, không phải mã đặt trực tiếp vào một lớp triển khai thông thường.
+Cả hai thao tác đều muốn đưa một phần tử vào hàng đợi. Theo hợp đồng `Queue`:
 
-| Tình huống | add(e) | offer(e) |
+| Tình huống | `add(e)` | `offer(e)` |
 | --- | --- | --- |
-| Thêm được phần tử hợp lệ | Trả `true` | Trả `true` |
-| Hàng đợi giới hạn dung lượng không còn chỗ | Ném `IllegalStateException` | Trả `false` |
-| Phần tử null nhưng triển khai cấm null | Có thể ném `NullPointerException` | Có thể ném `NullPointerException` |
+| Phần tử được chèn thành công | Trả `true` | Trả `true` |
+| Không thể chèn **ngay lúc này** do giới hạn sức chứa | Ném `IllegalStateException` | Trả `false` |
+| Phần tử `null` không được triển khai cho phép | Có thể ném `NullPointerException` | Có thể ném `NullPointerException` |
 | Kiểu phần tử không được triển khai chấp nhận | Có thể ném `ClassCastException` | Có thể ném `ClassCastException` |
-| Thuộc tính phần tử vi phạm điều kiện thêm | Có thể ném `IllegalArgumentException` theo hợp đồng triển khai | Có thể ném `IllegalArgumentException` theo hợp đồng triển khai |
+| Thuộc tính phần tử vi phạm quy định của hàng đợi | Có thể ném `IllegalArgumentException` | Có thể ném `IllegalArgumentException` |
+| Hết bộ nhớ khi cần tăng cấu trúc lưu trữ | Có thể gặp `OutOfMemoryError` | Có thể gặp `OutOfMemoryError` |
 
-Các lỗi đầu vào phụ thuộc loại hàng đợi và điều kiện cụ thể. Không dùng bảng này để kết luận mọi triển khai đều kiểm tra mọi lỗi theo cùng thứ tự.
+Đặc điểm cốt lõi:
 
-Với hợp đồng thêm phần tử của `Queue`, `add` không dùng `false` để báo hàng đợi đầy. Việc cả hai đều trả `boolean` không có nghĩa mọi giá trị trả về đều có cùng vai trò.
+- `add` là phương thức của `Collection`, được `Queue` quy định thêm về hành vi khi đầy.
+- `offer` được thiết kế cho tình huống **sức chứa bị giới hạn**: thất bại do không đủ chỗ có thể là kết quả bình thường của luồng xử lý.
+- **`add` không dùng `false` để báo đầy** theo hợp đồng của `Queue`: khi không thể thêm vì giới hạn dung lượng, nó ném `IllegalStateException`.
+- **`offer` không đồng nghĩa với “không bao giờ ném exception”**. Ví dụ, đưa `null` vào `PriorityQueue` hoặc `ArrayBlockingQueue` vẫn ném `NullPointerException`.
 
-## 2. Vì sao cần offer?
+Đặc biệt, việc một hàng đợi có kiểu `Queue<E>` không cho biết nó có giới hạn sức chứa hay không. Hành vi cụ thể còn phụ thuộc **implementation** mà đối tượng thực sự sử dụng.
 
-Giả sử một hệ thống tiếp nhận công việc chỉ lưu tối đa 100 công việc đang chờ. Việc công việc thứ 101 chưa có chỗ có thể là trạng thái vận hành dự kiến.
+## 2. Thử với hàng đợi có sức chứa cố định
 
-Cách diễn đạt tự nhiên:
+`ArrayBlockingQueue<E>` là triển khai `BlockingQueue` dùng mảng với sức chứa cố định. Nó phù hợp để quan sát rõ hai cách biểu diễn thất bại do **hàng đợi đầy**.
 
-```java
-// Đoạn minh họa, giả sử pending và job đã được khai báo.
-if (pending.offer(job)) {
-    System.out.println("accepted");
-} else {
-    System.out.println("queue full; apply the rejection policy");
-}
-```
-
-Nhánh `else` cần tương ứng với chính sách thật: báo từ chối cho bên gửi, lưu nơi khác, bỏ theo quy định hoặc thử lại với giới hạn phù hợp. Nếu bỏ qua giá trị trả về, chương trình có thể tưởng công việc đã được tiếp nhận trong khi hàng đợi không có nó.
-
-Với `add`, bên gọi thể hiện kỳ vọng rằng việc không thêm được là lỗi cần đi qua luồng ngoại lệ:
+Ví dụ hoàn chỉnh, lưu thành `QueueInsertionDemo.java`:
 
 ```java
-// Đoạn minh họa, không phải chương trình độc lập.
-try {
-    pending.add(job);
-} catch (IllegalStateException e) {
-    System.out.println("queue capacity was exceeded");
-}
-```
-
-Cả hai đều có thể dùng được về mặt kỹ thuật. Quyết định tốt dựa trên ý nghĩa thất bại trong hợp đồng hệ thống, không chỉ dựa vào việc muốn ít dòng mã hơn.
-
-## 3. PriorityQueue: không có giới hạn cứng do initialCapacity đặt ra
-
-`PriorityQueue` sắp xếp phần tử theo thứ tự tự nhiên hoặc `Comparator`. Với kiểu số và thứ tự mặc định, phần tử nhỏ nhất ở đầu hàng đợi.
-
-Điểm cần lưu ý với `add` và `offer`:
-
-- `PriorityQueue` không có giới hạn dung lượng cố định theo hợp đồng như một hàng đợi bounded.
-- Dung lượng lưu trữ bên trong tự tăng khi cần.
-- Đối số `initialCapacity` là dung lượng ban đầu, không phải số phần tử tối đa.
-- Với phần tử hợp lệ được thêm thành công, cả `add` và `offer` đều trả `true`.
-
-Ví dụ:
-
-```java
-java.util.Queue<Integer> queue = new java.util.PriorityQueue<>(1);
-queue.offer(30);
-queue.offer(10);
-queue.add(20);
-```
-
-Ba phần tử vẫn được thêm dù dung lượng ban đầu là 1. Không nên dùng `new PriorityQueue<>(100)` rồi kỳ vọng `offer` tự trả `false` ở phần tử thứ 101.
-
-“Không giới hạn” trong hợp đồng này không phải bảo đảm bộ nhớ vô hạn. Việc cấp phát vẫn phụ thuộc tài nguyên JVM; không thiết kế cơ chế kiểm soát tải dựa trên hy vọng hệ thống sẽ báo hết bộ nhớ để từ chối công việc.
-
-Thứ tự thêm cũng không biến `PriorityQueue` thành FIFO. Muốn quan sát thứ tự ưu tiên, dùng `poll` liên tiếp; không dùng thứ tự iterator hoặc kết quả `toString()` làm bằng chứng rằng toàn bộ hàng đợi đã được sắp xếp để duyệt tuần tự.
-
-## 4. Ví dụ hoàn chỉnh: thấy rõ true, false và ngoại lệ
-
-Chương trình dưới đây dùng:
-
-- `PriorityQueue` để thấy dung lượng ban đầu không phải giới hạn cứng.
-- `ArrayBlockingQueue` dung lượng 2 để tạo tình huống đầy có kết quả xác định.
-- Cả hai loại hiện vẫn được dùng trong Java; ví dụ chạy trên Java 17+.
-
-Lưu thành `QueueInsertionDemo.java`:
-
-```java
-import java.util.PriorityQueue;
-import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
 
 public class QueueInsertionDemo {
     public static void main(String[] args) {
-        Queue<Integer> priority = new PriorityQueue<>(1);
-        System.out.println("priority offer 30: " + priority.offer(30));
-        System.out.println("priority offer 10: " + priority.offer(10));
-        System.out.println("priority add 20: " + priority.add(20));
-        System.out.println("priority size: " + priority.size());
-        System.out.println("priority poll: " + priority.poll());
-        System.out.println("priority poll: " + priority.poll());
-        System.out.println("priority poll: " + priority.poll());
+        ArrayBlockingQueue<String> queue = new ArrayBlockingQueue<>(2);
 
-        Queue<String> bounded = new ArrayBlockingQueue<>(2);
-        System.out.println("bounded add A: " + bounded.add("A"));
-        System.out.println("bounded offer B: " + bounded.offer("B"));
-        System.out.println("bounded offer C: " + bounded.offer("C"));
-        System.out.println("bounded size: " + bounded.size());
+        System.out.println(queue.add("A"));   // true
+        System.out.println(queue.offer("B")); // true
+        System.out.println(queue.size());     // 2
+
+        System.out.println(queue.offer("C")); // false: không còn chỗ
 
         try {
-            bounded.add("D");
-        } catch (IllegalStateException e) {
-            System.out.println("bounded add D: IllegalStateException");
+            queue.add("C");
+        } catch (IllegalStateException ex) {
+            System.out.println("add failed: queue is full");
         }
 
-        System.out.println("bounded poll: " + bounded.poll());
-        System.out.println("bounded offer C after poll: " + bounded.offer("C"));
-        System.out.println("bounded poll: " + bounded.poll());
-        System.out.println("bounded poll: " + bounded.poll());
-        System.out.println("bounded empty poll: " + bounded.poll());
-
-        try {
-            priority.offer(null);
-        } catch (NullPointerException e) {
-            System.out.println("priority offer null: NullPointerException");
-        }
-
-        try {
-            priority.add(null);
-        } catch (NullPointerException e) {
-            System.out.println("priority add null: NullPointerException");
-        }
+        System.out.println(queue.poll());     // A
+        System.out.println(queue.offer("C")); // true: đã có chỗ
+        System.out.println(queue);            // [B, C]
     }
 }
 ```
 
-Biên dịch và chạy:
-
-```shell
-javac -encoding UTF-8 QueueInsertionDemo.java
-java QueueInsertionDemo
-```
-
-Stdout:
+Diễn biến:
 
 ```text
-priority offer 30: true
-priority offer 10: true
-priority add 20: true
-priority size: 3
-priority poll: 10
-priority poll: 20
-priority poll: 30
-bounded add A: true
-bounded offer B: true
-bounded offer C: false
-bounded size: 2
-bounded add D: IllegalStateException
-bounded poll: A
-bounded offer C after poll: true
-bounded poll: B
-bounded poll: C
-bounded empty poll: null
-priority offer null: NullPointerException
-priority add null: NullPointerException
+Sức chứa tối đa: 2
+
+Ban đầu:               [   ,   ]
+add("A")    -> true     [ A ,   ]
+offer("B")  -> true     [ A , B ]
+offer("C")  -> false    [ A , B ]    không đổi
+add("C")    -> exception [ A , B ]   không đổi
+poll()      -> "A"      [ B ,   ]
+offer("C")  -> true     [ B , C ]
 ```
 
-### Đọc kết quả theo hợp đồng
+**Kết luận kỹ thuật:** hai lời gọi chèn thất bại trong ví dụ đều không chèn `"C"` khi hàng đợi đầy. Khác biệt nằm ở cách caller nhận thông tin: **`false`** với `offer`, **exception** với `add`. Lời gọi `offer` ở đây không chờ một thread khác lấy phần tử ra.
 
-`PriorityQueue<>(1)` nhận đủ ba phần tử. Các lần lấy đầu hàng đợi trả `10, 20, 30`, theo thứ tự ưu tiên mặc định chứ không phải thứ tự thêm `30, 10, 20`.
+`ArrayBlockingQueue` có các phương thức thread-safe để thao tác đồng thời; tuy vậy, việc một lần `offer` trả `false` chỉ cho biết không thể chèn ngay tại thời điểm thao tác đó. Sau đó, dung lượng có thể thay đổi do thread khác lấy phần tử ra.
 
-Với hàng đợi dung lượng 2, `A` và `B` được tiếp nhận. `offer("C")` trả `false`, nên `C` chưa nằm trong hàng đợi. `add("D")` ném ngoại lệ vì không còn chỗ.
+## 3. `PriorityQueue`: `add` và `offer` thường cho cùng kết quả
 
-Sau khi `poll()` lấy `A` ra, có một chỗ trống và lần `offer("C")` mới thành công. Điều này cho thấy kết quả `false` phản ánh trạng thái tại lần gọi đó, không có nghĩa phần tử ấy bị cấm vĩnh viễn.
-
-Hai lời gọi với `null` minh chứng rằng đổi từ `add` sang `offer` không biến một đầu vào không hợp lệ thành `false`: `PriorityQueue` cấm `null` và cả hai đều ném lỗi.
-
-## 5. Biểu diễn thất bại phải giữ được ý nghĩa
-
-Có ba tình huống cần phân biệt:
-
-| Loại kết quả | Điều bên gọi nên hiểu |
-| --- | --- |
-| `true` | Phần tử được thêm thành công |
-| `false` từ `offer` vì thiếu chỗ | Phần tử chưa được tiếp nhận; áp dụng chính sách tải |
-| Ngoại lệ vì dữ liệu/điều kiện không hợp lệ | Xem lại đầu vào hoặc hợp đồng API; không coi mặc nhiên là hàng đợi đầy |
-
-Nếu viết một phương thức bao quanh `offer`, có thể trả `boolean` để chuyển tiếp việc có tiếp nhận hay không:
+`PriorityQueue<E>` là hàng đợi ưu tiên, mặc định lấy phần tử **nhỏ nhất theo thứ tự tự nhiên** ra trước; cũng có thể truyền `Comparator` để xác định ưu tiên khác. Cấu trúc này **không có giới hạn sức chứa cố định được khai báo trong API** và sẽ mở rộng bộ nhớ khi cần.
 
 ```java
-static boolean trySubmit(Queue<String> pending, String job) {
-    return pending.offer(job);
+import java.util.PriorityQueue;
+
+class PriorityQueueExample {
+    public static void main(String[] args) {
+        PriorityQueue<Integer> priorities = new PriorityQueue<>(2);
+
+        System.out.println(priorities.add(30));   // true
+        System.out.println(priorities.offer(10)); // true
+        System.out.println(priorities.offer(20)); // true
+
+        System.out.println(priorities.size()); // 3
+        System.out.println(priorities.peek()); // 10
+        System.out.println(priorities.poll()); // 10
+        System.out.println(priorities.poll()); // 20
+        System.out.println(priorities.poll()); // 30
+    }
 }
 ```
 
-Đoạn này giả định đã import `Queue` và nằm trong một lớp. Nó không nuốt ngoại lệ đầu vào. Người gọi phải hiểu `false` là từ chối tiếp nhận theo hợp đồng hàng đợi, không phải “mọi lỗi đều đã được xử lý”.
+Điểm cần chú ý: giá trị `2` trong `new PriorityQueue<>(2)` là **initial capacity**, không phải dung lượng tối đa. Vì vậy, việc chèn phần tử thứ ba **không** khiến `offer(20)` trả `false`.
 
-Tránh bắt `RuntimeException` hoặc `Exception` rồi luôn trả `false`. Cách đó có thể che lỗi như `null`, phần tử không so sánh được hoặc lỗi trong comparator và làm hệ thống chẩn đoán nhầm thành thiếu dung lượng.
+Đối với `PriorityQueue` chuẩn:
 
-Với `PriorityQueue`, các phần tử phải phù hợp cơ chế so sánh. Khi dựa trên thứ tự tự nhiên, kiểu phần tử cần có khả năng so sánh phù hợp; một `Comparator` tùy chỉnh cũng cần đáp ứng hợp đồng so sánh. `offer` không có trách nhiệm sửa dữ liệu hay sửa comparator thay người gọi.
+- `add(e)` thực hiện thao tác chèn bằng cơ chế của `offer(e)`; khi chèn thành công, cả hai trả `true`.
+- Hàng đợi không có cơ chế từ chối vì đạt một giới hạn số phần tử cố định; nhưng nó vẫn bị giới hạn bởi bộ nhớ khả dụng.
+- `offer(e)` có thể ném exception hoặc error, chẳng hạn `NullPointerException` với `null`, `ClassCastException` khi phần tử không so sánh được theo chính sách, hoặc `OutOfMemoryError` khi tài nguyên cạn.
+- Phương thức `peek()` hoặc `poll()` làm việc với **phần tử đứng đầu theo ưu tiên**; thứ tự duyệt iterator **không được bảo đảm là thứ tự ưu tiên đã sắp xếp**.
 
-## 6. offer không đồng nghĩa với chờ đến khi có chỗ
+Do đó, **`offer` không phải công cụ kiểm soát áp lực tải bằng dung lượng** nếu dùng `PriorityQueue` thông thường. Nếu cần hàng đợi hữu hạn, hãy chọn cấu trúc có giới hạn hoặc bổ sung một cơ chế điều tiết riêng có bảo đảm đồng thời phù hợp.
 
-`Queue.offer(e)` thông thường thử thêm ngay; nó không mang hợp đồng chờ vô hạn cho hàng đợi đầy.
-
-`BlockingQueue` cung cấp thêm các lựa chọn:
-
-| API | Khi không còn chỗ |
-| --- | --- |
-| `add(e)` | Báo lỗi bằng ngoại lệ |
-| `offer(e)` | Trả `false` ngay theo hợp đồng |
-| `put(e)` | Chờ có chỗ, có thể bị ngắt |
-| `offer(e, timeout, unit)` | Chờ trong giới hạn thời gian, có thể bị ngắt |
-
-`put` và `offer` có timeout không thuộc interface `Queue`. Trong chương trình, biến `bounded` được khai báo là `Queue<String>` nên chỉ sử dụng các thao tác tương ứng của `Queue`, dù đối tượng thực tế là `ArrayBlockingQueue`.
-
-Việc chọn chờ, từ chối ngay hoặc chuyển công việc đi nơi khác là quyết định điều phối tải. Không thay một API này bằng API khác mà bỏ qua việc bên gọi có thể bị giữ lại bao lâu.
-
-## 7. Không kiểm tra size rồi giả định lần thêm chắc chắn thành công
-
-Mã kiểu sau có thể sai khi nhiều luồng cùng thêm:
+### Ưu tiên không đồng nghĩa với thứ tự đến trước
 
 ```java
-// Minh họa cách suy luận không an toàn khi có truy cập đồng thời:
-// if (queue.size() < capacity) {
-//     queue.add(job);
+PriorityQueue<Integer> queue = new PriorityQueue<>();
+queue.offer(100);
+queue.offer(5);
+queue.offer(50);
+
+System.out.println(queue.poll()); // 5
+```
+
+Giá trị `5` được lấy ra trước dù được chèn sau `100`. Khi các phần tử **có cùng độ ưu tiên**, `PriorityQueue` không bảo đảm thứ tự đến trước sẽ được giữ. Nếu yêu cầu ổn định, đưa một số thứ tự tăng dần vào `Comparator` làm tiêu chí phụ.
+
+## 4. Phân loại nguyên nhân thất bại khi thêm phần tử
+
+Việc xử lý đúng kết quả `offer` đòi hỏi tách biệt **tình huống bình thường nhưng không có chỗ** với **lỗi dữ liệu hoặc lỗi hệ thống**.
+
+### 4.1. Hết chỗ: `false` hoặc `IllegalStateException`
+
+```java
+ArrayBlockingQueue<String> queue = new ArrayBlockingQueue<>(1);
+queue.offer("first");
+
+boolean accepted = queue.offer("second"); // false
+```
+
+`false` có thể là một nhánh nghiệp vụ hợp lệ: từ chối xử lý ngay, trả trạng thái quá tải, chuyển sang phương án dự phòng hoặc đưa phần tử sang nơi lưu trữ khác. Việc xử lý phải làm rõ **phần tử đã được tiếp nhận hay chưa**.
+
+Trong cùng điều kiện:
+
+```java
+try {
+    queue.add("second");
+} catch (IllegalStateException ex) {
+    // Không có chỗ trống ngay lúc này.
+}
+```
+
+`IllegalStateException` là tín hiệu thất bại khi không đủ sức chứa cho `add`. Nếu đầy hàng đợi là tình huống được dự kiến thường xuyên, dùng `offer` và kiểm tra boolean thường rõ nghĩa hơn việc liên tục sử dụng exception như nhánh thông thường.
+
+### 4.2. Dữ liệu không hợp lệ: exception
+
+`PriorityQueue` và `ArrayBlockingQueue` **không chấp nhận phần tử `null`**:
+
+```java
+import java.util.PriorityQueue;
+import java.util.concurrent.ArrayBlockingQueue;
+
+PriorityQueue<String> priority = new PriorityQueue<>();
+ArrayBlockingQueue<String> bounded = new ArrayBlockingQueue<>(2);
+
+// Hai dòng sau đều ném NullPointerException:
+// priority.offer(null);
+// bounded.add(null);
+```
+
+Tương tự, nếu một `PriorityQueue` sử dụng natural ordering nhưng nhận các đối tượng không có quan hệ so sánh hợp lệ, thao tác chèn có thể ném `ClassCastException`. Comparator tự viết cũng có thể ném exception khi xử lý phần tử không phù hợp.
+
+Vì thế đoạn mã sau **không đủ** để khẳng định mọi đầu vào đều hợp lệ:
+
+```java
+if (!priority.offer(value)) {
+    // Không chạy khi offer ném exception vì đầu vào không hợp lệ.
+}
+```
+
+Không nên gộp mọi exception thành “queue full”, vì như vậy che khuất lỗi dữ liệu, lỗi so sánh hoặc những lỗi lập trình khác.
+
+### 4.3. Cạn tài nguyên không phải tín hiệu hàng đợi đầy theo hợp đồng
+
+Một hàng đợi không giới hạn logic như `PriorityQueue` vẫn cần bộ nhớ để lưu phần tử. Trong điều kiện thiếu tài nguyên, việc cấp phát có thể thất bại với `OutOfMemoryError`. `offer` không biến sự cố đó thành `false` theo hợp đồng.
+
+Ứng dụng nên kiểm soát tốc độ tạo và giữ công việc, kích thước hàng đợi và khả năng tiêu thụ của consumer. Không nên dựa vào việc bắt `OutOfMemoryError` như một chiến lược backpressure bình thường.
+
+## 5. Chọn `add` hay `offer` theo hợp đồng xử lý
+
+| Yêu cầu | Cách viết nên cân nhắc | Lý do |
+| --- | --- | --- |
+| Từ chối yêu cầu nếu hàng đợi hữu hạn đang đầy | `if (!queue.offer(job)) { ... }` | Biểu diễn nhánh từ chối bình thường bằng boolean |
+| Việc không đưa được phần tử vào là lỗi của thao tác | `queue.add(job)` | Ném exception khi giới hạn sức chứa khiến thao tác không thực hiện được |
+| Cần chờ đến khi có chỗ trong môi trường đa luồng | `BlockingQueue.put(job)` | Chờ được chỗ trống thay vì thất bại ngay |
+| Chỉ được chờ trong một khoảng thời gian xác định | `BlockingQueue.offer(job, timeout, unit)` | Trả `false` nếu hết thời gian mà vẫn chưa thêm được |
+| Cần xử lý phần tử có ưu tiên trên hàng đợi không giới hạn logic | `PriorityQueue.offer(job)` | Chèn theo chính sách ưu tiên, không cung cấp backpressure do đầy |
+| Caller không quan tâm giá trị boolean nhưng vẫn cần xử lý từ chối | Không bỏ qua kết quả `offer` của queue hữu hạn | Nếu trả `false`, phần tử chưa được chèn |
+
+### Ví dụ 1: từ chối yêu cầu nếu đã hết chỗ
+
+```java
+import java.util.Queue;
+import java.util.concurrent.ArrayBlockingQueue;
+
+class JobInbox {
+    private final Queue<String> jobs = new ArrayBlockingQueue<>(100);
+
+    boolean submit(String jobId) {
+        if (jobId == null || jobId.isBlank()) {
+            throw new IllegalArgumentException("jobId must not be blank");
+        }
+        return jobs.offer(jobId);
+    }
+}
+```
+
+`JobInbox.submit` trả `true` khi công việc được chèn vào hàng đợi nội bộ; `false` khi hàng đợi đã đầy ngay tại lần gọi. Mã phía trên dùng `String.isBlank()` từ Java 11 để minh họa kiểm tra đầu vào trong Java hiện đại. Nếu đang biên dịch trên JDK cũ hơn, có thể thay bằng cách kiểm tra chuỗi phù hợp với yêu cầu nghiệp vụ.
+
+Caller cần **xử lý giá trị trả về**:
+
+```java
+JobInbox inbox = new JobInbox();
+boolean accepted = inbox.submit("order-123");
+
+if (!accepted) {
+    System.out.println("Busy: the job was not queued");
+}
+```
+
+Đây là ví dụ trong bộ nhớ, không phải hệ thống giao việc bền vững. Nếu mất tiến trình, các công việc trong hàng đợi có thể mất; nếu cần cam kết giao việc, phải có cơ chế lưu trữ bền vững và xác nhận xử lý riêng.
+
+### Ví dụ 2: thất bại phải ném exception
+
+```java
+static void requireEnqueued(Queue<String> queue, String jobId) {
+    queue.add(jobId);
+    // Nếu phương thức trả về bình thường thì thao tác add đã thành công.
+}
+```
+
+Cách viết này phù hợp nếu hợp đồng phương thức yêu cầu **không tiếp tục khi không thể chèn phần tử** và tầng gọi sẽ có chính sách xử lý exception rõ ràng. Tránh bắt `IllegalStateException` rồi lặng lẽ bỏ qua, vì caller có thể nhầm rằng công việc đã được nhận.
+
+## 6. `offer` thường không chờ; đừng nhầm với `put` và timed `offer`
+
+`BlockingQueue<E>` mở rộng `Queue<E>` và cung cấp các thao tác dành cho producer/consumer. Chúng khác nhau về **thời gian chờ** và **cách thông báo khi không thể thêm**:
+
+| Phương thức | Khi queue hữu hạn đầy | Cách trả kết quả |
+| --- | --- | --- |
+| `add(e)` | Thất bại ngay | Ném `IllegalStateException` |
+| `offer(e)` | Thất bại ngay | Trả `false` |
+| `put(e)` | Chờ đến khi có chỗ | Trả về `void` sau khi thêm; có thể ném `InterruptedException` |
+| `offer(e, timeout, unit)` | Chờ tối đa thời gian đã chỉ định | `true` nếu thêm được, `false` nếu hết thời gian, hoặc `InterruptedException` khi bị ngắt |
+
+Ví dụ chọn chờ tối đa 100 mili giây:
+
+```java
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+class TimedSubmission {
+    static boolean submit(
+            ArrayBlockingQueue<String> jobs,
+            String jobId) throws InterruptedException {
+        return jobs.offer(jobId, 100, TimeUnit.MILLISECONDS);
+    }
+}
+```
+
+Hợp đồng này có ý nghĩa khác với `offer(e)` thông thường: producer có thể chờ tạm thời để một consumer giải phóng chỗ. Ở đây, `InterruptedException` được **truyền lên caller** để caller quyết định cách dừng hoặc xử lý ngắt, thay vì bị nuốt bỏ.
+
+Điểm quan trọng: `PriorityQueue` thông thường **không phải `BlockingQueue`** và không hỗ trợ `put` hay timed `offer`. `PriorityBlockingQueue` là một lớp khác, có ưu tiên và thao tác đồng thời, nhưng là hàng đợi **không giới hạn logic**, nên timed `offer` của nó không mang ý nghĩa backpressure do một giới hạn dung lượng cố định.
+
+### Không dùng vòng lặp bận để chờ chỗ
+
+Mẫu dưới đây **không phù hợp**:
+
+```java
+// Tránh:
+// while (!queue.offer(job)) {
+//     // lặp liên tục, tiêu tốn CPU
 // }
 ```
 
-Một luồng khác có thể dùng chỗ trống sau bước kiểm tra. Hãy dùng kết quả của chính thao tác thêm theo hợp đồng của triển khai, chẳng hạn `offer` trên một hàng đợi đồng thời thích hợp.
+Nếu cần chờ trong ứng dụng producer/consumer, hãy cân nhắc `put` hoặc timed `offer` trên một `BlockingQueue` thích hợp, cùng chính sách timeout và hủy tác vụ. Nếu cần từ chối ngay, xử lý một lần `offer` trả `false` và phản hồi theo nghiệp vụ.
 
-`PriorityQueue` thông thường không an toàn cho việc nhiều luồng truy cập khi có luồng sửa dữ liệu. Chọn `offer` thay `add` không làm nó tự trở thành thread-safe. Ví dụ trong bài chạy trên một luồng để quan sát rõ các kết quả.
+## 7. So sánh với thao tác lấy phần tử: `remove` và `poll`
 
-## 8. Quyết định dùng add hay offer
+Các phương thức chèn vào và lấy ra của `Queue` được thiết kế theo hai nhóm phản hồi nhất quán:
 
-- Dùng `offer` khi không thể tiếp nhận vì giới hạn dung lượng là nhánh được dự kiến, và bên gọi sẽ xử lý `false`.
-- Dùng `add` khi muốn việc vi phạm kỳ vọng thêm thành công được báo qua ngoại lệ.
-- Với `PriorityQueue`, đừng kỳ vọng khác biệt “đầy” chỉ vì dung lượng ban đầu nhỏ.
-- Kiểm tra dữ liệu theo hợp đồng triển khai; `offer` không phải API “không bao giờ ném lỗi”.
-- Không bỏ qua kết quả `offer` nếu mất công việc là điều không được phép.
+| Hành động | Dạng báo bằng exception | Dạng báo bằng giá trị đặc biệt |
+| --- | --- | --- |
+| Chèn phần tử | `add(e)`: ném exception nếu không thể thêm do đầy | `offer(e)`: trả `false` khi đầy |
+| Lấy và loại bỏ phần tử đầu | `remove()`: ném `NoSuchElementException` nếu rỗng | `poll()`: trả `null` nếu rỗng |
+| Xem phần tử đầu, không loại bỏ | `element()`: ném `NoSuchElementException` nếu rỗng | `peek()`: trả `null` nếu rỗng |
 
-Mục tiêu là biểu diễn đúng lý do không tiếp nhận và giữ cho bên gọi có đủ thông tin để quyết định.
+Ví dụ:
 
-## 9. Tự kiểm tra
+```java
+import java.util.ArrayDeque;
+import java.util.Queue;
 
-1. Hàng đợi dung lượng 2 đã chứa hai phần tử: `offer` và `add` báo không còn chỗ thế nào?
-2. `new PriorityQueue<>(2)` có từ chối phần tử thứ ba bằng `false` không?
-3. Đổi `priority.add(null)` thành `priority.offer(null)` có tránh được lỗi không?
-4. Sau `offer(job) == false`, có được ghi nhận rằng công việc đã tiếp nhận không?
-5. `Queue` có định nghĩa `put` không?
+Queue<String> queue = new ArrayDeque<>();
 
-Đáp án:
+System.out.println(queue.poll()); // null
+System.out.println(queue.peek()); // null
 
-1. `offer` trả `false`; `add` ném `IllegalStateException` theo hợp đồng hàng đợi bounded tương ứng.
-2. Không; dung lượng ban đầu không phải giới hạn tối đa.
-3. Không; `PriorityQueue` cấm `null`, cả hai ném `NullPointerException`.
-4. Không; phải xử lý việc chưa tiếp nhận.
-5. Không; đó là thao tác của `BlockingQueue`.
+// queue.remove();  // NoSuchElementException nếu rỗng
+// queue.element(); // NoSuchElementException nếu rỗng
 
-## Tài liệu đối chiếu
+queue.offer("A");
+System.out.println(queue.peek()); // A
+System.out.println(queue.poll()); // A
+```
 
-Xem hợp đồng [Queue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Queue.html), cách tăng dung lượng của [PriorityQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/PriorityQueue.html) và các thao tác khi đầy của [ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html).
+Đừng nhầm `remove()` với `remove(Object)`: chúng là hai thao tác khác nhau. `remove()` lấy đầu hàng đợi; `remove(Object)` cố xóa một phần tử khớp với đối số, có hợp đồng và giá trị trả về riêng.
+
+Thông thường, các triển khai queue dùng `null` để biểu diễn **không có phần tử khi `poll`/`peek`**, nên `null` không nên được dùng như dữ liệu thông điệp. `PriorityQueue` và `ArrayBlockingQueue` cấm phần tử null. Cách này giúp phân biệt “queue rỗng” và “phần tử thực tế”.
+
+## 8. Priority queue không dùng `offer` để báo ưu tiên không hợp lệ
+
+Một phần tử có độ ưu tiên thấp **không bị từ chối chỉ vì ưu tiên thấp**. Trong `PriorityQueue`, `offer` thêm phần tử hợp lệ vào heap, rồi hàng đợi tự tổ chức để `peek` và `poll` trả về phần tử đứng đầu theo comparator.
+
+Ví dụ công việc có mức ưu tiên; số nhỏ hơn nghĩa là khẩn cấp hơn:
+
+```java
+import java.util.Comparator;
+import java.util.PriorityQueue;
+
+class PrioritizedJobs {
+    static final class Job {
+        final String id;
+        final int priority;
+        final long sequence;
+
+        Job(String id, int priority, long sequence) {
+            this.id = id;
+            this.priority = priority;
+            this.sequence = sequence;
+        }
+    }
+
+    public static void main(String[] args) {
+        Comparator<Job> ordering =
+                Comparator.comparingInt((Job job) -> job.priority)
+                        .thenComparingLong(job -> job.sequence);
+
+        PriorityQueue<Job> jobs = new PriorityQueue<>(ordering);
+        System.out.println(jobs.offer(new Job("A", 3, 0))); // true
+        System.out.println(jobs.offer(new Job("B", 1, 1))); // true
+        System.out.println(jobs.offer(new Job("C", 1, 2))); // true
+
+        System.out.println(jobs.poll().id); // B
+        System.out.println(jobs.poll().id); // C
+        System.out.println(jobs.poll().id); // A
+    }
+}
+```
+
+`Comparator.comparingInt` và `thenComparingLong` có từ Java 8, được sử dụng ở đây như công cụ hiện đại để thực hiện chính sách ưu tiên. Trường `sequence` đóng vai trò tiêu chí phụ để hai công việc có cùng mức ưu tiên được lấy ra theo số thứ tự. Nếu không có tiêu chí phụ, `PriorityQueue` không cam kết giữ thứ tự chèn giữa các phần tử bằng ưu tiên.
+
+**Lưu ý về đồng thời:** `PriorityQueue` không thread-safe. Nếu nhiều thread cùng thêm/lấy phần tử, cần chọn một cấu trúc đồng thời phù hợp hoặc đồng bộ hóa thao tác. Không sử dụng trực tiếp `PriorityQueue` không đồng bộ làm hàng đợi chia sẻ giữa nhiều producer/consumer.
+
+## 9. Những nhầm lẫn thường gặp
+
+| Nhầm lẫn | Điều đúng | Cách phòng tránh |
+| --- | --- | --- |
+| `offer` không bao giờ ném exception | Nó vẫn có thể ném exception với phần tử không hợp lệ | Xác thực dữ liệu và phân biệt lỗi với hết chỗ |
+| `add` trả `false` nếu queue đầy | Theo hợp đồng `Queue`, nó ném `IllegalStateException` khi không đủ sức chứa | Dùng `offer` nếu đầy là nhánh bình thường |
+| `PriorityQueue<>(n)` chỉ chứa tối đa `n` phần tử | `n` là sức chứa ban đầu, không phải giới hạn tối đa | Dùng queue hữu hạn nếu cần giới hạn |
+| `offer` tự chờ đến khi có chỗ | `offer(e)` thông thường thử chèn ngay | Dùng `put` hoặc timed `offer` nếu cần chờ |
+| Phần tử ưu tiên thấp khiến `offer` trả `false` | Ưu tiên quyết định thứ tự lấy ra, không phải quyền được chèn | Tách chính sách lọc đầu vào khỏi comparator |
+| Không kiểm tra kết quả `offer` | Phần tử có thể bị bỏ qua khi queue hữu hạn đầy | Xử lý `false` và xác nhận rõ thao tác được nhận |
+| Mọi `Queue` đều là FIFO | `PriorityQueue` lấy theo ưu tiên | Xác định implementation và chính sách thứ tự |
+| `PriorityQueue` sắp xếp iterator | Chỉ đầu queue và các lần lấy ra tuân theo ưu tiên | Dùng `poll` để lấy theo ưu tiên; không suy từ iterator |
+| Queue rỗng làm `poll` ném exception | `poll` trả `null`; `remove()` mới ném exception | Chọn phương thức theo cách muốn xử lý trạng thái rỗng |
+| `PriorityQueue` hỗ trợ đa luồng an toàn | Không có bảo đảm thread safety | Dùng queue đồng thời thích hợp |
+
+## 10. Bài tập thực hành
+
+### Bài 1 — Khi queue đầy, phương thức nào trả `false`?
+
+```java
+import java.util.concurrent.ArrayBlockingQueue;
+
+ArrayBlockingQueue<Integer> queue = new ArrayBlockingQueue<>(1);
+queue.add(10);
+
+boolean result = queue.offer(20);
+// boolean second = queue.add(30);
+```
+
+Hỏi `result` bằng gì? Nếu bỏ comment dòng `queue.add(30)`, điều gì xảy ra?
+
+**Đáp án:** `result == false` vì sức chứa tối đa đã được dùng hết. Lời gọi `add(30)` ném `IllegalStateException`, không trả `false`.
+
+### Bài 2 — Initial capacity có phải giới hạn?
+
+```java
+PriorityQueue<Integer> queue = new PriorityQueue<>(1);
+queue.offer(9);
+queue.offer(1);
+queue.offer(5);
+```
+
+Hỏi `size()` và `poll()` đầu tiên là gì?
+
+**Đáp án:** `size() == 3` và lần `poll()` đầu trả `1`. Giá trị `1` trong constructor chỉ là initial capacity, không phải giới hạn cố định.
+
+### Bài 3 — Thao tác nào trả giá trị đặc biệt khi rỗng?
+
+```java
+Queue<String> queue = new ArrayDeque<>();
+// (A) queue.poll()
+// (B) queue.remove()
+// (C) queue.peek()
+// (D) queue.element()
+```
+
+**Đáp án:** (A) và (C) trả `null`; (B) và (D) ném `NoSuchElementException`. `poll`/`remove()` loại bỏ phần tử, còn `peek`/`element` chỉ đọc phần tử đầu.
+
+### Bài 4 — Chọn cách xử lý cho hàng đợi công việc
+
+Một service chỉ chấp nhận tối đa 50 công việc đang đợi. Khi đầy, API cần báo cho caller rằng công việc **chưa được nhận**, không nên tự động chờ lâu.
+
+**Đề xuất:** dùng một hàng đợi có sức chứa giới hạn, ví dụ `ArrayBlockingQueue<Job>(50)`, gọi `offer(job)` và xử lý `false` ở tầng ứng dụng. Tránh dùng `PriorityQueue` không giới hạn logic với kỳ vọng `offer` sẽ từ chối khi đạt 50 phần tử. Nếu hệ thống cần lưu giữ công việc qua sự cố, cần thêm cơ chế lưu bền vững.
+
+### Bài 5 — Vì sao `offer(null)` không trả `false`?
+
+```java
+PriorityQueue<String> queue = new PriorityQueue<>();
+// queue.offer(null);
+```
+
+**Đáp án:** `null` vi phạm ràng buộc phần tử của `PriorityQueue`, nên phát sinh `NullPointerException`. `false` dành cho trường hợp không chèn được ngay do giới hạn sức chứa của một hàng đợi hỗ trợ hành vi đó, không phải đại diện chung cho mọi lỗi.
+
+## Ghi nhớ
+
+- `Queue.add(e)` và `Queue.offer(e)` đều chèn phần tử; khác biệt chủ yếu là **`add` ném `IllegalStateException` khi đầy**, còn **`offer` trả `false`**.
+- `offer` vẫn có thể ném exception/error vì dữ liệu không hợp lệ hoặc sự cố hệ thống; **`false` không đại diện cho mọi thất bại**.
+- `PriorityQueue` là hàng đợi ưu tiên không giới hạn dung lượng logic; `initialCapacity` không phải số phần tử tối đa. Cả `add` và `offer` thường trả `true` nếu thêm thành công.
+- `BlockingQueue.offer(e)` thử chèn ngay; `put(e)` chờ có chỗ và `offer(e, timeout, unit)` chờ có giới hạn thời gian. Chọn theo yêu cầu chịu tải và dừng xử lý.
+- Nhóm thao tác lấy phần tử có cấu trúc tương tự: `remove()/element()` ném exception khi rỗng, còn `poll()/peek()` trả `null`.
+- Khi xây dựng API nhận công việc, phải **xử lý kết quả chèn** và phân biệt rõ “đã được nhận”, “queue đầy” và “lỗi đầu vào”.

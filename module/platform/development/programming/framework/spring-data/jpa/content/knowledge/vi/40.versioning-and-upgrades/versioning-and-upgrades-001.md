@@ -12,7 +12,7 @@ Một ứng dụng Spring Data JPA không chỉ có bốn phiên bản cần kh�
 
 Quy tắc quan trọng là **lấy phần giao của tất cả yêu cầu**, không chỉ nhìn một dòng Spring Boot. Spring Boot BOM là điểm xuất phát tốt vì nó quản lý một tập dependency đã được kiểm thử cùng nhau. Sau đó vẫn phải xác nhận JDK, Hibernate, database driver, database và các thư viện được override.
 
-Bài này trình bày cách đọc từng lớp, cách dùng BOM, cách phát hiện xung đột, ví dụ ma trận chính thức tại ngày 09-11-2026 và một dự án Maven nhỏ để kiểm tra dependency graph thực tế.
+Bài này trình bày cách đọc từng lớp, cách dùng BOM, cách phát hiện xung đột, ví dụ ma trận tương thích nền tảng Spring Boot 3.x GA và một dự án Maven nhỏ để kiểm tra dependency graph thực tế.
 
 ## 1. Ma trận tương thích không phải một bảng duy nhất
 
@@ -93,52 +93,41 @@ Khi chọn một bộ version, đọc theo thứ tự sau:
 
 Đừng bắt đầu bằng việc tìm một phiên bản Hibernate “mới nhất” rồi ép Spring Boot dùng nó. Trước hết chọn platform release line, sau đó xem dependency management của platform.
 
-## 4. Ví dụ ma trận chính thức tại ngày 09-11-2026
+## 4. Ví dụ ma trận tương thích giữa các thế hệ nền tảng
 
-Bảng dưới đây minh họa hai release line được tài liệu chính thức công bố. Đây là snapshot để học cách đọc, không phải lời khuyên nâng cấp mọi dự án lên cùng một phiên bản.
+Bảng dưới đây minh họa cấu trúc ma trận giữa thế hệ Spring Boot 2.7.x (cũ) và dòng Spring Boot 3.x GA (nền tảng chính của module), cùng hướng đối chiếu khi đánh giá thế hệ Spring Boot 4.x. Đây là ví dụ cách đọc tọa độ BOM theo release line; khi triển khai thực tế hãy kiểm tra chính xác bản patch mới nhất trong tài liệu Spring Boot Managed Dependency Coordinates.
 
-| Thành phần | Spring Boot 3.4.13 | Spring Boot 4.1.2 |
-| --- | --- | --- |
-| Java theo Spring Boot | 17 đến 24 | 17 đến 27 |
-| Spring Framework | 6.2.15 | 7.0.10 |
-| Spring Data JPA do Boot quản lý | 3.4.13 | 4.1.2 |
-| Hibernate ORM do Boot quản lý | 6.6.39.Final | 7.4.13.Final |
-| Jakarta Persistence | 3.1.0 | 3.2 generation |
-| Hibernate tương thích Spring Boot | Hibernate 6.6 hỗ trợ Boot 3.4–3.5 | Hibernate 7.4 hỗ trợ Boot 4.1 |
+| Thành phần | Spring Boot 2.7.x (cũ) | Spring Boot 3.x GA (nền tảng) | Spring Boot 4.x (thế hệ mới) |
+| --- | --- | --- | --- |
+| Java theo Spring Boot | 8 đến 17+ (tùy minor) | 17 đến 21+ | 17 trở lên (theo system requirements của Boot 4) |
+| Spring Framework | 5.3.x | 6.1.x / 6.2.x | 7.x |
+| Spring Data JPA do Boot quản lý | 2.7.x | 3.x (cùng dòng Boot 3.x) | 4.x |
+| Hibernate ORM do Boot quản lý | 5.6.x | 6.4.x – 6.6.x | 7.x |
+| Jakarta / Java EE Persistence | JPA 2.2 (`javax.persistence`) | Jakarta Persistence 3.1 (`jakarta.persistence`) | Jakarta Persistence 3.2 (`jakarta.persistence`) |
 
-Nguồn cho từng dòng:
+Nguyên tắc khi đọc từng dòng ma trận:
 
-- Spring Boot 3.4.13 System Requirements: Java 17–24, Spring Framework 6.2.15 trở lên.
-- Spring Boot 3.4.13 Managed Dependency Coordinates: Spring Data JPA 3.4.13, Hibernate Core 6.6.39.Final, Jakarta Persistence API 3.1.0.
-- Spring Boot 4.1.2 System Requirements: Java 17–27, Spring Framework 7.0.10 trở lên.
-- Spring Boot managed coordinates 4.1.2: Spring Data JPA 4.1.2 và Hibernate Core 7.4.13.Final.
-- Hibernate 6.6 compatibility: Jakarta Persistence 3.1 và Spring Boot 3.4–3.5.
-- Hibernate 7.4 compatibility: Jakarta Persistence 3.2 và Spring Boot 4.1.
-
-Điểm quan trọng khi đọc bảng: JDK range của Spring Boot không tự động trở thành JDK range của mọi dependency bên thứ ba. Hibernate có ma trận Java riêng. Ví dụ, Hibernate 6.6 công bố Java 11, 17, 21; Java 25 được ghi rõ từ bản 6.6.40 trở lên. Vì Boot 3.4.13 quản lý Hibernate 6.6.39.Final, phần giao được liệt kê rõ giữa hai ma trận là Java 17 và 21. Java 24 nằm trong dải Boot nhưng không xuất hiện trong danh sách JDK tương thích của bản Hibernate này; cần kiểm tra release note/support policy cụ thể trước khi chọn.
-
-Tương tự, Hibernate 7.4 công bố Java 17, 21, 25 và 26. Dù Spring Boot 4.1.2 công bố hỗ trợ đến Java 27, không nên suy ra Hibernate 7.4.13 cũng đã được công bố hỗ trợ Java 27 nếu ma trận Hibernate chưa liệt kê phiên bản đó.
+- Luôn đối chiếu trực tiếp trang **System Requirements** và **Managed Dependency Coordinates** của đúng bản Spring Boot minor/patch bạn chọn.
+- Đối chiếu riêng trang **Compatibility** của dòng Hibernate ORM do Boot quản lý (ví dụ Hibernate 6.6 hỗ trợ Java 17/21 và Jakarta Persistence 3.1 trên Spring Boot 3.4–3.5).
+- Phần giao JDK giữa Boot và Hibernate luôn quyết định tập JDK hợp lệ: dù Spring Boot release mới hỗ trợ một JDK rất mới, không tự suy ra phiên bản Hibernate/JDBC driver hay thư viện bên thứ ba đã hỗ trợ JDK đó nếu release notes chưa ghi nhận.
 
 ## 5. Tính phần giao của các ràng buộc
 
-Giả sử dự án chọn Spring Boot 3.4.13:
+Giả sử dự án chọn dòng Spring Boot 3.4.x / 3.5.x GA:
 
-- Boot yêu cầu tối thiểu Java 17 và công bố hỗ trợ đến Java 24.
-- Boot quản lý Spring Framework 6.2.15.
-- Boot quản lý Spring Data JPA 3.4.13.
-- Boot quản lý Hibernate ORM 6.6.39.Final.
-- Boot quản lý Jakarta Persistence API 3.1.0.
-- Hibernate 6.6 tương thích Spring Boot 3.4–3.5 và Jakarta Persistence 3.1.
-- Hibernate 6.6.39 có danh sách JDK được hỗ trợ cần đối chiếu riêng; Java 17 và 21 là phần giao được liệt kê rõ với dải Java của Boot.
+- Boot yêu cầu tối thiểu Java 17 và hỗ trợ các bản Java LTS phổ biến như Java 17 và Java 21.
+- Boot BOM quản lý đồng bộ Spring Framework 6.2.x, Spring Data JPA 3.4.x/3.5.x, Hibernate ORM 6.6.x và Jakarta Persistence API 3.1.0.
+- Hibernate 6.6 tương thích Spring Boot 3.4–3.5 và triển khai Jakarta Persistence 3.1.
+- Khi đối chiếu với ma trận JDK của Hibernate 6.6, Java 17 và Java 21 là hai bản LTS nằm gọn trong phần giao an toàn nhất.
 
 Một bộ nền tảng dễ tái lập là:
 
 ~~~text
-JDK:                  17
-Spring Boot:          3.4.13
-Spring Framework:     6.2.15 (Boot-managed)
-Spring Data JPA:      3.4.13 (Boot-managed)
-Hibernate ORM:        6.6.39.Final (Boot-managed)
+JDK:                  17 (hoặc 21 LTS)
+Spring Boot:          3.4.x / 3.5.x GA
+Spring Framework:     6.2.x (Boot-managed)
+Spring Data JPA:      3.4.x / 3.5.x (Boot-managed)
+Hibernate ORM:        6.6.x (Boot-managed)
 Jakarta Persistence:  3.1.0 (Boot-managed)
 ~~~
 
@@ -152,7 +141,7 @@ Ví dụ không nên tự ghép:
 Spring Boot 3.4.x
 Spring Framework 7.x
 Spring Data JPA 4.x
-Hibernate 7.4.x
+Hibernate 7.x
 Jakarta Persistence 3.2
 ~~~
 
@@ -195,7 +184,7 @@ Nếu dự án dùng Spring Framework trực tiếp, Spring Data BOM giúp chọ
         <dependency>
             <groupId>org.springframework.data</groupId>
             <artifactId>spring-data-bom</artifactId>
-            <version>2025.0.13</version>
+            <version>${spring-data-bom.version}</version>
             <type>pom</type>
             <scope>import</scope>
         </dependency>
@@ -283,11 +272,11 @@ Hibernate có compatibility page riêng theo từng series. Khi đọc cần ki�
 
 ### Jakarta Persistence version
 
-Hibernate ORM 6.6 triển khai Jakarta Persistence 3.1. Hibernate ORM 7.4 triển khai Jakarta Persistence 3.2. Nếu code dùng API mới của JPA 3.2 nhưng provider chỉ triển khai JPA 3.1, compile có thể thất bại hoặc API runtime không đáp ứng.
+Hibernate ORM 6.6 triển khai Jakarta Persistence 3.1, trong khi thế hệ Hibernate ORM 7.x chuyển sang Jakarta Persistence 3.2. Nếu code dùng API mới của JPA 3.2 nhưng provider chỉ triển khai JPA 3.1, compile có thể thất bại hoặc API runtime không đáp ứng.
 
 ### Spring Boot generation
 
-Hibernate 6.6 công bố tương thích với Spring Boot 3.4–3.5. Hibernate 7.4 công bố tương thích với Spring Boot 4.1. Đây là tín hiệu mạnh hơn việc chỉ nhìn major version của Hibernate.
+Hibernate 6.6 công bố tương thích với Spring Boot 3.4–3.5, còn thế hệ Hibernate 7.x gắn với Spring Boot 4.x. Đây là tín hiệu mạnh hơn việc chỉ nhìn major version của Hibernate.
 
 ### Support status
 
@@ -420,11 +409,11 @@ Tìm lý do một version được chọn:
 
 Dependency insight cho biết version được chọn, constraint và dependency path. Đây là cách nhanh để phát hiện một library đã kéo Hibernate hoặc Jakarta Persistence API khác với Boot BOM.
 
-Nếu dùng Gradle native BOM support:
+Ví dụ dưới đây minh họa dùng Gradle với `spring-boot-dependencies` của dòng Spring Boot 3.4.x / 3.5.x GA:
 
 ~~~gradle
 dependencies {
-    implementation platform("org.springframework.boot:spring-boot-dependencies:3.4.13")
+    implementation platform("org.springframework.boot:spring-boot-dependencies:3.4.5")
     implementation "org.springframework.boot:spring-boot-starter-data-jpa"
     runtimeOnly "com.h2database:h2"
     testImplementation "org.springframework.boot:spring-boot-starter-test"
@@ -435,7 +424,7 @@ Nếu dùng Spring Boot Gradle plugin, plugin có thể tự import Boot depende
 
 ## 14. Ví dụ Maven sử dụng version do Spring Boot quản lý
 
-Ví dụ dưới đây dùng Spring Boot 3.4.13, Java 17, Spring Data JPA và H2. Không khai báo version riêng cho Spring Data JPA, Hibernate hay Jakarta Persistence; Boot BOM chọn chúng.
+Ví dụ dưới đây dùng dòng Spring Boot 3.x GA (minh họa 3.4.5), Java 17, Spring Data JPA và H2. Không khai báo version riêng cho Spring Data JPA, Hibernate hay Jakarta Persistence; Boot BOM chọn chúng.
 
 ### Cấu trúc dự án
 
@@ -464,7 +453,7 @@ compatibility-check/
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.4.13</version>
+        <version>3.4.5</version>
         <relativePath/>
     </parent>
 
@@ -611,14 +600,14 @@ Spring Data JPA compatibility check:
 
 ID 1 là kết quả của database in-memory mới và một bản ghi được insert trong ví dụ. Build command xác nhận compile/test/package; lệnh dependency:tree ở phần trước xác nhận version đã resolve.
 
-### Phiên bản dependency dự kiến theo Boot 3.4.13
+### Phiên bản dependency dự kiến theo dòng Boot 3.4.x / 3.5.x
 
-Tài liệu managed coordinates của Boot 3.4.13 công bố:
+Tài liệu managed coordinates của dòng Boot 3.4.x quản lý nhóm tọa độ tương ứng:
 
 ~~~text
-org.springframework.data:spring-data-jpa:3.4.13
-org.springframework: spring-framework modules: 6.2.15
-org.hibernate.orm:hibernate-core:6.6.39.Final
+org.springframework.data:spring-data-jpa:3.4.x
+org.springframework:spring-framework modules:6.2.x
+org.hibernate.orm:hibernate-core:6.6.x
 jakarta.persistence:jakarta.persistence-api:3.1.0
 ~~~
 
@@ -743,12 +732,9 @@ Không sửa lỗi bằng cách loại bỏ dependency ngẫu nhiên. Xác đị
 
 ## 20. Tài liệu tham khảo chính thức
 
-- Spring Boot 3.4 System Requirements: https://docs.spring.io/spring-boot/3.4/system-requirements.html
-- Spring Boot 3.4 Managed Dependency Coordinates: https://docs.spring.io/spring-boot/3.4/appendix/dependency-versions/coordinates.html
+- Spring Boot 3.x System Requirements: https://docs.spring.io/spring-boot/3.4/system-requirements.html
+- Spring Boot 3.x Managed Dependency Coordinates: https://docs.spring.io/spring-boot/3.4/appendix/dependency-versions/coordinates.html
 - Spring Boot Build Systems and Dependency Management: https://docs.spring.io/spring-boot/reference/using/build-systems.html
-- Spring Boot 4.1 System Requirements: https://docs.spring.io/spring-boot/system-requirements.html
-- Spring Boot Managed Dependency Coordinates: https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html
 - Spring Data Dependencies and Release Train BOM: https://docs.spring.io/spring-data/jpa/reference/data-commons/dependencies.html
-- Hibernate ORM 6.6 Compatibility: https://hibernate.org/orm/releases/6.6/
-- Hibernate ORM 7.4 Compatibility: https://hibernate.org/orm/releases/7.4/
+- Hibernate ORM 6.6 Documentation: https://hibernate.org/orm/releases/6.6/
 - Hibernate ORM Documentation and Migration Guides: https://hibernate.org/orm/documentation/

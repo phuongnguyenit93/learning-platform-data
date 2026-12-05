@@ -1,84 +1,32 @@
 # Các phép ép kiểu được trình biên dịch chèn vào
 
-## 1. Vì sao mã generic không viết cast mà bytecode vẫn có cast?
+> **Chương:** Xóa kiểu (*type erasure*)  
+> **Phạm vi:** Cơ chế Java chuyển mã generic thành bytecode, những vị trí trình biên dịch bổ sung phép kiểm tra/chuyển kiểu, và cách nhận diện lỗi `ClassCastException` phát sinh từ dữ liệu không an toàn kiểu.
 
-Xét đoạn mã quen thuộc:
+Java 5 đưa **generics** vào ngôn ngữ và chọn cơ chế **type erasure** để duy trì khả năng tương thích với mã và thư viện có trước đó. Cơ chế này vẫn là nền tảng của generics trong Java hiện đại. Một hệ quả quan trọng: khi mã nguồn sử dụng `List<String>` hoặc `Box<T>`, trình biên dịch có thể **tự chèn phép ép kiểu** vào bytecode ở nơi cần lấy một giá trị có kiểu cụ thể hơn kiểu sau khi xóa.
 
-```java
-List<String> names = List.of("Java");
-String name = names.get(0);
-```
+Hiểu điều này giúp giải thích câu hỏi thường gặp: *Tại sao một danh sách khai báo là List<String> vẫn có thể ném ClassCastException khi gọi get()?* Lý do không phải JVM luôn kiểm tra từng phần tử ngay lúc được thêm vào một collection generic; kiểm tra kiểu tại runtime thường xuất hiện **khi giá trị được dùng dưới một kiểu cụ thể**. Bài học chỉ sử dụng những kiến thức vẫn áp dụng cho Java hiện đại.
 
-Trong mã nguồn, `names.get(0)` có kiểu `String` theo khai báo `List<String>`, nên người viết không cần thêm `(String)`.
+## 1. Mục tiêu học tập
 
-Tuy nhiên, phương thức `List.get(int)` được biên dịch với kiểu trả về sau xóa kiểu là `Object`. Ở nơi cần kết quả như một `String`, trình biên dịch phải tạo mã kiểm tra kiểu tham chiếu tương ứng. Với `javac`, có thể quan sát một lệnh JVM `checkcast java/lang/String` ngay sau lời gọi `get`.
+Sau bài này, bạn có thể:
 
-Có hai tầng cần giữ tách biệt:
+1. Giải thích type erasure biến tham số kiểu `T` thành kiểu gì và vì sao cần chèn cast.
+2. Đọc các ví dụ với `Box<T>`, `List<String>`, `Map<K,V>` để xác định nơi bytecode thường có lệnh `checkcast`.
+3. Phân biệt kiểm tra kiểu của **trình biên dịch**, kiểm tra `checkcast` của **JVM**, và việc kiểu generic **không được reify đầy đủ** ở runtime.
+4. Dự đoán vì sao `ClassCastException` có thể xuất hiện ở nơi đọc dữ liệu, dù dữ liệu sai đã được đưa vào từ trước.
+5. Phân biệt cast được chèn ở **lời gọi phương thức generic** với cast trong **bridge method** do trình biên dịch tạo để bảo toàn overriding.
+6. Tránh raw types, unchecked casts và các thiết kế khiến giả định về kiểu bị phá vỡ.
 
-- **Tầng mã nguồn:** generic cho phép kiểm tra quan hệ kiểu và viết mã có kiểu cụ thể.
-- **Tầng thực thi:** bytecode gọi phương thức theo mô tả kiểu đã xóa; một số nơi sử dụng giá trị cần kiểm tra kiểu hẹp hơn.
+## 2. Xóa kiểu và phép ép kiểu bổ sung liên quan thế nào?
 
-Xóa kiểu không có nghĩa mọi kiểu phần tử biến thành một đối tượng mới. Giá trị chuỗi vẫn là đối tượng `String`; thay đổi nằm ở cách biểu diễn kiểu trong mô tả trường/phương thức và các lệnh cần dùng để giữ ngữ nghĩa chương trình. Quy tắc nền tảng nằm ở [JLS §4.6 về xóa kiểu](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6).
-
-## 2. Phép ép kiểu được chèn ở nơi cần dùng kiểu hẹp hơn
-
-Có thể hình dung hai dòng đầu bài theo các bước sau:
+Xét lớp generic đơn giản:
 
 ```java
-Object erasedResult = names.get(0);
-String name = (String) erasedResult;
-```
+final class Box<T> {
+    private T value;
 
-Đây là cách diễn giải để hiểu vai trò của cast, không phải bản chuyển đổi mã nguồn chính xác mà `javac` ghi ra một tệp Java khác.
-
-Trình biên dịch đã kiểm tra mã nguồn có hợp lệ với generic hay không trước khi sinh bytecode. Nó không dùng cast tự động để hợp thức hóa mã sai kiểu như:
-
-```java
-List<String> names = List.of("Java");
-// Integer number = names.get(0); // Lỗi biên dịch.
-```
-
-Nếu phép gán đã hợp lệ về kiểu nguồn, cast được chèn nhằm bảo đảm giá trị do lời gọi với mô tả kiểu đã xóa cung cấp có thể được dùng ở vị trí yêu cầu kiểu hẹp hơn.
-
-Các vị trí thường gặp:
-
-- Gán kết quả trả về của phương thức generic vào biến có kiểu cụ thể.
-- Dùng kết quả đó làm đối tượng nhận lời gọi phương thức của kiểu cụ thể, như `names.get(0).length()`.
-- Đọc trường có kiểu là một tham số kiểu rồi sử dụng kết quả như kiểu cụ thể.
-- Đọc một giá trị wrapper qua generic rồi unboxing thành kiểu nguyên thủy.
-
-Không cần có dấu `(Type)` trong mã nguồn mới có lệnh `checkcast` trong bytecode.
-
-## 3. Không phải mọi lần đọc generic đều cần cùng một cast
-
-So sánh:
-
-```java
-String text = names.get(0);
-Object value = names.get(0);
-```
-
-Ở dòng thứ nhất, bytecode cần kiểm tra kết quả dưới dạng `String`. Ở dòng thứ hai, đích đã là `Object`; kết quả trả về sau xóa kiểu phù hợp trực tiếp, nên `javac` không cần chèn `checkcast String` cho phép gán này.
-
-Điều đó không làm kiểu của biểu thức nguồn `names.get(0)` trở thành `Object`. Trong hệ thống kiểu nguồn, nó vẫn gắn với `String`; chỉ là ngữ cảnh sử dụng không yêu cầu một phép kiểm tra hẹp hơn trong bytecode.
-
-Cũng không nên học thuộc “cứ gọi `get` là có cast”. Cần xét:
-
-1. Mô tả kiểu sau xóa kiểu của thành viên được gọi là gì?
-2. Kết quả được sử dụng như kiểu nào?
-3. Có cần kiểm tra kiểu tham chiếu hẹp hơn để thực hiện sử dụng đó không?
-
-Quy tắc đánh giá lời gọi và các kiểm tra kiểu liên quan được mô tả trong [JLS §15.12.4.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.4.5).
-
-## 4. Có cận thì kiểu bị xóa không nhất thiết là `Object`
-
-Xét lớp generic sau, đặt trong một lớp bao ngoài khi chạy:
-
-```java
-static final class Box<T extends Number> {
-    private final T value;
-
-    Box(T value) {
+    void set(T value) {
         this.value = value;
     }
 
@@ -88,293 +36,568 @@ static final class Box<T extends Number> {
 }
 ```
 
-Vì cận trái nhất của `T` là `Number`, mô tả kiểu JVM của `get()` trả về `Number`, không phải `Object`.
+Trong mã nguồn, `T` biểu thị một tham số kiểu. Nếu lớp được sử dụng dưới dạng `Box<String>`, trình biên dịch hiểu rằng:
+
+- `set(...)` phải nhận một đối số tương thích với `String`.
+- `get()` có **kiểu kết quả ở mức mã nguồn** là `String`.
+- Một phép gán sai kiểu, chẳng hạn `box.set(123)`, bị từ chối **ngay khi biên dịch**.
+
+Sau type erasure, kiểu không có bound như `T` được thay bằng `Object` tại những chỗ thích hợp. Có thể hình dung một phần dạng mã sau khi xóa như sau (**mô hình giải thích, không phải mã nguồn Java chính xác do javac xuất ra**):
 
 ```java
-Box<Integer> box = new Box<>(42);
-Integer exact = box.get();
-Number broad = box.get();
-```
+final class Box {
+    private Object value;
 
-Hai dòng đọc có nhu cầu khác nhau:
-
-| Mã nguồn | Kiểu trả về sau xóa kiểu | Việc `javac` cần làm ở nơi gọi |
-| --- | --- | --- |
-| `Integer exact = box.get()` | `Number` | Kiểm tra kết quả là `Integer` |
-| `Number broad = box.get()` | `Number` | Không cần thu hẹp về `Integer` cho phép gán này |
-
-Trong thân `Box.get()`, việc trả trường `value` vốn đã có mô tả `Number` không đòi hỏi một cast về `Integer`. Lớp generic không được sinh một bản riêng cho mỗi đối số kiểu. Cast cụ thể xuất hiện tại nơi mã gọi cần sử dụng kết quả như `Integer`.
-
-Nếu tham số kiểu có nhiều cận, xóa kiểu dựa trên cận trái nhất; những ràng buộc còn lại vẫn có ý nghĩa khi kiểm tra mã nguồn. Vì vậy, không thể suy luận mọi cast chỉ bằng một quy tắc “`T` luôn thành `Object`”.
-
-## 5. Phân biệt `checkcast` với unboxing
-
-Ví dụ:
-
-```java
-List<Integer> counts = List.of(7);
-int count = counts.get(0);
-```
-
-Luồng bytecode điển hình là:
-
-```text
-List.get(int) trả Object
-        ↓
-checkcast java/lang/Integer
-        ↓
-Integer.intValue() trả int
-```
-
-Có hai bước khác nhau:
-
-- `checkcast Integer` kiểm tra kiểu tham chiếu của đối tượng.
-- `Integer.intValue()` lấy giá trị `int` từ wrapper, tức unboxing.
-
-`checkcast` không biến một đối tượng `Long` thành `Integer`, cũng không thực hiện phép chuyển đổi số từ `long` sang `int`. Nếu đối tượng không phù hợp với kiểu kiểm tra, nó có thể gây `ClassCastException`.
-
-Với giá trị `null`, kiểm tra `checkcast Integer` không tự gây lỗi; tham chiếu vẫn là `null`. Gọi `intValue()` trên tham chiếu đó mới gây `NullPointerException`. Phân biệt hai bước giúp xác định đúng nguyên nhân khi đọc stack trace.
-
-Theo [đặc tả JVM của lệnh checkcast](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-6.html#jvms-6.5.checkcast), lệnh này kiểm tra tính tương thích kiểu của tham chiếu; nó không sao chép đối tượng hoặc đổi lớp thực tế của đối tượng.
-
-## 6. Chương trình hoàn chỉnh để xem bytecode
-
-Lưu vào `CastInsertionDemo.java`, dùng Java 17 trở lên:
-
-```java
-import java.util.List;
-
-public class CastInsertionDemo {
-    static final class Box<T extends Number> {
-        private final T value;
-        Box(T value) { this.value = value; }
-        T get() { return value; }
+    void set(Object value) {
+        this.value = value;
     }
 
-    static <T> T identity(T value) {
+    Object get() {
         return value;
     }
+}
+```
+
+Khi gọi `Box<String>.get()`, mã nguồn mong đợi `String`, trong khi chữ ký phương thức ở bytecode trả về `Object`. Để bảo đảm cách sử dụng có kiểu rõ ràng, trình biên dịch có thể thêm phép kiểm tra kiểu runtime tương đương `(String) box.get()`.
+
+### Bảng erasure thường gặp
+
+| Dạng khai báo trong mã nguồn | Kiểu sau erasure | Ý nghĩa khi lấy giá trị |
+| --- | --- | --- |
+| `T` trong `<T>` | `Object` | Có thể cần cast từ `Object` sang kiểu cụ thể |
+| `T` trong `<T extends Number>` | `Number` | Có thể cần cast từ `Number` sang `Integer`, `Double`... |
+| `T` trong `<T extends CharSequence & Comparable<T>>` | `CharSequence` | Bound đầu tiên xác định erasure của `T` |
+| `List<String>` | `List` | Mỗi phần tử đọc qua `get()` được trả ở mức bytecode như `Object` |
+| `Map<String, List<Integer>>` | `Map` | Việc đọc giá trị và phần tử trong danh sách có thể cần cast ở nhiều tầng |
+| `T[]` với `T` không bound | `Object[]` | Mảng có kiểm tra kiểu runtime riêng, nên cần lưu ý cast của mảng |
+
+Với type parameter có **nhiều bound**, erasure dùng bound đầu tiên; nếu cần sử dụng thành viên của các bound khác, trình biên dịch có thể phải thêm các chuyển kiểu thích hợp. Erasure không có nghĩa là toàn bộ kiểm tra kiểu bị loại bỏ: phần lớn lỗi sai kiểu được phát hiện trước khi chạy, và những kiểm tra runtime cần thiết vẫn được giữ lại.
+
+## 3. Ví dụ cốt lõi: `Box<String>` và lệnh `checkcast`
+
+Tạo tệp `ErasureCastDemo.java`:
+
+```java
+public class ErasureCastDemo {
+    static final class Box<T> {
+        private T value;
+
+        void set(T value) {
+            this.value = value;
+        }
+
+        T get() {
+            return value;
+        }
+    }
 
     public static void main(String[] args) {
-        List<String> names = List.of("Java");
-        String name = names.get(0);
-        Object asObject = names.get(0);
+        Box<String> box = new Box<>();
+        box.set("Java");
 
-        List<Integer> counts = List.of(7);
-        int count = counts.get(0);
-
-        Box<Integer> box = new Box<>(42);
-        Integer boxed = box.get();
-        Number asNumber = box.get();
-        String echo = identity("ok");
-
-        System.out.println("name = " + name);
-        System.out.println("asObject = " + asObject);
-        System.out.println("count = " + count);
-        System.out.println("boxed = " + boxed);
-        System.out.println("asNumber = " + asNumber);
-        System.out.println("echo = " + echo);
+        String text = box.get();
+        System.out.println(text.toUpperCase()); // JAVA
     }
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp:
-
-```shell
-javac --release 17 -encoding UTF-8 CastInsertionDemo.java
-java CastInsertionDemo
+```bash
+javac ErasureCastDemo.java
+javap -c -p ErasureCastDemo
 ```
 
-Kết quả chuẩn:
+`javap` là công cụ đi kèm JDK, dùng để xem bytecode. Trong phần bytecode của `main`, quanh biểu thức `String text = box.get()`, bạn thường thấy một chuỗi lệnh về ý tưởng như sau (đã lược bỏ chỉ số constant pool và tên lớp lồng):
 
 ```text
-name = Java
-asObject = Java
-count = 7
-boxed = 42
-asNumber = 42
-echo = ok
-```
-
-Xem mã lệnh và mô tả kiểu JVM:
-
-```shell
-javap -c -s -p CastInsertionDemo
-```
-
-- `-c`: hiển thị các lệnh bytecode.
-- `-s`: hiển thị mô tả kiểu JVM (descriptor).
-- `-p`: hiển thị cả các thành viên không public.
-
-Các tùy chọn này có trong [tài liệu javap](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html).
-
-### 6.1. Nhận chuỗi từ `List<String>`
-
-Phần tương ứng với `String name = names.get(0)` có các lệnh chính sau; đã lược bỏ offset và chỉ số constant pool để tập trung vào ý nghĩa:
-
-```text
-invokeinterface java/util/List.get:(I)Ljava/lang/Object;
+invokevirtual Box.get:()Ljava/lang/Object;
 checkcast java/lang/String
-astore_2
+astore ...
 ```
 
-`(I)Ljava/lang/Object;` nghĩa là nhận một `int` và trả một tham chiếu `Object`. Sau đó `checkcast` kiểm tra đối tượng như `String` trước khi kết quả được dùng như biến `name`.
+Trong đó:
 
-### 6.2. Nhận cùng kết quả dưới dạng `Object`
+- `invokevirtual ... get:()Ljava/lang/Object;` gọi một phương thức có kiểu trả về ở bytecode là `Object`.
+- `checkcast java/lang/String` kiểm tra tham chiếu đang có tương thích với `String` hay không; nếu không tương thích thì JVM ném `ClassCastException`.
+- `astore` lưu tham chiếu vào biến cục bộ.
 
-Phần tương ứng với `Object asObject = names.get(0)`:
+**Điểm quan trọng:** Trong mã nguồn ban đầu, người lập trình **không viết** `(String)`. Phép kiểm tra được javac thêm vào khi biên dịch để sử dụng kết quả đã bị xóa kiểu dưới kiểu `String`. Chính sách tối ưu của trình biên dịch hoặc JIT có thể thay đổi cách thực thi thực tế; minh họa bytecode là cách hiểu cơ chế, không phải lời hứa mọi biểu thức generic đều sinh đúng một `checkcast`.
+
+### 3.1. Khi nào không cần thêm cast?
+
+Nếu chỉ giữ kết quả ở kiểu `Object`, không cần thu hẹp kiểu:
+
+```java
+Box<String> box = new Box<>();
+box.set("Java");
+
+Object value = box.get();  // Object đã phù hợp với kiểu trả về sau erasure
+String text = box.get();  // Cần sử dụng dưới kiểu String
+```
+
+Đoạn này giả định lớp `Box<T>` ở mục trước đã có trong cùng phạm vi. Việc **không cần** cast với `Object` chứng minh rằng không phải cứ gọi phương thức generic là trình biên dịch luôn tạo một lệnh `checkcast`.
+
+## 4. Đọc phần tử từ `List<String>` và `Map<K,V>`
+
+Đây là trường hợp gặp hằng ngày trong các API collections hiện đại.
+
+### 4.1. Một tầng: `List<String>`
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class ListCastDemo {
+    public static void main(String[] args) {
+        List<String> names = new ArrayList<>();
+        names.add("An");
+        names.add("Binh");
+
+        String firstName = names.get(0);
+        Object sameValue = names.get(0);
+        System.out.println(firstName); // An
+        System.out.println(sameValue); // An
+    }
+}
+```
+
+`List<E>.get(int)` được khai báo trả `E`. Với `List<String>`, mã nguồn coi `get(0)` là `String`. Nhưng erasure của `E` là `Object`, vì vậy bytecode dùng kết quả như `String` thường cần:
 
 ```text
-invokeinterface java/util/List.get:(I)Ljava/lang/Object;
-astore_3
+List.get(int) -> Object
+checkcast String
 ```
 
-Không có `checkcast String` ở giữa. Cùng một phương thức generic, nhưng ngữ cảnh sử dụng khác nhau dẫn tới mã lệnh khác nhau.
+Trong phép gán `Object sameValue = names.get(0)`, kết quả `Object` là đủ nên không cần kiểm tra thu hẹp kiểu thành `String` tại đó.
 
-### 6.3. Nhận số nguyên rồi unboxing
+### 4.2. Hai tầng: `Map<String, List<Integer>>`
 
-Phần tương ứng với `int count = counts.get(0)`:
+Với cấu trúc lồng nhau, một biểu thức duy nhất có thể phát sinh nhiều lần thu hẹp kiểu:
+
+```java
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public class NestedCastDemo {
+    public static void main(String[] args) {
+        Map<String, List<Integer>> scoresByGroup = new HashMap<>();
+        scoresByGroup.put("A", List.of(8, 9)); // List.of: Java 9+
+
+        List<Integer> scores = scoresByGroup.get("A");
+        Integer firstBoxed = scores.get(0);
+        int firstPrimitive = scores.get(0);
+
+        System.out.println(firstBoxed);    // 8
+        System.out.println(firstPrimitive); // 8
+    }
+}
+```
+
+Luồng ý tưởng ở mức erasure:
 
 ```text
-invokeinterface java/util/List.get:(I)Ljava/lang/Object;
-checkcast java/lang/Integer
-invokevirtual java/lang/Integer.intValue:()I
+Map.get("A")                -> Object
+checkcast java.util.List   -> List
+
+List.get(0)                 -> Object
+checkcast java.lang.Integer -> Integer
+
+Nếu đích là int:
+Integer.intValue()          -> int (unboxing)
 ```
 
-Đây là bằng chứng trực tiếp rằng kiểm tra kiểu wrapper và unboxing là hai bước riêng.
+Tham số kiểu của map không được kiểm tra đầy đủ trong `checkcast List`. Lệnh này chỉ xác nhận đối tượng là một `List` phù hợp tại runtime, **không xác nhận** mọi phần tử là `Integer`. Việc đọc phần tử dưới kiểu `Integer` mới đòi hỏi kiểm tra tương ứng.
 
-### 6.4. Nhận `Integer` từ lớp có cận `Number`
+Lưu ý: `Map.get("A")` trả về `null` nếu không có ánh xạ phù hợp trong ví dụ này. `checkcast` chấp nhận `null`, nhưng gọi `scores.get(0)` khi `scores == null` vẫn gây `NullPointerException`. Đó là lỗi khác với `ClassCastException`.
 
-Các lệnh chính cho `Integer boxed = box.get()`:
+## 5. Erasure của type parameter có bound: có thể cast từ `Number`
 
-```text
-invokevirtual CastInsertionDemo$Box.get:()Ljava/lang/Number;
-checkcast java/lang/Integer
+Khi `T` bị ràng buộc bởi `Number`, `T` sẽ có erasure là `Number`, không phải `Object`:
+
+```java
+public class BoundedCastDemo {
+    static final class NumberBox<T extends Number> {
+        private final T value;
+
+        NumberBox(T value) {
+            this.value = value;
+        }
+
+        T get() {
+            return value;
+        }
+    }
+
+    public static void main(String[] args) {
+        NumberBox<Integer> box = new NumberBox<>(42);
+
+        Number asNumber = box.get();
+        Integer asInteger = box.get();
+
+        System.out.println(asNumber);  // 42
+        System.out.println(asInteger); // 42
+    }
+}
 ```
 
-Trong khi `Number asNumber = box.get()` không cần lệnh thu hẹp về `Integer`.
+Trong bytecode, `NumberBox.get()` trả về `Number`. Phép gán cho `Number` không cần cast thu hẹp; phép gán cho `Integer` thường cần `checkcast Integer`. Điều này minh họa quy tắc: **kiểu mục tiêu cụ thể hơn kiểu trả về sau erasure** thường dẫn tới một kiểm tra runtime.
 
-Có thể xem riêng lớp lồng trong PowerShell bằng cách đặt tên lớp trong dấu nháy đơn để giữ nguyên ký tự `$`:
+Với generic method, cơ chế cũng tương tự:
 
-```powershell
-javap -c -s -p 'CastInsertionDemo$Box'
+```java
+static <T extends Number> T chooseFirst(List<T> values) {
+    return values.get(0);
+}
+
+// Ở nơi gọi, giả sử numbers là List<Integer>:
+// Integer n = chooseFirst(numbers); // kết quả sau erasure là Number
 ```
 
-Mô tả kiểu của trường `value` là `Ljava/lang/Number;`, còn `get` có descriptor `()Ljava/lang/Number;`. Thông tin khai báo generic vẫn có thể xuất hiện trong metadata của class file; điều đó không thay thế descriptor mà JVM dùng để gọi phương thức.
+Phương thức `chooseFirst` có erasure phần trả về là `Number`. Nếu bên gọi dùng kết quả như `Integer`, một cast tương ứng có thể được bổ sung ở lời gọi. Khi đọc mã generic, cần xem **type parameter có bound gì**, không mặc định erasure luôn là `Object`.
 
-### 6.5. Phương thức generic cũng có cast tại nơi gọi
+## 6. Vì sao dữ liệu sai có thể đi vào trước, nhưng lỗi xuất hiện khi đọc?
 
-`identity` không có cận tường minh, nên descriptor là:
+Trong mã generic được biên dịch và sử dụng đúng kiểu, nhiều lỗi được ngăn tại compile time:
 
-```text
-(Ljava/lang/Object;)Ljava/lang/Object;
+```java
+List<String> names = new ArrayList<>();
+names.add("An");
+// names.add(100); // LỖI BIÊN DỊCH: Integer không phải String
 ```
 
-Phần tương ứng với `String echo = identity("ok")` có:
+Nhưng Java vẫn cho phép tương tác với raw type vì lý do tương thích:
 
-```text
-invokestatic identity:(Ljava/lang/Object;)Ljava/lang/Object;
-checkcast java/lang/String
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class RawTypeFailureDemo {
+    public static void main(String[] args) {
+        List<String> names = new ArrayList<>();
+
+        List raw = names; // Raw type: mất thông tin đối số kiểu
+        raw.add(123);     // Cảnh báo unchecked, nhưng vẫn có thể biên dịch
+
+        System.out.println(names.size()); // 1
+        // String first = names.get(0);
+        // Nếu bỏ chú thích: ClassCastException tại chỗ đọc giá trị như String
+    }
+}
 ```
 
-Phép kiểm tra `String` nằm ở nơi sử dụng kết quả. Thân `identity` chỉ nhận rồi trả cùng tham chiếu với mô tả kiểu đã xóa.
+Diễn biến:
 
-Tên biến cục bộ, offset, chỉ số constant pool và chi tiết hiển thị có thể thay đổi khi sửa chương trình hoặc dùng phiên bản trình biên dịch khác. Các đoạn trên là trích rút gọn từ bytecode của chương trình minh họa, không phải toàn bộ đầu ra nguyên văn của `javap`.
+1. `List<String>` mang thông tin kiểu trong **mã nguồn** để trình biên dịch kiểm tra những lời gọi như `names.add(...)`.
+2. Biến `raw` làm mất kiểm tra ở mức đối số kiểu; `raw.add(123)` đưa một `Integer` vào chính danh sách mà `names` đang tham chiếu.
+3. Runtime collection không duy trì một thông tin đầy đủ rằng danh sách này “chỉ được chứa String”; thao tác chèn qua raw reference không tự ném lỗi chỉ vì kiểu generic gốc.
+4. Khi đọc `names.get(0)` vào `String`, cast `String` do javac chèn sẽ thất bại với `ClassCastException`.
 
-## 7. Vì sao `ClassCastException` có thể xuất hiện ở dòng không viết cast?
+Trạng thái dữ liệu trong ví dụ thường được gọi là **heap pollution**: một biến có kiểu tham số hóa trỏ tới cấu trúc chứa dữ liệu không thỏa kiểu mà biến đó cam kết.
 
-Nếu toàn bộ mã giữ đúng hợp đồng generic, kết quả sẽ phù hợp với cast được chèn. Nhưng một ép kiểu không kiểm tra có thể làm một tham chiếu mang khai báo generic không phù hợp với dữ liệu thực.
+**Phân biệt nơi phát sinh lỗi và nguyên nhân gốc:** Stack trace có thể chỉ tới dòng `String first = names.get(0)`, nhưng sự cố được tạo ra từ dòng `raw.add(123)`. Khi sửa lỗi, cần truy ngược nơi dữ liệu sai được đưa vào, không chỉ thêm cast quanh câu lệnh đang thất bại.
 
-Chương trình độc lập dưới đây cố tình tạo tình huống sai để quan sát. Đây là phản ví dụ cần tránh khi viết ứng dụng, không phải cách chuyển danh sách số thành danh sách chuỗi.
+### 6.1. Dùng `javac -Xlint:unchecked` để tìm nguồn nguy cơ
 
-Lưu vào `HiddenCastFailure.java`:
+```bash
+javac -Xlint:unchecked RawTypeFailureDemo.java
+```
+
+Trình biên dịch sẽ chỉ ra lời gọi thêm phần tử qua raw `List` có nguy cơ làm mất an toàn kiểu. Đây là cảnh báo hữu ích, đặc biệt khi nâng cấp mã cũ hoặc kết nối với thư viện chưa định kiểu đầy đủ. Cũng có thể bật kiểm tra `-Xlint:rawtypes` để phát hiện khai báo raw type đáng nghi.
+
+## 7. Cast của generic không kiểm tra toàn bộ đối số kiểu tại runtime
+
+Type erasure khiến không thể kiểm tra trực tiếp `List<String>` bằng `instanceof List<String>`:
+
+```java
+Object value = List.of(1, 2);
+
+if (value instanceof List<?>) {
+    System.out.println("Đây là một List");
+}
+
+// if (value instanceof List<String>) { ... }
+// LỖI BIÊN DỊCH: List<String> không phải kiểu reifiable
+```
+
+`List<?>` có thể dùng để kiểm tra cấu trúc collection ở mức runtime mà không giả định kiểu phần tử. Trái lại, `List<String>` chứa đối số kiểu không được reify đầy đủ.
+
+Ép kiểu tường minh sang một generic type không chứng minh các phần tử hợp lệ:
 
 ```java
 import java.util.List;
 
-public class HiddenCastFailure {
+public class UncheckedCastDemo {
     public static void main(String[] args) {
-        List<?> source = List.of(123);
+        Object unknown = List.of(100); // List<Integer>
 
         @SuppressWarnings("unchecked")
-        List<String> wrong = (List<String>) source;
+        List<String> assumed = (List<String>) unknown;
 
-        Object value = wrong.get(0);
-        System.out.println("as Object = " + value);
-
-        try {
-            String text = wrong.get(0);
-            System.out.println("text = " + text);
-        } catch (ClassCastException ex) {
-            System.out.println(ex.getClass().getSimpleName());
-        }
+        System.out.println(assumed.size()); // 1: cast chỉ xác nhận đối tượng là List
+        // String first = assumed.get(0); // ClassCastException khi đọc như String
     }
 }
 ```
 
-Biên dịch và chạy:
+Ở phép cast `(List<String>) unknown`, JVM về cơ bản chỉ kiểm tra đối tượng có tương thích với `List`; không duyệt mọi phần tử để xác minh chúng là `String`. Vì vậy trình biên dịch phát cảnh báo **unchecked cast**, và việc tắt cảnh báo bằng `@SuppressWarnings("unchecked")` không biến phép cast thành an toàn.
 
-```shell
-javac --release 17 -encoding UTF-8 HiddenCastFailure.java
-java HiddenCastFailure
+Với dữ liệu không tin cậy từ JSON, reflection, API raw hoặc cấu trúc dữ liệu bên ngoài, cách bền vững hơn là kiểm tra từng phần tử và **tạo collection mới có kiểu đúng**:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class SafeConversionDemo {
+    static List<String> copyStrings(Object source) {
+        if (!(source instanceof List<?>)) {
+            throw new IllegalArgumentException("Expected a List");
+        }
+
+        List<?> values = (List<?>) source;
+        List<String> result = new ArrayList<>();
+        for (Object value : values) {
+            if (!(value instanceof String)) {
+                throw new IllegalArgumentException("Expected String elements");
+            }
+            result.add((String) value);
+        }
+        return result;
+    }
+}
 ```
 
-Kết quả chuẩn:
+Ở đây, mỗi phần tử được kiểm tra trước khi đưa vào `List<String>` mới. Phương pháp này diễn đạt rõ hợp đồng dữ liệu, thay vì xem một cast unchecked như bằng chứng rằng toàn bộ cấu trúc đã đúng kiểu.
+
+## 8. Khi giá trị generic cần unboxing
+
+Các collection Java lưu **tham chiếu**. Vì thế, mã dùng `List<Integer>` không thực sự trả một `int` trực tiếp từ `get()`:
+
+```java
+List<Integer> values = List.of(5, 10);
+int first = values.get(0);
+```
+
+Các bước về mặt ngữ nghĩa:
 
 ```text
-as Object = 123
-ClassCastException
+List.get(0) -> Object
+checkcast Integer
+Integer.intValue() -> int
 ```
 
-Phép cast sang `List<String>` không duyệt danh sách để kiểm tra từng phần tử. `@SuppressWarnings` chỉ ẩn cảnh báo của trình biên dịch, không sửa dữ liệu hay tăng mức an toàn.
+Ở đây có hai cơ chế độc lập:
 
-Dòng gán vào `Object` chưa yêu cầu kiểm tra phần tử là `String`, nên đọc được số `123` dưới dạng `Object`. Dòng `String text = wrong.get(0)` cần cast được chèn về `String`; đối tượng thực là `Integer`, nên ném `ClassCastException`. Dòng in `text` không được thực hiện.
+- **Cast sau erasure:** giá trị ở bytecode được trả dưới dạng `Object`, cần dùng dưới kiểu `Integer`.
+- **Unboxing:** Java tự chuyển `Integer` thành `int` (tính năng xuất hiện từ Java 5).
 
-Trong ứng dụng thực tế, hãy tìm nguyên nhân làm sai hợp đồng kiểu ở phía trước, thay vì chỉ thêm `try/catch` tại điểm đọc. Nếu thật sự muốn chuyển số thành chuỗi, cần ánh xạ từng giá trị bằng một phép chuyển đổi như `String.valueOf`, không dùng ép kiểu danh sách.
+Nếu phần tử thực tế không phải `Integer`, cast có thể gây `ClassCastException`. Nếu phần tử là `null`, unboxing có thể gây `NullPointerException`. Nên phân biệt hai nguyên nhân này khi đọc stack trace và kiểm tra dữ liệu.
 
-## 8. Đọc lỗi và bytecode theo đúng nguyên nhân
+## 9. Cast bên trong bridge method do trình biên dịch sinh ra
 
-Khi thấy `ClassCastException` ở dòng lấy phần tử generic:
+Type erasure còn ảnh hưởng tới **overriding**. Để bảo toàn tính đa hình giữa một lớp generic và lớp con chuyên biệt, javac có thể sinh **bridge method** (phương thức tổng hợp) và chèn cast ngay trong phương thức đó.
 
-1. Xác định dòng đó sử dụng kết quả như kiểu nào.
-2. Xem descriptor sau xóa kiểu và lệnh `checkcast` tại nơi dùng bằng `javap` khi cần.
-3. Kiểm tra dữ liệu thực tế không phù hợp đã đi vào qua đâu: ép kiểu không kiểm tra, ranh giới reflection, thư viện bên ngoài hoặc một đường truyền dữ liệu phá vỡ hợp đồng.
-4. Sửa nguồn làm mất an toàn kiểu; không cho rằng chính danh sách đã tự chuyển đổi một đối tượng sang kiểu mới.
+Ví dụ hoàn chỉnh trong `BridgeCastDemo.java`:
 
-Cũng cần phân biệt:
+```java
+public class BridgeCastDemo {
+    static class Handler<T> {
+        void handle(T value) {
+            System.out.println("generic: " + value);
+        }
+    }
 
-| Hiện tượng | Nguyên nhân tiêu biểu |
+    static final class StringHandler extends Handler<String> {
+        @Override
+        void handle(String value) {
+            System.out.println("string: " + value.toUpperCase());
+        }
+    }
+
+    public static void main(String[] args) {
+        Handler<String> handler = new StringHandler();
+        handler.handle("java"); // string: JAVA
+
+        Handler raw = handler;
+        // raw.handle(123);
+        // Bỏ chú thích: cảnh báo unchecked và ClassCastException khi chạy
+    }
+}
+```
+
+Mã nguồn lớp cha có `handle(T)`, sau erasure trở thành `handle(Object)`. Lớp con triển khai `handle(String)`. Để một lời gọi thông qua `Handler` vẫn đi tới đúng phương thức override, trình biên dịch tạo một bridge tương đương (mã minh họa):
+
+```java
+// Mã bridge do trình biên dịch tạo, không viết bằng tay:
+void handle(Object value) {
+    handle((String) value);  // Cast trước khi gọi handle(String)
+}
+```
+
+Khi bên gọi sử dụng raw `Handler` và truyền `Integer`, bridge nhận đối tượng qua tham số `Object` nhưng thất bại ở phép cast sang `String`. Như vậy lỗi có thể xảy ra **ngay khi gọi phương thức thông qua bridge**, khác với ví dụ `List.get()` nơi lỗi thường lộ ra khi đọc phần tử.
+
+Không phải bridge method nào cũng cần cast; có bridge phục vụ covariant return type. Trong tình huống generic parameter `T` bị xóa thành `Object` còn lớp con yêu cầu `String`, cast bên trong bridge là điều đáng nhận biết.
+
+Bạn có thể quan sát bytecode bằng:
+
+```bash
+javac -Xlint:unchecked BridgeCastDemo.java
+javap -c -p 'BridgeCastDemo$StringHandler'
+```
+
+Lệnh `javap` cho thấy các phương thức mà trình biên dịch đã tạo, bao gồm bridge khi phù hợp. Khi dùng PowerShell hoặc shell có xử lý ký tự `$`, cần chú ý cách trích dẫn tên lớp lồng trong lệnh xem bytecode; ví dụ trên sử dụng dấu nháy đơn.
+
+## 10. Phân biệt ba lớp bảo đảm kiểu
+
+| Tầng | Điều gì được kiểm tra? | Điều gì **không** được bảo đảm? |
+| --- | --- | --- |
+| **Kiểu generic ở compile time** | `List<String>.add(...)` chỉ nhận đối số tương thích `String` trong mã được kiểm tra đúng kiểu | Không ngăn mọi hành vi qua raw type, unchecked cast hoặc mã không an toàn |
+| **`checkcast` ở JVM** | Tham chiếu đang có tương thích với lớp/interface/kiểu mảng tại runtime hay không | Không kiểm tra toàn bộ đối số kiểu generic như `List<String>` |
+| **Kiểm tra dữ liệu nghiệp vụ** | Giá trị không null, cấu trúc đúng, điểm trong khoảng, quy tắc miền dữ liệu... | Không tự phát sinh chỉ vì đã khai báo generic |
+
+Điểm cần nhớ về `checkcast`:
+
+1. Nếu giá trị tham chiếu là `null`, bản thân `checkcast` **không** ném `ClassCastException`.
+2. Nếu đối tượng không tương thích với kiểu cần cast, JVM ném `ClassCastException`.
+3. Nếu cast thành công, dữ liệu không tự được sao chép hoặc biến đổi; tham chiếu vẫn trỏ tới cùng đối tượng.
+4. Cast sang `List<String>` trong mã nguồn không khiến JVM xác thực mọi phần tử là `String`; sau erasure chỉ còn khả năng kiểm tra đối tượng thuộc loại `List`.
+
+### Runtime và reflection có còn biết generics không?
+
+Type erasure không đồng nghĩa “bytecode hoàn toàn không chứa dấu vết generics”. Compiler có thể lưu **thông tin khai báo generic** trong metadata như `Signature` để reflection đọc được khai báo `List<String>` ở một field hoặc phương thức. Nhưng một đối tượng `new ArrayList<String>()` **không giữ thẻ kiểu runtime riêng** dùng để kiểm tra mọi phần tử là `String`. Vì vậy, không nên lấy khả năng đọc metadata reflection làm bằng chứng rằng generic type arguments đều được JVM kiểm tra khi vận hành.
+
+## 11. Một ví dụ về giới hạn của cast trên mảng generic
+
+Mảng có thành phần kiểu được kiểm tra tại runtime, trong khi đối số kiểu generic bị erasure. Sự khác biệt này có thể gây lỗi đáng ngạc nhiên:
+
+```java
+public class GenericArrayPitfallDemo {
+    @SuppressWarnings("unchecked")
+    static <T> T[] unsafeArray(T first, T second) {
+        Object[] values = {first, second};
+        return (T[]) values; // Chỉ kiểm tra thành Object[] sau erasure
+    }
+
+    public static void main(String[] args) {
+        // String[] names = unsafeArray("An", "Binh");
+        // Nếu bỏ chú thích: ClassCastException khi bên gọi cần String[]
+    }
+}
+```
+
+Trong `unsafeArray`, erasure của `T[]` là `Object[]`; `(T[]) values` không chứng minh `values` là mảng `String[]`. Khi bên gọi yêu cầu `String[]`, cast được chèn tại nơi nhận kết quả kiểm tra **kiểu thành phần runtime của mảng** và thất bại, mặc dù hai phần tử hiện có đều là chuỗi.
+
+Không nên dùng cách trên để tạo mảng generic trong mã ứng dụng. Với nhu cầu lưu nhiều giá trị kiểu `T`, `List<T>` thường là lựa chọn tự nhiên; nếu API bắt buộc trả mảng, cần chiến lược tạo mảng đúng kiểu, chẳng hạn nhận một mảng đích hoặc sử dụng `IntFunction<T[]>` để caller cung cấp cách tạo mảng.
+
+## 12. Cách đọc và xử lý `ClassCastException` trong dự án thực tế
+
+Khi gặp `ClassCastException` liên quan đến generics, nên điều tra theo thứ tự:
+
+1. **Xác định giá trị được dùng như kiểu gì tại điểm lỗi.** Ví dụ, `String s = list.get(0)` đòi `String`; `Map.get` trả về kiểu `List<V>` có thể đòi cast sang `List`.
+2. **Xem erasure của lời gọi.** `List.get` trả `Object` ở mức bytecode; `NumberBox<T extends Number>.get` trả `Number`.
+3. **Truy nguồn giá trị.** Tìm raw types, `@SuppressWarnings("unchecked")`, cast unchecked, reflection, quá trình ánh xạ JSON, hoặc mã trao đổi dữ liệu không kiểm tra kiểu.
+4. **Kiểm tra dữ liệu từng tầng.** Với `Map<String,List<Integer>>`, cần kiểm tra cả việc value có thực sự là `List` và các phần tử có thật sự là `Integer`.
+5. **Sửa tại điểm đưa dữ liệu vào.** Chuẩn hóa dữ liệu sang collection có kiểu an toàn, thay vì chỉ thêm một cast khác ở nơi đọc.
+6. **Bật cảnh báo của trình biên dịch.** Dùng `-Xlint:unchecked` và xem xét raw types xuất hiện trong vùng dữ liệu liên quan.
+7. **Đọc bytecode khi thực sự cần.** `javap -c -p` giúp xác minh `checkcast` hoặc bridge method, đặc biệt khi stack trace trỏ tới dòng mã nguồn không có cast tường minh.
+
+### Những lỗi suy luận phổ biến
+
+| Nhận định | Kết luận đúng |
 | --- | --- |
-| Lỗi biên dịch khi gán `String` thành `Integer` | Quan hệ kiểu nguồn không hợp lệ |
-| `ClassCastException` tại `checkcast String` | Đối tượng thực không phải kiểu tham chiếu yêu cầu |
-| `NullPointerException` khi unboxing | Tham chiếu wrapper là `null` |
-| Không thấy `checkcast String` khi đích là `Object` | Ngữ cảnh sử dụng không cần thu hẹp về `String` |
+| “Dùng `List<String>` thì JVM bảo đảm mọi phần tử luôn là `String`.” | Kiểm tra generic chủ yếu ở compile time; raw type hoặc unchecked cast có thể phá giả định. |
+| “Type erasure làm biến mọi kiểu thành `Object`.” | Chỉ đúng với type variable **không có bound**. Bounded type variable dùng erasure của bound đầu tiên; các lớp cụ thể như `String` vẫn là kiểu cụ thể. |
+| “Lấy phần tử từ generic collection luôn sinh `checkcast`.” | Chỉ cần kiểm tra thu hẹp khi kiểu sử dụng đòi hỏi, và javac có thể thay đổi cách sinh mã trong từng ngữ cảnh. |
+| “Cast `(List<String>) obj` kiểm tra hết các phần tử.” | Không. Runtime chỉ kiểm tra kiểu có thể reify, về cơ bản là `List`. |
+| “Dữ liệu sai phải ném lỗi ngay khi gọi `raw.add(...)`.” | Không nhất thiết. Nhiều lỗi xuất hiện muộn tại cast khi đọc giá trị hoặc trong bridge method. |
+| “`checkcast` sẽ báo lỗi nếu tham chiếu là `null`.” | Không; `null` qua `checkcast` vẫn hợp lệ, lỗi có thể xảy ra lúc truy cập đối tượng hoặc unboxing. |
+| “Bridge method là mã do lập trình viên phải tự viết.” | Không. Javac tạo bridge khi cần duy trì tương thích overriding sau erasure. |
 
-Bytecode cho biết phép kiểm tra được biểu diễn ra sao; nó không tự chỉ ra toàn bộ lịch sử dữ liệu sai kiểu. Cần kết hợp vị trí lỗi với hợp đồng generic và đường đi của dữ liệu.
+## 13. Tự luyện và kiểm tra hiểu biết
 
-## 9. Những điều không nên suy diễn
+### Bài 1 — Chỉ ra vị trí cast
 
-- **Không có cast trong mã nguồn không đồng nghĩa không có cast trong bytecode.** Generic có thể khiến trình biên dịch sinh kiểm tra kiểu ở nơi sử dụng.
-- **`checkcast` không chuyển đổi nội dung.** Nó không biến số thành chuỗi hoặc biến wrapper này thành wrapper khác.
-- **Xóa kiểu không xóa mọi metadata generic khỏi class file.** Descriptor thực thi và metadata khai báo phục vụ công cụ/reflection có vai trò khác nhau.
-- **Không cần tự thêm cast vào mọi lần đọc.** Hãy giữ khai báo generic đúng; trình biên dịch sinh mã cần thiết.
-- **Không kết luận hiệu năng chỉ từ việc đếm `checkcast`.** JVM có thể tối ưu các kiểm tra khi có đủ bằng chứng; đánh giá chi phí thực cần phép đo phù hợp, không suy luận từ một lệnh đứng riêng.
-- **Cast do trình biên dịch sinh không chỉ xuất hiện ở việc gán biến.** Một số phương thức cầu nối (bridge methods) cũng có cast để giữ quan hệ giữa override và descriptor sau xóa kiểu. Đó là một ngữ cảnh riêng; bài này tập trung vào việc sử dụng giá trị generic.
+```java
+List<String> values = List.of("Java");
+Object a = values.get(0);
+String b = values.get(0);
+```
 
-## 10. Tự kiểm tra
+**Câu hỏi:** Phép gán nào thường cần `checkcast String`? Tại sao phép gán kia không cần?
 
-**Câu 1.** Vì sao `String s = list.get(0)` với `List<String>` có thể sinh `checkcast String`?
+**Gợi ý đáp án:** `String b = values.get(0)` cần sử dụng kết quả generic ở kiểu `String`, cụ thể hơn `Object` sau erasure. Với `Object a`, giá trị trả về đã phù hợp.
 
-Vì mã nguồn biết kết quả là `String`, còn descriptor của `List.get` trả `Object`. Nơi sử dụng cần kiểm tra kết quả dưới dạng kiểu cụ thể.
+### Bài 2 — Bounded type
 
-**Câu 2.** Với cùng danh sách, `Object x = list.get(0)` có nhất thiết cần cast về `String` không?
+```java
+class Holder<T extends Number> {
+    T value;
+    T get() { return value; }
+}
 
-Không. Trong chương trình minh họa, `javac` dùng trực tiếp kết quả `Object` cho phép gán này.
+Holder<Integer> holder = new Holder<>();
+holder.value = 9;
+Number n = holder.get();
+Integer i = holder.get();
+```
 
-**Câu 3.** `T extends Number` bị xóa thành gì, và khi nào cần cast về `Integer`?
+**Câu hỏi:** Erasure của `T` là gì? Phép gán nào thường cần cast thu hẹp?
 
-`T` bị xóa thành cận trái nhất là `Number`. Khi một kết quả có descriptor trả `Number` được dùng như `Integer`, cần kiểm tra kiểu phù hợp ở nơi sử dụng.
+**Gợi ý đáp án:** `T` bị xóa thành `Number`. Khi lấy thành `Integer` cần cast, còn lấy thành `Number` thì không.
 
-**Câu 4.** `checkcast Integer` có tự tạo ra `int` không?
+### Bài 3 — Raw type và lỗi xuất hiện muộn
 
-Không. Nó kiểm tra tham chiếu `Integer`; unboxing tiếp theo mới tạo giá trị `int` bằng `intValue()`.
+```java
+List<String> letters = new ArrayList<>();
+List raw = letters;
+raw.add(42);
+String letter = letters.get(0);
+```
+
+**Câu hỏi:** Dòng nào là nguyên nhân đưa dữ liệu sai vào? Dòng nào sẽ ném `ClassCastException`?
+
+**Gợi ý đáp án:** `raw.add(42)` đưa `Integer` vào collection qua raw type (javac cảnh báo unchecked); phép gán `String letter = letters.get(0)` thất bại khi cast kết quả sang `String`.
+
+### Bài 4 — Hai tầng generic và unboxing
+
+```java
+Map<String, List<Integer>> scores = Map.of("A", List.of(7, 8));
+int first = scores.get("A").get(0);
+```
+
+**Câu hỏi:** Có những bước thu hẹp kiểu nào? Bước cuối để tạo `int` là gì?
+
+**Gợi ý đáp án:** `Map.get` trả `Object` sau erasure nên cần dùng như `List`; `List.get` trả `Object` nên cần dùng như `Integer`; cuối cùng gọi unboxing sang `int`.
+
+### Bài 5 — Unchecked generic cast
+
+```java
+Object unknown = List.of(123);
+List<String> names = (List<String>) unknown; // unchecked cast
+System.out.println(names.size());
+// System.out.println(names.get(0).length());
+```
+
+**Câu hỏi:** Vì sao phép cast ban đầu có thể thành công, trong khi lời gọi `length()` có thể thất bại?
+
+**Gợi ý đáp án:** Cast kiểm tra đối tượng là `List`, không kiểm tra kiểu phần tử. Khi cần dùng phần tử như `String` để gọi `length()`, cast `String` được chèn và thất bại vì phần tử là `Integer`.
+
+### Checklist trước khi chuyển bài
+
+- [ ] Tôi giải thích được vì sao `Box<T>.get()` có thể trả `Object` hoặc bound tương ứng ở mức bytecode.
+- [ ] Tôi nhận ra trường hợp javac cần `checkcast` khi kết quả generic được dùng ở kiểu cụ thể hơn.
+- [ ] Tôi không nhầm `checkcast List` với việc kiểm tra mọi phần tử của `List<String>`.
+- [ ] Tôi biết raw types và unchecked casts có thể làm `ClassCastException` xuất hiện muộn khi đọc dữ liệu.
+- [ ] Tôi phân biệt được `ClassCastException` với `NullPointerException` do unboxing.
+- [ ] Tôi hiểu vì sao một bridge method có thể chứa cast để hỗ trợ overriding qua type erasure.
+- [ ] Tôi biết dùng `javac -Xlint:unchecked` và `javap -c -p` khi cần truy nguyên.
+
+## Tài liệu tham khảo
+
+- [Java Language Specification — §4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): quy tắc erasure đối với tham số kiểu, parameterized types và mảng.
+- [Java Language Specification — §5.5 Casting Contexts](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.5): chuyển kiểu, kiểm tra runtime và các giới hạn.
+- [Java Language Specification — §4.12.2 Variables of Reference Type](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.2): khái niệm heap pollution.
+- [Dev.java — Generics](https://dev.java/learn/generics/): giải thích generics trong Java hiện đại.
+- [Oracle Java Tutorials — Effects of Type Erasure and Bridge Methods](https://docs.oracle.com/javase/tutorial/java/generics/bridgeMethods.html): ví dụ bridge method do javac sinh ra. Nội dung nguyên lý vẫn áp dụng dù một số cú pháp trong tài liệu cũ chưa phản ánh những bổ sung Java mới hơn.
+- [Java SE — javap](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javap.html): xem bytecode và phương thức tổng hợp.
+
+> **Ghi nhớ:** Generics giúp trình biên dịch kiểm tra kiểu ở mã nguồn; sau erasure, javac bổ sung những phép kiểm tra cần thiết để giá trị được dùng dưới kiểu mong đợi. Nếu mã raw hoặc unchecked cast làm dữ liệu sai đi qua, `ClassCastException` có thể xuất hiện ở **nơi đọc**, hoặc ở **bridge method**, chứ không nhất thiết tại nơi dữ liệu bị thêm sai.

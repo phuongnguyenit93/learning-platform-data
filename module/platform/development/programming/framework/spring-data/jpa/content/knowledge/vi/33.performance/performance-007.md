@@ -329,7 +329,7 @@ Coordinator gọi `nextChunk` qua bean proxy, xử lý và bỏ list trước kh
 
 Không dùng offset pagination với thứ tự không ổn định. Nếu bản ghi mới được thêm hoặc xóa trong khi job đang chạy, offset có thể làm một hàng bị lặp hoặc bỏ qua. Keyset pagination phù hợp khi có khóa sắp xếp tăng dần hoặc một cursor ổn định.
 
-## 8. Stream<T> không tự giới hạn PersistenceContext
+## 8. `Stream<T>` không tự giới hạn PersistenceContext
 
 Spring Data JPA có thể trả `Stream<T>` từ repository, nhưng cần phân biệt:
 

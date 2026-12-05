@@ -189,7 +189,7 @@ Hibernate cung cấp JPA metamodel generator. Chọn artifact cùng dòng/versio
 
 ### 4.1. Maven
 
-Ví dụ với Hibernate ORM 6/7, artifact processor có group `org.hibernate.orm`:
+Ví dụ với Hibernate ORM 6, artifact processor có group `org.hibernate.orm`:
 
 ```xml
 <build>
@@ -224,7 +224,7 @@ Với Hibernate 5, artifact thường dùng group cũ `org.hibernate`:
 </path>
 ```
 
-Không dùng nhầm group của Hibernate 5 trong project Hibernate 6/7. Nếu dùng EclipseLink hoặc provider khác, hãy dùng annotation processor tương ứng với provider đó.
+Không dùng nhầm group của Hibernate 5 trong project Hibernate 6. Nếu dùng EclipseLink hoặc provider khác, hãy dùng annotation processor tương ứng với provider đó.
 
 ### 4.2. Gradle
 

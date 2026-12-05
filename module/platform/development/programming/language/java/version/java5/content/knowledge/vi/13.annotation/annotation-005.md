@@ -1,528 +1,539 @@
 # Giá trị mặc định và quy tắc giá trị hằng trong annotation
 
-## 1. Hai cơ chế cần tách riêng
+## 1. Bối cảnh và mục tiêu
 
-Khi dùng annotation, ta thường gặp hai câu hỏi:
+Annotation (chú thích mã nguồn) được đưa vào Java 5 và vẫn là nền tảng của nhiều công cụ Java hiện đại: kiểm tra ở thời điểm biên dịch, annotation processing, cấu hình framework và đọc metadata bằng reflection. Một annotation có thể khai báo các **phần tử** (*elements*) thông qua phương thức không có tham số trong `@interface`. Khi sử dụng annotation, người viết mã cung cấp giá trị cho các phần tử cần thiết và có thể bỏ qua những phần tử đã có giá trị mặc định.
 
-- Không ghi một phần tử thì Java lấy giá trị nào?
-- Vì sao một biểu thức Java chạy được bình thường lại không được dùng làm giá trị annotation?
+Điểm cần hiểu sâu là giá trị của annotation chịu **quy tắc riêng tại thời điểm biên dịch**. Không thể truyền tùy ý một biến, lời gọi phương thức hay đối tượng được tính ở runtime. Đồng thời, chữ `default` ở khai báo annotation không có ý nghĩa giống phương thức `default` của interface thông thường.
 
-Câu hỏi thứ nhất liên quan đến **giá trị mặc định** khai báo bằng `default`. Câu hỏi thứ hai liên quan đến **giới hạn giá trị annotation**, trong đó phần tử kiểu nguyên thủy và `String` đòi hỏi biểu thức hằng phù hợp.
+Sau bài này, bạn sẽ:
 
-Ví dụ:
+- Khai báo và sử dụng giá trị mặc định đúng cú pháp `default`.
+- Nhận diện phần tử bắt buộc và phần tử có thể bỏ qua khi dùng annotation.
+- Phân biệt **constant expression** với biến `final` chỉ được gán một lần nhưng tính giá trị ở runtime.
+- Biết quy tắc giá trị cho primitive, `String`, `Class`, enum, annotation lồng nhau và mảng.
+- Giải thích tác động của việc thay đổi giá trị mặc định đối với code đã biên dịch và metadata đọc bằng reflection.
+- Áp dụng cách thiết kế annotation dễ đọc, ổn định khi bảo trì.
+
+## 2. Cú pháp khai báo phần tử và giá trị mặc định
+
+Ví dụ một annotation dùng để mô tả chính sách chạy tác vụ:
 
 ```java
-@interface Retry {
-    int attempts() default 2;
+@interface TaskPolicy {
+    String name();                   // Bắt buộc: không có default
+    int maxAttempts() default 3;     // Có thể bỏ qua
+    boolean enabled() default true;  // Có thể bỏ qua
+}
+
+@TaskPolicy(name = "send-email")
+class EmailJob {
+}
+
+@TaskPolicy(name = "sync-data", maxAttempts = 5, enabled = false)
+class SyncJob {
 }
 ```
 
-`@Retry` có thể bỏ `attempts`, vì phần tử đã có mặc định. Nhưng `@Retry(attempts = calculateAttempts())` không hợp lệ chỉ vì phương thức đó “luôn trả về 2”.
+Phần tử `name()` bắt buộc được cung cấp tại chỗ dùng vì không có giá trị mặc định. Với `EmailJob`, giá trị hiệu lực của `maxAttempts()` là `3` và `enabled()` là `true`. `SyncJob` ghi đè các giá trị mặc định thành `5` và `false`.
 
-Annotation lưu siêu dữ liệu theo dạng ngôn ngữ quy định; nó không phải nơi chạy mã khởi tạo tùy ý. Các quy tắc trong bài vẫn áp dụng trên Java hiện hành; chương trình kiểm chứng dùng Java 17+.
-
-## 2. Cú pháp default và phần tử bắt buộc
-
-Khai báo:
+Đối với phần tử:
 
 ```java
-@interface Rule {
-    String value();
-    int attempts() default 2;
-    String[] tags() default {};
+int maxAttempts() default 3;
+```
+
+- `int` là kiểu dữ liệu của phần tử annotation.
+- `maxAttempts` là tên phần tử, được biểu diễn bằng khai báo phương thức **không có tham số**.
+- `default 3` là giá trị dùng khi không có giá trị tường minh ở chỗ sử dụng.
+- Dấu `;` kết thúc khai báo; không có phần thân phương thức.
+
+Phần tử annotation có giá trị mặc định **không phải** một `default method` (phương thức có triển khai) của interface thông thường. Trong annotation, `default` gắn **metadata giá trị**, không cung cấp code để thực thi.
+
+Ví dụ không hợp lệ:
+
+```java
+@TaskPolicy
+class MissingName {
 }
+// LỖI BIÊN DỊCH: thiếu giá trị cho phần tử name() không có default.
 ```
 
-Cách đọc:
+Muốn sử dụng dạng `@TaskPolicy` không có cặp ngoặc và không gán phần tử, cần tất cả các phần tử của annotation đó đều có giá trị mặc định.
 
-| Phần tử | Có mặc định? | Khi sử dụng |
-|---|---|---|
-| `value` | Không | Bắt buộc cung cấp |
-| `attempts` | Có, bằng 2 | Có thể bỏ qua |
-| `tags` | Có, mảng rỗng | Có thể bỏ qua |
+## 3. Những kiểu dữ liệu nào được phép dùng làm phần tử?
 
-Các cách dùng hợp lệ:
+Theo JLS §9.6.1, kiểu trả về của một phần tử annotation thuộc một trong các nhóm được hỗ trợ:
 
-```java
-@Rule("A")
-class First {
-}
+| Nhóm kiểu | Ví dụ khai báo hợp lệ |
+| --- | --- |
+| Primitive (8 kiểu) | `int retries() default 3;`, `boolean enabled() default true;` |
+| `String` | `String category() default "general";` |
+| `Class` hoặc kiểu `Class` có tham số kiểu phù hợp | `Class<?> handler() default Void.class;` |
+| Một kiểu `enum` | `Mode mode() default Mode.SAFE;` |
+| Một kiểu annotation khác | `Info info() default @Info(value = "basic");` |
+| Mảng **một chiều** của các kiểu hợp lệ ở trên | `String[] tags() default {};`, `Mode[] modes() default {Mode.SAFE};` |
 
-@Rule(value = "B", attempts = 5)
-class Second {
-}
-
-@Rule(value = "C", tags = {"io", "retry"})
-class Third {
-}
-```
-
-Không hợp lệ:
-
-```java
-// Thiếu value; không được tự điền "" hoặc null:
-// @Rule(attempts = 5)
-```
-
-`default` nằm trong khai báo phần tử của annotation, không phải nơi sử dụng. Muốn ghi đè mặc định tại một vị trí cụ thể, cung cấp giá trị tường minh:
-
-```java
-@Rule(value = "D", attempts = 0)
-class ExplicitZero {
-}
-```
-
-Giá trị 0 này được giữ nguyên; nó không có nghĩa là “quay về mặc định”. Java không dành riêng số 0, chuỗi rỗng hoặc mảng rỗng để biểu thị “bỏ qua phần tử”.
-
-Giá trị mặc định phải hợp lệ theo cùng quy tắc giá trị của phần tử, không được dùng một biểu thức tùy ý rồi chờ đánh giá khi chương trình chạy. Quy định nằm trong [JLS §9.6.2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.6.2).
-
-### Default không phải phương thức có thân
-
-Hai cú pháp sau khác nhau:
-
-```java
-// Phần tử annotation:
-int attempts() default 2;
-
-// Không phải cách khai báo phần tử annotation:
-// default int attempts() { return 2; }
-```
-
-Phần tử annotation không có thân phương thức. Không đưa logic điều kiện đọc cấu hình, truy cập biến môi trường hay gọi dịch vụ vào phần mặc định.
-
-## 3. Biểu thức hằng là gì?
-
-Với phần tử kiểu nguyên thủy hoặc `String`, giá trị phải là **biểu thức hằng (constant expression)** phù hợp với kiểu phần tử.
-
-Đây là khái niệm được ngôn ngữ định nghĩa, không phải nhận xét “lúc chạy kết quả không đổi”. Các ví dụ thường gặp gồm literal, các phép toán được phép trên hằng và tên tham chiếu tới biến hằng.
-
-```java
-class Constants {
-    static final int ATTEMPTS = 1 + 2;
-    static final long TIMEOUT = 1_000L;
-    static final String LABEL = "job" + "-rule";
-}
-```
-
-Những giá trị trên có thể dùng cho các phần tử annotation có kiểu tương ứng:
-
-```java
-@Rule(value = Constants.LABEL, attempts = Constants.ATTEMPTS)
-class ConstantRule {
-}
-```
-
-Một số ví dụ biểu thức hằng:
-
-| Biểu thức | Vì sao có thể hợp lệ? |
-|---|---|
-| `3` | Literal số nguyên |
-| `1 + 2` | Phép cộng các hằng |
-| `1 << 3` | Phép dịch bit trên các hằng |
-| `true ? 2 : 4` | Biểu thức điều kiện gồm các hằng phù hợp |
-| `"job" + "-rule"` | Nối các chuỗi hằng |
-| `Integer.MAX_VALUE` | Tham chiếu tới biến hằng kiểu `int` |
-| `Constants.ATTEMPTS` | Trường `final int` khởi tạo bằng biểu thức hằng |
-
-Quy tắc đầy đủ của biểu thức hằng được mô tả trong [JLS §15.29](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.29).
-
-Không suy ra rằng mọi phép toán không có tác dụng phụ đều là biểu thức hằng. Chẳng hạn:
-
-```java
-// Không hợp lệ làm giá trị int trong annotation:
-// Math.max(1, 2)
-// Integer.parseInt("3")
-// calculateAttempts()
-```
-
-Các biểu thức trên có lời gọi phương thức. Trình biên dịch không chạy một phương thức tùy ý để quyết định rằng nó đủ “hằng”.
-
-### Final chưa đủ
-
-Các trường dưới đây có `final`, nhưng không phải tất cả đều là biến hằng theo nghĩa cần cho annotation:
-
-```java
-class Values {
-    static final int GOOD = 2 + 1;
-    static final String GOOD_TEXT = "Java";
-
-    static final int FROM_METHOD = Integer.parseInt("3");
-    static final String FROM_NEW = new String("Java");
-    static final String FROM_METHOD_TEXT = String.valueOf(3);
-    static final Integer BOXED = 3;
-}
-```
-
-- `GOOD` và `GOOD_TEXT` là biến hằng phù hợp.
-- `FROM_METHOD`, `FROM_NEW` và `FROM_METHOD_TEXT` không có biểu thức khởi tạo hằng.
-- `BOXED` có kiểu bao `Integer`, không phải biến hằng kiểu nguyên thủy hoặc `String`. Việc mở hộp nó không biến biểu thức thành hằng hợp lệ cho annotation.
-
-Biến hằng cần là biến `final` có kiểu nguyên thủy hoặc `String`, được khởi tạo bằng biểu thức hằng. `static` không phải điều kiện bắt buộc của khái niệm này: biến cục bộ `final` phù hợp cũng có thể là biến hằng. Các ví dụ dùng `static final` vì đây là cách thường gặp khi chia sẻ hằng giữa các khai báo.
-
-Một trường `final` được gán trong khối khởi tạo thay vì bằng biểu thức khởi tạo hằng tại khai báo cũng không tự trở thành biến hằng.
-
-## 4. Không phải mọi giá trị annotation đều là constant expression
-
-Câu “giá trị annotation phải là hằng” chỉ là cách nói rút gọn và dễ dẫn tới hiểu sai. Mỗi nhóm kiểu có quy tắc riêng:
-
-| Kiểu phần tử | Dạng giá trị phù hợp |
-|---|---|
-| Nguyên thủy hoặc `String` | Biểu thức hằng phù hợp với kiểu |
-| `Class` hoặc dạng tham số hóa hợp lệ của `Class` | Class literal, ví dụ `String.class` |
-| Enum | Hằng enum, ví dụ `Mode.SAFE` |
-| Một kiểu annotation khác | Annotation lồng, ví dụ `@Owner("team")` |
-| Mảng một chiều hợp lệ | Danh sách các giá trị phần tử phù hợp hoặc dạng rút gọn một phần tử |
-
-Class literal, hằng enum và annotation lồng không cần được ép vào khái niệm constant expression của kiểu nguyên thủy/`String`. Chúng hợp lệ nhờ quy tắc giá trị annotation tương ứng trong [JLS §9.7.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.7.1).
-
-### Enum: hằng enum khác với biến final giữ enum
+Ví dụ kết hợp các nhóm hợp lệ:
 
 ```java
 enum Mode {
     FAST, SAFE
 }
 
-@interface ModeRule {
-    Mode value() default Mode.SAFE;
-}
-
-class Aliases {
-    static final Mode ACTIVE = Mode.FAST;
-}
-
-@ModeRule(Mode.FAST)
-class DirectEnum {
-}
-
-// Không hợp lệ:
-// @ModeRule(Aliases.ACTIVE)
-```
-
-`Aliases.ACTIVE` giữ cùng giá trị enum lúc chạy nhưng vẫn là một trường tham chiếu, không phải cách chỉ định hằng enum mà vị trí annotation yêu cầu.
-
-### Class: cần class literal
-
-```java
-@interface TypeRule {
-    Class<?> value() default Void.class;
-}
-
-class Types {
-    static final Class<?> TEXT = String.class;
-}
-
-@TypeRule(String.class)
-class DirectType {
-}
-
-// Không hợp lệ:
-// @TypeRule(Types.TEXT)
-// @TypeRule(Class.forName("java.lang.String"))
-```
-
-Một biến `final Class<?>` không thay thế được cú pháp class literal tại giá trị annotation.
-
-### Mảng: dùng cú pháp giá trị mảng annotation
-
-```java
-@interface Tags {
-    String[] value() default {};
-}
-
-@Tags({"io", "retry"})
-class TwoTags {
-}
-
-@Tags("io")
-class OneTag {
-}
-```
-
-Không dùng một biến mảng chỉ vì nó là `static final`:
-
-```java
-class TagArrays {
-    static final String[] SHARED = {"io", "retry"};
-}
-
-// Không hợp lệ:
-// @Tags(TagArrays.SHARED)
-
-// Cũng không hợp lệ:
-// @Tags(new String[] {"io", "retry"})
-```
-
-`final` với mảng chỉ ngăn thay đổi tham chiếu của biến; nó không biến mảng thành một hằng biên dịch dùng được trong annotation.
-
-### Annotation lồng
-
-Một mảnh khai báo hợp lệ:
-
-```java
-@interface Owner {
+@interface Info {
     String value();
 }
 
-@interface Owned {
-    Owner owner() default @Owner("team");
-}
-
-@Owned(owner = @Owner("reviewer"))
-class Reviewed {
+@interface JobOptions {
+    int retries() default 3;
+    String label() default "job";
+    Class<?> payloadType() default String.class;
+    Mode mode() default Mode.SAFE;
+    Info info() default @Info("standard");
+    String[] tags() default {};
 }
 ```
 
-Giá trị mặc định ở đây là một annotation lồng, không phải lời gọi constructor.
-
-## 5. Null, giá trị vắng mặt và kiểm tra kiểu
-
-### Null không phải giá trị mặc định hợp lệ
-
-Không hợp lệ:
+Không thể khai báo phần tử annotation có kiểu `Integer`, `Object`, `List<String>`, `Map<String, String>` hoặc mảng đa chiều như `String[][]`. Những kiểu này có thể được sử dụng ở nơi khác trong Java, nhưng **không nằm trong tập kiểu phần tử annotation được JLS cho phép**.
 
 ```java
-// @interface BadLabel {
-//     String value() default null;
+// Các khai báo sau đều KHÔNG HỢP LỆ nếu đặt trong @interface:
+// Integer retries() default 3;
+// Object payload();
+// java.util.List<String> tags();
+// String[][] matrix();
+```
+
+Nếu cần diễn đạt danh sách, dùng mảng một chiều với phần tử hợp lệ. Nếu cần mô tả cấu trúc phức tạp, có thể dùng annotation lồng nhau hoặc mã định danh đơn giản rồi xử lý bằng mã ứng dụng. Đừng cố lưu một đối tượng runtime trực tiếp vào metadata annotation.
+
+## 4. Giá trị nguyên thủy và `String` phải là biểu thức hằng
+
+Khi phần tử có kiểu primitive hoặc `String`, giá trị gán ở chỗ sử dụng annotation hoặc sau `default` phải là **constant expression** theo JLS §15.29, với kiểu phù hợp.
+
+Các ví dụ hợp lệ:
+
+```java
+@interface Retry {
+    int maxAttempts() default 2 + 1;
+    long timeoutMillis() default 2L * 1000L;
+    String prefix() default "job-" + "ready";
+    boolean tracing() default false;
+}
+
+@Retry(maxAttempts = 4 * 2, prefix = "batch-" + "sync")
+class BatchJob {
+}
+```
+
+`2 + 1`, `2L * 1000L` và phép nối những chuỗi hằng được tính trong ngữ cảnh biên dịch. Giá trị của annotation được xác định mà không cần gọi phương thức nghiệp vụ hay truy cập một đối tượng ở runtime.
+
+### 4.1. Constant variable khác với biến `final` nói chung
+
+Một **constant variable** (JLS §4.12.4) là biến `final` thuộc kiểu primitive hoặc `String`, được khởi tạo bằng constant expression. Đối với trường lớp, `static final` thường được dùng để khai báo hằng có thể tham chiếu trong annotation, nhưng **hai modifier này chưa đủ** để biến một biểu thức runtime thành hằng biên dịch.
+
+```java
+final class Defaults {
+    static final int RETRIES = 2 + 1;               // constant variable
+    static final String LABEL = "order-" + "worker"; // constant variable
+
+    static final int CALCULATED = Integer.parseInt("3");
+    static final String FROM_ENV = System.getProperty("app.name");
+
+    private Defaults() {
+    }
+}
+
+@interface JobConfiguration {
+    int retries() default Defaults.RETRIES;     // Hợp lệ
+    String label() default Defaults.LABEL;      // Hợp lệ
+}
+
+@JobConfiguration(retries = Defaults.RETRIES)
+class OrderWorker {
+}
+```
+
+`Defaults.CALCULATED` và `Defaults.FROM_ENV` không phải constant variable vì được khởi tạo bằng lời gọi phương thức. Không thể dùng chúng cho `int` hoặc `String` của annotation:
+
+```java
+// @interface InvalidConfiguration {
+//     int retries() default Defaults.CALCULATED; // LỖI BIÊN DỊCH
+//     String name() default Defaults.FROM_ENV;   // LỖI BIÊN DỊCH
+// }
+
+// @JobConfiguration(retries = Integer.parseInt("3"))
+// class InvalidJob { } // LỖI BIÊN DỊCH
+```
+
+Điểm kiểm tra khi review: **giá trị có thể được quyết định hoàn toàn ở thời điểm biên dịch không?** Nếu một trường `static final` được khởi tạo bằng method call, `new ...` hoặc dữ liệu cấu hình runtime, nó không đáp ứng điều kiện constant expression.
+
+### 4.2. Không nhầm compile-time constant với mọi biểu thức hợp lệ trong Java
+
+Phần lớn biểu thức Java đều có thể xuất hiện trong thân phương thức, nhưng không phải tất cả đều hợp lệ bên trong annotation.
+
+| Biểu thức cho phần tử `int` hoặc `String` | Hợp lệ? | Lý do |
+| --- | --- | --- |
+| `3`, `2 + 1`, `"api" + "-v1"` | Có | Constant expression |
+| `Defaults.RETRIES` | Có | Tham chiếu constant variable phù hợp |
+| `Integer.parseInt("3")` | Không | Method call |
+| `Math.max(2, 3)` | Không | Method call dù kết quả dễ đoán |
+| `System.getenv("RETRY_COUNT")` | Không | Giá trị runtime |
+| `new String("job")` | Không | Biểu thức tạo đối tượng |
+| `Defaults.CALCULATED` | Không | `final` nhưng không phải constant variable |
+| `null` | Không | Annotation element không chấp nhận `null` |
+
+Việc phần tử dùng kiểu `String` không khiến các phép biến đổi như `toUpperCase()` trở thành giá trị hằng. Nếu cần giá trị phụ thuộc môi trường, hãy đọc dữ liệu cấu hình ở runtime từ nơi thích hợp thay vì cố đưa biểu thức đó vào annotation.
+
+## 5. Giá trị của `enum`, `Class` và annotation lồng nhau
+
+Quy tắc **constant expression** dành cho primitive và `String`. Những nhóm kiểu khác có quy tắc riêng; không nên nói chung rằng *mọi giá trị annotation đều phải là hằng kiểu số hoặc chuỗi*.
+
+### 5.1. Phần tử enum: dùng tên hằng enum
+
+```java
+enum Level {
+    LOW, NORMAL, HIGH
+}
+
+@interface Priority {
+    Level value() default Level.NORMAL;
+}
+
+@Priority(Level.HIGH)
+class UrgentJob {
+}
+```
+
+`Level.NORMAL` hoặc `Level.HIGH` là tên hằng enum hợp lệ. Không thể thay bằng việc tính động giá trị:
+
+```java
+// @Priority(Level.valueOf("HIGH"))
+// class InvalidUrgentJob { } // LỖI: method call không phải hằng enum
+```
+
+Enum constant **không phải constant expression theo định nghĩa dùng cho primitive và `String`**; nó hợp lệ vì JLS có quy tắc riêng cho phần tử kiểu enum.
+
+### 5.2. Phần tử `Class`: dùng class literal
+
+```java
+@interface Payload {
+    Class<?> value() default String.class;
+}
+
+@Payload(Integer.class)
+class NumericMessage {
+}
+```
+
+`String.class` và `Integer.class` là **class literals**, đúng loại giá trị được cho phép với phần tử `Class`. Không thể dùng lời gọi:
+
+```java
+// @Payload(Class.forName("java.lang.Integer"))
+// class InvalidMessage { } // LỖI BIÊN DỊCH
+```
+
+Có thể dùng kiểu giới hạn để tránh chọn nhầm lớp:
+
+```java
+@interface NumberType {
+    Class<? extends Number> value() default Integer.class;
+}
+
+@NumberType(Long.class)
+class NumericTask {
+}
+
+// @NumberType(String.class) // LỖI: String không extends Number
+// class InvalidNumericTask { }
+```
+
+### 5.3. Annotation lồng nhau: giá trị cũng là annotation
+
+```java
+@interface Owner {
+    String name();
+    String team() default "platform";
+}
+
+@interface ServiceInfo {
+    Owner owner() default @Owner(name = "unknown");
+}
+
+@ServiceInfo(owner = @Owner(name = "Mai", team = "backend"))
+class InventoryService {
+}
+```
+
+Giá trị `owner` là một **annotation** khác có cấu trúc hợp lệ. Phần tử `name` của `Owner` vẫn bắt buộc phải có, kể cả khi `Owner` nằm trong biểu thức `default` của `ServiceInfo`.
+
+## 6. Phần tử mảng: khai báo, giá trị rỗng và giá trị đơn
+
+Mảng trong annotation chỉ được có **một chiều** và phần tử phải thuộc một trong những kiểu cho phép. Cú pháp thông dụng là dấu ngoặc nhọn, không phải biểu thức tạo mảng bằng `new`:
+
+```java
+@interface Roles {
+    String[] value() default {};
+}
+
+@Roles({"reader", "writer"})
+class Editor {
+}
+
+@Roles("reader")
+class Viewer {
+}
+
+@Roles
+class Guest {
+}
+```
+
+Các cách dùng ở trên đều hợp lệ:
+
+- `@Roles({"reader", "writer"})` truyền mảng có hai giá trị.
+- `@Roles("reader")` là cú pháp rút gọn được Java cho phép: một phần tử đơn tương ứng với mảng một phần tử.
+- `@Roles` dùng giá trị mặc định `{}`, tức mảng rỗng.
+
+Ví dụ một annotation có nhiều phần tử:
+
+```java
+@interface Route {
+    String path();
+    String[] methods() default {"GET"};
+    int[] successCodes() default {200};
+}
+
+@Route(path = "/orders")
+class OrderEndpoint {
+}
+
+@Route(path = "/orders", methods = {"GET", "POST"}, successCodes = {200, 201})
+class OrderEndpointCustom {
+}
+```
+
+`@Route(path = "/orders", methods = "POST")` cũng hợp lệ; `methods` khi đọc sẽ là mảng một phần tử chứa `"POST"`. Đây là *cú pháp singleton* của phần tử mảng annotation, không thay đổi kiểu khai báo `String[]`.
+
+Các ví dụ không hợp lệ:
+
+```java
+// @Route(path = "/orders", methods = new String[]{"GET"})
+// class InvalidArraySyntax { } // LỖI: không dùng 'new' để tạo element value
+
+// @interface InvalidArrayType {
+//     String[][] paths(); // LỖI: mảng nhiều chiều
+// }
+
+// @interface InvalidNullValue {
+//     String[] roles() default null; // LỖI: không được dùng null
 // }
 ```
 
-Cũng không thể cung cấp `null` tại nơi sử dụng, kể cả với `String`, `Class<?>`, annotation lồng hoặc mảng.
+Mảng rỗng `{}` là giá trị hợp lệ; `null` không phải lựa chọn thay thế. Nếu nghiệp vụ cần phân biệt “chưa cấu hình” với “đã cấu hình rỗng”, nên thiết kế thêm phần tử biểu thị trạng thái hoặc quy ước rõ ràng và kiểm tra ở tầng xử lý metadata.
 
-Nếu cần trạng thái “chưa chỉ định”, hãy định nghĩa quy ước rõ ràng, chẳng hạn:
+## 7. Khi bỏ qua phần tử mặc định, annotation được hiểu ra sao?
 
-- `String[] tags() default {};`: không có nhãn.
-- Một hằng enum `UNSPECIFIED`: trạng thái chưa chọn.
-- `Class<?> type() default Void.class;`: một giá trị quy ước do API tự định nghĩa.
-
-`Void.class` không tự có ý nghĩa “không có giá trị” cho mọi annotation. Mã đọc annotation phải hiểu và áp dụng quy ước đó.
-
-### Giá trị hằng vẫn phải phù hợp với kiểu
-
-Với phần tử `byte`:
+Một annotation **phải** chỉ rõ giá trị cho mỗi phần tử không có `default`; có thể bỏ qua mọi phần tử có `default`. Người dùng cũng có thể ghi tường minh một giá trị giống mặc định.
 
 ```java
-@interface Small {
-    byte value();
+@interface RetryPolicy {
+    int attempts() default 3;
+    boolean backoff() default true;
 }
 
-@Small(127)
-class MaxByte {
+@RetryPolicy
+class JobA {
 }
 
-// Không hợp lệ: 128 vượt miền giá trị byte.
-// @Small(128)
+@RetryPolicy(attempts = 3)
+class JobB {
+}
+
+@RetryPolicy(attempts = 5, backoff = false)
+class JobC {
+}
 ```
 
-Java cho phép chuyển hẹp một số hằng nguyên phù hợp miền giá trị trong ngữ cảnh gán. Không có nghĩa mọi literal `int` đều gán được cho `byte`.
+Ở thời điểm sử dụng định nghĩa hiện tại, `JobA` và `JobB` đều có `attempts() == 3`. Tuy nhiên, hai khai báo **khác nhau về việc có ghi giá trị tường minh hay không**, và khác biệt này quan trọng khi thay đổi mặc định trong tương lai.
 
-Viết `@Small((byte) 128)` có thể biên dịch, nhưng phép ép kiểu cho kết quả -128. Ép kiểu để vượt qua lỗi biên dịch không giữ lại giá trị 128.
+### 7.1. Phần tử tên `value` và cú pháp rút gọn
 
-Tương tự, điều kiện nghiệp vụ không được kiểm tra tự động chỉ vì có annotation. Nếu `attempts` có kiểu `int`, một hằng -5 vẫn có thể hợp lệ về mặt ngôn ngữ; công cụ đọc annotation phải kiểm tra nếu hợp đồng yêu cầu số lần thử không âm.
-
-## 6. Chương trình đầy đủ: đọc mặc định và giá trị tường minh
-
-Tạo bốn tệp cùng thư mục:
-
-```text
-Mode.java
-Constants.java
-JobRule.java
-DefaultsDemo.java
-```
-
-### Tệp Mode.java
+Nếu một phần tử tên `value`, và mọi phần tử khác đều có `default`, có thể bỏ tên `value =`:
 
 ```java
-public enum Mode {
-    FAST, SAFE
+@interface Operation {
+    String value();
+    boolean audited() default true;
+}
+
+@Operation("create")
+class CreateAction {
+}
+
+@Operation(value = "delete", audited = false)
+class DeleteAction {
 }
 ```
 
-### Tệp Constants.java
+`@Operation("create")` tương đương `@Operation(value = "create")`. Vì `audited` có giá trị mặc định, nó không bắt buộc xuất hiện.
+
+Nhưng `@Operation` đứng riêng là **không hợp lệ**, do `value()` không có `default`. Quy tắc cú pháp ngắn không loại bỏ nghĩa vụ cung cấp những phần tử bắt buộc.
+
+### 7.2. Không có nghĩa là “khởi tạo giá trị khi đối tượng được tạo”
+
+Annotation không hoạt động như constructor cấp đối tượng. `default 3` là thông tin trong định nghĩa annotation, không phải việc gọi hàm khởi tạo mỗi lần tạo instance của lớp được gắn annotation.
+
+Ví dụ `@RetryPolicy(attempts = 5)` trên `JobC` không tự chạy lại tác vụ năm lần. Nó chỉ cung cấp metadata; một framework hoặc mã ứng dụng **phải đọc và chủ động sử dụng** giá trị đó mới tạo ra hành vi tương ứng.
+
+## 8. Giá trị mặc định được áp dụng khi đọc annotation
+
+JLS §9.6.2 quy định giá trị mặc định **không được biên dịch vào mỗi nơi sử dụng annotation**. Thay vào đó, giá trị mặc định được áp dụng khi annotation được đọc, dựa trên định nghĩa annotation có hiệu lực lúc đó.
+
+Xét:
 
 ```java
-public final class Constants {
-    public static final int RETRIES = 1 + 2;
-    public static final String NAME = "job" + "-rule";
+@interface Timeout {
+    int seconds() default 10;
+}
 
-    private Constants() {
-    }
+@Timeout
+class ServiceA {
+}
+
+@Timeout(seconds = 10)
+class ServiceB {
 }
 ```
 
-### Tệp JobRule.java
+Giả sử sau này thay định nghĩa thành:
+
+```java
+@interface Timeout {
+    int seconds() default 30;
+}
+```
+
+Khi chạy với **phiên bản định nghĩa annotation mới**, nơi sử dụng `@Timeout` không ghi `seconds` như `ServiceA` sẽ nhận giá trị mặc định mới là `30`, kể cả nếu lớp đó được biên dịch trước khi sửa mặc định. Trái lại, `ServiceB` đã ghi `seconds = 10` tường minh nên vẫn mang giá trị `10`.
+
+Đây là vấn đề **tương thích hành vi**: thay `default` trong thư viện annotation công cộng có thể thay đổi cách hệ thống xử lý code cũ. Khi thay giá trị mặc định, cần đánh giá các lớp đang bỏ qua phần tử đó, kiểm tra tương thích và cập nhật tài liệu hoặc kiểm thử hành vi phù hợp.
+
+## 9. Đọc giá trị mặc định bằng reflection
+
+Nếu muốn đọc annotation khi chạy chương trình, khai báo `@Retention(RetentionPolicy.RUNTIME)`. Không khai báo retention thì mặc định là `CLASS`, vì vậy annotation có thể có trong tệp class nhưng **không được cung cấp cho reflection ở runtime** theo cách thông thường.
+
+Chương trình độc lập dưới đây có thể lưu thành `AnnotationDefaultDemo.java` và chạy trên Java hiện đại:
 
 ```java
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.util.Arrays;
+
+enum ExecutionMode {
+    NORMAL, STRICT
+}
 
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.TYPE)
-public @interface JobRule {
-    String value();
-    int retries() default 2;
-    long timeoutMillis() default 1_000L;
+@interface JobSettings {
+    String name();                                  // Bắt buộc
+    int attempts() default 2 + 1;                  // Constant expression
+    ExecutionMode mode() default ExecutionMode.NORMAL;
+    Class<?> handlerType() default Void.class;
     String[] tags() default {};
-    Mode mode() default Mode.SAFE;
-    Class<?> type() default Void.class;
 }
-```
 
-Annotation có `RUNTIME` để chương trình kiểm chứng bằng reflection. Bài tập trung vào giá trị; chính sách lưu giữ và vị trí annotation chỉ được cấu hình đủ cho thí nghiệm.
+@JobSettings(name = "import")
+class ImportJob {
+}
 
-### Tệp DefaultsDemo.java
+@JobSettings(
+    name = "export",
+    attempts = 5,
+    mode = ExecutionMode.STRICT,
+    handlerType = String.class,
+    tags = {"batch", "io"}
+)
+class ExportJob {
+}
 
-```java
-import java.util.Arrays;
-
-public class DefaultsDemo {
-    @JobRule("default")
-    static class DefaultCase {
+public class AnnotationDefaultDemo {
+    static void describe(Class<?> type) {
+        JobSettings settings = type.getAnnotation(JobSettings.class);
+        System.out.println(type.getSimpleName()
+            + " | name=" + settings.name()
+            + " | attempts=" + settings.attempts()
+            + " | mode=" + settings.mode()
+            + " | handler=" + settings.handlerType().getSimpleName()
+            + " | tags=" + Arrays.toString(settings.tags()));
     }
 
-    @JobRule(
-            value = Constants.NAME,
-            retries = Constants.RETRIES,
-            tags = {"io", "safe"},
-            mode = Mode.FAST,
-            type = String.class
-    )
-    static class ExplicitCase {
-    }
+    public static void main(String[] args) throws NoSuchMethodException {
+        describe(ImportJob.class);
+        describe(ExportJob.class);
 
-    static void print(Class<?> type) {
-        JobRule rule = type.getDeclaredAnnotation(JobRule.class);
-        System.out.println(rule.value()
-                + ": retries=" + rule.retries()
-                + ", timeout=" + rule.timeoutMillis()
-                + ", tags=" + Arrays.toString(rule.tags())
-                + ", mode=" + rule.mode()
-                + ", type=" + rule.type().getSimpleName());
-    }
-
-    public static void main(String[] args) {
-        print(DefaultCase.class);
-        print(ExplicitCase.class);
+        Object defaultAttempts =
+                JobSettings.class.getMethod("attempts").getDefaultValue();
+        System.out.println("Declared default attempts=" + defaultAttempts);
     }
 }
 ```
 
-Biên dịch và chạy:
-
-```shell
-javac --release 17 -Xlint:all -Werror -d out Mode.java Constants.java JobRule.java DefaultsDemo.java
-java -cp out DefaultsDemo
-```
-
-Stdout:
+Kết quả dự kiến:
 
 ```text
-default: retries=2, timeout=1000, tags=[], mode=SAFE, type=Void
-job-rule: retries=3, timeout=1000, tags=[io, safe], mode=FAST, type=String
+ImportJob | name=import | attempts=3 | mode=NORMAL | handler=Void | tags=[]
+ExportJob | name=export | attempts=5 | mode=STRICT | handler=String | tags=[batch, io]
+Declared default attempts=3
 ```
 
-Cách đọc:
+Trong chương trình:
 
-- `DefaultCase` chỉ ghi phần tử bắt buộc `value`. Các phần tử khác dùng mặc định.
-- `ExplicitCase` dùng hai biểu thức hằng qua `Constants`, một mảng giá trị annotation, một hằng enum và một class literal.
-- `timeoutMillis` bị bỏ qua ở cả hai vị trí nên đều là 1000.
-- Các giá trị chỉ là siêu dữ liệu; chương trình không thực hiện cơ chế thử lại hay tạo bộ đếm thời gian.
+1. `ImportJob` chỉ truyền `name`, nên mọi phần tử khác dùng mặc định.
+2. `ExportJob` ghi rõ các giá trị, nên chúng ghi đè mặc định.
+3. `Class.getAnnotation(JobSettings.class)` lấy annotation có retention `RUNTIME` gắn trực tiếp lên lớp.
+4. `Method.getDefaultValue()` đọc giá trị `default` được khai báo trên **phần tử của kiểu annotation**, khác với việc đọc giá trị hiệu lực của một chỗ sử dụng cụ thể.
 
-## 7. Mặc định không được chép vào mọi nơi sử dụng
+Nếu đổi retention thành `SOURCE` hoặc `CLASS`, lời gọi `getAnnotation(JobSettings.class)` ở ví dụ trên không trả về đối tượng annotation lúc chạy; vì vậy cần xác định rõ annotation dành cho compiler, công cụ build hay reflection.
 
-Một điểm quan trọng của hợp đồng annotation: mặc định nằm trong khai báo kiểu annotation và được áp dụng khi đọc phần tử bị bỏ qua. Nó không được chép thành một cặp giá trị tường minh vào từng annotation chỉ vì phần tử đó có mặc định.
+## 10. Các lỗi thường gặp và cách xử lý
 
-Có thể kiểm chứng bằng chính chương trình vừa chạy.
+| Tình huống | Kết quả hoặc rủi ro | Cách làm đúng |
+| --- | --- | --- |
+| Bỏ qua một phần tử không có `default` | Lỗi biên dịch | Cung cấp giá trị tại chỗ dùng annotation |
+| Dùng `default Integer.parseInt("3")` cho `int` | Lỗi biên dịch | Dùng constant expression như `default 3` |
+| Dùng `static final int X = compute()` làm giá trị `int` | Lỗi biên dịch vì `X` không phải constant variable | Khai báo hằng thực sự hoặc đưa cấu hình vào runtime |
+| Dùng `Integer` hoặc `List<String>` làm kiểu phần tử | Không thuộc tập kiểu hợp lệ | Chọn primitive, `String`, `Class`, enum, annotation hoặc mảng một chiều |
+| Dùng `null` để biểu diễn mặc định rỗng | Lỗi biên dịch | Với phần tử mảng dùng `{}`; với kiểu khác thiết kế giá trị sentinel rõ nghĩa nếu cần |
+| Dùng `Enum.valueOf(...)` trong annotation | Lỗi biên dịch | Dùng tên hằng enum tường minh |
+| Dùng `Class.forName(...)` cho phần tử `Class<?>` | Lỗi biên dịch | Dùng class literal như `String.class` |
+| Chờ annotation thay đổi hành vi mà không có công cụ đọc nó | Không có logic thực thi tương ứng | Cài đặt processor/framework hoặc logic reflection rõ ràng |
+| Đổi `default` rồi cho rằng lớp cũ không bị ảnh hưởng | Có thể thay đổi hành vi khi đọc annotation | Đánh giá tương thích của các chỗ dùng đã bỏ qua phần tử |
+| Dùng reflection mà quên `@Retention(RUNTIME)` | Không thấy annotation ở runtime | Chọn retention đúng nhu cầu |
 
-### Bước 1: giữ nguyên các lớp đã biên dịch
+## 11. Khuyến nghị thiết kế annotation hiện đại
 
-Sau lệnh biên dịch ở phần trước, các lớp `DefaultsDemo`, `DefaultCase` và `ExplicitCase` đã có trong `out`.
+- **Chọn mặc định có ý nghĩa ổn định.** Ví dụ `enabled() default true` chỉ phù hợp khi bật mặc định thực sự an toàn và nhất quán cho mọi nơi dùng.
+- **Phân biệt tham số bắt buộc với tham số tùy chọn.** Dữ liệu định danh quan trọng như `name` hoặc `path` thường nên được yêu cầu tường minh; những tùy chọn phổ biến mới nên có `default`.
+- **Đừng đưa cấu hình runtime vào giá trị annotation.** Biểu thức lấy biến môi trường, gọi dịch vụ hoặc đọc tệp không thể xuất hiện trực tiếp làm giá trị phần tử. Dùng annotation để khai báo ý định, còn đọc cấu hình runtime trong mã xử lý.
+- **Cân nhắc tác động khi thay đổi mặc định.** Với annotation được thư viện/framework công khai, việc đổi mặc định là một thay đổi về hợp đồng hành vi dù không sửa nơi sử dụng.
+- **Ưu tiên kiểu enum hoặc `Class` khi mang ngữ nghĩa phù hợp.** Tránh dùng chuỗi tự do rồi tự phân tích nếu tập lựa chọn đã được xác định rõ.
+- **Giữ annotation dễ quan sát.** Giá trị biểu thức hằng và annotation lồng nhau nên ngắn gọn; cấu hình nhiều cấp, rất động hoặc nhiều quan hệ thường phù hợp với đối tượng cấu hình ở runtime hơn.
 
-### Bước 2: chỉ sửa mặc định
+### Bài tập tự kiểm tra
 
-Trong `JobRule.java`, đổi:
+1. Viết annotation `@Audit` với phần tử bắt buộc `String event()` và phần tử tùy chọn `boolean enabled() default true`. Thử sử dụng `@Audit` không truyền `event`, rồi sửa cho biên dịch hợp lệ.
+2. Cho `static final int LIMIT = Math.max(2, 5)`. Giải thích vì sao `@Limit(LIMIT)` không hợp lệ nếu `Limit.value()` có kiểu `int`; thay bằng một constant variable.
+3. Khai báo `String[] roles() default {}`. Dùng annotation với 0, 1 và 2 vai trò, phân biệt mảng rỗng và một phần tử.
+4. Tạo phần tử `Class<? extends Number> numericType() default Integer.class`. Chọn một giá trị hợp lệ và một giá trị không hợp lệ.
+5. Biên dịch một lớp sử dụng `@Timeout` nhưng bỏ qua `seconds`. Sau đó thay mặc định trong định nghĩa annotation và lý giải điều gì thay đổi khi dùng định nghĩa mới để đọc annotation.
 
-```java
-int retries() default 2;
-```
+## Tài liệu tham khảo
 
-thành:
-
-```java
-int retries() default 4;
-```
-
-### Bước 3: chỉ biên dịch lại JobRule.java
-
-```shell
-javac --release 17 -Xlint:all -Werror -cp out -d out JobRule.java
-java -cp out DefaultsDemo
-```
-
-Kết quả mới:
-
-```text
-default: retries=4, timeout=1000, tags=[], mode=SAFE, type=Void
-job-rule: retries=3, timeout=1000, tags=[io, safe], mode=FAST, type=String
-```
-
-`DefaultCase` không ghi `retries`, nên lần chạy mới đọc được mặc định 4. `ExplicitCase` đã ghi `retries = Constants.RETRIES` tại lúc biên dịch; giá trị tường minh vẫn là 3.
-
-Thí nghiệm không đổi tên phần tử, kiểu phần tử hay cấu trúc annotation; nó chỉ đổi giá trị mặc định. Không cần và không nên suy diễn kết quả này thành bảo đảm tương thích cho mọi thay đổi khác của annotation.
-
-Cũng cần phân biệt hai cơ chế:
-
-- **Giá trị mặc định bị bỏ qua tại nơi dùng:** lấy từ khai báo annotation được đọc.
-- **Giá trị hằng được ghi tường minh tại nơi dùng:** được xác định khi biên dịch nơi dùng; không phải một lần đọc trường `Constants.RETRIES` động mỗi khi gọi `rule.retries()`.
-
-Vì vậy, đổi mặc định của annotation có thể đổi hành vi của mã đang bỏ qua phần tử đó dù mã ấy chưa được biên dịch lại. Khi chọn mặc định cho API dùng chung, hãy xem nó là một phần của hợp đồng có ảnh hưởng đến bên sử dụng.
-
-## 8. Lỗi thường gặp và cách xử lý
-
-| Lỗi suy luận | Cách hiểu và xử lý |
-|---|---|
-| Không ghi một phần tử thì tự nhận giá trị 0/null của Java | Chỉ nhận mặc định được khai báo; nếu không có thì phần tử bắt buộc |
-| Mọi `static final` đều dùng được | Kiểm tra kiểu biến và biểu thức khởi tạo có thật sự là hằng không |
-| Một phương thức thuần luôn trả cùng kết quả nên dùng được | Lời gọi phương thức không trở thành constant expression theo suy luận đó |
-| Biến `final` giữ enum tương đương hằng enum tại annotation | Ghi trực tiếp hằng enum phù hợp |
-| Biến `final Class<?>` dùng thay `.class` | Dùng class literal tại giá trị annotation |
-| Mảng `static final` dùng làm giá trị annotation được | Dùng cú pháp mảng annotation với các phần tử hợp lệ |
-| Có thể dùng null để biểu thị bỏ qua | Chọn mặc định hoặc giá trị quy ước có ý nghĩa |
-| Hằng đúng kiểu là chắc chắn đúng nghiệp vụ | Kiểm tra thêm miền hợp lệ do hợp đồng annotation quy định |
-| Đổi mặc định thì mọi lớp cũ tiếp tục dùng bản mặc định cũ | Những vị trí bỏ qua phần tử có thể đọc mặc định mới |
-
-Không giải quyết bằng cách thêm ép kiểu hoặc thay mọi giá trị bằng chuỗi. Trước hết xác định đúng nhóm kiểu của phần tử và dạng giá trị mà nhóm đó cho phép.
-
-## 9. Thực hành nhận diện giá trị hợp lệ
-
-Giả sử có:
-
-```java
-@interface Check {
-    int value() default 2;
-}
-
-class TestValues {
-    static final int A = 1 + 2;
-    static final int B = Integer.parseInt("3");
-    static final Integer C = 3;
-}
-```
-
-Đánh giá các cách dùng:
-
-| Cách dùng | Hợp lệ? | Lý do |
-|---|---|---|
-| `@Check` | Có | Dùng mặc định 2 |
-| `@Check(1 + 2)` | Có | Biểu thức hằng kiểu nguyên |
-| `@Check(TestValues.A)` | Có | Biến hằng phù hợp |
-| `@Check(TestValues.B)` | Không | Khởi tạo qua lời gọi phương thức |
-| `@Check(TestValues.C)` | Không | Biến có kiểu bao, không phải biến hằng phù hợp |
-| `@Check(Math.max(1, 2))` | Không | Lời gọi phương thức |
-| `@Check(-5)` | Có về cú pháp/kiểu | Ngôn ngữ không tự kiểm tra quy tắc nghiệp vụ |
-
-Hãy tự giải thích thêm: tại sao `Mode.SAFE` dùng được cho một phần tử enum nhưng `static final Mode selected = Mode.SAFE` lại không dùng được theo cùng cách? Câu trả lời nằm ở việc **hằng enum** và **biến tham chiếu final** là hai dạng khác nhau trong quy tắc giá trị annotation.
-
-Khi kiểm tra một giá trị, hãy lần lượt xác định **kiểu phần tử → dạng giá trị được phép → tính hằng nếu là nguyên thủy/String → chuyển đổi kiểu hợp lệ → mặc định hay giá trị tường minh → ràng buộc nghiệp vụ của bên đọc**.
+- [Java Language Specification, Java SE 26 – §9.6.1 Annotation Interface Elements](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.6.1) — các kiểu phần tử được cho phép.
+- [Java Language Specification, Java SE 26 – §9.6.2 Defaults for Annotation Interface Elements](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.6.2) — cú pháp, giá trị mặc định và cơ chế áp dụng khi đọc annotation.
+- [Java Language Specification, Java SE 26 – §9.7 Annotations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.7) — giá trị phần tử, annotation đơn phần tử, phần tử mảng và quy tắc hợp lệ.
+- [Java Language Specification, Java SE 26 – §4.12.4 `final` Variables](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.12.4) và [§15.29 Constant Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.29) — phân biệt constant variable với giá trị runtime.
+- [Java SE 26 API – `java.lang.reflect.Method.getDefaultValue()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html#getDefaultValue()) — đọc giá trị mặc định của phần tử annotation qua reflection.

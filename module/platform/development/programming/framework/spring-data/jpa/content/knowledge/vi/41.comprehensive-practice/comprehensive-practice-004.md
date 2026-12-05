@@ -251,7 +251,7 @@ Cú pháp trích năm/tháng có thể khác theo database và JPQL provider. N�
 
 ## 5. Phân trang với Page và countQuery
 
-Spring Data JPA hỗ trợ trả về **Page<T>** để có nội dung trang và thông tin tổng số phần tử/trang.
+Spring Data JPA hỗ trợ trả về **`Page<T>`** để có nội dung trang và thông tin tổng số phần tử/trang.
 
 Ví dụ repository báo cáo theo khách hàng:
 
@@ -366,7 +366,7 @@ Nếu có HAVING, điều kiện lọc nhóm phải được phản ánh trong c
 
 ## 6. Khi không cần tổng số phần tử: Slice
 
-Nếu giao diện chỉ cần nút Trang tiếp theo và không hiển thị tổng số trang, dùng **Slice<T>** có thể tiết kiệm chi phí.
+Nếu giao diện chỉ cần nút Trang tiếp theo và không hiển thị tổng số trang, dùng **`Slice<T>`** có thể tiết kiệm chi phí.
 
 - Page thường cần total count để cung cấp totalElements/totalPages.
 - Slice chỉ cần biết còn dữ liệu tiếp theo hay không; Spring Data thường lấy thêm một hàng để xác định hasNext.
@@ -426,7 +426,7 @@ Với báo cáo, projection scalar/DTO thường tốt hơn việc tải entity 
 
 Một số lỗi cần tránh:
 
-- Tải Page<Customer> rồi gọi customer.getOrders() cho từng customer gây N+1.
+- Tải `Page<Customer>` rồi gọi `customer.getOrders()` cho từng customer gây N+1.
 - Dùng JOIN FETCH cho collection trong query phân trang; kết quả join có thể nhân số hàng, làm phân trang sai hoặc khiến provider phải phân trang trong bộ nhớ.
 - Đếm số hàng JOIN thay vì số nhóm báo cáo.
 - Chọn toàn bộ entity dù chỉ cần vài cột.
@@ -576,5 +576,5 @@ Với báo cáo tổng hợp, hãy ưu tiên DTO/interface projection phẳng, d
 - [Spring Data JPA — Projections](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html)
 - [Spring Data JPA — Query methods and countQuery](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
 - [Spring Data Commons — Paging and sorting](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html)
-- [Jakarta Persistence — JPQL and aggregate functions](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html)
+- [Jakarta Persistence 3.1 — JPQL and aggregate functions](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html)
 

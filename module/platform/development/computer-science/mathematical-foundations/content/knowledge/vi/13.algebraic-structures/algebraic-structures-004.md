@@ -1,237 +1,317 @@
 # Nhóm giao hoán và vai trò của phép cộng
 
-Phép cộng số nguyên cho phép làm nhiều việc quen thuộc: đổi thứ tự các số hạng, đổi cách đặt ngoặc, thêm số 0 và khử một số hạng bằng số đối của nó. Những thao tác này không chỉ thuộc về số nguyên. Chúng xuất hiện trong cộng vectơ, cộng theo modulo, gộp các thay đổi có dấu và nhiều cấu trúc dữ liệu.
+Trong toán học và khoa học máy tính, ta thường kết hợp các giá trị bằng một phép toán: cộng số lượng, ghép các phép biến đổi, hợp nhất vectơ hoặc cập nhật trạng thái. Để hiểu khi nào một phép toán có thể được kết hợp linh hoạt, ta nghiên cứu **nhóm** (group), một cấu trúc đại số mô tả phép toán có tính kết hợp, có phần tử đơn vị và mỗi phần tử đều có phần tử nghịch đảo.
 
-Nhóm giao hoán trừu tượng hóa chính những quy tắc đó. Khi xác định một mô hình là nhóm giao hoán, ta biết rõ những phép biến đổi tổng nào hợp lệ, vì sao có thể tính hiệu của hai tổng tiền tố, và vì sao “cộng theo thứ tự bất kỳ” không đồng nghĩa “bỏ qua phần tử lặp”.
+Khi phép toán còn có tính giao hoán, nhóm được gọi là **nhóm giao hoán** hay **nhóm Abel**. Phép cộng là cách ký hiệu tự nhiên cho nhiều nhóm giao hoán: số nguyên, số dư modulo, vectơ và ma trận cùng loại. Cấu trúc này giải thích vì sao có thể đổi thứ tự hoặc cách nhóm các số hạng, vì sao có thể hoàn tác một đóng góp bằng phần tử đối, và cách mô hình hóa việc tổng hợp dữ liệu.
 
-## 1. Định nghĩa nhóm giao hoán
+## 1. Phép toán hai ngôi
 
-Một **nhóm giao hoán**, còn gọi là **nhóm Abel**, là một tập không rỗng \(G\) cùng phép toán hai ngôi \(+\) thỏa các điều kiện sau.
-
-### 1.1. Tính đóng
+Cho tập hợp \(G\). Một **phép toán hai ngôi** trên \(G\) là một ánh xạ:
 
 \[
-\forall a,b\in G,\qquad a+b\in G.
+\ast:G\times G\rightarrow G.
 \]
 
-Phép toán phải xác định duy nhất với mọi cặp. Đây là yêu cầu để \(+\) thực sự là một hàm \(G\times G\to G\).
+Với mọi \(a,b\in G\), kết quả \(a\ast b\) phải thuộc \(G\). Điều kiện này được gọi là tính đóng (closure).
 
-### 1.2. Tính kết hợp
+Ví dụ:
+
+- Phép cộng trên \(\mathbb Z\) là phép toán hai ngôi vì tổng của hai số nguyên vẫn là số nguyên.
+- Phép nhân trên \(\mathbb R\) là phép toán hai ngôi vì tích của hai số thực vẫn là số thực.
+- Phép chia trên \(\mathbb Z\) không phải phép toán hai ngôi trên \(\mathbb Z\), vì \(1/2\notin\mathbb Z\), và phép chia cho 0 còn không xác định.
+
+Một cấu trúc nhóm bắt đầu từ một tập hợp cùng một phép toán hai ngôi có tính đóng. Sau đó, phép toán phải thỏa thêm các tiên đề.
+
+## 2. Định nghĩa nhóm
+
+Một **nhóm** là cặp \((G,\ast)\), trong đó \(G\) là tập hợp khác rỗng và \(\ast\) là phép toán hai ngôi trên \(G\), thỏa mãn bốn điều kiện:
+
+1. **Tính kết hợp:** với mọi \(a,b,c\in G\),
+   \[
+   (a\ast b)\ast c=a\ast(b\ast c).
+   \]
+2. **Phần tử đơn vị:** tồn tại \(e\in G\) sao cho với mọi \(a\in G\),
+   \[
+   e\ast a=a\ast e=a.
+   \]
+3. **Phần tử nghịch đảo:** với mỗi \(a\in G\), tồn tại \(a^{-1}\in G\) sao cho:
+   \[
+   a\ast a^{-1}=a^{-1}\ast a=e.
+   \]
+4. **Tính đóng:** với mọi \(a,b\in G\), \(a\ast b\in G\).
+
+Tính đóng đã được đưa vào khi yêu cầu \(\ast:G\times G\rightarrow G\), nhưng vẫn cần kiểm tra khi chứng minh một cấu trúc cụ thể là nhóm.
+
+Nhóm không yêu cầu phép toán phải giao hoán. Phép toán có thể cho kết quả khác nhau khi đổi thứ tự hai toán hạng.
+
+## 3. Nhóm giao hoán (nhóm Abel)
+
+Một nhóm \((G,\ast)\) được gọi là **nhóm giao hoán** nếu ngoài bốn tiên đề nhóm, phép toán còn thỏa:
 
 \[
-\forall a,b,c\in G,\qquad(a+b)+c=a+(b+c).
+a\ast b=b\ast a\qquad\forall a,b\in G.
 \]
 
-### 1.3. Phần tử đơn vị
+Điều kiện này gọi là tính giao hoán.
 
-Tồn tại \(0_G\in G\) sao cho với mọi \(a\in G\):
+Trong nhóm giao hoán, ta có thể đổi thứ tự các phần tử khi kết hợp chúng. Kết hợp với tính kết hợp, ta có thể đổi cả thứ tự lẫn cách đặt dấu ngoặc mà không thay đổi kết quả.
+
+Ví dụ, với phép cộng số nguyên:
 
 \[
-0_G+a=a+0_G=a.
+(2+5)+7=2+(5+7)=14,
 \]
 
-### 1.4. Phần tử đối
-
-Với mỗi \(a\in G\), tồn tại \(-a\in G\) sao cho:
+và:
 
 \[
-a+(-a)=(-a)+a=0_G.
+2+5=5+2.
 \]
 
-### 1.5. Tính giao hoán
+Tính kết hợp cho phép thay đổi cách nhóm, còn tính giao hoán cho phép thay đổi thứ tự. Hai tính chất này khác nhau và cần được kiểm tra riêng.
+
+## 4. Ký hiệu cộng trong nhóm giao hoán
+
+Với nhóm giao hoán, người ta thường dùng ký hiệu cộng:
+
+- Phép toán \(\ast\) được viết là \(+\).
+- Phần tử đơn vị \(e\) được viết là \(0\).
+- Phần tử nghịch đảo của \(a\) được viết là \(-a\).
+
+Các tiên đề trở thành:
+
+**Kết hợp**
 
 \[
-\forall a,b\in G,\qquad a+b=b+a.
+(a+b)+c=a+(b+c).
 \]
 
-Bốn yêu cầu đầu tạo nên một nhóm, khi tính đóng được xem là một phần của định nghĩa phép toán. Thêm giao hoán tạo nên nhóm giao hoán.
-
-Ta thường viết \(0\) thay \(0_G\) khi không gây nhầm lẫn. Ký hiệu này chỉ phần tử đơn vị của nhóm, không bắt buộc là số nguyên 0.
-
-## 2. Vì sao dùng ký hiệu cộng?
-
-Với nhóm giao hoán, ký hiệu cộng nhấn mạnh các quy tắc quen thuộc của tổng:
-
-- Đơn vị được viết là \(0\).
-- Nghịch đảo của \(a\) được viết là \(-a\), gọi là phần tử đối.
-- \(a+(-b)\) được viết gọn là \(a-b\).
-- Cộng lặp một phần tử được viết là \(na\), với \(n\) nguyên.
-
-Tuy nhiên, ký hiệu không thay thế tiên đề. Việc đặt tên một hàm là `add` hoặc dùng dấu \(+\) không tự chứng minh rằng phép toán kết hợp, giao hoán hoặc có phần tử đối.
-
-Ngược lại, một nhóm giao hoán có thể được viết bằng ký hiệu nhân. Ví dụ \((\mathbb Q\setminus\{0\},\cdot)\) là nhóm giao hoán với đơn vị 1 và nghịch đảo \(1/a\). Nó không trở thành nhóm cộng chỉ vì có cùng các tính chất trừu tượng.
-
-Điều quyết định cấu trúc là tập và phép toán cùng các luật của chúng; cách ký hiệu giúp ta làm việc thuận tiện với cấu trúc đó.
-
-## 3. Ví dụ nền tảng: số nguyên, số hữu tỉ và số thực
-
-Các cấu trúc sau đều là nhóm giao hoán:
+**Đơn vị cộng**
 
 \[
-(\mathbb Z,+),\qquad(\mathbb Q,+),\qquad(\mathbb R,+).
+a+0=0+a=a.
 \]
 
-Trong mỗi trường hợp:
+**Phần tử đối**
 
-- Tổng vẫn thuộc tập.
-- Cộng kết hợp và giao hoán.
-- Đơn vị là 0.
-- Phần tử đối của \(a\) là \(-a\).
+\[
+a+(-a)=(-a)+a=0.
+\]
 
-Không cần phép chia để có một nhóm cộng. Chẳng hạn, \(\mathbb Z\) là nhóm giao hoán theo cộng dù phương trình \(2x=1\) không có nghiệm nguyên.
+**Giao hoán**
 
-### 3.1. Số tự nhiên không âm chưa tạo thành nhóm cộng
+\[
+a+b=b+a.
+\]
 
-Đặt \(\mathbb N_0=\{0,1,2,\ldots\}\). Phép cộng trên \(\mathbb N_0\) đóng, kết hợp, giao hoán và có đơn vị 0. Nhưng 1 không có phần tử đối trong \(\mathbb N_0\): không có số không âm \(b\) thỏa \(1+b=0\).
+Ký hiệu cộng không có nghĩa các phần tử nhất thiết phải là số. Một nhóm Abel có thể gồm vectơ, ma trận, lớp đồng dư hoặc các đối tượng trừu tượng khác. Ký hiệu này nhấn mạnh cấu trúc của phép toán.
 
-Vì vậy \((\mathbb N_0,+)\) không phải nhóm. Khi mô hình hóa số lượng chỉ cho phép không âm, ta không tự có quyền thực hiện mọi phép trừ mà vẫn ở trong miền.
+## 5. Ví dụ cơ bản về nhóm giao hoán
 
-### 3.2. Một tập con vẫn có thể là nhóm cộng
+### 5.1. Số nguyên với phép cộng
+
+Cấu trúc \((\mathbb Z,+)\) là nhóm giao hoán:
+
+- Tổng của hai số nguyên là số nguyên.
+- Phép cộng có tính kết hợp.
+- Phần tử đơn vị là \(0\).
+- Nghịch đảo cộng của \(a\) là \(-a\).
+- Phép cộng có tính giao hoán.
+
+Ví dụ:
+
+\[
+8+(-8)=0,\qquad -3+3=0.
+\]
+
+Vì vậy \((\mathbb Z,+)\) là nhóm Abel.
+
+Các cấu trúc \((\mathbb Q,+)\) và \((\mathbb R,+)\) cũng là nhóm Abel. Với mọi số hữu tỉ hoặc số thực \(a\), phần tử đối \(-a\) vẫn thuộc cùng tập.
+
+### 5.2. Số nguyên chẵn với phép cộng
 
 Tập các số nguyên chẵn:
 
 \[
-2\mathbb Z=\{2k\mid k\in\mathbb Z\}
+2\mathbb Z=\{\ldots,-4,-2,0,2,4,\ldots\}
 \]
 
-là nhóm giao hoán theo cộng: tổng hai số chẵn chẵn, 0 chẵn và số đối của số chẵn cũng chẵn.
+cùng phép cộng là nhóm Abel. Tổng hai số chẵn vẫn chẵn, phần tử đơn vị 0 là số chẵn, và phần tử đối của số chẵn vẫn chẵn.
 
-Trong khi đó, tập các số nguyên lẻ không đóng theo cộng, vì \(1+1=2\) là chẵn. Việc mọi phần tử là số nguyên không đủ để một tập con tự mang cấu trúc nhóm cộng.
+Ví dụ \(6+(-10)=-4\in2\mathbb Z\).
 
-## 4. Nhóm cộng modulo: không cần môđun nguyên tố
+### 5.3. Các lớp số dư với phép cộng modulo
 
-Với \(n\ge1\), xét các lớp đồng dư modulo \(n\), ký hiệu \(\mathbb Z_n\). Có thể biểu diễn mỗi lớp bằng một phần dư chuẩn trong \(\{0,\ldots,n-1\}\).
-
-Phép toán:
+Với số nguyên dương \(n\), xét tập các lớp đồng dư:
 
 \[
-a\oplus b=(a+b)\bmod n
+\mathbb Z_n=\{[0],[1],\ldots,[n-1]\}.
 \]
 
-tạo thành một nhóm giao hoán.
-
-- Đơn vị là lớp dư 0.
-- Phần tử đối của \(a\) là \((-a)\bmod n\).
-- Kết hợp và giao hoán kế thừa từ cộng số nguyên và tính tương thích của đồng dư với phép cộng.
-
-Ví dụ modulo 4:
-
-| \(\oplus\) | 0 | 1 | 2 | 3 |
-|---|---:|---:|---:|---:|
-| 0 | 0 | 1 | 2 | 3 |
-| 1 | 1 | 2 | 3 | 0 |
-| 2 | 2 | 3 | 0 | 1 |
-| 3 | 3 | 0 | 1 | 2 |
-
-Các phần tử đối là:
+Định nghĩa phép cộng:
 
 \[
--0=0,\qquad-1=3,\qquad-2=2,\qquad-3=1
+[a]+[b]=[a+b].
 \]
 
-trong nhóm \(\mathbb Z_4\). Dấu trừ ở đây là phần tử đối theo modulo; chẳng hạn lớp 3 biểu diễn cùng lớp với số nguyên \(-1\).
+Phép toán này được định nghĩa tốt vì nếu thay đại diện bằng số đồng dư với nó, lớp của tổng không thay đổi.
 
-**Không cần \(n\) nguyên tố để nhóm cộng tồn tại.** Điều kiện nguyên tố hoặc nguyên tố cùng nhau thường liên quan đến nghịch đảo của phép nhân, không phải phần tử đối của phép cộng.
+Ta có:
 
-Với \(n=1\), nhóm chỉ có một phần tử; đơn vị và phần tử đối đều là phần tử duy nhất đó.
+- Tổng của hai lớp vẫn là một lớp trong \(\mathbb Z_n\).
+- Phép cộng có tính kết hợp và giao hoán vì phép cộng số nguyên có hai tính chất đó.
+- Phần tử đơn vị là \([0]\).
+- Nghịch đảo của \([a]\) là \([-a]\), vì \([a]+[-a]=[0]\).
 
-## 5. Cộng vectơ và cộng theo từng thành phần
+Do đó \((\mathbb Z_n,+)\) là nhóm Abel.
 
-Trên \(\mathbb R^2\), định nghĩa:
+**Ví dụ modulo 5:**
 
 \[
-(x_1,x_2)+(y_1,y_2)=(x_1+y_1,x_2+y_2).
+[3]+[4]=[7]=[2].
 \]
 
-Đây là nhóm giao hoán với:
+Phần tử đối của \([3]\) là \([2]\), vì:
 
 \[
-0_G=(0,0),
-\qquad
--(x_1,x_2)=(-x_1,-x_2).
+[3]+[2]=[5]=[0].
 \]
 
-Kết hợp và giao hoán đúng vì chúng đúng ở từng tọa độ.
+### 5.4. Vectơ với phép cộng
+
+Các vectơ trong \(\mathbb R^n\) tạo thành nhóm Abel dưới phép cộng từng tọa độ:
+
+\[
+(x_1,\ldots,x_n)+(y_1,\ldots,y_n)
+=(x_1+y_1,\ldots,x_n+y_n).
+\]
+
+Phần tử đơn vị là vectơ không:
+
+\[
+\mathbf 0=(0,\ldots,0),
+\]
+
+và phần tử đối của \(\mathbf x\) là:
+
+\[
+-\mathbf x=(-x_1,\ldots,-x_n).
+\]
 
 Ví dụ:
 
 \[
-(3,-2)+(4,5)=(7,3)=(4,5)+(3,-2).
+(2,-1,4)+(3,5,-2)=(5,4,2).
 \]
 
-Tổng quát, nếu \(G,H\) là hai nhóm giao hoán, tích Descartes \(G\times H\) với phép cộng theo thành phần là một nhóm giao hoán. Có thể áp dụng cho nhiều thành phần, chẳng hạn một bản ghi gồm nhiều bộ đếm có dấu.
+Phép cộng vectơ có tính kết hợp và giao hoán vì các phép cộng trên từng tọa độ có hai tính chất này.
 
-Nhóm cộng của vectơ chỉ mô tả phép cộng và phần tử đối. Một không gian vectơ còn cần phép nhân vô hướng và các tiên đề tương thích. Không được suy toàn bộ cấu trúc không gian vectơ chỉ từ việc đã có nhóm giao hoán.
+### 5.5. Ma trận cùng kích thước với phép cộng
 
-## 6. Một ví dụ bằng tập hợp: hiệu đối xứng
+Tập tất cả ma trận \(m\times n\) trên một trường, với phép cộng từng phần tử tương ứng, là nhóm Abel. Ma trận không đóng vai trò đơn vị; ma trận đối thu được bằng cách đổi dấu mọi phần tử.
 
-Với một tập \(X\), xét \(\mathcal P(X)\). Định nghĩa **hiệu đối xứng**:
+Điều kiện cùng kích thước rất quan trọng: hai ma trận chỉ cộng được theo phép toán này khi số hàng và số cột tương ứng bằng nhau.
+
+## 6. Ví dụ không phải nhóm giao hoán
+
+Để xác định một cấu trúc có phải nhóm hay không, chỉ cần tìm một tiên đề bị vi phạm là đủ bác bỏ.
+
+### 6.1. Số tự nhiên với phép cộng
+
+Nếu \(\mathbb N=\{0,1,2,\ldots\}\), phép cộng có tính đóng, kết hợp, giao hoán và có đơn vị 0. Tuy nhiên, phần tử đối của 3 là \(-3\), không thuộc \(\mathbb N\). Vì vậy \((\mathbb N,+)\) không phải nhóm.
+
+Nó là một **monoid giao hoán**: có phép toán kết hợp và phần tử đơn vị, nhưng không yêu cầu mọi phần tử có nghịch đảo.
+
+Nếu quy ước số tự nhiên bắt đầu từ 1, cấu trúc \((\{1,2,\ldots\},+)\) còn không có phần tử đơn vị trong tập.
+
+### 6.2. Số nguyên với phép trừ
+
+Phép trừ không có tính kết hợp:
 
 \[
-A\triangle B=(A\setminus B)\cup(B\setminus A).
+(8-3)-2=3,
 \]
 
-Một phần tử thuộc \(A\triangle B\) khi nó thuộc đúng một trong hai tập.
-
-Ví dụ:
+nhưng:
 
 \[
-\{a,b\}\triangle\{b,c\}=\{a,c\}.
+8-(3-2)=7.
 \]
 
-Cấu trúc \((\mathcal P(X),\triangle)\) là nhóm giao hoán:
+Vì vậy \((\mathbb Z,-)\) không phải nhóm.
 
-- Kết quả vẫn là tập con của \(X\).
-- Đơn vị là \(\varnothing\).
-- Mọi phần tử là đối của chính nó, vì \(A\triangle A=\varnothing\).
-- Phép toán giao hoán và kết hợp.
+### 6.3. Số nguyên với phép nhân
 
-Có thể chứng minh hai tính chất cuối bằng hàm đặc trưng. Với mỗi \(x\in X\), biểu diễn trạng thái thuộc tập bằng bit 0 hoặc 1. Hiệu đối xứng chính là cộng hai bit theo modulo 2. Vì cộng modulo 2 kết hợp và giao hoán ở từng vị trí, phép toán trên toàn bộ tập cũng vậy.
+Phép nhân trên \(\mathbb Z\) có tính đóng, kết hợp, giao hoán và có đơn vị 1. Nhưng phần tử 2 không có nghịch đảo nhân trong \(\mathbb Z\), vì không có số nguyên \(x\) nào thỏa \(2x=1\). Do đó \((\mathbb Z,\cdot)\) không phải nhóm.
 
-Đây là mô hình của phép XOR trên các chuỗi bit có độ dài cố định: chuỗi toàn 0 là đơn vị và mỗi chuỗi bit là phần tử đối của chính nó.
+### 6.4. Phép hợp thành hoán vị
 
-Không nên nhầm hiệu đối xứng với hợp tập hợp. Phép hợp có tính lũy đẳng \(A\cup A=A\), nhưng nói chung không có phần tử đối; hiệu đối xứng cho \(A\triangle A=\varnothing\).
+Tập các hoán vị của một tập hữu hạn cùng phép hợp thành tạo thành một nhóm. Với ít nhất ba phần tử, nhóm này nói chung không giao hoán.
 
-## 7. Những hệ quả cơ bản của tiên đề
+Chẳng hạn, trên \(\{1,2,3\}\), hoán vị đổi chỗ 1 và 2 không giao hoán với hoán vị đổi chỗ 2 và 3: thực hiện hai phép đổi chỗ theo hai thứ tự khác nhau có thể cho kết quả khác nhau.
+
+Ví dụ này cho thấy một nhóm có thể có đầy đủ đơn vị và nghịch đảo mà vẫn không phải nhóm Abel.
+
+## 7. Các tính chất suy ra từ tiên đề nhóm
+
+Từ các tiên đề, ta có thể chứng minh một số tính chất hữu ích.
 
 ### 7.1. Phần tử đơn vị là duy nhất
 
-Nếu \(0\) và \(0'\) đều là đơn vị:
+Giả sử \(e\) và \(e'\) đều là phần tử đơn vị. Vì \(e\) là đơn vị:
 
 \[
-0=0+0'=0'.
+e\ast e'=e'.
 \]
 
-### 7.2. Phần tử đối là duy nhất
-
-Nếu \(b,c\) đều là phần tử đối của \(a\):
+Vì \(e'\) là đơn vị:
 
 \[
-b=b+0=b+(a+c)=(b+a)+c=0+c=c.
+e\ast e'=e.
 \]
 
-Tính kết hợp hợp thức hóa bước đổi ngoặc.
+Suy ra \(e=e'\). Do đó phần tử đơn vị là duy nhất.
+
+### 7.2. Nghịch đảo của mỗi phần tử là duy nhất
+
+Giả sử \(b\) và \(c\) đều là nghịch đảo của \(a\). Khi đó:
+
+\[
+b=b\ast e
+=b\ast(a\ast c)
+=(b\ast a)\ast c
+=e\ast c=c.
+\]
+
+Ta đã dùng tính kết hợp và các điều kiện nghịch đảo để suy ra \(b=c\). Vì vậy mỗi phần tử có đúng một nghịch đảo.
 
 ### 7.3. Luật khử
 
-Nếu:
+Trong một nhóm, nếu:
 
 \[
-a+c=b+c,
+a\ast b=a\ast c,
 \]
 
-cộng \(-c\) vào hai vế và dùng kết hợp:
+thì nhân hai vế bên trái với \(a^{-1}\):
 
 \[
-(a+c)+(-c)=(b+c)+(-c)
-\quad\Longrightarrow\quad a=b.
+a^{-1}\ast(a\ast b)=a^{-1}\ast(a\ast c).
 \]
 
-Tương tự có thể khử một số hạng chung ở bên trái. Trong nhóm giao hoán, ta còn có thể đổi vị trí các số hạng trước khi khử.
+Dùng tính kết hợp và đơn vị, suy ra \(b=c\). Đây là luật khử trái. Tương tự có luật khử phải.
 
-### 7.4. Phương trình cộng có nghiệm duy nhất
+Trong ký hiệu cộng:
 
-Với mọi \(a,b\in G\), phương trình:
+\[
+a+b=a+c\Rightarrow b=c.
+\]
+
+Luật khử là cơ sở để giải phương trình trong nhóm.
+
+### 7.4. Phương trình có nghiệm duy nhất
+
+Trong nhóm viết theo phép cộng, phương trình:
 
 \[
 a+x=b
@@ -240,391 +320,197 @@ a+x=b
 có nghiệm duy nhất:
 
 \[
-\boxed{x=b-a}.
+x=(-a)+b.
 \]
 
-Sự tồn tại do \(a+(b-a)=b\). Tính duy nhất do luật khử.
+Với nhóm Abel, ta cũng có thể viết \(x=b-a\). Trong nhóm không giao hoán, cần giữ đúng thứ tự: nghiệm của \(a\ast x=b\) là \(x=a^{-1}\ast b\), còn nghiệm của \(x\ast a=b\) là \(x=b\ast a^{-1}\).
 
-Đây là cơ sở của việc “chuyển một số hạng sang vế kia và đổi dấu”: thao tác chính xác là cộng phần tử đối vào hai vế.
+## 8. Vai trò của phép cộng trong nhóm giao hoán
 
-### 7.5. Các quy tắc dấu
+Phép cộng trong nhóm Abel mang lại bốn khả năng quan trọng.
 
-Trong nhóm giao hoán:
+### 8.1. Kết hợp nhiều đóng góp
+
+Tính kết hợp cho phép chia một tổng lớn thành các nhóm nhỏ:
 
 \[
--0=0,\qquad-(-a)=a,
+(a_1+a_2)+(a_3+a_4)
+=a_1+(a_2+(a_3+a_4)).
 \]
+
+Điều này hữu ích khi tổng hợp dữ liệu theo lô, theo phân vùng hoặc theo nhiều bước. Có thể tính tổng từng phần rồi cộng các kết quả để thu được tổng chung.
+
+### 8.2. Không phụ thuộc thứ tự
+
+Tính giao hoán cho phép đổi thứ tự các số hạng:
 
 \[
-\boxed{-(a+b)=(-a)+(-b)}.
+a+b=b+a.
 \]
 
-Để chứng minh công thức cuối, cộng hai vế ứng viên với \(a+b\), dùng kết hợp và giao hoán để ghép \(a+(-a)\), \(b+(-b)\), thu được 0. Tính duy nhất của phần tử đối cho kết luận.
+Vì vậy, khi cộng các đóng góp độc lập, thứ tự xử lý không làm thay đổi kết quả toán học. Đây là tính chất hữu ích trong tổng hợp song song hoặc phân tán, miễn là cách biểu diễn và phép cộng thực tế bảo toàn đúng tính chất đó.
 
-Vì vậy:
+### 8.3. Có thể hoàn tác một đóng góp
+
+Phần tử đối cho phép loại bỏ một đóng góp đã cộng:
 
 \[
-a-(b+c)=a-b-c.
+(a+b)+(-b)=a.
 \]
 
-Phép trừ là ký hiệu rút gọn của cộng phần tử đối; bản thân phép trừ không trở thành kết hợp. Chẳng hạn trong số nguyên, \((8-3)-2=3\) nhưng \(8-(3-2)=7\).
+Ví dụ, một bộ đếm cộng thêm 7 rồi cộng thêm \(-7\) sẽ trở về giá trị ban đầu nếu miền và phép toán cho phép các số âm.
 
-## 8. Tổng hữu hạn và thứ tự thực hiện
+Trong mô hình số lượng chỉ cho phép số không âm, không phải lúc nào cũng có thể hoàn tác bằng phép trừ mà vẫn nằm trong miền hợp lệ. Khi đó cấu trúc có thể chỉ là monoid, hoặc cần mở rộng miền trạng thái.
 
-Nhờ tính kết hợp, tổng:
+### 8.4. Phần tử không biểu thị “không đóng góp”
+
+Phần tử đơn vị 0 cho phép biểu diễn một lô dữ liệu rỗng hoặc một nguồn không đóng góp:
 
 \[
-a_1+\cdots+a_n
+a+0=0+a=a.
 \]
 
-không phụ thuộc cách đặt ngoặc. Nhờ giao hoán, nó không phụ thuộc thứ tự các số hạng.
+Điều này giúp thuật toán xử lý trường hợp không có dữ liệu mà không cần tạo một quy tắc cộng riêng.
 
-Có thể chứng minh bất kỳ hoán vị hữu hạn nào cũng giữ nguyên tổng bằng cách đổi chỗ các phần tử kề nhau, dùng giao hoán, và dùng kết hợp để nhóm lại các phần phù hợp.
+## 9. Phép cộng lặp và bội nguyên
 
-Ta định nghĩa tổng rỗng bằng đơn vị:
+Trong nhóm Abel viết theo phép cộng, với \(a\in G\) và số nguyên \(k\), ta định nghĩa bội nguyên \(ka\):
+
+- Nếu \(k>0\), \(ka\) là tổng của \(k\) bản sao của \(a\).
+- Nếu \(k=0\), \(0a=0_G\), với \(0_G\) là phần tử đơn vị.
+- Nếu \(k<0\), \(ka=(-k)(-a)\).
+
+Ví dụ trong \(\mathbb Z_7\):
 
 \[
-\sum_{i\in\varnothing}a_i=0_G.
+3[2]=[2]+[2]+[2]=[6].
 \]
 
-Nhờ đó, quy tắc gộp hai phần rời nhau hoạt động cả khi một phần rỗng:
+Và:
 
 \[
-\sum_{i\in I\cup J}a_i
-=\sum_{i\in I}a_i+\sum_{i\in J}a_i,
-\qquad I\cap J=\varnothing,
+-[2]=[-2]=[5].
 \]
 
-với các tập chỉ số hữu hạn.
+Phép cộng lặp tạo liên hệ giữa nhóm và số học modulo, đồng thời là nền tảng cho các cấu trúc như nhóm cyclic.
 
-Tính giao hoán cho phép đổi thứ tự, nhưng không cho phép tự ý xóa một số hạng hoặc đếm một số hạng nhiều lần. Đó là sự thay đổi danh sách phần tử, không chỉ thay đổi cách thực hiện tổng.
+## 10. Nhóm cyclic và ví dụ modulo
 
-Các quy tắc này đang nói về tổng hữu hạn. Muốn xử lý tổng vô hạn trên số thực, còn cần các khái niệm hội tụ và điều kiện tương ứng; không suy mọi phép đổi thứ tự vô hạn chỉ từ tiên đề nhóm giao hoán.
+Một nhóm được gọi là **cyclic** nếu tồn tại phần tử \(g\) sao cho mọi phần tử trong nhóm đều là bội nguyên của \(g\) (theo ký hiệu cộng). Phần tử \(g\) được gọi là phần tử sinh.
 
-## 9. Nhân một phần tử với số nguyên
-
-Với \(a\in G\), định nghĩa:
+Nhóm cộng \(\mathbb Z_n\) là cyclic, được sinh bởi \([1]\):
 
 \[
-na=\underbrace{a+\cdots+a}_{n\text{ lần}},\qquad n>0,
+[0],[1],[2],\ldots,[n-1]
 \]
+
+đều thu được bằng cách cộng \([1]\) với chính nó một số lần thích hợp.
+
+Ví dụ trong \(\mathbb Z_5\):
 
 \[
-0a=0_G,
+[0],\ [1],\ [1]+[1]=[2],\
+[3],\ [4].
 \]
+
+Sau 5 lần cộng \([1]\), ta trở về \([0]\):
 
 \[
-na=-((-n)a),\qquad n<0.
+5[1]=[5]=[0].
 \]
 
-Đây là phép cộng lặp, không yêu cầu có một phép nhân giữa hai phần tử của \(G\).
+Đây là mô hình toán học cho bộ đếm tuần hoàn có \(n\) trạng thái.
 
-Các quy tắc:
+## 11. Nhóm Abel và các phép toán khác
+
+Không phải mọi nhóm giao hoán đều được biểu diễn bằng phép cộng số thực.
+
+- **XOR trên các chuỗi bit độ dài cố định:** phần tử đơn vị là chuỗi toàn 0; mỗi chuỗi là nghịch đảo của chính nó vì \(x\oplus x=0\). XOR có tính kết hợp và giao hoán, nên tạo thành nhóm Abel.
+- **Các số thực khác 0 với phép nhân:** \((\mathbb R\setminus\{0\},\cdot)\) là nhóm Abel. Đơn vị là 1, nghịch đảo của \(a\) là \(1/a\).
+- **Các số nguyên tố cùng nhau với mô-đun \(n\):** tập các lớp có đại diện nguyên tố cùng nhau với \(n\), dưới phép nhân modulo \(n\), tạo thành nhóm Abel. Mỗi phần tử có nghịch đảo nhân modulo \(n\).
+
+Những ví dụ này cho thấy “nhóm giao hoán” mô tả cấu trúc tiên đề, còn phép cộng chỉ là một cách ký hiệu phổ biến.
+
+## 12. Ứng dụng trong khoa học máy tính
+
+### 12.1. Tổng hợp dữ liệu theo lô
+
+Giả sử mỗi phân vùng dữ liệu tạo ra một tổng cục bộ. Nếu phép cộng có tính kết hợp và giao hoán, các phân vùng có thể được xử lý theo thứ tự bất kỳ rồi gộp kết quả. Phần tử đơn vị xử lý trường hợp phân vùng rỗng; phần tử đối có thể hỗ trợ hiệu chỉnh hoặc loại bỏ một đóng góp.
+
+Đây là lý do các hệ thống xử lý dữ liệu thường yêu cầu phép gộp có tính kết hợp. Tính giao hoán giúp thứ tự hợp nhất linh hoạt hơn. Tuy nhiên, số dấu phẩy động có sai số làm tròn, nên phép cộng máy có thể không kết hợp chính xác như phép cộng trên \(\mathbb R\).
+
+### 12.2. Bộ đếm tuần hoàn
+
+Một bộ đếm có \(n\) trạng thái có thể dùng nhóm cộng \(\mathbb Z_n\). Mỗi lần tăng, trạng thái được cộng thêm \([1]\); khi vượt trạng thái cuối, nó quay về \([0]\).
+
+Điều này xuất hiện trong chỉ số vòng đệm, lịch tuần hoàn, bộ đếm gói tin và số thứ tự modulo.
+
+### 12.3. XOR và kiểm tra bit
+
+XOR trên các chuỗi bit có thể dùng để kết hợp mặt nạ bit hoặc tính tổng chẵn lẻ. Vì \(x\oplus x=0\), áp dụng cùng một mặt nạ XOR hai lần sẽ khôi phục chuỗi ban đầu:
 
 \[
-(m+n)a=ma+na,
+(x\oplus k)\oplus k=x.
 \]
 
-\[
-m(na)=(mn)a,
-\]
+Tính chất này giải thích một số phép biến đổi bit có thể tự đảo ngược. XOR không tự tạo ra một hệ mã hóa an toàn; an toàn mật mã cần các thành phần và phân tích riêng.
 
-\[
-n(a+b)=na+nb.
-\]
+### 12.4. Hiệu chỉnh đóng góp
 
-Với số nguyên dương, có thể chứng minh bằng cách khai triển các tổng hữu hạn, đổi ngoặc và sắp xếp lại. Các trường hợp 0 và âm theo định nghĩa phần tử đối.
+Trong một hệ thống ghi nhận tổng số sự kiện, nếu một sự kiện đã được cộng vào tổng nhưng sau đó bị xác định là không hợp lệ, có thể cộng phần tử đối để hiệu chỉnh. Cách làm này cần bảo đảm sự kiện được áp dụng và hoàn tác đúng một lần, đồng thời trạng thái trung gian luôn hợp lệ.
 
-### Không tự có phép chia cho số nguyên
+## 13. Quy trình kiểm tra một nhóm giao hoán
 
-Trong một nhóm cộng, phương trình \(a+x=b\) luôn có nghiệm duy nhất. Nhưng phương trình:
+Khi được cho tập \(G\) và phép toán \(\ast\), hãy kiểm tra theo trình tự:
 
-\[
-nx=a
-\]
+1. **Kiểm tra miền:** \(G\) có khác rỗng và phép toán có xác định cho mọi cặp phần tử không?
+2. **Kiểm tra tính đóng:** kết quả của hai phần tử bất kỳ có còn thuộc \(G\) không?
+3. **Kiểm tra kết hợp:** chứng minh \((a\ast b)\ast c=a\ast(b\ast c)\) cho mọi bộ ba.
+4. **Tìm đơn vị:** xác định \(e\) sao cho \(e\ast a=a\ast e=a\).
+5. **Tìm nghịch đảo:** với mỗi \(a\), tìm phần tử \(a^{-1}\) sao cho hai phép hợp thành theo hai phía đều cho \(e\).
+6. **Kiểm tra giao hoán:** chứng minh \(a\ast b=b\ast a\) cho mọi cặp.
 
-có thể không có nghiệm hoặc có nhiều nghiệm.
+Nếu một bước thất bại, cấu trúc không phải nhóm hoặc không phải nhóm giao hoán. Với tập hữu hạn, có thể lập bảng Cayley để kiểm tra các kết quả phép toán, nhưng tính kết hợp vẫn phải được kiểm tra hoặc suy ra từ một cấu trúc đã biết.
 
-Trong \(\mathbb Z\), \(2x=1\) không có nghiệm. Trong \(\mathbb Z_6\):
+## 14. Những lỗi thường gặp
 
-\[
-2x=2
-\]
-
-có hai nghiệm là lớp 1 và lớp 4, vì \(2\cdot1\equiv2\cdot4\equiv2\pmod6\). Còn \(2x=1\) không có nghiệm.
-
-Việc mọi phần tử có đối cộng không có nghĩa mọi hệ số nguyên đều có thể được chia hoặc khử như một số vô hướng khả nghịch.
-
-### Một phần tử có thể bằng phần tử đối của nó
-
-Trong \(\mathbb Z_2\):
-
-\[
-1+1=0,
-\]
-
-nên \(-1=1\). Vì vậy \(a=-a\) không luôn suy ra \(a=0\); nó chỉ suy ra \(2a=0\). Kết luận tiếp theo phụ thuộc nhóm cụ thể.
-
-## 10. Nhóm giao hoán và nhóm cyclic
-
-Một nhóm cộng gọi là **cyclic** nếu có phần tử \(g\) sao cho mọi phần tử đều có dạng \(ng\), với \(n\in\mathbb Z\).
-
-Mọi nhóm cyclic đều giao hoán, vì:
-
-\[
-mg+ng=(m+n)g=(n+m)g=ng+mg.
-\]
-
-Ví dụ:
-
-- \((\mathbb Z,+)\) được sinh bởi 1.
-- \((\mathbb Z_n,+)\) được sinh bởi lớp 1.
-
-Nhưng không phải mọi nhóm giao hoán đều cyclic.
-
-Xét:
-
-\[
-G=\mathbb Z_2\times\mathbb Z_2.
-\]
-
-Nó có bốn phần tử:
-
-\[
-(0,0),(1,0),(0,1),(1,1).
-\]
-
-Mỗi phần tử cộng với chính nó đều bằng \((0,0)\). Vì vậy cộng lặp một phần tử chỉ tạo được tối đa hai phần tử, không thể tạo toàn bộ nhóm bốn phần tử. Nhóm này giao hoán nhưng không cyclic.
-
-Tính giao hoán nói về việc đổi thứ tự hai phần tử; tính cyclic nói về việc cả nhóm có được sinh bởi một phần tử duy nhất hay không. Hai khái niệm cần được phân biệt.
-
-## 11. Một nhóm có thể không giao hoán
-
-Xét các hoán vị của \(\{1,2,3\}\) với phép hợp thành. Chúng tạo thành một nhóm: hợp thành kết hợp, có hoán vị đồng nhất và mỗi hoán vị có hoán vị ngược.
-
-Nhưng nhóm này không giao hoán. Gọi:
-
-- \(f\) đổi chỗ 1 và 2, giữ 3.
-- \(g\) đổi chỗ 2 và 3, giữ 1.
-
-Theo quy ước \((f\circ g)(x)=f(g(x))\):
-
-\[
-(f\circ g)(1)=2,
-\]
-
-\[
-(g\circ f)(1)=3.
-\]
-
-Hai hợp thành khác nhau. Do đó, việc một tập các thao tác có thể đảo ngược không tự cho phép đổi thứ tự chúng.
-
-Ngược lại, các phép tịnh tiến vectơ \(T_v(x)=x+v\) giao hoán:
-
-\[
-T_u\circ T_v=T_{u+v}=T_{v+u}=T_v\circ T_u.
-\]
-
-Tính giao hoán ở đây đến từ nhóm cộng của các vectơ dịch chuyển, không phải từ mọi phép biến đổi nói chung.
-
-## 12. Ứng dụng: tổng tiền tố và truy vấn đoạn
-
-Cho dãy \(a_0,\ldots,a_{n-1}\) trong một nhóm giao hoán. Định nghĩa:
-
-\[
-P_0=0_G,
-\qquad
-P_k=\sum_{i=0}^{k-1}a_i.
-\]
-
-Với đoạn nửa mở \([l,r)\), ta có:
-
-\[
-P_r=P_l+\sum_{i=l}^{r-1}a_i.
-\]
-
-Do đó:
-
-\[
-\boxed{\sum_{i=l}^{r-1}a_i=P_r-P_l}.
-\]
-
-Phần tử đối là lý do có thể loại bỏ tổng của tiền tố đứng trước đoạn. Nếu chỉ có một phép gộp kết hợp nhưng không có nghịch đảo, không được mặc định luôn trích xuất kết quả đoạn bằng “trừ hai tiền tố”.
-
-Ví dụ với dãy số nguyên:
-
-\[
-[3,-2,5,4],
-\]
-
-các tổng tiền tố là:
-
-\[
-[0,3,1,6,10].
-\]
-
-Tổng đoạn \([1,4)\) bằng:
-
-\[
-P_4-P_1=10-3=7=-2+5+4.
-\]
-
-### Ví dụ Java với số nguyên chính xác
-
-```java
-import java.math.BigInteger;
-
-static BigInteger[] prefixSums(BigInteger[] values) {
-    BigInteger[] prefix = new BigInteger[values.length + 1];
-    prefix[0] = BigInteger.ZERO;
-    for (int i = 0; i < values.length; i++) {
-        prefix[i + 1] = prefix[i].add(values[i]);
-    }
-    return prefix;
-}
-
-static BigInteger rangeSum(BigInteger[] prefix, int left, int right) {
-    if (left < 0 || right < left || right >= prefix.length) {
-        throw new IllegalArgumentException("invalid half-open range");
-    }
-    return prefix[right].subtract(prefix[left]);
-}
-```
-
-Các phương thức được đặt trong một lớp Java; mảng đầu vào và các phần tử được giả sử khác `null`. Tiền xử lý cần \(O(n)\) phép cộng nhóm, mỗi truy vấn cần một phép trừ nhóm. Khi dùng `BigInteger`, thời gian thực của phép toán còn phụ thuộc độ dài số.
-
-Cùng ý tưởng áp dụng cho vectơ số nguyên theo thành phần hoặc XOR trên chuỗi bit, với phần tử đối và đơn vị tương ứng.
-
-## 13. Ứng dụng: cập nhật đoạn bằng mảng hiệu
-
-Giả sử ban đầu có \(n\) vị trí mang giá trị 0, và cần cộng \(\delta\) vào mọi vị trí trong đoạn \([l,r)\).
-
-Trên một mảng hiệu có thêm vị trí biên, thực hiện:
-
-\[
-D_l\mathrel{+}=\delta,
-\qquad
-D_r\mathrel{+}=-\delta.
-\]
-
-Khi lấy tổng tiền tố của mảng hiệu:
-
-- Từ vị trí \(l\), phần tăng \(\delta\) bắt đầu xuất hiện.
-- Từ vị trí \(r\), \(\delta+(-\delta)=0\), nên phần tăng đó bị triệt tiêu.
-
-Ví dụ \(n=5\), cộng 3 vào \([1,4)\):
-
-\[
-D=[0,3,0,0,-3,0].
-\]
-
-Lấy tổng tiền tố trên năm vị trí dữ liệu được:
-
-\[
-[0,3,3,3,0].
-\]
-
-Các cập nhật cộng có thể gộp theo thứ tự bất kỳ nhờ giao hoán; các dấu mốc triệt tiêu được nhờ phần tử đối. Đây là hai vai trò khác nhau của tiên đề nhóm giao hoán.
-
-Nếu phép cập nhật là gán giá trị hoặc một thao tác phụ thuộc trạng thái hiện tại, nó không tự có cùng mô hình. Cần xác định lại phép toán thay vì áp dụng công thức mảng hiệu theo thói quen.
-
-## 14. Cộng các thay đổi và vấn đề phần tử lặp
-
-Giả sử trạng thái được mô hình hóa bởi một số nguyên và các cập nhật chỉ là cộng các lượng có dấu \(\delta_1,\ldots,\delta_k\). Trạng thái cuối:
-
-\[
-s_{\mathrm{final}}=s_0+\delta_1+\cdots+\delta_k.
-\]
-
-Vì phép cộng số nguyên kết hợp và giao hoán, kết quả không phụ thuộc thứ tự áp dụng các cập nhật đó, nếu mỗi cập nhật được áp dụng đúng một lần.
-
-Một cập nhật \(+\delta\) có thể được triệt tiêu trong mô hình bằng \(-\delta\). Điều này mô tả phần trạng thái cộng đang xét; nó không tự chứng minh các tác dụng phụ khác của một ứng dụng cũng được hoàn tác.
-
-### Giao hoán không đồng nghĩa lũy đẳng
-
-Lũy đẳng yêu cầu:
-
-\[
-a+a=a.
-\]
-
-Trong một nhóm cộng, nếu một phần tử thỏa đẳng thức này, khử \(a\) được \(a=0\). Vì vậy một nhóm không tầm thường không thể có phép cộng lũy đẳng với mọi phần tử.
-
-Một cập nhật bị áp dụng hai lần thường tạo hiệu ứng khác một lần. Với số nguyên, \(\delta+\delta=2\delta\); với XOR, \(\delta+\delta=0\), cũng không phải \(\delta\) khi \(\delta\ne0\).
-
-Tính không phụ thuộc thứ tự và tính chịu được bản sao lặp là hai yêu cầu riêng. Cần mô hình hóa cả hai khi thiết kế một phép gộp cập nhật.
-
-## 15. Giới hạn khi chuyển sang số học máy
-
-Nhóm cộng số nguyên toán học chứa mọi số nguyên, không có giới hạn độ lớn. Một miền cố định \([-B,B]\) không đóng theo phép cộng thông thường khi \(B>0\), vì \(B+B\) nằm ngoài miền.
-
-Số nguyên máy có thể được xử lý bằng các ngữ nghĩa khác nhau: báo lỗi khi tràn, cuộn theo số bit hoặc dùng số nguyên lớn. Phải xác định ngữ nghĩa trước khi đồng nhất với \((\mathbb Z,+)\).
-
-Cộng số dấu phẩy động còn có làm tròn, nên không kết hợp chính xác nói chung. Ví dụ cộng \(10^{16}\), \(-10^{16}\), 1 theo hai cách nhóm có thể cho 1 hoặc 0. Vì vậy các phép đổi nhóm dựa trên tiên đề nhóm cộng của số thực không tự giữ nguyên từng bit kết quả của chương trình dấu phẩy động.
-
-Một chứng minh đại số cho thuật toán cần gắn với phép toán thực sự được triển khai. Dùng số nguyên chính xác, modulo được xác định rõ hoặc chấp nhận một tiêu chuẩn sai số phù hợp là những mô hình khác nhau.
-
-## 16. Phân biệt các cấu trúc thường bị nhầm
-
-| Cấu trúc hoặc tính chất | Điều nó bảo đảm | Điều chưa được suy ra |
+| Lỗi | Vì sao sai | Cách khắc phục |
 |---|---|---|
-| Phép cộng kết hợp, có 0 | Gộp và xử lý tổng rỗng | Mọi phần tử có đối |
-| Nhóm | Có đơn vị, nghịch đảo, kết hợp | Giao hoán |
-| Nhóm giao hoán | Thêm khả năng đổi thứ tự tổng | Có phép nhân hoặc chia vô hướng |
-| Nhóm cyclic | Được sinh bởi một phần tử | Không phải mọi nhóm giao hoán đều có dạng này |
-| Nhóm cộng modulo \(n\) | Mọi lớp có đối cộng | Mọi lớp khác 0 có nghịch đảo nhân |
-| Nhóm cộng của vectơ | Cộng và lấy vectơ đối | Đủ toàn bộ tiên đề không gian vectơ nếu chưa có phép nhân vô hướng |
+| Chỉ kiểm tra giao hoán và kết luận là nhóm | Còn cần kết hợp, đơn vị, nghịch đảo và tính đóng | Kiểm tra đủ bốn tiên đề nhóm rồi mới xét giao hoán |
+| Nhầm tính kết hợp với tính giao hoán | Đổi cách nhóm khác với đổi thứ tự | Viết riêng hai đẳng thức |
+| Cho rằng mọi phép toán cộng đều tạo nhóm | Tập có thể thiếu phần tử đối hoặc phần tử đơn vị | Kiểm tra miền và phần tử đối |
+| Dùng số tự nhiên làm nhóm cộng | Số dương không có phần tử đối trong tập | Mở rộng sang số nguyên hoặc xác định cấu trúc monoid |
+| Cho rằng phép trừ có tính kết hợp | \((a-b)-c\) nói chung khác \(a-(b-c)\) | Thử một bộ giá trị hoặc chứng minh đại số |
+| Quên nghịch đảo phải thuộc \(G\) | Nghịch đảo ở ngoài tập không đáp ứng tiên đề | Kiểm tra đóng của cả phần tử đối |
+| Coi mọi nhóm đều giao hoán | Phép hợp thành hoán vị có thể không giao hoán | Phân biệt nhóm tổng quát và nhóm Abel |
+| Bỏ qua sai số số thực trong chương trình | Phép cộng dấu phẩy động có thể không kết hợp chính xác | Phân tích mô hình số học và sai số làm tròn |
 
-Vai trò của phép cộng trong các cấu trúc lớn hơn như vành, trường và không gian vectơ bắt đầu từ nhóm giao hoán. Các phép toán bổ sung còn phải thỏa những luật tương thích riêng, chẳng hạn phân phối; không được bỏ qua chúng.
+## 15. Bài tập tự kiểm tra
 
-## 17. Bài tập tự luyện có hướng dẫn
+**Câu 1.** Nêu bốn tiên đề của một nhóm và điều kiện bổ sung để nhóm là nhóm giao hoán.
 
-### Bài 1: Kiểm tra một miền
+**Câu 2.** Chứng minh \((\mathbb Z,+)\) là nhóm Abel.
 
-Tập \(3\mathbb Z\) với phép cộng có phải nhóm giao hoán không?
+**Câu 3.** Vì sao \((\mathbb N,+)\), với \(\mathbb N=\{0,1,2,\ldots\}\), không phải nhóm?
 
-**Hướng dẫn:** Có. Tổng hai bội của 3 là bội của 3, chứa 0, có phần tử đối và kế thừa kết hợp, giao hoán của số nguyên.
+**Câu 4.** Xác định phần tử đơn vị và nghịch đảo cộng của \([4]\) trong \(\mathbb Z_9\).
 
-### Bài 2: Phần tử đối theo modulo
+**Câu 5.** Phép cộng ma trận cùng kích thước có tạo thành nhóm Abel không? Nêu phần tử đơn vị và phần tử đối.
 
-Tìm phần tử đối của lớp 7 trong \(\mathbb Z_{12}\), rồi giải \(7+x=3\) trong nhóm đó.
+**Câu 6.** Giải thích vì sao phép hợp thành hoán vị tạo thành nhóm nhưng nói chung không giao hoán.
 
-**Hướng dẫn:** Đối của 7 là 5. Nghiệm là \(x=3-7\equiv8\pmod{12}\). Kiểm tra \(7+8\equiv3\pmod{12}\).
+**Câu 7.** Vì sao tính kết hợp và giao hoán hữu ích khi tổng hợp dữ liệu từ nhiều phân vùng?
 
-### Bài 3: Không chia tùy ý
+### Gợi ý đáp án
 
-Giải \(2x=0\) trong \(\mathbb Z_6\). Có thể khử hệ số 2 để kết luận \(x=0\) không?
+1. Tính đóng, kết hợp, có đơn vị, mỗi phần tử có nghịch đảo; nhóm giao hoán còn cần \(a\ast b=b\ast a\).
+2. Tổng số nguyên là số nguyên; phép cộng kết hợp và giao hoán; đơn vị là 0; nghịch đảo của \(a\) là \(-a\).
+3. Số 3 không có nghịch đảo cộng trong \(\mathbb N\), vì \(-3\notin\mathbb N\).
+4. Đơn vị là \([0]\); nghịch đảo của \([4]\) là \([5]\), vì \([4]+[5]=[9]=[0]\).
+5. Có. Đơn vị là ma trận không cùng kích thước; phần tử đối thu được bằng cách đổi dấu từng phần tử.
+6. Hoán vị có phép hợp thành kết hợp, có hoán vị đồng nhất và mỗi hoán vị có hoán vị ngược. Hai phép đổi chỗ khác nhau có thể cho kết quả khác khi đổi thứ tự hợp thành.
+7. Tính kết hợp cho phép nhóm kết quả cục bộ; tính giao hoán cho phép đổi thứ tự xử lý; đơn vị xử lý phân vùng rỗng. Phần tử đối có thể hỗ trợ hiệu chỉnh đóng góp.
 
-**Hướng dẫn:** Có hai nghiệm là 0 và 3. Không thể khử hệ số 2; đây là cộng lặp, không phải khử cùng một số hạng ở hai vế.
+## Kết luận
 
-### Bài 4: Tính một hiệu đối xứng
-
-Với \(A=\{1,2,4\}\), \(B=\{2,3\}\), tìm \(A\triangle B\), rồi tìm \((A\triangle B)\triangle B\).
-
-**Hướng dẫn:** Kết quả lần lượt là \(\{1,3,4\}\) và \(A\), vì \(B\triangle B=\varnothing\) và phép toán kết hợp.
-
-### Bài 5: Nhóm giao hoán có luôn cyclic không?
-
-Trong \(\mathbb Z_2\times\mathbb Z_2\), một phần tử có thể sinh cả bốn phần tử không?
-
-**Hướng dẫn:** Không. Mỗi phần tử cộng với chính nó đều bằng 0, nên các bội nguyên của nó chỉ tạo được nhiều nhất hai phần tử.
-
-### Bài 6: Tổng tiền tố
-
-Cho dãy \([4,-1,6,-3,2]\). Dùng tổng tiền tố để tính tổng đoạn \([2,5)\).
-
-**Hướng dẫn:** Các tổng tiền tố là \([0,4,3,9,6,8]\). Kết quả \(P_5-P_2=8-3=5\), đúng bằng \(6-3+2\).
-
-### Bài 7: Phân biệt đảo thứ tự với bỏ bản sao
-
-Một tập cập nhật số nguyên gồm \(+5,-2,+5\). Có thể đổi thứ tự không? Có thể bỏ một cập nhật \(+5\) vì bị lặp giá trị không?
-
-**Hướng dẫn:** Có thể đổi thứ tự vì cộng giao hoán. Không thể bỏ bản sao chỉ vì cùng giá trị: tổng ba cập nhật là 8, còn sau khi bỏ một \(+5\) là 3.
-
-### Bài 8: Chứng minh bằng khử
-
-Trong nhóm giao hoán, chứng minh rằng nếu \(a+b=a+c\) thì \(b=c\).
-
-**Hướng dẫn:** Cộng \(-a\) vào hai vế, dùng kết hợp và \((-a)+a=0\). Không cần biểu diễn các phần tử thành số cụ thể.
-
-Nhóm giao hoán cho phép đưa các quy tắc của tổng từ số học sang nhiều miền dữ liệu khác. Giá trị thực tế của cấu trúc nằm ở khả năng giải thích chính xác thao tác nào được phép: đổi ngoặc nhờ kết hợp, đổi thứ tự nhờ giao hoán và triệt tiêu một phần nhờ phần tử đối.
+Nhóm giao hoán là tập hợp khác rỗng cùng phép toán hai ngôi có tính đóng, kết hợp, có phần tử đơn vị, có nghịch đảo cho mọi phần tử và có thêm tính giao hoán. Khi dùng ký hiệu cộng, phần tử đơn vị được viết là 0 và nghịch đảo của \(a\) là \(-a\). Số nguyên, lớp số dư modulo, vectơ và ma trận cùng phép cộng là những ví dụ tiêu biểu. Cấu trúc nhóm Abel giải thích cách kết hợp, đổi thứ tự, thêm phần tử trung hòa và hoàn tác đóng góp; đây là nền tảng hữu ích khi mô hình hóa phép tổng hợp và trạng thái trong khoa học máy tính.

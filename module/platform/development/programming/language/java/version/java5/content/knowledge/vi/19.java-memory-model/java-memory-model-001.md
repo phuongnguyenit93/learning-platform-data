@@ -1,355 +1,606 @@
 # Tính nguyên tử, tính hiển thị và thứ tự thực thi giữa các luồng
 
-Khi nhiều luồng cùng truy cập dữ liệu, một chương trình không thể chỉ dựa vào việc các câu lệnh nhìn có vẻ đơn giản hoặc đã được viết theo đúng thứ tự trong tệp nguồn.
+## 1. Vì sao chương trình nhiều luồng cần mô hình bộ nhớ?
 
-Java Memory Model (JMM) quy định những kết quả quan sát được mà chương trình đa luồng được phép có. Ba câu hỏi nền tảng là:
+Một chương trình Java có thể chạy nhiều luồng cùng truy cập một vùng dữ liệu. Một luồng ghi trạng thái, luồng khác đọc trạng thái; một luồng khởi tạo đối tượng, luồng khác nhận tham chiếu; hoặc nhiều luồng cùng tăng một bộ đếm. Nhìn từ mã nguồn, thứ tự câu lệnh có vẻ rõ ràng, nhưng trình biên dịch và CPU được phép tối ưu hóa cách thực thi. Nếu không có quan hệ đồng bộ phù hợp, luồng đọc không nhất thiết quan sát được những gì luồng ghi vừa thực hiện theo thứ tự mà lập trình viên mong đợi.
 
-| Khía cạnh | Câu hỏi |
-| --- | --- |
-| Tính nguyên tử (atomicity) | Thao tác cần xem như một khối có thể bị luồng khác chen vào giữa không? |
-| Tính hiển thị (visibility) | Khi một luồng ghi dữ liệu, luồng khác có cơ sở nào để quan sát dữ liệu đó? |
-| Thứ tự (ordering) | Những hành động nào được bảo đảm có quan hệ trước–sau đối với việc quan sát giữa các luồng? |
+**Java Memory Model (JMM)** định nghĩa những bảo đảm về việc các thao tác bộ nhớ giữa các luồng có thể quan sát lẫn nhau như thế nào. JMM hiện đại được chuẩn hóa từ Java 5 qua JSR 133 và vẫn là nền tảng của Java hiện nay. Các khái niệm cốt lõi là:
 
-Một công cụ có thể giải quyết một số khía cạnh mà chưa đủ cho toàn bộ bài toán. Ví dụ, `volatile` cung cấp quy tắc hiển thị và thứ tự phù hợp cho biến, nhưng `volatile int count` không làm `count++` thành một lần cập nhật nguyên tử.
+- **Tính nguyên tử (atomicity):** một thao tác có diễn ra như một đơn vị không thể bị quan sát ở trạng thái dở dang hay không.
+- **Tính hiển thị (visibility):** thao tác ghi của một luồng có được bảo đảm nhìn thấy bởi luồng khác hay không.
+- **Thứ tự (ordering):** các thao tác có quan hệ trước–sau nào được bảo đảm giữa các luồng.
 
-## 1. Từ trạng thái chia sẻ đến xung đột
+Ba khái niệm liên quan nhưng không đồng nghĩa. Một thao tác đọc/ghi có thể nguyên tử mà vẫn không được bảo đảm hiển thị theo cách ứng dụng cần; một biến có thể hiển thị đúng từng lần đọc/ghi nhưng phép cập nhật gồm nhiều bước vẫn không nguyên tử.
 
-Biến cục bộ nguyên thủy thuộc một lượt gọi phương thức không tự trở thành dữ liệu chia sẻ chỉ vì chương trình có nhiều luồng. Nhưng các luồng có thể giữ tham chiếu đến cùng một đối tượng và đọc/ghi các trường hoặc phần tử mảng của nó.
+Sau bài học, bạn có thể:
 
-Hai truy cập xung đột khi cùng truy cập một biến và ít nhất một truy cập là ghi. Nếu các truy cập xung đột giữa các luồng không được sắp thứ tự bằng quan hệ happens-before phù hợp, chương trình có thể có data race.
+1. Nhận diện data race và hiểu vì sao thứ tự mã nguồn trong một luồng không đủ để đồng bộ nhiều luồng.
+2. Dùng quan hệ **happens-before** để lập luận về tính hiển thị và thứ tự.
+3. Chọn `volatile`, `synchronized`, `Lock` hoặc lớp `Atomic*` theo loại bảo đảm cần có.
+4. Công bố đối tượng an toàn cho luồng khác và tránh để `this` thoát khỏi constructor.
+5. Hiểu các bảo đảm bộ nhớ của `Thread`, `ExecutorService`, `Future` và tiện ích đồng thời.
 
-Cần phân biệt:
+## 2. Tính nguyên tử: một lần ghi khác với một phép cập nhật
 
-- **Data race:** khái niệm của mô hình bộ nhớ về các truy cập xung đột thiếu happens-before.
-- **Race condition:** kết quả nghiệp vụ phụ thuộc vào cách các thao tác xen kẽ không được kiểm soát.
-
-Một chuỗi thao tác trên biến volatile vẫn có thể có race condition dù các lần truy cập biến đã có quy tắc đồng bộ. Bảo đảm cho một lần đọc/ghi không tự mở rộng thành bảo đảm cho cả chuỗi kiểm tra–cập nhật.
-
-## 2. Tính nguyên tử: một câu lệnh không nhất thiết là một thao tác không thể chia nhỏ
-
-Xét:
+Một thao tác nguyên tử được quan sát như một đơn vị hoàn chỉnh. Ví dụ, việc đọc/ghi một biến `int` đơn lẻ là nguyên tử theo JMM. Tuy nhiên, biểu thức:
 
 ```java
 count++;
 ```
 
-Ở mức ý nghĩa, cần:
+không phải một thao tác nguyên tử. Nó bao gồm tối thiểu các bước đọc giá trị hiện tại, cộng một và ghi giá trị mới. Hai luồng có thể cùng đọc một giá trị trước khi một trong hai ghi kết quả, khiến một lần tăng bị mất.
 
-1. Đọc giá trị hiện tại.
-2. Tính giá trị cộng 1.
-3. Ghi kết quả lại.
-
-Nếu hai luồng cùng đọc 0 trước khi một bên ghi, cả hai có thể ghi 1. Hai lượt tăng nhưng kết quả chỉ tăng một lần: cập nhật bị mất.
-
-Mô phỏng:
-
-```text
-Luồng A: đọc 0
-Luồng B: đọc 0
-Luồng A: ghi 1
-Luồng B: ghi 1
-Kết quả: 1
-```
-
-Dù từng lần đọc hoặc ghi `int` là nguyên tử, cả chuỗi vẫn không nguyên tử. Khai báo `volatile int count` không ngăn lịch xen kẽ này.
-
-### Các thao tác đơn và thao tác ghép
-
-| Trường hợp | Điều cần nhớ |
-| --- | --- |
-| Đọc/ghi một tham chiếu | Nguyên tử, nhưng không tự bảo vệ trạng thái bên trong đối tượng |
-| Đọc/ghi đơn với boolean, byte, short, char, int, float | Nguyên tử theo JMM |
-| Đọc/ghi long hoặc double không volatile | Đặc tả cho phép trường hợp không nguyên tử; không lấy hành vi một JVM làm bảo đảm chung |
-| Đọc/ghi long hoặc double volatile | Có bảo đảm nguyên tử tương ứng |
-| `count++`, `count += n` | Là chuỗi đọc–sửa–ghi, không tự nguyên tử |
-| `AtomicInteger.incrementAndGet()` | Một cập nhật tăng nguyên tử theo hợp đồng API |
-| Hai lần gọi atomic khác nhau | Không tự thành một giao dịch chung |
-
-Tính nguyên tử của gán tham chiếu không có nghĩa đối tượng được công bố an toàn hoặc mọi trường bên trong được nhìn thấy đúng.
-
-## 3. Tính hiển thị: đã ghi không có nghĩa bên khác tự quan sát đúng
-
-Xét ý tưởng chưa đồng bộ:
+### 2.1. Ví dụ mất cập nhật
 
 ```java
-// Các trường dùng chung, minh họa bên trong một lớp:
-int payload;
-boolean ready;
+public class UnsafeCounter {
+    private int count;
 
-// Luồng ghi:
-payload = 42;
-ready = true;
+    public void increment() {
+        count++;
+    }
 
-// Luồng đọc:
-// while (!ready) { }
-// use(payload);
-```
-
-Đây là sơ đồ các thao tác của hai luồng, không phải chương trình hoàn chỉnh để chạy.
-
-Nếu không có cơ chế đồng bộ phù hợp, luồng đọc không có bảo đảm rằng vòng chờ sẽ quan sát lần ghi `ready`, hoặc rằng việc thấy `ready == true` tạo ra quan hệ công bố đúng cho `payload`.
-
-Không nên giải thích bằng một quy tắc máy móc như “mỗi luồng luôn có bản sao riêng” hoặc “volatile luôn bỏ qua mọi cache”. JMM mô tả bảo đảm ngôn ngữ; JVM và phần cứng có thể thực hiện chúng theo nhiều cách.
-
-Điều cần thiết ở mã ứng dụng là xác định cơ chế giao tiếp giữa các luồng, không phải đoán sau bao nhiêu mili giây một cache sẽ “tự cập nhật”.
-
-## 4. Thứ tự: không lấy thời gian quan sát làm quan hệ đồng bộ
-
-Trong một luồng, chương trình phải có hành vi phù hợp với ngữ nghĩa thực thi của luồng đó. Nhưng giữa các luồng, nhìn hai dòng mã theo thứ tự trong nguồn chưa đủ để suy ra mọi luồng đều quan sát chúng theo một thứ tự tương ứng.
-
-Trình biên dịch, JVM và phần cứng có thể tối ưu hoặc tổ chức thực thi khác, miễn kết quả quan sát được tuân thủ JMM.
-
-Điều này không đồng nghĩa mọi thao tác có thể bị đảo tùy ý. Các quy tắc đồng bộ đặt ra giới hạn quan sát cụ thể.
-
-Cũng không thể chứng minh đúng chỉ bằng phát biểu “luồng ghi chắc chạy xong trước vì tôi cho luồng đọc ngủ lâu hơn”. `Thread.sleep` và `Thread.yield` không tự tạo quan hệ công bố dữ liệu cần thiết.
-
-Nếu cần biết một luồng đã hoàn tất và quan sát các tác động của nó, dùng cơ chế có hợp đồng như `join`; nếu cần chờ một sự kiện, dùng công cụ đồng bộ tương ứng.
-
-## 5. Happens-before nối các bảo đảm lại với nhau
-
-Quan hệ happens-before là công cụ để suy luận việc quan sát các ghi giữa các luồng. Nó không phải lời khẳng định rằng mỗi lệnh máy A luôn chạy xong trước mỗi lệnh máy B theo đồng hồ.
-
-Các cạnh nền tảng:
-
-| Cơ chế | Quan hệ cần dùng |
-| --- | --- |
-| Thứ tự chương trình trong một luồng | Hành động trước happens-before hành động sau theo quy tắc chương trình |
-| Cùng một monitor | Unlock monitor happens-before lần lock tiếp sau trên chính monitor đó |
-| Cùng một biến volatile | Ghi volatile happens-before lần đọc volatile tiếp sau theo thứ tự đồng bộ |
-| `Thread.start()` | Các hành động trước khi start được công bố tới hành động trong luồng được khởi động theo quy tắc này |
-| `Thread.join()` thành công | Hành động của luồng kết thúc happens-before việc bên gọi tiếp tục sau khi nhận biết kết thúc qua join |
-| Công cụ trong java.util.concurrent | Có các bảo đảm bộ nhớ riêng, ví dụ countDown trước await thành công tương ứng |
-
-Happens-before có tính bắc cầu: nếu A happens-before B và B happens-before C, thì A happens-before C.
-
-### Mẫu công bố bằng cờ volatile
-
-```java
-int payload;
-volatile boolean ready;
-```
-
-Luồng ghi:
-
-```java
-payload = 42;
-ready = true;
-```
-
-Luồng đọc:
-
-```java
-if (ready) {
-    System.out.println(payload);
+    public int value() {
+        return count;
+    }
 }
 ```
 
-Trong tình huống công bố một lần này, khi bên đọc quan sát cờ true từ lần ghi công bố, có chuỗi:
+Giả sử hai luồng cùng gọi `increment()` khi `count == 10`:
 
 ```text
-ghi payload
-  -> ghi ready volatile
-  -> đọc ready volatile thấy công bố
-  -> đọc payload
+Thread A: đọc count = 10
+Thread B: đọc count = 10
+Thread A: tính 11
+Thread B: tính 11
+Thread A: ghi count = 11
+Thread B: ghi count = 11
+
+Kết quả: 11, trong khi hai lần tăng đáng lẽ tạo ra 12
 ```
 
-Các quy tắc chương trình, volatile và tính bắc cầu bảo đảm dữ liệu trước cờ được công bố đúng. `payload` không bắt buộc cũng là volatile trong mẫu này.
+Đây là **lost update** (mất cập nhật). Việc đọc và ghi riêng lẻ biến `int` nguyên tử không biến cả chuỗi đọc–sửa–ghi thành một thao tác nguyên tử.
 
-Điều kiện quan trọng là không có một bên khác tiếp tục sửa `payload` ngoài giao thức đó. Đảo cờ true/false để tái sử dụng một buffer có thể cần một giao thức nhiều bước; không suy từ ví dụ một lần sang mọi bài toán producer–consumer.
-
-## 6. Chương trình kiểm chứng hoàn chỉnh
-
-Ví dụ dùng Java 17+, gồm ba thí nghiệm:
-
-1. Ép hai lượt đọc–sửa–ghi chia nhỏ cùng đọc một giá trị trước khi ghi, để thấy rõ mất cập nhật dù trường là volatile.
-2. Dùng phép tăng của `AtomicInteger`.
-3. Công bố dữ liệu qua cờ volatile.
-
-Lưu thành `MemoryModelBasicsDemo.java`:
+### 2.2. `volatile` không làm `count++` nguyên tử
 
 ```java
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicInteger;
+public class StillUnsafeCounter {
+    private volatile int count;
 
-public class MemoryModelBasicsDemo {
-    static final class SplitCounter {
-        volatile int value;
+    public void increment() {
+        count++; // Vẫn là read-modify-write, không nguyên tử
     }
 
-    static final class Message {
-        int payload;
-        volatile boolean ready;
+    public int value() {
+        return count;
+    }
+}
+```
+
+`volatile` bảo đảm những lần đọc/ghi biến này có ngữ nghĩa hiển thị và thứ tự theo JMM. Nó không khóa đoạn đọc–cộng–ghi và không ngăn hai luồng cùng thực hiện chuỗi thao tác đó. Vì vậy, nếu cần bộ đếm nhiều luồng, hãy dùng `AtomicInteger` hoặc khóa phù hợp.
+
+### 2.3. Đọc/ghi đơn lẻ và trường hợp `long`, `double`
+
+JMM bảo đảm đọc/ghi biến kiểu tham chiếu và hầu hết kiểu primitive đơn lẻ là nguyên tử. Một ngoại lệ cần biết trong đặc tả là **biến `long` hoặc `double` không khai báo `volatile`**: JLS cho phép việc đọc/ghi được xử lý như hai thao tác 32 bit riêng biệt. Nếu cần bảo đảm nguyên tử cho một biến `long` hoặc `double` dùng chung, khai báo `volatile` hoặc dùng cơ chế đồng bộ thích hợp.
+
+Trên nhiều JVM hiện đại, đọc/ghi `long` và `double` thông thường cũng được thực hiện nguyên tử trong thực tế, nhưng ứng dụng không nên dựa vào hành vi ngoài bảo đảm của JLS.
+
+## 3. Tính hiển thị: luồng đọc có nhìn thấy dữ liệu đã ghi?
+
+Xét hai trường:
+
+```java
+class WorkerState {
+    boolean ready;
+    String message;
+}
+```
+
+Một luồng ghi:
+
+```java
+state.message = "finished";
+state.ready = true;
+```
+
+Một luồng khác đọc:
+
+```java
+if (state.ready) {
+    System.out.println(state.message);
+}
+```
+
+Nếu hai luồng không có quan hệ đồng bộ, chương trình có **data race** trên `ready` và `message`. Luồng đọc không có bảo đảm rằng nó sẽ thấy `ready == true`; ngay cả khi thấy `true`, JMM cũng không thiết lập quan hệ hiển thị cần thiết để kết luận nó phải thấy giá trị mới của `message`.
+
+Không nên giải thích vấn đề chỉ bằng câu “CPU có cache nên luồng kia không thấy dữ liệu”. Nguyên nhân là thiếu quan hệ đồng bộ theo JMM; trình biên dịch và phần cứng có thể tối ưu hóa, lưu trữ và sắp xếp thao tác trong phạm vi được đặc tả cho phép.
+
+## 4. Thứ tự và quan hệ happens-before
+
+JMM sử dụng quan hệ **happens-before** (viết tắt HB) để biểu diễn những thao tác được bảo đảm xảy ra trước thao tác khác theo ngữ nghĩa bộ nhớ. Nếu thao tác A happens-before thao tác B, thì các hiệu ứng bộ nhớ của A được bảo đảm hiển thị cho B theo các quy tắc JMM.
+
+Happens-before không đơn giản là thời gian đồng hồ. Hai thao tác có thể xảy ra gần nhau hoặc theo thứ tự thời gian quan sát nhưng nếu không có cạnh quan hệ thích hợp, JMM không tự tạo ra bảo đảm hiển thị.
+
+Các quy tắc quan trọng:
+
+1. **Program order:** trong cùng một luồng, mỗi hành động xảy ra trước hành động đứng sau nó trong thứ tự chương trình của luồng.
+2. **Monitor lock:** thao tác mở khóa một monitor xảy ra trước thao tác khóa tiếp theo trên chính monitor đó.
+3. **Volatile:** thao tác ghi một biến `volatile` xảy ra trước thao tác đọc tiếp theo của chính biến đó theo thứ tự đồng bộ.
+4. **Thread lifecycle:** lời gọi `Thread.start()` xảy ra trước mọi hành động trong luồng được khởi chạy; mọi hành động trong một luồng xảy ra trước khi luồng khác phát hiện luồng đó kết thúc qua `join()`.
+5. **Transitivity:** nếu A happens-before B và B happens-before C, thì A happens-before C.
+6. **Khởi tạo mặc định:** việc gán giá trị mặc định cho biến xảy ra trước các hành động khác của chương trình.
+
+Sơ đồ một quan hệ hiển thị:
+
+```text
+Thread ghi                         Thread đọc
+-----------                        ----------
+message = "ready"
+      |
+ready = true (volatile write)
+      |                                  |
+      +---- happens-before ------------> ready (volatile read)
+                                         |
+                                         v
+                                   đọc message
+
+Kết quả: nếu luồng đọc quan sát ready == true,
+thì ghi message trước volatile write được hiển thị
+trước thao tác đọc message sau volatile read.
+```
+
+Quan hệ HB là **bắc cầu**. Nhờ đó, một thao tác ghi dữ liệu thường trước một thao tác đồng bộ có thể được nhìn thấy bởi luồng thực hiện thao tác đồng bộ tương ứng rồi đọc dữ liệu.
+
+### 4.1. Data race là gì?
+
+Một chương trình có data race khi có ít nhất hai truy cập xung đột tới cùng một biến, ít nhất một truy cập là ghi, và hai truy cập không được sắp thứ tự bởi happens-before. Ví dụ hai luồng đọc/ghi cùng trường thường mà không khóa, không volatile hoặc cơ chế đồng bộ tương đương.
+
+Đọc đồng thời một biến chỉ có đọc, không có ghi cạnh tranh, không tự tạo data race. Một lần ghi và một lần đọc được bảo vệ bởi cùng monitor cũng không tạo data race nếu quan hệ unlock/lock thiết lập HB.
+
+JMM có bảo đảm quan trọng thường gọi là **data-race-free guarantee**: chương trình được đồng bộ đúng, không có data race, có hành vi quan sát tương ứng với một thứ tự thực thi tuần tự nhất quán với thứ tự chương trình của từng luồng (sequential consistency). Điều này giúp lập trình viên suy luận bằng thứ tự logic mà không cần mô phỏng từng tối ưu hóa CPU.
+
+Đừng hiểu điều này thành “mọi chương trình có race sẽ luôn chạy sai ngay lập tức”. Chương trình có data race có thể chạy đúng trong một số lần thử và sai ở lần khác; vấn đề là nó không có những bảo đảm mà code đang dựa vào.
+
+## 5. Dùng `volatile` cho trạng thái chia sẻ đơn giản
+
+`volatile` phù hợp khi một luồng công bố trạng thái và luồng khác cần quan sát trạng thái đó, trong khi mỗi lần cập nhật là một lần đọc/ghi đơn giản, không cần ghép nhiều thao tác thành một giao dịch.
+
+### 5.1. Ví dụ cờ dừng
+
+```java
+public class Worker implements Runnable {
+    private volatile boolean running = true;
+
+    public void requestStop() {
+        running = false;
     }
 
-    static void runTwo(Runnable action) throws InterruptedException {
-        Thread first = new Thread(action);
-        Thread second = new Thread(action);
-        first.start();
-        second.start();
-        first.join();
-        second.join();
-    }
-
-    static void await(CountDownLatch latch) {
-        try {
-            latch.await();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrupted", e);
+    @Override
+    public void run() {
+        while (running) {
+            doOneUnitOfWork();
         }
     }
 
-    public static void main(String[] args) throws InterruptedException {
-        SplitCounter split = new SplitCounter();
-        CountDownLatch bothRead = new CountDownLatch(2);
-
-        Runnable splitIncrement = () -> {
-            int old = split.value;
-            bothRead.countDown();
-            await(bothRead);
-            split.value = old + 1;
-        };
-        runTwo(splitIncrement);
-        System.out.println("split read-modify-write: " + split.value);
-
-        AtomicInteger atomic = new AtomicInteger();
-        runTwo(() -> {
-            for (int i = 0; i < 10_000; i++) {
-                atomic.incrementAndGet();
-            }
-        });
-        System.out.println("atomic increments: " + atomic.get());
-
-        Message message = new Message();
-        int[] observed = new int[1];
-        Thread reader = new Thread(() -> {
-            while (!message.ready) {
-                Thread.onSpinWait();
-            }
-            observed[0] = message.payload;
-        });
-        Thread writer = new Thread(() -> {
-            message.payload = 42;
-            message.ready = true;
-        });
-
-        reader.start();
-        writer.start();
-        writer.join();
-        reader.join();
-        System.out.println("published payload: " + observed[0]);
+    private void doOneUnitOfWork() {
+        // Xử lý một phần công việc
     }
 }
 ```
 
-Biên dịch và chạy:
+Luồng gọi `stop()` ghi `running = false`; luồng chạy đọc cùng biến `volatile`. Khi đọc quan sát giá trị mới, nó có thể thoát vòng lặp. Nếu bỏ `volatile` và không có đồng bộ khác, JMM không bảo đảm luồng chạy sẽ nhìn thấy cập nhật đúng lúc.
 
-```shell
-javac -encoding UTF-8 MemoryModelBasicsDemo.java
-java MemoryModelBasicsDemo
-```
+Ví dụ này chỉ minh họa cờ trạng thái. Với tác vụ thực tế, có thể dùng cơ chế hủy phù hợp như `Thread.interrupt()`, `Future.cancel(true)` hoặc API quản lý vòng đời của executor, và code xử lý phải đáp ứng đúng hợp đồng interrupt/cancellation.
 
-Stdout khi các luồng hoàn tất bình thường:
-
-```text
-split read-modify-write: 1
-atomic increments: 20000
-published payload: 42
-```
-
-### Vì sao kết quả đầu là 1?
-
-Mỗi luồng đọc `split.value` trước khi giảm latch. Cả hai phải tới điểm đó trước khi được phép ghi. Vì vậy, cả hai đã đọc giá trị ban đầu 0, rồi cùng ghi 1.
-
-Đây là cách chủ động tạo một lịch xen kẽ cho chuỗi chia nhỏ. Không có lời khẳng định rằng chạy `volatileCount++` trong mọi chương trình đều phải cho ra một giá trị sai cụ thể. Không phối hợp lịch như thí nghiệm thì số cập nhật bị mất có thể thay đổi theo lần chạy.
-
-Latch dùng để dàn cảnh hai lần đọc, không biến cả thao tác thành nguyên tử. Kết quả chứng minh hai lần ghi volatile riêng lẻ không tạo một phép tăng nguyên tử chung.
-
-### Vì sao hai kết quả sau có cơ sở?
-
-`incrementAndGet` cung cấp phép tăng nguyên tử, nên 20.000 lần tăng đều được tính khi hai luồng hoàn tất. `join` giúp main chờ và có quan hệ quan sát các tác động của luồng trước khi in kết quả.
-
-Ở thí nghiệm công bố, bên đọc chỉ đọc payload sau khi quan sát cờ volatile. Mảng `observed` được reader ghi, rồi main đọc sau `reader.join()`, nên đường truyền kết quả về main cũng có cơ sở happens-before.
-
-`Thread.onSpinWait()` chỉ là gợi ý hỗ trợ vòng chờ bận; nó không cung cấp đồng bộ thay cho volatile. Vòng quay ngắn trong bài dùng để nhìn rõ cơ chế. Khi cần chờ thực tế, công cụ blocking như latch hoặc queue thường tránh tiêu tốn CPU hơn.
-
-JMM không hứa thời gian hoàn tất hay sự công bằng lập lịch. Bài kiểm chứng kết quả đúng khi các luồng chạy và hoàn tất, không suy ra một hạn thời gian luôn được bảo đảm.
-
-## 7. synchronized giải quyết vùng cập nhật và công bố theo cùng khóa
-
-Ví dụ một bộ đếm:
+### 5.2. Công bố dữ liệu bằng volatile
 
 ```java
-final class Counter {
-    private int value;
+public class MessageBox {
+    private String message;
+    private volatile boolean published;
 
-    synchronized void increment() {
-        value++;
+    public void publish(String value) {
+        message = value;
+        published = true;
     }
 
-    synchronized int get() {
-        return value;
+    public String readIfPublished() {
+        if (published) {
+            return message;
+        }
+        return null;
     }
 }
 ```
 
-Hai phương thức dùng cùng monitor của đối tượng `Counter`:
+Ghi `message` trước ghi `published`; đọc `published` thấy `true` rồi mới đọc `message`. Quan hệ volatile tạo HB từ các thao tác trước lần ghi `published` đến các thao tác sau lần đọc quan sát giá trị đó.
 
-- Chỉ một luồng vào vùng được bảo vệ trên cùng đối tượng tại một thời điểm.
-- Cả chuỗi `value++` nằm trong vùng độc quyền, nên không bị một lần increment cùng khóa chen giữa.
-- Unlock và lock sau đó trên cùng monitor tạo quan hệ hiển thị.
+Hợp đồng ví dụ này cần một lần công bố và một thông điệp không bị thay đổi sau khi công bố. Nếu nhiều luồng ghi đồng thời hoặc cần thay cả nhóm trường như một đơn vị, hãy dùng một đối tượng bất biến được công bố qua volatile, hoặc khóa thích hợp.
 
-Các lần đọc/ghi liên quan phải tuân theo cùng giao thức. Bảo vệ một đường ghi nhưng đọc trực tiếp trường qua đường không đồng bộ có thể làm thiết kế sai.
+### 5.3. Khi nào không nên dùng volatile?
 
-Khóa hai đối tượng khác nhau cũng không tự bảo vệ cùng trạng thái. Điều quan trọng là các bên thực sự dùng chung monitor hoặc cơ chế đồng bộ đã thiết kế.
+Không dùng volatile như giải pháp chung cho:
 
-## 8. Chọn công cụ theo đơn vị cần bảo vệ
+- Bộ đếm tăng/giảm cần không mất cập nhật.
+- Điều kiện kiểm tra rồi cập nhật nhiều biến như một giao dịch.
+- Cấu trúc dữ liệu có nhiều bước sửa đổi phụ thuộc lẫn nhau.
+- Bảo vệ invariant cần nhiều luồng cùng quan sát và thay đổi.
 
-| Nhu cầu | Hướng thường phù hợp |
+Trong các tình huống đó, dùng `synchronized`, `Lock`, lớp `Atomic*` hoặc cấu trúc đồng thời có hợp đồng phù hợp.
+
+## 6. Dùng synchronized để bảo vệ vùng tới hạn
+
+`synchronized` vừa cung cấp **loại trừ lẫn nhau** trên cùng monitor, vừa tạo quan hệ hiển thị:
+
+- Một luồng chỉ có thể nắm monitor tại một thời điểm.
+- Khi luồng rời vùng synchronized, nó mở khóa monitor.
+- Lần khóa tiếp theo trên cùng monitor xảy ra sau lần mở khóa đó theo quan hệ đồng bộ và thiết lập happens-before.
+
+Ví dụ bộ đếm:
+
+```java
+public class SynchronizedCounter {
+    private int count;
+
+    public synchronized void increment() {
+        count++;
+    }
+
+    public synchronized int value() {
+        return count;
+    }
+}
+```
+
+Hai phương thức đồng bộ trên cùng instance đều dùng monitor của đối tượng `this`. Các thao tác tăng và đọc được bảo vệ bằng cùng khóa, nên không có hai lần tăng cạnh tranh trên vùng tới hạn.
+
+Có thể dùng khối synchronized với một khóa riêng:
+
+```java
+public class Account {
+    private final Object lock = new Object();
+    private long balance;
+
+    public void deposit(long amount) {
+        if (amount < 0) {
+            throw new IllegalArgumentException("amount must be non-negative");
+        }
+        synchronized (lock) {
+            balance += amount;
+        }
+    }
+
+    public long balance() {
+        synchronized (lock) {
+            return balance;
+        }
+    }
+}
+```
+
+Khóa riêng `lock` giúp giới hạn vùng đồng bộ cho trạng thái nội bộ, tránh vô tình khóa `this` hoặc một đối tượng có thể bị code bên ngoài dùng làm monitor.
+
+### 6.1. Khóa phải giống nhau
+
+Đoạn sau không bảo vệ cùng một dữ liệu:
+
+```java
+private final Object lockA = new Object();
+private final Object lockB = new Object();
+
+void write() {
+    synchronized (lockA) {
+        sharedValue = 10;
+    }
+}
+
+int read() {
+    synchronized (lockB) {
+        return sharedValue;
+    }
+}
+```
+
+Hai khối dùng hai monitor khác nhau, nên không có quan hệ unlock/lock trên cùng monitor. Việc cả hai cùng có từ khóa `synchronized` không đủ để tạo HB giữa chúng. Mọi luồng truy cập trạng thái cần tuân theo cùng một quy ước khóa hoặc cơ chế đồng bộ khác.
+
+### 6.2. Không giữ khóa lâu hơn cần thiết
+
+Khối synchronized nên bảo vệ đúng trạng thái dùng chung và giữ thời gian ngắn. Tránh gọi dịch vụ mạng, chờ I/O, thực thi callback không tin cậy hoặc thực hiện công việc lâu bên trong khóa, vì điều đó có thể làm giảm khả năng tiến triển của các luồng khác và tăng nguy cơ deadlock.
+
+## 7. Dùng Lock và Atomic cho nhu cầu cụ thể
+
+### 7.1. `Lock` có ngữ nghĩa bộ nhớ tương ứng với monitor
+
+Giao diện `Lock` và các triển khai như `ReentrantLock` cho phép kiểm soát khóa linh hoạt hơn: `tryLock()`, khóa có timeout, khóa có thể interrupt và nhiều `Condition`. Khi khóa và mở khóa thành công theo hợp đồng, thao tác unlock có quan hệ hiển thị với lần lock thành công tiếp theo trên cùng khóa.
+
+```java
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+
+public class LockedCounter {
+    private final Lock lock = new ReentrantLock();
+    private int count;
+
+    public void increment() {
+        lock.lock();
+        try {
+            count++;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public int value() {
+        lock.lock();
+        try {
+            return count;
+        } finally {
+            lock.unlock();
+        }
+    }
+}
+```
+
+Luôn mở khóa trong `finally` sau khi đã khóa thành công, để ngoại lệ không làm khóa bị giữ mãi. Nếu dùng `tryLock()`, chỉ gọi `unlock()` khi luồng thực sự lấy được khóa.
+
+Với vùng tới hạn đơn giản, `synchronized` thường dễ đọc và ít lỗi hơn. Chọn `Lock` khi cần tính năng cụ thể của API, không chỉ vì nghĩ rằng nó mặc định nhanh hơn.
+
+### 7.2. `AtomicInteger` cho thao tác nguyên tử trên một biến
+
+```java
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class AtomicCounter {
+    private final AtomicInteger count = new AtomicInteger();
+
+    public int increment() {
+        return count.incrementAndGet();
+    }
+
+    public int value() {
+        return count.get();
+    }
+}
+```
+
+`incrementAndGet()` là thao tác đọc–cập nhật–ghi nguyên tử. Các lớp trong nhóm `AtomicInteger`, `AtomicLong`, `AtomicBoolean`, `AtomicReference` và các biến thể mảng/field updater cung cấp những phép toán nguyên tử phù hợp với kiểu dữ liệu.
+
+Một thao tác cập nhật đơn giản có thể dùng hàm cập nhật nguyên tử:
+
+```java
+AtomicInteger count = new AtomicInteger();
+int updated = count.updateAndGet(current -> current + 1);
+System.out.println(updated); // 1
+```
+
+Hàm truyền vào các phương thức cập nhật kiểu này nên thuần và không có side effect, vì trong một số tình huống thao tác cập nhật có thể được thử lại. Nếu cần kiểm tra điều kiện và báo chính xác việc đặt chỗ thành công hay thất bại, dùng vòng lặp CAS:
+
+```java
+static boolean reserveOne(AtomicInteger stock) {
+    while (true) {
+        int current = stock.get();
+        if (current <= 0) {
+            return false;
+        }
+        if (stock.compareAndSet(current, current - 1)) {
+            return true;
+        }
+    }
+}
+```
+
+CAS (compare-and-set) chỉ cập nhật nếu giá trị hiện tại vẫn bằng giá trị đã đọc. Nếu luồng khác thay đổi trước, vòng lặp đọc lại và thử lại.
+
+### 7.3. Atomic không tự bảo vệ nhiều biến như một giao dịch
+
+Nếu invariant phụ thuộc hai trường, ví dụ `available` và `reserved` phải luôn có tổng bằng tổng hàng ban đầu, việc dùng hai `AtomicInteger` riêng không tự bảo đảm cả cặp thay đổi cùng lúc. Dùng một khóa chung, một đối tượng trạng thái bất biến được thay thế nguyên tử qua `AtomicReference`, hoặc thiết kế cấu trúc phù hợp với invariant.
+
+## 8. Quan hệ happens-before từ Thread và API đồng thời
+
+JMM không chỉ định nghĩa `volatile` và monitor. Các API quản lý luồng và tác vụ cũng công bố những bảo đảm bộ nhớ quan trọng.
+
+### 8.1. `Thread.start()` và `Thread.join()`
+
+Các thao tác trong luồng gọi `start()` xảy ra trước mọi hành động của luồng được khởi chạy. Tương tự, mọi hành động trong một luồng xảy ra trước khi một luồng khác phát hiện luồng đó đã kết thúc qua `join()`.
+
+```java
+public class ThreadHappensBeforeDemo {
+    private int result;
+
+    public static void main(String[] args) throws InterruptedException {
+        ThreadHappensBeforeDemo demo = new ThreadHappensBeforeDemo();
+
+        Thread worker = new Thread(() -> demo.result = 42);
+        worker.start();
+        worker.join();
+
+        System.out.println(demo.result); // 42
+    }
+}
+```
+
+Luồng chính gọi `join()` và chỉ tiếp tục sau khi worker kết thúc. Ghi `result = 42` trong worker xảy ra trước phần đọc sau khi `join()` trở về. Trong ví dụ này, không cần khai báo `result` là volatile chỉ để truyền kết quả sau khi join hoàn tất.
+
+### 8.2. `ExecutorService` và `Future.get()`
+
+Java hiện đại thường dùng executor thay vì tự quản lý vòng đời từng luồng. Hợp đồng bộ nhớ của `ExecutorService` nêu rằng thao tác trong luồng trước khi submit task xảy ra trước các thao tác trong task; các thao tác trong task xảy ra trước khi lấy kết quả thành công qua `Future.get()`.
+
+```java
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+public class FutureHappensBeforeDemo {
+    public static void main(String[] args) throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            int input = 20; // Được thiết lập trước khi submit
+
+            Future<Integer> future = executor.submit(() -> input * 2);
+            int result = future.get();
+
+            System.out.println(result); // 40
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+`Future.get()` đợi task hoàn tất nếu cần và trả kết quả. Bảo đảm happens-before của API giúp luồng nhận kết quả quan sát các thao tác mà task đã thực hiện trước khi hoàn thành. Không cần tự thêm một biến cờ volatile chỉ để công bố kết quả của chính Future.
+
+### 8.3. Tiện ích đồng thời khác
+
+Các cấu trúc như `CountDownLatch`, `Semaphore`, `CyclicBarrier`, `Phaser`, `BlockingQueue` và các concurrent collection đều có hợp đồng đồng bộ/bộ nhớ riêng. Khi dùng, đọc tài liệu API của chính cơ chế đó thay vì tự thêm cờ volatile quanh mọi thao tác.
+
+Ví dụ, `BlockingQueue` không chỉ chuyển dữ liệu giữa producer và consumer; các thao tác đưa phần tử vào và lấy phần tử ra còn thiết lập quan hệ hiển thị theo hợp đồng của concurrent collection. Nếu producer khởi tạo một đối tượng trước khi đưa vào queue, consumer lấy phần tử theo cơ chế queue sẽ có bảo đảm nhìn thấy các thao tác trước khi đưa phần tử vào.
+
+## 9. Công bố đối tượng an toàn (safe publication)
+
+Một đối tượng được khởi tạo xong trong một luồng nhưng tham chiếu được chuyển sang luồng khác mà không có quan hệ đồng bộ phù hợp có thể bị quan sát không an toàn. Người đọc có thể không có bảo đảm nhìn thấy đầy đủ trạng thái đã khởi tạo theo cách code dự kiến.
+
+Một số cách công bố an toàn thường dùng:
+
+- Gán tham chiếu vào trường `volatile`, sau khi hoàn tất khởi tạo.
+- Gán và đọc tham chiếu dưới cùng một khóa `synchronized`/`Lock`.
+- Công bố qua cấu trúc đồng thời có hợp đồng bộ nhớ rõ ràng, như concurrent collection hoặc `Future`.
+- Khởi tạo qua static initializer hoặc khởi tạo trường static theo quy tắc khởi tạo lớp của JVM.
+- Dùng đối tượng bất biến với các trường `final`, được xây dựng đúng và không để `this` thoát khỏi constructor.
+
+Ví dụ công bố qua volatile:
+
+```java
+final class Configuration {
+    final String endpoint;
+    final int timeoutSeconds;
+
+    Configuration(String endpoint, int timeoutSeconds) {
+        this.endpoint = endpoint;
+        this.timeoutSeconds = timeoutSeconds;
+    }
+}
+
+class ConfigurationHolder {
+    private volatile Configuration current;
+
+    void reload() {
+        Configuration next =
+                new Configuration("https://service.example", 10);
+        current = next; // volatile write công bố đối tượng
+    }
+
+    Configuration current() {
+        return current; // volatile read
+    }
+}
+```
+
+Luồng đọc quan sát tham chiếu qua volatile read sẽ có quan hệ HB với volatile write công bố tham chiếu đó. Các trường đã khởi tạo trước thao tác công bố có thể được quan sát theo quan hệ này.
+
+### 9.1. Không để `this` thoát khỏi constructor
+
+Ví dụ nguy hiểm:
+
+```java
+class UnsafeListener {
+    private final int id;
+
+    UnsafeListener(Registry registry, int id) {
+        registry.register(this); // this thoát ra khi constructor chưa kết thúc
+        this.id = id;
+    }
+}
+```
+
+Nếu `register` công bố tham chiếu cho luồng khác, luồng đó có thể quan sát đối tượng trước khi quá trình khởi tạo hoàn tất. Đặc biệt, bảo đảm đặc biệt dành cho trường `final` yêu cầu đối tượng được xây dựng đúng và không để `this` thoát trong quá trình constructor.
+
+Mẫu tốt hơn là khởi tạo xong trước, sau đó mới đăng ký:
+
+```java
+class Listener {
+    private final int id;
+
+    Listener(int id) {
+        this.id = id;
+    }
+}
+
+Listener listener = new Listener(7);
+registry.register(listener); // công bố sau constructor
+```
+
+Việc đăng ký sau constructor vẫn cần cơ chế công bố an toàn nếu registry được truy cập từ nhiều luồng; ví dụ registry đồng bộ hóa hoặc là concurrent collection phù hợp.
+
+### 9.2. Trường `final` không làm đối tượng mutable trở nên thread-safe
+
+```java
+final class Settings {
+    final java.util.List<String> names = new java.util.ArrayList<>();
+}
+```
+
+Tham chiếu `names` không thể gán lại sau khi khởi tạo, nhưng nội dung list vẫn có thể bị sửa. `final` hỗ trợ bảo đảm khởi tạo và ngăn đổi tham chiếu, không tự tạo mutual exclusion hay biến mọi đối tượng được tham chiếu thành bất biến.
+
+Nếu cần chia sẻ cấu hình ổn định, hãy dùng cấu trúc bất biến, bản sao không thể sửa hoặc đồng bộ hóa mọi thao tác đọc/ghi mutable state theo cùng hợp đồng.
+
+## 10. Phân biệt ba bảo đảm qua ví dụ
+
+| Cơ chế | Atomicity | Visibility | Ordering |
+| --- | --- | --- | --- |
+| Đọc/ghi đơn lẻ biến `int` | Có cho thao tác đơn lẻ | Không tự tạo quan hệ liên luồng | Không tự tạo HB |
+| `volatile int value` | Đọc/ghi đơn lẻ nguyên tử | Có qua volatile write/read tương ứng | Có quy tắc đồng bộ và ràng buộc thứ tự |
+| `volatile int count; count++` | **Không** cho cả phép tăng | Có cho đọc/ghi biến volatile | Có, nhưng không ngăn mất cập nhật |
+| `synchronized` trên cùng monitor | Vùng tới hạn được loại trừ lẫn nhau | Có qua unlock/lock | Có quan hệ HB |
+| `AtomicInteger.incrementAndGet()` | Có cho phép tăng nguyên tử | Có theo hợp đồng atomic | Có ngữ nghĩa bộ nhớ của thao tác atomic |
+| `Future.get()` sau khi task hoàn tất | Không tự biến mọi thao tác thành một giao dịch | Có bảo đảm nhìn thấy thao tác của task trước khi lấy kết quả | Có quan hệ HB theo hợp đồng executor/future |
+
+Không có một từ khóa duy nhất thay thế được mọi cơ chế. Chọn theo **đơn vị dữ liệu cần bảo vệ** và **loại bảo đảm cần có**.
+
+## 11. Các cách hiểu sai thường gặp
+
+| Hiểu sai | Cách hiểu đúng |
 | --- | --- |
-| Công bố một cờ hoặc tham chiếu theo giao thức đơn giản | Volatile |
-| Tăng/đổi một biến đơn theo thao tác atomic có sẵn | AtomicInteger, AtomicReference... |
-| Kiểm tra và cập nhật nhiều trường theo một bất biến chung | Cùng khóa hoặc một thiết kế trạng thái atomic phù hợp |
-| Chờ luồng hoàn tất | Join hoặc công cụ quản lý tác vụ tương ứng |
-| Chờ một mốc công việc | Latch hoặc công cụ đồng bộ phù hợp |
-| Truyền phần tử giữa producer và consumer | Collection đồng thời/BlockingQueue với hợp đồng bộ nhớ rõ ràng |
+| “Mã nguồn viết trước thì luồng khác chắc chắn thấy trước.” | Thứ tự trong một luồng không tự tạo quan hệ HB với luồng khác. |
+| “Biến volatile làm mọi phép toán trên biến nguyên tử.” | Đọc/ghi đơn lẻ được bảo đảm; phép ghép như `++` vẫn không nguyên tử. |
+| “Synchronized ở hai nơi bất kỳ đều đồng bộ với nhau.” | Phải khóa cùng monitor (hoặc cùng cơ chế khóa tương ứng) mới tạo quan hệ cần thiết. |
+| “Sleep một lúc là luồng khác chắc chắn thấy dữ liệu.” | `Thread.sleep()` không thiết lập happens-before. |
+| “In ra console làm dữ liệu tự hiển thị.” | Không dùng side effect như logging để thay cơ chế đồng bộ có hợp đồng. |
+| “Mọi trường long/double luôn nguyên tử theo JLS.” | Biến không volatile có ngoại lệ đặc tả; dùng volatile hoặc đồng bộ nếu cần bảo đảm. |
+| “Final nghĩa là toàn bộ đối tượng bất biến.” | Final ngăn gán lại biến; đối tượng được tham chiếu vẫn có thể mutable. |
+| “Future chỉ trả kết quả, không liên quan JMM.” | Hợp đồng executor/future có quan hệ happens-before rõ ràng. |
+| “Data race chỉ là hai luồng cùng ghi.” | Một đọc và một ghi xung đột không được sắp thứ tự HB cũng có thể là data race. |
+| “Không nhìn thấy lỗi trong kiểm thử nghĩa là code an toàn.” | Data race có thể phụ thuộc JVM, CPU, tối ưu hóa và lịch thực thi; cần lập luận theo JMM. |
 
-Hai `AtomicInteger` độc lập không tự bảo đảm một quan hệ như `balanceA + balanceB` luôn được quan sát ở trạng thái nhất quán. Hai biến volatile cũng không tự tạo ảnh chụp chung.
+## 12. Quy trình chọn cơ chế đồng bộ
 
-Một biến volatile trỏ đến đối tượng không làm mọi trường có thể thay đổi của đối tượng trở thành volatile. Công bố tham chiếu đúng và bảo vệ các lần sửa tiếp theo là hai trách nhiệm cần phân biệt.
+Khi thiết kế trạng thái dùng chung, hãy trả lời theo thứ tự:
 
-Các trường final có quy tắc khởi tạo riêng giúp xây dựng đối tượng bất biến, nhưng final không làm đối tượng được tham chiếu tự bất biến và không thay thế mọi yêu cầu công bố/truy cập an toàn.
+1. **Có chia sẻ mutable state không?** Nếu không, ưu tiên dữ liệu cục bộ hoặc đối tượng bất biến.
+2. **Một lần đọc/ghi đơn lẻ đã đủ chưa?** Nếu chỉ công bố một trạng thái độc lập như cờ dừng hoặc tham chiếu snapshot, cân nhắc volatile.
+3. **Có thao tác đọc–sửa–ghi hoặc invariant nhiều trường không?** Dùng atomic phù hợp cho một biến, hoặc khóa chung cho nhóm trạng thái.
+4. **Có chờ, hủy hoặc điều phối tác vụ không?** Dùng `ExecutorService`, `Future`, `BlockingQueue`, `CountDownLatch` hoặc API đồng thời theo hợp đồng thay vì tự dựng cờ và vòng lặp chờ.
+5. **Đối tượng được công bố bằng cách nào?** Xác định rõ volatile, cùng monitor, concurrent collection, future hoặc cơ chế an toàn khác.
+6. **Có cùng một quy tắc cho mọi đường đọc/ghi không?** Một trường được bảo vệ bằng nhiều khóa khác nhau hoặc vừa volatile vừa sửa không theo quy tắc sẽ khó lập luận.
 
-## 9. Những cách kiểm chứng dễ tạo kết luận sai
+Đừng dùng `volatile` hoặc `synchronized` chỉ để “thử cho hết race”. Hãy mô tả invariant, xác định các thao tác cần quan hệ HB và chọn cơ chế nhỏ nhất có thể chứng minh đáp ứng hợp đồng.
 
-- Chạy thử nhiều lần mà chưa thấy lỗi rồi coi chương trình có data race là đúng.
-- Dùng sleep để “chờ dữ liệu chắc đã sang luồng khác”.
-- Thêm println vào vòng lặp rồi coi kết quả mới chứng minh cơ chế ban đầu; việc ghi log có thể đổi lịch và tạo đồng bộ ngoài ý muốn.
-- Khẳng định volatile làm mọi thao tác với biến thành nguyên tử.
-- Cho rằng một phương thức chỉ có một dòng thì không thể bị xen kẽ.
-- Bỏ volatile vì máy hiện tại “luôn đọc đúng”.
-- Dùng phép tăng atomic nhưng ghép nhiều bước mà không kiểm tra hợp đồng toàn chuỗi.
+## 13. Bài tập tự kiểm tra
 
-Kết quả thử nghiệm giúp tìm lỗi, nhưng bằng chứng đúng phải gắn với các quan hệ đồng bộ và đơn vị cập nhật cần bảo vệ. Chương trình sai có thể chạy đúng trong nhiều lần; chương trình đúng vẫn cần được phân tích về khả năng chờ, tài nguyên và hiệu năng.
+1. Hai luồng cùng gọi `count++` trên một trường `int`. Giải thích các bước đọc–sửa–ghi và vì sao có thể mất cập nhật.
+2. Đổi trường trên thành `volatile int`. Điều gì được cải thiện? Vì sao vẫn chưa có phép tăng nguyên tử?
+3. Viết ví dụ cờ `ready` và dữ liệu `message`; thêm volatile vào cờ và xác định thứ tự ghi/đọc cần thiết.
+4. Viết bộ đếm bằng `synchronized`, `ReentrantLock` và `AtomicInteger`. So sánh đơn vị trạng thái mà mỗi cơ chế bảo vệ.
+5. Tạo một worker ghi kết quả rồi kết thúc; luồng chính gọi `join()`. Giải thích vì sao kết quả có thể được đọc sau join mà không cần biến kết quả volatile chỉ cho lần truyền này.
+6. Submit task vào `ExecutorService`, lấy `Future` và gọi `get()`. Xác định các cạnh happens-before giữa luồng submit, task và luồng nhận kết quả.
+7. Viết một lớp cấu hình có trường final và công bố qua volatile. Sau đó thử để `this` thoát trong constructor; giải thích bảo đảm nào bị ảnh hưởng.
+8. Nêu ví dụ trong đó hai trường phải thay đổi cùng nhau. Vì sao hai `AtomicInteger` riêng lẻ không đủ để bảo vệ invariant của cặp?
 
-## 10. Tự kiểm tra
+## Tài liệu tham khảo
 
-1. `volatile int count` có làm `count++` nguyên tử không?
-2. Ghi một tham chiếu nguyên tử có tự bảo đảm đối tượng bên trong đã được công bố đúng không?
-3. Vì sao đọc `payload` sau cờ volatile có thể thấy dữ liệu đã ghi trước cờ?
-4. Sleep có thay thế join để quan sát chắc chắn kết quả một luồng không?
-5. Hai khóa khác nhau có mặc nhiên bảo vệ chung một biến không?
-6. Hai thao tác atomic liên tiếp có luôn là một giao dịch nguyên tử không?
-
-Đáp án:
-
-1. Không.
-2. Không.
-3. Có chuỗi happens-before qua thứ tự chương trình, volatile và tính bắc cầu, theo giao thức công bố đã nêu.
-4. Không.
-5. Không.
-6. Không; cần bảo vệ đúng đơn vị bất biến của bài toán.
-
-## Tài liệu đối chiếu
-
-Xem [JLS 21 §17.4 — Memory Model](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4), [§17.4.5 — Happens-before](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.5), [§17.7 — Long và double](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.7), API [java.util.concurrent.atomic](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/package-summary.html) và phần bảo đảm bộ nhớ của [java.util.concurrent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html).
+- [Java Language Specification, Java SE 25 – Chapter 17: Threads and Locks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html) — mô hình bộ nhớ, data race, happens-before, volatile, monitor và final-field semantics.
+- [Java Language Specification – §17.4 Memory Model](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4) — quan hệ đồng bộ và bảo đảm data-race-free.
+- [Java Language Specification – §17.7 Non-Atomic Treatment of double and long](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.7) — ngoại lệ đọc/ghi không nguyên tử của long/double không volatile.
+- [Java SE 25 API – `ExecutorService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html) và [`Future`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html) — quan hệ bộ nhớ khi submit task và lấy kết quả.
+- [Java SE API – `Lock`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/Lock.html) — ngữ nghĩa đồng bộ bộ nhớ của thao tác lock/unlock.
+- [Java SE 25 API – `AtomicInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) — các thao tác cập nhật nguyên tử.
+- [JSR 133: Java Memory Model and Thread Specification](https://www.cs.umd.edu/~pugh/java/memoryModel/jsr-133-faq.html) — bối cảnh và giải thích mô hình bộ nhớ được chuẩn hóa từ Java 5.

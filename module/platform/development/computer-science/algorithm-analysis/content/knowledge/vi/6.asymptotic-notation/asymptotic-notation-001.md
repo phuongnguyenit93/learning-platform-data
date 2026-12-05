@@ -1,245 +1,349 @@
 # Định nghĩa O bằng hằng số và ngưỡng đủ lớn
 
-Khi phân tích thời gian chạy của một thuật toán, ta thường muốn mô tả tốc độ tăng của chi phí khi kích thước đầu vào `n` lớn dần. Ký hiệu `O` diễn đạt một **cận trên tiệm cận**: từ một ngưỡng đủ lớn trở đi, hàm chi phí không vượt quá một hằng số nhân với hàm so sánh.
+Khi phân tích một thuật toán, ta thường biểu diễn số phép toán hoặc lượng bộ nhớ cần dùng thành một hàm theo kích thước đầu vào. Ký hiệu \(O\) mô tả một **cận trên tiệm cận** của hàm đó: từ một kích thước đầu vào đủ lớn trở đi, hàm được chặn bởi một bội số cố định của hàm so sánh.
 
-Ý nghĩa của định nghĩa nằm ở hai hằng số: hệ số `c` và ngưỡng `n₀`. Hệ số cho phép hàm thực tế lớn hơn hàm so sánh một lượng tỷ lệ cố định; ngưỡng cho phép bỏ qua một số kích thước đầu vào nhỏ. Cả hai phải cố định, không được thay đổi theo `n`.
+Điểm cốt lõi của định nghĩa gồm hai thành phần:
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ký hiệu tiệm cận là công cụ để so sánh thuật toán theo quy mô đầu vào. Bài này tập trung vào định nghĩa `O` bằng hằng số và ngưỡng đủ lớn, cách tìm các hằng số đó, cách chứng minh một cận đúng hoặc bác bỏ một cận sai, và những nhầm lẫn thường gặp khi sử dụng ký hiệu.
+- **Hằng số \(c\):** giới hạn hệ số nhân được phép dùng để chặn hàm.
+- **Ngưỡng \(n_0\):** kích thước đầu vào bắt đầu từ đó bất đẳng thức phải luôn đúng.
 
-## 1. Định nghĩa chính thức
+Ta không cần bất đẳng thức đúng với mọi đầu vào nhỏ. Ta cần tìm được một cặp \(c,n_0\) cố định sao cho bất đẳng thức đúng với **tất cả** đầu vào \(n\) từ \(n_0\) trở đi.
 
-Giả sử `f(n)` và `g(n)` là các hàm không âm với `n` đủ lớn, đồng thời `g(n)` dương từ một ngưỡng nào đó trở đi. Ta nói:
+Sau bài học này, bạn có thể phát biểu định nghĩa \(O\) bằng lượng từ, chứng minh một hàm thuộc \(O(g(n))\) bằng cách chọn \(c\) và \(n_0\), nhận ra một cận trên không đúng, và giải thích ý nghĩa của cận đó khi đánh giá thời gian hoặc bộ nhớ của thuật toán.
+
+## 1. Vì sao cần cận trên tiệm cận?
+
+Giả sử một thuật toán thực hiện khoảng \(T(n)=6n+20\) phép toán khi đầu vào có kích thước \(n\). Khi \(n\) tăng, phần \(6n\) tăng theo đầu vào, còn \(20\) là chi phí cố định. Ta muốn mô tả tốc độ tăng trưởng chính mà không phải mang theo từng hằng số trong mọi phép so sánh.
+
+Với \(n\geq 10\), ta có \(20\leq 2n\), do đó:
 
 \[
-f(n) = O(g(n))
+T(n)=6n+20\leq 6n+2n=8n.
 \]
 
-nếu tồn tại hai hằng số `c > 0` và `n₀` sao cho:
+Vì vậy, từ ngưỡng \(n_0=10\) trở đi, \(T(n)\) không vượt quá \(8n\). Ta kết luận \(T(n)=O(n)\).
+
+Kết luận này không nói rằng thuật toán luôn thực hiện đúng \(8n\) phép toán. Nó cũng không nói rằng \(T(n)\) bằng \(n\). Nó chỉ nói rằng có một hệ số cố định để chặn \(T(n)\) bởi hàm tuyến tính khi đầu vào đủ lớn.
+
+Đó là cách ký hiệu \(O\) giúp ta so sánh mức tăng trưởng của các giải pháp khi quy mô đầu vào thay đổi.
+
+## 2. Định nghĩa hình thức
+
+Cho hai hàm \(f(n)\) và \(g(n)\), trong đó \(n\) là kích thước đầu vào và \(g(n)\) dương từ một ngưỡng nào đó trở đi. Ta nói:
 
 \[
-\boxed{0 \le f(n) \le c\,g(n)\quad
-\text{với mọi } n \ge n_0.}
+f(n)=O(g(n))
 \]
 
-Đối với kích thước đầu vào nguyên, `n` và `n₀` thường được hiểu là số nguyên không âm. Nếu ngưỡng tìm được không nguyên, ta có thể chọn một số nguyên lớn hơn hoặc bằng nó.
-
-Định nghĩa này có bốn thành phần cần đọc đúng:
-
-- **`f(n)`:** hàm cần được chặn, thường là số thao tác hoặc thời gian chạy của thuật toán.
-- **`g(n)`:** hàm dùng làm mốc so sánh, chẳng hạn `1`, `log n`, `n`, `n log n` hoặc `n²`.
-- **`c`:** một hằng số dương, không phụ thuộc vào `n`.
-- **`n₀`:** một ngưỡng cố định; bất đẳng thức phải đúng với mọi `n` từ ngưỡng này trở đi.
-
-Nói cách khác, ta không yêu cầu bất đẳng thức đúng với mọi kích thước đầu vào. Ta chỉ cần tìm được một cặp `c`, `n₀` để nó đúng mãi về sau.
-
-## 2. Hiểu vai trò của hằng số và ngưỡng
-
-Giả sử cần chứng minh `3n + 7 = O(n)`. Ta cần tìm `c` và `n₀` sao cho:
+nếu tồn tại hai hằng số \(c>0\) và \(n_0\geq 0\) sao cho:
 
 \[
-3n + 7 \le cn \quad\text{với mọi } n \ge n_0.
+\boxed{0\leq f(n)\leq c\,g(n)\quad\text{với mọi }n\geq n_0}
 \]
 
-Khi `n ≥ 7`, ta có `7 ≤ n`. Vì vậy:
+Đây là dạng thường dùng khi \(f\) và \(g\) là các hàm chi phí không âm, chẳng hạn số phép toán hoặc số ô nhớ.
+
+Với hàm có thể nhận giá trị âm, dạng tổng quát dùng trị tuyệt đối:
 
 \[
-3n + 7 \le 3n + n = 4n.
+f(n)=O(g(n))
+\iff
+\exists c>0,\ n_0\geq 0:\ \forall n\geq n_0,
+\quad |f(n)|\leq c|g(n)|.
 \]
 
-Ta có thể chọn `c = 4` và `n₀ = 7`. Theo định nghĩa, `3n + 7 = O(n)`.
+Trong phân tích thuật toán, các hàm độ phức tạp thường không âm nên ta chủ yếu dùng dạng bất đẳng thức không có trị tuyệt đối.
 
-Trong ví dụ này, `c = 4` và `n₀ = 7` chỉ là một cặp phù hợp. Ta có thể chọn hệ số lớn hơn hoặc ngưỡng lớn hơn nếu bất đẳng thức vẫn đúng. Định nghĩa chỉ yêu cầu tồn tại ít nhất một cặp, không yêu cầu tìm cặp nhỏ nhất.
+Hãy chú ý thứ tự các lượng từ trong định nghĩa:
 
-Hình dung theo trục kích thước đầu vào: trước `n₀`, đường biểu diễn `f(n)` có thể nằm trên hoặc dưới `c g(n)` tùy ý; từ `n₀` trở đi, đường `c g(n)` phải nằm trên hoặc trùng với `f(n)`.
+1. **Tồn tại** một hằng số \(c>0\).
+2. **Tồn tại** một ngưỡng \(n_0\).
+3. Với **mọi** \(n\geq n_0\), bất đẳng thức phải đúng.
 
-```mermaid
-flowchart LR
-    A[Chọn hàm f và g] --> B[Tìm c > 0]
-    B --> C[Tìm ngưỡng n₀]
-    C --> D{Bất đẳng thức đúng với mọi n đủ lớn?}
-    D -->|Có| E[Kết luận f(n) = O(g(n))]
-    D -->|Không| F[Cặp c, n₀ này chưa chứng minh được]
-    F --> B
-```
+Ta chọn \(c\) và \(n_0\) một lần cho hàm đang xét. Không được thay đổi chúng theo từng giá trị \(n\). Sau khi đã chọn, bất đẳng thức phải đúng cho toàn bộ phần đuôi của miền xác định.
 
-## 3. Ví dụ chứng minh bằng định nghĩa
+### Ý nghĩa của từng thành phần
 
-### 3.1. Chứng minh `5n² + 3n + 8 = O(n²)`
+| Thành phần | Ý nghĩa | Điều cần kiểm tra |
+|---|---|---|
+| \(f(n)\) | Hàm cần được chặn, ví dụ số phép toán của thuật toán | Xác định đúng đại lượng và kích thước đầu vào |
+| \(g(n)\) | Hàm dùng làm mốc tăng trưởng | Hàm phải dương từ một ngưỡng trở đi trong cách dùng thông thường |
+| \(c\) | Hệ số nhân cố định | Là một số dương, không phụ thuộc vào \(n\) |
+| \(n_0\) | Ngưỡng bắt đầu áp dụng cận | Mọi \(n\geq n_0\) đều phải thỏa bất đẳng thức |
 
-Với mọi `n ≥ 1`, ta có:
+Ngưỡng \(n_0\) không nhất thiết phải lớn theo nghĩa thực tế. Nó có thể là \(0\), \(1\), \(2\), hoặc một số rất lớn. Cụm từ “đủ lớn” chỉ có nghĩa là mọi giá trị nằm sau ngưỡng đã chọn đều thỏa cận.
+
+## 3. Cách chứng minh một hàm thuộc \(O(g(n))\)
+
+Một chứng minh trực tiếp thường có bốn bước.
+
+**Bước 1 — Xác định hai hàm.** Viết rõ hàm cần chặn \(f(n)\) và hàm mốc \(g(n)\). Đừng bỏ qua miền của \(n\); với bài toán thuật toán, \(n\) thường là số nguyên không âm hoặc số nguyên dương.
+
+**Bước 2 — Chọn ngưỡng \(n_0\).** Chọn một ngưỡng giúp các bất đẳng thức đơn giản trở nên đúng. Ví dụ, khi \(n\geq 1\), ta có \(1\leq n\leq n^2\leq n^3\). Khi \(n\geq 2\), \(\log_2 n\geq 1\).
+
+**Bước 3 — Chặn các thành phần.** Biến đổi \(f(n)\) để đưa nó về dạng không vượt quá một bội của \(g(n)\). Có thể chặn riêng từng số hạng rồi cộng lại.
+
+**Bước 4 — Chọn \(c\) và kết luận.** Gom các hệ số thành một hằng số dương \(c\), sau đó ghi rõ bất đẳng thức đúng với mọi \(n\geq n_0\). Đây là phần xác nhận đầy đủ định nghĩa.
+
+Không cần tìm \(c\) nhỏ nhất hoặc \(n_0\) nhỏ nhất. Chỉ cần tìm được một cặp hợp lệ.
+
+## 4. Ví dụ chứng minh bằng hằng số và ngưỡng
+
+### Ví dụ 1: Hàm tuyến tính cộng hằng số
+
+Xét:
 
 \[
-3n \le 3n^2,\qquad 8 \le 8n^2.
+f(n)=6n+20.
+\]
+
+Ta muốn chứng minh \(f(n)=O(n)\). Chọn \(n_0=10\). Với mọi \(n\geq 10\), ta có \(20\leq 2n\), nên:
+
+\[
+6n+20\leq 6n+2n=8n.
+\]
+
+Chọn \(c=8\). Cặp \(c=8,n_0=10\) thỏa định nghĩa, vì vậy:
+
+\[
+\boxed{6n+20=O(n).}
+\]
+
+Ta cũng có thể chọn một cặp khác, chẳng hạn \(c=26,n_0=1\), vì \(6n+20\leq 26n\) với mọi \(n\geq 1\). Một hàm có thể có nhiều cặp hằng số và ngưỡng hợp lệ.
+
+### Ví dụ 2: Đa thức bậc hai
+
+Xét:
+
+\[
+f(n)=5n^2+2n+9.
+\]
+
+Ta cần chứng minh \(f(n)=O(n^2)\). Với mọi \(n\geq 1\):
+
+\[
+2n\leq 2n^2,\qquad 9\leq 9n^2.
 \]
 
 Do đó:
 
 \[
 \begin{aligned}
-5n^2 + 3n + 8
-&\le 5n^2 + 3n^2 + 8n^2 \\
-&= 16n^2.
+5n^2+2n+9
+&\leq 5n^2+2n^2+9n^2\\
+&=16n^2.
 \end{aligned}
 \]
 
-Chọn `c = 16` và `n₀ = 1`. Bất đẳng thức đúng với mọi `n ≥ n₀`, nên:
+Chọn \(c=16,n_0=1\). Ta có:
 
 \[
-5n^2 + 3n + 8 = O(n^2).
+\boxed{5n^2+2n+9=O(n^2).}
 \]
 
-### 3.2. Chứng minh `7n + 20 = O(n)`
+Đây là mẫu thường gặp: khi \(n\geq 1\), các số hạng bậc thấp hơn có thể được chặn bởi một bội của số hạng bậc cao nhất.
 
-Với mọi `n ≥ 20`, ta có `20 ≤ n`, nên:
+### Ví dụ 3: Hàm có logarit
+
+Xét:
 
 \[
-7n + 20 \le 7n + n = 8n.
+f(n)=4n\log_2 n+3n,\qquad n\geq 2.
 \]
 
-Chọn `c = 8`, `n₀ = 20`. Suy ra `7n + 20 = O(n)`.
-
-### 3.3. Chứng minh `n log n + 4n = O(n log n)`
-
-Với `n ≥ 2`, ta có `log_2 n ≥ 1`, do đó:
+Ta muốn chứng minh \(f(n)=O(n\log n)\). Vì \(n\geq 2\), ta có \(\log_2 n\geq 1\), suy ra:
 
 \[
-4n \le 4n\log_2 n.
+3n\leq 3n\log_2 n.
 \]
 
-Suy ra:
+Vậy:
 
 \[
-n\log_2 n + 4n \le 5n\log_2 n.
+4n\log_2 n+3n\leq 7n\log_2 n.
 \]
 
-Chọn `c = 5`, `n₀ = 2`. Vậy hàm đã cho thuộc `O(n log n)`.
-
-## 4. Cách tìm c và n₀ trong một chứng minh
-
-Không có một công thức duy nhất để tìm `c` và `n₀` cho mọi cặp hàm. Tuy nhiên, với các hàm đa thức và tổng các số hạng không âm, có thể dùng quy trình sau:
-
-1. Viết bất đẳng thức cần chứng minh: `f(n) ≤ c g(n)`.
-2. Chọn một ngưỡng đơn giản để so sánh các số hạng, thường là `n ≥ 1` hoặc `n ≥ 2`.
-3. Biểu diễn mỗi số hạng của `f(n)` bằng một cận là hằng số nhân với `g(n)`.
-4. Cộng các cận để thu được một hệ số `c` cụ thể.
-5. Kiểm tra bất đẳng thức có đúng với mọi `n ≥ n₀` hay không.
-
-Ví dụ, với `f(n) = 2n² + 9n + 6` và `g(n) = n²`, khi `n ≥ 1`:
+Chọn \(c=7,n_0=2\). Kết luận:
 
 \[
-9n \le 9n^2,\qquad 6 \le 6n^2.
+\boxed{4n\log_2 n+3n=O(n\log n).}
 \]
+
+### Ví dụ 4: Hằng số cộng rất lớn
+
+Xét:
+
+\[
+f(n)=1000n+10^9.
+\]
+
+Chọn \(n_0=10^9\). Với mọi \(n\geq n_0\), ta có \(10^9\leq n\), nên:
+
+\[
+1000n+10^9\leq 1000n+n=1001n.
+\]
+
+Chọn \(c=1001\). Do đó \(f(n)=O(n)\).
+
+Ví dụ này cho thấy ngưỡng \(n_0\) có thể rất lớn. Ký hiệu tiệm cận mô tả hành vi khi kích thước đầu vào tiến tới lớn vô hạn; nó không đảm bảo cận đã chọn hữu ích cho mọi kích thước đầu vào thường gặp trong thực tế.
+
+## 5. Liên hệ với việc đếm phép toán của thuật toán
+
+Giả sử một chương trình có một vòng lặp lồng nhau và một vòng lặp đơn:
+
+~~~text
+for i = 1 to n:
+    for j = 1 to n:
+        thực hiện một thao tác có chi phí cố định
+
+for k = 1 to n:
+    thực hiện một thao tác có chi phí cố định
+~~~
+
+Vòng lặp lồng nhau thực hiện thao tác bên trong \(n\times n=n^2\) lần. Vòng lặp đơn thực hiện \(n\) lần. Nếu mỗi thao tác có chi phí cố định, ta có thể biểu diễn tổng chi phí dưới dạng:
+
+\[
+T(n)=a n^2+b n+d,
+\]
+
+trong đó \(a,b,d\geq 0\) là các hằng số phụ thuộc vào cách cài đặt và mô hình đếm.
+
+Với \(n\geq 1\), ta có \(n\leq n^2\) và \(1\leq n^2\). Vì vậy:
+
+\[
+\begin{aligned}
+T(n)&=a n^2+b n+d\\
+&\leq a n^2+b n^2+d n^2\\
+&=(a+b+d)n^2.
+\end{aligned}
+\]
+
+Chọn \(c=a+b+d\) (nếu tổng này bằng \(0\), có thể chọn bất kỳ \(c>0\)) và \(n_0=1\). Ta kết luận \(T(n)=O(n^2)\).
+
+Cùng cách lập luận có thể áp dụng cho bộ nhớ. Nếu \(S(n)\) là số ô nhớ tối đa cần dùng và ta chứng minh được \(S(n)\leq c n^2\) với mọi \(n\geq n_0\), thì \(S(n)=O(n^2)\). Cần nói rõ đang phân tích thời gian hay bộ nhớ, vì hai đại lượng có thể có tốc độ tăng trưởng khác nhau.
+
+Khi dùng \(O\) cho thuật toán, hãy xác định thêm loại phân tích: trường hợp xấu nhất, trung bình hay tốt nhất. Ký hiệu \(O\) tự nó chỉ mô tả cận trên của hàm đã chọn; nó không tự xác định ta đang xét trường hợp nào.
+
+## 6. Khi nào một cận trên không đúng?
+
+Không phải cứ chọn hàm mốc tăng chậm hơn một chút là có thể tìm được hằng số \(c\) để chặn hàm cần xét.
+
+Xét tuyên bố:
+
+\[
+n^2=O(n).
+\]
+
+Nếu tuyên bố đúng, phải tồn tại \(c>0,n_0\) sao cho:
+
+\[
+n^2\leq cn\quad\text{với mọi }n\geq n_0.
+\]
+
+Với \(n\geq 1\), chia hai vế cho \(n\) được \(n\leq c\). Nhưng \(n\) có thể lớn tùy ý. Ta luôn có thể chọn một số nguyên \(n\geq n_0\) và \(n>c\), khi đó bất đẳng thức không còn đúng. Mâu thuẫn với yêu cầu phải đúng cho mọi \(n\geq n_0\).
 
 Vì thế:
 
 \[
-2n^2 + 9n + 6 \le 17n^2.
+\boxed{n^2\notin O(n).}
 \]
 
-Ta chọn `c = 17`, `n₀ = 1`. Trong bài chứng minh khác, có thể tìm được hệ số nhỏ hơn hoặc ngưỡng khác; miễn là các hằng số thỏa định nghĩa.
+Một cách kiểm tra hữu ích là xét tỷ số \(f(n)/g(n)\) khi \(g(n)>0\). Nếu tỷ số tăng không bị chặn khi \(n\) tiến tới vô hạn, sẽ không có hằng số \(c\) nào thỏa định nghĩa. Ngược lại, nếu tỷ số bị chặn từ một ngưỡng trở đi, ta có thể dùng một cận trên của tỷ số làm \(c\).
 
-Đôi khi cần chọn `n₀` lớn hơn để một số điều kiện trở nên đúng. Chẳng hạn, với `f(n) = n + 100` và `g(n) = n`, ta chọn `n₀ = 100`, khi đó `100 ≤ n` và:
+## 7. Những hệ quả cần hiểu đúng
+
+### Một hàm có thể có nhiều cận \(O\)
+
+Với \(n\geq 1\), ta có \(n^2\leq n^3\leq n^4\). Vì vậy:
 
 \[
-n + 100 \le 2n.
+n^2=O(n^2),\qquad n^2=O(n^3),\qquad n^2=O(n^4).
 \]
 
-Vậy có thể lấy `c = 2`, `n₀ = 100`. Điều này minh họa vì sao ngưỡng đủ lớn là một phần thiết yếu của định nghĩa.
+Tất cả đều đúng, nhưng cung cấp mức thông tin khác nhau. \(O(n^2)\) là cận tăng trưởng chặt hơn các cận \(O(n^3)\) và \(O(n^4)\). Do đó, khi báo cáo độ phức tạp, hãy nêu cận trên hữu ích và chặt nhất mà phân tích chứng minh được.
 
-## 5. Bác bỏ một cận O bằng phản chứng
+### \(O(g(n))\) không có nghĩa là “bằng đúng \(g(n)\)”
 
-Để chứng minh `f(n)` không thuộc `O(g(n))`, ta phải chỉ ra rằng **không tồn tại** bất kỳ cặp hằng số `c > 0`, `n₀` nào thỏa bất đẳng thức định nghĩa.
+Ký hiệu \(f(n)=O(g(n))\) không khẳng định \(f(n)\) có cùng tốc độ tăng trưởng với \(g(n)\). Ví dụ \(n=O(n^2)\), nhưng \(n^2\) không phải là \(O(n)\). Một cận trên có thể rộng hơn nhiều so với mức tăng trưởng thực tế.
 
-Xét mệnh đề `n² = O(n)`. Giả sử mệnh đề đúng. Khi đó tồn tại `c > 0` và `n₀` sao cho:
+Ba ký hiệu thường được dùng cùng nhau:
 
-\[
-n^2 \le cn \quad\text{với mọi } n \ge n_0.
-\]
-
-Với `n > 0`, chia hai vế cho `n`:
-
-\[
-n \le c.
-\]
-
-Nhưng ta có thể chọn một số nguyên `n` lớn hơn cả `n₀` và `c`. Khi đó `n ≤ c` không còn đúng, tạo mâu thuẫn. Vì vậy:
-
-\[
-n^2 \notin O(n).
-\]
-
-Lập luận tương tự cho thấy `n log n` không thuộc `O(n)`: nếu `n log n ≤ cn` với mọi `n` đủ lớn thì chia cho `n` sẽ cho `log n ≤ c`, trái với việc logarit tăng không giới hạn.
-
-Khi bác bỏ một cận, chỉ đưa ra vài giá trị `n` mà bất đẳng thức sai là chưa đủ. Định nghĩa chỉ yêu cầu bất đẳng thức đúng từ một ngưỡng nào đó trở đi; ta cần lập luận rằng với mọi lựa chọn `c` và `n₀`, vẫn có một `n ≥ n₀` làm bất đẳng thức thất bại.
-
-## 6. Cận O có thể lỏng
-
-Nếu `f(n) = O(g(n))`, điều đó chỉ khẳng định `g(n)` là một cận trên tiệm cận. Cận này có thể không chặt.
-
-Ví dụ:
-
-\[
-n = O(n),\qquad n = O(n^2),\qquad n = O(n^3).
-\]
-
-Cả ba mệnh đề đều đúng khi `n ≥ 1`, nhưng `O(n²)` và `O(n³)` là các cận lỏng hơn cho hàm `n`. Trong phân tích thuật toán, ta thường muốn tìm một cận có ích để so sánh tốc độ tăng, nhưng định nghĩa `O` tự nó không yêu cầu cận phải chặt.
-
-Nếu muốn biểu diễn cận trên và cận dưới cùng bậc, ta dùng `Θ`. Nếu muốn nói về cận dưới tiệm cận, ta dùng `Ω`.
-
-| Ký hiệu | Điều kiện bằng hằng số và ngưỡng | Ý nghĩa |
+| Ký hiệu | Ý nghĩa trực quan | Điều kiện điển hình |
 |---|---|---|
-| `O(g(n))` | Tồn tại `c > 0`, `n₀` sao cho `f(n) ≤ c g(n)` khi `n ≥ n₀` | Cận trên |
-| `Ω(g(n))` | Tồn tại `c > 0`, `n₀` sao cho `f(n) ≥ c g(n)` khi `n ≥ n₀` | Cận dưới |
-| `Θ(g(n))` | Tồn tại `c₁,c₂ > 0`, `n₀` sao cho `c₁g(n) ≤ f(n) ≤ c₂g(n)` khi `n ≥ n₀` | Cận chặt |
+| \(O(g(n))\) | Cận trên tiệm cận | \(f(n)\leq c g(n)\) từ một ngưỡng trở đi |
+| \(\Omega(g(n))\) | Cận dưới tiệm cận | \(f(n)\geq c g(n)\) từ một ngưỡng trở đi, với \(c>0\) |
+| \(\Theta(g(n))\) | Cận trên và dưới cùng bậc | Tồn tại \(c_1,c_2>0\) sao cho \(c_1g(n)\leq f(n)\leq c_2g(n)\) từ một ngưỡng trở đi |
 
-Ví dụ `3n² + 2n + 1 = Θ(n²)` vì có thể chứng minh cả cận trên và cận dưới theo `n²`. Từ đó cũng suy ra `3n² + 2n + 1 = O(n²)`, nhưng chiều ngược lại không đúng trong mọi trường hợp.
+Ví dụ \(3n+5=\Theta(n)\), vì hàm này vừa có cận trên tuyến tính vừa có cận dưới tuyến tính khi \(n\) đủ lớn. Chỉ chứng minh \(3n+5=O(n)\) mới xác nhận cận trên; chưa đủ để kết luận \(\Theta(n)\).
 
-## 7. Những nhầm lẫn thường gặp
+### Đổi cơ số logarit không làm đổi bậc tiệm cận
 
-**Cho rằng `O` là thời gian chạy chính xác.** `O(n)` không có nghĩa chương trình mất đúng `n` giây hoặc đúng `n` thao tác. Nó mô tả một cận tăng trưởng đến sai khác bởi hằng số và các hành vi ở kích thước nhỏ.
-
-**Cho rằng hệ số `c` phải nhỏ nhất.** Định nghĩa chỉ cần tồn tại một hệ số phù hợp. Hệ số lớn hơn vẫn hợp lệ nếu bất đẳng thức đúng từ ngưỡng đã chọn.
-
-**Quên ngưỡng `n₀`.** Một bất đẳng thức có thể sai ở vài giá trị nhỏ nhưng vẫn chứng minh được cận tiệm cận. Phải ghi rõ từ ngưỡng nào trở đi bất đẳng thức đúng.
-
-**Để `c` phụ thuộc vào `n`.** Nếu chọn `c = n`, ta không còn một hằng số cố định; cách chọn đó không đáp ứng định nghĩa.
-
-**Chỉ thử một số giá trị.** Kiểm tra bằng bảng số có thể giúp phát hiện lỗi, nhưng chứng minh cần bao quát mọi `n ≥ n₀`.
-
-**Đồng nhất `O` với `Θ`.** `O(n²)` chỉ cho cận trên. Muốn kết luận cận chặt `Θ(n²)`, cần chứng minh thêm cận dưới tương ứng.
-
-**Bỏ qua điều kiện miền xác định.** Khi dùng `g(n)` làm cận, cần bảo đảm hàm này không âm và dương từ một ngưỡng trở đi theo mô hình đang xét. Với hàm chi phí thuật toán, các giá trị thường không âm.
-
-## 8. Liên hệ với phân tích thời gian chạy
-
-Giả sử một thuật toán thực hiện số thao tác:
+Với các cơ số cố định \(a,b>1\):
 
 \[
-T(n) = 6n^2 + 4n + 12.
+\log_a n=\frac{\log_b n}{\log_b a}.
 \]
 
-Với `n ≥ 1`, ta có `4n ≤ 4n²` và `12 ≤ 12n²`. Vì vậy:
+Hệ số \(1/\log_b a\) là hằng số dương. Vì vậy, logarit ở các cơ số cố định khác nhau chỉ khác nhau một hệ số nhân và có cùng bậc \(O(\log n)\).
+
+### Hằng số có thể phụ thuộc vào tham số cố định
+
+Trong định nghĩa, \(c\) và \(n_0\) không được phụ thuộc vào \(n\). Tuy nhiên, chúng có thể phụ thuộc vào một tham số khác nếu bài toán tuyên bố tham số đó được giữ cố định. Chẳng hạn, khi phân tích một thuật toán theo \(n\) với số lượng luồng \(p\) được cố định, hằng số có thể phụ thuộc vào \(p\). Nếu \(p\) cũng tăng theo đầu vào, cần đưa \(p\) vào mô hình thay vì xem nó là hằng số.
+
+## 8. Các lỗi thường gặp
+
+**Chỉ kiểm tra một vài giá trị đầu vào.** Một bất đẳng thức đúng với \(n=1,2,3\) chưa chứng minh được nó đúng với mọi \(n\geq n_0\). Chứng minh phải bao phủ toàn bộ phần đuôi của miền xác định.
+
+**Chọn \(c\) thay đổi theo \(n\).** Nếu mỗi đầu vào cần một hệ số khác nhau thì ta chưa tìm được hằng số trong định nghĩa. Hãy tìm một hệ số cố định dùng được cho tất cả \(n\geq n_0\).
+
+**Quên nêu ngưỡng.** Khi dùng một bất đẳng thức chỉ đúng từ \(n\geq 2\) hoặc \(n\geq 10\), phải ghi rõ ngưỡng tương ứng. Không được áp dụng nó cho toàn bộ miền mà không kiểm tra.
+
+**Nhầm cận trên với cận chặt.** Từ \(f(n)=O(n^3)\) không thể kết luận hàm thực sự tăng theo bậc ba. Muốn khẳng định cùng bậc, cần chứng minh thêm cận dưới để có \(\Theta(n^3)\).
+
+**Bỏ qua đại lượng đang đo.** \(O(n^2)\) về số phép toán không tự động có nghĩa là bộ nhớ cũng là \(O(n^2)\). Hãy xây dựng và phân tích hàm riêng cho thời gian và bộ nhớ.
+
+**Xem \(O\) là dự đoán thời gian chạy thực tế.** Ký hiệu này bỏ qua một phần thông tin về hằng số và các kích thước nhỏ. Hai thuật toán cùng \(O(n^2)\) vẫn có thể có thời gian chạy rất khác nhau trên máy thật do hằng số, cấu trúc dữ liệu, truy cập bộ nhớ, I/O và cách triển khai.
+
+## 9. Bài tập tự kiểm tra
+
+### Bài 1
+
+Chứng minh \(7n+15=O(n)\).
+
+**Gợi ý:** Với \(n\geq 1\), ta có \(15\leq 15n\). Có thể chọn \(c=22,n_0=1\).
+
+### Bài 2
+
+Chứng minh \(3n^3+9n^2+2=O(n^3)\).
+
+**Gợi ý:** Với \(n\geq 1\), cả \(n^2\leq n^3\) và \(1\leq n^3\). Suy ra:
 
 \[
-T(n) \le 6n^2 + 4n^2 + 12n^2 = 22n^2.
+3n^3+9n^2+2\leq 14n^3.
 \]
 
-Chọn `c = 22`, `n₀ = 1`, ta có `T(n) = O(n²)`. Cách chứng minh này không cần biết chính xác thuật toán chạy bao nhiêu giây trên CPU. Nó chỉ cần một mô hình đếm thao tác và một bất đẳng thức hợp lệ.
+Có thể chọn \(c=14,n_0=1\).
 
-Nếu một chương trình có nhiều thành phần chi phí, ví dụ `T(n) = 4n² + 7n log n + 3n + 20`, ta có thể chặn từng thành phần bởi một hằng số nhân với `n²` khi `n` đủ lớn. Từ đó suy ra `T(n) = O(n²)`. Quy tắc “giữ số hạng tăng nhanh nhất” là kết quả của một chứng minh cận như vậy, không phải một phép bỏ số hạng tùy ý.
+### Bài 3
 
-Trong thực tế, hai thuật toán cùng thuộc `O(n²)` vẫn có thể khác nhau đáng kể do hệ số, chi phí khởi tạo, cấu trúc dữ liệu và hành vi cache. Ký hiệu tiệm cận mô tả xu hướng khi `n` lớn; phép đo trên máy thật bổ sung thông tin về kích thước cụ thể và môi trường thực thi.
+Một bạn khẳng định \(4n^2+3n=O(n)\) vì có thể bỏ qua hệ số \(4\) và \(3\). Khẳng định này đúng hay sai?
 
-## 9. Quy trình chứng minh một mệnh đề O
+**Đáp án:** Sai. Chia bất đẳng thức giả định \(4n^2+3n\leq cn\) cho \(n>0\) sẽ được \(4n+3\leq c\). Vế trái tăng không giới hạn, nên không tồn tại hằng số \(c\) thỏa mãn với mọi \(n\) đủ lớn. Hàm này thuộc \(O(n^2)\), không thuộc \(O(n)\).
 
-Khi được yêu cầu chứng minh `f(n) = O(g(n))`, hãy trình bày đủ các phần:
+### Bài 4
 
-1. Nêu miền giá trị của `n` và điều kiện để `g(n)` dương.
-2. Viết đúng điều cần chứng minh: tìm `c > 0` và `n₀` sao cho `f(n) ≤ c g(n)` với mọi `n ≥ n₀`.
-3. Chọn một ngưỡng thuận tiện và biến đổi bất đẳng thức.
-4. Chỉ ra rõ hệ số `c` và ngưỡng `n₀` đã chọn.
-5. Kết luận theo định nghĩa.
+Với \(f(n)=n+100\), hãy tìm một cặp \(c,n_0\) để chứng minh \(f(n)=O(n)\). Có bắt buộc phải tìm cặp nhỏ nhất không?
 
-Nếu cần chứng minh một mệnh đề không đúng, giả sử tồn tại `c` và `n₀`, rồi tìm cách chọn `n` đủ lớn để tạo mâu thuẫn. Đừng chỉ nói hàm này “tăng nhanh hơn” hàm kia mà không liên hệ nhận xét đó với định nghĩa.
+**Đáp án:** Chọn \(n_0=1,c=101\). Khi \(n\geq 1\), ta có \(100\leq 100n\), nên \(n+100\leq 101n\). Không cần tìm cặp nhỏ nhất; chỉ cần một cặp hợp lệ.
 
-Định nghĩa bằng hằng số và ngưỡng là nền tảng của ký hiệu `O`: nó biến ý tưởng “tăng không nhanh hơn” thành một điều kiện toán học có thể kiểm chứng. Khi hiểu rõ vai trò của `c` và `n₀`, ta có thể chứng minh cận một cách minh bạch, phân biệt cận lỏng với cận chặt và sử dụng ký hiệu tiệm cận chính xác hơn trong phân tích thuật toán.
+## 10. Quy trình kiểm tra nhanh một lời khẳng định \(O\)
+
+Khi gặp lời khẳng định \(f(n)=O(g(n))\), hãy tự hỏi:
+
+1. \(f(n)\) và \(g(n)\) đã được xác định rõ chưa? \(n\) đo kích thước nào?
+2. \(g(n)\) có dương từ một ngưỡng nào đó trở đi không?
+3. Có thể chọn một hằng số \(c>0\) độc lập với \(n\) không?
+4. Có một ngưỡng \(n_0\) sao cho bất đẳng thức đúng với mọi \(n\geq n_0\) không?
+5. Kết luận đang nêu là cận trên \(O\), hay đã có đủ chứng minh cho cận chặt \(\Theta\)?
+
+Định nghĩa bằng \(c\) và \(n_0\) là nền tảng để phân tích ký hiệu tiệm cận. Khi có thể biến một biểu thức chi phí thành bất đẳng thức đúng từ một ngưỡng cố định trở đi, ta đã chứng minh được cận trên \(O\) một cách hình thức và có thể sử dụng nó để so sánh mức tăng trưởng của thuật toán.

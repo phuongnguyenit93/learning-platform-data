@@ -1,620 +1,570 @@
 # Đẳng thức Boolean và biến đổi biểu thức
 
-Một điều kiện trong chương trình có thể viết bằng nhiều biểu thức khác nhau. Chẳng hạn “có quyền đọc hoặc vừa có quyền đọc vừa có quyền ghi” luôn tương đương với “có quyền đọc”. Phần điều kiện bổ sung không làm thay đổi tập trường hợp được chấp nhận.
+Đại số Boolean là hệ đại số dùng hai giá trị \(0\) và \(1\) để mô tả trạng thái sai và đúng. Trong khoa học máy tính, nó xuất hiện trong điều kiện chương trình, thiết kế mạch số, truy vấn dữ liệu, bộ lọc và kiểm tra trạng thái. Nhiều biểu thức Boolean khác hình thức nhưng cho cùng kết quả với mọi cách gán biến. Nhận biết và vận dụng các **đẳng thức Boolean** giúp ta chứng minh hai biểu thức tương đương, rút gọn điều kiện và thiết kế mạch dễ hiểu hơn.
 
-Đẳng thức Boolean cho phép chứng minh những sự tương đương như vậy bằng các quy luật đại số. Nhờ đó, ta có thể rút gọn điều kiện, loại phần dư thừa, chuyển biểu thức sang dạng dễ triển khai và kiểm tra rằng một phép sửa vẫn giữ nguyên kết quả cho mọi đầu vào.
+Bài học này thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây dựng nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Các luật đại số Boolean là ví dụ cụ thể cho việc biến đổi biểu thức dựa trên định nghĩa và chứng minh tính tương đương.
 
-Bài học trình bày các đẳng thức quan trọng, cách áp dụng từng bước và cách phân biệt biến đổi logic hợp lệ với việc thay đổi hành vi thực thi của một đoạn mã.
+## 1. Giá trị và phép toán Boolean
 
-## 1. Ký hiệu và ý nghĩa của một đẳng thức
-
-Trong bài, mỗi biến Boolean nhận một trong hai giá trị:
+Một biến Boolean chỉ nhận một trong hai giá trị:
 
 \[
-0=\text{sai},\qquad1=\text{đúng}.
+\{0,1\}
 \]
 
-Ta dùng các ký hiệu:
+Ta quy ước \(0\) là sai (False), \(1\) là đúng (True). Ba phép toán cơ bản là:
 
-| Phép toán | Ký hiệu đại số | Ký hiệu logic | Java |
-|---|---|---|---|
-| AND | \(xy\), \(x\cdot y\) | \(x\land y\) | `x && y` |
-| OR bao hàm | \(x+y\) | \(x\lor y\) | `x || y` |
-| NOT | \(\overline{x}\), \(x'\) | \(\neg x\) | `!x` |
+- **Phủ định** (NOT): \(\neg x\), đảo giá trị của \(x\).
+- **Hội** (AND): \(x\land y\), bằng \(1\) khi cả \(x\) và \(y\) đều bằng \(1\).
+- **Tuyển** (OR): \(x\lor y\), bằng \(1\) khi ít nhất một trong hai giá trị bằng \(1\).
 
-Phép \(+\) trong bài là OR, không phải cộng số nguyên. Vì vậy:
+Bảng chân trị:
+
+| \(x\) | \(y\) | \(\neg x\) | \(x\land y\) | \(x\lor y\) |
+|---:|---:|---:|---:|---:|
+| 0 | 0 | 1 | 0 | 0 |
+| 0 | 1 | 1 | 0 | 1 |
+| 1 | 0 | 0 | 0 | 1 |
+| 1 | 1 | 0 | 1 | 1 |
+
+Trong một số tài liệu, phép AND được viết bằng phép nhân \(xy\), còn phép OR được viết bằng dấu cộng \(x+y\). Khi dùng ký hiệu này, phép cộng và nhân là phép toán Boolean, không phải phép cộng và nhân số học thông thường:
 
 \[
-1+1=1,
+x+y\equiv x\lor y,\qquad xy\equiv x\land y.
 \]
 
-không phải \(2\).
+Phủ định đôi khi được viết là \(\bar{x}\) hoặc \(x'\). Bài học dùng \(\neg x\) và thỉnh thoảng dùng \(xy\), \(x+y\) để biểu diễn ngắn gọn.
 
-OR cũng khác XOR. Ta có \(x+x=x\), trong khi \(x\oplus x=0\).
+## 2. Thế nào là một đẳng thức Boolean?
 
-### 1.1. Đẳng thức phải đúng với mọi cách gán
-
-Đẳng thức:
+Hai biểu thức Boolean \(F\) và \(G\) được gọi là **tương đương** nếu chúng cho cùng giá trị với mọi cách gán giá trị cho các biến:
 
 \[
-F(x_1,\ldots,x_n)=G(x_1,\ldots,x_n)
-\]
-
-có nghĩa hai biểu thức cho cùng kết quả với **mọi** bộ giá trị Boolean của các biến. Đôi khi cũng viết \(F\equiv G\) để nhấn mạnh tương đương logic.
-
-Hai biểu thức cùng đúng trong một trường hợp chưa đủ để kết luận đẳng thức. Ngược lại, chỉ cần tìm một bộ đầu vào cho kết quả khác nhau là bác bỏ được một đẳng thức được đề xuất.
-
-### 1.2. Thứ tự ưu tiên
-
-Theo quy ước thông thường, NOT được thực hiện trước AND, rồi đến OR. Do đó:
-
-\[
-x+yz=x+(yz),
-\]
-
-còn \((x+y)z\) là một biểu thức khác. Khi biến đổi các biểu thức dài, dùng ngoặc rõ ràng giúp giữ chính xác phạm vi của phép toán.
-
-## 2. Những đẳng thức nền tảng
-
-Các luật dưới đây áp dụng với mọi \(x,y,z\in\{0,1\}\).
-
-| Tên luật | Dạng OR | Dạng AND |
-|---|---|---|
-| Trung hòa | \(x+0=x\) | \(x\cdot1=x\) |
-| Thống trị | \(x+1=1\) | \(x\cdot0=0\) |
-| Lũy đẳng | \(x+x=x\) | \(xx=x\) |
-| Bù | \(x+x'=1\) | \(xx'=0\) |
-| Giao hoán | \(x+y=y+x\) | \(xy=yx\) |
-| Kết hợp | \((x+y)+z=x+(y+z)\) | \((xy)z=x(yz)\) |
-| Hấp thụ | \(x+xy=x\) | \(x(x+y)=x\) |
-| Phân phối | \(x+yz=(x+y)(x+z)\) | \(x(y+z)=xy+xz\) |
-
-Ngoài ra:
-
-\[
-(x')'=x,
-\qquad0'=1,
-\qquad1'=0.
-\]
-
-### 2.1. Lũy đẳng là điểm khác với đại số số học
-
-Nếu một điều kiện đã đúng, OR thêm chính điều kiện đó không tạo thêm trường hợp đúng. Nếu một điều kiện sai, AND thêm chính nó cũng vẫn sai. Vì vậy \(x+x=x\) và \(xx=x\).
-
-Không được suy luận theo kiểu \(x+x=2x\) hoặc coi \(x^2\) như một mức độ lớn hơn \(x\). Giá trị Boolean chỉ có hai khả năng.
-
-### 2.2. Hai dạng phân phối đều dùng được
-
-Ta quen với \(x(y+z)=xy+xz\) từ số học. Trong đại số Boolean còn có:
-
-\[
-x+yz=(x+y)(x+z).
-\]
-
-Chứng minh bằng khai triển:
-
-\[
-(x+y)(x+z)=xx+xz+xy+yz
-=x+xz+xy+yz.
-\]
-
-Dùng hấp thụ \(x+xz=x\), rồi \(x+xy=x\), thu được \(x+yz\).
-
-Ví dụ:
-
-\[
-a+bc=(a+b)(a+c).
-\]
-
-Không được chỉ thêm một ngoặc rồi bỏ mất thừa số, như viết sai thành \((a+b)c\).
-
-## 3. Luật hấp thụ loại điều kiện dư thừa
-
-Đẳng thức:
-
-\[
-x+xy=x
-\]
-
-có thể hiểu như sau: mọi trường hợp làm \(xy\) đúng đều đã làm \(x\) đúng. Vì thế OR thêm \(xy\) không mở rộng tập trường hợp được chấp nhận.
-
-Một chứng minh đại số là:
-
-\[
-x+xy=x\cdot1+xy=x(1+y)=x\cdot1=x.
-\]
-
-Dạng đối ngẫu:
-
-\[
-x(x+y)=x
-\]
-
-nói rằng khi đã yêu cầu \(x\), việc yêu cầu thêm “\(x\) hoặc \(y\)” không tạo ràng buộc mới.
-
-### 3.1. Ví dụ nhiều thừa số
-
-\[
-a+abc=a,
-\]
-
-vì có thể xem \(bc\) là một biểu thức Boolean duy nhất đóng vai trò \(y\).
-
-Tương tự:
-
-\[
-(a+b)+(a+b)c=a+b.
-\]
-
-Một luật không chỉ dùng với biến đơn. Có thể thay \(x,y\) bằng các biểu thức bất kỳ, miễn giữ đúng vị trí và phạm vi ngoặc.
-
-### 3.2. Một biến thể thường dùng
-
-\[
-\boxed{x+x'y=x+y.}
-\]
-
-Dùng phân phối OR trên AND:
-
-\[
-x+x'y=(x+x')(x+y)=1(x+y)=x+y.
-\]
-
-Trực giác: nếu \(x\) đúng, toàn biểu thức đúng; nếu \(x\) sai, \(x'\) đúng và kết quả do \(y\) quyết định. Đó cũng là hành vi của \(x+y\).
-
-Dạng đối ngẫu là:
-
-\[
-\boxed{x(x'+y)=xy.}
-\]
-
-## 4. De Morgan và phạm vi của phép phủ định
-
-Hai luật De Morgan là:
-
-\[
-\boxed{(x+y)'=x'y',}
-\]
-
-\[
-\boxed{(xy)'=x'+y'.}
-\]
-
-Khi đưa phủ định qua một phép toán:
-
-- OR đổi thành AND.
-- AND đổi thành OR.
-- Mỗi toán hạng đều được phủ định.
-
-Ví dụ:
-
-\[
-(a+bc)'=a'(bc)'=a'(b'+c').
-\]
-
-Nếu cần dạng OR của các tích, phân phối tiếp:
-
-\[
-(a+bc)'=a'b'+a'c'.
-\]
-
-Phủ định chỉ riêng từng biến mà giữ nguyên phép toán sẽ cho kết quả khác.
-
-### 4.1. Phủ định biểu thức lồng nhau
-
-Rút gọn:
-
-\[
-F=((a+b')c)'.
-\]
-
-Áp dụng De Morgan cho phép AND ngoài cùng:
-
-\[
-F=(a+b')'+c'.
-\]
-
-Tiếp tục cho OR bên trong:
-
-\[
-F=a'(b')'+c'=a'b+c'.
-\]
-
-Làm từ phạm vi ngoài vào trong giúp tránh bỏ sót dấu phủ định kép.
-
-### 4.2. Cách tìm phản ví dụ cho một luật phủ định sai
-
-Giả sử có đề xuất sai:
-
-\[
-(xy)'=x'y'.
-\]
-
-Chọn \(x=0,y=1\). Vế trái bằng \(1\), còn vế phải bằng \(1\cdot0=0\). Một dòng này đủ bác bỏ đề xuất.
-
-## 5. Nguyên lý đối ngẫu
-
-Các luật Boolean thường xuất hiện theo cặp. Để lấy biểu thức đối ngẫu:
-
-- Đổi OR thành AND và AND thành OR.
-- Đổi \(0\) thành \(1\), \(1\) thành \(0\).
-- Giữ nguyên biến và dấu phủ định của chúng.
-
-Ví dụ, đối ngẫu của:
-
-\[
-x+0=x
-\]
-
-là:
-
-\[
-x\cdot1=x.
-\]
-
-Đối ngẫu của \(x+xy=x\) là \(x(x+y)=x\).
-
-Hệ tiên đề Boolean đối xứng theo phép đổi này, nên một đẳng thức suy ra từ các luật Boolean có đẳng thức đối ngẫu tương ứng. Nguyên lý này giúp nhớ luật và kiểm tra sự cân xứng của phép biến đổi.
-
-Lấy đối ngẫu không phải lấy phủ định toàn biểu thức. Khi lấy phủ định, phải dùng De Morgan và phủ định các toán hạng; khi lấy đối ngẫu, các biến không tự đổi thành phần bù.
-
-## 6. Gom các trường hợp bù nhau
-
-Một mẫu quan trọng là:
-
-\[
-xy+xy'=x(y+y')=x.
-\]
-
-Hai trường hợp \(y\) đúng và \(y\) sai đã bao phủ mọi khả năng, nên biến \(y\) không còn ảnh hưởng kết quả khi đã có \(x\).
-
-Tương tự:
-
-\[
-(x+y)(x+y')=x+yy'=x.
+F\equiv G
+\iff
+\forall \text{ phép gán }v,\quad F(v)=G(v).
 \]
 
 Ví dụ:
 
 \[
-ab+a'b=(a+a')b=b.
+x\land(y\lor z)
+\equiv
+(x\land y)\lor(x\land z).
 \]
 
-Đây là cách loại một biến xuất hiện ở cả dạng trực tiếp và dạng phủ định trong những phần giống nhau còn lại.
+Đây là luật phân phối. Đẳng thức đúng với mọi giá trị của \(x,y,z\), không chỉ với một bộ giá trị cụ thể.
 
-Cần thật sự khớp phần chung. Từ \(ab+a'c\) không được suy ra \(b+c\): khi \(a=1,b=0,c=1\), biểu thức đầu bằng \(0\), còn \(b+c=1\).
+Cần phân biệt hai khái niệm:
 
-## 7. Luật đồng thuận
+- \(F=1\) là phát biểu rằng biểu thức \(F\) có giá trị đúng trong một phép gán cụ thể.
+- \(F\equiv G\) là phát biểu rằng hai biểu thức luôn có cùng giá trị trong mọi phép gán.
 
-Đẳng thức đồng thuận là:
+Muốn chứng minh một đẳng thức, ta có thể lập bảng chân trị cho mọi tổ hợp biến hoặc biến đổi một vế bằng các luật đã biết cho đến khi thu được vế còn lại.
+
+## 3. Các luật cơ bản của đại số Boolean
+
+Các luật dưới đây là nền tảng để rút gọn và biến đổi biểu thức.
+
+### Luật đồng nhất
 
 \[
-\boxed{xy+x'z+yz=xy+x'z.}
+x\land1=x,\qquad x\lor0=x.
 \]
 
-Hạng \(yz\) là phần dư thừa. Khi \(yz=1\), cả \(y,z\) đều bằng \(1\): nếu \(x=1\), hạng \(xy\) đúng; nếu \(x=0\), hạng \(x'z\) đúng. Vì thế \(yz\) không tạo trường hợp đúng mới.
+Giá trị \(1\) là phần tử đồng nhất của AND; giá trị \(0\) là phần tử đồng nhất của OR.
 
-Một chứng minh đại số:
+### Luật thống trị
+
+\[
+x\land0=0,\qquad x\lor1=1.
+\]
+
+AND với \(0\) luôn cho \(0\); OR với \(1\) luôn cho \(1\).
+
+### Luật lũy đẳng
+
+\[
+x\land x=x,\qquad x\lor x=x.
+\]
+
+Lặp lại cùng một điều kiện không làm thay đổi kết quả.
+
+### Luật bù
+
+\[
+x\land\neg x=0,\qquad x\lor\neg x=1.
+\]
+
+Một biến và phủ định của nó không thể đồng thời đúng; ít nhất một trong hai phải đúng.
+
+### Luật phủ định kép
+
+\[
+\neg(\neg x)=x.
+\]
+
+Phủ định hai lần trả lại giá trị ban đầu.
+
+### Luật giao hoán
+
+\[
+x\land y=y\land x,
+\qquad
+x\lor y=y\lor x.
+\]
+
+Đổi thứ tự hai toán hạng không làm thay đổi kết quả.
+
+### Luật kết hợp
+
+\[
+(x\land y)\land z=x\land(y\land z),
+\]
+
+\[
+(x\lor y)\lor z=x\lor(y\lor z).
+\]
+
+Có thể thay đổi cách đặt ngoặc của các phép AND liên tiếp hoặc OR liên tiếp.
+
+### Luật phân phối
+
+AND phân phối qua OR:
+
+\[
+x\land(y\lor z)
+\equiv
+(x\land y)\lor(x\land z).
+\]
+
+OR cũng phân phối qua AND:
+
+\[
+x\lor(y\land z)
+\equiv
+(x\lor y)\land(x\lor z).
+\]
+
+Cả hai luật đều có vai trò quan trọng khi khai triển hoặc thu gọn biểu thức.
+
+### Luật hấp thụ
+
+\[
+x\lor(x\land y)=x,
+\]
+
+\[
+x\land(x\lor y)=x.
+\]
+
+Nếu \(x\) đã đúng thì \(x\land y\) không thể làm thay đổi kết quả của phép OR với \(x\). Tương tự, \(x\land(x\lor y)\) luôn bằng \(x\).
+
+## 4. Luật De Morgan
+
+Luật De Morgan mô tả cách phủ định phân phối qua AND và OR:
+
+\[
+\boxed{\neg(x\land y)=\neg x\lor\neg y}
+\]
+
+\[
+\boxed{\neg(x\lor y)=\neg x\land\neg y}
+\]
+
+Với nhiều biến:
+
+\[
+\neg(x_1\land x_2\land\cdots\land x_n)
+=
+\neg x_1\lor\neg x_2\lor\cdots\lor\neg x_n,
+\]
+
+\[
+\neg(x_1\lor x_2\lor\cdots\lor x_n)
+=
+\neg x_1\land\neg x_2\land\cdots\land\neg x_n.
+\]
+
+Ví dụ, phủ định điều kiện “người dùng đã đăng nhập và có quyền quản trị” là “người dùng chưa đăng nhập hoặc không có quyền quản trị”:
+
+\[
+\neg(LoggedIn\land Admin)
+\equiv
+\neg LoggedIn\lor\neg Admin.
+\]
+
+Khi phủ định một biểu thức có nhiều phép toán, hãy đổi AND thành OR, OR thành AND và phủ định từng thành phần. Chỉ đặt dấu phủ định trước toàn bộ biểu thức mà không đổi phép toán bên trong sẽ dẫn đến kết quả sai.
+
+## 5. Luật Boolean hữu ích khi rút gọn
+
+Ngoài các luật cơ bản, một số đẳng thức sau giúp rút gọn biểu thức nhanh hơn.
+
+### Hấp thụ có phủ định
+
+\[
+x\lor(\neg x\land y)=x\lor y.
+\]
+
+Có thể chứng minh bằng phân phối:
 
 \[
 \begin{aligned}
-xy+x'z+yz
-&=xy+x'z+yz(x+x')\\
-&=xy+x'z+xyz+x'yz\\
-&=xy(1+z)+x'z(1+y)\\
-&=xy+x'z.
+x\lor(\neg x\land y)
+&=(x\lor\neg x)\land(x\lor y)\\
+&=1\land(x\lor y)\\
+&=x\lor y.
 \end{aligned}
 \]
 
-Dạng đối ngẫu:
+Đẳng thức đối ngẫu là:
 
 \[
-(x+y)(x'+z)(y+z)=(x+y)(x'+z).
+x\land(\neg x\lor y)=x\land y.
 \]
+
+### Luật đồng thuận (consensus)
+
+\[
+xy\lor\neg x\,z\lor yz
+\equiv
+xy\lor\neg x\,z.
+\]
+
+Thành phần \(yz\) là dư thừa vì khi \(y=z=1\), hoặc \(x=1\) và \(xy=1\), hoặc \(x=0\) và \(\neg xz=1\). Do đó hai thành phần đầu đã bao phủ mọi trường hợp làm \(yz\) đúng.
 
 Ví dụ:
 
 \[
-ab+a'c+bc=ab+a'c.
+AB\lor\neg A\,C\lor BC
+\equiv AB\lor\neg A\,C.
 \]
 
-Nhận diện phần đồng thuận giúp rút gọn các biểu thức không có ngay dạng hấp thụ đơn giản \(x+xy\).
+Luật này có ích khi loại bỏ một hạng tử dư trong biểu thức tổng các tích.
 
-## 8. Một ví dụ biến đổi đầy đủ
+### Phủ định của hằng số
+
+\[
+\neg0=1,\qquad \neg1=0.
+\]
+
+Đây là trường hợp trực tiếp của định nghĩa phép phủ định.
+
+## 6. Nguyên lý đối ngẫu
+
+Mỗi đẳng thức Boolean có một đẳng thức **đối ngẫu** thu được bằng cách đồng thời:
+
+- Đổi AND \((\land)\) thành OR \((\lor)\), và OR thành AND.
+- Đổi hằng số \(0\) thành \(1\), và \(1\) thành \(0\).
+- Giữ nguyên biến và phép phủ định.
+
+Nếu một đẳng thức là đúng trong đại số Boolean, đẳng thức đối ngẫu của nó cũng đúng.
+
+Ví dụ, luật đồng nhất:
+
+\[
+x\land1=x
+\]
+
+có đối ngẫu:
+
+\[
+x\lor0=x.
+\]
+
+Luật thống trị:
+
+\[
+x\land0=0
+\]
+
+có đối ngẫu:
+
+\[
+x\lor1=1.
+\]
+
+Luật phân phối thứ nhất có đối ngẫu là luật phân phối thứ hai. Nguyên lý đối ngẫu giúp ghi nhớ và suy ra các luật theo cặp, nhưng cần đổi đồng thời cả phép toán và hằng số. Chỉ đổi một phần sẽ không tạo ra đẳng thức đối ngẫu.
+
+## 7. Chứng minh đẳng thức bằng bảng chân trị
+
+Bảng chân trị kiểm tra đẳng thức bằng cách xét mọi tổ hợp giá trị của các biến. Với \(n\) biến Boolean, có \(2^n\) phép gán.
+
+Ví dụ chứng minh:
+
+\[
+x\lor(x\land y)\equiv x.
+\]
+
+| \(x\) | \(y\) | \(x\land y\) | \(x\lor(x\land y)\) | \(x\) |
+|---:|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 | 0 |
+| 0 | 1 | 0 | 0 | 0 |
+| 1 | 0 | 0 | 1 | 1 |
+| 1 | 1 | 1 | 1 | 1 |
+
+Hai cột cuối giống nhau ở mọi dòng, nên hai biểu thức tương đương.
+
+### Khi nào nên dùng bảng chân trị?
+
+- Khi biểu thức có ít biến và cần kiểm tra nhanh một đẳng thức.
+- Khi muốn phát hiện một phép biến đổi sai.
+- Khi cần xác định biểu thức đúng trong những tổ hợp đầu vào nào.
+
+Với nhiều biến, bảng chân trị có \(2^n\) dòng và nhanh chóng trở nên lớn. Khi đó, biến đổi đại số thường gọn hơn và cho thấy lý do hai biểu thức tương đương.
+
+## 8. Chứng minh đẳng thức bằng biến đổi đại số
+
+Một cách chứng minh khác là bắt đầu từ một vế, áp dụng từng luật có tên rõ ràng và kết thúc ở vế còn lại. Mỗi dòng phải tương đương với dòng trước.
+
+Ví dụ chứng minh:
+
+\[
+x\land(y\lor\neg y)=x.
+\]
+
+Ta có:
+
+\[
+\begin{aligned}
+x\land(y\lor\neg y)
+&=x\land1 &&\text{(luật bù)}\\
+&=x &&\text{(luật đồng nhất).}
+\end{aligned}
+\]
+
+Một chứng minh khác cho luật hấp thụ:
+
+\[
+\begin{aligned}
+x\lor(x\land y)
+&=(x\land1)\lor(x\land y)\\
+&=x\land(1\lor y) &&\text{(phân phối)}\\
+&=x\land1 &&\text{(thống trị)}\\
+&=x. &&\text{(đồng nhất)}
+\end{aligned}
+\]
+
+Việc ghi tên luật giúp người đọc kiểm tra được từng bước và giúp phát hiện chính xác chỗ sai nếu một phép biến đổi không hợp lệ.
+
+## 9. Ví dụ rút gọn biểu thức
+
+### Ví dụ 1: loại bỏ điều kiện lặp
 
 Rút gọn:
 
 \[
-F=(a+b)(a+b')+a'c+ac.
+F=x\land y\lor x\land\neg y.
 \]
 
-Trước hết, dùng mẫu hai trường hợp bù nhau:
+Nhóm nhân tử chung \(x\):
 
 \[
-(a+b)(a+b')=a+bb'=a.
+\begin{aligned}
+F
+&=x\land(y\lor\neg y)\\
+&=x\land1\\
+&=x.
+\end{aligned}
 \]
 
-Do đó:
+Vậy \(F\equiv x\). Biến \(y\) không ảnh hưởng đến kết quả.
+
+### Ví dụ 2: rút gọn tích của hai tổng
+
+Rút gọn:
 
 \[
-F=a+a'c+ac.
+F=(x\lor y)\land(x\lor\neg y).
 \]
 
-Gom hai hạng chứa \(c\):
+Dùng luật phân phối:
 
 \[
-a'c+ac=(a'+a)c=1c=c.
+\begin{aligned}
+F
+&=x\lor(y\land\neg y)\\
+&=x\lor0\\
+&=x.
+\end{aligned}
 \]
 
-Vậy:
+### Ví dụ 3: rút gọn biểu thức có ba hạng tử
+
+Cho:
 
 \[
-\boxed{F=a+c.}
+F=\neg x\land y\lor x\land y\lor x\land\neg y.
 \]
 
-Kết quả không còn phụ thuộc vào \(b\). Đây không chỉ là cách viết ngắn hơn: nó cho biết thay đổi \(b\), khi giữ \(a,c\) cố định, không làm đổi đầu ra.
-
-### 8.1. Kiểm tra bằng bảng chân trị
-
-| \(a\) | \(b\) | \(c\) | \((a+b)(a+b')+a'c+ac\) | \(a+c\) |
-|---:|---:|---:|---:|---:|
-| 0 | 0 | 0 | 0 | 0 |
-| 0 | 0 | 1 | 1 | 1 |
-| 0 | 1 | 0 | 0 | 0 |
-| 0 | 1 | 1 | 1 | 1 |
-| 1 | 0 | 0 | 1 | 1 |
-| 1 | 0 | 1 | 1 | 1 |
-| 1 | 1 | 0 | 1 | 1 |
-| 1 | 1 | 1 | 1 | 1 |
-
-Hai cột kết quả trùng nhau trên đủ tám cách gán, nên bảng cũng xác minh đẳng thức.
-
-### 8.2. Một ví dụ có phủ định
+Nhóm hai hạng tử đầu:
 
 \[
-G=(a'+b')'+ab'.
+\begin{aligned}
+F
+&=y\land(\neg x\lor x)\lor x\land\neg y\\
+&=y\land1\lor x\land\neg y\\
+&=y\lor(x\land\neg y)\\
+&=(y\lor x)\land(y\lor\neg y)\\
+&=(x\lor y)\land1\\
+&=x\lor y.
+\end{aligned}
 \]
 
-Dùng De Morgan và phủ định kép:
+Vậy biểu thức ban đầu tương đương \(x\lor y\).
+
+### Ví dụ 4: áp dụng luật De Morgan
+
+Rút gọn phủ định:
 
 \[
-G=ab+ab'.
+F=\neg\big((x\land y)\lor z\big).
 \]
 
-Đặt \(a\) làm thừa số chung:
+Áp dụng De Morgan hai lần:
 
 \[
-G=a(b+b')=a.
+\begin{aligned}
+F
+&=\neg(x\land y)\land\neg z\\
+&=(\neg x\lor\neg y)\land\neg z.
+\end{aligned}
 \]
 
-Mỗi bước đều là một đẳng thức, nên có thể nối chúng thành chuỗi chứng minh mà không thay đổi ý nghĩa.
+Dạng này có thể hữu ích khi chuyển điều kiện phủ định thành các điều kiện thành phần.
 
-## 9. Rút gọn điều kiện trong chương trình
+## 10. Dạng tổng các tích và tích các tổng
 
-Giả sử ba giá trị Boolean đã được xác định:
+Hai dạng biểu thức thường dùng trong đại số Boolean là:
 
-- `isBlocked`: tài khoản đang bị chặn.
-- `hasRole`: có vai trò cho phép.
-- `hasTicket`: có quyền truy cập thông qua vé hợp lệ.
+- **Tổng các tích (SOP – Sum of Products):** OR của các hạng tử AND, ví dụ \(xy\lor\neg xz\).
+- **Tích các tổng (POS – Product of Sums):** AND của các hạng tử OR, ví dụ \((x\lor y)\land(\neg x\lor z)\).
 
-Một điều kiện có thể được viết:
+Nhờ luật phân phối, một biểu thức có thể được khai triển về SOP hoặc POS. Hai dạng này thường xuất hiện trong thiết kế mạch logic và biểu diễn hàm Boolean.
 
-```java
-boolean allowed = (!isBlocked && hasRole)
-        || (!isBlocked && hasTicket)
-        || (!isBlocked && hasRole && hasTicket);
-```
+Với một hàm Boolean có số biến hữu hạn:
 
-Đặt \(u=\neg\texttt{isBlocked}\), \(r=\texttt{hasRole}\), \(t=\texttt{hasTicket}\). Ta có:
+- SOP chuẩn có thể được tạo từ các hàng của bảng chân trị mà đầu ra bằng \(1\). Mỗi hàng tạo một minterm, tức phép AND chứa mọi biến đúng hoặc phủ định theo giá trị của hàng.
+- POS chuẩn có thể được tạo từ các hàng mà đầu ra bằng \(0\). Mỗi hàng tạo một maxterm, tức phép OR chứa mọi biến hoặc phủ định của chúng để biểu thức bằng \(0\) đúng tại hàng đó.
 
-\[
-ur+ut+urt.
-\]
+Các dạng chuẩn giúp biểu diễn hàm một cách có hệ thống. Chúng không nhất thiết là biểu thức ngắn nhất; sau khi có dạng chuẩn, ta có thể tiếp tục rút gọn bằng các luật Boolean.
 
-Hấp thụ \(ur+urt=ur\), rồi đặt \(u\) làm thừa số chung:
+## 11. Biến đổi biểu thức điều kiện trong chương trình
 
-\[
-ur+ut=u(r+t).
-\]
+Xét điều kiện:
 
-Điều kiện tương đương là:
-
-```java
-boolean allowed = !isBlocked && (hasRole || hasTicket);
-```
-
-Biểu thức sau thể hiện rõ quy tắc nghiệp vụ: tài khoản phải không bị chặn và phải có ít nhất một trong hai căn cứ cho phép.
-
-### 9.1. Tương đương giá trị và hành vi thực thi
-
-Các đẳng thức trong bài xét các toán hạng như những giá trị Boolean đã xác định. Trong mã thực tế, một toán hạng có thể là lời gọi hàm, truy cập dữ liệu hoặc phép tính có thể ném ngoại lệ.
-
-Java dùng đánh giá ngắn mạch cho `&&` và `||`. Biến đổi:
-
-```java
-(p() && q()) || (p() && r())
-```
-
-thành:
-
-```java
-p() && (q() || r())
-```
-
-có thể giảm số lần gọi `p()`. Nếu `p()` làm thay đổi trạng thái hoặc trả kết quả khác nhau giữa các lần gọi, hai đoạn mã không nhất thiết có cùng hành vi.
-
-Tương tự, đổi thứ tự trong:
-
-```java
-value != null && value.isReady()
-```
-
-có thể làm mất điều kiện bảo vệ truy cập `null`. Luật giao hoán áp dụng cho giá trị logic, còn biểu thức có một phép tính chưa được xác định ở một số trạng thái cần được xét theo ngữ nghĩa thực thi.
-
-Vì vậy, trước khi áp dụng biến đổi đại số vào mã, phải biết các toán hạng có ổn định, không có tác dụng phụ và được xác định trong những trường hợp đánh giá mới hay không.
-
-## 10. Chứng minh bằng chương trình cho số biến nhỏ
-
-Với \(n\) biến, có đúng \(2^n\) cách gán. Có thể duyệt hết để kiểm tra hai biểu thức cụ thể.
-
-```java
-public class BooleanIdentity {
-    static boolean original(boolean a, boolean b, boolean c) {
-        return ((a || b) && (a || !b))
-            || (!a && c)
-            || (a && c);
-    }
-
-    static boolean simplified(boolean a, boolean b, boolean c) {
-        return a || c;
-    }
-
-    public static void main(String[] args) {
-        for (int mask = 0; mask < 8; mask++) {
-            boolean a = (mask & 4) != 0;
-            boolean b = (mask & 2) != 0;
-            boolean c = (mask & 1) != 0;
-
-            if (original(a, b, c) != simplified(a, b, c)) {
-                System.out.printf(
-                    "Different at a=%s, b=%s, c=%s%n", a, b, c
-                );
-                return;
-            }
-        }
-        System.out.println("Equivalent for all 8 assignments");
-    }
+~~~java
+if (isLoggedIn && (isAdmin || isOwner)) {
+    allowAccess();
 }
-```
+~~~
 
-Vì các hàm chỉ tính từ ba tham số Boolean và không có tác dụng phụ, phép duyệt này kiểm tra đầy đủ mọi đầu vào của chúng.
-
-Với tổng kích thước biểu thức là \(L\), cách duyệt trực tiếp có chi phí khoảng \(O(2^nL)\) nếu mỗi lần đánh giá mất \(O(L)\). Vì thế bảng chân trị thích hợp cho ít biến, còn biến đổi đại số thường làm rõ cấu trúc hơn khi biểu thức lớn.
-
-Một vài mẫu thử không thay thế được việc duyệt đủ hoặc chứng minh. Nếu muốn bác bỏ một phép rút gọn, chương trình chỉ cần tìm được một cách gán khác kết quả.
-
-## 11. Biểu thức ngắn hơn theo tiêu chí nào?
-
-Rút gọn không nhất thiết có một đáp án duy nhất. Hai biểu thức tương đương có thể phù hợp với những mục tiêu khác nhau:
-
-- Ít lần xuất hiện của biến hoặc biểu thức con.
-- Ít phép toán.
-- Ít tầng tính toán.
-- Dễ đọc và diễn đạt trực tiếp điều kiện của bài toán.
-- Phù hợp một dạng cổng logic hoặc cách triển khai cụ thể.
-
-Ví dụ:
+Điều kiện có dạng:
 
 \[
-ab+ac=a(b+c).
+LoggedIn\land(Admin\lor Owner).
 \]
 
-Nếu dùng cổng AND và OR hai đầu vào, biểu thức đầu có thể triển khai trực tiếp bằng hai cổng AND và một cổng OR; biểu thức sau bằng một cổng OR và một cổng AND. Theo cách đếm này, đặt thừa số chung giảm số cổng từ ba xuống hai.
+Dùng luật phân phối, biểu thức tương đương:
 
-Nhưng một tiêu chí khác có thể ưu tiên dạng tổng các tích để ghép với phần mạch xung quanh. Không nên gọi một dạng là “tối giản tuyệt đối” nếu chưa nêu tiêu chí và chưa chứng minh tính tối ưu theo tiêu chí đó.
+\[
+(LoggedIn\land Admin)\lor(LoggedIn\land Owner).
+\]
 
-Trong mã ứng dụng, một điều kiện ngắn nhưng khó hiểu hoặc làm mất ý nghĩa của các trường hợp có thể kém hữu ích hơn một biểu thức tương đương có tên biến rõ ràng.
+Hai cách viết có cùng ý nghĩa logic. Dạng ban đầu thường dễ đọc hơn vì thể hiện rõ yêu cầu đăng nhập trước, sau đó chỉ cần một trong hai vai trò. Dạng phân phối có thể hữu ích khi cần phân tích riêng từng nhánh.
 
-## 12. Quy trình biến đổi có hệ thống
+Một ví dụ khác, điều kiện phủ định:
 
-Một cách làm thực tế là:
+~~~java
+if (!(isLoggedIn && hasPermission)) {
+    denyAccess();
+}
+~~~
 
-1. **Chuẩn hóa ký hiệu và ngoặc.** Xác định rõ phạm vi mỗi phủ định, AND và OR.
-2. **Đưa phủ định về vị trí dễ xử lý.** Dùng De Morgan và loại phủ định kép khi phù hợp.
-3. **Tìm phần trùng hoặc bị bao phủ.** Áp dụng lũy đẳng và hấp thụ.
-4. **Gom các trường hợp bù nhau.** Tìm \(xy+xy'\), \((x+y)(x+y')\) hoặc biến thể.
-5. **Đặt thừa số chung hoặc dùng phân phối có mục tiêu.** Tránh khai triển khiến biểu thức lớn lên mà không tạo cơ hội rút gọn.
-6. **Tìm hạng đồng thuận nếu còn phần dư thừa.** Kiểm tra đúng mẫu trước khi bỏ hạng.
-7. **Xác minh kết quả.** Dùng chuỗi đẳng thức rõ ràng; với ít biến có thể thêm bảng chân trị.
+Theo De Morgan, điều kiện tương đương:
 
-Không phải lúc nào cũng làm theo đúng thứ tự này. Mục đích là mỗi bước có lý do và giữ được tương đương, thay vì biến đổi theo cảm giác.
+~~~java
+if (!isLoggedIn || !hasPermission) {
+    denyAccess();
+}
+~~~
 
-### 12.1. Khi mắc kẹt, xem lại mục tiêu
+Khi biến đổi điều kiện chương trình, cần giữ nguyên ngữ nghĩa của toán tử. Trong Java, && và || là phép AND/OR logic có đánh giá ngắn mạch; & và | cũng có thể hoạt động trên Boolean nhưng không có cùng hành vi đánh giá ngắn mạch. Đẳng thức đại số mô tả giá trị logic, còn việc thay toán tử trong mã có thể ảnh hưởng đến tác dụng phụ hoặc ngoại lệ khi đánh giá biểu thức.
 
-Phân phối làm biểu thức thành nhiều hạng hơn có thể hữu ích nếu sau đó xuất hiện hấp thụ hoặc hai hạng bù nhau. Đặt thừa số chung có thể hữu ích nếu muốn giảm lặp lại một điều kiện.
+## 12. Quy trình rút gọn một biểu thức Boolean
 
-Một bước làm biểu thức tạm thời dài hơn vẫn có thể đúng và có ích. Điều quyết định là nó mở ra quy luật nào ở bước tiếp theo, không chỉ độ dài ngay tại thời điểm đó.
+Khi cần chứng minh hai biểu thức tương đương hoặc tìm biểu thức gọn hơn, hãy làm theo trình tự:
 
-## 13. Những nhầm lẫn thường gặp
+1. Xác định các biến và quy ước \(0/1\), AND, OR, NOT.
+2. Đặt ngoặc để thể hiện rõ thứ tự phép toán.
+3. Tìm các cặp bù như \(x\land\neg x\) hoặc \(x\lor\neg x\).
+4. Tìm nhân tử chung để dùng phân phối, hoặc dùng De Morgan để chuyển phủ định.
+5. Kiểm tra luật hấp thụ và luật đồng thuận để loại bỏ phần dư.
+6. Nếu cần, đưa biểu thức về SOP hoặc POS.
+7. Kiểm tra kết quả bằng bảng chân trị hoặc thay ngược các luật đã dùng.
 
-| Nhầm lẫn | Cách hiểu đúng |
-|---|---|
-| Dấu \(+\) là cộng số nguyên | Ở đây là OR, có \(x+x=x\) |
-| OR và XOR giống nhau | Với \(x=1\), \(x+x=1\) còn \(x\oplus x=0\) |
-| Phủ định chỉ cần phủ định từng biến | Còn phải đổi AND và OR theo De Morgan |
-| \(x+yz=(x+y)z\) | Dạng đúng là \((x+y)(x+z)\) |
-| Từ \(xy=xz\) luôn khử được \(x\) | Khi \(x=0\), hai vế đều bằng \(0\) dù \(y\ne z\) |
-| Hai biểu thức cùng kết quả ở vài mẫu thì là đẳng thức | Cần đúng với mọi cách gán |
-| Mọi cách viết ngắn hơn đều là tối ưu | Tối ưu phụ thuộc tiêu chí và tập phép toán được dùng |
-| Đổi biểu thức logic luôn giữ nguyên số lần gọi hàm | Ngắn mạch và tác dụng phụ có thể làm hành vi khác |
-| Luật hai giá trị tự áp dụng cho mọi hệ logic | Nếu có giá trị chưa biết hoặc ngữ nghĩa khác, phải kiểm tra luật theo hệ đó |
+Không có một thứ tự biến đổi duy nhất cho mọi biểu thức. Có thể thử nhiều luật, nhưng mỗi bước phải giữ tương đương logic. Mục tiêu cũng cần được xác định: biểu thức ngắn nhất về số ký hiệu, biểu thức dễ đọc, hoặc biểu thức phù hợp với cấu trúc mạch có thể là các yêu cầu khác nhau.
+
+## 13. Những lỗi thường gặp
+
+- **Nhầm phép toán Boolean với số học:** \(1+1=1\) trong phép OR Boolean, còn \(1+1=2\) trong số học thông thường.
+- **Chỉ đổi một phép toán khi áp dụng De Morgan:** phủ định của AND là OR của các phủ định; phủ định của OR là AND của các phủ định.
+- **Bỏ ngoặc không đúng:** biểu thức \(x\lor y\land z\) thường được hiểu là \(x\lor(y\land z)\), nhưng nên dùng ngoặc khi trình bày phép biến đổi.
+- **Dùng luật phân phối sai chiều:** cả hai dạng phân phối đều đúng, nhưng phải giữ đủ các hạng tử.
+- **Nhầm tương đương với cùng giá trị trong một trường hợp:** đẳng thức Boolean phải đúng với mọi phép gán.
+- **Bỏ mất điều kiện khi rút gọn:** hãy kiểm tra lại bằng bảng chân trị hoặc một phép biến đổi ngược.
+- **Không phân biệt đại số và cách đánh giá trong mã:** phép biến đổi giá trị logic không tự bảo đảm tác dụng phụ và thứ tự thực thi giống nhau.
 
 ## 14. Bài tập tự kiểm tra
 
-### Bài 1. Hấp thụ
-
-Rút gọn \(a+ab+abc\).
-
-**Lời giải:** \(a+ab=a\), rồi \(a+abc=a\). Kết quả là \(a\).
-
-### Bài 2. Hai trường hợp bù nhau
-
-Rút gọn \(ab+ab'\).
-
-**Lời giải:** \(a(b+b')=a\cdot1=a\).
-
-### Bài 3. Một biến thể hấp thụ
-
-Rút gọn \(a+a'b\).
-
-**Lời giải:**
+**Bài 1.** Dùng luật đồng nhất, thống trị và bù để rút gọn:
 
 \[
-a+a'b=(a+a')(a+b)=a+b.
+F=x\land1\lor y\land0.
 \]
 
-### Bài 4. De Morgan
-
-Biến đổi \((ab+c)'\) thành biểu thức chỉ phủ định các biến đơn.
-
-**Lời giải:**
+**Bài 2.** Chứng minh:
 
 \[
-(ab+c)'=(ab)'c'=(a'+b')c'.
+x\lor(x\land y)\equiv x.
 \]
 
-### Bài 5. Đồng thuận
+**Bài 3.** Áp dụng De Morgan để viết lại:
 
-Rút gọn \(pq+p'r+qr\).
+\[
+\neg(x\lor(y\land z)).
+\]
 
-**Đáp án:** \(pq+p'r\), theo luật đồng thuận.
+**Bài 4.** Rút gọn:
 
-### Bài 6. Phân phối kép
+\[
+F=x\land y\lor x\land\neg y.
+\]
 
-Rút gọn \((a+b)(a+b')\).
+**Bài 5.** Rút gọn:
 
-**Lời giải:** \(a+bb'=a+0=a\).
+\[
+F=(x\lor y)\land(x\lor\neg y).
+\]
 
-### Bài 7. Tìm phản ví dụ
+**Bài 6.** Dùng luật đồng thuận để rút gọn:
 
-Có đúng rằng \(a(b+c)=ab+c\) không?
+\[
+F=xy\lor\neg xz\lor yz.
+\]
 
-**Đáp án:** Không. Chọn \(a=0,b=0,c=1\): vế trái bằng \(0\), vế phải bằng \(1\). Phân phối đúng phải là \(ab+ac\).
+**Bài 7.** Viết điều kiện “người dùng đã đăng nhập và là quản trị viên hoặc chủ sở hữu” thành biểu thức Boolean. Sau đó phủ định điều kiện bằng luật De Morgan.
 
-### Bài 8. Biến có thật sự ảnh hưởng không?
+### Đáp án gợi ý
 
-Biểu thức \(xy+xy'+z\) có phụ thuộc vào \(y\) không?
+1. \(F=x\lor0=x\).
+2. Theo luật phân phối: \(x\lor(x\land y)=(x\lor x)\land(x\lor y)=x\land(x\lor y)=x\), dùng lũy đẳng và hấp thụ; hoặc áp dụng trực tiếp luật hấp thụ.
+3. \(\neg x\land\neg(y\land z)=\neg x\land(\neg y\lor\neg z)\).
+4. \(F=x\land(y\lor\neg y)=x\land1=x\).
+5. \(F=x\lor(y\land\neg y)=x\lor0=x\).
+6. \(F=xy\lor\neg xz\); hạng tử \(yz\) là hạng tử đồng thuận dư thừa.
+7. Đặt \(L\) là đã đăng nhập, \(A\) là quản trị viên, \(O\) là chủ sở hữu. Điều kiện là \(L\land(A\lor O)\). Phủ định là \(\neg L\lor(\neg A\land\neg O)\).
 
-**Đáp án:** Không. Nó rút gọn thành \(x+z\), nên giữ \(x,z\) cố định thì mọi thay đổi của \(y\) đều không đổi kết quả.
+## Kết luận
 
-### Bài 9. Áp dụng vào mã
-
-Có thể thay `check() || check()` bằng `check()` chỉ dựa vào luật \(x+x=x\) không?
-
-**Đáp án:** Chưa đủ. Nếu lời gọi đầu trả `false`, biểu thức ban đầu gọi `check()` lần nữa. Cần biết hàm có kết quả ổn định và việc bỏ lời gọi thứ hai không đổi hành vi có ý nghĩa của chương trình.
-
-## 15. Các mốc cần nắm
-
-Đẳng thức Boolean là tương đương đúng với mọi cách gán giá trị. Các luật lũy đẳng, hấp thụ, bù, phân phối và De Morgan là công cụ chính để biến đổi; luật đồng thuận giúp loại các hạng dư thừa khó thấy hơn. Mỗi phép thay thế có thể áp dụng cho cả biểu thức con nếu giữ đúng phạm vi ngoặc.
-
-Khi dùng trong khoa học máy tính, chuỗi đẳng thức cung cấp chứng minh cho việc rút gọn điều kiện hoặc thiết kế mạch. Với mã có lời gọi hàm hay truy cập có điều kiện, cần xét thêm ngữ nghĩa thực thi để phép biến đổi giá trị logic cũng giữ được hành vi chương trình cần thiết.
+Đẳng thức Boolean khẳng định hai biểu thức cho cùng kết quả với mọi phép gán biến. Các luật đồng nhất, thống trị, bù, lũy đẳng, giao hoán, kết hợp, phân phối, hấp thụ, De Morgan và đối ngẫu cung cấp cơ sở để chứng minh và rút gọn biểu thức. Có thể xác minh bằng bảng chân trị hoặc biến đổi đại số từng bước. Trong khoa học máy tính, những kỹ thuật này giúp đơn giản hóa điều kiện chương trình, phân tích bộ lọc và thiết kế mạch logic, đồng thời yêu cầu phân biệt giá trị Boolean với chi tiết đánh giá biểu thức trong ngôn ngữ lập trình.

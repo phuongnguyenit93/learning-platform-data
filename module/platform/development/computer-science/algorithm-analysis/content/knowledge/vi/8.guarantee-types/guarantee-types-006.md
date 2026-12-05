@@ -1,396 +1,503 @@
 # Chi phí khấu hao trên cả chuỗi thao tác
 
-Một cấu trúc dữ liệu có thể thực hiện phần lớn thao tác rất nhanh nhưng thỉnh thoảng phải làm một công việc lớn. Ví dụ, thêm một phần tử vào cuối mảng động thường chỉ ghi vào ô kế tiếp, nhưng khi mảng đầy, chương trình phải cấp phát vùng nhớ mới và sao chép toàn bộ phần tử cũ. Nếu chỉ nhìn lần thêm đắt nhất, ta có thể đánh giá quá bi quan; nếu chỉ nhìn thao tác thông thường, ta có thể đánh giá quá lạc quan.
+Một thao tác riêng lẻ của cấu trúc dữ liệu có thể rất tốn kém, nhưng thao tác đó không nhất thiết xảy ra thường xuyên. Ví dụ, thêm một phần tử vào mảng động thường chỉ cần ghi vào ô trống kế tiếp. Khi mảng đầy, chương trình phải cấp phát vùng nhớ lớn hơn và sao chép toàn bộ phần tử cũ. Một lần thêm có thể tốn thời gian tuyến tính theo số phần tử hiện có, trong khi nhiều lần thêm liên tiếp vẫn có thể có tổng chi phí tuyến tính theo số thao tác.
 
-**Phân tích khấu hao** (amortized analysis) giải quyết vấn đề này bằng cách xét tổng chi phí của cả một chuỗi thao tác. Ta chứng minh rằng dù một vài thao tác riêng lẻ có thể đắt, tổng chi phí của mọi chuỗi hợp lệ có độ dài \(m\) vẫn bị chặn bởi một hàm đủ nhỏ, chẳng hạn \(O(m)\). Khi đó chi phí khấu hao trên mỗi thao tác là \(O(1)\).
+**Phân tích khấu hao** (amortized analysis) đánh giá chi phí của cả một chuỗi thao tác để xác định một cận khấu hao trên mỗi thao tác trong chuỗi đó. Cách phân tích này giúp giải thích những cấu trúc dữ liệu có thao tác đắt tiền không thường xuyên, chẳng hạn ngăn xếp có MULTIPOP, bộ đếm nhị phân và mảng động có tăng dung lượng.
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, các loại bảo đảm giúp mô tả chính xác thuật toán hoạt động ra sao khi đầu vào và chuỗi thao tác thay đổi. Bài này trình bày ba phương pháp phân tích khấu hao: phương pháp tổng hợp, phương pháp kế toán và phương pháp thế năng; sau đó áp dụng vào mảng động, ngăn xếp và hàng đợi dùng hai ngăn xếp. Bài cũng phân biệt bảo đảm khấu hao với chi phí trung bình theo xác suất.
+Bài học thuộc chương **Các loại bảo đảm** của học phần phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán. Sau bài học, người học có thể:
 
-Sau bài học, người học có thể:
+- Phân biệt chi phí thực tế của một thao tác với chi phí khấu hao được gán cho thao tác đó.
+- Giải thích vì sao phân tích khấu hao không phải là phân tích trung bình theo xác suất.
+- Áp dụng phương pháp tổng hợp, phương pháp ghi công và phương pháp thế năng.
+- Chứng minh tổng chi phí của một chuỗi thao tác và suy ra chi phí khấu hao trên mỗi thao tác.
+- Phân tích các ví dụ ngăn xếp, bộ đếm nhị phân và mảng động.
+- Nêu rõ giả định về trạng thái ban đầu, mô hình chi phí và giới hạn của kết quả.
 
-- Giải thích vì sao cần xét tổng chi phí của một chuỗi thao tác.
-- Định nghĩa chi phí khấu hao và phân biệt nó với chi phí của một thao tác riêng lẻ.
-- Dùng phương pháp tổng hợp để chặn tổng số thao tác.
-- Dùng phương pháp kế toán để phân bổ tín dụng giữa các thao tác.
-- Dùng hàm thế năng để chứng minh cận khấu hao.
-- Chứng minh thao tác thêm cuối của mảng động có chi phí \(O(1)\) amortized dù có lần tốn \(O(n)\).
-- Phân biệt phân tích khấu hao với phân tích average-case và expected cost.
+## 1. Chi phí thực tế và chi phí khấu hao
 
-## 1. Chi phí của một thao tác và chi phí của cả chuỗi
-
-Giả sử cấu trúc dữ liệu bắt đầu ở trạng thái ban đầu \(D_0\), rồi thực hiện một chuỗi \(m\) thao tác:
+Giả sử một cấu trúc dữ liệu nhận một chuỗi gồm \(m\) thao tác:
 
 \[
-\sigma=(op_1,op_2,\ldots,op_m).
+\sigma=(op_1,op_2,\ldots,op_m)
 \]
 
-Gọi \(c_i\) là chi phí thực tế (actual cost) của thao tác thứ \(i\). Tổng chi phí của chuỗi là:
+Gọi \(c_i\) là chi phí thực tế của thao tác thứ \(i\), đo theo một đơn vị phù hợp như số phép toán cơ bản, số phần tử được di chuyển hoặc số lần truy cập bộ nhớ. Tổng chi phí thực tế của chuỗi là:
 
 \[
-C(\sigma)=\sum_{i=1}^{m}c_i.
+C(\sigma)=\sum_{i=1}^{m}c_i
 \]
 
-Chi phí thực tế có thể đo bằng số phép ghi, số lần sao chép, số phép so sánh, số lần cập nhật con trỏ hoặc một mô hình đơn vị phù hợp. Điều quan trọng là dùng cùng một mô hình nhất quán cho cả chuỗi.
+Phân tích từng thao tác riêng lẻ có thể cho một cận xấu nhất lớn. Chẳng hạn, nếu thao tác thêm vào mảng động có thể sao chép \(n\) phần tử, ta có cận xấu nhất \(O(n)\) cho một lần thêm. Nhưng cận này không nói rằng mọi lần thêm đều tốn \(O(n)\), cũng không mô tả tần suất của các lần phải sao chép.
 
-Ta muốn tìm một cận \(C(\sigma)\le g(m)\) đúng với mọi chuỗi thao tác hợp lệ có độ dài \(m\). Chi phí khấu hao trung bình trên mỗi thao tác được chặn bởi:
-
-\[
-\frac{C(\sigma)}{m}\le\frac{g(m)}{m}.
-\]
-
-Nếu \(g(m)=O(m)\), chi phí khấu hao trên mỗi thao tác là \(O(1)\).
-
-Một thao tác riêng lẻ vẫn có thể tốn \(O(n)\). Bảo đảm khấu hao nói rằng các thao tác đắt không xảy ra quá thường xuyên so với các thao tác rẻ trong bất kỳ chuỗi hợp lệ nào. Ta phân tích sự cân bằng này thay vì giả định mọi thao tác có cùng chi phí.
-
-## 2. Khái niệm chi phí khấu hao
-
-Gọi \(\hat c_i\) là chi phí khấu hao được gán cho thao tác \(op_i\). Một cách chứng minh hợp lệ cần bảo đảm:
+Phân tích khấu hao gán cho mỗi thao tác một chi phí khấu hao \(\hat c_i\). Chi phí này có thể lớn hơn hoặc nhỏ hơn chi phí thực tế của thao tác tương ứng. Mục tiêu là chọn các chi phí khấu hao sao cho:
 
 \[
-\sum_{i=1}^{m}\hat c_i
-\ge
 \sum_{i=1}^{m}c_i
+\leq
+\sum_{i=1}^{m}\hat c_i
 \]
 
-cho mọi chuỗi thao tác hợp lệ. Nếu mỗi \(\hat c_i\) được chặn bởi một hằng số \(k\), ta có:
+Nếu mỗi thao tác có chi phí khấu hao không vượt quá một hằng số \(a\), thì:
 
 \[
-C(\sigma)\le\sum_{i=1}^{m}\hat c_i
-\le km=O(m).
+C(\sigma)\leq am
 \]
 
-Do đó, chi phí khấu hao trên mỗi thao tác là \(O(1)\).
+Do đó tổng chi phí của \(m\) thao tác là \(O(m)\), và chi phí khấu hao trên mỗi thao tác là \(O(1)\).
 
-Chi phí khấu hao không nhất thiết bằng chi phí thực tế của từng thao tác. Một thao tác rẻ có thể được gán chi phí khấu hao lớn hơn chi phí thực tế; phần chênh lệch được tích lũy để trả cho một thao tác đắt trong tương lai. Tổng số tiền khấu hao phải đủ trả cho tổng chi phí thực tế.
+Điều quan trọng là cận này áp dụng cho mọi chuỗi thao tác hợp lệ theo giả định đã nêu, kể cả chuỗi được chọn theo cách bất lợi nhất. Một thao tác riêng lẻ vẫn có thể tốn \(\Theta(n)\). Phân tích khấu hao bảo đảm tổng chi phí, chứ không khẳng định từng thao tác đều có thời gian hằng số.
 
-Có ba cách phổ biến để xây dựng chứng minh:
+## 2. Phân tích khấu hao không phải phân tích trung bình theo xác suất
 
-1. **Phương pháp tổng hợp (aggregate method):** trực tiếp chặn tổng chi phí của mọi chuỗi \(m\) thao tác.
-2. **Phương pháp kế toán (accounting method):** thu một khoản phí khấu hao ở mỗi thao tác và lưu phần dư thành tín dụng.
-3. **Phương pháp thế năng (potential method):** dùng một hàm thế năng mô tả lượng công việc hoặc tín dụng tích lũy trong trạng thái cấu trúc dữ liệu.
+Hai khái niệm này đều có thể nhắc đến một giá trị trung bình, nhưng chúng dựa trên những giả định khác nhau.
 
-Ba phương pháp là các cách nhìn khác nhau về cùng một mục tiêu: chứng minh tổng chi phí của chuỗi được chặn.
+| Khía cạnh | Phân tích khấu hao | Phân tích trung bình theo xác suất |
+|---|---|---|
+| Đối tượng | Một chuỗi thao tác hợp lệ | Một phân phối xác suất trên đầu vào hoặc quá trình ngẫu nhiên |
+| Nguồn bảo đảm | Cấu trúc và quy luật chuyển trạng thái | Phân phối xác suất đã xác định |
+| Có cần giả định đầu vào ngẫu nhiên? | Không | Có |
+| Cách diễn giải | Tổng chi phí trên chuỗi được chặn | Kỳ vọng chi phí được chặn |
+| Trường hợp xấu nhất | Có thể bảo đảm trên mọi chuỗi hợp lệ | Kỳ vọng có thể che khuất một số trường hợp rất tốn kém |
+
+Ví dụ, trong một mảng động tăng gấp đôi dung lượng khi đầy, thao tác sao chép có thể xảy ra tại những thời điểm xác định bởi số phần tử. Không cần giả định người dùng chọn số lần thêm ngẫu nhiên. Ta có thể chứng minh mọi chuỗi gồm \(m\) lần thêm, bắt đầu từ mảng rỗng, đều chỉ cần \(O(m)\) công việc tổng cộng.
+
+Ngược lại, phân tích trung bình của một thuật toán tìm kiếm có thể giả định vị trí phần tử cần tìm được chọn đều trong mảng. Kỳ vọng số phép so sánh phụ thuộc giả định phân phối đó.
+
+Vì vậy, không nên gọi chi phí khấu hao là “thời gian trung bình của một lần chạy ngẫu nhiên”. Nó là một cách phân bổ chi phí trên chuỗi thao tác, thường cho một bảo đảm trường hợp xấu nhất đối với cả chuỗi.
 
 ## 3. Phương pháp tổng hợp
 
-Phương pháp tổng hợp không cần gán chi phí riêng cho từng thao tác. Ta đếm trực tiếp tổng số công việc trong chuỗi.
+Phương pháp tổng hợp (aggregate method) tính trực tiếp tổng chi phí của \(m\) thao tác rồi chia cho \(m\) để lấy cận khấu hao.
 
-Các bước:
-
-1. Chọn một chuỗi gồm \(m\) thao tác hợp lệ.
-2. Xác định số lần mỗi loại công việc có thể xuất hiện.
-3. Chứng minh tổng chi phí không vượt quá \(g(m)\).
-4. Chia cho \(m\) để có cận khấu hao trên mỗi thao tác.
-
-### Ví dụ: ngăn xếp có thao tác multipop
-
-Xét ngăn xếp hỗ trợ:
-
-- **push(x):** thêm một phần tử lên đỉnh.
-- **pop():** lấy và xóa phần tử trên đỉnh nếu ngăn xếp không rỗng.
-- **multipop(k):** lấy tối đa \(k\) phần tử từ đỉnh, dừng khi ngăn xếp rỗng.
-
-Một lời gọi **multipop(k)** có thể lấy \(k\) phần tử, nên chi phí riêng lẻ là \(O(k)\), có thể là \(O(n)\) nếu ngăn xếp đang chứa \(n\) phần tử.
-
-Tuy nhiên, xét cả chuỗi \(m\) thao tác bắt đầu từ ngăn xếp rỗng:
-
-- Mỗi **push** thêm đúng một phần tử.
-- Mỗi phần tử được thêm chỉ có thể bị lấy ra một lần.
-- Vì vậy tổng số lần lấy phần tử bởi tất cả **pop** và **multipop** không vượt quá tổng số lần **push**.
-
-Nếu có \(P\) lần **push**, tổng số lần lấy phần tử không vượt quá \(P\). Chi phí của toàn bộ chuỗi bị chặn bởi:
+Giả sử với mọi chuỗi hợp lệ có độ dài \(m\):
 
 \[
-C(\sigma)=O(P+m)=O(m).
+C(\sigma)\leq am+b
 \]
 
-Suy ra chi phí khấu hao trên mỗi thao tác là:
+trong đó \(a,b\) là các hằng số không phụ thuộc vào \(m\). Khi đó:
 
 \[
-\frac{C(\sigma)}m=O(1).
+\frac{C(\sigma)}{m}\leq a+\frac{b}{m}=O(1)
 \]
 
-Kết quả không nói rằng mỗi **multipop** đều \(O(1)\). Một lần **multipop** vẫn có thể lấy \(n\) phần tử; nó chỉ được bảo đảm \(O(1)\) amortized khi xét cả chuỗi thao tác.
+Ta có thể nói chi phí khấu hao trên mỗi thao tác là \(O(1)\). Đây là cận cho tổng chi phí, không nhất thiết là chi phí thực tế của từng thao tác.
 
-### Khi nào phương pháp tổng hợp hữu ích?
+### 3.1. Ví dụ: ngăn xếp với thao tác MULTIPOP
 
-Phương pháp này đặc biệt tiện khi có thể đếm số lần một phần tử được tạo, di chuyển hoặc xóa. Ví dụ, một phần tử trong cấu trúc dữ liệu có thể được chuyển qua nhiều giai đoạn, nhưng mỗi lần chuyển chỉ xảy ra một số hữu hạn lần. Ta đếm tổng số lần chuyển trên mọi phần tử thay vì phân tích riêng từng thao tác.
+Xét ngăn xếp hỗ trợ ba thao tác:
 
-## 4. Phương pháp kế toán
+- PUSH(x): thêm một phần tử lên đỉnh ngăn xếp.
+- POP(): lấy và xóa phần tử ở đỉnh nếu ngăn xếp không rỗng.
+- MULTIPOP(k): lấy tối đa \(k\) phần tử khỏi đỉnh, dừng khi đã lấy đủ \(k\) phần tử hoặc ngăn xếp rỗng.
 
-Phương pháp kế toán gán một khoản phí khấu hao \(\hat c_i\) cho mỗi thao tác. Phần phí lớn hơn chi phí thực tế được giữ lại dưới dạng **tín dụng** (credit) để thanh toán cho các thao tác đắt trong tương lai.
-
-Quy tắc quan trọng là số tín dụng không được âm ở bất kỳ thời điểm nào. Nếu cấu trúc dữ liệu đang thiếu tín dụng, ta chưa chứng minh được rằng các khoản phí đã thu đủ để trả cho chi phí thực tế.
-
-Có thể hình dung mỗi phần tử hoặc mỗi vùng dữ liệu mang theo một số tín dụng. Khi một thao tác đắt xảy ra, ta dùng tín dụng đã tích lũy để trả cho công việc bổ sung.
-
-### Ví dụ: thêm phần tử vào mảng động
-
-Giả sử mảng động bắt đầu với sức chứa 1 và tăng gấp đôi khi đầy. Khi thêm một phần tử:
-
-- Nếu còn chỗ, chi phí thực tế là 1 lần ghi.
-- Nếu mảng đầy, phải cấp phát vùng có sức chứa gấp đôi, sao chép \(C\) phần tử cũ và ghi phần tử mới. Chi phí thực tế là \(C+1\).
-
-Ta gán phí khấu hao bằng 3 cho mỗi lần thêm:
-
-- 1 đơn vị trả cho thao tác ghi phần tử mới.
-- 2 đơn vị được lưu lại làm tín dụng gắn với phần tử mới.
-
-Khi mảng đầy với \(C\) phần tử, tổng tín dụng đã thu từ \(C\) lần thêm là \(2C\). Các lần mở rộng trước đã dùng tổng cộng \(1+2+4+\cdots+C/2=C-1\) tín dụng. Vì vậy còn \(C+1\) tín dụng, đủ trả \(C\) đơn vị sao chép ở lần mở rộng hiện tại; phần còn lại không âm.
-
-Như vậy, mỗi lần thêm thu phí khấu hao không quá 3 đơn vị, kể cả khi chi phí thực tế của lần đó là \(C+1\). Với \(m\) lần thêm:
+Giả sử mỗi lần thêm hoặc xóa một phần tử có chi phí 1. Chi phí của PUSH là 1; chi phí của POP là 1 nếu ngăn xếp không rỗng; chi phí của MULTIPOP(k) là số phần tử thực sự bị xóa:
 
 \[
-C(\sigma)\le3m=O(m).
+c_{\text{MULTIPOP}}=\min(k,s)
 \]
 
-Do đó, thêm cuối có chi phí \(O(1)\) amortized.
+với \(s\) là kích thước ngăn xếp trước thao tác.
 
-### Tín dụng cần được theo dõi như thế nào?
+Một lần MULTIPOP(k) có thể xóa \(k\) phần tử, nên chi phí riêng lẻ có thể là \(O(k)\), và nếu \(k\) lớn bằng kích thước ngăn xếp thì có thể là \(O(n)\).
 
-Một chứng minh kế toán nên trả lời ba câu hỏi:
+Tuy nhiên, giả sử ngăn xếp ban đầu rỗng và xét một chuỗi gồm \(m\) thao tác. Mỗi phần tử được thêm bởi một thao tác PUSH chỉ có thể bị xóa một lần. Một phần tử đã bị xóa không thể bị POP hoặc MULTIPOP lần nữa. Vì thế:
 
-- Mỗi thao tác thu bao nhiêu phí khấu hao?
-- Phần phí dư được lưu ở đâu và trạng thái nào giữ nó?
-- Khi thao tác đắt xảy ra, tín dụng nào được dùng và có đủ để trả không?
+\[
+\text{Tổng số lần xóa}\leq\text{Tổng số lần PUSH}\leq m
+\]
 
-Nếu không chỉ ra được nguồn tín dụng cụ thể, việc nói “các thao tác trước đã trả trước” chưa phải là một chứng minh hoàn chỉnh.
+Mỗi thao tác PUSH tốn 1; tổng chi phí của tất cả thao tác xóa cũng không vượt quá số lần PUSH. Do đó:
+
+\[
+C(\sigma)\leq
+\text{số PUSH}+\text{số lần xóa}
+\leq2m
+\]
+
+Vậy tổng chi phí của \(m\) thao tác là \(O(m)\), và chi phí khấu hao là \(O(1)\) trên mỗi thao tác.
+
+Nếu ngăn xếp ban đầu có \(s_0\) phần tử, những phần tử có sẵn đó cũng có thể bị xóa. Khi ấy cận tổng quát là \(O(m+s_0)\). Nêu rõ trạng thái ban đầu giúp tránh bỏ sót công việc đã được tích lũy trước chuỗi đang phân tích.
+
+### 3.2. Khi nào phương pháp tổng hợp hữu ích?
+
+Phương pháp tổng hợp phù hợp khi có thể đếm tổng số lần một sự kiện tốn kém xảy ra trong toàn chuỗi. Ví dụ:
+
+- Mỗi phần tử chỉ bị lấy khỏi ngăn xếp một lần.
+- Mỗi bit của bộ đếm nhị phân chỉ đổi từ 1 sang 0 một số lần bị chặn bởi số lần tăng.
+- Các lần sao chép trong mảng động có kích thước tăng theo cấp số nhân, nên tổng số phần tử được sao chép là một cấp số nhân có tổng bị chặn.
+
+Phương pháp này thường cho chứng minh ngắn gọn. Tuy nhiên, nó có thể không chỉ rõ cách phân bổ chi phí cho từng thao tác. Hai phương pháp tiếp theo cung cấp những góc nhìn khác.
+
+## 4. Phương pháp ghi công
+
+Phương pháp ghi công (accounting method) gán một khoản chi phí khấu hao cho mỗi thao tác. Nếu thao tác thực tế rẻ hơn khoản được gán, phần chênh lệch được lưu thành **tín dụng** (credit). Tín dụng này sẽ trả cho những thao tác đắt tiền xảy ra về sau.
+
+Quy tắc quan trọng là số tín dụng tích lũy không được âm. Nếu một chứng minh cần dùng nhiều tín dụng hơn số đã tích lũy, cách phân bổ đó không bảo đảm tổng chi phí.
+
+### 4.1. Ví dụ: ngăn xếp
+
+Với ngăn xếp PUSH, POP, MULTIPOP, ta có thể gán:
+
+| Thao tác | Chi phí thực tế | Chi phí khấu hao được gán | Thay đổi tín dụng |
+|---|---:|---:|---:|
+| PUSH | 1 | 2 | Tăng 1 |
+| POP trên ngăn xếp không rỗng | 1 | 0 | Dùng 1 tín dụng |
+| MULTIPOP xóa \(k\) phần tử | \(k\) | 0 | Dùng \(k\) tín dụng |
+
+Khi PUSH một phần tử, ta trả 1 đơn vị cho thao tác thêm và giữ lại 1 tín dụng gắn với phần tử vừa thêm. Khi phần tử đó bị xóa, tín dụng của nó trả cho chi phí xóa.
+
+Mỗi phần tử đang nằm trong ngăn xếp có đúng một tín dụng. Do đó luôn có đủ tín dụng để trả cho mọi phần tử bị POP hoặc MULTIPOP. Tín dụng không âm ở mọi thời điểm.
+
+Tổng chi phí khấu hao của chuỗi không vượt quá \(2m\), nên tổng chi phí thực tế cũng không vượt quá \(2m\). Một lần MULTIPOP có thể xóa nhiều phần tử nhưng các thao tác PUSH trước đó đã tích lũy tín dụng để trả cho công việc này.
+
+Nếu cần tính cả chi phí cố định của việc gọi hàm POP hoặc MULTIPOP, ta có thể cộng một hằng số vào chi phí khấu hao của mỗi lần gọi. Kết luận \(O(1)\) trên mỗi thao tác vẫn không thay đổi.
+
+### 4.2. Cách xây dựng khoản ghi công
+
+Khi dùng phương pháp này:
+
+1. Xác định thao tác nào có chi phí thực tế cao.
+2. Tìm thao tác rẻ hơn có thể tích lũy tín dụng trước đó.
+3. Gán cho thao tác rẻ một khoản khấu hao lớn hơn chi phí thực tế.
+4. Gắn tín dụng với phần tử, đối tượng hoặc công việc cụ thể sẽ cần trả về sau.
+5. Chứng minh tín dụng không âm sau mọi tiền tố của chuỗi thao tác.
+
+Không nhất thiết tín dụng phải gắn với từng phần tử. Nó có thể đại diện cho số công việc tương lai đã được trả trước, miễn là cách diễn giải nhất quán và chứng minh được tính không âm.
 
 ## 5. Phương pháp thế năng
 
-Phương pháp thế năng gán cho mỗi trạng thái \(D_i\) của cấu trúc dữ liệu một giá trị:
+Phương pháp thế năng (potential method) mô hình hóa tín dụng tích lũy bằng một hàm số của trạng thái cấu trúc dữ liệu.
+
+Gọi \(D_i\) là trạng thái sau thao tác thứ \(i\), \(c_i\) là chi phí thực tế của thao tác đó. Chọn hàm thế năng:
 
 \[
-\Phi(D_i),
+\Phi(D_i)\geq0
 \]
 
-gọi là thế năng (potential). Thế năng mô tả lượng công việc hoặc tín dụng đã tích lũy trong trạng thái đó.
-
-Chi phí khấu hao của thao tác thứ \(i\) được định nghĩa:
+Hàm thế năng thường được chọn sao cho \(\Phi(D_0)=0\) tại trạng thái ban đầu. Chi phí khấu hao của thao tác thứ \(i\) được định nghĩa:
 
 \[
-\boxed{
 \hat c_i=c_i+\Phi(D_i)-\Phi(D_{i-1})
-}
 \]
 
-trong đó:
+Ý nghĩa:
 
-- \(c_i\) là chi phí thực tế.
-- \(\Phi(D_{i-1})\) là thế năng trước thao tác.
-- \(\Phi(D_i)\) là thế năng sau thao tác.
+- Nếu thao tác làm thế năng tăng, chi phí khấu hao lớn hơn chi phí thực tế. Phần tăng được xem như tín dụng dành cho tương lai.
+- Nếu thao tác làm thế năng giảm, chi phí khấu hao nhỏ hơn chi phí thực tế. Phần giảm thế năng trả cho thao tác hiện tại.
 
-Nếu thao tác làm tăng thế năng, chi phí khấu hao lớn hơn chi phí thực tế: ta đang tích lũy tín dụng. Nếu thao tác làm giảm thế năng, chi phí khấu hao nhỏ hơn chi phí thực tế: ta đang dùng phần tích lũy trước đó.
+### 5.1. Tổng các chi phí khấu hao
 
-Cộng qua \(m\) thao tác:
+Cộng công thức qua \(m\) thao tác:
 
 \[
-\begin{aligned}
 \sum_{i=1}^{m}\hat c_i
-&=\sum_{i=1}^{m}c_i+
-\sum_{i=1}^{m}\left(\Phi(D_i)-\Phi(D_{i-1})\right)\\
-&=C(\sigma)+\Phi(D_m)-\Phi(D_0).
-\end{aligned}
+=\sum_{i=1}^{m}c_i
++\sum_{i=1}^{m}
+(\Phi(D_i)-\Phi(D_{i-1}))
 \]
 
-Các số hạng thế năng ở giữa triệt tiêu nhau. Nếu chọn \(\Phi(D_0)=0\) và bảo đảm \(\Phi(D_i)\ge0\) với mọi trạng thái có thể đạt tới, ta có:
+Các số hạng thế năng triệt tiêu theo cặp, chỉ còn:
 
 \[
-C(\sigma)\le\sum_{i=1}^{m}\hat c_i.
+\sum_{i=1}^{m}\hat c_i
+=C(\sigma)+\Phi(D_m)-\Phi(D_0)
 \]
 
-Vì vậy, nếu mỗi chi phí khấu hao được chặn bởi một hằng số, tổng chi phí thực tế là \(O(m)\).
-
-### Ví dụ: ngăn xếp với push, pop và multipop
-
-Chọn thế năng của ngăn xếp là số phần tử đang có:
+Suy ra:
 
 \[
-\Phi(D)=s,
+C(\sigma)
+=\sum_{i=1}^{m}\hat c_i
++\Phi(D_0)-\Phi(D_m)
 \]
 
-với \(s\) là kích thước ngăn xếp. Thế năng ban đầu bằng 0 và luôn không âm.
-
-Giả sử mỗi lần thêm hoặc lấy một phần tử tốn một đơn vị:
-
-- **push:** chi phí thực tế \(c_i=1\), kích thước tăng 1 nên \(\Delta\Phi=+1\). Chi phí khấu hao là \(2\).
-- **pop:** chi phí thực tế \(c_i=1\), kích thước giảm 1 nên \(\Delta\Phi=-1\). Chi phí khấu hao là \(0\).
-- **multipop(k):** nếu thực tế lấy \(t\) phần tử, chi phí là \(t\), thế năng giảm \(t\), nên chi phí khấu hao là \(t-t=0\) trong mô hình đếm mỗi lần lấy một phần tử.
-
-Mỗi thao tác có chi phí khấu hao bị chặn bởi hằng số, nên tổng chi phí của chuỗi là \(O(m)\). Một **multipop** có thể tốn nhiều thời gian thực tế, nhưng nó làm giảm thế năng đã tích lũy bởi các lần **push** trước đó.
-
-Nếu mô hình tính thêm một đơn vị cho kiểm tra điều kiện hoặc lời gọi hàm, chi phí khấu hao thay đổi một hằng số; kết luận tiệm cận vẫn giữ nguyên.
-
-## 6. Chứng minh mảng động có thêm cuối O(1) amortized
-
-Xét mảng động có sức chứa \(C\), kích thước logic \(n\), ban đầu \(C=1\), \(n=0\). Khi mảng đầy, sức chứa tăng gấp đôi. Ta dùng phương pháp thế năng để chứng minh.
-
-Chọn:
+Nếu \(\Phi(D_0)=0\) và \(\Phi(D_m)\geq0\), ta có:
 
 \[
-\Phi(D)=2n-C+1.
+C(\sigma)\leq\sum_{i=1}^{m}\hat c_i
 \]
 
-Với trạng thái ban đầu \(n=0,C=1\), ta có \(\Phi(D_0)=0\). Với các trạng thái có thể đạt tới trong quá trình chỉ thêm phần tử, thế năng này không âm.
-
-### Trường hợp 1: thêm phần tử khi còn chỗ
-
-Chi phí thực tế là \(c_i=1\). Kích thước tăng từ \(n\) lên \(n+1\), còn sức chứa không đổi:
+Do đó, nếu mỗi \(\hat c_i\leq a\), tổng chi phí thực tế không vượt quá \(am\). Nếu thế năng ban đầu khác 0 nhưng vẫn không âm, ta có cận:
 
 \[
-\Delta\Phi=2(n+1)-C+1-(2n-C+1)=2.
+C(\sigma)\leq\sum_{i=1}^{m}\hat c_i+\Phi(D_0)
+\]
+
+Khi \(\Phi(D_0)\) là hằng số hoặc được tính riêng, ta vẫn suy ra cận tổng tương ứng. Công thức tổng là lý do phương pháp này hoạt động: thế năng tăng ở các thao tác rẻ có thể được dùng để bù cho các thao tác đắt sau đó.
+
+### 5.2. Chọn hàm thế năng
+
+Hàm thế năng không có một công thức chung cho mọi cấu trúc dữ liệu. Nó cần phản ánh lượng công việc đã được tích lũy hoặc mức độ gần trạng thái có thao tác tốn kém.
+
+Một số lựa chọn thường gặp:
+
+- Số phần tử hiện có trong ngăn xếp.
+- Số bit 1 trong bộ đếm nhị phân.
+- Mức đầy của mảng động so với dung lượng hiện tại.
+- Số phần tử đã được đưa vào một cấu trúc nhưng chưa được xử lý ở giai đoạn tiếp theo.
+
+Một hàm thế năng hữu ích thường có ba tính chất: dễ tính từ trạng thái, không âm trên mọi trạng thái có thể đạt được, và làm cho chi phí khấu hao của mỗi thao tác có cận nhỏ.
+
+## 6. Ví dụ phương pháp thế năng: ngăn xếp
+
+Chọn thế năng bằng số phần tử trong ngăn xếp:
+
+\[
+\Phi(D)=|D|
+\]
+
+Giả sử ngăn xếp ban đầu rỗng, nên \(\Phi(D_0)=0\).
+
+**Thao tác PUSH.** Chi phí thực tế là \(c_i=1\). Kích thước tăng một, nên \(\Delta\Phi=1\). Do đó:
+
+\[
+\hat c_{\text{PUSH}}=1+1=2
+\]
+
+**Thao tác POP khi ngăn xếp không rỗng.** Chi phí thực tế là 1. Kích thước giảm một, nên \(\Delta\Phi=-1\). Do đó:
+
+\[
+\hat c_{\text{POP}}=1-1=0
+\]
+
+**Thao tác MULTIPOP(k).** Gọi \(q=\min(k,|D|)\) là số phần tử thực sự bị xóa. Chi phí thực tế là \(q\), thế năng giảm \(q\), nên:
+
+\[
+\hat c_{\text{MULTIPOP}}=q-q=0
+\]
+
+Với mô hình chi phí đếm số phần tử được thêm hoặc xóa, mọi thao tác đều có chi phí khấu hao không quá 2. Vì thế tổng chi phí của \(m\) thao tác là \(O(m)\).
+
+Nếu mỗi lần gọi thao tác còn tốn một chi phí điều khiển hằng số, chỉ cần cộng một hằng số vào mỗi chi phí khấu hao. Cận vẫn là \(O(1)\) trên mỗi lần gọi.
+
+## 7. Ví dụ: bộ đếm nhị phân
+
+Xét bộ đếm nhị phân có đủ số bit để thực hiện chuỗi tăng đang xét mà không tràn. Thao tác INCREMENT tăng giá trị bộ đếm lên 1. Khi tăng, các bit 1 liên tiếp ở cuối chuyển thành 0, rồi bit 0 đầu tiên tiếp theo chuyển thành 1.
+
+Ví dụ:
+
+~~~text
+0111
+1000
+~~~
+
+Trong lần tăng này, bốn bit thay đổi: ba bit 1 chuyển thành 0 và bit 0 bên trái chuyển thành 1. Một lần tăng có thể lật nhiều bit, nên chi phí xấu nhất của một lần tăng với bộ đếm \(b\) bit là \(O(b)\).
+
+### 7.1. Phương pháp tổng hợp
+
+Trong \(m\) lần tăng liên tiếp bắt đầu từ 0:
+
+- Bit thấp nhất đổi ở mọi lần tăng, nên đổi nhiều nhất \(m\) lần.
+- Bit thứ hai đổi nhiều nhất \(\lfloor m/2\rfloor\) lần.
+- Bit thứ ba đổi nhiều nhất \(\lfloor m/4\rfloor\) lần.
+- Tổng quát, bit thứ \(j\), đánh số từ 0, đổi nhiều nhất \(\lfloor m/2^j\rfloor\) lần.
+
+Tổng số lần lật bit bị chặn bởi:
+
+\[
+\sum_{j\geq0}\left\lfloor\frac{m}{2^j}\right\rfloor
+<m\sum_{j\geq0}\frac{1}{2^j}
+=2m
+\]
+
+Do đó tổng số lần lật bit là \(O(m)\), và chi phí khấu hao mỗi lần tăng là \(O(1)\). Một lần tăng riêng lẻ vẫn có thể lật \(\Theta(b)\) bit.
+
+### 7.2. Phương pháp thế năng
+
+Chọn thế năng bằng số bit 1 hiện tại:
+
+\[
+\Phi(D)=\text{số bit 1 trong bộ đếm}
+\]
+
+Giả sử trước lần tăng có \(t\) bit 1 liên tiếp ở cuối. Một bit 0 tiếp theo được đổi thành 1, còn \(t\) bit 1 đổi thành 0. Vì vậy:
+
+- Chi phí thực tế: \(c_i=t+1\) lần lật bit.
+- Thay đổi thế năng: \(\Delta\Phi=1-t\).
+
+Chi phí khấu hao là:
+
+\[
+\hat c_i=(t+1)+(1-t)=2
+\]
+
+Vậy mỗi lần tăng có chi phí khấu hao đúng bằng 2 trong mô hình đếm số bit thay đổi. Vì thế năng luôn không âm và ban đầu bằng 0, tổng số lần lật bit trong \(m\) lần tăng không vượt quá \(2m\).
+
+Kết quả này không dựa vào phân phối xác suất của giá trị bộ đếm. Nó đúng cho toàn bộ chuỗi tăng liên tiếp từ trạng thái 0, miễn là bộ đếm có đủ bit để không tràn.
+
+## 8. Ví dụ: mảng động tăng gấp đôi dung lượng
+
+Một mảng động có kích thước logic \(n\) và dung lượng cấp phát \(C\), với \(0\leq n\leq C\). Khi thêm phần tử:
+
+- Nếu \(n<C\), ghi phần tử mới vào ô trống kế tiếp.
+- Nếu \(n=C\), cấp phát mảng mới có dung lượng \(2C\), sao chép \(C\) phần tử cũ rồi ghi phần tử mới.
+
+Giả sử mảng bắt đầu rỗng với dung lượng 1. Chi phí một lần thêm là:
+
+\[
+c_i=
+\begin{cases}
+1,&n<C,\\
+C+1,&n=C.
+\end{cases}
+\]
+
+Ở trường hợp đầy, \(C\) đơn vị chi phí dùng để sao chép các phần tử cũ và 1 đơn vị để ghi phần tử mới.
+
+### 8.1. Phương pháp tổng hợp
+
+Sau \(m\) lần thêm, dung lượng chỉ tăng tại các mức:
+
+\[
+1,2,4,8,\ldots,2^j
+\]
+
+Tổng số phần tử được sao chép trong tất cả các lần tăng dung lượng nhỏ hơn:
+
+\[
+1+2+4+\cdots+2^{j-1}<2^j
+\]
+
+Vì dung lượng cuối cùng \(2^j\) không vượt quá một hằng số nhân với \(m\), tổng số phần tử được sao chép là \(O(m)\). Ngoài ra, có đúng \(m\) lần ghi phần tử mới. Do đó:
+
+\[
+C(\sigma)=O(m)
+\]
+
+Chi phí khấu hao trên mỗi lần thêm là \(O(1)\), mặc dù lần thêm gây tăng dung lượng có thể tốn \(\Theta(m)\) trong một chuỗi dài \(m\) thao tác.
+
+### 8.2. Phương pháp thế năng
+
+Gọi \(n\) là số phần tử hiện tại và \(C\) là dung lượng. Với mảng bắt đầu rỗng có dung lượng 1 và chỉ thực hiện thao tác thêm, chọn:
+
+\[
+\Phi(n,C)=2n-C+1
+\]
+
+Thế năng ban đầu bằng 0. Trên các trạng thái đạt được sau khi bắt đầu thêm phần tử, thế năng không âm: khi mảng đầy thì \(n=C\); sau khi tăng dung lượng, \(n=C/2+1\) theo dung lượng mới \(C\), rồi \(n\) tiếp tục tăng đến khi đầy. Trong các trạng thái đó \(2n-C+1\geq0\).
+
+**Trường hợp chưa đầy.** Một lần thêm tốn \(c_i=1\), dung lượng không đổi và kích thước tăng 1. Thế năng tăng:
+
+\[
+\Delta\Phi=
+[2(n+1)-C+1]-(2n-C+1)=2
 \]
 
 Vì vậy:
 
 \[
-\hat c_i=1+2=3.
+\hat c_i=1+2=3
 \]
 
-### Trường hợp 2: mảng đầy và phải mở rộng
-
-Trước thao tác, \(n=C\). Ta sao chép \(C\) phần tử cũ và ghi phần tử mới, nên:
+**Trường hợp đầy.** Trước thao tác, \(n=C\). Sau khi sao chép và thêm phần tử, kích thước mới là \(n'=C+1\), dung lượng mới là \(C'=2C\). Chi phí thực tế là \(C+1\). Thế năng thay đổi:
 
 \[
-c_i=C+1.
-\]
-
-Sau thao tác, kích thước là \(C+1\), sức chứa mới là \(2C\). Thế năng trước và sau:
-
-\[
-\Phi_{\text{before}}=2C-C+1=C+1,
-\]
-
-\[
-\Phi_{\text{after}}=2(C+1)-2C+1=3.
+\begin{aligned}
+\Delta\Phi
+&=[2(C+1)-2C+1]-[2C-C+1]\\
+&=3-(C+1)\\
+&=2-C
+\end{aligned}
 \]
 
 Do đó:
 
 \[
-\Delta\Phi=3-(C+1)=2-C.
+\hat c_i=(C+1)+(2-C)=3
 \]
 
-Chi phí khấu hao:
+Trong cả hai trường hợp, chi phí khấu hao của một lần thêm không vượt quá 3. Theo công thức tổng thế năng, tổng chi phí thực tế của \(m\) lần thêm không vượt quá \(3m\). Như vậy, APPEND có chi phí khấu hao \(O(1)\).
 
-\[
-\hat c_i=(C+1)+(2-C)=3.
-\]
+Phân tích này giả định chi phí cấp phát vùng nhớ mới không lớn hơn một hằng số nhân với dung lượng mới, hoặc chi phí cấp phát được mô hình hóa riêng. Nếu hệ thống có chính sách cấp phát, khởi tạo hoặc thu hồi khác, cần đưa chi phí đó vào mô hình. Kết luận trên mô tả chi phí sao chép và ghi phần tử của mảng động theo mô hình đã nêu.
 
-Cả hai trường hợp đều có chi phí khấu hao bằng 3. Vì thế, với \(m\) lần thêm:
+## 9. So sánh ba phương pháp
 
-\[
-\sum_{i=1}^{m}\hat c_i=3m.
-\]
-
-Thế năng ban đầu bằng 0 và thế năng cuối không âm, nên tổng chi phí thực tế không vượt quá \(3m\). Kết luận:
-
-\[
-\boxed{\text{append có chi phí }O(1)\text{ amortized}.}
-\]
-
-Một lần thêm gây mở rộng vẫn có thể tốn \(\Theta(n)\) worst-case. Chứng minh khấu hao bảo đảm tổng chi phí của mọi chuỗi \(m\) lần thêm là \(O(m)\), chứ không biến từng lần mở rộng thành hằng số.
-
-## 7. Ví dụ khác: hàng đợi dùng hai ngăn xếp
-
-Có thể cài đặt hàng đợi FIFO bằng hai ngăn xếp:
-
-- **in:** nhận phần tử mới bằng **push**.
-- **out:** cung cấp phần tử cũ nhất bằng **pop**.
-
-Khi gọi **dequeue** mà **out** rỗng, chuyển lần lượt mọi phần tử từ **in** sang **out**. Thứ tự bị đảo ngược, nên phần tử được thêm sớm nhất sẽ nằm trên đỉnh **out**.
-
-Một lần chuyển có thể tốn \(O(n)\), vì phải lấy và thêm lại nhiều phần tử. Nhưng mỗi phần tử:
-
-1. Được **push** vào **in** đúng một lần.
-2. Được chuyển từ **in** sang **out** nhiều nhất một lần.
-3. Được **pop** khỏi **out** đúng một lần nếu được lấy ra.
-
-Vì vậy, trong chuỗi \(m\) thao tác hàng đợi, tổng số lần đẩy và lấy phần tử qua cả hai ngăn xếp là \(O(m)\). Mỗi thao tác hàng đợi có chi phí \(O(1)\) amortized, dù một lần **dequeue** có thể phải chuyển nhiều phần tử và tốn \(O(n)\).
-
-Ví dụ này cho thấy phân tích khấu hao áp dụng cho cả chuỗi thao tác có trạng thái phụ thuộc lẫn nhau, không chỉ cho việc mở rộng mảng.
-
-## 8. Khấu hao khác với average-case và expected cost
-
-Ba khái niệm thường bị nhầm:
-
-| Khái niệm | Cơ sở phân tích | Bảo đảm nói về điều gì? |
+| Phương pháp | Cách lập luận | Điểm thuận tiện |
 |---|---|---|
-| Worst-case của một thao tác | Đầu vào hoặc trạng thái bất lợi nhất cho một thao tác | Chi phí lớn nhất của một thao tác riêng lẻ |
-| Average-case | Trung bình theo một phân phối đầu vào được chỉ rõ | Chi phí trung bình theo phân phối đó |
-| Expected cost | Kỳ vọng của chi phí, thường do thuật toán hoặc đầu vào ngẫu nhiên | Giá trị kỳ vọng dưới mô hình xác suất |
-| Amortized cost | Tổng chi phí trên mọi chuỗi thao tác hợp lệ | Chi phí trung bình được bảo đảm trên một chuỗi, không cần giả định xác suất |
+| Tổng hợp | Chặn trực tiếp tổng chi phí của cả chuỗi | Ngắn gọn khi đếm được tổng số sự kiện |
+| Ghi công | Phân bổ chi phí khấu hao và tích lũy tín dụng | Dễ giải thích thao tác nào trả trước cho thao tác nào |
+| Thế năng | Dùng hàm trạng thái để biểu diễn tín dụng tích lũy | Có công thức tổng rõ ràng, linh hoạt cho trạng thái phức tạp |
 
-Ví dụ, thêm cuối mảng động có:
+Ba phương pháp có thể chứng minh cùng một kết quả. Chúng khác nhau ở cách tổ chức lập luận, không phải ở loại bảo đảm cuối cùng. Khi chọn phương pháp, hãy ưu tiên cách làm cho việc kiểm tra cận tổng và trạng thái ban đầu rõ ràng nhất.
 
-- Worst-case \(O(n)\) cho một lần thêm khi phải mở rộng.
-- Amortized \(O(1)\) trên mọi chuỗi thêm với chiến lược tăng gấp đôi.
-- Không cần giả định rằng các lần mở rộng xảy ra ngẫu nhiên hoặc đầu vào có phân phối xác suất nào.
+## 10. Cách xây dựng một chứng minh khấu hao
 
-Một bảo đảm amortized có thể áp dụng cho một chuỗi do đối thủ lựa chọn, miễn là chuỗi đó tuân theo các quy tắc của cấu trúc dữ liệu. Đây là điểm khác biệt quan trọng so với average-case dựa trên phân phối đầu vào.
+Một chứng minh hoàn chỉnh nên làm rõ các bước:
 
-Cũng có thể phân tích expected amortized cost cho thuật toán ngẫu nhiên, nhưng khi đó cần nêu rõ cả mô hình xác suất và cách cộng chi phí qua chuỗi. Không nên dùng từ “trung bình” một cách mơ hồ để thay thế cho các giả định này.
+1. **Xác định chuỗi thao tác.** Nêu số thao tác \(m\), những thao tác được phép và điều kiện hợp lệ của chuỗi.
+2. **Chọn mô hình chi phí.** Xác định một lần thêm, xóa, so sánh, sao chép hoặc lật bit được tính như thế nào.
+3. **Nêu trạng thái ban đầu.** Ví dụ ngăn xếp rỗng, bộ đếm bằng 0 hoặc mảng rỗng có dung lượng 1.
+4. **Xác định thao tác đắt tiền.** Tìm thao tác có thể có chi phí lớn trong một bước.
+5. **Tìm nguồn bù chi phí.** Chỉ ra vì sao thao tác đắt không thể xảy ra thường xuyên hoặc vì sao các thao tác trước đã tích lũy tín dụng.
+6. **Chứng minh cận cho mọi tiền tố.** Trong phương pháp ghi công, tín dụng phải không âm sau mọi tiền tố. Trong phương pháp thế năng, thế năng phải không âm ở mọi trạng thái đạt được.
+7. **Cộng chi phí.** Sử dụng bất đẳng thức tổng để suy ra cận theo \(m\).
+8. **Diễn giải đúng bảo đảm.** Nêu rõ cận tổng, chi phí khấu hao mỗi thao tác và khả năng một thao tác riêng lẻ vẫn đắt.
 
-## 9. Chọn phương pháp phân tích nào?
+Không nên chỉ nói “thao tác đắt hiếm khi xảy ra”. Cần chứng minh số lần xảy ra hoặc lượng công việc đắt được giới hạn như thế nào trong mọi chuỗi hợp lệ.
 
-| Phương pháp | Cần xây dựng | Phù hợp khi |
-|---|---|---|
-| Tổng hợp | Cận cho tổng chi phí của chuỗi | Có thể đếm số lần mỗi phần tử được xử lý hoặc di chuyển |
-| Kế toán | Phí khấu hao và quy tắc lưu tín dụng | Có thể gắn chi phí trả trước với phần tử hoặc thao tác |
-| Thế năng | Hàm thế năng trên trạng thái và độ biến thiên | Trạng thái có đại lượng đo được như số phần tử, số bit hoặc số mục chưa xử lý |
+## 11. Quan hệ với cận xấu nhất và cận trung bình
 
-Các phương pháp có thể cho cùng một kết quả nhưng mức độ thuận tiện khác nhau. Với **multipop**, phương pháp tổng hợp rất trực tiếp vì mỗi phần tử chỉ bị lấy ra một lần. Với mảng động, phương pháp kế toán giải thích rõ tín dụng trả cho sao chép; phương pháp thế năng cho một công thức tổng quát để tính chi phí khấu hao của từng lần thêm.
+Giả sử một thao tác có cận xấu nhất \(O(n)\), nhưng phân tích khấu hao cho thấy tổng chi phí của mọi chuỗi \(m\) thao tác từ trạng thái ban đầu đã xác định là \(O(m)\). Hai kết luận không mâu thuẫn:
 
-Khi chọn phương pháp, hãy ưu tiên đại lượng trạng thái có ý nghĩa và dễ chứng minh không âm. Một hàm thế năng quá phức tạp có thể làm chứng minh khó hơn mà không đem lại lợi ích.
+- Cận xấu nhất của một thao tác trả lời chi phí tối đa của một bước riêng lẻ.
+- Cận khấu hao trả lời tổng chi phí của một chuỗi thao tác và mức phân bổ trên mỗi bước.
 
-## 10. Quy trình chứng minh một cận khấu hao
+Một thao tác có thể tốn \(O(n)\) nhưng chỉ xảy ra sau một số lượng thao tác rẻ đã tích lũy đủ điều kiện. Ví dụ, mảng động có thể phải sao chép toàn bộ \(n\) phần tử tại một lần thêm, nhưng các lần tăng dung lượng tiếp theo cần số lần thêm tăng theo cấp số nhân.
 
-Khi phân tích một cấu trúc dữ liệu có thao tác đắt xảy ra không thường xuyên, hãy làm theo các bước:
+Chi phí khấu hao không phải cận trung bình theo xác suất. Nếu mọi chuỗi hợp lệ có tổng chi phí \(O(m)\), ta đã có bảo đảm mạnh mà không cần mô hình xác suất. Ngược lại, nếu chỉ chứng minh kỳ vọng \(O(m)\) dưới một phân phối ngẫu nhiên, không thể tự động kết luận cận khấu hao cho mọi chuỗi.
 
-1. **Xác định trạng thái ban đầu.** Cấu trúc rỗng hay đã chứa dữ liệu? Có sức chứa hoặc tín dụng ban đầu không?
-2. **Liệt kê thao tác và chi phí thực tế.** Đặc biệt nhận diện thao tác có thể tốn \(O(n)\).
-3. **Chọn chuỗi dài \(m\).** Xác định các ràng buộc giữa các thao tác và trạng thái.
-4. **Tìm nguyên nhân thao tác đắt hiếm xảy ra.** Ví dụ, mảng chỉ mở rộng khi đầy; một phần tử chỉ được chuyển một lần.
-5. **Chọn phương pháp.** Tổng hợp, kế toán hoặc thế năng.
-6. **Thiết lập cận.** Chứng minh tổng thực tế không vượt quá tổng phí khấu hao hoặc một hàm \(O(m)\).
-7. **Kiểm tra mọi tiền tố của chuỗi nếu dùng tín dụng.** Tín dụng không được âm trước khi thao tác đắt cần sử dụng nó.
-8. **Kết luận đúng phạm vi.** Nêu rõ đây là amortized bound; không suy ra mọi thao tác riêng lẻ đều có cùng cận worst-case.
-9. **Kiểm tra giả định triển khai.** Hệ số tăng sức chứa, cách thu nhỏ, chi phí sao chép và mô hình thao tác phải khớp với chứng minh.
+## 12. Giới hạn và giả định cần công bố
 
-## 11. Các lỗi thường gặp
+Kết quả phân tích khấu hao phụ thuộc vào mô hình và trạng thái ban đầu. Khi trình bày, cần nêu:
 
-**Nói mỗi thao tác đều có chi phí amortized bằng chi phí thực tế.** Một thao tác rẻ có thể được gán phí cao hơn để tích lũy tín dụng; thao tác đắt sau đó dùng phần tích lũy.
+- Cấu trúc dữ liệu bắt đầu ở trạng thái nào và có bao nhiêu phần tử sẵn có.
+- Chuỗi thao tác có được phép xóa, đặt lại hoặc thực hiện thao tác đặc biệt nào không.
+- Chi phí một thao tác được đo theo phép toán, số phần tử di chuyển, số bit hay tài nguyên khác.
+- Dung lượng có tăng gấp đôi, tăng theo hệ số khác hay theo chính sách không cố định.
+- Có tính chi phí cấp phát, khởi tạo, giải phóng bộ nhớ hoặc I/O hay không.
+- Cận được bảo đảm cho mọi chuỗi hợp lệ hay chỉ cho một loại chuỗi được mô tả.
 
-**Dùng trung bình xác suất để giải thích amortized.** Phân tích khấu hao không cần phân phối xác suất. Nó chặn tổng chi phí trên mọi chuỗi thao tác hợp lệ.
+Ví dụ, chứng minh mảng động chỉ có thao tác thêm không tự động áp dụng cho cấu trúc vừa thêm vừa xóa nếu việc xóa có thể kích hoạt thu nhỏ dung lượng. Muốn hỗ trợ xóa, cần phân tích quy tắc thu nhỏ và chọn hàm thế năng phù hợp để tránh cấp phát và sao chép quá thường xuyên.
 
-**Chỉ chứng minh tổng chi phí nhỏ ở một chuỗi ví dụ.** Cần chứng minh cho mọi chuỗi hợp lệ có độ dài \(m\), hoặc cho lớp chuỗi được nêu rõ.
+Tương tự, nếu một thao tác xử lý phần tử có độ dài biến đổi, chi phí sao chép hoặc so sánh không nhất thiết là hằng số. Phân tích khấu hao có thể vẫn áp dụng, nhưng đơn vị chi phí phải phản ánh kích thước nội dung hoặc cần thêm tham số độ dài.
 
-**Để tín dụng âm trong phương pháp kế toán.** Nếu tín dụng âm, chứng minh đã dùng khoản phí chưa thu để trả chi phí. Cần sửa cách phân bổ hoặc tăng phí khấu hao.
+## 13. Những lỗi thường gặp
 
-**Chọn thế năng âm mà không kiểm soát.** Cách chứng minh chuẩn cần thế năng ban đầu và cận dưới của thế năng được kiểm soát; thường chọn \(\Phi(D_0)=0\) và \(\Phi(D)\ge0\).
+- **Gọi chi phí khấu hao là chi phí xấu nhất của từng thao tác.** Một thao tác riêng lẻ vẫn có thể tốn kém.
+- **Nhầm khấu hao với kỳ vọng.** Không có phép lấy trung bình theo phân phối xác suất trong định nghĩa cơ bản.
+- **Không nêu trạng thái ban đầu.** Các phần tử đã có sẵn có thể tạo ra công việc xóa hoặc xử lý trong chuỗi.
+- **Dùng tín dụng âm trong phương pháp ghi công.** Khi tín dụng âm, chứng minh không còn nguồn trả cho thao tác đắt.
+- **Chọn thế năng âm ở một trạng thái có thể đạt được.** Khi đó bất đẳng thức tổng có thể không cho cận mong muốn.
+- **Cộng các cận xấu nhất riêng lẻ một cách quá lỏng.** Nếu mỗi lần thêm có cận \(O(n)\), cộng trực tiếp có thể cho \(O(m^2)\) dù tổng chi phí thực tế chỉ là \(O(m)\).
+- **Quên chi phí thao tác thông thường.** Chỉ đếm phần sao chép mà quên ghi phần tử mới hoặc chi phí điều khiển.
+- **Không kiểm tra mọi loại thao tác.** Chứng minh cho PUSH và POP không tự động bao gồm một thao tác khác làm thay đổi trạng thái.
+- **Mở rộng kết quả ngoài giả định.** Mảng chỉ thêm phần tử không đại diện cho mảng có cả thêm, xóa và thu nhỏ.
 
-**Cho rằng thêm cuối mảng động worst-case là \(O(1)\).** Khi mảng đầy, sao chép có thể tốn \(\Theta(n)\). Bảo đảm \(O(1)\) là amortized trên chuỗi thao tác.
+## 14. Bài tập tự luyện
 
-**Quên trạng thái ban đầu.** Một cấu trúc có sẵn phần tử hoặc tín dụng ban đầu có thể làm thay đổi tổng chi phí. Phải tính chi phí khởi tạo hoặc nêu rõ nó được bỏ qua theo mô hình nào.
+**Bài 1.** Một ngăn xếp bắt đầu rỗng nhận \(m\) thao tác PUSH, POP và MULTIPOP. Mỗi phần tử được thêm chỉ có thể bị xóa một lần. Hãy chứng minh tổng số lần xóa không vượt quá số lần thêm.
 
-**Bỏ qua thao tác thu nhỏ.** Nếu mảng động vừa tăng vừa giảm sức chứa, cần phân tích cả hai ngưỡng để tránh hiện tượng cấp phát qua lại liên tục.
+**Gợi ý đáp án:** Ghép mỗi lần xóa với phần tử cụ thể đang bị xóa. Phần tử đó phải được thêm trước khi bị xóa và sau khi xóa không còn nằm trong ngăn xếp. Không phần tử nào được ghép với hai lần xóa. Vì vậy số lần xóa không vượt số lần PUSH, và tổng chi phí là \(O(m)\).
 
-## 12. Tự kiểm tra cách hiểu
+**Bài 2.** Với bộ đếm nhị phân, chọn thế năng bằng số bit 1. Nếu một lần tăng làm \(t\) bit 1 ở cuối chuyển thành 0 và một bit 0 chuyển thành 1, hãy tính chi phí thực tế, thay đổi thế năng và chi phí khấu hao.
 
-**Tình huống 1.** Một lần **multipop(k)** lấy 100 phần tử có thể tốn \(O(100)\). Vì sao vẫn có thể nói **multipop** là \(O(1)\) amortized? Vì mỗi phần tử chỉ được **push** một lần và **pop** tối đa một lần, nên tổng số lần lấy phần tử trên cả chuỗi bị chặn bởi số lần **push**.
+**Gợi ý đáp án:** Chi phí thực tế là \(t+1\); thay đổi thế năng là \(1-t\). Do đó chi phí khấu hao bằng \((t+1)+(1-t)=2\).
 
-**Tình huống 2.** Một mảng động tăng gấp đôi. Vì sao tổng số phần tử sao chép sau \(m\) lần thêm là \(O(m)\)? Vì các lần sao chép có kích thước \(1,2,4,\ldots,2^k\); tổng cấp số nhân nhỏ hơn \(2m\).
+**Bài 3.** Một mảng động bắt đầu rỗng với dung lượng 1 và tăng gấp đôi khi đầy. Vì sao không thể kết luận tổng số phần tử được sao chép sau \(m\) lần thêm là \(O(m^2)\) chỉ bằng cách nhân cận \(O(m)\) của một lần sao chép với \(m\)?
 
-**Tình huống 3.** Chi phí thực tế của lần thêm làm đầy mảng có thể là bao nhiêu? \(\Theta(n)\), do phải sao chép \(n\) phần tử cũ và ghi phần tử mới.
+**Gợi ý đáp án:** Cận \(O(m)\) là cận xấu nhất của một lần thêm ở thời điểm gần cuối chuỗi, không phải chi phí của mọi lần thêm. Các lần sao chép xảy ra ở dung lượng 1, 2, 4, 8, ... nên tổng số phần tử được sao chép là một cấp số nhân có tổng nhỏ hơn một hằng số nhân với \(m\). Tổng chi phí sao chép là \(O(m)\).
 
-**Tình huống 4.** Phương pháp kế toán yêu cầu điều gì đối với tín dụng? Tổng tín dụng không được âm tại bất kỳ thời điểm nào; tín dụng tích lũy phải đủ trả cho thao tác đắt khi nó xảy ra.
+**Bài 4.** Một hàm thế năng \(\Phi\) thỏa mãn \(\Phi(D)\geq0\) với mọi trạng thái đạt được và \(\Phi(D_0)=0\). Nếu chi phí khấu hao mỗi thao tác không vượt quá 5, hãy suy ra cận tổng chi phí thực tế của \(m\) thao tác.
 
-**Tình huống 5.** Trong phương pháp thế năng, vì sao tổng các biến thiên thế năng triệt tiêu? Vì mỗi trạng thái trung gian xuất hiện một lần với dấu cộng và một lần với dấu trừ khi cộng các thao tác liên tiếp.
+**Gợi ý đáp án:** Từ công thức tổng:
 
-**Tình huống 6.** Amortized \(O(1)\) có nghĩa là trung bình theo xác suất không? Không. Đây là bảo đảm trên chuỗi thao tác hợp lệ, không cần giả định phân phối xác suất.
+\[
+C(\sigma)=\sum_{i=1}^{m}\hat c_i-\Phi(D_m)
+\]
 
-**Tình huống 7.** Hàng đợi dùng hai ngăn xếp có lần **dequeue** nào đó tốn \(O(n)\). Vì sao chi phí amortized vẫn \(O(1)\)? Vì mỗi phần tử chỉ được chuyển từ ngăn xếp nhập sang ngăn xếp xuất tối đa một lần trong toàn bộ vòng đời của nó.
+Do \(\Phi(D_m)\geq0\) và mỗi \(\hat c_i\leq5\), ta có \(C(\sigma)\leq5m\). Tổng chi phí thực tế là \(O(m)\), tương ứng chi phí khấu hao \(O(1)\) trên mỗi thao tác.
 
 ## Kết luận
 
-Phân tích khấu hao đánh giá tổng chi phí của một chuỗi thao tác và phân bổ chi phí đó để tìm cận trên trên mỗi thao tác. Phương pháp tổng hợp đếm trực tiếp tổng công việc; phương pháp kế toán lưu tín dụng từ các thao tác rẻ; phương pháp thế năng đo lượng công việc tích lũy qua trạng thái cấu trúc dữ liệu. Nhờ đó, ta có thể chứng minh thêm cuối mảng động là \(O(1)\) amortized dù một lần resize tốn \(O(n)\), hoặc hàng đợi dùng hai ngăn xếp có lần chuyển nhiều phần tử nhưng vẫn \(O(1)\) amortized. Bảo đảm này áp dụng cho cả chuỗi thao tác hợp lệ và không dựa vào giả định xác suất như average-case.
+Phân tích khấu hao đánh giá một chuỗi thao tác bằng cách kiểm soát tổng chi phí, nhờ đó xử lý được các cấu trúc có một số thao tác riêng lẻ rất đắt nhưng không thể xảy ra thường xuyên. Phương pháp tổng hợp đếm trực tiếp công việc của cả chuỗi; phương pháp ghi công tích lũy tín dụng từ thao tác rẻ; phương pháp thế năng biểu diễn tín dụng bằng một hàm của trạng thái. Cả ba đều cần nêu rõ mô hình chi phí, trạng thái ban đầu và chứng minh cận cho mọi chuỗi hợp lệ. Kết quả khấu hao cung cấp bảo đảm tổng thể, trong khi vẫn cho phép một thao tác riêng lẻ có chi phí xấu nhất lớn.

@@ -1,776 +1,756 @@
 # Đếm trạng thái theo tập con, đoạn và nhiều tham số
 
-Độ phức tạp của quy hoạch động (dynamic programming, DP) phụ thuộc vào hai yếu tố: có bao nhiêu trạng thái cần giải và mỗi trạng thái phải xét bao nhiêu chuyển tiếp. Khi trạng thái được biểu diễn bằng một tập con, một đoạn liên tiếp hoặc một bộ gồm nhiều tham số, cách đếm thường khác nhau.
+## Mục tiêu học tập
 
-Đếm trạng thái chính xác giúp dự đoán thời gian và bộ nhớ trước khi cài đặt. Ví dụ, một DP trên mọi tập con của \(n\) phần tử có thể có \(2^n\) trạng thái; một DP trên mọi đoạn của dãy dài \(n\) có \(n(n+1)/2\) trạng thái; một DP có ba chỉ số với miền lần lượt là \(n\), \(W\) và \(K\) có thể có đến \((n+1)(W+1)(K+1)\) trạng thái.
+Sau bài học này, bạn có thể:
 
-Bài học trình bày cách đếm ba dạng không gian trạng thái này, cách tính số chuyển tiếp và bộ nhớ, đồng thời phân biệt số trạng thái về mặt toán học với số trạng thái thực sự được duyệt hoặc cấp phát.
+- Xác định một trạng thái quy hoạch động (DP) cần lưu những thông tin nào để mô tả đầy đủ phần bài toán còn lại.
+- Đếm số trạng thái khi chỉ số trạng thái là một tập con, một đoạn liên tiếp hoặc nhiều tham số.
+- Phân biệt số trạng thái với số chuyển tiếp được xét từ mỗi trạng thái.
+- Ước lượng thời gian bằng tổng số công việc trên các chuyển tiếp và ước lượng bộ nhớ theo số trạng thái được lưu.
+- Phân tích các ví dụ subset DP, bài toán người bán hàng (TSP), DP trên đoạn và DP nhiều chiều.
+- Phân biệt không gian trạng thái lý thuyết với số trạng thái thực sự đạt tới.
+- Nhận biết khi nào có thể dùng bảng thưa, memoization hoặc cuộn chiều để giảm bộ nhớ.
+- Đánh giá ảnh hưởng của giới hạn tham số và kích thước số học đến độ phức tạp thực tế.
 
-## 1. Trạng thái DP là gì?
+## 1. Trạng thái DP là gì và vì sao phải đếm?
 
-Một trạng thái DP đại diện cho một bài toán con có thể được xác định bằng một bộ thông tin. Giá trị lưu tại trạng thái là lời giải tốt nhất, số cách, khả năng đạt được hoặc một đại lượng khác của bài toán con đó.
+Quy hoạch động chia bài toán thành các bài toán con có trạng thái. Một trạng thái phải giữ đủ thông tin để xác định kết quả tối ưu, số cách hoặc giá trị cần tính cho phần bài toán tương ứng. Khi đã xác định được trạng thái và quan hệ chuyển, ta có thể ước lượng độ phức tạp bằng cách đếm số trạng thái cần tính và lượng công việc để tính mỗi trạng thái.
 
-Ví dụ:
-
-- \(dp[i]\): lời giải khi chỉ xét \(i\) phần tử đầu.
-- \(dp[S]\): lời giải khi đã chọn hoặc đã xử lý tập con \(S\).
-- \(dp[l][r]\): lời giải cho đoạn liên tiếp từ vị trí \(l\) đến \(r\).
-- \(dp[i][w]\): lời giải khi xét \(i\) vật và giới hạn tài nguyên là \(w\).
-- \(dp[S][v][b]\): lời giải khi tập đã chọn là \(S\), kết thúc tại \(v\), và còn ngân sách \(b\).
-
-Mỗi chỉ số hoặc thành phần trạng thái cần có ý nghĩa rõ ràng. Khi đếm số trạng thái, ta đếm số tổ hợp giá trị chỉ số hợp lệ theo định nghĩa đó.
-
-### 1.1. Ba số lượng cần phân biệt
-
-Trong phân tích DP, ba đại lượng có thể khác nhau:
-
-1. **Số trạng thái lý thuyết:** số bộ chỉ số thỏa miền và ràng buộc của định nghĩa trạng thái.
-2. **Số trạng thái được tính hoặc thăm:** số trạng thái thuật toán thực sự xử lý trong một lần chạy.
-3. **Số ô bộ nhớ được cấp phát:** số vị trí trong mảng, bảng băm hoặc cấu trúc lưu trữ được dành chỗ.
-
-Một bảng DP đặc có thể cấp phát mọi ô trong miền chỉ số, kể cả ô không bao giờ được dùng. Một cách cài đặt top-down có nhớ kết quả chỉ tạo những trạng thái được gọi đến. Hai cách có thể giải cùng bài toán nhưng có bộ nhớ thực tế khác nhau.
-
-### 1.2. Từ số trạng thái đến thời gian
-
-Nếu có \(N\) trạng thái và mỗi trạng thái xử lý tối đa \(R\) chuyển tiếp, một cận đơn giản là:
+Một cách phân tích cơ bản là:
 
 \[
-T=O(NR).
+\text{Thời gian}
+\approx
+\text{số trạng thái được tính}
+\times
+\text{chi phí trung bình để tính một trạng thái}.
 \]
 
-Nếu số chuyển tiếp thay đổi theo trạng thái \(s\), công thức chính xác hơn là:
+Đây là cận trên hữu ích khi chi phí mỗi trạng thái được chặn đồng đều. Nếu số chuyển tiếp thay đổi đáng kể giữa các trạng thái, nên cộng trực tiếp:
 
 \[
-T=O\left(\sum_{s\in\mathcal S}R(s)\right),
+T=\sum_{s\in\mathcal S_{\mathrm{computed}}}
+\left(
+C_{\mathrm{local}}(s)+
+\sum_{t\in Next(s)}C_{\mathrm{transition}}(s,t)
+\right),
 \]
 
-trong đó \(\mathcal S\) là tập trạng thái được xử lý và \(R(s)\) là số lựa chọn được xét tại trạng thái \(s\).
+trong đó \(\mathcal S_{\mathrm{computed}}\) là tập trạng thái thực sự được tính và \(Next(s)\) là các trạng thái hoặc lựa chọn được xét khi xử lý \(s\).
 
-Không nên chỉ đếm số trạng thái rồi kết luận độ phức tạp thời gian. Một DP có \(O(n^2)\) trạng thái, mỗi trạng thái xét \(O(n)\) điểm chia, sẽ có thời gian \(O(n^3)\).
-
-## 2. Đếm trạng thái theo tập con
-
-Với tập gồm \(n\) phần tử phân biệt, mỗi phần tử có hai lựa chọn độc lập: thuộc tập con hoặc không thuộc tập con. Vì vậy số tập con là:
+Bộ nhớ thường phụ thuộc vào số trạng thái được giữ đồng thời:
 
 \[
-\boxed{2^n}.
+S=O\bigl(|\mathcal S_{\mathrm{stored}}|\cdot B_{\mathrm{state}}\bigr),
 \]
 
-Nếu chỉ tính tập con không rỗng, số lượng là \(2^n-1\). Nếu chỉ tính tập con có đúng \(k\) phần tử, số lượng là:
+với \(B_{\mathrm{state}}\) là dung lượng lưu một giá trị trạng thái, khóa và metadata. Trong mô hình mỗi giá trị chiếm một số từ nhớ cố định, ta thường viết gọn \(O(|\mathcal S_{\mathrm{stored}}|)\).
+
+Ba dạng chỉ số thường làm số trạng thái tăng theo những cách khác nhau:
+
+1. **Tập con:** một trạng thái biểu diễn một tập con của \(n\) phần tử, thường mã hóa bằng bitmask.
+2. **Đoạn:** một trạng thái biểu diễn đoạn liên tiếp \([l,r]\) trong dãy.
+3. **Nhiều tham số:** một trạng thái được xác định bởi tích của hai hay nhiều chỉ số, chẳng hạn \((i,j,k)\).
+
+Đếm đúng miền giá trị của từng chỉ số là bước đầu tiên để đánh giá thời gian và bộ nhớ.
+
+## 2. Quy trình đếm trạng thái
+
+Trước khi viết công thức, hãy trả lời bốn câu hỏi:
+
+- Một trạng thái được nhận diện bởi những biến nào?
+- Mỗi biến có thể nhận những giá trị nào?
+- Có tổ hợp chỉ số nào không hợp lệ hoặc không cần tính không?
+- Thuật toán có tính toàn bộ không gian trạng thái hay chỉ các trạng thái đạt tới?
+
+Nếu trạng thái là \(s=(x_1,\ldots,x_m)\), với \(x_i\) có \(N_i\) giá trị, số tổ hợp tối đa là:
 
 \[
-\boxed{\binom nk}.
+|\mathcal S|\leq\prod_{i=1}^{m}N_i.
 \]
 
-Đây là nền tảng để đếm các DP dùng bitmask.
+Dấu bằng xảy ra khi mọi tổ hợp đều hợp lệ. Nếu có ràng buộc giữa các chỉ số, số trạng thái có thể nhỏ hơn tích này.
 
-### 2.1. Một trạng thái cho mỗi tập con
-
-Giả sử:
+Ví dụ, nếu hai chỉ số thỏa \(0\leq j\leq i\leq n\), số cặp không phải \((n+1)^2\), mà là:
 
 \[
-dp[S]
+\sum_{i=0}^{n}(i+1)
+=\frac{(n+1)(n+2)}{2}
+=\Theta(n^2).
 \]
 
-lưu lời giải ứng với tập con \(S\subseteq\{1,\ldots,n\}\).
+Cùng bậc tiệm cận nhưng khác hệ số gần hai lần. Với nhiều ràng buộc hơn, việc đếm chính xác có thể làm thay đổi cả bậc tăng trưởng.
 
-Có đúng một trạng thái cho mỗi tập con, nên:
+## 3. DP theo tập con: không gian có \(2^n\) tập
+
+Cho tập gồm \(n\) phần tử phân biệt. Mỗi phần tử có hai lựa chọn: thuộc hoặc không thuộc tập con. Vì vậy, số tập con là:
 
 \[
-|\mathcal S|=2^n.
+2^n.
 \]
 
-Nếu bỏ trạng thái rỗng thì có \(2^n-1\) trạng thái. Hai cách đếm có cùng bậc \(O(2^n)\), nhưng khi cần công thức chính xác phải nêu rõ có tính tập rỗng hay không.
+Nếu mỗi trạng thái DP tương ứng với một tập con \(S\), không gian trạng thái có tối đa \(2^n\) trạng thái.
 
-Ví dụ, một DP đếm số cách chia tập thành các nhóm có thể cần xét mọi tập con làm nhóm đầu tiên. Khi đó, mỗi mask đại diện cho một tập con và có thể dùng một mảng độ dài \(2^n\).
+### Mã hóa tập con bằng bitmask
 
-### 2.2. Trạng thái có thêm một phần tử thuộc tập
+Có thể đánh số phần tử từ 0 đến \(n-1\). Số nguyên **mask** có \(n\) bit biểu diễn một tập con:
 
-Một dạng thường gặp là:
+- Bit thứ \(i\) bằng 1 nếu phần tử \(i\) thuộc tập.
+- Bit thứ \(i\) bằng 0 nếu phần tử \(i\) không thuộc tập.
+
+Ví dụ với \(n=4\):
+
+| mask nhị phân | Tập con |
+|---|---|
+| 0000 | \(\varnothing\) |
+| 0001 | \(\{0\}\) |
+| 0101 | \(\{0,2\}\) |
+| 1110 | \(\{1,2,3\}\) |
+| 1111 | Toàn bộ tập |
+
+Một mảng **dp[mask]** có \(2^n\) ô. Nếu mỗi ô chứa một giá trị kích thước hằng số, bộ nhớ là:
 
 \[
-dp[S][v],\qquad v\in S.
+S(n)=O(2^n).
 \]
 
-Trạng thái mô tả lời giải trên tập \(S\), với phần tử cuối hoặc điểm hiện tại là \(v\), và \(v\) phải thuộc \(S\).
+Để duyệt mọi tập con, vòng lặp thường có dạng:
 
-Không phải mọi cặp \((S,v)\) đều hợp lệ. Với mỗi tập \(S\), chỉ có \(|S|\) lựa chọn cho \(v\). Tổng số trạng thái là:
+~~~text
+for mask = 0 .. (1 << n) - 1:
+    process(mask)
+~~~
+
+Vòng lặp có \(2^n\) lần, chưa tính công việc bên trong.
+
+Trong cài đặt, kiểu số dùng để lưu mask phải có đủ \(n\) bit. Biểu thức dịch bit như \(1\ll n\) có thể tràn hoặc cho kết quả sai nếu \(n\) vượt độ rộng kiểu số. Khi đó cần dùng bitset hoặc biểu diễn tập hợp bằng nhiều từ máy.
+
+### Đếm chuyển tiếp khi thêm hoặc bỏ một phần tử
+
+Một cách chuyển phổ biến là xét mọi phần tử chưa có trong tập:
+
+~~~text
+for mask = 0 .. (1 << n) - 1:
+    for bit = 0 .. n - 1:
+        if bit is not in mask:
+            nextMask = mask with bit added
+            update(nextMask)
+~~~
+
+Mỗi trạng thái có nhiều nhất \(n\) lựa chọn. Vì vậy, cận trên thời gian là:
 
 \[
-\begin{aligned}
-N
-&=\sum_{S\subseteq\{1,\ldots,n\}}|S|\\
-&=n2^{n-1}.
-\end{aligned}
+T(n)=O(n2^n).
 \]
 
-Có thể chứng minh bằng cách đếm theo từng phần tử: cố định một phần tử \(v\), có \(2^{n-1}\) tập con chứa \(v\), vì \(n-1\) phần tử còn lại được chọn tùy ý. Có \(n\) lựa chọn cho \(v\), nên tổng là \(n2^{n-1}\).
+Số trạng thái là \(2^n\), còn số lần xét lựa chọn có thể là \(n2^n\). Không nên nhầm hai con số này.
 
-Do đó:
+Nếu chỉ xét phần tử chưa có trong mask, tổng số chuyển tiếp hợp lệ qua mọi tập con là:
 
 \[
-\boxed{N=\Theta(n2^n)}.
+\sum_{S\subseteq U}(n-|S|)
+=n2^{n-1}.
 \]
 
-Nếu cài đặt một mảng chữ nhật kích thước \(2^n\times n\), ta cấp phát \(n2^n\) ô, bao gồm cả các cặp không hợp lệ \(v\notin S\). Số ô cấp phát và số trạng thái hợp lệ khi đó khác nhau một hệ số tiệm cận không đổi, nhưng số lượng chính xác khác nhau.
+Lý do: với mỗi phần tử \(x\), có đúng \(2^{n-1}\) tập con không chứa \(x\), và mỗi tập như vậy có một chuyển tiếp thêm \(x\). Tổng chính xác vẫn là \(\Theta(n2^n)\).
 
-### 2.3. Ví dụ: DP đường đi qua các đỉnh
+## 4. Ví dụ subset DP: bài toán người bán hàng
 
-Một bài toán đường đi có thể dùng trạng thái:
+Bài toán người bán hàng (Traveling Salesperson Problem, TSP) yêu cầu tìm chu trình có chi phí nhỏ nhất đi qua mỗi thành phố đúng một lần rồi quay về thành phố xuất phát.
+
+Giả sử có \(n\geq2\) thành phố, đánh số thành phố xuất phát là 0. Một trạng thái quy hoạch động có thể được định nghĩa:
 
 \[
 dp[S][v]
 \]
 
-để biểu diễn chi phí nhỏ nhất của một đường đi bắt đầu tại một đỉnh cố định nằm ngoài tập \(S\), thăm đúng các đỉnh trong \(S\), và kết thúc ở \(v\in S\).
+là chi phí nhỏ nhất của một đường đi bắt đầu ở thành phố 0, thăm đúng các thành phố trong tập \(S\subseteq\{1,\ldots,n-1\}\), và kết thúc ở thành phố \(v\in S\).
 
-Một chuyển tiếp điển hình là:
+Trạng thái cần lưu cả tập thành phố đã thăm và thành phố cuối cùng. Chỉ lưu tập \(S\) là chưa đủ, vì chi phí nối tiếp phụ thuộc vào điểm kết thúc.
+
+Với mỗi thành phố \(v\neq0\), trạng thái cơ sở là:
+
+\[
+dp[\{v\}][v]=w(0,v).
+\]
+
+Các trạng thái có nhiều hơn một thành phố được tính bằng cách xét thành phố đứng trước \(v\).
+
+### Đếm số trạng thái
+
+Với mỗi tập \(S\), có \(|S|\) lựa chọn cho thành phố cuối \(v\). Số trạng thái hợp lệ là:
+
+\[
+\begin{aligned}
+N
+&=\sum_{S\subseteq\{1,\ldots,n-1\}}|S|\\
+&=(n-1)2^{n-2}.
+\end{aligned}
+\]
+
+Do đó:
+
+\[
+N=\Theta(n2^n).
+\]
+
+### Đếm chuyển tiếp
+
+Để tính **dp[S][v]**, ta thử thành phố đứng ngay trước \(v\), gọi là \(u\in S\setminus\{v\}\):
 
 \[
 dp[S][v]
 =
 \min_{u\in S\setminus\{v\}}
-\left(dp[S\setminus\{v\}][u]+w(u,v)\right).
+\left(
+dp[S\setminus\{v\}][u]+w(u,v)
+\right).
 \]
 
-Với mỗi trạng thái \((S,v)\), ta xét tối đa \(|S|-1\leq n-1\) lựa chọn trước đó.
-
-Số trạng thái hợp lệ có bậc \(n2^n\). Nếu mỗi trạng thái xét tối đa \(O(n)\) phần tử trước đó, thời gian có cận:
+Mỗi trạng thái có nhiều nhất \(n-2\) lựa chọn trước đó. Vì vậy, thời gian tổng thể có cận:
 
 \[
-\boxed{O(n^2 2^n)}.
+T(n)=O(n^2 2^n).
 \]
 
-Bộ nhớ để lưu toàn bộ bảng trạng thái có bậc:
+Bộ nhớ bảng DP là:
 
 \[
-\boxed{O(n2^n)}.
+S(n)=O(n2^n).
 \]
 
-Đây là ví dụ điển hình cho việc phải tách số trạng thái khỏi số chuyển tiếp trên mỗi trạng thái.
-
-### 2.4. Đếm theo kích thước tập con
-
-Nếu trạng thái chỉ xét các tập có đúng \(k\) phần tử, số trạng thái là:
+Sau khi tính xong các trạng thái, ta đóng chu trình bằng cách chọn điểm cuối \(v\) và cộng chi phí quay về 0:
 
 \[
-\binom nk.
+\min_{v\in\{1,\ldots,n-1\}}
+\left(dp[U][v]+w(v,0)\right),
 \]
 
-Nếu xét mọi kích thước từ 0 đến \(n\), dùng đẳng thức nhị thức:
+với \(U\) là tập tất cả thành phố không phải điểm xuất phát.
+
+Ví dụ này cho thấy trạng thái theo tập con thường tạo ra độ phức tạp hàm mũ. Một thuật toán có thể khả thi với \(n\) nhỏ, nhưng số trạng thái tăng rất nhanh khi \(n\) tăng.
+
+## 5. Đếm trạng thái theo đoạn liên tiếp
+
+Trong DP trên đoạn, một trạng thái được xác định bởi hai đầu mút \(l,r\), thường biểu diễn đoạn:
 
 \[
-\sum_{k=0}^{n}\binom nk=2^n.
+[l,r],\qquad 1\leq l\leq r\leq n.
 \]
-
-Nếu chỉ xét kích thước không vượt quá \(K\), số trạng thái là:
-
-\[
-\sum_{k=0}^{K}\binom nk.
-\]
-
-Không phải lúc nào tổng này cũng có thể thay bằng \(2^n\) nếu cần một cận chặt theo \(K\). Khi \(K\) nhỏ so với \(n\), miền trạng thái có thể nhỏ hơn đáng kể so với toàn bộ tập con.
-
-### 2.5. Đếm các cặp tập con lồng nhau
-
-Một số chuyển tiếp xét mọi tập con \(T\) của tập \(S\), tức \(T\subseteq S\). Tổng số cặp có thứ tự \((S,T)\) thỏa điều kiện này là:
-
-\[
-\boxed{3^n}.
-\]
-
-Với mỗi phần tử, có đúng ba khả năng:
-
-1. Không thuộc \(S\).
-2. Thuộc \(S\) nhưng không thuộc \(T\).
-3. Thuộc cả \(T\) và \(S\).
-
-Ba lựa chọn độc lập cho \(n\) phần tử tạo ra \(3^n\) cặp.
-
-Vì vậy, nếu thuật toán duyệt mọi tập \(S\) và mọi tập con \(T\subseteq S\), tổng số cặp được xét là \(O(3^n)\), ngay cả khi số trạng thái chính chỉ là \(2^n\).
-
-Nếu chỉ xét tập con thực sự hoặc loại bỏ tập rỗng, số lượng chính xác thay đổi nhưng bậc vẫn là \(O(3^n)\).
-
-## 3. Biểu diễn tập con bằng bitmask
-
-Với \(n\) phần tử, ta có thể dùng một số nguyên \(n\) bit để biểu diễn tập con:
-
-- Bit thứ \(i\) bằng 1 nếu phần tử \(i\) thuộc tập.
-- Bit thứ \(i\) bằng 0 nếu phần tử \(i\) không thuộc tập.
-
-Khi đó mỗi mask nằm trong miền:
-
-\[
-0\leq mask<2^n.
-\]
-
-Các phép toán bit cho phép kiểm tra, thêm hoặc xóa một phần tử trong thời gian hằng số theo mô hình word-RAM khi mask vừa một từ máy.
 
 Ví dụ:
 
-~~~text
-for mask = 0 to (1 << n) - 1:
-    process(mask)
-~~~
-
-Vòng lặp duyệt mọi tập con đúng một lần, nên có \(2^n\) lượt.
-
-### 3.1. Duyệt mọi tập con của một mask
-
-Một cách duyệt phổ biến:
-
-~~~text
-sub = mask
-while true:
-    process(sub)
-    if sub == 0:
-        break
-    sub = (sub - 1) & mask
-~~~
-
-Nếu mask có \(k\) bit bật, vòng lặp duyệt \(2^k\) tập con, gồm cả tập rỗng. Nếu thực hiện cho mọi mask, tổng số lượt là:
-
 \[
-\sum_{S\subseteq[n]}2^{|S|}=3^n.
+dp[l][r]
 \]
 
-Đây là lý do các thuật toán dùng vòng lặp lồng nhau trên mask và submask thường có độ phức tạp \(O(3^n)\), không phải \(O(4^n)\) hay \(O(2^n)\).
+có thể là chi phí tối ưu để xử lý đoạn từ vị trí \(l\) đến vị trí \(r\).
 
-### 3.2. Chi phí của phép toán bit
+Không phải mọi cặp \((l,r)\) trong hình vuông \(n\times n\) đều hợp lệ. Chỉ có những cặp thỏa \(l\leq r\).
 
-Khi \(n\) không vượt số bit của một từ máy, các phép AND, OR, XOR, shift hoặc kiểm tra bit thường được xem là \(O(1)\).
-
-Nếu \(n\) lớn hơn kích thước từ máy và mask được biểu diễn bằng mảng nhiều từ, một phép toán bit có thể cần thời gian tỷ lệ với số từ:
-
-\[
-O\left(\left\lceil\frac nw\right\rceil\right),
-\]
-
-với \(w\) là số bit trong một từ máy.
-
-Vì vậy, cận \(O(2^n)\) cho việc duyệt mask thường dùng mô hình mà mỗi mask và phép toán trên nó có chi phí hằng số. Khi phân tích bitset lớn hoặc số nguyên độ dài tùy ý, cần tính thêm chi phí biểu diễn.
-
-## 4. Đếm trạng thái theo đoạn liên tiếp
-
-Một trạng thái đoạn thường có dạng:
-
-\[
-dp[l][r],
-\]
-
-trong đó \(l\) là đầu trái, \(r\) là đầu phải và \(1\leq l\leq r\leq n\).
-
-Ta không có \(n^2\) cặp hợp lệ vì những cặp \(l>r\) không đại diện cho đoạn không rỗng. Số đoạn không rỗng là:
+Số đoạn không rỗng là:
 
 \[
 \begin{aligned}
 N
 &=\sum_{l=1}^{n}(n-l+1)\\
 &=n+(n-1)+\cdots+1\\
-&=\boxed{\frac{n(n+1)}2}.
+&=\frac{n(n+1)}{2}\\
+&=\Theta(n^2).
 \end{aligned}
 \]
 
-Do đó:
+Vì vậy, bảng hai chiều **dp[n][n]** có \(O(n^2)\) ô, nhưng chỉ khoảng một nửa số ô tương ứng với đoạn hợp lệ.
+
+Nếu cho phép đoạn rỗng hoặc dùng chỉ số biên \([l,r)\), công thức đếm thay đổi đôi chút, nhưng số trạng thái vẫn là \(\Theta(n^2)\).
+
+### Thứ tự tính theo độ dài đoạn
+
+Một trạng thái đoạn thường phụ thuộc vào các đoạn ngắn hơn. Vì vậy, có thể tính theo độ dài:
+
+~~~text
+for length = 1 .. n:
+    for left = 1 .. n - length + 1:
+        right = left + length - 1
+        compute dp[left][right]
+~~~
+
+Số lần lặp của vòng trong khi độ dài bằng **length** là \(n-\text{length}+1\). Tổng số lần tính trạng thái:
 
 \[
-\boxed{N=\Theta(n^2)}.
+\sum_{\ell=1}^{n}(n-\ell+1)
+=\frac{n(n+1)}{2}
+=\Theta(n^2).
 \]
 
-Nếu quy ước cho phép đoạn rỗng, số trạng thái có thể tăng thêm \(O(n)\) hoặc được biểu diễn riêng; bậc tiệm cận vẫn là \(\Theta(n^2)\).
+## 6. Ví dụ interval DP: nhân chuỗi ma trận
 
-### 4.1. Đếm theo độ dài đoạn
+Cho chuỗi \(n\) ma trận \(A_1,A_2,\ldots,A_n\). Phép nhân ma trận có tính kết hợp, nên ta có thể đặt dấu ngoặc theo nhiều cách. Mục tiêu là tìm cách đặt dấu ngoặc có chi phí nhân vô hướng nhỏ nhất.
 
-Gọi \(len=r-l+1\). Với độ dài \(len\), đầu trái có thể nhận các giá trị:
-
-\[
-1,2,\ldots,n-len+1.
-\]
-
-Vì vậy có:
-
-\[
-n-len+1
-\]
-
-đoạn có độ dài đúng \(len\).
-
-Cộng cho mọi độ dài:
-
-\[
-N=\sum_{len=1}^{n}(n-len+1)
-=\frac{n(n+1)}2.
-\]
-
-Cách đếm này phù hợp với thứ tự tính DP theo độ dài đoạn tăng dần.
-
-### 4.2. Ví dụ: DP trên mọi đoạn
-
-Một truy hồi phân hoạch đoạn có thể có dạng:
-
-\[
-dp[l][r]
-=
-\min_{l\leq k<r}
-\left(dp[l][k]+dp[k+1][r]+cost(l,k,r)\right).
-\]
-
-Với đoạn \([l,r]\), điểm chia \(k\) có tối đa \(r-l\) lựa chọn. Do đó:
-
-- Số trạng thái: \(\Theta(n^2)\).
-- Số chuyển tiếp trên một trạng thái: \(O(n)\).
-- Tổng thời gian: \(O(n^3)\).
-- Bộ nhớ lưu bảng DP: \(O(n^2)\).
-
-Đây là mô hình cơ bản của nhiều bài toán quy hoạch động trên đoạn, chẳng hạn nhân chuỗi ma trận, ghép đoạn hoặc một số bài toán phân hoạch.
-
-### 4.3. Tổng số điểm chia trên mọi đoạn
-
-Có thể tính trực tiếp tổng số lựa chọn điểm chia:
-
-\[
-\sum_{1\leq l<r\leq n}(r-l).
-\]
-
-Với đoạn có độ dài \(len\), số đoạn là \(n-len+1\) và số điểm chia là \(len-1\). Tổng là:
-
-\[
-\begin{aligned}
-R
-&=\sum_{len=2}^{n}(n-len+1)(len-1)\\
-&=\frac{n(n-1)(n+1)}6\\
-&=\Theta(n^3).
-\end{aligned}
-\]
-
-Cách đếm này cho thấy cận \(O(n^3)\) đến từ tổng chuyển tiếp thực tế, không chỉ từ phép nhân cận trên \(O(n^2)\cdot O(n)\).
-
-### 4.4. Đoạn có thêm tham số
-
-Nếu trạng thái có dạng:
-
-\[
-dp[l][r][k],
-\]
-
-trong đó \(k\) có \(K\) giá trị, thì một cận trên cho số trạng thái là:
-
-\[
-\frac{n(n+1)}2\cdot K
-=\Theta(n^2K).
-\]
-
-Nếu \(k\) bị ràng buộc bởi độ dài đoạn, chẳng hạn \(1\leq k\leq r-l+1\), không phải mọi tổ hợp đều hợp lệ. Khi đó phải cộng theo từng độ dài:
-
-\[
-N=\sum_{len=1}^{n}(n-len+1)\cdot len.
-\]
-
-Tổng này có bậc \(\Theta(n^3)\). Đếm theo miền hợp lệ giúp tránh đánh giá thiếu hoặc thừa trạng thái.
-
-## 5. Đếm trạng thái có nhiều tham số
-
-Một trạng thái nhiều chiều thường được biểu diễn bằng bộ chỉ số:
-
-\[
-dp[i_1][i_2]\cdots[i_d].
-\]
-
-Nếu mỗi chỉ số \(i_j\) có \(m_j\) giá trị độc lập, số trạng thái của bảng chữ nhật là tích:
-
-\[
-\boxed{N=\prod_{j=1}^{d}m_j}.
-\]
-
-Đây là quy tắc tích Descartes: mỗi lựa chọn ở một chiều có thể kết hợp với mọi lựa chọn ở các chiều còn lại.
-
-### 5.1. Ví dụ hai chiều: LCS
-
-Bài toán dãy con chung dài nhất có hai chuỗi độ dài \(n\) và \(m\). Một trạng thái thường dùng là:
+Định nghĩa:
 
 \[
 dp[i][j]
 \]
 
-để biểu diễn độ dài LCS của hai tiền tố có độ dài \(i\) và \(j\).
+là số phép nhân vô hướng ít nhất để tính tích \(A_iA_{i+1}\cdots A_j\).
+
+Nếu \(i=j\), chỉ có một ma trận nên:
+
+\[
+dp[i][i]=0.
+\]
+
+Với \(i<j\), thử vị trí chia \(k\) giữa \(i\) và \(j\):
+
+\[
+dp[i][j]
+=
+\min_{i\leq k<j}
+\left(
+dp[i][k]+dp[k+1][j]+p_{i-1}p_kp_j
+\right),
+\]
+
+trong đó kích thước ma trận \(A_i\) là \(p_{i-1}\times p_i\).
+
+### Số trạng thái
+
+Mỗi trạng thái là một đoạn \([i,j]\) hợp lệ, nên có:
+
+\[
+N=\frac{n(n+1)}{2}=\Theta(n^2)
+\]
+
+trạng thái.
+
+### Số chuyển tiếp
+
+Một đoạn có độ dài \(\ell\) có \(\ell-1\) vị trí chia. Tổng số lần xét vị trí chia qua mọi đoạn là:
+
+\[
+\begin{aligned}
+R
+&=\sum_{\ell=2}^{n}(n-\ell+1)(\ell-1)\\
+&=\frac{n(n-1)(n+1)}{6}\\
+&=\Theta(n^3).
+\end{aligned}
+\]
+
+Mỗi chuyển tiếp thực hiện một số phép toán hằng số, nên:
+
+\[
+T(n)=O(n^3).
+\]
+
+Bảng lưu các giá trị **dp[i][j]** cần:
+
+\[
+S(n)=O(n^2).
+\]
+
+Đây là ví dụ điển hình cho sự khác nhau giữa số trạng thái và số chuyển tiếp: có \(\Theta(n^2)\) trạng thái, nhưng mỗi trạng thái có thể xét \(O(n)\) điểm chia, dẫn đến thời gian \(\Theta(n^3)\).
+
+## 7. Trạng thái nhiều tham số: tích các miền giá trị
+
+Nhiều bài toán cần trạng thái có từ hai chỉ số trở lên. Nếu trạng thái là:
+
+\[
+dp[i][j][k],
+\]
+
+và các miền giá trị lần lượt có \(N_i,N_j,N_k\) khả năng, số trạng thái tối đa là:
+
+\[
+N=N_iN_jN_k.
+\]
+
+Tổng quát, với \(m\) chỉ số:
+
+\[
+N=\prod_{q=1}^{m}N_q
+\]
+
+nếu mọi tổ hợp đều hợp lệ.
+
+Ví dụ, nếu:
+
+- \(i\) có \(n+1\) giá trị.
+- \(j\) có \(m+1\) giá trị.
+- \(k\) có \(B+1\) giá trị.
+
+Thì số trạng thái tối đa là:
+
+\[
+(n+1)(m+1)(B+1)
+=\Theta(nmB)
+\]
+
+khi các tham số lớn.
+
+### Ví dụ: quy hoạch động ba chiều
+
+Giả sử một bài toán xử lý hai chuỗi và một ngân sách thao tác. Trạng thái có thể là:
+
+\[
+dp[i][j][b],
+\]
+
+trong đó:
+
+- \(i\) là số ký tự đầu đã xử lý của chuỗi thứ nhất.
+- \(j\) là số ký tự đầu đã xử lý của chuỗi thứ hai.
+- \(b\) là ngân sách còn lại hoặc đã sử dụng.
+
+Nếu độ dài hai chuỗi là \(n,m\), ngân sách có giới hạn \(B\), số trạng thái tối đa là:
+
+\[
+(n+1)(m+1)(B+1).
+\]
+
+Nếu mỗi trạng thái có tối đa 3 chuyển tiếp, thời gian là \(O(nmB)\). Nếu mỗi trạng thái phải thử \(O(B)\) lựa chọn ngân sách, thời gian có thể lên đến \(O(nmB^2)\). Cùng một số trạng thái nhưng số chuyển tiếp khác nhau dẫn đến thời gian khác nhau.
+
+## 8. Ví dụ nhiều tham số: bài toán ba lô 0/1
+
+Có \(n\) vật phẩm, mỗi vật có trọng lượng và giá trị. Ba lô có sức chứa \(W\). Mỗi vật được chọn tối đa một lần.
+
+Một trạng thái thường dùng:
+
+\[
+dp[i][w]
+\]
+
+là giá trị lớn nhất có thể đạt được khi chỉ xét \(i\) vật phẩm đầu và tổng trọng lượng không vượt quá \(w\).
+
+Gọi \(weight_i\) và \(value_i\) lần lượt là trọng lượng và giá trị của vật phẩm thứ \(i\). Với \(weight_i\leq w\), công thức chuyển là:
+
+\[
+dp[i][w]
+=
+\max\left(
+dp[i-1][w],
+dp[i-1][w-weight_i]+value_i
+\right).
+\]
+
+Nếu \(weight_i>w\), chỉ có thể bỏ vật phẩm và giá trị bằng \(dp[i-1][w]\).
 
 Miền chỉ số:
 
 \[
-0\leq i\leq n,\qquad 0\leq j\leq m.
-\]
-
-Số trạng thái:
-
-\[
-\boxed{(n+1)(m+1)}.
-\]
-
-Mỗi trạng thái được tính từ một số hằng các trạng thái lân cận, nên:
-
-\[
-T(n,m)=O(nm),\qquad S(n,m)=O(nm)
-\]
-
-nếu lưu toàn bộ bảng.
-
-Nếu chỉ cần giá trị cuối cùng, có thể dùng hai hàng liên tiếp để giảm bộ nhớ xuống \(O(\min(n,m))\), sau khi chọn chiều lưu phù hợp. Số trạng thái được tính vẫn là \(O(nm)\); tối ưu bộ nhớ không làm số phép tính giảm.
-
-### 5.2. Ví dụ ba chiều: ba giới hạn độc lập
-
-Giả sử:
-
-\[
-dp[i][w][k]
-\]
-
-mô tả kết quả khi:
-
-- Đã xét \(i\) phần tử.
-- Dùng không quá \(w\) đơn vị trọng lượng.
-- Đã chọn hoặc sử dụng \(k\) đơn vị của một tài nguyên khác.
-
-Nếu các miền là:
-
-\[
-0\leq i\leq n,\quad
-0\leq w\leq W,\quad
-0\leq k\leq K,
-\]
-
-số trạng thái tối đa:
-
-\[
-\boxed{(n+1)(W+1)(K+1)}.
-\]
-
-Nếu mỗi trạng thái có số chuyển tiếp hằng số, thời gian có cùng bậc với số trạng thái. Nếu mỗi trạng thái còn duyệt \(O(K)\) lựa chọn, thời gian tăng thêm một hệ số \(K\).
-
-### 5.3. Ví dụ ba chiều: edit distance
-
-Khoảng cách chỉnh sửa giữa hai chuỗi thường dùng DP hai chiều, vì trạng thái được xác định bởi hai vị trí tiền tố. Nếu mở rộng bài toán để xét thêm một trạng thái chế độ \(q\) có \(Q\) giá trị, ta có thể dùng:
-
-\[
-dp[i][j][q].
+0\leq i\leq n,\qquad 0\leq w\leq W.
 \]
 
 Số trạng thái tối đa:
 
 \[
-(n+1)(m+1)Q.
+N=(n+1)(W+1)=\Theta(nW).
 \]
 
-Việc thêm một tham số vào định nghĩa trạng thái thường nhân số trạng thái với kích thước miền của tham số đó. Đây là lý do cần cân nhắc kỹ một chiều trạng thái mới có thực sự cần thiết không.
+Mỗi trạng thái có hai lựa chọn:
 
-## 6. Trạng thái kết hợp tập con, vị trí và ngân sách
+- Không lấy vật phẩm thứ \(i\).
+- Lấy vật phẩm thứ \(i\), nếu đủ sức chứa.
 
-Một số DP kết hợp nhiều dạng chỉ số. Ví dụ:
+Vì mỗi trạng thái có số chuyển tiếp hằng số, thời gian là \(O(nW)\). Bộ nhớ bảng hai chiều cũng là \(O(nW)\).
+
+Đây là thuật toán giả đa thức: thời gian đa thức theo giá trị số \(W\), nhưng không nhất thiết đa thức theo số bit cần để biểu diễn \(W\). Nếu \(W\) rất lớn nhưng được mã hóa nhị phân ngắn, bảng DP có thể không khả thi.
+
+### Cuộn chiều để giảm bộ nhớ
+
+Công thức 0/1 knapsack chỉ cần hàng của vật phẩm trước. Có thể dùng một mảng một chiều:
+
+~~~text
+dp[0 .. W] = 0
+
+for i = 1 .. n:
+    for w = W down to weight[i]:
+        dp[w] = max(
+            dp[w],
+            dp[w - weight[i]] + value[i]
+        )
+~~~
+
+Duyệt **w** theo chiều giảm để không dùng vật phẩm hiện tại nhiều lần trong cùng một lượt. Thời gian vẫn là \(O(nW)\), nhưng bộ nhớ giảm từ \(O(nW)\) xuống \(O(W)\).
+
+Việc cuộn chiều thay đổi số trạng thái được lưu đồng thời, không thay đổi số trạng thái logic cần xử lý qua toàn bộ thuật toán.
+
+## 9. Ràng buộc giữa các chỉ số làm giảm số trạng thái
+
+Công thức tích các miền giá trị là cận trên. Nếu các chỉ số có quan hệ, số trạng thái hợp lệ có thể nhỏ hơn đáng kể.
+
+### Ví dụ: chỉ số có thứ tự
+
+Nếu trạng thái **dp[i][j]** chỉ hợp lệ khi \(0\leq j\leq i\leq n\), số trạng thái là:
 
 \[
-dp[S][v][b],
+N=\sum_{i=0}^{n}(i+1)
+=\frac{(n+1)(n+2)}{2}.
 \]
 
-với:
+Nếu cấp phát ma trận vuông, ta có thể dành \(O(n^2)\) ô dù một số ô không được dùng. Nếu lưu bảng thưa hoặc chỉ lưu các cặp hợp lệ, số mục có thể gần với số trạng thái thật.
 
-- \(S\) là tập con của \(n\) phần tử.
-- \(v\in S\) là vị trí cuối.
-- \(b\) là ngân sách nguyên trong khoảng \(0\) đến \(B\).
+### Ví dụ: tổng các thành phần không vượt ngân sách
 
-Số trạng thái hợp lệ:
+Giả sử trạng thái có ba chỉ số không âm \((i,j,k)\), với ràng buộc:
 
 \[
-\begin{aligned}
-N
-&=\sum_{S\subseteq[n]}|S|(B+1)\\
-&=(B+1)n2^{n-1}.
-\end{aligned}
+i+j+k\leq B.
 \]
 
-Do đó:
+Nếu mỗi chỉ số riêng lẻ có thể chạy từ 0 đến \(B\), tích miền cho cận trên \((B+1)^3\). Nhưng số bộ ba hợp lệ là:
 
 \[
-\boxed{N=\Theta(Bn2^n)}.
+\binom{B+3}{3}=\Theta(B^3).
 \]
 
-Nếu mỗi trạng thái xét tối đa \(O(n)\) phần tử trước đó, thời gian có thể là:
+Ở đây bậc tiệm cận vẫn là \(B^3\), nhưng hệ số nhỏ hơn. Với nhiều ràng buộc hoặc miền thưa, chênh lệch có thể lớn hơn.
+
+## 10. Không gian trạng thái lý thuyết và trạng thái đạt tới
+
+Không phải thuật toán DP nào cũng tính mọi trạng thái trong miền chỉ số.
+
+Có hai cách triển khai thường gặp:
+
+- **Tabulation (bottom-up):** thường duyệt một bảng có cấu trúc xác định và tính nhiều hoặc toàn bộ trạng thái hợp lệ.
+- **Memoization (top-down):** chỉ tính trạng thái khi nó được gọi từ trạng thái ban đầu, rồi lưu kết quả để tránh tính lại.
+
+Gọi:
+
+- \(N\) là tổng số trạng thái hợp lệ theo định nghĩa.
+- \(R\) là số trạng thái thực sự đạt tới từ trạng thái gốc.
+
+Ta luôn có:
 
 \[
-O(Bn^2 2^n).
+R\leq N.
 \]
 
-Nếu còn duyệt mọi mức ngân sách hoặc mọi phân bổ ngân sách giữa các phần, số chuyển tiếp có thể cao hơn. Cần đếm chính xác vòng lặp bên trong thay vì chỉ nhân máy móc số chiều.
+Với bảng dày, bộ nhớ thường là \(O(N)\). Với memoization và bảng băm, bộ nhớ dữ liệu có thể là \(O(R)\), cộng overhead của cấu trúc tra cứu và ngăn xếp đệ quy.
 
-## 7. Ràng buộc giữa các chỉ số làm giảm số trạng thái
+Thời gian top-down cũng phụ thuộc vào số trạng thái đạt tới và số chuyển tiếp được duyệt từ chúng. Tuy nhiên, mỗi lần tra bảng băm có chi phí kỳ vọng, và quản lý đệ quy có overhead riêng. Không nên kết luận top-down luôn nhanh hơn bottom-up chỉ vì nó có thể bỏ qua trạng thái không đạt tới.
 
-Tích số miền chỉ số là cận trên khi các chiều độc lập. Nhiều bài toán có ràng buộc khiến một số tổ hợp không hợp lệ.
+### Khi nào bảng thưa có lợi?
 
-Ví dụ:
+Bảng thưa phù hợp khi:
+
+- Không gian trạng thái lý thuyết rất lớn.
+- Chỉ một phần nhỏ trạng thái có thể đạt tới.
+- Có thể lưu khóa trạng thái một cách gọn và tra cứu hiệu quả.
+- Overhead của bảng băm không lấn át phần bộ nhớ tiết kiệm.
+
+Nếu gần như mọi trạng thái đều được tính, mảng liên tục thường tiết kiệm metadata hơn và có tính cục bộ bộ nhớ tốt hơn.
+
+## 11. Đếm chuyển tiếp: công việc nằm trong vòng lặp của trạng thái
+
+Sau khi đếm trạng thái, cần xem một trạng thái phải thử bao nhiêu lựa chọn.
+
+Gọi \(deg(s)\) là số chuyển tiếp được xét từ trạng thái \(s\). Nếu mỗi chuyển tiếp tốn \(O(1)\), tổng thời gian là:
 
 \[
-dp[i][j],\qquad 0\leq j\leq i\leq n.
+T=O\left(
+|\mathcal S_{\mathrm{computed}}|
++\sum_{s\in\mathcal S_{\mathrm{computed}}}deg(s)
+\right).
 \]
 
-Nếu cấp phát bảng vuông, có \((n+1)^2\) ô. Nhưng số cặp hợp lệ là:
+Nếu mọi trạng thái có không quá \(q\) chuyển tiếp, ta có cận đơn giản:
 
 \[
-\sum_{i=0}^{n}(i+1)
-=\frac{(n+1)(n+2)}2
-=\Theta(n^2).
+T=O(Nq).
 \]
 
-Bậc vẫn là \(\Theta(n^2)\), nhưng số ô hợp lệ chỉ xấp xỉ một nửa bảng vuông.
+Một số mẫu thường gặp:
 
-### 7.1. Đếm theo tổng thay vì tích
+| Dạng trạng thái | Số trạng thái | Chuyển tiếp tối đa mỗi trạng thái | Cận thời gian điển hình |
+|---|---:|---:|---:|
+| Một tập con mask | \(2^n\) | \(O(n)\) | \(O(n2^n)\) |
+| Tập con và phần tử cuối | \(O(n2^n)\) | \(O(n)\) | \(O(n^2 2^n)\) |
+| Đoạn \([l,r]\) | \(O(n^2)\) | \(O(n)\) điểm chia | \(O(n^3)\) |
+| Hai chỉ số \((i,j)\) | \(O(nm)\) | \(O(1)\) | \(O(nm)\) |
+| Ba chỉ số \((i,j,k)\) | \(O(nmB)\) | \(O(B)\) | \(O(nmB^2)\) |
 
-Xét các bộ không âm:
+Bảng là các mẫu điển hình, không phải quy tắc bắt buộc. Phải đếm đúng lựa chọn trong bài toán cụ thể.
+
+## 12. Số trạng thái, thời gian và bộ nhớ là ba đại lượng khác nhau
+
+Một bảng DP có \(N\) trạng thái không tự động có thời gian \(O(N)\), vì mỗi trạng thái có thể xét nhiều chuyển tiếp. Ngược lại, một thuật toán có thể xử lý \(N\) trạng thái nhưng chỉ giữ một số hàng hoặc lớp tại một thời điểm.
+
+Cần phân biệt:
+
+- **Số trạng thái logic:** số bài toán con khác nhau được định nghĩa.
+- **Số trạng thái được tính:** số trạng thái mà lần chạy thực sự xử lý.
+- **Số trạng thái được lưu đồng thời:** số giá trị DP phải giữ cùng lúc.
+- **Số chuyển tiếp:** tổng số lựa chọn hoặc cạnh trong đồ thị trạng thái được xét.
+
+Ví dụ, knapsack 0/1 có \(O(nW)\) trạng thái logic. Bản hai chiều lưu \(O(nW)\) giá trị cùng lúc. Bản cuộn một chiều vẫn xử lý các lớp trạng thái theo từng \(i\), nhưng chỉ lưu \(O(W)\) giá trị đồng thời.
+
+Với DP trên tập con, nếu mọi trạng thái phụ thuộc vào các tập nhỏ hơn và cần truy cập chúng về sau, việc cuộn bộ nhớ có thể khó hơn. Phải xem thứ tự phụ thuộc trước khi bỏ một lớp dữ liệu.
+
+## 13. Ước lượng dung lượng thực tế
+
+Phân tích Big-O thường giả định mỗi ô DP chứa một giá trị kích thước hằng số. Điều này có thể không đúng nếu giá trị là số nguyên rất lớn, chuỗi, tập hợp hoặc đối tượng phức tạp.
+
+Nếu có \(N\) trạng thái và mỗi giá trị trung bình chiếm \(B\) byte, payload cần khoảng:
 
 \[
-(i,j,k),\qquad i+j+k\leq n.
+M_{\mathrm{payload}}=NB.
 \]
 
-Số bộ này không phải \((n+1)^3\), vì các chỉ số bị ràng buộc bởi tổng. Thêm biến phụ \(z=n-i-j-k\), ta đếm số nghiệm không âm của:
+Nếu dùng bảng băm, cần cộng thêm khóa, bucket, con trỏ và hệ số tải. Nếu dùng mảng liên tục, cần tính capacity và kiểu dữ liệu. Nếu dùng số nguyên lớn, dung lượng mỗi giá trị phụ thuộc số bit của kết quả.
+
+Ví dụ, bảng DP \(2^n\) ô với mỗi ô là số nguyên 8 byte cần tối thiểu:
 
 \[
-i+j+k+z=n.
+8\cdot2^n\text{ byte}
 \]
 
-Theo phương pháp chia sao, số bộ là:
+cho payload, chưa tính phần quản lý bộ nhớ.
 
-\[
-\boxed{\binom{n+3}{3}=\Theta(n^3)}.
-\]
+Một số giá trị tham khảo:
 
-Nếu ba chỉ số độc lập trong khoảng từ 0 đến \(n\), số bộ sẽ là \((n+1)^3\). Cả hai đều có bậc \(n^3\) trong ví dụ này, nhưng công thức chính xác khác nhau. Với các ràng buộc khác, cả bậc tiệm cận cũng có thể thay đổi.
+| \(n\) | \(2^n\) trạng thái | Payload nếu mỗi trạng thái 8 byte |
+|---:|---:|---:|
+| 10 | 1.024 | 8 KiB |
+| 20 | 1.048.576 | 8 MiB |
+| 25 | 33.554.432 | 256 MiB |
+| 30 | 1.073.741.824 | 8 GiB |
 
-### 7.2. Đếm theo kích thước tập con và ngân sách
+Bảng cho thấy số trạng thái hàm mũ tăng rất nhanh. Giới hạn bộ nhớ thực tế có thể khiến một thuật toán subset DP không khả thi trước khi thời gian trở thành vấn đề.
 
-Giả sử trạng thái là:
+## 14. Cách chọn biểu diễn trạng thái
 
-\[
-dp[S][b],\qquad |S|\leq K,\quad 0\leq b\leq B.
-\]
+Một biểu diễn tốt cần đủ thông tin cho chuyển tiếp nhưng không giữ dữ liệu dư thừa.
 
-Số trạng thái tối đa:
+Khi thiết kế, hãy kiểm tra:
 
-\[
-N=(B+1)\sum_{k=0}^{K}\binom nk.
-\]
+- Hai lịch sử khác nhau có thể gộp thành cùng trạng thái nếu mọi quyết định tương lai chỉ phụ thuộc vào thông tin được giữ hay không?
+- Có cần lưu cả tập con và phần tử cuối, hay chỉ tập con đã đủ?
+- Với DP trên đoạn, có cần lưu cả hai đầu mút hay có thể dùng một chỉ số biên?
+- Với DP nhiều tham số, có chỉ số nào được suy ra từ các chỉ số còn lại?
+- Có thể mã hóa trạng thái thành số nguyên hoặc bitmask để giảm overhead không?
+- Có thể lưu giá trị theo lớp hoặc cuộn chiều mà vẫn giữ đủ các trạng thái phụ thuộc không?
 
-Nếu \(K=n\), tổng nhị thức bằng \(2^n\), nên \(N=(B+1)2^n\). Nếu \(K\) nhỏ, số trạng thái có thể nhỏ hơn nhiều.
+Gộp hai trạng thái không tương đương có thể làm mất tính đúng đắn. Ngược lại, giữ quá nhiều thông tin làm tăng số trạng thái và bộ nhớ mà không cần thiết.
 
-Ràng buộc cardinality của tập con cần được đưa vào phép đếm thay vì luôn dùng \(2^n\).
+### Ví dụ: vì sao TSP cần lưu thành phố cuối?
 
-## 8. Trạng thái khả thi, trạng thái đạt tới và trạng thái được lưu
+Hai đường đi có thể đã thăm cùng một tập thành phố \(S\), nhưng kết thúc ở hai thành phố khác nhau. Chi phí để đi tiếp đến thành phố \(v\) phụ thuộc vào thành phố cuối của đường đi trước. Vì vậy, trạng thái chỉ có mask không đủ để xác định chi phí tối ưu của phần tiếp theo. Cần thêm chỉ số **last**.
 
-Không phải mọi trạng thái trong miền chỉ số đều nhất thiết xuất hiện trong quá trình tính toán.
+Đây là lý do số trạng thái TSP là \(O(n2^n)\), không chỉ \(O(2^n)\).
 
-### 8.1. Trạng thái hợp lệ về mặt định nghĩa
+## 15. Thứ tự tính và quan hệ phụ thuộc
 
-Đây là các bộ chỉ số thỏa mọi ràng buộc của trạng thái. Ví dụ, với \(dp[S][v]\) và \(v\in S\), các cặp \(v\notin S\) không hợp lệ.
+Một DP chỉ có thể tính đúng nếu trạng thái phụ thuộc đã có kết quả trước khi trạng thái hiện tại được sử dụng.
 
-### 8.2. Trạng thái có thể đạt tới
+- DP tập con thường tính theo số bit 1 tăng dần, hoặc theo một thứ tự topo của các chuyển tiếp.
+- DP trên đoạn thường tính theo độ dài đoạn tăng dần.
+- DP nhiều tham số thường duyệt theo thứ tự các chỉ số sao cho mọi trạng thái tiền nhiệm đã được tính.
 
-Một trạng thái hợp lệ có thể vẫn không được sinh ra từ trạng thái khởi đầu thông qua các chuyển tiếp của bài toán.
+Thứ tự duyệt cũng ảnh hưởng khả năng cuộn bộ nhớ. Nếu trạng thái ở lớp \(i\) chỉ phụ thuộc lớp \(i-1\), có thể giữ hai lớp. Nếu nó phụ thuộc nhiều lớp cũ, cần giữ đủ các lớp đó hoặc tái cấu trúc công thức.
 
-Ví dụ, một bài toán đường đi có thể có nhiều tập con và đỉnh cuối hợp lệ theo cú pháp, nhưng nếu đồ thị không có cạnh phù hợp thì một số trạng thái không thể đạt tới.
+### Ví dụ với DP trên đoạn
 
-### 8.3. Trạng thái thực sự được xử lý
+Trong matrix-chain multiplication, **dp[i][j]** phụ thuộc vào **dp[i][k]** và **dp[k+1][j]**, đều là đoạn ngắn hơn \([i,j]\). Vì vậy, duyệt theo độ dài tăng dần bảo đảm các đoạn con đã được tính.
 
-Cách cài đặt top-down với memoization chỉ gọi các trạng thái cần thiết từ trạng thái gốc. Nếu chỉ một phần nhỏ không gian trạng thái có thể đạt tới, số trạng thái được tính có thể nhỏ hơn cận đầy đủ.
+Nếu duyệt theo **i** hoặc **j** một cách tùy tiện, có thể truy cập các ô chưa được khởi tạo.
 
-Cách cài đặt bottom-up thường duyệt một miền đã xác định theo thứ tự. Nếu không kiểm tra tính khả thi, nó có thể tính cả trạng thái không cần thiết.
+## 16. Tối ưu số trạng thái và số chuyển tiếp
 
-### 8.4. Bảng so sánh
+Có hai hướng tối ưu khác nhau:
 
-| Khái niệm | Cách xác định | Dùng để ước lượng |
-|---|---|---|
-| Trạng thái hợp lệ | Theo miền chỉ số và ràng buộc | Kích thước không gian trạng thái |
-| Trạng thái đạt tới | Có đường chuyển tiếp từ trạng thái gốc | Công việc thực sự cần giải |
-| Trạng thái được xử lý | Thuật toán đã tính hoặc duyệt | Thời gian chạy |
-| Ô được cấp phát | Cấu trúc lưu trữ dành chỗ | Bộ nhớ cấp phát |
+1. Giảm số trạng thái cần tính hoặc lưu.
+2. Giảm số chuyển tiếp phải xét trong mỗi trạng thái.
 
-Khi dùng mảng đặc, bộ nhớ thường theo số ô được cấp phát. Khi dùng bảng băm hoặc từ điển, bộ nhớ thường theo số trạng thái được lưu, cộng overhead của cấu trúc dữ liệu.
+Một số kỹ thuật:
 
-## 9. Từ số trạng thái đến số chuyển tiếp
+- Loại bỏ trạng thái không thể đạt tới bằng cách kiểm tra điều kiện hợp lệ.
+- Dùng bảng thưa khi trạng thái đạt tới ít hơn nhiều so với toàn không gian.
+- Nén trạng thái bằng cách bỏ chỉ số suy ra được.
+- Dùng bitmask và phép toán bit để kiểm tra hoặc cập nhật tập con.
+- Tận dụng tính chất đơn điệu hoặc cấu trúc của hàm chuyển để giảm số điểm chia.
+- Cuộn chiều nếu chỉ cần các lớp trước.
+- Lưu predecessor thay vì sao chép toàn bộ đường đi tại mỗi trạng thái.
 
-Một trạng thái có thể có ít hoặc nhiều lựa chọn tiếp theo. Vì vậy, sau khi đếm trạng thái, cần mô tả chuyển tiếp.
+Ví dụ, DP trên đoạn matrix-chain có \(O(n^2)\) trạng thái và \(O(n)\) điểm chia mỗi trạng thái. Nếu một bài toán có thêm tính chất toán học cho phép giới hạn tập điểm chia hoặc tối ưu phép tìm cực tiểu, thời gian có thể giảm mà số trạng thái không đổi. Điều đó cho thấy tối ưu chuyển tiếp và tối ưu trạng thái là hai vấn đề riêng.
 
-### 9.1. Chuyển tiếp hằng số
+## 17. Các giới hạn của phân tích số trạng thái
 
-Nếu mỗi trạng thái chỉ xét một số hằng các trạng thái trước đó, tổng thời gian cùng bậc với số trạng thái:
+Đếm trạng thái là nền tảng, nhưng vẫn cần xem xét các yếu tố sau:
 
-\[
-T=O(N).
-\]
+- **Chi phí chuyển tiếp không hằng số:** một chuyển tiếp có thể cần sao chép chuỗi, so sánh tập hợp hoặc thực hiện phép toán số lớn.
+- **Số học lớn:** cộng, nhân hoặc so sánh số nguyên lớn không nhất thiết là \(O(1)\).
+- **Bảng thưa:** tra cứu có overhead và hiệu năng phụ thuộc cấu trúc dữ liệu.
+- **Tính trạng thái đạt tới:** memoization có thể bỏ qua nhiều trạng thái, nhưng cần tính chi phí gọi hàm và tra bảng.
+- **Bộ nhớ đầu ra:** lưu đường đi hoặc lời giải đầy đủ có thể cần thêm bộ nhớ ngoài bảng giá trị DP.
+- **Khả năng song song:** nhiều trạng thái cùng lớp có thể độc lập, nhưng cần tính bộ nhớ cho các tác vụ đồng thời và đồng bộ.
+- **Giới hạn tham số:** DP giả đa thức có thể không khả thi khi một tham số số học rất lớn.
 
-Ví dụ LCS hai chiều có một số hằng lựa chọn từ các ô bên trái, phía trên và chéo trên trái.
+Một báo cáo tốt nên nêu rõ mô hình chi phí đang dùng, thay vì chỉ ghi số ô của bảng.
 
-### 9.2. Chuyển tiếp tuyến tính
+## 18. Quy trình phân tích một bài DP mới
 
-Nếu mỗi trạng thái xét tối đa \(n\) lựa chọn:
+Khi gặp bài toán quy hoạch động, hãy thực hiện:
 
-\[
-T=O(Nn).
-\]
+1. **Định nghĩa trạng thái bằng lời:** giải thích chính xác mỗi trạng thái đại diện cho bài toán con nào.
+2. **Liệt kê chỉ số:** tập con, đầu mút đoạn, vị trí, ngân sách, số lượng hoặc tham số khác.
+3. **Đếm miền giá trị:** tính số giá trị cho từng chỉ số.
+4. **Áp dụng ràng buộc:** loại các tổ hợp không hợp lệ và tính số trạng thái hợp lệ.
+5. **Xác định trạng thái gốc và trạng thái đích:** tránh tính những miền không cần thiết.
+6. **Viết chuyển tiếp:** xác định mọi lựa chọn cần xét từ một trạng thái.
+7. **Đếm tổng chuyển tiếp:** dùng tổng theo trạng thái nếu số lựa chọn không đồng đều.
+8. **Tính thời gian:** cộng chi phí khởi tạo, chuyển tiếp, tra cứu và khôi phục lời giải.
+9. **Tính bộ nhớ:** phân biệt số trạng thái logic, số trạng thái lưu đồng thời và kích thước mỗi giá trị.
+10. **Xem khả năng tối ưu:** bảng thưa, cuộn chiều, bitmask, nén trạng thái hoặc tối ưu chuyển tiếp.
+11. **Kiểm tra miền tham số:** đặc biệt với DP có độ phức tạp giả đa thức hoặc hàm mũ.
+12. **Nêu giả định:** kiểu số, cách mã hóa, kích thước dữ liệu và cấu trúc lưu trữ.
 
-Ví dụ DP trên tập con có thể chọn một phần tử trong tập để thêm hoặc bỏ. Với \(N=2^n\), thời gian có thể là \(O(n2^n)\).
+## 19. Những lỗi thường gặp
 
-### 9.3. Chuyển tiếp theo mọi điểm chia
+- **Đếm tích các miền mà quên ràng buộc.** DP trên đoạn chỉ có các cặp \(l\leq r\), không phải mọi cặp.
+- **Đồng nhất số trạng thái với thời gian.** Một trạng thái có thể thử nhiều chuyển tiếp.
+- **Đếm trạng thái nhưng quên chỉ số phụ.** TSP cần cả tập đã thăm và thành phố cuối.
+- **Cho rằng mọi trạng thái lý thuyết đều được tính.** Memoization có thể chỉ tính các trạng thái đạt tới.
+- **Cho rằng trạng thái không đạt tới không chiếm bộ nhớ trong mọi cách cài đặt.** Bảng dày vẫn có thể cấp phát toàn bộ ô.
+- **Nhầm cuộn chiều với giảm số trạng thái logic.** Cuộn chiều chủ yếu giảm số giá trị lưu đồng thời.
+- **Bỏ qua kích thước giá trị.** Số nguyên lớn, chuỗi và cấu trúc động làm dung lượng mỗi trạng thái tăng.
+- **Nhầm \(O(nW)\) là đa thức theo mọi cách mã hóa \(W\).** Đây có thể là độ phức tạp giả đa thức.
+- **Dùng thứ tự duyệt không phù hợp.** Trạng thái phụ thuộc có thể chưa được tính.
+- **Không tính bộ nhớ khôi phục lời giải.** Lưu predecessor hoặc toàn bộ đường đi có thể tạo thêm chi phí.
 
-Với DP đoạn, mỗi trạng thái \([l,r]\) có thể xét mọi điểm chia \(k\) nằm bên trong. Tổng số chuyển tiếp là \(\Theta(n^3)\), dù chỉ có \(\Theta(n^2)\) trạng thái.
+## 20. Tự kiểm tra
 
-### 9.4. Chuyển tiếp trên mọi submask
+### Câu 1
 
-Nếu mỗi mask duyệt mọi submask, tổng số cặp mask/submask trên toàn bộ mask là \(3^n\). Khi đó thời gian có thể là \(O(3^n)\), ngay cả khi chỉ lưu \(O(2^n)\) giá trị DP.
+Một DP có một trạng thái cho mỗi tập con của tập \(n\) phần tử. Có tối đa bao nhiêu trạng thái?
 
-### 9.5. Tính tổng theo trạng thái
+**Đáp án:** \(2^n\), vì mỗi phần tử có hai lựa chọn: thuộc hoặc không thuộc tập con.
 
-Cách viết tổng quát nhất là:
+### Câu 2
 
-\[
-T=\Theta\left(
-\sum_{s\in\mathcal S}
-\bigl(cost(s)+R(s)\cdot c_{\text{transition}}\bigr)
-\right),
-\]
+Một DP trên đoạn có trạng thái \([l,r]\), với \(1\leq l\leq r\leq n\). Có bao nhiêu trạng thái không rỗng?
 
-nếu mỗi lần xét chuyển tiếp có chi phí gần hằng số. Nếu một chuyển tiếp phải xử lý chuỗi, tập con hoặc số nguyên lớn, cần cộng chi phí đó riêng.
+**Đáp án:** \(n(n+1)/2=\Theta(n^2)\), vì với mỗi \(l\), có \(n-l+1\) lựa chọn cho \(r\).
 
-## 10. Bộ nhớ DP và cách giảm không gian lưu trữ
+### Câu 3
 
-Nếu mỗi trạng thái lưu một giá trị có kích thước cố định, bộ nhớ bảng DP tỷ lệ với số trạng thái được lưu.
+Một DP có \(O(n^2)\) trạng thái và mỗi trạng thái thử \(O(n)\) điểm chia. Thời gian là bao nhiêu?
 
-- DP tập con: \(O(2^n)\) hoặc \(O(n2^n)\).
-- DP đoạn: \(O(n^2)\).
-- DP hai chiều: \(O(nm)\).
-- DP ba chiều: \(O(nmK)\).
+**Đáp án:** \(O(n^3)\), vì có tối đa \(O(n)\) chuyển tiếp trên mỗi trạng thái.
 
-Nhưng không phải lúc nào cũng cần giữ mọi lớp trạng thái.
+### Câu 4
 
-### 10.1. Rolling array
+Knapsack 0/1 có bảng **dp[i][w]** với \(n\) vật phẩm và sức chứa \(W\). Có thể giảm bộ nhớ xuống \(O(W)\) mà vẫn giữ thời gian \(O(nW)\) không?
 
-Nếu hàng hiện tại chỉ phụ thuộc vào một số hàng trước đó, ta có thể tái sử dụng bộ nhớ.
+**Đáp án:** Có. Dùng một mảng một chiều và duyệt trọng lượng theo chiều giảm để tránh dùng lại vật phẩm hiện tại. Số trạng thái logic qua toàn bộ quá trình vẫn là \(O(nW)\), nhưng chỉ giữ \(O(W)\) giá trị cùng lúc.
 
-Ví dụ LCS chỉ cần hàng trước và hàng hiện tại nếu chỉ lấy độ dài cuối cùng. Bộ nhớ giảm từ:
+### Câu 5
 
-\[
-O(nm)\quad\text{xuống}\quad O(\min(n,m)).
-\]
+TSP dùng trạng thái \((S,v)\). Vì sao không chỉ dùng \(S\)?
 
-Thời gian vẫn là \(O(nm)\).
+**Đáp án:** Chi phí tiếp tục phụ thuộc vào thành phố cuối cùng của đường đi. Hai đường đi thăm cùng tập thành phố nhưng kết thúc ở các thành phố khác nhau có chi phí nối tiếp khác nhau, nên cần lưu thêm \(v\).
 
-### 10.2. Tính theo lớp cardinality
+## Kết luận
 
-Một DP tập con đôi khi chỉ phụ thuộc vào các tập có ít hơn một phần tử. Có thể xử lý theo số phần tử trong tập và giải phóng các lớp cũ khi không còn cần.
-
-Tuy nhiên, nếu trạng thái cần truy vết để dựng lại nghiệm, hoặc một chuyển tiếp tham chiếu đến nhiều lớp trước đó, phải giữ đủ thông tin cần thiết.
-
-### 10.3. Lưu trạng thái thưa
-
-Nếu chỉ một phần nhỏ trạng thái hợp lệ được đạt tới, bảng băm có thể tiết kiệm bộ nhớ so với mảng đặc. Nhưng cần tính overhead của khóa, con trỏ, bucket và chi phí tra cứu.
-
-Mảng đặc có thể nhanh hơn nhờ truy cập trực tiếp và tính cục bộ bộ nhớ. Chọn cách lưu phụ thuộc vào tỷ lệ trạng thái thực sự được sử dụng.
-
-### 10.4. Lưu thêm thông tin truy vết
-
-Nếu cần dựng lại lời giải, có thể lưu lựa chọn trước đó cho mỗi trạng thái. Khi đó bộ nhớ có thể tăng thêm một lượng tỷ lệ với số trạng thái.
-
-Một số bài toán chỉ lưu giá trị tối ưu rồi truy vết bằng cách tính lại; cách này tiết kiệm bộ nhớ nhưng có thể tăng thời gian.
-
-## 11. Ví dụ tổng hợp: ba kiểu đếm trong một bài toán
-
-Giả sử có \(n\) nhiệm vụ. Ta cần chọn một tập nhiệm vụ, xác định nhiệm vụ cuối cùng và theo dõi tổng chi phí không vượt ngân sách \(B\).
-
-Đặt trạng thái:
-
-\[
-dp[S][v][b],
-\]
-
-trong đó \(v\in S\), còn \(b\) là mức ngân sách từ 0 đến \(B\).
-
-### 11.1. Đếm trạng thái
-
-Với mỗi tập \(S\), có \(|S|\) lựa chọn cho \(v\) và \(B+1\) lựa chọn cho \(b\):
-
-\[
-\begin{aligned}
-N
-&=(B+1)\sum_{S\subseteq[n]}|S|\\
-&=(B+1)n2^{n-1}.
-\end{aligned}
-\]
-
-Do đó:
-
-\[
-N=\Theta(Bn2^n).
-\]
-
-### 11.2. Đếm chuyển tiếp
-
-Giả sử để tính trạng thái \((S,v,b)\), ta xét mọi \(u\in S\setminus\{v\}\). Có tối đa \(n-1\) lựa chọn. Nếu mỗi lựa chọn kiểm tra một điều kiện chi phí trong \(O(1)\), tổng thời gian có cận:
-
-\[
-O(Bn^2 2^n).
-\]
-
-Nếu còn phải thử mọi mức phân bổ ngân sách trước đó, số lựa chọn có thể là \(O(B)\) cho mỗi cặp \((S,v,u)\), dẫn đến một hệ số \(B\) khác. Cần viết đúng vòng lặp để không bỏ sót chiều chi phí.
-
-### 11.3. Bộ nhớ
-
-Nếu lưu toàn bộ trạng thái với giá trị có kích thước cố định:
-
-\[
-M=O(Bn2^n).
-\]
-
-Nếu mỗi giá trị hoặc chi phí là số nguyên lớn, cần nhân thêm chi phí lưu trữ theo số bit. Nếu chỉ lưu các lớp tập con liền kề, có thể giảm bộ nhớ trong trường hợp truy hồi không cần các lớp cũ hơn.
-
-Ví dụ này kết hợp đếm theo tập con, vị trí trong tập và tham số ngân sách. Nó cũng cho thấy một tham số số nguyên có thể nhân không gian trạng thái theo hệ số \(B+1\).
-
-## 12. Quy trình đếm không gian trạng thái
-
-Khi gặp một bài toán quy hoạch động, hãy làm theo các bước:
-
-1. Viết rõ ý nghĩa của từng trạng thái bằng lời.
-2. Liệt kê từng chỉ số và miền giá trị của nó.
-3. Xác định các ràng buộc giữa chỉ số, chẳng hạn \(v\in S\), \(l\leq r\), hoặc tổng các chỉ số không vượt \(n\).
-4. Đếm số tổ hợp hợp lệ bằng quy tắc nhân, tổ hợp hoặc tổng theo lớp.
-5. Phân biệt trạng thái hợp lệ với trạng thái có thể đạt tới.
-6. Xác định cách cài đặt sẽ duyệt toàn bộ bảng hay chỉ các trạng thái được gọi đến.
-7. Đếm số chuyển tiếp ở mỗi trạng thái hoặc tính trực tiếp tổng số chuyển tiếp.
-8. Cộng chi phí của thao tác bên trong mỗi chuyển tiếp.
-9. Tính bộ nhớ theo số trạng thái được lưu và kích thước mỗi giá trị.
-10. Kiểm tra có thể dùng rolling array, lưu thưa hoặc truy vết lại để giảm bộ nhớ hay không.
-
-## 13. Những lỗi thường gặp
-
-- **Đếm mọi cặp chỉ số dù có ràng buộc.** Với đoạn \(l\leq r\), chỉ có \(n(n+1)/2\) cặp hợp lệ, không phải \((n+1)^2\).
-- **Quên trạng thái rỗng hoặc trạng thái biên.** Khi cần công thức chính xác, phải nêu miền có tính các trường hợp đó hay không.
-- **Đếm \(2^n\) trạng thái rồi kết luận thời gian \(O(2^n)\).** Mỗi trạng thái có thể có thêm \(O(n)\) hoặc nhiều chuyển tiếp.
-- **Nhầm số trạng thái với số chuyển tiếp.** DP đoạn có \(O(n^2)\) trạng thái nhưng có thể cần \(O(n^3)\) thời gian.
-- **Coi mọi cặp \((S,v)\) đều hợp lệ.** Nếu \(v\in S\), số trạng thái là \(n2^{n-1}\), không phải \(n2^n\).
-- **Đếm mọi tổ hợp nhiều chiều bằng tích mà bỏ qua ràng buộc.** Nếu các chỉ số phụ thuộc nhau, phải đếm miền hợp lệ.
-- **Bỏ qua số lần duyệt submask.** Tổng số cặp mask/submask có thể là \(3^n\).
-- **Đồng nhất trạng thái hợp lệ với trạng thái đạt tới.** Top-down có nhớ kết quả có thể chỉ xử lý một phần không gian.
-- **Đồng nhất bộ nhớ bảng với bộ nhớ đỉnh.** Mảng đặc, bảng băm và rolling array có lượng cấp phát khác nhau.
-- **Không nêu đơn vị của tham số.** Với ngân sách \(B\), độ phức tạp \(O(nB)\) là giả đa thức theo \(B\) nếu \(B\) được mã hóa bằng số bit.
-
-## 14. Câu hỏi tự kiểm tra
-
-1. Vì sao tập gồm \(n\) phần tử có \(2^n\) tập con?
-2. Có bao nhiêu trạng thái \((S,v)\) nếu \(S\subseteq[n]\) và \(v\in S\)?
-3. Vì sao tổng số cặp \((S,T)\) thỏa \(T\subseteq S\) là \(3^n\)?
-4. Có bao nhiêu đoạn không rỗng trong dãy dài \(n\)?
-5. Vì sao DP đoạn có thể có \(O(n^2)\) trạng thái nhưng \(O(n^3)\) thời gian?
-6. Nếu trạng thái DP có hai chỉ số với miền lần lượt là \(n+1\) và \(m+1\), số trạng thái tối đa là bao nhiêu?
-7. Khi một trạng thái có thêm tham số ngân sách từ 0 đến \(B\), số trạng thái thay đổi thế nào?
-8. Vì sao tích các kích thước miền chỉ là cận trên khi các chỉ số có ràng buộc?
-9. Trạng thái hợp lệ, đạt tới và được cấp phát khác nhau ra sao?
-10. Khi nào top-down với memoization có thể tiết kiệm bộ nhớ hơn bảng DP đặc?
-11. Rolling array giảm bộ nhớ trong điều kiện nào?
-12. Vì sao cần đếm số chuyển tiếp riêng sau khi đã đếm số trạng thái?
-
-Đếm trạng thái là bước đầu để đánh giá một lời giải quy hoạch động. Khi xác định đúng miền chỉ số, tính các ràng buộc, đếm riêng chuyển tiếp và bộ nhớ, ta có thể dự đoán liệu một DP theo tập con, đoạn hoặc nhiều tham số có khả thi với quy mô đầu vào hay không.
-
+Đếm trạng thái là bước nền tảng để phân tích quy hoạch động, nhưng cần đếm đúng cấu trúc chỉ số. Tập con thường tạo \(2^n\) trạng thái; đoạn liên tiếp tạo \(n(n+1)/2=\Theta(n^2)\) trạng thái; nhiều tham số thường tạo tích các miền giá trị, có thể giảm khi tồn tại ràng buộc. Thời gian còn phụ thuộc số chuyển tiếp được xét từ mỗi trạng thái, trong khi bộ nhớ phụ thuộc số giá trị được lưu đồng thời và dung lượng mỗi giá trị. Phân biệt trạng thái lý thuyết với trạng thái đạt tới, bảng dày với bảng thưa và số trạng thái logic với số ô lưu cùng lúc giúp đánh giá đúng khả năng mở rộng của thuật toán.

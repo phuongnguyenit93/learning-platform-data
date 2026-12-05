@@ -1,670 +1,423 @@
 # Đơn vị đo, thứ nguyên và kiểm tra tính nhất quán của đại lượng
 
-Một chương trình có thể tính đúng các phép cộng, nhân, chia nhưng vẫn cho kết quả sai vì trộn mili giây với giây, bit với byte hoặc số lượng với tốc độ. Những lỗi này không phải lúc nào cũng bị hệ thống kiểu dữ liệu phát hiện: nhiều đại lượng khác nhau đều có thể được lưu bằng một kiểu số.
+Trong chương **Ngôn ngữ toán học**, bài học này trình bày cách mô tả một đại lượng bằng giá trị, đơn vị và thứ nguyên; cách đổi đơn vị; và cách kiểm tra một công thức có nhất quán về mặt thứ nguyên hay không. Đây là công cụ quan trọng khi mô hình hóa dữ liệu, phân tích thuật toán và đọc các con số đo được trong hệ thống máy tính.
 
-Đơn vị đo và thứ nguyên giúp kiểm tra ý nghĩa của công thức trước khi chạy chương trình. Chúng cũng hỗ trợ đọc đặc tả, mô hình hóa hệ thống và phân tích chi phí thuật toán.
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc; đồng thời rèn khả năng lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. Việc ghi rõ đơn vị và thứ nguyên giúp các mô hình định lượng có ý nghĩa, tránh những phép tính hợp cú pháp nhưng sai về mặt đại lượng.
 
-Trong chương **Ngôn ngữ toán học**, bài học này xây dựng cách ghi đại lượng rõ ràng, đổi đơn vị, kiểm tra phép toán và nhận ra giới hạn của phân tích thứ nguyên.
+Sau bài học, người học có thể:
 
-## 1. Một đại lượng gồm giá trị số và đơn vị
+- Phân biệt đại lượng, giá trị đo, đơn vị và thứ nguyên.
+- Nhận diện các đại lượng cơ bản và thứ nguyên của một số đại lượng dẫn xuất.
+- Đổi đơn vị bằng hệ số chuyển đổi phù hợp, kể cả các tiền tố thập phân và nhị phân thường gặp trong máy tính.
+- Dùng quy tắc thứ nguyên để kiểm tra phép cộng, phép nhân, phép chia và tính đồng nhất của hai vế một công thức.
+- Phát hiện lỗi đơn vị trong các ví dụ về tốc độ, thời gian chạy, dung lượng lưu trữ và thông lượng dữ liệu.
+- Hiểu giới hạn của kiểm tra thứ nguyên: công thức nhất quán về thứ nguyên chưa chắc đã đúng về mặt toán học hoặc mô hình thực tế.
 
-Thời lượng của một thao tác có thể được viết:
+## 1. Đại lượng, giá trị đo, đơn vị và thứ nguyên
 
-\[
-t=250\text{ ms}=0.25\text{ s}.
-\]
+Một **đại lượng** là thuộc tính có thể được đo hoặc xác định bằng một quy ước định lượng. Ví dụ: thời gian thực thi, độ dài, khối lượng, nhiệt độ, dung lượng dữ liệu và tốc độ truyền dữ liệu.
 
-Đây là cùng một thời lượng với hai cách biểu diễn. Giá trị số thay đổi từ `250` thành `0.25`, còn đại lượng không đổi.
+Khi biểu diễn một phép đo, cần phân biệt bốn khái niệm:
 
-Có thể hình dung:
-
-\[
-\text{đại lượng}=\text{giá trị số}\times\text{đơn vị}.
-\]
-
-Chỉ ghi `timeout = 250` thường chưa đủ để hiểu ý nghĩa. Cần biết đó là mili giây, giây, số vòng lặp hay một mã quy ước.
-
-### 1.1. Đơn vị đi cùng loại đại lượng
-
-| Đại lượng | Đơn vị ví dụ | Ý nghĩa |
+| Khái niệm | Ý nghĩa | Ví dụ |
 |---|---|---|
-| Thời lượng | giây, mili giây | Một thao tác kéo dài bao lâu |
-| Lượng dữ liệu | byte, bit | Có bao nhiêu dữ liệu |
-| Tốc độ truyền | byte/giây, bit/giây | Dữ liệu được truyền theo thời gian |
-| Số yêu cầu | yêu cầu | Bao nhiêu yêu cầu được đếm |
-| Tốc độ đến | yêu cầu/giây | Có bao nhiêu yêu cầu đến trên một đơn vị thời gian |
-| Chi phí phục vụ | giây/yêu cầu | Một yêu cầu cần bao nhiêu thời gian phục vụ theo mô hình |
-| Tỉ lệ lỗi | không có đơn vị, hoặc phần trăm | Phần lỗi so với tổng trường hợp được xét |
+| Đại lượng | Thuộc tính đang xét | Thời gian chạy của một chương trình |
+| Giá trị đo | Con số biểu diễn mức độ của đại lượng theo một đơn vị | `250` |
+| Đơn vị | Chuẩn dùng để biểu diễn và so sánh giá trị | mili giây (`ms`) |
+| Thứ nguyên | Bản chất định lượng của đại lượng, độc lập với cách chọn đơn vị | Thời gian, ký hiệu `T` |
 
-“Tốc độ truyền” và “lượng dữ liệu” không phải cùng loại đại lượng, dù đều liên quan đến dữ liệu. Tương tự, “số yêu cầu” khác “số yêu cầu mỗi giây”.
+Vì vậy, `250 ms` và `0,25 s` là hai cách biểu diễn cùng một khoảng thời gian. Giá trị số khác nhau nhưng đại lượng và thứ nguyên không đổi.
 
-### 1.2. Số đo không chỉ có một con số
+Ta có thể viết một phép đo theo dạng:
 
-Một giá trị còn cần ngữ cảnh:
+\[
+Q = q\,u,
+\]
 
-- Đo trong khoảng thời gian nào?
-- Là tổng, trung bình hay một phân vị?
-- Đo cho một lõi xử lý hay toàn máy?
-- Dữ liệu bao gồm phần tiêu đề giao thức hay chỉ nội dung?
-- Thời gian là thời gian chờ, thời gian xử lý hay tổng thời gian phản hồi?
+trong đó `Q` là đại lượng, `q` là giá trị số và `u` là đơn vị. Ví dụ `t = 3 s` nghĩa là đại lượng thời gian `t` có giá trị số 3 khi được biểu diễn bằng giây.
 
-Đơn vị đúng là điều kiện cần, nhưng chưa đủ để hiểu một phép đo.
+**Đơn vị và thứ nguyên không giống nhau.** Mét (`m`), kilômét (`km`) và dặm (`mi`) là các đơn vị độ dài khác nhau, nhưng đều có thứ nguyên độ dài, ký hiệu `L`. Giây (`s`), phút (`min`) và giờ (`h`) là các đơn vị thời gian khác nhau, nhưng đều có thứ nguyên thời gian `T`.
 
-## 2. Thứ nguyên khác với đơn vị
+Thứ nguyên trả lời câu hỏi “đây là loại đại lượng nào?”, còn đơn vị trả lời câu hỏi “đại lượng ấy đang được biểu diễn theo chuẩn đo nào?”. Hai đại lượng có cùng thứ nguyên vẫn có thể mang ý nghĩa vật lý hoặc ngữ nghĩa khác nhau; điều này sẽ được làm rõ ở phần giới hạn của phân tích thứ nguyên.
 
-Thứ nguyên mô tả bản chất của đại lượng, còn đơn vị là cách chọn chuẩn để biểu diễn nó.
+## 2. Hệ đơn vị SI và các thứ nguyên cơ bản
+
+Hệ đơn vị quốc tế SI xác định bảy đơn vị cơ bản. Mỗi đơn vị cơ bản tương ứng với một thứ nguyên cơ bản thường dùng trong phân tích thứ nguyên.
+
+| Đại lượng cơ bản | Thứ nguyên ký hiệu | Đơn vị SI | Ký hiệu đơn vị |
+|---|---|---|---|
+| Độ dài | `L` | mét | `m` |
+| Khối lượng | `M` | kilôgam | `kg` |
+| Thời gian | `T` | giây | `s` |
+| Cường độ dòng điện | `I` | ampe | `A` |
+| Nhiệt độ nhiệt động lực học | `Θ` | kelvin | `K` |
+| Lượng chất | `N` | mol | `mol` |
+| Cường độ sáng | `J_v` | candela | `cd` |
+
+Trong nhiều bài toán khoa học máy tính và cơ học cơ bản, ba thứ nguyên `L`, `M`, `T` đã đủ để mô tả các đại lượng như vận tốc, gia tốc, lực và năng lượng. Các lĩnh vực khác có thể cần thêm thứ nguyên dòng điện, nhiệt độ, lượng chất hoặc cường độ sáng.
+
+Một thứ nguyên dẫn xuất có thể được biểu diễn bằng tích lũy thừa của các thứ nguyên cơ bản:
+
+\[
+[Q] = L^a M^b T^c I^d \Theta^e N^f J_v^g.
+\]
+
+Ký hiệu `[Q]` chỉ thứ nguyên của đại lượng `Q`; các số mũ cho biết đại lượng phụ thuộc vào từng thứ nguyên cơ bản như thế nào. Số mũ âm biểu thị thứ nguyên nằm ở mẫu trong biểu thức tích, chẳng hạn `T⁻¹` là nghịch đảo thời gian.
+
+Các ký hiệu thứ nguyên là nhãn hình thức trong biểu thức có dấu ngoặc vuông. Vì vậy, `N` trong công thức thứ nguyên ở đây chỉ lượng chất, còn `N` viết sau giá trị lực là ký hiệu đơn vị newton; `J_v` chỉ cường độ sáng và được phân biệt với ký hiệu đơn vị joule (`J`).
+
+### 2.1. Một số đại lượng dẫn xuất thường gặp
+
+| Đại lượng | Quan hệ định nghĩa hoặc công thức | Thứ nguyên | Đơn vị SI |
+|---|---|---|---|
+| Diện tích | chiều dài × chiều dài | `L²` | `m²` |
+| Thể tích | chiều dài × chiều dài × chiều dài | `L³` | `m³` |
+| Vận tốc | độ dài / thời gian | `LT⁻¹` | `m/s` |
+| Gia tốc | vận tốc / thời gian | `LT⁻²` | `m/s²` |
+| Khối lượng riêng | khối lượng / thể tích | `ML⁻³` | `kg/m³` |
+| Lực | khối lượng × gia tốc | `MLT⁻²` | newton (`N`) |
+| Áp suất | lực / diện tích | `ML⁻¹T⁻²` | pascal (`Pa`) |
+| Công hoặc năng lượng | lực × độ dài | `ML²T⁻²` | joule (`J`) |
+| Công suất | năng lượng / thời gian | `ML²T⁻³` | watt (`W`) |
+| Tần số | số chu kỳ / thời gian | `T⁻¹` | hertz (`Hz`) |
+
+Ví dụ, từ công thức vận tốc trung bình `v = s/t`, với `s` là độ dài và `t` là thời gian, ta có:
+
+\[
+[v] = \frac{L}{T} = LT^{-1}.
+\]
+
+Gia tốc là độ biến thiên vận tốc trong một đơn vị thời gian, nên:
+
+\[
+[a] = \frac{LT^{-1}}{T} = LT^{-2}.
+\]
+
+Từ định luật `F = ma`, thứ nguyên của lực là:
+
+\[
+[F] = M \cdot LT^{-2} = MLT^{-2}.
+\]
+
+Các đơn vị dẫn xuất SI như newton, joule và watt có tên riêng, nhưng vẫn có thể phân tích thành đơn vị cơ bản: `1 N = 1 kg·m/s²`, `1 J = 1 kg·m²/s²` và `1 W = 1 kg·m²/s³`.
+
+## 3. Đơn vị dẫn xuất và quy tắc đổi đơn vị
+
+### 3.1. Đổi đơn vị bằng hệ số chuyển đổi
+
+Hai đơn vị đo cùng một thứ nguyên có thể đổi qua lại bằng một hệ số chuyển đổi. Hệ số đó biểu diễn một tỉ số bằng 1, vì tử và mẫu là hai cách biểu diễn cùng một lượng.
 
 Ví dụ:
 
-- Giây, mili giây và phút đều là đơn vị thời gian.
-- Mét và kilômét đều là đơn vị độ dài.
-- Mét/giây và kilômét/giờ đều mô tả tốc độ theo độ dài trên thời gian.
-
-Nếu dùng ký hiệu `T` cho thứ nguyên thời gian và `L` cho độ dài:
-
 \[
-\dim(t)=T,
+1\,\text{km} = 1000\,\text{m},
 \qquad
-\dim(v)=LT^{-1}.
+1\,\text{h} = 3600\,\text{s}.
 \]
 
-Trong các mô hình phần mềm của bài học, ta còn giữ các nhãn:
-
-- `D`: lượng dữ liệu.
-- `N`: số yêu cầu hoặc số đối tượng đang đếm, khi cần phân biệt ngữ nghĩa.
-
-Đây là những nhãn phục vụ mô hình ứng dụng, không phải khẳng định rằng mọi loại số đếm đều là một thứ nguyên vật lý cơ bản. Trong toán học, số đếm thường được xem là không thứ nguyên; giữ nhãn “yêu cầu”, “phần tử”, “gói tin” vẫn hữu ích để tránh trộn các loại số lượng.
-
-### 2.1. Cùng thứ nguyên, khác đơn vị
-
-Hai thời lượng `500 ms` và `2 s` có cùng thứ nguyên. Có thể cộng sau khi đổi về đơn vị chung:
+Đổi `72 km/h` sang `m/s`:
 
 \[
-500\text{ ms}+2\text{ s}
-=0.5\text{ s}+2\text{ s}
-=2.5\text{ s}.
+72\,\frac{\text{km}}{\text{h}}
+\times \frac{1000\,\text{m}}{1\,\text{km}}
+\times \frac{1\,\text{h}}{3600\,\text{s}}
+= 20\,\frac{\text{m}}{\text{s}}.
 \]
 
-Không được cộng thẳng các giá trị số thành `502` rồi gắn tùy ý một đơn vị.
+Đơn vị `km` và `h` triệt tiêu ở tử và mẫu, để lại `m/s`. Cách viết này giúp kiểm tra cả phép tính số lẫn đơn vị.
 
-### 2.2. Cùng thứ nguyên, vẫn có thể khác ý nghĩa
+Một quy trình đổi đơn vị an toàn:
 
-Thời gian phản hồi và thời gian CPU đều được đo bằng giây, nhưng là hai đại lượng khác nhau.
+1. Ghi rõ giá trị ban đầu cùng đơn vị.
+2. Chọn hệ số chuyển đổi sao cho đơn vị cần loại bỏ xuất hiện ở vị trí đối nghịch (tử/mẫu).
+3. Nhân các hệ số và rút gọn đơn vị.
+4. Kiểm tra đơn vị cuối cùng đúng với yêu cầu và giá trị số có hợp lý hay không.
 
-- Thời gian phản hồi mô tả khoảng chờ từ một mốc bắt đầu đến một mốc kết thúc của yêu cầu.
-- Thời gian CPU mô tả thời gian xử lý được tích lũy theo phạm vi đo đã chọn.
+Không nên chỉ thay ký hiệu đơn vị mà bỏ qua hệ số. Ví dụ, `1 km` không bằng `1 m`; khi đổi từ kilômét sang mét, giá trị số phải nhân 1000.
 
-Với nhiều luồng chạy song song, thời gian CPU cộng dồn có thể lớn hơn thời gian trôi qua trên đồng hồ. Không nên thay hai đại lượng cho nhau chỉ vì chúng cùng đơn vị.
+### 3.2. Tiền tố SI
 
-Tương tự, số người dùng và số yêu cầu đều là số đếm, nhưng “mười người dùng” không thể tự xem là “mười yêu cầu”.
+Tiền tố SI biểu thị lũy thừa của 10. Một số tiền tố thường gặp:
 
-## 3. Đổi đơn vị bằng hệ số bằng một
+| Tiền tố | Ký hiệu | Hệ số |
+|---|---|---:|
+| kilo | `k` | `10³` |
+| mega | `M` | `10⁶` |
+| giga | `G` | `10⁹` |
+| tera | `T` | `10¹²` |
+| milli | `m` | `10⁻³` |
+| micro | `µ` | `10⁻⁶` |
+| nano | `n` | `10⁻⁹` |
 
-Cách đổi đơn vị an toàn là nhân với một tỉ số biểu diễn cùng đại lượng ở tử và mẫu.
+Chữ hoa và chữ thường có ý nghĩa khác nhau: `m` là milli, còn `M` là mega. Vì thế `MB` và `mB` không phải cùng một cách viết.
 
-Vì:
+### 3.3. Byte, bit và tiền tố nhị phân
+
+Trong hệ thống máy tính, cần phân biệt bit, byte và các bội số của byte:
+
+- `1 byte (B) = 8 bit (b)`.
+- Theo tiền tố SI thập phân, `1 kB = 1000 B`, `1 MB = 1 000 000 B`, `1 GB = 10⁹ B`.
+- Theo tiền tố nhị phân, `1 KiB = 1024 B`, `1 MiB = 1 048 576 B`, `1 GiB = 2³⁰ B`.
+
+Do đó, `1 MB` và `1 MiB` khác nhau. Khi đọc thông số ổ đĩa, bộ nhớ, kích thước tệp hoặc băng thông, cần xem nhà cung cấp đang dùng tiền tố thập phân hay nhị phân và đang đo bit hay byte.
+
+Ví dụ, một đường truyền có tốc độ `100 Mbit/s` tương đương tối đa `12,5 MB/s` theo phép đổi đơn vị lý tưởng:
 
 \[
-1\text{ s}=1000\text{ ms},
+100\,\frac{\text{Mbit}}{\text{s}}
+\times \frac{1\,\text{byte}}{8\,\text{bit}}
+= 12{,}5\,\frac{\text{MB}}{\text{s}}.
 \]
 
-ta có:
+Đây là giới hạn quy đổi theo đơn vị. Tốc độ tải tệp thực tế có thể thấp hơn do giao thức, độ trễ, tắc nghẽn, mã hóa và các chi phí truyền dẫn khác.
+
+### 3.4. Nhiệt độ và phép đổi có độ lệch
+
+Không phải mọi phép đổi đơn vị đều chỉ là nhân với một tỉ lệ. Nhiệt độ Celsius và kelvin có cùng thứ nguyên nhiệt độ, nhưng mốc gốc khác nhau:
 
 \[
-250\text{ ms}\times\frac{1\text{ s}}{1000\text{ ms}}
-=0.25\text{ s}.
+T_{K} = t_{^\circ C} + 273{,}15.
 \]
 
-Đơn vị `ms` triệt tiêu, còn `s`.
+Đối với **khoảng chênh lệch nhiệt độ**, độ tăng `1 °C` bằng độ tăng `1 K`. Nhưng khi đổi một giá trị nhiệt độ tuyệt đối, phải cộng độ lệch `273,15`; không thể chỉ nhân một hệ số. Đây là lý do cần phân biệt đại lượng điểm (nhiệt độ tại một trạng thái) với độ chênh lệch nhiệt độ.
 
-Muốn đổi ngược:
+## 4. Quy tắc thứ nguyên cho các phép toán
+
+Ký hiệu `[A]` là thứ nguyên của đại lượng `A`. Các quy tắc dưới đây giúp xác định phép toán nào có ý nghĩa về mặt thứ nguyên.
+
+### 4.1. Cộng và trừ
+
+Chỉ có thể cộng hoặc trừ các đại lượng cùng thứ nguyên. Trước khi cộng, cần đổi chúng về cùng đơn vị hoặc một biểu diễn đơn vị thống nhất.
+
+Ví dụ hợp lệ:
 
 \[
-0.25\text{ s}\times\frac{1000\text{ ms}}{1\text{ s}}
-=250\text{ ms}.
+2\,\text{m} + 30\,\text{cm}
+= 2\,\text{m} + 0{,}3\,\text{m}
+= 2{,}3\,\text{m}.
 \]
 
-Thay vì nhớ “lúc nào nhân, lúc nào chia”, hãy đặt hệ số sao cho đơn vị cần bỏ xuất hiện ở mẫu.
-
-### 3.1. Đổi cả đơn vị ghép
-
-Ví dụ:
+Ví dụ không hợp lệ:
 
 \[
-120\frac{\text{yêu cầu}}{\text{phút}}
-\times\frac{1\text{ phút}}{60\text{ s}}
-=
-2\frac{\text{yêu cầu}}{\text{s}}.
+3\,\text{m} + 4\,\text{s}.
 \]
 
-Hoặc:
+Độ dài và thời gian là hai loại đại lượng khác nhau nên không thể cộng trực tiếp. Tương tự, không thể lấy `5 MB + 2 s` để tạo ra một đại lượng có ý nghĩa.
+
+Về thứ nguyên:
 
 \[
-3\frac{\text{MB}}{\text{s}}
-\times\frac{10^6\text{ B}}{1\text{ MB}}
-=
-3\times10^6\frac{\text{B}}{\text{s}}.
+[A+B] = [A] = [B]
 \]
 
-Không chỉ tử số mà cả mẫu số đều có thể cần đổi.
+khi phép cộng được xác định. Quy tắc tương tự áp dụng cho phép trừ.
 
-### 3.2. Tiền tố phải theo cả lũy thừa
+### 4.2. Nhân và chia
 
-Nếu một công thức có bình phương hoặc lập phương của đơn vị, hệ số đổi đơn vị cũng phải được nâng lên lũy thừa tương ứng.
-
-Ví dụ:
+Khi nhân hai đại lượng, thứ nguyên được nhân với nhau; khi chia, thứ nguyên ở mẫu được trừ số mũ:
 
 \[
-1\text{ ms}=10^{-3}\text{ s}
-\quad\Rightarrow\quad
-1\text{ ms}^2=10^{-6}\text{ s}^2.
-\]
-
-Sai số này có thể xuất hiện khi xử lý phương sai thời gian hoặc những đại lượng chứa bình phương của số đo.
-
-## 4. Bit, byte và tiền tố thập phân, nhị phân
-
-Trong bài học, dùng quy ước:
-
-- `b`: bit.
-- `B`: byte, với `1 B = 8 b`.
-- `kB = 10³ B`.
-- `MB = 10⁶ B`.
-- `GB = 10⁹ B`.
-- `KiB = 2¹⁰ B = 1024 B`.
-- `MiB = 2²⁰ B = 1 048 576 B`.
-- `GiB = 2³⁰ B`.
-
-Chữ hoa và chữ thường có ý nghĩa. `MB/s` và `Mbit/s` không phải cùng một tốc độ.
-
-Một số giao diện hoặc tài liệu dùng cách viết không rõ ràng như `KB`. Khi đó, cần xem quy ước của nguồn dữ liệu, không tự kết luận là `1000` hay `1024` byte.
-
-### 4.1. Đổi bit/giây sang byte/giây
-
-Với tốc độ:
-
-\[
-24\text{ Mbit/s}=24\times10^6\text{ b/s},
-\]
-
-ta có:
-
-\[
-24\times10^6\frac{\text{b}}{\text{s}}
-\times\frac{1\text{ B}}{8\text{ b}}
-=
-3\times10^6\frac{\text{B}}{\text{s}}.
-\]
-
-Đây là `3 MB/s` theo quy ước thập phân, không phải `24 MB/s`.
-
-### 4.2. Phân biệt MB với MiB
-
-Một tệp `12 MiB` có:
-
-\[
-12\times1\,048\,576
-=12\,582\,912\text{ B}.
-\]
-
-Trong khi `12 MB` có `12 000 000 B`.
-
-Chênh lệch không phải do mất dữ liệu; đó là khác biệt của đơn vị biểu diễn. Khi so sánh kích thước và thông lượng, hãy đổi chúng về cùng hệ đơn vị trước.
-
-## 5. Các phép toán phải giữ nhất quán thứ nguyên
-
-### 5.1. Cộng, trừ và so sánh cần đại lượng tương thích
-
-Các biểu thức sau hợp lệ về loại đại lượng:
-
-\[
-2\text{ s}+500\text{ ms},
+[AB] = [A][B],
 \qquad
-10\text{ MB}-3\text{ MB}.
+\left[\frac{A}{B}\right] = \frac{[A]}{[B]}.
 \]
 
-Các biểu thức sau không có ý nghĩa trực tiếp trong mô hình thông thường:
+Ví dụ, độ dài nhân với độ dài tạo thành diện tích có thứ nguyên `L²`. Dung lượng dữ liệu chia cho thời gian tạo thành tốc độ truyền dữ liệu, có thứ nguyên ngữ nghĩa là thông tin trên thời gian.
+
+### 4.3. Lũy thừa và căn
+
+Với số mũ không thứ nguyên `r`:
 
 \[
-2\text{ s}+5\text{ MB},
+[A^r] = [A]^r.
 \]
 
-hoặc “`3 MB` lớn hơn `4 MB/s`”.
+Chẳng hạn, bình phương độ dài có thứ nguyên `L²`; căn bậc hai của diện tích có thứ nguyên `L` nếu đại lượng nằm trong miền cho phép.
 
-Một bên là lượng dữ liệu, bên kia là tốc độ. Muốn so sánh, phải bổ sung quan hệ thích hợp, chẳng hạn lượng dữ liệu truyền được trong một khoảng thời gian.
+### 4.4. Hàm mũ, logarit và lượng giác
 
-### 5.2. Nhân và chia tạo ra đơn vị mới
-
-Nếu `r` là tốc độ truyền và `t` là thời lượng:
+Trong các biểu thức toán học chuẩn như `exp(x)`, `ln(x)`, `sin(x)` và `cos(x)`, đối số phải là số không thứ nguyên. Vì vậy, biểu thức `e^t` với `t` là thời gian có thứ nguyên `T` là chưa hợp lệ nếu chưa chuẩn hóa. Một dạng hợp lệ là:
 
 \[
-D=rt.
+e^{-t/\tau},
 \]
 
-Đơn vị:
+trong đó `t` và `τ` đều là thời gian, nên tỉ số `t/τ` không thứ nguyên.
+
+Góc trong hệ SI được xem là đại lượng không thứ nguyên và đơn vị radian (`rad`) có thứ nguyên 1. Tuy nhiên, khi biểu diễn góc, vẫn nên ghi rõ `rad` hoặc độ (`°`) để người đọc biết cách diễn giải. Các hàm lượng giác trong công thức giải tích thường nhận góc theo radian.
+
+## 5. Tính đồng nhất thứ nguyên của một phương trình
+
+Một phương trình vật lý hoặc định lượng hợp lệ phải có hai vế cùng thứ nguyên. Quy tắc này gọi là **tính đồng nhất thứ nguyên** (dimensional homogeneity).
+
+Nếu:
 
 \[
-\frac{\text{B}}{\text{s}}\cdot\text{s}=\text{B}.
+A = B,
 \]
 
-Ngược lại:
+thì điều kiện cần là:
 
 \[
-t=\frac Dr,
-\qquad
-\frac{\text{B}}{\text{B/s}}=\text{s}.
+[A] = [B].
 \]
 
-Nếu viết nhầm:
+Ví dụ, công thức quãng đường chuyển động đều:
 
 \[
-t=Dr,
+s = vt
 \]
 
-vế phải có đơn vị `B²/s`, không phải thời gian. Kiểm tra đơn vị phát hiện lỗi ngay cả khi chưa thay số.
-
-### 5.3. Hai vế của đẳng thức phải cùng thứ nguyên
-
-Giả sử một mô hình thời gian có dạng:
+có thứ nguyên vế phải:
 
 \[
-T(n)=\alpha n+\beta.
+[vt] = (LT^{-1})T = L = [s].
 \]
 
-Nếu `n` là số tự nhiên được xem là không thứ nguyên, còn `T(n)` là thời gian, thì `α` và `β` đều phải mang đơn vị thời gian.
+Hai vế cùng thứ nguyên độ dài, nên công thức nhất quán về thứ nguyên.
 
-Nếu giữ nhãn ứng dụng “phần tử” cho `n`, có thể ghi:
-
-- `α`: thời gian/phần tử.
-- `n`: số phần tử.
-- `β`: thời gian cố định.
-
-Ví dụ:
+Với công thức động năng:
 
 \[
-T=
-2\frac{\mu\text{s}}{\text{phần tử}}
-\cdot5000\text{ phần tử}
-+2\text{ ms}
-=10\text{ ms}+2\text{ ms}
-=12\text{ ms}.
+E_k = \frac{1}{2}mv^2,
 \]
 
-Hai cách ghi phải được dùng nhất quán. Không nên giữ nhãn ở một phép tính rồi bỏ tùy ý ở phép tính khác.
-
-## 6. Đại lượng không thứ nguyên vẫn cần ngữ cảnh
-
-Một tỉ số giữa hai đại lượng cùng loại có thể không còn đơn vị.
-
-Ví dụ, trong `1000` yêu cầu có `20` yêu cầu lỗi:
+hệ số `1/2` không có thứ nguyên và:
 
 \[
-p=\frac{20\text{ yêu cầu lỗi}}{1000\text{ yêu cầu}}
-=0.02=2\%.
+[mv^2] = M(LT^{-1})^2 = ML^2T^{-2},
 \]
 
-Tỉ lệ `0.02` và `2%` là cùng một giá trị. Số `2` và `2%` không bằng nhau.
+đúng bằng thứ nguyên năng lượng.
 
-### 6.1. Phần trăm khác điểm phần trăm
+Ngược lại, công thức giả định `s = v + t` không nhất quán vì vế trái có thứ nguyên `L`, trong khi vế phải đang cộng một vận tốc `LT⁻¹` với một thời gian `T`. Kiểm tra thứ nguyên phát hiện được lỗi ngay cả khi các ký hiệu và phép cộng đều hợp lệ về cú pháp trong một ngôn ngữ lập trình.
 
-Nếu tỉ lệ lỗi tăng từ `2%` lên `3%`:
+## 6. Quy trình kiểm tra tính nhất quán của một công thức
 
-- Tăng `1` điểm phần trăm.
-- Tăng tương đối `(3−2)/2 = 50%`.
+Khi đọc hoặc xây dựng công thức định lượng, có thể áp dụng quy trình sau:
 
-Hai cách mô tả trả lời hai câu hỏi khác nhau. Cần nói rõ mẫu số của phép thay đổi tương đối.
+1. **Xác định đại lượng:** ghi ý nghĩa của từng biến, kể cả đại lượng đầu vào, đầu ra và hằng số.
+2. **Ghi đơn vị:** chỉ rõ đơn vị đang dùng cho mỗi biến; không suy đoán từ tên biến.
+3. **Đổi về hệ đơn vị thống nhất:** đặc biệt khi cộng, trừ hoặc so sánh các giá trị.
+4. **Viết thứ nguyên:** thay mỗi biến bằng biểu thức thứ nguyên tương ứng.
+5. **Kiểm tra từng phép toán:** phép cộng/trừ phải cùng thứ nguyên; phép nhân/chia và lũy thừa phải tuân theo quy tắc thứ nguyên.
+6. **So sánh hai vế:** mọi hạng tử trong tổng và hai vế của đẳng thức phải nhất quán.
+7. **Kiểm tra ý nghĩa và miền áp dụng:** xem xét đơn vị, loại đại lượng, dấu, điều kiện xác định và tính hợp lý của kết quả.
 
-### 6.2. Hàm mũ và logarit cần đối số phù hợp
+Một bảng kiểm nhỏ thường hữu ích:
 
-Trong mô hình số thực, đối số của logarit thường phải là một số dương không thứ nguyên.
+| Câu hỏi | Dấu hiệu cần kiểm tra |
+|---|---|
+| Mỗi biến đại diện cho đại lượng nào? | Tên và mô tả biến rõ ràng |
+| Các giá trị có cùng hệ đơn vị khi cần cộng/trừ không? | Không trộn `ms` với `s` hoặc `MB` với `MiB` mà chưa đổi |
+| Các hạng tử trong một tổng có cùng thứ nguyên không? | Không cộng thời gian với độ dài hoặc dữ liệu |
+| Hai vế phương trình có cùng thứ nguyên không? | Thứ nguyên rút gọn giống nhau |
+| Đối số của hàm mũ/logarit/lượng giác có không thứ nguyên không? | Có phép chuẩn hóa phù hợp |
+| Kết quả có ý nghĩa trong miền thực tế không? | Giá trị, dấu và độ lớn hợp lý |
 
-Thay vì viết mơ hồ:
+## 7. Ví dụ trong khoa học máy tính
+
+### 7.1. Tính thời gian chạy từ tốc độ xử lý
+
+Giả sử một tác vụ cần xử lý `2 400 000` phần tử và hệ thống xử lý được `120 000` phần tử mỗi giây. Thời gian lý tưởng là:
 
 \[
-\log(t)
+t = \frac{2\,400\,000\;\text{phần tử}}
+         {120\,000\;\text{phần tử}/\text{s}}
+  = 20\,\text{s}.
 \]
 
-với `t` là một thời lượng có đơn vị, có thể chuẩn hóa bằng một mốc thời gian `t_0>0`:
+Đơn vị “phần tử” triệt tiêu, kết quả còn lại là giây. Nếu tốc độ được ghi là `120 000 phần tử/phút`, kết quả sẽ khác; vì vậy không thể bỏ qua đơn vị ở mẫu số.
+
+Trong thực tế, tốc độ xử lý có thể thay đổi theo kích thước đầu vào, bộ nhớ đệm, I/O, mức tải và cấu hình phần cứng. Phép tính trên chỉ là ước lượng theo giả định tốc độ không đổi.
+
+### 7.2. Tính thông lượng đọc dữ liệu
+
+Một chương trình đọc `240 MB` dữ liệu trong `6 s`. Thông lượng trung bình là:
 
 \[
-\log\left(\frac{t}{t_0}\right).
+R = \frac{240\,\text{MB}}{6\,\text{s}}
+  = 40\,\text{MB/s}.
 \]
 
-Tỉ số `t/t₀` không thứ nguyên và phải dương.
+Nếu chương trình khác báo `40 Mbit/s`, con số đó không tương đương `40 MB/s`: do `1 byte = 8 bit`, `40 Mbit/s` chỉ tương đương `5 MB/s` theo phép đổi đơn vị thập phân. Phân biệt chữ `b` và `B` giúp tránh sai số gấp tám lần.
 
-Tương tự, trong:
+### 7.3. Kiểm tra công thức dung lượng lưu trữ
+
+Một mảng có `n` phần tử, mỗi phần tử chiếm `w` byte. Dung lượng phần dữ liệu thô là:
 
 \[
-e^{-\lambda t},
+S = n\,w.
 \]
 
-đại lượng `λ` phải có đơn vị nghịch đảo thời gian để `λt` không thứ nguyên. Nếu `t` tính bằng giây, `λ` cần được biểu diễn tương ứng theo `1/s`.
+Ở đây `n` là số lượng phần tử (đếm được), `w` có đơn vị byte/phần tử nếu mô tả theo ngữ nghĩa, nên `S` có đơn vị byte. Nếu `n = 1000` phần tử và `w = 4 byte/phần tử`, dung lượng thô là `4000 byte`.
 
-Đây là một cách kiểm tra nhanh công thức trước khi quan tâm đến giá trị cụ thể.
+Trong chương trình thực tế, tổng bộ nhớ còn có thể bao gồm phần tiêu đề đối tượng, căn chỉnh bộ nhớ, tham chiếu, dung lượng dự phòng và cấu trúc quản lý. Công thức chỉ mô tả phần dữ liệu được giả định, nên cần nêu rõ mô hình bộ nhớ đang dùng.
 
-## 7. Mốc thời gian và thời lượng có cùng đơn vị nhưng khác vai trò
+### 7.4. Phân tích tăng trưởng thuật toán và đơn vị
 
-Một dấu thời gian có thể được ghi bằng mili giây kể từ một mốc quy ước. Một thời lượng cũng có thể tính bằng mili giây.
+Khi phân tích độ phức tạp, cần xác định đại lượng được đo:
 
-Tuy nhiên:
+- **Số phép toán:** thường được đếm bằng số bước hoặc số phép toán cơ bản. Đây là số đếm, không phải thời gian thực thi theo giây.
+- **Thời gian thực thi:** đo bằng `s`, `ms` hoặc đơn vị thời gian khác và phụ thuộc vào môi trường chạy.
+- **Bộ nhớ:** đo bằng byte, KiB, MiB hoặc đơn vị dung lượng khác.
+- **Thông lượng:** đo lượng công việc hoặc dữ liệu xử lý trên một đơn vị thời gian, ví dụ `request/s` hoặc `MB/s`.
 
-- Dấu thời gian biểu diễn một vị trí trên trục thời gian.
-- Thời lượng biểu diễn khoảng cách giữa hai vị trí hoặc độ dài của một khoảng.
+Ký hiệu `O(n)` mô tả tốc độ tăng trưởng theo kích thước đầu vào trong một mô hình đã chọn; nó không tự động có nghĩa là `n` giây. Nếu `n` là số phần tử và `T(n)` là thời gian đo bằng giây, hằng số ẩn trong một cận tuyến tính phải mang đơn vị phù hợp để vế phải có thứ nguyên thời gian. Nếu `T(n)` là số phép toán, đại lượng đầu ra lại là số đếm. Cần giữ rõ mô hình đo khi diễn giải kết quả.
 
-Các phép toán có ý nghĩa thường là:
+## 8. Đại lượng không thứ nguyên và các trường hợp cần chú ý
+
+Một đại lượng không thứ nguyên có thứ nguyên bằng 1. Ví dụ:
+
+- Tỉ số giữa hai độ dài, chẳng hạn `a/b`, khi `a` và `b` cùng thứ nguyên.
+- Tỉ lệ phần trăm, xác suất và hệ số khuếch đại thuần túy.
+- Số đếm như số phần tử, số lần lặp hoặc số yêu cầu.
+- Góc phẳng trong hệ SI, được biểu diễn bằng radian.
+
+Không thứ nguyên không có nghĩa là không cần ngữ nghĩa hoặc không cần ghi cách biểu diễn. Một tỉ lệ `0,5` có thể là xác suất, phần trăm, tỉ lệ nén hoặc hệ số chuyển đổi; phải dựa vào ngữ cảnh để hiểu đúng.
+
+Trong khoa học máy tính, số lượng phần tử thường được xem là số đếm không thứ nguyên khi phân tích thứ nguyên. Tuy nhiên, “số byte”, “số yêu cầu” và “số giây” vẫn là những loại đại lượng khác nhau về ngữ nghĩa. Không thể cộng số yêu cầu với số byte chỉ vì cả hai đều là số đếm trong cách diễn đạt thông thường.
+
+Thông tin (bit/byte) không phải một trong bảy thứ nguyên cơ bản của SI. Khi mô hình hóa hệ thống máy tính, có thể xem thông tin là một loại đại lượng có nhãn thứ nguyên riêng, chẳng hạn `[D]`, để kiểm tra các công thức như:
 
 \[
-\text{mốc kết thúc}
-=
-\text{mốc bắt đầu}
-+
-\text{thời lượng},
+[\text{thông lượng dữ liệu}] = [D]T^{-1}.
 \]
 
-và:
+Quy ước này hữu ích về mặt ngữ nghĩa, dù `[D]` không phải thứ nguyên cơ bản SI.
 
-\[
-\text{thời lượng}
-=
-\text{mốc kết thúc}
--
-\text{mốc bắt đầu}.
-\]
+## 9. Giới hạn của kiểm tra thứ nguyên
 
-Cộng hai dấu thời gian không tự tạo ra một thời lượng hay một mốc có ý nghĩa theo cách diễn giải trên.
+Kiểm tra thứ nguyên là điều kiện cần trong nhiều công thức định lượng, nhưng không phải điều kiện đủ để chứng minh công thức đúng.
 
-### 7.1. Cần cùng cơ sở đo
+**Thứ nhất, nhiều công thức sai vẫn có thể đồng nhất thứ nguyên.** Chẳng hạn, cả `s = vt` và `s = 2vt` đều có thứ nguyên độ dài. Chỉ kiểm tra thứ nguyên không thể xác định hệ số `2` có đúng hay không; cần mô hình chuyển động và các giả thiết vật lý.
 
-Trừ hai giá trị thời gian chỉ có ý nghĩa như mong muốn khi chúng có cùng cơ sở phù hợp. Ví dụ, hai dấu thời gian từ các đồng hồ chưa đồng bộ không tự cho độ trễ chính xác giữa hai máy.
+**Thứ hai, các đại lượng cùng thứ nguyên chưa chắc có thể thay thế cho nhau về ý nghĩa.** Công và mômen lực có cùng thứ nguyên `ML²T⁻²`, nhưng mô tả hai khái niệm khác nhau. Tương tự, hai giá trị cùng là số không thứ nguyên vẫn có thể thuộc hai miền ngữ nghĩa khác nhau.
 
-Tương tự, đổi cả hai về giây không giải quyết được sai khác về mốc hoặc sự điều chỉnh đồng hồ. Đơn vị là một phần của đặc tả; nguồn và ý nghĩa của số đo cũng là một phần.
+**Thứ ba, thứ nguyên không kiểm tra được mọi thuộc tính toán học.** Một công thức có thể đúng thứ nguyên nhưng sai dấu, sai điều kiện biên, sai miền xác định hoặc sai giả thiết. Nó cũng không tự kiểm tra tính đúng đắn của thuật toán hay chất lượng của phép đo.
 
-### 7.2. Ví dụ lỗi timeout
+Vì vậy, nên kết hợp kiểm tra thứ nguyên với chứng minh toán học, đặc tả ngữ nghĩa, kiểm tra miền giá trị, phân tích trường hợp biên và đối chiếu dữ liệu thực nghiệm khi phù hợp.
 
-Giả sử một API nhận thời lượng tính bằng giây, còn cấu hình lưu `timeoutMs=250`.
+## 10. Cách ghi đơn vị rõ ràng trong tài liệu và phần mềm
 
-Nếu truyền trực tiếp số `250`, hệ thống có thể chờ `250` giây thay vì `0.25` giây.
+Để giảm lỗi khi trao đổi dữ liệu và triển khai chương trình:
 
-Phép chuyển đúng về ý nghĩa là:
+- Ghi đơn vị ngay cạnh giá trị hoặc trong tên trường có quy ước rõ, chẳng hạn `timeoutMs`, `durationSeconds`, `payloadBytes`.
+- Không dùng một tên chung như `time`, `size` hoặc `rate` nếu đơn vị và ý nghĩa không được tài liệu hóa.
+- Quy định đơn vị chuẩn tại ranh giới hệ thống; chuyển đổi ở nơi nhận dữ liệu và tránh đổi đi đổi lại nhiều lần.
+- Phân biệt bit với byte, MB với MiB, mili giây với giây và giá trị tuyệt đối với độ chênh lệch.
+- Khi thiết kế API, ghi rõ đơn vị trong mô tả trường, ví dụ `timeout_ms` là thời gian tính bằng mili giây.
+- Khi kiểm thử, thêm trường hợp đổi đơn vị và giá trị biên để phát hiện lỗi nhân/chia nhầm hệ số.
 
-```text
-timeoutSeconds = timeoutMs / 1000.0
-```
+Ví dụ, hai API cùng nhận một trường `timeout` nhưng một API hiểu là mili giây và API kia hiểu là giây có thể tạo ra sai lệch 1000 lần dù kiểu dữ liệu đều là số nguyên. Việc thống nhất đơn vị trong hợp đồng API làm cho dữ liệu có thể diễn giải nhất quán.
 
-Kiểu phép chia cũng cần phù hợp. Nếu phép chia chỉ giữ phần nguyên, giá trị `250/1000` có thể bị cắt thành `0`, làm mất thời lượng cần biểu diễn.
+## 11. Ghi nhớ
 
-## 8. Ví dụ đầy đủ: ước lượng thời gian truyền tệp
-
-Giả sử:
-
-- Tệp có kích thước `12 MiB`.
-- Tốc độ dùng để truyền dữ liệu của tệp là hằng số `24 Mbit/s`.
-- Bỏ qua thời gian thiết lập, tranh chấp, truyền lại và phần dữ liệu phụ ngoài tệp.
-
-Đây là một mô hình lý tưởng dùng để tính thời gian truyền phần dữ liệu đã nêu.
-
-### Bước 1 — Chọn đơn vị chung
-
-Kích thước:
-
-\[
-D=12\times1\,048\,576
-=12\,582\,912\text{ B}.
-\]
-
-Tốc độ:
-
-\[
-r=24\times10^6\text{ b/s}
-=3\times10^6\text{ B/s}.
-\]
-
-### Bước 2 — Lập công thức và kiểm tra đơn vị
-
-\[
-t=\frac Dr.
-\]
-
-Đơn vị:
-
-\[
-\frac{\text{B}}{\text{B/s}}=\text{s}.
-\]
-
-### Bước 3 — Thay số
-
-\[
-t=
-\frac{12\,582\,912}{3\,000\,000}\text{ s}
-=
-4.194304\text{ s}.
-\]
-
-Có thể báo khoảng `4.19` giây theo độ chính xác cần dùng.
-
-### Bước 4 — Kiểm tra mức độ hợp lý
-
-Tốc độ là khoảng `3 MB/s`, kích thước là khoảng `12.58 MB`, nên thời gian khoảng hơn `4` giây là hợp lý.
-
-Nếu nhận được `0.52` giây, cần kiểm tra có quên hệ số `8` giữa bit và byte không. Nếu nhận được một giá trị đơn vị `B²/s`, công thức đã sai trước cả bước tính số.
-
-### Bước 5 — Diễn giải trong phạm vi mô hình
-
-Kết quả không phải cam kết thời gian tải thực tế. Nó dựa trên tốc độ hằng dành cho dữ liệu của tệp và các yếu tố đã bỏ qua.
-
-Tính nhất quán đơn vị xác nhận công thức không trộn sai loại đại lượng. Nó không xác nhận các giả định về mạng có đúng ở một tình huống cụ thể hay không.
-
-## 9. Ví dụ hệ thống: số yêu cầu, tốc độ và công suất
-
-Giả sử một máy xử lý tuần tự cần:
-
-\[
-d=0.004\frac{\text{s}}{\text{yêu cầu}}
-\]
-
-cho mỗi yêu cầu. Bỏ qua thời gian phụ và giả sử máy luôn có việc, năng lực phục vụ lý tưởng là:
-
-\[
-\mu=\frac1d
-=
-250\frac{\text{yêu cầu}}{\text{s}}.
-\]
-
-Nếu tốc độ đến trung bình được mô hình hóa là:
-
-\[
-\lambda=180\frac{\text{yêu cầu}}{\text{s}},
-\]
-
-thì:
-
-\[
-\lambda d
-=
-180\frac{\text{yêu cầu}}{\text{s}}
-\cdot
-0.004\frac{\text{s}}{\text{yêu cầu}}
-=
-0.72.
-\]
-
-Tỉ số này không thứ nguyên. Trong mô hình công suất đơn giản, nó diễn đạt lượng thời gian phục vụ cần trên mỗi đơn vị thời gian, tương ứng `72%` công suất của một máy theo các giả định đang dùng.
-
-### 9.1. Không lấy tốc độ trừ số lượng
-
-Biểu thức:
-
-\[
-180\text{ yêu cầu/s}-20\text{ yêu cầu}
-\]
-
-không mô tả trực tiếp một đại lượng hợp lệ. Một bên là tốc độ, một bên là số lượng.
-
-Nếu `20` là số yêu cầu cần phục vụ ở tốc độ `180` yêu cầu/s, phép chia:
-
-\[
-\frac{20\text{ yêu cầu}}{180\text{ yêu cầu/s}}
-\]
-
-mới cho một thời lượng theo mô hình tốc độ hằng.
-
-### 9.2. Đúng đơn vị chưa đủ bảo đảm chất lượng dịch vụ
-
-Tỉ số `0.72` không tự chứng minh mọi yêu cầu được trả lời trong một hạn chót. Thời gian chờ còn phụ thuộc thời điểm đến, mức biến thiên của thời gian phục vụ, lịch xử lý và các yếu tố hệ thống.
-
-Hai luồng yêu cầu có cùng tốc độ trung bình nhưng khác độ dồn cục có thể tạo ra hàng đợi khác nhau. Cần thêm mô hình phù hợp nếu câu hỏi là độ trễ hoặc bảo đảm cho từng yêu cầu.
-
-## 10. Đơn vị trong phép tổng, trung bình và tích phân
-
-### 10.1. Tổng cần các số hạng cùng loại
-
-Nếu `t_i` là thời lượng của thao tác thứ `i`, thì:
-
-\[
-T=\sum_{i=1}^{n}t_i
-\]
-
-có đơn vị thời gian, với điều kiện các thao tác được cộng theo ý nghĩa phù hợp, chẳng hạn các giai đoạn diễn ra tuần tự không chồng nhau.
-
-Nếu các thao tác chạy song song, tổng thời lượng của từng thao tác không tự bằng thời gian trôi qua từ lúc bắt đầu đến lúc tất cả kết thúc.
-
-### 10.2. Trung bình giữ đơn vị của đại lượng
-
-Với `n>0` số đo thời gian:
-
-\[
-\bar t=\frac1n\sum_{i=1}^{n}t_i
-\]
-
-vẫn có đơn vị thời gian.
-
-Khi gộp hai nhóm có số mẫu khác nhau, không nên lấy trung bình đơn giản của hai giá trị trung bình trừ khi số mẫu bằng nhau hoặc có lý do khác phù hợp.
-
-Nếu nhóm thứ nhất có `n₁` mẫu với trung bình `m₁`, nhóm thứ hai có `n₂` mẫu với trung bình `m₂`, trung bình chung là:
-
-\[
-\frac{n_1m_1+n_2m_2}{n_1+n_2}.
-\]
-
-Công thức trung bình không trọng số cũng đúng đơn vị nhưng có thể sai ý nghĩa thống kê. Đây là ví dụ cho thấy kiểm tra đơn vị không phát hiện mọi sai sót.
-
-### 10.3. Phương sai và độ lệch chuẩn khác đơn vị
-
-Nếu các số đo là thời gian:
-
-- Độ lệch `t_i−t̄` có đơn vị thời gian.
-- Bình phương độ lệch có đơn vị thời gian bình phương.
-- Phương sai có đơn vị như `ms²`.
-- Độ lệch chuẩn có đơn vị như `ms`.
-
-Không nên đọc một phương sai `9 ms²` thành “độ lệch chuẩn `9 ms`”. Độ lệch chuẩn tương ứng là `3 ms`.
-
-### 10.4. Tích phân tốc độ tạo lượng tích lũy
-
-Nếu `r(t)` có đơn vị byte/giây và thời gian tính bằng giây:
-
-\[
-D=\int_0^T r(t)\,dt
-\]
-
-có đơn vị byte.
-
-Khi xấp xỉ bằng tổng:
-
-\[
-D\approx\sum_{k=0}^{m-1}r(t_k)\Delta t,
-\]
-
-mỗi số hạng phải có đơn vị:
-
-\[
-\frac{\text{B}}{\text{s}}\cdot\text{s}=\text{B}.
-\]
-
-Bỏ quên `Δt` sẽ khiến tổng mang đơn vị tốc độ thay vì lượng dữ liệu. Thay đổi tần suất lấy mẫu khi đó còn có thể làm kết quả thay đổi vô lý.
-
-## 11. Quy trình kiểm tra tính nhất quán
-
-Với một công thức hoặc đoạn tính toán, thực hiện:
-
-1. **Ghi tên và ý nghĩa từng biến.** Tránh những tên như `size` hoặc `time` mà thiếu ngữ cảnh.
-2. **Ghi đơn vị đầu vào và đầu ra.** Cả tử số lẫn mẫu số của tốc độ đều cần rõ.
-3. **Chọn hệ đơn vị chung.** Đổi dữ liệu về đơn vị đã chọn ở ranh giới nhập.
-4. **Kiểm tra phép cộng, trừ, so sánh.** Các đại lượng có tương thích không?
-5. **Rút gọn đơn vị trong phép nhân, chia.** Đầu ra có đúng thứ nguyên cần tìm không?
-6. **Kiểm tra đại lượng không thứ nguyên.** Tỉ lệ dùng dạng thập phân hay phần trăm? Mẫu số là gì?
-7. **Thử trường hợp đơn giản và biên.** Dữ liệu gấp đôi có làm thời gian gấp đôi trong mô hình tốc độ hằng không? Tốc độ bằng không có làm phép chia không xác định không?
-8. **Kiểm tra giả định và phép đo.** Cùng đơn vị nhưng có khác phạm vi, mốc đo hoặc cách tổng hợp không?
-
-Trong mã, có thể ghi đơn vị trong tên như `timeoutMs`, `bytesTransferred`, `requestsPerSecond`, hoặc dùng những kiểu dữ liệu đại diện cho thời lượng và đại lượng. Điều quan trọng là duy trì quy ước nhất quán qua các hàm và ranh giới dữ liệu.
-
-## 12. Những lỗi phổ biến
-
-| Lỗi | Biểu hiện | Hướng sửa |
-|---|---|---|
-| Trộn giây và mili giây | Timeout lệch hệ số `1000` | Ghi đơn vị và đổi rõ tại ranh giới |
-| Trộn bit với byte | Ước lượng truyền dữ liệu lệch hệ số `8` | Thống nhất `b` và `B` trước khi tính |
-| Trộn tiền tố thập phân và nhị phân | Kích thước khác nhau dù dữ liệu giống nhau | Phân biệt `MB` và `MiB` |
-| Trộn số lượng với tốc độ | Công thức cộng “yêu cầu” với “yêu cầu/s” | Xác định lại đại lượng hoặc khoảng thời gian |
-| Nhầm phần trăm với giá trị thập phân | Dùng `5` thay cho `0.05` | Chuẩn hóa cách biểu diễn tỉ lệ |
-| Cộng thời lượng song song như tuần tự | Ước lượng sai thời gian hoàn tất | Mô hình hóa lịch chạy và phần chồng nhau |
-| Đổi đơn vị nhưng giữ sai mốc thời gian | Kết quả trừ thời gian vô lý | Kiểm tra cả cơ sở và nguồn đồng hồ |
-| Công thức đúng đơn vị nhưng sai hệ số | Sai kết quả dù không có lỗi thứ nguyên | Kiểm tra suy luận, giả định và ví dụ chuẩn |
-| Bỏ qua chia cho không | Tốc độ hoặc trung bình không xác định | Nêu miền hợp lệ của mẫu số |
-| Trung bình các trung bình không có trọng số | Sai kết quả khi nhóm khác số mẫu | Dùng số lượng mẫu làm trọng số |
-
-## 13. Bài tập tự kiểm tra
-
-### Bài 1 — Đổi thời gian
-
-Đổi `750 ms` sang giây và `1.5 s` sang mili giây.
-
-**Gợi ý trả lời:** `0.75 s` và `1500 ms`.
-
-### Bài 2 — Kiểm tra thứ nguyên
-
-Với kích thước `D` tính bằng byte và tốc độ `r` tính bằng byte/giây, biểu thức nào có đơn vị thời gian: `D/r` hay `D·r`?
-
-**Gợi ý trả lời:** `D/r`. Biểu thức tích có đơn vị `B²/s`.
-
-### Bài 3 — Bit và byte
-
-Một đường truyền lý tưởng có tốc độ `80 Mbit/s`. Theo quy ước trong bài, tốc độ tương ứng là bao nhiêu `MB/s`?
-
-**Gợi ý trả lời:** `10 MB/s`, vì một byte có tám bit.
-
-### Bài 4 — Hai loại megabyte
-
-`1 MiB` có bằng `1 MB` không?
-
-**Gợi ý trả lời:** không. `1 MiB = 1 048 576 B`; `1 MB = 1 000 000 B`.
-
-### Bài 5 — Phần trăm
-
-Tỉ lệ lỗi từ `4%` giảm xuống `3%`. Nó giảm bao nhiêu điểm phần trăm và giảm tương đối bao nhiêu phần trăm?
-
-**Gợi ý trả lời:** giảm `1` điểm phần trăm; giảm tương đối `(4−3)/4=25%`.
-
-### Bài 6 — Đại lượng ghép
-
-Máy xử lý cần `5 ms/yêu cầu`. Năng lực phục vụ tuần tự lý tưởng, không có thời gian phụ và luôn có việc, là bao nhiêu yêu cầu/giây?
-
-**Gợi ý trả lời:** `5 ms = 0.005 s`, nên `1/0.005 = 200` yêu cầu/giây.
-
-### Bài 7 — Trung bình đúng đơn vị nhưng sai trọng số
-
-Một nhóm có `10` phép đo với trung bình `100 ms`, nhóm khác có `90` phép đo với trung bình `20 ms`. Trung bình chung có phải `60 ms` không?
-
-**Gợi ý trả lời:** không. Trung bình chung là `(10·100+90·20)/100=28 ms`. Giá trị `60 ms` chỉ là trung bình không trọng số của hai trung bình nhóm.
-
-### Bài 8 — Đơn vị trong tổng tốc độ
-
-Mỗi giây lấy một mẫu tốc độ `r_k` tính bằng byte/giây. Khi đổi sang lấy mẫu mỗi nửa giây, vì sao không thể chỉ cộng các `r_k` để ước lượng số byte truyền?
-
-**Gợi ý trả lời:** cần nhân mỗi mẫu với độ dài khoảng mà nó đại diện. Tổng `r_k Δt` có đơn vị byte; tổng `r_k` đơn thuần vẫn có đơn vị byte/giây và phụ thuộc số mẫu theo cách không đúng với lượng tích lũy.
-
-## 14. Nối kiểm tra đơn vị với lập luận toán học
-
-Đơn vị đo giữ ý nghĩa của số trong các phép tính. Thứ nguyên giúp loại những công thức không thể phù hợp ngay từ cấu trúc. Ngữ cảnh đo lường xác định liệu hai đại lượng cùng đơn vị có thật sự được cộng, so sánh hoặc thay thế cho nhau không.
-
-Khi xây dựng mô hình, hãy xem đơn vị như một phần của định nghĩa biến. Khi phân tích thuật toán và hệ thống, hãy tách số thao tác, thời gian, lượng dữ liệu và tốc độ. Sau khi công thức vượt qua kiểm tra đơn vị, tiếp tục kiểm tra giả định, hệ số, miền xác định và tính đúng đắn của suy luận.
+- Một phép đo cần được hiểu qua đại lượng, giá trị số, đơn vị và thứ nguyên.
+- Đơn vị có thể thay đổi khi đổi cách biểu diễn; thứ nguyên mô tả bản chất định lượng của đại lượng.
+- Thứ nguyên của đại lượng dẫn xuất được suy ra từ thứ nguyên cơ bản bằng phép nhân, chia và lũy thừa.
+- Phép cộng/trừ đòi hỏi các đại lượng cùng thứ nguyên và cần thống nhất đơn vị; phép nhân/chia tạo thứ nguyên theo quy tắc đại số.
+- Hai vế của một phương trình định lượng phải đồng nhất thứ nguyên; đối số của hàm mũ, logarit và lượng giác chuẩn phải không thứ nguyên.
+- Phân biệt `bit` với `byte`, tiền tố SI thập phân với tiền tố nhị phân, và các đơn vị thời gian là thiết yếu khi đo hệ thống máy tính.
+- Một công thức đồng nhất thứ nguyên chưa chắc đúng; cần kết hợp kiểm tra ngữ nghĩa, giả thiết, miền áp dụng và chứng minh phù hợp.

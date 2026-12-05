@@ -1,247 +1,440 @@
 # Mục đích tách khóa đọc và khóa ghi
 
-## 1. Đọc cùng lúc có thể an toàn, ghi xen vào thì có thể sai
+## 1. Bối cảnh và mục tiêu
 
-Giả sử một hệ thống giữ bảng cấu hình hoặc danh mục trong bộ nhớ. Nhiều luồng thường chỉ tra cứu, còn cập nhật xảy ra ít hơn. Nếu tất cả thao tác đều dùng cùng một khóa loại trừ, hai luồng chỉ đọc cũng phải chờ nhau dù không bên nào sửa dữ liệu.
+Khi nhiều luồng cùng truy cập một trạng thái dùng chung, khóa giúp bảo vệ dữ liệu khỏi các thao tác đọc/ghi không phối hợp. Một khóa độc quyền như `synchronized` hoặc `ReentrantLock` thường chỉ cho một luồng vào vùng tới hạn tại một thời điểm, kể cả khi các luồng chỉ đọc dữ liệu.
 
-`ReadWriteLock` biểu diễn hai chế độ truy cập phối hợp trên cùng một trạng thái: khóa đọc (read lock) cho các thao tác chỉ đọc, và khóa ghi (write lock) cho các thao tác có thay đổi. Nhiều reader có thể giữ khóa đọc cùng lúc khi không có writer; writer cần quyền truy cập độc quyền.
+`ReadWriteLock` giải quyết một tình huống cụ thể: **nhiều luồng có thể đọc cùng lúc, nhưng thao tác ghi phải độc quyền**. Nó tách quyền khóa thành hai loại:
 
-Mục tiêu là giữ tính đúng đắn khi có ghi, đồng thời cho phép những thao tác đọc không xung đột được chồng lấp. Đây không phải cách làm mọi hoạt động chạy song song, cũng không tự bảo đảm nhanh hơn một khóa thông thường.
+- **Read lock:** nhiều reader có thể cùng giữ khóa nếu không có writer đang giữ khóa.
+- **Write lock:** chỉ một writer được giữ; trong thời gian đó không reader hoặc writer nào khác được vào vùng được bảo vệ.
 
-Bài dùng `ReentrantReadWriteLock` làm triển khai cụ thể, với ví dụ Java 17 trở lên. Cơ chế này vẫn áp dụng trong Java hiện đại.
+`ReadWriteLock` được đưa vào Java 5 và vẫn phù hợp trong Java hiện đại khi trạng thái dùng chung có tỷ lệ đọc cao, cập nhật ít hơn và phần đọc đủ dài để lợi ích chạy song song bù lại chi phí quản lý hai loại khóa.
 
-## 2. Đây là một cặp khóa liên kết, không phải hai khóa độc lập
+Sau bài học, bạn có thể:
 
-```java
-// Đoạn khai báo trong một lớp.
-private final ReadWriteLock rw = new ReentrantReadWriteLock();
-private final Lock read = rw.readLock();
-private final Lock write = rw.writeLock();
-```
+- Giải thích vì sao tách khóa đọc và khóa ghi giúp tăng khả năng song song.
+- Dùng `ReadWriteLock` và `ReentrantReadWriteLock` để bảo vệ trạng thái dùng chung.
+- Xác định khi nào read-write lock có lợi và khi nào một khóa độc quyền đơn giản hơn.
+- Hiểu reentrancy, downgrading và giới hạn nâng cấp từ read lock sang write lock.
+- Chọn chính sách fairness và nhận biết nguy cơ starvation.
+- Bảo đảm memory visibility và tránh để dữ liệu mutable thoát khỏi phạm vi khóa.
 
-`read` và `write` do cùng một đối tượng `rw` tạo, nên chúng biết phối hợp quyền truy cập. Không thay chúng bằng hai `new ReentrantLock()` độc lập: nếu một bên chỉ lấy khóa riêng cho đọc và bên khác chỉ lấy khóa riêng cho ghi, hai bên không loại trừ được nhau.
+## 2. Một khóa độc quyền và hai loại khóa
 
-Với các luồng khác nhau, bảng tương thích cơ bản là:
+Giả sử có một cache được nhiều request đọc, thỉnh thoảng một tác vụ cập nhật:
 
-| Đang có luồng giữ | Luồng khác xin đọc | Luồng khác xin ghi |
+- Nếu mọi thao tác đều dùng một khóa độc quyền, hai request chỉ đọc cũng phải xếp hàng lần lượt.
+- Nếu dùng read-write lock, các request đọc có thể cùng truy cập dữ liệu.
+- Khi một request cần cập nhật, writer phải chờ reader hiện tại rời khỏi vùng đọc; trong lúc writer giữ khóa, reader mới cũng phải chờ.
+
+Sơ đồ:
+
+~~~text
+ReadWriteLock
+
+Reader A ----\
+Reader B -----+---- cùng giữ READ lock ----+
+Reader C ----/                             |
+                                            | Writer chờ
+                                            v
+                                     WRITE lock độc quyền
+                                            |
+                                  Reader/Writer khác chờ
+                                            |
+                                            v
+                                       unlock()
+                                            |
+                                  Readers có thể tiếp tục
+~~~
+
+| Loại khóa | Ai có thể giữ cùng lúc? | Mục đích |
 | --- | --- | --- |
-| Không ai giữ | Có thể được cấp theo chính sách khóa | Có thể được cấp theo chính sách khóa |
-| Khóa đọc | Có thể cùng đọc theo chính sách khóa | Phải chờ các reader nhả |
-| Khóa ghi | Phải chờ writer nhả | Phải chờ writer nhả |
+| Read lock | Nhiều reader; không có writer cùng giữ. | Đọc trạng thái mà không thay đổi nó. |
+| Write lock | Một writer duy nhất; không có reader hoặc writer khác. | Thay đổi trạng thái và bảo vệ thao tác đọc-sửa-ghi. |
 
-Chữ “có thể” lưu ý rằng chính sách công bằng và các luồng đã chờ cũng có thể ảnh hưởng việc cấp. Không suy rằng một reader mới luôn được chen vào chỉ vì đang có reader khác.
+Read-write lock không tự biết một đoạn code là đọc hay ghi. Chính ứng dụng phải chọn đúng khóa cho từng thao tác và bảo đảm mọi đường truy cập tới trạng thái dùng chung tuân theo cùng giao thức.
 
-Hợp đồng cặp khóa và công bố dữ liệu từ ghi sang đọc được định nghĩa trong [ReadWriteLock — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/ReadWriteLock.html).
+## 3. API ReadWriteLock và ReentrantReadWriteLock
 
-## 3. Thế nào là đọc, thế nào là ghi?
+`ReadWriteLock` là interface cung cấp hai đối tượng `Lock`:
 
-Phân loại theo tác động thật lên trạng thái dùng chung, không chỉ theo tên phương thức:
+~~~java
+public interface ReadWriteLock {
+    Lock readLock();
+    Lock writeLock();
+}
+~~~
 
-| Thao tác | Chế độ thường cần | Lý do |
-| --- | --- | --- |
-| Tra một mục mà không sửa dữ liệu | Đọc | Có thể cùng tồn tại với các reader khác |
-| Tính tổng vài trường liên quan, không sửa | Đọc trong suốt lần lấy dữ liệu cần nhất quán | Không để writer chen giữa các trường |
-| Thêm/xóa mục hoặc đổi cấu hình | Ghi | Làm thay đổi dữ liệu mà reader đang dùng |
-| `get` nhưng tự cập nhật thống kê/cache dùng chung | Có yếu tố ghi, phải thiết kế đồng bộ tương ứng | Tên `get` không làm tác động sửa trở thành chỉ đọc |
-| Đọc điều kiện rồi quyết định trừ kho/cập nhật | Ghi cho cả quy tắc kiểm tra–thay đổi | Phải tránh bên khác thay trạng thái giữa hai bước |
+Implementation chuẩn thường dùng là `ReentrantReadWriteLock`:
 
-Khóa đọc không tự cấm Java thực hiện phép gán. Nếu hai luồng cùng lấy read lock rồi tăng một biến dùng chung, cả hai vẫn có thể cùng sửa và gây tranh chấp. Nó là quyền đọc trong giao thức của ứng dụng, không phải bộ kiểm tra tính bất biến của mọi câu lệnh.
-
-Nếu một thống kê được bảo vệ bằng công cụ nguyên tử riêng, cần mô tả rõ nó không thuộc cùng ràng buộc dữ liệu; không ngầm cho rằng read lock đã bảo vệ một phép ghi như vậy.
-
-## 4. Bảo vệ một trạng thái gồm nhiều trường
-
-Xét kho có `available` và `reserved`, với tổng luôn bằng 10. Một lần đặt giữ 3 đơn vị phải giảm `available` và tăng `reserved` như một thay đổi được bảo vệ.
-
-Writer giữ khóa ghi trong cả hai phép cập nhật. Reader giữ khóa đọc trong cả hai phép đọc để không nhìn thấy một trường đã đổi còn trường kia chưa đổi. Sau đó có thể trả một đối tượng bất biến chứa kết quả, thay vì làm lộ dữ liệu mutable nội bộ.
-
-```text
-Trước: available=10, reserved=0
-Writer giữ write lock:
-    available = 7
-    reserved  = 3
-Writer nhả write lock.
-Reader lấy read lock và đọc: available=7, reserved=3
-```
-
-Không tách lần đọc thành hai phương thức tự lấy/nhả khóa riêng rồi cộng kết quả ở bên ngoài nếu cần một trạng thái thống nhất. Writer có thể cập nhật giữa hai lời gọi.
-
-Lần nhả khóa ghi và lần lấy khóa đọc sau đó còn phối hợp việc nhìn thấy dữ liệu theo mô hình bộ nhớ. Chỉ bảo vệ writer mà để reader đọc trực tiếp ngoài giao thức không đạt cùng bảo đảm.
-
-## 5. Chương trình chạy đầy đủ
-
-Ví dụ gồm lớp kho nhỏ có phương thức chụp hai trường và phương thức đặt giữ. Phần `main` cố ý kiểm tra cặp khóa bằng cách giữ một read lock trong lúc cho luồng khác đọc và thử ghi.
-
-Lưu thành `ReadWritePurposeDemo.java`:
-
-```java
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.locks.Lock;
+~~~java
+import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
-public class ReadWritePurposeDemo {
-    record Snapshot(int available, int reserved) {}
+ReadWriteLock lock = new ReentrantReadWriteLock();
+~~~
 
-    static final class Inventory {
-        private final ReentrantReadWriteLock lock =
-                new ReentrantReadWriteLock();
-        private final Lock read = lock.readLock();
-        private final Lock write = lock.writeLock();
-        private int available = 10;
-        private int reserved;
+Ứng dụng lấy đúng loại khóa trước khi vào vùng tới hạn:
 
-        Snapshot snapshot() {
-            read.lock();
-            try {
-                return new Snapshot(available, reserved);
-            } finally {
-                read.unlock();
-            }
-        }
+~~~java
+Lock read = lock.readLock();
+Lock write = lock.writeLock();
 
-        void reserve(int amount) {
-            write.lock();
-            try {
-                if (amount < 0 || amount > available) {
-                    throw new IllegalArgumentException("Invalid amount");
-                }
-                available -= amount;
-                reserved += amount;
-            } finally {
-                write.unlock();
-            }
-        }
-    }
+read.lock();
+try {
+    // Chỉ đọc trạng thái dùng chung.
+} finally {
+    read.unlock();
+}
 
-    private static void check(boolean condition) {
-        if (!condition) {
-            throw new AssertionError("Unexpected lock result");
-        }
-    }
+write.lock();
+try {
+    // Thay đổi trạng thái dùng chung.
+} finally {
+    write.unlock();
+}
+~~~
 
-    public static void main(String[] args) throws InterruptedException {
-        Inventory inventory = new Inventory();
-        AtomicBoolean secondReaderEntered = new AtomicBoolean(false);
-        AtomicBoolean writerEntered = new AtomicBoolean(true);
+`ReentrantReadWriteLock` cung cấp khả năng reentrant: luồng đang giữ write lock có thể lấy lại write lock; luồng đang giữ read lock có thể lấy lại read lock. Mỗi lần acquire thành công phải có một lần release tương ứng.
 
-        inventory.read.lock();
+Một writer đang giữ write lock cũng có thể lấy read lock. Quy tắc này cho phép **downgrade** từ quyền ghi sang quyền đọc mà không tạo khoảng thời gian không được bảo vệ.
+
+## 4. Vì sao tách khóa có thể tăng thông lượng?
+
+Với khóa độc quyền, mọi thao tác phải tuần tự hóa:
+
+~~~text
+Exclusive lock:
+Reader A -> Reader B -> Reader C -> Writer
+~~~
+
+Với read-write lock, các thao tác đọc có thể chạy đồng thời:
+
+~~~text
+ReadWriteLock:
+Reader A -----\
+Reader B ------+---- chạy đồng thời
+Reader C -----/
+                         |
+                         v
+                 Writer chạy độc quyền
+~~~
+
+Lợi ích xuất hiện khi:
+
+- Có nhiều luồng đọc cùng một dữ liệu.
+- Tỷ lệ đọc cao hơn đáng kể so với ghi.
+- Phần đọc đủ dài hoặc tốn tài nguyên để việc chạy song song có ý nghĩa.
+- Các thao tác ghi không diễn ra liên tục đến mức reader thường xuyên phải chờ.
+- Chi phí đồng bộ bổ sung nhỏ hơn lợi ích từ việc cho phép nhiều reader đồng thời.
+
+Ví dụ phù hợp gồm cache cấu hình, bảng tra cứu, registry gần như chỉ đọc và dữ liệu tham chiếu được cập nhật theo đợt.
+
+### Không phải lúc nào ReadWriteLock cũng nhanh hơn
+
+Read-write lock có chi phí quản lý trạng thái reader/writer, điều phối luồng chờ và tranh chấp trên cấu trúc đồng bộ. Nếu vùng tới hạn rất ngắn, map nhỏ, số luồng ít hoặc tỷ lệ ghi cao, một `synchronized` hay `ReentrantLock` đơn giản có thể nhanh và dễ hiểu hơn.
+
+Không có một tỷ lệ đọc/ghi cố định để quyết định thay cho đo đạc. Hãy benchmark workload gần thực tế, gồm kích thước dữ liệu, số reader/writer, thời gian giữ khóa và độ trễ khi tranh chấp.
+
+## 5. Ví dụ: cache đọc nhiều, cập nhật ít
+
+Ví dụ sau dùng cú pháp Java 5, bảo vệ một `HashMap` bằng `ReentrantReadWriteLock`. Nhiều luồng có thể gọi `get` cùng lúc; `put` phải lấy write lock:
+
+~~~java
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+
+public class ConfigCache {
+    private final Map<String, String> values =
+            new HashMap<String, String>();
+    private final ReadWriteLock rwLock =
+            new ReentrantReadWriteLock();
+
+    public String get(String key) {
+        Lock readLock = rwLock.readLock();
+        readLock.lock();
         try {
-            Thread reader = new Thread(() -> {
-                Snapshot value = inventory.snapshot();
-                check(value.available() + value.reserved() == 10);
-                secondReaderEntered.set(true);
-            }, "reader");
-            reader.start();
-            reader.join();
-
-            Thread writer = new Thread(() -> {
-                boolean acquired = inventory.write.tryLock();
-                writerEntered.set(acquired);
-                if (acquired) {
-                    inventory.write.unlock();
-                }
-            }, "writer");
-            writer.start();
-            writer.join();
-
-            check(secondReaderEntered.get());
-            check(!writerEntered.get());
-            System.out.println("another reader entered: "
-                    + secondReaderEntered.get());
-            System.out.println("writer entered while read held: "
-                    + writerEntered.get());
+            return values.get(key);
         } finally {
-            inventory.read.unlock();
+            readLock.unlock();
         }
+    }
 
-        inventory.reserve(3);
-        Snapshot current = inventory.snapshot();
-        check(current.equals(new Snapshot(7, 3)));
-        System.out.println("after reserve: " + current);
-        System.out.println("total: " + (current.available() + current.reserved()));
+    public void put(String key, String value) {
+        Lock writeLock = rwLock.writeLock();
+        writeLock.lock();
+        try {
+            values.put(key, value);
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
+    public boolean containsKey(String key) {
+        Lock readLock = rwLock.readLock();
+        readLock.lock();
+        try {
+            return values.containsKey(key);
+        } finally {
+            readLock.unlock();
+        }
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+`HashMap` trong ví dụ không tự an toàn luồng. Nó được dùng an toàn vì tất cả thao tác đọc lấy read lock và mọi thao tác thay đổi lấy write lock của cùng một `ReadWriteLock`.
 
-```shell
-javac --release 17 ReadWritePurposeDemo.java
-java ReadWritePurposeDemo
-```
+Không được có một phương thức khác truy cập `values` mà không lấy đúng khóa. Chỉ một đường truy cập không đồng bộ cũng có thể phá vỡ bảo đảm của thiết kế.
 
-Stdout:
+### Bảo vệ thao tác đọc-sửa-ghi
 
-```text
-another reader entered: true
-writer entered while read held: false
-after reserve: Snapshot[available=7, reserved=3]
-total: 10
-```
+Nếu một thao tác cần đọc giá trị hiện tại rồi cập nhật dựa trên giá trị đó, phải bảo vệ toàn bộ chuỗi bằng write lock:
 
-Trong phép thử đầu, main đang giữ read lock và chưa có writer nào chờ, nên reader khác vẫn có thể vào `snapshot()` rồi kết thúc. Điều đó cho thấy khóa đọc được chia sẻ giữa nhiều luồng.
+~~~java
+public int increment(String key) {
+    Lock writeLock = rwLock.writeLock();
+    writeLock.lock();
+    try {
+        String current = values.get(key);
+        int next = current == null
+                ? 1
+                : Integer.parseInt(current) + 1;
+        values.put(key, String.valueOf(next));
+        return next;
+    } finally {
+        writeLock.unlock();
+    }
+}
+~~~
 
-Writer trong phép thử dùng `tryLock()` một lần, không chờ, nên trả `false` khi main còn giữ read lock. `join()` ở vị trí này chỉ hợp lệ cho cấu trúc kiểm tra đã chọn. Nếu đổi writer thành một lần lấy khóa ghi chặn rồi vẫn để main giữ read lock và đợi writer, hai bên có thể chờ nhau mãi.
+Không thực hiện `get()` dưới read lock rồi nhả khóa, sau đó `put()` dưới write lock và cho rằng toàn bộ phép tăng là nguyên tử. Một writer khác có thể cập nhật ở giữa hai giai đoạn. Khi thao tác có logic phụ thuộc vào giá trị hiện tại, dùng write lock cho toàn bộ đoạn đọc-sửa-ghi.
 
-Sau khi main nhả read lock, `reserve(3)` có thể lấy write lock và thay cả hai trường. Phương thức `snapshot()` tạo một `record` chứa hai số nguyên đã được đọc dưới cùng read lock; bên gọi dùng kết quả ấy sau khi nhả khóa mà không sửa được các trường của record.
+## 6. Reentrancy và quy tắc lấy khóa
 
-Việc `main` truy cập trường khóa private của lớp lồng là để thử cơ chế trong một tệp ví dụ. API sử dụng của kho vẫn là `snapshot` và `reserve`; ứng dụng thông thường nên giấu giao thức khóa trong lớp sở hữu dữ liệu.
+`ReentrantReadWriteLock` cho phép một luồng lấy lại loại khóa mà nó đang giữ:
 
-## 6. Khi tách đọc/ghi có thể có lợi
+- Reader có thể lấy read lock nhiều lần.
+- Writer có thể lấy write lock nhiều lần.
+- Writer đang giữ write lock có thể lấy read lock.
+- Reader không thể lấy write lock trong khi vẫn giữ read lock của cùng khóa theo cách nâng cấp thông thường.
 
-Tách khóa có tiềm năng giúp ích khi nhiều reader thật sự tranh truy cập cùng lúc, phần đọc đủ đáng kể để lợi ích chồng lấp vượt chi phí quản lý khóa, và phần ghi không chiếm phần lớn thời gian.
+Mỗi lần lấy khóa làm tăng số lần giữ khóa tương ứng. Phải gọi `unlock()` đủ số lần để trả hold count về 0.
 
-Ví dụ một danh mục lớn đã nạp sẵn, được nhiều luồng tìm kiếm và chỉ cập nhật theo đợt có thể phù hợp để đánh giá. Nhưng chỉ nói “đọc nhiều hơn ghi” chưa đủ. Cần xét thời gian giữ khóa, số luồng, kích thước dữ liệu và tài nguyên máy.
+### 6.1. Không nâng cấp trực tiếp từ read lock sang write lock
 
-Với một phép đọc vài nanosecond hoặc mức tranh chấp thấp, chi phí lấy/nhả read lock có thể lớn hơn lợi ích. Nếu ghi thường xuyên hoặc writer giữ khóa quá lâu, các reader vẫn phải chờ và phần chia sẻ không còn nhiều giá trị.
+Giả sử luồng A và B đều đang giữ read lock. Nếu cả hai cùng cố lấy write lock trong khi vẫn giữ read lock, mỗi luồng đều chờ reader còn lại rời khóa. Nhưng chính chúng vẫn giữ read lock nên không luồng nào có thể tiến lên:
 
-Đừng giữ read lock xuyên qua gọi mạng hoặc callback không kiểm soát chỉ vì nó cho phép nhiều reader. Writer vẫn phải đợi tất cả những reader ấy nhả, nên độ trễ cập nhật có thể tăng mạnh. Nên lấy dữ liệu cần thiết thành một kết quả an toàn rồi xử lý bên ngoài khi ngữ nghĩa cho phép.
+~~~text
+Thread A: giữ READ ---- chờ WRITE
+Thread B: giữ READ ---- chờ WRITE
 
-Chỉ số cần đo gồm thông lượng, độ trễ đọc, độ trễ ghi, thời gian giữ khóa và những trường hợp chờ cao. Ví dụ cơ chế ở trên không phải benchmark và không chứng minh lựa chọn này nhanh hơn `ReentrantLock` hay `synchronized`.
+WRITE chỉ cấp khi không còn READ.
+Hai luồng đều không nhả READ -> deadlock.
+~~~
 
-## 7. Những điều cặp khóa không tự giải quyết
+`ReentrantReadWriteLock` không hỗ trợ nâng cấp read lock sang write lock theo cách này. Nếu cần cập nhật:
 
-### Không làm đối tượng trả về tự bất biến
+1. Nhả read lock.
+2. Lấy write lock.
+3. Đọc lại trạng thái vì dữ liệu có thể đã thay đổi trong khoảng trống.
+4. Kiểm tra điều kiện và thực hiện cập nhật.
 
-Nếu một getter trả trực tiếp tham chiếu tới map/list hoặc đối tượng mutable nội bộ rồi nhả khóa, bên gọi có thể sử dụng hoặc sửa nó ngoài vùng được bảo vệ. Trả một bản sao phù hợp, giá trị bất biến hoặc API truy cập rõ ràng giúp giữ ranh giới bảo vệ.
+Ví dụ mẫu:
 
-`record` chỉ bất biến ở mức các trường tham chiếu không được gán lại. Nếu record chứa một list mutable, vẫn phải quyết định cách bảo vệ/sao chép list đó; ví dụ dùng hai `int` để không có vấn đề này.
+~~~java
+String value;
+Lock readLock = rwLock.readLock();
+Lock writeLock = rwLock.writeLock();
 
-### Không làm chuỗi đọc rồi ghi trở thành một giao dịch
+readLock.lock();
+try {
+    value = values.get("mode");
+} finally {
+    readLock.unlock();
+}
 
-Nếu đọc dưới read lock, nhả, rồi mới lấy write lock, trạng thái có thể đổi trong khoảng trống. Bên ghi phải kiểm tra lại điều kiện cần thiết sau khi có quyền ghi.
+if (needsRefresh(value)) {
+    writeLock.lock();
+    try {
+        // Phải kiểm tra lại sau khi lấy write lock.
+        value = values.get("mode");
+        if (needsRefresh(value)) {
+            values.put("mode", loadNewMode());
+        }
+    } finally {
+        writeLock.unlock();
+    }
+}
+~~~
 
-Với `ReentrantReadWriteLock`, không giữ read lock rồi chờ trực tiếp write lock để mong nâng cấp tự động. Khóa ghi cần các reader nhả, kể cả quyền đọc của chính luồng đó; kiểu nâng cấp này không được hỗ trợ. Đây là một điểm phải biết trước khi đưa quyết định ghi vào một phương thức đọc.
+Mẫu này tránh deadlock nâng cấp nhưng có thể có nhiều luồng cùng tải dữ liệu trước khi một luồng lấy write lock. Kiểm tra lại trong write lock giúp tránh ghi đè một cập nhật mới hơn. Nếu việc tải dữ liệu chậm, không nên giữ write lock trong lúc gọi dịch vụ ngoài; hãy thiết kế một giao thức nạp dữ liệu riêng, có kiểm soát trùng công việc.
 
-### Không bảo đảm công bằng cho mọi tải
+### 6.2. Downgrade từ write lock sang read lock
 
-Triển khai cụ thể quyết định chính sách cấp đọc/ghi. `ReentrantReadWriteLock` có chế độ công bằng tùy chọn; mặc định không quy định thứ tự phục vụ chắc chắn và có thể làm một số luồng chờ lâu trong tranh chấp liên tục. Công bằng cũng không bảo đảm lịch chạy của hệ điều hành hoặc thứ tự hoàn tất công việc.
+Writer có thể lấy read lock trước khi nhả write lock. Như vậy, trạng thái được bảo vệ liên tục trong quá trình chuyển từ quyền ghi sang quyền đọc:
 
-Các đặc điểm tái nhập, chính sách và giới hạn chuyển chế độ nằm trong [ReentrantReadWriteLock — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html).
+~~~java
+Lock readLock = rwLock.readLock();
+Lock writeLock = rwLock.writeLock();
 
-## 8. Chọn so với những cách tổ chức khác
+writeLock.lock();
+try {
+    updateConfiguration();
+    readLock.lock(); // Writer được phép lấy read lock.
+} finally {
+    writeLock.unlock();
+}
 
-| Nhu cầu | Hướng có thể cân nhắc |
+try {
+    useConfigurationForRead();
+} finally {
+    readLock.unlock();
+}
+~~~
+
+Sau khi lấy read lock, writer nhả write lock. Các reader khác có thể vào, nhưng writer mới vẫn phải chờ cho đến khi read lock được nhả. Đây là downgrade hợp lệ; nó không phải nâng cấp từ read sang write.
+
+## 7. Fairness và nguy cơ starvation
+
+Có thể chọn chế độ fairness khi tạo `ReentrantReadWriteLock`:
+
+~~~java
+ReadWriteLock fairLock = new ReentrantReadWriteLock(true);
+ReadWriteLock nonFairLock = new ReentrantReadWriteLock(false);
+~~~
+
+| Chế độ | Hành vi tổng quát | Đánh đổi |
+| --- | --- | --- |
+| Không công bằng (mặc định) | Thứ tự cấp khóa không được cam kết theo thứ tự đến; luồng mới có thể giành khóa trước luồng đang chờ. | Thường có thông lượng cao hơn, nhưng một reader hoặc writer có thể bị trì hoãn rất lâu khi tranh chấp liên tục. |
+| Công bằng | Ưu tiên gần theo thứ tự luồng chờ; nhóm reader có thể cùng được cấp khi đứng trước writer trong hàng đợi. | Giảm nguy cơ starvation, nhưng có thể giảm thông lượng. |
+
+Fairness không bảo đảm thứ tự thực thi tuyệt đối của toàn ứng dụng. Bộ lập lịch hệ điều hành vẫn quyết định khi nào một luồng đã được cấp khóa thực sự chạy.
+
+Chọn fairness khi thời gian chờ có giới hạn và nguy cơ một nhóm luồng bị bỏ đói là yêu cầu quan trọng. Nếu ưu tiên thông lượng, mặc định không công bằng có thể phù hợp hơn. Hãy đo dưới tải thật thay vì suy luận chỉ từ số reader và writer.
+
+## 8. Memory visibility và vùng dữ liệu được bảo vệ
+
+Các thao tác lock/unlock thành công có hiệu ứng đồng bộ bộ nhớ tương đương cơ chế monitor. Với read-write lock, việc nhả write lock công bố các thay đổi trong vùng tới hạn cho những lần lấy read lock hoặc write lock thành công tiếp theo trên cùng khóa.
+
+Trong ví dụ cache:
+
+1. Writer lấy write lock và cập nhật `values`.
+2. Writer gọi `unlock()`.
+3. Reader lấy read lock thành công sau đó.
+4. Reader nhìn thấy các thay đổi được công bố trước lần nhả write lock.
+
+Bảo đảm này chỉ áp dụng khi các luồng phối hợp qua cùng đối tượng khóa. Nếu có đường đọc hoặc ghi không lấy khóa, đường đó không tự nhận được bảo đảm visibility từ read-write lock.
+
+### Không trả dữ liệu mutable ra ngoài mà bỏ qua giao thức khóa
+
+Nếu map lưu một object mutable, trả trực tiếp object cho caller có thể làm caller thay đổi nó mà không lấy write lock:
+
+~~~java
+public UserConfig getConfig(String key) {
+    readLock.lock();
+    try {
+        return configs.get(key); // Trả tham chiếu mutable ra ngoài
+    } finally {
+        readLock.unlock();
+    }
+}
+~~~
+
+Khóa chỉ bảo vệ thời gian phương thức `getConfig` đang chạy. Sau khi trả về, caller có thể truy cập object mà không còn giữ read lock. Cách an toàn hơn là:
+
+- Lưu object bất biến và thay thế toàn bộ object khi cập nhật.
+- Trả bản sao độc lập được tạo trong read lock.
+- Cung cấp các phương thức đọc/ghi chuyên biệt để caller không trực tiếp sửa object.
+- Nếu cần thao tác trên object mutable, thiết kế một giao thức khóa có phạm vi rõ ràng và không để caller tự ý phá vỡ nó.
+
+## 9. Condition và ReadWriteLock
+
+`ReadWriteLock` chỉ cung cấp hai đối tượng `Lock`. Với `ReentrantReadWriteLock`:
+
+- Write lock hỗ trợ `newCondition()`.
+- Read lock không hỗ trợ condition; gọi `newCondition()` trên read lock ném `UnsupportedOperationException`.
+
+Nếu cần chờ một điều kiện trạng thái, thường dùng write lock để bảo vệ điều kiện và `Condition.await()/signal()`. Luồng chờ phải nhả write lock khi await và kiểm tra lại điều kiện trong vòng `while` sau khi thức dậy.
+
+Read-write lock chủ yếu phân tách quyền truy cập đọc/ghi. Không nên dùng nó thay cho queue hoặc cơ chế truyền tín hiệu khi bài toán thực chất là producer-consumer.
+
+## 10. Khi nào nên dùng ReadWriteLock?
+
+| Đặc điểm workload | Khuyến nghị |
 | --- | --- |
-| Dữ liệu chỉ có một luồng sử dụng | Quyền sở hữu riêng, không thêm khóa chỉ vì dự đoán |
-| Vùng tới hạn đơn giản, mức tranh chấp thấp | `synchronized` hoặc một khóa loại trừ |
-| Nhiều thao tác chỉ đọc dài vừa đủ trên trạng thái chung, ghi ít | Đánh giá `ReadWriteLock` |
-| Các mục map độc lập và muốn nhiều cập nhật theo khóa | Concurrent collection với thao tác nguyên tử phù hợp |
-| Cấu hình thay theo phiên bản hoàn chỉnh | Công bố một trạng thái bất biến để reader giữ phiên bản |
+| Nhiều reader, rất ít writer, vùng đọc đủ dài | Đáng cân nhắc. |
+| Cache hoặc cấu hình dùng chung, cập nhật theo đợt | Thường phù hợp. |
+| Nhiều writer hoặc ghi liên tục | Lợi ích có thể thấp; cân nhắc khóa độc quyền hoặc cấu trúc dữ liệu khác. |
+| Vùng đọc cực ngắn và ít tranh chấp | Khóa độc quyền đơn giản có thể tốt hơn. |
+| Cần thay đổi nhiều trường như một đơn vị | Dùng write lock cho toàn bộ thay đổi. |
+| Cần nâng cấp read lock sang write lock trực tiếp | Thiết kế lại: nhả read, lấy write và kiểm tra lại. |
+| Cần duyệt snapshot bất biến | Cân nhắc immutable snapshot hoặc cấu trúc copy-on-write. |
 
-Concurrent collection không tự tạo ảnh chụp nhất quán của nhiều mục, còn read/write lock không tự có mọi đặc tính của một map đồng thời. Lựa chọn phải theo yêu cầu dữ liệu và thao tác, rồi mới đánh giá chi phí.
+### So sánh với các lựa chọn phổ biến
 
-## 9. Nguyên tắc áp dụng
+| Cơ chế | Đọc đồng thời | Ghi đồng thời | Điểm cần cân nhắc |
+| --- | --- | --- | --- |
+| `synchronized` | Không; các lần vào cùng monitor tuần tự hóa. | Không; độc quyền. | Đơn giản, dễ kiểm tra, phù hợp vùng tới hạn ngắn. |
+| `ReentrantLock` | Không; chỉ một chủ sở hữu. | Không; chỉ một chủ sở hữu. | Có timeout, interruptible acquisition và Condition. |
+| `ReentrantReadWriteLock` | Nhiều reader có thể cùng giữ read lock. | Writer độc quyền. | Hợp workload đọc nhiều; có chi phí điều phối và quy tắc nâng cấp. |
+| `ConcurrentHashMap` | Truy cập theo khóa đồng thời, không khóa toàn map theo cách ứng dụng tự quản lý. | Cập nhật theo mapping đồng thời. | Phù hợp dữ liệu dạng map; không thay thế transaction nhiều khóa tùy ý. |
 
-Xác định rõ vùng dữ liệu được bảo vệ và những bất biến cần giữ. Phân loại các đường truy cập thật sự chỉ đọc với các đường có ghi, dùng cùng một cặp lock, và ghép mỗi lần lấy thành công với `finally` nhả đúng khóa.
+Không thay một cấu trúc dữ liệu đồng thời bằng read-write lock nếu cấu trúc đó đã cung cấp đúng thao tác nguyên tử theo khóa cần thiết. Hãy chọn cơ chế theo invariant nghiệp vụ và kiểu truy cập thực tế.
 
-Giữ toàn bộ lần đọc cần nhất quán trong cùng một phạm vi read lock; giữ toàn bộ quy tắc kiểm tra–cập nhật trong phạm vi write lock. Không làm lộ tham chiếu mutable khiến bên ngoài bỏ qua giao thức. Sau đó đo xem khả năng chồng lấp đọc có đem lại lợi ích với tải thực tế hay không.
+## 11. Những lỗi thường gặp
 
-## 10. Tự kiểm tra
+| Giả định sai | Thực tế |
+| --- | --- |
+| Read lock cho phép reader truy cập khi writer đang giữ khóa. | Writer loại trừ cả reader lẫn writer khác. |
+| Dùng read lock cho thao tác đọc-sửa-ghi là đủ. | Cần write lock để bảo vệ toàn bộ thao tác cập nhật. |
+| Có thể lấy write lock khi vẫn giữ read lock. | Nâng cấp trực tiếp không được hỗ trợ và có thể deadlock. |
+| Writer không thể lấy read lock. | Writer có thể lấy read lock để downgrade trước khi nhả write lock. |
+| Tách read/write lock luôn tăng tốc. | Workload ghi nhiều hoặc vùng đọc quá ngắn có thể chậm hơn khóa độc quyền. |
+| Fair lock bảo đảm không bao giờ có starvation trong toàn hệ thống. | Nó cải thiện thứ tự cấp khóa nhưng không điều khiển scheduler hoặc toàn bộ tài nguyên khác. |
+| Trả object mutable từ vùng đọc vẫn được bảo vệ. | Khóa đã được nhả khi phương thức trả về; caller có thể sửa object ngoài giao thức. |
+| Chỉ một phần phương thức dùng khóa là đủ. | Mọi đường truy cập vào cùng trạng thái phải tuân theo cùng giao thức. |
 
-1. Có hai reader đang giữ read lock; writer có được sửa ngay không? Không; nó phải lấy được quyền ghi độc quyền.
-2. Hai `ReentrantLock` độc lập, một cho đọc và một cho ghi, có thay thế cặp ReadWriteLock không? Không.
-3. Một phương thức tên `get` nhưng sửa cache nội bộ có chắc được gọi chỉ dưới read lock không? Không; phải xét phần ghi thực tế.
-4. ReadWriteLock có bảo đảm luôn nhanh hơn một khóa loại trừ không? Không; phải đo theo tải.
-5. Nhả read lock rồi lấy write lock có giữ nguyên kết quả quan sát trước đó không? Không; cần kiểm tra lại.
-6. Trả đối tượng mutable nội bộ sau khi nhả read lock có khiến mọi lần dùng tiếp tự an toàn không? Không.
+## 12. Bài tập tự kiểm tra
+
+**Câu 1.** Hai reader có thể cùng giữ read lock của một `ReentrantReadWriteLock` không?
+
+**Đáp án:** Có, nếu không có writer đang giữ write lock và chính sách khóa cho phép các reader đó được cấp.
+
+**Câu 2.** Khi một luồng giữ write lock, reader mới có thể lấy read lock không?
+
+**Đáp án:** Không. Write lock loại trừ mọi reader và writer khác.
+
+**Câu 3.** Vì sao không thể nâng cấp trực tiếp từ read lock sang write lock?
+
+**Đáp án:** Luồng vẫn giữ read lock trong khi chờ write lock; các reader khác cũng có thể chờ write. Không ai nhả read nên writer không thể được cấp, dẫn đến deadlock.
+
+**Câu 4.** Downgrade hợp lệ được thực hiện theo thứ tự nào?
+
+**Đáp án:** Writer lấy write lock, cập nhật, lấy read lock trong khi vẫn giữ write lock, sau đó nhả write lock và cuối cùng nhả read lock.
+
+**Câu 5.** Vì sao một cache chỉ đọc nhanh không nhất thiết hưởng lợi từ read-write lock?
+
+**Đáp án:** Chi phí điều phối read/write lock có thể lớn hơn lợi ích chạy song song nếu vùng đọc rất ngắn hoặc tranh chấp thấp. Cần đo workload thực tế.
+
+**Câu 6.** Read lock có làm object mutable được trả ra ngoài trở nên thread-safe không?
+
+**Đáp án:** Không. Khóa chỉ bảo vệ trong thời gian caller giữ nó; object cần bất biến, bản sao hoặc giao thức đồng bộ riêng.
+
+**Câu 7.** Write lock được nhả có ý nghĩa gì với reader lấy read lock sau đó?
+
+**Đáp án:** Nó công bố các cập nhật trong vùng tới hạn; lần lấy khóa thành công tiếp theo trên cùng read-write lock có thể nhìn thấy các thay đổi đó.
+
+## Ghi nhớ
+
+`ReadWriteLock` tách quyền truy cập thành read lock dùng chung cho nhiều reader và write lock độc quyền cho một writer. Nó có thể tăng thông lượng khi dữ liệu được đọc nhiều, ghi ít và vùng đọc đủ dài; workload ghi nhiều hoặc vùng tới hạn rất ngắn có thể phù hợp hơn với khóa độc quyền. `ReentrantReadWriteLock` hỗ trợ reentrancy và downgrade từ write sang read, nhưng không hỗ trợ nâng cấp trực tiếp từ read sang write. Mọi đường truy cập phải dùng cùng giao thức khóa; không để object mutable thoát khỏi phạm vi bảo vệ. Hãy chọn fairness theo yêu cầu độ trễ và đo hiệu năng trên workload thực tế.
+
+### Tài liệu tham khảo
+
+- [Java SE API — `ReadWriteLock`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReadWriteLock.html): hợp đồng tách read lock và write lock, memory synchronization effects.
+- [Java SE API — `ReentrantReadWriteLock`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html): reentrancy, fairness, downgrading và giới hạn lock upgrading.
+- [Java SE API — `Lock`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/Lock.html): acquire/release và bảo đảm bộ nhớ của khóa tường minh.
+- [Java SE API — `Condition`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/Condition.html): chờ điều kiện gắn với lock.

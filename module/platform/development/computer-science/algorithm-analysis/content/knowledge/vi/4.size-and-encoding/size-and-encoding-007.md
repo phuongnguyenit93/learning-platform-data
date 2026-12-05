@@ -1,349 +1,366 @@
 # Mã nhị phân, mã một ngôi và ảnh hưởng đến phân loại đa thức
 
-Khi đánh giá độ phức tạp của một thuật toán, ta đo thời gian và bộ nhớ theo **độ dài biểu diễn của đầu vào**. Độ dài này có thể rất khác với giá trị số mà đầu vào biểu diễn. Một số nguyên lớn có thể được viết bằng ít bit trong hệ nhị phân, nhưng cần số ký hiệu tỷ lệ với chính giá trị đó nếu dùng mã một ngôi.
+Khi phân tích một thuật toán, ta thường nói thời gian chạy là O(n), O(n log n) hoặc O(2^n). Những ký hiệu này chỉ có ý nghĩa đầy đủ khi ta xác định n đo điều gì. Với dữ liệu số, có một khác biệt rất lớn giữa giá trị của số và số ký tự hoặc số bit dùng để biểu diễn số đó. Số nguyên N có thể được viết bằng khoảng log₂(N) bit ở hệ nhị phân, nhưng cần N ký hiệu trong cách mã hóa một ngôi. Vì vậy, một thuật toán chạy tuyến tính theo giá trị N có thể là đa thức theo độ dài mã một ngôi, nhưng là hàm mũ theo độ dài mã nhị phân.
 
-Sự khác biệt này có thể làm thay đổi cách phân loại một thuật toán. Một thuật toán chạy trong thời gian đa thức theo giá trị số có thể cần thời gian mũ theo độ dài đầu vào khi các số được mã hóa nhị phân. Ngược lại, nếu số được mã hóa một ngôi, giá trị số bị giới hạn bởi độ dài biểu diễn, nên cùng thuật toán có thể chạy trong thời gian đa thức theo kích thước đầu vào.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ta đánh giá thuật toán theo quy mô đầu vào bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, xác suất, cận dưới và đo thực nghiệm. Muốn phân loại thời gian là đa thức một cách chính xác, trước hết phải hiểu cách đầu vào được mã hóa và đo kích thước theo độ dài biểu diễn. Bài học này tập trung vào mã nhị phân, mã một ngôi, mô hình chi phí theo bit và thuật toán giả đa thức.
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, việc phân biệt mã nhị phân và mã một ngôi giúp người học hiểu chính xác kích thước đầu vào, nhận diện thuật toán giả đa thức và diễn giải đúng các kết luận về thời gian đa thức, độ khó bài toán và khả năng mở rộng theo quy mô dữ liệu.
+Sau bài học, bạn có thể:
 
-## 1. Độ dài đầu vào là thước đo trong phân tích độ phức tạp
+- Mô tả cách biểu diễn một số nguyên bằng mã nhị phân và mã một ngôi.
+- Tính hoặc ước lượng độ dài biểu diễn của dữ liệu số.
+- Giải thích vì sao thời gian đa thức phải được đo theo độ dài đầu vào đã mã hóa.
+- Phân biệt thuật toán đa thức với thuật toán giả đa thức.
+- Phân tích ví dụ mà cùng một thuật toán có phân loại khác nhau dưới mã nhị phân và mã một ngôi.
+- Nhận biết tác động của độ dài số lớn đến chi phí phép toán và kích thước đầu ra.
 
-Một bài toán thường mô tả dữ liệu bằng các giá trị toán học như số nguyên, danh sách số, đồ thị hoặc chuỗi. Máy tính nhận dữ liệu dưới dạng một chuỗi ký hiệu hữu hạn. Vì vậy, khi nói thuật toán chạy trong thời gian đa thức, biến đầu vào cần được hiểu là **độ dài chuỗi mã hóa**, không mặc nhiên là giá trị lớn nhất xuất hiện trong dữ liệu.
+## 1. Kích thước đầu vào là độ dài biểu diễn
 
-Gọi \(x\) là một thể hiện của bài toán và \(\lvert x\rvert\) là số ký hiệu trong cách mã hóa của nó. Một thuật toán có thời gian đa thức nếu tồn tại hằng số \(c\) và một đa thức \(p\) sao cho thời gian chạy trên mọi đầu vào hợp lệ \(x\) được chặn bởi:
+Trong phân tích độ phức tạp, ký hiệu n thường đại diện cho kích thước đầu vào. Với một mảng, n có thể là số phần tử. Với đồ thị, kích thước có thể được mô tả bằng số đỉnh V, số cạnh E và độ dài biểu diễn các nhãn. Nhưng với một số nguyên N, ta cần phân biệt:
 
-\[
-T(x) \leq p(\lvert x\rvert)
-\]
+- **Giá trị số:** độ lớn toán học của N.
+- **Độ dài biểu diễn:** số ký hiệu cần dùng để mã hóa N theo một quy ước nhất định.
 
-Thông thường ta viết \(T(x)=O(\lvert x\rvert^c)\) để nhấn mạnh bậc đa thức. Số mũ \(c\) phải là hằng số, không phụ thuộc vào đầu vào.
+Hai đại lượng này không tăng cùng tốc độ. Một số có giá trị rất lớn vẫn có thể được biểu diễn bằng một chuỗi bit tương đối ngắn.
 
-Cần phân biệt ba đại lượng:
+### 1.1. Vì sao phân biệt hai đại lượng?
 
-- **Giá trị số:** con số mà dữ liệu biểu diễn, chẳng hạn \(N=1024\).
-- **Độ dài mã hóa:** số bit hoặc ký hiệu cần để biểu diễn \(N\).
-- **Kích thước toàn bộ đầu vào:** độ dài của tất cả các giá trị, dấu, dấu phân cách và thông tin cấu trúc cần thiết để mô tả một thể hiện bài toán.
+Xét N = 1.000.000.000. Giá trị này là một tỷ, nhưng biểu diễn nhị phân chỉ cần khoảng 30 bit. Nếu thuật toán thực hiện một lượt cho mỗi đơn vị từ 1 đến N, nó thực hiện khoảng một tỷ lượt, dù đầu vào chỉ dài khoảng 30 bit khi ghi N dưới dạng nhị phân.
 
-Một thuật toán có thể phụ thuộc tuyến tính vào giá trị \(N\), nhưng điều đó chưa đủ để kết luận thuật toán có thời gian đa thức theo kích thước đầu vào. Ta còn phải biết \(N\) được mã hóa như thế nào.
+Khi nghiên cứu độ phức tạp tính toán, ta thường đo thời gian theo độ dài của chuỗi đầu vào. Gọi L là độ dài biểu diễn. Một thuật toán có thời gian đa thức nếu tồn tại hằng số c, k sao cho thời gian không vượt quá cL^k với L đủ lớn, theo mô hình tính toán đang xét.
 
-## 2. Mã nhị phân biểu diễn số bằng vị trí
+Nếu thay L bằng giá trị số N mà không nêu quy ước mã hóa, ta có thể phân loại sai thuật toán. Một thuật toán O(N) là tuyến tính theo giá trị N, nhưng có thể không phải thời gian đa thức theo số bit của N.
 
-Trong hệ nhị phân, mỗi chữ số là 0 hoặc 1 và vị trí của chữ số quyết định trọng số theo lũy thừa của 2. Với một số nguyên không âm:
+### 1.2. Độ dài của một đầu vào gồm nhiều thành phần
 
-\[
-N = \sum_{i=0}^{k} b_i 2^i,\qquad b_i \in \{0,1\}
-\]
+Đầu vào thường không chỉ là một số. Ví dụ, một bài toán có n số nguyên a₁, a₂, ..., aₙ. Độ dài đầu vào phải tính cả:
+
+- Số lượng phần tử.
+- Độ dài biểu diễn của từng số.
+- Dấu phân cách hoặc cấu trúc dùng để xác định ranh giới các trường.
+- Các thông tin phụ như số phần tử, kích thước ma trận hoặc nhãn đỉnh.
+
+Nếu các số được mã hóa nhị phân, độ dài tổng quát có dạng gần với tổng độ dài bit của các số cộng chi phí mô tả cấu trúc. Không thể chỉ lấy n làm kích thước nếu mỗi phần tử có thể chứa một số nguyên với số bit rất lớn.
+
+Với dữ liệu có kích thước cố định cho mỗi phần tử, n thường là đại diện phù hợp. Với số nguyên có độ dài thay đổi, cần tính cả số bit của từng giá trị.
+
+## 2. Mã nhị phân
+
+Mã nhị phân biểu diễn số nguyên không âm bằng các chữ số 0 và 1. Mỗi vị trí tương ứng với một lũy thừa của 2.
 
 Ví dụ:
 
-\[
-13 = 1\cdot 2^3 + 1\cdot 2^2 + 0\cdot 2^1 + 1\cdot 2^0
-\]
+    13 = 1101₂
+       = 1*2^3 + 1*2^2 + 0*2^1 + 1*2^0
 
-Do đó, biểu diễn nhị phân của 13 là 1101.
+Số 13 cần 4 bit. Số 8 cần 4 bit nếu viết theo dạng chuẩn là 1000₂.
 
-Với \(N\geq 1\), số bit trong biểu diễn nhị phân chuẩn là:
+Với số nguyên dương N, độ dài nhị phân không có số 0 thừa ở đầu là:
 
-\[
-\ell_2(N)=\lfloor \log_2 N \rfloor + 1
-\]
+    L₂(N) = floor(log₂ N) + 1
 
-Với \(N=0\), có thể dùng một bit 0. Vì vậy, độ dài biểu diễn nhị phân của một số nguyên dương có quy mô:
+Vì vậy:
 
-\[
-\ell_2(N)=\Theta(\log N)
-\]
+    2^(L-1) <= N < 2^L
 
-Mỗi bit mới cho phép biểu diễn một khoảng giá trị lớn gấp đôi. Một chuỗi \(k\) bit có thể biểu diễn \(2^k\) mẫu bit khác nhau và giá trị không dấu lớn nhất là \(2^k-1\).
+với L là số bit của N.
 
-**Ví dụ: số 13 trong hệ nhị phân**
+Điều này cho thấy số có L bit có thể có giá trị lớn đến gần 2^L. Giá trị số tăng theo hàm mũ của độ dài biểu diễn.
 
-~~~text
-1101
-~~~
+### 2.1. Ví dụ độ dài nhị phân
 
-Biểu diễn này dùng 4 bit.
+| Giá trị N | Biểu diễn nhị phân | Số bit |
+|---:|---|---:|
+| 1 | 1 | 1 |
+| 2 | 10 | 2 |
+| 7 | 111 | 3 |
+| 8 | 1000 | 4 |
+| 13 | 1101 | 4 |
+| 31 | 11111 | 5 |
+| 32 | 100000 | 6 |
+| 1.000 | 1111101000 | 10 |
 
-Mã nhị phân tiết kiệm không gian khi biểu diễn số lớn. Độ dài tăng theo logarit của giá trị, nên một số có giá trị rất lớn vẫn có thể được mô tả bằng một chuỗi bit tương đối ngắn.
+Mỗi khi số bit tăng thêm 1, miền giá trị có thể biểu diễn gần như tăng gấp đôi. Do đó, không thể xem số bit và giá trị số là hai cách viết tương đương.
 
-## 3. Mã một ngôi biểu diễn số bằng số lượng ký hiệu
+### 2.2. Số 0 và số nguyên có dấu
 
-Mã một ngôi (unary encoding) biểu diễn một số nguyên không âm bằng cách lặp lại cùng một ký hiệu. Một quy ước thường dùng là:
+Số 0 thường được biểu diễn bằng một bit 0. Với số nguyên âm, có nhiều quy ước như dấu và độ lớn, bù hai hoặc mã hóa có dấu khác. Độ dài biểu diễn khi đó còn bao gồm thông tin dấu hoặc một quy ước xác định dấu.
 
-\[
-U(N)=1^N0
-\]
+Trong phân tích tiệm cận, những khác biệt nhỏ như thêm một bit dấu thường không làm thay đổi bậc độ dài. Tuy nhiên, cần biết quy ước cụ thể khi tính giới hạn biểu diễn, tràn số hoặc chi phí thao tác ở mức bit.
 
-Nghĩa là viết \(N\) ký hiệu 1 rồi thêm một ký hiệu kết thúc 0. Ký hiệu kết thúc giúp phân biệt ranh giới khi ghép nhiều số trong một đầu vào. Với quy ước này, độ dài mã một ngôi là \(N+1\), tức:
+## 3. Mã một ngôi
 
-\[
-\ell_U(N)=\Theta(N)
-\]
+Mã một ngôi (*unary encoding*) biểu diễn số nguyên không âm N bằng N ký hiệu giống nhau, thường là N ký tự 1. Có thể thêm một ký hiệu kết thúc để phân biệt ranh giới giữa các số.
 
-Ví dụ, số 13 được biểu diễn thành 13 ký hiệu 1 rồi đến ký hiệu 0:
+Ví dụ:
 
-~~~text
-11111111111110
-~~~
+| Giá trị N | Mã một ngôi minh họa | Độ dài phần dữ liệu |
+|---:|---|---:|
+| 0 | chuỗi rỗng hoặc ký hiệu riêng | 0 hoặc 1 |
+| 1 | 1 | 1 |
+| 2 | 11 | 2 |
+| 3 | 111 | 3 |
+| 5 | 11111 | 5 |
+| 8 | 11111111 | 8 |
+| 13 | 1111111111111 | 13 |
 
-Trong một số bài giảng, người ta bỏ ký hiệu kết thúc khi chỉ biểu diễn một số độc lập. Khác biệt hằng số này không ảnh hưởng đến bậc tăng trưởng: mã một ngôi vẫn có độ dài tuyến tính theo giá trị.
+Với N dương, độ dài mã một ngôi là:
 
-Mã một ngôi dễ hiểu và dễ đếm, nhưng rất tốn chỗ khi giá trị lớn. Một số có giá trị một triệu cần xấp xỉ một triệu ký hiệu, trong khi mã nhị phân chỉ cần khoảng 20 bit.
+    L₁(N) = N
 
-## 4. So sánh độ dài mã nhị phân và mã một ngôi
+Nếu dùng thêm ký hiệu kết thúc, độ dài là N + 1. Thành phần cộng thêm hằng số không làm thay đổi bậc tiệm cận.
 
-| Giá trị \(N\) | Mã nhị phân | Độ dài nhị phân | Độ dài mã một ngôi \(N+1\) |
-|---:|---|---:|---:|
-| 3 | 11 | 2 bit | 4 ký hiệu |
-| 5 | 101 | 3 bit | 6 ký hiệu |
-| 13 | 1101 | 4 bit | 14 ký hiệu |
-| 16 | 10000 | 5 bit | 17 ký hiệu |
-| 1.024 | 10000000000 | 11 bit | 1.025 ký hiệu |
+### 3.1. So sánh trực tiếp
 
-Với \(N\) lớn:
+Với số nguyên dương N:
 
-- Mã nhị phân cần \(\Theta(\log N)\) bit.
-- Mã một ngôi cần \(\Theta(N)\) ký hiệu.
-- Độ dài mã một ngôi có thể lớn hơn độ dài mã nhị phân theo cấp số nhân.
+    L₂(N) = floor(log₂ N) + 1
+    L₁(N) = N
 
-Có thể nhìn rõ khác biệt bằng cách đặt \(N=2^k\):
+Ví dụ, số 1.000.000.000 cần khoảng 30 bit trong mã nhị phân nhưng cần một tỷ ký hiệu 1 trong mã một ngôi. Mã một ngôi dễ mô tả và có thể thuận tiện trong một số chứng minh lý thuyết, nhưng rất tốn chỗ cho số lớn.
 
-\[
-\ell_2(2^k)=k+1
-\]
+Mã một ngôi làm cho độ dài biểu diễn tỷ lệ trực tiếp với giá trị số. Mã nhị phân nén giá trị theo logarit. Chính khác biệt này có thể thay đổi việc một thuật toán được xem là đa thức hay hàm mũ theo độ dài đầu vào.
 
-Trong khi:
+## 4. Thời gian đa thức được đo theo độ dài mã hóa
 
-\[
-\ell_U(2^k)=2^k+1
-\]
+Một thuật toán được gọi là có thời gian đa thức nếu thời gian chạy được chặn bởi một đa thức theo độ dài chuỗi đầu vào. Nếu đầu vào có L bit hoặc ký hiệu, ta xem xét cận dạng:
 
-Nếu gọi \(L\) là độ dài biểu diễn nhị phân, thì giá trị \(N\) có thể tăng theo hàm mũ của \(L\). Với mã một ngôi, giá trị \(N\) chỉ tăng tuyến tính theo độ dài biểu diễn.
+    T(L) = O(L^k)
 
-## 5. Vì sao cách mã hóa ảnh hưởng đến phân loại đa thức?
+với k là hằng số không phụ thuộc đầu vào.
 
-Định nghĩa thời gian đa thức sử dụng độ dài đầu vào. Vì vậy, nếu một thuật toán chạy \(O(N)\) bước, ta phải thay \(N\) bằng quan hệ giữa giá trị số và độ dài mã hóa.
+Cách đo này là nền tảng khi định nghĩa các lớp độ phức tạp như P và NP. Một thuật toán không thể được gọi là đa thức chỉ vì thời gian chạy là đa thức theo giá trị số của một tham số, nếu tham số đó có thể lớn theo hàm mũ so với độ dài biểu diễn.
 
-### Cùng một thuật toán, hai cách mã hóa
+### 4.1. Một vòng lặp chạy đến N
 
-Xét thuật toán thực hiện một vòng lặp đúng \(N\) lần:
+Xét thuật toán:
 
-~~~python
-def count_to_n(N):
-    count = 0
-    for _ in range(N):
-        count += 1
-    return count
-~~~
+    i = 1
+    while i <= N:
+        do_constant_work()
+        i = i + 1
 
-Giả sử \(N=2^k\).
+Vòng lặp thực hiện N lượt. Thời gian là O(N), giả sử mỗi lượt có chi phí hằng số theo mô hình đang xét.
 
-**Nếu đầu vào được mã hóa nhị phân:**
+**Nếu N được mã hóa một ngôi:** độ dài đầu vào L xấp xỉ N. Thời gian O(N) trở thành O(L), tức đa thức theo độ dài đầu vào.
 
-Độ dài đầu vào \(L=k+1\), còn số vòng lặp là \(N=2^k\). Do đó:
+**Nếu N được mã hóa nhị phân:** độ dài đầu vào L xấp xỉ log₂(N). Ta có N < 2^L, và N có thể gần 2^L. Thời gian O(N) có thể là O(2^L), tức hàm mũ theo độ dài đầu vào.
 
-\[
-T(L)=\Theta(2^{L-1})=\Theta(2^L)
-\]
+Cùng một vòng lặp, cùng giá trị N, nhưng cách mã hóa làm thay đổi độ dài đầu vào và do đó thay đổi phân loại thời gian theo L.
 
-Vì \(L=k+1\), thời gian tăng theo hàm mũ của độ dài đầu vào. Thuật toán không có thời gian đa thức theo \(L\).
+### 4.2. Bảng so sánh
 
-**Nếu đầu vào được mã hóa một ngôi:**
-
-Độ dài đầu vào \(L=N+1\). Số vòng lặp tỷ lệ với \(L\), nên:
-
-\[
-T(L)=\Theta(L)
-\]
-
-Thuật toán có thời gian đa thức theo độ dài đầu vào.
-
-**So sánh một vòng lặp chạy \(N\) lần**
-
-| Cách mã hóa | Độ dài đầu vào | Thời gian chạy theo độ dài |
-|---|---:|---|
-| Nhị phân | \(\Theta(\log N)\) | Hàm mũ, \(\Theta(2^L)\) khi xét các giá trị như \(N=2^k\) |
-| Một ngôi | \(\Theta(N)\) | Tuyến tính, \(\Theta(L)\) |
-
-Đây là lý do không thể chỉ nhìn vào số vòng lặp theo giá trị số rồi kết luận thuật toán đa thức hay mũ. Phải xác định độ dài mã hóa trước.
-
-### Quy tắc tổng quát
-
-Giả sử một thuật toán có thời gian \(O(N^c)\), trong đó \(c\) là hằng số dương.
-
-- Với mã một ngôi, \(L=\Theta(N)\), nên thời gian là \(O(L^c)\): đa thức theo độ dài đầu vào.
-- Với mã nhị phân, \(L=\Theta(\log N)\), do đó \(N\leq 2^L\) và thời gian \(O(N^c)\) có thể được chặn bởi \(O(2^{cL})\). Đây là cận mũ theo độ dài đầu vào; nếu thời gian thật là \(\Theta(N^c)\) trên các giá trị lớn tương ứng thì mức tăng trưởng cũng là hàm mũ theo \(L\).
-
-Ngược lại, thuật toán chạy đa thức theo số bit của đầu vào nhị phân cũng chạy đa thức theo độ dài mã một ngôi, vì độ dài nhị phân không lớn hơn độ dài một ngôi quá một hệ số đa thức. Tuy nhiên, chiều ngược lại không đúng: một thuật toán đa thức theo độ dài mã một ngôi có thể là hàm mũ theo độ dài mã nhị phân.
-
-## 6. Kích thước mã hóa của một danh sách số
-
-Trong bài toán thực tế, đầu vào thường gồm nhiều số nguyên thay vì một số duy nhất. Khi đó, độ dài mã hóa là tổng độ dài của các số và phần phân cách.
-
-Giả sử đầu vào có \(n\) số nguyên dương \(a_1,a_2,\ldots,a_n\), được phân cách bằng dấu phân cách hoặc một cơ chế mã hóa có thể giải mã.
-
-Với mã nhị phân, độ dài tổng thể có dạng:
-
-\[
-L_{\mathrm{bin}} =
-\Theta\left(n+\sum_{i=1}^{n}\log(a_i+1)\right)
-\]
-
-Số hạng \(n\) đại diện cho chi phí dấu phân cách hoặc thông tin cấu trúc ở mức tuyến tính. Cách mã hóa cụ thể có thể thay đổi hằng số và chi tiết, nhưng không làm thay đổi nhận định rằng mỗi số cần số bit theo logarit của giá trị.
-
-Với mã một ngôi:
-
-\[
-L_{\mathrm{unary}} =
-\Theta\left(n+\sum_{i=1}^{n}a_i\right)
-\]
-
-Nếu có thêm dấu, độ dài trường hoặc ký hiệu kết thúc, chúng được cộng vào kích thước đầu vào. Với các định dạng chuẩn, phần phụ trội này thường không thay đổi bậc tăng trưởng chính.
-
-Điều này đặc biệt quan trọng với bài toán tối ưu hóa có trọng số, dung lượng hoặc chi phí. Số lượng phần tử có thể nhỏ, nhưng một giá trị dung lượng được mã hóa nhị phân có thể rất lớn so với số bit dùng để mô tả nó.
-
-## 7. Thuật toán giả đa thức
-
-Một thuật toán được gọi là **giả đa thức (pseudo-polynomial)** khi thời gian chạy là đa thức theo giá trị số của đầu vào và số lượng phần tử, nhưng không nhất thiết là đa thức theo độ dài mã hóa nhị phân.
-
-Nói cách khác, thuật toán có thể chạy trong \(O(nW)\), với \(W\) là một giá trị số được đưa vào. Nếu \(W\) được mã hóa nhị phân, độ dài của nó chỉ là \(\Theta(\log W)\), nên \(O(nW)\) có thể tăng theo hàm mũ của độ dài đầu vào.
-
-Thuật toán giả đa thức vẫn có thể rất hữu ích khi các giá trị số nhỏ hoặc bị chặn bởi một đa thức theo kích thước đầu vào. Tuy nhiên, không được gọi nó là thuật toán đa thức chỉ dựa trên biểu thức \(O(nW)\) mà chưa xét cách mã hóa \(W\).
-
-### Ví dụ: bài toán tổng tập con (Subset Sum)
-
-Cho một tập các số nguyên dương \(a_1,\ldots,a_n\) và một mục tiêu \(T\). Cần xác định có tồn tại tập con nào có tổng bằng đúng \(T\) hay không.
-
-Quy hoạch động có thể dùng trạng thái:
-
-\[
-DP[i][s] =
-\begin{cases}
-\text{true} & \text{nếu có tập con của } i \text{ số đầu tạo tổng } s\\
-\text{false} & \text{nếu không}
-\end{cases}
-\]
-
-Với mỗi số \(a_i\), trạng thái tổng \(s\) được cập nhật từ hai khả năng: không chọn hoặc chọn số đó. Bảng trạng thái có \(O(nT)\) ô, dẫn đến thời gian \(O(nT)\) và có thể tối ưu bộ nhớ xuống \(O(T)\).
-
-Nếu các số được mã hóa nhị phân, độ dài biểu diễn của \(T\) chỉ là \(O(\log T)\). Giá trị \(T\) có thể lớn theo hàm mũ của số bit dùng để biểu diễn nó. Vì vậy, thời gian \(O(nT)\) không bảo đảm là đa thức theo độ dài đầu vào nhị phân.
-
-Nếu các số và mục tiêu được mã hóa một ngôi, việc viết mục tiêu \(T\) đã cần \(\Theta(T)\) ký hiệu. Khi đó \(T\) bị chặn bởi độ dài đầu vào, và \(O(nT)\) là đa thức theo kích thước đầu vào. Đây là ví dụ điển hình cho việc mã hóa có thể ảnh hưởng đến phân loại độ phức tạp của một biến thể bài toán.
-
-Vì vậy, Subset Sum với các số được mã hóa nhị phân là bài toán NP-complete quen thuộc, còn biến thể mà các số được mã hóa một ngôi có thuật toán quy hoạch động đa thức theo độ dài đầu vào và thuộc P.
-
-~~~python
-def subset_sum(values, target):
-    reachable = [False] * (target + 1)
-    reachable[0] = True
-
-    for value in values:
-        for total in range(target, value - 1, -1):
-            if reachable[total - value]:
-                reachable[total] = True
-
-    return reachable[target]
-~~~
-
-Vòng lặp tổng chạy theo chiều giảm để mỗi phần tử chỉ được sử dụng tối đa một lần trong một lượt cập nhật. Thuật toán dùng \(O(nT)\) thời gian và \(O(T)\) bộ nhớ phụ. Độ phức tạp này là giả đa thức khi \(T\) được mã hóa nhị phân.
-
-## 8. Đa thức theo độ dài mã hóa và các lớp độ phức tạp
-
-Trong lý thuyết độ phức tạp, một bài toán được mô tả bằng các thể hiện hữu hạn, thường là chuỗi trên một bảng chữ cái hữu hạn. Cách mã hóa xác định chuỗi nào đại diện cho thể hiện nào và độ dài chuỗi được dùng để đo tài nguyên.
-
-- **P:** lớp các bài toán quyết định có thể giải bằng thuật toán tất định trong thời gian đa thức theo độ dài mã hóa đầu vào.
-- **NP:** lớp các bài toán quyết định mà một lời chứng cho câu trả lời “có” có thể được kiểm tra trong thời gian đa thức theo độ dài đầu vào.
-- **NP-hard:** các bài toán ít nhất khó như mọi bài toán trong NP theo phép quy dẫn đa thức phù hợp.
-- **NP-complete:** các bài toán vừa thuộc NP vừa NP-hard.
-
-Các lớp này được định nghĩa đối với một cách mã hóa chuẩn của thể hiện. Khi thay đổi cách mã hóa theo một cách làm độ dài tăng hoặc giảm theo hàm mũ, việc phân loại có thể thay đổi.
-
-Với các cách mã hóa được chuyển đổi qua lại bằng thuật toán đa thức và có độ dài biểu diễn liên hệ đa thức theo cả hai chiều, tính chất thời gian đa thức được bảo toàn. Mã nhị phân và mã một ngôi không thỏa điều kiện này cho số nguyên không bị chặn, bởi chuyển một số nhị phân sang một ngôi có thể cần thời gian và đầu ra tỷ lệ với giá trị số, tức tăng theo hàm mũ của số bit đầu vào.
-
-Do đó, khi đọc một phát biểu như “bài toán thuộc P” hoặc “thuật toán chạy đa thức”, cần hiểu cách mã hóa chuẩn đã được sử dụng. Trong các bài toán số học và tối ưu hóa, mã nhị phân thường là mặc định vì phù hợp với cách biểu diễn số gọn trong máy tính.
-
-## 9. Vì sao mã nhị phân thường được dùng làm chuẩn?
-
-Mã nhị phân biểu diễn số lớn một cách gọn nhẹ. Nếu một bài toán nhận số nguyên \(N\), mô tả đầu vào bằng nhị phân cần số bit theo \(\log N\), phản ánh kích thước thông tin cần thiết để chỉ ra giá trị đó.
-
-Mã một ngôi có thể hữu ích trong các bài toán lý thuyết, mô hình hóa số lượng đơn vị hoặc khi muốn khảo sát một biến thể mà giá trị số bị giới hạn tuyến tính bởi độ dài đầu vào. Tuy nhiên, mã một ngôi không phù hợp làm mặc định cho số nguyên lớn vì bản thân việc tạo và đọc chuỗi mã hóa đã cần thời gian tỷ lệ với \(N\).
-
-Một số lưu ý khi xác định kích thước đầu vào:
-
-- Dùng biểu diễn chuẩn, không thêm các số 0 ở đầu một cách tùy ý để làm tăng độ dài chuỗi.
-- Tính cả dấu âm, dấu phân cách, độ dài trường và thông tin cấu trúc khi chúng có trong định dạng.
-- Với danh sách hoặc đồ thị, tính cả số phần tử và cách mã hóa các quan hệ giữa chúng.
-- Với số hữu tỉ, cần tính độ dài của cả tử số và mẫu số.
-- Với chuỗi, số ký tự và số bit mã hóa một ký tự có thể khác nhau tùy bảng mã.
-- Nếu thuật toán tạo đầu ra rất dài, cần tính cả chi phí ghi đầu ra khi phân tích toàn bộ quá trình.
-
-## 10. Phân biệt thời gian đa thức, giả đa thức và hàm mũ
-
-| Loại thời gian | Dạng ví dụ | Ý nghĩa khi đầu vào mã hóa nhị phân |
+| Đặc điểm | Mã nhị phân | Mã một ngôi |
 |---|---|---|
-| Đa thức theo độ dài | \(O(L^2)\) | Tăng theo một lũy thừa cố định của số bit đầu vào |
-| Giả đa thức | \(O(nT)\) | Đa thức theo số lượng phần tử và giá trị \(T\), nhưng có thể mũ theo \(\log T\) |
-| Hàm mũ theo độ dài | \(O(2^L)\) | Tăng theo hàm mũ của số bit đầu vào |
+| Độ dài biểu diễn N | Θ(log N) | Θ(N) |
+| Giá trị lớn nhất với L ký hiệu | Cỡ 2^L | Cỡ L |
+| Lưu số lớn | Tiết kiệm | Tốn nhiều ký hiệu |
+| Thuật toán O(N) theo giá trị | Có thể là hàm mũ theo L | Là đa thức theo L |
+| Chuyển sang dạng còn lại | Nhị phân sang một ngôi có thể cần thời gian theo N | Một ngôi sang nhị phân có thể làm trong thời gian đa thức theo độ dài mã một ngôi |
 
-Một phép kiểm tra hữu ích là viết lại biểu thức thời gian theo biến \(L\), trong đó \(L\) là độ dài mã hóa. Nếu biểu thức còn chứa một giá trị số \(N\), hãy dùng quan hệ giữa \(N\) và \(L\) của cách mã hóa đang xét để chuyển đổi.
+Chuyển một số từ một ngôi sang nhị phân có thể đếm số ký hiệu rồi viết kết quả nhị phân. Số bước xử lý tỷ lệ với độ dài mã một ngôi, cộng chi phí xử lý số đếm. Ngược lại, chuyển từ nhị phân sang một ngôi phải xuất ra N ký hiệu; nếu N có L bit thì đầu ra có thể dài theo 2^L. Chỉ riêng việc ghi đầu ra đã có thể cần thời gian hàm mũ theo L.
 
-Ví dụ:
+## 5. Vì sao thuật toán giả đa thức xuất hiện?
 
-- Nếu \(N\) mã hóa nhị phân, \(N\leq 2^L\), nên vòng lặp \(N\) lần có thể cần thời gian mũ theo \(L\).
-- Nếu \(N\) mã hóa một ngôi, \(N=O(L)\), nên vòng lặp \(N\) lần là đa thức theo \(L\).
-- Nếu thuật toán chỉ cần \(O(\log N)\) thao tác trên số \(N\), chi phí này là tuyến tính theo độ dài mã nhị phân của \(N\).
+Một thuật toán **giả đa thức** (*pseudo-polynomial*) có thời gian đa thức theo giá trị số của các tham số và theo số lượng phần tử, nhưng không nhất thiết đa thức theo tổng độ dài bit của đầu vào.
 
-Không nên kết luận rằng mọi thuật toán xử lý số lớn đều là hàm mũ. Kết luận phụ thuộc vào cách thuật toán sử dụng giá trị số. Phép toán trên số nguyên \(b\) bit có thể có chi phí đa thức theo \(b\), và \(b\) chính là một phần của độ dài đầu vào.
+Thuật toán giả đa thức thường xuất hiện trong các bài toán tối ưu tổ hợp có trọng số hoặc dung lượng nguyên. Nó có thể rất hữu ích khi các giá trị số nhỏ, nhưng không bảo đảm thời gian đa thức khi các giá trị được mã hóa nhị phân và có thể rất lớn.
 
-## 11. Quy trình phân tích ảnh hưởng của mã hóa
+### 5.1. Ví dụ: bài toán tổng tập con
 
-Khi gặp một bài toán có các tham số số nguyên, hãy lần lượt thực hiện:
+Cho n số nguyên dương w₁, w₂, ..., wₙ và một mục tiêu T. Hỏi có tồn tại một tập con có tổng đúng bằng T hay không?
 
-1. **Xác định thể hiện bài toán:** liệt kê các số, chuỗi, danh sách hoặc cấu trúc cần mã hóa.
-2. **Chọn cách mã hóa:** nhị phân, một ngôi hay một định dạng chuẩn khác.
-3. **Tính độ dài mã hóa:** biểu diễn độ dài theo giá trị số, số phần tử và chi phí phân cách.
-4. **Viết thời gian theo giá trị:** xác định thuật toán thực hiện bao nhiêu phép toán theo \(N\), \(T\), \(W\) hoặc các tham số khác.
-5. **Chuyển sang độ dài đầu vào:** thay các giá trị bằng quan hệ với \(L\) theo cách mã hóa đã chọn.
-6. **Phân loại:** xác định biểu thức cuối là đa thức, giả đa thức hay tăng theo hàm mũ.
-7. **Nêu giả định:** ghi rõ cách mã hóa, đơn vị chi phí và điều kiện giới hạn giá trị.
+Một quy hoạch động kinh điển dùng trạng thái theo tổng đạt được từ 0 đến T. Có thể xây dựng bảng với n bước và T + 1 trạng thái mỗi bước, cho thời gian O(nT) và bộ nhớ O(T) nếu tối ưu theo chiều.
 
-Quy trình này giúp phát hiện những thuật toán có vẻ đa thức khi viết theo giá trị số nhưng không đa thức theo kích thước biểu diễn.
+Đây là thời gian đa thức theo n và giá trị T. Nhưng nếu T được mã hóa nhị phân, độ dài biểu diễn của T chỉ là khoảng log₂(T). Vì vậy, O(nT) không phải đa thức theo độ dài bit của T trong trường hợp tổng quát.
 
-## 12. Những nhầm lẫn thường gặp
+Nếu T được mã hóa một ngôi, độ dài biểu diễn của T là Θ(T). Khi đó, O(nT) là đa thức theo kích thước đầu vào, giả sử cách mã hóa các trọng số và các phần còn lại cũng được tính đầy đủ.
 
-- **Đồng nhất giá trị số với kích thước đầu vào:** số \(N\) có thể có giá trị rất lớn nhưng mã nhị phân chỉ dài \(\Theta(\log N)\).
-- **Kết luận đa thức từ biểu thức \(O(nT)\):** nếu \(T\) là giá trị số được mã hóa nhị phân, biểu thức này có thể là giả đa thức.
-- **Cho rằng mã một ngôi và mã nhị phân chỉ khác hằng số:** độ dài của chúng lần lượt tăng tuyến tính và logarit theo giá trị, tức khác nhau theo cấp số nhân.
-- **Bỏ qua dấu phân cách và cấu trúc:** kích thước toàn bộ đầu vào bao gồm cả thông tin cần để phân biệt các trường dữ liệu.
-- **Cho rằng đổi cách mã hóa luôn giữ nguyên độ phức tạp:** chỉ những cách mã hóa có quan hệ độ dài và phép chuyển đổi bị chặn đa thức mới bảo toàn các phân loại thời gian đa thức theo cách thông thường.
-- **Gọi thuật toán giả đa thức là đa thức:** phải kiểm tra thời gian theo độ dài mã hóa, không chỉ theo giá trị của tham số.
-- **Bỏ qua chi phí tạo đầu ra:** nếu thuật toán phải xuất \(N\) ký hiệu, riêng thao tác ghi đầu ra đã cần ít nhất thời gian tỷ lệ với độ dài đầu ra.
+Vì vậy, quy hoạch động O(nT) được gọi là giả đa thức đối với phiên bản mã nhị phân. Nó vẫn có thể chạy tốt khi T vừa phải, nhưng không tạo ra bảo đảm đa thức theo số bit cho mọi đầu vào.
 
-## 13. Tự kiểm tra
+### 5.2. Ví dụ: bài toán ba lô
 
-**Câu 1.** Số nguyên dương \(N\) có độ dài biểu diễn nhị phân là bao nhiêu?
+Trong bài toán ba lô 0/1, mỗi vật có trọng lượng và giá trị, ta chọn một số vật sao cho tổng trọng lượng không vượt quá sức chứa W và tổng giá trị được tối đa hóa.
 
-Đáp án: \(\lfloor\log_2 N\rfloor+1\) bit, tức \(\Theta(\log N)\).
+Một thuật toán quy hoạch động phổ biến có thời gian O(nW), với n là số vật và W là sức chứa nguyên. Đây là thời gian giả đa thức nếu W được mã hóa nhị phân. W có thể rất lớn dù chỉ cần ít bit để biểu diễn.
 
-**Câu 2.** Với quy ước \(U(N)=1^N0\), độ dài mã một ngôi là bao nhiêu?
+Nếu W nhỏ, quy hoạch động theo sức chứa có thể là lựa chọn hiệu quả. Nếu W rất lớn nhưng có ít bit, cần xem xét thuật toán khác, chẳng hạn quy hoạch động theo tổng giá trị khi phù hợp, xấp xỉ, tham số hóa hoặc phương pháp tìm kiếm có cắt tỉa.
 
-Đáp án: \(N+1\) ký hiệu, tức \(\Theta(N)\).
+### 5.3. Đa thức theo giá trị không đồng nghĩa đa thức theo đầu vào
 
-**Câu 3.** Thuật toán chạy \(O(N^2)\) có chắc là đa thức theo độ dài đầu vào không?
+Giả sử một thuật toán có thời gian O(nW). Để kết luận nó là đa thức theo đầu vào, cần so sánh W với độ dài mã hóa của W.
 
-Đáp án: không thể kết luận nếu chưa biết cách mã hóa. Với mã một ngôi, thời gian là đa thức theo độ dài. Với mã nhị phân, thời gian có thể là hàm mũ theo độ dài bit.
+- Nếu W được mã hóa một ngôi, W tỷ lệ với số ký hiệu biểu diễn W.
+- Nếu W được mã hóa nhị phân, độ dài chỉ tỷ lệ với log W.
+- Nếu W không bị chặn bởi một đa thức theo độ dài mã, thuật toán có thể mất thời gian hàm mũ theo số bit.
 
-**Câu 4.** Vì sao thuật toán quy hoạch động Subset Sum \(O(nT)\) được gọi là giả đa thức khi các số mã hóa nhị phân?
+Do đó, khi thấy một cận như O(nT), O(nW) hoặc O(nC), hãy hỏi tham số T, W, C là giá trị số hay độ dài biểu diễn. Đây là bước cần thiết để phân biệt thời gian đa thức và giả đa thức.
 
-Đáp án: vì \(T\) là giá trị số có thể lớn theo hàm mũ của số bit dùng để biểu diễn nó. Thời gian đa thức theo \(T\) không nhất thiết đa thức theo độ dài đầu vào.
+## 6. Mô hình bit và mô hình chi phí đơn vị
 
-**Câu 5.** Nếu mọi số trong một thể hiện được mã hóa một ngôi, quan hệ giữa giá trị của mỗi số và độ dài toàn bộ đầu vào là gì?
+Không chỉ số lượt lặp mới phụ thuộc cách mã hóa. Chi phí của từng phép toán cũng có thể thay đổi theo số bit của toán hạng.
 
-Đáp án: mỗi giá trị không vượt quá độ dài toàn bộ đầu vào, bỏ qua khác biệt hằng số do dấu phân cách và ký hiệu kết thúc.
+### 6.1. Mô hình chi phí đơn vị
 
-## 14. Kết nối cách mã hóa với mục tiêu phân tích thuật toán
+Trong mô hình chi phí đơn vị (*unit-cost model*), một số phép toán cơ bản như cộng, so sánh hoặc nhân được giả định có chi phí O(1), bất kể số toán hạng lớn đến đâu.
 
-Mã nhị phân và mã một ngôi cho thấy kích thước đầu vào là một khái niệm gắn với biểu diễn. Một thuật toán không được gọi là đa thức chỉ vì số phép toán là đa thức theo giá trị số. Phải chứng minh thời gian chạy là đa thức theo số ký hiệu cần thiết để mô tả thể hiện.
+Mô hình này tiện cho việc phân tích thuật toán trên số nguyên có kích thước máy cố định hoặc khi muốn tập trung vào cấu trúc điều khiển. Tuy nhiên, nếu số nguyên có thể có số bit tùy ý, giả định mọi phép toán đều O(1) có thể đánh giá thấp chi phí thực.
 
-Khi đánh giá một thuật toán, người học cần kết hợp ba việc: mô hình hóa dữ liệu, xác định cách mã hóa và phân tích số thao tác theo độ dài biểu diễn. Nhờ đó, có thể phân biệt thuật toán đa thức với thuật toán giả đa thức, hiểu vì sao một số bài toán thay đổi độ khó khi dùng mã hóa khác nhau, và lựa chọn mô hình phù hợp để đánh giá giải pháp theo quy mô đầu vào.
+Ví dụ, cộng hai số nguyên có hàng triệu bit không tốn thời gian tương đương cộng hai số nguyên 32 bit trong một máy tính thông thường.
 
+### 6.2. Mô hình chi phí theo bit
+
+Trong mô hình bit (*bit-cost model*), ta tính chi phí theo độ dài biểu diễn của toán hạng và kết quả.
+
+Một số ước lượng cơ bản cho hai số có tối đa L bit:
+
+- Cộng hoặc trừ theo thuật toán phổ thông cần O(L) thao tác bit.
+- So sánh cần tối đa O(L) thao tác trong trường hợp phải xem nhiều bit.
+- Nhân theo thuật toán phổ thông cần O(L²) thao tác bit.
+- Chia số nguyên có thể thực hiện bằng thuật toán đa thức theo L; các thuật toán nhanh hơn có thể cải thiện cận nhưng không cần giả định chi phí hằng số.
+
+Các cận này cho thấy phép toán số học vẫn có thể hiệu quả theo độ dài bit, nhưng không phải tất cả đều có chi phí hằng số.
+
+### 6.3. Ví dụ về tổng nhiều số lớn
+
+Giả sử cần cộng n số nguyên, mỗi số có tối đa L bit. Nếu dùng thuật toán cộng thông thường, mỗi phép cộng hai số có chi phí O(L) hoặc theo độ dài kết quả. Cộng lần lượt n số cho chi phí cỡ O(nL) trong mô hình đơn giản, với điều kiện độ dài kết quả không vượt quá một bậc lớn hơn đáng kể.
+
+Nếu phân tích theo mô hình chi phí đơn vị, ta có thể chỉ đếm n - 1 phép cộng và kết luận O(n). Hai kết quả không mâu thuẫn; chúng dùng hai mô hình chi phí khác nhau. Khi đầu vào là số nguyên lớn tùy ý, mô hình bit thường phản ánh rõ hơn chi phí biểu diễn và thao tác dữ liệu.
+
+## 7. Mã hóa có thể thay đổi lớp độ phức tạp như thế nào?
+
+Các lớp độ phức tạp được định nghĩa trên chuỗi đầu vào. Với bài toán quyết định, thuật toán phải đọc một chuỗi mã hóa và trả lời Có hoặc Không. Do đó, cách mã hóa đối tượng toán học là một phần của định nghĩa bài toán tính toán.
+
+### 7.1. Hai phiên bản của một bài toán
+
+Có thể định nghĩa hai phiên bản:
+
+- **Phiên bản nhị phân:** các số nguyên được viết bằng mã nhị phân chuẩn.
+- **Phiên bản một ngôi:** các số nguyên được viết bằng mã một ngôi.
+
+Hai phiên bản có thể mô tả cùng một câu hỏi toán học, nhưng độ dài đầu vào khác nhau. Một thuật toán chạy đa thức theo độ dài một ngôi chưa chắc chạy đa thức theo độ dài nhị phân.
+
+Với cùng giá trị N, mã nhị phân ngắn hơn mã một ngôi rất nhiều. Một thuật toán thực hiện N bước có thể được xem là tuyến tính theo độ dài một ngôi nhưng hàm mũ theo độ dài nhị phân.
+
+### 7.2. Khi nào thay đổi cách mã hóa không làm đổi phân loại?
+
+Không phải mọi thay đổi mã hóa đều làm thay đổi lớp độ phức tạp. Nếu hai cách mã hóa có thể chuyển đổi qua lại bằng thuật toán chạy trong thời gian đa thức theo độ dài đầu vào, và độ dài mã của mỗi bên cũng bị chặn bởi đa thức theo độ dài bên kia, thì chúng được xem là tương đương về mặt đa thức đối với nhiều mục đích phân loại.
+
+Ví dụ, một số cách mã hóa đồ thị đơn giản có thể khác nhau về độ dài nhưng chuyển đổi qua lại trong thời gian đa thức theo kích thước đầu vào. Khi đó, việc chọn một cách biểu diễn hợp lý không làm thay đổi câu hỏi một bài toán có thuật toán đa thức hay không.
+
+Mã nhị phân và mã một ngôi của một số nguyên không có quan hệ đa thức hai chiều theo giá trị không bị chặn:
+
+- Từ một ngôi sang nhị phân: độ dài giảm mạnh, và có thể thực hiện trong thời gian đa thức theo độ dài mã một ngôi.
+- Từ nhị phân sang một ngôi: đầu ra có thể dài theo giá trị N, tức theo hàm mũ của số bit đầu vào.
+
+Vì chiều chuyển đổi thứ hai có thể cần thời gian hàm mũ, hai cách mã hóa này không tương đương đa thức trong trường hợp tổng quát.
+
+### 7.3. Hệ quả khi nói về P và NP
+
+P và NP được định nghĩa dựa trên độ dài đầu vào. Khi một số nguyên có thể được biểu diễn bằng mã nhị phân hoặc một ngôi, cần nêu rõ phiên bản bài toán đang xét.
+
+Một thuật toán giả đa thức không tự động chứng minh bài toán thuộc P trong phiên bản nhị phân. Ngược lại, nếu một bài toán có thuật toán đa thức theo độ dài mã nhị phân, thì việc cung cấp số đó dưới dạng một ngôi thường không làm khó hơn về mặt tiệm cận: ta có thể chuyển đầu vào một ngôi sang nhị phân trong thời gian đa thức theo độ dài một ngôi rồi chạy thuật toán nhị phân.
+
+Sự khác biệt này thường quan trọng khi nghiên cứu các bài toán NP-khó yếu (*weakly NP-hard*) và các thuật toán quy hoạch động giả đa thức. Không nên suy rộng rằng mọi bài toán NP-khó đều trở thành dễ khi mã hóa một ngôi; tác động phụ thuộc cấu trúc cụ thể của bài toán và tham số được mã hóa.
+
+## 8. Kích thước đầu ra cũng là một giới hạn
+
+Một thuật toán không thể xuất ra một chuỗi dài hơn số thao tác mà nó thực hiện, nếu mô hình tính toán tính chi phí ghi từng ký hiệu. Vì vậy, độ dài đầu ra là một cận dưới tự nhiên cho thời gian chạy.
+
+Xét bài toán: nhận số nguyên N ở dạng nhị phân và in ra N ký hiệu 1 theo mã một ngôi.
+
+Đầu vào có L bit, với N có thể gần 2^L. Đầu ra có N ký hiệu. Chỉ riêng việc ghi N ký hiệu đã cần Ω(N) thời gian, có thể là hàm mũ theo L.
+
+Điều này không phải do thuật toán kém tối ưu. Bất kỳ thuật toán nào phải tạo ra đầy đủ đầu ra theo yêu cầu đều cần ít nhất thời gian tỷ lệ với độ dài đầu ra. Nếu muốn một thuật toán chạy nhanh theo số bit đầu vào, đặc tả có thể yêu cầu trả về dạng nén hoặc một biểu diễn ngắn khác thay vì chuỗi một ngôi khổng lồ.
+
+Khi phân tích bài toán, hãy kiểm tra cả ba đại lượng:
+
+- Độ dài đầu vào.
+- Chi phí tính toán để tạo kết quả.
+- Độ dài đầu ra cần ghi.
+
+Đầu ra có thể là nguyên nhân khiến một yêu cầu không thể được đáp ứng trong thời gian đa thức theo độ dài đầu vào, ngay cả khi phép tính cốt lõi rất đơn giản.
+
+## 9. Các ví dụ tổng hợp
+
+### 9.1. So sánh N với một ngưỡng cố định
+
+Bài toán nhận N và hỏi N có lớn hơn 1000 không. Dù N rất lớn, chỉ cần đọc và so sánh các bit theo độ dài biểu diễn. Thuật toán có thời gian đa thức theo số bit. Việc N được mã hóa nhị phân hay một ngôi không tạo ra khó khăn về bản chất.
+
+### 9.2. In tất cả số từ 1 đến N
+
+Thuật toán có N lượt. Với mã một ngôi, L = Θ(N), nên thời gian O(N) là tuyến tính theo L. Với mã nhị phân, L = Θ(log N), nên thời gian có thể là O(2^L). Nếu mỗi số được in bằng nhị phân, tổng độ dài đầu ra cũng phải được tính; nhưng số lượng N kết quả vẫn khiến đầu ra tăng rất nhanh.
+
+### 9.3. Tính tổng từ 1 đến N
+
+Cách lặp:
+
+    total = 0
+    for i = 1 to N:
+        total = total + i
+
+thực hiện N lượt. Nếu N được mã hóa nhị phân, số lượt là hàm mũ theo số bit của N.
+
+Ta có thể dùng công thức:
+
+    total = N * (N + 1) / 2
+
+Công thức chỉ cần một số phép toán số học lớn, nhưng chi phí phải được đánh giá theo độ dài bit của các toán hạng và kết quả. Với phép nhân số nguyên lớn, không thể mặc định toàn bộ phép tính là O(1). Dù vậy, các phép toán số học chuẩn có thể thực hiện trong thời gian đa thức theo số bit, nên cách dùng công thức có thể hiệu quả hơn rất nhiều so với vòng lặp N lượt.
+
+Ví dụ này cho thấy thay đổi thuật toán có thể làm thay đổi độ phức tạp theo độ dài biểu diễn, chứ không chỉ thay đổi hằng số.
+
+### 9.4. Quy hoạch động theo tổng mục tiêu
+
+Với bài toán tổng tập con, quy hoạch động O(nT) có thể phù hợp khi T nhỏ. Nếu T được biểu diễn bằng một chuỗi nhị phân ngắn nhưng giá trị rất lớn, bảng có T + 1 trạng thái có thể không khả thi. Đây là ví dụ điển hình của thuật toán giả đa thức.
+
+## 10. Quy trình phân tích một bài toán có số nguyên
+
+Khi gặp một thuật toán dùng tham số số nguyên N, W, T hoặc C, hãy thực hiện các bước sau:
+
+1. **Xác định cách mã hóa.** Số được biểu diễn bằng nhị phân, một ngôi, thập phân hay một định dạng khác?
+2. **Tính độ dài biểu diễn.** Gọi L là số bit hoặc ký hiệu cần thiết; viết quan hệ giữa L và giá trị số.
+3. **Xác định biến kích thước đầy đủ.** Nếu đầu vào có nhiều số, tính tổng độ dài các số và chi phí mô tả cấu trúc.
+4. **Đọc lại cận thời gian.** Cận đang phụ thuộc vào số phần tử, giá trị số hay số bit?
+5. **Thay giá trị bằng hàm của độ dài mã.** Ví dụ, nếu N có L bit thì N có thể đạt cỡ 2^L.
+6. **Phân loại.** Nếu cận là đa thức theo L, thuật toán là đa thức trong mô hình đã chọn. Nếu cận là đa thức theo giá trị nhưng có thể hàm mũ theo L, thuật toán có thể là giả đa thức.
+7. **Tính chi phí số học.** Với số nguyên lớn, ước lượng chi phí cộng, nhân, chia và so sánh theo số bit.
+8. **Kiểm tra đầu ra.** Nếu kết quả có thể dài theo giá trị số, tính cả cận dưới do việc ghi đầu ra.
+
+Quy trình này giúp tránh kết luận dựa trên ký hiệu O mà chưa xác định biến n. Nó cũng giúp giải thích tại sao một thuật toán quy hoạch động có thể hiệu quả trên dữ liệu thực tế có giá trị nhỏ nhưng không phải thuật toán đa thức theo kích thước mã nhị phân tổng quát.
+
+## 11. Bài tập tự kiểm tra
+
+### Bài 1: Tính độ dài mã
+
+Số nguyên dương N = 255 được biểu diễn bằng mã nhị phân chuẩn và mã một ngôi. Hãy tính số ký hiệu trong mỗi cách biểu diễn.
+
+**Đáp án tham khảo:** 255 = 11111111₂, cần 8 bit. Mã một ngôi cần 255 ký hiệu 1. Hai độ dài khác nhau theo cấp độ: 8 so với 255.
+
+### Bài 2: Phân loại vòng lặp
+
+Một thuật toán nhận N ở dạng nhị phân và thực hiện N lượt lặp, mỗi lượt có chi phí hằng số. Thuật toán có thời gian đa thức theo độ dài đầu vào không?
+
+**Đáp án tham khảo:** Không có bảo đảm như vậy. Nếu L là số bit của N thì N có thể gần 2^L. Thời gian O(N) có thể là hàm mũ theo L. Nếu N được mã hóa một ngôi thì thời gian O(N) là tuyến tính theo độ dài mã.
+
+### Bài 3: Nhận diện thuật toán giả đa thức
+
+Một thuật toán quy hoạch động có thời gian O(nT), trong đó n là số phần tử và T là tổng mục tiêu được mã hóa nhị phân. Vì sao cận này chưa chứng minh thuật toán chạy đa thức theo đầu vào?
+
+**Đáp án tham khảo:** Độ dài nhị phân của T chỉ là Θ(log T). Giá trị T có thể tăng theo hàm mũ của số bit, nên O(nT) có thể là hàm mũ theo độ dài mã. Đây là cận giả đa thức.
+
+### Bài 4: Mô hình chi phí
+
+Một thuật toán cộng n số nguyên, mỗi số có tối đa L bit. Vì sao kết luận O(n) phép cộng chưa mô tả đầy đủ thời gian trong mô hình bit?
+
+**Đáp án tham khảo:** O(n) chỉ đếm số phép cộng. Mỗi phép cộng số nguyên L bit cần chi phí phụ thuộc L, thường là O(L) với thuật toán cộng phổ thông. Vì vậy tổng chi phí bit có thể ở mức O(nL), tùy độ dài kết quả trung gian.
+
+### Bài 5: Độ dài đầu ra
+
+Một chương trình nhận N ở dạng nhị phân và phải in N ký tự. Nếu N có L bit, tại sao không thể luôn in kết quả trong thời gian đa thức theo L?
+
+**Đáp án tham khảo:** N có thể gần 2^L, và đầu ra chứa N ký tự. Chỉ riêng việc ghi đủ các ký tự đã cần Ω(N) thao tác, tức có thể là hàm mũ theo L.
+
+## 12. Ghi nhớ
+
+Độ phức tạp thời gian được phân loại theo độ dài biểu diễn đầu vào. Với số nguyên N, mã nhị phân cần Θ(log N) bit, còn mã một ngôi cần Θ(N) ký hiệu. Vì vậy, thuật toán chạy đa thức theo giá trị số chưa chắc đa thức theo độ dài mã nhị phân.
+
+Khi gặp cận O(nT), O(nW) hoặc O(nN), hãy xác định các tham số đó là số lượng phần tử, giá trị số hay độ dài mã. Nếu thời gian đa thức theo giá trị nhưng không đa thức theo số bit, đó có thể là thuật toán giả đa thức. Cuối cùng, với số nguyên lớn, hãy tính chi phí phép toán theo bit và tính cả độ dài đầu ra; hai yếu tố này có thể thay đổi đáng kể đánh giá hiệu quả của thuật toán.

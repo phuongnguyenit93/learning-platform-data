@@ -273,7 +273,7 @@ Không đổi mọi association sang EAGER để tránh `LazyInitializationExcep
 
 ## 10. Hibernate Jackson module
 
-Jackson có module tích hợp với Hibernate để xử lý một số kiểu proxy và persistent collection. Artifact/module phải khớp major version Hibernate, ví dụ Hibernate 6 dùng module tương ứng Hibernate 6; dự án Hibernate 7 cần module tương ứng phiên bản đó.
+Jackson có module tích hợp với Hibernate để xử lý một số kiểu proxy và persistent collection. Artifact/module phải khớp major version Hibernate, ví dụ Hibernate 6 dùng module tương ứng Hibernate 6.
 
 Đăng ký module theo cấu hình Jackson của ứng dụng, ví dụ với Hibernate 6:
 

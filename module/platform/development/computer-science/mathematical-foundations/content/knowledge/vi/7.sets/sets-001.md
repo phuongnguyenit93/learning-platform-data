@@ -1,642 +1,400 @@
 # Tập hợp, phần tử và các cách mô tả tập
 
-Tập hợp là một cách mô hình hóa những đối tượng được xét như một nhóm, trong đó mỗi đối tượng được gọi là một phần tử. Hai đặc điểm nền tảng là: thứ tự liệt kê không quyết định tập hợp và việc viết lặp lại một phần tử không làm xuất hiện thêm phần tử mới.
+Trong **Computer Science Mathematical Foundations**, tập hợp là một trong những cấu trúc cơ bản để mô tả dữ liệu, miền giá trị và nhóm đối tượng mà thuật toán xử lý. Tập hợp cho phép ta nói rõ một đối tượng có thuộc một nhóm hay không, nhóm gồm những phần tử nào và một nhóm có nằm trọn trong nhóm khác hay không. Các khái niệm này là nền tảng cho logic, quan hệ, hàm, đồ thị, cơ sở dữ liệu và nhiều cấu trúc toán học rời rạc.
 
-Ví dụ, tập các mã người dùng đã đăng nhập có thể là \(\{17,23,41\}\). Nếu người dùng 17 đăng nhập nhiều lần, tập mã người dùng vẫn chỉ chứa 17 một lần. Nếu cần lưu số lần và thứ tự đăng nhập, ta cần một cấu trúc dữ liệu có thêm thông tin khác.
+Bài học giới thiệu tập hợp, phần tử, ký hiệu thuộc và không thuộc, tập rỗng, tập con, đẳng thức tập hợp và các cách mô tả tập bằng liệt kê, lời văn hoặc điều kiện xác định. Ta cũng thực hành chuyển đổi giữa các cách mô tả và nhận biết những lỗi thường gặp khi dùng ký hiệu tập hợp.
 
-Bài mở đầu chương **Tập hợp** giới thiệu ký hiệu phần tử, tính bằng nhau và các cách mô tả tập. Đây là nền tảng để biểu diễn miền của biến, quan hệ, hàm và những cấu trúc rời rạc dùng trong khoa học máy tính.
+## 1. Tập hợp và phần tử
 
-## 1. Tập hợp và quan hệ thuộc
+**Tập hợp** (set) là một bộ sưu tập xác định rõ các đối tượng được gọi là **phần tử** (element hoặc member) của tập hợp đó. Đối tượng có thể là số, ký tự, chuỗi, người dùng, tệp, đỉnh đồ thị hoặc các đối tượng toán học khác.
 
-Nếu \(A\) là tập hợp và \(x\) là một đối tượng, viết:
-
-\[
-x\in A
-\]
-
-để nói “\(x\) là phần tử của \(A\)” hoặc “\(x\) thuộc \(A\)”.
-
-Viết:
+Ví dụ, tập các số nguyên dương nhỏ hơn 5 có thể viết:
 
 \[
-x\notin A
+A=\{1,2,3,4\}.
 \]
 
-để nói “\(x\) không thuộc \(A\)”.
+Các số 1, 2, 3 và 4 là phần tử của \(A\). Số 5 không phải phần tử của \(A\).
 
-Ví dụ, với:
+Ký hiệu:
+
+- \(x\in A\): \(x\) thuộc tập \(A\).
+- \(x\notin A\): \(x\) không thuộc tập \(A\).
+
+Với ví dụ trên:
 
 \[
-A=\{2,4,6\},
+3\in A,\qquad 5\notin A.
 \]
 
-ta có \(2\in A\), \(4\in A\), nhưng \(3\notin A\).
+Ký hiệu \(\in\) mô tả quan hệ giữa một đối tượng và một tập hợp. Nó không phải phép so sánh lớn hơn/nhỏ hơn và cũng không có nghĩa hai đối tượng bằng nhau.
 
-Dấu ngoặc nhọn \(\{\ \}\) dùng để mô tả tập hợp. Các biểu thức bên trong chỉ những phần tử được đưa vào tập.
+### Tập hợp không ghi nhận thứ tự và phần tử lặp
 
-### 1.1. Phần tử có thể là nhiều loại đối tượng
+Trong định nghĩa toán học thông thường, thứ tự liệt kê phần tử không làm thay đổi tập hợp và một phần tử chỉ được tính một lần. Do đó:
 
-Một tập có thể chứa số, ký tự, chuỗi, cặp có thứ tự, đối tượng của mô hình hoặc cả những tập hợp khác.
+\[
+\{1,2,3\}=\{3,2,1\}=\{1,1,2,3\}.
+\]
+
+Cả ba cách viết đều biểu diễn cùng một tập hợp. Điều này khác với danh sách (list) hoặc dãy (sequence) trong lập trình, nơi thứ tự và số lần xuất hiện thường có ý nghĩa.
+
+Ví dụ, danh sách `[1, 1, 2, 3]` có bốn vị trí và chứa số 1 hai lần, còn tập hợp `{1, 1, 2, 3}` chỉ có ba phần tử phân biệt: 1, 2 và 3.
+
+### Phần tử có thể là một tập hợp
+
+Một phần tử của tập hợp cũng có thể là một tập hợp khác. Cần phân biệt:
+
+\[
+2\in\{1,2,3\}
+\]
+
+với:
+
+\[
+\{2\}\in\{\{1\},\{2\},\{3\}\}.
+\]
+
+Ở biểu thức thứ hai, `{2}` là một phần tử của tập hợp bên ngoài. Trong khi đó, `2` không phải phần tử trực tiếp của tập hợp bên ngoài ấy. Ngoặc nhọn lồng nhau thể hiện các cấp cấu trúc khác nhau.
+
+## 2. Tập hợp được xác định như thế nào?
+
+Một tập hợp phải được mô tả đủ rõ để xác định một đối tượng có thuộc tập hay không. Nếu tiêu chí mơ hồ, chẳng hạn “những số khá lớn”, ta chưa có một định nghĩa toán học chính xác vì chưa biết ranh giới của tập.
+
+Ta thường bắt đầu bằng cách xác định **miền đang xét** (universe hoặc domain of discourse). Miền \(U\) là phạm vi các đối tượng mà bài toán cho phép xét. Sau đó, một điều kiện có thể chọn ra các phần tử tạo thành tập con của \(U\).
+
+Ví dụ, nếu \(U=\mathbb{Z}\) là tập số nguyên, ta có thể định nghĩa tập số nguyên chẵn:
+
+\[
+E=\{x\in\mathbb{Z}\mid x\text{ chia hết cho }2\}.
+\]
+
+Nếu đổi miền thành số tự nhiên, tập được mô tả cũng thay đổi. Vì vậy, khi dùng một điều kiện như “số chẵn”, “số dương” hoặc “người dùng hợp lệ”, cần nói rõ đối tượng được lấy từ miền nào.
+
+## 3. Các cách mô tả tập hợp
+
+Có nhiều cách biểu diễn cùng một tập. Lựa chọn cách viết phụ thuộc vào số lượng phần tử, quy luật của chúng và mục đích sử dụng.
+
+### Liệt kê phần tử (roster form)
+
+Với tập hữu hạn có ít phần tử, ta có thể liệt kê tất cả phần tử bên trong dấu ngoặc nhọn, ngăn cách bằng dấu phẩy:
+
+\[
+B=\{2,4,6,8,10\}.
+\]
+
+Cách này trực quan và thuận tiện khi cần xem chính xác từng phần tử. Với tập có nhiều phần tử nhưng tuân theo một quy luật dễ nhận ra, dấu ba chấm có thể được dùng để rút gọn:
+
+\[
+C=\{1,2,3,\ldots,100\}.
+\]
+
+Dấu \(\ldots\) chỉ có ý nghĩa khi quy luật tiếp tục đã rõ. Ví dụ `{2, 4, 6, ...}` thường được hiểu là các số chẵn dương, nhưng nếu không nêu miền hoặc quy luật trong một ngữ cảnh không rõ ràng, người đọc có thể phải đoán. Với tập vô hạn, nên kết hợp dấu ba chấm với mô tả bằng điều kiện khi cần tránh mơ hồ.
+
+### Mô tả bằng lời
+
+Ta có thể định nghĩa tập bằng một câu diễn đạt tiêu chí chọn phần tử:
+
+- \(D\) là tập tất cả các ngày trong tuần.
+- \(P\) là tập các số nguyên tố nhỏ hơn 20.
+- \(V\) là tập các đỉnh của một đồ thị.
+
+Cách mô tả bằng lời dễ đọc, nhưng cần tránh từ ngữ không có tiêu chí kiểm tra. “Các số đẹp” hoặc “người dùng tốt” không đủ chính xác nếu chưa có định nghĩa cụ thể cho “đẹp” hoặc “tốt”.
+
+### Ký hiệu điều kiện (set-builder notation)
+
+Khi tập có nhiều phần tử hoặc được xác định bởi một quy tắc, ta dùng ký hiệu điều kiện:
+
+\[
+S=\{x\in U\mid P(x)\}.
+\]
+
+Cách đọc: \(S\) là tập gồm tất cả phần tử \(x\) thuộc miền \(U\) sao cho mệnh đề \(P(x)\) đúng. Dấu \(\mid\) có thể đọc là “sao cho”; một số tài liệu dùng dấu hai chấm \(:\) thay thế.
+
+Ví dụ, tập các số nguyên dương nhỏ hơn 6 là:
+
+\[
+S=\{x\in\mathbb{Z}\mid 0<x<6\}.
+\]
+
+Tập này tương đương với cách liệt kê:
+
+\[
+S=\{1,2,3,4,5\}.
+\]
+
+Một ví dụ khác là tập các bình phương của số tự nhiên:
+
+\[
+Q=\{n^2\mid n\in\mathbb{N}\}.
+\]
+
+Ở đây, mỗi phần tử của \(Q\) được tạo ra bằng cách lấy bình phương một số tự nhiên. Cần nêu quy ước về \(\mathbb{N}\) vì một số tài liệu bắt đầu từ 0, còn một số bắt đầu từ 1.
+
+### Mô tả bằng khoảng (interval notation)
+
+Với các tập con của số thực được xác định bởi bất đẳng thức, ký hiệu khoảng thường ngắn gọn:
+
+| Ký hiệu | Điều kiện tương ứng | Ý nghĩa |
+|---|---|---|
+| \((a,b)\) | \(a<x<b\) | Không chứa hai đầu mút |
+| \([a,b]\) | \(a\leq x\leq b\) | Chứa cả hai đầu mút |
+| \([a,b)\) | \(a\leq x<b\) | Chứa \(a\), không chứa \(b\) |
+| \((a,b]\) | \(a<x\leq b\) | Không chứa \(a\), chứa \(b\) |
+| \((a,\infty)\) | \(x>a\) | Lớn hơn \(a\), không có cận trên |
+| \((-\infty,b]\) | \(x\leq b\) | Nhỏ hơn hoặc bằng \(b\), không có cận dưới |
+
+Dấu ngoặc vuông cho biết đầu mút hữu hạn được lấy vào tập; dấu ngoặc tròn cho biết đầu mút không được lấy. Vô cực không phải một số thực nên luôn đi với ngoặc tròn.
 
 Ví dụ:
 
 \[
-V=\{\text{An},\text{Bình},\text{Chi}\}
+\{x\in\mathbb{R}\mid 2\leq x<5\}=[2,5).
 \]
 
-có thể là tập các đỉnh được đặt tên trong một đồ thị. Cần quy ước các tên đang chỉ người, nhãn văn bản hay các đỉnh; tên gọi không tự quyết định kiểu đối tượng.
+Ký hiệu khoảng áp dụng cho tập số thực. Nếu miền chỉ gồm số nguyên, điều kiện \(2\leq x<5\) cho tập `{2, 3, 4}`, không phải toàn bộ khoảng liên tục `[2, 5)`.
 
-Trong mô hình phần mềm, thường nên dùng miền phần tử nhất quán. Chẳng hạn, tập mã tài khoản chứa mã định danh, còn tập tài khoản chứa các đối tượng tài khoản. Không tự đồng nhất một mã với chính đối tượng mà nó nhận diện.
+## 4. Tập rỗng và tập đơn
 
-### 1.2. Tính chất xác định phần tử cần rõ ràng
-
-Để dùng một mô tả tập trong lập luận, cần biết ý nghĩa của việc một đối tượng có thuộc tập hay không.
-
-- “Các số nguyên lớn hơn 10” có điều kiện rõ ràng.
-- “Các số khá lớn” chưa đủ rõ nếu không có quy ước cho “khá lớn”.
-
-Một điều kiện được định nghĩa chính xác có thể vẫn khó kiểm tra bằng tính toán. Định nghĩa một tập, liệt kê các phần tử và thiết kế một phép kiểm tra hiệu quả là những công việc khác nhau.
-
-## 2. Thứ tự và số lần viết không làm thay đổi tập
-
-Ta có:
+**Tập rỗng** là tập không có phần tử nào, ký hiệu \(\varnothing\) hoặc `{}`:
 
 \[
-\{2,4,6\}=\{6,2,4\}=\{2,2,4,6,6\}.
+\varnothing=\{x\in\mathbb{Z}\mid x^2+1=0\}.
 \]
 
-Cả ba cách viết mô tả cùng các phần tử là 2, 4, 6.
+Không có số nguyên nào bình phương cộng 1 bằng 0, nên tập được mô tả là tập rỗng. Tập rỗng là duy nhất: mọi cách mô tả không có phần tử đều biểu diễn cùng một tập \(\varnothing\).
 
-Một tập không ghi lại phần tử nào được đưa vào trước. Nó cũng không ghi lại một phần tử đã được viết bao nhiêu lần. Vì thế, đếm số biểu thức trong một danh sách chưa chắc cho đúng số phần tử khác nhau.
-
-Ví dụ:
+**Tập đơn** (singleton) là tập có đúng một phần tử. Ví dụ:
 
 \[
-A=\{1,1,2,2,2\}
+A=\{0\}.
 \]
 
-chỉ có hai phần tử.
-
-Nếu viết \(\{a,b\}\), tập có hai phần tử khi \(a\ne b\), và chỉ có một phần tử khi \(a=b\). Không thể kết luận số phần tử chỉ từ số tên được viết mà chưa biết các đối tượng có khác nhau không.
-
-## 3. Hai tập bằng nhau khi có cùng phần tử
-
-Tập hợp được xác định bởi các phần tử của nó. Hai tập \(A,B\) bằng nhau khi mọi đối tượng thuộc tập này cũng thuộc tập kia và ngược lại.
-
-Nếu cả hai là tập con của một miền \(U\), có thể viết:
+Tập `{0}` có một phần tử là số 0; nó khác tập rỗng vì:
 
 \[
-A=B
-\quad\Longleftrightarrow\quad
-\forall x\in U,\bigl(x\in A\leftrightarrow x\in B\bigr).
+0\in\{0\},\qquad 0\notin\varnothing.
 \]
 
-Cách mô tả khác nhau vẫn có thể cho cùng một tập. Ví dụ:
+Cũng cần phân biệt `{∅}` với `∅`: tập `{∅}` có một phần tử, và phần tử đó là tập rỗng; còn `∅` không có phần tử nào.
+
+## 5. Tập con và quan hệ bao hàm
+
+Tập \(A\) là **tập con** (subset) của tập \(B\) nếu mọi phần tử của \(A\) đều thuộc \(B\). Ký hiệu:
 
 \[
-A=\{-1,1\},
-\qquad
-B=\{x\in\mathbb Z:x^2=1\}.
+A\subseteq B.
 \]
 
-Ta có \(A=B\), vì các nghiệm nguyên của \(x^2=1\) chính xác là \(-1\) và 1.
-
-Ngược lại, một phần tử khác biệt là đủ để hai tập khác nhau:
+Định nghĩa hình thức:
 
 \[
-\{1,2\}\ne\{1,2,3\},
+A\subseteq B\iff \forall x\,(x\in A\rightarrow x\in B).
 \]
 
-vì 3 thuộc tập thứ hai nhưng không thuộc tập thứ nhất.
+Ví dụ, với \(A=\{1,2\}\) và \(B=\{1,2,3\}\), ta có \(A\subseteq B\) vì cả 1 và 2 đều thuộc \(B\).
 
-Dấu bằng không phụ thuộc vào tên tập, thứ tự liệt kê hay độ dài câu mô tả. Nó phụ thuộc vào những phần tử thực sự được xác định.
+Nếu \(A\subseteq B\) và \(A\neq B\), ta nói \(A\) là **tập con thực sự** (proper subset) của \(B\), ký hiệu thường dùng là \(A\subsetneq B\).
 
-## 4. Tập rỗng và tập một phần tử
-
-### 4.1. Tập rỗng
-
-Tập không chứa phần tử nào được gọi là **tập rỗng**, ký hiệu:
+Mọi tập đều là tập con của chính nó:
 
 \[
-\varnothing
+A\subseteq A.
 \]
 
-hoặc \(\{\}\).
-
-Ví dụ:
+Tập rỗng là tập con của mọi tập:
 
 \[
-\{x\in\mathbb R:x^2+1=0\}=\varnothing,
+\varnothing\subseteq A.
 \]
 
-vì với số thực, \(x^2\ge0\), nên \(x^2+1\ge1\).
+Điều này đúng vì không có phần tử nào của tập rỗng vi phạm điều kiện “mọi phần tử của \(\varnothing\) đều thuộc \(A\)”. Trong logic, mệnh đề phổ dụng với tiền đề không có trường hợp đúng được xem là đúng một cách hiển nhiên (vacuously true).
 
-Mọi tập không có phần tử đều bằng nhau, vì chúng có cùng phần tử: không có phần tử nào. Vì vậy chỉ có một tập rỗng, dù có nhiều cách mô tả nó.
+### Phân biệt thuộc và tập con
 
-### 4.2. Tập chứa tập rỗng
+Hai ký hiệu \(\in\) và \(\subseteq\) diễn đạt hai quan hệ khác nhau:
 
-Hai tập sau khác nhau:
+- \(x\in A\) nói rằng \(x\) là một phần tử trực tiếp của \(A\).
+- \(A\subseteq B\) nói rằng mọi phần tử của \(A\) cũng là phần tử của \(B\).
+
+Ví dụ, với \(A=\{1,2\}\) và \(B=\{1,2,3\}\):
 
 \[
-\varnothing
-\qquad\text{và}\qquad
-\{\varnothing\}.
+1\in A,\qquad A\subseteq B.
 \]
 
-- \(\varnothing\) không có phần tử.
-- \(\{\varnothing\}\) có một phần tử, và phần tử đó là tập rỗng.
+Biểu thức \(A\in B\) sai trong ví dụ này vì \(B\) chứa các số 1, 2, 3 chứ không chứa tập `{1,2}` như một phần tử trực tiếp.
 
-Do đó:
+Tuy nhiên, nếu \(C=\{\{1,2\},3\}\) thì \(A\in C\) đúng, vì toàn bộ tập `{1,2}` là một phần tử của \(C\). Không thể thay \(\in\) bằng \(\subseteq\) chỉ vì một đối tượng có hình thức là tập hợp.
+
+## 6. Đẳng thức giữa hai tập hợp
+
+Hai tập hợp bằng nhau khi chúng có đúng cùng các phần tử. Ký hiệu:
 
 \[
-\varnothing\in\{\varnothing\},
-\qquad
-\varnothing\ne\{\varnothing\}.
+A=B\iff \forall x\,(x\in A\leftrightarrow x\in B).
 \]
 
-Có thể hình dung một hộp không chứa gì và một hộp chứa một hộp rỗng. Hình dung này chỉ hỗ trợ đọc mức lồng nhau; ký hiệu vẫn cần được kiểm tra trực tiếp.
+Nói cách khác, mỗi phần tử của \(A\) thuộc \(B\) và mỗi phần tử của \(B\) cũng thuộc \(A\). Một cách chứng minh đẳng thức tập hợp phổ biến là chứng minh hai chiều bao hàm:
 
-### 4.3. Tập một phần tử
+\[
+A\subseteq B\quad\text{và}\quad B\subseteq A.
+\]
 
-Tập \(\{a\}\) có đúng một phần tử, gọi là tập đơn hay *singleton*. Phần tử \(a\) và tập \(\{a\}\) giữ vai trò khác nhau.
+Từ đó kết luận \(A=B\).
 
-Ví dụ, với \(A=\{1,2\}\), số 1 là phần tử của \(A\), còn tập \(\{1\}\) không được liệt kê như một phần tử của \(A\).
-
-## 5. Một tập có thể là phần tử của tập khác
+### Ví dụ chứng minh hai cách mô tả cùng một tập
 
 Đặt:
 
 \[
-A=\{1,2\},
-\qquad
-B=\{\{1,2\}\}.
+A=\{x\in\mathbb{Z}\mid 0<x<4\},\qquad B=\{1,2,3\}.
 \]
 
-Tập \(A\) có hai phần tử là 1 và 2. Tập \(B\) có một phần tử là toàn bộ tập \(A\).
+Ta chứng minh \(A=B\):
 
-Vì vậy:
+- Nếu \(x\in A\), thì \(x\) là số nguyên thỏa \(0<x<4\). Các số nguyên thỏa điều kiện này chỉ có thể là 1, 2 hoặc 3, nên \(x\in B\). Do đó \(A\subseteq B\).
+- Nếu \(x\in B\), thì \(x\) bằng 1, 2 hoặc 3. Mỗi giá trị đều là số nguyên lớn hơn 0 và nhỏ hơn 4, nên \(x\in A\). Do đó \(B\subseteq A\).
+
+Hai chiều bao hàm đều đúng, vì vậy \(A=B\).
+
+Cách chứng minh này đặc biệt hữu ích khi một tập được mô tả bằng điều kiện còn tập kia được liệt kê phần tử, hoặc khi cần chứng minh hai biểu thức tập hợp tương đương.
+
+## 7. Kích thước của tập hợp
+
+Với tập hữu hạn \(A\), **lực lượng** (cardinality) là số phần tử phân biệt của tập, ký hiệu \(|A|\) hoặc \(\#A\):
 
 \[
-1\in A,
-\qquad
-A\in B,
-\qquad
-1\notin B.
+A=\{a,b,c\}\quad\Rightarrow\quad |A|=3.
 \]
 
-Không có quy tắc nói rằng nếu \(x\in A\) và \(A\in B\) thì \(x\in B\). Quan hệ thuộc không có tính bắc cầu đó trong trường hợp tổng quát.
-
-Một ví dụ khác:
+Nếu một phần tử xuất hiện nhiều lần trong cách ghi, nó vẫn chỉ được tính một lần. Vì thế:
 
 \[
-C=\{\{1,2\},3\}.
+|\{1,1,2,2,3\}|=3.
 \]
 
-Tập này có hai phần tử: một tập và một số. Số 1 nằm trong phần tử thứ nhất, nhưng không phải phần tử trực tiếp của \(C\).
-
-Khi đọc dấu ngoặc nhọn lồng nhau, nên xác định các phần tử ở **mức ngoài cùng** trước, rồi mới phân tích cấu trúc của từng phần tử.
-
-## 6. Phân biệt thuộc tập và là tập con
-
-Ký hiệu \(x\in A\) nói về một đối tượng là phần tử của tập. Ký hiệu:
+Tập rỗng có lực lượng bằng 0; tập đơn có lực lượng bằng 1:
 
 \[
-B\subseteq A
+|\varnothing|=0,\qquad |\{x\}|=1.
 \]
 
-nói rằng mọi phần tử của tập \(B\) đều thuộc \(A\); khi đó \(B\) là tập con của \(A\).
+Với tập vô hạn, không thể đếm hết các phần tử bằng một số nguyên không âm hữu hạn. Chẳng hạn \(\mathbb{N}\) và \(\mathbb{Z}\) đều là tập vô hạn. Lý thuyết về lực lượng của tập vô hạn phân biệt các kích thước vô hạn khác nhau; chủ đề này cần các khái niệm sâu hơn như ánh xạ một-một và tương ứng song ánh.
 
-Ví dụ, với \(A=\{1,2,3\}\):
+Trong khoa học máy tính, lực lượng tập hợp thường biểu diễn số lượng trạng thái, số khóa phân biệt, số đỉnh của đồ thị hoặc số giá trị đầu vào có thể có. Khi dùng ký hiệu \(|A|\), cần biết \(A\) là tập, không phải danh sách có phần tử lặp.
 
-\[
-1\in A,
-\qquad
-\{1\}\subseteq A,
-\qquad
-\{1\}\notin A.
-\]
+## 8. Chuyển đổi giữa các cách mô tả
 
-Hai ký hiệu biểu thị hai quan hệ khác nhau. Nếu muốn nói số 1 là phần tử, dùng \(1\in A\); đổi thành một biểu thức dùng \(\subseteq\) không giữ nguyên ý nghĩa ấy.
+Một kỹ năng quan trọng là đọc một cách biểu diễn rồi chuyển sang cách khác mà không thay đổi tập được mô tả.
 
-Với mọi đối tượng \(x\), ta có mối liên hệ:
-
-\[
-x\in A\quad\Longleftrightarrow\quad\{x\}\subseteq A.
-\]
-
-Tập rỗng là tập con của mọi tập vì không có phần tử nào của nó vi phạm điều kiện thuộc. Nhưng tập rỗng không tự là phần tử của mọi tập. Muốn \(\varnothing\in A\), chính \(A\) phải chứa tập rỗng như một phần tử.
-
-## 7. Cách mô tả thứ nhất: Liệt kê phần tử
-
-Với tập hữu hạn nhỏ, có thể viết toàn bộ các phần tử:
-
-\[
-A=\{2,3,5,7\}.
-\]
-
-Cách này dễ đọc khi danh sách ngắn và các phần tử đã được xác định rõ.
-
-Với một mẫu quen thuộc, có thể dùng dấu ba chấm:
-
-\[
-B=\{0,1,2,3,\ldots\}.
-\]
-
-Tuy nhiên, dấu ba chấm cần một quy luật được hiểu rõ. Dãy biểu thức:
-
-\[
-\{1,2,4,\ldots\}
-\]
-
-chưa tự quyết định duy nhất một tập: người đọc có thể nghĩ đến lũy thừa của 2, nhưng nhiều quy luật khác cũng bắt đầu bằng ba số đó.
-
-Khi có khả năng mơ hồ, hãy viết điều kiện hoặc công thức tạo phần tử. Chẳng hạn, tập các lũy thừa không âm của 2 nên được mô tả:
-
-\[
-\{2^k:k\in\mathbb N\}.
-\]
-
-Với tập vô hạn, dấu ba chấm không có nghĩa ta đã thực hiện một quá trình liệt kê hoàn tất. Nó là ký hiệu tóm tắt một mô tả toán học.
-
-## 8. Cách mô tả thứ hai: Dùng điều kiện xác định
-
-Dạng thường gặp là:
-
-\[
-A=\{x\in D:P(x)\}.
-\]
-
-Đọc là:
-
-> Tập các \(x\) thuộc miền \(D\) sao cho điều kiện \(P(x)\) đúng.
-
-Dấu hai chấm có thể được thay bằng dấu gạch đứng:
-
-\[
-\{x\in D\mid P(x)\}.
-\]
-
-Hai cách viết có cùng ý nghĩa trong ngữ cảnh này.
-
-Ví dụ:
-
-\[
-A=\{x\in\mathbb Z:-2<x\le2\}
-=\{-1,0,1,2\}.
-\]
-
-Thành viên của \(A\) phải thỏa **cả hai** điều kiện: là số nguyên và nằm trong khoảng giới hạn.
-
-Quy tắc đọc quan hệ thuộc là:
-
-\[
-a\in\{x\in D:P(x)\}
-\quad\Longleftrightarrow\quad
- a\in D\land P(a).
-\]
-
-Tên biến bên trong chỉ có vai trò đại diện. Hai cách viết:
-
-\[
-\{x\in\mathbb Z:x>3\}
-\qquad\text{và}\qquad
-\{n\in\mathbb Z:n>3\}
-\]
-
-mô tả cùng một tập.
-
-### 8.1. Miền xét thay đổi tập kết quả
-
-So sánh:
-
-\[
-A=\{x\in\mathbb Z:0<x<3\}
-\]
-
-và:
-
-\[
-B=\{x\in\mathbb R:0<x<3\}.
-\]
-
-Ta có \(A=\{1,2\}\), còn \(B\) chứa cả \(1/2\), \(\sqrt2\) và vô hạn số thực khác.
-
-Chỉ viết \(\{x:0<x<3\}\) có thể chấp nhận nếu miền đã được quy định rõ ngay trước đó. Nếu chưa có ngữ cảnh, cách viết này dễ gây hiểu khác nhau.
-
-### 8.2. Có thể có tham số bên ngoài
-
-Với \(t\in\mathbb Z\) đã cố định, đặt:
-
-\[
-A_t=\{x\in\mathbb Z:x<t\}.
-\]
-
-Biến \(x\) bị ràng buộc trong mô tả tập, còn \(t\) là tham số xác định tập nào đang được xét. Khi thay \(t\), ta có thể thu được một tập khác.
-
-Điều này hữu ích khi mô hình hóa trạng thái theo thời điểm: phải chỉ rõ thời điểm hoặc tham số thay vì để điều kiện phần tử thay đổi ngầm.
-
-## 9. Cách mô tả thứ ba: Công thức tạo phần tử
-
-Một dạng khác là:
-
-\[
-A=\{f(k):k\in D\}.
-\]
-
-Nó thu thập những giá trị nhận được khi cho \(k\) chạy trên \(D\).
-
-Ví dụ:
-
-\[
-E=\{2k:k\in\mathbb Z\}
-\]
-
-là tập mọi số nguyên chẵn, bao gồm số âm, số 0 và số dương.
-
-Trong khi đó:
-
-\[
-E_0=\{2k:k\in\mathbb N\}
-=\{0,2,4,6,\ldots\}
-\]
-
-chỉ gồm các số nguyên chẵn không âm theo quy ước \(\mathbb N\) của bài.
-
-Nếu muốn số chẵn dương không vượt quá 10:
-
-\[
-E_{10}=\{2k:k\in\mathbb Z,\ 1\le k\le5\}
-=\{2,4,6,8,10\}.
-\]
-
-### Các tham số khác nhau có thể cho cùng một phần tử
-
-Xét:
-
-\[
-S=\{k^2:k\in\{-2,-1,0,1,2\}\}.
-\]
-
-Các giá trị sinh ra là 4, 1, 0, 1, 4, nhưng tập kết quả là:
-
-\[
-S=\{0,1,4\}.
-\]
-
-Có năm tham số đầu vào nhưng chỉ có ba giá trị khác nhau. Không được đồng nhất số cách sinh với số phần tử của tập kết quả.
-
-### Chuyển về dạng điều kiện
-
-Ví dụ:
-
-\[
-\{2k:k\in\mathbb Z\}
-=
-\{x\in\mathbb Z:\exists k\in\mathbb Z,\ x=2k\}.
-\]
-
-Dạng bên trái nhấn mạnh cách tạo giá trị; dạng bên phải nhấn mạnh điều kiện để một số thuộc tập. Cả hai có thể mô tả cùng một tập mà không cần liệt kê từng phần tử.
-
-## 10. Một số tập số và ký hiệu khoảng
-
-Các miền thường dùng gồm:
-
-| Ký hiệu | Tập được xét |
-|---|---|
-| \(\mathbb N\) | \(\{0,1,2,\ldots\}\) theo quy ước của bài |
-| \(\mathbb Z\) | Các số nguyên |
-| \(\mathbb Q\) | Các số hữu tỉ |
-| \(\mathbb R\) | Các số thực |
-
-Có thể mô tả số hữu tỉ bằng:
-
-\[
-\mathbb Q=\left\{\frac ab:a,b\in\mathbb Z,\ b\ne0\right\}.
-\]
-
-Nhiều cặp tử mẫu có thể biểu diễn cùng một số hữu tỉ, chẳng hạn \(1/2=2/4\). Chúng không tạo hai phần tử số khác nhau trong \(\mathbb Q\).
-
-Với \(a<b\) là các số thực, ký hiệu khoảng là cách viết gọn của mô tả bằng điều kiện:
-
-\[
-[a,b]=\{x\in\mathbb R:a\le x\le b\},
-\]
-
-\[
-(a,b)=\{x\in\mathbb R:a<x<b\},
-\]
-
-\[
-[a,b)=\{x\in\mathbb R:a\le x<b\}.
-\]
-
-Dấu ngoặc vuông lấy đầu mút, dấu ngoặc tròn loại đầu mút. Ví dụ, 1 thuộc \([1,3)\), còn 3 không thuộc khoảng đó.
-
-Khoảng không bị chặn có thể viết:
-
-\[
-[2,+\infty)=\{x\in\mathbb R:x\ge2\}.
-\]
-
-Ký hiệu \(+\infty\) ở đây mô tả việc không có cận trên hữu hạn; nó không phải một số thực được đưa vào tập như một phần tử.
-
-Cần đọc ngữ cảnh: \((a,b)\) có thể là ký hiệu khoảng số thực hoặc cặp có thứ tự. Hai đối tượng này khác nhau; định nghĩa xung quanh sẽ xác định cách hiểu.
-
-## 11. Tập hữu hạn, tập vô hạn và số phần tử
-
-Nếu một tập \(A\) có đúng \(n\) phần tử khác nhau, với \(n\in\mathbb N\), ta gọi nó là tập hữu hạn và viết:
-
-\[
-|A|=n.
-\]
-
-Ví dụ:
-
-\[
-|\varnothing|=0,
-\qquad
-|\{\varnothing\}|=1,
-\qquad
-|\{2,4,6\}|=3.
-\]
-
-Một tập không hữu hạn được gọi là vô hạn. Chẳng hạn, \(\mathbb N\) và \(\mathbb Z\) là các tập vô hạn.
-
-Một tập có rất nhiều phần tử nhưng vẫn có một số lượng hữu hạn xác định thì vẫn là hữu hạn. Tập tất cả chuỗi bit dài đúng 32 là hữu hạn, dù số phần tử lớn. Tập các chuỗi bit hữu hạn với độ dài không bị giới hạn là một tập khác.
-
-Khái niệm số lượng của tập vô hạn có những nội dung riêng. Ở bước này, chỉ cần phân biệt số phần tử hữu hạn với việc không có một số tự nhiên nào đếm hết toàn bộ tập.
-
-## 12. Tập hợp khác những cấu trúc có thứ tự hoặc số lần xuất hiện
-
-| Cấu trúc | Thứ tự có ý nghĩa? | Số lần xuất hiện có ý nghĩa? |
+| Cách mô tả | Ví dụ | Cách viết tương đương |
 |---|---|---|
-| Tập hợp | Không | Không |
-| Dãy hoặc danh sách | Có | Có |
-| Đa tập | Không | Có |
-| Cặp có thứ tự | Có vị trí thứ nhất, thứ hai | Mỗi vị trí được giữ riêng |
+| Bằng lời | Các số nguyên chẵn từ 0 đến 8 | \(\{0,2,4,6,8\}\) |
+| Liệt kê | \(\{1,3,5,7\}\) | \(\{x\in\mathbb{Z}\mid 1\leq x\leq 7,\ x\text{ lẻ}\}\) |
+| Điều kiện | \(\{x\in\mathbb{Z}\mid x^2=9\}\) | \(\{-3,3\}\) |
+| Khoảng | \([0,1)\) | \(\{x\in\mathbb{R}\mid 0\leq x<1\}\) |
 
-Ví dụ:
-
-- Tập các loại sản phẩm trong giỏ hàng chỉ cần biết loại nào xuất hiện.
-- Đa tập sản phẩm cần biết mỗi loại có bao nhiêu đơn vị.
-- Danh sách sự kiện cần giữ thứ tự xảy ra và có thể chứa nhiều sự kiện giống nhau.
-- Cặp \((u,r)\) có thể biểu diễn người dùng \(u\) và tài nguyên \(r\), với vai trò mỗi vị trí đã quy định.
-
-Hai tập \(\{a,b\}\) và \(\{b,a\}\) bằng nhau. Hai cặp \((a,b)\) và \((b,a)\) không bằng nhau khi \(a\ne b\).
-
-Chọn cấu trúc là chọn thông tin được giữ lại. Nếu chuyển một danh sách đăng nhập thành tập mã người dùng, thứ tự và số lần đăng nhập không còn được biểu diễn trong tập kết quả.
-
-## 13. Ví dụ mô hình hóa người dùng trong hệ thống
-
-Cho \(U\) là tập người dùng của một hệ thống tại thời điểm đang xét. Định nghĩa:
+Khi chuyển đổi, cần giữ nguyên miền. Ví dụ:
 
 \[
-Active(u):\text{ “tài khoản }u\text{ đang hoạt động”},
+\{x\in\mathbb{Z}\mid 0<x<4\}=\{1,2,3\},
 \]
+
+nhưng:
 
 \[
-Verified(u):\text{ “tài khoản }u\text{ đã xác minh”}.
+\{x\in\mathbb{R}\mid 0<x<4\}
 \]
 
-Tập người dùng vừa hoạt động vừa đã xác minh là:
+chứa vô hạn số thực giữa 0 và 4. Bỏ mất ký hiệu miền \(\mathbb{Z}\) hoặc \(\mathbb{R}\) có thể làm thay đổi hoàn toàn tập hợp.
+
+### Ví dụ: tập các mã trạng thái hợp lệ
+
+Giả sử một giao thức dùng các mã số nguyên từ 100 đến 599. Ta có thể mô tả tập mã hợp lệ bằng lời:
+
+“Tập các số nguyên từ 100 đến 599, kể cả hai đầu mút.”
+
+Bằng ký hiệu điều kiện:
 
 \[
-A=\{u\in U:Active(u)\land Verified(u)\}.
+Status=\{s\in\mathbb{Z}\mid 100\leq s\leq 599\}.
 \]
 
-Muốn kiểm tra \(v\in A\), cần đủ ba điều:
+Bằng khoảng nguyên hoặc liệt kê rút gọn:
 
 \[
-v\in U,
-\qquad Active(v),
-\qquad Verified(v).
+Status=\{100,101,102,\ldots,599\}.
 \]
 
-Một tài khoản chỉ thỏa một trong hai tính chất chưa thuộc tập này.
+Ba cách mô tả có cùng ý nghĩa. Nếu miền là số thực thì khoảng `[100,599]` sẽ chứa các giá trị thập phân, không phù hợp với giả định mã trạng thái là số nguyên.
 
-Nếu trạng thái phụ thuộc thời điểm \(t\), có thể viết rõ:
+## 9. Ứng dụng của tập hợp trong khoa học máy tính
+
+Tập hợp xuất hiện trong nhiều mô hình dữ liệu và thuật toán:
+
+- **Miền đầu vào:** tập các giá trị mà hàm hoặc thuật toán chấp nhận, chẳng hạn tập số nguyên không âm.
+- **Tập trạng thái:** tập mọi trạng thái hợp lệ của một hệ thống hoặc máy trạng thái.
+- **Tập người dùng:** tập các tài khoản đã xác thực, tài khoản đang hoạt động hoặc tài khoản có một vai trò cụ thể.
+- **Đồ thị:** tập đỉnh \(V\) và tập cạnh \(E\) được dùng để định nghĩa đồ thị \(G=(V,E)\).
+- **Tập kết quả:** tập các giá trị mà một hàm có thể tạo ra hoặc một truy vấn có thể trả về.
+
+Ví dụ, nếu \(U\) là tập tất cả tài khoản và \(Active(x)\) là điều kiện tài khoản đang hoạt động, tập tài khoản hoạt động được định nghĩa:
 
 \[
-A_t=\{u\in U_t:Active(u,t)\land Verified(u,t)\}.
+A=\{x\in U\mid Active(x)\}.
 \]
 
-Đây là một họ tập theo tham số thời gian. Việc ghi tham số giúp tránh dùng trạng thái ở thời điểm này như thể nó cũng đúng ở thời điểm khác.
-
-Trong mô hình, cũng cần quyết định điều gì làm hai người dùng được xem là cùng một phần tử. Thường mã định danh ổn định được dùng để phân biệt tài khoản; hai bản ghi có cùng tên hiển thị chưa chắc là cùng một tài khoản.
-
-## 14. Liên hệ với Set trong Java
-
-Một ví dụ với mã số nguyên:
-
-```java
-import java.util.HashSet;
-import java.util.Set;
-
-Set<Integer> userIds = new HashSet<>();
-userIds.add(17);
-userIds.add(23);
-userIds.add(17);
-
-System.out.println(userIds.size());        // 2
-System.out.println(userIds.contains(23));  // true
-```
-
-Mã 17 được thêm hai lần nhưng chỉ được giữ như một phần tử trong tập. Không nên dựa vào thứ tự duyệt của `HashSet` để diễn đạt thứ tự đăng nhập.
-
-Tập hợp toán học là mô hình trừu tượng, còn một đối tượng `Set` trong chương trình là một cách biểu diễn có giới hạn bộ nhớ và quy tắc xác định sự bằng nhau của phần tử. Với kiểu đối tượng do mình định nghĩa, cần giữ quy tắc bằng nhau của chương trình phù hợp với ý nghĩa phần tử trong mô hình.
-
-Một mô tả như \(\{2k:k\in\mathbb N\}\) không yêu cầu tạo một cấu trúc chứa sẵn vô hạn số. Trong chương trình, có thể cần một phép kiểm tra điều kiện hoặc một cách sinh từng giá trị tùy mục đích. Việc chọn biểu diễn là bước thiết kế bổ sung.
-
-## 15. Những lỗi thường gặp
-
-### 15.1. Đếm phần tử lặp nhiều lần
-
-\(\{a,a,b\}\) chỉ có hai phần tử nếu \(a\ne b\). Tập hợp không lưu tần suất.
-
-### 15.2. Xem thứ tự liệt kê là thuộc tính của tập
-
-\(\{1,2,3\}=\{3,2,1\}\). Nếu cần phần tử đầu hoặc thứ hai theo vị trí, phải cung cấp một cấu trúc có thứ tự thích hợp.
-
-### 15.3. Lẫn các mức dấu ngoặc
-
-\(\{1,2\}\) có hai phần tử, còn \(\{\{1,2\}\}\) có một phần tử. Luôn đếm các phần tử ở mức ngoài cùng.
-
-### 15.4. Nhầm tập rỗng với tập chứa tập rỗng
-
-\(\varnothing\) có 0 phần tử; \(\{\varnothing\}\) có 1 phần tử. Tên hoặc cách mô tả phần tử không làm nó biến mất khỏi tập ngoài.
-
-### 15.5. Bỏ miền trong điều kiện
-
-\(\{x:x^2=2\}\) chưa cho biết \(x\) là số nguyên, hữu tỉ hay thực nếu không có ngữ cảnh. Miền có thể quyết định tập kết quả có rỗng không.
-
-### 15.6. Dùng dấu ba chấm khi quy luật chưa rõ
-
-Một vài phần tử đầu không xác định duy nhất mọi phần tử còn lại. Hãy viết công thức tạo hoặc điều kiện đủ chính xác khi cần lập luận.
-
-### 15.7. Nhầm số tham số với số giá trị khác nhau
-
-Trong \(\{k^2:k\in D\}\), hai giá trị \(k\) đối nhau có thể cho cùng bình phương. Số phần tử tập kết quả phải đếm các giá trị khác nhau, không đếm cách biểu diễn.
-
-## 16. Bài tập có lời giải
-
-### Bài 1: Bằng nhau và số phần tử
-
-Cho \(A=\{2,4,4,6\}\), \(B=\{6,2,4\}\). Hai tập có bằng nhau không, và có bao nhiêu phần tử?
-
-**Lời giải:** \(A=B\) vì cùng chứa 2, 4, 6. Cả hai có ba phần tử; phần tử 4 viết lặp không làm tăng số lượng.
-
-### Bài 2: Từ điều kiện sang liệt kê
-
-Liệt kê:
+Nếu \(Admin(x)\) biểu diễn tài khoản có vai trò quản trị, ta có:
 
 \[
-C=\{x\in\mathbb Z:-2<x\le2\}.
+Admins=\{x\in U\mid Admin(x)\}.
 \]
 
-**Lời giải:** \(C=\{-1,0,1,2\}\). Giá trị \(-2\) bị loại vì bất đẳng thức nghiêm, còn 2 được lấy. Nếu thay miền bằng \(\mathbb R\), kết quả là khoảng \((-2,2]\), không còn chỉ bốn phần tử.
+Hai tập này có thể giao nhau hoặc một tập có thể là tập con của tập kia, tùy quy tắc phân quyền của hệ thống. Ta cần định nghĩa rõ điều kiện để có thể kiểm tra các quan hệ ấy.
 
-### Bài 3: Tập chứa tập
+Trong lập trình, kiểu `set` ở một số ngôn ngữ hiện thực hóa ý tưởng tập hợp: không lưu trùng phần tử và thường hỗ trợ kiểm tra phần tử có thuộc tập hay không. Cấu trúc thực thi có thể có quy tắc về kiểu dữ liệu, khả năng băm hoặc thứ tự duyệt riêng; những quy tắc triển khai đó không thay đổi ý nghĩa toán học của tập hợp.
 
-Cho \(D=\{\{1,2\},3\}\). Các phát biểu \(1\in D\), \(\{1,2\}\in D\), \(3\in D\) đúng hay sai?
+## 10. Những lỗi thường gặp khi mô tả tập
 
-**Lời giải:** Lần lượt sai, đúng, đúng. Tập \(D\) có hai phần tử ở mức ngoài cùng: tập \(\{1,2\}\) và số 3.
+| Lỗi | Cách hiểu đúng |
+|---|---|
+| Cho rằng thứ tự liệt kê làm thay đổi tập | \(\{1,2,3\}=\{3,2,1\}\). |
+| Đếm phần tử lặp nhiều lần | Tập chỉ giữ các phần tử phân biệt; `{1,1,2}` có lực lượng 2. |
+| Nhầm \(x\in A\) với \(A\subseteq B\) | Một bên là quan hệ phần tử, bên kia là quan hệ bao hàm giữa hai tập. |
+| Nhầm \(\varnothing\) với \(\{\varnothing\}\) | Tập rỗng không có phần tử; tập chứa tập rỗng có đúng một phần tử. |
+| Bỏ qua miền xác định | Cùng một điều kiện có thể tạo ra tập khác nhau trên số nguyên và số thực. |
+| Dùng dấu ba chấm mà không có quy luật rõ | Người đọc không biết phần tử tiếp theo được xác định như thế nào. |
+| Dùng tiêu chí mơ hồ | Một tập cần điều kiện kiểm tra được để xác định một đối tượng có thuộc tập hay không. |
 
-### Bài 4: Công thức tạo phần tử
+## 11. Tự kiểm tra
 
-Tìm:
+**Câu 1.** Hai cách viết \(\{1,2,2,3\}\) và \(\{3,2,1\}\) có biểu diễn cùng một tập không? Vì sao?
 
-\[
-E=\{k^2:k\in\{-2,-1,0,1,2\}\}.
-\]
+**Gợi ý:** Có. Thứ tự không quan trọng và phần tử lặp chỉ được tính một lần; cả hai tập đều có các phần tử 1, 2, 3.
 
-**Lời giải:** \(E=\{0,1,4\}\), nên \(|E|=3\). Hai tham số \(k=-1,1\) cùng tạo 1; hai tham số \(k=-2,2\) cùng tạo 4.
+**Câu 2.** Với \(A=\{a,b\}\), biểu thức nào đúng: \(a\in A\), \(\{a\}\in A\) hay \(\{a\}\subseteq A\)?
 
-### Bài 5: Tập rỗng lồng nhau
+**Gợi ý:** \(a\in A\) đúng; \(\{a\}\in A\) sai nếu `A` chỉ chứa hai phần tử `a` và `b`; \(\{a\}\subseteq A\) đúng vì phần tử duy nhất của `{a}` thuộc `A`.
 
-So sánh số phần tử của \(\varnothing\), \(\{\varnothing\}\) và \(\{\{\varnothing\}\}\).
+**Câu 3.** Viết tập các số nguyên từ -2 đến 2 bằng ký hiệu điều kiện và bằng cách liệt kê.
 
-**Lời giải:** Số phần tử lần lượt là 0, 1, 1. Tập cuối có phần tử duy nhất là \(\{\varnothing\}\); nó không có tập rỗng như một phần tử trực tiếp.
+**Gợi ý:** \(\{x\in\mathbb{Z}\mid -2\leq x\leq 2\}=\{-2,-1,0,1,2\}\).
 
-### Bài 6: Viết một mô tả chính xác
+**Câu 4.** Tập \(\{x\in\mathbb{Z}\mid x^2=2\}\) có bao nhiêu phần tử?
 
-Mô tả tập các số nguyên chẵn dương không vượt quá 10 theo hai cách ngoài liệt kê.
+**Gợi ý:** Không có số nguyên nào bình phương bằng 2, nên đây là tập rỗng và có lực lượng 0.
 
-**Lời giải:** Dùng điều kiện:
+**Câu 5.** Nếu \(A\subseteq B\) và \(B\subseteq A\), ta kết luận được điều gì?
 
-\[
-\{x\in\mathbb Z:0<x\le10\land\exists k\in\mathbb Z,\ x=2k\}.
-\]
+**Gợi ý:** Hai tập có cùng phần tử, do đó \(A=B\).
 
-Dùng công thức tạo:
+**Câu 6.** Vì sao cần ghi rõ miền khi mô tả \(\{x\mid 0<x<1\}\)?
 
-\[
-\{2k:k\in\mathbb Z,\ 1\le k\le5\}.
-\]
+**Gợi ý:** Nếu miền là số nguyên thì tập rỗng; nếu miền là số thực thì tập chứa tất cả số thực nằm giữa 0 và 1. Miền quyết định các giá trị được xét.
 
-Cả hai đều cho \(\{2,4,6,8,10\}\). Nếu cho \(k=0\), số 0 sẽ xuất hiện và không còn đúng yêu cầu “dương”.
+## 12. Kết nối với các chủ đề tiếp theo
 
-## 17. Cách đọc một mô tả tập trước khi sử dụng
+Tập hợp cung cấp ngôn ngữ để xác định miền của biến, nhóm đối tượng và điều kiện thành viên. Quan hệ được xây dựng từ các cặp phần tử của tích Descartes; hàm là một dạng quan hệ có quy tắc gán đầu ra duy nhất; đồ thị được mô tả bằng tập đỉnh và tập cạnh. Trong logic, phát biểu về mọi phần tử hoặc có ít nhất một phần tử đều được diễn đạt bằng lượng từ trên miền tập hợp.
 
-Hãy xác định phần tử là loại đối tượng nào, miền xét nằm ở đâu và điều kiện để thuộc tập là gì. Nếu có dấu ngoặc lồng nhau, đọc mức ngoài cùng trước. Nếu có công thức tạo, kiểm tra các tham số khác nhau có thể cho cùng một giá trị không. Nếu có dấu ba chấm, cần biết quy luật đủ rõ để tiếp tục lập luận.
-
-Những thao tác này giúp chuyển một mô tả tập thành các phát biểu thành viên chính xác. Từ đó, ta có nền để học các quan hệ giữa tập hợp, phép toán tập hợp và cách dùng tập hợp để định nghĩa các cấu trúc toán học trong khoa học máy tính.
+Khi mô hình hóa một bài toán, hãy xác định miền trước, mô tả rõ điều kiện chọn phần tử và kiểm tra các ký hiệu thuộc, tập con, bằng nhau có đang được dùng đúng vai trò hay không. Một định nghĩa tập hợp chính xác giúp các bước suy luận và thuật toán phía sau có nền tảng rõ ràng.

@@ -1,324 +1,688 @@
 # DSU: hợp theo hạng, nén đường đi và chi phí cả chuỗi
 
-Disjoint Set Union (DSU), còn gọi là Union-Find, duy trì một tập phần tử được chia thành các nhóm rời nhau. Cấu trúc hỗ trợ hai thao tác chính: tìm đại diện của nhóm chứa một phần tử và hợp nhất hai nhóm. Nếu cài đặt bằng cây có gốc, một thao tác tìm có thể phải đi qua nhiều nút cha. Hai kỹ thuật **hợp theo hạng** (union by rank) và **nén đường đi** (path compression) phối hợp để làm các cây thấp và ngày càng phẳng.
+Cấu trúc tập hợp rời nhau (Disjoint Set Union, DSU), còn gọi là Union-Find, duy trì một tập các phần tử được chia thành những nhóm không giao nhau. Cấu trúc hỗ trợ hai thao tác chính: tìm đại diện của nhóm chứa một phần tử và hợp nhất hai nhóm. Một cài đặt đơn giản có thể tạo ra cây rất sâu, khiến thao tác tìm đại diện tốn thời gian tuyến tính. Hai kỹ thuật **hợp theo hạng hoặc kích thước** và **nén đường đi** phối hợp với nhau để làm cho một chuỗi thao tác có chi phí khấu hao gần như hằng số trên mỗi thao tác.
 
-Khi kết hợp cả hai kỹ thuật, một chuỗi gồm `m` thao tác trên `n` phần tử có tổng chi phí khấu hao thường được chặn bởi `O(n + m α(n))`, trong đó `α(n)` là hàm nghịch đảo Ackermann và tăng cực chậm. Cận này mô tả chi phí của cả chuỗi thao tác; nó không khẳng định mọi thao tác riêng lẻ đều tốn `O(α(n))` trong trường hợp xấu nhất.
+Phân tích DSU là ví dụ quan trọng về phân tích khấu hao: một thao tác riêng lẻ vẫn có thể đi qua nhiều nút, nhưng các thao tác trước đó làm cấu trúc phẳng dần và khiến tổng chi phí của cả chuỗi rất nhỏ. Vì vậy, cần phân biệt thời gian xấu nhất của một thao tác, thời gian khấu hao theo một chuỗi thao tác cố định và thời gian kỳ vọng theo một phân phối ngẫu nhiên.
 
-Trong mô-đun `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, người học phân tích thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, cấu trúc dữ liệu và phân tích khấu hao. Bài học này giải thích cách DSU tổ chức các tập hợp, cách hai kỹ thuật tối ưu duy trì cấu trúc cây và cách diễn giải đúng cận chi phí trên toàn bộ chuỗi thao tác.
+Bài học này thuộc chương **Chi phí cấu trúc dữ liệu** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module phân tích tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xét cận dưới, độ khó, thuật toán song song, chi phí vào/ra và đo thực nghiệm. Bài học tập trung vào bất biến của DSU, hợp theo hạng/kích thước, nén đường đi, định lý độ phức tạp cho cả chuỗi và cách áp dụng khi giải bài toán kết nối.
 
 ## 1. Bài toán tập hợp rời nhau
 
-Giả sử có `n` phần tử, ban đầu mỗi phần tử thuộc một tập riêng. DSU cần hỗ trợ:
+Giả sử có \(n\) phần tử. Ban đầu, mỗi phần tử thuộc một tập riêng. Qua thời gian, ta nhận các yêu cầu:
 
-- `MAKE-SET(x)`: tạo một tập chỉ chứa `x`.
-- `FIND(x)`: trả về đại diện của tập chứa `x`.
-- `UNION(x, y)`: hợp nhất tập chứa `x` với tập chứa `y`.
+- Tìm xem hai phần tử có thuộc cùng một tập hay không.
+- Hợp nhất tập chứa phần tử \(x\) với tập chứa phần tử \(y\).
 
-Hai phần tử `x` và `y` thuộc cùng một tập khi và chỉ khi `FIND(x) == FIND(y)`. Nếu hai phần tử đã cùng tập, `UNION` không cần thay đổi cấu trúc.
+DSU biểu diễn mỗi tập bằng một cây có gốc. Mỗi nút lưu con trỏ cha; gốc của cây là đại diện của tập và có cha trỏ đến chính nó.
 
-DSU được dùng trong thuật toán Kruskal để xây dựng cây khung nhỏ nhất, kiểm tra hai đỉnh có nằm trong cùng thành phần liên thông hay không, xử lý các phép hợp nhất nhóm và một số bài toán phân hoạch động theo chuỗi sự kiện.
+Các thao tác chuẩn:
 
-## 2. Biểu diễn các tập hợp bằng cây
+- **MAKE-SET(x):** tạo một tập chỉ chứa \(x\).
+- **FIND(x):** trả về gốc của cây chứa \(x\).
+- **UNION(x, y):** hợp nhất hai tập chứa \(x\) và \(y\), nếu chúng khác nhau.
 
-Một cách cài đặt phổ biến biểu diễn mỗi tập hợp bằng một cây có gốc. Mỗi phần tử lưu chỉ số nút cha trong mảng `parent`:
+Ví dụ, ban đầu:
 
-- Nếu `parent[x] == x`, `x` là gốc và cũng là đại diện của tập.
-- Nếu `parent[x] != x`, ta đi lên nút cha `parent[x]`.
-- Lặp lại cho đến khi gặp gốc.
+~~~text
+{1}  {2}  {3}  {4}  {5}  {6}
+~~~
 
-Khởi tạo `n` phần tử:
+Sau **UNION(1, 2)** và **UNION(3, 4)**, có thể có:
 
-```python
-parent = list(range(n))
-```
+~~~text
+  1       3       5       6
+  |       |
+  2       4
+~~~
 
-Mỗi phần tử ban đầu là gốc của cây một nút. `FIND(x)` đi theo các liên kết cha để tìm gốc. `UNION(x,y)` tìm hai gốc rồi gắn một cây vào cây kia.
+Nếu tiếp tục **UNION(2, 3)**, hai nhóm đầu được hợp nhất:
 
-Nếu không kiểm soát cách gắn cây, một chuỗi hợp nhất có thể tạo thành cây dạng dây chuyền. Khi đó, `FIND` trên một nút ở cuối dây chuyền có thể phải đi qua `Θ(n)` liên kết.
+~~~text
+      1
+    /   \
+   2     3
+         |
+         4
 
-## 3. Vì sao cần hợp theo hạng?
+  5       6
+~~~
 
-Hợp theo hạng giữ cho cây không trở nên quá cao khi hợp nhất. Mỗi gốc có một giá trị `rank`, ban đầu bằng `0`. Khi hợp hai cây:
+Hình dạng cụ thể phụ thuộc quy tắc chọn gốc khi hợp nhất. DSU chỉ cần bảo đảm mọi phần tử trong cùng một tập đi đến cùng một gốc.
 
-1. Nếu hạng hai gốc khác nhau, gắn gốc có hạng thấp hơn làm con của gốc có hạng cao hơn.
-2. Nếu hạng bằng nhau, chọn một gốc làm con của gốc kia và tăng hạng của gốc mới thêm `1`.
+## 2. Biểu diễn bằng mảng cha
 
-Mã giả:
+Với các phần tử đánh số từ \(1\) đến \(n\), ta dùng mảng \(parent[1..n]\). Khởi tạo:
 
-```python
-def union_roots(rx, ry):
-    if rank[rx] < rank[ry]:
-        parent[rx] = ry
-    elif rank[rx] > rank[ry]:
-        parent[ry] = rx
-    else:
-        parent[ry] = rx
-        rank[rx] += 1
-```
+~~~text
+MAKE-SET(x):
+    parent[x] = x
+~~~
 
-Hạng không phải lúc nào cũng bằng chiều cao hiện tại của cây. Sau khi nén đường đi, chiều cao thực tế có thể giảm nhưng hạng không giảm. Hạng là một nhãn cấu trúc được duy trì theo quy tắc hợp nhất và dùng để chứng minh giới hạn chiều cao.
+Một phép tìm đại diện đi theo các con trỏ cha cho đến khi gặp gốc:
 
-### Bất biến quan trọng của hạng
+~~~text
+FIND(x):
+    while parent[x] != x:
+        x = parent[x]
+    return x
+~~~
 
-Với hợp theo hạng, một gốc có hạng `r` đại diện cho một cây chứa ít nhất `2^r` phần tử. Lý do:
+Để hợp hai tập, trước tiên tìm gốc của hai phần tử. Nếu hai gốc bằng nhau, chúng đã thuộc cùng một tập. Nếu khác nhau, nối một gốc vào gốc còn lại:
 
-- Ban đầu, mỗi cây có một phần tử và hạng `0`, nên kích thước ít nhất là `2^0 = 1`.
-- Hạng chỉ tăng khi hợp hai cây có cùng hạng `r`.
-- Mỗi cây khi đó có ít nhất `2^r` phần tử; sau khi hợp, cây mới có ít nhất `2^(r+1)` phần tử và hạng tăng lên `r+1`.
+~~~text
+UNION(x, y):
+    rx = FIND(x)
+    ry = FIND(y)
 
-Vì toàn bộ chỉ có `n` phần tử:
+    if rx == ry:
+        return
+
+    parent[ry] = rx
+~~~
+
+Cách cài đặt này đúng về mặt phân hoạch: mọi nút trong cây của \(ry\) giờ đi theo cha đến \(rx\). Nhưng nếu luôn nối gốc thứ hai vào gốc thứ nhất mà không quan tâm kích thước hoặc chiều cao, cây có thể trở nên rất sâu.
+
+## 3. Vì sao nối tùy ý có thể tạo cây cao?
+
+Xét dãy hợp nhất làm gốc mới nối vào gốc cũ theo hướng tạo chuỗi:
+
+~~~text
+UNION(1, 2)
+UNION(2, 3)
+UNION(3, 4)
+UNION(4, 5)
+...
+~~~
+
+Tùy quy tắc nối gốc, cây có thể có dạng:
+
+~~~text
+1
+|
+2
+|
+3
+|
+4
+|
+5
+|
+...
+~~~
+
+Với \(n\) phần tử, chiều cao có thể là \(n-1\). Một lần **FIND** ở cuối chuỗi phải đi qua \(\Theta(n)\) con trỏ cha.
+
+Nếu có \(m\) thao tác tìm trên các phần tử ở sâu, tổng thời gian có thể lên đến \(O(mn)\). Do đó, chỉ dùng mảng cha và nối gốc tùy ý chưa khai thác được cấu trúc của các tập.
+
+## 4. Hợp theo kích thước (union by size)
+
+Mỗi gốc lưu thêm kích thước của tập:
 
 \[
-2^r\leq n\quad\Longrightarrow\quad r\leq\lfloor\log_2 n\rfloor
+size[root]=\text{số phần tử trong cây có gốc }root.
 \]
 
-Do hạng của gốc chặn chiều cao của cây, chiều cao mỗi cây luôn là `O(log n)` khi chỉ dùng hợp theo hạng. Vì vậy, `FIND` có cận xấu nhất `O(log n)` trước khi xét lợi ích của nén đường đi.
+Khởi tạo:
 
-## 4. Nén đường đi trong thao tác FIND
+~~~text
+MAKE-SET(x):
+    parent[x] = x
+    size[x] = 1
+~~~
 
-Nén đường đi làm phẳng cây mỗi khi tìm đại diện. Khi `FIND(x)` đi từ `x` lên gốc, ta cập nhật các nút đã đi qua để chúng trỏ trực tiếp đến gốc đó.
+Khi hợp hai tập khác nhau, nối cây nhỏ hơn vào cây lớn hơn:
 
-Ví dụ, trước khi tìm:
+~~~text
+UNION(x, y):
+    rx = FIND(x)
+    ry = FIND(y)
 
-```text
-        r
-        |
-        a
-        |
-        b
-        |
-        x
-```
+    if rx == ry:
+        return
 
-Sau `FIND(x)` có nén đường đi:
+    if size[rx] < size[ry]:
+        swap(rx, ry)
 
-```text
-        r
-      / | \
-     a  b  x
-```
+    parent[ry] = rx
+    size[rx] = size[rx] + size[ry]
+~~~
 
-Lần tìm tiếp theo từ `x`, `a` hoặc `b` sẽ đi qua ít liên kết hơn. Nén đường đi không làm thay đổi đại diện của tập và không làm thay đổi quan hệ các phần tử thuộc cùng tập.
+Chỉ kích thước tại gốc còn được dùng để quyết định lần hợp tiếp theo. Giá trị **size** ở một nút không còn là kích thước của cây con hiện tại sau khi nút đó trở thành nút không phải gốc; có thể bỏ qua hoặc không cập nhật nó.
 
-Một cài đặt đệ quy thường gặp:
+### 4.1. Vì sao chiều cao chỉ là \(O(\log n)\)?
 
-```python
-def find(x):
+Xét một phần tử \(x\). Độ sâu của \(x\) chỉ tăng khi gốc của cây đang chứa \(x\) bị nối làm con của một gốc khác.
+
+Theo quy tắc hợp theo kích thước, cây nhận \(x\) phải có kích thước ít nhất bằng cây bị nối vào. Vì vậy, sau khi hai cây được hợp:
+
+\[
+size_{\mathrm{mới}}\geq2\,size_{\mathrm{cũ}}.
+\]
+
+Mỗi lần độ sâu của \(x\) tăng, kích thước tập chứa \(x\) ít nhất tăng gấp đôi. Ban đầu kích thước là 1 và không thể vượt quá \(n\). Nếu \(d\) là số lần độ sâu tăng:
+
+\[
+2^d\leq n
+\quad\Longrightarrow\quad
+d\leq\log_2 n.
+\]
+
+Do đó, trước khi dùng nén đường đi, chiều cao cây được giới hạn:
+
+\[
+\boxed{h=O(\log n).}
+\]
+
+**FIND** cần \(O(\log n)\) thời gian trong trường hợp xấu nhất. Một phép **UNION** thực hiện hai lần **FIND** rồi nối gốc trong \(O(1)\), nên cũng có cận \(O(\log n)\).
+
+## 5. Hợp theo hạng (union by rank)
+
+Thay vì lưu kích thước, ta có thể lưu một đại lượng gọi là **hạng** (rank) tại mỗi gốc. Rank là cận trên phục vụ kiểm soát chiều cao, không nhất thiết bằng chiều cao thật của cây.
+
+Khởi tạo:
+
+~~~text
+MAKE-SET(x):
+    parent[x] = x
+    rank[x] = 0
+~~~
+
+Khi hợp hai cây có gốc khác nhau:
+
+- Gốc có rank nhỏ hơn được nối vào gốc có rank lớn hơn.
+- Nếu hai rank bằng nhau, chọn một gốc làm cha và tăng rank của gốc đó lên 1.
+
+~~~text
+UNION(x, y):
+    rx = FIND(x)
+    ry = FIND(y)
+
+    if rx == ry:
+        return
+
+    if rank[rx] < rank[ry]:
+        swap(rx, ry)
+
+    parent[ry] = rx
+
+    if rank[rx] == rank[ry]:
+        rank[rx] = rank[rx] + 1
+~~~
+
+Rank chỉ tăng khi hai cây có rank bằng nhau được hợp nhất. Rank của nút không phải gốc không còn được dùng để quyết định hợp; rank của nó được giữ nguyên.
+
+### 5.1. Bất biến của rank
+
+Với mỗi cạnh cha-con \(x\to parent[x]\), rank của cha lớn hơn rank của con:
+
+\[
+rank[parent[x]]>rank[x].
+\]
+
+Điều này đúng ngay sau khi hợp:
+
+- Nếu rank hai gốc khác nhau, gốc rank thấp được nối dưới gốc rank cao.
+- Nếu rank bằng nhau, rank của gốc được chọn làm cha tăng thêm 1.
+
+Rank của một gốc có rank \(r\) đòi hỏi tập chứa gốc đó có ít nhất \(2^r\) phần tử. Chứng minh bằng quy nạp: rank 0 cần một phần tử; rank chỉ tăng khi hợp hai cây cùng rank \(r-1\), mỗi cây có ít nhất \(2^{r-1}\) phần tử, nên cây mới có ít nhất \(2^r\) phần tử.
+
+Vì tập có tối đa \(n\) phần tử:
+
+\[
+2^{rank[root]}\leq n
+\quad\Longrightarrow\quad
+rank[root]\leq\lfloor\log_2n\rfloor.
+\]
+
+Rank tăng nghiêm ngặt trên mỗi đường từ nút lên gốc, nên chiều cao cây là \(O(\log n)\).
+
+### 5.2. Rank không phải chiều cao hiện tại
+
+Sau khi áp dụng nén đường đi, nhiều nút được nối trực tiếp đến gốc. Chiều cao thật có thể giảm mạnh, nhưng rank không giảm. Vì vậy, không được đọc **rank[x]** như chiều cao hiện tại của cây con gốc \(x\).
+
+Rank là thông tin lịch sử có tính đơn điệu, được duy trì để chứng minh cận và chọn gốc khi hợp. Nén đường đi thay đổi liên kết cha nhưng không cần giảm rank.
+
+## 6. Nén đường đi (path compression)
+
+Hợp theo kích thước hoặc rank giới hạn chiều cao ở \(O(\log n)\). Nén đường đi làm cây phẳng dần trong quá trình tìm đại diện.
+
+Phiên bản đệ quy:
+
+~~~text
+FIND(x):
     if parent[x] != x:
-        parent[x] = find(parent[x])
+        parent[x] = FIND(parent[x])
     return parent[x]
-```
+~~~
 
-Sau lời gọi đệ quy tìm gốc, phép gán `parent[x] = ...` làm cho `x` trỏ thẳng đến gốc. Các lời gọi trên đường đi cũng lần lượt cập nhật cha của chúng khi quay lui.
+Nếu đường từ \(x\) đến gốc là:
 
-Có thể viết phiên bản lặp hai lượt để tránh dùng stack đệ quy:
+~~~text
+x -> a -> b -> root
+~~~
 
-```python
-def find(x):
+sau **FIND(x)**, các nút trên đường được nối trực tiếp đến gốc:
+
+~~~text
+x ----\
+a -----+--> root
+b ----/
+~~~
+
+Nút gốc vẫn có cha trỏ đến chính nó. Việc gán cha cho các nút trên đường không thay đổi tập mà chúng thuộc về; nó chỉ rút ngắn đường đi trong các lần tìm sau.
+
+### 6.1. Cài đặt lặp với hai lượt đi
+
+Có thể nén đường đi mà không dùng đệ quy:
+
+~~~text
+FIND(x):
     root = x
     while parent[root] != root:
         root = parent[root]
 
     while parent[x] != x:
-        next_x = parent[x]
+        next = parent[x]
         parent[x] = root
-        x = next_x
+        x = next
 
     return root
-```
+~~~
 
-Lượt đầu tìm gốc; lượt thứ hai cập nhật mọi nút trên đường đi để trỏ trực tiếp đến gốc.
+Lượt đầu tìm gốc. Lượt thứ hai đi lại đường cũ và nối mỗi nút trực tiếp đến gốc. Biến **next** giữ cha cũ trước khi cập nhật, nhờ đó không làm mất phần đường còn lại.
 
-## 5. Kết hợp hợp theo hạng và nén đường đi
+### 6.2. Nén đường đi có làm thay đổi tính đúng đắn?
 
-Hai kỹ thuật giải quyết hai phần bổ sung cho nhau:
+Không. Trước khi nén, một nút thuộc tập có gốc \(r\) nếu đi theo các con trỏ cha cuối cùng đến \(r\). Sau khi nén, nó vẫn trỏ đến chính \(r\). Đại diện không thay đổi, nên kết quả **FIND** không đổi.
 
-- **Hợp theo hạng** kiểm soát cách cây phát triển khi hai tập được hợp nhất.
-- **Nén đường đi** làm các đường đi được sử dụng trở nên ngắn hơn sau mỗi thao tác tìm.
+Hơn nữa, việc thay một đường đi bằng cạnh trực tiếp đến gốc không thể tạo chu trình: gốc tự trỏ đến chính nó, còn các nút khác chỉ trỏ đến gốc.
 
-Khi dùng đồng thời, cận khấu hao của một chuỗi thao tác giảm từ mức `O(log n)` cho mỗi thao tác khi chỉ hợp theo hạng xuống mức nghịch đảo Ackermann rất nhỏ.
+## 7. Kết hợp hợp theo rank và nén đường đi
 
-Cài đặt đầy đủ:
+Hai kỹ thuật giải quyết hai khía cạnh bổ sung:
 
-```python
-class DSU:
-    def __init__(self, n):
-        self.parent = list(range(n))
-        self.rank = [0] * n
+- Hợp theo rank hoặc kích thước ngăn cây mới trở nên quá sâu khi hợp.
+- Nén đường đi rút ngắn các đường đã được duyệt trong thao tác **FIND**.
 
-    def find(self, x):
-        if self.parent[x] != x:
-            self.parent[x] = self.find(self.parent[x])
-        return self.parent[x]
+Khi kết hợp:
 
-    def union(self, x, y):
-        rx = self.find(x)
-        ry = self.find(y)
+~~~text
+MAKE-SET(x):
+    parent[x] = x
+    rank[x] = 0
 
-        if rx == ry:
-            return False
+FIND(x):
+    if parent[x] != x:
+        parent[x] = FIND(parent[x])
+    return parent[x]
 
-        if self.rank[rx] < self.rank[ry]:
-            rx, ry = ry, rx
+UNION(x, y):
+    rx = FIND(x)
+    ry = FIND(y)
 
-        self.parent[ry] = rx
-        if self.rank[rx] == self.rank[ry]:
-            self.rank[rx] += 1
+    if rx == ry:
+        return
 
-        return True
+    if rank[rx] < rank[ry]:
+        swap(rx, ry)
 
-    def connected(self, x, y):
-        return self.find(x) == self.find(y)
-```
+    parent[ry] = rx
+    if rank[rx] == rank[ry]:
+        rank[rx] = rank[rx] + 1
+~~~
 
-Trong `union`, hai đại diện được tìm trước. Nếu chúng khác nhau, gốc có hạng thấp hơn được gắn vào gốc có hạng cao hơn. Khi hai hạng bằng nhau, hạng của gốc mới tăng đúng một đơn vị. Việc gắn nút gốc không làm thay đổi hạng của những nút không còn là gốc.
+Có thể thay **rank** bằng **size** và nối cây nhỏ vào cây lớn. Không cần đồng thời lưu cả hai nếu chỉ dùng một tiêu chí hợp.
 
-## 6. Phân tích khi chỉ dùng hợp theo hạng
+Trước khi nén đường đi, hợp theo rank bảo đảm độ sâu \(O(\log n)\). Nén đường đi làm các lần **FIND** tiếp theo nhanh hơn. Phân tích toàn chuỗi cho thấy hiệu quả mạnh hơn cận \(O(\log n)\) của từng thao tác.
 
-Từ bất biến `2^r ≤ n`, hạng lớn nhất không vượt `log₂ n`. Chiều cao cây vì vậy là `O(log n)`. Một thao tác `FIND` có thể đi từ nút sâu nhất lên gốc qua `O(log n)` liên kết.
+## 8. Phân biệt thời gian một thao tác và chi phí cả chuỗi
 
-Một thao tác `UNION` thực hiện hai lần `FIND` và một số phép so sánh/gán hằng số, nên cũng có cận `O(log n)` trong trường hợp xấu nhất. Nếu có `m` thao tác sau khi khởi tạo, cách cài đặt chỉ dùng hợp theo hạng có cận tổng đơn giản:
+Một lần **FIND** riêng lẻ vẫn có thể gặp đường đi dài \(O(\log n)\), kể cả khi cấu trúc dùng hợp theo rank và nén đường đi. Cận rất nhỏ của DSU được phát biểu theo **tổng chi phí của một chuỗi thao tác**, tức phân tích khấu hao.
 
-\[
-O(n+m\log n)
-\]
+Gọi:
 
-Đây là cải thiện so với cách gắn cây tùy ý có thể tạo chiều cao `Θ(n)`. Tuy nhiên, cận logarithm vẫn chưa phản ánh lợi ích tích lũy khi nhiều thao tác tìm lặp lại trên cùng cấu trúc.
+- \(n\) là số phần tử được tạo bằng **MAKE-SET**.
+- \(m\) là số thao tác **FIND** và **UNION** sau khởi tạo.
 
-## 7. Chi phí của cả chuỗi khi có nén đường đi
-
-Khi kết hợp hợp theo hạng và nén đường đi, phân tích không chỉ xét chiều cao cây ở một thời điểm. Mỗi thao tác `FIND` có thể đi qua nhiều nút, nhưng sau đó các nút trên đường đi được nối gần hơn với gốc. Một nút có thể bị đi qua trong một số lần tìm, song cấu trúc ngày càng phẳng làm các lần tìm tiếp theo rẻ hơn.
-
-Phân tích khấu hao gom chi phí của nhiều thao tác thành một chuỗi. Với `n` phần tử và `m` thao tác `FIND`/`UNION` sau khởi tạo, cận thường được viết:
+Với hợp theo rank (hoặc kích thước) kết hợp nén đường đi, định lý chuẩn cho biết tổng thời gian là:
 
 \[
-T(n,m)=O(n+m\,\alpha(n))
+\boxed{O((n+m)\,\alpha(n))}
 \]
 
-Trong đó:
+theo một cách viết cận phổ biến. Có thể gặp các dạng chặt hơn dùng hàm Ackermann ngược hai tham số \(\alpha(m,n)\); các quy ước định nghĩa hàm có thể khác nhau, nhưng đều biểu diễn tốc độ tăng cực chậm.
 
-- `O(n)` là chi phí khởi tạo `n` phần tử.
-- Mỗi `UNION` thực hiện tối đa hai lần tìm đại diện cùng một số thao tác hằng số.
-- `α(n)` là hàm nghịch đảo Ackermann, xuất hiện trong cận tổng của chuỗi thao tác nhờ sự phối hợp giữa hạng và nén đường đi.
-
-Một cách phát biểu tương đương thường dùng là chi phí khấu hao `O(α(n))` cho mỗi thao tác sau khi tính riêng chi phí khởi tạo. Nếu ký hiệu `m` bao gồm cả thao tác tạo tập ban đầu, có thể gộp các hạng trong một biểu thức tương ứng. Các tài liệu có thể dùng biến thể nghịch đảo Ackermann hai tham số hoặc một quy ước khác; các dạng phổ biến có cùng ý nghĩa thực tế là hàm tăng cực chậm.
-
-## 8. Hàm nghịch đảo Ackermann tăng chậm đến mức nào?
-
-Hàm Ackermann là một hàm tăng cực nhanh được xây dựng bằng đệ quy nhiều tầng. Hàm nghịch đảo Ackermann `α(n)` đo số tầng rất nhỏ cần thiết để đạt một giá trị cỡ `n`. Vì hàm gốc tăng cực nhanh, hàm nghịch đảo tăng cực chậm.
-
-Một quy ước minh họa cho hàm Ackermann-Péter là:
+Do đó, chi phí khấu hao trên mỗi thao tác là:
 
 \[
-A(0,j)=j+1
+O(\alpha(n)).
 \]
+
+Hàm \(\alpha(n)\) là hàm Ackermann ngược. Nó tăng chậm đến mức rất nhỏ với mọi kích thước dữ liệu có thể gặp trong thực tế. Tuy nhiên, về mặt lý thuyết nó không phải hằng số: không nên viết cận tiệm cận chính xác là \(O(1)\).
+
+Không được diễn giải định lý này thành khẳng định rằng mọi lần **FIND** đều chắc chắn tốn \(O(\alpha(n))\) thời gian. Cận khấu hao áp dụng cho tổng chi phí của cả chuỗi, không phải cận xấu nhất độc lập cho từng thao tác.
+
+## 9. Trực giác về hàm Ackermann ngược
+
+Hàm Ackermann là một hàm tăng cực nhanh, nhanh hơn nhiều họ hàm lũy thừa lặp quen thuộc. Hàm Ackermann ngược \(\alpha(n)\) hỏi ngược lại: cần đi đến mức nào trong một hệ phân cấp tăng trưởng rất nhanh mới vượt qua \(n\)?
+
+Vì hàm gốc tăng cực nhanh, hàm ngược tăng cực chậm. Trong phân tích DSU, hệ phân cấp Ackermann được dùng để chia các rank thành những vùng. Nén đường đi thường đưa nút lên cha có rank cao hơn; những lần đi qua các vùng rank thấp có thể được tính phí cho số lần tăng vùng hữu hạn. Số vùng cần xét được chặn bởi \(\alpha(n)\).
+
+Đây là trực giác của chứng minh khấu hao. Chứng minh đầy đủ cần một cách phân nhóm rank và đếm số lần một nút có thể bị đi qua trong từng nhóm; chỉ nói rằng cây trở nên phẳng sau mỗi **FIND** là chưa đủ để chứng minh cận Ackermann ngược.
+
+Trong sử dụng thuật toán, có thể nhớ ba mức:
+
+| Cấu hình DSU | Cận thao tác hoặc chuỗi điển hình |
+|---|---|
+| Nối gốc tùy ý, không nén | Có thể \(O(n)\) cho một thao tác |
+| Hợp theo rank/kích thước, không nén | \(O(\log n)\) cho mỗi thao tác |
+| Hợp theo rank/kích thước và nén đường đi | \(O(\alpha(n))\) khấu hao mỗi thao tác trên cả chuỗi |
+
+## 10. Phân tích khấu hao không phải phân tích xác suất
+
+Hai khái niệm thường bị nhầm:
+
+- **Phân tích khấu hao:** chứng minh tổng chi phí của mọi chuỗi thao tác hợp lệ bị chặn, kể cả khi chuỗi được chọn có chủ đích bất lợi. Không cần giả định đầu vào ngẫu nhiên.
+- **Phân tích trung bình hoặc kỳ vọng:** lấy trung bình theo một phân phối xác suất trên đầu vào hoặc thao tác.
+
+DSU với hợp theo rank và nén đường đi có bảo đảm khấu hao. Ta không cần giả sử các phần tử được hợp theo thứ tự ngẫu nhiên.
+
+Một chuỗi thao tác có thể chứa một **FIND** tương đối đắt. Các thao tác trước đó và chính lần tìm này thay đổi cấu trúc, khiến nhiều lần tìm sau rẻ hơn. Phân tích khấu hao cộng chi phí của cả chuỗi để nắm bắt sự trao đổi đó.
+
+## 11. Một cận đơn giản trước khi dùng định lý Ackermann
+
+Với hợp theo rank hoặc kích thước, chiều cao cây không vượt quá \(O(\log n)\). Vì vậy, ngay cả khi chưa dùng phân tích nén đường đi:
 
 \[
-A(i+1,0)=A(i,1)
+T_{\mathrm{FIND}}=O(\log n)
 \]
+
+trong trường hợp xấu nhất cho một thao tác. Một **UNION** gọi hai lần **FIND** nên cũng là \(O(\log n)\).
+
+Với \(m\) thao tác:
 
 \[
-A(i+1,j+1)=A(i,A(i+1,j))
+T_{\mathrm{sequence}}=O(m\log n)
 \]
 
-Ta có thể định nghĩa một biến thể nghịch đảo bằng:
+ngoài chi phí \(O(n)\) để tạo các tập ban đầu.
+
+Đây là một cận hợp lệ nhưng chưa tận dụng lợi ích khấu hao của nén đường đi. Khi cả hai kỹ thuật được dùng, định lý cho cận tốt hơn:
 
 \[
-\alpha(n)=\min\{k\geq 1:A(k,k)\geq n\}
+O((n+m)\alpha(n)).
 \]
 
-Định nghĩa chính xác trong các chứng minh DSU có thể dùng một họ hàm Ackermann và nghịch đảo hai tham số khác. Do đó, giá trị nhỏ cụ thể của `α(n)` có thể khác theo quy ước. Nhưng mọi biến thể chuẩn đều tăng chậm đến mức rất nhỏ với kích thước dữ liệu có thể xử lý trong thực tế.
+Việc trình bày cả hai cận giúp hiểu vì sao hợp theo rank quan trọng và vì sao chỉ nhìn chiều cao trước mỗi thao tác chưa phản ánh đầy đủ hiệu quả của nén đường đi.
 
-Điều cần nhớ:
+## 12. Ví dụ chuỗi thao tác
 
-- `α(n)` không phải hằng số về mặt toán học; nó vẫn tăng không giới hạn khi `n` tiến tới vô hạn.
-- Với kích thước thực tế, giá trị của nó thường chỉ là một số rất nhỏ.
-- Không nên thay `α(n)` bằng `1` trong một chứng minh tiệm cận tổng quát chỉ vì nó nhỏ trong các ví dụ thông thường.
+Xét sáu phần tử \(1,\ldots,6\). Ta thực hiện:
 
-## 9. Vì sao đây là phân tích khấu hao, không phải kỳ vọng?
+~~~text
+MAKE-SET(1), ..., MAKE-SET(6)
+UNION(1, 2)
+UNION(3, 4)
+UNION(1, 3)
+FIND(4)
+UNION(5, 6)
+UNION(1, 5)
+FIND(2)
+FIND(6)
+~~~
 
-Chi phí khấu hao và chi phí kỳ vọng đều có thể tạo ra một con số trung bình nhỏ cho thao tác, nhưng chúng dựa trên lập luận khác nhau.
+Sau các phép hợp, mọi phần tử có thể thuộc cùng một tập. Kết quả đại diện của **FIND(2)** và **FIND(6)** phải giống nhau.
 
-**Phân tích khấu hao** xét tổng chi phí của một chuỗi thao tác hợp lệ. Nó không cần giả định các thao tác được chọn ngẫu nhiên. Một thao tác riêng lẻ có thể tốn `O(log n)` hoặc nhiều hơn mức khấu hao, nhưng tổng chi phí của chuỗi vẫn bị chặn bởi `O(n + m α(n))`.
+Khi **FIND(4)** đi qua một số nút trung gian, nén đường đi có thể nối **4** trực tiếp đến gốc. Một lần **FIND(6)** sau đó cũng có thể rút ngắn đường đi cho **6**. Nếu tiếp tục hỏi các phần tử này nhiều lần, độ sâu đường tìm thường rất nhỏ.
 
-**Phân tích kỳ vọng** lấy trung bình theo một phân phối xác suất, chẳng hạn ngẫu nhiên nội tại của thuật toán hoặc phân phối đầu vào. Cận kỳ vọng cần nêu rõ nguồn ngẫu nhiên.
+Điều cần lưu ý là đại diện cụ thể phụ thuộc thứ tự hợp và quy tắc phá hòa rank. Không nên giả định một phần tử cố định luôn là gốc; chỉ cần mọi phần tử trong cùng tập trả về cùng đại diện.
 
-DSU với hợp theo hạng và nén đường đi là một cấu trúc dữ liệu tất định. Cận nghịch đảo Ackermann là cận khấu hao cho chuỗi thao tác; không cần giả định thao tác hoặc đầu vào được chọn ngẫu nhiên.
+## 13. DSU trong thuật toán Kruskal
 
-## 10. Một thao tác riêng lẻ có thể đắt hơn cận khấu hao
+Thuật toán Kruskal tìm cây khung nhỏ nhất của đồ thị vô hướng có trọng số:
 
-Không được diễn giải `O(α(n))` như một cận worst-case cho từng lần gọi `FIND`. Trước khi đường đi được nén, một lần tìm có thể phải đi qua nhiều mức của cây. Với hợp theo hạng, chiều cao cây bị chặn bởi `O(log n)`, vì vậy cận worst-case đơn giản cho một lần `FIND` vẫn có thể là `O(log n)`.
+1. Sắp xếp các cạnh theo trọng số không giảm.
+2. Ban đầu mỗi đỉnh là một tập riêng.
+3. Duyệt từng cạnh \((u,v)\).
+4. Nếu **FIND(u)** khác **FIND(v)**, thêm cạnh vào cây khung và gọi **UNION(u,v)**.
+5. Dừng khi đã chọn \(V-1\) cạnh hoặc hết cạnh.
 
-Sau khi một đường đi được nén, các lần tìm sau trên những nút đó thường rẻ hơn. Phân tích khấu hao tính đến sự cải thiện này trên toàn chuỗi. Nói cách khác:
+Mã giả:
 
-- **Worst-case của một thao tác:** chi phí lớn nhất của một lần chạy riêng lẻ trong trạng thái cấu trúc có thể có.
-- **Amortized cost:** giới hạn trung bình theo chuỗi, được chứng minh bằng tổng chi phí hoặc phương pháp thế năng.
-- **Expected cost:** trung bình theo một phân phối xác suất.
+~~~text
+KRUSKAL(V, E):
+    for each vertex v:
+        MAKE-SET(v)
 
-Đây là ba khái niệm khác nhau và không thể thay thế cho nhau.
+    sort E by nondecreasing weight
+    result = empty set
 
-## 11. Trực giác của chứng minh khấu hao
+    for each edge (u, v) in E:
+        if FIND(u) != FIND(v):
+            add (u, v) to result
+            UNION(u, v)
 
-Chứng minh đầy đủ cận nghịch đảo Ackermann khá kỹ thuật. Ở mức định hướng, có thể hiểu qua hai tính chất:
+    return result
+~~~
 
-1. **Hạng tăng có kiểm soát.** Một nút chỉ có thể đạt hạng cao nếu cây chứa nó đã được hợp với các cây có hạng tương ứng; vì vậy số nút ở hạng `r` cần tăng ít nhất theo cấp số nhân.
-2. **Nén đường đi làm tiến triển qua các mức hạng.** Khi `FIND` đi qua các nút rồi nén chúng về gốc, các lần tìm sau không phải trả lại toàn bộ chi phí trên cùng đường đi. Các nút được phân nhóm theo những khoảng hạng tăng rất nhanh; số nhóm cần đi qua bị chặn bởi hàm nghịch đảo Ackermann.
+Với \(V\) đỉnh và \(E\) cạnh:
 
-Phương pháp thế năng có thể gán một đại lượng tiềm năng cho cấu trúc để ghi nhận phần lợi ích do các liên kết cha đã được rút ngắn. Một thao tác có chi phí thực tế lớn có thể làm giảm thế năng, bù lại một phần chi phí của nó. Tổng chi phí khấu hao được chặn bằng tổng chi phí thực tế cộng phần thay đổi thế năng.
+- Khởi tạo DSU tốn \(O(V)\).
+- Có tối đa \(O(E)\) lần tìm đại diện.
+- Có tối đa \(V-1\) lần hợp thành công.
+- DSU tốn \(O((V+E)\alpha(V))\) theo cận tổng quát.
+- Sắp xếp cạnh tốn \(O(E\log E)\).
 
-Điểm quan trọng không phải ghi nhớ từng bước chứng minh, mà là hiểu vì sao không thể phân tích mỗi lần `FIND` độc lập rồi nhân cận `O(log n)` cho toàn bộ chuỗi: cách đó bỏ qua việc các lần tìm trước làm cấu trúc rẻ hơn cho các lần tìm sau.
-
-## 12. Ví dụ sử dụng DSU trong Kruskal
-
-Thuật toán Kruskal sắp xếp các cạnh theo trọng số tăng dần, rồi lần lượt thêm cạnh nếu hai đầu mút hiện nằm trong hai thành phần khác nhau. DSU giúp kiểm tra và hợp nhất các thành phần:
-
-```python
-def kruskal(n, edges):
-    dsu = DSU(n)
-    total_weight = 0
-    chosen = []
-
-    for weight, u, v in sorted(edges):
-        if dsu.union(u, v):
-            total_weight += weight
-            chosen.append((u, v))
-            if len(chosen) == n - 1:
-                break
-
-    return total_weight, chosen
-```
-
-Với `V` đỉnh và `E` cạnh:
-
-- Sắp xếp cạnh tốn `O(E log E)` trong mô hình so sánh.
-- Khởi tạo DSU tốn `O(V)`.
-- Có tối đa `E` lần thử hợp nhất; mỗi lần gồm hai thao tác tìm và một thao tác cập nhật hằng số.
-- Tổng chi phí DSU là `O(V + E α(V))` theo cận khấu hao.
-
-Vì `α(V)` tăng rất chậm và thường nhỏ, chi phí sắp xếp thường chi phối tổng thời gian Kruskal. Nhưng trong phân tích tổng thể, vẫn cần nêu cả chi phí DSU và điều kiện của cận.
-
-## 13. Bộ nhớ của DSU
-
-DSU dùng hai mảng `parent` và `rank`, mỗi mảng có `n` phần tử. Vì vậy, bộ nhớ cấu trúc là:
+Vì vậy thời gian tổng thường được viết:
 
 \[
-M(n)=\Theta(n)
+O(E\log E+(V+E)\alpha(V)).
 \]
 
-Nếu dùng `size` thay cho `rank`, mảng `size` cũng có `n` phần tử và bậc bộ nhớ không đổi. Phiên bản `FIND` đệ quy sử dụng stack theo độ sâu đường đi; với hợp theo hạng, độ sâu trước khi nén bị chặn bởi `O(log n)`. Phiên bản lặp tránh phần stack này và vẫn giữ bộ nhớ cấu trúc `Θ(n)`.
+Trong đồ thị đơn, \(\alpha(V)\) rất nhỏ và phần sắp xếp thường chi phối. Dù vậy, DSU vẫn cần được cài đúng để tránh làm các phép kiểm tra chu trình trở nên đắt.
 
-Nén đường đi cập nhật các phần tử trong mảng `parent` tại chỗ, không cần tạo một bản sao cây mới. Vì vậy, nó cải thiện chi phí tìm kiếm mà không làm tăng bậc bộ nhớ phụ.
+## 14. DSU để đếm thành phần liên thông
 
-## 14. Những lỗi thường gặp
+Trong đồ thị vô hướng, ban đầu mỗi đỉnh là một thành phần riêng. Với mỗi cạnh \((u,v)\), hai đỉnh được nối nên ta thực hiện **UNION(u,v)**.
 
-- **Chỉ dùng `FIND` rồi hợp theo thứ tự tùy ý:** có thể tạo cây rất cao; cần hợp theo hạng hoặc kích thước.
-- **Coi rank luôn bằng chiều cao hiện tại:** nén đường đi làm chiều cao giảm nhưng rank không giảm.
-- **Tăng rank sau mọi lần hợp:** chỉ tăng khi hai gốc có rank bằng nhau.
-- **Gắn gốc cao hơn dưới gốc thấp hơn:** làm mất bảo đảm chiều cao logarithm của union by rank.
-- **Nén đường đi nhưng không trả về gốc:** `FIND` phải trả đại diện của toàn bộ tập, không phải nút trung gian.
-- **Nghĩ mọi thao tác có worst-case `O(α(n))`:** đây là cận khấu hao cho chuỗi; một thao tác riêng lẻ vẫn có thể tốn `O(log n)`.
-- **Gọi cận là expected time:** kết quả DSU chuẩn là cận khấu hao tất định, không dựa vào lựa chọn ngẫu nhiên.
-- **Bỏ qua khởi tạo:** với `n` phần tử, cần tính `O(n)` thao tác tạo tập ban đầu.
-- **Dùng α(n) như hằng số toán học:** hàm vẫn không bị chặn, dù rất nhỏ trong phạm vi thực tế.
+Sau khi xử lý mọi cạnh:
 
-Khi phân tích DSU, hãy bắt đầu từ biểu diễn cây và xác định chi phí của `FIND` và `UNION`. Hợp theo hạng giới hạn chiều cao cây; nén đường đi làm các lần tìm sau ngắn hơn. Cận `O(n + m α(n))` mô tả tổng chi phí của cả chuỗi thao tác sau khi tính chi phí khởi tạo, nên cần được diễn giải như một bảo đảm khấu hao. Đây là ví dụ điển hình cho việc phân tích chuỗi thao tác thay vì đánh giá từng thao tác một cách tách rời.
+- Hai đỉnh \(u,v\) liên thông khi và chỉ khi **FIND(u) == FIND(v)**.
+- Số thành phần liên thông bằng số gốc còn lại.
+
+Có thể duy trì bộ đếm **components**:
+
+~~~text
+components = n
+
+UNION(x, y):
+    rx = FIND(x)
+    ry = FIND(y)
+
+    if rx == ry:
+        return false
+
+    link roots using rank or size
+    components = components - 1
+    return true
+~~~
+
+Chỉ giảm bộ đếm khi hai gốc khác nhau. Nếu gọi **UNION** trên hai phần tử đã cùng tập, số thành phần không đổi.
+
+Với \(E\) cạnh, việc xây các thành phần liên thông dùng \(O((V+E)\alpha(V))\) thời gian và \(O(V)\) bộ nhớ cho DSU, ngoài bộ nhớ lưu đồ thị nếu cần.
+
+## 15. DSU và bài toán tương đương
+
+DSU cũng mô hình hóa quan hệ tương đương khi các thao tác chỉ hợp nhất lớp tương đương:
+
+- Mỗi phần tử ban đầu thuộc một lớp riêng.
+- Một yêu cầu tương đương giữa \(x\) và \(y\) làm hợp hai lớp nếu chúng khác nhau.
+- **FIND** kiểm tra hai phần tử có cùng lớp hay không.
+
+Ví dụ, trong một hệ thống gộp tài khoản theo các định danh được xác nhận là cùng chủ thể, DSU có thể duy trì các nhóm sau khi nhận từng quan hệ nối. Tuy nhiên, DSU chỉ biểu diễn phân hoạch hiện tại; nó không lưu đầy đủ lý do hoặc lịch sử quan hệ nếu ứng dụng cần truy vấn các thông tin đó.
+
+## 16. Giới hạn của DSU
+
+DSU chuẩn hỗ trợ hợp nhất các tập, nhưng không hỗ trợ tách một tập thành hai tập tùy ý.
+
+Các thao tác được hỗ trợ hiệu quả:
+
+- Tạo tập đơn.
+- Tìm đại diện.
+- Hợp hai tập.
+- Kiểm tra hai phần tử có cùng tập.
+- Đếm số tập nếu duy trì bộ đếm.
+
+Các thao tác không được DSU chuẩn hỗ trợ trực tiếp:
+
+- Xóa một phần tử khỏi tập mà vẫn giữ chính xác cấu trúc phân hoạch.
+- Tách một tập đã hợp thành hai tập.
+- Xóa một cạnh bất kỳ khỏi đồ thị động rồi cập nhật thành phần liên thông trong mọi trường hợp.
+- Trả lời lịch sử các phép hợp nếu không lưu lịch sử riêng.
+
+Nén đường đi còn làm thay đổi các con trỏ cha trong thao tác **FIND**. Điều này hoàn toàn hợp lệ với DSU thông thường, nhưng không phù hợp nếu ứng dụng cần duy trì một cây lịch sử bất biến hoặc hoàn tác thao tác. Khi cần rollback, thường dùng DSU không nén đường đi kết hợp hợp theo kích thước và một ngăn xếp ghi lại thay đổi.
+
+## 17. DSU có rollback: đánh đổi giữa nén và hoàn tác
+
+Trong một số bài toán xử lý truy vấn ngoại tuyến, ta cần hoàn tác các phép hợp sau khi rời một nhánh tìm kiếm. Nén đường đi sửa nhiều con trỏ cha trong một lần **FIND**, khiến việc ghi lại và hoàn tác mọi thay đổi phức tạp hơn.
+
+Một biến thể rollback thường:
+
+- Dùng hợp theo kích thước để giới hạn chiều cao \(O(\log n)\).
+- Không dùng path compression.
+- Trước mỗi thay đổi, ghi lại các giá trị cũ vào một ngăn xếp.
+- Khi rollback, khôi phục các giá trị theo thứ tự ngược.
+
+Với hợp theo kích thước mà không nén đường đi, mỗi thao tác **FIND** có cận \(O(\log n)\). Một lần hợp chỉ thay đổi số hằng trạng thái, nên có thể ghi lại các thay đổi trong \(O(1)\) bản ghi. Đổi lại, ta không đạt cận Ackermann ngược của DSU có nén đường đi.
+
+Đây là ví dụ cho thấy tối ưu thời gian của một cấu trúc dữ liệu phải xét toàn bộ yêu cầu: nếu cần hoàn tác, kỹ thuật làm phẳng cây có thể không còn phù hợp.
+
+## 18. Bộ nhớ của DSU
+
+Với \(n\) phần tử, DSU chuẩn lưu:
+
+- Mảng **parent**: \(O(n)\).
+- Mảng **rank** hoặc **size**: \(O(n)\).
+- Một số biến phụ và bộ đếm: \(O(1)\).
+
+Tổng bộ nhớ:
+
+\[
+S(n)=O(n).
+\]
+
+Mỗi phần tử có đúng một nút trong rừng cây. Không cần lưu danh sách thành viên của từng tập để thực hiện **FIND** hoặc **UNION**.
+
+Nếu dùng **FIND** đệ quy, ngăn xếp lời gọi có độ sâu tối đa \(O(\log n)\) khi kết hợp hợp theo rank hoặc kích thước. Phiên bản lặp tránh stack đệ quy, nhưng vẫn dùng \(O(n)\) bộ nhớ cho các mảng DSU.
+
+## 19. Cận thời gian theo từng cấu hình
+
+| Cấu hình | FIND xấu nhất cho một lần | Tổng chuỗi điển hình |
+|---|---:|---:|
+| Nối tùy ý, không nén | \(O(n)\) | Có thể \(O(mn)\) |
+| Hợp theo kích thước/rank, không nén | \(O(\log n)\) | \(O(m\log n)\) |
+| Hợp theo kích thước/rank và nén đường đi | \(O(\log n)\) là cận đơn giản cho một lần | \(O((n+m)\alpha(n))\) khấu hao |
+
+Ở đây \(m\) là số thao tác **FIND** và **UNION**, chưa tính \(n\) lần **MAKE-SET**. Cận xấu nhất \(O(\log n)\) cho một lần trong cấu hình cuối là cận an toàn từ rank; định lý khấu hao cho tổng chuỗi chặt hơn.
+
+## 20. Cách đọc một chuỗi thao tác khi phân tích
+
+Khi đề bài cho một chuỗi DSU, hãy:
+
+1. Đếm số phần tử được tạo.
+2. Đếm số lần **FIND** được gọi trực tiếp và số lần phát sinh bên trong **UNION**.
+3. Đếm số lần hợp thực sự thành công; **UNION** hai phần tử cùng tập không thay đổi cây.
+4. Xác định có dùng hợp theo rank hay kích thước không.
+5. Xác định **FIND** có nén đường đi không.
+6. Chọn cận phù hợp: \(O(\log n)\) cho từng thao tác theo rank, hoặc \(O((n+m)\alpha(n))\) cho tổng chuỗi khi có cả hai kỹ thuật.
+7. Cộng chi phí khởi tạo, sắp xếp hoặc xử lý dữ liệu bên ngoài DSU.
+8. Báo cáo riêng bộ nhớ \(O(n)\).
+
+Không nhân cận khấu hao \(O(\alpha(n))\) với một thao tác riêng lẻ rồi gọi đó là cận xấu nhất của thao tác. Cũng không bỏ các lần **FIND** ẩn bên trong **UNION**.
+
+## 21. Đo thực nghiệm
+
+Để quan sát tác động của hai kỹ thuật, có thể chạy cùng một chuỗi thao tác trên ba cài đặt:
+
+1. Nối gốc tùy ý, không nén.
+2. Hợp theo rank hoặc kích thước, không nén.
+3. Hợp theo rank hoặc kích thước, có nén đường đi.
+
+Nên ghi:
+
+- Tổng số lần đọc **parent**.
+- Số lần cập nhật **parent**.
+- Chiều cao lớn nhất trước và sau các đợt **FIND**.
+- Thời gian tổng của chuỗi.
+- Số lần **UNION** không làm thay đổi cấu trúc vì hai phần tử đã cùng tập.
+
+Thử các chuỗi hợp theo thứ tự tạo cây dài, các truy vấn lặp lại trên phần tử sâu và chuỗi ngẫu nhiên. Cùng số phần tử nhưng thứ tự thao tác khác nhau có thể tạo số lần nén và chi phí quan sát khác nhau.
+
+Để phép đo có ý nghĩa, nên tách thời gian khởi tạo khỏi thời gian thao tác, chạy nhiều lần, và giữ cùng dữ liệu đầu vào giữa các phiên bản. Kết quả đo không thay thế định lý khấu hao: một bộ dữ liệu cụ thể không đại diện cho mọi chuỗi thao tác hợp lệ.
+
+## 22. Quy trình chọn và cài DSU
+
+Khi giải bài toán bằng DSU:
+
+1. **Kiểm tra tính phù hợp:** bài toán có chỉ cần hợp nhất các nhóm và kiểm tra cùng nhóm hay cần tách/xóa?
+2. **Xác định phần tử:** ánh xạ mỗi đối tượng về một chỉ số từ 1 đến \(n\).
+3. **Khởi tạo:** đặt \(parent[x]=x\); đặt \(rank[x]=0\) hoặc \(size[x]=1\).
+4. **Chọn quy tắc hợp:** dùng rank hoặc kích thước để nối cây nhỏ hơn dưới cây lớn hơn.
+5. **Cài FIND:** nén đường đi nếu không cần rollback hoặc giữ lịch sử cây.
+6. **Cài UNION:** luôn tìm gốc trước; nếu hai gốc bằng nhau thì không hợp lần nữa.
+7. **Duy trì thông tin phụ:** số thành phần, kích thước tập hoặc dữ liệu gốc chỉ cập nhật tại gốc mới.
+8. **Phân tích cả chuỗi:** tính số thao tác và dùng cận khấu hao khi có cả hai kỹ thuật.
+9. **Kiểm tra đúng đắn:** bảo đảm mỗi phần tử có đúng một gốc và các phép hợp không làm mất phân hoạch.
+10. **Kiểm tra trường hợp biên:** hợp một phần tử với chính nó, hợp hai phần tử đã cùng tập, phần tử chưa được tạo và chuỗi chỉ có MAKE-SET.
+
+## 23. Những lỗi thường gặp
+
+- **Chỉ dùng nén đường đi mà không có quy tắc hợp phù hợp:** không thể viện dẫn trực tiếp định lý chuẩn của cấu hình kết hợp rank/size và nén đường đi.
+- **Nối gốc tùy ý:** cây có thể cao tuyến tính và **FIND** có thể tốn \(O(n)\).
+- **Dùng rank như chiều cao thật:** rank không giảm sau nén, nên không còn bằng chiều cao hiện tại.
+- **So sánh rank của phần tử bất kỳ:** quyết định hợp phải dùng rank của hai gốc do **FIND** trả về.
+- **Cập nhật size ở nút không phải gốc:** chỉ kích thước tại gốc đại diện mới có ý nghĩa cho lần hợp tiếp theo.
+- **Tăng rank khi hai rank khác nhau:** rank chỉ tăng khi hai gốc có rank bằng nhau và một gốc được nối dưới gốc kia.
+- **Quên kiểm tra hai gốc đã bằng nhau:** hợp hai phần tử cùng tập không được nối gốc vào chính nó hoặc giảm sai bộ đếm thành phần.
+- **Gọi \(O(\alpha(n))\) là cận xấu nhất cho từng thao tác:** đây là cận khấu hao của chuỗi, không phải cận riêng lẻ.
+- **Nhầm khấu hao với kỳ vọng:** phân tích khấu hao không cần phân phối xác suất.
+- **Dùng DSU chuẩn cho thao tác tách tập:** DSU không hỗ trợ trực tiếp xóa cạnh hoặc chia một tập thành các tập con.
+- **Bỏ qua FIND bên trong UNION:** mỗi lần hợp thường thực hiện hai lần tìm đại diện.
+
+## 24. Tự kiểm tra
+
+**Câu 1.** DSU duy trì thông tin gì?
+
+**Đáp án:** DSU duy trì một phân hoạch các phần tử thành các tập rời nhau, thường biểu diễn mỗi tập bằng một cây có gốc đại diện.
+
+**Câu 2.** Hợp theo kích thước nối cây nào vào cây nào?
+
+**Đáp án:** Nối gốc của cây nhỏ hơn làm con của gốc cây lớn hơn, rồi cộng kích thước tại gốc mới.
+
+**Câu 3.** Vì sao hợp theo kích thước giới hạn chiều cao \(O(\log n)\)?
+
+**Đáp án:** Mỗi lần độ sâu một phần tử tăng, kích thước tập chứa nó ít nhất tăng gấp đôi. Kích thước không vượt \(n\), nên độ sâu tăng tối đa \(\log_2 n\) lần.
+
+**Câu 4.** Rank có phải chiều cao thật của cây sau nén đường đi không?
+
+**Đáp án:** Không. Rank là cận trên lịch sử được dùng khi hợp; nén đường đi làm chiều cao thật giảm nhưng không giảm rank.
+
+**Câu 5.** Nén đường đi thực hiện điều gì?
+
+**Đáp án:** Khi tìm gốc, nó nối các nút trên đường tìm trực tiếp đến gốc, giữ nguyên đại diện nhưng làm các lần tìm sau ngắn hơn.
+
+**Câu 6.** Cận \(O(\alpha(n))\) áp dụng cho đại lượng nào?
+
+**Đáp án:** Đó là cận khấu hao trên mỗi thao tác trong một chuỗi khi kết hợp hợp theo rank/kích thước với nén đường đi; tổng thời gian có dạng \(O((n+m)\alpha(n))\).
+
+**Câu 7.** Phân tích khấu hao khác phân tích kỳ vọng như thế nào?
+
+**Đáp án:** Khấu hao chặn tổng chi phí cho chuỗi thao tác hợp lệ mà không cần xác suất; kỳ vọng lấy trung bình theo một phân phối xác suất.
+
+**Câu 8.** Vì sao DSU chuẩn không thích hợp nếu cần xóa một cạnh bất kỳ và tách lại thành phần liên thông?
+
+**Đáp án:** Các phép hợp đã làm mất thông tin cấu trúc cần để tách tập. DSU chuẩn hỗ trợ hợp nhất đơn điệu, không có phép chia tập tổng quát.
+
+## Kết luận
+
+DSU biểu diễn mỗi tập rời nhau bằng một cây có gốc đại diện. Hợp theo kích thước hoặc rank bảo đảm cây không quá sâu, với chiều cao \(O(\log n)\); nén đường đi làm phẳng các đường đã tìm và giúp những thao tác tiếp theo rẻ hơn. Khi kết hợp hai kỹ thuật, tổng chi phí của \(n\) lần khởi tạo và \(m\) thao tác **FIND/UNION** được chặn bởi \(O((n+m)\alpha(n))\), tức chi phí khấu hao gần như hằng số trên mỗi thao tác nhưng không phải \(O(1)\) chính xác. Phải phân biệt cận cho một thao tác với cận cho cả chuỗi, và phân tích khấu hao với kỳ vọng xác suất. DSU đặc biệt hữu ích cho Kruskal và thành phần liên thông, nhưng không hỗ trợ tách tập hoặc xóa cạnh tùy ý; khi cần rollback, thường phải đánh đổi nén đường đi để giữ lịch sử thay đổi đơn giản.

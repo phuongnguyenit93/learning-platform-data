@@ -1,112 +1,363 @@
 # Giới hạn dừng tác vụ bằng yêu cầu ngắt
 
-## 1. Gửi yêu cầu dừng khác với công việc đã dừng
+## 1. Bài toán: vì sao không thể dừng task tùy ý một cách an toàn?
 
-Khi một phép tính không còn cần thiết, nơi gọi thường dùng `future.cancel(true)` để yêu cầu hủy và cho phép ngắt luồng thực thi. Nếu đang đóng cả bộ thực thi, có thể dùng `shutdownNow()` để cố ngăn công việc chờ và ngắt việc đang chạy.
+Trong ứng dụng Java, một tác vụ có thể đang chạy trong thread riêng hoặc worker do `ExecutorService` quản lý. Khi người dùng hủy yêu cầu, hết thời hạn xử lý hoặc hệ thống bắt đầu shutdown, ứng dụng cần yêu cầu tác vụ dừng.
 
-Nhưng một tác vụ đang chạy không phải tệp có thể xóa khỏi hàng đợi. Nó đã có luồng thực hiện, có thể đang giữ khóa, gọi thư viện hoặc tạo tác động ra bên ngoài.
+Một hiểu lầm thường gặp là nghĩ rằng gọi `Future.cancel(true)` sẽ lập tức kết thúc mã đang chạy. Thực tế, **interrupt là tín hiệu yêu cầu thread hợp tác dừng**. JVM không cưỡng bức kết thúc một tác vụ Java tùy ý chỉ vì một thread khác gọi `interrupt()`.
 
-Vì vậy cần phân biệt ba sự kiện:
+Cơ chế này được gọi là **cooperative cancellation**:
 
-1. **Yêu cầu dừng được gửi**.
-2. **Đối tượng kết quả được đánh dấu hủy**.
-3. **Thân tác vụ thực sự thoát và dọn tài nguyên**.
+1. Một thành phần gửi yêu cầu ngắt tới thread đang thực thi.
+2. Thread đích nhận tín hiệu qua interrupt status hoặc một thao tác blocking có thể bị ngắt.
+3. Mã tác vụ kiểm tra tín hiệu, thoát khỏi vòng xử lý ở điểm an toàn và dọn dẹp tài nguyên.
+4. Thành phần điều phối chờ xác nhận tác vụ thực sự kết thúc nếu nghiệp vụ cần biết thời điểm hoàn tất.
 
-Ba sự kiện có thể xảy ra ở những thời điểm khác nhau. Một cơ chế hủy có thể giải quyết trạng thái kết quả trước khi công việc vật lý kịp kết thúc.
+Java 5 đưa vào `Callable`, `Future` và các API executor, cung cấp cách quản lý task và yêu cầu hủy có kiểm soát. Nguyên tắc interrupt vẫn là nền tảng trong Java hiện đại.
 
-Bài này tập trung vào giới hạn của yêu cầu ngắt, không coi việc Future đã hủy là bảo đảm mọi xử lý đã dừng.
+Sau bài học, bạn có thể:
 
-## 2. Ngắt là một giao thức hợp tác
+- Phân biệt trạng thái Future bị hủy với thread thực thi đã kết thúc.
+- Hiểu `cancel(true)` và `cancel(false)`.
+- Xử lý đúng `InterruptedException` và interrupt status.
+- Viết task kiểm tra yêu cầu hủy tại những điểm an toàn.
+- Nhận diện các API blocking có thể phản hồi interrupt.
+- Phân biệt hủy một task, shutdown executor và timeout chờ kết quả.
+- Tránh nuốt tín hiệu interrupt hoặc dùng cơ chế dừng thread không an toàn.
 
-`Thread.interrupt()` gửi tín hiệu tới luồng đích. Trong nhiều trường hợp nó đặt trạng thái ngắt; với một số lời gọi chặn có hỗ trợ ngắt, lời gọi có thể báo `InterruptedException` hoặc phản hồi theo hợp đồng riêng.
+## 2. Interrupt là tín hiệu, không phải lệnh cưỡng bức dừng
 
-Nó không tự chèn một lệnh `return` vào vòng lặp của ứng dụng.
+Một thread có trạng thái interrupt. Thread khác có thể gọi:
 
-Một tác vụ đáp ứng ngắt thường cần:
+```java
+Thread worker = ...;
+worker.interrupt();
+```
 
-- Có điểm nhận biết tín hiệu, qua trạng thái ngắt hoặc ngoại lệ.
-- Có đường thoát khỏi luồng xử lý chính.
-- Dọn tài nguyên và chuyển trạng thái nghiệp vụ thích hợp.
-- Không tiếp tục công việc như thể chưa có yêu cầu dừng.
+Lời gọi này **yêu cầu ngắt** thread đích. Nó không trực tiếp kết thúc thread và cũng không tự rollback các thay đổi mà task đã thực hiện.
 
-Nếu thiếu một mắt xích, yêu cầu ngắt có thể đã được gửi đúng nhưng tác vụ vẫn không kết thúc.
-
-Các quy tắc của luồng được mô tả trong [Thread API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html).
-
-### Không có thời hạn phản hồi cố định
-
-Java không bảo đảm rằng mọi tác vụ sẽ dừng trong 100 ms hay một giây sau `interrupt()`. Thời gian phản hồi phụ thuộc điểm kiểm tra, thao tác chặn, thư viện được gọi, quá trình dọn dẹp và khả năng được bộ lập lịch cấp CPU.
-
-Một tác vụ chỉ kiểm tra ngắt giữa các đơn vị công việc kéo dài mười giây có thể phản hồi chậm dù logic kiểm tra về mặt ý tưởng là đúng.
-
-## 3. Những trường hợp ngắt không làm tác vụ dừng như mong đợi
-
-| Trường hợp | Vì sao yêu cầu chưa đủ? | Hướng xử lý cần xem xét |
-|---|---|---|
-| Vòng lặp tính toán không kiểm tra cờ | Không có điểm hợp tác | Thêm điểm kiểm tra ở ranh giới đơn vị công việc |
-| Bắt `InterruptedException` rồi tiếp tục vô hạn | Tín hiệu bị tiêu thụ nhưng không đổi luồng điều khiển | Truyền ngoại lệ hoặc thoát theo chính sách |
-| Khôi phục cờ rồi thử lại liên tục cùng lời gọi chặn | Có thể lặp ngoại lệ ngay | Giữ tín hiệu và dừng hoặc chuyển giai đoạn |
-| Chờ đi vào `synchronized` | Xin monitor không được hủy chỉ bằng ngắt | Xem lại thiết kế khóa hoặc cách xin khóa hỗ trợ ngắt |
-| I/O hoặc thư viện không hỗ trợ hủy bằng ngắt | Cơ chế chặn không có hợp đồng phản hồi tương ứng | Timeout hoặc API hủy/đóng tài nguyên cụ thể |
-| Dọn dẹp cũng chặn vô hạn | Thân xử lý đã dừng nhưng bước kết thúc chưa xong | Thiết kế dọn dẹp có giới hạn |
-
-Không có một lệnh gọi lặp lại `interrupt()` nào tự bổ sung điểm hợp tác còn thiếu trong tác vụ.
-
-### Kiểm tra cờ cho vòng lặp
-
-Mã minh họa:
+Nếu thread đang chạy mã tính toán thông thường, interrupt thường chỉ đặt interrupt status. Task cần chủ động kiểm tra:
 
 ```java
 while (!Thread.currentThread().isInterrupted()) {
-    processOneUnit();
+    doOneUnitOfWork();
 }
 ```
 
-`processOneUnit()` do ứng dụng định nghĩa. Nếu bản thân nó chặn vô hạn mà không hỗ trợ ngắt, điểm kiểm tra ở đầu vòng lặp vẫn chưa giải quyết được vấn đề.
+Khi nhận thấy tín hiệu, task nên dừng ở ranh giới an toàn, giải phóng tài nguyên và trả quyền điều khiển.
 
-Nếu cần ném ngoại lệ để truyền lên tầng gọi:
+Nếu thread đang chờ trong một thao tác interruptible như `Thread.sleep()` hoặc `BlockingQueue.take()`, thao tác có thể ném `InterruptedException` để báo rằng việc chờ đã bị ngắt.
+
+### 2.1. Interrupt status và hai phương thức kiểm tra
+
+Java cung cấp hai cách kiểm tra thường gặp:
+
+| API | Ý nghĩa | Có xóa interrupt status? |
+| --- | --- | --- |
+| `Thread.currentThread().isInterrupted()` | Kiểm tra trạng thái của thread hiện tại | Không |
+| `Thread.interrupted()` | Kiểm tra trạng thái của thread hiện tại | Có, đọc xong sẽ xóa trạng thái |
+
+Ví dụ:
 
 ```java
-if (Thread.interrupted()) {
-    throw new InterruptedException("Work interrupted");
+Thread.currentThread().interrupt();
+
+System.out.println(Thread.currentThread().isInterrupted()); // true
+System.out.println(Thread.interrupted());                   // true
+System.out.println(Thread.currentThread().isInterrupted()); // false
+```
+
+`Thread.interrupted()` là phương thức static kiểm tra **thread hiện tại**, đồng thời xóa trạng thái. Nếu chỉ muốn biết task có nên dừng không, `isInterrupted()` thường phù hợp hơn vì nó không tiêu thụ tín hiệu.
+
+Không gọi `Thread.interrupted()` tùy tiện trong một thư viện hoặc vòng lặp nếu bạn không có chủ đích xử lý tín hiệu. Việc xóa cờ có thể khiến tầng gọi phía trên không còn biết task đã được yêu cầu dừng.
+
+### 2.2. Khi nào interrupt status bị xóa?
+
+Một số thao tác blocking có thể ném `InterruptedException` khi nhận interrupt. Khi exception được ném, interrupt status của thread thường được **xóa** theo hợp đồng của những API này.
+
+Ví dụ:
+
+```java
+try {
+    Thread.sleep(10_000);
+} catch (InterruptedException interrupted) {
+    System.out.println(Thread.currentThread().isInterrupted()); // false
 }
 ```
 
-`Thread.interrupted()` kiểm tra và xóa cờ của luồng hiện tại. `isInterrupted()` chỉ đọc, không xóa. Chọn theo cách truyền tín hiệu mà phương thức đang sử dụng.
+Vì vậy, nếu bắt exception rồi không truyền tiếp, không kết thúc task hoặc không khôi phục interrupt status, tín hiệu ngắt có thể bị mất.
 
-## 4. Future bị hủy có thể đi trước thời điểm thân tác vụ thoát
+Đây là một trong những nguyên nhân phổ biến khiến ứng dụng không shutdown đúng hạn.
 
-Với `FutureTask`, là triển khai thông dụng cho công việc gửi bằng `submit` trong nhóm luồng tiêu chuẩn, một yêu cầu hủy thành công có thể khiến:
+## 3. Future.cancel(true) và cancel(false)
 
-- `isCancelled()` là `true`.
-- `isDone()` là `true`.
-- `get()` báo `CancellationException`.
-
-Những thông tin ấy nói về trạng thái Future. Chúng không phải bằng chứng rằng dòng mã cuối cùng của thân `Callable` đã chạy xong.
-
-Nếu công việc đang chạy và bỏ qua yêu cầu ngắt, nó vẫn có thể tiếp tục sử dụng CPU hoặc tài nguyên ngoài dù nơi gọi không còn nhận kết quả của nó. Hợp đồng đối tượng kết quả và thân xử lý phải được quan sát riêng khi điều đó có ý nghĩa.
-
-Chi tiết lớp kết quả được mô tả trong [FutureTask API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/FutureTask.html).
-
-### cancel(false) không yêu cầu ngắt
-
-Không được đọc `false` thành “chỉ hủy nếu chưa chạy” cho mọi triển khai. Với `FutureTask`, hủy có thể được chấp nhận khi công việc đang thực thi; `false` có nghĩa không dùng ngắt để cố dừng nó. Thân công việc có thể tiếp tục trong khi Future đã hủy.
-
-Nếu tác vụ đã hoàn tất hoặc không thể hủy, lời gọi có thể thất bại. Không giả định yêu cầu hủy luôn thắng cuộc đua với hoàn tất.
-
-### Các triển khai Future không giống hệt nhau
-
-`CompletableFuture.cancel(true)` không dùng tham số `true` để ngắt xử lý. Trong triển khai này, hủy là một dạng hoàn tất do lỗi; nó không trực tiếp điều khiển phép tính tạo kết quả như `FutureTask`.
-
-Vì vậy, không viết một quy tắc chung “mọi Future.cancel(true) đều ngắt luồng đang chạy”. Phải hiểu đối tượng đang dùng và quyền kiểm soát công việc của nó. Xem [CompletableFuture API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html#cancel(boolean)).
-
-## 5. Thí nghiệm Java 17+: Future đã hủy nhưng thân tác vụ còn sống
-
-Ví dụ sau **cố ý tạo một tác vụ không thoát khi nhận ngắt**, để chứng minh giới hạn. Nó chỉ kết thúc khi `main` mở chốt riêng. Đây là thí nghiệm có đường giải phóng rõ ràng, không phải mẫu xử lý ngắt nên sao chép vào công việc thật.
-
-Lưu thành **`InterruptLimitDemo.java`**:
+`Future<V>` biểu diễn kết quả tương lai của một task. Phương thức:
 
 ```java
+boolean cancel(boolean mayInterruptIfRunning);
+```
+
+yêu cầu hủy task và nhận tham số cho biết có được phép **thử interrupt thread đang chạy task** hay không.
+
+| Cách gọi | Task chưa bắt đầu | Task đang chạy | Future |
+| --- | --- | --- | --- |
+| `cancel(false)` | Nếu hủy thành công, task không được bắt đầu | Không yêu cầu interrupt thread; mã đang chạy có thể tiếp tục | Có thể chuyển sang trạng thái cancelled |
+| `cancel(true)` | Nếu hủy thành công, task không được bắt đầu | Executor/Future cố gắng interrupt thread đang chạy task | Có thể chuyển sang trạng thái cancelled |
+
+Những điểm phải nhớ:
+
+- `true` có nghĩa là **cho phép thử interrupt**, không phải bảo đảm task sẽ dừng.
+- `false` không yêu cầu interrupt thread đang chạy.
+- Khi hủy thành công, `isCancelled()` trả `true` và `get()` ném `CancellationException`.
+- Future có thể báo đã hoàn tất theo trạng thái API trong khi mã task vẫn đang chạy cleanup nếu task không phản hồi interrupt ngay.
+- Nếu task đã hoàn thành hoặc không thể hủy theo trạng thái hiện tại, `cancel` có thể trả `false`.
+
+### 3.1. Trạng thái Future không đồng nhất với vòng đời thread
+
+Ví dụ task bỏ qua interrupt:
+
+```java
+Callable<Void> task = () -> {
+    long end = System.nanoTime() + 5_000_000_000L;
+
+    while (System.nanoTime() < end) {
+        // Tính toán và cố tình không kiểm tra interrupt.
+    }
+    return null;
+};
+
+Future<Void> future = executor.submit(task);
+future.cancel(true);
+```
+
+Future có thể chuyển sang trạng thái cancelled, nhưng vòng tính toán không có điểm kiểm tra interrupt vẫn có thể tiếp tục chạy cho đến khi kết thúc tự nhiên.
+
+Do đó:
+
+```text
+future.isCancelled() == true
+không chứng minh thread đã ngừng chạy.
+```
+
+Nếu nghiệp vụ cần biết cleanup đã xong hoặc tài nguyên đã được giải phóng, hãy dùng một tín hiệu hoàn tất riêng như `CountDownLatch`, trạng thái task hoặc một giao thức shutdown được thiết kế rõ ràng.
+
+## 4. Xử lý InterruptedException đúng cách
+
+`InterruptedException` thường xuất hiện khi một thread đang chờ trong API interruptible. Cách xử lý phụ thuộc vào trách nhiệm của method.
+
+### 4.1. Có thể truyền exception lên tầng gọi
+
+Nếu method đã khai báo `throws InterruptedException`, cách đơn giản thường là để exception truyền lên:
+
+```java
+void waitForWork() throws InterruptedException {
+    queue.take();
+}
+```
+
+Caller chịu trách nhiệm quyết định dừng, cleanup hoặc truyền tiếp. Khi truyền nguyên exception lên, không cần gọi `interrupt()` lần nữa chỉ để khôi phục cờ; API đã dùng exception như tín hiệu điều khiển.
+
+### 4.2. Không thể truyền checked exception: khôi phục interrupt status
+
+`Runnable.run()` không khai báo `throws InterruptedException`. Nếu một Runnable bắt exception và không thể truyền lên theo chữ ký, thông lệ là khôi phục interrupt status rồi kết thúc hoặc chuyển tín hiệu theo hợp đồng riêng.
+
+```java
+Runnable task = () -> {
+    try {
+        performBlockingWork();
+    } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        return;
+    }
+};
+```
+
+Lời gọi `Thread.currentThread().interrupt()` đặt lại tín hiệu sau khi thao tác blocking đã xóa nó. Tầng điều phối hoặc code bao ngoài có thể nhận biết thread đang bị ngắt.
+
+Không nên bắt rồi chỉ ghi log:
+
+```java
+try {
+    queue.take();
+} catch (InterruptedException ignored) {
+    // Sai: nuốt tín hiệu, task tiếp tục như bình thường.
+}
+```
+
+### 4.3. Cleanup rồi truyền tiếp
+
+Nếu task sở hữu tài nguyên, hãy dọn dẹp trong `finally` và truyền exception:
+
+```java
+Callable<Integer> task = () -> {
+    Resource resource = openResource();
+
+    try {
+        return process(resource);
+    } finally {
+        resource.close();
+    }
+};
+```
+
+Nếu `process` gọi API ném `InterruptedException`, khối `finally` vẫn chạy khi stack unwind. Phương thức `call()` của `Callable` có thể khai báo `throws Exception`, nên exception có thể đi qua `FutureTask` và được quan sát qua `Future.get()` nếu Future chưa bị hủy trước đó.
+
+Trong thực tế, cleanup cũng có thể thất bại hoặc bị interrupt. Hãy định nghĩa rõ lỗi chính, lỗi cleanup và chính sách giải phóng tài nguyên; không để cleanup vô tình nuốt tín hiệu dừng.
+
+## 5. Viết task hợp tác dừng tại điểm an toàn
+
+Một task dài nên chia thành những đơn vị công việc có thể kiểm tra cancellation. Không nhất thiết phải kiểm tra sau từng lệnh; chọn điểm mà trạng thái đã nhất quán và tài nguyên có thể được giải phóng.
+
+Ví dụ xử lý batch:
+
+```java
+final class ImportTask implements Callable<Integer> {
+    private final List<Record> records;
+
+    ImportTask(List<Record> records) {
+        this.records = records;
+    }
+
+    @Override
+    public Integer call() throws InterruptedException {
+        int imported = 0;
+
+        for (Record record : records) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedException("Import cancelled");
+            }
+
+            validate(record);
+            persist(record);
+            imported++;
+        }
+
+        return imported;
+    }
+}
+```
+
+Ở đây mỗi record là một ranh giới kiểm tra. Nếu interrupt xuất hiện sau khi đã bắt đầu ghi một record, task hoàn thành phần cập nhật đang diễn ra rồi kiểm tra trước record tiếp theo.
+
+Tuy nhiên, nếu `persist(record)` có side effect không thể rollback, cần thêm transaction/idempotency hoặc trạng thái tiến độ. Interrupt không tự hoàn tác những record đã lưu.
+
+### 5.1. Kiểm tra trước và sau thao tác dài
+
+Với tác vụ có một số bước chờ:
+
+```java
+void processBatch() throws InterruptedException {
+    checkInterrupted();
+
+    loadInput();
+
+    checkInterrupted();
+
+    transformData();
+
+    checkInterrupted();
+
+    writeOutput();
+}
+
+private static void checkInterrupted() throws InterruptedException {
+    if (Thread.currentThread().isInterrupted()) {
+        throw new InterruptedException("Cancellation requested");
+    }
+}
+```
+
+Kiểm tra sau mỗi bước giúp task phản hồi nhanh hơn. Nhưng cần đặt kiểm tra tại **ranh giới nhất quán**: ví dụ không bỏ dở giữa một cập nhật nhiều bước nếu chưa có transaction hoặc cơ chế phục hồi.
+
+### 5.2. Vòng lặp tính toán không blocking
+
+Nếu task chỉ tính toán CPU, không gọi API blocking, nó phải tự kiểm tra:
+
+```java
+long calculate(long limit) throws InterruptedException {
+    long result = 0;
+
+    for (long i = 0; i < limit; i++) {
+        if ((i & 0x3FFF) == 0
+                && Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException("Calculation cancelled");
+        }
+
+        result += i;
+    }
+
+    return result;
+}
+```
+
+Kiểm tra theo từng nhóm bước giúp giảm overhead trong vòng lặp nóng. Chu kỳ kiểm tra cần được chọn theo yêu cầu latency và chi phí tính toán.
+
+## 6. Các API interruptible thường gặp
+
+Nhiều API chuẩn có thể phản hồi interrupt bằng `InterruptedException` hoặc cơ chế tương ứng:
+
+| API | Hành vi khi bị interrupt |
+| --- | --- |
+| `Thread.sleep(...)` | Ném `InterruptedException` |
+| `Object.wait(...)` | Ném `InterruptedException` |
+| `Thread.join(...)` | Ném `InterruptedException` |
+| `BlockingQueue.take()/put()` | Ném `InterruptedException` khi phải chờ |
+| `CountDownLatch.await()` | Ném `InterruptedException` khi chờ |
+| `Semaphore.acquire()` | Ném `InterruptedException` khi chờ permit |
+| `ReentrantLock.lockInterruptibly()` | Cho phép từ bỏ việc chờ lock khi bị interrupt |
+| `Condition.await()` | Ném `InterruptedException` khi chờ |
+| `Future.get()` | Thread đang chờ kết quả có thể bị interrupt |
+| `ExecutorService.awaitTermination()` | Thread chờ executor kết thúc có thể bị interrupt |
+
+Không phải mọi method đều có biến thể interruptible. Ví dụ `ReentrantLock.lock()` không cung cấp cùng hợp đồng chờ có thể ngắt như `lockInterruptibly()`.
+
+Ví dụ:
+
+```java
+Lock lock = new ReentrantLock();
+
+try {
+    lock.lockInterruptibly();
+    try {
+        updateSharedState();
+    } finally {
+        lock.unlock();
+    }
+} catch (InterruptedException interrupted) {
+    Thread.currentThread().interrupt();
+}
+```
+
+Nếu method có thể truyền exception lên, hãy cân nhắc khai báo `throws InterruptedException` thay vì khôi phục status ngay tại đây. Ví dụ trên minh họa trường hợp tầng hiện tại phải giữ chữ ký không checked exception.
+
+### 6.1. LockSupport.park có hành vi khác
+
+`LockSupport.park()` có thể trở về khi thread bị interrupt, nhưng nó **không xóa interrupt status** theo cách của các API ném `InterruptedException`. Nó cũng có thể trở về vì những lý do khác, nên caller cần kiểm tra điều kiện và trạng thái thread.
+
+Không dùng `park()` như một cách thay thế trực tiếp cho `sleep()` nếu bạn chưa hiểu quy tắc permit, spurious return và interrupt status.
+
+### 6.2. I/O không phải lúc nào cũng dừng chỉ bằng interrupt
+
+Không thể giả định mọi thao tác I/O đều phản hồi interrupt giống `Thread.sleep()`. Hành vi phụ thuộc API và loại tài nguyên.
+
+Với các kênh triển khai `InterruptibleChannel` trong Java NIO, interrupt trong lúc thread bị block có thể đóng channel và ném `ClosedByInterruptException`, đồng thời đặt interrupt status. Một số API I/O khác có thể cần timeout hoặc đóng resource từ thread quản lý.
+
+Thiết kế thực tế nên:
+
+- Dùng timeout cho network/database operation khi API hỗ trợ.
+- Giữ handle tài nguyên để thành phần quản lý có thể đóng khi cần.
+- Đọc hợp đồng interrupt của đúng API đang sử dụng.
+- Không giả định một lời gọi `interrupt()` sẽ đánh thức mọi loại I/O blocking.
+- Đảm bảo việc đóng resource an toàn khi task đang sử dụng.
+
+## 7. Ví dụ hoàn chỉnh: hủy Callable bằng Future.cancel(true)
+
+Ví dụ sau mô phỏng một tác vụ nhập dữ liệu. Task chờ giữa các bước bằng `sleep()`, nên phản hồi interrupt qua `InterruptedException`. Nó có `finally` để thông báo cleanup đã chạy.
+
+Lưu trong `CallableCancellationDemo.java`:
+
+```java
+import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -114,82 +365,77 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-public class InterruptLimitDemo {
-    public static void main(String[] args) throws Exception {
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        CountDownLatch started = new CountDownLatch(1);
-        CountDownLatch interruptObserved = new CountDownLatch(1);
-        CountDownLatch allowExit = new CountDownLatch(1);
-        CountDownLatch bodyExited = new CountDownLatch(1);
+public final class CallableCancellationDemo {
+
+    static final class ImportTask implements Callable<Integer> {
+        private final CountDownLatch cleanupDone;
+
+        ImportTask(CountDownLatch cleanupDone) {
+            this.cleanupDone = cleanupDone;
+        }
+
+        @Override
+        public Integer call() throws InterruptedException {
+            int imported = 0;
+
+            try {
+                while (imported < 100) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new InterruptedException("Cancellation requested");
+                    }
+
+                    // Đại diện cho một bước xử lý có thể chờ.
+                    TimeUnit.MILLISECONDS.sleep(100);
+                    imported++;
+
+                    System.out.println("Imported row " + imported);
+                }
+
+                return imported;
+            } finally {
+                // Đóng tài nguyên/ghi nhận trạng thái dừng trong ứng dụng thật.
+                System.out.println("Task cleanup completed");
+                cleanupDone.countDown();
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch cleanupDone = new CountDownLatch(1);
+        Future<Integer> future =
+                executor.submit(new ImportTask(cleanupDone));
 
         try {
-            Future<String> future = pool.submit(() -> {
-                boolean interrupted = false;
-                started.countDown();
-                try {
-                    for (;;) {
-                        try {
-                            allowExit.await();
-                            break;
-                        } catch (InterruptedException e) {
-                            // Deliberately continue for this experiment.
-                            interrupted = true;
-                            interruptObserved.countDown();
-                        }
-                    }
-                    return "body returned";
-                } finally {
-                    if (interrupted) {
-                        Thread.currentThread().interrupt();
-                    }
-                    bodyExited.countDown();
-                }
-            });
+            TimeUnit.MILLISECONDS.sleep(350);
 
-            started.await();
-
-            System.out.println(
-                    "cancel accepted: " + future.cancel(true));
-
-            if (!interruptObserved.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Interrupt not observed");
-            }
-
-            System.out.println("future done: " + future.isDone());
-            System.out.println(
-                    "body exited before release: "
-                    + (bodyExited.getCount() == 0));
+            boolean accepted = future.cancel(true);
+            System.out.println("Cancellation accepted: " + accepted);
 
             try {
-                future.get();
-            } catch (CancellationException e) {
-                System.out.println(
-                        "get: " + e.getClass().getSimpleName());
+                Integer result = future.get();
+                System.out.println("Result: " + result);
+            } catch (CancellationException cancelled) {
+                System.out.println("Future is cancelled");
             }
 
-            allowExit.countDown();
-
-            if (!bodyExited.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Body did not exit");
+            // Future có thể đã cancelled trước khi finally của task hoàn tất.
+            if (!cleanupDone.await(2, TimeUnit.SECONDS)) {
+                System.out.println("Cleanup did not finish in time");
             }
-            System.out.println(
-                    "body exited after release: "
-                    + (bodyExited.getCount() == 0));
+        } catch (InterruptedException interrupted) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
         } finally {
-            allowExit.countDown();
-            pool.shutdown();
+            executor.shutdown();
+
             try {
-                if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                    pool.shutdownNow();
-                    if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException(
-                                "Executor did not terminate");
-                    }
+                if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
+                    executor.shutdownNow();
                 }
-            } catch (InterruptedException e) {
-                pool.shutdownNow();
+            } catch (InterruptedException interrupted) {
+                executor.shutdownNow();
                 Thread.currentThread().interrupt();
-                throw e;
             }
         }
     }
@@ -198,154 +444,244 @@ public class InterruptLimitDemo {
 
 Biên dịch và chạy:
 
-```shell
-javac --release 17 InterruptLimitDemo.java
-java InterruptLimitDemo
+```text
+javac CallableCancellationDemo.java
+java CallableCancellationDemo
 ```
 
-Stdout chính xác:
+Đầu ra minh họa:
 
 ```text
-cancel accepted: true
-future done: true
-body exited before release: false
-get: CancellationException
-body exited after release: true
+Imported row 1
+Imported row 2
+Imported row 3
+Cancellation accepted: true
+Future is cancelled
+Task cleanup completed
 ```
 
-### Diễn giải thí nghiệm
+Số dòng đã nhập trước khi hủy có thể khác nhau tùy lịch chạy. Điểm cần quan sát:
 
-Chốt `started` bảo đảm công việc đã vào thân tác vụ trước khi yêu cầu hủy được gửi.
+1. Main gửi task qua `submit()` và nhận một `Future<Integer>`.
+2. `cancel(true)` yêu cầu hủy và cho phép interrupt worker.
+3. Worker đang sleep nhận interrupt, `sleep` ném `InterruptedException`.
+4. Khối `finally` chạy để cleanup.
+5. `Future.get()` ném `CancellationException` vì Future đã bị hủy.
+6. `CountDownLatch` cho ví dụ một tín hiệu riêng để chờ cleanup kết thúc.
 
-Sau `cancel(true)`, công việc nhận `InterruptedException` từ đường chờ và thông báo bằng `interruptObserved`. Tuy vậy, khối `catch` cố ý tiếp tục vòng lặp. Vì `allowExit` vẫn đóng, thân tác vụ chưa thể đi tới `finally`.
+`Future.get()` báo trạng thái Future, còn latch báo một mốc cleanup của task. Hai mốc này có thể xảy ra ở thời điểm khác nhau.
 
-Lúc đó Future đã xong theo trạng thái hủy, còn `bodyExited` xác nhận thân công việc chưa thoát. Chỉ khi `main` mở chốt, thân công việc mới kết thúc.
+Ví dụ dùng latch chỉ để minh họa. Trong ứng dụng thật, cần định nghĩa trạng thái hoàn tất, timeout cleanup và hành động khi cleanup không hoàn thành.
 
-Giá trị `"body returned"` không trở thành kết quả thành công để nơi gọi lấy sau đó, vì Future đã bị hủy. Việc mã công việc cuối cùng có thể đi tới `return` không đảo ngược trạng thái hủy.
+## 8. Timeout không tự hủy task
 
-Các chốt dùng để chứng minh thứ tự, không dùng `sleep` để đoán thời điểm. Các timeout năm giây chỉ giúp phát hiện thử nghiệm không tiến triển như dự kiến. Trong ứng dụng thật, nên làm tác vụ phản hồi ngắt bằng đường thoát rõ ràng thay vì cố ý tiếp tục như thí nghiệm này.
+Một lỗi thiết kế phổ biến là nghĩ rằng gọi `future.get(timeout, unit)` sẽ tự dừng task khi hết thời gian.
 
-## 6. Dừng cả executor cũng có giới hạn tương tự
+Không đúng. `get(timeout, unit)` chỉ giới hạn **thời gian thread gọi chờ kết quả**. Khi hết hạn, nó ném `TimeoutException`; task có thể tiếp tục chạy.
 
-`shutdownNow()` thường cố ngắt luồng xử lý đang chạy và lấy những công việc chưa bắt đầu khỏi hàng đợi. Nó không chờ mọi việc thực sự dừng trước khi trả về.
-
-Nếu một tác vụ tiếp tục như trong ví dụ, executor chưa thể kết thúc chỉ vì đã nhận lệnh dừng. Cần chờ kết thúc bằng `awaitTermination(...)` và kiểm tra kết quả.
-
-Không xem:
+Ví dụ:
 
 ```java
-pool.shutdownNow();
+Future<Result> future = executor.submit(task);
+
+try {
+    Result result = future.get(2, TimeUnit.SECONDS);
+    use(result);
+} catch (TimeoutException timeout) {
+    // Chỉ hết thời gian chờ; task chưa tự động bị hủy.
+    future.cancel(true); // Nếu chính sách yêu cầu dừng task.
+}
 ```
 
-là một cách đồng bộ tương đương với “đến đây mọi tài nguyên của các tác vụ đã được trả lại”.
+Phân biệt:
 
-Quy trình thường dùng là ngừng đầu vào, yêu cầu dừng có trật tự, chờ trong một khoảng, rồi tăng mức yêu cầu dừng nếu cần. Nếu sau thời hạn vẫn còn công việc, phải báo trạng thái ấy và tìm nguyên nhân cụ thể.
+| API/tình huống | Ý nghĩa |
+| --- | --- |
+| `get(timeout, unit)` hết hạn | Ngừng chờ và ném `TimeoutException` |
+| `cancel(true)` | Yêu cầu hủy; có thể interrupt thread chạy task |
+| `cancel(false)` | Yêu cầu hủy mà không interrupt task đang chạy |
+| `shutdown()` | Ngừng nhận task mới; cho task đã nhận tiếp tục |
+| `shutdownNow()` | Nỗ lực interrupt worker và trả về task chưa bắt đầu |
 
-Đối với những việc chưa bắt đầu, danh sách lấy khỏi hàng đợi cần được xử lý theo quyền sở hữu ứng dụng; không tự giả định mọi Future tương ứng đã được hủy.
+Timeout và cancellation là hai chính sách riêng. Khi hết deadline, ứng dụng phải quyết định có hủy task, tiếp tục chạy nền, retry hay ghi nhận trạng thái quá hạn.
 
-Giới hạn của yêu cầu dừng và thao tác chờ được mô tả trong [ExecutorService API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html).
+## 9. Shutdown executor và hủy một Future
 
-## 7. Timeout của nơi chờ không phải thời hạn của tác vụ
+`Future.cancel(true)` nhắm vào một task cụ thể. `ExecutorService.shutdownNow()` tác động đến executor và các worker do nó quản lý.
 
-`future.get(1, TimeUnit.SECONDS)` hết hạn chỉ khiến nơi gọi nhận `TimeoutException`. Nó không tự gửi ngắt.
+### 9.1. shutdown()
 
-Ngay cả khi sau timeout nơi gọi tiếp tục gọi `cancel(true)`, vẫn chỉ là yêu cầu hủy theo khả năng của triển khai và tác vụ.
+`shutdown()`:
 
-Một thiết kế cần tách rõ:
+- Ngừng nhận task mới.
+- Cho các task đã được nhận tiếp tục chạy.
+- Không tự gửi interrupt để dừng task đang chạy.
+- Executor chỉ chuyển sang terminated sau khi các task liên quan kết thúc.
 
-- **Ngân sách chờ kết quả** của người gọi.
-- **Thời hạn thực hiện** mà công việc tự kiểm tra hoặc API con hỗ trợ.
-- **Thời gian cho dọn dẹp** sau yêu cầu dừng.
-- **Thời điểm báo không thể xác nhận kết thúc**.
+### 9.2. shutdownNow()
 
-Nếu gọi nhiều dịch vụ con, mỗi dịch vụ có timeout riêng không tự bảo đảm tổng thời gian ở trong ngân sách chung. Cần tính phần thời gian còn lại cho các bước tiếp theo.
+`shutdownNow()`:
 
-Với đo khoảng thời gian trôi qua trong tiến trình, thường dùng đồng hồ đơn điệu như `System.nanoTime()`, không dựa vào đồng hồ lịch có thể được điều chỉnh. Việc hết thời hạn vẫn cần có điểm kiểm tra và đường thoát.
+- Nỗ lực dừng task đang chạy bằng cách interrupt worker.
+- Ngăn task đang chờ bắt đầu chạy và trả về danh sách task chưa bắt đầu.
+- Là một yêu cầu **best effort**; task bỏ qua interrupt có thể tiếp tục.
+- Không tự rollback các side effect đã thực hiện.
 
-## 8. I/O, khóa và mã bên ngoài cần cơ chế cụ thể
+Ví dụ shutdown có thời hạn:
 
-### Không phải I/O nào cũng phản hồi giống nhau
+```java
+executor.shutdown();
 
-Một số API phản hồi ngắt; một số cần timeout hoặc thao tác hủy riêng. Không mặc định rằng gửi ngắt sẽ làm mọi lời gọi mạng hoặc cơ sở dữ liệu trở về ngay.
-
-Ví dụ, một thao tác đang chặn trên `InterruptibleChannel` có thể bị ngắt bằng cách đóng channel và ném `ClosedByInterruptException`. Tài nguyên có thể không còn dùng lại được như trước.
-
-Đây là lý do phải kiểm tra hợp đồng của tài nguyên cụ thể, không chỉ lớp `Thread`. Xem [InterruptibleChannel API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/InterruptibleChannel.html).
-
-Không tùy tiện đóng tài nguyên mà nhiều công việc cùng dùng: thao tác đó có thể làm gián đoạn các công việc khác ngoài phạm vi được hủy.
-
-### Chờ khóa
-
-Ngắt không làm luồng đang chờ đi vào `synchronized` tự bỏ việc xin monitor. Nếu cần thời hạn hoặc hỗ trợ ngắt khi xin khóa, phải chọn cơ chế khóa và hợp đồng phù hợp.
-
-### Thư viện hoặc mã không do mình kiểm soát
-
-Nếu một lời gọi bên ngoài không cung cấp khả năng hủy đáng tin cậy, không thể thêm một `Future` bao quanh rồi tuyên bố đã có bảo đảm dừng cứng.
-
-Khi yêu cầu bắt buộc phải có ranh giới cách ly mạnh hơn cho mã không kiểm soát được, có thể cần thiết kế xử lý trong tiến trình riêng và chính sách quản lý tiến trình ở cấp hệ thống. Đó là quyết định kiến trúc; kết thúc một tiến trình cũng không tự hoàn tác tác động đã gửi ra bên ngoài.
-
-## 9. Thiết kế tác vụ có khả năng dừng
-
-Một tác vụ hợp tác có thể tổ chức theo chuỗi:
-
-```text
-Nhận một đơn vị công việc
-    -> kiểm tra yêu cầu dừng
-    -> thực hiện bước có giới hạn
-    -> công bố kết quả phù hợp
-    -> tiếp tục hoặc dọn dẹp và thoát
+try {
+    if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+        List<Runnable> notStarted = executor.shutdownNow();
+        System.out.println("Not started: " + notStarted.size());
+    }
+} catch (InterruptedException interrupted) {
+    executor.shutdownNow();
+    Thread.currentThread().interrupt();
+}
 ```
 
-Các lựa chọn thực tế:
+Nếu thread đang gọi `awaitTermination()` bị interrupt, nó cần xử lý tín hiệu đó như một yêu cầu dừng hoặc truyền lên tầng gọi. Khôi phục interrupt status là cần thiết nếu method hiện tại không thể truyền checked exception.
 
-1. Chia phép tính dài thành các đơn vị có thời gian xử lý hợp lý.
-2. Dùng lời gọi chặn có hỗ trợ ngắt hoặc timeout theo hợp đồng thư viện.
-3. Truyền `InterruptedException` khi phương thức không sở hữu chính sách dừng.
-4. Nếu không truyền được, giữ tín hiệu khi thích hợp và thoát công việc.
-5. Giải phóng tài nguyên đã sở hữu bằng `finally` hoặc try-with-resources.
-6. Có cách quan sát việc thân công việc thực sự kết thúc nếu nghiệp vụ cần xác nhận.
+**Không dùng `shutdownNow()` như bảo đảm mọi task đã dừng.** Hãy chờ termination, quan sát task còn chạy và có chính sách phục hồi cho công việc chưa hoàn thành.
 
-Không chỉ thêm một biến `volatile boolean stopped` rồi cho rằng mọi lời gọi chặn sẽ được đánh thức. Cờ riêng có thể hữu ích cho giao thức hủy, nhưng không tự làm một API đang chặn trở về.
+## 10. Các tình huống cần thiết kế riêng
 
-## 10. Hủy không tự hoàn tác tác động
+### 10.1. Task không phản hồi interrupt
 
-Nếu tác vụ đã gửi email, tạo thanh toán hoặc commit dữ liệu trước lúc nhận ngắt, việc đánh dấu Future hủy không xóa các tác động đó.
+Nếu task đang:
 
-Nơi gọi không nhận được kết quả có thể có nhiều nguyên nhân:
+- Vòng lặp tính toán không kiểm tra interrupt.
+- Chờ trong một API không hỗ trợ interrupt.
+- Bị kẹt trong native call hoặc thư viện bên ngoài không có cơ chế timeout/close.
+- Bắt `InterruptedException` rồi tiếp tục làm việc.
 
-- Công việc chưa bắt đầu.
-- Đang xử lý.
-- Đã tạo tác động nhưng chưa công bố kết quả.
-- Đã hoàn tất gần như đồng thời với yêu cầu hủy.
+thì yêu cầu hủy có thể không đưa task về trạng thái kết thúc trong thời hạn mong muốn.
 
-Vì vậy, trước khi thử lại cần có cách xác định trạng thái nghiệp vụ hoặc chống tác động lặp, chẳng hạn mã yêu cầu ổn định và quy tắc xử lý lặp ở nơi nhận.
+Cách xử lý là thiết kế điểm kiểm tra, timeout, đóng tài nguyên hoặc API có khả năng hủy phù hợp. Không có một lệnh Java an toàn để cưỡng bức dừng mọi đoạn mã tùy ý.
 
-Với công việc nhiều bước, cần thiết kế điểm cam kết, giao dịch hoặc bước bù phù hợp. Tín hiệu ngắt là cơ chế điều phối thực thi, không phải hệ thống giao dịch.
+### 10.2. Task có side effect
 
-## 11. Những kết luận không được suy diễn
+Interrupt có thể đến sau khi task đã:
 
-| Điều quan sát được | Không đủ để kết luận |
-|---|---|
-| Đã gọi `interrupt()` | Luồng đã thoát |
-| `cancel(true)` được chấp nhận | Mọi tác động của công việc đã dừng và được hoàn tác |
-| `future.isDone()` là true | Thân công việc đã kết thúc vật lý |
-| `get(timeout)` hết hạn | Công việc đã bị hủy |
-| `shutdownNow()` trả về | Executor đã kết thúc |
-| Không còn nhận kết quả | Công việc chưa tạo tác động nghiệp vụ |
+- Ghi một phần dữ liệu.
+- Gửi request đến dịch vụ khác.
+- Trừ tiền hoặc tạo giao dịch.
+- Cập nhật một số record nhưng chưa hoàn tất batch.
 
-Khi cần xác nhận kết thúc, dùng cơ chế phản ánh đúng điều cần biết: trạng thái nghiệp vụ, tín hiệu hoàn tất dọn dẹp, `join` khi trực tiếp quản lý một luồng, hoặc trạng thái kết thúc của executor khi sở hữu toàn bộ nhóm.
+Dừng thread không tự undo những hành động này. Cần transaction, idempotency key, checkpoint, trạng thái tiến độ hoặc một quy trình bù trừ theo nghiệp vụ.
 
-Không gọi `get()` trên một Future đã hủy để chờ thân công việc dọn xong: nó sẽ phản hồi trạng thái hủy, không chờ theo ý nghĩa ấy.
+Một thiết kế tốt chọn ranh giới hủy ở nơi dữ liệu có thể giữ nhất quán. Nếu thao tác đang nằm trong transaction, hãy để transaction rollback theo hợp đồng khi exception thoát ra; đừng giả định mọi thư viện tự rollback chỉ vì thread bị interrupt.
 
-## 12. Tự kiểm tra
+### 10.3. Task con và cancellation propagation
 
-1. Vì sao Future có thể `isDone() == true` nhưng tác vụ vẫn sử dụng tài nguyên?
-2. Một vòng lặp không kiểm tra cờ và không gọi API hỗ trợ ngắt có tự ném `InterruptedException` không?
-3. `CompletableFuture.cancel(true)` có cùng cam kết ngắt như FutureTask không?
-4. Vì sao hết timeout rồi retry ngay có thể gây tác động nghiệp vụ lặp?
-5. Nếu việc dọn dẹp cũng chặn vô hạn, tác vụ đã được xem là dừng hoàn toàn chưa?
-6. Muốn biết một công việc đã giải phóng tài nguyên sau hủy, chỉ nhìn `isCancelled()` có đủ không?
+Một task có thể khởi chạy nhiều task con. Hủy Future của task cha không tự động bảo đảm mọi công việc đã tách ra đều dừng.
 
-**Gợi ý:** (1) Trạng thái kết quả có thể chuyển sang hủy trước khi mã hợp tác thoát. (2) Không. (3) Không; CompletableFuture không dùng tham số đó để điều khiển xử lý bằng ngắt. (4) Công việc trước có thể đã hoặc vẫn đang tạo tác động. (5) Chưa. (6) Không; cần tín hiệu phản ánh việc dọn dẹp thực sự hoàn tất.
+Nếu task cha sở hữu Future của các task con, nó cần định nghĩa chính sách hủy và truyền tín hiệu tới chúng:
 
-Giới hạn cốt lõi là: **yêu cầu ngắt chỉ mở đường cho tác vụ hợp tác dừng; bảo đảm kết thúc và tính đúng nghiệp vụ phải được thiết kế thêm**.
+```java
+for (Future<?> child : children) {
+    child.cancel(true);
+}
+```
+
+Đừng bỏ quên tài nguyên hoặc task con khi task cha thoát. Với nhiều nhánh công việc, có thể cân nhắc API điều phối cấp cao phù hợp với JDK mục tiêu, nhưng vẫn phải hiểu hợp đồng cancellation của từng task và thư viện.
+
+## 11. Những lỗi thường gặp và cách khắc phục
+
+| Cách làm sai | Hậu quả | Cách làm phù hợp |
+| --- | --- | --- |
+| Nghĩ `cancel(true)` cưỡng bức kết thúc thread | Task bỏ qua interrupt vẫn chạy | Thiết kế task hợp tác dừng |
+| Bắt `InterruptedException` rồi bỏ qua | Mất tín hiệu dừng | Truyền exception, kết thúc hoặc khôi phục status |
+| Dùng `Thread.interrupted()` để kiểm tra mà không biết nó xóa cờ | Tầng khác không nhận được tín hiệu | Dùng `isInterrupted()` khi chỉ cần kiểm tra |
+| Dùng `get(timeout)` rồi nghĩ task đã dừng | Chỉ thread chờ bị timeout | Gọi `cancel` nếu chính sách yêu cầu |
+| Nghĩ `Future.isDone()` chứng minh cleanup xong | Future có thể cancelled trước khi task cleanup hoàn tất | Dùng tín hiệu hoàn tất cleanup riêng nếu cần |
+| Dùng `shutdown()` để interrupt task đang chạy | Task vẫn tiếp tục | `shutdownNow()` chỉ là nỗ lực interrupt; quản lý cancellation rõ |
+| Gọi `shutdownNow()` rồi giả định đã dừng toàn bộ | Task không hợp tác có thể tiếp tục | Chờ termination và theo dõi worker/task |
+| Kiểm tra interrupt giữa transaction chưa nhất quán | Dữ liệu có thể ở trạng thái dở dang | Chọn cancellation point và transaction boundary |
+| Gửi interrupt nhưng không có timeout cho I/O không interruptible | Task có thể mắc kẹt | Dùng timeout/close hoặc API I/O có hợp đồng interrupt |
+| Dùng Thread.stop để dừng nhanh | Có thể phá vỡ invariant và để dữ liệu không nhất quán | Dùng cooperative cancellation |
+| Tự interrupt thread pool worker theo tên | Có thể ngắt nhầm task hoặc làm nhiễu worker tái sử dụng | Hủy Future sở hữu task hoặc shutdown executor |
+
+## 12. Không sử dụng cơ chế dừng thread cưỡng bức đã lỗi thời
+
+`Thread.stop()` là API không an toàn và đã bị deprecated từ lâu. Nó có thể làm thread dừng ở giữa một thao tác cập nhật, giải phóng monitor khi object đang ở trạng thái không nhất quán và khiến các thread khác quan sát dữ liệu bị hỏng.
+
+Các API dừng/treo thread cưỡng bức cũ không phải giải pháp cho cancellation hiện đại. Không dùng chúng để thay thế interrupt, timeout, resource close hoặc transaction.
+
+Mô hình hiện đại là:
+
+1. Chủ sở hữu task phát yêu cầu hủy.
+2. Task nhận tín hiệu tại điểm có thể dừng.
+3. Task cleanup và kết thúc.
+4. Chủ sở hữu quan sát kết quả hoặc trạng thái termination.
+5. Nếu không dừng trong deadline, hệ thống áp dụng chính sách vận hành đã định nghĩa.
+
+## 13. Bài tập tự đánh giá
+
+### Bài 1. cancel(true) có chắc dừng không?
+
+Một Callable chạy vòng lặp CPU 10 phút nhưng không kiểm tra interrupt. Main gọi `future.cancel(true)`. Có thể kết luận worker đã dừng không?
+
+**Đáp án:** Không. Future có thể chuyển sang trạng thái cancelled, nhưng mã vòng lặp không kiểm tra interrupt vẫn có thể tiếp tục chạy. Cần thêm điểm kiểm tra hoặc cơ chế dừng phù hợp.
+
+### Bài 2. Vì sao cần khôi phục interrupt status?
+
+Một Runnable gọi `queue.take()`, bắt `InterruptedException` rồi tiếp tục vòng lặp. Rủi ro là gì?
+
+**Đáp án:** Thao tác blocking đã xóa interrupt status khi ném exception. Nếu Runnable nuốt exception, nó bỏ qua yêu cầu dừng. Nên kết thúc task hoặc khôi phục status bằng `Thread.currentThread().interrupt()` rồi trả quyền điều khiển.
+
+### Bài 3. cancel(false) và cancel(true)
+
+Một task đang chạy. Gọi `cancel(false)` khác `cancel(true)` ở điểm nào?
+
+**Đáp án:** Cả hai có thể hủy Future nếu hủy thành công; `cancel(false)` không yêu cầu interrupt thread đang chạy, còn `cancel(true)` cho phép thử interrupt thread đó. Không cách nào bảo đảm task dừng nếu mã không hợp tác.
+
+### Bài 4. get(timeout) có hủy task không?
+
+Main gọi `future.get(1, SECONDS)` và nhận `TimeoutException`. Task có tự dừng không?
+
+**Đáp án:** Không. Chỉ thao tác chờ của caller hết thời gian. Nếu muốn hủy task, phải gọi `future.cancel(true)` hoặc áp dụng chính sách cancellation khác.
+
+### Bài 5. Future cancelled nhưng cleanup chưa xong
+
+`future.cancel(true)` trả về true và `future.get()` ném `CancellationException`. Vì sao tài nguyên vẫn có thể đang được giải phóng?
+
+**Đáp án:** Future phản ánh trạng thái cancellation của computation theo API, nhưng task có thể còn chạy phần cleanup sau khi nhận interrupt. Nếu cần biết cleanup hoàn tất, cần một tín hiệu/lifecycle riêng.
+
+### Bài 6. shutdown hay shutdownNow?
+
+Khi ứng dụng bắt đầu dừng bình thường và muốn cho các task đang chạy hoàn thành trong 10 giây, nên bắt đầu bằng API nào?
+
+**Đáp án:** Gọi `shutdown()` để ngừng nhận task mới và chờ `awaitTermination(10, ...)`. Nếu hết thời hạn mà chưa kết thúc, có thể gọi `shutdownNow()` để nỗ lực interrupt worker; vẫn phải xử lý task không phản hồi.
+
+## 14. Checklist thiết kế cancellation
+
+Trước khi phát hành task chạy lâu:
+
+1. Task có những điểm kiểm tra interrupt nào?
+2. Những API blocking đang dùng có hỗ trợ interrupt không?
+3. Nếu bị interrupt, task có giải phóng resource trong `finally` không?
+4. `InterruptedException` được truyền tiếp, kết thúc hay khôi phục status đúng cách?
+5. Có chỗ nào gọi `Thread.interrupted()` rồi vô tình xóa tín hiệu không?
+6. Future có được giữ bởi thành phần sở hữu task để gọi `cancel` không?
+7. Task có thể đang thực hiện side effect dở dang không? Transaction/idempotency/checkpoint được thiết kế thế nào?
+8. Timeout chờ kết quả có được phân biệt với yêu cầu hủy task không?
+9. Shutdown executor có thời hạn và đường xử lý task chưa bắt đầu không?
+10. Có tín hiệu riêng để xác nhận cleanup/termination nếu nghiệp vụ cần không?
+11. Các task con có được nhận cancellation khi task cha bị hủy không?
+12. Có kiểm thử task đang blocking, task CPU-bound, task bỏ qua interrupt và task đang cleanup không?
+
+## 15. Tài liệu tham khảo
+
+- [Java SE 25 API — `Thread`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html): interrupt status, `interrupt()`, `isInterrupted()` và `interrupted()`.
+- [Java SE 25 API — `Future`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html): hợp đồng `cancel(boolean)`, `isCancelled()` và `get()`.
+- [Java SE 25 API — `Callable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Callable.html): task trả kết quả và có thể ném exception.
+- [Java SE 25 API — `ExecutorService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html): `shutdown`, `shutdownNow`, `awaitTermination` và lifecycle executor.
+- [Java SE 25 API — `BlockingQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html): các thao tác chờ có thể bị interrupt.
+- [Java SE 25 API — `InterruptibleChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/InterruptibleChannel.html): hành vi khi thread bị interrupt trong lúc chờ I/O trên interruptible channel.
+- [Java Language Specification `17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html): mô hình bộ nhớ và ngữ nghĩa đồng bộ của Java.
+
+**Ghi nhớ:** Interrupt là một **yêu cầu hợp tác dừng**, không phải lệnh cưỡng bức kết thúc thread. `Future.cancel(true)` có thể gửi tín hiệu interrupt tới worker, nhưng task phải phản hồi, cleanup và kết thúc tại điểm an toàn. Hãy phân biệt Future cancelled, task termination và cleanup completion; xử lý `InterruptedException` có trách nhiệm và dùng timeout/shutdown theo đúng hợp đồng của API.

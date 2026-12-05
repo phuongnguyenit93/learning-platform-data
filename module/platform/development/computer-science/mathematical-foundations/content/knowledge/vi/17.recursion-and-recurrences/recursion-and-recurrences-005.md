@@ -1,580 +1,455 @@
 # Truy hồi tuyến tính thuần nhất với hệ số hằng
 
-## 1. Một họ truy hồi có phương pháp giải thống nhất
+Trong module **Computer Science Mathematical Foundations**, truy hồi mô tả một dãy bằng cách liên hệ mỗi số hạng với một số hạng trước đó. Khi mối liên hệ là tuyến tính và các hệ số không thay đổi theo chỉ số, ta có thể dùng đa thức đặc trưng để tìm công thức tường minh cho dãy. Phương pháp này giúp phân tích số lần gọi đệ quy, chi phí của thuật toán, dãy Fibonacci, các mô hình tăng trưởng và nhiều quá trình rời rạc khác.
 
-Xét dãy được xác định bởi:
+## 1. Dãy truy hồi là gì?
 
-\[
-a_n=5a_{n-1}-6a_{n-2}\quad(n\ge2),
-\qquad a_0=2,\quad a_1=5.
-\]
+Một dãy truy hồi được xác định bằng:
 
-Tính lần lượt cho ta \(2,5,13,35,97,\ldots\). Ta muốn tìm công thức trực tiếp cho \(a_n\), đồng thời giải thích vì sao công thức đó đúng với mọi chỉ số.
+- Một quy tắc mô tả số hạng hiện tại từ một hoặc nhiều số hạng trước đó.
+- Một hoặc nhiều **điều kiện đầu** để xác định dãy cụ thể.
 
-Quan hệ này thuộc một họ đặc biệt: **truy hồi tuyến tính thuần nhất với hệ số hằng**. Phương pháp chủ đạo là biến việc tìm dãy thành việc tìm nghiệm của một đa thức, gọi là **phương trình đặc trưng**. Từ các nghiệm đa thức, ta xây dựng dạng nghiệm của dãy rồi dùng điều kiện đầu để xác định các hệ số còn lại.
+Ví dụ dãy Fibonacci:
 
-Trong bài, dãy bắt đầu tại \(n=0\), các chỉ số là số nguyên không âm và các điều kiện đầu được xem là một phần của bài toán. Hệ số truy hồi ban đầu có thể là số thực; khi cần, ta xét số phức để mô tả đầy đủ các nghiệm của đa thức.
+```text
+F₀ = 0
+F₁ = 1
+Fₙ = Fₙ₋₁ + Fₙ₋₂, với n ≥ 2
+```
 
-## 2. Đọc đúng ba đặc điểm của tên gọi
+Quy tắc truy hồi cho biết cách tính số hạng tiếp theo, còn hai điều kiện đầu xác định dãy bắt đầu từ `0, 1`. Nếu thiếu điều kiện đầu, cùng một quy tắc có thể tạo ra nhiều dãy khác nhau.
 
-### 2.1. Dạng tổng quát
+## 2. Truy hồi tuyến tính thuần nhất với hệ số hằng
 
-Một truy hồi thuộc họ đang xét có dạng:
+Một truy hồi tuyến tính thuần nhất bậc `k` với hệ số hằng có dạng:
 
-\[
-\boxed{
-a_n=c_1a_{n-1}+c_2a_{n-2}+\cdots+c_ra_{n-r}
-\quad(n\ge r),
-}
-\]
+```text
+aₙ + c₁aₙ₋₁ + c₂aₙ₋₂ + ... + cₖaₙ₋ₖ = 0
+```
 
-với:
+với `n ≥ k`, trong đó `c₁, ..., cₖ` là các hằng số không phụ thuộc vào `n`. Ta giả sử `cₖ ≠ 0` để bậc truy hồi thực sự là `k`.
 
-- \(r\ge1\) là số nguyên cố định, gọi là bậc của truy hồi.
-- \(c_1,\ldots,c_r\) là các hằng số, không phụ thuộc \(n\).
-- \(c_r\ne0\), để số hạng cách \(r\) bước thực sự có mặt.
-- Các giá trị \(a_0,\ldots,a_{r-1}\) được cho để chọn ra một nghiệm cụ thể.
+Có thể viết tương đương:
 
-Nếu hệ số cuối bằng \(0\), cần bỏ các hạng không có tác dụng và xác định lại bậc. Điều kiện \(c_r\ne0\) cũng làm cho \(0\) không phải nghiệm của đa thức đặc trưng, giúp các công thức lũy thừa bên dưới tránh trường hợp đặc biệt tại cơ số \(0\).
+```text
+aₙ = -c₁aₙ₋₁ - c₂aₙ₋₂ - ... - cₖaₙ₋ₖ
+```
 
-### 2.2. Tuyến tính
+Ý nghĩa của các từ trong tên gọi:
 
-Các số hạng của dãy chỉ xuất hiện ở lũy thừa \(1\) và được nhân với hệ số rồi cộng lại. Không có tích giữa các số hạng, bình phương hay các hàm phi tuyến áp lên chúng.
+- **Tuyến tính:** mỗi số hạng xuất hiện ở lũy thừa bậc một; không có tích như `aₙ₋₁aₙ₋₂` hoặc lũy thừa như `aₙ₋₁²`.
+- **Thuần nhất:** vế phải không có số hạng cộng thêm độc lập với dãy. Dạng `aₙ = 2aₙ₋₁ + 3` là không thuần nhất.
+- **Hệ số hằng:** các hệ số `cᵢ` cố định, không phụ thuộc vào `n`. Dạng `aₙ = n aₙ₋₁ + aₙ₋₂` không có hệ số hằng.
+- **Bậc `k`:** số hạng trước xa nhất được dùng là `aₙ₋ₖ`; thông thường cần `k` điều kiện đầu `a₀, ..., aₖ₋₁`.
 
 Ví dụ:
 
-\[
-a_n=2a_{n-1}+3a_{n-2}
-\]
+```text
+aₙ = 5aₙ₋₁ - 6aₙ₋₂
+```
 
-là tuyến tính, còn:
+là truy hồi tuyến tính thuần nhất bậc `2` với hệ số hằng. Viết về dạng chuẩn:
 
-\[
-a_n=(a_{n-1})^2+a_{n-2}
-\]
+```text
+aₙ - 5aₙ₋₁ + 6aₙ₋₂ = 0
+```
 
-không tuyến tính.
+## 3. Vì sao dùng nghiệm thử dạng lũy thừa?
 
-### 2.3. Thuần nhất
+Ta thử tìm nghiệm có dạng:
 
-Sau khi chuyển các hạng của dãy sang cùng một phía, vế còn lại bằng \(0\):
+```text
+aₙ = rⁿ
+```
 
-\[
-a_n-c_1a_{n-1}-\cdots-c_ra_{n-r}=0.
-\]
+với `r` là một hằng số. Thay vào truy hồi bậc `k`:
 
-Không có hạng độc lập như \(n\), \(2^n\) hoặc một hằng số khác \(0\) được cộng thêm bên ngoài các số hạng của dãy.
+```text
+rⁿ + c₁rⁿ⁻¹ + c₂rⁿ⁻² + ... + cₖrⁿ⁻ᵏ = 0
+```
 
-Do đó, \(a_n=2a_{n-1}+1\) là tuyến tính với hệ số hằng nhưng **không thuần nhất**. Chữ “thuần nhất” không có nghĩa điều kiện đầu phải bằng \(0\). Một truy hồi thuần nhất có thể có các giá trị đầu bất kỳ; nếu mọi giá trị đầu đều bằng \(0\), nghiệm duy nhất là dãy \(0\).
+Nếu `r ≠ 0`, chia hai vế cho `rⁿ⁻ᵏ` được:
 
-### 2.4. Hệ số hằng
+```text
+rᵏ + c₁rᵏ⁻¹ + c₂rᵏ⁻² + ... + cₖ = 0
+```
 
-Hệ số đứng trước các số hạng không thay đổi theo \(n\). Quan hệ \(a_n=na_{n-1}\) là tuyến tính thuần nhất nhưng không có hệ số hằng. Không được áp dụng trực tiếp phương pháp đa thức đặc trưng của bài này cho nó.
+Phương trình này được gọi là **phương trình đặc trưng**. Đa thức tương ứng là:
 
-| Truy hồi | Tuyến tính? | Thuần nhất? | Hệ số hằng? |
-|---|---|---|---|
-| \(a_n=3a_{n-1}-2a_{n-2}\) | Có | Có | Có |
-| \(a_n=3a_{n-1}+n\) | Có | Không | Có |
-| \(a_n=na_{n-1}\) | Có | Có | Không |
-| \(a_n=a_{n-1}a_{n-2}\) | Không | Không thuộc họ tuyến tính đang xét | Không áp dụng |
+```text
+p(r) = rᵏ + c₁rᵏ⁻¹ + c₂rᵏ⁻² + ... + cₖ
+```
 
-## 3. Vì sao tìm nghiệm dạng λⁿ?
-
-### 3.1. Tính chất ổn định khi dịch chỉ số
-
-Một dãy hình học \(a_n=\lambda^n\) có tính chất: khi giảm chỉ số đi một bước, hình dạng vẫn là lũy thừa cùng cơ số. Đó là lý do nó phù hợp với quan hệ có hệ số hằng.
-
-Thử thay \(a_n=\lambda^n\), với \(\lambda\ne0\), vào truy hồi:
-
-\[
-\lambda^n=c_1\lambda^{n-1}+\cdots+c_r\lambda^{n-r}.
-\]
-
-Chia hai vế cho \(\lambda^{n-r}\):
-
-\[
-\lambda^r-c_1\lambda^{r-1}-c_2\lambda^{r-2}
--\cdots-c_r=0.
-\]
-
-Đây là **phương trình đặc trưng**:
-
-\[
-\boxed{P(\lambda)=\lambda^r-c_1\lambda^{r-1}-\cdots-c_r=0.}
-\]
-
-Mỗi nghiệm \(\lambda\) của phương trình cho một nghiệm dãy \(\lambda^n\).
-
-### 3.2. Cẩn thận với dấu
-
-Với:
-
-\[
-a_n=5a_{n-1}-6a_{n-2},
-\]
-
-ta có \(c_1=5\), \(c_2=-6\), nên:
-
-\[
-P(\lambda)=\lambda^2-5\lambda+6.
-\]
-
-Cách hạn chế sai dấu là chuyển toàn bộ truy hồi về một phía trước:
-
-\[
-a_n-5a_{n-1}+6a_{n-2}=0,
-\]
-
-rồi thay \(a_{n-j}\) bằng lũy thừa tương ứng của \(\lambda\).
-
-### 3.3. Nguyên lý chồng chất
-
-Nếu \((u_n)\) và \((v_n)\) đều thỏa cùng một truy hồi tuyến tính thuần nhất, thì với các hằng số \(A,B\), dãy:
-
-\[
-a_n=Au_n+Bv_n
-\]
-
-cũng thỏa truy hồi. Thật vậy:
-
-\[
-Au_n+Bv_n
-=\sum_{j=1}^r c_j(Au_{n-j}+Bv_{n-j}).
-\]
-
-Tính chất này cho phép kết hợp các nghiệm cơ bản thành nghiệm tổng quát. Nó áp dụng cho quan hệ thuần nhất; với truy hồi không thuần nhất, cộng hai nghiệm thường sẽ làm hạng độc lập bị cộng hai lần.
+Mỗi nghiệm của phương trình đặc trưng cung cấp một thành phần nghiệm cho dãy. Vì `p` có bậc `k`, tính cả bội số, nó có `k` nghiệm phức. Với điều kiện `cₖ ≠ 0`, không nghiệm nào bằng `0`.
 
 ## 4. Các nghiệm đặc trưng phân biệt
 
-### 4.1. Dạng nghiệm
+Nếu phương trình đặc trưng có `k` nghiệm phân biệt `r₁, r₂, ..., rₖ`, nghiệm tổng quát của truy hồi là:
 
-Nếu đa thức đặc trưng bậc \(r\) có \(r\) nghiệm phân biệt \(\lambda_1,\ldots,\lambda_r\), thì mọi nghiệm của truy hồi có dạng:
+```text
+aₙ = A₁r₁ⁿ + A₂r₂ⁿ + ... + Aₖrₖⁿ
+```
 
-\[
-\boxed{a_n=A_1\lambda_1^n+\cdots+A_r\lambda_r^n.}
-\]
+Các hằng số `A₁, ..., Aₖ` được xác định bằng `k` điều kiện đầu.
 
-Các hằng số \(A_1,\ldots,A_r\) được xác định bằng \(r\) điều kiện đầu. Trong trường hợp nghiệm đặc trưng phân biệt, các dãy lũy thừa này độc lập tuyến tính; vì vậy, chúng cung cấp đủ \(r\) thành phần để biểu diễn mọi nghiệm.
+### 4.1. Ví dụ bậc hai
 
-Ta có thể thấy lý do cần đúng \(r\) tham số: một nghiệm được xác định duy nhất bởi \(r\) giá trị đầu, và các phương trình đầu tạo ra một hệ tuyến tính với \(r\) ẩn. Với các nghiệm đặc trưng phân biệt, hệ số của hệ có cấu trúc bảo đảm nghiệm duy nhất.
+Xét:
 
-### 4.2. Ví dụ đầy đủ
-
-Giải:
-
-\[
-a_n=5a_{n-1}-6a_{n-2}\quad(n\ge2),
-\qquad a_0=2,\ a_1=5.
-\]
-
-**Bước 1 — Phương trình đặc trưng:**
-
-\[
-\lambda^2-5\lambda+6=0
-\iff(\lambda-2)(\lambda-3)=0.
-\]
-
-Hai nghiệm là \(2\) và \(3\).
-
-**Bước 2 — Dạng nghiệm:**
-
-\[
-a_n=A2^n+B3^n.
-\]
-
-**Bước 3 — Dùng điều kiện đầu:**
-
-\[
-\begin{cases}
-A+B=2,\\
-2A+3B=5.
-\end{cases}
-\]
-
-Suy ra \(A=1\), \(B=1\).
-
-**Kết quả:**
-
-\[
-\boxed{a_n=2^n+3^n.}
-\]
-
-**Kiểm tra:** công thức cho \(a_0=2\), \(a_1=5\). Với mỗi cơ số \(\lambda\in\{2,3\}\), đẳng thức \(\lambda^2=5\lambda-6\) bảo đảm \(\lambda^n=5\lambda^{n-1}-6\lambda^{n-2}\). Theo tính tuyến tính, tổng hai dãy cũng thỏa quan hệ. Do truy hồi và hai điều kiện đầu xác định duy nhất dãy, công thức trên là nghiệm cần tìm.
-
-## 5. Nghiệm đặc trưng lặp: vì sao xuất hiện nλⁿ?
-
-### 5.1. Không thể đếm một nghiệm hai lần
-
-Giả sử đa thức đặc trưng là:
-
-\[
-(\lambda-3)^2=0.
-\]
-
-Nếu viết \(a_n=A3^n+B3^n\), ta chỉ được \((A+B)3^n\): thực chất vẫn chỉ có một tham số. Không thể dùng nó để khớp mọi cặp giá trị đầu của một truy hồi bậc hai.
-
-Với nghiệm \(\lambda\) có bội số \(m\), các thành phần cần dùng là:
-
-\[
-\lambda^n,\quad n\lambda^n,\quad n^2\lambda^n,
-\quad\ldots,\quad n^{m-1}\lambda^n.
-\]
-
-Đóng góp của nghiệm đó trong nghiệm tổng quát là:
-
-\[
-\boxed{(A_0+A_1n+\cdots+A_{m-1}n^{m-1})\lambda^n.}
-\]
-
-Bội số bằng \(m\) tương ứng với một đa thức theo \(n\) có bậc tối đa \(m-1\), chứ không phải \(m\).
-
-### 5.2. Kiểm tra thành phần cho nghiệm kép
-
-Truy hồi tương ứng với nghiệm kép \(\lambda\ne0\) là:
-
-\[
-a_n=2\lambda a_{n-1}-\lambda^2a_{n-2}.
-\]
-
-Thay \(a_n=n\lambda^n\) vào vế phải:
-
-\[
-2\lambda(n-1)\lambda^{n-1}
--\lambda^2(n-2)\lambda^{n-2}
-=[2(n-1)-(n-2)]\lambda^n
-=n\lambda^n.
-\]
-
-Vì vậy, \(n\lambda^n\) thực sự là một nghiệm bổ sung, độc lập với \(\lambda^n\). Công thức nghiệm lặp không chỉ là một mẹo khớp điều kiện đầu.
-
-### 5.3. Ví dụ nghiệm kép
-
-Giải:
-
-\[
-a_n=6a_{n-1}-9a_{n-2}\quad(n\ge2),
-\qquad a_0=2,\ a_1=9.
-\]
+```text
+aₙ = 5aₙ₋₁ - 6aₙ₋₂
+a₀ = 2, a₁ = 5
+```
 
 Phương trình đặc trưng:
 
-\[
-\lambda^2-6\lambda+9=(\lambda-3)^2=0.
-\]
+```text
+r² - 5r + 6 = 0
+(r - 2)(r - 3) = 0
+```
 
-Do đó:
+Hai nghiệm phân biệt là `r₁=2`, `r₂=3`. Do đó:
 
-\[
-a_n=(A+Bn)3^n.
-\]
+```text
+aₙ = A·2ⁿ + B·3ⁿ
+```
 
-Từ \(a_0=2\), có \(A=2\). Từ \(a_1=9\):
+Dùng điều kiện đầu:
 
-\[
-3(A+B)=9\quad\Longrightarrow\quad B=1.
-\]
+```text
+a₀ = A + B = 2
+a₁ = 2A + 3B = 5
+```
 
-Vậy:
+Giải hệ được `A=1`, `B=1`. Vậy:
 
-\[
-\boxed{a_n=(n+2)3^n.}
-\]
+```text
+aₙ = 2ⁿ + 3ⁿ
+```
 
-Nếu bỏ hạng \(n3^n\), ta sẽ không khớp được cả hai điều kiện đầu và cũng bỏ mất hệ số tăng trưởng theo \(n\).
+Kiểm tra: `a₀=1+1=2`, `a₁=2+3=5`; công thức cũng thỏa truy hồi vì cả `2ⁿ` và `3ⁿ` đều là nghiệm cơ bản.
 
-### 5.4. Ví dụ nghiệm bội ba
+## 5. Nghiệm đặc trưng lặp
 
-Xét:
+Nếu một nghiệm `r` xuất hiện với bội số `m`, ta không thể chỉ viết `m` bản sao của `rⁿ`. Các nghiệm độc lập tương ứng là:
 
-\[
-a_n=3a_{n-1}-3a_{n-2}+a_{n-3}\quad(n\ge3).
-\]
+```text
+rⁿ, nrⁿ, n²rⁿ, ..., nᵐ⁻¹rⁿ
+```
 
-Đa thức đặc trưng:
+Vì vậy, phần nghiệm do một nghiệm `r` có bội số `m` tạo ra có dạng:
 
-\[
-\lambda^3-3\lambda^2+3\lambda-1=(\lambda-1)^3.
-\]
+```text
+(A₀ + A₁n + A₂n² + ... + Aₘ₋₁nᵐ⁻¹)rⁿ
+```
 
-Nghiệm tổng quát là:
-
-\[
-a_n=A+Bn+Cn^2.
-\]
-
-Nếu \(a_0=1\), \(a_1=4\), \(a_2=9\), ta có \(A=1\), \(B=2\), \(C=1\), nên \(a_n=(n+1)^2\). Một truy hồi tuyến tính thuần nhất có thể cho nghiệm tăng theo đa thức, không chỉ theo hàm mũ cơ số lớn hơn \(1\).
-
-## 6. Dạng nghiệm tổng quát khi có nhiều bội số
-
-Giả sử đa thức đặc trưng phân tích trên số phức thành:
-
-\[
-P(\lambda)=\prod_{j=1}^{s}(\lambda-\lambda_j)^{m_j},
-\qquad m_1+\cdots+m_s=r,
-\]
-
-với các \(\lambda_j\) phân biệt. Khi đó, mọi nghiệm có dạng:
-
-\[
-\boxed{
-a_n=\sum_{j=1}^{s}
-\left(\sum_{k=0}^{m_j-1}A_{j,k}n^k\right)\lambda_j^n.
-}
-\]
-
-Tổng số hệ số chưa biết là \(m_1+\cdots+m_s=r\), đúng bằng số giá trị đầu cần cho truy hồi bậc \(r\).
-
-Ví dụ, nếu:
-
-\[
-P(\lambda)=(\lambda-2)^2(\lambda+1),
-\]
-
-thì dạng nghiệm là:
-
-\[
-a_n=(A+Bn)2^n+C(-1)^n.
-\]
-
-Không cần nhân toàn bộ tổng với \(n\): chỉ thành phần ứng với nghiệm lặp \(2\) mới cần đa thức bậc \(1\). Nghiệm \(-1\) là nghiệm đơn nên chỉ đóng góp \(C(-1)^n\).
-
-Định lý về dạng nghiệm đầy đủ dựa trên tính độc lập của các dãy \(n^k\lambda_j^n\) và tính duy nhất khi biết \(r\) giá trị đầu. Sau khi dùng định lý để tìm ứng viên, vẫn có thể xác minh nghiệm cụ thể bằng phép thế và quy nạp mà không phải chứng minh lại toàn bộ định lý.
-
-## 7. Khi đa thức có nghiệm phức
-
-### 7.1. Nghiệm thực vẫn có thể được mô tả qua nghiệm phức
-
-Nếu các hệ số truy hồi là số thực, các nghiệm phức không thực xuất hiện thành cặp liên hợp. Viết một cặp là:
-
-\[
-\lambda=\rho(\cos\theta+i\sin\theta),
-\qquad \overline\lambda=\rho(\cos\theta-i\sin\theta),
-\]
-
-với \(\rho>0\). Tổ hợp thực của hai dãy tương ứng có thể viết thành:
-
-\[
-\rho^n\bigl(A\cos(n\theta)+B\sin(n\theta)\bigr).
-\]
-
-Biểu thức này mô tả đồng thời độ lớn theo \(\rho^n\) và dao động theo góc \(n\theta\). Nếu cặp nghiệm có bội số lớn hơn \(1\), các hệ số của \(\cos\) và \(\sin\) trở thành các đa thức theo \(n\) với bậc tối đa bằng bội số trừ \(1\).
-
-### 7.2. Ví dụ ngắn
+### 5.1. Ví dụ nghiệm kép
 
 Xét:
 
-\[
-a_n=2a_{n-1}-2a_{n-2},\qquad a_0=1,\ a_1=1.
-\]
+```text
+aₙ - 4aₙ₋₁ + 4aₙ₋₂ = 0
+```
 
-Phương trình đặc trưng có nghiệm \(1+i\) và \(1-i\), tương ứng \(\rho=\sqrt2\), \(\theta=\pi/4\). Nghiệm thực là:
+Phương trình đặc trưng:
 
-\[
-\boxed{a_n=(\sqrt2)^n\cos\left(\frac{n\pi}{4}\right).}
-\]
+```text
+r² - 4r + 4 = (r - 2)² = 0
+```
 
-Hai điều kiện đầu cho hệ số của phần cosin bằng \(1\), phần sin bằng \(0\). Dãy bắt đầu:
+Nghiệm `r=2` có bội số `2`, nên nghiệm tổng quát là:
 
-\[
-1,1,0,-2,-4,-4,0,8,\ldots
-\]
+```text
+aₙ = (A + Bn)2ⁿ
+```
 
-Dù công thức chứa căn và lượng giác, các số hạng vẫn là số nguyên vì điều kiện đầu và quan hệ truy hồi tạo ra số nguyên tại mọi bước.
+Nếu `a₀=1`, `a₁=4`, thì:
 
-Phần số phức mở rộng phạm vi của phương pháp; với nhiều bài toán cơ bản, chỉ cần giải các đa thức có nghiệm thực đơn hoặc lặp.
+```text
+a₀ = A = 1
+a₁ = (A+B)2 = 4
+```
 
-## 8. Ví dụ quan trọng: công thức tường minh của Fibonacci
+Suy ra `B=1`, do đó:
 
-Dãy Fibonacci được định nghĩa bởi:
+```text
+aₙ = (1+n)2ⁿ
+```
 
-\[
-F_0=0,\quad F_1=1,
-\qquad F_n=F_{n-1}+F_{n-2}\quad(n\ge2).
-\]
+### 5.2. Bậc cao hơn
 
-Phương trình đặc trưng là:
+Ví dụ, nếu đa thức đặc trưng là:
 
-\[
-\lambda^2-\lambda-1=0.
-\]
+```text
+p(r) = (r - 1)³(r + 2)²
+```
 
-Hai nghiệm phân biệt:
+thì nghiệm tổng quát có dạng:
 
-\[
-\varphi=\frac{1+\sqrt5}{2},
-\qquad \psi=\frac{1-\sqrt5}{2}.
-\]
+```text
+aₙ = A₀ + A₁n + A₂n²
+    + (B₀ + B₁n)(-2)ⁿ
+```
 
-Dạng nghiệm:
+Ba hệ số đầu ứng với nghiệm `1` có bội số `3`; hai hệ số sau ứng với nghiệm `−2` có bội số `2`. Tổng cộng có `3+2=5` hằng số, bằng bậc của truy hồi.
 
-\[
-F_n=A\varphi^n+B\psi^n.
-\]
+## 6. Nghiệm phức và nghiệm thực
 
-Điều kiện đầu cho:
+Một truy hồi có hệ số thực có thể có nghiệm đặc trưng phức. Nếu `r = ρe^{iθ}` là nghiệm thì nghiệm liên hợp `r̄ = ρe^{-iθ}` cũng là nghiệm với cùng bội số.
 
-\[
-A+B=0,
-\qquad A\varphi+B\psi=1.
-\]
+Với một cặp nghiệm phức liên hợp phân biệt, hai thành phần thực tương ứng có thể viết:
 
-Vì \(\varphi-\psi=\sqrt5\), suy ra:
+```text
+ρⁿ cos(nθ)
+ρⁿ sin(nθ)
+```
 
-\[
-A=\frac1{\sqrt5},\qquad B=-\frac1{\sqrt5}.
-\]
+Do đó phần nghiệm thực của cặp này có dạng:
 
-Vậy:
+```text
+ρⁿ(A cos(nθ) + B sin(nθ))
+```
 
-\[
-\boxed{F_n=\frac{\varphi^n-\psi^n}{\sqrt5}.}
-\]
+Nếu nghiệm phức có bội số `m`, các thành phần còn nhân thêm `1, n, ..., nᵐ⁻¹`.
 
-Đây là công thức chính xác trên số thực, không phải xấp xỉ. Do \(|\psi|<1<\varphi\), ta còn có:
+### 6.1. Ví dụ với nghiệm trên đường tròn đơn vị
 
-\[
-F_n\sim\frac{\varphi^n}{\sqrt5},
-\qquad F_n=\Theta(\varphi^n).
-\]
+Xét truy hồi:
 
-Cần phân biệt công thức toán học với phép tính số dấu phẩy động. Tính trực tiếp các lũy thừa và căn bằng `double` có thể tích lũy sai số khi \(n\) lớn. Nếu mục tiêu là tính chính xác một số Fibonacci lớn trong chương trình, có thể dùng các thuật toán số nguyên phù hợp thay vì mặc định đánh giá công thức này bằng số thực máy.
+```text
+aₙ - 2cos(θ)aₙ₋₁ + aₙ₋₂ = 0
+```
 
-## 9. Suy luận tăng trưởng từ nghiệm: cần xét hệ số và dao động
+Phương trình đặc trưng:
 
-### 9.1. Trường hợp một thành phần thực dương chi phối
+```text
+r² - 2cos(θ)r + 1 = 0
+```
 
-Nếu nghiệm đã tìm được có dạng:
+Hai nghiệm là `e^{iθ}` và `e^{-iθ}`. Vì vậy nghiệm thực tổng quát:
 
-\[
-a_n=A\rho^n+\text{các hạng nhỏ hơn tương đối},
-\qquad A>0,\ \rho>0,
-\]
+```text
+aₙ = A cos(nθ) + B sin(nθ)
+```
 
-thì thường có thể chứng minh \(a_n\sim A\rho^n\) bằng cách chia toàn bộ biểu thức cho \(A\rho^n\).
+Với các điều kiện đầu thực, ta có thể tìm `A` và `B` bằng cách thế `n=0` và `n=1`.
 
-Ví dụ:
+## 7. Tìm các hằng số từ điều kiện đầu
 
-\[
-a_n=2^n+3^n
-\quad\Longrightarrow\quad
-\frac{a_n}{3^n}=1+\left(\frac23\right)^n\to1.
-\]
+Với truy hồi bậc `k`, phương trình đặc trưng cho biết dạng nghiệm tổng quát có `k` hằng số độc lập, tính cả bội số của nghiệm. Các điều kiện đầu `a₀, a₁, ..., aₖ₋₁` tạo thành hệ phương trình để tìm các hằng số đó.
 
-Vì vậy \(a_n\sim3^n\), và \(a_n=\Theta(3^n)\).
+Quy trình:
 
-Với \(a_n=(n+2)3^n\), ta có \(a_n\sim n3^n\), nên hệ số đa thức do nghiệm lặp phải được giữ lại khi xác định lớp tăng trưởng chặt.
+1. Viết truy hồi về dạng thuần nhất với vế phải bằng `0`.
+2. Lập đa thức đặc trưng.
+3. Tìm tất cả nghiệm và bội số.
+4. Viết nghiệm tổng quát theo từng nghiệm phân biệt hoặc lặp.
+5. Thế điều kiện đầu để lập hệ phương trình tuyến tính.
+6. Giải hệ và thay các hằng số vào công thức.
+7. Kiểm tra công thức với điều kiện đầu và truy hồi.
 
-### 9.2. Nghiệm có môđun lớn nhất có thể bị loại bởi điều kiện đầu
+Với hệ số thực, nếu xuất hiện nghiệm phức liên hợp thì có thể chuyển về dạng sin/cos để các hằng số và kết quả đều thực.
 
-Với truy hồi có nghiệm tổng quát:
+## 8. Ví dụ kinh điển: dãy Fibonacci
 
-\[
-a_n=A2^n+B3^n,
-\]
+Dãy Fibonacci được xác định bởi:
 
-nếu điều kiện đầu cho \(B=0\), nghiệm thực tế chỉ còn \(A2^n\). Khi đó không thể kết luận tăng theo \(3^n\) chỉ vì \(3\) là nghiệm lớn nhất của đa thức.
+```text
+F₀ = 0, F₁ = 1
+Fₙ = Fₙ₋₁ + Fₙ₋₂, n ≥ 2
+```
 
-Ví dụ, \(a_0=1\), \(a_1=2\) cho \(a_n=2^n\) trong cùng truy hồi \(a_n=5a_{n-1}-6a_{n-2}\).
+Đưa về dạng chuẩn:
 
-### 9.3. Nhiều nghiệm cùng môđun có thể triệt tiêu theo chỉ số
+```text
+Fₙ - Fₙ₋₁ - Fₙ₋₂ = 0
+```
 
-Xét:
+Phương trình đặc trưng:
 
-\[
-a_n=4a_{n-2},\qquad a_0=2,\ a_1=0.
-\]
+```text
+r² - r - 1 = 0
+```
 
-Nghiệm đặc trưng là \(2\) và \(-2\), cho:
+Hai nghiệm:
 
-\[
-a_n=2^n+(-2)^n.
-\]
+```text
+φ = (1 + √5)/2
+ψ = (1 - √5)/2
+```
 
-Khi \(n\) chẵn, \(a_n=2^{n+1}\); khi \(n\) lẻ, \(a_n=0\). Ta có chặn trên \(a_n=O(2^n)\), nhưng không có \(a_n=\Theta(2^n)\) trên toàn bộ các số nguyên không âm, vì không tồn tại chặn dưới dương ở các chỉ số lẻ.
+Vì hai nghiệm phân biệt, nghiệm tổng quát là:
 
-Do đó, quy tắc “lấy môđun nghiệm lớn nhất là được Θ” cần thêm điều kiện. Sau khi có công thức nghiệm, phải kiểm tra thành phần nào thực sự tồn tại, dấu và khả năng dao động hoặc triệt tiêu.
+```text
+Fₙ = Aφⁿ + Bψⁿ
+```
 
-## 10. Quy trình giải và xác minh
+Dùng `F₀=0`:
 
-1. **Chuẩn hóa quan hệ.** Viết về dạng tổng các số hạng bằng \(0\); xác định bậc, hệ số và miền chỉ số.
-2. **Kiểm tra điều kiện áp dụng.** Quan hệ phải tuyến tính, thuần nhất và có hệ số hằng.
-3. **Lập đa thức đặc trưng.** Giữ đúng dấu của từng hệ số.
-4. **Tìm nghiệm và bội số.** Tổng các bội số phải bằng bậc của đa thức khi xét trên số phức.
-5. **Viết dạng nghiệm đầy đủ.** Nghiệm bội \(m\) đi cùng đa thức theo \(n\) bậc tối đa \(m-1\).
-6. **Dùng điều kiện đầu.** Giải hệ tuyến tính để tìm các hệ số chưa biết.
-7. **Xác minh.** Kiểm tra mọi điều kiện đầu và quan hệ; dùng tính duy nhất hoặc quy nạp để kết luận cho mọi chỉ số.
-8. **Nếu cần phân tích tăng trưởng,** xét các hệ số thực tế và khả năng triệt tiêu trước khi đưa ra cận chặt.
+```text
+A + B = 0  ⇒  B = -A
+```
 
-Trong chương trình hoặc bài toán đếm, còn cần kiểm tra truy hồi đã mô tả đúng đại lượng mong muốn. Phương pháp giải đúng không sửa được một mô hình ban đầu bị thiếu chi phí hoặc đặt sai điều kiện đầu.
+Dùng `F₁=1`:
 
-## 11. Những lỗi thường gặp
+```text
+Aφ + Bψ = 1
+A(φ - ψ) = 1
+```
 
-- **Dùng sai dấu của đa thức:** với \(a_n=5a_{n-1}-6a_{n-2}\), đa thức là \(\lambda^2-5\lambda+6\), không phải \(\lambda^2-5\lambda-6\).
-- **Bỏ nghiệm lặp:** \((\lambda-2)^2\) cần dạng \((A+Bn)2^n\), không phải chỉ \(A2^n\).
-- **Thêm sai số mũ của n:** nghiệm bội \(m\) cần các lũy thừa \(n^0\) đến \(n^{m-1}\).
-- **Quên điều kiện đầu:** cùng một đa thức đặc trưng có thể cho nhiều dãy với hệ số kết hợp khác nhau.
-- **Áp dụng cho hạng ngoài thuần nhất:** quan hệ có thêm \(+1\) hoặc \(+n\) cần xử lý phần không thuần nhất bằng phương pháp thích hợp.
-- **Áp dụng cho hệ số thay đổi:** \(a_n=na_{n-1}\) không có đa thức đặc trưng với hệ số cố định theo cách đang dùng.
-- **Chỉ so khớp vài số hạng:** dữ liệu hữu hạn có ích để kiểm tra lỗi, nhưng không thay thế xác minh quan hệ cho mọi chỉ số.
-- **Đồng nhất nghiệm dãy và chi phí tính dãy:** công thức \(F_n\) tăng theo hàm mũ không có nghĩa mọi thuật toán tính \(F_n\) phải dùng số bước hàm mũ theo \(n\). Còn phải xét thuật toán và mô hình chi phí số học.
+Do `φ - ψ = √5`, suy ra `A=1/√5` và `B=-1/√5`. Ta thu được công thức Binet:
 
-## 12. Bài tập tự kiểm tra có lời giải
+```text
+Fₙ = (φⁿ - ψⁿ)/√5
+```
 
-### Bài 1: Phân loại
+Vì `|ψ| < 1 < φ`, thành phần `ψⁿ` tiến về `0` khi `n` tăng, còn `φⁿ` chi phối tăng trưởng. Do đó:
 
-Trong các quan hệ sau, quan hệ nào thuộc họ của bài học?
+```text
+Fₙ = Θ(φⁿ)
+```
 
-1. \(a_n=4a_{n-1}-4a_{n-2}\).
-2. \(a_n=2a_{n-1}+3\).
-3. \(a_n=(n+1)a_{n-1}\).
-4. \(a_n=a_{n-1}^2\).
+ở đây `Fₙ` dương với `n ≥ 1`. Công thức đóng giúp hiểu tốc độ tăng, dù khi tính chính xác số Fibonacci lớn, thuật toán lặp hoặc lũy thừa ma trận thường phù hợp hơn việc tính trực tiếp lũy thừa căn thức.
 
-**Lời giải:** Chỉ quan hệ 1 thuộc họ tuyến tính thuần nhất với hệ số hằng. Quan hệ 2 không thuần nhất; quan hệ 3 có hệ số thay đổi; quan hệ 4 không tuyến tính.
+## 9. Vì sao nghiệm tổng quát có dạng đó?
 
-### Bài 2: Hai nghiệm phân biệt
+Phương pháp nghiệm đặc trưng không chỉ là mẹo đoán. Có thể hiểu ý tưởng qua các điểm sau:
 
-Giải \(a_n=3a_{n-1}-2a_{n-2}\), với \(a_0=2\), \(a_1=3\).
+- Nếu `r` là nghiệm của đa thức đặc trưng thì dãy `rⁿ` thỏa truy hồi, do phép thay trực tiếp đã biến truy hồi thành `p(r)=0`.
+- Do truy hồi tuyến tính, mọi tổ hợp tuyến tính của các nghiệm cũng là nghiệm.
+- Khi nghiệm lặp, các dãy `nrⁿ`, `n²rⁿ`, ... cung cấp những nghiệm độc lập bổ sung tương ứng với bội số.
+- Với đa thức đặc trưng bậc `k`, tổng số nghiệm tính theo bội số là `k`, tạo ra `k` nghiệm cơ bản độc lập.
+- `k` điều kiện đầu xác định duy nhất dãy, nên tổ hợp tuyến tính của `k` nghiệm cơ bản cho nghiệm tổng quát.
 
-**Lời giải:** Đa thức \(\lambda^2-3\lambda+2=(\lambda-1)(\lambda-2)\). Viết \(a_n=A+B2^n\). Điều kiện đầu cho \(A+B=2\), \(A+2B=3\), nên \(A=B=1\). Nghiệm là \(a_n=1+2^n\).
+Đây là lập luận về số chiều của không gian nghiệm: tập các dãy thỏa một truy hồi tuyến tính thuần nhất bậc `k` tạo thành một không gian vector có số chiều `k` khi hệ số đầu và cuối xác định đúng bậc.
 
-### Bài 3: Một nghiệm kép
+## 10. Tăng trưởng của nghiệm từ nghiệm đặc trưng
 
-Giải \(a_n=4a_{n-1}-4a_{n-2}\), với \(a_0=1\), \(a_1=4\).
+Nghiệm có mô-đun lớn nhất thường quyết định tốc độ tăng trưởng của dãy.
 
-**Lời giải:** Đa thức là \((\lambda-2)^2\). Viết \(a_n=(A+Bn)2^n\). Từ điều kiện đầu, \(A=1\), \(2(A+B)=4\), nên \(B=1\). Do đó \(a_n=(n+1)2^n\).
+Giả sử các nghiệm đặc trưng là `r₁, ..., r_s` với bội số tương ứng `m₁, ..., m_s`. Công thức nghiệm gồm các thành phần có dạng:
 
-### Bài 4: Viết dạng nghiệm trước khi biết điều kiện đầu
+```text
+nʲ rᵢⁿ, với 0 ≤ j < mᵢ
+```
 
-Đa thức đặc trưng là \((\lambda-1)^2(\lambda+2)^3\). Viết dạng nghiệm tổng quát.
+Đặt `R = max |rᵢ|`. Ta có thể suy ra một cận trên tổng quát:
 
-**Lời giải:**
+```text
+|aₙ| = O(nᵈ Rⁿ)
+```
 
-\[
-a_n=A+Bn+(C+Dn+En^2)(-2)^n.
-\]
+trong đó có thể chọn `d = max{mᵢ−1 | |rᵢ| = R}`. Nếu hệ số của các thành phần bậc cao tương ứng bằng `0`, cận tốt hơn có thể tồn tại.
 
-Có tổng cộng \(5\) hệ số, phù hợp bậc \(5\) của truy hồi. Cần các điều kiện đầu thích hợp để xác định chúng.
+Nếu có một nghiệm thực trội duy nhất `r` với `|r|=R`, bội số `m`, và hệ số của thành phần bậc cao nhất `nᵐ⁻¹rⁿ` khác `0`, thì:
 
-### Bài 5: Điều kiện đầu loại nghiệm lớn
+```text
+|aₙ| = Θ(nᵐ⁻¹ |r|ⁿ)
+```
 
-Với \(a_n=3a_{n-1}-2a_{n-2}\), nếu \(a_0=a_1=5\), nghiệm và tăng trưởng là gì?
+Khi có nhiều nghiệm cùng mô-đun lớn nhất, đặc biệt là cặp phức liên hợp, các thành phần có thể dao động và triệt tiêu ở một số chỉ số. Khi đó không nên kết luận cận dưới `Θ` chỉ từ mô-đun nghiệm; cần phân tích thêm hệ số và sự triệt tiêu.
 
-**Lời giải:** Dạng nghiệm là \(A+B2^n\). Hai điều kiện cho \(A+B=5\), \(A+2B=5\), nên \(B=0\), \(A=5\). Dãy là hằng \(a_n=5\), dù đa thức có nghiệm \(2\).
+Ví dụ Fibonacci có một nghiệm trội duy nhất `φ > 1`, nên `Fₙ = Θ(φⁿ)`. Với truy hồi có nghiệm kép `2`, nghiệm dạng `(A+Bn)2ⁿ`; nếu `B ≠ 0`, tăng trưởng có cấp `Θ(n2ⁿ)`.
 
-### Bài 6: Kiểm tra một công thức sai
+## 11. Tính tuyến tính và nguyên lý chồng chất
 
-Có phải \(a_n=3^n\) là nghiệm của \(a_n=6a_{n-1}-9a_{n-2}\), \(a_0=2\), \(a_1=9\) không?
+Nếu `uₙ` và `vₙ` cùng thỏa một truy hồi tuyến tính thuần nhất với hệ số hằng, thì với mọi hằng số `α`, `β`, dãy:
 
-**Lời giải:** Công thức thỏa quan hệ, nhưng không thỏa điều kiện đầu: nó cho \(a_0=1\), \(a_1=3\). Nghiệm của bài toán đầy đủ là \((n+2)3^n\).
+```text
+wₙ = αuₙ + βvₙ
+```
 
-### Bài 7: Chặn tăng trưởng và triệt tiêu
+cũng thỏa truy hồi đó.
 
-Với \(a_n=2^n+(-2)^n\), vì sao không thể kết luận \(a_n=\Theta(2^n)\)?
+Đây là **nguyên lý chồng chất**. Nó giải thích vì sao nghiệm tổng quát được viết thành tổ hợp tuyến tính của các nghiệm cơ bản.
 
-**Lời giải:** Ở mọi chỉ số lẻ, \(a_n=0\), nên không thể có \(a_n\ge c2^n\) với \(c>0\) cho mọi \(n\) đủ lớn. Chặn trên \(O(2^n)\) vẫn đúng.
+Ví dụ, nếu `2ⁿ` và `3ⁿ` cùng là nghiệm của một truy hồi, thì `7·2ⁿ - 4·3ⁿ` cũng là nghiệm của truy hồi đó.
 
-## 13. Các điểm cần nắm chắc
+## 12. Liên hệ với truy hồi trong phân tích thuật toán
 
-Truy hồi tuyến tính thuần nhất với hệ số hằng cho phép chuyển bài toán dãy sang phương trình đa thức đặc trưng. Nghiệm phân biệt tạo ra các dãy \(\lambda^n\); nghiệm bội \(m\) tạo thêm các hạng \(n^k\lambda^n\) với \(0\le k<m\). Điều kiện đầu quyết định tổ hợp cụ thể, còn tính duy nhất và phép kiểm tra quan hệ bảo đảm công thức đúng trên toàn miền.
+Truy hồi thường xuất hiện khi thời gian chạy của một thuật toán phụ thuộc vào các lời gọi nhỏ hơn. Tuy nhiên, không phải mọi truy hồi thời gian đều thuộc dạng tuyến tính thuần nhất với hệ số hằng.
 
-Khi dùng nghiệm để phân tích tăng trưởng, cần giữ các hệ số đa thức do nghiệm lặp và kiểm tra các thành phần thực sự có mặt. Môđun nghiệm lớn nhất là một chỉ dẫn quan trọng, nhưng kết luận cận chặt còn phụ thuộc điều kiện đầu và khả năng dao động của dãy.
+Ví dụ thuộc dạng đang học:
+
+```text
+T(n) = 3T(n-1) - 2T(n-2)
+```
+
+Đây là truy hồi tuyến tính thuần nhất với hệ số hằng theo `n`, có thể giải bằng phương trình đặc trưng.
+
+Ví dụ không thuộc dạng này:
+
+```text
+T(n) = 2T(n/2) + n
+T(n) = nT(n-1) + 1
+T(n) = 2T(n-1) + 3
+```
+
+Trường hợp đầu có kích thước bài toán con `n/2` và số hạng cộng thêm `n`; trường hợp thứ hai có hệ số phụ thuộc `n`; trường hợp thứ ba có số hạng ngoài khác `0`. Chúng cần các kỹ thuật khác như định lý Master, cây đệ quy, phương pháp thế hoặc giải truy hồi không thuần nhất.
+
+Khi mô hình hóa thuật toán, cần viết rõ điều kiện đầu và chi phí ở mỗi bước. Chỉ sau khi xác nhận truy hồi đúng dạng mới áp dụng đa thức đặc trưng.
+
+## 13. Cài đặt tính dãy bằng lặp và truy hồi
+
+Với dãy Fibonacci, cách đệ quy trực tiếp:
+
+```python
+def fib_recursive(n):
+    if n < 2:
+        return n
+    return fib_recursive(n - 1) + fib_recursive(n - 2)
+```
+
+tính lặp lại nhiều giá trị và có thời gian tăng theo hàm mũ.
+
+Cách lặp:
+
+```python
+def fib_iterative(n):
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
+```
+
+chỉ dùng số phép cộng tuyến tính theo `n` và bộ nhớ phụ trợ hằng số (không tính kích thước biểu diễn của số nguyên lớn).
+
+Công thức đặc trưng cho biết tăng trưởng của giá trị `Fₙ`; nó không tự động cho biết thời gian chạy của mọi cách cài đặt. Cần phân biệt tốc độ tăng của số hạng với chi phí thuật toán dùng để tính số hạng đó.
+
+## 14. Những lỗi thường gặp
+
+1. **Quên điều kiện đầu:** truy hồi chưa xác định một dãy duy nhất nếu thiếu đủ số hạng ban đầu.
+2. **Sai dấu khi lập đa thức đặc trưng:** phải chuyển truy hồi về dạng `aₙ + c₁aₙ₋₁ + ... + cₖaₙ₋ₖ = 0` trước khi viết đa thức.
+3. **Bỏ qua bội số nghiệm:** nghiệm kép `r` tạo các thành phần `rⁿ` và `nrⁿ`, không phải hai hằng số nhân cùng `rⁿ`.
+4. **Không dùng đủ điều kiện đầu:** truy hồi bậc `k` cần `k` điều kiện đầu để xác định các hằng số.
+5. **Nhầm nghiệm phức với kết quả không thực:** cặp nghiệm liên hợp có thể kết hợp thành biểu thức thực dùng sin và cos.
+6. **Áp dụng công thức nghiệm cho truy hồi không thuần nhất:** cần xử lý riêng số hạng ngoài hoặc dùng phương pháp phù hợp.
+7. **Nhầm hệ số hằng với hệ số phụ thuộc chỉ số:** `n aₙ₋₁` không phải hệ số hằng.
+8. **Suy ra cận dưới tăng trưởng chỉ từ mô-đun lớn nhất:** nhiều nghiệm trội có thể tạo dao động và triệt tiêu; cần xét hệ số.
+9. **Đồng nhất tăng trưởng dãy với thời gian chạy:** công thức `aₙ` không thay thế phân tích chi phí của cách tính `aₙ`.
+
+## 15. Quy trình giải truy hồi tuyến tính thuần nhất
+
+1. Xác định bậc `k`, các hệ số hằng và điều kiện đầu.
+2. Kiểm tra truy hồi có tuyến tính, thuần nhất và có hệ số hằng hay không.
+3. Viết đa thức đặc trưng `p(r)`.
+4. Phân tích `p(r)` để tìm nghiệm và bội số.
+5. Viết nghiệm tổng quát: mỗi nghiệm đơn cho `Arⁿ`; nghiệm bội `m` cho đa thức bậc tối đa `m−1` nhân `rⁿ`.
+6. Ghép cặp nghiệm phức liên hợp nếu cần biểu diễn nghiệm thực.
+7. Thế điều kiện đầu và giải hệ tìm các hằng số.
+8. Kiểm tra công thức bằng điều kiện đầu và thay vào truy hồi.
+9. Nếu cần phân tích tăng trưởng, tìm nghiệm có mô-đun lớn nhất và kiểm tra khả năng triệt tiêu.
+
+## 16. Tự kiểm tra
+
+1. Truy hồi tuyến tính thuần nhất bậc `k` với hệ số hằng có dạng tổng quát nào? Đáp án: `aₙ+c₁aₙ₋₁+...+cₖaₙ₋ₖ=0` với các `cᵢ` cố định.
+2. Phương trình đặc trưng của `aₙ=5aₙ₋₁−6aₙ₋₂` là gì? Đáp án: `r²−5r+6=0`.
+3. Nếu các nghiệm đặc trưng phân biệt là `r₁,r₂`, nghiệm tổng quát là gì? Đáp án: `aₙ=A r₁ⁿ+B r₂ⁿ`.
+4. Nếu `r=2` là nghiệm kép, phần nghiệm tương ứng có dạng nào? Đáp án: `(A+Bn)2ⁿ`.
+5. Vì sao cần điều kiện đầu? Để xác định các hằng số trong nghiệm tổng quát và chọn ra một dãy duy nhất.
+6. Khi hệ số truy hồi là số thực và có nghiệm phức `ρe^{iθ}`, nghiệm liên hợp nào cũng xuất hiện? `ρe^{-iθ}`.
+7. Truy hồi `T(n)=2T(n/2)+n` có thuộc dạng tuyến tính hệ số hằng đang học không? Không; chỉ số của bài toán con thay đổi theo `n` và có số hạng ngoài.
+8. Nếu một nghiệm thực trội duy nhất `r` có bội số `m` và hệ số bậc cao nhất khác `0`, cấp độ lớn của trị tuyệt đối dãy là gì? `Θ(n^{m−1}|r|ⁿ)`.
+9. Công thức Binet của Fibonacci là gì? `Fₙ=(φⁿ−ψⁿ)/√5`, với `φ=(1+√5)/2`, `ψ=(1−√5)/2`.
+
+Truy hồi tuyến tính thuần nhất với hệ số hằng có thể giải bằng cách tìm nghiệm của đa thức đặc trưng, xét đúng bội số của từng nghiệm rồi dùng điều kiện đầu để xác định hằng số. Hãy kiểm tra dạng truy hồi trước khi áp dụng phương pháp; khi phân tích tăng trưởng, chú ý nghiệm trội, nghiệm lặp và khả năng triệt tiêu giữa các thành phần.

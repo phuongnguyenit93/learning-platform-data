@@ -1,420 +1,694 @@
 # Phương thức generic static và phương thức của lớp generic
 
-## 1. Khái niệm: generic thuộc lớp hay thuộc phương thức?
+## Mục tiêu học tập
 
-Khi thấy chữ `T` trong một phương thức, hãy tìm nơi đã khai báo nó. Có hai tình huống khác nhau:
+Sau bài này, người học có thể:
+
+- Phân biệt **tham số kiểu của lớp** (class-level type parameter) với **tham số kiểu của phương thức** (method-level type parameter).
+- Khai báo và gọi **phương thức generic `static`**, kể cả khi phương thức nằm trong một lớp generic.
+- Viết **phương thức instance của lớp generic** sử dụng kiểu `T` của đối tượng, và khai báo thêm kiểu `R` riêng khi cần.
+- Hiểu cách suy luận kiểu khi gọi phương thức, cách đặt ràng buộc `extends` và cách sử dụng wildcard cho dữ liệu đầu vào/đầu ra.
+- Nhận biết các lỗi thực tế: dùng `T` của lớp trong ngữ cảnh `static`, che khuất tên tham số kiểu, dùng raw type và nhầm lẫn với type erasure.
+
+**Bối cảnh:** generic class và generic method được đưa vào từ **Java 5**, vẫn là nền tảng của Java hiện đại. Những ví dụ có `Function`, lambda hoặc method reference sử dụng cú pháp/API từ **Java 8 trở lên**; chúng được dùng để minh họa ứng dụng hiện nay, không ngụ ý các tính năng ấy đã có trong Java 5. Bài học tập trung vào cơ chế còn được hỗ trợ và được dùng trong mã Java mới.
+
+## 1. Hai cấp phạm vi của tham số kiểu
+
+Xét lớp generic:
 
 ```java
-// Khai báo minh họa; chưa phải chương trình chạy độc lập.
-class Box<T> {
-    private final T value;
+public class Box<T> {
+    private T value;
 
-    Box(T value) {
+    public Box(T value) {
         this.value = value;
     }
 
-    T get() {
+    public T get() {
         return value;
+    }
+
+    public void set(T value) {
+        this.value = value;
     }
 }
 ```
 
-Ở đây `T` thuộc khai báo `Box<T>`. `get()` là phương thức của lớp generic, nhưng bản thân nó **không phải phương thức generic**: nó không có danh sách tham số kiểu riêng.
+Khi viết `Box<String> label = new Box<>("Java");`, tham số kiểu **cấp lớp** `T` được gắn với cách sử dụng `Box<String>`. Hai phương thức `get()` và `set(T)` **không phải generic method theo nghĩa khai báo tham số kiểu riêng**: chúng sử dụng lại `T` đã được khai báo ở `class Box<T>`.
 
-So sánh với:
+Đối chiếu với một phương thức khai báo tham số kiểu của chính nó:
 
 ```java
-// Phương thức minh họa, đặt bên trong một lớp.
-static <U> U identity(U value) {
+public static <E> E identity(E value) {
     return value;
 }
 ```
 
-`<U>` do chính phương thức khai báo, nên đây là một **phương thức generic**. Từ khóa `static` cho biết phương thức thuộc lớp và không cần một đối tượng nhận lời gọi.
+Cặp dấu `<E>` **đứng trước kiểu trả về `E`** là phần khai báo tham số kiểu cấp phương thức. Giá trị của `E` được suy luận hoặc được chỉ định **cho mỗi lời gọi**; không phụ thuộc vào bất kỳ đối tượng `Box<T>` nào.
 
-Hai đặc điểm “generic” và “static” trả lời hai câu hỏi độc lập:
-
-- **Generic ở cấp nào?** Ai khai báo tham số kiểu: lớp hay phương thức?
-- **Phương thức thuộc lớp hay đối tượng?** Có `static` hay không?
-
-Các nguyên tắc này xuất hiện từ Java 5 và vẫn dùng trên Java hiện đại. Phần thực hành dùng Java 17 trở lên để có thể viết ví dụ ngắn với các API chuẩn đang sử dụng.
-
-## 2. Vì sao cần phân biệt?
-
-Nếu không tách hai cấp khai báo, rất dễ mắc các lỗi:
-
-- Cho rằng mọi phương thức nằm trong `Box<T>` đều là phương thức generic.
-- Cho rằng phương thức `static` có thể tự dùng `T` của `Box<T>`.
-- Thêm `<T>` trước một phương thức nhưng tưởng vẫn dùng đúng `T` của lớp.
-- Cho rằng gọi hàm tạo tĩnh qua một đối tượng `Box<String>` sẽ làm tham số phương thức cố định thành `String`.
-- Muốn trả về một kiểu mới nhưng lại sửa phương thức đang cố định theo kiểu của đối tượng.
-
-Phân biệt đúng giúp thiết kế chữ ký thể hiện được quan hệ: kiểu nào ổn định theo đối tượng, kiểu nào do từng lời gọi quyết định, và kiểu nào được biến đổi từ đầu vào sang đầu ra.
-
-## 3. Bảng phân loại các dạng phương thức
-
-Giả sử các khai báo dưới đây nằm trong `class Box<T>`:
-
-| Chữ ký | Phương thức generic? | Static? | Tham số kiểu đang dùng |
+| Cấu trúc | Nơi khai báo kiểu | Ví dụ | Kiểu được xác định khi nào? |
 | --- | --- | --- | --- |
-| `T get()` | Không | Không | `T` do lớp khai báo |
-| `Box<T> with(T value)` | Không | Không | `T` do lớp khai báo |
-| `<U> Box<U> map(Function<? super T, ? extends U> f)` | Có | Không | `T` của lớp và `U` của phương thức |
-| `static <U> Box<U> of(U value)` | Có | Có | `U` do phương thức khai báo |
-| `static String category()` | Không | Có | Không dùng tham số kiểu |
-| `static T getDefault()` | Không hợp lệ | Có | Cố dùng `T` của lớp ở ngữ cảnh tĩnh |
+| Lớp generic | `class Box<T>` | `Box<String>` | Khi sử dụng kiểu lớp/khởi tạo hoặc truyền đối tượng |
+| Phương thức instance dùng kiểu của lớp | `public T get()` | `box.get()` | Theo `T` của đối tượng nhận lời gọi |
+| Phương thức instance generic riêng | `public <R> R map(...)` | `box.map(...)` | `T` theo đối tượng; `R` theo lời gọi phương thức |
+| Phương thức static generic | `public static <E> Box<E> of(E e)` | `Box.of(123)` | `E` theo từng lời gọi, độc lập `T` của lớp |
+| Phương thức static không generic | `public static int size()` | `SomeClass.size()` | Không có tham số kiểu riêng |
 
-Dấu hiệu nhận diện phương thức generic nằm ở danh sách `<...>` của **khai báo phương thức**, đặt trước kiểu trả về. Chỉ có `List<T>`, `Box<T>` hoặc `T` ở tham số/kiểu trả về chưa đủ để kết luận.
+**Điểm cốt lõi:** dấu `<T>` ở khai báo lớp không tự động biến tất cả phương thức của lớp thành generic method. Ngược lại, một lớp bình thường (không generic) vẫn có thể chứa generic method.
 
-Lớp không generic vẫn có thể chứa phương thức generic. Ngược lại, lớp generic có thể có nhiều phương thức thông thường không tự khai báo tham số kiểu.
+## 2. Cú pháp của phương thức generic static
 
-## 4. Phương thức của lớp generic: dùng kiểu đã chọn cho đối tượng
-
-Với lớp `Box<T>` ở đầu bài:
+Dạng tổng quát:
 
 ```java
-// Các câu lệnh minh họa bên trong một phương thức.
-Box<String> text = new Box<>("Java");
-String value = text.get();
-
-Box<Integer> number = new Box<>(42);
-Integer count = number.get();
-```
-
-Cùng một khai báo `get()`, nhưng kiểu kết quả được xác định theo kiểu của đối tượng nhận lời gọi:
-
-- Qua `Box<String>`, kết quả có kiểu `String`.
-- Qua `Box<Integer>`, kết quả có kiểu `Integer`.
-
-Đối tượng không tự đổi đối số kiểu sau mỗi lời gọi `get()`. Khi đã có biến `Box<String>`, các phương thức dùng `T` của lớp phải tôn trọng hợp đồng `String` của cách nhìn đó.
-
-Ví dụ một phương thức tạo hộp mới cùng kiểu:
-
-```java
-// Thành viên minh họa đặt trong Box<T>.
-Box<T> with(T next) {
-    return new Box<>(next);
+[access] static <T> ReturnType methodName(T parameter) {
+    // ...
 }
 ```
 
-Nếu `text` là `Box<String>`, `text.with("JVM")` hợp lệ. `text.with(123)` không hợp lệ vì `with` cần `String` ở cách sử dụng này.
+Trong đó:
 
-`with` không phải một phương thức generic chỉ vì trả về `Box<T>`. Nó dùng lại tham số đã thuộc lớp; không tự giới thiệu một kiểu mới cho từng lời gọi.
+- `<T>` khai báo **tham số kiểu của chính phương thức**.
+- `ReturnType` có thể là `T`, `List<T>`, `boolean`, `void` hoặc kiểu khác.
+- Các tham số kiểu bổ sung được phân tách bằng dấu phẩy: `<K, V>`, `<T, R>`.
+- Khai báo `<T>` đặt **sau** các modifier như `public static` và **trước** kiểu trả về. Có thể kèm ràng buộc: `<T extends Comparable<? super T>>`.
 
-Constructor `Box(T value)` ở ví dụ cũng dùng `T` của lớp. Không gọi nó là constructor generic chỉ vì lớp chứa nó là generic; constructor generic phải có danh sách tham số kiểu riêng.
-
-## 5. Phương thức generic static: kiểu được xác định cho từng lời gọi
-
-Một lớp không generic có thể cung cấp tiện ích generic:
+Ví dụ đơn giản trong một lớp không generic:
 
 ```java
-// Khai báo minh họa; cần import java.util.List.
-class ListTools {
-    static <U> U first(List<U> values) {
-        if (values.isEmpty()) {
-            throw new IllegalArgumentException("empty list");
-        }
-        return values.get(0);
+public final class GenericUtils {
+    private GenericUtils() {} // Utility class, không cần khởi tạo
+
+    public static <T> T identity(T value) {
+        return value;
+    }
+
+    public static <K, V> java.util.Map<K, V> oneEntry(K key, V value) {
+        java.util.Map<K, V> result = new java.util.HashMap<>();
+        result.put(key, value);
+        return result;
     }
 }
 ```
-
-`ListTools` không có tham số kiểu. `first` tự khai báo `U` để nối kiểu phần tử đầu vào với kiểu kết quả:
-
-```java
-// Các câu lệnh minh họa bên trong một phương thức.
-String word = ListTools.first(List.of("alpha", "beta"));
-Integer number = ListTools.first(List.of(10, 20));
-```
-
-Hai lời gọi có thể dùng hai đối số kiểu khác nhau mà không cần tạo hai đối tượng `ListTools`.
-
-“Kiểu được xác định cho từng lời gọi” là việc kiểm tra/suy luận kiểu khi biên dịch. Không nên hiểu rằng JVM sinh một lớp hoặc một bản phương thức chuyên biệt mới cho mỗi lần gọi.
-
-Tham số kiểu thường được suy luận, nhưng có thể chỉ định tường minh:
-
-```java
-// Câu lệnh minh họa.
-Integer number = ListTools.<Integer>first(List.of(10, 20));
-```
-
-Vị trí `<Integer>` ở ngay trước tên phương thức thể hiện nó là đối số kiểu của phương thức, không phải tham số của lớp `ListTools`.
-
-## 6. Phương thức generic static nằm trong lớp generic
-
-Một hàm tạo tĩnh thường trả về đối tượng generic:
-
-```java
-// Thành viên minh họa đặt trong Box<T>.
-static <U> Box<U> of(U value) {
-    return new Box<>(value);
-}
-```
-
-Phương thức `of` nằm trong `Box<T>`, nhưng `U` thuộc riêng phương thức. Không có quan hệ mặc định nào khiến `U` bằng `T` của lớp.
 
 Cách gọi:
 
 ```java
-// Các câu lệnh minh họa.
-Box<String> text = Box.of("Java");
-Box<Integer> number = Box.of(42);
-Box<Number> widened = Box.<Number>of(5);
+String name = GenericUtils.identity("Java");
+Integer number = GenericUtils.identity(42);
+
+java.util.Map<String, Integer> scores =
+        GenericUtils.oneEntry("An", 10);
+
+// Chỉ rõ type argument nếu muốn:
+String explicit = GenericUtils.<String>identity("Java");
 ```
 
-Với lời gọi cuối, `U` được chỉ định là `Number`. Giá trị `5` được boxing và chấp nhận qua kiểu tham chiếu phù hợp; kiểu hộp kết quả là `Box<Number>`.
+Trình biên dịch thường suy luận đủ `T`, `K`, `V` từ đối số và ngữ cảnh. Cú pháp `GenericUtils.<String>identity(...)` gọi là **explicit type witness**, hữu ích khi cần xác định kiểu rõ ràng; trong mã thông thường nên để trình biên dịch suy luận khi kết quả dễ đọc và đúng kiểu.
 
-Gọi phương thức tĩnh qua tên lớp `Box.of(...)` thể hiện đúng quyền sở hữu. Không dùng cú pháp `Box<String>.of(...)` để chuyên biệt thành viên tĩnh.
+Không phải lúc nào tên `T` cũng bắt buộc: `<E>`, `<K, V>`, `<R>` đều hợp lệ. Các tên này chỉ là **biến kiểu**, không phải lớp có sẵn. Sử dụng ký hiệu nhất quán giúp code dễ hiểu: `T` (type), `E` (element), `K` (key), `V` (value), `R` (result).
 
-### Vì sao static T of(T value) không hợp lệ?
+### Khi nào nên dùng phương thức static generic?
+
+Phương thức `static` thuộc **lớp**, thích hợp với thao tác không phụ thuộc trạng thái của một đối tượng cụ thể, ví dụ:
+
+- Tạo đối tượng generic bằng **factory method**: `Box.of(value)`.
+- Xử lý độc lập trên đối số nhận vào: `identity(value)`, `oneEntry(key, value)`.
+- Thuật toán chung có quan hệ kiểu giữa các tham số và kiểu trả về: chọn phần tử lớn nhất, sao chép từ nguồn sang đích.
+
+Chọn `static` theo ý nghĩa của thao tác; không biến một phương thức thành `static` chỉ vì thấy nó có `<T>`.
+
+## 3. Vì sao static không dùng trực tiếp tham số kiểu của lớp?
+
+Xem khai báo sau:
 
 ```java
-// Minh họa lỗi; không biên dịch.
-class BadBox<T> {
-    static T identity(T value) {
+class Container<T> {
+    // SAI: T ở mức lớp chỉ thuộc ngữ cảnh instance
+    // private static T defaultValue;
+
+    // SAI: phương thức static không thể trả về T của lớp
+    // public static T emptyValue() { return null; }
+
+    // ĐÚNG: E được khai báo ở mức phương thức static
+    public static <E> Container<E> of(E value) {
+        return new Container<>(value);
+    }
+
+    private final T value;
+
+    private Container(T value) {
+        this.value = value;
+    }
+
+    public T get() {
         return value;
     }
 }
 ```
 
-`T` đang thuộc lớp `BadBox<T>`. Thành viên tĩnh không nhận một đối tượng `BadBox<T>` để gắn với đối số kiểu đó; Java không cho phép tham chiếu tham số lớp theo cách này.
+`Container<String>` và `Container<Integer>` đều dùng **cùng một lớp runtime `Container`**; Java không tạo ra bản sao riêng của static members cho từng tham số kiểu. Do vậy, `static T defaultValue` không có ý nghĩa hợp lệ: không thể chọn `T` nào khi truy cập thành viên `static`.
 
-Sửa bằng một tham số phương thức riêng:
+Thay vào đó, phương thức factory khai báo tham số kiểu riêng `<E>`:
 
 ```java
-// Khai báo minh họa hợp lệ.
-class Utilities {
-    static <U> U identity(U value) {
-        return value;
+Container<String> text = Container.of("hello");
+Container<Integer> count = Container.of(10);
+
+System.out.println(text.get());   // hello
+System.out.println(count.get());  // 10
+```
+
+Tại hai lần gọi, `E` lần lượt được suy luận là `String` và `Integer`. Hai lần suy luận không ảnh hưởng lẫn nhau.
+
+**Lưu ý:** Viết `public static <T> Container<T> of(T value)` cũng **hợp lệ**, ngay cả trong `class Container<T>`. Tuy nhiên `T` sau `static` là tham số kiểu **mới của phương thức**, che khuất (shadow) `T` của lớp ở trong phương thức. Nên dùng tên `E` để tránh hiểu sai phạm vi:
+
+```java
+class Container<T> {
+    // ...
+    public static <E> Container<E> from(E value) {
+        return new Container<>(value);
     }
 }
 ```
 
-Nếu lớp kết quả có giới hạn, phương thức tĩnh cũng phải khai báo giới hạn cần thiết để kết quả hợp lệ. Ví dụ, với `NumericBox<N extends Number>`, một hàm tạo tĩnh nhận kiểu mới thường cần dạng `static <U extends Number> NumericBox<U> of(U value)`; giới hạn của tham số lớp không tự gắn vào một `U` mới.
+Tóm lại, **phương thức static trong lớp generic vẫn có thể là generic method**; nó phải tự khai báo các biến kiểu mà nó cần dùng.
 
-### Có tham số phương thức không đồng nghĩa được dùng trạng thái đối tượng
+## 4. Phương thức instance của lớp generic
+
+Một lớp generic có thể chứa **hai kiểu phương thức instance** khác nhau.
+
+### 4.1. Dùng trực tiếp tham số kiểu cấp lớp
 
 ```java
-// Minh họa lỗi; không biên dịch.
-class BadAccess<T> {
-    private T value;
+class Repository<T> {
+    private T item;
 
-    static <U> U read() {
-        return value;
+    public void save(T item) {
+        this.item = item;
+    }
+
+    public T find() {
+        return item;
     }
 }
 ```
 
-`U` được khai báo hợp lệ, nhưng `value` là trường đối tượng. Phương thức tĩnh không có một đối tượng nhận lời gọi ngầm định để truy cập trường đó.
-
-Nếu cần đọc một hộp được cung cấp rõ ràng, có thể dùng:
+`save(T)` và `find()` sử dụng `T` của `Repository<T>`. Với `Repository<String>`, compiler cho phép `save("abc")` và từ chối `save(123)`.
 
 ```java
-// Phương thức minh họa, đặt trong một lớp có định nghĩa Box.
-static <U> U read(Box<U> source) {
-    return source.get();
+Repository<String> repo = new Repository<>();
+repo.save("Java");
+String result = repo.find();
+
+// repo.save(123); // Lỗi biên dịch: Integer không phải String
+```
+
+Đây là cơ chế an toàn kiểu chủ đạo của generic class. Không cần viết `public <T> T find()`, vì cách viết đó khai báo **một `T` mới**, không còn là kiểu của lớp.
+
+### 4.2. Khai báo thêm tham số kiểu cấp phương thức
+
+Một phương thức instance cũng có thể đưa ra kiểu mới, thường dùng cho kiểu kết quả sau chuyển đổi:
+
+```java
+import java.util.function.Function;
+
+class ValueBox<T> {
+    private final T value;
+
+    ValueBox(T value) {
+        this.value = value;
+    }
+
+    public T get() {
+        return value;
+    }
+
+    public <R> ValueBox<R> map(Function<? super T, ? extends R> converter) {
+        return new ValueBox<>(converter.apply(value));
+    }
 }
 ```
 
-Ở đây tham số `source` cung cấp cả đối tượng cần đọc lẫn mối liên hệ kiểu.
+Cách gọi trên Java 8+:
 
-## 7. Phương thức đối tượng cũng có thể generic
+```java
+ValueBox<String> word = new ValueBox<>("generics");
+ValueBox<Integer> length = word.map(String::length);
 
-Không phải mọi phương thức generic đều là `static`. Một thao tác biến đổi dữ liệu có thể cần đồng thời:
+System.out.println(word.get());    // generics
+System.out.println(length.get());  // 8
+```
 
-- `T` của đối tượng hiện tại để mô tả đầu vào.
-- Một `U` mới của phương thức để mô tả kết quả.
+- `T` của đối tượng `word` là `String`.
+- `<R>` được khai báo **riêng ở `map`**; với `String::length`, `R` được suy luận thành `Integer` (kết quả primitive `int` được boxing khi cần).
+- `Function<? super T, ? extends R>` cho phép hàm nhận `T` hoặc một kiểu cha của `T` và trả về `R` hoặc kiểu con của `R`. Đây là cách viết linh hoạt vẫn hữu ích trong API hiện đại.
+
+**Phân biệt phạm vi:** `T` không được khai báo lại trong `map`; `R` không tồn tại ngoài phương thức `map`. Khi chuyển đổi từ `ValueBox<String>` sang `ValueBox<Integer>`, kiểu `T` của hộp ban đầu không thay đổi.
+
+## 5. Ví dụ hoàn chỉnh: cùng một lớp có static generic và instance generic
+
+Ví dụ dưới đây biên dịch trên **Java 17+**. Các phần generic/enum/boxing là nền tảng từ Java 5; phần `Function` và method reference là tiện ích từ Java 8.
+
+```java
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Function;
+
+public class GenericMethodDemo {
+
+    public static final class Box<T> {
+        private T value;
+
+        private Box(T value) {
+            this.value = value;
+        }
+
+        // Static generic: E thuộc về mỗi lần gọi Box.of(...)
+        public static <E> Box<E> of(E value) {
+            return new Box<>(value);
+        }
+
+        // Instance method: dùng T thuộc về Box<T>
+        public T get() {
+            return value;
+        }
+
+        public void set(T value) {
+            this.value = value;
+        }
+
+        // Instance generic: R được suy luận cho mỗi lời gọi map(...)
+        public <R> Box<R> map(Function<? super T, ? extends R> fn) {
+            return Box.of(fn.apply(value));
+        }
+
+        // Static generic có ràng buộc: chỉ nhận kiểu so sánh được
+        public static <E extends Comparable<? super E>>
+        E max(List<? extends E> items) {
+            if (items.isEmpty()) {
+                throw new IllegalArgumentException("items must not be empty");
+            }
+            E best = items.get(0);
+            for (E current : items) {
+                if (current.compareTo(best) > 0) {
+                    best = current;
+                }
+            }
+            return best;
+        }
+    }
+
+    public static void main(String[] args) {
+        Box<String> title = Box.of("Java");
+        Box<Integer> titleLength = title.map(String::length);
+        title.set("Generics");
+
+        System.out.println(title.get());        // Generics
+        System.out.println(titleLength.get());  // 4
+
+        Integer biggest = Box.max(Arrays.asList(3, 9, 5));
+        System.out.println(biggest);             // 9
+
+        Box<String> nullable = Box.<String>of(null);
+        System.out.println(nullable.get() == null); // true
+    }
+}
+```
+
+Lưu file dưới tên `GenericMethodDemo.java`, sau đó chạy:
+
+```sh
+javac --release 17 -Xlint:unchecked,rawtypes GenericMethodDemo.java
+java GenericMethodDemo
+```
+
+Đầu ra kỳ vọng:
+
+```text
+Generics
+4
+9
+true
+```
+
+Giải thích từng trường hợp:
+
+1. `Box.of("Java")` là **static generic method**: `E = String`, trả về `Box<String>`.
+2. `title.get()` và `title.set(...)` dùng **tham số kiểu cấp lớp** `T = String`, không có `<...>` khai báo ở cấp phương thức.
+3. `title.map(String::length)` dùng **cả hai cấp kiểu**: `T = String` từ `title`; `R = Integer` do suy luận kiểu của lời gọi `map`.
+4. `Box.max(Arrays.asList(3, 9, 5))` là **static generic method có bound**: `E = Integer` và `Integer` triển khai `Comparable<Integer>`.
+5. `Box.<String>of(null)` **chỉ rõ type argument**. Nếu không có ngữ cảnh kiểu đủ rõ, việc truyền `null` có thể khiến trình biên dịch suy luận kiểu rộng hơn mong muốn; type witness giúp biểu đạt ý định.
+
+Trong ứng dụng thực tế, cần quyết định hợp đồng xử lý `null`: ví dụ `max` trên chỉ kiểm tra danh sách rỗng, **không hỗ trợ phần tử `null`**, vì so sánh `current.compareTo(...)` có thể ném `NullPointerException`.
+
+## 6. Ràng buộc kiểu của phương thức: `extends`
+
+Generic method thường cần một khả năng cụ thể của tham số kiểu. Không thể gọi tùy ý `compareTo` trên `T` nếu chưa khai báo ràng buộc.
 
 Ví dụ:
 
 ```java
-// Thành viên minh họa đặt trong Box<T>.
-// Cần import java.util.function.Function.
-<U> Box<U> map(Function<? super T, ? extends U> mapper) {
-    return new Box<>(mapper.apply(value));
+public static <T extends Comparable<? super T>> T larger(T a, T b) {
+    return a.compareTo(b) >= 0 ? a : b;
 }
 ```
 
-`map` là phương thức đối tượng vì nó dùng `value` của hộp hiện tại. Nó cũng là phương thức generic vì tự khai báo `U`.
+- `T extends ...` là **upper bound**: `T` phải là kiểu đáp ứng giao diện được yêu cầu.
+- `Comparable<? super T>` chấp nhận trường hợp kiểu `T` so sánh thông qua một kiểu cha, linh hoạt hơn `Comparable<T>` trong API dùng kế thừa.
+- Trình biên dịch chỉ cho phép gọi `compareTo` vì bound chứng minh phương thức đó tồn tại.
 
-`Function` biểu diễn một phép biến đổi có một đầu vào và một kết quả. Trong chữ ký này, `? super T` cho phép hàm nhận giá trị `T`; `? extends U` cho phép kết quả của hàm được dùng qua kiểu `U`. Mục đích ở đây là giữ quan hệ giữa kiểu đầu vào của đối tượng và kiểu đầu ra mới; không cần học toàn bộ wildcard để nhận diện hai cấp tham số.
+Ví dụ:
 
 ```java
-// Các câu lệnh minh họa.
-Box<String> text = Box.of("Java");
-Box<Integer> length = text.map(String::length);
+Integer n = larger(10, 20); // 20
+String word = larger("A", "B"); // B
+
+// larger(new Object(), new Object());
+// Không hợp lệ: Object không thỏa Comparable<? super Object>.
 ```
 
-`String::length` là tham chiếu tới thao tác lấy độ dài chuỗi. Với `text`, `T` là `String`; kết quả độ dài được boxing thành `Integer`, nên `U` được chọn phù hợp cho `Box<Integer>`.
-
-`map` tạo một hộp kết quả có kiểu khác mà không đổi kiểu của hộp ban đầu. Đây là hợp đồng khác với `with(T next)`, vốn tạo hộp mới cùng `T`.
-
-## 8. Che khuất tên: thêm <T> có thể tạo một T khác
-
-Khai báo sau dễ gây nhầm:
+Có thể khai báo nhiều bound:
 
 ```java
-// Khai báo minh họa hợp lệ nhưng tên tham số không rõ.
-class Confusing<T> {
-    static <T> T identity(T value) {
+interface Named {
+    String name();
+}
+
+public static <T extends Number & Comparable<T>>
+T chooseGreater(T first, T second) {
+    return first.compareTo(second) >= 0 ? first : second;
+}
+```
+
+Ở ví dụ này, chỉ dùng `Number` và `Comparable<T>`; nếu dùng dấu `&` với nhiều bound thì **bound là lớp** (nếu có) phải đứng đầu, các bound còn lại là interface. `Named` phía trên minh họa một giao diện nghiệp vụ có thể bổ sung vào một generic bound trong dự án, chẳng hạn `<T extends Number & Comparable<T> & Named>` khi kiểu thực sự cần đáp ứng cả ba. Đừng gắn ràng buộc thừa nếu phương thức không sử dụng khả năng đó.
+
+Bound của phương thức **độc lập** bound của lớp. Ví dụ `class Catalog<T extends Entity>` vẫn có thể khai báo `public static <N extends Number> N normalize(N n)` mà không dùng tham số `T` của lớp.
+
+## 7. Type inference và explicit type argument
+
+Với Java hiện đại, trình biên dịch suy luận kiểu dựa trên **đối số, đối tượng nhận lời gọi, ràng buộc và đôi khi cả ngữ cảnh kiểu đích**. Khả năng suy luận đã được cải thiện qua các phiên bản Java sau Java 5, nhưng nguyên tắc phạm vi generic method vẫn giữ nguyên.
+
+```java
+static <T> T firstOrFallback(T first, T fallback) {
+    return first != null ? first : fallback;
+}
+
+String label = firstOrFallback("ready", "pending");
+Number metric = firstOrFallback(10, 2.5);
+```
+
+Trong ví dụ thứ hai, `Integer` và `Double` đều là kiểu con của `Number`; kiểu đích `Number` là hợp lệ. **Không nên khẳng định trình biên dịch luôn chọn một kiểu cụ thể duy nhất chỉ từ hai đối số**: kết quả suy luận còn phụ thuộc ngữ cảnh và bound.
+
+Khi cần cố định kiểu:
+
+```java
+Number metric = GenericMethodDemo.Box.<Number>of(10).get();
+```
+
+Cú pháp lời gọi static generic là `TênLớp.<Kiểu>tênPhươngThức(...)`. Lưu ý cách viết trên hợp lệ vì `Box.of` nhận `Number` làm `E` dù đối số `10` có kiểu primitive `int`, được boxing thành `Integer`.
+
+### Một lỗi về type inference thường gặp
+
+```java
+import java.util.Collections;
+import java.util.List;
+
+List<String> words = Collections.emptyList();       // Suy luận String
+List<String> words2 = Collections.<String>emptyList(); // Chỉ rõ String
+```
+
+`Collections.emptyList()` là **static generic method** trong thư viện chuẩn (có từ Java 5 và vẫn dùng tốt). Giá trị trả về bất biến và rỗng; type argument có thể được suy luận từ vế trái.
+
+Phương thức `Collections.emptyList()` dùng chung một cách an toàn mà không tạo danh sách mới cho mỗi kiểu tham số: generics chủ yếu cung cấp **kiểm tra kiểu ở thời điểm biên dịch**, không tạo `List<String>` hay `List<Integer>` thành những lớp runtime khác nhau.
+
+## 8. Khi nào dùng `<T>`, khi nào dùng wildcard?
+
+Một phương thức chỉ cần **đọc** phần tử mà không yêu cầu liên kết kiểu giữa nhiều vị trí thường không cần khai báo `<T>`.
+
+Ví dụ:
+
+```java
+public static void printAll(List<?> values) {
+    for (Object value : values) {
+        System.out.println(value);
+    }
+}
+```
+
+`List<?>` đủ diễn đạt “danh sách chứa phần tử của kiểu nào đó”. Thêm `<T>` như `static <T> void printAll(List<T> values)` không mang lại quan hệ kiểu cần thiết trong trường hợp này.
+
+Trái lại, khi cần đảm bảo **kiểu phần tử của nguồn tương thích kiểu đích**, generic method có ích:
+
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+public class ListCopies {
+    public static <T> void appendAll(
+            List<? super T> destination,
+            List<? extends T> source) {
+        destination.addAll(source);
+    }
+
+    public static void main(String[] args) {
+        List<Integer> source = Arrays.asList(1, 2, 3);
+        List<Number> destination = new ArrayList<>();
+
+        appendAll(destination, source);
+        System.out.println(destination); // [1, 2, 3]
+    }
+}
+```
+
+Đọc theo quy tắc thường gọi là **PECS (Producer Extends, Consumer Super)**:
+
+- `List<? extends T> source`: **nguồn cung cấp** các phần tử có thể đọc như `T`.
+- `List<? super T> destination`: **đích nhận** có thể thêm các giá trị thuộc `T`.
+- `<T>` liên kết hai vị trí: nguồn và đích phải tương thích về kiểu phần tử.
+
+Nhờ đó, ta có thể sao chép từ `List<Integer>` sang `List<Number>`. Không thể xem `List<Integer>` là một `List<Number>` vì generic trong Java **invariant**; wildcard giúp mô tả quan hệ sử dụng dữ liệu một cách an toàn.
+
+Đối chiếu nhanh:
+
+| Nhu cầu | Lựa chọn thường phù hợp |
+| --- | --- |
+| Phương thức đọc phần tử rồi xử lý như `Object` | `List<?>` |
+| Phương thức đọc phần tử cần API của kiểu cha `Number` | `List<? extends Number>` |
+| Phương thức thêm các `Integer` vào danh sách do bên ngoài quản lý | `List<? super Integer>` |
+| Giữ quan hệ giữa kiểu nguồn, kiểu đích hoặc kiểu trả về | `<T>` và wildcard thích hợp |
+| Đổi từ một `T` sang một `R` ở instance generic class | `<R>` cùng `Function<? super T, ? extends R>` |
+
+**Tránh generic chỉ để trang trí.** Một tham số kiểu có ý nghĩa khi nó mô tả một quan hệ kiểu hoặc ràng buộc mà trình biên dịch cần kiểm tra.
+
+## 9. Phương thức generic với varargs
+
+Varargs (tham số số lượng biến đổi) được đưa vào từ Java 5 và thường kết hợp với generic method:
+
+```java
+public static <T> java.util.List<T> listOf(T... elements) {
+    java.util.List<T> result = new java.util.ArrayList<>();
+    for (T element : elements) {
+        result.add(element);
+    }
+    return result;
+}
+```
+
+Tuy nhiên, `T...` tương đương với việc nhận một mảng `T[]` trong quá trình xử lý. Vì generic type thường bị **type erasure**, một số cách kết hợp generic với mảng/varargs có thể dẫn đến **heap pollution** và cảnh báo biên dịch.
+
+Với phương thức thật sự an toàn, có thể dùng `@SafeVarargs` để xác nhận không thực hiện thao tác nguy hiểm trên mảng varargs:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class Combine {
+    @SafeVarargs
+    public static <T> List<T> combine(List<? extends T>... parts) {
+        List<T> result = new ArrayList<>();
+        for (List<? extends T> part : parts) {
+            result.addAll(part);
+        }
+        return result;
+    }
+}
+```
+
+Khai báo này chỉ đọc từng danh sách và thêm phần tử vào một `ArrayList<T>` mới; nó không ghi một phần tử sai kiểu vào mảng varargs và không làm lộ mảng đó.
+
+**Ghi nhớ:**
+
+- `@SafeVarargs` có từ **Java 7** và vẫn hữu ích; áp dụng cho constructor, phương thức `static`, phương thức `final` và từ **Java 9** còn áp dụng cho phương thức instance `private`.
+- Chỉ đặt annotation sau khi đã kiểm tra tính an toàn; annotation là **cam kết của người viết API**, không làm mọi thao tác với generic array trở nên an toàn.
+- Tránh tạo generic array như `new T[10]`; lệnh này không hợp lệ vì `T` thường không có thông tin kiểu đầy đủ tại runtime.
+
+Nếu API không cần varargs, nhận `Collection<? extends T>` hoặc `List<? extends T>` thường giảm các rủi ro liên quan mảng.
+
+## 10. Những lỗi thường gặp và cách sửa
+
+### Lỗi 1 — Quên khai báo tham số kiểu cấp phương thức
+
+```java
+class Util {
+    // SAI: T chưa được khai báo
+    // public static T echo(T value) { return value; }
+
+    // ĐÚNG:
+    public static <T> T echo(T value) {
         return value;
     }
 }
 ```
 
-`T` trước `identity` là tham số mới của phương thức, che khuất tên `T` của lớp trong phạm vi tương ứng. Mã không có nghĩa là thành viên tĩnh đã được phép dùng tham số lớp.
+Khi compiler báo `cannot find symbol: T` hoặc “non-static type variable T cannot be referenced from a static context”, hãy kiểm tra **`T` thuộc về lớp hay phương thức**.
 
-Đổi thành `static <U> U identity(U value)` sẽ thể hiện đúng tính độc lập.
-
-Lỗi nghiêm trọng hơn có thể xuất hiện trong phương thức đối tượng:
+### Lỗi 2 — Vô tình khai báo lại `<T>` trong instance method
 
 ```java
-// Minh họa lỗi; không biên dịch.
-class ConfusingSetter<T> {
+class Bag<T> {
     private T value;
 
-    <T> void set(T next) {
-        this.value = next;
+    // ĐÚNG: dùng kiểu T của Bag<T>
+    public void put(T value) {
+        this.value = value;
+    }
+
+    // Dễ hiểu nhầm: <T> bên dưới là kiểu MỚI của phương thức
+    public <T> T repeat(T input) {
+        return input;
     }
 }
 ```
 
-Hai tên `T` thuộc hai khai báo khác nhau. `next` mang kiểu của phương thức; trường `value` mang kiểu của lớp. Không có hợp đồng bảo đảm gán được từ một kiểu sang kiểu còn lại.
+`repeat(...)` là generic method độc lập; không ép đối số phải tương thích với kiểu của `Bag<T>`. Cách viết này hợp lệ nhưng tên `T` gây nhầm lẫn. Nếu muốn một kiểu độc lập, nên đổi thành `<U> U repeat(U input)`. Nếu muốn bắt buộc dùng kiểu của túi, chỉ viết `T repeat(T input)` và **bỏ** `<T>` ở đầu.
 
-Nếu mục đích là đặt giá trị cùng kiểu với đối tượng, chữ ký cần là `void set(T next)`, không thêm `<T>`.
-
-## 9. Chương trình đầy đủ
-
-Lưu vào `GenericMethodKindsDemo.java`:
+### Lỗi 3 — Cho rằng generic cho phép overload chỉ khác type argument
 
 ```java
-import java.util.List;
-import java.util.Objects;
-import java.util.function.Function;
+class OverloadMistake {
+    // Không thể cùng khai báo hai phương thức bên dưới:
+    // static void print(List<String> a) {}
+    // static void print(List<Integer> a) {}
+}
+```
 
-public class GenericMethodKindsDemo {
-    static final class Box<T> {
-        private final T value;
+Hai chữ ký trên có **cùng erasure** về `print(List)`. Trình biên dịch không thể phân biệt chúng như hai overload hợp lệ. Giải pháp là dùng một generic method, tên phương thức khác nhau hoặc tham số thật sự khác nhau theo ngữ nghĩa nghiệp vụ.
 
-        Box(T value) {
-            this.value = value;
-        }
+### Lỗi 4 — Dùng raw type khiến mất kiểm tra kiểu
 
-        T get() {
-            return value;
-        }
+```java
+Box raw = Box.of("text"); // Raw type: nên tránh trong code mới
+```
 
-        Box<T> with(T next) {
-            return new Box<>(next);
-        }
+Ở code dùng kiểu generic, khai báo `Box<String>` hoặc `Box<?>` tùy nhu cầu. Dùng raw type có thể sinh cảnh báo `rawtypes`, `unchecked` và lỗi runtime khó phát hiện sớm. Kiểm tra bằng:
 
-        <U> Box<U> map(Function<? super T, ? extends U> mapper) {
-            Objects.requireNonNull(mapper);
-            return new Box<>(mapper.apply(value));
-        }
+```sh
+javac --release 17 -Xlint:rawtypes,unchecked GenericMethodDemo.java
+```
 
-        static <U> Box<U> of(U value) {
-            return new Box<>(value);
-        }
+### Lỗi 5 — Nhầm tính generic ở compile time với giữ đầy đủ kiểu runtime
 
-        static String category() {
-            return "box";
-        }
+```java
+Box<String> words = Box.of("a");
+Box<Integer> counts = Box.of(1);
+
+System.out.println(words.getClass() == counts.getClass()); // true
+```
+
+Java thường triển khai generics bằng **type erasure**. Vì vậy, `Box<String>` và `Box<Integer>` dùng cùng class runtime. Đừng kỳ vọng có thể phân biệt chúng bằng `instanceof Box<String>` (cú pháp này không hợp lệ cho kiểm tra kiểu tham số cụ thể tại runtime). Khi cần biết kiểu trong xử lý runtime, phải thiết kế API mang theo thông tin kiểu một cách tường minh, chẳng hạn `Class<T>` nếu phù hợp.
+
+> Lưu ý: ví dụ `Box` này nói về cùng **lớp runtime** của hai instance. Nó không có nghĩa compiler bỏ qua kiểm tra generic; kiểm tra kiểu vẫn được thực hiện ở nơi ngôn ngữ có thể đảm bảo.
+
+### Lỗi 6 — Quá ràng buộc generic method
+
+```java
+// Không cần generic nếu chỉ tính tổng các Number:
+public static double total(List<? extends Number> values) {
+    double sum = 0.0;
+    for (Number value : values) {
+        sum += value.doubleValue();
+    }
+    return sum;
+}
+```
+
+Viết `<T extends Number>` cũng có thể hợp lệ, nhưng không cung cấp thêm lợi ích nếu phương thức **không cần bảo toàn kiểu `T` ở vị trí khác**. API đơn giản thường dễ đọc và dễ dùng hơn.
+
+## 11. Checklist khi thiết kế API generic
+
+Trước khi công bố hoặc thay đổi một phương thức, hãy tự kiểm tra:
+
+1. Phương thức có phụ thuộc **trạng thái của đối tượng** hay không? Nếu có, thường là instance method; nếu không, cân nhắc `static`.
+2. Kiểu cần dùng đã được khai báo ở **lớp generic** chưa? Nếu là instance method, ưu tiên dùng lại đúng kiểu đó.
+3. Phương thức có cần một kiểu **độc lập theo mỗi lời gọi** không? Khi đó khai báo `<T>`, `<R>` hoặc `<K, V>` trước kiểu trả về.
+4. Nếu khai báo `<T>`, nó có tạo liên hệ hữu ích giữa **đầu vào, đầu ra hoặc nhiều tham số** không? Nếu không, xem xét wildcard.
+5. Nếu cần gọi API cụ thể trên `T`, đã khai báo **bound** phù hợp chưa?
+6. Nếu có `T...` hay `List<T>...`, đã đánh giá heap pollution và điều kiện dùng `@SafeVarargs` chưa?
+7. Đã biên dịch với `--release` đúng phiên bản Java tối thiểu và bật các cảnh báo generic chưa?
+
+## 12. Bài tập thực hành
+
+### Bài 1 — Nhận diện phạm vi kiểu
+
+Cho khai báo:
+
+```java
+class Pair<A, B> {
+    A first;
+    B second;
+
+    public A left() { return first; }
+
+    public <R> R convert(java.util.function.Function<? super B, ? extends R> f) {
+        return f.apply(second);
     }
 
-    static <U> U first(List<U> values) {
-        if (values.isEmpty()) {
-            throw new IllegalArgumentException("empty list");
-        }
-        return values.get(0);
-    }
-
-    public static void main(String[] args) {
-        Box<String> text = Box.of("Java");
-        System.out.println(text.get());
-
-        Box<String> changed = text.with("JVM");
-        System.out.println(changed.get());
-        System.out.println(text.get());
-
-        Box<Integer> length = text.map(String::length);
-        System.out.println(length.get());
-
-        String word = GenericMethodKindsDemo.first(
-                List.of("alpha", "beta"));
-        System.out.println(word);
-
-        Integer number = GenericMethodKindsDemo.<Integer>first(
-                List.of(10, 20));
-        System.out.println(number);
-
-        Box<Number> numeric = Box.<Number>of(5);
-        System.out.println(numeric.get());
-
-        System.out.println(Box.category());
+    public static <X, Y> Pair<X, Y> of(X left, Y right) {
+        Pair<X, Y> result = new Pair<>();
+        result.first = left;
+        result.second = right;
+        return result;
     }
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp:
+Hãy trả lời: `A` và `B` được khai báo ở đâu? `R` ở đâu? Tại sao `of(...)` khai báo `<X, Y>`? Với `Pair<String, Integer> pair = Pair.of("total", 42);`, kiểu của `pair.convert(Object::toString)` được suy luận thành gì?
 
-```shell
-javac --release 17 -encoding UTF-8 GenericMethodKindsDemo.java
-java GenericMethodKindsDemo
+**Đáp án gợi ý:** `A` và `B` là kiểu cấp lớp; `R` là kiểu cấp phương thức instance; `X` và `Y` là kiểu cấp static method; `Object::toString` trả về `String` nên `R = String`.
+
+### Bài 2 — Viết generic method dùng chung
+
+Viết `public static <T> T requireNonNull(T value, String message)`, trả lại cùng đối tượng nếu không `null`, còn nếu `null` thì ném `NullPointerException` kèm `message`.
+
+**Đáp án tham khảo:**
+
+```java
+public static <T> T requireNonNull(T value, String message) {
+    if (value == null) {
+        throw new NullPointerException(message);
+    }
+    return value;
+}
 ```
 
-Stdout chính xác:
+Thực tế Java đã có `java.util.Objects.requireNonNull(...)`, nên có thể **dùng API chuẩn** thay vì tự viết. Mục đích bài tập là luyện khai báo generic method và liên kết giữa kiểu đầu vào/đầu ra.
 
-```text
-Java
-JVM
-Java
-4
-alpha
-10
-5
-box
-```
+### Bài 3 — Chọn chữ ký linh hoạt
 
-Cách đọc kết quả:
+Cho yêu cầu “thêm các phần tử từ `List<Integer>` vào `List<Number>`”. Hãy giải thích vì sao `void append(List<Number> dst, List<Number> src)` không chấp nhận `List<Integer>`. Sau đó viết lại theo mẫu `<T> void append(List<? super T> dst, List<? extends T> src)`.
 
-1. `get()` dùng `T = String` của đối tượng `text`.
-2. `with` nhận một `String` và tạo hộp mới cùng kiểu.
-3. Hộp ban đầu vẫn giữ `"Java"`; `with` không sửa trường `final` của nó.
-4. `map` kết hợp `T` của lớp với `U` mới để tạo `Box<Integer>`.
-5. `first` là phương thức tĩnh generic trong một lớp không generic; lần này kết quả là `String`.
-6. Một lời gọi khác của `first` chỉ định `U = Integer`.
-7. `of` là phương thức tĩnh generic bên trong lớp generic, với đối số kiểu phương thức `Number`.
-8. `category` là phương thức tĩnh thông thường, không generic.
+**Tiêu chí tự đánh giá:** chữ ký phải biên dịch cho `append(numberList, integerList)`; không cần cast và không dùng raw type.
 
-Phương thức `first` chủ động từ chối danh sách rỗng; chương trình chỉ truyền danh sách có phần tử. Ví dụ cho phép hộp chứa `null`, nhưng các phép biến đổi như `String::length` vẫn cần giá trị phù hợp để thực thi. Hợp đồng kiểu không tự thay thế chính sách xử lý dữ liệu thiếu.
+## 13. Tài liệu tra cứu chính thức
 
-## 10. Cách chọn dạng phương thức
+- [Java Language Specification — Java SE 25, §8.4.4 Generic Methods](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4): khai báo tham số kiểu cấp phương thức, phạm vi và bound.
+- [Java Language Specification — Java SE 25, §8.1.2 Generic Classes and Type Parameters](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.2): tham số kiểu của lớp, các ràng buộc về thành viên trong ngữ cảnh static.
+- [Java Language Specification — Java SE 25, §18 Type Inference](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html): nền tảng của suy luận kiểu trong lời gọi phương thức.
+- [Java Language Specification — Java SE 25, §4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): giải thích vì sao generic không tạo các lớp runtime riêng theo từng type argument.
+- [Java SE 25 API Documentation — `Collections.emptyList()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#emptyList()): ví dụ static generic method trong thư viện chuẩn.
+- [Java SE 25 API Documentation — `@SafeVarargs`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/SafeVarargs.html): phạm vi sử dụng annotation và cam kết an toàn của tác giả API.
+- [Java SE 25 API Documentation — `Function<T,R>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html): kiểu hàm dùng để thiết kế instance generic method chuyển đổi dữ liệu.
 
-Dùng phương thức thông thường của lớp generic khi thao tác phải tuân theo kiểu đã chọn cho đối tượng, như `T get()` hoặc `void set(T value)`.
-
-Dùng phương thức đối tượng generic khi thao tác vừa cần trạng thái/kiểu của đối tượng vừa cần thêm một kiểu cho riêng lần gọi, như `<U> Box<U> map(...)`.
-
-Dùng phương thức tĩnh generic khi thao tác không cần đối tượng nhận lời gọi và quan hệ kiểu có thể được xác định từ đầu vào, ngữ cảnh kết quả hoặc đối số kiểu tường minh. Hàm tạo đối tượng và tiện ích xử lý dữ liệu là những ví dụ thường gặp.
-
-Không đưa tham số kiểu lên cấp lớp chỉ để một hàm tiện ích sử dụng nó. Ngược lại, không thêm tham số mới vào phương thức nếu ý định là dùng đúng tham số của đối tượng.
-
-Tính `static` cũng không tự bảo đảm phương thức thuần, an toàn đa luồng hay không có tác dụng phụ. Đó là các thuộc tính khác, phải xét triển khai cụ thể.
-
-## 11. Tự kiểm tra
-
-- Phân loại `get`, `with`, `map`, `of`, `first` và `category` trong chương trình: phương thức nào tự khai báo tham số kiểu?
-- Vì sao `text.with(123)` không biên dịch, trong khi `text.map(String::length)` có thể tạo `Box<Integer>`?
-- Viết `static <U> U read(Box<U> source)` và gọi với hai kiểu hộp khác nhau mà không ép kiểu.
-- Đổi tên `U` của `of` thành `R` ở tất cả vị trí. Giải thích vì sao hợp đồng không đổi.
-- Nếu bỏ `<U>` của `of`, lỗi xuất hiện do đâu? Nếu thay bằng `T` của lớp, vì sao vẫn không hợp lệ?
-- Giải thích vì sao `static <T> T identity(T value)` trong `class Box<T>` không dùng cùng tham số kiểu với trường `T value` của lớp.
-
-Khi đọc một API lạ, bắt đầu bằng cách đánh dấu từng danh sách `<...>` và chủ sở hữu của nó. Sau đó mới xét cách suy luận kiểu của lời gọi cụ thể.
-
-## Tài liệu đối chiếu
-
-- [Java Language Specification — Generic Methods (§8.4.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4): khai báo tham số kiểu riêng của phương thức.
-- [Java Language Specification — static Methods (§8.4.3.2)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.3.2): đặc điểm phương thức tĩnh.
-- [Java Language Specification — Generic Classes (§8.1.2)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.2): tham số kiểu thuộc lớp.
-- [Java API — Function<T,R>](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html): hợp đồng phép biến đổi dùng trong ví dụ `map`.
+Khi áp dụng cho dự án thực tế, thay tài liệu Java SE 25 bằng **phiên bản JDK mục tiêu** của ứng dụng và kiểm tra từng API/thành viên theo phiên bản đó. Các quy tắc cốt lõi về generic method, static method, phạm vi tham số kiểu và type erasure vẫn có giá trị trong Java hiện đại.

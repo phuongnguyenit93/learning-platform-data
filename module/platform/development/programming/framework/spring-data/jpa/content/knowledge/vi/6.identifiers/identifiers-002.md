@@ -1,586 +1,302 @@
-# ListCrudRepository, PagingAndSortingRepository và JpaRepository
+# Khai báo @Id và các yêu cầu về tính ổn định của định danh
 
-## 1. Mục tiêu
+## Mục tiêu
 
-Spring Data cung cấp các interface Repository để ứng dụng truy cập dữ liệu mà không phải tự viết lớp triển khai cho những thao tác phổ biến. Bài học này tập trung vào `ListCrudRepository`, `PagingAndSortingRepository` và `JpaRepository`, đồng thời đặt chúng trong mối quan hệ với `CrudRepository` và `ListPagingAndSortingRepository`.
+Mỗi JPA entity đại diện cho một thực thể có danh tính riêng trong bảng cơ sở dữ liệu và trong Persistence Context. Để JPA provider (như Hibernate) và Spring Data JPA quản lý đúng vòng đời, cache cấp một và các quan hệ khóa ngoại, thuộc tính định danh phải được khai báo đúng chuẩn `@Id` và duy trì ổn định trong suốt vòng đời thực thể.
 
-Sau bài học, bạn có thể:
-- Phân biệt trách nhiệm của các interface CRUD, List CRUD, paging và sorting.
-- Giải thích thay đổi quan trọng trong quan hệ kế thừa từ Spring Data 3.0.
-- Chọn interface phù hợp theo loại persistence store và API mà Service cần.
-- Viết repository có derived query, sắp xếp và phân trang.
-- Phân biệt `Page`, `Slice`, `flush`, `commit` và các thao tác JPA theo lô.
+Sau bài học này, bạn có thể:
 
-## 2. Repository trong Spring Data hoạt động như thế nào?
+- Hiểu vai trò bắt buộc của `@Id` (`jakarta.persistence.Id`) trong Jakarta Persistence 3.1 và Identity Map của Persistence Context.
+- Chọn kiểu Java phù hợp cho `@Id` và phân biệt ảnh hưởng của vị trí đặt `@Id` (`FIELD` access vs `PROPERTY` access).
+- Khai báo ánh xạ tên cột/bảng tường minh (`@Column`, `@Table`) để tránh lệch schema với `PhysicalNamingStrategy`.
+- Thiết kế định danh ổn định: bất biến giá trị sau khi persist, giữ vững `equals()`/`hashCode()` từ `Transient` đến `Managed`/`Detached` và an toàn với `HibernateProxy`.
+- Viết kiểm thử `@DataJpaTest` xác minh metamodel `@Id`, Identity Map, `HashSet` và so sánh với proxy.
 
-`Repository<T, ID>` là interface đánh dấu trung tâm của Spring Data. Khi ứng dụng khởi động, Spring Data phát hiện các interface repository trong phạm vi quét, tạo proxy thực thi thao tác dữ liệu và đăng ký proxy đó thành Spring bean để Service có thể inject.
+Ví dụ trong bài sử dụng Java 17+, Spring Boot 3.x, Spring Data JPA 3.x, Jakarta Persistence 3.1 (`jakarta.persistence.*`) và Hibernate 6.x.
 
-Bạn chỉ cần khai báo interface và các phương thức cần dùng. Spring Data cung cấp phần triển khai cho các phương thức kế thừa; với derived query, framework phân tích tên phương thức để tạo truy vấn. Với truy vấn phức tạp, có thể dùng `@Query` hoặc cơ chế mở rộng phù hợp.
+## 1. Vai trò của `@Id` trong JPA và Persistence Context
 
-```mermaid
-flowchart TD
-    A[Service] --> B[Repository interface]
-    B --> C[Spring Data repository proxy]
-    C --> D[EntityManager va JPA provider]
-    D --> E[(Database)]
-```
+Theo đặc tả Jakarta Persistence, mọi lớp được đánh dấu `@Entity` **bắt buộc** phải có định danh (thường là `@Id`, hoặc `@EmbeddedId` / `@IdClass` cho khóa ghép). Nếu thiếu `@Id`, quá trình khởi tạo `EntityManagerFactory` sẽ thất bại ngay lúc ứng dụng khởi động (Hibernate ném `AnnotationException: Entity '...' has no identifier`).
 
-`T` là kiểu Entity hoặc domain type; `ID` là kiểu khóa chính. Ví dụ `JpaRepository<Book, Long>` quản lý Entity `Book` có khóa chính kiểu `Long`.
+Lỗi thiếu `@Id` thường không bị phát hiện nếu dự án chỉ chạy unit test với Mockito vì mock không nạp Hibernate metamodel; do đó luôn cần ít nhất một bài test `@DataJpaTest` để kiểm chứng ánh xạ JPA.
 
-## 3. Cây kế thừa và thay đổi từ Spring Data 3.0
+Trong hệ thống, `@Id` phục vụ hai mục đích cốt lõi:
 
-Trong Spring Data 3.x, các interface được tách thành nhánh CRUD và nhánh paging/sorting. `JpaRepository` kết hợp các interface cần thiết cho ứng dụng dùng JPA.
+1. **Khóa chính ở cơ sở dữ liệu (Primary Key):** phân biệt duy nhất từng dòng dữ liệu và làm đích tham chiếu cho các khóa ngoại (`FOREIGN KEY`).
+2. **Khóa trong Identity Map (First-Level Cache):** Hibernate quản lý mọi entity đang `managed` theo cặp `(EntityClass, Id)`. Trong cùng một Persistence Context (thường gắn với một `@Transactional`), hai lần gọi `findById(10L)` hoặc truy vấn trả về cùng bản ghi sẽ trả về **cùng một tham chiếu instance Java**, bảo đảm thay đổi trên bộ nhớ nhất quán trước khi flush.
 
-```mermaid
-flowchart TD
-    R[Repository base]
-    C[CrudRepository]
-    LC[ListCrudRepository]
-    P[PagingAndSortingRepository]
-    LP[ListPagingAndSortingRepository]
-    Q[QueryByExampleExecutor]
-    J[JpaRepository]
-    C --> R
-    LC --> C
-    P --> R
-    LP --> P
-    J --> LC
-    J --> LP
-    J --> Q
-```
+Cần phân biệt rõ:
 
-**Điểm cần nhớ từ Spring Data 3.0:** `PagingAndSortingRepository` không còn kế thừa `CrudRepository`. Vì vậy, chỉ kế thừa `PagingAndSortingRepository` sẽ không tự có `save`, `findById` hoặc `delete`.
+- **`@Id`**: bắt buộc, chỉ định thuộc tính nào là khóa chính của entity.
+- **`@GeneratedValue`**: tùy chọn, chỉ định chiến lược tự sinh giá trị cho `@Id` (`IDENTITY`, `SEQUENCE`, `TABLE`, `UUID`, `AUTO`). Nếu ứng dụng tự gán khóa (hoặc dùng natural key), entity vẫn bắt buộc có `@Id` dù không có `@GeneratedValue`.
 
-Trong các phiên bản Spring Data 2.x trước đây, `PagingAndSortingRepository` từng kế thừa `CrudRepository`. Khi nâng cấp lên Spring Data 3.x, mã nguồn dựa vào quan hệ kế thừa cũ có thể không biên dịch. Nếu cần cả CRUD và paging/sorting, hãy kết hợp các interface tương ứng hoặc dùng `JpaRepository` trong ứng dụng JPA.
+## 2. Khai báo `@Id`, kiểu dữ liệu và chiến lược truy cập
 
-`ListCrudRepository` và `ListPagingAndSortingRepository` cũng được bổ sung trong Spring Data 3.0. Nếu dự án đang dùng Spring Data 2.x, các interface List này chưa có; hãy kiểm tra phiên bản Spring Data thực tế trước khi áp dụng ví dụ.
+### 2.1. Các kiểu Java hợp lệ cho `@Id`
 
-## 4. Phân biệt các interface
+Đặc tả Jakarta Persistence hỗ trợ các kiểu sau cho khóa chính đơn:
 
-### `CrudRepository<T, ID>`
+| Nhóm kiểu | Ví dụ | Lưu ý thiết kế |
+|---|---|---|
+| Số nguyên dạng wrapper | `Long`, `Integer`, `BigInteger` | **Khuyến nghị `Long`** cho khóa thay thế; giá trị `null` thể hiện rõ entity chưa được cấp ID. |
+| Số nguyên primitive | `long`, `int` | Hạn chế dùng nếu ID tự sinh, vì giá trị mặc định `0` không phân biệt được trạng thái `null` khi kiểm tra `isNew()`. |
+| Chuỗi | `String` | Phù hợp cho mã tự nhiên ngắn, bất biến (như mã ISO 2 ký tự); cần chuẩn hóa chữ hoa/thường và khoảng trắng nhất quán. |
+| Định danh 128-bit | `java.util.UUID` | Hỗ trợ chuẩn với `GenerationType.UUID` từ Jakarta Persistence 3.1 / Hibernate 6 hoặc gán từ ứng dụng. |
+| Số thập phân / Thời gian | `BigDecimal`, `java.util.Date`, `java.sql.Date` | **Tránh dùng** làm `@Id` vì `BigDecimal.equals()` phụ thuộc `scale` (`1.0` != `1.00`), còn ngày giờ dễ lệch độ chính xác giữa JVM và DB. |
 
-Đây là lựa chọn cơ bản cho các thao tác tạo, đọc, cập nhật và xóa. Các phương thức thường dùng gồm:
+### 2.2. Field access vs Property access
 
-| Phương thức | Ý nghĩa |
-| --- | --- |
-| `save(entity)` | Lưu một Entity và trả về instance được lưu. |
-| `saveAll(entities)` | Lưu nhiều Entity. |
-| `findById(id)` | Tìm theo khóa chính, trả về `Optional<T>`. |
-| `existsById(id)` | Kiểm tra khóa chính có tồn tại. |
-| `findAll()` | Lấy tất cả Entity, trả về `Iterable<T>`. |
-| `findAllById(ids)` | Lấy Entity theo danh sách ID, trả về `Iterable<T>`. |
-| `count()` | Đếm số Entity. |
-| `deleteById(id)`, `delete(entity)`, `deleteAll()` | Xóa theo ID, theo Entity hoặc xóa toàn bộ. |
+Vị trí đặt `@Id` quyết định chiến lược truy cập mặc định của JPA trên entity đó:
 
-`CrudRepository` không cung cấp trực tiếp API `findAll(Pageable)` hoặc `findAll(Sort)`. Khi chỉ cần CRUD tổng quát và chấp nhận kiểu trả về `Iterable`, interface này là đủ.
-
-### `ListCrudRepository<T, ID>`
-
-`ListCrudRepository` kế thừa `CrudRepository` và ghi đè các phương thức trả về tập hợp để dùng `List` thay cho `Iterable`. Những phương thức tiêu biểu:
-
-- `<S extends T> List<S> saveAll(Iterable<S> entities)`.
-- `List<T> findAll()`.
-- `List<T> findAllById(Iterable<ID> ids)`.
-
-Các thao tác CRUD còn lại vẫn được kế thừa. Interface này phù hợp khi Service thường xuyên cần duyệt, sắp xếp hoặc xử lý kết quả dưới dạng `List`.
-
-### `PagingAndSortingRepository<T, ID>`
-
-Interface này bổ sung thao tác lấy dữ liệu có sắp xếp hoặc phân trang:
-
-- `Iterable<T> findAll(Sort sort)` lấy các bản ghi theo thứ tự yêu cầu.
-- `Page<T> findAll(Pageable pageable)` lấy một trang dữ liệu cùng thông tin phân trang.
-
-Trong Spring Data 3.x, interface này chỉ tập trung vào paging và sorting. Muốn có CRUD, cần kết hợp thêm `CrudRepository` hoặc `ListCrudRepository`.
-
-### `ListPagingAndSortingRepository<T, ID>`
-
-Đây là biến thể của `PagingAndSortingRepository`, ghi đè phương thức `findAll(Sort sort)` để trả về `List<T>` thay vì `Iterable<T>`. Phương thức phân trang vẫn trả về `Page<T>` vì kết quả cần chứa cả nội dung trang và metadata.
-
-Khi cần CRUD với kiểu List cùng paging/sorting mà không cần API riêng của JPA, có thể kết hợp `ListCrudRepository` và `ListPagingAndSortingRepository`.
-
-### `JpaRepository<T, ID>`
-
-`JpaRepository` là lựa chọn phổ biến cho ứng dụng dùng Jakarta Persistence (JPA). Trong Spring Data JPA 3.x, interface này kết hợp `ListCrudRepository`, `ListPagingAndSortingRepository` và `QueryByExampleExecutor`.
-
-Do đó, nó cung cấp:
-- Các thao tác CRUD với kiểu trả về List ở những phương thức tập hợp tương ứng.
-- Sắp xếp và phân trang.
-- Các API JPA như `flush`, `saveAndFlush`, `saveAllAndFlush`, `getReferenceById` và các thao tác xóa theo lô.
-- Các phương thức Query by Example được kế thừa từ `QueryByExampleExecutor`.
-
-Chọn `JpaRepository` khi persistence layer dùng JPA/Hibernate và bạn cần những khả năng này. Với MongoDB, Redis hoặc một persistence store khác, hãy dùng interface phù hợp của module tương ứng thay vì phụ thuộc `JpaRepository`.
-
-## 5. Chọn interface nào?
-
-| Nhu cầu | Lựa chọn phù hợp |
-| --- | --- |
-| CRUD tổng quát, kết quả tập hợp dạng `Iterable` | `CrudRepository` |
-| CRUD tổng quát, muốn `List` | `ListCrudRepository` |
-| Chỉ cần sắp xếp và phân trang | `PagingAndSortingRepository` |
-| Sắp xếp/phân trang và muốn kết quả sắp xếp dạng `List` | `ListPagingAndSortingRepository` |
-| Dùng JPA và cần CRUD, List, paging, sorting cùng API JPA | `JpaRepository` |
-| Cần CRUD cùng paging/sorting trên Spring Data 3.x nhưng không cần JPA API | Kết hợp `CrudRepository` với `PagingAndSortingRepository`, hoặc `ListCrudRepository` với `ListPagingAndSortingRepository` |
-
-Không cần kế thừa mọi interface để có thật nhiều phương thức. Chọn mức API phù hợp với persistence technology và cách Service sử dụng kết quả.
-
-## 6. Ví dụ dự án Spring Data JPA
-
-Ví dụ dùng Java 17+, Maven, Spring Boot 3.5.0, Spring Data JPA và H2. Miền dữ liệu là `Book`, với tên sách, tác giả và trạng thái còn được phép mượn.
-
-### Cấu trúc thư mục
-
-```text
-src/
-  main/
-    java/com/example/library/
-      LibraryApplication.java
-      book/
-        Book.java
-        BookRepository.java
-    resources/
-      application.properties
-  test/
-    java/com/example/library/book/
-      BookRepositoryTest.java
-pom.xml
-```
-
-### `pom.xml`
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
-    <modelVersion>4.0.0</modelVersion>
-
-    <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.5.0</version>
-        <relativePath/>
-    </parent>
-
-    <groupId>com.example</groupId>
-    <artifactId>library-repository</artifactId>
-    <version>0.0.1-SNAPSHOT</version>
-
-    <properties>
-        <java.version>17</java.version>
-    </properties>
-
-    <dependencies>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
-
-    <build>
-        <plugins>
-            <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-            </plugin>
-        </plugins>
-    </build>
-</project>
-```
-
-### Lớp khởi động
-
-`src/main/java/com/example/library/LibraryApplication.java`:
+- **Field access (phổ biến nhất):** Đặt `@Id` trực tiếp trên field. JPA provider đọc/ghi trực tiếp thông qua reflection vào các field, và mọi annotation mapping khác (`@Column`, `@ManyToOne`, `@Version`) cũng phải đặt trên field. Cách này giúp đóng gói setter và giữ logic kiểm tra bất biến ở constructor/method nghiệp vụ mà không bị JPA kích hoạt nhầm.
+- **Property access:** Đặt `@Id` trên phương thức getter (`getId()`). JPA provider gọi cặp getter/setter để đọc/ghi trạng thái. Nếu đặt `@Id` trên field nhưng lại gắn `@Column` trên getter, JPA provider sẽ bỏ qua annotation đặt sai vị trí.
 
 ```java
-package com.example.library;
-
-import org.springframework.boot.SpringApplication;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
-
-@SpringBootApplication
-public class LibraryApplication {
-    public static void main(String[] args) {
-        SpringApplication.run(LibraryApplication.class, args);
-    }
-}
-```
-
-`@SpringBootApplication` đặt component scan ở package `com.example.library`, do đó Entity và Repository trong package con `book` được phát hiện tự động.
-
-### Entity `Book`
-
-`src/main/java/com/example/library/book/Book.java`:
-
-```java
-package com.example.library.book;
+package com.example.catalog;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.SequenceGenerator;
 import jakarta.persistence.Table;
 
 @Entity
-@Table(name = "books")
-public class Book {
+@Table(name = "invoices")
+public class Invoice {
+
     @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "invoice_seq_gen")
+    @SequenceGenerator(name = "invoice_seq_gen", sequenceName = "invoice_seq", allocationSize = 50)
+    @Column(name = "invoice_id", nullable = false, updatable = false)
     private Long id;
 
-    @Column(nullable = false, length = 160)
-    private String title;
+    @Column(name = "invoice_code", nullable = false, updatable = false, length = 40)
+    private String invoiceCode;
 
-    @Column(nullable = false, length = 120)
-    private String author;
-
-    @Column(nullable = false)
-    private boolean available;
-
-    protected Book() {
-        // JPA cần constructor không tham số.
+    protected Invoice() {
+        // Bắt buộc theo chuẩn JPA để provider và Hibernate proxy khởi tạo instance.
     }
 
-    public Book(String title, String author, boolean available) {
-        String normalizedTitle = title == null ? "" : title.trim();
-        String normalizedAuthor = author == null ? "" : author.trim();
-
-        if (normalizedTitle.isEmpty() || normalizedTitle.length() > 160) {
-            throw new IllegalArgumentException("Title must contain 1 to 160 characters");
+    public Invoice(String invoiceCode) {
+        if (invoiceCode == null || invoiceCode.isBlank()) {
+            throw new IllegalArgumentException("invoiceCode must not be blank");
         }
-        if (normalizedAuthor.isEmpty() || normalizedAuthor.length() > 120) {
-            throw new IllegalArgumentException("Author must contain 1 to 120 characters");
-        }
-
-        this.title = normalizedTitle;
-        this.author = normalizedAuthor;
-        this.available = available;
+        this.invoiceCode = invoiceCode.strip();
     }
 
     public Long getId() {
         return id;
     }
 
-    public String getTitle() {
-        return title;
-    }
-
-    public String getAuthor() {
-        return author;
-    }
-
-    public boolean isAvailable() {
-        return available;
+    public String getInvoiceCode() {
+        return invoiceCode;
     }
 }
 ```
 
-Các điểm chính:
-- `@Entity` đăng ký lớp với JPA; `@Table` chỉ định bảng `books`.
-- `@Id` và `@GeneratedValue` khai báo khóa chính tự sinh.
-- JPA cần constructor không tham số; constructor `protected` là lựa chọn phù hợp.
-- Các trường được ánh xạ theo field access vì `@Id` đặt trên field.
-- Constructor công khai kiểm tra dữ liệu cơ bản để tránh tạo đối tượng có tên sách hoặc tác giả rỗng.
+### 2.3. Yêu cầu của `@Entity` đối với proxy và ánh xạ tên cột
 
-### Repository dùng `JpaRepository`
+1. **Constructor không tham số `protected` hoặc `public`:** Hibernate dùng reflection tạo instance khi đọc dữ liệu và tạo subclass proxy động (`HibernateProxy`) cho quan hệ `LAZY` hoặc `getReferenceById(id)`.
+2. **Không khai báo lớp entity hoặc method persistent là `final`:** Nếu lớp `Invoice` là `final`, Hibernate không thể tạo proxy subclass dẫn tới mất khả năng lazy loading cho các tham chiếu `@ManyToOne(fetch = FetchType.LAZY)` hoặc `getReferenceById()`.
+3. **Khai báo `@Table(name = ...)` và `@Column(name = ...)` tường minh:** Khi thiếu `@Column(name = ...)`, Hibernate dịch tên thuộc tính Java thông qua `ImplicitNamingStrategy` và `PhysicalNamingStrategy` (ví dụ `CamelCaseToUnderscoresNamingStrategy`). Nếu bảng production dùng tên cột cố định như `invoice_id` trong khi field Java tên là `id`, việc bỏ sót `@Column(name = "invoice_id")` hoặc đổi naming strategy khi nâng cấp phiên bản sẽ gây lỗi SQL khi truy vấn. Bật `spring.jpa.hibernate.ddl-auto=validate` trong CI giúp phát hiện sai lệch tên bảng/cột ngay lúc khởi động.
 
-`src/main/java/com/example/library/book/BookRepository.java`:
+## 3. Các yêu cầu về tính ổn định của định danh
+
+Tính ổn định của định danh là nguyên tắc cốt lõi để Persistence Context, các collection Java (`Set`, `Map`), khóa ngoại và cache hoạt động chính xác.
+
+### 3.1. Giá trị `@Id` phải bất biến sau khi persist
+
+Một khi entity đã được đưa vào Persistence Context hoặc đã tồn tại trong cơ sở dữ liệu, giá trị `@Id` **không được phép thay đổi**:
+
+- Hibernate sử dụng `@Id` làm khóa tra cứu trong Identity Map. Nếu bạn sửa giá trị `@Id` của một managed entity, khi `flush()` Hibernate có thể ném lỗi `HibernateException: identifier of an instance of ... was altered from X to Y`.
+- Về mặt cấu trúc dữ liệu, đổi khóa chính kéo theo phải cập nhật toàn bộ khóa ngoại ở các bảng con, vô hiệu hóa cache cấp hai, và làm sai lệch tham chiếu trong log hoặc sự kiện đã phát ra.
+
+Thực hành khuyến nghị:
+
+- Không tạo `public void setId(...)` cho các entity dùng khóa thay thế.
+- Đặt `updatable = false` trên `@Column` của trường định danh (và các khóa tự nhiên bất biến) để ngăn Hibernate đưa cột khóa vào câu lệnh `UPDATE` thông thường. Lưu ý đây là cờ ở tầng ORM, không thay thế ràng buộc hay phân quyền ở database.
+- Nếu thuộc tính nghiệp vụ (như email, số điện thoại, thậm chí mã hiển thị) có thể thay đổi theo yêu cầu sản phẩm, hãy giữ nó làm cột thường (có `UNIQUE` constraint nếu cần) và dùng một surrogate `@Id` bất biến làm khóa chính.
+
+### 3.2. Ổn định `equals()` và `hashCode()` qua mọi trạng thái vòng đời
+
+Trong vòng đời JPA, một entity có thể chuyển từ `Transient` (mới tạo bằng `new`, `@Id` tự sinh còn `null`) sang `Managed` (sau `persist()`/`flush()`, `@Id` đã có giá trị khác `null`), rồi `Detached` (sau khi transaction kết thúc).
+
+Hai sai lầm phổ biến nhất khi viết `equals()` và `hashCode()` cho entity dùng `@Id` sinh tự động:
+
+1. **Dùng `Objects.equals(id, other.id)` mà không kiểm tra `id != null`:**
+   Khi hai entity mới tạo chưa persist (cùng có `id == null`), `Objects.equals(null, null)` trả về `true`. Nếu bạn thêm cả hai entity con mới vào một `Set<OrderItem>` trước khi `save()`, phần tử thứ hai bị coi là trùng phần tử thứ nhất và bị `HashSet` loại bỏ âm thầm.
+2. **Tính `hashCode()` từ trường `@Id` sinh tự động:**
+   Khi entity ở trạng thái `Transient`, `id` là `null` nên `hashCode()` ra `0`. Sau khi `persist()` hoặc `flush()`, database cấp `id = 42`, làm `hashCode()` đổi sang giá trị mới. Nếu entity đang nằm trong `HashSet` hoặc làm key trong `HashMap`, phần tử bị kẹt ở bucket cũ khiến `set.contains(entity)` hoặc `set.remove(entity)` trả về `false`.
+
+### 3.3. Tương thích với `HibernateProxy`
+
+Khi tải quan hệ `FetchType.LAZY` hoặc gọi `repository.getReferenceById(id)`, Hibernate trả về một đối tượng proxy động (subclass của entity, ví dụ `Invoice$HibernateProxy$...`) thay vì instance lớp `Invoice` thuần.
+
+Nếu triển khai `equals()` theo kiểu IDE truyền thống:
+
+- `if (this.getClass() != o.getClass()) return false;` → **Sai**, vì `Invoice.class != Invoice$HibernateProxy.class`, khiến so sánh giữa entity đã tải thật và proxy cùng ID trả về `false`.
+- Truy cập trực tiếp field `other.id` trong `equals()` → **Sai với proxy chưa khởi tạo**, vì các field trên subclass proxy mang giá trị mặc định `null`; chỉ khi gọi getter `other.getId()` thì proxy interceptor mới trả về đúng ID (mà không cần query thêm toàn bộ các cột khác).
+
+Cách triển khai `equals()` và `hashCode()` an toàn cho entity dùng surrogate `@Id` tự sinh:
 
 ```java
-package com.example.library.book;
+import java.util.Objects;
+import org.hibernate.proxy.HibernateProxy;
 
-import java.util.List;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Slice;
-import org.springframework.data.domain.Sort;
+@Override
+public final boolean equals(Object o) {
+    if (this == o) {
+        return true;
+    }
+    if (o == null) {
+        return false;
+    }
+    Class<?> oEffectiveClass = o instanceof HibernateProxy proxy
+            ? proxy.getHibernateLazyInitializer().getPersistentClass()
+            : o.getClass();
+    Class<?> thisEffectiveClass = this instanceof HibernateProxy proxy
+            ? proxy.getHibernateLazyInitializer().getPersistentClass()
+            : this.getClass();
+    if (thisEffectiveClass != oEffectiveClass) {
+        return false;
+    }
+    Invoice other = (Invoice) o;
+    return getId() != null && Objects.equals(getId(), other.getId());
+}
+
+@Override
+public final int hashCode() {
+    return this instanceof HibernateProxy proxy
+            ? proxy.getHibernateLazyInitializer().getPersistentClass().hashCode()
+            : getClass().hashCode();
+}
+```
+
+Đánh đổi của mẫu này:
+
+- `hashCode()` trả về hằng số cố định theo effective class nên bất biến hoàn toàn từ `Transient` → `Managed` → `Detached`, không bao giờ làm lạc phần tử trong `HashSet`.
+- Dù các instance cùng loại nằm chung một hash bucket, trong thực tế một collection aggregate thường có kích thước vừa phải nên chi phí tra cứu `equals()` theo `id` là rất nhỏ so với lỗi mất phần tử.
+- Nếu entity có **khóa tự nhiên hoặc UUID gán sẵn ngay trong constructor** (bất biến và khác `null` ngay từ khi `Transient`), bạn có thể dựa vào khóa bất biến đó cho cả `equals()` và `hashCode()`, vẫn giữ phép kiểm tra effective class và gọi getter thay vì đọc trực tiếp field.
+- **Tránh dùng `@Data` hoặc `@EqualsAndHashCode` mặc định của Lombok trên `@Entity`:** Chúng đưa mọi field (kể cả `@Id` mutable khi persist, `@Version` và các collection `LAZY`) vào `equals()`/`hashCode()`/`toString()`, dễ gây đổi hash code, `LazyInitializationException` hoặc `StackOverflowError` ở quan hệ hai chiều.
+
+### 3.4. Phân biệt tính ổn định định danh với tính liên tục và bảo mật
+
+- **Ổn định (stable) không đồng nghĩa không có khoảng trống (gapless):** Khi transaction rollback hoặc sequence cấp trước theo lô, các số ID có thể bị bỏ qua. Không dùng `@Id` kỹ thuật làm số chứng từ kế toán liên tiếp không khe hở.
+- **Định danh không phải cơ chế phân quyền:** Dù dùng `Long` hay `UUID`, luôn kiểm tra quyền sở hữu tài nguyên (ví dụ `tenantId` hoặc `ownerId`) ở tầng nghiệp vụ/truy vấn thay vì dựa vào việc đoán khó hay dễ giá trị `@Id`.
+
+## 4. Ví dụ hoàn chỉnh với Spring Data JPA và kiểm thử `@DataJpaTest`
+
+### 4.1. Repository
+
+`InvoiceRepository.java`:
+
+```java
+package com.example.catalog;
+
 import org.springframework.data.jpa.repository.JpaRepository;
 
-public interface BookRepository extends JpaRepository<Book, Long> {
-    List<Book> findByAuthorIgnoreCase(String author);
-
-    List<Book> findByAuthorIgnoreCase(String author, Sort sort);
-
-    Page<Book> findByAvailableTrue(Pageable pageable);
-
-    Slice<Book> findByTitleContainingIgnoreCase(String keyword, Pageable pageable);
+public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
 }
 ```
 
-Không cần viết class `BookRepositoryImpl` cho các phương thức trên. Spring Data tạo implementation cho các thao tác kế thừa và phân tích tên phương thức để tạo truy vấn cho các derived query.
+### 4.2. Cập nhật `Invoice` với `equals()` và `hashCode()` an toàn proxy
 
-Ý nghĩa các phương thức tự khai báo:
-- `findByAuthorIgnoreCase` tìm sách theo tác giả, không phân biệt chữ hoa/chữ thường.
-- Phiên bản có tham số `Sort` cho phép bên gọi chọn thứ tự kết quả.
-- `findByAvailableTrue` chỉ lấy sách có `available = true` và chia kết quả thành trang.
-- `findByTitleContainingIgnoreCase` tìm tiêu đề có chứa từ khóa, không phân biệt chữ hoa/chữ thường; `Slice` phù hợp khi chỉ cần biết còn trang tiếp theo hay không.
+Đặt phương thức `equals()` và `hashCode()` chuẩn effective class + `getId()` vào lớp `Invoice` ở mục 2.2 (giữ `final` cho hai phương thức này là hợp lệ vì logic dựa trên effective class không cần proxy ghi đè thêm, còn các getter/business method khác vẫn để non-final để Hibernate tạo proxy).
 
-## 7. Kết hợp CRUD với paging/sorting trong Spring Data 3.x
+### 4.3. Kiểm thử bằng `@DataJpaTest`
 
-Nếu không dùng JPA nhưng cần cả CRUD và paging/sorting, bạn có thể kết hợp các interface một cách tường minh.
-
-Ví dụ muốn dùng kiểu `Iterable` cho CRUD:
+`InvoiceIdentityStabilityTest.java`:
 
 ```java
-import org.springframework.data.repository.CrudRepository;
-import org.springframework.data.repository.PagingAndSortingRepository;
-
-public interface BookCrudPagingRepository
-        extends CrudRepository<Book, Long>,
-                PagingAndSortingRepository<Book, Long> {
-}
-```
-
-Ví dụ muốn dùng `List` cho các kết quả tập hợp:
-
-```java
-import org.springframework.data.repository.ListCrudRepository;
-import org.springframework.data.repository.ListPagingAndSortingRepository;
-
-public interface BookListCrudPagingRepository
-        extends ListCrudRepository<Book, Long>,
-                ListPagingAndSortingRepository<Book, Long> {
-}
-```
-
-Hai đoạn trên là hai cách khai báo thay thế nhau để minh họa quan hệ interface. Trong một ứng dụng, hãy chọn interface repository thực sự cần dùng cho từng domain type và tránh tạo các repository trùng chức năng chỉ để gom nhiều API vào cùng một chỗ.
-
-## 8. Sắp xếp với `Sort`
-
-`Sort` mô tả thứ tự của kết quả dựa trên tên thuộc tính của Entity. Có thể sắp xếp tăng dần, giảm dần hoặc ghép nhiều điều kiện.
-
-```java
-import org.springframework.data.domain.Sort;
-
-Sort sortByAuthorThenTitle = Sort.by(
-        Sort.Order.asc("author"),
-        Sort.Order.asc("title"));
-
-List<Book> books = bookRepository.findByAuthorIgnoreCase("Nguyen Van A", sortByAuthorThenTitle);
-```
-
-Ví dụ trên yêu cầu kết quả được sắp xếp theo `author`, sau đó theo `title`. Tên dùng trong `Sort` là tên thuộc tính Java của Entity, không nhất thiết là tên cột trong database.
-
-Có thể tạo thứ tự bằng cách ghép các Sort:
-
-```java
-Sort sort = Sort.by("title").ascending()
-        .and(Sort.by("id").ascending());
-```
-
-Khi phân trang, nên có thứ tự ổn định. Nếu nhiều bản ghi có cùng `title`, thêm một thuộc tính duy nhất như `id` làm tiêu chí phụ giúp các trang ít bị trùng hoặc bỏ sót bản ghi khi dữ liệu không đổi.
-
-Nếu nhận tên cột sắp xếp từ request bên ngoài, hãy giới hạn bằng danh sách thuộc tính được cho phép. Không chuyển trực tiếp mọi chuỗi do client gửi vào `Sort` vì thuộc tính không tồn tại có thể làm truy vấn lỗi và API sẽ khó kiểm soát.
-
-## 9. Phân trang với `Pageable`, `Page` và `Slice`
-
-`Pageable` mô tả số trang, kích thước trang và thứ tự sắp xếp. `PageRequest` là một cách phổ biến để tạo `Pageable`.
-
-```java
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
-
-Pageable pageable = PageRequest.of(
-        0,
-        20,
-        Sort.by("title").ascending().and(Sort.by("id").ascending()));
-
-Page<Book> page = bookRepository.findByAvailableTrue(pageable);
-
-System.out.println("Số bản ghi trong trang: " + page.getNumberOfElements());
-System.out.println("Tổng số bản ghi: " + page.getTotalElements());
-System.out.println("Tổng số trang: " + page.getTotalPages());
-System.out.println("Còn trang tiếp theo: " + page.hasNext());
-```
-
-`PageRequest.of(0, 20, ...)` yêu cầu trang đầu tiên với tối đa 20 bản ghi. Chỉ số trang bắt đầu từ 0, không phải 1.
-
-`Page<T>` chứa nội dung trang và metadata như:
-- `getContent()`: danh sách Entity của trang hiện tại.
-- `getNumber()`: chỉ số trang hiện tại, bắt đầu từ 0.
-- `getSize()`: kích thước trang được yêu cầu.
-- `getNumberOfElements()`: số phần tử thực tế trong trang hiện tại.
-- `getTotalElements()`: tổng số bản ghi thỏa điều kiện.
-- `getTotalPages()`: tổng số trang.
-- `hasNext()` và `hasPrevious()`: kiểm tra trang kế tiếp hoặc trang trước.
-
-Để tính tổng số bản ghi và số trang, truy vấn kiểu `Page` thường cần count query bổ sung. Spring Data có thể tối ưu việc đếm trong một số trường hợp, nhưng count query vẫn có thể là chi phí đáng kể với bảng lớn hoặc điều kiện lọc phức tạp.
-
-### Khi nào dùng `Slice<T>`?
-
-`Slice<T>` chứa nội dung trang và thông tin có trang tiếp theo hay không, nhưng không cung cấp tổng số bản ghi hoặc tổng số trang. Nếu giao diện chỉ cần nút Tiếp theo và không cần hiển thị tổng số trang, `Slice` thường phù hợp hơn. Provider thường lấy thêm một bản ghi để xác định còn trang kế tiếp.
-
-```java
-Slice<Book> slice = bookRepository.findByTitleContainingIgnoreCase(
-        "spring",
-        PageRequest.of(0, 20, Sort.by("title").ascending()));
-
-List<Book> currentBooks = slice.getContent();
-boolean hasMore = slice.hasNext();
-```
-
-`Page` phù hợp khi cần tổng số kết quả; `Slice` phù hợp khi chỉ cần biết còn dữ liệu để tải tiếp. Cả hai đều có thể được dùng với `Pageable` trong derived query.
-
-## 10. Các API riêng của `JpaRepository`
-
-Ngoài CRUD, paging và sorting, `JpaRepository` cung cấp một số thao tác gắn với JPA.
-
-| API | Công dụng | Lưu ý |
-| --- | --- | --- |
-| `flush()` | Đồng bộ các thay đổi đang chờ trong persistence context xuống database. | Không đồng nghĩa transaction đã commit. |
-| `saveAndFlush(entity)` | Lưu Entity rồi flush ngay. | Transaction vẫn có thể rollback sau đó. |
-| `saveAllAndFlush(entities)` | Lưu một nhóm Entity rồi flush. | Flush không thay thế chiến lược batch JDBC. |
-| `getReferenceById(id)` | Lấy một reference cho Entity theo ID. | Không nhất thiết truy vấn database ngay; có thể phát sinh `EntityNotFoundException` khi reference được truy cập nếu bản ghi không tồn tại. |
-| `deleteAllInBatch()` | Xóa tất cả Entity bằng thao tác bulk. | Bỏ qua vòng đời từng Entity và có thể làm persistence context đang mở không đồng bộ với database. |
-| `deleteAllByIdInBatch(ids)` | Xóa theo một nhóm ID bằng bulk operation. | Cần hiểu tác động lên cache và quan hệ Entity. |
-
-### `flush()` khác `commit()`
-
-JPA có persistence context để theo dõi Entity đang được quản lý. Khi thuộc tính thay đổi, provider có thể trì hoãn SQL cho tới thời điểm flush. `flush()` yêu cầu provider đồng bộ các thay đổi đang chờ với database.
-
-Commit là bước hoàn tất transaction. Flush có thể xảy ra trước commit, và transaction vẫn có thể rollback sau một lần flush. Dùng `saveAndFlush` khi cần buộc đồng bộ sớm, chẳng hạn muốn phát hiện lỗi constraint trước khi tiếp tục một phần logic khác trong cùng transaction; không gọi nó theo thói quen sau mọi `save`.
-
-### `findById()` khác `getReferenceById()`
-
-- `findById(id)` trả về `Optional<T>` và phù hợp khi cần biết chắc bản ghi có tồn tại hay không.
-- `getReferenceById(id)` trả về reference do JPA provider quản lý. Reference có thể là proxy chưa tải dữ liệu; lỗi không tìm thấy có thể chỉ xuất hiện khi truy cập thuộc tính của nó.
-
-Khi cần trả lỗi nghiệp vụ rõ ràng cho ID không tồn tại, `findById(...).orElseThrow(...)` thường dễ hiểu hơn.
-
-### Cẩn thận với thao tác xóa theo lô
-
-Các phương thức như `deleteAllInBatch` dùng bulk query thay vì gọi thao tác xóa trên từng Entity. Vì vậy, callback vòng đời như `@PreRemove` không chạy cho từng đối tượng và quy tắc cascade remove của thao tác xóa Entity thông thường không được áp dụng như cách xóa từng Entity. Persistence context đang mở cũng có thể giữ trạng thái cũ sau bulk query.
-
-Chỉ dùng batch delete khi hiểu rõ các tác động này. Nếu cần callback, cascade hoặc xử lý nghiệp vụ cho từng bản ghi, hãy tải Entity và xóa theo cách thông thường trong transaction phù hợp.
-
-## 11. Kiểm thử repository
-
-`@DataJpaTest` tạo test slice cho JPA: cấu hình EntityManager, repository và database nhúng nếu có trên classpath. H2 trong ví dụ được dùng làm database kiểm thử.
-
-`src/main/resources/application.properties`:
-
-```properties
-spring.datasource.url=jdbc:h2:mem:librarydb;DB_CLOSE_DELAY=-1
-spring.datasource.driver-class-name=org.h2.Driver
-spring.datasource.username=sa
-spring.datasource.password=
-spring.jpa.hibernate.ddl-auto=create-drop
-spring.jpa.open-in-view=false
-spring.jpa.show-sql=true
-```
-
-`src/test/java/com/example/library/book/BookRepositoryTest.java`:
-
-```java
-package com.example.library.book;
+package com.example.catalog;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.List;
+import jakarta.persistence.EntityManagerFactory;
+import java.util.HashSet;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 
 @DataJpaTest
-class BookRepositoryTest {
+class InvoiceIdentityStabilityTest {
+
     @Autowired
-    private BookRepository bookRepository;
+    private InvoiceRepository repository;
+
+    @Autowired
+    private TestEntityManager em;
+
+    @Autowired
+    private EntityManagerFactory emf;
 
     @Test
-    void findsAuthorBooksAsSortedList() {
-        bookRepository.saveAll(List.of(
-                new Book("Zulu", "A. Writer", true),
-                new Book("Alpha", "a. writer", true),
-                new Book("Other", "B. Writer", true)));
-        bookRepository.flush();
+    void metamodelRegistersIdAndIdentityMapReturnsSameManagedInstance() {
+        var entityType = emf.getMetamodel().entity(Invoice.class);
+        assertThat(entityType.getId(Long.class).getName()).isEqualTo("id");
 
-        List<Book> books = bookRepository.findByAuthorIgnoreCase(
-                "A. WRITER", Sort.by("title").ascending());
+        Invoice saved = repository.saveAndFlush(new Invoice("INV-2026-001"));
 
-        assertThat(books)
-                .extracting(Book::getTitle)
-                .containsExactly("Alpha", "Zulu");
+        Invoice firstRead = repository.findById(saved.getId()).orElseThrow();
+        Invoice secondRead = repository.findById(saved.getId()).orElseThrow();
+
+        assertThat(firstRead).isSameAs(secondRead);
     }
 
     @Test
-    void returnsPageContentAndTotalCount() {
-        bookRepository.saveAll(List.of(
-                new Book("Alpha", "Writer A", true),
-                new Book("Beta", "Writer B", true),
-                new Book("Gamma", "Writer C", true),
-                new Book("Hidden", "Writer D", false)));
-        bookRepository.flush();
+    void transientEntitiesAreDistinctAndSurviveHashSetAcrossPersist() {
+        Invoice first = new Invoice("INV-2026-002");
+        Invoice second = new Invoice("INV-2026-003");
 
-        Page<Book> page = bookRepository.findByAvailableTrue(
-                PageRequest.of(0, 2, Sort.by("title").ascending().and(Sort.by("id").ascending())));
+        Set<Invoice> set = new HashSet<>();
+        set.add(first);
+        set.add(second);
+        assertThat(set).hasSize(2);
 
-        assertThat(page.getContent())
-                .extracting(Book::getTitle)
-                .containsExactly("Alpha", "Beta");
-        assertThat(page.getTotalElements()).isEqualTo(3);
-        assertThat(page.getTotalPages()).isEqualTo(2);
-        assertThat(page.hasNext()).isTrue();
+        repository.saveAllAndFlush(set);
+
+        assertThat(set).contains(first, second);
+
+        em.clear();
+        Invoice proxyRef = repository.getReferenceById(first.getId());
+        assertThat(first).isEqualTo(proxyRef);
+        assertThat(proxyRef).isEqualTo(first);
     }
 }
 ```
 
-Chạy kiểm thử từ thư mục chứa `pom.xml`:
+Bài test kiểm chứng ba hành vi trọng yếu:
 
-```bash
-mvn test
-```
+1. Metamodel xác nhận `@Id` hợp lệ trên `Invoice` và Identity Map trả về cùng một instance trong cùng Persistence Context.
+2. Hai entity `Transient` khác nhau không bị coi là bằng nhau khi thêm vào `HashSet`, và vẫn tìm thấy trong `HashSet` sau khi `saveAllAndFlush` cấp ID.
+3. Sau khi `em.clear()`, entity `Detached` (`first`) và `HibernateProxy` trả về từ `getReferenceById()` đối xứng bằng nhau qua `equals()`.
 
-Kết quả mong đợi là Maven kết thúc với `BUILD SUCCESS` và cả hai test đều thành công. Test đầu kiểm tra derived query cùng sắp xếp. Test thứ hai kiểm tra nội dung trang, tổng số bản ghi và số trang. Đây là kết quả kỳ vọng khi chạy ví dụ với các dependency và cấu hình đã nêu; chưa có lệnh build nào được chạy trong môi trường của bài học.
-
-## 12. Lỗi thường gặp và cách xử lý
+## 5. Các lỗi thường gặp
 
 | Hiện tượng | Nguyên nhân | Cách xử lý |
-| --- | --- | --- |
-| `PagingAndSortingRepository` không có `save` hoặc `findById` | Dự án dùng Spring Data 3.x, nơi interface này không còn kế thừa `CrudRepository`. | Kế thừa thêm `CrudRepository`/`ListCrudRepository`, hoặc dùng `JpaRepository` nếu dùng JPA. |
-| Không tìm thấy `ListCrudRepository` | Phiên bản Spring Data quá cũ. | Dùng phiên bản Spring Data 3.0 trở lên hoặc giữ interface phù hợp với phiên bản đang dùng. |
-| Repository không được tạo thành bean | Interface nằm ngoài package scan hoặc cấu hình repository chưa đúng. | Đặt repository dưới package của lớp `@SpringBootApplication` hoặc cấu hình `@EnableJpaRepositories`. |
-| Derived query không chạy | Tên thuộc tính trong phương thức không khớp Entity hoặc từ khóa đặt sai. | Kiểm tra chính tả tên thuộc tính và cú pháp query derivation. |
-| `Sort` báo không có thuộc tính | Dùng tên cột database thay cho thuộc tính Java hoặc gửi một field không hợp lệ. | Dùng đúng thuộc tính Entity và giới hạn sort field đầu vào. |
-| Trang dữ liệu bị trùng hoặc thiếu khi dữ liệu thay đổi | Thứ tự phân trang không ổn định hoặc nhiều bản ghi có cùng giá trị sắp xếp. | Thêm tiêu chí phụ duy nhất như `id`; cân nhắc kiểu scrolling phù hợp khi dữ liệu lớn và thay đổi liên tục. |
-| Truy vấn `Page` chậm | Count query để tính tổng kết quả tốn kém. | Dùng `Slice` nếu chỉ cần biết còn trang tiếp theo, hoặc tối ưu count query. |
-| `getReferenceById` phát sinh lỗi khi đọc thuộc tính | ID không tồn tại và proxy được khởi tạo muộn. | Dùng `findById` nếu cần kiểm tra tồn tại trước. |
-| Bulk delete để lại trạng thái Entity cũ trong persistence context | Bulk query không đồng bộ từng Entity đang được quản lý. | Dùng trong transaction có kiểm soát; cân nhắc flush/clear và tránh tiếp tục dùng Entity cũ sau bulk operation. |
+|---|---|---|
+| Lỗi `AnnotationException: Entity has no identifier` khi boot | Lớp `@Entity` thiếu `@Id` (hoặc `@EmbeddedId`) | Bổ sung `@Id` và thêm `@DataJpaTest` vào CI để phát hiện sớm |
+| Đọc sai tên cột ID sau nâng cấp naming strategy | Thiếu `@Column(name = "...")` trên `@Id` khi bảng dùng tên riêng (như `order_id`) | Khai báo tường minh `@Table` và `@Column(name = "...")`, bật `ddl-auto=validate` |
+| `HibernateException: identifier ... was altered` | Code thay đổi giá trị `@Id` của entity đã persist | Không cung cấp `setId()`, giữ `updatable = false` trên cột định danh |
+| Hai entity mới bị gộp thành 1 trong `HashSet` | `equals()` viết `Objects.equals(id, other.id)` thiếu kiểm tra `id != null` | Chỉ so bằng ID khi `getId() != null` |
+| Entity biến mất khỏi `HashSet`/`HashMap` sau `save()` | `hashCode()` phụ thuộc `@Id` tự sinh thay đổi từ `null` sang số | Dùng `hashCode()` bất biến theo effective class hoặc khóa tự nhiên bất biến |
+| `equals()` trả `false` khi so entity thật với `LAZY` proxy | Dùng `getClass() != o.getClass()` hoặc đọc field `other.id` trực tiếp | Dùng effective class của `HibernateProxy` và gọi `other.getId()` |
+| Dùng `@Data` của Lombok trên `@Entity` gây lỗi `LazyInitializationException` hoặc vỡ `Set` | `@Data` sinh `equals`/`hashCode`/`toString` trên mọi field và collection | Thay bằng `@Getter`, `@NoArgsConstructor(access = PROTECTED)` và `equals`/`hashCode` chuẩn JPA |
 
-## 13. Nguyên tắc sử dụng trong dự án
+## Checklist trước khi merge
 
-1. Chọn interface theo nhu cầu thực tế. `JpaRepository` thường phù hợp với ứng dụng JPA; các interface nhỏ hơn giúp giới hạn API mà tầng repository công bố.
-2. Luôn kiểm tra phiên bản Spring Data trước khi dựa vào quan hệ kế thừa. Đặc biệt, nhớ thay đổi của `PagingAndSortingRepository` từ phiên bản 3.0.
-3. Dùng `ListCrudRepository` khi các phương thức CRUD trả về `List` làm mã Service đơn giản hơn.
-4. Dùng `Page` khi cần tổng số kết quả; dùng `Slice` khi chỉ cần kiểm tra có dữ liệu tiếp theo.
-5. Sắp xếp ổn định khi phân trang và giới hạn các thuộc tính mà client được phép chọn để sort.
-6. Chỉ gọi `flush` hoặc `saveAndFlush` khi có lý do về thời điểm đồng bộ SQL; flush không commit transaction.
-7. Chỉ dùng batch delete khi chấp nhận hành vi bulk và tác động tới lifecycle, cascade cùng persistence context.
-8. Với truy vấn động dựa trên Specification, hãy kết hợp thêm `JpaSpecificationExecutor<Book>` vào repository. `JpaRepository` không tự kế thừa interface này.
+- [ ] Mọi `@Entity` đều có `@Id` (hoặc khóa ghép) và được kiểm tra khởi tạo bằng `@DataJpaTest`.
+- [ ] Tên bảng và tên cột `@Id` được khai báo tường minh nếu khác quy ước mặc định, khớp schema migration (`ddl-auto=validate`).
+- [ ] Vị trí đặt `@Id` nhất quán với toàn bộ annotation mapping khác (`FIELD` hoặc `PROPERTY` access).
+- [ ] Lớp `@Entity` có constructor không tham số `protected`/`public` và không khai báo `final`.
+- [ ] Giá trị `@Id` bất biến sau khi persist; không mở `setId()` công khai cho surrogate key.
+- [ ] `equals()` và `hashCode()` an toàn với trạng thái `Transient`, `Managed`, `Detached` và `HibernateProxy`.
+- [ ] Không dùng Lombok `@Data` hay `@EqualsAndHashCode` mặc định trên `@Entity`.
 
-## 14. Checklist hoàn thành
+## Kết luận
 
-- [ ] Phân biệt được CRUD, List CRUD, paging/sorting và các API riêng của JPA.
-- [ ] Giải thích được vì sao `PagingAndSortingRepository` trong Spring Data 3.x không có sẵn các phương thức CRUD.
-- [ ] Chọn được giữa `CrudRepository`, `ListCrudRepository` và `JpaRepository` theo yêu cầu.
-- [ ] Viết được derived query nhận `Sort` hoặc `Pageable`.
-- [ ] Phân biệt được `Page` và `Slice` cũng như chi phí count query.
-- [ ] Hiểu `flush` khác commit và biết rủi ro của bulk delete.
-- [ ] Chạy thành công kiểm thử repository bằng `mvn test`.
-
-Khi hoàn thành, bạn có thể chọn đúng Repository interface cho từng nhu cầu và tránh lỗi nâng cấp thường gặp khi chuyển từ Spring Data 2.x lên 3.x.
+`@Id` không chỉ là khóa chính trong cơ sở dữ liệu mà còn là neo định danh cho Identity Map của Persistence Context. Để hệ thống ổn định khi mở rộng, hãy khai báo `@Id` và tên cột tường minh, bảo đảm giá trị định danh bất biến sau khi persist, và cài đặt `equals()`/`hashCode()` nhất quán qua mọi trạng thái vòng đời cũng như `HibernateProxy`.

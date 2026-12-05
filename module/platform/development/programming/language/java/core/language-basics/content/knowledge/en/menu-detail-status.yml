@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: language-overview-001
     title: Ngôn ngữ Java là gì và dùng để diễn đạt bài toán như thế nào
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: language-overview-002
     title: Mối liên hệ giữa mã nguồn, trình biên dịch, bytecode và JVM
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: language-overview-003
     title: Phân biệt Java, Java SE, JDK và môi trường chạy
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: language-overview-004
     title: Dữ liệu, biểu thức, câu lệnh và luồng thực thi
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: language-overview-005
     title: Kiểu dữ liệu tĩnh và những lỗi được phát hiện khi biên dịch
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: language-overview-006
     title: Từ đầu vào tới xử lý và đầu ra của một chương trình
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: language-overview-007
     title: Phân biệt cú pháp đúng với kết quả nghiệp vụ đúng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -67,7 +67,7 @@ menu:
     summary: ''
   - slug: language-overview-008
     title: Lộ trình học và chương trình ví dụ xuyên suốt
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -79,7 +79,7 @@ menu:
   childs:
   - slug: tools-and-execution-001
     title: Kiểm tra phiên bản java và javac
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
     summary: ''
   - slug: tools-and-execution-002
     title: Tạo tệp nguồn và biên dịch bằng javac
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: tools-and-execution-003
     title: Chạy lớp bằng java và phân biệt tên lớp với tên tệp
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: tools-and-execution-004
     title: Thư mục làm việc, thư mục đầu ra và classpath
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: tools-and-execution-005
     title: Chạy chương trình một tệp nguồn
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: tools-and-execution-006
     title: Thử biểu thức, biến và phương thức với JShell
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: tools-and-execution-007
     title: Phân biệt tham số JVM với đối số chương trình
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -142,7 +142,7 @@ menu:
     summary: ''
   - slug: tools-and-execution-008
     title: Nhận diện lỗi không tìm thấy lớp và không tương thích phiên bản
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -154,7 +154,7 @@ menu:
   childs:
   - slug: program-structure-001
     title: Tệp nguồn, lớp và phương thức trong chương trình tối thiểu
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -163,7 +163,7 @@ menu:
     summary: ''
   - slug: program-structure-002
     title: Vai trò của public static void main(String[] args)
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
     summary: ''
   - slug: program-structure-003
     title: Quy tắc tên tệp với lớp public
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: program-structure-004
     title: Dấu ngoặc nhọn, dấu chấm phẩy và khối lệnh
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: program-structure-005
     title: Khai báo khác với câu lệnh thực thi
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -199,7 +199,7 @@ menu:
     summary: ''
   - slug: program-structure-006
     title: Câu lệnh biểu thức và câu lệnh rỗng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -208,7 +208,7 @@ menu:
     summary: ''
   - slug: program-structure-007
     title: Cách chương trình bắt đầu, gọi phương thức và kết thúc
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -217,7 +217,7 @@ menu:
     summary: ''
   - slug: program-structure-008
     title: Thụt lề để thể hiện cấu trúc và tránh hiểu nhầm phạm vi
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -229,7 +229,7 @@ menu:
   childs:
   - slug: java-vocabulary-001
     title: 'Token: tên định danh, từ khóa, literal, toán tử và dấu phân cách'
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -238,7 +238,7 @@ menu:
     summary: ''
   - slug: java-vocabulary-002
     title: Quy tắc tên định danh và phân biệt chữ hoa, chữ thường
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -247,7 +247,7 @@ menu:
     summary: ''
   - slug: java-vocabulary-003
     title: Từ khóa dành riêng và từ khóa theo ngữ cảnh
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -256,7 +256,7 @@ menu:
     summary: ''
   - slug: java-vocabulary-004
     title: Phân biệt true, false, null với từ khóa
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -265,7 +265,7 @@ menu:
     summary: ''
   - slug: java-vocabulary-005
     title: Giới hạn của tên _, const và goto
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -274,7 +274,7 @@ menu:
     summary: ''
   - slug: java-vocabulary-006
     title: Khoảng trắng, xuống dòng và phân tách token
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: java-vocabulary-007
     title: Chú thích một dòng, nhiều dòng và chú thích tài liệu
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -292,7 +292,7 @@ menu:
     summary: ''
   - slug: java-vocabulary-008
     title: Unicode trong mã nguồn và xử lý Unicode escape trước phân tích token
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -304,7 +304,7 @@ menu:
   childs:
   - slug: literals-001
     title: Literal số nguyên thập phân, nhị phân, bát phân và thập lục phân
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -313,7 +313,7 @@ menu:
     summary: ''
   - slug: literals-002
     title: Hậu tố L và kiểu mặc định của literal số nguyên
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -322,7 +322,7 @@ menu:
     summary: ''
   - slug: literals-003
     title: Literal số thực, ký hiệu số mũ và hậu tố F hoặc D
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -331,7 +331,7 @@ menu:
     summary: ''
   - slug: literals-004
     title: Dấu gạch dưới trong literal số và vị trí không hợp lệ
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -340,7 +340,7 @@ menu:
     summary: ''
   - slug: literals-005
     title: Literal boolean
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -349,7 +349,7 @@ menu:
     summary: ''
   - slug: literals-006
     title: Literal ký tự và literal chuỗi
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
     summary: ''
   - slug: literals-007
     title: Escape sequence cho xuống dòng, dấu nháy và dấu gạch chéo ngược
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -367,7 +367,7 @@ menu:
     summary: ''
   - slug: literals-008
     title: 'Text block: cú pháp mở đóng và xử lý thụt lề'
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: literals-009
     title: Literal null và những nơi không thể gán null
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -388,7 +388,7 @@ menu:
   childs:
   - slug: variables-and-constants-001
     title: Khai báo biến, khởi tạo và phép gán
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -397,7 +397,7 @@ menu:
     summary: ''
   - slug: variables-and-constants-002
     title: Kiểu khai báo quyết định giá trị biến có thể giữ
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -406,7 +406,7 @@ menu:
     summary: ''
   - slug: variables-and-constants-003
     title: Phân biệt biến cục bộ, tham số và trường
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -415,7 +415,7 @@ menu:
     summary: ''
   - slug: variables-and-constants-004
     title: Yêu cầu gán giá trị trước khi đọc biến cục bộ
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -424,7 +424,7 @@ menu:
     summary: ''
   - slug: variables-and-constants-005
     title: Giá trị mặc định của trường và phần tử mảng
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -433,7 +433,7 @@ menu:
     summary: ''
   - slug: variables-and-constants-006
     title: Khai báo nhiều biến và những cách viết dễ gây nhầm
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -442,7 +442,7 @@ menu:
     summary: ''
   - slug: variables-and-constants-007
     title: final trên biến và quy tắc chỉ gán một lần
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -451,7 +451,7 @@ menu:
     summary: ''
   - slug: variables-and-constants-008
     title: Hằng tại thời điểm biên dịch và hằng static final
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -460,7 +460,7 @@ menu:
     summary: ''
   - slug: variables-and-constants-009
     title: Quy ước đặt tên biến, tham số và hằng
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -469,7 +469,7 @@ menu:
     summary: ''
   - slug: variables-and-constants-010
     title: Tham chiếu final không đổi nhưng đối tượng vẫn có thể thay đổi
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -481,7 +481,7 @@ menu:
   childs:
   - slug: primitive-types-001
     title: Toàn cảnh tám kiểu nguyên thủy trong Java
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -490,7 +490,7 @@ menu:
     summary: ''
   - slug: primitive-types-002
     title: 'byte, short, int và long: độ rộng và miền giá trị'
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -499,7 +499,7 @@ menu:
     summary: ''
   - slug: primitive-types-003
     title: Số nguyên có dấu và biểu diễn bù hai
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -508,7 +508,7 @@ menu:
     summary: ''
   - slug: primitive-types-004
     title: char là đơn vị mã UTF-16 không dấu
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -517,7 +517,7 @@ menu:
     summary: ''
   - slug: primitive-types-005
     title: float và double theo mô hình dấu phẩy động nhị phân
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -526,7 +526,7 @@ menu:
     summary: ''
   - slug: primitive-types-006
     title: boolean chỉ có true và false
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -535,7 +535,7 @@ menu:
     summary: ''
   - slug: primitive-types-007
     title: Phân biệt kiểu nguyên thủy với kiểu tham chiếu
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -544,7 +544,7 @@ menu:
     summary: ''
   - slug: primitive-types-008
     title: Chọn kiểu theo miền dữ liệu và yêu cầu tính toán
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -553,7 +553,7 @@ menu:
     summary: ''
   - slug: primitive-types-009
     title: Giới hạn giá trị với MIN_VALUE, MAX_VALUE và SIZE
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -562,7 +562,7 @@ menu:
     summary: ''
   - slug: primitive-types-010
     title: Nhận diện vấn đề tràn số và độ chính xác trước khi viết phép tính
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -574,7 +574,7 @@ menu:
   childs:
   - slug: characters-and-strings-001
     title: Phân biệt char, String và mảng char
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -583,7 +583,7 @@ menu:
     summary: ''
   - slug: characters-and-strings-002
     title: Đơn vị mã UTF-16, code point và ký tự ngoài BMP
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -592,7 +592,7 @@ menu:
     summary: ''
   - slug: characters-and-strings-003
     title: String là đối tượng bất biến
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -601,7 +601,7 @@ menu:
     summary: ''
   - slug: characters-and-strings-004
     title: Nối chuỗi bằng + và chuyển giá trị thành văn bản
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -610,7 +610,7 @@ menu:
     summary: ''
   - slug: characters-and-strings-005
     title: Ảnh hưởng của thứ tự phép + khi trộn số với chuỗi
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -619,7 +619,7 @@ menu:
     summary: ''
   - slug: characters-and-strings-006
     title: length(), charAt() và substring()
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -628,7 +628,7 @@ menu:
     summary: ''
   - slug: characters-and-strings-007
     title: So sánh nội dung bằng equals() thay cho ==
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -637,7 +637,7 @@ menu:
     summary: ''
   - slug: characters-and-strings-008
     title: Phân biệt chuỗi rỗng, chuỗi trắng và null
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -646,7 +646,7 @@ menu:
     summary: ''
   - slug: characters-and-strings-009
     title: Giới thiệu StringBuilder khi cần ghép chuỗi lặp lại
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -655,7 +655,7 @@ menu:
     summary: ''
   - slug: characters-and-strings-010
     title: Chọn encoding tường minh khi chuyển giữa văn bản và byte
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -667,7 +667,7 @@ menu:
   childs:
   - slug: references-and-null-001
     title: Biến tham chiếu và đối tượng mà biến tham chiếu tới
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -676,7 +676,7 @@ menu:
     summary: ''
   - slug: references-and-null-002
     title: Khai báo biến không đồng nghĩa với tạo đối tượng
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -685,7 +685,7 @@ menu:
     summary: ''
   - slug: references-and-null-003
     title: new tạo đối tượng và trả về tham chiếu
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -694,7 +694,7 @@ menu:
     summary: ''
   - slug: references-and-null-004
     title: Gán tham chiếu làm nhiều biến cùng dùng một đối tượng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -703,7 +703,7 @@ menu:
     summary: ''
   - slug: references-and-null-005
     title: Thay đổi trạng thái khác với gán lại biến tham chiếu
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -712,7 +712,7 @@ menu:
     summary: ''
   - slug: references-and-null-006
     title: == trên tham chiếu kiểm tra cùng đối tượng
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -721,7 +721,7 @@ menu:
     summary: ''
   - slug: references-and-null-007
     title: null biểu thị không tham chiếu tới đối tượng
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -730,7 +730,7 @@ menu:
     summary: ''
   - slug: references-and-null-008
     title: Nhận diện NullPointerException và đặt kiểm tra tại điểm phù hợp
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -742,7 +742,7 @@ menu:
   childs:
   - slug: type-conversion-001
     title: Chuyển đổi ngầm định và ép kiểu tường minh
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -751,7 +751,7 @@ menu:
     summary: ''
   - slug: type-conversion-002
     title: Mở rộng và thu hẹp kiểu nguyên thủy
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -760,7 +760,7 @@ menu:
     summary: ''
   - slug: type-conversion-003
     title: Mở rộng số nguyên sang số thực vẫn có thể mất độ chính xác
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -769,7 +769,7 @@ menu:
     summary: ''
   - slug: type-conversion-004
     title: Thu hẹp số nguyên và phần bit bị loại bỏ
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -778,7 +778,7 @@ menu:
     summary: ''
   - slug: type-conversion-005
     title: Chuyển số thực sang số nguyên và cắt phần thập phân
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -787,7 +787,7 @@ menu:
     summary: ''
   - slug: type-conversion-006
     title: Unary numeric promotion và binary numeric promotion
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -796,7 +796,7 @@ menu:
     summary: ''
   - slug: type-conversion-007
     title: Vì sao phép cộng byte hoặc short thường cho kết quả int
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -805,7 +805,7 @@ menu:
     summary: ''
   - slug: type-conversion-008
     title: Chuyển đổi trong phép gán, lời gọi phương thức và biểu thức
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -814,7 +814,7 @@ menu:
     summary: ''
   - slug: type-conversion-009
     title: Phép gán hằng nằm trong miền giá trị của byte, short hoặc char
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -823,7 +823,7 @@ menu:
     summary: ''
   - slug: type-conversion-010
     title: Ép kiểu tham chiếu, instanceof và ClassCastException
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -835,7 +835,7 @@ menu:
   childs:
   - slug: primitive-wrappers-001
     title: Integer, Long, Double, Boolean và các lớp bao khác
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -844,7 +844,7 @@ menu:
     summary: ''
   - slug: primitive-wrappers-002
     title: Boxing, unboxing và autoboxing
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -853,7 +853,7 @@ menu:
     summary: ''
   - slug: primitive-wrappers-003
     title: Unboxing tham chiếu null gây NullPointerException
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -862,7 +862,7 @@ menu:
     summary: ''
   - slug: primitive-wrappers-004
     title: Phân biệt so sánh tham chiếu lớp bao với so sánh giá trị
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -871,7 +871,7 @@ menu:
     summary: ''
   - slug: primitive-wrappers-005
     title: Bộ đệm đối tượng lớp bao và vì sao không dựa vào ==
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -880,7 +880,7 @@ menu:
     summary: ''
   - slug: primitive-wrappers-006
     title: parseInt(), parseDouble(), valueOf() và kiểu kết quả
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -889,7 +889,7 @@ menu:
     summary: ''
   - slug: primitive-wrappers-007
     title: NumberFormatException khi chuỗi không hợp lệ
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -898,7 +898,7 @@ menu:
     summary: ''
   - slug: primitive-wrappers-008
     title: Chọn kiểu nguyên thủy hay lớp bao theo yêu cầu dữ liệu
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -910,7 +910,7 @@ menu:
   childs:
   - slug: var-type-inference-001
     title: var suy luận kiểu biến cục bộ từ biểu thức khởi tạo
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -919,7 +919,7 @@ menu:
     summary: ''
   - slug: var-type-inference-002
     title: var giữ nguyên kiểm tra kiểu tĩnh
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -928,7 +928,7 @@ menu:
     summary: ''
   - slug: var-type-inference-003
     title: Những vị trí được phép dùng var
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -937,7 +937,7 @@ menu:
     summary: ''
   - slug: var-type-inference-004
     title: Vì sao var cần giá trị khởi tạo
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -946,7 +946,7 @@ menu:
     summary: ''
   - slug: var-type-inference-005
     title: Không suy ra kiểu từ null hoặc danh sách khởi tạo mảng đứng riêng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -955,7 +955,7 @@ menu:
     summary: ''
   - slug: var-type-inference-006
     title: Không dùng var cho trường hoặc kiểu trả về phương thức
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -964,7 +964,7 @@ menu:
     summary: ''
   - slug: var-type-inference-007
     title: Kiểu suy ra từ literal và các phép tính số
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -973,7 +973,7 @@ menu:
     summary: ''
   - slug: var-type-inference-008
     title: Chọn var khi kiểu vẫn rõ ràng với người đọc
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -985,7 +985,7 @@ menu:
   childs:
   - slug: expressions-001
     title: Biểu thức tạo ra giá trị và có kiểu tại thời điểm biên dịch
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -994,7 +994,7 @@ menu:
     summary: ''
   - slug: expressions-002
     title: Toán hạng, toán tử và biểu thức lồng nhau
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1003,7 +1003,7 @@ menu:
     summary: ''
   - slug: expressions-003
     title: Độ ưu tiên và tính kết hợp của toán tử
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1012,7 +1012,7 @@ menu:
     summary: ''
   - slug: expressions-004
     title: Dùng dấu ngoặc để làm rõ ý định
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1021,7 +1021,7 @@ menu:
     summary: ''
   - slug: expressions-005
     title: Phân biệt thứ tự nhóm biểu thức với thứ tự đánh giá
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1030,7 +1030,7 @@ menu:
     summary: ''
   - slug: expressions-006
     title: Đánh giá toán hạng và đối số từ trái sang phải
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1039,7 +1039,7 @@ menu:
     summary: ''
   - slug: expressions-007
     title: Tác dụng phụ trong biểu thức và nguy cơ khó dự đoán
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1048,7 +1048,7 @@ menu:
     summary: ''
   - slug: expressions-008
     title: Kết thúc bình thường hoặc đột ngột do ngoại lệ
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1060,7 +1060,7 @@ menu:
   childs:
   - slug: arithmetic-001
     title: Cộng, trừ, nhân, chia và phép lấy phần dư
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1069,7 +1069,7 @@ menu:
     summary: ''
   - slug: arithmetic-002
     title: Chia số nguyên và cắt phần thập phân về phía không
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1078,7 +1078,7 @@ menu:
     summary: ''
   - slug: arithmetic-003
     title: Ép kiểu trước phép chia để nhận kết quả số thực
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1087,7 +1087,7 @@ menu:
     summary: ''
   - slug: arithmetic-004
     title: Dấu của phần dư với toán hạng âm
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1096,7 +1096,7 @@ menu:
     summary: ''
   - slug: arithmetic-005
     title: Chia số nguyên cho không gây ArithmeticException
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1105,7 +1105,7 @@ menu:
     summary: ''
   - slug: arithmetic-006
     title: Tràn số nguyên không tự động ném ngoại lệ
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1114,7 +1114,7 @@ menu:
     summary: ''
   - slug: arithmetic-007
     title: NaN, vô cực và số không có dấu trong phép tính số thực
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1123,7 +1123,7 @@ menu:
     summary: ''
   - slug: arithmetic-008
     title: Sai số nhị phân khi tính với float hoặc double
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1132,7 +1132,7 @@ menu:
     summary: ''
   - slug: arithmetic-009
     title: Giới thiệu Math cho trị tuyệt đối, lũy thừa và làm tròn
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1141,7 +1141,7 @@ menu:
     summary: ''
   - slug: arithmetic-010
     title: Giới thiệu phép toán exact và BigDecimal khi yêu cầu vượt khả năng kiểu cơ bản
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1153,7 +1153,7 @@ menu:
   childs:
   - slug: assignment-and-unary-operators-001
     title: Phép gán = và giá trị của biểu thức gán
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1162,7 +1162,7 @@ menu:
     summary: ''
   - slug: assignment-and-unary-operators-002
     title: Gán liên tiếp và lý do nên hạn chế
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1171,7 +1171,7 @@ menu:
     summary: ''
   - slug: assignment-and-unary-operators-003
     title: Phép gán kết hợp +=, -=, *=, /= và %=
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1180,7 +1180,7 @@ menu:
     summary: ''
   - slug: assignment-and-unary-operators-004
     title: Chuyển kiểu ngầm định trong phép gán kết hợp
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1189,7 +1189,7 @@ menu:
     summary: ''
   - slug: assignment-and-unary-operators-005
     title: Tăng giảm tiền tố và hậu tố
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1198,7 +1198,7 @@ menu:
     summary: ''
   - slug: assignment-and-unary-operators-006
     title: Phân biệt giá trị biểu thức với giá trị biến sau ++ hoặc --
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1207,7 +1207,7 @@ menu:
     summary: ''
   - slug: assignment-and-unary-operators-007
     title: Toán tử dấu +, dấu - và phủ định !
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1216,7 +1216,7 @@ menu:
     summary: ''
   - slug: assignment-and-unary-operators-008
     title: Tránh nhiều phép tăng giảm trên cùng biến trong một biểu thức
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1228,7 +1228,7 @@ menu:
   childs:
   - slug: comparisons-001
     title: Toán tử <, <=, > và >= cho giá trị số
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1237,7 +1237,7 @@ menu:
     summary: ''
   - slug: comparisons-002
     title: == và != trên kiểu nguyên thủy
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1246,7 +1246,7 @@ menu:
     summary: ''
   - slug: comparisons-003
     title: So sánh boolean và giới hạn dùng toán tử quan hệ
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1255,7 +1255,7 @@ menu:
     summary: ''
   - slug: comparisons-004
     title: Phân biệt so sánh giá trị với so sánh tham chiếu
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1264,7 +1264,7 @@ menu:
     summary: ''
   - slug: comparisons-005
     title: NaN và những kết quả so sánh khác trực giác
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1273,7 +1273,7 @@ menu:
     summary: ''
   - slug: comparisons-006
     title: So sánh số thực bằng sai số phù hợp yêu cầu
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1282,7 +1282,7 @@ menu:
     summary: ''
   - slug: comparisons-007
     title: Không viết chuỗi so sánh kiểu toán học như 0 < x < 10
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1291,7 +1291,7 @@ menu:
     summary: ''
   - slug: comparisons-008
     title: Xây dựng điều kiện kiểm tra miền giá trị rõ ràng
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1303,7 +1303,7 @@ menu:
   childs:
   - slug: logic-and-conditions-001
     title: '&&, || và ! trong biểu thức boolean'
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1312,7 +1312,7 @@ menu:
     summary: ''
   - slug: logic-and-conditions-002
     title: Đánh giá ngắn mạch và những biểu thức không được chạy
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1321,7 +1321,7 @@ menu:
     summary: ''
   - slug: logic-and-conditions-003
     title: Dùng ngắn mạch để kiểm tra null và giới hạn mảng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1330,7 +1330,7 @@ menu:
     summary: ''
   - slug: logic-and-conditions-004
     title: '&, | và ^ khi áp dụng lên boolean'
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1339,7 +1339,7 @@ menu:
     summary: ''
   - slug: logic-and-conditions-005
     title: Phân biệt && với & và || với |
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1348,7 +1348,7 @@ menu:
     summary: ''
   - slug: logic-and-conditions-006
     title: Định luật De Morgan và đơn giản hóa điều kiện
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1357,7 +1357,7 @@ menu:
     summary: ''
   - slug: logic-and-conditions-007
     title: 'Toán tử ba ngôi ?: và chỉ đánh giá nhánh được chọn'
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1366,7 +1366,7 @@ menu:
     summary: ''
   - slug: logic-and-conditions-008
     title: Kiểu kết quả của biểu thức điều kiện và chuyển kiểu có thể xảy ra
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1375,7 +1375,7 @@ menu:
     summary: ''
   - slug: logic-and-conditions-009
     title: Tránh lồng quá nhiều toán tử ba ngôi
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1387,7 +1387,7 @@ menu:
   childs:
   - slug: bitwise-operators-001
     title: Biểu diễn bit của số nguyên có dấu
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1396,7 +1396,7 @@ menu:
     summary: ''
   - slug: bitwise-operators-002
     title: AND, OR, XOR và NOT theo từng bit
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1405,7 +1405,7 @@ menu:
     summary: ''
   - slug: bitwise-operators-003
     title: Dịch trái <<
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1414,7 +1414,7 @@ menu:
     summary: ''
   - slug: bitwise-operators-004
     title: Dịch phải có dấu >> và không dấu >>>
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1423,7 +1423,7 @@ menu:
     summary: ''
   - slug: bitwise-operators-005
     title: Quy tắc giới hạn số bit dịch theo kiểu toán hạng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1432,7 +1432,7 @@ menu:
     summary: ''
   - slug: bitwise-operators-006
     title: Numeric promotion khi thao tác trên byte, short hoặc char
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1441,7 +1441,7 @@ menu:
     summary: ''
   - slug: bitwise-operators-007
     title: Mặt nạ bit để đọc, bật, tắt và đảo cờ
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1450,7 +1450,7 @@ menu:
     summary: ''
   - slug: bitwise-operators-008
     title: Phân biệt phép tính theo bit với điều kiện boolean
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1462,7 +1462,7 @@ menu:
   childs:
   - slug: if-statements-001
     title: Cú pháp if, else và chuỗi else if
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1471,7 +1471,7 @@ menu:
     summary: ''
   - slug: if-statements-002
     title: Điều kiện phải có kiểu boolean hoặc Boolean được unboxing
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1480,7 +1480,7 @@ menu:
     summary: ''
   - slug: if-statements-003
     title: Khối lệnh và rủi ro bỏ dấu ngoặc nhọn
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1489,7 +1489,7 @@ menu:
     summary: ''
   - slug: if-statements-004
     title: else gắn với if gần nhất chưa có else
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1498,7 +1498,7 @@ menu:
     summary: ''
   - slug: if-statements-005
     title: Phân biệt nhiều if độc lập với một chuỗi loại trừ
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1507,7 +1507,7 @@ menu:
     summary: ''
   - slug: if-statements-006
     title: Điều kiện biên và thứ tự xét các nhánh
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1516,7 +1516,7 @@ menu:
     summary: ''
   - slug: if-statements-007
     title: Guard clause để giảm mức lồng nhau
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1525,7 +1525,7 @@ menu:
     summary: ''
   - slug: if-statements-008
     title: Kiểm tra từng nhánh bằng bảng trường hợp đầu vào
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1537,7 +1537,7 @@ menu:
   childs:
   - slug: switch-statements-001
     title: Switch statement và các kiểu dữ liệu lựa chọn được hỗ trợ
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1546,7 +1546,7 @@ menu:
     summary: ''
   - slug: switch-statements-002
     title: Nhãn case, default và nhãn trùng lặp
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1555,7 +1555,7 @@ menu:
     summary: ''
   - slug: switch-statements-003
     title: Dạng dấu hai chấm và cơ chế rơi tiếp xuống nhánh sau
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1564,7 +1564,7 @@ menu:
     summary: ''
   - slug: switch-statements-004
     title: break để kết thúc switch statement
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1573,7 +1573,7 @@ menu:
     summary: ''
   - slug: switch-statements-005
     title: Dạng mũi tên -> và phạm vi của khối nhánh
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1582,7 +1582,7 @@ menu:
     summary: ''
   - slug: switch-statements-006
     title: Switch expression trả về một giá trị
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1591,7 +1591,7 @@ menu:
     summary: ''
   - slug: switch-statements-007
     title: yield trong khối nhánh của switch expression
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1600,7 +1600,7 @@ menu:
     summary: ''
   - slug: switch-statements-008
     title: Yêu cầu bao phủ các trường hợp và chọn kiểu kết quả
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1609,7 +1609,7 @@ menu:
     summary: ''
   - slug: switch-statements-009
     title: Xử lý null trong switch và phân biệt với default
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1618,7 +1618,7 @@ menu:
     summary: ''
   - slug: switch-statements-010
     title: Chọn if hoặc switch theo bản chất điều kiện
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1630,7 +1630,7 @@ menu:
   childs:
   - slug: type-patterns-001
     title: instanceof kiểm tra kiểu và kết quả khi đối tượng là null
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1639,7 +1639,7 @@ menu:
     summary: ''
   - slug: type-patterns-002
     title: Type pattern kết hợp kiểm tra kiểu và khai báo biến
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1648,7 +1648,7 @@ menu:
     summary: ''
   - slug: type-patterns-003
     title: Phạm vi biến mẫu phụ thuộc luồng điều kiện
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1657,7 +1657,7 @@ menu:
     summary: ''
   - slug: type-patterns-004
     title: Kết hợp instanceof pattern với && hoặc guard clause
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1666,7 +1666,7 @@ menu:
     summary: ''
   - slug: type-patterns-005
     title: Pattern matching cho switch trong Java 21
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1675,7 +1675,7 @@ menu:
     summary: ''
   - slug: type-patterns-006
     title: Điều kiện bảo vệ when và thứ tự nhãn mẫu
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1684,7 +1684,7 @@ menu:
     summary: ''
   - slug: type-patterns-007
     title: Mẫu bao phủ, nhãn không thể được chọn và yêu cầu đầy đủ
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1693,7 +1693,7 @@ menu:
     summary: ''
   - slug: type-patterns-008
     title: Nhận diện record pattern để tách dữ liệu của record
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1702,7 +1702,7 @@ menu:
     summary: ''
   - slug: type-patterns-009
     title: Phân biệt tính năng chính thức với cú pháp preview theo phiên bản
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1714,7 +1714,7 @@ menu:
   childs:
   - slug: loops-001
     title: while kiểm tra điều kiện trước mỗi lần lặp
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1723,7 +1723,7 @@ menu:
     summary: ''
   - slug: loops-002
     title: do-while thực thi thân ít nhất một lần
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1732,7 +1732,7 @@ menu:
     summary: ''
   - slug: loops-003
     title: for với phần khởi tạo, điều kiện và cập nhật
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1741,7 +1741,7 @@ menu:
     summary: ''
   - slug: loops-004
     title: Vòng đời biến đếm trong for
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1750,7 +1750,7 @@ menu:
     summary: ''
   - slug: loops-005
     title: Vòng lặp vô hạn và điều kiện bảo đảm kết thúc
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1759,7 +1759,7 @@ menu:
     summary: ''
   - slug: loops-006
     title: Lặp lồng nhau và theo dõi từng biến đếm
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1768,7 +1768,7 @@ menu:
     summary: ''
   - slug: loops-007
     title: Lỗi lệch một đơn vị tại biên vòng lặp
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1777,7 +1777,7 @@ menu:
     summary: ''
   - slug: loops-008
     title: Mẫu tích lũy tổng, đếm và tìm giá trị lớn nhất
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1786,7 +1786,7 @@ menu:
     summary: ''
   - slug: loops-009
     title: Duy trì điều kiện bất biến đơn giản qua mỗi lần lặp
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1795,7 +1795,7 @@ menu:
     summary: ''
   - slug: loops-010
     title: Chọn while, do-while hoặc for theo bài toán
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1807,7 +1807,7 @@ menu:
   childs:
   - slug: iteration-and-control-flow-001
     title: Enhanced for để duyệt mảng hoặc Iterable
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1816,7 +1816,7 @@ menu:
     summary: ''
   - slug: iteration-and-control-flow-002
     title: Biến vòng lặp là bản sao giá trị phần tử
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1825,7 +1825,7 @@ menu:
     summary: ''
   - slug: iteration-and-control-flow-003
     title: Gán lại biến enhanced for không thay phần tử mảng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1834,7 +1834,7 @@ menu:
     summary: ''
   - slug: iteration-and-control-flow-004
     title: Thay đổi đối tượng được tham chiếu qua biến vòng lặp
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1843,7 +1843,7 @@ menu:
     summary: ''
   - slug: iteration-and-control-flow-005
     title: break và continue không nhãn
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1852,7 +1852,7 @@ menu:
     summary: ''
   - slug: iteration-and-control-flow-006
     title: break và continue có nhãn trong vòng lặp lồng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1861,7 +1861,7 @@ menu:
     summary: ''
   - slug: iteration-and-control-flow-007
     title: return kết thúc phương thức đang chạy
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1870,7 +1870,7 @@ menu:
     summary: ''
   - slug: iteration-and-control-flow-008
     title: Phân biệt break, continue, return và yield
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1879,7 +1879,7 @@ menu:
     summary: ''
   - slug: iteration-and-control-flow-009
     title: Nhận diện câu lệnh không thể tới và ảnh hưởng tới biên dịch
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -1891,7 +1891,7 @@ menu:
   childs:
   - slug: one-dimensional-arrays-001
     title: Mảng là đối tượng chứa số phần tử cố định cùng kiểu thành phần
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1900,7 +1900,7 @@ menu:
     summary: ''
   - slug: one-dimensional-arrays-002
     title: Khai báo biến mảng và tạo mảng bằng new
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1909,7 +1909,7 @@ menu:
     summary: ''
   - slug: one-dimensional-arrays-003
     title: Khởi tạo mảng bằng danh sách giá trị
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1918,7 +1918,7 @@ menu:
     summary: ''
   - slug: one-dimensional-arrays-004
     title: Chỉ số bắt đầu từ 0 và trường length
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1927,7 +1927,7 @@ menu:
     summary: ''
   - slug: one-dimensional-arrays-005
     title: Giá trị mặc định của phần tử nguyên thủy và tham chiếu
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1936,7 +1936,7 @@ menu:
     summary: ''
   - slug: one-dimensional-arrays-006
     title: Mảng rỗng khác tham chiếu mảng null
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1945,7 +1945,7 @@ menu:
     summary: ''
   - slug: one-dimensional-arrays-007
     title: Đọc, cập nhật và duyệt phần tử
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1954,7 +1954,7 @@ menu:
     summary: ''
   - slug: one-dimensional-arrays-008
     title: ArrayIndexOutOfBoundsException và NegativeArraySizeException
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1963,7 +1963,7 @@ menu:
     summary: ''
   - slug: one-dimensional-arrays-009
     title: Gán mảng chỉ sao chép tham chiếu
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1972,7 +1972,7 @@ menu:
     summary: ''
   - slug: one-dimensional-arrays-010
     title: Giới thiệu Arrays.toString(), Arrays.equals() và Arrays.copyOf()
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -1984,7 +1984,7 @@ menu:
   childs:
   - slug: multidimensional-arrays-001
     title: Mảng nhiều chiều là mảng chứa tham chiếu tới mảng con
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -1993,7 +1993,7 @@ menu:
     summary: ''
   - slug: multidimensional-arrays-002
     title: Tạo ma trận chữ nhật và mảng có hàng dài khác nhau
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2002,7 +2002,7 @@ menu:
     summary: ''
   - slug: multidimensional-arrays-003
     title: Khởi tạo từng mảng con và hàng chưa được tạo
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2011,7 +2011,7 @@ menu:
     summary: ''
   - slug: multidimensional-arrays-004
     title: Lấy số hàng và độ dài của từng hàng
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2020,7 +2020,7 @@ menu:
     summary: ''
   - slug: multidimensional-arrays-005
     title: Duyệt bằng chỉ số hoặc enhanced for lồng nhau
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2029,7 +2029,7 @@ menu:
     summary: ''
   - slug: multidimensional-arrays-006
     title: Sao chép nông và chia sẻ các mảng con
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2038,7 +2038,7 @@ menu:
     summary: ''
   - slug: multidimensional-arrays-007
     title: Arrays.deepToString() và Arrays.deepEquals()
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2047,7 +2047,7 @@ menu:
     summary: ''
   - slug: multidimensional-arrays-008
     title: Mảng tham chiếu hiệp biến và nguy cơ ArrayStoreException
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2056,7 +2056,7 @@ menu:
     summary: ''
   - slug: multidimensional-arrays-009
     title: Phân biệt int[] với Integer[] và khả năng gán qua Object
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2068,7 +2068,7 @@ menu:
   childs:
   - slug: methods-001
     title: 'Khai báo phương thức: tên, tham số, kiểu trả về và thân'
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2077,7 +2077,7 @@ menu:
     summary: ''
   - slug: methods-002
     title: Định nghĩa phương thức khác với gọi phương thức
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2086,7 +2086,7 @@ menu:
     summary: ''
   - slug: methods-003
     title: Phân biệt tham số hình thức và đối số
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2095,7 +2095,7 @@ menu:
     summary: ''
   - slug: methods-004
     title: Phương thức static cho các chương trình nhập môn
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2104,7 +2104,7 @@ menu:
     summary: ''
   - slug: methods-005
     title: return với giá trị và return trong phương thức void
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2113,7 +2113,7 @@ menu:
     summary: ''
   - slug: methods-006
     title: Truyền tham trị cho kiểu nguyên thủy và tham chiếu
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2122,7 +2122,7 @@ menu:
     summary: ''
   - slug: methods-007
     title: Thay đổi nội dung mảng khác với gán lại tham số mảng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2131,7 +2131,7 @@ menu:
     summary: ''
   - slug: methods-008
     title: Nạp chồng phương thức và những thành phần tạo chữ ký
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2140,7 +2140,7 @@ menu:
     summary: ''
   - slug: methods-009
     title: Varargs và mối quan hệ với mảng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2149,7 +2149,7 @@ menu:
     summary: ''
   - slug: methods-010
     title: Đệ quy, trường hợp dừng và nguy cơ StackOverflowError
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2158,7 +2158,7 @@ menu:
     summary: ''
   - slug: methods-011
     title: Tách bài toán thành các phương thức có trách nhiệm rõ ràng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2170,7 +2170,7 @@ menu:
   childs:
   - slug: scope-and-initialization-001
     title: Phạm vi tên trong khối, vòng lặp và phương thức
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2179,7 +2179,7 @@ menu:
     summary: ''
   - slug: scope-and-initialization-002
     title: Thời gian tồn tại của biến khác phạm vi sử dụng tên
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2188,7 +2188,7 @@ menu:
     summary: ''
   - slug: scope-and-initialization-003
     title: Biến cục bộ trùng tên trong khối lồng và các khai báo không hợp lệ
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2197,7 +2197,7 @@ menu:
     summary: ''
   - slug: scope-and-initialization-004
     title: Tham số hoặc biến cục bộ che khuất trường
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2206,7 +2206,7 @@ menu:
     summary: ''
   - slug: scope-and-initialization-005
     title: Dùng this hoặc tên lớp để chỉ rõ trường bị che khuất
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2215,7 +2215,7 @@ menu:
     summary: ''
   - slug: scope-and-initialization-006
     title: Kiểm tra biến đã được gán trên mọi nhánh trước khi sử dụng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2224,7 +2224,7 @@ menu:
     summary: ''
   - slug: scope-and-initialization-007
     title: final có thể được gán trong các nhánh loại trừ nhau
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2233,7 +2233,7 @@ menu:
     summary: ''
   - slug: scope-and-initialization-008
     title: Giữ phạm vi biến nhỏ và khai báo gần nơi sử dụng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2245,7 +2245,7 @@ menu:
   childs:
   - slug: classes-and-objects-001
     title: Lớp mô tả kiểu và đối tượng là thể hiện cụ thể
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2254,7 +2254,7 @@ menu:
     summary: ''
   - slug: classes-and-objects-002
     title: Trường biểu diễn dữ liệu và phương thức biểu diễn hành vi
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2263,7 +2263,7 @@ menu:
     summary: ''
   - slug: classes-and-objects-003
     title: Tạo đối tượng và gọi phương thức bằng dấu chấm
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2272,7 +2272,7 @@ menu:
     summary: ''
   - slug: classes-and-objects-004
     title: Hàm khởi tạo thiết lập giá trị ban đầu
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2281,7 +2281,7 @@ menu:
     summary: ''
   - slug: classes-and-objects-005
     title: this biểu thị đối tượng hiện tại
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2290,7 +2290,7 @@ menu:
     summary: ''
   - slug: classes-and-objects-006
     title: Phân biệt thành viên static với thành viên đối tượng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2299,7 +2299,7 @@ menu:
     summary: ''
   - slug: classes-and-objects-007
     title: Nhận diện public, private và truy cập trong gói
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2308,7 +2308,7 @@ menu:
     summary: ''
   - slug: classes-and-objects-008
     title: Giới thiệu enum, record và interface ở mức đọc hiểu cú pháp
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2317,7 +2317,7 @@ menu:
     summary: ''
   - slug: classes-and-objects-009
     title: Từ chương trình chỉ có main tới chương trình có nhiều lớp
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2326,7 +2326,7 @@ menu:
     summary: ''
   - slug: classes-and-objects-010
     title: Đọc cú pháp generic như List<String> và ý nghĩa kiểm tra kiểu
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2335,7 +2335,7 @@ menu:
     summary: ''
   - slug: classes-and-objects-011
     title: Nhận diện lambda và tham chiếu phương thức trong lời gọi API
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2344,7 +2344,7 @@ menu:
     summary: ''
   - slug: classes-and-objects-012
     title: Nhận diện annotation @Override và @Deprecated
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2356,7 +2356,7 @@ menu:
   childs:
   - slug: packages-and-imports-001
     title: Package tổ chức tên kiểu và tránh trùng tên
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2365,7 +2365,7 @@ menu:
     summary: ''
   - slug: packages-and-imports-002
     title: Khai báo package và cấu trúc thư mục tương ứng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2374,7 +2374,7 @@ menu:
     summary: ''
   - slug: packages-and-imports-003
     title: Tên đơn giản và tên đầy đủ của lớp
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2383,7 +2383,7 @@ menu:
     summary: ''
   - slug: packages-and-imports-004
     title: Import một kiểu và import theo yêu cầu bằng dấu *
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2392,7 +2392,7 @@ menu:
     summary: ''
   - slug: packages-and-imports-005
     title: Static import cho thành viên static
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2401,7 +2401,7 @@ menu:
     summary: ''
   - slug: packages-and-imports-006
     title: java.lang được import ngầm định
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2410,7 +2410,7 @@ menu:
     summary: ''
   - slug: packages-and-imports-007
     title: Import không tự động bao gồm package con
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2419,7 +2419,7 @@ menu:
     summary: ''
   - slug: packages-and-imports-008
     title: Xử lý hai lớp trùng tên và giới hạn của import
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2428,7 +2428,7 @@ menu:
     summary: ''
   - slug: packages-and-imports-009
     title: Phân biệt package, classpath và module ở mức định hướng
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2440,7 +2440,7 @@ menu:
   childs:
   - slug: errors-and-exceptions-001
     title: Lỗi biên dịch, lỗi khi chạy và lỗi logic
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2449,7 +2449,7 @@ menu:
     summary: ''
   - slug: errors-and-exceptions-002
     title: Đọc thông báo javac và sửa từ lỗi gốc
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2458,7 +2458,7 @@ menu:
     summary: ''
   - slug: errors-and-exceptions-003
     title: Đọc stack trace và tìm vị trí phát sinh lỗi
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2467,7 +2467,7 @@ menu:
     summary: ''
   - slug: errors-and-exceptions-004
     title: try-catch để xử lý tình huống có thể thất bại
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2476,7 +2476,7 @@ menu:
     summary: ''
   - slug: errors-and-exceptions-005
     title: throw để báo lỗi và throws để khai báo khả năng phát sinh
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2485,7 +2485,7 @@ menu:
     summary: ''
   - slug: errors-and-exceptions-006
     title: Nhận diện checked exception và unchecked exception
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2494,7 +2494,7 @@ menu:
     summary: ''
   - slug: errors-and-exceptions-007
     title: finally và giới thiệu try-with-resources
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2503,7 +2503,7 @@ menu:
     summary: ''
   - slug: errors-and-exceptions-008
     title: assert để kiểm tra giả định nội bộ và bật bằng -ea
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2512,7 +2512,7 @@ menu:
     summary: ''
   - slug: errors-and-exceptions-009
     title: Không dùng assert thay kiểm tra dữ liệu đầu vào bắt buộc
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2524,7 +2524,7 @@ menu:
   childs:
   - slug: basic-io-001
     title: System.out.print(), println() và printf()
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2533,7 +2533,7 @@ menu:
     summary: ''
   - slug: basic-io-002
     title: Định dạng số, chuỗi, xuống dòng và ký hiệu % trong printf()
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2542,7 +2542,7 @@ menu:
     summary: ''
   - slug: basic-io-003
     title: System.err cho thông báo chẩn đoán
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2551,7 +2551,7 @@ menu:
     summary: ''
   - slug: basic-io-004
     title: Đọc đối số chương trình từ String[] args
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2560,7 +2560,7 @@ menu:
     summary: ''
   - slug: basic-io-005
     title: Đọc dữ liệu console bằng Scanner
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2569,7 +2569,7 @@ menu:
     summary: ''
   - slug: basic-io-006
     title: Phân biệt next(), nextInt() và nextLine()
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2578,7 +2578,7 @@ menu:
     summary: ''
   - slug: basic-io-007
     title: Xử lý phần xuống dòng còn lại sau khi đọc số
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2587,7 +2587,7 @@ menu:
     summary: ''
   - slug: basic-io-008
     title: Kiểm tra đầu vào và chuyển chuỗi thành số
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2596,7 +2596,7 @@ menu:
     summary: ''
   - slug: basic-io-009
     title: Locale, dấu phân cách thập phân và trách nhiệm đóng nguồn nhập
-    status: TRANSLATE
+    status: ''
     difficult: ADVANCED
     focus: ''
     problemSolved: ''
@@ -2608,7 +2608,7 @@ menu:
   childs:
   - slug: practice-and-quality-001
     title: Phân tích bài toán thành dữ liệu vào, xử lý và kết quả
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2617,7 +2617,7 @@ menu:
     summary: ''
   - slug: practice-and-quality-002
     title: Viết mã giả và bảng theo dõi trước khi lập trình
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2626,7 +2626,7 @@ menu:
     summary: ''
   - slug: practice-and-quality-003
     title: Đặt tên rõ nghĩa, thụt lề và tránh số không giải thích
-    status: TRANSLATE
+    status: ''
     difficult: BASIC
     focus: ''
     problemSolved: ''
@@ -2635,7 +2635,7 @@ menu:
     summary: ''
   - slug: practice-and-quality-004
     title: Chú thích lý do và viết tài liệu cho phương thức khi cần
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2644,7 +2644,7 @@ menu:
     summary: ''
   - slug: practice-and-quality-005
     title: Gỡ lỗi bằng breakpoint, chạy từng bước và xem giá trị biến
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2653,7 +2653,7 @@ menu:
     summary: ''
   - slug: practice-and-quality-006
     title: Kiểm tra trường hợp rỗng, biên, số âm, dữ liệu sai và giá trị lớn
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2662,7 +2662,7 @@ menu:
     summary: ''
   - slug: practice-and-quality-007
     title: Thực hành chương trình tính tiền với điều kiện và vòng lặp
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2671,7 +2671,7 @@ menu:
     summary: ''
   - slug: practice-and-quality-008
     title: Thực hành thống kê mảng và tách thành phương thức
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2680,7 +2680,7 @@ menu:
     summary: ''
   - slug: practice-and-quality-009
     title: Thực hành menu console với kiểm tra đầu vào
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''
@@ -2689,7 +2689,7 @@ menu:
     summary: ''
   - slug: practice-and-quality-010
     title: Tổng hợp lỗi thường gặp và tiêu chí tự đánh giá nền tảng
-    status: TRANSLATE
+    status: ''
     difficult: INTERMEDIATE
     focus: ''
     problemSolved: ''

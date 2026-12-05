@@ -1,661 +1,571 @@
 # Liên hệ giữa biểu thức Boolean với cổng logic
 
-Một biểu thức Boolean mô tả quan hệ giữa các giá trị đầu vào và đầu ra. Một mạch logic tổ hợp mô tả cùng quan hệ ấy bằng các cổng và dây nối. Phép AND trở thành cổng AND, phép OR trở thành cổng OR, phủ định trở thành cổng NOT; cách đặt ngoặc được thể hiện bằng thứ tự nối các cổng.
+Một biểu thức Boolean mô tả cách kết hợp các giá trị đúng/sai; một mạch logic thực hiện chính phép tính đó bằng các cổng điện tử. Chẳng hạn, biểu thức `Y=(A∧B)∨¬C` có thể được triển khai bằng một cổng AND nhận A và B, một cổng NOT nhận C, rồi đưa hai kết quả vào cổng OR. Nhờ mối liên hệ này, ta có thể chuyển một yêu cầu logic thành mạch, hoặc đọc mạch để viết lại biểu thức toán học tương ứng.
 
-Mối liên hệ này giúp chuyển từ lập luận ký hiệu sang mô hình tính toán cụ thể, chứng minh hai mạch có cùng hành vi và phân tích việc biến đổi biểu thức ảnh hưởng thế nào đến số cổng hoặc độ sâu mạch.
+Trong module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, đại số Boolean cung cấp ngôn ngữ để mô hình hóa điều kiện, trạng thái nhị phân và tính đúng đắn của phép xử lý. Bài học thuộc chương **Đại số Boolean**, tập trung vào cách biểu thức Boolean tương ứng với cổng logic, cách ghép cổng thành mạch tổ hợp, cách dùng bảng chân trị để kiểm tra và cách biến đổi đại số để đơn giản hóa mạch.
 
-## 1. Cổng logic là một hàm Boolean nhỏ
+Sau bài học, bạn có thể:
 
-Dùng tập giá trị
+- Liên hệ các phép NOT, AND, OR và XOR với cổng logic tương ứng.
+- Đọc bảng chân trị và xác định hàm Boolean do một cổng hoặc mạch thực hiện.
+- Chuyển biểu thức Boolean thành sơ đồ cổng logic và chuyển sơ đồ về biểu thức.
+- Dùng luật đại số Boolean và định luật De Morgan để biến đổi mạch tương đương.
+- Hiểu vì sao NAND và NOR là các cổng phổ dụng.
+- Xây dựng các mạch tổ hợp đơn giản như bộ chọn dữ liệu và bộ cộng bán phần.
+- Phân biệt mạch tổ hợp với mạch tuần tự có trạng thái nhớ.
 
-$$
-\mathbb B=\{0,1\},
-$$
+## 1. Từ giá trị Boolean đến tín hiệu logic
 
-trong đó $0$ và $1$ là hai giá trị logic trừu tượng. Một cổng có $k$ đầu vào và một đầu ra có thể được mô hình hóa bởi
+Đại số Boolean làm việc với hai giá trị:
 
-$$
-g:\mathbb B^k\longrightarrow\mathbb B.
-$$
+\[
+\mathbb B=\{0,1\}.
+\]
 
-Ví dụ:
+Trong cách diễn giải logic, 0 thường biểu diễn sai (false), còn 1 biểu diễn đúng (true). Trong mạch số, hai giá trị này được mã hóa bằng hai mức tín hiệu điện được quy định bởi công nghệ và thiết kế mạch. Ở mức trừu tượng của bài học, ta chỉ quan tâm đến hai giá trị logic 0 và 1.
 
-- NOT: $g(a)=\neg a$.
-- AND hai đầu vào: $g(a,b)=a\wedge b$.
-- OR hai đầu vào: $g(a,b)=a\vee b$.
-- XOR hai đầu vào: $g(a,b)=a\oplus b$.
+Một **biến Boolean** như A hoặc B nhận một trong hai giá trị 0, 1. Một **biểu thức Boolean** kết hợp các biến bằng những phép toán như:
 
-Các cổng còn có thể được xây dựng hoặc ký hiệu bằng cách phủ định đầu ra của những phép toán này.
+- NOT: phủ định, ký hiệu `¬A` hoặc `A̅`.
+- AND: hội, ký hiệu `A∧B` hoặc `A·B`.
+- OR: tuyển bao hàm, ký hiệu `A∨B` hoặc `A+B`.
+- XOR: tuyển loại trừ, ký hiệu `A⊕B`.
 
-| $a$ | $b$ | AND | OR | XOR | NAND | NOR | XNOR |
-|---|---|---|---|---|---|---|---|
-| $0$ | $0$ | $0$ | $0$ | $0$ | $1$ | $1$ | $1$ |
-| $0$ | $1$ | $0$ | $1$ | $1$ | $1$ | $0$ | $0$ |
-| $1$ | $0$ | $0$ | $1$ | $1$ | $1$ | $0$ | $0$ |
-| $1$ | $1$ | $1$ | $1$ | $0$ | $0$ | $0$ | $1$ |
+Một biểu thức với n biến xác định một hàm Boolean:
 
-Trong đó:
+\[
+f:\{0,1\}^n\to\{0,1\}.
+\]
 
-$$
-\operatorname{NAND}(a,b)=\neg(a\wedge b),
-$$
+Mỗi tổ hợp đầu vào nhận đúng một đầu ra. Cổng logic là phần tử mạch thực hiện một hàm Boolean như vậy.
 
-$$
-\operatorname{NOR}(a,b)=\neg(a\vee b),
-$$
+### Phép toán logic và cổng tương ứng
 
-$$
-\operatorname{XNOR}(a,b)=\neg(a\oplus b).
-$$
+| Phép toán | Biểu thức | Cổng logic | Ý nghĩa đầu ra |
+|---|---|---|---|
+| Phủ định | `¬A` | NOT | Đảo 0 thành 1, 1 thành 0 |
+| Hội | `A∧B` | AND | 1 khi cả A và B đều là 1 |
+| Tuyển | `A∨B` | OR | 1 khi ít nhất một đầu vào là 1 |
+| Tuyển loại trừ | `A⊕B` | XOR | 1 khi hai đầu vào khác nhau |
 
-NOT có bảng riêng: $\neg0=1$ và $\neg1=0$. Một bộ đệm logic có hàm $g(a)=a$, nên không thay đổi giá trị trong mô hình Boolean.
+Trong bài này, OR là phép tuyển bao hàm: khi cả A và B đều bằng 1, `A∨B` vẫn bằng 1. XOR khác OR ở trường hợp cả hai đầu vào đều bằng 1.
 
-Ở cấp độ này, ta làm việc với giá trị logic và bảng phép toán. Cách hai giá trị được biểu diễn bằng tín hiệu vật lý là một lớp mô hình khác.
+## 2. Bảng chân trị của các cổng cơ bản
 
-## 2. Từ nhiều cổng đến một hàm tổng thể
+Bảng chân trị liệt kê đầu ra ứng với mọi tổ hợp đầu vào. Với hai đầu vào A và B, có bốn tổ hợp có thể xảy ra.
 
-Một mạch tổ hợp có thể được mô tả bằng một đồ thị có hướng không chu trình:
+| A | B | AND `A∧B` | OR `A∨B` | XOR `A⊕B` |
+|---:|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 | 0 |
+| 0 | 1 | 0 | 1 | 1 |
+| 1 | 0 | 0 | 1 | 1 |
+| 1 | 1 | 1 | 1 | 0 |
 
-- Nút nguồn là các đầu vào hoặc các hằng logic.
-- Nút cổng nhận tín hiệu từ các nút trước và áp dụng một hàm Boolean.
-- Các cạnh là dây nối mang giá trị logic.
-- Một số nút được chọn làm đầu ra.
+Với cổng NOT chỉ có một đầu vào:
 
-Vì không có chu trình, có thể sắp xếp các cổng sao cho đầu vào của mỗi cổng đã được tính trước. Thứ tự này là một thứ tự topo của đồ thị.
+| A | NOT `¬A` |
+|---:|---:|
+| 0 | 1 |
+| 1 | 0 |
 
-Với mỗi bộ giá trị đầu vào, mọi cổng và đầu ra đều được xác định duy nhất. Do đó một mạch có $n$ đầu vào và một đầu ra xác định một hàm
+Từ bảng, có thể diễn giải:
 
-$$
-f:\mathbb B^n\to\mathbb B.
-$$
+- AND giống điều kiện “tất cả đều đúng”.
+- OR giống điều kiện “ít nhất một điều đúng”.
+- XOR giống điều kiện “chỉ một trong hai đúng” đối với hai đầu vào.
+- NOT đảo giá trị logic.
 
-Nếu có $m$ đầu ra, mạch xác định một bộ các hàm:
+### Cổng NAND, NOR và XNOR
 
-$$
-F:\mathbb B^n\to\mathbb B^m.
-$$
+Ngoài các cổng cơ bản, mạch số thường dùng các cổng kết hợp:
 
-### Dây nối và nhánh rẽ
+\[
+\begin{aligned}
+NAND(A,B)&=\neg(A\land B),\\
+NOR(A,B)&=\neg(A\lor B),\\
+XNOR(A,B)&=\neg(A\oplus B).
+\end{aligned}
+\]
 
-Trong mô hình giá trị lý tưởng, một dây giữ nguyên giá trị nguồn. Một đầu ra có thể được đưa đến nhiều cổng; các nhánh đều nhận cùng giá trị. Điều này cho phép dùng chung kết quả trung gian.
+| A | B | NAND | NOR | XNOR |
+|---:|---:|---:|---:|---:|
+| 0 | 0 | 1 | 1 | 1 |
+| 0 | 1 | 1 | 0 | 0 |
+| 1 | 0 | 1 | 0 | 0 |
+| 1 | 1 | 0 | 0 | 1 |
 
-Số đầu vào của một cổng gọi là fan-in. Số nơi mà một tín hiệu được đưa tới gọi là fan-out. Khi phân tích số cổng hoặc độ sâu, cần biết thư viện có cho phép các cổng nhiều đầu vào hay chỉ hai đầu vào.
+NAND là NOT đặt sau AND; NOR là NOT đặt sau OR; XNOR cho kết quả 1 khi hai đầu vào bằng nhau.
 
-## 3. Chuyển một biểu thức thành mạch
+## 3. Đọc biểu thức Boolean như một mạch logic
 
-Có thể chuyển theo cấu trúc của biểu thức:
+Một biểu thức phức hợp được triển khai bằng cách tạo cổng cho từng phép toán, sau đó nối đầu ra của cổng trước vào đầu vào của cổng sau. Có thể xem cấu trúc biểu thức như một cây: các biến là lá, các phép toán là nút trong, còn nút gốc là đầu ra.
 
-1. Biến trở thành đầu vào có cùng nhãn.
-2. Hằng $0,1$ trở thành nguồn giá trị cố định.
-3. Biểu thức $\neg E$ trở thành mạch cho $E$ nối vào cổng NOT.
-4. Biểu thức $E\wedge F$ trở thành hai mạch con nối vào AND.
-5. Biểu thức $E\vee F$ trở thành hai mạch con nối vào OR.
+### Ví dụ: `Y=(A∧B)∨¬C`
 
-Ví dụ:
+Ta phân tích biểu thức thành ba thao tác:
 
-$$
-y=a\wedge(b\vee c).
-$$
-
-Trước hết tính $u=b\vee c$, rồi tính $y=a\wedge u$:
-
-```text
-u = OR(b, c)
-y = AND(a, u)
-```
-
-Nếu tất cả cổng OR, AND đều có hai đầu vào, mạch này có hai cổng và độ sâu hai trên đường từ $b$ hoặc $c$ đến đầu ra.
-
-### Vì sao cách chuyển đúng?
-
-Có thể chứng minh bằng quy nạp theo cấu trúc biểu thức:
-
-- Với biến và hằng, giá trị mạch bằng đúng giá trị biểu thức.
-- Nếu mạch con tính đúng $E$, nối qua NOT sẽ tính đúng $\neg E$.
-- Nếu hai mạch con tính đúng $E,F$, cổng AND hoặc OR áp dụng đúng phép toán tương ứng lên hai giá trị ấy.
-
-Do đó mạch tạo ra cùng đầu ra với biểu thức ở mọi phép gán đầu vào.
-
-## 4. Ví dụ đầy đủ: bộ chọn hai đầu vào
-
-Xét biểu thức
-
-$$
-\boxed{y=(a\wedge b)\vee(\neg a\wedge c).}
-$$
-
-Biến $a$ đóng vai trò chọn:
-
-- Khi $a=1$, đầu ra bằng $b$.
-- Khi $a=0$, đầu ra bằng $c$.
-
-Đây là hàm của một bộ chọn hai đầu vào, thường gọi là multiplexer hai ngõ dữ liệu.
-
-### 4.1. Chia thành các tín hiệu trung gian
-
-$$
-n=\neg a,
-$$
-
-$$
-u=a\wedge b,
-$$
-
-$$
-v=n\wedge c,
-$$
-
-$$
-y=u\vee v.
-$$
-
-Mạch được biểu diễn bằng sơ đồ sau. Các hộp ghi tên hàm cổng; dây nối thể hiện phụ thuộc dữ liệu.
+1. Tính `A∧B` bằng cổng AND.
+2. Tính `¬C` bằng cổng NOT.
+3. OR hai kết quả để tạo Y.
 
 ```mermaid
 flowchart LR
-    a["a: chọn"] --> n["NOT"]
-    a --> u["AND"]
-    b["b: dữ liệu khi a=1"] --> u
-    n --> v["AND"]
-    c["c: dữ liệu khi a=0"] --> v
-    u --> o["OR"]
-    v --> o
-    o --> y["y"]
+    A[A] --> G1[AND]
+    B[B] --> G1
+    C[C] --> G2[NOT]
+    G1 --> G3[OR]
+    G2 --> G3
+    G3 --> Y[Y]
 ```
 
-### 4.2. Kiểm tra bằng bảng giá trị
+Bảng chân trị của toàn mạch:
 
-| $a$ | $b$ | $c$ | $a\wedge b$ | $\neg a\wedge c$ | $y$ |
-|---|---|---|---|---|---|
-| $0$ | $0$ | $0$ | $0$ | $0$ | $0$ |
-| $0$ | $0$ | $1$ | $0$ | $1$ | $1$ |
-| $0$ | $1$ | $0$ | $0$ | $0$ | $0$ |
-| $0$ | $1$ | $1$ | $0$ | $1$ | $1$ |
-| $1$ | $0$ | $0$ | $0$ | $0$ | $0$ |
-| $1$ | $0$ | $1$ | $0$ | $0$ | $0$ |
-| $1$ | $1$ | $0$ | $1$ | $0$ | $1$ |
-| $1$ | $1$ | $1$ | $1$ | $0$ | $1$ |
+| A | B | C | `A∧B` | `¬C` | Y |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 | 1 | 1 |
+| 0 | 0 | 1 | 0 | 0 | 0 |
+| 0 | 1 | 0 | 0 | 1 | 1 |
+| 0 | 1 | 1 | 0 | 0 | 0 |
+| 1 | 0 | 0 | 0 | 1 | 1 |
+| 1 | 0 | 1 | 0 | 0 | 0 |
+| 1 | 1 | 0 | 1 | 1 | 1 |
+| 1 | 1 | 1 | 1 | 0 | 1 |
 
-Bốn hàng đầu có $y=c$; bốn hàng sau có $y=b$. Bảng xác nhận vai trò của tín hiệu chọn.
+Ví dụ ở hàng cuối, A và B đều bằng 1 nên AND bằng 1; C bằng 1 nên NOT C bằng 0; OR của 1 và 0 vẫn bằng 1.
 
-### 4.3. Đếm cổng và độ sâu
+### Thứ tự thực hiện phép toán
 
-Với thư viện chỉ gồm NOT, AND hai đầu vào và OR hai đầu vào, cách dựng này dùng:
+Để tránh nối cổng sai, cần đọc đúng cấu trúc biểu thức. Quy ước thường dùng là:
 
-- Một NOT.
-- Hai AND.
-- Một OR.
-
-Tổng cộng bốn cổng. Nếu đầu vào có mức $0$ và mỗi cổng tăng một mức, đường $a\to\text{NOT}\to\text{AND}\to\text{OR}$ có độ sâu $3$.
-
-Nếu thư viện có sẵn một cổng multiplexer, cùng hàm có thể được biểu diễn bằng một phần tử thư viện. Vì vậy số cổng luôn phụ thuộc việc coi thành phần nào là cổng cơ bản.
-
-## 5. Đi từ mạch về biểu thức
-
-Với mạch tổ hợp, gán một biểu thức cho từng nút theo thứ tự topo:
-
-1. Đầu vào $a$ có biểu thức $a$.
-2. Cổng NOT nhận $E$ có biểu thức $\neg E$.
-3. Cổng AND nhận $E,F$ có biểu thức $E\wedge F$.
-4. Cổng OR nhận $E,F$ có biểu thức $E\vee F$.
-
-Tiếp tục cho đến nút đầu ra. Biểu thức tại đầu ra mô tả hàm của toàn mạch.
+1. NOT được thực hiện trước.
+2. AND được thực hiện trước OR.
+3. Các phép cùng mức ưu tiên được nhóm theo ngoặc hoặc quy ước kết hợp đã chọn.
 
 Ví dụ:
 
-```text
-u = AND(a, b)
-v = OR(c, d)
-y = AND(u, v)
+\[
+A\lor B\land C
+\]
+
+được hiểu là:
+
+\[
+A\lor(B\land C),
+\]
+
+không phải `(A∨B)∧C`. Hai biểu thức có thể cho kết quả khác nhau. Khi vẽ mạch, nên thêm ngoặc rõ ràng trước khi triển khai.
+
+## 4. Chuyển biểu thức thành mạch và chuyển mạch thành biểu thức
+
+### Quy trình từ biểu thức sang mạch
+
+Với một biểu thức Boolean bất kỳ:
+
+1. Xác định các biến đầu vào và đầu ra.
+2. Đặt ngoặc để làm rõ thứ tự phép toán.
+3. Tìm các phép toán ở phần trong cùng của biểu thức.
+4. Tạo cổng tương ứng với từng phép toán.
+5. Nối tín hiệu theo quan hệ phụ thuộc: đầu ra của phép toán con trở thành đầu vào của phép toán cha.
+6. Kiểm tra số lượng và thứ tự đầu vào của mỗi cổng.
+7. Lập bảng chân trị để xác nhận mạch cho đúng hàm mong muốn.
+
+Ví dụ, với:
+
+\[
+Y=\neg(A\lor B)\land C,
+\]
+
+ta dùng OR cho A và B, NOT cho kết quả OR, rồi AND với C.
+
+```mermaid
+flowchart LR
+    A[A] --> G1[OR]
+    B[B] --> G1
+    G1 --> G2[NOT]
+    G2 --> G3[AND]
+    C[C] --> G3
+    G3 --> Y[Y]
 ```
 
-cho
+### Quy trình từ mạch sang biểu thức
 
-$$
-y=(a\wedge b)\wedge(c\vee d).
-$$
+Để đọc một mạch có nhiều tầng:
 
-### Ngoặc tương ứng dây nối
+1. Đặt tên cho đầu ra của từng cổng trung gian.
+2. Viết biểu thức của từng cổng từ các đầu vào của nó.
+3. Thay biểu thức trung gian vào cổng ở tầng sau.
+4. Rút gọn biểu thức nếu cần.
+5. Kiểm tra lại bằng bảng chân trị hoặc so sánh với mạch ban đầu.
 
-Hai biểu thức
+Ví dụ, nếu cổng G1 nhận A, B và là AND, còn G2 nhận đầu ra G1 và C qua OR, ta có:
 
-$$
-a\wedge(b\vee c)
-$$
+\[
+G1=A\land B,\qquad Y=G1\lor C.
+\]
 
-và
+Thay G1 vào:
 
-$$
-(a\wedge b)\vee c
-$$
+\[
+Y=(A\land B)\lor C.
+\]
 
-nối cổng theo hai cách khác nhau và không cùng hàm. Tại $(a,b,c)=(0,0,1)$, biểu thức đầu bằng $0$, biểu thức sau bằng $1$.
+Đây là biểu thức Boolean của mạch.
 
-Không được thay đổi ngoặc chỉ vì hình sơ đồ được vẽ theo một bố cục khác. Dây nối, nhãn cổng và thứ tự phụ thuộc quyết định phép tính.
+## 5. Cổng logic và các luật đại số Boolean
 
-## 6. Cây biểu thức và đồ thị dùng chung kết quả
+Một biểu thức có thể được viết theo nhiều cách nhưng vẫn mô tả cùng một hàm Boolean. Hai biểu thức tương đương khi chúng cho cùng đầu ra với mọi tổ hợp đầu vào. Trong mạch số, điều này có nghĩa hai mạch có thể khác cách nối cổng nhưng thực hiện cùng chức năng logic.
 
-Một biểu thức được viết theo cây có thể lặp lại cùng một biểu thức con. Mạch có thể tính biểu thức con ấy một lần rồi dùng ở nhiều nơi.
+Một số luật cơ bản:
 
-Xét
+| Luật | AND | OR |
+|---|---|---|
+| Đồng nhất | `A∧1=A` | `A∨0=A` |
+| Phần tử triệt tiêu | `A∧0=0` | `A∨1=1` |
+| Lũy đẳng | `A∧A=A` | `A∨A=A` |
+| Bù | `A∧¬A=0` | `A∨¬A=1` |
+| Giao hoán | `A∧B=B∧A` | `A∨B=B∨A` |
+| Kết hợp | `(A∧B)∧C=A∧(B∧C)` | `(A∨B)∨C=A∨(B∨C)` |
 
-$$
-y=(a\wedge b\wedge c)\vee(a\wedge b\wedge d).
-$$
+Luật phân phối:
 
-Nếu mỗi phép AND có hai đầu vào và triển khai hai nhánh độc lập, cần bốn AND và một OR, tổng cộng năm cổng.
+\[
+A\land(B\lor C)=(A\land B)\lor(A\land C),
+\]
 
-Nếu dùng chung
+\[
+A\lor(B\land C)=(A\lor B)\land(A\lor C).
+\]
 
-$$
-u=a\wedge b,
-$$
+Các luật này cho phép thay một cụm cổng bằng cụm cổng khác tương đương. Việc rút gọn có thể làm giảm số cổng, số tầng logic hoặc độ phức tạp kết nối, tùy mục tiêu thiết kế.
 
-thì có thể tính
+### Ví dụ rút gọn mạch
 
-$$
-v=u\wedge c,\qquad w=u\wedge d,\qquad y=v\vee w.
-$$
+Xét biểu thức:
 
-Cách này cần ba AND và một OR, tổng cộng bốn cổng.
+\[
+Y=(A\land B)\lor(A\land\neg B).
+\]
 
-Dùng luật phân phối còn có thể viết
+Đặt A làm nhân tử chung:
 
-$$
-y=(a\wedge b)\wedge(c\vee d),
-$$
+\[
+\begin{aligned}
+Y&=A\land(B\lor\neg B)\\
+ &=A\land1\\
+ &=A.
+\end{aligned}
+\]
 
-chỉ cần hai AND và một OR, tổng cộng ba cổng trong thư viện đã chọn.
+Mạch ban đầu cần NOT, hai AND và một OR; biểu thức sau rút gọn chỉ cần nối A trực tiếp tới Y. Hai mạch có cùng bảng chân trị dù số cổng khác nhau.
 
-### Ý nghĩa của việc dùng chung
+## 6. Định luật De Morgan và cách đổi cổng
 
-- Cây biểu thức biểu diễn mỗi lần xuất hiện của một biểu thức con.
-- Đồ thị mạch cho phép một nút cấp giá trị cho nhiều nơi.
-- Số lần một chuỗi ký hiệu xuất hiện không nhất thiết bằng số cổng thực sự cần có.
+Hai định luật De Morgan là:
 
-Khi bung một đồ thị dùng chung thành một biểu thức thuần cây bằng cách thay thế lặp, cùng biểu thức con có thể bị sao chép nhiều lần. Vì vậy độ dài biểu thức được bung có thể lớn hơn nhiều so với số nút của mạch.
+\[
+\boxed{\neg(A\land B)=\neg A\lor\neg B,}
+\]
 
-## 7. Tương đương logic của hai mạch
+\[
+\boxed{\neg(A\lor B)=\neg A\land\neg B.}
+\]
 
-Hai mạch có cùng danh sách đầu vào và đầu ra được gọi là tương đương logic nếu mọi bộ đầu vào đều cho cùng bộ đầu ra.
+Về mặt mạch, khi phủ định đầu ra của AND, ta có thể thay bằng OR với hai đầu vào được phủ định. Tương tự, phủ định đầu ra của OR tương đương AND với hai đầu vào được phủ định.
 
-Với một đầu ra:
-
-$$
-\forall\mathbf x\in\mathbb B^n,\qquad
-C_1(\mathbf x)=C_2(\mathbf x).
-$$
-
-Có hai cách trực tiếp để chứng minh:
-
-- Lập bảng cho cả hai mạch và so sánh đủ $2^n$ hàng.
-- Chuyển thành biểu thức rồi dùng các luật Boolean.
-
-Ví dụ:
-
-$$
-(a\wedge b)\vee(a\wedge c)
-=a\wedge(b\vee c).
-$$
-
-Hai cách nối cổng khác nhau nhưng cùng hàm.
-
-### Dùng một đầu ra phát hiện khác biệt
-
-Tạo
-
-$$
-d=C_1\oplus C_2.
-$$
-
-Nếu $d$ luôn bằng $0$, hai mạch tương đương. Nếu tìm thấy một đầu vào làm $d=1$, đầu vào đó là một phản ví dụ.
-
-Với nhiều đầu ra, có thể XOR từng cặp đầu ra tương ứng rồi OR các kết quả. Đầu ra phát hiện bằng $1$ đúng khi có ít nhất một vị trí khác nhau.
-
-Điều cần so sánh là toàn bộ hàm trên miền đã xác định. Việc hai mạch cho cùng kết quả ở vài đầu vào thông thường chưa chứng minh được tương đương.
-
-## 8. Cổng NAND và NOR có thể thay thế các cổng cơ bản
-
-Một tập cổng là **đầy đủ về chức năng** nếu có thể xây dựng mọi hàm Boolean hữu hạn biến bằng các cổng trong tập đó cùng các quy ước đầu vào, hằng cần thiết.
-
-AND, OR, NOT là một tập đầy đủ: từ bảng giá trị, có thể OR các biểu thức AND nhận diện những hàng có đầu ra $1$.
-
-Đáng chú ý hơn, chỉ NAND hoặc chỉ NOR cũng đủ.
-
-### 8.1. Dựng bằng NAND
-
-Ký hiệu
-
-$$
-N(a,b)=\neg(a\wedge b).
-$$
-
-Phủ định một giá trị bằng cách nối cùng tín hiệu vào hai đầu vào:
-
-$$
-\neg a=N(a,a).
-$$
-
-Dựng AND:
-
-$$
-a\wedge b=N(N(a,b),N(a,b)).
-$$
-
-Dựng OR bằng De Morgan:
-
-$$
-a\vee b=N(N(a,a),N(b,b)).
-$$
-
-Nếu dùng chung kết quả trung gian, AND cần hai NAND, OR cần ba NAND theo các cách dựng trên.
-
-### 8.2. Dựng bằng NOR
-
-Ký hiệu
-
-$$
-R(a,b)=\neg(a\vee b).
-$$
-
-Khi ấy:
-
-$$
-\neg a=R(a,a),
-$$
-
-$$
-a\vee b=R(R(a,b),R(a,b)),
-$$
-
-$$
-a\wedge b=R(R(a,a),R(b,b)).
-$$
-
-Vì có thể dựng lại AND, OR, NOT, NAND và NOR riêng lẻ đều đủ về chức năng.
-
-### 8.3. Không phải tập cổng nào cũng đủ
-
-Chỉ dùng AND và OR, kể cả có các hằng, ta chỉ tạo được các hàm đơn điệu theo các đầu vào. Hợp thành các hàm đơn điệu vẫn đơn điệu.
-
-NOT không đơn điệu vì đổi đầu vào từ $0$ lên $1$ làm đầu ra từ $1$ xuống $0$. Do đó không thể dựng NOT chỉ bằng AND, OR và các hằng.
-
-Sự đầy đủ là một tính chất cần chứng minh của thư viện cổng, không phải hệ quả của việc thư viện có nhiều loại cổng.
-
-## 9. Ví dụ nhiều đầu ra: bộ cộng bit
-
-Khi cộng hai bit $a,b$ như số nguyên, kết quả có thể là $0,1$ hoặc $2$, nên cần hai bit đầu ra:
-
-$$
-s=a\oplus b,
-$$
-
-$$
-c=a\wedge b.
-$$
-
-Trong đó $s$ là bit tổng, $c$ là bit nhớ, thỏa
-
-$$
-a+b=s+2c.
-$$
-
-| $a$ | $b$ | $s$ | $c$ |
-|---|---|---|---|
-| $0$ | $0$ | $0$ | $0$ |
-| $0$ | $1$ | $1$ | $0$ |
-| $1$ | $0$ | $1$ | $0$ |
-| $1$ | $1$ | $0$ | $1$ |
-
-Nếu XOR và AND là các cổng cơ bản, mạch này dùng hai cổng.
-
-### Khi có thêm bit nhớ đầu vào
-
-Với bit nhớ đầu vào $c_{\text{in}}$, có thể dùng kết quả trung gian
-
-$$
-t=a\oplus b,
-$$
-
-rồi tính
-
-$$
-s=t\oplus c_{\text{in}},
-$$
-
-$$
-c_{\text{out}}=(a\wedge b)\vee(t\wedge c_{\text{in}}).
-$$
-
-Cả hai đầu ra dùng chung $t$. Công thức cho
-
-$$
-a+b+c_{\text{in}}=s+2c_{\text{out}}.
-$$
-
-Ví dụ này cho thấy phép toán số học trên nhiều bit được xây dựng từ nhiều hàm Boolean phối hợp với nhau. Một phép AND theo từng bit không tự thay thế được phép cộng, vì phép cộng còn có quan hệ truyền bit nhớ giữa các vị trí.
-
-## 10. Số cổng và độ sâu là hai đại lượng khác nhau
-
-**Kích thước mạch** thường được đo bằng số cổng trong một thư viện đã xác định.
-
-**Độ sâu mạch** là số cổng lớn nhất trên một đường từ đầu vào đến đầu ra, khi mỗi cổng được tính một mức.
-
-Xét AND của bốn biến:
-
-$$
-y=a\wedge b\wedge c\wedge d.
-$$
-
-Cách nối thành chuỗi:
-
-```text
-u = AND(a, b)
-v = AND(u, c)
-y = AND(v, d)
+```mermaid
+flowchart LR
+    subgraph Left[Phủ định đầu ra AND]
+        A1[A] --> G1[AND]
+        B1[B] --> G1
+        G1 --> N1[NOT]
+    end
+    subgraph Right[OR của hai đầu vào phủ định]
+        A2[A] --> NA[NOT]
+        B2[B] --> NB[NOT]
+        NA --> G2[OR]
+        NB --> G2
+    end
+    N1 --> EQ[Hai đầu ra bằng nhau]
+    G2 --> EQ
 ```
 
-có ba cổng và độ sâu $3$.
+Sơ đồ trên minh họa quan hệ đại số; khi thiết kế thực tế, các dấu phủ định có thể được biểu diễn bằng vòng tròn nhỏ ở đầu vào hoặc đầu ra cổng.
 
-Cách nối cân bằng:
-
-```text
-u = AND(a, b)
-v = AND(c, d)
-y = AND(u, v)
-```
-
-cũng có ba cổng nhưng độ sâu $2$.
-
-Tính kết hợp cho phép đổi cây tính toán mà giữ nguyên hàm. Trong mô hình cổng cùng một mức trễ, giảm độ sâu có thể cải thiện thời gian truyền kết quả qua mạch.
-
-Nếu chỉ dùng AND hai đầu vào để AND $n\ge2$ biến, một cây có $n-1$ cổng. Cây cân bằng có thể đạt độ sâu $\lceil\log_2 n\rceil$, còn chuỗi có độ sâu $n-1$.
-
-Đây là phân tích trong mô hình trừu tượng. Thời gian truyền thực tế còn phụ thuộc loại cổng, dây nối và tải; số mức logic không tự là một phép đo thời gian vật lý chính xác.
-
-## 11. Điều kiện không chu trình có vai trò gì?
-
-Mạch tổ hợp được đánh giá theo phụ thuộc dữ liệu không chu trình. Nếu nối đầu ra quay lại đầu vào, các phương trình Boolean có thể không xác định một hàm duy nhất nếu chưa thêm mô hình trạng thái.
-
-Ví dụ, vòng phản hồi
-
-$$
-u=\neg u
-$$
-
-không có nghiệm trong $\mathbb B$.
-
-Vòng
-
-$$
-u=u
-$$
-
-lại có hai nghiệm $0$ và $1$. Phương trình riêng lẻ không nói hệ đang ở nghiệm nào.
-
-Do đó không thể cứ nhìn một vòng dây rồi giả sử các cổng sẽ tạo ra một đầu ra tổ hợp duy nhất. Mạch có trạng thái cần mô tả thêm trạng thái hiện tại, quy tắc chuyển trạng thái và điều kiện khởi đầu thích hợp.
-
-Có thể mô hình hóa một hệ có trạng thái bằng các hàm như
-
-$$
-\text{nextState}=F(\text{state},\text{input}),
-$$
-
-nhưng đó là một mô hình rộng hơn hàm đầu vào–đầu ra của mạch tổ hợp đang xét.
-
-## 12. Tương đương giá trị ổn định khác hành vi theo thời gian
-
-Mô hình Boolean lý tưởng giả sử mỗi cổng áp dụng đúng bảng giá trị. Nó mô tả kết quả sau khi các tín hiệu đã ổn định với một bộ đầu vào.
-
-Trong một mạch có thời gian truyền, các đường có thể cập nhật không đồng thời. Vì vậy hai mạch cùng hàm Boolean vẫn có thể khác nhau ở những tín hiệu tạm thời khi đầu vào đang đổi.
-
-Với bộ chọn
-
-$$
-y=(a\wedge b)\vee(\neg a\wedge c),
-$$
-
-khi $b=c=1$, hàm lý tưởng luôn cho $y=1$. Nhưng nếu $a$ chuyển từ $1$ xuống $0$, nhánh $a\wedge b$ có thể giảm trước khi nhánh $\neg a\wedge c$ tăng, tùy độ trễ các đường. Khi ấy có thể xuất hiện một khoảng giảm tạm thời ở đầu ra.
-
-Ví dụ này không phủ nhận tương đương Boolean. Nó chỉ cho thấy mô hình giá trị ổn định và mô hình theo thời gian trả lời những câu hỏi khác nhau. Chứng minh bằng các luật Boolean chưa bao gồm toàn bộ đặc tính thời gian của một triển khai vật lý.
-
-Tương tự, một biểu thức Boolean trong chương trình còn chịu quy tắc đánh giá ngắn mạch và tác dụng phụ. Sự tương ứng ở đây nói về hàm trên các giá trị đầu vào, không khẳng định trình biên dịch sẽ tạo ra đúng một sơ đồ cổng giống cây cú pháp.
-
-## 13. Đánh giá và kiểm chứng mạch bằng thuật toán
-
-Với một danh sách cổng đã sắp theo thứ tự topo, có thể đánh giá như sau:
-
-```text
-evaluateCircuit(inputs, gatesInTopologicalOrder):
-    values = values of named inputs and constants
-
-    for gate in gatesInTopologicalOrder:
-        arguments = values at the gate's input wires
-        values[gate.output] = apply(gate.kind, arguments)
-
-    return values at named outputs
-```
-
-Bất biến là: trước khi tính một cổng, tất cả giá trị mà cổng đó cần đã được xác định đúng.
-
-Với cổng có số đầu vào bị chặn bởi một hằng số, một lần đánh giá cần thời gian tuyến tính theo số đầu vào và số cổng. Nếu kiểm tra mọi bộ của $n$ đầu vào, số lần đánh giá là $2^n$.
-
-Để kiểm chứng một phép rút gọn:
-
-1. Giữ nguyên danh sách đầu vào và ý nghĩa từng đầu ra.
-2. Tính hai mạch trên cùng đầu vào.
-3. Nếu có khác biệt, ghi lại đầu vào làm phản ví dụ.
-4. Nếu đã kiểm tra đủ mọi đầu vào trong miền hữu hạn, kết luận tương đương trên miền đó.
-
-Với số biến lớn, bảng đầy đủ tăng theo hàm mũ. Khi ấy có thể dùng chứng minh ký hiệu hoặc các phương pháp kiểm tra tương đương khác, nhưng tiêu chuẩn toán học vẫn là đẳng thức của các hàm đầu ra trên mọi đầu vào hợp lệ.
-
-## 14. Những lỗi thường gặp
-
-| Lỗi | Cách hiểu đúng |
-|---|---|
-| Mỗi biến chỉ được dùng ở một nơi | Có thể rẽ nhánh tín hiệu để nhiều cổng dùng cùng giá trị. |
-| Đổi ngoặc không làm thay đổi mọi biểu thức | Chỉ được đổi theo các luật hợp lệ; dây nối quyết định phép hợp thành cụ thể. |
-| Cùng biểu thức con phải tạo cổng riêng ở mọi chỗ | Có thể tính một lần và dùng chung trong đồ thị mạch. |
-| Ít ký hiệu hơn luôn nghĩa là ít cổng hơn | Cần biết thư viện cổng, số đầu vào mỗi cổng và khả năng dùng chung. |
-| Hai mạch cùng số cổng thì cùng tốc độ | Độ sâu và các đặc tính triển khai có thể khác nhau. |
-| Hai mạch đúng ở vài trường hợp là tương đương | Cần mọi đầu vào hoặc một chứng minh tổng quát. |
-| Mọi vòng phản hồi đều cho một giá trị Boolean ổn định duy nhất | Có thể không có nghiệm hoặc có nhiều nghiệm nếu chưa mô hình hóa trạng thái. |
-| Tương đương Boolean bảo đảm mọi tín hiệu tạm thời giống nhau | Nó chỉ bảo đảm hàm giá trị ổn định trong mô hình đang xét. |
-
-## 15. Bài tập tự kiểm tra
-
-### Bài 1: Chuyển biểu thức thành danh sách cổng
-
-Dựng mạch cho
-
-$$
-y=\neg(a\vee b)\wedge c
-$$
-
-bằng OR, NOT và AND.
-
-**Lời giải:**
-
-```text
-u = OR(a, b)
-v = NOT(u)
-y = AND(v, c)
-```
-
-Có ba cổng, đường dài nhất qua cả ba nên độ sâu bằng $3$ trong mô hình một mức mỗi cổng.
-
-### Bài 2: Đọc mạch thành biểu thức
+### Ví dụ biến đổi
 
 Cho:
 
-```text
-u = NOT(b)
-v = AND(a, u)
-y = OR(v, c)
+\[
+Y=\neg((A\land B)\lor C).
+\]
+
+Áp dụng De Morgan:
+
+\[
+Y=\neg(A\land B)\land\neg C.
+\]
+
+Tiếp tục:
+
+\[
+Y=(\neg A\lor\neg B)\land\neg C.
+\]
+
+Hai cách viết cho cùng một hàm Boolean. Tùy cổng có sẵn và mục tiêu thiết kế, ta có thể chọn dạng biểu thức tạo mạch đơn giản hơn.
+
+## 7. NAND và NOR là cổng phổ dụng
+
+Một cổng được gọi là **phổ dụng** (universal gate) nếu chỉ dùng loại cổng đó, ta có thể xây dựng mọi hàm Boolean. NAND và NOR đều có tính chất này.
+
+### Xây dựng NOT, AND và OR chỉ bằng NAND
+
+Vì:
+
+\[
+NAND(A,A)=\neg(A\land A)=\neg A,
+\]
+
+ta có thể tạo NOT bằng cách nối cùng tín hiệu A vào cả hai đầu vào của NAND.
+
+AND được tạo bằng cách đảo đầu ra NAND:
+
+\[
+A\land B=NAND(NAND(A,B),NAND(A,B)).
+\]
+
+OR được tạo theo De Morgan:
+
+\[
+A\lor B=NAND(NAND(A,A),NAND(B,B)).
+\]
+
+Như vậy, NOT, AND và OR đều có thể được tạo chỉ từ NAND. Vì mọi biểu thức Boolean có thể viết bằng NOT, AND và OR, NAND là cổng phổ dụng.
+
+### Xây dựng bằng NOR
+
+Tương tự:
+
+\[
+NOR(A,A)=\neg A,
+\]
+
+\[
+A\lor B=NOR(NOR(A,B),NOR(A,B)),
+\]
+
+\[
+A\land B=NOR(NOR(A,A),NOR(B,B)).
+\]
+
+Vì vậy NOR cũng là cổng phổ dụng.
+
+Tính phổ dụng rất hữu ích trong thiết kế mạch: một họ cổng đơn nhất có thể đủ để triển khai mọi hàm Boolean, dù số lượng cổng và độ sâu mạch có thể không tối ưu bằng việc kết hợp nhiều loại cổng.
+
+## 8. Ví dụ mạch tổ hợp: bộ chọn dữ liệu 2:1
+
+Một **multiplexer 2:1** (MUX 2:1) chọn một trong hai dữ liệu đầu vào `D0`, `D1` dựa trên tín hiệu chọn S. Khi `S=0`, đầu ra bằng D0; khi `S=1`, đầu ra bằng D1.
+
+Biểu thức Boolean:
+
+\[
+\boxed{Y=(\neg S\land D_0)\lor(S\land D_1).}
+\]
+
+Giải thích:
+
+- Nhánh `¬S∧D₀` chỉ truyền D₀ khi S bằng 0.
+- Nhánh `S∧D₁` chỉ truyền D₁ khi S bằng 1.
+- OR kết hợp hai nhánh; vì hai điều kiện chọn loại trừ nhau, chỉ một nhánh được kích hoạt tại một thời điểm.
+
+```mermaid
+flowchart LR
+    S[S] --> NS[NOT]
+    S --> A2[AND]
+    D0[D0] --> A1[AND]
+    NS --> A1
+    D1[D1] --> A2
+    A1 --> O[OR]
+    A2 --> O
+    O --> Y[Y]
 ```
 
-Viết biểu thức đầu ra.
+Bảng chân trị rút gọn theo tín hiệu chọn:
 
-**Lời giải:**
+| S | D0 | D1 | Y |
+|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 |
+| 0 | 0 | 1 | 0 |
+| 0 | 1 | 0 | 1 |
+| 0 | 1 | 1 | 1 |
+| 1 | 0 | 0 | 0 |
+| 1 | 0 | 1 | 1 |
+| 1 | 1 | 0 | 0 |
+| 1 | 1 | 1 | 1 |
 
-$$
-y=(a\wedge\neg b)\vee c.
-$$
+Bảng cho thấy khi S bằng 0, Y luôn bằng D0; khi S bằng 1, Y luôn bằng D1. Đây là một ví dụ trực tiếp về cách biểu thức Boolean mô tả hành vi của mạch.
 
-### Bài 3: Tìm phản ví dụ về ngoặc
+## 9. Ví dụ mạch tổ hợp: bộ cộng bán phần
 
-Chứng minh $a\wedge(b\vee c)$ và $(a\wedge b)\vee c$ không tương đương.
+Bộ cộng bán phần (half adder) cộng hai bit A và B, tạo ra:
 
-**Lời giải:** Chọn $(a,b,c)=(0,0,1)$. Hai đầu ra lần lượt là $0$ và $1$.
+- Bit tổng S.
+- Bit nhớ C (carry) chuyển sang vị trí cao hơn.
 
-### Bài 4: Chỉ dùng NAND
+Biểu thức:
 
-Viết phép NOT và AND chỉ bằng NAND.
+\[
+S=A\oplus B,
+\qquad C=A\land B.
+\]
 
-**Lời giải:**
+XOR tạo bit tổng vì tổng của hai bit có giá trị 1 khi hai bit khác nhau. AND tạo bit nhớ vì chỉ khi cả hai bit đều bằng 1 thì tổng nhị phân mới tạo ra bit nhớ.
 
-$$
-\neg a=N(a,a),
-$$
+| A | B | Tổng S | Nhớ C |
+|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 |
+| 0 | 1 | 1 | 0 |
+| 1 | 0 | 1 | 0 |
+| 1 | 1 | 0 | 1 |
 
-$$
-a\wedge b=N(N(a,b),N(a,b)).
-$$
+Sơ đồ mạch gồm hai nhánh song song:
 
-Hai lần xuất hiện $N(a,b)$ trong công thức có thể là cùng một tín hiệu trung gian.
+```mermaid
+flowchart LR
+    A[A] --> X[XOR]
+    B[B] --> X
+    X --> S[Sum S]
+    A --> G[AND]
+    B --> G
+    G --> C[Carry C]
+```
 
-### Bài 5: Dùng chung biểu thức con
+Ví dụ khi `A=B=1`, ta có `S=0`, `C=1`, biểu diễn kết quả nhị phân `10₂`, đúng bằng `1+1=2`.
 
-Với
+## 10. Từ yêu cầu logic đến mạch
 
-$$
-y=(a\wedge b\wedge c)\vee(a\wedge b\wedge d),
-$$
+Khi thiết kế mạch từ một mô tả bằng lời, không nên vẽ cổng ngay. Hãy chuyển yêu cầu thành hàm Boolean trước:
 
-hãy chỉ ra biểu thức con có thể dùng chung và một cách rút gọn bằng phân phối.
+1. Xác định các tín hiệu đầu vào và đầu ra.
+2. Viết điều kiện đầu ra bằng lời cho từng trường hợp.
+3. Lập bảng chân trị bao phủ mọi tổ hợp đầu vào.
+4. Viết biểu thức Boolean từ bảng chân trị.
+5. Chuyển biểu thức thành sơ đồ cổng.
+6. Đơn giản hóa biểu thức nếu có thể.
+7. Kiểm tra mạch sau biến đổi có cùng bảng chân trị với yêu cầu ban đầu.
 
-**Lời giải:** Dùng chung $u=a\wedge b$. Sau đó rút gọn thành
+Ví dụ, yêu cầu “bật đèn Y khi công tắc A bật và cảm biến B phát hiện, hoặc khi tín hiệu khẩn cấp C bật” được mô hình hóa:
 
-$$
-y=(a\wedge b)\wedge(c\vee d).
-$$
+\[
+Y=(A\land B)\lor C.
+\]
 
-Trong thư viện AND, OR hai đầu vào, cách rút gọn này dùng ba cổng.
+Mạch cần một cổng AND cho A,B và một cổng OR kết hợp kết quả với C. Bảng chân trị giúp kiểm tra cả tám trường hợp của ba đầu vào.
 
-### Bài 6: Kích thước và độ sâu
+### Dạng tổng các tích và tích các tổng
 
-AND của tám biến được dựng bằng AND hai đầu vào. So sánh một chuỗi và một cây cân bằng.
+Một hàm Boolean có thể được viết dưới hai dạng phổ biến:
 
-**Lời giải:** Cả hai có bảy cổng. Chuỗi có độ sâu $7$; cây cân bằng có độ sâu $3$.
+- **Tổng các tích (SOP):** OR của các hạng AND, ví dụ `(A∧B)∨(¬A∧C)`.
+- **Tích các tổng (POS):** AND của các hạng OR, ví dụ `(A∨B)∧(¬A∨C)`.
 
-### Bài 7: Nhận diện phạm vi mô hình
+Hai dạng có thể được xây dựng từ bảng chân trị:
 
-Một sơ đồ có vòng $u=\neg u$ có mô tả được một mạch tổ hợp với giá trị đầu ra Boolean duy nhất không?
+- SOP lấy các hàng có đầu ra bằng 1; mỗi hàng tạo một minterm.
+- POS lấy các hàng có đầu ra bằng 0; mỗi hàng tạo một maxterm.
 
-**Lời giải:** Không. Phương trình không có nghiệm $0$ hoặc $1$ và sơ đồ không phải đồ thị không chu trình. Cần một mô hình khác nếu muốn phân tích hành vi theo thời gian của một triển khai có phản hồi.
+Các dạng chuẩn giúp chuyển đổi có hệ thống từ đặc tả sang biểu thức, đặc biệt khi số biến không quá lớn. Sau đó có thể rút gọn để giảm số cổng hoặc tầng logic.
 
-## 16. Cách kết nối biểu thức và mạch trong lập luận
+## 11. Tương đương Boolean và tương đương mạch
 
-Hãy xem mỗi cổng là một hàm nhỏ, dây nối là cách hợp thành hàm và toàn mạch tổ hợp là một hàm Boolean. Từ đó có thể chuyển biểu thức thành mạch bằng cấu trúc cú pháp, đọc mạch thành biểu thức theo thứ tự topo và chứng minh tương đương bằng bảng giá trị hoặc luật đại số.
+Hai biểu thức E₁ và E₂ tương đương Boolean nếu:
 
-Khi tối ưu, cần nói rõ tiêu chí: số cổng, độ sâu hay cách dùng chung tín hiệu. Khi chuyển sang triển khai có thời gian truyền hoặc trạng thái, cần bổ sung mô hình tương ứng. Mối liên hệ Boolean–cổng logic cung cấp nền tảng cho sự đúng đắn về giá trị, đồng thời chỉ ra những giả thiết cần có trước khi suy ra các tính chất khác của hệ thống.
+\[
+\forall\text{ tổ hợp đầu vào},\quad E_1=E_2.
+\]
+
+Ký hiệu:
+
+\[
+E_1\equiv E_2.
+\]
+
+Nếu hai mạch có cùng đầu vào và cho cùng đầu ra với mọi tổ hợp đầu vào, chúng **tương đương về logic**. Chúng có thể khác nhau về số cổng, số tầng, độ trễ, công suất hoặc cách đi dây.
+
+Đại số Boolean chứng minh tương đương về chức năng; nó không tự động chứng minh hai mạch có cùng tốc độ hoặc tiêu thụ năng lượng. Những yếu tố vật lý đó cần mô hình và phân tích mạch riêng.
+
+### Dùng bảng chân trị để xác minh tương đương
+
+Để so sánh hai biểu thức với n biến:
+
+1. Liệt kê `2ⁿ` tổ hợp đầu vào.
+2. Tính đầu ra của biểu thức thứ nhất.
+3. Tính đầu ra của biểu thức thứ hai.
+4. So sánh từng hàng.
+
+Nếu mọi hàng đều trùng, hai biểu thức tương đương. Với nhiều biến, có thể dùng biến đổi đại số để chứng minh thay vì lập bảng lớn; nhưng bảng chân trị vẫn là cách kiểm tra hữu hạn rõ ràng.
+
+## 12. Mạch tổ hợp và mạch tuần tự
+
+Các ví dụ trong bài là **mạch tổ hợp** (combinational circuit): đầu ra tại một thời điểm chỉ phụ thuộc vào các đầu vào hiện tại. Về mặt toán học, mạch tổ hợp biểu diễn một hàm Boolean từ vector đầu vào sang vector đầu ra.
+
+Ngược lại, **mạch tuần tự** (sequential circuit) có phần tử lưu trạng thái như flip-flop hoặc thanh ghi. Đầu ra có thể phụ thuộc cả đầu vào hiện tại và trạng thái trước đó. Khi đó, mô hình không chỉ là một hàm Boolean tĩnh; cần mô tả thêm trạng thái và quy tắc chuyển trạng thái.
+
+Ví dụ, cổng AND là mạch tổ hợp. Một bộ đếm nhị phân cần lưu giá trị đếm trước đó nên là mạch tuần tự. Đại số Boolean vẫn được dùng để mô tả logic chuyển trạng thái, nhưng cần kết hợp với mô hình trạng thái để mô tả toàn bộ hành vi.
+
+## 13. Những lỗi thường gặp
+
+- **Nhầm OR với XOR:** OR cho đầu ra 1 khi cả hai đầu vào đều là 1; XOR cho đầu ra 0 trong trường hợp đó.
+- **Đọc sai thứ tự phép toán:** nên thêm ngoặc trước khi vẽ mạch.
+- **Đảo nhầm vị trí NOT:** `¬(A∧B)` khác `¬A∧B`; dấu phủ định tác động lên đúng biểu thức nằm trong phạm vi của nó.
+- **Bỏ sót tổ hợp đầu vào:** bảng chân trị của n biến phải có `2ⁿ` hàng.
+- **Vẽ cạnh như thể đầu ra cổng là đầu vào ban đầu:** cần đặt tên tín hiệu trung gian và nối theo luồng tính toán.
+- **Cho rằng hai biểu thức nhìn khác nhau thì mạch khác chức năng:** cần so sánh hàm Boolean, không chỉ so sánh hình vẽ.
+- **Rút gọn mà làm mất điều kiện:** mọi phép biến đổi phải tương đương trên tất cả tổ hợp đầu vào.
+- **Cho rằng NAND là AND:** NAND là đầu ra phủ định của AND; NOR là đầu ra phủ định của OR.
+- **Dùng định luật De Morgan không phủ định từng đầu vào:** khi phủ định AND/OR, phải đổi AND thành OR hoặc OR thành AND và phủ định tất cả toán hạng.
+- **Đồng nhất mạch tổ hợp với mạch tuần tự:** mạch có bộ nhớ cần mô tả trạng thái, không chỉ bảng chân trị của đầu vào hiện tại.
+- **Cho rằng mạch tương đương logic có hiệu năng vật lý giống nhau:** số cổng, độ trễ và công suất có thể khác.
+
+## 14. Quy trình kiểm tra một mạch logic
+
+Khi nhận một biểu thức hoặc sơ đồ cổng, hãy kiểm tra:
+
+1. Tất cả biến đầu vào đã được khai báo chưa?
+2. Mỗi cổng có đúng loại phép toán và đúng số đầu vào không?
+3. Tín hiệu phủ định có đặt đúng phạm vi không?
+4. Các đầu ra trung gian có được nối đúng thứ tự không?
+5. Biểu thức thu được từ mạch có khớp với biểu thức yêu cầu không?
+6. Bảng chân trị có bao phủ toàn bộ tổ hợp đầu vào không?
+7. Nếu rút gọn, biểu thức mới có tương đương với biểu thức ban đầu không?
+8. Bài toán có trạng thái nhớ hay chỉ phụ thuộc đầu vào hiện tại?
+
+| Thành phần cần kiểm tra | Câu hỏi |
+|---|---|
+| Cổng | AND, OR, NOT, XOR hay cổng kết hợp? |
+| Phạm vi phủ định | NOT áp dụng cho một biến hay cả biểu thức? |
+| Kết nối | Đầu ra nào được đưa vào cổng tiếp theo? |
+| Bảng chân trị | Đã xét đủ `2ⁿ` tổ hợp chưa? |
+| Tương đương | Mọi đầu ra có trùng với đặc tả không? |
+| Trạng thái | Mạch có bộ nhớ hay không? |
+
+## 15. Bài tập tự kiểm tra
+
+**Bài 1 – Bảng chân trị.** Lập bảng chân trị cho `Y=¬A∨B`. Xác định những hàng mà Y bằng 0.
+
+**Bài 2 – Phân biệt OR và XOR.** Với hai đầu vào A và B, lập bảng chân trị của OR và XOR. Chỉ ra tổ hợp duy nhất mà hai cổng cho kết quả khác nhau.
+
+**Bài 3 – Chuyển biểu thức thành mạch.** Vẽ sơ đồ cổng cho `Y=(A∨B)∧¬C`. Ghi rõ đầu ra trung gian của từng cổng.
+
+**Bài 4 – Đọc mạch thành biểu thức.** Một cổng NAND nhận A và B; đầu ra NAND được đưa vào cổng OR cùng tín hiệu C. Viết biểu thức Boolean của đầu ra và lập bảng chân trị.
+
+**Bài 5 – De Morgan.** Dùng định luật De Morgan biến đổi `¬((A∨B)∧C)` thành biểu thức chỉ còn NOT, AND và OR đặt trên các biến. Vẽ mạch tương ứng.
+
+**Bài 6 – Rút gọn mạch.** Rút gọn `Y=(A∧B)∨(A∧¬B)`. Vẽ hoặc mô tả mạch trước và sau khi rút gọn; giải thích vì sao hai mạch tương đương.
+
+**Bài 7 – Bộ chọn dữ liệu.** Viết bảng chân trị và biểu thức của MUX 2:1 với tín hiệu chọn S, dữ liệu D0 và D1. Giải thích đầu ra khi S bằng 0 và khi S bằng 1.
+
+**Bài 8 – Bộ cộng bán phần.** Cho hai bit A,B. Viết biểu thức đầu ra tổng và bit nhớ; lập bảng chân trị và giải thích vì sao cần XOR cho tổng và AND cho bit nhớ.
+
+**Bài tập tổng hợp:** Một hệ thống cảnh báo phát tín hiệu Y khi cửa A đang mở và cảm biến chuyển động B được kích hoạt, hoặc nút khẩn cấp C được nhấn. Hãy viết biểu thức Boolean; lập bảng chân trị đủ tám hàng; dựng sơ đồ cổng; sau đó dùng luật đại số Boolean kiểm tra xem có thể rút gọn thêm không. Nêu cách kiểm thử mạch bằng cách lần lượt áp dụng mọi tổ hợp đầu vào.
+
+Biểu thức Boolean là mô tả toán học của chức năng logic; cổng logic là phần tử thực hiện từng phép toán; mạch là cách ghép các cổng để tính hàm Boolean hoàn chỉnh. Khi chuyển qua lại giữa biểu thức và mạch, hãy giữ đúng phạm vi phép toán, kiểm tra bằng bảng chân trị và chỉ rút gọn bằng các đẳng thức tương đương.

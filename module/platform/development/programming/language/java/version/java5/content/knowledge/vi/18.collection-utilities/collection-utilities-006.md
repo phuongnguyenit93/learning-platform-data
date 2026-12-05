@@ -1,308 +1,500 @@
-# Collections.addAll với tham số varargs
+# `Collections.addAll` với tham số varargs
 
-## 1. Mục đích: thêm nhiều đối số vào một collection đã có
+## 1. Bối cảnh và mục tiêu
 
-`Collections.addAll` là phương thức static giúp thêm nhiều phần tử vào một collection đích:
+Java 5 bổ sung generics và varargs, đồng thời cung cấp nhiều tiện ích trong `java.util.Collections` để thao tác với collection. Một phương thức vẫn rất hữu ích trong Java hiện đại là **`Collections.addAll(Collection<? super T> c, T... elements)`**: thêm một nhóm phần tử vào collection đã có bằng cách truyền trực tiếp từng đối số hoặc một mảng.
+
+Ví dụ, thay vì viết nhiều lệnh `list.add(...)`, ta có thể viết:
 
 ```java
 List<String> names = new ArrayList<>();
-Collections.addAll(names, "An", "Binh", "Chi");
+Collections.addAll(names, "An", "Bình", "Chi");
 ```
 
-Sau lời gọi, names chứa ba phần tử theo thứ tự thêm của ArrayList.
+Phương thức này nhỏ nhưng kết hợp nhiều khái niệm cần hiểu đúng: kiểu generic `T`, wildcard `? super T`, varargs `T...`, giá trị trả về boolean và quy tắc thêm phần tử của collection đích.
 
-Điểm quan trọng:
+Sau bài học, bạn có thể:
 
-- Collection đích đã tồn tại.
-- Phương thức thay đổi collection đích nếu đích cho phép thêm.
-- Các đối số cuối được nhận qua varargs.
-- Kết quả trả về là boolean cho biết collection có thay đổi hay không, không phải một collection mới.
+- Sử dụng `Collections.addAll` để thêm nhiều phần tử vào `List`, `Set` hoặc `Queue`.
+- Phân biệt truyền từng đối số, truyền mảng, mảng rỗng và mảng `null`.
+- Hiểu giá trị trả về và ảnh hưởng của phần tử trùng lặp.
+- Chọn đúng collection đích theo chính sách `null`, thứ tự và khả năng sửa đổi.
+- Nhận diện trường hợp lỗi, cập nhật dở dang và giới hạn về đồng bộ.
 
-Đây là API vẫn có giá trị trong Java hiện đại. Các ví dụ trong bài chạy trên Java 17+.
+## 2. Chữ ký và ý nghĩa từng thành phần
 
-## 2. Hiểu chữ ký để chọn đúng kiểu dữ liệu
-
-Chữ ký rút gọn:
+Phương thức có chữ ký generic:
 
 ```java
-static <T> boolean addAll(Collection<? super T> collection, T... elements)
+public static <T> boolean addAll(
+        Collection<? super T> c,
+        T... elements)
 ```
 
-Ý nghĩa:
+| Thành phần | Ý nghĩa |
+| --- | --- |
+| `<T>` | Biến kiểu dùng để liên kết kiểu phần tử với collection đích. |
+| `Collection<? super T> c` | Collection nhận phần tử; kiểu phần tử của collection phải là `T` hoặc một kiểu cha của `T`. |
+| `T... elements` | Số lượng đối số `T` linh hoạt; bên trong phương thức, varargs được biểu diễn như một mảng `T[]`. |
+| `boolean` | `true` nếu collection thay đổi do ít nhất một phần tử được thêm; `false` nếu không có thay đổi. |
 
-- T là kiểu phần tử của lời gọi.
-- Collection đích nhận được các giá trị T hoặc kiểu phù hợp.
-- `? super T` cho phép đích có kiểu phần tử là kiểu cha của T.
-- `T...` là tham số varargs; trong thân phương thức nó có dạng mảng T[].
+`? super T` là **lower-bounded wildcard**. Nó cho phép thêm một đối tượng kiểu `T` vào collection có kiểu phần tử là `T` hoặc kiểu cha của `T`, vì collection đó có thể nhận được giá trị ấy.
 
 Ví dụ:
 
 ```java
-Collection<Number> numbers = new ArrayList<>();
-Collections.addAll(numbers, Integer.valueOf(1), Double.valueOf(2.5));
+List<Integer> integers = new ArrayList<>();
+List<Number> numbers = new ArrayList<>();
+List<Object> objects = new ArrayList<>();
+
+Collections.addAll(integers, 1, 2, 3);
+Collections.addAll(numbers, 1, 2, 3);
+Collections.addAll(objects, 1, 2, 3);
 ```
 
-Collection<Number> có thể nhận các giá trị Integer và Double. Trong khi đó, không thể thêm một String vào List<Integer> bằng cách dùng Collections.addAll để vượt qua kiểm tra kiểu.
+Cả ba lời gọi đều hợp lệ. Các giá trị `int` được boxing thành `Integer`; `Integer` là `Number` và cũng là `Object`.
 
-Collection<?> nhìn chung không cung cấp quyền thêm một giá trị tùy ý khác null qua API generic, vì kiểu phần tử thật chưa biết. Khi thiết kế phương thức nhận đích để thêm, hãy chọn ràng buộc kiểu thể hiện đúng khả năng ghi.
-
-## 3. Varargs nhận các phần tử rời hoặc một mảng tham chiếu có sẵn
-
-Hai cách dùng:
+Ngược lại, lời gọi sau không hợp lệ:
 
 ```java
-Collections.addAll(names, "An", "Binh");
-
-String[] more = {"Chi", "Dung"};
-Collections.addAll(names, more);
+List<Integer> integers = new ArrayList<>();
+// Không biên dịch: Double không thể thêm vào List<Integer>.
+// Collections.addAll(integers, 1, 2.5);
 ```
 
-Ở lời gọi thứ hai, từng phần tử trong more được thêm vào names. Đây không phải thêm nguyên String[] như một phần tử của List<String>.
+`? super T` không có nghĩa collection đích chấp nhận mọi kiểu dữ liệu. Nó chỉ mở rộng khả năng nhận về **phía kiểu cha của T**, đồng thời vẫn giữ an toàn kiểu.
 
-Cơ chế varargs có thể nhận trực tiếp mảng tương thích. Nó không tự sao chép sâu các đối tượng phần tử. Collection giữ các tham chiếu được thêm theo hợp đồng của nó.
+## 3. Truyền từng phần tử và truyền mảng
 
-Nếu thay một ô trong mảng nguồn sau khi thêm:
+### 3.1. Truyền trực tiếp các đối số
 
 ```java
-more[0] = "Changed";
+List<String> permissions = new ArrayList<>();
+
+boolean changed = Collections.addAll(
+        permissions,
+        "READ",
+        "WRITE",
+        "EXPORT");
+
+System.out.println(changed);     // true
+System.out.println(permissions); // [READ, WRITE, EXPORT]
 ```
 
-ô tương ứng trong ArrayList không tự đổi thành chuỗi mới, vì các vị trí của list không được liên kết như một view vào mảng nguồn. Nhưng nếu phần tử là một đối tượng có thể thay đổi và cả list lẫn mảng cùng giữ tham chiếu tới nó, sửa trạng thái đối tượng đó vẫn có thể được quan sát từ cả hai nơi.
+Trình biên dịch đóng gói các đối số thành mảng varargs tương ứng. Phương thức thêm lần lượt từng phần tử vào collection đích theo thứ tự đối số. Collection đích quyết định thứ tự quan sát sau đó: `ArrayList` giữ thứ tự chèn, `LinkedHashSet` giữ thứ tự thêm của các phần tử duy nhất, còn `PriorityQueue` tổ chức theo comparator.
 
-## 4. Chương trình đầy đủ
+### 3.2. Truyền một mảng có sẵn
 
-Lưu thành `CollectionsAddAllDemo.java`:
+Do `T...` tương đương với tham số mảng `T[]` bên trong phương thức, có thể truyền trực tiếp mảng:
 
 ```java
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
+String[] defaults = {"READ", "WRITE", "AUDIT"};
 
-public class CollectionsAddAllDemo {
-    public static void main(String[] args) {
-        List<String> names = new ArrayList<>();
-        boolean firstChange =
-                Collections.addAll(names, "An", "Binh");
+List<String> permissions = new ArrayList<>();
+Collections.addAll(permissions, defaults);
 
-        String[] more = {"Chi", "Dung"};
-        boolean secondChange = Collections.addAll(names, more);
-        more[0] = "Changed";
+System.out.println(permissions); // [READ, WRITE, AUDIT]
+```
 
-        System.out.println("first change=" + firstChange);
-        System.out.println("second change=" + secondChange);
-        System.out.println("names=" + names);
-        System.out.println("source=" + Arrays.toString(more));
+Ở đây mảng `defaults` được dùng làm **mảng varargs chứa các phần tử cần thêm**. Phương thức không thêm chính đối tượng mảng như một phần tử duy nhất; nó thêm từng chuỗi trong mảng vào collection.
 
-        Set<String> tags = new LinkedHashSet<>();
-        System.out.println("set first="
-                + Collections.addAll(tags, "java", "queue", "java"));
-        System.out.println("set repeated="
-                + Collections.addAll(tags, "java"));
-        System.out.println("tags=" + tags);
-        System.out.println("empty input="
-                + Collections.addAll(tags));
+Mảng nguồn không bị thay đổi:
 
-        int[] raw = {1, 2, 3};
-        List<int[]> arrays = new ArrayList<>();
-        Collections.addAll(arrays, raw);
+```java
+String[] defaults = {"READ", "WRITE"};
+List<String> permissions = new ArrayList<>();
 
-        System.out.println("primitive array count=" + arrays.size());
-        System.out.println("primitive array same="
-                + (arrays.get(0) == raw));
-        System.out.println("primitive array content="
-                + Arrays.toString(arrays.get(0)));
+Collections.addAll(permissions, defaults);
+permissions.add("ADMIN");
 
-        List<Integer> values = new ArrayList<>();
-        Collections.addAll(values, 1, 2, 3);
-        System.out.println("boxed values=" + values);
+System.out.println(permissions); // [READ, WRITE, ADMIN]
+System.out.println(defaults.length); // 2
+```
+
+### 3.3. Không truyền phần tử nào
+
+```java
+List<String> names = new ArrayList<>();
+boolean changed = Collections.addAll(names);
+
+System.out.println(changed); // false
+System.out.println(names.size()); // 0
+```
+
+Lời gọi không có đối số varargs tương ứng với một mảng rỗng. Không có phần tử nào được thêm nên collection không thay đổi và kết quả là `false`.
+
+### 3.4. Mảng rỗng được truyền tường minh
+
+```java
+String[] empty = {};
+List<String> names = new ArrayList<>();
+
+boolean changed = Collections.addAll(names, empty);
+System.out.println(changed); // false
+```
+
+Kết quả giống trường hợp không truyền phần tử: collection không đổi. Phân biệt mảng rỗng với mảng `null`, vì mảng rỗng là một đối tượng mảng hợp lệ còn mảng `null` không thể duyệt.
+
+## 4. Giá trị trả về: có thay đổi hay không?
+
+`Collections.addAll` trả về `true` nếu collection đích thay đổi bởi thao tác thêm ít nhất một phần tử; nếu không, trả về `false`. Đây **không phải số lượng phần tử đã thêm**.
+
+Với `List`, phần tử lặp vẫn được thêm thành các vị trí riêng:
+
+```java
+List<String> names = new ArrayList<>();
+
+boolean first = Collections.addAll(names, "An", "Bình", "An");
+boolean second = Collections.addAll(names, "An");
+
+System.out.println(first);  // true
+System.out.println(second); // true: List thêm một phần tử nữa
+System.out.println(names);  // [An, Bình, An, An]
+```
+
+Với `Set`, phần tử trùng lặp không làm tập thay đổi:
+
+```java
+Set<String> roles = new HashSet<>();
+
+boolean first = Collections.addAll(roles, "ADMIN", "AUDITOR");
+boolean second = Collections.addAll(roles, "ADMIN", "SUPPORT");
+
+System.out.println(first);  // true
+System.out.println(second); // true: SUPPORT được thêm
+System.out.println(roles.size()); // 3
+```
+
+Nếu mọi phần tử truyền vào đều đã tồn tại trong `Set`, kết quả là `false`:
+
+```java
+boolean changed = Collections.addAll(roles, "ADMIN", "AUDITOR");
+System.out.println(changed); // false nếu cả hai đã tồn tại
+```
+
+Muốn biết số lượng phần tử thực sự mới được thêm vào một `Set`, có thể so sánh kích thước trước và sau, miễn là không có luồng khác đồng thời thay đổi tập:
+
+```java
+int before = roles.size();
+Collections.addAll(roles, "ADMIN", "SUPPORT", "OWNER");
+int added = roles.size() - before;
+```
+
+Trong môi trường đồng thời, phép đọc kích thước trước/sau không tự tạo thành một phép đo nguyên tử cho riêng lời gọi này.
+
+## 5. Collection đích quyết định hành vi
+
+`Collections.addAll` không tự định nghĩa chính sách lưu trữ. Nó gọi thao tác thêm của collection đích, nên thứ tự, trùng lặp, `null`, giới hạn dung lượng và khả năng sửa đổi đều phụ thuộc vào collection đó.
+
+| Collection đích | Hành vi cần nhớ |
+| --- | --- |
+| `ArrayList` | Cho phép phần tử trùng lặp và `null`; giữ thứ tự thêm. |
+| `LinkedHashSet` | Loại phần tử trùng theo `equals`; giữ thứ tự chèn của phần tử duy nhất; cho phép `null`. |
+| `HashSet` | Loại phần tử trùng; không bảo đảm thứ tự duyệt; cho phép một phần tử `null`. |
+| `TreeSet` | Duy trì thứ tự theo comparator/thứ tự tự nhiên; phần tử `null` thường bị từ chối với thứ tự tự nhiên và chỉ có thể xử lý nếu comparator hỗ trợ rõ ràng. |
+| `ArrayDeque` | Hàng đợi hai đầu, không cho phép `null`; thứ tự phụ thuộc thao tác thêm và lấy. |
+| `PriorityQueue` | Sắp phần tử theo thứ tự ưu tiên khi lấy; không cho phép `null`; iterator không bảo đảm thứ tự ưu tiên. |
+| Collection không sửa đổi được | Thao tác thêm có thể ném `UnsupportedOperationException`. |
+
+Ví dụ thêm vào `LinkedHashSet`:
+
+```java
+Set<String> uniqueNames = new LinkedHashSet<>();
+Collections.addAll(uniqueNames, "An", "Bình", "An", "Chi");
+
+System.out.println(uniqueNames); // [An, Bình, Chi]
+```
+
+Đối số `"An"` thứ hai không làm tập thay đổi vì đã có phần tử bằng nó. Kết quả trả về vẫn là `true` do `"Bình"` và `"Chi"` được thêm.
+
+Với `PriorityQueue`, `Collections.addAll` chỉ đưa các phần tử vào heap:
+
+```java
+PriorityQueue<Integer> queue = new PriorityQueue<>();
+Collections.addAll(queue, 8, 2, 5);
+
+System.out.println(queue.peek()); // 2
+while (!queue.isEmpty()) {
+    System.out.print(queue.poll() + " ");
+}
+// 2 5 8
+```
+
+Không suy ra rằng iterator hoặc `toString()` của queue sẽ hiển thị các phần tử theo thứ tự `2, 5, 8`. Quy tắc lấy phần tử do `PriorityQueue` quyết định.
+
+## 6. Quy tắc `null`: mảng varargs và phần tử bên trong
+
+Có hai tình huống khác nhau:
+
+- **Mảng varargs là `null`:** phương thức không có mảng để duyệt; lời gọi ném `NullPointerException`.
+- **Một phần tử trong mảng là `null`:** phương thức thử thêm phần tử đó; thành công hay thất bại phụ thuộc collection đích.
+
+Ví dụ với `ArrayList`:
+
+```java
+List<String> values = new ArrayList<>();
+
+Collections.addAll(values, (String) null);
+System.out.println(values.size()); // 1
+System.out.println(values.get(0) == null); // true
+```
+
+Ép kiểu `(String) null` thể hiện rõ ý định truyền **một phần tử `null`**. `ArrayList` cho phép giá trị này.
+
+Nếu truyền mảng `null`:
+
+```java
+List<String> values = new ArrayList<>();
+String[] input = null;
+
+// Ném NullPointerException khi phương thức duyệt mảng varargs.
+// Collections.addAll(values, input);
+```
+
+Khi muốn thể hiện tường minh, có thể viết `Collections.addAll(values, (String[]) null)`. Đây là trường hợp **mảng varargs bằng null**, khác với `(String) null`.
+
+Với collection không nhận `null`, phần tử `null` sẽ gây lỗi:
+
+```java
+Queue<String> queue = new ArrayDeque<>();
+
+// ArrayDeque không cho phép null:
+// Collections.addAll(queue, "A", null, "B");
+```
+
+Không nên giả định `Collections.addAll` sẽ bỏ qua `null` hoặc thay mảng `null` bằng mảng rỗng. Nếu dữ liệu đầu vào có thể thiếu, hãy xác định chính sách rõ ràng ở phía gọi:
+
+```java
+String[] input = loadOptionalNames();
+if (input != null) {
+    Collections.addAll(values, input);
+}
+```
+
+Đoạn mã trên chọn chính sách bỏ qua toàn bộ danh sách nếu mảng là `null`. Nếu `null` là dữ liệu không hợp lệ, hãy báo lỗi bằng `Objects.requireNonNull(input, "input")` thay vì âm thầm bỏ qua.
+
+## 7. So sánh `Collections.addAll` với `Collection.addAll`
+
+Hai phương thức có tên gần giống nhau nhưng nhận đầu vào khác nhau:
+
+| Phương thức | Kiểu đầu vào | Cách dùng |
+| --- | --- | --- |
+| `Collections.addAll(collection, e1, e2, ...)` | Các phần tử dạng varargs `T...` | Thêm các phần tử được liệt kê trực tiếp hoặc lấy từ một mảng. |
+| `collection.addAll(otherCollection)` | Một `Collection<? extends E>` | Thêm toàn bộ phần tử từ collection nguồn. |
+
+Nếu đã có một collection nguồn, dùng `collection.addAll(source)` là tự nhiên:
+
+```java
+List<String> source = List.of("READ", "WRITE");
+List<String> target = new ArrayList<>();
+
+target.addAll(source);
+```
+
+Nếu đang có mảng hoặc một nhóm giá trị rời, `Collections.addAll` thuận tiện:
+
+```java
+String[] defaults = {"READ", "WRITE"};
+List<String> target = new ArrayList<>();
+
+Collections.addAll(target, defaults);
+Collections.addAll(target, "EXPORT", "AUDIT");
+```
+
+Một cách khác là dùng `target.addAll(Arrays.asList(array))`:
+
+```java
+String[] defaults = {"READ", "WRITE"};
+List<String> target = new ArrayList<>();
+target.addAll(Arrays.asList(defaults));
+```
+
+Hai cách thêm mảng có cùng mục tiêu đối với collection đích thông thường. Tài liệu JDK mô tả `Collections.addAll` có hành vi tương đương với `c.addAll(Arrays.asList(elements))` và thường hiệu quả hơn trong nhiều triển khai, nhất là khi số phần tử nhỏ. Khi chỉ cần thêm một nhóm phần tử từ mảng, `Collections.addAll` giúp tránh phải tạo danh sách trung gian trong mã ứng dụng.
+
+### `Arrays.asList` không tạo một `ArrayList` có thể tăng kích thước
+
+`Arrays.asList(array)` trả về một list kích thước cố định, được hỗ trợ bởi mảng nguồn. Có thể thay phần tử tại vị trí nhưng không thể thêm hoặc xóa phần tử trên list đó:
+
+```java
+String[] array = {"A", "B"};
+List<String> fixedSize = Arrays.asList(array);
+
+fixedSize.set(0, "X"); // Hợp lệ, thay đổi mảng nguồn
+// fixedSize.add("C"); // UnsupportedOperationException
+
+List<String> mutable = new ArrayList<>(fixedSize);
+mutable.add("C"); // Hợp lệ
+```
+
+Sự khác nhau này quan trọng khi dùng `Arrays.asList` như collection đích. `Collections.addAll` cũng không thể làm một collection không sửa đổi được trở thành collection có thể sửa đổi; khả năng thêm vẫn do collection đích quyết định.
+
+## 8. Generic type inference và boxing
+
+Do `Collections.addAll` có tham số generic `T`, trình biên dịch suy luận kiểu từ collection đích và các đối số:
+
+```java
+List<Number> measurements = new ArrayList<>();
+
+Collections.addAll(measurements, 10, 12.5, 7L);
+```
+
+Các literal lần lượt được boxing thành `Integer`, `Double`, `Long`. `Number` là kiểu chung phù hợp và `List<Number>` có thể nhận từng đối tượng đó.
+
+Với collection có kiểu phần tử cụ thể, đối số phải tương thích:
+
+```java
+List<Integer> counts = new ArrayList<>();
+Collections.addAll(counts, 1, 2, 3); // Hợp lệ
+
+// Không hợp lệ: không thể thêm String vào List<Integer>.
+// Collections.addAll(counts, 4, "five");
+```
+
+### Mảng nguyên thủy không được tự trải thành các phần tử wrapper
+
+`T...` là varargs của **kiểu tham chiếu generic**, vì generic type argument không nhận kiểu nguyên thủy. Một mảng `int[]` không tương đương `Integer[]`:
+
+```java
+int[] raw = {1, 2, 3};
+List<Integer> boxed = new ArrayList<>();
+
+// Không biên dịch: int[] không phải Integer[].
+// Collections.addAll(boxed, raw);
+```
+
+Có thể thêm từng giá trị bằng vòng lặp, để boxing xảy ra cho từng `int`:
+
+```java
+for (int value : raw) {
+    boxed.add(value);
+}
+```
+
+Hoặc dùng stream chuyên cho mảng nguyên thủy:
+
+```java
+List<Integer> boxed = Arrays.stream(raw)
+        .boxed()
+        .collect(Collectors.toCollection(ArrayList::new));
+```
+
+`Arrays.stream(int[])` và `IntStream.boxed()` là API chuẩn hiện đại; không cần cố ép mảng nguyên thủy thành varargs để dùng `Collections.addAll`.
+
+## 9. Collection không sửa đổi được và ngoại lệ khi thêm
+
+`Collections.addAll` gọi thao tác thêm trên collection đích. Nếu collection không hỗ trợ thêm, thao tác có thể ném `UnsupportedOperationException`:
+
+```java
+List<String> readOnly = List.of("A", "B");
+
+// Ném UnsupportedOperationException vì List.of trả list không sửa đổi được.
+// Collections.addAll(readOnly, "C");
+```
+
+Nếu cần danh sách có thể thêm phần tử, hãy tạo bản sao có thể sửa đổi:
+
+```java
+List<String> mutable = new ArrayList<>(List.of("A", "B"));
+Collections.addAll(mutable, "C", "D");
+System.out.println(mutable); // [A, B, C, D]
+```
+
+### Có thể thêm được một phần rồi mới phát sinh lỗi
+
+`Collections.addAll` không phải một giao dịch. Phương thức thêm từng phần tử; nếu một phần tử làm collection đích ném ngoại lệ, các phần tử đã được thêm trước đó **không được tự động rollback**.
+
+Ví dụ, `ArrayDeque` không chấp nhận `null`:
+
+```java
+Deque<String> values = new ArrayDeque<>();
+
+try {
+    Collections.addAll(values, "A", "B", null, "C");
+} catch (NullPointerException ex) {
+    System.out.println(values); // Có thể đã chứa A và B
+}
+```
+
+Khi `null` bị từ chối, các lần thêm trước đó có thể đã hoàn tất. Không được giả định collection giữ nguyên trạng thái ban đầu sau ngoại lệ. Nếu nghiệp vụ yêu cầu **tất cả hoặc không phần tử nào được thêm**, cần xác thực dữ liệu trước, hoặc thiết kế thao tác giao dịch phù hợp với collection và miền nghiệp vụ.
+
+Các lỗi khác cũng phụ thuộc collection: `ClassCastException` nếu kiểu phần tử không được chấp nhận, `IllegalArgumentException` nếu collection có giới hạn nghiệp vụ riêng, hoặc `UnsupportedOperationException` nếu không hỗ trợ thêm.
+
+## 10. Thread-safety và giới hạn đồng bộ
+
+`Collections.addAll` là phương thức tiện ích, **không tự biến collection đích thành thread-safe** và không bảo đảm toàn bộ nhóm phần tử được thêm như một thao tác nguyên tử.
+
+- Với `ArrayList`, `HashSet` hoặc `PriorityQueue` dùng chung giữa nhiều luồng, phải có cơ chế đồng bộ thích hợp nếu có truy cập đồng thời mà ít nhất một luồng sửa đổi.
+- Với collection đồng thời như `ConcurrentLinkedQueue` hoặc `ConcurrentSkipListSet`, từng thao tác thêm tuân theo hợp đồng thread-safety của collection; điều đó không đồng nghĩa toàn bộ lời gọi `Collections.addAll` là một batch nguyên tử.
+- Với wrapper đồng bộ tạo bởi `Collections.synchronizedList(...)`, các thao tác trên wrapper được đồng bộ theo hợp đồng wrapper; khi duyệt vẫn cần đồng bộ trên chính wrapper theo hướng dẫn của JDK.
+
+Ví dụ tạo một danh sách đồng bộ:
+
+```java
+List<String> shared = Collections.synchronizedList(new ArrayList<>());
+Collections.addAll(shared, "A", "B", "C");
+
+synchronized (shared) {
+    for (String value : shared) {
+        System.out.println(value);
     }
 }
 ```
 
-Biên dịch và chạy:
+Đoạn mã trên cho thấy cách duyệt wrapper đồng bộ theo quy tắc API. Nếu nhiều luồng cần cập nhật một nhóm phần tử như một đơn vị nghiệp vụ, phải bảo vệ **toàn bộ vùng thao tác** bằng cùng khóa hoặc dùng thiết kế dữ liệu phù hợp; chỉ gọi `Collections.addAll` không đủ để tạo transaction.
 
-```shell
-javac -encoding UTF-8 CollectionsAddAllDemo.java
-java CollectionsAddAllDemo
-```
+## 11. Khi nào nên dùng và khi nào nên chọn cách khác?
 
-Kết quả:
+| Nhu cầu | Lựa chọn |
+| --- | --- |
+| Thêm vài giá trị rời vào collection hiện có | `Collections.addAll(collection, a, b, c)`. |
+| Thêm các phần tử từ mảng tham chiếu | `Collections.addAll(collection, array)`. |
+| Gộp một collection nguồn vào collection đích | `collection.addAll(source)`. |
+| Tạo list có thể sửa đổi từ một số giá trị ban đầu | `new ArrayList<>(List.of(...))` trong Java hiện đại. |
+| Tạo list cố định kích thước được hỗ trợ bởi mảng | `Arrays.asList(array)`, khi cần đúng ngữ nghĩa đó. |
+| Tạo collection không sửa đổi để chia sẻ | `List.of(...)`, `Set.of(...)` hoặc factory phù hợp; không gọi thêm vào collection đó. |
+| Thêm giá trị từ `int[]`, `long[]` hoặc `double[]` | Vòng lặp hoặc primitive stream rồi boxing rõ ràng. |
+| Thêm nhiều phần tử như một giao dịch nguyên tử | Thiết kế cơ chế transaction/đồng bộ riêng; `Collections.addAll` không cung cấp điều đó. |
 
-```text
-first change=true
-second change=true
-names=[An, Binh, Chi, Dung]
-source=[Changed, Dung]
-set first=true
-set repeated=false
-tags=[java, queue]
-empty input=false
-primitive array count=1
-primitive array same=true
-primitive array content=[1, 2, 3]
-boxed values=[1, 2, 3]
-```
+`Collections.addAll` vẫn là API chuẩn và gọn cho việc nối mảng/varargs với collection có thể sửa đổi. Không cần thay nó chỉ vì Java có thêm factory `List.of` hoặc Stream; hãy chọn theo **nguồn dữ liệu**, **khả năng sửa đổi** và **hợp đồng của collection đích**.
 
-LinkedHashSet được chọn để thứ tự in tags ổn định theo thứ tự gặp đầu tiên. Không dùng HashSet rồi khẳng định một thứ tự stdout không được hợp đồng bảo đảm.
+## 12. Bài tập tự kiểm tra
 
-Mảng nguồn more và list không có quan hệ view theo từng vị trí. Ngược lại, raw được thêm như một đối tượng mảng vào List<int[]>, nên `arrays.get(0) == raw` là true.
+**Câu 1.** Với `List<String> names = new ArrayList<>()`, gọi `Collections.addAll(names, "An", "Bình")` trả về gì?
 
-## 5. Giá trị boolean phụ thuộc việc đích có thay đổi không
+**Đáp án:** `true`, vì list được thay đổi do có phần tử mới.
 
-Với một ArrayList cho phép thêm, thêm một hay nhiều phần tử thường làm kích thước tăng và kết quả là true.
+**Câu 2.** Với `Set<String>` đã chứa `"ADMIN"`, gọi `Collections.addAll(set, "ADMIN")` trả về gì?
 
-Với Set:
+**Đáp án:** `false`, nếu không có phần tử nào khác được thêm; tập không thay đổi.
 
-```java
-Set<String> tags = new LinkedHashSet<>();
-Collections.addAll(tags, "java"); // true
-Collections.addAll(tags, "java"); // false
-```
+**Câu 3.** `Collections.addAll(list, (String[]) null)` khác `Collections.addAll(list, (String) null)` thế nào?
 
-Lời gọi thứ hai không thêm một phần tử trùng, nên đích không thay đổi.
+**Đáp án:** Trường hợp đầu truyền mảng varargs `null` và ném `NullPointerException`; trường hợp sau truyền một phần tử `null`, thành công nếu collection cho phép `null`.
 
-Nếu một batch có cả giá trị đã tồn tại và giá trị mới, kết quả là true nếu collection thay đổi trong quá trình thêm.
+**Câu 4.** `Collections.addAll(numbers, new int[] {1, 2})` có tự boxing thành hai `Integer` không?
 
-Lời gọi không có đối số phần tử:
+**Đáp án:** Không. `int[]` không phải `Integer[]`; hãy dùng vòng lặp hoặc `Arrays.stream(...).boxed()`.
 
-```java
-Collections.addAll(tags);
-```
+**Câu 5.** Vì sao `Collections.addAll(List.of("A"), "B")` lỗi?
 
-không thêm gì và trả false. Điều này khác với truyền một phần tử null hoặc truyền mảng varargs null.
+**Đáp án:** `List.of` tạo danh sách không sửa đổi được; thao tác thêm ném `UnsupportedOperationException`.
 
-Boolean không cho biết có bao nhiêu phần tử được thêm. Nếu cần số lượng, phải dùng một chính sách đo/đếm phù hợp; chỉ lấy chênh lệch size cũng cần xem xét truy cập đồng thời và hợp đồng collection.
+**Câu 6.** Nếu thêm `"A"`, `"B"`, `null`, `"C"` vào `ArrayDeque`, có thể còn phần tử nào sau ngoại lệ?
 
-## 6. Mảng nguyên thủy không tự trở thành dãy phần tử bao
+**Đáp án:** `"A"` và `"B"` có thể đã được thêm trước khi `null` làm phát sinh `NullPointerException`; lời gọi không có rollback.
 
-Lời gọi sau không hợp lệ:
+**Câu 7.** `Collections.addAll` có bảo đảm các phần tử được thêm như một batch nguyên tử khi nhiều luồng cùng dùng collection không?
 
-```java
-List<Integer> values = new ArrayList<>();
+**Đáp án:** Không. Thread-safety và tính nguyên tử phụ thuộc collection và cơ chế đồng bộ của ứng dụng.
 
-// Không biên dịch:
-// Collections.addAll(values, new int[] {1, 2, 3});
-```
+## Ghi nhớ
 
-Java có thể đóng hộp từng đối số int rời:
+`Collections.addAll` nhận một `Collection<? super T>` và các phần tử `T...`, giúp thêm nhanh từng giá trị hoặc toàn bộ phần tử từ mảng vào collection hiện có. Kết quả `boolean` cho biết collection có thay đổi, không phải số phần tử đã thêm. **Varargs `null` khác phần tử `null`**, còn việc chấp nhận trùng lặp, `null`, thứ tự và sửa đổi do collection đích quyết định. Phương thức không tự rollback nếu thêm dở dang và cũng không cung cấp batch nguyên tử cho nhiều luồng. Khi chọn API, hãy dựa trên kiểu nguồn (mảng, collection hay primitive array) và hợp đồng của collection nhận.
 
-```java
-Collections.addAll(values, 1, 2, 3);
-```
+### Tài liệu tham khảo
 
-nhưng không tự đổi một int[] thành Integer[] bằng cách đóng hộp toàn bộ các phần tử.
-
-Một int[] có thể là **một đối tượng phần tử** nếu collection đích nhận int[] hoặc Object, như chương trình đầy đủ đã minh họa. Nó không tự được trải thành ba Integer.
-
-Nếu đã có int[] và muốn thêm các số vào List<Integer>, dùng vòng lặp rõ ràng:
-
-```java
-int[] raw = {1, 2, 3};
-List<Integer> values = new ArrayList<>();
-for (int value : raw) {
-    values.add(value);
-}
-```
-
-Ở đây việc đóng hộp xảy ra cho từng value được thêm.
-
-## 7. Phân biệt với Collection.addAll và Arrays.asList
-
-| Cách viết | Đầu vào phần tử | Tác động chính |
-| --- | --- | --- |
-| `Collections.addAll(dest, a, b)` | Các đối số rời hoặc mảng tham chiếu phù hợp | Thêm vào dest đã có |
-| `dest.addAll(source)` | Một Collection nguồn | Thêm các phần tử từ collection nguồn vào dest |
-| `Arrays.asList(array)` | Mảng tham chiếu/varargs | Tạo list kích thước cố định được hỗ trợ bởi mảng |
-| `new ArrayList<>(source)` | Một Collection nguồn | Tạo một list mới chứa các phần tử từ nguồn |
-
-Nếu nguồn đã là Collection, `dest.addAll(source)` thường thể hiện ý định trực tiếp và có thể có tối ưu riêng theo cài đặt. Không cần biến source thành mảng chỉ để gọi static Collections.addAll.
-
-Arrays.asList không có cùng mục tiêu với Collections.addAll. List do Arrays.asList trả về có kích thước cố định:
-
-```java
-List<String> fixed = Arrays.asList("A", "B");
-
-// Không hỗ trợ tăng kích thước:
-// Collections.addAll(fixed, "C");
-```
-
-Lời gọi bị chú thích sẽ ném UnsupportedOperationException khi cố thêm phần tử. Muốn một list có thể tăng kích thước:
-
-```java
-List<String> editable =
-        new ArrayList<>(Arrays.asList("A", "B"));
-Collections.addAll(editable, "C");
-```
-
-Nếu dùng List.of để tạo list không sửa được, việc thêm cũng không được hỗ trợ. Collections.addAll không biến một collection không sửa được thành collection sửa được.
-
-## 8. Null: phân biệt collection đích, mảng đầu vào và phần tử
-
-### Collection đích null
-
-Collections.addAll yêu cầu một collection đích hợp lệ. Không dùng null thay cho collection rồi kỳ vọng phương thức tạo đích mới.
-
-### Mảng varargs null
-
-```java
-// String[] missing = null;
-// Collections.addAll(names, missing);
-```
-
-Đây là truyền mảng đầu vào null, không phải mảng rỗng; lời gọi sẽ ném NullPointerException.
-
-### Một phần tử null
-
-```java
-Collections.addAll(names, (String) null);
-```
-
-Lời gọi này có một phần tử null. Có được thêm hay không phụ thuộc collection:
-
-- ArrayList cho phép phần tử null.
-- PriorityQueue, ArrayDeque và nhiều cấu trúc khác không chấp nhận null.
-
-Không viết trần `Collections.addAll(names, null)` rồi giả định ý nghĩa là một phần tử null. Với names có kiểu List<String>, null có thể được hiểu theo cách truyền mảng varargs null; dùng ép kiểu phần tử hoặc mảng rõ ràng để biểu đạt ý định.
-
-Các giới hạn khác của đích như kiểu được phép, sức chứa hoặc điều kiện nghiệp vụ vẫn có hiệu lực. Static utility không bỏ qua các kiểm tra đó.
-
-## 9. Không có cam kết thêm cả batch một cách nguyên tử
-
-Collections.addAll không phải một giao dịch “thêm tất cả hoặc không thay đổi gì”. Nếu một lần thêm giữa chừng thất bại, các phần tử trước đó có thể đã được thêm.
-
-Ví dụ, đích không cho phép null và các đối số là một giá trị hợp lệ rồi null: không được mặc định rằng lỗi ở null tự hoàn tác phần tử đầu.
-
-Nếu cần kiểm tra trước toàn bộ dữ liệu, hãy định nghĩa bước xác thực trước khi ghi. Nếu cần tính nguyên tử với nhiều luồng hoặc với các tài nguyên khác, phải có giao thức đồng bộ/giao dịch phù hợp; việc kiểm tra trước đơn thuần chưa tự giải quyết thay đổi đồng thời.
-
-Một collection an toàn luồng cũng không tự bảo đảm cả batch static addAll là một thao tác nguyên tử không xen kẽ. Phải xem đúng hợp đồng bulk operation và cơ chế của lớp đang sử dụng.
-
-## 10. Chi phí và cách dùng phù hợp
-
-Có thể hình dung phương thức lần lượt yêu cầu collection đích thêm từng phần tử. Chi phí tổng phụ thuộc thao tác add của đích:
-
-- ArrayList có thêm cuối O(1) khấu hao, nên thêm m phần tử có chi phí phân bổ tương ứng.
-- PriorityQueue cần duy trì heap cho từng lần thêm.
-- Set có kiểm tra phần tử đã tồn tại theo cấu trúc và quan hệ bằng nhau của nó.
-
-Không có một cận O(m) cho mọi collection và mọi kiểu phần tử chỉ vì cú pháp lời gọi ngắn.
-
-Nếu truyền các đối số rời, cơ chế varargs chuẩn bị mảng đối số; nếu truyền một mảng tham chiếu tương thích có sẵn, không cần mảng bao ngoài chỉ vì varargs. Đóng hộp cũng có thể liên quan khi các đối số nguyên thủy được đưa vào collection kiểu bao.
-
-Không chọn cách viết chỉ dựa vào một phỏng đoán rằng Collections.addAll luôn nhanh hơn mọi dest.addAll. Hãy ưu tiên dạng phù hợp dữ liệu nguồn; khi chi phí có ý nghĩa, đo trong bối cảnh và cài đặt thật.
-
-## 11. Thực hành
-
-1. Thêm hai tên giống nhau vào ArrayList rồi vào LinkedHashSet. Giải thích khác biệt về kích thước và boolean.
-2. Đổi more[0] sau khi thêm vào list; sau đó thay String bằng một đối tượng có thể sửa và phân biệt thay ô mảng với sửa trạng thái đối tượng được chia sẻ.
-3. Thử thêm int[] vào List<Integer> và đọc lỗi biên dịch; sau đó sửa bằng vòng lặp.
-4. So sánh mảng varargs null, một phần tử null và không có phần tử nào.
-5. Nếu đích là collection không cho phép null, hãy dự đoán khả năng thay đổi một phần trước khi quan sát lỗi của batch.
-
-## Tài liệu đối chiếu
-
-- [Collections.addAll — Chữ ký generic, varargs và kết quả thay đổi](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#addAll(java.util.Collection,T...)).
-- [Collection.addAll — Thêm từ một collection nguồn](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collection.html#addAll(java.util.Collection)).
-- [Arrays.asList — List kích thước cố định được hỗ trợ bởi mảng](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html#asList(T...)).
+- [Java SE API — `Collections.addAll`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#addAll(java.util.Collection,T...)): chữ ký, hành vi, giá trị trả về và ghi chú hiệu năng.
+- [Java SE API — `Collection.addAll`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html#addAll(java.util.Collection)): thêm các phần tử từ collection nguồn.
+- [Java SE API — `Arrays.asList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#asList(T...)): list kích thước cố định được hỗ trợ bởi mảng.
+- [Java SE API — `List.of`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#of(E...)): factory tạo list không sửa đổi và quy tắc từ chối `null`.
+- [Java Language Specification — Variable Arity Parameters, `8.4.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.1): khai báo tham số varargs.

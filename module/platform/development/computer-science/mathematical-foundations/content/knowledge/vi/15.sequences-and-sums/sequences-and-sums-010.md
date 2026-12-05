@@ -1,158 +1,128 @@
 # Tích hữu hạn, giai thừa và hệ số tổ hợp
 
-Khi một quá trình có nhiều bước lựa chọn liên tiếp, số khả năng thường là một tích. Chọn phần tử đầu tiên trong \(n\) phần tử, rồi chọn phần tử tiếp theo trong \(n-1\) phần tử còn lại, tạo ra các thừa số \(n(n-1)\cdots\). Nếu thứ tự các phần tử được chọn không còn quan trọng, ta cần loại số lần đếm lặp; từ đó xuất hiện hệ số tổ hợp.
+Khi đếm số cách sắp xếp, chọn nhóm, xây dựng chuỗi hoặc phân tích một biểu thức, ta thường gặp các phép nhân của nhiều thừa số liên tiếp. Ký hiệu tích hữu hạn giúp viết gọn những phép nhân đó. Giai thừa mô tả số cách sắp xếp các phần tử phân biệt, còn hệ số tổ hợp mô tả số cách chọn một nhóm khi thứ tự không quan trọng. Ba khái niệm này liên kết ký hiệu toán học với các bài toán đếm trong khoa học máy tính.
 
-**Tích hữu hạn**, **giai thừa** và **hệ số tổ hợp** liên kết cách viết đại số với quy tắc đếm. Chúng còn giúp phân tích số trường hợp một thuật toán phải xét, hiểu kích thước không gian tìm kiếm và chọn cách tính chính xác khi các giá trị tăng rất nhanh.
+Bài học này thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây dựng nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Việc hiểu tích hữu hạn, giai thừa và hệ số tổ hợp giúp mô hình hóa không gian lựa chọn, phân tích số cấu hình và sử dụng các công thức tổ hợp một cách chính xác.
 
 ## 1. Ký hiệu tích hữu hạn
 
-Với dãy \(a_k\), ký hiệu:
+Cho dãy số \(a_m,a_{m+1},\ldots,a_n\). Tích của các phần tử trong đoạn chỉ số từ \(m\) đến \(n\) được viết bằng ký hiệu Pi viết hoa:
 
 \[
-\prod_{k=m}^{n}a_k
-=a_m a_{m+1}\cdots a_n,
-\qquad m\leq n.
-\]
-
-Chữ \(\prod\) là ký hiệu nhân các thừa số theo miền chỉ số, tương tự \(\sum\) dùng cho phép cộng.
-
-Ví dụ:
-
-\[
-\prod_{k=2}^{5}k=2\cdot3\cdot4\cdot5=120.
-\]
-
-Có \(n-m+1\) thừa số, không phải \(n-m\).
-
-### 1.1. Tích rỗng bằng \(1\)
-
-Một tích không có thừa số được quy ước bằng \(1\). Đây là phần tử trung hòa của phép nhân, giống như tổng rỗng bằng \(0\).
-
-Quy ước này giữ các công thức ghép tích nhất quán. Nếu một khối không có thừa số, nhân thêm khối đó không được làm thay đổi kết quả.
-
-Trong một bài toán đếm, thực hiện không bước lựa chọn nào vẫn tạo đúng một kết quả rỗng, chứ không phải không có kết quả nào.
-
-### 1.2. Biến chỉ số chỉ là tên cục bộ
-
-Ta có:
-
-\[
-\prod_{k=1}^{n}a_k=\prod_{j=1}^{n}a_j.
-\]
-
-Đổi tên chỉ số không đổi thừa số. Nhưng nếu đổi cận hoặc biểu thức theo chỉ số thì cần kiểm tra lại các giá trị thực sự được nhân.
-
-## 2. Những quy tắc biến đổi tích
-
-Trong phần này, các thừa số là số và phép nhân giao hoán.
-
-### 2.1. Tách và ghép miền chỉ số
-
-Nếu \(m\leq p<n\):
-
-\[
-\prod_{k=m}^{n}a_k
-=\left(\prod_{k=m}^{p}a_k\right)
-\left(\prod_{k=p+1}^{n}a_k\right).
-\]
-
-Điểm \(p\) thuộc khối đầu; khối sau bắt đầu ở \(p+1\), để không thiếu hoặc lặp thừa số.
-
-### 2.2. Tích của các tích và thương
-
-Ta có:
-
-\[
-\prod_{k=m}^{n}(a_kb_k)
-=\left(\prod_{k=m}^{n}a_k\right)
-\left(\prod_{k=m}^{n}b_k\right).
-\]
-
-Nếu mọi \(b_k\ne0\), thì:
-
-\[
-\prod_{k=m}^{n}\frac{a_k}{b_k}
-=\frac{\prod_{k=m}^{n}a_k}{\prod_{k=m}^{n}b_k}.
-\]
-
-Nếu một hằng số \(c\) được lặp trong \(N\) thừa số:
-
-\[
-\prod_{k=1}^{N}(ca_k)=c^N\prod_{k=1}^{N}a_k.
-\]
-
-Hệ số được đưa ra ngoài thành \(c^N\), không chỉ thành \(c\).
-
-### 2.3. Nhân các lũy thừa cùng cơ số
-
-Ví dụ:
-
-\[
-\prod_{k=1}^{n}2^k
-=2^{1+2+\cdots+n}
-=2^{n(n+1)/2}.
-\]
-
-Khi nhân, các số mũ được cộng. Điều này khác tổng \(\sum_{k=1}^{n}2^k\), vốn là tổng cấp số nhân.
-
-### 2.4. Không tách tổng thành hai tích
-
-Nói chung:
-
-\[
-\prod_k(a_k+b_k)
-\ne\prod_k a_k+\prod_k b_k.
+\prod_{i=m}^{n}a_i
+=a_m\cdot a_{m+1}\cdots a_n.
 \]
 
 Ví dụ:
 
 \[
-(1+3)(2+4)=24,
+\prod_{i=1}^{4}i=1\cdot2\cdot3\cdot4=24,
 \]
-
-trong khi \(1\cdot2+3\cdot4=14\). Khai triển một tích các tổng tạo các hạng chọn thừa số từ từng ngoặc; không chỉ tạo hai hạng ngoài cùng.
-
-## 3. Tích có các thừa số triệt tiêu
-
-Xét:
 
 \[
-\prod_{k=1}^{n}\frac{k}{k+1}
-=\frac12\cdot\frac23\cdot\frac34\cdots\frac n{n+1}.
+\prod_{i=2}^{5}(i+1)=3\cdot4\cdot5\cdot6=360.
 \]
 
-Các thừa số ở giữa tử và mẫu khử nhau, nên:
+Chỉ số \(i\) là biến chạy, \(m\) là cận dưới, \(n\) là cận trên, còn \(a_i\) là thừa số ở vị trí \(i\). Ký hiệu này có vai trò tương tự ký hiệu tổng \(\sum\), nhưng phép toán được thực hiện là phép nhân.
+
+### Số lượng thừa số
+
+Khi \(m\leq n\), số thừa số trong tích là:
 
 \[
-\boxed{\prod_{k=1}^{n}\frac{k}{k+1}=\frac1{n+1}.}
+n-m+1.
 \]
 
-Đây là dạng tích rút gọn, tương tự tổng telescoping nhưng dùng triệt tiêu các thừa số khác \(0\).
+Ví dụ, \(\prod_{i=3}^{7}a_i\) có năm thừa số: \(a_3,a_4,a_5,a_6,a_7\). Cần chú ý số lượng thừa số khi đưa một hằng số ra ngoài tích.
 
-Tổng quát, nếu mọi giá trị cần dùng khác \(0\):
+### Tích rỗng
+
+Tích không chứa thừa số nào được quy ước bằng \(1\):
 
 \[
-\prod_{k=m}^{n}\frac{F(k+1)}{F(k)}
-=\frac{F(n+1)}{F(m)}.
+\boxed{\prod_{i\in\varnothing}a_i=1.}
 \]
 
-Điều kiện khác \(0\) là cần thiết để các phép chia và khử có nghĩa.
+Đây gọi là **tích rỗng**. Quy ước này phù hợp với vai trò phần tử đơn vị của phép nhân: nhân một tích với \(1\) không làm thay đổi giá trị. Nó cũng giúp công thức tổ hợp và công thức tích hoạt động thống nhất ở trường hợp không chọn phần tử nào.
 
-## 4. Giai thừa
+Chẳng hạn, \(\prod_{i=1}^{0}i=1\) theo quy ước không có chỉ số nào được lấy. Khi gặp cận dưới lớn hơn cận trên, hãy xác định quy ước của tài liệu hoặc bài toán; trong các công thức tích hữu hạn chuẩn, một miền chỉ số rỗng có tích bằng \(1\).
 
-Với số nguyên \(n\geq1\), định nghĩa:
+## 2. Các tính chất của tích hữu hạn
+
+Vì phép nhân số thực có tính kết hợp và giao hoán, tích hữu hạn có một số quy tắc biến đổi quen thuộc.
+
+### Tách một tích thành hai đoạn
+
+Với \(m\leq r<n\):
 
 \[
-\boxed{n!=\prod_{k=1}^{n}k=1\cdot2\cdots n.}
+\prod_{i=m}^{n}a_i
+=
+\left(\prod_{i=m}^{r}a_i\right)
+\left(\prod_{i=r+1}^{n}a_i\right).
 \]
 
-Đồng thời quy ước:
+Ví dụ:
+
+\[
+\prod_{i=1}^{5}i
+=
+\left(\prod_{i=1}^{3}i\right)
+\left(\prod_{i=4}^{5}i\right)
+=6\cdot20=120.
+\]
+
+Quy tắc này hữu ích khi tách một biểu thức thành các phần dễ tính hoặc khi chứng minh công thức bằng quy nạp.
+
+### Đưa một thừa số chung ra ngoài
+
+Nếu có \(N=n-m+1\) thừa số, thì:
+
+\[
+\prod_{i=m}^{n}(c\,a_i)
+=c^N\prod_{i=m}^{n}a_i.
+\]
+
+Hằng số \(c\) xuất hiện một lần trong mỗi thừa số, vì vậy sau khi đưa ra ngoài ta nhận được \(c^N\), không phải chỉ \(c\).
+
+Ví dụ:
+
+\[
+\prod_{i=1}^{3}(2a_i)
+=8a_1a_2a_3.
+\]
+
+### Tích của hai dãy thừa số
+
+\[
+\left(\prod_{i=m}^{n}a_i\right)
+\left(\prod_{i=m}^{n}b_i\right)
+=
+\prod_{i=m}^{n}(a_i b_i).
+\]
+
+Hai cách viết chỉ khác thứ tự nhóm các thừa số. Tính chất này áp dụng khi hai tích có cùng tập chỉ số.
+
+### Đổi thứ tự các thừa số
+
+Nếu một tích chứa cùng một tập thừa số, thay đổi thứ tự nhân không làm thay đổi kết quả. Tuy nhiên, khi viết tích theo chỉ số, cần bảo đảm không bỏ sót hoặc lặp thừa số ngoài ý muốn.
+
+## 3. Giai thừa
+
+Với số nguyên không âm \(n\), **giai thừa** của \(n\), ký hiệu \(n!\), là tích các số nguyên dương từ \(1\) đến \(n\):
+
+\[
+n!=\prod_{i=1}^{n}i
+=1\cdot2\cdot3\cdots n.
+\]
+
+Ta quy ước:
 
 \[
 \boxed{0!=1.}
 \]
 
-Đó là tích rỗng. Các giá trị đầu:
+Một số giá trị đầu tiên:
 
 | \(n\) | \(n!\) |
 |---:|---:|
@@ -163,468 +133,440 @@ Với số nguyên \(n\geq1\), định nghĩa:
 | 4 | 24 |
 | 5 | 120 |
 | 6 | 720 |
-| 7 | 5040 |
-
-Giai thừa thỏa truy hồi:
-
-\[
-n!=n(n-1)!\quad(n\geq1).
-\]
-
-Trong bài, ký hiệu giai thừa chỉ dùng với số nguyên không âm. Không tự thay một số nguyên âm vào định nghĩa này.
-
-### 4.1. Viết một tích liên tiếp bằng giai thừa
-
-Với \(1\leq L\leq R\):
-
-\[
-\boxed{\prod_{k=L}^{R}k=\frac{R!}{(L-1)!}.}
-\]
+| 7 | 5.040 |
 
 Ví dụ:
 
 \[
-4\cdot5\cdot6\cdot7\cdot8
-=\frac{8!}{3!}=6720.
+5!=1\cdot2\cdot3\cdot4\cdot5=120.
 \]
 
-Mẫu là \((L-1)!\), không phải \(L!\), vì thừa số \(L\) phải được giữ lại.
-
-### 4.2. Tách các thừa số chẵn và lẻ
-
-Ta có:
-
-\[
-\prod_{k=1}^{n}(2k)=2^n n!.
-\]
-
-Mặt khác:
-
-\[
-(2n)!
-=\left(\prod_{k=1}^{n}2k\right)
-\left(\prod_{k=1}^{n}(2k-1)\right).
-\]
-
-Suy ra:
-
-\[
-\boxed{
-\prod_{k=1}^{n}(2k-1)=\frac{(2n)!}{2^n n!}.
-}
-\]
-
-Ví dụ \(1\cdot3\cdot5\cdot7=105\), đúng bằng \(8!/(2^4\cdot4!)\).
-
-## 5. Giai thừa trong quy tắc đếm
-
-Có bao nhiêu cách xếp \(n\) phần tử phân biệt thành một hàng?
-
-- Vị trí đầu có \(n\) lựa chọn.
-- Vị trí thứ hai còn \(n-1\) lựa chọn.
-- Tiếp tục đến vị trí cuối còn một lựa chọn.
-
-Theo quy tắc nhân, số cách là:
-
-\[
-n(n-1)\cdots1=n!.
-\]
-
-Mỗi cách sắp xếp là một hoán vị. Với \(n=0\), có đúng một hoán vị rỗng, phù hợp \(0!=1\).
-
-### 5.1. Chọn có thứ tự \(k\) phần tử không lặp
-
-Với \(0\leq k\leq n\), số cách chọn một dãy dài \(k\) gồm các phần tử phân biệt từ \(n\) phần tử là:
-
-\[
-n(n-1)\cdots(n-k+1)
-=\frac{n!}{(n-k)!}.
-\]
-
-Có \(k\) thừa số. Đôi khi tích này được gọi là giai thừa giảm.
-
-Ví dụ chọn lần lượt ba người vào ba vị trí khác nhau từ sáu người có:
-
-\[
-6\cdot5\cdot4=120
-\]
-
-cách. Nếu các vị trí khác nhau, đổi thứ tự người là một kết quả khác.
-
-## 6. Hệ số tổ hợp
-
-Số cách chọn một **tập con có \(k\) phần tử** từ một tập có \(n\) phần tử phân biệt được ký hiệu:
-
-\[
-\binom nk.
-\]
-
-Với \(0\leq k\leq n\):
-
-\[
-\boxed{\binom nk=\frac{n!}{k!(n-k)!}.}
-\]
-
-### 6.1. Vì sao phải chia cho \(k!\)?
-
-Tích \(n(n-1)\cdots(n-k+1)\) đếm các cách chọn **có thứ tự**. Nhưng một tập con \(k\) phần tử có đúng \(k!\) cách sắp thứ tự.
-
-Vì vậy, mỗi tập con đã bị đếm \(k!\) lần. Chia cho \(k!\) cho số tập con khác nhau.
-
-Ví dụ từ sáu phần tử, số nhóm ba phần tử là:
-
-\[
-\binom63=\frac{6\cdot5\cdot4}{3\cdot2\cdot1}=20.
-\]
-
-Con số \(120\) ở phần trước đếm các vai trò có thứ tự; con số \(20\) ở đây đếm các nhóm không có thứ tự.
-
-### 6.2. Các trường hợp biên
-
-Ta có:
-
-\[
-\binom n0=1,
-\qquad\binom nn=1,
-\qquad\binom n1=n.
-\]
-
-Chọn không phần tử nào có đúng một kết quả: tập rỗng. Chọn tất cả cũng có đúng một kết quả.
-
-Với \(n\geq0\), thường mở rộng quy ước:
-
-\[
-\binom nk=0\quad\text{khi }k<0\text{ hoặc }k>n.
-\]
-
-Trong những trường hợp ngoài miền này, dùng quy ước giá trị \(0\), không thay vào công thức giai thừa rồi tạo ra giai thừa của số âm.
-
-## 7. Những đẳng thức tổ hợp quan trọng
-
-### 7.1. Đối xứng
-
-\[
-\boxed{\binom nk=\binom n{n-k}.}
-\]
-
-Chọn \(k\) phần tử giữ lại tương đương với chọn \(n-k\) phần tử bỏ đi. Đại số cũng cho cùng kết quả vì hai giai thừa ở mẫu đổi chỗ.
-
-Tính chất này giúp giảm số bước tính bằng cách thay \(k\) bằng \(\min(k,n-k)\).
-
-### 7.2. Đồng nhất thức Pascal
+### Công thức truy hồi
 
 Với \(n\geq1\):
 
 \[
-\boxed{\binom nk=\binom{n-1}k+\binom{n-1}{k-1}.}
+\boxed{n!=n\cdot(n-1)!}
 \]
 
-Chọn một phần tử phân biệt của tập \(n\) phần tử. Một tập con \(k\) phần tử hoặc:
-
-- Không chứa phần tử đã chỉ định: chọn \(k\) phần tử từ \(n-1\) phần tử còn lại.
-- Có chứa nó: chọn thêm \(k-1\) phần tử từ \(n-1\) phần tử còn lại.
-
-Hai trường hợp rời nhau và bao phủ mọi lựa chọn. Với quy ước ngoài miền bằng \(0\), công thức cũng giữ được các biên \(k=0,n\).
-
-Các hàng đầu của tam giác Pascal là:
-
-```text
-n=0:          1
-n=1:         1 1
-n=2:        1 2 1
-n=3:       1 3 3 1
-n=4:      1 4 6 4 1
-n=5:     1 5 10 10 5 1
-```
-
-### 7.3. Tổng theo kích thước tập con
-
-Một tập \(n\) phần tử có \(2^n\) tập con, vì mỗi phần tử có hai lựa chọn: thuộc hoặc không thuộc.
-
-Phân loại các tập con theo kích thước cho:
-
-\[
-\boxed{\sum_{k=0}^{n}\binom nk=2^n.}
-\]
-
-Ký hiệu tổng và hệ số tổ hợp xuất hiện ở đây vì ta đang cộng số cách chọn thuộc các nhóm rời nhau.
-
-## 8. Vì sao gọi là hệ số tổ hợp trong khai triển?
-
-Xét:
-
-\[
-(x+y)^n=\underbrace{(x+y)\cdots(x+y)}_{n\text{ ngoặc}}.
-\]
-
-Khi khai triển, mỗi hạng được tạo bằng cách chọn một trong hai thừa số \(x,y\) từ mỗi ngoặc. Muốn tạo \(x^{n-k}y^k\), phải chọn đúng \(k\) ngoặc lấy \(y\).
-
-Có \(\binom nk\) cách chọn các ngoặc đó. Do đó:
-
-\[
-\boxed{(x+y)^n
-=\sum_{k=0}^{n}\binom nk x^{n-k}y^k.}
-\]
-
-Đây là định lý nhị thức, với \(n\) nguyên không âm. Các biến được xét trong phép nhân giao hoán, như số hoặc đa thức thông thường.
+và giá trị ban đầu là \(0!=1\). Công thức này cho phép tính giai thừa bằng vòng lặp hoặc đệ quy.
 
 Ví dụ:
 
 \[
-(x+y)^4=x^4+4x^3y+6x^2y^2+4xy^3+y^4.
+6!=6\cdot5!=6\cdot120=720.
 \]
 
-Thế \(x=y=1\) thu lại \(\sum_k\binom nk=2^n\). Như vậy một lập luận đếm vị trí chọn giải thích trực tiếp các hệ số của khai triển đại số.
+### Vì sao \(0!=1\)?
 
-## 9. Tính hệ số tổ hợp mà không tạo ba giai thừa lớn
+Có hai cách nhìn tương thích:
 
-Từ công thức giai thừa, rút gọn được:
+1. Theo tích rỗng, \(0!=\prod_{i=1}^{0}i=1\).
+2. Có đúng một cách sắp xếp tập rỗng: không đặt phần tử nào vào vị trí nào. Vì giai thừa đếm số hoán vị, số cách đó là \(1\).
+
+Quy ước này còn giúp công thức truy hồi đúng tại \(n=1\):
+
+\[
+1!=1\cdot0!=1.
+\]
+
+### Giai thừa tăng rất nhanh
+
+Mỗi lần tăng \(n\) thêm một đơn vị, giai thừa được nhân thêm \(n\). Chẳng hạn \(10!=3.628.800\), còn \(20!\) đã lớn hơn rất nhiều. Vì vậy, khi tính bằng chương trình, kiểu số nguyên có giới hạn có thể bị tràn ngay cả với \(n\) tương đối nhỏ.
+
+## 4. Giai thừa và bài toán hoán vị
+
+Một **hoán vị** của \(n\) phần tử phân biệt là một cách sắp xếp tất cả \(n\) phần tử theo thứ tự.
+
+Để sắp xếp \(n\) phần tử:
+
+- Vị trí đầu tiên có \(n\) lựa chọn.
+- Vị trí thứ hai còn \(n-1\) lựa chọn.
+- Vị trí thứ ba còn \(n-2\) lựa chọn.
+- Tiếp tục cho đến vị trí cuối cùng chỉ còn một lựa chọn.
+
+Theo quy tắc nhân:
+
+\[
+n(n-1)(n-2)\cdots1=n!.
+\]
+
+Do đó số hoán vị của \(n\) phần tử phân biệt là:
+
+\[
+\boxed{P(n)=n!.}
+\]
+
+Ví dụ, bốn cuốn sách khác nhau có:
+
+\[
+4!=24
+\]
+
+cách xếp trên một kệ thẳng.
+
+### Chọn và sắp xếp một phần
+
+Nếu chọn rồi sắp xếp \(k\) phần tử từ \(n\) phần tử phân biệt, với \(0\leq k\leq n\), số cách là:
+
+\[
+P(n,k)=n(n-1)\cdots(n-k+1)
+=\frac{n!}{(n-k)!}.
+\]
+
+Đây là số **chỉnh hợp** (hay hoán vị chập \(k\)). Khi \(k=0\), tích là tích rỗng bằng \(1\), phù hợp với công thức:
+
+\[
+P(n,0)=\frac{n!}{n!}=1.
+\]
+
+Ví dụ, chọn ba người trong tám người để giữ ba vị trí khác nhau (trưởng nhóm, thư ký, thủ quỹ) có:
+
+\[
+P(8,3)=8\cdot7\cdot6=336
+\]
+
+cách. Các vị trí khác nhau nên đổi thứ tự người giữ chức vụ sẽ tạo ra một kết quả khác.
+
+## 5. Hệ số tổ hợp
+
+Một **tổ hợp chập \(k\) của \(n\) phần tử** là một tập con gồm \(k\) phần tử được chọn từ \(n\) phần tử phân biệt. Trong tổ hợp, thứ tự chọn không quan trọng.
+
+Số tổ hợp được ký hiệu:
+
+\[
+\binom{n}{k}
+\]
+
+và đọc là “\(n\) chọn \(k\)”. Với \(n\geq0\) và \(0\leq k\leq n\):
+
+\[
+\boxed{\binom{n}{k}=\frac{n!}{k!(n-k)!}.}
+\]
+
+Đây là **hệ số nhị thức** hay **hệ số tổ hợp**.
+
+### Vì sao phải chia cho \(k!\)?
+
+Trước tiên, chọn và sắp xếp \(k\) phần tử từ \(n\) phần tử có:
+
+\[
+P(n,k)=\frac{n!}{(n-k)!}
+\]
+
+cách. Nhưng mỗi nhóm gồm \(k\) phần tử được đếm \(k!\) lần, một lần cho mỗi thứ tự sắp xếp của chính nhóm đó. Vì thứ tự không quan trọng, ta chia cho \(k!\):
+
+\[
+\binom{n}{k}
+=\frac{P(n,k)}{k!}
+=\frac{n!}{k!(n-k)!}.
+\]
+
+### Ví dụ
+
+Một nhóm có 10 người. Số cách chọn 3 người tham gia một đội, không phân vai trò, là:
+
+\[
+\binom{10}{3}
+=\frac{10!}{3!\,7!}
+=\frac{10\cdot9\cdot8}{3\cdot2\cdot1}
+=120.
+\]
+
+Nếu ba người được giao ba chức vụ khác nhau thì kết quả là \(P(10,3)=720\), vì lúc đó thứ tự vai trò có ý nghĩa. Đây là điểm cần xác định trước khi chọn công thức.
+
+## 6. Các tính chất của hệ số tổ hợp
+
+### Hai trường hợp biên
+
+\[
+\boxed{\binom{n}{0}=1,\qquad \binom{n}{n}=1.}
+\]
+
+Chỉ có một cách chọn không phần tử: chọn tập rỗng. Cũng chỉ có một cách chọn tất cả \(n\) phần tử: lấy toàn bộ tập.
+
+### Tính đối xứng
+
+\[
+\boxed{\binom{n}{k}=\binom{n}{n-k}.}
+\]
+
+Chọn \(k\) phần tử để đưa vào nhóm tương đương với chọn \(n-k\) phần tử để ở ngoài nhóm. Hai cách mô tả xác định cùng một cách chia tập thành nhóm được chọn và phần bù.
+
+Ví dụ:
+
+\[
+\binom{10}{3}=\binom{10}{7}=120.
+\]
+
+### Công thức Pascal
+
+Với \(1\leq k\leq n-1\):
+
+\[
+\boxed{\binom{n}{k}
+=\binom{n-1}{k-1}+\binom{n-1}{k}.}
+\]
+
+**Giải thích bằng cách đếm:** chọn một phần tử đặc biệt trong tập \(n\) phần tử. Mỗi nhóm \(k\) phần tử thuộc đúng một trong hai trường hợp:
+
+- Có chứa phần tử đặc biệt: chọn thêm \(k-1\) phần tử từ \(n-1\) phần tử còn lại, có \(\binom{n-1}{k-1}\) cách.
+- Không chứa phần tử đặc biệt: chọn cả \(k\) phần tử từ \(n-1\) phần tử còn lại, có \(\binom{n-1}{k}\) cách.
+
+Hai trường hợp không giao nhau và bao phủ mọi nhóm có thể chọn, nên cộng hai số cách sẽ cho công thức Pascal.
+
+### Công thức truy hồi theo tỉ số
+
+Với \(1\leq k\leq n\):
+
+\[
+\boxed{\binom{n}{k}
+=\binom{n}{k-1}\frac{n-k+1}{k}.}
+\]
+
+Công thức này suy ra trực tiếp từ biểu thức giai thừa. Nó thường được dùng để tính liên tiếp các hệ số trong cùng một hàng của tam giác Pascal. Kết quả cuối cùng luôn là số nguyên dù biểu thức trung gian có dạng phân số.
+
+## 7. Tam giác Pascal
+
+Tam giác Pascal sắp xếp các hệ số tổ hợp theo từng hàng. Hàng thứ \(n\) chứa:
+
+\[
+\binom{n}{0},\binom{n}{1},\ldots,\binom{n}{n}.
+\]
+
+Mỗi phần tử ở giữa bằng tổng hai phần tử ngay phía trên nó theo công thức Pascal:
+
+~~~text
+                 1
+               1   1
+             1   2   1
+           1   3   3   1
+         1   4   6   4   1
+       1   5  10  10   5   1
+~~~
+
+Ví dụ, hàng thứ \(5\) là:
+
+\[
+1,\ 5,\ 10,\ 10,\ 5,\ 1.
+\]
+
+Do đó:
+
+\[
+\binom{5}{0}=1,\quad
+\binom{5}{1}=5,\quad
+\binom{5}{2}=10.
+\]
+
+Tam giác Pascal cung cấp cách tính hệ số tổ hợp mà không cần tính riêng các giai thừa lớn. Nó cũng thể hiện trực quan tính đối xứng của hệ số tổ hợp.
+
+## 8. Định lý nhị thức Newton
+
+Với số nguyên không âm \(n\), khai triển lũy thừa của tổng hai biến có dạng:
 
 \[
 \boxed{
-\binom nk=\prod_{i=1}^{k}\frac{n-k+i}{i}.
+(x+y)^n
+=\sum_{k=0}^{n}\binom{n}{k}x^{n-k}y^k.
 }
 \]
 
-Có thể dùng \(k=\min(k,n-k)\) trước khi tính.
-
-Không nên tính từng thương bằng chia nguyên rồi nhân, vì từng thương có thể không nguyên. Thay vào đó, tích lũy:
+Đây là **định lý nhị thức**. Hệ số của hạng tử \(x^{n-k}y^k\) chính là số cách chọn \(k\) thừa số \(y\) trong \(n\) thừa số của tích:
 
 \[
-R_0=1,
-\qquad
-R_i=\frac{R_{i-1}(n-k+i)}{i}.
+(x+y)^n
+=\underbrace{(x+y)(x+y)\cdots(x+y)}_{n\text{ thừa số}}.
 \]
 
-Mỗi \(R_i\) là số nguyên vì:
+Mỗi lần khai triển, ta chọn \(x\) hoặc \(y\) từ từng ngoặc. Để tạo ra hạng tử chứa \(k\) thừa số \(y\), cần chọn \(k\) vị trí trong \(n\) vị trí; có \(\binom{n}{k}\) cách. Vì vậy hệ số của hạng tử đó là \(\binom{n}{k}\).
+
+### Ví dụ khai triển
+
+Với \(n=3\):
 
 \[
-R_i=\binom{n-k+i}{i}.
+(x+y)^3=x^3+3x^2y+3xy^2+y^3.
 \]
 
-Do đó, **nhân trước rồi chia** tạo một phép chia hết tại mỗi bước trong số học chính xác.
-
-### 9.1. Vì sao chia sớm có thể sai?
-
-Để tính \(\binom63\), các giá trị tích lũy là:
+Với \(n=4\):
 
 \[
-1\to4\to10\to20.
+(x+2y)^4
+=x^4+8x^3y+24x^2y^2+32xy^3+16y^4.
 \]
 
-Ở bước cuối phải tính:
+Các hệ số \(1,4,6,4,1\) lấy từ hàng thứ \(4\) của tam giác Pascal; lũy thừa của \(2y\) tạo thêm các thừa số \(2^k\).
+
+### Một số hệ quả
+
+Cho \(x=y=1\):
 
 \[
-\frac{10\cdot6}{3}=20.
+\boxed{\sum_{k=0}^{n}\binom{n}{k}=2^n.}
 \]
 
-Nếu chia nguyên \(10/3\) trước, kết quả bị cắt thành \(3\), rồi nhân \(6\) cho \(18\), sai đáp án.
+Hai vế cùng đếm số tập con của một tập có \(n\) phần tử. Vế trái cộng số tập con theo kích thước \(k\); vế phải là số cách quyết định độc lập có chọn hoặc không chọn từng phần tử.
 
-Nhân trước với kiểu số cố định cũng có thể tràn dù thương cuối vừa kiểu. Cách xử lý chính xác cần chọn kiểu số đủ rộng, khử ước có kiểm soát hoặc dùng số nguyên độ dài tùy ý.
+Với \(n\geq1\), cho \(x=1,y=-1\):
 
-## 10. Cài đặt Java với `BigInteger`
+\[
+\sum_{k=0}^{n}(-1)^k\binom{n}{k}=0.
+\]
 
-```java
+Hệ quả này cũng có thể được hiểu từ việc các tập con có kích thước chẵn và lẻ cân bằng số lượng khi \(n\geq1\).
+
+## 9. Chọn có lặp và chọn không lặp
+
+Khi giải bài toán đếm, cần xác định một phần tử có thể được chọn nhiều lần hay không.
+
+| Tình huống | Thứ tự có quan trọng? | Công thức thường dùng |
+|---|---|---|
+| Chọn \(k\) phần tử phân biệt, không xét thứ tự | Không | \(\binom{n}{k}\) |
+| Chọn \(k\) phần tử phân biệt, có xét thứ tự | Có | \(P(n,k)=\frac{n!}{(n-k)!}\) |
+| Chọn \(k\) lần từ \(n\) loại, được lặp và không xét thứ tự | Không | \(\binom{n+k-1}{k}\), với \(n\geq1\) |
+| Chọn \(k\) lần từ \(n\) loại, được lặp và có xét thứ tự | Có | \(n^k\) |
+
+Ví dụ, chọn 3 loại bánh khác nhau từ 8 loại, mỗi loại lấy tối đa một chiếc, có \(\binom{8}{3}\) cách. Nếu có thể lấy nhiều chiếc cùng một loại và chỉ quan tâm số lượng từng loại, số cách chọn là \(\binom{8+3-1}{3}=\binom{10}{3}\).
+
+Không nên dùng công thức tổ hợp thông thường \(\binom{n}{k}\) cho trường hợp được lặp, vì công thức đó giả định các phần tử được chọn là phân biệt.
+
+## 10. Ứng dụng trong khoa học máy tính
+
+### Đếm tập con và cấu hình
+
+Một tập có \(n\) phần tử có \(2^n\) tập con. Nếu chỉ quan tâm các tập con có đúng \(k\) phần tử, số lượng là \(\binom{n}{k}\). Điều này xuất hiện khi chọn một tập tính năng, chọn tập đỉnh, hoặc xác định những vị trí được bật trong một cấu hình.
+
+Ví dụ, một chuỗi bit dài \(8\) có đúng ba bit bằng \(1\) được xác định bằng cách chọn ba vị trí trong tám vị trí:
+
+\[
+\binom{8}{3}=56.
+\]
+
+### Đếm thứ tự xử lý
+
+Nếu \(n\) tác vụ phân biệt cần được thực hiện theo một thứ tự tuyến tính và không có ràng buộc phụ thuộc, số thứ tự có thể có là \(n!\). Với \(n=5\), có \(120\) thứ tự.
+
+Nếu chỉ cần chọn \(k\) tác vụ để đưa vào một hàng đợi có thứ tự, số cách là \(P(n,k)\). Nếu chỉ cần xác định nhóm tác vụ được chọn, số cách là \(\binom{n}{k}\).
+
+### Đếm trường hợp kiểm thử
+
+Giả sử có \(n\) cờ Boolean và cần kiểm tra mọi cấu hình có đúng \(k\) cờ bật. Số cấu hình cần kiểm tra là \(\binom{n}{k}\), thay vì toàn bộ \(2^n\) cấu hình. Cách đếm này giúp ước lượng quy mô bộ kiểm thử theo một điều kiện cụ thể.
+
+### Phân tích độ phức tạp
+
+Các thuật toán duyệt mọi tập con có thể phải xét \(2^n\) cấu hình. Thuật toán chỉ xét các tập con kích thước \(k\) có số trường hợp \(\binom{n}{k}\). Khi \(k\) cố định và nhỏ so với \(n\), số trường hợp này có thể nhỏ hơn nhiều so với \(2^n\); khi \(k\) gần \(n/2\), hệ số tổ hợp đạt giá trị lớn nhất trong hàng.
+
+Vì vậy, hệ số tổ hợp giúp mô tả chính xác số ứng viên mà thuật toán cần xét.
+
+## 11. Tính toán giai thừa và hệ số tổ hợp trong chương trình
+
+### Tính giai thừa bằng vòng lặp
+
+Ví dụ Java dùng lớp BigInteger để tránh tràn kiểu số nguyên có kích thước cố định:
+
+~~~java
 import java.math.BigInteger;
 
-public class FactorialAndBinomial {
-    static BigInteger factorial(int n) {
-        if (n < 0) {
-            throw new IllegalArgumentException("n must be nonnegative");
-        }
-        BigInteger result = BigInteger.ONE;
-        for (long factor = 2; factor <= n; factor++) {
-            result = result.multiply(BigInteger.valueOf(factor));
-        }
-        return result;
+static BigInteger factorial(int n) {
+    if (n < 0) {
+        throw new IllegalArgumentException("n must be non-negative");
     }
 
-    static BigInteger binomial(int n, int k) {
-        if (n < 0) {
-            throw new IllegalArgumentException("n must be nonnegative");
-        }
-        if (k < 0 || k > n) {
-            return BigInteger.ZERO;
-        }
-
-        int smaller = Math.min(k, n - k);
-        BigInteger result = BigInteger.ONE;
-        for (int i = 1; i <= smaller; i++) {
-            long factor = (long) n - smaller + i;
-            result = result.multiply(BigInteger.valueOf(factor))
-                .divide(BigInteger.valueOf(i));
-        }
-        return result;
+    BigInteger result = BigInteger.ONE;
+    for (int i = 2; i <= n; i++) {
+        result = result.multiply(BigInteger.valueOf(i));
     }
-
-    public static void main(String[] args) {
-        System.out.println(factorial(0)); // 1
-        System.out.println(factorial(5)); // 120
-        System.out.println(binomial(6, 3)); // 20
-        System.out.println(binomial(52, 5)); // 2598960
-        System.out.println(binomial(5, 7)); // 0
-    }
+    return result;
 }
-```
+~~~
 
-Hàm giai thừa dùng tích rỗng ban đầu bằng \(1\), nên tự xử lý đúng \(0!\) và \(1!\). Hàm tổ hợp áp dụng đối xứng và bất biến tích lũy đã chứng minh, nên mỗi phép chia đều là chia hết.
+Vòng lặp bắt đầu với \(1\), chính là giá trị của tích rỗng. Nếu \(n=0\) hoặc \(n=1\), vòng lặp không thực hiện và kết quả vẫn là \(1\).
 
-### 10.1. Đếm phép toán không đồng nhất với thời gian bit
+### Tính hệ số tổ hợp bằng tích rút gọn
 
-Tính giai thừa theo vòng lặp dùng \(O(n)\) phép nhân. Tính hệ số tổ hợp bằng cách trên dùng \(O(\min(k,n-k))\) bước nhân–chia.
-
-Tuy nhiên, các số trung gian có thể lớn. Phép nhân, chia `BigInteger` không có chi phí hằng số độc lập độ dài toán hạng. Vì vậy các đánh giá trên là số bước số học, chưa là mô tả đầy đủ thời gian theo bit.
-
-### 10.2. Giai thừa tràn kiểu cố định rất sớm
-
-\(12!=479001600\) còn vừa `int` có dấu 32 bit, nhưng \(13!=6227020800\) đã vượt.
-
-\(20!=2432902008176640000\) còn vừa `long` có dấu 64 bit, nhưng \(21!\) đã vượt kiểu này.
-
-Dùng số dấu phẩy động cũng không bảo đảm giữ đúng số nguyên lớn. Khi cần kết quả tổ hợp chính xác, phép chia gần đúng rồi làm tròn không thay thế được một thuật toán số nguyên đã chứng minh.
-
-## 11. Tính bằng Pascal và quy hoạch động
-
-Đồng nhất thức Pascal cung cấp một cách tính chỉ dùng phép cộng. Với \(0\leq k\leq n\), giữ một mảng một chiều:
-
-```text
-C[0] = 1
-C[1 .. k] = 0
-
-for row from 1 to n:
-    for j from min(row, k) down to 1:
-        C[j] = C[j] + C[j - 1]
-
-return C[k]
-```
-
-Vòng trong phải chạy **giảm dần**. Khi cập nhật \(C[j]\), giá trị \(C[j-1]\) cần thuộc hàng cũ, chưa bị thay bằng hàng mới.
-
-Ví dụ, nếu duyệt tăng dần ở hàng thứ hai, \(C[1]\) vừa thành \(2\) có thể bị dùng để cập nhật \(C[2]\), cho kết quả \(2\) thay vì \(\binom22=1\).
-
-Cách này cần \(O(nk)\) phép cộng và \(O(k)\) ô lưu trữ; có thể giảm \(k\) bằng tính đối xứng trước khi chạy.
-
-### 11.1. Khi tính theo mô-đun
-
-Nếu chỉ cần \(\binom nk\bmod m\), cập nhật Pascal bằng phép cộng rồi giảm mô-đun vẫn đúng với mọi \(m>0\).
-
-Ngược lại, không được lấy ba giai thừa theo mô-đun rồi chia tùy ý. Một mẫu số có thể không có nghịch đảo trong vành số dư, kể cả khi công thức phân số nguyên ban đầu cho kết quả nguyên.
-
-Đồng nhất thức trên số nguyên vẫn đúng, nhưng cách thực hiện phép chia phải hợp lệ trong miền tính toán đã chọn. Quy hoạch động theo Pascal tránh chính yêu cầu chia này.
-
-## 12. Tốc độ tăng và ý nghĩa trong phân tích thuật toán
-
-### 12.1. Giai thừa tạo không gian tìm kiếm lớn
-
-Một thuật toán thử mọi hoán vị của \(n\) phần tử có \(n!\) ứng viên. Việc tính được giá trị \(n!\) bằng một vòng lặp ngắn không có nghĩa có thể liệt kê từng hoán vị trong cùng số bước đó.
-
-Số bit của \(n!\) có bậc \(\Theta(n\log n)\). Có thể thấy bằng hai cận:
+Tính trực tiếp \(n!/(k!(n-k)!)\) có thể tạo ra các giai thừa rất lớn dù kết quả cuối cùng nhỏ hơn. Ta có thể dùng:
 
 \[
-n!\leq n^n,
+\binom{n}{k}
+=\frac{n(n-1)\cdots(n-k+1)}{k!}
 \]
 
-và, với \(n\) đủ lớn, ít nhất \(\lfloor n/2\rfloor\) thừa số cuối không nhỏ hơn \(n/2\):
+và tính với \(k'=\min(k,n-k)\) nhờ tính đối xứng. Mã Java sau sử dụng BigInteger:
 
-\[
-n!\geq(n/2)^{\lfloor n/2\rfloor}.
-\]
+~~~java
+import java.math.BigInteger;
 
-Lấy logarit hai phía cho bậc tăng đã nêu. Đây là lý do biểu diễn một giá trị giai thừa lớn cũng cần ngày càng nhiều bộ nhớ.
+static BigInteger binomial(int n, int k) {
+    if (n < 0 || k < 0 || k > n) {
+        throw new IllegalArgumentException("Require n >= 0 and 0 <= k <= n");
+    }
 
-### 12.2. Các cặp không có thứ tự
+    int r = Math.min(k, n - k);
+    BigInteger result = BigInteger.ONE;
 
-Số cặp hai phần tử khác nhau từ \(n\) phần tử là:
+    for (int i = 1; i <= r; i++) {
+        BigInteger numerator = BigInteger.valueOf(n - r + i);
+        result = result.multiply(numerator)
+                       .divide(BigInteger.valueOf(i));
+    }
+    return result;
+}
+~~~
 
-\[
-\binom n2=\frac{n(n-1)}2.
-\]
+Ở bước thứ \(i\), giá trị trước khi cập nhật là \(\binom{n-r+i-1}{i-1}\). Nhân với \((n-r+i)/i\) cho đúng \(\binom{n-r+i}{i}\), vì vậy phép chia ở mỗi bước là chính xác và kết quả trung gian luôn là số nguyên.
 
-Một vòng lặp xét mọi cặp \(i<j\) thực hiện đúng số lần này. Vì vậy số cặp có bậc \(\Theta(n^2)\).
+### Độ phức tạp và giới hạn số
 
-Đếm cặp có thứ tự \((i,j)\) với \(i\ne j\) sẽ cho \(n(n-1)\), gấp đôi. Điều kiện về thứ tự là một phần của mô hình đếm.
+- Vòng lặp tính \(n!\) thực hiện \(O(n)\) phép nhân số lớn.
+- Cách tính \(\binom{n}{k}\) ở trên thực hiện \(O(\min(k,n-k))\) vòng lặp.
+- Chi phí thực tế còn phụ thuộc số bit của kết quả và thuật toán nhân/chia số lớn.
+- Kiểu số nguyên có giới hạn có thể tràn; dùng BigInteger khi cần kết quả chính xác với đầu vào lớn.
+- Nếu chỉ cần kết quả modulo một số nguyên, có thể dùng thuật toán chuyên biệt cho modulo; không được tự ý chia sau khi đã lấy modulo vì phép chia có thể không khả nghịch.
 
-### 12.3. Liệt kê các tập con kích thước \(k\)
+## 12. Quy trình chọn công thức đếm
 
-Có \(\binom nk\) tập con cần tạo. Với \(k\) cố định, giá trị này có bậc \(\Theta(n^k)\) khi \(n\) tăng.
+Trước khi áp dụng giai thừa hoặc hệ số tổ hợp, hãy trả lời các câu hỏi:
 
-Nhưng nếu \(k\) cũng thay đổi theo \(n\), không thể dùng nhận xét đó như một cận đồng đều. Ví dụ \(k=n\) chỉ cho một tập con, còn tổng mọi kích thước có \(2^n\) tập con.
+1. Có bao nhiêu phần tử phân biệt ban đầu?
+2. Chọn bao nhiêu phần tử?
+3. Thứ tự của các phần tử được chọn có làm thay đổi kết quả không?
+4. Một phần tử có được chọn nhiều lần không?
+5. Có điều kiện bổ sung như vị trí cố định, nhóm bắt buộc hoặc nhóm loại trừ không?
 
-Khi đánh giá thuật toán, cần phân biệt việc **tính số lượng** với việc **xuất ra toàn bộ các đối tượng** được đếm. Chi phí xuất còn phụ thuộc kích thước mỗi đối tượng.
+Nếu chọn \(k\) phần tử phân biệt và thứ tự quan trọng, dùng \(P(n,k)\). Nếu thứ tự không quan trọng, dùng \(\binom{n}{k}\). Nếu sắp xếp tất cả \(n\) phần tử, dùng \(n!\). Nếu cho phép lặp, phải mô hình hóa số loại và vai trò của thứ tự trước khi chọn công thức.
 
-## 13. Những nhầm lẫn thường gặp
+Sau khi tính, kiểm tra miền hợp lệ của tham số và đối chiếu với một trường hợp nhỏ có thể liệt kê trực tiếp.
 
-| Nhầm lẫn | Cách hiểu đúng |
-|---|---|
-| Tích rỗng bằng \(0\) | Bằng \(1\), phần tử trung hòa của phép nhân |
-| \(0!=0\) | \(0!=1\), phù hợp tích rỗng và cách đếm kết quả rỗng |
-| Đưa một hệ số khỏi \(n\) thừa số chỉ cần nhân một lần | Hệ số trở thành lũy thừa bậc \(n\) |
-| Chọn có thứ tự và chọn tập con dùng cùng công thức | Chọn tập con cần chia số cách có thứ tự cho \(k!\) |
-| \(\binom nk\) dùng công thức giai thừa cả khi \(k>n\) | Dùng quy ước \(0\), tránh giai thừa số âm |
-| Từng thương trong công thức tích đều nguyên | Tích lũy nhân rồi chia mới có bảo đảm nguyên tại mỗi bước |
-| Chia trước trong kiểu nguyên chỉ là đổi thứ tự phép tính | Nó có thể làm mất phần lẻ và đổi kết quả |
-| Cập nhật Pascal một chiều theo chiều nào cũng được | Phải giảm dần để giữ các giá trị hàng trước |
-| Công thức tổ hợp chính xác trên số nguyên nên chia mô-đun cũng tự đúng | Cần mẫu số khả nghịch hoặc một phương pháp khác |
-| Tính được \(n!\) nhanh thì liệt kê \(n!\) trường hợp cũng nhanh | Giá trị đếm và số đối tượng cần xuất là hai công việc khác nhau |
+## 13. Bài tập tự kiểm tra
 
-## 14. Bài tập tự kiểm tra
+**Bài 1.** Viết \(\prod_{i=2}^{5}i\) thành phép nhân thông thường và tính kết quả.
 
-### Bài 1. Tích liên tiếp
+**Bài 2.** Giải thích vì sao tích rỗng được quy ước bằng \(1\), và cho biết \(0!\) bằng bao nhiêu.
 
-Viết \(5\cdot6\cdot7\cdot8\) bằng giai thừa và tính giá trị.
+**Bài 3.** Có bao nhiêu cách sắp xếp 6 cuốn sách phân biệt trên một kệ?
 
-**Đáp án:** \(8!/4!=1680\).
+**Bài 4.** Từ 9 ứng viên, có bao nhiêu cách chọn một trưởng nhóm, một thư ký và một thủ quỹ?
 
-### Bài 2. Thừa số chẵn
+**Bài 5.** Từ 9 ứng viên, có bao nhiêu cách chọn một nhóm gồm 3 người nếu không phân vai trò?
 
-Rút gọn \(\prod_{k=1}^{n}(2k)\).
+**Bài 6.** Chứng minh \(\binom{n}{k}=\binom{n}{n-k}\) bằng cách giải thích theo tập con và phần bù.
 
-**Đáp án:** \(2^n n!\).
+**Bài 7.** Dùng công thức Pascal để tính \(\binom{6}{2}\).
 
-### Bài 3. Tích các lũy thừa
+**Bài 8.** Một chuỗi bit dài 10 có đúng 4 bit bằng \(1\). Có bao nhiêu chuỗi như vậy?
 
-Tính \(\prod_{k=1}^{4}2^k\).
+### Đáp án gợi ý
 
-**Lời giải:** \(2^{1+2+3+4}=2^{10}=1024\).
+1. \(\prod_{i=2}^{5}i=2\cdot3\cdot4\cdot5=120\).
+2. Tích rỗng là phần tử đơn vị của phép nhân nên bằng \(1\). Do đó \(0!=1\).
+3. \(6!=720\) cách.
+4. Ba chức vụ khác nhau nên thứ tự có ý nghĩa: \(P(9,3)=9\cdot8\cdot7=504\) cách.
+5. Không phân vai trò nên thứ tự không quan trọng: \(\binom{9}{3}=9!/(3!6!)=84\) nhóm.
+6. Mỗi tập con có \(k\) phần tử xác định duy nhất phần bù có \(n-k\) phần tử và ngược lại. Hai tập hợp các lựa chọn có cùng số phần tử, nên hai hệ số bằng nhau.
+7. \(\binom{6}{2}=\binom{5}{1}+\binom{5}{2}=5+10=15\).
+8. Chọn 4 vị trí trong 10 vị trí để đặt bit \(1\): \(\binom{10}{4}=210\) chuỗi.
 
-### Bài 4. Chọn nhóm
+## Kết luận
 
-Có bao nhiêu nhóm hai phần tử từ bảy phần tử phân biệt?
-
-**Đáp án:** \(\binom72=7\cdot6/2=21\).
-
-### Bài 5. Vai trò khác nhau
-
-Chọn một người làm trưởng nhóm và một người khác làm thư ký từ bảy người có bao nhiêu cách? Vì sao khác bài trước?
-
-**Đáp án:** \(7\cdot6=42\). Hai vai trò phân biệt nên đổi người giữa hai vai trò tạo kết quả khác.
-
-### Bài 6. Pascal
-
-Dùng đồng nhất thức Pascal tính \(\binom53\) từ hàng thứ tư.
-
-**Đáp án:** \(\binom43+\binom42=4+6=10\).
-
-### Bài 7. Hệ số khai triển
-
-Hệ số của \(x^3y^2\) trong \((x+y)^5\) bằng bao nhiêu?
-
-**Đáp án:** \(\binom52=10\), vì chọn hai trong năm ngoặc để lấy \(y\).
-
-### Bài 8. Trường hợp biên
-
-Tính \(\binom00\), \(\binom50\), \(\binom55\), \(\binom57\).
-
-**Đáp án:** Lần lượt là \(1,1,1,0\).
-
-### Bài 9. Lỗi chia nguyên
-
-Trong bước cuối tính \(\binom63\), tại sao `(10 / 3) * 6` sai còn `(10 * 6) / 3` đúng nếu các phép nhân chưa tràn?
-
-**Đáp án:** Phép chia nguyên đầu làm \(10/3\) thành \(3\), mất phần lẻ. Nhân trước cho \(60\), rồi chia hết cho \(3\), thu \(20\).
-
-## 15. Các mốc cần nắm
-
-Tích hữu hạn gom các phép nhân theo chỉ số, với tích rỗng bằng \(1\). Giai thừa là tích các số nguyên dương liên tiếp và đếm hoán vị. Hệ số tổ hợp đếm lựa chọn không có thứ tự, xuất hiện khi loại số lần sắp thứ tự bị đếm lặp và khi khai triển lũy thừa của một tổng.
-
-Các công thức phải đi cùng điều kiện chỉ số và cách tính chính xác. Trong chương trình, đối xứng, tích lũy nhân–chia và đồng nhất thức Pascal cung cấp những phương pháp khác nhau; lựa chọn còn phụ thuộc số lớn và miền tính toán. Trong phân tích thuật toán, cần giữ rõ sự khác nhau giữa tính một con số đếm với việc duyệt toàn bộ các trường hợp mà nó biểu diễn.
+Ký hiệu tích hữu hạn biểu diễn phép nhân một dãy thừa số theo chỉ số; tích rỗng được quy ước bằng \(1\). Giai thừa là tích các số nguyên dương đến \(n\), đồng thời đếm số hoán vị của \(n\) phần tử phân biệt. Hệ số tổ hợp \(\binom{n}{k}\) đếm số cách chọn \(k\) phần tử khi thứ tự không quan trọng, có các tính chất đối xứng và truy hồi Pascal. Định lý nhị thức kết nối hệ số tổ hợp với khai triển lũy thừa của tổng hai biến. Khi giải bài toán đếm, việc xác định rõ thứ tự, khả năng lặp và số phần tử được chọn là điều kiện để dùng đúng công thức.

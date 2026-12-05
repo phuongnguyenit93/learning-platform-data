@@ -1,390 +1,747 @@
 # Nhiều tham số kiểu và quan hệ giữa các tham số
 
-## 1. Khái niệm: một kiểu generic có thể mô tả nhiều vai trò
+> **Chương:** Kiểu generic — **Module:** `JAVA_VERSION_JAVA5`. Java 5 đưa *generics* vào ngôn ngữ; từ đó, một kiểu hoặc phương thức có thể khai báo nhiều tham số kiểu và mô tả quan hệ giữa dữ liệu đầu vào, đầu ra, khóa, giá trị hoặc các phần tử trong một cấu trúc. Bài học chỉ tập trung vào các cơ chế vẫn hữu ích trong Java hiện đại. Những ví dụ dùng API/cú pháp xuất hiện sau Java 5 sẽ được ghi rõ.
 
-Một đối tượng có thể chứa nhiều thành phần giữ những vai trò khác nhau: khóa và giá trị, yêu cầu và phản hồi, phần tử thứ nhất và phần tử thứ hai. Nếu tất cả đều dùng một tham số kiểu `T`, ta có thể vô tình ép các vai trò ấy về cùng một kiểu khai báo. Nếu dùng `Object`, chương trình lại mất thông tin kiểu cần thiết khi đọc dữ liệu.
+## 1. Mục tiêu học tập
 
-Nhiều tham số kiểu cho phép mô tả từng vai trò riêng và chỉ bổ sung quan hệ khi bài toán thực sự cần:
+Sau bài này, bạn có thể:
 
-```java
-// Khai báo minh họa; chưa phải chương trình chạy độc lập.
-final class Pair<A, B> {
+1. Khai báo lớp, giao diện và phương thức có từ hai tham số kiểu trở lên, chẳng hạn `Pair<A, B>`, `Map<K, V>` và `BiFunction<T, U, R>`.
+2. Phân biệt **tham số kiểu độc lập** với **tham số kiểu có quan hệ** qua việc lặp lại tên kiểu, giới hạn `extends` và wildcard.
+3. Chỉ rõ kiểu nào được giữ nguyên, kiểu nào được chuyển đổi, và kiểu nào phải là kiểu con của kiểu khác trong chữ ký API.
+4. Sử dụng type inference, bounded type parameter và quy tắc PECS để thiết kế phương thức generic linh hoạt mà vẫn an toàn kiểu.
+5. Nhận diện các giới hạn do *type erasure*, tính bất biến (*invariance*) của generics và các lỗi thiết kế API thường gặp.
+
+## 2. Bức tranh tổng quát: nhiều tham số kiểu dùng để làm gì?
+
+Tham số kiểu là một **biến biểu diễn kiểu**, được khai báo trong dấu `<...>`. Lớp `List<E>` có một tham số kiểu; `Map<K, V>` có hai; `BiFunction<T, U, R>` có ba. Mỗi tham số đại diện cho **một vai trò** trong hợp đồng API.
+
+| Ví dụ | Ý nghĩa của các tham số | Quan hệ được diễn đạt |
+|---|---|---|
+| `Pair<A, B>` | `A` là kiểu phần tử thứ nhất, `B` là kiểu phần tử thứ hai | Hai vị trí có thể chứa hai kiểu khác nhau |
+| `Map<K, V>` | `K` là kiểu khóa, `V` là kiểu giá trị | Mỗi entry ghép một khóa kiểu `K` với giá trị kiểu `V` |
+| `Map.Entry<K, V>` | Khóa và giá trị của **cùng một entry** | `getKey()` trả `K`; `getValue()` trả `V` |
+| `Function<T, R>` | `T` là đầu vào, `R` là kết quả | Một lời gọi `apply(T)` tạo ra `R` |
+| `BiFunction<T, U, R>` | Hai kiểu đầu vào `T`, `U` và một kiểu kết quả `R` | `apply(T, U)` trả `R` |
+| `Repository<ID, ENTITY>` (do ứng dụng khai báo) | Kiểu định danh và kiểu thực thể | `findById(ID)` trả về thực thể cùng kiểu `ENTITY` |
+
+`Map` và `Map.Entry` đã có từ trước Java 5 nhưng được **bổ sung generic** ở Java 5. `Function`/`BiFunction` là các giao diện của Java 8; chúng minh họa rõ cách những hợp đồng generics từ Java 5 tiếp tục được sử dụng hiện nay.
+
+Điều cần phân biệt:
+
+- **Độc lập:** `Pair<String, Integer>` có hai kiểu khác nhau; `A` và `B` không bắt buộc có quan hệ kế thừa.
+- **Đồng nhất ở các vị trí:** nếu một phương thức dùng cùng biến kiểu `T` ở nhiều vị trí, compiler tìm một kiểu `T` thỏa mãn tất cả các ràng buộc.
+- **Giới hạn:** `<T extends Number>` chỉ chấp nhận kiểu thỏa mãn giới hạn trên `Number`.
+- **Quan hệ giữa hai biến kiểu:** `<Parent, Child extends Parent>` phát biểu rõ `Child` phải tương thích như kiểu con của `Parent`.
+- **Hướng truyền dữ liệu:** `? extends T` mô tả nguồn tạo ra giá trị đọc được như `T`; `? super T` mô tả đích có thể nhận giá trị kiểu `T`.
+
+Tên `K`/`V` hoặc `A`/`B` chỉ là quy ước, không có ý nghĩa đặc biệt với JVM. **Chính vị trí xuất hiện và ràng buộc của chúng** tạo nên hợp đồng kiểu.
+
+## 3. Khai báo lớp với hai tham số kiểu
+
+### 3.1. `Pair<A, B>`: hai thành phần có kiểu độc lập
+
+Ví dụ một lớp chứa mã yêu cầu và số lần thử:
+
+~~~java
+public final class Pair<A, B> {
     private final A first;
     private final B second;
 
-    Pair(A first, B second) {
+    private Pair(A first, B second) {
         this.first = first;
         this.second = second;
     }
 
-    A first() {
+    public static <X, Y> Pair<X, Y> of(X first, Y second) {
+        return new Pair<>(first, second);
+    }
+
+    public A first() {
         return first;
     }
 
-    B second() {
+    public B second() {
         return second;
     }
 }
-```
+~~~
 
-Trong `Pair<String, Integer>`:
+Sử dụng lớp:
 
-- `A`, `B` là **tham số kiểu** trong khai báo.
-- `String`, `Integer` là **đối số kiểu** được truyền vào.
-- `first()` trả về `String`, `second()` trả về `Integer` theo góc nhìn của trình biên dịch.
-- Vị trí có ý nghĩa: `Pair<String, Integer>` khác `Pair<Integer, String>`.
+~~~java
+Pair<String, Integer> attempt = Pair.of("JOB-17", 3);
 
-Các tên `A`, `B`, `K`, `V` là quy ước đặt tên, không phải từ khóa. Tên `K` thường gợi ý khóa, `V` gợi ý giá trị; Java không tự suy ra quan hệ chỉ từ các chữ cái ấy.
+String jobId = attempt.first();
+int retries = attempt.second(); // Unboxing Integer -> int.
 
-Generics xuất hiện từ Java 5 và các nguyên tắc trong bài vẫn dùng được trên Java hiện đại. Chương trình thực hành được viết để biên dịch bằng Java 17 trở lên, không cần thư viện ngoài.
+Pair<Long, String> user = Pair.of(101L, "Minh");
+Long id = user.first();
+String name = user.second();
 
-## 2. Vì sao phải khai báo quan hệ rõ ràng?
+// Pair<String, Integer> invalid = Pair.of(123, "JOB-17");
+// Lỗi biên dịch: kiểu của hai thành phần không đúng hợp đồng khai báo.
+~~~
 
-Xét hợp đồng quen thuộc `Map<K, V>`: `K` mô tả kiểu khóa, `V` mô tả kiểu giá trị. `Map<String, Integer>` có thể ánh xạ tên mặt hàng sang số lượng. Hai vai trò dùng hai kiểu khác nhau; không có yêu cầu `Integer` phải kế thừa `String`.
+Điểm đáng chú ý:
 
-Hai tham số giúp trình biên dịch kiểm tra việc dùng từng vai trò nhất quán. Tuy nhiên, chúng không tự chứng minh quan hệ nghiệp vụ như “giá trị này thuộc đúng khách hàng có mã khóa này”.
+- `Pair<A, B>` có **hai tham số kiểu ở cấp lớp**. Bên trong lớp, `A` và `B` xuất hiện trong kiểu của trường, tham số constructor và kiểu trả về.
+- `Pair<String, Integer>` và `Pair<Long, String>` dùng **cùng một định nghĩa lớp** với các kiểu cụ thể khác nhau.
+- `static <X, Y> Pair<X, Y> of(...)` có **tham số kiểu riêng của phương thức static**. Phương thức static không thể tham chiếu trực tiếp `A`/`B` của từng đối tượng; vì thế nó tự khai báo `<X, Y>`.
+- `new Pair<>(...)` dùng toán tử diamond (Java 7+). Với Java 5, phải chỉ rõ kiểu ở lời gọi constructor: `new Pair<X, Y>(first, second)`.
+- Hai trường `final` giúp tham chiếu trong `Pair` không bị gán lại sau khi tạo; nhưng nếu đối tượng mà một trường trỏ tới là mutable, bản thân đối tượng ấy vẫn có thể thay đổi. Đó là **bất biến nông**, không phải bất biến sâu.
 
-Ví dụ, nếu hai mã khách hàng đều có kiểu `String`, việc truyền nhầm mã vẫn hợp lệ về kiểu Java. Quan hệ về quyền sở hữu, số tiền dương hoặc khóa trùng phải được xử lý bằng mô hình miền và kiểm tra dữ liệu phù hợp.
+Trong Java hiện đại, một cấu trúc dữ liệu đơn giản cũng có thể biểu diễn bằng `record Pair<A, B>(A first, B second) {}` (records được chuẩn hóa ở Java 16). Generics và quan hệ `A`/`B` vẫn giữ nguyên; `record` chỉ rút gọn phần khai báo dữ liệu.
 
-Trước khi viết API, hãy xác định cần hợp đồng nào:
+### 3.2. Khi nào chọn hai tham số thay vì một?
 
-| Nhu cầu | Cách biểu diễn | Điều được kiểm tra |
-| --- | --- | --- |
-| Hai vai trò độc lập | `Pair<A, B>` | Mỗi vị trí giữ kiểu đã chọn |
-| Hai vị trí dùng cùng kiểu khai báo | `Pair<T, T>` | Cả hai được nhìn qua cùng `T` |
-| Kiểu thứ hai có giới hạn là kiểu thứ nhất | `<T, U extends T>` | Đối số của `U` phải thỏa giới hạn `T` |
-| Giá trị cung cấp khóa có kiểu tương ứng | `<K, V extends Keyed<K>>` | `V` phải thực hiện hợp đồng `Keyed<K>` |
+Nếu hai giá trị **có thể khác kiểu**, dùng `<A, B>`. Nếu mọi vị trí **phải vận hành theo cùng một kiểu được tham số hóa**, dùng một biến kiểu `<T>` lặp lại ở những vị trí đó.
 
-Các quan hệ này là phần khác nhau của thiết kế, không phải những cách viết thay thế tùy ý.
+~~~java
+// Hai vai trò độc lập:
+Pair<String, Integer> productQuantity = Pair.of("SSD", 2);
 
-## 3. Hai tham số độc lập không có nghĩa là hai kiểu bắt buộc khác nhau
+// Hai giá trị đều được nhìn dưới cùng một kiểu trong API:
+Pair<String, String> endpoints = Pair.of("api-a", "api-b");
+~~~
 
-Khai báo `Pair<A, B>` không nêu giới hạn tường minh cho `A` và `B`; giới hạn trên mặc định của từng tham số là `Object`. Không có quan hệ kế thừa nào được khai báo giữa chúng.
+Một biến `T` lặp lại ở nhiều tham số **không đảm bảo hai đối số có cùng lớp runtime chính xác**. Compiler có thể chọn một kiểu cha chung. Ví dụ, `String` và `Integer` đều gán được cho `Object` nên phương thức `<T>` nhận hai `T` vẫn có thể nhận chúng khi `T` được suy luận thành `Object`. Điều được đảm bảo là **tương thích kiểu theo hợp đồng compile-time**, không phải đồng nhất lớp runtime.
 
-Các cách dùng sau đều hợp lệ với lớp `Pair` ở trên:
+## 4. Mối quan hệ được tạo ra khi dùng cùng tên kiểu
 
-```java
-// Các câu lệnh minh họa đặt bên trong một phương thức.
-Pair<String, Integer> stock = new Pair<>("Book", 7);
-Pair<String, String> names = new Pair<>("Lan", "Mai");
-Pair<Number, Integer> amounts = new Pair<>(2.5, 8);
-```
+Giả sử ta muốn nối các phần tử vào danh sách đích:
 
-`A` và `B` có thể nhận cùng một đối số kiểu hoặc các đối số khác nhau. Với `amounts`, việc `Integer` là kiểu con của `Number` chỉ là một lựa chọn hợp lệ của người dùng; lớp `Pair<A, B>` không yêu cầu điều đó.
+~~~java
+import java.util.ArrayList;
+import java.util.List;
 
-Trong phần thân lớp, trình biên dịch không cho phép tùy tiện chuyển `B` thành `A`:
-
-```java
-// Minh họa lỗi; đoạn này cố ý không biên dịch.
-static <A, B> A wrong(B value) {
-    return value;
-}
-```
-
-Nếu phương thức này hợp lệ, người gọi có thể chọn `A = String`, `B = Integer` và nhận một số nguyên qua kiểu trả về `String`. Vì không có hợp đồng bảo đảm chuyển đổi đó, lỗi được phát hiện khi biên dịch.
-
-Cũng không thể gọi một phương thức đặc thù như `length()` trên `A` chỉ vì một lần sử dụng đã chọn `A = String`. Thân generic phải hợp lệ với mọi đối số kiểu được khai báo cho phép, không chỉ một trường hợp cụ thể.
-
-## 4. Dùng lại cùng một tham số: cùng kiểu nhìn thấy, chưa chắc cùng lớp thực tế
-
-Khi một API thực sự cần cùng kiểu ở nhiều vị trí, dùng lại một tham số kiểu:
-
-```java
-// Phương thức minh họa, đặt bên trong một lớp có định nghĩa Pair.
-static <T> Pair<T, T> sameType(T first, T second) {
-    return new Pair<>(first, second);
-}
-```
-
-Phương thức có **một** tham số kiểu `T`, dù `T` xuất hiện nhiều lần. Các vị trí đầu vào và đầu ra liên hệ qua cùng tham số đó.
-
-Tuy nhiên, “cùng `T`” không có nghĩa là hai đối tượng phải có cùng kết quả `getClass()`:
-
-```java
-// Ví dụ minh họa bên trong một phương thức.
-Pair<Number, Number> numbers =
-        new Pair<Number, Number>(Integer.valueOf(1), Double.valueOf(2.5));
-```
-
-Cả `Integer` lẫn `Double` đều dùng được ở vị trí `Number`. Hai thành phần cùng được nhìn qua kiểu `Number`, nhưng lớp thực tế khác nhau.
-
-Tương tự, suy luận kiểu khi gọi phương thức generic có thể tìm một kiểu chung phù hợp cho các đối số, tùy ngữ cảnh. Đừng dùng chữ ký `sameType(T, T)` để khẳng định rằng người gọi chỉ có thể đưa vào hai đối tượng cùng lớp thực tế.
-
-Nếu cần kiểm tra lớp thực tế hoặc điều kiện nghiệp vụ khác, hãy đặt tên và triển khai điều kiện ấy rõ ràng. Đó là yêu cầu bổ sung, không phải bảo đảm sẵn có của việc lặp lại `T`.
-
-## 5. Quan hệ trực tiếp: tham số sau được giới hạn bởi tham số trước
-
-Khai báo sau biểu diễn một giới hạn giữa hai tham số:
-
-```java
-// Phương thức minh họa, đặt bên trong một lớp có định nghĩa Pair.
-static <T, U extends T> T secondAsBase(Pair<T, U> pair) {
-    return pair.second();
-}
-```
-
-Đọc từ trái sang phải:
-
-1. Chọn `T`.
-2. Chọn `U` sao cho `U` thỏa giới hạn trên `T`.
-3. Thành phần thứ hai có kiểu `U`, nên có thể trả về qua kiểu `T`.
-
-Ví dụ, `T = Number`, `U = Integer` là một lựa chọn hợp lệ. `T = Number`, `U = Number` cũng hợp lệ: `extends` ở đây không bắt buộc là kiểu con nghiêm ngặt.
-
-`extends` trong khai báo tham số kiểu biểu diễn giới hạn trên, dùng được cả khi giới hạn là một interface. Không thay bằng `implements`.
-
-Chiều ngược lại không được bảo đảm:
-
-```java
-// Minh họa lỗi; đoạn này cố ý không biên dịch.
-static <T, U extends T> U wrongDirection(T value) {
-    return value;
-}
-```
-
-Nếu `T` là `Number`, `U` là `Integer`, một `T` vẫn có thể đang trỏ tới `Double`. Có giới hạn `U extends T` chỉ bảo đảm chuyển từ `U` sang `T`; nó không biến mọi `T` thành `U`.
-
-Không dùng phép ép kiểu để che đi thiếu sót trong hợp đồng. Hãy đổi kiểu trả về, thêm bước chuyển đổi có ý nghĩa, hoặc thiết kế lại yêu cầu.
-
-## 6. Quan hệ phụ thuộc: kiểu giá trị gắn với kiểu khóa
-
-Một quan hệ hữu ích hơn trong thiết kế API là: mỗi giá trị biết khóa của chính nó, và khóa ấy phải có kiểu `K`.
-
-```java
-// Các khai báo minh họa; chương trình đầy đủ nằm ở phần thực hành.
-interface Keyed<K> {
-    K key();
-}
-
-final class Index<K, V extends Keyed<K>> {
-    // Có thể gọi key() trên V và nhận kết quả kiểu K.
-}
-```
-
-Ở đây:
-
-- `K` là kiểu khóa.
-- `V` là kiểu giá trị.
-- `V extends Keyed<K>` nối hai vai trò: mọi `V` được chấp nhận phải cung cấp một khóa có kiểu `K`.
-
-Nếu `Product implements Keyed<String>`, thì `Index<String, Product>` hợp lệ. `Index<Integer, Product>` không hợp lệ vì `Product` không thực hiện `Keyed<Integer>`.
-
-Mối liên hệ này cho phép thiết kế `put(V value)` tự lấy khóa từ `value.key()`. Người gọi không cần truyền thêm một khóa rời có thể không khớp với chính đối tượng.
-
-Dù vậy, giới hạn kiểu vẫn không chứng minh rằng khóa duy nhất, ổn định hoặc khác `null`. Chương trình bên dưới kiểm tra `null`; đối tượng `Product` giữ khóa trong trường `final`. Với dữ liệu do hệ thống khác cung cấp, vẫn cần chính sách phù hợp về khóa trùng và tính bất biến.
-
-## 7. Phương thức dùng nhiều tham số có thể biến đổi quan hệ đầu vào–đầu ra
-
-Không phải cứ có nhiều tham số kiểu là cần giới hạn `extends`. Đôi khi quan hệ nằm ở cách dùng lại và đổi vị trí các tham số:
-
-```java
-// Phương thức minh họa, đặt bên trong một lớp có định nghĩa Pair.
-static <A, B> Pair<B, A> swap(Pair<A, B> source) {
-    return new Pair<>(source.second(), source.first());
-}
-```
-
-Với đầu vào `Pair<String, Integer>`, kết quả có kiểu `Pair<Integer, String>`. `A` và `B` vẫn độc lập, nhưng chữ ký giữ được mối liên hệ chính xác giữa đầu vào và đầu ra.
-
-Một API trả về `Pair<Object, Object>` sẽ làm mất mối liên hệ này. Người gọi phải tự khôi phục thông tin kiểu hoặc ép kiểu, dù phương thức đã biết chính xác thành phần nào được chuyển sang đâu.
-
-Tham số kiểu của phương thức được khai báo trước kiểu trả về: `static <A, B> Pair<B, A> ...`. Phương thức `static` tự khai báo các tham số cần dùng; nó không thể trực tiếp dùng tham số kiểu của một đối tượng thuộc lớp bao ngoài.
-
-Tránh đặt tham số kiểu của phương thức trùng tên tham số của lớp khi chúng không cùng vai trò. Hai chữ `T` ở hai phạm vi có thể là hai biến kiểu khác nhau; tên giống nhau không tạo quan hệ giữa chúng.
-
-## 8. Thực hành: chương trình đầy đủ và kết quả
-
-Lưu nguyên chương trình sau vào `MultipleTypeParametersDemo.java`:
-
-```java
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Objects;
-
-public class MultipleTypeParametersDemo {
-    static final class Pair<A, B> {
-        private final A first;
-        private final B second;
-
-        Pair(A first, B second) {
-            this.first = first;
-            this.second = second;
-        }
-
-        A first() {
-            return first;
-        }
-
-        B second() {
-            return second;
-        }
-    }
-
-    interface Keyed<K> {
-        K key();
-    }
-
-    static final class Product implements Keyed<String> {
-        private final String id;
-        private final String name;
-
-        Product(String id, String name) {
-            this.id = Objects.requireNonNull(id);
-            this.name = Objects.requireNonNull(name);
-        }
-
-        @Override
-        public String key() {
-            return id;
-        }
-
-        String name() {
-            return name;
-        }
-    }
-
-    static final class Index<K, V extends Keyed<K>> {
-        private final Map<K, V> values = new HashMap<>();
-
-        void put(V value) {
-            V checked = Objects.requireNonNull(value);
-            K key = Objects.requireNonNull(checked.key());
-            values.put(key, checked);
-        }
-
-        V get(K key) {
-            return values.get(key);
-        }
-    }
-
-    static <A, B> Pair<B, A> swap(Pair<A, B> source) {
-        return new Pair<>(source.second(), source.first());
-    }
-
-    static <T, U extends T> T secondAsBase(Pair<T, U> pair) {
-        return pair.second();
+public class AppendExample {
+    static <T> void append(List<T> destination, List<? extends T> source) {
+        destination.addAll(source);
     }
 
     public static void main(String[] args) {
-        Pair<String, Integer> item = new Pair<>("Book", 7);
-        System.out.println(item.first() + ":" + item.second());
+        List<Number> numbers = new ArrayList<>();
+        List<Integer> integers = List.of(1, 2, 3);
 
-        Pair<Number, Integer> related = new Pair<>(2.5, 8);
-        Number widened = secondAsBase(related);
-        System.out.println(widened);
-
-        Index<String, Product> catalog = new Index<>();
-        catalog.put(new Product("p-1", "Pencil"));
-        Product found = catalog.get("p-1");
-        System.out.println(found.name());
-
-        Pair<Integer, String> reversed = swap(item);
-        System.out.println(reversed.first() + ":" + reversed.second());
-
-        Pair<Number, Number> common =
-                new Pair<Number, Number>(Integer.valueOf(1), Double.valueOf(2.5));
-        System.out.println(common.first().getClass().getSimpleName()
-                + "/" + common.second().getClass().getSimpleName());
+        append(numbers, integers);
+        System.out.println(numbers); // [1, 2, 3]
     }
 }
-```
+~~~
 
-Biên dịch và chạy trong thư mục chứa tệp:
+`T` xuất hiện ở **hai tham số**: đích chứa `T`, nguồn chứa các phần tử thuộc một kiểu con của `T`. Ở lời gọi trên, `T` có thể là `Number`. Không cần ép kiểu; compiler chứng minh rằng mỗi phần tử của `List<Integer>` có thể thêm vào `List<Number>`.
 
-```shell
-javac --release 17 -encoding UTF-8 MultipleTypeParametersDemo.java
-java MultipleTypeParametersDemo
-```
+`List.of` ra đời ở Java 9; thay bằng `Arrays.asList(1, 2, 3)` nếu cần chạy ví dụ trên môi trường Java cũ. Phần generic `<T>` và `? extends T` xuất hiện từ Java 5.
 
-Stdout chính xác:
+**Vì sao không chỉ dùng `List<?>` cho cả hai bên?**
 
-```text
-Book:7
-8
-Pencil
-7:Book
-Integer/Double
-```
+~~~java
+// Ý tưởng không an toàn:
+// static void appendUnknown(List<?> target, List<?> source) {
+//     target.add(source.get(0)); // Không biên dịch.
+// }
+~~~
 
-Giải thích từng kết quả:
+Mỗi ký hiệu `?` có thể là **một kiểu chưa biết khác nhau**. Compiler không có bằng chứng rằng phần tử lấy từ `source` an toàn để chèn vào `target`. Một biến kiểu được **đặt tên** như `T` giúp biểu diễn và ràng buộc các vị trí với nhau.
 
-1. `item` giữ hai vai trò độc lập: tên kiểu `String` và số lượng kiểu `Integer`.
-2. Thành phần thứ hai của `related` là `Integer`; giới hạn `U extends T` cho phép trả về qua `Number`. Giá trị vẫn là số `8`.
-3. `catalog.put` lấy khóa `String` trực tiếp từ `Product`; truy vấn khóa đã thêm trả về `Product` mà không cần ép kiểu.
-4. `swap` đổi cả thứ tự giá trị lẫn vị trí các đối số kiểu trong kết quả.
-5. Hai vị trí cùng khai báo qua `Number` nhưng đang giữ các đối tượng thuộc hai lớp thực tế khác nhau.
+**Nguyên tắc:** nếu cần diễn đạt quan hệ giữa đầu vào và đầu ra, hoặc giữa nhiều tham số, thường cần biến kiểu được đặt tên (`T`, `K`, `V`, ...) thay vì dùng wildcard độc lập khắp nơi.
 
-`Index` là ví dụ hợp đồng kiểu, chưa phải kho lưu trữ hoàn chỉnh. Việc thêm một giá trị có khóa đã tồn tại thay thế giá trị cũ theo `Map.put`. `get` trả về `null` khi không có khóa; ví dụ biết chắc khóa đã được thêm trước khi gọi `name()`. Khi dùng trong ứng dụng, cần xử lý trường hợp không tìm thấy.
+## 5. Phương thức có nhiều tham số kiểu: `<A, B, R>`
 
-## 9. Những cách dùng cố ý gây lỗi biên dịch
+Một phương thức generic có thể khai báo các tham số kiểu **độc lập với kiểu của lớp chứa nó**. Xét bài toán ghép hai danh sách theo từng vị trí và tạo ra một kết quả mới.
 
-Các đoạn dưới đây dùng các kiểu đã định nghĩa trong chương trình đầy đủ. Chúng là ví dụ lỗi, không chèn đồng thời vào chương trình đang chạy.
+### 5.1. Ví dụ `zipWith`: hai nguồn, một kết quả
 
-### Sai vị trí đối số kiểu
+~~~java
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiFunction;
 
-```java
-Pair<Integer, String> wrong =
-        new Pair<Integer, String>("Book", 7);
-```
+public class ZipWithExample {
+    static <A, B, R> List<R> zipWith(
+            List<? extends A> left,
+            List<? extends B> right,
+            BiFunction<? super A, ? super B, ? extends R> combine) {
 
-Constructor cần `Integer` rồi `String`, nhưng nhận `String` rồi `Integer`. Dấu phẩy trong `<A, B>` không làm mất thứ tự.
+        if (left.size() != right.size()) {
+            throw new IllegalArgumentException("Hai danh sách phải cùng kích thước");
+        }
 
-### Sai quan hệ giữa khóa và giá trị
+        List<R> result = new ArrayList<>();
+        for (int i = 0; i < left.size(); i++) {
+            R item = combine.apply(left.get(i), right.get(i));
+            result.add(item);
+        }
+        return result;
+    }
 
-```java
-Index<Integer, Product> wrong = new Index<>();
-```
+    public static void main(String[] args) {
+        List<String> names = List.of("Bút", "Vở", "Sách");
+        List<Integer> quantities = List.of(4, 2, 1);
 
-`Product` thực hiện `Keyed<String>`, không thỏa giới hạn `Keyed<Integer>`.
+        List<String> summaries = zipWith(
+                names,
+                quantities,
+                (name, quantity) -> name + ": " + quantity
+        );
 
-### Không có tính hiệp biến tự động
+        System.out.println(summaries);
+        // [Bút: 4, Vở: 2, Sách: 1]
+    }
+}
+~~~
 
-```java
-Pair<String, Integer> narrow = new Pair<>("Book", 7);
-Pair<Object, Number> broad = narrow;
-```
+Trong lời gọi này, có thể hiểu `A = String`, `B = Integer` và `R = String`:
 
-Dù `String` là kiểu con của `Object` và `Integer` là kiểu con của `Number`, `Pair<String, Integer>` không tự trở thành kiểu con của `Pair<Object, Number>`. Các đối số kiểu của lớp generic trong ví dụ là bất biến (invariant).
+| Vị trí | Quan hệ kiểu |
+|---|---|
+| `List<? extends A> left` | Cung cấp phần tử đọc được như kiểu `A` |
+| `List<? extends B> right` | Cung cấp phần tử đọc được như kiểu `B` |
+| `BiFunction<? super A, ? super B, ? extends R>` | Nhận dữ liệu thuộc kiểu `A`/`B` và tạo kết quả đọc được như `R` |
+| `List<R>` | Kết quả luôn là danh sách phần tử thuộc kiểu `R` |
 
-Muốn mở rộng cách nhìn để đọc dữ liệu, có thể biểu diễn giới hạn bằng wildcard:
+Vì sao cần **ba** tham số kiểu? Hai đầu vào có thể khác kiểu và đầu ra có thể là kiểu thứ ba. Nếu dùng một `T` cho tất cả, API sẽ mất khả năng diễn đạt sự khác biệt này hoặc cần ép kiểu không cần thiết.
 
-```java
-// Minh họa hợp lệ trong một phương thức có biến narrow như trên.
-Pair<? extends Object, ? extends Number> view = narrow;
-Object first = view.first();
-Number second = view.second();
-```
+`BiFunction` và lambda ra đời ở Java 8, `List.of` ở Java 9; chúng vẫn sử dụng cú pháp khai báo generic đã có từ Java 5. Hàm trên cố ý ném lỗi khi hai danh sách khác số phần tử để tránh lặng lẽ làm mất dữ liệu. Một API khác có thể chọn chính sách ghép đến độ dài nhỏ hơn, nhưng nên nêu rõ trong hợp đồng.
 
-Hai wildcard ở hai vị trí không tự nối với nhau bằng một tên chung. Nếu cần diễn đạt quan hệ giữa nhiều vị trí đầu vào–đầu ra, tham số kiểu có tên như trong `swap` thường thể hiện hợp đồng rõ hơn. Việc thiết kế đầy đủ wildcard là một chủ đề riêng.
+### 5.2. Định nghĩa kiểu ở đâu?
 
-### Dùng kiểu nguyên thủy làm đối số kiểu
+~~~java
+class Holder<T> {
+    private final T value;
 
-```java
-Pair<String, int> wrong;
-```
+    Holder(T value) {
+        this.value = value;
+    }
 
-Đối số kiểu phải là kiểu tham chiếu; dùng `Integer` thay cho `int`. Trong ví dụ chạy được, hằng số `7` được boxing thành `Integer` ở vị trí tương ứng.
+    // R là biến kiểu của phương thức, có thể khác T của lớp.
+    <R> R convert(java.util.function.Function<? super T, ? extends R> mapper) {
+        return mapper.apply(value);
+    }
 
-## 10. Cách lựa chọn hợp đồng và tự kiểm tra
+    // U là biến kiểu riêng của phương thức static.
+    static <U> Holder<U> of(U value) {
+        return new Holder<>(value);
+    }
+}
+~~~
 
-Khi thiết kế một kiểu hoặc phương thức generic:
+- `T` tồn tại trong **phạm vi của lớp `Holder<T>`**.
+- `R` tồn tại trong **phạm vi phương thức `convert`**, diễn đạt kiểu kết quả chuyển đổi.
+- `U` tồn tại trong **phạm vi phương thức static `of`**. Phương thức static không dùng được `T` của đối tượng mà không tự khai báo biến kiểu.
+- Có thể viết tên biến kiểu khác nhau theo vai trò, chẳng hạn `ID`, `ENTITY`, `IN`, `OUT`; chúng vẫn là biến kiểu hợp lệ của Java.
 
-1. Xác định các vai trò dữ liệu. Nếu chúng thay đổi độc lập, khai báo các tham số độc lập.
-2. Chỉ dùng lại cùng một tham số khi cần giữ một kiểu khai báo chung giữa các vị trí.
-3. Chỉ thêm giới hạn phụ thuộc khi thuật toán thực sự cần dùng bảo đảm đó, chẳng hạn chuyển `U` sang `T` hoặc gọi `V.key()` để nhận `K`.
-4. Theo dõi tham số xuất hiện ở đầu vào và đầu ra. Chữ ký nên giữ được thông tin mà người gọi cần, như `Pair<A, B>` thành `Pair<B, A>`.
-5. Tách quan hệ kiểu khỏi quy tắc về giá trị. Hai đối tượng cùng kiểu khóa vẫn có thể chứa khóa sai nghiệp vụ.
-6. Giữ tên và số tham số đủ rõ. Nếu API có nhiều chữ cái khó liên hệ với bài toán, cân nhắc dùng tên theo vai trò hoặc một kiểu miền có tên rõ nghĩa.
+Tránh viết một phương thức `<T>` nằm bên trong lớp `Holder<T>` chỉ để tái sử dụng chữ `T`: trong phạm vi phương thức, `T` mới có thể **che khuất** `T` của lớp và gây hiểu nhầm. Chọn tên khác khi vai trò khác nhau.
 
-Bài tập:
+## 6. Tương tác giữa hai tham số của `Map<K, V>`
 
-- Thay `Product` bằng một kiểu `Invoice implements Keyed<Long>`. Khai báo `Index` tương ứng và giải thích vì sao kiểu khóa phải là `Long`.
-- Viết `keepFirst(Pair<T, U>)` với `U extends T`, trả về `T`. Sau đó thử đổi kiểu trả về thành `U` và giải thích lỗi mà không dùng phép ép kiểu.
-- Dự đoán kiểu của `swap(swap(item))`. Kiểm tra bằng phép gán vào `Pair<String, Integer>`.
-- Tạo `Pair<Number, Number>` giữ `Integer` và `Double`. Giải thích sự khác nhau giữa đối số kiểu được khai báo và lớp thực tế của từng đối tượng.
+`Map<K, V>` là ví dụ thực tế nhất về một API hai tham số kiểu. Khi sử dụng:
 
-## Tài liệu đối chiếu
+~~~java
+import java.util.HashMap;
+import java.util.Map;
 
-- [Java Language Specification — Type Variables (§4.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4): đối chiếu cú pháp khai báo biến kiểu và giới hạn.
-- [Java Language Specification — Parameterized Types (§4.5)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5): đối chiếu việc truyền đối số kiểu vào kiểu generic.
-- [Java API — Map<K,V>](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): ví dụ thư viện chuẩn về hai vai trò khóa–giá trị và hành vi lưu trữ ánh xạ.
+Map<String, Integer> stock = new HashMap<>();
+stock.put("keyboard", 12);
+stock.put("monitor", 3);
+
+Integer keyboardCount = stock.get("keyboard");
+for (Map.Entry<String, Integer> entry : stock.entrySet()) {
+    String sku = entry.getKey();
+    Integer count = entry.getValue();
+    System.out.println(sku + " = " + count);
+}
+~~~
+
+Chữ ký của các phương thức và cấu trúc bên trong đã liên kết vai trò của `K` và `V`:
+
+- `put(K key, V value)` nhận khóa và giá trị với kiểu được khai báo.
+- `get(Object key)` trả `V` (hoặc `null`), vì chữ ký `Map.get` cố ý nhận `Object` thay vì `K`. **Đừng suy luận** rằng Java luôn buộc đối số truy vấn `get` có kiểu `K` ở thời điểm biên dịch.
+- `entrySet()` cho phép duyệt `Set<Map.Entry<K, V>>`, trong đó `getKey()` có kiểu `K` và `getValue()` có kiểu `V`.
+- `Map<K, V>` không tự đảm bảo mọi giá trị `V` là duy nhất hoặc khóa và giá trị có quan hệ nghiệp vụ cụ thể; nó chủ yếu mô tả **kiểu của từng vai trò**.
+
+### 6.1. Biến đổi cấu trúc kết quả: `Map<K, V>` thành `Map<V, List<K>>`
+
+Nếu nhiều khóa cùng trỏ đến một giá trị, đảo map thành `Map<V, K>` có thể làm mất khóa. Phương thức sau nhóm tất cả các khóa theo giá trị:
+
+~~~java
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public class GroupKeysExample {
+    static <K, V> Map<V, List<K>> groupKeysByValue(Map<K, V> source) {
+        Map<V, List<K>> result = new HashMap<>();
+
+        for (Map.Entry<K, V> entry : source.entrySet()) {
+            result.computeIfAbsent(
+                    entry.getValue(),
+                    ignored -> new ArrayList<>()
+            ).add(entry.getKey());
+        }
+        return result;
+    }
+
+    public static void main(String[] args) {
+        Map<String, Integer> source = Map.of(
+                "job-A", 200,
+                "job-B", 200,
+                "job-C", 404
+        );
+
+        Map<Integer, List<String>> grouped = groupKeysByValue(source);
+        System.out.println(grouped.get(200)); // [job-A, job-B] hoặc [job-B, job-A]
+    }
+}
+~~~
+
+Đây là **một quan hệ kiểu cụ thể**: đầu vào có khóa `K` và giá trị `V`; đầu ra dùng `V` làm khóa, còn giá trị là **danh sách `K`**. Không cần ép kiểu. Thứ tự phần tử trong từng danh sách phụ thuộc vào thứ tự duyệt map nguồn; `Map.of` không cam kết thứ tự duyệt.
+
+`computeIfAbsent` được thêm vào `Map` ở Java 8 và `Map.of` ở Java 9. Bài toán và chữ ký generic vẫn áp dụng với Java hiện đại, dù cách cài đặt trên Java 5 cần dùng `get`/`put` thủ công.
+
+**Lưu ý về khóa:** các kiểu dùng làm khóa map cần có hợp đồng `equals`/`hashCode` phù hợp và tránh thay đổi trạng thái ảnh hưởng đến chúng khi đang nằm trong map. Quan hệ `K`/`V` không thay thế những quy tắc này.
+
+## 7. Quan hệ subtype giữa các tham số: `<Parent, Child extends Parent>`
+
+Hai biến kiểu không nhất thiết độc lập. Có thể yêu cầu biến kiểu thứ hai có quan hệ kế thừa với biến thứ nhất:
+
+~~~java
+import java.util.ArrayList;
+import java.util.List;
+
+class MergeExample {
+    static <Parent, Child extends Parent> List<Parent> merge(
+            Parent first,
+            List<Child> additions) {
+        List<Parent> result = new ArrayList<>();
+        result.add(first);
+        result.addAll(additions);
+        return result;
+    }
+
+    static void demo() {
+        List<Number> numbers = merge(
+                3.5, // Double, có thể được nhìn như Number.
+                List.of(1, 2, 3) // List<Integer>.
+        );
+        System.out.println(numbers);
+    }
+}
+~~~
+
+Phần `Child extends Parent` diễn đạt **Child phải là subtype của Parent** (hoặc chính Parent). Các tham số kiểu được khai báo theo thứ tự để `Child` có thể dùng `Parent` trong giới hạn. Trong ví dụ, có thể suy luận `Parent = Number`, `Child = Integer`.
+
+Tuy nhiên, nếu `Child` chỉ xuất hiện **một lần** trong chữ ký, có thể viết gọn hơn:
+
+~~~java
+static <Parent> List<Parent> merge(
+        Parent first,
+        List<? extends Parent> additions) {
+    List<Parent> result = new java.util.ArrayList<>();
+    result.add(first);
+    result.addAll(additions);
+    return result;
+}
+~~~
+
+**Quy tắc thiết kế:** chỉ đặt tên một tham số kiểu mới khi cần **tham chiếu lại nó** hoặc diễn đạt một quan hệ không thể nói rõ bằng wildcard. Trong API công khai, thêm biến kiểu mà không mang thêm ý nghĩa sẽ khiến chữ ký phức tạp hơn.
+
+## 8. Giới hạn kiểu: một tham số bị ràng buộc bởi hợp đồng khác
+
+### 8.1. Giới hạn trên với `extends`
+
+Giả sử ta cần trả về các khóa có thứ tự tự nhiên từ một map:
+
+~~~java
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+
+class KeySorter {
+    static <K extends Comparable<? super K>, V>
+    List<K> sortedKeys(Map<K, V> values) {
+        List<K> keys = new ArrayList<>(values.keySet());
+        Collections.sort(keys);
+        return keys;
+    }
+}
+~~~
+
+Ở đây:
+
+- `K` vừa là **kiểu khóa của map**, vừa là **kiểu phần tử của danh sách kết quả**.
+- `K extends Comparable<? super K>` đảm bảo khóa có thể so sánh với khóa cùng kiểu theo hợp đồng phù hợp; dùng `? super K` để hỗ trợ cả một kiểu `K` triển khai `Comparable` của một kiểu cha.
+- `V` độc lập: không có yêu cầu về khả năng so sánh, vì thuật toán chỉ sắp xếp **khóa**.
+
+Thay `<K extends Comparable<? super K>, V>` bằng `<K, V>` rồi gọi `Collections.sort(keys)` sẽ không biên dịch: compiler không có bằng chứng rằng mọi `K` đều có thể so sánh theo thứ tự tự nhiên.
+
+**Chú ý:** nếu map chứa khóa `null` hoặc các đối tượng có `compareTo` không tuân thủ hợp đồng so sánh, việc sắp xếp vẫn có thể thất bại. Giới hạn kiểu cung cấp hợp đồng cấp kiểu, không tự kiểm tra toàn bộ dữ liệu runtime.
+
+### 8.2. Nhiều giới hạn (*intersection bound*)
+
+Java cho phép một biến kiểu có nhiều giới hạn với ký hiệu `&`:
+
+~~~java
+static <T extends Number & Comparable<T>> T maxNumber(T left, T right) {
+    return left.compareTo(right) >= 0 ? left : right;
+}
+
+Integer bigger = maxNumber(5, 9);      // 9
+Double greater = maxNumber(2.5, 1.5); // 2.5
+~~~
+
+Trong `<T extends Number & Comparable<T>>`, `T` phải thỏa **cả hai** hợp đồng: là `Number` và triển khai `Comparable<T>`. Nếu có giới hạn là lớp thì lớp phải đứng **đầu tiên**; các giới hạn sau là giao diện. Không thể đưa nhiều lớp không có quan hệ kế thừa vào một intersection bound để mô phỏng đa kế thừa.
+
+Mỗi giới hạn chỉ nên xuất hiện khi phương thức cần sử dụng khả năng đó. Không thêm giới hạn chỉ để “chặt chẽ hơn” nếu nó loại bỏ các kiểu hợp lệ mà thuật toán vẫn có thể xử lý.
+
+### 8.3. Giới hạn tự tham chiếu: `<E extends Enum<E>>`
+
+Đây là một mẫu quan hệ đặc biệt, có sẵn trong các API hiện đại:
+
+~~~java
+import java.util.EnumSet;
+
+enum Access { READ, WRITE, ADMIN }
+
+class EnumHelpers {
+    static <E extends Enum<E>> EnumSet<E> one(E value) {
+        return EnumSet.of(value);
+    }
+
+    static void demo() {
+        EnumSet<Access> permissions = one(Access.READ);
+        System.out.println(permissions.contains(Access.READ)); // true
+    }
+}
+~~~
+
+`E extends Enum<E>` ràng buộc `E` là một kiểu enum. Cả `EnumSet` và mẫu giới hạn này vẫn rất hữu ích để tạo thư viện làm việc với **bất kỳ enum nào** mà không đánh mất kiểu cụ thể. Đây là một ví dụ của **F-bounded polymorphism**: biến kiểu xuất hiện trong chính giới hạn của nó. Không cần tự tái tạo kiểu `Enum`; hãy sử dụng các API chuẩn.
+
+## 9. Wildcard khi nhiều tham số đi qua các tầng API
+
+### 9.1. Vì sao `Map<String, Integer>` không phải `Map<Object, Number>`?
+
+Generics của Java **bất biến (invariant)**: mặc dù `String` là subtype của `Object` và `Integer` là subtype của `Number`, một `Map<String, Integer>` **không** là subtype của `Map<Object, Number>`. Nếu được phép gán trực tiếp, mã có thể chèn khóa hoặc giá trị sai kiểu vào map gốc.
+
+~~~java
+Map<String, Integer> source = new java.util.HashMap<>();
+// Map<Object, Number> wrong = source; // Lỗi biên dịch.
+
+Map<? extends Object, ? extends Number> readable = source;
+// readable.put("another", 10); // Không an toàn để ghi: kiểu cụ thể chưa biết.
+~~~
+
+Wildcard cung cấp **khả năng quan sát theo kiểu rộng hơn** mà vẫn giữ an toàn kiểu. Mỗi `?` có ý nghĩa độc lập trừ khi được liên kết qua biến kiểu được đặt tên trong chữ ký.
+
+### 9.2. Sao chép entry giữa hai map có kiểu tương thích
+
+~~~java
+import java.util.HashMap;
+import java.util.Map;
+
+public class CopyMapExample {
+    static <K, V> void copyEntries(
+            Map<? extends K, ? extends V> source,
+            Map<? super K, ? super V> destination) {
+
+        for (Map.Entry<? extends K, ? extends V> entry : source.entrySet()) {
+            destination.put(entry.getKey(), entry.getValue());
+        }
+    }
+
+    public static void main(String[] args) {
+        Map<String, Integer> input = Map.of("A", 10, "B", 20);
+        Map<Object, Number> output = new HashMap<>();
+        copyEntries(input, output);
+        System.out.println(output);
+    }
+}
+~~~
+
+Đọc chữ ký này theo **PECS — Producer Extends, Consumer Super**:
+
+| Vai trò | Kiểu | Thao tác được đảm bảo an toàn |
+|---|---|---|
+| `source` — nguồn | `Map<? extends K, ? extends V>` | Lấy khóa như `K`, lấy giá trị như `V` |
+| `destination` — đích | `Map<? super K, ? super V>` | Thêm khóa kiểu `K` và giá trị kiểu `V` |
+| Từng entry | `Map.Entry<? extends K, ? extends V>` | Đọc khóa/giá trị từ nguồn, không cần ép kiểu |
+
+`K` và `V` ở đây **được dùng lại trong cả hai tham số**: compiler phải tìm các kiểu `K`/`V` làm cầu nối giữa dữ liệu nguồn và cấu trúc đích. Nếu đích là `Map<Number, String>` còn nguồn là `Map<String, Integer>`, các ràng buộc sẽ không thỏa vì khóa chuỗi không thể thêm như một `Number`.
+
+Trên map cụ thể, `Map.putAll` đã cung cấp cơ chế sao chép rất hữu ích với wildcard. Ví dụ tự viết ở trên giúp phân tích quan hệ kiểu, không có ý định thay thế API chuẩn khi `putAll` đã phù hợp.
+
+**Giới hạn:** hàm sao chép không tự thực hiện đồng bộ hóa. Nếu nhiều luồng truy cập cùng map, cần xét đến `ConcurrentHashMap`, khóa hoặc mô hình sở hữu dữ liệu theo yêu cầu nghiệp vụ.
+
+## 10. Thiết kế API nhiều tham số cho ứng dụng
+
+Một mô hình thực tế là repository nhận định danh kiểu `ID` và quản lý thực thể kiểu `ENTITY`:
+
+~~~java
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+interface Repository<ID, ENTITY> {
+    void save(ID id, ENTITY entity);
+    Optional<ENTITY> findById(ID id);
+}
+
+final class InMemoryRepository<ID, ENTITY>
+        implements Repository<ID, ENTITY> {
+
+    private final Map<ID, ENTITY> data = new HashMap<>();
+
+    @Override
+    public void save(ID id, ENTITY entity) {
+        data.put(
+                Objects.requireNonNull(id, "id"),
+                Objects.requireNonNull(entity, "entity")
+        );
+    }
+
+    @Override
+    public Optional<ENTITY> findById(ID id) {
+        return Optional.ofNullable(data.get(id));
+    }
+}
+
+public class RepositoryExample {
+    public static void main(String[] args) {
+        Repository<Long, String> users = new InMemoryRepository<>();
+        users.save(1001L, "An");
+
+        String name = users.findById(1001L).orElse("Không tìm thấy");
+        System.out.println(name); // An
+
+        // users.save("1001", "An"); // Lỗi biên dịch: ID phải là Long.
+        // Integer age = users.findById(1001L).orElse(0);
+        // Lỗi biên dịch: kết quả là String, không phải Integer.
+    }
+}
+~~~
+
+Các mối quan hệ mà kiểu generic biểu diễn:
+
+1. `Repository<ID, ENTITY>` tách **kiểu khóa** và **kiểu thực thể**.
+2. `save(ID, ENTITY)` ràng buộc cả hai vai trò khi lưu.
+3. `findById(ID)` nhận **cùng kiểu ID** và trả `Optional<ENTITY>` với **cùng kiểu ENTITY** đã khai báo.
+4. `InMemoryRepository<ID, ENTITY> implements Repository<ID, ENTITY>` giữ nguyên hợp đồng qua lớp triển khai; kiểu không bị mất khi đi từ giao diện vào cài đặt.
+5. Khi khai báo `Repository<Long, String>`, toàn bộ phương thức được nhìn dưới kiểu cụ thể `Long` và `String`.
+
+`Optional` xuất hiện ở Java 8 và vẫn được dùng nhiều để biểu diễn kết quả có thể vắng mặt. `Objects.requireNonNull` xuất hiện ở Java 7. `HashMap` trong ví dụ **không thread-safe**; một repository được gọi đồng thời cần chọn cấu trúc và cách đồng bộ hóa phù hợp. Không suy ra khả năng chạy đồng thời chỉ từ việc có generics.
+
+**Giới hạn của hợp đồng:** `Repository<Long, String>` chỉ đảm bảo *kiểu* định danh và thực thể. Nó không tự ràng buộc quan hệ nghiệp vụ như “giá trị ID phải bằng trường id nằm trong ENTITY”, không tự xác thực dữ liệu và không tạo transaction.
+
+## 11. Suy luận kiểu (*type inference*) khi có nhiều tham số
+
+Compiler Java thường xác định kiểu dựa trên đối số, kiểu mong đợi ở vị trí gán và các ràng buộc:
+
+~~~java
+Pair<String, Integer> a = Pair.of("timeout", 30);
+Pair<Long, String> b = Pair.of(200L, "OK");
+
+// Chỉ rõ kiểu khi cần hoặc khi muốn làm ý định thật tường minh:
+Pair<String, Integer> c = Pair.<String, Integer>of("retries", 3);
+
+// Kiểu suy luận được ràng buộc bởi biến nhận:
+Pair<Object, Object> d = Pair.of("x", 42);
+
+// Không thể đưa Integer vào vị trí B khi B phải là String:
+// Pair<String, String> invalid = Pair.of("x", 42);
+~~~
+
+Trong API hiện đại, cách viết như `var item = Pair.of("x", 42);` (Java 10+) cũng có thể được compiler suy luận, nhưng **kiểu suy ra** phụ thuộc vào biểu thức bên phải. Dùng kiểu khai báo cụ thể khi nó giúp người đọc hiểu hợp đồng hoặc khi cần điều khiển giới hạn suy luận.
+
+### 11.1. Cùng một biến kiểu không có nghĩa hai lớp runtime giống hệt nhau
+
+~~~java
+import java.util.List;
+
+class TypeInferenceExample {
+    static <T> List<T> together(T left, T right) {
+        return List.of(left, right);
+    }
+
+    static void demo() {
+        List<String> strings = together("A", "B");
+        List<Object> mixed = together("A", 10);
+        System.out.println(strings);
+        System.out.println(mixed);
+    }
+}
+~~~
+
+`List<Object> mixed` hợp lệ: `T` có thể được suy luận là `Object` từ ngữ cảnh. Do đó, nếu yêu cầu là **hai đối số phải có cùng lớp runtime chính xác**, chỉ khai báo `<T>` là chưa đủ; cần kiểm tra dữ liệu/runtime theo hợp đồng riêng nếu bài toán thực sự cần điều kiện đó.
+
+### 11.2. Khi type inference khó hiểu
+
+Một chữ ký nhiều tham số kiểu với các wildcard lồng nhau có thể khiến thông báo lỗi dài. Cách phân tích:
+
+1. Xác định **từng vai trò** (`A`: nguồn thứ nhất, `B`: nguồn thứ hai, `R`: kết quả).
+2. Ghi lại **kiểu thực tế** ở lời gọi và **kiểu mong đợi** ở nơi gán.
+3. Đọc giới hạn như các điều kiện: `X extends T` phải thỏa giới hạn trên; `? super T` phải nhận được `T`.
+4. Nếu cần, thêm kiểu cục bộ rõ ràng hoặc chỉ định type witness như `Pair.<String, Integer>of(...)`.
+5. Nếu API cần quá nhiều biến kiểu chỉ để gọi được, xem lại mô hình dữ liệu và hợp đồng; đôi khi một kiểu miền nghiệp vụ rõ ràng dễ dùng hơn.
+
+Không dùng raw type hoặc ép kiểu không kiểm tra chỉ để “né” lỗi suy luận: như vậy sẽ chuyển lỗi compile-time thành lỗi runtime tiềm ẩn.
+
+## 12. Type erasure và giới hạn trong Java hiện đại
+
+Generics Java dựa chủ yếu trên **type erasure**. Compiler kiểm tra các ràng buộc khi biên dịch và mã bytecode không tạo riêng một lớp runtime cho mỗi tổ hợp tham số kiểu. Vì vậy:
+
+~~~java
+Pair<String, Integer> first = Pair.of("a", 1);
+Pair<Long, Double> second = Pair.of(2L, 3.5);
+
+System.out.println(first.getClass() == second.getClass()); // true
+~~~
+
+Một số hệ quả quan trọng:
+
+| Tình huống | Hợp lệ? | Lý do |
+|---|---|---|
+| `new Pair<String, Integer>(...)` khi constructor cho phép | Có | Kiểu được kiểm tra khi biên dịch |
+| `value instanceof Pair<?, ?>` | Có | Kiểm tra lớp runtime với wildcard không bị ràng buộc |
+| `value instanceof Pair<String, Integer>` | Không | Không thể kiểm tra đối số kiểu cụ thể như một lớp runtime riêng |
+| `new Pair<String, Integer>[5]` | Không | Không được tạo trực tiếp mảng của kiểu tham số hóa không reifiable |
+| `Pair<int, Integer>` | Không | Tham số generic cần kiểu tham chiếu; primitive như `int` không hợp lệ |
+| Quá tải `f(Pair<String, Integer>)` và `f(Pair<Long, Double>)` | Không | Sau erasure, hai chữ ký tham số có cùng dạng `Pair` |
+
+Ví dụ một kiểu raw cần tránh:
+
+~~~java
+// Raw type làm mất một phần kiểm tra kiểu và có thể tạo cảnh báo unchecked:
+// Pair raw = Pair.of("x", 2);
+// Pair<String, Integer> typed = raw;
+~~~
+
+Vẫn có metadata generic được lưu trong một số chữ ký lớp/phương thức và có thể đọc bằng reflection; *erasure* không có nghĩa mọi dấu vết generic bị xóa khỏi mọi metadata. Tuy vậy, bạn không thể phân biệt hai đối tượng `Pair<String, Integer>` và `Pair<Long, Double>` chỉ bằng `getClass()`.
+
+## 13. Lỗi thường gặp khi thiết kế quan hệ giữa các kiểu
+
+### 13.1. Dùng `Object` khi mối quan hệ thật sự có thể được biểu đạt
+
+~~~java
+// Quá rộng: caller phải ép kiểu và có thể sai runtime.
+// static Object convert(Object input) { ... }
+
+// Giữ rõ kiểu đầu vào và kết quả:
+static <IN, OUT> OUT convert(
+        IN input,
+        java.util.function.Function<? super IN, ? extends OUT> mapper) {
+    return mapper.apply(input);
+}
+~~~
+
+Trên Java hiện đại, nhiều trường hợp chỉ cần gọi trực tiếp `mapper.apply(input)`. Mục đích của ví dụ là thấy `IN` và `OUT` giữ quan hệ trong hợp đồng, không phải khuyến khích tạo wrapper vô ích.
+
+### 13.2. Dùng quá nhiều tham số kiểu
+
+Nếu một tham số kiểu chỉ xuất hiện một lần và không có ràng buộc đặc biệt, có thể dùng wildcard. Chẳng hạn `<T, U extends T> void add(List<T> list, U item)` thường có thể đơn giản thành `<T> void add(List<T> list, T item)`. Mỗi biến kiểu mới nên có lý do: **nối các vị trí với nhau** hoặc **phát biểu một giới hạn**.
+
+### 13.3. Hiểu sai hướng đọc/ghi của wildcard
+
+`List<? extends T>` thường cho phép đọc thành `T` nhưng không cho chèn phần tử kiểu `T` bất kỳ. `List<? super T>` cho phép thêm phần tử kiểu `T` nhưng khi đọc chỉ có thể chắc chắn một kiểu rộng như `Object`. Nếu phương thức **vừa đọc vừa ghi** cùng một danh sách với kiểu phần tử đã biết, thường dùng `List<T>`.
+
+### 13.4. Nhầm lẫn an toàn kiểu với hợp đồng runtime
+
+- `Map<K, V>` không kiểm tra nghiệp vụ, không đảm bảo khóa độc nhất theo logic ngoài quy tắc `equals`, không bảo đảm thứ tự nếu implementation không cam kết.
+- `Pair<A, B>` không tự tạo equals/hashCode dựa trên hai thành phần khi bạn viết lớp thường. Nếu cần so sánh theo giá trị, hãy định nghĩa chúng hoặc dùng record khi phù hợp.
+- `Repository<ID, ENTITY>` không tự tạo lưu trữ bền vững, transaction hoặc thread safety.
+- `Future<V>` (nền tảng `java.util.concurrent` từ Java 5) diễn đạt **kiểu kết quả của tác vụ**; nó không đảm bảo tác vụ thành công, không chặn lỗi nghiệp vụ và có thể đòi hỏi xử lý hủy/ngắt/timeout.
+- `AtomicReference<T>` kiểm soát các cập nhật atomic lên **tham chiếu**, không tự làm mọi đối tượng mutable bên trong trở nên thread-safe.
+
+### 13.5. Thiết kế tên kiểu không truyền đạt vai trò
+
+Ở cấu trúc generic tổng quát, `T`, `U`, `R` hoặc `K`, `V` là tên quen thuộc. Trong mã miền nghiệp vụ, `ID`, `ENTITY`, `REQUEST`, `RESPONSE` có thể rõ hơn:
+
+~~~java
+interface Handler<REQUEST, RESPONSE> {
+    RESPONSE handle(REQUEST request);
+}
+~~~
+
+Ở đây một phương thức `handle` liên kết trực tiếp hai tham số kiểu của giao diện. Tên mang ý nghĩa giúp người đọc kiểm tra hợp đồng mà không cần mở phần cài đặt.
+
+## 14. Tổng hợp lựa chọn thiết kế
+
+| Mục đích | Mẫu chữ ký | Khi nào nên dùng |
+|---|---|---|
+| Lưu hai thành phần có thể khác kiểu | `Pair<A, B>` | Dữ liệu nhỏ, hai vai trò rõ ràng; cân nhắc kiểu miền nghiệp vụ nếu ý nghĩa quan trọng |
+| Ghép định danh với thực thể | `Repository<ID, ENTITY>` | Hợp đồng dữ liệu cần giữ qua nhiều lớp |
+| Nhận nhiều giá trị cùng kiểu quan hệ | `<T> ... (T x, T y)` | Caller và compiler có thể xác định kiểu `T` chung |
+| Một nguồn, một kết quả khác kiểu | `<IN, OUT> OUT ... (IN value, ...)` | Chuyển đổi dữ liệu có kiểu |
+| Hai nguồn, một kết quả | `<A, B, R> R ... (A a, B b, ...)` | Kết hợp hai nguồn khác kiểu |
+| Đòi hỏi subtype giữa các biến | `<Parent, Child extends Parent>` | Cần giữ rõ `Child` ở nhiều vị trí |
+| Chỉ cần đọc phần tử subtype | `? extends T` | Tham số nguồn, đọc qua kiểu `T` |
+| Chỉ cần nhận phần tử kiểu T | `? super T` | Tham số đích, thêm `T` an toàn |
+| Cần khả năng so sánh | `<T extends Comparable<? super T>>` | Sắp xếp hoặc lựa chọn theo thứ tự tự nhiên |
+| API làm việc với mọi enum | `<E extends Enum<E>>` | `EnumSet`, `EnumMap` và tiện ích xử lý enum |
+
+**Nguyên tắc trọng tâm:** chọn số lượng tham số kiểu theo số lượng **vai trò kiểu thực sự độc lập**. Sau đó dùng lại tên kiểu, `extends` hoặc wildcard ở những vị trí cần liên hệ. Một chữ ký generic tốt cho phép compiler chứng minh điều mà người dùng API cần dựa vào.
+
+## 15. Bài tập vận dụng
+
+### Bài tập 1 — Xây dựng cấu trúc dữ liệu có hai vai trò
+
+Viết `Pair<A, B>` chứa hai trường `final`, hai getter và static factory `of`. Tạo:
+
+- `Pair<String, Integer>` cho mã sản phẩm và số lượng.
+- `Pair<Long, Boolean>` cho định danh và trạng thái kích hoạt.
+- Một lời gọi cố tình đảo vị trí kiểu để quan sát lỗi compiler.
+
+**Tự giải thích:** tại sao factory phải khai báo `static <X, Y>` thay vì dùng trực tiếp `A`/`B` của lớp?
+
+### Bài tập 2 — Dùng ba tham số kiểu
+
+Viết `<A, B, R> List<R> zipWith(...)` nhận hai danh sách cùng kích thước và một `BiFunction`. Thử:
+
+- `List<String>` + `List<Integer>` → `List<String>`, định dạng `"tên x số lượng"`.
+- `List<Integer>` + `List<Integer>` → `List<Long>`, nhân hai số theo từng vị trí rồi chuyển thành `long`.
+- Hai danh sách không cùng kích thước → ném `IllegalArgumentException` với thông báo rõ.
+
+**Tự giải thích:** vì sao kiểu kết quả cần `R` riêng, không nên ép bằng `A` hoặc `B`?
+
+### Bài tập 3 — Quan hệ producer/consumer
+
+Viết `<K, V> void copyEntries(Map<? extends K, ? extends V> src, Map<? super K, ? super V> dst)`. Thử sao chép:
+
+- `Map<String, Integer>` → `Map<Object, Number>`: hợp lệ.
+- `Map<String, Integer>` → `Map<Number, Object>`: không hợp lệ.
+
+**Tự giải thích:** từng `? extends` và `? super` bảo vệ thao tác đọc/ghi thế nào?
+
+### Bài tập 4 — Bounded type parameter
+
+Viết hàm `sortedKeys(Map<K, V>)` chỉ cho phép khóa có thứ tự tự nhiên. Kiểm tra `Map<String, Integer>` và giải thích tại sao không thể bỏ `K extends Comparable<? super K>` rồi vẫn dùng `Collections.sort` một cách an toàn.
+
+### Bài tập 5 — Thiết kế theo miền nghiệp vụ
+
+Tạo `Handler<REQUEST, RESPONSE>` với phương thức `RESPONSE handle(REQUEST request)`. Viết một implementation chuyển `String` sang `Integer`, xử lý đầu vào không hợp lệ bằng ngoại lệ phù hợp. Sau đó suy nghĩ: trong trường hợp nào nên dùng `Function<String, Integer>` có sẵn của Java 8 thay vì tạo giao diện mới?
+
+## 16. Câu hỏi tự kiểm tra
+
+1. Trong `Map<K, V>`, `K` và `V` có buộc phải là hai lớp khác nhau không?
+2. Vì sao `Pair<String, Integer>` không tự động là subtype của `Pair<Object, Number>`?
+3. Dùng cùng một biến kiểu `T` ở hai vị trí có đồng nghĩa với việc hai đối số luôn cùng lớp runtime không?
+4. Khác nhau thế nào giữa `<T>`, `<? extends T>` và `<? super T>`?
+5. Trong `<K extends Comparable<? super K>, V>`, giới hạn ràng buộc tham số nào và để làm gì?
+6. Vì sao `Map<V, List<K>>` là kết quả an toàn hơn `Map<V, K>` khi nhóm những khóa có cùng giá trị?
+7. Vì sao phương thức static trong `Pair<A, B>` cần khai báo tham số kiểu riêng?
+8. Tại sao `instanceof Pair<String, Integer>` không hợp lệ trong Java?
+
+## 17. Ghi nhớ
+
+Từ Java 5 đến Java hiện đại, generics giúp kiểu dữ liệu trở thành một phần kiểm tra được của hợp đồng chương trình:
+
+- **Nhiều tham số kiểu** mô tả các vai trò độc lập, như `K`/`V`, `A`/`B` hoặc `REQUEST`/`RESPONSE`.
+- **Cùng biến kiểu ở nhiều vị trí** cho compiler cơ sở ràng buộc dữ liệu được trao đổi giữa tham số và kết quả.
+- **Bound và wildcard** diễn đạt quan hệ subtype, hướng đọc/ghi và những khả năng tối thiểu mà thuật toán cần.
+- **Type inference** giảm cú pháp lặp, nhưng không thay thế việc thiết kế chữ ký rõ ràng.
+- **Type erasure** giới hạn những phép kiểm tra có thể thực hiện ở runtime; an toàn kiểu chủ yếu được kiểm tra khi biên dịch.
+
+Khi đọc hoặc viết một API generic, hãy hỏi: **“Mỗi biến kiểu đại diện cho vai trò gì; nó xuất hiện ở những vị trí nào; và compiler cần chứng minh quan hệ nào giữa chúng?”** Đây là cách học generics có thể áp dụng trực tiếp vào collections, API chuyển đổi, repository và cả các kiểu kết quả đồng thời trong Java hiện đại.

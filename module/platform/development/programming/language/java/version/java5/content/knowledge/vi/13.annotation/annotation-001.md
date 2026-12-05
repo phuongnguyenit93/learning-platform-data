@@ -1,260 +1,568 @@
 # Annotation và vai trò của siêu dữ liệu trong chương trình
 
-Một chương trình không chỉ cần mã thực hiện công việc. Công cụ biên dịch, công cụ kiểm tra và thư viện còn có thể cần thông tin mô tả ý định của mã: một phương thức có chủ đích ghi đè phương thức cha hay không, một kiểu được dùng cho vai trò gì, hoặc một khai báo có nhãn cấu hình nào.
+## 1. Annotation là gì?
 
-**Annotation là cách gắn siêu dữ liệu (metadata) có cấu trúc vào mã Java.** Siêu dữ liệu là thông tin mô tả một thành phần khác của chương trình. Nó không phải thân phương thức thực hiện nghiệp vụ.
+**Annotation** là cách gắn **siêu dữ liệu** (*metadata*) có cấu trúc vào mã nguồn Java. Siêu dữ liệu mô tả một lớp, phương thức, trường, tham số hoặc vị trí sử dụng kiểu; nó cung cấp thông tin để **trình biên dịch, công cụ xây dựng, bộ xử lý annotation hoặc ứng dụng/framework** diễn giải theo một hợp đồng đã định.
 
-Điểm cần nhớ ngay từ đầu: để hiểu tác dụng của một annotation, cần biết **nó mô tả điều gì, ai đọc nó và khi nào thông tin đó được đọc**.
+Annotation được đưa vào Java 5, cùng thời kỳ với generics và nhiều cải tiến của ngôn ngữ. Cơ chế này vẫn là một nền tảng thiết thực trong Java hiện đại: kiểm tra ghi đè với `@Override`, đánh dấu API không nên tiếp tục sử dụng với `@Deprecated`, định nghĩa hợp đồng xử lý ở thời điểm biên dịch hoặc cấu hình hành vi cho các framework.
 
-## 1. Phân biệt phần thực hiện và phần mô tả
-
-Xét một phương thức của lớp triển khai `Runnable`:
+Ví dụ đầu tiên:
 
 ```java
-@Override
-public void run() {
-    System.out.println("export report");
+class BaseService {
+    String description() {
+        return "base";
+    }
+}
+
+class UserService extends BaseService {
+    @Override
+    String description() {
+        return "user";
+    }
 }
 ```
 
-Đây là đoạn minh họa đặt trong một lớp phù hợp:
+`@Override` cho trình biên dịch biết tác giả **dự định ghi đè một phương thức**. Trình biên dịch sẽ báo lỗi nếu khai báo không thực sự ghi đè hoặc triển khai một phương thức hợp lệ trong kiểu cha/interface. Annotation này không phải một lời gọi phương thức và không tự thêm logic nghiệp vụ.
 
-- Thân `run` là mã thực hiện: in một dòng khi phương thức được gọi.
-- `@Override` mô tả ý định rằng phương thức ghi đè hoặc triển khai một phương thức của kiểu cha theo các điều kiện Java quy định.
-- Trình biên dịch đọc `@Override` và kiểm tra ý định đó.
+Kết thúc bài, bạn cần:
 
-Nếu một phương thức thật sự đáp ứng quy tắc ghi đè, bỏ `@Override` không tự làm nó ngừng ghi đè. Annotation giúp trình biên dịch phát hiện trường hợp người viết tưởng mình đang ghi đè nhưng chữ ký không phù hợp.
+- Nêu được annotation lưu loại siêu dữ liệu nào và ai có thể tiêu thụ thông tin đó.
+- Phân biệt annotation, comment, modifier và mã thực thi.
+- Đọc và viết cú pháp annotation cơ bản, bao gồm phần tử bắt buộc và giá trị mặc định.
+- Hiểu vai trò của `@Retention` và `@Target` đối với khả năng sử dụng và đọc annotation.
+- Tạo một annotation đơn giản và dùng reflection đọc nó lúc chạy.
+- Đánh giá khi nào annotation mang lại giá trị và những giới hạn cần lưu ý.
 
-Do đó, không nên hiểu annotation như “một lệnh bí mật nằm trước phương thức”. Nó là dữ liệu đầu vào cho một cơ chế xử lý.
+## 2. Siêu dữ liệu đóng vai trò gì trong một chương trình?
 
-## 2. Những thành phần trong mô hình annotation
+Siêu dữ liệu có thể được sử dụng ở **những thời điểm khác nhau** trong vòng đời phần mềm:
 
-| Thành phần | Vai trò |
-| --- | --- |
-| Kiểu annotation | Định nghĩa tên annotation, các phần tử dữ liệu và điều kiện sử dụng |
-| Cách dùng annotation | Gắn dữ liệu cụ thể vào một vị trí của chương trình |
-| Phần tử được chú thích | Lớp, phương thức, trường, tham số hoặc vị trí khác được cho phép |
-| Bên xử lý annotation | Trình biên dịch, annotation processor, công cụ phân tích hoặc mã thư viện/ứng dụng |
-| Chính sách lưu giữ | Quy định thông tin annotation còn tồn tại đến giai đoạn nào |
-
-Ví dụ, `@TaskLabel("export")` gồm tên kiểu annotation `TaskLabel` và giá trị dữ liệu `"export"`. Lớp được gắn annotation là đối tượng được mô tả; mã đọc annotation quyết định sẽ làm gì với nhãn đó.
-
-Các tên tiếng Anh thường gặp:
-
-- **Annotation interface:** kiểu annotation được khai báo bằng `@interface`.
-- **Element:** phần tử dữ liệu trong kiểu annotation, chẳng hạn `String value();`.
-- **Meta-annotation:** annotation dùng để mô tả chính một kiểu annotation, như `@Target` và `@Retention`.
-- **Reflection:** cơ chế kiểm tra cấu trúc và một số siêu dữ liệu của chương trình trong lúc chạy.
-
-Các khái niệm này liên quan với nhau nhưng không đồng nghĩa. Đặc biệt, annotation không bắt buộc phải được đọc bằng reflection; nhiều annotation chỉ phục vụ biên dịch hoặc công cụ xây dựng.
-
-## 3. Vì sao dùng metadata có cấu trúc?
-
-### Thể hiện ý định để công cụ kiểm tra
-
-Với `@Override`, trình biên dịch có thể đối chiếu ý định với khai báo thực tế. Một dòng comment như `// overrides parent` không tạo ra nghĩa vụ kiểm tra tương đương.
-
-### Tách mô tả khỏi mã thực hiện lặp lại
-
-Nếu nhiều lớp đều cần một nhãn cho công cụ quan sát hoặc đăng ký, có thể gắn nhãn gần khai báo lớp rồi để một thành phần chung đọc. Người viết không cần lặp cùng một đoạn truy vấn cấu hình trong từng lớp.
-
-### Cung cấp đầu vào cho công cụ
-
-Annotation processor có thể dùng metadata trong quá trình biên dịch để kiểm tra quy tắc hoặc tạo tệp mã/tài nguyên. Thư viện cũng có thể dùng annotation lúc chạy để xây dựng hành vi theo quy ước riêng.
-
-Lợi ích phụ thuộc vào bên xử lý. Chỉ định nghĩa hoặc gắn một annotation mới không tự tạo bộ sinh mã, bộ kiểm thử hay cơ chế đăng ký.
-
-## 4. Ai đọc annotation, vào lúc nào?
-
-| Giai đoạn | Bên xử lý điển hình | Tác dụng có thể có |
+| Nơi sử dụng | Siêu dữ liệu giúp làm gì? | Ví dụ |
 | --- | --- | --- |
-| Biên dịch | Trình biên dịch Java | Kiểm tra các annotation có ngữ nghĩa được quy định, ví dụ `@Override` |
-| Xử lý annotation khi xây dựng | Annotation processor được cấu hình | Kiểm tra mô hình, phát thông báo hoặc tạo tệp |
-| Phân tích tệp class | Công cụ đọc bytecode | Đọc metadata được lưu trong tệp `.class` |
-| Chạy chương trình | Thư viện/ứng dụng, có thể qua reflection | Đọc metadata và thực hiện quy tắc của thư viện/ứng dụng |
+| Trình biên dịch | Kiểm tra một chủ đích hoặc đưa ra cảnh báo | `@Override`, `@Deprecated`, `@SuppressWarnings` |
+| Bộ xử lý annotation khi biên dịch | Phân tích khai báo, xác minh quy ước, tạo mã nguồn/tài nguyên khi được cấu hình | Tạo mã cho mapper, đăng ký thành phần hoặc hợp đồng kiểu |
+| Công cụ phân tích, tài liệu | Đọc dấu hiệu mô tả API, chính sách hoặc ý nghĩa của khai báo | `@Documented` với annotation tùy chỉnh |
+| Ứng dụng/framework lúc chạy | Dùng reflection để tìm cấu hình và quyết định xử lý | Ánh xạ endpoint, đăng ký tác vụ, kiểm tra điều kiện dữ liệu |
 
-Không phải mọi bên xử lý đều nhìn thấy mọi annotation.
+Luồng khái niệm:
 
-Ba chính sách `RetentionPolicy` cơ bản:
+```mermaid
+flowchart LR
+    A[Mã nguồn có annotation] --> B[Trình biên dịch Java]
+    B --> C[Kiểm tra và bộ xử lý được cấu hình]
+    B --> D[Class file]
+    D --> E[Reflection hoặc framework lúc chạy]
+    D --> F[Công cụ đọc bytecode]
+```
 
-- `SOURCE`: annotation được trình biên dịch loại bỏ khỏi đầu ra class.
-- `CLASS`: annotation được ghi vào tệp class nhưng không được giữ để đọc qua reflection theo cách thông thường lúc chạy.
-- `RUNTIME`: annotation được ghi vào class và giữ lại để có thể đọc bằng reflection lúc chạy.
+Đây là sơ đồ **khả năng sử dụng**, không có nghĩa mọi annotation đều được xử lý qua tất cả các bước. Việc còn hiện diện trong class file và có thể đọc bằng reflection phụ thuộc `@Retention`; việc có một hành vi cụ thể phụ thuộc vào **thành phần hiểu annotation đó**.
 
-Nếu không khai báo `@Retention`, mặc định là `CLASS`, không phải `RUNTIME`.
+Điểm cần nhớ: **gắn annotation không tự chạy một tính năng**. Nếu định nghĩa `@AuditEvent` trên phương thức nhưng không có code hoặc framework đọc và thực thi quy tắc tương ứng, chương trình sẽ không tự ghi nhật ký kiểm toán. Annotation chỉ là dữ liệu mô tả.
 
-Chính sách lưu giữ và việc có bên xử lý là hai vấn đề khác nhau. Đặt `RUNTIME` chỉ làm metadata có thể được đọc khi chạy; nó không tự tạo một vòng quét hoặc tự gọi một phương thức.
-
-`@Override` có chính sách `SOURCE` và vẫn hữu ích: vai trò của nó nằm ở kiểm tra khi biên dịch, không phải ở khả năng truy vấn lúc chạy.
-
-## 5. Ví dụ hoàn chỉnh: metadata chỉ có tác dụng khi được đọc
-
-Ví dụ sau dùng duy nhất JDK, chạy trên Java 17+. Nó có:
-
-1. Một kiểu annotation `TaskLabel`.
-2. Một lớp công việc có nhãn và một lớp công việc không có nhãn.
-3. Một phương thức xử lý đọc nhãn rồi in thông tin trước khi chạy công việc.
-
-Lưu thành `AnnotationMetadataDemo.java`:
+## 3. Annotation khác comment, modifier và interface như thế nào?
 
 ```java
+// TODO: xem lại chính sách cache
+@Deprecated(since = "2.0")
+public String oldApi() {
+    return "old";
+}
+```
+
+| Thành phần | Vai trò | Hệ quả |
+| --- | --- | --- |
+| Comment `// ...` hoặc `/* ... */` | Chú thích cho người đọc và công cụ xử lý nguồn | Không tự trở thành metadata của class file |
+| Modifier `public`, `final`, `static` | Từ khóa có ngữ nghĩa được ngôn ngữ và JVM quy định | Ảnh hưởng trực tiếp đến truy cập, ghi đè, liên kết... |
+| Annotation `@Deprecated` | Metadata có kiểu, được các thành phần hỗ trợ nhận biết | Có thể sinh cảnh báo hoặc được công cụ đọc theo quy tắc riêng |
+| Interface | Hợp đồng kiểu mà lớp triển khai | Tham gia kiểm tra kiểu và đa hình |
+
+Annotation không thay thế việc thiết kế kiểu, ràng buộc nghiệp vụ hoặc kiểm tra dữ liệu đầu vào. Ví dụ, một annotation `@Required` tùy chỉnh **không tự ngăn giá trị `null`**; cần có bộ kiểm tra thực sự để áp dụng ý nghĩa ấy.
+
+## 4. Cú pháp sử dụng annotation trong Java
+
+Một annotation được sử dụng bằng cú pháp `@TênAnnotation` trước vị trí được phép. Nó có thể không có phần tử, có một phần tử, hoặc có nhiều phần tử.
+
+### 4.1. Marker annotation
+
+Marker annotation không khai báo phần tử dữ liệu. Ví dụ annotation chuẩn:
+
+```java
+class OrderService {
+    @Override
+    public String toString() {
+        return "OrderService";
+    }
+}
+```
+
+`@Override` là một annotation không cần truyền đối số. Bạn cũng có thể khai báo marker annotation riêng khi chỉ cần một dấu hiệu có/không:
+
+```java
+@interface InternalOnly {
+}
+
+@InternalOnly
+class InternalCalculator {
+}
+```
+
+`InternalOnly` trong ví dụ chỉ là dấu hiệu được khai báo. Vì chưa có bộ xử lý, nó **không tự chặn** việc truy cập lớp.
+
+### 4.2. Annotation có phần tử và giá trị mặc định
+
+Trong định nghĩa annotation, phần tử được khai báo giống phương thức không tham số. Giá trị của nó có thể được đặt bằng `default`:
+
+```java
+@interface ApiInfo {
+    String owner();
+    int version() default 1;
+    String[] tags() default {};
+}
+
+@ApiInfo(owner = "team-orders", tags = {"billing", "core"})
+class PaymentEndpoint {
+}
+```
+
+Trong ví dụ:
+
+- `owner()` là phần tử **bắt buộc**; nếu thiếu tại nơi sử dụng, trình biên dịch báo lỗi.
+- `version()` có giá trị mặc định `1`; nơi sử dụng có thể ghi `version = 2` để thay đổi.
+- `tags()` là mảng chuỗi; có thể truyền danh sách phần tử trong dấu `{ }`.
+- Các giá trị của phần tử annotation phải là **hằng số hợp lệ tại thời điểm biên dịch** hoặc các dạng đặc biệt được ngôn ngữ cho phép; không thể gọi hàm bất kỳ để tạo giá trị động tại nơi khai báo.
+
+### 4.3. Phần tử có tên `value`
+
+Khi annotation có phần tử tên `value` và chỉ gán phần tử đó, Java cho phép bỏ `value =`:
+
+```java
+@interface Topic {
+    String value();
+}
+
+@Topic("payments")         // viết ngắn gọn
+class PaymentService {
+}
+
+@Topic(value = "shipping")  // tương đương
+class ShippingService {
+}
+```
+
+Với annotation có nhiều phần tử, dùng cú pháp rõ tên thường dễ đọc hơn.
+
+### 4.4. Kiểu nào được phép làm phần tử annotation?
+
+Các kiểu trả về hợp lệ của phần tử gồm:
+
+- Kiểu nguyên thủy như `boolean`, `int`, `long`.
+- `String`.
+- `Class` hoặc dạng tham số hóa được cho phép, ví dụ `Class<?>`.
+- Một kiểu `enum`.
+- Một kiểu annotation khác.
+- Mảng **một chiều** của các kiểu hợp lệ nêu trên.
+
+Ví dụ:
+
+```java
+enum Severity { INFO, WARNING, ERROR }
+
+@interface Signal {
+    Severity level();
+    Class<?> handledBy();
+    String[] categories() default {};
+}
+```
+
+Không được khai báo phần tử trả về `List<String>`, `Map<String, Object>` hoặc một đối tượng tùy ý. `null` cũng không phải giá trị phần tử annotation hợp lệ. Điều này giúp siêu dữ liệu có cấu trúc rõ ràng và có thể lưu trong class file theo quy tắc của Java.
+
+## 5. `@Retention`: annotation tồn tại đến giai đoạn nào?
+
+Một annotation tùy chỉnh được khai báo bằng `@interface`. **Meta-annotation** là annotation đặt lên định nghĩa của annotation khác. `@Retention` xác định annotation tồn tại đến đâu.
+
+```java
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+
+@Retention(RetentionPolicy.RUNTIME)
+@interface RuntimeMarker {
+}
+```
+
+| `RetentionPolicy` | Tồn tại trong mã nguồn | Có trong class file | Đọc bằng Java reflection lúc chạy |
+| --- | --- | --- | --- |
+| `SOURCE` | Có | Không | Không |
+| `CLASS` | Có | Có | Không |
+| `RUNTIME` | Có | Có | Có |
+
+**Mặc định là `RetentionPolicy.CLASS`** nếu không ghi `@Retention`. Do đó, việc khai báo `@interface X {}` rồi dùng `getAnnotation(X.class)` lúc chạy sẽ không đem lại kết quả như mong đợi: annotation loại này không được giữ lại cho reflection.
+
+Ví dụ về mục đích:
+
+- `SOURCE` phù hợp với thông tin chỉ cần trong quá trình biên dịch hoặc phân tích mã nguồn.
+- `CLASS` phù hợp với công cụ đọc class file nhưng không cần đưa annotation cho Java reflection.
+- `RUNTIME` dành cho trường hợp chương trình/framework chủ động xem metadata tại thời gian chạy.
+
+**Chọn mức giữ lại tối thiểu đáp ứng nhu cầu.** Không cần đặt tất cả annotation thành `RUNTIME`; metadata runtime chỉ hữu ích khi có thành phần cần đọc nó.
+
+## 6. `@Target`: annotation được gắn ở đâu?
+
+`@Target` hạn chế các vị trí có thể sử dụng annotation, giúp trình biên dịch phát hiện dùng sai ngữ cảnh:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Target;
+
+@Target(ElementType.METHOD)
+@interface ReviewedMethod {
+}
+
+class ReportService {
+    @ReviewedMethod
+    void generate() {
+    }
+}
+```
+
+Nếu đặt `@ReviewedMethod` trực tiếp lên một trường, trình biên dịch sẽ từ chối vì annotation chỉ dành cho phương thức.
+
+Các vị trí thường gặp:
+
+| `ElementType` | Ý nghĩa |
+| --- | --- |
+| `TYPE` | Khai báo lớp, interface, enum, annotation |
+| `METHOD` | Khai báo phương thức |
+| `FIELD` | Khai báo trường hoặc hằng enum |
+| `PARAMETER` | Tham số của phương thức hoặc constructor |
+| `CONSTRUCTOR` | Khai báo constructor |
+| `ANNOTATION_TYPE` | Khai báo kiểu annotation |
+| `PACKAGE` | Khai báo package |
+| `TYPE_USE` | Vị trí dùng một kiểu, gồm cả tham số kiểu generic (từ Java 8) |
+| `TYPE_PARAMETER` | Khai báo tham số kiểu (từ Java 8) |
+| `MODULE`, `RECORD_COMPONENT` | Các vị trí bổ sung trong các phiên bản Java mới hơn |
+
+Có thể cho phép nhiều vị trí:
+
+```java
+@Target({ElementType.TYPE, ElementType.METHOD})
+@interface StableContract {
+}
+```
+
+`@Target` chỉ giới hạn vị trí hợp lệ; nó **không tự tạo hành vi** tại vị trí được gắn. Ví dụ annotation trên tham số không tự xác thực giá trị của tham số.
+
+## 7. Ví dụ chạy được: định nghĩa annotation và đọc bằng reflection
+
+Hãy tạo tệp `AnnotationMetadataDemo.java`. Ví dụ minh họa một nhãn metadata về sự kiện nghiệp vụ; chương trình đọc nhãn bằng reflection và in thông tin.
+
+```java
+import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.lang.reflect.Method;
+import java.util.Arrays;
+
+@Documented
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface AuditEvent {
+    String action();
+    int version() default 1;
+    String[] tags() default {};
+}
+
+class PaymentService {
+    @AuditEvent(
+        action = "payment.refund",
+        version = 2,
+        tags = {"payments", "audit"}
+    )
+    public void refund(String paymentId) {
+        System.out.println("Processing refund for " + paymentId);
+    }
+}
 
 public class AnnotationMetadataDemo {
-    @Retention(RetentionPolicy.RUNTIME)
-    @Target(ElementType.TYPE)
-    public @interface TaskLabel {
-        String value();
-    }
+    public static void main(String[] args)
+            throws NoSuchMethodException {
+        Method method = PaymentService.class
+                .getDeclaredMethod("refund", String.class);
 
-    @TaskLabel("export")
-    static final class ExportTask implements Runnable {
-        @Override
-        public void run() {
-            System.out.println("work: export");
+        AuditEvent event = method.getAnnotation(AuditEvent.class);
+        if (event != null) {
+            System.out.println(event.action());               // payment.refund
+            System.out.println(event.version());              // 2
+            System.out.println(Arrays.toString(event.tags())); // [payments, audit]
         }
-    }
-
-    static final class CleanupTask implements Runnable {
-        @Override
-        public void run() {
-            System.out.println("work: cleanup");
-        }
-    }
-
-    static void runWithMetadata(Runnable task) {
-        TaskLabel info = task.getClass().getAnnotation(TaskLabel.class);
-        String label = info == null ? "unlabeled" : info.value();
-        System.out.println("label: " + label);
-        task.run();
-    }
-
-    public static void main(String[] args) {
-        ExportTask export = new ExportTask();
-
-        System.out.println("direct:");
-        export.run();
-
-        System.out.println("through consumer:");
-        runWithMetadata(export);
-
-        System.out.println("unannotated:");
-        runWithMetadata(new CleanupTask());
     }
 }
 ```
 
-Biên dịch và chạy:
+Giải thích theo đường đi của dữ liệu:
 
-```shell
-javac -encoding UTF-8 AnnotationMetadataDemo.java
-java AnnotationMetadataDemo
-```
+1. `@interface AuditEvent` khai báo **kiểu metadata** với các phần tử `action`, `version` và `tags`.
+2. `@Target(ElementType.METHOD)` giới hạn annotation chỉ gắn lên khai báo phương thức.
+3. `@Retention(RetentionPolicy.RUNTIME)` cho phép reflection đọc metadata tại thời gian chạy.
+4. `@AuditEvent(...)` trên `refund` **khai báo dữ liệu** về phương thức; không tự thực hiện kiểm toán.
+5. `getDeclaredMethod("refund", String.class)` lấy đối tượng phản chiếu của phương thức có đúng tên và danh sách tham số.
+6. `getAnnotation(AuditEvent.class)` trả về annotation tương ứng, hoặc `null` nếu không có metadata loại này trên phương thức.
 
-Stdout:
+Phần `main` chỉ **đọc và in metadata**; nó không gọi `PaymentService.refund` và không tự ghi một sự kiện kiểm toán thật. Trong một ứng dụng, framework hoặc thành phần xử lý cần chủ động đọc annotation rồi chạy logic có liên quan.
 
-```text
-direct:
-work: export
-through consumer:
-label: export
-work: export
-unannotated:
-label: unlabeled
-work: cleanup
-```
+Nếu đổi retention thành `SOURCE` hoặc `CLASS`, lời gọi `getAnnotation` tại runtime không còn đọc được `AuditEvent` này. Đó là nguyên nhân thường gặp khi reflection trả về `null` dù nhìn mã nguồn vẫn thấy annotation.
 
-### Đọc bằng chứng từ kết quả
+## 8. Annotation có thể điều khiển framework như thế nào?
 
-Lời gọi trực tiếp `export.run()` chỉ in `work: export`. Việc lớp có `@TaskLabel` không tự chèn thêm thao tác in nhãn vào thân phương thức.
+Khi một framework hỗ trợ annotation, nó thường xây dựng một **quy ước xử lý**: lớp hoặc phương thức nào mang annotation nào thì được đưa vào một danh sách, đăng ký một thành phần hoặc kiểm tra một quy tắc.
 
-Khi gọi `runWithMetadata(export)`, mã ứng dụng chủ động đọc `TaskLabel`, lấy giá trị rồi in `label: export`. Dòng bổ sung đến từ mã xử lý metadata.
-
-Với `CleanupTask`, truy vấn không tìm được `TaskLabel`; phương thức xử lý chọn giá trị dự phòng `unlabeled`. Chương trình đã có một quyết định rõ ràng cho trường hợp thiếu metadata.
-
-Nếu đổi `@TaskLabel("export")` thành `@TaskLabel("reports")`, bên đọc sẽ in nhãn mới. Nội dung `work: export` trong thân `run` vẫn giữ nguyên vì nó do mã thực hiện quyết định.
-
-## 6. Các phần của annotation trong ví dụ
-
-### Khai báo kiểu bằng @interface
+Ví dụ khái niệm trong ứng dụng web:
 
 ```java
-public @interface TaskLabel {
+// Cú pháp minh họa cho một framework có hỗ trợ tương ứng:
+// @GetMapping("/orders/{id}")
+// public OrderDto getOrder(@PathVariable String id) { ... }
+```
+
+Nếu framework hỗ trợ `@GetMapping` và `@PathVariable`, nó sẽ đọc metadata, xác định đường dẫn và liên kết tham số khi có yêu cầu. Java không có bộ máy web routing tự động chỉ vì xuất hiện ký hiệu `@...`. Hành vi đến từ **mã của framework được cấu hình**.
+
+Các trường hợp hiện đại thường gặp:
+
+| Bài toán | Metadata mô tả | Thành phần thực thi |
+| --- | --- | --- |
+| HTTP routing | Đường dẫn, phương thức HTTP, ràng buộc tham số | Web framework |
+| Validation | Ràng buộc như không rỗng, độ dài, phạm vi giá trị | Validation engine được gọi đúng cách |
+| Dependency injection | Điểm khai báo thành phần hoặc nơi cần cung cấp phụ thuộc | DI container |
+| Serialization | Tên trường, quy tắc ánh xạ, cấu hình chuyển đổi | Serializer/deserializer |
+| Kiểm thử | Đánh dấu phương thức kiểm thử và cấu hình thực thi | Test runner |
+| Sinh mã lúc biên dịch | Ý định tạo lớp, bộ chuyển đổi hoặc mã phụ trợ | Annotation processor được cấu hình |
+
+Khi thiết kế một API có annotation, cần mô tả rõ **ai đọc nó**, **đọc khi nào**, **không tìm thấy thì xử lý ra sao** và **tác dụng cụ thể**. Đừng coi sự hiện diện của annotation là bằng chứng rằng một ràng buộc bảo mật hoặc kiểm tra dữ liệu đã được áp dụng.
+
+## 9. Một số annotation chuẩn vẫn rất hữu ích
+
+### 9.1. `@Override`: trình biên dịch xác nhận ý định
+
+```java
+class User {
+    @Override
+    public String toString() {
+        return "User";
+    }
+}
+```
+
+Annotation này giúp phát hiện lỗi đổi tên, sai tham số hoặc thay đổi hợp đồng kế thừa. Nó có retention `SOURCE`, vì thế không cần đọc bằng reflection tại runtime.
+
+### 9.2. `@Deprecated`: truyền tín hiệu về vòng đời API
+
+```java
+class Prices {
+    @Deprecated(since = "2.0", forRemoval = false)
+    static int oldAmount() {
+        return 100;
+    }
+
+    static int currentAmount() {
+        return 100;
+    }
+}
+```
+
+`@Deprecated` khuyến cáo người gọi chuyển sang API mới. Từ Java 9, annotation có các phần tử `since` và `forRemoval`. `forRemoval = true` biểu thị dự kiến có thể loại bỏ trong tương lai; điều đó **không có nghĩa API bị xóa ngay lập tức**. Khi khai báo API deprecated, nên dùng thêm Javadoc `@deprecated` để chỉ cách thay thế.
+
+### 9.3. `@SuppressWarnings`: giới hạn cảnh báo được bỏ qua
+
+```java
+@SuppressWarnings("unchecked")
+static <T> T castTrustedValue(Object value) {
+    return (T) value;
+}
+```
+
+Ví dụ cho thấy cú pháp, **không khuyến nghị** ép kiểu tùy ý: compiler không xác minh được `(T) value` an toàn sau type erasure. Chỉ dùng suppression khi đã kiểm tra điều kiện an toàn của đoạn mã cụ thể. Không dùng để che lỗi logic hoặc bỏ qua cảnh báo cho toàn bộ dự án.
+
+### 9.4. `@FunctionalInterface`: kiểm tra hợp đồng của interface
+
+```java
+@FunctionalInterface
+interface Converter {
+    String convert(int value);
+}
+
+Converter numberToText = value -> Integer.toString(value);
+```
+
+`@FunctionalInterface` (Java 8) yêu cầu interface có đúng một phương thức trừu tượng theo quy tắc *functional interface*, giúp trình biên dịch phát hiện thay đổi phá vỡ hợp đồng này. Cơ chế này liên quan trực tiếp tới lambda và method reference trong Java hiện đại.
+
+## 10. Các meta-annotation khác cần biết
+
+Ngoài `@Retention` và `@Target`, Java còn có các meta-annotation quan trọng:
+
+| Meta-annotation | Vai trò |
+| --- | --- |
+| `@Documented` | Chỉ thị rằng nơi sử dụng annotation được đưa vào tài liệu API do công cụ như Javadoc tạo ra |
+| `@Inherited` | Với annotation trên **lớp**, cho phép cơ chế tra cứu annotation ở lớp con kế thừa metadata từ lớp cha nếu lớp con không khai báo trực tiếp |
+| `@Repeatable` | Cho phép dùng cùng một kiểu annotation nhiều lần trên cùng một vị trí theo hợp đồng của container annotation (từ Java 8) |
+
+### 10.1. Giới hạn của `@Inherited`
+
+`@Inherited` **không** có nghĩa annotation trên phương thức được tự sao chép xuống phương thức ghi đè, cũng không làm lớp triển khai tự kế thừa annotation từ interface.
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Inherited;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Inherited
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface ServiceCategory {
     String value();
 }
+
+@ServiceCategory("billing")
+class BasePaymentService {
+}
+
+class OnlinePaymentService extends BasePaymentService {
+}
+
+class MetadataInspection {
+    static void inspect() {
+        // Có thể tìm annotation được thừa hưởng từ lớp cha.
+        ServiceCategory meta =
+                OnlinePaymentService.class.getAnnotation(ServiceCategory.class);
+        System.out.println(meta.value()); // billing
+    }
+}
 ```
 
-Đoạn này định nghĩa một kiểu annotation có phần tử dữ liệu `value` mang kiểu `String`. Nó không định nghĩa thân xử lý để chạy mỗi khi ai đó dùng `@TaskLabel`.
+Với reflection, `getDeclaredAnnotation` chỉ tìm annotation khai báo **trực tiếp** trên phần tử đang xét; `getAnnotation` có thể nhận annotation kế thừa trên lớp theo quy tắc `@Inherited`. Chỉ áp dụng kế thừa theo hệ phân cấp lớp, không suy rộng sang mọi cấu trúc kiểu.
 
-Cú pháp `@TaskLabel("export")` là cách viết ngắn khi cung cấp phần tử mang tên `value`; cách viết tường minh là `@TaskLabel(value = "export")`.
+### 10.2. Annotation lặp lại
 
-### Target quy định vị trí sử dụng
-
-```java
-@Target(ElementType.TYPE)
-```
-
-Trong ví dụ, annotation được thiết kế để gắn vào khai báo kiểu như lớp. Nếu đem `@TaskLabel` gắn vào một phương thức, trình biên dịch sẽ từ chối vì vị trí đó không nằm trong target đã khai báo.
-
-Vị trí gắn annotation và vị trí mà bên xử lý truy vấn phải khớp với nhau. Đọc annotation trên lớp không tự đồng nghĩa với đọc annotation trên từng phương thức của lớp.
-
-### Retention quy định khả năng đọc lúc chạy
+Từ Java 8, `@Repeatable` hỗ trợ gắn cùng một annotation nhiều lần:
 
 ```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Repeatable;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
 @Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@Repeatable(Labels.class)
+@interface Label {
+    String value();
+}
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface Labels {
+    Label[] value();
+}
+
+@Label("internal")
+@Label("payments")
+class SettlementJob {
+}
+
+Label[] labels = SettlementJob.class.getAnnotationsByType(Label.class);
+// labels.length == 2
 ```
 
-Mã `getAnnotation(TaskLabel.class)` trong ví dụ cần annotation có thể được quan sát bằng reflection khi chạy. Chuyển retention sang `CLASS` rồi biên dịch lại sẽ làm nhãn không còn được truy vấn theo cách này; bên xử lý sẽ đi vào nhánh dự phòng.
+`Labels` là annotation **container** chứa nhiều `Label`. Với annotation lặp lại, `getAnnotationsByType` phù hợp hơn `getAnnotation` khi cần lấy đầy đủ các nhãn cùng loại. Container phải đáp ứng các ràng buộc của Java về phần tử `value`, retention, target và các meta-annotation liên quan.
 
-### Mã xử lý quyết định ý nghĩa nghiệp vụ
+## 11. Nguyên tắc thiết kế annotation cho ứng dụng hiện đại
 
-Trong bài, ý nghĩa của `TaskLabel` chỉ là nhãn được in trước công việc. Không có quy tắc Java mặc định nào nói annotation này phải lập lịch chạy, lưu dữ liệu hoặc cấp quyền thực hiện công việc.
+### 11.1. Đặt tên và phạm vi có ý nghĩa
 
-Nếu cần các hành vi đó, phải có triển khai và hợp đồng cụ thể. Khi dùng annotation của một thư viện, cần đọc cả tài liệu bên xử lý, không chỉ nhìn tên annotation.
+Tên như `@AuditEvent`, `@PublicApi`, `@RequiresRole` mô tả mục đích rõ hơn một tên chung như `@Info`. Tuy nhiên, một annotation mang tên `@RequiresRole` chỉ là metadata cho đến khi một thành phần thực sự **kiểm tra quyền**; bản thân tên không tạo ra kiểm soát truy cập.
 
-## 7. Phân biệt với comment, modifier và cấu hình
+### 11.2. Giữ hợp đồng siêu dữ liệu ổn định
 
-| Cơ chế | Ví dụ | Khác biệt chính |
+Annotation được dùng trong nhiều module có thể trở thành một phần của hợp đồng công khai. Thay đổi tên phần tử, xóa phần tử hoặc thêm phần tử bắt buộc mà không có `default` có thể làm mã sử dụng cũ không biên dịch hoặc gây vấn đề tương thích khi chạy. Xem xét phiên bản và tài liệu trước khi sửa một annotation đã công bố.
+
+### 11.3. Chọn retention và target có chủ đích
+
+Nếu chỉ cần phát hiện quy tắc trong biên dịch, `SOURCE` có thể đủ. Nếu reflection phải đọc thông tin, chọn `RUNTIME`. Giới hạn `@Target` giúp tránh annotation bị gắn sai nơi và khiến hợp đồng dễ hiểu.
+
+### 11.4. Tách metadata khỏi nghiệp vụ
+
+Một annotation dễ kiểm thử khi nó chỉ cung cấp dữ liệu cấu hình bất biến, còn logic xử lý nằm trong mã ứng dụng hoặc framework. Những quy tắc có nhiều phụ thuộc động như trạng thái người dùng, quyền theo phiên hoặc dữ liệu từ database vẫn cần bộ thực thi với đầu vào và xử lý lỗi rõ ràng.
+
+### 11.5. Cân nhắc tính minh bạch
+
+Khi thấy `@Something`, người đọc nên tìm được tài liệu cho biết nó được xử lý trong build hay runtime, xử lý theo thứ tự nào và làm gì nếu không có thành phần đọc metadata. Nếu một hành vi quan trọng khó lần theo dấu vết vì annotation được quét qua nhiều tầng, việc dùng lời gọi phương thức thông thường hoặc cấu hình tường minh có thể dễ bảo trì hơn.
+
+## 12. Lỗi thường gặp và cách tự kiểm tra
+
+| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra hoặc xử lý |
 | --- | --- | --- |
-| Comment | `// task label: export` | Văn bản cho người đọc; không tự có mô hình annotation để công cụ truy vấn |
-| Annotation | `@TaskLabel("export")` | Metadata theo kiểu có cấu trúc và quy tắc sử dụng |
-| Modifier | `public`, `final`, `static` | Thành phần ngôn ngữ có quy tắc trực tiếp về khai báo và hành vi liên quan |
-| Dữ liệu cấu hình lúc chạy | Tham số dòng lệnh, tệp cấu hình | Có thể thay đổi theo môi trường mà không cần sửa vị trí gắn annotation |
+| Reflection trả `null` dù mã nguồn có annotation | Retention không phải `RUNTIME` hoặc xem sai phần tử | Kiểm tra `@Retention`, `getDeclaredMethod`, đúng kiểu annotation |
+| Compiler báo annotation không được phép ở vị trí này | `@Target` không bao gồm vị trí đã sử dụng | Sửa target phù hợp hoặc đặt annotation đúng chỗ |
+| Thiếu phần tử khi dùng annotation | Phần tử không có `default` | Cung cấp giá trị hợp lệ hoặc thiết kế mặc định nếu cần |
+| Gắn annotation nhưng nghiệp vụ không thay đổi | Không có processor/framework đọc hoặc áp dụng metadata | Kiểm tra cấu hình, vòng đời quét và thành phần thực thi |
+| Annotation trên interface không thấy khi hỏi lớp triển khai | `@Inherited` không áp dụng theo hướng interface → lớp | Tra cứu interface theo thiết kế công cụ, nếu cần |
+| Tắt cảnh báo bằng suppression nhưng lỗi runtime vẫn xảy ra | Suppression chỉ ảnh hưởng cảnh báo biên dịch | Xác minh dữ liệu, kiểu và chứng minh phép chuyển đổi an toàn |
 
-Annotation không thay thế mọi dạng cấu hình. Nếu một giá trị cần thay đổi theo môi trường triển khai, đặt giá trị đó cố định trong mã annotation có thể không phù hợp.
+### Bài 1: Chọn retention
 
-Ngược lại, thông tin ổn định gắn với một khai báo có thể dễ đọc hơn khi đặt ngay gần khai báo đó.
+Một ứng dụng dùng reflection để tìm phương thức có `@AuditEvent` lúc chạy. Nếu định nghĩa annotation không khai báo `@Retention`, điều gì sẽ xảy ra?
 
-## 8. Lỗi hiểu phổ biến
+**Đáp án:** Mặc định retention là `CLASS`; metadata không được cung cấp cho Java reflection lúc chạy. Cần `@Retention(RetentionPolicy.RUNTIME)` để `getAnnotation` đọc được.
 
-- **Cho rằng tất cả annotation đều có hiệu lực lúc chạy:** một số chỉ phục vụ biên dịch, số khác có retention khác nhau.
-- **Cho rằng đặt RUNTIME là đủ:** còn phải có mã hoặc công cụ đọc và xử lý annotation.
-- **Quên bên xử lý cần được cấu hình:** một annotation processor phải thực sự khả dụng và được bật theo công cụ xây dựng đang dùng.
-- **Truy vấn nhầm vị trí:** annotation trên lớp không tự là annotation trên phương thức.
-- **Đồng nhất annotation với hành vi được bảo đảm:** một nhãn tự tạo không thực thi kiểm tra nghiệp vụ nếu không có mã xử lý.
-- **Dùng annotation cho dữ liệu thay đổi liên tục:** trạng thái đối tượng lúc chạy thường cần mô hình dữ liệu thông thường.
+### Bài 2: Phát hiện lỗi khai báo
 
-Khi đọc một annotation lạ, hãy tìm kiểu khai báo, target, retention và thành phần sử dụng nó. Bốn thông tin ấy thường giải thích được phần lớn “điều gì đang xảy ra” mà không cần giả định cơ chế đặc biệt.
+```java
+@interface HandlerInfo {
+    String action();
+    int priority() default 1;
+}
 
-## 9. Thực hành ngắn
+// @HandlerInfo(priority = 3)
+// class PaymentHandler {}
+```
 
-1. Đổi nhãn `export` thành `reports`, biên dịch lại và dự đoán dòng nào đổi.
-2. Bỏ `@TaskLabel` khỏi `ExportTask`, giữ nguyên phần xử lý.
-3. Đổi retention sang `CLASS`, biên dịch lại và quan sát nhãn.
-4. Thử gắn `@TaskLabel` lên phương thức `run` khi target vẫn chỉ là `TYPE`.
+**Đáp án:** Thiếu phần tử bắt buộc `action`. Phải khai báo ví dụ `@HandlerInfo(action = "payment", priority = 3)`. Phần tử `priority` có mặc định nên có thể bỏ.
 
-Kết quả mong đợi:
+### Bài 3: Dự đoán hiệu lực
 
-1. Nhãn do `runWithMetadata` in đổi thành `reports`; thân `run` vẫn in `work: export`.
-2. Lời gọi qua bên xử lý in nhãn `unlabeled`.
-3. Bên xử lý qua reflection không nhận được annotation này và dùng nhãn dự phòng.
-4. Lỗi biên dịch do vị trí gắn không hợp lệ.
+```java
+@interface RequiresApproval {
+}
 
-Mỗi thí nghiệm nên bắt đầu từ bản chương trình gốc để quan sát một thay đổi riêng.
+@RequiresApproval
+class TransferService {
+    void transfer() {
+        System.out.println("transfer");
+    }
+}
+```
 
-## Tài liệu đối chiếu
+Nếu một ứng dụng chỉ tạo `new TransferService()` và gọi `transfer()`, có tự xuất hiện bước phê duyệt không?
 
-Xem [JLS 21 §9.7 — Annotations](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.7), [Override](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Override.html), [RetentionPolicy](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/annotation/RetentionPolicy.html), [Retention](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/annotation/Retention.html) và API [javax.annotation.processing](https://docs.oracle.com/en/java/javase/21/docs/api/java.compiler/javax/annotation/processing/package-summary.html).
+**Đáp án:** Không. Annotation ở đây chỉ là metadata; chương trình chưa có mã hoặc framework xử lý yêu cầu phê duyệt. Hơn nữa, nếu muốn đọc bằng reflection thì phải thiết lập retention phù hợp.
+
+### Bài 4: Đề xuất thiết kế
+
+Một nhóm muốn công cụ biên dịch đánh dấu những phương thức không được dùng trực tiếp bên ngoài module. Nhóm cần metadata trong class file để framework chạy lúc runtime không?
+
+**Đáp án gợi ý:** Nếu mục tiêu thực sự chỉ là kiểm tra tại build/compile time, có thể chọn retention `SOURCE`, target `METHOD` và phát triển hoặc cấu hình một bộ kiểm tra phù hợp. Nếu cần ngăn truy cập ở runtime, phải có cơ chế thực thi thực sự; annotation đơn lẻ không thay thế được access control.
+
+## 13. Tài liệu đối chiếu
+
+- [Java Language Specification — `9.7 Annotations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.7): cú pháp, vị trí sử dụng và quy tắc annotation.
+- [Java Language Specification — `9.6 Annotation Interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6): phần tử, giá trị mặc định và hợp đồng định nghĩa annotation.
+- [Java SE 25 API — Retention](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Retention.html) và [RetentionPolicy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/RetentionPolicy.html): thời gian tồn tại của metadata.
+- [Java SE 25 API — Target](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Target.html) và [ElementType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/ElementType.html): vị trí khai báo hợp lệ.
+- [Java SE 25 API — AnnotatedElement](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedElement.html): truy cập annotation bằng reflection.
+- [Java SE 25 API — Deprecated](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Deprecated.html): ngữ nghĩa `since` và `forRemoval`.
+
+**Ghi nhớ:** Annotation là siêu dữ liệu có cấu trúc và có kiểu, được gắn vào mã để trình biên dịch hoặc các công cụ/phần mềm có hỗ trợ diễn giải. Cần nhìn đồng thời **nội dung annotation**, **retention**, **target** và **thành phần xử lý** để hiểu nó thực sự tạo tác động gì trong chương trình Java.

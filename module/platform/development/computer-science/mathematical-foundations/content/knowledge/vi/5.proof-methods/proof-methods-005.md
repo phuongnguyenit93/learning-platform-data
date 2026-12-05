@@ -1,587 +1,261 @@
 # Chứng minh tương đương theo hai chiều
 
-Phát biểu “$P$ đúng khi và chỉ khi $Q$ đúng” yêu cầu nhiều hơn một kéo theo thông thường. Ta phải bảo đảm rằng $P$ dẫn đến $Q$, đồng thời $Q$ cũng dẫn đến $P$.
+Trong module **Computer Science Mathematical Foundations**, chứng minh toán học giúp xác nhận một kết luận luôn đúng dựa trên các giả thiết. Một kỹ năng quan trọng là chứng minh hai mệnh đề tương đương. Khi nói `P` khi và chỉ khi `Q`, ta phải xác nhận cả hai hướng: `P` đủ để suy ra `Q`, đồng thời `P` cũng cần thiết để `Q` đúng. Vì vậy, chứng minh tương đương luôn gồm hai phép kéo theo độc lập.
 
-Ví dụ, muốn chứng minh “một số nguyên chẵn khi và chỉ khi bình phương của nó chẵn”, chỉ chứng minh số chẵn có bình phương chẵn là chưa đủ. Còn phải loại trừ khả năng một số không chẵn lại có bình phương chẵn.
+## 1. Ý nghĩa của tương đương logic
 
-Trong khoa học máy tính, cấu trúc hai chiều xuất hiện khi chứng minh một truy vấn chọn đúng các bản ghi cần tìm, một thuật toán nhận diện chính xác một tính chất hoặc hai cách biểu diễn mô tả cùng một tập đối tượng.
+Cho `P` và `Q` là hai mệnh đề trên cùng miền xác định và cùng hệ giả thiết nền. Ký hiệu:
 
-## 1. Ý nghĩa của mệnh đề tương đương
-
-Mệnh đề tương đương được ký hiệu:
-
-$$
-P\leftrightarrow Q,
-$$
-
-đọc là “$P$ khi và chỉ khi $Q$”. Theo định nghĩa:
-
-$$
-P\leftrightarrow Q
-\equiv
-(P\rightarrow Q)\land(Q\rightarrow P).
-$$
-
-Bảng chân lý:
-
-| $P$ | $Q$ | $P\rightarrow Q$ | $Q\rightarrow P$ | $P\leftrightarrow Q$ |
-|:---:|:---:|:---:|:---:|:---:|
-| Đúng | Đúng | Đúng | Đúng | Đúng |
-| Đúng | Sai | Sai | Đúng | Sai |
-| Sai | Đúng | Đúng | Sai | Sai |
-| Sai | Sai | Đúng | Đúng | Đúng |
-
-Tương đương nghĩa là hai vế có cùng giá trị chân lý. Nó không khẳng định cả hai đều đúng: khi cả hai cùng sai, mệnh đề tương đương vẫn đúng.
-
-Để bác bỏ $P\leftrightarrow Q$, chỉ cần tìm một trường hợp mà một vế đúng và vế kia sai.
-
-## 2. Điều kiện cần và điều kiện đủ
-
-Với:
-
-$$
-P\rightarrow Q,
-$$
-
-ta nói:
-
-- $P$ là điều kiện **đủ** để có $Q$.
-- $Q$ là điều kiện **cần** để có $P$.
-
-Khi có cả hai chiều, $Q$ là điều kiện cần và đủ cho $P$, và $P$ cũng là điều kiện cần và đủ cho $Q$.
-
-Ví dụ, với $n\in\mathbb Z$:
-
-$$
-4\mid n\rightarrow 2\mid n.
-$$
-
-Chia hết cho 4 là điều kiện đủ để chia hết cho 2. Chia hết cho 2 là điều kiện cần để chia hết cho 4.
-
-Nhưng đây chưa phải điều kiện cần và đủ: $n=2$ chia hết cho 2 mà không chia hết cho 4. Vì thế:
-
-$$
-4\mid n\leftrightarrow 2\mid n
-$$
-
-không đúng với mọi số nguyên $n$.
-
-Có thể đọc các cách diễn đạt như sau:
-
-| Cách nói | Công thức |
-|---|---|
-| Nếu $P$ thì $Q$ | $P\rightarrow Q$ |
-| $P$ chỉ khi $Q$ | $P\rightarrow Q$ |
-| $P$ nếu $Q$ | $Q\rightarrow P$ |
-| $P$ khi và chỉ khi $Q$ | $P\leftrightarrow Q$ |
-
-Khi đề bài dùng “cần và đủ”, “tương đương”, “chính xác khi” hoặc “khi và chỉ khi”, hãy chủ động tách hai nghĩa vụ chứng minh.
-
-## 3. Cấu trúc một chứng minh theo hai chiều
-
-Cần chứng minh:
-
-$$
-\forall x\in D\;(P(x)\leftrightarrow Q(x)).
-$$
-
-Giữ cùng miền $D$ và các giả thiết chung, thực hiện:
-
-### Chiều thứ nhất: P kéo theo Q
-
-Lấy $x\in D$ tùy ý. Giả sử $P(x)$ đúng. Dùng định nghĩa, giả thiết và những kết quả đã biết để suy ra $Q(x)$.
-
-### Chiều thứ hai: Q kéo theo P
-
-Lấy $x\in D$ tùy ý. Giả sử $Q(x)$ đúng. Chứng minh $P(x)$.
-
-Hai chiều có thể dùng phương pháp khác nhau. Một chiều có thể chứng minh trực tiếp, chiều còn lại có thể dùng phản đảo, phản chứng hoặc phân chia trường hợp.
-
-### Kết luận
-
-Vì đã có cả $P(x)\rightarrow Q(x)$ và $Q(x)\rightarrow P(x)$ cho mọi $x\in D$, suy ra:
-
-$$
-\forall x\in D\;(P(x)\leftrightarrow Q(x)).
-$$
-
-Mẫu trình bày ngắn:
-
-> **Chiều thuận:** giả sử $P$. Khi đó …, suy ra $Q$.
->
-> **Chiều đảo:** giả sử $Q$. Khi đó …, suy ra $P$.
->
-> Vậy $P$ khi và chỉ khi $Q$.
-
-Tên “thuận” và “đảo” phụ thuộc cách đặt hai vế. Cần ghi rõ đang chứng minh chiều nào, thay vì chỉ dựa vào tên gọi.
-
-## 4. Ví dụ: số nguyên chẵn và bình phương chẵn
-
-Cần chứng minh:
-
-$$
-\forall n\in\mathbb Z\;
-(n\text{ chẵn}\leftrightarrow n^2\text{ chẵn}).
-$$
-
-### 4.1. Chiều thuận
-
-Giả sử $n$ chẵn. Theo định nghĩa, tồn tại $k\in\mathbb Z$ sao cho:
-
-$$
-n=2k.
-$$
-
-Khi đó:
-
-$$
-n^2=4k^2=2(2k^2).
-$$
-
-Vì $2k^2$ là số nguyên, $n^2$ có dạng hai lần một số nguyên. Vậy $n^2$ chẵn.
-
-Ta đã có:
-
-$$
-n\text{ chẵn}\rightarrow n^2\text{ chẵn}.
-$$
-
-### 4.2. Chiều đảo
-
-Cần chứng minh:
-
-$$
-n^2\text{ chẵn}\rightarrow n\text{ chẵn}.
-$$
-
-Ta chứng minh chiều này bằng phản đảo. Nếu $n$ không chẵn, thì trên miền số nguyên, $n$ lẻ. Khi đó tồn tại $k\in\mathbb Z$ sao cho:
-
-$$
-n=2k+1.
-$$
-
-Suy ra:
-
-$$
-n^2=4k^2+4k+1=2(2k^2+2k)+1,
-$$
-
-nên $n^2$ lẻ. Vậy:
-
-$$
-n\text{ lẻ}\rightarrow n^2\text{ lẻ}.
-$$
-
-Theo tương đương phản đảo, nếu $n^2$ chẵn thì $n$ chẵn.
-
-### 4.3. Kết luận
-
-Cả hai chiều đã được chứng minh, nên:
-
-$$
-n\text{ chẵn}\leftrightarrow n^2\text{ chẵn}.
-$$
-
-Lưu ý hai chiều sử dụng thông tin khởi đầu khác nhau. Không thể lấy giả thiết “$n$ chẵn” của chiều thuận để làm giả thiết cho chiều đảo: đó chính là điều cần chứng minh trong chiều đảo.
-
-## 5. Ví dụ: mô tả đầy đủ nghiệm của một phương trình
-
-Với $x\in\mathbb R$, chứng minh:
-
-$$
-x^2=9
-\quad\leftrightarrow\quad
-(x=3\lor x=-3).
-$$
-
-### 5.1. Từ phương trình đến danh sách nghiệm
-
-Giả sử $x^2=9$. Khi đó:
-
-$$
-x^2-9=0,
-$$
-
-nên:
-
-$$
-(x-3)(x+3)=0.
-$$
-
-Trên số thực, tích bằng 0 thì ít nhất một thừa số bằng 0. Suy ra:
-
-$$
-x-3=0\lor x+3=0,
-$$
-
-hay $x=3\lor x=-3$.
-
-Chiều này bảo đảm danh sách không bỏ sót nghiệm: mọi nghiệm đều nằm trong danh sách.
-
-### 5.2. Từ danh sách đến phương trình
-
-Giả sử $x=3\lor x=-3$.
-
-- Nếu $x=3$ thì $x^2=9$.
-- Nếu $x=-3$ thì $x^2=(-3)^2=9$.
-
-Vậy trong mọi trường hợp, $x^2=9$.
-
-Chiều này bảo đảm danh sách không chứa nghiệm sai: mọi giá trị được liệt kê đều thật sự là nghiệm.
-
-### 5.3. Một chiều đúng chưa đủ
-
-Mệnh đề:
-
-$$
-x=3\rightarrow x^2=9
-$$
-
-đúng, nhưng:
-
-$$
-x^2=9\rightarrow x=3
-$$
-
-sai tại $x=-3$.
-
-Vì vậy “3 là một nghiệm” và “nghiệm duy nhất là 3” là hai kết luận khác nhau. Chứng minh hai chiều buộc ta kiểm tra tính đầy đủ của cách mô tả tập nghiệm.
-
-## 6. Chứng minh bằng chuỗi biến đổi tương đương
-
-Không phải lúc nào cũng cần viết thành hai phần tách biệt. Nếu mỗi bước đều đi được theo cả hai chiều, có thể dùng chuỗi:
-
-$$
-P\leftrightarrow R_1
-\leftrightarrow R_2
-\leftrightarrow\cdots
-\leftrightarrow Q.
-$$
-
-Tính bắc cầu của tương đương cho $P\leftrightarrow Q$.
-
-Điều kiện quyết định là **mọi bước đều phải thuận nghịch trong miền đang xét**. Một bước chỉ có kéo theo không được tự đổi ký hiệu thành tương đương.
-
-### 6.1. Ví dụ có căn bậc hai
-
-Xét phương trình trên miền:
-
-$$
-D=[-2,+\infty),
-$$
-
-để $\sqrt{x+2}$ có nghĩa trên số thực. Ta có:
-
-$$
-\begin{aligned}
-\sqrt{x+2}=x
-&\leftrightarrow
-\bigl(x\ge 0\land x+2=x^2\bigr)\\
-&\leftrightarrow
-\bigl(x\ge 0\land (x-2)(x+1)=0\bigr)\\
-&\leftrightarrow
-\bigl(x\ge 0\land(x=2\lor x=-1)\bigr)\\
-&\leftrightarrow x=2.
-\end{aligned}
-$$
-
-Ở bước đầu:
-
-- Chiều thuận: căn bậc hai không âm nên $x\ge0$; bình phương hai vế cho $x+2=x^2$.
-- Chiều đảo: nếu $x\ge0$ và $x+2=x^2$, thì $\sqrt{x+2}=\sqrt{x^2}=|x|=x$.
-
-Điều kiện $x\ge0$ giữ cho phép bình phương có thể đảo ngược trong lập luận này. Nếu bỏ nó, phương trình sau bình phương còn có $x=-1$, nhưng giá trị đó không thỏa phương trình ban đầu.
-
-### 6.2. Những phép biến đổi cần điều kiện
-
-| Phép biến đổi | Điều cần kiểm tra |
-|---|---|
-| Chia hai vế cho một biểu thức | Biểu thức chia phải khác 0 |
-| Bình phương hai vế | Có thể mất thông tin về dấu |
-| Lấy căn bậc hai | Miền xác định và căn được chọn |
-| Nhân bất đẳng thức với một biểu thức | Dấu của biểu thức quyết định có đổi chiều hay không |
-| Rút gọn một phân thức | Mẫu số và thừa số bị khử phải đáp ứng miền xác định |
-
-Nếu một bước chỉ cho $P\rightarrow R$, ta vẫn có thể dùng nó để tìm các ứng viên. Sau đó phải kiểm tra lại ứng viên trong điều kiện ban đầu hoặc chứng minh riêng chiều $R\rightarrow P$ dưới các điều kiện bổ sung.
-
-## 7. Chứng minh hai tập bằng nhau bằng hai chiều bao hàm
-
-Hai tập $X,Y$ bằng nhau khi và chỉ khi:
-
-$$
-X\subseteq Y\land Y\subseteq X.
-$$
-
-Đây chính là chứng minh hai chiều ở mức phần tử:
-
-$$
-\forall x\;(x\in X\leftrightarrow x\in Y).
-$$
-
-### 7.1. Ví dụ với hiệu và hợp của tập
-
-Cho $A,B,C$ là các tập con của cùng một tập vũ trụ. Chứng minh:
-
-$$
-A\setminus(B\cup C)
-=
-(A\setminus B)\cap(A\setminus C).
-$$
-
-**Chiều thứ nhất:** lấy $x\in A\setminus(B\cup C)$. Khi đó:
-
-$$
-x\in A\land x\notin B\cup C.
-$$
-
-Từ $x\notin B\cup C$, suy ra $x\notin B$ và $x\notin C$. Vì vậy:
-
-$$
-x\in A\setminus B,
-\qquad x\in A\setminus C.
-$$
-
-Do đó:
-
-$$
-x\in(A\setminus B)\cap(A\setminus C).
-$$
-
-Suy ra bao hàm từ trái sang phải.
-
-**Chiều thứ hai:** lấy $x\in(A\setminus B)\cap(A\setminus C)$. Khi đó $x\in A$, $x\notin B$ và $x\notin C$. Vậy $x\notin B\cup C$, nên:
-
-$$
-x\in A\setminus(B\cup C).
-$$
-
-Suy ra bao hàm từ phải sang trái. Hai tập bằng nhau.
-
-### 7.2. Cũng có thể viết thành chuỗi tương đương
-
-Với $x$ tùy ý:
-
-$$
-\begin{aligned}
-x\in A\setminus(B\cup C)
-&\leftrightarrow
-x\in A\land\neg(x\in B\lor x\in C)\\
-&\leftrightarrow
-x\in A\land x\notin B\land x\notin C\\
-&\leftrightarrow
-x\in(A\setminus B)\cap(A\setminus C).
-\end{aligned}
-$$
-
-Chuỗi này và chứng minh hai bao hàm có cùng mục tiêu. Cách viết theo phần tử cũng cho thấy đẳng thức vẫn đúng khi một hoặc nhiều tập rỗng.
-
-## 8. Ứng dụng: thuật toán tìm kiếm phải vừa đúng vừa đủ
-
-Giả sử `values` là một mảng số nguyên không `null`, và nội dung không thay đổi trong lượt thực thi. Cần cài đặt hàm trả `true` chính xác khi mảng chứa `target`.
-
-Đặc tả:
-
-$$
-contains(values,target)=true
-\quad\leftrightarrow\quad
-\exists i\in\{0,\ldots,n-1\}\;(values[i]=target),
-$$
-
-trong đó $n$ là độ dài mảng.
-
-Một cài đặt Java:
-
-```java
-static boolean contains(int[] values, int target) {
-    for (int value : values) {
-        if (value == target) {
-            return true;
-        }
-    }
-    return false;
-}
+```text
+P ⇔ Q
 ```
 
-### 8.1. Chiều trả true kéo theo tồn tại phần tử
+đọc là “P khi và chỉ khi Q”. Theo định nghĩa:
 
-Giả sử hàm trả `true`. Lệnh trả `true` chỉ được thực hiện sau khi một phần tử duyệt được thỏa `value == target`.
+```text
+P ⇔ Q  ≡  (P ⇒ Q) ∧ (Q ⇒ P)
+```
 
-Phần tử đó ở một chỉ số hợp lệ của mảng, nên tồn tại $i$ sao cho:
+Điều này có nghĩa hai mệnh đề có cùng giá trị chân lý trong mọi trường hợp thuộc phạm vi đang xét. Khi `P` đúng thì `Q` phải đúng; khi `Q` đúng thì `P` cũng phải đúng.
 
-$$
-values[i]=target.
-$$
+Ta thường gọi:
 
-Chiều này bảo đảm hàm không báo có khi không có phần tử phù hợp. Có thể gọi đây là tính đúng của các kết quả chấp nhận.
+- `P ⇒ Q` là chiều thuận nếu ta chọn `P` làm giả thiết và `Q` làm kết luận.
+- `Q ⇒ P` là chiều đảo theo cách viết ban đầu.
 
-### 8.2. Chiều tồn tại phần tử kéo theo trả true
+Tên gọi “thuận” và “đảo” chỉ mô tả thứ tự trình bày. Điều quan trọng là phải chứng minh đủ hai chiều, và mỗi chiều phải có lập luận riêng.
 
-Giả sử tồn tại chỉ số $j$ hợp lệ sao cho $values[j]=target$.
+## 2. Quan hệ với điều kiện cần và điều kiện đủ
 
-Khi duyệt mảng, có hai khả năng:
+Trong phát biểu `P ⇔ Q`, mỗi mệnh đề vừa là điều kiện cần, vừa là điều kiện đủ cho mệnh đề còn lại:
 
-- Hàm gặp một phần tử bằng `target` trước $j$ và đã trả `true`.
-- Nếu chưa trả về trước đó, vòng lặp sẽ đến phần tử ở $j$, điều kiện so sánh đúng và hàm trả `true`.
+| Chiều | Cách diễn đạt | Vai trò của điều kiện |
+|---|---|---|
+| `P ⇒ Q` | Nếu `P` thì `Q` | `P` là điều kiện đủ để có `Q`; `Q` là điều kiện cần cho `P` |
+| `Q ⇒ P` | Nếu `Q` thì `P` | `Q` là điều kiện đủ để có `P`; `P` là điều kiện cần cho `Q` |
 
-Vậy nếu phần tử cần tìm tồn tại, hàm trả `true`. Chiều này bảo đảm hàm không bỏ sót trường hợp có phần tử phù hợp.
+Ví dụ, với số nguyên `n`:
 
-### 8.3. Vì sao cần cả hai chiều?
+```text
+n chẵn  ⇔  tồn tại k ∈ ℤ sao cho n = 2k
+```
 
-Một hàm luôn trả `false` không bao giờ báo có sai, nhưng bỏ sót mọi trường hợp thật sự có phần tử. Nó đáp ứng chiều “trả true thì tồn tại” một cách hiển nhiên, vì không bao giờ trả `true`.
+Vế phải là cách diễn đạt theo định nghĩa của số chẵn. Để chứng minh tương đương, ta vẫn cần chỉ ra cả hai hướng:
 
-Một hàm luôn trả `true` không bỏ sót trường hợp có phần tử, nhưng báo có cả khi phần tử vắng mặt. Nó đáp ứng chiều “tồn tại thì trả true” mà vẫn không đúng đặc tả.
+1. Nếu `n` chẵn thì có một số nguyên `k` sao cho `n = 2k`.
+2. Nếu có một số nguyên `k` sao cho `n = 2k` thì `n` chia hết cho `2`, nên `n` chẵn.
 
-Chỉ có hai chiều kết hợp mới mô tả chính xác tập trường hợp được chấp nhận.
+Không thể kết luận tương đương chỉ từ một hướng kéo theo. Nếu mới chứng minh `P ⇒ Q`, ta chỉ biết `P` đủ cho `Q`; có thể còn trường hợp `Q` đúng trong khi `P` sai.
 
-### 8.4. Trường hợp mảng rỗng và sự kết thúc
+## 3. Khuôn mẫu chứng minh hai chiều
 
-Khi $n=0$, không có chỉ số hợp lệ, nên lượng từ tồn tại sai. Vòng lặp không chạy và hàm trả `false`, phù hợp với tương đương.
+Khi cần chứng minh `P ⇔ Q`, hãy tách bài toán thành hai phần rõ ràng:
 
-Mảng có số phần tử hữu hạn, mỗi lượt duyệt tiến đến phần tử kế tiếp và không có bước lặp vô hạn trong thân. Do đó hàm kết thúc trên mọi đầu vào đáp ứng giả thiết.
+```text
+Chứng minh P ⇔ Q
 
-Chứng minh hai chiều xác lập ý nghĩa của kết quả. Phân tích thời gian là một công việc bổ sung: hai thuật toán có thể đáp ứng cùng đặc tả nhưng có chi phí thực thi khác nhau.
+Chiều 1: P ⇒ Q
+Giả sử P đúng.
+... suy luận từ giả thiết P ...
+Kết luận Q đúng.
 
-## 9. Giữ đúng miền và phạm vi lượng từ
+Chiều 2: Q ⇒ P
+Giả sử Q đúng.
+... suy luận từ giả thiết Q ...
+Kết luận P đúng.
 
-### 9.1. Hai chiều phải dùng cùng giả thiết chung
+Vậy P ⇔ Q.
+```
 
-Phát biểu:
+Trong mỗi chiều:
 
-$$
-x^2=9\leftrightarrow x=3
-$$
+- Ghi rõ giả thiết đang được sử dụng.
+- Chỉ dùng định nghĩa, định lý đã biết và các giả thiết được phép.
+- Không đưa kết luận của chính chiều đó vào làm giả thiết.
+- Kiểm tra miền xác định của biến và các điều kiện đi kèm.
+- Kết thúc bằng đúng kết luận cần chứng minh của chiều đó.
 
-sai trên $\mathbb R$, nhưng đúng nếu giới hạn miền thành $x\ge0$.
+Hai chiều có thể dùng những kỹ thuật khác nhau. Một chiều có thể chứng minh trực tiếp, chiều còn lại có thể thuận tiện hơn khi dùng phản đảo hoặc phản chứng. Không cần ép hai phần có cùng cách trình bày.
 
-Nếu chiều thuận âm thầm dùng $x\ge0$ trong khi đề bài không có giả thiết đó, chứng minh đã chuyển sang một định lý khác.
+## 4. Ví dụ 1: Số nguyên chẵn khi và chỉ khi bình phương chẵn
 
-Cách viết rõ ràng là:
+Ta chứng minh với mọi số nguyên `n`:
 
-$$
-\forall x\in[0,+\infty)\;
-(x^2=9\leftrightarrow x=3).
-$$
+```text
+n chẵn  ⇔  n² chẵn
+```
 
-Miền và điều kiện chung phải được duy trì ở cả hai chiều.
+**Chiều 1: Nếu `n` chẵn thì `n²` chẵn.**
 
-### 9.2. Tương đương từng phần tử khác với tương đương hai phát biểu tổng quát
+Vì `n` chẵn, tồn tại `k ∈ ℤ` sao cho `n = 2k`. Khi đó:
 
-Hai công thức sau không cùng nghĩa:
+```text
+n² = (2k)²
+   = 4k²
+   = 2(2k²)
+```
 
-$$
-\forall x\in D\;(P(x)\leftrightarrow Q(x)),
-$$
+Do `2k²` là số nguyên, `n²` chia hết cho `2`; vậy `n²` chẵn.
 
-và:
+**Chiều 2: Nếu `n²` chẵn thì `n` chẵn.**
 
-$$
-\left(\forall x\in D\;P(x)\right)
-\leftrightarrow
-\left(\forall x\in D\;Q(x)\right).
-$$
+Ta chứng minh bằng phản đảo. Phản đảo của “nếu `n²` chẵn thì `n` chẵn” là “nếu `n` không chẵn thì `n²` không chẵn”. Với số nguyên, không chẵn có nghĩa là lẻ.
 
-Công thức đầu yêu cầu hai tính chất khớp nhau ở từng đối tượng. Công thức sau chỉ so sánh giá trị chân lý của hai phát biểu “mọi đối tượng đều thỏa”.
+Giả sử `n` lẻ. Khi đó tồn tại `k ∈ ℤ` sao cho `n = 2k + 1`. Bình phương hai vế:
 
-Ví dụ, lấy $D=\{1,2\}$, $P$ chỉ đúng tại 1, còn $Q$ chỉ đúng tại 2. Cả $\forall xP(x)$ và $\forall xQ(x)$ đều sai, nên công thức thứ hai đúng. Nhưng $P(1)$ và $Q(1)$ khác giá trị, nên công thức thứ nhất sai.
+```text
+n² = (2k + 1)²
+   = 4k² + 4k + 1
+   = 2(2k² + 2k) + 1
+```
 
-Khi chứng minh đặc tả cho mọi đầu vào, cần giữ dạng tương đương bên trong lượng từ trên từng đầu vào.
+Vì `2k² + 2k` là số nguyên, `n²` có dạng `2m + 1`, nên `n²` lẻ. Ta đã chứng minh phản đảo, do đó chiều `n²` chẵn `⇒` `n` chẵn cũng đúng.
+
+Hai chiều đều đúng, vậy `n` chẵn khi và chỉ khi `n²` chẵn.
+
+## 5. Ví dụ 2: Tập hợp bằng nhau khi và chỉ khi bao hàm hai chiều
+
+Với hai tập hợp bất kỳ `A` và `B`, ta có:
+
+```text
+A = B  ⇔  (A ⊆ B và B ⊆ A)
+```
+
+**Chiều 1: Nếu `A = B` thì `A ⊆ B` và `B ⊆ A`.**
+
+Nếu hai tập bằng nhau, chúng có cùng phần tử. Do đó mọi phần tử của `A` đều thuộc `B`, và mọi phần tử của `B` đều thuộc `A`. Hai quan hệ bao hàm đều đúng.
+
+**Chiều 2: Nếu `A ⊆ B` và `B ⊆ A` thì `A = B`.**
+
+Lấy một phần tử tùy ý `x`. Nếu `x ∈ A` thì từ `A ⊆ B` suy ra `x ∈ B`. Ngược lại, nếu `x ∈ B` thì từ `B ⊆ A` suy ra `x ∈ A`. Vì vậy:
+
+```text
+∀x, (x ∈ A ⇔ x ∈ B)
+```
+
+Hai tập có chính xác cùng phần tử, nên `A = B`.
+
+Ví dụ này cho thấy chứng minh hai chiều thường xuất hiện ngay trong định nghĩa và là công cụ cơ bản khi chứng minh các đẳng thức tập hợp.
+
+## 6. Ví dụ 3: Chia hết cho 6 khi và chỉ khi chia hết cho 2 và 3
+
+Với số nguyên `n`, chứng minh:
+
+```text
+6 | n  ⇔  (2 | n và 3 | n)
+```
+
+Ở đây, `a | n` nghĩa là tồn tại số nguyên `k` sao cho `n = ak`.
+
+**Chiều 1: Nếu `6 | n` thì `2 | n` và `3 | n`.**
+
+Vì `6 | n`, tồn tại `k ∈ ℤ` sao cho `n = 6k`. Ta viết:
+
+```text
+n = 2(3k) = 3(2k)
+```
+
+`3k` và `2k` đều là số nguyên, nên `n` chia hết cho cả `2` và `3`.
+
+**Chiều 2: Nếu `2 | n` và `3 | n` thì `6 | n`.**
+
+Vì `2 | n`, tồn tại `k ∈ ℤ` sao cho `n = 2k`. Đồng thời `3 | n`, nên `3 | 2k`. Do `gcd(2, 3) = 1`, theo tính chất Euclid, từ `3 | 2k` suy ra `3 | k`. Vì vậy tồn tại `m ∈ ℤ` sao cho `k = 3m`. Thay vào:
+
+```text
+n = 2k
+  = 2(3m)
+  = 6m
+```
+
+Do đó `6 | n`. Hai chiều đã được chứng minh, nên mệnh đề tương đương đúng. Điều kiện `gcd(2, 3) = 1` là lý do phép chia hết cho cả hai số nguyên tố cùng nhau có thể kết hợp thành chia hết cho tích của chúng.
+
+## 7. Chọn kỹ thuật phù hợp cho từng chiều
+
+Không phải chiều nào cũng dễ chứng minh trực tiếp. Có thể chọn phương pháp dựa trên dạng của giả thiết và kết luận.
+
+| Kỹ thuật | Cách dùng | Khi nào hữu ích |
+|---|---|---|
+| Chứng minh trực tiếp | Giả sử vế trái đúng rồi biến đổi đến vế phải | Khi định nghĩa hoặc phép biến đổi dẫn đến kết luận tự nhiên |
+| Phản đảo | Thay `P ⇒ Q` bằng `¬Q ⇒ ¬P` | Khi giả sử phủ định kết luận giúp suy ra phủ định giả thiết dễ hơn |
+| Phản chứng | Giả sử kết luận sai rồi dẫn đến mâu thuẫn | Khi phủ định kết luận tạo ra cấu trúc dễ khai thác |
+| Dựa vào định nghĩa | Khai triển hai vế theo định nghĩa chính xác | Khi một hoặc cả hai vế là cách mô tả khác nhau của cùng khái niệm |
+
+Ví dụ ở phần số chẵn dùng chứng minh trực tiếp cho chiều thuận và phản đảo cho chiều còn lại. Cách làm này hoàn toàn hợp lệ vì phản đảo tương đương logic với mệnh đề kéo theo ban đầu.
+
+### Phân biệt phản đảo và mệnh đề đảo
+
+Với mệnh đề `P ⇒ Q`:
+
+- Mệnh đề đảo là `Q ⇒ P`; nó không luôn tương đương với mệnh đề ban đầu.
+- Mệnh đề phản đảo là `¬Q ⇒ ¬P`; nó luôn tương đương với mệnh đề ban đầu.
+
+Muốn chứng minh `P ⇔ Q`, ta phải chứng minh `P ⇒ Q` và `Q ⇒ P`. Chứng minh phản đảo có thể thay thế một trong hai chiều, nhưng chứng minh mệnh đề đảo không tự động hoàn thành chiều còn lại.
+
+## 8. Dùng bảng chân trị để kiểm tra tương đương
+
+Với các mệnh đề logic hữu hạn, bảng chân trị có thể xác nhận hai chiều cùng đúng. Ta lập cột `P`, `Q` và `P ⇔ Q`:
+
+| `P` | `Q` | `P ⇒ Q` | `Q ⇒ P` | `P ⇔ Q` |
+|---|---|---|---|---|
+| T | T | T | T | T |
+| T | F | F | T | F |
+| F | T | T | F | F |
+| F | F | T | T | T |
+
+`P ⇔ Q` đúng khi hai mệnh đề có cùng giá trị chân lý. Bảng cũng cho thấy nếu chỉ có `P ⇒ Q`, ta vẫn có thể gặp trường hợp `P` sai và `Q` đúng; trường hợp đó làm chiều ngược `Q ⇒ P` sai.
+
+Bảng chân trị là cách kiểm tra ngữ nghĩa của biểu thức logic, nhưng với định lý toán học trên miền vô hạn, ta thường cần một chứng minh tổng quát dựa trên định nghĩa và các tính chất toán học.
+
+## 9. Ứng dụng trong khoa học máy tính
+
+**Đặc tả điều kiện hợp lệ.** Giả sử `i` là chỉ số nguyên của mảng có độ dài `n`. Điều kiện chỉ số hợp lệ được mô tả chính xác bằng:
+
+```text
+ValidIndex(i, n)  ⇔  (i ∈ ℤ và 0 ≤ i < n)
+```
+
+Chiều thuận: nếu chỉ số hợp lệ thì nó phải là số nguyên, không âm và nhỏ hơn độ dài mảng. Chiều ngược: nếu `i` là số nguyên và `0 ≤ i < n`, nó nằm trong miền chỉ số hợp lệ. Hai chiều bảo đảm đặc tả vừa đủ chặt, không loại nhầm giá trị hợp lệ và không nhận giá trị ngoài phạm vi.
+
+**Chứng minh tính đúng của phép biến đổi.** Khi tối ưu một biểu thức Boolean hoặc thay một thuật toán bằng phiên bản khác, ta thường cần chứng minh đầu ra tương đương theo định nghĩa. Chứng minh hai chiều cho thấy mỗi kết quả được phiên bản này chấp nhận cũng được phiên bản kia chấp nhận, và ngược lại.
+
+**Định nghĩa một cấu trúc dữ liệu.** Một phần tử thuộc giao hai tập khi và chỉ khi nó thuộc cả hai tập:
+
+```text
+x ∈ A ∩ B  ⇔  (x ∈ A và x ∈ B)
+```
+
+Chứng minh hai chiều làm rõ cả yêu cầu cần có và điều kiện đủ để một phần tử được xem là thuộc giao.
+
+**Kiểm thử dựa trên đặc tả.** Khi đặc tả nói `P ⇔ Q`, có thể thiết kế kiểm thử cho cả hai hướng: trường hợp `P` đúng phải dẫn đến `Q` đúng, và mọi trường hợp `Q` đúng cũng phải thỏa `P`. Kiểm thử hữu ích để phát hiện lỗi triển khai, còn chứng minh toán học cung cấp bảo đảm cho toàn bộ miền đã nêu.
 
 ## 10. Những lỗi thường gặp
 
-| Lỗi | Điều còn thiếu hoặc sai | Cách xử lý |
-|---|---|---|
-| Chỉ chứng minh $P\rightarrow Q$ rồi kết luận tương đương | Chưa có $Q\rightarrow P$ | Viết riêng nghĩa vụ chiều đảo |
-| Chứng minh $P\rightarrow Q$ rồi chứng minh $\neg Q\rightarrow\neg P$ | Hai lập luận cùng một chiều về mặt logic | Chứng minh $Q\rightarrow P$ hoặc phản đảo $\neg P\rightarrow\neg Q$ của chiều đó |
-| Dùng ký hiệu $\leftrightarrow$ cho một bước bình phương | Có thể sinh thêm nghiệm | Giữ điều kiện dấu hoặc kiểm tra chiều ngược |
-| Chiều đảo tiếp tục giả sử $P$ | Đang dùng chính điều cần chứng minh | Bắt đầu chiều đảo chỉ từ $Q$ và giả thiết chung |
-| Thử vài giá trị để kết luận tương đương phổ quát | Chưa bao phủ mọi đầu vào | Dùng một đối tượng tùy ý hoặc lập luận tổng quát |
-| Chỉ chứng minh hai tập có phần tử chung | Chưa chứng minh hai tập bằng nhau | Chứng minh hai bao hàm |
-| Hai chiều dùng miền khác nhau | Không còn là cùng một định lý | Ghi miền từ đầu và giữ nhất quán |
-| Quên trường hợp rỗng | Có thể bỏ sót ý nghĩa của lượng từ | Kiểm tra tồn tại và phổ quát ở trường hợp biên |
+1. **Chỉ chứng minh một chiều:** từ `P ⇒ Q` kết luận `P ⇔ Q`. Cần chứng minh thêm `Q ⇒ P`.
+2. **Dùng kết luận làm giả thiết:** trong chiều `P ⇒ Q`, không được giả sử `Q` đúng nếu chưa chứng minh được điều đó.
+3. **Không nêu miền xác định:** kết luận có thể đúng với số nguyên nhưng sai với số thực hoặc tập đối tượng khác.
+4. **Nhầm mệnh đề đảo với phản đảo:** phản đảo tương đương với kéo theo ban đầu; mệnh đề đảo thì không nhất thiết.
+5. **Bỏ qua điều kiện phụ:** trong ví dụ chia hết cho tích, phải kiểm tra tính nguyên tố cùng nhau hoặc sử dụng điều kiện phù hợp; không phải cứ chia hết cho từng thừa số là luôn chia hết cho tích.
+6. **Viết “vậy tương đương” khi hai phần chưa đủ:** sau khi trình bày, hãy kiểm tra có kết luận rõ ràng của cả hai chiều hay không.
+7. **Dựa vào nhiều ví dụ số:** các ví dụ chỉ minh họa; muốn chứng minh cho mọi phần tử của miền vô hạn, cần lập luận tổng quát.
 
-Một lỗi đặc biệt dễ gặp là chứng minh chiều thuận hai lần dưới hai cách diễn đạt khác nhau. Phản đảo của chiều thuận vẫn chỉ là chiều thuận; nó không thay thế chiều đảo.
+## 11. Quy trình tự kiểm tra một chứng minh tương đương
 
-## 11. Dùng phản ví dụ để kiểm tra hai chiều trước khi viết
+Trước khi hoàn tất, hãy tự hỏi:
 
-Trước khi soạn chứng minh, có thể hỏi riêng:
+- Đã viết rõ hai chiều kéo theo chưa?
+- Mỗi chiều có giả thiết và kết luận riêng chưa?
+- Có dùng đúng miền xác định và điều kiện phụ không?
+- Các phép biến đổi có giữ nguyên tương đương không?
+- Nếu dùng phản đảo hoặc phản chứng, đã chỉ ra mệnh đề tương đương được dùng chưa?
+- Kết luận cuối cùng có dựa trên cả hai chiều không?
 
-1. Có trường hợp $P$ đúng nhưng $Q$ sai không?
-2. Có trường hợp $Q$ đúng nhưng $P$ sai không?
+## 12. Tự kiểm tra
 
-Nếu câu thứ nhất có câu trả lời, chiều $P\rightarrow Q$ sai. Nếu câu thứ hai có câu trả lời, chiều $Q\rightarrow P$ sai.
+1. Muốn chứng minh `P ⇔ Q`, cần chứng minh những mệnh đề nào? Đáp án: `P ⇒ Q` và `Q ⇒ P`.
+2. Nếu chỉ chứng minh `P ⇒ Q`, ta biết gì? `P` là điều kiện đủ cho `Q`, nhưng chưa biết `P` có cần cho `Q` hay không.
+3. Mệnh đề nào tương đương với `P ⇒ Q`: `Q ⇒ P` hay `¬Q ⇒ ¬P`? Đáp án: phản đảo `¬Q ⇒ ¬P`.
+4. Vì sao cần kiểm tra `gcd(2, 3) = 1` trong chứng minh chia hết cho `6`? Vì tính nguyên tố cùng nhau cho phép suy ra từ `3 | 2k` rằng `3 | k`.
+5. Trong chứng minh hai tập bằng nhau, hai chiều bao hàm tương ứng với điều gì? Mọi phần tử của `A` thuộc `B`, và mọi phần tử của `B` thuộc `A`.
+6. Bảng chân trị chứng minh `P ⇔ Q` đúng ở những trường hợp nào? Khi `P` và `Q` cùng đúng hoặc cùng sai.
 
-Ví dụ, với dự đoán:
-
-$$
-n\text{ chia hết cho }4
-\quad\leftrightarrow\quad
-n\text{ chẵn},
-$$
-
-chiều thứ nhất đúng nhưng câu thứ hai có phản ví dụ $n=2$. Khi đó không nên tiếp tục tìm chứng minh cho phát biểu sai; cần sửa phát biểu, chẳng hạn chỉ giữ chiều kéo theo hoặc bổ sung điều kiện thích hợp.
-
-Kiểm tra bằng ví dụ hỗ trợ phát hiện sai sót. Khi chưa tìm được phản ví dụ, ta vẫn cần chứng minh để xác lập kết quả tổng quát.
-
-## 12. Bài tập tự kiểm tra
-
-### Bài 1: Bình phương bằng không
-
-Chứng minh trên $\mathbb R$:
-
-$$
-x^2=0\leftrightarrow x=0.
-$$
-
-**Gợi ý đáp án:** chiều từ trái sang phải dùng $x\cdot x=0$, nên $x=0$. Chiều ngược lại thay $x=0$ vào bình phương được 0.
-
-### Bài 2: Chẵn và lẻ liên tiếp
-
-Chứng minh với $n\in\mathbb Z$:
-
-$$
-n\text{ chẵn}\leftrightarrow n+1\text{ lẻ}.
-$$
-
-**Gợi ý đáp án:** nếu $n=2k$ thì $n+1=2k+1$ lẻ. Nếu $n+1=2k+1$ thì $n=2k$ chẵn. Mỗi chiều dùng biểu diễn của giả thiết đúng ở chiều đó.
-
-### Bài 3: Bao hàm của tập
-
-Chứng minh:
-
-$$
-A\subseteq B\leftrightarrow A\cap B=A.
-$$
-
-**Gợi ý đáp án:** nếu $A\subseteq B$, một phần tử thuộc $A$ cũng thuộc $B$, nên $A\subseteq A\cap B$; chiều bao hàm ngược luôn đúng. Nếu $A\cap B=A$, lấy $x\in A$, suy ra $x\in A\cap B$, nên $x\in B$. Vậy $A\subseteq B$.
-
-### Bài 4: Phát hiện chiều bị thiếu
-
-Một hàm lọc trả về một danh sách bản ghi. Người viết chứng minh “mọi bản ghi được trả về đều đang hoạt động” rồi kết luận “hàm trả về chính xác mọi bản ghi đang hoạt động”. Còn thiếu điều gì?
-
-**Gợi ý đáp án:** cần chứng minh mọi bản ghi đang hoạt động thuộc phạm vi đầu vào đều được trả về. Nếu kết quả là danh sách, còn phải xác định yêu cầu về số lần xuất hiện và thứ tự; tính chất thành viên đơn thuần chưa tự quy định hai yếu tố đó.
-
-### Bài 5: Biến đổi mất điều kiện
-
-Một người viết:
-
-$$
-\sqrt{x+2}=x\leftrightarrow x+2=x^2
-$$
-
-trên miền $x\ge-2$. Hãy chỉ ra chiều sai bằng một giá trị cụ thể.
-
-**Gợi ý đáp án:** $x=-1$ thỏa $x+2=x^2$, nhưng $\sqrt{x+2}=1\ne-1$. Chiều từ phương trình đã bình phương về phương trình ban đầu thiếu điều kiện $x\ge0$.
-
-## 13. Quy trình hoàn thiện một chứng minh tương đương
-
-Khi gặp một phát biểu “khi và chỉ khi”, có thể dùng trình tự:
-
-1. Xác định miền, giả thiết chung và hai tính chất $P,Q$.
-2. Viết riêng $P\rightarrow Q$ và $Q\rightarrow P$.
-3. Kiểm tra mỗi chiều có phản ví dụ rõ ràng nào không.
-4. Chọn phương pháp phù hợp cho từng chiều.
-5. Giữ nguyên miền và chỉ dùng giả thiết được phép trong mỗi phần.
-6. Nếu dùng chuỗi tương đương, kiểm tra khả năng đảo ngược của từng bước.
-7. Kết luận cả hai chiều đã được bảo đảm.
-
-Chứng minh tương đương xác lập rằng hai cách mô tả nhận diện cùng những trường hợp. Trong toán học, điều này cho phép thay một điều kiện bằng điều kiện khác đã được chứng minh tương đương. Trong chương trình, nó giúp bảo đảm kết quả vừa không chấp nhận sai vừa không bỏ sót trường hợp đúng theo đặc tả.
+Chứng minh tương đương là một cấu trúc lập luận có hai hướng rõ ràng. Hãy tách hai chiều, chọn kỹ thuật phù hợp cho từng chiều và chỉ kết luận tương đương sau khi cả hai đều hoàn tất. Cách làm này giúp các định nghĩa, định lý và đặc tả trong khoa học máy tính được diễn đạt chính xác.

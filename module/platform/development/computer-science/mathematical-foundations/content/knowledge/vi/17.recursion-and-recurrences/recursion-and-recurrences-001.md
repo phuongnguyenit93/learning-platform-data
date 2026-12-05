@@ -1,527 +1,856 @@
 # Định nghĩa đệ quy và điều kiện làm cho định nghĩa hợp lệ
 
-Nhiều đối tượng trong khoa học máy tính được mô tả bằng cách quy về những đối tượng đơn giản hơn: một tổng được xây từ tổng ngắn hơn, một danh sách gồm phần tử đầu và danh sách còn lại, một cây gồm nút gốc và các cây con. Cách mô tả đó dẫn đến **định nghĩa đệ quy**.
+Đệ quy là cách định nghĩa một đối tượng hoặc một hàm thông qua những trường hợp đơn giản hơn của chính đối tượng hoặc hàm đó. Ta thường gặp cách định nghĩa này khi mô tả dãy số, tập hợp, chuỗi, cây, biểu thức và thuật toán. Ví dụ, giai thừa được định nghĩa từ trường hợp \(0!\), rồi dùng giá trị ở bước trước để xác định giá trị tiếp theo.
 
-Tuy nhiên, việc viết một tên ở cả hai vế của công thức chưa đủ tạo nên một định nghĩa đúng. Ta phải bảo đảm mọi đầu vào trong miền đều có một giá trị xác định, các quy tắc không mâu thuẫn và quá trình phụ thuộc không bị mắc trong một vòng chờ vô tận.
+Một định nghĩa đệ quy chỉ có ý nghĩa khi các quy tắc của nó xác định được đối tượng cần tìm. Cần có trường hợp cơ sở, quy tắc đệ quy phù hợp với miền xác định, và một nguyên tắc bảo đảm quá trình xây dựng không phụ thuộc vào chính nó theo vòng lặp vô hạn. Với nhiều dạng đệ quy, ta còn cần chứng minh đối tượng tồn tại và là duy nhất.
 
-Bài học này trình bày cách đọc, xây dựng và kiểm tra tính hợp lệ của định nghĩa đệ quy. Các điều kiện này là nền tảng cho việc chứng minh tính đúng đắn, chứng minh dừng và thiết lập quan hệ truy hồi cho thuật toán.
+Trong khoa học máy tính, những điều kiện này giúp phân biệt một định nghĩa toán học hợp lệ với một thuật toán đệ quy có thể chạy đến kết thúc. Bài học tập trung vào cấu trúc của định nghĩa, tính xác định, tính tồn tại, tính duy nhất và cách chứng minh các tính chất đó.
 
-## 1. Định nghĩa đệ quy gồm những gì?
+## 1. Đệ quy là gì?
 
-Xét hàm giai thừa trên số nguyên không âm:
+### 1.1. Ý tưởng cơ bản
+
+Một định nghĩa đệ quy thường có hai thành phần:
+
+1. **Trường hợp cơ sở (base case):** mô tả một hoặc nhiều đối tượng đơn giản nhất mà ta biết trực tiếp.
+2. **Quy tắc đệ quy (recursive rule):** mô tả cách tạo đối tượng mới từ những đối tượng đã được xác định trước đó.
+
+Ví dụ, giai thừa trên các số tự nhiên không âm được định nghĩa:
 
 \[
-f:\mathbb N_0\to\mathbb N,
-\]
-
-được cho bởi:
-
-\[
-f(0)=1,
+0!=1,
 \qquad
-f(n)=n\,f(n-1)\quad(n\ge1).
+n!=n\cdot(n-1)!\quad(n\geq1).
 \]
 
-Trong bài, \(\mathbb N_0=\{0,1,2,\ldots\}\), còn \(\mathbb N=\{1,2,3,\ldots\}\).
+Trường hợp cơ sở cho biết \(0!\). Quy tắc đệ quy dùng giá trị giai thừa của số nhỏ hơn để xác định giá trị tiếp theo.
 
-Định nghĩa có ba phần quan trọng:
-
-| Thành phần | Trong ví dụ giai thừa |
-|---|---|
-| Miền và miền giá trị | Đầu vào là số nguyên không âm, đầu ra là số nguyên dương |
-| Trường hợp cơ sở | \(f(0)=1\) |
-| Quy tắc đệ quy | \(f(n)=n f(n-1)\) khi \(n\ge1\) |
-
-Để tính \(f(4)\), ta đi qua các phụ thuộc:
+Từ định nghĩa:
 
 \[
-f(4)\to f(3)\to f(2)\to f(1)\to f(0).
+\begin{aligned}
+1!&=1\cdot0!=1,\\
+2!&=2\cdot1!=2,\\
+3!&=3\cdot2!=6,\\
+4!&=4\cdot3!=24.
+\end{aligned}
 \]
 
-Sau khi biết \(f(0)=1\), các giá trị được xác định ngược trở lại:
+Mỗi bước đều dựa trên một trường hợp đã có.
+
+### 1.2. Đệ quy trong định nghĩa và đệ quy trong chương trình
+
+Hai cách dùng có liên hệ nhưng không hoàn toàn giống nhau:
+
+- **Định nghĩa đệ quy:** mô tả một đối tượng toán học bằng các trường hợp cơ sở và quy tắc tạo đối tượng.
+- **Hàm đệ quy trong chương trình:** một hàm gọi lại chính nó, trực tiếp hoặc gián tiếp, để giải bài toán nhỏ hơn.
+
+Ví dụ, công thức giai thừa là định nghĩa toán học. Hàm Python gọi lại chính hàm tính giai thừa với đối số nhỏ hơn là một cách cài đặt định nghĩa đó.
+
+Một định nghĩa toán học có thể hợp lệ nhưng một chương trình cài đặt nó vẫn có thể bị lỗi do tràn ngăn xếp, sai điều kiện dừng hoặc xử lý đầu vào ngoài miền. Ngược lại, việc chương trình dừng trên một vài đầu vào chưa chứng minh định nghĩa toán học được đặc tả đầy đủ.
+
+## 2. Định nghĩa đệ quy trên số tự nhiên
+
+### 2.1. Dạng đệ quy một bước
+
+Một dạng cơ bản để định nghĩa hàm \(f:\mathbb{N}_0\rightarrow A\) là:
 
 \[
-f(1)=1,\quad f(2)=2,\quad f(3)=6,\quad f(4)=24.
+f(0)=a_0,
 \]
 
-Tên hàm xuất hiện trong quy tắc của chính nó, nhưng giá trị ở `n` chỉ phụ thuộc vào giá trị ở một đầu vào nhỏ hơn. Đây là yếu tố giúp tránh vòng tròn.
+\[
+f(n+1)=G(n,f(n))\quad(n\geq0),
+\]
 
-## 2. Tự tham chiếu không đồng nghĩa với một định nghĩa hợp lệ
+trong đó \(a_0\in A\) và \(G:\mathbb{N}_0\times A\rightarrow A\) là quy tắc đã xác định.
 
-So sánh ba quy tắc trên miền \(\mathbb N_0\).
+Trường hợp đầu tiên xác định \(f(0)\). Mỗi giá trị tiếp theo chỉ phụ thuộc vào chỉ số nhỏ hơn và giá trị đã xác định.
 
-### Không có giá trị nào thỏa mãn
+Ví dụ:
+
+\[
+f(0)=3,\qquad f(n+1)=f(n)+2.
+\]
+
+Ta lần lượt có \(f(1)=5\), \(f(2)=7\), \(f(3)=9\). Công thức đóng tương ứng là:
+
+\[
+f(n)=3+2n.
+\]
+
+### 2.2. Định lý đệ quy trên \(\mathbb{N}_0\)
+
+Cho một tập \(A\), một phần tử \(a_0\in A\), và một hàm:
+
+\[
+G:\mathbb{N}_0\times A\rightarrow A.
+\]
+
+Khi đó tồn tại duy nhất hàm \(f:\mathbb{N}_0\rightarrow A\) thỏa mãn:
+
+\[
+f(0)=a_0,\qquad
+f(n+1)=G(n,f(n)).
+\]
+
+Kết quả này là nguyên tắc nền tảng để định nghĩa hàm bằng đệ quy trên số tự nhiên. Nó bảo đảm rằng khi có một giá trị đầu và một quy tắc xác định giá trị kế tiếp từ dữ liệu đã có, ta nhận được đúng một hàm trên toàn bộ \(\mathbb{N}_0\).
+
+### 2.3. Ví dụ: dãy số cộng
+
+Xét dãy:
+
+\[
+a_0=4,\qquad a_{n+1}=a_n+3.
+\]
+
+Các số hạng đầu:
+
+\[
+4,\ 7,\ 10,\ 13,\ 16,\ldots
+\]
+
+Ta có thể dự đoán công thức:
+
+\[
+a_n=4+3n.
+\]
+
+Để chứng minh công thức, dùng quy nạp:
+
+- Cơ sở: \(a_0=4=4+3\cdot0\).
+- Bước quy nạp: giả sử \(a_n=4+3n\). Khi đó
+
+\[
+a_{n+1}=a_n+3=4+3n+3=4+3(n+1).
+\]
+
+Vậy công thức đúng với mọi \(n\geq0\).
+
+## 3. Trường hợp cơ sở phải bao phủ miền xác định
+
+### 3.1. Cơ sở không có nghĩa là luôn chỉ có một trường hợp
+
+Một định nghĩa có thể cần nhiều trường hợp cơ sở. Ví dụ dãy Fibonacci:
+
+\[
+F_0=0,\qquad F_1=1,
+\]
+
+\[
+F_n=F_{n-1}+F_{n-2}\quad(n\geq2).
+\]
+
+Ta cần hai giá trị ban đầu vì quy tắc dùng hai số hạng trước đó. Chỉ cho \(F_0\) là chưa đủ để xác định \(F_1,F_2,\ldots\) duy nhất.
+
+Các số hạng đầu là:
+
+\[
+0,\ 1,\ 1,\ 2,\ 3,\ 5,\ 8,\ 13,\ldots
+\]
+
+### 3.2. Số điều kiện đầu phụ thuộc vào bậc truy hồi
+
+Nếu:
+
+\[
+a_n=c_1a_{n-1}+c_2a_{n-2}+\cdots+c_ka_{n-k}
+\quad(n\geq k),
+\]
+
+thì thông thường cần \(k\) giá trị đầu:
+
+\[
+a_0,a_1,\ldots,a_{k-1}.
+\]
+
+Khi các hệ số và điều kiện đầu đã xác định, mỗi số hạng tiếp theo được tính từ các số hạng trước.
+
+Ví dụ:
+
+\[
+a_0=1,\quad a_1=2,\quad
+a_n=3a_{n-1}-2a_{n-2}\quad(n\geq2).
+\]
+
+Hai điều kiện đầu xác định hai số hạng đầu; công thức sau đó lần lượt xác định \(a_2,a_3,\ldots\).
+
+### 3.3. Cơ sở phải phù hợp với miền
+
+Nếu hàm được định nghĩa trên \(\mathbb{N}_0\), trường hợp cơ sở thường bắt đầu tại 0. Nếu định nghĩa trên các số nguyên dương, cơ sở có thể là 1. Nếu miền là cây hoặc chuỗi, cơ sở thường là cây rỗng, nút lá hoặc chuỗi rỗng.
+
+Không được bỏ sót phần tử nhỏ nhất của miền hoặc một nhánh của quy tắc. Ví dụ, nếu định nghĩa \(f(n)\) chỉ cho \(n\geq1\) nhưng không nêu \(f(1)\), thì chưa có giá trị để bắt đầu áp dụng quy tắc.
+
+## 4. Quy tắc đệ quy phải xác định rõ ràng
+
+### 4.1. Quy tắc phải cho đúng một kết quả
+
+Với mỗi đầu vào thuộc trường hợp áp dụng, quy tắc phải xác định được một giá trị. Nếu một đầu vào có thể nhận nhiều kết quả khác nhau mà không có điều kiện phân biệt, định nghĩa có thể không xác định duy nhất hàm.
+
+Ví dụ, quy tắc:
+
+\[
+f(0)=1,\qquad f(n+1)=2f(n)+1
+\]
+
+xác định một giá trị duy nhất cho từng \(n\in\mathbb{N}_0\).
+
+Ngược lại, câu “\(f(n)\) là một số lớn hơn \(f(n-1)\)” không xác định duy nhất giá trị tiếp theo: có vô số số có thể thỏa điều kiện đó.
+
+### 4.2. Quy tắc phải giữ kết quả trong tập đích
+
+Nếu định nghĩa \(f:\mathbb{N}_0\rightarrow\mathbb{N}_0\), mọi bước phải tạo ra số tự nhiên không âm.
+
+Ví dụ:
+
+\[
+f(0)=0,\qquad f(n+1)=f(n)-1
+\]
+
+không tạo ra hàm từ \(\mathbb{N}_0\) vào \(\mathbb{N}_0\), vì ngay bước đầu \(f(1)=-1\).
+
+Nếu muốn dùng phép trừ, phải thay đổi miền, thay đổi quy tắc hoặc xác định rõ miền đầu vào để mọi giá trị nằm trong tập đích.
+
+### 4.3. Điều kiện áp dụng phải rõ
+
+Với dãy Fibonacci, công thức \(F_n=F_{n-1}+F_{n-2}\) chỉ được áp dụng khi \(n\geq2\). Nếu áp dụng cho \(n=1\), ta cần \(F_{-1}\), một giá trị chưa thuộc miền đã xác định.
+
+Một định nghĩa hợp lệ phải nêu:
+
+- Trường hợp cơ sở nào được dùng.
+- Quy tắc đệ quy áp dụng cho chỉ số hoặc đối tượng nào.
+- Mọi ký hiệu ở vế phải đã được định nghĩa tại thời điểm cần sử dụng.
+
+## 5. Phụ thuộc vào trường hợp nhỏ hơn và tính kết thúc
+
+### 5.1. Chỉ số phải tiến về trường hợp cơ sở
+
+Với định nghĩa trên số tự nhiên, một điều kiện thường dùng là mỗi bước đệ quy phụ thuộc vào giá trị có chỉ số nhỏ hơn:
+
+\[
+f(n)\text{ phụ thuộc vào }f(m)\text{ với }m<n.
+\]
+
+Nếu chỉ số giảm qua các số tự nhiên, quá trình không thể giảm mãi mà không chạm một giá trị nhỏ nhất. Vì \(\mathbb{N}_0\) không có chuỗi giảm vô hạn, việc phụ thuộc theo cách này cho phép xây dựng giá trị từ dưới lên.
+
+Ví dụ, công thức giai thừa dùng \(n-1\), và khi lặp đủ số lần sẽ đến \(0!\).
+
+### 5.2. Thước đo giảm nghiêm ngặt
+
+Tổng quát hơn, ta có thể gán cho mỗi đối tượng một **thước đo**:
+
+\[
+\mu(x)\in\mathbb{N}_0.
+\]
+
+Mỗi lần áp dụng quy tắc đệ quy, thước đo của đối tượng con phải nhỏ hơn:
+
+\[
+\mu(x_i)<\mu(x).
+\]
+
+Vì không tồn tại chuỗi giảm vô hạn trong các số tự nhiên, quá trình đệ quy phải tiến đến trường hợp cơ sở nếu mỗi nhánh đều tuân theo quy tắc giảm này.
+
+Ví dụ:
+
+- Với số nguyên không âm \(n\), dùng \(\mu(n)=n\).
+- Với danh sách hữu hạn, dùng độ dài danh sách.
+- Với cây hữu hạn, dùng số nút hoặc chiều cao.
+- Với biểu thức cú pháp hữu hạn, dùng số nút trong cây cú pháp.
+
+### 5.3. Quan hệ thứ tự tốt
+
+Trong lý thuyết, điều kiện tổng quát là quan hệ phụ thuộc phải **well-founded** (có tính nền tảng tốt). Với một quan hệ giảm nghiêm ngặt, tính well-founded có nghĩa không tồn tại chuỗi vô hạn:
+
+\[
+x_0\succ x_1\succ x_2\succ\cdots.
+\]
+
+Trên số tự nhiên với quan hệ lớn hơn thông thường, tính chất này được bảo đảm. Trên các cấu trúc khác, ta phải chọn và chứng minh một thước đo hoặc quan hệ phù hợp.
+
+Không phải mọi cách viết có vẻ “nhỏ hơn” đều bảo đảm kết thúc. Ví dụ, nếu một hàm trên số nguyên không âm gọi lại chính nó với \(n+1\), đối số tăng lên và không tiến về trường hợp cơ sở ở 0.
+
+## 6. Tồn tại và duy nhất của đối tượng được định nghĩa
+
+Một định nghĩa đệ quy tốt cần trả lời hai câu hỏi:
+
+- **Tồn tại:** có đối tượng hoặc hàm nào thỏa mãn các quy tắc không?
+- **Duy nhất:** có đúng một đối tượng hoặc hàm thỏa mãn các quy tắc không?
+
+Hai câu hỏi này có liên quan nhưng là hai nghĩa vụ chứng minh riêng.
+
+### 6.1. Chứng minh tồn tại bằng cách xây dựng
+
+Với hàm trên số tự nhiên:
+
+\[
+f(0)=a_0,\qquad f(n+1)=G(n,f(n)),
+\]
+
+ta xây dựng lần lượt:
+
+\[
+f(0), f(1), f(2),\ldots
+\]
+
+Ở mỗi bước, giá trị trước đã có và \(G\) trả về một phần tử của tập đích. Do đó ta có thể tiếp tục xây dựng cho mọi chỉ số hữu hạn.
+
+Định lý đệ quy trên \(\mathbb{N}_0\) chính thức hóa lập luận này và bảo đảm có một hàm trên toàn miền.
+
+### 6.2. Chứng minh duy nhất bằng quy nạp
+
+Giả sử \(f\) và \(g\) đều thỏa cùng một định nghĩa:
+
+\[
+f(0)=g(0)=a_0,
+\]
+
+\[
+f(n+1)=G(n,f(n)),\qquad
+g(n+1)=G(n,g(n)).
+\]
+
+Ta chứng minh \(f(n)=g(n)\) với mọi \(n\):
+
+**Cơ sở:** tại \(n=0\), \(f(0)=a_0=g(0)\).
+
+**Bước quy nạp:** giả sử \(f(n)=g(n)\). Khi đó:
+
+\[
+\begin{aligned}
+f(n+1)
+&=G(n,f(n))\\
+&=G(n,g(n))\\
+&=g(n+1).
+\end{aligned}
+\]
+
+Theo nguyên lý quy nạp, \(f(n)=g(n)\) với mọi \(n\in\mathbb{N}_0\). Vậy hàm thỏa định nghĩa là duy nhất.
+
+### 6.3. Vai trò của quy nạp
+
+Quy nạp thường được dùng để:
+
+- Chứng minh một định nghĩa đệ quy xác định giá trị cho mọi đầu vào.
+- Chứng minh hai hàm được định nghĩa theo hai cách là bằng nhau.
+- Chứng minh công thức đóng của một dãy truy hồi.
+- Chứng minh tính chất đúng với mọi đối tượng được tạo bằng các quy tắc đệ quy.
+
+Đệ quy dùng các trường hợp đã có để xây dựng đối tượng; quy nạp dùng cấu trúc đó để chứng minh tính chất của mọi đối tượng. Hai phương pháp thường bổ trợ trực tiếp cho nhau.
+
+## 7. Định nghĩa đệ quy của tập hợp
+
+### 7.1. Tập được sinh bởi các quy tắc
+
+Một tập hợp có thể được định nghĩa bằng:
+
+1. Một hoặc nhiều phần tử cơ sở.
+2. Một hoặc nhiều quy tắc tạo phần tử mới từ phần tử đã có.
+3. Điều kiện tập được định nghĩa là **tập nhỏ nhất** chứa các phần tử cơ sở và đóng dưới các quy tắc.
+
+Điều kiện “nhỏ nhất” rất quan trọng. Chỉ nói tập chứa phần tử cơ sở và đóng dưới quy tắc có thể cho phép nhiều tập khác nhau.
+
+### 7.2. Ví dụ: tập số tự nhiên chẵn
+
+Định nghĩa \(E\) là tập nhỏ nhất thỏa:
+
+- \(0\in E\).
+- Nếu \(n\in E\), thì \(n+2\in E\).
+
+Ta sinh được:
+
+\[
+0,\ 2,\ 4,\ 6,\ 8,\ldots
+\]
+
+Do đó:
+
+\[
+E=\{2k\mid k\in\mathbb{N}_0\}.
+\]
+
+Nếu bỏ điều kiện “nhỏ nhất”, cả tập \(\mathbb{N}_0\) cũng chứa 0 và đóng dưới phép cộng 2. Vì vậy, quy tắc đóng đơn thuần chưa xác định đúng tập số chẵn.
+
+### 7.3. Chứng minh một phần tử thuộc tập được định nghĩa đệ quy
+
+Để chứng minh \(x\in E\), ta có thể đưa ra một **dẫn xuất hữu hạn** từ các trường hợp cơ sở bằng cách áp dụng các quy tắc.
+
+Ví dụ, để chứng minh \(6\in E\):
+
+\[
+0\in E,\quad
+2=0+2\in E,\quad
+4=2+2\in E,\quad
+6=4+2\in E.
+\]
+
+Để chứng minh một phần tử không thuộc tập, có thể dùng một bất biến: chứng minh mọi phần tử được sinh ra đều có tính chất \(P\), rồi chỉ ra phần tử cần xét không có \(P\).
+
+### 7.4. Định nghĩa quy nạp và quy tắc đóng
+
+Với một tập được sinh bởi các quy tắc, ta thường cần hai chiều:
+
+- **Đóng:** mọi phần tử cơ sở thuộc tập; áp dụng quy tắc lên phần tử trong tập vẫn tạo phần tử trong tập.
+- **Tối tiểu:** mọi tập khác chứa các phần tử cơ sở và đóng dưới các quy tắc đều phải chứa tập được sinh.
+
+Hai tính chất này xác định chính xác tập nhỏ nhất được mô tả bởi các quy tắc.
+
+## 8. Đệ quy trên cấu trúc dữ liệu và cú pháp
+
+### 8.1. Danh sách hữu hạn
+
+Một danh sách trên tập phần tử \(A\) có thể được định nghĩa đệ quy:
+
+- Danh sách rỗng \([]\) là một danh sách.
+- Nếu \(x\in A\) và \(L\) là danh sách, thì \(x::L\) là danh sách.
+
+Ví dụ:
+
+\[
+[a,b,c]=a::(b::(c::[])).
+\]
+
+Mỗi danh sách không rỗng có thể được phân rã thành phần tử đầu và phần đuôi ngắn hơn.
+
+### 8.2. Cây nhị phân
+
+Một cây nhị phân có thể được định nghĩa:
+
+- Cây rỗng \(\varnothing\) là cây nhị phân.
+- Nếu \(L,R\) là cây nhị phân và \(x\) là nhãn nút, thì \(\operatorname{Node}(x,L,R)\) là cây nhị phân.
+
+Ví dụ:
+
+\[
+\operatorname{Node}(a,\varnothing,\varnothing)
+\]
+
+là cây chỉ có một nút gốc.
+
+Một cây hữu hạn được tạo sau hữu hạn lần áp dụng các quy tắc. Cấu trúc của cây cho phép định nghĩa đệ quy số nút:
+
+\[
+\operatorname{size}(\varnothing)=0,
+\]
+
+\[
+\operatorname{size}(\operatorname{Node}(x,L,R))
+=1+\operatorname{size}(L)+\operatorname{size}(R).
+\]
+
+### 8.3. Biểu thức số học
+
+Một tập biểu thức có thể được sinh từ:
+
+- Mọi số nguyên là biểu thức.
+- Nếu \(E_1,E_2\) là biểu thức, thì \((E_1+E_2)\) là biểu thức.
+- Nếu \(E_1,E_2\) là biểu thức, thì \((E_1\cdot E_2)\) là biểu thức.
+
+Hàm đánh giá biểu thức cũng được định nghĩa theo cấu trúc:
+
+\[
+\operatorname{eval}(n)=n,
+\]
+
+\[
+\operatorname{eval}(E_1+E_2)
+=\operatorname{eval}(E_1)+\operatorname{eval}(E_2),
+\]
+
+\[
+\operatorname{eval}(E_1\cdot E_2)
+=\operatorname{eval}(E_1)\cdot\operatorname{eval}(E_2).
+\]
+
+Mỗi lời gọi đệ quy xử lý một biểu thức con có ít nút hơn biểu thức ban đầu.
+
+## 9. Hàm được định nghĩa đệ quy trên cấu trúc
+
+### 9.1. Đệ quy cấu trúc
+
+Với danh sách hoặc cây, không nhất thiết phải dùng một chỉ số số học. Ta định nghĩa hàm theo cách đối tượng được tạo:
+
+- Xác định kết quả trên cấu trúc cơ sở.
+- Xác định kết quả của cấu trúc mới từ kết quả trên các thành phần con.
+
+Đây là **đệ quy cấu trúc** (structural recursion).
+
+Ví dụ, độ dài danh sách:
+
+\[
+\operatorname{len}([])=0,
+\]
+
+\[
+\operatorname{len}(x::L)=1+\operatorname{len}(L).
+\]
+
+Mỗi bước bỏ phần tử đầu, nên danh sách con ngắn hơn.
+
+### 9.2. Hàm tính tổng danh sách
+
+Định nghĩa:
+
+\[
+\operatorname{sum}([])=0,
+\]
+
+\[
+\operatorname{sum}(x::L)=x+\operatorname{sum}(L).
+\]
+
+Với danh sách \([2,5,7]\):
+
+\[
+\begin{aligned}
+\operatorname{sum}([2,5,7])
+&=2+\operatorname{sum}([5,7])\\
+&=2+5+\operatorname{sum}([7])\\
+&=2+5+7+\operatorname{sum}([])\\
+&=14.
+\end{aligned}
+\]
+
+### 9.3. Tính hợp lệ và tính duy nhất
+
+Để hàm đệ quy cấu trúc hợp lệ, cần:
+
+1. Mỗi dạng cấu trúc cơ sở có kết quả được xác định.
+2. Mỗi dạng cấu trúc được tạo có một quy tắc kết quả tương ứng.
+3. Các thành phần con trong vế phải đã được định nghĩa.
+4. Việc gọi đệ quy chỉ đi xuống cấu trúc con nhỏ hơn theo một thước đo hữu hạn.
+
+Tính duy nhất có thể chứng minh bằng quy nạp cấu trúc: hai hàm cùng tuân theo các phương trình sẽ bằng nhau ở cấu trúc cơ sở, và nếu bằng nhau trên các thành phần con thì bằng nhau trên cấu trúc được tạo từ chúng.
+
+## 10. Từ định nghĩa đệ quy đến thuật toán đệ quy
+
+### 10.1. Ví dụ: tính giai thừa
+
+Một cách cài đặt trực tiếp:
+
+~~~python
+def factorial(n):
+    if not isinstance(n, int) or n < 0:
+        raise ValueError("n must be a non-negative integer")
+    if n == 0:
+        return 1
+    return n * factorial(n - 1)
+~~~
+
+Đối số của lời gọi đệ quy giảm từ \(n\) xuống \(n-1\). Với \(n\) là số nguyên không âm, sau hữu hạn bước ta đạt \(0\).
+
+### 10.2. Cấu trúc của một hàm đệ quy
+
+Một hàm đệ quy thường cần:
+
+- Kiểm tra đầu vào có thuộc miền được hỗ trợ không.
+- Xử lý trường hợp cơ sở.
+- Chia bài toán thành một hoặc nhiều bài toán con.
+- Bảo đảm mỗi bài toán con nhỏ hơn theo một thước đo phù hợp.
+- Kết hợp kết quả con thành kết quả của bài toán hiện tại.
+
+Không phải hàm đệ quy nào cũng có đúng một lời gọi. Cây đệ quy có thể có nhiều nhánh, nhưng mỗi nhánh phải kết thúc và tổng số lời gọi phải hữu hạn nếu muốn chương trình hoàn tất.
+
+### 10.3. Ví dụ: độ dài danh sách
+
+~~~python
+def length(items):
+    if items == []:
+        return 0
+    return 1 + length(items[1:])
+~~~
+
+Trường hợp cơ sở là danh sách rỗng. Mỗi lời gọi loại bỏ một phần tử đầu, vì vậy độ dài giảm một đơn vị.
+
+Với danh sách liên kết, thao tác lấy phần đuôi thường chỉ cần chuyển sang nút kế tiếp; với mảng hoặc danh sách động, tạo lát cắt có thể sao chép dữ liệu. Cùng một định nghĩa toán học nhưng chi phí cài đặt có thể khác nhau.
+
+## 11. Điều kiện kết thúc của thuật toán đệ quy
+
+### 11.1. Có trường hợp cơ sở chưa đủ
+
+Một hàm có nhánh cơ sở nhưng không bao giờ đi đến nhánh đó vẫn có thể gọi vô hạn.
+
+Ví dụ:
+
+~~~python
+def bad(n):
+    if n == 0:
+        return 0
+    return bad(n + 1)
+~~~
+
+Với đầu vào dương, đối số tăng mãi và không đạt 0. Vì vậy có trường hợp cơ sở không đồng nghĩa mọi lời gọi đều kết thúc.
+
+### 11.2. Chứng minh bằng thước đo giảm
+
+Để chứng minh một hàm đệ quy kết thúc, hãy tìm một hàm đo:
+
+\[
+\mu:\text{Input}\rightarrow\mathbb{N}_0
+\]
+
+sao cho:
+
+1. \(\mu\) luôn là số tự nhiên không âm.
+2. Mỗi lời gọi đệ quy làm \(\mu\) giảm nghiêm ngặt.
+3. Khi \(\mu\) đạt giá trị cơ sở, hàm không gọi đệ quy tiếp.
+
+Do không thể giảm nghiêm ngặt vô hạn trong \(\mathbb{N}_0\), lời gọi phải kết thúc.
+
+Ví dụ với giai thừa, chọn \(\mu(n)=n\). Mỗi lời gọi chuyển từ \(n\) sang \(n-1\), và \(n=0\) là trường hợp cơ sở.
+
+### 11.3. Đệ quy có nhiều nhánh
+
+Ví dụ Fibonacci:
+
+~~~python
+def fib(n):
+    if not isinstance(n, int) or n < 0:
+        raise ValueError("n must be a non-negative integer")
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
+~~~
+
+Với \(n\geq2\), cả hai đối số \(n-1\) và \(n-2\) đều nhỏ hơn \(n\). Vì vậy mỗi nhánh cuối cùng đi đến 0 hoặc 1.
+
+Hàm này kết thúc nhưng cách cài đặt trực tiếp lặp lại nhiều phép tính. Tính kết thúc không đồng nghĩa tính hiệu quả; dùng ghi nhớ kết quả hoặc quy hoạch động có thể giảm thời gian tính.
+
+## 12. Những dạng định nghĩa đệ quy không hợp lệ hoặc chưa đủ
+
+### 12.1. Thiếu trường hợp cơ sở
+
+Xét:
+
+\[
+f(n)=2f(n-1)\quad(n\geq1).
+\]
+
+Không có giá trị ban đầu như \(f(0)\), nên chưa xác định được dãy duy nhất. Mọi lựa chọn \(f(0)=c\) tạo ra một dãy:
+
+\[
+f(n)=c\,2^n.
+\]
+
+Có nhiều nghiệm, nên quy tắc đã cho chưa xác định một hàm duy nhất.
+
+### 12.2. Phụ thuộc vào chính giá trị đang định nghĩa
+
+Xét:
 
 \[
 f(n)=f(n)+1.
 \]
 
-Nếu đầu ra là số nguyên hoặc số thực thông thường, không giá trị nào thỏa mãn đẳng thức này. Quy tắc mâu thuẫn.
+Không có số nào thỏa phương trình này. Đây không phải một định nghĩa tạo ra giá trị hợp lệ.
 
-### Có quá nhiều giá trị có thể thỏa mãn
+### 12.3. Phụ thuộc vào chỉ số lớn hơn
 
-\[
-f(n)=f(n).
-\]
-
-Đẳng thức đúng với mọi giá trị, nên không xác định được hàm cụ thể. Mỗi hàm trên miền đang xét đều thỏa mãn nó.
-
-### Có phụ thuộc không đi tới cơ sở
+Xét quy tắc:
 
 \[
-f(0)=0,
-\qquad f(n)=f(n+1)+1\quad(n\ge1).
+f(n)=f(n+1)+1.
 \]
 
-Nếu muốn tính \(f(1)\) theo quy tắc, ta cần \(f(2)\), rồi \(f(3)\), và tiếp tục tăng mãi. Trường hợp cơ sở ở `0` không nằm trên đường phụ thuộc này.
-
-Nếu miền giá trị là \(\mathbb R\), các phương trình trên cũng không xác định duy nhất hàm: với một hằng số tùy ý `C`, có thể đặt \(f(n)=C-n\) cho \(n\ge1\), đồng thời giữ \(f(0)=0\).
-
-Vì vậy, “có một dòng cơ sở” chưa đủ. Cần kiểm tra xem các phụ thuộc thực tế có được dẫn tới những giá trị đã xác định hay không.
-
-## 3. Điều kiện thứ nhất: xác định rõ miền
-
-Một quy tắc có thể hợp lệ trên miền này nhưng không đủ trên miền khác.
-
-Xét:
+Nếu miền là \(\mathbb{N}_0\), tập đích là \(\mathbb{N}_0\), và quy tắc áp dụng cho mọi \(n\geq0\), thì không có nghiệm. Thật vậy, ta có:
 
 \[
-f(0)=1,
-\qquad f(n)=n f(n-1)\quad(n\ge1).
+f(0)>f(1)>f(2)>\cdots,
 \]
 
-Đây là định nghĩa hợp lệ trên \(\mathbb N_0\). Nhưng nếu tuyên bố miền là toàn bộ số nguyên \(\mathbb Z\), ta chưa định nghĩa gì cho `-1`, `-2`, v.v.
+trái với việc mọi giá trị đều là số tự nhiên không âm. Quy tắc này không cho cách xây dựng từ các trường hợp nhỏ hơn và cũng không thể thỏa trên miền, tập đích đã nêu.
 
-Ngược lại, nếu áp dụng quy tắc \(f(n)=n f(n-1)\) cho mọi số nguyên kể cả `0`, ta được:
+Ví dụ này cho thấy một quy tắc cần có hướng phụ thuộc phù hợp với miền, hoặc cần thêm điều kiện biên khác được chứng minh đủ mạnh.
+
+### 12.4. Không xác định được tập nhỏ nhất
+
+Nếu chỉ nói “\(S\) chứa 0 và nếu \(n\in S\) thì \(n+2\in S\)” mà không nói \(S\) là tập nhỏ nhất thỏa điều kiện, có nhiều tập thỏa: tập số chẵn không âm, toàn bộ số tự nhiên, và một số tập lớn hơn khác.
+
+Để xác định tập được sinh, phải nêu rõ lấy tập nhỏ nhất đóng dưới các quy tắc, hay tương đương chỉ chứa các phần tử có thể tạo ra bằng một dẫn xuất hữu hạn từ cơ sở.
+
+### 12.5. Quy tắc không giữ miền đích
+
+Nếu hàm được yêu cầu nhận giá trị trong một tập nhưng quy tắc có thể tạo ra phần tử ngoài tập đó, định nghĩa không tạo thành hàm đúng kiểu đã công bố.
+
+Ví dụ, \(f:\mathbb{N}_0\rightarrow\mathbb{N}_0\) với \(f(0)=0\) và \(f(n+1)=f(n)-1\) sai ngay ở \(n=0\), vì \(f(1)=-1\notin\mathbb{N}_0\).
+
+## 13. Chứng minh tính chất của đối tượng đệ quy
+
+### 13.1. Quy nạp trên chỉ số
+
+Với dãy \(a_0,a_1,\ldots\), để chứng minh \(P(n)\) đúng với mọi \(n\geq0\):
+
+1. Chứng minh \(P(0)\).
+2. Giả sử \(P(n)\) đúng.
+3. Dùng định nghĩa đệ quy để chứng minh \(P(n+1)\).
+4. Kết luận bằng nguyên lý quy nạp.
+
+Ví dụ, với \(a_0=1\), \(a_{n+1}=2a_n\), ta chứng minh:
 
 \[
-f(0)=0\cdot f(-1)=0,
+a_n=2^n.
 \]
 
-mâu thuẫn với \(f(0)=1\).
-
-Đối với mỗi định nghĩa, cần biết:
-
-- Đối tượng đầu vào là số, chuỗi, danh sách, cây hay cấu trúc nào khác?
-- Những giá trị nào thuộc miền?
-- Các biểu thức đầu vào của lời gọi đệ quy có còn nằm trong miền không?
-- Quy tắc có thực sự cho giá trị thuộc miền đầu ra đã công bố không?
-
-### Ví dụ: chia đôi chỉ số
-
-Với \(n\in\mathbb N_0\), quy tắc:
+Cơ sở đúng vì \(a_0=1=2^0\). Nếu \(a_n=2^n\), thì:
 
 \[
-f(n)=f(n/2)+1
+a_{n+1}=2a_n=2\cdot2^n=2^{n+1}.
 \]
 
-không hợp lệ cho mọi số nguyên dương nếu đầu vào bắt buộc là số nguyên: khi `n` lẻ, \(n/2\) không thuộc miền.
+### 13.2. Quy nạp cấu trúc
 
-Có thể sửa thành:
+Với tập được sinh bởi nhiều constructor, chứng minh theo từng quy tắc tạo:
 
-\[
-f(0)=0,
-\qquad
-f(n)=f(\lfloor n/2\rfloor)+1\quad(n\ge1).
-\]
+- Chứng minh tính chất đúng cho mỗi dạng cơ sở.
+- Giả sử tính chất đúng cho các thành phần con.
+- Chứng minh tính chất vẫn đúng sau khi áp dụng constructor.
 
-Bây giờ \(\lfloor n/2\rfloor\) vẫn là số nguyên không âm và nhỏ hơn `n` với mọi \(n\ge1\).
+Ví dụ, với cây nhị phân hữu hạn, để chứng minh hàm size luôn trả về số nguyên không âm:
 
-## 4. Điều kiện thứ hai: các trường hợp phải bao phủ miền và nhất quán
+- Cây rỗng có kích thước 0.
+- Nếu kích thước hai cây con không âm, thì \(1+\operatorname{size}(L)+\operatorname{size}(R)\) cũng không âm.
 
-### Thiếu trường hợp
+Vậy tính chất đúng với mọi cây được sinh hữu hạn.
 
-Giả sử:
+### 13.3. Quy nạp mạnh
 
-\[
-a_0=1,
-\qquad a_n=a_{n-2}+2\quad(n\ge2).
-\]
+Trong một số định nghĩa, giá trị hiện tại phụ thuộc vào nhiều trường hợp nhỏ hơn chứ không chỉ \(n-1\). Khi đó, quy nạp mạnh thường thuận tiện:
 
-Ta xác định được \(a_2,a_4,a_6,\ldots\), nhưng chưa biết \(a_1\), nên cũng chưa xác định được các chỉ số lẻ.
+- Cơ sở: chứng minh các trường hợp đầu.
+- Bước quy nạp: giả sử mệnh đề đúng với mọi chỉ số nhỏ hơn \(n\), rồi chứng minh tại \(n\).
 
-Cần thêm một điều kiện như \(a_1=3\), hoặc giới hạn miền chỉ gồm các chỉ số chẵn không âm.
+Ví dụ, khi chứng minh một số nguyên lớn hơn 1 có thể phân tích thành tích các số nguyên tố, ta xét một số \(n\): nếu \(n\) là nguyên tố thì xong; nếu hợp số, \(n=ab\) với \(1<a,b<n\), rồi áp dụng giả thiết cho \(a,b\).
 
-Tương tự, truy hồi Fibonacci:
+## 14. Phân biệt định nghĩa đệ quy và quan hệ truy hồi
 
-\[
-F_n=F_{n-1}+F_{n-2}\quad(n\ge2)
-\]
+### 14.1. Quan hệ truy hồi
 
-cần các giá trị khởi đầu cho cả \(F_0\) và \(F_1\) để xác định toàn bộ dãy theo hướng này.
-
-### Các trường hợp chồng lấn và mâu thuẫn
-
-Xét:
-
-\[
-f(0)=1,
-\qquad f(n)=0\quad(n\ge0).
-\]
-
-Tại `0`, hai quy tắc cho hai giá trị khác nhau. Đây không phải một hàm được định nghĩa nhất quán.
-
-Các miền áp dụng của quy tắc nên tách rời, hoặc nếu chồng lấn thì phải chứng minh chúng cho cùng giá trị trên phần giao.
-
-### Thứ tự câu lệnh không sửa được mâu thuẫn toán học
-
-Trong chương trình, hai nhánh `if` có thể được ưu tiên theo thứ tự thực thi. Nhưng một tập phương trình toán học được hiểu là các điều kiện cùng phải thỏa mãn. Nếu muốn có nhánh ưu tiên, hãy thể hiện rõ bằng một định nghĩa từng trường hợp với điều kiện chính xác.
-
-## 5. Điều kiện thứ ba: phụ thuộc phải có nền tảng
-
-Ý tưởng “đầu vào nhỏ hơn” cần được diễn đạt rõ. Một cách phổ biến là gắn mỗi đầu vào `x` với một số nguyên không âm \(m(x)\), gọi là **độ đo** hoặc **hạng**.
-
-Với mọi lời gọi từ `x` tới `y`, yêu cầu:
-
-\[
-m(y)<m(x).
-\]
-
-Vì không tồn tại dãy giảm vô hạn trong \(\mathbb N_0\), đường phụ thuộc không thể giảm mãi. Nếu các trường hợp không còn phụ thuộc đã được định nghĩa trực tiếp, quá trình có nền tảng để bắt đầu.
-
-### Ví dụ giai thừa
-
-Chọn \(m(n)=n\). Khi \(n\ge1\):
-
-\[
-m(n-1)=n-1<n=m(n).
-\]
-
-Đường phụ thuộc phải tới `0` sau hữu hạn bước.
-
-### Ví dụ chuỗi
-
-Để định nghĩa một hàm trên chuỗi hữu hạn, có thể chọn độ đo là độ dài chuỗi. Nếu mỗi lời gọi loại bỏ một ký tự, độ dài giảm `1`; chuỗi rỗng là trường hợp cơ sở.
-
-### Giá trị số giảm chưa đủ trong mọi miền
-
-Xét đầu vào thực dương:
-
-\[
-f(0)=0,
-\qquad f(x)=f(x/2)+1\quad(x>0).
-\]
-
-Từ \(x=1\), các đầu vào lần lượt là:
-
-\[
-1,\frac12,\frac14,\frac18,\ldots
-\]
-
-Chúng giảm và tiến tới `0`, nhưng không có bước hữu hạn nào bằng `0`. Trường hợp cơ sở không đạt được theo quy trình này.
-
-Ngược lại, với số nguyên không âm và phép lấy phần nguyên \(\lfloor n/2\rfloor\), quá trình giảm thực sự đạt `0`.
-
-Điểm cốt lõi không phải chỉ là “có giảm”, mà là giảm theo một quan hệ không cho phép chuỗi phụ thuộc vô hạn.
-
-### Quan hệ có nền tảng
-
-Một quan hệ “nhỏ hơn” được gọi là có nền tảng nếu không cho phép quá trình đi xuống vô hạn theo nghĩa phù hợp với các đối tượng đang xét. Trên các tập hợp quen thuộc ở đây, có thể hiểu qua việc mọi tập con không rỗng đều có phần tử tối tiểu.
-
-Độ đo vào \(\mathbb N_0\) là một cách chứng minh có nền tảng rất thuận tiện. Định nghĩa đệ quy tổng quát còn có thể dựa vào những quan hệ có nền tảng khác, chẳng hạn quan hệ cây con thực sự trên cây hữu hạn.
-
-## 6. Điều kiện thứ tư: mỗi bước phải xác định duy nhất giá trị
-
-Ngay cả khi các phụ thuộc nhỏ hơn đã có giá trị, quy tắc mới vẫn phải tạo ra đúng một kết quả thuộc miền đầu ra.
-
-Xét:
-
-\[
-a_0=0,
-\qquad a_n^2=a_{n-1}+1\quad(n\ge1),
-\]
-
-với \(a_n\in\mathbb R\). Tại `n = 1`, ta có \(a_1^2=1\), cho hai khả năng \(a_1=1\) hoặc \(a_1=-1\). Quy tắc này chưa xác định duy nhất dãy.
-
-Nếu muốn quy tắc cụ thể:
-
-\[
-a_n=\sqrt{a_{n-1}+1},
-\]
-
-cần nêu rõ căn bậc hai không âm và bảo đảm biểu thức dưới căn không âm ở mọi bước. Chẳng hạn, từ \(a_0=0\), quy tắc trên luôn tạo giá trị không âm, nên được xác định tiếp.
-
-Một quy tắc xác định duy nhất nhưng có thể không thực hiện được tại một bước cũng chưa đủ. Ví dụ, phép chia cho giá trị đệ quy trước đó phải đi kèm chứng minh mẫu số không bằng `0`.
-
-## 7. Vì sao các điều kiện trên cho tồn tại và duy nhất?
-
-Trong dạng thường dùng, một định nghĩa đệ quy có các đặc điểm:
-
-1. Mỗi đầu vào là trường hợp cơ sở hoặc được xử lý bằng một quy tắc rõ ràng.
-2. Mỗi quy tắc chỉ phụ thuộc vào hữu hạn các đầu vào nhỏ hơn theo một quan hệ có nền tảng.
-3. Khi các giá trị nhỏ hơn đã biết, quy tắc cho đúng một giá trị hợp lệ.
-4. Các quy tắc áp dụng đồng thời không mâu thuẫn.
-
-Khi đó ta có thể xác định hàm theo quan hệ nhỏ hơn.
-
-### Ý tưởng về tồn tại
-
-Bắt đầu từ các trường hợp không có phụ thuộc. Với mỗi đối tượng tiếp theo, những đối tượng mà nó cần đều nằm trước nó theo quan hệ có nền tảng. Áp dụng quy tắc để tạo giá trị mới.
-
-Trong trường hợp độ đo là số tự nhiên, có thể hình dung việc xác định lần lượt các lớp có độ đo `0`, `1`, `2`, v.v.
-
-### Ý tưởng về duy nhất
-
-Giả sử có hai hàm `f` và `g` cùng thỏa mãn định nghĩa. Chúng bằng nhau trên các trường hợp cơ sở. Nếu chúng bằng nhau ở mọi đầu vào nhỏ hơn `x`, thì cùng một quy tắc xác định sẽ buộc chúng bằng nhau tại `x`.
-
-Quy nạp theo quan hệ có nền tảng cho thấy:
-
-\[
-f(x)=g(x)
-\]
-
-với mọi `x` trong miền.
-
-Đây là lý do định nghĩa đệ quy và chứng minh quy nạp đi cùng nhau: đệ quy xây giá trị theo cấu trúc nhỏ hơn, còn quy nạp chứng minh tính chất theo cùng hướng phụ thuộc.
-
-## 8. Ví dụ: định nghĩa trên toàn bộ số nguyên
-
-Muốn định nghĩa hàm biểu diễn khoảng cách từ số nguyên `n` đến `0`, ta có thể viết:
-
-\[
-d(n)=
-\begin{cases}
-0,&n=0,\\
-1+d(n-1),&n>0,\\
-1+d(n+1),&n<0.
-\end{cases}
-\]
-
-Miền là \(\mathbb Z\), không có số nguyên nhỏ nhất theo thứ tự thông thường. Tuy nhiên, chọn:
-
-\[
-m(n)=|n|\in\mathbb N_0.
-\]
-
-- Nếu \(n>0\), thì \(|n-1|=|n|-1\).
-- Nếu \(n<0\), thì \(|n+1|=|n|-1\).
-
-Mọi lời gọi đều làm độ đo giảm `1`, nên tiến tới `0`. Các trường hợp bao phủ miền và tách rời. Kết quả duy nhất là:
-
-\[
-d(n)=|n|.
-\]
-
-Ví dụ này cho thấy “nhỏ hơn” trong đệ quy không nhất thiết là nhỏ hơn theo giá trị số. Điều quan trọng là một độ đo phù hợp thực sự giảm.
-
-## 9. Đệ quy cấu trúc trên chuỗi và cây
-
-### Đảo ngược chuỗi hữu hạn
-
-Mọi chuỗi hữu hạn không rỗng đều có thể viết duy nhất thành \(xa\), trong đó `a` là ký tự cuối và `x` là phần trước nó. Gọi chuỗi rỗng là \(\varepsilon\).
-
-Định nghĩa:
-
-\[
-R(\varepsilon)=\varepsilon,
-\qquad
-R(xa)=aR(x).
-\]
+Một **quan hệ truy hồi** (recurrence relation) là phương trình mô tả một số hạng của dãy thông qua các số hạng trước đó.
 
 Ví dụ:
 
 \[
-R(\text{abc})
-=\text{c}R(\text{ab})
-=\text{cb}R(\text{a})
-=\text{cba}R(\varepsilon)
-=\text{cba}.
+a_n=3a_{n-1}+2\quad(n\geq1).
 \]
 
-Định nghĩa hợp lệ vì:
-
-- Mọi chuỗi là rỗng hoặc có phép tách cuối duy nhất.
-- `x` ngắn hơn `xa`.
-- Phép nối một ký tự với chuỗi đã biết cho đúng một chuỗi mới.
-
-### Chiều cao cây nhị phân hữu hạn
-
-Xét cây được tạo từ hai dạng:
-
-- `Leaf`: một lá.
-- `Node(left, right)`: một nút với hai cây con hữu hạn.
-
-Định nghĩa:
+Quan hệ này chưa xác định dãy duy nhất nếu chưa cho giá trị ban đầu. Khi thêm:
 
 \[
-h(\text{Leaf})=0,
+a_0=1,
 \]
+
+ta xác định được:
 
 \[
-h(\text{Node}(L,R))=1+\max(h(L),h(R)).
+a_1=5,\quad a_2=17,\quad a_3=53,\ldots
 \]
 
-Mỗi cây con thực sự có ít nút hơn cây ban đầu. Do đó có thể dùng số nút làm độ đo. Dạng cấu tạo cây xác định những quy tắc nào được dùng và các lời gọi đệ quy nằm ở đâu.
+### 14.2. Định nghĩa đệ quy đầy đủ
 
-Nếu thay cây hữu hạn bằng một đồ thị có chu trình, quan hệ “đi sang nút con” có thể quay lại nút cũ. Khi đó công thức trên không tự động tạo được một thủ tục đệ quy dừng; cần định nghĩa khác hoặc xử lý chu trình theo mục tiêu bài toán.
+Một định nghĩa dãy đệ quy đầy đủ thường gồm:
 
-## 10. Định nghĩa đệ quy một tập hợp
+- Miền chỉ số.
+- Một hoặc nhiều giá trị đầu.
+- Quan hệ truy hồi cho các chỉ số còn lại.
 
-Không chỉ hàm, một tập hợp cũng có thể được định nghĩa bằng cơ sở và quy tắc sinh.
-
-Ví dụ, định nghĩa tập `E` các số nguyên không âm chẵn:
-
-1. \(0\in E\).
-2. Nếu \(x\in E\), thì \(x+2\in E\).
-3. Không có phần tử nào khác ngoài những phần tử nhận được bằng hữu hạn lần áp dụng hai quy tắc trên.
-
-Từ đó sinh ra:
+Ví dụ:
 
 \[
-E=\{0,2,4,6,\ldots\}.
+a_0=1,\qquad a_n=3a_{n-1}+2\quad(n\geq1).
 \]
 
-### Vì sao cần điều kiện “không có phần tử nào khác”?
+Quan hệ truy hồi là quy tắc; điều kiện đầu hoàn thiện định nghĩa.
 
-Nếu chỉ có hai điều kiện đầu, tập \(\mathbb N_0\) cũng thỏa mãn: nó chứa `0` và đóng dưới phép cộng `2`. Nhưng đó không phải tập số chẵn mong muốn.
+### 14.3. Truy hồi bậc cao
 
-Điều kiện thứ ba nói `E` là **tập nhỏ nhất** chứa cơ sở và đóng dưới quy tắc sinh. Nó loại các phần tử được thêm vào tùy ý.
+Với truy hồi bậc \(k\), giá trị \(a_n\) phụ thuộc tối đa \(k\) số hạng đứng trước. Thông thường cần \(k\) điều kiện đầu để xác định dãy.
 
-Tương tự, khi định nghĩa cấu trúc cây hữu hạn theo cơ sở và phép tạo nút, ta thường hiểu rằng mọi cây phải được tạo bằng hữu hạn bước. Cách hiểu quy nạp này loại bỏ những đối tượng vô hạn không được xây từ cơ sở bằng hữu hạn lần áp dụng quy tắc.
-
-## 11. Đệ quy tương hỗ vẫn có thể hợp lệ
-
-Hai hàm có thể gọi lẫn nhau mà không tạo vòng tròn vô hạn nếu mỗi lần gọi đều giảm một độ đo.
-
-Định nghĩa hai mệnh đề Boolean `Even(n)` và `Odd(n)` trên \(\mathbb N_0\):
+Ví dụ Fibonacci là truy hồi bậc hai:
 
 \[
-\operatorname{Even}(0)=\text{true},
-\qquad
-\operatorname{Odd}(0)=\text{false},
+F_n=F_{n-1}+F_{n-2}\quad(n\geq2),
 \]
 
-và với \(n\ge1\):
+với \(F_0=0,F_1=1\).
 
-\[
-\operatorname{Even}(n)=\operatorname{Odd}(n-1),
-\]
+Nếu thiếu một điều kiện đầu, sẽ có nhiều dãy thỏa cùng quan hệ truy hồi.
 
-\[
-\operatorname{Odd}(n)=\operatorname{Even}(n-1).
-\]
+## 15. Đánh giá tính hợp lệ của một định nghĩa đệ quy
 
-Từ `Even(3)`, ta đi qua:
+Khi gặp một định nghĩa đệ quy mới, hãy kiểm tra lần lượt:
 
-\[
-\operatorname{Even}(3)
-\to\operatorname{Odd}(2)
-\to\operatorname{Even}(1)
-\to\operatorname{Odd}(0).
-\]
+1. **Miền xác định:** đối tượng đầu vào là số tự nhiên, chuỗi, danh sách, cây hay cấu trúc nào?
+2. **Tập đích:** kết quả phải thuộc tập nào?
+3. **Trường hợp cơ sở:** mọi dạng nhỏ nhất đã có kết quả chưa?
+4. **Độ bao phủ:** các trường hợp cơ sở và quy tắc có xử lý toàn bộ miền không?
+5. **Tính xác định:** mỗi đầu vào có đúng một kết quả không?
+6. **Tính đóng:** quy tắc có luôn tạo kết quả trong tập đích không?
+7. **Hướng phụ thuộc:** mỗi lời gọi hoặc thành phần phụ thuộc có nhỏ hơn theo một quan hệ well-founded không?
+8. **Tồn tại:** có thể xây dựng đối tượng bằng cách áp dụng hữu hạn các quy tắc không?
+9. **Duy nhất:** hai đối tượng cùng thỏa định nghĩa có bắt buộc bằng nhau không?
+10. **Tính kết thúc khi cài đặt:** mỗi nhánh gọi đệ quy có tiến đến trường hợp cơ sở không?
 
-Độ đo `n` giảm tại mỗi cạnh phụ thuộc. Việc tên hàm đổi qua lại không gây vấn đề.
+Không phải mọi định nghĩa đều cần một chứng minh riêng dài dòng nếu nó là trường hợp trực tiếp của định lý đệ quy đã biết. Tuy nhiên, người học cần nhận ra các giả thiết mà định lý đó yêu cầu.
 
-Ngược lại, hai quy tắc `A(n) = B(n)` và `B(n) = A(n)` không cung cấp tiến triển hoặc giá trị cơ sở cho cùng đầu vào. Chỉ đổi tên hàm không làm đệ quy trở nên có nền tảng.
+## 16. Bảng tổng hợp các cấu trúc thường gặp
 
-## 12. Từ định nghĩa toán học sang chương trình
+| Đối tượng | Trường hợp cơ sở | Quy tắc đệ quy | Thước đo giảm |
+|---|---|---|---|
+| Giai thừa | \(0!=1\) | \(n!=n(n-1)!\) | Giá trị \(n\) |
+| Fibonacci | \(F_0=0,F_1=1\) | \(F_n=F_{n-1}+F_{n-2}\) | Chỉ số \(n\) |
+| Danh sách | \([]\) | \(x::L\) | Độ dài |
+| Cây nhị phân | Cây rỗng | \(\operatorname{Node}(x,L,R)\) | Số nút |
+| Biểu thức | Hằng số | Kết hợp biểu thức con bằng toán tử | Số nút cú pháp |
+| Số chẵn không âm | \(0\) | \(n\mapsto n+2\) | Khi kiểm tra ngược, \(n\mapsto n-2\) |
 
-Một cài đặt minh họa tổng các số nguyên từ `1` đến `n`:
+Thước đo trong bảng được dùng theo hướng phân tích đối tượng con hoặc quá trình chứng minh. Với quy tắc sinh tập, đối tượng mới lớn hơn phần tử trước; để chứng minh phần tử được sinh, ta xét chuỗi dẫn xuất hữu hạn ngược về cơ sở.
 
-```java
-public final class RecursiveSum {
-    static long sum(int n) {
-        if (n < 0) {
-            throw new IllegalArgumentException("n must be non-negative");
-        }
-        if (n == 0) {
-            return 0;
-        }
-        return (long) n + sum(n - 1);
-    }
-}
-```
+## 17. Những lỗi thường gặp
 
-Định nghĩa toán học tương ứng:
+- **Thiếu trường hợp cơ sở:** quy tắc không có điểm bắt đầu để xác định giá trị đầu tiên.
+- **Thiếu số điều kiện đầu:** truy hồi bậc hai nhưng chỉ cho một số hạng đầu.
+- **Không ghi miền chỉ số:** công thức có thể gọi đến \(a_{-1}\) hoặc một giá trị chưa định nghĩa.
+- **Quy tắc không xác định duy nhất:** một đầu vào có nhiều kết quả có thể xảy ra.
+- **Kết quả ra ngoài tập đích:** công thức không bảo toàn miền giá trị đã công bố.
+- **Có cơ sở nhưng không tiến đến cơ sở:** lời gọi đệ quy tăng đối số hoặc đi vào chu kỳ.
+- **Nhầm tính đóng với tính tối tiểu:** một tập đóng dưới quy tắc chưa chắc là tập nhỏ nhất được sinh.
+- **Không chứng minh duy nhất:** có thể tồn tại nhiều hàm hoặc tập thỏa cùng các điều kiện đã nêu.
+- **Nhầm đệ quy với quy nạp:** một bên định nghĩa hoặc xây dựng, bên kia chứng minh tính chất.
+- **Cho rằng chương trình dừng là đủ:** cần kiểm tra kết quả đúng với đặc tả và đầu vào thuộc miền hỗ trợ.
+- **Bỏ qua chi phí:** hàm đệ quy có thể kết thúc nhưng lặp lại tính toán quá nhiều hoặc dùng quá sâu ngăn xếp.
 
-\[
-S(0)=0,
-\qquad S(n)=n+S(n-1)\quad(n\ge1).
-\]
+## 18. Tự kiểm tra
 
-Ta có thể kiểm tra:
+1. Một định nghĩa đệ quy thường có hai thành phần cơ bản nào?
+2. Vì sao định nghĩa Fibonacci cần hai trường hợp cơ sở?
+3. Định lý đệ quy trên \(\mathbb{N}_0\) bảo đảm điều gì?
+4. Vì sao quy tắc phải giữ kết quả trong tập đích?
+5. Thước đo giảm nghiêm ngặt giúp chứng minh điều gì?
+6. Thế nào là quan hệ well-founded?
+7. Vì sao một tập được định nghĩa bằng quy tắc sinh cần điều kiện “tập nhỏ nhất”?
+8. Phân biệt chứng minh tồn tại và chứng minh duy nhất.
+9. Đệ quy cấu trúc khác đệ quy trên chỉ số như thế nào?
+10. Vì sao có trường hợp cơ sở vẫn chưa đủ bảo đảm chương trình kết thúc?
+11. Một truy hồi bậc ba thông thường cần bao nhiêu điều kiện đầu?
+12. Phân biệt định nghĩa đệ quy và quy nạp toán học.
 
-| Nghĩa vụ | Trong ví dụ |
-|---|---|
-| Miền | Chỉ chấp nhận `n` không âm |
-| Cơ sở | `sum(0)` trả về `0` |
-| Miền của lời gọi | `n - 1` vẫn không âm khi `n ≥ 1` |
-| Tiến triển | Độ đo `n` giảm `1` |
-| Kết quả mới | Cộng `n` với giá trị đã xác định |
+**Gợi ý trả lời:**
 
-### Đúng về định nghĩa chưa đồng nghĩa chạy được trên mọi máy
+1. Trường hợp cơ sở và quy tắc đệ quy.
+2. Vì mỗi số hạng từ \(n=2\) phụ thuộc vào hai số hạng trước.
+3. Với một giá trị đầu và quy tắc xác định bước kế tiếp trong tập đích, tồn tại duy nhất một hàm trên toàn bộ số tự nhiên không âm.
+4. Để hàm có đúng kiểu ánh xạ đã khai báo và mọi giá trị đều hợp lệ.
+5. Nó bảo đảm không thể có chuỗi lời gọi giảm vô hạn trong số tự nhiên, từ đó chứng minh kết thúc.
+6. Quan hệ không cho phép chuỗi giảm vô hạn.
+7. Vì nhiều tập lớn hơn cũng có thể đóng dưới các quy tắc; tập nhỏ nhất chọn đúng các phần tử được sinh hữu hạn.
+8. Tồn tại chứng minh có ít nhất một đối tượng thỏa; duy nhất chứng minh mọi đối tượng thỏa đều bằng nhau.
+9. Đệ quy cấu trúc đi theo các thành phần con của danh sách, cây hoặc cú pháp; đệ quy trên chỉ số đi theo thứ tự các số tự nhiên.
+10. Vì một nhánh có thể không bao giờ tiến đến trường hợp cơ sở.
+11. Thông thường cần ba điều kiện đầu.
+12. Đệ quy định nghĩa hoặc xây dựng đối tượng từ trường hợp đơn giản; quy nạp chứng minh tính chất trên mọi đối tượng được xây dựng.
 
-Về toán học, đường phụ thuộc hữu hạn với mọi số nguyên không âm. Trong chương trình, độ sâu lời gọi lớn vẫn có thể làm cạn ngăn xếp. Điều này là giới hạn tài nguyên của cách cài đặt, không phải mâu thuẫn trong định nghĩa toán học.
+## 19. Kết nối với các chủ đề tiếp theo
 
-Cũng cần kiểm tra giới hạn kiểu dữ liệu. Với đầu vào `int` không âm trong ví dụ, tổng lớn nhất là:
+Định nghĩa đệ quy tạo ra một ngôn ngữ chung để mô tả dãy số, tập hợp, danh sách, cây, biểu thức và thuật toán. Một định nghĩa đáng tin cậy phải nêu rõ miền, trường hợp cơ sở, quy tắc tạo tiếp, tính đóng và hướng phụ thuộc. Với đối tượng được sinh từ các quy tắc, điều kiện tập nhỏ nhất giúp tránh việc mô tả mơ hồ.
 
-\[
-\frac{(2^{31}-1)2^{31}}2<2^{63}-1,
-\]
-
-nên giá trị toán học nằm trong `long`. Tuy nhiên, điều đó không bảo đảm chương trình đệ quy có đủ ngăn xếp để xử lý đầu vào lớn như vậy. Có thể tính cùng hàm bằng vòng lặp hoặc công thức đóng để thay đổi nhu cầu tài nguyên.
-
-### Dừng và hiệu quả là hai câu hỏi khác nhau
-
-Một định nghĩa Fibonacci có cơ sở đầy đủ và lời gọi giảm chỉ số là hợp lệ. Cài đặt trực tiếp vẫn có thể tính lặp lại rất nhiều bài toán con. Tính hợp lệ và tính dừng không tự động bảo đảm chi phí nhỏ.
-
-Sau khi xác định đúng hàm, ta mới phân tích số lời gọi, quan hệ truy hồi chi phí và các cách tránh tính lặp như ghi nhớ kết quả.
-
-## 13. Danh sách kiểm tra khi gặp định nghĩa đệ quy
-
-1. **Miền là gì?** Có bao gồm số âm, đối tượng rỗng hoặc cấu trúc vô hạn không?
-2. **Cơ sở ở đâu?** Mọi kiểu đầu vào cần thiết đã có điểm khởi đầu chưa?
-3. **Các trường hợp có bao phủ miền không?** Có bỏ sót chỉ số hoặc dạng cấu trúc nào không?
-4. **Có chồng lấn mâu thuẫn không?** Nếu nhiều quy tắc cùng áp dụng, kết quả có nhất quán không?
-5. **Phụ thuộc có hợp lệ không?** Đối số mới còn thuộc miền và phép toán có được xác định không?
-6. **Độ đo nào giảm?** Nó có loại bỏ đường phụ thuộc vô hạn không?
-7. **Mỗi bước có cho đúng một kết quả không?** Có dấu tùy ý, phép chia cho `0` hoặc lựa chọn chưa được quy định không?
-8. **Đang định nghĩa hàm hay tập hợp?** Với tập sinh đệ quy, có yêu cầu nhỏ nhất hoặc “không có phần tử nào khác” không?
-9. **Nếu là chương trình, tài nguyên có đủ không?** Kiểm tra thêm ngăn xếp, tràn số và số lần tính lặp.
-
-Danh sách này giúp chuyển cảm giác “công thức có vẻ đệ quy” thành những nghĩa vụ cụ thể để kiểm tra.
-
-## 14. Bài tập tự luyện
-
-### Bài 1: tìm điều kiện còn thiếu
-
-Cho:
-
-\[
-a_0=2,
-\qquad a_n=3a_{n-2}\quad(n\ge2).
-\]
-
-Định nghĩa đã xác định duy nhất dãy trên mọi \(n\in\mathbb N_0\) chưa? Có thể sửa theo hai cách nào?
-
-**Gợi ý:** xét riêng các chỉ số chẵn và lẻ; cân nhắc thêm cơ sở hoặc thu hẹp miền.
-
-### Bài 2: chọn độ đo
-
-Với hàm trên số nguyên:
-
-\[
-f(0)=0,
-\quad f(n)=f(n-1)+1\text{ khi }n>0,
-\quad f(n)=f(n+1)+1\text{ khi }n<0,
-\]
-
-hãy nêu một độ đo giảm tại mọi lời gọi và xác định hàm nhận được.
-
-### Bài 3: giảm nhưng không tới cơ sở
-
-Vì sao quy tắc \(f(x)=f(x/2)+1\) với cơ sở ở `0` không cho một quy trình tính hữu hạn bắt đầu từ mọi số thực dương? Nếu thay miền bằng số nguyên không âm, cần sửa đối số ra sao?
-
-### Bài 4: kiểm tra tính duy nhất
-
-Cho \(a_0=0\), \(a_n^2=a_{n-1}+1\). Hãy chỉ ra một bước có nhiều lựa chọn giá trị và đề xuất điều kiện bổ sung để chọn một quy tắc xác định.
-
-### Bài 5: tập hợp được sinh hay tập hợp bất kỳ?
-
-Một tập `S` chứa chuỗi rỗng và nếu chứa chuỗi `x` thì chứa chuỗi `xa`, với `a` là ký tự cố định. Hai điều kiện này đã đủ kết luận `S` chỉ gồm các chuỗi tạo hoàn toàn từ ký tự `a` chưa? Cần bổ sung cách hiểu nào?
-
-## 15. Điều cần nắm vững
-
-Một định nghĩa đệ quy hợp lệ phải xác định được giá trị cho toàn bộ miền một cách nhất quán và duy nhất. Trong dạng xây dựng quen thuộc, các trường hợp cơ sở cùng một quan hệ phụ thuộc có nền tảng bảo đảm ta có thể đi từ đối tượng nhỏ hơn tới đối tượng lớn hơn mà không mắc vòng tròn.
-
-Khi viết hoặc đọc đệ quy, hãy chỉ rõ miền, cơ sở, quy tắc và độ đo tiến triển. Từ nền tảng đó, ta mới chứng minh tính chất bằng quy nạp, cài đặt chương trình và phân tích chi phí một cách đáng tin cậy.
+Quy nạp là công cụ tự nhiên để chứng minh tính chất của các đối tượng đệ quy; thước đo giảm và quan hệ well-founded giúp chứng minh quá trình xây dựng hoặc lời gọi chương trình kết thúc. Những ý tưởng này là nền tảng để nghiên cứu quan hệ truy hồi, giải truy hồi và phân tích độ phức tạp của thuật toán đệ quy.

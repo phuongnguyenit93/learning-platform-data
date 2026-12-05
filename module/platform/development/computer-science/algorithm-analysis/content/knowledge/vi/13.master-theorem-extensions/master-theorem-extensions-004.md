@@ -1,343 +1,643 @@
 # Trường hợp cân bằng giữa các mức của cây đệ quy
 
-Khi dùng cây đệ quy để giải một hệ thức truy hồi, ta không chỉ đếm số nhánh mà còn phải cộng lượng công việc ở từng mức. Có những thuật toán mà mỗi mức của cây thực hiện tổng lượng công việc gần như nhau. Khi đó, không có một mức riêng lẻ nào chi phối toàn bộ thời gian; tổng chi phí hình thành bằng cách cộng đóng góp của nhiều mức.
+## Mục tiêu học tập
 
-Đây là trường hợp cân bằng quan trọng trong định lý Master. Với truy hồi chuẩn \(T(n)=aT(n/b)+f(n)\), khi chi phí ngoài đệ quy \(f(n)\) có cùng bậc với \(n^{\log_b a}\), tổng công việc ở mỗi mức là \(\Theta(n^{\log_b a})\). Cây có \(\Theta(\log n)\) mức, vì vậy tổng thời gian có thêm một thừa số \(\log n\).
+Sau bài học này, bạn có thể:
 
-## 1. Cây đệ quy và tổng công việc ở một mức
+- Nhận biết điều kiện cân bằng giữa số bài toán con và chi phí xử lý tại mỗi nút.
+- Giải thích vì sao tổng chi phí của các mức có cùng bậc trong trường hợp cân bằng.
+- Dẫn xuất kết quả từ cây đệ quy thay vì chỉ ghi nhớ công thức định lý Master.
+- Tính riêng chi phí các mức bên trong và chi phí tại lá.
+- Áp dụng trường hợp cân bằng cho các truy hồi có chi phí tuyến tính, bậc hai hoặc bậc đa thức khác.
+- Mở rộng phép tính khi chi phí mỗi nút có thêm thừa số logarit.
+- Phân biệt các trường hợp có tổng là \(n^d\log n\), \(n^d\log^2 n\), \(n^d\log\log n\) hoặc \(n^d\).
+- Kiểm tra giả định trước khi áp dụng công thức, đặc biệt với truy hồi không đều hoặc có số hạng phụ.
 
-Xét truy hồi:
+## 1. Trường hợp cân bằng là gì?
 
-\[
-T(n)=aT(n/b)+f(n)
-\]
-
-với các giả định cơ bản:
-
-- \(a\geq1\) là số bài toán con ở mỗi lời gọi.
-- \(b>1\) là hệ số giảm kích thước.
-- Mỗi bài toán con có kích thước \(n/b\).
-- \(f(n)\) là chi phí trực tiếp tại một lời gọi, không tính các lời gọi con.
-- Các bài toán có kích thước hằng số là trường hợp cơ sở và tốn \(\Theta(1)\).
-
-Để dễ tính, trước hết giả sử \(n=b^L\), trong đó \(L=\log_b n\) là số nguyên. Ở mức \(i\):
-
-- Có \(a^i\) nút.
-- Mỗi nút xử lý bài toán kích thước \(n/b^i\).
-- Mỗi nút tốn \(f(n/b^i)\) cho phần việc trực tiếp.
-
-Vì vậy, tổng chi phí trực tiếp ở mức \(i\) là:
+Một thuật toán chia để trị thường chia bài toán kích thước \(n\) thành một số bài toán con, giải chúng đệ quy rồi kết hợp kết quả. Một dạng truy hồi cơ bản là:
 
 \[
-W_i=a^i f\left(\frac{n}{b^i}\right)
+T(n)=aT(n/b)+f(n),
 \]
 
-Tổng thời gian bằng tổng chi phí các mức cộng chi phí ở lá:
+trong đó:
+
+- \(a\) là số bài toán con ở mỗi nút.
+- \(n/b\) là kích thước mỗi bài toán con.
+- \(f(n)\) là chi phí tại nút hiện tại, không tính thời gian giải các bài toán con.
+- \(a\geq 1\), \(b>1\) là các hằng số.
+- Các bài toán có kích thước dưới một ngưỡng cố định được giải trong thời gian hằng số.
+
+Cây đệ quy giúp chia tổng thời gian thành chi phí ở từng mức. Ở mức càng sâu, số nút càng nhiều, nhưng mỗi nút xử lý bài toán nhỏ hơn. Hai xu hướng này có thể bù trừ cho nhau.
+
+**Trường hợp cân bằng** xuất hiện khi phần tăng số nút vừa đủ bù cho phần giảm chi phí tại mỗi nút. Với chi phí nút có dạng đa thức \(f(n)=\Theta(n^d)\), điều kiện cân bằng là:
 
 \[
-T(n)=\sum_{i=0}^{L-1}W_i+\Theta(a^L)
+a=b^d.
 \]
 
-Số hạng \(\Theta(a^L)\) là chi phí của các lời gọi cơ sở ở mức lá. Biểu thức \(W_i\) là công cụ chính để xác định mức nào chi phối tổng thời gian.
+Khi đó, tổng chi phí của mỗi mức bên trong đều có bậc \(\Theta(n^d)\). Nếu cây có \(\Theta(\log n)\) mức, tổng chi phí phần bên trong là:
 
-## 2. Ngưỡng cân bằng \(n^{\log_b a}\)
+\[
+\Theta(n^d\log n).
+\]
+
+Đây là trường hợp cân bằng của định lý Master, thường được gọi là trường hợp 2 khi \(d=\log_b a\).
+
+## 2. Tính chi phí tổng của một mức
+
+Ở mức 0 có một nút, là bài toán gốc với kích thước \(n\).
+
+Ở mức 1 có \(a\) nút, mỗi nút có kích thước \(n/b\).
+
+Ở mức 2 có \(a^2\) nút, mỗi nút có kích thước \(n/b^2\).
+
+Tổng quát, ở mức \(i\):
+
+- Số nút: \(a^i\).
+- Kích thước mỗi nút: \(n/b^i\).
+- Chi phí tại một nút: \(f(n/b^i)\).
+- Tổng chi phí của cả mức:
+
+\[
+C_i=a^i f\left(\frac{n}{b^i}\right).
+\]
+
+Đây là đại lượng cần so sánh giữa các mức. Số nút tăng không tự nó chứng minh tổng chi phí mức tăng; phải nhân số nút với chi phí của một nút.
+
+Nếu \(f(n)=\Theta(n^d)\), ta có:
+
+\[
+\begin{aligned}
+C_i
+&=a^i\Theta\left((n/b^i)^d\right)\\
+&=\Theta\left(a^i n^d/b^{id}\right)\\
+&=\Theta\left(n^d(a/b^d)^i\right).
+\end{aligned}
+\]
+
+Tỷ số:
+
+\[
+r=\frac{a}{b^d}
+\]
+
+cho biết tổng chi phí mức thay đổi như thế nào khi đi xuống cây.
+
+- \(r=1\): chi phí các mức bằng nhau về bậc.
+- \(r>1\): chi phí các mức tăng theo độ sâu.
+- \(0<r<1\): chi phí các mức giảm theo độ sâu.
+
+Trường hợp bài học này tập trung là \(r=1\), tức \(a=b^d\).
+
+## 3. Điều kiện cân bằng tương đương với số mũ tới hạn
 
 Đặt:
 
 \[
-p=\log_b a
+d=\log_b a.
 \]
 
-Theo định nghĩa logarit:
+Theo tính chất logarit:
 
 \[
-b^p=a
+a=b^d.
+\]
+
+Vì vậy, điều kiện \(a=b^d\) cũng có thể viết:
+
+\[
+d=\log_b a.
+\]
+
+Số mũ \(d\) là số mũ tới hạn của truy hồi. Nó xác định số lượng lá khi cây phân rã đều.
+
+Nếu cây dừng khi kích thước bài toán còn hằng số, chiều cao cây là:
+
+\[
+L=\log_b n.
+\]
+
+Số lá:
+
+\[
+a^L
+=a^{\log_b n}
+=n^{\log_b a}
+=n^d.
+\]
+
+Vì vậy, nếu mỗi lá có chi phí \(\Theta(1)\), tổng chi phí tại lá là:
+
+\[
+C_{\mathrm{leaf}}=\Theta(n^d).
+\]
+
+Kết quả này rất quan trọng: trong trường hợp cân bằng, chi phí lá nhỏ hơn một hệ số \(\log n\) so với tổng chi phí các mức bên trong. Do đó, lá không làm thay đổi bậc \(\Theta(n^d\log n)\).
+
+## 4. Vì sao mỗi mức có cùng chi phí?
+
+Khi \(a=b^d\), thay vào biểu thức chi phí mức:
+
+\[
+\begin{aligned}
+C_i
+&=\Theta\left(n^d(a/b^d)^i\right)\\
+&=\Theta\left(n^d\cdot 1^i\right)\\
+&=\Theta(n^d).
+\end{aligned}
+\]
+
+Chỉ số mức \(i\) biến mất khỏi biểu thức. Điều đó có nghĩa là tổng công việc ở mỗi mức có cùng bậc, dù:
+
+- Số nút tăng theo \(a^i\).
+- Kích thước mỗi nút giảm theo \(b^i\).
+- Công việc tại một nút giảm theo \(b^{id}\).
+
+Số nút tăng đúng bằng tốc độ mà chi phí của từng nút giảm. Đây là ý nghĩa của sự cân bằng.
+
+Có \(\Theta(\log n)\) mức bên trong. Do mỗi mức có chi phí \(\Theta(n^d)\), tổng là:
+
+\[
+C_{\mathrm{internal}}
+=
+\sum_{i=0}^{L-1}\Theta(n^d)
+=
+\Theta(n^d\log n).
+\]
+
+Cộng chi phí lá:
+
+\[
+T(n)
+=
+\Theta(n^d\log n)+\Theta(n^d)
+=
+\boxed{\Theta(n^d\log n)}.
+\]
+
+## 5. Ví dụ 1: Merge Sort
+
+Merge Sort chia mảng thành hai nửa, sắp xếp từng nửa rồi trộn hai nửa trong thời gian tuyến tính:
+
+\[
+T(n)=2T(n/2)+\Theta(n).
+\]
+
+Ở đây:
+
+- \(a=2\).
+- \(b=2\).
+- \(f(n)=\Theta(n)\), nên \(d=1\).
+- \(b^d=2^1=2=a\).
+
+Điều kiện cân bằng được thỏa mãn.
+
+Tại mức \(i\), có \(2^i\) bài toán con, mỗi bài toán có kích thước \(n/2^i\). Chi phí trộn tại mỗi nút là \(\Theta(n/2^i)\). Tổng chi phí mức:
+
+\[
+C_i
+=
+2^i\Theta(n/2^i)
+=
+\Theta(n).
+\]
+
+Có \(\log_2 n\) mức bên trong. Chi phí lá là \(\Theta(n)\). Vì vậy:
+
+\[
+T(n)=\Theta(n\log n).
+\]
+
+| Mức | Số nút | Kích thước mỗi nút | Chi phí mỗi nút | Tổng chi phí mức |
+|---:|---:|---:|---:|---:|
+| 0 | \(1\) | \(n\) | \(n\) | \(n\) |
+| 1 | \(2\) | \(n/2\) | \(n/2\) | \(n\) |
+| 2 | \(4\) | \(n/4\) | \(n/4\) | \(n\) |
+| 3 | \(8\) | \(n/8\) | \(n/8\) | \(n\) |
+| \(i\) | \(2^i\) | \(n/2^i\) | \(n/2^i\) | \(n\) |
+| Lá | \(n\) | Hằng số | Hằng số | \(n\) |
+
+Số nút tăng gấp đôi, nhưng chi phí mỗi nút giảm một nửa. Tổng chi phí mức không đổi.
+
+## 6. Ví dụ 2: bốn bài toán con và chi phí bậc hai
+
+Xét truy hồi:
+
+\[
+T(n)=4T(n/2)+\Theta(n^2).
 \]
 
 Ta có:
 
-\[
-a^i=\left(b^p\right)^i=b^{pi}
-\]
+- \(a=4\).
+- \(b=2\).
+- \(d=2\).
+- \(b^d=2^2=4=a\).
 
-Do đó, nếu chi phí tại một nút có dạng \(f(m)=\Theta(m^p)\), tổng chi phí ở mức \(i\) là:
+Do đó, truy hồi cân bằng.
+
+Ở mức \(i\), có \(4^i\) nút, mỗi nút có kích thước \(n/2^i\). Chi phí tại một nút là \(\Theta((n/2^i)^2)\). Tổng chi phí mức:
 
 \[
 \begin{aligned}
-W_i
-&=a^i\Theta\left(\left(\frac{n}{b^i}\right)^p\right)\\
-&=\Theta\left(a^i\frac{n^p}{b^{pi}}\right)\\
-&=\Theta\left(n^p\frac{a^i}{(b^p)^i}\right)\\
-&=\Theta(n^p)
+C_i
+&=4^i\Theta((n/2^i)^2)\\
+&=\Theta(4^i n^2/4^i)\\
+&=\Theta(n^2).
 \end{aligned}
 \]
 
-Vì \(a=b^p\), hai thừa số phụ thuộc \(i\) triệt tiêu nhau. Tổng công việc ở mỗi mức có cùng bậc \(\Theta(n^p)\), bất kể mức đó gần gốc hay gần lá.
-
-Đại lượng:
+Có \(\Theta(\log n)\) mức bên trong, nên:
 
 \[
-n^p=n^{\log_b a}
-\]
-
-được gọi là ngưỡng cân bằng của truy hồi. Nó phản ánh sự cân bằng giữa số lượng nút tăng theo \(a^i\) và kích thước mỗi bài toán giảm theo \(b^i\).
-
-## 3. Vì sao tổng thời gian có thêm logarit?
-
-Cây có \(L=\log_b n\) mức phân rã trước khi đạt bài toán cơ sở. Nếu mỗi mức đóng góp \(\Theta(n^p)\), tổng chi phí ở các mức trong là:
-
-\[
-\sum_{i=0}^{L-1}\Theta(n^p)
-=\Theta(n^p L)
-\]
-
-Thay \(L=\log_b n\):
-
-\[
-T_{\mathrm{internal}}(n)
-=\Theta(n^p\log n)
+C_{\mathrm{internal}}=\Theta(n^2\log n).
 \]
 
 Số lá là:
 
 \[
-a^L=a^{\log_b n}=n^{\log_b a}=n^p
+4^{\log_2 n}=n^2.
 \]
 
-Mỗi lá có chi phí hằng số, nên tổng chi phí lá là \(\Theta(n^p)\). Chi phí này nhỏ hơn bậc \(\Theta(n^p\log n)\) của các mức trong khi \(n\) tăng lớn.
-
-Vì vậy:
+Mỗi lá tốn hằng số, nên tổng chi phí lá là \(\Theta(n^2)\). Kết quả cuối cùng:
 
 \[
-\boxed{T(n)=\Theta(n^{\log_b a}\log n)}
+T(n)=\boxed{\Theta(n^2\log n)}.
 \]
 
-Kết luận xuất phát từ việc cộng các mức có chi phí cân bằng, không phải từ việc chỉ nhìn số lá hoặc độ sâu cây.
-
-## 4. Ví dụ: mergesort
-
-Mergesort chia mảng thành hai nửa, sắp xếp đệ quy từng nửa rồi trộn hai kết quả trong thời gian tuyến tính. Hệ thức truy hồi là:
-
-\[
-T(n)=2T(n/2)+\Theta(n)
-\]
-
-Ở đây \(a=2\), \(b=2\), và:
-
-\[
-p=\log_2 2=1
-\]
-
-Chi phí tại mỗi nút có kích thước \(m\) là \(\Theta(m)\). Ở mức \(i\):
-
-- Có \(2^i\) đoạn.
-- Mỗi đoạn có kích thước \(n/2^i\).
-- Chi phí trộn mỗi đoạn là \(\Theta(n/2^i)\).
-
-Tổng chi phí ở mức đó:
-
-\[
-W_i=2^i\cdot\Theta(n/2^i)=\Theta(n)
-\]
-
-Mỗi mức tốn tuyến tính. Cây có \(\log_2 n\) mức phân rã, nên:
-
-\[
-T(n)=\Theta(n\log n)
-\]
-
-| Mức \(i\) | Số đoạn | Kích thước mỗi đoạn | Tổng chi phí mức |
-|---:|---:|---:|---:|
-| 0 | 1 | \(n\) | \(\Theta(n)\) |
-| 1 | 2 | \(n/2\) | \(\Theta(n)\) |
-| 2 | 4 | \(n/4\) | \(\Theta(n)\) |
-| \(i\) | \(2^i\) | \(n/2^i\) | \(\Theta(n)\) |
-| \(\log_2 n\) | \(n\) lá | 1 | \(\Theta(n)\) tổng chi phí cơ sở |
-
-Bảng cho thấy tổng kích thước ở mỗi mức vẫn là \(n\). Việc có nhiều đoạn nhỏ hơn không làm tổng công việc của mức giảm, vì số đoạn tăng đúng theo tỷ lệ kích thước mỗi đoạn giảm.
-
-## 5. Ví dụ: truy hồi có bốn nhánh và chi phí bậc hai
+## 7. Ví dụ 3: tám bài toán con và chi phí bậc ba
 
 Xét:
 
 \[
-T(n)=4T(n/2)+\Theta(n^2)
+T(n)=8T(n/2)+\Theta(n^3).
 \]
 
-Ta có \(a=4\), \(b=2\), do đó:
+Ta có \(a=8\), \(b=2\), \(d=3\), và:
 
 \[
-p=\log_2 4=2
+b^d=2^3=8=a.
 \]
 
-Chi phí trực tiếp tại mỗi nút là \(\Theta(m^2)\). Ở mức \(i\), có \(4^i\) nút, mỗi nút có kích thước \(n/2^i\):
-
-\[
-\begin{aligned}
-W_i
-&=4^i\Theta\left((n/2^i)^2\right)\\
-&=4^i\Theta(n^2/4^i)\\
-&=\Theta(n^2)
-\end{aligned}
-\]
-
-Tổng chi phí mỗi mức đều là \(\Theta(n^2)\). Số mức là \(\Theta(\log n)\), nên:
-
-\[
-T(n)=\Theta(n^2\log n)
-\]
-
-Số lá là \(4^{\log_2 n}=n^2\), có tổng chi phí \(\Theta(n^2)\), vẫn nhỏ hơn chi phí tích lũy ở các mức trong.
-
-## 6. Mở rộng khi mỗi mức có thêm thừa số logarit
-
-Trường hợp cân bằng còn có dạng mở rộng. Giả sử:
-
-\[
-f(n)=\Theta(n^p\log^k n)
-\]
-
-với \(p=\log_b a\) và \(k\geq0\) là hằng số. Chi phí ở mức \(i\):
+Ở mức \(i\), tổng chi phí là:
 
 \[
 \begin{aligned}
-W_i
-&=a^i\Theta\left(
-\left(\frac{n}{b^i}\right)^p
-\log^k\left(\frac{n}{b^i}\right)
-\right)\\
-&=\Theta\left(
-n^p\log^k\left(\frac{n}{b^i}\right)
-\right)
+C_i
+&=8^i\Theta((n/2^i)^3)\\
+&=\Theta(8^i n^3/8^i)\\
+&=\Theta(n^3).
 \end{aligned}
 \]
 
-Do \(n=b^L\), ta có:
-
-\[
-\log_b\left(\frac{n}{b^i}\right)=L-i
-\]
-
-Cơ số logarit chỉ làm thay đổi hằng số, vì vậy:
-
-\[
-W_i=\Theta(n^p(L-i)^k)
-\]
-
-Cộng các mức:
-
-\[
-T(n)=\Theta\left(n^p\sum_{j=1}^{L}j^k\right)
-\]
-
-Với \(k\geq0\):
-
-\[
-\sum_{j=1}^{L}j^k=\Theta(L^{k+1})
-\]
+Vì có \(\Theta(\log n)\) mức, tổng chi phí bên trong là \(\Theta(n^3\log n)\). Số lá là \(8^{\log_2 n}=n^3\), nên chi phí lá là \(\Theta(n^3)\).
 
 Suy ra:
 
 \[
-\boxed{T(n)=\Theta(n^p\log^{k+1}n)}
+T(n)=\boxed{\Theta(n^3\log n)}.
 \]
 
-### 6.1. Ví dụ: \(T(n)=2T(n/2)+\Theta(n\log n)\)
+Các ví dụ trên cho thấy trường hợp cân bằng không chỉ xảy ra với chi phí tuyến tính. Nó có thể xuất hiện ở mọi bậc đa thức \(d\), miễn số bài toán con và tỷ lệ giảm kích thước thỏa \(a=b^d\).
 
-Ở đây \(p=1\), \(f(n)=\Theta(n\log n)\), tức \(k=1\). Chi phí ở mức \(i\):
+## 8. Trường hợp cân bằng trong định lý Master
+
+Định lý Master xét truy hồi:
 
 \[
-W_i=2^i\Theta\left(
-\frac{n}{2^i}\log\frac{n}{2^i}
-\right)
-=\Theta(n(\log n-i))
+T(n)=aT(n/b)+f(n).
 \]
 
-Các mức gần gốc có chi phí lớn hơn; các mức gần lá có chi phí nhỏ hơn. Tổng là:
+Đặt:
+
+\[
+d=\log_b a.
+\]
+
+Một dạng quan trọng của trường hợp 2 là:
+
+\[
+f(n)=\Theta(n^d).
+\]
+
+Khi đó:
+
+\[
+T(n)=\Theta(n^d\log n).
+\]
+
+Cách nhìn bằng cây đệ quy giải thích công thức này: mỗi mức có tổng chi phí \(\Theta(n^d)\), và có \(\Theta(\log n)\) mức.
+
+Điểm cần nhớ là \(d\) không phải một số mũ được chọn tùy ý. Nó được xác định bởi cấu trúc phân rã \(a,b\). Chi phí ngoài truy hồi phải có cùng bậc đa thức với \(n^d\) để đạt cân bằng cơ bản.
+
+Ví dụ:
+
+| Truy hồi | \(d=\log_b a\) | Chi phí nút \(f(n)\) | Kết quả |
+|---|---:|---:|---|
+| \(2T(n/2)+n\) | \(1\) | \(\Theta(n)\) | \(\Theta(n\log n)\) |
+| \(4T(n/2)+n^2\) | \(2\) | \(\Theta(n^2)\) | \(\Theta(n^2\log n)\) |
+| \(8T(n/2)+n^3\) | \(3\) | \(\Theta(n^3)\) | \(\Theta(n^3\log n)\) |
+| \(9T(n/3)+n^2\) | \(2\) | \(\Theta(n^2)\) | \(\Theta(n^2\log n)\) |
+
+Ở hàng cuối, \(a=9\), \(b=3\), nên \(d=\log_3 9=2\), và \(a=b^d=9\).
+
+## 9. Mở rộng khi có thừa số logarit
+
+Trong nhiều truy hồi, chi phí tại mỗi nút không chỉ là \(n^d\), mà còn có thêm thừa số logarit:
+
+\[
+f(n)=\Theta(n^d\log^k n).
+\]
+
+Khi \(d=\log_b a\), phần đa thức vẫn cân bằng. Tuy nhiên, thừa số logarit thay đổi theo kích thước bài toán con, nên tổng chi phí các mức không còn bằng hệt nhau.
+
+Tại mức \(i\):
 
 \[
 \begin{aligned}
-T(n)
-&=\Theta\left(n\sum_{j=1}^{\log_2 n}j\right)\\
-&=\Theta(n\log^2 n)
+C_i
+&=a^i\Theta\left((n/b^i)^d
+\log^k(n/b^i)\right)\\
+&=\Theta\left(n^d\log^k(n/b^i)\right),
 \end{aligned}
 \]
 
-Đây không còn là trường hợp mỗi mức có chi phí bằng nhau tuyệt đối. Tuy nhiên, đóng góp của các mức biến thiên theo một dãy có tổng cùng bậc với số mức mũ \(k\), tạo ra thêm một thừa số logarit.
+vì \(a=b^d\).
 
-## 7. Nhận biết ba trường hợp trong định lý Master
-
-Đặt \(p=\log_b a\). Định lý Master so sánh \(f(n)\) với ngưỡng \(n^p\).
-
-| Trường hợp | So sánh \(f(n)\) với \(n^p\) | Kết quả |
-|---|---|---|
-| 1: lá chi phối | \(f(n)=O(n^{p-\varepsilon})\), với \(\varepsilon>0\) | \(T(n)=\Theta(n^p)\) |
-| 2: các mức cân bằng | \(f(n)=\Theta(n^p\log^k n)\), với \(k\geq0\) | \(T(n)=\Theta(n^p\log^{k+1}n)\) |
-| 3: gốc chi phối | \(f(n)=\Omega(n^{p+\varepsilon})\), kèm điều kiện đều đặn | \(T(n)=\Theta(f(n))\) |
-
-Trong trường hợp 1, công việc ở các mức trong giảm theo cấp số nhân khi đi từ gốc xuống lá. Tổng bị chi phối bởi các lá.
-
-Trong trường hợp 2, tổng công việc mỗi mức có cùng bậc hoặc biến thiên theo một lũy thừa logarit có thể cộng được. Không có một mức riêng lẻ nào làm tổng chi phí áp đảo; nhiều mức cùng đóng góp.
-
-Trong trường hợp 3, công việc ở gần gốc lớn hơn đáng kể. Với điều kiện đều đặn thường dùng:
+Nếu \(n=b^L\), ta có:
 
 \[
-a f(n/b)\leq c f(n)
+\log_b(n/b^i)=L-i.
 \]
 
-cho một hằng số \(c<1\) và mọi \(n\) đủ lớn, tổng công việc các mức bị chi phối bởi chi phí ở gốc.
+Do đó:
 
-Không thể chỉ thấy \(f(n)\) lớn hơn \(n^p\) rồi kết luận trường hợp 3 nếu chưa kiểm tra điều kiện đều đặn. Điều kiện này ngăn \(f(n)\) dao động quá mạnh giữa các kích thước.
+\[
+C_i=\Theta(n^d(L-i)^k),
+\]
 
-## 8. Điều kiện và giới hạn khi áp dụng trường hợp cân bằng
+với cách hiểu logarit được lấy trên các kích thước lớn hơn ngưỡng cơ sở.
 
-Trước khi dùng kết quả \(\Theta(n^p\log n)\), cần kiểm tra các giả định:
+Tổng các mức tương ứng với:
 
-- Số nhánh \(a\) và hệ số chia \(b\) là hằng số, với \(a\geq1,b>1\).
-- Các bài toán con có kích thước bằng \(n/b\), hoặc sai khác do làm tròn không làm thay đổi bậc phân tích.
-- Chi phí trực tiếp \(f(n)\) có dạng \(\Theta(n^p)\), hoặc dạng mở rộng \(\Theta(n^p\log^k n)\) với \(k\geq0\).
-- Trường hợp cơ sở có chi phí được chặn và kích thước bài toán giảm về trường hợp cơ sở.
-- Đang phân tích tổng thời gian tuần tự; thời gian song song cần mô hình khác, chẳng hạn work và span.
+\[
+n^d\sum_{j=1}^{L}j^k.
+\]
 
-Nếu kích thước đầu vào không phải lũy thừa của \(b\), cây có thể có các bài toán con dùng \(\lfloor n/b\rfloor\) và \(\lceil n/b\rceil\). Trong các truy hồi chia đều thông thường, sai khác làm tròn hằng số không đổi bậc tiệm cận, nhưng cần bảo đảm mọi nhánh giảm kích thước và tổng các phần vẫn bao phủ đúng đầu vào.
+Với \(k\geq0\), tổng lũy thừa có bậc:
 
-Định lý Master chuẩn không áp dụng trực tiếp nếu số nhánh thay đổi theo kích thước, các tỷ lệ chia rất khác nhau hoặc truy hồi có dạng tổng quát hơn. Khi đó, có thể cần cây đệ quy với cận riêng, phép thế, hoặc định lý khác như Akra–Bazzi.
+\[
+\sum_{j=1}^{L}j^k=\Theta(L^{k+1}).
+\]
 
-## 9. Những lỗi thường gặp khi phân tích các mức cân bằng
+Vì \(L=\Theta(\log n)\), ta thu được:
 
-**Chỉ đếm số lá.** Số lá cho biết chi phí trường hợp cơ sở, nhưng bỏ qua công việc ở các nút trong có thể làm thiếu thừa số \(\log n\).
+\[
+T(n)=\boxed{\Theta(n^d\log^{k+1}n)}
+\]
 
-**Chỉ nhìn chi phí tại gốc.** Với trường hợp cân bằng, chi phí tại gốc chỉ là một trong \(\Theta(\log n)\) mức có đóng góp cùng bậc.
+khi \(k\geq0\), với điều kiện cơ sở và các giả định phân rã chuẩn.
 
-**Nhầm số nút với tổng chi phí một mức.** Một mức có nhiều nút không nhất thiết tốn nhiều hơn nếu mỗi nút xử lý bài toán nhỏ hơn. Cần nhân số nút với chi phí tại mỗi nút.
+Đây là dạng mở rộng phổ biến của trường hợp cân bằng trong định lý Master.
 
-**Bỏ qua cơ số logarit trong số mức.** \(\log_b n=\Theta(\log n)\) khi \(b>1\) là hằng số; cơ số chỉ ảnh hưởng hằng số nhân, không làm thay đổi bậc tiệm cận.
+## 10. Ví dụ: chi phí mức có thêm một logarit
 
-**Kết luận \(\Theta\) chỉ từ một cận trên.** Để có \(\Theta(n^p\log n)\), phải chứng minh cả cận trên lẫn cận dưới cho tổng đóng góp các mức.
+Xét:
 
-**Dùng Master khi truy hồi không đúng dạng.** Với bài toán con có kích thước khác nhau đáng kể, cần kiểm tra điều kiện hoặc chọn công cụ tổng quát hơn.
+\[
+T(n)=2T(n/2)+\Theta(n\log n).
+\]
 
-## 10. Quy trình giải một truy hồi có các mức cân bằng
+Ta có \(d=\log_2 2=1\), nên phần đa thức của chi phí nút là \(n^1\), đúng bằng số mũ tới hạn.
 
-1. **Đưa truy hồi về dạng chuẩn.** Xác định \(a\), \(b\), \(f(n)\) và trường hợp cơ sở.
-2. **Tính số mũ tới hạn.** Đặt \(p=\log_b a\), từ đó có ngưỡng \(n^p\).
-3. **Tính chi phí một mức.** Dùng \(W_i=a^i f(n/b^i)\).
-4. **So sánh với ngưỡng.** Kiểm tra \(f(n)\) nhỏ hơn, cùng bậc hay lớn hơn \(n^p\).
-5. **Kiểm tra điều kiện của trường hợp.** Đặc biệt, trường hợp gốc chi phối cần điều kiện đều đặn.
-6. **Cộng các mức.** Nếu mỗi mức cùng bậc, nhân chi phí một mức với \(\Theta(\log n)\); nếu có logarit, tính tổng lũy thừa tương ứng.
-7. **Tính chi phí lá.** So sánh số lá với tổng chi phí các mức trong.
-8. **Kết luận cả hai cận.** Nêu rõ lý do có cận trên và cận dưới.
-9. **Kiểm tra giả định chia hết.** Nếu \(n\) không phải lũy thừa của \(b\), xác nhận làm tròn không làm đổi bậc.
-10. **Nêu phạm vi.** Phân biệt thời gian tuần tự với work/span nếu thuật toán chạy song song.
+Ở mức \(i\):
 
-## 11. Bài tập tự luyện
+\[
+C_i
+=
+2^i\Theta\left(
+\frac{n}{2^i}\log\frac{n}{2^i}
+\right).
+\]
 
-1. Giải truy hồi \(T(n)=2T(n/2)+\Theta(n)\) bằng cách tính tổng chi phí ở một mức.
-2. Với \(T(n)=4T(n/2)+\Theta(n^2)\), hãy tính \(p\), số nút ở mức \(i\), chi phí mỗi nút và tổng chi phí mức.
-3. Với \(T(n)=2T(n/2)+\Theta(n\log n)\), hãy viết \(W_i\) và giải thích vì sao tổng thời gian là \(\Theta(n\log^2 n)\).
-4. Một truy hồi có \(a=8,b=2\) và \(f(n)=\Theta(n^3)\). Hãy xác định nó thuộc trường hợp nào và giải thích.
-5. Vì sao số lá của mergesort không đủ để suy ra toàn bộ thời gian chạy?
-6. Một truy hồi có \(f(n)=\Omega(n^{p+1})\). Những điều kiện nào cần kiểm tra trước khi kết luận \(T(n)=\Theta(f(n))\)?
-7. Hãy chọn một truy hồi có kích thước bài toán con bị làm tròn bằng hàm sàn và hàm trần. Viết vài mức đầu của cây và giải thích vì sao kết quả tiệm cận không đổi.
+Rút gọn:
 
-Trường hợp cân bằng giữa các mức xuất hiện khi số lượng bài toán con tăng vừa đủ bù cho kích thước mỗi bài toán giảm. Tổng công việc tại mỗi mức vì thế có cùng bậc, và việc cộng qua \(\Theta(\log n)\) mức tạo ra thừa số logarit. Khi tính đúng chi phí mỗi nút, số nút và số mức, ta có thể nhận ra trường hợp Master tương ứng và tránh bỏ sót phần công việc tích lũy trong cây đệ quy.
+\[
+C_i=\Theta(n(\log n-i))
+\]
+
+khi dùng log cơ số 2 và \(n\) là lũy thừa của 2.
+
+Các mức gần gốc có chi phí lớn hơn vì logarit của kích thước bài toán còn lớn. Chi phí giảm dần theo độ sâu, nhưng phần đa thức \(n\) vẫn cân bằng giữa số nút và kích thước mỗi nút.
+
+Cộng các mức:
+
+\[
+\begin{aligned}
+C_{\mathrm{internal}}
+&=\Theta\left(n\sum_{j=1}^{L}j\right)\\
+&=\Theta(nL^2)\\
+&=\Theta(n\log^2 n).
+\end{aligned}
+\]
+
+Chi phí lá là \(\Theta(n)\), nhỏ hơn tổng bên trong. Vì vậy:
+
+\[
+T(n)=\boxed{\Theta(n\log^2 n)}.
+\]
+
+Lưu ý: đây không phải trường hợp mọi mức có cùng chi phí. Đây là trường hợp cân bằng ở phần đa thức, còn thừa số logarit tạo ra sự thay đổi có hệ thống giữa các mức.
+
+## 11. Mở rộng với lũy thừa logarit âm
+
+Có thể xét rộng hơn:
+
+\[
+f(n)=\Theta\left(\frac{n^d}{\log^p n}\right),
+\]
+
+với \(d=\log_b a\) và \(p\) là hằng số dương.
+
+Tổng chi phí mức có dạng:
+
+\[
+C_i
+=
+\Theta\left(
+\frac{n^d}{(L-i)^p}
+\right).
+\]
+
+Đổi biến \(j=L-i\), tổng các mức tỷ lệ với:
+
+\[
+n^d\sum_{j=1}^{L}\frac{1}{j^p}.
+\]
+
+Tổng điều hòa tổng quát cho ba trường hợp:
+
+| Giá trị \(p\) | Tổng \(\sum_{j=1}^{L}1/j^p\) | Kết quả |
+|---|---|---|
+| \(0<p<1\) | \(\Theta(L^{1-p})\) | \(\Theta(n^d\log^{1-p}n)\) |
+| \(p=1\) | \(\Theta(\log L)\) | \(\Theta(n^d\log\log n)\) |
+| \(p>1\) | \(\Theta(1)\) | \(\Theta(n^d)\) |
+
+Trong trường hợp \(p>1\), tổng các mức bên trong bị chặn bởi một hằng số nhân với \(n^d\). Chi phí lá cũng là \(\Theta(n^d)\), nên hai thành phần cùng bậc.
+
+Trong trường hợp \(p=1\), tổng tăng chậm theo \(\log L=\Theta(\log\log n)\). Đây là một kết quả khác với \(n^d\log n\), dù phần đa thức vẫn cân bằng.
+
+Các công thức này cần hiểu logarit ở kích thước lớn hơn một ngưỡng cố định, chẳng hạn dùng \(\log(\max\{2,m\})\), để tránh biểu thức không xác định tại bài toán cơ sở.
+
+## 12. Bảng tổng hợp các dạng cân bằng có logarit
+
+Với \(d=\log_b a\) và chi phí ngoài truy hồi có dạng \(n^d\log^k n\), các mức đóng góp theo tổng lũy thừa logarit.
+
+| Dạng chi phí nút | Tổng thời gian điển hình |
+|---|---|
+| \(\Theta(n^d)\) | \(\Theta(n^d\log n)\) |
+| \(\Theta(n^d\log n)\) | \(\Theta(n^d\log^2 n)\) |
+| \(\Theta(n^d\log^2 n)\) | \(\Theta(n^d\log^3 n)\) |
+| \(\Theta(n^d\log^k n)\), \(k\geq0\) | \(\Theta(n^d\log^{k+1}n)\) |
+| \(\Theta(n^d/\log n)\) | \(\Theta(n^d\log\log n)\) |
+| \(\Theta(n^d/\log^p n)\), \(p>1\) | \(\Theta(n^d)\) |
+
+Bảng chỉ áp dụng khi phần phân rã là cân bằng và các giả định của mô hình truy hồi được thỏa mãn. Không nên dùng bảng thay cho việc xác định \(a,b,d\), chi phí lá và điều kiện cơ sở.
+
+## 13. Phân biệt cân bằng với hai trường hợp còn lại
+
+Với \(f(n)=\Theta(n^d)\), đặt \(d=\log_b a\) và xét:
+
+\[
+r=\frac{a}{b^d}.
+\]
+
+| Quan hệ | Chi phí mỗi mức khi đi xuống | Phần chi phối |
+|---|---|---|
+| \(a=b^d\) | Không đổi về bậc | Tổng của tất cả các mức |
+| \(a>b^d\) | Tăng | Các mức gần lá và chi phí lá |
+| \(a<b^d\) | Giảm | Gốc và các mức đầu |
+
+Trường hợp cân bằng có thêm thừa số \(\log n\) vì số mức tăng theo logarit và mỗi mức đều đóng góp cùng bậc.
+
+Nếu chi phí mức tăng dần theo cấp số nhân, tổng bị chi phối bởi đầu cuối của cấp số nhân. Nếu giảm dần theo cấp số nhân, tổng bị chi phối bởi đầu gốc. Không nên áp dụng kết quả của trường hợp cân bằng cho hai trường hợp đó.
+
+## 14. Khi nào công thức cân bằng không áp dụng trực tiếp?
+
+Công thức chuẩn giả định truy hồi có dạng đều:
+
+\[
+T(n)=aT(n/b)+f(n),
+\]
+
+với \(a,b\) là hằng số, các bài toán con có kích thước tương đương nhau và điều kiện cơ sở được xác định.
+
+Cần phân tích cẩn thận nếu gặp các tình huống sau:
+
+- Số bài toán con thay đổi theo kích thước đầu vào.
+- Các bài toán con có kích thước khác nhau đáng kể.
+- Số hạng phụ không phải \(n^d\) hoặc dạng logarit đã nêu.
+- Chi phí cơ sở không phải hằng số.
+- Có các nhánh đệ quy chỉ xuất hiện trong một số trường hợp đầu vào.
+- Số mức không còn là \(\Theta(\log n)\).
+- Chi phí ở các nút cùng mức không đồng nhất.
+
+Ví dụ:
+
+\[
+T(n)=T(n/3)+T(2n/3)+\Theta(n)
+\]
+
+không phải cây đều với \(a\) bài toán con cùng kích thước \(n/b\). Có thể phân tích bằng cây không đều, nhưng cần cộng kích thước và chi phí thực tế ở từng nút. Không được gán \(a=2\), \(b=2\) rồi áp dụng điều kiện cân bằng như thể hai con đều có kích thước \(n/2\).
+
+## 15. Cận trên và cận dưới trong lập luận cân bằng
+
+Để kết luận \(\Theta(n^d\log n)\), cần có cả cận trên và cận dưới.
+
+**Cận trên:** nếu mỗi mức có chi phí không vượt quá \(O(n^d)\) và có \(O(\log n)\) mức, tổng chi phí bên trong không vượt quá:
+
+\[
+O(n^d\log n).
+\]
+
+Nếu chi phí lá là \(O(n^d)\), tổng vẫn là \(O(n^d\log n)\).
+
+**Cận dưới:** nếu có \(\Omega(\log n)\) mức mà mỗi mức có chi phí ít nhất \(\Omega(n^d)\), tổng chi phí bên trong ít nhất là:
+
+\[
+\Omega(n^d\log n).
+\]
+
+Kết hợp hai phía:
+
+\[
+T(n)=\Theta(n^d\log n).
+\]
+
+Chỉ chứng minh mỗi mức có cận trên \(O(n^d)\) chưa đủ để kết luận \(\Theta\). Muốn có ký hiệu Theta, phải bảo đảm các mức thực sự đóng góp ít nhất một lượng cùng bậc và số mức đủ lớn.
+
+## 16. Quy trình giải một truy hồi cân bằng
+
+Khi gặp một truy hồi nghi ngờ thuộc trường hợp cân bằng, hãy thực hiện:
+
+1. **Viết rõ truy hồi:** xác định \(a\), \(b\), \(f(n)\) và điều kiện cơ sở.
+2. **Tính số mũ tới hạn:** \(d=\log_b a\).
+3. **So sánh chi phí nút:** kiểm tra \(f(n)\) có cùng bậc với \(n^d\) hay có thêm thừa số logarit.
+4. **Tính chi phí một mức:** dùng \(C_i=a^i f(n/b^i)\).
+5. **Kiểm tra tính cân bằng:** với \(f(n)=\Theta(n^d)\), xác nhận \(a/b^d=1\).
+6. **Tính chiều cao:** xác định số mức trước khi chạm điều kiện cơ sở.
+7. **Cộng chi phí các mức:** nếu bằng nhau, nhân với số mức; nếu có logarit, tính tổng tương ứng.
+8. **Tính chi phí lá:** xác định số lá và chi phí mỗi lá.
+9. **Kết hợp các thành phần:** lấy bậc lớn nhất của tổng các phần không âm.
+10. **Nêu giả định:** ghi rõ kích thước con, làm tròn, cơ sở và điều kiện áp dụng.
+
+## 17. Những lỗi thường gặp
+
+- **Chỉ nhìn số bài toán con.** Phải nhân số nút với chi phí của từng nút.
+- **Nhầm \(d\) với một số mũ tùy chọn.** \(d=\log_b a\) được xác định từ cấu trúc phân rã.
+- **Cho rằng \(a=b^d\) đủ để mọi mức bằng nhau với mọi \(f(n)\).** Điều này chỉ đúng trực tiếp khi chi phí nút có dạng \(\Theta(n^d)\); thừa số logarit làm thay đổi chi phí theo mức.
+- **Quên số mức.** Chi phí một mức nhân với \(\Theta(\log n)\) khi có nhiều mức bằng nhau.
+- **Quên chi phí lá.** Phải kiểm tra số lá và chi phí cơ sở.
+- **Nhầm tổng \(\Theta(n^d\log n)\) với \(\Theta(n^d)\).** Cận của một mức không phải cận của cả cây.
+- **Áp dụng công thức cho cây không đều.** Cần cộng chi phí từng nút khi kích thước con khác nhau.
+- **Dùng công thức logarit mà không xử lý miền cơ sở.** Với lũy thừa logarit âm, phải tránh đánh giá log tại kích thước 1.
+- **Kết luận Theta chỉ từ cận trên.** Cần lập luận cả cận dưới.
+- **Bỏ qua điều kiện cơ sở.** Số lá và chi phí mỗi lá có thể ảnh hưởng kết quả nếu chúng không theo giả định chuẩn.
+
+## 18. Tự kiểm tra
+
+### Câu 1
+
+Với truy hồi \(T(n)=2T(n/2)+n\), vì sao chi phí mỗi mức bằng \(\Theta(n)\)?
+
+**Đáp án:** Mức \(i\) có \(2^i\) nút, mỗi nút làm \(\Theta(n/2^i)\) công việc. Nhân hai đại lượng cho \(\Theta(n)\).
+
+### Câu 2
+
+Với truy hồi \(T(n)=4T(n/2)+n^2\), số mũ tới hạn \(d\) là bao nhiêu và kết quả là gì?
+
+**Đáp án:** \(d=\log_2 4=2\). Vì \(f(n)=\Theta(n^2)\), truy hồi cân bằng và \(T(n)=\Theta(n^2\log n)\).
+
+### Câu 3
+
+Nếu \(f(n)=\Theta(n^d\log n)\) và \(d=\log_b a\), kết quả mở rộng là gì?
+
+**Đáp án:** Tổng chi phí các mức là \(\Theta(n^d\log^2 n)\), vì các mức đóng góp theo tổng các lũy thừa logarit từ 1 đến \(\log n\).
+
+### Câu 4
+
+Vì sao \(T(n)=2T(n/2)+n/\log n\) có thể có kết quả \(\Theta(n\log\log n)\)?
+
+**Đáp án:** Phần đa thức cân bằng với \(d=1\). Chi phí mức tỷ lệ với \(n/j\), trong đó \(j\) là khoảng cách theo mức đến lá. Tổng điều hòa \(\sum 1/j\) tăng theo \(\log\log n\); chi phí lá là \(\Theta(n)\), nhỏ hơn tổng đó.
+
+### Câu 5
+
+Điều kiện \(a=b^d\) có đủ để áp dụng kết quả cân bằng cho truy hồi có hai bài toán con kích thước \(n/3\) và \(2n/3\) không?
+
+**Đáp án:** Không. Hai bài toán con không có cùng kích thước \(n/b\), nên công thức chi phí mức \(a^i f(n/b^i)\) không áp dụng trực tiếp. Cần phân tích cây không đều.
+
+## Kết luận
+
+Trường hợp cân bằng xuất hiện khi số bài toán con tăng vừa đủ bù cho mức giảm chi phí tại mỗi nút. Với truy hồi đều và \(f(n)=\Theta(n^d)\), điều kiện \(a=b^d\), tương đương \(d=\log_b a\), làm cho tổng chi phí mỗi mức có bậc \(\Theta(n^d)\). Cây có \(\Theta(\log n)\) mức, nên tổng thời gian là \(\Theta(n^d\log n)\), sau khi kiểm tra riêng chi phí lá. Khi chi phí nút có thêm lũy thừa logarit, cần cộng chi phí từng mức để thu được các dạng mở rộng như \(n^d\log^{k+1}n\) hoặc \(n^d\log\log n\). Luôn xác định đúng cấu trúc truy hồi, chi phí mức và điều kiện cơ sở trước khi áp dụng công thức Master.

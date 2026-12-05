@@ -1,542 +1,353 @@
 # Tính phản xạ, phi phản xạ, đối xứng và phản đối xứng
 
-Một quan hệ không chỉ được mô tả bằng các cặp đang có. Ta còn có thể hỏi nó có những quy luật nào: mỗi đối tượng có liên hệ với chính nó không, liên hệ có đi ngược được không, và hai đối tượng khác nhau có thể liên hệ theo cả hai chiều không?
+Một quan hệ trên tập hợp mô tả những cặp phần tử nào có liên hệ với nhau. Khi nghiên cứu quan hệ, ta thường cần biết mỗi phần tử có liên hệ với chính nó hay không, chiều liên hệ có được đảo ngược hay không và hai chiều liên hệ có buộc hai phần tử phải bằng nhau hay không. Bốn tính chất cơ bản để trả lời những câu hỏi này là **phản xạ**, **phi phản xạ**, **đối xứng** và **phản đối xứng**.
 
-Bài học trình bày bốn tính chất của quan hệ hai ngôi trên cùng một tập:
+Các tính chất này là nền tảng để phân loại quan hệ thứ tự, quan hệ tương đương, đồ thị và cấu trúc dữ liệu. Chúng cũng giúp diễn đạt các quy tắc trong khoa học máy tính bằng ký hiệu chính xác, thay vì dựa vào cách hiểu mơ hồ của ngôn ngữ tự nhiên.
 
-- Phản xạ.
-- Phi phản xạ.
-- Đối xứng.
-- Phản đối xứng.
+## 1. Quan hệ hai ngôi trên một tập hợp
 
-Hai điểm cần phân biệt ngay từ đầu là: **không phản xạ chưa chắc phi phản xạ**, và **phản đối xứng không phải phủ định của đối xứng**.
+Cho tập hợp `A`. Một quan hệ hai ngôi `R` trên `A` là một tập con của tích Descartes `A × A`:
 
-## 1. Miền của quan hệ và ký hiệu
-
-Cho tập $A$ và quan hệ:
-
-$$
+\[
 R\subseteq A\times A.
-$$
+\]
 
-Viết $aRb$ hoặc $R(a,b)$ để nói:
+Nếu cặp có thứ tự `(a,b)` thuộc `R`, ta nói `a` có quan hệ `R` với `b` và viết:
 
-$$
-(a,b)\in R.
-$$
+\[
+aRb\quad\Longleftrightarrow\quad(a,b)\in R.
+\]
 
-Các tính chất trong bài được xét với mọi phần tử thuộc cùng miền $A$. Với một quan hệ giữa hai loại đối tượng khác nhau, chẳng hạn $Users\times Groups$, việc đổi chỗ hai thành phần có thể không còn đúng kiểu. Vì vậy trước khi áp dụng các định nghĩa, cần xác định đây là quan hệ trên cùng một tập.
+Vì cặp có thứ tự nên nói chung `(a,b)` khác `(b,a)`. Việc một chiều thuộc quan hệ không tự động có nghĩa chiều ngược lại cũng thuộc quan hệ.
 
-Các cặp dạng:
+Ví dụ, trên tập số nguyên `ℤ`, quan hệ `≤` gồm các cặp `(a,b)` thỏa `a ≤ b`. Trên tập người dùng, quan hệ `Follows(u,v)` có thể biểu thị người dùng `u` theo dõi người dùng `v`. Trên tập đỉnh của đồ thị, quan hệ kề có thể biểu thị hai đỉnh được nối bởi một cạnh.
 
-$$
-(a,a)
-$$
+Bốn tính chất trong bài học được định nghĩa trên quan hệ hai ngôi `R` và tập nền `A`. Khi đọc định nghĩa, cần giữ nguyên miền `A`, vì thay đổi miền có thể làm thay đổi giá trị đúng sai của tính chất.
 
-được gọi là cặp đường chéo. Chúng biểu diễn việc một đối tượng liên hệ với chính nó.
+## 2. Tính phản xạ (reflexive)
 
-## 2. Tính phản xạ
+Quan hệ `R` trên `A` là **phản xạ** nếu mọi phần tử đều có quan hệ với chính nó:
 
-Quan hệ $R$ phản xạ trên $A$ nếu:
+\[
+\boxed{\forall a\in A,\quad aRa}
+\]
 
-$$
-\forall a\in A:\quad aRa.
-$$
+hay tương đương:
 
-Nghĩa là mọi cặp đường chéo đều thuộc $R$.
+\[
+\forall a\in A,\quad(a,a)\in R.
+\]
 
-Với $A=\{1,2,3\}$, một quan hệ phản xạ bắt buộc chứa:
+Nói cách khác, mọi cặp đường chéo `(a,a)` đều phải thuộc quan hệ.
 
-$$
-(1,1),(2,2),(3,3).
-$$
+**Ví dụ:**
 
-Ngoài các cặp đó, nó có thể chứa thêm những cặp khác. Phản xạ không có nghĩa là chỉ được liên hệ với chính mình.
+- Quan hệ `≤` trên `ℤ` là phản xạ vì `a ≤ a` với mọi số nguyên `a`.
+- Quan hệ bằng nhau `=` trên bất kỳ tập `A` nào là phản xạ vì `a = a`.
+- Quan hệ “có cùng ngày sinh với” trên tập người là phản xạ nếu ngày sinh của mỗi người được xác định, vì mỗi người có cùng ngày sinh với chính mình.
 
-### 2.1. Ví dụ
+**Phản ví dụ:** quan hệ `<` trên `ℤ` không phản xạ, vì không có số nguyên nào nhỏ hơn chính nó: `a < a` luôn sai.
 
-Trên số nguyên:
+Để bác bỏ tính phản xạ, chỉ cần tìm một phần tử `a ∈ A` sao cho `(a,a) ∉ R`. Để chứng minh phản xạ, phải chứng minh điều kiện đúng với mọi phần tử của `A`.
 
-- Quan hệ bằng nhau phản xạ vì $a=a$.
-- Quan hệ $\le$ phản xạ vì $a\le a$.
+## 3. Tính phi phản xạ (irreflexive)
 
-Trên một họ tập hợp, quan hệ $\subseteq$ phản xạ vì mọi tập là tập con của chính nó.
+Quan hệ `R` trên `A` là **phi phản xạ** nếu không phần tử nào có quan hệ với chính nó:
 
-### 2.2. Cách bác bỏ phản xạ
+\[
+\boxed{\forall a\in A,\quad\neg(aRa)}
+\]
 
-Chỉ cần tìm một phần tử thiếu liên hệ với chính nó:
+hay:
 
-$$
-\exists a\in A:\quad\neg aRa.
-$$
+\[
+\forall a\in A,\quad(a,a)\notin R.
+\]
 
-Nếu $A=\{1,2,3\}$ mà $(3,3)\notin R$, quan hệ không phản xạ, dù hai cặp đường chéo còn lại đều có mặt.
+Tất cả cặp đường chéo đều không thuộc quan hệ.
 
-### 2.3. Phải biết đầy đủ miền A
+**Ví dụ:**
 
-Quan hệ:
+- Quan hệ `<` trên `ℤ` là phi phản xạ vì `a < a` không bao giờ đúng.
+- Quan hệ “là tổ tiên thực sự của” trên tập người là phi phản xạ: không ai là tổ tiên thực sự của chính mình.
+- Quan hệ kề trong đồ thị vô hướng đơn không có khuyên là phi phản xạ, vì một đỉnh không kề với chính nó.
 
-$$
-R=\{(1,1),(2,2)\}
-$$
+**Phản ví dụ:** quan hệ `≤` không phi phản xạ, vì `a ≤ a` đúng với mọi `a`.
 
-phản xạ trên $\{1,2\}$, nhưng không phản xạ trên $\{1,2,3\}$.
+Để bác bỏ tính phi phản xạ, chỉ cần tìm một phần tử `a` có `aRa`. Chỉ cần một cặp đường chéo xuất hiện là đủ làm quan hệ không phi phản xạ.
 
-Nếu chỉ suy miền từ những phần tử có xuất hiện trong các cặp, ta có thể bỏ quên một đối tượng không có liên kết nào. Kiểm tra phản xạ phải dùng miền được bài toán quy định.
+### Phản xạ và phi phản xạ khác nhau thế nào?
 
-## 3. Tính phi phản xạ
+| Tính chất | Điều kiện trên mọi `a ∈ A` | Cặp đường chéo |
+|---|---|---|
+| Phản xạ | `aRa` | Tất cả đều có |
+| Phi phản xạ | `¬(aRa)` | Tất cả đều không có |
 
-Quan hệ $R$ phi phản xạ trên $A$ nếu:
+Nếu `A` không rỗng, một quan hệ không thể vừa phản xạ vừa phi phản xạ: lấy bất kỳ `a ∈ A`, hai tính chất sẽ đòi hỏi đồng thời `aRa` và `¬(aRa)`. Nếu `A = ∅`, cả hai mệnh đề phổ quát đều đúng một cách rỗng vì không có phần tử nào để kiểm tra. Đây là một trường hợp biên cần nhớ khi làm việc với định nghĩa tổng quát.
 
-$$
-\forall a\in A:\quad\neg aRa.
-$$
+## 4. Tính đối xứng (symmetric)
 
-Nghĩa là không có cặp đường chéo nào thuộc $R$.
+Quan hệ `R` trên `A` là **đối xứng** nếu mỗi khi `a` có quan hệ với `b`, thì `b` cũng có quan hệ với `a`:
 
-### 3.1. Ví dụ
+\[
+\boxed{\forall a,b\in A,\quad aRb\Rightarrow bRa}
+\]
 
-Trên số nguyên, quan hệ $<$ phi phản xạ vì không số nào nhỏ hơn chính nó.
+Tương đương:
 
-Quan hệ $\ne$ cũng phi phản xạ vì $a\ne a$ luôn sai.
+\[
+(a,b)\in R\Rightarrow(b,a)\in R.
+\]
 
-Trong mô hình tác vụ, nếu một tác vụ không được phép phụ thuộc trực tiếp vào chính nó, quan hệ phụ thuộc trực tiếp phải thỏa điều kiện phi phản xạ.
+Quan hệ đối xứng yêu cầu mọi cặp ngoài đường chéo phải xuất hiện theo cặp hai chiều. Các cặp `(a,a)` không gây thêm ràng buộc vì đảo chiều của chúng vẫn là chính chúng.
 
-### 3.2. Phi phản xạ khác với không phản xạ
+**Ví dụ:**
 
-So sánh:
+- Quan hệ bằng nhau `=` là đối xứng: nếu `a = b` thì `b = a`.
+- Quan hệ “có cùng ngày sinh với” là đối xứng: nếu `a` cùng ngày sinh với `b`, thì `b` cũng cùng ngày sinh với `a`.
+- Quan hệ kề trong đồ thị vô hướng là đối xứng: nếu có cạnh nối `a` và `b`, thì có thể xem `a` kề `b` và `b` kề `a`.
 
-$$
-\neg(\text{phản xạ})
-\quad\leftrightarrow\quad
-\exists a\in A:\neg aRa,
-$$
+**Phản ví dụ:** quan hệ `≤` trên `ℤ` không đối xứng. Ta có `2 ≤ 5`, nhưng `5 ≤ 2` sai.
 
-và:
+Để chứng minh một quan hệ không đối xứng, chỉ cần tìm một cặp `(a,b)` sao cho `aRb` đúng nhưng `bRa` sai. Ngược lại, để chứng minh đối xứng, cần xét một cặp tùy ý và chứng minh chiều đảo luôn đúng.
 
-$$
-\text{phi phản xạ}
-\quad\leftrightarrow\quad
-\forall a\in A:\neg aRa.
-$$
+## 5. Tính phản đối xứng (antisymmetric)
 
-Không phản xạ chỉ cần thiếu ít nhất một cặp đường chéo. Phi phản xạ yêu cầu thiếu tất cả các cặp đường chéo.
+Quan hệ `R` trên `A` là **phản đối xứng** nếu khi hai phần tử có quan hệ với nhau theo cả hai chiều, chúng phải bằng nhau:
 
-Ví dụ, với:
+\[
+\boxed{\forall a,b\in A,\quad(aRb\land bRa)\Rightarrow a=b}
+\]
 
-$$
-A=\{1,2,3\},\qquad R=\{(1,1)\},
-$$
+Một cách đọc tương đương: với hai phần tử khác nhau `a ≠ b`, không thể đồng thời có `aRb` và `bRa`.
 
-quan hệ:
+Phản đối xứng **không** có nghĩa là quan hệ phải luôn một chiều. Nó cho phép `aRb` mà không có `bRa`; nó cũng cho phép `aRa` ở đường chéo. Điều bị cấm là có hai phần tử khác nhau liên hệ với nhau theo cả hai chiều.
 
-- Không phản xạ vì thiếu $(2,2)$ và $(3,3)$.
-- Không phi phản xạ vì vẫn có $(1,1)$.
+**Ví dụ:**
 
-Vì vậy một quan hệ có thể không thuộc cả hai loại.
+- Quan hệ `≤` trên `ℤ` là phản đối xứng. Nếu `a ≤ b` và `b ≤ a`, thì `a = b`.
+- Quan hệ chia hết `|` trên các số nguyên dương là phản đối xứng. Nếu `a | b` và `b | a`, thì `a = b`.
+- Quan hệ bao hàm `⊆` trên tập các tập con của một tập nền là phản đối xứng. Nếu `X ⊆ Y` và `Y ⊆ X`, thì `X = Y`.
 
-### 3.3. Cách bác bỏ phi phản xạ
+**Phản ví dụ:** quan hệ “có cùng ngày sinh với” trên tập người không phản đối xứng nói chung. Hai người khác nhau có thể có cùng ngày sinh, nên quan hệ đúng theo cả hai chiều nhưng hai người không bằng nhau.
 
-Chỉ cần tìm một cặp đường chéo có mặt:
+Để bác bỏ phản đối xứng, tìm `a ≠ b` sao cho đồng thời `aRb` và `bRa`. Để chứng minh, giả sử cả hai chiều đều đúng và suy ra `a = b`.
 
-$$
-\exists a\in A:\quad aRa.
-$$
+## 6. Phản đối xứng không phải là “không đối xứng”
 
-Với miền không rỗng, một quan hệ không thể vừa phản xạ vừa phi phản xạ. Trường hợp miền rỗng sẽ được xét riêng ở cuối bài.
+Đây là nhầm lẫn phổ biến vì hai thuật ngữ có tên gần nhau. Đối xứng và phản đối xứng là hai định nghĩa độc lập.
 
-## 4. Tính đối xứng
+| Tính chất | Điều kiện | Cách hiểu |
+|---|---|---|
+| Đối xứng | `aRb → bRa` | Có chiều đi thì phải có chiều ngược lại |
+| Phản đối xứng | `(aRb ∧ bRa) → a=b` | Nếu có cả hai chiều thì hai phần tử phải bằng nhau |
 
-Quan hệ $R$ đối xứng trên $A$ nếu:
+Một quan hệ có thể vừa đối xứng vừa phản đối xứng. Khi đó, mọi cặp `(a,b)` thuộc quan hệ đều phải có `a = b`; quan hệ chỉ có thể chứa các cặp đường chéo. Quan hệ bằng nhau là ví dụ điển hình.
 
-$$
-\forall a,b\in A:\quad
-(aRb\rightarrow bRa).
-$$
+Một quan hệ cũng có thể không đối xứng nhưng vẫn phản đối xứng. Quan hệ `≤` là ví dụ: `2 ≤ 5` nhưng không có `5 ≤ 2`; đồng thời, nếu cả hai chiều cùng đúng thì hai số phải bằng nhau.
 
-Mỗi cặp có mặt phải có cặp đảo chiều tương ứng.
+Ngược lại, quan hệ “có cùng ngày sinh” là đối xứng nhưng không phản đối xứng, vì hai người khác nhau vẫn có thể có cùng ngày sinh.
 
-Nếu $(1,2)\in R$, phải có $(2,1)\in R$. Nếu cả hai đều không thuộc $R$, điều đó không vi phạm đối xứng.
+## 7. So sánh bốn tính chất qua ví dụ
 
-Cũng có thể viết:
-
-$$
-\forall a,b\in A:\quad
-(aRb\leftrightarrow bRa).
-$$
-
-Dạng kéo theo đã đủ vì các biến $a,b$ được lượng từ hóa tùy ý, nên nó cũng áp dụng khi đổi vai trò hai biến.
-
-### 4.1. Ví dụ
-
-- Quan hệ bằng nhau đối xứng: $a=b$ thì $b=a$.
-- Quan hệ “có chung ít nhất một nhóm” đối xứng: nếu $u$ và $v$ có chung nhóm thì $v$ và $u$ có chung nhóm.
-- Quan hệ $\ne$ đối xứng: $a\ne b$ thì $b\ne a$.
-
-Đối xứng không yêu cầu phản xạ. Ví dụ, $\ne$ không liên hệ một đối tượng với chính nó.
-
-### 4.2. Cách bác bỏ đối xứng
-
-Cần một liên hệ chỉ có một chiều:
-
-$$
-\exists a,b\in A:\quad
- aRb\land\neg bRa.
-$$
-
-Ví dụ, $R=\{(1,2)\}$ trên $\{1,2,3\}$ không đối xứng vì $(2,1)$ không có mặt.
-
-Chỉ tìm một cặp không thuộc quan hệ chưa đủ để bác bỏ đối xứng. Phải có cặp chiều thuận nhưng thiếu cặp chiều ngược.
-
-## 5. Tính phản đối xứng
-
-Quan hệ $R$ phản đối xứng trên $A$ nếu:
-
-$$
-\forall a,b\in A:\quad
-((aRb\land bRa)\rightarrow a=b).
-$$
-
-Cách đọc:
-
-> Nếu hai đối tượng liên hệ theo cả hai chiều thì chúng phải là cùng một đối tượng.
-
-Tương đương: không có hai phần tử **phân biệt** liên hệ theo cả hai chiều.
-
-### 5.1. Cặp đường chéo được phép có mặt
-
-Với $a=b$, kết luận $a=b$ đã đúng. Vì vậy cặp $(a,a)$ không vi phạm phản đối xứng.
-
-Một quan hệ có thể chứa mọi cặp đường chéo mà vẫn phản đối xứng. Quan hệ bằng nhau là ví dụ đơn giản.
-
-### 5.2. Ví dụ quan hệ nhỏ hơn hoặc bằng
-
-Trên số thực, nếu:
-
-$$
-a\le b\land b\le a,
-$$
-
-thì $a=b$. Vì vậy $\le$ phản đối xứng.
-
-Nó không đối xứng: $1\le2$ đúng nhưng $2\le1$ sai.
-
-Quan hệ bao hàm tập hợp cũng phản đối xứng:
-
-$$
-X\subseteq Y\land Y\subseteq X
-\rightarrow X=Y.
-$$
-
-### 5.3. Cách bác bỏ phản đối xứng
-
-Phải có hai đối tượng khác nhau cùng liên hệ theo cả hai chiều:
-
-$$
-\exists a,b\in A:\quad
- a\ne b\land aRb\land bRa.
-$$
-
-Ví dụ, $(1,2)$ và $(2,1)$ cùng thuộc $R$ sẽ bác bỏ phản đối xứng vì $1\ne2$.
-
-Cặp $(1,1)$ một mình không phải phản ví dụ.
-
-## 6. Phản đối xứng không phải không đối xứng
-
-Hai tính chất hỏi hai điều khác nhau:
-
-- Đối xứng: đã có một chiều thì phải có chiều ngược.
-- Phản đối xứng: nếu có cả hai chiều thì hai đầu phải trùng nhau.
-
-Một quan hệ có thể thỏa cả hai, chỉ thỏa một hoặc không thỏa tính chất nào.
-
-Với $A=\{1,2,3\}$:
-
-| Đối xứng? | Phản đối xứng? | Ví dụ |
-|:---:|:---:|---|
-| Có | Có | Chỉ các cặp $(1,1),(2,2),(3,3)$ |
-| Có | Không | Quan hệ $\ne$ |
-| Không | Có | Quan hệ $<$ |
-| Không | Không | $\{(1,2),(2,1),(2,3)\}$ |
-
-Ở hàng cuối:
-
-- $(2,3)$ không có cặp ngược $(3,2)$, nên không đối xứng.
-- $(1,2)$ và $(2,1)$ có mặt với hai đầu khác nhau, nên không phản đối xứng.
-
-### 6.1. Nếu vừa đối xứng vừa phản đối xứng thì sao?
-
-Nếu $aRb$, đối xứng cho $bRa$. Phản đối xứng sau đó cho $a=b$.
-
-Vì vậy một quan hệ vừa đối xứng vừa phản đối xứng chỉ có thể chứa các cặp đường chéo. Nó có thể chứa tất cả, một số hoặc không có cặp đường chéo nào.
-
-Chỉ khi bổ sung phản xạ, nó mới phải là toàn bộ quan hệ bằng nhau trên $A$.
-
-### 6.2. Phân biệt thêm với bất đối xứng
-
-Một thuật ngữ khác là **bất đối xứng**, được định nghĩa:
-
-$$
-\forall a,b\in A:\quad
-(aRb\rightarrow\neg bRa).
-$$
-
-Điều kiện này cấm cả liên hệ hai chiều giữa hai phần tử khác nhau lẫn cặp đường chéo. Nó tương đương với việc quan hệ vừa phi phản xạ vừa phản đối xứng.
-
-Quan hệ $<$ bất đối xứng. Quan hệ $\le$ phản đối xứng nhưng không bất đối xứng vì có $a\le a$.
-
-Bất đối xứng cũng không có nghĩa đơn giản là “không đối xứng”. Tên gọi gần nhau cần được đối chiếu bằng công thức.
-
-## 7. Đọc các tính chất trên đồ thị có hướng
-
-Biểu diễn mỗi phần tử của $A$ bằng một đỉnh. Với $(a,b)\in R$, vẽ cạnh có hướng từ $a$ đến $b$.
-
-Khi đó:
-
-| Tính chất | Dấu hiệu trên đồ thị |
-|---|---|
-| Phản xạ | Mọi đỉnh đều có cạnh tự nối |
-| Phi phản xạ | Không đỉnh nào có cạnh tự nối |
-| Đối xứng | Mỗi cạnh giữa hai đỉnh có cạnh ngược tương ứng |
-| Phản đối xứng | Không có cặp cạnh ngược giữa hai đỉnh phân biệt |
-
-Cạnh tự nối không gây vấn đề cho đối xứng: cặp đảo của $(a,a)$ chính là nó. Nó cũng không gây vấn đề cho phản đối xứng.
-
-### Phản đối xứng không có nghĩa không có chu trình
-
-Xét:
-
-$$
-R=\{(1,2),(2,3),(3,1)\}.
-$$
-
-Không có cặp ngược nào giữa hai đỉnh khác nhau, nên quan hệ phản đối xứng. Nhưng đồ thị có chu trình:
-
-$$
-1\to2\to3\to1.
-$$
-
-Vì vậy nếu bài toán yêu cầu đồ thị phụ thuộc không có chu trình, phản đối xứng một mình chưa đủ. Nó chỉ loại liên hệ hai chiều trực tiếp giữa hai đối tượng khác nhau.
-
-## 8. Đọc các tính chất trên ma trận
-
-Cho tập hữu hạn được liệt kê:
-
-$$
-A=\{a_1,\ldots,a_n\}.
-$$
-
-Ma trận quan hệ $M$ được định nghĩa:
-
-$$
-M_{ij}=
-\begin{cases}
-1,&(a_i,a_j)\in R,\\
-0,&(a_i,a_j)\notin R.
-\end{cases}
-$$
-
-Các điều kiện tương ứng:
-
-- Phản xạ: mọi phần tử trên đường chéo chính bằng 1.
-- Phi phản xạ: mọi phần tử trên đường chéo chính bằng 0.
-- Đối xứng: $M_{ij}=M_{ji}$ với mọi $i,j$.
-- Phản đối xứng: với $i\ne j$, không được có đồng thời $M_{ij}=1$ và $M_{ji}=1$.
-
-### Ví dụ một quan hệ không thỏa cả bốn tính chất
-
-Cho:
-
-$$
-A=\{1,2,3\},
-$$
-
-$$
-R=\{(1,1),(2,2),(1,2),(2,1),(2,3)\}.
-$$
-
-Ma trận theo thứ tự 1, 2, 3:
-
-$$
-M=
-\begin{pmatrix}
-1&1&0\\
-1&1&1\\
-0&0&0
-\end{pmatrix}.
-$$
-
-Kiểm tra:
-
-| Tính chất | Kết quả | Nhân chứng hoặc lý do |
-|---|:---:|---|
-| Phản xạ | Không | $M_{33}=0$ |
-| Phi phản xạ | Không | $M_{11}=1$ |
-| Đối xứng | Không | $M_{23}=1$ nhưng $M_{32}=0$ |
-| Phản đối xứng | Không | $M_{12}=M_{21}=1$ và $1\ne2$ |
-
-Không có yêu cầu rằng một quan hệ bất kỳ phải thuộc ít nhất một trong bốn loại này.
-
-## 9. Bảng các quan hệ điển hình
-
-Xét trên cùng tập $A=\{1,2,3\}$:
+Bảng sau xét một số quan hệ quen thuộc trên miền được nêu rõ.
 
 | Quan hệ | Phản xạ | Phi phản xạ | Đối xứng | Phản đối xứng |
-|---|:---:|:---:|:---:|:---:|
-| $=$ | Có | Không | Có | Có |
-| $\le$ | Có | Không | Không | Có |
-| $<$ | Không | Có | Không | Có |
-| $\ne$ | Không | Có | Có | Không |
-| $\varnothing$ | Không | Có | Có | Có |
-| $A\times A$ | Có | Không | Có | Không |
-| $\{(1,1)\}$ | Không | Không | Có | Có |
+|---|---:|---:|---:|---:|
+| `=` trên một tập bất kỳ | Có | Không | Có | Có |
+| `≤` trên `ℤ` | Có | Không | Không | Có |
+| `<` trên `ℤ` | Không | Có | Không | Có |
+| `|` trên số nguyên dương | Có | Không | Không | Có |
+| Kề trong đồ thị vô hướng đơn | Không | Có | Có | Không, nếu có cạnh giữa hai đỉnh khác nhau |
+| Quan hệ rỗng trên tập không rỗng | Không | Có | Có | Có |
+| Quan hệ toàn phần `A × A` trên `A` | Có | Không | Có | Chỉ khi `|A| ≤ 1` |
 
-### Vì sao quan hệ rỗng đối xứng và phản đối xứng?
+Lưu ý:
 
-Không có cặp $(a,b)$ nào thuộc quan hệ. Vì vậy không có cạnh chiều thuận để vi phạm yêu cầu đối xứng, cũng không có hai chiều giữa hai phần tử phân biệt để vi phạm phản đối xứng.
+- Với quan hệ kề của đồ thị vô hướng đơn, ta giả sử đồ thị có ít nhất một cạnh nối hai đỉnh khác nhau khi đánh dấu “không” ở cột phản đối xứng. Nếu đồ thị không có cạnh nào, quan hệ rỗng sẽ phản đối xứng.
+- Quan hệ rỗng trên tập không rỗng không phản xạ vì thiếu mọi cặp `(a,a)`, nhưng phi phản xạ, đối xứng và phản đối xứng đều đúng.
+- Quan hệ toàn phần `A × A` chứa mọi cặp. Nếu `A` có ít nhất hai phần tử khác nhau thì có cả `(a,b)` và `(b,a)` với `a ≠ b`, nên không phản đối xứng.
 
-Các phát biểu kéo theo có tiền đề không bao giờ đúng vẫn đúng. Điều này không làm quan hệ rỗng phản xạ trên miền không rỗng, vì phản xạ trực tiếp yêu cầu các cặp đường chéo phải có mặt.
+Không nên gán một tính chất cho quan hệ chỉ dựa vào tên gọi hoặc ý nghĩa đời thường. Hãy kiểm tra định nghĩa hình thức trên đúng miền.
 
-## 10. Kiểm tra một quan hệ hữu hạn bằng thuật toán
+## 8. Quan hệ với ma trận Boolean
 
-Giả sử đã biết đầy đủ tập hữu hạn $A$, và $R$ thật sự là tập con của $A\times A$.
+Với tập hữu hạn `A = {a₁, a₂, ..., aₙ}`, có thể biểu diễn quan hệ `R` bằng ma trận Boolean `M`, trong đó:
 
-```text
-reflexive = true
-irreflexive = true
-symmetric = true
-antisymmetric = true
+\[
+M[i][j]=
+\begin{cases}
+1,&a_iRa_j,\\
+0,&\text{ngược lại}.
+\end{cases}
+\]
 
-for a in A:
-    if (a, a) is not in R:
-        reflexive = false
-    if (a, a) is in R:
-        irreflexive = false
+Khi đó, bốn tính chất có thể nhận diện qua ma trận:
 
-for each (a, b) in R:
-    if (b, a) is not in R:
-        symmetric = false
-    if a != b and (b, a) is in R:
-        antisymmetric = false
+| Tính chất | Điều kiện trên ma trận |
+|---|---|
+| Phản xạ | Mọi phần tử đường chéo `M[i][i]` đều bằng 1 |
+| Phi phản xạ | Mọi phần tử đường chéo `M[i][i]` đều bằng 0 |
+| Đối xứng | `M[i][j] = M[j][i]` với mọi `i,j` |
+| Phản đối xứng | Với `i ≠ j`, không được đồng thời có `M[i][j]=1` và `M[j][i]=1` |
+
+Ví dụ, quan hệ `≤` trên tập `{1,2,3}` có ma trận:
+
+\[
+M=\begin{bmatrix}
+1&1&1\\
+0&1&1\\
+0&0&1
+\end{bmatrix}.
+\]
+
+Đường chéo toàn 1 nên quan hệ phản xạ. Ma trận không đối xứng vì `M[1][2]=1` nhưng `M[2][1]=0` (theo chỉ số bắt đầu từ 1 trong ma trận toán học). Không có cặp hai chiều ngoài đường chéo cùng bằng 1, nên quan hệ phản đối xứng.
+
+Ma trận giúp kiểm tra các tính chất trên miền hữu hạn một cách có hệ thống. Tuy nhiên, ma trận chỉ biểu diễn quan hệ trên tập phần tử đã liệt kê; nó không tự chứng minh một tính chất trên miền vô hạn.
+
+## 9. Kiểm tra tính chất bằng chương trình
+
+Với quan hệ trên tập hữu hạn được lưu bằng ma trận vuông Boolean, có thể kiểm tra bốn tính chất bằng cách duyệt các ô. Đoạn Java sau giả định `relation` là ma trận vuông `n × n`:
+
+```java
+static boolean isReflexive(boolean[][] relation) {
+    int n = relation.length;
+    for (int i = 0; i < n; i++) {
+        if (!relation[i][i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static boolean isIrreflexive(boolean[][] relation) {
+    int n = relation.length;
+    for (int i = 0; i < n; i++) {
+        if (relation[i][i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static boolean isSymmetric(boolean[][] relation) {
+    int n = relation.length;
+    for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+            if (relation[i][j] != relation[j][i]) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static boolean isAntisymmetric(boolean[][] relation) {
+    int n = relation.length;
+    for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+            if (relation[i][j] && relation[j][i]) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
 ```
 
-Các điều kiện trong mã phản ánh trực tiếp định nghĩa:
+Các hàm đều trả về `true` khi miền rỗng, phù hợp với định nghĩa phổ quát trong logic cổ điển. Trong ứng dụng thực tế, cần xác thực ma trận vuông trước khi gọi các hàm; mã trên không xử lý đầu vào có hàng thiếu hoặc độ dài hàng không đồng nhất.
 
-- Muốn phản xạ phải kiểm tra cả các phần tử có thể chưa xuất hiện trong cặp nào.
-- Muốn phi phản xạ phải loại mọi cặp đường chéo.
-- Muốn đối xứng chỉ cần kiểm tra cặp đảo của mỗi cặp có mặt.
-- Muốn phản đối xứng phải chú ý điều kiện hai đầu khác nhau.
+Với ma trận có `n²` ô, kiểm tra phản xạ và phi phản xạ cần `O(n)` thời gian vì chỉ xét đường chéo. Kiểm tra đối xứng và phản đối xứng cần `O(n²)` thời gian trong trường hợp xấu nhất. Bộ nhớ bổ sung của các hàm là `O(1)` nếu không tính ma trận đầu vào.
 
-Nếu phép kiểm tra một cặp thuộc $R$ có chi phí trung bình hằng số, chẳng hạn với một tập băm phù hợp, số thao tác kiểm tra có bậc $O(|A|+|R|)$. Nếu đã dùng ma trận, kiểm tra toàn bộ tính đối xứng và phản đối xứng theo các vị trí có thể dùng $O(|A|^2)$ thời gian.
+## 10. Liên hệ với quan hệ thứ tự và quan hệ tương đương
 
-Chi phí thực tế phụ thuộc cách lưu quan hệ; định nghĩa toán học không quy định sẵn một cấu trúc dữ liệu duy nhất.
+Bốn tính chất này thường được kết hợp để định nghĩa các loại quan hệ quan trọng.
 
-## 11. Tính chất của dữ liệu hiện tại và quy tắc của mô hình
+### Quan hệ tương đương
 
-Một quan hệ trong dữ liệu hiện tại có thể tình cờ đối xứng. Điều đó không tự chứng minh mọi trạng thái mà hệ thống cho phép đều đối xứng.
+Một quan hệ tương đương phải có đủ ba tính chất:
 
-Ví dụ, quan hệ theo dõi giữa người dùng có thể có các cặp theo dõi nhau ở dữ liệu hiện tại, nhưng thao tác theo dõi một chiều có thể tạo trạng thái không đối xứng nếu nghiệp vụ cho phép.
+1. Phản xạ: `aRa`.
+2. Đối xứng: `aRb → bRa`.
+3. Bắc cầu: `(aRb ∧ bRc) → aRc`.
 
-Ngược lại, nếu mô hình quy định liên kết là hai chiều, mọi thao tác thêm hoặc xóa phải duy trì điều kiện đó.
+Ví dụ, quan hệ “cùng phần dư khi chia cho `m`” trên số nguyên là quan hệ tương đương khi `m` là số nguyên dương. Quan hệ này chia tập số nguyên thành các lớp tương đương theo phần dư.
 
-### Ví dụ cần kiểm tra giả thiết tồn tại
+### Quan hệ thứ tự bộ phận
 
-Định nghĩa:
+Một quan hệ thứ tự bộ phận phải có đủ:
 
-$$
-SameGroup(u,v)
-\leftrightarrow
-\exists g\;(Member(u,g)\land Member(v,g)).
-$$
+1. Phản xạ.
+2. Phản đối xứng.
+3. Bắc cầu.
 
-Quan hệ này luôn đối xứng vì đổi $u,v$ không thay điều kiện có chung nhóm.
+Quan hệ bao hàm `⊆` trên một họ tập hợp là ví dụ. Quan hệ `≤` trên số nguyên cũng là một quan hệ thứ tự (thậm chí là thứ tự toàn phần vì mọi hai số nguyên đều so sánh được).
 
-Nhưng nó chỉ phản xạ trên toàn tập người dùng nếu mỗi người đều thuộc ít nhất một nhóm. Một người chưa có nhóm sẽ không có $SameGroup(u,u)$.
+### Quan hệ thứ tự nghiêm ngặt
 
-Cùng một tên gọi dễ gợi cảm giác “chắc là phản xạ”, nhưng kết luận phải đi từ định nghĩa và các giả thiết thật sự được nêu.
+Quan hệ `<` trên số nguyên là phi phản xạ và bắc cầu. Nó cũng bất đối xứng: nếu `a < b` thì không thể có `b < a`. Tính bất đối xứng mạnh hơn việc chỉ nói quan hệ không đối xứng.
 
-## 12. Trường hợp miền rỗng
+Những tổ hợp này cho thấy bốn tính chất không tồn tại riêng lẻ. Chúng là thành phần để xây dựng cấu trúc toán học lớn hơn.
 
-Nếu:
+## 11. Cách chứng minh hoặc bác bỏ từng tính chất
 
-$$
-A=\varnothing,
-$$
+Khi cần phân loại một quan hệ, hãy dùng đúng lượng từ và tìm phản ví dụ phù hợp.
 
-thì chỉ có quan hệ $R=\varnothing$ trên $A$.
-
-Mọi phát biểu phổ quát trong bốn định nghĩa đều đúng vì không có phần tử nào để làm phản ví dụ. Do đó quan hệ này vừa phản xạ, vừa phi phản xạ, vừa đối xứng, vừa phản đối xứng.
-
-Điều đó không mâu thuẫn với nhận xét phản xạ và phi phản xạ loại trừ nhau trên miền không rỗng. Chính giả thiết miền không rỗng đã cho phép chọn một phần tử để thấy hai yêu cầu đường chéo xung đột.
-
-Khi dùng các mệnh đề tổng quát về tính chất quan hệ, cần giữ rõ giả thiết về miền rỗng hay không rỗng.
-
-## 13. Những lỗi thường gặp
-
-| Lỗi | Vấn đề | Cách sửa |
+| Tính chất | Cách chứng minh | Cách bác bỏ |
 |---|---|---|
-| Đồng nhất không phản xạ với phi phản xạ | Thiếu một cặp khác với thiếu mọi cặp đường chéo | Phân biệt lượng từ tồn tại và phổ quát |
-| Coi phản đối xứng là không đối xứng | Hai tính chất không phải phủ định của nhau | Kiểm tra bằng công thức và hai phần tử phân biệt |
-| Cấm cặp $(a,a)$ khi kiểm tra phản đối xứng | Định nghĩa cho phép hai chiều khi hai đầu trùng nhau | Chỉ bác bỏ khi $a\ne b$ |
-| Suy ra không có chu trình từ phản đối xứng | Chu trình dài hơn hai vẫn có thể tồn tại | Kiểm tra điều kiện không chu trình riêng |
-| Suy miền từ các cặp xuất hiện | Bỏ sót phần tử không có liên kết | Dùng tập nền $A$ được khai báo |
-| Bác bỏ đối xứng chỉ vì thiếu một cặp | Có thể chiều ngược cũng thiếu | Cần một cặp có mặt và cặp đảo không có mặt |
-| Kiểm tra vài cặp rồi kết luận tính chất phổ quát | Có thể còn cặp vi phạm | Dùng định nghĩa tổng quát hoặc vét cạn miền hữu hạn đầy đủ |
-| Áp dụng trực tiếp trên hai miền khác loại | Cặp đảo có thể sai kiểu | Xác định quan hệ trên cùng tập trước |
+| Phản xạ | Lấy `a` tùy ý và chứng minh `aRa` | Tìm `a` sao cho `¬(aRa)` |
+| Phi phản xạ | Lấy `a` tùy ý và chứng minh `¬(aRa)` | Tìm `a` sao cho `aRa` |
+| Đối xứng | Lấy `a,b` tùy ý; giả sử `aRb`, suy ra `bRa` | Tìm `a,b` sao cho `aRb` đúng nhưng `bRa` sai |
+| Phản đối xứng | Lấy `a,b` tùy ý; giả sử `aRb` và `bRa`, suy ra `a=b` | Tìm `a≠b` có cả `aRb` và `bRa` |
 
-## 14. Bài tập tự kiểm tra
+Một phản ví dụ phải thỏa miền xác định và mọi giả thiết của bài toán. Chẳng hạn, muốn bác bỏ tính phản đối xứng của quan hệ trên tập số nguyên, phải đưa ra hai số nguyên khác nhau có quan hệ theo cả hai chiều.
 
-### Bài 1: Quan hệ có đủ đường chéo và một cạnh một chiều
+## 12. Những nhầm lẫn thường gặp
 
-Cho:
+**Nhầm phi phản xạ với không phản xạ.** “Không phản xạ” chỉ có nghĩa là tính phản xạ không đúng, tức tồn tại ít nhất một phần tử không liên hệ với chính nó. Phi phản xạ mạnh hơn: mọi phần tử đều không liên hệ với chính nó.
 
-$$
-A=\{a,b\},
-\qquad
-R=\{(a,a),(b,b),(a,b)\}.
-$$
+**Nhầm phản đối xứng với không đối xứng.** Phản đối xứng chỉ cấm hai chiều đồng thời giữa hai phần tử khác nhau; nó vẫn cho phép một chiều. Quan hệ `≤` vừa phản đối xứng vừa không đối xứng.
 
-Phân loại theo bốn tính chất.
+**Cho rằng quan hệ đối xứng không thể phản đối xứng.** Hai tính chất có thể cùng đúng, chẳng hạn quan hệ bằng nhau. Khi cả hai cùng đúng, các cặp thuộc quan hệ chỉ có thể là cặp đường chéo.
 
-**Gợi ý đáp án:** phản xạ; không phi phản xạ; không đối xứng vì thiếu $(b,a)$; phản đối xứng vì không có hai chiều giữa $a,b$.
+**Chỉ kiểm tra một vài phần tử.** Một ví dụ đúng không chứng minh tính chất phổ quát. Để chứng minh cần lập luận với phần tử tùy ý; để bác bỏ chỉ cần một phản ví dụ hợp lệ.
 
-### Bài 2: Hai cạnh ngược nhau
+**Bỏ qua miền của quan hệ.** Quan hệ chia hết trên số nguyên dương có thể có tính chất khác khi xét trên toàn bộ số nguyên. Mọi kết luận phải gắn với miền đã nêu.
 
-Trên $A=\{a,b\}$ với $a\ne b$, cho:
+**Nhầm quan hệ với hàm.** Một quan hệ có thể ghép một phần tử với nhiều phần tử khác hoặc không ghép nó với phần tử nào. Hàm có điều kiện bổ sung rằng mỗi đầu vào trong miền xác định có đúng một đầu ra.
 
-$$
-R=\{(a,b),(b,a)\}.
-$$
+## 13. Quy trình phân tích một quan hệ
 
-**Gợi ý đáp án:** không phản xạ; phi phản xạ; đối xứng; không phản đối xứng.
+Khi gặp một quan hệ `R` trên tập `A`, hãy thực hiện:
 
-### Bài 3: Không thuộc cả phản xạ lẫn phi phản xạ
+1. Xác định chính xác tập nền `A` và cách định nghĩa `aRb`.
+2. Kiểm tra đường chéo để đánh giá phản xạ và phi phản xạ.
+3. Với một cặp tùy ý, so sánh `aRb` và `bRa` để đánh giá đối xứng.
+4. Giả sử cả `aRb` và `bRa`; kiểm tra có suy ra `a=b` hay không để đánh giá phản đối xứng.
+5. Nếu quan hệ hữu hạn, lập danh sách cặp hoặc ma trận Boolean để hỗ trợ kiểm tra.
+6. Tìm phản ví dụ nếu một tính chất không đúng; không kết luận từ vài trường hợp mẫu.
+7. Nếu bài toán yêu cầu quan hệ tương đương hoặc thứ tự, kiểm tra thêm tính bắc cầu và các điều kiện còn lại.
 
-Tạo một quan hệ trên $\{1,2\}$ không phản xạ và cũng không phi phản xạ.
+## 14. Tự kiểm tra
 
-**Gợi ý đáp án:** $R=\{(1,1)\}$. Thiếu $(2,2)$ nên không phản xạ, nhưng có $(1,1)$ nên không phi phản xạ.
+1. Trên `ℤ`, quan hệ `aRb` khi `a ≤ b` có những tính chất nào trong bốn tính chất đã học?
+2. Trên `ℤ`, quan hệ `aRb` khi `a < b` có phản xạ hay phi phản xạ? Có phản đối xứng không?
+3. Cho `A = {1,2}` và `R = {(1,1),(2,2),(1,2),(2,1)}`. Quan hệ này có đối xứng và phản đối xứng không?
+4. Vì sao quan hệ rỗng trên tập không rỗng vừa đối xứng vừa phản đối xứng nhưng không phản xạ?
+5. “Phản đối xứng” có nghĩa là nếu `aRb` thì `bRa` sai không? Giải thích.
+6. Với quan hệ kề trong đồ thị vô hướng đơn có ít nhất một cạnh, tính chất nào trong bốn tính chất đúng?
+7. Một quan hệ có thể vừa phản xạ vừa phi phản xạ không? Xét riêng trường hợp tập nền rỗng.
 
-### Bài 4: Phản ví dụ đúng cho phản đối xứng
+**Gợi ý trả lời:**
 
-Cặp $(2,2)$ có đủ để bác bỏ phản đối xứng không? Nếu không, cần kiểu cặp nào?
+1. `≤` phản xạ và phản đối xứng; không phi phản xạ và không đối xứng.
+2. `<` phi phản xạ và phản đối xứng; không phản xạ và không đối xứng. Tính phản đối xứng đúng vì không có hai số nào thỏa đồng thời `a < b` và `b < a`.
+3. Có đối xứng vì cả hai chiều đều có mặt; không phản đối xứng vì `1 ≠ 2` nhưng cả `(1,2)` và `(2,1)` đều thuộc `R`.
+4. Đối xứng và phản đối xứng đúng rỗng vì không có cặp nào vi phạm điều kiện; phản xạ sai vì thiếu các cặp `(a,a)` khi miền không rỗng.
+5. Không. Phản đối xứng chỉ yêu cầu nếu cả `aRb` và `bRa` cùng đúng thì `a=b`. Một chiều đơn lẻ vẫn có thể tồn tại.
+6. Quan hệ kề là phi phản xạ và đối xứng. Nó không phản xạ; nếu có cạnh giữa hai đỉnh khác nhau thì không phản đối xứng.
+7. Nếu tập nền không rỗng thì không thể; nếu tập nền rỗng thì cả hai đều đúng một cách rỗng.
 
-**Gợi ý đáp án:** không. Cần hai phần tử phân biệt $a,b$ với cả $(a,b)$ và $(b,a)$ cùng thuộc quan hệ.
+## Kết luận
 
-### Bài 5: Hai tính chất đồng thời
-
-Chứng minh nếu một quan hệ vừa đối xứng vừa phản đối xứng thì mọi cặp thuộc nó đều có dạng $(a,a)$.
-
-**Gợi ý đáp án:** nếu $aRb$, đối xứng cho $bRa$. Phản đối xứng từ hai chiều cho $a=b$. Không suy ra mọi cặp đường chéo đều có mặt nếu chưa có giả thiết phản xạ.
-
-## 15. Cách đọc một yêu cầu về tính chất quan hệ
-
-Khi gặp một quan hệ mới, có thể kiểm tra theo thứ tự:
-
-1. Xác định đúng tập nền $A$ và ý nghĩa $aRb$.
-2. Xem các cặp đường chéo: tất cả có mặt, tất cả vắng mặt hay chỉ có một phần?
-3. Với mỗi cặp có mặt, xem cặp đảo có mặt không.
-4. Nếu có cả hai chiều, kiểm tra hai đầu có thật sự khác nhau không.
-5. Khi bác bỏ một tính chất, nêu đúng nhân chứng theo phủ định của định nghĩa.
-6. Phân biệt tính chất của quan hệ hiện tại với quy tắc phải giữ ở mọi trạng thái hệ thống.
-
-Các công thức lượng từ cho biết chính xác điều phải kiểm tra. Đồ thị và ma trận giúp nhìn các điều kiện đó rõ hơn, còn ví dụ đối chiếu giúp tránh nhầm những tên gọi có vẻ đối lập nhưng thực chất biểu diễn các yêu cầu khác nhau.
+Phản xạ yêu cầu mọi phần tử liên hệ với chính nó; phi phản xạ cấm mọi cặp đường chéo; đối xứng yêu cầu mỗi cặp có chiều đảo; phản đối xứng yêu cầu hai chiều cùng đúng chỉ khi hai phần tử bằng nhau. Phản đối xứng không phải là phủ định của đối xứng, và một quan hệ có thể đồng thời mang cả hai tính chất. Khi phân tích quan hệ, hãy xác định miền, áp dụng đúng định nghĩa với lượng từ, dùng phản ví dụ để bác bỏ và kết hợp các tính chất để nhận diện quan hệ tương đương hoặc quan hệ thứ tự. Những công cụ này giúp mô hình hóa dữ liệu và lập luận về cấu trúc toán học trong khoa học máy tính.

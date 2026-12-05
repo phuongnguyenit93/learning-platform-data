@@ -1,184 +1,183 @@
-# Thứ tự duyệt so với thứ tự lấy phần tử trong Queue và PriorityQueue
+# Thứ tự duyệt so với thứ tự lấy phần tử trong `PriorityQueue`
 
-## 1. Duyệt nội dung và chọn phần tử tiếp theo là hai việc khác nhau
+## 1. Vì sao hai thứ tự này khác nhau?
 
-Khi sử dụng hàng đợi, có hai câu hỏi độc lập:
+`Queue` và `PriorityQueue` là những API collection thiết thực từ Java 5 và tiếp tục được dùng trong Java hiện đại. `PriorityQueue` dành cho tình huống **phần tử cần được lấy ra theo độ ưu tiên**, chẳng hạn công việc có mức độ khẩn cấp, yêu cầu cần xử lý trước hoặc thuật toán luôn cần phần tử nhỏ nhất theo một quy tắc so sánh.
 
-1. Nếu đi qua các phần tử bằng iterator, ta nhìn thấy chúng theo thứ tự nào?
-2. Nếu liên tục lấy đầu bằng `poll()`, ta xử lý chúng theo thứ tự nào?
+Điều dễ nhầm là: **một `PriorityQueue` không duyệt các phần tử theo thứ tự ưu tiên chỉ vì nó lấy phần tử ra theo thứ tự ưu tiên**.
 
-Với một FIFO cụ thể như `ArrayDeque` dùng qua thao tác hàng đợi, thứ tự duyệt từ đầu đến cuối có thể trùng với thứ tự lấy. Nhưng không được mang kết luận đó sang mọi cách triển khai `Queue`.
+Hai thao tác cần tách biệt:
 
-Điểm quan trọng với `PriorityQueue`:
+- **Duyệt (`iterator`, `for-each`, `toArray()`, `stream()`):** quan sát các phần tử còn trong hàng đợi, không lấy chúng ra. `PriorityQueue` **không bảo đảm** thứ tự duyệt là thứ tự ưu tiên.
+- **Lấy phần tử đầu (`peek`, `poll`, `remove()` không có đối số):** truy cập phần tử đang ở đầu hàng đợi theo quy tắc ưu tiên. `peek()` không xóa; `poll()` và `remove()` không có đối số xóa phần tử đầu. Gọi `poll()` liên tiếp trên hàng đợi không bị thay đổi bởi thao tác khác sẽ lấy ra các phần tử theo thứ tự ưu tiên.
 
-- `peek()` và `element()` quan sát đầu theo quy tắc ưu tiên.
-- `poll()` và `remove()` lấy và loại bỏ đầu theo quy tắc ấy.
-- `iterator()` và spliterator không bảo đảm duyệt theo thứ tự ưu tiên.
+Mục tiêu của bài: hiểu nguyên nhân khác biệt, dự đoán hành vi của các API, tạo một bản xem đã sắp xếp mà không làm mất dữ liệu, xử lý mức ưu tiên bằng nhau và tránh những giả định sai trong ứng dụng.
 
-[Tài liệu PriorityQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/PriorityQueue.html) công bố giới hạn thứ tự duyệt này. Vì vậy, in một hàng đợi ra màn hình không phải bằng chứng rằng nó sẽ xử lý theo đúng dãy vừa in.
+## 2. Cấu trúc heap và phần tử đầu hàng đợi
 
-Bài dùng các API còn áp dụng hiện nay và mã Java 17+.
+`PriorityQueue` được triển khai bằng **priority heap**. Với thứ tự tự nhiên, phần tử đầu (`head`) là **phần tử nhỏ nhất** theo `Comparable`. Nếu truyền `Comparator`, phần tử đầu là phần tử **nhỏ nhất theo comparator đó**.
 
-## 2. Cơ chế cần hiểu: heap không phải một danh sách đã sắp xếp
+Ví dụ:
 
-`PriorityQueue` dùng cấu trúc heap ưu tiên. Với heap nhỏ trước, quan hệ cần giữ là cha không lớn hơn các con theo quy tắc so sánh. Điều đó đủ để xác định phần tử nhỏ nhất ở đầu, nhưng không yêu cầu mọi vị trí trong cấu trúc đều nối thành một dãy tăng dần.
+```java
+import java.util.PriorityQueue;
 
-Một cấu hình heap nhỏ trước hợp lệ có thể là:
+public class MinPriorityDemo {
+    public static void main(String[] args) {
+        PriorityQueue<Integer> queue = new PriorityQueue<>();
+        queue.offer(8);
+        queue.offer(2);
+        queue.offer(6);
+        queue.offer(1);
+        queue.offer(4);
+
+        System.out.println(queue.peek()); // 1
+        System.out.println(queue.size()); // 5: peek() không lấy ra
+
+        while (!queue.isEmpty()) {
+            System.out.print(queue.poll() + " ");
+        }
+        // 1 2 4 6 8
+    }
+}
+```
+
+Một heap chỉ cần duy trì bất biến cần thiết để **phần tử ưu tiên nhất đứng ở gốc**. Nó không cần sắp xếp toàn bộ các nút theo thứ tự tăng dần như một danh sách đã sort.
+
+Ví dụ minh họa về **một cách bố trí heap hợp lệ** cho các số `1, 2, 4, 6, 8`:
 
 ```text
           1
         /   \
-       2     3
-      / \   /
-     7   5 9
+       2     4
+      / \
+     8   6
+
+Gốc là 1, mỗi nút cha không lớn hơn các con.
+Nhưng khi đi qua các vị trí lưu trữ, các số không nhất thiết tăng dần.
 ```
 
-Nhìn theo từng tầng trong hình ta thấy 1, 2, 3, 7, 5, 9. Dãy đó không tăng dần vì 7 đứng trước 5, nhưng không có mâu thuẫn: các quan hệ cha–con vẫn đúng.
+Sơ đồ chỉ minh họa tính chất heap; **không phải lời cam kết về cấu trúc bên trong hoặc kết quả iterator của một phiên bản JDK**. Cách bố trí heap cụ thể có thể thay đổi khi thêm, xóa phần tử và theo cách cài đặt.
 
-Đây là hình minh họa một cấu hình hợp lệ, không phải hợp đồng rằng mọi JDK phải lưu và duyệt heap theo đúng hình.
+Khi gọi `poll()`, heap loại bỏ gốc rồi tổ chức lại phần còn lại để gốc mới tiếp tục là phần tử ưu tiên nhất. Đó là lý do **chuỗi kết quả `poll()` có thứ tự** dù các phần tử còn nằm trong bộ nhớ không được sắp xếp hoàn toàn.
 
-Mỗi lần `poll()` lấy phần tử đầu, hàng đợi cập nhật lại cấu trúc để xác định đầu tiếp theo. Vì vậy, chuỗi các lần lấy có thể là 1, 2, 3, 5, 7, 9 dù một lượt duyệt cấu trúc hiện tại không hiện ra dãy đó.
+## 3. Duyệt bằng `for-each` không có bảo đảm đã sắp xếp
 
-Sự khác biệt nằm ở thao tác:
-
-- **Duyệt:** lần lượt thăm các phần tử theo hợp đồng iterator.
-- **Lấy đầu:** chọn phần tử phù hợp nhất hiện tại rồi thay đổi cấu trúc sau khi loại bỏ.
-
-Không cần và không nên viết mã ứng dụng dựa vào bố cục heap nội bộ.
-
-## 3. Những cách quan sát nào không tự sắp theo ưu tiên?
-
-Đối với một `PriorityQueue`, các cách sau không tự tạo ra một dãy theo thứ tự ưu tiên:
+`for-each` trên `PriorityQueue` dùng iterator:
 
 ```java
-for (Integer value : queue) {
-    System.out.println(value);
-}
-
-queue.forEach(System.out::println);
-System.out.println(queue);
-Object[] values = queue.toArray();
-```
-
-Đây là các mảnh minh họa, giả định đã có biến `queue`. Chúng không tương đương với việc liên tục gọi `poll()`.
-
-| Cách đọc | Có loại bỏ phần tử? | Điều có thể dựa vào |
-|---|---|---|
-| `peek()` | Không | Đầu theo ưu tiên hoặc null nếu rỗng |
-| `element()` | Không | Đầu theo ưu tiên; ném ngoại lệ nếu rỗng |
-| `poll()` | Có | Lấy đầu theo ưu tiên |
-| `remove()` không đối số | Có | Lấy đầu theo ưu tiên; ném ngoại lệ nếu rỗng |
-| Iterator hoặc vòng `for` nâng cao | Không, nếu chỉ đọc | Không bảo đảm thứ tự ưu tiên của PriorityQueue |
-| `toArray()` | Không | Bản chứa phần tử, không phải cam kết mảng đã sắp |
-| `toString()` | Không | Biểu diễn nội dung, không phải lịch xử lý |
-| Stream chưa `sorted` | Không, nếu mã xử lý không sửa nguồn | Không tự có thứ tự ưu tiên chỉ vì nguồn là PriorityQueue |
-
-Một biến được khai báo kiểu `Queue<E>` cũng không bổ sung bảo đảm duyệt mà đối tượng thực tế không có. [Hợp đồng Queue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Queue.html) định nghĩa đầu theo chính sách của từng cách triển khai.
-
-## 4. Thí nghiệm: quan sát lượt duyệt và chuỗi poll
-
-Lưu tệp `QueueTraversalObservation.java`:
-
-```java
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
 import java.util.PriorityQueue;
 
-public class QueueTraversalObservation {
+public class IteratorOrderDemo {
     public static void main(String[] args) {
         PriorityQueue<Integer> queue = new PriorityQueue<>();
-        queue.addAll(List.of(7, 2, 9, 1, 5, 3));
+        queue.offer(5);
+        queue.offer(1);
+        queue.offer(4);
+        queue.offer(2);
+        queue.offer(3);
 
-        List<Integer> visited = new ArrayList<>();
-        for (Integer value : queue) {
-            visited.add(value);
+        System.out.println("Duyệt:");
+        for (Integer number : queue) {
+            System.out.print(number + " ");
         }
-        System.out.println("iterator observed=" + visited);
-        System.out.println("toString observed=" + queue);
-        System.out.println("toArray observed=" + Arrays.toString(queue.toArray()));
-        System.out.println("head=" + queue.peek() + ", size=" + queue.size());
+        // Mỗi số 1, 2, 3, 4, 5 xuất hiện một lần.
+        // Thứ tự in ra KHÔNG được API bảo đảm.
 
-        List<Integer> removed = new ArrayList<>();
-        Integer value;
-        while ((value = queue.poll()) != null) {
-            removed.add(value);
+        System.out.println("\nLấy ra:");
+        while (!queue.isEmpty()) {
+            System.out.print(queue.poll() + " ");
         }
-        System.out.println("poll order=" + removed);
-        System.out.println("remaining=" + queue.size());
+        // 1 2 3 4 5
     }
 }
 ```
 
-Biên dịch và chạy:
+Ví dụ không cố định chuỗi đầu ra của vòng `for`, vì làm như vậy có thể khiến người học tin nhầm vào thứ tự duyệt của một JDK cụ thể. Điều được `PriorityQueue` bảo đảm là **thứ tự lấy phần tử đầu**, không phải thứ tự iterator.
 
-```shell
-javac --release 17 -Xlint:all -Werror QueueTraversalObservation.java
-java QueueTraversalObservation
-```
+| Cách truy cập | Có loại bỏ phần tử? | Thứ tự ưu tiên có được bảo đảm? |
+| --- | --- | --- |
+| `queue.iterator()` | Không, nếu chỉ duyệt. | **Không**. |
+| `for (E item : queue)` | Không. | **Không**. |
+| `queue.toArray()` | Không. | **Không**; thứ tự các phần tử không được quy định là đã sort. |
+| `queue.toString()` | Không. | **Không**; không thể dùng kết quả in để suy ra thứ tự `poll()`. |
+| `queue.stream()` | Không nếu chỉ đọc. | **Không**, trừ khi chủ động áp dụng sắp xếp. |
+| `queue.peek()` | Không. | Có: trả phần tử ở đầu theo comparator/thứ tự tự nhiên. |
+| `queue.poll()` | **Có**, nếu không rỗng. | Có: trả và loại bỏ phần tử ở đầu. |
+| `queue.remove()` (không đối số) | **Có**. | Có: lấy và loại bỏ phần tử ở đầu; ném lỗi khi rỗng. |
 
-Kết quả đã quan sát trên JDK 21.0.9:
+**Chú ý cách đặt tên:** `queue.remove()` (không đối số) lấy phần tử **đầu**; `queue.remove(object)` tìm và loại bỏ **một phần tử bằng đối tượng cho trước**, không phải thao tác lấy đầu theo ưu tiên.
 
-```text
-iterator observed=[1, 2, 3, 7, 5, 9]
-toString observed=[1, 2, 3, 7, 5, 9]
-toArray observed=[1, 2, 3, 7, 5, 9]
-head=1, size=6
-poll order=[1, 2, 3, 5, 7, 9]
-remaining=0
-```
-
-Ba dòng có chữ `observed` chỉ ghi lại cách lần chạy này duyệt hoặc trình bày nội dung. **Không dùng chúng làm kết quả bắt buộc cho mọi phiên bản hay cách triển khai.** Nếu một môi trường khác in dãy khác ở các dòng đó, điều cần kiểm tra là hợp đồng API, không phải ép hàng đợi về bố cục vừa quan sát.
-
-Phần có thể dựa vào với các giá trị số nguyên khác nhau, thứ tự tự nhiên và không có thay đổi đồng thời là:
-
-- Đầu hàng đợi là 1.
-- Trước khi lấy, kích thước là 6.
-- Liên tục `poll()` tạo dãy 1, 2, 3, 5, 7, 9.
-- Sau khi lấy hết, kích thước là 0.
-
-Phần duyệt không làm mất dữ liệu. Phần `poll` tiêu thụ dữ liệu; đây là một tác dụng cần được chủ động lựa chọn.
-
-Nếu đầu ra duyệt tình cờ đã tăng dần với một bộ dữ liệu nhỏ, nó vẫn không chứng minh iterator có bảo đảm sắp xếp. Một thí nghiệm thuận lợi không thay thế hợp đồng.
-
-## 5. Muốn xem theo ưu tiên nhưng giữ nguyên hàng đợi
-
-Có hai hướng thông dụng:
-
-### Cách 1: sao chép sang danh sách rồi sắp xếp
+### Các trường hợp queue rỗng
 
 ```java
-List<Integer> snapshot = new ArrayList<>(source);
-snapshot.sort(source.comparator());
+PriorityQueue<Integer> queue = new PriorityQueue<>();
+
+System.out.println(queue.peek()); // null
+System.out.println(queue.poll()); // null
+// queue.element(); // NoSuchElementException
+// queue.remove();  // NoSuchElementException
 ```
 
-Đây là mảnh mã với `source` có kiểu `PriorityQueue<Integer>`.
+`PriorityQueue` **không chấp nhận phần tử `null`**, nên `null` trả về từ `peek()`/`poll()` có thể được dùng để nhận biết hàng đợi rỗng. Với hàng đợi chứa giá trị kiểu tham chiếu có thể trùng hoặc có mức ưu tiên bằng nhau, không có cam kết về thứ tự giữa các phần tử được comparator coi là tương đương.
 
-`new ArrayList<>(source)` mới chỉ sao chép phần tử; bản thân bước đó chưa tạo thứ tự ưu tiên. `sort` mới sắp xếp bản chụp theo comparator của nguồn.
+## 4. Thứ tự tự nhiên và `Comparator` quyết định phần tử được lấy
 
-Nếu `source.comparator()` trả null, nguồn đang dùng thứ tự tự nhiên; `List.sort(null)` cũng sử dụng thứ tự tự nhiên. Đó là ý nghĩa có chủ đích của null ở tham số comparator, không phải một phần tử null của hàng đợi.
-
-Cách này tạo danh sách có thể duyệt nhiều lần mà không sửa cấu trúc hàng đợi gốc.
-
-### Cách 2: tạo PriorityQueue bản sao rồi poll trên bản sao
+Nếu phần tử triển khai `Comparable`, constructor không nhận comparator sẽ dùng **thứ tự tự nhiên**. Khi muốn ưu tiên số lớn hơn, truyền comparator đảo ngược:
 
 ```java
-PriorityQueue<Integer> copy = new PriorityQueue<>(source);
-Integer value;
-while ((value = copy.poll()) != null) {
-    System.out.println(value);
+import java.util.Comparator;
+import java.util.PriorityQueue;
+
+PriorityQueue<Integer> highestFirst =
+        new PriorityQueue<>(Comparator.reverseOrder());
+
+highestFirst.offer(10);
+highestFirst.offer(30);
+highestFirst.offer(20);
+
+System.out.println(highestFirst.peek()); // 30
+
+while (!highestFirst.isEmpty()) {
+    System.out.print(highestFirst.poll() + " ");
 }
+// 30 20 10
 ```
 
-Constructor nhận `PriorityQueue` giữ quy tắc so sánh của nguồn. Vòng lặp chỉ làm rỗng bản sao.
+Ở đoạn trên, `reverseOrder()` định nghĩa thứ tự sao cho số lớn đứng trước. Câu nói “`PriorityQueue` là min-heap” cần hiểu là **heap luôn lấy phần tử nhỏ nhất *theo comparator đang dùng***; comparator có thể đảo thứ tự số học, khiến giá trị số lớn được lấy trước.
 
-Điểm quan trọng: **sao chép thành một PriorityQueue không làm iterator của bản sao trở thành iterator đã sắp xếp**. Muốn lấy theo ưu tiên, vẫn phải gọi `poll()` trên bản sao.
+Với phần tử không triển khai `Comparable`, hãy truyền `Comparator` phù hợp từ lúc tạo `PriorityQueue`. Nếu phần tử không thể so sánh, các thao tác chèn có thể gây `ClassCastException`. Comparator nên tạo **một thứ tự nhất quán, ổn định trong thời gian phần tử nằm trong hàng đợi**.
 
-Hai cách đều sao chép các tham chiếu phần tử, không tự sao chép sâu đối tượng bên trong. Nếu phần tử có thuộc tính thay đổi, cần xem xét nó có ảnh hưởng tới dữ liệu quan sát và quy tắc so sánh hay không.
+## 5. Khi nào cần danh sách đã sắp xếp để hiển thị?
 
-## 6. Chương trình so sánh bản chụp, bản sao và comparator
+Khi cần xuất báo cáo, hiển thị thứ tự công việc hoặc xác minh ưu tiên mà **không muốn lấy hết phần tử khỏi hàng đợi gốc**, có hai cách phổ biến.
 
-Lưu tệp `QueueOrderedViewDemo.java`:
+### Cách A: Sao chép queue rồi gọi `poll()` trên bản sao
+
+```java
+import java.util.PriorityQueue;
+
+PriorityQueue<Integer> queue = new PriorityQueue<>();
+queue.offer(7);
+queue.offer(2);
+queue.offer(5);
+queue.offer(1);
+
+PriorityQueue<Integer> copy = new PriorityQueue<>(queue);
+
+while (!copy.isEmpty()) {
+    System.out.print(copy.poll() + " ");
+}
+// 1 2 5 7
+
+System.out.println("\nQueue gốc vẫn có: " + queue.size()); // 4
+```
+
+Constructor sao chép từ `PriorityQueue` giữ quy tắc comparator của queue nguồn, nên đây là cách thuận tiện để lấy thứ tự ưu tiên mà vẫn giữ lại **các phần tử trong queue gốc**.
+
+Tuy nhiên, đây là **bản sao của cấu trúc tập hợp**, không tự động nhân bản sâu các đối tượng phần tử. Nếu phần tử là một đối tượng mutable và bị thay đổi từ nơi khác, cả hai queue có thể nhìn thấy sự thay đổi của đối tượng đó.
+
+### Cách B: Sao chép sang `List` rồi sắp xếp bằng đúng comparator
 
 ```java
 import java.util.ArrayList;
@@ -186,225 +185,269 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.PriorityQueue;
 
-public class QueueOrderedViewDemo {
-    static <E> List<E> drain(PriorityQueue<E> queue) {
-        List<E> result = new ArrayList<>();
-        E item;
-        while ((item = queue.poll()) != null) {
-            result.add(item);
-        }
-        return result;
-    }
+PriorityQueue<Integer> queue = new PriorityQueue<>(
+        Comparator.reverseOrder());
+queue.offer(3);
+queue.offer(8);
+queue.offer(5);
 
-    public static void main(String[] args) {
-        PriorityQueue<Integer> source =
-                new PriorityQueue<>(Comparator.reverseOrder());
-        source.addAll(List.of(8, 3, 6, 1));
+List<Integer> sorted = new ArrayList<>(queue);
+sorted.sort(queue.comparator()); // Cùng quy tắc như queue
 
-        List<Integer> snapshot = new ArrayList<>(source);
-        snapshot.sort(source.comparator());
-        System.out.println("sorted snapshot=" + snapshot);
-        System.out.println("poll copy=" + drain(new PriorityQueue<>(source)));
-
-        PriorityQueue<Integer> rebuiltFromList =
-                new PriorityQueue<>(new ArrayList<>(source));
-        System.out.println("rebuilt from list=" + drain(rebuiltFromList));
-        System.out.println("stream natural=" + source.stream().sorted().toList());
-        System.out.println("stream comparator="
-                + source.stream().sorted(source.comparator()).toList());
-        System.out.println("source size=" + source.size()
-                + ", head=" + source.peek());
-    }
-}
+System.out.println(sorted);      // [8, 5, 3]
+System.out.println(queue.size()); // 3, không thay đổi
 ```
 
-Chạy:
+Nếu queue dùng **thứ tự tự nhiên**, `queue.comparator()` trả về `null`. Trong trường hợp đó, có thể gọi `sorted.sort(null)` (nghĩa là sắp xếp theo thứ tự tự nhiên) hoặc `sorted.sort(Comparator.naturalOrder())` khi kiểu phần tử đáp ứng `Comparable`.
 
-```shell
-javac --release 17 -Xlint:all -Werror QueueOrderedViewDemo.java
-java QueueOrderedViewDemo
-```
+Khi queue dùng comparator tùy chỉnh, phải **sắp xếp bản xem bằng cùng quy tắc**. Nếu lấy queue dạng max-heap rồi lại gọi `Collections.sort(list)` theo thứ tự tự nhiên, kết quả có thể **ngược** với thứ tự của `poll()`.
 
-Stdout:
-
-```text
-sorted snapshot=[8, 6, 3, 1]
-poll copy=[8, 6, 3, 1]
-rebuilt from list=[1, 3, 6, 8]
-stream natural=[1, 3, 6, 8]
-stream comparator=[8, 6, 3, 1]
-source size=4, head=8
-```
-
-### Bản chụp và bản sao giữ quy tắc nguồn
-
-Nguồn dùng `Comparator.reverseOrder()`, nên số lớn được xếp trước theo quy tắc của hàng đợi.
-
-- Danh sách được sắp bằng `source.comparator()` cho 8, 6, 3, 1.
-- Bản sao `new PriorityQueue<>(source)`, khi được lấy bằng `poll()`, cũng cho 8, 6, 3, 1.
-- Nguồn vẫn có 4 phần tử và đầu vẫn là 8.
-
-### Đi qua ArrayList có thể làm mất thông tin comparator
-
-Đoạn:
-
-```java
-new PriorityQueue<>(new ArrayList<>(source))
-```
-
-tạo hàng đợi mới từ một `ArrayList`. Danh sách không mang comparator của `PriorityQueue` nguồn. Với các số nguyên trong chương trình, hàng đợi mới dùng thứ tự tự nhiên và lấy ra 1, 3, 6, 8.
-
-Đây là lý do không được thay tùy ý đường sao chép rồi kỳ vọng quy tắc ưu tiên vẫn giữ nguyên.
-
-Đừng rút gọn thành kết luận “mọi constructor nhận `Collection` đều bỏ comparator”. Constructor `PriorityQueue(Collection)` có quy tắc riêng khi đối tượng collection nguồn là `PriorityQueue` hoặc `SortedSet`. Trong thí nghiệm, đối tượng nguồn trực tiếp của constructor là một `ArrayList`, nên trường hợp đó không giữ thông tin so sánh từ hàng đợi ban đầu.
-
-### Stream cần được sắp xếp tường minh
-
-`source.stream().sorted()` sử dụng thứ tự tự nhiên, vì vậy chương trình in tăng dần. Nó không tự kế thừa comparator đảo thứ tự của hàng đợi.
-
-`source.stream().sorted(source.comparator())` sử dụng comparator đã cung cấp, nên chương trình in giảm dần. Với nguồn dùng thứ tự tự nhiên và `comparator() == null`, dùng `sorted()` hoặc chọn comparator tự nhiên phù hợp; không truyền null vào overload `Stream.sorted(Comparator)`.
-
-Phân biệt:
-
-- `List.sort(null)` có ý nghĩa dùng thứ tự tự nhiên.
-- `Stream.sorted(null)` không có quy ước đó.
-
-Các overload `sorted` có hợp đồng riêng trong [tài liệu Stream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html#sorted(java.util.Comparator)).
-
-Sau khi đã sắp stream, nếu xử lý bằng một pipeline song song, `forEach` không phải cách yêu cầu giữ thứ tự gặp của các lần gọi xử lý. Có thể thu về một danh sách có thứ tự như ví dụ hoặc dùng `forEachOrdered` khi thật sự cần. Đây là một lớp quy tắc của stream, độc lập với việc `PriorityQueue` chọn đầu.
-
-## 7. Phần tử ngang mức ưu tiên cần tiêu chí phụ
-
-Khi comparator xem hai phần tử bằng nhau, `PriorityQueue` không bảo đảm FIFO giữa chúng. Vì thế, hai cách quan sát hợp lệ có thể đều tuân theo ưu tiên nhưng khác thứ tự các đối tượng ngang mức.
-
-Một bản sắp xếp ổn định trên dữ liệu được duyệt từ hàng đợi cũng không tự khôi phục thứ tự thêm ban đầu. Nó chỉ giữ thứ tự đầu vào của những phần tử bằng nhau; thứ tự đầu vào ấy vốn không phải lịch sử thêm đã được hàng đợi cam kết.
-
-Nếu cần thứ tự có thể dự đoán giữa các công việc cùng độ khẩn cấp, hãy lưu một tiêu chí phụ và đưa nó vào comparator.
-
-Lưu tệp `QueueTieOrderDemo.java`:
+### Cách C: Dùng Stream để có kết quả đã sắp xếp
 
 ```java
 import java.util.Comparator;
 import java.util.List;
 import java.util.PriorityQueue;
+import java.util.stream.Collectors;
 
-public class QueueTieOrderDemo {
-    record Request(String id, int urgency, long arrival) {
+PriorityQueue<Integer> queue =
+        new PriorityQueue<>(Comparator.reverseOrder());
+queue.offer(3);
+queue.offer(8);
+queue.offer(5);
+
+List<Integer> sorted = queue.stream()
+        .sorted(queue.comparator())
+        .collect(Collectors.toList());
+
+System.out.println(sorted); // [8, 5, 3]
+```
+
+`stream()` tự nó **không cam kết thứ tự ưu tiên**. Chỉ khi gọi `sorted(...)` với comparator thích hợp, chuỗi kết quả mới được sắp theo quy tắc đó. Cũng như cách B, đây là hoạt động trên một nguồn đang được đọc; nếu có luồng khác sửa queue trong lúc xử lý, cần phối hợp đồng bộ phù hợp.
+
+| Cách cần kết quả | Ưu điểm | Điều cần nhớ |
+| --- | --- | --- |
+| Gọi `poll()` trên queue gốc | Đơn giản, luôn lấy phần tử ưu tiên nhất hiện tại. | Làm thay đổi queue gốc. |
+| `new PriorityQueue<>(queue)` rồi `poll()` | Giữ queue gốc, dùng đúng comparator. | Bản sao nông; cần tạo snapshot trong điều kiện không bị sửa đồng thời. |
+| `new ArrayList<>(queue)` rồi `sort(...)` | Tiện hiển thị hoặc truyền một danh sách đã sort. | Phải dùng comparator tương thích với queue. |
+| `queue.stream().sorted(...)` | Kết hợp lọc, chuyển đổi và sắp xếp. | `stream()` riêng lẻ không đủ; tránh sửa queue trong lúc đọc. |
+
+## 6. Khi nhiều phần tử có cùng mức ưu tiên
+
+Theo hợp đồng `PriorityQueue`, nếu nhiều phần tử đồng mức theo comparator hoặc `compareTo` thì **không có bảo đảm phần tử nào trong nhóm đó sẽ đứng đầu trước**. `PriorityQueue` **không phải cấu trúc stable** theo thứ tự chèn.
+
+Ví dụ:
+
+```java
+import java.util.Comparator;
+import java.util.PriorityQueue;
+
+final class Job {
+    final String id;
+    final int priority;
+
+    Job(String id, int priority) {
+        this.id = id;
+        this.priority = priority;
+    }
+}
+
+// Đặt các câu lệnh sau trong một phương thức:
+PriorityQueue<Job> jobs =
+        new PriorityQueue<>(Comparator.comparingInt(job -> job.priority));
+
+jobs.offer(new Job("A", 1));
+jobs.offer(new Job("B", 1));
+jobs.offer(new Job("C", 2));
+
+// A và B đều được ưu tiên hơn C.
+// Nhưng không được dựa vào giả định A chắc chắn được poll trước B.
+```
+
+Nếu nghiệp vụ cần **ưu tiên thấp nhất trước, và các tác vụ đồng mức theo thứ tự gửi vào**, hãy thêm một **khóa phụ** không đổi, chẳng hạn số thứ tự tăng dần.
+
+```java
+import java.util.Comparator;
+import java.util.PriorityQueue;
+
+public class StablePriorityDemo {
+    static final class Job {
+        final String id;
+        final int priority;
+        final long sequence;
+
+        Job(String id, int priority, long sequence) {
+            this.id = id;
+            this.priority = priority;
+            this.sequence = sequence;
+        }
     }
 
     public static void main(String[] args) {
-        Comparator<Request> order = Comparator.comparingInt(Request::urgency)
-                .reversed()
-                .thenComparingLong(Request::arrival);
-        PriorityQueue<Request> requests = new PriorityQueue<>(order);
-        requests.addAll(List.of(
-                new Request("R3", 4, 3),
-                new Request("R1", 4, 1),
-                new Request("R2", 1, 2)));
+        Comparator<Job> byPriorityThenSequence =
+                Comparator.comparingInt((Job job) -> job.priority)
+                        .thenComparingLong(job -> job.sequence);
 
-        System.out.println("ordered snapshot=" + requests.stream()
-                .sorted(order).map(Request::id).toList());
+        PriorityQueue<Job> queue =
+                new PriorityQueue<>(byPriorityThenSequence);
 
-        PriorityQueue<Request> copy = new PriorityQueue<>(requests);
-        Request request;
-        while ((request = copy.poll()) != null) {
-            System.out.println("next=" + request.id());
+        queue.offer(new Job("A", 1, 0));
+        queue.offer(new Job("B", 1, 1));
+        queue.offer(new Job("C", 0, 2));
+
+        while (!queue.isEmpty()) {
+            System.out.println(queue.poll().id);
         }
-        System.out.println("original size=" + requests.size());
+        // C
+        // A
+        // B
     }
 }
 ```
 
-Chạy:
+Vì `sequence` phân biệt các công việc đồng mức, comparator tạo thứ tự xác định: `C` có độ ưu tiên số `0` cao nhất theo quy tắc “số nhỏ trước”; sau đó `A` rồi `B` theo số thứ tự.
 
-```shell
-javac --release 17 -Xlint:all -Werror QueueTieOrderDemo.java
-java QueueTieOrderDemo
-```
+**Điều kiện:** `sequence` cần được cấp phát theo trật tự bạn muốn duy trì. Nếu nhiều luồng đưa công việc vào queue, việc tạo số thứ tự và thêm công việc phải được thiết kế nhất quán. Bản thân `PriorityQueue` không thread-safe. Phương thức `Comparator.comparingInt` và `thenComparingLong` được bổ sung sau Java 5, nhưng là cú pháp tiêu chuẩn, thiết thực trong Java hiện đại.
 
-Kết quả:
+## 7. Các lỗi thường gặp khi làm việc với thứ tự
 
-```text
-ordered snapshot=[R1, R3, R2]
-next=R1
-next=R3
-next=R2
-original size=3
-```
-
-Comparator có hai mức:
-
-1. `urgency` lớn hơn được xếp trước.
-2. Cùng `urgency`, `arrival` nhỏ hơn được xếp trước.
-
-Dù R3 được thêm trước R1 trong danh sách thử nghiệm, tiêu chí `arrival` quy định R1 đứng trước R3. Giá trị thứ tự đến là dữ liệu nghiệp vụ được cấp rõ ràng, không phải thứ mà iterator đoán lại từ cấu trúc heap.
-
-Trong ví dụ, tiêu chí phụ phân biệt các yêu cầu ngang độ khẩn cấp nên bản chụp đã sắp và chuỗi `poll` của bản sao cho cùng dãy mã yêu cầu. Nếu cả các tiêu chí phụ vẫn bằng nhau, cần chấp nhận thứ tự hòa không được xác định hoặc bổ sung quy tắc phù hợp.
-
-## 8. Duyệt và sửa hàng đợi trong cùng lúc
-
-Không kết hợp một iterator đang chạy với thao tác `poll()` trực tiếp trên cùng `PriorityQueue` rồi dựa vào kết quả:
+### 7.1. Dùng `for-each` để thực thi các công việc theo ưu tiên
 
 ```java
-// Ví dụ cách làm cần tránh:
-for (Integer value : queue) {
-    queue.poll();
+// Sai về giả định thứ tự:
+for (Job job : jobs) {
+    process(job); // Không bảo đảm chạy theo độ ưu tiên.
+}
+
+// Đúng khi cần lấy lần lượt và xóa khỏi queue:
+while (!jobs.isEmpty()) {
+    process(jobs.poll());
 }
 ```
 
-Vòng `for` nâng cao dùng iterator, còn `poll` thay đổi cấu trúc ở ngoài iterator đó. Điều này có thể dẫn đến `ConcurrentModificationException`; cơ chế phát hiện sửa đổi không phải giao thức bảo đảm xử lý đúng.
+`process(job)` ở đây là hàm nghiệp vụ minh họa. Với queue có thể được thay đổi bởi nơi khác, kiểm tra `isEmpty()` rồi `poll()` không tạo thao tác đồng bộ nguyên tử; xem mục 8 khi có nhiều luồng.
 
-Nếu mục tiêu là tiêu thụ theo ưu tiên, dùng một vòng `poll` riêng. Nếu mục tiêu là chỉ đọc một bản xem đã sắp, tạo bản chụp rồi duyệt bản chụp. Nếu cần loại bỏ có điều kiện qua iterator, phải theo hợp đồng iterator và vẫn không suy ra thứ tự ưu tiên từ lượt duyệt đó.
+Nếu không muốn xóa queue, hãy sử dụng bản sao ở mục 5. Không sửa phần tử trong heap giữa các lần gọi nếu sửa đổi ấy làm thay đổi quy tắc sắp xếp.
 
-`PriorityQueue` không tự an toàn cho nhiều luồng sửa dữ liệu đồng thời. Việc tạo bản sao hoặc danh sách từ một nguồn đang bị sửa cũng không tự tạo ra một bản chụp nguyên tử. Cần một cách phối hợp phù hợp với toàn bộ luồng truy cập; không dùng ngoại lệ fail-fast làm điều kiện đúng đắn của chương trình.
+### 7.2. Dựa vào `toString()` để khẳng định `PriorityQueue` đã sort
 
-Các ví dụ trong bài chạy trong một luồng, không thay đổi nguồn ở nơi khác trong lúc đọc hoặc sao chép.
+```java
+PriorityQueue<Integer> queue = new PriorityQueue<>();
+queue.offer(4);
+queue.offer(1);
+queue.offer(3);
 
-## 9. Chọn thao tác theo mục tiêu
+System.out.println(queue); // Chỉ in tập phần tử, không cam kết đã sort.
+System.out.println(queue.peek()); // 1
+```
 
-| Mục tiêu | Cách thực hiện phù hợp |
-|---|---|
-| Xem công việc ưu tiên kế tiếp | `peek()` hoặc `element()` |
-| Lấy và xử lý công việc kế tiếp | `poll()` hoặc `remove()` không đối số |
-| Tiêu thụ hết theo ưu tiên | Lặp lấy đầu trên chính hàng đợi |
-| Kiểm tra có những phần tử nào, không cần thứ tự | Duyệt trực tiếp theo hợp đồng iterator |
-| Hiển thị theo ưu tiên, giữ nguyên hàng đợi | Sắp xếp một bản chụp với comparator phù hợp |
-| Mô phỏng chuỗi lấy, giữ nguyên hàng đợi | Sao chép PriorityQueue giữ comparator rồi lặp `poll` trên bản sao |
-| Giữ thứ tự xác định giữa các phần tử ngang ưu tiên | Lưu tiêu chí phụ và đưa vào comparator |
-| Chứng minh lịch xử lý | Kiểm tra chuỗi lấy đầu hoặc bản sắp theo hợp đồng; không dựa vào chuỗi in heap |
+Trong kiểm thử, không nên so sánh `queue.toString()` với chuỗi `"[1, 3, 4]"`. Để kiểm tra tính đúng đắn của thứ tự, tạo queue từ dữ liệu kiểm thử rồi gọi `poll()`, so sánh **dãy được lấy ra** với dãy ưu tiên kỳ vọng.
 
-Bản chụp đã sắp chỉ mô tả các phần tử hiện tại theo một quy tắc so sánh. Nếu sau đó có phần tử mới được thêm, ưu tiên bị cập nhật hoặc dữ liệu thay đổi, bản chụp cũ không tự trở thành lịch xử lý tương lai.
+### 7.3. Thay đổi thuộc tính dùng để so sánh sau khi thêm vào queue
+
+```java
+// Ví dụ không an toàn về mặt bất biến heap:
+// Job có trường priority có thể sửa.
+// queue.offer(job);
+// job.priority = 0; // Heap không tự tổ chức lại vị trí của job.
+```
+
+`PriorityQueue` không tự biết thuộc tính ưu tiên của phần tử đã thay đổi ở nơi khác. Nếu dữ liệu ưu tiên có thể đổi, hãy dùng phần tử bất biến hoặc **loại bỏ phần tử rồi thêm lại** sau khi cập nhật, có đồng bộ phù hợp. Lưu ý `remove(Object)` không phải thao tác `O(log n)` trong trường hợp tổng quát; tìm phần tử có thể tốn `O(n)`.
+
+### 7.4. Giả định mọi `Queue` đều FIFO
+
+`Queue` là một **giao diện** và các triển khai có thứ tự lấy khác nhau:
+
+| Cấu trúc | Quy tắc lấy phần tử | Lưu ý |
+| --- | --- | --- |
+| `ArrayDeque` dùng `offer`/`poll` ở hai đầu mặc định | FIFO theo thứ tự thêm cuối và lấy đầu. | Thích hợp hàng đợi thông thường không cần ưu tiên. |
+| `PriorityQueue` | Theo `Comparable` hoặc `Comparator`. | Không cam kết FIFO; iterator không sort. |
+| `PriorityBlockingQueue` | Theo độ ưu tiên, hỗ trợ truy cập đồng thời. | Iterator cũng không cam kết đã sort; phần tử đồng mức không có thứ tự FIFO mặc định. |
+
+Nếu yêu cầu là “ai đến trước xử lý trước” thì dùng hàng đợi FIFO thích hợp. Nếu yêu cầu là “việc ưu tiên cao xử lý trước” thì `PriorityQueue` phù hợp trong môi trường đơn luồng hoặc được đồng bộ đúng cách. Nếu cần xử lý song song, chọn một cấu trúc đồng thời và cơ chế tiêu thụ tương ứng.
+
+### 7.5. Cho rằng `PriorityQueue` tự động thực thi công việc theo thời điểm
+
+`PriorityQueue` chỉ tổ chức **thứ tự truy xuất phần tử**, không tự chạy `Runnable` và không tự đợi đến một thời điểm nào đó. Nếu cần tác vụ chạy theo lịch thời gian, hãy đánh giá `ScheduledExecutorService` hoặc `DelayQueue` theo ngữ nghĩa thời gian cụ thể, thay vì chỉ xếp các timestamp vào `PriorityQueue` và kỳ vọng chúng tự được thực thi.
+
+## 8. Thứ tự, iterator và truy cập đồng thời
+
+`PriorityQueue` **không được thiết kế để truy cập và sửa đổi đồng thời mà thiếu đồng bộ**. Iterator và spliterator của nó là **fail-fast trên cơ sở best-effort**: nếu queue bị sửa cấu trúc không thông qua chính iterator trong khi đang duyệt, chúng có thể ném `ConcurrentModificationException`; không được dùng ngoại lệ này làm cơ chế bảo đảm an toàn luồng.
+
+```java
+PriorityQueue<Integer> queue = new PriorityQueue<>();
+queue.offer(2);
+queue.offer(1);
+
+for (Integer value : queue) {
+    // Không sửa trực tiếp queue bằng offer/poll từ nơi khác
+    // khi đang dựa vào vòng duyệt này.
+    System.out.println(value);
+}
+```
+
+Một số lưu ý khi có producer/consumer:
+
+- Trong code đơn luồng, lặp `poll()` là cách dùng đúng khi phải xử lý theo ưu tiên và loại bỏ công việc khỏi queue.
+- Nếu có nhiều luồng cùng thêm/lấy, dùng cấu trúc đồng thời phù hợp như `PriorityBlockingQueue`, hoặc bảo vệ các thao tác trên `PriorityQueue` bằng cùng một cơ chế đồng bộ.
+- Với `PriorityBlockingQueue`, thao tác `take()` có thể đợi khi queue rỗng và lấy phần tử ưu tiên nhất có sẵn ở thời điểm lấy; **iterator vẫn không được bảo đảm sắp xếp**.
+- Bản xem đã sort hoặc bản sao cũng phải được tạo khi dữ liệu ổn định hay có cơ chế đồng bộ phù hợp; việc chỉ tạo `new PriorityQueue<>(queue)` không tự biến `PriorityQueue` nguồn thành thread-safe.
+
+Khi nhiều công việc có mức ưu tiên khác nhau liên tục được thêm vào, phần tử ưu tiên thấp có thể phải chờ lâu. Nếu yêu cầu có fairness, deadline hoặc giới hạn thời gian chờ, cần thiết kế thêm chính sách xử lý thay vì coi độ ưu tiên của heap là giải pháp đầy đủ.
+
+## 9. Độ phức tạp và lựa chọn phù hợp
+
+Với `PriorityQueue` triển khai trên heap:
+
+| Thao tác | Độ phức tạp điển hình | Vai trò |
+| --- | --- | --- |
+| `peek()`, `element()` | `O(1)` | Xem phần tử đầu theo ưu tiên. |
+| `offer()`, `add()` | `O(log n)` | Chèn một phần tử, giữ bất biến heap. |
+| `poll()`, `remove()` không đối số | `O(log n)` | Lấy phần tử đầu, tổ chức lại heap. |
+| `contains(Object)`, `remove(Object)` | `O(n)` | Tìm kiếm hoặc xóa một phần tử cụ thể. |
+| Duyệt toàn bộ bằng iterator | `O(n)` cho một lượt | Nhìn thấy các phần tử, **không bảo đảm đã sort**. |
+| Sao chép và lấy hết bằng `poll()` | `O(n log n)` cho bước lấy ra | Tạo một chuỗi theo ưu tiên mà giữ queue gốc. |
+| Sao chép sang danh sách rồi `sort` | `O(n log n)` cho bước sort | Tạo danh sách hiển thị theo quy tắc comparator. |
+
+Không nên duyệt `PriorityQueue` và cố dựa vào vị trí phần tử thứ `i` như thứ hạng ưu tiên thứ `i`. Nếu cần truy cập phần tử ở một thứ hạng bất kỳ nhiều lần, có thể cân nhắc cấu trúc dữ liệu hoặc chiến lược lưu trữ khác; `PriorityQueue` được tối ưu cho **truy cập phần tử đầu**.
 
 ## 10. Tự kiểm tra
 
-### Câu 1
+**Câu 1.** Với `PriorityQueue<Integer>` theo thứ tự tự nhiên chứa `5, 1, 3`, vòng `for-each` có luôn in `1 3 5` không?
 
-Một `PriorityQueue<Integer>` có `peek() == 1`, nhưng in ra dãy không tăng dần. Có thể kết luận hàng đợi sai không?
+**Đáp án:** Không. Iterator không có cam kết sắp xếp. Tuy nhiên, ba lần `poll()` liên tiếp, khi không có thay đổi khác, cho `1, 3, 5`.
 
-**Đáp án:** Không. Cần kiểm tra hợp đồng chọn đầu và các lần lấy. Thứ tự duyệt không được bảo đảm là thứ tự ưu tiên.
+**Câu 2.** Khi in `System.out.println(queue)` thấy các số không tăng dần, `PriorityQueue` có bị hỏng không?
 
-### Câu 2
+**Đáp án:** Không. Cấu trúc heap chỉ bảo đảm phần tử ưu tiên nhất ở đầu; `toString()` không phải API trả danh sách đã sort.
 
-`new ArrayList<>(queue)` có tạo sẵn danh sách theo thứ tự ưu tiên không?
+**Câu 3.** Muốn hiển thị tất cả công việc theo ưu tiên mà không làm thay đổi queue gốc, làm thế nào?
 
-**Đáp án:** Không. Bước này sao chép phần tử theo lượt duyệt nguồn. Muốn sắp theo ưu tiên, còn phải áp dụng comparator phù hợp.
+**Đáp án:** Sao chép bằng `new PriorityQueue<>(original)` rồi lấy lần lượt bằng `poll()` trên bản sao, hoặc sao chép sang `List` và sắp xếp bằng cùng `Comparator`.
 
-### Câu 3
+**Câu 4.** Hai công việc `A` và `B` đều có `priority = 1`, trong đó `A` được thêm trước. `poll()` có chắc trả `A` trước không?
 
-Tạo `new PriorityQueue<>(queue)` rồi dùng vòng `for` có giải quyết vấn đề thứ tự duyệt không?
+**Đáp án:** Không. Nếu comparator xem chúng ngang nhau, `PriorityQueue` không bảo đảm thứ tự chèn. Dùng khóa phụ `sequence` nếu cần ổn định.
 
-**Đáp án:** Không. Bản sao vẫn có hợp đồng iterator của PriorityQueue. Cần `poll` trên bản sao hoặc sắp xếp một bản chụp.
+**Câu 5.** Queue dùng `Comparator.reverseOrder()` chứa số `3, 8, 5`. Chuỗi `poll()` có giá trị gì?
 
-### Câu 4
+**Đáp án:** `8, 5, 3`; đó là thứ tự ưu tiên do comparator đã chọn.
 
-Nguồn dùng comparator đảo thứ tự. `queue.stream().sorted()` có tự dùng comparator đó không?
+**Câu 6.** Tại sao việc đổi thuộc tính `priority` của đối tượng đã nằm trong queue có thể làm kết quả sai?
 
-**Đáp án:** Không. `sorted()` dùng thứ tự tự nhiên; muốn cùng quy tắc nguồn phải dùng comparator phù hợp ở overload nhận comparator.
+**Đáp án:** Heap không tự tái tổ chức khi trường bên trong phần tử bị đổi. Dùng dữ liệu ưu tiên bất biến hoặc cập nhật thông qua loại bỏ và thêm lại với đồng bộ đúng cách.
 
-### Câu 5
+**Câu 7.** `PriorityBlockingQueue` có bảo đảm iterator được sắp xếp không?
 
-Hai công việc cùng mức ưu tiên sẽ được `poll` theo thứ tự thêm vì `List.sort` ổn định: lập luận này đúng không?
+**Đáp án:** Không. Cấu trúc này giải quyết truy cập đồng thời và lấy phần tử theo ưu tiên; thứ tự duyệt của iterator vẫn không được bảo đảm.
 
-**Đáp án:** Không. Tính ổn định của phép sắp danh sách không thay hợp đồng hòa của hàng đợi và không khôi phục lịch sử thêm từ lượt duyệt không có bảo đảm ấy.
+## Ghi nhớ
 
-Khi nhìn một dãy phần tử, hãy hỏi **dãy này đến từ iterator, bản chụp đã sắp hay chuỗi lấy đầu → comparator nào được dùng → nguồn có bị tiêu thụ không → phần tử hòa được phân định thế nào**. Những câu hỏi đó xác định chính xác điều mà đầu ra đang chứng minh.
+`PriorityQueue` giữ một **heap**, không phải một danh sách được sắp xếp toàn bộ. `peek()` cho biết phần tử ưu tiên nhất hiện tại; mỗi `poll()` lấy và xóa phần tử đó, nên chuỗi `poll()` thể hiện thứ tự ưu tiên khi queue không bị thay đổi ngoài các lần lấy. Ngược lại, **`iterator`, `for-each`, `toArray`, `toString` và `stream` không cam kết thứ tự ưu tiên**. Muốn hiển thị có thứ tự, hãy sao chép rồi `poll()` hoặc sắp xếp danh sách bằng đúng comparator. Để xử lý các phần tử đồng mức theo FIFO, dùng khóa phụ như `sequence`. Và khi có nhiều luồng, chọn đúng cơ chế đồng bộ thay vì dùng trực tiếp `PriorityQueue` không được bảo vệ.
+
+### Tài liệu tham khảo
+
+- [Java SE API — `PriorityQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/PriorityQueue.html): định nghĩa head, thứ tự iterator, độ phức tạp, hành vi với `null` và đồng bộ.
+- [Java SE API — `Queue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Queue.html): phân biệt `add/offer`, `remove/poll`, `element/peek`.
+- [Java SE API — `PriorityBlockingQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/PriorityBlockingQueue.html): truy cập đồng thời và thứ tự iterator.
+- [Java SE API — `Comparator`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html): quy tắc so sánh, `comparingInt` và `thenComparingLong`.

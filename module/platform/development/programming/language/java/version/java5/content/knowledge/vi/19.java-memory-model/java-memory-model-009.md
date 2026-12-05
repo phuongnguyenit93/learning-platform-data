@@ -1,276 +1,391 @@
 # Công bố đối tượng an toàn bằng các cơ chế đồng bộ
 
-## Khái niệm: chuyển tham chiếu chưa đủ để chuyển trạng thái đúng cách
+## 1. Công bố đối tượng an toàn là gì?
 
-**Công bố đối tượng (publication)** là làm cho một đối tượng có thể được mã khác hoặc luồng khác tiếp cận, chẳng hạn bằng cách:
+Trong chương trình đa luồng, một đối tượng có thể được tạo ở luồng này rồi được chuyển cho luồng khác sử dụng. **Công bố đối tượng (object publication)** là hành động làm cho tham chiếu đến đối tượng có thể được luồng khác truy cập, chẳng hạn gán vào trường dùng chung, đưa vào collection dùng chung hoặc truyền cho một tác vụ trong executor.
 
-- Gán tham chiếu vào một field dùng chung.
-- Đưa đối tượng vào hàng đợi.
-- Trả đối tượng qua kết quả của một tác vụ.
-- Cung cấp một đối tượng dùng chung từ khởi tạo lớp.
+**Công bố đối tượng an toàn (safe publication)** bảo đảm luồng nhận không chỉ nhìn thấy tham chiếu mà còn nhìn thấy trạng thái đã được khởi tạo trước khi công bố theo đúng các quy tắc của Java Memory Model (JMM).
 
-**Công bố an toàn (safe publication)** đòi hỏi một cơ chế phù hợp để luồng nhận có thể quan sát trạng thái đã được chuẩn bị trước khi công bố, thay vì chỉ tình cờ thấy một tham chiếu khác `null`.
+Java 5 đưa ra các nền tảng quan trọng cho JMM hiện đại, bao gồm `volatile`, `synchronized`, `Lock`, `AtomicReference` và các API đồng thời. Những cơ chế này vẫn là nền tảng để thiết kế ứng dụng Java hiện nay.
 
-Điểm mấu chốt là quan hệ **happens-before** trong Mô hình bộ nhớ Java (Java Memory Model, JMM): các thao tác ghi trạng thái cần xảy ra-trước các thao tác đọc tương ứng của bên nhận.
+Ví dụ một đối tượng cấu hình:
 
-Một phép gán tham chiếu riêng lẻ không tự trở thành toàn bộ giao thức chuyển giao giữa các luồng.
+```java
+final class AppConfig {
+    final String endpoint;
+    final int timeoutMillis;
 
-Bài dùng các cơ chế hiện hành và ví dụ chạy trên JDK 17 trở lên.
+    AppConfig(String endpoint, int timeoutMillis) {
+        this.endpoint = endpoint;
+        this.timeoutMillis = timeoutMillis;
+    }
+}
+```
 
-## Vì sao cần công bố an toàn?
+Luồng khởi tạo tạo `AppConfig`, sau đó công bố tham chiếu để luồng khác sử dụng. Nếu việc công bố không tạo ra quan hệ đồng bộ phù hợp, luồng đọc có thể quan sát tham chiếu theo cách không được bảo đảm bởi JMM; với đối tượng mutable, nó còn có thể quan sát trạng thái chưa được nhìn thấy đầy đủ.
+
+Cần phân biệt ba câu hỏi:
+
+1. **Đối tượng đã được tạo chưa?** Constructor đã chạy xong hay chưa?
+2. **Luồng khác đã nhìn thấy tham chiếu chưa?** Việc truyền tham chiếu có quan hệ bộ nhớ phù hợp không?
+3. **Luồng khác có được phép sửa đồng thời không?** Safe publication không tự làm đối tượng mutable trở thành thread-safe.
+
+Mục tiêu của bài là hiểu và chọn đúng cơ chế đồng bộ để công bố đối tượng, đồng thời nhận diện các trường hợp công bố không an toàn.
+
+## 2. Nền tảng: happens-before trong Java Memory Model
+
+JMM định nghĩa **happens-before** (xảy ra trước theo quan hệ bộ nhớ) để xác định khi nào các thao tác ghi của một luồng được bảo đảm có thể được luồng khác quan sát theo thứ tự phù hợp.
+
+Nếu hành động A happens-before hành động B, các hiệu ứng bộ nhớ của A được bảo đảm hiển thị cho B theo quy tắc JMM. Quan hệ này không đơn thuần là thứ tự thời gian trên đồng hồ; nó được tạo bởi các quy tắc đồng bộ của ngôn ngữ và thư viện.
+
+Một số quan hệ quan trọng:
+
+| Cơ chế | Quan hệ happens-before liên quan đến công bố |
+| --- | --- |
+| Monitor `synchronized` | Mở khóa một monitor happens-before lần khóa tiếp theo trên cùng monitor |
+| `volatile` | Ghi vào một trường volatile happens-before lần đọc tiếp theo trường đó |
+| `Lock` | `unlock()` happens-before lần `lock()` thành công tiếp theo trên cùng lock |
+| Khởi tạo lớp | Việc khởi tạo lớp hoàn tất happens-before các lần sử dụng lớp được đồng bộ hóa theo quy tắc khởi tạo lớp |
+| `Thread.start()` | Mọi hành động trước `start()` happens-before hành động trong luồng mới |
+| `Thread.join()` | Các hành động trong luồng kết thúc happens-before luồng khác phát hiện luồng đó đã kết thúc qua `join()` |
+| Executor/Future | Hành động trước khi submit task happens-before task bắt đầu; hành động trong task happens-before kết quả được lấy qua `Future.get()` |
+| Concurrent collection | Hành động trước khi đưa đối tượng vào cấu trúc đồng thời happens-before hành động truy cập/lấy đối tượng tương ứng theo hợp đồng API |
+
+Có thể hình dung một lần công bố an toàn như sau:
+
+```text
+Luồng tạo                         Luồng sử dụng
+-----------                       -------------
+Tạo đối tượng
+Gán các trường
+Hoàn tất khởi tạo
+      |
+      |  Cơ chế đồng bộ
+      |  tạo happens-before
+      v
+Công bố tham chiếu  ------------> Đọc tham chiếu
+                                  Đọc trạng thái đã khởi tạo
+```
+
+**Điểm mấu chốt:** phải có một đường đồng bộ từ các thao tác khởi tạo đến thao tác đọc tham chiếu hoặc trạng thái ở luồng nhận. Chỉ vì luồng ghi đã chạy trước theo cảm nhận của lập trình viên không có nghĩa luồng khác được JMM bảo đảm nhìn thấy mọi ghi đó.
+
+## 3. Công bố an toàn bằng `synchronized`
+
+Một cách trực tiếp là dùng cùng một monitor cho cả thao tác ghi tham chiếu và thao tác đọc tham chiếu. Khi luồng tạo mở khóa monitor, luồng khác khóa chính monitor đó sau này sẽ nhìn thấy các thao tác trước lần mở khóa.
+
+```java
+final class ConfigRegistry {
+    private AppConfig config;
+
+    public synchronized void publish(AppConfig newConfig) {
+        config = newConfig;
+    }
+
+    public synchronized AppConfig get() {
+        return config;
+    }
+}
+```
+
+Sử dụng:
+
+```java
+ConfigRegistry registry = new ConfigRegistry();
+
+// Luồng tạo
+registry.publish(new AppConfig("https://api.example", 3000));
+
+// Luồng đọc
+AppConfig config = registry.get();
+if (config != null) {
+    System.out.println(config.endpoint);
+}
+```
+
+Trong ứng dụng đa luồng, các lời gọi `publish` và `get` có thể xảy ra ở các luồng khác nhau. Hai phương thức đồng bộ trên **cùng đối tượng `registry`**, nên việc ghi tham chiếu trong `publish` được công bố qua monitor cho lần đọc trong `get`.
+
+Các lưu ý:
+
+- Cả thao tác ghi lẫn thao tác đọc phải sử dụng cùng monitor. Chỉ đồng bộ setter nhưng getter đọc trường trực tiếp không tạo cùng bảo đảm.
+- `synchronized` bảo vệ đoạn mã và tạo quan hệ bộ nhớ; nó không tự làm một đối tượng được trả về bất biến.
+- Nếu `AppConfig` mutable và luồng khác sửa các trường của nó sau khi lấy tham chiếu, những lần sửa đó cần có chính sách đồng bộ riêng.
+- Có thể dùng một khối `synchronized (lock)` thay cho phương thức synchronized, miễn các luồng dùng cùng đối tượng khóa và không để lộ khóa cho mã ngoài tùy tiện sử dụng.
+
+### 3.1. Sai lầm: chỉ đồng bộ lúc ghi
+
+```java
+final class UnsafeRegistry {
+    private AppConfig config;
+
+    public synchronized void publish(AppConfig value) {
+        config = value;
+    }
+
+    public AppConfig get() {
+        return config; // Đọc không dùng cùng monitor
+    }
+}
+```
+
+Getter trên không có quan hệ monitor unlock/lock tương ứng với setter. Việc trường được gán trong một phương thức synchronized không tự biến trường thành volatile và không làm mọi lần đọc không đồng bộ trở nên an toàn.
+
+Sửa bằng cách đồng bộ getter trên cùng monitor, hoặc chọn một cơ chế công bố phù hợp khác như volatile reference hay `AtomicReference`.
+
+## 4. Công bố bằng trường `volatile`
+
+Một trường `volatile` tạo quan hệ bộ nhớ giữa thao tác ghi và lần đọc tiếp theo của chính trường đó. Đây là cách gọn khi cần công bố một tham chiếu, đặc biệt nếu đối tượng sau khi công bố không còn thay đổi trạng thái.
+
+```java
+final class VolatileConfigHolder {
+    private volatile AppConfig current;
+
+    public void publish(AppConfig config) {
+        current = config;
+    }
+
+    public AppConfig current() {
+        return current;
+    }
+}
+```
+
+Nếu luồng tạo xây dựng đầy đủ `AppConfig` trước khi gán vào `current`, và luồng đọc lấy tham chiếu qua lần đọc volatile, các thao tác khởi tạo trước lần ghi volatile được công bố theo quan hệ happens-before.
+
+Mô hình:
+
+```text
+Luồng ghi                         Luồng đọc
+-----------                       -----------
+config.endpoint = ...
+config.timeout = ...
+current = config;  -- volatile --> observed = current;
+                                  đọc config.endpoint
+                                  đọc config.timeout
+```
+
+`volatile` phù hợp với **tham chiếu thay thế theo từng lần công bố**:
+
+```java
+holder.publish(new AppConfig("https://new.example", 5000));
+AppConfig snapshot = holder.current();
+```
+
+Mỗi lần đọc trường volatile có thể thấy tham chiếu mới nhất theo quy tắc volatile. Nếu tham chiếu vẫn trỏ tới đối tượng cũ, luồng đọc tiếp tục sử dụng đối tượng cũ; việc công bố phiên bản mới không tự cập nhật biến cục bộ đã đọc trước đó.
+
+### 4.1. `volatile` không làm các trường bên trong tự volatile
 
 Giả sử:
 
 ```java
-// Mảnh minh họa, không phải chương trình thử nghiệm đầy đủ:
-class Data {
-    int answer;
-
-    Data() {
-        answer = 42;
-    }
+final class MutableConfig {
+    String endpoint;
+    int timeoutMillis;
 }
 
-Data shared;
+private volatile MutableConfig current;
 ```
 
-Một luồng thực hiện `shared = new Data();`, còn luồng khác đọc field thường `shared` mà không có quan hệ đồng bộ hóa thích hợp.
+Ghi tham chiếu `current = config` công bố các thao tác khởi tạo xảy ra trước lần ghi volatile. Nhưng nếu sau đó một luồng sửa `config.timeoutMillis` và luồng khác đọc trường này đồng thời, trường mutable đó vẫn cần quy tắc đồng bộ thích hợp.
 
-Chỉ nhìn thứ tự trong mã của luồng ghi không đủ để kết luận luồng đọc chắc chắn thấy một trạng thái đã khởi tạo đầy đủ. Luồng đọc cũng không được bảo đảm sẽ quan sát việc thay tham chiếu vào một thời điểm mà ứng dụng mong đợi.
+**Safe publication bảo đảm trạng thái ban đầu được công bố; nó không giải quyết mọi truy cập mutable trong tương lai.**
 
-Với dữ liệu thường không được bảo vệ đúng, việc bên đọc thấy tham chiếu khác null chưa đủ chứng minh mọi field liên quan sẽ có giá trị sau constructor theo suy luận tuần tự đơn giản.
+Nếu dữ liệu chỉ thay đổi theo từng phiên bản, một thiết kế dễ kiểm soát là tạo đối tượng cấu hình bất biến mới rồi thay thế tham chiếu volatile, thay vì sửa từng trường của đối tượng đang được nhiều luồng sử dụng.
 
-Thêm `sleep`, chờ lâu hơn hoặc thử trên một máy nhiều lần không tạo một đường happens-before.
+## 5. Công bố bằng `Lock` và `ReentrantLock`
 
-Cơ sở của lập luận nằm tại [JLS §17.4.5](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.5).
-
-## Ba trách nhiệm cần tách rõ
-
-| Trách nhiệm | Câu hỏi |
-| --- | --- |
-| Xây dựng đối tượng | Trạng thái cần chia sẻ đã được hoàn tất chưa? |
-| Công bố ban đầu | Luồng nhận đi qua cơ chế nào để thấy những ghi trước công bố? |
-| Sử dụng sau công bố | Đối tượng còn bị sửa không, và các thay đổi đó được bảo vệ ra sao? |
-
-Công bố an toàn không tự biến một đối tượng có thể thay đổi thành đối tượng an toàn luồng cho mọi thao tác về sau.
-
-Ví dụ, đưa một đối tượng vào hàng đợi có thể công bố các ghi trước đó. Nếu bên gửi tiếp tục sửa cùng đối tượng sau khi đưa vào, các lần sửa mới cần được xét theo giao thức riêng.
-
-Một thiết kế dễ lý giải là tạo dữ liệu hoàn chỉnh, công bố nó, rồi không sửa dữ liệu đã công bố. Nếu cần cập nhật, có thể công bố một ảnh chụp mới theo cơ chế phù hợp.
-
-## Bản đồ các cơ chế công bố
-
-| Cơ chế | Điểm nối bộ nhớ cần dựa vào |
-| --- | --- |
-| Khởi tạo lớp | Hoàn tất khởi tạo lớp và quy tắc đồng bộ hóa của JVM |
-| Field volatile | Ghi tham chiếu/tín hiệu volatile và đọc phù hợp ở phía nhận |
-| Khóa | Nhả rồi lấy lại cùng monitor theo quan hệ đồng bộ hóa |
-| BlockingQueue | Thao tác trước khi đưa phần tử vào và phía khác lấy/truy cập phần tử |
-| ExecutorService và Future | Gửi tác vụ, hành động của tác vụ và nhận kết quả qua get |
-| Thread.start / Thread.join | Hành động trước start đi vào luồng mới; hành động của luồng kết thúc đi tới phía join thành công |
-
-Không cần tự tạo một cờ rồi chờ bận nếu một hàng đợi hoặc cơ chế kết quả tác vụ đã biểu đạt đúng bài toán.
-
-Mỗi cơ chế chỉ có hiệu lực khi bên gửi và bên nhận thực sự dùng đúng điểm nối. Viết một thao tác synchronized ở một phía nhưng đọc trực tiếp field từ phía khác không tự tạo một giao thức có khóa đầy đủ.
-
-## 1. Công bố qua khởi tạo lớp
-
-Dạng thường gặp:
+API `java.util.concurrent.locks.Lock` cung cấp cơ chế khóa tường minh. Về bảo đảm bộ nhớ, một lần `unlock()` thành công happens-before lần `lock()` thành công tiếp theo trên cùng lock.
 
 ```java
-static final class Holder {
-    static final Message INSTANCE = new Message();
-}
-```
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 
-Đây là mảnh khai báo trong một lớp bao có kiểu `Message`; chương trình hoàn chỉnh sẽ dùng chính cấu trúc này.
+final class LockedConfigRegistry {
+    private final Lock lock = new ReentrantLock();
+    private AppConfig config;
 
-JVM điều phối quá trình khởi tạo lớp. Một luồng truy cập kết quả khởi tạo lớp theo quy tắc ngôn ngữ được hưởng bảo đảm của quá trình khởi tạo đó.
-
-Trong mẫu holder, đối tượng được tạo trong quá trình khởi tạo `Holder`, rồi được truy cập qua `Holder.INSTANCE`.
-
-Hai điểm cần giữ:
-
-- Tính đúng không chỉ nằm ở việc tham chiếu mang từ khóa `final`; quy trình khởi tạo lớp mới là phần quan trọng của cơ chế công bố này.
-- Nếu đối tượng được tham chiếu vẫn có các thao tác sửa về sau, static final không tự bảo vệ các thao tác đó.
-
-`static final List<...>`, chẳng hạn, chỉ giữ ràng buộc của tham chiếu. Nó không tự làm collection sâu bên trong trở thành bất biến.
-
-Xem quy trình tại [JLS §12.4.2](https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4.2).
-
-## 2. Công bố qua tham chiếu volatile
-
-Mảnh minh họa:
-
-```java
-// Các thành viên của một lớp có kiểu Message:
-private volatile Message current;
-
-void publish() {
-    Message prepared = new Message();
-    current = prepared;
-}
-
-Message read() {
-    return current;
-}
-```
-
-Trong `publish`, đối tượng được xây dựng trước rồi mới ghi tham chiếu vào field volatile. Bên nhận đọc field đó để nhận đối tượng đã công bố.
-
-Một cách sử dụng có chủ đích:
-
-```java
-// Mảnh minh họa trong một phương thức:
-Message snapshot = current;
-if (snapshot != null) {
-    System.out.println(snapshot.describe());
-}
-```
-
-Lấy tham chiếu một lần vào biến cục bộ giúp các lần sử dụng sau đó cùng làm việc với một đối tượng. Nếu luồng ghi có thể thay `current`, đọc field này nhiều lần có thể nhận các phiên bản khác nhau.
-
-Nếu bên đọc chạy trước lần công bố, `snapshot` có thể là null. Volatile không làm đối tượng được tạo sớm hơn và không thay cho việc chờ điều kiện sẵn sàng nếu ứng dụng cần chờ.
-
-Ngoài ra, `current` là volatile không có nghĩa mọi field trong `Message` trở thành volatile. Bảo đảm áp dụng cho các ghi trước khi công bố qua giao thức này; các cập nhật tiếp theo cần được phân tích riêng.
-
-## 3. Công bố bằng cùng một khóa
-
-Ví dụ một nơi lưu trữ nhỏ, đặt bên trong lớp có kiểu `Message`:
-
-```java
-static final class Registry {
-    private final Object lock = new Object();
-    private Message current;
-
-    void publish(Message message) {
-        synchronized (lock) {
-            current = message;
+    public void publish(AppConfig value) {
+        lock.lock();
+        try {
+            config = value;
+        } finally {
+            lock.unlock();
         }
     }
 
-    Message read() {
-        synchronized (lock) {
-            return current;
+    public AppConfig get() {
+        lock.lock();
+        try {
+            return config;
+        } finally {
+            lock.unlock();
         }
     }
 }
 ```
 
-Điểm quan trọng là cả hai phía dùng **cùng một đối tượng lock**. Các thao tác chuẩn bị đối tượng trước lúc nhả khóa có thể được phía đọc sau đó tiếp nhận qua quan hệ nhả/lấy khóa phù hợp.
+`finally` là thiết yếu để bảo đảm lock được mở ngay cả khi có ngoại lệ trong đoạn mã. Không gọi `unlock()` nếu luồng chưa giữ lock.
 
-Nếu `read` chạy trước `publish`, nó vẫn có thể trả null. Khóa giữ tính đúng của các quan hệ truy cập; nó không tự ép mọi lời gọi đọc phải đợi tới khi có dữ liệu.
+Khi sử dụng `Lock`:
 
-Ví dụ này giả sử sau khi Message được công bố thì không bị sửa. Nếu vẫn cần sửa, việc trả một tham chiếu ra ngoài khóa không tự làm mọi phép đọc tiếp theo của đối tượng đó nằm trong vùng khóa.
+- Dùng cùng một instance lock cho các thao tác cần phối hợp.
+- Khóa và mở khóa đúng cặp; đặt `unlock()` trong `finally`.
+- Nếu dùng `tryLock()`, chỉ truy cập vùng dữ liệu được bảo vệ khi đã lấy lock thành công.
+- Không giả định một `Lock` bất kỳ tự đồng bộ mọi trường khác; bảo đảm gắn với các thao tác lock/unlock theo hợp đồng.
 
-Không đổi khóa thành hai đối tượng khác nhau ở hai phía. Tên biến giống nhau hoặc hai khối đều có chữ synchronized không đủ; cần đúng cùng monitor theo giao thức.
+`synchronized` thường đơn giản hơn khi chỉ cần vùng tới hạn nhỏ. `Lock` phù hợp khi cần khả năng thử lấy khóa, chờ có timeout, điều kiện `Condition` hoặc nhiều tùy chọn điều phối khác.
 
-## 4. Công bố bằng BlockingQueue
+## 6. Khởi tạo lớp và holder pattern
 
-Một hàng đợi chặn biểu diễn tự nhiên mô hình bên tạo dữ liệu và bên nhận dữ liệu.
-
-Hợp đồng của `BlockingQueue` cung cấp quan hệ bộ nhớ từ các hành động trước khi đưa một phần tử vào hàng đợi đến các hành động sau khi luồng khác truy cập hoặc lấy phần tử tương ứng.
-
-Vì vậy:
-
-```text
-Hoan tat Message
-      |
-      v
-put(message)
-      |
-      | chuyen giao qua hang doi
-      v
-take() nhan message
-      |
-      v
-Doc trang thai da cong bo
-```
-
-Bên nhận không cần tự quay vòng đọc một field thường để chờ tham chiếu xuất hiện. Nó có thể dùng `take()` để chờ phần tử theo hợp đồng của hàng đợi.
-
-Hàng đợi không tạo bản sao đối tượng. Nếu bên gửi giữ một bí danh tham chiếu và tiếp tục sửa đối tượng, các bên vẫn đang dùng chung một đối tượng. Công bố an toàn và chuyển quyền sở hữu là hai quyết định cần được thiết kế rõ.
-
-Xem [BlockingQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
-
-## 5. Công bố qua ExecutorService và Future.get
-
-Với một tác vụ được gửi bằng `ExecutorService`:
-
-- Các hành động trước khi gửi tác vụ xảy ra-trước hành động của tác vụ theo hợp đồng API.
-- Hành động của tác vụ xảy ra-trước việc nhận kết quả theo quan hệ được `Future.get()` cung cấp.
-
-Do đó, có thể tạo một đối tượng trong tác vụ rồi nhận nó qua `get`, thay vì để tác vụ tự ghi vào một field thường mà phía nhận đọc tùy ý.
+JVM đồng bộ hóa quá trình khởi tạo lớp. Việc khởi tạo một lớp hoàn tất happens-before lần sử dụng lớp đó được quy tắc khởi tạo lớp bảo đảm. Vì vậy, **static initialization** là một cơ chế công bố an toàn tự nhiên cho đối tượng dùng chung được tạo trong initializer tĩnh.
 
 ```java
-// Mảnh minh họa trong phương thức có xử lý ngoại lệ phù hợp:
-Future<Message> future = executor.submit(Message::new);
-Message message = future.get();
+public final class GlobalConfig {
+    private static final AppConfig INSTANCE =
+            new AppConfig("https://api.example", 3000);
+
+    private GlobalConfig() {
+    }
+
+    public static AppConfig instance() {
+        return INSTANCE;
+    }
+}
 ```
 
-`get()` cũng biểu đạt việc chờ hoàn tất và cơ chế báo lỗi tác vụ. Công bố dữ liệu không đồng nghĩa mọi tác vụ đều thành công; bên gọi vẫn phải xử lý hoặc truyền các ngoại lệ theo hợp đồng.
+Nếu lớp chỉ cần tạo một instance dùng chung và không cần cấu hình khởi tạo động, cách này đơn giản và an toàn. JVM chịu trách nhiệm đồng bộ hóa khởi tạo lớp.
 
-Xem [ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html) và [Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html).
-
-Không suy luận rằng mọi cách kiểm tra trạng thái của mọi đối tượng tác vụ đều hoàn toàn tương đương `Future.get()`. Khi chọn API khác, hãy dùng đúng bảo đảm mà API đó nêu.
-
-## Chương trình đầy đủ: ba cơ chế chuyển giao
-
-Lưu thành `SafePublicationDemo.java`:
+Một biến thể là **initialization-on-demand holder**:
 
 ```java
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.ExecutionException;
+public final class ConfigProvider {
+    private ConfigProvider() {
+    }
+
+    private static class Holder {
+        static final AppConfig INSTANCE =
+                new AppConfig("https://api.example", 3000);
+    }
+
+    public static AppConfig instance() {
+        return Holder.INSTANCE;
+    }
+}
+```
+
+Lớp lồng `Holder` chỉ được khởi tạo khi được tham chiếu lần đầu; cơ chế khởi tạo lớp bảo đảm việc tạo và công bố `INSTANCE` an toàn mà không cần tự viết khóa.
+
+Các mẫu này phù hợp cho đối tượng dùng chung có vòng đời toàn ứng dụng. Nếu cần thay cấu hình trong runtime, nhiều instance theo tenant hoặc phụ thuộc được quản lý bởi container, hãy dùng cơ chế quản lý vòng đời và công bố phù hợp thay vì cố ép mọi trường hợp vào singleton.
+
+## 7. Ngữ nghĩa của trường `final`: hữu ích nhưng không thay thế mọi cơ chế công bố
+
+Java Memory Model dành cho **final fields** một bảo đảm đặc biệt. Nếu một đối tượng được khởi tạo đúng cách và `this` không thoát ra ngoài trước khi constructor hoàn tất, các luồng nhìn thấy đối tượng có thể dựa vào bảo đảm khởi tạo đối với các trường `final` của nó.
+
+```java
+final class ImmutableEndpoint {
+    private final String host;
+    private final int port;
+
+    ImmutableEndpoint(String host, int port) {
+        this.host = host;
+        this.port = port;
+    }
+
+    String host() {
+        return host;
+    }
+
+    int port() {
+        return port;
+    }
+}
+```
+
+Thiết kế trường `final` có các lợi ích:
+
+- Trạng thái được gán một lần trong constructor.
+- Đối tượng dễ hiểu và ít có nguy cơ bị sửa ngoài ý muốn.
+- Ngữ nghĩa final-field của JMM giúp bảo vệ việc quan sát giá trị đã khởi tạo đúng cách, ngay cả trong một số tình huống tham chiếu được truyền mà không có quan hệ đồng bộ thông thường.
+
+Tuy nhiên, **không nên dùng final-field semantics như một thay thế tổng quát cho safe publication**:
+
+- Nó không biến các trường không final thành trạng thái được công bố an toàn.
+- Nó không làm các thao tác sửa đối tượng sau constructor trở nên thread-safe.
+- Nó không bảo đảm các thao tác khác của chương trình có thứ tự như khi dùng volatile, monitor hoặc lock.
+- Đối tượng không được để `this` thoát khỏi constructor trước khi hoàn tất khởi tạo.
+
+Nguyên tắc thực hành: ưu tiên đối tượng bất biến với trường `final`, không để lộ `this` khi constructor đang chạy, và vẫn dùng một cơ chế công bố rõ ràng khi chia sẻ tham chiếu giữa các luồng.
+
+## 8. Công bố qua `AtomicReference`
+
+`AtomicReference<T>` cung cấp thao tác nguyên tử trên một tham chiếu và các bảo đảm bộ nhớ tương ứng. Nó phù hợp khi cần công bố hoặc thay thế một tham chiếu mà không khóa tường minh.
+
+```java
+import java.util.concurrent.atomic.AtomicReference;
+
+final class AtomicConfigRegistry {
+    private final AtomicReference<AppConfig> current =
+            new AtomicReference<>();
+
+    public void publish(AppConfig config) {
+        current.set(config);
+    }
+
+    public AppConfig get() {
+        return current.get();
+    }
+
+    public boolean publishIfAbsent(AppConfig config) {
+        return current.compareAndSet(null, config);
+    }
+}
+```
+
+`set` và `get` có hiệu ứng bộ nhớ phù hợp để công bố tham chiếu; `compareAndSet` cho phép cập nhật có điều kiện theo thao tác nguyên tử.
+
+Lưu ý:
+
+- `AtomicReference` bảo vệ **tham chiếu** và thao tác cập nhật trên tham chiếu.
+- Nó không làm các trường mutable của đối tượng trở thành atomic hoặc thread-safe.
+- Nếu nhiều luồng cùng cập nhật cấu hình, cần xác định chính sách thắng/thua và tránh ghi đè phiên bản mới hơn ngoài ý muốn.
+- Khi không cần compare-and-set hoặc thao tác nguyên tử khác, trường volatile có thể đơn giản hơn.
+
+Ví dụ tạo snapshot bất biến rồi công bố:
+
+```java
+AppConfig next = new AppConfig("https://v2.example", 4000);
+registry.publish(next);
+```
+
+Mỗi lần tạo phiên bản mới, đối tượng hoàn tất khởi tạo trước khi được đưa vào `AtomicReference`; luồng đọc lấy tham chiếu qua `get()` theo cơ chế bộ nhớ của atomic variable.
+
+## 9. Công bố qua Executor và Future
+
+Java 5 bổ sung `ExecutorService`, `Callable` và `Future` để tổ chức thực thi tác vụ. Các API này không chỉ điều phối luồng; chúng còn định nghĩa quan hệ bộ nhớ quan trọng:
+
+- Các hành động trong luồng gửi tác vụ **trước khi submit** happens-before các hành động của tác vụ.
+- Các hành động thực hiện trong tác vụ happens-before luồng khác lấy kết quả thành công qua `Future.get()`.
+
+Ví dụ:
+
+```java
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-public class SafePublicationDemo {
-    static final class Message {
-        private int number;
-        private String text;
-
-        Message() {
-            number = 42;
-            text = "ready";
-        }
-
-        String describe() {
-            return number + ":" + text;
-        }
-    }
-
-    static final class Holder {
-        static final Message INSTANCE = new Message();
-    }
-
-    public static void main(String[] args)
-            throws InterruptedException, ExecutionException {
-        Thread holderReader = new Thread(() ->
-                System.out.println("holder=" + Holder.INSTANCE.describe()));
-        holderReader.start();
-        holderReader.join();
-
-        BlockingQueue<Message> channel = new ArrayBlockingQueue<>(1);
-        Thread queueReader = new Thread(() -> {
-            try {
-                Message message = channel.take();
-                System.out.println("queue=" + message.describe());
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException(ex);
-            }
-        });
-        queueReader.start();
-        channel.put(new Message());
-        queueReader.join();
+public class FuturePublicationDemo {
+    public static void main(String[] args) throws Exception {
+        AppConfig config = new AppConfig("https://api.example", 3000);
 
         ExecutorService executor = Executors.newSingleThreadExecutor();
         try {
-            Future<Message> future = executor.submit(Message::new);
-            Message message = future.get();
-            System.out.println("future=" + message.describe());
+            Callable<String> task = () ->
+                    config.endpoint + ":" + config.timeoutMillis;
+
+            Future<String> future = executor.submit(task);
+
+            // get() chờ kết quả và nhận kết quả sau khi task hoàn tất.
+            System.out.println(future.get());
         } finally {
             executor.shutdown();
         }
@@ -278,164 +393,213 @@ public class SafePublicationDemo {
 }
 ```
 
-Biên dịch và chạy:
+Đối tượng `config` được tạo trước khi submit. Hành động trước `submit` được công bố cho task theo hợp đồng memory consistency của ExecutorService.
 
-```shell
-javac -encoding UTF-8 SafePublicationDemo.java
-java SafePublicationDemo
+Nếu tác vụ trả về một đối tượng thay vì chuỗi, các hành động trong task trước khi hoàn tất cũng được công bố cho luồng nhận kết quả qua `Future.get()`. Dù vậy, nếu sau `get()` một luồng tiếp tục sửa đối tượng mutable trong khi luồng khác đọc, cần đồng bộ riêng cho các lần truy cập tiếp theo.
+
+**Không nhầm `Future.get()` với một thao tác đọc tham chiếu đơn thuần:** nó là điểm đồng bộ chờ kết quả hoàn tất và có bảo đảm bộ nhớ theo API.
+
+## 10. Công bố qua concurrent collections và BlockingQueue
+
+Các cấu trúc dữ liệu đồng thời của `java.util.concurrent` cung cấp hợp đồng bộ nhớ cho việc chuyển đối tượng giữa các luồng. Ví dụ, hành động trước khi đặt một đối tượng vào concurrent collection happens-before hành động truy cập hoặc lấy đối tượng đó ở luồng khác theo hợp đồng của collection.
+
+### 10.1. `ConcurrentHashMap`
+
+```java
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+
+public class MapPublicationDemo {
+    public static void main(String[] args) {
+        ConcurrentMap<String, AppConfig> configs =
+                new ConcurrentHashMap<>();
+
+        AppConfig config =
+                new AppConfig("https://service.example", 2500);
+
+        configs.put("service-A", config);
+
+        AppConfig received = configs.get("service-A");
+        System.out.println(received.endpoint);
+    }
+}
 ```
 
-Kết quả:
+`put` công bố đối tượng thông qua map đồng thời; một lần `get` quan sát mapping tương ứng theo hợp đồng của `ConcurrentMap`.
 
-```text
-holder=42:ready
-queue=42:ready
-future=42:ready
+Điều đó không cho phép sửa `config` tùy ý sau khi đưa vào map mà không đồng bộ. Concurrent collection bảo vệ thao tác trên cấu trúc map và tạo quan hệ bộ nhớ cho đối tượng được truyền qua nó; nó không tự biến giá trị thành bất biến.
+
+### 10.2. `BlockingQueue`
+
+```java
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+
+public class QueuePublicationDemo {
+    public static void main(String[] args) throws InterruptedException {
+        BlockingQueue<AppConfig> queue = new ArrayBlockingQueue<>(10);
+
+        AppConfig config = new AppConfig("https://worker.example", 1500);
+        queue.put(config);
+
+        AppConfig received = queue.take();
+        System.out.println(received.endpoint);
+    }
+}
 ```
 
-## Phân tích ví dụ
+`BlockingQueue` phù hợp với mô hình producer-consumer: producer tạo và đưa đối tượng vào queue, consumer lấy đối tượng ra. Hợp đồng memory consistency bảo đảm hành động trước khi đưa đối tượng vào queue happens-before hành động sau khi luồng khác truy cập/lấy đối tượng đó.
 
-### Vì sao các field dữ liệu cố ý không phải final?
+Nếu producer tiếp tục sửa đối tượng sau `put`, consumer có thể đồng thời đọc cùng đối tượng. Hãy chuyển giao quyền sở hữu, dùng đối tượng bất biến hoặc đồng bộ hóa những thay đổi tiếp theo.
 
-`Message.number` và `Message.text` là field thường, được ghi trong constructor.
+## 11. Constructor escape: lỗi làm hỏng cả thiết kế công bố
 
-Ví dụ làm vậy để quan sát vai trò của từng cơ chế công bố đối với dữ liệu thường, không dựa riêng vào ngữ nghĩa đặc biệt của final field.
+Ngay cả khi dùng volatile hoặc synchronized ở nơi lưu tham chiếu, việc để `this` thoát ra ngoài **trước khi constructor hoàn tất** có thể khiến luồng khác quan sát đối tượng trong lúc khởi tạo.
 
-Sau khi constructor kết thúc, chương trình không sửa các field đó nữa. `Message` không cung cấp setter và không làm lộ `this` trong khi xây dựng.
+Ví dụ không an toàn:
 
-Trong mã thiết kế đối tượng bất biến thực tế, nên sử dụng final và các biện pháp bất biến phù hợp thay vì cố ý để field thường chỉ vì ví dụ đã công bố an toàn.
+```java
+import java.util.function.Consumer;
 
-Từ khóa final trên **lớp** `Message` ngăn kế thừa lớp; nó không tự biến hai field thường của Message thành final.
+class EscapingService {
+    private final String name;
 
-### Nhánh holder
+    EscapingService(Consumer<EscapingService> registrar) {
+        registrar.accept(this); // this thoát ra khi constructor chưa xong
+        name = "worker";
+    }
 
-Luồng `holderReader` truy cập `Holder.INSTANCE`. Đối tượng được tạo và gắn vào static field trong quá trình khởi tạo Holder.
-
-Lời gọi `join` sau đó giúp main đợi lượt quan sát hoàn tất trước khi tiếp tục phần kế tiếp, nên ba dòng output có thứ tự rõ ràng.
-
-### Nhánh queue
-
-Luồng nhận được khởi động trước, rồi main mới tạo Message và đưa vào hàng đợi. Vì thế không thể giải thích việc công bố Message này chỉ bằng “đối tượng đã được tạo trước Thread.start”.
-
-Điểm nối cho trạng thái của Message trong nhánh này là `put` và `take` của hàng đợi.
-
-Nếu luồng nhận đang chờ và bị interrupt, nó khôi phục cờ interrupt rồi báo lỗi trong ví dụ. Lượt chạy bình thường không tạo interruption, nên in đầy đủ dữ liệu đã được chuyển qua hàng đợi.
-
-### Nhánh future
-
-Tác vụ chạy ở executor tạo một Message mới. Main nhận kết quả qua `future.get()` rồi mới gọi `describe()`.
-
-`finally` gọi `shutdown()` để executor không giữ tài nguyên sau khi ví dụ đã hoàn thành việc sử dụng. Việc shutdown không phải thao tác công bố kết quả; `get()` đã đảm nhiệm quan hệ nhận kết quả trong giao thức này.
-
-## Thread.start và Thread.join tạo quan hệ theo hai hướng khác nhau
-
-Nếu một đối tượng được chuẩn bị trước khi gọi `thread.start()`, các hành động trước start được liên kết tới các hành động trong luồng mới theo JMM.
-
-Hướng này là:
-
-```text
-Luong tao: chuan bi du lieu -> start
-                                  |
-                                  v
-                            Luong moi doc
+    String name() {
+        return name;
+    }
+}
 ```
 
-Ngược lại, khi một luồng hoàn tất và một luồng khác đã phát hiện việc hoàn tất bằng `join` thích hợp, các hành động của luồng đã kết thúc được liên kết tới phía tiếp tục sau join.
+Nếu `registrar` lưu và công bố tham chiếu cho luồng khác, luồng đó có thể gọi `name()` trước khi constructor gán `name`. Việc registry có đồng bộ tham chiếu cũng không thể biến thao tác đăng ký xảy ra **trước lần gán cuối constructor** thành hành động đã hoàn tất.
 
-Hai bảo đảm không có nghĩa mọi cập nhật trong tương lai giữa hai luồng đều tự đồng bộ. Nếu sau start các luồng tiếp tục dùng chung dữ liệu có thể thay đổi, vẫn cần cơ chế phù hợp.
+Các dạng `this` escape thường gặp:
 
-Với `join` có hạn chờ, phải phân biệt việc đã xác nhận luồng kết thúc với việc chỉ hết thời gian chờ. Không coi “đã gọi một hàm join nào đó” là bằng chứng tác vụ đã hoàn tất.
+- Đăng ký listener hoặc callback truyền `this` ngay trong constructor.
+- Khởi chạy thread hoặc submit task dùng `this` trước khi constructor hoàn tất.
+- Gán `this` vào trường static hoặc collection dùng chung trong constructor.
+- Gọi phương thức có thể override từ constructor, khiến lớp con được sử dụng trước khi khởi tạo xong.
 
-Trong bài, mọi lời gọi join đều dùng để chờ luồng ví dụ kết thúc, không tạo một giao thức quay vòng cho dữ liệu thay đổi liên tục.
+Cách khắc phục: hoàn tất khởi tạo trước, sau đó mới đăng ký hoặc công bố đối tượng:
 
-## Final field có bảo đảm riêng nhưng không thay thế mọi cơ chế công bố
+```java
+final class Service {
+    private final String name;
 
-Một đối tượng được xây dựng đúng cách, không làm tham chiếu `this` thoát ra trong constructor, có bảo đảm đặc biệt về các final field theo JMM.
+    Service() {
+        name = "worker";
+    }
 
-Điều này rất quan trọng với thiết kế bất biến. Tuy nhiên, không nên rút gọn thành “chỉ cần một final field là mọi field trong mọi đối tượng liên quan đều an toàn”.
+    void register(Consumer<Service> registrar) {
+        registrar.accept(this); // Gọi sau khi constructor đã hoàn tất
+    }
+}
+```
 
-Cần giữ rõ:
+Ở ví dụ sửa, caller chỉ có thể gọi `register` sau khi đã nhận được một instance được tạo xong. Vẫn cần bảo đảm registrar công bố tham chiếu qua một cơ chế đồng bộ nếu callback được dùng ở luồng khác.
 
-- Final field có ngữ nghĩa riêng.
-- Field thường có thể cần quan hệ happens-before thích hợp.
-- Tham chiếu final không tự làm đối tượng được tham chiếu bất biến.
-- Việc sửa đối tượng sau xây dựng không được tự bao phủ bởi bảo đảm ban đầu.
+## 12. Double-checked locking trong Java hiện đại
 
-Bài tập trung vào công bố qua cơ chế đồng bộ hóa để có đường giải thích rõ cho toàn bộ trạng thái đã chuẩn bị. Ngữ nghĩa chi tiết của final field nằm tại [JLS §17.5](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.5).
+Một ví dụ thường được nhắc tới khi học công bố đối tượng là **double-checked locking** (DCL). Cách viết DCL cũ không có `volatile` là không an toàn. Từ Java 5, JMM đã quy định lại ngữ nghĩa volatile để DCL có thể được triển khai đúng khi tham chiếu được khai báo volatile.
 
-## Tránh để this thoát ra trước khi hoàn tất xây dựng
+Ví dụ hợp lệ:
 
-Một đối tượng có thể bị công bố quá sớm nếu constructor:
+```java
+public final class LazyConfig {
+    private static volatile AppConfig instance;
 
-- Ghi `this` vào một nơi dùng chung.
-- Đăng ký một callback có thể được gọi ngay từ luồng khác.
-- Khởi động một luồng dùng chính đối tượng trước khi trạng thái cần thiết hoàn tất.
-- Gọi mã bên ngoài có thể giữ lại tham chiếu tới đối tượng đang xây dựng.
+    private LazyConfig() {
+    }
 
-Nếu luồng khác truy cập giữa quá trình xây dựng, một cơ chế dùng về sau không tự sửa lại những gì đã bị quan sát quá sớm.
+    public static AppConfig getInstance() {
+        AppConfig result = instance;
 
-Một cách tổ chức dễ kiểm soát là:
+        if (result == null) {
+            synchronized (LazyConfig.class) {
+                result = instance;
 
-1. Hoàn thành constructor.
-2. Hoàn tất các bước chuẩn bị thuộc hợp đồng đối tượng.
-3. Sau đó mới đăng ký, khởi động hoặc công bố bằng cơ chế đã chọn.
+                if (result == null) {
+                    result = new AppConfig("https://api.example", 3000);
+                    instance = result;
+                }
+            }
+        }
 
-Không phải mọi việc đăng ký callback đều lập tức gây lỗi, nhưng phải biết callback có thể được gọi khi nào và có làm lộ đối tượng cho nơi khác trước thời điểm an toàn hay không.
+        return result;
+    }
+}
+```
 
-## Công bố an toàn không đồng nghĩa sở hữu duy nhất hoặc an toàn cho mọi cập nhật
+Vai trò của `volatile`:
 
-Sau khi một Message đi qua hàng đợi:
+- Ngăn các lần đọc/ghi tham chiếu bị tối ưu theo cách phá vỡ quan hệ công bố mà DCL cần.
+- Ghi tham chiếu sau khi đối tượng được khởi tạo công bố các thao tác khởi tạo trước đó.
+- Luồng đọc volatile nhìn thấy tham chiếu đã công bố và trạng thái khởi tạo được bảo đảm.
 
-- Bên nhận có thể đọc trạng thái trước công bố đúng cách.
-- Bên gửi có thể vẫn giữ tham chiếu đến cùng Message.
-- Nếu cả hai cùng sửa, cần quy tắc mới.
+DCL vẫn làm mã phức tạp hơn. Nếu không cần khởi tạo lazy theo điều kiện đặc biệt, **initialization-on-demand holder** ở phần 6 thường ngắn và ít rủi ro hơn. Không sao chép mẫu DCL không có volatile từ tài liệu cũ.
 
-Các lựa chọn thiết kế phổ biến:
+## 13. Chọn cơ chế công bố theo tình huống
 
-| Mô hình | Điều cần giữ |
-| --- | --- |
-| Bất biến sau công bố | Không sửa trạng thái được chia sẻ; bảo vệ nội dung tham chiếu sâu |
-| Chuyển quyền sở hữu | Bên gửi không tiếp tục dùng đối tượng như dữ liệu có thể thay đổi của mình |
-| Trạng thái có khóa | Mọi truy cập liên quan giữ cùng giao thức khóa |
-| Ảnh chụp được thay thế | Tạo trạng thái mới rồi công bố; phía đọc dùng một ảnh chụp nhất quán |
-| Cấu trúc đồng thời | Dùng đúng thao tác ghép do API cung cấp |
+| Tình huống | Cơ chế nên cân nhắc | Điều cần bảo đảm |
+| --- | --- | --- |
+| Cấu hình được tạo một lần, dùng chung toàn ứng dụng | Static initialization hoặc holder pattern | Để JVM bảo đảm khởi tạo lớp |
+| Tham chiếu cấu hình có thể được thay thế | Trường `volatile` | Ghi trước, đọc qua cùng trường volatile |
+| Cần cập nhật tham chiếu có điều kiện | `AtomicReference` | Dùng `set/get/compareAndSet` theo chính sách cập nhật |
+| Nhiều thao tác đọc/ghi phải cùng bảo vệ một invariant | `synchronized` hoặc `Lock` | Mọi truy cập liên quan đi qua cùng khóa |
+| Gửi đối tượng cho một tác vụ nền | `ExecutorService.submit` và `Future.get` | Hoàn tất khởi tạo trước khi submit; dùng kết quả qua Future |
+| Chuyển đối tượng giữa producer và consumer | `BlockingQueue` | Đưa vào và lấy ra qua cùng queue |
+| Lưu giá trị theo khóa cho nhiều luồng | `ConcurrentHashMap` | Truy cập mapping qua concurrent map |
+| Đối tượng cấu hình không thay đổi sau tạo | Trường `final` kết hợp công bố rõ ràng | Constructor không để `this` thoát sớm |
 
-Một collection an toàn luồng không tự bảo vệ từng đối tượng phần tử có thể thay đổi. Một field volatile chứa tham chiếu cũng không tự khóa mọi phương thức của đối tượng được trỏ tới.
+Không có một cơ chế duy nhất phù hợp mọi trường hợp. Hãy bắt đầu từ **quyền sở hữu và vòng đời của đối tượng**:
 
-## Quy trình tự kiểm tra một thiết kế công bố
+- Ai tạo đối tượng?
+- Ai được quyền thay đổi?
+- Luồng nào nhận tham chiếu?
+- Có cần nhìn thấy phiên bản mới không?
+- Có cần một nhóm thao tác phải nguyên tử không?
 
-1. Liệt kê các field cần được hoàn tất trước khi bên nhận sử dụng.
-2. Xác định lúc nào tham chiếu bắt đầu có thể được luồng khác tiếp cận.
-3. Chỉ rõ thao tác công bố: gán volatile, nhả khóa, put, kết quả tác vụ hoặc khởi tạo lớp.
-4. Chỉ rõ thao tác tiếp nhận tương ứng.
-5. Vẽ đường happens-before từ ghi trạng thái đến đọc trạng thái.
-6. Xem có cập nhật nào sau công bố hoặc đường truy cập nào đi ngoài giao thức không.
-7. Xác định yêu cầu chờ, hủy và báo lỗi độc lập với yêu cầu bộ nhớ.
+Nếu đối tượng bất biến và chỉ công bố một lần, thiết kế thường đơn giản hơn. Nếu đối tượng mutable và nhiều luồng cùng sửa, cần một giao thức đồng bộ đầy đủ cho toàn bộ trạng thái, không chỉ cho tham chiếu.
 
-Nếu không vẽ được điểm tiếp nhận, đừng thay bằng lý do “đã chờ đủ lâu” hoặc “tham chiếu được gán nguyên tử”.
+## 14. Những lỗi thường gặp
 
-Tính nguyên tử của một phép gán tham chiếu và khả năng quan sát trạng thái đối tượng là hai phần khác nhau của lập luận.
+| Sai lầm | Vì sao không an toàn hoặc không đúng ý định? | Hướng xử lý |
+| --- | --- | --- |
+| Gán vào trường thường rồi đọc từ luồng khác | Không có quan hệ happens-before cho lần đọc/ghi đó | Dùng volatile, cùng monitor, lock hoặc cơ chế đồng thời |
+| Chỉ synchronized setter, getter không đồng bộ | Getter không khóa cùng monitor nên thiếu quan hệ đồng bộ tương ứng | Đồng bộ cả hai phía hoặc dùng volatile |
+| Dùng volatile reference rồi sửa trường object tùy ý | Volatile công bố tham chiếu, không tự đồng bộ các lần sửa sau đó | Dùng object bất biến hoặc đồng bộ trạng thái mutable |
+| Nghĩ final field làm toàn bộ object thread-safe | Ngữ nghĩa final bảo vệ khởi tạo trường final theo điều kiện, không bảo vệ mọi trạng thái | Kết hợp thiết kế bất biến và công bố phù hợp |
+| Đưa `this` ra ngoài từ constructor | Luồng khác có thể thấy object trước khi khởi tạo hoàn tất | Hoàn tất constructor rồi mới đăng ký/công bố |
+| Dùng DCL nhưng quên volatile | Không có bảo đảm cần thiết cho mẫu DCL | Dùng volatile đúng hoặc holder pattern |
+| Dùng concurrent map nhưng sửa value mutable không đồng bộ | Map bảo vệ mapping, không bảo vệ nội dung object sau khi lấy ra | Dùng value immutable hoặc khóa riêng |
+| Kiểm tra rồi mới lấy queue bằng hai thao tác rời | Trạng thái có thể thay đổi giữa kiểm tra và lấy | Dùng thao tác nguyên tử phù hợp như poll/take |
+| Cho rằng submit task đồng nghĩa mọi sửa đổi sau submit cũng được công bố | Quan hệ chỉ bao phủ các hành động trước submit | Hoàn tất dữ liệu trước submit hoặc dùng đồng bộ khác |
+| Nghĩ unmodifiable collection là cơ chế công bố an toàn | Lớp bọc chỉ chặn sửa qua view, không tạo happens-before | Dùng cơ chế đồng bộ cho việc truyền tham chiếu |
 
-## Lỗi phổ biến và cách phát hiện
+## 15. Bài tập thực hành
 
-| Hiểu nhầm | Điều cần kiểm tra |
-| --- | --- |
-| Tham chiếu khác null là đối tượng đã công bố an toàn | Cơ chế tạo quan hệ với các ghi trong constructor là gì? |
-| Chỉ bên ghi synchronized là đủ | Bên đọc có dùng cùng khóa không? |
-| Gán volatile sau khi đã làm lộ this là sửa được mọi thứ | Có quan sát sớm nào đã xảy ra không? |
-| Hàng đợi sao chép dữ liệu cho bên nhận | Hai phía có đang giữ cùng tham chiếu không? |
-| Future hoàn tất thì mọi thao tác đọc tùy ý đều tương đương get | API nào cung cấp bảo đảm nhận kết quả đang dùng? |
-| Static final làm mọi dữ liệu sâu bất biến | Đối tượng và nội dung tham chiếu có còn thay đổi không? |
-| Công bố ban đầu đúng là mọi cập nhật sau cũng đúng | Giao thức cho lần sửa mới là gì? |
-| Test nhiều lần ra đúng là thay cho JMM | Đường happens-before cụ thể nằm ở đâu? |
+**Bài tập 1 — Nhận diện publication không an toàn.** Tạo lớp có trường `AppConfig config` thường, một phương thức gán ở luồng A và một phương thức đọc ở luồng B. Giải thích vì sao không có bảo đảm visibility chỉ từ thứ tự chạy mà bạn mong đợi. Sửa bằng `volatile`.
 
-## Thực hành kiểm chứng
+**Bài tập 2 — Đồng bộ cùng monitor.** Viết registry có `publish` và `get` dùng `synchronized` trên cùng đối tượng. Sau đó bỏ synchronized ở getter và giải thích quan hệ happens-before nào bị mất.
 
-1. Chạy chương trình và gắn mỗi dòng output với đúng cơ chế công bố.
-2. Vẽ đường từ constructor Message đến `describe()` trong nhánh queue; giải thích vì sao Thread.start không phải điểm công bố Message đó.
-3. Chuyển nhánh future sang tạo Message trước submit rồi để tác vụ đọc nó; xác định bảo đảm theo hướng gửi tác vụ.
-4. Viết một nơi lưu Message dùng volatile và lấy một bản tham chiếu cục bộ trước khi đọc các field.
-5. Viết một nơi lưu dùng khóa chung, rồi chỉ ra vì sao một hàm đọc bỏ khóa làm mất lập luận đang có.
-6. Thêm một thao tác sửa sau công bố vào bản thử nghiệm và xác định rõ cơ chế còn thiếu trước khi chạy; không yêu cầu lỗi phải tái hiện trong từng lượt.
+**Bài tập 3 — Thay thế cấu hình.** Dùng `AtomicReference<AppConfig>` để công bố phiên bản mới. Thử `compareAndSet` nhằm chỉ cho phép khởi tạo lần đầu. So sánh với trường volatile nếu chỉ cần thay thế tham chiếu.
 
-Điều cần nắm là **hoàn tất trạng thái, công bố qua một cơ chế có bảo đảm và tiếp nhận đúng cơ chế ấy**. Sau đó, mọi thay đổi mới vẫn phải tuân theo mô hình chia sẻ mà thiết kế lựa chọn.
+**Bài tập 4 — Future.** Tạo đối tượng cấu hình, submit một `Callable` đọc nó, lấy kết quả bằng `Future.get()`. Xác định hành động nào xảy ra trước submit và hành động nào được công bố khi get trả kết quả.
+
+**Bài tập 5 — Constructor escape.** Tạo một lớp đăng ký `this` vào callback ngay trong constructor. Chuyển việc đăng ký sang phương thức được gọi sau khi tạo instance. Giải thích vì sao dùng volatile trong registry không sửa được thứ tự khởi tạo sai.
+
+**Bài tập 6 — Chọn cơ chế.** Với bốn tình huống: cấu hình singleton, cấu hình có thể thay thế, registry nhiều thao tác cần invariant, và hàng đợi producer-consumer; chọn lần lượt holder pattern, volatile/AtomicReference, synchronized/Lock và BlockingQueue. Giải thích giới hạn của từng lựa chọn.
+
+## 16. Ghi nhớ
+
+- **Safe publication** bảo đảm luồng nhận nhìn thấy tham chiếu cùng trạng thái khởi tạo đã được công bố theo JMM; cốt lõi là tạo được quan hệ **happens-before**.
+- Dùng cùng monitor với `synchronized`, cùng `Lock`, hoặc ghi/đọc cùng trường `volatile` để công bố tham chiếu theo đúng hợp đồng bộ nhớ.
+- Static initialization, holder pattern, `AtomicReference`, Executor/Future, concurrent collections và BlockingQueue đều cung cấp các cơ chế công bố có quy tắc bộ nhớ rõ ràng.
+- Thiết kế đối tượng bất biến với trường `final`, constructor hoàn tất trước khi công bố và **không để `this` escape** trong quá trình khởi tạo.
+- Công bố an toàn trạng thái ban đầu **không đồng nghĩa** đối tượng mutable trở thành thread-safe; các lần sửa/đọc sau đó vẫn cần giao thức đồng bộ.
+- Chọn cơ chế theo vòng đời, quyền sở hữu và kiểu truy cập; không dùng volatile, atomic hay concurrent collection như một giải pháp chung cho mọi race condition.
+

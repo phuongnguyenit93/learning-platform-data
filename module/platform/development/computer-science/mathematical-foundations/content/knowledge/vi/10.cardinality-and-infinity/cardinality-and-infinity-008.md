@@ -1,540 +1,313 @@
 # Nguyên lý chuồng bồ câu nhìn từ quan hệ giữa hai lực lượng
 
-Nếu 13 người được phân loại theo 12 tháng sinh, phải có ít nhất hai người cùng tháng sinh. Không cần biết từng người sinh tháng nào và không cần giả sử các tháng có xác suất như nhau.
+Nguyên lý chuồng bồ câu phát biểu một sự thật đơn giản về số lượng: nếu phân `n+1` đối tượng vào `n` ngăn, ít nhất một ngăn phải chứa từ hai đối tượng trở lên. Ý nghĩa sâu hơn của nguyên lý nằm ở quan hệ giữa lực lượng của hai tập hợp. Khi một tập hữu hạn có nhiều phần tử hơn tập đích, không thể gán mỗi phần tử nguồn tới một phần tử đích khác nhau. Bất kỳ phép gán nào cũng phải có ít nhất hai đầu vào chung một đầu ra.
 
-Lý do là không thể gán 13 đối tượng vào 12 vị trí mà mọi vị trí đều nhận nhiều nhất một đối tượng. Đây là **nguyên lý chuồng bồ câu**.
+Cách nhìn bằng hàm số và lực lượng giúp ta nhận ra nguyên lý này trong nhiều bài toán khoa học máy tính: va chạm hàm băm, phân nhóm dữ liệu, giới hạn số mã định danh, phân phối tác vụ và chứng minh sự tồn tại của hai phần tử có cùng một thuộc tính. Đây là một công cụ chứng minh tồn tại: ta không nhất thiết phải chỉ ra chính xác hai đối tượng nào trùng nhau, nhưng có thể chứng minh chắc chắn rằng một cặp như vậy phải tồn tại.
 
-Nhìn bằng ngôn ngữ hàm và lực lượng, nguyên lý nói rằng khi tập đầu vào lớn hơn tập đích, một phép gán không thể đơn ánh. Cách nhìn này giúp mở rộng từ những bài toán đếm đơn giản sang mã hóa, số dư, đồ thị và một số trường hợp vô hạn.
+## 1. Lực lượng của tập hữu hạn
 
-## 1. Mô hình bằng một hàm gán
+Lực lượng của một tập hữu hạn `A`, ký hiệu `|A|`, là số phần tử phân biệt của tập đó. Ví dụ:
 
-Gọi:
+\[
+A=\{a,b,c\}\quad\Rightarrow\quad |A|=3.
+\]
 
-- $A$: tập đối tượng cần phân loại, các “bồ câu”.
-- $B$: tập nhóm hoặc vị trí nhận, các “chuồng”.
-- $f:A\to B$: phép gán mỗi đối tượng vào đúng một nhóm.
+Hai tập hữu hạn có cùng lực lượng nếu có thể ghép từng phần tử của tập này với đúng một phần tử của tập kia và không bỏ sót phần tử nào. Phép ghép đó là một song ánh.
 
-Hai đối tượng phân biệt cùng nhóm nghĩa là:
+Với các tập hữu hạn:
 
-$$
-\exists x,y\in A:\quad
-x\ne y\land f(x)=f(y).
-$$
+- Nếu `|A| = |B|`, tồn tại một song ánh giữa `A` và `B`.
+- Nếu `|A| ≤ |B|`, tồn tại một đơn ánh từ `A` vào `B`.
+- Nếu `|A| > |B|`, không tồn tại đơn ánh từ `A` vào `B`.
 
-Đây chính là phủ định của việc $f$ đơn ánh.
+Điều cuối là nền tảng của nguyên lý chuồng bồ câu. Một tập nguồn có nhiều phần tử hơn tập đích không thể gán mỗi phần tử nguồn tới một đích riêng biệt.
 
-Nếu lực lượng của $A$ lớn hơn lực lượng của $B$, không thể có một đơn ánh từ $A$ vào $B$. Vì vậy mọi phép gán $f$ đều phải có một cặp trùng đầu ra.
+## 2. Phát biểu cơ bản của nguyên lý chuồng bồ câu
 
-Câu chuyện bồ câu chỉ là cách gọi. Đối tượng có thể là người, bản ghi, chuỗi, đỉnh đồ thị hoặc những giá trị trung gian được tạo từ dữ liệu.
+Nếu đặt `n+1` đối tượng vào `n` ngăn, thì ít nhất một ngăn chứa ít nhất hai đối tượng.
 
-## 2. Phiên bản hữu hạn cơ bản
+Có thể viết bằng lực lượng:
 
-Giả sử:
+\[
+|A|=n+1,\quad |B|=n,
+\]
 
-$$
-|A|=N,\qquad |B|=k,
-$$
+và nếu mỗi đối tượng trong `A` được gán vào một ngăn trong `B` bởi hàm `f:A→B`, thì tồn tại hai phần tử phân biệt `a₁,a₂∈A` sao cho:
 
-với $k\ge1$ và $N>k$.
+\[
+a_1\ne a_2\quad\text{và}\quad f(a_1)=f(a_2).
+\]
 
-Khi đó, với mọi hàm $f:A\to B$, có ít nhất hai phần tử phân biệt của $A$ có cùng ảnh.
+Nói cách khác, hàm `f` không thể đơn ánh.
 
-### 2.1. Chứng minh bằng đơn ánh
+**Ví dụ trực quan:** có 13 người và 12 tháng trong năm. Gán mỗi người vào tháng sinh của họ. Vì số người nhiều hơn số tháng, phải có ít nhất hai người sinh cùng tháng. Nguyên lý bảo đảm sự tồn tại của cặp người đó mà không cần biết ngày sinh cụ thể.
 
-Nếu không có cặp trùng ảnh, $f$ là đơn ánh. Nhưng đơn ánh giữa hai tập hữu hạn đòi:
+Nguyên lý không nói rằng tất cả đối tượng phải dồn vào một ngăn, cũng không cho biết ngăn nào chứa nhiều nhất. Nó chỉ bảo đảm có ít nhất một ngăn nhận từ hai đối tượng trở lên.
 
-$$
-|A|\le|B|,
-$$
+## 3. Chứng minh bằng quan hệ giữa hai lực lượng
 
-trái với $N>k$.
+Giả sử có `n+1` đối tượng và `n` ngăn. Mỗi đối tượng được đặt vào đúng một ngăn. Ta muốn chứng minh có ít nhất hai đối tượng nằm trong cùng một ngăn.
 
-Vậy phải có cặp trùng ảnh.
+Giả sử ngược lại rằng mỗi ngăn chứa nhiều nhất một đối tượng. Khi đó tổng số đối tượng trong tất cả `n` ngăn không vượt quá:
 
-### 2.2. Chứng minh bằng số lượng trong từng nhóm
+\[
+1+1+\cdots+1=n.
+\]
 
-Với mỗi $b\in B$, đặt:
+Nhưng ban đầu có `n+1` đối tượng. Ta thu được mâu thuẫn. Vì vậy, phải có ít nhất một ngăn chứa ít nhất hai đối tượng.
 
-$$
-A_b=\{x\in A\mid f(x)=b\}.
-$$
+Có thể diễn đạt bằng hàm. Gọi `A` là tập đối tượng, `B` là tập ngăn và `f:A→B` gán mỗi đối tượng tới ngăn chứa nó. Nếu không có hai đối tượng nào chung ngăn, `f` phải đơn ánh. Nhưng `|A|>|B|`, nên không thể tồn tại đơn ánh như vậy. Do đó `f` không đơn ánh, tức tồn tại `a₁≠a₂` mà `f(a₁)=f(a₂)`.
 
-Các tập $A_b$ rời nhau và hợp lại thành $A$, vì mỗi đối tượng được gán vào đúng một nhóm. Do đó:
+Chứng minh này cho thấy nguyên lý chuồng bồ câu thực chất là hệ quả của định nghĩa đơn ánh và quan hệ lực lượng giữa hai tập hữu hạn.
 
-$$
-N=\sum_{b\in B}|A_b|.
-$$
+## 4. Phiên bản tổng quát: phân phối nhiều đối tượng vào nhiều ngăn
 
-Nếu mọi nhóm có nhiều nhất một đối tượng, tổng không vượt $k$, trái với $N>k$.
+Giả sử có `N` đối tượng được phân vào `k` ngăn, với `k>0`. Khi đó ít nhất một ngăn chứa không ít hơn:
 
-Hai chứng minh diễn đạt cùng một trở ngại: số vị trí đích không đủ để giữ riêng tất cả đầu vào.
-
-## 3. Các giả thiết phải khớp với cách đếm
-
-### 3.1. Mỗi đối tượng phải có một nhóm được xác định
-
-Nếu một đối tượng chưa được gán nhóm, chưa có hàm trên toàn bộ $A$. Nếu nó được tính nhiều lần qua các nhóm chồng lấn, tổng số lượt xuất hiện có thể không bằng số đối tượng.
-
-Muốn áp dụng cách đếm trên, phải xác định một phép gán cho từng đối tượng. Các nhóm dưới dạng nghịch ảnh của hàm khi đó tự rời nhau.
-
-### 3.2. Nhóm rỗng vẫn được phép
-
-Không cần mọi nhóm có đối tượng. Một số nhóm rỗng càng không giúp tránh việc nhóm khác phải nhận nhiều đối tượng khi $N>k$.
-
-### 3.3. N không vượt k không bảo đảm không có va chạm
-
-Với 5 người và 12 tháng, vẫn có thể cả 5 người cùng tháng sinh.
-
-Điều kiện $N>k$ bảo đảm va chạm trong mọi cách gán. Khi điều kiện đó không đúng, va chạm có thể có hoặc không.
-
-### 3.4. Trường hợp không có nhóm
-
-Nếu $A\ne\varnothing$ mà $B=\varnothing$, không tồn tại hàm toàn phần $A\to B$. Vì vậy phiên bản phân nhóm thông thường giả sử $k\ge1$.
-
-Nếu không có đối tượng, mọi nhóm đều có 0 đối tượng; những kết luận số lượng phải được đọc theo trường hợp biên đó.
-
-## 4. Phiên bản tổng quát: một nhóm có ít nhất trần N chia k đối tượng
-
-Với $N\ge0$, $k\ge1$, khi gán $N$ đối tượng vào $k$ nhóm, có ít nhất một nhóm chứa:
-
-$$
-\left\lceil\frac Nk\right\rceil
-$$
-
-đối tượng hoặc nhiều hơn.
-
-### 4.1. Lập luận từ trung bình
-
-Nếu mọi nhóm đều có ít hơn $N/k$ đối tượng, tổng số đối tượng sẽ nhỏ hơn $N$. Vì vậy nhóm đông nhất phải có số lượng ít nhất $N/k$.
-
-Số lượng là số nguyên, nên phải ít nhất:
-
-$$
-\left\lceil\frac Nk\right\rceil.
-$$
-
-Ví dụ, 20 sinh viên chia vào 6 nhóm thì có nhóm ít nhất:
-
-$$
-\left\lceil\frac{20}{6}\right\rceil=4
-$$
-
-người.
-
-### 4.2. Cận này không thể tăng trong mọi trường hợp
-
-Viết:
-
-$$
-N=qk+r,\qquad0\le r<k.
-$$
-
-Ta có thể phân:
-
-- $r$ nhóm nhận $q+1$ đối tượng.
-- $k-r$ nhóm nhận $q$ đối tượng.
-
-Khi $r=0$, nhóm lớn nhất có $q$ đối tượng. Khi $r>0$, nhóm lớn nhất có $q+1$. Cả hai đúng bằng $\lceil N/k\rceil$.
-
-Vì có cách phân đạt đúng cận, chỉ dựa vào $N,k$ không thể buộc một nhóm đông hơn nữa.
-
-### 4.3. Cận ở phía ít nhất
-
-Cũng có ít nhất một nhóm chứa không quá:
-
-$$
-\left\lfloor\frac Nk\right\rfloor
-$$
-
-đối tượng. Nếu mọi nhóm đều đông hơn mức trung bình, tổng sẽ lớn hơn $N$.
-
-Đây là hai kết luận về sự tồn tại của một nhóm đông và một nhóm ít, không nói mọi nhóm đều gần bằng nhau.
-
-## 5. Ngưỡng để bảo đảm có r đối tượng cùng nhóm
-
-Muốn chắc chắn có một nhóm chứa ít nhất $r$ đối tượng, với $r\ge1$, một ngưỡng đủ và sắc là:
-
-$$
-N\ge k(r-1)+1.
-$$
-
-Nếu mỗi nhóm có nhiều nhất $r-1$ đối tượng, tổng tối đa chỉ là:
-
-$$
-k(r-1).
-$$
-
-Thêm một đối tượng buộc một nhóm vượt mức đó.
-
-| Số nhóm $k$ | Muốn có ít nhất $r$ cùng nhóm | Số đối tượng tối thiểu bảo đảm |
-|---:|---:|---:|
-| 12 tháng | 2 người | 13 |
-| 12 tháng | 3 người | 25 |
-| 256 mã | 2 đối tượng | 257 |
-| 4 nhóm | 3 đối tượng | 9 |
-
-Tại đúng $k(r-1)$ đối tượng, vẫn có cách mỗi nhóm nhận $r-1$ đối tượng, nên chưa thể bảo đảm nhóm có $r$.
-
-Nguyên lý đưa ra một bảo đảm với mọi cách gán, không cần giả thiết ngẫu nhiên hoặc phân bố đều.
-
-## 6. Nhóm có sức chứa khác nhau
-
-Giả sử mỗi nhóm $b\in B$ có sức chứa nguyên không âm $c_b$.
-
-Nếu:
-
-$$
-|A|>\sum_{b\in B}c_b,
-$$
-
-thì mọi phép gán đều có ít nhất một nhóm nhận nhiều hơn sức chứa của nó.
-
-Nếu ngược lại mọi nhóm đều thỏa $|A_b|\le c_b$, cộng các bất đẳng thức sẽ cho:
-
-$$
-|A|=\sum_b|A_b|\le\sum_b c_b,
-$$
-
-mâu thuẫn với giả thiết.
-
-Ví dụ, ba vùng lưu trữ có thể nhận tối đa 2, 3 và 4 đối tượng theo mô hình. Tổng sức chứa là 9. Không thể gán 10 đối tượng mà mọi vùng đều giữ trong giới hạn.
-
-Phiên bản này không yêu cầu các nhóm có cùng mức giới hạn. Nó vẫn dựa trên việc tổng các sức chứa không đủ cho số đối tượng.
-
-## 7. Ứng dụng mã hóa và va chạm
-
-Có đúng:
-
-$$
-2^b
-$$
-
-chuỗi bit độ dài $b$.
-
-Nếu mỗi đối tượng phải được gán một mã như vậy, ta có hàm:
-
-$$
-code:A\to\{0,1\}^b.
-$$
-
-Nếu:
-
-$$
-|A|>2^b,
-$$
-
-thì hàm không thể đơn ánh. Phải có hai đối tượng phân biệt cùng mã.
-
-### 7.1. Ví dụ 8 bit
-
-Có 256 mã 8 bit. Với 257 đối tượng, va chạm là không tránh được.
-
-Với 1.000 đối tượng, còn bảo đảm có một mã được dùng bởi ít nhất:
-
-$$
-\left\lceil\frac{1000}{256}\right\rceil=4
-$$
+\[
+\boxed{\left\lceil\frac{N}{k}\right\rceil}
+\]
 
 đối tượng.
 
-### 7.2. Kết luận tồn tại chưa chỉ ra cặp cụ thể
+Đây là nguyên lý chuồng bồ câu tổng quát. Dấu trần xuất hiện vì số đối tượng trong mỗi ngăn là số nguyên; nếu trung bình không nguyên, một ngăn phải đạt ít nhất số nguyên kế tiếp.
 
-Nguyên lý cho biết phải có va chạm, nhưng bản thân phép đếm chưa xác định hai đối tượng nào trùng mã hoặc cần bao nhiêu công sức để tìm chúng.
+**Chứng minh:** giả sử mọi ngăn đều chứa ít hơn `⌈N/k⌉` đối tượng. Vì số lượng là số nguyên, mỗi ngăn chứa nhiều nhất `⌈N/k⌉ - 1`. Tổng số đối tượng do đó không vượt quá:
 
-Nếu các mã của một danh sách hữu hạn đã được cung cấp và có thể so sánh, một thuật toán lưu mã đã gặp có thể tạo nhân chứng khi phát hiện lần lặp. Đó là bước xây dựng thêm trên cơ sở bài toán cụ thể.
+\[
+k\left(\left\lceil\frac Nk\right\rceil-1\right)<N,
+\]
 
-Có đủ số mã cũng chưa bảo đảm một phép gán cụ thể không va chạm. Muốn mã hóa đơn ánh, phải kiểm tra hoặc chứng minh chính quy tắc gán.
+mâu thuẫn với việc đã phân đủ `N` đối tượng. Vì vậy có ít nhất một ngăn chứa ít nhất `⌈N/k⌉` đối tượng.
 
-## 8. Ứng dụng số dư: một đoạn liên tiếp có tổng chia hết cho n
+Ví dụ, phân 23 tác vụ vào 5 máy chủ. Ít nhất một máy chủ nhận:
 
-### 8.1. Phát biểu
+\[
+\left\lceil\frac{23}{5}\right\rceil=5
+\]
 
-Cho $n\ge1$ và $n$ số nguyên:
+tác vụ.
 
-$$
-a_1,a_2,\ldots,a_n.
-$$
+### Dạng giới hạn sức chứa
 
-Luôn tồn tại một đoạn liên tiếp không rỗng có tổng chia hết cho $n$.
+Một cách phát biểu tương đương rất hữu ích là: nếu mỗi ngăn chứa nhiều nhất `r` đối tượng, tổng số đối tượng không vượt quá `kr`. Do đó, nếu:
 
-Ở đây, các “bồ câu” không phải trực tiếp các số $a_i$. Ta tạo các đối tượng trung gian phù hợp.
+\[
+N>kr,
+\]
 
-### 8.2. Dùng các tổng tiền tố
+thì phải có ít nhất một ngăn chứa từ `r+1` đối tượng trở lên.
 
-Đặt:
+Ví dụ, nếu 8 phòng mỗi phòng được phép chứa tối đa 4 người, thì không thể xếp 33 người vào các phòng mà vẫn tuân thủ giới hạn. Vì `33 > 8×4`, ít nhất một phòng phải có hơn 4 người nếu tất cả 33 người đều được xếp vào 8 phòng.
 
-$$
-S_0=0,
-\qquad
-S_j=\sum_{i=1}^{j}a_i\quad(1\le j\le n).
-$$
+## 5. Nhìn nguyên lý qua hàm từ tập nguồn đến tập đích
 
-Có $n+1$ tổng tiền tố:
+Trong nhiều bài toán, “ngăn” không phải một vật chứa vật lý mà là một giá trị phân loại. Ta có thể mô hình hóa quá trình bằng hàm:
 
-$$
-S_0,S_1,\ldots,S_n.
-$$
+\[
+f:A\rightarrow B,
+\]
 
-Mỗi tổng có một trong $n$ số dư chuẩn:
+trong đó:
 
-$$
-0,1,\ldots,n-1
-$$
+- `A` là tập đối tượng cần phân loại.
+- `B` là tập nhãn, nhóm hoặc giá trị có thể nhận.
+- `f(a)` cho biết đối tượng `a` thuộc nhóm nào.
 
-khi chia cho $n$.
+Nếu `A` và `B` hữu hạn, `|A|>|B|` thì `f` không thể đơn ánh. Vì vậy, có ít nhất hai đối tượng khác nhau có cùng giá trị hàm.
 
-Theo nguyên lý chuồng bồ câu, có hai chỉ số $i<j$ sao cho $S_i$ và $S_j$ cùng số dư. Do đó:
+Các cách diễn đạt sau là tương đương trong bối cảnh tập hữu hạn:
 
-$$
-n\mid(S_j-S_i).
-$$
+- Có nhiều đầu vào hơn số giá trị đầu ra có thể có.
+- Không thể gán mỗi đầu vào một giá trị khác nhau.
+- Hàm không đơn ánh.
+- Có ít nhất một va chạm: hai đầu vào phân biệt có cùng đầu ra.
 
-Nhưng:
+Đây là lý do nguyên lý chuồng bồ câu xuất hiện tự nhiên trong bài toán về hàm số, mã hóa và phân loại dữ liệu.
 
-$$
-S_j-S_i=a_{i+1}+a_{i+2}+\cdots+a_j.
-$$
+### Phân biệt với tính toàn ánh
 
-Vì $i<j$, đoạn này không rỗng. Vậy ta có tổng đoạn liên tiếp cần tìm.
+Đơn ánh nói rằng hai đầu vào khác nhau không được có cùng đầu ra. Toàn ánh nói rằng mọi phần tử của đối miền đều được ít nhất một đầu vào ánh xạ tới.
 
-### 8.3. Ví dụ
+Với các tập hữu hạn:
 
-Cho $n=5$ và dãy:
+- Nếu `|A|>|B|`, không có hàm đơn ánh từ `A` đến `B`.
+- Nếu `|A|<|B|`, không có hàm toàn ánh từ `A` đến `B`.
+- Nếu `|A|=|B|`, một hàm từ `A` đến `B` đơn ánh khi và chỉ khi nó toàn ánh.
 
-$$
-3,1,4,2,6.
-$$
+Lưu ý: nguyên lý chuồng bồ câu bảo đảm một hàm cụ thể không đơn ánh khi miền có lực lượng lớn hơn đối miền. Nó không nói rằng mọi hàm từ một tập nhỏ hơn sang tập lớn hơn đều toàn ánh; điều đó là không thể với tập hữu hạn có lực lượng nhỏ hơn.
 
-Các tổng tiền tố là:
+## 6. Ví dụ: va chạm trong hàm băm
 
-$$
-0,3,4,8,10,16.
-$$
+Giả sử bảng băm có 1.000 bucket, được đánh chỉ số từ 0 đến 999. Nếu ta đưa 1.001 khóa phân biệt vào hàm băm ánh xạ mỗi khóa tới một bucket, thì theo nguyên lý chuồng bồ câu, ít nhất hai khóa phải có cùng chỉ số bucket.
 
-Số dư khi chia 5:
+Mô hình:
 
-$$
-0,3,4,3,0,1.
-$$
+\[
+f:\text{Keys}\rightarrow\{0,1,\ldots,999\}.
+\]
 
-Hai tổng $S_1=3$ và $S_3=8$ cùng dư 3. Hiệu bằng 5, tương ứng đoạn:
+Nếu `|Keys|=1001`, còn tập bucket có 1.000 phần tử, thì tồn tại `k₁≠k₂` sao cho:
 
-$$
-a_2+a_3=1+4=5.
-$$
+\[
+f(k_1)=f(k_2).
+\]
 
-### 8.4. Từ chứng minh đến thuật toán
+Đó là va chạm hàm băm (*hash collision*). Va chạm không nhất thiết có nghĩa hai khóa bằng nhau; nó chỉ có nghĩa hai khóa khác nhau được ánh xạ tới cùng bucket.
 
-Lưu chỉ số đầu tiên đã gặp cho mỗi số dư:
+```java
+import java.util.ArrayList;
+import java.util.List;
 
-```text
-require n >= 1
-first[0 .. n - 1] = UNSEEN
-first[0] = 0
-remainder = 0
+public class HashBucketExample {
+    public static void main(String[] args) {
+        int bucketCount = 1_000;
+        List<Integer>[] buckets = new List[bucketCount];
 
-for j from 1 to n:
-    remainder = (remainder + a[j]) mod n
+        for (int i = 0; i < bucketCount; i++) {
+            buckets[i] = new ArrayList<>();
+        }
 
-    if first[remainder] is not UNSEEN:
-        return segment from first[remainder] + 1 to j
+        // 1,001 distinct keys are mapped into 1,000 buckets.
+        for (int key = 0; key <= 1_000; key++) {
+            int bucket = Math.floorMod(Integer.hashCode(key), bucketCount);
+            buckets[bucket].add(key);
+        }
 
-    first[remainder] = j
+        for (int i = 0; i < bucketCount; i++) {
+            if (buckets[i].size() >= 2) {
+                System.out.println("Collision in bucket " + i + ": " + buckets[i]);
+            }
+        }
+    }
+}
 ```
 
-`mod` trong giả mã trả số dư thuộc $\{0,\ldots,n-1\}$, kể cả khi các số đầu vào âm. Phép tính được hiểu theo số nguyên của mô hình.
+Ví dụ dùng `Integer.hashCode` và `floorMod` để minh họa việc ánh xạ khóa vào bucket. Kết luận có va chạm không phụ thuộc vào cách chọn hàm băm cụ thể: bất kỳ hàm nào ánh xạ 1.001 khóa phân biệt vào 1.000 bucket cũng phải có va chạm.
 
-Chứng minh chuồng bồ câu bảo đảm thuật toán tìm được đoạn không muộn hơn lần xét tổng tiền tố thứ $n$.
+Trong triển khai thật, cấu trúc bảng băm phải xử lý va chạm, chẳng hạn bằng chaining (mỗi bucket chứa một danh sách) hoặc open addressing (tìm vị trí khác theo quy tắc dò). Nguyên lý chuồng bồ câu cho biết va chạm không thể tránh tuyệt đối khi số khóa lớn hơn số bucket; thiết kế tốt tập trung kiểm soát chi phí và phân bố va chạm.
 
-Số lượt là $O(n)$ và cần $O(n)$ vị trí lưu chỉ số, nếu coi các phép số học và truy cập là chi phí hằng số theo mô hình đang dùng.
+## 7. Ví dụ: hai số có cùng phần dư
 
-Bước đặt `first[0] = 0` biểu diễn tổng tiền tố rỗng. Nó cho phép tìm cả những đoạn bắt đầu ngay từ $a_1$.
+Cho `n+1` số nguyên bất kỳ. Xét phần dư của mỗi số khi chia cho `n`. Chỉ có `n` phần dư có thể có:
 
-## 9. Ứng dụng đồ thị: có hai đỉnh cùng bậc
+\[
+0,1,2,\ldots,n-1.
+\]
 
-Xét đồ thị vô hướng đơn, không có khuyên và không có cạnh lặp, với $n\ge2$ đỉnh.
+Xem mỗi phần dư là một ngăn và mỗi số nguyên là một đối tượng. Có `n+1` số nhưng chỉ `n` phần dư, nên tồn tại hai số phân biệt theo vị trí, gọi là `a` và `b`, có cùng phần dư khi chia cho `n`.
 
-Bậc một đỉnh là số đỉnh kề với nó, nên có thể nằm trong:
+Do đó:
 
-$$
-\{0,1,\ldots,n-1\}.
-$$
+\[
+a\equiv b\pmod n
+\quad\Rightarrow\quad
+n\mid(a-b).
+\]
 
-Nhìn qua có $n$ đỉnh và $n$ giá trị bậc, chưa đủ áp dụng phiên bản $N>k$.
+Vì vậy, trong `n+1` số nguyên bất kỳ, luôn có một cặp mà hiệu của chúng chia hết cho `n`. Nếu hai giá trị số cũng khác nhau, hiệu là một bội khác 0 của `n`.
 
-Điểm then chốt là không thể đồng thời có:
+Ví dụ, xét 6 số nguyên và lấy phần dư modulo 5. Vì chỉ có 5 phần dư nên ít nhất hai số có cùng phần dư. Nếu các số là `2, 7, 11, 18, 22, 27`, cặp `2` và `7` cùng dư 2 khi chia cho 5; hiệu `7-2=5` chia hết cho 5.
 
-- Một đỉnh bậc 0, không nối với ai.
-- Một đỉnh bậc $n-1$, nối với mọi đỉnh khác.
+Đây là một cách chứng minh tồn tại thường dùng trong số học và toán rời rạc: phân loại các đối tượng theo phần dư, màu sắc hoặc một thuộc tính hữu hạn.
 
-Nếu có đỉnh bậc $n-1$, nó phải nối với đỉnh được cho là bậc 0, mâu thuẫn.
+## 8. Ví dụ: số người và tháng sinh
 
-Vì vậy:
+Có 12 tháng trong năm. Nếu một nhóm có 13 người, gán mỗi người vào tháng sinh tương ứng. Vì 13 lớn hơn 12, ít nhất hai người sinh cùng tháng.
 
-- Nếu có đỉnh bậc 0, mọi bậc nằm trong $\{0,\ldots,n-2\}$.
-- Nếu không có đỉnh bậc 0, mọi bậc nằm trong $\{1,\ldots,n-1\}$.
+Nếu có 25 người và 12 tháng, phiên bản tổng quát cho biết ít nhất một tháng có:
 
-Trong mỗi trường hợp chỉ có nhiều nhất $n-1$ giá trị bậc cho $n$ đỉnh. Theo nguyên lý chuồng bồ câu, ít nhất hai đỉnh có cùng bậc.
+\[
+\left\lceil\frac{25}{12}\right\rceil=3
+\]
 
-Ví dụ này cho thấy đôi khi cần thu hẹp đúng tập “chuồng” trước khi áp dụng phép đếm. Chỉ liệt kê tất cả giá trị có vẻ có thể rồi so số lượng có thể chưa đủ.
+người sinh trong tháng đó.
 
-## 10. Khi tập đối tượng vô hạn
+Điều này là bảo đảm chắc chắn, không phải kết luận xác suất. Với 12 người, ta không thể kết luận chắc chắn có hai người cùng tháng; tất cả 12 người vẫn có thể sinh ở 12 tháng khác nhau. Xác suất trùng tháng là một câu hỏi khác, cần mô hình xác suất.
 
-Cách nhìn bằng đơn ánh vẫn có ý nghĩa với tập vô hạn, nhưng không thể thay số hữu hạn bằng ký hiệu vô hạn rồi dùng nguyên xi phép tính cũ.
+## 9. Ví dụ trên đồ thị: hai đỉnh có cùng bậc
 
-### 10.1. Vô hạn đối tượng vào hữu hạn nhóm
+Trong một đồ thị vô hướng đơn có `n ≥ 2` đỉnh, bậc của mỗi đỉnh là một số nguyên từ 0 đến `n-1`. Tuy nhiên, một đồ thị không thể đồng thời có một đỉnh bậc 0 và một đỉnh bậc `n-1`: đỉnh bậc `n-1` nối với tất cả đỉnh khác, nên đỉnh bậc 0 không thể tồn tại.
 
-Nếu một tập vô hạn được gán vào một số hữu hạn nhóm, phải có ít nhất một nhóm chứa vô hạn đối tượng.
+Vì vậy, các giá trị bậc có thể xuất hiện nằm trong một trong hai tập:
 
-Nếu mọi nhóm đều hữu hạn, hợp hữu hạn các nhóm hữu hạn sẽ hữu hạn, trái với tập đối tượng ban đầu vô hạn.
+\[
+\{0,1,\ldots,n-2\}
+\quad\text{hoặc}\quad
+\{1,2,\ldots,n-1\}.
+\]
 
-Kết luận này mạnh hơn việc chỉ có một cặp trùng nhóm.
+Mỗi tập có `n-1` giá trị có thể, nhưng đồ thị có `n` đỉnh. Theo nguyên lý chuồng bồ câu, ít nhất hai đỉnh có cùng bậc.
 
-### 10.2. Vô hạn đối tượng vào vô hạn nhóm chưa bắt buộc va chạm
+Ví dụ này cho thấy đôi khi cần chứng minh số ngăn thực sự ít hơn miền giá trị bề ngoài. Nếu chỉ đếm `n` giá trị từ 0 đến `n-1`, ta chưa đủ cơ sở để kết luận có hai đỉnh cùng bậc. Việc loại trừ khả năng hai giá trị cực biên cùng xuất hiện mới tạo ra `n-1` ngăn.
 
-Với:
+## 10. Cách xây dựng chứng minh bằng nguyên lý chuồng bồ câu
 
-$$
-f:\mathbb N\to\mathbb N,\qquad f(n)=n,
-$$
+Khi muốn chứng minh hai đối tượng phải có cùng một thuộc tính, hãy thực hiện:
 
-mỗi nhóm nhận đúng một đối tượng. Cả hai phía vô hạn không tự gây va chạm.
+1. **Xác định tập đối tượng:** những phần tử nào đang được phân loại?
+2. **Chọn thuộc tính phân loại:** mỗi đối tượng được gán vào nhóm nào, ví dụ tháng sinh, phần dư, bucket, màu hoặc bậc.
+3. **Xác định tập nhóm:** liệt kê mọi giá trị có thể của thuộc tính.
+4. **Đếm hai lực lượng:** tính số đối tượng và số nhóm; nếu cần, chứng minh một số giá trị không thể xuất hiện để giảm số nhóm.
+5. **So sánh:** nếu số đối tượng lớn hơn số nhóm, áp dụng nguyên lý chuồng bồ câu.
+6. **Diễn giải kết luận:** chuyển việc có hai đối tượng cùng nhóm thành kết luận của bài toán.
 
-Cần so sánh lực lượng chính xác, không chỉ biết hai tập đều vô hạn.
+Chọn cách phân nhóm là bước quan trọng nhất. Một phân nhóm quá rộng có thể không cho đủ chênh lệch lực lượng; một phân nhóm phù hợp sẽ làm lộ ra va chạm cần chứng minh.
 
-### 10.3. Thêm một đối tượng không tự tạo trở ngại hữu hạn tương tự
+## 11. Những giới hạn và trường hợp cần cẩn thận
 
-Cho các nhóm đánh chỉ số bởi $\mathbb N$ và các đối tượng là $\mathbb N\cup\{\star\}$, với $\star$ là một đối tượng mới.
+### Phải có phép gán xác định
 
-Có thể gán:
+Để áp dụng nguyên lý, mỗi đối tượng phải được gán vào một ngăn. Nếu một đối tượng có thể thuộc nhiều nhóm, cần chọn một quy tắc gán cụ thể hoặc mô hình hóa bằng quan hệ phù hợp. Không thể chỉ nói “có nhiều đối tượng và ít nhóm” nếu chưa xác định đối tượng được phân loại như thế nào.
 
-$$
-\star\mapsto0,
-\qquad n\mapsto n+1.
-$$
+### Phải đếm đúng các giá trị có thể có
 
-Đây là một song ánh. Mỗi nhóm vẫn nhận đúng một đối tượng dù tập đối tượng chứa thêm một phần tử ngoài bản sao $\mathbb N$.
+Nếu có 100 đối tượng nhưng thuộc 100 nhóm có thể có, nguyên lý cơ bản chưa bảo đảm va chạm. Nếu có 101 đối tượng và 100 nhóm thì va chạm được bảo đảm. Đôi khi cần chứng minh một số nhóm không thể xuất hiện để giảm số ngăn.
 
-Vì vậy, trực giác “nhiều hơn đúng một thì phải trùng” dựa trên số lượng hữu hạn không áp dụng khi chỉ dùng bao hàm của tập vô hạn.
+### Không suy ra hai đối tượng bằng nhau
 
-### 10.4. Phiên bản lực lượng tổng quát
+Kết luận là hai đối tượng khác nhau có cùng nhãn hoặc thuộc cùng nhóm. Trong bài toán hàm băm, hai khóa có thể khác nhau nhưng cùng bucket. Trong ví dụ tháng sinh, hai người khác nhau có cùng tháng sinh. Đừng nhầm “cùng giá trị phân loại” với “cùng đối tượng”.
 
-Nếu $A$ có lực lượng thật sự lớn hơn $B$, mọi hàm $A\to B$ đều không đơn ánh, nên có một cặp đầu vào phân biệt cùng ảnh.
+### Phân biệt bảo đảm tồn tại và xác suất
 
-Đó là nội dung bền vững của nguyên lý. Với vô hạn, phải có bằng chứng về quan hệ lực lượng; việc một tập là tập con thực sự của tập kia chưa đủ.
+Nguyên lý chuồng bồ câu là kết luận tất định dựa trên số lượng. Nó không cần giả định các đối tượng được phân bố ngẫu nhiên. Bài toán xác suất hỏi khả năng xảy ra một cấu hình; nguyên lý chuồng bồ câu chứng minh cấu hình trùng lặp bắt buộc phải xảy ra khi số lượng vượt giới hạn.
 
-## 11. Chọn bồ câu và chuồng như thế nào?
+## 12. Khi số lượng là vô hạn
 
-Một quy trình hiệu quả là:
+Nguyên lý cơ bản thường được phát biểu cho số đối tượng và số ngăn hữu hạn. Có thể mở rộng một phần khi số đối tượng vô hạn nhưng số ngăn hữu hạn: nếu chia một tập vô hạn vào hữu hạn ngăn, ít nhất một ngăn phải chứa vô hạn đối tượng. Nếu mọi ngăn đều hữu hạn, hợp của hữu hạn tập hữu hạn sẽ hữu hạn, mâu thuẫn với việc tập đối tượng là vô hạn.
 
-### Bước 1: Xác định điều muốn buộc xảy ra
+Tình huống có vô hạn ngăn cần cẩn thận hơn. Có thể ghép mỗi số tự nhiên vào một ngăn riêng có đánh số bằng chính số đó:
 
-Muốn hai đối tượng cùng mã, cùng số dư, cùng giá trị bậc hay cùng một tính chất phân loại nào?
+\[
+f:\mathbb{N}\rightarrow\mathbb{N},\qquad f(n)=n.
+\]
 
-### Bước 2: Tạo đối tượng trung gian nếu cần
+Khi đó có vô hạn đối tượng và vô hạn ngăn nhưng không có ngăn nào chứa hai đối tượng. Hai tập đều có lực lượng đếm được và hàm trên là song ánh.
 
-Trong bài tổng đoạn liên tiếp, các số ban đầu chưa trực tiếp cho điều kiện mong muốn. Tổng tiền tố biến tổng đoạn thành hiệu hai đối tượng.
+Vì vậy, với tập vô hạn, câu hỏi cốt lõi vẫn là quan hệ lực lượng. Nếu `|A|>|B|` theo nghĩa lực lượng và có một ánh xạ `f:A→B`, ánh xạ đó không thể đơn ánh. Nhưng không thể chỉ dựa vào câu “cả hai đều vô hạn” để kết luận có va chạm; cần so sánh lực lượng của chúng.
 
-### Bước 3: Định nghĩa hàm phân loại
+## 13. Tự kiểm tra
 
-Ví dụ:
+1. Có 31 đối tượng được phân vào 30 nhóm. Kết luận tối thiểu nào được bảo đảm?
+2. Có 100 tác vụ được phân vào 9 máy chủ. Ít nhất một máy chủ nhận bao nhiêu tác vụ?
+3. Một hàm ánh xạ 51 khóa phân biệt vào 50 bucket có thể đơn ánh không? Vì sao?
+4. Nếu `|A|<|B|` và `f:A→B`, điều gì không thể xảy ra với `f` nếu các tập hữu hạn?
+5. Trong 11 số nguyên bất kỳ, hãy chứng minh tồn tại hai số có cùng phần dư khi chia cho 10.
+6. Vì sao trong một đồ thị vô hướng đơn có `n` đỉnh, hai đỉnh phải có cùng bậc?
+7. Nếu có vô hạn đối tượng và hữu hạn ngăn, có thể kết luận điều gì? Vì sao lập luận đó không áp dụng trực tiếp khi có vô hạn ngăn?
+8. Va chạm hàm băm có nghĩa là hai khóa bằng nhau không? Giải thích.
 
-$$
-S_j\mapsto S_j\bmod n,
-$$
+**Gợi ý trả lời:**
 
-hoặc:
+1. Ít nhất một nhóm chứa từ 2 đối tượng trở lên.
+2. Ít nhất `⌈100/9⌉ = 12` tác vụ.
+3. Không. Vì số khóa lớn hơn số bucket, mọi ánh xạ đều có ít nhất hai khóa khác nhau chung bucket.
+4. `f` không thể toàn ánh, vì đối miền có nhiều phần tử hơn miền xác định.
+5. Chỉ có 10 phần dư từ 0 đến 9 nhưng có 11 số; hai số phải cùng phần dư.
+6. Bậc có thể từ 0 đến `n-1`, nhưng không thể đồng thời xuất hiện bậc 0 và bậc `n-1`; do đó có nhiều nhất `n-1` giá trị bậc cho `n` đỉnh.
+7. Ít nhất một ngăn chứa vô hạn đối tượng. Nếu số ngăn vô hạn, có thể ghép mỗi đối tượng với một ngăn riêng như ánh xạ đồng nhất trên `ℕ`.
+8. Không. Hai khóa phân biệt có thể được ánh xạ tới cùng bucket; đó chính là va chạm.
 
-$$
-v\mapsto degree(v).
-$$
+## Kết luận
 
-Mỗi đối tượng phải có một nhãn nhóm xác định.
-
-### Bước 4: Đếm đúng số nhóm có thể dùng
-
-Có thể cần dùng ràng buộc của bài toán để loại một số nhãn, như việc bậc 0 và $n-1$ không thể đồng thời có trong đồ thị đơn.
-
-### Bước 5: Áp dụng phiên bản phù hợp
-
-Dùng $N>k$ để buộc trùng, $\lceil N/k\rceil$ để buộc một mức số lượng, hoặc tổng sức chứa khi các nhóm có giới hạn khác nhau.
-
-### Bước 6: Dịch kết luận về mục tiêu ban đầu
-
-Hai tổng tiền tố cùng số dư phải được chuyển thành một đoạn không rỗng có tổng chia hết. Hai đối tượng chung nhóm không phải lúc nào cũng tự là kết luận cuối.
-
-## 12. Những giới hạn của kết luận
-
-### 12.1. Không chỉ ra nhóm hoặc cặp cụ thể
-
-Nguyên lý bảo đảm tồn tại. Muốn tìm nhân chứng, cần thêm dữ liệu hoặc thuật toán thích hợp.
-
-### 12.2. Không bảo đảm duy nhất
-
-Có thể có nhiều nhóm đông, nhiều cặp trùng hoặc nhiều đoạn có tổng chia hết. Một nhân chứng không làm những nhân chứng khác biến mất.
-
-### 12.3. Không phải một phát biểu xác suất
-
-Nếu $N>k$, va chạm xảy ra với mọi phép gán. Nếu $N\le k$, nguyên lý cơ bản không quyết định xác suất có va chạm; câu hỏi xác suất cần thêm một mô hình lấy mẫu.
-
-### 12.4. Cận chung có thể yếu hơn dữ liệu cụ thể
-
-Từ 20 đối tượng vào 6 nhóm, ta bảo đảm có nhóm ít nhất 4. Dữ liệu thực tế có thể có nhóm 10 đối tượng. Cận $\lceil N/k\rceil$ là mức bảo đảm chỉ dùng hai số $N,k$, không phải dự đoán chính xác nhóm đông nhất.
-
-## 13. Những lỗi thường gặp
-
-| Lỗi | Vấn đề | Cách sửa |
-|---|---|---|
-| Dùng $N=k$ rồi kết luận bắt buộc trùng | Có thể ghép một một | Kiểm tra điều kiện nghiêm $N>k$ |
-| Dùng $N\le k$ rồi kết luận chắc chắn không trùng | Nhiều đối tượng vẫn có thể vào cùng nhóm | Phân biệt không bị bắt buộc với không thể xảy ra |
-| Làm tròn xuống cận nhóm đông nhất | Có thể cho mức quá thấp | Dùng $\lceil N/k\rceil$ |
-| Đếm một đối tượng nhiều lần qua các nhóm chồng lấn | Không còn phép gán thành một hàm | Xác định một nhãn nhóm cho từng đối tượng |
-| Đếm thừa số nhóm có thể có đồng thời | Bỏ qua ràng buộc của bài toán | Thu hẹp tập nhãn bằng các điều kiện hợp lệ |
-| Bỏ tổng tiền tố 0 trong bài đoạn liên tiếp | Mất một đối tượng quan trọng và các đoạn bắt đầu từ đầu | Dùng đủ $S_0,\ldots,S_n$ |
-| Đọc tồn tại thành duy nhất hoặc thành một cặp đã biết | Kết luận mạnh hơn nguyên lý | Nêu đúng mức tồn tại, rồi xây dựng thêm nếu cần |
-| Áp dụng trực giác hữu hạn cho mọi tập vô hạn | Bao hàm thực sự không đồng nghĩa lực lượng lớn hơn | So sánh bằng đơn ánh và song ánh |
-
-## 14. Bài tập tự kiểm tra
-
-### Bài 1: Cùng tháng sinh
-
-Cần ít nhất bao nhiêu người để bảo đảm có ba người cùng tháng sinh?
-
-**Gợi ý đáp án:** 25 người. Với 24 người vẫn có thể mỗi tháng đúng 2 người; người thứ 25 buộc một tháng có ít nhất 3.
-
-### Bài 2: Nhóm đông nhất
-
-Có 37 công việc được gán vào 8 nhóm. Mức số lượng nhỏ nhất được bảo đảm cho một nhóm là bao nhiêu?
-
-**Gợi ý đáp án:** $\lceil37/8\rceil=5$. Có cách phân mỗi nhóm 4 hoặc 5 công việc nên không thể chỉ từ hai số này buộc một nhóm có 6.
-
-### Bài 3: Mã 4 bit
-
-Có 18 đối tượng được gán mã dài đúng 4 bit. Có bắt buộc va chạm không?
-
-**Gợi ý đáp án:** có. Chỉ có $2^4=16$ mã, ít hơn 18 đối tượng.
-
-### Bài 4: Tổng tiền tố
-
-Với 4 số nguyên, cần xét bao nhiêu tổng tiền tố để bảo đảm có hai tổng cùng số dư khi chia 4?
-
-**Gợi ý đáp án:** 5 tổng $S_0,S_1,S_2,S_3,S_4$. Có 4 nhóm số dư, nên hai trong 5 tổng phải cùng nhóm.
-
-### Bài 5: Vô hạn không tự gây va chạm
-
-Cho $f:\mathbb N\to\mathbb N$, $f(n)=n+1$. Có hai đầu vào phân biệt cùng ảnh không? Việc bỏ sót 0 có mâu thuẫn nguyên lý không?
-
-**Gợi ý đáp án:** không có cặp trùng vì hàm đơn ánh. Không mâu thuẫn: hai tập có cùng lực lượng vô hạn, và nguyên lý không nói mọi hàm giữa chúng phải có va chạm.
-
-## 15. Cách trình bày một lời giải
-
-Một bài giải bằng nguyên lý chuồng bồ câu nên nêu rõ:
-
-1. Tập đối tượng đang được phân loại.
-2. Tập nhãn nhóm và số lượng nhãn thực sự có thể dùng.
-3. Hàm gán một đối tượng vào một nhóm.
-4. Bất đẳng thức lực lượng hoặc sức chứa tạo trở ngại cho việc gán riêng.
-5. Kết luận hai đối tượng cùng nhóm hoặc một nhóm đủ đông.
-6. Cách chuyển kết luận đó thành điều cần chứng minh.
-
-Nguyên lý chuồng bồ câu là một phát biểu về giới hạn của đơn ánh. Khi chọn đúng đối tượng và cách phân loại, một so sánh lực lượng đơn giản có thể buộc xuất hiện những cấu trúc mà ta chưa cần tìm ra trực tiếp.
+Nguyên lý chuồng bồ câu là hệ quả trực tiếp của quan hệ lực lượng: với hai tập hữu hạn `A` và `B`, nếu `|A|>|B|` thì mọi hàm `f:A→B` đều không đơn ánh, nên tồn tại hai đầu vào phân biệt có cùng đầu ra. Phiên bản tổng quát cho biết khi phân `N` đối tượng vào `k` ngăn, có ngăn chứa ít nhất `⌈N/k⌉` đối tượng. Bằng cách chọn thuộc tính phân loại phù hợp, ta có thể chứng minh va chạm trong hàm băm, hai số cùng phần dư, hai đỉnh cùng bậc hoặc một giới hạn tải trong hệ thống. Với tập vô hạn, cần so sánh lực lượng thay vì chỉ dựa vào việc cả hai phía đều vô hạn.

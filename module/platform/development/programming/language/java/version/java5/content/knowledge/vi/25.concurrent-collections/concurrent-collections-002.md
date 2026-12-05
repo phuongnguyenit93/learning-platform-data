@@ -1,287 +1,442 @@
-# `ConcurrentHashMap` trong truy cập nhiều luồng
+# ConcurrentHashMap trong truy cập nhiều luồng
 
-## 1. Bảo vệ bảng ánh xạ và bảo vệ nghiệp vụ là hai việc khác nhau
+## 1. Bối cảnh và mục tiêu
 
-`ConcurrentHashMap<K,V>` lưu ánh xạ khóa – giá trị và cho phép nhiều luồng cùng đọc, thêm, thay thế hoặc xóa ánh xạ an toàn. Nó hữu ích cho bảng tra dùng chung, trạng thái theo mã định danh hoặc thống kê theo khóa.
+`ConcurrentHashMap<K, V>` là một implementation của `ConcurrentMap` trong gói `java.util.concurrent`. Nó cho phép nhiều luồng đọc và cập nhật một map dùng chung mà không cần khóa toàn bộ map ở phía ứng dụng cho mỗi thao tác thông thường.
 
-Ví dụ, nhiều luồng nhận yêu cầu có thể cùng tăng số lượt truy cập của một đường dẫn. Dùng một `HashMap` được chia sẻ và sửa trực tiếp mà không có cơ chế đồng bộ phù hợp không đáp ứng yêu cầu này. Thay bằng `ConcurrentHashMap` bảo vệ các thao tác của bảng, nhưng vẫn phải chọn đúng thao tác cho việc tăng bộ đếm.
+`ConcurrentHashMap` được đưa vào Java 5 và vẫn là lựa chọn chuẩn trong Java hiện đại cho cache, registry, bảng trạng thái, bộ đếm và các cấu trúc ánh xạ được truy cập đồng thời. API đã phát triển thêm các thao tác tính toán nguyên tử từ Java 8, nhưng các nguyên tắc cốt lõi như cập nhật theo khóa, iterator weakly consistent và bảo đảm visibility vẫn còn nguyên giá trị.
 
-Ba phạm vi cần phân biệt:
+Sau bài học, bạn có thể:
 
-```text
-an toàn của từng thao tác map
-        ↓ không tự suy ra
-nguyên tử của chuỗi đọc – kiểm tra – ghi
-        ↓ không tự suy ra
-nhất quán của nghiệp vụ qua nhiều khóa hoặc nhiều đối tượng
-```
+- Chọn `ConcurrentHashMap` thay cho `HashMap` khi nhiều luồng cùng truy cập và cập nhật.
+- Dùng các thao tác nguyên tử theo khóa như `putIfAbsent`, `replace` và `remove(key, value)`.
+- Dùng `computeIfAbsent`, `compute` và `merge` trong Java 8+ để cập nhật ánh xạ an toàn.
+- Hiểu giới hạn của tính nguyên tử theo một khóa và cách xử lý giá trị mutable.
+- Diễn giải iterator weakly consistent và memory consistency effect.
+- Xây dựng cache và bộ đếm đồng thời mà không tạo race condition trong logic cập nhật.
 
-Một thao tác nguyên tử được quan sát như một thao tác không bị chen vào ở giữa trong phạm vi mà hợp đồng của nó bảo đảm. Đừng mở rộng bảo đảm của một khóa thành một giao dịch trên cả hệ thống.
+## 2. Vì sao HashMap không phù hợp cho cập nhật đồng thời?
 
-[Java SE `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html) mô tả khả năng đọc đồng thời, cập nhật, quan hệ hiển thị bộ nhớ và giới hạn của các phép tổng hợp. Các ví dụ trong bài dùng API vẫn áp dụng trên Java hiện hành và chạy trên Java 17+.
+`HashMap` không hỗ trợ cập nhật đồng thời từ nhiều luồng nếu không có đồng bộ bên ngoài. Khi nhiều luồng cùng gọi `put`, `remove` hoặc thao tác đọc/ghi có liên quan, ứng dụng có thể gặp race condition, mất cập nhật hoặc quan sát trạng thái không nhất quán.
 
-## 2. Đọc và ghi cùng một khóa có ý nghĩa gì?
+Ví dụ sau không an toàn:
 
-Đọc bằng `get(key)` thường không bị chặn bởi cập nhật. Một luồng đọc có thể quan sát trạng thái trước hoặc sau một cập nhật đang diễn ra; nó không phải chờ toàn bộ map ngừng thay đổi mới được truy cập.
+~~~java
+Map<String, Integer> counts = new HashMap<String, Integer>();
 
-Với một khóa, cập nhật có quan hệ xảy ra-trước (happens-before) với lần đọc trả về giá trị không `null` phản ánh cập nhật đó. Điều này giúp chia sẻ giá trị qua map một cách có quy tắc về bộ nhớ. Nó không có nghĩa mọi luồng nhìn thấy mọi khóa như một bức ảnh chụp chung tại cùng một thời điểm.
+// Nhiều thread cùng thực hiện:
+Integer current = counts.get("login");
+if (current == null) {
+    counts.put("login", 1);
+} else {
+    counts.put("login", current + 1);
+}
+~~~
 
-Ví dụ minh họa:
+Hai luồng có thể cùng đọc giá trị 10, cùng tính 11 rồi cùng ghi 11. Kết quả cuối cùng là 11 dù có hai lần tăng; một cập nhật đã bị mất. Chuỗi thao tác đọc-sửa-ghi này không nguyên tử.
 
-```java
-ConcurrentHashMap<String, String> status = new ConcurrentHashMap<>();
-status.put("job-1", "READY");
-String current = status.get("job-1");
-```
+Có thể bọc một map thông thường bằng khóa hoặc dùng `Collections.synchronizedMap`, nhưng mỗi thao tác truy cập cần tuân theo cùng cơ chế khóa và việc duyệt map cũng cần đồng bộ theo hợp đồng của wrapper. Khi workload cần nhiều luồng truy cập map thường xuyên, `ConcurrentHashMap` cung cấp các thao tác đồng thời chuyên biệt và khả năng đọc hiệu quả hơn.
 
-Nếu không có thay đổi khác xen vào, `current` là `"READY"`. Nếu luồng khác cập nhật hoặc xóa cùng khóa, kết quả đọc phụ thuộc thao tác nào đã có hiệu lực ở thời điểm đó. Không thêm kết luận “đã đọc rồi thì giá trị sẽ giữ nguyên cho đến khi tôi dùng xong”.
+## 3. Đặc điểm quan trọng của ConcurrentHashMap
 
-### Không nhận khóa hoặc giá trị `null`
-
-`put(null, value)` và `put(key, null)` không hợp lệ. `get(key)` trả `null` biểu diễn chưa tìm thấy ánh xạ ở lần đọc đó; nó không bị nhập nhằng với một giá trị `null` đã lưu.
-
-Không vì thế mà coi `null` từ lần đọc trước là một lời hứa rằng khóa vẫn vắng mặt ở bước tiếp theo. Nếu cần “chỉ thêm khi chưa có”, hãy dùng thao tác kết hợp sẵn có.
-
-## 3. Vì sao `get` rồi `put` vẫn làm mất cập nhật?
-
-Đoạn sau dùng map đồng thời nhưng phép tăng chưa nguyên tử:
-
-```java
-Integer old = counts.getOrDefault("hits", 0);
-counts.put("hits", old + 1);
-```
-
-Đây là đoạn minh họa giả định `counts` là `ConcurrentHashMap<String, Integer>` dùng chung. Có thể xảy ra thứ tự:
-
-| Thời điểm | Luồng A | Luồng B |
-| --- | --- | --- |
-| 1 | Đọc được 10 | |
-| 2 | | Đọc được 10 |
-| 3 | Ghi 11 | |
-| 4 | | Ghi 11 |
-
-Hai lần tăng nhưng kết quả chỉ tăng từ 10 lên 11. Từng `get` và `put` đều an toàn; chuỗi thao tác của ứng dụng không có bảo đảm tương ứng.
-
-Tương tự, kiểm tra `containsKey` rồi `put`, hoặc đọc giá trị rồi `remove(key)`, đều có khoảng đua giữa kiểm tra và hành động.
-
-Lựa chọn thường dùng:
-
-| Ý định | Thao tác phù hợp |
+| Đặc điểm | Ý nghĩa |
 | --- | --- |
-| Chỉ gắn giá trị nếu chưa có khóa | `putIfAbsent(key, value)` |
-| Chỉ xóa nếu giá trị hiện tại khớp giá trị dự kiến | `remove(key, expectedValue)` |
-| Chỉ thay nếu giá trị hiện tại khớp giá trị cũ | `replace(key, oldValue, newValue)` |
-| Tạo giá trị khi chưa có | `computeIfAbsent(key, mappingFunction)` |
-| Tính lại giá trị theo khóa và giá trị hiện tại | `compute(key, remappingFunction)` |
-| Gộp một giá trị mới vào giá trị hiện có | `merge(key, value, remappingFunction)` |
+| An toàn luồng | Nhiều luồng có thể đọc và cập nhật map đồng thời. |
+| Không nhận `null` | Không cho phép khóa hoặc giá trị là `null`. |
+| Thao tác theo khóa | Các thao tác nguyên tử giúp phối hợp cập nhật một mapping. |
+| Đọc thường không chặn | Các thao tác truy xuất như `get` thường không cần khóa và có thể chồng lấn với cập nhật. |
+| Duyệt weakly consistent | Iterator có thể quan sát một phần cập nhật đồng thời, không phải snapshot cố định. |
+| Không có khóa toàn map ở API thông thường | Ứng dụng không cần tự khóa toàn bộ map cho từng `get`/`put`. |
+| Không bảo vệ trạng thái mutable bên trong value | Nếu value tự thay đổi, cần cơ chế an toàn luồng riêng cho value. |
 
-Các thao tác có điều kiện như `putIfAbsent`, `remove(key, value)` và `replace(key, old, new)` có bảo đảm nguyên tử trong [hợp đồng `ConcurrentMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentMap.html). Luôn kiểm tra giá trị trả về để biết điều kiện có khớp hay không.
+Ví dụ khai báo:
 
-## 4. Dùng `merge` cho phép tăng theo khóa
+~~~java
+ConcurrentMap<String, String> cache =
+        new ConcurrentHashMap<String, String>();
 
-Với bộ đếm số nguyên đơn giản:
+cache.put("language", "vi");
+cache.put("timezone", "Asia/Ho_Chi_Minh");
 
-```java
-counts.merge("hits", 1, Integer::sum);
-```
+String language = cache.get("language");
+~~~
 
-Nếu chưa có `"hits"`, map gắn giá trị 1. Nếu đã có, hàm gộp cộng giá trị cũ với 1 rồi cập nhật trong thao tác nguyên tử của `ConcurrentHashMap` đối với khóa đó.
+Nên khai báo biến theo interface `ConcurrentMap` hoặc `ConcurrentMap` khi chỉ cần hợp đồng map đồng thời. Dùng kiểu `ConcurrentHashMap` khi cần API riêng của implementation như các bulk operation hoặc các overload chuyên biệt.
 
-Không cần vòng `get` – cộng – `put`. Trong ví dụ với tổng nhỏ, `Integer` là đủ; với hệ thống đếm lớn cần chọn kiểu và chính sách tràn số phù hợp. Map đồng thời không tự phát hiện hoặc ngăn tràn số của phép cộng.
+### 3.1. Vì sao ConcurrentHashMap không nhận null?
 
-Các hàm `compute` và `merge` cần ngắn, đơn giản. Một số cập nhật khác có thể phải đợi khi hàm đang tính. Không dùng chúng như chỗ tùy tiện để gọi mạng chậm, chờ tài nguyên khác hoặc cập nhật đệ quy chính map đó.
+`HashMap` cho phép một khóa `null` và nhiều giá trị `null`, nhưng `ConcurrentHashMap` cấm cả hai. Lý do quan trọng đối với lập trình đồng thời: `get(key)` trả `null` có thể được hiểu rõ là không có mapping cho khóa đó, không bị nhầm với một mapping hiện diện nhưng có value là `null`.
 
-Hàm trả `null` có ý nghĩa riêng: với `compute`, hoặc nhánh gộp của `merge`, nó có thể yêu cầu xóa ánh xạ. `null` không trở thành một giá trị được lưu. Vì vậy phải đọc đúng hợp đồng từng phương thức trước khi dùng `null` làm kết quả hàm.
+Ví dụ:
 
-## 5. Ví dụ chạy được: bốn luồng cùng tăng một khóa
+~~~java
+ConcurrentMap<String, String> values =
+        new ConcurrentHashMap<String, String>();
 
-Lưu thành `ConcurrentMapDemo.java`. Mỗi luồng tăng 1.000 lần; chỉ in kết quả sau khi đã nhận kết quả hoàn tất của mọi tác vụ.
+values.put("status", "ready");
+String status = values.get("status");
+String missing = values.get("unknown"); // null: không có mapping
 
-```java
-import java.util.ArrayList;
-import java.util.List;
+// Không hợp lệ:
+// values.put("unknown", null);
+// values.get(null);
+~~~
+
+Nếu nghiệp vụ cần biểu diễn trạng thái “có khóa nhưng chưa có giá trị”, hãy dùng một đối tượng sentinel không null, một kiểu wrapper hoặc một kiểu kết quả có trạng thái rõ ràng.
+
+## 4. Thao tác nguyên tử theo một khóa
+
+Không nên ghép nhiều lời gọi map thành một thao tác logic rồi cho rằng chúng nguyên tử. Hãy dùng API được thiết kế cho thao tác có điều kiện.
+
+### 4.1. putIfAbsent
+
+`putIfAbsent(key, value)` chỉ thêm mapping nếu khóa chưa có. Kiểm tra và thêm được thực hiện nguyên tử theo khóa:
+
+~~~java
+ConcurrentMap<String, String> cache =
+        new ConcurrentHashMap<String, String>();
+
+String previous = cache.putIfAbsent("region", "ap-southeast-1");
+if (previous == null) {
+    System.out.println("Đã tạo mapping mới");
+} else {
+    System.out.println("Đã tồn tại: " + previous);
+}
+~~~
+
+Nếu hai luồng cùng gọi `putIfAbsent` cho một khóa, chỉ một giá trị được cài đặt đầu tiên; luồng còn lại nhận giá trị đã tồn tại. Điều này hữu ích cho khởi tạo theo nhu cầu hoặc đăng ký một giá trị mặc định.
+
+### 4.2. replace
+
+Có hai dạng thường dùng:
+
+- `replace(key, value)`: thay giá trị nếu khóa hiện diện.
+- `replace(key, oldValue, newValue)`: chỉ thay nếu giá trị hiện tại khớp `oldValue`.
+
+~~~java
+ConcurrentMap<String, String> states =
+        new ConcurrentHashMap<String, String>();
+states.put("job-42", "PENDING");
+
+boolean changed = states.replace(
+        "job-42", "PENDING", "RUNNING");
+
+String current = states.replace("job-42", "DONE");
+~~~
+
+Dạng ba tham số hỗ trợ chuyển trạng thái có điều kiện: chỉ một luồng thay thành công khi trạng thái cũ đúng như kỳ vọng. Dạng hai tham số trả giá trị cũ nếu thay được, hoặc `null` nếu khóa không tồn tại.
+
+### 4.3. remove có điều kiện
+
+`remove(key, value)` chỉ xóa mapping nếu giá trị hiện tại bằng giá trị được cung cấp:
+
+~~~java
+boolean removed = states.remove("job-42", "PENDING");
+~~~
+
+Đây là cách tránh xóa nhầm một mapping đã được luồng khác cập nhật sang trạng thái mới. Tránh dùng chuỗi `get` rồi `remove(key)` nếu cần bảo đảm giá trị không đổi giữa hai thao tác.
+
+## 5. Cập nhật nguyên tử bằng computeIfAbsent, compute và merge (Java 8+)
+
+Java 8 bổ sung các phương thức tính toán theo khóa cho `ConcurrentHashMap`. Đây là cách thường dùng để tránh mẫu đọc-sửa-ghi rời rạc.
+
+### 5.1. computeIfAbsent
+
+`computeIfAbsent(key, mappingFunction)` tính value nếu khóa chưa có mapping; việc kiểm tra và cài đặt được thực hiện nguyên tử. Với cùng một khóa, mapping function được áp dụng tối đa một lần trong một lần gọi đang thực hiện cạnh tranh; các cập nhật khác có thể phải chờ function hoàn tất:
+
+~~~java
+ConcurrentHashMap<String, List<String>> groups =
+        new ConcurrentHashMap<String, List<String>>();
+
+groups.computeIfAbsent("admins", key -> new ArrayList<String>())
+      .add("linh");
+~~~
+
+Trong ví dụ, map bảo đảm việc tạo mapping cho khóa `admins` không bị nhân đôi bởi các lời gọi đồng thời `computeIfAbsent` trên cùng khóa. Tuy nhiên, `ArrayList` được trả về vẫn là mutable và **không tự an toàn luồng**. Nếu nhiều luồng cùng gọi `add` trên cùng danh sách, cần dùng collection đồng thời bên trong, khóa riêng hoặc một chiến lược thay thế value bất biến.
+
+Mapping function có thể trả `null`; khi đó không có mapping nào được cài đặt. Nếu function ném exception, exception được truyền cho caller và mapping không được tạo.
+
+Mapping function nên ngắn và đơn giản. Trong lúc function tính toán cho một khóa, một số cập nhật khác trên map có thể phải chờ; không thực hiện I/O chậm hoặc công việc dài bên trong function.
+
+### 5.2. compute
+
+`compute(key, remappingFunction)` tính lại mapping cho khóa dựa trên giá trị hiện tại:
+
+~~~java
+ConcurrentHashMap<String, Integer> stock =
+        new ConcurrentHashMap<String, Integer>();
+
+stock.put("book", Integer.valueOf(5));
+
+stock.compute("book", (key, oldValue) ->
+        Integer.valueOf(oldValue == null ? 1 : oldValue.intValue() + 1));
+~~~
+
+Function nhận khóa và giá trị hiện tại. Nếu trả `null`, mapping bị xóa hoặc không được tạo; nếu trả giá trị khác null, mapping được cập nhật. Tính toán cho mapping đó được thực hiện nguyên tử.
+
+### 5.3. merge
+
+`merge(key, value, remappingFunction)` hữu ích khi cần cộng dồn hoặc kết hợp giá trị:
+
+~~~java
+ConcurrentHashMap<String, Integer> totals =
+        new ConcurrentHashMap<String, Integer>();
+
+totals.merge("orders", Integer.valueOf(1),
+        (oldValue, increment) ->
+                Integer.valueOf(oldValue.intValue()
+                        + increment.intValue()));
+~~~
+
+Nếu khóa chưa có, `merge` cài giá trị được cung cấp. Nếu đã có, function kết hợp giá trị cũ và giá trị mới. Nếu function trả `null`, mapping bị xóa.
+
+### 5.4. Không sửa cùng map từ bên trong mapping function
+
+Không gọi thao tác cập nhật map trên chính `ConcurrentHashMap` đang được tính trong mapping function. Ví dụ gọi `put` hoặc một `compute` khác trên cùng map từ bên trong function có thể gây lỗi đệ quy hoặc làm cập nhật không thể hoàn tất. Hãy giữ function thuần, ngắn và chỉ tính ra giá trị mới.
+
+## 6. Ví dụ bộ đếm đồng thời
+
+### 6.1. Dùng ConcurrentHashMap và AtomicInteger (Java 5+)
+
+Nếu cần tương thích với Java 5, có thể lưu `AtomicInteger` cho mỗi khóa và dùng `putIfAbsent` để tạo bộ đếm:
+
+~~~java
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
-public class ConcurrentMapDemo {
-    public static void main(String[] args) throws Exception {
-        ConcurrentHashMap<String, Integer> counts = new ConcurrentHashMap<>();
-        int workers = 4;
-        int repetitions = 1_000;
-        CountDownLatch start = new CountDownLatch(1);
-        ExecutorService pool = Executors.newFixedThreadPool(workers);
-        List<Future<Void>> futures = new ArrayList<>();
+public class ConcurrentCounter {
+    private final ConcurrentHashMap<String, AtomicInteger> counts =
+            new ConcurrentHashMap<String, AtomicInteger>();
 
-        try {
-            for (int i = 0; i < workers; i++) {
-                futures.add(pool.submit(() -> {
-                    start.await();
-                    for (int n = 0; n < repetitions; n++) {
-                        counts.merge("hits", 1, Integer::sum);
-                    }
-                    return null;
-                }));
-            }
-            start.countDown();
-            for (Future<Void> future : futures) {
-                future.get(10, TimeUnit.SECONDS);
-            }
-        } finally {
-            start.countDown();
-            for (Future<Void> future : futures) {
-                future.cancel(true);
-            }
-            pool.shutdownNow();
-            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("workers did not terminate");
-            }
+    public void increment(String name) {
+        AtomicInteger counter = counts.get(name);
+        if (counter == null) {
+            AtomicInteger candidate = new AtomicInteger();
+            AtomicInteger existing = counts.putIfAbsent(name, candidate);
+            counter = (existing == null) ? candidate : existing;
         }
+        counter.incrementAndGet();
+    }
 
-        System.out.println("hits: " + counts.get("hits"));
-        System.out.println("replace expected: "
-                + counts.replace("hits", 4_000, 0));
-        System.out.println("hits after replace: " + counts.get("hits"));
-        System.out.println("remove wrong value: " + counts.remove("hits", 1));
-        System.out.println("remove expected value: " + counts.remove("hits", 0));
-        System.out.println("contains hits: " + counts.containsKey("hits"));
+    public int get(String name) {
+        AtomicInteger counter = counts.get(name);
+        return counter == null ? 0 : counter.get();
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+Nhiều luồng có thể đồng thời tạo candidate, nhưng chỉ một `AtomicInteger` được cài vào map cho mỗi khóa. Mọi luồng sau đó lấy instance đang được lưu và tăng nó bằng thao tác atomic.
 
-```shell
-javac --release 17 ConcurrentMapDemo.java
-java ConcurrentMapDemo
-```
+Điều này minh họa sự kết hợp hai cấp bảo vệ:
 
-Stdout khi các tác vụ hoàn tất trong thời hạn của ví dụ:
+- `ConcurrentHashMap` bảo vệ việc tìm và cài đặt bộ đếm theo khóa.
+- `AtomicInteger` bảo vệ phép tăng giá trị của bộ đếm đã được chia sẻ.
 
-```text
-hits: 4000
-replace expected: true
-hits after replace: 0
-remove wrong value: false
-remove expected value: true
-contains hits: false
-```
+### 6.2. Dùng LongAdder cho bộ đếm có nhiều cập nhật (Java 8+)
 
-Điểm quan sát:
+Khi nhiều luồng thường xuyên tăng cùng một bộ đếm, `LongAdder` có thể giảm tranh chấp so với một biến atomic đơn:
 
-1. `merge` bảo vệ toàn bộ phép cập nhật theo khóa, nên không bị mất các lần tăng như chuỗi `get` rồi `put`.
-2. `Future.get()` xác nhận tác vụ hoàn tất thành công; không dùng `sleep` để đoán rằng các luồng đã xong. Thời hạn 10 giây ở đây áp dụng cho mỗi lần `get`, không phải một thời hạn tổng cho cả hệ thống.
-3. Sau khi các luồng cập nhật đã xong, `replace` có điều kiện thấy đúng 4.000 và thay bằng 0.
-4. `remove("hits", 1)` không xóa giá trị 0; `remove("hits", 0)` mới xóa. Kết quả kiểm tra và xóa thuộc cùng một thao tác.
-5. Các số liệu in ở cuối không có luồng khác cập nhật xen vào, nên stdout có thứ tự và giá trị xác định. Việc in nguyên map nhiều khóa không được dùng để khẳng định thứ tự duyệt.
+~~~java
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.LongAdder;
 
-`CountDownLatch` chỉ mở cổng bắt đầu, không biến bốn luồng thành chạy đúng đồng thời trên phần cứng. Tính đúng của phép đếm không phụ thuộc chúng có bắt đầu ở cùng một nanosecond hay không.
+ConcurrentHashMap<String, LongAdder> frequencies =
+        new ConcurrentHashMap<String, LongAdder>();
 
-## 6. `computeIfAbsent`: tạo theo nhu cầu, không phải cam kết chạy một lần mãi mãi
+public void record(String word) {
+    frequencies.computeIfAbsent(word, key -> new LongAdder())
+               .increment();
+}
 
-Ví dụ minh họa tạo một giá trị khi khóa chưa có:
+public long count(String word) {
+    LongAdder adder = frequencies.get(word);
+    return adder == null ? 0L : adder.sum();
+}
+~~~
 
-```java
-String label = labels.computeIfAbsent("vi", key -> "Tiếng Việt");
-```
+`computeIfAbsent` bảo đảm việc tạo adder cho một khóa được phối hợp nguyên tử. `LongAdder.increment()` hỗ trợ nhiều luồng cập nhật đồng thời; `sum()` trả tổng hiện tại nhưng không phải snapshot nguyên tử trong lúc vẫn có cập nhật. Đây là lựa chọn phù hợp cho thống kê và telemetry, nơi cần thông lượng cập nhật cao hơn yêu cầu đọc một giá trị tuyến tính tuyệt đối tại mọi thời điểm.
 
-Giả định `labels` là `ConcurrentHashMap<String, String>`. Nếu đã có giá trị cho `"vi"`, hàm không cần được gọi. Nếu chưa có, hàm tính giá trị để gắn vào map.
+Nếu cần một giá trị duy nhất với ngữ nghĩa đọc/ghi nguyên tử chặt chẽ hơn, cân nhắc `AtomicLong`. Không thay `AtomicLong` bằng `LongAdder` trong thuật toán cần compare-and-set hoặc quyết định nghiệp vụ dựa trên tổng chính xác ngay tại thời điểm đọc.
 
-Với chính `ConcurrentHashMap`, việc tính và gắn được thực hiện nguyên tử; không được suy rộng cùng số lần gọi hàm sang mọi lớp chỉ vì chúng cũng có phương thức mang tên `computeIfAbsent`.
+## 7. Iterator weakly consistent
 
-Cũng không suy ra hàm chỉ được gọi một lần trong toàn bộ vòng đời ứng dụng:
+Iterator và các view của `ConcurrentHashMap` được thiết kế để duyệt trong khi map vẫn có thể được cập nhật:
 
-- Nếu hàm trả `null`, không có ánh xạ mới được lưu, nên lần gọi sau có thể tính lại.
-- Nếu hàm ném ngoại lệ, việc khởi tạo không thành công; lần sau có thể thử lại.
-- Nếu ánh xạ bị xóa, một lần gọi tương lai có thể tạo lại.
+~~~java
+ConcurrentHashMap<String, Integer> scores =
+        new ConcurrentHashMap<String, Integer>();
+scores.put("A", Integer.valueOf(80));
+scores.put("B", Integer.valueOf(90));
 
-Không dùng tác dụng phụ bên ngoài như gửi tiền, gửi thông điệp hoặc ghi dữ liệu không thể lặp lại rồi mặc định map đã bảo đảm chỉ thực hiện một lần. Tính nguyên tử của ánh xạ không biến hoạt động bên ngoài thành cùng một giao dịch.
+for (Map.Entry<String, Integer> entry : scores.entrySet()) {
+    System.out.println(entry.getKey() + ": " + entry.getValue());
+}
+~~~
 
-Hàm tính không được sửa chính map trong quá trình tính. Một số cập nhật đệ quy có thể bị phát hiện và báo `IllegalStateException`; không xem khả năng phát hiện đó là lý do để viết hàm có vòng phụ thuộc.
+Iterator có tính **weakly consistent**:
 
-## 7. Map an toàn không làm mọi đối tượng giá trị trở nên an toàn
+- Không ném `ConcurrentModificationException` chỉ vì luồng khác cập nhật map trong lúc duyệt.
+- Có thể phản ánh một số cập nhật xảy ra sau khi iterator được tạo.
+- Không bảo đảm nhìn thấy mọi cập nhật mới nhất.
+- Không phải snapshot cố định của map tại một thời điểm.
 
-Đoạn sau vẫn có vấn đề nếu nhiều luồng thêm vào cùng danh sách:
+Đây là khác biệt với iterator fail-fast thường gặp ở collection không đồng bộ. Fail-fast chỉ là cơ chế phát hiện một số sửa đổi cấu trúc ngoài iterator; không phải cơ chế đồng bộ. Với `ConcurrentHashMap`, mục tiêu là cho phép duyệt đồng thời mà không khóa toàn bộ map.
 
-```java
-ConcurrentHashMap<String, List<String>> groups = new ConcurrentHashMap<>();
-groups.computeIfAbsent("team", key -> new ArrayList<>()).add("member");
-```
+Nếu cần một snapshot nhất quán cho báo cáo, hãy tạo snapshot theo một giao thức đồng bộ ở cấp ứng dụng, ví dụ ngừng cập nhật trong lúc sao chép hoặc duy trì phiên bản bất biến. Không dựa vào một lượt duyệt weakly consistent để đưa ra quyết định yêu cầu toàn bộ map phản ánh cùng một thời điểm.
 
-`computeIfAbsent` giúp quản lý ánh xạ `"team" → danh sách`. Lời gọi `.add` diễn ra sau khi lấy được tham chiếu và là thao tác của `ArrayList`, không thuộc phần bảo vệ của map. Nhiều luồng sửa cùng danh sách không tự được đồng bộ.
+## 8. size, isEmpty và mappingCount khi có cập nhật
 
-Cần chọn mô hình theo yêu cầu: giá trị có cơ chế đồng thời riêng, giá trị bất biến được thay bằng một đối tượng mới, hoặc một cơ chế khóa mà mọi bên truy cập cùng tuân theo.
+Các phương thức thống kê như `size()`, `isEmpty()` và `mappingCount()` hữu ích cho giám sát, nhưng khi map đang được cập nhật đồng thời, kết quả có thể chỉ phản ánh trạng thái tạm thời:
 
-Ví dụ dùng giá trị bất biến với `compute`:
+- `size()` trả số mapping dạng `int`.
+- `mappingCount()` trả số mapping dạng `long` (Java 8+), phù hợp hơn khi số lượng có thể vượt giới hạn kiểu int.
+- `isEmpty()` cho biết quan sát tại thời điểm gọi.
 
-```java
-record State(int version, String status) {}
-ConcurrentHashMap<String, State> states = new ConcurrentHashMap<>();
-states.put("job-1", new State(1, "NEW"));
-states.computeIfPresent("job-1", (key, old) ->
-        new State(old.version() + 1, "READY"));
-```
+Không dùng `if (map.size() < limit) map.put(...)` để giới hạn số phần tử. Nhiều luồng có thể cùng thấy size còn dưới ngưỡng rồi cùng thêm, làm vượt giới hạn. Nếu cần quota hoặc giới hạn tổng thể, dùng semaphore, khóa, bộ đếm atomic có giao thức cấp phép hoặc một cấu trúc chuyên biệt.
 
-Đây là đoạn để đặt trong ngữ cảnh Java thích hợp. `State` chỉ giữ `int` và `String`, nên việc thay cả giá trị không chia sẻ một trường danh sách có thể sửa. Với một record chứa đối tượng có thể sửa, record không tự làm đối tượng con đó bất biến.
+## 9. Memory consistency và publication của value
 
-Bảo đảm hiển thị bộ nhớ khi đưa đối tượng vào map chỉ bao phủ theo quan hệ đã được thiết lập; các thay đổi không đồng bộ vào trường của đối tượng **sau đó** vẫn cần cơ chế riêng.
+`ConcurrentHashMap` cung cấp bảo đảm visibility theo từng mapping. Hành động trước khi một value được đưa vào map cho một khóa xảy ra-before một lần truy xuất không null tiếp theo cho khóa đó trong luồng khác.
 
-## 8. Bộ đếm bằng `LongAdder`: phân biệt thống kê với điều kiện nghiệp vụ
+Ví dụ:
 
-Khi nhiều luồng cùng cập nhật thống kê theo khóa, có thể dùng giá trị `LongAdder`:
+~~~java
+final class UserConfig {
+    String locale;
+    int pageSize;
+}
 
-```java
-ConcurrentHashMap<String, LongAdder> frequencies = new ConcurrentHashMap<>();
-frequencies.computeIfAbsent("/home", key -> new LongAdder()).increment();
-```
+ConcurrentHashMap<String, UserConfig> configs =
+        new ConcurrentHashMap<String, UserConfig>();
 
-Đoạn minh họa cần import `java.util.concurrent.atomic.LongAdder`. Map quản lý việc tìm hoặc tạo bộ đếm; `LongAdder` tự hỗ trợ các cập nhật đồng thời bên trong nó. Khác với ví dụ `ArrayList`, bản thân giá trị có cơ chế phù hợp cho phép cộng nhiều luồng.
+UserConfig config = new UserConfig();
+config.locale = "vi";
+config.pageSize = 20;
+configs.put("user-7", config);
 
-Tuy nhiên, `sum()` không phải ảnh chụp nguyên tử khi vẫn còn cập nhật đồng thời. [Tài liệu `LongAdder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html) định hướng kiểu này cho thống kê khi có tranh chấp, không phải mọi quyết định đồng bộ yêu cầu một giá trị chính xác tại thời điểm kiểm tra.
+// Luồng khác:
+UserConfig received = configs.get("user-7");
+if (received != null) {
+    System.out.println(received.locale);
+    System.out.println(received.pageSize);
+}
+~~~
 
-Đừng viết “nếu tổng còn dưới hạn thì tăng” bằng hai bước `sum` rồi `increment` và cho rằng đã kiểm soát hạn mức nguyên tử. Với nghiệp vụ cần kiểm tra và tăng như một hành động, phải chọn cơ chế đáp ứng chính điều kiện đó.
+Nếu luồng đọc nhận được value khác null từ mapping đã được cài đặt, nó nhìn thấy các phép ghi khởi tạo diễn ra trước thao tác đưa value vào map. Đây là bảo đảm publication của dữ liệu ban đầu.
 
-Mẫu trên cũng cần chính sách vòng đời ánh xạ. Nếu một luồng lấy được bộ đếm rồi luồng khác xóa hoặc thay ánh xạ trước khi lần tăng diễn ra, lần tăng có thể tác động vào bộ đếm đã không còn nằm trong map. Nếu cần thống kê xuyên suốt lần xóa hoặc thay, hãy quản lý quá trình đó rõ ràng; tính an toàn của từng đối tượng chưa giải quyết sự phối hợp giữa chúng.
+Nhưng map không tự đồng bộ những thay đổi tiếp theo trên object:
 
-## 9. Duyệt map không phải ảnh chụp bất biến
+~~~java
+// Sau khi đã put:
+config.pageSize = 50; // Không tự được bảo vệ bởi ConcurrentHashMap
+~~~
 
-Iterator của `ConcurrentHashMap` có tính nhất quán yếu (weakly consistent): có thể duyệt trong khi các luồng khác thay đổi map, không dùng `ConcurrentModificationException` để báo mọi thay đổi đồng thời. Nó có thể phản ánh các ánh xạ được quan sát ở những thời điểm khác nhau.
+Nếu luồng khác đồng thời đọc/ghi `pageSize`, cần trường `volatile`, khóa, đối tượng bất biến mới hoặc một kiểu dữ liệu thread-safe. Concurrent map bảo vệ cấu trúc ánh xạ và công bố value; nó không biến mọi object được lưu thành thread-safe.
 
-Hệ quả khi thiết kế:
+## 10. Tính nguyên tử theo khóa không phải transaction nhiều khóa
 
-- Có thể dùng để quan sát hoặc tổng hợp khi chấp nhận dữ liệu đang biến động.
-- Không bảo đảm mọi phần tử nhìn thấy đều tồn tại đồng thời trong một trạng thái chung.
-- Không dựa vào thứ tự duyệt vì map không bảo đảm sắp xếp khóa hoặc thứ tự thêm.
-- Không chia sẻ một iterator cho nhiều luồng rồi mặc định iterator đó an toàn theo cùng cách với map.
+`ConcurrentHashMap` cung cấp các thao tác nguyên tử cho một mapping, nhưng không phải một transaction tổng thể cho nhiều khóa.
 
-`size()`, `isEmpty()` và các kết quả tổng hợp cũng có thể chỉ phản ánh trạng thái chuyển tiếp khi đang có cập nhật. Không dùng `if (map.size() < limit) map.put(...)` làm một hạn mức toàn cục có bảo đảm.
+Ví dụ:
 
-Sao chép sang map mới trong lúc dữ liệu vẫn thay đổi tạo ra một bản sao đã thu thập, nhưng không tự chứng minh đó là ảnh chụp nguyên tử tại một thời điểm. Nếu báo cáo hoặc nghiệp vụ đòi hỏi ảnh chụp nhất quán, cần cơ chế riêng như ngừng cập nhật trong lúc chụp hoặc quản lý trạng thái theo phiên bản.
+~~~java
+map.put("A", valueA);
+map.put("B", valueB);
+~~~
 
-## 10. Nhiều khóa, khóa ngoài và giới hạn tài nguyên
+Một luồng khác có thể quan sát trạng thái sau khi khóa A được cập nhật nhưng trước khi khóa B được cập nhật. Nếu nghiệp vụ yêu cầu cả hai thay đổi cùng xuất hiện như một đơn vị, cần dùng khóa ở cấp nghiệp vụ, một đối tượng trạng thái bất biến được thay thế bằng một tham chiếu atomic, hoặc cơ chế transaction phù hợp.
 
-Hai lời gọi `compute` trên hai tài khoản không tự trở thành một giao dịch chuyển tiền. Luồng khác có thể quan sát trạng thái nằm giữa hai lần cập nhật. Muốn bảo toàn ràng buộc nhiều khóa, cần thiết kế khóa chung, giao dịch hoặc gom trạng thái liên quan vào một đơn vị cập nhật phù hợp.
+Tương tự, chuỗi `get` rồi `put` không nguyên tử. Hãy tìm API thao tác điều kiện như `putIfAbsent`, `replace`, `compute` hoặc `merge` cho đúng trường hợp.
 
-Đặt `synchronized (map)` quanh một đoạn mã chỉ loại trừ các luồng cũng lấy đúng monitor đó. Những luồng gọi `get`, `put`, `merge` bình thường không tự tham gia quy tắc khóa ngoài của ứng dụng. Không xem đó là cách khóa toàn bảng theo cơ chế nội bộ của `ConcurrentHashMap`.
+## 11. Bulk operations trong Java 8+
 
-Ngoài ra:
+`ConcurrentHashMap` cung cấp các thao tác bulk như `forEach`, `search` và `reduce`. Chúng có thể xử lý map song song khi phù hợp:
 
-- Khóa cần có `equals` và `hashCode` ổn định khi được dùng trong map. Sửa trường tham gia tính khóa có thể làm việc tra cứu không còn đúng kỳ vọng.
-- Phân bố băm kém hoặc nhiều cập nhật dồn vào một khóa có thể tạo tranh chấp; dùng map đồng thời không loại bỏ mọi điểm nghẽn.
-- `initialCapacity` là thông tin để xác định kích thước ban đầu, không phải số ánh xạ tối đa. Map có thể tăng và vẫn cần ngân sách bộ nhớ.
-- Map dùng làm bộ nhớ đệm không tự có hết hạn, loại bỏ theo dung lượng hoặc lưu bền. Các yêu cầu đó cần được thiết kế riêng.
+~~~java
+ConcurrentHashMap<String, Long> totals =
+        new ConcurrentHashMap<String, Long>();
 
-Không cần giả định một cấu trúc khóa nội bộ cố định để viết chương trình đúng. Hãy dựa vào hợp đồng API, đo hiệu năng với tải đại diện và giữ rõ ranh giới thao tác nguyên tử.
+totals.put("north", Long.valueOf(10));
+totals.put("south", Long.valueOf(20));
 
-## 11. Tự kiểm tra
+totals.forEach(1L, (key, value) ->
+        System.out.println(key + " = " + value));
 
-1. Vì sao thay `HashMap` bằng `ConcurrentHashMap` chưa sửa được `get` rồi `put(old + 1)`?
-2. `computeIfAbsent` trả `null` có lưu một giá trị `null` trong map không?
-3. Vì sao một `ArrayList` lấy từ map vẫn có thể có lỗi khi nhiều luồng gọi `add`?
-4. Iterator không ném `ConcurrentModificationException` có đồng nghĩa với ảnh chụp nhất quán không?
-5. Vì sao `merge` trên khóa A rồi `merge` trên khóa B chưa tạo một giao dịch hai khóa?
+long sum = totals.reduceValuesToLong(
+        1L,
+        value -> value.longValue(),
+        0L,
+        Long::sum);
+~~~
 
-Gợi ý: (1) Đọc và ghi vẫn là hai thao tác tách rời. (2) Không lưu ánh xạ mới. (3) Map chỉ bảo vệ ánh xạ, không tự đồng bộ bên trong giá trị. (4) Không, quá trình duyệt có thể phản ánh các thời điểm khác nhau. (5) Bảo đảm nguyên tử của từng lời gọi không gộp cả chuỗi thành một thao tác duy nhất.
+Tham số `parallelismThreshold` quyết định ngưỡng kích hoạt xử lý song song; giá trị rất nhỏ có thể tăng mức song song, còn giá trị rất lớn thường khiến thao tác xử lý tuần tự. Các bulk operation cũng quan sát map theo trạng thái đồng thời, không tạo snapshot transaction. Function truyền vào nên độc lập, không phụ thuộc thứ tự thực thi và không sửa map theo cách gây đệ quy.
+
+Bulk operations hữu ích cho thống kê và xử lý dữ liệu có thể kết hợp. Nếu cần một báo cáo nhất quán theo một thời điểm, phải tạo snapshot bằng cơ chế riêng trước khi xử lý.
+
+## 12. Chọn ConcurrentHashMap hay cơ chế khác?
+
+| Nhu cầu | Lựa chọn cân nhắc |
+| --- | --- |
+| Nhiều luồng đọc và cập nhật mapping độc lập | `ConcurrentHashMap`. |
+| Cần cập nhật có điều kiện cho một khóa | `putIfAbsent`, `replace`, `remove(key, value)`. |
+| Cần tính toán value khi thiếu hoặc cập nhật dựa trên value cũ | `computeIfAbsent`, `compute`, `merge` (Java 8+). |
+| Map gần như chỉ đọc sau giai đoạn khởi tạo | Map bất biến hoặc bản sao chỉ đọc có publication an toàn. |
+| Cần transaction nhất quán trên nhiều khóa | Khóa hoặc cơ chế transaction ở cấp ứng dụng. |
+| Cần giới hạn tổng số entry | Semaphore/quota hoặc giao thức admission control; không dựa riêng vào `size()`. |
+| Value có trạng thái mutable được nhiều luồng sửa | Value thread-safe như `AtomicInteger`, `LongAdder` hoặc đồng bộ riêng. |
+
+Không thay mọi `HashMap` bằng `ConcurrentHashMap` theo thói quen. Nếu map chỉ được dùng bởi một luồng hoặc không thay đổi sau khi công bố an toàn, một map thông thường có thể đơn giản và phù hợp hơn.
+
+## 13. Những lỗi thường gặp
+
+| Giả định sai | Thực tế |
+| --- | --- |
+| `ConcurrentHashMap` cho phép value `null` như `HashMap`. | Không nhận cả khóa lẫn value null. |
+| `get` rồi `put` tạo thành một thao tác nguyên tử. | Hai lời gọi riêng biệt; dùng thao tác điều kiện hoặc compute. |
+| Map thread-safe nên value mutable cũng thread-safe. | Map chỉ bảo vệ mapping; value cần cơ chế riêng. |
+| Iterator tạo snapshot. | Iterator weakly consistent và có thể quan sát một phần cập nhật đồng thời. |
+| `size()` có thể dùng để thực thi quota chính xác. | Số liệu có thể tạm thời; kiểm tra rồi thêm là race. |
+| Một thao tác compute nguyên tử trên một khóa làm toàn map transaction. | Atomicity được áp dụng cho mapping liên quan, không cho nhiều khóa. |
+| `computeIfAbsent` mapping function có thể thực hiện I/O tùy ý. | Function nên ngắn; cập nhật khác có thể bị chặn trong khi tính toán. |
+| Nội bộ ConcurrentHashMap luôn dùng cùng một cấu trúc qua mọi JDK. | Chỉ dựa vào hợp đồng API; không phụ thuộc chi tiết triển khai nội bộ hoặc cơ chế phân đoạn cũ. |
+
+## 14. Bài tập tự kiểm tra
+
+**Câu 1.** Vì sao `ConcurrentHashMap` không cho phép khóa và value là `null`?
+
+**Đáp án:** Để `get(key)` trả `null` có nghĩa rõ ràng là không có mapping, tránh nhập nhằng với một mapping hiện diện nhưng chứa null trong môi trường đồng thời.
+
+**Câu 2.** Hai luồng cùng gọi `putIfAbsent("config", value)` với hai value khác nhau. Điều gì được bảo đảm?
+
+**Đáp án:** Chỉ một value được cài cho khóa nếu trước đó chưa có mapping; thao tác kiểm tra và cài đặt là nguyên tử theo khóa.
+
+**Câu 3.** Vì sao `map.get(key)` rồi `map.put(key, newValue)` không phù hợp để tăng bộ đếm?
+
+**Đáp án:** Hai luồng có thể cùng đọc giá trị cũ và ghi cùng kết quả mới, làm mất cập nhật. Dùng `compute`, `merge` hoặc value atomic.
+
+**Câu 4.** Iterator của `ConcurrentHashMap` có ném `ConcurrentModificationException` khi map bị cập nhật đồng thời không?
+
+**Đáp án:** Không chỉ vì cập nhật đồng thời; iterator weakly consistent và không phải snapshot.
+
+**Câu 5.** `computeIfAbsent` tạo một `ArrayList` cho khóa. Nhiều luồng cùng thêm phần tử vào list có an toàn không?
+
+**Đáp án:** Không. Việc tạo mapping được phối hợp nguyên tử, nhưng `ArrayList` vẫn không thread-safe. Cần value thread-safe hoặc đồng bộ riêng.
+
+**Câu 6.** `size()` trả 99. Có thể dùng kết quả đó để bảo đảm map không vượt 100 entry khi nhiều luồng cùng thêm không?
+
+**Đáp án:** Không. Các luồng có thể cùng quan sát 99 và cùng thêm. Cần cơ chế quota/admission control nguyên tử.
+
+**Câu 7.** `ConcurrentHashMap` có thể bảo đảm hai khóa A và B được cập nhật cùng lúc như một transaction không?
+
+**Đáp án:** Không. Atomicity theo mapping không tạo transaction nhiều khóa; cần khóa hoặc cơ chế trạng thái/transaction ở cấp ứng dụng.
+
+## Ghi nhớ
+
+`ConcurrentHashMap` là map an toàn luồng cho truy cập và cập nhật đồng thời. Dùng `putIfAbsent`, `replace` và `remove(key, value)` cho cập nhật có điều kiện; dùng `computeIfAbsent`, `compute` và `merge` trong Java 8+ để tránh chuỗi đọc-sửa-ghi không nguyên tử. Map không nhận `null`, iterator weakly consistent và các thống kê như `size()` chỉ phản ánh trạng thái quan sát khi có cập nhật đồng thời. Bảo đảm đồng thời áp dụng cho mapping và publication của value, không tự làm object mutable thread-safe hay tạo transaction nhiều khóa. Chỉ dựa vào hợp đồng API, không dựa vào chi tiết triển khai nội bộ cũ.
+
+### Tài liệu tham khảo
+
+- [Java SE API — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): thao tác nguyên tử, bulk operations, iterator, memory consistency và các phương thức compute/merge.
+- [Java SE API — `ConcurrentMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentMap.html): hợp đồng thao tác nguyên tử theo khóa.
+- [Java SE API — `AtomicInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): bộ đếm nguyên tử cho Java 5+.
+- [Java SE API — `LongAdder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html): bộ đếm tối ưu cho nhiều luồng cập nhật (Java 8+).

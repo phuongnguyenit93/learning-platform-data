@@ -1,533 +1,536 @@
 # Tính kết hợp, phần tử đơn vị và khả năng gom nhóm phép tính
 
-Khi gộp một dãy dữ liệu, ta có thể tính từ trái sang phải, chia dãy thành nhiều khối, hoặc ghép kết quả theo một cây cân bằng. Những cách thực hiện này chỉ tương đương khi phép toán có những tính chất phù hợp.
+Trong **Computer Science Mathematical Foundations**, nhiều phép tính được thực hiện trên một dãy giá trị: cộng một danh sách số, nối các đoạn văn bản, nhân ma trận hoặc kết hợp kết quả từ nhiều máy. Muốn chia một phép tính lớn thành các phần nhỏ rồi ghép kết quả lại, ta cần biết việc thay đổi cách đặt dấu ngoặc có làm thay đổi kết quả hay không. Hai khái niệm quan trọng để trả lời câu hỏi này là **tính kết hợp** (associativity) và **phần tử đơn vị** (identity element).
 
-Tính kết hợp cho phép đổi cách đặt ngoặc. Phần tử đơn vị cho một kết quả nhất quán đối với đoạn rỗng. Hai tính chất cùng nhau tạo nền tảng cho các phép rút gọn, tổng hợp theo khối và cấu trúc cây lưu kết quả đoạn. Bài học đi từ tiên đề đến các mô hình gộp có thể dùng trong thuật toán, đặc biệt khi thứ tự dữ liệu phải được giữ nguyên.
+Tính kết hợp cho phép thay đổi cách nhóm các phép toán mà vẫn giữ nguyên thứ tự các toán hạng. Phần tử đơn vị là giá trị khi kết hợp với một phần tử bất kỳ sẽ giữ nguyên phần tử đó. Khi một tập hợp có phép toán hai ngôi kết hợp và có phần tử đơn vị, ta thu được một **monoid**. Cấu trúc này xuất hiện trong phép gộp dữ liệu, xử lý song song, nối chuỗi, phép toán ma trận và nhiều API lập trình.
 
-## 1. Bài toán gộp một dãy
+## 1. Phép toán hai ngôi trên một tập hợp
 
-Cho tập không rỗng \(M\) và phép toán hai ngôi:
-
-\[
-\star:M\times M\to M.
-\]
-
-Tính đóng bảo đảm kết quả trung gian vẫn là một phần tử của \(M\), nên có thể tiếp tục gộp.
-
-Với ba phần tử \(a,b,c\), có hai cách đặt ngoặc:
+Một **phép toán hai ngôi** (binary operation) trên tập \(S\) là một quy tắc nhận hai phần tử của \(S\) và trả về một phần tử cũng thuộc \(S\). Viết dưới dạng:
 
 \[
-(a\star b)\star c,
-\qquad
-a\star(b\star c).
+*:S\times S\rightarrow S.
 \]
 
-Với bốn phần tử, số cách tăng lên. Chẳng hạn:
+Với \(a,b\in S\), kết quả của phép toán được ký hiệu \(a*b\).
+
+Điều kiện kết quả vẫn thuộc \(S\) được gọi là **tính đóng** (closure). Đây là điều kiện nền tảng để có thể lặp lại phép toán trên cùng tập hợp.
+
+### Ví dụ về phép toán hai ngôi
+
+- Phép cộng trên số nguyên: \(+: \mathbb{Z}\times\mathbb{Z}\rightarrow\mathbb{Z}\).
+- Phép nhân trên số thực: \(\cdot:\mathbb{R}\times\mathbb{R}\rightarrow\mathbb{R}\).
+- Phép nối chuỗi: nếu \(S\) là tập mọi chuỗi trên một bảng ký tự, phép nối hai chuỗi vẫn tạo ra một chuỗi thuộc \(S\).
+- Phép nhân ma trận vuông cùng kích thước: tích của hai ma trận \(n\times n\) vẫn là ma trận \(n\times n\).
+
+Một quy tắc có thể không phải phép toán hai ngôi trên tập đang xét nếu đôi khi kết quả rời khỏi tập. Chẳng hạn, phép trừ trên số tự nhiên không âm không đóng: \(3-5=-2\) không thuộc \(\mathbb{N}_0\). Vì vậy, trước khi xét tính kết hợp hoặc phần tử đơn vị, cần xác định tập và phép toán có đóng hay không.
+
+## 2. Tính kết hợp
+
+Phép toán hai ngôi \(*\) trên \(S\) có **tính kết hợp** nếu với mọi \(a,b,c\in S\):
 
 \[
-((a\star b)\star c)\star d,
+(a*b)*c=a*(b*c).
 \]
+
+Hai vế dùng cùng ba toán hạng theo cùng thứ tự; điểm khác nhau chỉ là cách đặt dấu ngoặc. Nếu đẳng thức đúng với mọi bộ ba phần tử trong tập, phép toán là kết hợp.
+
+Tính kết hợp cho phép ta nhóm một dãy phép toán theo nhiều cách mà không thay đổi kết quả. Ví dụ, với phép cộng:
 
 \[
-(a\star b)\star(c\star d),
+(2+3)+4=2+(3+4)=9.
 \]
+
+Vì phép cộng trên số nguyên có tính kết hợp, ta có thể tính tổng theo từng nhóm thuận tiện.
+
+### Ví dụ: phép cộng và phép nhân
+
+Trên \(\mathbb{Z}\), phép cộng kết hợp:
 
 \[
-a\star(b\star(c\star d)).
+(a+b)+c=a+(b+c).
 \]
 
-Các biểu thức giữ nguyên thứ tự \(a,b,c,d\), nhưng tính các cặp trung gian khác nhau. Cần một luật bảo đảm tất cả cho cùng kết quả.
-
-## 2. Tính kết hợp cho phép đổi ngoặc
-
-Phép toán \(\star\) là **kết hợp** nếu:
+Phép nhân cũng kết hợp:
 
 \[
-\boxed{\forall a,b,c\in M,\quad(a\star b)\star c=a\star(b\star c)}.
+(ab)c=a(bc).
 \]
 
-Ví dụ:
-
-- Cộng và nhân số nguyên.
-- Nối chuỗi hữu hạn.
-- Hợp và giao tập hợp.
-- Lấy minimum hoặc maximum trong một thứ tự toàn phần.
-- Hợp thành các hàm có cùng miền và miền đích thích hợp.
-
-Phép trừ số nguyên không kết hợp:
+Ta có thể kiểm tra bằng cách khai triển hai vế:
 
 \[
-(10-4)-2=4,
+(ab)c=abc=a(bc).
 \]
+
+### Ví dụ: phép nối chuỗi
+
+Gọi \(\cdot\) là phép nối chuỗi. Với ba chuỗi `"Data"`, `"Base"`, `"42"`:
 
 \[
-10-(4-2)=8.
+(\text{Data}\cdot\text{Base})\cdot\text{42}
+=\text{Data}\cdot(\text{Base}\cdot\text{42})
+=\text{DataBase42}.
 \]
 
-Vì vậy một chương trình chia các số thành khối rồi trừ kết quả khối không tự tương đương với trừ từ trái sang phải.
+Việc nối các đoạn văn bản có tính kết hợp: kết quả không phụ thuộc cách nhóm các đoạn, miễn là thứ tự các đoạn được giữ nguyên.
 
-### 2.1. Từ ba phần tử đến mọi dãy hữu hạn
+### Ví dụ: phép nhân ma trận
 
-Tính kết hợp của ba phần tử đủ để chứng minh mọi cách đặt ngoặc cho cùng một dãy hữu hạn không rỗng cho cùng kết quả.
-
-Có thể chứng minh bằng quy nạp theo độ dài dãy. Một biểu thức có ngoặc ngoài cùng chia dãy thành hai đoạn liên tiếp. Theo giả thiết quy nạp, mỗi đoạn có thể được gộp theo một cách chuẩn. Dùng luật kết hợp nhiều lần để chuyển ranh giới nhóm, ta đưa toàn bộ biểu thức về cùng một dạng gộp chuẩn từ trái sang phải.
-
-Do đó có thể viết:
+Phép nhân ma trận vuông cùng kích thước có tính kết hợp:
 
 \[
-a_1\star a_2\star\cdots\star a_n
+(AB)C=A(BC).
 \]
 
-mà không nêu dấu ngoặc, khi phép toán đã được biết là kết hợp.
-
-### 2.2. Tính chất cần đúng với mọi bộ ba
-
-Một vài bộ ba cho kết quả khớp chưa chứng minh kết hợp trên một miền vô hạn. Ngược lại, một bộ ba cho hai kết quả khác nhau đủ bác bỏ tính kết hợp.
-
-Với một tập hữu hạn \(n\) phần tử được cho bằng bảng phép toán, có thể kiểm tra toàn bộ \(n^3\) bộ ba. Đối với một công thức trên miền vô hạn, cần một lập luận tổng quát.
-
-## 3. Kết hợp và giao hoán có vai trò khác nhau
-
-Giao hoán yêu cầu:
+Tính kết hợp cho phép chọn thứ tự thực hiện các phép nhân để giảm chi phí tính toán. Tuy nhiên, phép nhân ma trận nói chung không có tính giao hoán:
 
 \[
-a\star b=b\star a.
+AB\ne BA
 \]
 
-Nó cho phép đổi thứ tự hai toán hạng. Kết hợp chỉ cho phép đổi ngoặc khi thứ tự được giữ.
+trong nhiều trường hợp. Điều này cho thấy kết hợp và giao hoán là hai tính chất khác nhau.
 
-Phép nối chuỗi là ví dụ quan trọng:
+## 3. Phép toán không có tính kết hợp
 
-```text
-("ab" nối "c") nối "de" = "abcde"
-"ab" nối ("c" nối "de") = "abcde"
-```
+Không phải phép toán nào cũng kết hợp. Với phép trừ trên số nguyên:
 
-Nhưng:
+\[
+(10-5)-2=3,
+\]
 
-```text
-"ab" nối "c" = "abc"
-"c" nối "ab" = "cab"
-```
+nhưng:
 
-Vì vậy, một thuật toán gộp chuỗi có thể chia nhóm tùy ý rồi ghép theo đúng thứ tự đoạn. Nó không được đảo thứ tự các đoạn chỉ vì phép nối kết hợp.
+\[
+10-(5-2)=7.
+\]
 
-| Thao tác thay đổi cách thực hiện | Tính chất cần dùng |
+Vì hai kết quả khác nhau, phép trừ không có tính kết hợp.
+
+Phép chia cũng không kết hợp. Chẳng hạn:
+
+\[
+(24/6)/2=2,
+\]
+
+trong khi:
+
+\[
+24/(6/2)=8.
+\]
+
+Chỉ cần tìm một bộ ba làm hai vế khác nhau là đủ chứng minh một phép toán không kết hợp.
+
+### Vì sao cần kiểm tra cả tập đang xét?
+
+Tính chất đại số luôn phụ thuộc vào tập và phép toán cụ thể. Ví dụ, phép trừ không đóng trên \(\mathbb{N}_0\), nên không thể gọi nó là phép toán hai ngôi trên tập này theo định nghĩa ở phần 1. Trên \(\mathbb{Z}\), phép trừ đóng nhưng không kết hợp.
+
+Một phép toán có thể có tính chất khác nhau khi thay đổi miền giá trị hoặc cách định nghĩa. Do đó, phát biểu “phép toán này kết hợp” cần nêu rõ phép toán đang hoạt động trên tập nào.
+
+## 4. Tính kết hợp không đồng nghĩa với tính giao hoán
+
+Hai tính chất thường bị nhầm:
+
+- **Kết hợp:** thay đổi vị trí đặt ngoặc nhưng giữ nguyên thứ tự toán hạng.
+- **Giao hoán:** đổi chỗ hai toán hạng mà kết quả không đổi.
+
+Tính giao hoán được viết:
+
+\[
+a*b=b*a.
+\]
+
+Một phép toán có thể kết hợp nhưng không giao hoán.
+
+### Ví dụ: nối chuỗi
+
+Phép nối chuỗi có tính kết hợp:
+
+\[
+(\text{a}\cdot\text{b})\cdot\text{c}
+=\text{a}\cdot(\text{b}\cdot\text{c}).
+\]
+
+Nhưng không giao hoán:
+
+\[
+\text{a}\cdot\text{b}=\text{ab}
+\ne
+\text{ba}=\text{b}\cdot\text{a}.
+\]
+
+### Ví dụ: nhân ma trận
+
+Nhân ma trận kết hợp nhưng nói chung không giao hoán. Khi tối ưu cách nhóm phép nhân ma trận, ta được đổi dấu ngoặc nhưng không được tùy ý đổi thứ tự ma trận.
+
+Điểm này quan trọng trong xử lý song song: tính kết hợp cho phép chia một dãy thành các đoạn rồi ghép kết quả theo cấu trúc cây, nhưng nếu phép toán không giao hoán thì phải giữ đúng thứ tự các đoạn.
+
+## 5. Phần tử đơn vị
+
+Một phần tử \(e\in S\) được gọi là **phần tử đơn vị hai phía** (two-sided identity) của phép toán \(*\) nếu với mọi \(a\in S\):
+
+\[
+e*a=a*e=a.
+\]
+
+Kết hợp với \(e\) không làm thay đổi giá trị của \(a\). Ta cũng gọi \(e\) là phần tử trung hòa của phép toán.
+
+### Ví dụ: phép cộng
+
+Trên số nguyên, số 0 là phần tử đơn vị của phép cộng:
+
+\[
+0+a=a+0=a.
+\]
+
+### Ví dụ: phép nhân
+
+Trên số nguyên, số 1 là phần tử đơn vị của phép nhân:
+
+\[
+1\cdot a=a\cdot1=a.
+\]
+
+### Ví dụ: nối chuỗi
+
+Chuỗi rỗng `""`, ký hiệu toán học là \(\varepsilon\), là phần tử đơn vị của phép nối:
+
+\[
+\varepsilon\cdot s=s\cdot\varepsilon=s.
+\]
+
+### Ví dụ: nhân ma trận
+
+Với các ma trận vuông \(n\times n\), ma trận đơn vị \(I_n\) thỏa:
+
+\[
+I_nA=AI_n=A.
+\]
+
+Ma trận đơn vị có các phần tử trên đường chéo chính bằng 1 và các phần tử còn lại bằng 0.
+
+### Bảng ví dụ
+
+| Tập và phép toán | Phần tử đơn vị |
 |---|---|
-| Đổi ngoặc, giữ thứ tự | Kết hợp |
-| Đổi thứ tự phần tử | Giao hoán, kết hợp khi làm việc với cả dãy |
-| Thêm một khối rỗng | Phần tử đơn vị |
-| Loại một lần gộp trùng cùng giá trị | Lũy đẳng, nếu mô hình thực sự cho phép |
+| \(\mathbb{Z}\) với phép cộng | \(0\) |
+| \(\mathbb{Z}\) với phép nhân | \(1\) |
+| Chuỗi với phép nối | Chuỗi rỗng |
+| Ma trận vuông \(n\times n\) với phép nhân | Ma trận đơn vị \(I_n\) |
+| Hàm từ \(X\) đến \(X\) với phép hợp thành | Hàm đồng nhất \(id_X\) |
 
-Các tính chất này độc lập về vai trò. Cần kiểm tra đúng tính chất mà thuật toán đang sử dụng.
+## 6. Đơn vị trái, đơn vị phải và đơn vị hai phía
 
-## 4. Phần tử đơn vị xử lý dữ liệu rỗng
+Đôi khi một phần tử chỉ giữ nguyên giá trị khi đứng ở một phía:
 
-Một phần tử \(e\in M\) là **đơn vị hai phía** nếu:
+- \(e_L\) là **đơn vị trái** nếu \(e_L*a=a\) với mọi \(a\in S\).
+- \(e_R\) là **đơn vị phải** nếu \(a*e_R=a\) với mọi \(a\in S\).
+- \(e\) là **đơn vị hai phía** nếu đồng thời là đơn vị trái và đơn vị phải.
 
-\[
-\boxed{e\star a=a\star e=a\quad\text{với mọi }a\in M}.
-\]
+Trong một số cấu trúc, chỉ có thể tìm được đơn vị một phía. Khi nói một phép toán có phần tử đơn vị theo nghĩa thông thường trong định nghĩa monoid, ta yêu cầu đơn vị hai phía.
 
-Ví dụ:
-
-| Phép toán | Miền | Đơn vị |
-|---|---|---|
-| Cộng | \(\mathbb Z\) | 0 |
-| Nhân | \(\mathbb Z\) | 1 |
-| Nối chuỗi | Mọi chuỗi hữu hạn trên một bảng chữ cái | Chuỗi rỗng |
-| Hợp | \(\mathcal P(X)\) | \(\varnothing\) |
-| Giao | \(\mathcal P(X)\) | \(X\) |
-
-Đặt kết quả gộp của dãy rỗng bằng \(e\) làm cho việc thêm hoặc bỏ một đoạn rỗng không thay đổi kết quả.
-
-Cần cả hai phía: một đoạn rỗng có thể nằm trước hoặc sau đoạn có dữ liệu. Nếu chỉ có \(a\star e=a\), việc ghép một đoạn rỗng ở bên trái chưa được bảo đảm.
-
-### 4.1. Đơn vị là duy nhất
-
-Nếu \(e,f\) đều là đơn vị hai phía:
+Nếu cùng tồn tại một đơn vị trái \(e_L\) và một đơn vị phải \(e_R\), chúng phải bằng nhau. Thật vậy:
 
 \[
-e=e\star f=f.
+e_L*e_R=e_R
 \]
 
-Vì vậy, kết quả tự nhiên của dãy rỗng không phải một giá trị tùy ý khi đã cố định phép toán và miền.
-
-### 4.2. Không được chọn một giá trị thay thế sai
-
-Maximum trên \(\mathbb Z\) không có đơn vị, vì không có số nguyên nhỏ nhất. Chọn 0 làm “maximum của đoạn rỗng” sẽ làm sai dãy chỉ có số âm:
+vì \(e_L\) là đơn vị trái; đồng thời:
 
 \[
-\max(0,-7)=0\ne-7.
+e_L*e_R=e_L
 \]
 
-Có thể chọn một trong các mô hình rõ ràng:
+vì \(e_R\) là đơn vị phải. Do đó \(e_L=e_R\), và phần tử này là đơn vị hai phía.
 
-- Yêu cầu đoạn không rỗng.
-- Mở rộng miền bằng \(-\infty\), với \(\max(-\infty,a)=a\).
-- Dùng kiểu tùy chọn, trong đó `None` là đơn vị và gộp `Some(a)`, `Some(b)` bằng maximum.
+## 7. Phần tử đơn vị là duy nhất
 
-Giá trị dùng cho đoạn rỗng phải là đơn vị trong miền đã chọn, không chỉ là một giá trị tiện để khởi tạo biến.
+Nếu một phép toán có tính đóng và có một đơn vị hai phía, thì đơn vị đó là duy nhất.
 
-## 5. Nửa nhóm, monoid và hàm gộp
-
-Một tập không rỗng với phép toán hai ngôi kết hợp là một **nửa nhóm**. Nếu còn có đơn vị hai phía, nó là một **monoid**.
-
-Monoid không yêu cầu:
-
-- Giao hoán.
-- Mọi phần tử có nghịch đảo.
-- Lũy đẳng.
-
-Chẳng hạn, nối chuỗi là monoid dù không giao hoán và chuỗi khác rỗng không có nghịch đảo theo phép nối.
-
-Gọi \(R\) là hàm gộp một dãy hữu hạn bằng một monoid. Khi \(u,v\) là hai dãy và \(u\Vert v\) là phép nối dãy:
+Giả sử \(e\) và \(e'\) đều là đơn vị hai phía. Vì \(e\) là đơn vị trái:
 
 \[
-\boxed{R(u\Vert v)=R(u)\star R(v)},
+e*e'=e'.
+\]
+
+Vì \(e'\) là đơn vị phải:
+
+\[
+e*e'=e.
+\]
+
+Suy ra:
+
+\[
+e=e'.
+\]
+
+Do đó, một phép toán không thể có hai phần tử đơn vị hai phía khác nhau. Nếu một bài toán tìm được hai ứng viên khác nhau, ít nhất một ứng viên không thỏa định nghĩa đơn vị trên toàn tập.
+
+## 8. Kết hợp và đơn vị tạo thành monoid
+
+Một **nửa nhóm** (semigroup) là một tập hợp không rỗng cùng phép toán hai ngôi có tính đóng và kết hợp.
+
+Một **monoid** là một nửa nhóm có thêm phần tử đơn vị hai phía.
+
+Có thể tóm tắt:
+
+| Cấu trúc | Tính đóng | Tính kết hợp | Phần tử đơn vị |
+|---|---:|---:|---:|
+| Tập có phép toán hai ngôi | Có | Không bắt buộc | Không bắt buộc |
+| Semigroup | Có | Có | Không bắt buộc |
+| Monoid | Có | Có | Có |
+| Group | Có | Có | Có, và mọi phần tử có nghịch đảo |
+
+Monoid là cấu trúc đủ để gom nhóm một dãy phần tử và xử lý trường hợp dãy rỗng. Không cần có tính giao hoán hoặc nghịch đảo.
+
+### Ví dụ monoid
+
+1. \((\mathbb{Z},+,0)\): số nguyên với phép cộng và đơn vị 0.
+2. \((\mathbb{N}_0,\times,1)\): số tự nhiên không âm với phép nhân và đơn vị 1.
+3. \((Strings,\cdot,\varepsilon)\): chuỗi với phép nối và chuỗi rỗng \(\varepsilon\).
+4. \((M_n,\times,I_n)\): ma trận vuông \(n\times n\) với phép nhân và ma trận đơn vị.
+5. \((X^X,\circ,id_X)\): tập các hàm từ \(X\) đến \(X\), với phép hợp thành và hàm đồng nhất.
+
+Một monoid không nhất thiết là group. Chẳng hạn, số nguyên không âm với phép cộng tạo thành monoid có đơn vị 0, nhưng phần tử 2 không có nghịch đảo trong tập số nguyên không âm theo phép cộng, vì không có số nguyên không âm \(x\) sao cho \(2+x=0\).
+
+## 9. Vì sao tính kết hợp cho phép gom nhóm phép tính?
+
+Xét một dãy phần tử:
+
+\[
+a_1*a_2*\cdots*a_n.
+\]
+
+Nếu phép toán kết hợp, ta có thể đặt dấu ngoặc theo nhiều cách mà không thay đổi thứ tự các phần tử và không thay đổi kết quả. Ví dụ:
+
+\[
+((a*b)*c)*d
+\]
+
+có cùng kết quả với:
+
+\[
+a*(b*(c*d)).
+\]
+
+Ta có thể tính từ trái sang phải, từ phải sang trái hoặc chia dãy thành các nhóm nhỏ rồi kết hợp kết quả từng nhóm.
+
+Với một phép toán không kết hợp, việc thay đổi dấu ngoặc có thể làm đổi kết quả. Khi đó một bộ tối ưu hóa hoặc thuật toán song song không được phép tự ý đổi cách nhóm nếu không có chứng minh bổ sung.
+
+### Dãy rỗng và vai trò của đơn vị
+
+Nếu dãy có ít nhất một phần tử, ta có thể kết hợp các phần tử theo tính kết hợp. Nếu dãy rỗng, không có toán hạng để bắt đầu phép tính. Trong một monoid, phần tử đơn vị cung cấp kết quả tự nhiên cho trường hợp này:
+
+\[
+\operatorname{fold}(\varnothing)=e.
+\]
+
+Ví dụ, tổng của danh sách rỗng được quy ước bằng 0; tích của danh sách rỗng được quy ước bằng 1; phép nối của không có chuỗi nào trả về chuỗi rỗng.
+
+Quy ước này không tùy tiện: nó giúp phép gộp hoạt động thống nhất với các danh sách rỗng và giữ tính chất khi chia dữ liệu thành các phần.
+
+## 10. Ứng dụng: reduction và gộp dữ liệu
+
+**Reduction** là thao tác lấy nhiều giá trị và gộp chúng thành một kết quả bằng một phép toán. Ví dụ:
+
+- Tính tổng các phần tử.
+- Tính tích các phần tử.
+- Nối các đoạn văn bản.
+- Gộp các tập kết quả.
+- Kết hợp các bản đồ khóa-giá trị theo một quy tắc.
+
+Nếu phép gộp kết hợp, dữ liệu có thể được chia thành nhiều nhóm, mỗi nhóm được xử lý riêng rồi kết quả nhóm được gộp tiếp.
+
+### Ví dụ: tính tổng theo từng nhóm
+
+Giả sử danh sách:
+
+\[
+[2,3,5,7,11,13].
+\]
+
+Ta có thể chia thành hai nhóm:
+
+\[
+[2,3,5]\quad\text{và}\quad[7,11,13].
+\]
+
+Tính tổng từng nhóm:
+
+\[
+s_1=2+3+5=10,
 \]
 
 \[
-\boxed{R(\text{dãy rỗng})=e}.
+s_2=7+11+13=31.
 \]
 
-Công thức thứ nhất chính là quy tắc “tóm tắt từng khối rồi gộp các bản tóm tắt”. Nó đúng nhờ kết hợp; công thức thứ hai xử lý các khối không có phần tử.
+Sau đó:
 
-Trong ngôn ngữ đại số, đây là một ánh xạ bảo toàn phép toán từ monoid các dãy sang monoid kết quả. Trong thuật toán, nó là hợp đồng cần chứng minh cho một bản tóm tắt có thể gộp.
+\[
+s_1+s_2=10+31=41.
+\]
 
-## 6. Gộp tuần tự và gộp theo cây
+Vì phép cộng kết hợp, kết quả bằng tổng tính tuần tự toàn danh sách.
 
-### 6.1. Gộp tuần tự từ trái
+### Ví dụ Python
 
-```text
-result = e
-for a in values from left to right:
-    result = result star a
-return result
+```python
+from functools import reduce
+from operator import add, mul
+
+values = [2, 3, 5, 7, 11, 13]
+
+total = reduce(add, values, 0)
+product = reduce(mul, values, 1)
+
+empty_total = reduce(add, [], 0)
+empty_product = reduce(mul, [], 1)
+
+print(total)          # 41
+print(product)        # 30030
+print(empty_total)    # 0
+print(empty_product)  # 1
 ```
 
-Bất biến: sau khi xử lý \(k\) phần tử, `result` là kết quả gộp tiền tố độ dài \(k\). Với tiền tố rỗng, bất biến đúng vì `result = e`.
+Tham số thứ ba của `reduce` là giá trị khởi tạo, đóng vai trò phần tử đơn vị. Nhờ đó, hàm vẫn trả về kết quả đúng khi danh sách rỗng.
 
-### 6.2. Chia để trị
+## 11. Tính kết hợp và xử lý song song
 
-Chia dãy thành hai đoạn liên tiếp, gộp mỗi đoạn rồi kết hợp theo thứ tự trái trước, phải sau:
+Khi xử lý song song, ta thường chia đầu vào thành nhiều đoạn, tính kết quả cục bộ trên từng đoạn, sau đó kết hợp các kết quả cục bộ. Cấu trúc này có thể biểu diễn như một cây:
 
-```text
-function reduceRange(values, left, right):
-    if left == right:
-        return e
-    if right - left == 1:
-        return values[left]
-
-    middle = floor((left + right) / 2)
-    first = reduceRange(values, left, middle)
-    second = reduceRange(values, middle, right)
-    return first star second
+```mermaid
+flowchart TD
+    A["Dãy đầu vào"] --> B["Nhóm trái"]
+    A --> C["Nhóm phải"]
+    B --> D["Kết quả trái"]
+    C --> E["Kết quả phải"]
+    D --> F["Gộp kết quả"]
+    E --> F
 ```
 
-Tính đúng đắn theo quy nạp trên độ dài đoạn:
+Nếu phép gộp kết hợp, cách đặt nhóm trong cây không làm thay đổi kết quả toán học. Phần tử đơn vị cho phép một nhóm không có dữ liệu vẫn tạo ra kết quả có thể gộp tiếp.
 
-- Đoạn rỗng trả đơn vị; đoạn một phần tử trả chính phần tử đó.
-- Hai lời gọi con trả đúng kết quả hai đoạn.
-- Quy tắc gộp khối \(R(u\Vert v)=R(u)\star R(v)\) cho kết quả đúng của cả đoạn.
+Tuy nhiên, nếu phép toán không giao hoán, thứ tự các đoạn vẫn phải được giữ. Ví dụ, nối chuỗi có tính kết hợp nhưng không giao hoán. Một hệ thống có thể nối kết quả của đoạn đầu trước đoạn sau, nhưng không được đổi chỗ hai đoạn nếu muốn giữ nguyên chuỗi ban đầu.
 
-### 6.3. Công việc và độ sâu
+### Khi nào có thể thay đổi thứ tự?
 
-Với \(n>0\), một cây nhị phân gộp các phần tử có \(n-1\) nút gộp. Tổng công việc là \(O(n)\) phép toán \(\star\). Nếu chia cân bằng, độ sâu là \(O(\log n)\).
+- **Chỉ có tính kết hợp:** được đổi cách nhóm, phải giữ thứ tự toán hạng.
+- **Có cả kết hợp và giao hoán:** có thể đổi cách nhóm và đổi thứ tự toán hạng mà kết quả vẫn giữ nguyên.
+- **Không có tính kết hợp:** không được tự ý thay đổi cách nhóm.
 
-Nếu hai nhánh có thể tính đồng thời và mỗi phép gộp có chi phí hằng số, độ sâu này mô tả lượng phụ thuộc tuần tự của phép tính. Thời gian chạy thực còn phụ thuộc số bộ xử lý, chi phí điều phối và chi phí của chính phép gộp.
+Đây là khác biệt quan trọng khi thiết kế API reduction hoặc bộ xử lý dữ liệu phân tán. Một hàm gộp cần khai báo hoặc bảo đảm những tính chất mà thuật toán nền dựa vào.
 
-Một phép nối chuỗi tạo chuỗi mới có chi phí phụ thuộc độ dài dữ liệu; không nên coi mọi phép \(\star\) là thời gian hằng số chỉ vì nó là một phép toán đại số.
+## 12. Sai số số thực: phép cộng máy không luôn kết hợp chính xác
 
-## 7. Ví dụ Java giữ đúng thứ tự
+Trong số học thực chính xác, phép cộng có tính kết hợp. Nhưng máy tính thường lưu số thực dấu phẩy động với độ chính xác hữu hạn. Vì vậy, phép cộng dấu phẩy động có thể không kết hợp chính xác do làm tròn ở từng bước.
 
-```java
-import java.util.function.BinaryOperator;
+Ví dụ minh họa với độ chính xác hữu hạn:
 
-static <T> T reduceOrdered(
-        T[] values,
-        int left,
-        int right,
-        T identity,
-        BinaryOperator<T> combine) {
-    if (left < 0 || right < left || right > values.length) {
-        throw new IllegalArgumentException("invalid half-open range");
-    }
-    if (left == right) {
-        return identity;
-    }
-    if (right - left == 1) {
-        return values[left];
-    }
+\[
+(10^{16}+(-10^{16}))+1=1,
+\]
 
-    int middle = left + (right - left) / 2;
-    T first = reduceOrdered(values, left, middle, identity, combine);
-    T second = reduceOrdered(values, middle, right, identity, combine);
-    return combine.apply(first, second);
-}
+trong khi:
+
+\[
+10^{16}+((-10^{16})+1)
+\]
+
+có thể được tính thành 0 trong một định dạng dấu phẩy động mà phép cộng \((-10^{16})+1\) làm tròn thành \(-10^{16}\).
+
+Điều này không phủ định tính kết hợp của phép cộng trên số thực toán học; nó cho thấy phép toán thực thi trên biểu diễn dấu phẩy động không tuân thủ chính xác cùng các quy tắc đại số. Vì vậy, tổng song song có thể khác đôi chút so với tổng tuần tự.
+
+Khi cần độ chính xác cao, có thể dùng thuật toán cộng bù, kiểu số thập phân phù hợp, số nguyên theo đơn vị nhỏ nhất hoặc một thứ tự gộp ổn định. Lựa chọn phụ thuộc yêu cầu sai số và hiệu năng của hệ thống.
+
+## 13. Ví dụ: thiết kế một phép gộp an toàn
+
+Giả sử một hệ thống phân tích dữ liệu cần gộp các tập mã lỗi phát sinh từ nhiều máy. Chọn tập \(S\) là mọi tập con hữu hạn của miền mã lỗi và phép gộp là hợp tập hợp:
+
+\[
+A*B=A\cup B.
+\]
+
+Phép hợp có tính kết hợp:
+
+\[
+(A\cup B)\cup C=A\cup(B\cup C).
+\]
+
+Phần tử đơn vị là tập rỗng:
+
+\[
+A\cup\varnothing=\varnothing\cup A=A.
+\]
+
+Phép hợp còn có tính giao hoán:
+
+\[
+A\cup B=B\cup A.
+\]
+
+Vì vậy, hệ thống có thể chia dữ liệu theo máy, gộp kết quả theo nhiều nhóm và đổi thứ tự kết quả nhóm mà vẫn nhận được cùng tập mã lỗi. Các mã trùng chỉ xuất hiện một lần trong kết quả vì ngữ nghĩa của tập hợp.
+
+Ví dụ Python:
+
+```python
+machine_a = {"E101", "E205"}
+machine_b = {"E205", "E310"}
+machine_c = {"E404"}
+
+all_errors = machine_a | machine_b | machine_c
+print(all_errors)
 ```
 
-Phương thức được đặt trong một lớp Java. Nó thể hiện cây gộp, chưa tự tạo các tác vụ chạy song song.
+Phép gộp hợp tập hợp có cả tính kết hợp, giao hoán và phần tử đơn vị. Đây là cấu trúc thuận tiện cho tổng hợp kết quả phân tán.
 
-Hợp đồng đại số là `combine` phải kết hợp và `identity` phải là đơn vị hai phía. Kiểu `BinaryOperator<T>` chỉ biểu diễn một hàm nhận hai giá trị và trả một giá trị cùng kiểu; trình biên dịch không chứng minh các luật này.
+## 14. Những lỗi thường gặp
 
-Mô hình cũng giả sử phép gộp có hành vi xác định và không sửa dữ liệu dùng chung theo cách phá vỡ các đẳng thức. Các giá trị bất biến như chuỗi hoặc số nguyên lớn thường giúp diễn tả hợp đồng này trực tiếp hơn.
-
-Để nối chuỗi, dùng chuỗi rỗng làm đơn vị và nối `first` trước `second`. Nếu đảo hai đối số ở nút gộp, tính kết hợp không bảo đảm kết quả giữ nguyên.
-
-## 8. Phản ví dụ: trung bình của các trung bình
-
-Phép toán trên \(\mathbb Q\):
-
-\[
-a\star b=\frac{a+b}{2}
-\]
-
-giao hoán nhưng không kết hợp. Với \(0,10,20\):
-
-\[
-(0\star10)\star20=5\star20=12.5,
-\]
-
-\[
-0\star(10\star20)=0\star15=7.5.
-\]
-
-Trung bình đúng của ba số là 10. Vì vậy, lặp phép lấy trung bình hai số không phải cách gộp tùy ý để tính trung bình của một dãy.
-
-Vấn đề cũng xuất hiện khi chia khối có kích thước khác nhau. Hai khối \([0]\) và \([10,20]\) có trung bình 0 và 15; lấy trung bình hai kết quả cho 7.5, vì đã bỏ mất số phần tử trong từng khối.
-
-### Sửa mô hình bằng bản tóm tắt giàu thông tin hơn
-
-Lưu cặp:
-
-\[
-(s,c)=(\text{tổng},\text{số lượng}).
-\]
-
-Định nghĩa phép gộp trên \(\mathbb Q\times\mathbb N_0\):
-
-\[
-\boxed{(s_1,c_1)\star(s_2,c_2)=(s_1+s_2,c_1+c_2)}.
-\]
-
-Phép toán kết hợp, giao hoán và có đơn vị \((0,0)\). Mỗi giá trị \(x\) được nâng thành \((x,1)\).
-
-Sau khi gộp xong, nếu \(c>0\), tính trung bình \(s/c\). Với dãy rỗng, cặp tóm tắt vẫn được xác định là \((0,0)\), nhưng bước lấy trung bình không có giá trị vì số lượng bằng 0.
-
-Đây là một nguyên tắc thiết kế quan trọng: đại lượng cuối cùng có thể không gộp trực tiếp được; một bản tóm tắt chứa đủ thông tin có thể có phép gộp kết hợp.
-
-## 9. Một bản tóm tắt có thứ tự: kiểm tra chuỗi ngoặc
-
-Xét chuỗi chỉ gồm dấu `(` và `)`. Gán mỗi `(` giá trị \(+1\), mỗi `)` giá trị \(-1\).
-
-Một chuỗi ngoặc hợp lệ khi:
-
-1. Tổng cả chuỗi bằng 0.
-2. Tổng của mọi tiền tố không âm.
-
-Với một đoạn chuỗi, lưu:
-
-\[
-(s,m),
-\]
-
-trong đó \(s\) là tổng cả đoạn, \(m\) là tổng tiền tố nhỏ nhất, **tính cả tiền tố rỗng có tổng 0**.
-
-Đoạn rỗng có tóm tắt \((0,0)\). Một ký tự `(` có tóm tắt \((1,0)\); ký tự `)` có tóm tắt \((-1,-1)\).
-
-### 9.1. Công thức gộp
-
-Nếu đoạn trái có \((s_1,m_1)\), đoạn phải có \((s_2,m_2)\), tóm tắt của chuỗi nối là:
-
-\[
-\boxed{(s_1,m_1)\star(s_2,m_2)
-=(s_1+s_2,\min(m_1,s_1+m_2))}.
-\]
-
-Tổng mới là tổng hai đoạn. Một tiền tố của chuỗi nối hoặc nằm hoàn toàn trong đoạn trái, hoặc gồm cả đoạn trái và một tiền tố đoạn phải; vì vậy giá trị nhỏ nhất là minimum của hai loại đó.
-
-Miền ở đây gồm các cặp tóm tắt thực sự sinh từ chuỗi ngoặc, không phải mọi cặp số nguyên tùy ý. Mọi cặp hợp lệ thỏa \(m\le0\) và \(m\le s\), nên \((0,0)\) đúng là đơn vị hai phía trên miền này.
-
-### 9.2. Chứng minh kết hợp
-
-Khi gộp ba đoạn, tổng mới luôn là \(s_1+s_2+s_3\). Giá trị tiền tố nhỏ nhất trong cả hai cách đặt ngoặc đều bằng:
-
-\[
-\min(m_1,s_1+m_2,s_1+s_2+m_3).
-\]
-
-Do đó phép gộp kết hợp.
-
-Nhưng nó không giao hoán. Chuỗi `()` có tóm tắt \((0,0)\), còn chuỗi `)(` có tóm tắt \((0,-1)\). Đổi thứ tự các đoạn có thể biến một chuỗi hợp lệ thành không hợp lệ.
-
-Sau khi gộp toàn bộ, chuỗi hợp lệ khi và chỉ khi \(s=0\) và \(m=0\). Ví dụ này cho thấy dữ liệu cần xét thứ tự vẫn có thể được tóm tắt và gộp theo cây, miễn giữ thứ tự trái–phải.
-
-## 10. Phép toán kết hợp trong cây lưu kết quả đoạn
-
-Một cây đoạn chia dãy thành các khoảng liên tiếp. Mỗi nút lưu kết quả gộp của khoảng nó đại diện:
-
-\[
-\text{value(parent)}
-=\text{value(left child)}\star\text{value(right child)}.
-\]
-
-Với phép gộp monoid:
-
-- Một nút có thể được tính từ hai nút con nhờ kết hợp.
-- Phần giao rỗng trong truy vấn trả đơn vị.
-- Khi một phần tử thay đổi, chỉ cần cập nhật các nút tổ tiên.
-- Truy vấn một đoạn gộp các khoảng con theo đúng thứ tự dữ liệu.
-
-Trong cây cân bằng, cập nhật một điểm và truy vấn đoạn dùng \(O(\log n)\) phép gộp, với cách tổ chức chuẩn của cây đoạn.
-
-Nếu phép toán không giao hoán, thứ tự gộp là một phần của tính đúng đắn. Khi một thuật toán truy vấn thu thập các mảnh từ cả hai phía, mảnh thuộc phía phải cần được đặt đúng vị trí trước hoặc sau tích lũy tương ứng, thay vì luôn thêm tùy ý vào cuối một biến chung.
-
-Bản tóm tắt tổng–số lượng hoặc tổng–tiền tố nhỏ nhất đều có thể là giá trị lưu trong nút; không bắt buộc nút chỉ lưu một con số đơn lẻ.
-
-## 11. Kết hợp chưa cho phép dùng các đoạn chồng lấn tùy ý
-
-Giả sử muốn gộp đoạn ba phần tử \([a,b,c]\), nhưng chọn hai đoạn \([a,b]\) và \([b,c]\). Gộp kết quả hai đoạn sẽ đưa \(b\) vào hai lần.
-
-Với phép cộng:
-
-\[
-(a+b)+(b+c)=a+2b+c,
-\]
-
-khác tổng cần tìm nói chung. Cộng vừa kết hợp vừa giao hoán, nhưng điều đó không xóa được phần tử bị đếm lặp.
-
-Một số phương pháp truy vấn dùng các đoạn chồng lấn còn dựa vào tính lũy đẳng:
-
-\[
-x\star x=x.
-\]
-
-Minimum và maximum có tính chất này; tổng số học không có. Khi phân tích một cấu trúc dữ liệu, cần kiểm tra mọi luật mà cách phân rã đoạn sử dụng, thay vì chỉ thấy có kết hợp rồi cho rằng mọi kiểu gộp đều hợp lệ.
-
-## 12. Khi phép gộp không phải hàm thuần trên giá trị
-
-Mô hình đại số xem \(a\star b\) là một giá trị được xác định bởi \(a,b\). Khi triển khai, các yếu tố sau có thể thay đổi ngữ nghĩa:
-
-- Phép gộp sửa một đối tượng đầu vào đang được dùng ở nơi khác.
-- Các đoạn cùng tham chiếu một bộ đệm thay đổi được.
-- Hàm dùng trạng thái bên ngoài hoặc phụ thuộc thứ tự gọi.
-- Các nhánh thực thi đồng thời ghi vào cùng dữ liệu.
-
-Ví dụ, lấy cùng một danh sách rỗng có thể sửa được làm giá trị khởi tạo cho nhiều nhánh, rồi nối bằng cách sửa danh sách đó, không còn tự tương đương với việc mỗi nhánh tạo ra một giá trị dãy độc lập.
-
-Muốn dùng chứng minh đại số, cần bảo đảm hợp đồng giá trị được thực hiện, hoặc mở rộng mô hình để bao gồm trạng thái liên quan. Kết hợp của phép nối chuỗi toán học không tự giải quyết các tương tác do chia sẻ bộ nhớ.
-
-## 13. Số học máy và tính kết hợp
-
-Cộng số nguyên toán học kết hợp. Cộng dấu phẩy động có thể không kết hợp chính xác do làm tròn:
-
-```java
-double a = 1e16;
-double b = -1e16;
-double c = 1.0;
-
-System.out.println((a + b) + c); // 1.0
-System.out.println(a + (b + c)); // 0.0
-```
-
-Một cách gộp cân bằng và một cách gộp tuần tự có thể cho kết quả khác nhau từng bit. Nếu thuật toán cần tính tái lập hoặc một mức sai số cụ thể, yêu cầu đó phải được xét cùng cách biểu diễn và thứ tự phép toán.
-
-Với số nguyên kiểu cố định, cần biết phép tràn được xử lý thế nào. Một phép toán báo lỗi khi vượt miền không là phép toán toàn phần trên miền đó. Phép cộng cuộn theo một số bit cố định có thể được mô hình hóa bằng cộng modulo, nhưng kết quả không còn là tổng số nguyên không giới hạn.
-
-Ví dụ một tích trung gian bị tràn trước khi lấy dư cũng có thể phá vỡ mô hình modulo mong muốn. Kiểu dữ liệu và phép toán thực thi cần khớp với các đẳng thức đang được dùng trong chứng minh.
-
-## 14. Thiết kế một bản tóm tắt có thể gộp
-
-Khi đại lượng cần tính chưa có phép gộp rõ ràng, có thể dùng quy trình:
-
-1. Xác định thông tin nào của một đoạn đủ để kết hợp với đoạn khác.
-2. Định nghĩa miền các bản tóm tắt và cách tóm tắt một phần tử.
-3. Suy ra công thức tóm tắt đoạn nối từ hai bản tóm tắt.
-4. Tìm bản tóm tắt của đoạn rỗng và kiểm tra nó là đơn vị hai phía.
-5. Chứng minh kết hợp bằng công thức hoặc bằng ý nghĩa của việc nối ba đoạn.
-6. Tách bước gộp khỏi bước xuất kết quả cuối nếu cần, như tổng–số lượng rồi mới chia.
-
-Khi chứng minh bằng ý nghĩa, cũng cần bảo đảm bản tóm tắt đủ thông tin: cùng một bản tóm tắt phải dẫn đến cùng kết quả gộp với mọi đoạn khác. Nếu còn thiếu thông tin như số lượng trong bài trung bình, công thức gộp không thể khôi phục nó từ một giá trị trung bình đơn lẻ.
-
-### Ví dụ ngắn về tổng và độ dài
-
-Để tính tổng một dãy, chỉ cần lưu tổng. Để tính trung bình, cần lưu thêm độ dài. Để kiểm tra chuỗi ngoặc, tổng không đủ, vì cả `()` và `)(` đều có tổng 0; cần thêm tổng tiền tố nhỏ nhất.
-
-Mỗi trường hợp bắt đầu từ yêu cầu kết quả và suy ngược lại thông tin cần giữ trong phép gộp.
-
-## 15. Những nhầm lẫn cần tránh
-
-| Nhầm lẫn | Lập luận đúng |
+| Lỗi | Cách hiểu đúng |
 |---|---|
-| Có thể đổi ngoặc nên có thể đổi thứ tự | Đổi thứ tự cần giao hoán; nối chuỗi là phản ví dụ. |
-| Giá trị khởi tạo tùy ý miễn cùng kiểu | Giá trị của đoạn rỗng phải là đơn vị nếu muốn các luật gộp monoid. |
-| Trung bình hai số giao hoán nên gộp khối được | Còn cần kết hợp và đủ thông tin về kích thước khối. |
-| Phép toán có kiểu hai đối số nên đã kết hợp | Kiểu hàm không chứng minh luật đại số. |
-| Gộp các đoạn chồng lấn chỉ cần kết hợp | Phải xử lý việc đếm lặp, thường cần thêm lũy đẳng cho phương pháp thích hợp. |
-| Một phép gộp luôn tốn \(O(1)\) | Chi phí phụ thuộc kích thước bản tóm tắt và cách biểu diễn. |
-| Tổng số thực kết hợp nên mọi phép cộng `double` kết hợp | Làm tròn có thể khiến hai cách nhóm cho kết quả khác nhau. |
-| Chứng minh trên giá trị bất biến áp dụng ngay cho đối tượng sửa dùng chung | Cần xét ngữ nghĩa thay đổi trạng thái và chia sẻ dữ liệu. |
+| Cho rằng có thể đổi dấu ngoặc với mọi phép toán | Chỉ được tự do nhóm lại khi phép toán kết hợp trên tập đang xét. |
+| Nhầm kết hợp với giao hoán | Kết hợp đổi vị trí dấu ngoặc; giao hoán đổi chỗ toán hạng. |
+| Cho rằng phần tử đơn vị chỉ cần đúng ở một phía | Monoid yêu cầu đơn vị hai phía: \(e*a=a*e=a\). |
+| Bỏ qua tính đóng | Kết quả phải thuộc cùng tập để phép toán hai ngôi được xác định trên tập đó. |
+| Nghĩ một phép toán có thể có nhiều đơn vị hai phía | Nếu tồn tại, đơn vị hai phía là duy nhất. |
+| Cho rằng monoid cần có nghịch đảo cho mọi phần tử | Nghịch đảo là yêu cầu bổ sung của group, không phải monoid. |
+| Đổi thứ tự dữ liệu chỉ vì phép toán kết hợp | Nếu không giao hoán, phải giữ thứ tự toán hạng. |
+| Giả định phép cộng dấu phẩy động kết hợp chính xác | Làm tròn hữu hạn có thể khiến kết quả phụ thuộc cách nhóm. |
+| Không định nghĩa kết quả của dãy rỗng | Dùng phần tử đơn vị làm giá trị khởi tạo cho reduction khi cấu trúc là monoid. |
 
-## 16. Bài tập tự luyện có hướng dẫn
+## 15. Tự kiểm tra
 
-### Bài 1: Đổi ngoặc hay đổi thứ tự?
+**Câu 1.** Phép toán hai ngôi trên tập \(S\) cần thỏa điều kiện cơ bản nào?
 
-Với phép nối chuỗi, trong các thay đổi sau, thay đổi nào được tính kết hợp bảo đảm?
+**Gợi ý:** Với mọi \(a,b\in S\), kết quả \(a*b\) phải thuộc \(S\); đây là tính đóng.
 
-```text
-("a" nối "bc") nối "d"  ->  "a" nối ("bc" nối "d")
-"a" nối "bc"             ->  "bc" nối "a"
-```
+**Câu 2.** Phép trừ trên số nguyên có tính kết hợp không?
 
-**Hướng dẫn:** Chỉ thay đổi thứ nhất. Nó giữ thứ tự các mảnh và chỉ đổi ngoặc. Thay đổi thứ hai cần giao hoán, nhưng phép nối không có tính chất đó nói chung.
+**Gợi ý:** Không. \((10-5)-2=3\), còn \(10-(5-2)=7\).
 
-### Bài 2: Đơn vị cho tích và maximum
+**Câu 3.** Tính kết hợp khác tính giao hoán ở điểm nào?
 
-Vì sao 0 không thể là đơn vị cho phép nhân số nguyên? Vì sao maximum trên số nguyên không thể dùng 0 làm đơn vị?
+**Gợi ý:** Kết hợp thay đổi cách đặt ngoặc mà giữ thứ tự; giao hoán đổi chỗ hai toán hạng.
 
-**Hướng dẫn:** \(a\cdot0=0\) không luôn bằng \(a\); đơn vị đúng của nhân là 1. Với maximum, \(\max(0,-3)=0\ne-3\); trên \(\mathbb Z\), không có đơn vị vì không có phần tử nhỏ nhất.
+**Câu 4.** Phần tử đơn vị của phép nối chuỗi là gì?
 
-### Bài 3: Tóm tắt trung bình
+**Gợi ý:** Chuỗi rỗng, vì nối chuỗi rỗng vào bên trái hoặc bên phải đều giữ nguyên chuỗi.
 
-Hai đoạn có bản tóm tắt \((12,3)\) và \((20,5)\). Tính bản tóm tắt của đoạn nối và trung bình cuối.
+**Câu 5.** Vì sao một monoid có thể xử lý dãy rỗng?
 
-**Hướng dẫn:** Gộp thành \((32,8)\), trung bình bằng 4. Không cần biết thứ tự từng giá trị bên trong hai đoạn để tính kết quả này.
+**Gợi ý:** Phần tử đơn vị cung cấp kết quả gộp cho dãy không có phần tử.
 
-### Bài 4: Chuỗi ngoặc
+**Câu 6.** Phép nối chuỗi có thể được chia thành các nhóm để xử lý song song không?
 
-Tìm tóm tắt \((s,m)\) của `(()` và `))(`, rồi gộp hai đoạn theo thứ tự đó.
+**Gợi ý:** Có, vì phép nối kết hợp. Nhưng phải giữ thứ tự các đoạn vì phép nối không giao hoán.
 
-**Hướng dẫn:** `(()` có tổng 1 và tiền tố nhỏ nhất 0, nên \((1,0)\). `))(` có tổng \(-1\) và tiền tố nhỏ nhất \(-2\), nên \((-1,-2)\). Gộp được:
+**Câu 7.** Vì sao tổng số thực dấu phẩy động có thể khác khi tính tuần tự và tính song song?
 
-\[
-(0,\min(0,1-2))=(0,-1).
-\]
+**Gợi ý:** Làm tròn ở mỗi bước khiến phép cộng trên biểu diễn hữu hạn không còn kết hợp chính xác.
 
-Chuỗi nối có tổng 0 nhưng không hợp lệ vì có tiền tố âm.
+## 16. Kết nối với các chủ đề tiếp theo
 
-### Bài 5: Kết hợp không xóa phần tử lặp
+Tính kết hợp và phần tử đơn vị tạo nên nền tảng của semigroup và monoid. Chúng giải thích vì sao nhiều phép tính có thể được chia nhóm, gộp theo cây hoặc xử lý song song. Khi có thêm phần tử nghịch đảo, cấu trúc có thể trở thành group; khi có thêm tính giao hoán, ta có một monoid giao hoán.
 
-Với dãy \([2,5,7]\), gộp tổng của \([2,5]\) và \([5,7]\) cho kết quả gì? Vì sao không phải tổng toàn dãy?
-
-**Hướng dẫn:** Kết quả là \(7+12=19\), trong khi tổng thật là 14. Phần tử 5 bị tính hai lần; kết hợp và giao hoán không loại lần lặp đó.
-
-### Bài 6: Chứng minh một bản tóm tắt đơn giản
-
-Trên các cặp \((s,c)\in\mathbb Z\times\mathbb N_0\), định nghĩa gộp bằng cộng từng thành phần. Chứng minh phép gộp kết hợp và có đơn vị \((0,0)\).
-
-**Hướng dẫn:** Hai cách nhóm ba cặp đều cho \((s_1+s_2+s_3,c_1+c_2+c_3)\), nhờ kết hợp của cộng. Cộng \((0,0)\) ở bên nào cũng giữ nguyên hai thành phần.
-
-### Bài 7: Chi phí gộp theo cây
-
-Một dãy có 16 phần tử và phép gộp tốn thời gian hằng số. Cây nhị phân cân bằng cần bao nhiêu phép gộp và có bao nhiêu tầng gộp?
-
-**Hướng dẫn:** Cần 15 phép gộp và 4 tầng gộp. Tổng công việc vẫn tuyến tính, trong khi độ sâu phụ thuộc là logarithm.
-
-### Bài 8: Phản ví dụ cho trung bình trực tiếp
-
-Tính hai cách nhóm của \(2\star4\star10\), với \(a\star b=(a+b)/2\).
-
-**Hướng dẫn:** \((2\star4)\star10=6.5\), còn \(2\star(4\star10)=4.5\). Phép toán không kết hợp nên không bảo đảm kết quả độc lập cách chia khối.
-
-Khả năng gom nhóm phép tính đến từ một hợp đồng đại số cụ thể. Kết hợp giữ kết quả khi đổi cây thực hiện, đơn vị làm các đoạn rỗng hòa nhập vào cùng quy tắc, và một bản tóm tắt đủ thông tin giúp biến yêu cầu phức tạp thành phép gộp có thể chứng minh được.
+Trong khoa học máy tính, hãy xác định tập giá trị, phép toán và tính đóng trước; sau đó kiểm tra tính kết hợp và phần tử đơn vị. Nếu muốn đổi thứ tự dữ liệu, cần kiểm tra thêm tính giao hoán. Những điều kiện này giúp thiết kế reduction, API gộp dữ liệu và thuật toán song song có kết quả đúng với mô hình toán học.

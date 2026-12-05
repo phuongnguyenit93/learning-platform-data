@@ -1,571 +1,432 @@
 # Ứng dụng đồng dư vào chu kỳ, kiểm tra và phân bố giá trị
 
-Số học mô-đun xuất hiện khi một hệ thống chỉ giữ phần thông tin nằm trong một chu kỳ: giờ trong ngày, chỉ số mảng vòng, nhóm chứa một khóa hoặc phần kiểm tra của một dãy chữ số. Điểm chung là các giá trị khác nhau một bội của mô-đun được xem như cùng trạng thái.
+Phép đồng dư cho phép thay một số nguyên bằng phần dư của nó khi chia cho một mô-đun. Hai số được xem là tương đương modulo `m` nếu hiệu của chúng chia hết cho `m`. Nhờ đó, những bài toán có tính lặp như đồng hồ, lịch, vòng đệm dữ liệu và chuỗi trạng thái có thể được mô tả bằng một tập hữu hạn các phần dư.
 
-Tuy vậy, ba câu hỏi ứng dụng cần được phân biệt. Một phép cập nhật có đi qua đủ các vị trí không? Một phần dư kiểm tra phát hiện được những thay đổi nào? Một phép chia nhóm có phân bố đều hay không? Quan hệ đồng dư giúp trả lời từng câu hỏi, nhưng không tự bảo đảm cả ba cùng lúc.
+Đồng dư còn được dùng để kiểm tra dữ liệu bằng checksum, ánh xạ khóa vào bucket của bảng băm và phân tích cách các giá trị được phân bố giữa các lớp phần dư. Trong khoa học máy tính, hiểu đúng phép modulo giúp thiết kế thuật toán chu kỳ, phát hiện một số lỗi truyền dữ liệu và tránh sai lệch khi xử lý số âm hoặc chia ngẫu nhiên vào các nhóm.
 
-Bài học sử dụng định nghĩa và các tính chất chia hết để xây mô hình, chứng minh chu kỳ, phân tích khả năng phát hiện sai khác và chỉ ra khi nào việc lấy số dư tạo phân bố cân bằng.
+## 1. Định nghĩa đồng dư
 
-## 1. Mô hình chung: chỉ giữ lớp số dư
-
-Với mô-đun \(m>0\):
+Cho hai số nguyên `a,b` và mô-đun nguyên dương `m`. Ta nói `a` đồng dư với `b` modulo `m`, ký hiệu:
 
 \[
-a\equiv b\pmod m
-\iff m\mid(a-b).
+\boxed{a\equiv b\pmod m}
 \]
 
-Mỗi số nguyên có đúng một đại diện chuẩn trong:
+nếu và chỉ nếu `m` chia hết hiệu `a-b`:
 
 \[
-0,1,\ldots,m-1.
-\]
-
-Ký hiệu:
-
-\[
-\operatorname{mod}(a,m)=r
-\quad\text{khi }a=qm+r,\ 0\leq r<m.
+m\mid(a-b).
 \]
 
 Ví dụ:
 
 \[
-\operatorname{mod}(17,5)=2,
-\qquad
-\operatorname{mod}(-3,5)=2.
+17\equiv2\pmod5,
 \]
 
-Khi thay một số bằng số dư, ta chủ động bỏ đi thương \(q\), tức thông tin về số lần đã đi qua một chu kỳ. Điều này phù hợp với một số câu hỏi, nhưng không đủ nếu cần khôi phục toàn bộ giá trị ban đầu.
-
-### 1.1. Vì sao có thể tính từng bước?
-
-Phép cộng và nhân tương thích với đồng dư. Chẳng hạn:
+vì `17-2=15` chia hết cho 5. Tương tự:
 
 \[
-\operatorname{mod}(a+b,m)
-=\operatorname{mod}\bigl(\operatorname{mod}(a,m)
-+\operatorname{mod}(b,m),m\bigr).
+-8\equiv2\pmod5,
 \]
 
-Công thức tương tự đúng cho phép nhân. Nhờ vậy, có thể giảm số dư sau mỗi bước thay vì giữ một biểu thức số nguyên ngày càng lớn. Trong chương trình vẫn cần bảo đảm phép tính trung gian chưa tràn trước khi lấy số dư.
+vì `-8-2=-10` cũng chia hết cho 5.
 
-## 2. Chu kỳ trên đồng hồ và mảng vòng
+Đồng dư không có nghĩa hai số bằng nhau. Nó nói rằng hai số thuộc cùng một lớp phần dư khi chia cho `m`.
 
-### 2.1. Đồng hồ
+## 2. Phần dư chuẩn và lớp đồng dư
 
-Trên đồng hồ 24 giờ, sau \(7\) giờ kể từ \(21\) giờ:
+Với mô-đun `m>0`, mỗi số nguyên `a` có đúng một phần dư chuẩn `r` thỏa:
 
 \[
-21+7=28\equiv4\pmod{24}.
+a=qm+r,\qquad 0\le r<m,
 \]
 
-Số dư \(4\) trả lời “mấy giờ trong ngày”, nhưng không cho biết ngày nào. Nếu câu hỏi còn yêu cầu ngày, phải giữ thêm thương hoặc một mốc thời gian đầy đủ.
-
-### 2.2. Chỉ số mảng vòng
-
-Với mảng có \(m>0\) phần tử, từ chỉ số \(i\) dịch \(s\) bước, vị trí mới là:
+trong đó `q,r` là số nguyên. Phần dư chuẩn nằm trong tập:
 
 \[
-i'=\operatorname{mod}(i+s,m).
+\{0,1,\ldots,m-1\}.
 \]
 
-Ví dụ mảng dài \(5\), từ vị trí \(1\) dịch lùi \(3\) bước:
+Ví dụ modulo 7:
+
+- `23` có phần dư chuẩn 2.
+- `-5` có phần dư chuẩn 2 vì `-5=(-1)·7+2`.
+- `14` có phần dư chuẩn 0.
+
+Lớp đồng dư của `a` modulo `m` là tập:
 
 \[
-1-3=-2\equiv3\pmod5.
+[a]_m=\{b\in\mathbb Z\mid b\equiv a\pmod m\}.
 \]
-
-Kết quả phải là chỉ số \(3\), không phải \(-2\). Vì thế cách xử lý số âm của phép lấy dư có ý nghĩa trực tiếp đối với tính đúng của truy cập mảng.
-
-### 2.3. Nhiều chu kỳ và các độ lệch
-
-Nếu hai sự kiện cùng bắt đầu tại thời điểm \(0\), lặp sau \(m\) và \(n\) đơn vị, các lần cùng xảy ra là các bội của \(\operatorname{lcm}(m,n)\).
-
-Nếu chúng có độ lệch khác nhau, phải giải:
-
-\[
-t\equiv a\pmod m,
-\qquad t\equiv b\pmod n.
-\]
-
-Không thể chỉ lấy lcm rồi cho rằng luôn có lần gặp nhau. Điều kiện có nghiệm là:
-
-\[
-\gcd(m,n)\mid(b-a).
-\]
-
-Ví dụ một sự kiện chỉ ở các thời điểm chẵn, sự kiện khác ở các thời điểm đồng dư \(1\) mô-đun \(4\), thì chúng không bao giờ trùng nhau trong mô hình thời gian nguyên này.
-
-## 3. Bước nhảy cố định có đi qua đủ mọi vị trí?
-
-Xét dãy trạng thái:
-
-\[
-x_t\equiv x_0+ts\pmod m,
-\qquad t=0,1,2,\ldots.
-\]
-
-Mỗi bước cộng cùng một độ dịch \(s\). Ta muốn tìm số bước dương nhỏ nhất để trở về \(x_0\).
-
-Điều kiện trở về là:
-
-\[
-x_0+Ts\equiv x_0\pmod m
-\iff m\mid Ts.
-\]
-
-Đặt:
-
-\[
-g=\gcd(|s|,m),
-\qquad m=gm',\quad s=gs'.
-\]
-
-Khi đó \(\gcd(|s'|,m')=1\), nên:
-
-\[
-m\mid Ts
-\iff m'\mid Ts'
-\iff m'\mid T.
-\]
-
-Vậy chu kỳ nhỏ nhất là:
-
-\[
-\boxed{T=\frac{m}{\gcd(|s|,m)}.}
-\]
-
-Công thức bao gồm \(s=0\): khi đó gcd bằng \(m\), chu kỳ bằng \(1\) và trạng thái không đổi.
-
-### 3.1. Ví dụ không đi hết vòng
-
-Cho \(m=12\), \(s=8\), \(x_0=1\):
-
-\[
-1,9,5,1,9,5,\ldots.
-\]
-
-Ta có \(\gcd(8,12)=4\), nên chu kỳ là \(12/4=3\). Dãy chỉ thăm ba vị trí, không phải mười hai.
-
-Mọi vị trí được thăm đều đồng dư \(1\) mô-đun \(4\). Bước nhảy không thay đổi lớp theo gcd, nên những lớp khác không thể được tiếp cận.
-
-### 3.2. Điều kiện đi qua mọi vị trí
-
-Dãy đi qua đủ \(m\) lớp trước khi lặp lại khi và chỉ khi:
-
-\[
-\gcd(|s|,m)=1.
-\]
-
-Ví dụ với \(m=12,s=5,x_0=1\):
-
-\[
-1,6,11,4,9,2,7,0,5,10,3,8,1,\ldots.
-\]
-
-Mỗi vị trí xuất hiện đúng một lần trước khi trở về \(1\).
-
-### 3.3. Liên hệ với việc dò vị trí
-
-Một cách dò các ô trong bảng có thể dùng:
-
-\[
-h_t=\operatorname{mod}(h_0+ts,m).
-\]
-
-Nếu bước nhảy không nguyên tố cùng nhau với kích thước bảng, việc dò có thể lặp lại dù vẫn còn ô chưa được thăm. Chứng minh chu kỳ chỉ ra chính xác điều kiện để tránh việc bỏ sót đó.
-
-Đi qua mọi ô không tự quyết định chi phí tìm kiếm hay chất lượng phân bố khóa. Nó chỉ bảo đảm đường dò có khả năng tiếp cận mọi vị trí.
-
-## 4. Kiểm tra chia hết bằng chữ số
-
-Một số nguyên không âm có dạng thập phân:
-
-\[
-N=d_0+10d_1+10^2d_2+\cdots+10^kd_k,
-\]
-
-trong đó \(d_0\) là chữ số hàng đơn vị.
-
-Các tiêu chuẩn chia hết có thể được suy ra bằng cách thay \(10\) bởi một đại diện đơn giản theo mô-đun cần kiểm tra.
-
-### 4.1. Mô-đun \(9\) và \(3\)
-
-Vì \(10\equiv1\pmod9\):
-
-\[
-N\equiv d_0+d_1+\cdots+d_k\pmod9.
-\]
-
-Do đó \(N\) chia hết cho \(9\) khi và chỉ khi tổng chữ số chia hết cho \(9\). Lập luận tương tự đúng với \(3\).
-
-Ví dụ \(7524\) có tổng chữ số \(18\), nên chia hết cho \(9\).
-
-Tuy nhiên, cùng tổng chữ số mô-đun \(9\) không chứng minh hai số bằng nhau. Chẳng hạn \(123\) và \(132\) có cùng tổng chữ số nhưng là hai số khác nhau.
-
-### 4.2. Mô-đun \(11\)
-
-Vì \(10\equiv-1\pmod{11}\), ta có:
-
-\[
-N\equiv d_0-d_1+d_2-d_3+\cdots\pmod{11}.
-\]
-
-Số \(N\) chia hết cho \(11\) khi và chỉ khi tổng xen kẽ dấu này chia hết cho \(11\).
 
 Ví dụ:
 
 \[
-583\equiv3-8+5=0\pmod{11},
+[2]_5=\{\ldots,-8,-3,2,7,12,17,\ldots\}.
 \]
 
-nên \(583\) chia hết cho \(11\).
+Có đúng `m` lớp đồng dư modulo `m`, được đại diện bởi `0,1,...,m-1`. Vì vậy, khi chỉ quan tâm đến một chu kỳ có `m` trạng thái, ta có thể lưu phần dư thay cho số nguyên có thể rất lớn.
 
-Các quy tắc này không phải mẹo rời rạc: chúng là kết quả của việc tính đa thức biểu diễn chữ số trong các lớp số dư.
+## 3. Các phép toán tương thích với đồng dư
 
-## 5. Phần dư kiểm tra và những sai khác có thể phát hiện
-
-Giả sử dữ liệu là dãy chữ số \(d_1,\ldots,d_n\), và ta lưu thêm giá trị kiểm tra:
+Nếu:
 
 \[
-C\equiv\sum_{i=1}^n w_i d_i\pmod q,
+a\equiv b\pmod m,\qquad c\equiv d\pmod m,
 \]
 
-trong đó \(q>1\) và các trọng số \(w_i\) được xác định trước.
-
-Khi đọc lại dữ liệu, tính lại \(C\). Nếu hai giá trị khác nhau, dữ liệu hoặc phần kiểm tra đã thay đổi. Nếu chúng bằng nhau, chỉ có thể kết luận phép kiểm tra **chưa phát hiện sai khác**.
-
-Do có hữu hạn lớp kiểm tra nhưng rất nhiều dãy dữ liệu, các dãy khác nhau có thể cho cùng giá trị. Cần phân tích loại thay đổi nào chắc chắn bị phát hiện.
-
-### 5.1. Một chữ số thay đổi
-
-Nếu chỉ chữ số ở vị trí \(j\) đổi một lượng \(\Delta\ne0\), thay đổi của giá trị kiểm tra là:
+thì:
 
 \[
-\Delta C\equiv w_j\Delta\pmod q.
+a+c\equiv b+d\pmod m,
 \]
-
-Sai khác bị phát hiện khi và chỉ khi:
 
 \[
-q\nmid w_j\Delta.
+a-c\equiv b-d\pmod m,
 \]
-
-Nếu \(q=11\), \(w_j\not\equiv0\pmod{11}\), và dữ liệu là chữ số thập phân, thì một thay thế chữ số có:
 
 \[
-1\leq|\Delta|\leq9.
+ac\equiv bd\pmod m.
 \]
 
-Do \(11\) nguyên tố, không chia hết \(w_j\) hay \(\Delta\), nên không chia hết tích. Vì vậy phép kiểm tra phát hiện mọi thay thế một chữ số ở những vị trí có trọng số khác \(0\) theo mô-đun \(11\).
-
-Giá trị kiểm tra lúc này nằm trong \(0,\ldots,10\); không phải mọi giá trị đều biểu diễn được bằng đúng một chữ số thập phân.
-
-### 5.2. Đổi chỗ hai chữ số
-
-Nếu hai chữ số \(d_i,d_j\) đổi chỗ, phần chênh lệch là:
+Ta cũng có thể nâng lũy thừa nguyên không âm:
 
 \[
-\Delta C\equiv(w_i-w_j)(d_j-d_i)\pmod q.
+a^k\equiv b^k\pmod m,\qquad k\ge0.
 \]
 
-Nếu mọi trọng số bằng nhau, biểu thức luôn bằng \(0\). Vì thế tổng chữ số không phát hiện việc hoán đổi vị trí.
-
-Với mô-đun nguyên tố \(11\), nếu hai trọng số khác nhau theo mô-đun và hai chữ số khác nhau, tích không đồng dư \(0\). Khi đó việc đổi chỗ được phát hiện.
-
-Điều kiện “khác nhau theo mô-đun” cần được kiểm tra. Nếu có nhiều vị trí và các trọng số bắt đầu lặp lại mô-đun \(11\), kết luận trên không còn áp dụng cho mọi cặp.
-
-### 5.3. Ví dụ và giới hạn
-
-Chọn \(q=11\), trọng số \((1,2,3)\). Với dữ liệu \((2,7,4)\):
+Các quy tắc này cho phép rút gọn số lớn trong quá trình tính toán. Ví dụ:
 
 \[
-C\equiv1\cdot2+2\cdot7+3\cdot4
-=28\equiv6\pmod{11}.
+38\cdot47\pmod7
+\equiv3\cdot5\pmod7
+\equiv15\pmod7
+\equiv1\pmod7.
 \]
 
-Đổi chữ số giữa từ \(7\) thành \(8\), tổng mới là \(30\), số dư bằng \(8\); sai khác bị phát hiện.
+### Không được chia tùy ý trong đồng dư
 
-Đổi chỗ chữ số đầu và cuối cho \((4,7,2)\), tổng mới là \(24\), số dư bằng \(2\); sai khác cũng bị phát hiện.
-
-Nhưng dữ liệu \((4,6,4)\) có tổng:
+Phép cộng, trừ và nhân bảo toàn đồng dư. Phép chia thì cần điều kiện. Từ:
 
 \[
-4+2\cdot6+3\cdot4=28,
+ac\equiv bc\pmod m
 \]
 
-nên vẫn có giá trị kiểm tra bằng \(6\). Hai thay đổi đã bù nhau. Phép kiểm tra tuyến tính này không xác nhận dữ liệu hoàn toàn đúng và không thay thế cơ chế xác thực nguồn dữ liệu khi cần biết ai đã tạo hoặc sửa nó.
+không phải lúc nào cũng suy ra `a ≡ b (mod m)`. Có thể khử `c` khi `gcd(c,m)=1`.
 
-## 6. Phân bố số nguyên vào các nhóm
-
-Một cách chia khóa nguyên vào \(m\) nhóm là:
+Ví dụ:
 
 \[
-h(x)=\operatorname{mod}(x,m).
+2\cdot1\equiv2\cdot4\pmod6
 \]
 
-Các nhóm chính là các lớp số dư. Có \(m\) nhóm không có nghĩa mọi tập đầu vào sẽ phân bố đều vào \(m\) nhóm đó.
+vì `2 ≡ 8 (mod 6)`, nhưng `1` không đồng dư `4` modulo 6. Không thể khử thừa số 2 vì `gcd(2,6)=2`.
 
-### 6.1. Các số liên tiếp có phân bố gần đều
+Điều kiện này quan trọng khi biến đổi công thức đồng dư hoặc tìm nghịch đảo modulo.
 
-Xét \(N\) số liên tiếp bắt đầu từ một số nguyên bất kỳ. Mỗi khối \(m\) số liên tiếp chứa đúng một phần tử của mỗi lớp mô-đun \(m\).
+## 4. Đồng dư mô tả chu kỳ
 
-Viết:
+Một đại lượng lặp lại sau mỗi `m` bước có thể được mô tả bằng phần dư modulo `m`. Nếu một trạng thái chỉ phụ thuộc vào vị trí `n` trong chu kỳ, ta thường viết:
 
 \[
-N=qm+r,\qquad0\leq r<m.
+state(n)=state(n\bmod m).
 \]
 
-Sau \(q\) khối đầy đủ, mỗi nhóm có \(q\) phần tử. Phần còn lại thêm một phần tử vào \(r\) nhóm. Vì vậy, số lượng trong mỗi nhóm là \(q\) hoặc \(q+1\), chênh nhau nhiều nhất \(1\).
-
-Nếu dãy bắt đầu từ \(0\), các nhóm \(0,\ldots,r-1\) nhận \(q+1\) phần tử, các nhóm khác nhận \(q\).
-
-### 6.2. Dữ liệu có cấu trúc có thể dồn vào một nhóm
-
-Nếu khóa là:
+Ví dụ, đồng hồ 24 giờ chỉ có các giá trị giờ `0` đến `23`. Nếu thời điểm hiện tại là 21 giờ và sau 8 giờ nữa, giờ hiển thị là:
 
 \[
-0,m,2m,3m,\ldots,
+(21+8)\bmod24=29\bmod24=5.
 \]
 
-thì tất cả cùng vào nhóm \(0\).
+Kết quả là 5 giờ.
 
-Chọn \(m\) là số nguyên tố cũng không loại được mọi trường hợp này: nếu khóa là các bội của chính số nguyên tố đó, chúng vẫn dồn về một nhóm.
-
-Vì vậy, đánh giá phân bố phải xét cả hàm ánh xạ lẫn cấu trúc hoặc giả thiết xác suất của đầu vào. Phép lấy số dư không tự tạo ra tính ngẫu nhiên.
-
-## 7. Ánh xạ tuyến tính và số nhóm thực sự được sử dụng
-
-Xét ánh xạ trên các lớp mô-đun \(m\):
+Với chu kỳ 7 ngày, nếu hôm nay được mã hóa bằng chỉ số `d` từ 0 đến 6, ngày sau `k` ngày có chỉ số:
 
 \[
-h(x)\equiv ax+b\pmod m.
+(d+k)\bmod7.
 \]
 
-Hai đầu vào có cùng ảnh khi:
+Phần dư giữ lại đúng vị trí trong chu kỳ và bỏ đi số vòng lặp đầy đủ.
+
+## 5. Chu kỳ trong dãy và hệ thống trạng thái hữu hạn
+
+Xét một dãy được tạo bởi quy tắc xác định:
 
 \[
-a(x-y)\equiv0\pmod m.
+x_{n+1}=F(x_n),
 \]
 
-Đặt \(g=\gcd(|a|,m)\). Khử phần chung cho:
+trong đó mọi trạng thái `x_n` thuộc một tập hữu hạn `S`. Sau khi tạo `|S|+1` trạng thái, theo nguyên lý chuồng bồ câu phải có hai trạng thái trùng nhau: `x_i=x_j` với `i<j`.
+
+Vì quy tắc chuyển trạng thái là xác định, hai trạng thái giống nhau sẽ có toàn bộ diễn tiến tương lai giống nhau. Do đó:
 
 \[
-h(x)=h(y)
-\iff x\equiv y\pmod{m/g},
+x_{i+t}=x_{j+t}\quad\text{với mọi }t\ge0.
 \]
 
-trong đó \(h(x),h(y)\) được hiểu là các đại diện chuẩn.
+Dãy cuối cùng sẽ lặp chu kỳ, có thể có một đoạn đầu chưa lặp (gọi là phần tiền chu kỳ). Chu kỳ có độ dài `j-i`.
 
-Khi \(x\) chạy qua đủ \(m\) lớp đầu vào:
+Đây là một ứng dụng trực tiếp của nguyên lý chuồng bồ câu vào hệ thống hữu hạn. Nếu trạng thái là phần dư modulo `m`, số trạng thái tối đa là `m`, nên sau không quá `m+1` lần quan sát sẽ có trạng thái lặp.
 
-- Có đúng \(m/g\) lớp đầu ra được dùng.
-- Mỗi lớp đầu ra đó nhận đúng \(g\) lớp đầu vào.
-- Nếu \(g=1\), ánh xạ là một hoán vị của các lớp.
+### Ví dụ dãy truy hồi modulo
 
-Ví dụ \(m=12,a=8,b=1\) chỉ tạo các giá trị \(1,5,9\). Với \(a=5,b=1\), vì \(\gcd(5,12)=1\), toàn bộ mười hai lớp được sử dụng đúng một lần.
-
-Đây là cùng cấu trúc với bài toán bước nhảy cố định: số \(a\) quyết định mức bao phủ, còn \(b\) dịch vị trí của các lớp được sử dụng.
-
-Một hoán vị trên toàn miền không bảo đảm mọi tập con đầu vào sẽ phân bố đều. Nếu đầu vào đã tập trung vào một vài lớp, một hoán vị chỉ chuyển sự tập trung sang những lớp khác.
-
-## 8. Lấy số dư của giá trị ngẫu nhiên có thể tạo độ lệch
-
-Giả sử nguồn sinh đều một số nguyên trong:
+Xét:
 
 \[
-0,1,\ldots,N-1,
+x_{n+1}=(3x_n+1)\bmod7,\qquad x_0=0.
 \]
 
-và ta lấy số dư theo \(m\), với \(1\leq m\leq N\).
+Ta tính được:
 
-Viết \(N=qm+r\). Khi \(r\ne0\), có \(r\) nhóm nhận \(q+1\) giá trị nguồn, các nhóm còn lại nhận \(q\). Vì mỗi giá trị nguồn có xác suất bằng nhau, các nhóm đầu có xác suất lớn hơn.
+| `n` | `x_n` |
+|---:|---:|
+| 0 | 0 |
+| 1 | 1 |
+| 2 | 4 |
+| 3 | 6 |
+| 4 | 5 |
+| 5 | 2 |
+| 6 | 0 |
+| 7 | 1 |
 
-### 8.1. Ví dụ một byte ánh xạ vào mười giá trị
-
-Nguồn đều trên \(0,\ldots,255\) có \(256\) giá trị. Ta có:
+Trạng thái 0 xuất hiện lại ở `n=6`, nên dãy lặp chu kỳ 6 từ đầu:
 
 \[
-256=25\cdot10+6.
+0,1,4,6,5,2,0,1,4,6,5,2,\ldots
 \]
 
-Sau phép lấy dư mô-đun \(10\):
+Vì chu kỳ là 6, chỉ số `n` lớn có thể rút gọn modulo 6 để tìm trạng thái tương ứng.
 
-- Các giá trị \(0,1,2,3,4,5\) có \(26\) tiền ảnh mỗi giá trị.
-- Các giá trị \(6,7,8,9\) có \(25\) tiền ảnh mỗi giá trị.
+## 6. Ứng dụng vào vòng đệm (circular buffer)
 
-Các xác suất lần lượt là \(26/256\) và \(25/256\), không bằng \(1/10\).
-
-Đây là **độ lệch do lấy dư**. Nguồn ban đầu đều chưa đủ để kết quả sau lấy dư đều; kích thước miền nguồn phải phù hợp.
-
-### 8.2. Loại bỏ phần dư thừa bằng lấy mẫu loại bỏ
-
-Đặt:
+Vòng đệm có `capacity` vị trí được đánh số từ `0` đến `capacity-1`. Khi chỉ số đi qua vị trí cuối, nó quay lại 0. Nếu vị trí đầu hiện tại là `head` và muốn truy cập phần tử cách đó `offset` bước, chỉ số vật lý là:
 
 \[
-L=N-(N\bmod m).
+index=(head+offset)\bmod capacity.
 \]
 
-Giá trị \(L\) là một bội của \(m\). Chỉ chấp nhận những mẫu nguồn nhỏ hơn \(L\):
+Ví dụ, vòng đệm có 8 vị trí và `head=6`. Phần tử cách đầu 4 bước nằm tại:
 
-```text
-Yêu cầu: 1 <= m <= N
-L = N - (N mod m)
+\[
+(6+4)\bmod8=2.
+\]
 
-lặp:
-    x = lấy một số nguyên đều trong [0, N)
-    nếu x < L:
-        trả về x mod m
-```
-
-Trong ví dụ \(N=256,m=10\), ta có \(L=250\). Bỏ các mẫu \(250,\ldots,255\); trong \(0,\ldots,249\), mỗi số dư có đúng \(25\) tiền ảnh. Kết quả chấp nhận phân bố đều trên mười giá trị.
-
-Lập luận giả sử mỗi lần rút là một mẫu đều mới từ miền nguồn. Phương pháp sửa độ lệch do kích thước miền, không sửa một nguồn vốn có phân bố sai hoặc quan hệ phụ thuộc không phù hợp.
-
-Điều kiện \(m\leq N\) cũng quan trọng: nếu \(m>N\), công thức trên cho \(L=0\), không mẫu nào được chấp nhận.
-
-## 9. Minh họa bằng Java
-
-Đoạn mã sau dùng mô-đun `int` dương, chuẩn hóa số âm và tính chu kỳ bằng gcd.
+Phép modulo giúp chỉ số luôn nằm trong miền hợp lệ. Khi xử lý chỉ số âm hoặc độ lệch có thể âm, cần dùng phần dư chuẩn không âm.
 
 ```java
-public class ModuloApplications {
-    static int mod(long value, int modulus) {
-        if (modulus <= 0) {
-            throw new IllegalArgumentException("Positive modulus required");
-        }
-        return (int) Math.floorMod(value, (long) modulus);
+static int physicalIndex(int head, int offset, int capacity) {
+    if (capacity <= 0) {
+        throw new IllegalArgumentException("capacity must be positive");
     }
-
-    static int advance(int current, int step, int size) {
-        // Chuyển kiểu trước phép cộng để tránh tràn int.
-        return mod((long) current + step, size);
-    }
-
-    static long gcd(long a, long b) {
-        while (b != 0) {
-            long remainder = a % b;
-            a = b;
-            b = remainder;
-        }
-        return a;
-    }
-
-    static int cycleLength(int step, int modulus) {
-        if (modulus <= 0) {
-            throw new IllegalArgumentException("Positive modulus required");
-        }
-        long magnitude = Math.abs((long) step);
-        long common = gcd(magnitude, modulus);
-        return (int) (modulus / common);
-    }
-
-    static int weightedChecksum(int[] digits, int modulus) {
-        if (modulus <= 0) {
-            throw new IllegalArgumentException("Positive modulus required");
-        }
-        long total = 0;
-        for (int i = 0; i < digits.length; i++) {
-            if (digits[i] < 0 || digits[i] > 9) {
-                throw new IllegalArgumentException("Invalid decimal digit");
-            }
-            long weight = (long) i + 1;
-            total = (total + weight * digits[i]) % modulus;
-        }
-        return (int) total;
-    }
-
-    public static void main(String[] args) {
-        System.out.println(advance(1, -3, 5)); // 3
-        System.out.println(cycleLength(8, 12)); // 3
-        System.out.println(cycleLength(5, 12)); // 12
-
-        System.out.println(weightedChecksum(new int[]{2, 7, 4}, 11));
-        // 6
-        System.out.println(weightedChecksum(new int[]{4, 6, 4}, 11));
-        // 6: dữ liệu khác vẫn có thể cùng phần kiểm tra
-    }
+    return (int) Math.floorMod((long) head + offset, (long) capacity);
 }
 ```
 
-Hàm `gcd` ở đây được sử dụng với hai đầu vào không âm. Khi lấy trị tuyệt đối của `step`, việc chuyển từ `int` sang `long` được thực hiện trước, nên cả giá trị `int` âm nhỏ nhất cũng được xử lý đúng.
+Chuyển phép cộng sang `long` trước khi cộng giúp tránh tràn `int` ở biểu thức `head + offset`. Hàm yêu cầu `capacity>0`; kết quả luôn thuộc `[0, capacity-1]`.
 
-Hàm kiểm tra giả định mảng khác `null`. Tổng được giảm sau mỗi chữ số; với chỉ số mảng kiểu `int`, trọng số nhân một chữ số và cộng số dư vẫn nằm trong giới hạn `long`.
+## 7. Ứng dụng vào checksum và kiểm tra dữ liệu
 
-Trong Java, `%` với số âm có thể trả kết quả âm. `Math.floorMod` với mô-đun dương thích hợp khi cần chỉ số chuẩn từ \(0\) đến \(m-1\). Một công thức toán học đúng chỉ trở thành cài đặt đúng khi các chi tiết biểu diễn này được giữ nhất quán.
+Checksum là giá trị phụ được tính từ dữ liệu để giúp phát hiện một số thay đổi hoặc lỗi. Một cách đơn giản là tính tổng các chữ số hoặc các phần tử rồi lấy phần dư modulo `m`.
 
-## 10. Cách chọn và kiểm chứng mô hình
+### Kiểm tra tổng chữ số modulo 9
 
-Với một ứng dụng mới, có thể thực hiện theo trình tự:
+Vì:
 
-1. **Nói rõ thông tin cần giữ.** Chỉ cần vị trí trong chu kỳ, cần phát hiện một loại sai khác, hay cần phân nhóm đều?
-2. **Chọn mô-đun và đại diện.** Mô-đun phải dương; chỉ số thường dùng đại diện không âm.
-3. **Viết điều kiện bằng chia hết.** Chẳng hạn trở về vị trí đầu tương đương \(m\mid Ts\).
-4. **Chứng minh tính chất cần dùng.** Chu kỳ dùng gcd; kiểm tra sai khác dùng độ thay đổi phần dư; phân bố dùng đếm tiền ảnh hoặc giả thiết xác suất.
-5. **Đối chiếu với chương trình.** Xem số âm, tràn trung gian, giới hạn dữ liệu và thông tin đã bị bỏ đi.
+\[
+10\equiv1\pmod9,
+\]
 
-Không nên chỉ quan sát vài kết quả rồi kết luận “đã đi đủ vòng” hoặc “đã phân bố đều”. Các công thức cho biết điều kiện bao quát toàn bộ đầu vào thuộc mô hình.
+nên một số nguyên không âm có cùng phần dư modulo 9 với tổng các chữ số thập phân của nó.
 
-## 11. Những nhầm lẫn thường gặp
+Ví dụ:
 
-| Nhầm lẫn | Cách hiểu đúng |
-|---|---|
-| Cộng bước \(s\) trên vòng dài \(m\) luôn có chu kỳ \(m\) | Chu kỳ là \(m/\gcd(|s|,m)\) |
-| Có chu kỳ dài nghĩa là kết quả ngẫu nhiên | Chu kỳ chỉ mô tả thời điểm lặp, không chứng minh tính ngẫu nhiên |
-| Tổng chữ số phát hiện mọi lỗi vị trí | Mọi hoán đổi chữ số giữ nguyên tổng |
-| Giá trị kiểm tra trùng nhau chứng minh dữ liệu bằng nhau | Các dữ liệu khác nhau có thể có cùng phần kiểm tra |
-| Chọn mô-đun nguyên tố luôn phân bố đều mọi bộ khóa | Các khóa là bội mô-đun vẫn tập trung vào một nhóm |
-| Nguồn ngẫu nhiên đều thì lấy dư luôn đều | Cần xét số tiền ảnh của mỗi số dư; có thể cần lấy mẫu loại bỏ |
-| `%` luôn cho chỉ số hợp lệ | Với số âm trong Java, cần chuẩn hóa phù hợp |
-| Lấy dư sau cùng xử lý được mọi tràn số | Giá trị trung gian phải đúng trước khi giảm mô-đun |
+\[
+5832\equiv5+8+3+2=18\equiv0\pmod9.
+\]
 
-## 12. Bài tập tự kiểm tra
+Nếu một chữ số bị thay đổi làm phần dư modulo 9 thay đổi, phép kiểm tra có thể phát hiện lỗi. Nhưng checksum modulo 9 không phát hiện được mọi lỗi: đổi chỗ hai chữ số không làm thay đổi tổng chữ số, và một thay đổi tổng cộng thêm hoặc bớt bội số của 9 cũng không làm thay đổi phần dư.
 
-### Bài 1. Vị trí vòng
+### Checksum tổng modulo `m`
 
-Một vòng có \(7\) vị trí. Từ vị trí \(2\), dịch lùi \(5\) bước thì đến đâu?
+Với dãy số nguyên `a₁,...,aₙ`, có thể tính:
 
-**Đáp án:** \(2-5=-3\equiv4\pmod7\), nên đến vị trí \(4\).
+\[
+C=\left(\sum_{i=1}^{n}a_i\right)\bmod m.
+\]
 
-### Bài 2. Độ dài chu kỳ
+Khi nhận dữ liệu, tính lại `C` và so sánh với checksum đã gửi. Nếu khác nhau, dữ liệu chắc chắn đã thay đổi theo cách ảnh hưởng checksum. Nếu bằng nhau, dữ liệu vẫn có thể sai vì nhiều dãy khác nhau có cùng tổng modulo `m`.
 
-Với \(m=18,s=12\), chu kỳ của \(x_t\equiv x_0+ts\pmod{18}\) là bao nhiêu? Có đi qua đủ mọi vị trí không?
+### Checksum có trọng số
 
-**Đáp án:** \(\gcd(12,18)=6\), nên chu kỳ bằng \(18/6=3\). Chỉ có ba vị trí được thăm trước khi lặp.
+Một cách kiểm tra mạnh hơn tổng đơn giản là gán trọng số cho từng vị trí:
 
-### Bài 3. Bước nhảy đầy đủ
+\[
+C=\left(\sum_{i=1}^{n}w_i a_i\right)\bmod m.
+\]
 
-Trên vòng dài \(15\), những bước trong tập \(\{2,3,4,5,6\}\) nào đi qua đủ mọi vị trí?
+Trọng số khác nhau giúp một số lỗi đổi vị trí hoặc thay đổi chữ số làm checksum thay đổi. Ví dụ, tổng luân phiên modulo 11 dùng các trọng số `+1,-1,+1,-1,...`; do `10 ≡ -1 (mod 11)`, nó liên hệ trực tiếp với biểu diễn thập phân. Việc chọn mô-đun và trọng số phụ thuộc loại lỗi cần phát hiện.
 
-**Đáp án:** \(2\) và \(4\), vì chỉ hai số này nguyên tố cùng nhau với \(15\).
+Checksum đơn giản hữu ích để phát hiện lỗi ngẫu nhiên, nhưng không phải cơ chế bảo mật. Người cố ý sửa dữ liệu có thể tạo dữ liệu khác có cùng checksum. Khi cần xác thực chống giả mạo, phải dùng mã xác thực thông điệp (MAC) hoặc chữ ký số phù hợp, với khóa và quy trình bảo mật được quản lý đúng.
 
-### Bài 4. Phép kiểm tra không phát hiện hoán đổi
+## 8. Ứng dụng vào phân bố giá trị và bucket của bảng băm
 
-Vì sao phép kiểm tra \(C\equiv\sum_i d_i\pmod9\) không phát hiện việc đổi chỗ hai chữ số?
+Một hàm ánh xạ giá trị nguyên `h` vào `m` bucket thường dùng:
 
-**Đáp án:** Phép cộng giao hoán, nên tổng không đổi khi đổi vị trí. Trong công thức độ thay đổi, hai trọng số đều bằng \(1\), khiến \((w_i-w_j)(d_j-d_i)=0\).
+\[
+bucket(h)=h\bmod m,
+\]
 
-### Bài 5. Đếm phần tử trong các nhóm
+với phần dư được chuẩn hóa trong `[0,m-1]`. Khi có nhiều khóa hơn số bucket, nguyên lý chuồng bồ câu bảo đảm ít nhất hai khóa rơi vào cùng bucket. Tuy nhiên, số bucket nhiều không tự bảo đảm phân bố đều; điều đó còn phụ thuộc vào dữ liệu và chất lượng hàm băm.
 
-Chia các số \(0,1,\ldots,22\) vào \(5\) nhóm theo số dư. Mỗi nhóm có bao nhiêu phần tử?
+Trong Java, toán tử `%` có thể trả về phần dư âm nếu số bị chia âm. Dùng `Math.floorMod` khi cần chỉ số không âm:
 
-**Đáp án:** Có \(23=4\cdot5+3\) số. Các nhóm \(0,1,2\) có \(5\) phần tử mỗi nhóm; nhóm \(3,4\) có \(4\) phần tử mỗi nhóm.
+```java
+static int bucketIndex(Object key, int bucketCount) {
+    if (bucketCount <= 0) {
+        throw new IllegalArgumentException("bucketCount must be positive");
+    }
+    return Math.floorMod(key.hashCode(), bucketCount);
+}
+```
 
-### Bài 6. Độ lệch lấy dư
+Nếu `hashCode()` trả về số âm, `Math.floorMod` vẫn đưa kết quả vào khoảng `[0,bucketCount-1]`. Trong ứng dụng thật, cần bảo đảm các khóa bằng nhau theo `equals` có cùng `hashCode`, đồng thời thiết kế cấu trúc xử lý va chạm.
 
-Nguồn đều trên \(0,\ldots,15\) được lấy dư theo \(6\). Kết quả có đều không? Nếu dùng lấy mẫu loại bỏ, giữ những giá trị nguồn nào?
+### Phân bố phần dư khi miền đầu vào hữu hạn
 
-**Đáp án:** Không đều, vì \(16=2\cdot6+4\). Các số dư \(0,1,2,3\) có ba tiền ảnh, còn \(4,5\) có hai. Giữ các mẫu \(0,\ldots,11\), bỏ \(12,\ldots,15\); mỗi số dư còn đúng hai tiền ảnh.
+Giả sử các số nguyên `0,1,...,N-1` được phân vào `m` lớp phần dư. Viết:
 
-### Bài 7. Ánh xạ tuyến tính
+\[
+N=qm+r,\qquad 0\le r<m.
+\]
 
-Hàm \(h(x)\equiv6x+2\pmod{15}\) sử dụng bao nhiêu lớp đầu ra khi \(x\) chạy qua đủ các lớp đầu vào?
+Khi đó:
 
-**Đáp án:** \(\gcd(6,15)=3\), nên có \(15/3=5\) lớp đầu ra; mỗi lớp được dùng nhận ba lớp đầu vào.
+- `r` lớp phần dư đầu tiên có `q+1` giá trị.
+- `m-r` lớp còn lại có `q` giá trị.
 
-## 13. Các mốc cần nắm
+Ví dụ, ánh xạ 10 giá trị `0..9` vào 4 bucket:
 
-Đồng dư giúp thay một miền số nguyên vô hạn bằng các trạng thái hữu hạn theo chu kỳ. Với bước cộng cố định, gcd quyết định chính xác chu kỳ và mức bao phủ. Với phần kiểm tra, khả năng phát hiện phụ thuộc vào việc thay đổi dữ liệu có tạo phần dư khác \(0\) hay không. Với phân nhóm, độ đều phụ thuộc số lượng tiền ảnh và cấu trúc đầu vào.
+| Bucket | Các giá trị | Số lượng |
+|---:|---|---:|
+| 0 | 0, 4, 8 | 3 |
+| 1 | 1, 5, 9 | 3 |
+| 2 | 2, 6 | 2 |
+| 3 | 3, 7 | 2 |
 
-Trong cả ba loại ứng dụng, cần xác định điều muốn chứng minh trước khi chọn mô-đun. Khi đó các định nghĩa chia hết, nguyên tố cùng nhau và số dư trở thành công cụ để thiết kế thuật toán, chứng minh hành vi và hiểu rõ phần thông tin mà chương trình đang giữ hoặc bỏ đi.
+Phân bố lệch tối đa một phần tử trong ví dụ này vì đầu vào là một đoạn liên tiếp và mọi giá trị được xem như nhau. Với dữ liệu thực tế không đều, các bucket có thể lệch nhiều hơn.
+
+## 9. Modulo bias khi chọn ngẫu nhiên một bucket
+
+Giả sử bộ sinh số ngẫu nhiên tạo đều một số `X` trong `[0,N-1]`, sau đó ta lấy `X mod m`. Nếu `N` không chia hết cho `m`, các phần dư không có xác suất bằng nhau.
+
+Với `N=10`, `m=4`, các phần dư 0 và 1 có 3 tiền ảnh, còn 2 và 3 có 2 tiền ảnh. Vì vậy:
+
+\[
+P(X\bmod4=0)=P(X\bmod4=1)=\frac3{10},
+\]
+
+\[
+P(X\bmod4=2)=P(X\bmod4=3)=\frac2{10}.
+\]
+
+Sự chênh lệch này được gọi là *modulo bias*. Nếu cần chọn đều một trong `m` giá trị, có thể dùng rejection sampling: chỉ nhận các giá trị trong một miền có kích thước là bội số của `m`, rồi mới lấy modulo. Các giá trị ngoài miền đó được lấy lại.
+
+Ví dụ, nếu nguồn tạo đều `0..15` và cần 4 kết quả, miền có 16 giá trị chia hết cho 4 nên phép modulo 4 cho mỗi kết quả đúng 4 tiền ảnh. Nếu miền chỉ có 10 giá trị, cần loại bỏ 2 giá trị để còn 8 giá trị, sau đó lấy modulo 4 để mỗi kết quả có đúng 2 tiền ảnh.
+
+Với hệ thống bảo mật, không nên tự thiết kế bộ sinh số ngẫu nhiên hoặc cách lấy mẫu nếu thư viện mật mã của nền tảng đã cung cấp hàm chọn số nguyên trong khoảng với phân bố không thiên lệch.
+
+## 10. Dãy đồng dư và bộ sinh đồng dư tuyến tính
+
+Một bộ sinh đồng dư tuyến tính (*linear congruential generator*, LCG) tạo dãy theo công thức:
+
+\[
+x_{n+1}=(ax_n+c)\bmod m,
+\]
+
+trong đó `a,c,m` là các tham số nguyên, `m>0` và trạng thái luôn được chuẩn hóa về `[0,m-1]`.
+
+Vì chỉ có `m` trạng thái, dãy tất định sẽ tuần hoàn sau một đoạn hữu hạn. Tuy nhiên, chu kỳ có thể ngắn hơn `m`; không phải lựa chọn tham số nào cũng tạo ra chu kỳ đầy đủ. Một số điều kiện trên `a,c,m` quyết định khi nào chu kỳ đạt độ dài tối đa.
+
+LCG là ví dụ hữu ích để học về chu kỳ và phép đồng dư, nhưng không nên dùng một LCG tự cài đặt làm bộ sinh số ngẫu nhiên mật mã. Chu kỳ dài không tự bảo đảm tính khó dự đoán hoặc tính an toàn.
+
+## 11. Kết hợp nhiều chu kỳ bằng định lý số dư Trung Hoa
+
+Đôi khi một trạng thái cần thỏa đồng thời nhiều điều kiện chu kỳ. Nếu các mô-đun đôi một nguyên tố cùng nhau, định lý số dư Trung Hoa cho biết hệ đồng dư có nghiệm duy nhất modulo tích các mô-đun.
+
+Ví dụ:
+
+\[
+x\equiv2\pmod3,\qquad x\equiv3\pmod5.
+\]
+
+Các số đồng dư 2 modulo 3 là `2,5,8,11,...`; trong đó `8` đồng dư 3 modulo 5. Do đó:
+
+\[
+x\equiv8\pmod{15}.
+\]
+
+Nghiệm này mô tả mọi thời điểm thỏa cả chu kỳ 3 và chu kỳ 5. Có thể dùng cách kết hợp tương tự khi đồng bộ lịch lặp, chu kỳ tác vụ hoặc các điều kiện định kỳ độc lập.
+
+Nếu các mô-đun không nguyên tố cùng nhau, hệ không phải lúc nào cũng có nghiệm. Chẳng hạn `x≡0 (mod 4)` và `x≡1 (mod 2)` mâu thuẫn vì mọi số chia hết cho 4 đều chẵn. Điều kiện tổng quát để hệ hai đồng dư có nghiệm là hai vế phải đồng dư nhau modulo `gcd(m,n)`.
+
+## 12. Cách chọn mô-đun và đánh giá phân bố
+
+Khi thiết kế phép phân nhóm bằng modulo, cần trả lời:
+
+1. **Mô-đun là bao nhiêu?** Số bucket hoặc độ dài chu kỳ cần phù hợp với số trạng thái và yêu cầu của hệ thống.
+2. **Đầu vào có phân bố như thế nào?** Các phần dư có thể không đồng đều nếu dữ liệu có cấu trúc.
+3. **Có số âm không?** Cần chuẩn hóa phần dư để làm chỉ số hoặc nhãn không âm.
+4. **Có yêu cầu chọn ngẫu nhiên đều không?** Nếu có, phải loại bỏ modulo bias khi miền nguồn không chia hết cho số lựa chọn.
+5. **Có nhiều chu kỳ cần thỏa đồng thời không?** Có thể dùng định lý số dư Trung Hoa khi điều kiện mô-đun phù hợp.
+6. **Có cần bảo mật không?** Checksum và hàm băm thông thường không thay thế MAC, chữ ký số hoặc bộ sinh ngẫu nhiên mật mã.
+
+Để đánh giá phân bố bucket, có thể đếm số phần tử ở mỗi bucket, xem bucket rỗng, tải lớn nhất và độ chênh giữa các bucket. Những số liệu này giúp phát hiện phân bố lệch, nhưng không thay thế phân tích về dữ liệu đầu vào và hàm ánh xạ.
+
+## 13. Những lỗi thường gặp
+
+**Nhầm đồng dư với bằng nhau.** `17 ≡ 2 (mod 5)` không có nghĩa `17=2`; nó có nghĩa hiệu chia hết cho 5.
+
+**Dùng phần dư âm làm chỉ số.** Trong Java, `-1 % 8` cho `-1`, không phải 7. Dùng `Math.floorMod(-1,8)` để nhận chỉ số hợp lệ 7.
+
+**Chia hai vế trong đồng dư mà không kiểm tra gcd.** Chỉ được khử thừa số khi nó nguyên tố cùng nhau với mô-đun.
+
+**Cho rằng modulo luôn phân bố đều.** Phân bố đều chỉ có thể kết luận dưới giả thiết thích hợp về miền đầu vào và cách lấy mẫu. Dữ liệu thực tế có thể tập trung vào một số lớp phần dư.
+
+**Cho rằng nhiều bucket thì không có va chạm.** Nếu số khóa lớn hơn số bucket, va chạm bắt buộc xảy ra. Thiết kế hàm băm nhằm phân bố tốt và xử lý va chạm hiệu quả.
+
+**Dùng checksum như cơ chế bảo mật.** Hai thông điệp khác nhau có thể có cùng checksum. Khi cần chống sửa đổi có chủ ý, dùng MAC hoặc chữ ký số.
+
+**Bỏ qua modulo bias.** Lấy số ngẫu nhiên trong miền có kích thước không chia hết cho `m` rồi lấy `% m` có thể làm một số kết quả xuất hiện thường xuyên hơn.
+
+**Giả định dãy modulo luôn có chu kỳ tối đa.** Hệ trạng thái hữu hạn bảo đảm dãy tất định cuối cùng tuần hoàn, nhưng độ dài chu kỳ phụ thuộc quy tắc và tham số.
+
+## 14. Tự kiểm tra
+
+1. Giải thích vì sao `-8 ≡ 2 (mod 5)`.
+2. Tính `38·47 mod 7` bằng cách rút gọn các thừa số trước khi nhân.
+3. Một đồng hồ chỉ hiển thị giờ từ 0 đến 23. Sau 17 giờ kể từ 20 giờ, đồng hồ hiển thị mấy giờ?
+4. Vì sao một dãy tất định có hữu hạn trạng thái cuối cùng phải lặp lại?
+5. Vòng đệm có 10 vị trí, `head=8`, `offset=5`. Chỉ số vật lý là bao nhiêu?
+6. Vì sao tổng chữ số modulo 9 không phát hiện được việc đổi chỗ hai chữ số?
+7. Có 10 giá trị đồng khả năng từ 0 đến 9, ánh xạ vào 4 bucket bằng modulo. Số lượng phần tử mỗi bucket là bao nhiêu?
+8. Vì sao lấy số ngẫu nhiên từ 0 đến 9 rồi `% 4` không tạo phân bố đều?
+9. Điều kiện nào cho phép khử thừa số `c` từ `ac ≡ bc (mod m)`?
+10. Giải hệ `x ≡ 2 (mod 3)`, `x ≡ 3 (mod 5)`.
+
+**Gợi ý trả lời:**
+
+1. Vì `-8-2=-10` chia hết cho 5.
+2. `38≡3`, `47≡5 (mod 7)`, nên tích đồng dư `3·5=15≡1 (mod 7)`.
+3. `(20+17) mod 24 = 37 mod 24 = 13`, tức 13 giờ.
+4. Sau `|S|+1` lần quan sát có hai trạng thái giống nhau; tính tất định khiến mọi trạng thái tiếp theo lặp theo cùng chu kỳ.
+5. `(8+5) mod 10 = 3`.
+6. Vì tổng các chữ số không đổi khi đổi chỗ, nên tổng modulo 9 cũng không đổi.
+7. `10=2·4+2`: bucket 0 và 1 có 3 phần tử; bucket 2 và 3 có 2 phần tử.
+8. Vì hai phần dư đầu có 3 tiền ảnh, hai phần dư còn lại chỉ có 2 tiền ảnh.
+9. Khi `gcd(c,m)=1`.
+10. `x≡8 (mod 15)`.
+
+## Kết luận
+
+Đồng dư gom các số nguyên thành những lớp phần dư và cung cấp công cụ mô tả chu kỳ bằng một tập trạng thái hữu hạn. Các phép cộng, trừ và nhân tương thích với đồng dư, nhưng phép chia cần điều kiện về ước chung lớn nhất. Trong khoa học máy tính, modulo được dùng để tính chỉ số vòng đệm, mô hình hóa chu kỳ, xây checksum, ánh xạ khóa vào bucket và phân tích phân bố giá trị. Cần chú ý phần dư âm, va chạm và modulo bias; checksum đơn giản chỉ hỗ trợ phát hiện một số lỗi, không bảo đảm tính toàn vẹn chống tấn công. Khi có nhiều chu kỳ, định lý số dư Trung Hoa có thể kết hợp các điều kiện thành một mô-đun chung.

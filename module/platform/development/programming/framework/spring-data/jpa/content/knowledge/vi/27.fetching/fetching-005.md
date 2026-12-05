@@ -896,5 +896,5 @@ Chọn đúng fetch graph hoặc load graph giúp repository thể hiện rõ d�
 
 - [Spring Data JPA — EntityGraph support](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
 - [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/)
-- [Jakarta Persistence API — EntityGraph](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/entitygraph)
+- [Jakarta Persistence API — EntityGraph](https://jakarta.ee/specifications/persistence/3.1/)
 - [Hibernate ORM User Guide — Fetching](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html)

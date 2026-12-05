@@ -333,9 +333,9 @@ Optional<Customer> findByEmail(@Param("email") String email);
 
 Tên :email phải khớp @Param("email"). Nếu repository dùng positional parameter, thứ tự tham số phải chính xác. Tránh trộn tên tham số và vị trí trong cùng một query nếu không cần thiết.
 
-Optional<Customer> thể hiện kỳ vọng tối đa một kết quả. Nếu email không unique trong database, query có thể trả nhiều hàng và phát sinh lỗi non-unique result. Ràng buộc unique ở database mới bảo vệ dữ liệu trước các ghi đồng thời; chỉ dùng Optional không tạo ra tính duy nhất.
+`Optional<Customer>` thể hiện kỳ vọng tối đa một kết quả. Nếu email không unique trong database, query có thể trả nhiều hàng và phát sinh lỗi non-unique result. Ràng buộc unique ở database mới bảo vệ dữ liệu trước các ghi đồng thời; chỉ dùng Optional không tạo ra tính duy nhất.
 
-Nếu nghiệp vụ cho phép nhiều kết quả, trả List<Customer>, Slice<Customer> hoặc Page<Customer> phù hợp. Nếu chỉ một kết quả được phép, bảo đảm constraint dữ liệu và xử lý trường hợp không có kết quả rõ ràng.
+Nếu nghiệp vụ cho phép nhiều kết quả, trả `List<Customer>`, `Slice<Customer>` hoặc `Page<Customer>` phù hợp. Nếu chỉ một kết quả được phép, bảo đảm constraint dữ liệu và xử lý trường hợp không có kết quả rõ ràng.
 
 ### 5.4 Lỗi khi thực thi SQL
 

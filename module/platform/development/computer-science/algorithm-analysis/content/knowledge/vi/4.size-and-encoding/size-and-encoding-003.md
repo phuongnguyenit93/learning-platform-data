@@ -1,173 +1,507 @@
 # Các tham số n, m, k và lý do không luôn gộp thành một biến
 
-Khi phân tích một thuật toán, ta thường ký hiệu kích thước đầu vào bằng `n`. Ký hiệu này thuận tiện khi dữ liệu có một chiều chính, chẳng hạn một mảng gồm `n` phần tử. Nhưng nhiều bài toán có nhiều thành phần độc lập: đồ thị có số đỉnh và số cạnh; ma trận có số hàng và số cột; dữ liệu có số bản ghi và số loại giá trị; hoặc một chương trình xử lý nhiều truy vấn trên cùng một cấu trúc. Trong các trường hợp đó, dùng thêm `m`, `k` giúp mô tả đúng lượng công việc mà thuật toán phải thực hiện.
+*Chương: Quy mô và mã hóa*
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, phân tích thời gian và bộ nhớ cần gắn với quy mô thực tế của đầu vào. Một biểu thức như `O(n + m)` hoặc `O(nm + k)` cho biết chi phí thay đổi theo từng thành phần. Nếu gộp mọi kích thước thành một biến mà không nêu quan hệ giữa chúng, ta có thể che mất trường hợp dữ liệu thưa, dữ liệu lệch kích thước hoặc số truy vấn tăng độc lập.
+Khi phân tích thuật toán, ta thường dùng \(n\) để biểu diễn kích thước đầu vào. Cách viết này thuận tiện nếu bài toán có một đại lượng quy mô chính, chẳng hạn một mảng gồm \(n\) phần tử. Nhưng nhiều bài toán có nhiều chiều kích thước độc lập: hai mảng có độ dài \(n\) và \(m\), một ma trận có \(n\) hàng và \(m\) cột, đồ thị có \(V\) đỉnh và \(E\) cạnh, hoặc một văn bản dài \(n\) được tìm kiếm bằng mẫu dài \(m\).
 
-## 1. Kích thước đầu vào không phải lúc nào cũng chỉ có một chiều
+Khi đó, thay mọi đại lượng bằng một chữ \(n\) có thể che mất cấu trúc của bài toán. Thuật toán có thể tuyến tính theo một tham số nhưng bậc hai theo tham số khác; một tham số có thể là số phần tử, một tham số khác là miền giá trị, số truy vấn hoặc kích thước kết quả. Việc giữ riêng các tham số giúp mô tả chính xác chi phí, nhận ra giả thiết nào đang được dùng và so sánh thuật toán trên nhiều dạng đầu vào.
 
-`n`, `m` và `k` là các tên biến thường dùng để biểu diễn những đại lượng kích thước khác nhau. Chúng không có ý nghĩa cố định cho mọi bài toán. Điều quan trọng là định nghĩa từng tham số ngay khi bắt đầu phân tích.
+Bài học này thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Trong phạm vi đó, xác định đúng các tham số \(n\), \(m\), \(k\) và quan hệ giữa chúng là bước đầu để xây dựng mô hình chi phí đáng tin cậy.
 
-| Ký hiệu | Một số cách dùng thường gặp | Câu hỏi cần làm rõ |
+## 1. Các ký hiệu n, m, k không có ý nghĩa cố định
+
+\(n\), \(m\), \(k\) chỉ là tên biến toán học. Không có quy tắc phổ quát nói rằng \(n\) luôn là số phần tử, \(m\) luôn là số cạnh hay \(k\) luôn là số nhóm. Ý nghĩa của mỗi ký hiệu phải được định nghĩa theo bài toán.
+
+Một số cách dùng thường gặp:
+
+| Ký hiệu | Có thể biểu diễn | Ví dụ |
 |---|---|---|
-| `n` | Số phần tử, số bản ghi, số đỉnh, độ dài chuỗi | Có bao nhiêu đơn vị dữ liệu chính? |
-| `m` | Số cạnh, số cột, số phần tử của tập thứ hai, số phép nối | Thành phần dữ liệu thứ hai có quy mô bao nhiêu? |
-| `k` | Số truy vấn, số loại/ký hiệu, số nhóm, số chiều phụ | Có bao nhiêu lựa chọn, truy vấn hoặc đơn vị bổ sung cần xử lý? |
+| \(n\) | Số phần tử, số đỉnh, độ dài văn bản, số bản ghi | Mảng \(n\) phần tử |
+| \(m\) | Số phần tử của đầu vào thứ hai, số cạnh, số cột, độ dài mẫu | Ma trận có \(m\) cột |
+| \(k\) | Số nhóm, số truy vấn, số giá trị khác nhau, kích thước bảng chữ cái, số lựa chọn | Có \(k\) khóa hoặc \(k\) truy vấn |
 
-Không nên suy ra ý nghĩa của `m` hoặc `k` chỉ từ tên biến. Trong một bài toán đồ thị, `m` thường là số cạnh; trong một bài toán ma trận, `m` có thể là số cột; trong bài toán thống kê, `k` có thể là số nhóm giá trị. Hãy định nghĩa chúng theo đặc tả và giữ nguyên ý nghĩa trong toàn bộ lập luận.
+Đây là các ví dụ về vai trò, không phải quy ước bắt buộc. Một tài liệu có thể dùng \(V,E\) cho đồ thị, \(N,M\) cho kích thước ma trận, hoặc \(q\) cho số truy vấn. Điều quan trọng là định nghĩa ký hiệu trước khi dùng và giữ nguyên ý nghĩa trong toàn bộ phân tích.
 
-## 2. Cách viết độ phức tạp với nhiều tham số
+### 1.1. Mô tả đầu vào bằng nhiều đại lượng
 
-Khi có nhiều kích thước độc lập, thời gian có thể được biểu diễn bằng hàm nhiều biến:
+Giả sử một thuật toán nhận hai danh sách:
 
-\[
-T(n,m,k) = O(f(n,m,k)).
-\]
+- Danh sách thứ nhất có \(n\) phần tử.
+- Danh sách thứ hai có \(m\) phần tử.
 
-Điều này nói rằng chi phí bị chặn tiệm cận theo biểu thức của cả ba tham số trong miền đầu vào đang xét. Ví dụ:
+Ta có thể biểu diễn thời gian bằng \(T(n,m)\). Cách viết này nói rõ thuật toán phụ thuộc vào cả hai độ dài.
 
-- `O(n + m)`: xử lý tuyến tính theo hai thành phần dữ liệu.
-- `O(nm)`: mỗi đơn vị của thành phần thứ nhất có thể cần xử lý cùng mọi đơn vị của thành phần thứ hai.
-- `O(n + m + k)`: thực hiện một lượng công việc tuyến tính trên từng thành phần.
-- `O(k(n + m))`: thực hiện một lượt xử lý có chi phí `O(n + m)` cho mỗi truy vấn.
+Nếu chỉ viết \(T(n)\), người đọc không biết \(m\) được cố định, bằng \(n\), bị chặn bởi \(n\), hay có thể tăng độc lập. Một kết luận tiệm cận chỉ có ý nghĩa khi các tham số và quan hệ giữa chúng đã rõ.
 
-Biểu thức phải phản ánh cấu trúc thao tác của thuật toán. Nếu có hai vòng lặp lồng nhau, một vòng chạy `n` lượt và vòng còn lại chạy `m` lượt cho mỗi lượt ngoài, tổng số lượt là `nm`. Không thể thay `nm` bằng `n + m` chỉ vì cả hai tham số đều mô tả kích thước đầu vào.
+### 1.2. Một tham số có thể không phải số phần tử
 
-Khi các tham số có quan hệ ràng buộc, có thể rút gọn biểu thức để mô tả một miền dữ liệu cụ thể. Nhưng quan hệ đó phải được nêu rõ, chẳng hạn `m ≤ n`, `k = O(n)` hoặc `m = Θ(n²)`. Nếu không có ràng buộc, hãy giữ các tham số riêng biệt.
+Với bài toán đếm tần suất, \(n\) có thể là số giá trị đầu vào còn \(k\) là số giá trị khác nhau có thể xuất hiện. Với thuật toán xử lý chuỗi, \(n\) và \(m\) có thể là độ dài văn bản và mẫu; \(k\) có thể là kích thước bảng chữ cái. Với bài toán đồ thị, \(V\) và \(E\) lần lượt là số đỉnh và số cạnh.
 
-## 3. Ví dụ 1: đồ thị có số đỉnh và số cạnh
+Phân biệt vai trò này rất quan trọng vì các tham số thường chi phối những phần khác nhau của thuật toán. Một vòng lặp có thể chạy \(n\) lần, nhưng mỗi lần cần duyệt \(k\) nhóm; một cấu trúc có thể cần bộ nhớ tỷ lệ với \(k\), dù đầu vào có \(n\) phần tử.
 
-Một đồ thị có `n` đỉnh và `m` cạnh. Số đỉnh mô tả số đối tượng; số cạnh mô tả số quan hệ giữa các đối tượng. Hai đại lượng này có thể tăng theo những tốc độ khác nhau.
+## 2. Hàm chi phí nhiều biến
 
-Với danh sách kề, mỗi đỉnh có một danh sách các đỉnh kề. Duyệt BFS hoặc DFS từ một đỉnh sẽ đánh dấu và xử lý mỗi đỉnh tối đa một số lần hằng số, đồng thời xem xét các cạnh trong danh sách kề. Vì vậy, khi duyệt toàn bộ đồ thị, thời gian là:
+Với một tham số, ta thường viết \(T(n)\). Với nhiều tham số độc lập, hãy giữ chúng trong hàm:
 
 \[
-T(n,m) = O(n+m).
+T(n,m,k)
 \]
 
-Bộ nhớ để lưu danh sách kề cũng có bậc `O(n + m)` đối với cách biểu diễn thông thường. Ta giữ riêng `n` và `m` vì có nhiều trường hợp:
-
-- **Đồ thị thưa:** số cạnh gần tỷ lệ với số đỉnh, chẳng hạn `m = O(n)`. Khi đó `O(n + m)` rút gọn thành `O(n)`.
-- **Đồ thị dày:** số cạnh có thể tăng theo bình phương số đỉnh. Với đồ thị đơn vô hướng, `m ≤ n(n - 1)/2`; nếu `m = Θ(n²)`, chi phí duyệt là `Θ(n²)`.
-
-Nếu chỉ viết `O(n²)`, ta có một cận đúng cho đồ thị đơn vô hướng nhưng không thể hiện rõ lợi ích của danh sách kề trên đồ thị thưa. Nếu chỉ viết `O(n)`, ta có thể đánh giá thấp chi phí khi số cạnh lớn. `O(n + m)` giữ được thông tin cần thiết trong cả hai miền.
-
-## 4. Ví dụ 2: ma trận chữ nhật có số hàng và số cột
-
-Cho ma trận `A` có `n` hàng và `m` cột. Nếu cần đọc hoặc xử lý mọi ô, số ô là `nm`, nên một phép duyệt đầy đủ có thời gian:
+Đây là hàm chi phí theo ba đại lượng. Một ví dụ:
 
 \[
-T(n,m) = \Theta(nm).
+T(n,m,k)=3n+2m+5k+nm
 \]
 
-Ví dụ tính tổng ma trận:
+Nếu \(n,m,k\) có thể thay đổi độc lập, không thể tùy ý thay \(m\) và \(k\) bằng \(n\). Cận trên đơn giản của biểu thức trên là \(O(n+m+k+nm)\), nhưng có thể rút gọn thêm khi biết các quan hệ cụ thể giữa tham số.
 
-```python
-def matrix_sum(matrix, n, m):
-    total = 0
+### 2.1. Ký pháp tiệm cận nhiều biến
+
+Khi viết:
+
+\[
+T(n,m)=O(f(n,m))
+\]
+
+ta muốn nói tồn tại một hằng số \(c>0\) và một miền đủ lớn của các tham số sao cho:
+
+\[
+T(n,m)\le c\,f(n,m)
+\]
+
+trong miền đang xét. Hằng số \(c\) không được phụ thuộc vào \(n\) hoặc \(m\). Tương tự, \(\Omega(f(n,m))\) là cận dưới và \(\Theta(f(n,m))\) là cận chặt khi cả cận trên lẫn cận dưới cùng đúng trong miền đã nêu.
+
+Với nhiều biến, cần nói rõ miền tham số. Ví dụ, một thuật toán chỉ nhận đầu vào thỏa \(1\le m\le n\) có thể có cận được phát biểu trên miền đó. Không nên lấy một kết luận đúng khi \(m\le n\) rồi áp dụng cho mọi cặp \(n,m\) độc lập.
+
+### 2.2. Tổng, tích và giá trị lớn nhất
+
+Một số biểu thức thường gặp:
+
+| Biểu thức | Diễn giải điển hình |
+|---|---|
+| \(O(n+m)\) | Xử lý tuyến tính hai phần dữ liệu |
+| \(O(nm)\) | Với mỗi phần tử của phần thứ nhất, xét toàn bộ phần thứ hai |
+| \(O(n+m+k)\) | Xử lý ba tập dữ liệu riêng |
+| \(O(nmk)\) | Ba vòng lặp lồng nhau hoặc một phép tính có ba chiều |
+| \(O(\max(n,m))\) | Chi phí tỷ lệ với chiều lớn hơn |
+| \(O(\log n+\log m)\) | Có các quá trình chia đôi theo từng tham số |
+
+Với \(n,m\ge0\), ta có:
+
+\[
+n+m\le 2\max(n,m)
+\]
+
+và:
+
+\[
+\max(n,m)\le n+m
+\]
+
+Do đó \(O(n+m)\) và \(O(\max(n,m))\) là hai cách viết tương đương về bậc tiệm cận trên miền này. Tuy nhiên, \(O(nm)\) không tương đương với \(O(n+m)\); tích có thể tăng nhanh hơn rất nhiều khi cả hai tham số cùng tăng.
+
+### 2.3. Cận trên không tự động là cận chặt
+
+Nếu thuật toán thực hiện \(n+m\) thao tác, ta có thể nói \(O(n+m)\). Muốn nói \(\Theta(n+m)\), cần chứng minh thuật toán thực sự thực hiện ít nhất một lượng thao tác tỷ lệ với \(n+m\) trên miền đầu vào đang xét.
+
+Tương tự, một thuật toán có thời gian \(O(nm)\) không nhất thiết cần \(\Theta(nm)\). Có thể cận trên đó chưa chặt, hoặc một nhánh điều kiện khiến nhiều trường hợp kết thúc sớm. Hãy phân biệt cận trên, cận dưới và cận chặt.
+
+## 3. Vì sao không nên gộp mọi kích thước thành một biến?
+
+Gộp tham số có thể làm biểu thức ngắn hơn, nhưng thường làm mất thông tin về cấu trúc đầu vào và điều kiện áp dụng.
+
+### 3.1. Hai kích thước có thể tăng độc lập
+
+Giả sử \(n\) là số bản ghi trong tệp A và \(m\) là số bản ghi trong tệp B. Có thể xảy ra:
+
+- \(n=10\), \(m=1\,000\,000\).
+- \(n=1\,000\,000\), \(m=10\).
+- \(n=m=100\,000\).
+
+Nếu thuật toán có thời gian \(O(nm)\), ba trường hợp trên có chi phí khác nhau đáng kể. Việc đổi cả hai thành một biến mà không nêu cách ánh xạ sẽ làm mất khả năng phân biệt chúng.
+
+### 3.2. Gộp bằng tổng có thể làm mất độ chính xác
+
+Đặt \(N=n+m\). Khi đó:
+
+\[
+nm\le \frac{(n+m)^2}{4}=\frac{N^2}{4}
+\]
+
+Vì vậy \(O(nm)\) có thể được chặn trên bởi \(O(N^2)\). Nhưng \(O(N^2)\) có thể lỏng hơn nhiều: nếu \(n=1\) và \(m=N-1\), tích chỉ có bậc \(O(N)\), trong khi cận \(O(N^2)\) không thể hiện điều đó.
+
+Ngược lại, nếu thuật toán quét cả hai danh sách một lần, \(O(n+m)\) mô tả chính xác hơn việc viết \(O(N)\), dù hai cách có cùng bậc khi \(N=n+m\). Giữ tên tham số ban đầu giúp người đọc thấy rõ công việc đến từ đâu.
+
+### 3.3. Một tham số có thể chi phối một phần khác
+
+Ví dụ, thuật toán xây bảng đếm từ \(n\) giá trị nằm trong miền \(0,\ldots,k-1\):
+
+- Đọc và xử lý các giá trị: \(O(n)\).
+- Khởi tạo bảng đếm có \(k\) ô: \(O(k)\).
+- Bộ nhớ bảng: \(O(k)\).
+
+Tổng thời gian là \(O(n+k)\), bộ nhớ phụ trợ là \(O(k)\). Nếu gộp \(n\) và \(k\), ta khó nhận ra rằng một đầu vào ngắn vẫn có thể yêu cầu bảng lớn khi miền giá trị \(k\) rộng.
+
+## 4. Chỉ gộp tham số khi có quan hệ được chứng minh
+
+Có thể rút gọn biểu thức nhiều biến nếu bài toán hoặc đặc tả cung cấp quan hệ giữa các tham số. Quan hệ đó phải được nêu rõ, không được suy đoán từ ví dụ.
+
+### 4.1. Trường hợp \(m=n\)
+
+Nếu hai mảng luôn có cùng độ dài, ta có thể đặt \(m=n\). Khi đó:
+
+\[
+O(n+m)=O(2n)=O(n)
+\]
+
+và:
+
+\[
+O(nm)=O(n^2)
+\]
+
+Phép thay thế hợp lệ vì \(m=n\) là điều kiện của bài toán.
+
+### 4.2. Trường hợp \(m\le n\)
+
+Nếu \(m\le n\), ta có:
+
+\[
+n+m\le 2n
+\]
+
+nên \(O(n+m)\) có thể rút gọn thành \(O(n)\). Nhưng không thể từ \(m\le n\) kết luận \(nm=\Theta(n^2)\). Ta chỉ có \(nm\le n^2\), tức \(O(nm)\) có thể được chặn trên bởi \(O(n^2)\). Nếu \(m\) nhỏ hơn nhiều so với \(n\), hai biểu thức khác nhau đáng kể.
+
+### 4.3. Trường hợp \(k\) là hằng số
+
+Nếu \(k\) bị chặn bởi một hằng số độc lập với đầu vào, \(O(n+k)\) rút gọn thành \(O(n)\). Nếu \(k\) chỉ “thường nhỏ” trong dữ liệu thử nghiệm nhưng không có cận cố định trong đặc tả, không được bỏ \(k\) khỏi phân tích tiệm cận.
+
+### 4.4. Quan hệ do cấu trúc bài toán
+
+Với đồ thị đơn vô hướng có \(V\) đỉnh:
+
+\[
+0\le E\le \frac{V(V-1)}{2}
+\]
+
+Do đó \(E=O(V^2)\). Nếu đồ thị được giả định là thưa và có \(E=O(V)\), ta có thể rút gọn \(O(V+E)\) thành \(O(V)\). Nhưng nếu không có giả thiết thưa, không gian danh sách kề vẫn phải được mô tả là \(O(V+E)\).
+
+Một quan hệ khác thường gặp trong so khớp chuỗi là \(m\le n\), nếu ta chỉ xét trường hợp mẫu không dài hơn văn bản. Điều kiện này cho phép một số rút gọn, nhưng không có nghĩa \(m\) bằng \(n\).
+
+## 5. Ví dụ 1: hai ma trận có kích thước không vuông
+
+Xét phép nhân ma trận:
+
+- Ma trận \(A\) có \(n\) hàng và \(m\) cột.
+- Ma trận \(B\) có \(m\) hàng và \(k\) cột.
+- Kết quả \(C=A\times B\) có \(n\) hàng và \(k\) cột.
+
+Phép nhân hợp lệ vì số cột của \(A\) bằng số hàng của \(B\).
+
+Với cách nhân ma trận thông thường:
+
+~~~python
+def nhan_ma_tran(A, B, n, m, k):
+    C = [[0 for _ in range(k)] for _ in range(n)]
     for i in range(n):
-        for j in range(m):
-            total += matrix[i][j]
-    return total
-```
+        for j in range(k):
+            for t in range(m):
+                C[i][j] += A[i][t] * B[t][j]
+    return C
+~~~
 
-Nếu ma trận vuông và `n = m`, ta có thể viết chi phí là `Θ(n²)`. Nhưng nếu ma trận chữ nhật có 10 hàng và một triệu cột, số ô là 10 triệu; mô hình `n²` với `n` được hiểu là số hàng sẽ hoàn toàn không mô tả đúng quy mô. Nếu đổi tên một tham số để gọi tổng số ô là `N = nm`, ta có thể viết `Θ(N)`, nhưng khi đó `N` phải được định nghĩa là số ô, không còn là số hàng hay số cột.
-
-Ví dụ này cho thấy việc gộp tham số đôi khi hợp lý nếu ta tạo một đại lượng tổng hợp có ý nghĩa rõ ràng. Việc gộp không hợp lý nếu khiến người đọc không biết kích thước từng chiều hoặc che mất ảnh hưởng của một chiều cụ thể.
-
-## 5. Ví dụ 3: số phần tử và số loại giá trị
-
-Giả sử có `n` bản ghi, mỗi bản ghi thuộc một trong `k` loại. Ta muốn đếm số bản ghi của từng loại. Có thể tạo mảng đếm gồm `k` ô, khởi tạo tất cả về 0, rồi duyệt `n` bản ghi và tăng bộ đếm tương ứng.
-
-```python
-def count_categories(items, k):
-    counts = [0] * k
-    for category in items:
-        counts[category] += 1
-    return counts
-```
-
-Nếu chỉ số loại nằm trong khoảng từ `0` đến `k - 1`, việc tạo mảng đếm cần `O(k)` thời gian và bộ nhớ; duyệt các bản ghi cần `O(n)` thời gian. Tổng chi phí là:
+Ba vòng lặp có số lần lặp lần lượt là \(n\), \(k\) và \(m\). Mỗi bộ ba \((i,j,t)\) thực hiện một số cố định phép toán số học trong mô hình số thực hoặc số nguyên có kích thước cố định. Vì thế:
 
 \[
-T(n,k) = O(n+k), \qquad S_{\text{aux}}(k) = O(k).
+T(n,m,k)=\Theta(nmk)
 \]
 
-Nếu `k ≤ n`, biểu thức thời gian có thể rút gọn thành `O(n)`. Nhưng nếu `k` lớn hơn nhiều so với `n`, phần khởi tạo mảng đếm và bộ nhớ dành cho các loại có thể chi phối. Ví dụ chỉ có 100 bản ghi nhưng miền loại có một tỷ giá trị thì tạo mảng một tỷ bộ đếm là lựa chọn rất tốn kém. Khi đó, cấu trúc thưa như bảng băm chỉ lưu các loại thực sự xuất hiện có thể phù hợp hơn; chi phí kỳ vọng phụ thuộc số loại phân biệt thực tế.
+Kích thước dữ liệu:
 
-Điều kiện `k ≤ n` là một giả định về miền dữ liệu, không phải chân lý chung. Nếu không được bảo đảm trong đặc tả, không thể tự ý bỏ `k` khỏi biểu thức.
+| Thành phần | Số phần tử |
+|---|---:|
+| Ma trận \(A\) | \(nm\) |
+| Ma trận \(B\) | \(mk\) |
+| Ma trận kết quả \(C\) | \(nk\) |
 
-## 6. Ví dụ 4: kích thước dữ liệu và số truy vấn
+Nếu lưu cả hai đầu vào và ma trận kết quả, tổng số ô là \(\Theta(nm+mk+nk)\). Nếu chỉ xét bộ nhớ phụ trợ ngoài kết quả, cách cài đặt trên cần thêm các biến vòng lặp và biến tạm, còn ma trận \(C\) là đầu ra.
 
-Một hệ thống có thể xây dựng cấu trúc từ `n` bản ghi rồi trả lời `k` truy vấn. Nếu mỗi truy vấn cần quét toàn bộ `n` bản ghi, tổng thời gian là `O(kn)`. Nếu tiền xử lý tạo chỉ mục tốn `O(n)` và mỗi truy vấn sau đó tốn `O(log n)`, tổng thời gian có thể là:
+Chỉ khi ma trận vuông và cả ba kích thước bằng nhau, tức \(n=m=k\), ta mới viết thời gian \(\Theta(n^3)\). Nếu \(n=100\), \(m=10\,000\), \(k=20\), việc thay tất cả bằng một \(n\) duy nhất sẽ che mất kích thước thật của phép tính.
+
+## 6. Ví dụ 2: đồ thị có số đỉnh và số cạnh
+
+Đồ thị thường được mô tả bằng:
+
+- \(V\): số đỉnh.
+- \(E\): số cạnh.
+
+Hai tham số này không thể luôn thay thế cho nhau. Một đồ thị có nhiều đỉnh nhưng ít cạnh rất khác một đồ thị có số đỉnh tương tự nhưng gần đầy đủ cạnh.
+
+### 6.1. Biểu diễn đồ thị
+
+Với danh sách kề, mỗi đỉnh có một danh sách các đỉnh kề:
 
 \[
-T(n,k) = O(n + k\log n).
+S_{\text{danh sách kề}}=O(V+E)
 \]
 
-Hai biểu thức mô tả hai chiến lược khác nhau. Khi chỉ có một truy vấn (`k = 1`), chi phí xây dựng chỉ mục có thể không đáng so với quét trực tiếp. Khi có nhiều truy vấn, chi phí tiền xử lý có thể được phân bổ qua nhiều lần sử dụng.
+Với ma trận kề, ta lưu một ô cho mỗi cặp đỉnh:
 
-Ví dụ, nếu mỗi truy vấn là tìm một khóa trong mảng đã sắp xếp, tìm kiếm nhị phân tốn `O(log n)` cho một truy vấn, nên `k` truy vấn tốn `O(k log n)`. Nếu cần sắp xếp mảng trước và nó chưa được sắp xếp, phải cộng thêm `O(n log n)` cho bước chuẩn bị. Bỏ qua `k` sẽ khiến phân tích không phản ánh tổng số yêu cầu mà hệ thống phải xử lý.
+\[
+S_{\text{ma trận kề}}=O(V^2)
+\]
 
-## 7. Khi nào có thể rút gọn nhiều tham số?
+Trên đồ thị thưa, danh sách kề thường tiết kiệm bộ nhớ hơn. Trên đồ thị dày, hai cách biểu diễn có thể gần nhau về bậc hoặc ma trận có lợi thế cho thao tác kiểm tra cạnh.
 
-Có thể rút gọn biểu thức khi đặc tả hoặc cấu trúc dữ liệu cung cấp quan hệ chắc chắn giữa các tham số. Một số ví dụ:
+### 6.2. Duyệt đồ thị
 
-| Quan hệ đã biết | Biểu thức ban đầu | Cách rút gọn hợp lệ |
+BFS trên danh sách kề xử lý mỗi đỉnh và mỗi cạnh một số lần hằng số, nên thời gian là:
+
+\[
+T(V,E)=O(V+E)
+\]
+
+Nếu dùng ma trận kề và với mỗi đỉnh đã thăm phải quét cả hàng \(V\) ô để tìm láng giềng, thời gian có thể là \(O(V^2)\).
+
+Nếu đồ thị thưa với \(E=O(V)\), BFS trên danh sách kề có thời gian \(O(V)\). Nếu đồ thị dày với \(E=\Theta(V^2)\), cận \(O(V+E)\) trở thành \(O(V^2)\). Việc giữ cả \(V\) và \(E\) trong biểu thức cho phép nhìn thấy hai chế độ này.
+
+## 7. Ví dụ 3: văn bản, mẫu và bảng chữ cái
+
+Xét bài toán tìm một mẫu trong văn bản:
+
+- \(n\): độ dài văn bản.
+- \(m\): độ dài mẫu.
+- \(k\): số ký tự có thể xuất hiện trong bảng chữ cái.
+
+Với cách tìm kiếm ngây thơ, ta thử đặt mẫu tại từng vị trí hợp lệ trong văn bản rồi so sánh tối đa \(m\) ký tự:
+
+\[
+T(n,m)=O((n-m+1)m)
+\]
+
+trong trường hợp \(1\le m\le n\). Một cận trên đơn giản là \(O(nm)\).
+
+Thuật toán KMP tiền xử lý mẫu rồi quét văn bản, đạt thời gian \(O(n+m)\) với phép so sánh ký tự được tính là hằng số. KMP không cần bảng chuyển trạng thái có kích thước \(k\), vì nó dùng cấu trúc tiền tố của chính mẫu.
+
+Một thuật toán so khớp khác có thể xây dựng máy trạng thái cho từng ký tự trong bảng chữ cái. Khi đó, thời gian hoặc bộ nhớ tiền xử lý có thể phụ thuộc \(m\) và \(k\), chẳng hạn bảng chuyển trạng thái có \(O(mk)\) ô. Nếu bỏ \(k\), ta sẽ không thấy chi phí tăng theo kích thước bảng chữ cái.
+
+Ví dụ này cho thấy cùng một bài toán có thể có các tham số khác nhau: số ký tự trong văn bản, số ký tự trong mẫu và số ký tự có thể có. Chúng tác động đến số vị trí thử, chi phí so sánh và kích thước cấu trúc tiền xử lý.
+
+## 8. Ví dụ 4: số phần tử, miền giá trị và số nhóm
+
+Giả sử có \(n\) số nguyên, mỗi số nằm trong miền \(0,\ldots,k-1\). Ta muốn đếm tần suất xuất hiện của từng giá trị.
+
+~~~python
+def dem_tan_suat(a, k):
+    dem = [0] * k
+    for x in a:
+        dem[x] += 1
+    return dem
+~~~
+
+Trong mô hình truy cập mảng và số nguyên máy:
+
+- Khởi tạo bảng đếm: \(\Theta(k)\).
+- Duyệt \(n\) phần tử: \(\Theta(n)\).
+- Bộ nhớ bảng đếm: \(\Theta(k)\).
+
+Vì vậy:
+
+\[
+T(n,k)=\Theta(n+k),\qquad S(n,k)=\Theta(k)
+\]
+
+Nếu \(k=O(n)\), thời gian rút gọn thành \(O(n)\). Nếu \(k\) lớn hơn rất nhiều so với \(n\), việc khởi tạo bảng có thể chi phối. Chẳng hạn chỉ có 100 giá trị đầu vào nhưng miền giá trị có hàng tỷ vị trí, bảng đếm đặc sẽ không phù hợp về bộ nhớ.
+
+Nếu chỉ có \(d\) giá trị phân biệt thực sự xuất hiện, một bảng băm có thể lưu \(O(d)\) khóa và bộ đếm thay vì cấp phát \(k\) ô. Khi đó, cần phân biệt \(d\) (số giá trị khác nhau quan sát được) với \(k\) (kích thước miền giá trị). Thời gian tra cứu còn phụ thuộc giả thiết về bảng băm và kích thước khóa.
+
+## 9. Số truy vấn và chi phí tiền xử lý
+
+Một thuật toán có thể nhận dữ liệu một lần rồi trả lời nhiều truy vấn. Khi đó nên tách:
+
+- \(n\): kích thước dữ liệu gốc.
+- \(k\): số truy vấn.
+- \(P(n)\): thời gian tiền xử lý.
+- \(Q(n)\): thời gian trả lời một truy vấn.
+
+Tổng thời gian cho \(k\) truy vấn có dạng:
+
+\[
+T(n,k)=P(n)+kQ(n)
+\]
+
+Ví dụ, nếu tiền xử lý mảng để tạo tổng tiền tố mất \(O(n)\), mỗi truy vấn tổng đoạn mất \(O(1)\), thì:
+
+\[
+T(n,k)=O(n+k)
+\]
+
+Nếu không tiền xử lý và mỗi truy vấn phải duyệt tối đa \(n\) phần tử, tổng thời gian có thể là:
+
+\[
+T(n,k)=O(nk)
+\]
+
+Với một truy vấn, tiền xử lý có thể không đáng giá. Với rất nhiều truy vấn, chi phí tiền xử lý có thể được bù lại. Giữ riêng \(n\) và \(k\) giúp xác định điểm đánh đổi theo số lượng truy vấn.
+
+## 10. Kích thước dữ liệu và kích thước mã hóa
+
+Một điểm dễ nhầm là giá trị của tham số không nhất thiết bằng số bit cần để biểu diễn tham số đó.
+
+Ví dụ, số nguyên dương \(N\) được viết ở hệ nhị phân cần:
+
+\[
+\Theta(\log N)
+\]
+
+bit. Nếu một thuật toán thực hiện \(N\) vòng lặp, thời gian của nó là \(O(N)\) theo giá trị \(N\), nhưng có thể là hàm mũ theo độ dài mã hóa \(\ell=\Theta(\log N)\):
+
+\[
+O(N)=O(2^{\Theta(\ell)})
+\]
+
+Điều này dẫn đến khái niệm thuật toán **giả đa thức** (pseudo-polynomial): thời gian đa thức theo giá trị số của đầu vào nhưng có thể không đa thức theo độ dài mã hóa nhị phân của đầu vào.
+
+### Ví dụ: thuật toán phụ thuộc dung lượng ba lô
+
+Một thuật toán quy hoạch động cho bài toán ba lô có thể có thời gian \(O(nW)\), trong đó \(n\) là số vật và \(W\) là sức chứa nguyên của ba lô. Nếu \(W\) được mã hóa bằng \(\ell\) bit, giá trị \(W\) có thể gần \(2^\ell\). Vì thế \(O(nW)\) không nhất thiết là đa thức theo tổng độ dài mã hóa đầu vào.
+
+Nếu sức chứa được cho bằng dạng đơn phân (unary), độ dài biểu diễn có bậc \(W\), và cùng thuật toán có thể là đa thức theo kích thước biểu diễn đó. Cách mã hóa đầu vào có ảnh hưởng trực tiếp đến việc phân loại độ phức tạp.
+
+### Kích thước tổng của nhiều phần dữ liệu
+
+Nếu đầu vào gồm hai mảng chứa số nguyên có kích thước từ cố định, lượng dữ liệu đầu vào tỷ lệ với \(n+m\). Nếu đầu vào gồm hai ma trận \(n\times m\) và \(m\times k\), số phần tử dữ liệu là \(nm+mk\), chưa kể phần mã hóa kích thước và dấu phân cách.
+
+Không nên nhầm số lượng tham số với kích thước đầu vào. Ba con số \(n,m,k\) có thể chỉ là ba số nguyên ngắn trong phần mô tả, trong khi các cấu trúc mà chúng xác định chứa hàng triệu phần tử.
+
+## 11. Phân biệt tham số đầu vào, đầu ra và tham số phụ
+
+Một phân tích rõ ràng cần xác định tham số nào mô tả dữ liệu đầu vào, tham số nào mô tả kết quả và tham số nào chỉ là đặc tính bổ sung.
+
+| Loại tham số | Ý nghĩa | Ví dụ |
 |---|---|---|
-| `m = O(n)` | `O(n + m)` | `O(n)` |
-| `k = O(n)` | `O(n + k)` | `O(n)` |
-| `m = Θ(n²)` | `O(n + m)` | `O(n²)` |
-| `k` là hằng số độc lập với đầu vào | `O(n + k)` | `O(n)` |
-| Không có quan hệ đã biết | `O(n + m + k)` | Giữ nguyên cả ba tham số |
+| Kích thước đầu vào | Dữ liệu thuật toán nhận | \(n\) phần tử, \(V\) đỉnh, \(E\) cạnh |
+| Kích thước đầu ra | Lượng kết quả cần tạo | \(r\) cặp được liệt kê, \(s\) phần tử thỏa điều kiện |
+| Tham số miền | Số giá trị có thể xuất hiện | \(k\) ký tự hoặc \(k\) khóa |
+| Tham số truy vấn | Số lần yêu cầu kết quả | \(q\) truy vấn |
+| Tham số cấu trúc | Đặc điểm ảnh hưởng đến xử lý | Độ cao \(h\) của cây, số cạnh \(E\) |
+| Tham số mã hóa | Độ dài biểu diễn | \(b\) bit của số nguyên, \(L\) ký tự của chuỗi |
 
-Khi rút gọn, cần phân biệt cận trên tổng quát với cận chặt trong một miền dữ liệu. Chẳng hạn, với đồ thị đơn vô hướng, `m = O(n²)` nên `O(n + m)` cũng thuộc `O(n²)`. Tuy nhiên, `O(n + m)` cung cấp thông tin tốt hơn trên đồ thị thưa. Viết cận rộng hơn có thể đúng về mặt toán học nhưng làm mất thông tin hữu ích cho việc chọn cấu trúc dữ liệu hoặc dự đoán hiệu năng.
+Ví dụ, một thuật toán liệt kê mọi cặp không thứ tự gồm hai phần tử khác nhau thỏa điều kiện có thể có đầu vào \(n\) phần tử nhưng đầu ra \(r\) cặp, với \(0\le r\le n(n-1)/2\). Nếu phải vật chất hóa kết quả, bộ nhớ đầu ra là \(O(r)\). Nếu chỉ phát kết quả theo luồng, bộ nhớ phụ trợ có thể nhỏ hơn nhiều.
 
-Không được suy ra `m = O(n)` chỉ vì một ví dụ thử nghiệm có ít cạnh. Ràng buộc phải đến từ định nghĩa bài toán, giới hạn đầu vào hoặc điều kiện được bảo đảm bởi hệ thống.
+Giữ riêng tham số đầu ra giúp tránh tuyên bố một thuật toán có bộ nhớ tuyến tính theo \(n\) trong khi chính đặc tả yêu cầu tạo ra số lượng kết quả bậc \(n^2\).
 
-## 8. Tích, tổng và quan hệ lồng nhau giữa các tham số
+## 12. Tham số k trong phân tích tham số hóa
 
-Các tham số có thể xuất hiện trong biểu thức theo nhiều cách:
+Trong một số bài toán, \(k\) là tham số đặc biệt được kỳ vọng nhỏ hơn đáng kể so với kích thước tổng \(n\). Khi đó, ta có thể nghiên cứu thuật toán theo **tham số hóa**.
 
-- **Tổng `n + m`:** hai nhóm dữ liệu được xử lý riêng, mỗi nhóm một lượt. Ví dụ duyệt đỉnh và cạnh trong danh sách kề.
-- **Tích `nm`:** mỗi phần tử của nhóm thứ nhất kết hợp với mỗi phần tử của nhóm thứ hai. Ví dụ duyệt mọi ô trong ma trận `n × m`.
-- **Tích với truy vấn `k(n + m)`:** mỗi truy vấn thực hiện một thao tác duyệt có chi phí tuyến tính theo hai thành phần.
-- **Tổng có số hạng chuẩn bị `n log n + k log n`:** một lần sắp xếp hoặc xây dựng cấu trúc, sau đó nhiều truy vấn.
+Một dạng thời gian thường được quan tâm là:
 
-Một lỗi phổ biến là chỉ nhìn vào số vòng lặp mà không xác định giới hạn của từng vòng. Ví dụ:
+\[
+T(n,k)=f(k)\,n^c
+\]
 
-```text
-for i = 1 to n
-    for j = 1 to m
-        process(i, j)
-```
+trong đó \(c\) là hằng số không phụ thuộc \(k\), còn \(f(k)\) chỉ phụ thuộc tham số \(k\). Dạng này được gọi là thời gian tham số hóa cố định (fixed-parameter tractable, FPT).
 
-Thân trong chạy `m` lần cho mỗi giá trị `i`, và vòng ngoài chạy `n` lần. Tổng số lần gọi `process` là `nm`. Nếu vòng trong chạy `k` lần thay vì `m`, chi phí là `nk`. Nếu số lượt vòng trong thay đổi theo `i`, cần cộng số lượt thực tế của từng lần ngoài thay vì nhân hai giới hạn cố định một cách máy móc.
+Ví dụ, nếu:
 
-## 9. Tham số kích thước và cách mã hóa dữ liệu
+\[
+T(n,k)=2^k n^2
+\]
 
-Số phần tử không phải lúc nào cũng phản ánh lượng thông tin phải xử lý. Một đầu vào gồm `n` số nguyên có thể có chi phí khác nhau tùy số bit cần biểu diễn mỗi số. Nếu mọi giá trị nằm trong một từ máy có độ dài cố định `w` bit, mô hình RAM thường xem phép cộng, so sánh hoặc truy cập một từ là thao tác thời gian hằng số.
+thì với \(k\) nhỏ, thuật toán có thể khả thi ngay cả khi \(n\) lớn. Nhưng nếu thời gian là \(n^k\), số mũ phụ thuộc \(k\), đây không phải dạng FPT theo định nghĩa trên.
 
-Nếu số nguyên có độ dài tùy ý, cần đưa độ dài bit vào mô hình. Gọi `b` là số bit tối đa của một giá trị. Cộng hai số nguyên `b` bit theo thuật toán thông thường cần `O(b)` thao tác bit; nhân theo thuật toán phổ thông cần `O(b²)` thao tác bit. Khi đó, phân tích chỉ theo số lượng phần tử `n` là chưa đủ nếu `b` cũng tăng theo đầu vào.
+Không phải bài toán nào cũng cần phân tích tham số hóa. Tuy nhiên, khi một đại lượng như số ngoại lệ, số đỉnh đặc biệt, số nhóm hoặc kích thước lời giải có thể nhỏ, giữ nó thành tham số riêng có thể cho thấy thuật toán hoạt động tốt trong miền đầu vào mà phân tích một biến không thể hiện.
 
-Tương tự, với chuỗi có `n` ký tự, nếu mỗi ký tự được mã hóa bằng số byte biến thiên, kích thước tệp có thể lớn hơn `n`. Một thuật toán duyệt từng ký tự có thể là `O(n)` theo số ký tự, nhưng chi phí đọc dữ liệu còn phụ thuộc số byte và quy trình giải mã. Cần ghi rõ đang phân tích theo số phần tử, số ký tự, số byte hay số bit.
+## 13. Cách lập bảng tham số trước khi phân tích
 
-Điều này đặc biệt quan trọng khi so sánh mô hình RAM với mô hình bit. Mô hình RAM phù hợp để phân tích thuật toán trên dữ liệu có kích thước từ máy; mô hình bit cần thiết khi độ dài biểu diễn số có thể tăng đáng kể và chi phí một phép toán phụ thuộc vào độ dài đó.
+Trước khi viết \(T(n,m,k)\), hãy lập một bảng ngắn:
 
-## 10. Chọn bộ tham số phù hợp cho một bài toán mới
+| Câu hỏi | Nội dung cần ghi |
+|---|---|
+| Mỗi tham số đo gì? | Số phần tử, số cạnh, số truy vấn, số nhóm, độ dài chuỗi... |
+| Đơn vị của tham số là gì? | Phần tử, bit, byte, nút, cạnh, khối, truy vấn... |
+| Các tham số có độc lập không? | Có thể tăng riêng hay bị ràng buộc bởi đặc tả? |
+| Có cận quan hệ nào? | \(m\le n\), \(E=O(V^2)\), \(k\le n\)... |
+| Thao tác nào phụ thuộc tham số nào? | Vòng lặp ngoài theo \(n\), vòng lặp trong theo \(m\), bảng phụ theo \(k\)... |
+| Đầu ra có kích thước riêng không? | Số kết quả \(r\), độ dài kết quả \(L\)... |
+| Đang đo theo giá trị hay mã hóa? | Giá trị số \(N\) hay độ dài bit \(\log N\)? |
 
-Khi bắt đầu phân tích, hãy mô tả đầu vào bằng danh sách các thành phần thay vì lập tức gán một biến `n` cho tất cả. Với mỗi tham số, hãy ghi tên đại lượng, đơn vị đo và giới hạn hoặc quan hệ đã biết. Sau đó xem từng thao tác của thuật toán phụ thuộc vào tham số nào.
+Sau khi trả lời, hãy viết hàm chi phí với các biến riêng. Chỉ thay thế hoặc rút gọn chúng khi quan hệ đã được chứng minh. Nếu nhiều tham số thực sự bị chặn bởi cùng một đại lượng, có thể định nghĩa thêm \(N\) để viết gọn, nhưng cần giữ lại định nghĩa \(N\) và giải thích thông tin nào được lược bỏ.
 
-Một quy trình thực hành:
+## 14. Ví dụ phân tích vòng lặp nhiều tham số
 
-1. **Liệt kê thành phần đầu vào:** số bản ghi, số cạnh, số hàng, số cột, số loại, số truy vấn hoặc độ dài bit.
-2. **Định nghĩa tham số:** ghi rõ `n`, `m`, `k` đại diện cho đại lượng nào và đo bằng đơn vị gì.
-3. **Ghi ràng buộc:** xác định các quan hệ như `m ≤ n²`, `k ≤ n` hoặc không có quan hệ được bảo đảm.
-4. **Đếm chi phí theo từng tham số:** phân tích vòng lặp, đệ quy, truy cập dữ liệu và bước tiền xử lý.
-5. **Tách thời gian và bộ nhớ:** một tham số có thể ảnh hưởng đến thời gian, bộ nhớ hoặc cả hai theo cách khác nhau.
-6. **Rút gọn có điều kiện:** chỉ thay biểu thức nhiều biến bằng một biến khi đã định nghĩa biến tổng hợp hoặc chứng minh được quan hệ giữa các tham số.
-7. **Kiểm tra bằng các trường hợp biên:** thử dữ liệu thưa/dày, ma trận rất rộng hoặc rất cao, miền giá trị lớn, và số truy vấn ít/nhiều.
+Xét hai danh sách có độ dài \(n\) và \(m\). Thuật toán kiểm tra mọi cặp phần tử:
 
-Ví dụ, với đồ thị có `n` đỉnh, `m` cạnh và `k` truy vấn BFS độc lập, nếu mỗi truy vấn duyệt toàn bộ đồ thị thì tổng thời gian là `O(k(n + m))`. Nếu chỉ có một truy vấn, đặt `k = 1` cho kết quả `O(n + m)`. Nếu đồ thị thưa với `m = O(n)`, biểu thức tiếp tục rút gọn thành `O(kn)`. Mỗi lần rút gọn đều dựa trên một giả định được nêu rõ.
+~~~python
+def kiem_tra_cap(A, B):
+    ket_qua = []
+    for x in A:
+        for y in B:
+            if thoa_dieu_kien(x, y):
+                ket_qua.append((x, y))
+    return ket_qua
+~~~
 
-Việc giữ riêng các tham số giúp mô hình phản ánh đúng nhiều hình dạng đầu vào, làm rõ giới hạn của thuật toán và hỗ trợ chọn cấu trúc dữ liệu. Một biểu thức nhiều biến không làm phân tích phức tạp hơn một cách không cần thiết; nó giữ lại thông tin mà một biến duy nhất có thể che khuất.
+Giả sử **thoa_dieu_kien** có chi phí hằng số, thao tác thêm kết quả có chi phí \(O(1)\) khấu hao (hoặc vùng kết quả đã được cấp đủ dung lượng), và số cặp thỏa điều kiện là \(r\).
+
+- Vòng ngoài chạy \(n\) lần.
+- Với mỗi lần vòng ngoài, vòng trong chạy \(m\) lần.
+- Phép kiểm tra được thực hiện \(nm\) lần.
+- Việc thêm kết quả có tổng cộng \(r\) lần.
+
+Thời gian là \(O(nm+r)\). Vì \(r\le nm\), cận trên có thể rút gọn thành \(O(nm)\). Nếu kết quả được giữ trong danh sách, không gian đầu ra là \(O(r)\); nếu bỏ qua kết quả và chỉ đếm số cặp, không gian phụ trợ ngoài đầu vào có thể là \(O(1)\).
+
+Ví dụ này phân biệt rõ ba đại lượng: \(n\) và \(m\) là kích thước hai đầu vào, còn \(r\) là kích thước kết quả. Không nên gộp chúng trước khi biết quan hệ và mục đích đo.
+
+## 15. Những nhầm lẫn thường gặp
+
+| Nhầm lẫn | Cách hiểu đúng |
+|---|---|
+| Mọi bài toán đều có thể dùng một \(n\) | Nhiều bài toán có nhiều chiều độc lập; giữ riêng các tham số giúp mô tả đúng cấu trúc |
+| \(n\) và \(m\) thường gần bằng nhau nên có thể thay bằng nhau | Chỉ thay khi đặc tả bảo đảm quan hệ đó |
+| Đặt \(N=n+m\) luôn giữ nguyên độ chính xác | Có thể tạo cận trên lỏng, che khuất trường hợp một tham số nhỏ và tham số kia lớn |
+| \(m\le n\) đồng nghĩa \(m=\Theta(n)\) | \(m\) có thể nhỏ hơn \(n\) rất nhiều; chỉ có quan hệ cận trên |
+| \(k\) nhỏ trong dữ liệu thử thì có thể xem là hằng số | Cần cận độc lập với kích thước đầu vào trong đặc tả |
+| \(O(nm)\) luôn là \(\Theta(nm)\) | Cận trên không tự chứng minh cận dưới |
+| Số tham số bằng kích thước mã hóa đầu vào | Tham số có thể là giá trị số; độ dài biểu diễn nhị phân của nó chỉ là \(O(\log n)\) |
+| Kích thước đầu vào và đầu ra luôn cùng bậc | Đầu ra có thể nhỏ hơn, lớn hơn hoặc được phát theo luồng |
+| Bỏ một tham số không ảnh hưởng kết luận | Tham số bị bỏ có thể chi phối thời gian, bộ nhớ hoặc điều kiện khả thi |
+
+## 16. Bài tập tự kiểm tra
+
+### Bài 1
+
+Một thuật toán nhận hai mảng có độ dài \(n\) và \(m\), rồi duyệt mỗi mảng đúng một lần. Cận thời gian theo hai tham số là gì?
+
+**Đáp án:** \(O(n+m)\). Chỉ khi đặc tả cho biết \(m=n\) mới rút gọn thành \(O(n)\).
+
+### Bài 2
+
+Một thuật toán có ba vòng lặp lồng nhau, lần lượt chạy \(n\), \(m\) và \(k\) lần. Thân trong có chi phí hằng số. Cận thời gian là gì?
+
+**Đáp án:** \(\Theta(nmk)\) nếu cả ba vòng luôn chạy đủ số lần. Nếu số lần chạy phụ thuộc dữ liệu hoặc có điều kiện dừng sớm, cần đếm theo cấu trúc thực tế.
+
+### Bài 3
+
+Một đồ thị đơn vô hướng có \(V\) đỉnh và \(E\) cạnh. Có thể kết luận \(E=O(V)\) không?
+
+**Đáp án:** Không trong mọi đồ thị đơn. Cận tổng quát là \(E\le V(V-1)/2=O(V^2)\). Chỉ với giả thiết đồ thị thưa hoặc \(E=O(V)\) mới rút gọn được.
+
+### Bài 4
+
+Một thuật toán trả lời \(q\) truy vấn, mỗi truy vấn quét tối đa \(n\) phần tử. Tổng thời gian là bao nhiêu nếu không có tiền xử lý?
+
+**Đáp án:** \(O(nq)\). Giữ \(q\) riêng giúp thấy chi phí tăng theo số truy vấn.
+
+### Bài 5
+
+Một thuật toán chạy \(O(nW)\), trong đó \(W\) là số nguyên được mã hóa bằng nhị phân. Vì sao không thể chỉ gọi đây là thời gian đa thức theo kích thước đầu vào?
+
+**Đáp án:** Độ dài mã hóa của \(W\) là \(\Theta(\log W)\), nên giá trị \(W\) có thể lớn theo hàm mũ của độ dài biểu diễn. Thời gian đa thức theo giá trị \(W\) có thể là giả đa thức theo kích thước mã hóa.
+
+## 17. Kết luận
+
+Các ký hiệu \(n\), \(m\), \(k\) giúp mô tả những chiều kích thước khác nhau của đầu vào, đầu ra hoặc cấu trúc dữ liệu. Chúng không có ý nghĩa cố định và không nên được gộp nếu các đại lượng có thể thay đổi độc lập hoặc chi phối những phần khác nhau của thuật toán.
+
+Hãy định nghĩa từng tham số, đơn vị đo, quan hệ ràng buộc và cách mã hóa trước khi lập hàm chi phí. Giữ biểu thức nhiều biến như \(T(n,m,k)\) cho đến khi có căn cứ để thay thế hoặc rút gọn. Cách làm này giúp phân tích chính xác hơn các vòng lặp lồng nhau, đồ thị, ma trận, chuỗi, truy vấn, cấu trúc dữ liệu và thuật toán phụ thuộc tham số; đồng thời tránh nhầm lẫn giữa kích thước theo giá trị và kích thước mã hóa của đầu vào.

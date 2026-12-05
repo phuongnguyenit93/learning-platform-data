@@ -1,138 +1,277 @@
 # Dùng EnumSet để mô hình hóa tập quyền hoặc tập tùy chọn
 
-## 1. Khi dữ liệu là một nhóm lựa chọn trong một miền hữu hạn
+Trong một ứng dụng Java, ta thường cần biểu diễn **một nhóm quyền được cấp** cho người dùng hoặc **một nhóm tùy chọn được bật** cho một thao tác. Chẳng hạn, người dùng được xem đơn hàng và xuất báo cáo, nhưng không được xóa đơn hàng; một báo cáo được yêu cầu có tiêu đề và biểu đồ, nhưng không có phần chi tiết.
 
-Giả sử một tác vụ có thể được đọc, chỉnh sửa, xuất dữ liệu hoặc xóa. Một đối tượng có thể có nhiều quyền cùng lúc, nên một biến enum đơn lẻ chưa đủ mô tả tình huống:
+Khi các giá trị hợp lệ là một tập hữu hạn, `enum` và `EnumSet<E>` là lựa chọn phù hợp. `EnumSet` là một triển khai `Set` chỉ dành cho một kiểu enum, xuất hiện từ Java 5 và vẫn hữu ích trong Java hiện đại. Nó thể hiện rõ ý nghĩa **có hoặc không có một giá trị**, hỗ trợ các phép hợp, giao, hiệu và kiểm tra tập con, đồng thời thường sử dụng bộ nhớ hiệu quả nhờ biểu diễn dạng bit nội bộ.
+
+**Mục tiêu bài học:** tạo tập quyền hoặc tập tùy chọn có kiểu rõ ràng; xác định đúng điều kiện “có một quyền”, “có tất cả quyền” và “có ít nhất một quyền”; quản lý các tập kết hợp; tránh để mã bên ngoài sửa trái phép tập quyền; và hiểu giới hạn khi lưu trữ hoặc sử dụng `EnumSet` trong hệ thống bảo mật.
+
+## 1. Vì sao tập quyền phù hợp với `EnumSet`?
+
+Giả sử ứng dụng có bốn quyền:
 
 ```java
 enum Permission {
-    READ, WRITE, EXPORT, DELETE
+    VIEW_ORDER,
+    EDIT_ORDER,
+    EXPORT_REPORT,
+    DELETE_ORDER
 }
 ```
 
-`EnumSet<Permission>` biểu diễn một **tập các quyền** thuộc miền `Permission`:
+Một người dùng có thể sở hữu đồng thời nhiều quyền. Nếu khai báo nhiều biến boolean như `canViewOrder`, `canEditOrder`, `canExport`..., mỗi lần bổ sung quyền sẽ kéo theo thêm trường dữ liệu, tham số hoặc nhánh điều kiện. Dùng chuỗi như `"EDIT_ORDER"` dễ phát sinh lỗi chính tả và không được trình biên dịch kiểm tra như enum.
+
+Với `EnumSet`, ý nghĩa tập hợp thể hiện trực tiếp:
 
 ```java
-java.util.EnumSet<Permission> granted = java.util.EnumSet.of(
-        Permission.READ, Permission.EXPORT);
+import java.util.EnumSet;
+
+EnumSet<Permission> granted = EnumSet.of(
+        Permission.VIEW_ORDER,
+        Permission.EXPORT_REPORT
+);
+
+System.out.println(granted.contains(Permission.VIEW_ORDER)); // true
+System.out.println(granted.contains(Permission.DELETE_ORDER)); // false
+System.out.println(granted); // [VIEW_ORDER, EXPORT_REPORT]
 ```
 
-Tập này nói rằng hai quyền đang hiện diện. Nó không nói phải chọn đúng một quyền, không giữ quyền trùng lặp và không gắn một giá trị cấu hình tùy ý vào mỗi quyền.
+Các lợi ích quan trọng:
 
-Mô hình tương tự áp dụng cho các tùy chọn bật/tắt của một thao tác. Bài này dùng kiến thức và API còn áp dụng trong Java hiện hành; chương trình đầy đủ chạy bằng Java 17 trở lên.
+- **An toàn kiểu:** một `EnumSet<Permission>` chỉ nhận các hằng `Permission`; không thể thêm nhầm giá trị của một enum khác.
+- **Không trùng lặp:** thêm cùng một quyền nhiều lần vẫn chỉ có một phần tử.
+- **Phép toán tập hợp:** `containsAll`, `addAll`, `retainAll` và `removeAll` diễn đạt chính xác kiểm tra và kết hợp quyền.
+- **Thứ tự duyệt ổn định:** iterator của `EnumSet` duyệt theo **thứ tự khai báo của enum**, không phụ thuộc thứ tự thêm.
+- **Hiệu quả lưu trữ:** triển khai JDK thường dùng một hoặc nhiều bit cho từng hằng enum. Đây là chi tiết triển khai giúp xử lý tập enum gọn nhẹ, không phải định dạng dữ liệu để ứng dụng tự lưu trữ.
 
-## 2. Vì sao một tập enum phù hợp hơn nhiều boolean rời rạc trong trường hợp này?
+`EnumSet` có thể dùng qua giao diện `Set<Permission>`, nhưng các phương thức khởi tạo chuyên dụng của nó yêu cầu biết kiểu enum.
 
-Khi các lựa chọn cùng một khái niệm và thường được truyền, sao chép hoặc kiểm tra theo nhóm, một tập có tên kiểu làm hợp đồng rõ hơn:
+## 2. Những cách tạo `EnumSet` thường dùng
 
 ```java
-EnumSet<Permission> reader = EnumSet.of(Permission.READ);
-EnumSet<Permission> editor = EnumSet.of(Permission.READ, Permission.WRITE);
-EnumSet<Permission> none = EnumSet.noneOf(Permission.class);
+import java.util.EnumSet;
+
+// Tập rỗng: không cấp quyền nào.
+EnumSet<Permission> none =
+        EnumSet.noneOf(Permission.class);
+
+// Một hoặc nhiều quyền cụ thể.
+EnumSet<Permission> reader =
+        EnumSet.of(Permission.VIEW_ORDER);
+
+EnumSet<Permission> operator = EnumSet.of(
+        Permission.VIEW_ORDER,
+        Permission.EDIT_ORDER,
+        Permission.EXPORT_REPORT
+);
+
+// Tất cả các hằng trong kiểu enum.
+EnumSet<Permission> everyPermission =
+        EnumSet.allOf(Permission.class);
+
+// Một bản sao độc lập từ tập enum đã có.
+EnumSet<Permission> operatorCopy =
+        EnumSet.copyOf(operator);
 ```
 
-Các câu lệnh trên cần đặt trong một phương thức có import `java.util.EnumSet` và dùng enum `Permission` đã khai báo.
+| Cách tạo | Ý nghĩa | Trường hợp áp dụng |
+| --- | --- | --- |
+| `noneOf(Permission.class)` | Tập rỗng, có kiểu enum xác định | Khởi tạo trạng thái mặc định từ chối mọi quyền |
+| `of(Permission.VIEW_ORDER)` | Tập chứa hằng được liệt kê | Khai báo nhóm quyền đã biết |
+| `copyOf(enumSet)` | Tạo bản sao độc lập | Tránh dùng chung một tập có thể sửa đổi |
+| `allOf(Permission.class)` | Toàn bộ hằng đang tồn tại | Công cụ quản trị hoặc thao tác cần toàn bộ giá trị, sau khi đã cân nhắc yêu cầu |
+| `range(first, last)` | Các hằng từ `first` đến `last` theo thứ tự khai báo, gồm hai đầu | Chỉ phù hợp khi thứ tự khai báo có ý nghĩa thực sự |
+| `complementOf(set)` | Những hằng **không có** trong tập đã cho | Phân tích tập hợp; phải kiểm soát chặt khi liên quan đến phân quyền |
 
-Ưu điểm về mô hình:
-
-- Tập rỗng diễn đạt “không có lựa chọn nào” mà không cần null.
-- Tên hằng cho biết ý nghĩa, không cần nhớ vị trí của từng bit hoặc từng đối số boolean.
-- Một kiểu `EnumSet<Permission>` không nhận tùy tiện hằng của enum tùy chọn khác.
-- Có sẵn phép kiểm tra thành viên và các phép tập hợp để diễn đạt chính sách nhóm.
-
-`EnumSet` được triển khai chuyên biệt cho enum, nhưng không cần phụ thuộc vào lớp nội bộ hoặc cách đánh số bit để dùng API. Ý nghĩa nghiệp vụ nên được diễn đạt bằng hằng enum, không bằng `ordinal()`.
-
-Không phải mọi cấu hình đều là một tập cờ. Nếu mỗi lựa chọn cần một giá trị riêng, như độ nén hoặc giới hạn số dòng, cần thêm một mô hình giá trị phù hợp. `EnumSet` chỉ biểu diễn việc một thành viên có mặt hay không.
-
-## 3. Kiểm tra một quyền, tất cả quyền và ít nhất một quyền
-
-### Một quyền: contains
+### Cẩn trọng với `allOf` và `complementOf` trong phân quyền
 
 ```java
-boolean canRead = granted.contains(Permission.READ);
+EnumSet<Permission> all = EnumSet.allOf(Permission.class);
+
+EnumSet<Permission> nonDeletion =
+        EnumSet.complementOf(EnumSet.of(Permission.DELETE_ORDER));
 ```
 
-`contains` trả lời một câu hỏi thành viên. Nó không tự suy ra quyền khác: có `WRITE` không mặc nhiên có `READ` trừ khi chương trình đã xây dựng rõ quy tắc suy diễn đó.
+Hai cách trên tự động phụ thuộc vào **mọi hằng hiện có**. Nếu phiên bản sau thêm `MANAGE_USERS` vào `Permission`, `all` và `nonDeletion` cũng có quyền đó mà không cần chỉnh đoạn mã tạo tập. Với quyền truy cập, hành vi tự động mở rộng như vậy có thể vi phạm nguyên tắc **chỉ cấp các quyền được cho phép rõ ràng**.
 
-### Tất cả quyền bắt buộc: containsAll
+Vì vậy, nhóm quyền mặc định nên khai báo tường minh bằng `of(...)` hoặc được nạp từ một chính sách đã kiểm tra. Không dùng `allOf` như lối tắt tạo vai trò quản trị trừ khi thật sự muốn vai trò đó tự nhận mọi quyền mới và có cơ chế kiểm soát thay đổi.
+
+### Cẩn trọng khi sao chép collection rỗng
+
+`EnumSet.copyOf(Collection<E>)` phải suy ra kiểu enum từ phần tử của collection. Nếu nguồn là **collection rỗng thông thường**, lời gọi sẽ ném `IllegalArgumentException` vì không suy ra được kiểu:
 
 ```java
-EnumSet<Permission> required = EnumSet.of(Permission.READ, Permission.WRITE);
-boolean canEdit = granted.containsAll(required);
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+
+List<Permission> selected = new ArrayList<>();
+
+// Không dùng khi selected có thể rỗng:
+// EnumSet<Permission> failed = EnumSet.copyOf(selected);
+
+// Cách an toàn dù selected rỗng:
+EnumSet<Permission> safe = EnumSet.noneOf(Permission.class);
+safe.addAll(selected);
 ```
 
-Kết quả đúng khi mọi thành viên của `required` đều có trong `granted`. Nếu thiếu `WRITE`, chỉ có `READ` không đủ để thao tác trong ví dụ được chấp nhận.
+Ngược lại, `EnumSet.copyOf(otherEnumSet)` vẫn hoạt động khi `otherEnumSet` rỗng, vì một `EnumSet` đã biết kiểu enum của nó.
 
-### Ít nhất một quyền thay thế: kiểm tra giao không rỗng
+## 3. Kiểm tra quyền đơn, tất cả quyền và ít nhất một quyền
+
+Đây là phần dễ nhầm lẫn nhất khi dùng tập quyền.
+
+### 3.1. Kiểm tra một quyền
 
 ```java
-EnumSet<Permission> alternatives = EnumSet.of(Permission.EXPORT, Permission.DELETE);
-boolean hasAny = !java.util.Collections.disjoint(granted, alternatives);
+EnumSet<Permission> granted = EnumSet.of(
+        Permission.VIEW_ORDER,
+        Permission.EXPORT_REPORT
+);
+
+boolean canView = granted.contains(Permission.VIEW_ORDER);   // true
+boolean canDelete = granted.contains(Permission.DELETE_ORDER); // false
 ```
 
-`Collections.disjoint` trả `true` khi hai tập không có phần tử chung. Phủ định của nó diễn đạt “có ít nhất một thành viên chung”. Có thể viết vòng lặp và dừng khi tìm được một quyền phù hợp; không cần sửa tập để trả lời câu hỏi này.
+`contains` trả về `true` nếu đúng hằng được hỏi có trong tập. Không cần duyệt thủ công hoặc chuyển quyền thành chuỗi.
 
-Phân biệt yêu cầu rất quan trọng: `containsAll` và “có bất kỳ” không thể thay thế cho nhau chỉ vì cùng nhận một tập quyền.
+### 3.2. Kiểm tra có **tất cả** quyền bắt buộc
 
-### Tập yêu cầu rỗng có kết quả toán học riêng
-
-- `granted.containsAll(empty)` là `true`: không có yêu cầu nào đang bị thiếu.
-- “Có ít nhất một quyền trong empty” là `false`: không có lựa chọn nào để đáp ứng.
-
-Nếu một API nghiệp vụ yêu cầu danh sách điều kiện phải có ít nhất một phần tử, kiểm tra điều đó riêng. Đừng dựa vào tên hàm như `canEdit` để giả định tập đầu vào rỗng tự bị từ chối.
-
-## 4. Các phép tập hợp giúp xây dựng lựa chọn
-
-Những phương thức như `addAll`, `retainAll`, `removeAll` **thay đổi tập nhận lời gọi**. Khi cần tính một tập kết quả mà giữ nguyên nguồn, tạo bản sao trước:
+Ví dụ một thao tác cần cả quyền xem và quyền xuất báo cáo:
 
 ```java
-EnumSet<Permission> base = EnumSet.of(Permission.READ);
-EnumSet<Permission> extra = EnumSet.of(Permission.WRITE, Permission.EXPORT);
+EnumSet<Permission> required = EnumSet.of(
+        Permission.VIEW_ORDER,
+        Permission.EXPORT_REPORT
+);
 
-EnumSet<Permission> combined = base.clone();
-combined.addAll(extra);
+boolean allowed = granted.containsAll(required); // true
 ```
 
-`combined` có `READ`, `WRITE`, `EXPORT`; `base` vẫn chỉ có `READ`.
+`containsAll(required)` diễn đạt quan hệ **tập quyền bắt buộc là tập con của tập quyền được cấp**:
 
-| Ý định | Cách tính trên một bản sao |
-| --- | --- |
-| Hợp hai nhóm | `result.addAll(other)` |
-| Chỉ giữ quyền có ở cả hai nhóm | `result.retainAll(other)` |
-| Bỏ các quyền trong nhóm bị loại | `result.removeAll(other)` |
-| Tìm quyền còn thiếu | Sao chép tập bắt buộc, rồi `removeAll(granted)` |
+```text
+required ⊆ granted  =>  được phép theo quy tắc "cần tất cả"
+```
 
-Giá trị boolean trả về của các thao tác sửa tập cho biết **tập có thay đổi hay không**; nó không phải chính tập kết quả. Ví dụ, `retainAll` trả `false` cũng có thể vì tập đã đúng bằng giao cần giữ ngay từ đầu, không phải vì giao chắc chắn rỗng.
+Nếu `required` là tập rỗng, `containsAll(required)` trả về `true` theo định nghĩa toán học. Đối với thao tác nhạy cảm, cần xác minh việc không yêu cầu quyền nào có thật sự là chủ ý; lỗi cấu hình tạo tập rỗng có thể dẫn đến mở quyền ngoài ý muốn.
 
-Với quyền truy cập, phép hợp hoặc phép trừ chỉ là thao tác dữ liệu. Việc nhóm nào được hợp, quyền từ chối nào cần ưu tiên hay điều kiện tài nguyên nào phải kiểm tra là quy tắc riêng, không tự xuất hiện từ `EnumSet`.
+### 3.3. Kiểm tra có **ít nhất một** quyền
 
-## 5. Bảo vệ quyền sở hữu dữ liệu khi truyền tập
-
-Một `EnumSet` thông thường có thể thay đổi. Nếu giữ nguyên tập mà bên gọi truyền vào, bên gọi có thể sửa nguồn và làm đổi trạng thái mà đối tượng đang dùng.
+Một thao tác có thể chấp nhận một trong hai quyền, ví dụ `EDIT_ORDER` **hoặc** `DELETE_ORDER`. Không được dùng `containsAll` cho trường hợp này.
 
 ```java
-EnumSet<Permission> source = EnumSet.of(Permission.READ);
-EnumSet<Permission> alias = source;
-alias.add(Permission.DELETE);
+import java.util.Collections;
+
+EnumSet<Permission> alternatives = EnumSet.of(
+        Permission.EDIT_ORDER,
+        Permission.DELETE_ORDER
+);
+
+boolean hasAny = !Collections.disjoint(granted, alternatives);
+// false: granted không chứa cả hai quyền trên
 ```
 
-`source` giờ cũng có `DELETE` vì hai biến giữ cùng một tham chiếu. `final` trên biến trường chỉ ngăn gán lại tham chiếu, không ngăn thêm/xóa phần tử của tập.
+`Collections.disjoint(a, b)` trả về `true` nếu hai collection không có phần tử chung. Phủ định của kết quả chính là “có ít nhất một phần tử chung”.
 
-Một lựa chọn rõ ràng là tạo **bản chụp thành viên** khi xây dựng hồ sơ quyền:
+Có thể viết vòng lặp tường minh khi cần lý do kiểm tra hoặc ghi log:
 
 ```java
-EnumSet<Permission> snapshot = source.clone();
+boolean hasAnyPermission(
+        EnumSet<Permission> granted,
+        EnumSet<Permission> alternatives) {
+    for (Permission permission : alternatives) {
+        if (granted.contains(permission)) {
+            return true;
+        }
+    }
+    return false;
+}
 ```
 
-`clone()` của `EnumSet` trả về một `EnumSet` cùng kiểu phần tử, có cùng thành viên ban đầu, kể cả khi nguồn rỗng. Sửa thành viên của bản chụp không sửa nguồn và ngược lại.
+Nếu `alternatives` rỗng, kiểm tra “ít nhất một” trả về `false`. Cần xác định rõ chính sách cho đầu vào rỗng thay vì tự động xem đó là một quyền hợp lệ.
 
-Đây là sao chép tập thành viên, không phải sao chép sâu mọi dữ liệu có thể nằm trong các hằng enum. Trong mô hình của bài, các hằng không chứa trạng thái thay đổi.
+| Yêu cầu nghiệp vụ | Biểu thức đề xuất | Với tập yêu cầu rỗng |
+| --- | --- | --- |
+| Có một quyền `P` | `granted.contains(P)` | Không áp dụng |
+| Có tất cả các quyền `required` | `granted.containsAll(required)` | `true` |
+| Có ít nhất một quyền trong `alternatives` | `!Collections.disjoint(granted, alternatives)` | `false` |
+| Không có quyền bị cấm nào | `Collections.disjoint(granted, forbidden)` | `true` |
 
-Khi trả dữ liệu ra ngoài, có thể cung cấp `Set<Permission>` không cho sửa bằng `Collections.unmodifiableSet`. Lưu ý đây là **góc nhìn** của tập được bọc; nếu mã sở hữu tập bên trong còn sửa nó, góc nhìn sẽ phản ánh thay đổi ấy. Muốn một hồ sơ ổn định, phải kết hợp bản sao đầu vào với việc không thay đổi tập riêng bên trong và không làm lộ tham chiếu có thể sửa.
+## 4. Hợp, giao và hiệu trong chính sách quyền
 
-## 6. Chương trình chạy đầy đủ: hồ sơ quyền có bản chụp
+`EnumSet` là tập hợp **có thể thay đổi**. Các phép toán sau thay đổi tập nhận lời gọi:
 
-Lưu thành **`EnumSetPolicyDemo.java`**:
+| Phép toán | Phương thức | Ý nghĩa điển hình |
+| --- | --- | --- |
+| Hợp `A ∪ B` | `A.addAll(B)` | Kết hợp quyền từ nhiều vai trò |
+| Giao `A ∩ B` | `A.retainAll(B)` | Giữ quyền đồng thời được cấp và được chính sách cho phép |
+| Hiệu `A \\ B` | `A.removeAll(B)` | Thu hồi các quyền nằm trong danh sách bị chặn |
+| Thêm/xóa một hằng | `add` / `remove` | Cập nhật quyền cụ thể |
+
+Ví dụ người dùng được cấp quyền qua vai trò, nhưng ứng dụng chỉ cho phép một tập quyền tại phạm vi hiện tại:
+
+```java
+EnumSet<Permission> rolePermissions = EnumSet.of(
+        Permission.VIEW_ORDER,
+        Permission.EDIT_ORDER,
+        Permission.EXPORT_REPORT
+);
+
+EnumSet<Permission> scopeAllowed = EnumSet.of(
+        Permission.VIEW_ORDER,
+        Permission.EXPORT_REPORT
+);
+
+EnumSet<Permission> effective = EnumSet.copyOf(rolePermissions);
+effective.retainAll(scopeAllowed);
+
+System.out.println(effective);
+// [VIEW_ORDER, EXPORT_REPORT]
+System.out.println(rolePermissions);
+// [VIEW_ORDER, EDIT_ORDER, EXPORT_REPORT]
+```
+
+Việc tạo bản sao trước `retainAll` quan trọng vì ta không muốn thao tác tính quyền có hiệu lực sửa trực tiếp tập quyền gốc của vai trò.
+
+Một ví dụ kết hợp từ hai vai trò:
+
+```java
+EnumSet<Permission> viewer = EnumSet.of(Permission.VIEW_ORDER);
+EnumSet<Permission> exporter = EnumSet.of(
+        Permission.VIEW_ORDER,
+        Permission.EXPORT_REPORT
+);
+
+EnumSet<Permission> combined = EnumSet.copyOf(viewer);
+combined.addAll(exporter);
+// [VIEW_ORDER, EXPORT_REPORT]; không có phần tử trùng
+```
+
+Trong ứng dụng thực tế, phép hợp giữa các vai trò chỉ là **một thành phần** của quyết định cấp quyền. Có thể vẫn cần kiểm tra chủ sở hữu dữ liệu, tenant, trạng thái tài nguyên, phạm vi thao tác hoặc các quy tắc từ chối ưu tiên cao hơn.
+
+## 5. Thiết kế lớp quản lý tập quyền mà bên ngoài không sửa được
+
+Vì `EnumSet` có thể thay đổi, việc trả trực tiếp trường dữ liệu nội bộ có thể cho phép mã gọi thêm quyền:
+
+```java
+// Ví dụ có lỗi thiết kế:
+class UnsafePolicy {
+    private final EnumSet<Permission> granted =
+            EnumSet.of(Permission.VIEW_ORDER);
+
+    public EnumSet<Permission> permissions() {
+        return granted; // Lộ đối tượng mutable nội bộ
+    }
+}
+
+// Mã khác có thể gọi:
+// unsafePolicy.permissions().add(Permission.DELETE_ORDER);
+```
+
+Từ khóa `final` chỉ ngăn thay tham chiếu của trường; nó **không** ngăn thêm hoặc xóa phần tử trong `EnumSet`.
+
+Một cách đóng gói an toàn hơn là sao chép khi nhận đầu vào và khi trả về:
 
 ```java
 import java.util.Collections;
@@ -140,166 +279,279 @@ import java.util.EnumSet;
 import java.util.Objects;
 import java.util.Set;
 
-public class EnumSetPolicyDemo {
-    enum Permission {
-        READ, WRITE, EXPORT, DELETE
+public final class PermissionPolicy {
+    private final EnumSet<Permission> granted;
+
+    public PermissionPolicy(Set<Permission> source) {
+        Objects.requireNonNull(source, "source");
+        this.granted = EnumSet.noneOf(Permission.class);
+        this.granted.addAll(source); // copy; không giữ tham chiếu source
     }
 
-    static final class PermissionProfile {
-        private final EnumSet<Permission> granted;
-
-        PermissionProfile(EnumSet<Permission> granted) {
-            this.granted = Objects.requireNonNull(granted, "granted").clone();
-        }
-
-        boolean allows(Permission permission) {
-            return granted.contains(Objects.requireNonNull(permission, "permission"));
-        }
-
-        boolean allowsAll(EnumSet<Permission> required) {
-            return granted.containsAll(Objects.requireNonNull(required, "required"));
-        }
-
-        boolean allowsAny(EnumSet<Permission> alternatives) {
-            Objects.requireNonNull(alternatives, "alternatives");
-            return !Collections.disjoint(granted, alternatives);
-        }
-
-        Set<Permission> view() {
-            return Collections.unmodifiableSet(granted);
-        }
+    public boolean allows(Permission permission) {
+        return permission != null && granted.contains(permission);
     }
 
-    public static void main(String[] args) {
-        EnumSet<Permission> source = EnumSet.of(Permission.READ, Permission.EXPORT);
-        PermissionProfile profile = new PermissionProfile(source);
-        System.out.println("granted=" + profile.view());
-        System.out.println("read=" + profile.allows(Permission.READ));
-        System.out.println("edit=" + profile.allowsAll(
-                EnumSet.of(Permission.READ, Permission.WRITE)));
-        System.out.println("any output=" + profile.allowsAny(
-                EnumSet.of(Permission.EXPORT, Permission.DELETE)));
+    public boolean allowsAll(Set<Permission> required) {
+        Objects.requireNonNull(required, "required");
+        return granted.containsAll(required);
+    }
 
-        EnumSet<Permission> empty = EnumSet.noneOf(Permission.class);
-        System.out.println("all empty=" + profile.allowsAll(empty));
-        System.out.println("any empty=" + profile.allowsAny(empty));
-
-        source.add(Permission.DELETE);
-        System.out.println("snapshot has delete=" + profile.allows(Permission.DELETE));
-
-        EnumSet<Permission> missing = EnumSet.of(Permission.READ, Permission.WRITE);
-        missing.removeAll(profile.view());
-        System.out.println("missing=" + missing);
-
-        try {
-            profile.view().clear();
-        } catch (UnsupportedOperationException ex) {
-            System.out.println("view modification rejected");
-        }
+    public Set<Permission> permissions() {
+        // Snapshot độc lập và chỉ đọc; caller không sửa được chính sách.
+        return Collections.unmodifiableSet(EnumSet.copyOf(granted));
     }
 }
 ```
 
-Biên dịch và chạy:
+Lưu ý: đây là mã minh họa lớp chính sách; `Permission` được khai báo như enum ở phần 1. `Objects.requireNonNull` có từ Java 7, còn `EnumSet` là API từ Java 5.
 
-```shell
-javac --release 17 -Xlint:all EnumSetPolicyDemo.java
-java EnumSetPolicyDemo
-```
-
-Stdout chính xác:
-
-```text
-granted=[READ, EXPORT]
-read=true
-edit=false
-any output=true
-all empty=true
-any empty=false
-snapshot has delete=false
-missing=[WRITE]
-view modification rejected
-```
-
-Chương trình dùng phép kiểm tra khác nhau cho các yêu cầu khác nhau. Tập `source` được thêm `DELETE` sau khi tạo hồ sơ, nhưng bản chụp riêng của `profile` không đổi. Phần `missing` tính tập thiếu trên một tập mới, không trừ trực tiếp khỏi hồ sơ đang có.
-
-`view()` giữ nguyên thứ tự duyệt của `EnumSet` bên trong, nên kết quả in theo thứ tự khai báo enum. Thứ tự ấy phục vụ việc duyệt và hiển thị; nó không tạo mức độ ưu tiên hoặc quan hệ “quyền cao hơn” giữa các hằng.
-
-## 7. Áp dụng cùng mô hình cho tập tùy chọn
-
-Ví dụ, một thao tác xuất báo cáo có các tùy chọn bật/tắt độc lập:
+Sử dụng:
 
 ```java
-enum ExportOption {
-    INCLUDE_HEADER, INCLUDE_TOTALS, COMPRESS
+EnumSet<Permission> original =
+        EnumSet.of(Permission.VIEW_ORDER);
+PermissionPolicy policy = new PermissionPolicy(original);
+
+original.add(Permission.DELETE_ORDER);
+System.out.println(policy.allows(Permission.DELETE_ORDER)); // false
+
+Set<Permission> snapshot = policy.permissions();
+System.out.println(snapshot); // [VIEW_ORDER]
+
+// snapshot.add(Permission.EDIT_ORDER);
+// Dòng trên ném UnsupportedOperationException.
+```
+
+Với thiết kế này, lớp không cung cấp phương thức thay đổi `granted` sau khi tạo nên chính sách có thể được dùng như một giá trị không đổi từ phía caller. Nếu cần cập nhật quyền, tạo một chính sách mới từ tập quyền đã được kiểm tra thay vì sửa dữ liệu chia sẻ một cách ngầm định.
+
+**Phân biệt hai dạng bảo vệ:**
+
+- `Collections.unmodifiableSet(granted)` chỉ tạo một **view không sửa qua view**, nhưng vẫn phản ánh thay đổi nếu một nơi khác nắm `granted` và sửa nó.
+- `Collections.unmodifiableSet(EnumSet.copyOf(granted))` tạo **bản sao trước khi bọc**, giúp kết quả độc lập với những thay đổi sau này của `granted`.
+
+`EnumSet` không tự bảo đảm an toàn khi nhiều luồng cùng sửa; nếu cần cập nhật đồng thời, hãy sử dụng cơ chế đồng bộ phù hợp hoặc xuất bản một snapshot bất biến và thay nguyên snapshot khi chính sách thay đổi.
+
+## 6. Kết hợp `EnumMap` để ánh xạ vai trò thành tập quyền
+
+`EnumSet` quản lý một tập quyền; `EnumMap` giúp ánh xạ mỗi vai trò enum với tập quyền tương ứng. Hai cấu trúc này cùng xuất hiện từ Java 5 và vẫn là lựa chọn hợp lý cho dữ liệu khóa enum.
+
+```java
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.Objects;
+
+enum Role {
+    READER,
+    OPERATOR,
+    REPORTER
+}
+
+final class RolePermissions {
+    private static final EnumMap<Role, EnumSet<Permission>> DEFAULTS =
+            new EnumMap<>(Role.class);
+
+    static {
+        DEFAULTS.put(Role.READER, EnumSet.of(
+                Permission.VIEW_ORDER
+        ));
+        DEFAULTS.put(Role.OPERATOR, EnumSet.of(
+                Permission.VIEW_ORDER,
+                Permission.EDIT_ORDER
+        ));
+        DEFAULTS.put(Role.REPORTER, EnumSet.of(
+                Permission.VIEW_ORDER,
+                Permission.EXPORT_REPORT
+        ));
+    }
+
+    private RolePermissions() {
+    }
+
+    static EnumSet<Permission> forRole(Role role) {
+        Objects.requireNonNull(role, "role");
+        EnumSet<Permission> permissions = DEFAULTS.get(role);
+        return permissions == null
+                ? EnumSet.noneOf(Permission.class) // mặc định không cấp
+                : EnumSet.copyOf(permissions);      // không lộ tập nội bộ
+    }
 }
 ```
 
-Trong phương thức thực hiện thao tác, có thể tạo nhóm lựa chọn:
+Gộp quyền của người dùng có nhiều vai trò:
 
 ```java
-EnumSet<ExportOption> options = EnumSet.of(
-        ExportOption.INCLUDE_HEADER, ExportOption.INCLUDE_TOTALS);
-boolean includeHeader = options.contains(ExportOption.INCLUDE_HEADER);
-boolean compress = options.contains(ExportOption.COMPRESS);
+EnumSet<Role> roles = EnumSet.of(
+        Role.READER,
+        Role.REPORTER
+);
+
+EnumSet<Permission> granted = EnumSet.noneOf(Permission.class);
+for (Role role : roles) {
+    granted.addAll(RolePermissions.forRole(role));
+}
+
+System.out.println(granted);
+// [VIEW_ORDER, EXPORT_REPORT]
 ```
 
-Tập rỗng là “không bật tùy chọn nào”; một cấu hình mặc định có thể được biểu diễn bằng một nhóm hằng rõ ràng. Nếu cần giữ cấu hình mặc định dùng chung, không trao trực tiếp một `EnumSet` có thể sửa cho bên gọi.
+Vì `DEFAULTS` là `private` và `forRole` luôn trả về bản sao, mã sử dụng không thể sửa cấu hình mặc định bằng cách thay đổi kết quả trả về. Nếu lưu tập quyền trong một `EnumMap` có thể truy cập từ bên ngoài, cần sao chép cả map lẫn các giá trị `EnumSet` bên trong; chỉ sao chép map là **sao chép nông**, chưa bảo vệ các tập giá trị.
 
-Một tùy chọn có tên không tự triển khai hành vi. `COMPRESS` có mặt chỉ là dữ liệu cho biết ý định; mã xử lý vẫn phải thực hiện việc nén khi tùy chọn được bật. Tương tự, nếu hai tùy chọn không tương thích, cần kiểm tra điều kiện ấy riêng vì `EnumSet` chỉ kiểm tra kiểu phần tử, không biết quy tắc phối hợp của nghiệp vụ.
+Một quy trình kiểm tra quyền ở backend có thể gồm: lấy vai trò đã xác thực, tính tập quyền được cấp, áp dụng các hạn chế theo tài nguyên và phạm vi, sau đó kiểm tra quyền cụ thể trước khi thực hiện hành động. Chỉ bật hoặc ẩn nút ở giao diện theo `EnumSet` không thay thế việc kiểm soát truy cập tại server.
 
-Nếu một lựa chọn có nhiều mức loại trừ nhau, như `LOW`, `MEDIUM`, `HIGH`, một biến enum duy nhất có thể phù hợp hơn một tập cho phép bật cả ba. Chọn mô hình theo số lựa chọn được phép xuất hiện đồng thời.
+## 7. Dùng `EnumSet` cho tập tùy chọn
 
-## 8. Tập quyền không phải toàn bộ cơ chế phân quyền
+`EnumSet` không chỉ dùng cho bảo mật. Tính năng tạo báo cáo có thể chấp nhận nhiều tùy chọn độc lập:
 
-`EnumSet<Permission>` mô tả dữ liệu thành viên và hỗ trợ các câu hỏi về tập. Nó không tự xác thực người dùng, xác định nguồn cấp quyền đáng tin, kiểm tra chủ sở hữu một tài nguyên hay thực thi quyết định tại nơi thao tác thật diễn ra.
+```java
+enum ReportOption {
+    INCLUDE_HEADER,
+    INCLUDE_SUMMARY,
+    INCLUDE_CHARTS,
+    SORT_BY_DATE
+}
 
-Trong một ứng dụng, tập quyền cần đến từ nguồn và ngữ cảnh phù hợp. Các điều kiện như phạm vi tài nguyên, vai trò, chính sách từ chối hoặc thời điểm hiệu lực cần được mô hình hóa và kiểm tra theo yêu cầu thật. Không xem một tập do phía gọi tùy ý gửi tới là bằng chứng tự thân rằng thao tác đã được phép.
+EnumSet<ReportOption> options = EnumSet.of(
+        ReportOption.INCLUDE_HEADER,
+        ReportOption.INCLUDE_CHARTS
+);
 
-Đây là giới hạn của ví dụ mô hình dữ liệu: `PermissionProfile` cho thấy cách giữ và hỏi tập quyền, không phải một framework bảo mật đầy đủ. Đặt tên và tài liệu của API sao cho phạm vi bảo đảm này rõ ràng.
+if (options.contains(ReportOption.INCLUDE_HEADER)) {
+    // Tạo dòng tiêu đề.
+}
 
-## 9. Chọn tập mặc định và dữ liệu lưu trữ có chủ đích
+if (options.contains(ReportOption.INCLUDE_CHARTS)) {
+    // Tạo biểu đồ.
+}
 
-### allOf có thể mở rộng ý nghĩa khi thêm hằng
+// Người dùng thay đổi lựa chọn:
+options.add(ReportOption.SORT_BY_DATE);
+options.remove(ReportOption.INCLUDE_CHARTS);
+```
 
-`EnumSet.allOf(Permission.class)` có nghĩa mọi quyền trong định nghĩa enum được dùng. Nếu một quyền mới xuất hiện trong phiên bản sau, tập “tất cả” cũng bao gồm quyền đó khi được tạo với định nghĩa mới.
+Cách biểu diễn này hữu ích khi:
 
-Vì vậy, dùng `allOf` chỉ khi ý định thật sự là mọi lựa chọn, không coi nó như cách viết ngắn mặc định cho một nhóm đã được duyệt trước. `of` liệt kê nhóm cụ thể giúp thể hiện một hợp đồng khác.
+1. Mỗi tùy chọn là một giá trị có tên, biết trước khi biên dịch.
+2. Có thể bật nhiều tùy chọn đồng thời.
+3. Không cần duy trì thứ tự người dùng chọn các tùy chọn.
+4. Muốn kiểm tra nhanh sự có mặt của một tùy chọn và kết hợp các nhóm tùy chọn.
 
-### Thứ tự khai báo không phải mã lưu trữ ổn định
+Nếu dữ liệu có dạng **một lựa chọn duy nhất** (ví dụ `CSV` hoặc `PDF`), chỉ cần một biến enum; không cần `EnumSet`. Nếu cần thông số có giá trị (ví dụ số dòng tối đa hoặc kích thước trang), nên dùng một đối tượng cấu hình có trường dữ liệu thích hợp thay vì tạo nhiều hằng giả lập giá trị.
 
-Không lưu tập quyền bằng các `ordinal` tự suy diễn rồi coi thứ tự enum không bao giờ đổi. Nếu cần trao đổi hoặc lưu trữ, chọn tên/mã ổn định và chính sách cho mã không biết theo hợp đồng dữ liệu. Cách biểu diễn bit nội bộ của `EnumSet` không phải một định dạng giao tiếp nghiệp vụ mà mã ứng dụng cần dựa vào.
+Nếu các tùy chọn mâu thuẫn nhau, hãy viết quy tắc xác thực rõ ràng trước khi xử lý. Chẳng hạn, tùy chọn `INCLUDE_CHARTS` chỉ áp dụng khi định dạng xuất hỗ trợ biểu đồ. `EnumSet` cho phép mọi tổ hợp hợp lệ về mặt kiểu, nhưng **không tự kiểm tra tổ hợp có hợp lệ về nghiệp vụ**.
 
-### Tránh sửa tập đang được nhiều nơi chia sẻ
+## 8. Ranh giới dữ liệu: API, database và thay đổi phiên bản
 
-Những thao tác `retainAll` hoặc `removeAll` để “kiểm tra” có thể vô tình làm mất quyền nếu nhận trực tiếp tập nguồn. Nếu chỉ cần một boolean, dùng `contains`, `containsAll` hoặc kiểm tra giao. Nếu cần tập kết quả, tính trên một bản sao được sở hữu riêng.
+Một `EnumSet` có thể được chuyển thành danh sách tên enum để giao tiếp với hệ thống khác, nhưng cần quy ước rõ hợp đồng dữ liệu.
 
-## 10. Những lỗi thường gặp
+```java
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
 
-| Lỗi | Hệ quả hoặc cách sửa |
-| --- | --- |
-| Dùng một enum đơn lẻ cho nhiều quyền đồng thời | Không diễn đạt được tập; dùng `EnumSet` khi cần nhiều thành viên |
-| Nhầm `containsAll` với có ít nhất một | Chấp nhận hoặc từ chối sai yêu cầu; đặt rõ điều kiện all/any |
-| Coi tập yêu cầu rỗng tự bị từ chối | `containsAll(empty)` vẫn đúng; xác minh điều kiện nghiệp vụ riêng |
-| Dùng thao tác sửa tập để kiểm tra rồi quên sao chép | Thay đổi dữ liệu nguồn ngoài ý muốn |
-| Coi `final EnumSet` là tập bất biến | Nội dung vẫn thêm/xóa được |
-| Tưởng unmodifiable view là bản sao độc lập | Thay đổi nguồn có thể xuất hiện qua góc nhìn |
-| Tự suy ra WRITE kéo theo READ | Cần quy tắc riêng nếu quan hệ ấy là yêu cầu của miền |
-| Bật toàn bộ tùy chọn mà không kiểm tra xung đột | Tập hợp lệ về kiểu vẫn có thể không hợp lệ về nghiệp vụ |
+EnumSet<Permission> granted = EnumSet.of(
+        Permission.VIEW_ORDER,
+        Permission.EXPORT_REPORT
+);
 
-## 11. Tự thực hành
+List<String> names = new ArrayList<>();
+for (Permission permission : granted) {
+    names.add(permission.name());
+}
+// names: [VIEW_ORDER, EXPORT_REPORT]
 
-1. Tạo ba hồ sơ: không quyền, chỉ đọc, đọc và ghi. Kiểm tra `allows`, `allowsAll`, `allowsAny` với cùng một tập yêu cầu và giải thích các kết quả khác nhau.
-2. Tính tập quyền còn thiếu của một thao tác yêu cầu `READ`, `WRITE`, `EXPORT` mà không sửa hồ sơ gốc.
-3. Sửa tập nguồn sau khi tạo `PermissionProfile` và xác nhận bản chụp không đổi. Sau đó giải thích khác biệt nếu constructor giữ trực tiếp tham chiếu nguồn.
-4. Viết điều kiện bắt buộc tập `required` không rỗng trước khi kiểm tra tất cả, nếu đó là quy tắc API bạn chọn.
-5. Mô hình hóa tùy chọn của một báo cáo, xác định tùy chọn độc lập và lựa chọn phải loại trừ nhau. Chỉ dùng tập cho những nhóm thực sự được phép đồng thời có nhiều thành viên.
+EnumSet<Permission> decoded =
+        EnumSet.noneOf(Permission.class);
 
-`EnumSet` giúp biến nhiều lựa chọn có tên thành một tập có kiểu rõ ràng. Để mô hình đó đúng, cần xác định ngữ nghĩa all/any, bảo vệ quyền sở hữu tập và giữ riêng các quy tắc nghiệp vụ mà collection không tự biết.
+for (String name : names) {
+    decoded.add(Permission.valueOf(name));
+}
+```
 
-## Tài liệu đối chiếu
+Đoạn trên phù hợp khi tên hằng được xem là một phần của hợp đồng và các giá trị nhận vào đã được kiểm tra. Với dữ liệu từ bên ngoài, cần xử lý trường hợp tên chưa biết (`valueOf` ném `IllegalArgumentException`), dữ liệu `null` và các thay đổi tương thích giữa các phiên bản. Khi yêu cầu có mã nghiệp vụ ổn định, nên khai báo **mã riêng** cho mỗi quyền và có hàm ánh xạ rõ ràng, thay vì phụ thuộc vào tên hằng.
 
-- [EnumSet — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumSet.html): kiểu phần tử, bản sao, thứ tự và thao tác tập hợp cho enum.
-- [Collection.containsAll](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html#containsAll(java.util.Collection)): điều kiện chứa toàn bộ phần tử.
-- [Collections.disjoint](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#disjoint(java.util.Collection,java.util.Collection)): kiểm tra không có phần tử chung.
-- [Collections.unmodifiableSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#unmodifiableSet(java.util.Set)): góc nhìn tập không cho sửa và quan hệ với tập nguồn.
+**Không lưu `ordinal()` hoặc bit mask dựa trên `ordinal()` như một định dạng dữ liệu dài hạn.** Thứ tự khai báo enum có thể thay đổi khi thêm, xóa hoặc sắp xếp lại hằng. Việc lưu số bit hoặc vị trí enum làm hợp đồng có thể gán nhầm quyền sau khi nâng cấp ứng dụng, dù `EnumSet` có thể tự dùng bit bên trong.
+
+Khi danh mục quyền được mở rộng trong phiên bản mới:
+
+- Các tập được tạo bằng `of(...)` chỉ chứa các quyền liệt kê tường minh.
+- Các tập được tạo bằng `allOf(...)` hoặc `complementOf(...)` có thể bao gồm quyền mới.
+- Dữ liệu đã lưu cần có quy định chuyển đổi, kiểm tra hợp lệ và quyết định xử lý quyền chưa nhận diện. Với yêu cầu bảo mật, không tự động cấp quyền mới khi không có chính sách cho phép.
+
+## 9. Những lỗi thường gặp và cách tránh
+
+| Sai lầm | Rủi ro hoặc hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Dùng `allOf` làm nhóm quyền mặc định | Quyền mới có thể được cấp tự động sau khi nâng phiên bản | Liệt kê tường minh các quyền |
+| Trả trực tiếp `EnumSet` nội bộ | Caller có thể sửa quyền | Sao chép đầu vào và trả snapshot chỉ đọc |
+| Dùng `containsAll` khi chỉ cần một quyền | Từ chối các trường hợp chỉ có một quyền hợp lệ | Dùng `!Collections.disjoint` |
+| Dùng `containsAll` với tập yêu cầu rỗng không dự kiến | Kết quả là `true` | Xác thực chính sách đầu vào và quy tắc mặc định |
+| Gọi `copyOf(collectionRong)` | Ném `IllegalArgumentException` khi collection không phải `EnumSet` | Dùng `noneOf(Type.class)` rồi `addAll` |
+| Dùng `ordinal` hoặc bit vị trí để lưu quyền | Đổi thứ tự enum có thể làm sai dữ liệu | Dùng mã quyền ổn định |
+| Dùng `EnumSet` cho các tùy chọn có giá trị số/chuỗi tùy ý | Enum phát triển vô hạn hoặc không mô tả đủ dữ liệu | Dùng lớp cấu hình có trường tương ứng |
+| Nhiều luồng cùng sửa một `EnumSet` | Race condition, kết quả không xác định theo mong đợi | Đồng bộ phù hợp hoặc snapshot không đổi |
+| Chỉ kiểm tra quyền tại giao diện | Người gọi API trực tiếp có thể vượt qua kiểm tra giao diện | Xác thực và ủy quyền trên backend |
+
+### Ghi chú về `null` và kiểu phần tử
+
+`EnumSet` không cho phép thêm `null`: `add(null)` ném `NullPointerException`. Kiểm tra `contains(null)` trả về `false`. Tập quyền không nên dùng `null` để biểu diễn một hằng “không có quyền”; trạng thái đó chính là tập rỗng. Một `EnumSet<Permission>` cũng không được trộn với các hằng của enum khác.
+
+## 10. Bài tập thực hành
+
+**Bài 1 — Xác định quyền hiệu lực.** Cho:
+
+```java
+EnumSet<Permission> granted = EnumSet.of(
+        Permission.VIEW_ORDER,
+        Permission.EDIT_ORDER,
+        Permission.EXPORT_REPORT
+);
+EnumSet<Permission> scopeAllowed = EnumSet.of(
+        Permission.VIEW_ORDER,
+        Permission.EXPORT_REPORT
+);
+EnumSet<Permission> required = EnumSet.of(
+        Permission.VIEW_ORDER,
+        Permission.EXPORT_REPORT
+);
+```
+
+Hãy tạo `effective` là giao của `granted` và `scopeAllowed` mà không sửa hai tập gốc; sau đó kiểm tra `effective` có đủ các quyền trong `required` không.
+
+**Lời giải:**
+
+```java
+EnumSet<Permission> effective = EnumSet.copyOf(granted);
+effective.retainAll(scopeAllowed);
+
+boolean canExport = effective.containsAll(required);
+System.out.println(effective); // [VIEW_ORDER, EXPORT_REPORT]
+System.out.println(canExport); // true
+```
+
+**Bài 2 — Chỉ cần một trong hai quyền.** Người dùng được phép sửa một bản ghi nếu có `EDIT_ORDER` hoặc `DELETE_ORDER`. Viết điều kiện và dự đoán kết quả với tập `effective` của bài 1.
+
+**Lời giải:**
+
+```java
+EnumSet<Permission> alternatives = EnumSet.of(
+        Permission.EDIT_ORDER,
+        Permission.DELETE_ORDER
+);
+
+boolean canModify = !Collections.disjoint(effective, alternatives);
+System.out.println(canModify); // false
+```
+
+**Bài 3 — Phân tích thay đổi phiên bản.** Ban đầu enum `Permission` chỉ có bốn hằng như phần 1. Một nhóm quyền được tạo bằng `EnumSet.complementOf(EnumSet.of(Permission.DELETE_ORDER))`. Sau khi thêm hằng `MANAGE_USERS`, nhóm quyền đó thay đổi như thế nào?
+
+**Đáp án:** nhóm quyền sẽ tự bao gồm `MANAGE_USERS`. Nếu đây là chính sách phân quyền mặc định, kết quả có thể là một lỗi bảo mật. Nên khai báo danh sách quyền được cấp tường minh và rà soát các quyền mới.
+
+## Tổng kết
+
+- `EnumSet` thể hiện một tập các hằng **cùng kiểu enum**, thích hợp cho tập quyền và tập tùy chọn hữu hạn.
+- `contains` kiểm tra một quyền; `containsAll` kiểm tra **tất cả**; `!Collections.disjoint` kiểm tra **ít nhất một**.
+- Dùng `addAll`, `retainAll`, `removeAll` để kết hợp tập, và **sao chép trước** khi không muốn thay đổi nguồn.
+- Đối với phân quyền, mặc định từ chối bằng `noneOf` và chỉ cấp quyền được chỉ định. Cẩn trọng với `allOf` và `complementOf` khi có quyền mới.
+- Bao bọc và sao chép `EnumSet` khi cần giao diện chỉ đọc; có thể kết hợp `EnumMap<Role, EnumSet<Permission>>` để ánh xạ vai trò sang quyền.
+- Không dùng `ordinal()` làm mã quyền lưu trữ, và luôn kiểm tra ủy quyền ở backend theo ngữ cảnh tài nguyên.

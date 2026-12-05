@@ -1,595 +1,308 @@
 # Vành, miền nguyên và trường
 
-Phép cộng và phép nhân trên số nguyên có nhiều quy luật quen thuộc: cộng kết hợp, nhân phân phối trên cộng, có số \(0\), có số \(1\), và mỗi số có số đối. Nhưng từ đó chưa thể suy ra rằng mọi phép chia đều thực hiện được. Phương trình \(2x=1\) không có nghiệm nguyên, dù có nghiệm hữu tỉ.
+Trong module **Computer Science Mathematical Foundations**, các cấu trúc đại số mô tả những phép toán có thể thực hiện trên dữ liệu và những quy tắc luôn được bảo toàn. Sau khi xét phép toán hai ngôi, tính đóng, kết hợp và phần tử đơn vị, ta có thể xây dựng các cấu trúc phong phú hơn: **vành**, **miền nguyên** và **trường**. Chúng là nền tảng cho số học modulo, đa thức, đại số tuyến tính, mã sửa lỗi và nhiều thuật toán mật mã.
 
-Khi chuyển sang số dư hoặc ma trận, các khác biệt còn rõ hơn: tích hai phần tử khác \(0\) có thể bằng \(0\), hoặc đổi thứ tự hai thừa số làm đổi kết quả. **Vành**, **miền nguyên** và **trường** phân biệt chính xác những mức cấu trúc này.
+## 1. Vành là gì?
 
-Nắm được sự phân biệt giúp ta biết khi nào được khử thừa số, khi nào có nghịch đảo và vì sao một thuật toán dựa vào phép chia cần giả thiết mạnh hơn một thuật toán chỉ dùng cộng, trừ, nhân.
+Một **vành** (ring) là một tập `R` được trang bị hai phép toán, thường ký hiệu là cộng `+` và nhân `·`, thỏa mãn các tiên đề sau:
 
-## 1. Quy ước và kiến thức nền
+1. `(R, +)` là một nhóm giao hoán: phép cộng đóng, kết hợp, có phần tử không `0`, mọi phần tử có phần tử đối và phép cộng giao hoán.
+2. Phép nhân đóng và có tính kết hợp: với mọi `a,b,c ∈ R`, `(ab)c = a(bc)`.
+3. Phép nhân phân phối đối với phép cộng ở cả hai phía:
 
-Ta xét một tập \(R\) có hai phép toán hai ngôi:
-
-\[
-+:R\times R\to R,
-\qquad
-\cdot:R\times R\to R.
-\]
-
-Cả hai phép toán đều đóng: kết quả nằm trong chính \(R\).
-
-Trong bài, **vành** được hiểu là vành có đơn vị nhân \(1\), và ta tập trung vào trường hợp \(1\ne0\). Một số tài liệu cho phép vành không có đơn vị hoặc vành không với \(1=0\); khi đối chiếu định nghĩa cần nhận biết quy ước đó. Miền nguyên và trường trong bài luôn có \(1\ne0\).
-
-Nhắc lại, một nhóm Abel là một tập với phép toán kết hợp, giao hoán, có đơn vị và mỗi phần tử có nghịch đảo. Trong cấu trúc đang xét, phép cộng sẽ tạo một nhóm Abel; nghịch đảo cộng của \(a\) được viết \(-a\).
-
-## 2. Định nghĩa vành
-
-Cấu trúc \((R,+,\cdot)\) là một **vành có đơn vị** nếu thỏa các điều kiện sau.
-
-### 2.1. Phép cộng tạo nhóm Abel
-
-Với mọi \(a,b,c\in R\):
-
-\[
-(a+b)+c=a+(b+c),
-\qquad a+b=b+a.
-\]
-
-Có phần tử \(0\in R\) sao cho:
-
-\[
-a+0=0+a=a,
-\]
-
-và mỗi \(a\) có số đối \(-a\in R\), với:
-
-\[
-a+(-a)=0.
-\]
-
-Vì vậy phép trừ luôn có nghĩa trong vành:
-
-\[
-a-b=a+(-b).
-\]
-
-### 2.2. Phép nhân kết hợp và có đơn vị
-
-Ta có:
-
-\[
-(ab)c=a(bc),
-\]
-
-và có \(1\in R\) sao cho:
-
-\[
-1a=a1=a.
-\]
-
-Phép nhân không bắt buộc giao hoán và không bắt buộc mỗi phần tử khác \(0\) có nghịch đảo.
-
-### 2.3. Hai luật phân phối
-
-Phép nhân phải phân phối trên phép cộng theo cả hai phía:
-
-\[
-a(b+c)=ab+ac,
-\]
-
-\[
-(a+b)c=ac+bc.
-\]
-
-Chính hai luật này liên kết phép cộng và phép nhân thành một cấu trúc thống nhất. Hai phép toán riêng lẻ có tính kết hợp chưa đủ để tạo vành.
-
-### 2.4. Vành giao hoán
-
-Nếu có thêm:
-
-\[
-ab=ba\quad\text{với mọi }a,b\in R,
-\]
-
-thì \(R\) là **vành giao hoán**.
-
-Khi viết một đẳng thức trong vành tổng quát, không được đổi thứ tự các thừa số nếu chưa có điều kiện giao hoán.
-
-## 3. Một số quy tắc suy ra từ tiên đề
-
-Các quy tắc sau không cần đưa thêm thành tiên đề.
-
-### 3.1. Nhân với \(0\)
-
-Vì \(0+0=0\):
-
-\[
-a0=a(0+0)=a0+a0.
-\]
-
-Cộng số đối của \(a0\) vào hai vế, suy ra:
-
-\[
-a0=0.
-\]
-
-Tương tự, \(0a=0\).
-
-### 3.2. Quy tắc dấu
-
-Ta có:
-
-\[
-(-a)b=-(ab),
-\qquad a(-b)=-(ab),
-\]
-
-và:
-
-\[
-(-a)(-b)=ab.
-\]
-
-Ví dụ, từ \((a+(-a))b=0\), phân phối cho \(ab+(-a)b=0\), nên \((-a)b\) là số đối của \(ab\).
-
-### 3.3. Đơn vị nhân không phải nghịch đảo của mọi phần tử
-
-Điều kiện có \(1\) chỉ nói rằng \(a1=1a=a\). Muốn chia cho \(a\), cần thêm một phần tử \(b\) sao cho:
-
-\[
-ab=ba=1.
-\]
-
-Không có điều này trong định nghĩa vành. Đặc biệt, \(0\) không thể có nghịch đảo nhân khi \(1\ne0\), vì \(0b=0\) với mọi \(b\).
-
-## 4. Các ví dụ về vành
-
-### 4.1. Số nguyên
-
-\((\mathbb Z,+,\cdot)\) là vành giao hoán với đơn vị \(1\). Mỗi số có số đối, nhưng chỉ \(1\) và \(-1\) có nghịch đảo nhân là số nguyên.
-
-Chẳng hạn \(2\) không có nghịch đảo trong \(\mathbb Z\), vì \(1/2\notin\mathbb Z\).
-
-### 4.2. Các lớp số dư
-
-Với \(m\geq2\), trên \(\mathbb Z/m\mathbb Z\) định nghĩa:
-
-\[
-[a]+[b]=[a+b],
-\qquad[a][b]=[ab].
-\]
-
-Các phép toán không phụ thuộc đại diện. Chúng tạo một vành giao hoán có đơn vị \([1]\), với \(m\) phần tử.
-
-Trong mô-đun \(6\):
-
-\[
-[2][3]=[0],
-\]
-
-dù cả hai thừa số khác \([0]\). Ví dụ này cho thấy một quy tắc đúng trên số nguyên có thể không còn đúng trong một vành khác.
-
-### 4.3. Ma trận vuông
-
-Tập các ma trận thực \(n\times n\), với cộng và nhân ma trận, tạo một vành có đơn vị là ma trận đồng nhất \(I_n\).
-
-Với \(n\geq2\), phép nhân nhìn chung không giao hoán. Chẳng hạn:
-
-\[
-A=\begin{pmatrix}0&1\\0&0\end{pmatrix},
-\qquad
-B=\begin{pmatrix}0&0\\1&0\end{pmatrix}.
-\]
-
-Khi đó:
-
-\[
-AB=\begin{pmatrix}1&0\\0&0\end{pmatrix},
-\qquad
-BA=\begin{pmatrix}0&0\\0&1\end{pmatrix}.
-\]
-
-Hai tích khác nhau, nên vành ma trận này không giao hoán. Hơn nữa, \(A\ne0\) nhưng \(A^2=0\).
-
-### 4.4. Đa thức
-
-Các đa thức hệ số nguyên tạo vành \(\mathbb Z[x]\). Các đa thức hệ số hữu tỉ tạo vành \(\mathbb Q[x]\). Cộng và nhân thực hiện theo các quy tắc đa thức quen thuộc; cả hai vành đều giao hoán.
-
-Phải phân biệt phần tử \(x\) của vành đa thức với một số cụ thể được thay vào biến. Không có đa thức \(g(x)\in\mathbb Q[x]\) thỏa \(xg(x)=1\), nên có hệ số thuộc trường chưa làm toàn bộ vành đa thức trở thành trường.
-
-## 5. Ước của \(0\) và giới hạn của phép khử
-
-Trong một vành giao hoán, một phần tử \(a\ne0\) được gọi là **ước của \(0\)** nếu có \(b\ne0\) sao cho:
-
-\[
-ab=0.
-\]
-
-Tên này không có nghĩa \(0\) được xem là ước của \(0\) theo định nghĩa trên; cả \(a,b\) đều được yêu cầu khác \(0\).
-
-Trong \(\mathbb Z/6\mathbb Z\), các lớp \([2]\), \([3]\) là ví dụ, vì tích của chúng bằng \([0]\).
-
-### 5.1. Vì sao không luôn khử được thừa số khác \(0\)?
-
-Ta có:
-
-\[
-[2][1]=[2]=[2][4]
-\quad\text{trong }\mathbb Z/6\mathbb Z,
-\]
-
-nhưng \([1]\ne[4]\). Vì vậy, từ \(ab=ac\) và \(a\ne0\), chưa thể kết luận \(b=c\) trong mọi vành.
-
-Phép biến đổi đại số cho:
-
-\[
-ab=ac\Longrightarrow a(b-c)=0.
-\]
-
-Muốn suy ra \(b-c=0\), cần biết \(a\) không thể nhân với một phần tử khác \(0\) để cho \(0\). Đây là điểm mà khái niệm miền nguyên giải quyết.
-
-## 6. Miền nguyên
-
-Một **miền nguyên** là một vành giao hoán có đơn vị \(1\ne0\), không có ước của \(0\).
-
-Điều kiện không có ước của \(0\) tương đương:
-
-\[
-ab=0\Longrightarrow a=0\text{ hoặc }b=0.
-\]
-
-### 6.1. Phép khử trong miền nguyên
-
-Nếu \(a\ne0\) và \(ab=ac\), thì:
-
-\[
-a(b-c)=0.
-\]
-
-Do không có ước của \(0\), suy ra \(b-c=0\), tức \(b=c\).
-
-Vì thế, miền nguyên có luật khử nhân với thừa số khác \(0\). Điều này chưa có nghĩa thừa số đó có nghịch đảo nằm trong miền.
-
-### 6.2. Ví dụ và phản ví dụ
-
-- \(\mathbb Z\) là miền nguyên: tích hai số nguyên khác \(0\) vẫn khác \(0\).
-- \(\mathbb Z[x]\) và \(\mathbb Q[x]\) là miền nguyên.
-- \(\mathbb Z/6\mathbb Z\) không là miền nguyên vì \([2][3]=[0]\).
-- Vành ma trận thực \(2\times2\) không là miền nguyên: nó không giao hoán và còn có các phần tử khác \(0\) với tích bằng \(0\).
-
-Để giải thích ví dụ đa thức, tích hai đa thức khác \(0\) trên một miền nguyên có hệ số cao nhất bằng tích hai hệ số cao nhất, nên khác \(0\). Do đó tích đa thức không thể là đa thức không.
-
-### 6.3. Khử được nhưng chưa chắc chia được
-
-Trong \(\mathbb Z\), từ \(2b=2c\) có thể suy ra \(b=c\). Nhưng không có số nguyên \(u\) thỏa \(2u=1\).
-
-Khả năng khử nói rằng phép nhân với một phần tử khác \(0\) là đơn ánh. Khả năng chia còn cần phương trình \(ax=b\) có nghiệm cho các vế phải phù hợp, đặc biệt khi \(b=1\).
-
-## 7. Phần tử khả nghịch
-
-Trong một vành có đơn vị, phần tử \(a\) là **khả nghịch** nếu có \(b\) trong chính vành sao cho:
-
-\[
-ab=ba=1.
-\]
-
-Ta viết \(b=a^{-1}\). Phần tử khả nghịch cũng thường được gọi là **đơn vị của vành**; cần phân biệt thuật ngữ này với **phần tử đơn vị nhân** \(1\).
-
-### 7.1. Khả nghịch mạnh hơn chỉ khác \(0\)
-
-Trong \(\mathbb Z\):
-
-\[
-\text{các phần tử khả nghịch là }1,-1.
-\]
-
-Số \(2\) khác \(0\), không là ước của \(0\), nhưng không khả nghịch. Vì thế ba khái niệm “khác \(0\)”, “không là ước của \(0\)” và “khả nghịch” không thể tùy ý đồng nhất.
-
-Trong một vành giao hoán với \(1\ne0\), phần tử khả nghịch không thể là ước của \(0\): nếu \(ab=0\), nhân với \(a^{-1}\) cho \(b=0\).
-
-### 7.2. Các phần tử khả nghịch tạo nhóm nhân
-
-Tập các phần tử khả nghịch đóng với phép nhân, vì:
-
-\[
-(ab)^{-1}=b^{-1}a^{-1}.
-\]
-
-Nó chứa \(1\), và nghịch đảo của phần tử khả nghịch vẫn khả nghịch. Do đó tập này tạo thành nhóm với phép nhân. Nếu vành giao hoán, nhóm này là nhóm Abel.
-
-Trong \(\mathbb Z/m\mathbb Z\), lớp \([a]\) khả nghịch khi và chỉ khi:
-
-\[
-\gcd(a,m)=1.
-\]
-
-Đẳng thức Bézout giải thích chiều tồn tại: \(ua+vm=1\) kéo theo \([u][a]=[1]\).
-
-## 8. Trường
-
-Một **trường** là một vành giao hoán có đơn vị \(1\ne0\), trong đó mọi phần tử khác \(0\) đều khả nghịch.
-
-Tương đương:
-
-- Phép cộng trên toàn bộ tập tạo nhóm Abel.
-- Phép nhân trên tập các phần tử khác \(0\) tạo nhóm Abel.
-- Phép nhân phân phối trên phép cộng.
-
-Các ví dụ quen thuộc là:
-
-\[
-\mathbb Q,\quad\mathbb R,\quad\mathbb C.
-\]
-
-Số nguyên \(\mathbb Z\) không là trường vì \(2\) không có nghịch đảo nhân là số nguyên. Vành đa thức \(\mathbb Q[x]\) cũng không là trường vì \(x\) không khả nghịch trong tập đa thức.
-
-### 8.1. Chia trong trường
-
-Với \(a\ne0\), phương trình:
-
-\[
-ax=b
-\]
-
-có nghiệm duy nhất:
-
-\[
-x=a^{-1}b.
-\]
-
-Ký hiệu \(b/a\) là cách viết của \(a^{-1}b\). Chia cho \(0\) vẫn không được định nghĩa, vì \(0\) không có nghịch đảo.
-
-### 8.2. Mọi trường đều là miền nguyên
-
-Nếu \(ab=0\) và \(a\ne0\), nhân hai vế với \(a^{-1}\):
-
-\[
-b=a^{-1}(ab)=a^{-1}0=0.
-\]
-
-Vậy trường không có ước của \(0\), nên là miền nguyên.
-
-Chiều ngược lại sai với các cấu trúc vô hạn: \(\mathbb Z\) là miền nguyên nhưng không là trường.
-
-## 9. Miền nguyên hữu hạn luôn là trường
-
-Cho miền nguyên hữu hạn \(D\), chọn \(a\ne0\). Xét hàm:
-
-\[
-L_a:D\to D,\qquad L_a(x)=ax.
-\]
-
-Luật khử cho thấy \(L_a\) đơn ánh: nếu \(ax=ay\), thì \(x=y\).
-
-Vì \(D\) hữu hạn và hàm đi từ \(D\) vào chính nó, đơn ánh kéo theo toàn ánh. Do đó tồn tại \(b\in D\) sao cho:
-
-\[
-L_a(b)=ab=1.
-\]
-
-Phép nhân giao hoán, nên \(ba=1\). Vậy mọi phần tử khác \(0\) đều khả nghịch và \(D\) là trường.
-
-Đây là ví dụ một giả thiết hữu hạn thay đổi hẳn kết luận: trên \(\mathbb Z\), hàm \(x\mapsto2x\) đơn ánh nhưng không toàn ánh, vì các số lẻ không có tiền ảnh.
-
-## 10. Phân loại các vành số dư
-
-Với \(m\geq2\), các điều kiện sau tương đương:
-
-\[
-\boxed{
-\mathbb Z/m\mathbb Z\text{ là trường}
-\iff\mathbb Z/m\mathbb Z\text{ là miền nguyên}
-\iff m\text{ là số nguyên tố}.
-}
-\]
-
-### 10.1. Nếu \(m=p\) nguyên tố
-
-Mỗi đại diện \(a\) với \(1\leq a<p\) có \(\gcd(a,p)=1\). Vì vậy mỗi lớp khác \([0]\) có nghịch đảo nhân, nên vành là trường.
-
-Ví dụ trong mô-đun \(5\):
-
-\[
-[2]^{-1}=[3],
-\]
-
-vì \(2\cdot3=6\equiv1\pmod5\).
-
-### 10.2. Nếu \(m\) hợp số
-
-Viết \(m=ab\) với \(1<a<m\), \(1<b<m\). Khi đó:
-
-\[
-[a]\ne[0],\qquad[b]\ne[0],
-\qquad[a][b]=[m]=[0].
-\]
-
-Vành có ước của \(0\), nên không là miền nguyên và không là trường.
-
-Ví dụ với \(m=12\), \([3][4]=[0]\).
-
-Phân loại này dành riêng cho cấu trúc các số nguyên mô-đun \(m\). Không được biến nó thành quy tắc nhận diện mọi trường chỉ từ tên phép lấy dư hoặc số lượng phần tử của một cấu trúc khác.
-
-## 11. So sánh các mức cấu trúc
-
-Theo quy ước đã nêu, ta có chuỗi bao hàm:
-
-\[
-\text{Trường}
-\subseteq\text{Miền nguyên}
-\subseteq\text{Vành giao hoán}
-\subseteq\text{Vành}.
-\]
-
-Mỗi khái niệm thêm một điều kiện, nên không thể tùy ý suy ngược.
-
-| Cấu trúc | Nhân giao hoán | Không có ước của \(0\) | Mọi phần tử khác \(0\) có nghịch đảo |
-|---|---|---|---|
-| Vành | Không bắt buộc | Không bắt buộc | Không bắt buộc |
-| Vành giao hoán | Có | Không bắt buộc | Không bắt buộc |
-| Miền nguyên | Có | Có | Không bắt buộc |
-| Trường | Có | Có | Có |
-
-Các ví dụ phân biệt:
-
-- Ma trận thực \(2\times2\): vành có thể không giao hoán.
-- \(\mathbb Z/6\mathbb Z\): vành giao hoán có ước của \(0\).
-- \(\mathbb Z\): miền nguyên có phần tử khác \(0\) không khả nghịch.
-- \(\mathbb Q\): trường.
-
-## 12. Ý nghĩa khi giải phương trình và thiết kế thuật toán
-
-### 12.1. Một phương trình tuyến tính có thể có hành vi khác nhau
-
-| Miền đang xét | Phương trình | Kết quả |
-|---|---|---|
-| \(\mathbb Z\) | \(2x=1\) | Không có nghiệm |
-| \(\mathbb Q\) | \(2x=1\) | Nghiệm duy nhất \(x=1/2\) |
-| \(\mathbb Z/6\mathbb Z\) | \([2]x=[4]\) | Hai nghiệm \([2]\), \([5]\) |
-| \(\mathbb Z/5\mathbb Z\) | \([2]x=[4]\) | Nghiệm duy nhất \([2]\) |
-
-Trong miền nguyên, với \(a\ne0\), phương trình \(ax=b\) có nhiều nhất một nghiệm. Trong trường, nó có đúng một nghiệm. Trong vành có ước của \(0\), có thể có nhiều nghiệm ngay khi hệ số khác \(0\).
-
-### 12.2. Khử Gauss cần phép chia nào?
-
-Trên một trường, mỗi phần tử trụ khác \(0\) đều có nghịch đảo, nên có thể chuẩn hóa hàng bằng cách nhân với nghịch đảo đó.
-
-Trên một vành tổng quát, phần tử trụ khác \(0\) có thể không khả nghịch. Ví dụ \([2]\) mô-đun \(6\) không có nghịch đảo, nên không thể áp dụng nguyên xi bước chia cho phần tử trụ như trên trường.
-
-Điều này không nói rằng không thể giải bài toán trên vành. Nó nói rằng thuật toán và chứng minh phải dùng đúng những phép biến đổi hợp lệ trong cấu trúc đầu vào.
-
-### 12.3. Đa thức hệ số thuộc trường vẫn là một miền lớn hơn
-
-Với \(F\) là trường, vành \(F[x]\) là miền nguyên nhưng không là trường. Có thể chia đa thức có dư vì hệ số đầu khác \(0\) của đa thức chia có nghịch đảo trong \(F\); điều này khác với việc mọi đa thức đều có nghịch đảo nhân trong \(F[x]\).
-
-Ví dụ chia \(x\) cho đa thức hằng \(2\) trên \(\mathbb Q[x]\) cho thương \(x/2\). Nhưng thương đó không thuộc \(\mathbb Z[x]\), nên không thể mặc định cùng phép chia thực hiện được trong vành hệ số nguyên.
-
-## 13. Minh họa Java trên vành số dư
-
-Đoạn mã thao tác trong \(\mathbb Z/m\mathbb Z\), với mô-đun `int` ít nhất bằng `2`. Nó cho phép kiểm tra nghịch đảo riêng lẻ, dù toàn vành có thể không là trường.
-
-```java
-import java.math.BigInteger;
-import java.util.OptionalInt;
-
-public class ResidueRing {
-    private final int modulus;
-
-    public ResidueRing(int modulus) {
-        if (modulus < 2) {
-            throw new IllegalArgumentException("modulus must be at least 2");
-        }
-        this.modulus = modulus;
-    }
-
-    public int normalize(long value) {
-        return (int) Math.floorMod(value, (long) modulus);
-    }
-
-    public int add(int a, int b) {
-        return normalize((long) normalize(a) + normalize(b));
-    }
-
-    public int multiply(int a, int b) {
-        return normalize((long) normalize(a) * normalize(b));
-    }
-
-    public OptionalInt inverse(int value) {
-        BigInteger a = BigInteger.valueOf(normalize(value));
-        BigInteger m = BigInteger.valueOf(modulus);
-        if (!a.gcd(m).equals(BigInteger.ONE)) {
-            return OptionalInt.empty();
-        }
-        return OptionalInt.of(a.modInverse(m).intValueExact());
-    }
-
-    public boolean isField() {
-        // Tiêu chuẩn này dành riêng cho Z / modulus Z.
-        for (int d = 2; d <= modulus / d; d++) {
-            if (modulus % d == 0) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    public static void main(String[] args) {
-        ResidueRing mod6 = new ResidueRing(6);
-        System.out.println(mod6.multiply(2, 3)); // 0
-        System.out.println(mod6.inverse(2).isPresent()); // false
-        System.out.println(mod6.isField()); // false
-
-        ResidueRing mod7 = new ResidueRing(7);
-        System.out.println(mod7.inverse(3).getAsInt()); // 5
-        System.out.println(mod7.multiply(3, 5)); // 1
-        System.out.println(mod7.isField()); // true
-    }
-}
+```text
+a(b + c) = ab + ac
+(a + b)c = ac + bc
 ```
 
-Số dư được chuẩn hóa trước khi nhân. Mỗi đại diện nhỏ hơn một mô-đun `int` dương, nên tích của hai đại diện nằm trong miền `long`. Nếu đổi giao diện để mô-đun chạy trên toàn bộ miền `long`, cần lập luận tránh tràn khác.
+Trong bài này, khi nói đến vành có đơn vị, ta ghi rõ phần tử `1` thỏa `1a = a1 = a` với mọi `a ∈ R`. Một số tài liệu đưa điều kiện có đơn vị vào ngay định nghĩa vành; một số tài liệu cho phép vành không có đơn vị. Ta sẽ phân biệt hai trường hợp để tránh nhầm lẫn.
 
-`OptionalInt.empty()` biểu diễn phần tử không khả nghịch, khác với một số dư cụ thể. Hàm `isField` kiểm tra nguyên tố bằng chia thử; tên hàm dựa trên định lý phân loại của chính vành số dư này, không phải một bộ kiểm tra trường cho mọi cấu trúc đại số.
+Vành được gọi là **giao hoán** nếu phép nhân cũng giao hoán:
 
-## 14. Những nhầm lẫn thường gặp
+```text
+ab = ba, với mọi a, b ∈ R
+```
 
-| Nhầm lẫn | Cách hiểu đúng |
-|---|---|
-| Mọi vành đều có phép nhân giao hoán | Vành ma trận cho phản ví dụ |
-| Mọi phần tử khác \(0\) đều khử được trong vành | Ước của \(0\) có thể phá luật khử |
-| Khử được nghĩa là có nghịch đảo | \(2\) trong \(\mathbb Z\) khử được nhưng không có nghịch đảo nguyên |
-| Miền nguyên chính là trường | Đúng khi miền nguyên hữu hạn; sai nói chung với \(\mathbb Z\) |
-| Mọi phần tử của trường đều có nghịch đảo nhân | Phải loại \(0\) |
-| \(\mathbb Z/m\mathbb Z\) luôn là trường | Với \(m\geq2\), điều này đúng khi và chỉ khi \(m\) nguyên tố |
-| Hệ số thuộc trường thì đa thức cũng tạo trường | \(F[x]\) vẫn thiếu nghịch đảo của các đa thức bậc dương |
-| Tính toán được bằng cộng, trừ, nhân thì có thể chia tùy ý | Phải kiểm tra phần tử chia khả nghịch trong chính miền |
+Không phải mọi vành đều có phép nhân giao hoán. Ví dụ, vành ma trận vuông có phép nhân kết hợp nhưng nói chung `AB ≠ BA`.
 
-## 15. Bài tập tự kiểm tra
+## 2. Các tính chất suy ra trong vành
 
-### Bài 1. Phân loại số nguyên
+Từ các tiên đề của vành, ta suy ra một số quy tắc quen thuộc:
 
-\(\mathbb Z\) là vành giao hoán, miền nguyên hay trường?
+- Phần tử không là duy nhất.
+- Phần tử đối cộng của mỗi phần tử là duy nhất.
+- `0a = a0 = 0` với mọi `a ∈ R`.
+- `a(-b) = (-a)b = -(ab)`.
+- `(-a)(-b) = ab`.
 
-**Đáp án:** Là vành giao hoán và miền nguyên, nhưng không là trường vì \(2\) không có nghịch đảo nhân trong \(\mathbb Z\).
+Ví dụ chứng minh `0a = 0`: do `0 + 0 = 0`, tính phân phối cho:
 
-### Bài 2. Tìm ước của \(0\)
+```text
+0a = (0 + 0)a = 0a + 0a
+```
 
-Trong \(\mathbb Z/10\mathbb Z\), tìm hai lớp khác \([0]\) có tích bằng \([0]\).
+Cộng phần tử đối của `0a` vào hai vế, ta được `0 = 0a`.
 
-**Đáp án:** \([2]\) và \([5]\), vì \(2\cdot5=10\equiv0\pmod{10}\).
+Nếu vành có đơn vị `1`, thì `(-1)a = -a`. Tuy nhiên, không được suy ra mọi phần tử khác `0` đều có nghịch đảo nhân; điều đó chỉ đúng trong trường hợp trường.
 
-### Bài 3. Khả nghịch theo mô-đun
+## 3. Ví dụ về vành
 
-Lớp \([5]_{12}\) có nghịch đảo không? Lớp \([8]_{12}\) thì sao?
+| Tập và phép toán | Loại cấu trúc | Giải thích |
+|---|---|---|
+| `(ℤ, +, ×)` | Vành giao hoán có đơn vị | Số nguyên đóng với cộng, trừ, nhân; đơn vị nhân là `1` |
+| `(ℚ, +, ×)` | Vành giao hoán có đơn vị | Các số hữu tỉ đóng với hai phép toán và có đơn vị `1` |
+| `(ℤₙ, +, ×)` với `n ≥ 2` | Vành giao hoán có đơn vị | Các lớp dư modulo `n` tạo thành vành với hai phép toán modulo |
+| `R[x]` | Vành đa thức | Đa thức với hệ số trong vành `R`, cộng và nhân đa thức |
+| `M₂(ℚ)` | Vành có đơn vị, không giao hoán | Ma trận vuông cấp 2 trên `ℚ`, cộng và nhân ma trận |
 
-**Đáp án:** \([5]\) có và tự nghịch đảo vì \(25\equiv1\pmod{12}\). Lớp \([8]\) không có vì \(\gcd(8,12)=4\ne1\).
+Vành số nguyên `(ℤ, +, ×)` là ví dụ quan trọng: phép nhân có đơn vị `1`, nhưng phần tử `2` không có nghịch đảo nhân trong `ℤ`, vì không có số nguyên `b` thỏa `2b = 1`.
 
-### Bài 4. Trường số dư
+## 4. Phần tử khả nghịch và ước của không
 
-Những cấu trúc nào trong \(\mathbb Z/7\mathbb Z\), \(\mathbb Z/9\mathbb Z\), \(\mathbb Z/11\mathbb Z\) là trường?
+Hai khái niệm giúp phân biệt các loại vành là **phần tử khả nghịch** và **ước của không**.
 
-**Đáp án:** Mô-đun \(7\) và \(11\) cho trường vì chúng nguyên tố. Mô-đun \(9\) không cho miền nguyên, vì \([3]^2=[0]\).
+### 4.1. Phần tử khả nghịch
 
-### Bài 5. Phương trình có nhiều nghiệm
+Trong vành có đơn vị, phần tử `a` được gọi là **khả nghịch** (unit) nếu tồn tại `b ∈ R` sao cho:
 
-Giải \([3]x=[0]\) trong \(\mathbb Z/6\mathbb Z\).
+```text
+ab = ba = 1
+```
 
-**Đáp án:** \(x=[0],[2],[4]\). Ba nghiệm này cho thấy hệ số khác \(0\) không bảo đảm tính duy nhất trong vành có ước của \(0\).
+`b` là nghịch đảo nhân của `a`, thường ký hiệu `a⁻¹`. Tập các phần tử khả nghịch được gọi là nhóm các đơn vị của vành.
 
-### Bài 6. Miền nguyên hữu hạn
+Ví dụ:
 
-Trong chứng minh miền nguyên hữu hạn là trường, chỗ nào sử dụng tính hữu hạn?
+- Trong `ℤ`, chỉ có `1` và `−1` là khả nghịch đối với phép nhân.
+- Trong `ℚ`, mọi phần tử khác `0` đều khả nghịch.
+- Trong `ℤ₈`, lớp dư `[3]` khả nghịch vì `[3][3] = [9] = [1]`.
+- Trong `ℤ₈`, `[2]` không khả nghịch vì không có lớp dư `[b]` nào khiến `[2b] = [1]`.
 
-**Đáp án:** Từ phép nhân \(x\mapsto ax\) đơn ánh suy ra nó toàn ánh. Nhờ toàn ánh, phần tử \(1\) có tiền ảnh, tạo nghịch đảo cho \(a\ne0\).
+### 4.2. Ước của không
 
-### Bài 7. Đa thức và nghịch đảo
+Trong vành, phần tử `a ≠ 0` là **ước của không** nếu tồn tại `b ≠ 0` sao cho:
 
-Vì sao \(x\) không có nghịch đảo trong \(\mathbb Q[x]\)?
+```text
+ab = 0
+```
 
-**Đáp án:** Nếu \(g\ne0\), thì \(\deg(xg)=1+\deg g\geq1\), không thể bằng đa thức hằng \(1\) có bậc \(0\). Nếu \(g=0\), tích bằng \(0\), cũng không bằng \(1\).
+Với vành không giao hoán, cần phân biệt ước của không bên trái và bên phải; ở đây ta tập trung vào vành giao hoán.
 
-## 16. Các mốc cần nắm
+Ví dụ trong `ℤ₆`:
 
-Vành kết hợp một nhóm Abel theo phép cộng với phép nhân kết hợp có đơn vị và phân phối. Miền nguyên bổ sung tính giao hoán và điều kiện tích bằng \(0\) chỉ khi có thừa số bằng \(0\). Trường bổ sung nghịch đảo nhân cho mọi phần tử khác \(0\).
+```text
+[2] · [3] = [6] = [0] (mod 6)
+```
 
-Những khác biệt này quyết định luật biến đổi nào hợp lệ: miền nguyên cho phép khử thừa số khác \(0\); trường cho phép chia cho mọi phần tử khác \(0\). Với số dư mô-đun \(m\geq2\), trường và miền nguyên xuất hiện đúng khi \(m\) nguyên tố. Khi mô hình hóa hoặc cài đặt thuật toán, việc xác định đúng cấu trúc là một phần của chứng minh tính đúng đắn.
+`[2]` và `[3]` đều khác `[0]`, nhưng tích của chúng bằng `[0]`. Vì vậy chúng là các ước của không.
+
+Ngược lại, trong `ℤ`, tích hai số nguyên khác `0` không thể bằng `0`. Do đó `ℤ` không có ước của không khác `0`.
+
+### 4.3. Vì sao ước của không quan trọng?
+
+Nếu một vành có ước của không, luật khử có thể thất bại. Từ `ab = ac`, ta không thể luôn kết luận `b = c`.
+
+Trong `ℤ₆`, ta có:
+
+```text
+[2] · [1] = [2]
+[2] · [4] = [8] = [2]
+```
+
+nhưng `[1] ≠ [4]`. Vì vậy không thể khử thừa số `[2]` trong phép nhân modulo `6`.
+
+## 5. Miền nguyên
+
+Trong quy ước của bài này, **miền nguyên** (integral domain) là một vành giao hoán có đơn vị `1 ≠ 0` và không có ước của không khác `0`.
+
+Có thể viết điều kiện không có ước của không như sau:
+
+```text
+∀a, b ∈ R, ab = 0 ⇒ (a = 0 hoặc b = 0)
+```
+
+Đặc điểm này tương đương với luật khử trong miền nguyên:
+
+```text
+a ≠ 0 và ab = ac ⇒ b = c
+```
+
+**Chứng minh:** từ `ab = ac`, chuyển vế và dùng tính phân phối, ta có `a(b − c) = 0`. Vì `a ≠ 0` và miền nguyên không có ước của không, phải có `b − c = 0`, tức `b = c`.
+
+Vành số nguyên `ℤ` là miền nguyên. Vành `ℤ₆` không phải miền nguyên vì `[2][3] = [0]` dù hai thừa số đều khác `0`.
+
+Một số tài liệu định nghĩa miền nguyên mà không yêu cầu đơn vị nhân; bài này dùng quy ước phổ biến trong đại số hiện đại: miền nguyên là vành giao hoán có đơn vị khác `0` và không có ước của không.
+
+## 6. Trường
+
+Một **trường** (field) là một vành giao hoán có đơn vị `1 ≠ 0`, trong đó mọi phần tử khác `0` đều có nghịch đảo nhân.
+
+Nói cách khác, nếu `F` là trường thì:
+
+- `(F, +)` là nhóm giao hoán.
+- `(F \ {0}, ×)` là nhóm giao hoán.
+- Phép nhân phân phối đối với phép cộng.
+
+Trong trường, phép chia cho phần tử khác `0` luôn thực hiện được:
+
+```text
+a / b = a · b⁻¹, với b ≠ 0
+```
+
+Không có phép chia cho `0`, vì `0` không có nghịch đảo nhân.
+
+Ví dụ về trường:
+
+- `ℚ`: trường số hữu tỉ.
+- `ℝ`: trường số thực.
+- `ℂ`: trường số phức.
+- `ℤₚ` khi `p` là số nguyên tố: trường hữu hạn gồm `p` lớp dư.
+
+`ℤ` là miền nguyên nhưng không phải trường vì `2` không có nghịch đảo nhân trong `ℤ`.
+
+## 7. Quan hệ bao hàm giữa vành, miền nguyên và trường
+
+Theo các quy ước đã chọn:
+
+```text
+Trường ⊂ Miền nguyên ⊂ Vành giao hoán có đơn vị
+```
+
+Mọi trường đều là miền nguyên vì nếu `ab = 0` và `a ≠ 0`, nhân hai vế với `a⁻¹` suy ra `b = 0`. Mọi miền nguyên đều là vành giao hoán có đơn vị theo định nghĩa.
+
+Chiều ngược không luôn đúng:
+
+- Không phải vành giao hoán có đơn vị nào cũng là miền nguyên: `ℤ₆` có ước của không.
+- Không phải miền nguyên nào cũng là trường: `ℤ` không có nghịch đảo cho mọi phần tử khác `0`.
+
+Ta có thể tóm tắt:
+
+| Tính chất | Vành giao hoán có đơn vị | Miền nguyên | Trường |
+|---|---:|---:|---:|
+| Cộng tạo nhóm giao hoán | Có | Có | Có |
+| Nhân kết hợp và giao hoán | Có | Có | Có |
+| Có đơn vị `1 ≠ 0` | Có | Có | Có |
+| Không có ước của không khác `0` | Không nhất thiết | Có | Có |
+| Mọi phần tử khác `0` khả nghịch | Không nhất thiết | Không nhất thiết | Có |
+
+## 8. Số học modulo và khi nào `ℤₙ` là trường
+
+`ℤₙ` là tập các lớp dư modulo `n`, với phép cộng và nhân được thực hiện modulo `n`.
+
+```text
+[a] + [b] = [a + b]
+[a] · [b] = [ab]
+```
+
+Với `n ≥ 2`, `ℤₙ` là vành giao hoán có đơn vị. Một lớp dư `[a]` có nghịch đảo nhân khi và chỉ khi:
+
+```text
+gcd(a, n) = 1
+```
+
+Do đó:
+
+- Nếu `p` là số nguyên tố, mọi lớp dư khác `[0]` đều nguyên tố cùng nhau với `p`, nên đều có nghịch đảo. Vì vậy `ℤₚ` là trường.
+- Nếu `n` là hợp số, tồn tại các số `a,b` nằm giữa `1` và `n−1` sao cho `n = ab`; khi đó `[a]` và `[b]` khác `[0]` nhưng `[a][b] = [0]`. Vì vậy `ℤₙ` có ước của không và không phải miền nguyên hay trường.
+
+Vậy với `n ≥ 2`, `ℤₙ` là miền nguyên khi và chỉ khi `n` là số nguyên tố; tương đương, nó là trường khi và chỉ khi `n` là số nguyên tố.
+
+### 8.1. Ví dụ trong `ℤ₇`
+
+Vì `7` là số nguyên tố, mọi lớp dư khác `0` đều có nghịch đảo. Chẳng hạn:
+
+```text
+[3] · [5] = [15] = [1] (mod 7)
+```
+
+Vậy nghịch đảo của `[3]` modulo `7` là `[5]`.
+
+### 8.2. Ví dụ trong `ℤ₈`
+
+`8` là hợp số và:
+
+```text
+[2] · [4] = [8] = [0] (mod 8)
+```
+
+`[2]` và `[4]` đều khác `[0]`, nên `ℤ₈` có ước của không. Đồng thời `[2]` không có nghịch đảo nhân.
+
+## 9. Đa thức trên vành và trường
+
+Với một vành `R`, tập đa thức `R[x]` gồm các biểu thức hữu hạn dạng:
+
+```text
+a₀ + a₁x + a₂x² + ... + aₙxⁿ
+```
+
+trong đó các hệ số `aᵢ` thuộc `R`. Phép cộng đa thức được thực hiện theo hệ số cùng bậc; phép nhân dùng quy tắc phân phối và cộng các tích có cùng lũy thừa.
+
+Nếu `R` là vành giao hoán có đơn vị thì `R[x]` cũng là vành giao hoán có đơn vị. Nếu `R` là miền nguyên thì `R[x]` là miền nguyên. Nếu `F` là trường thì `F[x]` là miền nguyên, nhưng nhìn chung không phải trường: đa thức `x` không có nghịch đảo là một đa thức trong `F[x]`, vì không tồn tại đa thức `g(x)` sao cho `xg(x) = 1`.
+
+Ví dụ, `ℚ[x]` là miền nguyên nhưng không phải trường. Trong trường phân thức `ℚ(x)`, ta mở rộng để các phân thức như `1/x` cũng là phần tử khả nghịch.
+
+## 10. Mọi miền nguyên hữu hạn đều là trường
+
+Một kết quả hữu ích là: **mọi miền nguyên hữu hạn đều là trường**.
+
+Giả sử `R` là miền nguyên hữu hạn và lấy một phần tử `a ≠ 0`. Xét hàm nhân với `a`:
+
+```text
+f: R → R
+f(x) = ax
+```
+
+Hàm này đơn ánh. Thật vậy, nếu `f(x) = f(y)` thì `ax = ay`, tức `a(x − y) = 0`. Vì `a ≠ 0` và `R` không có ước của không, ta có `x − y = 0`, nên `x = y`.
+
+Một hàm đơn ánh từ một tập hữu hạn vào chính nó cũng là toàn ánh. Do đó có một `x ∈ R` sao cho `f(x) = 1`, nghĩa là `ax = 1`. Vì vành giao hoán, `xa = 1` nữa. Vậy mọi phần tử khác `0` đều có nghịch đảo và `R` là trường.
+
+Kết quả này giải thích vì sao mọi miền nguyên hữu hạn, chẳng hạn `ℤₚ` với `p` nguyên tố, đều là trường. Nó cũng cho thấy tính hữu hạn có thể biến điều kiện đơn ánh thành toàn ánh.
+
+## 11. Ứng dụng trong khoa học máy tính
+
+**Số học mật mã.** Các hệ mật mã dùng phép toán trên trường hữu hạn để thực hiện cộng, nhân và tìm nghịch đảo. Điều kiện mọi phần tử khác `0` có nghịch đảo giúp các phép biến đổi có thể đảo ngược và hỗ trợ xây dựng thuật toán.
+
+**Mã sửa lỗi.** Nhiều mã khối và mã Reed–Solomon sử dụng đa thức trên trường hữu hạn. Các phép chia đa thức và giải hệ phương trình tuyến tính cần trường để mọi phần tử khác `0` đều có nghịch đảo.
+
+**Đại số tuyến tính.** Không gian vector thường được xây dựng trên một trường như `ℚ`, `ℝ`, `ℂ` hoặc trường hữu hạn. Khả năng chia cho hệ số khác `0` giúp giải hệ tuyến tính và định nghĩa cơ sở, hạng, ma trận nghịch đảo.
+
+**Tính toán modulo.** Việc phân biệt `ℤₙ` là trường hay chỉ là vành giúp dự đoán có thể khử thừa số, chia cho lớp dư khác `0` hoặc giải phương trình đồng dư hay không. Với modulo hợp số, không phải mọi lớp dư khác `0` đều khả nghịch.
+
+## 12. Những lỗi thường gặp
+
+1. **Cho rằng mọi vành đều có đơn vị:** có tài liệu cho phép vành không có đơn vị; cần đọc quy ước hoặc nêu rõ đang xét vành có đơn vị.
+2. **Cho rằng phép nhân trong mọi vành giao hoán:** vành ma trận là ví dụ không giao hoán.
+3. **Nhầm phần tử khác `0` với phần tử khả nghịch:** trong `ℤ`, số `2` khác `0` nhưng không có nghịch đảo nhân thuộc `ℤ`.
+4. **Nhầm miền nguyên với trường:** miền nguyên không có ước của không, nhưng có thể thiếu nghịch đảo cho phần tử khác `0`.
+5. **Coi `ℤₙ` luôn là trường:** điều này chỉ đúng khi `n` là số nguyên tố.
+6. **Khử thừa số trong vành có ước của không:** từ `ab = ac` không thể kết luận `b = c` nếu chưa có điều kiện thích hợp.
+7. **Cho rằng `F[x]` là trường khi `F` là trường:** `F[x]` là miền nguyên, nhưng đa thức `x` không có nghịch đảo đa thức.
+8. **Quên điều kiện `1 ≠ 0`:** trường và miền nguyên theo quy ước bài này không phải vành chỉ có một phần tử với `0 = 1`.
+
+## 13. Quy trình nhận diện cấu trúc
+
+Khi được cho một tập với phép cộng và phép nhân, hãy kiểm tra theo thứ tự:
+
+1. `(R,+)` có phải nhóm giao hoán không?
+2. Phép nhân có đóng và kết hợp không?
+3. Hai luật phân phối có đúng không? Nếu cần phân loại vành giao hoán, kiểm tra thêm `ab = ba`.
+4. Có phần tử đơn vị `1` hay không? Nếu có, kiểm tra `1 ≠ 0`.
+5. Có hai phần tử khác `0` nhân với nhau bằng `0` không? Nếu có, vành có ước của không.
+6. Nếu vành giao hoán có đơn vị khác `0` và không có ước của không, đó là miền nguyên.
+7. Nếu mọi phần tử khác `0` đều có nghịch đảo nhân, đó là trường.
+
+Để chứng minh không có ước của không, cần lấy hai phần tử tùy ý và chứng minh tích bằng `0` buộc ít nhất một thừa số bằng `0`. Để bác bỏ, chỉ cần đưa ra một cặp ước của không khác `0`.
+
+## 14. Tự kiểm tra
+
+1. Một vành cần những phép toán và tính chất nào? Đáp án: phép cộng tạo nhóm giao hoán, phép nhân kết hợp và hai luật phân phối.
+2. Vành giao hoán có bắt buộc có đơn vị theo mọi quy ước không? Không; một số tài liệu không yêu cầu đơn vị, nên cần nêu rõ quy ước.
+3. Ước của không khác `0` là gì? Là phần tử `a ≠ 0` sao cho tồn tại `b ≠ 0` với `ab = 0`.
+4. Vì sao `ℤ₆` không phải miền nguyên? Vì `[2][3] = [0]` trong khi `[2]` và `[3]` khác `[0]`.
+5. Vì sao `ℤ` là miền nguyên nhưng không phải trường? Nó không có ước của không, nhưng `2` không có nghịch đảo nhân trong `ℤ`.
+6. Khi nào `ℤₙ` là trường với `n ≥ 2`? Khi và chỉ khi `n` là số nguyên tố.
+7. Vì sao miền nguyên cho phép khử thừa số khác `0`? Vì `a(b−c)=0` và `a≠0` buộc `b−c=0`.
+8. Vì sao `F[x]` thường không phải trường? Vì đa thức `x` không có nghịch đảo thuộc `F[x]`.
+9. Mọi miền nguyên hữu hạn có phải trường không? Có; phép nhân với một phần tử khác `0` là đơn ánh trên tập hữu hạn, nên toàn ánh và tạo ra nghịch đảo.
+
+Vành, miền nguyên và trường được phân biệt chủ yếu bởi cấu trúc phép toán nhân. Vành cho phép cộng và nhân theo các tiên đề cơ bản; miền nguyên bổ sung tính không có ước của không; trường yêu cầu mọi phần tử khác `0` đều có nghịch đảo. Khi xác định đúng cấu trúc, ta biết được những phép biến đổi nào hợp lệ và có thể dùng công cụ đại số phù hợp trong thuật toán.

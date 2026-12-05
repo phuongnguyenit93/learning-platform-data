@@ -1,456 +1,762 @@
-# Chuyển đổi tự động giữa kiểu nguyên thủy và lớp bao
+# Chuyển đổi tự động giữa kiểu nguyên thủy và lớp bao trong Java
 
-## 1. Khái niệm: boxing và unboxing
+## 1. Boxing và unboxing giải quyết vấn đề gì?
 
-Java có hai nhóm kiểu cần phân biệt:
+Java có hai nhóm kiểu thường gặp:
 
-- **Kiểu nguyên thủy**, như `int`, `double`, `boolean`.
-- **Kiểu tham chiếu**, trong đó có các lớp bao tương ứng như `Integer`, `Double`, `Boolean`.
+- **Kiểu nguyên thủy** (*primitive type*), như `int`, `double`, `boolean`: biểu diễn trực tiếp một giá trị thuộc tập giá trị của kiểu đó.
+- **Kiểu tham chiếu** (*reference type*), trong đó có các **lớp bao** (*wrapper class*) như `Integer`, `Double`, `Boolean`: giá trị của biến là một tham chiếu đến đối tượng hoặc `null`.
 
-**Boxing** chuyển một giá trị nguyên thủy sang dạng lớp bao tương ứng. **Unboxing** chuyển theo chiều ngược lại, từ lớp bao sang giá trị nguyên thủy.
+Generic của Java chỉ nhận **đối số kiểu tham chiếu**. Vì vậy, mã như `List<int>` không hợp lệ, trong khi `List<Integer>` hợp lệ. Trước khi có chuyển đổi tự động, việc đưa một `int` vào vị trí cần `Integer`, rồi lấy `int` trở lại, đòi hỏi mã chuyển đổi tường minh.
 
-Trong những ngữ cảnh được ngôn ngữ cho phép, trình biên dịch áp dụng chuyển đổi này tự động; ta thường gọi là autoboxing và auto-unboxing:
+Từ Java 5, trình biên dịch hỗ trợ:
 
-```java
-// Minh họa trong một phương thức.
-int primitive = 42;
-Integer boxed = primitive;  // int -> Integer: boxing.
-int restored = boxed;       // Integer -> int: unboxing.
-```
-
-Không cần tự gọi phương thức lấy giá trị ở hai câu lệnh gán trên, nhưng sự khác nhau giữa kiểu nguyên thủy và kiểu tham chiếu vẫn tồn tại.
-
-`Integer` không phải một tên khác của `int`. Biến `Integer` có thể chứa `null`; biến `int` thì không. Một đối tượng lớp bao cũng có danh tính tham chiếu và các phương thức của lớp.
-
-Các quy tắc trong bài vẫn áp dụng trong Java hiện đại. Chương trình thực hành dùng Java 17 trở lên và không cần thư viện ngoài.
-
-## 2. Vì sao Java cung cấp chuyển đổi tự động?
-
-Nhiều API làm việc với đối tượng, đặc biệt là các cấu trúc generic như `List<Integer>`. Trong khi đó, phép tính thông thường lại phù hợp với kiểu nguyên thủy.
+- **Autoboxing**: tự động chuyển một giá trị nguyên thủy sang đối tượng lớp bao tương ứng khi ngữ cảnh cho phép.
+- **Unboxing**: tự động lấy giá trị nguyên thủy từ một tham chiếu lớp bao tương ứng khi ngữ cảnh cần primitive.
 
 Ví dụ:
 
 ```java
-// Minh họa trong một phương thức; cần import ArrayList và List.
-List<Integer> values = new ArrayList<>();
-values.add(10);
-int first = values.get(0);
+int raw = 42;
+Integer boxed = raw;     // Autoboxing: int -> Integer.
+int restored = boxed;   // Unboxing: Integer -> int.
+
+System.out.println(boxed);    // 42
+System.out.println(restored); // 42
 ```
 
-`add` cần một giá trị tương thích với `Integer`, nên `10` được boxing. `get(0)` trả về `Integer`; gán kết quả cho `int` cần unboxing.
+Tính năng này vẫn là một phần thiết yếu của Java hiện đại: nó giúp làm việc với Collections, generic methods, Stream, callback và các API sử dụng lớp bao. Tuy nhiên, **cú pháp ngắn gọn không có nghĩa hai nhóm kiểu đã trở thành một**. Việc tự động chuyển đổi có hệ quả về `null`, phép so sánh, hiệu năng và ngữ nghĩa của biểu thức.
 
-Cơ chế này giảm phần mã chuyển đổi lặp lại, nhưng không xóa bỏ hợp đồng kiểu của API. `List<int>` vẫn không hợp lệ: đối số kiểu generic phải là kiểu tham chiếu phù hợp.
+## 2. Tám cặp kiểu nguyên thủy và lớp bao
 
-Cách đọc an toàn là luôn xác định:
+| Primitive | Wrapper | Ví dụ boxing | Ví dụ unboxing |
+| --- | --- | --- | --- |
+| `boolean` | `Boolean` | `Boolean b = true;` | `boolean x = b;` |
+| `byte` | `Byte` | `Byte b = (byte) 7;` | `byte x = b;` |
+| `short` | `Short` | `Short s = (short) 12;` | `short x = s;` |
+| `char` | `Character` | `Character c = 'A';` | `char x = c;` |
+| `int` | `Integer` | `Integer i = 42;` | `int x = i;` |
+| `long` | `Long` | `Long l = 42L;` | `long x = l;` |
+| `float` | `Float` | `Float f = 1.5f;` | `float x = f;` |
+| `double` | `Double` | `Double d = 1.5;` | `double x = d;` |
 
-1. Biểu thức ban đầu có kiểu gì?
-2. Vị trí nhận cần kiểu gì?
-3. Chuyển đổi nào được cho phép ở ngữ cảnh đó?
-4. Giá trị tham chiếu có thể là `null` hay không?
+Mỗi lớp bao tương ứng đại diện cho một kiểu primitive. Các lớp bao trong bảng là kiểu tham chiếu và có thể nhận `null`; các biến primitive thông thường thì không.
 
-## 3. Tám cặp kiểu tương ứng
+Lưu ý:
 
-| Kiểu nguyên thủy | Lớp bao | Lấy giá trị nguyên thủy bằng phương thức |
-| --- | --- | --- |
-| `boolean` | `Boolean` | `booleanValue()` |
-| `byte` | `Byte` | `byteValue()` |
-| `short` | `Short` | `shortValue()` |
-| `char` | `Character` | `charValue()` |
-| `int` | `Integer` | `intValue()` |
-| `long` | `Long` | `longValue()` |
-| `float` | `Float` | `floatValue()` |
-| `double` | `Double` | `doubleValue()` |
+- `String` không phải lớp bao của một primitive. `String text = 42;` không hợp lệ chỉ nhờ autoboxing.
+- `Void` không có một giá trị nguyên thủy `void` để boxing/unboxing như tám cặp trên. `void` dùng trong khai báo phương thức không trả kết quả.
+- Primitive và wrapper **không thay thế tùy ý** cho nhau: `int[]` khác `Integer[]` và `List<int>` vẫn không hợp lệ.
 
-Tên lớp bao là một phần của API Java; lưu ý `Integer` và `Character`, không phải `Int` và `Char`.
+## 3. Trình biên dịch thực hiện chuyển đổi như thế nào?
 
-Để hiểu cơ chế, có thể đối chiếu:
+Về mặt ý nghĩa, autoboxing của `int` sang `Integer` có thể hình dung bằng `Integer.valueOf(int)`; unboxing của `Integer` sang `int` có thể hình dung bằng `intValue()`.
 
 ```java
-// Minh họa trong một phương thức.
-Integer automatic = 42;
-Integer explicit = Integer.valueOf(42);
+int quantity = 5;
 
-int automaticValue = automatic;
-int explicitValue = explicit.intValue();
+// Cách viết tự động:
+Integer boxedAutomatically = quantity;
+int unboxedAutomatically = boxedAutomatically;
+
+// Cách viết tường minh tương đương về giá trị:
+Integer boxedExplicitly = Integer.valueOf(quantity);
+int unboxedExplicitly = boxedExplicitly.intValue();
 ```
 
-Hai cặp có cùng ý định chuyển đổi giá trị ở ví dụ. Không suy ra rằng boxing luôn tạo một đối tượng mới: các phương thức tạo giá trị của lớp bao có thể tái sử dụng đối tượng và JVM có thể tối ưu.
+Đây là cách **giải thích ngữ nghĩa**, không phải cam kết rằng mã máy luôn có chính xác hai lời gọi như ở ví dụ. JDK/JVM có thể tối ưu quá trình biên dịch và thực thi, miễn giữ đúng hành vi quan sát được theo đặc tả.
 
-Không cần tự tạo đối tượng bằng các constructor lớp bao đã lỗi thời. Khi cần viết bước tạo lớp bao tường minh, dùng API `valueOf` phù hợp.
+### Autoboxing
 
-## 4. Các ngữ cảnh thường gặp
-
-### 4.1. Phép gán
-
-```java
-// Minh họa trong một phương thức.
-Integer count = 7;
-int current = count;
-
-Boolean enabled = true;
-boolean active = enabled;
+```text
+int value = 5
+     |
+     | boxing (theo nghĩa Integer.valueOf(value))
+     v
+Integer boxed = 5
 ```
 
-Kiểu của biến nhận quyết định cần boxing hay unboxing, với điều kiện ngữ cảnh gán cho phép chuyển đổi và giá trị hợp lệ.
+### Unboxing
 
-### 4.2. Đối số và kết quả phương thức
+```text
+Integer boxed = Integer.valueOf(5)
+     |
+     | unboxing (theo nghĩa boxed.intValue())
+     v
+int value = 5
+```
+
+Lớp bao **không thay đổi giá trị bên trong sau khi tạo**. Ví dụ, `Integer` là immutable; một phép tính cho kết quả mới không sửa đối tượng `Integer` đang tồn tại.
+
+## 4. Những ngữ cảnh Java tự thực hiện boxing/unboxing
+
+### 4.1. Gán biến và trả về từ phương thức
 
 ```java
-// Các phương thức minh họa, đặt bên trong một lớp.
-static int increment(Integer value) {
-    return value + 1;
+public class AssignmentDemo {
+    static Integer asWrapper(int value) {
+        return value; // Boxing.
+    }
+
+    static int asPrimitive(Integer value) {
+        return value; // Unboxing; nếu value == null sẽ ném NPE.
+    }
+
+    public static void main(String[] args) {
+        Integer wrapped = 7;  // Boxing ở phép gán.
+        int raw = wrapped;    // Unboxing ở phép gán.
+
+        System.out.println(asWrapper(raw)); // 7
+        System.out.println(asPrimitive(wrapped)); // 7
+    }
+}
+```
+
+Việc phương thức khai báo `Integer` hay `int` vẫn quan trọng. Kiểu `Integer` có thể biểu diễn trạng thái không có giá trị bằng `null`; `int` luôn phải có một giá trị hợp lệ.
+
+### 4.2. Truyền đối số phương thức
+
+```java
+static void printWrapper(Integer value) {
+    System.out.println(value);
 }
 
-static Integer boxedResult(int value) {
-    return value;
+static void printPrimitive(int value) {
+    System.out.println(value);
 }
+
+printWrapper(10);              // int -> Integer.
+printPrimitive(Integer.valueOf(10)); // Integer -> int.
 ```
 
-Với `increment(4)`:
+Trình biên dịch áp dụng chuyển đổi thích hợp khi xác định lời gọi hợp lệ. Tuy nhiên, Java không tự chuyển một `String` như `"10"` thành `Integer` chỉ vì tham số yêu cầu số nguyên.
 
-- Đối số `4` có kiểu `int`.
-- Tham số cần `Integer`, nên lời gọi có thể dùng boxing.
-- Phép cộng trong thân phương thức cần giá trị số; `value` được unboxing.
-
-Với `boxedResult(5)`, câu lệnh `return` cần kết quả `Integer`, nên giá trị `int` được boxing.
-
-Nếu một tên phương thức có nhiều overload, việc chọn phương thức còn tuân theo quy tắc nạp chồng; không thể chỉ thấy có boxing rồi kết luận một overload bất kỳ sẽ được chọn.
-
-### 4.3. Phép toán số và tăng giảm
+### 4.3. Biểu thức số học
 
 ```java
-// Minh họa trong một phương thức.
 Integer left = 10;
 Integer right = 20;
 
-int total = left + right;
+int total = left + right;     // Unboxing hai toán hạng, cộng int.
+Integer boxedTotal = left + right; // Cộng int, sau đó boxing kết quả.
+
+System.out.println(total);      // 30
+System.out.println(boxedTotal); // 30
 ```
 
-Phép cộng lấy giá trị nguyên thủy từ hai lớp bao rồi thực hiện phép tính. Đây không phải cơ chế định nghĩa lại toán tử `+` cho mọi đối tượng.
+Khi toán tử số học cần giá trị primitive, các wrapper thích hợp được unboxing. Kết quả của biểu thức phụ thuộc vào quy tắc **numeric promotion** và kiểu toán hạng, sau đó có thể được boxing nếu được gán cho wrapper.
 
-Với:
-
-```java
-// Minh họa trong một phương thức.
-Integer count = 1;
-Integer old = count;
-count++;
-```
-
-Về mặt ý nghĩa, chương trình lấy giá trị số, tăng nó, rồi gán một kết quả lớp bao vào biến `count`. Đối tượng `Integer` cũ không bị biến đổi thành giá trị mới. Vì lớp bao bất biến, `old` vẫn biểu diễn `1`; `count` biểu diễn `2`.
-
-### 4.4. Điều kiện boolean
+### 4.4. Điều kiện logic
 
 ```java
-// Minh họa trong một phương thức.
-Boolean ready = true;
+Boolean enabled = Boolean.TRUE;
 
-if (ready) {
-    System.out.println("ready");
+if (enabled) { // Unboxing Boolean -> boolean.
+    System.out.println("Đang bật");
 }
+
+Boolean first = true;
+Boolean second = false;
+boolean both = first && second; // Hai toán hạng Boolean được unboxing.
 ```
 
-Điều kiện `if` cần giá trị `boolean`, nên `Boolean` được unboxing. Việc này rất tiện nhưng cũng tạo rủi ro khi `ready` có thể là `null`.
+Hãy chú ý đến `Boolean` có thể nhận `null`; ví dụ `if (enabled)` sẽ ném `NullPointerException` khi `enabled == null`.
 
-## 5. Unboxing null gây NullPointerException
+## 5. Ứng dụng quan trọng: generics và Collections
 
-```java
-// Minh họa lỗi khi chạy.
-Integer missing = null;
-int value = missing;
-```
-
-Không có giá trị số để lấy ra từ tham chiếu `null`, nên unboxing ném `NullPointerException`.
-
-Lỗi có thể ẩn trong các thao tác ngắn:
-
-```java
-// Các tình huống minh họa, không phải chương trình cần chạy cùng lúc.
-Integer count = null;
-// int next = count + 1;
-// count++;
-
-Boolean ready = null;
-// if (ready) { ... }
-```
-
-Các câu lệnh bị chú thích đều sẽ cần unboxing nếu thực thi với giá trị tương ứng là `null`.
-
-Không tự coi `null` là `0` hoặc `false`. Chính sách phải theo ý nghĩa dữ liệu:
-
-- Nếu thiếu giá trị là lỗi, kiểm tra và từ chối ở ranh giới nhận dữ liệu.
-- Nếu thiếu là một trạng thái hợp lệ, giữ và xử lý trạng thái đó rõ ràng.
-- Chỉ dùng giá trị mặc định nếu nghiệp vụ thật sự quy định như vậy.
-
-Ví dụ với giá trị số:
-
-```java
-// Minh họa trong một phương thức có biến Integer candidate.
-if (candidate != null) {
-    int value = candidate;
-    System.out.println(value);
-} else {
-    System.out.println("missing");
-}
-```
-
-Với một cờ có quy ước “chỉ true mới bật”, `Boolean.TRUE.equals(flag)` kiểm tra được cả trường hợp `flag == null` mà không unboxing. Cách này chỉ phù hợp nếu việc coi `null` như “không bật” đúng với hợp đồng ứng dụng.
-
-## 6. Chuyển đổi kết hợp có giới hạn
-
-Boxing không phải một cơ chế tự nối mọi phép chuyển kiểu số có vẻ hợp lý.
-
-### 6.1. Boxing rồi mở rộng tham chiếu
-
-```java
-// Minh họa trong một phương thức.
-Number number = 10;
-Object object = 20;
-```
-
-`10` được boxing thành `Integer`, rồi dùng qua kiểu cha `Number`. Tương tự, một `Integer` dùng được qua `Object`.
-
-Đối tượng không tự trở thành một lớp bao khác chỉ vì biến nhận có kiểu cha.
-
-### 6.2. Unboxing rồi mở rộng kiểu nguyên thủy
-
-```java
-// Minh họa trong một phương thức.
-Integer boxed = 10;
-long widened = boxed;
-```
-
-Giá trị `Integer` được unboxing thành `int`, rồi mở rộng sang `long`. Nếu `boxed` là `null`, bước unboxing vẫn gây lỗi trước khi có giá trị `long`.
-
-### 6.3. Không tự mở rộng int rồi boxing thành Long
-
-```java
-// Minh họa lỗi; không biên dịch.
-Long wrong = 10;
-```
-
-Literal `10` có kiểu `int`. Ngữ cảnh này không tự nối phép mở rộng `int -> long` rồi boxing `long -> Long`.
-
-Cách phù hợp:
-
-```java
-// Minh họa trong một phương thức.
-Long correct = 10L;
-
-int count = 20;
-Long converted = (long) count;
-```
-
-Ở đây biểu thức đầu vào của bước boxing đã có kiểu `long`.
-
-Tương tự, không gán một `Integer` trực tiếp cho `Long` chỉ vì cả hai cùng là các lớp con của `Number`.
-
-### 6.4. Trường hợp hằng số khi gán không giống mọi lời gọi phương thức
-
-Phép gán cho một số lớp bao nhỏ có quy tắc bổ sung đối với hằng số nguyên nằm trong phạm vi biểu diễn:
-
-```java
-// Minh họa trong một phương thức.
-Byte small = 1;
-```
-
-Literal `1` là hằng `int` biểu diễn được trong `byte`; ngữ cảnh gán này cho phép thu hẹp hằng số rồi boxing.
-
-Đừng áp dụng điều đó máy móc cho lời gọi:
-
-```java
-// Phương thức minh họa, đặt bên trong một lớp.
-static int readByte(Byte value) {
-    return value;
-}
-```
-
-`readByte((byte) 1)` hợp lệ, còn `readByte(1)` không hợp lệ với riêng chữ ký trên. Ngữ cảnh lời gọi không cung cấp cùng phép thu hẹp hằng số như phép gán `Byte small = 1`.
-
-Bài học là xét đúng ngữ cảnh; không dùng khẩu quyết “mọi kiểu số tự đổi được cho nhau”.
-
-## 7. Lưu ý về so sánh và dữ liệu generic
-
-### So sánh lớp bao
-
-Khi cả hai toán hạng là tham chiếu lớp bao, `==` có thể kiểm tra danh tính tham chiếu, không phải giá trị số.
-
-```java
-// Minh họa trong một phương thức.
-Integer left = Integer.valueOf(1000);
-Integer right = Integer.valueOf(1000);
-
-boolean sameValue = left.equals(right);
-```
-
-`sameValue` là `true`. Không lấy kết quả `left == right` ở một giá trị cụ thể để suy ra quy tắc so sánh mọi lớp bao, vì việc tái sử dụng đối tượng không đồng nhất với so sánh giá trị.
-
-Nếu tham chiếu có thể `null`, `Objects.equals(left, right)` là một cách so sánh giá trị có xử lý `null`. Cần lưu ý `equals` của lớp bao vẫn xét kiểu tương ứng; nó không biến mọi biểu diễn số khác kiểu thành cùng một giá trị nghiệp vụ.
-
-Nếu một vế của phép so sánh cần kiểu nguyên thủy, Java có thể unboxing vế lớp bao. Ví dụ `boxed == 0` vẫn có thể ném `NullPointerException` khi `boxed` là `null`.
-
-### Mảng không được boxing toàn bộ theo từng phần tử
-
-`int[]` và `Integer[]` là hai kiểu mảng khác nhau. Boxing một giá trị `int` không có nghĩa Java tự chuyển một `int[]` thành `Integer[]` khi gán hoặc truyền đối số.
-
-Nếu cần chuyển toàn bộ dữ liệu, phải viết một bước chuyển đổi phần tử rõ ràng.
-
-### Collection vẫn chứa các tham chiếu lớp bao
-
-`List<Integer>` có thể hoạt động trông giống một danh sách số nguyên vì boxing/unboxing được chèn ở những nơi phù hợp. Nó vẫn có hợp đồng của collection đối tượng, bao gồm khả năng hoặc giới hạn về `null` tùy bản triển khai.
-
-Không giả định rằng mọi lần `get` từ một collection lớp bao đều unboxing an toàn.
-
-## 8. Chương trình đầy đủ
-
-Lưu vào `AutomaticBoxingDemo.java`:
+Trong Java, tham số kiểu của `List<E>` phải là một **kiểu tham chiếu**, nên không thể khai báo `List<int>`. Ta dùng `List<Integer>`, còn việc chuyển giữa phần tử và biến primitive thường diễn ra tự động.
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
-public class AutomaticBoxingDemo {
-    static int increment(Integer value) {
-        return value + 1;
-    }
-
-    static Integer boxedResult(int value) {
-        return value;
-    }
-
-    static int readByte(Byte value) {
-        return value;
-    }
-
+public class CollectionBoxingDemo {
     public static void main(String[] args) {
-        int primitive = 42;
-        Integer boxed = primitive;
-        int restored = boxed;
-        System.out.println("boxed=" + boxed + ", unboxed=" + restored);
+        List<Integer> scores = new ArrayList<>();
 
-        System.out.println(increment(42));
-        System.out.println(boxedResult(5).getClass().getSimpleName());
+        scores.add(8);          // Boxing: int -> Integer.
+        scores.add(9);          // Boxing.
 
-        List<Integer> values = new ArrayList<>();
-        values.add(10);
-        values.add(20);
-        int total = values.get(0) + values.get(1);
-        System.out.println(total);
+        int first = scores.get(0); // Unboxing: Integer -> int.
 
-        Integer count = 1;
-        Integer old = count;
-        count++;
-        System.out.println(old + " -> " + count);
-
-        Boolean ready = true;
-        if (ready) {
-            System.out.println("ready");
+        int sum = 0;
+        for (Integer score : scores) {
+            sum += score;      // Unboxing trong phép cộng.
         }
 
-        Number number = 10;
-        System.out.println(number.getClass().getSimpleName());
-
-        long widened = boxed;
-        System.out.println("widened=" + widened);
-
-        Long longBoxed = 42L;
-        System.out.println("longBoxed=" + longBoxed);
-
-        Byte small = 1;
-        System.out.println(readByte(small));
-
-        Integer missing = null;
-        try {
-            System.out.println(increment(missing));
-        } catch (NullPointerException ex) {
-            System.out.println("null cannot unbox");
-        }
-
-        Boolean absentFlag = null;
-        System.out.println(Boolean.TRUE.equals(absentFlag));
-
-        Integer left = Integer.valueOf(1000);
-        Integer right = Integer.valueOf(1000);
-        System.out.println(Objects.equals(left, right));
+        System.out.println(first); // 8
+        System.out.println(sum);   // 17
     }
 }
 ```
 
-Biên dịch và chạy:
+Với vòng lặp `for (Integer score : scores)`, biến lặp có kiểu wrapper; phép cộng vào `int sum` mới là nơi cần unboxing. Nếu viết `for (int score : scores)`, Java unboxing mỗi phần tử khi gán cho biến lặp.
 
-```shell
-javac --release 17 -encoding UTF-8 AutomaticBoxingDemo.java
-java AutomaticBoxingDemo
+### 5.1. Boxing với `Map` và các kiểu generic khác
+
+```java
+import java.util.HashMap;
+import java.util.Map;
+
+Map<String, Integer> frequency = new HashMap<>();
+frequency.put("java", 2);   // int -> Integer.
+
+Integer boxedCount = frequency.get("java");
+int count = boxedCount;     // Integer -> int.
 ```
 
-Stdout chính xác:
+Sự tiện lợi này giúp Collections tương tác với primitive, nhưng cũng khiến dữ liệu thiếu (`null`) nguy hiểm nếu unboxing mà không kiểm tra. Phần 8 trình bày cách xử lý an toàn.
+
+### 5.2. Generic method vẫn dùng kiểu tham chiếu
+
+```java
+static <T> T identity(T value) {
+    return value;
+}
+
+Integer wrapped = identity(100); // int được boxing thành Integer.
+int raw = identity(100);         // Boxing để tham gia generic, rồi unboxing.
+```
+
+Trình biên dịch suy luận đối số kiểu `T` là một kiểu tham chiếu phù hợp, thường là `Integer` trong ví dụ này. Nó không chuyên biệt hóa phương thức generic thành `identity(int)`. Đây là điểm cần nhớ khi thiết kế API generic hiện đại.
+
+## 6. Boxing không phải mọi phép đổi kiểu số
+
+Primitive Java có các quy tắc chuyển đổi số riêng như widening (`int` sang `long`). **Boxing**, **unboxing** và **primitive widening** không phải cùng một thao tác.
+
+```java
+int x = 10;
+long widened = x;        // Widening primitive: int -> long.
+Integer boxed = x;      // Boxing: int -> Integer.
+Long longBoxed = 10L;   // Boxing: long -> Long.
+
+Number number = x;      // int -> Integer, rồi widening reference -> Number.
+Object object = x;      // int -> Integer, rồi widening reference -> Object.
+
+long fromWrapper = boxed; // Integer -> int (unbox), rồi int -> long.
+
+// Long invalid = x;     // Lỗi: không tự int -> long -> Long trong phép gán.
+// Long alsoInvalid = boxed; // Lỗi: Integer không chuyển trực tiếp sang Long.
+```
+
+Nếu thật sự cần `Long` từ `int`, có thể dùng:
+
+```java
+Long explicit = Long.valueOf((long) x);
+Long viaLongLiteral = 10L;
+```
+
+Đừng suy luận rằng “Java tự boxing” thì mọi kiểu số được chuyển đổi qua lại. `Integer`, `Long`, `Double` là **những lớp khác nhau**; autoboxing dùng cặp wrapper tương ứng với kiểu primitive cụ thể.
+
+### 6.1. Chuyển đổi wrapper thành một primitive lớn hơn
+
+```java
+Integer age = 25;
+long ageAsLong = age;       // Unboxing Integer -> int, widening -> long.
+double ageAsDouble = age;   // Unboxing Integer -> int, widening -> double.
+```
+
+Cả hai phép gán hợp lệ; nếu `age == null`, quá trình unboxing vẫn ném `NullPointerException` **trước** khi thực hiện widening.
+
+### 6.2. Chuyển đổi chuỗi là thao tác khác
+
+```java
+int parsed = Integer.parseInt("42");   // String -> int.
+Integer parsedWrapper = Integer.valueOf("42"); // String -> Integer.
+String text = String.valueOf(42);     // int -> String.
+
+// Integer invalid = "42";           // Không có autoboxing String -> Integer.
+```
+
+`parseInt` và `valueOf(String)` có thể ném `NumberFormatException` nếu chuỗi không hợp lệ. Việc phân tích văn bản là logic API rõ ràng, không thuộc cơ chế autoboxing/unboxing.
+
+## 7. Thứ tự chọn overload: widening trước boxing trong trường hợp phù hợp
+
+Nếu tồn tại nhiều phương thức cùng tên, boxing có thể ảnh hưởng đến **overload resolution**. Java chọn một phương thức ở thời điểm biên dịch theo các pha kiểm tra khả năng áp dụng; với lời gọi thông thường, một overload phù hợp bằng chuyển đổi nguyên thủy rộng hơn có thể được xét trước overload cần boxing.
+
+```java
+public class OverloadBoxingDemo {
+    static void show(long value) {
+        System.out.println("long");
+    }
+
+    static void show(Integer value) {
+        System.out.println("Integer");
+    }
+
+    public static void main(String[] args) {
+        show(10);                   // long: int -> long.
+        show(Integer.valueOf(10));  // Integer: khớp chính xác.
+    }
+}
+```
+
+Kết quả:
 
 ```text
-boxed=42, unboxed=42
-43
+long
 Integer
-30
-1 -> 2
-ready
-Integer
-widened=42
-longBoxed=42
-1
-null cannot unbox
-false
-true
 ```
 
-Các điểm cần đối chiếu:
+Ở `show(10)`, `int` có thể chuyển widening sang `long` ngay trong pha không cần boxing. Vì vậy Java chọn `show(long)` trước khi xét nhu cầu boxing để gọi `show(Integer)`.
 
-1. Phép gán thực hiện hai chiều chuyển đổi tương ứng.
-2. Lời gọi `increment(42)` boxing đối số, rồi phép cộng trong thân hàm unboxing nó.
-3. `boxedResult` trả về lớp bao dù tham số đầu vào là `int`.
-4. Collection nhận các lớp bao và phép tính lấy lại giá trị nguyên thủy.
-5. Tăng biến lớp bao không sửa đối tượng cũ mà biến `old` đang tham chiếu.
-6. `if` dùng giá trị `Boolean` qua unboxing.
-7. Gán `10` cho `Number` không đổi lớp bao thực tế thành một kiểu khác ngoài `Integer`.
-8. Unboxing rồi mở rộng sang `long` là một chuỗi chuyển đổi được phép.
-9. Literal `42L` đã có kiểu `long` trước khi boxing thành `Long`.
-10. Hằng số phù hợp được gán cho `Byte`; truyền biến `Byte` cho `readByte` hợp lệ.
-11. Unboxing `null` được bắt chỉ để tiếp tục minh họa.
-12. So sánh với `Boolean.TRUE` không cần unboxing giá trị thiếu.
-13. Hai lớp bao cùng giá trị được so sánh bằng `Objects.equals`, không dựa vào danh tính tham chiếu.
+**Không nên quá phụ thuộc vào overload gần giống nhau giữa primitive và wrapper** trong API công khai, nhất là khi người gọi có thể truyền `null` hoặc khi API còn có varargs. Hãy viết chữ ký thể hiện rõ mục đích và thử các lời gọi phổ biến với kiểu cụ thể.
 
-Trong mã ứng dụng, nên xử lý giá trị thiếu theo hợp đồng trước khi tính toán, thay vì dùng việc bắt `NullPointerException` làm luồng xử lý thông thường.
+## 8. Rủi ro quan trọng nhất: unboxing `null` gây `NullPointerException`
 
-## 9. Cách áp dụng và lỗi thường gặp
+Wrapper có thể nhận `null`; primitive thì không. Unboxing một tham chiếu `null` không có giá trị để lấy ra và làm chương trình ném `NullPointerException`.
 
-Ưu tiên kiểu nguyên thủy khi dữ liệu luôn có giá trị và thuật toán trực tiếp tính toán trên giá trị ấy. Dùng lớp bao khi cần tương tác với API tham chiếu/generic hoặc khi việc biểu diễn trạng thái thiếu bằng `null` là một lựa chọn đã được thiết kế rõ.
+```java
+Integer count = null;
 
-Boxing có thể liên quan đến đối tượng, lưu tham chiếu và công việc unboxing. Chi phí thực tế còn phụ thuộc việc tái sử dụng đối tượng và tối ưu của JVM. Không khẳng định mỗi phép gán lớp bao luôn cấp phát một đối tượng mới, cũng không tối ưu dựa trên một con số bộ nhớ cố định cho mọi JVM.
+// int actual = count; // Biên dịch được, nhưng ném NullPointerException.
+// int next = count + 1; // Cũng ném NullPointerException khi unboxing.
+```
 
-Những lỗi cần tránh:
+Tương tự với logic:
 
-- Nghĩ `Integer` và `int` là cùng một kiểu.
-- Quên unboxing trong phép cộng, tăng giảm, điều kiện hoặc so sánh với số nguyên thủy.
-- Tưởng `null` tự trở thành `0` hoặc `false`.
-- Mong mọi lớp bao số tự chuyển qua lại.
-- Dùng `==` để kiểm tra giá trị của hai tham chiếu lớp bao.
-- Mong Java tự boxing toàn bộ mảng.
-- Dựa vào boxing để bỏ qua các ràng buộc của generic hoặc overload.
+```java
+Boolean approved = null;
 
-## 10. Tự kiểm tra
+// if (approved) { ... } // Ném NullPointerException.
+```
 
-1. Đánh dấu các bước boxing/unboxing trong `Integer x = 7; int y = x + 1;`.
-2. Vì sao `Integer old = count; count++;` không làm `old` tăng theo?
-3. Viết một hàm nhận `Boolean` có thể thiếu và xử lý rõ ba trạng thái `true`, `false`, `null` mà không unboxing nhầm.
-4. So sánh `Number n = 10;`, `long x = Integer.valueOf(10);` và `Long y = 10;`. Hai câu đầu có những bước chuyển đổi nào, câu cuối sai ở đâu?
-5. Vì sao `Byte small = 1` có thể hợp lệ, nhưng `readByte(1)` không hợp lệ với chữ ký trong bài?
-6. Tạo một danh sách `Integer` chứa `null`, rồi phân biệt đọc vào biến `Integer` và đọc vào biến `int`.
-7. Giải thích vì sao kết quả so sánh tham chiếu của một vài số nhỏ không phải cơ sở để dùng `==` cho mọi lớp bao.
+### 8.1. Đọc giá trị từ `Map`
 
-## Tài liệu đối chiếu
+`Map.get(key)` có thể trả `null` nếu không có ánh xạ cho khóa hoặc nếu bản đồ cho phép giá trị `null` ở khóa đó.
 
-- [Java Language Specification — Boxing Conversion (§5.1.7)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.7): chuyển từ kiểu nguyên thủy sang lớp bao.
-- [Java Language Specification — Unboxing Conversion (§5.1.8)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.8): chiều chuyển ngược và lỗi khi tham chiếu là `null`.
-- [Java Language Specification — Assignment Contexts (§5.2)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.2): các chuỗi chuyển đổi trong phép gán, bao gồm hằng số phù hợp.
-- [Java Language Specification — Invocation Contexts (§5.3)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.3): chuyển đổi khi truyền đối số.
-- [Java API — Integer.valueOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html#valueOf(int)): tạo hoặc tái sử dụng giá trị lớp bao.
-- [Java API — Boolean](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Boolean.html): lớp bao của `boolean`.
+```java
+import java.util.HashMap;
+import java.util.Map;
+
+Map<String, Integer> counts = new HashMap<>();
+counts.put("java", 3);
+
+Integer existing = counts.get("java");  // 3.
+Integer missing = counts.get("kotlin"); // null.
+
+int safe = (missing == null) ? 0 : missing;
+System.out.println(safe); // 0.
+
+// int unsafe = counts.get("kotlin"); // Ném NullPointerException.
+```
+
+Với dữ liệu bảo đảm **không có mapping `null`**, `getOrDefault` là một lựa chọn tiện lợi:
+
+```java
+int count = counts.getOrDefault("kotlin", 0);
+```
+
+**Lưu ý quan trọng:** `Map.getOrDefault` trả giá trị đã ánh xạ nếu khóa tồn tại, kể cả khi giá trị đó là `null` ở implementation cho phép `null`. Trong trường hợp ấy, lời gán kết quả vào `int` vẫn ném `NullPointerException`. Không nên xem `getOrDefault` là phép lọc `null` tổng quát.
+
+Nếu dữ liệu có thể thiếu, hãy quyết định rõ chính sách: dùng giá trị mặc định, trả wrapper để caller xử lý thiếu, hoặc báo lỗi. Đừng dựa vào unboxing tự động để quyết định thay bạn.
+
+### 8.2. Với `Boolean`, so sánh an toàn khi nullable
+
+```java
+Boolean enabled = null;
+
+if (Boolean.TRUE.equals(enabled)) {
+    System.out.println("Enabled");
+} else {
+    System.out.println("Not explicitly enabled");
+}
+```
+
+`Boolean.TRUE.equals(enabled)` không unboxing biến nullable. Nó chỉ trả `true` khi `enabled` là đối tượng `Boolean.TRUE`. Cách này phù hợp khi `null` có nghĩa “chưa xác định” hoặc “không bật rõ ràng”. Nếu `null` có ý nghĩa nghiệp vụ riêng, phải xử lý rõ ba trạng thái thay vì gộp nó với `false`.
+
+### 8.3. Toán tử ba ngôi cũng có thể unboxing
+
+```java
+Integer maybe = null;
+boolean useValue = true;
+
+// Integer result = useValue ? maybe : 0;
+// Có thể ném NullPointerException: biểu thức số cần unbox maybe.
+```
+
+Ngữ cảnh ở đây là **biểu thức điều kiện số**. Vì một nhánh là `int` và nhánh kia là `Integer`, quy tắc kiểu của toán tử `?:` có thể yêu cầu unboxing nhánh `Integer` ngay cả khi biến nhận kết quả là `Integer`. Nếu muốn giữ nguyên ý nghĩa nullable, cần thiết kế các nhánh và kiểu đích một cách tường minh; nếu muốn thay `null` bằng mặc định, hãy kiểm tra `null` trước:
+
+```java
+Integer maybe = null;
+int safe = (maybe == null) ? 0 : maybe;
+```
+
+## 9. `==` và `equals`: giá trị khác danh tính đối tượng
+
+Với hai biến primitive, `==` so sánh **giá trị**. Với hai tham chiếu wrapper (ví dụ hai `Integer`), `==` so sánh **danh tính tham chiếu**, không so sánh giá trị số.
+
+```java
+int a = 1000;
+int b = 1000;
+System.out.println(a == b); // true: so sánh hai int.
+
+Integer x = 1000;
+Integer y = 1000;
+
+System.out.println(x.equals(y)); // true: cùng giá trị Integer.
+// x == y so sánh tham chiếu; không nên dùng để so giá trị.
+```
+
+Java bảo đảm một số trường hợp boxing các hằng có giá trị nhỏ sẽ dùng các tham chiếu đồng nhất theo đặc tả; các triển khai có thể tái sử dụng thêm đối tượng wrapper. Vì vậy, một số thử nghiệm với số nhỏ thấy `a == b` là `true` không tạo thành quy tắc chung cho so sánh wrapper. **Không dùng `==` giữa hai `Integer` để kiểm tra bằng nhau về giá trị.**
+
+### 9.1. So sánh wrapper đúng cách
+
+```java
+Integer left = 1000;
+Integer right = 1000;
+
+boolean sameValue = left.equals(right);             // true.
+boolean nullSafe = java.util.Objects.equals(left, right); // true.
+```
+
+`Objects.equals(a, b)` hữu ích nếu một hoặc cả hai wrapper có thể là `null`. `left.equals(right)` sẽ ném `NullPointerException` nếu `left` là `null`.
+
+### 9.2. So sánh wrapper với primitive có thể gây unboxing
+
+```java
+Integer boxed = 15;
+int raw = 15;
+
+System.out.println(boxed == raw); // true: boxed được unboxing thành int.
+```
+
+Đây là **quy tắc khác** với `Integer == Integer`. Nếu `boxed == null`, phép so sánh với `int` có thể ném `NullPointerException` vì cần unboxing.
+
+### 9.3. `equals` không tự chuẩn hóa mọi kiểu số
+
+```java
+Integer intValue = 10;
+Long longValue = 10L;
+
+System.out.println(intValue.equals(longValue)); // false.
+```
+
+Hai wrapper khác lớp dù biểu diễn cùng trị số vẫn không nhất thiết được `equals` xem là bằng nhau. Khi cần so sánh số khác kiểu, hãy chọn cách chuẩn hóa an toàn theo miền giá trị của ứng dụng, chẳng hạn chuyển sang cùng primitive khi phù hợp và xem xét mất mát độ chính xác.
+
+## 10. Wrapper là immutable; `++`, phép cộng và gán lại
+
+Autoboxing giúp đoạn sau trông giống phép tăng `int`:
+
+```java
+Integer counter = 0;
+counter++;
+System.out.println(counter); // 1.
+```
+
+Về mặt ngữ nghĩa, thao tác này cần lấy giá trị `int` từ wrapper, tăng giá trị primitive, rồi tạo/lấy tham chiếu wrapper cho kết quả và **gán lại** biến `counter`. Nó không sửa trạng thái của đối tượng `Integer` ban đầu.
+
+Điều đó dẫn đến hai lưu ý:
+
+1. `Integer counter = null; counter++;` ném `NullPointerException` do unboxing `null`.
+2. `Integer counter` dùng trong nhiều luồng với `counter++` **không** tự trở thành bộ đếm nguyên tử hoặc an toàn luồng. Có nhiều bước đọc, tính toán, ghi tham chiếu; boxing không cung cấp đồng bộ.
+
+Nếu thực sự cần đếm chia sẻ giữa các luồng, cân nhắc API như `java.util.concurrent.atomic.AtomicInteger` hoặc `LongAdder` tùy nhu cầu. Với biến đếm cục bộ không cần biểu diễn `null`, `int` hoặc `long` thường đơn giản và rõ nghĩa hơn.
+
+## 11. Mảng primitive, mảng wrapper và `Arrays.asList`
+
+Boxing áp dụng cho **giá trị riêng lẻ** ở các ngữ cảnh chuyển đổi thích hợp; nó không tự động chuyển đổi cả mảng `int[]` thành `Integer[]`.
+
+```java
+int[] raw = {1, 2, 3};
+
+// Integer[] boxedArray = raw; // Lỗi biên dịch.
+// List<Integer> boxedList = Arrays.asList(raw); // Lỗi biên dịch.
+```
+
+Ví dụ sau có thể gây bất ngờ:
+
+```java
+import java.util.Arrays;
+import java.util.List;
+
+int[] values = {1, 2, 3};
+List<int[]> oneArray = Arrays.asList(values);
+
+System.out.println(oneArray.size()); // 1.
+System.out.println(oneArray.get(0).length); // 3.
+```
+
+`Arrays.asList(values)` ở đây tạo một danh sách có **một phần tử là cả mảng `int[]`**, bởi bản thân `int[]` là kiểu tham chiếu hợp lệ cho generic. Nó không boxing từng phần tử của mảng.
+
+### 11.1. Chuyển mảng primitive thành danh sách wrapper khi thật sự cần
+
+Trong Java 8+ có thể dùng primitive Stream:
+
+```java
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
+
+int[] source = {1, 2, 3};
+List<Integer> boxedValues = Arrays.stream(source)
+        .boxed()
+        .collect(Collectors.toList());
+
+System.out.println(boxedValues); // [1, 2, 3]
+```
+
+`Arrays.stream(source)` tạo `IntStream` xử lý `int`; `boxed()` chuyển thành `Stream<Integer>`. Đây là cách viết tường minh, phù hợp khi API đích cần `List<Integer>`.
+
+Ngược lại, khi muốn thu về `int[]`:
+
+```java
+List<Integer> values = Arrays.asList(1, 2, 3);
+int[] rawValues = values.stream()
+        .mapToInt(Integer::intValue)
+        .toArray();
+```
+
+`mapToInt` unboxing từng phần tử. Nếu danh sách chứa `null`, method reference `Integer::intValue` sẽ gây `NullPointerException` khi gặp phần tử đó.
+
+## 12. Chi phí hiệu năng và lựa chọn kiểu
+
+Lợi ích của wrapper là tham gia vào API cần kiểu tham chiếu và biểu diễn được `null`. Đổi lại, so với mã thuần primitive, boxing/unboxing có thể gây thêm:
+
+- Công việc chuyển đổi và thao tác trên đối tượng wrapper.
+- Phân bổ hoặc sử dụng lại đối tượng wrapper tùy giá trị và tối ưu hóa của JVM.
+- Lưu trữ tham chiếu thay vì các giá trị primitive trực tiếp trong một số cấu trúc dữ liệu.
+- Rủi ro unboxing `null` trên các đường xử lý ít gặp.
+
+JVM hiện đại có nhiều tối ưu hóa, nên **không thể kết luận mọi phép boxing đều tạo ra một đối tượng mới, hoặc mọi đoạn mã wrapper đều chậm một cách đáng kể**. Đánh giá hiệu năng phải dựa trên nhu cầu thực và phép đo phù hợp.
+
+### 12.1. Vòng lặp tính toán nhiều lần
+
+```java
+long primitiveTotal = 0;
+for (int i = 0; i < 1_000_000; i++) {
+    primitiveTotal += i;
+}
+```
+
+Khi không cần giá trị nullable hay giao diện generic, dùng `int`/`long` trực tiếp giúp tránh phần phức tạp của wrapper trong mã tính toán.
+
+Đối với dữ liệu đã ở dạng `List<Integer>`, đọc ra `int` thường hợp lý:
+
+```java
+List<Integer> values = Arrays.asList(2, 4, 6);
+long sum = 0;
+for (int value : values) { // Unboxing mỗi phần tử.
+    sum += value;
+}
+```
+
+Nếu khối lượng xử lý lớn, có thể xem xét API primitive Stream:
+
+```java
+int total = java.util.stream.IntStream.rangeClosed(1, 100).sum();
+System.out.println(total); // 5050.
+```
+
+`IntStream` xử lý `int` và tránh bắt buộc có `Stream<Integer>` ở mọi bước của pipeline. Tuy nhiên, việc chọn stream hay vòng lặp vẫn tùy độ rõ ràng và yêu cầu hiệu năng của ứng dụng.
+
+## 13. Những bẫy khác cần biết
+
+### 13.1. `List.remove(int)` và `List.remove(Object)`
+
+`List<Integer>` có hai overload liên quan:
+
+- `remove(int index)`: xóa phần tử ở **vị trí** chỉ định.
+- `remove(Object value)`: xóa phần tử có **giá trị bằng** đối tượng cung cấp.
+
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+List<Integer> values = new ArrayList<>(Arrays.asList(10, 20, 30));
+values.remove(1);                 // Chọn remove(int): xóa phần tử tại index 1.
+System.out.println(values);       // [10, 30]
+
+values.remove(Integer.valueOf(10)); // Chọn remove(Object): xóa giá trị 10.
+System.out.println(values);         // [30]
+```
+
+Việc có autoboxing không làm Java tự hiểu `remove(1)` là “xóa giá trị Integer 1”. Cần xác định rõ overload muốn gọi và dùng đối số wrapper khi xóa theo giá trị.
+
+### 13.2. Overflow không biến mất khi boxing
+
+```java
+Integer max = Integer.MAX_VALUE;
+Integer overflow = max + 1; // Unbox, cộng theo int, boxing lại.
+
+System.out.println(overflow); // -2147483648.
+```
+
+Boxing không đổi giới hạn `int` và không tự phát hiện tràn số. Nếu nghiệp vụ không cho phép overflow, hãy cân nhắc `Math.addExact` hoặc kiểu số phù hợp. `Math.addExact` ném `ArithmeticException` khi phép cộng bị tràn.
+
+### 13.3. Không đồng nhất “wrapper có giá trị” với “wrapper khác null”
+
+```java
+Integer zero = 0;
+Integer absent = null;
+
+System.out.println(zero == null);   // false.
+System.out.println(absent == null); // true.
+```
+
+`0` là một giá trị hợp lệ; `null` là trạng thái thiếu tham chiếu. Khi thiết kế DTO, dữ liệu từ database hoặc kết quả tra cứu, chỉ dùng `Integer` nullable nếu trạng thái “chưa biết/không có” thật sự cần thiết và đã có quy ước xử lý rõ ràng.
+
+## 14. Ví dụ tổng hợp có thể chạy: thống kê lượt truy cập
+
+Chương trình Java 8+ sau đây dùng autoboxing ở `List<Integer>` và `Map<String, Integer>`, tránh unboxing `null` và sử dụng `Map.merge` để cập nhật số lần xuất hiện:
+
+```java
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public class BoxingUnboxingDemo {
+    static int sumIgnoringNull(List<Integer> numbers) {
+        int sum = 0;
+        for (Integer number : numbers) {
+            if (number != null) {
+                sum += number; // Integer -> int.
+            }
+        }
+        return sum;
+    }
+
+    static void record(Map<String, Integer> counts, String label) {
+        counts.merge(label, 1, Integer::sum);
+        // 1 được boxing thành Integer để đưa vào map;
+        // Integer::sum nhận hai int và trả int; Java chuyển đổi khi cần.
+    }
+
+    public static void main(String[] args) {
+        int raw = 7;
+        Integer wrapped = raw; // Boxing.
+        int restored = wrapped; // Unboxing.
+
+        List<Integer> scores = Arrays.asList(2, null, 3);
+        int safeTotal = sumIgnoringNull(scores);
+
+        Map<String, Integer> visits = new HashMap<>();
+        record(visits, "java");
+        record(visits, "java");
+        record(visits, "generics");
+
+        int javaCount = visits.getOrDefault("java", 0);
+        Integer missing = visits.get("absent");
+        int missingAsZero = missing == null ? 0 : missing;
+
+        System.out.println("boxed=" + wrapped + ", unboxed=" + restored);
+        System.out.println("total=" + safeTotal);
+        System.out.println("java=" + javaCount);
+        System.out.println("absent=" + missingAsZero);
+    }
+}
+```
+
+Kết quả:
+
+```text
+boxed=7, unboxed=7
+total=5
+java=2
+absent=0
+```
+
+Lưu thành `BoxingUnboxingDemo.java` rồi biên dịch và chạy:
+
+```bash
+javac BoxingUnboxingDemo.java
+java BoxingUnboxingDemo
+```
+
+**Những điều cần quan sát:**
+
+1. `Integer wrapped = raw` và `int restored = wrapped` không cần viết `valueOf` hay `intValue`.
+2. `List<Integer>` vẫn có thể chứa `null` nếu implementation cho phép; `sumIgnoringNull` kiểm tra trước khi unboxing.
+3. `Map.merge` kết hợp các giá trị wrapper với hàm tính toán số nguyên mà không yêu cầu cast raw. Trong ví dụ, bản đồ chỉ chứa số đếm không null.
+4. `visits.get("absent")` trả `null`; mã đã đặt một mặc định rõ ràng thay vì gán trực tiếp cho `int`.
+5. Không có phép đồng nhất danh tính đối tượng wrapper bằng `==`, vì logic nghiệp vụ ở đây chỉ cần giá trị số.
+
+## 15. Lỗi phổ biến và cách sửa
+
+| Mã hoặc giả định dễ gây lỗi | Vấn đề | Hướng xử lý |
+| --- | --- | --- |
+| `Integer a = null; int b = a;` | Unboxing `null` ném `NullPointerException`. | Kiểm tra `null` hoặc thiết kế dữ liệu luôn có giá trị. |
+| `Boolean enabled = null; if (enabled) ...` | `if` cần `boolean`, phải unboxing. | Dùng chính sách nullable rõ ràng, ví dụ `Boolean.TRUE.equals(enabled)`. |
+| `Integer a = 1000, b = 1000; a == b` | `==` so danh tính wrapper, không phải bằng nhau về giá trị. | `Objects.equals(a, b)` hoặc `a.equals(b)` khi nonnull. |
+| `Long x = 10;` | Không tự động widening `int` rồi boxing sang `Long`. | `Long x = 10L;` hoặc `Long.valueOf((long) 10)`. |
+| `List<int> values` | Generic cần kiểu tham chiếu. | `List<Integer> values`. |
+| `Arrays.asList(new int[]{1,2})` được kỳ vọng có 2 phần tử `Integer` | Đầu vào là một mảng `int[]` duy nhất. | `Arrays.asList(1, 2)` hoặc `Arrays.stream(array).boxed()`. |
+| `list.remove(1)` được kỳ vọng xóa giá trị `1` | Chọn overload `remove(int index)`. | `list.remove(Integer.valueOf(1))`. |
+| `Integer counter = 0; counter++;` được kỳ vọng là bộ đếm đa luồng an toàn | Unboxing/tính toán/boxing không tạo phép cập nhật nguyên tử. | Primitive cục bộ hoặc công cụ concurrent phù hợp. |
+| Dùng `Integer` cho mọi biến tính toán | Tăng độ phức tạp và có thể tốn boxing/unboxing không cần thiết. | Dùng `int`/`long` nếu không cần nullable/generic. |
+| `Integer value = "12";` | Autoboxing không chuyển `String` thành `Integer`. | Dùng `Integer.valueOf("12")` để nhận wrapper, hoặc `Integer.parseInt("12")` để nhận primitive `int`. |
+
+Hai phương thức `Integer.parseInt(String)` và `Integer.valueOf(String)` đều thuộc lớp `Integer`, nhưng kiểu trả về lần lượt là `int` và `Integer`. Phân tích chuỗi số là thao tác riêng, không tự xảy ra thông qua autoboxing.
+
+## 16. Bài tập tự luyện có lời giải
+
+### Bài 1 — Xác định chiều chuyển đổi
+
+Cho đoạn mã:
+
+```java
+int a = 5;
+Integer b = a;
+int c = b + 2;
+Integer d = c;
+```
+
+**Đáp án:** `a -> b` là boxing; trong `b + 2` có unboxing của `b` để cộng kiểu primitive; `c -> d` là boxing. Kết quả `c` và `d` đều biểu diễn giá trị `7`.
+
+### Bài 2 — Dự đoán lỗi khi chạy
+
+```java
+Map<String, Integer> counts = new HashMap<>();
+Integer found = counts.get("missing");
+// int number = found;
+```
+
+**Đáp án:** `found` là `null` khi khóa không có; phép gán vào `int` sẽ unboxing và ném `NullPointerException`. Cần kiểm tra `null` hoặc dùng mặc định phù hợp với hợp đồng dữ liệu.
+
+### Bài 3 — Phân biệt hai overload `remove`
+
+```java
+List<Integer> values = new ArrayList<>(Arrays.asList(1, 2, 3));
+values.remove(1);
+System.out.println(values);
+```
+
+**Đáp án:** In `[1, 3]` vì `remove(1)` chọn tham số `int`, xóa phần tử tại vị trí 1 (giá trị 2). Muốn xóa phần tử có **giá trị** 1, hãy dùng `values.remove(Integer.valueOf(1))`.
+
+### Bài 4 — Chọn kiểu dữ liệu
+
+Một biến chỉ dùng làm chỉ số vòng lặp từ `0` tới `999`, không nhận `null` và không tham gia API generic. Nên dùng `int` hay `Integer`?
+
+**Đáp án:** `int` rõ ràng hơn và không cần boxing. Nếu cần lưu giá trị trong `List<Integer>`, khi đó `Integer` là kiểu phần tử generic bắt buộc.
+
+### Bài 5 — So sánh wrapper an toàn
+
+```java
+Integer left = null;
+Integer right = null;
+boolean equal = java.util.Objects.equals(left, right);
+System.out.println(equal);
+```
+
+**Đáp án:** In `true`: `Objects.equals` xử lý được cả hai tham chiếu `null`. Không nên viết `left.equals(right)` khi `left` có thể là `null`.
+
+## 17. Ghi nhớ
+
+1. **Boxing** chuyển primitive thành wrapper tương ứng; **unboxing** lấy primitive từ wrapper. Java 5 giới thiệu hai cơ chế và chúng vẫn là nền tảng trong Java hiện đại.
+2. Tám cặp tương ứng là `boolean/Boolean`, `byte/Byte`, `short/Short`, `char/Character`, `int/Integer`, `long/Long`, `float/Float`, `double/Double`.
+3. Generic như `List<Integer>` dùng kiểu tham chiếu; boxing/unboxing giúp xử lý giá trị primitive nhưng **không cho phép** `List<int>`.
+4. **Unboxing `null` ném `NullPointerException`**. Đặc biệt chú ý dữ liệu từ `Map.get`, wrapper nullable, toán tử logic và biểu thức số học.
+5. **Wrapper với wrapper dùng `equals` để so sánh giá trị**, hoặc `Objects.equals` khi có thể `null`. `==` giữa hai tham chiếu wrapper so sánh danh tính đối tượng.
+6. Boxing không thay thế widening/narrowing số, phân tích chuỗi, hay chuyển đổi mảng; kiểm tra đúng loại chuyển đổi đang diễn ra.
+7. Wrapper là immutable; `counter++` với `Integer` không tạo một phép cập nhật nguyên tử. Với tính toán thuần số học, ưu tiên primitive khi không cần nullable hoặc generic.
+
+### Tài liệu tham khảo
+
+- [Java Language Specification — Boxing Conversion, mục 5.1.7](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.7)
+- [Java Language Specification — Unboxing Conversion, mục 5.1.8](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.8)
+- [Java Language Specification — Method Invocation Expressions, mục 15.12](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12)
+- [Oracle Java Tutorials — Autoboxing and Unboxing](https://docs.oracle.com/javase/tutorial/java/data/autoboxing.html)
+- [Java SE API — Integer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html)
+- [Java SE API — Map](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html)

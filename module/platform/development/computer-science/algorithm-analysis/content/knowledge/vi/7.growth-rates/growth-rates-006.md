@@ -1,375 +1,504 @@
 # Dùng giới hạn tỉ số để xác định quan hệ tăng trưởng
 
-Khi cần so sánh hai hàm chi phí, ta thường muốn biết hàm nào tăng nhanh hơn, chúng có cùng bậc tăng trưởng hay một hàm trở nên không đáng kể so với hàm kia. Thay vì chỉ nhìn công thức, ta có thể xét giới hạn tỉ số của chúng.
+Khi phân tích thuật toán, ta thường cần so sánh hai hàm chi phí để biết hàm nào tăng nhanh hơn khi kích thước đầu vào lớn dần. Chẳng hạn, một thuật toán có thời gian \(n\log n\), thuật toán khác có thời gian \(n^{1.2}\). Với đầu vào nhỏ, hằng số cài đặt có thể làm kết quả đo thực tế khác dự đoán; khi \(n\) đủ lớn, quan hệ tăng trưởng cho biết xu hướng của hai hàm.
 
-Giả sử `f(n)` và `g(n)` là các hàm không âm, và `g(n) > 0` với mọi `n` đủ lớn. Khi giới hạn
+Một công cụ trực tiếp để so sánh là **giới hạn tỉ số**. Thay vì nhìn riêng từng hàm, ta xét tỉ số \(f(n)/g(n)\) khi \(n\) tiến đến vô hạn. Giới hạn của tỉ số cho biết hai hàm cùng bậc, một hàm nhỏ hơn hẳn, hay một hàm lớn hơn hẳn theo nghĩa tiệm cận. Khi tính giới hạn khó, có thể dùng các quy tắc giới hạn, quy tắc L'Hôpital hoặc tỉ số của hai số hạng liên tiếp.
 
-\[
-L=\lim_{n\to\infty}\frac{f(n)}{g(n)}
-\]
+Bài học thuộc chương **Tốc độ tăng trưởng** của học phần phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán. Nội dung đặt việc so sánh hàm chi phí trong bối cảnh đánh giá thuật toán theo quy mô đầu vào. Sau bài học, người học có thể:
 
-tồn tại, giá trị của `L` cho biết quan hệ tăng trưởng giữa hai hàm. Nếu `L = 0`, `f` tăng chậm hơn `g` theo nghĩa nghiêm ngặt. Nếu `L` là một hằng số dương hữu hạn, hai hàm cùng bậc. Nếu `L = +∞`, `f` tăng nhanh hơn `g` theo nghĩa nghiêm ngặt.
+- Dùng giới hạn \(f(n)/g(n)\) để so sánh tốc độ tăng của hai hàm không âm.
+- Suy ra quan hệ \(o\), \(O\), \(\Omega\) và \(\Theta\) từ giới hạn tỉ số.
+- Áp dụng các quy tắc giới hạn và quy tắc L'Hôpital trong những điều kiện phù hợp.
+- So sánh đa thức, logarit, hàm mũ và giai thừa bằng giới hạn hoặc biến đổi logarit.
+- Dùng tỉ số các số hạng liên tiếp để nghiên cứu một số dãy tăng trưởng.
+- Nhận biết trường hợp giới hạn tỉ số bằng 1 hoặc không tồn tại và tránh kết luận quá mức.
 
-Phương pháp này là một công cụ quan trọng khi phân tích tính đúng đắn về mặt chi phí, thời gian và bộ nhớ của thuật toán. Nó giúp so sánh các hàm đa thức, logarit, hàm mũ và giai thừa, đồng thời cho biết thành phần nào chi phối tổng chi phí khi kích thước đầu vào tăng.
+## 1. So sánh hai hàm chi phí bằng tỉ số
 
-## 1. Định lý so sánh bằng giới hạn tỉ số
-
-Cho `f(n) ≥ 0` và `g(n) > 0` từ một ngưỡng trở đi. Nếu giới hạn tỉ số tồn tại, ta có ba trường hợp chính:
-
-### Giới hạn bằng 0
-
-Nếu:
+Giả sử \(f(n)\) và \(g(n)\) là hai hàm không âm và \(g(n)>0\) khi \(n\) đủ lớn. Xét:
 
 \[
-\lim_{n\to\infty}\frac{f(n)}{g(n)}=0,
+R(n)=\frac{f(n)}{g(n)}
 \]
 
-thì:
+Nếu giới hạn của \(R(n)\) tồn tại trong tập số thực mở rộng, ta có ba trường hợp chính:
+
+| Giới hạn tỉ số | Quan hệ tăng trưởng | Ý nghĩa |
+|---|---|---|
+| \(\lim_{n\to\infty}R(n)=0\) | \(f(n)=o(g(n))\) | \(f\) tăng chậm hơn hẳn \(g\) |
+| \(\lim_{n\to\infty}R(n)=c\), \(0<c<\infty\) | \(f(n)=\Theta(g(n))\) | Hai hàm cùng bậc tăng |
+| \(\lim_{n\to\infty}R(n)=+\infty\) | \(f(n)=\omega(g(n))\) | \(f\) tăng nhanh hơn hẳn \(g\) |
+
+Trong trường hợp thứ nhất, vì tỉ số tiến về 0 nên với mọi hằng số \(\varepsilon>0\), từ một ngưỡng đủ lớn ta có \(f(n)\leq\varepsilon g(n)\). Do đó \(f=O(g)\), và quan hệ mạnh hơn là \(f=o(g)\).
+
+Trong trường hợp thứ hai, tỉ số tiến đến một hằng số dương. Chọn hai hằng số dương \(c_1,c_2\) nằm hai phía của giới hạn, ta có:
 
 \[
-\boxed{f(n)=o(g(n))}.
+c_1g(n)\leq f(n)\leq c_2g(n)
 \]
 
-Điều này cũng kéo theo `f(n) = O(g(n))`. Hàm `f` trở nên nhỏ tùy ý so với `g` khi `n` đủ lớn.
+khi \(n\) đủ lớn. Đây chính là định nghĩa của \(f=\Theta(g)\).
 
-### Giới hạn là hằng số dương hữu hạn
+Trong trường hợp thứ ba, tỉ số \(f(n)/g(n)\) tăng không giới hạn. Khi đó \(g(n)/f(n)\to0\), nên \(g=o(f)\), hay tương đương \(f=\omega(g)\).
 
-Nếu:
+Các kết luận trên giả sử hàm chi phí không âm và mẫu số dương từ một ngưỡng trở đi. Điều kiện này phù hợp với số phép toán, thời gian và bộ nhớ. Nếu hàm có thể đổi dấu hoặc mẫu số bằng 0 vô hạn lần, cần xét miền xác định và định nghĩa quan hệ tiệm cận cẩn thận hơn.
+
+## 2. Liên hệ với O, Ω, Θ và o, ω
+
+Các ký hiệu tiệm cận có thể được hiểu thông qua tỉ số:
+
+- \(f=O(g)\) nếu tỉ số \(f/g\) bị chặn trên bởi một hằng số từ một ngưỡng đủ lớn.
+- \(f=\Omega(g)\) nếu tỉ số \(f/g\) bị chặn dưới bởi một hằng số dương từ một ngưỡng đủ lớn.
+- \(f=\Theta(g)\) nếu đồng thời có cận trên và cận dưới như trên.
+- \(f=o(g)\) nếu \(f/g\to0\).
+- \(f=\omega(g)\) nếu \(f/g\to+\infty\), với các hàm không âm đang xét.
+
+Vì vậy:
 
 \[
-\lim_{n\to\infty}\frac{f(n)}{g(n)}=c,
-\qquad 0<c<\infty,
+f=o(g)\Rightarrow f=O(g)
 \]
-
-thì:
 
 \[
-\boxed{f(n)=\Theta(g(n))}.
+f=\omega(g)\Rightarrow f=\Omega(g)
 \]
-
-Hai hàm có cùng bậc tăng trưởng. Tỷ số tiến tới một hằng số dương, nên từ một điểm đủ lớn, `f` và `g` chặn nhau theo hai phía bởi các hệ số hằng số dương.
-
-### Giới hạn tiến tới vô hạn
-
-Nếu:
 
 \[
-\lim_{n\to\infty}\frac{f(n)}{g(n)}=+\infty,
+f=\Theta(g)\iff f=O(g)\ \text{và}\ f=\Omega(g)
 \]
 
-thì:
+Giới hạn tỉ số dương hữu hạn là một cách thuận tiện để chứng minh \(\Theta\), nhưng không phải cách duy nhất. Nếu giới hạn không tồn tại, ta vẫn có thể chứng minh cận trên và cận dưới bằng bất đẳng thức trực tiếp.
 
-\[
-\boxed{f(n)=\omega(g(n))}.
-\]
-
-Điều này cũng kéo theo `f(n) = Ω(g(n))`. Hàm `f` cuối cùng lớn hơn mọi bội hằng số dương của `g`.
-
-| Giới hạn của `f(n)/g(n)` | Quan hệ suy ra | Cách diễn giải |
-| --- | --- | --- |
-| `0` | `f = o(g)` | `f` tăng chậm hơn `g` nghiêm ngặt |
-| `c`, với `0 < c < ∞` | `f = Θ(g)` | Hai hàm cùng bậc tăng trưởng |
-| `+∞` | `f = ω(g)` | `f` tăng nhanh hơn `g` nghiêm ngặt |
-
-Các kết luận này giả định các hàm chi phí không âm và mẫu số dương từ một điểm trở đi. Nếu giới hạn không tồn tại, ta không thể áp dụng bảng trên một cách máy móc; cần xét trực tiếp các cận hoặc dùng công cụ khác.
-
-## 2. Ví dụ: so sánh hai đa thức
+### Ví dụ: hai đa thức cùng bậc
 
 Xét:
 
 \[
-f(n)=4n^3+7n^2+2n,
-\qquad g(n)=n^3.
+f(n)=3n^2+5n+7,\qquad
+g(n)=n^2-2
 \]
 
-Ta lập tỉ số:
+Với \(n\) đủ lớn, \(g(n)>0\). Chia cả tử và mẫu cho \(n^2\):
 
 \[
-\begin{aligned}
 \lim_{n\to\infty}\frac{f(n)}{g(n)}
-&=\lim_{n\to\infty}\frac{4n^3+7n^2+2n}{n^3}\\
-&=\lim_{n\to\infty}\left(4+\frac7n+\frac2{n^2}\right)\\
-&=4.
-\end{aligned}
+=\lim_{n\to\infty}
+\frac{3+5/n+7/n^2}{1-2/n^2}
+=3
 \]
 
-Giới hạn là hằng số dương, do đó:
+Giới hạn bằng 3, là hằng số dương hữu hạn. Do đó:
 
 \[
-4n^3+7n^2+2n=\Theta(n^3).
+3n^2+5n+7=\Theta(n^2-2)=\Theta(n^2)
 \]
 
-Ví dụ này cũng giải thích vì sao các hạng bậc thấp hơn không làm thay đổi bậc của một đa thức khi hệ số của hạng bậc cao nhất khác 0.
+Hệ số 3 và các số hạng bậc thấp không làm thay đổi bậc tăng trưởng.
 
-## 3. Ví dụ: so sánh logarit với lũy thừa
+## 3. So sánh các đa thức bằng hệ số bậc cao nhất
 
-Xét:
+Với hai đa thức:
 
 \[
-f(n)=n\log n,
-\qquad g(n)=n^{3/2}.
+f(n)=a_dn^d+\cdots+a_1n+a_0
 \]
-
-Tỉ số là:
 
 \[
-\frac{f(n)}{g(n)}=\frac{\log n}{\sqrt n}.
+g(n)=b_kn^k+\cdots+b_1n+b_0
 \]
 
-Ta biết logarit tăng chậm hơn mọi lũy thừa dương của `n`, nên:
+giả sử \(a_d,b_k>0\). Khi \(n\to\infty\), các số hạng bậc thấp hơn trở nên không đáng kể so với số hạng bậc cao nhất.
 
-\[
-\lim_{n\to\infty}\frac{\log n}{\sqrt n}=0.
-\]
-
-Suy ra:
-
-\[
-n\log n=o(n^{3/2}).
-\]
-
-Điều đó có nghĩa là khi đầu vào đủ lớn, thành phần `n log n` nhỏ hơn tùy ý so với `n` mũ `3/2`, dù cả hai đều tăng không giới hạn.
-
-## 4. Ví dụ: so sánh hàm mũ với đa thức
-
-Xét:
-
-\[
-f(n)=2^n,
-\qquad g(n)=n^{10}.
-\]
-
-Tỉ số cần xét là:
-
-\[
-a_n=\frac{2^n}{n^{10}}.
-\]
-
-Ta có:
-
-\[
-\frac{a_{n+1}}{a_n}
-=2\left(\frac{n}{n+1}\right)^{10}
-\longrightarrow 2.
-\]
-
-Vì giới hạn của tỉ số liên tiếp lớn hơn `1`, tồn tại một ngưỡng mà từ đó `aₙ₊₁/aₙ` luôn lớn hơn một hằng số `q > 1`. Do đó `aₙ` tăng ít nhất theo cấp số nhân kể từ ngưỡng ấy và tiến tới vô hạn. Suy ra:
-
-\[
-2^n=\omega(n^{10}).
-\]
-
-Đây là cách dùng tỉ số liên tiếp để chứng minh một dãy tiến tới vô hạn. Nó khác với định lý so sánh hai hàm bằng giới hạn `f(n)/g(n)`, nhưng có thể hỗ trợ khi giới hạn trực tiếp khó tính.
-
-## 5. Ví dụ: so sánh giai thừa với hàm mũ
-
-Với một hằng số `c > 0`, xét:
-
-\[
-a_n=\frac{n!}{c^n}.
-\]
-
-Tỉ số hai số hạng liên tiếp là:
-
-\[
-\frac{a_{n+1}}{a_n}=\frac{n+1}{c}.
-\]
-
-Khi `n` đủ lớn, tỷ số này lớn hơn `2`. Vì vậy, từ một điểm trở đi, mỗi số hạng lớn hơn ít nhất hai lần số hạng trước; dãy `aₙ` tiến tới vô hạn. Do đó:
-
-\[
-n!=\omega(c^n)
-\quad\text{với mọi hằng số }c>0.
-\]
-
-Giai thừa tăng nhanh hơn mọi hàm mũ có cơ số cố định. Đây là một quan hệ quan trọng khi đánh giá thuật toán vét cạn có số hoán vị hoặc số thứ tự cần xét.
-
-## 6. So sánh các biểu thức dạng đa thức nhân logarit
-
-Nhiều hàm chi phí có dạng:
-
-\[
-f(n)=n^a(\log n)^b,
-\qquad
-g(n)=n^c(\log n)^d,
-\]
-
-trong đó `a`, `b`, `c`, `d` là các hằng số thực và `n > 1`. Khi đó:
-
-\[
-\frac{f(n)}{g(n)}
-=n^{a-c}(\log n)^{b-d}.
-\]
-
-Ta xét theo thứ tự:
-
-1. Nếu `a < c`, lũy thừa âm của `n` chi phối mọi lũy thừa logarit cố định, nên `f = o(g)`.
-2. Nếu `a > c`, lũy thừa dương của `n` chi phối mọi lũy thừa logarit cố định, nên `f = ω(g)`.
-3. Nếu `a = c`, so sánh số mũ logarit: `b < d` thì `f = o(g)`; `b = d` thì `f = Θ(g)`; `b > d` thì `f = ω(g)`.
+- Nếu \(d=k\), giới hạn tỉ số là \(a_d/b_k\), nên \(f=\Theta(g)\).
+- Nếu \(d<k\), giới hạn tỉ số bằng 0, nên \(f=o(g)\).
+- Nếu \(d>k\), giới hạn tỉ số là \(+\infty\), nên \(f=\omega(g)\).
 
 Ví dụ:
 
 \[
-n^2\log^5 n=\omega(n^2\log^2 n),
+\frac{5n^3+2n}{7n^4+4}
+=\frac{5/n+2/n^3}{7+4/n^4}
+\longrightarrow0
 \]
 
-nhưng:
+Vì thế \(5n^3+2n=o(7n^4+4)\). Ngược lại:
 
 \[
-n\log^{100}n=o(n^{1.1}).
+\frac{7n^4+4}{5n^3+2n}\longrightarrow+\infty
 \]
 
-Số mũ logarit lớn vẫn không vượt được một lũy thừa dương cố định của `n` khi `n` tiến tới vô hạn.
+Đối với đa thức, so sánh bậc cao nhất thường nhanh hơn khai triển giới hạn đầy đủ. Tuy nhiên, phương pháp này chỉ áp dụng trực tiếp khi biểu thức thực sự là đa thức và hệ số dẫn đầu không triệt tiêu.
 
-## 7. Dùng quy tắc L'Hôpital khi phù hợp
+## 4. So sánh logarit và lũy thừa
 
-Với các hàm thực liên tục và khả vi, đôi khi có thể tính giới hạn tỉ số bằng quy tắc L'Hôpital. Nếu tử và mẫu cùng tiến tới `0` hoặc cùng tiến tới vô hạn, đồng thời các điều kiện khả vi và mẫu đạo hàm khác 0 được thỏa mãn trong một lân cận thích hợp, ta có thể xét:
+Các hàm logarit tăng chậm hơn mọi lũy thừa dương của \(n\). Với \(a>0\) và \(p\) cố định:
 
 \[
-\lim_{x\to\infty}\frac{f(x)}{g(x)}
-=\lim_{x\to\infty}\frac{f'(x)}{g'(x)}
+\lim_{n\to\infty}\frac{(\log n)^a}{n^p}=0
 \]
 
-nếu giới hạn ở vế phải tồn tại theo các điều kiện của định lý.
-
-Ví dụ, xét:
-
-\[
-\lim_{x\to\infty}\frac{\ln x}{x}.
-\]
-
-Đây là dạng `∞/∞`. Lấy đạo hàm tử và mẫu:
-
-\[
-\lim_{x\to\infty}\frac{1/x}{1}=0.
-\]
-
-Vì vậy `ln n = o(n)`.
-
-L'Hôpital áp dụng cho hàm thực liên tục, khả vi; không được lấy đạo hàm trực tiếp một dãy rời rạc chỉ vì bài toán đang dùng biến nguyên `n`. Ta có thể mở rộng hàm sang biến thực và kiểm tra điều kiện, hoặc dùng các định lý giới hạn cho dãy. Nếu không chắc điều kiện, hãy dùng biến đổi đại số hoặc chứng minh trực tiếp.
-
-## 8. Khi giới hạn tỉ số không tồn tại
-
-Không phải mọi cặp hàm đều có giới hạn tỉ số. Việc giới hạn không tồn tại không đồng nghĩa hai hàm không thể so sánh được.
+Có thể thấy điều này bằng cách đặt \(x=\ln n\), khi đó \(n^p=e^{px}\), và tỉ số trở thành một hằng số nhân với \(x^a/e^{px}\). Hàm mũ ở mẫu tăng nhanh hơn lũy thừa ở tử.
 
 Ví dụ:
 
 \[
-f(n)=n(2+\sin n),
-\qquad g(n)=n.
-\]
-
-Tỉ số `f(n)/g(n) = 2 + sin n` không có giới hạn khi `n` tăng, nhưng luôn nằm trong đoạn `[1, 3]`. Do đó:
-
-\[
-n\le f(n)\le 3n,
-\]
-
-và suy ra:
-
-\[
-f(n)=\Theta(n).
-\]
-
-Trong trường hợp này, ta dùng trực tiếp cận trên và cận dưới thay vì quy tắc giới hạn tỉ số.
-
-Các công cụ có thể dùng khi giới hạn không tồn tại gồm:
-
-- Chứng minh tỷ số bị chặn trên để suy ra `O`.
-- Chứng minh tỷ số bị chặn dưới bởi một hằng số dương để suy ra `Ω`.
-- Kết hợp hai cận để suy ra `Θ`.
-- Dùng `lim sup` hoặc `lim inf` khi cần mô tả hành vi dao động của tỷ số.
-- Tách miền chỉ số thành các trường hợp hoặc dãy con nếu hàm có hành vi khác nhau theo từng nhóm đầu vào.
-
-## 9. Áp dụng vào tổng chi phí thuật toán
-
-Giả sử thời gian chạy được phân tích thành:
-
-\[
-T(n)=5n^2+3n\log n+20n.
-\]
-
-Để xác định thành phần chi phối, chia cho `n²`:
-
-\[
-\frac{T(n)}{n^2}
-=5+\frac{3\log n}{n}+\frac{20}{n}
-\longrightarrow 5.
+\lim_{n\to\infty}\frac{n\log n}{n^{3/2}}
+=\lim_{n\to\infty}\frac{\log n}{\sqrt n}=0
 \]
 
 Do đó:
 
 \[
-T(n)=\Theta(n^2).
+n\log n=o(n^{3/2})
 \]
 
-Các thành phần `n log n` và `n` là `o(n²)`, nên không ảnh hưởng đến bậc tăng trưởng chính. Chúng vẫn có thể ảnh hưởng thời gian thực tế với đầu vào nhỏ, nhưng khi xét xu hướng tiệm cận, hạng `n²` chi phối.
+Một cách tính bằng L'Hôpital được trình bày ở phần sau. Kết quả này giải thích vì sao thuật toán \(O(n\log n)\) có tốc độ tăng tiệm cận thấp hơn thuật toán \(O(n^{3/2})\), dù trên dữ liệu nhỏ hằng số thực nghiệm vẫn có thể ảnh hưởng thứ tự thời gian.
 
-Một ví dụ khác, giả sử hai thuật toán có thời gian chính xác theo mô hình phân tích:
+## 5. So sánh hàm mũ và đa thức
+
+Với \(a>1\) và \(k\) cố định:
 
 \[
-T_A(n)=12n\log n+30n,
-\qquad T_B(n)=n^{3/2}.
+\lim_{n\to\infty}\frac{n^k}{a^n}=0
 \]
 
-Khi đó:
+Để thấy rõ, xét logarit của tỉ số:
 
 \[
-\lim_{n\to\infty}\frac{T_A(n)}{T_B(n)}=0,
+\ln\left(\frac{n^k}{a^n}\right)
+=k\ln n-n\ln a
 \]
 
-nên `T_A = o(T_B)`. Điều này so sánh tốc độ tăng trưởng của hai hàm chi phí. Nếu ta chỉ biết hai cận trên lỏng, kết luận về thời gian chạy thực tế cần thêm cận dưới hoặc thông tin về hàm chi phí thật.
+Vì \(\ln a>0\) và \(n\) tăng nhanh hơn \(\ln n\), biểu thức tiến đến \(-\infty\). Do đó tỉ số ban đầu tiến về 0. Suy ra:
 
-## 10. Quy trình giải bài toán bằng giới hạn tỉ số
+\[
+n^k=o(a^n)
+\]
 
-Khi cần xác định quan hệ tăng trưởng giữa `f(n)` và `g(n)`, hãy làm theo các bước:
+Ví dụ, \(n^{10}=o(2^n)\). Dù \(n^{10}\) có số mũ đa thức khá lớn, hàm mũ cuối cùng vẫn vượt nó.
 
-1. Kiểm tra miền xác định và bảo đảm `g(n) > 0` từ một ngưỡng trở đi.
-2. Viết tỉ số `f(n)/g(n)` và rút gọn các thừa số chung.
-3. Nhận diện dạng giới hạn: đa thức, logarit, hàm mũ, giai thừa hoặc biểu thức kết hợp.
-4. Dùng các giới hạn cơ bản, biến đổi đại số hoặc L'Hôpital khi điều kiện phù hợp.
-5. Nếu cần, tính giới hạn tỉ số liên tiếp để chứng minh một dãy tiến về `0` hoặc vô hạn.
-6. Đọc kết quả: `0` cho `o`, hằng số dương cho `Θ`, vô hạn cho `ω`.
-7. Nếu giới hạn không tồn tại, quay lại chứng minh cận trên và cận dưới trực tiếp.
-8. Diễn giải kết quả trong bối cảnh thời gian, bộ nhớ hoặc tài nguyên đang phân tích.
+Tương tự, với \(0<a<b\):
 
-```mermaid
-flowchart TD
-    A[Chọn hai hàm f(n), g(n)] --> B[Kiểm tra g(n) dương từ một ngưỡng]
-    B --> C[Tính giới hạn f(n)/g(n)]
-    C --> D{Giới hạn tồn tại?}
-    D -->|Có, bằng 0| E[Kết luận f = o(g)]
-    D -->|Có, hằng số dương| F[Kết luận f = Theta(g)]
-    D -->|Có, vô hạn| G[Kết luận f = omega(g)]
-    D -->|Không| H[Chứng minh cận trên và cận dưới]
-    E --> I[Diễn giải quan hệ tăng trưởng]
-    F --> I
-    G --> I
-    H --> I
-```
+\[
+\frac{a^n}{b^n}=\left(\frac{a}{b}\right)^n\longrightarrow0
+\]
 
-## 11. Những lỗi thường gặp
+Vì thế \(a^n=o(b^n)\). Cơ số của hàm mũ có ảnh hưởng quyết định đến tốc độ tăng khi cơ số lớn hơn 1.
 
-- **Chỉ nhìn hệ số hoặc số hạng đầu:** phải xét toàn bộ tỉ số sau khi rút gọn, vì các hạng phụ có thể thay đổi hành vi nếu chọn sai thành phần chi phối.
-- **Nhầm giới hạn bằng hằng số 0 với cùng bậc:** giới hạn bằng `0` cho quan hệ `o`, còn cùng bậc yêu cầu giới hạn là hằng số dương hữu hạn.
-- **Nhầm giới hạn bằng vô hạn với cận trên:** nếu `f/g` tiến tới vô hạn thì `f` là `ω(g)` và `Ω(g)`, không phải `O(g)`.
-- **Quên điều kiện mẫu dương:** nếu `g(n)` bằng `0` hoặc đổi dấu vô hạn lần, phép chia và cách diễn giải có thể không hợp lệ.
-- **Dùng L'Hôpital không đúng điều kiện:** cần kiểm tra dạng giới hạn và tính khả vi; không áp dụng trực tiếp đạo hàm cho dãy rời rạc.
-- **Kết luận khi giới hạn không tồn tại:** phải dùng cận hoặc công cụ khác, không thể chọn một trong ba trường hợp chỉ bằng trực giác.
-- **Suy ra tốc độ chạy thực tế từ cận trên lỏng:** hai cận trên không nhất thiết mô tả chính xác thời gian chạy; cần biết thêm cận dưới hoặc cận chặt.
-- **Quên mô hình và kích thước đầu vào:** quan hệ tăng trưởng chỉ có ý nghĩa khi `n` đo đúng kích thước dữ liệu và các phép toán được tính theo mô hình đã nêu.
+## 6. So sánh giai thừa với hàm mũ và đa thức
 
-## 12. Danh sách kiểm tra
+Giai thừa \(n!\) tăng nhanh hơn mọi hàm mũ \(a^n\) có cơ số \(a>1\) cố định. Dùng xấp xỉ Stirling:
 
-Trước khi kết luận từ giới hạn tỉ số, hãy tự hỏi:
+\[
+n!\sim\sqrt{2\pi n}\left(\frac{n}{e}\right)^n
+\]
 
-- Hai hàm đang so sánh có đo cùng một loại tài nguyên không?
-- Mẫu `g(n)` có dương từ một ngưỡng trở đi không?
-- Tỉ số đã được rút gọn chính xác chưa?
-- Giới hạn là `0`, hằng số dương, `+∞` hay không tồn tại?
-- Kết luận tương ứng là `o`, `Θ`, `ω` hay cần dùng cận `O`/`Ω` trực tiếp?
-- Nếu dùng L'Hôpital, mọi điều kiện của định lý đã được thỏa mãn chưa?
-- Nếu chỉ có cận trên, có đang kết luận quá mức về tốc độ chạy thực tế không?
-- Kết quả có phản ánh đúng kích thước đầu vào và mô hình chi phí của bài toán không?
+Ta có:
 
-Giới hạn tỉ số biến việc so sánh hai biểu thức thành một phép kiểm tra có hệ thống. Khi giới hạn bằng `0`, một hàm nhỏ hơn nghiêm ngặt; khi là hằng số dương, hai hàm cùng bậc; khi tiến tới vô hạn, hàm ở tử tăng nhanh hơn nghiêm ngặt. Nếu giới hạn không tồn tại, các cận trực tiếp vẫn cho phép ta xác định quan hệ tăng trưởng phù hợp.
+\[
+\frac{n!}{a^n}
+\sim\sqrt{2\pi n}
+\left(\frac{n}{ae}\right)^n
+\]
+
+Khi \(n>ae\) đủ xa, cơ số \(n/(ae)\) lớn hơn 1 và tiếp tục tăng. Do đó:
+
+\[
+\lim_{n\to\infty}\frac{n!}{a^n}=+\infty
+\]
+
+Suy ra \(a^n=o(n!)\). Vì mọi đa thức đều nhỏ hơn một hàm mũ có cơ số cố định đủ lớn khi \(n\) tiến đến vô hạn, giai thừa cũng tăng nhanh hơn mọi đa thức.
+
+Một cách nhìn khác là xét tỉ số hai số hạng liên tiếp của dãy \(c_n=n!/a^n\):
+
+\[
+\frac{c_{n+1}}{c_n}
+=\frac{(n+1)!/a^{n+1}}{n!/a^n}
+=\frac{n+1}{a}
+\]
+
+Tỉ số này tiến đến \(+\infty\). Từ một chỉ số đủ lớn, nó lớn hơn một hằng số \(q>1\), nên \(c_n\) tăng ít nhất theo cấp số nhân kể từ chỉ số đó và tiến đến vô hạn.
+
+## 7. Quy tắc L'Hôpital để tính giới hạn tỉ số
+
+Khi \(f(n)/g(n)\) có dạng khó tính trực tiếp, ta có thể xem hai biểu thức như các hàm liên tục \(f(x)\), \(g(x)\) và sử dụng quy tắc L'Hôpital nếu thỏa điều kiện.
+
+Quy tắc thường dùng cho hai dạng vô định:
+
+- \(f(x)\to0\) và \(g(x)\to0\), tức dạng \(0/0\).
+- \(|f(x)|\to\infty\) và \(|g(x)|\to\infty\), tức dạng \(\infty/\infty\).
+
+Nếu \(f,g\) khả vi trong một lân cận phù hợp, \(g'(x)\neq0\) ở đó, và giới hạn:
+
+\[
+\lim_{x\to\infty}\frac{f'(x)}{g'(x)}=L
+\]
+
+tồn tại (hữu hạn hoặc vô hạn), thì trong các điều kiện của quy tắc L'Hôpital:
+
+\[
+\lim_{x\to\infty}\frac{f(x)}{g(x)}=L
+\]
+
+Đây là quy tắc của giải tích cho hàm liên tục khả vi. Khi phân tích dãy theo số nguyên \(n\), ta có thể xét hàm mở rộng theo biến thực \(x\) nếu các biểu thức có phần mở rộng thích hợp. Không được lấy đạo hàm trực tiếp của một dãy rời rạc nếu chưa định nghĩa hàm tương ứng.
+
+### 7.1. Ví dụ: so sánh \(\ln n\) và \(n^\alpha\)
+
+Với \(\alpha>0\), xét:
+
+\[
+L=\lim_{x\to\infty}\frac{\ln x}{x^\alpha}
+\]
+
+Đây là dạng \(\infty/\infty\). Lấy đạo hàm tử và mẫu:
+
+\[
+L=\lim_{x\to\infty}
+\frac{1/x}{\alpha x^{\alpha-1}}
+=\lim_{x\to\infty}\frac{1}{\alpha x^\alpha}=0
+\]
+
+Do đó \(\ln n=o(n^\alpha)\). Kết quả đúng với mọi \(\alpha>0\), dù \(\alpha\) có thể rất nhỏ.
+
+### 7.2. Ví dụ: so sánh \(n\ln n\) và \(n^{1+\alpha}\)
+
+Với \(\alpha>0\):
+
+\[
+\lim_{x\to\infty}\frac{x\ln x}{x^{1+\alpha}}
+=\lim_{x\to\infty}\frac{\ln x}{x^\alpha}=0
+\]
+
+Theo kết quả trên:
+
+\[
+n\ln n=o(n^{1+\alpha})
+\]
+
+Như vậy, bất kỳ số mũ cố định nào lớn hơn 1 đều cuối cùng vượt \(n\ln n\), dù chênh lệch số mũ nhỏ.
+
+### 7.3. L'Hôpital có thể phải áp dụng nhiều lần
+
+Xét:
+
+\[
+\lim_{x\to\infty}\frac{x^2}{e^x}
+\]
+
+Đây là dạng \(\infty/\infty\). Lần thứ nhất:
+
+\[
+\lim_{x\to\infty}\frac{2x}{e^x}
+\]
+
+Vẫn là dạng \(\infty/\infty\). Áp dụng lần thứ hai:
+
+\[
+\lim_{x\to\infty}\frac{2}{e^x}=0
+\]
+
+Suy ra \(x^2=o(e^x)\). Có thể lặp lại quy tắc nếu các điều kiện tiếp tục được thỏa mãn.
+
+### 7.4. Những điều L'Hôpital không cho phép
+
+- Không áp dụng trực tiếp cho dạng không phải \(0/0\) hoặc \(\infty/\infty\) nếu chưa biến đổi hợp lệ.
+- Không kết luận giới hạn của \(f/g\) chỉ từ một vài giá trị đạo hàm tại các điểm riêng lẻ.
+- Không bỏ qua điều kiện khả vi và việc mẫu số đạo hàm khác 0 trong lân cận đang xét.
+- Không dùng quy tắc này để suy ra quan hệ giữa các dãy rời rạc nếu chưa thiết lập hàm mở rộng thích hợp.
+- Nếu giới hạn của tỉ số đạo hàm không tồn tại, điều đó không tự động chứng minh giới hạn ban đầu cũng không tồn tại.
+
+## 8. Dùng tỉ số các số hạng liên tiếp
+
+Đối với một dãy dương \(a_n\), đôi khi việc tính trực tiếp \(\lim a_n\) khó hơn việc xét:
+
+\[
+r_n=\frac{a_{n+1}}{a_n}
+\]
+
+Nếu giới hạn \(r=\lim r_n\) tồn tại:
+
+- Nếu \(0\leq r<1\), thì \(a_n\to0\).
+- Nếu \(r>1\), thì \(a_n\to+\infty\).
+- Nếu \(r=1\), phép thử này không đưa ra kết luận chung.
+
+Lý do ở trường hợp \(r<1\): chọn \(q\) sao cho \(r<q<1\). Từ một chỉ số đủ lớn, \(a_{n+1}\leq q a_n\). Lặp bất đẳng thức cho thấy dãy bị chặn trên bởi một cấp số nhân giảm và tiến về 0.
+
+Ở trường hợp \(r>1\), chọn \(q\) sao cho \(1<q<r\). Từ một chỉ số đủ lớn, \(a_{n+1}\geq q a_n\), nên dãy tăng ít nhất theo cấp số nhân và tiến đến vô hạn.
+
+### 8.1. So sánh hai dãy bằng tỉ số liên tiếp
+
+Muốn so sánh hai dãy dương \(a_n\) và \(b_n\), đặt \(c_n=a_n/b_n\). Ta có:
+
+\[
+\frac{c_{n+1}}{c_n}
+=\frac{a_{n+1}/a_n}{b_{n+1}/b_n}
+\]
+
+Nếu giới hạn của vế phải là \(r<1\), thì \(c_n\to0\), suy ra \(a_n=o(b_n)\). Nếu giới hạn lớn hơn 1, thì \(c_n\to+\infty\), suy ra \(b_n=o(a_n)\). Nếu giới hạn bằng 1, chưa thể kết luận.
+
+Ví dụ, đặt \(a_n=n!\), \(b_n=3^n\). Khi đó:
+
+\[
+\frac{a_{n+1}/b_{n+1}}{a_n/b_n}
+=\frac{n+1}{3}\longrightarrow+\infty
+\]
+
+Vì vậy \(n!/3^n\to+\infty\), hay \(3^n=o(n!)\).
+
+### 8.2. Trường hợp tỉ số bằng 1 là không đủ
+
+Xét ba dãy dương:
+
+\[
+a_n=n,\qquad b_n=n^2,\qquad c_n=2^n
+\]
+
+Ta có:
+
+\[
+\frac{a_{n+1}}{a_n}\to1,\qquad
+\frac{b_{n+1}}{b_n}\to1
+\]
+
+nhưng cả \(a_n\) và \(b_n\) đều tăng đến vô hạn, còn \(a_n/b_n=1/n\to0\). Một dãy khác như \(d_n=n^3\) cũng có tỉ số liên tiếp tiến đến 1, nhưng tăng nhanh hơn \(n^2\). Vì vậy, giới hạn tỉ số liên tiếp bằng 1 không phân biệt được các tốc độ tăng này.
+
+Quy tắc tỉ số của các số hạng liên tiếp thường được gọi là phép thử tỉ số trong các bài toán dãy hoặc chuỗi. Khi xét chuỗi vô hạn \(\sum a_n\), tiêu chuẩn hội tụ bằng tỉ số có kết luận riêng về chuỗi; không được nhầm kết luận hội tụ chuỗi với kết luận so sánh hai hàm chi phí.
+
+## 9. Khi giới hạn tỉ số không tồn tại
+
+Nếu \(\lim f(n)/g(n)\) không tồn tại, không có nghĩa hai hàm không thể so sánh. Có thể tỉ số dao động, nhưng vẫn bị chặn trên hoặc dưới.
+
+Ví dụ:
+
+\[
+f(n)=n(2+\sin n),\qquad g(n)=n
+\]
+
+Ta có:
+
+\[
+\frac{f(n)}{g(n)}=2+\sin n
+\]
+
+Tỉ số không có giới hạn do dao động, nhưng luôn nằm trong đoạn \([1,3]\). Vì vậy:
+
+\[
+n\leq f(n)\leq3n
+\]
+
+và \(f(n)=\Theta(n)\).
+
+Có thể dùng giới hạn trên và giới hạn dưới:
+
+- Nếu \(\limsup f(n)/g(n)<\infty\), thì \(f=O(g)\), với các điều kiện không âm và \(g>0\) từ một ngưỡng.
+- Nếu \(\liminf f(n)/g(n)>0\), thì \(f=\Omega(g)\).
+- Nếu cả hai điều kiện cùng đúng, thì \(f=\Theta(g)\).
+
+Nếu tỉ số không bị chặn trên, điều đó chưa đủ để kết luận \(f=\omega(g)\): tỉ số có thể có lúc rất lớn nhưng cũng có lúc gần 0. Để kết luận \(f/g\to+\infty\), tỉ số phải vượt mọi hằng số dương từ một ngưỡng trở đi.
+
+## 10. Bảng so sánh một số tốc độ tăng
+
+Các giới hạn sau thường hữu ích trong phân tích thuật toán:
+
+| Hai hàm cần so sánh | Giới hạn tỉ số | Kết luận |
+|---|---|---|
+| \(\log n\) và \(n^\alpha\), \(\alpha>0\) | \(\log n/n^\alpha\to0\) | \(\log n=o(n^\alpha)\) |
+| \(n^a\) và \(n^b\), \(0<a<b\) | \(n^a/n^b\to0\) | \(n^a=o(n^b)\) |
+| \(n^k\) và \(c^n\), \(c>1\) | \(n^k/c^n\to0\) | \(n^k=o(c^n)\) |
+| \(a^n\) và \(b^n\), \(1<a<b\) | \((a/b)^n\to0\) | \(a^n=o(b^n)\) |
+| \(c^n\) và \(n!\), \(c>1\) | \(c^n/n!\to0\) | \(c^n=o(n!)\) |
+| \(n^k\) và \(n^k+n^{k-1}\) | Tỉ số \(\to1\) | Cùng bậc \(\Theta(n^k)\) |
+
+Các kết luận đều xét khi \(n\to\infty\) và các hằng số mũ được giữ cố định. Nếu số mũ cũng là tham số đầu vào, phải phân tích theo nhiều tham số thay vì dùng bảng một biến một cách máy móc.
+
+## 11. Liên hệ với đánh giá thuật toán
+
+Giới hạn tỉ số là công cụ toán học để so sánh các hàm chi phí sau khi đã xây dựng mô hình thuật toán. Nó không thay thế bước đếm phép toán, xác định đầu vào hoặc chọn mô hình máy tính.
+
+Ví dụ, nếu hai thuật toán có thời gian:
+
+\[
+T_A(n)=4n\log n+20n,\qquad
+T_B(n)=n^{1.2}+3n
+\]
+
+ta xét:
+
+\[
+\frac{T_A(n)}{T_B(n)}
+\]
+
+Các số hạng bậc thấp có thể bỏ qua khi lấy giới hạn. Do \(n\log n=o(n^{1.2})\), tỉ số tiến về 0. Vì vậy, \(T_A=o(T_B)\): theo mô hình tiệm cận, thuật toán A tăng chậm hơn B khi \(n\) đủ lớn.
+
+Tuy nhiên, kết luận tiệm cận không xác định ngưỡng giao nhau cụ thể. Với hằng số triển khai, phần cứng và kích thước đầu vào thực tế, thuật toán B vẫn có thể chạy nhanh hơn trên một khoảng kích thước hữu hạn. Đo thực nghiệm giúp đánh giá vùng kích thước đó; giới hạn tỉ số giải thích xu hướng khi kích thước tiếp tục tăng.
+
+Khi thời gian có nhiều tham số, tỉ số phải được xét trên miền và chế độ tăng đã xác định. Chẳng hạn \(T(n,m)/G(n,m)\) có thể tiến về 0 khi \(m=\Theta(n)\), nhưng không có cùng kết luận nếu \(m\) cố định hoặc lớn hơn \(n\) rất nhiều. Không được dùng một đường tiến tới vô hạn duy nhất để khẳng định cận đồng đều trên mọi cặp \((n,m)\).
+
+## 12. Những sai lầm thường gặp
+
+- **Thấy tỉ số tiến đến một số bất kỳ rồi kết luận hai hàm bằng nhau.** Giới hạn dương hữu hạn chỉ chứng minh cùng bậc \(\Theta\), không chứng minh hai hàm bằng nhau.
+- **Nhầm \(O\) với \(\Theta\).** Cận trên không tự cung cấp cận dưới.
+- **Coi giới hạn bằng 1 là hai hàm tương đương theo mọi nghĩa.** Nó cho cùng bậc tiệm cận trong điều kiện phù hợp, nhưng không có nghĩa giá trị bằng nhau hoặc sai khác bị chặn bởi một hằng số cộng.
+- **Kết luận từ vài giá trị đầu.** Quan hệ tiệm cận nói về hành vi khi \(n\) đủ lớn, không phải thứ tự ở mọi kích thước nhỏ.
+- **Dùng L'Hôpital cho dạng không phù hợp.** Cần kiểm tra dạng vô định và điều kiện khả vi trước khi áp dụng.
+- **Nhầm đạo hàm của hàm với hiệu của dãy.** Với dãy rời rạc, cần lập luận theo số hạng hoặc xây dựng hàm mở rộng.
+- **Kết luận từ tỉ số liên tiếp bằng 1.** Trường hợp này không cho biết dãy tăng đến 0, một hằng số hay vô hạn.
+- **Nhầm phép thử tỉ số của chuỗi với so sánh tốc độ tăng của hàm.** Hai câu hỏi có liên quan nhưng kết luận cần được phát biểu đúng đối tượng.
+- **Bỏ qua miền tham số.** Với hàm nhiều biến, cận phải đúng trên chế độ tăng đã nêu.
+- **Bỏ qua chi phí số học lớn.** Một phép toán trên số nguyên dài có thể không phải thời gian hằng số trong mô hình bit.
+
+## 13. Quy trình dùng giới hạn tỉ số
+
+Khi cần so sánh hai hàm chi phí, hãy thực hiện:
+
+1. Xác định miền \(n\) đủ lớn để hai hàm xác định và mẫu số dương.
+2. Viết tỉ số \(R(n)=f(n)/g(n)\).
+3. Chia cho lũy thừa cao nhất, lấy logarit hoặc biến đổi đại số để đơn giản biểu thức.
+4. Nếu có dạng \(0/0\) hoặc \(\infty/\infty\), kiểm tra điều kiện rồi mới dùng L'Hôpital.
+5. Nếu là dãy tích hoặc giai thừa, cân nhắc tỉ số giữa hai số hạng liên tiếp.
+6. Diễn giải giới hạn 0, hằng số dương, vô hạn hoặc trường hợp không tồn tại theo đúng ký hiệu tiệm cận.
+7. Nếu giới hạn không tồn tại, kiểm tra trực tiếp cận trên, cận dưới, giới hạn trên và giới hạn dưới.
+8. Ghi rõ đây là so sánh theo trường hợp nào và theo chế độ tăng nào của các tham số.
+
+## 14. Bài tập tự luyện
+
+**Bài 1.** Dùng giới hạn tỉ số để so sánh \(f(n)=7n^3+2n\) và \(g(n)=4n^3-5n^2+1\).
+
+**Gợi ý đáp án:** Chia cả tử và mẫu của \(f/g\) cho \(n^3\):
+
+\[
+\lim_{n\to\infty}\frac{7+2/n^2}{4-5/n+1/n^3}
+=\frac74
+\]
+
+Giới hạn dương hữu hạn nên \(f(n)=\Theta(g(n))=\Theta(n^3)\).
+
+**Bài 2.** Với \(\alpha>0\), hãy xác định quan hệ giữa \(\ln n\) và \(n^\alpha\).
+
+**Gợi ý đáp án:** Dùng L'Hôpital cho hàm thực:
+
+\[
+\lim_{x\to\infty}\frac{\ln x}{x^\alpha}
+=\lim_{x\to\infty}\frac{1/x}{\alpha x^{\alpha-1}}
+=\lim_{x\to\infty}\frac{1}{\alpha x^\alpha}=0
+\]
+
+Do đó \(\ln n=o(n^\alpha)\).
+
+**Bài 3.** Xét \(a_n=n!/5^n\). Dùng tỉ số hai số hạng liên tiếp để chứng minh \(a_n\to+\infty\).
+
+**Gợi ý đáp án:**
+
+\[
+\frac{a_{n+1}}{a_n}=\frac{n+1}{5}\to+\infty
+\]
+
+Từ một chỉ số đủ lớn, tỉ số lớn hơn 2. Vì vậy mỗi số hạng sau ít nhất gấp đôi số hạng trước, nên dãy tiến đến vô hạn.
+
+**Bài 4.** Cho \(f(n)=n(2+\sin n)\) và \(g(n)=n\). Tỉ số \(f/g\) không có giới hạn. Hãy chứng minh \(f=\Theta(g)\).
+
+**Gợi ý đáp án:** Vì \(-1\leq\sin n\leq1\), nên \(1\leq2+\sin n\leq3\). Nhân với \(n>0\) được \(n\leq f(n)\leq3n\). Do đó \(f(n)=\Theta(n)=\Theta(g(n))\), dù giới hạn tỉ số không tồn tại.
+
+## Kết luận
+
+Giới hạn tỉ số \(f(n)/g(n)\) là cách trực tiếp để xác định quan hệ tăng trưởng: giới hạn bằng 0 cho quan hệ \(o\), giới hạn dương hữu hạn cho quan hệ \(\Theta\), và giới hạn vô hạn cho quan hệ \(\omega\), khi các điều kiện về miền và dấu được thỏa mãn. Quy tắc L'Hôpital hỗ trợ tính các giới hạn dạng vô định của hàm khả vi; tỉ số số hạng liên tiếp hữu ích với các dãy tích và giai thừa. Nếu giới hạn không tồn tại hoặc bằng 1 trong phép thử liên tiếp, vẫn cần quay lại các bất đẳng thức và định nghĩa tiệm cận. Khi áp dụng đúng miền và mô hình chi phí, công cụ này giúp so sánh thuật toán có cơ sở toán học rõ ràng.

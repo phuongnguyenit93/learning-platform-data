@@ -443,7 +443,7 @@ Ví dụ hai method cùng tên findActive:
 - Một fragment kiểm tra trạng thái hoạt động theo thời gian.
 - Một fragment còn kiểm tra trạng thái tài khoản từ hệ thống bên ngoài.
 
-Dù cùng trả Optional<Customer>, ý nghĩa nghiệp vụ khác nhau. Nên đặt tên phản ánh hành vi:
+Dù cùng trả `Optional<Customer>`, ý nghĩa nghiệp vụ khác nhau. Nên đặt tên phản ánh hành vi:
 
 - findByActiveFlag
 - findCurrentlyAvailable

@@ -1,227 +1,443 @@
 # Đặc tả đầu vào, đầu ra và điều kiện hợp lệ
 
-Trong chương **Đặc tả và tính đúng**, ta mô tả một bài toán bằng cách xác định dữ liệu nào được đưa vào, kết quả nào phải được tạo ra và những điều kiện nào khiến một trường hợp đầu vào được xem là hợp lệ. Bản mô tả đó được gọi là **đặc tả bài toán** (*problem specification*). Đặc tả là căn cứ để thiết kế thuật toán, chứng minh tính đúng đắn và xác định chính xác phạm vi đầu vào khi phân tích thời gian và bộ nhớ.
+Một thuật toán chỉ có thể được đánh giá là đúng khi ta biết chính xác nó phải nhận dữ liệu nào, phải tạo ra kết quả gì và những trường hợp nào được xem là hợp lệ. Nếu các điều kiện này còn mơ hồ, hai người có thể cài đặt hai thuật toán khác nhau, cho ra hai kết quả khác nhau nhưng đều nghĩ rằng mình đã làm đúng yêu cầu.
 
-Bài học thuộc module `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`. Module này nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán thông qua ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Vì vậy, một đặc tả tốt cần cho biết cả ý nghĩa của dữ liệu lẫn quy mô của dữ liệu. Nếu chưa xác định rõ đầu vào hợp lệ và kích thước của nó, ta khó có thể kết luận thuật toán giải đúng bài toán nào hoặc so sánh chi phí của các cách giải.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ta học cách đánh giá tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng các mô hình phân tích phù hợp. Đặc tả là điểm bắt đầu của quá trình đó: nó xác định miền đầu vào mà thuật toán cần xử lý, ý nghĩa của đầu ra và các giả định mà lập luận đúng đắn dựa vào. Khi miền đầu vào và yêu cầu đầu ra được xác định rõ, ta mới có thể chứng minh thuật toán đáp ứng yêu cầu và phân tích chi phí theo kích thước đầu vào một cách có ý nghĩa.
 
-## 1. Đặc tả mô tả điều gì?
+Sau bài học này, bạn có thể:
 
-Có thể xem một thuật toán như một quy trình nhận đầu vào và tạo ra đầu ra. Đặc tả xác định mối quan hệ mà đầu ra phải thỏa mãn đối với đầu vào. Nó trả lời ba câu hỏi:
+- Mô tả miền dữ liệu đầu vào bằng kiểu, cấu trúc, miền giá trị và các ràng buộc giữa các thành phần.
+- Phân biệt dữ liệu đúng định dạng, dữ liệu đúng cấu trúc và dữ liệu hợp lệ về mặt ý nghĩa.
+- Viết điều kiện trước, điều kiện sau và hợp đồng của một thuật toán.
+- Xác định rõ đầu ra khi có nhiều đáp án, không có đáp án hoặc đầu vào không hợp lệ.
+- Từ đặc tả, suy ra các trường hợp kiểm thử quan trọng, nhất là trường hợp biên.
 
-- **Đầu vào là gì?** Dữ liệu gồm những tham số nào, có kiểu và cấu trúc ra sao?
-- **Đầu vào nào hợp lệ?** Các tham số phải thỏa mãn giới hạn hoặc quan hệ nào trước khi thuật toán được áp dụng?
-- **Đầu ra cần thỏa mãn điều gì?** Kết quả có kiểu gì và phải liên hệ với đầu vào như thế nào?
+## 1. Đặc tả là hợp đồng giữa yêu cầu và thuật toán
 
-Ví dụ, yêu cầu “tìm kiếm một số trong mảng” chưa phải là đặc tả đầy đủ. Ta cần biết mảng có được sắp xếp hay không, có thể rỗng không, kết quả trả về là giá trị hay vị trí, và khi có nhiều phần tử bằng giá trị cần tìm thì vị trí nào được chọn.
+Đặc tả thuật toán là mô tả chính xác hành vi cần có của thuật toán. Nó trả lời ba câu hỏi:
 
-Đặc tả tập trung vào yêu cầu của bài toán, độc lập với cách cài đặt. Cùng một đặc tả có thể được đáp ứng bằng nhiều thuật toán khác nhau. Chẳng hạn, tìm kiếm trong mảng có thể dùng tìm kiếm tuyến tính hoặc tìm kiếm nhị phân nếu mảng đã được sắp xếp. Đặc tả cho phép ta đánh giá các cách giải trên cùng một tiêu chuẩn.
+1. **Đầu vào là gì?** Dữ liệu có kiểu và cấu trúc nào, được phép nhận những giá trị nào, có những quan hệ hoặc giới hạn nào?
+2. **Đầu ra là gì?** Kết quả có kiểu và hình dạng nào, biểu diễn điều gì, phải thỏa mãn những tính chất nào?
+3. **Điều kiện áp dụng là gì?** Thuật toán được phép giả định điều gì về đầu vào, và phải xử lý thế nào khi điều kiện đó không được đáp ứng?
 
-## 2. Đặc tả đầu vào
+Hợp đồng này tạo ra một ranh giới rõ ràng giữa bên gọi và bên thực hiện thuật toán. Bên gọi có trách nhiệm cung cấp đầu vào thỏa mãn các điều kiện đã công bố. Thuật toán có trách nhiệm tạo ra đầu ra đáp ứng yêu cầu tương ứng, đồng thời tuân thủ các quy định về lỗi và tác dụng phụ.
 
-Đặc tả đầu vào liệt kê dữ liệu mà thuật toán được phép nhận và ý nghĩa của từng thành phần. Với mỗi tham số, nên nêu rõ các khía cạnh sau:
+Không nên xem đặc tả là phần văn bản phụ được viết sau khi đã có mã nguồn. Đặc tả quyết định bài toán thực sự là gì. Nếu yêu cầu chỉ nói “tìm một phần tử trong mảng” thì vẫn còn nhiều câu hỏi chưa được trả lời: mảng có thể rỗng không, có được sắp xếp không, cần trả về giá trị hay chỉ số, nếu có nhiều phần tử bằng nhau thì chọn phần tử nào, nếu không tìm thấy thì trả về gì? Mỗi câu trả lời có thể dẫn đến thuật toán và độ phức tạp khác nhau.
 
-| Khía cạnh | Câu hỏi cần trả lời | Ví dụ |
+## 2. Mô hình hóa điều kiện đầu vào và đầu ra
+
+Ta có thể mô tả một bài toán bằng các thành phần sau:
+
+- (D): tập hợp tất cả dữ liệu có thể được biểu diễn ở dạng đầu vào.
+- (P(x)): vị từ xác định đầu vào (x) có hợp lệ hay không.
+- (D_P = \{x \in D \mid P(x)\}\): miền đầu vào hợp lệ.
+- (R): tập hợp các kết quả có thể được biểu diễn.
+- (Q(x, y)): vị từ cho biết kết quả (y) có đáp ứng yêu cầu đối với đầu vào (x) hay không.
+
+Với mỗi đầu vào hợp lệ (x), thuật toán phải tạo ra một kết quả (y) sao cho (Q(x,y)) đúng. Trong bài toán có một kết quả duy nhất, yêu cầu có thể được mô hình hóa bằng hàm (f: D_P \rightarrow R), với (y=f(x)). Trong bài toán có nhiều kết quả chấp nhận được, ta thường mô tả bằng quan hệ (Q) thay vì ép đầu ra phải bằng một giá trị duy nhất.
+
+Ví dụ, với bài toán tìm một đường đi từ đỉnh (s) đến đỉnh (t), có thể có nhiều đường đi hợp lệ. Đặc tả cần nói rõ chỉ cần trả về một đường đi bất kỳ, hay phải trả về đường đi ngắn nhất, hay phải chọn đường đi theo một quy tắc phá hòa cụ thể. Nếu chỉ cần một đường đi bất kỳ, nhiều kết quả khác nhau vẫn có thể cùng thỏa mãn đặc tả.
+
+### 2.1. Điều kiện trước và điều kiện sau
+
+**Điều kiện trước** (*precondition*) là mệnh đề phải đúng trước khi thuật toán bắt đầu. Nó thường mô tả miền đầu vào hợp lệ và các giả định mà thuật toán được phép sử dụng.
+
+**Điều kiện sau** (*postcondition*) là mệnh đề phải đúng khi thuật toán kết thúc. Nó mô tả quan hệ giữa đầu vào ban đầu và kết quả được trả về.
+
+Một hợp đồng thường được viết dưới dạng bộ ba Hoare:
+
+\[
+\{P\}\ A\ \{Q\}
+\]
+
+Trong đó (P) là điều kiện trước, (A) là thuật toán hoặc chương trình, còn (Q) là điều kiện sau. Cách viết này có nghĩa: nếu (P) đúng trước khi chạy (A), và (A) kết thúc, thì (Q) phải đúng sau khi chạy.
+
+Ví dụ với phép tính tổng các số nguyên trong mảng:
+
+- Điều kiện trước: (A) là một dãy hữu hạn gồm các số nguyên biểu diễn được trong kiểu dữ liệu đã chọn.
+- Điều kiện sau: kết quả (s) bằng tổng toán học của mọi phần tử trong (A).
+
+\[
+\{A \text{ là dãy số nguyên hợp lệ}\}\ 
+\operatorname{sum}(A)=s\ 
+\{s=\sum_{i=0}^{n-1} A[i]\}
+\]
+
+Ký pháp trên giúp tách hai việc thường bị trộn lẫn: điều kiện nào được giả định khi gọi thuật toán, và tính chất nào thuật toán phải bảo đảm.
+
+### 2.2. Đúng từng phần và đúng toàn phần
+
+Một bộ ba Hoare cơ bản thường nói về tính đúng đắn từng phần: nếu thuật toán kết thúc thì kết quả thỏa mãn điều kiện sau. Để bảo đảm thuật toán thực sự giải quyết bài toán, ta còn cần chứng minh nó kết thúc với mọi đầu vào hợp lệ. Tính đúng đắn toàn phần kết hợp cả hai yêu cầu:
+
+- **Tính đúng đắn:** khi kết thúc, kết quả thỏa mãn đặc tả.
+- **Tính kết thúc:** thuật toán kết thúc sau hữu hạn bước với mọi đầu vào thuộc miền đã cam kết.
+
+Đặc tả đầu vào và đầu ra không thay thế chứng minh tính kết thúc, nhưng nó xác định phạm vi mà chứng minh đó phải bao phủ. Nếu thuật toán chỉ được cam kết xử lý mảng không rỗng, ta không thể dùng trường hợp mảng rỗng để bác bỏ hợp đồng ấy. Ngược lại, nếu mảng rỗng thuộc miền hợp lệ thì thuật toán phải có hành vi được quy định cho trường hợp này.
+
+## 3. Mô tả đầu vào đầy đủ
+
+Một mô tả đầu vào tốt cần nhiều hơn tên biến và kiểu dữ liệu. Với mỗi thành phần, hãy xem xét các khía cạnh sau.
+
+### 3.1. Kiểu và cấu trúc dữ liệu
+
+Ghi rõ đầu vào là số đơn, chuỗi, mảng, ma trận, cây, đồ thị, bản ghi hay cấu trúc kết hợp. Nếu là cấu trúc lồng nhau, cần mô tả cả hình dạng và quan hệ giữa các phần.
+
+Ví dụ “ma trận số nguyên” chưa đủ để mô tả một ma trận vuông. Nếu thuật toán cần ma trận vuông cấp (n), đặc tả phải yêu cầu có đúng (n) hàng và mỗi hàng có đúng (n) phần tử. Với đồ thị, cần xác định cách biểu diễn đỉnh và cạnh, đồ thị có hướng hay vô hướng, có cho phép cạnh song song hoặc khuyên hay không.
+
+### 3.2. Miền giá trị và giới hạn
+
+Nêu rõ giá trị tối thiểu, tối đa, dấu, độ chính xác và các giới hạn về kích thước. Chẳng hạn:
+
+- (n) là số nguyên và (1 \le n \le 10^6).
+- Mỗi phần tử (a_i) thuộc đoạn ([-10^9, 10^9]).
+- Chuỗi đầu vào có tối đa 4.096 ký tự Unicode.
+- Trọng số cạnh là số không âm.
+
+Giới hạn giá trị có thể ảnh hưởng trực tiếp đến lựa chọn kiểu số và độ phức tạp. Nếu tổng của (n) số có thể vượt phạm vi của kiểu số nguyên 32 bit, dùng kiểu 32 bit có thể gây tràn số dù công thức toán học đúng. Nếu (n) có thể rất lớn, một thuật toán (O(n^2)) có thể không đáp ứng giới hạn thời gian.
+
+### 3.3. Ràng buộc giữa các thành phần
+
+Một số điều kiện không thể diễn đạt bằng cách kiểm tra từng giá trị riêng lẻ. Chúng mô tả quan hệ giữa nhiều phần của đầu vào, ví dụ:
+
+- Hai mảng (A) và (B) có cùng độ dài.
+- Mảng (A) đã được sắp xếp không giảm.
+- Trong một cây có (n) đỉnh, số cạnh bằng (n-1) và đồ thị liên thông.
+- Mỗi mã định danh trong danh sách là duy nhất.
+- Tổng số lượng của các nhóm không vượt quá giới hạn tài nguyên.
+
+Những ràng buộc này thường là tiền đề của thuật toán. Tìm kiếm nhị phân dựa vào thứ tự của mảng; thuật toán duyệt cây dựa vào cấu trúc cây; thuật toán dùng bảng băm để ánh xạ duy nhất cần biết khóa có thể phân biệt các phần tử theo quy tắc nào.
+
+### 3.4. Ý nghĩa, đơn vị và quy ước
+
+Kiểu dữ liệu có thể đúng nhưng ý nghĩa vẫn sai. Một số `30` có thể là 30 giây, 30 phút hoặc 30 độ. Một chỉ số có thể bắt đầu từ 0 hoặc 1. Một ngày giờ có thể được hiểu theo UTC hoặc múi giờ địa phương.
+
+Đặc tả nên nêu rõ:
+
+- Đơn vị đo và quy tắc chuyển đổi đơn vị.
+- Quy ước đánh chỉ số, thứ tự hàng/cột và thứ tự các trường.
+- Quy tắc mã hóa văn bản, phân biệt chữ hoa/chữ thường và chuẩn hóa Unicode khi có liên quan.
+- Ý nghĩa của giá trị đặc biệt như `null`, chuỗi rỗng, số 0 hoặc giá trị thiếu.
+- Mốc thời gian, múi giờ và cách xử lý thời điểm không tồn tại hoặc bị lặp khi đổi giờ mùa hè, nếu bài toán có thời gian.
+
+Không nên mặc định rằng `0`, `null`, trường bị bỏ qua và trường rỗng có cùng ý nghĩa. Trong nhiều hệ thống, chúng biểu diễn các trạng thái khác nhau.
+
+### 3.5. Kích thước và mô hình tài nguyên
+
+Đối với phân tích thuật toán, cần xác định kích thước đầu vào được đo bằng gì. Với mảng, kích thước thường là số phần tử (n). Với đồ thị, cần ít nhất số đỉnh (V) và số cạnh (E). Với chuỗi, có thể cần phân biệt số byte, số điểm mã Unicode hoặc số ký tự theo quy ước của bài toán.
+
+Nếu dữ liệu có nhiều chiều, không nên gộp tất cả thành một biến kích thước khi điều đó che mất cấu trúc chi phí. Ví dụ, một thuật toán trên đồ thị có thể có thời gian phụ thuộc vào cả (V) và (E). Một thuật toán xử lý ma trận có thể phụ thuộc vào số hàng (r), số cột (c), hoặc tích (rc).
+
+Giới hạn tài nguyên cũng có thể là một phần của hợp đồng: kích thước tối đa, dung lượng bộ nhớ cho phép, giới hạn số bản ghi hoặc giới hạn kích thước mỗi bản ghi. Những giới hạn này cần được thống nhất với môi trường thực thi và mục tiêu phân tích.
+
+## 4. Phân biệt các lớp hợp lệ của dữ liệu
+
+Trong thực tế, “đầu vào hợp lệ” thường gồm nhiều lớp điều kiện. Phân biệt chúng giúp xác định nên kiểm tra ở đâu và thông báo lỗi nào là phù hợp.
+
+| Lớp kiểm tra | Câu hỏi cần trả lời | Ví dụ |
 |---|---|---|
-| Tên và ý nghĩa | Tham số biểu diễn thông tin gì? | `A` là dãy số cần xử lý |
-| Kiểu dữ liệu | Giá trị thuộc kiểu nào? | Số nguyên, số thực, chuỗi, đồ thị |
-| Cấu trúc | Dữ liệu có dạng nào? | Mảng một chiều, ma trận, danh sách cạnh |
-| Kích thước | Dữ liệu có bao nhiêu phần tử hoặc thành phần? | `n = len(A)` |
-| Giới hạn | Giá trị nhỏ nhất, lớn nhất là bao nhiêu? | `0 ≤ n ≤ 10^6` |
-| Ý nghĩa và quan hệ | Các phần tử có ràng buộc gì? | Mảng tăng không giảm, trọng số không âm |
-| Quy ước | Đánh chỉ số, đơn vị hoặc cách biểu diễn ra sao? | Chỉ số bắt đầu từ `0`, khoảng thời gian tính bằng giây |
+| Đúng định dạng | Dữ liệu có thể được phân tích theo cú pháp đã công bố không? | Chuỗi JSON có dấu ngoặc và dấu phẩy đúng vị trí |
+| Đúng cấu trúc | Các trường và thành phần có đủ, đúng kiểu, đúng hình dạng không? | Trường `items` là mảng; mỗi phần tử có trường `id` |
+| Hợp lệ về ngữ nghĩa | Các giá trị có thỏa mãn quy tắc của bài toán không? | Ngày bắt đầu không sau ngày kết thúc |
+| Thỏa tiền điều kiện thuật toán | Đầu vào có đáp ứng giả định mà thuật toán sử dụng không? | Mảng được sắp xếp trước khi tìm kiếm nhị phân |
 
-Các điều kiện về cấu trúc và quan hệ thường quan trọng không kém kiểu dữ liệu. Hai đầu vào cùng có kiểu “mảng số nguyên” có thể đòi hỏi những thuật toán rất khác nhau nếu một mảng đã được sắp xếp còn mảng kia không có thứ tự.
+Ví dụ, chuỗi `"abc"` có thể đúng định dạng JSON và đúng kiểu chuỗi, nhưng không hợp lệ nếu trường đó phải chứa một số nguyên dương. Một mảng số nguyên có thể đúng kiểu và đúng miền giá trị, nhưng vẫn không thỏa tiền điều kiện nếu thuật toán yêu cầu mảng đã sắp xếp.
 
-### 2.1. Miền đầu vào và tiền điều kiện
+Đừng gộp mọi trường hợp vào một khái niệm “lỗi dữ liệu”. Việc phân loại giúp hệ thống trả về thông báo cụ thể, giúp người gọi sửa đúng vấn đề và giúp người phân tích xác định thuật toán được phép dựa vào giả định nào.
 
-Gọi `x` là toàn bộ đầu vào. **Miền đầu vào hợp lệ** là tập hợp các giá trị mà bài toán cho phép thuật toán xử lý. Ta có thể mô tả miền này bằng một vị từ `P(x)`, gọi là **tiền điều kiện** (*precondition*):
+## 5. Mô tả đầu ra không mơ hồ
 
-\[
-P(x) = \text{“đầu vào }x\text{ thỏa mãn mọi điều kiện hợp lệ”}.
-\]
+Đặc tả đầu ra cần xác định cả hình thức biểu diễn lẫn ý nghĩa của kết quả.
 
-Khi `P(x)` đúng, đầu vào thuộc miền hợp lệ. Khi `P(x)` sai, đầu vào nằm ngoài phạm vi mà đặc tả cam kết thuật toán phải giải quyết, trừ khi đặc tả có quy định riêng về cách xử lý trường hợp không hợp lệ.
+### 5.1. Kiểu, hình dạng và ý nghĩa
 
-Ví dụ, với bài toán tính căn bậc hai thực trong miền số thực, tiền điều kiện có thể là `x ≥ 0`. Với bài toán tìm kiếm nhị phân, tiền điều kiện cần yêu cầu dãy đầu vào đã được sắp xếp theo thứ tự mà thuật toán sử dụng.
+Nêu rõ thuật toán trả về một giá trị, một chỉ số, một danh sách, một cấu trúc hay một trạng thái. Nếu kết quả là danh sách, hãy xác định danh sách có thể rỗng không, thứ tự có ý nghĩa không và các phần tử có được phép lặp không.
 
-Tiền điều kiện nên được viết thành những mệnh đề có thể kiểm tra hoặc chứng minh. Cụm từ “mảng có kích thước hợp lý” không xác định được miền hợp lệ. Có thể thay bằng `0 ≤ n ≤ 10^6` nếu đó là giới hạn của bài toán.
+Ví dụ, “trả về các phần tử thỏa điều kiện” chưa đủ rõ. Kết quả có cần giữ thứ tự xuất hiện trong đầu vào không? Có cần loại bỏ phần tử trùng lặp không? Nếu không có phần tử nào thỏa điều kiện, trả về danh sách rỗng hay một trạng thái riêng?
 
-### 2.2. Điều kiện hợp lệ khác với kiểm tra dữ liệu
+### 5.2. Tính đầy đủ và tính duy nhất
 
-Điều kiện hợp lệ là một phần của định nghĩa bài toán. Việc cài đặt có kiểm tra điều kiện đó lúc chạy hay không là quyết định triển khai.
+Đặc tả phải nói rõ thuật toán cần trả về:
 
-Ví dụ, nếu đặc tả tìm kiếm nhị phân yêu cầu mảng đã sắp xếp, một lời gọi với mảng chưa sắp xếp là đầu vào không hợp lệ. Một chương trình có thể kiểm tra thứ tự của mảng rồi báo lỗi, nhưng phép kiểm tra này tốn thời gian tuyến tính. Một chương trình khác có thể giả định người gọi đã bảo đảm điều kiện. Cả hai cách triển khai đều cần được đánh giá dựa trên cùng đặc tả và quy ước xử lý lỗi đã công bố.
+- Một đáp án bất kỳ thỏa điều kiện.
+- Đáp án đầu tiên hoặc cuối cùng theo thứ tự đã định.
+- Tất cả đáp án thỏa điều kiện.
+- Đáp án tối ưu theo một tiêu chí, chẳng hạn nhỏ nhất, lớn nhất hoặc ngắn nhất.
 
-Không nên âm thầm coi đầu vào sai là đầu vào hợp lệ. Nếu thuật toán phải hỗ trợ cả dữ liệu không hợp lệ, đặc tả cần bổ sung hành vi tương ứng, chẳng hạn trả về mã lỗi, phát sinh ngoại lệ hoặc từ chối yêu cầu.
+Nếu có nhiều đáp án tối ưu, cần quyết định có chấp nhận bất kỳ đáp án tối ưu nào hay phải áp dụng quy tắc phá hòa. Ví dụ, khi có nhiều đường đi cùng độ dài ngắn nhất, có thể chấp nhận bất kỳ đường đi nào; cũng có thể yêu cầu chọn đường đi có dãy mã đỉnh nhỏ nhất theo thứ tự từ điển. Yêu cầu thứ hai chặt chẽ hơn và có thể làm thay đổi thuật toán.
 
-## 3. Đặc tả đầu ra
+### 5.3. Không có đáp án và đầu vào không hợp lệ
 
-Đặc tả đầu ra xác định hình thức và ý nghĩa của kết quả. Một mô tả đầy đủ thường nêu:
+Hai tình huống này cần được phân biệt:
 
-- Kiểu dữ liệu và cấu trúc của kết quả.
-- Quan hệ mà kết quả phải thỏa mãn với đầu vào.
-- Kết quả khi bài toán có nhiều lời giải hợp lệ.
-- Kết quả khi không tồn tại lời giải.
-- Các tác động phụ nếu thuật toán thay đổi dữ liệu đầu vào hoặc trạng thái bên ngoài.
+- **Đầu vào không hợp lệ:** dữ liệu không thỏa điều kiện trước hoặc không thể được diễn giải theo hợp đồng.
+- **Không có đáp án:** đầu vào hợp lệ, nhưng không tồn tại kết quả thỏa yêu cầu bài toán.
 
-Điều kiện đầu ra thường được biểu diễn bằng **hậu điều kiện** (*postcondition*) `Q(x, y)`, trong đó `x` là đầu vào và `y` là kết quả:
+Ví dụ, một mảng chưa được sắp xếp là đầu vào không hợp lệ đối với hợp đồng tìm kiếm nhị phân yêu cầu mảng tăng dần. Một mảng đã sắp xếp nhưng không chứa giá trị cần tìm là đầu vào hợp lệ và kết quả là “không tìm thấy”.
 
-\[
-Q(x,y) = \text{“kết quả }y\text{ đáp ứng yêu cầu của bài toán đối với }x\text{”}.
-\]
+Đặc tả nên chỉ rõ cách biểu diễn mỗi trường hợp: mã lỗi, ngoại lệ, kiểu kết quả tùy chọn, giá trị sentinel hoặc trạng thái riêng. Nếu dùng một giá trị đặc biệt như `-1`, phải bảo đảm giá trị đó không thể bị nhầm với một kết quả hợp lệ.
 
-Ví dụ, với bài toán tìm giá trị lớn nhất trong mảng không rỗng, chỉ nói “trả về số lớn nhất” có thể hiểu được, nhưng có thể viết chính xác hơn: `y` phải là một phần tử của mảng và không có phần tử nào lớn hơn `y`.
+### 5.4. Độ chính xác số và tác dụng phụ
 
-Đầu ra không nhất thiết là một giá trị duy nhất. Bài toán sắp xếp có thể chấp nhận bất kỳ hoán vị nào của đầu vào mà các phần tử được xếp theo thứ tự không giảm. Bài toán tìm kiếm có thể chấp nhận một trong nhiều vị trí nếu giá trị xuất hiện nhiều lần. Khi yêu cầu một kết quả cụ thể, chẳng hạn vị trí xuất hiện đầu tiên, đặc tả phải nói rõ điều đó.
+Với kết quả số thực, cần xác định cách hiểu độ chính xác. Có thể yêu cầu kết quả chính xác tuyệt đối trong miền số nguyên, hoặc cho phép sai số tuyệt đối/tương đối trong một ngưỡng. Không nên dùng phép so sánh số thực bằng nhau tuyệt đối khi đặc tả thực sự cho phép sai số.
 
-Với thuật toán sửa đổi trực tiếp dữ liệu, đầu ra có thể là trạng thái sau khi thực hiện thay vì một giá trị trả về. Khi ấy, hậu điều kiện cần mô tả trạng thái mới và những thuộc tính phải được bảo toàn, ví dụ mảng đã được sắp xếp và vẫn chứa đúng các phần tử ban đầu.
+Nếu thuật toán sửa đổi đầu vào, ghi dữ liệu ra ngoài, cập nhật trạng thái hoặc tiêu thụ tài nguyên có thể quan sát được, các tác dụng phụ đó cũng thuộc đặc tả. Chẳng hạn, một hàm sắp xếp có thể sắp xếp trực tiếp mảng ban đầu hoặc trả về mảng mới. Hai cách có thể cho cùng dãy kết quả nhưng khác hành vi đối với bên gọi.
 
-## 4. Hợp đồng tiền điều kiện và hậu điều kiện
+## 6. Ví dụ xây dựng đặc tả
 
-Một đặc tả có thể được viết thành hợp đồng gồm tiền điều kiện và hậu điều kiện:
+### 6.1. Tìm giá trị lớn nhất trong mảng
 
-\[
-\{P(x)\}\quad A\quad\{Q(x,y)\}
-\]
+Yêu cầu ban đầu: “Tìm số lớn nhất trong mảng.” Câu này còn thiếu quy định về mảng rỗng, kiểu phần tử và kết quả.
 
-Trong đó:
+Một đặc tả rõ ràng có thể là:
 
-- `P(x)` mô tả điều kiện phải đúng trước khi chạy thuật toán `A`.
-- `A` là thuật toán hoặc chương trình được xem xét.
-- `Q(x, y)` mô tả điều kiện phải đúng đối với đầu ra sau khi thuật toán hoàn tất.
+**Đầu vào**
 
-Về tính đúng đắn, yêu cầu cốt lõi là: với mọi đầu vào hợp lệ, nếu thuật toán kết thúc thì đầu ra phải thỏa mãn hậu điều kiện.
+- Mảng (A) gồm (n) số nguyên.
+- (1 \le n \le 10^6).
+- Mỗi phần tử thuộc miền số nguyên được biểu diễn an toàn bởi kiểu số mà cài đặt sử dụng.
+
+**Điều kiện trước**
 
 \[
-\forall x,\quad P(x) \Rightarrow Q(x,A(x)).
+n \ge 1 \quad \land \quad \forall i,\ A[i] \in \mathbb{Z}
 \]
 
-Biểu thức này thể hiện tính đúng đắn từng phần (*partial correctness*): thuật toán không tạo ra kết quả sai khi nó kết thúc trên đầu vào hợp lệ. Để có tính đúng đắn toàn phần (*total correctness*), ta còn phải chứng minh thuật toán luôn kết thúc với mọi đầu vào hợp lệ.
+**Đầu ra**
 
-Phân biệt hai yêu cầu này rất quan trọng. Một thuật toán có thể duy trì một kết quả trung gian luôn đúng nhưng lặp vô hạn và không bao giờ trả kết quả. Khi đó, điều kiện về giá trị đầu ra có thể được bảo toàn, nhưng bài toán vẫn chưa được giải xong.
+- Trả về một số nguyên (m).
+- (m) bằng giá trị lớn nhất xuất hiện trong (A).
 
-## 5. Ví dụ xây dựng đặc tả
-
-### 5.1. Tìm giá trị lớn nhất trong mảng
-
-**Bài toán:** Cho một mảng số nguyên, tìm giá trị lớn nhất.
-
-**Đầu vào:** Mảng `A` gồm `n` số nguyên, với `n ≥ 1`. Ký hiệu các phần tử là `A[0], A[1], ..., A[n-1]`.
-
-**Điều kiện hợp lệ:** Mảng phải có ít nhất một phần tử; mỗi phần tử là số nguyên nằm trong miền giá trị mà kiểu dữ liệu được chọn có thể biểu diễn.
-
-**Đầu ra:** Số nguyên `m` là giá trị lớn nhất trong `A`.
-
-**Hậu điều kiện:**
+**Điều kiện sau**
 
 \[
-m \in A \quad\land\quad \forall i\in\{0,\ldots,n-1\},\;m\ge A[i].
+m \in A \quad \land \quad \forall i \in [0,n-1],\ A[i] \le m
 \]
 
-Một cách diễn đạt tương đương là `m` phải xuất hiện trong mảng và lớn hơn hoặc bằng mọi phần tử khác. Điều kiện `n ≥ 1` bảo đảm luôn tồn tại giá trị lớn nhất. Nếu muốn hỗ trợ mảng rỗng, đặc tả phải quy định thêm, chẳng hạn trả về một giá trị tùy chọn hoặc báo rằng không có kết quả.
+Đặc tả này không yêu cầu trả về vị trí xuất hiện của giá trị lớn nhất. Nếu bài toán cần vị trí, phải bổ sung quy tắc: trả về vị trí đầu tiên, vị trí cuối cùng hay bất kỳ vị trí nào chứa giá trị lớn nhất.
 
-Kích thước đầu vào tự nhiên cho bài toán này là `n`, số phần tử của mảng. Khi phân tích thuật toán, ta có thể xem số phép so sánh và lượng bộ nhớ phụ thuộc vào `n`.
+Mảng rỗng bị loại khỏi miền hợp lệ. Một hợp đồng khác có thể cho phép mảng rỗng và trả về một kết quả kiểu tùy chọn, chẳng hạn `None` khi không có phần tử. Cả hai lựa chọn đều có thể hợp lý; điều quan trọng là phải chọn và công bố một lựa chọn duy nhất.
 
-### 5.2. Tìm kiếm nhị phân
+### 6.2. Tìm kiếm nhị phân và quy tắc chọn chỉ số
 
-**Bài toán:** Cho một mảng đã sắp xếp và một giá trị đích `t`, xác định `t` có xuất hiện trong mảng hay không.
+Yêu cầu ban đầu: “Tìm (x) trong mảng đã sắp xếp.” Ta cần làm rõ chiều sắp xếp, quy ước chỉ số, trường hợp không tìm thấy và cách xử lý phần tử trùng lặp.
 
-**Đầu vào:** Mảng số nguyên `A` có `n ≥ 0` phần tử và số nguyên `t`.
+Một đặc tả cụ thể:
 
-**Điều kiện hợp lệ:** Mảng được sắp xếp theo thứ tự không giảm:
+**Đầu vào**
+
+- Mảng (A) gồm (n \ge 0) số nguyên, đánh chỉ số từ 0.
+- (A) được sắp xếp không giảm: (A[i] \le A[i+1]) với mọi (0 \le i < n-1).
+- Giá trị cần tìm là số nguyên (x).
+
+**Điều kiện trước**
 
 \[
-\forall i\in\{0,\ldots,n-2\},\quad A[i]\le A[i+1].
+\forall i \in [0,n-2],\ A[i] \le A[i+1]
 \]
 
-**Đầu ra:** Số nguyên `r`. Nếu tìm thấy `t`, `r` là một chỉ số hợp lệ của phần tử bằng `t`; nếu không tìm thấy, `r = -1`.
+**Đầu ra**
 
-**Hậu điều kiện:**
+- Trả về chỉ số nhỏ nhất (k) sao cho (A[k]=x), nếu có.
+- Trả về `-1` nếu không có phần tử nào bằng (x).
+
+**Điều kiện sau**
+
+Nếu (k=-1), thì:
 
 \[
-r=-1 \iff \nexists i\in\{0,\ldots,n-1\}: A[i]=t,
+\forall i \in [0,n-1],\ A[i] \ne x
 \]
 
-và nếu `r ≠ -1` thì:
+Nếu (k \ne -1), thì:
 
 \[
-0\le r<n \quad\land\quad A[r]=t.
+0 \le k < n \quad \land \quad A[k]=x
 \]
 
-Đặc tả này cho phép trả về bất kỳ vị trí nào chứa `t`. Nếu bài toán yêu cầu vị trí đầu tiên hoặc cuối cùng, hậu điều kiện phải được bổ sung, ví dụ vị trí đầu tiên cần thỏa mãn `r = 0` hoặc `A[r-1] ≠ t`.
+Và vì cần chỉ số nhỏ nhất:
 
-Điều kiện mảng đã sắp xếp là thiết yếu đối với tìm kiếm nhị phân. Nếu bỏ điều kiện này, việc chia đôi phạm vi tìm kiếm không còn bảo đảm loại bỏ được nửa không chứa giá trị cần tìm. Với `n = 0`, mảng rỗng vẫn hợp lệ và kết quả phải là `-1`.
+\[
+k=0 \quad \lor \quad A[k-1] < x
+\]
 
-### 5.3. Đường đi ngắn nhất từ một đỉnh
+Điều kiện cuối cùng làm rõ hành vi khi có nhiều phần tử bằng (x). Một thuật toán chỉ trả về một vị trí bất kỳ có thể đúng với yêu cầu yếu hơn, nhưng chưa đủ để đáp ứng đặc tả này.
 
-**Bài toán:** Cho đồ thị có trọng số và một đỉnh nguồn, tìm khoảng cách ngắn nhất từ nguồn đến mọi đỉnh.
+Điểm cần chú ý về chi phí: kiểm tra toàn bộ mảng đã sắp xếp cần (O(n)) thời gian. Nếu thuật toán tìm kiếm nhị phân được cam kết chạy (O(\log n)), hợp đồng thường đặt việc bảo đảm thứ tự mảng lên bên gọi hoặc thực hiện kiểm tra ở một ranh giới khác. Không thể vừa yêu cầu thuật toán tự kiểm tra mọi phần tử ở mỗi lần gọi, vừa tuyên bố tổng thời gian của toàn bộ thao tác là (O(\log n)).
 
-**Đầu vào:** Đồ thị `G = (V, E)`, hàm trọng số cạnh `w: E → ℝ`, và đỉnh nguồn `s`.
+### 6.3. Kiểm tra một khoảng thời gian
 
-**Điều kiện hợp lệ:** `s ∈ V`; mọi trọng số cạnh không âm, tức `w(e) ≥ 0` với mọi `e ∈ E`. Đặc tả cũng cần nói rõ đồ thị là có hướng hay vô hướng và cách biểu diễn các cạnh.
+Giả sử đầu vào gồm thời điểm bắt đầu (s) và kết thúc (e). Yêu cầu “kiểm tra khoảng thời gian hợp lệ” vẫn mơ hồ nếu chưa biết quy ước biên.
 
-**Đầu ra:** Hàm khoảng cách `d` trên các đỉnh. Với mỗi `v ∈ V`, `d[v]` là độ dài đường đi ngắn nhất từ `s` đến `v`; nếu không có đường đi, `d[v] = ∞`.
+Ta có thể chọn đặc tả:
 
-**Hậu điều kiện:** `d[s] = 0`; với mỗi đỉnh có thể đi tới từ `s`, `d[v]` bằng tổng trọng số nhỏ nhất của một đường đi từ `s` đến `v`; các đỉnh không thể đi tới có khoảng cách vô hạn.
+- (s) và (e) là hai thời điểm hợp lệ, cùng được biểu diễn theo UTC.
+- Khoảng thời gian được hiểu là nửa kín ([s,e)): bao gồm thời điểm bắt đầu và không bao gồm thời điểm kết thúc.
+- Điều kiện hợp lệ là (s < e).
+- Đầu ra là `true` khi (s < e), ngược lại là `false`.
 
-Điều kiện trọng số không âm là một phần của đặc tả nếu ta chọn thuật toán Dijkstra. Nếu cho phép cạnh có trọng số âm, phải chọn thuật toán phù hợp và quy định thêm cách xử lý chu trình âm. Ví dụ này cho thấy miền đầu vào ảnh hưởng trực tiếp đến những thuật toán có thể dùng để giải bài toán.
+Quy ước nửa kín giúp hai khoảng liên tiếp ([a,b)) và ([b,c)) không bị xem là chồng lấn tại thời điểm (b). Nếu bài toán dùng khoảng đóng ([s,e]), kết quả ở ranh giới sẽ khác. Vì vậy, quy ước biên là một phần của đặc tả chứ không phải chi tiết tùy ý trong cài đặt.
 
-## 6. Đặc tả giúp phân tích độ phức tạp như thế nào?
+## 7. Từ đặc tả đến kiểm tra dữ liệu
 
-Phân tích thuật toán cần một thước đo kích thước đầu vào. Đặc tả đầu vào cho biết nên đo đại lượng nào và các ràng buộc nào được phép dùng trong lập luận.
+Kiểm tra dữ liệu (*validation*) là quá trình xác minh đầu vào thực tế có thỏa hợp đồng hay không. Có thể chia việc kiểm tra theo nơi chịu trách nhiệm:
 
-| Loại đầu vào | Thước đo thường dùng | Ví dụ |
+- **Tại ranh giới nhận dữ liệu:** phân tích cú pháp, kiểm tra trường bắt buộc, kiểu, kích thước và quy tắc ngữ nghĩa. Đây thường là nơi phù hợp để tạo thông báo lỗi cho người dùng hoặc hệ thống gọi.
+- **Tại giao diện giữa các thành phần:** xác nhận các tiền điều kiện quan trọng khi dữ liệu đến từ một thành phần khác có mức tin cậy hoặc hợp đồng khác.
+- **Bên trong thuật toán:** duy trì các bất biến và có thể kiểm tra những giả định cục bộ khi điều đó hữu ích cho độ tin cậy hoặc gỡ lỗi.
+
+Không phải mọi tiền điều kiện đều cần được quét lại ở mọi lần gọi. Nếu một hàm nhận mảng đã sắp xếp và được dùng trong một chương trình có ranh giới kiểm tra rõ ràng, việc quét toàn bộ mảng trước mỗi lần tìm kiếm nhị phân sẽ làm thay đổi chi phí từ (O(\log n)) thành (O(n)). Hợp đồng có thể quy định bên gọi phải cung cấp mảng đã sắp xếp; một thành phần tạo mảng sẽ chịu trách nhiệm bảo đảm thuộc tính đó.
+
+Tuy nhiên, không nên dùng “bên gọi phải bảo đảm” để bỏ qua việc xác định trách nhiệm. Đặc tả cần chỉ ra bên nào bảo đảm điều kiện và điều gì xảy ra nếu điều kiện bị vi phạm. Với dữ liệu đến từ người dùng hoặc mạng, không thể mặc định dữ liệu đã đáng tin cậy chỉ vì một thuật toán phía sau cần dữ liệu hợp lệ.
+
+### 7.1. Chọn hành vi khi dữ liệu không hợp lệ
+
+Một hệ thống có thể chọn một trong các chính sách sau, tùy bài toán:
+
+1. **Từ chối:** trả lỗi hoặc ném ngoại lệ khi đầu vào vi phạm hợp đồng.
+2. **Chuẩn hóa:** chuyển dữ liệu về dạng chuẩn nếu phép chuyển đổi có ý nghĩa rõ ràng, chẳng hạn loại bỏ khoảng trắng ở hai đầu chuỗi tên.
+3. **Bỏ qua phần tử:** chỉ phù hợp khi đặc tả cho phép bỏ qua phần tử lỗi và quy định cách báo cáo.
+4. **Dùng giá trị mặc định:** chỉ phù hợp khi giá trị mặc định có ý nghĩa nghiệp vụ rõ ràng.
+
+Không nên âm thầm sửa dữ liệu theo một quy tắc mà người gọi không biết. Ví dụ, tự đổi một số âm thành 0 có thể che giấu lỗi đầu vào và làm kết quả có vẻ hợp lệ nhưng sai ý nghĩa. Nếu chuẩn hóa làm thay đổi dữ liệu, hãy ghi rõ phép biến đổi và liệu đầu ra có được tính từ dữ liệu gốc hay dữ liệu đã chuẩn hóa.
+
+### 7.2. Các trường hợp số cần quy định riêng
+
+Đặc tả có dùng số nên xem xét các trường hợp sau:
+
+- **Tràn số nguyên:** kết quả trung gian hoặc kết quả cuối có thể vượt miền biểu diễn của kiểu dữ liệu hay không?
+- **Số thực không hữu hạn:** `NaN`, `+Infinity` và `-Infinity` có được chấp nhận không?
+- **Sai số làm tròn:** so sánh chính xác hay so sánh với dung sai?
+- **Chia cho 0:** đây là đầu vào không hợp lệ, một trường hợp cần trả trạng thái riêng hay một phép toán có quy ước đặc biệt?
+- **Giá trị cực biên:** phép cộng, nhân, lấy trị tuyệt đối hoặc đổi dấu có an toàn ở giá trị nhỏ nhất/lớn nhất của kiểu hay không?
+
+Ví dụ, nếu đầu vào là hai số nguyên 64 bit và yêu cầu tính tích, chỉ nói “trả về tích (a \times b)” chưa đủ khi tích có thể vượt miền 64 bit. Đặc tả cần chọn cách xử lý: giới hạn miền đầu vào để tích luôn biểu diễn được, dùng số nguyên độ chính xác tùy ý, trả lỗi tràn số hoặc định nghĩa rõ phép tính theo modulo.
+
+## 8. Dùng đặc tả để thiết kế trường hợp kiểm thử
+
+Kiểm thử không thay thế đặc tả. Đặc tả là căn cứ để quyết định kết quả nào đúng; kiểm thử chọn một số đầu vào cụ thể để kiểm tra cài đặt có tuân thủ căn cứ đó không.
+
+Một cách hiệu quả là chia đầu vào thành các lớp tương đương: những giá trị được xử lý theo cùng một quy tắc. Sau đó chọn đại diện từ mỗi lớp và chú ý các ranh giới giữa chúng.
+
+Với bài toán tìm giá trị lớn nhất trong mảng không rỗng, các trường hợp nên có gồm:
+
+| Nhóm trường hợp | Ví dụ | Điều cần kiểm tra |
 |---|---|---|
-| Mảng hoặc chuỗi | `n`: số phần tử hoặc ký tự | Tìm kiếm, sắp xếp |
-| Đồ thị | `V`: số đỉnh, `E`: số cạnh | Duyệt đồ thị, đường đi ngắn nhất |
-| Ma trận | `r`, `c`: số hàng và số cột | Nhân ma trận, tìm phần tử |
-| Số nguyên lớn | `b`: số bit cần để biểu diễn | Số học chính xác, thuật toán trên số lớn |
-| Dữ liệu ngoài bộ nhớ | Số khối hoặc lần truyền dữ liệu | Sắp xếp ngoài, xử lý tệp lớn |
+| Một phần tử | `[7]` | Kết quả chính là phần tử duy nhất |
+| Tăng dần | `[-3, 0, 8, 12]` | Phần tử cuối là lớn nhất |
+| Giảm dần | `[12, 8, 0, -3]` | Phần tử đầu là lớn nhất |
+| Có số âm | `[-9, -4, -11]` | Không mặc định giá trị lớn nhất là 0 |
+| Trùng giá trị lớn nhất | `[2, 9, 9, 1]` | Giá trị trả về đúng; nếu có yêu cầu vị trí thì phải đúng quy tắc chọn vị trí |
+| Giá trị ở biên kiểu | Giá trị nhỏ nhất/lớn nhất được phép | Không tràn hoặc xử lý sai kiểu |
 
-Không phải lúc nào giá trị số cũng là thước đo kích thước phù hợp. Với một số nguyên dương `N`, độ dài biểu diễn nhị phân của nó xấp xỉ `⌊log₂ N⌋ + 1` bit. Vì vậy, thuật toán chạy theo giá trị `N` có thể có thời gian đa thức theo `N` nhưng tăng theo hàm mũ theo số bit đầu vào. Khi phân tích thuật toán trên số lớn, cần phân biệt giá trị số với độ dài biểu diễn của số.
+Với đầu vào không hợp lệ, cần kiểm tra riêng hành vi đã cam kết. Nếu mảng rỗng bị cấm, hãy xác minh hệ thống từ chối nó theo đúng cách được mô tả. Nếu mảng rỗng được phép và kết quả là tùy chọn, hãy xác minh trạng thái “không có giá trị” được trả về chính xác.
 
-Một cách hình thức, nếu `|x|` biểu diễn kích thước đầu vào, thời gian chạy trong trường hợp xấu nhất ở kích thước `n` có thể được mô tả bởi:
+Các kỹ thuật hữu ích gồm:
+
+- **Kiểm thử giá trị biên:** thử tại giới hạn, ngay dưới giới hạn và ngay trên giới hạn.
+- **Kiểm thử lớp tương đương:** chọn đại diện cho từng nhóm đầu vào có cùng hành vi.
+- **Kiểm thử thuộc tính:** kiểm tra một tính chất phải đúng với nhiều đầu vào được sinh tự động. Ví dụ, kết quả của hàm tìm giá trị lớn nhất phải là phần tử thuộc mảng và không nhỏ hơn bất kỳ phần tử nào.
+- **Kiểm thử đối chiếu:** so sánh với một lời giải đơn giản, dễ tin cậy trên các đầu vào nhỏ.
+
+Khi viết kiểm thử, nên diễn đạt kỳ vọng theo điều kiện sau thay vì chỉ sao chép cách cài đặt. Với bài toán có nhiều đáp án hợp lệ, kiểm thử nên xác minh tính chất của đáp án thay vì buộc kết quả bằng một đáp án duy nhất không được đặc tả yêu cầu.
+
+## 9. Các lỗi đặc tả thường gặp
+
+**Bỏ sót trường hợp biên.** Không nói rõ mảng rỗng, danh sách một phần tử, giá trị âm, dữ liệu cực lớn hoặc phần tử trùng lặp có được phép hay không. Hậu quả là các cài đặt có hành vi không thống nhất.
+
+**Nhầm dữ liệu không hợp lệ với bài toán không có lời giải.** Một đồ thị hợp lệ nhưng không có đường đi từ (s) đến (t) khác với một cấu trúc đồ thị sai định dạng hoặc vi phạm điều kiện đầu vào.
+
+**Dùng từ ngữ định tính mà không định nghĩa.** Những từ như “nhanh”, “gần nhất”, “đầu tiên”, “duy nhất”, “hợp lệ” cần có tiêu chí đo hoặc quy tắc cụ thể.
+
+**Không quy định thứ tự và phần tử trùng.** Nếu đầu ra là danh sách, cần nói rõ thứ tự có được bảo toàn không và có loại bỏ trùng lặp không.
+
+**Không nói rõ tác dụng phụ.** Một hàm có thể sửa trực tiếp đầu vào dù người gọi mong đợi dữ liệu gốc được giữ nguyên.
+
+**Đặc tả mâu thuẫn với mục tiêu hiệu năng.** Yêu cầu quét toàn bộ đầu vào để xác thực ở mỗi lần gọi nhưng đồng thời tuyên bố tổng chi phí chỉ phụ thuộc logarit vào kích thước đầu vào là một ví dụ. Cần xác định rõ chi phí kiểm tra thuộc giai đoạn nào và ai chịu trách nhiệm.
+
+**Đặt tiền điều kiện quá chặt.** Nếu thuật toán có thể xử lý mảng rỗng một cách tự nhiên, cấm mảng rỗng mà không có lý do sẽ làm giảm miền sử dụng. Điều kiện trước nên phản ánh yêu cầu thực sự của bài toán hoặc giới hạn cần thiết của thuật toán.
+
+**Không xác định kiểu và miền biểu diễn.** Công thức toán học có thể đúng nhưng cài đặt vẫn sai do tràn số, mất độ chính xác hoặc chuyển kiểu không an toàn.
+
+## 10. Quy trình viết một đặc tả có thể kiểm chứng
+
+Khi nhận một yêu cầu bằng ngôn ngữ tự nhiên, hãy lần lượt thực hiện các bước sau:
+
+1. **Xác định đối tượng và mục tiêu.** Thuật toán xử lý loại dữ liệu nào và cần trả lời câu hỏi gì?
+2. **Liệt kê mọi thành phần đầu vào.** Ghi kiểu, cấu trúc, miền giá trị, kích thước, đơn vị và quy ước biểu diễn.
+3. **Viết các ràng buộc.** Bao gồm ràng buộc riêng lẻ, ràng buộc giữa các thành phần và các giả định mà thuật toán cần.
+4. **Xác định miền hợp lệ.** Phân biệt lỗi định dạng, lỗi cấu trúc, lỗi ngữ nghĩa và vi phạm tiền điều kiện.
+5. **Mô tả đầu ra.** Nêu kiểu, hình dạng, ý nghĩa, tính đầy đủ, thứ tự, quy tắc phá hòa và độ chính xác.
+6. **Quy định các trường hợp đặc biệt.** Xác định hành vi khi đầu vào rỗng, không có lời giải, có nhiều lời giải hoặc vi phạm hợp đồng.
+7. **Nêu tác dụng phụ và trách nhiệm kiểm tra.** Chỉ rõ dữ liệu có bị sửa đổi không, thành phần nào xác minh từng điều kiện và cách báo lỗi.
+8. **Suy ra trường hợp kiểm thử.** Chọn ví dụ bình thường, giá trị biên, lớp tương đương và đầu vào không hợp lệ.
+9. **Đối chiếu với mục tiêu phân tích.** Xác định biến kích thước đầu vào và tính cả chi phí kiểm tra vào giai đoạn thực thi mà nó thực sự thuộc về.
+
+Có thể dùng mẫu ngắn sau để ghi lại hợp đồng cho một thuật toán:
+
+```text
+Tên bài toán:
+
+Đầu vào:
+- Thành phần và kiểu dữ liệu:
+- Miền giá trị và kích thước:
+- Ràng buộc giữa các thành phần:
+- Quy ước và đơn vị:
+
+Điều kiện trước:
+- ...
+
+Đầu ra:
+- Kiểu và hình dạng:
+- Ý nghĩa:
+- Quy tắc thứ tự, trùng lặp hoặc phá hòa:
+- Độ chính xác và tác dụng phụ:
+
+Điều kiện sau:
+- ...
+
+Trường hợp đặc biệt và lỗi:
+- Đầu vào rỗng:
+- Không có lời giải:
+- Đầu vào không hợp lệ:
+
+Kích thước dùng trong phân tích:
+- ...
+```
+
+Mẫu này không phải biểu mẫu bắt buộc cho mọi bài toán. Với một hàm đơn giản, vài dòng điều kiện trước và sau có thể là đủ. Với một API hoặc thuật toán xử lý dữ liệu phức tạp, cần ghi chi tiết hơn để các bên có thể triển khai và kiểm tra độc lập.
+
+## 11. Bài tập tự kiểm tra
+
+### Bài 1: Làm rõ yêu cầu
+
+Một hàm nhận danh sách số và trả về “số đứng thứ hai”. Hãy liệt kê ít nhất bốn điểm cần làm rõ trước khi cài đặt.
+
+**Gợi ý:** Cần xác định “thứ hai” là phần tử ở vị trí thứ hai sau khi sắp xếp hay giá trị phân biệt lớn thứ hai; danh sách có thể rỗng hoặc chỉ có một phần tử không; phần tử trùng có được tính nhiều lần không; và kết quả khi không tồn tại giá trị phù hợp.
+
+### Bài 2: Viết điều kiện sau
+
+Một thuật toán nhận mảng số nguyên và trả về số lượng phần tử dương. Hãy viết điều kiện sau bằng lời và bằng ký hiệu toán học.
+
+**Đáp án tham khảo:** Nếu kết quả là (c), thì (c) bằng số chỉ số (i) trong miền (0 \le i < n) thỏa mãn (A[i] > 0):
 
 \[
-T_A(n)=\max_{\substack{x\text{ hợp lệ}\\|x|=n}} T_A(x).
+c = \left|\{i \mid 0 \le i < n \land A[i] > 0\}\right|
 \]
 
-Tập đầu vào hợp lệ trong phép lấy cực đại phải tuân theo tiền điều kiện. Ví dụ, khi phân tích tìm kiếm nhị phân, ta chỉ xét các mảng đã sắp xếp. Đặc tả càng rõ thì biến kích thước và phạm vi phân tích càng ít mơ hồ.
+Điều kiện trước cần nêu (A) là một dãy hữu hạn các số nguyên và xác định rõ miền giá trị nếu kiểu biểu diễn có giới hạn.
 
-Đặc tả cũng có thể giới hạn miền giá trị hoặc cấu trúc đầu vào để ảnh hưởng đến chi phí. Chẳng hạn, nếu các khóa là số nguyên nằm trong một khoảng nhỏ đã biết, một số thuật toán sắp xếp không dựa hoàn toàn vào so sánh có thể phù hợp. Nếu dữ liệu nằm trên đĩa, số lần đọc và ghi khối có thể quan trọng hơn số phép toán trong bộ nhớ. Những lựa chọn này cần xuất phát từ đặc điểm đầu vào đã được nêu trong đặc tả.
+### Bài 3: Phân biệt hai trường hợp
 
-## 7. Những điểm thường bị bỏ sót
+Một hàm tìm đường đi nhận đồ thị và hai đỉnh (s,t). Hãy nêu một ví dụ đầu vào không hợp lệ và một ví dụ đầu vào hợp lệ nhưng không có lời giải.
 
-Khi viết đặc tả, hãy chú ý các trường hợp sau:
+**Đáp án tham khảo:** Đầu vào không hợp lệ có thể là đồ thị tham chiếu đến một đỉnh không tồn tại, trong khi đặc tả yêu cầu mọi đầu mút cạnh phải thuộc tập đỉnh. Đầu vào hợp lệ nhưng không có lời giải có thể là đồ thị gồm hai thành phần liên thông tách biệt, trong đó (s) thuộc thành phần thứ nhất và (t) thuộc thành phần thứ hai.
 
-1. **Đầu vào rỗng:** Mảng, chuỗi, tập đỉnh hoặc danh sách có được phép rỗng không? Nếu được, đầu ra là gì?
-2. **Giới hạn biên:** Giá trị bằng `0`, giá trị âm, giá trị lớn nhất hoặc nhỏ nhất có hợp lệ không?
-3. **Phần tử trùng lặp:** Có cho phép trùng không? Nếu có nhiều kết quả, thuật toán được trả về kết quả bất kỳ hay phải chọn theo quy tắc?
-4. **Thứ tự dữ liệu:** Dữ liệu đã sắp xếp tăng, giảm hay không có thứ tự? Có bảo đảm tính duy nhất không?
-5. **Chỉ số và khoảng:** Chỉ số bắt đầu từ `0` hay `1`? Khoảng được hiểu là đóng hay nửa mở?
-6. **Tràn số và độ chính xác:** Kết quả có thể vượt miền biểu diễn của kiểu số không? Phép tính số thực cần độ chính xác nào?
-7. **Trường hợp không có lời giải:** Trả về `-1`, giá trị tùy chọn, danh sách rỗng hay báo lỗi?
-8. **Tác động phụ:** Thuật toán có được phép sửa đổi đầu vào, ghi tệp hoặc thay đổi trạng thái dùng chung không?
-9. **Đơn vị và quy ước:** Giá trị thời gian tính bằng giây hay mili giây? Đồ thị có hướng hay vô hướng? Trọng số có thể âm không?
+## 12. Kết nối với phân tích thuật toán
 
-Các trường hợp này không phải lúc nào cũng cần được liệt kê riêng nếu chúng đã được bao hàm rõ trong điều kiện tổng quát. Tuy nhiên, người viết đặc tả phải bảo đảm người triển khai và người kiểm tra hiểu chúng theo cùng một cách.
+Đặc tả quyết định tập đầu vào mà ta cần phân tích. Khi nói một thuật toán có thời gian (O(n \log n)), ta phải biết (n) đo đại lượng nào và đầu vào nào thuộc miền hợp lệ. Với đồ thị, (V) và (E) thường là hai biến độc lập cần giữ lại. Với ma trận, số hàng và số cột có thể ảnh hưởng khác nhau đến chi phí.
 
-## 8. Quy trình viết và kiểm tra đặc tả
+Đặc tả đầu ra cũng ảnh hưởng đến độ phức tạp. Trả về một phần tử thỏa điều kiện có thể rẻ hơn trả về tất cả phần tử; tìm một đường đi có thể khác chi phí so với tìm đường đi ngắn nhất; trả về một đáp án tối ưu bất kỳ có thể khác với việc áp dụng thêm quy tắc phá hòa. Vì vậy, không thể phân tích độ phức tạp một cách đáng tin cậy nếu chưa biết chính xác kết quả nào được chấp nhận.
 
-Có thể dùng quy trình sau khi nhận một đề bài bằng ngôn ngữ tự nhiên:
+Cuối cùng, chi phí xác thực đầu vào cần được đặt đúng chỗ trong mô hình. Nếu mỗi lần gọi phải kiểm tra (n) phần tử, chi phí đó là (O(n)). Nếu dữ liệu đã được xác thực một lần và nhiều thao tác sau dùng chung bảo đảm ấy, chi phí kiểm tra có thể được phân bổ cho giai đoạn chuẩn bị. Cách tính nào phù hợp phụ thuộc vào hợp đồng và kịch bản sử dụng thực tế.
 
-1. **Xác định mục tiêu:** Viết một câu mô tả chính xác thông tin cần tìm, tính toán hoặc biến đổi.
-2. **Liệt kê đầu vào:** Ghi tên, ý nghĩa, kiểu, cấu trúc và kích thước của từng tham số.
-3. **Xác định miền hợp lệ:** Viết rõ giới hạn và quan hệ giữa các thành phần bằng điều kiện có thể kiểm tra.
-4. **Mô tả đầu ra:** Nêu kiểu kết quả, định dạng và thuộc tính mà kết quả phải thỏa mãn.
-5. **Quy định trường hợp biên:** Làm rõ đầu vào rỗng, trùng lặp, không có lời giải và dữ liệu ngoài giới hạn.
-6. **Chọn thước đo kích thước:** Xác định `n`, `V`, `E`, độ dài bit hoặc số khối I/O phù hợp với loại dữ liệu.
-7. **Đọc lại như người triển khai:** Kiểm tra xem có thể viết một chương trình đáp ứng đặc tả mà không phải tự đoán quy ước nào không.
-
-Một đặc tả đạt yêu cầu khi người thiết kế thuật toán, người cài đặt và người kiểm thử đều có thể xác định cùng một miền đầu vào và cùng một tiêu chuẩn để đánh giá đầu ra. Những cụm từ mơ hồ như “nhanh nhất”, “hợp lý”, “gần đúng” hoặc “kết quả phù hợp” cần được thay bằng điều kiện cụ thể, hoặc được định nghĩa rõ nếu chúng là yêu cầu có chủ đích.
-
-## 9. Kết luận
-
-Đặc tả đầu vào xác định dữ liệu và miền hợp lệ; đặc tả đầu ra xác định kết quả cần đạt; tiền điều kiện và hậu điều kiện kết nối hai phần đó thành một hợp đồng có thể kiểm tra. Hợp đồng này là nền tảng để chứng minh tính đúng đắn và xác định đúng tập trường hợp cần phân tích.
-
-Khi đánh giá thời gian, bộ nhớ, chi phí I/O hoặc hiệu năng thực nghiệm, hãy luôn quay lại đặc tả để biết kích thước đầu vào được đo như thế nào và những ràng buộc nào được phép giả định. Một thuật toán chỉ có thể được đánh giá chính xác khi bài toán mà nó cần giải đã được mô tả chính xác.
+Một đặc tả tốt giúp ba hoạt động khớp với nhau: người gọi biết phải cung cấp gì, người triển khai biết phải bảo đảm điều gì, và người phân tích biết cần chứng minh cũng như đo chi phí trên miền dữ liệu nào. Đó là nền tảng để đánh giá một thuật toán vừa đúng với yêu cầu, vừa phù hợp với quy mô đầu vào.

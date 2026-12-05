@@ -1,752 +1,634 @@
 # Giải truy hồi bằng khai triển lặp
 
-Một phương trình truy hồi mô tả giá trị hiện tại thông qua những giá trị ở đầu vào nhỏ hơn. Ví dụ:
+Một thuật toán đệ quy thường giải bài toán kích thước `n` bằng cách gọi lại chính nó trên những bài toán nhỏ hơn. Để phân tích thời gian chạy, ta mô tả chi phí bằng một **phương trình truy hồi** (*recurrence relation*). Giải truy hồi bằng khai triển lặp là phương pháp thay biểu thức ở vế phải nhiều lần, nhận ra mẫu xuất hiện, rồi tiếp tục cho đến khi chạm điều kiện cơ sở.
 
-$$
-T(n)=T(n-1)+3
-$$
+Phương pháp này giúp biến một định nghĩa đệ quy thành tổng các chi phí ở từng bước hoặc từng mức. Sau khi khai triển, ta có thể dùng tổng cấp số cộng, cấp số nhân và các cận tiệm cận để tìm công thức đóng hoặc bậc tăng trưởng. Đây là cầu nối giữa đệ quy, tổng dãy và phân tích thuật toán trong module `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`.
 
-nói rằng chi phí ở kích thước \(n\) bằng chi phí ở kích thước \(n-1\), cộng thêm 3 đơn vị công việc. Muốn biết chi phí theo \(n\), ta cần loại dần các giá trị truy hồi ở vế phải.
+## 1. Phương trình truy hồi và điều kiện cơ sở
 
-**Khai triển lặp** là phương pháp liên tục thay công thức truy hồi vào chính nó, nhận ra mẫu sau một số lần thay, xác định lúc chạm điều kiện cơ sở rồi tính tổng phần công việc đã tích lũy.
+Một phương trình truy hồi xác định một dãy hoặc hàm thông qua giá trị ở những đầu vào khác. Ví dụ:
 
-Từ “lặp” ở đây chỉ việc lặp lại phép thế trong một lập luận toán học. Nó không có nghĩa là phải chuyển chương trình đệ quy thành chương trình dùng vòng lặp.
+\[
+T(n)=T(n-1)+3,\qquad T(1)=2.
+\]
 
-Sau bài học này, bạn có thể:
+Quy tắc nói rằng để tính `T(n)`, ta lấy giá trị trước đó `T(n-1)` rồi cộng 3. Giá trị `T(1)=2` là **điều kiện cơ sở** (*base case*), giúp xác định duy nhất dãy.
 
-- Khai triển truy hồi giảm theo phép trừ hoặc phép chia.
-- Viết công thức sau \(k\) lần thế và tìm đúng giá trị dừng của \(k\).
-- Tính các tổng số học và hình học xuất hiện trong khai triển.
-- Phân biệt số mức đệ quy với tổng lượng công việc.
-- Xử lý điều kiện cơ sở, phép làm tròn và sự khác nhau giữa nghiệm chính xác với cận tiệm cận.
+Trong phân tích thuật toán, `T(n)` thường là số phép toán hoặc thời gian chạy với đầu vào kích thước `n`. Một truy hồi cần có đủ thông tin:
 
-## 1. Đọc đủ một truy hồi trước khi giải
+- **Quan hệ truy hồi:** cách biểu diễn `T(n)` qua các giá trị nhỏ hơn.
+- **Điều kiện cơ sở:** giá trị tại kích thước nhỏ mà quá trình đệ quy dừng.
+- **Miền của `n`:** thường là số nguyên dương; cần nêu rõ khi dùng `n/2`, `n-1` hoặc các phép chia có làm tròn.
 
-Một bài toán truy hồi cần nêu cả quy tắc và điều kiện cơ sở. Chẳng hạn:
+Nếu thiếu điều kiện cơ sở, thường có nhiều dãy cùng thỏa một quan hệ truy hồi. Vì vậy, không thể giải chính xác chỉ từ công thức đệ quy mà bỏ qua giá trị ban đầu.
 
-$$
-T(1)=2,
-$$
+## 2. Ý tưởng khai triển lặp
 
-$$
-T(n)=T(n-1)+3\qquad(n\ge2).
-$$
+Khai triển lặp (*iteration* hoặc *repeated substitution*) gồm các bước:
 
-Nếu chỉ có dòng thứ hai, ta chưa xác định được nghiệm duy nhất: các giá trị khác nhau của \(T(1)\) tạo ra các hàm khác nhau.
+1. Viết lại truy hồi bằng cách thay `T(n)` theo định nghĩa.
+2. Tiếp tục thay các lời gọi `T` còn lại.
+3. Quan sát các số hạng mới xuất hiện và dự đoán công thức sau `k` lần khai triển.
+4. Xác định `k` để đối số chạm điều kiện cơ sở.
+5. Thay điều kiện cơ sở vào công thức tổng quát.
+6. Rút gọn tổng và xác định công thức đóng hoặc bậc tăng trưởng.
+7. Thay kết quả vào truy hồi ban đầu để kiểm tra.
 
-Khi truy hồi mô hình hóa thuật toán, cần làm rõ thêm:
+Điểm quan trọng là phải khai triển đủ đến điều kiện cơ sở. Một biểu thức còn chứa `T(n-k)` chưa phải nghiệm hoàn chỉnh nếu chưa xác định `k` và thay giá trị cơ sở.
 
-- \(n\) là kích thước gì và chạy trên miền nào?
-- \(T(n)\) đếm số lần gọi, số phép toán hay thời gian theo một mô hình chi phí?
-- Một lần gọi tạo ra bao nhiêu bài toán con, với kích thước bao nhiêu?
-- Phần công việc ngoài các lời gọi đệ quy có chi phí gì?
-- Truy hồi có áp dụng cho mọi số nguyên dương hay chỉ cho \(n\) là lũy thừa của một cơ số?
-
-Ví dụ, biểu thức \(T(n/2)\) chưa hoàn chỉnh trên miền số nguyên nếu \(n\) lẻ và chưa quy định cách làm tròn. Trong các ví dụ chia đôi không có dấu làm tròn dưới đây, ta sẽ xét \(n=2^m\), \(m\in\mathbb N\), và dừng tại kích thước 1.
-
-## 2. Quy trình khai triển lặp
-
-Một quy trình có thể áp dụng cho nhiều dạng truy hồi:
-
-1. Thế truy hồi vào vế phải hai hoặc ba lần.
-2. Nhận ra kích thước đối số còn lại và hệ số đứng trước nó.
-3. Viết công thức sau \(k\) lần thế, gồm phần truy hồi còn lại và tổng tích lũy.
-4. Tìm \(k\) làm đối số còn lại chạm điều kiện cơ sở.
-5. Thay giá trị cơ sở và tính hoặc chặn tổng.
-6. Nếu cần nghiệm chính xác, đối chiếu công thức với điều kiện cơ sở và truy hồi.
-
-Hai câu hỏi phải được trả lời riêng:
-
-- Sau bao nhiêu lần thế thì dừng?
-- Tổng phần công việc của tất cả các lần thế là bao nhiêu?
-
-Chỉ biết câu trả lời đầu tiên thường chưa đủ để xác định độ phức tạp.
-
-## 3. Giảm một đơn vị: chi phí thêm vào là hằng số
+## 3. Truy hồi giảm một đơn vị với chi phí hằng
 
 Xét:
 
-$$
-T(1)=d,\qquad T(n)=T(n-1)+c\quad(n\ge2),
-$$
+\[
+T(n)=T(n-1)+c,\qquad T(1)=d,
+\]
 
-với \(c,d>0\) là các hằng số.
-
-### 3.1. Khai triển vài lần đầu
-
-$$
-\begin{aligned}
-T(n)
-&=T(n-1)+c\\
-&=T(n-2)+2c\\
-&=T(n-3)+3c.
-\end{aligned}
-$$
-
-Sau \(k\) lần thế:
-
-$$
-T(n)=T(n-k)+kc.
-$$
-
-### 3.2. Tìm điều kiện dừng
-
-Cơ sở là \(T(1)\), nên:
-
-$$
-n-k=1\quad\Longrightarrow\quad k=n-1.
-$$
-
-Thay vào:
-
-$$
-T(n)=d+c(n-1).
-$$
-
-Do \(c,d\) là các hằng số dương:
-
-$$
-T(n)=\Theta(n).
-$$
-
-Nếu \(d=2\), \(c=3\), nghiệm chính xác là:
-
-$$
-T(n)=3n-1.
-$$
-
-Có \(n-1\) bước chuyển từ kích thước \(n\) xuống 1, nhưng có \(n\) giá trị kích thước xuất hiện nếu tính cả hai đầu. Sự khác biệt này giải thích vì sao cần ghi rõ công việc tại điều kiện cơ sở thay vì đếm mức theo cảm tính.
-
-## 4. Giảm một đơn vị: chi phí thay đổi theo kích thước
-
-Xét:
-
-$$
-T(1)=d,\qquad T(n)=T(n-1)+n\quad(n\ge2).
-$$
+trong đó `c,d` là hằng số.
 
 Khai triển:
 
-$$
+\[
 \begin{aligned}
-T(n)
-&=T(n-1)+n\\
+T(n)&=T(n-1)+c\\
+&=T(n-2)+c+c\\
+&=T(n-3)+3c\\
+&\ \vdots\\
+&=T(n-k)+kc.
+\end{aligned}
+\]
+
+Để đối số chạm 1, chọn `k=n-1`. Khi đó:
+
+\[
+T(n)=T(1)+(n-1)c=d+(n-1)c.
+\]
+
+Nếu `c>0`, ta có:
+
+\[
+\boxed{T(n)=\Theta(n).}
+\]
+
+**Ví dụ:** `T(n)=T(n-1)+4`, `T(1)=3`. Khi đó:
+
+\[
+T(n)=3+4(n-1)=4n-1.
+\]
+
+Mỗi bước chỉ thêm một lượng công việc cố định, nhưng có `n-1` bước nên tổng chi phí tăng tuyến tính.
+
+## 4. Truy hồi giảm một đơn vị với chi phí phụ thuộc n
+
+Xét:
+
+\[
+T(n)=T(n-1)+n,\qquad T(1)=1.
+\]
+
+Khai triển vài bước:
+
+\[
+\begin{aligned}
+T(n)&=T(n-1)+n\\
 &=T(n-2)+(n-1)+n\\
-&=T(n-3)+(n-2)+(n-1)+n.
+&=T(n-3)+(n-2)+(n-1)+n\\
+&\ \vdots\\
+&=T(1)+2+3+\cdots+n.
 \end{aligned}
-$$
+\]
 
-Sau \(k\) lần:
+Do `T(1)=1`, ta được:
 
-$$
-T(n)=T(n-k)+\sum_{j=0}^{k-1}(n-j).
-$$
-
-Dừng tại \(k=n-1\):
-
-$$
-T(n)=T(1)+\sum_{i=2}^{n}i.
-$$
-
-Dùng tổng số học:
-
-$$
-\sum_{i=1}^{n}i=\frac{n(n+1)}2,
-$$
-
-ta được:
-
-$$
-T(n)=d+\frac{n(n+1)}2-1=\Theta(n^2).
-$$
-
-Khi \(n=1\), tổng từ 2 đến 1 là tổng rỗng và được quy ước bằng 0; công thức vẫn cho đúng \(T(1)=d\).
-
-### Vì sao không viết đơn giản là n bước nhân với n?
-
-Phần công việc thêm vào lần lượt là \(n,n-1,\ldots,2\), không phải luôn bằng \(n\). Lấy \(n\cdot n\) cho một cận trên đúng, nhưng chưa phản ánh chính xác tổng. Muốn có cận dưới, có thể dùng công thức tổng hoặc nhận xét rằng một phần đáng kể số hạng có giá trị ít nhất tỷ lệ với \(n\).
-
-## 5. Chia đôi: mỗi lần thêm một hằng số
-
-Xét trên \(n=2^m\):
-
-$$
-T(1)=d,\qquad T(n)=T(n/2)+c\quad(n\ge2).
-$$
-
-Khai triển:
-
-$$
-\begin{aligned}
-T(n)
-&=T(n/2)+c\\
-&=T(n/4)+2c\\
-&=T(n/8)+3c.
-\end{aligned}
-$$
-
-Sau \(k\) lần:
-
-$$
-T(n)=T(n/2^k)+kc.
-$$
-
-Điều kiện dừng:
-
-$$
-\frac{n}{2^k}=1
-\quad\Longleftrightarrow\quad
-2^k=n
-\quad\Longleftrightarrow\quad
-k=\log_2 n.
-$$
-
-Vậy:
-
-$$
-T(n)=d+c\log_2 n.
-$$
-
-Với \(c,d>0\), suy ra \(T(n)=\Theta(\log n)\) khi \(n\) tăng trên miền lũy thừa của 2.
-
-Đây là dạng thường gặp khi thuật toán tiếp tục trên một bài toán con có kích thước bằng một nửa và chỉ làm công việc hằng số ngoài lời gọi đó.
-
-## 6. Chia đôi: mỗi lần thêm chi phí tuyến tính
-
-Xét:
-
-$$
-T(1)=d,\qquad T(n)=T(n/2)+n,
-$$
-
-vẫn với \(n=2^m\).
-
-Khai triển:
-
-$$
-\begin{aligned}
-T(n)
-&=T(n/2)+n\\
-&=T(n/4)+\frac n2+n\\
-&=T(n/8)+\frac n4+\frac n2+n.
-\end{aligned}
-$$
-
-Sau \(k\) lần:
-
-$$
-T(n)=T(n/2^k)+n\sum_{j=0}^{k-1}\left(\frac12\right)^j.
-$$
-
-Tại \(k=\log_2 n\), ta có \(2^k=n\). Dùng tổng hình học:
-
-$$
-\sum_{j=0}^{k-1}r^j=\frac{1-r^k}{1-r}\qquad(r\ne1),
-$$
-
-suy ra:
-
-$$
-\begin{aligned}
-T(n)
-&=d+n\frac{1-(1/2)^k}{1-1/2}\\
-&=d+2n\left(1-\frac1n\right)\\
-&=2n-2+d.
-\end{aligned}
-$$
-
-Do đó:
-
-$$
-T(n)=\Theta(n).
-$$
-
-Có \(\log_2 n\) bước giảm kích thước, nhưng tổng chi phí là tuyến tính. Không thể lấy chi phí đầu tiên \(n\) nhân số mức rồi kết luận cận chặt \(\Theta(n\log n)\), vì chi phí giảm một nửa sau mỗi lần thế.
-
-## 7. Hai bài toán con: hệ số phải được truyền qua mỗi lần thế
-
-Xét dạng tổng quát:
-
-$$
-T(n)=aT(n/b)+f(n),
-$$
-
-với \(a\ge1\), \(b>1\) là các hằng số, \(n=b^m\), và \(T(1)=d\). Trong mô hình chia để trị, \(a\) thường là số nguyên đếm các bài toán con, \(b\) là cơ số giảm kích thước.
-
-Khai triển lần thứ hai:
-
-$$
-\begin{aligned}
-T(n)
-&=a\left[aT(n/b^2)+f(n/b)\right]+f(n)\\
-&=a^2T(n/b^2)+a f(n/b)+f(n).
-\end{aligned}
-$$
-
-Lần thứ ba:
-
-$$
-T(n)=a^3T(n/b^3)+a^2f(n/b^2)+a f(n/b)+f(n).
-$$
-
-Mẫu tổng quát sau \(k\) lần thế là:
-
-$$
-\boxed{
-T(n)=a^kT(n/b^k)+\sum_{j=0}^{k-1}a^j f(n/b^j)
-}
-$$
-
-Trong đó:
-
-- \(a^kT(n/b^k)\) là phần truy hồi còn lại sau \(k\) lần khai triển.
-- \(a^j\) là số bài toán con tương ứng ở độ sâu \(j\).
-- \(f(n/b^j)\) là công việc ngoài đệ quy tại mỗi bài toán con ở độ sâu đó.
-- Tích \(a^j f(n/b^j)\) là tổng công việc của độ sâu \(j\).
-
-Dừng tại:
-
-$$
-k=\log_b n.
-$$
-
-Khi đó:
-
-$$
-T(n)=a^{\log_b n}d+
-\sum_{j=0}^{\log_b n-1}a^j f(n/b^j).
-$$
-
-Đẳng thức:
-
-$$
-a^{\log_b n}=n^{\log_b a}
-$$
-
-giúp rút gọn số hạng cơ sở. Công thức này là kết quả của khai triển trực tiếp, không cần dùng một định lý phân loại truy hồi để có được.
-
-### 7.1. Vì sao công thức sau k lần là đúng?
-
-Ta có thể chứng minh bằng quy nạp theo \(k\). Với \(k=0\), tổng rỗng bằng 0 và công thức chỉ là \(T(n)=T(n)\).
-
-Giả sử công thức đúng sau \(k\) lần, khi đối số còn lại chưa chạm cơ sở. Thế tiếp:
-
-$$
-T(n/b^k)=aT(n/b^{k+1})+f(n/b^k).
-$$
-
-Nhân với \(a^k\) rồi thay vào biểu thức đang có:
-
-$$
-T(n)=a^{k+1}T(n/b^{k+1})+
-\sum_{j=0}^{k}a^j f(n/b^j).
-$$
-
-Đây chính là công thức cho \(k+1\). Quy nạp bảo đảm mẫu không chỉ đúng ở vài bước đầu.
-
-## 8. Ba ví dụ với hai nhánh chia đôi
-
-Trong cả ba ví dụ, xét \(n=2^m\), \(T(1)=d>0\).
-
-### 8.1. Công việc mỗi bài toán con là hằng số
-
-Cho:
-
-$$
-T(n)=2T(n/2)+c,\qquad c>0.
-$$
-
-Sau \(k\) lần:
-
-$$
-T(n)=2^kT(n/2^k)+c\sum_{j=0}^{k-1}2^j.
-$$
-
-Tại \(k=\log_2 n\):
-
-$$
-T(n)=nd+c(2^k-1)=nd+c(n-1).
-$$
-
-Vậy:
-
-$$
-T(n)=\Theta(n).
-$$
-
-Chiều sâu chỉ là \(\log_2 n\), nhưng số lượng bài toán con tăng gấp đôi theo độ sâu. Do đó tổng công việc không phải \(\Theta(\log n)\).
-
-Nếu \(c=d=1\), công thức trở thành \(T(n)=2n-1\). Khi đếm một đơn vị cho mỗi lời gọi, đây cũng là tổng số lời gọi của quá trình đệ quy nhị phân đầy đủ này.
-
-### 8.2. Công việc mỗi bài toán con tỷ lệ với kích thước
-
-Cho:
-
-$$
-T(n)=2T(n/2)+n.
-$$
-
-Khai triển:
-
-$$
-\begin{aligned}
-T(n)
-&=2T(n/2)+n\\
-&=4T(n/4)+2n\\
-&=8T(n/8)+3n.
-\end{aligned}
-$$
-
-Tại độ sâu \(j\), tổng công việc là:
-
-$$
-2^j\cdot\frac{n}{2^j}=n.
-$$
-
-Có \(k=\log_2 n\) độ sâu chưa phải cơ sở, nên:
-
-$$
-T(n)=2^k d+kn=nd+n\log_2 n.
-$$
-
-Suy ra:
-
-$$
-T(n)=\Theta(n\log n).
-$$
-
-Các mức khác nhau có số bài toán con và kích thước khác nhau, nhưng tích của hai đại lượng giữ nguyên. Đây là lý do phép nhân “số mức nhân chi phí mỗi mức” đúng trong ví dụ này.
-
-### 8.3. Công việc mỗi bài toán con là bình phương kích thước
-
-Cho:
-
-$$
-T(n)=2T(n/2)+n^2.
-$$
-
-Tại độ sâu \(j\):
-
-$$
-2^j\left(\frac{n}{2^j}\right)^2
-=\frac{n^2}{2^j}.
-$$
-
-Do đó:
-
-$$
-T(n)=nd+n^2\sum_{j=0}^{k-1}\left(\frac12\right)^j,
-\qquad k=\log_2 n.
-$$
-
-Tính tổng:
-
-$$
-T(n)=nd+2n^2\left(1-\frac1n\right)
-=2n^2+(d-2)n.
-$$
+\[
+T(n)=1+2+\cdots+n=\frac{n(n+1)}2.
+\]
 
 Vì vậy:
 
-$$
-T(n)=\Theta(n^2).
-$$
+\[
+\boxed{T(n)=\Theta(n^2).}
+\]
 
-Dù số bài toán con tăng, tổng công việc mỗi độ sâu lại giảm một nửa. Các mức gần gốc quyết định bậc tăng trưởng của tổng.
+Ví dụ này cho thấy số bước đệ quy là tuyến tính nhưng chi phí tại mỗi bước không cố định. Không thể chỉ đếm số lần gọi đệ quy; phải cộng chi phí phát sinh ở tất cả các bước.
 
-### 8.4. So sánh ba cấu trúc tổng
+Tổng quát hơn, nếu:
 
-| Truy hồi | Công việc tại độ sâu \(j\) | Tổng công việc ngoài cơ sở | Bậc của \(T(n)\) |
-| --- | --- | --- | --- |
-| \(2T(n/2)+c\) | \(c2^j\) | Tổng hình học tăng | \(\Theta(n)\) |
-| \(2T(n/2)+n\) | \(n\) | \(n\) nhân số mức | \(\Theta(n\log n)\) |
-| \(2T(n/2)+n^2\) | \(n^2/2^j\) | Tổng hình học giảm | \(\Theta(n^2)\) |
+\[
+T(n)=T(n-1)+f(n),\qquad T(1)=d,
+\]
 
-Cả ba có cùng độ sâu, nhưng không có cùng tổng chi phí.
+thì khai triển cho:
 
-## 9. Giảm một đơn vị nhưng nhân đôi phần truy hồi
+\[
+\boxed{T(n)=d+\sum_{i=2}^{n}f(i).}
+\]
 
-Không phải mọi truy hồi có hệ số 2 đều chia đôi kích thước. Xét:
+Bài toán giải truy hồi lúc này trở thành tính tổng của dãy `f(i)`.
 
-$$
-T(1)=d,\qquad T(n)=2T(n-1)+c,
-$$
+## 5. Truy hồi chia đôi với chi phí hằng
 
-với \(c,d>0\).
+Xét trường hợp đơn giản khi `n` là lũy thừa của 2:
+
+\[
+T(n)=T(n/2)+c,\qquad T(1)=d.
+\]
 
 Khai triển:
 
-$$
+\[
+\begin{aligned}
+T(n)&=T(n/2)+c\\
+&=T(n/4)+2c\\
+&=T(n/8)+3c\\
+&\ \vdots\\
+&=T(n/2^k)+kc.
+\end{aligned}
+\]
+
+Quá trình dừng khi `n/2^k=1`, tức:
+
+\[
+2^k=n\quad\Rightarrow\quad k=\log_2 n.
+\]
+
+Thay điều kiện cơ sở:
+
+\[
+T(n)=T(1)+c\log_2 n=d+c\log_2 n.
+\]
+
+Với `c>0`:
+
+\[
+\boxed{T(n)=\Theta(\log n).}
+\]
+
+Đây là mẫu thường gặp khi mỗi bước chỉ xử lý một bài toán con bằng một nửa kích thước và thực hiện thêm lượng công việc hằng số.
+
+## 6. Truy hồi có nhiều bài toán con và chi phí hằng
+
+Xét:
+
+\[
+T(n)=2T(n/2)+1,\qquad T(1)=d,
+\]
+
+với `n=2^k`.
+
+Khai triển:
+
+\[
+\begin{aligned}
+T(n)&=2T(n/2)+1\\
+&=2\left(2T(n/4)+1\right)+1\\
+&=4T(n/4)+3\\
+&=8T(n/8)+7\\
+&\ \vdots\\
+&=2^kT(n/2^k)+(2^k-1).
+\end{aligned}
+\]
+
+Khi `k=log₂n`, đối số đạt 1 và `2^k=n`:
+
+\[
+T(n)=nT(1)+n-1=nd+n-1.
+\]
+
+Do đó:
+
+\[
+\boxed{T(n)=\Theta(n).}
+\]
+
+Mặc dù mỗi lời gọi tạo ra hai lời gọi con, tổng số nút ở mức cuối chỉ tỷ lệ với `n`; tổng chi phí hằng tại các nút cũng tỷ lệ với `n`.
+
+## 7. Truy hồi chia đôi với chi phí tuyến tính
+
+Xét:
+
+\[
+T(n)=2T(n/2)+n,\qquad T(1)=d,
+\]
+
+với `n=2^k`.
+
+Khai triển:
+
+\[
+\begin{aligned}
+T(n)&=2T(n/2)+n\\
+&=2\left(2T(n/4)+n/2\right)+n\\
+&=4T(n/4)+2n\\
+&=8T(n/8)+3n\\
+&\ \vdots\\
+&=2^kT(n/2^k)+kn.
+\end{aligned}
+\]
+
+Ở mỗi lần khai triển, tổng chi phí mới thêm là `n`: có `2^j` bài toán con kích thước `n/2^j`, mỗi bài toán trả chi phí `n/2^j`, nên tổng ở mức đó là:
+
+\[
+2^j\cdot\frac{n}{2^j}=n.
+\]
+
+Đặt `k=log₂n`:
+
+\[
+T(n)=nT(1)+n\log_2n.
+\]
+
+Vì thế:
+
+\[
+\boxed{T(n)=\Theta(n\log n).}
+\]
+
+Đây là truy hồi kinh điển của nhiều thuật toán chia để trị, trong đó mỗi mức thực hiện tổng cộng `Θ(n)` công việc và có `Θ(log n)` mức.
+
+## 8. Truy hồi chia đôi với chi phí bình phương
+
+Xét:
+
+\[
+T(n)=2T(n/2)+n^2,\qquad T(1)=d.
+\]
+
+Khai triển vài lần:
+
+\[
+\begin{aligned}
+T(n)&=2T(n/2)+n^2\\
+&=4T(n/4)+2(n/2)^2+n^2\\
+&=4T(n/4)+\frac{n^2}{2}+n^2\\
+&=8T(n/8)+\frac{n^2}{4}+\frac{n^2}{2}+n^2.
+\end{aligned}
+\]
+
+Sau `k` lần:
+
+\[
+T(n)=2^kT(n/2^k)+n^2\sum_{j=0}^{k-1}\left(\frac12\right)^j.
+\]
+
+Với `k=log₂n`, ta có `2^k=n` và:
+
+\[
+\sum_{j=0}^{k-1}\left(\frac12\right)^j
+=\frac{1-(1/2)^k}{1-1/2}<2.
+\]
+
+Do đó phần tổng chi phí không vượt quá `2n²`, đồng thời ngay mức đầu đã có chi phí `n²`. Suy ra:
+
+\[
+\boxed{T(n)=\Theta(n^2).}
+\]
+
+Ở truy hồi này, chi phí ở các mức trên lớn hơn các mức sâu hơn theo cấp số nhân giảm dần; tổng bị chi phối bởi chi phí ở mức đầu.
+
+## 9. Công thức khai triển tổng quát cho `aT(n/b)+f(n)`
+
+Xét truy hồi:
+
+\[
+T(n)=aT(n/b)+f(n),
+\]
+
+trong đó `a` là số bài toán con, `b>1` là hệ số giảm kích thước và tạm giả sử `n=b^k` để không phải xử lý phần làm tròn.
+
+Khai triển:
+
+\[
 \begin{aligned}
 T(n)
-&=2T(n-1)+c\\
-&=4T(n-2)+3c\\
-&=8T(n-3)+7c.
+&=a\left(aT(n/b^2)+f(n/b)\right)+f(n)\\
+&=a^2T(n/b^2)+a f(n/b)+f(n)\\
+&=a^3T(n/b^3)+a^2f(n/b^2)+a f(n/b)+f(n).
 \end{aligned}
-$$
+\]
 
-Sau \(k\) lần:
+Sau `k` lần:
 
-$$
-T(n)=2^kT(n-k)+c\sum_{j=0}^{k-1}2^j.
-$$
+\[
+\boxed{
+T(n)=a^kT(n/b^k)
++\sum_{j=0}^{k-1}a^j f(n/b^j).
+}
+\]
 
-Lần này điều kiện dừng là \(n-k=1\), nên \(k=n-1\), chứ không phải \(\log_2 n\).
+Khi `k=log_b n`, đối số đạt 1:
 
-Vậy:
+\[
+\boxed{
+T(n)=a^{\log_b n}T(1)
++\sum_{j=0}^{\log_b n-1}a^j f\left(\frac{n}{b^j}\right).
+}
+\]
 
-$$
-T(n)=2^{n-1}d+c(2^{n-1}-1)
-=(d+c)2^{n-1}-c.
-$$
+Đẳng thức `a^{log_b n}=n^{log_b a}` cho biết phần chi phí ở các lá có quy mô `n^{log_b a}`. Tổng còn lại cộng chi phí của tất cả mức bên trong.
 
-Do đó:
+Đây là công thức khai triển quan trọng nhất cho truy hồi chia để trị có cùng số bài toán con và cùng tỷ lệ giảm kích thước ở mỗi bước.
 
-$$
-T(n)=\Theta(2^n).
-$$
+## 10. So sánh chi phí giữa các mức bằng cấp số nhân
 
-Cần đọc cả hệ số nhân và cách đối số giảm. Hai truy hồi \(2T(n-1)+c\) và \(2T(n/2)+c\) có hành vi tăng trưởng rất khác nhau.
+Một trường hợp thường gặp là:
 
-## 10. Xử lý phép làm tròn và điều kiện cơ sở
+\[
+T(n)=aT(n/b)+n^d,
+\]
 
-### 10.1. Chia đôi làm tròn xuống
+với `a≥1`, `b>1`, `d>0` cố định và `n=b^k`.
 
-Xét trên mọi số nguyên \(n\ge1\):
+Thay `f(n)=n^d` vào công thức khai triển:
 
-$$
-T(1)=d,\qquad
-T(n)=T(\lfloor n/2\rfloor)+c\quad(n\ge2).
-$$
+\[
+\begin{aligned}
+T(n)
+&=a^kT(1)+\sum_{j=0}^{k-1}a^j\left(\frac{n}{b^j}\right)^d\\
+&=a^kT(1)+n^d\sum_{j=0}^{k-1}\left(\frac{a}{b^d}\right)^j.
+\end{aligned}
+\]
 
-Sau \(k\) lần, đối số còn lại là \(\lfloor n/2^k\rfloor\). Ta cần:
+Tổng cuối là tổng cấp số nhân với tỷ số `r=a/b^d`. Ta xét ba trường hợp.
 
-$$
-\left\lfloor\frac{n}{2^k}\right\rfloor=1.
-$$
+### Trường hợp 1: `a < b^d`
 
-Điều này tương đương:
+Khi đó `0<r<1`. Tổng cấp số nhân bị chặn bởi hằng số:
 
-$$
-2^k\le n<2^{k+1},
-$$
+\[
+\sum_{j=0}^{k-1}r^j=\Theta(1).
+\]
 
-nên số bước giảm trước khi chạm cơ sở là:
+Phần tổng chi phí là `Θ(n^d)`. Đồng thời `a^k=n^{log_b a}` và `log_b a<d`, nên chi phí ở lá có bậc thấp hơn. Vì vậy:
 
-$$
-k=\lfloor\log_2 n\rfloor.
-$$
+\[
+\boxed{T(n)=\Theta(n^d).}
+\]
 
-Do đó:
+### Trường hợp 2: `a = b^d`
 
-$$
-T(n)=d+c\lfloor\log_2 n\rfloor.
-$$
+Khi đó `r=1`, mỗi mức đóng góp cùng một lượng `n^d`. Có `k=log_b n` mức:
 
-Ví dụ, từ \(n=13\):
+\[
+\sum_{j=0}^{k-1}1=k=\Theta(\log n).
+\]
 
-```text
-13 → 6 → 3 → 1
-```
+Suy ra:
 
-Có 3 bước giảm.
+\[
+\boxed{T(n)=\Theta(n^d\log n).}
+\]
 
-### 10.2. Chia đôi làm tròn lên
+### Trường hợp 3: `a > b^d`
 
-Nếu thay bằng:
+Khi đó `r>1`. Tổng cấp số nhân có bậc `Θ(r^k)`. Ta có:
 
-$$
-T(n)=T(\lceil n/2\rceil)+c\quad(n\ge2),\qquad T(1)=d,
-$$
+\[
+n^d r^k=n^d\left(\frac{a}{b^d}\right)^{\log_b n}
+=n^{\log_b a}.
+\]
 
-thì sau \(k\) lần, đối số là \(\lceil n/2^k\rceil\). Để đạt 1, cần \(2^k\ge n\), và số bước nhỏ nhất là:
+Phần chi phí ở lá cũng có bậc `a^k=n^{log_b a}`. Do đó:
 
-$$
-k=\lceil\log_2 n\rceil.
-$$
+\[
+\boxed{T(n)=\Theta(n^{\log_b a}).}
+\]
 
-Vậy:
+Ba trường hợp này là cách suy ra trực tiếp một dạng quen thuộc của định lý Master từ khai triển lặp. Các giả thiết về `f(n)` và dạng truy hồi phải được kiểm tra trước khi áp dụng; không nên dùng kết luận này cho mọi truy hồi tùy ý.
 
-$$
-T(n)=d+c\lceil\log_2 n\rceil.
-$$
+## 11. Ví dụ áp dụng ba trường hợp
 
-Với \(n=13\):
+| Truy hồi | So sánh | Kết quả |
+|---|---|---|
+| `T(n)=2T(n/2)+n²` | `a=2 < b^d=4` | `Θ(n²)` |
+| `T(n)=2T(n/2)+n` | `a=2 = b^d=2` | `Θ(n log n)` |
+| `T(n)=4T(n/2)+n` | `a=4 > b^d=2` | `Θ(n²)` |
 
-```text
-13 → 7 → 4 → 2 → 1
-```
+Ví dụ thứ ba có bốn bài toán con, mỗi bài toán có kích thước một nửa. Số lá tăng thành `4^{log₂n}=n²`, nên chi phí ở lá đã có bậc hai và chi phối tổng.
 
-Có 4 bước giảm. Hai cách làm tròn cùng cho bậc \(\Theta(\log n)\), nhưng công thức chính xác và số bước tại một đầu vào cụ thể khác nhau.
+## 12. Truy hồi bậc nhất có hệ số nhân
 
-### 10.3. Không tiếp tục khai triển sau điều kiện cơ sở
+Không phải truy hồi nào cũng giảm kích thước bằng phép chia. Xét:
 
-Nếu cơ sở áp dụng khi \(n\le1\), quy tắc truy hồi không còn được phép dùng tại \(n=1\). Không thể tiếp tục thay \(T(1)\) bằng \(T(1/2)+c\) nếu quy tắc đó chỉ được định nghĩa cho \(n\ge2\).
+\[
+T(n)=aT(n-1)+c,\qquad T(1)=d.
+\]
 
-Với truy hồi giảm 2 đơn vị, chẳng hạn \(T(n)=T(n-2)+c\), thường cần cả cơ sở cho 0 và 1 để bao phủ hai loại chẵn, lẻ. Điều kiện dừng phải được xác định theo đúng miền của truy hồi.
+Khai triển:
 
-## 11. Khi phần công việc chỉ được biết qua cận tiệm cận
+\[
+\begin{aligned}
+T(n)&=aT(n-1)+c\\
+&=a(aT(n-2)+c)+c\\
+&=a^2T(n-2)+ac+c\\
+&=a^3T(n-3)+a^2c+ac+c\\
+&\ \vdots\\
+&=a^{n-1}T(1)+c\sum_{j=0}^{n-2}a^j.
+\end{aligned}
+\]
 
-Nếu đề bài viết:
+Nếu `a≠1`, tổng cấp số nhân cho:
 
-$$
-T(n)=2T(n/2)+\Theta(n),
-$$
+\[
+\boxed{T(n)=a^{n-1}d+c\frac{a^{n-1}-1}{a-1}.}
+\]
 
-thì \(\Theta(n)\) không phải một giá trị chính xác có thể cộng như số \(n\). Hãy hiểu rằng có một hàm chi phí cụ thể \(g(n)\) và:
+Nếu `a=1`, ta có:
 
-$$
-T(n)=2T(n/2)+g(n),\qquad g(n)=\Theta(n).
-$$
+\[
+\boxed{T(n)=d+c(n-1).}
+\]
 
-Để thấy cách khai triển cận, trước hết xét trường hợp tồn tại \(c_1,c_2>0\) sao cho:
+Với `a>1` và `c,d` không âm, chi phí thường tăng theo hàm mũ `Θ(a^n)` nếu hệ số của phần mũ khác 0. Với `0≤a<1`, phần lũy thừa giảm và tổng có thể bị chặn. Cần xét dấu và giá trị ban đầu trước khi kết luận bậc tăng trưởng.
 
-$$
-c_1n\le g(n)\le c_2n\qquad(n\ge2).
-$$
+## 13. Kiểm tra công thức bằng thay thế và quy nạp
 
-Tại mỗi độ sâu chưa phải cơ sở, tổng phần công việc nằm giữa \(c_1n\) và \(c_2n\). Vì vậy, với \(n=2^k\), \(T(1)=d>0\):
+Khai triển lặp giúp đoán công thức; quy nạp toán học có thể xác minh công thức đó.
 
-$$
-nd+c_1n\log_2 n
-\le T(n)
-\le nd+c_2n\log_2 n.
-$$
+Xét:
 
-Suy ra \(T(n)=\Theta(n\log n)\), nhưng không suy ra nghiệm chính xác \(nd+n\log_2 n\).
+\[
+T(n)=T(n-1)+n,\qquad T(1)=1.
+\]
 
-Nếu cận cho \(g\) chỉ đúng từ một ngưỡng cố định lớn hơn 2, ta áp dụng nó trên các mức có kích thước đủ lớn. Phần có kích thước nhỏ hơn ngưỡng chỉ chiếm một số mức cố định gần đáy; với chi phí cơ sở và chi phí ở các kích thước nhỏ cố định, tổng đóng góp của phần đó là \(O(n)\). Các mức còn lại vẫn tạo ra bậc \(n\log n\).
+Ta đoán:
 
-## 12. Những lỗi thường gặp khi khai triển
+\[
+T(n)=\frac{n(n+1)}2.
+\]
 
-| Lỗi | Vì sao sai | Cách kiểm soát |
-| --- | --- | --- |
-| Quên nhân phần công việc khi thế vào \(aT(\cdot)\) | Bỏ mất số lượng bài toán con | Viết đủ ngoặc rồi phân phối hệ số |
-| Dùng \(k=\log n\) cho \(T(n-1)\) | Nhầm giảm theo trừ với giảm theo chia | Giải phương trình đối số chạm cơ sở |
-| Có \(\log n\) mức nên kết luận luôn \(\Theta(\log n)\) | Chưa tính công việc của tất cả các nhánh | Tính tổng công việc tại từng độ sâu |
-| Tính tổng đến \(k\) nhưng vẫn cộng thêm cơ sở riêng | Có thể đếm trùng mức cơ sở | Tách \(a^kT(1)\) và tổng từ 0 đến \(k-1\) |
-| Bỏ số hạng cơ sở có hệ số \(a^k\) | Hệ số này có thể tăng rất nhanh | Rút gọn cả phần cơ sở lẫn tổng |
-| Dùng \(n/2\) trên mọi số nguyên mà không nêu làm tròn | Truy hồi chưa xác định đầy đủ | Nêu miền lũy thừa hoặc quy tắc làm tròn |
-| Thay \(\Theta(n)\) bằng đúng \(n\) để lấy nghiệm chính xác | Mất thông tin về hệ số và số hạng phụ | Dùng hai bất đẳng thức cho hàm chi phí thực |
-| Áp công thức chia đều cho các nhánh kích thước khác nhau | Không còn cùng một đối số dư sau mỗi lần thế | Viết lại khai triển theo đúng từng nhánh |
+**Cơ sở:** với `n=1`, hai vế đều bằng 1.
 
-Khai triển vài bước giúp tìm mẫu; công thức tổng quát, điều kiện dừng và cách tính tổng mới tạo thành lời giải đầy đủ.
+**Bước quy nạp:** giả sử công thức đúng tại `n-1`:
 
-## 13. Bài tập tự kiểm tra
+\[
+T(n-1)=\frac{(n-1)n}{2}.
+\]
 
-Trong các bài chia đôi không có dấu làm tròn, xét \(n=2^m\).
+Theo truy hồi:
 
-### Bài 1 — Giảm một đơn vị
+\[
+\begin{aligned}
+T(n)&=T(n-1)+n\\
+&=\frac{(n-1)n}{2}+n\\
+&=\frac{n(n+1)}2.
+\end{aligned}
+\]
 
-Cho \(T(1)=2\), \(T(n)=T(n-1)+3\). Tìm nghiệm chính xác bằng khai triển.
+Vậy công thức đúng với mọi `n≥1`.
 
-### Bài 2 — Tổng số học
+Quy trình này tách hai nhiệm vụ: khai triển để tìm ra dạng ứng viên, sau đó dùng quy nạp để chứng minh ứng viên thỏa truy hồi và điều kiện cơ sở.
 
-Cho \(T(1)=1\), \(T(n)=T(n-1)+2n\). Viết công thức sau \(k\) lần thế và tìm \(T(n)\).
+## 14. Xử lý cận làm tròn và kích thước không phải lũy thừa
 
-### Bài 3 — Một nhánh chia đôi
+Các khai triển trên dùng `n=b^k` để biểu thức gọn. Trong thuật toán thật, kích thước có thể không chia hết cho `b`. Khi đó truy hồi thường có dạng:
 
-Cho \(T(1)=4\), \(T(n)=T(n/2)+5\). Tìm nghiệm chính xác và bậc tăng trưởng.
+\[
+T(n)=aT(\lceil n/b\rceil)+f(n)
+\]
 
-### Bài 4 — Ba bài toán con
+hoặc:
 
-Cho \(T(1)=1\), \(T(n)=3T(n/2)+2\). Khai triển đến cơ sở và biểu diễn nghiệm theo \(n\).
+\[
+T(n)=aT(\lfloor n/b\rfloor)+f(n).
+\]
 
-### Bài 5 — Tính tại một đầu vào
+Số mức vẫn thường có bậc `Θ(log_b n)` khi mỗi lần kích thước giảm theo tỷ lệ cố định. Tuy nhiên, công thức chính xác có thể cần xét riêng `floor`, `ceiling`, điều kiện dừng và kích thước nhỏ.
 
-Cho \(T(1)=1\), \(T(n)=2T(n/2)+n\). Tính \(T(8)\) bằng công thức tổng quát và đối chiếu với phép thế trực tiếp.
+Ví dụ, nếu mỗi lần thay `n` bằng `⌈n/2⌉`, số bước để về 1 vẫn là `⌈log₂ n⌉`. Vì vậy, với truy hồi `T(n)=T(⌈n/2⌉)+c`, ta vẫn có `T(n)=Θ(log n)`.
 
-### Bài 6 — Làm tròn lên
+Không nên bỏ dấu làm tròn khi cần công thức chính xác. Chúng thường không thay đổi bậc tiệm cận trong truy hồi chia đều chuẩn, nhưng có thể ảnh hưởng đến giá trị ở các kích thước cụ thể.
 
-Cho \(T(1)=2\), \(T(n)=T(\lceil n/2\rceil)+1\) với \(n\ge2\). Tính \(T(13)\).
+## 15. Đệ quy tuyến tính và dãy Fibonacci
 
-### Bài 7 — Phần cơ sở không được bỏ
+Một ví dụ truy hồi quen thuộc là dãy Fibonacci:
 
-Cho \(T(1)=1\), \(T(n)=4T(n/2)+n\). Tìm nghiệm chính xác và xác định đóng góp của phần cơ sở.
+\[
+F_0=0,\quad F_1=1,\quad F_n=F_{n-1}+F_{n-2}.
+\]
 
-### Bài 8 — Chỉ ra lỗi hệ số
+Khai triển vài số hạng:
 
-Một người khai triển:
+\[
+0,1,1,2,3,5,8,13,\ldots
+\]
 
-$$
-T(n)=2T(n/2)+n
-=4T(n/4)+\frac n2+n.
-$$
+Đây là truy hồi tuyến tính bậc hai, vì giá trị mới phụ thuộc hai giá trị trước. Có thể giải bằng phương trình đặc trưng:
 
-Dòng thứ hai sai ở đâu? Hãy sửa lại.
+\[
+r^2-r-1=0,
+\]
 
-### Gợi ý và đáp án
+có hai nghiệm:
 
-**Bài 1.** Sau \(k\) lần, \(T(n)=T(n-k)+3k\). Dừng ở \(k=n-1\):
+\[
+\varphi=\frac{1+\sqrt5}{2},\qquad
+\psi=\frac{1-\sqrt5}{2}.
+\]
 
-$$
-T(n)=2+3(n-1)=3n-1.
-$$
+Với điều kiện đầu đã cho, công thức đóng là:
 
-**Bài 2.** Sau \(k\) lần:
+\[
+F_n=\frac{\varphi^n-\psi^n}{\sqrt5}.
+\]
 
-$$
-T(n)=T(n-k)+2\sum_{j=0}^{k-1}(n-j).
-$$
+Vì `|ψ|<1` và `φ>1`, ta có `F_n=Θ(φ^n)`. Ví dụ này minh họa rằng với truy hồi bậc cao hơn một, khai triển vài bước giúp nhận ra cấu trúc nhưng để tìm công thức tổng quát có thể cần phương pháp bổ sung như phương trình đặc trưng.
 
-Thay \(k=n-1\):
+## 16. Ứng dụng vào phân tích thuật toán đệ quy
 
-$$
-T(n)=1+2\sum_{i=2}^{n}i
-=n(n+1)-1=\Theta(n^2).
-$$
+### Tìm kiếm nhị phân
 
-**Bài 3.** Có \(k=\log_2 n\) bước giảm, mỗi bước thêm 5:
+Mỗi bước chỉ giữ lại một nửa dữ liệu và làm thêm một lượng công việc hằng:
 
-$$
-T(n)=4+5\log_2 n=\Theta(\log n).
-$$
+\[
+T(n)=T(n/2)+\Theta(1).
+\]
 
-**Bài 4.** Sau \(k\) lần:
+Khai triển tạo `Θ(log n)` mức, mỗi mức có chi phí hằng, nên:
 
-$$
-T(n)=3^kT(n/2^k)+2\sum_{j=0}^{k-1}3^j.
-$$
+\[
+T(n)=\Theta(\log n).
+\]
 
-Với \(k=\log_2 n\):
+### Merge sort
 
-$$
-T(n)=3^k+2\frac{3^k-1}{3-1}
-=2\cdot3^k-1
-=2n^{\log_2 3}-1.
-$$
+Merge sort chia dữ liệu thành hai nửa, sắp xếp đệ quy rồi trộn hai nửa trong thời gian tuyến tính:
 
-Vậy \(T(n)=\Theta(n^{\log_2 3})\).
+\[
+T(n)=2T(n/2)+\Theta(n).
+\]
 
-**Bài 5.** Công thức là \(T(n)=n+n\log_2 n\). Do đó \(T(8)=8+24=32\). Thế trực tiếp: \(T(2)=2\cdot1+2=4\), \(T(4)=2\cdot4+4=12\), \(T(8)=2\cdot12+8=32\).
+Mỗi mức có tổng chi phí `Θ(n)` và có `Θ(log n)` mức, nên:
 
-**Bài 6.** Đường giảm kích thước là \(13\to7\to4\to2\to1\), gồm 4 bước. Vì vậy \(T(13)=2+4=6\).
+\[
+T(n)=\Theta(n\log n).
+\]
 
-**Bài 7.** Sau \(k\) lần:
+### Duyệt cây nhị phân đầy đủ
 
-$$
-T(n)=4^kT(n/2^k)+n\sum_{j=0}^{k-1}2^j.
-$$
+Nếu mỗi nút xử lý trong thời gian hằng và thuật toán thăm mọi nút, thời gian tỷ lệ với số nút. Với cây nhị phân đầy đủ có chiều cao `h`, số nút là:
 
-Với \(k=\log_2 n\), \(4^k=n^2\), nên:
+\[
+1+2+4+\cdots+2^h=2^{h+1}-1.
+\]
 
-$$
-T(n)=n^2+n(2^k-1)=2n^2-n=\Theta(n^2).
-$$
+Nếu kích thước đầu vào được đo bằng số nút `n`, thời gian là `Θ(n)`. Nếu được đo bằng chiều cao `h`, số nút là `Θ(2^h)`. Cần nêu rõ biến đầu vào đang đo đại lượng nào.
 
-Phần cơ sở đã đóng góp \(n^2\); không thể coi nó là một hằng số chỉ vì \(T(1)=1\).
+## 17. Những lỗi thường gặp
 
-**Bài 8.** Khi thế \(T(n/2)=2T(n/4)+n/2\), phải nhân toàn bộ vế phải với 2:
+**Dừng khai triển quá sớm.** Biểu thức còn chứa `T(n/2^k)` chưa phải nghiệm hoàn chỉnh. Cần giải phương trình để tìm `k` khi đối số đạt điều kiện cơ sở.
 
-$$
-T(n)=2\left[2T(n/4)+\frac n2\right]+n
-=4T(n/4)+2n.
-$$
+**Quên điều kiện cơ sở.** Hai truy hồi giống nhau nhưng có giá trị ban đầu khác nhau có thể cho công thức khác nhau. Phải thay đúng giá trị cơ sở.
 
-## 14. Những ý chính cần nhớ
+**Đếm số mức sai.** Với `T(n)=T(n/2)+c`, số mức là `log₂n` khi `n` là lũy thừa của 2; với `n` bất kỳ thường cần `⌈log₂n⌉` hoặc một biểu thức làm tròn tương ứng.
 
-- Khai triển lặp thay dần truy hồi để thu được một phần cơ sở có hệ số và một tổng công việc.
-- Với giảm theo phép trừ, điều kiện dừng thường cho số bước tuyến tính theo kích thước; với giảm theo phép chia cố định, số bước thường là logarit.
-- Số bước hoặc chiều sâu không tự quyết định tổng chi phí. Cần tính cả số lượng nhánh và công việc tại mỗi nhánh.
-- Công thức \(a^kT(n/b^k)+\sum_{j=0}^{k-1}a^jf(n/b^j)\) giữ đầy đủ cả hệ số của phần cơ sở lẫn công việc ngoài đệ quy.
-- Điều kiện cơ sở, miền đầu vào và phép làm tròn quyết định nghiệm chính xác. Cận tiệm cận cần được suy ra sau khi những yếu tố đó đã được xác định.
+**Bỏ hệ số số bài toán con.** `T(n)=2T(n/2)+f(n)` có số nút mỗi mức khác `T(n)=T(n/2)+f(n)`. Không được bỏ hệ số 2 khi khai triển.
+
+**Cộng chi phí các mức không chính xác.** Ở mức `j`, cần nhân chi phí mỗi bài toán con với số bài toán con ở mức đó. Với `aT(n/b)+f(n)`, số bài toán con là `a^j` và kích thước mỗi bài toán là `n/b^j`.
+
+**Nhầm tổng cấp số nhân giảm với tăng.** Cần kiểm tra tỷ số `r=a/b^d`: nếu `r<1`, tổng bị chặn; nếu `r=1`, tổng tỷ lệ số mức; nếu `r>1`, các mức sâu hơn chi phối.
+
+**Áp dụng công thức khi giả thiết không đúng.** Công thức cho `n=b^k` không tự động là công thức chính xác khi có floor/ceiling. Cần nêu rõ miền và cách làm tròn.
+
+**Dùng công thức đóng mà không kiểm tra.** Thay công thức vào truy hồi và kiểm tra điều kiện cơ sở bằng quy nạp là cách phát hiện sai hệ số hoặc sai cận tổng.
+
+## 18. Quy trình giải truy hồi bằng khai triển lặp
+
+1. **Ghi đầy đủ truy hồi:** xác định số bài toán con, kích thước mỗi bài toán, chi phí ngoài lời gọi đệ quy và điều kiện cơ sở.
+2. **Khai triển 2–3 bước:** viết các biểu thức trung gian để nhìn ra hệ số và mẫu số hạng.
+3. **Dự đoán dạng sau `k` bước:** kiểm tra số lời gọi con và chi phí tích lũy.
+4. **Tìm `k` dừng:** giải phương trình kích thước còn lại bằng kích thước cơ sở.
+5. **Thay điều kiện cơ sở:** loại bỏ lời gọi truy hồi còn lại.
+6. **Nhận dạng tổng:** tổng hằng, cấp số cộng, cấp số nhân hoặc tổng lũy thừa.
+7. **Rút gọn và so sánh:** xác định hạng tử chi phối và bậc tăng trưởng.
+8. **Kiểm tra lại:** thế công thức vào truy hồi, xác minh điều kiện cơ sở; dùng quy nạp nếu cần chứng minh chặt chẽ.
+
+## 19. Tự kiểm tra
+
+1. Giải `T(n)=T(n-1)+2`, `T(1)=5` bằng khai triển lặp.
+2. Giải `T(n)=T(n-1)+n`, `T(1)=1` và xác định lớp Θ.
+3. Với `n=2^k`, giải `T(n)=T(n/2)+3`, `T(1)=2`.
+4. Với `n=2^k`, giải `T(n)=2T(n/2)+1`, `T(1)=1`.
+5. Với `n=2^k`, giải `T(n)=2T(n/2)+n`, `T(1)=1`.
+6. Với `n=2^k`, xác định bậc tăng trưởng của `T(n)=2T(n/2)+n²`.
+7. Trong `T(n)=aT(n/b)+n^d`, vì sao phải so sánh `a` với `b^d`?
+8. Vì sao công thức `T(n)=T(1)+c log₂n` cần giả thiết kích thước giảm chính xác một nửa hoặc phải xử lý dấu làm tròn?
+9. Giải `T(n)=3T(n-1)+2`, `T(1)=1`.
+10. Tại sao công thức khai triển lặp nên được kiểm tra lại bằng thay thế hoặc quy nạp?
+
+**Gợi ý trả lời:**
+
+1. `T(n)=5+2(n-1)=2n+3`, nên `Θ(n)`.
+2. `T(n)=1+2+3+...+n=n(n+1)/2`, nên `Θ(n²)`.
+3. Có `log₂n` bước: `T(n)=2+3log₂n`, nên `Θ(log n)`.
+4. Khai triển được `T(n)=nT(1)+n-1=2n-1`, nên `Θ(n)`.
+5. Mỗi mức thêm `n`, có `log₂n` mức và `n` lá: `T(n)=n+nlog₂n`, nên `Θ(nlog n)`.
+6. Chi phí ở mức `j` là `n²/2^j`; tổng hình học bị chặn bởi `2n²`, còn mức đầu đã là `n²`, nên `Θ(n²)`.
+7. Tỷ số các số hạng chi phí theo mức là `a/b^d`; nó quyết định tổng cấp số nhân bị chặn, tăng theo số mức hay bị chi phối bởi mức sâu.
+8. Số bước chính xác phụ thuộc cách chia và làm tròn. Với `n=2^k`, số bước là `log₂n`; với kích thước bất kỳ cần dùng cận làm tròn thích hợp.
+9. `T(n)=3^{n-1}T(1)+2(1+3+...+3^{n-2})=3^{n-1}+ (3^{n-1}-1)=2·3^{n-1}-1`.
+10. Khai triển có thể sai chỉ số, hệ số hoặc điều kiện dừng; thay vào truy hồi và kiểm tra cơ sở xác nhận công thức thực sự thỏa bài toán.
+
+## Kết luận
+
+Giải truy hồi bằng khai triển lặp là thay quan hệ truy hồi nhiều lần cho đến khi chạm điều kiện cơ sở, rồi rút gọn tổng chi phí đã tích lũy. Với truy hồi giảm một đơn vị, kết quả thường là tổng các chi phí theo chỉ số; với truy hồi chia kích thước, kết quả là tổng chi phí qua các mức. Khi số bài toán con là `a`, kích thước giảm theo hệ số `b` và chi phí mỗi nút có dạng lũy thừa `n^d`, tỷ số `a/b^d` quyết định mức nào chi phối. Sau khi tìm được công thức, cần kiểm tra lại bằng cách thế vào truy hồi và xác minh điều kiện cơ sở. Phương pháp này giúp phân tích các thuật toán đệ quy như tìm kiếm nhị phân, merge sort và nhiều thuật toán chia để trị.

@@ -999,6 +999,6 @@ Thuộc tính tính toán và giá trị do database sinh cần có một nguồ
 
 - [Hibernate ORM 6.6 User Guide — @Formula](https://docs.hibernate.org/orm/6.6/userguide/html_single/#mapping-column-formula)
 - [Hibernate ORM 6.6 User Guide — Generated properties](https://docs.hibernate.org/orm/6.6/userguide/html_single/#mapping-generated)
-- [Hibernate ORM — @Generated Javadoc](https://docs.hibernate.org/orm/current/javadocs/org/hibernate/annotations/Generated.html)
-- [Hibernate ORM — @GeneratedColumn Javadoc](https://docs.hibernate.org/orm/7.0/javadocs/org/hibernate/annotations/GeneratedColumn.html)
+- [Hibernate ORM — `@Generated` Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/Generated.html)
+- [Hibernate ORM — `@GeneratedColumn` Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/GeneratedColumn.html)
 - [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/)

@@ -4,7 +4,7 @@
 
 JPA cung cấp lifecycle callback để chạy một phương thức tại những mốc nhất định trong vòng đời Entity. Các callback này hữu ích khi cần tự động thiết lập timestamp, chuẩn hóa dữ liệu cục bộ, tính toán thuộc tính tạm thời sau khi tải hoặc ghi nhận một hành động trước/sau khi Entity được lưu hay xóa.
 
-Bài học bao gồm sáu mốc callback chính:
+Bài học bao gồm bảy annotation callback chính:
 - `@PrePersist` và `@PostPersist` khi tạo Entity.
 - `@PreUpdate` và `@PostUpdate` khi cập nhật Entity.
 - `@PostLoad` khi Entity được tải vào persistence context.

@@ -1,539 +1,346 @@
 # Quy nạp mạnh và quan hệ với quy nạp thông thường
 
-Trong quy nạp thông thường, để chứng minh trường hợp kế tiếp, ta thường dùng trường hợp ngay trước nó. Nhưng một số bài toán phụ thuộc vào nhiều trường hợp nhỏ hơn: một số hợp được phân tích thành hai thừa số, một công thức truy hồi dùng hai số hạng trước, hoặc thuật toán chia một dữ liệu lớn thành các phần có kích thước khác nhau. Quy nạp mạnh cho phép phát biểu giả thiết phù hợp với cấu trúc đó.
+Quy nạp toán học chứng minh một mệnh đề đúng cho cả một dãy số nguyên bằng cách xác nhận trường hợp bắt đầu và chứng minh tính đúng được truyền sang các trường hợp tiếp theo. Trong quy nạp thông thường, bước truyền thường chỉ dùng trường hợp ngay trước đó. Nhưng nhiều bài toán có cấu trúc đệ quy cần dựa vào nhiều trường hợp nhỏ hơn, thậm chí cần chọn một trường hợp nhỏ tùy ý. Khi đó, **quy nạp mạnh** là cách trình bày tự nhiên hơn.
 
-Bài học thuộc chương **Quy nạp và bất biến**, trong nền tảng toán học cho khoa học máy tính. Ta sẽ học nguyên lý quy nạp mạnh, chứng minh vì sao nó tương đương với quy nạp thông thường và áp dụng vào phân tích số nguyên, biểu diễn số lượng, dãy truy hồi và tính đúng đắn của thuật toán đệ quy.
+Trong module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, quy nạp giúp lập luận về tính đúng đắn của công thức, cấu trúc dữ liệu và thuật toán. Bài học thuộc chương **Quy nạp và bất biến**, tập trung vào phát biểu quy nạp mạnh, sự tương đương của nó với quy nạp thông thường, cách chọn giả thiết quy nạp và ứng dụng vào các bài toán có quan hệ với nhiều trường hợp nhỏ hơn.
 
-## 1. Nhắc lại quy nạp thông thường
+Sau bài học, bạn có thể:
 
-Cho \(P(n)\) là một mệnh đề với \(n\) nguyên và \(n\ge n_0\). Quy nạp thông thường có hai phần:
+- Viết đúng giả thiết và bước quy nạp mạnh trên một miền số nguyên bắt đầu xác định.
+- Phân biệt quy nạp mạnh với quy nạp thông thường và hiểu vì sao hai nguyên lý tương đương.
+- Chọn các trường hợp cơ sở phù hợp với quy tắc truy hồi hoặc cấu trúc bài toán.
+- Dùng quy nạp mạnh để chứng minh một kết quả phụ thuộc vào nhiều kích thước nhỏ hơn.
+- Nhận diện cách dùng quy nạp mạnh trong thuật toán đệ quy và lập luận về tính đúng đắn.
 
-1. **Cơ sở:** chứng minh \(P(n_0)\).
-2. **Bước quy nạp:** với \(k\ge n_0\) tùy ý, chứng minh \(P(k)\to P(k+1)\).
+## 1. Ôn lại quy nạp thông thường
 
-Khi hai phần đã được thiết lập:
+Giả sử `P(n)` là một mệnh đề được xác định cho các số nguyên `n ≥ n₀`. Nguyên lý quy nạp toán học thông thường gồm hai phần:
+
+1. **Cơ sở quy nạp:** chứng minh `P(n₀)` đúng.
+2. **Bước quy nạp:** với một số nguyên tùy ý `k ≥ n₀`, giả sử `P(k)` đúng và chứng minh `P(k+1)` đúng.
+
+Khi hai phần được chứng minh, ta kết luận:
 
 \[
-\forall n\ge n_0\;P(n).
+\forall n\ge n_0,\quad P(n).
 \]
 
-Trong bước quy nạp, ta được giả sử \(P(k)\) để chứng minh \(P(k+1)\). Giả thiết này chỉ nói trực tiếp về chỉ số \(k\); nó không tự cho \(P(k-1)\), \(P(k-2)\) hoặc một trường hợp \(P(j)\) bất kỳ với \(j<k\).
+Giả sử `P(k)` trong bước quy nạp được gọi là **giả thiết quy nạp**. Ta chỉ được dùng nó để chứng minh `P(k+1)` sau khi đã nêu rõ đây là giả sử tạm thời của bước quy nạp.
 
-Đôi khi chỉ \(P(k)\) đã đủ. Chẳng hạn, để chứng minh công thức tổng \(1+\cdots+n\), ta thêm số hạng \(k+1\) vào tổng đã biết ở chỉ số \(k\).
+### Ví dụ quen thuộc
 
-Nếu đối tượng ở bước mới liên quan đến các chỉ số nhỏ hơn khác, quy nạp mạnh thường giúp trình bày tự nhiên hơn.
+Chứng minh tổng n số nguyên dương đầu tiên:
 
-## 2. Nguyên lý quy nạp mạnh
+\[
+1+2+\cdots+n=\frac{n(n+1)}{2},\qquad n\ge1.
+\]
 
-Quy nạp mạnh cho phép giả sử **mọi trường hợp từ mốc bắt đầu đến chỉ số hiện tại**.
+Đặt `P(n)` là đẳng thức trên.
 
-Để chứng minh \(P(n)\) với mọi số nguyên \(n\ge n_0\), ta thực hiện:
+- **Cơ sở:** với `n=1`, hai vế đều bằng 1, nên `P(1)` đúng.
+- **Bước quy nạp:** giả sử `P(k)` đúng, tức tổng đến k bằng `k(k+1)/2`. Khi đó:
 
-1. Chứng minh \(P(n_0)\).
-2. Với \(k\ge n_0\) tùy ý, giả sử:
+\[
+\begin{aligned}
+1+2+\cdots+k+(k+1)
+&=\frac{k(k+1)}{2}+(k+1)\\
+&=\frac{(k+1)(k+2)}{2}.
+\end{aligned}
+\]
+
+Đây là công thức cần chứng minh tại `k+1`. Theo quy nạp thông thường, đẳng thức đúng với mọi `n≥1`.
+
+Trong ví dụ này, chỉ cần biết tổng ở bước k để tính tổng ở bước kế tiếp. Nhưng không phải bài toán nào cũng có tính chất như vậy.
+
+## 2. Phát biểu quy nạp mạnh
+
+**Quy nạp mạnh** (strong induction), còn gọi là quy nạp hoàn toàn, thay giả thiết “`P(k)` đúng” bằng giả thiết mạnh hơn: “mọi mệnh đề từ trường hợp bắt đầu đến `P(k)` đều đúng”.
+
+Với mệnh đề `P(n)` trên các số nguyên `n≥n₀`, ta chứng minh:
+
+1. **Cơ sở quy nạp:** chứng minh `P(n₀)` đúng.
+2. **Bước quy nạp mạnh:** với một số nguyên tùy ý `k≥n₀`, giả sử:
 
 \[
 P(n_0),P(n_0+1),\ldots,P(k)
 \]
 
-đều đúng, rồi chứng minh \(P(k+1)\).
+đều đúng, rồi chứng minh `P(k+1)` đúng.
 
-Dạng gọn:
-
-\[
-P(n_0)
-\quad\land\quad
-\forall k\ge n_0,
-\left[
-\left(\forall j\in\mathbb Z,\ n_0\le j\le k\to P(j)\right)
-\to P(k+1)
-\right]
-\]
-
-cho phép kết luận:
+Kết luận vẫn là:
 
 \[
-\forall n\ge n_0\;P(n).
+\forall n\ge n_0,\quad P(n).
 \]
 
-### 2.1. Cách viết theo trường hợp đang chứng minh
+Có thể viết gọn giả thiết của bước quy nạp mạnh như sau:
 
-Một cách trình bày thường gặp là:
+\[
+\left(\forall j\in\mathbb{Z},\;n_0\le j\le k\Rightarrow P(j)\right)
+\;\Longrightarrow\;P(k+1).
+\]
 
-> Xét \(n>n_0\). Giả sử \(P(j)\) đúng với mọi \(j\) thỏa \(n_0\le j<n\). Ta chứng minh \(P(n)\).
+Điểm khác biệt nằm ở phạm vi giả thiết. Ở bước k, ta có thể sử dụng bất kỳ `P(j)` nào với `n₀≤j≤k`, miễn là lập luận chỉ dùng các trường hợp đã nằm trong phạm vi giả thiết. Không được dùng `P(k+1)` hoặc một trường hợp lớn hơn vì đó chính là điều cần chứng minh hoặc chưa được xác lập.
 
-Hai cách viết tương ứng với việc đặt \(n=k+1\). Chọn một cách và giữ nhất quán giúp tránh lỗi lệch chỉ số.
+### So sánh hai dạng quy nạp
 
-### 2.2. Giả thiết mạnh hơn ở điểm nào?
-
-| Phương pháp | Giả thiết trong bước quy nạp | Mục tiêu |
+| Thành phần | Quy nạp thông thường | Quy nạp mạnh |
 |---|---|---|
-| Thông thường | \(P(k)\) | \(P(k+1)\) |
-| Mạnh | \(P(n_0),\ldots,P(k)\) | \(P(k+1)\) |
+| Cơ sở | Chứng minh `P(n₀)` | Chứng minh `P(n₀)` |
+| Giả thiết ở bước k | Chỉ `P(k)` | Tất cả `P(n₀),...,P(k)` |
+| Mục tiêu ở bước k | `P(k+1)` | `P(k+1)` |
+| Khi phù hợp | Trường hợp mới phụ thuộc trực tiếp vào trường hợp trước | Trường hợp mới có thể phụ thuộc vào nhiều trường hợp nhỏ hơn |
 
-Từ giả thiết quy nạp mạnh, có thể dùng một, hai hoặc nhiều trường hợp trước tùy bài. Không bắt buộc dùng tất cả.
+Quy nạp mạnh không thay đổi miền cần chứng minh. Nó chỉ cung cấp một giả thiết quy nạp rộng hơn, thuận tiện khi bài toán có quan hệ truy hồi phức tạp.
 
-Tên gọi “mạnh” nói về lượng thông tin được phép dùng trong bước quy nạp. Nó không có nghĩa nguyên lý này chứng minh được những mệnh đề mà quy nạp thông thường về bản chất không thể chứng minh.
+## 3. Vì sao quy nạp mạnh và quy nạp thông thường tương đương?
 
-## 3. Vì sao không phải đang giả sử luôn điều cần chứng minh?
+Hai nguyên lý có cách phát biểu khác nhau nhưng có sức mạnh logic tương đương trên các số nguyên liên tiếp. Mỗi nguyên lý có thể được suy ra từ nguyên lý còn lại.
 
-Khi chứng minh \(P(n)\), giả thiết quy nạp mạnh chỉ chứa các trường hợp có chỉ số **nhỏ hơn \(n\)**. Nó không chứa chính \(P(n)\).
+### Từ quy nạp thông thường suy ra quy nạp mạnh
 
-Cơ sở bảo đảm chuỗi lập luận có chỗ bắt đầu. Bước quy nạp bảo đảm nếu mọi trường hợp nhỏ hơn đã đúng thì trường hợp mới cũng đúng.
+Giả sử ta có:
 
-Có thể hiểu qua ý tưởng “trường hợp sai nhỏ nhất”. Nếu một \(P(n)\) sai, trong tập các chỉ số sai từ \(n_0\) trở lên sẽ có một chỉ số nhỏ nhất \(m\). Cơ sở loại \(m=n_0\). Với \(m>n_0\), mọi trường hợp nhỏ hơn \(m\) đều đúng, nên bước quy nạp lại cho \(P(m)\) đúng, mâu thuẫn.
+- `P(n₀)` đúng.
+- Với mọi `k≥n₀`, nếu `P(n₀),P(n₀+1),...,P(k)` đều đúng thì `P(k+1)` đúng.
 
-Lập luận này dựa vào tính chất mọi tập con không rỗng của các số nguyên bị chặn dưới đều có phần tử nhỏ nhất. Đây là lý do phụ thuộc vào chỉ số nhỏ hơn không tạo một vòng lặp vô căn cứ.
-
-## 4. Ví dụ 1: mọi số nguyên từ 2 trở lên là tích các số nguyên tố
-
-### 4.1. Phát biểu chính xác
-
-Với mọi số nguyên \(n\ge2\), \(n\) viết được dưới dạng một tích hữu hạn của các số nguyên tố. Một số nguyên tố tự nó được xem là một tích chỉ có một thừa số.
-
-Gọi \(P(n)\) là phát biểu trên đối với \(n\).
-
-### 4.2. Cơ sở
-
-\(n=2\) là số nguyên tố, nên có biểu diễn một thừa số:
+Ta muốn chứng minh mọi `P(n)` đúng bằng quy nạp thông thường. Định nghĩa mệnh đề mới:
 
 \[
-2=2.
+Q(n):\quad P(n_0)\land P(n_0+1)\land\cdots\land P(n).
 \]
 
-Vậy \(P(2)\) đúng.
+Nói cách khác, `Q(n)` khẳng định tất cả trường hợp từ n₀ đến n đều đúng.
 
-### 4.3. Bước quy nạp mạnh
+**Cơ sở:** `Q(n₀)` chính là `P(n₀)`, nên đúng.
 
-Xét \(n\ge3\) và giả sử \(P(j)\) đúng với mọi số nguyên \(j\) thỏa:
+**Bước quy nạp:** giả sử `Q(k)` đúng. Theo định nghĩa, ta biết tất cả `P(n₀),...,P(k)` đều đúng. Dùng giả thiết quy nạp mạnh, suy ra `P(k+1)` đúng. Kết hợp với các mệnh đề trước đó, ta có `Q(k+1)` đúng.
+
+Theo quy nạp thông thường, `Q(n)` đúng với mọi `n≥n₀`. Vì `Q(n)` bao hàm `P(n)`, suy ra `P(n)` đúng với mọi n trong miền xét.
+
+### Từ quy nạp mạnh suy ra quy nạp thông thường
+
+Giả sử ta có cơ sở `P(n₀)` và bước quy nạp thông thường:
 
 \[
-2\le j<n.
+P(k)\Rightarrow P(k+1),\qquad k\ge n_0.
 \]
 
-Có hai trường hợp.
+Để áp dụng nguyên lý quy nạp mạnh, giả sử tất cả `P(n₀),...,P(k)` đều đúng. Trong các mệnh đề đó có `P(k)`. Theo bước quy nạp thông thường, `P(k+1)` đúng. Vậy điều kiện của bước quy nạp mạnh được thỏa mãn, và nguyên lý quy nạp mạnh cho ta `P(n)` đúng với mọi `n≥n₀`.
 
-**Trường hợp 1: \(n\) nguyên tố.** Khi đó chính \(n\) là biểu diễn cần tìm.
+Hai chiều suy ra nhau chứng minh rằng quy nạp mạnh và quy nạp thông thường tương đương về khả năng chứng minh. Chọn quy nạp mạnh không làm thay đổi kết quả có thể chứng minh; nó làm cho giả thiết quy nạp phù hợp hơn với cấu trúc của một số bài toán.
 
-**Trường hợp 2: \(n\) là hợp số.** Theo định nghĩa, có các số nguyên \(a,b\) sao cho:
+## 4. Ví dụ chính: mọi số nguyên lớn hơn 1 đều có ước nguyên tố
+
+Ta chứng minh rằng mọi số nguyên `n≥2` đều có thể chia hết cho ít nhất một số nguyên tố. Bài toán này phù hợp với quy nạp mạnh vì nếu n là hợp số, ta có thể phải xét một ước nhỏ hơn n, không nhất thiết là `n-1`.
+
+**Mệnh đề:** Với mọi số nguyên `n≥2`, tồn tại số nguyên tố p sao cho `p` chia hết n.
+
+Đặt `P(n)` là mệnh đề trên.
+
+**Cơ sở:** với `n=2`, số 2 là số nguyên tố và 2 chia hết 2. Vậy `P(2)` đúng.
+
+**Bước quy nạp mạnh:** xét một số nguyên `k≥2`. Giả sử `P(2),P(3),...,P(k)` đều đúng. Ta chứng minh `P(k+1)`.
+
+- Nếu `k+1` là số nguyên tố, chọn `p=k+1`; khi đó p chia hết `k+1`.
+- Nếu `k+1` là hợp số, theo định nghĩa hợp số tồn tại các số nguyên a, b sao cho:
 
 \[
-n=ab,
-\qquad
-2\le a<n,
-\qquad
-2\le b<n.
+k+1=ab,\qquad 2\le a\le k,\qquad 2\le b\le k.
 \]
 
-Vì cả \(a\) và \(b\) nằm trong phạm vi giả thiết quy nạp, chúng đều là tích hữu hạn các số nguyên tố. Giả sử:
+Vì `a≤k` và `a≥2`, giả thiết quy nạp mạnh cho biết a có một ước nguyên tố p. Do p chia hết a và a chia hết `k+1`, p cũng chia hết `k+1`. Vậy `P(k+1)` đúng.
+
+Trong cả hai trường hợp, `P(k+1)` đều đúng. Theo quy nạp mạnh, mọi số nguyên `n≥2` đều có ít nhất một ước nguyên tố. `□`
+
+Ví dụ này cho thấy vì sao giả thiết mạnh hữu ích: khi `k+1` là hợp số, ta dùng tính chất của thừa số a, mà a có thể nhỏ hơn k rất nhiều. Chỉ giả sử `P(k)` sẽ không trực tiếp cung cấp thông tin về a.
+
+Từ kết quả này có thể tiếp tục chứng minh mọi số nguyên lớn hơn 1 đều phân tích được thành tích các số nguyên tố. Để chứng minh sự tồn tại của phân tích, ta có thể dùng chính quy nạp mạnh:
+
+- Nếu n là số nguyên tố, n đã là tích gồm một thừa số nguyên tố.
+- Nếu n là hợp số, viết `n=ab` với `2≤a,b<n`. Theo giả thiết quy nạp mạnh, a và b đều phân tích được thành tích các số nguyên tố; ghép hai phân tích lại ta được phân tích của n.
+
+Lập luận này chỉ chứng minh sự tồn tại của phân tích. Tính duy nhất của phân tích thành thừa số nguyên tố là một kết quả riêng, cần chứng minh thêm.
+
+## 5. Khi nào cần nhiều trường hợp cơ sở?
+
+Quy nạp mạnh không bắt buộc chỉ có một trường hợp cơ sở. Số trường hợp cơ sở phải đủ để bắt đầu quy trình suy luận, đặc biệt khi công thức truy hồi hoặc cấu trúc đệ quy cần nhiều giá trị trước đó.
+
+Giả sử muốn chứng minh `P(n)` với `n≥n₀`, và bước quy nạp tại n cần dùng r trường hợp trước đó:
 
 \[
-a=p_1p_2\cdots p_r,
-\qquad
-b=q_1q_2\cdots q_s.
+P(n),P(n+1),\ldots,P(n+r-1)
+\quad\text{để suy ra}\quad P(n+r).
 \]
 
-Suy ra:
+Khi đó, ta thường chứng minh các trường hợp cơ sở:
 
 \[
-n=ab=p_1\cdots p_rq_1\cdots q_s,
+P(n_0),P(n_0+1),\ldots,P(n_0+r-1),
 \]
 
-cũng là một tích hữu hạn các số nguyên tố. Vậy \(P(n)\) đúng.
+rồi chứng minh bước quy nạp cho mọi n thích hợp. Quy nạp mạnh cho phép dùng toàn bộ các trường hợp đã chứng minh trước đó.
 
-Theo quy nạp mạnh, mệnh đề đúng với mọi \(n\ge2\). \(\square\)
+### Ví dụ: dãy Fibonacci
 
-### 4.4. Vì sao quy nạp mạnh phù hợp?
-
-Thừa số \(a,b\) không nhất thiết bằng \(n-1\). Nếu \(n=60\), một cách tách là \(60=6\cdot10\), nên cần thông tin về \(6\) và \(10\), không phải chỉ về \(59\).
-
-Chỉ giả sử \(P(n-1)\) không trực tiếp cung cấp các kết quả ấy. Quy nạp mạnh cho phép dùng bất kỳ chỉ số nhỏ hơn nào nằm trong miền.
-
-Chứng minh trên chỉ thiết lập **sự tồn tại** của phân tích thừa số nguyên tố. Tính duy nhất của phân tích là một mệnh đề khác, chưa được chứng minh ở đây.
-
-## 5. Nhiều trường hợp cơ sở khi bước giảm đi nhiều đơn vị
-
-Một bài quy nạp mạnh không luôn chỉ có một phép tính cơ sở. Số trường hợp cần kiểm tra phụ thuộc vào cách bước quy nạp giảm bài toán và mốc áp dụng của bước đó.
-
-### Ví dụ: ghép số lượng bằng các nhóm 3 hoặc 4
-
-**Mệnh đề.** Với mọi số nguyên \(n\ge6\), tồn tại \(a,b\in\mathbb Z_{\ge0}\) sao cho:
+Xét dãy được định nghĩa bởi:
 
 \[
-n=3a+4b.
+F_0=0,\qquad F_1=1,\qquad F_{n+2}=F_{n+1}+F_n\quad(n\ge0).
 \]
 
-Có thể hiểu \(n\) là số vật cần chia thành những nhóm gồm \(3\) hoặc \(4\) vật.
-
-**Cơ sở:**
+Để chứng minh một tính chất của `F_n`, ta cần hai giá trị ban đầu vì mỗi giá trị mới phụ thuộc vào hai giá trị đứng trước. Ví dụ, chứng minh:
 
 \[
-6=3\cdot2+4\cdot0,
+F_n\le 2^n,\qquad n\ge0.
 \]
 
-\[
-7=3\cdot1+4\cdot1,
-\]
+**Cơ sở:** `F₀=0≤1=2⁰` và `F₁=1≤2=2¹`.
 
-\[
-8=3\cdot0+4\cdot2.
-\]
-
-Vậy \(P(6),P(7),P(8)\) đều đúng.
-
-**Bước quy nạp mạnh.** Xét \(n\ge9\). Giả sử mọi số nguyên \(j\) với \(6\le j<n\) đều biểu diễn được. Vì:
-
-\[
-6\le n-3<n,
-\]
-
-áp dụng giả thiết quy nạp cho \(n-3\), có \(a,b\ge0\) nguyên sao cho:
-
-\[
-n-3=3a+4b.
-\]
-
-Do đó:
-
-\[
-n=3(a+1)+4b.
-\]
-
-Vì \(a+1,b\) vẫn là các số nguyên không âm, \(P(n)\) đúng. Kết luận đúng với mọi \(n\ge6\). \(\square\)
-
-### 5.1. Vì sao phải kiểm tra 7 và 8?
-
-Bước trên chỉ áp dụng khi \(n\ge9\), để bảo đảm \(n-3\ge6\). Nếu chỉ kiểm tra \(n=6\), ta chưa có cơ sở cho \(7\) và \(8\).
-
-Giả thiết “mọi trường hợp nhỏ hơn đều đúng” không tự biến các trường hợp đầu còn bỏ trống thành định lý. Khi muốn bước quy nạp chỉ bắt đầu từ một ngưỡng lớn hơn, mọi trường hợp giữa mốc đầu và ngưỡng đó phải được giải quyết riêng.
-
-## 6. Ví dụ 3: dãy phụ thuộc vào hai số hạng trước
-
-Cho dãy:
-
-\[
-F_0=0,
-\qquad F_1=1,
-\]
-
-\[
-F_n=F_{n-1}+F_{n-2}
-\qquad(n\ge2).
-\]
-
-Ta chứng minh:
-
-\[
-F_n\le2^n
-\qquad\text{với mọi }n\ge0.
-\]
-
-**Cơ sở:**
-
-\[
-F_0=0\le1=2^0,
-\qquad
-F_1=1\le2=2^1.
-\]
-
-**Bước quy nạp mạnh.** Xét \(n\ge2\) và giả sử \(F_j\le2^j\) với mọi \(0\le j<n\). Vì \(n-1,n-2\) đều trong phạm vi đó:
+**Bước quy nạp mạnh:** giả sử `F_j≤2^j` với mọi `0≤j≤k`, trong đó `k≥1`. Ta có:
 
 \[
 \begin{aligned}
-F_n
-&=F_{n-1}+F_{n-2}\\
-&\le2^{n-1}+2^{n-2}\\
-&=3\cdot2^{n-2}\\
-&\le4\cdot2^{n-2}\\
-&=2^n.
+F_{k+1}&=F_k+F_{k-1}\\
+&\le 2^k+2^{k-1}\\
+&\le 2^k+2^k=2^{k+1}.
 \end{aligned}
 \]
 
-Vậy chặn đúng với mọi \(n\ge0\). \(\square\)
+Vậy bất đẳng thức đúng ở bước k+1. Theo quy nạp mạnh, `F_n≤2^n` với mọi `n≥0`.
 
-Bài này chỉ dùng hai trường hợp trước. Quy nạp mạnh vẫn hợp lệ vì cho phép dùng một tập con của các giả thiết được cung cấp.
+Trong ví dụ này, ta cần hai trường hợp cơ sở để bước truy hồi có đủ dữ liệu. Giả thiết mạnh cung cấp cả `F_k` và `F_{k-1}`; thực tế có thể dùng giả thiết yếu hơn chỉ gồm hai mệnh đề đó, nhưng phát biểu quy nạp mạnh vẫn hợp lệ.
 
-Hai cơ sở cần thiết để khởi động công thức truy hồi ở \(n=2\). Không được áp dụng công thức với \(n=1\), vì khi đó sẽ xuất hiện chỉ số \(-1\), ngoài định nghĩa của dãy.
+## 6. Phương pháp phần tử nhỏ nhất
 
-## 7. Quy nạp mạnh suy ra quy nạp thông thường
+Một cách nhìn khác về quy nạp mạnh là **phương pháp phần tử nhỏ nhất** (well-ordering / least counterexample method). Tập các số nguyên không âm có tính chất thứ tự tốt: mọi tập con không rỗng đều có phần tử nhỏ nhất.
 
-Giả sử đã có:
+Để chứng minh `P(n)` đúng với mọi `n≥n₀`, ta có thể giả sử tồn tại ít nhất một phản ví dụ, tức một n không thỏa P(n). Vì tập các phản ví dụ là tập con không rỗng của các số nguyên từ n₀ trở đi, nó có phần tử nhỏ nhất m.
 
-\[
-P(n_0),
-\]
+Do m là phản ví dụ nhỏ nhất:
 
-và với mọi \(k\ge n_0\):
+- Mọi số nguyên k với `n₀≤k<m` đều thỏa P(k).
+- Nếu từ các trường hợp nhỏ hơn m có thể suy ra P(m), ta có mâu thuẫn với việc m là phản ví dụ.
 
-\[
-P(k)\to P(k+1).
-\]
+Vì vậy không thể có phản ví dụ và P(n) đúng với mọi n trong miền xét.
 
-Muốn dùng quy nạp mạnh, trong bước quy nạp ta được giả sử:
+### Sơ đồ lập luận
 
-\[
-P(n_0),\ldots,P(k).
-\]
-
-Trong số các giả thiết ấy có \(P(k)\). Áp dụng bước thông thường đã biết, suy ra \(P(k+1)\).
-
-Do đó, mọi chứng minh theo mẫu quy nạp thông thường đều có thể được xem là một trường hợp sử dụng quy nạp mạnh, trong đó chỉ dùng trường hợp cuối cùng của giả thiết mạnh.
-
-## 8. Quy nạp thông thường suy ra quy nạp mạnh
-
-Chiều này giải thích vì sao quy nạp mạnh không có sức mạnh logic vượt quy nạp thông thường.
-
-Giả sử ta đã chứng minh được cơ sở \(P(n_0)\) và bước mạnh:
-
-\[
-\bigl(P(n_0)\land\cdots\land P(k)\bigr)
-\to P(k+1).
-\]
-
-Đặt một mệnh đề tích lũy:
-
-\[
-Q(k):\quad
-\forall j\in\mathbb Z,\ n_0\le j\le k\to P(j).
-\]
-
-Nói bằng lời, \(Q(k)\) là “mọi trường hợp từ \(n_0\) đến \(k\) đều đúng”.
-
-### 8.1. Cơ sở cho Q
-
-\(Q(n_0)\) chỉ yêu cầu \(P(n_0)\), đã có theo cơ sở.
-
-### 8.2. Bước quy nạp thông thường cho Q
-
-Giả sử \(Q(k)\) đúng. Khi đó đã có tất cả:
-
-\[
-P(n_0),\ldots,P(k).
-\]
-
-Áp dụng bước mạnh đã được thiết lập, suy ra \(P(k+1)\). Kết hợp các trường hợp cũ trong \(Q(k)\) với trường hợp mới này, có:
-
-\[
-Q(k+1).
-\]
-
-Vậy \(Q(k)\to Q(k+1)\). Theo quy nạp thông thường, \(Q(k)\) đúng với mọi \(k\ge n_0\). Với mỗi \(n\ge n_0\), lấy \(k=n\), ta được \(P(n)\).
-
-### 8.3. Ý nghĩa của phép biến đổi
-
-Quy nạp mạnh trên \(P\) có thể được viết thành quy nạp thông thường trên phát biểu tích lũy \(Q\). Một phương pháp cung cấp các trường hợp trước trực tiếp trong giả thiết, phương pháp kia đóng gói chúng vào một mệnh đề lớn hơn.
-
-Điều quan trọng là chọn cách giúp cấu trúc phụ thuộc của bài toán rõ nhất, thay vì tranh luận phương pháp nào “mạnh hơn” theo tên gọi.
-
-## 9. Đóng gói một số hữu hạn trường hợp trước
-
-Không phải lúc nào cũng cần tích lũy toàn bộ lịch sử. Nếu bước mới chỉ phụ thuộc vào hai trường hợp liên tiếp, có thể đặt:
-
-\[
-Q(k)=P(k)\land P(k+1).
-\]
-
-Từ \(Q(k)\), nếu suy ra được \(P(k+2)\), ta sẽ có:
-
-\[
-P(k+1)\land P(k+2)=Q(k+1).
-\]
-
-Đây là quy nạp thông thường trên một cặp mệnh đề.
-
-Với ví dụ dãy \(F_n\), có thể chọn:
-
-\[
-Q(k):\quad
-F_k\le2^k
-\quad\land\quad
-F_{k+1}\le2^{k+1}.
-\]
-
-Cơ sở chứa hai chặn tại \(0\) và \(1\). Bước từ \(Q(k)\) đến \(Q(k+1)\) giữ lại chặn tại \(k+1\) và chứng minh thêm chặn tại \(k+2\) bằng truy hồi.
-
-Quy nạp mạnh thường ngắn hơn khi các chỉ số cần dùng thay đổi theo dữ liệu, như các thừa số của một số hợp. Quy nạp thông thường trên một nhóm cố định thường thuận tiện khi có truy hồi phụ thuộc vào một số hữu hạn vị trí trước.
-
-## 10. Ứng dụng: chứng minh thuật toán chia để trị
-
-Xét thuật toán sắp xếp kiểu chia đôi:
-
-```text
-function sort(a):
-    if length(a) <= 1:
-        return a
-
-    split a into left and right
-    sorted_left = sort(left)
-    sorted_right = sort(right)
-    return merge(sorted_left, sorted_right)
+```mermaid
+flowchart TD
+    A[Giả sử có phản ví dụ] --> B[Chọn phản ví dụ nhỏ nhất m]
+    B --> C[Mọi trường hợp từ n0 đến m-1 đều đúng]
+    C --> D[Dùng các trường hợp nhỏ hơn để suy ra P(m)]
+    D --> E[Mâu thuẫn: m vừa đúng vừa là phản ví dụ]
+    E --> F[Không có phản ví dụ]
 ```
 
-Ta làm việc với dãy hữu hạn. Giả sử các thành phần hỗ trợ đã có đặc tả được chứng minh độc lập:
+Phương pháp này đặc biệt tự nhiên khi định nghĩa đối tượng dựa trên những đối tượng nhỏ hơn, hoặc khi cần chứng minh rằng một quá trình giảm kích thước không thể tiếp tục mãi mà không đạt trường hợp cơ sở.
 
-- `split` tạo hai dãy có độ dài \(\lfloor n/2\rfloor\) và \(\lceil n/2\rceil\), giữ nguyên tổng đa tập phần tử.
-- `merge` kết thúc với mọi hai dãy đã có thứ tự, trả dãy có thứ tự và giữ đúng đa tập phần tử của hai dãy đầu vào.
+## 7. Áp dụng trong thuật toán đệ quy
 
-Đa tập ghi nhận cả giá trị lẫn số lần xuất hiện, nên yêu cầu này không cho phép làm mất phần tử lặp.
+Một thuật toán đệ quy thường giải bài toán kích thước n bằng cách gọi lại chính nó trên một hoặc nhiều bài toán nhỏ hơn. Để chứng minh thuật toán đúng, ta thường chứng minh rằng lời giải đúng cho các kích thước nhỏ hơn sẽ dẫn đến lời giải đúng cho kích thước hiện tại. Đây chính là cấu trúc của quy nạp mạnh.
 
-### 10.1. Chọn mệnh đề quy nạp đủ mạnh
+### Ví dụ: tìm ước nguyên tố bằng cách phân rã
 
-Đặt \(P(n)\):
-
-> Với mọi dãy \(a\) có độ dài \(n\), `sort(a)` kết thúc và trả một dãy không giảm có cùng đa tập phần tử với \(a\).
-
-Phát biểu nói về **mọi dãy có độ dài \(n\)**. Chỉ chứng minh cho một dãy mẫu ở mỗi độ dài sẽ không đủ áp dụng vào hai dãy con tùy dữ liệu.
-
-### 10.2. Cơ sở
-
-Với \(n=0\) hoặc \(n=1\), hàm trả ngay dãy ban đầu. Dãy có thứ tự và không thay đổi phần tử. Thuật toán kết thúc.
-
-### 10.3. Bước quy nạp mạnh
-
-Xét \(n\ge2\). Giả sử \(P(j)\) đúng với mọi \(0\le j<n\).
-
-Hai dãy con có kích thước:
-
-\[
-\left\lfloor\frac n2\right\rfloor,
-\qquad
-\left\lceil\frac n2\right\rceil.
-\]
-
-Với \(n\ge2\), cả hai kích thước đều nhỏ hơn \(n\). Vì vậy, giả thiết quy nạp áp dụng được cho cả hai lời gọi đệ quy:
-
-1. Hai lời gọi kết thúc.
-2. Mỗi lời gọi trả dãy có thứ tự.
-3. Mỗi lời gọi bảo toàn đa tập phần tử của dãy con tương ứng.
-
-Sau đó `merge` được gọi với đúng tiền điều kiện của nó. Theo đặc tả của `merge`, lời gọi kết thúc và trả dãy có thứ tự chứa đúng đa tập phần tử của hai dãy con đã sắp xếp.
-
-Kết hợp với tính bảo toàn của `split`, đầu ra có cùng đa tập phần tử với dãy ban đầu. Vậy \(P(n)\) đúng.
-
-Theo quy nạp mạnh, thuật toán có tính chất đã nêu với mọi độ dài hữu hạn. \(\square\)
-
-### 10.4. Vai trò của các giả thiết hỗ trợ
-
-Chứng minh trên không thay thế chứng minh cho `merge`. Nó cho thấy khi đã có hợp đồng đúng của `split` và `merge`, quy nạp mạnh nối các hợp đồng đó với tính đúng đắn của hai lời gọi trên dữ liệu nhỏ hơn.
-
-Nếu một nhánh đệ quy có thể giữ nguyên kích thước \(n\), ta không được áp dụng giả thiết quy nạp cho nhánh đó. Phải tìm một đại lượng giảm khác hoặc sửa thuật toán.
-
-## 11. Chọn phương pháp dựa vào quan hệ phụ thuộc
-
-| Bước mới cần dùng gì? | Cách trình bày thường thuận tiện |
-|---|---|
-| Chỉ trường hợp ngay trước | Quy nạp thông thường |
-| Hai hoặc vài trường hợp liên tiếp cố định | Quy nạp mạnh hoặc quy nạp trên một nhóm mệnh đề |
-| Các chỉ số nhỏ hơn thay đổi theo đối tượng | Quy nạp mạnh |
-| Nhiều bài toán con có kích thước nhỏ hơn | Quy nạp mạnh theo kích thước |
-
-Để quyết định, hãy thử viết bước mới trước: muốn chứng minh \(P(n)\), cần biết \(P(j)\) ở những \(j\) nào? Câu trả lời chỉ ra giả thiết quy nạp và các trường hợp cơ sở cần có.
-
-Các phương pháp tương đương về nguyên lý không có nghĩa mọi cách viết dài ngắn như nhau. Chọn giả thiết bám sát bài toán giúp tránh phải giấu thông tin cần dùng trong những bổ đề không cần thiết.
-
-## 12. Các lỗi thường gặp
-
-### 12.1. Dùng chính trường hợp đang chứng minh
-
-Nếu đang chứng minh \(P(n)\), không được viện dẫn \(P(n)\) trong giả thiết mạnh. Phạm vi hợp lệ là \(n_0\le j<n\).
-
-### 12.2. Dùng chỉ số ngoài miền
-
-Nếu mệnh đề bắt đầu từ \(n=6\), không được áp dụng giả thiết cho \(n-3=4\). Trước khi gọi giả thiết, kiểm tra cả cận dưới lẫn cận trên.
-
-### 12.3. Bỏ các trường hợp đầu mà bước quy nạp chưa bao phủ
-
-Một bước chỉ áp dụng từ \(n\ge9\) không tự chứng minh \(n=7,8\). Tất cả các trường hợp trước ngưỡng phải được xử lý.
-
-### 12.4. Ghi giả thiết thông thường nhưng dùng như giả thiết mạnh
-
-Nếu chỉ viết “giả sử \(P(k)\)” rồi dùng \(P(k-1)\), chứng minh chưa khai báo đủ giả thiết. Có thể sửa bằng cách phát biểu đúng quy nạp mạnh hoặc đóng gói hai trường hợp vào một mệnh đề quy nạp thông thường.
-
-### 12.5. Chỉ chứng minh cho một đối tượng ở mỗi kích thước
-
-Trong bài về thuật toán, \(P(n)\) thường cần nói về mọi dữ liệu kích thước \(n\). Một dãy hoặc một cây mẫu không đại diện cho mọi cấu trúc cùng kích thước nếu chưa có lập luận tổng quát.
-
-### 12.6. Quên tính giảm của kích thước
-
-“Thuật toán gọi đệ quy” chưa đủ để áp dụng quy nạp mạnh. Mỗi lời gọi phải có tham số đo nhỏ hơn trường hợp hiện tại và vẫn nằm trong miền đã xét.
-
-## 13. Khung viết một chứng minh quy nạp mạnh
+Xét một thủ tục khái niệm:
 
 ```text
-Đặt P(n) là ... với n ≥ n0.
+findPrimeDivisor(n):
+    if n is prime:
+        return n
+    find a divisor d with 1 < d < n
+    return findPrimeDivisor(d)
+```
 
-Cơ sở:
-Kiểm tra tất cả trường hợp đầu cần thiết.
+Với n≥2, nếu n không nguyên tố thì n là hợp số và có ước d thỏa `1<d<n`. Mỗi lời gọi đệ quy chuyển sang một số nguyên nhỏ hơn n nhưng vẫn lớn hơn 1. Quy nạp mạnh có thể chứng minh lời gọi trên mọi đầu vào nhỏ hơn đều trả về một ước nguyên tố; từ đó suy ra lời gọi hiện tại cũng trả về một ước nguyên tố của n.
 
-Bước quy nạp:
-Xét n ở ngưỡng mà bước tổng quát áp dụng được.
-Giả sử P(j) đúng với mọi n0 ≤ j < n.
-Xác định các chỉ số j1, j2, ... cần sử dụng.
-Kiểm tra n0 ≤ ji < n cho từng chỉ số.
-Áp dụng giả thiết quy nạp cho các trường hợp đó.
-Kết hợp kết quả để chứng minh P(n).
+Để chứng minh thủ tục thực sự kết thúc, ta còn cần lập luận về tiến triển: mỗi lời gọi giảm một đại lượng nguyên dương (ở đây là n), nên không thể có chuỗi giảm vô hạn. Tính đúng đắn và tính kết thúc là hai thuộc tính liên quan nhưng cần được chứng minh rõ ràng.
+
+### Phân tích một thuật toán chia bài toán thành phần nhỏ
+
+Giả sử thuật toán giải kích thước n bằng cách chia thành các kích thước `a(n)` và `b(n)`, trong đó cả hai đều nhỏ hơn n. Một chứng minh quy nạp mạnh có thể dùng giả thiết rằng thuật toán đã đúng với mọi kích thước nhỏ hơn n để suy ra kết quả ở kích thước n.
+
+Các bước thường là:
+
+1. Xác định kích thước nhỏ nhất mà thuật toán không cần gọi đệ quy và chứng minh trường hợp đó đúng.
+2. Giả sử thuật toán đúng với mọi kích thước hợp lệ nhỏ hơn n.
+3. Dùng giả thiết để xác nhận các lời gọi đệ quy đều trả lời đúng.
+4. Chứng minh cách kết hợp các kết quả con tạo ra lời giải đúng cho kích thước n.
+5. Chứng minh kích thước các lời gọi con thật sự giảm để bảo đảm lập luận quy nạp áp dụng được.
+
+Không phải cứ có lời gọi đệ quy là tự động có một chứng minh đúng. Cần nêu rõ trường hợp cơ sở, kích thước giảm và lý do kết hợp kết quả con bảo toàn đặc tả.
+
+## 8. Cách chọn giữa quy nạp thông thường và quy nạp mạnh
+
+Hai phương pháp tương đương, vì vậy hãy chọn cách giúp giả thiết quy nạp dễ sử dụng nhất.
+
+**Dùng quy nạp thông thường khi:**
+
+- Trường hợp n+1 được suy ra trực tiếp từ trường hợp n.
+- Một bất đẳng thức hoặc công thức có thể biến đổi bằng cách thay n thành n+1 và dùng đúng một giả thiết `P(n)`.
+- Bài toán có một tiến trình tuần tự, mỗi bước chỉ phụ thuộc bước ngay trước.
+
+**Dùng quy nạp mạnh khi:**
+
+- Trường hợp n có thể phụ thuộc vào nhiều trường hợp nhỏ hơn n.
+- Một đối tượng có thể được phân rã thành các phần có kích thước khác nhau.
+- Bài toán có cấu trúc đệ quy hoặc truy hồi với nhiều nhánh.
+- Lập luận thuận tiện hơn khi biết tất cả trường hợp nhỏ hơn đã đúng.
+
+Ví dụ phân tích thừa số nguyên tố tự nhiên hơn với quy nạp mạnh vì một hợp số có thể được phân tích thành các thừa số nhỏ hơn không nhất thiết là n-1. Dãy Fibonacci có thể chứng minh bằng quy nạp thông thường nếu giả thiết được mở rộng để chứa hai trường hợp liên tiếp; quy nạp mạnh thể hiện trực tiếp rằng cả hai trường hợp trước đều được phép dùng.
+
+## 9. Những lỗi thường gặp
+
+- **Chỉ nêu “giả sử các trường hợp trước đúng” mà không chỉ rõ phạm vi:** hãy viết rõ `n₀≤j≤k`.
+- **Quên trường hợp cơ sở:** giả thiết quy nạp không tự chứng minh được trường hợp bắt đầu.
+- **Thiếu các cơ sở cho truy hồi nhiều bước:** nếu bước chứng minh cần hai giá trị trước đó, phải khởi tạo đủ các trường hợp đầu.
+- **Dùng trường hợp chưa được chứng minh:** không được dùng `P(k+1)` để chứng minh chính `P(k+1)` hoặc dùng chỉ số lớn hơn k trong giả thiết mạnh.
+- **Chọn sai miền:** xác định rõ n bắt đầu từ 0, 1 hay một giá trị khác.
+- **Nhầm “mọi trường hợp trước” với “một vài trường hợp trước”:** giả thiết mạnh bao phủ toàn bộ khoảng từ n₀ đến k, dù trong bước cụ thể chỉ cần dùng một vài phần tử.
+- **Không chứng minh kích thước giảm trong thuật toán đệ quy:** nếu lời gọi con không nhỏ hơn bài toán hiện tại, giả thiết quy nạp có thể không áp dụng và thuật toán có thể không kết thúc.
+- **Khẳng định hai nguyên lý khác sức mạnh:** quy nạp mạnh và quy nạp thông thường tương đương; khác biệt chủ yếu là cách tổ chức giả thiết.
+
+## 10. Quy trình viết chứng minh quy nạp mạnh
+
+Khi trình bày một chứng minh, có thể theo mẫu:
+
+```text
+Đặt P(n) là mệnh đề cần chứng minh với n >= n0.
+
+Cơ sở quy nạp:
+Kiểm tra P(n0) (và các trường hợp cơ sở bổ sung nếu cần).
+
+Bước quy nạp mạnh:
+Cho k >= n0. Giả sử P(j) đúng với mọi j từ n0 đến k.
+Từ giả thiết đó, chứng minh P(k+1).
 
 Kết luận:
-Theo quy nạp mạnh, P(n) đúng với mọi n ≥ n0.
+Theo nguyên lý quy nạp mạnh, P(n) đúng với mọi n >= n0.
 ```
 
-Khi viết bài hoàn chỉnh, không cần lặp mọi câu nếu bước đó hiển nhiên. Tuy nhiên, kiểm tra miền của chỉ số và phạm vi của giả thiết là phần không được bỏ qua về mặt lập luận.
+Trước khi kết thúc, hãy tự kiểm tra:
 
-## 14. Bài tập có lời giải
+1. Mệnh đề P(n) có được định nghĩa cho toàn bộ miền cần chứng minh không?
+2. Các trường hợp cơ sở đã đủ để bắt đầu bước quy nạp chưa?
+3. Giả thiết mạnh có bao phủ đúng các chỉ số nhỏ hơn hoặc bằng k không?
+4. Mỗi lần dùng giả thiết quy nạp có chỉ rõ chỉ số đang dùng và vì sao nó nhỏ hơn k+1 không?
+5. Kết luận có bao phủ toàn bộ miền từ n₀ trở đi không?
 
-### Bài 1: Viết đúng giả thiết mạnh
+## 11. Bài tập tự kiểm tra
 
-Muốn chứng minh \(P(n)\) với mọi \(n\ge3\). Trong bước đang xét \(n\), giả thiết mạnh nên viết thế nào?
+**Bài 1 – Phát biểu nguyên lý.** Viết phát biểu quy nạp mạnh cho mệnh đề `P(n)` với `n≥3`. Nêu rõ cơ sở và phạm vi của giả thiết quy nạp trong bước chứng minh `P(k+1)`.
 
-**Lời giải:** giả sử \(P(j)\) đúng với mọi số nguyên \(j\) thỏa \(3\le j<n\). Không bao gồm \(P(n)\), và không tự bao gồm các chỉ số nhỏ hơn \(3\).
+**Bài 2 – So sánh hai nguyên lý.** Giải thích vì sao quy nạp thông thường là một trường hợp riêng của quy nạp mạnh. Sau đó trình bày ý tưởng dùng `Q(n)=P(n₀)∧...∧P(n)` để suy ra quy nạp mạnh từ quy nạp thông thường.
 
-### Bài 2: Phát hiện thiếu cơ sở
+**Bài 3 – Ước nguyên tố.** Hoàn thiện chứng minh bằng quy nạp mạnh rằng mọi số nguyên `n≥2` có ít nhất một ước nguyên tố. Vì sao trường hợp hợp số cần giả thiết về các số nhỏ hơn n?
 
-Một bài chứng minh mệnh đề cho mọi \(n\ge6\), dùng bước từ \(P(n-3)\) đến \(P(n)\) khi \(n\ge9\), nhưng chỉ kiểm tra \(P(6)\). Còn thiếu gì?
+**Bài 4 – Phân tích thành thừa số.** Dùng quy nạp mạnh chứng minh mọi số nguyên `n≥2` có thể viết thành tích của một hoặc nhiều số nguyên tố. Phân biệt kết quả tồn tại này với tính duy nhất của phân tích.
 
-**Lời giải:** cần xử lý \(P(7)\) và \(P(8)\), hoặc cung cấp bước khác bao phủ chúng. Bước giảm \(3\) từ \(n\ge9\) không chạm đến hai trường hợp đó từ cơ sở duy nhất \(6\).
+**Bài 5 – Truy hồi nhiều bước.** Cho dãy `a₀=1`, `a₁=2` và `aₙ₊₂=aₙ₊₁+aₙ` với n≥0. Muốn chứng minh một tính chất của mọi phần tử dãy, cần những trường hợp cơ sở nào? Viết khung bước quy nạp mạnh.
 
-### Bài 3: Đóng gói thành quy nạp thông thường
+**Bài 6 – Phản ví dụ nhỏ nhất.** Giải thích vì sao nếu tập phản ví dụ của một mệnh đề trên các số nguyên từ n₀ trở đi không rỗng thì có thể chọn phản ví dụ nhỏ nhất. Làm thế nào giả thiết quy nạp mạnh tạo ra mâu thuẫn với tính nhỏ nhất đó?
 
-Nếu bước chứng minh \(P(n)\) cần cả \(P(n-1)\) và \(P(n-2)\), có thể chọn mệnh đề tích lũy ngắn nào?
+**Bài tập tổng hợp:** Một thuật toán xử lý đầu vào kích thước n bằng cách chia thành hai bài toán con có kích thước nhỏ hơn n, sau đó kết hợp kết quả. Hãy viết khung chứng minh quy nạp mạnh cho tính đúng đắn của thuật toán. Nêu trường hợp cơ sở, giả thiết quy nạp, điều kiện về kích thước bài toán con và nghĩa vụ chứng minh ở bước kết hợp.
 
-**Lời giải:** chọn \(Q(k)=P(k)\land P(k+1)\). Từ \(Q(k)\), dùng hai mệnh đề để chứng minh \(P(k+2)\), rồi giữ lại \(P(k+1)\) để có \(Q(k+1)\). Cơ sở phải chứng minh hai trường hợp ban đầu tương ứng.
-
-### Bài 4: Kiểm tra chỉ số ở bài phân tích thừa số
-
-Trong chứng minh cho số hợp \(n=ab\), tại sao không đủ chỉ biết \(a<n\)?
-
-**Lời giải:** còn cần \(a\ge2\) để \(a\) thuộc miền của mệnh đề quy nạp. Tương tự, phải kiểm tra \(2\le b<n\). Cả hai điều kiện được bảo đảm bởi cách chọn các thừa số của số hợp.
-
-### Bài 5: Một biểu diễn bằng nhóm 4 và 5
-
-Chứng minh mọi số nguyên \(n\ge12\) có dạng \(4a+5b\), với \(a,b\) nguyên không âm.
-
-**Lời giải:** kiểm tra:
-
-\[
-12=4\cdot3,\quad
-13=4\cdot2+5,\quad
-14=4+5\cdot2,\quad
-15=5\cdot3.
-\]
-
-Với \(n\ge16\), có \(12\le n-4<n\). Theo giả thiết mạnh, \(n-4=4a+5b\). Suy ra \(n=4(a+1)+5b\), với các hệ số vẫn nguyên không âm. Kết luận theo quy nạp mạnh.
-
-### Bài 6: Phát biểu đúng cho thuật toán
-
-Để chứng minh một thuật toán sắp xếp đúng theo độ dài, tại sao \(P(n)\) nên nói “mọi dãy độ dài \(n\)” thay vì “một dãy độ dài \(n\)”?
-
-**Lời giải:** dãy con được tạo ra có thể là bất kỳ dữ liệu nào ở kích thước đó. Một kết quả tồn tại cho một dãy không bảo đảm đúng cho dãy con thực tế. Phát biểu phổ dụng mới cung cấp giả thiết đủ để áp dụng cho các lời gọi đệ quy.
-
-### Bài 7: Một nhánh không giảm
-
-Một hàm trên dữ liệu kích thước \(n\) gọi lại chính nó với dữ liệu cũng kích thước \(n\). Có thể dùng ngay giả thiết quy nạp mạnh theo kích thước không?
-
-**Lời giải:** không. Giả thiết chỉ bao phủ kích thước nhỏ hơn \(n\). Cần chứng minh một đại lượng khác giảm theo thứ tự có cơ sở, hoặc thay đổi thuật toán để các lời gọi đáp ứng điều kiện giảm cần thiết.
-
-## 15. Điều cần giữ khi thực hành
-
-Quy nạp mạnh cho phép dùng mọi trường hợp nhỏ hơn, nhưng vẫn yêu cầu cơ sở đầy đủ và bước quy nạp không sử dụng chính điều đang cần chứng minh. Mỗi lần áp dụng giả thiết, hãy kiểm tra chỉ số thuộc miền và nhỏ hơn trường hợp hiện tại.
-
-Quy nạp mạnh và quy nạp thông thường tương đương: có thể đóng gói lịch sử của \(P\) thành một mệnh đề tích lũy \(Q\). Trong thực hành, hãy chọn cách trình bày bộc lộ rõ cấu trúc phụ thuộc của số, dãy hoặc các lời gọi thuật toán. Điều đó giúp chứng minh ngắn hơn và làm rõ vì sao mọi trường hợp đều được bao phủ.
+Quy nạp mạnh là lựa chọn tự nhiên khi một trường hợp cần được xây dựng từ nhiều trường hợp nhỏ hơn. Hãy xác định rõ miền, các cơ sở và mọi chỉ số được phép dùng trong giả thiết; khi đó, lập luận sẽ cho thấy vì sao tính đúng lan truyền đến tất cả trường hợp cần chứng minh.

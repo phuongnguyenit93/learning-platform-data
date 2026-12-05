@@ -1,31 +1,27 @@
-# Kiểu tham số hóa và đối số kiểu cụ thể
+# Kiểu tham số hóa và đối số kiểu cụ thể trong Java
 
-## 1. Từ một khuôn generic đến một kiểu có thể sử dụng
+## 1. Vì sao cần kiểu tham số hóa?
 
-Giả sử cần một hộp chỉ chứa chuỗi tên sản phẩm. Nếu hộp khai báo giá trị là `Object`, mã sử dụng không biết chắc lấy ra một chuỗi hay một đối tượng khác. Với generic, người viết hộp mô tả quan hệ kiểu một lần; người sử dụng chọn kiểu dữ liệu phù hợp cho từng nơi dùng.
+**Generics**, được đưa vào Java 5, cho phép biểu diễn mối quan hệ giữa một lớp hoặc interface với kiểu dữ liệu mà nó xử lý. Thay vì lưu mọi giá trị dưới kiểu `Object` rồi ép kiểu khi đọc, ta có thể khai báo `List<String>`, `Map<String, Integer>` hoặc một lớp `Box<T>` tự định nghĩa. Trình biên dịch kiểm tra các ràng buộc kiểu ngay khi biên dịch; đây vẫn là nền tảng của Java hiện đại, đặc biệt trong Collections, API trả về dữ liệu và thiết kế thư viện.
 
-Trong khai báo `class Box<T>`, `T` là **tham số kiểu** (type parameter): tên đại diện cho một kiểu chưa được chọn. Khi sử dụng `Box<String>`, `String` là **đối số kiểu** (type argument) được cung cấp cho `T`; toàn bộ `Box<String>` là một **kiểu tham số hóa** (parameterized type).
-
-| Thành phần | Ví dụ | Ý nghĩa |
-| --- | --- | --- |
-| Khai báo kiểu generic | `class Box<T>` | Định nghĩa hộp theo một tham số kiểu `T` |
-| Tham số kiểu | `T` | Tên dùng trong khai báo hộp và các thành viên phụ thuộc kiểu |
-| Đối số kiểu cụ thể | `String` | Kiểu được chọn cho một lần tham số hóa |
-| Kiểu tham số hóa | `Box<String>` | Kiểu hộp với quan hệ kiểu đã xác định |
-| Biến | `nameBox` | Tên của biến có thể tham chiếu tới hộp tương thích |
-| Đối tượng | `new Box<>("Java")` | Đối tượng được tạo khi chương trình thực thi |
-
-Đừng đọc `Box<String>` như “một chuỗi”. Nó là kiểu của **hộp chứa giá trị được kiểm tra theo kiểu `String`**. Cũng đừng nhầm kiểu với tên biến hoặc với đối tượng: nhiều biến cùng kiểu có thể tham chiếu tới những hộp khác nhau, và hai biến cũng có thể cùng tham chiếu tới một hộp.
-
-Generic là đặc điểm được đưa vào Java từ Java 5 và vẫn dùng trong mã Java hiện hành. Bài này dùng JDK 17 trở lên để chạy, cùng cú pháp `<>` hiện hành; không yêu cầu viết mã theo giới hạn cú pháp của JDK 5.
-
-## 2. Đối số kiểu làm thay đổi hợp đồng sử dụng như thế nào?
-
-Xét phần khai báo sau. Đây là đoạn minh họa; chương trình đầy đủ nằm ở mục 5.
+Xét hai khai báo:
 
 ```java
-static final class Box<T> {
-    private T value;
+List<String> names = new ArrayList<>();
+List<Integer> scores = new ArrayList<>();
+```
+
+Cả hai đều dùng interface generic `List<E>`, nhưng mỗi biến chỉ chấp nhận phần tử phù hợp với kiểu được chỉ định. Lệnh `names.add(123)` sẽ không biên dịch. Khi đọc `names.get(0)`, kết quả có kiểu `String` mà không cần ép kiểu thủ công.
+
+> **Phạm vi bài học:** Phân biệt *tham số kiểu* (type parameter), *đối số kiểu* (type argument) và *kiểu tham số hóa* (parameterized type); biết chọn đối số kiểu cụ thể, sử dụng chúng trong mã thực tế và nhận diện các giới hạn còn hiệu lực trong Java hiện đại.
+
+## 2. Ba khái niệm thường bị nhầm
+
+Giả sử có khai báo:
+
+```java
+final class Box<T> {
+    private final T value;
 
     Box(T value) {
         this.value = value;
@@ -34,110 +30,47 @@ static final class Box<T> {
     T get() {
         return value;
     }
-
-    void set(T value) {
-        this.value = value;
-    }
 }
 ```
 
-Khi trình biên dịch kiểm tra mã sử dụng một biểu thức có kiểu `Box<String>`, các vị trí dùng `T` trong hợp đồng của các thành viên trên được xem theo đối số kiểu `String`: hàm khởi tạo nhận `String`, `get()` trả về `String`, còn `set(...)` nhận `String`.
+| Thuật ngữ | Xuất hiện ở đâu? | Ý nghĩa |
+| --- | --- | --- |
+| **Kiểu generic (generic type)** | Khai báo `class Box<T>`, `interface List<E>` | Lớp/interface khai báo một hoặc nhiều tham số kiểu. |
+| **Tham số kiểu (type parameter)** | `T` trong `Box<T>` khi khai báo lớp | Tên đại diện cho một kiểu sẽ được xác định tại nơi sử dụng. `T` không phải tên của một lớp có sẵn. |
+| **Đối số kiểu (type argument)** | `String` trong `Box<String>` | Kiểu được cung cấp cho tham số tương ứng. |
+| **Kiểu tham số hóa (parameterized type)** | `Box<String>`, `List<Integer>` | Một cách sử dụng kiểu generic với danh sách đối số kiểu xác định. |
+
+Trong `Box<String>`, đối số `String` là một **kiểu cụ thể**. Trong `Map<String, Integer>`, hai đối số lần lượt tương ứng với `K` (kiểu khóa) và `V` (kiểu giá trị) của `Map<K, V>`. Một đối số kiểu cũng có thể là kiểu tham số hóa khác, như `List<String>` trong `Map<String, List<String>>`.
+
+Tên tham số kiểu thường ngắn và có tính quy ước: `T` (type), `E` (element), `K` (key), `V` (value). Tên này không quyết định kiểu thực tế; điều quan trọng là vị trí và các ràng buộc trong khai báo.
+
+### Tham số kiểu khác với đối số kiểu
 
 ```java
-Box<String> nameBox = new Box<>("Java");
-nameBox.set("Generics");
-String name = nameBox.get();
-int length = nameBox.get().length();
+class Pair<K, V> {                 // K và V là tham số kiểu
+    K key;
+    V value;
+
+    Pair(K key, V value) {
+        this.key = key;
+        this.value = value;
+    }
+}
+
+Pair<String, Integer> item = new Pair<String, Integer>("page", 12);
+// String và Integer là đối số kiểu cụ thể.
 ```
 
-Nhờ kiểu trả về là `String`, có thể gọi `length()` mà không ép kiểu. Nếu thêm dòng `nameBox.set(42);`, trình biên dịch từ chối: giá trị số nguyên không tương thích với đối số `String` của `set` tại nơi sử dụng này.
+Ở dòng cuối, trình biên dịch hiểu `item.key` có kiểu `String` và `item.value` có kiểu `Integer`. Số lượng và thứ tự đối số phải khớp với khai báo: `Pair<String>` và `Pair<String, Integer, Boolean>` đều sai.
 
-Nếu thay bằng `Box<Integer>`, `get()` được kiểm tra là trả về `Integer` và `set(...)` nhận `Integer`. Hai lần tham số hóa cùng dùng một khai báo `Box<T>`; chúng không buộc người viết phải sao chép lớp thành `StringBox`, `IntegerBox` rồi duy trì nhiều bản logic giống nhau.
+## 3. Ví dụ hoàn chỉnh: cùng một lớp, nhiều cách tham số hóa
 
-Cách nhìn “thay `T` bằng đối số kiểu” giúp hiểu **kiểm tra kiểu lúc biên dịch**. Nó không có nghĩa JVM tạo riêng một bản lớp `Box` cho từng đối số kiểu.
-
-Quy tắc này cũng áp dụng cho thư viện chuẩn: với `List<String>`, phương thức `get(int)` trả về `String` theo kiểu tĩnh, còn `add(...)` kiểm tra phần tử mới là `String` tương thích. Tuy nhiên, khả năng thêm phần tử còn phụ thuộc đối tượng thực thi danh sách: một danh sách không cho sửa vẫn có thể từ chối thao tác `add` lúc chạy.
-
-Đối chiếu quy tắc về kiểu tham số hóa và kiểu của thành viên tại [JLS §4.5 và §4.5.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5).
-
-## 3. Chọn đối số kiểu cụ thể
-
-### 3.1. Dùng kiểu tham chiếu, kể cả kiểu do mình định nghĩa
-
-`String`, `Integer`, một lớp `Product`, một interface như `Runnable` hoặc một kiểu mảng như `String[]` đều có thể là đối số kiểu nếu thỏa mãn ràng buộc của khai báo generic. Không có quy tắc bắt buộc đối số kiểu phải là lớp `final`, và không cần tạo đối tượng của đối số kiểu ngay lúc khai báo.
+Ví dụ dưới đây dùng cú pháp tường minh đã có từ Java 5; có thể biên dịch và chạy như một tệp `GenericBoxDemo.java`:
 
 ```java
-Box<Integer> countBox = new Box<>(3);
-Box<String[]> tagsBox = new Box<>(new String[] {"java", "types"});
-```
-
-`int` là kiểu nguyên thủy nên `Box<int>` không hợp lệ. Dùng `Box<Integer>`; Java có thể tự đóng hộp giá trị `3` thành `Integer`. Khi lấy ra rồi mở hộp sang `int`, cần nhớ một giá trị `Integer` bằng `null` sẽ gây `NullPointerException`. Generic không tự biến giá trị tham chiếu thành giá trị luôn khác `null`.
-
-### 3.2. Số lượng, thứ tự và ràng buộc phải khớp khai báo
-
-Với interface `Map<K, V>`, đối số thứ nhất là kiểu khóa, đối số thứ hai là kiểu giá trị:
-
-```java
-Map<String, Integer> stock = new LinkedHashMap<>();
-stock.put("book", 3);
-Integer quantity = stock.get("book");
-```
-
-`Map<String, Integer>` và `Map<Integer, String>` có vai trò khóa/giá trị khác nhau. Không được bỏ thiếu một đối số hoặc cung cấp thừa đối số. Muốn xác định ý nghĩa từng vị trí, đọc khai báo và tài liệu của kiểu generic thay vì suy đoán từ các tên chữ cái.
-
-Nếu khai báo có giới hạn như `class NumericBox<T extends Number>`, đối số kiểu phải nằm trong phạm vi giới hạn đó: `NumericBox<Integer>` hợp lệ, còn `NumericBox<String>` không hợp lệ. Bài này chỉ cần nhận biết giới hạn khi chọn kiểu; việc thiết kế giới hạn là chủ đề riêng.
-
-### 3.3. Kiểu lồng nhau vẫn là một đối số kiểu
-
-```java
-Map<String, List<Integer>> scoresByStudent = new LinkedHashMap<>();
-scoresByStudent.put("An", List.of(8, 9));
-List<Integer> scores = scoresByStudent.get("An");
-```
-
-Đọc từ ngoài vào: một `Map` có khóa `String`, mỗi giá trị là `List<Integer>`; mỗi phần tử trong danh sách được kiểm tra theo `Integer`. `List<Integer>` là **một** đối số kiểu của `Map`, dù bản thân nó cũng là kiểu tham số hóa. Chỉ số lượng đối số ở cấp hiện tại mới được đối chiếu với tham số của cấp đó.
-
-Với khóa không tồn tại, `Map.get` có thể trả về `null`; chọn đối số kiểu đúng không loại bỏ yêu cầu xử lý tình huống không tìm thấy dữ liệu. Hợp đồng của API vẫn cần được đọc độc lập với hợp đồng generic.
-
-## 4. Kiểu bên trái, kiểu bên phải và dấu `<>`
-
-Trong dòng:
-
-```java
-List<String> names = new ArrayList<>();
-```
-
-`List<String>` là kiểu khai báo của biến. `ArrayList<>` là lớp được dùng để tạo đối tượng; dấu `<>` yêu cầu trình biên dịch suy luận đối số kiểu trong ngữ cảnh này là `String`. Điều đó hợp lệ vì `ArrayList<String>` triển khai `List<String>`.
-
-Kiểu của biến quyết định thành viên nào có thể được gọi trong mã nguồn. Việc đối tượng thực tế là `ArrayList` không khiến biến `names` tự có mọi phương thức chỉ riêng `ArrayList` mới có. Chọn interface cho biến là cách để nơi sử dụng phụ thuộc vào hợp đồng cần thiết.
-
-`<>` không có nghĩa “không có kiểu”, “mọi kiểu” hay “kiểu sẽ tự đổi lúc chạy”. Một khi kiểu đã được kiểm tra, không thể dùng cùng biến này để thêm một phần tử `Integer` chỉ vì danh sách đang rỗng.
-
-Với `var`, phải chú ý ngữ cảnh suy luận:
-
-```java
-List<String> explicit = new ArrayList<>();
-var inferred = new ArrayList<String>();
-var broad = new ArrayList<>();
-```
-
-Ba biến lần lượt có kiểu tĩnh `List<String>`, `ArrayList<String>` và `ArrayList<Object>`. Trong dòng cuối, không có kiểu đích `List<String>` để định hướng suy luận, và hàm khởi tạo không nhận phần tử để cung cấp thêm thông tin. Vì vậy không được mặc định rằng `var` sẽ chọn `String` theo ý định của người viết.
-
-Trong bài học về generic, khai báo rõ `List<String>` thường giúp người đọc nhìn thấy hợp đồng ngay tại biến. `var` vẫn là lựa chọn hợp lệ khi kiểu đã rõ từ vế phải.
-
-## 5. Chương trình chạy đầy đủ
-
-Lưu đoạn sau vào tệp `ParameterizedTypesDemo.java`. Chương trình dùng hộp tự định nghĩa, danh sách và bảng tồn kho; mỗi nơi chọn đối số kiểu tương ứng với dữ liệu của mình.
-
-```java
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-
-public class ParameterizedTypesDemo {
+public class GenericBoxDemo {
     static final class Box<T> {
-        private T value;
+        private final T value;
 
         Box(T value) {
             this.value = value;
@@ -146,124 +79,300 @@ public class ParameterizedTypesDemo {
         T get() {
             return value;
         }
-
-        void set(T value) {
-            this.value = value;
-        }
     }
 
     public static void main(String[] args) {
-        Box<String> label = new Box<>("Java");
-        label.set("Generics");
-        String text = label.get();
-        System.out.println(text + ": " + text.length());
+        Box<String> title = new Box<String>("Generics");
+        Box<Integer> release = new Box<Integer>(5);
 
-        Box<Integer> quantity = new Box<>(3);
-        quantity.set(quantity.get() + 2);
-        System.out.println("quantity=" + quantity.get());
+        String courseTitle = title.get();
+        Integer version = release.get();
 
-        List<String> topics = new ArrayList<>();
-        topics.add("types");
-        topics.add("collections");
-        System.out.println(topics);
+        System.out.println(courseTitle + " - Java " + version);
 
-        Map<String, List<Integer>> scores = new LinkedHashMap<>();
-        scores.put("An", List.of(8, 9));
-        System.out.println("An=" + scores.get("An"));
-
-        Box<Number> measurement = new Box<>(10);
-        measurement.set(2.5);
-        System.out.println("measurement=" + measurement.get());
-
-        var broad = new ArrayList<>();
-        broad.add("book");
-        broad.add(2);
-        System.out.println("broad=" + broad);
-
-        Box<String> first = new Box<>("one");
-        Box<Integer> second = new Box<>(2);
-        System.out.println("same runtime class="
-                + (first.getClass() == second.getClass()));
+        // title = new Box<Integer>(10);  // Lỗi biên dịch: sai đối số kiểu.
+        // Integer wrong = title.get();    // Lỗi biên dịch: get() trả String.
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
-
-```shell
-javac --release 17 -Xlint:all ParameterizedTypesDemo.java
-java ParameterizedTypesDemo
-```
-
-Stdout:
+Kết quả:
 
 ```text
-Generics: 8
-quantity=5
-[types, collections]
-An=[8, 9]
-measurement=2.5
-broad=[book, 2]
-same runtime class=true
+Generics - Java 5
 ```
 
-Ở phép cộng `quantity.get() + 2`, giá trị `Integer` được mở hộp để tính toán, kết quả được đóng hộp khi truyền vào `set`. Hộp `measurement` có đối số `Number`, nên có thể nhận một `Integer` rồi một `Double`; nó không bị khóa thành `Integer` chỉ vì giá trị khởi tạo là `10`.
+`Box<String>` và `Box<Integer>` áp dụng **cùng khai báo lớp** nhưng tạo ra hai kiểu tham số hóa khác nhau tại thời điểm kiểm tra kiểu. Trong `Box<String>`, mọi vị trí sử dụng `T` trong trường, tham số hàm và kết quả hàm được kiểm tra tương ứng với `String`. Java không tạo ra một bản mã máy riêng cho mỗi đối số kiểu; phần lớn thông tin generic được xử lý thông qua cơ chế *type erasure*, sẽ trình bày ở mục 8.
 
-Danh sách `broad` nhận cả chuỗi và số vì kiểu phần tử suy luận là `Object`. Đây là một hợp đồng khác với `List<String>`, không phải generic bị vô hiệu hóa.
+## 4. Dùng đối số kiểu trong Collections
 
-Dòng cuối cho thấy hai hộp với đối số kiểu khác nhau vẫn có cùng lớp lúc chạy trong ví dụ này. Cơ chế xóa kiểu (type erasure) không tạo một lớp JVM riêng cho mỗi đối số cụ thể. Tuy vậy, các biến `first` và `second` vẫn có kiểu tĩnh khác nhau; việc cùng lớp lúc chạy không cho phép gán chúng cho nhau hoặc tùy tiện ép kiểu.
-
-Đối chiếu cơ chế xóa kiểu tại [JLS §4.6](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6), và quy tắc suy luận khi tạo đối tượng tại [JLS §15.9](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.9).
-
-## 6. Các lỗi dễ gặp khi suy luận từ đối số kiểu
-
-### 6.1. Tưởng quan hệ kế thừa của phần tử tự lan sang hộp
-
-`Integer` là kiểu con của `Number`, nhưng `Box<Integer>` không là kiểu con của `Box<Number>`. Tương tự, `List<String>` không là kiểu con của `List<Object>`.
-
-Đoạn sau cố ý không biên dịch; có thể đặt các dòng này trong `main` của chương trình trên để thử lỗi:
+Collections là nơi thường gặp kiểu tham số hóa nhất:
 
 ```java
-Box<Integer> integers = new Box<>(1);
-Box<Number> numbers = integers; // Lỗi biên dịch
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public class CollectionTypesDemo {
+    public static void main(String[] args) {
+        List<String> tags = new ArrayList<>();
+        tags.add("java");
+        tags.add("generics");
+
+        Map<String, List<Integer>> scoresByStudent = new HashMap<>();
+        scoresByStudent.put("An", Arrays.asList(8, 9, 10));
+        scoresByStudent.put("Binh", Arrays.asList(7, 9));
+
+        String firstTag = tags.get(0);
+        List<Integer> anScores = scoresByStudent.get("An");
+        Integer firstScore = anScores.get(0);
+
+        System.out.println(firstTag + ": " + firstScore);
+    }
+}
 ```
 
-Nếu phép gán được cho phép, gọi `numbers.set(2.5)` sẽ đưa một `Double` vào chính hộp mà `integers.get()` hứa trả về `Integer`. Việc từ chối phép gán bảo vệ hợp đồng của hộp ban đầu. Đây là tính bất biến (invariance) của các lần tham số hóa như trên.
+Ở đây:
 
-Có thể khai báo một hộp `Box<Number>` ngay từ đầu khi cần chứa nhiều kiểu con của `Number`, như chương trình minh họa. Nếu mục tiêu là nhận nhiều lần tham số hóa trong một API, cần học tiếp wildcard và giới hạn thích hợp; không giải quyết bằng ép kiểu cưỡng ép.
+- `List<String>`: phần tử của danh sách là `String`.
+- `Map<String, List<Integer>>`: khóa là `String`; mỗi giá trị là một `List<Integer>`.
+- `new ArrayList<>()` và `new HashMap<>()`: toán tử **diamond** (`<>`, từ Java 7) giúp trình biên dịch suy ra đối số kiểu từ ngữ cảnh bên trái. Trong Java 5, phải viết đầy đủ `new ArrayList<String>()` và `new HashMap<String, List<Integer>>()`.
+- `Arrays.asList(8, 9, 10)`: các giá trị `int` được boxing thành `Integer`. Các phần tử của danh sách vẫn được kiểm tra theo `Integer`.
 
-### 6.2. Nhầm `Object` với kiểu chưa biết
+Nên khai báo biến qua interface phù hợp (ví dụ `List<String>`) và dùng implementation khi khởi tạo (ví dụ `new ArrayList<>()`). Cách này giữ hợp đồng kiểu rõ ràng, đồng thời không buộc mã sử dụng phải phụ thuộc vào một implementation cụ thể.
 
-`List<Object>` là danh sách có đối số kiểu **đã xác định là `Object`**. Nó cho phép thêm các giá trị tham chiếu thuộc nhiều lớp khác nhau, nhưng không nhận phép gán trực tiếp từ `List<String>`.
+## 5. Đối số kiểu hợp lệ và các ràng buộc
 
-`List<?>` cũng là kiểu tham số hóa, nhưng đối số của nó là wildcard, không phải đối số kiểu cụ thể `Object`. Nó biểu đạt rằng kiểu phần tử cụ thể chưa được biết tại nơi sử dụng; vì vậy không được tự ý thêm một chuỗi hay số vào đó. Bài này chỉ phân biệt ý nghĩa, chưa triển khai quy tắc đọc/ghi của wildcard.
+### 5.1. Phải là kiểu tham chiếu, không phải kiểu nguyên thủy
 
-### 6.3. Nhầm tham số kiểu với một lớp có tên cố định
+```java
+Box<Integer> count = new Box<>(10);     // Hợp lệ
+Box<String> text = new Box<>("Hello");  // Hợp lệ
+Box<int[]> values = new Box<>(new int[] {1, 2, 3}); // Hợp lệ
 
-Trong `class Holder<T>`, `T` được khai báo bởi chính lớp generic. Trong mã sử dụng `Holder<String>`, `String` là kiểu đã tồn tại. Tên `T`, `E`, `K`, `V` là quy ước đặt tên, không phải các từ khóa đặc biệt của Java.
+// Box<int> invalid = new Box<>(10);    // Lỗi: int không phải kiểu tham chiếu.
+```
 
-Cũng không nên nghĩ mọi đối số kiểu đều phải cụ thể: trong khai báo `class Wrapper<U>` có thể dùng `Box<U>`. Khi ấy `U` vẫn là biến kiểu của phạm vi bên ngoài. Trường hợp `Box<String>` là trường hợp chọn một đối số cụ thể, không phải định nghĩa bao quát mọi cách tham số hóa.
+`int`, `long`, `double`, `boolean` và các primitive khác không được dùng trực tiếp làm đối số kiểu. Dùng lớp wrapper tương ứng như `Integer`, `Long`, `Double`, `Boolean`. Boxing/unboxing tự động giúp chuyển đổi giữa primitive và wrapper khi cần, nhưng không làm `List<int>` trở thành hợp lệ.
 
-### 6.4. Cho rằng đúng kiểu đồng nghĩa đúng dữ liệu
+Đối số kiểu có thể là một lớp, interface, mảng, biến kiểu hoặc một kiểu tham số hóa khác, miễn thỏa ràng buộc của tham số kiểu. Ví dụ `List<int[]>` hợp lệ vì bản thân `int[]` là kiểu tham chiếu.
 
-`Box<String>` không khẳng định chuỗi có nội dung, khác `null` hoặc hợp lệ theo nghiệp vụ. `List<Integer>` cũng không khẳng định mọi số đều dương. Các điều kiện ấy cần kiểm tra giá trị, thiết kế hàm khởi tạo hoặc quy tắc API riêng. Generic bảo vệ quan hệ kiểu; nó không thay thế kiểm tra dữ liệu.
+### 5.2. Phải đáp ứng giới hạn `extends` của tham số kiểu
 
-Trong mã mới, hãy giữ đầy đủ thông tin đối số kiểu và xử lý cảnh báo biên dịch thay vì che chúng bằng `@SuppressWarnings`. Không bỏ danh sách đối số kiểu của một kiểu generic chỉ để làm phép gán đang lỗi trở nên có thể viết được.
+```java
+final class NumericBox<T extends Number> {
+    private final T value;
 
-## 7. Tự kiểm tra
+    NumericBox(T value) {
+        this.value = value;
+    }
 
-1. Trong `Map<String, List<Integer>>`, đâu là kiểu tham số hóa bên ngoài và hai đối số kiểu ở cấp đó?
-2. Vì sao `Box<Number> x = new Box<>(1);` hợp lệ nhưng gán một biến `Box<Integer>` đã có sang `Box<Number>` lại lỗi?
-3. Với khai báo `Box<String> b`, kiểu tĩnh của `b.get()` là gì? `b.set(10)` bị từ chối vào giai đoạn nào?
-4. Nếu viết `var items = new ArrayList<>();`, vì sao không nên kỳ vọng `items` có kiểu `List<String>`?
-5. Một `Box<String>` có bảo đảm giá trị trả về luôn khác `null` không?
+    double asDouble() {
+        return value.doubleValue();
+    }
+}
 
-Đáp án:
+NumericBox<Integer> quantity = new NumericBox<>(42);
+NumericBox<Double> ratio = new NumericBox<>(3.5);
 
-1. Kiểu bên ngoài là `Map<String, List<Integer>>`; hai đối số là `String` và `List<Integer>`. Bên trong đối số thứ hai, `Integer` là đối số của `List`.
-2. Ở phép tạo đầu tiên, ngữ cảnh đích định hướng tạo `Box<Number>` và giá trị `1` tương thích với `Number` sau đóng hộp. Phép gán thứ hai đòi coi một hộp chỉ chấp nhận `Integer` như hộp có thể chấp nhận mọi `Number`, nên bị từ chối.
-3. `b.get()` có kiểu tĩnh `String`; `b.set(10)` bị từ chối khi biên dịch.
-4. Vế phải không cung cấp ngữ cảnh chọn `String`; trường hợp này suy luận `ArrayList<Object>`. `var` lưu kiểu suy luận từ biểu thức khởi tạo, không tự chọn theo cách ta định dùng biến sau đó.
-5. Không. Với lớp `Box` trong bài, `new Box<String>(null)` hợp lệ; quy tắc không nhận `null` phải được thiết kế thêm nếu cần.
+// NumericBox<String> label = new NumericBox<>("42");
+// Lỗi: String không kế thừa Number.
+```
 
-Khi gặp một kiểu như `Map<String, List<Integer>>` trong API thực tế, hãy đọc từ ngoài vào, đối chiếu từng đối số với tham số trong khai báo, rồi xác định kiểu đầu vào và đầu ra của thao tác định dùng. Đây là cách biến cú pháp generic thành một hợp đồng sử dụng cụ thể.
+Với `T extends Number`, Java yêu cầu đối số kiểu là `Number` hoặc một kiểu con của `Number`. Giới hạn này cho phép gọi các phương thức của `Number` trên giá trị `T` một cách an toàn. Khi giới hạn là interface, từ khóa vẫn viết là `extends`, ví dụ `T extends Comparable<T>`.
+
+### 5.3. Phải đúng số lượng đối số và quan hệ vị trí
+
+Với `Pair<K, V>`, `Pair<String, Integer>` nghĩa là `K = String` và `V = Integer`; đảo vị trí thành `Pair<Integer, String>` tạo ra kiểu khác. Không có cơ chế tự động hoán đổi đối số hoặc tự điền một đối số còn thiếu.
+
+## 6. Đối số cụ thể, biến kiểu và wildcard khác nhau thế nào?
+
+Không phải mọi đối số kiểu đều là một lớp cụ thể viết sẵn. Theo cú pháp Java, đối số kiểu trong một kiểu tham số hóa có thể là **kiểu tham chiếu** (bao gồm biến kiểu) hoặc **wildcard**.
+
+| Ví dụ | Ý nghĩa |
+| --- | --- |
+| `List<String>` | Đối số kiểu cụ thể: phần tử là `String`. |
+| `List<List<String>>` | Đối số là kiểu tham số hóa `List<String>`. |
+| `List<T>` bên trong `class Store<T>` | `T` là biến kiểu được khai báo ở phạm vi bao ngoài; chưa xác định thành một lớp cụ thể. |
+| `List<?>` | Danh sách với kiểu phần tử chưa biết. |
+| `List<? extends Number>` | Danh sách có kiểu phần tử chưa biết nhưng thuộc `Number` hoặc kiểu con. |
+| `List<? super Integer>` | Danh sách có kiểu phần tử chưa biết nhưng là `Integer` hoặc kiểu cha của nó. |
+
+Ví dụ về **biến kiểu** trong một kiểu tham số hóa:
+
+```java
+class Store<T> {
+    private final List<T> entries = new ArrayList<>();
+
+    void add(T value) {
+        entries.add(value);
+    }
+
+    List<T> entries() {
+        return entries;
+    }
+}
+
+Store<String> names = new Store<>();
+names.add("An");
+String first = names.entries().get(0);
+```
+
+`List<T>` trong `Store<T>` vẫn là một kiểu tham số hóa; ở chỗ đó, đối số `T` là biến kiểu. Khi sử dụng `Store<String>`, trình biên dịch liên hệ `T` với `String`.
+
+Wildcard phù hợp khi một API cần chấp nhận **nhiều cách tham số hóa**. Chẳng hạn:
+
+```java
+static double sum(List<? extends Number> numbers) {
+    double total = 0;
+    for (Number number : numbers) {
+        total += number.doubleValue();
+    }
+    return total;
+}
+
+List<Integer> integers = Arrays.asList(1, 2, 3);
+List<Double> doubles = Arrays.asList(1.5, 2.5);
+
+double a = sum(integers); // 6.0
+double b = sum(doubles);  // 4.0
+```
+
+*Lưu ý:* Đoạn mã trên là các thành phần đặt trong một lớp/phương thức thích hợp và cần import `java.util.List`, `java.util.Arrays`. Với `List<? extends Number>`, đọc phần tử dưới kiểu `Number` là an toàn, nhưng không thể thêm một giá trị `Number` bất kỳ (ngoại trừ `null`) vì kiểu phần tử thực tế có thể là `Integer` hoặc `Double`. Với `List<? super Integer>`, ta có thể thêm `Integer`, nhưng khi đọc chỉ chắc chắn nhận được `Object`. Đây là điểm phân biệt quan trọng giữa đối số kiểu cụ thể và wildcard.
+
+## 7. Tính bất biến của kiểu tham số hóa
+
+Cho dù `Integer` là kiểu con của `Number`, **`List<Integer>` không phải kiểu con của `List<Number>`**:
+
+```java
+List<Integer> integers = new ArrayList<>();
+integers.add(1);
+
+// List<Number> numbers = integers; // Lỗi biên dịch.
+
+List<? extends Number> numbers = integers; // Hợp lệ để đọc Number.
+Number first = numbers.get(0);
+```
+
+Nếu phép gán bị cấm ở trên được cho phép, mã có thể thêm `Double` vào một danh sách vốn chỉ nhận `Integer`, phá vỡ cam kết kiểu của `List<Integer>`. Sự không tương thích này gọi là **invariance** (tính bất biến) của các cách tham số hóa thông thường.
+
+Phân biệt hai tình huống:
+
+```java
+Number number = Integer.valueOf(10); // Hợp lệ: Integer là Number.
+
+List<Number> values = new ArrayList<>();
+values.add(Integer.valueOf(10));    // Hợp lệ: phần tử Integer là Number.
+
+// List<Number> other = new ArrayList<Integer>(); // Không hợp lệ.
+```
+
+Trường hợp thứ hai thêm **một phần tử** kiểu con vào danh sách `Number`, còn trường hợp bị từ chối muốn coi **toàn bộ danh sách `Integer`** là danh sách `Number`. Hai quan hệ này khác nhau.
+
+Khi viết API chỉ đọc dữ liệu kiểu con, cân nhắc `? extends T`; khi API cần nhận các giá trị kiểu `T` vào một collection, cân nhắc `? super T`. Chỉ dùng wildcard khi nhu cầu linh hoạt thực sự tồn tại; `List<String>` vẫn là lựa chọn rõ ràng khi hợp đồng yêu cầu chính xác `String`.
+
+## 8. Kiểu tham số hóa và type erasure
+
+Generics chủ yếu cung cấp **kiểm tra kiểu lúc biên dịch**. Java triển khai generic qua *type erasure*: tham số kiểu được xóa ở dạng chạy thực tế (thay bởi giới hạn phù hợp, hoặc `Object` nếu không có giới hạn), đồng thời trình biên dịch bổ sung phép chuyển kiểu hoặc phương thức cầu nối khi cần để bảo toàn ngữ nghĩa.
+
+Hệ quả:
+
+```java
+Box<String> left = new Box<>("A");
+Box<Integer> right = new Box<>(1);
+
+boolean sameClass = left.getClass() == right.getClass(); // true
+```
+
+`Box<String>` và `Box<Integer>` không sinh ra hai lớp runtime khác nhau. Vì vậy:
+
+```java
+Object value = new ArrayList<String>();
+
+boolean isList = value instanceof List<?>; // Hợp lệ.
+// boolean invalid = value instanceof List<String>; // Lỗi biên dịch.
+// List<String>[] invalidArray = new List<String>[2]; // Lỗi biên dịch.
+```
+
+Không thể kiểm tra trực tiếp phần đối số kiểu cụ thể bằng `instanceof List<String>`, cũng không thể tạo mảng trực tiếp bằng `new List<String>[...]`. Nếu cần xác thực kiểu phần tử của dữ liệu đến từ nguồn ngoài, phải kiểm tra chính các phần tử hoặc dùng cơ chế kiểm tra dữ liệu thích hợp; chỉ một khai báo `List<String>` không tự xác thực dữ liệu không đáng tin cậy ở runtime.
+
+Một hệ quả khác là hai phương thức không thể overload nếu chữ ký của chúng chỉ khác nhau ở các đối số kiểu bị xóa:
+
+```java
+// void handle(List<String> values) { }
+// void handle(List<Integer> values) { }
+// Không thể khai báo đồng thời hai phương thức này trong cùng một lớp.
+```
+
+## 9. Những lỗi thường gặp và cách sửa
+
+| Viết sai hoặc dễ gây hiểu nhầm | Vì sao? | Cách viết phù hợp |
+| --- | --- | --- |
+| `List<int>` | Primitive không phải đối số kiểu hợp lệ. | `List<Integer>` |
+| `Map<String>` | `Map<K, V>` cần hai đối số kiểu. | `Map<String, Integer>` |
+| `List<Object> all = new ArrayList<String>()` | Các cách tham số hóa thông thường bất biến. | `List<String> all = new ArrayList<>()` hoặc dùng wildcard theo nhu cầu |
+| `List items = new ArrayList()` | *Raw type* bỏ qua phần lớn kiểm tra kiểu generic và dễ dẫn đến lỗi runtime. | `List<String> items = new ArrayList<>()` |
+| `new T()` bên trong `class Box<T>` | Không thể khởi tạo trực tiếp biến kiểu sau type erasure. | Truyền đối tượng vào constructor hoặc nhận một factory |
+| `obj instanceof List<String>` | Đối số `String` không được giữ lại như thông tin kiểu có thể kiểm tra trực tiếp ở runtime. | `obj instanceof List<?>` rồi xác thực phần tử nếu cần |
+
+Raw type (`List` thay vì `List<String>` hoặc `List<?>`) vẫn tồn tại để tương thích với mã cũ, nhưng không nên dùng trong mã mới. Cũng không nên dùng ép kiểu unchecked để che lỗi thiết kế; hãy mô tả đúng kiểu trong chữ ký API.
+
+## 10. Áp dụng vào thiết kế API hiện đại
+
+Một kết quả API có thể bao bọc nhiều loại dữ liệu mà không phải sao chép lớp cho từng kiểu:
+
+```java
+import java.util.Arrays;
+import java.util.List;
+
+public class ApiResultDemo {
+    static final class Result<T> {
+        private final T data;
+
+        Result(T data) {
+            this.data = data;
+        }
+
+        T data() {
+            return data;
+        }
+    }
+
+    public static void main(String[] args) {
+        Result<String> message = new Result<>("OK");
+        Result<List<String>> users =
+                new Result<>(Arrays.asList("An", "Binh"));
+
+        String status = message.data();
+        List<String> names = users.data();
+
+        System.out.println(status + ": " + names.get(0));
+    }
+}
+```
+
+`Result<T>` là lớp generic. `Result<String>` và `Result<List<String>>` là hai kiểu tham số hóa, với các đối số cụ thể lần lượt là `String` và `List<String>`. Khi phương thức `data()` trả về `T`, bên gọi có đúng kiểu dữ liệu mình đã khai báo, không cần ép kiểu từ `Object`. Mẫu này vẫn hữu ích trong lớp kết quả xử lý, truy cập dữ liệu và các interface thư viện.
+
+Để chọn đối số kiểu trong thực tế, hãy kiểm tra:
+
+1. **Phần tử hoặc giá trị thực sự là gì?** Chọn `List<String>` nếu danh sách chỉ chứa chuỗi; chọn `Map<String, List<Integer>>` nếu cấu trúc đúng là ánh xạ từ tên sang danh sách điểm.
+2. **Đã đủ và đúng các đối số chưa?** Đối chiếu `<E>`, `<K, V>`, hoặc các tham số của lớp do bạn định nghĩa.
+3. **Đối số có thỏa giới hạn kiểu không?** Ví dụ `T extends Number` chấp nhận `Integer` và `Double`, nhưng không chấp nhận `String`.
+4. **API cần chính xác một kiểu hay chấp nhận nhiều kiểu liên quan?** Dùng đối số cụ thể khi yêu cầu chính xác; cân nhắc wildcard cho các tham số đầu vào cần tính linh hoạt.
+5. **Có đang dựa vào kiểu generic ở runtime không?** Nhớ rằng type erasure giới hạn `instanceof` và một số thao tác liên quan đến mảng.
+
+## Ghi nhớ
+
+- `T` trong khai báo `class Box<T>` là **tham số kiểu**; `String` trong `Box<String>` là **đối số kiểu cụ thể**; toàn bộ `Box<String>` là **kiểu tham số hóa**.
+- Các đối số kiểu phải phù hợp với số lượng, vị trí và giới hạn khai báo. Kiểu nguyên thủy như `int` không được dùng trực tiếp.
+- `List<Integer>` không tự động là `List<Number>`. Dùng wildcard khi API cần làm việc với nhiều cách tham số hóa tương thích.
+- Generics bảo vệ hợp đồng kiểu khi biên dịch; thông tin về đối số kiểu cụ thể thường không thể kiểm tra trực tiếp ở runtime do type erasure.
+- Cú pháp diamond `<>` giúp mã hiện đại gọn hơn, nhưng ý nghĩa kiểu tham số hóa và nguyên tắc an toàn kiểu từ Java 5 vẫn giữ nguyên.
+
+### Tài liệu tham khảo
+
+- [Java Language Specification — Section 4.5: Parameterized Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5)
+- [Oracle Java Tutorials — Generic Types](https://docs.oracle.com/javase/tutorial/java/generics/types.html)
+- [Oracle Java Tutorials — Erasure of Generic Types](https://docs.oracle.com/javase/tutorial/java/generics/genTypes.html)

@@ -1,640 +1,360 @@
 # Nguyên tố cùng nhau và các hệ quả về chia hết
 
-Hai số không cần phải là số nguyên tố để có quan hệ số học đặc biệt với nhau. Chẳng hạn \(8\) và \(15\) đều là hợp số, nhưng chúng không có ước chung dương nào ngoài \(1\). Nhờ đó, nếu tích \(15c\) chia hết cho \(8\), thì toàn bộ những thừa số cần thiết cho \(8\) phải đến từ \(c\).
+Trong module **Computer Science Mathematical Foundations**, số học và đồng dư cung cấp công cụ để phân tích cấu trúc số nguyên, chứng minh tính đúng của phép tính và xây dựng các thuật toán trên số học mô-đun. Hai số **nguyên tố cùng nhau** khi ước chung lớn nhất của chúng bằng `1`. Dù từng số có thể là hợp số, việc không có ước chung lớn hơn `1` tạo ra nhiều quy tắc chia hết mạnh mẽ: luật khử ước, tính chia hết cho tích, đồng nhất thức Bézout và sự tồn tại của nghịch đảo mô-đun.
 
-Quan hệ này được gọi là **nguyên tố cùng nhau**. Nó là điều kiện cho phép khử thừa số trong các lập luận chia hết, gộp các điều kiện chia hết, rút gọn phân số và tìm nghịch đảo trong số học mô-đun.
+## 1. Ước chung lớn nhất và nguyên tố cùng nhau
 
-Bài học tập trung vào định nghĩa, công cụ chứng minh và những giới hạn cần giữ khi áp dụng các hệ quả đó trong toán học và chương trình.
+Với hai số nguyên `a`, `b` không đồng thời bằng `0`, **ước chung lớn nhất** của chúng, ký hiệu `gcd(a, b)` hoặc `ƯCLN(a, b)`, là số nguyên dương lớn nhất chia hết cả `a` và `b`.
 
-## 1. Định nghĩa nguyên tố cùng nhau
+Ta nói `a` và `b` **nguyên tố cùng nhau** (coprime, relatively prime) nếu:
 
-Với hai số nguyên \(a,b\), gọi \(\gcd(a,b)\) là ước chung lớn nhất không âm. Khi ít nhất một số khác \(0\), đó là ước chung dương lớn nhất của \(|a|,|b|\). Ta dùng quy ước:
+```text
+gcd(a, b) = 1
+```
 
-\[
-\gcd(0,0)=0.
-\]
-
-Hai số nguyên \(a,b\) được gọi là **nguyên tố cùng nhau** nếu:
-
-\[
-\gcd(a,b)=1.
-\]
-
-Với hai số nguyên dương, điều này tương đương với việc chúng không có ước chung dương nào lớn hơn \(1\).
+Điều này có nghĩa `1` là ước chung dương duy nhất của chúng. Mỗi số riêng lẻ không nhất thiết là số nguyên tố.
 
 Ví dụ:
 
-| Cặp số | Gcd | Nguyên tố cùng nhau? |
-|---|---:|---|
-| \(8,15\) | 1 | Có |
-| \(14,25\) | 1 | Có |
-| \(12,18\) | 6 | Không |
-| \(7,21\) | 7 | Không |
-| \(1,100\) | 1 | Có |
-| \(-8,15\) | 1 | Có |
+- `gcd(8, 15) = 1`, nên `8` và `15` nguyên tố cùng nhau.
+- `gcd(12, 18) = 6`, nên `12` và `18` không nguyên tố cùng nhau.
+- `gcd(9, 28) = 1`, dù cả `9` và `28` đều là hợp số.
+- Với mọi số nguyên `n`, `gcd(1, n) = 1`.
 
-Cụm từ “nguyên tố cùng nhau” mô tả **quan hệ giữa hai số**, khác với tính chất “là số nguyên tố” của một số riêng lẻ.
+ƯCLN không thay đổi nếu đổi dấu một trong hai số: `gcd(a, b) = gcd(|a|, |b|)`. Trong các ví dụ chia hết, ta thường xét số nguyên dương để việc diễn đạt thứ tự và bội số đơn giản hơn.
 
-### 1.1. Không cần cả hai số nguyên tố
+## 2. Nhận biết hai số nguyên tố cùng nhau
 
-Các số \(8=2^3\) và \(15=3\cdot5\) không có thừa số nguyên tố chung, nên nguyên tố cùng nhau dù cả hai là hợp số.
+### 2.1. Dựa trên phân tích thừa số nguyên tố
 
-Ngược lại, chỉ một số nguyên tố chưa đủ: \(7\) và \(21\) có gcd bằng \(7\).
-
-Nếu \(p,q\) là hai số nguyên tố **khác nhau**, chúng nguyên tố cùng nhau. Nếu chúng bằng nhau thì gcd bằng chính số nguyên tố đó, không phải \(1\).
-
-### 1.2. Các trường hợp có \(0\) và \(1\)
-
-Ta có:
-
-\[
-\gcd(a,1)=1,
-\qquad
-\gcd(a,0)=|a|.
-\]
-
-Vì vậy:
-
-- \(1\) nguyên tố cùng nhau với mọi số nguyên, kể cả \(0\).
-- \(0\) nguyên tố cùng nhau với đúng hai số nguyên \(1\) và \(-1\).
-- \(0,0\) không nguyên tố cùng nhau theo quy ước đã nêu.
-
-Khi trình bày các công thức liên quan đến phân số hoặc bội chung bên dưới, ta sẽ chỉ rõ điều kiện khác \(0\) hoặc giả sử các số dương để tránh nhập nhằng về dấu.
-
-## 2. Nhìn qua thừa số nguyên tố
-
-Với \(a,b>0\), hai số nguyên tố cùng nhau khi và chỉ khi không có số nguyên tố nào cùng xuất hiện trong cả hai phân tích nguyên tố.
-
-Viết:
-
-\[
-a=\prod_p p^{\alpha_p},
-\qquad b=\prod_p p^{\beta_p}.
-\]
-
-Ta có:
-
-\[
-\gcd(a,b)=\prod_p p^{\min(\alpha_p,\beta_p)}.
-\]
-
-Gcd bằng \(1\) khi và chỉ khi với mỗi số nguyên tố \(p\), ít nhất một trong hai số mũ \(\alpha_p,\beta_p\) bằng \(0\).
-
-Cách nhìn này giải thích trực giác “không chia sẻ thừa số nguyên tố”. Tuy nhiên, để kiểm tra hai số nguyên tố cùng nhau, không cần thực hiện phân tích nguyên tố: tính gcd trực tiếp thường đơn giản hơn.
-
-## 3. Công cụ trung tâm: đẳng thức Bézout
-
-Với hai số nguyên \(a,b\) không đồng thời bằng \(0\), tồn tại hai số nguyên \(u,v\) sao cho:
-
-\[
-ua+vb=\gcd(a,b).
-\]
-
-Đặc biệt:
-
-\[
-\gcd(a,b)=1
-\iff
-\exists u,v\in\mathbb Z:\ ua+vb=1.
-\]
-
-Đây là một tiêu chuẩn quan trọng: thay vì chỉ nói “không có ước chung lớn”, ta có thể tạo ra \(1\) bằng một tổ hợp tuyến tính nguyên của hai số.
-
-### 3.1. Ví dụ tìm hệ số
-
-Với \(35\) và \(12\):
-
-\[
-35=2\cdot12+11,
-\]
-
-\[
-12=1\cdot11+1.
-\]
-
-Thế ngược:
-
-\[
-1=12-11=12-(35-2\cdot12)=3\cdot12-35.
-\]
-
-Vì vậy:
-
-\[
-(-1)\cdot35+3\cdot12=1.
-\]
-
-Đây vừa là một chứng cứ cho \(\gcd(35,12)=1\), vừa cung cấp các hệ số dùng được trong chứng minh chia hết.
-
-### 3.2. Vì sao Bézout có cơ sở?
-
-Thuật toán Euclid dùng các phép chia có dư:
-
-\[
-r_{i-1}=q_i r_i+r_{i+1},
-\qquad0\leq r_{i+1}<r_i.
-\]
-
-Mỗi số dư là hiệu của một số trước đó và một bội nguyên của số kế tiếp. Bắt đầu từ \(|a|,|b|\), quy nạp cho thấy mỗi số dư đều là một tổ hợp nguyên của hai số đầu vào; dấu có thể được hấp thụ vào các hệ số để trở lại \(a,b\).
-
-Các cặp liên tiếp có cùng tập ước chung, vì một số là ước chung của \(x,y\) khi và chỉ khi nó là ước chung của \(y,x-qy\). Số dư khác \(0\) cuối cùng là gcd, nên chính gcd cũng là tổ hợp nguyên của \(a,b\). Đó là nội dung của đẳng thức Bézout.
-
-### 3.3. Vì sao tổ hợp bằng \(1\) chứng minh nguyên tố cùng nhau?
-
-Nếu \(d\) là một ước chung dương của \(a,b\), mọi tổ hợp nguyên \(ua+vb\) đều chia hết cho nó. Khi tổ hợp đó bằng \(1\), ta có \(d\mid1\), nên \(d=1\).
-
-Chiều này có thể kiểm tra trực tiếp, không cần chạy lại thuật toán Euclid. Một cặp hệ số Bézout là một chứng cứ ngắn cho tính nguyên tố cùng nhau.
-
-## 4. Khử thừa số trong quan hệ chia hết
-
-### 4.1. Bổ đề khử khi hai số nguyên tố cùng nhau
-
-Nếu:
-
-\[
-\gcd(a,b)=1\quad\text{và}\quad a\mid bc,
-\]
-
-thì:
-
-\[
-a\mid c.
-\]
-
-Chứng minh bằng Bézout: chọn \(u,v\) sao cho \(ua+vb=1\). Nhân với \(c\):
-
-\[
-c=uac+vbc.
-\]
-
-Cả hai hạng ở vế phải đều chia hết cho \(a\): hạng đầu có thừa số \(a\), hạng sau dùng giả thiết \(a\mid bc\). Do đó \(a\mid c\).
+Hai số nguyên dương nguyên tố cùng nhau khi và chỉ khi chúng không có thừa số nguyên tố chung.
 
 Ví dụ:
 
-\[
-8\mid15c\quad\Longrightarrow\quad8\mid c,
-\]
+```text
+12 = 2² × 3
+25 = 5²
+```
 
-vì \(\gcd(8,15)=1\).
+Hai phân tích không có thừa số nguyên tố chung, nên `gcd(12, 25) = 1`.
 
-### 4.2. Không được bỏ điều kiện nguyên tố cùng nhau
+Ngược lại:
 
-Ta có:
+```text
+18 = 2 × 3²
+30 = 2 × 3 × 5
+```
 
-\[
-6\mid2\cdot3,
-\]
+Cả hai cùng chứa `2` và `3`, nên `gcd(18, 30) = 6`.
 
-nhưng \(6\nmid3\). Ở đây \(\gcd(6,2)=2\), nên không thể khử thừa số \(2\) mà giữ nguyên số chia \(6\).
+Phân tích thừa số hữu ích để hiểu cấu trúc, nhưng với số lớn, việc phân tích hoàn toàn thành thừa số nguyên tố có thể tốn kém. Để tính ƯCLN, thuật toán Euclid thường hiệu quả hơn.
 
-Tương tự, \(21\mid14\cdot3\) nhưng \(21\nmid3\). Việc một tích chia hết cho một số không có nghĩa một thừa số bất kỳ của tích đã chứa toàn bộ yêu cầu chia hết đó.
+### 2.2. Thuật toán Euclid
 
-### 4.3. Bổ đề Euclid cho số nguyên tố là trường hợp riêng
+Thuật toán Euclid dùng tính chất:
 
-Nếu \(p\) nguyên tố và \(p\mid ab\), có hai khả năng:
+```text
+gcd(a, b) = gcd(b, a mod b), với b ≠ 0
+```
 
-- Nếu \(p\mid a\), kết luận đã đạt.
-- Nếu \(p\nmid a\), do \(p\) nguyên tố, \(\gcd(p,a)=1\). Bổ đề khử cho \(p\mid b\).
+Lặp phép chia có dư cho đến khi số dư bằng `0`. Số khác `0` cuối cùng là ƯCLN.
 
-Suy ra:
+Ví dụ tính `gcd(252, 105)`:
 
-\[
-p\mid ab\Longrightarrow p\mid a\text{ hoặc }p\mid b.
-\]
+```text
+252 = 2 × 105 + 42
+105 = 2 × 42  + 21
+42  = 2 × 21  + 0
 
-Điều quan trọng trong phiên bản tổng quát là nguyên tố cùng nhau với thừa số được khử, chứ số chia không bắt buộc phải là nguyên tố.
+gcd(252, 105) = 21
+```
 
-## 5. Nếu chưa nguyên tố cùng nhau, có thể khử đến mức nào?
+Vì kết quả bằng `21`, hai số `252` và `105` không nguyên tố cùng nhau.
 
-Giả sử \(a,b>0\), đặt:
+Với `gcd(35, 12)`:
 
-\[
-d=\gcd(a,b),
-\qquad a=da',\quad b=db'.
-\]
+```text
+35 = 2 × 12 + 11
+12 = 1 × 11 + 1
+11 = 11 × 1 + 0
 
-Khi đó \(\gcd(a',b')=1\). Thật vậy, nếu \(t>1\) là ước chung của \(a',b'\), thì \(dt\) là ước chung của \(a,b\) lớn hơn \(d\), trái định nghĩa gcd.
+gcd(35, 12) = 1
+```
 
-Với mọi số nguyên \(c\):
+Vậy `35` và `12` nguyên tố cùng nhau.
 
-\[
-b\mid ac
-\iff db'\mid da'c
-\iff b'\mid a'c
-\iff b'\mid c.
-\]
+Thuật toán Euclid có thời gian chạy `O(log min(a, b))` phép chia trong mô hình số học chuẩn; số phép chia tăng chậm theo độ lớn của đầu vào. Nếu tính chi phí bit cho số nguyên rất lớn, cần xét thêm chi phí của phép chia số lớn.
+
+## 3. Đồng nhất thức Bézout
+
+Một kết quả nền tảng của số học là **đồng nhất thức Bézout**: với hai số nguyên `a`, `b` không đồng thời bằng `0`, tồn tại các số nguyên `x`, `y` sao cho:
+
+```text
+ax + by = gcd(a, b)
+```
+
+Đặc biệt, `a` và `b` nguyên tố cùng nhau khi và chỉ khi tồn tại `x`, `y ∈ ℤ` thỏa:
+
+```text
+ax + by = 1
+```
+
+Ví dụ với `35` và `12`, từ các phép chia của thuật toán Euclid:
+
+```text
+1 = 12 - 1 × 11
+  = 12 - (35 - 2 × 12)
+  = 3 × 12 - 35
+```
 
 Do đó:
 
-\[
-\boxed{b\mid ac\iff\frac{b}{\gcd(a,b)}\mid c.}
-\]
-
-Ví dụ:
-
-\[
-18\mid12c
-\iff\frac{18}{6}\mid c
-\iff3\mid c.
-\]
-
-Không thể thay kết luận bằng \(18\mid c\): với \(c=3\), tích \(12c=36\) chia hết cho \(18\), trong khi \(c\) không chia hết cho \(18\).
-
-Công thức này chỉ rõ phần yêu cầu chia hết còn lại sau khi thừa số \(a\) đã cung cấp phần chung với \(b\).
-
-## 6. Gộp các điều kiện chia hết
-
-Cho \(a,b>0\), \(\gcd(a,b)=1\). Khi đó:
-
-\[
-a\mid n\text{ và }b\mid n
-\iff ab\mid n.
-\]
-
-Chiều từ phải sang trái hiển nhiên. Để chứng minh chiều còn lại, viết \(n=ak\). Từ \(b\mid n\), ta có \(b\mid ak\). Vì \(\gcd(b,a)=1\), bổ đề khử cho \(b\mid k\). Suy ra \(n\) là bội của \(ab\).
-
-Ví dụ:
-
-\[
-4\mid n\text{ và }9\mid n
-\iff36\mid n.
-\]
-
-### 6.1. Vì sao tích không đúng trong trường hợp chung?
-
-Nếu chỉ biết \(6\mid n\) và \(10\mid n\), không thể kết luận \(60\mid n\): số \(n=30\) thỏa hai giả thiết nhưng không thỏa kết luận.
-
-Điều luôn đúng với \(a,b>0\) là:
-
-\[
-a\mid n\text{ và }b\mid n
-\iff\operatorname{lcm}(a,b)\mid n.
-\]
-
-Ta có:
-
-\[
-\operatorname{lcm}(a,b)=\frac{ab}{\gcd(a,b)}.
-\]
-
-Với hai số nguyên tố cùng nhau, gcd bằng \(1\), nên lcm đúng bằng tích. Nếu không, phép nhân trực tiếp đếm phần thừa số chung hai lần.
-
-## 7. Nhiều số: cùng nhau và đôi một cùng nhau
-
-Với một dãy số nguyên dương \(a_1,\ldots,a_k\), \(k\geq2\), cần phân biệt hai điều kiện:
-
-1. **Nguyên tố cùng nhau xét toàn bộ:** \(\gcd(a_1,\ldots,a_k)=1\).
-2. **Đôi một nguyên tố cùng nhau:** \(\gcd(a_i,a_j)=1\) với mọi \(i\ne j\).
-
-Điều kiện đôi một kéo theo gcd toàn bộ bằng \(1\), nhưng chiều ngược lại sai.
-
-### 7.1. Phản ví dụ quan trọng
-
-Xét \(6,10,15\):
-
-\[
-\gcd(6,10,15)=1,
-\]
-
-nhưng:
-
-\[
-\gcd(6,10)=2,\quad
-\gcd(6,15)=3,\quad
-\gcd(10,15)=5.
-\]
-
-Không có thừa số nguyên tố nào xuất hiện trong cả ba số, nhưng mỗi cặp vẫn có thể chia sẻ một thừa số khác nhau.
-
-### 7.2. Gộp nhiều điều kiện bằng tích
-
-Nếu \(a_1,\ldots,a_k\) đôi một nguyên tố cùng nhau và mỗi \(a_i\mid n\), thì:
-
-\[
-a_1a_2\cdots a_k\mid n.
-\]
-
-Có thể chứng minh bằng quy nạp: tích của những số đã gộp vẫn nguyên tố cùng nhau với số kế tiếp, vì chúng không chia sẻ thừa số nguyên tố.
-
-Điều kiện gcd toàn bộ bằng \(1\) chưa đủ. Cả \(6,10,15\) đều là ước của \(30\), nhưng tích \(900\) không là ước của \(30\).
-
-Khi gặp phát biểu về nhiều mô-đun hoặc nhiều điều kiện chia hết, phải kiểm tra xem giả thiết yêu cầu gcd toàn bộ bằng \(1\) hay yêu cầu nguyên tố cùng nhau theo từng cặp.
-
-## 8. Những phép biến đổi giữ tính nguyên tố cùng nhau
-
-### 8.1. Cộng một bội của số kia
-
-Với mọi số nguyên \(k\):
-
-\[
-\gcd(a,b)=\gcd(a,b+ka).
-\]
-
-Bởi vì một số là ước chung của \(a,b\) khi và chỉ khi nó là ước chung của \(a,b+ka\). Do đó:
-
-\[
-\gcd(a,b)=1
-\iff\gcd(a,b+ka)=1.
-\]
-
-Đây cũng là nguyên lý đằng sau phép lấy số dư trong thuật toán Euclid.
-
-### 8.2. Hai số nguyên liên tiếp
-
-Ta có:
-
-\[
-\gcd(n,n+1)=\gcd(n,1)=1.
-\]
-
-Cũng có thể chứng minh trực tiếp: hiệu \((n+1)-n=1\) phải chia hết cho mọi ước chung.
-
-Nhưng ba số liên tiếp không nhất thiết đôi một nguyên tố cùng nhau. Chẳng hạn \(2,3,4\) có hai số \(2,4\) với gcd bằng \(2\).
-
-### 8.3. Tích và lũy thừa
-
-Với các số nguyên dương:
-
-\[
-\gcd(a,bc)=1
-\iff\gcd(a,b)=1\text{ và }\gcd(a,c)=1.
-\]
-
-Một chiều theo việc ước chung của \(a,b\) hoặc \(a,c\) cũng là ước chung của \(a,bc\). Chiều còn lại có thể chứng minh bằng thừa số nguyên tố: nếu một số nguyên tố \(p\) là ước chung của \(a\) và \(bc\), thì \(b\) hoặc \(c\) phải chia hết cho \(p\), trái một trong hai điều kiện.
-
-Suy ra, nếu \(\gcd(a,b)=1\), thì với mọi \(r,s\geq1\):
-
-\[
-\gcd(a^r,b^s)=1.
-\]
-
-Lũy thừa tăng số lần lặp của các thừa số nguyên tố, không tạo thừa số nguyên tố mới.
-
-## 9. Ứng dụng: rút gọn phân số
-
-Cho phân số \(a/b\), trong đó \(a,b\) nguyên và \(b\ne0\). Đặt:
-
-\[
-d=\gcd(a,b)>0.
-\]
-
-Chia cả tử và mẫu cho \(d\):
-
-\[
-\frac ab=\frac{a/d}{b/d}.
-\]
-
-Tử và mẫu mới nguyên tố cùng nhau. Nếu chúng còn một ước chung \(t>1\), thì \(dt\) sẽ là ước chung của tử và mẫu ban đầu lớn hơn gcd.
-
-Ví dụ:
-
-\[
-\frac{84}{126}=\frac23,
-\qquad\gcd(2,3)=1.
-\]
-
-Sau khi rút gọn, có thể đưa dấu âm lên tử để mẫu dương. Với tử bằng \(0\), dạng rút gọn chuẩn là \(0/1\).
-
-### 9.1. Vì sao dạng tối giản với mẫu dương là duy nhất?
-
-Giả sử:
-
-\[
-\frac ab=\frac cd,
-\qquad b,d>0,
-\qquad\gcd(a,b)=\gcd(c,d)=1.
-\]
-
-Từ \(ad=bc\), ta có \(b\mid ad\). Vì \(\gcd(a,b)=1\), suy ra \(b\mid d\). Tương tự, \(d\mid b\). Với hai số dương, điều này cho \(b=d\), rồi \(a=c\).
-
-Như vậy, nguyên tố cùng nhau không chỉ giúp làm tử và mẫu nhỏ hơn mà còn tạo một cách biểu diễn chuẩn, hữu ích khi so sánh hoặc lưu các số hữu tỉ trong chương trình.
-
-## 10. Liên hệ với phép khử trong đồng dư
-
-Với mô-đun \(m>1\), ký hiệu:
-
-\[
-x\equiv y\pmod m
-\]
-
-có nghĩa là \(m\mid(x-y)\).
-
-Nếu:
-
-\[
-ax\equiv ay\pmod m,
-\]
-
-thì \(m\mid a(x-y)\). Khi \(\gcd(a,m)=1\), bổ đề khử cho:
-
-\[
-m\mid x-y,
-\]
-
-hay:
-
-\[
-x\equiv y\pmod m.
-\]
-
-Do đó, chỉ được khử thừa số \(a\) mà giữ nguyên mô-đun khi nó nguyên tố cùng nhau với mô-đun.
-
-### 10.1. Nếu không nguyên tố cùng nhau
-
-Với \(a>0\), đặt \(d=\gcd(a,m)\). Công thức tổng quát cho:
-
-\[
-ax\equiv ay\pmod m
-\iff x\equiv y\pmod{m/d}.
-\]
-
-Ví dụ:
-
-\[
-6x\equiv6y\pmod{15}
-\iff x\equiv y\pmod5.
-\]
-
-Chọn \(x=0,y=5\): hai vế \(6x,6y\) đồng dư mô-đun \(15\), nhưng \(0\) và \(5\) không đồng dư mô-đun \(15\). Khử \(6\) mà vẫn giữ mô-đun \(15\) sẽ cho kết luận sai.
-
-### 10.2. Khi nào có nghịch đảo mô-đun?
-
-Một số nguyên \(a\) có nghịch đảo mô-đun \(m>1\) nếu tồn tại số nguyên \(u\) sao cho:
-
-\[
-au\equiv1\pmod m.
-\]
-
-Điều này tương đương với \(au+vm=1\) cho một số nguyên \(v\). Theo tiêu chuẩn Bézout:
-
-\[
-a\text{ có nghịch đảo mô-đun }m
-\iff\gcd(a,m)=1.
-\]
-
-Ví dụ, \(3\cdot12-35=1\), nên \(3\) là nghịch đảo của \(12\) mô-đun \(35\). Ngược lại, \(12\) không có nghịch đảo mô-đun \(18\), vì gcd của chúng bằng \(6\).
-
-## 11. Kiểm tra bằng Java: tính gcd thay vì phân tích nguyên tố
-
-Với đầu vào không âm, thuật toán Euclid có thể cài đặt bằng phép chia lấy dư:
-
-```java
-public class CoprimeNumbers {
-    static long gcd(long a, long b) {
-        if (a < 0 || b < 0) {
-            throw new IllegalArgumentException(
-                "Inputs must be nonnegative"
-            );
-        }
-
-        while (b != 0) {
-            long remainder = a % b;
-            a = b;
-            b = remainder;
-        }
-        return a;
-    }
-
-    static boolean areCoprime(long a, long b) {
-        return gcd(a, b) == 1;
-    }
-
-    static boolean arePairwiseCoprime(long[] values) {
-        for (long value : values) {
-            if (value < 0) {
-                throw new IllegalArgumentException(
-                    "Inputs must be nonnegative"
-                );
-            }
-        }
-        for (int i = 0; i < values.length; i++) {
-            for (int j = i + 1; j < values.length; j++) {
-                if (gcd(values[i], values[j]) != 1) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    public static void main(String[] args) {
-        System.out.println(areCoprime(8, 15));  // true
-        System.out.println(areCoprime(12, 18)); // false
-        System.out.println(areCoprime(0, 1));   // true
-
-        long[] numbers = {6, 10, 15};
-        long common = 0;
-        for (long number : numbers) {
-            common = gcd(common, number);
-        }
-        System.out.println(common); // 1
-        System.out.println(arePairwiseCoprime(numbers)); // false
-    }
-}
+```text
+(-1) × 35 + 3 × 12 = 1
 ```
 
-Đoạn mã giả định mảng truyền vào khác `null`. Hàm gcd nhận đầu vào không âm để phạm vi biểu diễn của `long` rõ ràng, kể cả trường hợp `gcd(0, 0) = 0`. Không nên tự thêm `Math.abs` cho mọi giá trị `long` rồi cho rằng luôn nhận được số không âm: giá trị âm nhỏ nhất của kiểu này không có số đối dương biểu diễn được bằng cùng kiểu.
+Ta đã biểu diễn `1` thành tổ hợp tuyến tính nguyên của `35` và `12`, xác nhận chúng nguyên tố cùng nhau.
 
-### 11.1. Vì sao vòng lặp dừng?
+Thuật toán Euclid mở rộng tìm được cả `gcd(a, b)` lẫn các hệ số `x`, `y`. Các hệ số này có thể âm; điều đó hoàn toàn hợp lệ vì chúng là số nguyên.
 
-Khi `b > 0`, số dư thỏa:
+## 4. Bổ đề Euclid tổng quát và luật khử ước
 
-\[
-0\leq a\bmod b<b.
-\]
+Hệ quả quan trọng nhất của tính nguyên tố cùng nhau là:
 
-Sau mỗi bước, giá trị ở biến `b` giảm nghiêm ngặt nếu chưa bằng \(0\). Vì vậy vòng lặp dừng. Bất biến là gcd của cặp hiện tại bằng gcd của cặp ban đầu.
+**Bổ đề:** Nếu `gcd(a, b) = 1` và `a | bc`, thì `a | c`.
 
-Với hai đầu vào dương, số phép chia của Euclid là \(O(\log\min(a,b))\). Đây là số phép toán số học; với các số nguyên độ dài tùy ý, chi phí từng phép chia còn phụ thuộc số bit.
+Ở đây `a | z` nghĩa là tồn tại số nguyên `k` sao cho `z = ak`.
 
-Kiểm tra đôi một cho \(k\) số cần xét \(k(k-1)/2\) cặp trong trường hợp không dừng sớm. Chỉ tính một gcd chung cho cả mảng không thay thế được bước kiểm tra này.
+### 4.1. Chứng minh bằng Bézout
 
-### 11.2. Khi áp dụng công thức lcm trong chương trình
-
-Công thức toán học là:
-
-\[
-\operatorname{lcm}(a,b)=\frac{ab}{\gcd(a,b)}
-\quad(a,b>0).
-\]
-
-Trong kiểu số nguyên cố định, nên chia trước khi nhân để giảm nguy cơ tràn:
+Vì `gcd(a, b) = 1`, theo Bézout tồn tại `x`, `y ∈ ℤ` sao cho:
 
 ```text
-lcm = (a / gcd(a, b)) * b
+ax + by = 1
 ```
 
-Nhưng cách này vẫn không thể biểu diễn một kết quả vượt giới hạn của kiểu. Nếu cần phát hiện tràn khi dùng `long`, có thể thực hiện phép nhân bằng `Math.multiplyExact`; nếu cần kết quả lớn tùy ý, dùng kiểu số nguyên độ dài tùy ý.
+Nhân hai vế với `c`:
 
-## 12. Những nhầm lẫn thường gặp
+```text
+acx + bcy = c
+```
 
-| Nhầm lẫn | Cách hiểu đúng |
+Ta biết `a | bc`, nên `bc = ak` với một số nguyên `k`. Vì vậy `bcy = aky` chia hết cho `a`; hiển nhiên `acx` cũng chia hết cho `a`. Tổng hai số cùng chia hết cho `a` vẫn chia hết cho `a`, suy ra `a | c`.
+
+Điều kiện `gcd(a, b) = 1` là thiết yếu. Nếu bỏ điều kiện này, kết luận có thể sai. Chẳng hạn `a = 6`, `b = 4`, `c = 3`: `6 | 4 × 3` đúng nhưng `6 | 3` sai.
+
+### 4.2. Luật khử ước
+
+Từ bổ đề, nếu `gcd(a, c) = 1` và `a | bc`, ta có thể khử thừa số `c` để suy ra `a | b`.
+
+Ví dụ, `7 | 5b` và `gcd(7, 5) = 1` thì `7 | b`.
+
+Không được khử một thừa số bất kỳ nếu chưa kiểm tra điều kiện nguyên tố cùng nhau. Ví dụ `6 | 4 × 3` không cho phép kết luận `6 | 3`, vì `gcd(6, 4) ≠ 1`.
+
+### 4.3. Trường hợp ước là số nguyên tố
+
+Nếu `p` là số nguyên tố và `p | ab`, thì:
+
+```text
+p | a  hoặc  p | b
+```
+
+Đây là dạng quen thuộc của bổ đề Euclid. Vì `p` nguyên tố, nếu `p` không chia hết `a` thì `gcd(p, a) = 1`; áp dụng bổ đề tổng quát với `p | ab`, ta suy ra `p | b`.
+
+## 5. Hai số nguyên tố cùng nhau cùng chia hết một số
+
+Nếu `a` và `b` nguyên tố cùng nhau, đồng thời cả hai đều chia hết `n`, thì tích `ab` cũng chia hết `n`:
+
+```text
+gcd(a, b) = 1, a | n, b | n  ⇒  ab | n
+```
+
+**Chứng minh:** Vì `a | n`, viết `n = ak`. Do `b | n`, ta có `b | ak`. Mà `gcd(a, b) = 1`, theo bổ đề Euclid suy ra `b | k`. Viết `k = bm`, ta được:
+
+```text
+n = ak = a(bm) = abm
+```
+
+Vậy `ab | n`.
+
+Ví dụ, nếu một số nguyên `n` chia hết cho cả `8` và `15`, do `gcd(8, 15) = 1`, ta kết luận `120 | n`.
+
+Điều kiện nguyên tố cùng nhau không thể bỏ. Chẳng hạn `6` và `8` cùng chia hết `24`, nhưng tích `48` không chia hết `24`.
+
+### 5.1. Chia hết cho từng thừa số và chia hết cho tích
+
+Với `a`, `b` nguyên tố cùng nhau, ta có tương đương:
+
+```text
+ab | n  ⇔  (a | n và b | n)
+```
+
+Chiều từ trái sang phải đúng với mọi `a`, `b`: nếu `n = abk`, thì `n` chia hết cho cả `a` và `b`. Chiều ngược cần điều kiện `gcd(a, b) = 1` như chứng minh ở trên.
+
+## 6. Một số hệ quả khác về ƯCLN
+
+### 6.1. Tích với một số nguyên tố cùng nhau
+
+Nếu `gcd(a, b) = 1` và `gcd(a, c) = 1`, thì:
+
+```text
+gcd(a, bc) = 1
+```
+
+Một cách thấy điều này là: không có số nguyên tố nào chia đồng thời `a` và `b`, cũng không có số nguyên tố nào chia đồng thời `a` và `c`; do đó không có số nguyên tố nào là ước chung của `a` và `bc`.
+
+Ví dụ, `gcd(14, 9) = 1` và `gcd(14, 25) = 1`, nên `gcd(14, 9 × 25) = 1`.
+
+### 6.2. Lũy thừa vẫn nguyên tố cùng nhau
+
+Nếu `gcd(a, b) = 1` và `k ≥ 1`, thì:
+
+```text
+gcd(a, b^k) = 1
+```
+
+Vì mọi ước nguyên tố của `b^k` cũng là ước nguyên tố của `b`; không thể xuất hiện ước nguyên tố chung mới với `a`.
+
+### 6.3. ƯCLN với một tích
+
+Với các số nguyên dương, ta có công thức:
+
+```text
+gcd(a, bc) = gcd(a, b) × gcd(a / gcd(a,b), c)
+```
+
+Trong biểu thức này, `a / gcd(a,b)` là số nguyên. Công thức cho thấy khi `a` và `b` đã nguyên tố cùng nhau, nó rút gọn thành `gcd(a, bc) = gcd(a, c)`.
+
+Ví dụ, vì `gcd(7, 10) = 1`, nên `gcd(7, 10 × 9) = gcd(7, 9) = 1`.
+
+## 7. Nghịch đảo mô-đun
+
+Với số nguyên dương `m`, hai số nguyên `a` và `m` nguyên tố cùng nhau khi và chỉ khi tồn tại số nguyên `x` sao cho:
+
+```text
+ax ≡ 1 (mod m)
+```
+
+`x` được gọi là **nghịch đảo nhân** của `a` modulo `m`.
+
+### 7.1. Vì sao điều kiện là nguyên tố cùng nhau?
+
+Ta có:
+
+```text
+ax ≡ 1 (mod m)
+⇔ ax - 1 chia hết cho m
+⇔ tồn tại y ∈ ℤ sao cho ax - my = 1
+```
+
+Đây chính là đồng nhất thức Bézout cho `a` và `m`. Vì vậy nghiệm `x` tồn tại khi và chỉ khi `gcd(a, m) = 1`.
+
+### 7.2. Ví dụ tìm nghịch đảo
+
+Ta đã có:
+
+```text
+(-1) × 35 + 3 × 12 = 1
+```
+
+Xét modulo `12`, ta được:
+
+```text
+(-1) × 35 ≡ 1 (mod 12)
+```
+
+Vì `-35 ≡ 1 (mod 12)`, nghịch đảo của `35` modulo `12` là `11`:
+
+```text
+35 × 11 = 385 ≡ 1 (mod 12)
+```
+
+Thực tế, `35 ≡ 11 (mod 12)` và `11 × 11 = 121 ≡ 1 (mod 12)`.
+
+Nghịch đảo mô-đun được dùng trong giải phương trình đồng dư, thuật toán RSA và các giao thức mật mã. Trong RSA, việc chọn các số nguyên tố khác nhau tạo ra những mô-đun và số mũ thỏa điều kiện nguyên tố cùng nhau để xây dựng phép biến đổi có thể đảo ngược.
+
+## 8. Liên hệ với định lý số dư Trung Hoa
+
+Cho hai mô-đun dương `m`, `n` nguyên tố cùng nhau. Với mọi số nguyên `a`, `b`, hệ đồng dư:
+
+```text
+x ≡ a (mod m)
+x ≡ b (mod n)
+```
+
+có nghiệm và nghiệm là duy nhất theo modulo `mn`.
+
+Điều kiện `gcd(m, n) = 1` bảo đảm hai mô-đun không có ước chung lớn hơn `1`. Định lý số dư Trung Hoa cho phép ghép hai điều kiện đồng dư thành một lớp dư duy nhất modulo tích. Với nhiều mô-đun đôi một nguyên tố cùng nhau, kết quả mở rộng tương tự.
+
+Ví dụ, giải hệ:
+
+```text
+x ≡ 2 (mod 3)
+x ≡ 3 (mod 5)
+```
+
+Các mô-đun `3` và `5` nguyên tố cùng nhau. Các số đồng dư `2` modulo `3` là `2, 5, 8, 11, 14, ...`; trong đó `8 ≡ 3 (mod 5)`. Vậy nghiệm là:
+
+```text
+x ≡ 8 (mod 15)
+```
+
+Mọi nghiệm nguyên có dạng `x = 8 + 15k` với `k ∈ ℤ`.
+
+## 9. Những mệnh đề dễ nhầm
+
+| Mệnh đề | Đúng khi nào? |
 |---|---|
-| Hai số nguyên tố cùng nhau phải đều nguyên tố | \(8,15\) là hai hợp số nguyên tố cùng nhau |
-| Một số nguyên tố thì cùng nhau với mọi số khác | \(7,21\) có gcd bằng \(7\) |
-| \(a\mid bc\) luôn suy ra \(a\mid c\) | Cần \(\gcd(a,b)=1\) để khử theo cách này |
-| Từ \(a\mid n,b\mid n\) luôn suy ra \(ab\mid n\) | Cần nguyên tố cùng nhau; trong trường hợp chung dùng lcm |
-| Gcd của nhiều số bằng \(1\) nghĩa là mọi cặp đều cùng nhau | \(6,10,15\) bác bỏ chiều suy luận này |
-| Khử một thừa số trong đồng dư luôn giữ nguyên mô-đun | Cần thừa số nguyên tố cùng nhau với mô-đun; nếu không phải giảm mô-đun phù hợp |
-| Phải phân tích nguyên tố để kiểm tra cùng nhau | Tính gcd bằng Euclid là đủ |
-| Chia trước rồi nhân sẽ loại bỏ hoàn toàn tràn số | Nó chỉ giảm tích trung gian; kết quả cuối vẫn có thể vượt kiểu |
+| `gcd(a,b)=1` và `a|bc` suy ra `a|c` | Luôn đúng |
+| `a|bc` suy ra `a|b` | Không đúng nói chung; cần thêm `gcd(a,c)=1` |
+| `a|n` và `b|n` suy ra `ab|n` | Cần `gcd(a,b)=1` |
+| `ab|n` suy ra `a|n` và `b|n` | Luôn đúng |
+| `gcd(a,b)=1` nghĩa là `a` hoặc `b` nguyên tố | Sai; ví dụ `8` và `15` |
+| `gcd(a,m)=1` bảo đảm `a` có nghịch đảo modulo `m` | Đúng với `m > 0` |
 
-## 13. Bài tập tự kiểm tra
+Đặc biệt, “nguyên tố cùng nhau” là quan hệ giữa hai số, không phải khẳng định mỗi số đều là số nguyên tố.
 
-### Bài 1. Phân loại các cặp
+## 10. Ứng dụng trong khoa học máy tính
 
-Các cặp \((9,25)\), \((14,21)\), \((1,0)\), \((13,39)\) có nguyên tố cùng nhau không?
+**Số học mô-đun và mật mã.** Nghịch đảo mô-đun chỉ tồn tại khi số cần đảo nguyên tố cùng nhau với mô-đun. Thuật toán Euclid mở rộng tìm được nghịch đảo mà không cần thử lần lượt mọi giá trị.
 
-**Đáp án:** Có với \((9,25)\) và \((1,0)\). Không với \((14,21)\), có gcd bằng \(7\), và \((13,39)\), có gcd bằng \(13\).
+**Tính toán phân rã và ghép kết quả.** Khi hai mô-đun nguyên tố cùng nhau, định lý số dư Trung Hoa cho phép biểu diễn một giá trị theo nhiều phần dư nhỏ hơn, sau đó khôi phục lớp dư modulo tích.
 
-### Bài 2. Dùng Bézout
+**Rút gọn phân số.** Với phân số `a/b`, chia cả tử và mẫu cho `gcd(a,b)` để đưa về dạng tối giản. Tử và mẫu sau rút gọn nguyên tố cùng nhau; đây cũng là điều kiện để biểu diễn phân số tối giản với mẫu dương.
 
-Biết \(2\cdot17-3\cdot11=1\). Chứng minh \(17,11\) nguyên tố cùng nhau mà không phân tích nguyên tố.
+**Kiểm chứng tính chia hết.** Bổ đề Euclid giúp suy luận rằng nếu một thừa số nguyên tố cùng nhau với một hệ số, thì nó phải chia thừa số còn lại. Đây là kỹ thuật thường gặp trong chứng minh thuật toán số học và phân tích tính đúng của các phép biến đổi.
 
-**Lời giải:** Tổ hợp \(2\cdot17-3\cdot11=1\) chia hết cho mọi ước chung dương, nên các ước chung đó chỉ có thể bằng \(1\).
+## 11. Quy trình giải bài toán
 
-### Bài 3. Khử đúng điều kiện
+Khi gặp bài toán về nguyên tố cùng nhau và chia hết, có thể làm theo trình tự:
 
-Từ \(25\mid14n\), có thể kết luận gì về \(n\)?
+1. Xác định rõ các số là số nguyên hay số nguyên dương và điều kiện chia hết đang xét.
+2. Tính hoặc chứng minh `gcd(a,b)=1`; dùng thuật toán Euclid nếu cần.
+3. Nếu cần tìm hệ số Bézout hoặc nghịch đảo mô-đun, dùng Euclid mở rộng.
+4. Nếu có dạng `a | bc`, kiểm tra xem `gcd(a,b)=1` hay `gcd(a,c)=1` để áp dụng luật khử đúng thừa số.
+5. Nếu nhiều số cùng chia hết một số, chỉ kết luận tích chia hết khi đã chứng minh các thừa số đôi một nguyên tố cùng nhau theo điều kiện phù hợp.
+6. Kiểm tra lại kết luận bằng phép chia hoặc đồng dư trên ví dụ cụ thể; ví dụ chỉ dùng để kiểm tra, không thay thế chứng minh tổng quát.
 
-**Đáp án:** Vì \(\gcd(25,14)=1\), suy ra \(25\mid n\).
+## 12. Những lỗi thường gặp
 
-### Bài 4. Khử một phần
+1. **Đồng nhất hai số nguyên tố cùng nhau với hai số nguyên tố:** `8` và `15` là ví dụ cho thấy hai hợp số vẫn có thể nguyên tố cùng nhau.
+2. **Khử ước thiếu điều kiện:** từ `a | bc` không thể tự động suy ra `a | c`; cần `gcd(a,b)=1`.
+3. **Ghép các điều kiện chia hết thiếu nguyên tố cùng nhau:** `a|n` và `b|n` chưa đủ để kết luận `ab|n`.
+4. **Nhầm chiều kéo theo:** `ab|n` luôn kéo theo `a|n`, `b|n`; chiều ngược cần điều kiện bổ sung.
+5. **Dùng Bézout sai hệ số:** phải kiểm tra chính xác `ax + by = gcd(a,b)`; hệ số có thể âm.
+6. **Tìm nghịch đảo khi ƯCLN khác 1:** nếu `gcd(a,m) ≠ 1`, không tồn tại nghịch đảo của `a` modulo `m`.
+7. **Quên điều kiện mô-đun dương:** cách viết lớp dư và nghịch đảo thường xét `m > 0`.
+8. **Dùng phân tích thừa số cho số rất lớn mà không cân nhắc chi phí:** thuật toán Euclid thường là công cụ phù hợp hơn để tính ƯCLN.
 
-Tìm điều kiện tương đương đơn giản nhất cho \(24\mid18n\).
+## 13. Tự kiểm tra
 
-**Lời giải:** \(\gcd(24,18)=6\), nên:
+1. `8` và `15` có nguyên tố cùng nhau không? Có, vì `gcd(8,15)=1`.
+2. Nếu `gcd(a,b)=1` và `a|bc`, kết luận nào đúng? `a|c`, theo bổ đề Euclid tổng quát.
+3. Nếu `gcd(6,8) ≠ 1`, `6|n` và `8|n` có đủ để suy ra `48|n` không? Không; lấy `n=24` là phản ví dụ.
+4. Đồng nhất thức Bézout cho hai số nguyên tố cùng nhau có dạng nào? `ax + by = 1` với `x,y ∈ ℤ`.
+5. Khi nào `a` có nghịch đảo modulo `m`? Khi `gcd(a,m)=1` và `m>0`.
+6. Vì sao `gcd(a,b)=1` và `gcd(a,c)=1` kéo theo `gcd(a,bc)=1`? Vì không có thừa số nguyên tố nào của `a` xuất hiện trong `b` hoặc `c`.
+7. Nếu `a` và `b` nguyên tố cùng nhau, đồng thời cả hai chia hết `n`, kết luận gì? `ab|n`.
+8. Hai mô-đun nguyên tố cùng nhau có vai trò gì trong định lý số dư Trung Hoa? Bảo đảm hệ đồng dư có nghiệm duy nhất modulo tích hai mô-đun.
 
-\[
-24\mid18n\iff4\mid n.
-\]
-
-### Bài 5. Gộp điều kiện
-
-Nếu \(8\mid n\), \(9\mid n\), \(5\mid n\), có thể kết luận \(360\mid n\) không?
-
-**Đáp án:** Có. Ba số \(8,9,5\) đôi một nguyên tố cùng nhau và tích của chúng bằng \(360\).
-
-### Bài 6. Phân biệt hai kiểu gcd
-
-Gcd toàn bộ của \(10,21,35\) là bao nhiêu? Chúng có đôi một nguyên tố cùng nhau không?
-
-**Đáp án:** Gcd toàn bộ bằng \(1\), vì \(\gcd(10,21)=1\). Nhưng không đôi một cùng nhau: \(\gcd(10,35)=5\), \(\gcd(21,35)=7\).
-
-### Bài 7. Nghịch đảo mô-đun
-
-Số \(7\) có nghịch đảo mô-đun \(20\) không? Nếu có, tìm một nghịch đảo.
-
-**Đáp án:** Có vì \(\gcd(7,20)=1\). Ta có \(7\cdot3=21\equiv1\pmod{20}\), nên nghịch đảo là \(3\).
-
-### Bài 8. Chứng minh một hệ quả
-
-Cho \(a,b>0\), \(\gcd(a,b)=1\), và \(a\mid b^2\). Chứng minh \(a=1\).
-
-**Lời giải:** Từ \(a\mid b\cdot b\), bổ đề khử cho \(a\mid b\). Vì \(a\) là ước chung dương của chính nó và \(b\), điều kiện gcd bằng \(1\) buộc \(a=1\).
-
-## 14. Các mốc cần nắm
-
-Nguyên tố cùng nhau có nghĩa gcd bằng \(1\), tương đương với việc tồn tại tổ hợp tuyến tính nguyên bằng \(1\). Đẳng thức Bézout là công cụ để chuyển quan hệ này thành những chứng minh chia hết ngắn gọn.
-
-Khi \(\gcd(a,b)=1\), có thể khử \(b\) khỏi \(a\mid bc\), thay hai điều kiện \(a\mid n,b\mid n\) bằng \(ab\mid n\), và tìm nghịch đảo của một thừa số nguyên tố cùng nhau với mô-đun. Với nhiều số, phải phân biệt gcd toàn bộ bằng \(1\) với nguyên tố cùng nhau đôi một. Khi điều kiện cùng nhau không thỏa, gcd chỉ ra chính xác phần cần giữ lại trong số chia hoặc mô-đun.
+Nguyên tố cùng nhau là điều kiện giúp kiểm soát việc khử và ghép các thừa số trong quan hệ chia hết. Hãy kết hợp ƯCLN, đồng nhất thức Bézout và bổ đề Euclid để suy luận có căn cứ; mỗi khi muốn khử một thừa số hoặc chuyển từ chia hết từng phần sang chia hết tích, hãy kiểm tra điều kiện nguyên tố cùng nhau trước.

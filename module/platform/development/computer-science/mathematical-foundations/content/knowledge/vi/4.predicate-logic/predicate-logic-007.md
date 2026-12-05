@@ -1,750 +1,450 @@
 # Chuyển câu tiếng Việt thành công thức logic
 
-Một câu tiếng Việt thường lược bỏ miền đối tượng, dùng từ “một” với nhiều nghĩa hoặc để người đọc tự hiểu quan hệ giữa các vế. Công thức logic buộc ta làm rõ những điều đó: đang nói về ai, tính chất nào, có bao nhiêu đối tượng và điều kiện nào kéo theo điều kiện nào.
+Trong giao tiếp, ta thường diễn đạt yêu cầu bằng câu tiếng Việt như “mọi người dùng đều có mật khẩu”, “có ít nhất một phần tử bằng 0” hoặc “mỗi đỉnh đều có đường đi đến một đỉnh khác”. Để kiểm tra chính xác những phát biểu như vậy, toán học dùng logic vị từ: một ngôn ngữ hình thức cho phép mô tả đối tượng, thuộc tính, quan hệ và số lượng đối tượng thỏa mãn điều kiện.
 
-Ví dụ, “Mỗi người dùng có một quyền truy cập” có thể được hiểu là mỗi người có ít nhất một quyền hoặc mỗi người có đúng một quyền. Hai cách hiểu dẫn đến hai đặc tả khác nhau. Chọn đúng ký hiệu chỉ có ích sau khi ý nghĩa đã rõ.
+Chuyển câu tiếng Việt thành công thức logic là kỹ năng quan trọng trong nền tảng toán học cho khoa học máy tính. Kỹ năng này giúp đặc tả yêu cầu phần mềm, phát biểu bất biến vòng lặp, mô tả cấu trúc dữ liệu và chứng minh tính đúng đắn của thuật toán. Muốn dịch đúng, cần xác định miền đối tượng, chọn vị từ phù hợp, nhận diện lượng từ và giữ chính xác phạm vi của các phép nối.
 
-Trong chương **Logic vị từ**, kỹ năng chuyển câu thành công thức là cầu nối giữa ngôn ngữ tự nhiên và lập luận toán học. Với nền tảng toán học cho khoa học máy tính, kỹ năng này giúp đọc yêu cầu, phát hiện chỗ thiếu rõ ràng, xây dựng điều kiện kiểm tra và diễn đạt tính đúng đắn của chương trình.
+## 1. Từ câu tiếng Việt đến công thức
 
-## 1. Bắt đầu từ ý nghĩa, không bắt đầu từ ký hiệu
+Một câu tiếng Việt có thể chứa nhiều thành phần logic. Chẳng hạn:
 
-Xét câu:
+> Mọi sinh viên đã đăng ký môn học đều có mã sinh viên.
 
-> Mọi sinh viên đã đăng ký đều được dự thi.
+Ta cần nhận ra:
 
-Trước khi viết công thức, cần xác định:
+- Đối tượng đang nói đến: sinh viên.
+- Điều kiện giới hạn đối tượng: đã đăng ký môn học.
+- Thuộc tính cần khẳng định: có mã sinh viên.
+- Từ chỉ lượng: “mọi”.
 
-- Đối tượng được xét: sinh viên trong phạm vi nào, chẳng hạn sinh viên của một lớp.
-- Tính chất thứ nhất: đã đăng ký kỳ thi đang xét.
-- Tính chất thứ hai: được phép dự kỳ thi đó.
-- Phạm vi khẳng định: mọi sinh viên trong miền đều phải đáp ứng quy tắc.
-- Quan hệ điều kiện: đã đăng ký là điều kiện đủ để được dự thi theo đúng câu đã cho.
-
-Nếu miền là tập sinh viên của lớp, đặt:
+Nếu \(S(x)\) nghĩa là “\(x\) là sinh viên”, \(R(x)\) nghĩa là “\(x\) đã đăng ký môn học”, và \(M(x)\) nghĩa là “\(x\) có mã sinh viên”, công thức là:
 
 \[
-R(x):\text{ “}x\text{ đã đăng ký kỳ thi”},
-\qquad
-E(x):\text{ “}x\text{ được dự thi”}.
+\forall x\,((S(x)\land R(x))\rightarrow M(x)).
 \]
 
-Công thức là:
+Ta cũng có thể chọn miền chỉ gồm sinh viên, khi đó công thức rút gọn thành:
 
 \[
-\forall x,\ R(x)\rightarrow E(x).
+\forall x\,(R(x)\rightarrow M(x)).
 \]
 
-Công thức này không nói người được dự thi nhất thiết đã đăng ký. Cũng không nói rằng mọi sinh viên thực sự đã đăng ký. Nếu những ý đó là yêu cầu bổ sung, cần viết chúng thành điều kiện bổ sung.
+Hai cách viết tương đương nếu miền của biến \(x\) trong cách thứ hai đúng là tập sinh viên. Điều này cho thấy một công thức chỉ có ý nghĩa đầy đủ khi biết miền đối tượng và định nghĩa các ký hiệu.
 
-Một bản dịch tốt giữ đúng nội dung câu gốc, không tự thêm điều mà người viết cho là hợp lý trong thực tế.
+## 2. Xác định miền đối tượng
 
-## 2. Chuẩn bị bộ từ vựng logic
-
-### 2.1. Miền đối tượng
-
-Miền cho biết biến được phép nhận những đối tượng nào. Ví dụ:
-
-- \(\mathbb Z\): các số nguyên.
-- \(U\): người dùng của hệ thống.
-- \(F\): các tệp trong một thư mục cụ thể.
-- \(S\): sinh viên của một lớp.
-
-Cùng một chuỗi ký hiệu có thể mang ý nghĩa khác nếu thay miền. Chẳng hạn:
-
-\[
-\exists x,\ x^2=2
-\]
-
-đúng trên miền số thực nhưng sai trên miền số nguyên. Vì thế, không nên để người đọc phải đoán miền.
-
-### 2.2. Vị từ, quan hệ và hằng
-
-Một vị từ biểu thị tính chất hoặc quan hệ:
-
-| Ký hiệu | Ý nghĩa đã quy ước |
-|---|---|
-| \(Active(u)\) | Người dùng \(u\) đang hoạt động |
-| \(Owns(u,f)\) | Người dùng \(u\) sở hữu tệp \(f\) |
-| \(Enrolled(s,c)\) | Sinh viên \(s\) ghi danh khóa học \(c\) |
-| \(Before(a,b)\) | Sự kiện \(a\) xảy ra trước sự kiện \(b\) |
-| \(an\) | Một người cụ thể tên An |
-
-Thứ tự đối số là một phần của định nghĩa. \(Owns(u,f)\) không có nghĩa giống \(Owns(f,u)\). Với một quan hệ không đối xứng như “xảy ra trước”, đảo đối số sẽ đảo ý nghĩa.
-
-Hằng là tên của một đối tượng đã xác định. Biến như \(x,u,f\) là chỗ để lượng từ hoặc phép gán lựa chọn đối tượng. Không nên dùng cùng một ký hiệu vừa làm hằng vừa làm biến trong một bài dịch.
-
-### 2.3. Một miền chung hay nhiều miền?
-
-Có thể viết bằng lượng từ có giới hạn:
-
-\[
-\forall u\in U,\ \exists f\in F,\ Owns(u,f).
-\]
-
-Câu này nói mỗi người dùng sở hữu ít nhất một tệp. Biến \(u\) chạy trên \(U\), biến \(f\) chạy trên \(F\).
-
-Nếu chỉ dùng một miền chung gồm nhiều loại đối tượng, phải bổ sung vị từ phân loại:
-
-\[
-\forall u,\ User(u)\rightarrow
-\exists f,\ File(f)\land Owns(u,f).
-\]
-
-Hai cách ký hiệu đều có thể dùng nếu được giải thích nhất quán. Trong bài này, ký hiệu \(x\in S\) dưới lượng từ được dùng để giúp nhìn rõ miền từng biến.
-
-## 3. Dịch các phép nối cơ bản
-
-Giả sử \(A\) và \(B\) là những phát biểu đã được xác định rõ.
-
-| Cấu trúc tiếng Việt | Công thức thường dùng |
-|---|---|
-| Không phải \(A\) | \(\neg A\) |
-| \(A\) và \(B\) | \(A\land B\) |
-| \(A\) hoặc \(B\), cho phép cả hai | \(A\lor B\) |
-| Nếu \(A\) thì \(B\) | \(A\rightarrow B\) |
-| \(A\) khi và chỉ khi \(B\) | \(A\leftrightarrow B\) |
-
-Bảng này là điểm xuất phát. Từ trong câu tự nhiên không phải lúc nào cũng có một cách dịch cố định độc lập với ngữ cảnh.
-
-### 3.1. “Hoặc” có cho phép cả hai không?
-
-Phép tuyển \(A\lor B\) trong logic cổ điển là “hoặc” bao hàm: đúng khi ít nhất một vế đúng, kể cả khi cả hai vế cùng đúng.
-
-Câu:
-
-> Một người được liên hệ qua email hoặc điện thoại.
-
-có thể cho phép cả hai phương thức. Khi đó dùng:
-
-\[
-EmailContact(u)\lor PhoneContact(u).
-\]
-
-Nếu yêu cầu là “chọn đúng một trong hai phương thức”, cần viết:
-
-\[
-\bigl(EmailContact(u)\lor PhoneContact(u)\bigr)
-\land
-\neg\bigl(EmailContact(u)\land PhoneContact(u)\bigr).
-\]
-
-Không được tự mặc định “hoặc” luôn loại trừ nhau.
-
-### 3.2. “Nhưng” thường là phép hội về mặt chân trị
-
-Câu “Tệp tồn tại nhưng không đọc được” có thể viết:
-
-\[
-Exists(f)\land\neg Readable(f).
-\]
-
-Từ “nhưng” còn gợi sự tương phản trong giao tiếp. Phép hội giữ nội dung đúng/sai của hai vế, không mô tả sắc thái ngôn ngữ đó.
-
-## 4. Điều kiện đủ, điều kiện cần và từ “chỉ”
-
-Đây là chỗ dễ đảo chiều nhất khi chuyển yêu cầu phần mềm thành công thức.
-
-### 4.1. “Nếu A thì B”
-
-\[
-A\rightarrow B.
-\]
-
-\(A\) là điều kiện đủ cho \(B\); \(B\) là điều kiện cần cho \(A\). Câu này cấm trường hợp \(A\) đúng nhưng \(B\) sai.
+**Miền đối tượng** (domain of discourse) là tập hợp các đối tượng mà biến trong công thức có thể nhận. Trước khi dịch câu, hãy hỏi “câu này đang nói về những đối tượng nào?”.
 
 Ví dụ:
 
-> Nếu yêu cầu hợp lệ thì yêu cầu được chấp nhận.
+- Nếu miền là tất cả số nguyên, câu “mọi số đều có số đối” được viết \(\forall x\,\exists y\,(y=-x)\).
+- Nếu miền là các số nguyên dương, công thức \(\forall x\,\exists y\,(y=-x)\) không đúng khi cả \(x\) và \(y\) đều phải thuộc miền đó: số đối của một số nguyên dương là số âm. Muốn phát biểu rằng số đối vẫn là số nguyên, hãy chọn miền là \(\mathbb{Z}\) hoặc nêu rõ miền riêng cho biến \(y\).
+- Nếu miền là người dùng của một hệ thống, vị từ \(A(u)\) có thể được hiểu là “người dùng \(u\) đang hoạt động”.
 
-\[
-Valid(r)\rightarrow Accepted(r).
-\]
+Có hai cách diễn đạt miền:
 
-Câu này chưa cấm hệ thống chấp nhận một yêu cầu không hợp lệ.
+1. **Nêu miền bên ngoài công thức:** “Cho miền \(D\) là tập người dùng. Mọi người dùng đều đã xác minh email” được viết \(\forall u\,V(u)\), với \(V(u)\) là “\(u\) đã xác minh email”.
+2. **Dùng vị từ để giới hạn miền:** Nếu miền gồm nhiều loại đối tượng, “mọi người dùng đều đã xác minh email” được viết \(\forall x\,(User(x)\rightarrow Verified(x))\).
 
-### 4.2. “A chỉ khi B”
+Không được bỏ qua sự khác nhau giữa hai cách này. Với lượng từ phổ quát, đối tượng ngoài nhóm đang xét phải làm cho điều kiện kéo theo đúng; với lượng từ tồn tại, đối tượng được chọn phải thực sự thuộc nhóm đó.
 
-\[
-A\rightarrow B.
-\]
+## 3. Xây dựng vị từ và quan hệ
 
-“A chỉ khi B” nói rằng muốn có \(A\) thì bắt buộc phải có \(B\). Nó không nói có \(B\) là chắc chắn có \(A\).
+**Vị từ** là biểu thức mô tả một thuộc tính của một hoặc nhiều đối tượng. Khi thay biến bằng đối tượng cụ thể, vị từ trở thành mệnh đề có giá trị đúng hoặc sai.
 
 Ví dụ:
 
-> Yêu cầu được chấp nhận chỉ khi hợp lệ.
+- \(Even(x)\): \(x\) là số chẵn.
+- \(Prime(x)\): \(x\) là số nguyên tố.
+- \(Student(x)\): \(x\) là sinh viên.
+- \(Enrolled(x,c)\): người \(x\) đã đăng ký môn học \(c\).
+- \(Less(x,y)\): \(x\) nhỏ hơn \(y\).
+
+Vị từ một ngôi mô tả thuộc tính của một đối tượng, ví dụ \(Prime(x)\). Vị từ hai ngôi mô tả quan hệ giữa hai đối tượng, ví dụ \(Enrolled(x,c)\) hoặc \(Less(x,y)\). Quan hệ có thể có nhiều đối số hơn nếu bài toán cần.
+
+Các ký hiệu thường dùng:
+
+| Thành phần | Ví dụ | Ý nghĩa |
+|---|---|---|
+| Biến | \(x,y,z\) | Đối tượng chưa xác định trong miền |
+| Hằng | \(0,1,a\) | Một đối tượng cụ thể đã được xác định |
+| Vị từ một ngôi | \(Valid(x)\) | \(x\) hợp lệ |
+| Quan hệ hai ngôi | \(Connected(x,y)\) | \(x\) kết nối với \(y\) |
+| Phép bằng | \(x=y\) | Hai đối tượng bằng nhau |
+| Phép khác | \(x\ne y\) | Hai đối tượng khác nhau |
+
+Khi thiết kế vị từ, hãy viết rõ nghĩa bằng lời trước khi dùng ký hiệu. Tránh dùng cùng một chữ cho hai ý nghĩa khác nhau trong cùng một công thức.
+
+## 4. Nhận diện các lượng từ
+
+Hai lượng từ cơ bản của logic vị từ là lượng từ phổ quát và lượng từ tồn tại.
+
+### 4.1. Lượng từ phổ quát: “mọi”, “tất cả”, “mỗi”
+
+Ký hiệu \(\forall\) được đọc là “với mọi” hoặc “đối với tất cả”. Câu “mọi \(A\) đều là \(B\)” có dạng:
 
 \[
-Accepted(r)\rightarrow Valid(r).
+\forall x\,(A(x)\rightarrow B(x)).
 \]
 
-Từ “chỉ” trong câu này làm “hợp lệ” trở thành điều kiện cần. Hệ thống vẫn có thể từ chối một yêu cầu hợp lệ vì một lý do khác mà câu chưa đề cập.
-
-### 4.3. “Chỉ người có B mới có A”
-
-Câu:
-
-> Chỉ quản trị viên mới được xóa tài khoản.
-
-có dạng:
+Ví dụ, “mọi số chẵn đều chia hết cho 2”, với miền là các số nguyên:
 
 \[
-\forall u\in U,\ CanDelete(u)\rightarrow Admin(u).
+\forall x\,(Even(x)\rightarrow 2\mid x).
 \]
 
-Cách kiểm tra chiều kéo theo là tự hỏi: câu cấm ai? Nó cấm người không phải quản trị viên có quyền xóa. Vì vậy, nếu thấy một người có quyền xóa thì người đó phải là quản trị viên.
+Nếu miền đã là tập số chẵn, ta có thể viết gọn \(\forall x\,(2\mid x)\).
 
-Công thức ngược lại:
+Điều kiện \(A(x)\) được đặt ở vế trái của phép kéo theo vì ta chỉ muốn khẳng định \(B(x)\) cho các đối tượng thuộc nhóm \(A\). Công thức \(\forall x(A(x)\land B(x))\) có nghĩa mạnh hơn: mọi đối tượng trong toàn miền đều vừa là \(A\), vừa là \(B\).
+
+Một mệnh đề phổ quát có thể đúng ngay cả khi không có đối tượng nào thuộc nhóm \(A\); trường hợp này gọi là đúng rỗng (vacuously true). Vì vậy, câu “mọi \(A\) đều là \(B\)” tự nó không khẳng định rằng có tồn tại \(A\). Nếu muốn khẳng định cả hai điều, cần thêm \(\exists x\,A(x)\).
+
+### 4.2. Lượng từ tồn tại: “có”, “tồn tại”, “ít nhất một”
+
+Ký hiệu \(\exists\) được đọc là “tồn tại” hoặc “có ít nhất một”. Câu “có một \(A\) là \(B\)” có dạng:
 
 \[
-\forall u\in U,\ Admin(u)\rightarrow CanDelete(u)
+\exists x\,(A(x)\land B(x)).
 \]
 
-lại khẳng định mọi quản trị viên đều có quyền xóa. Đây là một yêu cầu khác, chưa được câu gốc bảo đảm.
-
-### 4.4. “Khi và chỉ khi”
-
-Câu:
-
-> Một yêu cầu được chấp nhận khi và chỉ khi nó hợp lệ.
-
-đòi hỏi cả hai chiều:
+Ví dụ, “có ít nhất một số nguyên chẵn là số nguyên tố”:
 
 \[
-Accepted(r)\leftrightarrow Valid(r).
+\exists x\,(Even(x)\land Prime(x)).
 \]
 
-Tương đương:
+Ở đây phép nối là \(\land\), vì cần tìm một đối tượng đồng thời thỏa mãn cả hai thuộc tính. Nếu dùng \(Even(x)\rightarrow Prime(x)\), một số lẻ cũng có thể làm cho phép kéo theo đúng mà không chứng minh được sự tồn tại của số chẵn nguyên tố.
+
+### 4.3. “Không có” và “không ai”
+
+Câu “không có \(A\) nào là \(B\)” có thể viết:
 
 \[
-\bigl(Accepted(r)\rightarrow Valid(r)\bigr)
-\land
-\bigl(Valid(r)\rightarrow Accepted(r)\bigr).
-\]
-
-Trong yêu cầu thực tế, cần phân biệt việc đưa ra một điều kiện đủ, một điều kiện cần và một tiêu chuẩn đầy đủ theo cả hai chiều.
-
-## 5. Dịch lượng từ phổ quát và tồn tại
-
-### 5.1. “Mọi”, “mỗi”, “tất cả”
-
-Câu:
-
-> Mọi tệp trong thư mục đều đã được sao lưu.
-
-Với \(F\) là tập tệp trong thư mục:
-
-\[
-\forall f\in F,\ BackedUp(f).
-\]
-
-Nếu miền nền gồm tất cả các tệp và \(InFolder(f)\) biểu thị việc thuộc thư mục đang xét:
-
-\[
-\forall f,\ InFolder(f)\rightarrow BackedUp(f).
-\]
-
-Dạng thường gặp là:
-
-\[
-\text{“Mọi }S\text{ đều có }P\text{”}
-\quad\longrightarrow\quad
-\forall x,\ S(x)\rightarrow P(x).
-\]
-
-Không viết \(\forall x,\ S(x)\land P(x)\) nếu miền nền có thể chứa những đối tượng không thuộc \(S\). Công thức đó còn đòi mọi đối tượng trong miền đều thuộc \(S\).
-
-### 5.2. “Có”, “tồn tại”, “ít nhất một”
-
-Câu:
-
-> Có ít nhất một tệp trong thư mục chưa được sao lưu.
-
-Với miền giới hạn:
-
-\[
-\exists f\in F,\ \neg BackedUp(f).
-\]
-
-Với miền nền rộng hơn:
-
-\[
-\exists f,\ InFolder(f)\land\neg BackedUp(f).
-\]
-
-Dạng thường gặp là:
-
-\[
-\text{“Có một }S\text{ có }P\text{”}
-\quad\longrightarrow\quad
-\exists x,\ S(x)\land P(x).
-\]
-
-Không dùng \(\exists x,\ S(x)\rightarrow P(x)\) để biểu đạt ý này. Nếu có một đối tượng không thuộc \(S\), phép kéo theo ở đối tượng đó đã đúng và có thể làm công thức tồn tại đúng mà chưa tìm được đối tượng \(S\) nào có \(P\).
-
-### 5.3. “Một” chưa chắc là “đúng một”
-
-Câu “Có một máy chủ còn hoạt động” thường chỉ khẳng định tồn tại ít nhất một máy chủ còn hoạt động. Muốn giới hạn chính xác số lượng, cần từ ngữ rõ ràng như “có đúng một máy chủ còn hoạt động”.
-
-Khi không có ngữ cảnh bổ sung, nên nêu rõ cách hiểu được chọn. Không tự biến \(\exists\) thành yêu cầu duy nhất chỉ vì câu có từ “một”.
-
-## 6. Phủ định và những câu có từ “không”
-
-### 6.1. “Không có đối tượng nào”
-
-> Không có người dùng nào bị khóa.
-
-\[
-\neg\exists u\in U,\ Locked(u).
+\neg\exists x\,(A(x)\land B(x)).
 \]
 
 Tương đương:
 
 \[
-\forall u\in U,\ \neg Locked(u).
+\forall x\,(A(x)\rightarrow\neg B(x)).
 \]
 
-### 6.2. “Không phải mọi đối tượng”
-
-> Không phải mọi người dùng đều đã xác minh email.
+Ví dụ, “không có số nguyên nào vừa lớn hơn 5 vừa nhỏ hơn 3”:
 
 \[
-\neg\bigl(\forall u\in U,\ Verified(u)\bigr).
+\neg\exists x\,((x>5)\land(x<3)).
+\]
+
+Hoặc:
+
+\[
+\forall x\,((x>5)\rightarrow\neg(x<3)).
+\]
+
+Hai công thức đều diễn đạt rằng không tồn tại đối tượng thỏa mãn đồng thời hai điều kiện.
+
+## 5. Chuyển các từ nối và cấu trúc điều kiện
+
+Ngoài lượng từ, cần dịch đúng các từ “và”, “hoặc”, “nếu”, “chỉ khi”, “khi và chỉ khi” và “trừ khi”.
+
+| Cách nói tiếng Việt | Ký hiệu | Cách hiểu |
+|---|---|---|
+| \(A\) và \(B\) | \(A\land B\) | Cả hai cùng đúng |
+| \(A\) hoặc \(B\) | \(A\lor B\) | Ít nhất một đúng; mặc định là hoặc bao hàm |
+| Không \(A\) | \(\neg A\) | \(A\) sai |
+| Nếu \(A\) thì \(B\) | \(A\rightarrow B\) | \(A\) là điều kiện đủ cho \(B\) |
+| \(A\) chỉ khi \(B\) | \(A\rightarrow B\) | \(B\) là điều kiện cần cho \(A\) |
+| \(A\) khi và chỉ khi \(B\) | \(A\leftrightarrow B\) | Hai chiều kéo theo đều đúng |
+
+### 5.1. “Nếu”, “chỉ khi” và chiều kéo theo
+
+Đây là nhóm cấu trúc dễ bị đảo chiều.
+
+- “Nếu \(A\) thì \(B\)” nghĩa là \(A\rightarrow B\).
+- “\(A\) chỉ khi \(B\)” cũng nghĩa là \(A\rightarrow B\). \(B\) là điều kiện cần để \(A\) xảy ra.
+- “\(A\) nếu \(B\)” nghĩa là \(B\rightarrow A\).
+- “\(A\) là điều kiện đủ để \(B\)” nghĩa là \(A\rightarrow B\).
+- “\(A\) là điều kiện cần để \(B\)” nghĩa là \(B\rightarrow A\).
+
+Ví dụ:
+
+“Một số nguyên chia hết cho 4 thì chia hết cho 2”:
+
+\[
+\forall x\,((4\mid x)\rightarrow(2\mid x)).
+\]
+
+“Một số nguyên chia hết cho 4 chỉ khi nó chia hết cho 2” cũng có cùng công thức. Câu “một số nguyên chia hết cho 2 nếu nó chia hết cho 4” cũng có cùng chiều kéo theo.
+
+Không được tự động thay \(A\rightarrow B\) bằng \(B\rightarrow A\). Mệnh đề đảo có thể sai dù mệnh đề ban đầu đúng. Chẳng hạn, số 6 chia hết cho 2 nhưng không chia hết cho 4.
+
+### 5.2. “Khi và chỉ khi”
+
+Cụm “khi và chỉ khi” biểu thị hai chiều:
+
+\[
+A\leftrightarrow B
+\quad\equiv\quad
+(A\rightarrow B)\land(B\rightarrow A).
+\]
+
+Ví dụ, với \(x\) là số nguyên:
+
+\[
+Even(x)\leftrightarrow\exists k\,(x=2k).
+\]
+
+Một số nguyên là số chẵn khi và chỉ khi nó bằng hai lần một số nguyên.
+
+### 5.3. “Hoặc” và “trừ khi”
+
+Trong logic cổ điển, \(A\lor B\) là phép hoặc bao hàm: biểu thức đúng khi \(A\), \(B\), hoặc cả hai cùng đúng. Nếu câu nói yêu cầu đúng chính xác một trong hai, phải bổ sung điều kiện loại trừ:
+
+\[
+(A\lor B)\land\neg(A\land B).
+\]
+
+Câu “\(A\) trừ khi \(B\)” thường được hiểu là “nếu không \(B\) thì \(A\)”:
+
+\[
+\neg B\rightarrow A.
+\]
+
+Trong logic mệnh đề cổ điển, công thức này tương đương \(A\lor B\). Tuy nhiên, khi dịch câu tự nhiên, cần xem ngữ cảnh có hàm ý hai khả năng loại trừ nhau hay không; không tự thêm tính loại trừ nếu câu không nói rõ.
+
+## 6. Phủ định lượng từ
+
+Phủ định một câu có lượng từ đòi hỏi đổi lượng từ và phủ định điều kiện bên trong:
+
+\[
+\neg\forall x\,P(x)\equiv\exists x\,\neg P(x),
+\]
+
+\[
+\neg\exists x\,P(x)\equiv\forall x\,\neg P(x).
+\]
+
+Có thể nhớ:
+
+- Phủ định “mọi đối tượng đều có tính chất \(P\)” là “có ít nhất một đối tượng không có tính chất \(P\)”.
+- Phủ định “tồn tại một đối tượng có tính chất \(P\)” là “mọi đối tượng đều không có tính chất \(P\)”.
+
+Ví dụ, “không phải mọi sinh viên đều đã nộp bài”:
+
+\[
+\neg\forall x\,(Student(x)\rightarrow Submitted(x)).
 \]
 
 Tương đương:
 
 \[
-\exists u\in U,\ \neg Verified(u).
+\exists x\,(Student(x)\land\neg Submitted(x)).
 \]
 
-Câu này vẫn cho phép một số người dùng đã xác minh email. Nó khác với “Không có người dùng nào đã xác minh email”.
+Đây là cách viết rõ nghĩa hơn: có ít nhất một sinh viên chưa nộp bài.
 
-### 6.3. Xác định từ “không” phủ định phần nào
+Ví dụ khác, “không có người dùng nào là quản trị viên”:
 
-So sánh:
+\[
+\neg\exists x\,(User(x)\land Admin(x))
+\]
 
-> Có một sinh viên không học môn nào.
+Tương đương:
+
+\[
+\forall x\,(User(x)\rightarrow\neg Admin(x)).
+\]
+
+Lưu ý rằng “không phải tất cả đều đúng” không đồng nghĩa với “tất cả đều sai”. Câu thứ nhất chỉ cần một phản ví dụ; câu thứ hai khẳng định mọi đối tượng đều không thỏa mãn thuộc tính.
+
+## 7. Phạm vi lượng từ và thứ tự lượng từ
+
+Phạm vi (scope) của lượng từ là phần công thức mà lượng từ đó chi phối. Dấu ngoặc giúp xác định rõ phạm vi, đặc biệt khi một công thức có nhiều lượng từ.
+
+Xét hai câu:
+
+- “Mỗi sinh viên có một môn học yêu thích.”
+- “Có một môn học mà mọi sinh viên đều yêu thích.”
+
+Gọi \(Likes(x,c)\) là “sinh viên \(x\) yêu thích môn \(c\)”. Hai công thức lần lượt là:
+
+\[
+\forall x\,(Student(x)\rightarrow
+\exists c\,(Course(c)\land Likes(x,c)))
+\]
 
 và:
 
-> Không có sinh viên nào học một môn nào.
-
-Với \(S\) là tập sinh viên, \(C\) là tập môn và \(Studies(s,c)\) là quan hệ học môn:
-
 \[
-\exists s\in S,\ \forall c\in C,\ \neg Studies(s,c)
+\exists c\,(Course(c)\land
+\forall x\,(Student(x)\rightarrow Likes(x,c))).
 \]
 
-biểu đạt câu thứ nhất: có một sinh viên không học bất kỳ môn nào.
+Ở câu thứ nhất, mỗi sinh viên có thể chọn một môn khác nhau. Ở câu thứ hai, phải có một môn học chung được mọi sinh viên yêu thích. Nếu có ít nhất một sinh viên, công thức thứ hai kéo theo công thức thứ nhất; chiều ngược lại nói chung không đúng.
+
+Một ví dụ khác:
 
 \[
-\neg\exists s\in S,\ \exists c\in C,\ Studies(s,c)
+\forall x\,\exists y\,R(x,y)
 \]
 
-biểu đạt câu thứ hai: không có cặp sinh viên–môn học nào có quan hệ học môn. Câu thứ hai không cho phép bất cứ sinh viên nào học bất cứ môn nào.
-
-Khi câu có nhiều từ phủ định, nên viết cấu trúc có dấu ngoặc trước rồi mới rút gọn. Việc đếm số từ “không” không đủ xác định ý nghĩa.
-
-## 7. Lượng từ lồng nhau và sự phụ thuộc giữa các đối tượng
-
-### 7.1. Mỗi đối tượng có một lựa chọn riêng
-
-> Mỗi sinh viên đều ghi danh ít nhất một khóa học.
+nghĩa là với mỗi \(x\), có thể chọn một \(y\) phụ thuộc vào \(x\). Trong khi:
 
 \[
-\forall s\in S,\ \exists c\in C,\ Enrolled(s,c).
+\exists y\,\forall x\,R(x,y)
 \]
 
-Khóa học \(c\) có thể phụ thuộc vào sinh viên \(s\). An có thể học Java, Bình có thể học Toán rời rạc; câu vẫn đúng dù hai người không học chung khóa nào.
+nghĩa là có một \(y\) cố định sao cho quan hệ đúng với mọi \(x\). Không được hoán đổi thứ tự lượng từ khác loại mà không chứng minh tương đương.
 
-### 7.2. Một lựa chọn chung cho tất cả
-
-> Có ít nhất một khóa học mà mọi sinh viên đều ghi danh.
+Nếu hai lượng từ cùng loại và cùng miền, chúng có thể đổi thứ tự trong logic vị từ cổ điển:
 
 \[
-\exists c\in C,\ \forall s\in S,\ Enrolled(s,c).
+\forall x\forall y\,R(x,y)\equiv\forall y\forall x\,R(x,y),
 \]
-
-Lần này phải chọn được một khóa học trước, rồi khóa đó phải dùng được cho mọi sinh viên.
-
-Thứ tự \(\forall s\exists c\) và \(\exists c\forall s\) thường tạo ra hai yêu cầu khác nhau. Không được hoán đổi chỉ để câu nhìn gọn hơn.
-
-### 7.3. Một ví dụ số học để đọc sự phụ thuộc
-
-> Với mỗi số nguyên, có một số nguyên lớn hơn nó.
 
 \[
-\forall n\in\mathbb Z,\ \exists m\in\mathbb Z,\ m>n.
+\exists x\exists y\,R(x,y)\equiv\exists y\exists x\,R(x,y).
 \]
 
-Có thể chọn \(m=n+1\); lựa chọn phụ thuộc vào \(n\).
+## 8. “Ít nhất một”, “ít nhất hai” và “chính xác một”
 
-Đảo lượng từ sẽ được:
+Lượng từ tồn tại \(\exists x\,P(x)\) đã mang nghĩa “ít nhất một”, không phải “chính xác một”.
+
+**Có ít nhất hai đối tượng** thỏa mãn \(P\):
 
 \[
-\exists m\in\mathbb Z,\ \forall n\in\mathbb Z,\ m>n.
+\exists x\exists y\,(P(x)\land P(y)\land x\ne y).
 \]
 
-Công thức này nói có một số nguyên lớn hơn mọi số nguyên, là một phát biểu sai. Hai công thức không cùng nội dung dù đều dùng các từ “mỗi”, “một” và “lớn hơn”.
+Điều kiện \(x\ne y\) bảo đảm hai đối tượng được chọn là khác nhau.
 
-### 7.4. Đại từ phải quay về đúng biến
-
-Câu:
-
-> Mỗi người dùng có thể đọc mọi tệp do chính họ sở hữu.
-
-có thể viết:
+**Có chính xác một đối tượng** thỏa mãn \(P\):
 
 \[
-\forall u\in U,\ \forall f\in F,
-\ Owns(u,f)\rightarrow CanRead(u,f).
+\exists x\,(P(x)\land
+\forall y\,(P(y)\rightarrow y=x)).
 \]
 
-“Chính họ” quay về cùng người dùng \(u\). Nếu vô tình viết \(CanRead(v,f)\) với một biến \(v\) chưa được giải thích, công thức không còn nói đúng điều đã yêu cầu.
+Công thức gồm hai ý: tồn tại một đối tượng \(x\) có tính chất \(P\), và mọi đối tượng có tính chất \(P\) đều phải bằng \(x\).
 
-Câu này cũng chưa cấm người dùng đọc tệp không thuộc sở hữu của mình. Muốn diễn đạt “chỉ được đọc các tệp do mình sở hữu”, phải viết chiều:
+Ví dụ, “trong danh sách có đúng một phần tử mang khóa root” có thể mô tả bằng:
 
 \[
-\forall u\in U,\ \forall f\in F,
-\ CanRead(u,f)\rightarrow Owns(u,f).
+\exists i\,(Valid(i)\land Key(i)=root
+\land\forall j\,((Valid(j)\land Key(j)=root)\rightarrow j=i)).
 \]
 
-## 8. Biểu đạt số lượng bằng lượng từ và dấu bằng
+Ở đây \(Valid(i)\) nghĩa là \(i\) là chỉ số hợp lệ của danh sách. Việc giới hạn miền chỉ số giúp công thức không vô tình xét các vị trí ngoài danh sách.
 
-Giả sử \(P(x)\) là một tính chất trên miền \(D\).
+## 9. Quy trình chuyển một câu tiếng Việt
 
-### 8.1. Ít nhất hai
+Một quy trình thực hành có thể gồm sáu bước:
 
-> Có ít nhất hai đối tượng khác nhau thỏa \(P\).
+1. **Đọc để xác định ý chính.** Tìm đối tượng, thuộc tính, quan hệ, điều kiện và từ chỉ lượng.
+2. **Chọn miền.** Nêu rõ biến chạy trên số nguyên, sinh viên, người dùng, đỉnh đồ thị hay phần tử mảng.
+3. **Đặt tên vị từ và quan hệ.** Ghi nghĩa của từng ký hiệu trước khi lập công thức.
+4. **Chọn lượng từ.** “Mọi”, “mỗi”, “tất cả” thường gợi ý \(\forall\); “có”, “tồn tại”, “ít nhất một” gợi ý \(\exists\).
+5. **Dịch cấu trúc và đặt ngoặc.** Xác định điều kiện thuộc nhóm, phép nối, chiều kéo theo và phạm vi lượng từ.
+6. **Đọc ngược công thức.** Thay ký hiệu bằng nghĩa tiếng Việt và kiểm tra xem câu có giữ nguyên ý ban đầu không.
+
+Không nên chọn lượng từ chỉ dựa vào một từ riêng lẻ. Hãy đọc toàn bộ cấu trúc câu, vì “mỗi” có thể đi cùng một lượng từ tồn tại ở mệnh đề bên trong, còn “chỉ khi” xác định chiều kéo theo.
+
+## 10. Ví dụ trong khoa học máy tính
+
+### 10.1. Mọi phần tử của mảng đều không âm
+
+Giả sử mảng \(A\) có \(n\) phần tử, đánh chỉ số từ 0 đến \(n-1\). Với miền \(i\) là số nguyên:
 
 \[
-\exists x\in D,\ \exists y\in D,
-\ x\ne y\land P(x)\land P(y).
+\forall i\,((0\le i<n)\rightarrow A[i]\ge0).
 \]
 
-Điều kiện \(x\ne y\) là cần thiết. Nếu bỏ nó, có thể chọn cùng một đối tượng cho cả hai biến, nên chưa bảo đảm có hai đối tượng.
+Điều kiện \(0\le i<n\) giới hạn công thức vào các chỉ số hợp lệ.
 
-### 8.2. Nhiều nhất một
-
-> Có nhiều nhất một đối tượng thỏa \(P\).
+### 10.2. Có ít nhất một phần tử bằng 0
 
 \[
-\forall x\in D,\ \forall y\in D,
-\ \bigl(P(x)\land P(y)\bigr)\rightarrow x=y.
+\exists i\,((0\le i<n)\land A[i]=0).
 \]
 
-Công thức này cho phép không có đối tượng nào thỏa \(P\). Nó chỉ cấm hai đối tượng khác nhau cùng thỏa tính chất.
+Ở đây dùng phép \(\land\), vì chỉ số được chọn phải vừa hợp lệ vừa trỏ đến phần tử bằng 0.
 
-### 8.3. Đúng một
+### 10.3. Các khóa trong mảng là duy nhất
 
-> Có đúng một đối tượng thỏa \(P\).
+Gọi \(Key(A[i])\) là khóa của phần tử ở vị trí \(i\). Mọi cặp vị trí hợp lệ khác nhau phải có khóa khác nhau:
 
 \[
-\exists x\in D,\
-P(x)\land\forall y\in D,\bigl(P(y)\rightarrow y=x\bigr).
+\forall i\forall j\,
+(((0\le i<n)\land(0\le j<n)\land i\ne j)
+\rightarrow Key(A[i])\ne Key(A[j])).
 \]
 
-Biến \(x\) cung cấp đối tượng tồn tại. Phần sau bảo đảm mọi đối tượng thỏa \(P\) đều chính là \(x\). Có thể ký hiệu ngắn là \(\exists!x\in D,\ P(x)\).
+### 10.4. Mỗi người dùng có ít nhất một vai trò
 
-Ví dụ:
-
-> Mỗi đơn hàng có đúng một người phụ trách.
-
-Với \(O\) là tập đơn hàng, \(U\) là tập người dùng và \(Assigned(o,u)\) là quan hệ phân công:
+Gọi \(User(u)\) là “\(u\) là người dùng”, \(Role(r)\) là “\(r\) là vai trò”, và \(HasRole(u,r)\) là “người dùng \(u\) có vai trò \(r\)”:
 
 \[
-\forall o\in O,\ \exists u\in U,
-\ Assigned(o,u)\land
-\forall v\in U,\bigl(Assigned(o,v)\rightarrow v=u\bigr).
+\forall u\,(User(u)\rightarrow
+\exists r\,(Role(r)\land HasRole(u,r))).
 \]
 
-Mỗi đơn hàng có thể có người phụ trách khác nhau. Công thức không khẳng định một người chỉ được phụ trách một đơn hàng.
+Thứ tự lượng từ thể hiện mỗi người dùng có thể có một vai trò khác nhau.
 
-### 8.4. Đúng hai
+### 10.5. Mọi đỉnh đều có đường đi đến đích
 
-Nếu cần nói chính xác hai đối tượng thỏa \(P\), có thể viết:
+Với đồ thị có tập đỉnh \(V\), gọi \(Reachable(u,v)\) là “có đường đi từ \(u\) đến \(v\)”. Câu “mọi đỉnh đều đi được đến đỉnh đích \(t\)”:
 
 \[
-\exists x\in D,\ \exists y\in D,
-\ x\ne y\land P(x)\land P(y)
-\land
-\forall z\in D,\bigl(P(z)\rightarrow(z=x\lor z=y)\bigr).
+\forall v\,(Vertex(v)\rightarrow Reachable(v,t)).
 \]
 
-Phần đầu bảo đảm có ít nhất hai; phần cuối bảo đảm không có đối tượng thứ ba thỏa tính chất. Cách xây dựng này cho thấy “ít nhất”, “nhiều nhất” và “đúng” là ba yêu cầu khác nhau.
-
-## 9. Những chi tiết thường bị bỏ sót
-
-### 9.1. Một khẳng định phổ quát không bảo đảm tồn tại
-
-Câu:
-
-> Mọi máy chủ đang hoạt động đều được giám sát.
+Nếu muốn nói “mỗi đỉnh đều đi được đến một đỉnh nào đó”, công thức sẽ là:
 
 \[
-\forall s\in S,\ Active(s)\rightarrow Monitored(s).
+\forall v\,(Vertex(v)\rightarrow
+\exists t\,(Vertex(t)\land Reachable(v,t))).
 \]
 
-Công thức vẫn đúng nếu không có máy chủ nào đang hoạt động. Không có trường hợp thỏa tiền đề để vi phạm quy tắc.
+Hai câu khác nhau vì ở công thức thứ nhất, đích \(t\) đã cố định; ở công thức thứ hai, đích có thể thay đổi theo từng đỉnh \(v\).
 
-Nếu yêu cầu còn đòi có ít nhất một máy chủ đang hoạt động, phải thêm:
+## 11. Những lỗi dịch thường gặp
 
-\[
-\bigl(\exists s\in S,\ Active(s)\bigr)
-\land
-\bigl(\forall s\in S,\ Active(s)\rightarrow Monitored(s)\bigr).
-\]
+| Lỗi | Vì sao sai | Cách sửa |
+|---|---|---|
+| Viết \(\forall x(A(x)\land B(x))\) cho “mọi \(A\) đều là \(B\)” | Buộc mọi đối tượng trong miền phải là \(A\) | Dùng \(\forall x(A(x)\rightarrow B(x))\) |
+| Viết \(\exists x(A(x)\rightarrow B(x))\) cho “có một \(A\) là \(B\)” | Một đối tượng không phải \(A\) có thể làm kéo theo đúng | Dùng \(\exists x(A(x)\land B(x))\) |
+| Đảo chiều \(A\rightarrow B\) | Làm thay đổi điều kiện cần và đủ | Xác định rõ câu “nếu”, “chỉ khi”, “điều kiện cần/đủ” |
+| Phủ định \(\forall\) nhưng vẫn giữ \(\forall\) | Không diễn đạt được phản ví dụ | Dùng \(\neg\forall xP(x)\equiv\exists x\neg P(x)\) |
+| Hiểu “ít nhất một” là “chính xác một” | Bỏ sót trường hợp có nhiều đối tượng | Thêm điều kiện duy nhất nếu câu yêu cầu |
+| Đổi thứ tự \(\forall\) và \(\exists\) | Thay đổi đối tượng được chọn có phụ thuộc hay không | Giữ thứ tự theo câu gốc và kiểm tra phạm vi |
+| Không nêu miền | Công thức có thể được hiểu theo nhiều cách | Ghi rõ miền hoặc thêm vị từ giới hạn |
+| Bỏ ngoặc | Làm phạm vi phép nối hoặc lượng từ không rõ | Đặt ngoặc tường minh quanh điều kiện và kết luận |
 
-Đây là điểm quan trọng khi viết điều kiện cho danh sách rỗng hoặc hệ thống chưa có dữ liệu.
+## 12. Bài tập tự kiểm tra
 
-### 9.2. Không để biến cần ràng buộc trở thành biến tự do
+Với mỗi câu, hãy xác định miền và đặt vị từ trước khi viết công thức.
 
-Công thức:
+**Câu 1.** Với miền là các số nguyên, hãy viết “mọi số chia hết cho 6 đều chia hết cho 3”.
 
-\[
-\forall u\in U,\ Owns(u,f)
-\]
+**Câu 2.** Với miền là sinh viên, hãy viết “có ít nhất một sinh viên chưa nộp bài”.
 
-vẫn có biến \(f\) tự do. Nếu chưa có ngữ cảnh gán \(f\), đây chưa phải một phát biểu kín xác định hoàn toàn nội dung về tệp nào.
+**Câu 3.** Viết phủ định của “mọi người dùng đều đã xác minh email” dưới dạng một câu có lượng từ tồn tại.
 
-Ba ý định khác nhau cần ba cách viết khác nhau:
+**Câu 4.** Gọi \(Likes(x,c)\) là “\(x\) thích môn \(c\)”. Phân biệt “mỗi sinh viên thích ít nhất một môn” và “có một môn được mọi sinh viên thích”.
 
-- Mọi người sở hữu một tệp cụ thể \(f_0\): \(\forall u\in U,\ Owns(u,f_0)\).
-- Mọi người sở hữu ít nhất một tệp: \(\forall u\in U,\exists f\in F,\ Owns(u,f)\).
-- Có một tệp được mọi người sở hữu: \(\exists f\in F,\forall u\in U,\ Owns(u,f)\).
+**Câu 5.** Viết “có ít nhất hai phần tử khác nhau trong mảng có giá trị bằng 0”, với mảng có \(n\) phần tử và chỉ số bắt đầu từ 0.
 
-Một biến tự do có thể hoàn toàn hợp lệ khi đang định nghĩa một vị từ hoặc sử dụng công thức trong một ngữ cảnh đã có phép gán. Sai sót nằm ở việc để nó tự do ngoài ý định.
+**Câu 6.** Chuyển câu “một tài khoản được truy cập chỉ khi đã xác thực” thành công thức, với \(Access(x)\) là “tài khoản \(x\) được truy cập” và \(Authenticated(x)\) là “tài khoản \(x\) đã xác thực”.
 
-### 9.3. Không tự giả sử quan hệ có tính chất đặc biệt
+### Gợi ý đáp án
 
-Nếu \(Follows(a,b)\) nghĩa là \(a\) theo dõi \(b\), không được tự suy ra \(Follows(b,a)\). Nếu \(Friend(a,b)\) được mô hình hóa là quan hệ đối xứng, tính đối xứng phải được cho trong ngữ cảnh hoặc ghi bằng một tiên đề riêng.
+1. \(\forall x\,((6\mid x)\rightarrow(3\mid x))\).
+2. \(\exists x\,(Student(x)\land\neg Submitted(x))\).
+3. \(\exists x\,(User(x)\land\neg VerifiedEmail(x))\).
+4. \(\forall x\,(Student(x)\rightarrow\exists c\,(Course(c)\land Likes(x,c)))\); và \(\exists c\,(Course(c)\land\forall x\,(Student(x)\rightarrow Likes(x,c)))\).
+5. \(\exists i\exists j\,((0\le i<n)\land(0\le j<n)\land i\ne j\land A[i]=0\land A[j]=0)\).
+6. \(\forall x\,(Access(x)\rightarrow Authenticated(x))\), nếu miền là các tài khoản.
 
-Việc đặt tên vị từ giống một từ quen thuộc không tự mang toàn bộ kiến thức đời thường về từ ấy vào hệ thống logic.
+## Kết luận
 
-### 9.4. Từ chỉ thời gian cần mô hình rõ ràng
-
-Câu “Mọi yêu cầu cuối cùng đều được xử lý” có yếu tố thời gian. Nếu chỉ viết \(\forall r,\ Processed(r)\) mà không giải thích, người đọc không biết đang nói đã xử lý ở thời điểm nào.
-
-Trong một mô hình đơn giản dùng các bước thời gian \(t\in\mathbb N\), có thể định nghĩa \(ProcessedBy(r,t)\) là “yêu cầu \(r\) đã được xử lý không muộn hơn bước \(t\)”. Khi mọi yêu cầu trong miền đều đã được tiếp nhận tại một bước hữu hạn, ý “mỗi yêu cầu cuối cùng được xử lý” có thể diễn đạt:
-
-\[
-\forall r\in R,\ \exists t\in\mathbb N,\ ProcessedBy(r,t).
-\]
-
-Cách này cần một định nghĩa nhất quán về trục thời gian và phạm vi yêu cầu. Trong hệ thống phức tạp, có thể cần mô hình hoặc logic chuyên về thời gian; không nên bỏ mất ý “cuối cùng” chỉ để có công thức ngắn.
-
-## 10. Xử lý câu mơ hồ bằng nhiều cách diễn giải
-
-Xét câu:
-
-> Có hai sinh viên học mọi môn.
-
-Nếu ý là có hai sinh viên cụ thể cùng học toàn bộ các môn, viết:
-
-\[
-\exists a,b\in S,\ a\ne b\land
-\forall c\in C,\bigl(Studies(a,c)\land Studies(b,c)\bigr).
-\]
-
-Nếu ý thực sự là mỗi môn có ít nhất hai sinh viên học, viết:
-
-\[
-\forall c\in C,\ \exists a,b\in S,
-\ a\ne b\land Studies(a,c)\land Studies(b,c).
-\]
-
-Ở công thức thứ hai, hai sinh viên có thể thay đổi theo môn học. Một lớp có ba môn, mỗi môn do một cặp sinh viên khác nhau học có thể thỏa công thức thứ hai mà không thỏa công thức thứ nhất.
-
-Một cách làm tốt khi ghi đặc tả là viết lại câu tự nhiên cho rõ:
-
-- “Có ít nhất hai sinh viên, mỗi người trong số đó đều học tất cả các môn.”
-- “Với mỗi môn, có ít nhất hai sinh viên học môn ấy; các sinh viên có thể khác nhau giữa các môn.”
-
-Nếu không đủ ngữ cảnh để chọn, cần ghi nhận các cách hiểu thay vì âm thầm chọn một cách rồi xem đó là bản dịch duy nhất.
-
-## 11. Ví dụ hoàn chỉnh: đặc tả quyền truy cập
-
-Giả sử đang mô tả quyền truy cập ở một thời điểm cố định. Chọn:
-
-- \(U\): tập người dùng.
-- \(R\): tập tài nguyên.
-- \(Active(u)\): tài khoản \(u\) đang hoạt động.
-- \(Granted(u,r)\): \(u\) được cấp quyền đối với \(r\).
-- \(CanAccess(u,r)\): \(u\) được hệ thống cho phép truy cập \(r\).
-
-Ở đây, “được cấp quyền” là thông tin phân quyền, còn “được cho phép truy cập” là quyết định của hệ thống. Tách hai vị từ giúp mô tả quy tắc kiểm tra chúng.
-
-### Yêu cầu 1: Điều kiện đủ
-
-> Nếu tài khoản đang hoạt động và đã được cấp quyền đối với tài nguyên thì hệ thống cho phép truy cập tài nguyên đó.
-
-\[
-\forall u\in U,\ \forall r\in R,
-\ \bigl(Active(u)\land Granted(u,r)\bigr)
-\rightarrow CanAccess(u,r).
-\]
-
-### Yêu cầu 2: Điều kiện cần
-
-> Hệ thống chỉ cho phép truy cập khi tài khoản đang hoạt động và được cấp quyền đối với tài nguyên.
-
-\[
-\forall u\in U,\ \forall r\in R,
-\ CanAccess(u,r)
-\rightarrow\bigl(Active(u)\land Granted(u,r)\bigr).
-\]
-
-### Kết hợp hai yêu cầu
-
-\[
-\forall u\in U,\ \forall r\in R,
-\ CanAccess(u,r)
-\leftrightarrow\bigl(Active(u)\land Granted(u,r)\bigr).
-\]
-
-Công thức cuối xác định đầy đủ tiêu chuẩn cho phép truy cập theo hai thuộc tính đã nêu. Nó chỉ phù hợp nếu mô hình thực sự không còn điều kiện nào khác, chẳng hạn tài nguyên đang bảo trì hoặc quyền đã hết hạn. Khi có điều kiện khác, cần đưa chúng vào đặc tả.
-
-### Yêu cầu 3: Mỗi tài khoản hoạt động có ít nhất một tài nguyên được cấp quyền
-
-\[
-\forall u\in U,\ Active(u)\rightarrow
-\exists r\in R,\ Granted(u,r).
-\]
-
-Đây là một yêu cầu bổ sung về dữ liệu phân quyền. Nó không tự suy ra từ công thức hai chiều trước đó: một tài khoản đang hoạt động nhưng chưa được cấp quyền với tài nguyên nào vẫn có thể thỏa quy tắc quyết định truy cập bằng cách không được truy cập tài nguyên nào.
-
-### Đọc ngược để kiểm tra
-
-Với yêu cầu 2, thử giả sử có một cặp \((u,r)\) sao cho \(CanAccess(u,r)\) đúng nhưng \(Active(u)\) sai. Khi đó vế trước của kéo theo đúng và vế sau sai, nên quy tắc bị vi phạm. Điều này phù hợp với câu “chỉ cho phép truy cập khi tài khoản đang hoạt động”.
-
-Cách kiểm tra bằng một tình huống nhỏ thường phát hiện nhanh việc đảo chiều kéo theo hoặc đặt sai phạm vi lượng từ.
-
-## 12. Một quy trình chuyển câu thành công thức
-
-1. **Viết lại câu cho rõ ý.** Tách các từ “mọi”, “có”, “chỉ”, “đúng một”, “không” và các đại từ chỉ về đối tượng trước đó.
-2. **Chọn miền.** Ghi miền của từng biến và xác định có cần phân loại đối tượng không.
-3. **Định nghĩa vị từ.** Mỗi ký hiệu cần có ý nghĩa, số đối số và thứ tự đối số rõ ràng.
-4. **Xác định khung lượng từ.** Ai được chọn trước? Đối tượng nào được phép phụ thuộc vào lựa chọn trước?
-5. **Ghép điều kiện bên trong.** Phân biệt hội với kéo theo, điều kiện cần với điều kiện đủ, hoặc bao hàm với hoặc loại trừ.
-6. **Đóng phạm vi bằng dấu ngoặc.** Kiểm tra mỗi biến đã được ràng buộc hoặc được giải thích trong ngữ cảnh.
-7. **Đọc ngược công thức.** Diễn đạt lại bằng một câu tiếng Việt rõ ràng và so với ý định ban đầu.
-8. **Thử mô hình nhỏ.** Xét một vài đối tượng, trường hợp rỗng, một phản ví dụ và trường hợp biên để kiểm tra bản dịch.
-
-Việc thử mô hình nhỏ giúp kiểm tra ý nghĩa của bản dịch. Nó không tự chứng minh hai công thức tương đương trên mọi miền, cũng không thay thế việc làm rõ yêu cầu khi câu gốc mơ hồ.
-
-## 13. Bài tập có lời giải
-
-### Bài 1: Số chẵn
-
-Chuyển câu: “Mọi số nguyên chẵn đều là bội của 2”. Miền là \(\mathbb Z\).
-
-**Lời giải:** Đặt \(Even(n)\) là “\(n\) chẵn”. Có thể viết:
-
-\[
-\forall n\in\mathbb Z,\ Even(n)\rightarrow
-\exists k\in\mathbb Z,\ n=2k.
-\]
-
-Nếu định nghĩa “chẵn” chính là tồn tại \(k\in\mathbb Z\) sao cho \(n=2k\), công thức diễn đạt trực tiếp nội dung của định nghĩa. Không viết rằng mọi số nguyên đều bằng \(2k\) với một \(k\) nào đó, vì câu chỉ nói về những số nguyên chẵn.
-
-### Bài 2: “Chỉ”
-
-Chuyển câu: “Chỉ người dùng đã xác minh mới được rút tiền”.
-
-**Lời giải:** Với miền \(U\):
-
-\[
-\forall u\in U,\ CanWithdraw(u)\rightarrow Verified(u).
-\]
-
-Câu không khẳng định mọi người đã xác minh đều được rút tiền; có thể còn điều kiện khác như số dư.
-
-### Bài 3: Hai đối tượng khác nhau
-
-Chuyển câu: “Có ít nhất hai bài kiểm thử thất bại”.
-
-**Lời giải:** Với \(T\) là tập bài kiểm thử và \(Failed(t)\) là “\(t\) thất bại”:
-
-\[
-\exists a,b\in T,\ a\ne b\land Failed(a)\land Failed(b).
-\]
-
-Hai biến thôi chưa đủ; cần điều kiện khác nhau.
-
-### Bài 4: Mỗi đối tượng có đúng một liên kết
-
-Chuyển câu: “Mỗi nhân viên có đúng một người quản lý”.
-
-**Lời giải:** Với \(E\) là tập nhân viên, \(M\) là tập người có thể làm quản lý và \(Manages(m,e)\) là “\(m\) quản lý \(e\)”:
-
-\[
-\forall e\in E,\ \exists m\in M,
-\ Manages(m,e)\land
-\forall n\in M,\bigl(Manages(n,e)\rightarrow n=m\bigr).
-\]
-
-Công thức cho phép một người quản lý nhiều nhân viên. Không tự thêm điều kiện một người quản lý chỉ có một nhân viên.
-
-### Bài 5: Không phải tất cả
-
-Chuyển câu: “Không phải mọi thuật toán trong danh sách đều kết thúc trên mọi đầu vào hợp lệ”.
-
-**Lời giải:** Gọi \(A\) là tập thuật toán trong danh sách, \(D\) là tập đầu vào, \(Valid(a,x)\) là “\(x\) hợp lệ cho \(a\)” và \(Terminates(a,x)\) là “\(a\) kết thúc trên \(x\)”:
-
-\[
-\neg\Bigl(
-\forall a\in A,\ \forall x\in D,
-\ Valid(a,x)\rightarrow Terminates(a,x)
-\Bigr).
-\]
-
-Tương đương:
-
-\[
-\exists a\in A,\ \exists x\in D,
-\ Valid(a,x)\land\neg Terminates(a,x).
-\]
-
-Cần có một thuật toán và một đầu vào hợp lệ làm nó không kết thúc. Không cần mọi thuật toán đều có lỗi.
-
-### Bài 6: Một nhân chứng chung
-
-Chuyển câu: “Có một tài nguyên mà mọi tài khoản đang hoạt động đều được cấp quyền truy cập”.
-
-**Lời giải:**
-
-\[
-\exists r\in R,\ \forall u\in U,
-\ Active(u)\rightarrow Granted(u,r).
-\]
-
-Tài nguyên \(r\) được chọn chung cho mọi tài khoản hoạt động. Nếu không có tài khoản hoạt động, phần phổ quát không đòi hỏi ai được cấp quyền, nhưng lượng từ \(\exists r\in R\) vẫn đòi hỏi ít nhất một tài nguyên tồn tại.
-
-### Bài 7: Tính duy nhất không kèm tồn tại
-
-Chuyển câu: “Hai tài khoản có cùng mã định danh thì chúng là cùng một tài khoản”.
-
-**Lời giải:** Với \(SameId(u,v)\) nghĩa là hai tài khoản có cùng mã định danh:
-
-\[
-\forall u\in U,\ \forall v\in U,
-\ SameId(u,v)\rightarrow u=v.
-\]
-
-Đây là ràng buộc không trùng mã giữa hai tài khoản khác nhau. Công thức không khẳng định hệ thống có tài khoản nào, cũng không khẳng định mọi mã có sẵn đều được sử dụng.
-
-## 14. Những câu hỏi nên tự kiểm tra
-
-Trước khi xem một bản dịch là hoàn chỉnh, hãy kiểm tra:
-
-- Người đọc có biết miền và ý nghĩa từng ký hiệu không?
-- Từ “mọi” đang giới hạn đúng nhóm đối tượng hay vô tình áp dụng cho toàn miền?
-- Từ “có” có thực sự cung cấp một đối tượng thuộc đúng nhóm cần tìm không?
-- Từ “chỉ” đã được dịch đúng chiều điều kiện cần chưa?
-- Các đối tượng tồn tại được chọn riêng cho từng trường hợp hay phải dùng chung?
-- Tính duy nhất, sự khác nhau và yêu cầu tồn tại đã được phát biểu đủ chưa?
-- Có biến tự do hoặc đại từ nào quay về nhầm đối tượng không?
-- Một trường hợp nhỏ có làm công thức đúng trong khi câu dự định phải sai, hoặc ngược lại không?
-
-Đích đến của quá trình dịch là một phát biểu có ý nghĩa kiểm tra được: mỗi lượng từ xác định phạm vi, mỗi vị từ có định nghĩa và mỗi phép nối giữ đúng quan hệ giữa các điều kiện trong câu gốc.
+Muốn chuyển câu tiếng Việt thành công thức logic vị từ chính xác, cần xác định miền đối tượng, định nghĩa vị từ và quan hệ, nhận diện lượng từ, rồi dịch các từ nối và cấu trúc điều kiện theo đúng chiều. Phạm vi lượng từ, thứ tự \(\forall\) và \(\exists\), cùng phép phủ định là những điểm quyết định ý nghĩa của công thức. Khi đọc ngược công thức thành câu tiếng Việt và thử bằng ví dụ hoặc phản ví dụ, ta có thể phát hiện nhiều lỗi trước khi dùng logic để đặc tả hay chứng minh chương trình.

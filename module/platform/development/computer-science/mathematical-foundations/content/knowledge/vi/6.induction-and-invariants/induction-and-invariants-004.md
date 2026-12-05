@@ -1,445 +1,433 @@
 # Nguyên lý thứ tự tốt của số tự nhiên
 
-Một tập vô hạn vẫn có thể có phần tử nhỏ nhất. Chẳng hạn, tập các số nguyên dương chẵn \(\{2,4,6,\ldots\}\) có phần tử nhỏ nhất là 2, dù không có phần tử lớn nhất.
+Khi một bài toán nói rằng “trong tất cả các đối tượng thỏa điều kiện, hãy chọn đối tượng nhỏ nhất”, ta cần một lý do toán học bảo đảm đối tượng nhỏ nhất đó thực sự tồn tại. Với số tự nhiên, lý do này được cung cấp bởi **nguyên lý thứ tự tốt**: mọi tập con không rỗng của tập số tự nhiên đều có phần tử nhỏ nhất.
 
-Nguyên lý thứ tự tốt khẳng định một tính chất mạnh hơn: **mọi tập con không rỗng của số tự nhiên đều có phần tử nhỏ nhất**. Tính chất này cho phép chọn một phản ví dụ nhỏ nhất, tạo đối tượng tối giản và chứng minh quá trình giảm trên số tự nhiên không thể tiếp tục vô hạn.
+Nguyên lý thứ tự tốt là nền tảng quan trọng của toán rời rạc. Nó liên hệ chặt chẽ với quy nạp toán học, phương pháp phản chứng bằng phản ví dụ nhỏ nhất và lập luận giảm dần. Trong khoa học máy tính, nguyên lý này giúp chứng minh các thuật toán kết thúc khi mỗi bước làm giảm một đại lượng nguyên không âm, đồng thời hỗ trợ chứng minh sự tồn tại của nghiệm hoặc cấu trúc có kích thước nhỏ nhất.
 
-Trong chương **Quy nạp và bất biến**, nguyên lý thứ tự tốt nối lập luận quy nạp với các chứng minh về sự tồn tại và kết thúc thuật toán. Nó giúp giải thích vì sao việc tìm “trường hợp sai đầu tiên” hoặc “trạng thái nhỏ nhất” có thể tạo một mâu thuẫn quyết định.
+## 1. Thứ tự trên tập số tự nhiên
 
-## 1. Phát biểu chính xác
+### 1.1. Miền số tự nhiên
 
-Trong bài này, quy ước:
-
-\[
-\mathbb N=\{0,1,2,\ldots\}.
-\]
-
-**Nguyên lý thứ tự tốt của số tự nhiên:** nếu \(S\subseteq\mathbb N\) và \(S\ne\varnothing\), thì tồn tại \(m\in S\) sao cho:
+Trong bài học này, dùng quy ước:
 
 \[
-\forall s\in S,\ m\le s.
+\mathbb{N}=\{0,1,2,3,\ldots\}.
 \]
 
-Phần tử \(m\) được gọi là **phần tử nhỏ nhất** của \(S\), ký hiệu \(m=\min S\).
+Một số tài liệu dùng \(\mathbb{N}=\{1,2,3,\ldots\}\). Nguyên lý thứ tự tốt vẫn đúng với cả hai quy ước; chỉ cần điều chỉnh phần tử đầu tiên khi trình bày chứng minh quy nạp.
 
-Phát biểu có hai điều kiện không được bỏ qua:
-
-- \(S\) phải là tập con của \(\mathbb N\), hoặc đã được đưa về một tập có cấu trúc tương ứng.
-- \(S\) phải không rỗng.
-
-Kết luận cũng có hai phần:
-
-- \(m\) thực sự thuộc \(S\).
-- \(m\) không lớn hơn bất kỳ phần tử nào của \(S\).
-
-Tập rỗng không có phần tử nhỏ nhất vì không có đối tượng nào để chọn. Một số nằm dưới mọi phần tử của tập nhưng không thuộc tập chưa phải phần tử nhỏ nhất.
-
-### Tính duy nhất
-
-Nếu \(m\) và \(m'\) đều là phần tử nhỏ nhất của \(S\), thì \(m\le m'\) và \(m'\le m\). Tính phản đối xứng của thứ tự suy ra \(m=m'\). Vì vậy phần tử nhỏ nhất, khi tồn tại, là duy nhất.
-
-## 2. Một số ví dụ cơ bản
-
-| Tập con không rỗng của N | Phần tử nhỏ nhất |
-|---|---|
-| \(\mathbb N\) | 0 |
-| \(\{1,2,3,\ldots\}\) | 1 |
-| \(\{2,4,6,\ldots\}\) | 2 |
-| \(\{n\in\mathbb N:n^2\ge20\}\) | 5 |
-| \(\{7\}\) | 7 |
-
-Tập không cần hữu hạn, liên tiếp hoặc có một công thức liệt kê đơn giản. Chỉ cần nó là tập con không rỗng của \(\mathbb N\), nguyên lý bảo đảm phần tử nhỏ nhất tồn tại.
-
-Nguyên lý không tự cho biết phần tử nhỏ nhất bằng bao nhiêu hoặc cách tìm nhanh nó. Trong ví dụ \(n^2\ge20\), ta còn cần lập luận hoặc tính toán để xác định giá trị 5.
-
-Một tập có thể không có phần tử lớn nhất nhưng vẫn có phần tử nhỏ nhất. “Vô hạn” không đồng nghĩa với “không có giá trị nhỏ nhất”.
-
-## 3. Phần tử nhỏ nhất, cận dưới và miền xét
-
-### 3.1. Cận dưới chưa chắc thuộc tập
-
-Một số \(L\) là cận dưới của \(S\) nếu:
+Quan hệ thứ tự thông thường trên \(\mathbb{N}\) cho phép so sánh hai số bất kỳ. Với \(a,b\in\mathbb{N}\), luôn xảy ra đúng một trong ba trường hợp:
 
 \[
-\forall s\in S,\ L\le s.
+a<b,\qquad a=b,\qquad a>b.
 \]
 
-Điều đó chưa đòi hỏi \(L\in S\). Nếu \(L\in S\), nó mới đồng thời là phần tử nhỏ nhất.
+Ta viết \(a\leq b\) nếu \(a<b\) hoặc \(a=b\).
 
-Ví dụ, tập số thực dương:
+### 1.2. Phần tử nhỏ nhất
+
+Cho tập con \(S\subseteq\mathbb{N}\). Một phần tử \(m\in S\) được gọi là **phần tử nhỏ nhất** (least element, minimum) của \(S\) nếu:
 
 \[
-S=\{x\in\mathbb R:x>0\}
+\forall x\in S,\quad m\leq x.
 \]
 
-có cận dưới 0 nhưng không có phần tử nhỏ nhất. Với bất kỳ \(a\in S\), số \(a/2\) cũng thuộc \(S\) và nhỏ hơn \(a\).
+Điều kiện này gồm hai ý:
 
-Trong ngôn ngữ giải tích, 0 là cận dưới đúng, hay infimum, của tập này. Nhưng \(0\notin S\), nên không phải minimum. Hai khái niệm cần được giữ riêng.
+- \(m\) phải thuộc chính tập \(S\).
+- Mọi phần tử của \(S\) đều lớn hơn hoặc bằng \(m\).
 
-### 3.2. Toàn bộ số nguyên không có tính chất này với thứ tự thông thường
+Nếu một phần tử nhỏ nhất tồn tại thì nó là duy nhất. Thật vậy, nếu \(m_1,m_2\in S\) đều nhỏ nhất, ta có \(m_1\leq m_2\) và \(m_2\leq m_1\), suy ra \(m_1=m_2\).
 
-Tập \(\mathbb Z\) không có phần tử nhỏ nhất. Nếu chọn một số nguyên \(a\), số \(a-1\) lại nhỏ hơn.
+Ví dụ:
 
-Vì vậy không thể áp dụng trực tiếp nguyên lý thứ tự tốt của \(\mathbb N\) cho một tập số nguyên bất kỳ. Cần một điều kiện bổ sung, chẳng hạn tập bị chặn dưới.
+- \(S=\{4,7,10,15\}\) có phần tử nhỏ nhất là 4.
+- \(S=\{2,4,6,8,\ldots\}\) có phần tử nhỏ nhất là 2.
+- \(S=\{n\in\mathbb{N}\mid n\geq 12\}\) có phần tử nhỏ nhất là 12.
+- \(S=\{0,3,6,9,\ldots\}\) có phần tử nhỏ nhất là 0.
 
-### 3.3. Tập số nguyên bị chặn dưới
+Tập không cần hữu hạn mới có phần tử nhỏ nhất. Các ví dụ vô hạn ở trên đều có phần tử nhỏ nhất.
 
-Nếu \(S\subseteq\mathbb Z\) không rỗng và có một cận dưới nguyên \(L\), đặt:
+### 1.3. Phân biệt phần tử nhỏ nhất và phần tử tối tiểu
+
+Trong một tập có thứ tự toàn phần như \(\mathbb{N}\), phần tử nhỏ nhất cũng là phần tử tối tiểu. Tuy nhiên, hai khái niệm không giống nhau trong mọi quan hệ thứ tự.
+
+- **Nhỏ nhất:** không có phần tử nào trong tập nhỏ hơn nó; nó phải nhỏ hơn hoặc bằng tất cả phần tử còn lại.
+- **Tối tiểu (minimal):** không có phần tử nào khác trong tập đứng trước nó theo quan hệ thứ tự đang xét. Các phần tử khác có thể không so sánh được với nó.
+
+Ví dụ, xét tập các cặp số \(\{(0,1),(1,0)\}\) với thứ tự từng thành phần:
 
 \[
-T=\{s-L:s\in S\}.
+(a,b)\preceq(c,d)
+\quad\Longleftrightarrow\quad
+a\leq c\land b\leq d.
 \]
 
-Ta có \(T\subseteq\mathbb N\) và \(T\ne\varnothing\). Theo nguyên lý thứ tự tốt, \(T\) có phần tử nhỏ nhất \(t_0\). Khi đó \(L+t_0\) là phần tử nhỏ nhất của \(S\).
+Hai phần tử \((0,1)\) và \((1,0)\) đều tối tiểu, nhưng không phần tử nào nhỏ hơn hoặc bằng phần tử còn lại. Tập này không có phần tử nhỏ nhất. Vì vậy, không nên đồng nhất “nhỏ nhất” và “tối tiểu” khi làm việc với thứ tự bộ phận.
 
-Đây là cách chuyển một bài toán trên số nguyên sang miền số tự nhiên trước khi dùng nguyên lý.
+## 2. Phát biểu nguyên lý thứ tự tốt
 
-### 3.4. Một tập con của số thực có thể có minimum
+### 2.1. Nội dung nguyên lý
 
-Tập \([0,1]\) có phần tử nhỏ nhất là 0, còn \((0,1)\) không có phần tử nhỏ nhất. Điều khác biệt với \(\mathbb N\) là không phải mọi tập con không rỗng của \(\mathbb R\) đều có minimum dưới thứ tự thông thường.
-
-Khi nói “một tập được sắp thứ tự tốt”, ta đang nói về cả tập lẫn quan hệ thứ tự đang dùng. Bài này sử dụng thứ tự thông thường trên số tự nhiên, không xét việc trang bị các thứ tự khác cho những tập số khác.
-
-## 4. Khuôn chọn phản ví dụ nhỏ nhất
-
-Muốn chứng minh:
+**Nguyên lý thứ tự tốt của số tự nhiên (Well-Ordering Principle):**
 
 \[
-\forall n\in\mathbb N,\ P(n),
-\]
-
-có thể làm như sau:
-
-1. Giả sử có chỉ số làm \(P\) sai.
-2. Đặt tập các chỉ số sai:
-   \[
-   B=\{n\in\mathbb N:\neg P(n)\}.
-   \]
-3. Vì \(B\) không rỗng, chọn \(m=\min B\).
-4. Dùng tính nhỏ nhất: mọi chỉ số tự nhiên nhỏ hơn \(m\) đều không thuộc \(B\), nên đều thỏa \(P\).
-5. Từ đó chứng minh \(P(m)\) cũng đúng hoặc tạo một phản ví dụ nhỏ hơn \(m\).
-6. Kết luận mâu thuẫn, nên \(B\) rỗng.
-
-Có hai cách thường gặp để tạo mâu thuẫn:
-
-- Chứng minh đối tượng được chọn là “sai nhỏ nhất” thực ra không sai.
-- Từ nó tạo một đối tượng sai khác có chỉ số nhỏ hơn.
-
-Trong cả hai cách, tính nhỏ nhất cung cấp thông tin về **mọi trường hợp nhỏ hơn**, không chỉ trường hợp ngay trước đó.
-
-## 5. Từ thứ tự tốt suy ra nguyên lý quy nạp
-
-Giả sử:
-
-\[
-P(0)
-\]
-
-và:
-
-\[
-\forall k\in\mathbb N,\ P(k)\rightarrow P(k+1).
-\]
-
-Cần chứng minh mọi \(P(n)\) đều đúng.
-
-Giả sử ngược lại có chỉ số sai, và chọn \(m\) là chỉ số sai nhỏ nhất.
-
-Do \(P(0)\) đúng, \(m\ne0\). Vì \(m\in\mathbb N\), suy ra \(m\ge1\), nên \(m-1\in\mathbb N\).
-
-Tính nhỏ nhất của \(m\) cho biết \(P(m-1)\) đúng. Bước quy nạp suy ra \(P(m)\) đúng, trái với việc \(m\) là chỉ số sai.
-
-Vậy không có chỉ số sai và:
-
-\[
-\forall n\in\mathbb N,\ P(n).
-\]
-
-Cơ sở bảo đảm phản ví dụ nhỏ nhất không nằm ở điểm bắt đầu. Bước quy nạp bảo đảm nó cũng không thể xuất hiện sau một trường hợp đúng. Vì thế, không có chỗ nào để một phản ví dụ đầu tiên tồn tại.
-
-## 6. Từ quy nạp suy ra thứ tự tốt
-
-Chiều ngược lại cũng có thể được thiết lập trong khuôn số tự nhiên đang xét.
-
-Giả sử \(S\subseteq\mathbb N\) không rỗng nhưng không có phần tử nhỏ nhất. Ta sẽ dùng quy nạp để chứng minh không số tự nhiên nào thuộc \(S\), tạo mâu thuẫn.
-
-Đặt:
-
-\[
-Q(n):\quad S\cap\{0,1,\ldots,n\}=\varnothing.
-\]
-
-**Cơ sở.** Nếu \(0\in S\), số 0 là phần tử nhỏ nhất của \(S\), trái với giả sử. Vậy \(0\notin S\), tức \(Q(0)\) đúng.
-
-**Bước quy nạp.** Giả sử \(Q(k)\) đúng. Nếu \(k+1\in S\), thì mọi số tự nhiên nhỏ hơn \(k+1\) đều không thuộc \(S\). Do đó \(k+1\) là phần tử nhỏ nhất của \(S\), trái với giả sử. Vậy \(k+1\notin S\), và \(Q(k+1)\) đúng.
-
-Theo quy nạp, mọi \(Q(n)\) đúng. Đặc biệt, với bất kỳ \(n\in\mathbb N\), ta có \(n\notin S\). Suy ra \(S\) rỗng, mâu thuẫn.
-
-Vậy mọi tập con không rỗng của \(\mathbb N\) đều có phần tử nhỏ nhất.
-
-Trong khuôn nền tảng phù hợp của số tự nhiên, quy nạp và nguyên lý thứ tự tốt có thể suy ra lẫn nhau. Khi xây dựng lý thuyết từ đầu, cần biết nguyên lý nào đang được chọn làm nền để không tạo một vòng lập luận khi chứng minh cả hai.
-
-## 7. Ứng dụng: Sự tồn tại của thương và số dư
-
-**Mệnh đề.** Với \(a\in\mathbb Z\) và số nguyên \(b>0\), tồn tại \(q,r\in\mathbb Z\) sao cho:
-
-\[
-a=bq+r,
-\qquad 0\le r<b.
-\]
-
-Ý tưởng là xét các giá trị không âm có thể nhận được khi trừ một bội của \(b\), rồi chọn giá trị nhỏ nhất.
-
-### 7.1. Lập tập ứng viên và chứng minh không rỗng
-
-Đặt:
-
-\[
-T=\{a-bq:q\in\mathbb Z,\ a-bq\ge0\}.
-\]
-
-Rõ ràng \(T\subseteq\mathbb N\). Để kiểm tra \(T\ne\varnothing\), chọn \(q_0=-|a|\). Vì \(b\ge1\):
-
-\[
-a-bq_0=a+b|a|\ge a+|a|\ge0.
-\]
-
-Vậy có ít nhất một ứng viên.
-
-### 7.2. Chọn ứng viên nhỏ nhất
-
-Theo nguyên lý thứ tự tốt, \(T\) có phần tử nhỏ nhất \(r\). Theo định nghĩa của \(T\), có \(q\in\mathbb Z\) sao cho:
-
-\[
-r=a-bq\ge0.
-\]
-
-Nếu \(r\ge b\), thì:
-
-\[
-r-b=a-b(q+1)\ge0,
-\]
-
-nên \(r-b\in T\). Nhưng \(b>0\) cho \(r-b<r\), trái với tính nhỏ nhất của \(r\).
-
-Do đó \(r<b\). Kết hợp các điều kiện, ta được:
-
-\[
-a=bq+r,\qquad 0\le r<b.
-\]
-
-Điều phải chứng minh. \(\square\)
-
-### 7.3. Phần duy nhất là một nghĩa vụ riêng
-
-Nếu có hai biểu diễn:
-
-\[
-a=bq+r=bq'+r',
-\qquad 0\le r,r'<b,
-\]
-
-thì:
-
-\[
-b(q-q')=r'-r.
-\]
-
-Nếu \(q\ne q'\), do \(q-q'\) nguyên, giá trị tuyệt đối của vế trái ít nhất là \(b\). Nhưng \(|r'-r|<b\), mâu thuẫn. Vậy \(q=q'\), rồi \(r=r'\).
-
-Nguyên lý thứ tự tốt cung cấp cách chứng minh tồn tại; tính duy nhất được giải quyết bằng ràng buộc số dư và đại số.
-
-Ví dụ, với \(a=-17,b=5\):
-
-\[
--17=5(-4)+3.
-\]
-
-Đây là số dư không âm theo định lý toán học. Khi dùng toán tử lấy dư của một ngôn ngữ lập trình, phải kiểm tra quy ước của ngôn ngữ, đặc biệt với số âm, trước khi chuyển nguyên vẹn các bất đẳng thức về số dư vào chứng minh code.
-
-## 8. Ứng dụng: Mọi số nguyên lớn hơn 1 có một ước nguyên tố
-
-**Mệnh đề.** Nếu \(N\in\mathbb Z\) và \(N>1\), thì có số nguyên tố \(p\) chia hết \(N\).
-
-Xét tập các ước lớn hơn 1:
-
-\[
-S=\{d\in\mathbb N:d>1\land d\mid N\}.
-\]
-
-Tập không rỗng vì \(N\in S\). Chọn \(p=\min S\).
-
-Ta sẽ chứng minh \(p\) nguyên tố. Nếu không, \(p\) là hợp số, nên có thể viết:
-
-\[
-p=uv,\qquad 1<u<p,
-\]
-
-với \(u,v\) là các số nguyên dương lớn hơn 1. Vì \(u\mid p\) và \(p\mid N\), suy ra \(u\mid N\). Do \(u>1\), ta có \(u\in S\), nhưng \(u<p\), trái với cách chọn \(p\).
-
-Vậy \(p\) là số nguyên tố và chia hết \(N\). \(\square\)
-
-Lập luận không cần thử lần lượt các ước trong bản chứng minh. Nó chọn một đối tượng tối giản và cho thấy nếu đối tượng đó chưa có tính chất cần tìm, ta có thể tạo một ứng viên nhỏ hơn, gây mâu thuẫn.
-
-## 9. Ứng dụng: Phân tích thành tích các số nguyên tố
-
-**Mệnh đề.** Mọi số nguyên \(n\ge2\) đều biểu diễn được thành một tích hữu hạn các số nguyên tố.
-
-Một số nguyên tố được xem là tích chỉ có một thừa số.
-
-**Chứng minh bằng phản ví dụ nhỏ nhất.** Giả sử có số nguyên \(n\ge2\) không có biểu diễn như vậy. Tập các số này là tập con không rỗng của \(\mathbb N\), nên có phần tử nhỏ nhất \(m\).
-
-Nếu \(m\) nguyên tố, nó đã là một tích gồm một số nguyên tố, trái với việc là phản ví dụ.
-
-Nếu \(m\) hợp số, viết:
-
-\[
-m=ab,\qquad 2\le a<m,\qquad 2\le b<m.
-\]
-
-Do \(m\) là phản ví dụ nhỏ nhất, cả \(a\) và \(b\) đều có thể viết thành tích hữu hạn các số nguyên tố. Ghép hai tích đó, ta thu được một biểu diễn của \(m\) thành tích hữu hạn các số nguyên tố, tiếp tục mâu thuẫn.
-
-Cả hai khả năng đều không cho một phản ví dụ. Vậy mệnh đề đúng. \(\square\)
-
-Chứng minh này thiết lập sự tồn tại của phân tích. Tính duy nhất của phân tích là một kết quả khác, cần những nghĩa vụ riêng.
-
-Tính nhỏ nhất cho phép dùng kết quả đối với cả \(a\) lẫn \(b\), dù chúng không nhất thiết bằng \(m-1\). Đây là mối liên hệ tự nhiên với quy nạp mạnh.
-
-## 10. Không có dãy số tự nhiên giảm nghiêm ngặt vô hạn
-
-Giả sử có một dãy:
-
-\[
-a_0>a_1>a_2>\cdots,
-\qquad a_i\in\mathbb N.
-\]
-
-Tập các giá trị xuất hiện trong dãy không rỗng và là tập con của \(\mathbb N\), nên có phần tử nhỏ nhất \(a_j\). Nhưng dãy còn phần tử tiếp theo \(a_{j+1}<a_j\), trái với tính nhỏ nhất.
-
-Vậy không có một dãy như vậy.
-
-Có thể nhìn trực tiếp qua độ giảm: vì các giá trị là số nguyên, mỗi bước giảm nghiêm ngặt làm giá trị giảm ít nhất 1. Từ giá trị ban đầu \(a_0\), không thể thực hiện hơn \(a_0\) bước giảm mà vẫn ở trong \(\mathbb N\).
-
-Điều này không cấm một dãy số tự nhiên vô hạn có các đoạn bằng nhau. Dãy \(1,1,1,\ldots\) không giảm nghiêm ngặt, nên không mâu thuẫn với kết quả.
-
-## 11. Dùng đại lượng giảm để chứng minh chương trình kết thúc
-
-Giả sử gán cho mỗi trạng thái của một vòng lặp một giá trị \(V\in\mathbb N\), và chứng minh rằng mỗi lần vòng lặp tiếp tục:
-
-\[
-V_{\text{sau}}<V_{\text{trước}}.
-\]
-
-Nếu vòng lặp chạy vô hạn, các giá trị \(V\) tạo một dãy số tự nhiên giảm nghiêm ngặt vô hạn. Điều đó không thể xảy ra, nên vòng lặp không thể tiếp tục vô hạn.
-
-Ngoài đại lượng giảm, còn cần bảo đảm mỗi lần thực hiện thân vòng lặp thực sự kết thúc. Một thao tác con có thể không kết thúc sẽ không được giải quyết chỉ bằng việc đo các trạng thái giữa các lần lặp.
-
-### Ví dụ chia đôi số nguyên không âm
-
-```java
-static void halveUntilZero(int n) {
-    while (n > 0) {
-        n = n / 2;
-    }
+\boxed{
+\text{Mọi tập con không rỗng của }\mathbb{N}
+\text{ đều có phần tử nhỏ nhất.}
 }
-```
-
-Với tiền điều kiện \(n\ge0\), dùng \(V=n\). Khi điều kiện lặp đúng, \(n\ge1\), và phép chia số nguyên cho 2 cho:
-
-\[
-0\le\left\lfloor\frac n2\right\rfloor<n.
 \]
 
-Giá trị mới vẫn thuộc \(\mathbb N\) và nhỏ hơn giá trị cũ. Thân lặp chỉ có phép chia và gán kết thúc, nên hàm kết thúc.
-
-Chứng minh này bảo đảm sự kết thúc. Muốn biết chính xác hoặc chặn tốt số lần lặp theo kích thước đầu vào, cần phân tích thêm mức độ giảm.
-
-### Vì sao giảm trên số thực dương chưa đủ?
-
-Trong mô hình số thực chính xác, quá trình:
+Viết bằng ký hiệu:
 
 \[
-1,\frac12,\frac14,\frac18,\ldots
+\forall S\subseteq\mathbb{N},\quad
+S\ne\varnothing
+\rightarrow
+\exists m\in S,\;\forall x\in S,\;m\leq x.
 \]
 
-giảm nghiêm ngặt nhưng mọi giá trị vẫn dương. Một vòng lặp dừng khi giá trị bằng 0 không được bảo đảm kết thúc chỉ từ lập luận “mỗi bước chia đôi”.
+Nguyên lý khẳng định sự tồn tại của một phần tử nhỏ nhất trong mọi tập con không rỗng, kể cả tập con vô hạn. Đây là tính chất đặc biệt của tập số tự nhiên với thứ tự thông thường.
 
-Đại lượng giảm cần thuộc một miền có tính chất không cho phép chuỗi giảm vô hạn phù hợp. Với đại lượng tự nhiên, nguyên lý thứ tự tốt cung cấp điều đó; với số thực dương, kết luận tương tự không đúng.
+### 2.2. Vì sao điều kiện không rỗng là cần thiết?
 
-## 12. Các lỗi thường gặp
+Tập rỗng \(\varnothing\) không có phần tử nào, nên không thể có phần tử nhỏ nhất. Vì vậy, điều kiện \(S\ne\varnothing\) là thiết yếu.
 
-### 12.1. Áp dụng cho một tập chưa chứng minh không rỗng
+Khi chứng minh một tập có phần tử nhỏ nhất, bước đầu tiên thường là xác nhận tập đó không rỗng. Có thể làm điều này bằng cách đưa ra một phần tử cụ thể thuộc tập.
 
-Câu “chọn phần tử nhỏ nhất của \(S\)” cần căn cứ \(S\ne\varnothing\). Trong phản chứng, giả sử có phản ví dụ chính là căn cứ cho tập phản ví dụ không rỗng. Trong chứng minh chia có dư, phải tạo một phần dư ứng viên không âm trước khi chọn minimum.
-
-### 12.2. Dùng sai miền
-
-Một tập số thực dương hoặc một tập số nguyên không bị chặn dưới có thể không có phần tử nhỏ nhất. Nếu muốn dùng nguyên lý, phải đưa tập ứng viên về \(\mathbb N\) hoặc chứng minh điều kiện cấu trúc cần thiết bằng một lập luận riêng.
-
-### 12.3. Tạo đối tượng nhỏ hơn nhưng nằm ngoài tập
-
-Để mâu thuẫn với \(m=\min S\), cần có \(s\in S\) và \(s<m\). Chỉ đưa ra một số nhỏ hơn \(m\) chưa đủ. Nó phải giữ toàn bộ điều kiện định nghĩa tập ứng viên.
-
-Trong chứng minh chia có dư, \(r-b\) phải vừa không âm vừa có dạng \(a-bq'\). Cả hai điều kiện đều đã được kiểm tra.
-
-### 12.4. Nhầm nhỏ nhất với nhỏ tùy ý
-
-Một đối tượng “khá nhỏ” không có tính chất của minimum. Nếu cần dùng mọi trường hợp nhỏ hơn đều đúng, phải chọn phản ví dụ nhỏ nhất bằng nguyên lý, không chỉ chọn một phản ví dụ bất kỳ.
-
-### 12.5. Có đại lượng không tăng nhưng chưa giảm nghiêm ngặt
-
-Nếu mỗi bước chỉ bảo đảm \(V_{\text{sau}}\le V_{\text{trước}}\), vòng lặp có thể giữ nguyên \(V\) mãi. Cần giảm nghiêm ngặt ở mỗi bước tiếp tục, hoặc một lập luận tiến triển khác đủ mạnh để loại bỏ sự trì hoãn vô hạn.
-
-### 12.6. Chứng minh hai nguyên lý bằng nhau mà không có nền
-
-Có thể suy quy nạp từ thứ tự tốt và suy thứ tự tốt từ quy nạp để thể hiện sự tương đương. Nhưng nếu đang xây dựng cả hai từ đầu, không thể coi việc mỗi nguyên lý dựa duy nhất vào nguyên lý kia là một nền tảng độc lập. Phải có nguyên lý hoặc hệ tiên đề đã được chấp nhận làm điểm bắt đầu.
-
-## 13. Bài tập có lời giải
-
-### Bài 1: Xác định phần tử nhỏ nhất
-
-Cho \(S=\{3n+2:n\in\mathbb N\}\). Tìm \(\min S\).
-
-**Lời giải:** Vì \(n\ge0\), mọi phần tử của \(S\) đều ít nhất bằng 2. Khi \(n=0\), ta được 2 thuộc \(S\). Vậy \(\min S=2\). Cần cả điều kiện cận dưới và điều kiện thuộc tập.
-
-### Bài 2: Một tập không có minimum
-
-Tập \(T=\{1/n:n\in\mathbb Z_{>0}\}\) có phần tử nhỏ nhất không?
-
-**Lời giải:** Không. Với mỗi \(1/n\in T\), có \(1/(n+1)\in T\) nhỏ hơn. Tập này không phải tập con của \(\mathbb N\), nên không mâu thuẫn với nguyên lý thứ tự tốt của số tự nhiên.
-
-### Bài 3: Đưa số nguyên về số tự nhiên
-
-Nếu \(S\subseteq\mathbb Z\) không rỗng và mọi \(s\in S\) đều thỏa \(s\ge-5\), có thể chọn phần tử nhỏ nhất không?
-
-**Lời giải:** Có. Tập \(\{s+5:s\in S\}\) là tập con không rỗng của \(\mathbb N\), nên có minimum. Trừ 5 khỏi minimum đó cho minimum của \(S\).
-
-### Bài 4: Bất đẳng thức bằng phản ví dụ nhỏ nhất
-
-Dùng nguyên lý thứ tự tốt để chứng minh \(2^n\ge n+1\) với mọi \(n\in\mathbb N\).
-
-**Lời giải:** Giả sử có chỉ số sai và chọn chỉ số sai nhỏ nhất \(m\). Tại 0, bất đẳng thức đúng, nên \(m\ge1\). Do \(m-1<m\), ta có \(2^{m-1}\ge m\). Suy ra:
+Ví dụ, với:
 
 \[
-2^m\ge2m\ge m+1,
+S=\{n\in\mathbb{N}\mid n^2\geq 20\},
 \]
 
-vì \(m\ge1\). Điều này trái với việc \(m\) là chỉ số sai. Vậy không có phản ví dụ.
+ta thấy \(5\in S\), nên \(S\ne\varnothing\). Theo nguyên lý thứ tự tốt, \(S\) có một phần tử nhỏ nhất. Trong ví dụ này, phần tử nhỏ nhất là 5: mọi \(n\in\mathbb{N}\) nhỏ hơn 5 đều có \(n^2\leq16<20\).
 
-### Bài 5: Kiểm tra đại lượng giảm
+### 2.3. Tính chất không đúng cho mọi tập có thứ tự
 
-Một vòng lặp có đại lượng nguyên \(V\), mỗi bước giảm 1, nhưng không biết \(V\) có bị chặn dưới không. Có thể kết luận kết thúc chỉ từ đó không?
+Không phải cứ có thứ tự là tập đó có nguyên lý thứ tự tốt.
 
-**Lời giải:** Không. Dãy \(0,-1,-2,\ldots\) giảm mãi trên \(\mathbb Z\). Cần chứng minh \(V\) ở trong \(\mathbb N\), hoặc có một cận dưới cố định để chuyển về số tự nhiên, cùng những điều kiện thực thi cần thiết.
+- Tập số nguyên \(\mathbb{Z}\) không có tính chất này: tập \(\{\ldots,-3,-2,-1\}\) không có phần tử nhỏ nhất.
+- Tập số hữu tỉ dương \(\mathbb{Q}_{>0}\) cũng không có tính chất này: tập \(\{q\in\mathbb{Q}\mid 0<q<1\}\) không có phần tử nhỏ nhất, vì với mỗi \(q\) trong tập, \(q/2\) cũng thuộc tập và nhỏ hơn \(q\).
+- Tập số thực \(\mathbb{R}\) với thứ tự thông thường cũng không có tính chất này, vì tập các số thực nằm giữa 0 và 1 không có phần tử nhỏ nhất.
 
-### Bài 6: Kiểm tra đối tượng nhỏ hơn
+Điểm quyết định là trong \(\mathbb{N}\), không thể tiếp tục đi xuống vô hạn bằng cách luôn chọn một số tự nhiên nhỏ hơn số hiện tại.
 
-Trong một chứng minh, đã chọn \(m=\min S\). Một người tìm được \(t<m\) nhưng chưa biết \(t\in S\), rồi kết luận mâu thuẫn. Lập luận thiếu gì?
+## 3. Cách dùng nguyên lý thứ tự tốt
 
-**Lời giải:** Thiếu việc chứng minh \(t\) thuộc chính tập \(S\). Tính nhỏ nhất chỉ so sánh \(m\) với các phần tử của \(S\), không với mọi số trong miền rộng hơn.
+### 3.1. Chứng minh tồn tại phần tử nhỏ nhất
 
-## 14. Cách nhận ra nơi nên dùng nguyên lý thứ tự tốt
+Khi đã có một tập con \(S\subseteq\mathbb{N}\) và biết \(S\ne\varnothing\), có thể kết luận ngay rằng \(S\) có phần tử nhỏ nhất.
 
-Nguyên lý này thường phù hợp khi đối tượng có một kích thước nguyên không âm và một đối tượng tối giản sẽ dễ phân tích hơn. Một phản ví dụ nhỏ nhất có thể không phân rã tiếp được; một phần dư nhỏ nhất có thể buộc phải nằm dưới số chia; một trạng thái có độ đo nhỏ nhất không thể có bước tiếp tục làm độ đo giảm.
+Quy trình:
 
-Khi sử dụng, hãy viết rõ tập ứng viên, chứng minh nó không rỗng, chọn phần tử nhỏ nhất và kiểm tra mọi đối tượng nhỏ hơn được tạo ra vẫn thuộc tập. Bốn việc đó biến trực giác “chọn cái nhỏ nhất” thành một lập luận có căn cứ và dùng được trong chứng minh toán học cũng như phân tích sự kết thúc của chương trình.
+1. Xác định rõ tập \(S\) và miền của các phần tử.
+2. Chứng minh \(S\subseteq\mathbb{N}\).
+3. Đưa ra một nhân chứng để chứng minh \(S\ne\varnothing\).
+4. Áp dụng nguyên lý thứ tự tốt để kết luận tồn tại \(m\in S\) sao cho mọi \(x\in S\) đều thỏa \(m\leq x\).
+
+Ví dụ, xét tập các số tự nhiên lớn hơn 10 và chia hết cho 7:
+
+\[
+S=\{n\in\mathbb{N}\mid n>10\land 7\mid n\}.
+\]
+
+Ta có \(14\in S\), nên \(S\ne\varnothing\). Mọi phần tử của \(S\) đều là số tự nhiên. Do đó \(S\) có phần tử nhỏ nhất. Ở đây phần tử nhỏ nhất là 14, vì các số tự nhiên lớn hơn 10 nhưng nhỏ hơn 14 không chia hết cho 7; để kết luận sự tồn tại theo nguyên lý thì chưa cần xác định chính xác giá trị đó.
+
+### 3.2. Chọn phản ví dụ nhỏ nhất
+
+Một ứng dụng rất mạnh là chứng minh một mệnh đề bằng cách giả sử nó sai, rồi chọn **phản ví dụ nhỏ nhất**.
+
+Mẫu lập luận:
+
+1. Giả sử mệnh đề cần chứng minh sai.
+2. Tạo tập \(C\) gồm tất cả các số tự nhiên là phản ví dụ.
+3. Chứng minh \(C\ne\varnothing\).
+4. Theo nguyên lý thứ tự tốt, chọn phản ví dụ nhỏ nhất \(m\in C\).
+5. Dùng tính nhỏ nhất của \(m\) để chứng minh các trường hợp nhỏ hơn đều không phải phản ví dụ.
+6. Từ các trường hợp nhỏ hơn và giả thiết bài toán, suy ra \(m\) cũng không thể là phản ví dụ. Mâu thuẫn.
+7. Kết luận không có phản ví dụ, nên mệnh đề đúng.
+
+Kỹ thuật này thường được gọi là **phương pháp phản chứng bằng phản ví dụ nhỏ nhất** (proof by least counterexample). Nó đặc biệt hữu ích khi tính chất tại \(n\) có thể suy ra từ những giá trị nhỏ hơn \(n\).
+
+### 3.3. Ví dụ: biểu diễn số tự nhiên bằng tổng các lũy thừa của 2
+
+Ta chứng minh mọi số nguyên dương \(n\) đều có thể viết thành tổng của một số hữu hạn các lũy thừa **khác nhau** của 2. Chẳng hạn:
+
+\[
+13=2^3+2^2+2^0=8+4+1.
+\]
+
+Giả sử mệnh đề sai với ít nhất một số nguyên dương. Xét tập:
+
+\[
+C=\{n\in\mathbb{N}\mid n\geq1
+\text{ và }n\text{ không có biểu diễn như trên}\}.
+\]
+
+Theo giả sử, \(C\ne\varnothing\). Chọn phần tử nhỏ nhất \(m\in C\). Vì \(1=2^0\), ta có \(m>1\).
+
+Xét hai trường hợp:
+
+- **Nếu \(m\) chẵn:** viết \(m=2k\). Khi đó \(1\leq k<m\). Vì \(m\) là phản ví dụ nhỏ nhất, \(k\) có biểu diễn thành tổng các lũy thừa 2 khác nhau:
+
+  \[
+  k=\sum_{j\in J}2^j.
+  \]
+
+  Nhân hai vế với 2:
+
+  \[
+  m=\sum_{j\in J}2^{j+1}.
+  \]
+
+  Các số mũ \(j+1\) vẫn khác nhau, nên đây là biểu diễn hợp lệ của \(m\).
+
+- **Nếu \(m\) lẻ:** vì \(m>1\), viết \(m=2k+1\) với \(1\leq k<m\). Theo tính nhỏ nhất, \(k\) có biểu diễn:
+
+  \[
+  k=\sum_{j\in J}2^j.
+  \]
+
+  Do đó:
+
+  \[
+  m=1+2k=2^0+\sum_{j\in J}2^{j+1}.
+  \]
+
+  Các số mũ trong tổng thứ hai đều ít nhất bằng 1 và khác nhau; chúng cũng khác số mũ 0 của số hạng đầu tiên. Vì vậy, đây cũng là biểu diễn hợp lệ của \(m\).
+
+Trong cả hai trường hợp, \(m\) đều có biểu diễn thành tổng các lũy thừa 2 khác nhau, trái với \(m\in C\). Vậy \(C\) rỗng và mệnh đề đúng.
+
+Lập luận này cũng gợi ý cách xây dựng biểu diễn nhị phân: nếu số chẵn, bỏ bit cuối bằng 0 rồi chia cho 2; nếu số lẻ, tách bit cuối bằng 1 rồi lấy phần còn lại chia cho 2.
+
+## 4. Mối liên hệ với quy nạp toán học
+
+Nguyên lý thứ tự tốt và quy nạp toán học là hai cách diễn đạt tương đương về nền tảng đối với số tự nhiên. Một bên nói về phần tử nhỏ nhất của tập không rỗng; bên kia nói rằng tính chất đúng ở bước đầu và được duy trì qua bước kế tiếp thì đúng ở mọi bước.
+
+### 4.1. Từ nguyên lý thứ tự tốt suy ra quy nạp
+
+Xét mệnh đề \(P(n)\) với mọi \(n\geq n_0\), trong đó \(n_0\in\mathbb{N}\). Giả sử:
+
+1. **Cơ sở:** \(P(n_0)\) đúng.
+2. **Bước quy nạp:** với mọi \(k\geq n_0\), nếu \(P(k)\) đúng thì \(P(k+1)\) đúng.
+
+Ta chứng minh \(P(n)\) đúng với mọi \(n\geq n_0\) bằng nguyên lý thứ tự tốt.
+
+**Chứng minh.** Giả sử ngược lại rằng có ít nhất một số \(n\geq n_0\) làm \(P(n)\) sai. Xét tập phản ví dụ:
+
+\[
+C=\{n\in\mathbb{N}\mid n\geq n_0\land\neg P(n)\}.
+\]
+
+Theo giả sử, \(C\ne\varnothing\). Nguyên lý thứ tự tốt cho phép chọn phần tử nhỏ nhất \(m\in C\).
+
+Do \(P(n_0)\) đúng, \(m\ne n_0\), nên \(m>n_0\) và \(m-1\geq n_0\). Vì \(m\) là phản ví dụ nhỏ nhất, \(m-1\notin C\), tức \(P(m-1)\) đúng. Áp dụng bước quy nạp, ta suy ra \(P(m)\) đúng. Điều này mâu thuẫn với \(m\in C\).
+
+Vậy \(C\) rỗng và \(P(n)\) đúng với mọi \(n\geq n_0\). \(\square\)
+
+### 4.2. Từ quy nạp suy ra nguyên lý thứ tự tốt
+
+Ta cũng có thể chứng minh nguyên lý thứ tự tốt bằng quy nạp.
+
+Giả sử có một tập \(S\subseteq\mathbb{N}\) không rỗng nhưng không có phần tử nhỏ nhất. Xét mệnh đề:
+
+\[
+P(n): S\cap\{0,1,\ldots,n\}=\varnothing.
+\]
+
+Nói cách khác, \(P(n)\) khẳng định không có phần tử nào của \(S\) nhỏ hơn hoặc bằng \(n\).
+
+**Cơ sở \(n=0\):** Nếu \(0\in S\), thì 0 là phần tử nhỏ nhất của \(S\), trái với giả sử. Do đó \(0\notin S\), và \(P(0)\) đúng.
+
+**Bước quy nạp:** Giả sử \(P(n)\) đúng. Nếu \(n+1\in S\), thì không có phần tử nào của \(S\) nhỏ hơn hoặc bằng \(n\), trong khi \(n+1\in S\). Vì vậy \(n+1\) sẽ là phần tử nhỏ nhất của \(S\), mâu thuẫn với giả sử. Suy ra \(n+1\notin S\), và \(P(n+1)\) đúng.
+
+Theo quy nạp, \(P(n)\) đúng với mọi \(n\in\mathbb{N}\). Nhưng \(S\ne\varnothing\), nên chọn một \(a\in S\). Mệnh đề \(P(a)\) nói rằng không có phần tử nào của \(S\) nhỏ hơn hoặc bằng \(a\), trong khi \(a\in S\). Mâu thuẫn.
+
+Vậy mọi tập con không rỗng của \(\mathbb{N}\) đều có phần tử nhỏ nhất. \(\square\)
+
+Hai hướng chứng minh cho thấy nguyên lý thứ tự tốt và quy nạp toán học có cùng sức mạnh khi mô tả cấu trúc số tự nhiên.
+
+### 4.3. Liên hệ với quy nạp mạnh
+
+Quy nạp mạnh có giả thiết quy nạp rộng hơn: để chứng minh \(P(n)\), ta được phép giả sử \(P(k)\) đúng với mọi \(k<n\) trong miền đang xét.
+
+Nguyên lý thứ tự tốt giải thích trực tiếp cách lập luận này. Nếu có phản ví dụ, chọn phản ví dụ nhỏ nhất \(m\). Mọi trường hợp nhỏ hơn \(m\) đều đúng; vì thế, nếu điều kiện của bài cho phép suy ra \(P(m)\) từ tất cả trường hợp nhỏ hơn, ta có mâu thuẫn.
+
+Do đó, khi một bài toán ở kích thước \(n\) phụ thuộc vào nhiều kích thước nhỏ hơn, quy nạp mạnh hoặc phản ví dụ nhỏ nhất thường là cách tổ chức chứng minh tự nhiên.
+
+## 5. Nguyên lý thứ tự tốt và lập luận giảm dần
+
+### 5.1. Không thể giảm vô hạn trong số tự nhiên
+
+Không tồn tại một dãy vô hạn các số tự nhiên giảm nghiêm ngặt:
+
+\[
+n_0>n_1>n_2>\cdots.
+\]
+
+Giả sử có dãy như vậy và xét tập:
+
+\[
+S=\{n_0,n_1,n_2,\ldots\}.
+\]
+
+Tập \(S\) không rỗng, nên theo nguyên lý thứ tự tốt có phần tử nhỏ nhất \(m\). Vì \(m\) xuất hiện ở một vị trí nào đó, giả sử \(m=n_k\), nhưng phần tử kế tiếp \(n_{k+1}<n_k=m\) cũng thuộc \(S\). Điều này mâu thuẫn với tính nhỏ nhất của \(m\).
+
+Vì vậy, một quá trình không thể tiếp tục giảm nghiêm ngặt mãi nếu mỗi giá trị đều thuộc \(\mathbb{N}\).
+
+### 5.2. Chứng minh thuật toán kết thúc bằng đại lượng giảm
+
+Trong khoa học máy tính, ta thường gán cho mỗi trạng thái của thuật toán một đại lượng gọi là **hàm biến thiên** hoặc **variant**:
+
+\[
+V:\text{trạng thái}\rightarrow\mathbb{N}.
+\]
+
+Để chứng minh vòng lặp kết thúc, có thể chứng minh:
+
+1. Giá trị ban đầu \(V\) thuộc \(\mathbb{N}\).
+2. Mỗi lần thực hiện một bước lặp, nếu vòng lặp chưa kết thúc thì \(V\) giảm nghiêm ngặt.
+3. Không có giá trị âm hoặc giá trị ngoài miền \(\mathbb{N}\) trong quá trình đó.
+
+Nếu thuật toán không kết thúc, ta sẽ có một dãy vô hạn các giá trị \(V_0>V_1>V_2>\cdots\), trái với nguyên lý thứ tự tốt. Vì vậy, thuật toán phải kết thúc.
+
+Ví dụ, xét một vòng lặp trừ 1 khỏi biến đếm:
+
+    remaining = n
+    while remaining > 0:
+        remaining -= 1
+
+Với tiền điều kiện \(n\in\mathbb{N}\), chọn:
+
+\[
+V=\text{remaining}.
+\]
+
+Ở mỗi vòng lặp, remaining là số tự nhiên dương và giảm đúng 1. Khi nó bằng 0, điều kiện vòng lặp sai. Không thể có vô hạn lần giảm trong \(\mathbb{N}\), nên vòng lặp kết thúc sau hữu hạn bước.
+
+Trong chương trình thực tế, cần chứng minh thêm rằng phép cập nhật thật sự làm giảm variant ở mọi trạng thái chưa kết thúc. Chỉ quan sát thấy một số lần chạy đều giảm không đủ để chứng minh cho mọi đầu vào.
+
+### 5.3. Ví dụ: thuật toán Euclid
+
+Thuật toán Euclid tìm ước chung lớn nhất của hai số nguyên không âm bằng phép chia có dư. Với \(a\geq b>0\), ta viết:
+
+\[
+a=qb+r,\qquad 0\leq r<b.
+\]
+
+Sau đó thay cặp \((a,b)\) bằng \((b,r)\). Nếu \(r=0\), thuật toán dừng; nếu không, tiếp tục với cặp mới.
+
+Để chứng minh thuật toán kết thúc, chọn variant là số thứ hai của cặp hiện tại. Ở mỗi bước chưa kết thúc, số dư \(r\) thỏa:
+
+\[
+0<r<b.
+\]
+
+Vì \(r\) là số tự nhiên và nhỏ hơn \(b\), variant giảm nghiêm ngặt. Theo nguyên lý thứ tự tốt, không thể có vô hạn bước như vậy. Do đó thuật toán Euclid kết thúc.
+
+Lập luận này chứng minh sự kết thúc. Tính đúng của kết quả \(\gcd(a,b)\) cần thêm một chứng minh riêng về tính bất biến của ước chung khi thay \((a,b)\) bằng \((b,r)\).
+
+## 6. Ứng dụng chứng minh sự tồn tại trong số học
+
+### 6.1. Mọi số nguyên lớn hơn 1 đều có ước nguyên tố
+
+Ta chứng minh rằng với mọi số nguyên \(n>1\), tồn tại một số nguyên tố \(p\) sao cho \(p\mid n\).
+
+**Chứng minh.** Cố định \(n>1\) và xét tập:
+
+\[
+S=\{d\in\mathbb{N}\mid d>1\land d\mid n\}.
+\]
+
+Tập \(S\) không rỗng vì \(n\mid n\), nên \(n\in S\). Theo nguyên lý thứ tự tốt, chọn phần tử nhỏ nhất \(d\in S\).
+
+Ta chứng minh \(d\) là số nguyên tố. Nếu \(d\) không nguyên tố, do \(d>1\), tồn tại hai số nguyên \(a,b\) sao cho:
+
+\[
+d=ab,\qquad 1<a<d,\qquad 1<b<d.
+\]
+
+Vì \(d\mid n\), tồn tại \(k\in\mathbb{Z}\) sao cho \(n=dk\). Thay \(d=ab\):
+
+\[
+n=abk=a(bk).
+\]
+
+Do đó \(a\mid n\), và \(1<a<d\), nên \(a\in S\) nhỏ hơn \(d\). Điều này mâu thuẫn với việc \(d\) là phần tử nhỏ nhất của \(S\).
+
+Vậy \(d\) phải là số nguyên tố và \(d\mid n\). \(\square\)
+
+Chứng minh này là ví dụ điển hình của việc tạo một tập ứng viên, chứng minh tập không rỗng rồi chọn ứng viên nhỏ nhất để loại trừ khả năng nó còn có cấu trúc đơn giản hơn.
+
+### 6.2. Dạng tổng quát của lập luận tối tiểu
+
+Nhiều chứng minh số học có cấu trúc tương tự:
+
+- Tạo tập các đối tượng thỏa điều kiện cần nghiên cứu.
+- Dùng nguyên lý thứ tự tốt để chọn đối tượng có kích thước hoặc giá trị nhỏ nhất.
+- Giả sử đối tượng đó chưa có tính chất mong muốn.
+- Phân rã hoặc biến đổi nó để tạo một đối tượng nhỏ hơn nhưng vẫn thuộc tập.
+- Mâu thuẫn với tính nhỏ nhất.
+
+Điều cần kiểm tra cẩn thận là đối tượng mới phải thực sự thuộc tập ban đầu. Nếu bước biến đổi làm mất một điều kiện của tập, mâu thuẫn không hợp lệ.
+
+## 7. Cách trình bày một chứng minh bằng phần tử nhỏ nhất
+
+Một bài chứng minh dùng nguyên lý thứ tự tốt thường có thể trình bày theo mẫu:
+
+    Giả sử mệnh đề cần chứng minh sai.
+    Xét C là tập tất cả các số tự nhiên là phản ví dụ.
+    Vì có phản ví dụ nên C không rỗng.
+    Theo nguyên lý thứ tự tốt, C có phần tử nhỏ nhất m.
+    Từ tính nhỏ nhất, mọi số tự nhiên nhỏ hơn m đều không phải phản ví dụ.
+    Dùng giả thiết và các trường hợp nhỏ hơn để suy ra m cũng không phải phản ví dụ.
+    Mâu thuẫn với m thuộc C.
+    Vậy mệnh đề ban đầu đúng.
+
+Trước khi kết luận, hãy kiểm tra:
+
+- Phản ví dụ được giả sử có thuộc \(\mathbb{N}\) không?
+- Tập phản ví dụ có thực sự không rỗng theo giả sử không?
+- Đã chọn phần tử nhỏ nhất của đúng tập đó chưa?
+- Mọi trường hợp nhỏ hơn có nằm trong miền mà giả thiết cho phép sử dụng không?
+- Đối tượng được tạo ra cuối cùng có thỏa tất cả điều kiện để thuộc tập phản ví dụ không?
+
+## 8. Những nhầm lẫn thường gặp
+
+- **Quên điều kiện tập không rỗng:** nguyên lý không khẳng định tập rỗng có phần tử nhỏ nhất.
+- **Nhầm tập con của \(\mathbb{N}\) với tập con của \(\mathbb{Z}\):** nguyên lý thứ tự tốt không áp dụng trực tiếp cho mọi tập số nguyên.
+- **Nhầm phần tử nhỏ nhất với phần tử tối tiểu:** trong thứ tự bộ phận, một tập có thể có nhiều phần tử tối tiểu mà không có phần tử nhỏ nhất.
+- **Chọn sai miền:** tập ứng viên phải là tập con của số tự nhiên theo thứ tự thông thường.
+- **Không chứng minh tập phản ví dụ không rỗng:** nếu không có phản ví dụ thì không thể chọn phần tử nhỏ nhất theo cách lập luận đó; khi ấy mệnh đề đã đúng.
+- **Không tạo được mâu thuẫn:** chỉ chọn phản ví dụ nhỏ nhất chưa đủ; cần dùng giả thiết hoặc cấu trúc bài toán để chứng minh nó không thể là phản ví dụ.
+- **Dùng đại lượng giảm không thuộc số tự nhiên:** một đại lượng thực dương có thể giảm vô hạn mà không chạm 0, chẳng hạn dãy \(1,\frac12,\frac14,\ldots\). Muốn dùng nguyên lý thứ tự tốt, variant phải thuộc \(\mathbb{N}\).
+- **Chỉ chứng minh kết thúc mà kết luận thuật toán đúng:** kết thúc và tính đúng đắn của kết quả là hai thuộc tính cần lập luận riêng.
+
+## 9. Tự kiểm tra
+
+1. Phát biểu nguyên lý thứ tự tốt của số tự nhiên bằng lời và bằng ký hiệu.
+2. Vì sao tập rỗng không có phần tử nhỏ nhất?
+3. Tập \(\{5,8,11,14,\ldots\}\) có phần tử nhỏ nhất không? Vì sao?
+4. Vì sao tập \(\{q\in\mathbb{Q}\mid 0<q<1\}\) không có phần tử nhỏ nhất?
+5. Trong chứng minh bằng phản ví dụ nhỏ nhất, tại sao cần chứng minh tập phản ví dụ không rỗng?
+6. Nêu hai giả thiết của quy nạp toán học và giải thích cách suy ra chúng từ nguyên lý thứ tự tốt.
+7. Vì sao một variant là số thực dương nhưng giảm nghiêm ngặt chưa đủ để chứng minh vòng lặp kết thúc?
+8. Trong chứng minh mọi số nguyên lớn hơn 1 có ước nguyên tố, tại sao ước \(d\) được chọn nhỏ nhất phải là số nguyên tố?
+
+**Gợi ý trả lời:**
+
+1. Mọi tập con không rỗng của \(\mathbb{N}\) đều có một phần tử nhỏ hơn hoặc bằng mọi phần tử khác trong tập.
+2. Vì tập rỗng không chứa phần tử nào để chọn làm phần tử nhỏ nhất.
+3. Có, phần tử nhỏ nhất là 5.
+4. Với mọi \(q\) trong tập, \(q/2\) vẫn thuộc tập và nhỏ hơn \(q\), nên không có phần tử nhỏ nhất.
+5. Để có thể áp dụng nguyên lý thứ tự tốt và chọn một phản ví dụ nhỏ nhất.
+6. Cơ sở quy nạp và bước quy nạp; nếu có phản ví dụ thì chọn phản ví dụ nhỏ nhất, rồi dùng bước quy nạp để tạo mâu thuẫn.
+7. Vì có thể tồn tại dãy thực dương giảm vô hạn nhưng không chạm 0; nguyên lý thứ tự tốt áp dụng cho số tự nhiên.
+8. Nếu \(d\) hợp số thì có ước \(a\) với \(1<a<d\), và \(a\) cũng chia hết \(n\), trái với tính nhỏ nhất của \(d\).
+
+## 10. Kết nối với các chủ đề tiếp theo
+
+Nguyên lý thứ tự tốt cung cấp một cách nhìn thống nhất về quy nạp, phản ví dụ nhỏ nhất và lập luận giảm dần. Quy nạp chứng minh một tính chất được duy trì từ trường hợp đầu; nguyên lý thứ tự tốt cho phép chọn trường hợp sai nhỏ nhất để tạo mâu thuẫn; còn lập luận giảm dần chứng minh một quá trình không thể kéo dài vô hạn khi đại lượng đo thuộc số tự nhiên.
+
+Trong khoa học máy tính, các ý tưởng này xuất hiện khi chứng minh thuật toán kết thúc, phân tích thuật toán đệ quy, xác lập sự tồn tại của cấu trúc nhỏ nhất và xây dựng bất biến. Khi áp dụng, hãy xác định đúng tập ứng viên hoặc variant, chứng minh nó thuộc \(\mathbb{N}\), rồi dùng tính chất thứ tự tốt một cách rõ ràng.

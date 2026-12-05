@@ -1,592 +1,406 @@
 # Ký hiệu tiệm cận với nhiều tham số
 
-Nhiều thuật toán xử lý đầu vào có hơn một kích thước độc lập. Một thuật toán trên đồ thị phụ thuộc vào số đỉnh \(V\) và số cạnh \(E\); thuật toán trên ma trận chữ nhật phụ thuộc vào số hàng \(n\) và số cột \(m\); một dịch vụ tìm kiếm có thể phụ thuộc vào số bản ghi \(n\) và số truy vấn \(q\). Nếu gộp tất cả thành một biến mà không nêu quan hệ giữa chúng, ta có thể làm mất thông tin quan trọng về chi phí.
+Trong nhiều bài toán, kích thước đầu vào không thể mô tả bằng một số duy nhất. Một đồ thị có số đỉnh \(V\) và số cạnh \(E\); một phép nhân ma trận có các chiều \(r\), \(s\), \(t\); một thuật toán xử lý văn bản có độ dài văn bản \(n\), độ dài mẫu \(m\); một danh sách chuỗi có số phần tử \(n\) và tổng độ dài nội dung \(S\). Nếu gộp tất cả thành một biến mà không nói rõ quan hệ giữa chúng, ta có thể che khuất nguồn chi phí chính hoặc đưa ra một kết luận chỉ đúng trong một số trường hợp.
 
-Ký hiệu tiệm cận với nhiều tham số cho phép mô tả thời gian và bộ nhớ theo từng đại lượng độc lập. Bài học này trình bày cách đọc và chứng minh các cận \(O\), \(\Omega\), \(\Theta\), \(o\), \(\omega\) cho hàm nhiều biến; cách xác định miền đầu vào hợp lệ; và cách rút gọn biểu thức khi có quan hệ đã biết giữa các tham số.
+Ký hiệu tiệm cận với nhiều tham số giúp biểu diễn thời gian và bộ nhớ theo từng chiều của đầu vào. Nó cũng buộc người phân tích nêu rõ các tham số độc lập hay có quan hệ ràng buộc, tham số nào được xem là cố định và cận được yêu cầu phải đúng đồng đều trên miền đầu vào nào.
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, mục tiêu là đánh giá thuật toán theo quy mô dữ liệu thực tế. Việc giữ riêng các tham số như \(V,E,n,m,q\) giúp ta nhận ra thuật toán tốn chi phí ở phần nào, so sánh dữ liệu thưa với dữ liệu dày, và tránh kết luận sai khi một tham số tăng nhanh hơn tham số còn lại.
+Bài học thuộc chương **Ký hiệu tiệm cận** của học phần phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán. Sau bài học, người học có thể:
+
+- Nhận diện các tham số độc lập mô tả quy mô đầu vào.
+- Phát biểu cận \(O\), \(\Omega\), \(\Theta\) cho hàm có nhiều biến.
+- Giải thích vai trò của miền đầu vào, quan hệ ràng buộc và chế độ tăng của các tham số.
+- Rút gọn biểu thức tiệm cận khi có căn cứ về quan hệ giữa các tham số.
+- Phân tích thuật toán trên đồ thị, ma trận, văn bản và cấu trúc dữ liệu có nhiều kích thước.
+- Phân biệt tham số cố định với tham số tăng theo đầu vào và tránh kết luận sai về tính đa thức.
 
 ## 1. Vì sao cần nhiều tham số?
 
-Kích thước đầu vào không phải lúc nào cũng được mô tả đầy đủ bằng một số \(n\). Một thể hiện bài toán có thể chứa nhiều thành phần mà kích thước thay đổi độc lập.
+Ký hiệu \(T(n)\) rất tiện khi đầu vào có một thước đo tự nhiên, chẳng hạn số phần tử của mảng. Nhưng nhiều cấu trúc dữ liệu có hơn một chiều:
 
-| Bài toán hoặc cấu trúc | Các tham số thường dùng | Ý nghĩa |
+| Bài toán | Tham số | Công việc có thể phụ thuộc vào |
 |---|---|---|
-| Đồ thị | \(V,E\) | Số đỉnh và số cạnh |
-| Ma trận chữ nhật | \(n,m\) | Số hàng và số cột |
-| Tìm kiếm nhiều truy vấn | \(n,q\) | Số phần tử dữ liệu và số truy vấn |
-| Chuỗi có độ dài thay đổi | \(n,L\) | Số chuỗi và độ dài tối đa hoặc tổng độ dài |
-| Dữ liệu nén | \(m,N\) | Kích thước biểu diễn nén và kích thước sau giải nén |
-| Thuật toán trên số lớn | \(n,b\) | Số toán hạng và số bit mỗi toán hạng |
+| Duyệt đồ thị | \(V\): số đỉnh, \(E\): số cạnh | Cả số đỉnh và số cạnh |
+| Nhân ma trận \(r\times s\) với \(s\times t\) | \(r,s,t\) | Số phép nhân và cộng theo ba chiều |
+| Tìm mẫu trong văn bản | \(n\): độ dài văn bản, \(m\): độ dài mẫu | Cả văn bản và mẫu |
+| Xử lý mảng chuỗi | \(n\): số chuỗi, \(S\): tổng độ dài | Số phần tử và số ký tự |
+| Thuật toán trên bảng | \(r\): số hàng, \(c\): số cột | Số ô \(rc\), đôi khi từng chiều riêng |
 
-Ví dụ, hai đồ thị có cùng \(V=10.000\) đỉnh nhưng số cạnh có thể rất khác. Một đồ thị thưa có số cạnh tỷ lệ với \(V\), trong khi đồ thị dày có thể có số cạnh tỷ lệ với \(V^2\). Nếu chỉ ghi chi phí theo \(V\), ta không còn thấy sự khác biệt này.
+Ví dụ, hai đồ thị có cùng \(V=1.000\) đỉnh nhưng một đồ thị có 1.200 cạnh và đồ thị kia có gần nửa triệu cạnh sẽ tạo ra khối lượng công việc khác nhau cho thuật toán duyệt danh sách kề. Chỉ viết \(T(V)\) có thể khiến ta bỏ qua ảnh hưởng của mật độ cạnh.
 
-Tương tự, ma trận \(100\times 10.000\) và ma trận \(1.000\times 1.000\) có cùng số ô nhưng hình dạng khác nhau. Với một phép toán xử lý theo từng hàng hoặc từng cột, việc giữ riêng \(n\) và \(m\) có thể giúp mô tả chính xác hơn.
+Khi một thuật toán có hai vòng lặp lồng nhau, vòng ngoài chạy \(n\) lần và vòng trong chạy \(m\) lần, số lần thực hiện thân vòng lặp là \(nm\). Biểu thức \(T(n,m)=\Theta(nm)\) giữ được thông tin về cả hai tham số. Chỉ có thể rút gọn thành \(\Theta(n^2)\) nếu có căn cứ cho rằng \(m=\Theta(n)\).
 
-## 2. Hàm chi phí nhiều biến
+## 2. Hàm chi phí nhiều biến và miền đầu vào
 
-Với một tham số, ta thường viết \(T(n)\). Khi có hai tham số độc lập, ta viết:
-
-\[
-T(n,m)
-\]
-
-Với ba tham số:
+Một hàm nhiều biến có dạng:
 
 \[
-T(n,m,q)
+T:\mathcal{D}\rightarrow\mathbb{R}_{\geq0},
+\qquad
+T(x_1,x_2,\ldots,x_d)
 \]
 
-Mỗi tham số mô tả một khía cạnh của đầu vào. Hàm chi phí nhận một bộ giá trị tham số và trả về số thao tác, thời gian hoặc lượng bộ nhớ theo mô hình đang xét.
-
-Ví dụ:
+Trong đó \(\mathcal{D}\) là miền các bộ tham số hợp lệ. Miền này rất quan trọng vì các tham số thường có ràng buộc. Với đồ thị đơn vô hướng:
 
 \[
-T(n,m)=3nm+4n+2m+7
+V\geq1,\qquad
+0\leq E\leq\frac{V(V-1)}{2}
 \]
 
-Biểu thức này có thể mô tả một thuật toán cần xử lý mọi cặp giữa \(n\) phần tử và \(m\) phần tử, đồng thời thực hiện thêm hai lượt duyệt tuyến tính.
+Vì vậy \(V\) và \(E\) không phải hai số tự nhiên hoàn toàn tùy ý. Với phép nhân ma trận, ba chiều \(r,s,t\) phải là số nguyên dương và kích thước ma trận đầu vào lần lượt là \(rs\) và \(st\).
 
-Khi phân tích, cần giữ nguyên các biến cho đến khi biết quan hệ giữa chúng. Không tự thay \(m=n\), \(m\leq n\) hoặc \(m=O(n)\) nếu đề bài và cấu trúc dữ liệu không bảo đảm điều đó.
+Khi phát biểu cận tiệm cận, cần nêu cách các tham số tăng. Có hai tình huống thường gặp:
 
-### Tham số độc lập và tham số có ràng buộc
+1. **Các tham số cùng tăng:** chẳng hạn \(n\rightarrow\infty\) và \(m\rightarrow\infty\). Cận phải đúng khi từng tham số vượt ngưỡng tương ứng.
+2. **Một tham số tăng, các tham số còn lại nằm trong miền cho phép:** chẳng hạn \(V\rightarrow\infty\), còn \(E\) có thể nhận mọi giá trị hợp lệ từ 0 đến \(V(V-1)/2\). Khi đó, cận được xét đồng đều trên các giá trị \(E\) hợp lệ.
 
-Hai tham số có thể độc lập, hoặc có quan hệ do định nghĩa bài toán.
+Một cách tổng quát là chỉ rõ miền hoặc chế độ \(R\) đang xét. Với hai hàm không âm \(f\) và \(g\), ta viết:
 
-- Với ma trận chữ nhật, \(n\) và \(m\) thường có thể thay đổi độc lập.
-- Với đồ thị đơn vô hướng có \(V\) đỉnh, số cạnh thỏa \(0\leq E\leq V(V-1)/2\).
-- Với cây có \(V\) đỉnh, số cạnh luôn là \(E=V-1\).
-- Với \(q\) truy vấn trên tập dữ liệu có \(n\) phần tử, không có ràng buộc tổng quát nào buộc \(q\) phải bằng hoặc nhỏ hơn \(n\).
+\[
+f=O_R(g)
+\]
 
-Miền các bộ tham số có thể xuất hiện được gọi là miền đầu vào hợp lệ. Các kết luận tiệm cận phải đúng trên miền này. Nếu bỏ qua ràng buộc, ta có thể chứng minh một cận yếu hơn cần thiết hoặc dùng một phép rút gọn không hợp lệ.
+nếu tồn tại hằng số \(c>0\) và ngưỡng đủ lớn sao cho trên mọi bộ tham số thuộc chế độ \(R\) sau ngưỡng đó:
 
-## 3. Định nghĩa \(O\), \(\Omega\), \(\Theta\) cho hai tham số
+\[
+f(\mathbf{x})\leq c\,g(\mathbf{x})
+\]
 
-Giả sử \(f(n,m)\) và \(g(n,m)\) không âm trên miền đầu vào đang xét. Ta nói:
+Tương tự, \(f=\Omega_R(g)\) nếu tồn tại \(c>0\) sao cho \(f(\mathbf{x})\geq c\,g(\mathbf{x})\), và \(f=\Theta_R(g)\) nếu đồng thời có cận trên và cận dưới như vậy. Hằng số \(c\) không được phụ thuộc vào các tham số đang tăng; nó có thể phụ thuộc vào mô hình tính toán và những hằng số cố định đã nêu trong chế độ \(R\).
+
+Nếu tất cả tham số cùng tăng độc lập theo nghĩa từng tọa độ, có thể viết rõ:
 
 \[
 f(n,m)=O(g(n,m))
 \]
 
-nếu tồn tại các hằng số \(C>0\), \(n_0\), \(m_0\) sao cho:
+nếu tồn tại \(c,n_0,m_0>0\) sao cho với mọi cặp hợp lệ \(n\geq n_0\), \(m\geq m_0\):
 
 \[
-0\leq f(n,m)\leq Cg(n,m)
+0\leq f(n,m)\leq c\,g(n,m)
 \]
 
-với mọi cặp \((n,m)\) hợp lệ thỏa \(n\geq n_0\) và \(m\geq m_0\).
+Định nghĩa tương tự áp dụng cho \(\Omega\) và \(\Theta\). Tuy nhiên, nếu \(m\) không nhất thiết tăng, không nên ngầm dùng định nghĩa “cả \(n\) và \(m\) đều tiến đến vô hạn”. Hãy phát biểu cận đồng đều theo \(n\) và mọi \(m\) hợp lệ, hoặc giới hạn miền theo quan hệ đã biết.
 
-Điểm quan trọng là **một hằng số \(C\) phải dùng chung cho mọi cặp tham số trong miền đang xét**. \(C\) không được tăng theo \(n\) hoặc \(m\).
+## 3. Ý nghĩa của O, Ω và Θ trong nhiều tham số
 
-Tương tự:
+Ba ký hiệu tiệm cận vẫn giữ ý nghĩa quen thuộc:
+
+- \(O(g)\): cận trên tiệm cận, hàm chi phí không tăng nhanh hơn \(g\) quá một hệ số hằng số trong chế độ đã nêu.
+- \(\Omega(g)\): cận dưới tiệm cận, hàm chi phí ít nhất cùng bậc với \(g\).
+- \(\Theta(g)\): cận chặt, có cả cận trên và cận dưới cùng bậc.
+
+Điểm cần chú ý là hàm \(g\) cũng có thể chứa nhiều tham số. Ví dụ:
 
 \[
-f(n,m)=\Omega(g(n,m))
+T(n,m)=\Theta(nm+n+m)
 \]
 
-nếu tồn tại \(c>0\), \(n_0\), \(m_0\) sao cho:
+Nếu \(n,m\geq1\), tích \(nm\) không nhỏ hơn \(n\) hoặc \(m\), nên:
 
 \[
-f(n,m)\geq cg(n,m)
+T(n,m)=\Theta(nm)
 \]
 
-trên phần miền hợp lệ tương ứng.
+Nhưng nếu một tham số có thể bằng 0, phép rút gọn trên không còn đúng tại các trường hợp biên. Chẳng hạn vòng lặp ngoài chạy \(n\) lần và vòng trong chạy \(m\) lần có thể thực hiện 0 lần nếu \(m=0\), trong khi chi phí khởi tạo hoặc kiểm tra vẫn có thể tỷ lệ với \(n\). Khi đó biểu thức đầy đủ như \(\Theta(n+nm)\) phản ánh rõ hơn chi phí điều khiển.
 
-Ta có:
+### 3.1. Cận trên và cận dưới không tự động giống nhau
 
-\[
-f(n,m)=\Theta(g(n,m))
-\]
+Nếu đã chứng minh \(T(n,m)=O(nm)\), ta chỉ biết đây là cận trên. Muốn viết \(\Theta(nm)\), cần chứng minh thuật toán thực sự thực hiện ít nhất một số thao tác tỷ lệ với \(nm\) trên chế độ đầu vào đang xét.
 
-khi đồng thời \(f(n,m)=O(g(n,m))\) và \(f(n,m)=\Omega(g(n,m))\). Khi đó, hai hàm có cùng bậc tăng trưởng trên miền tham số đang xét.
+Ví dụ, một thuật toán có hai vòng lặp nhưng vòng trong có thể dừng sớm. Cận trên có thể là \(O(nm)\), nhưng nếu vòng trong chỉ chạy một lần cho mọi đầu vào thì thời gian thực tế có thể là \(\Theta(n)\). Số vòng lặp tối đa không đủ để chứng minh cận dưới.
 
-Các định nghĩa này mở rộng trực tiếp từ một biến sang nhiều biến. Sự khác biệt nằm ở việc phải nêu rõ miền đầu vào và cách các tham số được phép tăng.
+## 4. Giữ riêng tham số hay gộp thành một kích thước?
 
-Định nghĩa với các ngưỡng riêng \(n_0,m_0\) ở trên dùng cách hiểu **cả hai tham số cùng đủ lớn**: ta xét mọi cặp hợp lệ nằm trong miền \(n\geq n_0,\ m\geq m_0\). Nếu muốn bao gồm cả trường hợp một tham số vẫn nhỏ trong khi tham số khác tăng, có thể chọn miền theo tổng kích thước, chẳng hạn yêu cầu \(n+m\geq N_0\), rồi phát biểu cận trên cho mọi cặp hợp lệ trong miền đó. Đây là hai cách xét khác nhau; cần nói rõ cách nào đang dùng.
+Có thể định nghĩa một thước đo tổng hợp, chẳng hạn \(N=n+m\), rồi biểu diễn thời gian theo \(N\). Cách này phù hợp khi mục tiêu là phân tích theo tổng kích thước đầu vào. Tuy nhiên, nó có thể làm mất thông tin về cấu trúc của bài toán.
 
-Một lựa chọn khác là cố định một tham số, ví dụ \(m=m^\star\), rồi cho \(n\) tăng. Khi đó ta đang phân tích một lát cắt của hàm nhiều biến; hằng số trong cận theo \(n\) có thể phụ thuộc vào \(m^\star\). Không được tự động chuyển kết quả trên lát cắt này thành cận đồng nhất cho mọi \(m\).
-
-### Ví dụ chứng minh một cận hai biến
-
-Xét:
+Với \(n,m\geq1\):
 
 \[
-f(n,m)=3nm+4n+2m+7
-\]
-
-Trên miền \(n,m\geq 1\), ta có:
-
-\[
-n\leq nm,\qquad m\leq nm,\qquad 1\leq nm
+\max(n,m)\leq n+m\leq2\max(n,m)
 \]
 
 Do đó:
 
 \[
-f(n,m)\leq 3nm+4nm+2nm+7nm=16nm
+\Theta(n+m)=\Theta(\max(n,m))
 \]
 
-Mặt khác:
+Hai cách viết này tương đương về bậc tăng. Nhưng \(nm\) không thể được thay bằng một biểu thức chỉ theo \(n+m\) nếu không xác định quan hệ giữa \(n\) và \(m\). Với cùng tổng \(n+m\), tích \(nm\) có thể rất khác nhau:
+
+- \(n=1,m=N-1\) cho \(nm=N-1\).
+- \(n\) và \(m\) gần \(N/2\) cho \(nm\) gần \(N^2/4\).
+
+Vì vậy, thuật toán có thời gian \(\Theta(nm)\) có thể chỉ tuyến tính theo \(N=n+m\) trong trường hợp một chiều cố định, nhưng có thể bậc hai theo \(N\) khi hai chiều cùng cỡ.
+
+Một cách báo cáo tốt là giữ biểu thức nhiều tham số trước, sau đó đưa ra các trường hợp rút gọn khi biết quan hệ giữa chúng.
+
+## 5. Ví dụ 1: duyệt đồ thị theo số đỉnh và số cạnh
+
+Xét đồ thị được biểu diễn bằng danh sách kề. Một thuật toán duyệt toàn bộ đồ thị cần:
+
+- Khởi tạo hoặc kiểm tra trạng thái của \(V\) đỉnh.
+- Duyệt các danh sách kề, trong đó tổng số mục kề tỷ lệ với \(E\) đối với đồ thị có hướng và tỷ lệ với \(2E\) đối với đồ thị vô hướng.
+
+Vì vậy, thời gian duyệt toàn bộ đồ thị là:
 
 \[
-f(n,m)\geq 3nm
+T(V,E)=\Theta(V+E)
 \]
 
-Vì vậy:
+Đối với BFS hoặc DFS bắt đầu từ một đỉnh nguồn, thuật toán chỉ thăm các đỉnh có thể đi tới từ nguồn. Nếu ký hiệu \(V_r,E_r\) là số đỉnh và số cạnh trong phần được thăm, chi phí sát hơn là \(O(V_r+E_r)\). Cận \(\Theta(V+E)\) phù hợp với việc duyệt toàn bộ đồ thị hoặc trường hợp phải xét toàn bộ cấu trúc.
+
+### 5.1. Đồ thị thưa
+
+Đồ thị thưa có số cạnh tỷ lệ với số đỉnh, chẳng hạn:
 
 \[
-f(n,m)=\Theta(nm),\qquad n,m\geq 1
+E=O(V)
 \]
 
-Kết luận này phụ thuộc vào miền \(n,m\geq 1\). Nếu cho phép \(m=0\), biểu thức trở thành \(4n+7\), trong khi \(nm=0\), nên không thể dùng cận \(\Theta(nm)\) trên toàn miền có \(m=0\).
-
-## 4. Ký hiệu \(o\) và \(\omega\) trong nhiều biến
-
-Ngoài cận trên, cận dưới và cận chặt, ta còn dùng các quan hệ tiệm cận chặt:
+Khi đó:
 
 \[
-f(n,m)=o(g(n,m))
+V+E=O(V)
 \]
 
-nếu \(g(n,m)>0\) trên phần miền đủ lớn và tỉ số \(f(n,m)/g(n,m)\) tiến về 0 khi các tham số tăng theo miền đang xét. Với quy ước cả hai tham số cùng tăng, điều này có nghĩa là với mọi \(\varepsilon>0\), tồn tại \(n_0,m_0\) sao cho \(f(n,m)/g(n,m)<\varepsilon\) trên mọi cặp hợp lệ có \(n\geq n_0\), \(m\geq m_0\).
+Vì luôn phải xử lý \(V\) đỉnh trong một lượt duyệt toàn bộ, ta có \(T(V,E)=\Theta(V)\) trong chế độ đồ thị thưa.
 
-Tương tự, nếu \(g(n,m)>0\) trên phần miền đủ lớn:
+### 5.2. Đồ thị dày
+
+Với đồ thị đơn vô hướng, số cạnh tối đa là \(V(V-1)/2\). Đồ thị dày có:
 
 \[
-f(n,m)=\omega(g(n,m))
+E=\Theta(V^2)
 \]
 
-nếu tỉ số \(f(n,m)/g(n,m)\) tiến đến \(+\infty\).
-
-Ví dụ, với \(n,m\geq 1\), đặt:
+Do đó:
 
 \[
-f(n,m)=n+m,\qquad g(n,m)=nm
+T(V,E)=\Theta(V+E)=\Theta(V^2)
 \]
 
-Ta có:
+Hai trường hợp cho thấy biểu thức \(V+E\) hữu ích hơn một kết luận duy nhất \(O(V^2)\): nó giữ được chi phí tuyến tính trên đồ thị thưa và chi phí bậc hai trên đồ thị dày.
+
+### 5.3. Ảnh hưởng của cách biểu diễn
+
+Nếu dùng ma trận kề, để duyệt các láng giềng của một đỉnh, thuật toán có thể phải quét cả hàng gồm \(V\) ô. Duyệt toàn bộ các đỉnh theo cách này thường tốn \(\Theta(V^2)\), bất kể đồ thị thưa hay dày. Cùng một bài toán, mô hình dữ liệu khác nhau dẫn đến biểu thức chi phí khác nhau.
+
+## 6. Ví dụ 2: nhân hai ma trận chữ nhật
+
+Cho ma trận \(A\) có kích thước \(r\times s\) và ma trận \(B\) có kích thước \(s\times t\). Tích \(C=AB\) có kích thước \(r\times t\). Mỗi phần tử:
 
 \[
-\frac{n+m}{nm}=\frac{1}{n}+\frac{1}{m}
+C_{ij}=\sum_{k=1}^{s}A_{ik}B_{kj}
 \]
 
-Nếu cả \(n\) và \(m\) cùng tiến tới vô hạn, tỉ số tiến về 0. Vì vậy:
+Để tính một phần tử, thuật toán chuẩn dùng \(s\) phép nhân và \(s-1\) phép cộng. Có \(rt\) phần tử đầu ra. Vì vậy, số phép nhân là \(rst\), số phép cộng là \(rt(s-1)\), và thời gian số học theo mô hình RAM đơn giản là:
 
 \[
-n+m=o(nm)
+T(r,s,t)=\Theta(rst)
 \]
 
-trên miền mà cả hai tham số cùng tăng không giới hạn.
+với \(r,s,t\geq1\). Nếu chỉ viết \(T(n)=\Theta(n^3)\), ta đã ngầm giả định ba chiều đều bằng \(n\). Với ma trận chữ nhật, giả định đó có thể sai.
 
-Tuy nhiên, nếu chỉ \(n\to\infty\) còn \(m=1\), tỉ số trở thành \(1+1/n\), tiến về 1 chứ không tiến về 0. Điều này cho thấy một phát biểu về giới hạn nhiều biến phải nói rõ hướng hoặc miền mà các tham số tiến tới vô hạn.
-
-## 5. Không được để hằng số phụ thuộc vào tham số chưa cố định
-
-Một lỗi thường gặp là phân tích từng tham số riêng lẻ rồi dùng kết quả đó như một cận đồng nhất.
-
-Xét:
+Dung lượng đầu vào gồm \(rs+st\) phần tử, còn kết quả có \(rt\) phần tử. Nếu cần lưu toàn bộ ba ma trận, bộ nhớ có bậc:
 
 \[
-f(n,m)=mn
+M(r,s,t)=\Theta(rs+st+rt)
 \]
 
-Nếu giữ \(m\) cố định, ta có thể viết \(f(n,m)=O(n)\), với hằng số ẩn bằng \(m\). Nhưng nếu \(m\) cũng được phép tăng tùy ý, không tồn tại một hằng số \(C\) cố định sao cho:
+Nếu tính tại chỗ hoặc ghi kết quả theo khối, nhu cầu bộ nhớ phụ có thể khác; cần nói rõ quy ước tính bộ nhớ.
 
-\[
-mn\leq Cn
-\]
+## 7. Ví dụ 3: hai độ dài trong xử lý văn bản
 
-với mọi \(m\). Muốn bất đẳng thức đúng, cần \(m\leq C\), tức phải có giới hạn trên cố định cho \(m\).
+Giả sử văn bản có \(n\) ký tự và mẫu tìm kiếm có \(m\) ký tự. Thuật toán tìm mẫu ngây thơ thử mẫu tại từng vị trí có thể:
 
-Vì vậy, trên miền \(n,m\geq 1\), cách mô tả đồng nhất là:
-
-\[
-f(n,m)=\Theta(nm)
-\]
-
-Ta có thể viết \(O(n)\) theo \(n\) khi nói rõ \(m\) được giữ cố định, hoặc khi biết \(m\) bị chặn bởi một hằng số. Nếu không, cận đó bỏ sót một phần quan trọng của quy mô đầu vào.
-
-### Ba cách phát biểu cần phân biệt
-
-- **Cận đồng nhất nhiều biến:** một hằng số dùng được cho mọi giá trị tham số hợp lệ đủ lớn.
-- **Cận khi cố định một tham số:** hằng số có thể phụ thuộc vào giá trị tham số được giữ cố định.
-- **Cận theo một quan hệ tăng trưởng:** tham số được ràng buộc, chẳng hạn \(m\leq n\) hoặc \(m=n^2\), và kết quả được xét trên miền đó.
-
-Khi viết báo cáo, nên nêu rõ đang dùng cách hiểu nào.
-
-## 6. Giữ riêng tham số khi đếm vòng lặp
-
-Cách trực tiếp nhất để tạo hàm nhiều biến là đếm số lần thực hiện từng vòng lặp.
-
-### Hai vòng lặp độc lập
-
-~~~python
-def separate_loops(n, m):
-    total = 0
-
-    for i in range(n):
-        total += 1
-
-    for j in range(m):
-        total += 1
-
-    return total
+~~~text
+NaiveSearch(text, pattern):
+    n = length(text)
+    m = length(pattern)
+    for start = 0 to n - m:
+        j = 0
+        while j < m and text[start + j] == pattern[j]:
+            j = j + 1
+        if j == m:
+            report(start)
 ~~~
 
-Vòng đầu thực hiện \(n\) lần, vòng sau thực hiện \(m\) lần. Tổng số thao tác là:
+Giả sử \(1\leq m\leq n\). Có \(n-m+1\) vị trí bắt đầu. Tại mỗi vị trí, vòng trong kiểm tra tối đa \(m\) ký tự. Vì vậy, cận trên là:
 
 \[
-T(n,m)=c_1n+c_2m+c_0
+T(n,m)=O((n-m+1)m)
 \]
 
-với các hằng số dương. Trên miền \(n,m\geq 1\):
+và cũng có thể viết \(O(nm)\). Trong trường hợp xấu nhất, chẳng hạn văn bản và mẫu có các tiền tố dài giống nhau nhưng không khớp ở ký tự cuối, thuật toán có thể kiểm tra gần \(m\) ký tự tại mỗi vị trí, nên cận xấu nhất là:
 
 \[
-T(n,m)=\Theta(n+m)
+T(n,m)=\Theta((n-m+1)m)
 \]
 
-Không thể rút gọn thành \(\Theta(n)\) nếu không có giả định \(m=O(n)\). Nếu \(m\) lớn hơn \(n\) rất nhiều, vòng thứ hai có thể chi phối.
+Nếu \(m>n\), không có vị trí nào để thử và thuật toán có thể kết thúc sau chi phí kiểm tra độ dài, thay vì áp dụng công thức trên.
 
-### Hai vòng lặp lồng nhau
+Các chế độ khác nhau cho kết quả khác nhau:
 
-~~~python
-def nested_loops(n, m):
-    total = 0
+- Nếu \(m\) là hằng số, thời gian xấu nhất là \(\Theta(n)\).
+- Nếu \(m=\Theta(n)\), thời gian xấu nhất là \(\Theta(n^2)\).
+- Nếu \(m=O(\log n)\), cận trên là \(O(n\log n)\).
 
-    for i in range(n):
-        for j in range(m):
-            total += 1
+Một biểu thức hai tham số thể hiện chính xác ảnh hưởng của độ dài mẫu; việc rút gọn chỉ nên thực hiện sau khi nêu quan hệ giữa \(m\) và \(n\).
 
-    return total
-~~~
+## 8. Quan hệ giữa các tham số và phép rút gọn
 
-Vòng trong chạy \(m\) lần cho mỗi lượt của vòng ngoài. Tổng số lượt là:
+Các quan hệ thường gặp có thể giúp đơn giản biểu thức:
 
-\[
-T(n,m)=\Theta(nm)
-\]
-
-Nếu \(n=100\) và \(m=10.000\), thuật toán thực hiện số thao tác tỷ lệ với một triệu. Nếu đổi thành \(n=10.000\), \(m=100\), tích vẫn bằng một triệu. Nhưng hai kích thước riêng vẫn quan trọng nếu chi phí mỗi lượt hoặc cách lưu dữ liệu phụ thuộc vào một chiều cụ thể.
-
-### Vòng lặp có phần việc tuyến tính và phần việc theo cặp
-
-~~~python
-def mixed_work(n, m):
-    total = 0
-
-    for i in range(n):
-        total += 1
-
-    for i in range(n):
-        for j in range(m):
-            total += 1
-
-    return total
-~~~
-
-Ta có:
-
-\[
-T(n,m)=\Theta(n+nm)
-\]
-
-Nếu \(m\geq 1\), thì \(n\leq nm\), nên biểu thức rút gọn thành \(\Theta(nm)\). Nếu \(m\) có thể bằng 0, phần \(n\) vẫn tồn tại và không thể bỏ đi. Đây là ví dụ cho thấy điều kiện trên tham số quyết định phép rút gọn.
-
-## 7. Ví dụ đồ thị: số đỉnh và số cạnh
-
-Đồ thị là ví dụ điển hình của phân tích nhiều tham số. Gọi:
-
-- \(V\): số đỉnh.
-- \(E\): số cạnh.
-
-Với biểu diễn danh sách kề, duyệt BFS hoặc DFS toàn bộ đồ thị cần khởi tạo/đánh dấu các đỉnh và duyệt các danh sách cạnh. Thời gian là:
-
-Ví dụ mã dưới đây giả sử cấu trúc danh sách kề có một mục cho mọi đỉnh, kể cả đỉnh cô lập.
-
-\[
-T(V,E)=O(V+E)
-\]
-
-Nếu duyệt toàn bộ đồ thị, khởi tạo mảng trạng thái thường tốn \(\Theta(V)\), còn mỗi cạnh được xem xét một số lần hằng số, nên tổng thời gian là \(\Theta(V+E)\) theo cách cài đặt phổ biến.
-
-~~~python
-from collections import deque
-
-def bfs_all(adjacency):
-    visited = set()
-    order = []
-
-    for start in adjacency:
-        if start in visited:
-            continue
-
-        queue = deque([start])
-        visited.add(start)
-
-        while queue:
-            vertex = queue.popleft()
-            order.append(vertex)
-
-            for neighbor in adjacency[vertex]:
-                if neighbor not in visited:
-                    visited.add(neighbor)
-                    queue.append(neighbor)
-
-    return order
-~~~
-
-Nếu chỉ chạy BFS từ một đỉnh nguồn, số đỉnh và cạnh thực sự được thăm có thể nhỏ hơn toàn đồ thị. Cận chính xác hơn có thể viết theo \(V_r,E_r\), là số đỉnh và cạnh trong phần được duyệt; cận trên đơn giản vẫn là \(O(V+E)\).
-
-### Vì sao không chỉ viết \(O(V^2)\)?
-
-Với đồ thị đơn, \(E=O(V^2)\), nên:
-
-\[
-V+E=O(V^2)
-\]
-
-Cụ thể, thời gian BFS \(O(V+E)\) cũng có cận trên \(O(V^2)\) trên miền đồ thị đơn. Cận \(O(V^2)\) đúng nhưng có thể quá thô. Với đồ thị thưa có \(E=O(V)\), BFS theo danh sách kề chạy tuyến tính theo \(V\), trong khi \(V^2\) lớn hơn nhiều. Giữ riêng \(E\) thể hiện được lợi thế của biểu diễn danh sách kề.
-
-Với biểu diễn ma trận kề, để tìm các đỉnh kề của một đỉnh, thuật toán phải quét cả hàng gồm \(V\) ô. Khi duyệt \(V\) đỉnh, thời gian thường là:
-
-\[
-T(V,E)=\Theta(V^2)
-\]
-
-trong mô hình quét ma trận, kể cả khi đồ thị có ít cạnh. Do đó, cấu trúc dữ liệu và cách biểu diễn ảnh hưởng trực tiếp đến hàm chi phí nhiều tham số.
-
-### Ràng buộc giữa \(V\) và \(E\)
-
-Với đồ thị đơn vô hướng:
-
-\[
-0\leq E\leq \frac{V(V-1)}{2}
-\]
-
-Với cây:
-
-\[
-E=V-1
-\]
-
-Với đồ thị liên thông đơn vô hướng có ít nhất hai đỉnh:
-
-\[
-V-1\leq E\leq \frac{V(V-1)}{2}
-\]
-
-Trên miền cây, \(V+E=\Theta(V)\). Trên miền đồ thị liên thông, \(V+E=\Theta(E)\). Nhưng với đồ thị tổng quát có thể có nhiều đỉnh cô lập, không thể mặc định \(V=O(E)\).
-
-## 8. Ví dụ ma trận chữ nhật: số hàng và số cột
-
-Xét ma trận \(A\) có \(n\) hàng và \(m\) cột. Số phần tử là \(nm\). Nếu thuật toán đọc hoặc xử lý mỗi ô đúng một lần, thời gian là:
-
-\[
-T(n,m)=\Theta(nm)
-\]
-
-và nếu lưu toàn bộ ma trận, bộ nhớ cần \(\Theta(nm)\) phần tử.
-
-~~~python
-def sum_matrix(matrix, n, m):
-    total = 0
-
-    for row in range(n):
-        for col in range(m):
-            total += matrix[row][col]
-
-    return total
-~~~
-
-Không nên tự giả định ma trận vuông. Nếu \(n=m\), ta có thể thay \(nm\) bằng \(n^2\). Nếu ma trận có 20 hàng và 1.000.000 cột, dùng \(n^2\) sẽ mô tả sai quy mô công việc.
-
-Nếu chỉ biết \(n\leq m\), ta có thể dùng quan hệ đó để suy ra:
-
-\[
-nm\leq m^2
-\]
-
-và do đó \(O(nm)\) cũng là \(O(m^2)\). Nhưng \(O(nm)\) vẫn là mô tả chi tiết hơn vì nó giữ lại kích thước thực của cả hai chiều.
-
-## 9. Ví dụ tiền xử lý và nhiều truy vấn
-
-Một hệ thống có \(n\) bản ghi và nhận \(q\) truy vấn. Giả sử ta xây dựng bảng băm từ các bản ghi một lần, rồi mỗi truy vấn tra cứu một khóa. Với giả định thời gian kỳ vọng hằng số cho thao tác bảng băm:
-
-\[
-T(n,q)=O(n+q)
-\]
-
-Phần \(n\) là chi phí xây dựng chỉ mục, phần \(q\) là chi phí phục vụ các truy vấn.
-
-Nếu dùng tìm kiếm tuyến tính cho từng truy vấn, thời gian có thể là:
-
-\[
-T(n,q)=O(nq)
-\]
-
-Hai công thức mô tả hai chiến lược khác nhau. Nếu chỉ viết theo \(n\), ta không thấy chi phí tăng theo số truy vấn. Nếu chỉ viết theo \(q\), ta không thấy chi phí xây dựng chỉ mục.
-
-Nếu \(q\leq n\), có thể suy ra \(n+q=O(n)\). Nếu \(q\) lớn hơn \(n\) nhiều lần, cận \(O(n+q)\) cho thấy phần phục vụ truy vấn chi phối. Việc rút gọn chỉ hợp lệ khi điều kiện về \(q\) được bảo đảm.
-
-## 10. Rút gọn biểu thức khi biết quan hệ giữa các tham số
-
-Giữ riêng tham số là bước đầu. Sau đó, nếu bài toán có ràng buộc đã biết, ta có thể rút gọn để đưa ra cận phù hợp hơn.
-
-| Quan hệ đã biết | Phép rút gọn có thể dùng | Ví dụ |
+| Quan hệ đã biết | Biểu thức ban đầu | Có thể rút gọn |
 |---|---|---|
-| \(m=O(n)\) | \(n+m=O(n)\) | Số truy vấn không vượt quá một bội số của số bản ghi |
-| \(n=O(m)\) | \(n+m=O(m)\) | Số hàng không lớn hơn một bội số của số cột |
-| \(m=\Theta(n)\) | \(nm=\Theta(n^2)\) | Ma trận có hai chiều cùng bậc |
-| \(m=O(n^2)\) | \(n+m=O(n^2)\) | Đồ thị đơn có \(E=O(V^2)\) |
-| \(m=n-1\) | \(n+m=\Theta(n)\) | Số cạnh của cây |
-| \(m=n^2\) | \(nm=n^3\) | Một thuật toán lồng vòng theo hai kích thước có quan hệ này |
+| \(m=\Theta(n)\) | \(\Theta(nm)\) | \(\Theta(n^2)\) |
+| \(m=O(n)\), \(n\geq1\) | \(O(n^2+nm)\) | \(O(n^2)\) |
+| \(m\leq n^2\), \(n\geq1\) | \(O(n^2+m)\) | \(O(n^2)\) |
+| \(m=O(1)\) | \(O(nm+n)\) | \(O(n)\) |
+| \(m=O(\log n)\) | \(O(nm+n)\) | \(O(n\log n)\) |
+| \(n,m\geq1\) | \(\Theta(n+m)\) | \(\Theta(\max(n,m))\) |
 
-Các quan hệ phải xuất phát từ định nghĩa bài toán, ràng buộc đầu vào hoặc một giả định được công bố. Không được dùng một quan hệ thường gặp như thể nó luôn đúng.
+Lưu ý rằng quan hệ \(m=O(n)\) chỉ cho một cận trên. Muốn thay \(\Theta(nm)\) bằng \(\Theta(n^2)\), cần \(m=\Theta(n)\), tức cả cận trên và cận dưới tuyến tính.
 
-### Cùng một hàm, các đường tăng khác nhau
-
-Xét:
-
-\[
-T(n,m)=nm+n+m
-\]
-
-Trên miền \(n,m\geq 1\), ta có \(T(n,m)=\Theta(nm)\). Nhưng khi xét các cách tăng cụ thể:
-
-- Nếu \(m=1\), thì \(T(n,1)=2n+1=\Theta(n)\).
-- Nếu \(m=n\), thì \(T(n,n)=n^2+2n=\Theta(n^2)\).
-- Nếu \(m=n^2\), thì \(T(n,n^2)=n^3+n^2+n=\Theta(n^3)\).
-
-Các kết quả theo đường tăng không mâu thuẫn với cận nhiều biến. Chúng mô tả hành vi của cùng hàm trên các họ đầu vào cụ thể.
-
-## 11. So sánh hai thuật toán với nhiều tham số
-
-Khi so sánh hai thuật toán, cần dùng cùng các tham số và cùng miền đầu vào.
+### 8.1. Ví dụ rút gọn có điều kiện
 
 Giả sử:
 
 \[
-T_A(n,m)=5(n+m)
+T(n,m)=n^2+nm+m^2
 \]
+
+Nếu \(m=\Theta(n)\), cả ba số hạng đều có bậc \(n^2\), do đó:
 
 \[
-T_B(n,m)=nm
+T(n,m)=\Theta(n^2)
 \]
 
-Thuật toán A có thời gian tuyến tính theo tổng hai kích thước. Thuật toán B xử lý mọi cặp giữa hai tập.
+Nếu \(m=O(1)\), số hạng \(n^2\) chi phối và \(T(n,m)=\Theta(n^2)\).
 
-- Nếu \(n=m=t\), A là \(\Theta(t)\), B là \(\Theta(t^2)\).
-- Nếu \(n=t\), \(m=1\), cả hai là \(\Theta(t)\).
-- Nếu \(n=1\), \(m=t\), cả hai cũng là \(\Theta(t)\).
-- Nếu \(n,m\) đều lớn, tích \(nm\) tăng nhanh hơn tổng \(n+m\).
-
-Không có một kết luận duy nhất về mọi đường tăng nếu chỉ nói thuật toán nào “nhanh hơn” mà không nêu cách các tham số thay đổi. Có thể kết luận B có cận tăng trưởng cao hơn trên miền cả \(n,m\to\infty\), nhưng ở những miền một tham số bị chặn, hai thuật toán có thể cùng bậc.
-
-### So sánh theo miền sử dụng
-
-Trong ứng dụng, miền dữ liệu thường có đặc điểm cụ thể. Ví dụ:
-
-- Đồ thị mạng xã hội có thể rất lớn nhưng tương đối thưa.
-- Một ma trận đặc trưng có thể có số cột lớn hơn nhiều số hàng.
-- Một hệ thống truy vấn có thể nhận \(q\) lớn hơn nhiều số bản ghi do dữ liệu được tra cứu lặp lại.
-
-Phân tích nên phản ánh miền sử dụng đó. Nếu không có thông tin về miền, giữ biểu thức nhiều biến là cách trình bày an toàn và giàu thông tin hơn.
-
-## 12. Cận trên, cận dưới và trường hợp phân tích
-
-Ký hiệu tiệm cận với nhiều tham số vẫn phải gắn với loại phân tích đang thực hiện.
-
-- **Trường hợp xấu nhất:** lấy chi phí lớn nhất trên mọi đầu vào hợp lệ có các tham số đã cho.
-- **Trường hợp tốt nhất:** lấy chi phí nhỏ nhất trong nhóm đầu vào tương ứng.
-- **Trường hợp trung bình:** lấy kỳ vọng theo một phân phối đầu vào đã xác định.
-- **Chi phí khấu hao:** đánh giá tổng chi phí của một chuỗi thao tác và phân bổ cho mỗi thao tác.
-
-Ví dụ, một thuật toán có thể có cận xấu nhất \(O(nm)\), nhưng nếu một điều kiện cho phép dừng sớm, trường hợp tốt nhất có thể là \(O(n+m)\). Khi viết \(T(n,m)\), cần nói rõ đó là hàm thời gian xấu nhất, kỳ vọng hay một đại lượng khác.
-
-Với thuật toán ngẫu nhiên, nếu thời gian kỳ vọng được viết \(O(n+m)\), cần nêu kỳ vọng lấy theo lựa chọn ngẫu nhiên nào hoặc theo phân phối đầu vào nào. Không nên bỏ qua giả định xác suất chỉ vì biểu thức có nhiều tham số.
-
-## 13. Bộ nhớ với nhiều tham số
-
-Phân tích bộ nhớ cũng có thể phụ thuộc nhiều kích thước.
-
-Ví dụ, một thuật toán tạo ma trận kết quả \(n\times m\) cần:
+Nếu \(m=\Theta(n^2)\), số hạng \(m^2\) chi phối và:
 
 \[
-S(n,m)=\Theta(nm)
+T(n,m)=\Theta(n^4)
 \]
 
-Nếu thuật toán chỉ giữ một hàng tạm thời có \(m\) phần tử, bộ nhớ phụ có thể là \(O(m)\). Nếu đổi hướng duyệt để giữ một cột tạm thời, bộ nhớ có thể là \(O(n)\), tùy thuộc vào phép tính và cách tổ chức dữ liệu.
+Nếu không biết quan hệ giữa \(n\) và \(m\), nên giữ biểu thức \(n^2+nm+m^2\). Không thể chọn một số hạng chi phối trên mọi bộ tham số chỉ bằng cách nhìn hình thức.
 
-Với đồ thị danh sách kề, bộ nhớ lưu đồ thị thường là \(O(V+E)\). Với ma trận kề, bộ nhớ là \(O(V^2)\). Hai cách biểu diễn có thể lưu cùng một đồ thị nhưng có mức sử dụng bộ nhớ khác nhau, đặc biệt khi đồ thị thưa.
+## 9. Cộng, nhân và so sánh các cận nhiều tham số
 
-Khi báo cáo không gian, hãy ghi rõ:
+Với các hàm không âm trên cùng miền tham số, những quy tắc cơ bản vẫn áp dụng:
 
-- Tổng bộ nhớ hay bộ nhớ phụ.
-- Có tính vùng chứa đầu vào hay không.
-- Mỗi tham số đại diện cho dữ liệu nào.
-- Có tính ngăn xếp đệ quy, bộ đệm, bảng băm và cấu trúc phụ trợ không.
+**Cộng chi phí tuần tự.** Nếu một chương trình thực hiện hai giai đoạn có chi phí \(O(f)\) và \(O(g)\), tổng chi phí là:
 
-## 14. Quy trình phân tích một thuật toán nhiều tham số
+\[
+O(f)+O(g)=O(f+g)
+\]
 
-Có thể dùng quy trình sau cho mỗi bài toán:
+Không phải lúc nào cũng được bỏ một số hạng. Chỉ bỏ được khi chứng minh số hạng đó không lớn hơn bậc của số hạng còn lại trong miền đang xét.
 
-1. **Liệt kê kích thước độc lập:** ghi rõ số phần tử, số cạnh, số truy vấn, số hàng, số cột, độ dài chuỗi hoặc số bit.
-2. **Xác định miền hợp lệ:** nêu các tham số có thể thay đổi độc lập và các ràng buộc giữa chúng.
-3. **Đếm thao tác theo từng tham số:** phân tích vòng lặp, lời gọi hàm, truy cập cấu trúc dữ liệu và phép toán.
-4. **Viết hàm chi phí nhiều biến:** giữ các tham số riêng, chẳng hạn \(T(V,E)\) hoặc \(T(n,m,q)\).
-5. **Chọn loại cận:** xác định đang cần cận trên, cận dưới, cận chặt, trường hợp xấu nhất hay kỳ vọng.
-6. **Chứng minh trên miền đã nêu:** dùng một hằng số không phụ thuộc vào các tham số đang tăng.
-7. **Rút gọn có điều kiện:** chỉ thay \(m\) bằng \(n\), hoặc gộp \(n+m\), khi có quan hệ đã được bảo đảm.
-8. **Diễn giải theo dữ liệu thực tế:** chỉ ra tham số nào có thể chi phối và điều gì xảy ra khi dữ liệu thưa, dày, rộng hoặc nhiều truy vấn.
+**Vòng lặp lồng nhau.** Nếu vòng ngoài chạy \(f(n,m)\) lần và mỗi lượt thực hiện \(g(n,m)\) công việc, tổng chi phí thường là tích:
 
-Một báo cáo tốt có thể viết:
+\[
+O(f)\cdot O(g)=O(fg)
+\]
 
-> Với đồ thị có \(V\) đỉnh và \(E\) cạnh, thuật toán dùng danh sách kề và duyệt toàn bộ các thành phần liên thông. Mỗi đỉnh được đưa vào hàng đợi tối đa một lần và mỗi danh sách cạnh được quét một số lần hằng số. Do đó thời gian là \(O(V+E)\), bộ nhớ phụ là \(O(V)\) cho trạng thái duyệt và hàng đợi. Cận thời gian được giữ theo cả hai tham số vì đồ thị có thể thưa hoặc dày.
+Điều này cần giả định cận cho vòng trong đúng ở mọi lượt; nếu số lượt hoặc độ dài vòng trong phụ thuộc trạng thái, phải lập tổng thay vì nhân hai cận tùy tiện.
 
-## 15. Những nhầm lẫn thường gặp
+**So sánh theo miền.** Để chứng minh \(f(n,m)=O(g(n,m))\), hãy tìm một hằng số không phụ thuộc \(n,m\) sao cho bất đẳng thức đúng trên toàn miền đã nêu. Một quan hệ đúng khi \(m\leq n\) có thể sai khi \(m\) không bị giới hạn.
 
-- **Gộp tham số quá sớm:** thay \(n,m\) bằng một biến khi chưa có quan hệ giữa chúng có thể che mất cấu trúc chi phí.
-- **Cho rằng \(m\leq n\) luôn đúng:** chỉ dùng quan hệ này nếu đề bài hoặc cấu trúc dữ liệu bảo đảm.
-- **Để hằng số phụ thuộc vào tham số:** một cận đúng khi cố định \(m\) chưa chắc là cận đồng nhất khi \(m\) cũng tăng.
-- **Nhầm cận đúng với cận chặt:** BFS \(O(V^2)\) là đúng trong một số mô hình nhưng thường kém thông tin hơn \(O(V+E)\) với danh sách kề.
-- **Không nêu miền tham số:** kết luận \(\Theta(nm)\) có thể sai nếu một tham số được phép bằng 0 hoặc miền dữ liệu có ràng buộc khác.
-- **So sánh hai thuật toán trên các giả định khác nhau:** phải giữ cùng cách đo kích thước đầu vào và cùng miền hợp lệ.
-- **Chỉ xét thời gian:** bộ nhớ cũng có thể phụ thuộc riêng vào từng tham số và ảnh hưởng đến khả năng mở rộng.
-- **Nhầm cận theo một đường tăng với cận nhiều biến:** kết quả khi \(m=n\) không tự động đúng cho mọi cặp \(n,m\).
+Ví dụ, \(n+m=O(n)\) chỉ đúng nếu \(m=O(n)\). Nếu \(m\) có thể lớn tùy ý so với \(n\), không thể bỏ \(m\). Tương tự, \(n^2+m=O(n^2)\) cần giả định \(m=O(n^2)\).
 
-## 16. Tự kiểm tra
+## 10. Tham số cố định và tham số đầu vào
 
-**Câu 1.** Một thuật toán có hai vòng lặp độc lập, một vòng chạy \(n\) lần và vòng kia chạy \(m\) lần. Độ phức tạp là gì?
+Trong một bài toán, một tham số có thể được giữ cố định khi kích thước đầu vào tăng. Ví dụ, một thuật toán xử lý \(n\) bản ghi, mỗi bản ghi có tối đa \(k\) trường, trong đó \(k\) là một hằng số do định dạng quy định. Khi ấy, \(O(nk)\) có thể rút gọn thành \(O(n)\).
 
-Đáp án: \(\Theta(n+m)\), nếu mỗi lượt có chi phí hằng số.
+Nhưng nếu \(k\) là dữ liệu do người dùng cung cấp và có thể tăng cùng \(n\), thì \(k\) không phải hằng số. Khi đó \(O(nk)\) không thể tự động gọi là tuyến tính theo \(n\).
 
-**Câu 2.** Hai vòng lặp lồng nhau, vòng ngoài chạy \(n\) lần và vòng trong chạy \(m\) lần. Độ phức tạp là gì?
+Một điểm quan trọng khi nói về thời gian đa thức là số mũ phải cố định, không phụ thuộc kích thước đầu vào. Nếu \(k\) cố định, \(O(n^k)\) là đa thức theo \(n\). Nếu \(k\) cũng là tham số đầu vào, biểu thức \(n^k\) nói chung không phải thời gian đa thức theo tổng kích thước đầu vào \(N=n+k\).
 
-Đáp án: \(\Theta(nm)\), nếu phần thân mỗi lượt có chi phí hằng số.
+Vì vậy, khi một đề bài nói “cho \(k\) cố định”, hãy ghi nhận giả định đó trong phân tích. Khi \(k\) thay đổi, phải giữ \(k\) trong hàm chi phí hoặc dùng một khuôn khổ phân tích tham số phù hợp.
 
-**Câu 3.** Có thể kết luận \(n+m=\Theta(n)\) không?
+## 11. Kích thước đầu vào và biểu diễn dữ liệu
 
-Đáp án: chỉ khi có thêm giả định như \(m=O(n)\). Nếu \(n,m\) độc lập, kết luận này không đúng trên toàn miền.
+Hai tham số logic có thể chưa đủ nếu kích thước biểu diễn của phần tử cũng thay đổi. Ví dụ, đồ thị có \(V\) đỉnh và \(E\) cạnh, nhưng nhãn mỗi đỉnh có thể là số nguyên lớn hoặc chuỗi dài. Nếu thuật toán chỉ duyệt cấu trúc liên kết, \(V,E\) có thể đủ; nếu nó so sánh hoặc sao chép nhãn, cần thêm tổng độ dài nhãn \(S\).
 
-**Câu 4.** BFS trên đồ thị dùng danh sách kề có cận thời gian nào theo số đỉnh và số cạnh?
+Một hàm chi phí có thể có dạng:
 
-Đáp án: \(O(V+E)\) cho một lượt duyệt toàn bộ đồ thị; nếu phân tích chính xác số phần được thăm, có thể dùng \(O(V_r+E_r)\).
+\[
+T(V,E,S)=O(V+E+S)
+\]
 
-**Câu 5.** Nếu \(f(n,m)=mn\), có thể viết \(O(n)\) không?
+Trong đó \(V+E\) mô tả thao tác cấu trúc và \(S\) mô tả công việc đọc nội dung nhãn. Nếu nhãn có độ dài cố định, \(S=O(V)\) và có thể rút gọn thành \(O(V+E)\). Nếu nhãn dài biến đổi, không được bỏ \(S\) khi thuật toán thật sự đọc toàn bộ nhãn.
 
-Đáp án: có khi giữ \(m\) cố định, với hằng số phụ thuộc \(m\). Không thể dùng một hằng số chung cho mọi \(m\) không bị chặn. Cận đồng nhất là \(\Theta(nm)\).
+Tương tự, với ma trận chứa số nguyên lớn, số phép nhân theo kích thước ma trận không mô tả toàn bộ chi phí bit nếu độ dài toán hạng cũng tăng. Khi đó cần giữ thêm tham số \(b\) cho số bit của phần tử hoặc nêu một cận theo \(b\).
 
-**Câu 6.** Với \(T(n,m)=nm+n+m\), nếu \(m=n^2\), thời gian theo \(n\) là bao nhiêu?
+## 12. Cách đọc một biểu thức nhiều tham số
 
-Đáp án: \(T(n,n^2)=n^3+n^2+n=\Theta(n^3)\).
+Khi gặp \(T(n,m)=O(nm+n+m)\), hãy diễn giải từng thành phần:
 
-**Câu 7.** Vì sao \(O(V+E)\) thường có ích hơn \(O(V^2)\) cho BFS trên danh sách kề?
+- \(nm\) có thể đến từ một cặp vòng lặp hoặc việc so sánh mọi cặp phần tử.
+- \(n\) có thể đến từ khởi tạo hoặc quét danh sách thứ nhất.
+- \(m\) có thể đến từ đọc hoặc quét danh sách thứ hai.
+- Quan hệ giữa \(n\) và \(m\) quyết định có thể rút gọn biểu thức hay không.
 
-Đáp án: \(O(V+E)\) phản ánh được số cạnh thực tế. Với đồ thị thưa, \(E\) gần tuyến tính theo \(V\), nên cận này thể hiện chi phí nhỏ hơn nhiều so với \(V^2\).
+Biểu thức này không có nghĩa thời gian luôn là tích \(nm\). Nếu \(n,m\geq1\), tích đã chi phối hai số hạng còn lại và có thể viết \(O(nm)\). Nhưng nếu một chiều có thể bằng 0, các chi phí khởi tạo vẫn có thể tồn tại; cần giữ các số hạng thích hợp hoặc tách trường hợp biên.
 
-## 17. Kết nối ký hiệu nhiều tham số với mục tiêu phân tích thuật toán
+Khi một cận được báo cáo, cần biết nó là:
 
-Ký hiệu tiệm cận với nhiều tham số giúp mô tả đúng hình dạng của đầu vào và nguồn phát sinh chi phí. \(V\) và \(E\) cho biết đồ thị có bao nhiêu đỉnh và cạnh; \(n\) và \(m\) cho biết ma trận rộng hay cao; \(n\) và \(q\) cho biết chi phí chuẩn bị dữ liệu và phục vụ truy vấn. Giữ các tham số riêng cho đến khi có ràng buộc rõ ràng giúp kết luận vừa chính xác vừa hữu ích khi quy mô dữ liệu thay đổi.
+- Cận trên cho mọi đầu vào hợp lệ.
+- Cận dưới trong trường hợp xấu nhất hoặc một lớp đầu vào cụ thể.
+- Cận chặt trong một chế độ tăng đã xác định.
+- Cận kỳ vọng theo một phân phối đầu vào hoặc lựa chọn ngẫu nhiên đã nêu.
 
-Khi phân tích, hãy luôn công bố miền tham số, loại cận và giả định về cách các kích thước tăng. Một biểu thức như \(O(nm)\) chỉ có ý nghĩa đầy đủ khi người đọc biết \(n,m\) đại diện cho gì và chúng có thể thay đổi như thế nào. Nhờ đó, kết quả phân tích có thể được dùng để so sánh thuật toán, chọn cấu trúc dữ liệu và dự đoán hành vi trên những dạng đầu vào khác nhau.
+Ký hiệu \(O\), \(\Omega\), \(\Theta\) tự nó không nói đó là trường hợp tốt nhất, xấu nhất hay trung bình. Các thuộc tính đó phải được mô tả riêng.
 
+## 13. Những lỗi thường gặp
+
+- **Gộp tham số quá sớm.** Thay \(n,m\) bằng một biến tổng hợp có thể che mất trường hợp một chiều lớn hơn nhiều chiều kia.
+- **Giả định các tham số cùng cỡ mà không có căn cứ.** Chỉ được thay \(m\) bằng \(n\) khi đề bài hoặc miền đầu vào cho biết quan hệ tương ứng.
+- **Bỏ một số hạng khi chưa chứng minh nó bị chi phối.** \(n+m=O(n)\) không đúng nếu \(m\) có thể lớn hơn \(n\) không giới hạn.
+- **Nhầm cận trên với cận chặt.** Có \(O(nm)\) không đủ để kết luận \(\Theta(nm)\).
+- **Không nêu miền đầu vào.** Đồ thị, ma trận và chuỗi đều có ràng buộc kích thước riêng; các cận cần đúng trên miền hợp lệ.
+- **Dùng hằng số phụ thuộc tham số đang tăng.** Hệ số trong định nghĩa tiệm cận phải độc lập với các tham số biến thiên.
+- **Coi tham số đầu vào là hằng số.** Một \(k\) do người dùng chọn không tự trở thành hằng số chỉ vì công thức viết gọn.
+- **Bỏ qua biểu diễn dữ liệu.** Đếm số đỉnh hoặc số phần tử chưa phản ánh chi phí đọc nhãn dài, số nguyên lớn hoặc chuỗi.
+- **Không phân biệt chế độ tăng.** Cận đồng đều theo mọi \(m\) hợp lệ có thể khác cận khi \(m=\Theta(n)\).
+
+## 14. Quy trình phân tích hàm nhiều tham số
+
+Trước khi kết luận độ phức tạp, hãy làm theo trình tự:
+
+1. Liệt kê mọi tham số có thể thay đổi và giải thích ý nghĩa của từng tham số.
+2. Xác định miền hợp lệ và các ràng buộc giữa tham số.
+3. Chọn mô hình chi phí: phép toán RAM, bit, bộ nhớ, I/O hoặc một tài nguyên cụ thể.
+4. Đếm công việc theo từng tham số, giữ nguyên biểu thức nhiều biến.
+5. Xác định chế độ tăng: tất cả cùng tăng, một tham số tăng đồng đều theo tham số khác, hay một số tham số được cố định.
+6. Chứng minh cận trên và cận dưới riêng nếu muốn kết luận \(\Theta\).
+7. Chỉ rút gọn biểu thức khi quan hệ tham số bảo đảm số hạng bị bỏ không chi phối.
+8. Báo cáo cả biểu thức tổng quát và các trường hợp quan trọng như đầu vào thưa, dày, dài hoặc có kích thước cân bằng.
+
+## 15. Bài tập tự luyện
+
+**Bài 1.** Một thuật toán thực hiện \(n\) vòng lặp bên ngoài và \(m\) vòng lặp bên trong ở mỗi lượt. Hãy viết thời gian theo hai tham số. Nếu \(m=\Theta(n)\), biểu thức rút gọn là gì?
+
+**Gợi ý đáp án:** Có \(nm\) lượt thực hiện thân vòng lặp, nên thời gian là \(\Theta(nm)\) nếu mỗi lượt tốn thời gian hằng số và \(n,m\geq1\). Khi \(m=\Theta(n)\), thời gian trở thành \(\Theta(n^2)\).
+
+**Bài 2.** Một thuật toán duyệt toàn bộ đồ thị bằng danh sách kề có thời gian \(\Theta(V+E)\). Hãy rút gọn trong trường hợp đồ thị thưa \(E=O(V)\) và đồ thị dày \(E=\Theta(V^2)\).
+
+**Gợi ý đáp án:** Với đồ thị thưa, \(V+E=O(V)\), đồng thời chi phí xét \(V\) đỉnh tạo cận dưới tuyến tính nên thời gian là \(\Theta(V)\). Với đồ thị dày, \(E=\Theta(V^2)\) chi phối \(V\), nên thời gian là \(\Theta(V^2)\).
+
+**Bài 3.** Một chương trình có thời gian \(T(n,m)=n^2+nm+m^2\). Hãy xác định bậc khi \(m=\Theta(n)\), khi \(m=O(1)\), và khi \(m=\Theta(n^2)\).
+
+**Gợi ý đáp án:**
+
+- Nếu \(m=\Theta(n)\), cả ba số hạng có bậc \(n^2\), nên \(T=\Theta(n^2)\).
+- Nếu \(m=O(1)\), số hạng \(n^2\) chi phối, nên \(T=\Theta(n^2)\).
+- Nếu \(m=\Theta(n^2)\), số hạng \(m^2\) có bậc \(n^4\), nên \(T=\Theta(n^4)\).
+
+**Bài 4.** Một thuật toán xử lý \(n\) bản ghi, mỗi bản ghi có tối đa \(k\) trường. Khi nào \(O(nk)\) có thể viết thành \(O(n)\)? Vì sao không được làm như vậy khi \(k\) là dữ liệu đầu vào không bị giới hạn?
+
+**Gợi ý đáp án:** Nếu \(k\) là hằng số độc lập với \(n\), ta có \(nk=\Theta(n)\) theo \(n\). Nếu \(k\) có thể tăng cùng đầu vào, hệ số \(k\) không còn là hằng số; thời gian phải giữ dạng \(O(nk)\) hoặc rút gọn dựa trên một quan hệ cụ thể giữa \(k\) và \(n\).
+
+## Kết luận
+
+Ký hiệu tiệm cận với nhiều tham số mô tả đúng hơn những bài toán có nhiều chiều kích thước như đồ thị, ma trận, văn bản và mảng phần tử biến đổi. Một kết luận tiệm cận phải gắn với miền đầu vào, quan hệ giữa các tham số và chế độ tăng đang xét. Hãy giữ các tham số riêng trong quá trình đếm, chứng minh cận trên và cận dưới trên cùng miền, rồi mới rút gọn bằng các quan hệ đã biết. Cách làm này giúp biểu thức độ phức tạp phản ánh đúng nguồn chi phí và tránh đánh giá sai khi quy mô các chiều thay đổi độc lập.

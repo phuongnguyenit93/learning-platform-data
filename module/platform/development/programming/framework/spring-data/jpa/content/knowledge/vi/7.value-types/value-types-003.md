@@ -110,8 +110,8 @@ Ví dụ:
 ```java
 @Embeddable
 public class Coordinates {
-    private Double latitude;
-    private Double longitude;
+    private BigDecimal latitude;
+    private BigDecimal longitude;
 }
 
 @Embeddable
@@ -140,7 +140,7 @@ Khi nhúng `Address`, có thể ghi đè `latitude` và `longitude` như sau:
 private Address deliveryAddress;
 ```
 
-Đường dẫn phải dùng tên thuộc tính Java theo đúng cấu trúc embeddable. Không dùng tên cột SQL ở phần `name`.
+Đường dẫn phải dùng tên thuộc tính Java theo đúng cấu trúc embeddable. Không dùng tên cột SQL ở phần `name`. (Dùng `BigDecimal` cho `latitude`/`longitude` khi cần cấu hình `precision` và `scale` trên `@Column`, vì hai thuộc tính này áp dụng cho cột thập phân chính xác như `DECIMAL`/`NUMERIC`.)
 
 ## 4. Override mapping kế thừa từ @MappedSuperclass
 

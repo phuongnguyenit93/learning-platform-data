@@ -1,361 +1,213 @@
 # Rủi ro dùng đối tượng lớp bao làm khóa đồng bộ
 
-## 1. Khái niệm: synchronized khóa đối tượng, không khóa giá trị số
+## Bối cảnh và mục tiêu
 
-Trong Java, câu lệnh `synchronized (monitor)` đồng bộ dựa trên monitor gắn với **đối tượng được biểu thức trả về**, không dựa trên kết quả `equals` hay ý nghĩa của giá trị bên trong.
+Từ Java 5, **autoboxing** cho phép Java tự chuyển giá trị nguyên thủy thành đối tượng lớp bao, chẳng hạn `int` thành `Integer`; **unboxing** thực hiện chiều ngược lại. Cơ chế này rất hữu ích khi làm việc với generics và collections, nhưng có một hệ quả quan trọng trong lập trình đa luồng: đối tượng lớp bao **không phải lựa chọn an toàn để làm khóa đồng bộ**.
 
-Hai luồng chỉ loại trừ nhau bằng cơ chế này khi chúng dùng cùng một monitor thích hợp cho trạng thái cần bảo vệ.
+Sau bài này, bạn cần có khả năng:
 
-Lớp bao như `Integer`, `Long`, `Boolean` được dùng để biểu diễn giá trị. Không nên dùng các đối tượng ấy làm khóa đồng bộ:
+- Giải thích vì sao `synchronized` phụ thuộc vào **định danh đối tượng** (object identity), không phụ thuộc vào giá trị số hay `equals()`.
+- Nhận diện lỗi khi dùng `Integer`, `Long`, `Boolean`, `Character` và các lớp bao khác làm monitor.
+- Phân tích hai rủi ro khác nhau: **vô tình dùng chung khóa do cache** và **mất bảo vệ do tham chiếu khóa thay đổi**.
+- Thay cách khóa này bằng `private final Object`, `Lock`, API atomic hoặc thao tác đồng thời phù hợp với dữ liệu.
+
+## 1. Monitor khóa một đối tượng cụ thể
+
+Trong Java, lệnh `synchronized (expression)` đánh giá `expression` để lấy một **tham chiếu đối tượng**, rồi lấy monitor của chính đối tượng đó. Hai luồng chỉ chặn nhau khi cùng dùng **một đối tượng thực sự** làm monitor. Hai đối tượng có giá trị bằng nhau nhưng khác định danh không tạo ra cùng một khóa.
 
 ```java
-// Minh họa thiết kế không nên dùng; không phải mẫu đồng bộ an toàn.
-Integer lock = 42;
+Integer a = Integer.valueOf(42);
+Integer b = Integer.valueOf(42);
 
-synchronized (lock) {
-    // Một thao tác cần bảo vệ.
+System.out.println(a.equals(b)); // true: cùng giá trị
+System.out.println(a == b);      // true: cùng tham chiếu do cache Integer
+```
+
+`Integer.valueOf(int)` bảo đảm cache các giá trị từ `-128` đến `127` (và có thể cache thêm giá trị khác). Vì vậy, hai lời gọi ở ví dụ trên trả về cùng một đối tượng. Với các giá trị ngoài phạm vi bảo đảm, không được giả định kết quả `==` là `true` hay `false`. Đây là chi tiết tối ưu hóa và quy ước boxing, **không phải một cơ chế quản lý khóa**.
+
+Các lớp bao biểu diễn *giá trị*. Trong Java hiện đại, các lớp bao kiểu nguyên thủy được xác định là **value-based classes**: mã nguồn không nên dựa vào định danh của chúng để đồng bộ. Trình biên dịch từ JDK 16 có thể cảnh báo khi gặp `synchronized` trên biến có kiểu lớp bao, ví dụ cảnh báo thuộc nhóm `synchronization`.
+
+## 2. Rủi ro thứ nhất: dùng chung monitor ngoài ý muốn
+
+Xem mã xử lý hai tác vụ độc lập:
+
+```java
+void updateOrder(Integer orderId) {
+    synchronized (orderId) { // Không an toàn
+        // Cập nhật đơn hàng
+    }
+}
+
+void updateProfile(Integer profileId) {
+    synchronized (profileId) { // Không an toàn
+        // Cập nhật hồ sơ
+    }
 }
 ```
 
-Tài liệu Java hiện đại mô tả `Integer` là lớp dựa trên giá trị (value-based class) và yêu cầu không dùng instance để đồng bộ. Đồng nhất một giá trị với một khóa có danh tính ổn định là sai trách nhiệm của đối tượng.
+Nếu hai tác vụ nhận ID `42` thông qua autoboxing hoặc `Integer.valueOf(42)`, chúng có thể đang khóa **chính cùng một đối tượng `Integer` được cache**, dù đơn hàng và hồ sơ chẳng liên quan gì đến nhau.
 
-Các ví dụ thay thế trong bài dùng Java 17 trở lên. Chương trình chạy đầy đủ sử dụng khóa riêng và thao tác nguyên tử phù hợp, không dựa vào một cuộc chạy đua dữ liệu để tạo stdout kỳ vọng.
+Hậu quả có thể là:
 
-## 2. Vì sao đây không chỉ là vấn đề cú pháp?
+- **Tranh chấp khóa không cần thiết:** công việc độc lập bị buộc chạy nối tiếp, làm tăng độ trễ.
+- **Phụ thuộc ẩn giữa các thành phần:** thư viện hoặc đoạn mã khác cũng khóa trên đối tượng được chia sẻ có thể chặn tác vụ của bạn.
+- **Tăng nguy cơ deadlock khi lồng nhiều khóa:** sự dùng chung monitor ngoài dự kiến có thể tạo thêm quan hệ chờ giữa các luồng nếu ứng dụng lấy nhiều khóa theo thứ tự khác nhau.
 
-Một biểu thức có kiểu tham chiếu có thể được viết ở vị trí monitor. Nhưng “viết được” hoặc “biên dịch được kèm cảnh báo” không chứng minh đó là một thiết kế đồng bộ đúng.
+Nguy cơ này còn rõ hơn với `Boolean.TRUE`, `Boolean.FALSE` và các lớp bao có thể tái sử dụng đối tượng. Đánh dấu biến `private final Integer lock = Integer.valueOf(42)` **không giải quyết được** vấn đề: `final` giữ nguyên tham chiếu của trường nhưng không biến đối tượng lớp bao thành monitor thuộc quyền sở hữu riêng.
 
-Một khóa phù hợp cần có:
+Đồng thời, tuyệt đối không xây logic đồng bộ dựa trên nhận định “ID lớn sẽ không trùng tham chiếu”. Phạm vi cache có thể khác nhau theo cách cài đặt và cấu hình JVM.
 
-- Danh tính ổn định trong thời gian bảo vệ trạng thái.
-- Phạm vi chia sẻ khớp với dữ liệu cần bảo vệ.
-- Quyền quản lý rõ ràng, tránh vô tình dùng chung với các thành phần không liên quan.
-- Cùng một quy ước khóa cho mọi đường truy cập cần phối hợp.
+## 3. Rủi ro thứ hai: khóa thay đổi sau phép tăng/giảm
 
-Đối tượng lớp bao có thể vi phạm những yêu cầu này ngay cả khi giá trị số của nó trông không thay đổi.
-
-Sự bất biến của `Integer` chỉ nói rằng một đối tượng `Integer` không bị sửa thành một số khác. Nó không làm phép tăng một biến tham chiếu trở thành nguyên tử và không tự bảo vệ những trạng thái khác được truy cập trong khối đồng bộ.
-
-## 3. Rủi ro thứ nhất: cache khiến các phần độc lập dùng chung monitor
-
-Boxing hoặc `valueOf` có thể tái sử dụng đối tượng. Ví dụ với hằng số nguyên nhỏ:
+Ví dụ sau thường xuất hiện khi lập trình viên nhầm đối tượng bao với một biến đếm có thể thay đổi tại chỗ:
 
 ```java
-// Minh họa trong một phương thức.
-Integer lockA = 42;
-Integer lockB = 42;
-
-boolean shared = lockA == lockB;
-```
-
-Với hai hằng `42` trong ví dụ, kết quả so sánh tham chiếu là `true` theo bảo đảm boxing tương ứng của ngôn ngữ.
-
-Nếu hai thành phần dùng `lockA` và `lockB` làm khóa cho các dữ liệu hoàn toàn độc lập, chúng có thể vô tình khóa cùng một monitor:
-
-- Một thành phần đang giữ khóa sẽ chặn thành phần còn lại.
-- Phạm vi phối hợp không còn nằm trong thiết kế của mỗi thành phần.
-- Khi kết hợp thêm các khóa khác, sự phụ thuộc ngoài ý muốn có thể làm cách phân tích chờ đợi và thứ tự lấy khóa phức tạp hơn.
-
-Không cần có một lần cấp phát lớp bao mới ở mọi lời gọi. Bộ nhớ đệm là một phần lý do không thể suy ra quyền sở hữu monitor từ việc vừa boxing một giá trị.
-
-### Không khắc phục bằng cách chọn số lớn
-
-Không nên đổi `42` thành một số ngoài vùng cache phổ biến rồi coi khóa là riêng. Việc không nằm trong một vùng được bảo đảm tái sử dụng không tạo ra một hợp đồng “luôn là đối tượng mới và chỉ mình sở hữu”.
-
-Cũng không dùng constructor lớp bao đã lỗi thời để cố tạo một danh tính riêng. Nếu cần đối tượng có danh tính riêng cho khóa, tạo một đối tượng khóa có mục đích đó, chẳng hạn `new Object()`.
-
-### Khóa theo một mã số nghiệp vụ cũng không tự an toàn
-
-Việc hai mã số bằng nhau về giá trị không bảo đảm mọi đối tượng lớp bao của chúng là cùng một monitor. Ngược lại, cache có thể làm một số giá trị tình cờ dùng chung.
-
-Không thiết kế khóa theo mã bằng cách dựa vào `Integer.valueOf(id)`. Nếu bài toán cần khóa theo khóa nghiệp vụ, phải có cơ chế quản lý danh tính và vòng đời khóa rõ ràng; bộ nhớ đệm lớp bao không đảm nhiệm vai trò đó.
-
-## 4. Rủi ro thứ hai: tăng giá trị làm đổi đối tượng khóa
-
-Đây là một mẫu sai thường gặp:
-
-```java
-// Khai báo minh họa không an toàn, không dùng trong ứng dụng.
-class BrokenCounter {
+public final class UnsafeCounter {
     private Integer count = 0;
 
-    void increment() {
-        synchronized (count) {
+    public void increment() {
+        synchronized (count) { // Sai: khóa dựa trên giá trị hiện tại
+            count++;           // Unbox -> cộng 1 -> box -> gán tham chiếu mới
+        }
+    }
+
+    public int get() {
+        return count;          // Đọc không được đồng bộ
+    }
+}
+```
+
+`Integer` bất biến: `count++` không sửa giá trị bên trong đối tượng hiện tại. Về mặt ý nghĩa, Java thực hiện các bước tương đương `count = Integer.valueOf(count.intValue() + 1)`. Sau khi tăng, `count` trỏ tới đối tượng đại diện cho **một giá trị khác**.
+
+Một lịch thực thi có thể như sau:
+
+1. Luồng A đọc `count = 0`, lấy monitor của đối tượng `Integer(0)` và bắt đầu xử lý.
+2. Luồng A tăng `count` thành `1`; trường `count` giờ có thể trỏ đến `Integer(1)` trong khi A **vẫn giữ monitor của `Integer(0)`**.
+3. Luồng B đọc `count = 1`, lấy monitor của `Integer(1)` và đi vào vùng tưởng là được bảo vệ, dù A chưa thoát vùng đồng bộ.
+4. Hai luồng có thể truy cập cùng trạng thái mà không có một khóa chung; cập nhật có thể bị mất hoặc kết quả đọc bị sai.
+
+Việc đọc/ghi `count` còn có vấn đề về **khả năng nhìn thấy dữ liệu giữa các luồng** (visibility). Không có một monitor ổn định chung hoặc cơ chế đồng bộ tương đương thì không có bảo đảm *happens-before* cần thiết cho trạng thái chia sẻ.
+
+Điểm mấu chốt: `synchronized` lấy monitor từ **đối tượng tại thời điểm vào khối**. Khi trường đang dùng làm biểu thức khóa được gán sang tham chiếu khác, monitor đang giữ không tự chuyển sang đối tượng mới.
+
+## 4. Một số tình huống sai khác
+
+| Cách viết | Vấn đề chính |
+| --- | --- |
+| `synchronized (Integer.valueOf(id))` | Phụ thuộc vào tái sử dụng đối tượng lớp bao; có thể chia sẻ monitor với mã không liên quan. |
+| `synchronized (boxedCount)` rồi `boxedCount++` | Tham chiếu khóa thay đổi, các luồng có thể khóa những đối tượng khác nhau. |
+| `private static final Boolean LOCK = Boolean.TRUE` | `final` không mang lại quyền sở hữu độc quyền; `Boolean.TRUE` có thể được dùng ở khắp ứng dụng. |
+| `synchronized (nullableId)` | Nếu `nullableId == null`, lệnh đồng bộ ném `NullPointerException`; các lớp bao có thể chứa `null`. |
+| `synchronized (Long.valueOf(key))` | Lớp bao `Long` cũng là đối tượng biểu diễn giá trị; danh tính đối tượng không phải hợp đồng khóa. |
+
+Các lỗi này có thể khó tái hiện bằng bài thử tuần tự. Một chương trình chạy “ổn” với ít luồng hoặc một vài giá trị ID không chứng minh được cách đồng bộ là đúng.
+
+## 5. Giải pháp: khóa riêng, ổn định và có quyền sở hữu rõ ràng
+
+Nếu cần bảo vệ **nhiều thao tác** trên trạng thái chung bằng `synchronized`, dùng đối tượng khóa được tạo riêng và giữ nguyên trong suốt vòng đời của chủ sở hữu:
+
+```java
+public final class SafeCounter {
+    private final Object lock = new Object();
+    private int count;
+
+    public void increment() {
+        synchronized (lock) {
             count++;
         }
     }
-}
-```
 
-`count++` không sửa đối tượng `Integer` hiện tại. Nó lấy giá trị nguyên thủy, tăng giá trị và gán một kết quả lớp bao vào biến `count`.
-
-Cách suy nghĩ theo một lần thực thi:
-
-1. Biểu thức `count` được đánh giá để xác định đối tượng monitor cho lần vào khối hiện tại.
-2. Luồng lấy monitor của đối tượng ấy.
-3. Trong khối, `count++` gán một tham chiếu biểu diễn giá trị mới cho trường.
-4. Các lần đánh giá `count` khác có thể chọn một đối tượng monitor khác.
-5. Việc thoát khối hiện tại vẫn nhả monitor đã lấy ở bước trước, không tự chuyển khóa sang đối tượng mới.
-
-Vì các luồng không còn nhất thiết cạnh tranh cùng một monitor, khối `synchronized` không cung cấp sự loại trừ mà người viết định dựa vào. Ngoài ra, việc đọc/ghi chính trường `count` cũng chưa được bảo vệ bởi một giao thức khóa ổn định.
-
-Một lần chạy có thể tình cờ cho kết quả đúng. Một lần khác có thể mất cập nhật hoặc có hành vi phụ thuộc lịch chạy. Không lấy một kết quả tổng cố định của chương trình sai để coi như quy luật.
-
-Đổi thành `Long` hay `Boolean` không giải quyết nguyên nhân. Vấn đề nằm ở việc dùng một đối tượng giá trị có danh tính không được quản lý đúng làm monitor.
-
-## 5. Những cách “sửa” chưa giải quyết đủ vấn đề
-
-### final Integer không tạo quyền sở hữu riêng
-
-```java
-// Minh họa thiết kế vẫn không nên dùng.
-private final Integer lock = 42;
-```
-
-`final` giữ tham chiếu không bị gán lại, nên loại được một dạng đổi monitor. Nó không loại được việc đối tượng ấy do cache chia sẻ với nơi khác và không thay đổi hợp đồng value-based của lớp.
-
-### Đổi kiểu biến thành Object không đổi đối tượng bên dưới
-
-```java
-// Minh họa thiết kế vẫn không đúng mục đích.
-private final Object lock = Integer.valueOf(42);
-```
-
-Kiểu tĩnh `Object` không làm đối tượng `Integer` trở thành một đối tượng khóa riêng mới. Cảnh báo của công cụ có thể thay đổi, nhưng danh tính và vấn đề quyền sở hữu vẫn như cũ.
-
-Cách phù hợp có một khác biệt quan trọng:
-
-```java
-// Minh họa trường khóa riêng.
-private final Object lock = new Object();
-```
-
-Ở đây đối tượng được tạo cho mục đích khóa, không phải tái sử dụng một giá trị số.
-
-### volatile không biến phép tăng thành nguyên tử
-
-Đổi `count` thành `volatile Integer` không làm chuỗi đọc–tăng–gán trở thành một thao tác nguyên tử, cũng không làm các khối đồng bộ trên các đối tượng khác nhau trở thành cùng một monitor.
-
-`volatile` và loại trừ tương hỗ là các cơ chế với mục đích khác nhau. Không dùng một từ khóa bổ sung để bỏ qua việc xác định đúng đối tượng khóa.
-
-### Sửa một đường truy cập là chưa đủ
-
-Nếu `increment` dùng khóa riêng nhưng `get` đọc trường ngoài mọi cơ chế phối hợp, hợp đồng truy cập trạng thái vẫn chưa hoàn chỉnh. Mọi thao tác cần tính nhất quán phải tuân theo cùng giao thức thích hợp.
-
-## 6. Khóa riêng ổn định cho trạng thái của đối tượng
-
-Một bộ đếm có thể dùng:
-
-```java
-// Khai báo minh họa an toàn cho các thao tác được cung cấp.
-final class GuardedCounter {
-    private final Object monitor = new Object();
-    private int value;
-
-    void increment() {
-        synchronized (monitor) {
-            value++;
-        }
-    }
-
-    int get() {
-        synchronized (monitor) {
-            return value;
-        }
-    }
-}
-```
-
-Ba điểm cần nhìn cùng nhau:
-
-- `monitor` là một đối tượng riêng được tạo cho mỗi `GuardedCounter`.
-- Tham chiếu monitor là `private final`, không bị đổi theo giá trị đếm.
-- Cả đọc lẫn tăng `value` dùng cùng monitor.
-
-Biến đếm dùng `int` vì nó là trạng thái số cần cập nhật, không cần lớp bao để làm khóa.
-
-Đây là khóa theo **từng đối tượng counter**. Nếu trạng thái cần bảo vệ là `static` và chia sẻ giữa nhiều instance, các khóa riêng của từng instance không tự phối hợp với nhau. Khi đó cần một khóa có phạm vi chia sẻ phù hợp, chẳng hạn một `private static final Object` dùng nhất quán cho trạng thái tĩnh ấy.
-
-Không công khai monitor hoặc gọi mã bên ngoài không rõ hành vi trong khối khóa nếu thiết kế không yêu cầu. Giữ phạm vi khóa và trách nhiệm bảo vệ dữ liệu rõ ràng giúp việc phân tích dễ hơn.
-
-## 7. Khi thao tác đơn lẻ phù hợp với AtomicInteger
-
-Với một bộ đếm chỉ cần tăng nguyên tử và đọc giá trị, có thể dùng `AtomicInteger`:
-
-```java
-// Minh họa trường và phương thức; cần import java.util.concurrent.atomic.AtomicInteger.
-private final AtomicInteger count = new AtomicInteger();
-
-void increment() {
-    count.incrementAndGet();
-}
-
-int get() {
-    return count.get();
-}
-```
-
-`AtomicInteger` là công cụ đồng thời có hợp đồng cập nhật nguyên tử, không phải lớp bao `Integer` được tự động làm an toàn.
-
-Không cần dùng chính nó làm monitor để tăng một giá trị bằng API nguyên tử. Cũng không suy ra rằng mọi chuỗi nhiều thao tác trên atomic đều là một giao dịch nguyên tử:
-
-```java
-// Minh họa một chuỗi có nhiều bước, không phải thao tác nguyên tử duy nhất.
-if (count.get() < limit) {
-    count.incrementAndGet();
-}
-```
-
-Nếu phải giữ một điều kiện qua nhiều bước hoặc phối hợp nhiều trường, cần một thiết kế đồng bộ phù hợp cho toàn bộ quan hệ đó. Không thay mọi khóa bằng atomic theo thói quen.
-
-## 8. Cảnh báo của công cụ và hợp đồng Java hiện đại
-
-Với `javac` hiện đại, có thể kiểm tra cảnh báo đồng bộ trên lớp dựa trên giá trị bằng nhóm lint `synchronization`.
-
-Lưu ví dụ chẩn đoán sau vào `BoxedMonitorWarning.java`:
-
-```java
-public class BoxedMonitorWarning {
-    private final Integer lock = 42;
-
-    void action() {
+    public int get() {
         synchronized (lock) {
-            System.out.println("diagnostic example");
+            return count;
         }
     }
 }
 ```
 
-Biên dịch bằng JDK 21:
+Thiết kế này có ba đặc điểm quan trọng:
 
-```shell
-javac --release 17 -Xlint:synchronization BoxedMonitorWarning.java
-```
+1. `new Object()` tạo một monitor độc lập, thuộc quyền sở hữu của `SafeCounter`; trường `private` không để mã khác tùy tiện sử dụng khóa.
+2. `final` bảo đảm trường `lock` không bị đổi sang một đối tượng khác sau khi khởi tạo.
+3. Cả thao tác ghi **và đọc** `count` dùng cùng monitor, tạo quan hệ *happens-before* phù hợp để đảm bảo tính nguyên tử của vùng tới hạn và khả năng nhìn thấy cập nhật.
 
-Trình biên dịch cảnh báo về việc đồng bộ trên một instance của value-based class. Ví dụ chỉ dùng để nhận diện thiết kế sai; không cần chạy nó hoặc coi việc chưa thành lỗi biên dịch là một sự chấp thuận.
+Không sử dụng `Integer`, `Long`, `Boolean` hay các đối tượng giá trị tương tự để thay cho `new Object()` trong mẫu này.
 
-Không xử lý cảnh báo bằng cách đổi kiểu biến thành `Object` trong khi vẫn giữ cùng đối tượng lớp bao, và không tắt cảnh báo để tiếp tục dựa vào danh tính của giá trị.
+### Khi chỉ cần bộ đếm: dùng `AtomicInteger`
 
-## 9. Chương trình đầy đủ dùng cách thay thế phù hợp
-
-Lưu vào `BoxedLockRisksDemo.java`:
+Nếu yêu cầu là tăng, giảm hoặc đọc một giá trị nguyên độc lập, `AtomicInteger` (có từ Java 5, vẫn dùng tốt trong Java hiện đại) thường ngắn gọn hơn:
 
 ```java
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class BoxedLockRisksDemo {
-    static final class GuardedCounter {
-        private final Object monitor = new Object();
-        private int value;
+public final class AtomicCounter {
+    private final AtomicInteger count = new AtomicInteger();
 
-        void increment() {
-            synchronized (monitor) {
-                value++;
-            }
-        }
-
-        int get() {
-            synchronized (monitor) {
-                return value;
-            }
-        }
+    public int incrementAndGet() {
+        return count.incrementAndGet();
     }
 
-    static void runWorkers(Runnable action) throws InterruptedException {
-        List<Thread> workers = new ArrayList<>();
-
-        for (int i = 0; i < 4; i++) {
-            Thread worker = new Thread(() -> {
-                for (int step = 0; step < 10_000; step++) {
-                    action.run();
-                }
-            });
-            workers.add(worker);
-        }
-
-        for (Thread worker : workers) {
-            worker.start();
-        }
-        for (Thread worker : workers) {
-            worker.join();
-        }
-    }
-
-    public static void main(String[] args) throws InterruptedException {
-        Integer lockA = 42;
-        Integer lockB = 42;
-        System.out.println("sharedBox=" + (lockA == lockB));
-
-        Integer value = 0;
-        Object before = value;
-        value++;
-        System.out.println("sameAfterIncrement=" + (before == value));
-
-        GuardedCounter guarded = new GuardedCounter();
-        runWorkers(guarded::increment);
-        System.out.println("guarded=" + guarded.get());
-
-        AtomicInteger atomic = new AtomicInteger();
-        runWorkers(atomic::incrementAndGet);
-        System.out.println("atomic=" + atomic.get());
+    public int get() {
+        return count.get();
     }
 }
 ```
 
-Biên dịch và chạy:
+Các thao tác như `incrementAndGet()` cập nhật nguyên tử và có bảo đảm bộ nhớ phù hợp. Tuy nhiên, hai thao tác atomic riêng lẻ **không tự biến một chuỗi nhiều bước thành một giao dịch nguyên tử**; khi cần duy trì bất biến giữa nhiều trường dữ liệu, vẫn phải thiết kế cơ chế đồng bộ cho toàn bộ thao tác.
 
-```shell
-javac --release 17 -encoding UTF-8 BoxedLockRisksDemo.java
-java BoxedLockRisksDemo
+### Khi cập nhật theo từng khóa nghiệp vụ
+
+Nếu mục tiêu chỉ là cập nhật giá trị trong bản đồ theo ID, cân nhắc thao tác nguyên tử được cung cấp bởi `ConcurrentHashMap`, thay vì `synchronized` trên ID đã boxing:
+
+```java
+import java.util.concurrent.ConcurrentHashMap;
+
+public final class Inventory {
+    private final ConcurrentHashMap<Long, Integer> quantities =
+            new ConcurrentHashMap<>();
+
+    public void add(long productId, int delta) {
+        quantities.merge(productId, delta, Integer::sum);
+    }
+
+    public int get(long productId) {
+        return quantities.getOrDefault(productId, 0);
+    }
+}
 ```
 
-Stdout chính xác khi chương trình hoàn tất bình thường:
+Ở đây, `Long` và `Integer` chỉ đóng vai trò **khóa và giá trị dữ liệu** của map; chúng không được dùng làm monitor. `merge` cung cấp thao tác cập nhật nguyên tử tại mục nhập tương ứng, phù hợp với yêu cầu chỉ thay đổi một giá trị. Với các ràng buộc liên quan nhiều mục nhập hoặc nhiều cấu trúc dữ liệu, cần cơ chế điều phối rộng hơn như khóa riêng hoặc `Lock`.
 
-```text
-sharedBox=true
-sameAfterIncrement=false
-guarded=40000
-atomic=40000
-```
+Nếu buộc phải có một monitor riêng cho **mỗi ID**, một bảng ánh xạ `ID -> Object` có thể được xây dựng theo cách an toàn cho luồng. Nhưng phải quản lý vòng đời khóa cẩn thận: **xóa khóa khỏi bảng trong khi vẫn có luồng giữ hoặc đang chờ khóa có thể tạo ra hai monitor khác nhau cho cùng ID**. Vì vậy, chỉ chọn hướng này khi đã thiết kế rõ việc cấp phát, giữ tham chiếu và thu hồi khóa; không lấy trực tiếp đối tượng lớp bao của ID làm monitor.
 
-Cách đọc:
+## 6. Cách rà soát mã nguồn và sửa lỗi
 
-1. Hai phép boxing hằng `42` dùng chung đối tượng trong trường hợp được bảo đảm của ví dụ; đây là bằng chứng về khả năng chia sẻ, không phải cách nên viết khóa.
-2. Tăng biến lớp bao làm biến trỏ tới đối tượng biểu diễn giá trị khác; tham chiếu cũ không tự đổi theo.
-3. Bốn luồng cùng tăng counter bằng khóa riêng ổn định, mỗi luồng `10_000` lần. Sau khi `join` mọi luồng, giá trị là `40_000`.
-4. Cùng bài toán bộ đếm được thực hiện bằng thao tác nguyên tử của `AtomicInteger`.
+Khi gặp `synchronized (someExpression)` hoặc lời gọi `wait()`/`notify()` trên một lớp bao, hãy xác định:
 
-Hai phép so sánh danh tính đầu tiên chỉ dùng để quan sát rủi ro trong bài học; không dùng danh tính lớp bao làm giao thức ứng dụng.
+1. **Kiểu thực sự của đối tượng là gì?** Nếu là `Integer`, `Long`, `Short`, `Byte`, `Boolean`, `Character`, `Float`, `Double`, cần xem đây là dấu hiệu thiết kế sai monitor.
+2. **Ai tạo và sở hữu đối tượng khóa?** Một wrapper có thể được cache hoặc xuất hiện ở nhiều phần của ứng dụng; một khóa riêng nên thuộc về đúng thành phần quản lý trạng thái.
+3. **Tham chiếu có thể thay đổi không?** Kiểm tra `++`, `--`, `+=`, phép gán, tự boxing hoặc các phép biến đổi khác khiến biểu thức khóa trỏ sang đối tượng mới.
+4. **Tất cả đường đọc/ghi có dùng cùng cơ chế không?** Đồng bộ chỉ ở một phương thức không bảo vệ được những phương thức còn lại nếu chúng truy cập cùng dữ liệu mà không phối hợp.
+5. **Có API đồng thời chuyên dụng đơn giản hơn không?** Ưu tiên `AtomicInteger`/`AtomicLong` cho một biến độc lập, `ConcurrentHashMap` cho thao tác map theo key, hoặc khóa riêng cho vùng tới hạn gồm nhiều bước.
 
-Chương trình không dự đoán một kết quả sai cố định cho `BrokenCounter` và không dùng `sleep` để giả lập sự an toàn. Tính đúng của counter đến từ hợp đồng đồng bộ, không từ việc các luồng tình cờ chạy theo một thứ tự thuận lợi.
+Trong code review, một thay đổi từ `synchronized (boxedCounter)` sang `synchronized (new Object())` **ngay bên trong phương thức** cũng là lỗi: mỗi lời gọi lại tạo khóa mới. Đối tượng khóa phải được lưu trong trường dùng chung đúng phạm vi cần bảo vệ, thường là `private final Object lock`.
 
-## 10. Cách rà soát mã và tự luyện
+## 7. Tình huống tự kiểm tra
 
-Khi thấy một biểu thức dùng làm khóa:
+**Tình huống A.** Hai service hoàn toàn độc lập cùng chạy `synchronized (Integer.valueOf(10))`. Chúng có thể chặn nhau không? **Có.** `Integer.valueOf(10)` dùng một đối tượng cache chung, nên hai vùng đồng bộ chia sẻ monitor.
 
-1. Xác định đối tượng thực sự, không chỉ kiểu tĩnh của biến.
-2. Kiểm tra đối tượng có được tạo riêng cho vai trò khóa hay có thể do cache/factory chia sẻ.
-3. Kiểm tra tham chiếu có thể bị gán lại trong quá trình cập nhật hay không.
-4. Liệt kê trạng thái được bảo vệ và mọi đường đọc/ghi cần phối hợp.
-5. Đối chiếu phạm vi instance/static của khóa với phạm vi chia sẻ trạng thái.
-6. Chọn khóa riêng ổn định hoặc một công cụ đồng thời phù hợp với thao tác cần bảo đảm.
+**Tình huống B.** Đổi thành `private final Integer lock = Integer.valueOf(10)` có an toàn không? **Không.** Trường giữ nguyên tham chiếu nhưng đối tượng vẫn có thể bị mã khác sử dụng làm monitor. Thay bằng `private final Object lock = new Object()`.
 
-Bài tập:
+**Tình huống C.** Bộ đếm `Integer` được tăng trong `synchronized (count)` có luôn an toàn khi chỉ có một luồng ghi? **Không thể kết luận.** Các luồng đọc hoặc ghi khác vẫn cần cơ chế đồng bộ nhất quán; tham chiếu khóa sẽ đổi khi giá trị đổi. Nếu thật sự chỉ có một luồng truy cập toàn bộ trạng thái, không có nhu cầu dùng monitor cho bộ đếm ấy.
 
-- Vì sao `private final Integer lock = 42` vẫn không trở thành một khóa riêng đáng tin cậy?
-- Giải thích vì sao `synchronized (count) { count++; }` có thể không buộc hai lần cập nhật dùng cùng monitor.
-- Đổi mẫu sai sang `private final Object monitor = new Object()`, rồi kiểm tra cả phương thức đọc và phương thức ghi.
-- Nếu biến đếm là `static` nhưng mỗi instance có một khóa riêng, thiết kế sai ở quan hệ chia sẻ nào?
-- Vì sao `volatile Integer` không giải quyết phép tăng đọc–sửa–ghi?
-- Khi nào `AtomicInteger.incrementAndGet()` đủ cho yêu cầu, khi nào một chuỗi gồm `get()` rồi tăng vẫn cần thiết kế thêm?
-- Dùng lint để tìm một cảnh báo trên khóa lớp bao, rồi sửa đối tượng khóa thay vì chỉ che cảnh báo bằng kiểu `Object`.
+**Tình huống D.** Cần tăng một bộ đếm được gọi đồng thời từ nhiều luồng, không có bất biến liên quan trường khác. Cách phù hợp là gì? **`AtomicInteger.incrementAndGet()`** là lựa chọn trực tiếp, ngắn gọn.
 
-## Tài liệu đối chiếu
+## Ghi nhớ
 
-- [Java API — Integer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html): đặc tính value-based và yêu cầu không dùng instance để đồng bộ.
-- [Java API — Value-based Classes](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/doc-files/ValueBased.html): giới hạn về danh tính và quyền sở hữu monitor.
-- [Java Language Specification — Synchronization (§17.1)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.1): monitor và loại trừ tương hỗ.
-- [Java Language Specification — Boxing (§5.1.7)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.7): bảo đảm chia sẻ trong trường hợp boxing hằng phù hợp.
-- [Java API — AtomicInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): thao tác cập nhật số nguyên nguyên tử.
+Autoboxing/unboxing là tính năng thiết thực được giới thiệu từ Java 5, nhưng **lớp bao phục vụ biểu diễn giá trị, không phục vụ định danh khóa**. Không đồng bộ trên các đối tượng lớp bao, kể cả khi biến là `final` hoặc mã chạy có vẻ đúng ở một phạm vi giá trị nhất định. Hãy dùng đối tượng monitor riêng, ổn định và đồng nhất giữa mọi đường truy cập, hoặc chọn API đồng thời chuyên dụng theo bài toán.
+
+### Tài liệu tham khảo
+
+- [Java Language Specification — Boxing Conversion, §5.1.7](https://docs.oracle.com/javase/specs/jls/se20/html/jls-5.html#jls-5.1.7): quy định boxing và giới hạn các bảo đảm về định danh.
+- [Java SE 25 — `Integer.valueOf(int)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html): bảo đảm cache từ `-128` đến `127`, có thể cache thêm giá trị khác.
+- [OpenJDK JEP 390 — Warnings for Value-Based Classes](https://openjdk.org/jeps/390): lý do tránh đồng bộ trên lớp bao và cảnh báo của trình biên dịch.

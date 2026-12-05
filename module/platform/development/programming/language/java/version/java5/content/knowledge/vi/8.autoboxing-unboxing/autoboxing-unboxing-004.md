@@ -1,424 +1,278 @@
-# NullPointerException khi unboxing giá trị null
+# NullPointerException khi unboxing giá trị `null`
 
-## 1. Khái niệm: null không chứa một giá trị nguyên thủy
+## 1. Vấn đề: mã biên dịch được nhưng lỗi khi chạy
 
-Unboxing chuyển một tham chiếu lớp bao sang giá trị nguyên thủy tương ứng, chẳng hạn `Integer -> int` hoặc `Boolean -> boolean`.
+Từ Java 5, **autoboxing** cho phép Java tự chuyển giá trị kiểu nguyên thủy (`int`, `long`, `boolean`, ...) sang lớp bao tương ứng (`Integer`, `Long`, `Boolean`, ...); **unboxing** làm chiều ngược lại. Cơ chế này vẫn được dùng thường xuyên trong Java hiện đại, nhất là khi làm việc với generic, collection, API trả về lớp bao hoặc cờ trạng thái có thể thiếu dữ liệu.
 
-Nếu tham chiếu lớp bao là `null`, không có đối tượng để lấy giá trị ra. Java ném `NullPointerException`:
+Nguy cơ xuất hiện khi một biến lớp bao có giá trị **`null`** nhưng biểu thức cần giá trị nguyên thủy. Java cố unbox biến đó và ném `NullPointerException` (NPE) **tại thời điểm chạy**.
 
 ```java
-// Minh họa lỗi khi chạy.
-Integer missing = null;
-int count = missing;
+Integer quantity = null;
+int value = quantity; // Biên dịch được; ném NullPointerException khi chạy
 ```
 
-Câu lệnh gán có thể trông không giống một lời gọi phương thức. Tuy nhiên, về ý nghĩa, nó phải lấy giá trị `int` từ đối tượng `Integer`, tương tự thao tác `intValue()`. Tham chiếu `null` không cung cấp được giá trị đó.
-
-`null` không tự trở thành `0`, `false` hoặc một giá trị mặc định khác. Muốn dùng mặc định, chương trình phải có một chính sách dữ liệu rõ ràng.
-
-Cơ chế này vẫn áp dụng trong Java hiện đại. Ví dụ thực hành dùng Java 17 trở lên.
-
-## 2. Vì sao mã biên dịch được nhưng lỗi khi chạy?
-
-Hai trường hợp khác nhau:
+Về mặt ý nghĩa, câu lệnh trên tương đương với lời gọi:
 
 ```java
-// Minh họa lỗi biên dịch.
-int impossible = null;
+int value = quantity.intValue(); // quantity == null nên không thể gọi intValue()
 ```
 
-```java
-// Minh họa lỗi runtime.
-Integer possibleReference = null;
-int value = possibleReference;
-```
+Đây là nguyên nhân cốt lõi: **`null` biểu thị không có đối tượng, nên không tồn tại giá trị nguyên thủy để lấy ra**. Trình biên dịch không nhất thiết biết ở thời điểm biên dịch rằng biến sẽ là `null` khi chương trình chạy.
 
-Ở đoạn đầu, `null` không thể gán trực tiếp cho kiểu nguyên thủy.
+> Ghi nhớ: Kiểu nguyên thủy `int` không thể chứa `null`; lớp bao `Integer` có thể chứa `null`. Khi chuyển `Integer` sang `int`, cần bảo đảm đối tượng khác `null`.
 
-Ở đoạn sau, kiểu của biểu thức là `Integer`, nên ngôn ngữ cho phép unboxing sang `int`. Giá trị thực tế của tham chiếu tại lúc chạy lại là `null`, nên chuyển đổi thất bại.
+## 2. Unboxing ngầm xảy ra ở đâu?
 
-Kiểm tra kiểu không tự chứng minh rằng mọi tham chiếu lớp bao đều khác `null`. Một hợp đồng dữ liệu có thể cần yêu cầu mạnh hơn những gì riêng kiểu `Integer` biểu đạt.
+Không chỉ phép gán `Integer` sang `int` mới gây lỗi. Bất kỳ ngữ cảnh nào yêu cầu giá trị nguyên thủy đều có thể kích hoạt unboxing.
 
-Không chỉ các biến được gán `null` tường minh mới có vấn đề. Trường đối tượng kiểu lớp bao chưa được khởi tạo và phần tử của mảng lớp bao mới tạo đều có thể mang giá trị mặc định `null`. Điều này khác với biến cục bộ chưa khởi tạo, vốn phải thỏa quy tắc gán giá trị trước khi dùng.
+| Ngữ cảnh | Ví dụ có thể ném NPE | Vì sao? |
+| --- | --- | --- |
+| Gán cho kiểu nguyên thủy | `int n = boxed;` | Cần `boxed.intValue()`. |
+| Tính toán số học | `int total = boxed + 1;` | Toán tử `+` cần giá trị số nguyên thủy. |
+| So sánh với kiểu nguyên thủy | `if (boxed > 0)` hoặc `if (boxed == 0)` | Java unbox `boxed` để so sánh. |
+| Toán tử tăng/giảm | `boxed++;` | Cần lấy giá trị hiện tại để cộng một, rồi boxing lại. |
+| Truyền đối số kiểu nguyên thủy | `consume(boxed);` với `consume(int n)` | Cần chuyển `Integer` thành `int`. |
+| Điều kiện logic | `if (enabled)` với `Boolean enabled` | Cần `enabled.booleanValue()`. |
+| Phép tính dùng phần tử collection | `sum += counts.get(key);` | `Map.get` có thể trả về `null`. |
 
-## 3. Những vị trí unboxing dễ bị bỏ sót
-
-| Biểu thức minh họa | Vì sao cần unboxing? |
-| --- | --- |
-| `int n = boxed;` | Biến nhận cần `int` |
-| `boxed + 1` | Phép cộng cần giá trị số |
-| `boxed++` | Cần lấy giá trị số trước khi tăng |
-| `boxed == 0` | So sánh số với toán hạng nguyên thủy |
-| `if (flag)` với `Boolean flag` | Điều kiện cần `boolean` |
-| Truyền `Integer` cho tham số `int` | Kiểu tham số cần giá trị nguyên thủy |
-| Trả về `Integer` từ phương thức có kiểu kết quả `int` | Kết quả phải được unboxing |
-| Một số biểu thức `?:` trộn lớp bao và kiểu nguyên thủy | Quy tắc kiểu của toán tử có thể yêu cầu giá trị nguyên thủy |
-
-Ví dụ một hàm ngắn:
+Ví dụ, các trường hợp sau **độc lập với nhau** và đều có khả năng ném NPE nếu biến tương ứng là `null`:
 
 ```java
-// Phương thức minh họa, đặt bên trong một lớp.
-static int next(Integer count) {
-    return count + 1;
-}
-```
-
-Lời gọi `next(null)` không cần sai cú pháp để gây lỗi. Phép cộng trong thân hàm phải unboxing `count`.
-
-Một dòng có nhiều phép toán có thể chứa nhiều chỗ lấy giá trị nguyên thủy. Khi chẩn đoán lỗi, không chỉ tìm dấu chấm gọi phương thức; hãy tìm cả các chuyển đổi ngầm định.
-
-## 4. Boolean null và điều kiện rẽ nhánh
-
-```java
-// Minh họa lỗi khi chạy.
+Integer count = null;
 Boolean enabled = null;
 
-if (enabled) {
-    System.out.println("enabled");
+// int a = count;                // NPE: unboxing khi gán
+// int b = count + 10;           // NPE: unboxing trong phép cộng
+// boolean c = count > 0;        // NPE: unboxing để so sánh
+// count++;                      // NPE: unboxing để tăng
+// if (enabled) { /* ... */ }    // NPE: unboxing Boolean
+```
+
+**Phân biệt quan trọng:** `boxed == null` là phép kiểm tra tham chiếu, không unbox, nên an toàn. Khi hai toán hạng đều có kiểu tham chiếu `Integer`, phép `==` có thể so sánh danh tính đối tượng; nhưng `boxed == 0` có một toán hạng `int` nên gây unboxing. Vì vậy, đừng dùng `==` để so sánh *giá trị* giữa hai lớp bao; hãy xét `equals` hoặc `Objects.equals` tùy chính sách `null`.
+
+## 3. Ba tình huống dễ bỏ sót trong chương trình thực tế
+
+### 3.1. `Map.get()` trả về `null`
+
+Generic collection như `Map<String, Integer>` lưu các đối tượng `Integer`, không lưu `int` trực tiếp. Khi không tìm thấy khóa, `Map.get()` thường trả về `null`; ngoài ra một số triển khai như `HashMap` còn cho phép một khóa được ánh xạ trực tiếp tới giá trị `null`.
+
+```java
+Map<String, Integer> stock = new HashMap<>();
+stock.put("BOOK", 12);
+
+int books = stock.get("BOOK"); // 12: an toàn với dữ liệu hiện tại
+int pens  = stock.get("PEN");  // NPE: khóa "PEN" không tồn tại
+```
+
+Ngay cả `Map.getOrDefault()` (có từ Java 8) cũng **không mặc nhiên thay thế giá trị `null` đã được gán cho khóa**:
+
+```java
+Map<String, Integer> stock = new HashMap<>();
+stock.put("PEN", null);
+
+int pens = stock.getOrDefault("PEN", 0); // Vẫn NPE
+```
+
+`getOrDefault` dùng giá trị mặc định khi **không có ánh xạ cho khóa**, nhưng trả về `null` nếu khóa tồn tại với giá trị `null` trong `HashMap`. Nếu nguồn dữ liệu có thể chứa `null`, cần xử lý trường hợp đó trước khi unboxing.
+
+### 3.2. `Boolean` ba trạng thái bị dùng như `boolean`
+
+Một `Boolean` có thể là `true`, `false` hoặc `null`. Khi đưa trực tiếp vào `if`, Java cần một `boolean` nên cố unbox.
+
+```java
+Boolean approved = null;
+
+// if (approved) {                // NPE
+//     sendNotification();
+// }
+```
+
+Nếu yêu cầu nghiệp vụ cho phép xem `null` như `false`, có thể viết:
+
+```java
+if (Boolean.TRUE.equals(approved)) {
+    sendNotification();
 }
 ```
 
-`Boolean` có ba khả năng về dữ liệu: `true`, `false`, `null`. Điều kiện `if` chỉ dùng một giá trị `boolean`, nên unboxing `null` gây lỗi.
-
-Cả toán tử có cơ chế đoản mạch cũng cần đọc được toán hạng tương ứng trước:
+Nếu `null` phải được xử lý riêng, kiểm tra tường minh:
 
 ```java
-// Minh họa lỗi khi chạy nếu enabled là null.
-if (enabled && someCondition()) {
-    // ...
+if (approved == null) {
+    throw new IllegalStateException("Chưa xác định trạng thái phê duyệt");
+}
+
+if (approved) { // An toàn: đã loại trừ null
+    sendNotification();
 }
 ```
 
-Đoản mạch không cứu được việc unboxing toán hạng bên trái. Nếu cần kiểm tra khác `null` trước:
+Biểu thức `approved != null && approved` cũng an toàn do `&&` **dừng đánh giá** khi vế trái là `false`. Tránh thay `&&` bằng `&`: với toán hạng boolean, `&` luôn đánh giá cả hai vế, có thể gây NPE tại vế `approved`.
+
+### 3.3. Toán tử ba ngôi (`?:`) tự unbox
+
+Với hai nhánh có kiểu `Integer` và `int`, toán tử ba ngôi số học có thể xác định kiểu kết quả là `int`; nhánh `Integer` được chọn sẽ bị unbox.
 
 ```java
-// Minh họa hợp lệ về xử lý null.
-if (enabled != null && enabled) {
-    System.out.println("enabled");
+Integer cached = null;
+boolean useCache = true;
+
+Integer result = useCache ? cached : 0; // NPE dù biến nhận là Integer
+```
+
+Ở đây, `Integer result` **không** ngăn việc unboxing trong biểu thức: nhánh `cached` được chọn, Java phải chuyển nó sang `int` trước khi có thể boxing lại kết quả.
+
+Cách viết rõ nghĩa khi `null` được phép coi là `0`:
+
+```java
+Integer cached = null;
+int result = cached != null ? cached : 0; // 0, không NPE
+```
+
+Biểu thức này an toàn vì chỉ chọn nhánh `cached` khi nó khác `null`. Nếu `null` có ý nghĩa riêng, không nên thay bằng `0` một cách âm thầm.
+
+## 4. Chọn chính sách xử lý `null` trước khi unboxing
+
+Không có một cách xử lý phù hợp cho mọi nghiệp vụ. Hãy quyết định ý nghĩa của `null` **tại ranh giới dữ liệu** (nhận từ API, cơ sở dữ liệu, cấu hình, collection) rồi áp dụng nhất quán.
+
+| Ý nghĩa của `null` | Cách xử lý phù hợp | Ví dụ |
+| --- | --- | --- |
+| Thiếu dữ liệu tương đương giá trị mặc định hợp lệ | Thay bằng giá trị mặc định *sau khi* kiểm tra `null` | Không có số lượng đặt hàng thì bằng `0`, nếu đó là quy tắc được xác nhận. |
+| Thiếu dữ liệu là lỗi nghiệp vụ | Kiểm tra và ném ngoại lệ có thông điệp rõ ràng | Thiếu giá tiền bắt buộc thì từ chối tính tổng. |
+| Thiếu dữ liệu là trạng thái hợp lệ riêng biệt | Giữ kiểu `Integer`/`Boolean`, hoặc mô hình hóa rõ sự vắng mặt | Điểm đánh giá chưa được chấm khác với điểm `0`. |
+| Giá trị được bảo đảm không `null` theo hợp đồng | Xác nhận điều kiện ngay tại đầu vào; sau đó mới unbox | Kiểm tra tham số `count` trước khi tính toán. |
+
+**Cách 1 — Kiểm tra rồi đặt mặc định** khi mặc định là hợp lệ:
+
+```java
+static int quantityOrZero(Map<String, Integer> quantities, String sku) {
+    Integer value = quantities.get(sku);
+    return value != null ? value : 0;
 }
 ```
 
-Toán hạng phải chỉ được đánh giá sau khi vế trái xác nhận tham chiếu khác `null`.
+Cách này xử lý cả khóa không tồn tại lẫn khóa có giá trị `null`. Tuy nhiên, cần bảo đảm rằng `0` thực sự biểu thị tình huống thiếu số lượng.
 
-Một cách khác khi hợp đồng là “chỉ true mới bật”:
-
-```java
-// Minh họa.
-boolean active = Boolean.TRUE.equals(enabled);
-```
-
-Kết quả là `false` khi `enabled` là `null`. Đây là quyết định gộp trạng thái thiếu vào “không bật”; không dùng cách này nếu ứng dụng cần phân biệt “false” với “chưa cấu hình”.
-
-## 5. Toán tử ba ngôi có thể unboxing trước khi gán cho lớp bao
-
-Tình huống dễ gây bất ngờ:
+**Cách 2 — Báo lỗi sớm** khi dữ liệu bắt buộc phải có:
 
 ```java
-// Minh họa lỗi khi chạy.
-Integer missing = null;
-boolean chooseMissing = true;
-
-Integer selected = chooseMissing ? missing : 0;
-```
-
-Dù biến nhận là `Integer`, hai nhánh cụ thể `Integer` và `int` khiến biểu thức điều kiện số trong ví dụ được xử lý với kiểu `int`. Khi chọn nhánh `missing`, nó phải unboxing `null` trước khi có thể boxing kết quả để gán lại cho `Integer`.
-
-Việc biến nhận là lớp bao không tự bảo vệ mọi biểu thức bên phải.
-
-Nếu ý định là giữ lại tham chiếu có thể thiếu, hai nhánh lớp bao cùng kiểu có thể biểu đạt đúng hơn:
-
-```java
-// Minh họa; không cần unboxing nhánh missing.
-Integer selected =
-        chooseMissing ? missing : Integer.valueOf(0);
-```
-
-Với `chooseMissing = true`, kết quả là `null`. Tuy nhiên, nếu sau đó gán `selected` cho `int`, nguy cơ unboxing vẫn còn.
-
-Nếu ý định là thay dữ liệu thiếu bằng `0`, kiểm tra sự thiếu trực tiếp:
-
-```java
-// Minh họa khi nghiệp vụ cho phép mặc định 0.
-int selected = missing == null ? 0 : missing;
-```
-
-Khi `missing` là `null`, nhánh `0` được chọn; nhánh unboxing `missing` không được đánh giá.
-
-Không suy luận rằng mọi biểu thức `?:` có lớp bao đều unboxing. Phải xét đúng kiểu của các nhánh và kiểu biểu thức theo quy tắc Java.
-
-## 6. Map.get: nơi null thường đi vào phép tính
-
-```java
-// Minh họa lỗi khi chạy; cần import HashMap và Map.
-Map<String, Integer> counts = new HashMap<>();
-int count = counts.get("missing");
-```
-
-Không có khóa `"missing"`, nên `get` trả về `null`. Phép gán sang `int` mới là chỗ cần unboxing.
-
-Với một map cho phép giá trị `null`, còn có trường hợp khóa tồn tại nhưng được ánh xạ tới `null`:
-
-```java
-// Minh họa trong một phương thức.
-counts.put("explicit", null);
-Integer value = counts.get("explicit");
-```
-
-Nếu cần phân biệt “không có khóa” với “có khóa nhưng giá trị thiếu”, phải xét hợp đồng map và có thể dùng `containsKey`. Chỉ nhận được `null` từ `get` chưa đủ phân biệt hai trạng thái ấy.
-
-### getOrDefault không phải toán tử thay mọi null
-
-```java
-// Minh họa với HashMap như trên.
-int absent = counts.getOrDefault("missing", 0);
-int explicit = counts.getOrDefault("explicit", 0);
-```
-
-Dòng đầu nhận mặc định vì không có ánh xạ cho khóa.
-
-Dòng thứ hai vẫn có thể ném `NullPointerException`: khóa tồn tại và ánh xạ tới `null`, nên kết quả trả về là `null`, không phải mặc định `0`.
-
-Nếu hợp đồng thực sự gộp cả hai trạng thái vào `0`, có thể xử lý kết quả:
-
-```java
-// Minh họa; cần import java.util.Objects.
-int value = Objects.requireNonNullElse(counts.get("explicit"), 0);
-```
-
-Đây là chính sách khác với “chỉ dùng mặc định khi không có khóa”.
-
-## 7. Chọn cách xử lý theo ý nghĩa dữ liệu
-
-### 7.1. Giá trị là bắt buộc: kiểm tra sớm
-
-```java
-// Phương thức minh họa; cần import java.util.Objects.
-static int requireCount(Integer raw) {
-    return Objects.requireNonNull(raw, "count is required");
+static int requiredQuantity(Map<String, Integer> quantities, String sku) {
+    Integer value = quantities.get(sku);
+    if (value == null) {
+        throw new IllegalArgumentException("Thiếu số lượng cho mã hàng: " + sku);
+    }
+    return value; // Unboxing chỉ xảy ra sau khi kiểm tra
 }
 ```
 
-Nếu `raw` là `null`, phương thức từ chối ở vị trí có thông điệp rõ. Nếu khác `null`, giá trị được unboxing để trả về.
+Trong Java hiện đại, có thể dùng `Objects.requireNonNull(value, "quantity must not be null")` để thông báo chính xác hợp đồng không cho phép `null`. Phương thức này chủ động ném NPE với thông điệp đã chọn; nó **không** tự cung cấp giá trị thay thế.
 
-Mục tiêu không phải che ngoại lệ bằng giá trị mặc định, mà làm hợp đồng “bắt buộc có dữ liệu” hiện rõ và phát hiện vi phạm gần nơi nhận dữ liệu.
-
-### 7.2. Thiếu dữ liệu là hợp lệ: giữ trạng thái và rẽ nhánh
+**Cách 3 — Giữ nguyên trạng thái vắng mặt** nếu cần phân biệt:
 
 ```java
-// Minh họa trong một phương thức.
-Integer raw = counts.get(key);
-
-if (raw == null) {
-    System.out.println("missing");
-} else {
-    int value = raw;
-    System.out.println(value);
+static Integer findRating(Map<String, Integer> ratings, String userId) {
+    return ratings.get(userId); // Caller xử lý trạng thái không có kết quả
 }
 ```
 
-Đọc một lần vào biến cục bộ giúp theo dõi đúng giá trị vừa kiểm tra, thay vì rải nhiều lời gọi lấy dữ liệu trong cùng biểu thức.
+Khi thiết kế API mới, `OptionalInt` (Java 8+) có thể biểu diễn một giá trị `int` có thể vắng mặt. Không nhất thiết bọc mọi trường hoặc mọi tham số trong `OptionalInt`; hãy chọn kiểu phản ánh đúng hợp đồng của API.
 
-### 7.3. Có mặc định được nghiệp vụ cho phép: dùng rõ ràng
+## 5. Ví dụ hoàn chỉnh: xử lý dữ liệu từ collection
 
-```java
-// Minh họa; cần import java.util.Objects.
-int count = Objects.requireNonNullElse(raw, 0);
-```
-
-`requireNonNullElse` trả về đối số đầu nếu khác `null`, nếu không thì dùng giá trị mặc định khác `null`. Ở đây `0` được boxing ở lời gọi phù hợp rồi kết quả được unboxing sang `int`.
-
-Đừng truyền mặc định có thể `null` rồi cho rằng phương thức sẽ luôn tạo ra một giá trị nguyên thủy an toàn.
-
-Đặt tên hoặc ghi rõ chính sách mặc định ở ranh giới xử lý; tránh âm thầm đổi một lỗi thiếu dữ liệu thành số hợp lệ nhưng sai ý nghĩa.
-
-## 8. So sánh nào có unboxing, so sánh nào không?
-
-```java
-// Minh họa trong một phương thức.
-Integer missing = null;
-
-boolean isMissing = missing == null;
-```
-
-So sánh với literal `null` kiểm tra tham chiếu, không cần lấy giá trị `int`.
-
-Ngược lại:
-
-```java
-// Minh họa lỗi khi chạy.
-boolean isZero = missing == 0;
-```
-
-Đây là so sánh với giá trị nguyên thủy, cần unboxing.
-
-Nếu mục đích là kiểm tra giá trị bao gồm trường hợp thiếu:
-
-```java
-// Minh họa; cần import java.util.Objects.
-boolean isZero = Objects.equals(missing, Integer.valueOf(0));
-```
-
-Kết quả là `false` khi `missing` là `null`, không gây lỗi unboxing. Cách này không tự biến “thiếu” thành số `0`; nó chỉ trả lời hai đối tượng có bằng nhau theo quy tắc tương ứng hay không.
-
-Không dùng `==` giữa hai tham chiếu lớp bao để thay so sánh giá trị. Đó là một vấn đề khác với việc phát hiện `null`.
-
-## 9. Chương trình đầy đủ
-
-Lưu vào `NullUnboxingDemo.java`:
+Ví dụ dưới đây chạy trên Java hiện đại và minh họa đồng thời unboxing của `Integer`, `Boolean` cùng chính sách xử lý dữ liệu thiếu:
 
 ```java
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
 
 public class NullUnboxingDemo {
-    static void observe(String label, Runnable action) {
-        try {
-            action.run();
-            System.out.println(label + ":OK");
-        } catch (NullPointerException ex) {
-            System.out.println(label + ":NPE");
+    static int quantityOrZero(Map<String, Integer> quantities, String sku) {
+        Integer value = quantities.get(sku);
+        return value == null ? 0 : value;
+    }
+
+    static boolean shouldShip(Boolean approved) {
+        return Boolean.TRUE.equals(approved); // null được xem là false
+    }
+
+    static int requiredPrice(Map<String, Integer> prices, String sku) {
+        Integer value = prices.get(sku);
+        if (value == null) {
+            throw new IllegalArgumentException("Thiếu đơn giá cho: " + sku);
         }
+        return value;
     }
 
     public static void main(String[] args) {
-        Integer missing = null;
-        Boolean absentFlag = null;
-        boolean chooseMissing = true;
+        Map<String, Integer> quantities = new HashMap<>();
+        quantities.put("A", 3);
+        quantities.put("B", null);
 
-        Map<String, Integer> counts = new HashMap<>();
-        counts.put("explicit", null);
+        System.out.println(quantityOrZero(quantities, "A")); // 3
+        System.out.println(quantityOrZero(quantities, "B")); // 0
+        System.out.println(quantityOrZero(quantities, "C")); // 0
 
-        observe("assignment", () -> {
-            int value = missing;
-            System.out.println(value);
-        });
+        Boolean approved = null;
+        System.out.println(shouldShip(approved)); // false
 
-        observe("arithmetic", () -> {
-            int value = missing + 1;
-            System.out.println(value);
-        });
+        Map<String, Integer> prices = new HashMap<>();
+        prices.put("A", 150);
+        System.out.println(requiredPrice(prices, "A")); // 150
 
-        observe("comparison", () -> {
-            boolean value = missing == 0;
-            System.out.println(value);
-        });
-
-        observe("boolean", () -> {
-            if (absentFlag) {
-                System.out.println("enabled");
-            }
-        });
-
-        observe("conditional", () -> {
-            Integer value = chooseMissing ? missing : 0;
-            System.out.println(value);
-        });
-
-        observe("map-absent", () -> {
-            int value = counts.get("missing");
-            System.out.println(value);
-        });
-
-        observe("map-explicit-null", () -> {
-            int value = counts.getOrDefault("explicit", 0);
-            System.out.println(value);
-        });
-
-        int fallback = Objects.requireNonNullElse(missing, 0);
-        System.out.println("fallback=" + fallback);
-
-        boolean enabled = Boolean.TRUE.equals(absentFlag);
-        System.out.println("enabled=" + enabled);
-
-        Integer kept = chooseMissing ? missing : Integer.valueOf(0);
-        System.out.println("keptNull=" + (kept == null));
-
-        int absentDefault = counts.getOrDefault("missing", 0);
-        System.out.println("absentDefault=" + absentDefault);
-
-        int explicitDefault =
-                Objects.requireNonNullElse(counts.get("explicit"), 0);
-        System.out.println("explicitDefault=" + explicitDefault);
-
-        System.out.println("isZero="
-                + Objects.equals(missing, Integer.valueOf(0)));
+        // requiredPrice(prices, "B");
+        // Ném IllegalArgumentException có thông điệp chủ động.
     }
 }
 ```
 
-Biên dịch và chạy:
+Các phương thức ví dụ dùng chính sách khác nhau vì **dữ liệu có ý nghĩa khác nhau**: thiếu số lượng được quy về `0`, trạng thái phê duyệt chưa có được xem là chưa duyệt, còn thiếu đơn giá là lỗi. Trong hệ thống thực tế, cần thống nhất các quy tắc này với yêu cầu nghiệp vụ.
 
-```shell
-javac --release 17 -encoding UTF-8 NullUnboxingDemo.java
-java NullUnboxingDemo
+## 6. Cách điều tra NPE liên quan đến unboxing
+
+Khi gặp `NullPointerException` tại dòng trông như chỉ có phép tính hoặc điều kiện:
+
+1. **Tìm biến lớp bao:** `Integer`, `Long`, `Double`, `Boolean`, `Character`... hoặc kết quả `Map.get()`, hàm trả về lớp bao.
+2. **Xác định chỗ cần kiểu nguyên thủy:** phép gán, phép toán, phép so sánh, `if`, phương thức nhận tham số nguyên thủy hoặc biểu thức `?:`.
+3. **Lần ngược nguồn `null`:** khóa không tồn tại, ánh xạ có giá trị `null`, giá trị mặc định chưa được gán, trường từ API chưa có, hoặc kết quả tra cứu có thể vắng mặt.
+4. **Quy định ý nghĩa `null`:** giá trị mặc định, lỗi bắt buộc, hay trạng thái cần giữ lại; sửa đúng ở ranh giới dữ liệu.
+5. **Thêm kiểm thử cho từng trạng thái:** giá trị hợp lệ, `null`, khóa vắng mặt và (nếu có) giá trị `0`/`false` thực sự. Chúng có thể mang ý nghĩa khác nhau.
+
+Một lỗi phổ biến là tìm cách bọc toàn bộ phép tính bằng `try/catch (NullPointerException)` rồi mặc định `0`. Cách này dễ che khuất dữ liệu sai và che cả NPE từ những nguyên nhân khác. Kiểm tra `null` trực tiếp tại nơi dữ liệu đi vào chương trình giúp mã dễ đọc và dễ kiểm chứng hơn.
+
+## 7. Tự kiểm tra hiểu biết
+
+Xét các đoạn mã độc lập dưới đây:
+
+```java
+Integer a = null;
+Integer b = null;
+boolean x = (a == null);      // A
+boolean y = (a == b);         // B
+// boolean z = (a == 0);      // C
+
+Boolean flag = null;
+boolean p = Boolean.TRUE.equals(flag); // D
+boolean q = flag != null && flag;      // E
+
+Integer count = null;
+int n = count != null ? count : 0;     // F
 ```
 
-Stdout chính xác:
+| Biểu thức | Kết quả | Giải thích |
+| --- | --- | --- |
+| A | `true` | So sánh tham chiếu với `null`, không unbox. |
+| B | `true` | Hai tham chiếu đều là `null`, nên bằng nhau theo `==`; không unbox. |
+| C (nếu bỏ chú thích) | Ném NPE | So sánh `Integer` với `int` gây unboxing. |
+| D | `false` | `Boolean.TRUE.equals(null)` an toàn. |
+| E | `false` | `&&` không đánh giá vế phải khi `flag == null`. |
+| F | `0` | Chỉ unbox nhánh `count` sau kiểm tra khác `null`. |
 
-```text
-assignment:NPE
-arithmetic:NPE
-comparison:NPE
-boolean:NPE
-conditional:NPE
-map-absent:NPE
-map-explicit-null:NPE
-fallback=0
-enabled=false
-keptNull=true
-absentDefault=0
-explicitDefault=0
-isZero=false
-```
+**Bài tập áp dụng:** Viết phương thức tính tổng số lượng từ `Map<String, Integer>` trong đó khóa thiếu được coi là `0`, nhưng khóa có giá trị `null` phải báo lỗi. Gợi ý: dùng `containsKey` để phân biệt **khóa không tồn tại** với **khóa tồn tại và có giá trị `null`**, rồi mới chuyển giá trị sang `int`.
 
-Hàm `observe` bắt ngoại lệ chỉ để quan sát độc lập nhiều tình huống trong một lần chạy. Đây không phải mẫu xử lý dữ liệu thiếu nên sao chép vào mã nghiệp vụ.
+## 8. Điều cần nhớ
 
-Không in nguyên thông báo lỗi của JVM vào stdout kỳ vọng vì cách mô tả chi tiết có thể khác giữa các phiên bản hoặc cấu hình. Chương trình dùng nhãn cố định để kiểm tra đúng loại lỗi và vị trí minh họa.
+- Java tự unbox lớp bao khi ngữ cảnh đòi hỏi kiểu nguyên thủy; unboxing `null` ném `NullPointerException` lúc chạy.
+- `if (nullableBoolean)`, phép tính với `Integer`, `Map.get()` và `?:` trộn kiểu `Integer`/`int` là các vị trí dễ bỏ sót.
+- Kiểm tra `null` **trước** chỗ unbox. Với cờ nullable, `Boolean.TRUE.equals(flag)` an toàn khi `null` được hiểu là `false`.
+- Không mặc định xem dữ liệu thiếu bằng `0` hoặc `false` nếu nghiệp vụ cần phân biệt; hãy xác định chính sách rõ ràng ngay tại đầu vào.
 
-Các dòng cuối cho thấy ba ý định khác nhau:
-
-- Chọn mặc định `0` hoặc `false` khi hợp đồng cho phép.
-- Giữ `null` dưới kiểu tham chiếu khi cần bảo toàn trạng thái thiếu.
-- So sánh giá trị một cách không cần unboxing.
-
-## 10. Cách chẩn đoán khi gặp lỗi
-
-1. Đọc vị trí trong stack trace và xác định biểu thức gây lỗi.
-2. Tìm mọi toán hạng lớp bao trong biểu thức, kể cả giá trị trả về từ `get`, lời gọi phương thức hoặc nhánh `?:`.
-3. Xác định thao tác nào đang cần kiểu nguyên thủy.
-4. Tách biểu thức thành biến cục bộ để kiểm tra giá trị tham chiếu trước bước chuyển đổi.
-5. Theo ngược nơi dữ liệu trở thành `null`: thiếu khóa, phần tử mảng chưa gán, trường chưa khởi tạo hay kết quả API.
-6. Chọn chính sách bắt buộc có, cho phép thiếu hoặc mặc định có ý nghĩa.
-7. Kiểm tra cả dữ liệu có giá trị, `null`, `0`, `false` và trường hợp có khóa nhưng ánh xạ tới `null` nếu dùng map cho phép điều đó.
-
-Không chỉ đổi biến nhận từ `int` sang `Integer` rồi kết luận đã sửa xong. Một phép tính hoặc nhánh điều kiện tiếp theo có thể lại cần unboxing.
-
-Cũng không bắt toàn bộ `NullPointerException` quanh một khối nghiệp vụ rồi trả về `0`: cách đó có thể che các lỗi truy cập `null` khác, không chỉ lỗi unboxing đang muốn xử lý.
-
-## 11. Những lỗi thường gặp
-
-- Cho rằng mọi biến kiểu lớp bao đều tự có giá trị mặc định như kiểu nguyên thủy.
-- Chỉ tìm các lời gọi `intValue()` viết tường minh mà bỏ qua chuyển đổi tự động.
-- Nghĩ đoản mạch luôn tránh được lỗi dù vế trái đã là một `Boolean` thiếu.
-- Nghĩ biến nhận `Integer` bảo vệ được mọi biểu thức ba ngôi ở bên phải.
-- Dùng `getOrDefault` để mong thay cả ánh xạ hiện có tới `null`.
-- Gộp trạng thái thiếu với `0` hoặc `false` mà chưa xét ý nghĩa nghiệp vụ.
-- Dùng thông báo chi tiết của một JVM làm hợp đồng cố định cho logic ứng dụng.
-
-## 12. Tự kiểm tra
-
-1. Vì sao `Integer x = null; int y = x;` biên dịch được nhưng `int y = null;` không biên dịch?
-2. Liệt kê ít nhất ba vị trí có thể unboxing mà không viết `intValue()`.
-3. So sánh `missing == null`, `missing == 0` và `Objects.equals(missing, 0)`.
-4. Giải thích kết quả của hai biểu thức `choose ? missing : 0` và `choose ? missing : Integer.valueOf(0)` với `choose = true`.
-5. Một `HashMap<String, Integer>` có khóa `"x"` ánh xạ tới `null`. Vì sao `int n = map.getOrDefault("x", 0)` vẫn lỗi?
-6. Viết một hàm nhận `Integer` bắt buộc có giá trị và một hàm khác cho phép thiếu với mặc định được mô tả rõ.
-7. Một cờ cấu hình có ba trạng thái. Khi nào `Boolean.TRUE.equals(flag)` phù hợp, khi nào nó làm mất thông tin cần thiết?
-
-## Tài liệu đối chiếu
-
-- [Java Language Specification — Unboxing Conversion (§5.1.8)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.8): lỗi khi tham chiếu cần unboxing là `null`.
-- [Java Language Specification — Conditional Operator (§15.25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.25): kiểu của biểu thức ba ngôi.
-- [Java API — Map.getOrDefault](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#getOrDefault(java.lang.Object,V)): mặc định khi không có ánh xạ cho khóa.
-- [Java API — Objects.requireNonNullElse](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html#requireNonNullElse(T,T)): chọn giá trị khác `null` theo hợp đồng.

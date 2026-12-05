@@ -1,351 +1,630 @@
 # Lập lịch một lần với Runnable hoặc Callable
 
-## 1. Lập lịch một lần giải quyết việc gì?
+## 1. Lập lịch một lần là gì?
 
-Một tác vụ có thể cần thực hiện **sau một khoảng trễ**, chẳng hạn kiểm tra trạng thái sau vài giây hoặc tính một kết quả khi đã qua thời gian chờ.
+Trong ứng dụng Java, có những công việc không cần chạy ngay khi được yêu cầu mà phải bắt đầu sau một khoảng chờ: gửi thông báo sau khi người dùng hoàn tất thao tác, làm mới cache sau khi cập nhật cấu hình, hoặc chạy một bước xử lý sau thời gian trì hoãn.
 
-Với `ScheduledExecutorService`, phương thức `schedule` nhận công việc và khoảng trễ, rồi trả một đối tượng theo dõi. Luồng gọi không cần ngủ để chờ tới lúc công việc được phép chạy.
+**Lập lịch một lần (one-shot scheduling)** là đăng ký một tác vụ để nó được thực thi một lần sau một độ trễ xác định. Java cung cấp interface `ScheduledExecutorService` trong `java.util.concurrent` để thực hiện việc này.
 
-Cần tách hai ý:
+Hai dạng tác vụ có thể được lập lịch:
 
-- **Chạy trễ một lần**: dùng `schedule`.
-- **Chạy lặp lại theo lịch**: là nhu cầu khác, có các phương thức định kỳ riêng.
+- `Runnable`: thực hiện công việc, không trả kết quả.
+- `Callable<V>`: thực hiện công việc và trả về kết quả kiểu `V`, đồng thời có thể ném ngoại lệ checked.
 
-Một lần schedule không tự lặp. Nếu cùng Runnable được gửi schedule ba lần thì đó là ba lần lập lịch độc lập, không phải một lịch duy nhất tự chạy ba lần.
+Phương thức `schedule` trả về `ScheduledFuture`, cho phép theo dõi, chờ kết quả hoặc yêu cầu hủy tác vụ.
 
-Các API trong bài vẫn áp dụng trong Java hiện hành; chương trình hoàn chỉnh chạy trên Java 17+.
-
-## 2. Chuẩn bị bộ thực thi có lịch
-
-Ví dụ khai báo:
+Ví dụ khái quát:
 
 ```java
 ScheduledExecutorService scheduler =
         Executors.newSingleThreadScheduledExecutor();
+
+ScheduledFuture<?> future = scheduler.schedule(
+        new Runnable() {
+            @Override
+            public void run() {
+                System.out.println("Run after delay");
+            }
+        },
+        2,
+        TimeUnit.SECONDS
+);
+
+scheduler.shutdown();
 ```
 
-Các lớp nằm trong `java.util.concurrent`.
+Đây là API có từ Java 5 và vẫn phù hợp trong Java hiện đại. Bài học tập trung vào **một lần thực thi sau độ trễ**, phân biệt với các API lập lịch lặp lại.
 
-Một worker phù hợp khi công việc đơn giản và có thể thực hiện tuần tự. Nếu có nhiều tác vụ độc lập cần khả năng thực hiện đồng thời, có thể tạo:
+## 2. ScheduledExecutorService và hai overload schedule
 
-```java
-ScheduledExecutorService scheduler =
-        Executors.newScheduledThreadPool(2);
-```
-
-Đây là hai lựa chọn thay thế trong ví dụ, không phải yêu cầu tạo hai scheduler cho cùng một công việc.
-
-Scheduler quyết định khi nào công việc được phép bắt đầu và tổ chức việc thực hiện. Bản thân Runnable hoặc Callable vẫn là nơi mô tả công việc.
-
-Không tự tạo một Thread rồi sleep chỉ để biểu diễn một lời gọi cần chạy trễ, khi một scheduler có vòng đời quản lý rõ đã phù hợp.
-
-## 3. Hai overload của schedule
-
-Các chữ ký cốt lõi:
+`ScheduledExecutorService` mở rộng `ExecutorService` và bổ sung các phương thức lập lịch:
 
 ```java
 ScheduledFuture<?> schedule(
-        Runnable command, long delay, TimeUnit unit);
+        Runnable command,
+        long delay,
+        TimeUnit unit
+);
 
 <V> ScheduledFuture<V> schedule(
-        Callable<V> callable, long delay, TimeUnit unit);
+        Callable<V> callable,
+        long delay,
+        TimeUnit unit
+);
 ```
 
-Đây là phần trích chữ ký để đọc API, không phải các phương thức cần chép lại vào ứng dụng.
+Ý nghĩa:
 
-| Tác vụ | Chữ ký công việc | Giá trị nhận từ get khi thành công |
-|---|---|---|
-| Runnable | `void run()` | `null` |
-| Callable<V> | `V call() throws Exception` | Giá trị kiểu V do công việc trả |
+| Thành phần | Vai trò |
+| --- | --- |
+| `Runnable` hoặc `Callable<V>` | Mô tả công việc cần thực hiện |
+| `delay` | Khoảng thời gian chờ trước khi task đủ điều kiện bắt đầu |
+| `TimeUnit` | Đơn vị của độ trễ |
+| `ScheduledFuture` | Handle theo dõi kết quả và trạng thái task |
 
-Với Runnable, Future vẫn hữu ích dù không có dữ liệu nghiệp vụ: nó cho phép biết công việc đã hoàn tất, có thất bại không hoặc đã bị hủy chưa.
+Ví dụ đơn vị thời gian:
 
-Với Callable, có thể truyền checked exception ra khỏi `call()`; lỗi được công bố qua đối tượng kết quả khi thực thi.
+- `TimeUnit.MILLISECONDS`: mili giây.
+- `TimeUnit.SECONDS`: giây.
+- `TimeUnit.MINUTES`: phút.
+- `TimeUnit.HOURS`: giờ.
+- `TimeUnit.DAYS`: ngày.
 
-Chi tiết hai overload nằm trong [ScheduledExecutorService API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html).
+Độ trễ bằng 0 hoặc số âm được xem là yêu cầu thực thi ngay khi có thể. Với độ trễ dương, task chỉ đủ điều kiện chạy sau khoảng thời gian đó.
 
-### Khai báo kiểu giúp làm rõ ý định
+`schedule` không nhận một thời điểm lịch tuyệt đối như “08:00 sáng ngày mai”. Nó nhận **khoảng thời gian tương đối tính từ lúc gọi phương thức**. Nếu nghiệp vụ cần lịch theo ngày giờ, cần tính độ trễ từ thời điểm đích hoặc dùng một hệ thống lập lịch chuyên dụng có hỗ trợ lịch và múi giờ.
 
-Mã minh họa:
+## 3. Lập lịch Runnable: công việc không cần kết quả
 
-```java
-Runnable notification = () -> {
-    sendNotification();
-};
-
-Callable<String> report = () -> buildReport();
-```
-
-Các phương thức `sendNotification` và `buildReport` thuộc ứng dụng.
-
-Một số lambda dạng biểu thức lời gọi phương thức có thể phù hợp với nhiều kiểu đích. Nếu việc chọn overload không rõ, khai báo biến Runnable hoặc Callable trước khi schedule, thay vì suy đoán chỉ từ hình thức lambda.
-
-## 4. Delay là khoảng trễ, không phải thời hạn hoàn thành
+Overload nhận `Runnable` phù hợp khi tác vụ chỉ cần thực hiện side effect, chẳng hạn ghi log, gửi thông báo hoặc làm mới cache.
 
 ```java
-ScheduledFuture<?> handle = scheduler.schedule(
-        notification,
-        2,
-        TimeUnit.SECONDS);
-```
-
-Ý nghĩa: công việc được phép chạy sau khoảng trễ hai giây tính theo lần lập lịch này.
-
-Nó không có nghĩa:
-
-- Công việc hoàn tất trong hai giây.
-- Scheduler đánh thức worker đúng một mốc thời gian thực tuyệt đối.
-- Worker chắc chắn rảnh ngay khi hết khoảng trễ.
-- Công việc bị hủy nếu bắt đầu muộn.
-
-Nếu worker đang bận, công việc đến hạn có thể bắt đầu trễ. Tải hệ thống và việc lập lịch luồng cũng ảnh hưởng thời điểm thực tế.
-
-### Delay bằng 0 hoặc âm
-
-Với schedule chạy một lần, delay bằng 0 hoặc âm được coi là yêu cầu thực hiện ngay khi có thể. Điều đó không buộc công việc chạy trực tiếp trên luồng gọi.
-
-Đừng nhầm với chu kỳ của lịch lặp; các tham số period của phương thức khác có quy tắc riêng.
-
-### Không truyền thời điểm lịch như một delay
-
-Schedule nhận khoảng trễ tương đối. Một giá trị epoch milliseconds không phải “ngày giờ cần chạy” nếu truyền thẳng vào đối số delay.
-
-Nếu tính chênh lệch từ một thời điểm lịch, cần xác định múi giờ, trường hợp đã quá hạn và tác động của điều chỉnh đồng hồ. Với nhu cầu “chạy vào một giờ lịch mỗi ngày” hoặc lịch cron, không nên tự xem một lời schedule tương đối là giải pháp đầy đủ.
-
-## 5. ScheduledFuture: trạng thái, kết quả và thời gian trễ còn lại
-
-ScheduledFuture kế thừa khả năng của Future và Delayed:
-
-- `get()`: chờ kết quả.
-- `get(timeout, unit)`: chờ kết quả trong một khoảng.
-- `isDone()`: kiểm tra đã hoàn tất theo một trạng thái cuối cùng chưa.
-- `isCancelled()`: kiểm tra trạng thái hủy.
-- `cancel(...)`: yêu cầu hủy.
-- `getDelay(unit)`: xem khoảng trễ theo đơn vị yêu cầu.
-
-Xem [ScheduledFuture API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledFuture.html).
-
-### get bao gồm cả thời gian đợi tới hạn
-
-Nếu schedule một công việc sau 30 giây rồi gọi get ngay, nơi gọi có thể phải chờ cả khoảng trễ, thời gian đợi worker rảnh và thời gian công việc thực hiện.
-
-`getDelay` không dự đoán thời gian còn lại tới lúc có kết quả. Delay đã về 0 hoặc âm chỉ cho biết mốc được phép chạy đã tới hoặc đã qua; công việc có thể vẫn đang đợi worker hoặc đang chạy.
-
-Không dùng `getDelay` để hiển thị “còn bao nhiêu giây chắc chắn hoàn tất” cho người dùng.
-
-### Timeout chờ không tự hủy lịch
-
-Nếu `handle.get(1, TimeUnit.SECONDS)` hết hạn, nơi gọi nhận TimeoutException. Công việc đã lập lịch vẫn có thể được chạy sau đó nếu ứng dụng không yêu cầu hủy hoặc thay đổi vòng đời scheduler.
-
-Đây là khác biệt giữa thời hạn chờ của nơi gọi và thời điểm tác vụ được thực hiện.
-
-## 6. Chương trình Java 17+: Runnable, Callable và một lỗi
-
-Lưu thành **`OneShotScheduleDemo.java`**:
-
-```java
-import java.io.IOException;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutionException;
+// File: ScheduleRunnableDemo.java
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
-public class OneShotScheduleDemo {
-    public static void main(String[] args) throws Exception {
+public class ScheduleRunnableDemo {
+    public static void main(String[] args) {
         ScheduledExecutorService scheduler =
                 Executors.newSingleThreadScheduledExecutor();
-        AtomicInteger actions = new AtomicInteger();
 
         try {
-            Runnable action = () -> {
-                actions.incrementAndGet();
+            Runnable notification = new Runnable() {
+                @Override
+                public void run() {
+                    System.out.println("Send reminder");
+                }
             };
 
-            ScheduledFuture<?> actionFuture = scheduler.schedule(
-                    action, 50, TimeUnit.MILLISECONDS);
+            ScheduledFuture<?> future = scheduler.schedule(
+                    notification,
+                    3,
+                    TimeUnit.SECONDS
+            );
 
-            System.out.println(
-                    "Runnable result: "
-                    + actionFuture.get(5, TimeUnit.SECONDS));
-
-            Callable<String> report =
-                    () -> "actions=" + actions.get();
-
-            ScheduledFuture<String> reportFuture = scheduler.schedule(
-                    report, 50, TimeUnit.MILLISECONDS);
-
-            System.out.println(
-                    "Callable result: "
-                    + reportFuture.get(5, TimeUnit.SECONDS));
-
-            Callable<String> failing = () -> {
-                throw new IOException("report unavailable");
-            };
-
-            ScheduledFuture<String> failedFuture = scheduler.schedule(
-                    failing, 0, TimeUnit.MILLISECONDS);
-
-            try {
-                failedFuture.get(5, TimeUnit.SECONDS);
-                throw new AssertionError("Expected failure");
-            } catch (ExecutionException e) {
-                Throwable cause = e.getCause();
-                System.out.println(
-                        "Failure: " + cause.getClass().getSimpleName()
-                        + ": " + cause.getMessage());
-            }
-
-            System.out.println("Action executions: " + actions.get());
+            System.out.println("Reminder đã được lên lịch");
+            System.out.println("Đã hoàn tất? " + future.isDone());
         } finally {
             scheduler.shutdown();
-            try {
-                if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
-                    scheduler.shutdownNow();
-                    if (!scheduler.awaitTermination(
-                            5, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException(
-                                "Scheduler did not terminate");
-                    }
-                }
-            } catch (InterruptedException e) {
-                scheduler.shutdownNow();
-                Thread.currentThread().interrupt();
-                throw e;
-            }
         }
     }
 }
 ```
 
-Biên dịch và chạy:
+`schedule` trả về sau khi task được đăng ký; caller không phải đợi ba giây để phương thức lập lịch trả về. Task sẽ được thực thi một lần sau độ trễ yêu cầu khi scheduler có worker sẵn sàng.
 
-```shell
-javac --release 17 OneShotScheduleDemo.java
-java OneShotScheduleDemo
-```
+Trong ví dụ, `shutdown()` được gọi sau khi task đã được gửi. Với `ScheduledThreadPoolExecutor` mặc định được dùng bởi factory này, các task delayed đã được tiếp nhận vẫn được thực thi sau shutdown theo chính sách mặc định. Nếu ứng dụng thay đổi chính sách shutdown, hành vi có thể khác; phần vòng đời sẽ giải thích thêm.
 
-Stdout chính xác:
+Nếu muốn chờ task hoàn tất trước khi chương trình tiếp tục, có thể gọi `future.get()`. Nếu chỉ muốn đăng ký task rồi tiếp tục làm việc, không cần gọi `get()` ngay.
 
-```text
-Runnable result: null
-Callable result: actions=1
-Failure: IOException: report unavailable
-Action executions: 1
-```
+## 4. Lập lịch Callable: nhận kết quả sau độ trễ
 
-### Vì sao kết quả có thứ tự xác định?
-
-Main đợi action hoàn tất rồi mới schedule report. Vì vậy report đọc số hành động đã là 1; không dựa vào giả định công việc 50 ms luôn chạy đúng giờ.
-
-Chỉ main in thông tin, sau khi đọc từng Future. Những khoảng trễ làm rõ cách lập lịch, còn quan hệ phụ thuộc được thiết lập bằng việc nhận kết quả action trước khi gửi report.
-
-Callable thất bại được lập lịch với delay bằng 0. IOException được quan sát qua ExecutionException, không tự ném trực tiếp từ dòng schedule trên main.
-
-Action chỉ được schedule một lần nên tăng bộ đếm một lần. Main khai báo throws Exception để giữ ví dụ tập trung; ứng dụng thực cần xử lý thêm ngắt, timeout và thất bại tiếp nhận theo chính sách của nó.
-
-## 7. Ngoại lệ có thể xảy ra ở hai thời điểm
-
-### Khi lập lịch
-
-Lời gọi schedule có thể không được tiếp nhận, chẳng hạn scheduler đã shutdown. Với chính sách từ chối mặc định của ScheduledThreadPoolExecutor, nơi gọi nhận RejectedExecutionException.
-
-Trường hợp đó khác việc thân tác vụ chạy rồi ném lỗi.
-
-### Khi thực hiện
-
-Nếu thân Callable hoặc Runnable ném lỗi, đối tượng kết quả có thể hoàn tất do lỗi. Khi gọi get, nơi gọi nhận ExecutionException và kiểm tra nguyên nhân qua getCause.
-
-Một lỗi công việc không tự khiến scheduler chạy lại công việc ấy. Schedule một lần không có cam kết retry.
-
-Nếu Runnable cần xử lý checked exception, phải bắt bên trong hoặc chọn Callable có hợp đồng phù hợp. Không bắt rồi bỏ qua chỉ để làm mã biên dịch.
-
-Đường quan sát lỗi, hủy và ngắt được quy định trong [Future API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html).
-
-## 8. Hủy một công việc đã lập lịch
-
-Mã minh họa:
+Khi task cần trả về dữ liệu, dùng overload nhận `Callable<V>`. Kiểu generic của `ScheduledFuture<V>` giữ đúng kiểu kết quả:
 
 ```java
-ScheduledFuture<?> handle = scheduler.schedule(
-        notification, 10, TimeUnit.MINUTES);
+// File: ScheduleCallableDemo.java
+import java.util.concurrent.*;
 
-// Khi khong con can thong bao:
-boolean accepted = handle.cancel(false);
+public class ScheduleCallableDemo {
+    public static void main(String[] args) {
+        ScheduledExecutorService scheduler =
+                Executors.newSingleThreadScheduledExecutor();
+
+        try {
+            Callable<String> loadStatus = new Callable<String>() {
+                @Override
+                public String call() {
+                    return "READY";
+                }
+            };
+
+            ScheduledFuture<String> future = scheduler.schedule(
+                    loadStatus,
+                    500,
+                    TimeUnit.MILLISECONDS
+            );
+
+            try {
+                String status = future.get();
+                System.out.println(status); // READY
+            } catch (ExecutionException ex) {
+                System.err.println("Task lỗi: " + ex.getCause());
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                System.err.println("Luồng chờ bị interrupt");
+            }
+        } finally {
+            scheduler.shutdown();
+        }
+    }
+}
 ```
 
-Nếu hủy thành công trước khi công việc bắt đầu, công việc không nên chạy. Nếu đã chạy, false không yêu cầu ngắt luồng thực thi; không được kết luận mọi tác động đã dừng.
+Ở đây:
 
-`cancel(true)` cho phép cố ngắt khi đang chạy, theo khả năng triển khai. Tác vụ vẫn cần hợp tác dừng; hủy không tự hoàn tác việc đã gửi thông báo hoặc cập nhật dữ liệu.
+- Task được lập lịch với độ trễ 500 mili giây.
+- `call()` trả về một `String`.
+- `ScheduledFuture<String>` cho phép lấy kết quả đúng kiểu.
+- `get()` chờ đến khi task chạy xong và trả kết quả hoặc báo lỗi.
 
-Khi Future đã hủy, get báo CancellationException.
+Nếu task trả về `null`, đó vẫn có thể là một lần hoàn tất bình thường. Không dùng kết quả null để suy ra task chưa chạy; hãy kiểm tra trạng thái Future và hợp đồng kết quả.
 
-### Hủy không đồng nghĩa lấy khỏi queue ngay
+## 5. ScheduledFuture là gì?
 
-ScheduledThreadPoolExecutor mặc định có thể giữ đối tượng tác vụ đã hủy trong queue tới mốc trễ. Khi có nhiều lịch chờ lâu rồi bị hủy, điều này ảnh hưởng việc giữ tham chiếu trong bộ nhớ.
+`ScheduledFuture<V>` kết hợp hai hợp đồng:
 
-Nếu trực tiếp sở hữu ScheduledThreadPoolExecutor và chính sách phù hợp, có thể dùng:
+- `Future<V>`: theo dõi kết quả, chờ, kiểm tra hoàn tất và yêu cầu hủy.
+- `Delayed`: biểu diễn một đối tượng có thời điểm hết hạn trễ; cung cấp `getDelay(TimeUnit)`.
+
+Vì vậy, một `ScheduledFuture` không chỉ cho biết task có kết quả gì mà còn cho phép quan sát độ trễ còn lại theo cách tương đối.
+
+Các thao tác thường dùng:
+
+| Phương thức | Ý nghĩa |
+| --- | --- |
+| `get()` | Chờ task hoàn tất rồi lấy kết quả |
+| `get(timeout, unit)` | Chờ tối đa thời lượng chỉ định |
+| `isDone()` | Kiểm tra task đã hoàn tất, thất bại hoặc bị hủy |
+| `isCancelled()` | Kiểm tra task đã bị hủy |
+| `cancel(mayInterruptIfRunning)` | Yêu cầu hủy task |
+| `getDelay(unit)` | Ước lượng độ trễ còn lại trước thời điểm task đến hạn |
+
+Ví dụ kiểm tra độ trễ:
 
 ```java
+ScheduledFuture<?> future = scheduler.schedule(
+        new Runnable() {
+            @Override
+            public void run() {
+                System.out.println("Execute");
+            }
+        },
+        10,
+        TimeUnit.SECONDS
+);
+
+long remainingMillis = future.getDelay(TimeUnit.MILLISECONDS);
+System.out.println("Còn khoảng " + remainingMillis + " ms");
+```
+
+Giá trị `getDelay` là số đo tại thời điểm gọi và có thể thay đổi ngay sau đó. Nó không phải cam kết thời gian task sẽ bắt đầu chính xác.
+
+## 6. Độ trễ không phải thời điểm bắt đầu chính xác
+
+Khi gọi `schedule(task, 5, SECONDS)`, task được phép bắt đầu sau khoảng năm giây. Nhưng điều đó **không bảo đảm task thực sự bắt đầu đúng ở mốc 5.000 ms**.
+
+Task có thể bắt đầu muộn hơn do:
+
+- Worker đang bận chạy một task khác.
+- Nhiều task đến hạn cùng lúc.
+- Hệ điều hành hoặc JVM đang chịu tải.
+- Garbage collection, CPU contention hoặc tài nguyên khác làm chậm worker.
+- Task trước đó block lâu trên cùng một scheduler thread.
+
+Đối với `newSingleThreadScheduledExecutor()`, chỉ có một worker; một task chạy lâu sẽ làm các task one-shot khác phải chờ, kể cả khi độ trễ của chúng đã hết.
+
+Ví dụ:
+
+```java
+ScheduledExecutorService scheduler =
+        Executors.newSingleThreadScheduledExecutor();
+
+scheduler.schedule(
+        new Runnable() {
+            @Override
+            public void run() {
+                // Giả sử công việc này mất 5 giây.
+                performSlowOperation();
+            }
+        },
+        0,
+        TimeUnit.SECONDS
+);
+
+scheduler.schedule(
+        new Runnable() {
+            @Override
+            public void run() {
+                System.out.println("Task thứ hai");
+            }
+        },
+        1,
+        TimeUnit.SECONDS
+);
+```
+
+Task thứ hai đủ điều kiện sau một giây nhưng có thể phải chờ task đầu hoàn tất. Nếu nhiều task có thể chạy lâu hoặc độc lập, hãy cân nhắc scheduler có nhiều worker và kiểm soát tài nguyên phù hợp.
+
+**Không dùng scheduler như hệ thống real-time hard deadline.** API lập lịch thông thường cung cấp khả năng thực thi sau độ trễ, không bảo đảm deadline tuyệt đối.
+
+## 7. Độ trễ tương đối và thời điểm lịch
+
+`schedule` nhận `delay` và `TimeUnit`, nên phù hợp với yêu cầu kiểu:
+
+- Chạy sau 10 giây kể từ khi nhận request.
+- Thử lại sau 2 phút.
+- Gửi nhắc nhở sau 30 phút kể từ một sự kiện.
+- Thực hiện cleanup sau một khoảng idle.
+
+Nó không trực tiếp biểu diễn:
+
+- Chạy lúc 09:00 theo múi giờ Việt Nam.
+- Chạy vào ngày đầu mỗi tháng.
+- Chạy vào ngày làm việc tiếp theo.
+- Chạy theo lịch có quy tắc nghỉ lễ hoặc daylight saving time.
+
+Nếu cần chạy vào một thời điểm lịch, ứng dụng có thể tính độ trễ từ thời điểm đích rồi gọi `schedule`, nhưng cần cân nhắc đồng hồ hệ thống có thể thay đổi giữa lúc tính và lúc chạy. Với lịch dài hạn, nhiều múi giờ, lịch lặp theo ngày hoặc cần tồn tại qua lần restart, nên dùng một thành phần scheduler có quản lý lịch và lưu trạng thái bền vững.
+
+Đối với timeout hoặc thời lượng trôi qua, nên ưu tiên đồng hồ monotonic như `System.nanoTime()` để đo elapsed time; không dùng `System.currentTimeMillis()` như đồng hồ đo thời lượng chính xác vì đồng hồ lịch có thể được điều chỉnh.
+
+## 8. Xử lý kết quả và ngoại lệ của task
+
+Task one-shot có thể hoàn tất theo ba hướng chính:
+
+1. **Thành công:** Runnable kết thúc hoặc Callable trả kết quả.
+2. **Thất bại:** task ném exception.
+3. **Bị hủy:** Future được hủy trước khi hoàn tất hoặc trong khi chạy.
+
+Với task được gửi qua `schedule`, exception không nhất thiết xuất hiện trực tiếp trên luồng đã gọi schedule. Với `ScheduledThreadPoolExecutor`, task được quản lý qua Future; lỗi có thể được quan sát khi gọi `get()` qua `ExecutionException`.
+
+```java
+ScheduledExecutorService scheduler =
+        Executors.newSingleThreadScheduledExecutor();
+
+ScheduledFuture<String> future = scheduler.schedule(
+        new Callable<String>() {
+            @Override
+            public String call() throws Exception {
+                throw new IllegalStateException("Invalid report state");
+            }
+        },
+        1,
+        TimeUnit.SECONDS
+);
+
+try {
+    System.out.println(future.get());
+} catch (ExecutionException ex) {
+    Throwable cause = ex.getCause();
+    System.err.println("Lỗi từ task: " + cause);
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+} finally {
+    scheduler.shutdown();
+}
+```
+
+Nếu task là Runnable và không cần kết quả, vẫn nên giữ `ScheduledFuture<?>` nếu cần theo dõi lỗi hoặc trạng thái hoàn tất. Nếu bỏ Future, ứng dụng cần một kênh xử lý lỗi khác như logging, metric hoặc callback.
+
+Không để exception quan trọng bị bỏ qua chỉ vì task được chạy nền.
+
+## 9. Timeout khi chờ ScheduledFuture
+
+`ScheduledFuture.get(timeout, unit)` giới hạn thời gian caller chờ kết quả. Nó không thay đổi thời điểm đã lên lịch và không tự hủy task khi timeout.
+
+```java
+ScheduledExecutorService scheduler =
+        Executors.newSingleThreadScheduledExecutor();
+
+try {
+    ScheduledFuture<String> future = scheduler.schedule(
+            new Callable<String>() {
+                @Override
+                public String call() throws Exception {
+                    Thread.sleep(500);
+                    return "done";
+                }
+            },
+            300,
+            TimeUnit.MILLISECONDS
+    );
+
+    try {
+        System.out.println(future.get(100, TimeUnit.MILLISECONDS));
+    } catch (TimeoutException ex) {
+        System.out.println("Chưa có kết quả trong thời gian chờ");
+        // Task có thể vẫn đang chờ đến hạn hoặc đang chạy.
+    } catch (ExecutionException ex) {
+        System.err.println(ex.getCause());
+    } catch (InterruptedException ex) {
+        Thread.currentThread().interrupt();
+    }
+} finally {
+    scheduler.shutdown();
+}
+```
+
+Có hai khoảng thời gian riêng:
+
+- **Delay trước khi task đủ điều kiện chạy:** được cấu hình bằng `schedule`.
+- **Timeout của caller khi chờ kết quả:** được cấu hình bằng `future.get(timeout, unit)`.
+
+Ví dụ delay 300 ms và timeout chờ 100 ms: caller có thể hết thời gian chờ trước khi task đến hạn. Task vẫn được scheduler giữ để chạy sau đó nếu không bị hủy.
+
+Nếu task đã đến hạn nhưng worker bận, caller cũng có thể timeout trong lúc task vẫn đang chờ worker.
+
+## 10. Hủy một tác vụ đã lập lịch
+
+`ScheduledFuture` kế thừa `Future`, vì vậy có thể gọi `cancel`:
+
+```java
+ScheduledFuture<?> future = scheduler.schedule(
+        new Runnable() {
+            @Override
+            public void run() {
+                sendReminder();
+            }
+        },
+        1,
+        TimeUnit.HOURS
+);
+
+// Người dùng hủy yêu cầu trước khi task đến hạn.
+boolean cancelled = future.cancel(false);
+System.out.println("Đã yêu cầu hủy: " + cancelled);
+```
+
+Ý nghĩa tham số:
+
+- `cancel(false)`: yêu cầu hủy mà không interrupt task nếu task đã bắt đầu. Nếu task chưa chạy và hủy thành công, nó sẽ không được thực thi.
+- `cancel(true)`: nếu task đang chạy, cho phép gửi interrupt đến worker. Task phải phản hồi interrupt để dừng hợp tác.
+
+Các lưu ý:
+
+- `cancel` trả về boolean cho biết yêu cầu hủy có thành công hay không.
+- Nếu task đã hoàn tất, hủy thường không thành công.
+- Nếu task đang chạy, hủy không đồng nghĩa thread bị cưỡng bức dừng ngay.
+- Sau khi Future bị hủy, gọi `get()` sẽ ném `CancellationException`.
+- Có race giữa thời điểm task bắt đầu và thời điểm caller gọi `cancel`; cần thiết kế tác vụ có thể chịu được trường hợp task đã bắt đầu.
+
+### 10.1. Xóa task đã hủy khỏi hàng đợi
+
+Với `ScheduledThreadPoolExecutor`, task bị hủy trước khi đến hạn có thể vẫn còn trong delayed queue cho đến khi thời điểm delay ban đầu qua đi. Nếu ứng dụng tạo rất nhiều task có delay dài rồi hủy thường xuyên, queue có thể giữ các phần tử đã hủy trong một khoảng thời gian.
+
+Từ Java 7, `ScheduledThreadPoolExecutor` có `setRemoveOnCancelPolicy(true)` để yêu cầu loại task bị hủy khỏi queue ngay khi hủy:
+
+```java
+ScheduledThreadPoolExecutor scheduler =
+        new ScheduledThreadPoolExecutor(2);
+
 scheduler.setRemoveOnCancelPolicy(true);
 ```
 
-Đoạn setter này yêu cầu biến scheduler có kiểu hoặc đối tượng truy cập được API cụ thể của ScheduledThreadPoolExecutor; nó không thuộc giao diện ScheduledExecutorService.
+API này đặc biệt hữu ích với hệ thống có nhiều lịch one-shot bị hủy. Nếu dùng factory `Executors.newScheduledThreadPool`, kiểu trả về là `ScheduledExecutorService`; muốn cấu hình policy cụ thể, cần sở hữu trực tiếp `ScheduledThreadPoolExecutor` hoặc quản lý instance phù hợp.
 
-Không ép kiểu một scheduler từ factory bọc rồi giả định chắc chắn là lớp triển khai cụ thể. Nếu cần tùy chỉnh đặc thù, tạo và quản lý ScheduledThreadPoolExecutor trực tiếp từ đầu.
+## 11. Quản lý vòng đời scheduler
 
-## 9. Vòng đời scheduler và tác vụ chưa tới hạn
+`ScheduledExecutorService` là một `ExecutorService`, nên cần quản lý vòng đời rõ ràng:
 
-Phải đóng scheduler khi thành phần sở hữu nó kết thúc. Nếu dùng chung do tầng khác quản lý, không tự đóng sau mỗi tác vụ.
+- `shutdown()`: ngừng nhận task mới, cho các task đã được tiếp nhận tiếp tục theo chính sách shutdown.
+- `shutdownNow()`: yêu cầu dừng, thường interrupt task đang chạy và trả về task đang chờ chưa bắt đầu.
+- `awaitTermination(timeout, unit)`: chờ executor kết thúc trong một thời hạn.
 
-Một điểm cần biết của ScheduledThreadPoolExecutor: mặc định các tác vụ chạy trễ đã được lập lịch vẫn được phép thực hiện sau shutdown có trật tự. Vì vậy shutdown không tự có nghĩa “bỏ mọi việc chưa tới hạn”.
+Với `ScheduledThreadPoolExecutor`, hai chính sách shutdown liên quan đến delayed và periodic task có thể cấu hình:
 
-Nếu thành phần không muốn chạy các lịch còn chờ sau khi đóng, phải đặt chính sách thích hợp, chẳng hạn `setExecuteExistingDelayedTasksAfterShutdownPolicy(false)`, khi trực tiếp cấu hình lớp này.
+- `setExecuteExistingDelayedTasksAfterShutdownPolicy(boolean)`: quyết định delayed task đã được lên lịch có tiếp tục chạy sau `shutdown()` hay không.
+- `setContinueExistingPeriodicTasksAfterShutdownPolicy(boolean)`: quyết định periodic task có tiếp tục sau shutdown hay không.
 
-Một lịch còn một giờ mới tới hạn có thể làm quy trình chờ kết thúc kéo dài nếu chính sách giữ lịch. Cần quyết định thời hạn chờ, việc hủy và bước dừng mạnh hơn rõ ràng.
+Bài này tập trung one-shot; chính sách periodic được nhắc để phân biệt vòng đời. Mặc định của `ScheduledThreadPoolExecutor` là tiếp tục thực thi các delayed task đã được tiếp nhận sau `shutdown()`, còn periodic task không tiếp tục. Có thể thay đổi policy tùy yêu cầu ứng dụng.
 
-Hợp đồng giữ lịch, lấy khỏi queue khi hủy và shutdown nằm tại [ScheduledThreadPoolExecutor API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html).
+Mẫu đóng scheduler có chờ:
 
-Ví dụ hoàn chỉnh chỉ đóng sau khi đã thu cả ba kết quả nên không còn lịch chưa tới hạn trong đường chạy bình thường.
+```java
+static void stopScheduler(
+        ScheduledExecutorService scheduler
+) {
+    scheduler.shutdown();
 
-## 10. Công việc nặng có thể làm lịch khác trễ
+    try {
+        if (!scheduler.awaitTermination(10, TimeUnit.SECONDS)) {
+            scheduler.shutdownNow();
 
-Một scheduler một luồng không thể thực hiện hai thân công việc cùng lúc. Nếu một tác vụ chặn lâu, tác vụ chạy một lần khác đã đến hạn vẫn có thể phải đợi.
+            if (!scheduler.awaitTermination(10, TimeUnit.SECONDS)) {
+                System.err.println("Scheduler chưa dừng hoàn toàn");
+            }
+        }
+    } catch (InterruptedException ex) {
+        scheduler.shutdownNow();
+        Thread.currentThread().interrupt();
+    }
+}
+```
 
-Có thể xem xét:
+Thành phần tạo scheduler thường là bên sở hữu vòng đời và chịu trách nhiệm đóng nó. Một dịch vụ chỉ nhận scheduler được chia sẻ không nên tự ý shutdown executor của toàn ứng dụng.
 
-- Giữ công việc trên scheduler ngắn và có giới hạn thời gian.
-- Chọn số worker phù hợp nếu công việc độc lập và cần đồng thời.
-- Chuyển công việc nặng sang executor riêng khi kiến trúc thật sự cần, đồng thời kiểm soát queue, từ chối và kết quả.
+## 12. Chọn số worker và tránh làm nghẽn scheduler
 
-Nếu chuyển việc, ScheduledFuture có thể chỉ đại diện cho thao tác chuyển, không tự đại diện cho việc nặng đã hoàn tất. Đừng in “xử lý xong” chỉ vì Future của một Runnable chuyên submit sang nơi khác đã xong.
+`Executors.newSingleThreadScheduledExecutor()` tạo scheduler một worker. Nó đơn giản và phù hợp khi task ngắn, ít hoặc cần thực thi tuần tự.
 
-Tương tự, không giữ worker duy nhất của scheduler để chờ một việc khác cũng cần chính scheduler ấy thực hiện; điều đó có thể tạo cạn luồng do phụ thuộc.
+`Executors.newScheduledThreadPool(n)` tạo scheduler có số worker lõi `n`, cho phép nhiều task đến hạn chạy đồng thời nếu có worker sẵn sàng.
 
-## 11. Lịch trong bộ nhớ không phải cam kết thực hiện bền vững
+| Tình huống | Gợi ý |
+| --- | --- |
+| Một vài task ngắn, không cần song song | Single-thread scheduled executor |
+| Nhiều task độc lập có thể chạy đồng thời | Scheduled thread pool với số worker phù hợp |
+| Task có thể block I/O lâu | Tách phần xử lý nặng sang executor khác sau khi task đến hạn |
+| Task có tài nguyên downstream giới hạn | Dùng semaphore hoặc pool kết nối để giới hạn tải |
+| Task cần deadline nghiêm ngặt | Không dựa vào scheduler thông thường như hard real-time scheduler |
 
-Nếu tiến trình dừng trước mốc chạy, đối tượng lịch trong bộ nhớ không tự xuất hiện lại khi ứng dụng khởi động.
+Một mẫu hữu ích là dùng scheduler chỉ để kích hoạt công việc, rồi gửi phần xử lý nặng sang executor khác:
 
-Với công việc quan trọng như xử lý nghiệp vụ sau một khoảng thời gian dài, cần xác định:
+```java
+scheduler.schedule(new Runnable() {
+    @Override
+    public void run() {
+        workerExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                performHeavyWork();
+            }
+        });
+    }
+}, 5, TimeUnit.SECONDS);
+```
 
-- Có cần lưu bền yêu cầu lập lịch không?
-- Khi khởi động lại, công việc quá hạn được xử lý thế nào?
-- Có thể bị gửi hoặc thực hiện lặp không?
-- Nơi nào chịu trách nhiệm đối soát trạng thái?
+Cách này giúp worker scheduler nhanh chóng quay lại nhận các task đến hạn khác. Tuy nhiên, cần quản lý cả hai executor và xử lý rejection của `workerExecutor`; nếu executor đích quá tải, công việc có thể bị từ chối sau khi delay đã hết.
 
-Một lời schedule không cung cấp sẵn tất cả các cam kết ấy. Không chọn cơ chế trong bộ nhớ rồi tuyên bố “chắc chắn thực hiện đúng một lần” chỉ từ tên phương thức.
+Không tạo một scheduler mới cho mỗi task nếu có thể dùng một scheduler được quản lý chung. Việc tạo nhiều pool nhỏ làm tăng số thread, khó quản lý vòng đời và khó quan sát tải toàn hệ thống.
 
-## 12. Tự kiểm tra
+## 13. Lập lịch một lần cho tác vụ nghiệp vụ
 
-1. Schedule một Callable sau hai giây có bảo đảm nó hoàn tất sau đúng hai giây không?
-2. Get của ScheduledFuture từ Runnable trả gì khi thành công?
-3. Delay âm có nghĩa chạy trên chính luồng gọi không?
-4. Get có timeout hết hạn có tự hủy tác vụ chưa tới lịch không?
-5. Shutdown có trật tự mặc định của ScheduledThreadPoolExecutor có tự bỏ hết lịch trễ đã nhận không?
-6. Nếu một Runnable chỉ gửi công việc sang executor khác, Future của Runnable ấy hoàn tất có chứng minh công việc bên kia đã xong không?
+Ví dụ dưới đây mô phỏng dịch vụ gửi nhắc nhở sau khi người dùng tạo yêu cầu:
 
-**Gợi ý:** (1) Không; đó là khoảng trễ trước khi được phép chạy. (2) Null. (3) Không, chỉ là yêu cầu chạy ngay khi có thể. (4) Không. (5) Không. (6) Không.
+```java
+// File: ReminderServiceDemo.java
+import java.util.concurrent.*;
 
-Lập lịch một lần cần làm rõ **công việc là hành động hay phép tính có kết quả, khi nào được phép chạy, ai theo dõi ScheduledFuture và ai quản lý vòng đời scheduler**.
+final class ReminderService {
+    private final ScheduledExecutorService scheduler;
+
+    ReminderService(ScheduledExecutorService scheduler) {
+        this.scheduler = scheduler;
+    }
+
+    public ScheduledFuture<?> remindAfter(
+            final String userId,
+            long delay,
+            TimeUnit unit
+    ) {
+        return scheduler.schedule(new Runnable() {
+            @Override
+            public void run() {
+                sendReminder(userId);
+            }
+        }, delay, unit);
+    }
+
+    private void sendReminder(String userId) {
+        System.out.println("Reminder for " + userId);
+    }
+}
+
+public class ReminderServiceDemo {
+    public static void main(String[] args) {
+        ScheduledExecutorService scheduler =
+                Executors.newScheduledThreadPool(2);
+
+        try {
+            ReminderService service = new ReminderService(scheduler);
+
+            ScheduledFuture<?> reminder = service.remindAfter(
+                    "user-100",
+                    30,
+                    TimeUnit.SECONDS
+            );
+
+            // Nếu người dùng hủy yêu cầu trước thời điểm nhắc:
+            // reminder.cancel(false);
+        } finally {
+            // Trong ứng dụng thật, scheduler thường do application
+            // lifecycle quản lý; không đóng ngay nếu reminder còn cần chạy.
+            scheduler.shutdown();
+        }
+    }
+}
+```
+
+Ví dụ minh họa cách trả về `ScheduledFuture<?>` để caller có thể hủy reminder. Trong ứng dụng thật, không nên đóng scheduler ngay khi phương thức đăng ký hoàn tất nếu task vẫn cần được chạy; vòng đời scheduler phải dài hơn vòng đời các task mà nó quản lý.
+
+Nếu task cần trả về kết quả, có thể đổi sang `Callable<V>` và trả `ScheduledFuture<V>`. Nếu task cần được lưu qua lần restart của ứng dụng, scheduler trong bộ nhớ không đủ; cần lưu lịch vào database hoặc durable job system.
+
+## 14. Memory consistency khi schedule task
+
+Các API Executor có quy tắc memory consistency. Các hành động trong luồng trước khi gửi task đến executor happen-before các hành động của task; với `ExecutorService`, các hành động trong task happen-before việc lấy kết quả thành công qua `Future.get()`.
+
+Điều này có ý nghĩa khi chuẩn bị dữ liệu trước khi lập lịch:
+
+```java
+final class Reminder {
+    final String userId;
+    final String message;
+
+    Reminder(String userId, String message) {
+        this.userId = userId;
+        this.message = message;
+    }
+}
+
+Reminder reminder = new Reminder("user-100", "Renew subscription");
+
+ScheduledFuture<?> future = scheduler.schedule(
+        new Runnable() {
+            @Override
+            public void run() {
+                System.out.println(
+                        reminder.userId + ": " + reminder.message
+                );
+            }
+        },
+        5,
+        TimeUnit.SECONDS
+);
+```
+
+Đối tượng `reminder` được tạo trước khi gửi task; executor cung cấp quan hệ công bố dữ liệu cho tác vụ.
+
+Tuy nhiên, nếu caller sửa trạng thái mutable của đối tượng sau khi schedule trong khi task đọc nó, việc lập lịch không tự đồng bộ các lần sửa đó. Nên dùng đối tượng bất biến, snapshot hoặc cơ chế đồng bộ riêng.
+
+Nếu dùng `ScheduledFuture` và lấy kết quả thành công qua `get()`, các hành động trong computation trước khi hoàn tất được công bố cho luồng nhận kết quả theo hợp đồng Future.
+
+## 15. Những lỗi thường gặp
+
+| Sai lầm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Nghĩ `schedule` chạy task ngay trên caller | Task được scheduler thực thi theo chính sách của implementation | Tách rõ đăng ký task và thực thi task |
+| Nghĩ delay là thời điểm bắt đầu chính xác | Worker bận hoặc hệ thống tải cao có thể làm task chạy muộn | Xem delay là thời điểm sớm nhất đủ điều kiện chạy |
+| Dùng `get()` ngay sau schedule trên luồng nhạy độ trễ | Caller bị block cho đến khi delay và task hoàn tất | Chỉ chờ khi cần; dùng timeout hoặc completion khác |
+| Nghĩ timed get hủy task khi timeout | Task có thể vẫn đang chờ hoặc đang chạy | Gọi `cancel` riêng theo chính sách |
+| Bắt exception trong task nhưng không quan sát Future | Lỗi có thể bị bỏ qua | Giữ Future hoặc có logging/monitoring rõ ràng |
+| Dùng single-thread scheduler cho task block lâu | Các task đến hạn khác bị trì hoãn | Tăng worker hoặc chuyển xử lý nặng sang executor khác |
+| Dùng schedule cho thời điểm lịch dài hạn mà không lưu trạng thái | Task mất khi process restart | Dùng durable scheduler hoặc lưu lịch bền vững |
+| Đóng scheduler ngay sau khi đăng ký task | Task delayed có thể bị ảnh hưởng bởi shutdown policy | Quản lý scheduler theo vòng đời ứng dụng |
+| Dùng `cancel(true)` như lệnh dừng cưỡng bức | Task có thể không phản hồi interrupt | Viết task dừng hợp tác và xử lý interrupt |
+| Tạo scheduler mới cho mỗi task | Nhiều thread pool, khó quản lý tài nguyên | Tái sử dụng scheduler do ứng dụng sở hữu |
+
+## 16. Bài tập thực hành
+
+**Bài tập 1 — Runnable one-shot.** Tạo một `ScheduledExecutorService`, lập lịch Runnable sau 2 giây và in thời điểm bắt đầu thực thi. Ghi nhận thời gian thực tế có thể lớn hơn độ trễ yêu cầu.
+
+**Bài tập 2 — Callable one-shot.** Lập lịch `Callable<Integer>` trả về một giá trị sau 500 ms. Lấy `ScheduledFuture<Integer>`, gọi `get()` và xử lý `ExecutionException`, `InterruptedException`.
+
+**Bài tập 3 — Timeout không hủy.** Lập lịch task sau 1 giây, gọi `get(100, MILLISECONDS)`. Bắt `TimeoutException`, sau đó chờ lại cùng Future. Giải thích vì sao task vẫn có thể chạy và trả kết quả.
+
+**Bài tập 4 — Hủy trước thời hạn.** Lập lịch task sau 30 giây rồi gọi `cancel(false)` sau 1 giây. Kiểm tra `isCancelled()` và giải thích vì sao task không còn được thực thi nếu hủy thành công trước khi bắt đầu.
+
+**Bài tập 5 — Scheduler một worker và nhiều worker.** Tạo hai task: task thứ nhất chạy lâu, task thứ hai có delay ngắn hơn. Thử single-thread scheduler và pool hai worker. So sánh thời điểm bắt đầu thực tế.
+
+**Bài tập 6 — Quản lý vòng đời.** Tạo task delayed, gọi `shutdown()` và quan sát hành vi theo policy mặc định của `ScheduledThreadPoolExecutor`. Sau đó thử `setExecuteExistingDelayedTasksAfterShutdownPolicy(false)`. Giải thích khác biệt và chọn policy phù hợp cho ứng dụng.
+
+## 17. Ghi nhớ
+
+- **`ScheduledExecutorService.schedule(Runnable, delay, unit)`** lập lịch một công việc không trả kết quả; **overload Callable** trả `ScheduledFuture<V>` để nhận kết quả.
+- `schedule` dùng **độ trễ tương đối**, không phải thời điểm lịch tuyệt đối; delay là lúc task đủ điều kiện chạy, không bảo đảm thời điểm bắt đầu chính xác.
+- `ScheduledFuture` kết hợp `Future` và `Delayed`, cho phép `get`, timed get, kiểm tra trạng thái, hủy và xem độ trễ còn lại.
+- `TimeoutException` từ timed get chỉ kết thúc lần chờ của caller; task vẫn có thể đang chờ hoặc chạy. Muốn hủy phải gọi `cancel` riêng.
+- Exception trong task được quan sát qua Future, thường bằng `ExecutionException.getCause()`; giữ Future hoặc thiết kế kênh log/monitoring phù hợp.
+- Chọn số worker theo thời gian xử lý và mức độ song song; task block lâu trên single-thread scheduler có thể làm chậm mọi task đến hạn khác.
+- Quản lý scheduler theo vòng đời ứng dụng, hiểu shutdown policy và dùng durable scheduling nếu lịch cần tồn tại qua lần restart.
+

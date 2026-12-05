@@ -1,522 +1,426 @@
 # Bảng chân trị và cách đánh giá công thức
 
-## 1. Bảng chân trị trả lời câu hỏi gì?
+Logic mệnh đề cung cấp một ngôn ngữ để mô tả các phát biểu có giá trị đúng hoặc sai và cách kết hợp chúng thành điều kiện phức tạp. Bảng chân trị là công cụ liệt kê kết quả của một công thức trong mọi cách gán giá trị cho các mệnh đề thành phần. Nhờ đó, ta có thể đánh giá một biểu thức logic, kiểm tra hai công thức có tương đương hay không, xác định công thức luôn đúng hoặc luôn sai, và phân tích điều kiện trong chương trình.
 
-Một công thức như:
+Trong module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, logic là một nền tảng để mô hình hóa ràng buộc, lập luận về tính đúng đắn và hiểu các điều kiện mà thuật toán cần thỏa mãn. Bài học này trình bày cách lập bảng chân trị và đánh giá công thức từ các phép nối logic cơ bản đến công thức nhiều biến.
 
-\[
-(P\lor Q)\land\neg R
-\]
+## 1. Mệnh đề và công thức logic
 
-được tạo từ các mệnh đề thành phần và các phép nối logic. Muốn biết công thức đúng hay sai, ta phải biết giá trị của \(P,Q,R\), rồi kết hợp chúng theo đúng cấu trúc công thức.
+**Mệnh đề** là một phát biểu có giá trị chân lý xác định: đúng (True, ký hiệu T) hoặc sai (False, ký hiệu F). Ví dụ:
 
-**Bảng chân trị** liệt kê tất cả các cách gán đúng hoặc sai cho các biến mệnh đề và kết quả của công thức trong từng cách gán. Nó giúp trả lời:
+- “Số 8 là số chẵn” là mệnh đề đúng.
+- “Số 9 chia hết cho 2” là mệnh đề sai.
+- “Hãy nhập mật khẩu” là câu mệnh lệnh, không phải mệnh đề.
+- “x lớn hơn 5” chưa phải mệnh đề khi chưa biết giá trị của x hoặc chưa lượng hóa biến.
 
-- Công thức đúng trong những trường hợp nào?
-- Có trường hợp nào làm nó sai không?
-- Hai công thức có luôn cho cùng kết quả không?
-- Một kết luận có được bảo đảm khi các giả thiết đều đúng không?
-
-Trong chương **Logic mệnh đề** của module `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`, bảng chân trị là cách kiểm tra có hệ thống các biểu thức điều kiện trước khi dùng chúng trong đặc tả, lập luận hoặc chương trình.
-
-Bài này làm việc với logic mệnh đề cổ điển **hai giá trị**: đúng và sai. Các hệ có giá trị “chưa biết” hoặc các quy tắc khác cần bảng phép toán riêng.
-
-## 2. Biến mệnh đề, phép gán và công thức
-
-### 2.1. Biến mệnh đề biểu diễn một khẳng định
-
-Ví dụ:
-
-- \(P\): người dùng là chủ tài liệu.
-- \(Q\): người dùng là quản trị viên.
-- \(R\): tài khoản đang bị khóa.
-
-Mỗi biến nhận một trong hai giá trị: đúng hoặc sai. Trong các bảng dưới đây:
-
-- \(T\): đúng, từ “true”.
-- \(F\): sai, từ “false”.
-
-Một **phép gán** xác định giá trị cho từng biến. Ví dụ:
+Ta thường dùng các chữ cái như \(p,q,r\) để đại diện cho mệnh đề đơn. Một **công thức mệnh đề** được tạo bằng cách kết hợp các mệnh đề đơn với phép phủ định và các phép nối logic. Chẳng hạn:
 
 \[
-v(P)=T,\qquad v(Q)=F,\qquad v(R)=F.
+(p \land q) \rightarrow r
 \]
 
-Theo phép gán này:
+là công thức nói rằng nếu cả \(p\) và \(q\) đều đúng thì \(r\) đúng.
+
+Một phép gán chân trị xác định giá trị T hoặc F cho từng mệnh đề đơn. Khi đã có phép gán, toàn bộ công thức có một giá trị chân lý xác định theo quy tắc của các phép nối logic.
+
+## 2. Các phép nối logic cơ bản
+
+### 2.1. Phủ định
+
+Phủ định của \(p\), ký hiệu \(\neg p\), có giá trị ngược với \(p\):
+
+| \(p\) | \(\neg p\) |
+|---|---|
+| T | F |
+| F | T |
+
+Ví dụ, nếu \(p\) là “dịch vụ đang hoạt động”, thì \(\neg p\) là “dịch vụ không hoạt động”.
+
+### 2.2. Hội - phép AND
+
+Mệnh đề \(p \land q\) (đọc là “p và q”) chỉ đúng khi cả hai thành phần đều đúng:
+
+| \(p\) | \(q\) | \(p \land q\) |
+|---|---|---|
+| T | T | T |
+| T | F | F |
+| F | T | F |
+| F | F | F |
+
+Ví dụ, một yêu cầu chỉ được chấp nhận khi người dùng đã đăng nhập và tài khoản chưa bị khóa. Gọi \(p\) là “đã đăng nhập”, \(q\) là “tài khoản chưa bị khóa”; điều kiện là \(p \land q\).
+
+### 2.3. Tuyển - phép OR bao hàm
+
+Mệnh đề \(p \lor q\) (đọc là “p hoặc q”) đúng khi ít nhất một trong hai thành phần đúng. Đây là phép OR bao hàm: nếu cả hai cùng đúng thì kết quả vẫn đúng.
+
+| \(p\) | \(q\) | \(p \lor q\) |
+|---|---|---|
+| T | T | T |
+| T | F | T |
+| F | T | T |
+| F | F | F |
+
+Ví dụ, một thao tác quản trị được cho phép nếu người dùng là chủ tài nguyên hoặc có vai trò quản trị. Nếu người dùng đồng thời thỏa mãn cả hai điều kiện, biểu thức vẫn đúng.
+
+### 2.4. Kéo theo
+
+Mệnh đề \(p \rightarrow q\) (đọc là “nếu p thì q”) chỉ sai trong trường hợp \(p\) đúng nhưng \(q\) sai:
+
+| \(p\) | \(q\) | \(p \rightarrow q\) |
+|---|---|---|
+| T | T | T |
+| T | F | F |
+| F | T | T |
+| F | F | T |
+
+Đây là phép nối thường gây nhầm lẫn. Khi \(p\) sai, mệnh đề kéo theo được xem là đúng theo định nghĩa logic cổ điển. Điều này không khẳng định rằng \(p\) gây ra \(q\), hay có quan hệ nhân quả giữa hai sự kiện. Nó chỉ nói rằng không có trường hợp nào \(p\) đúng mà \(q\) sai.
+
+Ví dụ, phát biểu “nếu một số nguyên chia hết cho 4 thì nó chia hết cho 2” là đúng. Với một số không chia hết cho 4, điều kiện kéo theo vẫn đúng vì trường hợp vi phạm (chia hết cho 4 nhưng không chia hết cho 2) không xảy ra.
+
+Có thể chuyển phép kéo theo thành OR và NOT:
 
 \[
-(P\lor Q)\land\neg R
-=(T\lor F)\land\neg F
-=T\land T
-=T.
+p \rightarrow q \equiv \neg p \lor q
 \]
 
-### 2.2. Một biến xuất hiện nhiều lần vẫn giữ cùng giá trị
+Công thức này giải thích trực tiếp vì sao phép kéo theo chỉ sai khi \(p=T\) và \(q=F\): khi đó cả \(\neg p\) và \(q\) đều sai.
 
-Trong công thức:
+### 2.5. Tương đương hai chiều
+
+Mệnh đề \(p \leftrightarrow q\) (đọc là “p khi và chỉ khi q”) đúng khi hai thành phần có cùng giá trị chân lý:
+
+| \(p\) | \(q\) | \(p \leftrightarrow q\) |
+|---|---|---|
+| T | T | T |
+| T | F | F |
+| F | T | F |
+| F | F | T |
+
+Tương đương hai chiều có thể viết thành hai phép kéo theo cùng đúng:
 
 \[
-P\land(P\lor Q),
+p \leftrightarrow q \equiv (p \rightarrow q)\land(q \rightarrow p)
 \]
 
-hai lần xuất hiện của \(P\) phải nhận cùng giá trị trong một dòng. Không được gán lần đầu đúng, lần sau sai.
+Ví dụ, với số nguyên \(n\), phát biểu “n chẵn khi và chỉ khi n chia hết cho 2” diễn tả hai điều kiện tương đương.
 
-Công thức này có hai biến phân biệt, \(P,Q\), nên bảng đầy đủ có \(2^2=4\) dòng; không phải tám dòng theo số lần xuất hiện của ký hiệu.
+### 2.6. XOR - hoặc loại trừ
 
-### 2.3. Phân biệt một phép gán với toàn bộ bảng
+Phép tuyển loại trừ, thường ký hiệu \(p \oplus q\), đúng khi chính xác một trong hai mệnh đề đúng:
 
-Đánh giá dưới một phép gán trả lời: “Với những giá trị đầu vào này, kết quả là gì?”
+| \(p\) | \(q\) | \(p \oplus q\) |
+|---|---|---|
+| T | T | F |
+| T | F | T |
+| F | T | T |
+| F | F | F |
 
-Lập bảng đầy đủ trả lời: “Với mọi tổ hợp giá trị đầu vào có thể có trong mô hình mệnh đề, kết quả là gì?”
-
-Một dòng đúng không đủ để kết luận công thức luôn đúng. Một dòng sai đã đủ để bác bỏ khẳng định rằng công thức đúng dưới mọi phép gán.
-
-## 3. Các phép nối cơ bản
-
-Các ký hiệu thường dùng:
-
-| Ký hiệu | Cách đọc | Ý nghĩa để tính giá trị |
-| --- | --- | --- |
-| \(\neg P\) | Không \(P\), phủ định \(P\) | Đảo đúng thành sai và sai thành đúng |
-| \(P\land Q\) | \(P\) và \(Q\) | Đúng khi cả hai cùng đúng |
-| \(P\lor Q\) | \(P\) hoặc \(Q\) | Đúng khi ít nhất một phía đúng |
-| \(P\Rightarrow Q\) | Nếu \(P\) thì \(Q\) | Sai chỉ khi \(P\) đúng và \(Q\) sai |
-| \(P\Leftrightarrow Q\) | \(P\) khi và chỉ khi \(Q\) | Đúng khi hai phía cùng giá trị |
-
-Bảng tổng hợp cho hai biến:
-
-| \(P\) | \(Q\) | \(\neg P\) | \(P\land Q\) | \(P\lor Q\) | \(P\Rightarrow Q\) | \(P\Leftrightarrow Q\) |
-| --- | --- | --- | --- | --- | --- | --- |
-| T | T | F | T | T | T | T |
-| T | F | F | F | T | F | F |
-| F | T | T | F | T | T | F |
-| F | F | T | F | F | T | T |
-
-### 3.1. “Hoặc” ở đây bao gồm trường hợp cả hai đúng
-
-Theo bảng, \(T\lor T=T\). Đây là phép hoặc bao hàm.
-
-Nếu yêu cầu là “đúng chính xác một trong hai điều kiện”, cần phép hoặc loại trừ, thường ký hiệu \(P\oplus Q\). Nó sai khi cả hai cùng đúng hoặc cùng sai. Không được dùng hai loại “hoặc” thay thế nhau mà không kiểm tra nghĩa của yêu cầu.
-
-### 3.2. Kéo theo không đòi giả thiết phải đúng
-
-Mệnh đề \(P\Rightarrow Q\) không khẳng định \(P\) đang đúng. Nó đặt ra yêu cầu: nếu \(P\) đúng thì \(Q\) phải đúng.
-
-Vì vậy, khi \(P=F\), kéo theo có giá trị đúng bất kể \(Q\). Điều này không có nghĩa \(Q\) đã được chứng minh; nó chỉ có nghĩa dòng đó không vi phạm cam kết của kéo theo.
-
-Có thể tính kéo theo bằng công thức tương đương:
+XOR khác OR bao hàm ở hàng đầu tiên: \(p \lor q\) đúng khi cả hai cùng đúng, còn \(p \oplus q\) sai khi cả hai cùng đúng. XOR có thể biểu diễn bằng:
 
 \[
-P\Rightarrow Q\equiv\neg P\lor Q.
+p \oplus q \equiv (p \lor q)\land\neg(p\land q)
 \]
 
-## 4. Lập các dòng đầu vào không bỏ sót
+## 3. Bảng chân trị của công thức nhiều phép nối
 
-### 4.1. Có \(2^n\) phép gán cho \(n\) biến phân biệt
+Khi công thức có nhiều phép nối, ta đánh giá theo từng thành phần. Mỗi cột trung gian biểu diễn giá trị của một phần công thức; cột cuối cùng là giá trị của toàn bộ công thức.
 
-Mỗi biến có hai lựa chọn độc lập trong bảng mệnh đề đầy đủ. Với \(n\) biến, số dòng là:
+Ví dụ, xét:
 
 \[
-\underbrace{2\cdot2\cdots2}_{n\text{ lần}}=2^n.
+F=(p\land q)\rightarrow\neg r
 \]
 
-| Số biến | Số dòng |
-| ---: | ---: |
+Ta tạo các cột cho \(p\land q\), \(\neg r\), rồi kết hợp chúng bằng phép kéo theo.
+
+| \(p\) | \(q\) | \(r\) | \(p\land q\) | \(\neg r\) | \(F\) |
+|---|---|---|---|---|---|
+| T | T | T | T | F | F |
+| T | T | F | T | T | T |
+| T | F | T | F | F | T |
+| T | F | F | F | T | T |
+| F | T | T | F | F | T |
+| F | T | F | F | T | T |
+| F | F | T | F | F | T |
+| F | F | F | F | T | T |
+
+Cách đọc hàng đầu tiên:
+
+1. \(p=T, q=T, r=T\).
+2. \(p\land q=T\).
+3. \(\neg r=F\).
+4. \(T\rightarrow F=F\).
+
+Ở các hàng còn lại, \(p\land q\) sai hoặc \(\neg r\) đúng, nên phép kéo theo đúng. Vì vậy, công thức chỉ sai khi cả \(p,q,r\) đều đúng.
+
+### 3.1. Quy trình lập bảng
+
+Với công thức có \(n\) mệnh đề đơn khác nhau:
+
+1. Liệt kê tất cả mệnh đề đơn và xác định số biến.
+2. Tạo \(2^n\) hàng, tương ứng với mọi phép gán T/F.
+3. Ghi các phép gán cho từng mệnh đề đơn.
+4. Phân rã công thức thành các thành phần nhỏ theo cấu trúc dấu ngoặc.
+5. Tính các cột trung gian từ thành phần bên trong đến thành phần bên ngoài.
+6. Đọc cột kết quả để kết luận tính chất của công thức.
+
+Số hàng là \(2^n\) vì mỗi trong \(n\) mệnh đề đơn có hai lựa chọn T hoặc F. Ví dụ:
+
+| Số mệnh đề đơn \(n\) | Số hàng \(2^n\) |
+|---:|---:|
 | 1 | 2 |
 | 2 | 4 |
 | 3 | 8 |
 | 4 | 16 |
 | 5 | 32 |
 | 10 | 1.024 |
-| 20 | 1.048.576 |
 
-### 4.2. Dùng một thứ tự có quy luật
+Khi số biến tăng, bảng chân trị tăng theo hàm mũ. Vì thế, bảng chân trị rất hữu ích với công thức nhỏ và để kiểm chứng các quy tắc logic, nhưng có thể trở nên tốn kém với công thức có nhiều biến.
 
-Với ba biến \(P,Q,R\), có thể dùng thứ tự:
+### 3.2. Thứ tự đánh giá và dấu ngoặc
 
-| Dòng | \(P\) | \(Q\) | \(R\) |
-| ---: | --- | --- | --- |
-| 1 | T | T | T |
-| 2 | T | T | F |
-| 3 | T | F | T |
-| 4 | T | F | F |
-| 5 | F | T | T |
-| 6 | F | T | F |
-| 7 | F | F | T |
-| 8 | F | F | F |
+Khi một công thức không có đủ dấu ngoặc, cần có quy ước ưu tiên phép toán. Một quy ước thường dùng là:
 
-Cách tạo cột:
+1. Phủ định \(\neg\).
+2. Hội \(\land\).
+3. Tuyển \(\lor\) và XOR.
+4. Kéo theo \(\rightarrow\).
+5. Tương đương \(\leftrightarrow\).
 
-- \(P\) giữ T bốn dòng, rồi F bốn dòng.
-- \(Q\) luân phiên hai dòng T, hai dòng F.
-- \(R\) luân phiên một dòng T, một dòng F.
+Quy ước ưu tiên có thể khác nhau giữa tài liệu hoặc ngôn ngữ đặc tả. Đặc biệt, phép kéo theo không nên được tự ý kết hợp theo một chiều khi thiếu ngoặc. Khi viết công thức cần đọc bởi người khác hoặc chuyển thành mã, nên thêm ngoặc để biểu thị rõ cấu trúc.
 
-Có thể dùng thứ tự ngược lại hoặc thứ tự khác. Điều bắt buộc là mỗi tổ hợp xuất hiện đúng một lần trong bảng đầy đủ và các cột giữ đúng phép gán của từng dòng.
+Ví dụ:
 
-## 5. Tính theo cấu trúc công thức
+\[
+\neg p \lor q \land r
+\]
 
-### 5.1. Ngoặc xác định những phần phải tính cùng nhau
+theo quy ước trên được hiểu là:
+
+\[
+(\neg p)\lor(q\land r)
+\]
+
+Nếu muốn phủ định toàn bộ phép tuyển, phải viết:
+
+\[
+\neg(p\lor q)
+\]
+
+Hai biểu thức này không tương đương nói chung. Dấu ngoặc xác định chính xác phần công thức mà một phép toán tác động lên.
+
+## 4. Đánh giá công thức theo một phép gán cụ thể
+
+Không phải lúc nào ta cũng cần lập toàn bộ bảng chân trị. Nếu đã biết giá trị của các mệnh đề đơn, có thể thay các giá trị đó vào công thức rồi tính từng bước.
 
 Xét:
 
 \[
-F=(P\lor Q)\land\neg R.
+G=(p\lor q)\land\neg r
 \]
 
-Công thức có hai phần trực tiếp là \(P\lor Q\) và \(\neg R\), nối bằng \(\land\).
+Với phép gán \(p=F, q=T, r=F\):
 
-Có thể hình dung cấu trúc như sau:
+1. \(p\lor q=F\lor T=T\).
+2. \(\neg r=\neg F=T\).
+3. \(G=T\land T=T\).
 
-```text
-             ∧
-           /   \
-          ∨     ¬
-         / \     \
-        P   Q     R
-```
+Vậy công thức \(G\) đúng với phép gán đã cho.
 
-Tính các nút con trước nút cha:
+Nếu thay \(p=F, q=F, r=F\):
 
-1. Tính \(P\lor Q\).
-2. Tính \(\neg R\).
-3. Lấy kết quả hai phần nối bằng \(\land\).
+1. \(p\lor q=F\).
+2. \(\neg r=T\).
+3. \(G=F\land T=F\).
 
-### 5.2. Đặt cột cho các công thức con
+Vậy công thức sai với phép gán thứ hai.
 
-| \(P\) | \(Q\) | \(R\) | \(P\lor Q\) | \(\neg R\) | \((P\lor Q)\land\neg R\) |
-| --- | --- | --- | --- | --- | --- |
-| T | T | T | T | F | F |
-| T | T | F | T | T | T |
-| T | F | T | T | F | F |
-| T | F | F | T | T | T |
-| F | T | T | T | F | F |
-| F | T | F | T | T | T |
-| F | F | T | F | F | F |
-| F | F | F | F | T | F |
+Có thể mô tả việc đánh giá như một cây cú pháp: các mệnh đề đơn là lá, phép nối là nút bên trong, và giá trị được tính từ lá lên nút gốc. Cách làm này phù hợp với trình phân tích biểu thức trong trình biên dịch, máy tính biểu thức và hệ thống kiểm tra điều kiện.
 
-Ví dụ dòng cuối:
+## 5. Phân loại công thức bằng cột kết quả
 
-- \(P\lor Q=F\lor F=F\).
-- \(\neg R=\neg F=T\).
-- Công thức cuối là \(F\land T=F\).
+Sau khi lập bảng chân trị, ta có thể phân loại công thức dựa trên toàn bộ giá trị trong cột cuối.
 
-Dòng 6:
+### 5.1. Hằng đúng - tautology
 
-- \(P\lor Q=F\lor T=T\).
-- \(\neg R=T\).
-- Công thức cuối đúng.
-
-Cột trung gian làm rõ chỗ có thể tính sai. Với một công thức dài, tính nhẩm trực tiếp cột cuối thường khó kiểm tra hơn.
-
-### 5.3. Phạm vi phủ định phải rõ
-
-Hai công thức:
-
-\[
-\neg(P\lor Q)
-\]
-
-và:
-
-\[
-(\neg P)\lor Q
-\]
-
-khác nhau. Với \(P=T,Q=T\), công thức đầu sai, công thức sau đúng.
-
-Một quy ước ưu tiên thường dùng là phủ định trước, rồi hội, tuyển, kéo theo, tương đương. Tuy nhiên, quy ước trình bày có thể khác nhau; thêm ngoặc là cách làm rõ cấu trúc khi có nguy cơ hiểu nhầm. Không nên coi một chuỗi kéo theo thiếu ngoặc là đã rõ cách nhóm các vế.
-
-## 6. Quy trình đánh giá một công thức bất kỳ
-
-Có thể áp dụng sáu bước:
-
-1. **Liệt kê các biến phân biệt.** Không đếm số lần xuất hiện.
-2. **Đọc cấu trúc công thức.** Xác định phép nối ngoài cùng và phạm vi của từng phủ định.
-3. **Tạo đủ \(2^n\) phép gán.** Dùng thứ tự có quy luật.
-4. **Tạo các cột trung gian.** Mỗi cột chỉ dùng những cột đã có hoặc các biến đầu vào.
-5. **Tính từng dòng theo định nghĩa phép nối.** Đặc biệt kiểm tra dòng kéo theo có tiền đề đúng và kết luận sai.
-6. **Đọc cột kết quả theo câu hỏi.** Tìm dòng đúng, dòng sai, so sánh cột hoặc kiểm tra các dòng thỏa giả thiết.
-
-Ví dụ với:
-
-\[
-H=((P\Rightarrow Q)\land P)\Rightarrow Q,
-\]
-
-chọn cột \(P\Rightarrow Q\), rồi \((P\Rightarrow Q)\land P\), cuối cùng \(H\).
-
-| \(P\) | \(Q\) | \(P\Rightarrow Q\) | \((P\Rightarrow Q)\land P\) | \(H\) |
-| --- | --- | --- | --- | --- |
-| T | T | T | T | T |
-| T | F | F | F | T |
-| F | T | T | F | T |
-| F | F | T | F | T |
-
-Ở dòng 2, \(Q\) sai nhưng tiền đề của phép kéo theo ngoài cùng cũng sai, nên \(H\) đúng. Nếu chỉ nhìn cột \(Q\) rồi chép sang cột cuối, ta sẽ tính sai dòng này.
-
-## 7. Phân loại công thức qua cột kết quả
-
-### 7.1. Hằng đúng
-
-Một công thức là **hằng đúng** nếu đúng dưới mọi phép gán.
+Một công thức là **hằng đúng** nếu nó đúng với mọi phép gán chân trị.
 
 Ví dụ:
 
 \[
-P\lor\neg P.
+p\lor\neg p
 \]
 
-Công thức \(H\) ở phần trước cũng hằng đúng vì toàn bộ cột cuối đều T.
+| \(p\) | \(\neg p\) | \(p\lor\neg p\) |
+|---|---|---|
+| T | F | T |
+| F | T | T |
 
-Hằng đúng là thuộc tính của cấu trúc logic, không phải chỉ đúng do một biến cụ thể được gán giá trị thuận lợi.
+Cột cuối toàn T, nên công thức là hằng đúng. Đây là nguyên lý loại trừ trung gian trong logic mệnh đề cổ điển.
 
-### 7.2. Hằng sai
+### 5.2. Mâu thuẫn - contradiction
 
-Một công thức là **hằng sai**, hay mâu thuẫn, nếu sai dưới mọi phép gán.
+Một công thức là **mâu thuẫn** nếu nó sai với mọi phép gán chân trị.
 
 Ví dụ:
 
 \[
-P\land\neg P.
+p\land\neg p
 \]
 
-Không có phép gán nào làm công thức này đúng.
+| \(p\) | \(\neg p\) | \(p\land\neg p\) |
+|---|---|---|
+| T | F | F |
+| F | T | F |
 
-### 7.3. Công thức có cả dòng đúng và dòng sai
+Cột cuối toàn F, nên công thức là mâu thuẫn. Một điều kiện như “tài khoản vừa đang hoạt động vừa không đang hoạt động” được mô hình hóa theo dạng mâu thuẫn nếu hai trạng thái là phủ định chính xác của nhau.
 
-Công thức:
+### 5.3. Khả biến - contingency
+
+Một công thức là **khả biến** nếu có ít nhất một phép gán làm nó đúng và ít nhất một phép gán làm nó sai.
+
+Ví dụ, \(p\land q\) là khả biến: nó đúng khi cả \(p,q\) đúng và sai ở ba phép gán còn lại.
+
+Ba loại trên phân hoạch mọi công thức mệnh đề cổ điển: một công thức hoặc luôn đúng, hoặc luôn sai, hoặc có cả hàng đúng lẫn hàng sai.
+
+## 6. So sánh hai công thức bằng bảng chân trị
+
+Hai công thức \(A\) và \(B\) **tương đương logic** nếu chúng có cùng giá trị chân lý trong mọi phép gán. Ký hiệu:
 
 \[
-(P\lor Q)\land\neg R
+A \equiv B
 \]
 
-có cả dòng T và F. Nó không hằng đúng và không hằng sai.
+Để kiểm tra, lập chung một bảng với các cột \(A\) và \(B\). Nếu hai cột giống nhau ở mọi hàng, hai công thức tương đương.
 
-Một công thức được gọi là **thỏa được** nếu có ít nhất một phép gán làm nó đúng. Do đó, cả hằng đúng lẫn công thức có lẫn T, F đều thỏa được; hằng sai thì không.
-
-Các câu hỏi có yêu cầu khác nhau:
-
-- “Có thể đúng không?”: tìm ít nhất một dòng T.
-- “Luôn đúng không?”: mọi dòng phải T.
-- “Có thể sai không?”: tìm ít nhất một dòng F.
-- “Không bao giờ đúng?”: mọi dòng phải F.
-
-## 8. Kiểm tra hai công thức có tương đương không
-
-### 8.1. So sánh trên cùng các phép gán
-
-Hai công thức \(A,B\) tương đương logic nếu chúng có cùng giá trị dưới mọi phép gán của các biến liên quan. Ký hiệu thường dùng:
+Ví dụ, kiểm tra:
 
 \[
-A\equiv B.
+p\rightarrow q \equiv \neg p\lor q
 \]
 
-Để kiểm tra bằng bảng, đặt cả hai vào một bảng chung rồi so sánh từng dòng.
+| \(p\) | \(q\) | \(p\rightarrow q\) | \(\neg p\lor q\) |
+|---|---|---|---|
+| T | T | T | T |
+| T | F | F | F |
+| F | T | T | T |
+| F | F | T | T |
 
-Ví dụ:
+Hai cột cuối giống nhau, nên hai công thức tương đương.
+
+### 6.1. Các luật De Morgan
+
+Hai luật De Morgan là những tương đương quan trọng:
 
 \[
-P\Rightarrow Q\equiv\neg P\lor Q.
+\neg(p\land q)\equiv \neg p\lor\neg q
 \]
-
-| \(P\) | \(Q\) | \(P\Rightarrow Q\) | \(\neg P\) | \(\neg P\lor Q\) |
-| --- | --- | --- | --- | --- |
-| T | T | T | F | T |
-| T | F | F | F | F |
-| F | T | T | T | T |
-| F | F | T | T | T |
-
-Hai cột công thức cần so sánh đều có dãy giá trị T, F, T, T, nên tương đương.
-
-Một cách kiểm tra khác là lập cột \(A\Leftrightarrow B\). Nếu cột đó toàn T, hai công thức tương đương.
-
-### 8.2. Một dòng khác nhau đã đủ bác bỏ tương đương
-
-\(P\Rightarrow Q\) không tương đương với \(Q\Rightarrow P\). Chọn \(P=F,Q=T\):
 
 \[
-P\Rightarrow Q=T,
-\qquad
-Q\Rightarrow P=F.
+\neg(p\lor q)\equiv \neg p\land\neg q
 \]
 
-Không cần kiểm tra thêm để bác bỏ khẳng định tương đương, vì điều kiện “cùng giá trị dưới mọi phép gán” đã bị vi phạm.
+Luật thứ nhất nói rằng phủ định của “cả p và q” tương đương với “không p hoặc không q”. Luật thứ hai nói rằng phủ định của “p hoặc q” tương đương với “không p và không q”.
 
-### 8.3. Không so hai cột có thứ tự dòng khác nhau
+Ví dụ, phủ định của điều kiện “người dùng đã đăng nhập và tài khoản chưa bị khóa” là “người dùng chưa đăng nhập hoặc tài khoản đã bị khóa”. Việc áp dụng đúng luật De Morgan giúp chuyển đổi điều kiện phức tạp mà vẫn giữ nguyên ý nghĩa logic.
 
-Nếu một bảng liệt kê TT, TF, FT, FF, còn bảng khác liệt kê FF, FT, TF, TT, không thể chỉ nhìn chuỗi T/F rồi so vị trí. Hai giá trị được so phải thuộc cùng một phép gán.
+### 6.2. Tương đương và kéo theo logic
 
-Dùng một bảng chung tránh lỗi này.
-
-## 9. Kiểm tra một suy luận có hợp lệ không
-
-Giả sử các giả thiết là \(A_1,\ldots,A_k\), kết luận là \(B\). Suy luận hợp lệ nếu không có phép gán nào làm mọi giả thiết đúng nhưng kết luận sai.
-
-Quy trình dùng bảng:
-
-1. Lập các cột giả thiết và kết luận.
-2. Chỉ giữ các dòng mà tất cả giả thiết đều T.
-3. Kiểm tra kết luận ở các dòng đó.
-4. Nếu có một dòng kết luận F, dòng ấy là phản mô hình của suy luận.
-
-Ví dụ suy luận hợp lệ:
+Một công thức \(A\) kéo theo logic \(B\), ký hiệu:
 
 \[
-P\Rightarrow Q,\qquad P
-\quad\therefore\quad Q.
+A \models B
 \]
 
-Trong bảng ở phần 6, chỉ dòng \(P=T,Q=T\) làm đồng thời \(P\Rightarrow Q\) và \(P\) đúng. Ở dòng đó, \(Q\) đúng.
-
-Ngược lại, suy luận:
-
-\[
-P\Rightarrow Q,\qquad Q
-\quad\therefore\quad P
-\]
-
-không hợp lệ. Phép gán \(P=F,Q=T\) làm cả hai giả thiết đúng nhưng kết luận \(P\) sai.
-
-Cũng có thể gộp suy luận thành một công thức:
-
-\[
-(A_1\land\cdots\land A_k)\Rightarrow B.
-\]
-
-Suy luận hợp lệ khi và chỉ khi công thức này hằng đúng.
-
-## 10. Dùng bảng để kiểm tra điều kiện trong chương trình
-
-### 10.1. Từ chính sách đến công thức
-
-Xét một chính sách giả định dành cho những người dùng đã đăng nhập:
-
-> Người dùng được sửa tài liệu nếu và chỉ nếu họ là chủ tài liệu hoặc quản trị viên, đồng thời tài khoản không bị khóa.
-
-Với cách đặt biến đầu bài:
-
-\[
-Allowed=(P\lor Q)\land\neg R.
-\]
-
-Bảng ở phần 5 cho thấy chính xác ba phép gán được cho phép:
-
-\[
-(P,Q,R)=(T,T,F),(T,F,F),(F,T,F).
-\]
-
-Nếu tài khoản bị khóa, mọi dòng có \(R=T\) đều bị từ chối. Nếu tài khoản không bị khóa nhưng không có vai trò phù hợp, dòng \(P=F,Q=F,R=F\) vẫn bị từ chối.
-
-### 10.2. Liệt kê bằng mã cho ví dụ ba biến
-
-Đoạn Java sau dùng ba bit để liệt kê tám phép gán theo thứ tự từ TTT đến FFF:
-
-```java
-for (int mask = 7; mask >= 0; mask--) {
-    boolean p = (mask & 4) != 0;
-    boolean q = (mask & 2) != 0;
-    boolean r = (mask & 1) != 0;
-
-    boolean result = (p || q) && !r;
-    System.out.printf("%b %b %b -> %b%n", p, q, r, result);
-}
-```
-
-Đây là cách sinh bảng cho đúng ba biến của ví dụ. Với công thức tổng quát, cần biểu diễn được cấu trúc công thức và đánh giá các nút theo phép nối tương ứng.
-
-Trong Java, kéo theo giữa hai giá trị `boolean` có thể viết là `!p || q`, còn tương đương có thể viết là `p == q`.
-
-### 10.3. Bảng chân trị và thứ tự chạy có vai trò khác nhau
-
-Bảng chân trị mô tả giá trị logic. Trong chương trình, `&&` và `||` còn có cơ chế đoản mạch: một số biểu thức phía sau có thể không được đánh giá.
-
-Nếu các phần là những giá trị Boolean thuần túy đã được xác định, điều này không thay đổi bảng kết quả. Nhưng nếu biểu thức có thay đổi trạng thái, đọc dữ liệu đang biến động hoặc có thể phát sinh lỗi, việc đổi thứ tự và thay công thức cần xét cả hành vi thực thi.
-
-Ví dụ, một điều kiện kiểm tra khác `null` có thể phải được đánh giá trước thao tác truy cập đối tượng. Một tương đương mệnh đề không tự cho phép sắp xếp lại mã bỏ qua điều kiện an toàn đó.
-
-## 11. Khi các biến có ràng buộc từ miền bài toán
-
-Trong bảng mệnh đề đầy đủ, các ký hiệu nguyên tử được xét qua tất cả các phép gán. Tuy nhiên, khi gắn chúng với các tính chất cụ thể, một số tổ hợp có thể không xảy ra trong miền thực tế.
-
-Ví dụ:
-
-- \(P\): \(x>5\).
-- \(Q\): \(x>0\).
-- Miền: \(x\in\mathbb{R}\).
-
-Không có số thực nào làm \(P=T,Q=F\). Mối liên hệ giữa hai điều kiện tạo ràng buộc \(P\Rightarrow Q\).
+nếu mọi phép gán làm \(A\) đúng cũng làm \(B\) đúng. Có thể kiểm tra bằng cách lập bảng cho \(A\rightarrow B\): nếu cột kết quả toàn T thì \(A\models B\).
 
 Cần phân biệt:
 
-- **Hằng đúng trong logic mệnh đề:** đúng dưới mọi phép gán cho các ký hiệu.
-- **Đúng trong miền có ràng buộc:** đúng dưới các phép gán phù hợp với giả thiết miền.
+- \(A\rightarrow B\) là một công thức, có giá trị T/F theo từng phép gán.
+- \(A\models B\) là phát biểu về quan hệ suy ra giữa hai công thức: không có phép gán nào làm \(A\) đúng và \(B\) sai.
+- \(A\equiv B\) nghĩa là cả \(A\models B\) và \(B\models A\).
 
-Không nên âm thầm xóa các dòng vì chúng “có vẻ không thực tế”. Nếu bỏ dòng, phải nêu rõ ràng buộc nào loại dòng đó. Có thể giữ bảng đầy đủ rồi chỉ đánh giá kết luận trên các dòng thỏa ràng buộc.
+Sự phân biệt này quan trọng khi đọc chứng minh, đặc tả và tài liệu về suy luận logic.
 
-## 12. Giới hạn của cách liệt kê toàn bộ
+## 7. Ứng dụng của bảng chân trị trong khoa học máy tính
 
-Bảng chân trị là phương pháp đầy đủ đối với một công thức mệnh đề hữu hạn: mọi phép gán đều được xét. Nhưng số dòng tăng theo \(2^n\).
+### 7.1. Phân tích điều kiện trong chương trình
 
-Nếu một công thức có \(m\) nút trong cấu trúc biểu thức và đánh giá mỗi nút mất thời gian hằng số, tính trực tiếp công thức trên toàn bộ các phép gán có chi phí \(O(2^n m)\). Lưu tất cả các cột của tất cả các dòng còn làm tăng nhu cầu bộ nhớ; đánh giá lần lượt từng dòng có thể giảm lượng dữ liệu cần giữ đồng thời.
+Một biểu thức điều kiện trong chương trình thường kết hợp nhiều mệnh đề Boolean. Ví dụ, thao tác được phép khi người dùng đã xác thực và là chủ tài nguyên hoặc có vai trò quản trị:
 
-Với nhiều biến, có thể cần biến đổi đại số logic hoặc các phương pháp suy luận khác thay vì viết toàn bộ bảng bằng tay. Tuy vậy, với công thức nhỏ, bảng chân trị cho bằng chứng dễ kiểm tra và chỉ rõ phép gán làm một khẳng định thất bại.
+\[
+Allowed = Authenticated \land (Owner\lor Admin)
+\]
 
-## 13. Những lỗi thường gặp
+Bảng chân trị cho thấy rõ các trường hợp được phép:
 
-| Lỗi | Cách phòng tránh |
-| --- | --- |
-| Có ba biến nhưng chỉ ghi sáu hoặc bảy dòng | Kiểm tra đủ \(2^3=8\) tổ hợp và dùng thứ tự có quy luật |
-| Cùng một biến nhận hai giá trị trong một dòng | Coi mỗi dòng là một phép gán cố định |
-| Nhầm \(\lor\) với hoặc loại trừ | Ghi rõ rằng \(T\lor T=T\) |
-| Tính kéo theo sai khi tiền đề F | Chỉ trường hợp T \(\Rightarrow\) F mới sai |
-| Phủ định sai phạm vi | Thêm ngoặc và tạo cột cho công thức bị phủ định |
-| Tính theo thứ tự xuất hiện thay vì cấu trúc | Xác định công thức con và phép nối ngoài cùng |
-| Một dòng đúng nên kết luận hằng đúng | Hằng đúng đòi tất cả các dòng đều T |
-| Hai công thức cùng đúng ở một dòng nên kết luận tương đương | Phải so sánh trên mọi phép gán liên quan |
-| Kiểm tra suy luận trên cả dòng có giả thiết sai rồi coi đó là phản ví dụ | Phản mô hình phải làm mọi giả thiết đúng và kết luận sai |
+| Authenticated | Owner | Admin | Allowed |
+|---|---|---|---|
+| F | F | F | F |
+| F | F | T | F |
+| F | T | F | F |
+| F | T | T | F |
+| T | F | F | F |
+| T | F | T | T |
+| T | T | F | T |
+| T | T | T | T |
 
-## 14. Tự kiểm tra
+Bảng này là đặc tả logic cho điều kiện. Nó giúp nhóm phát triển nhận ra rằng quyền sở hữu hoặc quyền quản trị chỉ có tác dụng khi người dùng đã xác thực.
 
-### Câu 1
+### 7.2. Kiểm thử các nhánh điều kiện
 
-Công thức \((P\land Q)\lor(P\land R)\) có bao nhiêu biến phân biệt và bao nhiêu dòng trong bảng đầy đủ?
+Bảng chân trị có thể giúp tạo ca kiểm thử cho biểu thức Boolean. Với điều kiện có ít biến, ta có thể liệt kê mọi tổ hợp T/F và kiểm tra chương trình cho kết quả đúng ở từng trường hợp.
 
-**Gợi ý trả lời:** Ba biến \(P,Q,R\); tám dòng. Việc \(P\) xuất hiện hai lần không tạo thêm biến.
+Tuy nhiên, kiểm thử bảng chân trị cho một biểu thức không tự động chứng minh toàn bộ chương trình đúng. Chương trình còn có trạng thái, dữ liệu, lỗi, tác dụng phụ và đường đi thực thi khác. Bảng chân trị tập trung vào ngữ nghĩa logic của điều kiện được mô hình hóa.
 
-### Câu 2
+Một chiến lược thực tế là chọn ca kiểm thử sao cho từng điều kiện thành phần có thể được quan sát là đúng và sai, đồng thời kiểm tra các kết hợp quan trọng. Với nhiều điều kiện, cần cân nhắc độ phủ mong muốn và số lượng tổ hợp tăng theo hàm mũ.
 
-Với \(P=F,Q=T,R=F\), tính \(P\lor(Q\land\neg R)\).
+### 7.3. Mạch số và cổng logic
 
-**Gợi ý trả lời:** \(\neg R=T\), \(Q\land\neg R=T\), nên kết quả là T.
+Các phép nối logic tương ứng với những cổng cơ bản trong mạch số:
 
-### Câu 3
+- NOT tương ứng với cổng đảo.
+- AND tương ứng với cổng hội.
+- OR tương ứng với cổng tuyển.
+- XOR tương ứng với cổng tuyển loại trừ.
 
-Công thức \(P\land\neg P\) có thỏa được không?
+Bảng chân trị của một mạch cho biết đầu ra với mọi tổ hợp đầu vào. Ví dụ, một mạch thực hiện \(Y=(A\land B)\lor C\) có thể được phân tích bằng cách tạo cột trung gian \(A\land B\), rồi kết hợp với \(C\). Đây là cách liên hệ trực tiếp giữa logic mệnh đề và thiết kế mạch tổ hợp.
 
-**Gợi ý trả lời:** Không. Với \(P=T\), phủ định sai; với \(P=F\), bản thân \(P\) sai. Cột cuối luôn F.
+### 7.4. Ràng buộc và kiểm tra tính thỏa mãn
 
-### Câu 4
+Một tập điều kiện có thể được kết hợp thành một công thức. Nếu tồn tại ít nhất một phép gán làm công thức đúng, công thức đó **thỏa mãn được** (satisfiable). Nếu không có phép gán nào làm nó đúng, công thức là mâu thuẫn và không thỏa mãn được.
 
-Tìm một phép gán chứng minh \(P\lor Q\) không tương đương \(P\land Q\).
+Bài toán SAT hỏi liệu một công thức Boolean có phép gán làm nó đúng hay không. Đây là bài toán nền tảng trong kiểm chứng phần cứng, lập lịch, giải ràng buộc và nhiều công cụ phân tích phần mềm. Với công thức lớn, công cụ SAT sử dụng các thuật toán chuyên biệt thay vì nhất thiết liệt kê toàn bộ bảng chân trị.
 
-**Gợi ý trả lời:** Chọn \(P=T,Q=F\). Phép hoặc đúng, phép và sai.
+## 8. Cách đánh giá công thức một cách có hệ thống
 
-### Câu 5
+Khi cần đánh giá một công thức, hãy làm theo các bước:
 
-Một bảng có cột cuối toàn T trừ một dòng F. Công thức có hằng đúng không? Có thỏa được không?
+1. **Xác định biến mệnh đề:** liệt kê từng mệnh đề đơn và ý nghĩa của chúng.
+2. **Đọc cấu trúc:** xác định các phép nối và dấu ngoặc; nếu cần, viết lại công thức với ngoặc đầy đủ.
+3. **Xác định yêu cầu:** cần đánh giá theo một phép gán, lập toàn bộ bảng, kiểm tra hằng đúng hay so sánh tương đương.
+4. **Tạo các cột trung gian:** bắt đầu từ các thành phần nhỏ nhất, đánh giá phủ định trước rồi đến các phép nối bên ngoài theo cấu trúc.
+5. **Kiểm tra cột kết quả:** đọc T/F ở từng hàng và đối chiếu với yêu cầu.
+6. **Diễn giải lại bằng lời:** xác nhận công thức phản ánh đúng điều kiện thực tế đã mô hình hóa.
 
-**Gợi ý trả lời:** Không hằng đúng vì có dòng F. Có thỏa được vì có ít nhất một dòng T.
+Một ví dụ ngắn: với \(H=\neg p\lor(q\land r)\), giả sử \(p=T,q=T,r=F\):
 
-### Câu 6
+- \(\neg p=F\).
+- \(q\land r=F\).
+- \(H=F\lor F=F\).
 
-Muốn bác bỏ suy luận từ \(P\lor Q\) đến \(P\), chọn phép gán nào?
+Nếu không tách cột trung gian, rất dễ nhầm thứ tự phép toán hoặc áp dụng phủ định sai phạm vi.
 
-**Gợi ý trả lời:** \(P=F,Q=T\). Giả thiết \(P\lor Q\) đúng nhưng kết luận \(P\) sai.
+## 9. Giới hạn và lưu ý khi sử dụng bảng chân trị
 
-### Câu 7
+Bảng chân trị mô tả ngữ nghĩa của logic mệnh đề cổ điển, trong đó mỗi mệnh đề có đúng một trong hai giá trị T hoặc F. Một số hệ thống thực tế có thể dùng thêm trạng thái chưa biết, thiếu dữ liệu hoặc giá trị NULL. Khi đó, không thể áp dụng trực tiếp bảng hai giá trị mà không xác định quy tắc logic bổ sung.
 
-Lập bảng để kiểm tra \(\neg(P\lor Q)\equiv\neg P\land\neg Q\).
+Ngoài ra, biểu thức logic và cách chương trình thực thi biểu thức có thể khác nhau. Chẳng hạn, toán tử AND trong một ngôn ngữ có thể đánh giá ngắn mạch: nếu vế trái sai, chương trình không cần đánh giá vế phải. Bảng chân trị vẫn cho biết kết quả logic của biểu thức, nhưng không mô tả thứ tự thực thi hay tác dụng phụ của từng vế. Vì vậy, không nên đặt lời gọi hàm có tác dụng phụ vào biểu thức Boolean rồi suy ra hành vi chỉ từ bảng chân trị.
 
-**Gợi ý trả lời:** Theo thứ tự TT, TF, FT, FF, cả hai cột cần so sánh đều là F, F, F, T. Vì thế chúng tương đương.
+Cuối cùng, số hàng \(2^n\) tăng nhanh theo số biến. Với nhiều biến, ta có thể dùng luật tương đương, biến đổi đại số Boolean, cây cú pháp hoặc bộ giải SAT để phân tích thay vì tạo bảng đầy đủ.
 
-Khi lập bảng, hãy giữ ba việc riêng biệt: liệt kê phép gán, tính theo cấu trúc công thức và đọc kết quả theo đúng câu hỏi. Bảng chỉ trở thành một lập luận khi bạn giải thích các dòng của nó xác nhận hoặc bác bỏ khẳng định nào.
+## Kết luận
+
+Bảng chân trị liệt kê kết quả của công thức logic trong mọi phép gán cho các mệnh đề thành phần. Bằng cách nắm quy tắc của phủ định, hội, tuyển, kéo theo, tương đương và XOR, người học có thể tính các cột trung gian rồi xác định giá trị của công thức.
+
+Cột kết quả còn cho biết công thức là hằng đúng, mâu thuẫn hay khả biến; việc so sánh hai cột giúp kiểm tra tương đương logic và các luật biến đổi. Trong khoa học máy tính, kỹ năng này hỗ trợ đọc điều kiện chương trình, thiết kế kiểm thử, phân tích mạch số và mô hình hóa ràng buộc.

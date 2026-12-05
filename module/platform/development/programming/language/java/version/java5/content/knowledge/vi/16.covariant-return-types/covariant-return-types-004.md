@@ -1,421 +1,623 @@
 # Kiểu tĩnh và kiểu thực tế tại nơi gọi phương thức
 
-## Khái niệm: cần theo dõi cả biến, biểu thức và đối tượng
+## 1. Vì sao kiểu trả về đồng biến dễ gây nhầm lẫn?
 
-Khi một lời gọi Java dùng đa hình và kiểu trả về đồng biến, có thể đồng thời tồn tại những kiểu khác nhau ở các vị trí khác nhau.
+**Kiểu trả về đồng biến** (*covariant return type*) cho phép một phương thức khi **override** trả về kiểu tham chiếu cụ thể hơn kiểu trả về của phương thức ở lớp cha hoặc interface. Tính năng này có từ Java 5 và vẫn quan trọng khi thiết kế các API hướng đối tượng trong Java hiện đại.
 
-Ví dụ:
+Điểm dễ nhầm là: **phương thức nào thực sự chạy** và **trình biên dịch xem kết quả lời gọi thuộc kiểu nào** là hai câu hỏi khác nhau.
 
 ```java
-Renderer renderer = new HtmlRenderer();
-Document result = renderer.render();
+class Document {}
+
+class PdfDocument extends Document {
+    void sign() {
+        System.out.println("Sign PDF");
+    }
+}
+
+class DocumentFactory {
+    Document create() {
+        return new Document();
+    }
+}
+
+class PdfFactory extends DocumentFactory {
+    @Override
+    PdfDocument create() {
+        return new PdfDocument();
+    }
+}
 ```
 
-Đây là mảnh minh họa; các kiểu và chương trình đầy đủ nằm ở phần sau.
+Xét lời gọi:
 
-Cần tách hai khái niệm:
+```java
+DocumentFactory factory = new PdfFactory();
+Document value = factory.create(); // biên dịch được
 
-- **Kiểu tĩnh:** kiểu của biến hoặc biểu thức mà trình biên dịch sử dụng để kiểm tra mã.
-- **Kiểu thực tế lúc chạy:** lớp của đối tượng mà một tham chiếu khác `null` đang trỏ tới.
+// PdfDocument pdf = factory.create(); // lỗi biên dịch
+// factory.create().sign();            // lỗi biên dịch
+```
 
-Biến `renderer` có kiểu tĩnh `Renderer`, nhưng đối tượng được tạo là `HtmlRenderer`. Nếu phương thức ghi đè trả một đối tượng `HtmlDocument`, kết quả thực tế là `HtmlDocument`, dù biểu thức `renderer.render()` có thể vẫn có kiểu tĩnh `Document`.
+Dù đối tượng `factory` thực sự là `PdfFactory` và phương thức được thực thi là `PdfFactory.create()`, biểu thức `factory.create()` vẫn có **kiểu tĩnh `Document`**. Trình biên dịch không dùng kiểu runtime của đối tượng để thay đổi kết quả kiểm tra kiểu ở dòng gọi.
 
-Đây là nền tảng để hiểu vì sao cùng một đối tượng thực tế có thể được sử dụng thông qua các hợp đồng kiểu khác nhau.
+Sau bài học, bạn sẽ:
 
-Bài dùng ví dụ phương thức không generic để quan sát rõ sự khác biệt, trên JDK 17 trở lên.
+- Phân biệt kiểu tĩnh của biến nhận (*receiver*), kiểu thực tế của đối tượng nhận, kiểu tĩnh của biểu thức kết quả và kiểu thực tế của đối tượng được trả về.
+- Giải thích sự phối hợp giữa **chọn phương thức tại thời điểm biên dịch** và **dynamic dispatch tại thời điểm chạy**.
+- Nhận biết khi nào kiểu trả về đồng biến giúp gọi phương thức cụ thể hơn mà không cần ép kiểu.
+- Dự đoán lỗi biên dịch, `ClassCastException` và hành vi của overload, `var`, reflection.
+- Áp dụng đúng quy tắc override trong API hiện đại, kể cả với interface và generics.
 
-## Vì sao kiểu tĩnh không tự đổi theo đối tượng thực tế?
+## 2. Bốn khái niệm cần phân biệt
 
-Một biến kiểu cha có thể tham chiếu tới nhiều kiểu con hợp lệ. Mã viết dựa trên kiểu cha cần giữ được tính hợp lệ mà không phụ thuộc vào việc hôm nay biến đang trỏ tới lớp con nào.
+Với biểu thức `factory.create()`, cần trả lời **bốn câu hỏi**:
 
-Nếu `Renderer` chỉ cam kết `Document render()`, thì lời gọi qua `Renderer` được phép dựa trên cam kết đó. Không thể mặc nhiên đòi thêm các thành viên chỉ một lớp con cụ thể cung cấp.
+| Khái niệm | Được xác định khi nào? | Ví dụ |
+| --- | --- | --- |
+| **Kiểu tĩnh của receiver** | Khi biên dịch, dựa vào kiểu của biểu thức trước dấu chấm | `factory` khai báo là `DocumentFactory` |
+| **Kiểu thực tế của receiver** | Khi chạy, dựa vào đối tượng đang được tham chiếu | `new PdfFactory()` |
+| **Kiểu tĩnh của kết quả lời gọi** | Khi biên dịch, từ khai báo phương thức được xác định trong ngữ cảnh kiểu tĩnh | `factory.create()` có kiểu `Document` |
+| **Kiểu thực tế của đối tượng trả về** | Khi chạy, dựa vào đối tượng mà phương thức được thực thi trả về | Một đối tượng `PdfDocument` |
 
-Kiểu tĩnh giúp trình biên dịch trả lời:
-
-- Có phương thức phù hợp với lời gọi không?
-- Những đối số nào được chấp nhận?
-- Biểu thức lời gọi có kiểu gì?
-- Kết quả có thể gán cho biến nào?
-- Thành viên nào có thể gọi tiếp trên kết quả?
-
-Kiểu thực tế của đối tượng lại có vai trò ở việc chọn phần thực thi của phương thức instance được ghi đè, sau khi lời gọi đã được xác định hợp lệ.
-
-Đặc tả phân biệt kiểu của biến/biểu thức với lớp của đối tượng tại [JLS §4.12.6](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.12.6).
-
-## Bốn câu hỏi cho một lời gọi có kiểu trả về đồng biến
-
-Với mô hình:
+Mối quan hệ có thể hình dung:
 
 ```text
-HtmlRenderer la kieu con cua Renderer
-HtmlDocument la kieu con cua Document
+DocumentFactory factory = new PdfFactory();
+                |                 |
+         kiểu tĩnh receiver    kiểu runtime receiver
+                |                 |
+  Biên dịch: DocumentFactory.create(): Document
+                                  |
+       Runtime: PdfFactory.create(): PdfDocument
+                                  |
+      Kết quả thực tế: đối tượng PdfDocument
+      Kiểu tĩnh của factory.create(): Document
 ```
 
-và các chữ ký:
+**Kiểu tĩnh** quyết định những thao tác mà Java chấp nhận trong mã nguồn. **Kiểu runtime** giúp lựa chọn phần triển khai override và xác định đối tượng thực sự đang tồn tại. Đối tượng được trả về cũng có thể là một kiểu con sâu hơn nữa, miễn thỏa hợp đồng kiểu trả về.
+
+### 2.1. Kiểu tĩnh không thay đổi khi gán đối tượng lớp con
 
 ```java
-// Các chữ ký minh họa nằm ở hai lớp khác nhau:
-Document render();      // Renderer
-HtmlDocument render();  // HtmlRenderer ghi đè
+DocumentFactory factory = new PdfFactory();
 ```
 
-hãy hỏi lần lượt:
+Phép gán hợp lệ vì `PdfFactory` là kiểu con của `DocumentFactory`. Tuy nhiên, biến `factory` vẫn có kiểu khai báo `DocumentFactory`. Java không thay kiểu biến thành `PdfFactory` chỉ vì ta vừa gán một đối tượng cụ thể.
 
-1. Kiểu tĩnh của biểu thức nhận lời gọi là gì?
-2. Chữ ký phương thức mà trình biên dịch sử dụng là gì?
-3. Đối tượng nhận lời gọi thực tế thuộc lớp nào?
-4. Đối tượng kết quả thực tế thuộc lớp nào?
+Tương tự, phép ép kiểu khi dùng đúng điều kiện có thể thay đổi **kiểu tĩnh của biểu thức**, nhưng không biến đổi bản chất của đối tượng đang tồn tại.
 
-Ví dụ, nếu `general` có kiểu tĩnh `Renderer` nhưng trỏ tới `HtmlRenderer`:
+## 3. Ví dụ hoàn chỉnh: cùng một đối tượng, hai kiểu nhìn thấy
 
-| Vị trí | Kiểu |
-| --- | --- |
-| Kiểu tĩnh của general | `Renderer` |
-| Kiểu thực tế của đối tượng general trỏ tới | `HtmlRenderer` |
-| Kiểu tĩnh của general.render() | `Document` |
-| Kiểu thực tế của kết quả trong ví dụ | `HtmlDocument` |
-
-Hai cặp kiểu không cần giống nhau. Đặc biệt, kiểu của đối tượng nhận lời gọi và kiểu của đối tượng kết quả là hai câu hỏi riêng.
-
-## Giai đoạn biên dịch và giai đoạn chạy
-
-Với phương thức instance thông thường có quan hệ ghi đè, có thể hình dung:
-
-```text
-Khi bien dich
-  Kieu tinh cua bieu thuc nhan loi goi
-        |
-        v
-  Tim chu ky va kiem tra doi so
-        |
-        v
-  Xac dinh kieu tinh cua bieu thuc ket qua
-        |
-        v
-Khi chay
-  Doi tuong thuc te nhan loi goi
-        |
-        v
-  Chon phan thuc thi ghi de phu hop
-        |
-        v
-  Tra ve gia tri / doi tuong ket qua
-```
-
-Không nên rút gọn thành “Java chọn mọi thứ lúc chạy”. Những việc như kiểm tra thành viên và chọn nạp chồng thông thường được giải quyết khi biên dịch.
-
-Cũng không nên rút gọn thành “kiểu biến quyết định phần thân phương thức”. Với phương thức instance được ghi đè, đối tượng thực tế mới quyết định phần thực thi phù hợp.
-
-Quy trình gọi phương thức được mô tả tại [JLS §15.12](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.12).
-
-## Chương trình đầy đủ
-
-Lưu thành `CallSiteTypesDemo.java`:
+Tạo tệp `CovariantReturnDemo.java` (các lớp phụ được viết lồng để có thể chạy từ một tệp):
 
 ```java
-public class CallSiteTypesDemo {
+public class CovariantReturnDemo {
+
     static class Document {
-        String content() {
-            return "plain";
+        String format() {
+            return "generic";
         }
     }
 
-    static class HtmlDocument extends Document {
+    static final class PdfDocument extends Document {
         @Override
-        String content() {
-            return "<p>Hello</p>";
+        String format() {
+            return "pdf";
         }
 
-        String htmlOnly() {
-            return "html-tools";
+        String sign() {
+            return "PDF signed";
         }
     }
 
-    static class Renderer {
-        Document render() {
+    static class DocumentFactory {
+        Document create() {
             return new Document();
         }
     }
 
-    static class HtmlRenderer extends Renderer {
+    static final class PdfFactory extends DocumentFactory {
         @Override
-        HtmlDocument render() {
-            return new HtmlDocument();
+        PdfDocument create() {
+            return new PdfDocument();
         }
-    }
-
-    static String report(Document document) {
-        return "Document";
-    }
-
-    static String report(HtmlDocument document) {
-        return "HtmlDocument";
     }
 
     public static void main(String[] args) {
-        HtmlRenderer specific = new HtmlRenderer();
-        Renderer general = specific;
+        DocumentFactory general = new PdfFactory();
+        Document first = general.create();
 
-        Document fromGeneral = general.render();
-        HtmlDocument fromSpecific = specific.render();
+        System.out.println(first.format()); // pdf
+        System.out.println(first.getClass().getSimpleName()); // PdfDocument
 
-        System.out.println("general.runtime="
-                + fromGeneral.getClass().getSimpleName());
-        System.out.println("specific.runtime="
-                + fromSpecific.getClass().getSimpleName());
-        System.out.println("general.content=" + fromGeneral.content());
-        System.out.println("specific.extra=" + fromSpecific.htmlOnly());
-        System.out.println("report.general=" + report(fromGeneral));
-        System.out.println("report.specific=" + report(fromSpecific));
+        PdfFactory specific = new PdfFactory();
+        PdfDocument second = specific.create();
+        System.out.println(second.sign()); // PDF signed
 
-        var inferred = general.render();
-        System.out.println("report.var=" + report(inferred));
-
-        if (fromGeneral instanceof HtmlDocument html) {
-            System.out.println("report.pattern=" + report(html));
-        }
+        // PdfDocument invalid = general.create(); // không biên dịch
+        // general.create().sign();                // không biên dịch
     }
 }
 ```
 
-Biên dịch và chạy:
+**Vì sao `first.format()` in `pdf`?**
 
-```shell
-javac -encoding UTF-8 CallSiteTypesDemo.java
-java CallSiteTypesDemo
-```
+1. Ở `general.create()`, kiểu tĩnh của `general` là `DocumentFactory`; trình biên dịch xem biểu thức này trả về `Document`.
+2. Tại runtime, `general` trỏ đến `PdfFactory`, nên dynamic dispatch chạy `PdfFactory.create()`; kết quả là một `PdfDocument`.
+3. Giá trị đó được lưu trong biến `first` có kiểu tĩnh `Document`.
+4. Khi gọi `first.format()`, trình biên dịch biết `Document` có phương thức `format()`. Tại runtime, đối tượng thực sự là `PdfDocument`, nên phiên bản override `PdfDocument.format()` chạy.
 
-Kết quả:
+**Vì sao `first.sign()` không biên dịch?** Vì kiểu tĩnh `Document` không khai báo `sign()`. Việc đối tượng thực là `PdfDocument` không tự mở rộng tập phương thức mà trình biên dịch cho phép gọi.
+
+### 3.1. Bảng kết quả tại nơi gọi
+
+| Biểu thức | Kiểu tĩnh của receiver | Phương thức chạy | Kiểu tĩnh kết quả | Kiểu đối tượng kết quả trong ví dụ |
+| --- | --- | --- | --- | --- |
+| `general.create()` | `DocumentFactory` | `PdfFactory.create()` | `Document` | `PdfDocument` |
+| `specific.create()` | `PdfFactory` | `PdfFactory.create()` | `PdfDocument` | `PdfDocument` |
+| `new DocumentFactory().create()` | `DocumentFactory` | `DocumentFactory.create()` | `Document` | `Document` |
+| `((PdfFactory) general).create()` | `PdfFactory` | `PdfFactory.create()` | `PdfDocument` | `PdfDocument` |
+
+Hàng cuối chỉ đúng tại runtime khi `general` thực sự tham chiếu một đối tượng có thể ép sang `PdfFactory`. Nếu không, phép ép kiểu sẽ ném `ClassCastException` **trước** khi gọi phương thức.
+
+## 4. Trình biên dịch xác định kiểu của lời gọi như thế nào?
+
+Với một lời gọi phương thức instance, Java phân tích ở thời điểm biên dịch:
+
+1. **Kiểu của biểu thức receiver** và phạm vi thành viên có thể truy cập.
+2. Tên phương thức, số lượng và kiểu các đối số để tìm phương thức áp dụng được.
+3. Nếu có nhiều phương thức overload, chọn phương thức phù hợp nhất theo quy tắc của ngôn ngữ.
+4. **Kiểu của biểu thức lời gọi**, dựa trên kiểu trả về của phương thức được chọn, cùng các quy tắc generic/type inference nếu có.
+
+Ở runtime, với phương thức instance có thể override, Java xác định **phần triển khai** dựa vào lớp thực tế của receiver. Dynamic dispatch không thay lại kiểu tĩnh mà compiler đã kiểm tra.
 
 ```text
-general.runtime=HtmlDocument
-specific.runtime=HtmlDocument
-general.content=<p>Hello</p>
-specific.extra=html-tools
-report.general=Document
-report.specific=HtmlDocument
-report.var=Document
-report.pattern=HtmlDocument
+                  BIÊN DỊCH
+   receiver expression: DocumentFactory
+                 |
+      chọn create(): Document
+                 |
+   kết quả biểu thức có kiểu Document
+
+                   RUNTIME
+   receiver thực tế: PdfFactory
+                 |
+       gọi PdfFactory.create()
+                 |
+       trả đối tượng PdfDocument
 ```
 
-## Phân tích hai lời gọi render
+Khi nói “phương thức được chọn”, cần phân biệt **khai báo dùng để kiểm tra kiểu khi biên dịch** và **phần triển khai được dispatch khi chạy**. Với các phương thức generic hoặc overload phức tạp, compiler có thêm bước suy luận kiểu, nhưng nguyên tắc phân biệt hai giai đoạn vẫn giữ nguyên.
 
-### Gọi qua kiểu cụ thể
+### 4.1. Kiểu kết quả không được suy ra từ phép gán bên trái
 
 ```java
-HtmlRenderer specific = new HtmlRenderer();
-HtmlDocument fromSpecific = specific.render();
+DocumentFactory general = new PdfFactory();
+Document value = general.create(); // hợp lệ
+
+// PdfDocument value2 = general.create(); // không biên dịch
 ```
 
-Kiểu tĩnh `HtmlRenderer` có chữ ký trả `HtmlDocument`. Vì vậy có thể gán kết quả trực tiếp cho biến `HtmlDocument` và gọi `htmlOnly()`.
+Việc biến nhận có kiểu `PdfDocument` **không khiến lời gọi** `general.create()` tự chuyển thành phiên bản có kiểu tĩnh `PdfDocument`. Để sử dụng trực tiếp kết quả kiểu con, caller cần một receiver có kiểu tĩnh phù hợp hoặc một phép kiểm tra/ép kiểu có cơ sở.
 
-Không cần ép kiểu vì cam kết cụ thể đã nằm trong chữ ký của phương thức ghi đè mà mã đang nhìn thấy.
+## 5. Quy tắc của covariant return khi override
 
-### Gọi qua kiểu tổng quát
-
-```java
-Renderer general = specific;
-Document fromGeneral = general.render();
-```
-
-`general` và `specific` cùng trỏ tới một đối tượng renderer, nhưng kiểu tĩnh của hai biến khác nhau.
-
-Lời gọi qua `general` vẫn thực thi `HtmlRenderer.render()`, nên kết quả thực tế là một `HtmlDocument`. Tuy nhiên, kiểu tĩnh của biểu thức `general.render()` là `Document`.
-
-Vì thế, nếu thêm dòng sau vào `main`, nó **cố ý không biên dịch**:
+Trong Java 5 trở đi, khi phương thức ở lớp con override phương thức ở lớp cha, kiểu trả về dạng **tham chiếu** có thể được thu hẹp về một kiểu con hợp lệ (*return-type-substitutable*).
 
 ```java
-HtmlDocument invalid = general.render();
-```
+class Animal {}
+class Dog extends Animal {}
 
-Đối tượng thực tế phù hợp không đủ để tạo một phép thu hẹp kiểu ngầm định ở nơi gán. Khi biên dịch, hợp đồng mà lời gọi qua `Renderer` cung cấp vẫn là `Document`.
+class AnimalShelter {
+    public Animal adopt() {
+        return new Animal();
+    }
+}
 
-Cơ chế trả về đồng biến cho phép khai báo phương thức con cụ thể hơn; nó không tự nâng mọi tham chiếu kiểu cha thành kiểu con. Quy tắc kiểu trả về được mô tả tại [JLS §8.4.8.3](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.4.8.3).
-
-## Tại sao content() vẫn chạy phần thực thi của HtmlDocument?
-
-Biến `fromGeneral` có kiểu tĩnh `Document`, nên lời gọi `fromGeneral.content()` hợp lệ vì `Document` có phương thức đó.
-
-Đối tượng thực tế là `HtmlDocument`, nơi ghi đè `content()`. Vì vậy kết quả là `<p>Hello</p>`.
-
-Đây là một lần điều phối đa hình thứ hai, trên **đối tượng kết quả**:
-
-1. Lời gọi `general.render()` điều phối theo đối tượng renderer thực tế.
-2. Lời gọi `fromGeneral.content()` điều phối theo đối tượng document thực tế.
-
-Không được trộn hai bước thành một quy tắc mơ hồ rằng “kiểu cha đã biến thành kiểu con”.
-
-Ngược lại, dòng sau không hợp lệ trong chương trình:
-
-```java
-// Cố ý không biên dịch:
-fromGeneral.htmlOnly();
-```
-
-Kiểu tĩnh `Document` không khai báo `htmlOnly()`. Việc phương thức ấy tồn tại trong đối tượng thực tế không tự làm lời gọi xuất hiện trong hợp đồng của biến kiểu cha.
-
-## Nạp chồng được chọn theo kiểu tĩnh trong ví dụ
-
-Chương trình có hai phương thức tĩnh:
-
-```java
-static String report(Document document)
-static String report(HtmlDocument document)
-```
-
-Hai chữ ký trên minh họa nạp chồng (overloading). Chúng có tên giống nhau nhưng kiểu tham số khác nhau.
-
-Với:
-
-```java
-report(fromGeneral);
-report(fromSpecific);
-```
-
-trình biên dịch chọn:
-
-- `report(Document)` cho `fromGeneral`, vì kiểu tĩnh của đối số là `Document`.
-- `report(HtmlDocument)` cho `fromSpecific`, vì kiểu tĩnh của đối số là `HtmlDocument` và chữ ký này cụ thể hơn trong tập ứng viên phù hợp.
-
-Đó là lý do output khác nhau dù cả hai giá trị đang trỏ tới các đối tượng `HtmlDocument`.
-
-Không có bước tự kiểm tra `getClass()` của đối số rồi chọn lại overload khi chương trình chạy. Hai hàm `report` trong ví dụ là static để quan sát riêng việc chọn overload, không trộn với ghi đè của chính hàm `report`.
-
-Nếu hàm được chọn tiếp tục gọi một phương thức instance trên đối số, lần gọi instance đó vẫn có thể dùng đa hình. “Nạp chồng chọn lúc biên dịch” không có nghĩa mọi lời gọi bên trong phần thân cũng mất đa hình.
-
-## var không có nghĩa là kiểu động
-
-Trong chương trình:
-
-```java
-var inferred = general.render();
-```
-
-trình biên dịch suy ra kiểu của `inferred` từ kiểu của biểu thức khởi tạo. Với lời gọi qua `general` trong ví dụ, kiểu đó là `Document`.
-
-Vì vậy `report(inferred)` chọn `report(Document)` và in `report.var=Document`.
-
-`var` không chờ đến lúc chạy để gọi `getClass()` của đối tượng rồi gán một kiểu mới cho biến. Nó là suy luận kiểu biến cục bộ lúc biên dịch.
-
-So sánh:
-
-```java
-var a = general.render();   // Document trong ví dụ
-var b = specific.render();  // HtmlDocument trong ví dụ
-```
-
-Hai dòng đều dùng `var`, nhưng kiểu của biểu thức khởi tạo khác nhau. Đây vẫn là Java có kiểm tra kiểu tĩnh.
-
-Xem quy tắc suy luận tại [JLS §14.4.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.4.1).
-
-## Kiểm tra kiểu và tạo góc nhìn cụ thể hơn
-
-Nếu chỉ cần chức năng của `Document`, nên giữ hợp đồng tổng quát và gọi các phương thức của nó. Không cần thu hẹp kiểu chỉ để chứng minh đối tượng thuộc lớp nào.
-
-Nếu một nhánh xử lý thực sự cần chức năng chỉ có ở `HtmlDocument`, có thể kiểm tra bằng pattern của `instanceof`:
-
-```java
-if (fromGeneral instanceof HtmlDocument html) {
-    System.out.println(html.htmlOnly());
+class DogShelter extends AnimalShelter {
+    @Override
+    public Dog adopt() {
+        return new Dog();
+    }
 }
 ```
 
-Đoạn này là mảnh minh họa đặt trong `main` của chương trình. Bên trong nhánh thành công:
+`DogShelter.adopt()` hợp lệ vì `Dog` là kiểu con của `Animal`. Đối tượng `DogShelter` vẫn có thể được dùng qua tham chiếu `AnimalShelter` mà không phá vỡ hợp đồng “trả về một `Animal`”.
 
-- Đối tượng đã được kiểm tra phù hợp với `HtmlDocument`.
-- Biến mới `html` có kiểu tĩnh `HtmlDocument`.
-- `html` và `fromGeneral` tham chiếu cùng đối tượng, không có bản sao được tạo.
+Một số quy tắc cần nhớ:
 
-Dòng `report.pattern=HtmlDocument` của chương trình chứng minh `report(html)` được chọn dựa trên kiểu tĩnh của biến pattern `html`.
-
-Kiểu tĩnh của biến gốc `fromGeneral` không tự bị đổi vĩnh viễn. Chương trình có thêm một biến với thông tin kiểu cụ thể hơn trong phạm vi nhánh.
-
-Có thể dùng phép ép kiểu tường minh trong tình huống có bảo đảm phù hợp, nhưng ép sai sẽ có nguy cơ `ClassCastException`. Không nên dùng cast như cách buộc mọi kết quả của API tổng quát phải là một lớp con duy nhất khi hợp đồng không hứa điều đó.
-
-## Ép kiểu đổi góc nhìn biểu thức, không đổi đối tượng
-
-Một biểu thức như:
-
-```java
-// Mảnh minh họa; chỉ an toàn nếu general thực sự trỏ tới HtmlRenderer:
-((HtmlRenderer) general).render();
-```
-
-có góc nhìn tĩnh cụ thể hơn cho đối tượng nhận lời gọi, nên chữ ký nhìn thấy có thể trả `HtmlDocument`.
-
-Nhưng phép cast không:
-
-- Biến một đối tượng `Renderer` thuần thành `HtmlRenderer`.
-- Chạy lại constructor để tạo một lớp khác.
-- Đổi kiểu khai báo của biến `general`.
-- Làm một hợp đồng tổng quát luôn phù hợp với mọi yêu cầu của kiểu con.
-
-Trong ví dụ, cast có thể thành công vì đối tượng ban đầu đúng là `HtmlRenderer`. Nếu sau đó `general` được gán `new Renderer()`, suy luận này không còn đúng.
-
-Nếu cần tái sử dụng tính năng riêng của lớp con thường xuyên, hãy xem lại hợp đồng mà nơi gọi thực sự cần, thay vì rải các phép ép kiểu khắp mã.
-
-## getClass chỉ trả lớp thực tế của đối tượng
-
-Các dòng:
-
-```java
-fromGeneral.getClass().getSimpleName()
-fromSpecific.getClass().getSimpleName()
-```
-
-đều in `HtmlDocument`. Đây là bằng chứng về lớp của đối tượng kết quả, không phải kiểu tĩnh của hai biến.
-
-Không thể dùng riêng `getClass()` để xác định xem biến nguồn được khai báo là `Object`, `Document` hay `HtmlDocument`. Cùng một đối tượng có thể được nhiều biến với các kiểu tĩnh khác nhau tham chiếu.
-
-Cũng không gọi `getClass()` trên `null`. Tham chiếu `null` có thể được giữ trong một biến kiểu tham chiếu, nhưng không có đối tượng thực tế phía sau để hỏi lớp hoặc gọi phương thức instance. Lời gọi instance qua tham chiếu `null` sẽ thất bại với `NullPointerException`.
-
-Trong chương trình, các factory đều trả đối tượng mới nên những lệnh in lớp thực tế đều có đối tượng hợp lệ để đọc.
-
-## Bảng đọc nhanh tại nơi gọi
-
-| Biểu thức trong ví dụ | Kiểu tĩnh | Điều biết về giá trị thực tế |
+| Trường hợp | Có hợp lệ khi override? | Lý do |
 | --- | --- | --- |
-| `specific` | `HtmlRenderer` | Đối tượng HtmlRenderer đã được tạo |
-| `general` | `Renderer` | Cùng renderer mà specific trỏ tới |
-| `specific.render()` | `HtmlDocument` | Trả một HtmlDocument trong phần thân hiện tại |
-| `general.render()` | `Document` | Chạy phần ghi đè và trả HtmlDocument trong ví dụ |
-| `fromGeneral` | `Document` | Trỏ tới HtmlDocument |
-| `inferred` sau `var` | `Document` | Trỏ tới HtmlDocument |
-| `html` trong nhánh pattern | `HtmlDocument` | Cùng đối tượng với fromGeneral, sau kiểm tra phù hợp |
+| `Animal adopt()` → `Dog adopt()` | Có | Kiểu trả về tham chiếu được thu hẹp |
+| `Object name()` → `String name()` | Có | `String` là kiểu con của `Object` |
+| `Number value()` → `Integer value()` | Có | `Integer` là kiểu con của `Number` |
+| `int count()` → `long count()` | Không | Với primitive, kiểu trả về phải giống nhau; widening không áp dụng cho override |
+| `void reset()` → `boolean reset()` | Không | `void` không đổi thành kiểu có giá trị |
+| `Dog adopt()` → `Animal adopt()` | Không, nếu đó là override | Mở rộng kiểu trả về làm yếu đi hợp đồng của phương thức bị override |
 
-Bảng này không được dùng để suy ra rằng mọi `Renderer` trong hệ thống luôn là `HtmlRenderer`. Nó chỉ mô tả các giá trị được tạo trong chương trình cụ thể.
+Phương thức override còn phải tuân thủ quy tắc khác: đúng chữ ký, quyền truy cập không bị thu hẹp, không mở rộng các checked exception bị cấm, và phương thức cha phải thực sự cho phép override. `@Override` giúp compiler phát hiện nhiều lỗi khai báo.
 
-## Giới hạn của mô hình cần nhớ
+**Không thể overload chỉ bằng kiểu trả về.** Trong cùng một lớp, hai phương thức có cùng tên và danh sách tham số nhưng chỉ khác kiểu trả về không tạo thành hai overload hợp lệ:
 
-Bài tập trung vào phương thức instance được ghi đè và nạp chồng đơn giản, không generic.
+```java
+// class InvalidFactory {
+//     Document create() { return new Document(); }
+//     PdfDocument create() { return new PdfDocument(); }
+//     // Lỗi: hai phương thức có cùng signature
+// }
+```
 
-Không dùng nguyên quy tắc điều phối instance để giải thích field hoặc phương thức static; chúng có quy tắc riêng và không được ghi đè theo cùng cách.
+Covariant return thuộc **override giữa các kiểu có quan hệ kế thừa/triển khai**, không phải cách khai báo hai overload.
 
-Trong mã generic, lambda và lời gọi có suy luận kiểu, việc xác định kiểu tĩnh có thêm các quy tắc chi tiết. Nhưng vẫn phải phân biệt giai đoạn kiểm tra kiểu với lớp của đối tượng lúc chạy, thay vì cho rằng Java tự chọn mọi kiểu bằng dữ liệu thực tế.
+## 6. Overload dùng kiểu tĩnh; override dùng kiểu runtime
 
-Tương tự, phương thức của lớp con có thể luôn trả một lớp cụ thể trong phần thân hiện tại, nhưng nếu chữ ký vẫn khai báo trả kiểu cha thì phía gọi không tự nhận được cam kết kiểu hẹp hơn chỉ vì đọc được phần thân ấy.
+Overload và override có thể xuất hiện cùng lúc, nhưng chúng có vai trò khác nhau:
 
-## Lỗi phổ biến và cách tự kiểm tra
+```java
+static String inspect(Document value) {
+    return "Document overload";
+}
 
-| Hiểu nhầm | Câu hỏi kiểm tra |
-| --- | --- |
-| Đối tượng thực tế có phương thức thì biến nào cũng gọi được | Kiểu tĩnh ở nơi gọi có thành viên đó không? |
-| Override quyết định lại kiểu tĩnh của kết quả khi chạy | Chữ ký nào được nhìn thấy khi biên dịch? |
-| Cùng lớp thực tế thì overload phải giống nhau | Kiểu tĩnh của từng biểu thức đối số là gì? |
-| var là tự lấy kiểu từ getClass() | Kiểu của biểu thức khởi tạo lúc biên dịch là gì? |
-| Cast biến đổi lớp của đối tượng | Có tạo đối tượng mới hay chỉ thêm kiểm tra/góc nhìn kiểu? |
-| getClass in HtmlDocument nên biến cũng có kiểu tĩnh HtmlDocument | Biến đã được khai báo hoặc suy ra như thế nào? |
-| Mọi Renderer đều tạo HtmlDocument | Hợp đồng tổng quát có thực sự cam kết điều đó không? |
+static String inspect(PdfDocument value) {
+    return "PdfDocument overload";
+}
 
-Một cách đọc mã hiệu quả là ghi kiểu tĩnh ngay dưới mỗi biến/biểu thức, rồi vẽ mũi tên riêng tới đối tượng thực tế. Đừng dùng một nhãn “kiểu” chung cho cả hai.
+DocumentFactory general = new PdfFactory();
+Document doc = general.create();
 
-## Thực hành kiểm chứng
+System.out.println(inspect(doc)); // Document overload
+System.out.println(inspect((PdfDocument) doc)); // PdfDocument overload
+```
 
-1. Chạy chương trình và giải thích đủ tám dòng output.
-2. Đổi `Renderer general = specific` thành `Renderer general = new Renderer()`; xác định các dòng liên quan đến kết quả của `general` thay đổi như thế nào.
-3. Thử thêm `HtmlDocument invalid = general.render()` vào một bản sao nguồn để quan sát lỗi biên dịch, rồi giải thích bằng chữ ký nhìn thấy.
-4. Đổi `var inferred = general.render()` thành `var inferred = specific.render()`; kiểm tra việc chọn `report`.
-5. Thêm `Object broad = fromSpecific;` rồi thử `report(broad)`. Chương trình không có overload nhận `Object`, nên cần giải thích lỗi bằng kiểu tĩnh, không dựa vào lớp thực tế HtmlDocument.
-6. Dùng một pattern `instanceof` phù hợp để tạo góc nhìn cụ thể, rồi kiểm tra lại lời gọi mà không dùng cast mù.
+Đây là ví dụ các phương thức `inspect` được khai báo trong cùng lớp bao quanh đoạn mã. `doc` có kiểu tĩnh `Document`, nên compiler chọn overload nhận `Document`. Khi ép kiểu biểu thức thành `PdfDocument`, compiler mới chọn overload nhận `PdfDocument`.
 
-Điều cần nắm là **kiểu tĩnh quyết định lời gọi nào hợp lệ và kiểu của biểu thức kết quả; đối tượng thực tế quyết định phần thực thi phù hợp của phương thức instance được ghi đè**. Hai vai trò phối hợp để Java vừa có kiểm tra kiểu khi biên dịch vừa hỗ trợ đa hình khi chạy.
+So sánh:
+
+| Bài toán | Thời điểm quyết định | Cơ sở chính |
+| --- | --- | --- |
+| Chọn overload `inspect(Document)` hay `inspect(PdfDocument)` | Biên dịch | Kiểu tĩnh của đối số |
+| Chọn implementation override của `create()` | Runtime | Kiểu thực tế của receiver |
+| Xác định kiểu tĩnh của `general.create()` | Biên dịch | Kiểu phương thức nhìn thấy qua receiver `DocumentFactory` |
+| Xác định lớp đối tượng được trả về | Runtime | Giá trị thực sự do thân phương thức trả về |
+
+Đừng dự đoán overload theo `doc.getClass()`. Phương thức `getClass()` có thể cho biết lớp runtime của đối tượng, nhưng compiler đã quyết định overload từ kiểu tĩnh trước khi chương trình chạy.
+
+### 6.1. Phương thức static không có dynamic dispatch kiểu instance
+
+Phương thức `static` được **ẩn** (*method hiding*), không được override theo cơ chế instance dispatch:
+
+```java
+class BaseNames {
+    static String label() { return "base"; }
+}
+
+class SpecializedNames extends BaseNames {
+    static String label() { return "special"; }
+}
+
+System.out.println(BaseNames.label());        // base
+System.out.println(SpecializedNames.label()); // special
+```
+
+Để làm rõ ý định, gọi static method qua tên lớp. Không dùng ví dụ method hiding để suy ra quy tắc của instance override; hai cơ chế phân giải khác nhau.
+
+## 7. Sử dụng kiểu con tại nơi gọi một cách an toàn
+
+Khi API trả về `Document` theo kiểu tĩnh nhưng chương trình cần thao tác chỉ có trên `PdfDocument`, có một số cách giải quyết.
+
+### 7.1. Dùng receiver có kiểu tĩnh cụ thể
+
+```java
+PdfFactory factory = new PdfFactory();
+PdfDocument pdf = factory.create();
+pdf.sign();
+```
+
+Đây là lợi ích trực tiếp của covariant return: mã làm việc với `PdfFactory` có thể sử dụng kết quả cụ thể hơn mà không cần cast.
+
+### 7.2. Kiểm tra kiểu trước khi thu hẹp
+
+```java
+DocumentFactory general = new PdfFactory();
+Document document = general.create();
+
+if (document instanceof PdfDocument pdf) {
+    System.out.println(pdf.sign());
+} else {
+    System.out.println("Not a PDF");
+}
+```
+
+Đây là **pattern matching for `instanceof`** (chính thức từ Java 16). Nếu dùng phiên bản Java cũ hơn, có thể viết `if (document instanceof PdfDocument) { PdfDocument pdf = (PdfDocument) document; ... }`.
+
+Không nên cast chỉ vì thấy một loại implementation trong lúc phát triển:
+
+```java
+// Chỉ an toàn nếu kết quả thực là PdfDocument:
+PdfDocument pdf = (PdfDocument) general.create();
+```
+
+Một implementation khác của `DocumentFactory` có thể trả về `Document` hoặc loại tài liệu khác. Khi đó, phép ép kiểu gây `ClassCastException`. Hãy dùng hợp đồng API thể hiện điều cần bảo đảm, hoặc kiểm tra kiểu trước khi dùng.
+
+### 7.3. `null` không có lớp đối tượng để kiểm tra
+
+Một phương thức khai báo trả về `PdfDocument` vẫn có thể trả `null` nếu hợp đồng không cấm:
+
+```java
+class NullablePdfFactory extends DocumentFactory {
+    @Override
+    PdfDocument create() {
+        return null; // hợp lệ về mặt kiểu tham chiếu
+    }
+}
+```
+
+Khi trả về `null`, không có đối tượng runtime thuộc kiểu `PdfDocument`. `create()` vẫn có kiểu tĩnh theo khai báo, nhưng gọi `sign()` trên kết quả null sẽ ném `NullPointerException`. Covariant return **không tự tạo bảo đảm non-null**.
+
+## 8. `var` và kiểu suy luận ở phía caller
+
+Từ Java 10, `var` cho phép suy luận kiểu biến cục bộ từ **kiểu tĩnh của biểu thức khởi tạo**, không dựa trên đối tượng runtime:
+
+```java
+DocumentFactory general = new PdfFactory();
+var first = general.create(); // được suy luận là Document
+
+PdfFactory specific = new PdfFactory();
+var second = specific.create(); // được suy luận là PdfDocument
+
+// first.sign(); // lỗi biên dịch: first có kiểu Document
+second.sign();   // hợp lệ: second có kiểu PdfDocument
+```
+
+`var` không phải “kiểu động”; Java vẫn là ngôn ngữ kiểm tra kiểu tĩnh ở những trường hợp này. Ngay sau khi suy luận, biến có kiểu xác định cho việc kiểm tra những lời gọi tiếp theo.
+
+Điều này hữu ích khi đọc code hiện đại: cần xem **kiểu của biểu thức khởi tạo**, không chỉ nhìn từ khóa `var` để đoán kiểu của biến.
+
+## 9. Interface và API factory trong ứng dụng thực tế
+
+Covariant return không giới hạn ở lớp cụ thể. Một lớp triển khai interface cũng có thể chọn kiểu trả về cụ thể hơn, miễn tuân thủ hợp đồng của interface.
+
+```java
+interface ExportResult {
+    String location();
+}
+
+final class PdfExportResult implements ExportResult {
+    private final String path;
+
+    PdfExportResult(String path) {
+        this.path = path;
+    }
+
+    @Override
+    public String location() {
+        return path;
+    }
+
+    public boolean hasPdfExtension() {
+        return path.endsWith(".pdf");
+    }
+}
+
+interface Exporter {
+    ExportResult export(String name);
+}
+
+final class PdfExporter implements Exporter {
+    @Override
+    public PdfExportResult export(String name) {
+        return new PdfExportResult(name + ".pdf");
+    }
+}
+```
+
+Khi dùng:
+
+```java
+Exporter generalExporter = new PdfExporter();
+ExportResult generalResult = generalExporter.export("monthly");
+System.out.println(generalResult.location()); // monthly.pdf
+
+PdfExporter pdfExporter = new PdfExporter();
+PdfExportResult pdfResult = pdfExporter.export("monthly");
+System.out.println(pdfResult.hasPdfExtension()); // true
+
+// generalExporter.export("monthly").hasPdfExtension(); // lỗi biên dịch
+```
+
+Thiết kế này giữ được hai cấp hợp đồng:
+
+- **`Exporter`** phù hợp với mã tổng quát chỉ cần `ExportResult`.
+- **`PdfExporter`** cho phép caller biết chắc đang dùng bộ xuất PDF tận dụng kiểu kết quả cụ thể `PdfExportResult`.
+
+Nếu mã gọi phụ thuộc quá nhiều vào các phương thức chỉ có trên kiểu con, hãy cân nhắc liệu hợp đồng interface có thiếu một hành vi chung quan trọng hay không. Không cần ép mọi caller chuyển sang kiểu triển khai chỉ vì có covariance.
+
+## 10. Covariant return và generics: một giới hạn thường gặp
+
+Kiểu trả về đồng biến hoạt động với quan hệ subtype hợp lệ. Nhưng **generic type arguments của Java mặc định bất biến** (*invariant*): `List<Integer>` không phải kiểu con của `List<Number>` chỉ vì `Integer extends Number`.
+
+Ví dụ sau không biên dịch:
+
+```java
+import java.util.List;
+
+class BaseNumbers {
+    List<Number> values() {
+        return List.of(1, 2);
+    }
+}
+
+// class IntegerNumbers extends BaseNumbers {
+//     @Override
+//     List<Integer> values() {  // lỗi: List<Integer> không phải subtype của List<Number>
+//         return List.of(1, 2);
+//     }
+// }
+```
+
+Một thiết kế với wildcard có thể hỗ trợ việc thu hẹp kiểu trả về:
+
+```java
+class FlexibleNumbers {
+    List<? extends Number> values() {
+        return List.of(1.5, 2.5);
+    }
+}
+
+class IntegerNumbers extends FlexibleNumbers {
+    @Override
+    List<Integer> values() {
+        return List.of(1, 2);
+    }
+}
+```
+
+`List<Integer>` tương thích với `List<? extends Number>` trong quan hệ subtype của Java. Nhưng khi giữ tham chiếu kiểu `FlexibleNumbers`, biểu thức `values()` vẫn có kiểu tĩnh `List<? extends Number>`; chỉ khi receiver có kiểu tĩnh `IntegerNumbers` thì kết quả biểu thức mới là `List<Integer>`.
+
+```java
+FlexibleNumbers general = new IntegerNumbers();
+List<? extends Number> first = general.values();
+
+IntegerNumbers concrete = new IntegerNumbers();
+List<Integer> second = concrete.values();
+```
+
+Với generics phức tạp, thuật ngữ chuẩn là **return-type-substitutability** và còn có một số quy tắc tương thích nguồn cho mã generic/raw type. Tránh coi “covariant” là quyền đổi tùy ý mọi tham số generic khi override.
+
+## 11. Bridge method: trình biên dịch duy trì cơ chế override như thế nào?
+
+Ở cấp bytecode, chữ ký method của JVM có thông tin về kiểu trả về, trong khi ở cấp mã nguồn Java, override có thể thu hẹp kiểu trả về. Để bảo đảm lời gọi qua kiểu cha vẫn được định tuyến đúng, trình biên dịch Java có thể tạo **bridge method** tổng hợp (*synthetic bridge method*).
+
+Ví dụ với `DocumentFactory.create(): Document` và `PdfFactory.create(): PdfDocument`, compiler thường sinh thêm phương thức cầu nối trong lớp con để lời gọi theo hợp đồng của lớp cha chuyển tới phần triển khai trả `PdfDocument`. Đây là chi tiết hỗ trợ khả năng tương thích ở cấp JVM; lập trình viên không cần viết bridge method bằng tay.
+
+Java Reflection cho phép phân biệt phương thức do compiler sinh:
+
+```java
+import java.lang.reflect.Method;
+
+for (Method method : PdfFactory.class.getDeclaredMethods()) {
+    if (method.getName().equals("create")) {
+        System.out.println(
+                method.getReturnType().getSimpleName()
+                + ", bridge=" + method.isBridge()
+                + ", synthetic=" + method.isSynthetic());
+    }
+}
+```
+
+Đoạn trên minh họa API `Method.isBridge()` và `isSynthetic()`; tập phương thức cụ thể có thể phụ thuộc cách trình biên dịch tạo bytecode. **Không dựa vào số lượng bridge method hay thứ tự reflection** để viết logic nghiệp vụ. Nếu xây framework quét phương thức, nên có chính sách xử lý phương thức tổng hợp/cầu nối rõ ràng để tránh đăng ký trùng.
+
+Bridge method **không làm thay đổi** kiểu tĩnh của biểu thức `general.create()` trong mã nguồn. Nó giúp duy trì dispatch và khả năng tương thích, không “nâng cấp” tự động kiểu trả về mà caller nhìn thấy.
+
+## 12. Lỗi thường gặp và cách chẩn đoán
+
+| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| --- | --- | --- |
+| `factory.create().sign()` không biên dịch | Kiểu tĩnh kết quả là `Document` | Dùng kiểu receiver cụ thể hoặc kiểm tra/cast kết quả |
+| Runtime trả `PdfDocument` nhưng biến vẫn có kiểu `Document` | Kiểu biến đã được xác định khi biên dịch | Phân biệt kiểu khai báo với `getClass()` |
+| `var result` bị hiểu lầm là kiểu runtime | `var` suy luận từ kiểu tĩnh của biểu thức khởi tạo | Xem kiểu khởi tạo và chữ ký method nhìn thấy |
+| Overload không gọi phiên bản nhận `PdfDocument` | Compiler chọn overload từ kiểu tĩnh của đối số | Điều chỉnh hợp đồng, dùng kiểu tĩnh thích hợp |
+| Ép kiểu sang `PdfDocument` gây `ClassCastException` | Đối tượng thực tế không phải `PdfDocument` | Kiểm tra với `instanceof` hoặc tránh giả định runtime |
+| Phương thức trả về `null` rồi gây `NullPointerException` | Covariance không bảo đảm non-null | Định nghĩa và kiểm tra hợp đồng nullability |
+| Override `int` bằng `long` bị từ chối | Primitive return types không covariant | Giữ cùng kiểu trả về |
+| Override `List<Number>` bằng `List<Integer>` bị từ chối | Generics bất biến | Thiết kế subtype/wildcard phù hợp |
+| Reflection thấy phương thức `create` bổ sung | Compiler sinh bridge method | Kiểm tra `Method.isBridge()` / `isSynthetic()` |
+
+Khi gặp lỗi, hãy xác định theo thứ tự: **kiểu tĩnh của receiver → phương thức được compiler chọn → kiểu tĩnh của lời gọi → đối tượng và phần triển khai thực tế**. Cách này thường giải thích được cả lỗi biên dịch và sai khác lúc chạy.
+
+## 13. Bài tập tự kiểm tra
+
+### Bài 1. Dự đoán kiểu và kết quả
+
+```java
+class Item {
+    String name() { return "item"; }
+}
+
+class Book extends Item {
+    @Override
+    String name() { return "book"; }
+    int pages() { return 100; }
+}
+
+class Store {
+    Item pick() { return new Item(); }
+}
+
+class BookStore extends Store {
+    @Override
+    Book pick() { return new Book(); }
+}
+
+Store store = new BookStore();
+Item item = store.pick();
+System.out.println(item.name());
+// System.out.println(store.pick().pages());
+```
+
+**Đáp án:** `item.name()` in `book` vì đối tượng thực là `Book` và `name()` được override. Lời gọi `store.pick()` có kiểu tĩnh `Item` nên `store.pick().pages()` không biên dịch, dù phương thức runtime trả về `Book`.
+
+### Bài 2. Thay kiểu tĩnh của receiver
+
+```java
+BookStore concreteStore = new BookStore();
+// A
+Book book = concreteStore.pick();
+
+Store genericStore = concreteStore;
+// B
+Item generalItem = genericStore.pick();
+```
+
+**Câu hỏi:** `A` và `B` gọi implementation nào? Kiểu tĩnh kết quả là gì?
+
+**Đáp án:** Cả hai đều dispatch đến `BookStore.pick()` vì receiver thực là `BookStore`. Kết quả tại `A` có kiểu tĩnh `Book`, tại `B` có kiểu tĩnh `Item`.
+
+### Bài 3. Overload nào được chọn?
+
+```java
+static String show(Item item) { return "item overload"; }
+static String show(Book book) { return "book overload"; }
+
+Store store = new BookStore();
+Item item = store.pick();
+System.out.println(show(item));
+```
+
+**Đáp án:** In `item overload`. Overload được compiler quyết định theo kiểu tĩnh `Item` của đối số. Đối tượng runtime `Book` không làm compiler tự đổi sang overload `show(Book)`.
+
+### Bài 4. Đâu là override hợp lệ?
+
+Cho phương thức lớp cha có khai báo:
+
+```java
+Number evaluate();
+```
+
+**Câu hỏi:** Lớp con có thể thay kiểu trả về bằng `Integer`, `Object`, `double`, `Number` không?
+
+**Đáp án:** `Integer` và `Number` hợp lệ về mặt quy tắc kiểu trả về; `Object` rộng hơn `Number` nên không hợp lệ; `double` là primitive nên không hợp lệ. Ngoài kiểu trả về, override còn phải đúng chữ ký và các quy tắc khác.
+
+### Bài 5. `var` và generic
+
+```java
+FlexibleNumbers source = new IntegerNumbers();
+var first = source.values();
+
+var second = new IntegerNumbers().values();
+```
+
+**Câu hỏi:** Kiểu tĩnh của `first` và `second` là gì?
+
+**Đáp án:** `first` là `List<? extends Number>` vì biểu thức receiver có kiểu tĩnh `FlexibleNumbers`; `second` là `List<Integer>` vì receiver được biên dịch dưới kiểu `IntegerNumbers`. Cả hai có thể nhận danh sách số nguyên từ implementation tương ứng, nhưng kiểu tĩnh vẫn khác nhau.
+
+## 14. Tài liệu đối chiếu
+
+- [Java Language Specification — `8.4.5 Method Result](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.5): khái niệm return-type-substitutability và covariant return.
+- [Java Language Specification — `8.4.8.3 Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3): điều kiện kiểu trả về khi override.
+- [Java Language Specification — `15.12.2.6 Method Invocation Type](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.2.6): xác định kiểu biểu thức lời gọi ở thời điểm biên dịch.
+- [Java Language Specification — `15.12.4.4 Locate Method to Invoke](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.4.4): lựa chọn method instance ở thời gian chạy.
+- [Java SE 25 API — java.lang.reflect.Method](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `isBridge()`, `isSynthetic()` và các phương thức phản chiếu.
+
+**Ghi nhớ:** Covariant return cho phép phương thức override trả về kiểu tham chiếu cụ thể hơn. **Kiểu tĩnh tại nơi gọi** được compiler xác định từ receiver và khai báo method có thể nhìn thấy; **implementation được thực thi** dựa trên kiểu runtime của receiver. Một đối tượng trả về thực sự thuộc lớp con không khiến biểu thức đã biên dịch tự có kiểu tĩnh của lớp con.

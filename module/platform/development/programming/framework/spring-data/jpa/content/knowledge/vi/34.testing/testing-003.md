@@ -24,19 +24,11 @@ Ví dụ sử dụng Java 17+, Spring Boot 3.x, Jakarta Persistence và Spring D
 
 `TestEntityManager` là tiện ích trong Spring Boot test support, cung cấp một tập con các thao tác của JPA `EntityManager` cùng các helper dành cho việc chuẩn bị và xác minh dữ liệu thử nghiệm.
 
-Trong Spring Boot 3.x, import:
+Trong Spring Boot 3.x, import từ package test slice JPA:
 
 ```java
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 ```
-
-Trong Spring Boot 4.x, package đã chuyển sang:
-
-```java
-import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
-```
-
-Không thêm cả hai import vào cùng một class. Dùng package tương ứng với Spring Boot version mà dự án đang chạy.
 
 Các thao tác thường dùng:
 
@@ -737,7 +729,7 @@ void serviceReturnsOnlyActiveBooks() {
 }
 ```
 
-Đoạn test service giả định service được inject và có method `findBooksByTitle(String)` trả về List<Book>; method này gọi repository để tìm theo tiêu đề. TestEntityManager chỉ chuẩn bị dữ liệu; assertion đi qua service thật để xác nhận logic nghiệp vụ.
+Đoạn test service giả định service được inject và có method `findBooksByTitle(String)` trả về `List<Book>`; method này gọi repository để tìm theo tiêu đề. TestEntityManager chỉ chuẩn bị dữ liệu; assertion đi qua service thật để xác nhận logic nghiệp vụ.
 
 Không gọi TestEntityManager thay cho service/repository đang được kiểm thử. Nếu test chỉ gọi EntityManager trực tiếp rồi kết luận repository hoạt động, test chưa kiểm tra repository.
 
@@ -895,7 +887,7 @@ Testcontainers giúp test chạy với database thật trong container, nhưng v
 - [Spring Boot 3.5 — TestEntityManager API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/TestEntityManager.html)
 - [Spring Boot — @DataJpaTest](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/test/autoconfigure/orm/jpa/DataJpaTest.html)
 - [Spring Data JPA — Testing](https://docs.spring.io/spring-data/jpa/reference/repositories/testing.html)
-- [Jakarta Persistence — EntityManager API](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/entitymanager)
+- [Jakarta Persistence — EntityManager API](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/entitymanager)
 
 ## Kết luận
 

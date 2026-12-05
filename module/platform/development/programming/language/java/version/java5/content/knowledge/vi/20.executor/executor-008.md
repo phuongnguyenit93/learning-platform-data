@@ -1,346 +1,679 @@
-# Giới hạn hàng đợi hoặc số luồng khi chọn cấu hình
+# Giới hạn hàng đợi hoặc số luồng khi chọn cấu hình Executor
 
-## 1. Vì sao cần giới hạn?
+## 1. Bài toán: giới hạn tài nguyên ở đâu?
 
-Executor tách nơi gửi công việc khỏi nơi thực hiện. Nhờ đó, bên gửi có thể tiếp tục tạo tác vụ trong khi các luồng xử lý việc trước đó. Nhưng nếu tốc độ tạo việc liên tục lớn hơn tốc độ xử lý, phần chênh lệch phải đi đâu đó:
+Một dịch vụ Java nhận request và gửi các tác vụ nền vào `ExecutorService`. Nếu tốc độ nhận việc cao hơn tốc độ xử lý, tác vụ chờ sẽ tích tụ. Nếu tạo quá nhiều thread, chương trình phải trả chi phí stack, lập lịch, chuyển ngữ cảnh và tài nguyên hệ điều hành. Nếu đặt hàng đợi quá nhỏ hoặc giới hạn thread quá thấp, tác vụ bị từ chối sớm.
 
-- Tích tụ thành các tác vụ chờ trong bộ nhớ.
-- Tạo thêm luồng để cố xử lý nhiều hơn.
-- Làm bên gửi chậm lại.
-- Hoặc bị từ chối theo một chính sách đã định.
+Vì vậy, khi cấu hình executor cần trả lời hai câu hỏi khác nhau:
 
-Không có lựa chọn “nhận vô hạn nhưng không tốn tài nguyên”. Mục tiêu của giới hạn là giữ hệ thống trong khả năng xử lý và làm hành vi khi quá tải trở nên rõ ràng.
+- **Giới hạn số worker thread:** tối đa bao nhiêu tác vụ có thể được thực thi đồng thời trong pool?
+- **Giới hạn số tác vụ chờ:** hệ thống cho phép bao nhiêu việc chưa được worker xử lý tích lũy trong hàng đợi?
 
-Trong bài này, **giới hạn luồng** nói đến số luồng của nhóm xử lý; **giới hạn hàng đợi** nói đến số tác vụ có thể nằm chờ trong hàng đợi của executor. Đây là hai đại lượng khác nhau.
+Hai giới hạn này tương tác với nhau. Chọn queue lớn không tự làm tăng năng lực xử lý; nó thường kéo dài thời gian chờ và trì hoãn thời điểm pool tạo thêm worker. Chọn maximum pool size lớn cũng không bảo đảm pool sẽ dùng hết số thread đó nếu queue luôn nhận được tác vụ.
 
-Một nhóm có tối đa 8 luồng vẫn có thể giữ hàng trăm nghìn tác vụ chờ. Ngược lại, một hàng đợi không lưu phần tử vẫn có thể đi cùng chính sách tạo rất nhiều luồng.
+Trong Java hiện đại, `ThreadPoolExecutor` vẫn là API quan trọng để kiểm soát pool thread nền tảng. Bài này tập trung vào cách chọn `corePoolSize`, `maximumPoolSize`, loại queue, chính sách từ chối và vòng đời executor; cuối bài phân biệt mô hình pool này với virtual thread.
 
-## 2. Ba giới hạn cần nhìn cùng nhau
+## 2. Những thành phần cấu hình chính của ThreadPoolExecutor
 
-| Giới hạn | Nó bảo vệ điều gì? | Nó không tự bảo đảm điều gì? |
-|---|---|---|
-| Số luồng xử lý tối đa | Số luồng trong nhóm và một phần chi phí chuyển ngữ cảnh | Số việc đang chờ, dung lượng dữ liệu bị giữ |
-| Dung lượng hàng đợi | Số phần tử chờ trong executor | Dung lượng byte của từng việc, thời gian chờ tối đa |
-| Số truy cập tài nguyên ngoài | Số kết nối hoặc lời gọi nghiệp vụ đồng thời | Tổng số yêu cầu đã nhận vào ứng dụng |
-
-Ví dụ, hàng đợi có 100 chỗ không có nghĩa chỉ giữ 100 KB. Mỗi tác vụ có thể giữ tham chiếu đến một mảng 10 MB, đối tượng yêu cầu hoặc dữ liệu lớn khác. Tương tự, 20 luồng không có nghĩa cơ sở dữ liệu đủ sức xử lý 20 truy vấn nặng đồng thời.
-
-Cần hỏi rõ: **giới hạn này áp dụng ở đâu, đếm thứ gì và làm gì khi đạt ngưỡng?**
-
-## 3. Các tham số của ThreadPoolExecutor
-
-Khi cần kiểm soát trực tiếp, có thể dùng `java.util.concurrent.ThreadPoolExecutor` thay vì chỉ dùng factory cấu hình sẵn.
-
-Ví dụ khai báo, chưa phải chương trình độc lập:
+Constructor cơ bản:
 
 ```java
-ThreadPoolExecutor pool = new ThreadPoolExecutor(
-        4,                              // corePoolSize
-        8,                              // maximumPoolSize
-        30, TimeUnit.SECONDS,           // keepAliveTime
-        new ArrayBlockingQueue<>(100),  // workQueue
-        new ThreadPoolExecutor.AbortPolicy());
+ThreadPoolExecutor(
+    int corePoolSize,
+    int maximumPoolSize,
+    long keepAliveTime,
+    TimeUnit unit,
+    BlockingQueue<Runnable> workQueue
+)
 ```
 
-Các import nằm trong gói `java.util.concurrent`.
+Các tham số:
 
-- `corePoolSize = 4`: mức luồng cốt lõi được dùng trong quy tắc nhận việc.
-- `maximumPoolSize = 8`: giới hạn trên của số luồng trong nhóm.
-- `keepAliveTime = 30 giây`: mặc định áp dụng cho luồng vượt mức core khi chúng rảnh; không phải thời hạn chạy của tác vụ.
-- `ArrayBlockingQueue<>(100)`: tối đa 100 tác vụ chờ trong hàng đợi này.
-- `AbortPolicy`: báo từ chối bằng `RejectedExecutionException`.
-
-Không suy luận rằng khai báo core bằng bốn sẽ khởi động ngay bốn luồng. Mặc định, luồng được tạo theo nhu cầu; API có các thao tác khởi động trước nếu bài toán yêu cầu.
-
-Các giá trị phải hợp lệ: core không âm, maximum dương và không nhỏ hơn core; dung lượng `ArrayBlockingQueue` phải dương.
-
-## 4. Thứ tự nhận việc: core → queue → max → từ chối
-
-Với executor đang hoạt động bình thường và factory tạo luồng thành công, có thể hiểu quy tắc theo thứ tự:
-
-1. Số luồng hiện tại chưa đạt core: tạo thêm luồng để nhận tác vụ.
-2. Đã đạt core: thử đưa tác vụ vào hàng đợi.
-3. Không đưa được vào hàng đợi: thử tạo thêm luồng nếu chưa đạt maximum.
-4. Không thể nhận thêm: gọi chính sách từ chối.
-
-Vì vậy, executor **ưu tiên xếp hàng sau mức core**, chứ không luôn tăng lên maximum trước rồi mới xếp hàng.
-
-Ví dụ core = 2, maximum = 4, queue capacity = 3. Giả sử các tác vụ trước vẫn đang bị giữ, chưa tác vụ nào kết thúc:
-
-| Tác vụ gửi tiếp | Cách nhận |
+| Thành phần | Ý nghĩa |
 |---|---|
-| A | Tạo luồng thứ nhất |
-| B | Tạo luồng thứ hai |
-| C | Chờ trong hàng đợi |
-| D | Chờ trong hàng đợi |
-| E | Chờ trong hàng đợi; hàng đợi đã đủ ba phần tử |
-| F | Tạo luồng thứ ba vì hàng đợi đầy |
-| G | Tạo luồng thứ tư vì hàng đợi vẫn đầy |
-| H | Bị từ chối nếu trạng thái vẫn chưa thay đổi |
+| `corePoolSize` | Số worker cốt lõi mà pool cố duy trì theo chính sách hoạt động |
+| `maximumPoolSize` | Giới hạn trên số worker thread |
+| `keepAliveTime` | Thời gian worker vượt mức core có thể nhàn rỗi trước khi bị thu hồi |
+| `unit` | Đơn vị của keep-alive time |
+| `workQueue` | Nơi giữ tác vụ đã nhận nhưng chưa được worker thực thi |
 
-Ở đây F có thể bắt đầu trước C dù được gửi sau. Hàng đợi FIFO không làm toàn bộ executor có thứ tự bắt đầu FIFO khi các tác vụ mới có thể được giao trực tiếp cho luồng mới.
-
-Trong hệ thống thật, tác vụ có thể kết thúc xen kẽ lúc đang gửi. Bảng trên chỉ mô tả tình huống đã nêu, không phải công thức suy ra thứ tự từ số thứ tự yêu cầu.
-
-Quy tắc phối hợp kích thước nhóm và hàng đợi được quy định trong [ThreadPoolExecutor API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html).
-
-## 5. Hàng đợi không giới hạn khiến maximum không phát huy như dự kiến
-
-Cấu hình sau dễ gây hiểu nhầm:
+Có constructor mở rộng cho phép cung cấp thêm `ThreadFactory` và `RejectedExecutionHandler`:
 
 ```java
-ThreadPoolExecutor pool = new ThreadPoolExecutor(
-        2,
-        100,
-        30, TimeUnit.SECONDS,
-        new LinkedBlockingQueue<>());
+ThreadPoolExecutor(
+    int corePoolSize,
+    int maximumPoolSize,
+    long keepAliveTime,
+    TimeUnit unit,
+    BlockingQueue<Runnable> workQueue,
+    ThreadFactory threadFactory,
+    RejectedExecutionHandler handler
+)
 ```
 
-`LinkedBlockingQueue` không truyền capacity có giới hạn mặc định rất lớn, thường được xem là hàng đợi không giới hạn trong thiết kế tải. Khi đã có hai luồng, các việc sau thường tiếp tục vào hàng đợi; executor không có lý do tăng lên 100 theo quy tắc “queue trước, max sau”.
+Hai tham số bổ sung rất quan trọng trong ứng dụng thực tế:
 
-Nói cách khác, đặt maximum lớn không tự khiến nhóm mở rộng khi số việc chờ tăng. Vấn đề là chính sách hàng đợi, không phải executor “bỏ qua” tham số một cách ngẫu nhiên.
+- `ThreadFactory` kiểm soát cách tạo thread, ví dụ đặt tên, daemon status hoặc `UncaughtExceptionHandler`.
+- `RejectedExecutionHandler` xác định cách xử lý khi executor không thể nhận thêm task.
 
-Nếu cần hàng đợi liên kết có dung lượng rõ ràng, dùng `new LinkedBlockingQueue<>(capacity)`. Một lựa chọn khác là `ArrayBlockingQueue<>(capacity)`.
+Các giá trị phải hợp lệ: `corePoolSize >= 0`, `maximumPoolSize > 0` và `maximumPoolSize >= corePoolSize`; keep-alive không âm. Queue cũng phải là một đối tượng hợp lệ và không null.
 
-### So sánh các lựa chọn thường gặp
+## 3. Thuật toán nhận task: vì sao queue ảnh hưởng số worker?
 
-| Hàng đợi | Cách giữ việc | Ảnh hưởng tới cấu hình |
+Để chọn cấu hình đúng, cần hiểu trình tự `ThreadPoolExecutor.execute(task)`. Ở mức khái niệm, khi executor đang chạy:
+
+1. Nếu số worker hiện tại nhỏ hơn `corePoolSize`, executor cố tạo worker mới để chạy task vừa nhận.
+2. Nếu đã đạt core size, executor thử đưa task vào `workQueue`.
+3. Nếu queue không nhận được task (thường do queue đã đầy hoặc là `SynchronousQueue` không có worker nhận ngay), executor thử tạo worker mới cho đến `maximumPoolSize`.
+4. Nếu không thể đưa task vào queue và cũng không thể tạo worker vượt mức maximum, task bị từ chối qua `RejectedExecutionHandler`.
+
+Khi task được queue nhận thành công, executor kiểm tra lại trạng thái chạy để xử lý tình huống shutdown xảy ra đồng thời. Vì vậy, thuật toán thực tế có thêm các bước kiểm tra trạng thái và đảm bảo có worker xử lý queue; sơ đồ sau mô tả đường đi chính khi executor đang hoạt động.
+
+Executor cũng từ chối task khi đã shutdown, kể cả khi queue còn chỗ. Nếu queue nhận task đúng lúc shutdown xảy ra, bước kiểm tra lại trạng thái có thể gỡ task đó khỏi queue và chuyển sang rejection handler. Vì vậy, “queue còn capacity” không đồng nghĩa executor chắc chắn nhận task.
+
+```mermaid
+flowchart TD
+    A["execute(task)"] --> B{"worker count < core?"}
+    B -->|"Có"| C["Tạo worker chạy task"]
+    B -->|"Không"| D{"Queue nhận task?"}
+    D -->|"Có"| E["Task chờ trong queue"]
+    D -->|"Không"| F{"worker count < max?"}
+    F -->|"Có"| G["Tạo worker vượt core"]
+    F -->|"Không"| H["RejectedExecutionHandler"]
+```
+
+Đây là điểm quyết định:
+
+> Với queue có sức chứa, ThreadPoolExecutor thường ưu tiên **đưa task vào queue sau khi đã đạt core size**, rồi chỉ tăng số worker vượt core khi queue không nhận thêm.
+
+Vì thế, một queue không giới hạn có thể khiến pool không bao giờ cần tăng từ core lên maximum trong điều kiện thông thường.
+
+## 4. Bounded queue và unbounded queue tạo hành vi rất khác
+
+### 4.1. Bounded queue: có giới hạn số task chờ
+
+Ví dụ `ArrayBlockingQueue` có capacity cố định:
+
+```java
+BlockingQueue<Runnable> queue = new ArrayBlockingQueue<>(500);
+
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        8,
+        16,
+        30,
+        TimeUnit.SECONDS,
+        queue
+);
+```
+
+Với cấu hình trên:
+
+- Pool ưu tiên tạo tối đa 8 worker cốt lõi.
+- Khi đủ 8 worker, task mới được xếp vào queue tối đa 500 phần tử.
+- Khi queue đầy, executor có thể tạo thêm worker từ 9 đến 16.
+- Khi đủ 16 worker và queue vẫn đầy, task tiếp theo bị từ chối.
+
+Bounded queue giúp đặt giới hạn cho **backlog**. Đây là một cách bảo vệ bộ nhớ và tạo tín hiệu quá tải rõ ràng.
+
+### 4.2. Unbounded queue: backlog có thể tiếp tục tăng
+
+`LinkedBlockingQueue` khi tạo không truyền capacity có sức chứa lý thuyết rất lớn (`Integer.MAX_VALUE`):
+
+```java
+BlockingQueue<Runnable> queue = new LinkedBlockingQueue<>();
+
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        8,
+        32,
+        30,
+        TimeUnit.SECONDS,
+        queue
+);
+```
+
+Mặc dù `maximumPoolSize` là 32, trong điều kiện bình thường pool thường chỉ tăng đến 8 worker. Khi 8 worker bận, task mới tiếp tục vào queue; queue không đầy nên pool không có lý do tăng worker vượt core.
+
+Hệ quả:
+
+- `maximumPoolSize = 32` không tạo ra 32 worker tự động.
+- Task chờ có thể tích lũy rất lớn khi producer nhanh hơn consumer.
+- Bộ nhớ có thể tăng dần và cuối cùng gây áp lực GC hoặc `OutOfMemoryError`.
+- Độ trễ chờ có thể tăng rất cao dù số thread không đổi.
+
+**Tên “unbounded” không có nghĩa bộ nhớ máy tính là vô hạn.** Nó chỉ có nghĩa queue không áp dụng một capacity hữu ích nhỏ để từ chối task sớm.
+
+### 4.3. BlockingQueue không có nghĩa execute() sẽ chờ khi queue đầy
+
+Mặc dù constructor nhận một `BlockingQueue<Runnable>`, `ThreadPoolExecutor.execute(task)` dùng thao tác đưa task vào queue theo cách **không chờ capacity được giải phóng**. Nếu queue bounded không nhận được task, executor thử tạo worker vượt core; nếu đã đạt maximum thì gọi rejection handler.
+
+Do đó, bounded queue tự nó **giới hạn backlog**, nhưng không tự động làm thread submit chờ như lời gọi `put()`. Muốn tạo backpressure, phải chọn handler phù hợp (ví dụ `CallerRunsPolicy`), chặn/giới hạn ở tầng submit hoặc dùng cơ chế admission control riêng.
+
+### 4.4. SynchronousQueue: không lưu task để chờ
+
+`SynchronousQueue` không có vùng lưu trữ chứa phần tử. Một lần `offer` chỉ thành công khi có một worker đang sẵn sàng nhận trực tiếp hoặc có cơ chế trao đổi phù hợp.
+
+```java
+BlockingQueue<Runnable> queue = new SynchronousQueue<>();
+
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        0,
+        100,
+        60,
+        TimeUnit.SECONDS,
+        queue
+);
+```
+
+Mô hình này ưu tiên handoff trực tiếp:
+
+- Không tích lũy backlog trong queue.
+- Nếu chưa có worker nhận task, executor có thể tạo worker mới cho tới giới hạn maximum.
+- Khi đã đạt maximum và không có worker nhận trực tiếp, task bị từ chối.
+- Nếu maximum quá lớn, tải tăng đột biến có thể tạo rất nhiều platform thread.
+
+`SynchronousQueue` phù hợp với một số mô hình chuyển giao trực tiếp và pool cần mở rộng nhanh, nhưng không phải cách mặc định để giải quyết mọi bài toán backlog.
+
+## 5. So sánh các loại queue thường dùng
+
+| Queue | Giới hạn chờ | Đặc điểm | Tình huống |
+|---|---|---|---|
+| `ArrayBlockingQueue(capacity)` | Bounded, cố định | Mảng vòng, capacity rõ ràng | Muốn giới hạn backlog và có mức bộ nhớ dễ dự tính |
+| `LinkedBlockingQueue(capacity)` | Bounded nếu truyền capacity | Danh sách liên kết; mặc định gần như unbounded | Cần queue có capacity điều chỉnh được |
+| `SynchronousQueue` | Không lưu phần tử | Handoff trực tiếp, capacity bằng 0 | Muốn task được giao trực tiếp cho worker hoặc mở rộng worker |
+| `PriorityBlockingQueue` | Unbounded | Lấy theo priority, không giới hạn backlog | Cần thứ tự ưu tiên; phải tự kiểm soát lượng task |
+| `LinkedTransferQueue` | Không có capacity cố định | Queue concurrent hỗ trợ transfer | Mô hình producer/consumer chuyên biệt, không thay thế trực tiếp cấu hình bounded pool |
+
+Đừng chọn queue chỉ dựa trên tên. Cần xét cả **capacity, thứ tự, chi phí đồng bộ, fairness và semantics khi quá tải**.
+
+Đối với `ThreadPoolExecutor` thông thường, queue phải triển khai `BlockingQueue<Runnable>`. Một queue ưu tiên cần phần tử có comparator phù hợp; `PriorityBlockingQueue` không tự giới hạn số task.
+
+## 6. Ma trận hành vi của core, queue và maximum
+
+Giả sử cấu hình `core = 4`, `max = 10`:
+
+| Loại queue | Khi 4 worker đều bận | Khi tải tiếp tục tăng | Khi đạt giới hạn |
+|---|---|---|---|
+| `ArrayBlockingQueue(100)` | Xếp tối đa 100 task chờ | Queue đầy thì tạo worker 5 đến 10 | Queue đầy và đủ 10 worker: reject |
+| `LinkedBlockingQueue()` | Xếp task vào queue | Queue thường không đầy trong điều kiện thực tế | Thường không tăng worker vượt 4; backlog tăng |
+| `SynchronousQueue` | Không có chỗ lưu task | Tạo worker mới cho tới 10 nếu không có receiver | Đủ 10 worker và không handoff được: reject |
+
+Sơ đồ theo thời gian với bounded queue:
+
+```text
+Tải tăng
+   |
+   v
+worker: 1 -> 2 -> 3 -> 4       queue: 0
+   |                           |
+   | core đạt 4                |
+   v                           v
+worker: 4                      queue: 1 -> ... -> 100
+   |                           |
+   | queue đầy                 |
+   v                           v
+worker: 5 -> ... -> 10          queue vẫn đầy
+   |
+   | max đạt 10, queue đầy
+   v
+RejectedExecutionHandler
+```
+
+Vì vậy, nếu muốn pool có thể mở rộng tới maximum trong tải cao, queue phải có capacity hữu hạn hoặc dùng mô hình handoff phù hợp. Một unbounded queue thường làm cho maximum size mất nhiều ý nghĩa.
+
+Với queue bounded có capacity `Q`, số task đang chạy cộng số task đang chờ thường bị chặn trên bởi khoảng `maximumPoolSize + Q` (không tính các task đã hoàn tất). Đây là giới hạn số task được giữ đồng thời trong pool theo cấu hình; nó không bao gồm các request/task vẫn đang nằm ở tầng gọi trước khi submit.
+
+## 7. FixedThreadPool: tiện lợi nhưng queue mặc định không giới hạn
+
+`Executors.newFixedThreadPool(n)` tạo pool có số worker cố định và dùng queue không giới hạn để giữ task chờ.
+
+```java
+ExecutorService executor = Executors.newFixedThreadPool(8);
+
+for (int i = 0; i < 100_000; i++) {
+    final int taskId = i;
+    executor.submit(() -> process(taskId));
+}
+```
+
+Pool không tạo thêm worker vượt quá 8, nhưng nếu producer gửi task nhanh hơn tốc độ xử lý, queue có thể phình to. Đây là một cấu hình đơn giản, phù hợp khi lượng task được kiểm soát hoặc backlog được giới hạn ở tầng khác; nó **không tự cung cấp backpressure**.
+
+Nếu cần giới hạn số task chờ, hãy tạo `ThreadPoolExecutor` trực tiếp với bounded queue và chính sách từ chối rõ ràng.
+
+## 8. SingleThreadExecutor: tuần tự hóa nhưng vẫn có thể backlog lớn
+
+`Executors.newSingleThreadExecutor()` bảo đảm các task được thực thi tuần tự bởi một worker. Nó hữu ích khi cần một luồng xử lý sự kiện hoặc cập nhật trạng thái tuần tự.
+
+```java
+ExecutorService executor = Executors.newSingleThreadExecutor();
+
+executor.submit(() -> updateIndex());
+executor.submit(() -> publishEvent());
+executor.submit(() -> persistCheckpoint());
+```
+
+Tuy nhiên, executor này cũng dùng queue không giới hạn. Nếu task đến liên tục trong khi một task mất nhiều thời gian, các task sau sẽ chờ dài và queue tăng.
+
+Một worker duy nhất giới hạn concurrency xuống 1; nó **không giới hạn số task được nhận**. Nếu cần giới hạn backlog, dùng `ThreadPoolExecutor(1, 1, ..., boundedQueue, ...)` với rejection policy phù hợp.
+
+## 9. CachedThreadPool: handoff trực tiếp và khả năng tạo nhiều thread
+
+`Executors.newCachedThreadPool()` sử dụng mô hình gần với:
+
+- `corePoolSize = 0`
+- `maximumPoolSize = Integer.MAX_VALUE`
+- `SynchronousQueue`
+- Keep-alive khoảng 60 giây
+
+Vì không có queue lưu task chờ, khi không có worker nhận trực tiếp, pool có thể tạo worker mới. Thread nhàn rỗi được tái sử dụng và có thể bị thu hồi sau keep-alive.
+
+Cấu hình này tiện trong một số workload ngắn, độc lập, nhưng **không phải một giới hạn tài nguyên an toàn** khi tải có thể tăng không kiểm soát. Số platform thread có thể tăng rất lớn, làm cạn tài nguyên hệ điều hành hoặc gây quá tải downstream.
+
+Nếu cần giới hạn concurrency, hãy đặt maximum hữu hạn và định nghĩa queue/rejection phù hợp, thay vì mặc định chọn cached pool cho mọi tác vụ I/O.
+
+## 10. Tác động của keepAliveTime và allowCoreThreadTimeOut
+
+`keepAliveTime` xác định thời gian worker **vượt core** có thể ở trạng thái nhàn rỗi trước khi bị thu hồi. Mặc định, worker core thường được giữ lại ngay cả khi không có task.
+
+```java
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        4,
+        12,
+        30,
+        TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(200)
+);
+```
+
+Với cấu hình này:
+
+- Bốn worker core được duy trì theo chính sách mặc định.
+- Worker thứ 5 đến 12 có thể bị thu hồi sau 30 giây nhàn rỗi.
+- Khi tải giảm, pool có thể trở về core size.
+
+Có thể cho phép worker core cũng timeout:
+
+```java
+executor.allowCoreThreadTimeOut(true);
+```
+
+Khi bật, worker core có thể kết thúc sau keep-alive nếu nhàn rỗi; keep-alive phải lớn hơn 0. Khi có task mới, pool có thể tạo lại worker.
+
+Keep-alive điều chỉnh **tài nguyên worker nhàn rỗi**, không giới hạn queue capacity và không quyết định số task được chấp nhận khi pool bận.
+
+## 11. Backpressure và RejectedExecutionHandler
+
+Khi queue đầy và pool đã đạt maximum, `ThreadPoolExecutor` gọi `RejectedExecutionHandler`. Chính sách mặc định là `AbortPolicy`, ném `RejectedExecutionException`.
+
+Bốn handler tích hợp:
+
+| Handler | Hành vi khi bị từ chối | Rủi ro/cân nhắc |
 |---|---|---|
-| `ArrayBlockingQueue<>(n)` | Mảng có dung lượng cố định, lấy phần tử theo FIFO | Có ngưỡng đầy để mở rộng luồng hoặc từ chối |
-| `LinkedBlockingQueue<>(n)` | Hàng đợi liên kết có capacity tường minh | Cũng cho phép giới hạn việc chờ |
-| `LinkedBlockingQueue<>()` | Capacity mặc định rất lớn | Dễ tích tụ việc; maximum thường không có tác dụng mở rộng |
-| `SynchronousQueue<>()` | Chuyển giao trực tiếp, không chứa phần tử chờ | Cần luồng nhận ngay, thêm luồng hoặc từ chối |
+| `AbortPolicy` | Ném `RejectedExecutionException` | Rõ ràng, caller có thể trả lỗi hoặc retry có kiểm soát |
+| `CallerRunsPolicy` | Nếu executor chưa shutdown, chạy task ngay trên thread gọi `execute` | Tạo backpressure tự nhiên nhưng làm chậm producer |
+| `DiscardPolicy` | Bỏ task mới, không báo lỗi | Có thể mất việc âm thầm |
+| `DiscardOldestPolicy` | Bỏ task ở đầu queue rồi thử submit task mới | Có thể mất task cũ; không phù hợp với mọi thứ tự ưu tiên |
 
-`ArrayBlockingQueue` có các thao tác chờ như `put`, nhưng điều đó không có nghĩa `ThreadPoolExecutor.execute` sẽ tự chờ đến khi có chỗ. Đường nhận việc của executor dùng cách thử đưa vào hàng đợi rồi áp dụng quy tắc tiếp theo; khi đầy, nó có thể thêm luồng hoặc từ chối.
+### 11.1. AbortPolicy: từ chối rõ ràng
 
-Hợp đồng hàng đợi được mô tả tại [ArrayBlockingQueue API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html).
+```java
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        4,
+        8,
+        30,
+        TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(200),
+        new ThreadPoolExecutor.AbortPolicy()
+);
 
-Không tự gọi `pool.getQueue().put(task)` để lách quy trình nhận việc. Việc đó bỏ qua các kiểm tra vòng đời và chính sách quản lý tác vụ mà executor cung cấp.
+try {
+    executor.execute(this::process);
+} catch (RejectedExecutionException ex) {
+    // Trả lỗi quá tải, ghi metric hoặc áp dụng retry có giới hạn.
+}
+```
 
-## 6. Đọc đúng giới hạn của các factory
+Đây là lựa chọn tốt khi tầng gọi cần biết task không được nhận. Không nên retry ngay trong vòng lặp vô hạn vì có thể làm hệ thống quá tải hơn.
 
-### newFixedThreadPool(n)
+### 11.2. CallerRunsPolicy: làm chậm bên gửi
 
-Factory giới hạn số luồng xử lý ở `n`, nhưng dùng hàng đợi không giới hạn dung lượng cấu hình sẵn. Thích hợp với tải đã được kiểm soát ở nơi khác; không đủ để kết luận hệ thống chịu được luồng yêu cầu không giới hạn.
+```java
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        4,
+        8,
+        30,
+        TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(100),
+        new ThreadPoolExecutor.CallerRunsPolicy()
+);
+```
 
-`newSingleThreadExecutor()` cũng có vấn đề hàng đợi tương tự, dù chỉ xử lý từng việc một.
+Khi bão hòa, thread gọi `execute` tự chạy task (nếu executor chưa shutdown). Producer vì vậy bị chậm lại, giảm tốc độ gửi task mới.
 
-### newCachedThreadPool()
+Nhưng chính sách này cần cân nhắc:
 
-Factory giao việc trực tiếp và có thể tạo thêm luồng khi không có luồng rảnh. Nó không cung cấp một giới hạn số luồng hữu ích để bảo vệ ứng dụng trước đầu vào tăng mạnh.
+- Nếu caller là thread xử lý request, request đó có thể bị kéo dài.
+- Nếu caller là event loop hoặc thread giao diện, chạy tác vụ blocking trên caller có thể làm hỏng responsiveness.
+- Nếu executor đã shutdown, `CallerRunsPolicy` không chạy task mà bỏ qua theo hành vi của handler.
 
-Nếu các việc chặn lâu, số luồng nền tảng có thể tăng lớn, gây áp lực lên bộ nhớ và hệ điều hành. Việc không có hàng đợi lưu phần tử không đồng nghĩa không thể quá tải.
+Không dùng CallerRunsPolicy nếu thread submit có yêu cầu không được block hoặc phải giữ latency rất thấp.
 
-### Bộ thực thi định kỳ
+### 11.3. Discard và DiscardOldest: chỉ dùng khi mất task là chấp nhận được
 
-`ScheduledThreadPoolExecutor` có cơ chế hàng đợi trễ riêng. Không áp dụng máy móc công thức “đặt maximum lớn để thêm luồng khi đầy” cho nó. Cần giới hạn số công việc lập lịch và kiểm soát công việc nghiệp vụ phát sinh từ từng lịch.
+Các chính sách discard không phù hợp với task thanh toán, ghi dữ liệu, cập nhật trạng thái hay công việc bắt buộc hoàn tất nếu không có cơ chế bù/retry bên ngoài.
 
-### Luồng ảo, Java 21+
+`DiscardOldestPolicy` đặc biệt cần thận trọng với queue có ưu tiên: phần tử đầu queue là phần tử được lấy trước theo comparator, nhưng đó không nhất thiết là task “cũ nhất” theo thời gian hoặc task ít quan trọng nhất.
 
-`newVirtualThreadPerTaskExecutor()` tạo một luồng ảo cho mỗi tác vụ, không phải nhóm có kích thước cố định. Luồng ảo giảm chi phí chờ của luồng, nhưng không tăng vô hạn bộ nhớ, kết nối cơ sở dữ liệu hoặc năng lực dịch vụ ngoài.
+**Quy tắc:** Chính sách từ chối là một phần hợp đồng nghiệp vụ. Phải xác định task nào có thể bỏ, caller cần biết gì và có cơ chế phục hồi nào.
 
-Nếu cần giới hạn 20 lời gọi đồng thời tới một dịch vụ, hãy đặt giới hạn quanh việc truy cập tài nguyên ấy, thay vì tạo “pool 20 luồng ảo” chỉ để mô phỏng giới hạn tài nguyên.
+## 12. Capacity của queue liên quan đến latency và bộ nhớ
 
-## 7. Chính sách khi đạt ngưỡng
+Queue lớn không miễn phí. Nếu task mất trung bình `S` giây để xử lý và có `W` worker hoạt động ổn định, năng lực xử lý lý thuyết gần đúng là `W / S` task mỗi giây (giả định các task độc lập, worker bận liên tục và không bị giới hạn bởi downstream).
 
-Hàng đợi hữu hạn cần đi kèm quyết định rõ ràng về tác vụ không nhận được.
+Nếu tốc độ đến `λ` cao hơn throughput xử lý trong thời gian dài, backlog tăng. Queue bounded sẽ dừng nhận thêm khi đạt capacity, giúp hệ thống phản ứng quá tải thay vì tích lũy vô hạn.
 
-| Chính sách | Hành vi chính | Điểm phải cân nhắc |
-|---|---|---|
-| `AbortPolicy` | Ném `RejectedExecutionException` | Nơi gửi phải xử lý thất bại tiếp nhận |
-| `CallerRunsPolicy` | Chạy việc trên luồng đang gửi khi executor chưa đóng | Có thể làm bên gửi chậm; thay đổi nơi tác vụ chạy |
-| `DiscardPolicy` | Bỏ tác vụ bị từ chối | Không phù hợp khi mọi việc đều cần được ghi nhận kết quả |
-| `DiscardOldestPolicy` | Bỏ phần tử ở đầu hàng đợi rồi thử nhận việc mới khi executor chưa đóng | Có thể làm mất công việc đã được chấp nhận trước đó |
+Có thể dùng định luật Little để liên hệ số task trong hệ thống, throughput và thời gian lưu lại:
 
-### AbortPolicy giúp thất bại trở nên nhìn thấy được
+```text
+L = λ × W
 
-Nếu dùng chính sách này, không bắt ngoại lệ rồi bỏ qua. Tùy ngữ cảnh, ứng dụng có thể báo đang quá tải, ghi nhận yêu cầu chưa nhận, hoặc chuyển sang cơ chế lưu bền đã được thiết kế.
+L: số task trung bình trong hệ thống (đang chạy + đang chờ)
+λ: throughput thực tế (task/giây)
+W: thời gian trung bình task ở trong hệ thống (giây)
+```
 
-Thử lại ngay không giới hạn có thể làm tải nặng hơn. Nếu có retry, cần giới hạn số lần, khoảng chờ và điều kiện dừng phù hợp nghiệp vụ.
+Nếu chỉ xét queue chờ, áp dụng cho thành phần queue với tốc độ đến/ra tương ứng. Công thức không cho phép chọn capacity chính xác nếu workload biến động, nhưng nhắc rằng queue tăng đồng nghĩa thời gian chờ hoặc backlog tăng khi throughput không đổi.
 
-### CallerRunsPolicy không phải lựa chọn luôn an toàn
+**Ví dụ ước lượng:** Nếu hệ thống xử lý ổn định 200 task/giây và chấp nhận tối đa khoảng 2 giây chờ, backlog mục tiêu thô khoảng 400 task. Cần kiểm chứng bằng đo latency thực tế, phân phối thời gian task, burst traffic và khả năng xử lý khi downstream chậm.
 
-Khi executor bão hòa nhưng chưa đóng, bên gửi phải tự làm việc nên khó tiếp tục gửi nhanh như trước. Đây có thể tạo áp lực ngược (backpressure) trong một số mô hình.
+Đừng đặt queue bằng một con số rất lớn chỉ vì bộ nhớ còn trống. Một task chờ quá lâu có thể hết hạn nghiệp vụ trước khi được chạy.
 
-Tuy nhiên, nếu bên gửi là luồng giao diện, luồng xử lý sự kiện hoặc đang giữ khóa quan trọng, chạy công việc nặng ngay tại đó có thể gây tắc nghẽn. Nhiều bên gửi cùng chạy tác vụ cũng có thể làm tổng số tác vụ thực thi vượt `maximumPoolSize`, vì những tác vụ này chạy ngoài nhóm luồng của executor.
+## 13. Chọn số worker cho CPU-bound và I/O-bound
 
-Khi executor đã đóng, `CallerRunsPolicy` bỏ tác vụ thay vì chạy nó. Không dùng nó như bảo đảm “mọi việc luôn được thực hiện”. Xem [CallerRunsPolicy API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.CallerRunsPolicy.html).
+Không có một công thức duy nhất phù hợp cho mọi ứng dụng. Cần phân loại workload:
 
-### Bỏ tác vụ có thể làm Future không bao giờ hoàn tất
+### 13.1. CPU-bound
 
-Với `submit`, tác vụ thường được bọc thành một đối tượng có theo dõi kết quả. Nếu chính sách âm thầm bỏ đối tượng này mà không chạy hoặc hủy nó, bên gọi vẫn có thể giữ một `Future` chưa hoàn tất.
+Task chủ yếu tính toán, ít chờ I/O. Thêm nhiều thread hơn số CPU có thể làm tăng context switching mà không tăng throughput.
 
-Vì vậy, chính sách bỏ việc phải được thiết kế cùng hợp đồng kết quả. Không dùng discard để che lỗi quá tải đối với những công việc cần nhận kết quả đáng tin cậy.
+Một điểm khởi đầu thường được thử nghiệm là số worker gần số CPU khả dụng; đôi khi thêm một worker tùy workload. Đây chỉ là heuristic, không phải định luật.
 
-## 8. Chương trình chứng minh giới hạn: hai luồng, hai chỗ chờ
+```java
+int processors = Runtime.getRuntime().availableProcessors();
 
-Ví dụ sau dùng `CountDownLatch` để giữ các tác vụ đã bắt đầu. Khi gửi tác vụ thứ năm, chắc chắn hai luồng đã được cấp việc và hai chỗ chờ vẫn còn đầy. Không cần dựa vào một khoảng `sleep` đoán trước.
+ThreadPoolExecutor cpuPool = new ThreadPoolExecutor(
+        processors,
+        processors,
+        0L,
+        TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<>(500)
+);
+```
 
-Lưu thành **`BoundedExecutorDemo.java`**, chạy trên Java 17+:
+### 13.2. I/O-bound
+
+Task thường chờ database, HTTP, filesystem hoặc dịch vụ khác. Khi một worker chờ I/O, worker khác có thể sử dụng CPU. Pool có thể cần nhiều worker hơn số CPU, nhưng phải tôn trọng giới hạn kết nối, rate limit và năng lực downstream.
+
+Một mô hình ước lượng truyền thống:
+
+```text
+N_threads ≈ N_cpu × (1 + W_wait / W_compute)
+
+W_wait: thời gian chờ trung bình
+W_compute: thời gian CPU trung bình
+```
+
+Công thức chỉ là điểm bắt đầu. Nếu tăng thread làm vượt giới hạn connection pool hoặc khiến dịch vụ phụ thuộc bị quá tải, throughput toàn hệ thống có thể giảm.
+
+### 13.3. Tách pool theo loại công việc
+
+Không nên để tác vụ CPU nặng, request I/O chậm và tác vụ ghi log dùng chung một pool nếu chúng có đặc tính thời gian và mức ưu tiên rất khác nhau. Tách executor theo workload giúp đặt giới hạn và đo lường riêng, nhưng cũng cần tránh tạo quá nhiều pool khiến tổng số thread vượt ngân sách hệ thống.
+
+## 14. Ví dụ cấu hình bounded pool có thể vận hành
+
+Một cấu hình minh họa cho tác vụ I/O có độ trễ tương đối ổn định:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-public class BoundedExecutorDemo {
-    public static void main(String[] args) throws InterruptedException {
-        CountDownLatch release = new CountDownLatch(1);
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(
-                1,
-                2,
-                30, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(2),
-                new ThreadPoolExecutor.AbortPolicy());
-
-        Runnable work = () -> {
-            try {
-                release.await();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        };
-
-        try {
-            pool.execute(work); // A: first worker
-            pool.execute(work); // B: queue slot 1
-            pool.execute(work); // C: queue slot 2
-            pool.execute(work); // D: second worker
-
-            System.out.println("pool size: " + pool.getPoolSize());
-            System.out.println("queued: " + pool.getQueue().size());
-
-            try {
-                pool.execute(work); // E: cannot be accepted
-                throw new AssertionError("Expected rejection");
-            } catch (RejectedExecutionException e) {
-                System.out.println("E: rejected");
-            }
-        } finally {
-            release.countDown();
-            pool.shutdown();
-            try {
-                if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                    pool.shutdownNow();
-                    if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException(
-                                "Executor did not terminate");
-                    }
-                }
-            } catch (InterruptedException e) {
-                pool.shutdownNow();
-                Thread.currentThread().interrupt();
-                throw e;
-            }
-        }
-    }
-}
+ThreadPoolExecutor ioExecutor = new ThreadPoolExecutor(
+        8,                         // core
+        16,                        // maximum
+        30,                        // keep alive
+        TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(500),
+        runnable -> {
+            Thread thread = new Thread(runnable);
+            thread.setName("io-worker-" + thread.threadId());
+            return thread;
+        },
+        new ThreadPoolExecutor.AbortPolicy()
+);
 ```
 
-Biên dịch và chạy:
+`Thread.threadId()` có từ Java 19. Nếu cần tương thích với các JDK cũ hơn, dùng một bộ đếm đặt tên thread riêng hoặc `Thread.getId()` (đã deprecated trong JDK hiện đại; không nên chọn cho code mới).
 
-```shell
-javac --release 17 BoundedExecutorDemo.java
-java BoundedExecutorDemo
-```
+Ví dụ trên là một điểm khởi đầu, không phải cấu hình tối ưu chung. Các con số 8, 16 và 500 phải được xác định qua tải thực tế, độ trễ mục tiêu, memory budget và giới hạn downstream.
 
-Stdout chính xác:
+### 14.1. Đặt tên thread và giám sát
 
-```text
-pool size: 2
-queued: 2
-E: rejected
-```
+Trong môi trường thật, `ThreadFactory` nên đặt tên có ý nghĩa, thiết lập daemon status theo vòng đời ứng dụng và cấu hình xử lý lỗi không bắt được nếu phù hợp. Không nên dùng thread factory tùy tiện tạo thread daemon cho công việc bắt buộc hoàn tất trước khi ứng dụng thoát.
 
-Tác vụ A không thể hoàn tất trước khi mở chốt. Sau khi A được giao cho luồng đầu tiên, B và C vào hàng đợi. D không xếp hàng được nên được giao cho luồng thứ hai; D cũng bị giữ tại chốt. Vì không có luồng nào rảnh để lấy B hoặc C, trạng thái đầy được duy trì đến lúc E bị từ chối.
-
-Trong `finally`, mở chốt để tất cả công việc đã nhận hoàn tất, rồi đóng executor. Việc đếm hàng đợi trong ví dụ đáng tin nhờ điều kiện đồng bộ đã thiết lập; trong ứng dụng đang chạy tự do, các số đo như `size()` và `getActiveCount()` chỉ phản ánh trạng thái tại thời điểm quan sát hoặc là ước lượng.
-
-Đây là thí nghiệm về chính sách tiếp nhận, không phải cấu hình hiệu năng khuyến nghị cho ứng dụng thật.
-
-## 9. Chọn dung lượng dựa trên thời gian chờ và bộ nhớ
-
-### Hàng đợi không tạo thêm năng lực xử lý
-
-Giả sử hệ thống xử lý ổn định khoảng 100 việc/giây nhưng nhận 150 việc/giây trong một khoảng dài. Nếu không có cơ chế giảm đầu vào, lượng tồn tăng khoảng 50 việc/giây. Tăng capacity chỉ trì hoãn thời điểm đầy; nó không làm năng lực xử lý thành 150 việc/giây.
-
-Một hàng đợi lớn có thể hấp thụ đợt tăng ngắn, nhưng cũng có thể giữ những yêu cầu đã quá hạn sử dụng.
-
-### Ước lượng đơn giản, rồi đo lại
-
-Trong mô hình lý tưởng, nếu có 10 luồng, mỗi tác vụ mất khoảng 100 ms và còn 100 việc chờ phía trước, thời gian để đến lượt có thể ở mức khoảng một giây. Đây chỉ là ước lượng: thời gian xử lý không đều, I/O, khóa và tranh chấp tài nguyên đều làm kết quả khác đi.
-
-Cần theo dõi ít nhất:
-
-- Thời gian từ lúc tiếp nhận đến khi bắt đầu chạy.
-- Thời gian thực thi.
-- Số việc đang chờ và đang chạy.
-- Tỷ lệ tác vụ bị từ chối hoặc hết thời gian chờ.
-- Bộ nhớ và mức sử dụng tài nguyên liên quan.
-
-Nếu độ trễ đã vượt yêu cầu nghiệp vụ, nhận thêm vào hàng đợi không nhất thiết có ích. Cấu hình phải gắn với thời hạn xử lý và cách phản hồi người dùng khi quá tải.
-
-### Số luồng không chỉ phụ thuộc số CPU
-
-Với việc chủ yếu tính toán, số lõi khả dụng là điểm khởi đầu để đánh giá mức song song. Với việc thường chờ I/O, có thể cần mức đồng thời khác, nhưng vẫn phải xét kết nối, giới hạn dịch vụ ngoài và thời hạn chờ. Không có một con số “tối ưu” đúng cho mọi hệ thống.
-
-## 10. Giới hạn tài nguyên bằng Semaphore
-
-Giả sử một executor xử lý nhiều loại công việc, nhưng chỉ được phép có tối đa 20 thao tác truy cập một dịch vụ ngoài cùng lúc. Có thể dùng `Semaphore` quanh vùng thực sự sử dụng dịch vụ đó.
-
-Đoạn minh họa, không phải chương trình độc lập:
+Các chỉ số hữu ích từ `ThreadPoolExecutor`:
 
 ```java
-Semaphore permits = new Semaphore(20);
+int poolSize = ioExecutor.getPoolSize();
+int active = ioExecutor.getActiveCount();
+int largest = ioExecutor.getLargestPoolSize();
+long completed = ioExecutor.getCompletedTaskCount();
+int queued = ioExecutor.getQueue().size();
+int remaining = ioExecutor.getQueue().remainingCapacity();
+```
 
-// Ben trong tac vu:
-permits.acquire();
+Các số liệu này là **ước lượng trạng thái tại thời điểm đọc**, không phải snapshot atomic chung. Có thể theo dõi:
+
+- Active workers / pool size.
+- Queue depth và remaining capacity.
+- Task completed và rejected.
+- Thời gian chờ trong queue.
+- Thời gian chạy task.
+- Tỷ lệ timeout, lỗi và tải downstream.
+
+Không dùng `getQueue()` để tự ý thêm/xóa task trong code nghiệp vụ. Đây là API quan sát/cấu hình nâng cao; thao tác trực tiếp có thể phá các giả định về trạng thái pool.
+
+## 15. Shutdown: giới hạn tài nguyên phải đi cùng vòng đời
+
+Một executor cần được đóng đúng cách để không giữ thread vô thời hạn.
+
+```java
+ioExecutor.shutdown();
+
 try {
-    callExternalService();
-} finally {
-    permits.release();
+    if (!ioExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
+        ioExecutor.shutdownNow();
+
+        if (!ioExecutor.awaitTermination(30, TimeUnit.SECONDS)) {
+            System.err.println("Executor did not terminate");
+        }
+    }
+} catch (InterruptedException ex) {
+    ioExecutor.shutdownNow();
+    Thread.currentThread().interrupt();
 }
 ```
 
-`callExternalService()` là thao tác nghiệp vụ do ứng dụng định nghĩa. Việc lấy permit phải thành công trước khi đi vào khối giải phóng; nếu `acquire()` bị ngắt, không được trả một permit chưa lấy.
+- `shutdown()` ngừng nhận task mới nhưng cho task đã nhận tiếp tục hoàn tất.
+- `shutdownNow()` cố gắng dừng task đang chạy bằng cách interrupt worker và trả về danh sách task đang chờ chưa được bắt đầu; không bảo đảm mọi task đang chạy dừng ngay.
+- `awaitTermination` chờ executor kết thúc trong khoảng thời gian quy định.
+- Task phải hợp tác với interrupt; code blocking nên xử lý `InterruptedException` đúng cách.
 
-Cách này giới hạn **số thao tác trong vùng bảo vệ**, không giới hạn tổng số tác vụ đã gửi. Nếu hàng nghìn tác vụ chờ permit thì chúng vẫn tồn tại và giữ bộ nhớ. Trên nhóm luồng nền tảng, các luồng chờ permit cũng đang chiếm chỗ trong nhóm.
+Không nên dùng `shutdownNow()` như một cách đảm bảo rollback công việc. Nếu task đang ghi dữ liệu hoặc gọi dịch vụ bên ngoài, cần thiết kế tính idempotent và cơ chế phục hồi riêng.
 
-Để giới hạn tổng số yêu cầu được nhận, cần cơ chế kiểm soát tiếp nhận ở đầu vào, chẳng hạn thử lấy quyền với thời hạn và từ chối khi không có chỗ. Nếu lấy permit trước khi gửi tác vụ, phải xử lý cả trường hợp gửi bị từ chối, tác vụ bị hủy hoặc không bao giờ bắt đầu để tránh rò rỉ permit.
+## 16. Prestart worker và kiểm soát lúc khởi động
 
-Không thể chỉ thêm một `Semaphore` rồi bỏ qua toàn bộ vòng đời công việc. Hợp đồng của permit được mô tả trong [Semaphore API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Semaphore.html).
+Mặc định, worker thường được tạo khi task được gửi. Nếu muốn tạo trước worker core để giảm độ trễ khởi tạo ở request đầu tiên:
 
-## 11. Các nhầm lẫn cần tránh
+```java
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        8,
+        16,
+        30,
+        TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(500)
+);
 
-### Giới hạn số tác vụ đồng thời khác giới hạn tốc độ
+executor.prestartAllCoreThreads();
+```
 
-Cho phép tối đa 20 thao tác đồng thời không tương đương tối đa 20 thao tác mỗi giây. Nếu mỗi việc hoàn tất rất nhanh, tốc độ có thể cao hơn nhiều. Một dịch vụ có hạn mức theo giây cần cơ chế kiểm soát tốc độ phù hợp.
+`prestartAllCoreThreads()` tạo các worker core ngay cả khi queue chưa có task. Điều này có thể giúp giảm chi phí khởi động trong luồng request đầu tiên, nhưng cũng tiêu thụ tài nguyên sớm.
 
-### Queue hữu hạn không tự tạo backpressure
+Chỉ dùng khi có lý do đo lường được; không phải pool nào cũng cần prestart.
 
-Với `AbortPolicy`, bên gửi nhận lỗi ngay khi không thể tiếp nhận. Nếu bên gửi bắt lỗi rồi lập tức gửi lại vô hạn, không có cơ chế giảm tải hữu ích nào được tạo ra. Phải thiết kế phản hồi ở nơi gửi.
+## 17. ScheduledThreadPoolExecutor và các loại executor khác
 
-Không tự viết handler chờ vô hạn bằng cách `put` lại vào queue mà chưa phân tích việc đóng executor và phụ thuộc giữa các tác vụ. Nếu chính luồng của nhóm bị giữ khi chờ một chỗ trong hàng đợi đầy, hệ thống có thể không tiến lên được.
+Không phải mọi executor đều được cấu hình bằng `corePoolSize`/`maximumPoolSize`/bounded work queue theo cùng cách:
 
-### Hàng đợi trong bộ nhớ không phải nơi lưu công việc bền vững
+- `ScheduledThreadPoolExecutor` quản lý tác vụ theo thời điểm/thời hạn và dùng queue trì hoãn chuyên biệt; không nên thay queue nội bộ bằng queue tùy ý.
+- `ForkJoinPool` dùng work-stealing và mô hình worker khác; các khái niệm queue task và parallelism có semantics riêng.
+- `ThreadPoolExecutor` phù hợp khi cần kiểm soát rõ core/max, work queue và rejection policy.
 
-Nếu cần bảo đảm công việc sống qua việc khởi động lại tiến trình, một `BlockingQueue` trong executor không đáp ứng yêu cầu đó. Cần thiết kế nơi lưu công việc và xử lý lại phù hợp; capacity của queue không thay thế cam kết lưu bền.
+Nếu bài toán là “chạy tác vụ sau một khoảng thời gian” hoặc “lặp định kỳ”, `ScheduledExecutorService` thường phù hợp hơn tự đưa task có timestamp vào một `PriorityQueue` rồi viết scheduler thủ công.
 
-### Timeout chờ kết quả không tự dừng tác vụ
+## 18. Virtual threads: không nhầm với giới hạn thread pool
 
-`future.get(timeout, unit)` hết hạn chỉ làm nơi gọi ngừng chờ bằng `TimeoutException`. Cần quyết định riêng về hủy tác vụ và xử lý ngắt; không giả định tác vụ đã biến mất khỏi hệ thống.
+Java 21 đưa virtual threads thành tính năng chính thức. `Executors.newVirtualThreadPerTaskExecutor()` tạo một virtual thread cho mỗi task được submit; đây **không phải** fixed-size pool có `corePoolSize` và `maximumPoolSize` để giới hạn concurrency.
 
-## 12. Tự kiểm tra
+```java
+try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+    Future<String> response = executor.submit(() -> callRemoteService());
+    System.out.println(response.get());
+}
+```
 
-1. Core bằng 2, maximum bằng 10, hàng đợi không giới hạn: vì sao thường chỉ có hai luồng xử lý?
-2. Với queue hữu hạn, executor mở rộng vượt core trước hay sau khi queue không nhận được thêm?
-3. Vì sao `CallerRunsPolicy` có thể làm số tác vụ đang thực thi lớn hơn maximum của nhóm?
-4. Hàng đợi 100 chỗ có bảo đảm giới hạn bộ nhớ ở một dung lượng cố định nhỏ không?
-5. Dùng semaphore trong thân tác vụ có giới hạn số `Future` đã tạo không?
-6. Nếu đầu vào cao hơn năng lực xử lý trong thời gian dài, tăng capacity có giải quyết được nguyên nhân không?
+Virtual thread giúp xử lý nhiều tác vụ blocking với chi phí thấp hơn platform thread trong nhiều workload I/O. Nhưng điều đó không làm tài nguyên bên ngoài trở nên vô hạn:
 
-**Gợi ý:** (1) Công việc sau mức core tiếp tục được xếp hàng. (2) Sau khi không xếp hàng được. (3) Các bên gửi cũng tự chạy việc ngoài nhóm. (4) Không, mỗi tác vụ có thể giữ lượng dữ liệu khác nhau. (5) Không. (6) Không; cần giảm đầu vào, tăng năng lực thực hoặc từ chối có kiểm soát.
+- Database connection vẫn có giới hạn.
+- Remote API vẫn có rate limit.
+- File descriptor và bộ nhớ vẫn hữu hạn.
+- Hệ thống vẫn cần giới hạn số tác vụ đang sử dụng tài nguyên quan trọng.
 
-Một cấu hình hoàn chỉnh cần xác định **số luồng, dung lượng chờ, thời hạn có ích của công việc và cách phản hồi khi không thể nhận thêm**.
+Nếu dùng virtual thread, hãy giới hạn **tài nguyên nghiệp vụ** bằng semaphore, connection pool, rate limiter hoặc bulkhead, thay vì cố biến virtual thread executor thành fixed thread pool.
+
+Ví dụ giới hạn số request gọi một dịch vụ ngoài đồng thời:
+
+```java
+import java.util.concurrent.Semaphore;
+
+Semaphore remotePermits = new Semaphore(100);
+
+try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+    Future<String> result = executor.submit(() -> {
+        remotePermits.acquire();
+        try {
+            return callRemoteService();
+        } finally {
+            remotePermits.release();
+        }
+    });
+
+    System.out.println(result.get());
+}
+```
+
+Ví dụ giới hạn tối đa 100 task đang giữ permit để gọi remote service. Tuy nhiên, nếu ứng dụng submit vô hạn task, vẫn có thể tạo rất nhiều virtual thread chờ permit và tiêu tốn bộ nhớ. Muốn giới hạn cả **số task được nhận**, cần admission control ở tầng submit (ví dụ `tryAcquire` trước khi submit và nhả permit khi task hoàn tất hoặc submit thất bại), hoặc giới hạn tốc độ đầu vào.
+
+## 19. Quy trình chọn cấu hình theo yêu cầu
+
+Có thể đi theo thứ tự sau:
+
+1. **Xác định workload:** CPU-bound, I/O-bound, blocking hay hỗn hợp.
+2. **Đặt ngân sách worker:** xét CPU, số kết nối, downstream và giới hạn hệ điều hành.
+3. **Đặt backlog tối đa:** tính từ latency mục tiêu và bộ nhớ dành cho task chờ.
+4. **Chọn queue:** bounded queue nếu cần giới hạn backlog; handoff queue nếu muốn worker nhận trực tiếp; tránh unbounded queue khi producer không được kiểm soát.
+5. **Định nghĩa saturation behavior:** reject, caller-runs hoặc discard có chủ đích; không để mất task âm thầm.
+6. **Đo lường:** queue depth, active count, task latency, rejection và lỗi downstream.
+7. **Kiểm thử quá tải:** tăng tốc độ submit vượt throughput, xác minh queue không vượt capacity, số worker không vượt max và rejection đúng chính sách.
+8. **Kiểm thử shutdown:** bảo đảm task hoàn tất hoặc được hủy theo hợp đồng và interrupt được xử lý đúng.
+
+### 19.1. Bảng quyết định nhanh
+
+| Yêu cầu | Cấu hình/loại executor nên xem xét |
+|---|---|
+| Giới hạn chặt backlog và worker | `ThreadPoolExecutor` + bounded queue + rejection rõ ràng |
+| CPU-bound, workload tương đối đồng đều | Pool có worker gần số CPU, queue bounded theo latency |
+| I/O-bound có giới hạn kết nối | Pool có concurrency phù hợp downstream và queue bounded |
+| FIFO tuần tự | Single worker với queue bounded nếu cần kiểm soát backlog |
+| Handoff trực tiếp, không muốn queue chờ | `SynchronousQueue` và maximum hữu hạn |
+| Nhiều I/O blocking với virtual thread | Virtual-thread-per-task + semaphore/rate limit/admission control |
+| Task chạy theo lịch | `ScheduledExecutorService` |
+| Tác vụ song song chia nhỏ, work-stealing | `ForkJoinPool` phù hợp workload |
+
+## 20. Bài thực hành
+
+**Bối cảnh:** Một dịch vụ nhận yêu cầu tạo báo cáo. Mỗi báo cáo thực hiện truy vấn dữ liệu và ghi file. Tải bình thường khoảng 20 task/giây, nhưng có thể burst lên 200 task/giây. Mục tiêu là tránh backlog vô hạn và phản hồi rõ khi quá tải.
+
+### Bài A — Thay unbounded queue bằng bounded queue
+
+1. Tạo `ThreadPoolExecutor` với core 4, max 8, keep-alive 30 giây và `LinkedBlockingQueue<>(100)`.
+2. Gửi nhiều task blocking giả lập bằng `CountDownLatch`.
+3. Quan sát số worker và queue depth khi gửi hơn 100 task.
+4. Giải thích vì sao pool chỉ tạo worker vượt core sau khi queue không nhận thêm.
+
+### Bài B — So sánh ba kiểu queue
+
+Giữ nguyên core/max và thử lần lượt:
+
+- `ArrayBlockingQueue<>(100)`.
+- `LinkedBlockingQueue<>(100)`.
+- `SynchronousQueue<>()`.
+
+Ghi nhận số task chờ, số worker được tạo và số lần bị từ chối. Giải thích sự khác biệt giữa capacity 0, capacity hữu hạn và queue không giới hạn.
+
+### Bài C — Chọn rejection policy
+
+1. Dùng `AbortPolicy` và bắt `RejectedExecutionException` để trả trạng thái quá tải.
+2. Dùng `CallerRunsPolicy`, đo thời gian thread submit bị kéo dài.
+3. Dùng `DiscardPolicy` trong một thử nghiệm riêng, đếm task bị mất.
+4. Đề xuất policy phù hợp cho báo cáo bắt buộc phải lưu.
+
+### Bài D — Ước lượng worker và queue
+
+Giả sử thời gian xử lý trung bình 200 ms, workload I/O-bound, latency chờ mục tiêu 2 giây. Hãy:
+
+1. Ước lượng throughput với 8 worker nếu chúng luôn bận.
+2. Ước lượng backlog ban đầu theo Little's Law.
+3. Chọn capacity queue thử nghiệm.
+4. Nêu metric cần đo để điều chỉnh.
+
+Không xem kết quả tính toán thô là cấu hình sản xuất cuối cùng.
+
+### Bài E — Virtual threads và giới hạn downstream
+
+Tạo `newVirtualThreadPerTaskExecutor`, dùng `Semaphore` giới hạn 50 lời gọi đồng thời tới dịch vụ ngoài. Giải thích vì sao số virtual thread đang chờ vẫn có thể tăng lớn và cần admission control ở đâu.
+
+**Tiêu chí hoàn thành:** giải thích đúng thuật toán admission của ThreadPoolExecutor, dự đoán được hành vi khi queue đầy, chọn bounded queue và rejection phù hợp, phân biệt giới hạn thread với giới hạn task, và biết virtual threads không tự tạo backpressure.
+
+## 21. Ghi nhớ trọng tâm
+
+- `corePoolSize` quyết định số worker cốt lõi; `maximumPoolSize` chỉ có tác dụng mở rộng khi queue không nhận thêm task.
+- Với queue bounded, executor thường tạo worker tới core, sau đó xếp queue, rồi mới mở rộng worker tới maximum khi queue đầy.
+- Với queue unbounded, backlog có thể tăng vô hạn về mặt cấu hình và pool thường không tăng vượt core; maximum có thể gần như không được sử dụng.
+- `SynchronousQueue` không lưu task chờ; nó yêu cầu handoff trực tiếp và có thể khiến pool tạo thêm worker.
+- Bounded queue giúp giới hạn bộ nhớ và độ trễ chờ, nhưng cần chọn capacity theo throughput, latency và kích thước task.
+- Rejection policy là hợp đồng khi quá tải: `AbortPolicy` báo lỗi rõ, `CallerRunsPolicy` tạo backpressure nhưng có thể block caller, discard có nguy cơ mất việc.
+- `keepAliveTime` quản lý worker nhàn rỗi; nó không giới hạn queue. `allowCoreThreadTimeOut` cho phép cả worker core bị thu hồi.
+- `Executors.newFixedThreadPool` và `newSingleThreadExecutor` dùng queue không giới hạn; tiện lợi không đồng nghĩa có backpressure.
+- Virtual-thread-per-task executor không phải fixed-size pool; hãy giới hạn tài nguyên downstream và admission rate.
+- Đo queue depth, active worker, latency, rejection và shutdown behavior; cấu hình phải được kiểm thử dưới tải vượt năng lực.
+
+### Tài liệu tham khảo chuẩn
+
+- [Java SE API — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
+- [Java SE API — BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html)
+- [Java SE API — ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html)
+- [Java SE API — LinkedBlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingQueue.html)
+- [Java SE API — SynchronousQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/SynchronousQueue.html)
+- [Java SE API — Executors](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executors.html)
+- [Java SE API — ThreadFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadFactory.html)
+- [Java SE API — RejectedExecutionHandler](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/RejectedExecutionHandler.html)

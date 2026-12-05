@@ -353,7 +353,7 @@ Nếu chỉ muốn bỏ qua L2 cho đúng một lần mà không tái tạo entr
 
 1. Spring Data JPA, *Applying Query Hints*: https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html
 2. Spring Data JPA, `@QueryHints` API (`forCounting`): https://docs.spring.io/spring-data/jpa/reference/api/java/org/springframework/data/jpa/repository/QueryHints.html
-3. Jakarta Persistence, `CacheRetrieveMode`: https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/CacheRetrieveMode.html
-4. Jakarta Persistence, `CacheStoreMode`: https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/CacheStoreMode.html
+3. Jakarta Persistence 3.1, `CacheRetrieveMode`: https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/CacheRetrieveMode.html
+4. Jakarta Persistence 3.1, `CacheStoreMode`: https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/CacheStoreMode.html
 5. Jakarta EE Tutorial, *Using a Second-Level Cache*: https://jakarta.ee/learn/docs/jakartaee-tutorial/current/persist/persistence-cache/persistence-cache.html
 6. Hibernate ORM User Guide, *Managing the cached data* và query result caching: https://docs.hibernate.org/orm/current/userguide/html_single/

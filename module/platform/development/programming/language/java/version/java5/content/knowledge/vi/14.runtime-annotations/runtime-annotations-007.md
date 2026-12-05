@@ -1,163 +1,191 @@
 # Các lỗi khi kiểu annotation hoặc giá trị tham chiếu không còn phù hợp
 
-## Vấn đề: mã nguồn từng hợp lệ nhưng dữ liệu lúc chạy đã lệch phiên bản
+## 1. Vì sao annotation hợp lệ lúc biên dịch vẫn có thể lỗi lúc chạy?
 
-Annotation được biên dịch cùng lớp sử dụng nó, nhưng kiểu annotation và các kiểu được tham chiếu có thể được cung cấp bởi những thư viện khác. Nếu các thành phần đó không còn tương thích khi chạy, reflection có thể gặp dữ liệu annotation không đọc được.
+Annotation là metadata gắn với khai báo Java: lớp, phương thức, trường, tham số hoặc thành phần khác. Từ Java 5, annotation có thể được giữ trong class file và đọc bằng **reflection** ở runtime, giúp framework cấu hình xử lý mà không cần hard-code từng lớp.
 
-Ví dụ:
-
-- Một thuộc tính kiểu `Class<?>` trỏ đến lớp không có trong môi trường chạy.
-- Một thuộc tính enum chứa tên hằng đã bị loại khỏi phiên bản enum đang dùng.
-- Một thuộc tính annotation đổi từ `int` sang `String`, trong khi lớp được gắn annotation chưa được biên dịch lại.
-- Kiểu annotation thêm thuộc tính bắt buộc, nhưng dữ liệu đã biên dịch trước đó không có giá trị cho thuộc tính mới.
-
-Đây vẫn là vấn đề của Java hiện đại, nhất là khi nâng cấp thư viện, triển khai nhiều thành phần độc lập hoặc đóng gói thiếu phụ thuộc. Bài dùng reflection trên JDK 17 trở lên; không cần API đã ngừng khuyến nghị.
-
-Cần phân biệt **tìm thấy annotation** với **đọc thành công mọi thuộc tính của annotation**. Hai việc này không tương đương.
-
-## Mô hình để chẩn đoán
-
-Có ba nguồn cần khớp nhau:
-
-1. **Lớp được gắn annotation:** chứa dữ liệu đã ghi tại lúc biên dịch.
-2. **Kiểu annotation đang được nạp:** định nghĩa các thuộc tính, kiểu trả về và giá trị mặc định hiện tại.
-3. **Các kiểu được giá trị annotation tham chiếu:** chẳng hạn lớp trong `Class<?>` hoặc kiểu enum và các hằng của nó.
-
-Nếu chỉ kiểm tra mã nguồn mới nhất mà không kiểm tra các tệp class thực sự đang chạy, có thể bỏ sót sự lệch giữa ba nguồn này.
-
-Một số lỗi được biểu hiện khi gọi thuộc tính annotation. Vì vậy đoạn mã có thể lấy được một annotation khác `null`, rồi mới lỗi tại lệnh như `schema.type()` hoặc `schema.owner()`.
-
-Quy tắc reflection liên quan được tổng hợp tại [AnnotatedElement](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/AnnotatedElement.html).
-
-## Bản đồ các lỗi thường gặp
-
-| Lỗi | Tình huống điển hình | Điểm cần kiểm tra |
-| --- | --- | --- |
-| `TypeNotPresentException` | Đọc thuộc tính `Class` nhưng kiểu được tham chiếu không có sẵn | Tên kiểu, phụ thuộc và ngữ cảnh nạp lớp |
-| `EnumConstantNotPresentException` | Đọc thuộc tính enum nhưng hằng được ghi trong annotation không còn tồn tại | Phiên bản enum và tên hằng |
-| `AnnotationTypeMismatchException` | Giá trị được lưu không phù hợp với kiểu trả về hiện tại của thuộc tính | Kiểu thuộc tính trước/sau nâng cấp |
-| `IncompleteAnnotationException` | Thiếu giá trị của một thuộc tính bắt buộc không có mặc định | Thuộc tính mới và dữ liệu annotation đã biên dịch |
-| `AnnotationFormatError` | Dữ liệu hoặc cấu trúc annotation không hợp lệ | Đầu ra class, công cụ biến đổi bytecode và cấu trúc annotation lặp |
-
-Bốn lỗi đầu là các ngoại lệ không được kiểm tra bắt buộc khi biên dịch, thuộc nhánh `RuntimeException`. `AnnotationFormatError` thuộc nhánh `Error`, không phải `Exception`.
-
-Không dùng một nhãn chung “reflection bị lỗi” cho tất cả các trường hợp. Mỗi loại cho biết một quan hệ khác nhau đang bị phá vỡ.
-
-## 1. TypeNotPresentException: giá trị Class trỏ đến kiểu không có sẵn
-
-Giả sử annotation có thuộc tính:
+Ví dụ, thư viện xử lý tác vụ đánh dấu các lớp bằng annotation:
 
 ```java
-Class<?> type();
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+import java.lang.annotation.ElementType;
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+public @interface TaskPolicy {
+    int timeoutSeconds() default 30;
+}
 ```
 
-Một lớp được biên dịch với `@Schema(type = OptionalFeature.class, ...)`. Đến lúc chạy, lớp `OptionalFeature` không có trong đường nạp lớp phù hợp. Lệnh đọc `schema.type()` có thể phát sinh `TypeNotPresentException`.
-
-Thông tin hữu ích:
-
-- `exception.typeName()`: tên đầy đủ của kiểu không có sẵn.
-- `exception.getCause()`: nguyên nhân bên dưới nếu có.
-
-Không đồng nhất lỗi này với `ClassNotFoundException`. `ClassNotFoundException` là ngoại lệ được kiểm tra, thường gặp ở thao tác nạp lớp trực tiếp như `Class.forName`; `TypeNotPresentException` là ngoại lệ không được kiểm tra và có thể xuất hiện qua API đọc annotation.
-
-Cũng cần phân biệt **thiếu lớp được một thuộc tính Class tham chiếu** với **thiếu chính kiểu annotation**. Đó là các tình huống khác nhau; không suy luận rằng mọi kiểu bị thiếu đều nhất thiết xuất hiện dưới cùng một ngoại lệ tại cùng một API.
-
-Xem [TypeNotPresentException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/TypeNotPresentException.html).
-
-## 2. EnumConstantNotPresentException: tên hằng enum không còn hợp lệ
-
-Giá trị enum trong annotation được gắn với kiểu enum và tên hằng. Nếu dữ liệu đã biên dịch chứa `State.REMOVED` nhưng enum đang chạy chỉ còn `ACTIVE`, đọc thuộc tính đó không thể tự chọn một hằng khác.
-
-Các thông tin chẩn đoán:
-
-- `exception.enumType()`: kiểu enum liên quan.
-- `exception.constantName()`: tên hằng không tìm được.
-
-Không “sửa” bằng cách tự thay hằng bị thiếu bằng phần tử đầu tiên của enum. Giá trị thay thế có thể mang ý nghĩa hoàn toàn khác.
-
-Cách xử lý là đồng bộ phiên bản, giữ tương thích với hằng còn được dữ liệu đã triển khai sử dụng, hoặc di chuyển dữ liệu và biên dịch lại các lớp chịu ảnh hưởng theo thiết kế đã xác định.
-
-Xem [EnumConstantNotPresentException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/EnumConstantNotPresentException.html).
-
-## 3. AnnotationTypeMismatchException: kiểu giá trị đã lệch với định nghĩa
-
-Giả sử phiên bản trước khai báo `int size();`, và một lớp được gắn `@Schema(size = 3, ...)`. Sau đó phiên bản annotation đang chạy đổi thành `String size();`.
-
-Dữ liệu đã lưu vẫn là số nguyên, còn phương thức thuộc tính hiện tại yêu cầu chuỗi. Khi đọc thuộc tính, có thể nhận `AnnotationTypeMismatchException`.
-
-Các thông tin hữu ích:
-
-- `exception.element()`: phương thức thuộc tính bị lệch kiểu.
-- `exception.foundType()`: mô tả kiểu dữ liệu tìm thấy; không nên coi định dạng chuỗi này là giao thức ổn định để phân tích máy móc.
-
-Java không tự chuyển số 3 thành chuỗi `"3"` trong quá trình đọc annotation. Nếu muốn đổi hợp đồng kiểu thuộc tính, cần xem đó là thay đổi hợp đồng thư viện và có kế hoạch di chuyển, không chỉ thay kiểu trong một tệp nguồn.
-
-Xem [AnnotationTypeMismatchException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/annotation/AnnotationTypeMismatchException.html).
-
-## 4. IncompleteAnnotationException: thiếu thuộc tính không có mặc định
-
-Một kiểu annotation có thể thêm `String owner();` mà không có `default`. Các lần sử dụng được biên dịch trước đó không chứa giá trị `owner`. Khi đọc `schema.owner()`, có thể nhận `IncompleteAnnotationException`.
-
-Thông tin hữu ích:
-
-- `exception.annotationType()`: kiểu annotation liên quan.
-- `exception.elementName()`: tên thuộc tính thiếu giá trị.
-
-Điểm khác với lỗi lệch kiểu:
-
-- `AnnotationTypeMismatchException`: có dữ liệu nhưng kiểu không phù hợp.
-- `IncompleteAnnotationException`: không có giá trị phù hợp và cũng không có mặc định để dùng.
-
-Thêm một thuộc tính với giá trị mặc định có thể giúp dữ liệu annotation đã biên dịch trước đó vẫn đọc được thuộc tính mới. Tuy nhiên, phải chọn mặc định có ý nghĩa đúng; không dùng chuỗi rỗng chỉ để giấu việc thiếu một thông tin bắt buộc.
-
-Xem [IncompleteAnnotationException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/annotation/IncompleteAnnotationException.html).
-
-## 5. AnnotationFormatError: cấu trúc metadata không hợp lệ
-
-`AnnotationFormatError` biểu thị vấn đề ở định dạng hoặc cấu trúc annotation mà API đang đọc.
-
-Một trường hợp được API nêu rõ là annotation lặp: kiểu annotation dùng `@Repeatable(Container.class)`, nhưng kiểu chứa không có phương thức `value()` với kiểu trả về đúng là mảng của kiểu annotation được chứa.
-
-Trình biên dịch thường ngăn các khai báo không hợp lệ khi biên dịch đồng bộ từ nguồn. Nhưng các phiên bản class bị trộn hoặc công cụ biến đổi bytecode có thể tạo ra đầu vào không còn đáp ứng hợp đồng.
-
-Lỗi này không được bắt bởi `catch (Exception ex)`. Không vì thế mà thêm `catch (Throwable ex)` để mọi lỗi đều bị bỏ qua. Hãy chẩn đoán đầu ra build hoặc giới hạn xử lý ở một ranh giới rõ ràng nếu hệ thống có cơ chế cô lập thành phần lỗi.
-
-Ví dụ trong bài tái hiện bốn ngoại lệ phía trên bằng các nguồn Java hợp lệ ở từng phiên bản. Nó không chỉnh bytecode để cố tạo `AnnotationFormatError`.
-
-Xem [AnnotationFormatError](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/annotation/AnnotationFormatError.html).
-
-## Thí nghiệm đầy đủ: dữ liệu V1 được đọc bằng định nghĩa V2
-
-Thí nghiệm chủ động tạo sự lệch phiên bản để quan sát lỗi. Đây không phải cách đóng gói ứng dụng bình thường.
-
-Dùng một thư mục thử nghiệm mới, chưa chứa các đầu ra `build-v1` hoặc `runtime` từ lần thử trước. Tạo các tệp theo cây sau:
-
-```text
-project/
-├── v1/
-│   └── compat/
-│       ├── Schema.java
-│       ├── State.java
-│       ├── OptionalFeature.java
-│       └── Model.java
-├── v2/
-│   └── compat/
-│       ├── Schema.java
-│       └── State.java
-└── app/
-    └── compat/
-        └── Main.java
-```
-
-Không biên dịch các nguồn V1 và V2 trong cùng một lệnh: chúng cố ý khai báo các phiên bản khác nhau của cùng tên kiểu.
-
-### Nguồn V1: hợp lệ tại thời điểm biên dịch
-
-Tệp `v1/compat/Schema.java`:
+Ứng dụng biên dịch lớp tác vụ:
 
 ```java
-package compat;
+@TaskPolicy(timeoutSeconds = 60)
+public class BillingTask {
+}
+```
 
+Một thành phần runtime đọc cấu hình:
+
+```java
+TaskPolicy policy = BillingTask.class.getAnnotation(TaskPolicy.class);
+if (policy != null) {
+    System.out.println(policy.timeoutSeconds()); // 60 nếu các binary tương thích
+}
+```
+
+Nếu **lớp tác vụ được biên dịch với phiên bản thư viện A** nhưng khi chạy lại nạp **định nghĩa annotation hoặc kiểu mà annotation tham chiếu từ phiên bản B**, metadata có thể không còn phù hợp. Chẳng hạn:
+
+- Một hằng số enum từng tồn tại đã bị xóa hoặc đổi tên.
+- Class được lưu trong phần tử annotation đã biến mất khỏi classpath/module path.
+- Kiểu trả về của một phần tử annotation bị đổi từ `int` sang `String`.
+- Một phần tử bắt buộc được thêm vào annotation nhưng các class cũ chưa khai báo phần tử đó.
+- Dữ liệu annotation hoặc container của annotation lặp lại không còn đúng định dạng mà reflection mong đợi.
+
+**Kết quả:** mã nguồn các thành phần có thể từng biên dịch bình thường, nhưng chương trình lỗi khi đọc metadata ở runtime. Đây là nhóm rủi ro tương thích binary rất đáng chú ý trong ứng dụng Java hiện đại, nhất là khi cập nhật dependency, dùng plugin hoặc triển khai nhiều phiên bản dịch vụ.
+
+Bài này làm rõ **lỗi gì xuất hiện, điều kiện nào dẫn đến lỗi, cách phát hiện sớm và cách thiết kế annotation có khả năng tiến hóa an toàn**. Các cơ chế cốt lõi có từ Java 5; phần annotation lặp lại từ Java 8 được dùng vì vẫn phổ biến hiện nay.
+
+## 2. Cơ chế đọc runtime annotation: từ class file đến giá trị
+
+Để reflection đọc được annotation theo cách thông thường, kiểu annotation cần có retention `RUNTIME`:
+
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface ComponentRole {
+    String value();
+}
+```
+
+Các bước diễn ra về mặt khái niệm:
+
+```mermaid
+flowchart TD
+    A["Biên dịch class đã gắn annotation"] --> B["Lưu metadata vào .class"]
+    B --> C["Chạy với classpath / module path hiện tại"]
+    C --> D["Reflection: getAnnotation / getAnnotationsByType"]
+    D --> E["Đọc từng phần tử: value(), type(), mode() ..."]
+    E --> F{"Metadata còn khớp định nghĩa đang nạp?"}
+    F -->|"Có"| G["Trả về giá trị"]
+    F -->|"Không"| H["Exception hoặc lỗi định dạng phù hợp"]
+```
+
+Phải phân biệt **đối tượng annotation được trả về** và **giá trị từng phần tử** của annotation:
+
+```java
+TaskPolicy policy = BillingTask.class.getAnnotation(TaskPolicy.class);
+int timeout = policy.timeoutSeconds();
+```
+
+Lời gọi thứ nhất truy xuất annotation; lời gọi thứ hai yêu cầu giải mã giá trị `timeoutSeconds`. Một số lỗi liên quan đến giá trị không hợp lệ có thể xuất hiện **khi truy cập phần tử**; một số lỗi metadata sai định dạng có thể xuất hiện **ngay trong bước quét/đọc annotation**. Không nên giả định mọi lỗi đều xảy ra ở đúng một dòng trên mọi phiên bản JVM và mọi API.
+
+`@Retention(CLASS)` là giá trị mặc định nếu không khai báo retention; annotation có thể nằm trong class file nhưng **không khả dụng qua reflection thông thường**. `@Retention(SOURCE)` chỉ giữ cho giai đoạn nguồn. Không nhìn thấy annotation vì retention không phải lỗi tương thích phần tử giống các exception trong bảng tiếp theo.
+
+## 3. Bảng nhận diện các lỗi quan trọng
+
+| Trường hợp xảy ra | Kiểu lỗi thường gặp | Nguyên nhân kỹ thuật |
+|---|---|---|
+| Phần tử kiểu `Class<?>` tham chiếu đến lớp không thể tải trong JVM | `TypeNotPresentException` | Giá trị lớp trong metadata không giải được thành `Class` |
+| Phần tử kiểu enum trỏ tới hằng số đã bị xóa/đổi tên | `EnumConstantNotPresentException` | Giá trị enum lưu trong metadata không còn tồn tại |
+| Kiểu của phần tử annotation bị thay đổi không tương thích | `AnnotationTypeMismatchException` | Dữ liệu đã biên dịch không khớp kiểu phần tử hiện tại |
+| Thêm phần tử bắt buộc mới nhưng annotation cũ chưa cung cấp giá trị | `IncompleteAnnotationException` | Thiếu phần tử và cũng không có `default` |
+| Metadata annotation sai định dạng; container của repeatable annotation không hợp lệ | `AnnotationFormatError` | Parser hoặc API reflection phát hiện cấu trúc annotation không hợp lệ |
+| Thay đổi/thiếu dependency khiến class cần cho quá trình nạp không tồn tại | Có thể là `ClassNotFoundException`, `NoClassDefFoundError` hoặc lỗi liên kết khác | Vấn đề nạp và liên kết lớp nói chung; cần phân biệt với lỗi phần tử annotation |
+
+Bốn kiểu exception đầu tiên là các lỗi **unchecked** thường gặp khi truy cập phần tử annotation trong tình huống binary khác phiên bản. `AnnotationFormatError` kế thừa `Error`, thể hiện vấn đề bất thường ở cấu trúc metadata; cách xử lý vận hành của nó khác với lỗi cấu hình đầu vào thông thường.
+
+Không nên dùng bảng này như cam kết rằng một thao tác bất kỳ luôn ném đúng một kiểu lỗi: kết quả phụ thuộc **nơi lỗi thực sự phát sinh**, khả năng tải kiểu và API đang gọi.
+
+## 4. EnumConstantNotPresentException: hằng số enum không còn tồn tại
+
+Một annotation có thể khai báo phần tử có kiểu enum. Mỗi giá trị enum trong annotation được mô tả bằng kiểu enum và **tên hằng số**, không phải bằng `ordinal()`.
+
+### 4.1. Phiên bản thư viện ban đầu
+
+Giả sử phiên bản 1 có enum:
+
+```java
+public enum DeliveryMode {
+    STANDARD,
+    EXPRESS
+}
+```
+
+Và annotation:
+
+```java
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+import java.lang.annotation.ElementType;
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+public @interface Delivery {
+    DeliveryMode mode();
+}
+```
+
+Một class được biên dịch với phiên bản 1:
+
+```java
+@Delivery(mode = DeliveryMode.EXPRESS)
+public class CheckoutHandler {
+}
+```
+
+### 4.2. Phiên bản thư viện mới không còn EXPRESS
+
+Phiên bản 2 thay đổi enum:
+
+```java
+public enum DeliveryMode {
+    STANDARD,
+    PRIORITY
+}
+```
+
+Nếu giữ nguyên `CheckoutHandler.class` cũ nhưng khi chạy dùng `DeliveryMode` phiên bản 2, metadata vẫn tham chiếu tên `EXPRESS`. Khi runtime đọc:
+
+```java
+Delivery config = CheckoutHandler.class.getAnnotation(Delivery.class);
+
+DeliveryMode mode = config.mode();
+// Có thể ném EnumConstantNotPresentException:
+// enum không còn hằng số EXPRESS.
+```
+
+`EnumConstantNotPresentException` cung cấp thông tin chẩn đoán:
+
+```java
+try {
+    DeliveryMode mode = config.mode();
+    System.out.println(mode);
+} catch (EnumConstantNotPresentException ex) {
+    System.err.println("Enum type: " + ex.enumType().getName());
+    System.err.println("Missing constant: " + ex.constantName());
+    throw ex;
+}
+```
+
+**Cách khắc phục đúng:** khôi phục tương thích bằng cách giữ hằng số cũ khi còn người dùng, tái biên dịch toàn bộ các class phụ thuộc và/hoặc thực hiện migration theo hợp đồng. Tránh giả định đổi tên enum chỉ là refactor nội bộ khi enum đang xuất hiện trong annotation hoặc dữ liệu lưu trữ.
+
+### 4.3. Phân biệt với valueOf
+
+```java
+DeliveryMode.valueOf("EXPRESS");
+```
+
+Nếu chỉ có enum phiên bản 2 thì `valueOf` ném `IllegalArgumentException`. Đó là lỗi tra tên enum thông thường. **Khi truy xuất giá trị enum bị thiếu từ metadata annotation đã biên dịch**, exception đặc thù là `EnumConstantNotPresentException`. Hai tình huống có nguyên nhân gần giống nhưng ngữ cảnh API khác nhau.
+
+## 5. TypeNotPresentException: phần tử Class tham chiếu đến lớp không tải được
+
+Một annotation thường mang thông tin về lớp triển khai, ví dụ strategy hoặc handler:
+
+```java
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -165,244 +193,524 @@ import java.lang.annotation.Target;
 
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.TYPE)
-public @interface Schema {
-    Class<?> type();
-    State state();
-    int size();
+public @interface UsesHandler {
+    Class<?> value();
 }
 ```
 
-Tệp `v1/compat/State.java`:
+Khi biên dịch phiên bản 1:
 
 ```java
-package compat;
-
-public enum State {
-    ACTIVE, REMOVED
+@UsesHandler(LegacyHandler.class)
+public class EventSubscriber {
 }
 ```
 
-Tệp `v1/compat/OptionalFeature.java`:
+Ở phiên bản runtime sau, nếu `LegacyHandler` bị xóa, chuyển package hoặc không có trong module/class loader tương ứng, việc đọc `Class` từ annotation có thể thất bại:
 
 ```java
-package compat;
+UsesHandler meta =
+        EventSubscriber.class.getAnnotation(UsesHandler.class);
 
-public class OptionalFeature {
+Class<?> handlerType = meta.value();
+// Có thể ném TypeNotPresentException
+// nếu LegacyHandler không thể được JVM truy cập.
+```
+
+Exception này có các thông tin hữu ích:
+
+```java
+try {
+    Class<?> handlerType = meta.value();
+    System.out.println(handlerType.getName());
+} catch (TypeNotPresentException ex) {
+    System.err.println("Unavailable type: " + ex.typeName());
+    System.err.println("Underlying cause: " + ex.getCause());
+    throw ex;
 }
 ```
 
-Tệp `v1/compat/Model.java`:
+**Quan trọng:** giá trị annotation kiểu `Class<?>` là **mô tả class**, không phải đối tượng được tạo bởi `new`. Đọc `meta.value()` nhằm lấy đối tượng `Class`; việc tạo instance của handler là bước khác với các lỗi khác có thể xảy ra.
+
+Những trường hợp tương tự có thể xuất hiện với phần tử `Class<?>[]` hoặc annotation lồng nhau chứa phần tử kiểu class. Một class có thể “tồn tại” trong source code nhưng không khả dụng trong môi trường chạy vì packaging thiếu JAR, module không được resolve hoặc class loader không nhìn thấy type đó.
+
+### 5.1. Không đánh đồng mọi lỗi thiếu class với TypeNotPresentException
+
+`Class.forName("...")` có thể ném `ClassNotFoundException` khi tự nạp lớp theo tên. Khi JVM liên kết những class trực tiếp phụ thuộc vào lớp không tồn tại, có thể gặp `NoClassDefFoundError`. **`TypeNotPresentException` trong bài này gắn với việc đọc phần tử annotation kiểu class**; đừng dùng nó để giải thích tất cả các lỗi classpath.
+
+Cần xem đầy đủ stack trace và tên lớp được nêu trong exception để phân biệt **thiếu một class trên toàn ứng dụng** với **giá trị class tham chiếu từ annotation không giải mã được**.
+
+## 6. AnnotationTypeMismatchException: kiểu phần tử annotation thay đổi
+
+Compiler ghi metadata theo **định nghĩa annotation tại thời điểm biên dịch class được gắn annotation**. Nếu định nghĩa đó đổi kiểu phần tử về sau, metadata cũ có thể trở nên sai kiểu.
+
+### 6.1. Phiên bản 1: timeout có kiểu int
 
 ```java
-package compat;
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+public @interface RetryPolicy {
+    int timeoutSeconds();
+}
 
-@Schema(type = OptionalFeature.class, state = State.REMOVED, size = 3)
-public class Model {
+@RetryPolicy(timeoutSeconds = 20)
+public class PaymentWorker {
 }
 ```
 
-Lúc biên dịch V1, lớp được tham chiếu tồn tại, hằng enum tồn tại, `size` là `int` và chưa có yêu cầu `owner`. Không có lỗi nguồn ở tổ hợp này.
+Các câu lệnh `import` cho `Retention`, `Target`, `ElementType` và `RetentionPolicy` được lược trong đoạn ngắn này; dùng phần import đầy đủ như ở ví dụ mục 2 khi tạo tệp thực tế.
 
-### Nguồn V2: định nghĩa đã thay đổi
-
-Tệp `v2/compat/Schema.java`:
+### 6.2. Phiên bản 2: thay đổi kiểu trả về thành String
 
 ```java
-package compat;
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+public @interface RetryPolicy {
+    String timeoutSeconds();
+}
+```
 
+Nếu giữ `PaymentWorker.class` biên dịch từ phiên bản 1 trong khi JVM nạp `RetryPolicy.class` của phiên bản 2, giá trị `20` được mã hóa như số nguyên nhưng phương thức `timeoutSeconds()` hiện có kiểu trả về `String`.
+
+```java
+RetryPolicy policy =
+        PaymentWorker.class.getAnnotation(RetryPolicy.class);
+
+String timeout = policy.timeoutSeconds();
+// Có thể ném AnnotationTypeMismatchException.
+```
+
+Exception này chứa:
+
+```java
+try {
+    System.out.println(policy.timeoutSeconds());
+} catch (java.lang.annotation.AnnotationTypeMismatchException ex) {
+    if (ex.element() != null) {
+        System.err.println("Changed element: " + ex.element().getName());
+    }
+    System.err.println("Found old data type: " + ex.foundType());
+    throw ex;
+}
+```
+
+`foundType()` là chuỗi mô tả dữ liệu tìm thấy; **định dạng không được đặc tả cố định**, có thể bao gồm giá trị hoặc không. `element()` có thể không có trong một số tình huống; vì vậy không nên parse thông báo lỗi bằng cách cắt chuỗi.
+
+**Biện pháp tốt hơn:** tránh thay đổi kiểu trả về của phần tử annotation đã phát hành. Nếu muốn thêm giá trị biểu diễn theo định dạng mới, tạo phần tử mới có tên khác và cho phần tử cũ tiếp tục hoạt động trong giai đoạn chuyển đổi; hoặc phát hành một annotation type mới với hợp đồng riêng.
+
+## 7. IncompleteAnnotationException: thêm phần tử bắt buộc mà dữ liệu cũ không có
+
+Annotation type có thể thêm phần tử mới. Nhưng điều gì xảy ra với những class đã biên dịch trước khi phần tử đó tồn tại?
+
+### 7.1. Phiên bản ban đầu
+
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+public @interface Feature {
+    String name();
+}
+
+@Feature(name = "payments")
+public class PaymentFeature {
+}
+```
+
+### 7.2. Phiên bản sau thêm owner bắt buộc
+
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+public @interface Feature {
+    String name();
+    String owner(); // Không có giá trị mặc định
+}
+```
+
+Nếu chạy `PaymentFeature.class` cũ với định nghĩa `Feature` mới, metadata của class cũ **không chứa phần tử `owner`**, trong khi định nghĩa mới đòi hỏi phần tử đó và không có default.
+
+```java
+Feature feature = PaymentFeature.class.getAnnotation(Feature.class);
+
+System.out.println(feature.name());  // Có thể đọc "payments".
+System.out.println(feature.owner()); // IncompleteAnnotationException
+```
+
+Đây là exception cho biết **annotation đang không có đủ thành phần theo hợp đồng hiện tại**:
+
+```java
+try {
+    System.out.println(feature.owner());
+} catch (java.lang.annotation.IncompleteAnnotationException ex) {
+    System.err.println("Annotation: " + ex.annotationType().getName());
+    System.err.println("Missing element: " + ex.elementName());
+    throw ex;
+}
+```
+
+### 7.3. Thêm default để duy trì tương thích
+
+Nếu phần tử mới **có mặc định hợp lý**, các class đã biên dịch trước có thể dùng giá trị mặc định mà không cần bổ sung annotation:
+
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+public @interface Feature {
+    String name();
+    String owner() default "unassigned";
+}
+```
+
+Khi đọc class cũ, `feature.owner()` nhận `"unassigned"` do định nghĩa annotation type hiện tại cung cấp. Đây là lựa chọn thực dụng khi giá trị mặc định có ngữ nghĩa an toàn và chấp nhận được.
+
+**Không lạm dụng default:** nếu `owner` là thông tin bắt buộc vì kiểm soát quyền hoặc compliance, giá trị mặc định tùy tiện có thể che giấu thiếu cấu hình. Khi đó, hãy quản lý migration và kiểm tra rõ ràng tại thời điểm khởi động; đừng hy sinh tính đúng đắn chỉ để tránh exception.
+
+## 8. AnnotationFormatError: cấu trúc metadata không hợp lệ
+
+`AnnotationFormatError` là `Error` được dùng khi parser đọc metadata annotation trong class file và phát hiện cấu trúc không hợp lệ.
+
+Một trường hợp đáng nhớ với Java 8+ là **repeatable annotation**. Loại annotation lặp lại có một **container annotation**, thường sở hữu phần tử `value()` trả về mảng đúng kiểu annotation lặp lại.
+
+Cặp khai báo hợp lệ:
+
+```java
 import java.lang.annotation.ElementType;
+import java.lang.annotation.Repeatable;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.TYPE)
-public @interface Schema {
-    Class<?> type();
-    State state();
-    String size();
-    String owner();
+@Repeatable(Tags.class)
+@interface Tag {
+    String value();
+}
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface Tags {
+    Tag[] value();
+}
+
+@Tag("billing")
+@Tag("critical")
+class PaymentOperation {
 }
 ```
 
-Tệp `v2/compat/State.java`:
+Đọc danh sách:
 
 ```java
-package compat;
+Tag[] tags = PaymentOperation.class.getAnnotationsByType(Tag.class);
 
-public enum State {
-    ACTIVE
+for (Tag tag : tags) {
+    System.out.println(tag.value());
 }
 ```
 
-Ở V2:
+Nếu ở một trạng thái binary không tương thích, `@Repeatable` của `Tag` vẫn chỉ tới `Tags` nhưng container **không còn khai báo `value()` trả về `Tag[]`**, API đọc annotation có thể ném `AnnotationFormatError`.
 
-- `size` đổi sang `String`.
-- `owner` được thêm và không có mặc định.
-- `State` không còn hằng `REMOVED`.
-- Ta sẽ không đưa `OptionalFeature.class` vào đầu ra lúc chạy.
-
-### Chương trình đọc và tách riêng từng lỗi
-
-Tệp `app/compat/Main.java`:
+Ví dụ **chỉ để minh họa ý tưởng sai**, không phải cặp source code có thể biên dịch chung:
 
 ```java
-package compat;
+// Metadata Tag vẫn chỉ tới Tags.
+// Nhưng bản binary Tags được nạp lại mang hợp đồng sai:
 
+@interface Tags {
+    String[] value(); // Không còn là Tag[].
+}
+
+// Nếu biên dịch các kiểu này cùng @Repeatable(Tags.class),
+// compiler phải từ chối cấu trúc container sai.
+```
+
+Trong thực tế, lỗi có thể đến từ **trộn nhiều bản JAR**, sinh bytecode bằng công cụ khác, hoặc chuyển đổi metadata không hợp lệ. Không nên cố xử lý bằng cách “bỏ qua một annotation” rồi tiếp tục chạy khi metadata cấu hình quan trọng đã bị sai.
+
+Phân biệt: `AnnotationFormatError` là lỗi cấu trúc đọc annotation, còn `AnnotationTypeMismatchException` là lỗi khi một phần tử cụ thể mang dữ liệu có kiểu không còn khớp. Việc xác định đúng nguyên nhân dựa trên **stack trace và cặp binary đã được tải**.
+
+## 9. Khi annotation type không còn tồn tại thì sao?
+
+Có hai tình huống dễ bị gộp chung:
+
+**Tình huống A — Phần tử annotation trỏ đến một class đã biến mất.** Ví dụ `@UsesHandler(LegacyHandler.class)` ở mục 5: khi truy cập phần tử class-valued, `TypeNotPresentException` là lỗi tiêu biểu.
+
+**Tình huống B — Chính định nghĩa annotation biến mất.** Ví dụ class file cũ còn ghi `@OldAudit`, nhưng khi chạy không có `OldAudit.class`. Khi đó còn tùy JVM, class loader và API quét đang sử dụng: một công cụ có thể không nhìn thấy annotation không thể tải, một công cụ khác có thể thất bại khi chủ động nạp lớp hoặc liên kết dependency.
+
+Không nên khẳng định trường hợp B **luôn** gây `TypeNotPresentException`. Cần kiểm tra hệ thống đang dùng reflection chuẩn, bytecode scanner hay một annotation processor/framework khác; mỗi cơ chế có thể có chính sách đọc metadata và báo lỗi riêng.
+
+Một số điều nên kiểm tra:
+
+- Annotation type hiện có trong đúng phiên bản dependency không?
+- Có nhiều bản cùng tên binary trên classpath hoặc module path không?
+- Component đang chạy ở class loader nào? Plugin và ứng dụng chủ có chia sẻ cùng API annotation không?
+- Tên package/class có bị đổi mà artifact cũ chưa được biên dịch lại không?
+- Annotation có `@Retention(RUNTIME)` không? Việc đổi retention có thể khiến reflection không còn nhìn thấy annotation ngay cả khi class vẫn tải được.
+
+Các vấn đề về loading/linking và annotation parsing có thể liên quan nhau, nhưng phải xử lý theo cơ chế thực tế thay vì dựa vào một exception duy nhất.
+
+## 10. Thời điểm phát lỗi: getAnnotation có thể thành công, đọc member mới lỗi
+
+Xét:
+
+```java
+Feature annotation = PaymentFeature.class.getAnnotation(Feature.class);
+
+if (annotation != null) {
+    String name = annotation.name();
+    String owner = annotation.owner(); // Có thể lỗi với binary cũ.
+}
+```
+
+`getAnnotation(...)` có thể tạo/trả về một đối tượng đại diện cho annotation trước khi tất cả phần tử đã được truy xuất. Lỗi thiếu phần tử hoặc kiểu không khớp thường được báo khi gọi phần tử tương ứng.
+
+Tuy nhiên, đối với metadata sai định dạng hoặc trường hợp tải class bị lỗi, một API quét annotation có thể thất bại sớm hơn. Vì vậy, khi lập trình lớp cấu hình, nên **đọc và xác thực đầy đủ những phần tử cần dùng trong một bước xác thực cấu hình**, không trì hoãn tới request đầu tiên.
+
+### 10.1. Các API có mục đích khác nhau
+
+| API | Mục đích | Ghi nhớ khi chẩn đoán |
+|---|---|---|
+| `getAnnotation(A.class)` | Tìm một annotation kiểu `A` trên phần tử | Có thể trả `null`; giá trị member chưa chắc đã được truy cập |
+| `getDeclaredAnnotation(A.class)` | Chỉ đọc annotation khai báo trực tiếp | Không tìm qua superclass theo `@Inherited` |
+| `getAnnotations()` | Lấy các annotation hiện diện | Có thể kích hoạt phân tích metadata khi quét |
+| `getAnnotationsByType(A.class)` | Lấy annotation kể cả trường hợp lặp lại | Cần quan tâm tới container của `@Repeatable` |
+| `annotation.member()` | Đọc giá trị phần tử | Có thể phát sinh lỗi tương thích phần tử theo bảng ở mục 3 |
+
+Việc hai API cho kết quả khác nhau **không đủ để kết luận class file hỏng**. Ví dụ `@Inherited` và `@Repeatable` vốn thay đổi cách annotation được tra cứu; cần tách vấn đề **không tìm thấy** khỏi vấn đề **tìm thấy nhưng không giải mã được**.
+
+## 11. Đọc metadata an toàn ở ranh giới khởi động
+
+Một thư viện tự viết dùng annotation nên có điểm tập trung để chuyển metadata thành cấu hình ứng dụng **đã kiểm tra**, thay vì để nhiều service tùy ý đọc annotation ở những thời điểm khác nhau.
+
+Ví dụ một lớp sử dụng lại định nghĩa `TaskPolicy` từ mục 1:
+
+```java
 import java.lang.annotation.AnnotationTypeMismatchException;
 import java.lang.annotation.IncompleteAnnotationException;
-import java.util.function.Supplier;
 
-public class Main {
-    static void read(String name, Supplier<?> action) {
-        try {
-            System.out.println(name + "=" + action.get());
-        } catch (TypeNotPresentException
-                | EnumConstantNotPresentException
-                | AnnotationTypeMismatchException
-                | IncompleteAnnotationException ex) {
-            System.out.println(name + "=" + ex.getClass().getSimpleName());
-        }
+public final class PolicyReader {
+    private PolicyReader() {
     }
 
-    public static void main(String[] args) throws ClassNotFoundException {
-        Class<?> model = Class.forName("compat.Model");
-        Schema schema = model.getAnnotation(Schema.class);
-        System.out.println("annotationObtained=" + (schema != null));
-        if (schema == null) {
-            throw new IllegalStateException("Schema is missing");
+    public static int timeoutSeconds(Class<?> taskType) {
+        TaskPolicy annotation =
+                taskType.getAnnotation(TaskPolicy.class);
+
+        if (annotation == null) {
+            throw new IllegalArgumentException(
+                    "Missing @TaskPolicy on " + taskType.getName());
         }
 
-        read("type", schema::type);
-        read("state", schema::state);
-        read("size", schema::size);
-        read("owner", schema::owner);
+        try {
+            int timeout = annotation.timeoutSeconds();
+            if (timeout <= 0) {
+                throw new IllegalArgumentException(
+                        "timeoutSeconds must be positive: "
+                        + taskType.getName());
+            }
+            return timeout;
+        } catch (AnnotationTypeMismatchException
+                 | IncompleteAnnotationException
+                 | EnumConstantNotPresentException
+                 | TypeNotPresentException ex) {
+            throw new IllegalStateException(
+                    "Incompatible annotation metadata on "
+                    + taskType.getName(), ex);
+        }
     }
 }
 ```
 
-Hàm `read` cố ý bắt riêng bốn ngoại lệ đang được khảo sát để có thể in kết quả của cả bốn thuộc tính trong cùng một lần chạy. Đây là bộ quan sát cho thí nghiệm, không phải mẫu xử lý lỗi nghiệp vụ bằng cách bỏ qua cấu hình hỏng.
+Các exception được liệt kê trong ví dụ là nhóm có thể xuất hiện khi mở rộng `TaskPolicy` sang phần tử khác; riêng `timeoutSeconds()` kiểu `int` trong ví dụ hiện tại thường liên quan trực tiếp nhất tới **type mismatch** hoặc **incomplete annotation**. Việc liệt kê các loại lỗi còn lại cho thấy nơi gom lỗi khi có thêm enum-valued hoặc class-valued elements; không có nghĩa lời gọi `int` có thể tự ném mọi kiểu đó.
 
-`Main` dùng `Class.forName("compat.Model")` để không cần biên dịch lại `Model` theo định nghĩa V2. Các lời gọi `schema.type()`, `state()`, `size()` và `owner()` được thực hiện riêng biệt thông qua `Supplier`.
+Trong hệ thống sản xuất, nên đọc **tất cả các phần tử thực sự bắt buộc** trong pha startup, kiểm tra miền giá trị và log đủ tên class/annotation; sau đó chỉ dùng cấu hình đã chuẩn hóa. Không cần bắt mọi `RuntimeException` vì điều đó có thể che mất các bug khác của ứng dụng.
 
-### Biên dịch và sắp xếp đầu ra
+**`AnnotationFormatError` là `Error`**, vì vậy ví dụ trên cố ý không gom vào nhóm exception có thể phục hồi. Khi hệ thống đọc metadata quan trọng bị lỗi định dạng, giải pháp thường là sửa artifact/dependency và khởi động lại với bản build đúng, thay vì tiếp tục vận hành trong trạng thái không xác định.
 
-Các lệnh dưới đây dùng PowerShell; chạy từ thư mục `project`. Hai lệnh `javac` mỗi lệnh được viết trên một dòng:
+## 12. Vì sao thay đổi annotation type là thay đổi hợp đồng công khai?
 
-```powershell
-javac -encoding UTF-8 -d build-v1 v1/compat/Schema.java v1/compat/State.java v1/compat/OptionalFeature.java v1/compat/Model.java
-javac -encoding UTF-8 -d runtime v2/compat/Schema.java v2/compat/State.java app/compat/Main.java
-Copy-Item -LiteralPath build-v1/compat/Model.class -Destination runtime/compat/Model.class
-java -cp runtime compat.Main
+Annotation không chỉ là “chú thích trang trí”. Khi `Retention(RUNTIME)` và một thư viện đọc nó, các tên phần tử, kiểu phần tử, enum và class-valued references trở thành **hợp đồng giữa producer và consumer**.
+
+Xét một vòng đời nâng cấp:
+
+```mermaid
+sequenceDiagram
+    participant P as Producer (biên dịch class)
+    participant B as Class file cũ
+    participant R as Runtime mới
+    participant A as Annotation reader
+
+    P->>B: Ghi @Feature(name="payments")
+    R->>R: Nạp Feature mới có owner() bắt buộc
+    A->>B: getAnnotation(Feature.class)
+    B-->>A: Metadata từ phiên bản cũ
+    A->>B: feature.owner()
+    B-->>A: IncompleteAnnotationException
 ```
 
-Chỉ sao chép **Model.class** từ V1 sang đầu ra V2. Không sao chép `Schema.class`, `State.class` hoặc `OptionalFeature.class` của V1.
+Bất đồng phiên bản có thể xảy ra ngay trong **một ứng dụng** nếu dùng build cache sai, dependency resolution khác giữa compile/runtime, hoặc đóng gói bản JAR cũ cùng bản JAR mới.
 
-Classpath khi chạy chỉ là `runtime`, không bao gồm `build-v1`. Nếu thêm toàn bộ `build-v1` vào classpath, lớp `OptionalFeature` có thể lại được tìm thấy, làm mất điều kiện tái hiện lỗi thiếu kiểu.
+Do đó cần phân biệt:
 
-Đầu ra lúc chạy có dạng:
+- **Source compatibility:** nếu biên dịch lại nguồn cũ với API mới, compiler có chấp nhận không?
+- **Binary compatibility:** class file đã biên dịch có thể liên kết với API runtime mới không?
+- **Behavioral compatibility:** chương trình có tiếp tục đọc metadata đúng nghĩa hay không?
+
+Một thay đổi có thể không gây lỗi trong bước nạp class, nhưng lại gây lỗi **khi phần tử annotation được đọc**. Không thể kết luận hệ thống tương thích chỉ vì ứng dụng đã khởi động và nạp được lớp.
+
+## 13. Các biện pháp thiết kế để tránh lỗi
+
+### 13.1. Ưu tiên phát triển theo hướng bổ sung có default
+
+Khi thêm phần tử mới vào một annotation đã phát hành:
+
+```java
+public @interface TaskPolicy {
+    int timeoutSeconds() default 30;
+    String owner() default "unassigned";
+}
+```
+
+Nếu default có ý nghĩa hợp lệ, các lớp cũ không cần ghi tường minh `owner`. Điều này giảm nguy cơ `IncompleteAnnotationException` khi đọc class file cũ.
+
+Nhưng nếu `owner` bắt buộc về bảo mật, đừng tạo default giả. Thay vào đó, yêu cầu cập nhật tất cả nơi áp dụng annotation, chạy kiểm thử trước khi rollout và kiểm tra cấu hình ngay khi khởi động.
+
+### 13.2. Tránh đổi tên hằng số enum đang được tham chiếu
+
+```java
+enum Mode {
+    BASIC,
+    ADVANCED
+}
+```
+
+Nếu `@Policy(mode = Mode.ADVANCED)` đã tồn tại trong class file cũ, việc thay `ADVANCED` thành `PREMIUM` mà không chuyển đổi artifact cũ có thể gây `EnumConstantNotPresentException`. Giữ hằng số cũ trong một giai đoạn tương thích hoặc phát hành schema annotation mới, nếu cần thay đổi ý nghĩa.
+
+### 13.3. Giữ ổn định kiểu trả về phần tử
+
+Đừng thay:
+
+```java
+int timeoutSeconds();
+```
+
+bằng:
+
+```java
+String timeoutSeconds();
+```
+
+trong cùng một annotation type đã được nhiều class sử dụng, trừ khi có kế hoạch nâng cấp và tái biên dịch đồng bộ. Nếu muốn thêm một dạng cấu hình mới, cân nhắc phần tử tên khác hoặc annotation type khác.
+
+### 13.4. Cẩn thận với class-valued element
+
+Một cấu hình như `@UsesHandler(HandlerV1.class)` tạo ra sự phụ thuộc binary tới lớp `HandlerV1`. Khi đổi tên/move lớp, hãy rà soát mọi class đã được gắn annotation và các module cần tải chúng.
+
+Có thể thay cấu hình bằng tên logic ổn định (`String`) trong một số plugin system để giảm phụ thuộc trực tiếp vào class binary, nhưng khi làm vậy cần một registry đã kiểm tra và chính sách xử lý tên lạ. **Không đổi sang chuỗi chỉ để giấu lỗi thiếu class**, vì chuỗi làm mất kiểm tra kiểu khi biên dịch.
+
+### 13.5. Giữ đồng bộ repeatable annotation và container
+
+Với `@Repeatable(Container.class)`, `Container.value()` cần trả về mảng đúng kiểu repeatable annotation. Thay đổi type, retention hoặc target mà không cập nhật đồng bộ có thể dẫn đến lỗi biên dịch hoặc lỗi metadata khi trộn các binary.
+
+### 13.6. Đóng gói và kiểm soát classpath
+
+Trong CI/CD, nên kiểm tra dependency tree, phát hiện nhiều bản cùng thư viện, bảo đảm artifact compile/runtime được tạo từ cùng BOM hoặc lockfile phù hợp. Với plugin hoặc class loader tùy biến, xác định rõ API annotation phải được chia sẻ ở class loader nào.
+
+## 14. Hướng dẫn chẩn đoán một sự cố thực tế
+
+Giả sử dịch vụ báo:
 
 ```text
-runtime/
-└── compat/
-    ├── Main.class
-    ├── Model.class       (du lieu annotation tu V1)
-    ├── Schema.class      (dinh nghia V2)
-    └── State.class       (dinh nghia V2)
+java.lang.EnumConstantNotPresentException:
+    example.DeliveryMode.EXPRESS
 ```
 
-### Kết quả
+Đừng lập tức thay `catch` để bỏ qua giá trị. Hãy xử lý theo thứ tự:
 
-```text
-annotationObtained=true
-type=TypeNotPresentException
-state=EnumConstantNotPresentException
-size=AnnotationTypeMismatchException
-owner=IncompleteAnnotationException
+1. **Đọc exception và stack trace:** xác định kiểu annotation, phần tử đang được truy cập, tên enum/class bị thiếu hoặc kiểu dữ liệu không khớp.
+2. **Xác định lớp chứa annotation:** lớp này đã biên dịch với dependency nào, ở thời điểm nào? Artifact class file có bị giữ từ bản build cũ không?
+3. **Kiểm tra bản đang chạy:** runtime đã tải enum, annotation type và dependency từ artifact/JAR nào? Có bản trùng trong classpath không?
+4. **So sánh hợp đồng:** giữa compile-time và runtime đã xóa hằng số, đổi kiểu trả về, thêm phần tử bắt buộc hay đổi container chưa?
+5. **Sửa nguồn gốc:** đưa binary về phiên bản tương thích, bổ sung default hợp lệ hoặc xây dựng migration; sau đó build/redeploy đồng bộ.
+6. **Ngăn tái phát:** có test tích hợp đọc metadata của **tất cả các lớp được hỗ trợ**, thay vì chỉ kiểm thử một lớp được biên dịch mới nhất.
+
+### 14.1. Phân biệt nhanh bằng các thuộc tính của exception
+
+Các phương thức chẩn đoán hữu ích:
+
+```java
+// enum missing:
+ex.enumType();
+ex.constantName();
+
+// class-valued member missing:
+typeEx.typeName();
+typeEx.getCause();
+
+// annotation type/value mismatch:
+mismatchEx.element();
+mismatchEx.foundType();
+
+// missing required annotation member:
+incompleteEx.annotationType();
+incompleteEx.elementName();
 ```
 
-Kết quả đã phân tách rõ:
+Các tên biến chỉ minh họa phương thức trên **đúng kiểu exception**, không phải một khối Java độc lập có thể biên dịch. Với `foundType()`, không giả định định dạng chuỗi cố định. Khi ghi log, nên kèm tên class được quét, class loader hoặc module nếu môi trường có nhiều nguồn dependency.
 
-1. Việc lấy `Schema` vẫn thành công.
-2. Thuộc tính `type` không đọc được vì không có `compat.OptionalFeature`.
-3. Thuộc tính `state` không đọc được vì `REMOVED` không có trong enum V2.
-4. Thuộc tính `size` gặp dữ liệu số nguyên trong khi định nghĩa V2 yêu cầu chuỗi.
-5. Thuộc tính `owner` không có giá trị trong dữ liệu V1 và V2 không cung cấp mặc định.
+## 15. Bài thực hành tình huống nâng cấp thư viện
 
-Nếu biên dịch lại `Model.java` theo V2, nhiều vấn đề sẽ bị trình biên dịch phát hiện ngay. Thí nghiệm cố ý giữ dữ liệu V1 để cho thấy sự khác biệt giữa kiểm tra mã nguồn đồng bộ và đọc dữ liệu class đã triển khai.
+**Bối cảnh:** Một thư viện `task-api` cung cấp annotation `@TaskConfig` được dùng trên các lớp tác vụ. Một ứng dụng lưu những class đã được biên dịch trước khi nâng cấp thư viện.
 
-## Thay đổi giá trị mặc định có thể đổi hành vi mà không ném lỗi
+Phiên bản đầu tiên:
 
-Không phải mọi sự lệch kỳ vọng đều có ngoại lệ.
+```java
+enum Engine {
+    STANDARD,
+    FAST
+}
 
-Ví dụ, một thuộc tính `String mode() default "safe";` được dùng mà không ghi giá trị trực tiếp. Nếu phiên bản annotation mới đổi mặc định thành `"fast"`, các lần sử dụng đã biên dịch có thể được đọc với mặc định mới mà không cần thay dữ liệu ở lớp được gắn annotation.
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface TaskConfig {
+    Engine engine();
+    int retries() default 1;
+}
 
-Giá trị mặc định không được sao chép vào mọi lần sử dụng annotation lúc biên dịch; nó được áp dụng khi đọc theo định nghĩa hiện hành. Vì vậy:
+@TaskConfig(engine = Engine.FAST)
+class DailyTask {
+}
+```
 
-- Biên dịch thành công không chứng minh ý nghĩa cấu hình được giữ nguyên.
-- Không xuất hiện ngoại lệ cũng không chứng minh hành vi vẫn giống trước.
-- Những mặc định có ý nghĩa nghiệp vụ cần được xem xét và kiểm thử khi nâng cấp.
+Hãy giải quyết các yêu cầu sau mà không trộn các định nghĩa annotation khác phiên bản vào cùng một lần biên dịch nguồn:
 
-Đặc tả về tiến hóa kiểu annotation nằm tại [JLS §13.5.8](https://docs.oracle.com/javase/specs/jls/se21/html/jls-13.html#jls-13.5.8).
+1. **Hằng số bị xóa:** Giả định `Engine.FAST` bị xóa khỏi binary runtime nhưng `DailyTask.class` cũ được giữ lại. Dự đoán exception khi truy cập `config.engine()` và đề xuất phương án nâng cấp.
+2. **Thêm phần tử bắt buộc:** Giả định annotation mới có `String owner();` không default. Phân tích kết quả khi đọc `config.owner()` của class cũ.
+3. **Thêm phần tử có default:** Đổi thành `String owner() default "unknown";`. Giải thích vì sao class cũ có thể truy xuất giá trị này và đánh giá default có hợp lệ với nghiệp vụ không.
+4. **Đổi kiểu phần tử:** Thử thay `int retries()` bằng `String retries()` trong annotation type mới. Dự đoán lỗi khi đọc dữ liệu cũ.
+5. **Class-valued element:** Bổ sung `Class<?> handler()` rồi gắn `LegacyHandler.class` trong bản ứng dụng được biên dịch. Khi runtime thiếu `LegacyHandler`, xác định lỗi có thể xuất hiện khi truy cập phần tử.
+6. **Container sai hợp đồng:** Với `@Repeatable`, giải thích yêu cầu của `Container.value()` và nhóm lỗi khi container binary sai cấu trúc.
+7. **Thiết kế kiểm thử:** Mô tả một integration test đọc **mọi phần tử** của annotation trên các class thực tế, bao gồm class file đã được biên dịch với phiên bản cũ, sử dụng đúng tập dependency runtime mới.
 
-## Cách chẩn đoán có hệ thống
+**Điều kiện đánh giá:** học viên chỉ ra đúng tình huống của `EnumConstantNotPresentException`, `TypeNotPresentException`, `AnnotationTypeMismatchException`, `IncompleteAnnotationException` và `AnnotationFormatError`; phân biệt lỗi giải mã annotation với lỗi nạp class thông thường; đưa ra cách sửa bằng **tương thích hợp đồng**, không che lỗi bằng `catch` vô điều kiện.
 
-### Xác định thao tác thực sự thất bại
+## 16. Ghi nhớ trọng tâm
 
-Phân biệt lỗi khi:
+- Annotation có retention `RUNTIME` chỉ an toàn khi **class đã được gắn annotation** và **định nghĩa annotation, enum, kiểu tham chiếu khi chạy** còn tương thích.
+- `EnumConstantNotPresentException` thường gắn với **hằng số enum đã biến mất** khỏi định nghĩa runtime.
+- `TypeNotPresentException` thường gắn với **phần tử kiểu `Class`** trỏ đến một type không có hoặc không truy cập được trong JVM.
+- `AnnotationTypeMismatchException` phản ánh **giá trị metadata không khớp kiểu phần tử annotation hiện tại**.
+- `IncompleteAnnotationException` phản ánh **phần tử bắt buộc còn thiếu và không có default**.
+- `AnnotationFormatError` là **Error** cho cấu trúc metadata annotation không hợp lệ; với repeatable annotation, cần giữ container đúng hợp đồng.
+- Lỗi có thể xuất hiện khi **đọc từng phần tử**, dù lấy được đối tượng annotation. Xác thực cấu hình sớm và kiểm tra binary trong pipeline triển khai.
+- Khi phát triển API annotation, ưu tiên **mặc định có ý nghĩa**, giữ ổn định các tên/kiểu phần tử và không xóa hằng số enum hoặc class-valued dependencies khi người dùng còn class file cũ.
 
-- Nạp lớp cần khảo sát.
-- Tìm annotation.
-- Đọc một thuộc tính cụ thể.
-- Xử lý giá trị đã đọc.
+### Tài liệu tham khảo chuẩn
 
-Không chỉ ghi “không đọc được annotation”. Cần biết thuộc tính nào và kiểu lỗi nào đã xuất hiện. Có thể lấy thông tin chuyên biệt từ từng ngoại lệ như tên kiểu, tên hằng enum hoặc tên thuộc tính.
-
-Nếu công cụ gọi thuộc tính bằng `Method.invoke`, lỗi ở bên trong có thể được bọc bởi `InvocationTargetException`. Khi đó cần xem nguyên nhân được bọc; đừng nhầm lớp vỏ phản chiếu với lỗi annotation gốc.
-
-### Đối chiếu đầu ra đang chạy
-
-Kiểm tra:
-
-1. Phiên bản thư viện cung cấp kiểu annotation.
-2. Phiên bản lớp được gắn annotation.
-3. Phụ thuộc chứa các lớp và enum được tham chiếu.
-4. Các bản class trùng tên trong classpath hoặc các bộ nạp lớp khác nhau.
-5. Bước đóng gói, tối ưu hoặc biến đổi bytecode có giữ metadata đúng hay không.
-
-Trong môi trường triển khai, mã nguồn trên máy phát triển có thể không phải bản class đang được JVM nạp. Cần truy về nguồn của đầu ra thực tế thay vì chỉ chỉnh nguồn rồi chạy lại một bản đóng gói chưa thay đổi.
-
-### Sửa hợp đồng và triển khai đồng bộ
-
-Tùy nguyên nhân:
-
-- Bổ sung đúng phụ thuộc nếu giá trị Class tham chiếu đến một kiểu cần tồn tại.
-- Khôi phục khả năng tương thích hoặc di chuyển các lần sử dụng trước khi bỏ hằng enum.
-- Tránh đổi kiểu thuộc tính annotation tại chỗ khi vẫn còn các lớp đã biên dịch theo hợp đồng trước.
-- Thêm mặc định chỉ khi giá trị đó thật sự hợp lệ cho các lần sử dụng hiện hữu.
-- Biên dịch lại, kiểm tra và triển khai các thành phần liên quan cùng nhau khi thay đổi hợp đồng yêu cầu điều đó.
-
-Một lần build sạch có thể giúp loại bỏ đầu ra trộn phiên bản, nhưng không tự giải quyết một hợp đồng thay đổi sai hoặc một phụ thuộc vẫn bị thiếu ở môi trường chạy.
-
-## Nguyên tắc xử lý lỗi trong công cụ đọc annotation
-
-Nếu annotation cung cấp cấu hình bắt buộc, dữ liệu không đọc được cần trở thành lỗi chẩn đoán rõ ràng trước khi hệ thống sử dụng cấu hình đó. Không âm thầm thay bằng giá trị tùy ý rồi tiếp tục như thể cấu hình hợp lệ.
-
-Nếu annotation thuộc một tính năng tùy chọn, có thể cô lập hoặc bỏ qua tính năng theo quy tắc đã được thiết kế, nhưng phải giữ lại nguyên nhân và cho biết phần nào không được kích hoạt.
-
-Nên kiểm tra các thuộc tính cần dùng ở ranh giới nạp cấu hình, thay vì chỉ kiểm tra annotation khác `null`. Đừng coi việc in đối tượng annotation ra log là bằng chứng đã xác minh hết mọi thuộc tính.
-
-Bắt ngoại lệ chỉ có giá trị khi có hành động tiếp theo rõ ràng: báo lỗi cấu hình, dừng khởi tạo thành phần hoặc cô lập chức năng theo hợp đồng. Thêm `catch` rộng để che lỗi không làm dữ liệu annotation trở lại tương thích.
-
-## Thực hành kiểm chứng
-
-Mỗi lần thử nên dùng một thư mục đầu ra mới để không lẫn các class của lần trước:
-
-1. Chạy thí nghiệm ban đầu và đối chiếu đủ năm dòng.
-2. Đưa thêm riêng `OptionalFeature.class` của V1 vào thư mục `runtime/compat`; lỗi ở thuộc tính `type` biến mất, các lỗi còn lại vẫn giữ nguyên.
-3. Thêm lại `REMOVED` vào enum V2 rồi biên dịch V2; kiểm tra riêng lỗi enum.
-4. Đổi `size()` ở V2 về `int`; thuộc tính này sẽ đọc được giá trị 3 của dữ liệu V1.
-5. Thêm `default "unknown"` cho `owner()`; xác nhận đọc được giá trị mặc định, rồi đánh giá liệu mặc định đó có thực sự phù hợp với thiết kế.
-6. Giải thích vì sao một annotation khác `null` không đủ làm bằng chứng cho cấu hình hợp lệ.
-
-Mục tiêu là liên hệ được từng lỗi với **dữ liệu annotation đã biên dịch, định nghĩa đang nạp và kiểu được giá trị tham chiếu**, thay vì xử lý tất cả bằng một nhánh lỗi chung.
+- [Java SE API — AnnotatedElement (ngữ nghĩa và lỗi khi đọc annotation)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedElement.html)
+- [Java SE API — TypeNotPresentException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/TypeNotPresentException.html)
+- [Java SE API — EnumConstantNotPresentException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/EnumConstantNotPresentException.html)
+- [Java SE API — AnnotationTypeMismatchException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/AnnotationTypeMismatchException.html)
+- [Java SE API — IncompleteAnnotationException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/IncompleteAnnotationException.html)
+- [Java SE API — AnnotationFormatError](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/AnnotationFormatError.html)
+- [Java Language Specification — mục 9.6 về annotation interfaces](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6)

@@ -1,526 +1,740 @@
 # Hàm đơn điệu và quan hệ với thứ tự
 
-Nếu tăng một mức tài nguyên mà điều kiện khả thi vẫn được giữ, ta có một quan hệ đơn điệu giữa tài nguyên và kết quả. Nếu mở rộng một tập đầu vào mà tập kết quả không bị thu hẹp, ta cũng đang dùng tính đơn điệu, nhưng theo thứ tự bao hàm thay vì thứ tự số.
+Hàm số không chỉ biến đổi giá trị đầu vào thành giá trị đầu ra. Một hàm còn có thể giữ nguyên thứ tự, đảo chiều thứ tự hoặc không tuân theo một chiều biến thiên cố định. Những hành vi này được nghiên cứu bằng khái niệm **đơn điệu**.
 
-Bài học thuộc chương **Hàm số**, trong nền tảng toán học cho khoa học máy tính. Mục tiêu là định nghĩa hàm bảo toàn hoặc đảo thứ tự, phân biệt đơn điệu nghiêm ngặt với không nghiêm ngặt và áp dụng vào tập hợp, dãy và tìm kiếm nhị phân. Trọng tâm là điều kiện thứ tự nào được bảo đảm, trên miền nào, thay vì chỉ nhìn hình dạng một vài giá trị mẫu.
+Nếu đầu vào tăng mà đầu ra không giảm, hàm có tính đơn điệu tăng. Nếu đầu vào tăng mà đầu ra không tăng, hàm có tính đơn điệu giảm. Khi bất đẳng thức luôn nghiêm ngặt, ta có đơn điệu tăng nghiêm ngặt hoặc giảm nghiêm ngặt. Các khái niệm này giúp mô tả cấu trúc của hàm, chứng minh tính đơn ánh, phân tích nghiệm và thiết kế thuật toán tìm kiếm.
 
-## 1. Thứ tự trên miền và tập đích
+Trong khoa học máy tính, quan hệ thứ tự xuất hiện khi sắp xếp dữ liệu, tìm kiếm nhị phân, xử lý chỉ số, so sánh phiên bản và phân tích luồng dữ liệu. Hàm bảo toàn thứ tự giúp suy luận rằng đầu vào được sắp xếp sẽ tạo ra đầu ra có thứ tự; hàm đảo thứ tự giúp hiểu các phép biến đổi làm thay đổi chiều so sánh.
 
-Một quan hệ \(\le\) là thứ tự bộ phận nếu có:
+Bài học thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Sau bài học, người học có thể:
 
-- Phản xạ: \(x\le x\).
-- Phản đối xứng: \(x\le y\land y\le x\Rightarrow x=y\).
-- Bắc cầu: \(x\le y\land y\le z\Rightarrow x\le z\).
+- Định nghĩa hàm đơn điệu tăng, giảm và các dạng nghiêm ngặt.
+- Diễn giải tính đơn điệu như việc bảo toàn hoặc đảo chiều quan hệ thứ tự.
+- Kiểm tra tính đơn điệu bằng định nghĩa, bảng giá trị, đồ thị và đạo hàm.
+- Suy ra tính đơn ánh và chiều đơn điệu của hàm ngược, hàm hợp.
+- Nhận biết vai trò của miền xác định và thứ tự trên miền, đối miền.
+- Ứng dụng tính đơn điệu vào tìm kiếm nhị phân, sắp xếp, xử lý tập hợp và phân tích chương trình.
 
-Nếu với mọi \(x,y\), ít nhất một trong \(x\le y\), \(y\le x\) đúng, ta có thứ tự toàn phần.
+## 1. Thứ tự trên tập hợp
+
+Để nói một hàm tăng hay giảm, trước hết cần biết cách so sánh các phần tử đầu vào và đầu ra. Cách so sánh đó được mô tả bằng **quan hệ thứ tự**.
+
+### 1.1. Thứ tự toàn phần và thứ tự bộ phận
+
+Một quan hệ \(\preceq\) trên tập \(A\) là thứ tự bộ phận nếu có ba tính chất:
+
+- **Phản xạ:** \(a\preceq a\) với mọi \(a\in A\).
+- **Phản đối xứng:** nếu \(a\preceq b\) và \(b\preceq a\), thì \(a=b\).
+- **Bắc cầu:** nếu \(a\preceq b\) và \(b\preceq c\), thì \(a\preceq c\).
+
+Nếu ngoài ba tính chất trên, mọi cặp \(a,b\in A\) đều so sánh được, nghĩa là \(a\preceq b\) hoặc \(b\preceq a\), thì đó là **thứ tự toàn phần**.
 
 Ví dụ:
 
-- Thứ tự thông thường trên \(\mathbb R\), \(\mathbb Z\) là toàn phần.
-- Quan hệ bao hàm \(\subseteq\) trên các tập con của một tập \(U\) là thứ tự bộ phận.
+- Quan hệ \(\leq\) trên số thực là thứ tự toàn phần.
+- Quan hệ bao hàm \(\subseteq\) trên tập lũy thừa \(\mathcal{P}(U)\) là thứ tự bộ phận. Hai tập \(A\) và \(B\) có thể không so sánh được nếu \(A\not\subseteq B\) và \(B\not\subseteq A\).
 
-Hai tập \(\{a\}\), \(\{b\}\), với \(a\ne b\), không bao hàm nhau. Trong thứ tự bộ phận, có những cặp không so sánh được.
+Khi làm việc với số thực, ta thường dùng ký hiệu \(\leq\). Với các tập hoặc cấu trúc trừu tượng, có thể dùng \(\preceq\) để nhấn mạnh thứ tự không nhất thiết là thứ tự số thông thường.
 
-Với một thứ tự \(\le\), định nghĩa thứ tự nghiêm ngặt:
+### 1.2. Hàm giữa hai tập có thứ tự
 
-\[
-x<y\iff x\le y\land x\ne y.
-\]
-
-Khi xét hàm giữa hai miền có thứ tự, cần giữ rõ thứ tự ở mỗi phía.
-
-## 2. Hàm bảo toàn thứ tự và đảo thứ tự
-
-Cho:
+Giả sử \(X\) và \(Y\) là hai tập có thứ tự, với quan hệ thứ tự lần lượt là \(\preceq_X\) và \(\preceq_Y\). Một hàm:
 
 \[
-f:(P,\le_P)\to(Q,\le_Q).
+f:X\to Y
 \]
 
-### 2.1. Bảo toàn thứ tự
+nhận phần tử từ \(X\) và trả về phần tử của \(Y\).
 
-Hàm \(f\) là **không giảm**, hay bảo toàn thứ tự, nếu:
+Ta nói hàm **bảo toàn thứ tự** nếu:
 
 \[
-\boxed{x\le_P y\Longrightarrow f(x)\le_Q f(y).}
+x_1\preceq_X x_2
+\Rightarrow
+f(x_1)\preceq_Y f(x_2).
 \]
 
-Đây là nghĩa của hàm đơn điệu tăng không nghiêm ngặt trong bài. Đầu vào tăng theo thứ tự không làm đầu ra giảm theo thứ tự tương ứng.
-
-### 2.2. Đảo thứ tự
-
-Hàm \(f\) là **không tăng**, hay đảo thứ tự, nếu:
+Ta nói hàm **đảo thứ tự** nếu:
 
 \[
-\boxed{x\le_P y\Longrightarrow f(y)\le_Q f(x).}
+x_1\preceq_X x_2
+\Rightarrow
+f(x_1)\succeq_Y f(x_2),
 \]
 
-Với số thực, có thể viết \(f(x)\ge f(y)\). Đầu vào tăng không làm đầu ra tăng.
+trong đó \(y_1\succeq_Y y_2\) có nghĩa \(y_2\preceq_Y y_1\).
 
-Một số tài liệu dùng từ “đơn điệu” riêng cho bảo toàn thứ tự, tài liệu khác dùng nó chung cho không giảm hoặc không tăng. Vì vậy, nên phát biểu công thức hoặc nói rõ chiều đang dùng.
+Với hàm số thực \(f:D\to\mathbb{R}\), đây chính là cơ sở của các khái niệm đơn điệu tăng và đơn điệu giảm.
 
-## 3. Nghiêm ngặt và không nghiêm ngặt
+## 2. Định nghĩa hàm đơn điệu
 
-Trên các miền có thứ tự, ta có:
+Cho \(D\subseteq\mathbb{R}\) và hàm \(f:D\to\mathbb{R}\). Các định nghĩa sau so sánh mọi cặp \(x_1,x_2\in D\) thỏa \(x_1<x_2\).
 
-| Tính chất | Điều kiện |
-|---|---|
-| Không giảm | \(x\le y\Rightarrow f(x)\le f(y)\) |
-| Không tăng | \(x\le y\Rightarrow f(x)\ge f(y)\) |
-| Tăng nghiêm ngặt | \(x<y\Rightarrow f(x)<f(y)\) |
-| Giảm nghiêm ngặt | \(x<y\Rightarrow f(x)>f(y)\) |
+### 2.1. Đơn điệu tăng và tăng nghiêm ngặt
 
-Ở hai dòng cuối, đầu vào phân biệt có thứ tự phải cho đầu ra phân biệt theo chiều tương ứng.
-
-Ví dụ, hàm hằng \(f(x)=5\) vừa không giảm vừa không tăng. Nếu miền có ít nhất hai phần tử so sánh được phân biệt, nó không tăng nghiêm ngặt và không giảm nghiêm ngặt.
-
-Trên miền có thứ tự toàn phần, một hàm vừa không giảm vừa không tăng phải là hàm hằng: mọi cặp đầu vào so sánh được, và hai chiều bất đẳng thức ép hai giá trị bằng nhau.
-
-Không được dùng kết luận cuối này máy móc cho mọi thứ tự bộ phận, vì hai phần tử không so sánh được có thể không chịu ràng buộc với nhau.
-
-## 4. Cách chứng minh bằng một cặp tùy ý
-
-Để chứng minh không giảm:
-
-1. Lấy \(x,y\) tùy ý trong miền.
-2. Giả sử \(x\le y\).
-3. Suy ra \(f(x)\le f(y)\) bằng định nghĩa và tính chất thứ tự.
-
-Để bác bỏ, cần một cặp:
+Hàm \(f\) **đơn điệu tăng** (không giảm, nondecreasing) nếu:
 
 \[
-x\le y
-\quad\text{nhưng}\quad
-f(x)\not\le f(y).
+\boxed{
+x_1<x_2\Rightarrow f(x_1)\leq f(x_2)
+}
 \]
 
-Với đầu ra là số thực, đây là \(f(x)>f(y)\).
-
-Nếu muốn bác bỏ tăng nghiêm ngặt, cần \(x<y\) nhưng \(f(x)\ge f(y)\). Trường hợp hai giá trị bằng nhau đã đủ làm tính nghiêm ngặt thất bại.
-
-Thử một số điểm có thể tìm phản ví dụ. Để khẳng định tính chất trên miền vô hạn, cần lập luận cho cặp tùy ý hoặc một định lý phù hợp.
-
-## 5. Ví dụ trên số thực
-
-### 5.1. Hàm tuyến tính với hệ số dương
-
-Cho:
+Hàm \(f\) **đơn điệu tăng nghiêm ngặt** (strictly increasing) nếu:
 
 \[
-f(x)=2x+1.
+\boxed{
+x_1<x_2\Rightarrow f(x_1)<f(x_2)
+}
 \]
 
-Nếu \(x<y\), thì \(y-x>0\), nên:
+Với hàm tăng, đầu vào lớn hơn không làm đầu ra nhỏ đi; hai đầu ra có thể bằng nhau. Với hàm tăng nghiêm ngặt, đầu vào lớn hơn luôn tạo đầu ra lớn hơn.
+
+Ví dụ:
+
+- \(f(x)=2x+1\) tăng nghiêm ngặt trên \(\mathbb{R}\).
+- \(g(x)=x^2\) tăng trên \([0,+\infty)\).
+- \(h(x)=5\) vừa không giảm vừa không tăng trên mọi miền, nhưng không tăng nghiêm ngặt cũng không giảm nghiêm ngặt nếu miền có ít nhất hai phần tử.
+
+### 2.2. Đơn điệu giảm và giảm nghiêm ngặt
+
+Hàm \(f\) **đơn điệu giảm** (không tăng, nonincreasing) nếu:
 
 \[
-f(y)-f(x)=2(y-x)>0.
+\boxed{
+x_1<x_2\Rightarrow f(x_1)\geq f(x_2)
+}
 \]
 
-Vậy \(f\) tăng nghiêm ngặt trên \(\mathbb R\).
-
-### 5.2. Hàm tuyến tính với hệ số âm
-
-Cho \(g(x)=-3x+2\). Nếu \(x<y\), thì:
+Hàm \(f\) **đơn điệu giảm nghiêm ngặt** (strictly decreasing) nếu:
 
 \[
-g(y)-g(x)=-3(y-x)<0.
+\boxed{
+x_1<x_2\Rightarrow f(x_1)>f(x_2)
+}
 \]
 
-Do đó \(g\) giảm nghiêm ngặt.
+Ví dụ:
 
-### 5.3. Miền quyết định tính đơn điệu của bình phương
+- \(f(x)=-3x+2\) giảm nghiêm ngặt trên \(\mathbb{R}\).
+- \(g(x)=-x^2\) giảm trên \([0,+\infty)\).
+- Hàm hằng \(h(x)=5\) không tăng và không giảm theo nghĩa không nghiêm ngặt.
 
-Hàm \(h(x)=x^2\) không không giảm trên toàn \(\mathbb R\):
+### 2.3. Bảng phân biệt
+
+| Loại hàm | Điều kiện khi \(x_1<x_2\) | Ý nghĩa |
+|---|---|---|
+| Không giảm | \(f(x_1)\leq f(x_2)\) | Đầu ra không giảm |
+| Tăng nghiêm ngặt | \(f(x_1)<f(x_2)\) | Đầu ra luôn tăng |
+| Không tăng | \(f(x_1)\geq f(x_2)\) | Đầu ra không tăng |
+| Giảm nghiêm ngặt | \(f(x_1)>f(x_2)\) | Đầu ra luôn giảm |
+
+Trong một số tài liệu, từ “tăng” và “giảm” được dùng không thống nhất: có tài liệu dùng “tăng” cho trường hợp nghiêm ngặt, có tài liệu dùng cho trường hợp không giảm. Vì vậy, khi đọc định lý hoặc đề bài, hãy kiểm tra dấu bất đẳng thức được sử dụng thay vì chỉ dựa vào tên gọi.
+
+## 3. Miền xác định quyết định tính đơn điệu
+
+Tính đơn điệu là tính chất của hàm **trên một miền xác định cụ thể**. Cùng một công thức có thể đơn điệu trên miền này nhưng không đơn điệu trên miền khác.
+
+### 3.1. Ví dụ hàm bình phương
+
+Xét:
 
 \[
--2<-1,
-\qquad h(-2)=4>1=h(-1).
+f(x)=x^2.
 \]
 
-Nó cũng không không tăng trên toàn \(\mathbb R\), vì:
+Trên \(\mathbb{R}\), hàm không đơn điệu theo cả hai chiều. Cụ thể, để bác bỏ tính không giảm, xét:
 
 \[
-1<2,
-\qquad h(1)=1<4=h(2).
+-2<-1
 \]
 
-Nhưng trên \([0,\infty)\), nếu \(0\le x<y\), thì:
+nhưng:
 
 \[
-h(y)-h(x)=(y-x)(y+x)>0.
+f(-2)=4>1=f(-1),
 \]
 
-Vì vậy \(h\) tăng nghiêm ngặt trên miền không âm.
-
-Trên \(( -\infty,0]\), với \(x<y\le0\), ta có \(y-x>0\), \(y+x<0\), nên \(h(y)-h(x)<0\). Hàm giảm nghiêm ngặt trên miền đó.
-
-Không nên mô tả một công thức là đơn điệu mà bỏ qua miền đang xét.
-
-## 6. Đơn điệu và tính đơn ánh
-
-Trên một miền có thứ tự toàn phần, hàm tăng nghiêm ngặt hoặc giảm nghiêm ngặt đều đơn ánh.
-
-**Chứng minh cho trường hợp tăng nghiêm ngặt:** nếu \(x\ne y\), tính toàn phần cho \(x<y\) hoặc \(y<x\). Trong cả hai trường hợp, các giá trị hàm khác nhau. Do đó \(f(x)=f(y)\) chỉ có thể xảy ra khi \(x=y\).
-
-Không giảm chưa đủ cho đơn ánh: hàm hằng là phản ví dụ khi miền có nhiều phần tử.
-
-### 6.1. Giới hạn của kết luận trên thứ tự bộ phận
-
-Xét hàm số phần tử:
+nên hàm không thể không giảm. Để bác bỏ tính không tăng, xét:
 
 \[
-size:\mathcal P(\{a,b\})\to\mathbb N,
-\qquad size(S)=|S|.
+0<2
 \]
 
-Nếu \(S\subsetneq T\), thì \(|S|<|T|\), nên hàm tăng nghiêm ngặt theo bao hàm thực sự trên miền hữu hạn này.
-
-Nhưng:
+nhưng:
 
 \[
-size(\{a\})=size(\{b\})=1,
+f(0)=0<4=f(2),
 \]
 
-trong khi \(\{a\}\ne\{b\}\). Hai tập không so sánh được bằng bao hàm, nên điều kiện nghiêm ngặt không ràng buộc cặp ấy. Hàm không đơn ánh.
+nên hàm không thể không tăng. Vì vậy \(x^2\) không đơn điệu trên toàn bộ \(\mathbb{R}\).
 
-Vì vậy, khi suy đơn ánh từ đơn điệu nghiêm ngặt, giả thiết miền được sắp thứ tự toàn phần có vai trò thực sự.
-
-## 7. Bảo toàn thứ tự không tự cho phép suy ngược
-
-Từ:
+Trên miền \((-\infty,0]\), hàm \(x^2\) giảm nghiêm ngặt. Nếu \(x_1<x_2\leq0\), thì \(-x_1>-x_2\geq0\), nên:
 
 \[
-x\le y\Rightarrow f(x)\le f(y)
+x_1^2=(-x_1)^2>(-x_2)^2=x_2^2.
 \]
 
-không được tự suy ra:
+Trên miền \([0,+\infty)\), hàm tăng nghiêm ngặt. Nếu \(0\leq x_1<x_2\), thì:
 
 \[
-f(x)\le f(y)\Rightarrow x\le y.
+x_2^2-x_1^2=(x_2-x_1)(x_2+x_1)>0.
 \]
 
-Ví dụ, hàm hằng trên \(\mathbb R\) có \(f(2)\le f(1)\), nhưng \(2\le1\) sai.
+Vậy cùng công thức \(x^2\) giảm nghiêm ngặt ở nửa trục âm và tăng nghiêm ngặt ở nửa trục không âm.
 
-Một ánh xạ phản ánh đầy đủ thứ tự cần điều kiện mạnh hơn:
+### 3.2. Ví dụ hàm phân thức
+
+Xét:
 
 \[
-x\le_P y\iff f(x)\le_Q f(y).
+f(x)=\frac{1}{x},\qquad D=\mathbb{R}\setminus\{0\}.
 \]
 
-Nó không chỉ bảo toàn so sánh đã có mà còn không tạo ra so sánh sai khi đọc ngược.
+Hàm giảm nghiêm ngặt trên từng khoảng \((-\infty,0)\) và \((0,+\infty)\), nhưng không đơn điệu trên toàn miền \(D\) theo một chiều duy nhất. Chẳng hạn:
 
-Với hàm tăng nghiêm ngặt giữa các miền thứ tự toàn phần, thứ tự trên ảnh phản ánh đúng thứ tự đầu vào. Hàm ngược từ ảnh về miền, khi xét theo cấu trúc này, cũng tăng nghiêm ngặt.
+\[
+-1<1,\qquad f(-1)=-1<1=f(1),
+\]
 
-Trên thứ tự bộ phận, không nên suy các kết luận tương tự chỉ từ bảo toàn thứ tự hoặc một trực giác số học.
+cho thấy không thể là hàm giảm trên toàn miền; còn:
 
-## 8. Hợp thành các hàm đơn điệu
+\[
+1<2,\qquad f(1)=1>\frac12=f(2),
+\]
 
-Giả sử các miền nối đúng để \(g\circ f\) có nghĩa. Ta có bảng bảo đảm:
+cho thấy không thể là hàm tăng trên toàn miền.
 
-| \(f\) | \(g\) | \(g\circ f\) |
+Khi miền bị chia thành nhiều khoảng bởi điểm hàm không xác định, cần kiểm tra riêng từng khoảng và cả quan hệ giữa các thành phần của miền nếu muốn kết luận trên toàn miền.
+
+### 3.3. Hàm hằng
+
+Nếu \(f(x)=c\) với mọi \(x\in D\), thì với mọi \(x_1<x_2\):
+
+\[
+f(x_1)=c=f(x_2).
+\]
+
+Do đó, hàm hằng vừa không giảm vừa không tăng. Nếu \(D\) có ít nhất hai phần tử, hàm hằng không tăng nghiêm ngặt cũng không giảm nghiêm ngặt.
+
+Đây là ví dụ quan trọng để phân biệt bất đẳng thức không nghiêm ngặt với bất đẳng thức nghiêm ngặt.
+
+## 4. Cách kiểm tra tính đơn điệu bằng định nghĩa
+
+Định nghĩa là công cụ tổng quát nhất. Để chứng minh hàm tăng trên \(D\), ta cần lấy hai phần tử tùy ý \(x_1,x_2\in D\) với \(x_1<x_2\), rồi chứng minh \(f(x_1)\leq f(x_2)\).
+
+### 4.1. Chứng minh hàm tăng
+
+Xét:
+
+\[
+f(x)=3x-4,\qquad D=\mathbb{R}.
+\]
+
+Lấy \(x_1,x_2\in\mathbb{R}\) tùy ý và giả sử \(x_1<x_2\). Khi đó:
+
+\[
+\begin{aligned}
+f(x_2)-f(x_1)
+&=(3x_2-4)-(3x_1-4)\\
+&=3(x_2-x_1)\\
+&>0.
+\end{aligned}
+\]
+
+Suy ra \(f(x_1)<f(x_2)\). Vậy \(f\) tăng nghiêm ngặt trên \(\mathbb{R}\).
+
+### 4.2. Chứng minh hàm giảm
+
+Xét:
+
+\[
+g(x)=7-2x,\qquad D=\mathbb{R}.
+\]
+
+Với \(x_1<x_2\):
+
+\[
+\begin{aligned}
+g(x_2)-g(x_1)
+&=(7-2x_2)-(7-2x_1)\\
+&=-2(x_2-x_1)\\
+&<0.
+\end{aligned}
+\]
+
+Do đó \(g(x_2)<g(x_1)\), nên \(g\) giảm nghiêm ngặt trên \(\mathbb{R}\).
+
+### 4.3. Chứng minh bằng biến đổi đại số
+
+Với hàm đa thức hoặc phân thức, có thể xét hiệu:
+
+\[
+f(x_2)-f(x_1).
+\]
+
+Nếu biểu thức này luôn không âm khi \(x_1<x_2\), hàm không giảm. Nếu luôn dương, hàm tăng nghiêm ngặt. Tương tự, dấu không dương hoặc âm cho tính không tăng hoặc giảm nghiêm ngặt.
+
+Một cách khác là so sánh trực tiếp \(f(x_1)\) và \(f(x_2)\), nhưng việc đưa về hiệu thường giúp nhìn rõ nhân tử \(x_2-x_1\).
+
+## 5. Kiểm tra bằng đạo hàm
+
+Đối với hàm số thực khả vi trên một khoảng, đạo hàm cung cấp tiêu chuẩn thuận tiện để xác định tính đơn điệu.
+
+Giả sử \(f\) khả vi trên khoảng \(I\). Khi đó:
+
+- Nếu \(f'(x)\geq0\) tại mọi điểm trong khoảng, \(f\) không giảm trên \(I\).
+- Nếu \(f'(x)\leq0\) tại mọi điểm trong khoảng, \(f\) không tăng trên \(I\).
+- Nếu \(f'(x)>0\) tại mọi điểm trong khoảng, \(f\) tăng nghiêm ngặt trên \(I\).
+- Nếu \(f'(x)<0\) tại mọi điểm trong khoảng, \(f\) giảm nghiêm ngặt trên \(I\).
+
+Các kết luận này dựa trên định lý giá trị trung bình: với \(a<b\) trong khoảng, tồn tại \(c\in(a,b)\) sao cho:
+
+\[
+f(b)-f(a)=f'(c)(b-a).
+\]
+
+Vì \(b-a>0\), dấu của hiệu \(f(b)-f(a)\) được quyết định bởi dấu của đạo hàm tại \(c\).
+
+### 5.1. Ví dụ dùng đạo hàm
+
+Xét:
+
+\[
+f(x)=x^3-3x.
+\]
+
+Ta có:
+
+\[
+f'(x)=3x^2-3=3(x-1)(x+1).
+\]
+
+Xét dấu đạo hàm:
+
+- \(f'(x)>0\) khi \(x<-1\) hoặc \(x>1\).
+- \(f'(x)<0\) khi \(-1<x<1\).
+- \(f'(x)=0\) tại \(x=-1\) và \(x=1\).
+
+Do đó:
+
+- \(f\) tăng trên \((-\infty,-1]\).
+- \(f\) giảm trên \([-1,1]\).
+- \(f\) tăng trên \([1,+\infty)\).
+
+Các điểm mà đạo hàm bằng 0 là những điểm cần xem xét khi chia khoảng đơn điệu; bản thân việc đạo hàm bằng 0 tại một điểm không đủ kết luận hàm đổi chiều tại điểm đó.
+
+### 5.2. Đạo hàm bằng 0 tại một điểm không loại trừ tính tăng nghiêm ngặt
+
+Xét:
+
+\[
+f(x)=x^3.
+\]
+
+Ta có:
+
+\[
+f'(x)=3x^2\geq0
+\]
+
+và \(f'(0)=0\). Dù đạo hàm bằng 0 tại \(x=0\), hàm vẫn tăng nghiêm ngặt trên \(\mathbb{R}\). Thật vậy, nếu \(x_1<x_2\), thì:
+
+\[
+x_2^3-x_1^3
+=(x_2-x_1)(x_2^2+x_1x_2+x_1^2)>0.
+\]
+
+Vì thế, điều kiện \(f'(x)>0\) ở mọi điểm là điều kiện đủ đơn giản để chứng minh tăng nghiêm ngặt, nhưng không phải điều kiện cần.
+
+### 5.3. Giới hạn của tiêu chuẩn đạo hàm
+
+- Phải xét đúng khoảng mà hàm khả vi.
+- Nếu miền có điểm gián đoạn hoặc bị chia thành nhiều khoảng, không được suy ra tính đơn điệu toàn miền chỉ từ dấu đạo hàm ở một thành phần.
+- Đạo hàm đổi dấu thường cho thấy hàm đổi chiều, nhưng cần xét khoảng và điểm biên cụ thể.
+- Nếu hàm không khả vi, vẫn có thể chứng minh đơn điệu bằng định nghĩa hoặc biến đổi đại số.
+
+Ví dụ \(f(x)=|x|\) không khả vi tại 0 nhưng vẫn giảm trên \((-\infty,0]\) và tăng trên \([0,+\infty)\).
+
+## 6. Tính chất suy ra từ tính đơn điệu
+
+Tính đơn điệu tạo ra nhiều kết quả hữu ích về nghiệm, tính đơn ánh và hành vi của hàm.
+
+### 6.1. Hàm tăng nghiêm ngặt hoặc giảm nghiêm ngặt là đơn ánh
+
+Một hàm \(f:D\to Y\) là **đơn ánh** nếu:
+
+\[
+f(x_1)=f(x_2)\Rightarrow x_1=x_2.
+\]
+
+Nếu \(f\) tăng nghiêm ngặt trên một miền có thứ tự toàn phần, thì với \(x_1<x_2\), ta có \(f(x_1)<f(x_2)\). Vì vậy hai đầu vào khác nhau không thể có cùng đầu ra. Hàm giảm nghiêm ngặt cũng có lập luận tương tự.
+
+Do đó:
+
+\[
+\boxed{
+f\text{ đơn điệu nghiêm ngặt}
+\Rightarrow f\text{ đơn ánh}
+}
+\]
+
+Ngược lại, hàm đơn ánh chưa chắc đơn điệu. Ví dụ, hàm trên tập có thứ tự \(D=\{1,2,3\}\) được cho bởi:
+
+\[
+f(1)=2,\quad f(2)=1,\quad f(3)=3
+\]
+
+là đơn ánh nhưng không tăng cũng không giảm.
+
+Hàm không giảm cũng chưa chắc đơn ánh: hàm hằng là ví dụ đơn giản, vì nhiều đầu vào có thể cho cùng đầu ra.
+
+### 6.2. Nghiệm của phương trình với hàm đơn điệu nghiêm ngặt
+
+Nếu \(f\) tăng nghiêm ngặt hoặc giảm nghiêm ngặt trên \(D\), phương trình:
+
+\[
+f(x)=c
+\]
+
+có nhiều nhất một nghiệm trong \(D\).
+
+Thật vậy, nếu có hai nghiệm \(x_1\ne x_2\), giả sử \(x_1<x_2\). Tính đơn điệu nghiêm ngặt buộc \(f(x_1)\ne f(x_2)\), mâu thuẫn với việc cả hai cùng bằng \(c\).
+
+Kết quả này không khẳng định phương trình luôn có nghiệm. Nó chỉ nói rằng nếu có nghiệm thì nghiệm đó là duy nhất.
+
+### 6.3. Tính đơn điệu không đảm bảo tính liên tục
+
+Một hàm đơn điệu có thể không liên tục. Xét hàm:
+
+\[
+f(x)=
+\begin{cases}
+0 & x<0,\\
+1 & x\geq0.
+\end{cases}
+\]
+
+Hàm không giảm trên \(\mathbb{R}\), nhưng bị gián đoạn tại \(x=0\). Vì vậy, không được suy ra tính liên tục chỉ từ tính đơn điệu.
+
+## 7. Hàm hợp và hàm ngược
+
+Tính đơn điệu của các hàm thành phần có thể giúp xác định tính đơn điệu của hàm hợp và hàm ngược.
+
+### 7.1. Tính đơn điệu của hàm hợp
+
+Cho hai hàm \(f\) và \(g\) sao cho hàm hợp \(g\circ f\) được xác định.
+
+| Hàm \(f\) | Hàm \(g\) | Hàm hợp \(g\circ f\) |
 |---|---|---|
 | Không giảm | Không giảm | Không giảm |
 | Không giảm | Không tăng | Không tăng |
 | Không tăng | Không giảm | Không tăng |
 | Không tăng | Không tăng | Không giảm |
 
-Ví dụ ở dòng cuối, từ \(x\le y\), tính không tăng của \(f\) cho:
+Nếu cả hai hàm thành phần đều đơn điệu nghiêm ngặt theo chiều tương ứng, kết quả của hàm hợp cũng nghiêm ngặt theo chiều trong bảng.
+
+Ví dụ:
+
+- \(f(x)=2x+1\) tăng nghiêm ngặt.
+- \(g(y)=-y+4\) giảm nghiêm ngặt.
+
+Khi đó:
 
 \[
-f(y)\le f(x).
+(g\circ f)(x)=-(2x+1)+4=3-2x
 \]
 
-Áp dụng tính không tăng của \(g\) cho cặp theo thứ tự đó:
+là hàm giảm nghiêm ngặt.
+
+Một hàm tăng kết hợp với một hàm giảm sẽ đảo chiều thứ tự; hai lần đảo chiều sẽ khôi phục chiều tăng.
+
+### 7.2. Hàm ngược của hàm đơn điệu nghiêm ngặt
+
+Nếu \(f\) đơn điệu nghiêm ngặt trên \(D\), thì \(f\) đơn ánh và có hàm ngược trên tập giá trị \(f(D)\).
+
+- Nếu \(f\) tăng nghiêm ngặt, \(f^{-1}\) cũng tăng nghiêm ngặt.
+- Nếu \(f\) giảm nghiêm ngặt, \(f^{-1}\) cũng giảm nghiêm ngặt.
+
+Ví dụ, \(f(x)=2x+3\) tăng nghiêm ngặt trên \(\mathbb{R}\). Hàm ngược là:
 
 \[
-g(f(x))\le g(f(y)).
+f^{-1}(y)=\frac{y-3}{2},
 \]
 
-Vậy hợp thành không giảm.
+cũng tăng nghiêm ngặt.
 
-Bảng nêu tính chất chắc chắn được bảo toàn; nó không khẳng định các trường hợp là loại trừ nhau. Một hợp thành hằng có thể vừa không giảm vừa không tăng.
-
-Nếu muốn kết luận nghiêm ngặt, phải có các điều kiện nghiêm ngặt tương ứng, tránh một bước biến hai giá trị khác nhau thành bằng nhau.
-
-## 9. Kết hợp các hàm có giá trị số
-
-Cho \(f,g:D\to\mathbb R\) không giảm trên cùng miền có thứ tự.
-
-### 9.1. Tổng
-
-Nếu \(x\le y\), thì:
+Với \(g(x)=-2x+1\), hàm ngược:
 
 \[
-f(x)\le f(y),
-\qquad g(x)\le g(y).
+g^{-1}(y)=\frac{1-y}{2}
 \]
 
-Cộng hai bất đẳng thức:
+giảm nghiêm ngặt, cùng chiều đơn điệu với \(g\).
+
+Lưu ý, hàm ngược có miền xác định là ảnh \(f(D)\). Nếu hàm ban đầu không đơn ánh, hàm ngược không tồn tại như một hàm trên toàn bộ ảnh theo nghĩa thông thường.
+
+## 8. Phép toán và biến đổi bảo toàn thứ tự
+
+Một số phép biến đổi đại số giữ nguyên hoặc đảo chiều bất đẳng thức. Đây là cách nhìn khác về tính đơn điệu.
+
+### 8.1. Nhân với hằng số
+
+Với \(a<b\):
+
+- Nếu \(c>0\), thì \(ac<bc\): phép nhân với số dương bảo toàn chiều.
+- Nếu \(c<0\), thì \(ac>bc\): phép nhân với số âm đảo chiều.
+- Nếu \(c=0\), hai kết quả bằng nhau.
+
+Điều này tương ứng với hàm \(f(x)=cx\): tăng nghiêm ngặt khi \(c>0\), giảm nghiêm ngặt khi \(c<0\), và hằng khi \(c=0\).
+
+### 8.2. Cộng cùng một số
+
+Nếu \(a<b\), thì với mọi \(c\):
 
 \[
-f(x)+g(x)\le f(y)+g(y).
+a+c<b+c.
 \]
 
-Vậy tổng \(f+g\) không giảm.
+Hàm \(f(x)=x+c\) tăng nghiêm ngặt trên \(\mathbb{R}\), nên phép cộng cùng một số bảo toàn thứ tự.
 
-### 9.2. Nhân với hằng số
+### 8.3. Bình phương
 
-- Nhân với hằng số không âm giữ tính không giảm.
-- Nhân với hằng số âm đổi thành không tăng.
+Không thể bình phương hai vế của một bất đẳng thức tùy ý mà không xét dấu. Hàm \(f(x)=x^2\) không đơn điệu trên toàn \(\mathbb{R}\), nhưng tăng trên \([0,+\infty)\).
 
-Điều này đến từ quy tắc giữ hoặc đảo chiều bất đẳng thức khi nhân.
+Vì vậy, nếu \(0\leq a<b\), ta có \(a^2<b^2\). Nếu cho phép số âm, quan hệ ban đầu có thể không được bảo toàn. Chẳng hạn \(-3<-2\), nhưng \(9>4\).
 
-### 9.3. Tích cần điều kiện dấu
+### 8.4. Hàm logarit và hàm mũ
 
-Nếu thêm \(f(x),g(x)\ge0\) với mọi \(x\), thì tích \(fg\) không giảm:
+Với cơ số \(a>1\), hàm \(a^x\) và \(\log_a x\) đều tăng nghiêm ngặt trên miền xác định tương ứng. Do đó:
 
 \[
-f(x)g(x)\le f(y)g(x)\le f(y)g(y).
+x_1<x_2\Rightarrow a^{x_1}<a^{x_2}
 \]
 
-Không được bỏ điều kiện dấu. Hai hàm \(f(x)=x\), \(g(x)=x\) đều tăng trên \(\mathbb R\), nhưng tích \(x^2\) không không giảm trên toàn miền, như đã thấy.
-
-## 10. Đơn điệu theo thứ tự bao hàm
-
-Không phải mọi ví dụ đều là bất đẳng thức số. Trên \(\mathcal P(U)\), thứ tự là \(\subseteq\).
-
-### 10.1. Hợp với một tập cố định
-
-Cố định \(C\subseteq U\), đặt:
+và:
 
 \[
-F(S)=S\cup C.
+0<y_1<y_2\Rightarrow \log_a y_1<\log_a y_2.
 \]
 
-Nếu \(S\subseteq T\), thì mọi phần tử của \(S\cup C\) cũng thuộc \(T\cup C\). Do đó:
+Với \(0<a<1\), hàm \(a^x\) và \(\log_a x\) giảm nghiêm ngặt. Khi dùng logarit để biến đổi bất đẳng thức, phải xác định cơ số và miền xác định trước khi giữ hoặc đảo chiều bất đẳng thức.
+
+## 9. Tính đơn điệu của hàm trên tập có thứ tự bộ phận
+
+Khái niệm đơn điệu không chỉ dành cho hàm số thực. Nó còn áp dụng cho hàm giữa các tập có thứ tự bộ phận.
+
+Cho \(X,Y\) là các tập có thứ tự. Hàm \(f:X\to Y\) là **đơn điệu theo thứ tự** (order-preserving) nếu:
 
 \[
-S\subseteq T\Rightarrow F(S)\subseteq F(T).
+x\preceq_X y\Rightarrow f(x)\preceq_Y f(y).
 \]
 
-Hàm \(F\) bảo toàn thứ tự.
+Trong trường hợp này, không nhất thiết mọi cặp phần tử trong \(X\) đều so sánh được. Ta chỉ yêu cầu hàm bảo toàn những quan hệ thứ tự đã có.
 
-Tương tự, \(G(S)=S\cap C\) cũng bảo toàn thứ tự. Tuy nhiên, tăng tập đầu vào thực sự chưa chắc làm kết quả tăng thực sự; các phần tử thêm có thể đã nằm trong \(C\) khi hợp hoặc nằm ngoài \(C\) khi giao.
+### 9.1. Ví dụ trên tập lũy thừa
 
-### 10.2. Phần bù đảo thứ tự
+Cho tập nền \(U\), xét tập lũy thừa \(\mathcal{P}(U)\) với thứ tự bao hàm \(\subseteq\).
 
-Đặt \(H(S)=U\setminus S\). Nếu \(S\subseteq T\), một phần tử không thuộc \(T\) chắc chắn không thuộc \(S\). Vì vậy:
+Với một tập cố định \(C\subseteq U\), định nghĩa:
 
 \[
-S\subseteq T
-\Rightarrow
-U\setminus T\subseteq U\setminus S.
+f(A)=A\cup C.
 \]
 
-Phần bù là một hàm đảo thứ tự, không phải bảo toàn chiều bao hàm.
-
-### 10.3. Ảnh và nghịch ảnh là các ánh xạ đơn điệu
-
-Với \(h:A\to B\):
+Nếu \(A\subseteq B\), thì:
 
 \[
-S\subseteq T\Rightarrow h(S)\subseteq h(T),
+A\cup C\subseteq B\cup C.
 \]
+
+Vì vậy \(f\) bảo toàn thứ tự bao hàm.
+
+Ngược lại, hàm phần bù:
 
 \[
-V\subseteq W\Rightarrow h^{-1}(V)\subseteq h^{-1}(W).
+g(A)=U\setminus A
 \]
 
-Ảnh và nghịch ảnh đi giữa các tập lũy thừa khác nhau, nhưng đều giữ chiều thứ tự bao hàm. Đây là ví dụ của cùng một khái niệm đơn điệu trên các miền không phải tập số.
-
-## 11. Dãy và kiểm tra các cặp kề nhau
-
-Một dãy \((a_n)\) là một hàm từ chỉ số số tự nhiên đến miền giá trị. Với giá trị số, dãy không giảm khi:
+đảo thứ tự bao hàm. Nếu \(A\subseteq B\), thì:
 
 \[
-\forall i\le j,\quad a_i\le a_j.
+U\setminus B\subseteq U\setminus A.
 \]
 
-Trên chỉ số nguyên, chỉ cần kiểm tra các cặp kề nhau:
+Ví dụ, với \(U=\{1,2,3\}\), \(A=\{1\}\), \(B=\{1,2\}\), ta có \(A\subseteq B\), nhưng:
 
 \[
-\forall n,\quad a_n\le a_{n+1}.
+g(A)=\{2,3\},\qquad g(B)=\{3\},
 \]
 
-Vì khi \(i<j\), có chuỗi hữu hạn:
+và \(g(B)\subseteq g(A)\).
+
+### 9.2. Ứng dụng trong phân tích luồng dữ liệu
+
+Trong phân tích tĩnh chương trình, trạng thái trừu tượng có thể được sắp thứ tự theo lượng thông tin hoặc tập thuộc tính đã biết. Hàm chuyển trạng thái thường cần bảo toàn thứ tự để việc truyền thông tin không mâu thuẫn với quan hệ giữa các trạng thái.
+
+Một hàm đơn điệu trên một lattice hữu hạn có thể hỗ trợ quá trình lặp tìm điểm bất động. Nếu bắt đầu từ phần tử nhỏ nhất \(\bot\) và lặp:
 
 \[
-a_i\le a_{i+1}\le\cdots\le a_j,
+x_{n+1}=F(x_n),
 \]
 
-và tính bắc cầu cho \(a_i\le a_j\).
+với \(F\) đơn điệu và \(\bot\preceq F(\bot)\), dãy trạng thái không giảm. Trên lattice hữu hạn có chiều cao hữu hạn, quá trình tăng này phải dừng sau hữu hạn bước khi đạt điểm bất động.
 
-Với một dãy hữu hạn, có thể kiểm tra:
+Đây là ý tưởng nền tảng trong nhiều phương pháp phân tích luồng dữ liệu, lan truyền ràng buộc và tính toán trên lattice. Điều kiện đơn điệu cùng cấu trúc hữu hạn giúp kiểm soát quá trình lặp.
 
-```text
-function is_nondecreasing(values):
-    for i from 0 to length(values) - 2:
-        if values[i] > values[i + 1]:
-            return false
-    return true
-```
+## 10. Ứng dụng trong thuật toán
 
-Với dãy rỗng hoặc một phần tử, không có cặp kề nhau cần kiểm tra, nên tính chất đúng theo định nghĩa.
+### 10.1. Tìm kiếm nhị phân và vị từ đơn điệu
 
-Cách kiểm tra “kề nhau” dựa vào cấu trúc chỉ số nguyên. Trên toàn số thực không có một số thực kế tiếp ngay sau mỗi số, nên không được chuyển nguyên cách diễn đạt ấy sang hàm thực trên một khoảng.
-
-## 12. Vị từ đơn điệu và tìm kiếm ngưỡng
-
-Xét một vị từ trên các chỉ số:
+Một vị từ Boolean \(P(i)\) trên các chỉ số đã sắp thứ tự là đơn điệu nếu một khi giá trị chuyển từ sai sang đúng thì không quay lại sai. Dạng thường gặp:
 
 \[
-P:\{0,\ldots,n-1\}\to\{False,True\},
+F,F,\ldots,F,T,T,\ldots,T.
 \]
 
-với thứ tự \(False<True\). Vị từ không giảm có dạng:
+Ta cần tìm chỉ số đầu tiên mà \(P(i)=T\). Vì vùng đúng tạo thành một hậu tố liên tiếp, có thể dùng tìm kiếm nhị phân thay vì kiểm tra từng chỉ số.
 
-```text
-False, False, ..., False, True, True, ..., True
-```
-
-Có thể tất cả đều Sai hoặc tất cả đều Đúng.
-
-Điều kiện toán học:
+Ví dụ, cho mảng tăng dần:
 
 \[
-i\le j\land P(i)=True
-\Longrightarrow P(j)=True.
+A=[2,4,7,9,12,15].
 \]
 
-Muốn tìm chỉ số đầu tiên có giá trị Đúng, dùng:
-
-```text
-function first_true(P, n):
-    left = 0
-    right = n
-
-    while left < right:
-        mid = left + floor((right - left) / 2)
-
-        if P(mid):
-            right = mid
-        else:
-            left = mid + 1
-
-    return left
-```
-
-Kết quả thuộc \(\{0,\ldots,n\}\). Nếu bằng \(n\), không có chỉ số hợp lệ nào làm \(P\) đúng.
-
-### 12.1. Vì sao được loại một phần chỉ số?
-
-Nếu \(P(mid)\) đúng, mọi chỉ số lớn hơn cũng đúng. Chỉ số Đúng đầu tiên không thể nằm sau `mid`, nên có thể giữ phía trái với cận `right = mid`.
-
-Nếu \(P(mid)\) sai, mọi chỉ số nhỏ hơn hoặc bằng `mid` cũng phải sai. Nếu một chỉ số nhỏ hơn đúng, tính đơn điệu sẽ ép \(P(mid)\) đúng, mâu thuẫn. Vì vậy có thể đặt `left = mid + 1`.
-
-### 12.2. Bất biến giải thích kết quả
-
-Một bất biến phù hợp là:
+Xét vị từ:
 
 \[
-0\le left\le right\le n,
+P(i): A[i]\geq9.
 \]
 
-mọi chỉ số nhỏ hơn `left` đều Sai, và mọi chỉ số từ `right` đến \(n-1\) đều Đúng.
+Theo chỉ số từ 0, giá trị của vị từ là:
 
-Ban đầu hai vùng đã kết luận đều rỗng. Mỗi nhánh mở rộng một vùng bằng tính đơn điệu. Khi \(left=right=t\), mọi chỉ số trước \(t\) Sai và mọi chỉ số từ \(t\) trở đi Đúng.
+\[
+F,F,F,T,T,T.
+\]
 
-Độ dài \(right-left\) là số nguyên không âm giảm nghiêm ngặt sau mỗi vòng, nên thuật toán kết thúc khi mỗi lần tính \(P(mid)\) kết thúc.
+Tìm kiếm nhị phân có thể tìm vị trí đầu tiên thỏa \(P\) trong \(O(\log n)\) lần kiểm tra, với điều kiện vị từ đơn điệu trên miền chỉ số.
 
-Nếu vị từ có thể chuyển từ Đúng trở lại Sai, các bước loại vùng không còn được bảo đảm. Tính đơn điệu là tiền điều kiện cốt lõi của cách tìm kiếm ngưỡng này.
+Một ví dụ khác là tìm giá trị nhỏ nhất của tham số \(k\) để một điều kiện tài nguyên được thỏa mãn. Nếu khi tăng \(k\), điều kiện một khi đã đúng thì luôn đúng về sau, ta có thể tìm biên chuyển bằng tìm kiếm nhị phân trên đáp án.
 
-## 13. Từ yêu cầu thực tế đến một thứ tự thích hợp
+### 10.2. Sắp xếp và phép biến đổi khóa
 
-Để dùng tính đơn điệu trong mô hình, cần nêu rõ:
+Nếu một hàm \(f\) tăng trên miền khóa, áp dụng \(f\) cho từng khóa trong dãy đã sắp xếp sẽ giữ thứ tự không giảm:
 
-1. Đại lượng hoặc tập nào được coi là “tăng”.
-2. Thứ tự ở đầu ra là gì.
-3. Điều kiện nào bảo đảm tăng đầu vào không làm kết quả đi ngược chiều.
+\[
+x_1\leq x_2\leq\cdots\leq x_n
+\]
 
-Ví dụ, với một bài toán cố định, vị từ “có phương án dùng không quá \(b\) đơn vị tài nguyên” không giảm theo ngân sách nguyên \(b\): một phương án hợp lệ dưới ngân sách nhỏ vẫn hợp lệ dưới ngân sách lớn.
+suy ra:
 
-Đây là phát biểu về sự tồn tại của phương án theo định nghĩa bài toán. Muốn dùng kết quả của một chương trình kiểm tra làm vị từ, còn phải bảo đảm chương trình ấy quyết định đúng điều kiện và kết thúc trên các đầu vào được tìm kiếm.
+\[
+f(x_1)\leq f(x_2)\leq\cdots\leq f(x_n).
+\]
 
-Chọn đúng thứ tự giúp phân biệt một tính chất được chứng minh từ mô hình với một mẫu số liệu chỉ tình cờ có vẻ tăng.
+Nếu \(f\) giảm, thứ tự sẽ đảo chiều. Tính chất này hữu ích khi biến đổi khóa để sắp xếp, xếp hạng hoặc so sánh dữ liệu.
 
-## 14. Những nhầm lẫn thường gặp
+Ví dụ, đổi điểm số \(x\) thành \(100-x\) sẽ đảo thứ tự: điểm cao hơn tạo ra giá trị biến đổi thấp hơn. Vì vậy, sắp xếp tăng theo giá trị mới tương ứng với sắp xếp giảm theo điểm ban đầu.
 
-### 14.1. Không giảm bị đọc thành tăng nghiêm ngặt
+### 10.3. Phân tích độ phức tạp
 
-Không giảm cho phép hai đầu vào khác nhau có cùng kết quả. Muốn loại phần bằng nhau, phải nêu điều kiện nghiêm ngặt.
+Khi so sánh hàm tăng trưởng, ta thường xét miền \(n\) là số nguyên không âm hoặc số nguyên dương. Các hàm như \(n\), \(n\log n\), \(n^2\) và \(2^n\) có hành vi tăng trên miền thích hợp.
 
-### 14.2. Bỏ miền của phát biểu
+Tính đơn điệu giúp so sánh giá trị tại các kích thước đầu vào khác nhau và thiết lập cận. Chẳng hạn, với \(n\geq2\), ta có \(\log_2 n\geq1\), nên:
 
-\(x^2\) có chiều đơn điệu khác nhau ở miền không âm và miền không dương, và không có một chiều chung trên toàn \(\mathbb R\).
+\[
+n\leq n\log_2 n.
+\]
 
-### 14.3. Suy ngược từ thứ tự đầu ra
+Tuy nhiên, thứ tự giữa hai hàm có thể phụ thuộc miền. Khi chứng minh một cận tiệm cận, cần nêu ngưỡng \(n_0\) từ đó bất đẳng thức đúng, thay vì mặc định nó đúng với mọi giá trị nhỏ.
 
-Bảo toàn thứ tự chỉ cho một chiều kéo theo. Đọc ngược cần điều kiện bổ sung.
+### 10.4. Chỉ mục và truy vấn dữ liệu
 
-### 14.4. Suy đơn ánh trên mọi miền thứ tự bộ phận
+Cơ sở dữ liệu thường lưu chỉ mục theo khóa có thứ tự. Nếu khóa được biến đổi bởi một hàm tăng, thứ tự tương đối của bản ghi được giữ lại; nếu dùng hàm giảm, thứ tự bị đảo.
 
-Đơn điệu nghiêm ngặt chỉ ràng buộc cặp so sánh được. Hai đầu vào không so sánh được vẫn có thể có cùng đầu ra.
+Một hàm không đơn điệu có thể làm các giá trị đầu ra mất thứ tự so với đầu vào. Khi đó, không thể dựa vào thứ tự của dữ liệu gốc để kết luận thứ tự sau biến đổi nếu chưa kiểm tra thêm.
 
-### 14.5. Nhân các hàm mà quên dấu
+## 11. Quy trình kiểm tra tính đơn điệu
 
-Tích của hai hàm không giảm không được bảo đảm không giảm trên miền có giá trị âm tùy ý. Điều kiện không âm ở ví dụ tích là thiết yếu.
+Khi gặp bài toán yêu cầu xác định hàm đơn điệu, có thể làm theo trình tự:
 
-### 14.6. Dùng tìm kiếm nhị phân cho một vị từ chưa chứng minh đơn điệu
+1. **Xác định miền xác định:** hàm được xét trên toàn bộ miền hay chỉ một khoảng?
+2. **Xác định thứ tự:** miền và đối miền dùng quan hệ \(\leq\), \(\subseteq\) hay một thứ tự khác?
+3. **Đọc đúng định nghĩa:** phân biệt dấu \(\leq\), \(<\), \(\geq\) và \(>\).
+4. **Chọn phương pháp:** dùng định nghĩa, xét hiệu, đạo hàm hoặc lập luận bảo toàn thứ tự.
+5. **Chia miền nếu cần:** tìm các điểm gián đoạn, điểm đạo hàm bằng 0 hoặc điểm đạo hàm không xác định.
+6. **Kiểm tra kết luận trên đúng miền:** kết quả trên từng khoảng không tự động trở thành kết luận trên hợp của các khoảng.
+7. **Nêu hệ quả phù hợp:** nếu hàm đơn điệu nghiêm ngặt, có thể suy ra đơn ánh và phương trình \(f(x)=c\) có nhiều nhất một nghiệm.
 
-Một vài giá trị theo thứ tự Sai rồi Đúng chưa đủ cho toàn miền. Cần bảo đảm mọi chỉ số bị loại đều có kết quả được suy ra hợp lệ từ tính đơn điệu.
+Khi dùng đạo hàm, hãy lập bảng dấu thay vì chỉ tính đạo hàm rồi kết luận. Khi dùng định nghĩa, hãy lấy hai đầu vào tùy ý theo đúng thứ tự và chứng minh bất đẳng thức đầu ra.
 
-## 15. Bài tập có lời giải
+## 12. Những nhầm lẫn thường gặp
 
-### Bài 1: Xác định chiều
+**Nhầm không giảm với tăng nghiêm ngặt.** Hàm hằng không giảm nhưng không tăng nghiêm ngặt. Hãy kiểm tra dấu bất đẳng thức trong định nghĩa.
 
-Trên \(\mathbb R\), hàm \(f(x)=5x-7\) tăng hay giảm nghiêm ngặt?
+**Bỏ qua miền xác định.** Hàm \(x^2\) không đơn điệu trên \(\mathbb{R}\), nhưng tăng trên \([0,+\infty)\) và giảm trên \((-\infty,0]\).
 
-**Lời giải:** tăng nghiêm ngặt. Với \(x<y\), có \(f(y)-f(x)=5(y-x)>0\).
+**Cho rằng hàm đơn điệu phải liên tục.** Hàm bậc thang không giảm vẫn có thể gián đoạn.
 
-### Bài 2: Hàm hằng
+**Cho rằng đạo hàm bằng 0 tại một điểm thì hàm mất tính tăng nghiêm ngặt.** Hàm \(x^3\) tăng nghiêm ngặt dù đạo hàm bằng 0 tại 0.
 
-Hàm \(f:\mathbb R\to\mathbb R\), \(f(x)=0\), có không giảm không? Có đơn ánh không?
+**Cho rằng đơn ánh đồng nghĩa đơn điệu.** Đơn ánh chỉ yêu cầu đầu ra khác nhau với đầu vào khác nhau; thứ tự đầu ra vẫn có thể thay đổi không theo một chiều.
 
-**Lời giải:** không giảm và cũng không tăng. Không đơn ánh vì nhiều đầu vào khác nhau cùng cho \(0\).
+**Bình phương bất đẳng thức mà không xét dấu.** Hàm bình phương không tăng trên toàn bộ số thực, nên cần điều kiện hai vế không âm trước khi dùng tính bảo toàn thứ tự.
 
-### Bài 3: Kiểm tra miền
+**Áp dụng tìm kiếm nhị phân khi vị từ không đơn điệu.** Nếu các giá trị đúng và sai xen kẽ, không thể loại bỏ một nửa miền tìm kiếm dựa trên một lần kiểm tra như thuật toán nhị phân thông thường.
 
-Hàm \(f(x)=x^2\) trên \([0,\infty)\) có tăng nghiêm ngặt không? Cặp \((-2,-1)\) có bác bỏ điều đó không?
+**Suy rộng kết quả từ một khoảng sang toàn miền.** Nếu hàm tăng trên từng khoảng tách rời, vẫn cần kiểm tra quan hệ giữa các khoảng trước khi kết luận tăng trên toàn miền.
 
-**Lời giải:** có tăng nghiêm ngặt trên miền đã nêu. Cặp \((-2,-1)\) không thuộc miền nên không là phản ví dụ cho phát biểu ấy; nó bác bỏ tính không giảm trên toàn \(\mathbb R\).
+## 13. Bài tập tự kiểm tra
 
-### Bài 4: Đảo thứ tự tập hợp
+**Bài 1 — Phân loại.** Với mỗi hàm, xác định tính đơn điệu trên miền được nêu:
 
-Nếu \(S\subseteq T\subseteq U\), quan hệ đúng giữa \(U\setminus S\) và \(U\setminus T\) là gì?
+- \(f(x)=4x-7\), \(D=\mathbb{R}\).
+- \(g(x)=-x+5\), \(D=\mathbb{R}\).
+- \(h(x)=x^2\), \(D=[0,+\infty)\).
+- \(k(x)=x^2\), \(D=\mathbb{R}\).
+- \(m(x)=3\), \(D=\mathbb{R}\).
 
-**Lời giải:** \(U\setminus T\subseteq U\setminus S\). Phần bù đảo chiều bao hàm.
+**Bài 2 — Chứng minh bằng định nghĩa.** Chứng minh \(f(x)=5-4x\) giảm nghiêm ngặt trên \(\mathbb{R}\).
 
-### Bài 5: Hai hàm không tăng
+**Bài 3 — Miền xác định.** Giải thích vì sao \(f(x)=x^2\) tăng nghiêm ngặt trên \([0,+\infty)\) nhưng không tăng trên toàn \(\mathbb{R}\).
 
-Nếu \(f\) và \(g\) đều không tăng và các miền nối đúng, hợp thành \(g\circ f\) có tính chất nào được bảo đảm?
+**Bài 4 — Đạo hàm.** Tìm các khoảng đơn điệu của:
 
-**Lời giải:** không giảm. Bước đầu đảo thứ tự, bước sau đảo thêm lần nữa.
+\[
+f(x)=x^3-3x.
+\]
 
-### Bài 6: Thứ tự bộ phận và đơn ánh
+**Bài 5 — Đơn ánh.** Chứng minh rằng hàm tăng nghiêm ngặt trên một miền có thứ tự toàn phần là đơn ánh. Tính đơn ánh có kéo theo tăng nghiêm ngặt không?
 
-Vì sao hàm \(S\mapsto|S|\) trên các tập con của \(\{a,b\}\) tăng nghiêm ngặt theo bao hàm thực sự nhưng không đơn ánh?
+**Bài 6 — Hàm hợp.** Cho \(f(x)=2x+1\), \(g(x)=4-x\). Xác định tính đơn điệu của \(g\circ f\).
 
-**Lời giải:** một bao hàm thực sự giữa các tập hữu hạn làm số phần tử tăng. Nhưng \(\{a\}\), \(\{b\}\) không so sánh được bằng bao hàm và đều có số phần tử bằng \(1\), nên hàm không đơn ánh.
+**Bài 7 — Hàm ngược.** Cho \(f(x)=3x-6\) trên \(\mathbb{R}\). Tìm hàm ngược và xác định chiều đơn điệu của nó.
 
-### Bài 7: Tìm ngưỡng
+**Bài 8 — Thứ tự bộ phận.** Trên \(\mathcal{P}(U)\), với \(C\subseteq U\) cố định, chứng minh \(f(A)=A\cup C\) bảo toàn thứ tự bao hàm.
 
-Vị từ trên chỉ số \(0,\ldots,5\) có dãy giá trị `[False, False, True, True, True, True]`. `first_true` cần trả gì? Nếu mọi giá trị đều Sai thì trả gì?
+**Bài 9 — Tìm kiếm nhị phân.** Một mảng tăng dần chứa các số nguyên. Với vị từ \(P(i): A[i]\geq t\), giải thích vì sao các giá trị của \(P\) theo chỉ số có dạng một dãy sai rồi đến đúng.
 
-**Lời giải:** trường hợp đầu trả \(2\). Nếu mọi giá trị Sai, trả \(n=6\), đóng vai trò dấu hiệu không có chỉ số Đúng.
+**Bài 10 — Phát hiện sai giả thiết.** Một thuật toán tìm kiếm nhị phân được áp dụng cho mảng chưa sắp xếp. Vì sao tính đơn điệu của vị từ so sánh có thể không còn đúng và việc loại bỏ một nửa miền tìm kiếm có thể làm mất nghiệm?
 
-### Bài 8: Cặp kề nhau
+**Đáp án gợi ý:**
 
-Cho dãy hữu hạn \(a_0,\ldots,a_{n-1}\) với mọi \(a_i\le a_{i+1}\) ở các chỉ số hợp lệ. Vì sao có \(a_i\le a_j\) với mọi \(i\le j\)?
+1. \(f\) tăng nghiêm ngặt; \(g\) giảm nghiêm ngặt; \(h\) tăng nghiêm ngặt trên miền không âm; \(k\) không đơn điệu trên toàn \(\mathbb{R}\); \(m\) vừa không giảm vừa không tăng nhưng không nghiêm ngặt.
+2. Với \(x_1<x_2\), \(f(x_2)-f(x_1)=-4(x_2-x_1)<0\). Vậy \(f(x_2)<f(x_1)\).
+3. Trên miền không âm, \(x_2^2-x_1^2=(x_2-x_1)(x_2+x_1)>0\) khi \(0\leq x_1<x_2\). Trên toàn \(\mathbb{R}\), chọn \(-2<-1\) nhưng \(f(-2)=4>1=f(-1)\), nên hàm không tăng.
+4. \(f'(x)=3(x-1)(x+1)\). Hàm tăng trên \((-\infty,-1]\), giảm trên \([-1,1]\), tăng trên \([1,+\infty)\).
+5. Nếu \(x_1\ne x_2\), giả sử \(x_1<x_2\), tính tăng nghiêm ngặt cho \(f(x_1)<f(x_2)\), nên không thể có đầu ra bằng nhau. Đơn ánh không kéo theo đơn điệu; hoán vị \(f(1)=2,f(2)=1,f(3)=3\) trên \(\{1,2,3\}\) là ví dụ.
+6. \((g\circ f)(x)=4-(2x+1)=3-2x\), nên giảm nghiêm ngặt.
+7. \(f^{-1}(y)=(y+6)/3\), tăng nghiêm ngặt, cùng chiều với \(f\).
+8. Nếu \(A\subseteq B\), mọi phần tử thuộc \(A\cup C\) đều thuộc \(B\cup C\), nên \(A\cup C\subseteq B\cup C\).
+9. Vì \(A\) tăng dần, khi một phần tử tại chỉ số \(i\) đã lớn hơn hoặc bằng \(t\), mọi phần tử ở chỉ số lớn hơn cũng lớn hơn hoặc bằng \(t\). Do đó vị từ có dạng một tiền tố sai và một hậu tố đúng.
+10. Trên mảng chưa sắp xếp, một phần tử lớn hơn hoặc bằng \(t\) không bảo đảm các phần tử sau nó cũng thỏa điều kiện. Vị từ có thể đổi qua lại giữa đúng và sai, nên quyết định loại bỏ một nửa có thể loại mất phần tử cần tìm.
 
-**Lời giải:** trường hợp \(i=j\) do phản xạ. Khi \(i<j\), ghép hữu hạn các bất đẳng thức kề nhau và dùng bắc cầu.
+## 14. Kết luận học tập
 
-## 16. Điều cần giữ khi dùng tính đơn điệu
+Hàm đơn điệu được xác định bởi cách hàm tương tác với quan hệ thứ tự trên miền và đối miền. Hàm không giảm bảo toàn thứ tự theo nghĩa yếu; hàm tăng nghiêm ngặt bảo toàn thứ tự với bất đẳng thức nghiêm ngặt; hàm không tăng và giảm nghiêm ngặt đảo chiều thứ tự ở hai mức tương ứng.
 
-Đơn điệu là mối liên hệ giữa thứ tự đầu vào và thứ tự đầu ra. Hãy nêu miền, chiều bảo toàn hay đảo thứ tự và mức nghiêm ngặt. Trên thứ tự bộ phận, chỉ những cặp so sánh được mới chịu ràng buộc từ định nghĩa.
+Miền xác định là một phần không thể tách rời của kết luận đơn điệu. Một công thức có thể tăng trên khoảng này, giảm trên khoảng khác hoặc không đơn điệu trên toàn miền. Định nghĩa, biến đổi đại số và đạo hàm là những công cụ để kiểm tra tính chất đó; tính đơn điệu nghiêm ngặt còn dẫn đến tính đơn ánh, tính duy nhất của nghiệm và quy tắc cho hàm ngược.
 
-Trong thuật toán, tính đơn điệu giúp suy ra thông tin về cả một vùng dữ liệu từ một lần kiểm tra. Để sử dụng bước suy ra ấy, cần chứng minh tính chất trên toàn miền liên quan và giữ các điều kiện về dấu, kiểu dữ liệu hoặc quan hệ bao hàm đã làm nó đúng.
+Trong khoa học máy tính, quan hệ đơn điệu giúp xác định khi nào có thể dùng tìm kiếm nhị phân, bảo toàn thứ tự khi biến đổi khóa và bảo đảm quá trình lặp trên cấu trúc thứ tự tiến triển nhất quán. Khi áp dụng, hãy nêu rõ miền, quan hệ thứ tự và chiều bất đẳng thức trước khi suy luận.

@@ -1,499 +1,352 @@
 # Quan hệ thứ tự bộ phận và thứ tự toàn phần
 
-Thứ tự quen thuộc trên số nguyên cho phép so sánh mọi cặp: với hai số $a,b$, luôn có $a\le b$ hoặc $b\le a$.
+Trong nhiều bài toán, ta cần so sánh các đối tượng để biết đối tượng nào đứng trước, nhỏ hơn, chứa đối tượng khác hoặc phải được xử lý trước. Không phải lúc nào mọi cặp đối tượng cũng so sánh được. Chẳng hạn, hai tập hợp có thể không chứa nhau, hai công việc có thể độc lập và hai phiên bản dữ liệu có thể không có quan hệ trước sau.
 
-Nhưng nhiều hệ thống không có một cách xếp tất cả đối tượng trên cùng một hàng. Hai tập quyền có thể mỗi tập chứa một quyền mà tập kia không có. Hai tác vụ có thể không phụ thuộc vào nhau. Hai cấu hình tài nguyên có thể hơn kém nhau ở các thành phần khác nhau.
+**Quan hệ thứ tự bộ phận** mô tả cách sắp xếp mà một số cặp phần tử có thể không so sánh được. **Quan hệ thứ tự toàn phần** bổ sung yêu cầu mọi cặp phần tử đều so sánh được. Hai khái niệm này là nền tảng để mô hình hóa phụ thuộc, sắp xếp, cấu trúc phân cấp và các hệ thống có nhiều tiêu chí.
 
-**Thứ tự bộ phận** mô tả những tình huống có quy luật thứ tự nhưng không bắt buộc so sánh được mọi cặp. **Thứ tự toàn phần** là trường hợp đặc biệt trong đó mọi cặp đều so sánh được.
+## 1. Quan hệ thứ tự trên một tập hợp
 
-## 1. Định nghĩa thứ tự bộ phận
+Cho tập hợp \(A\). Một quan hệ hai ngôi \(\preceq\) trên \(A\) được gọi là **quan hệ thứ tự bộ phận** nếu thỏa ba tính chất:
 
-Cho tập $A$ và quan hệ:
+1. **Phản xạ:** mọi phần tử có quan hệ với chính nó.
 
-$$
-\preceq\;\subseteq A\times A.
-$$
+   \[
+   \forall a\in A,\quad a\preceq a
+   \]
 
-Quan hệ $\preceq$ là một thứ tự bộ phận nếu thỏa ba tính chất:
+2. **Phản đối xứng:** nếu hai phần tử có quan hệ theo cả hai chiều thì chúng phải bằng nhau.
 
-### 1.1. Phản xạ
+   \[
+   \forall a,b\in A,\quad
+   (a\preceq b\land b\preceq a)\Rightarrow a=b
+   \]
 
-$$
-\forall x\in A:\quad x\preceq x.
-$$
+3. **Bắc cầu:** nếu \(a\) đứng trước \(b\), và \(b\) đứng trước \(c\), thì \(a\) đứng trước \(c\).
 
-Mỗi phần tử đứng trong quan hệ với chính nó.
+   \[
+   \forall a,b,c\in A,\quad
+   (a\preceq b\land b\preceq c)\Rightarrow a\preceq c
+   \]
 
-### 1.2. Phản đối xứng
+Một tập hợp cùng với quan hệ thứ tự bộ phận được gọi là **tập được sắp thứ tự bộ phận** (partially ordered set), viết tắt là **poset**.
 
-$$
-\forall x,y\in A:\quad
-(x\preceq y\land y\preceq x)\rightarrow x=y.
-$$
+Ký hiệu \(\preceq\) thường được đọc là “nhỏ hơn hoặc bằng” hoặc “đứng trước”, nhưng ý nghĩa cụ thể phụ thuộc vào bài toán. Quan hệ thứ tự không nhất thiết là quan hệ so sánh số học.
 
-Hai phần tử khác nhau không thể đồng thời đứng trước hoặc bằng nhau theo cả hai chiều.
+## 2. Quan hệ thứ tự toàn phần
 
-### 1.3. Bắc cầu
+Một quan hệ thứ tự bộ phận \(\preceq\) trên \(A\) được gọi là **thứ tự toàn phần** (total order hoặc linear order) nếu mọi cặp phần tử đều so sánh được:
 
-$$
-\forall x,y,z\in A:\quad
-(x\preceq y\land y\preceq z)\rightarrow x\preceq z.
-$$
+\[
+\forall a,b\in A,\quad a\preceq b\lor b\preceq a
+\]
 
-Những so sánh nối tiếp phải tương thích với nhau.
+Như vậy, mọi thứ tự toàn phần đều là thứ tự bộ phận, nhưng thứ tự bộ phận không nhất thiết là thứ tự toàn phần.
 
-Cặp $(A,\preceq)$ được gọi là một tập có thứ tự bộ phận, thường viết tắt là **poset**.
+Ví dụ:
 
-Ký hiệu $\preceq$ là ký hiệu trừu tượng. Nó có thể biểu diễn nhỏ hơn hoặc bằng, bao hàm tập, chia hết hoặc một quy tắc khác đã được định nghĩa.
+- Quan hệ \(\le\) trên \(\mathbb{Z}\) là thứ tự toàn phần. Với hai số nguyên bất kỳ \(a,b\), luôn có \(a\le b\) hoặc \(b\le a\).
+- Quan hệ bao hàm \(\subseteq\) trên tập lũy thừa \(\mathcal{P}(A)\) là thứ tự bộ phận. Hai tập con có thể không chứa nhau, nên không phải mọi cặp đều so sánh được.
 
-## 2. So sánh được và không so sánh được
+### Phân biệt hai loại thứ tự
 
-Hai phần tử $x,y\in A$ so sánh được nếu:
-
-$$
-x\preceq y\lor y\preceq x.
-$$
-
-Chúng không so sánh được nếu cả hai chiều đều sai:
-
-$$
-\neg(x\preceq y)\land\neg(y\preceq x).
-$$
-
-Không so sánh được không đồng nghĩa với khác nhau. Hai số nguyên 1 và 2 khác nhau nhưng vẫn so sánh được theo $\le$.
-
-Ngược lại, trong một thứ tự bộ phận, hai phần tử không so sánh được phải khác nhau vì phản xạ bảo đảm mỗi phần tử so sánh được với chính nó.
-
-Tên “bộ phận” không bắt buộc phải có cặp không so sánh được. Một quan hệ có thể vừa là thứ tự bộ phận vừa là thứ tự toàn phần.
-
-## 3. Định nghĩa thứ tự toàn phần
-
-Thứ tự bộ phận $\preceq$ trên $A$ là thứ tự toàn phần nếu thêm điều kiện:
-
-$$
-\forall x,y\in A:\quad
-x\preceq y\lor y\preceq x.
-$$
-
-Mọi cặp đều so sánh được.
-
-Vì đã có phản đối xứng, nếu $x\ne y$ thì không thể đồng thời có cả hai chiều. Nếu $x=y$, cả hai biểu thức đều đúng do phản xạ.
-
-| Yêu cầu | Thứ tự bộ phận | Thứ tự toàn phần |
-|---|:---:|:---:|
+| Đặc điểm | Thứ tự bộ phận | Thứ tự toàn phần |
+|---|---|---|
 | Phản xạ | Có | Có |
 | Phản đối xứng | Có | Có |
 | Bắc cầu | Có | Có |
-| Mọi cặp so sánh được | Không bắt buộc | Có |
+| Mọi cặp đều so sánh được | Không bắt buộc | Bắt buộc |
+| Ví dụ | Bao hàm tập hợp, chia hết | \(\le\) trên số nguyên |
 
-Thứ tự toàn phần còn thường được gọi là thứ tự tuyến tính.
+Điểm khác biệt duy nhất trong định nghĩa là điều kiện so sánh được mọi cặp. Nếu tìm được một cặp không so sánh được, quan hệ đó không phải thứ tự toàn phần.
 
-## 4. Ví dụ nền: thứ tự nhỏ hơn hoặc bằng
+## 3. Ví dụ về thứ tự bộ phận
 
-Trên $\mathbb Z$, quan hệ $\le$ có:
+### Quan hệ bao hàm tập hợp
 
-- $a\le a$ với mọi $a$.
-- Nếu $a\le b$ và $b\le a$ thì $a=b$.
-- Nếu $a\le b$ và $b\le c$ thì $a\le c$.
-- Với mọi $a,b$, có $a\le b$ hoặc $b\le a$.
+Cho tập \(U=\{a,b\}\), xét tập lũy thừa:
 
-Vậy $(\mathbb Z,\le)$ là tập có thứ tự toàn phần, đồng thời là tập có thứ tự bộ phận.
+\[
+\mathcal{P}(U)=
+\{\varnothing,\{a\},\{b\},\{a,b\}\}
+\]
 
-Các tập con của $\mathbb Z$, khi dùng quan hệ $\le$ được hạn chế từ $\mathbb Z$, vẫn có thứ tự toàn phần. Một số phần tử bị bỏ đi không làm xuất hiện cặp số không so sánh được.
+Trên tập này, quan hệ \(\subseteq\) là thứ tự bộ phận:
 
-Định nghĩa thứ tự không yêu cầu tập phải hữu hạn, có phần tử nhỏ nhất hoặc có phần tử lớn nhất. Những tính chất đó là các câu hỏi bổ sung.
+- Phản xạ: \(X\subseteq X\).
+- Phản đối xứng: nếu \(X\subseteq Y\) và \(Y\subseteq X\), thì \(X=Y\).
+- Bắc cầu: nếu \(X\subseteq Y\) và \(Y\subseteq Z\), thì \(X\subseteq Z\).
 
-## 5. Bao hàm tập hợp là thứ tự bộ phận
+Tuy nhiên, \(\{a\}\) và \(\{b\}\) không so sánh được:
 
-Cho tập vũ trụ $U$. Trên tập lũy thừa $\mathcal P(U)$, xét quan hệ $\subseteq$.
+\[
+\{a\}\nsubseteq\{b\},\qquad
+\{b\}\nsubseteq\{a\}
+\]
 
-### 5.1. Kiểm tra ba tính chất
+Vì tồn tại cặp không so sánh được, \(\subseteq\) không phải thứ tự toàn phần trên \(\mathcal{P}(U)\).
 
-**Phản xạ:** mọi tập $X$ đều thỏa $X\subseteq X$.
+### Quan hệ chia hết
 
-**Phản đối xứng:** nếu $X\subseteq Y$ và $Y\subseteq X$, hai tập có cùng mọi phần tử, nên $X=Y$.
+Xét tập các số nguyên dương \(\mathbb{Z}_{>0}\). Định nghĩa:
 
-**Bắc cầu:** nếu $X\subseteq Y$ và $Y\subseteq Z$, mọi phần tử của $X$ cũng thuộc $Z$, nên $X\subseteq Z$.
+\[
+a\preceq b\quad\Longleftrightarrow\quad a\mid b
+\]
 
-Vậy:
+Ký hiệu \(a\mid b\) có nghĩa là tồn tại số nguyên dương \(k\) sao cho \(b=ak\).
 
-$$
-(\mathcal P(U),\subseteq)
-$$
+Quan hệ chia hết là thứ tự bộ phận trên các số nguyên dương:
 
-là một poset.
+- Phản xạ: \(a=a\cdot1\), nên \(a\mid a\).
+- Phản đối xứng: nếu \(a\mid b\) và \(b\mid a\), thì \(b=ak\), \(a=b\ell\) với \(k,\ell\) nguyên dương. Suy ra \(a=a k\ell\), nên \(k\ell=1\), do đó \(k=\ell=1\) và \(a=b\).
+- Bắc cầu: nếu \(a\mid b\) và \(b\mid c\), viết \(b=ak\), \(c=b\ell\). Khi đó \(c=a(k\ell)\), nên \(a\mid c\).
 
-### 5.2. Không phải lúc nào cũng toàn phần
+Nhưng 2 và 3 không so sánh được vì \(2\nmid3\) và \(3\nmid2\). Vì vậy quan hệ chia hết không phải thứ tự toàn phần.
 
-Nếu $U$ có hai phần tử phân biệt $a,b$, thì:
+**Lưu ý về miền:** tính phản đối xứng ở trên dùng các số nguyên dương. Nếu xét trên toàn bộ số nguyên với quan hệ chia hết, ta có \(1\mid -1\) và \(-1\mid1\) nhưng \(1\ne-1\), nên quan hệ đó không phản đối xứng.
 
-$$
-\{a\}\nsubseteq\{b\},
-\qquad
-\{b\}\nsubseteq\{a\}.
-$$
+## 4. Ví dụ về thứ tự toàn phần
 
-Hai tập một phần tử không so sánh được theo bao hàm. Do đó thứ tự trên toàn bộ $\mathcal P(U)$ không toàn phần khi $U$ có ít nhất hai phần tử.
+Quan hệ \(\le\) trên các số thực là thứ tự toàn phần:
 
-### 5.3. Ví dụ tập quyền
+- \(a\le a\), nên phản xạ.
+- Nếu \(a\le b\) và \(b\le a\), thì \(a=b\), nên phản đối xứng.
+- Nếu \(a\le b\) và \(b\le c\), thì \(a\le c\), nên bắc cầu.
+- Với mọi \(a,b\in\mathbb{R}\), luôn có \(a\le b\) hoặc \(b\le a\), nên mọi cặp so sánh được.
 
-Với:
+Một ví dụ khác là thứ tự từ điển trên các chuỗi ký tự, khi bảng chữ cái đã được sắp thứ tự. Ta so sánh ký tự đầu tiên khác nhau; chuỗi có ký tự nhỏ hơn tại vị trí đó đứng trước. Nếu một chuỗi là tiền tố của chuỗi còn lại, chuỗi ngắn hơn đứng trước theo quy ước thông thường.
 
-$$
-U=\{read,write\},
-$$
+Thứ tự từ điển cũng có thể áp dụng cho các bộ:
 
-các tập quyền là:
+\[
+(a_1,a_2)<_{\mathrm{lex}}(b_1,b_2)
+\]
 
-$$
-\varnothing,\quad\{read\},\quad\{write\},\quad\{read,write\}.
-$$
+nếu \(a_1<b_1\), hoặc \(a_1=b_1\) và \(a_2<b_2\). Nếu các thành phần được lấy từ tập có thứ tự toàn phần, thứ tự từ điển trên các bộ có độ dài cố định cũng là thứ tự toàn phần.
 
-Có thể minh họa những bao hàm trực tiếp như sau, với hướng từ tập nhỏ lên tập lớn:
+## 5. So sánh được và không so sánh được
 
-```mermaid
-graph BT
-    E["∅"] --> R["{read}"]
-    E --> W["{write}"]
-    R --> RW["{read, write}"]
-    W --> RW
-```
+Trong một poset \((A,\preceq)\), hai phần tử \(a,b\) được gọi là **so sánh được** nếu:
 
-Sơ đồ đã bỏ các cặp tự liên hệ và những cạnh có thể suy ra qua đường đi. Quan hệ đầy đủ vẫn có $\varnothing\subseteq\{read,write\}$ và mọi cặp $X\subseteq X$.
+\[
+a\preceq b\quad\text{hoặc}\quad b\preceq a
+\]
 
-Hai tập $\{read\}$ và $\{write\}$ không nằm trên cùng một nhánh so sánh. Không tập nào chứa tập kia.
+Nếu cả hai điều kiện đều sai, chúng **không so sánh được**.
 
-## 6. Chia hết trên số nguyên dương
+Không so sánh được không có nghĩa là hai phần tử bằng nhau hoặc không liên quan trong mọi khía cạnh. Nó chỉ có nghĩa quan hệ thứ tự đang xét không xác định phần tử nào đứng trước phần tử nào.
 
-Trên:
+Ví dụ, với quan hệ bao hàm:
 
-$$
-\mathbb N_{>0}=\{1,2,3,\ldots\},
-$$
+- \(\{a\}\) và \(\{a,b\}\) so sánh được vì \(\{a\}\subseteq\{a,b\}\).
+- \(\{a\}\) và \(\{b\}\) không so sánh được.
 
-định nghĩa:
+Trong hệ thống quản lý công việc, hai công việc độc lập có thể không có quan hệ phụ thuộc trước sau. Ép chúng thành một thứ tự toàn phần có thể tạo ra thứ tự tùy ý mà nghiệp vụ không yêu cầu.
 
-$$
-a\preceq b\quad\leftrightarrow\quad a\mid b.
-$$
+## 6. Thứ tự nghiêm ngặt
 
-Tức $a$ đứng trước $b$ khi $a$ chia hết $b$.
+Từ một thứ tự bộ phận \(\preceq\), ta có thể định nghĩa thứ tự nghiêm ngặt:
 
-### 6.1. Phản xạ
+\[
+a\prec b\quad\Longleftrightarrow\quad
+a\preceq b\land a\ne b
+\]
 
-$a=a\cdot1$, nên $a\mid a$.
+Quan hệ \(\prec\) có các tính chất:
 
-### 6.2. Phản đối xứng
+- **Phi phản xạ:** không có \(a\prec a\).
+- **Bắc cầu:** nếu \(a\prec b\) và \(b\prec c\), thì \(a\prec c\).
+- **Bất đối xứng:** nếu \(a\prec b\), thì không thể có \(b\prec a\).
 
-Nếu $a\mid b$ và $b\mid a$, có các số nguyên dương $k,l$ sao cho:
+Với thứ tự toàn phần, mọi hai phần tử khác nhau đều so sánh được theo đúng một chiều:
 
-$$
-b=ak,\qquad a=bl.
-$$
+\[
+a\ne b\Rightarrow(a\prec b\lor b\prec a)
+\]
 
-Suy ra $a=akl$. Vì $a>0$, ta được $kl=1$. Hai số nguyên dương có tích 1 phải cùng bằng 1, nên $a=b$.
+Ví dụ, từ \(\le\) trên số nguyên, ta thu được \(<\). Từ \(\subseteq\) trên tập hợp, ta thu được quan hệ bao hàm thực sự \(\subsetneq\).
 
-### 6.3. Bắc cầu
+Khi đọc tài liệu, cần chú ý ký hiệu: \(\preceq\) thường bao gồm trường hợp bằng nhau, còn \(\prec\) loại trường hợp bằng nhau.
 
-Nếu $b=ak$ và $c=bl$, thì $c=a(kl)$, nên $a\mid c$.
+## 7. Sơ đồ Hasse
 
-Vậy chia hết là thứ tự bộ phận trên số nguyên dương.
+Với một poset hữu hạn, **sơ đồ Hasse** là cách biểu diễn trực quan quan hệ thứ tự mà không cần vẽ mọi cặp phản xạ và mọi quan hệ suy ra từ tính bắc cầu.
 
-Nhưng 2 không chia hết 3 và 3 không chia hết 2. Do đó đây không phải thứ tự toàn phần.
+Quy tắc đọc:
 
-### 6.4. Miền có vai trò thật sự
+- Mỗi phần tử được biểu diễn bằng một nút.
+- Nếu \(a\prec b\) và không có phần tử \(c\) nằm giữa \(a\) và \(b\), ta nối \(a\) với \(b\).
+- Phần tử nhỏ hơn được đặt thấp hơn phần tử lớn hơn.
+- Không vẽ vòng lặp phản xạ và không vẽ cạnh bắc cầu đã được suy ra từ đường đi.
 
-Nếu chuyển sang toàn bộ $\mathbb Z$, ta có:
+Ví dụ, poset \((\mathcal{P}(\{a,b\}),\subseteq)\) có sơ đồ:
 
-$$
-2\mid-2,\qquad -2\mid2,
-$$
+~~~text
+          {a,b}
+          /   \
+        {a}   {b}
+          \   /
+            {}
+~~~
 
-nhưng $2\ne-2$. Quan hệ chia hết khi đó không phản đối xứng trên các số nguyên như những phần tử riêng biệt.
+Từ sơ đồ, ta đọc được:
 
-Một tính chất đúng trên miền số nguyên dương không tự đúng khi miền được mở rộng.
+- \(\varnothing\subseteq\{a\}\), \(\varnothing\subseteq\{b\}\).
+- \(\{a\}\subseteq\{a,b\}\), \(\{b\}\subseteq\{a,b\}\).
+- Theo tính bắc cầu, \(\varnothing\subseteq\{a,b\}\), dù không vẽ cạnh trực tiếp giữa hai nút này.
+- \(\{a\}\) và \(\{b\}\) nằm ở cùng tầng và không có đường đi lên xuống nối chúng, nên không so sánh được.
 
-## 7. Thứ tự theo từng tọa độ và thứ tự ưu tiên
+Sơ đồ Hasse giúp nhìn nhanh cấu trúc phân cấp, các phần tử cực tiểu/cực đại và những cặp không so sánh được.
 
-Cho các cặp số tự nhiên. Định nghĩa thứ tự theo từng tọa độ:
+## 8. Phần tử nhỏ nhất, lớn nhất, tối tiểu và tối đại
 
-$$
-(a_1,a_2)\preceq(b_1,b_2)
-\quad\leftrightarrow\quad
-a_1\le b_1\land a_2\le b_2.
-$$
+Trong một poset, cần phân biệt bốn khái niệm:
 
-### 7.1. Đây là thứ tự bộ phận
+- **Phần tử nhỏ nhất (least element):** phần tử \(m\) thỏa \(m\preceq x\) với mọi \(x\in A\).
+- **Phần tử lớn nhất (greatest element):** phần tử \(M\) thỏa \(x\preceq M\) với mọi \(x\in A\).
+- **Phần tử tối tiểu (minimal element):** không có phần tử nào khác nhỏ hơn nó trong poset.
+- **Phần tử tối đại (maximal element):** không có phần tử nào khác lớn hơn nó trong poset.
 
-- Phản xạ theo từng tọa độ.
-- Nếu có cả hai chiều, mỗi cặp tọa độ bằng nhau, nên hai bộ bằng nhau.
-- Bắc cầu theo từng tọa độ.
+Nếu phần tử nhỏ nhất tồn tại, nó là duy nhất. Tương tự, phần tử lớn nhất nếu tồn tại cũng là duy nhất. Nhưng có thể có nhiều phần tử tối tiểu hoặc nhiều phần tử tối đại.
 
-Nhưng:
+Ví dụ, xét tập \(A=\{2,3,6\}\) với quan hệ chia hết:
 
-$$
-(1,3)\npreceq(2,2),
-$$
+- 2 và 3 là các phần tử tối tiểu.
+- 6 là phần tử tối đại và cũng là phần tử lớn nhất vì \(2\mid6\), \(3\mid6\), \(6\mid6\).
+- Không có phần tử nhỏ nhất: 2 không chia hết 3 và 3 không chia hết 2.
 
-vì $3\nleq2$, và:
+Do đó, “tối tiểu” không đồng nghĩa với “nhỏ nhất”. Phần tử nhỏ nhất phải so sánh được và đứng trước mọi phần tử khác; phần tử tối tiểu chỉ không có phần tử nào nằm dưới nó.
 
-$$
-(2,2)\npreceq(1,3),
-$$
+## 9. Tích thứ tự và thứ tự từ điển
 
-vì $2\nleq1$.
+Khi mỗi đối tượng có nhiều thành phần, có thể định nghĩa thứ tự trên các bộ theo nhiều cách.
 
-Hai cấu hình tài nguyên có thể hơn kém nhau ở những thành phần khác nhau. Một quan hệ theo từng tiêu chí không tự cho một phương án đứng trước phương án kia.
+### Thứ tự tích (componentwise order)
 
-### 7.2. Thứ tự từ điển là một lựa chọn khác
+Nếu \(A\) và \(B\) có các thứ tự \(\preceq_A\), \(\preceq_B\), định nghĩa trên tích:
 
-Có thể quy định ưu tiên tọa độ thứ nhất:
+\[
+(a_1,b_1)\preceq(a_2,b_2)
+\]
 
-$$
-(a_1,a_2)\preceq_{lex}(b_1,b_2)
-$$
+khi và chỉ khi:
 
-khi:
+\[
+a_1\preceq_A a_2\land b_1\preceq_B b_2
+\]
 
-$$
-a_1<b_1
-\quad\text{hoặc}\quad
-(a_1=b_1\land a_2\le b_2).
-$$
+Ví dụ trên \(\mathbb{N}_0^2\):
 
-Với các tọa độ có thứ tự toàn phần, quy tắc này tạo thứ tự toàn phần trên các cặp.
+\[
+(1,2)\preceq(3,4)
+\]
 
-Theo thứ tự từ điển:
+vì \(1\le3\) và \(2\le4\). Nhưng \((1,3)\) và \((2,2)\) không so sánh được: thành phần đầu tăng từ 1 lên 2, còn thành phần thứ hai giảm từ 3 xuống 2.
 
-$$
-(1,3)\prec_{lex}(2,2).
-$$
+Ngay cả khi từng trục có thứ tự toàn phần, thứ tự tích thường chỉ là thứ tự bộ phận.
 
-Đó là kết quả của việc thêm ưu tiên cho tọa độ đầu. Nó không chứng minh hai cặp vốn so sánh được theo thứ tự từng tọa độ. Hai quan hệ trả lời hai yêu cầu khác nhau.
+### Thứ tự từ điển
 
-## 8. Một phép xếp hạng có hòa chưa chắc là thứ tự bộ phận
+Với các bộ có cùng số thành phần, thứ tự từ điển so sánh thành phần đầu tiên khác nhau. Trên \(\mathbb{N}_0^2\):
 
-Trên tập chuỗi, định nghĩa:
+\[
+(1,3)<_{\mathrm{lex}}(2,2)
+\]
 
-$$
-s\preceq t\quad\leftrightarrow\quad len(s)\le len(t).
-$$
+vì thành phần thứ nhất \(1<2\), không cần xét thành phần thứ hai.
 
-Quan hệ phản xạ, bắc cầu và mọi cặp đều so sánh được theo độ dài.
+Nếu các thành phần được lấy từ tập có thứ tự toàn phần, thứ tự từ điển cũng là thứ tự toàn phần. Vì vậy, thứ tự tích và thứ tự từ điển có thể tạo ra kết quả khác nhau trên cùng một tập bộ.
 
-Nhưng hai chuỗi khác nhau như `"ab"` và `"cd"` có cùng độ dài, nên:
+## 10. Ứng dụng trong khoa học máy tính
 
-$$
-\texttt{"ab"}\preceq\texttt{"cd"},
-\qquad
-\texttt{"cd"}\preceq\texttt{"ab"},
-$$
+### Phụ thuộc công việc và sắp xếp tô pô
 
-trong khi chúng không bằng nhau.
+Giả sử \(a\preceq b\) nghĩa là công việc \(a\) phải hoàn thành trước hoặc cùng thời điểm với công việc \(b\). Nếu quan hệ phụ thuộc không có chu trình và được mô hình hóa bằng một thứ tự bộ phận, có thể tồn tại nhiều công việc độc lập không so sánh được.
 
-Vì vậy quan hệ không phản đối xứng trên tập các chuỗi, nên không phải thứ tự bộ phận hay thứ tự toàn phần theo định nghĩa trong bài.
+Một **thứ tự tô pô** là một cách liệt kê các đỉnh của đồ thị có hướng không chu trình sao cho mọi cạnh \(u\to v\) đều đặt \(u\) trước \(v\). Nó tạo ra một thứ tự toàn phần phù hợp với các ràng buộc bộ phận ban đầu.
 
-Một quan hệ phản xạ và bắc cầu được gọi là **tiền thứ tự**. Nếu thêm khả năng so sánh mọi cặp, nó là tiền thứ tự toàn phần.
+Ví dụ, nếu:
 
-### Hai cách mô hình hóa tùy yêu cầu
+- Công việc A phải xong trước C.
+- Công việc B phải xong trước C.
+- A và B độc lập.
 
-- Nếu chỉ quan tâm độ dài, có thể gom các chuỗi cùng độ dài thành các lớp rồi sắp thứ tự các lớp.
-- Nếu cần một thứ tự xác định giữa các đối tượng riêng biệt, có thể thêm quy tắc phụ phù hợp, chẳng hạn so từ điển khi bằng độ dài.
+Ta có thể xử lý A trước B hoặc B trước A, miễn cả hai đều trước C. Thứ tự toàn phần được chọn là một cách mở rộng thứ tự bộ phận.
 
-Trong dữ liệu có điểm số, hai bản ghi bằng điểm chưa nhất thiết là cùng bản ghi. Phải giữ rõ tiêu chuẩn bằng nhau của đối tượng thay vì đồng nhất nó với kết quả “hòa” của một tiêu chí.
+Nếu đồ thị phụ thuộc có chu trình, không tồn tại thứ tự tô pô thỏa tất cả cạnh. Chu trình thể hiện mâu thuẫn kiểu “A trước B, B trước C, C trước A”.
 
-## 9. Thứ tự nghiêm ngặt và không nghiêm ngặt
+### Sắp xếp và ưu tiên
 
-Định nghĩa thứ tự bộ phận trong bài dùng dạng không nghiêm ngặt, giống $\le$.
+Một danh sách đã sắp xếp thường dựa trên thứ tự toàn phần để có thể xác định phần tử đứng trước hoặc sau trong mọi cặp. Nhưng trong hệ thống có nhiều tiêu chí độc lập, thứ tự bộ phận phản ánh đúng hơn cấu trúc yêu cầu.
 
-Từ $\preceq$, định nghĩa:
+Ví dụ, hai yêu cầu có thể lần lượt quan trọng hơn theo mức độ khẩn cấp và mức độ ảnh hưởng. Nếu một yêu cầu khẩn cấp hơn nhưng ảnh hưởng thấp hơn, còn yêu cầu kia ít khẩn cấp hơn nhưng ảnh hưởng cao hơn, có thể không có yêu cầu nào trội hơn yêu cầu còn lại theo thứ tự tích.
 
-$$
-x\prec y
-\quad\leftrightarrow\quad
-x\preceq y\land x\ne y.
-$$
+### Phân quyền và kế thừa
 
-Quan hệ $\prec$ là thứ tự bộ phận nghiêm ngặt:
+Quan hệ “vai trò \(r_1\) có quyền không ít hơn vai trò \(r_2\)” có thể được mô hình hóa bằng quan hệ bao hàm giữa các tập quyền:
 
-- Không có $x\prec x$.
-- Nếu $x\prec y$ và $y\prec z$ thì $x\prec z$.
+\[
+r_1\preceq r_2\quad\Longleftrightarrow\quad
+Permissions(r_1)\subseteq Permissions(r_2)
+\]
 
-Để thấy bắc cầu, từ hai giả thiết có $x\preceq z$. Nếu $x=z$, ta có cả $x\preceq y$ và $y\preceq x$, nên phản đối xứng buộc $x=y$, trái với $x\prec y$. Vậy $x\ne z$.
+Hai vai trò có thể có các quyền khác nhau và không bao hàm nhau. Khi đó chúng không so sánh được theo quan hệ này. Việc ép tất cả vai trò vào một thứ tự tuyến tính có thể che khuất sự khác biệt về quyền.
 
-Ngược lại, từ một quan hệ phi phản xạ và bắc cầu $\prec$, có thể tạo dạng không nghiêm ngặt bằng:
+### Phiên bản và trạng thái
 
-$$
-x\preceq y
-\quad\leftrightarrow\quad
-x=y\lor x\prec y.
-$$
+Các trạng thái cấu hình có thể được sắp theo quan hệ “chứa thông tin không ít hơn” hoặc “bao gồm các thay đổi đã có”. Một trạng thái có thể bổ sung một nhóm thông tin, trạng thái khác bổ sung nhóm khác; hai trạng thái không nhất thiết có thứ tự trước sau.
 
-Với thứ tự toàn phần, mọi cặp thỏa đúng một trong ba khả năng:
+Quan hệ thứ tự bộ phận giúp mô hình hóa sự phát triển của trạng thái mà không áp đặt một chuỗi tuyến tính giả tạo.
 
-$$
-x\prec y,\qquad x=y,\qquad y\prec x.
-$$
+## 11. Quy trình kiểm tra một quan hệ có phải thứ tự
 
-Khi đọc tài liệu hoặc mã mô hình, cần xác định ký hiệu đang dùng theo nghĩa nghiêm ngặt hay không nghiêm ngặt. Việc bỏ các cặp đường chéo không chỉ là đổi cách vẽ; nó làm thay đổi dạng quan hệ.
+Cho quan hệ \(R\) trên tập \(A\), hãy kiểm tra theo trình tự:
 
-## 10. Phụ thuộc tác vụ và thứ tự trước sau
+1. **Xác định đúng miền:** quan hệ đang xét trên số nguyên, số nguyên dương, tập con hay đối tượng nào khác?
+2. **Kiểm tra phản xạ:** với mọi \(a\in A\), có \(aRa\) không?
+3. **Kiểm tra phản đối xứng:** nếu \(aRb\) và \(bRa\), có buộc \(a=b\) không?
+4. **Kiểm tra bắc cầu:** từ \(aRb\) và \(bRc\), có suy ra \(aRc\) không?
+5. **Kết luận thứ tự bộ phận:** chỉ khi cả ba điều kiện trên đều đúng.
+6. **Kiểm tra so sánh được:** với mọi \(a,b\in A\), có ít nhất một trong \(aRb\) hoặc \(bRa\) không?
+7. **Kết luận thứ tự toàn phần:** chỉ khi quan hệ đã là thứ tự bộ phận và mọi cặp đều so sánh được.
 
-Cho một đồ thị tác vụ hữu hạn không có chu trình. Trong phần này, cạnh trực tiếp đi theo hướng trước sau:
+Nếu một tính chất sai, hãy đưa ra cặp hoặc bộ ba cụ thể làm phản ví dụ. Một phản ví dụ đủ để bác bỏ tính chất tương ứng.
 
-$$
-D(x,y):\quad x\text{ là tiên quyết trực tiếp của }y.
-$$
+## 12. Những lỗi thường gặp
 
-Định nghĩa:
+- **Nhầm phản đối xứng với đối xứng:** phản đối xứng không yêu cầu \(aRb\) kéo theo \(bRa\); nó chỉ nói nếu cả hai chiều đúng thì \(a=b\).
+- **Quên kiểm tra miền:** một quan hệ có thể là thứ tự trên số nguyên dương nhưng không phải thứ tự trên toàn bộ số nguyên.
+- **Cho rằng mọi poset đều so sánh được mọi cặp:** đây là điều kiện bổ sung của thứ tự toàn phần.
+- **Nhầm thứ tự bộ phận với thứ tự nghiêm ngặt:** thứ tự bộ phận \(\preceq\) có tính phản xạ; thứ tự nghiêm ngặt \(\prec\) thì phi phản xạ.
+- **Nhầm tối tiểu với nhỏ nhất:** có thể có nhiều phần tử tối tiểu nhưng nhiều nhất một phần tử nhỏ nhất.
+- **Nhầm thứ tự tích với thứ tự từ điển:** thứ tự tích so sánh mọi thành phần; thứ tự từ điển dừng ở thành phần khác nhau đầu tiên.
+- **Tự tạo thứ tự giữa các phần tử độc lập:** hai phần tử không so sánh được không nhất thiết cần bị ép thành trước hoặc sau trong mô hình gốc.
+- **Không kiểm tra chu trình trong phụ thuộc:** một quan hệ phụ thuộc có chu trình không thể được sắp xếp tô pô.
 
-$$
-x\preceq_D y
-\quad\leftrightarrow\quad
-x=y\text{ hoặc có đường có hướng từ }x\text{ đến }y.
-$$
+## 13. Tự kiểm tra
 
-Tức:
+**Bài 1.** Quan hệ \(\le\) trên \(\mathbb{Z}\) là thứ tự bộ phận hay toàn phần?
 
-$$
-\preceq_D=D^*.
-$$
+Là thứ tự toàn phần: nó phản xạ, phản đối xứng, bắc cầu và mọi cặp số nguyên đều so sánh được.
 
-Quan hệ này:
+**Bài 2.** Quan hệ \(\subseteq\) trên \(\mathcal{P}(\{a,b\})\) có phải thứ tự toàn phần không?
 
-- Phản xạ nhờ đường đi 0 bước.
-- Bắc cầu nhờ ghép các đường đi.
-- Phản đối xứng vì hai đường ngược chiều giữa hai đỉnh khác nhau sẽ tạo chu trình.
+Không. Hai tập \(\{a\}\) và \(\{b\}\) không chứa nhau, nên không so sánh được. Quan hệ vẫn là thứ tự bộ phận.
 
-Vậy khả năng đi trước qua phụ thuộc tạo một thứ tự bộ phận.
+**Bài 3.** Quan hệ chia hết trên các số nguyên dương có phải thứ tự bộ phận không?
 
-### Cạnh trực tiếp chưa phải toàn bộ quan hệ thứ tự
+Có. Quan hệ này phản xạ, phản đối xứng và bắc cầu. Nó không phải thứ tự toàn phần vì 2 và 3 không chia hết cho nhau.
 
-Quan hệ cạnh trực tiếp thường thiếu phản xạ và thiếu các cặp suy ra qua nhiều bước. Để có thứ tự không nghiêm ngặt như trên, phải lấy đúng bao đóng.
+**Bài 4.** Trong poset \(\{2,3,6\}\) với quan hệ chia hết, phần tử nào tối tiểu và phần tử nào nhỏ nhất?
 
-Hai tác vụ không có đường đi theo cả hai hướng là không so sánh được bởi quan hệ phụ thuộc. Điều đó chỉ nói phụ thuộc không buộc thứ tự giữa chúng; các điều kiện tài nguyên hay thực thi khác cần được mô hình hóa riêng.
+2 và 3 là các phần tử tối tiểu. Không có phần tử nhỏ nhất vì không có phần tử nào trong tập chia hết cả 2 và 3.
 
-## 11. Xếp thành một hàng mà vẫn tôn trọng thứ tự bộ phận
+**Bài 5.** Thứ tự tích trên \(\mathbb{N}_0^2\) có so sánh được hai bộ \((1,3)\) và \((2,2)\) không?
 
-Một thứ tự toàn phần $\le_L$ trên cùng tập $A$ mở rộng $\preceq$ nếu:
+Không. \(1\le2\) đúng nhưng \(3\le2\) sai; chiều ngược lại cũng sai vì \(2\le1\) không đúng. Hai bộ không so sánh được theo thứ tự tích.
 
-$$
-x\preceq y\rightarrow x\le_L y.
-$$
+**Bài 6.** Vì sao có thể có nhiều thứ tự tô pô cho cùng một đồ thị phụ thuộc?
 
-Nó giữ mọi so sánh đã có và chọn thêm cách đặt các cặp trước đó không so sánh được.
+Vì các công việc độc lập không có ràng buộc trước sau. Có thể hoán đổi vị trí của chúng mà vẫn giữ mọi công việc tiền nhiệm đứng trước công việc phụ thuộc.
 
-Mọi poset hữu hạn đều có một mở rộng toàn phần. Có thể xây dựng bằng cách liên tục chọn một phần tử không có phần tử nhỏ hơn nghiêm ngặt nào còn lại, đặt nó tiếp theo rồi xóa khỏi tập chưa xử lý.
-
-Tại sao luôn chọn được? Nếu một tập con hữu hạn không rỗng không có phần tử như vậy, bắt đầu ở một phần tử rồi liên tục đi xuống sẽ phải gặp lại một phần tử. Điều này tạo chuỗi nghiêm ngặt quay về chính nó, trái với tính phi phản xạ và bắc cầu của thứ tự nghiêm ngặt.
-
-Với ví dụ tập quyền, hai thứ tự toàn phần hợp lệ là:
-
-```text
-∅, {read}, {write}, {read, write}
-```
-
-và:
-
-```text
-∅, {write}, {read}, {read, write}
-```
-
-Cả hai tôn trọng bao hàm. Việc một cách liệt kê đặt `read` trước `write` không làm xuất hiện quan hệ bao hàm giữa hai tập một phần tử.
-
-Trong đồ thị phụ thuộc hữu hạn, đây là ý tưởng của việc tạo một lịch tuyến tính tôn trọng các yêu cầu trước sau.
-
-## 12. Cách chứng minh hoặc bác bỏ các loại thứ tự
-
-Muốn chứng minh một quan hệ là thứ tự bộ phận, phải kiểm tra đủ ba tính chất. Muốn chứng minh toàn phần, kiểm tra thêm mọi cặp so sánh được.
-
-| Muốn bác bỏ | Nhân chứng cần tìm |
-|---|---|
-| Phản xạ | Một $x$ với $x\not\preceq x$ |
-| Phản đối xứng | Hai $x\ne y$ có cả $x\preceq y$ và $y\preceq x$ |
-| Bắc cầu | $x\preceq y$, $y\preceq z$ nhưng $x\not\preceq z$ |
-| Toàn phần của một poset | Hai phần tử không so sánh được |
-
-### Ví dụ thiếu bắc cầu
-
-Trên $A=\{1,2,3\}$, lấy mọi cặp đường chéo cùng hai cặp $(1,2),(2,3)$, nhưng không lấy $(1,3)$.
-
-Quan hệ phản xạ và phản đối xứng, nhưng không bắc cầu. Vì vậy chưa phải thứ tự bộ phận.
-
-### Miền hữu hạn và chi phí kiểm tra
-
-Với ma trận quan hệ trên $n$ phần tử:
-
-- Kiểm tra đường chéo cho phản xạ dùng $O(n)$ vị trí.
-- Kiểm tra phản đối xứng và khả năng so sánh dùng $O(n^2)$ cặp vị trí.
-- Kiểm tra trực tiếp bắc cầu theo mọi bộ ba dùng $O(n^3)$ lượt.
-
-Một vài cặp đúng không thay thế được các điều kiện phổ quát. Khi bác bỏ, chỉ một nhân chứng đúng kiểu đã đủ.
-
-## 13. Các trường hợp nhỏ
-
-Trên tập một phần tử, quan hệ đồng nhất là thứ tự toàn phần. Không có hai phần tử khác nhau để tạo cặp không so sánh được.
-
-Trên tập rỗng, quan hệ rỗng thỏa các định nghĩa phổ quát về phản xạ, phản đối xứng, bắc cầu và khả năng so sánh. Theo quy ước cho phép poset rỗng, nó cũng là một thứ tự toàn phần.
-
-Điều này không suy ra quan hệ rỗng trên một tập không rỗng là thứ tự bộ phận: khi đó nó thiếu các cặp đường chéo nên không phản xạ.
-
-Khi một tài liệu quy định tập nền phải không rỗng, cần giữ quy ước đó khi xét các trường hợp biên.
-
-## 14. Những lỗi thường gặp
-
-| Lỗi | Vấn đề | Cách sửa |
-|---|---|---|
-| Nghĩ thứ tự bộ phận phải có cặp không so sánh được | Toàn phần là trường hợp đặc biệt của bộ phận | Kiểm tra định nghĩa thay vì suy từ tên gọi |
-| Đồng nhất phản đối xứng với không đối xứng | Đây không phải hai khái niệm phủ định nhau | Dùng điều kiện hai chiều dẫn đến bằng nhau |
-| Có phản xạ và phản đối xứng rồi bỏ bắc cầu | Chuỗi so sánh có thể không nhất quán | Kiểm tra đủ bộ ba liên quan |
-| Coi mọi cách xếp hạng có hòa là thứ tự trên đối tượng | Hai đối tượng khác nhau có thể so được cả hai chiều | Xét tiền thứ tự, lớp tương đương hoặc quy tắc phụ |
-| Dùng quan hệ chia hết trên sai miền | Số đối nhau vi phạm phản đối xứng trên $\mathbb Z$ | Giữ miền số nguyên dương hoặc nêu mô hình khác |
-| Dùng cạnh trực tiếp như toàn bộ quan hệ trước sau | Thiếu các cặp phản xạ và bắc cầu | Định nghĩa bao đóng phù hợp |
-| Thứ tự tuyến tính được chọn làm thay đổi quan hệ gốc | Cặp không so sánh được chỉ được quyết định trong mở rộng | Phân biệt thứ tự bộ phận và lịch cụ thể |
-| Đổi thứ tự từng tọa độ thành từ điển mà không nêu ưu tiên | Đã đổi ý nghĩa so sánh | Ghi rõ tiêu chí và thứ tự ưu tiên |
-
-## 15. Bài tập tự kiểm tra
-
-### Bài 1: Bao hàm hai tập một phần tử
-
-Trên $\mathcal P(\{a,b\})$, hai phần tử $\{a\}$ và $\{b\}$ có so sánh được theo $\subseteq$ không?
-
-**Gợi ý đáp án:** không. Mỗi tập chứa một phần tử mà tập kia không chứa. Đây là nhân chứng thứ tự bao hàm không toàn phần.
-
-### Bài 2: Chia hết
-
-Trên số nguyên dương, 3 và 12 có so sánh được theo chia hết không? Còn 4 và 6?
-
-**Gợi ý đáp án:** 3 đứng trước 12 vì $3\mid12$. Hai số 4 và 6 không so sánh được vì không số nào chia hết số kia.
-
-### Bài 3: So sánh theo tọa độ
-
-Với thứ tự từng tọa độ trên $\mathbb N^2$, so sánh $(2,4)$ và $(3,5)$; sau đó so sánh $(2,5)$ và $(3,4)$.
-
-**Gợi ý đáp án:** $(2,4)\preceq(3,5)$. Hai cặp ở trường hợp sau không so sánh được vì mỗi cặp có một tọa độ lớn hơn cặp kia.
-
-### Bài 4: Cùng điểm nhưng khác bản ghi
-
-Quan hệ “điểm của bản ghi x không lớn hơn điểm của bản ghi y” có nhất thiết phản đối xứng trên tập các bản ghi không?
-
-**Gợi ý đáp án:** không. Hai bản ghi khác nhau cùng điểm làm cả hai chiều đúng. Cần phân biệt bằng điểm với bằng nhau của đối tượng.
-
-### Bài 5: Một lịch không tạo thêm phụ thuộc
-
-Hai tác vụ không có đường phụ thuộc theo cả hai hướng. Một lịch hợp lệ đặt A trước B. Có thể suy ra A là tiên quyết của B không?
-
-**Gợi ý đáp án:** không. Lịch đã chọn một thứ tự cho cặp chưa bị phụ thuộc ràng buộc. Nó không thêm sự thật phụ thuộc vào quan hệ ban đầu.
-
-## 16. Quy trình xác định một quan hệ thứ tự
-
-Có thể thực hiện theo thứ tự:
-
-1. Xác định tập nền và ý nghĩa $x\preceq y$.
-2. Kiểm tra phản xạ, phản đối xứng và bắc cầu.
-3. Nếu thiếu một tính chất, chỉ ra đúng nhân chứng thay vì gọi chung là thứ tự.
-4. Nếu đã là thứ tự bộ phận, kiểm tra mọi cặp có so sánh được không.
-5. Ghi rõ dạng nghiêm ngặt hoặc không nghiêm ngặt.
-6. Với mô hình thực tế, phân biệt quan hệ gốc với một cách liệt kê hoặc lịch được chọn thêm.
-
-Thứ tự bộ phận giữ những so sánh có căn cứ mà không buộc mọi đối tượng phải xếp trên một hàng. Thứ tự toàn phần bổ sung khả năng so sánh mọi cặp. Việc chọn đúng loại thứ tự giúp mô tả chính xác bao hàm, phụ thuộc và những tiêu chí hơn kém trong hệ thống.
+Quan hệ thứ tự bộ phận mô tả các ràng buộc so sánh thực sự giữa đối tượng; thứ tự toàn phần bổ sung khả năng so sánh cho mọi cặp. Phân biệt hai loại thứ tự giúp mô hình hóa đúng các quan hệ phụ thuộc và phân cấp, đồng thời hỗ trợ sắp xếp, phân tích đồ thị và thiết kế hệ thống có nhiều tiêu chí.

@@ -1,534 +1,464 @@
 # Dạng chuẩn hội, dạng chuẩn tuyển và chuyển đổi công thức
 
-Cùng một điều kiện logic có thể được viết bằng nhiều công thức tương đương. Một số cách viết làm rõ những yêu cầu phải cùng được đáp ứng; một số cách viết làm rõ những trường hợp đủ để điều kiện thành công. Hai dạng thường dùng là **dạng chuẩn hội** và **dạng chuẩn tuyển**.
+Trong chương **Logic mệnh đề**, bài học này trình bày hai cách chuẩn hóa công thức logic thường dùng: dạng chuẩn hội (CNF) và dạng chuẩn tuyển (DNF). Người học sẽ nhận diện cấu trúc của từng dạng, chuyển đổi công thức bằng các luật tương đương, xây dựng dạng chuẩn từ bảng chân trị và hiểu vì sao các dạng này hữu ích trong mô hình hóa cũng như kiểm tra tính đúng đắn của chương trình.
 
-Trong khoa học máy tính, các dạng này giúp tổ chức bộ ràng buộc, kiểm tra tính thỏa được, so sánh điều kiện và chuẩn bị dữ liệu cho các phương pháp xử lý logic. Chuyển về dạng chuẩn là một bài toán về cấu trúc công thức; nó không đồng nghĩa đã tối giản công thức hoặc đã giải xong bài toán thỏa được.
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc; đồng thời rèn khả năng lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. CNF và DNF giúp biểu diễn một điều kiện logic theo cấu trúc có quy tắc, từ đó thuận tiện cho suy luận, thiết kế mạch số, đặc tả điều kiện và bài toán thỏa mãn logic.
 
-Bài học thuộc chương **Logic mệnh đề**, trình bày định nghĩa, quy trình chuyển đổi bằng tương đương logic, cách xây dựng từ bảng chân lý và những giới hạn cần chú ý khi công thức lớn.
+Sau bài học, người học có thể:
 
-## 1. Literal, mệnh đề tuyển và hạng hội
+- Phân biệt literal, clause, term, CNF và DNF.
+- Nhận diện một công thức đã ở dạng chuẩn hội hoặc dạng chuẩn tuyển.
+- Dùng các luật tương đương để loại bỏ kéo theo, tương đương, đẩy phủ định vào trong và phân phối phép hội/tuyển.
+- Chuyển một công thức sang CNF hoặc DNF mà vẫn giữ nguyên giá trị chân lý.
+- Xây dựng dạng chuẩn tắc từ các hàng của bảng chân trị.
+- Hiểu sự khác nhau giữa tương đương logic và chỉ tương đương về tính thỏa mãn trong một số phép biến đổi phục vụ SAT.
 
-### 1.1. Literal là đơn vị cơ bản
+## 1. Ôn lại các phép nối logic
 
-Một **literal** là một biến mệnh đề hoặc phủ định trực tiếp của một biến mệnh đề:
+Một công thức logic mệnh đề được xây dựng từ các biến mệnh đề và các phép nối logic. Trong bài này, ta dùng các ký hiệu:
 
-```text
-p, q, r, ¬p, ¬q, ¬r
-```
-
-Ví dụ:
-
-| Cách viết | Là literal? | Lý do |
+| Ký hiệu | Tên gọi | Ý nghĩa |
 |---|---|---|
-| p | Có | Một biến mệnh đề |
-| ¬p | Có | Phủ định trực tiếp một biến |
-| p ∨ q | Không | Có phép nối giữa hai literal |
-| ¬(p ∨ q) | Không | Phủ định một công thức ghép |
-| ¬¬p | Chưa ở dạng literal như đang viết | Có thể rút gọn tương đương thành p |
+| `¬P` | Phủ định | Đúng khi `P` sai |
+| `P ∧ Q` | Hội (AND) | Đúng khi cả `P` và `Q` đều đúng |
+| `P ∨ Q` | Tuyển (OR) | Đúng khi ít nhất một trong `P`, `Q` đúng |
+| `P → Q` | Kéo theo | Sai khi `P` đúng và `Q` sai |
+| `P ↔ Q` | Tương đương | Đúng khi `P` và `Q` có cùng giá trị chân lý |
 
-Khi xét công thức có đúng dạng chuẩn hay chưa, ta nhìn cấu trúc hiện tại. Một công thức có thể dễ chuyển thành dạng chuẩn nhưng chưa có dạng đó ở cách viết ban đầu.
+Ký hiệu `⊤` biểu thị chân lý (đúng), còn `⊥` biểu thị mâu thuẫn (sai). Khi không có dấu ngoặc, cần tuân thủ quy ước ưu tiên phép nối; để tránh mơ hồ, nên đặt ngoặc rõ ràng trong các công thức nhiều tầng.
 
-### 1.2. Mệnh đề tuyển và hạng hội
+Một **phép gán chân trị** gán mỗi biến mệnh đề một trong hai giá trị `0` (sai) hoặc `1` (đúng). Giá trị của công thức được xác định từ phép gán và ngữ nghĩa của các phép nối. Hai công thức `F` và `G` **tương đương logic**, ký hiệu `F ≡ G`, nếu chúng có cùng giá trị chân lý với mọi phép gán cho các biến xuất hiện trong hai công thức.
 
-Một **mệnh đề tuyển**, hay clause, là phép “hoặc” của các literal:
+## 2. Literal, clause và term
 
-```text
-p ∨ ¬q ∨ r
-```
+Ba khái niệm này là nền tảng để mô tả CNF và DNF.
 
-Một **hạng hội**, hay term, là phép “và” của các literal:
+- **Literal (hạng tử nguyên tử):** một biến mệnh đề `p` hoặc phủ định của biến đó `¬p`.
+- **Clause (mệnh đề tuyển):** phép tuyển của một hoặc nhiều literal, ví dụ `p ∨ ¬q ∨ r`.
+- **Term (hạng tử hội):** phép hội của một hoặc nhiều literal, ví dụ `p ∧ ¬q ∧ r`.
 
-```text
-p ∧ ¬q ∧ r
-```
+Một literal đơn có thể được xem đồng thời là clause một literal và term một literal. Trong ngữ cảnh này, “term” chỉ một thành phần hội trong DNF, không phải một số hạng số học.
 
-Một literal đơn lẻ có thể được xem vừa là mệnh đề tuyển một literal, vừa là hạng hội một literal. Chẳng hạn p không cần thêm phép nối giả tạo để được đưa vào các định nghĩa bên dưới.
+Ví dụ với công thức:
 
-Trong bài, các mệnh đề tuyển hoặc hạng hội ban đầu có thể chứa literal lặp hay một cặp đối lập. Ta sẽ xử lý chúng bằng các quy tắc rút gọn sau khi xác định cấu trúc.
+\[
+(p \lor \neg q) \land (r \lor s \lor \neg t)
+\]
 
-## 2. Dạng chuẩn hội: hội của các tuyển
+ta có hai clause: `(p ∨ ¬q)` và `(r ∨ s ∨ ¬t)`. Hai clause được nối với nhau bằng phép hội.
 
-Một công thức ở **dạng chuẩn hội**, viết tắt CNF từ Conjunctive Normal Form, nếu nó là phép hội của các mệnh đề tuyển:
+Với công thức:
 
-```text
-C₁ ∧ C₂ ∧ ... ∧ C_k
-```
+\[
+(p \land \neg q) \lor (r \land s)
+\]
 
-Mỗi `C_i` là một phép tuyển các literal.
+ta có hai term: `(p ∧ ¬q)` và `(r ∧ s)`. Hai term được nối với nhau bằng phép tuyển.
 
-Ví dụ:
+## 3. Dạng chuẩn hội (CNF)
 
-```text
-(p ∨ ¬q) ∧ (r ∨ q ∨ ¬s) ∧ p
-```
+**Dạng chuẩn hội** (*Conjunctive Normal Form*, viết tắt CNF) là một công thức có cấu trúc phép hội của các clause; mỗi clause là phép tuyển của các literal.
 
-Công thức có ba mệnh đề tuyển. Mệnh đề cuối chỉ có một literal p.
+Dạng tổng quát:
 
-Cách đọc CNF:
+\[
+C_1 \land C_2 \land \cdots \land C_m,
+\]
 
-> Phải thỏa mọi mệnh đề tuyển; trong mỗi mệnh đề tuyển, chỉ cần ít nhất một literal đúng.
+trong đó mỗi clause có dạng:
 
-Ví dụ trên đòi hỏi:
+\[
+C_i = (\ell_{i1} \lor \ell_{i2} \lor \cdots \lor \ell_{ik_i}),
+\]
 
-- p hoặc ¬q đúng.
-- r hoặc q hoặc ¬s đúng.
-- p đúng.
+và mỗi `ℓ` là một literal. Ví dụ:
 
-Không được chọn một mệnh đề tuyển đúng rồi bỏ qua các mệnh đề còn lại, vì phép nối bên ngoài là “và”.
+\[
+(p \lor q \lor \neg r)
+\land (\neg p \lor s)
+\land (q \lor \neg s).
+\]
 
-### 2.1. Một phép tuyển đơn cũng là CNF
+Một công thức CNF đúng khi mọi clause đều đúng. Mỗi clause chỉ cần ít nhất một literal đúng; do đó toàn bộ công thức là hội của các điều kiện tuyển.
 
-```text
-p ∨ q ∨ ¬r
-```
+Trong CNF, phủ định chỉ xuất hiện trực tiếp trước biến mệnh đề, không phủ định cả một biểu thức phức tạp. Ví dụ `¬(p ∧ q)` chưa phải CNF theo định nghĩa cấu trúc này; công thức tương đương `¬p ∨ ¬q` là một clause và đã ở CNF.
 
-là CNF có một mệnh đề tuyển. Tương tự, một phép hội toàn các literal như `p ∧ q` là CNF gồm hai mệnh đề tuyển một literal.
+## 4. Dạng chuẩn tuyển (DNF)
 
-Định nghĩa không yêu cầu mỗi mệnh đề tuyển có cùng số literal, cũng không yêu cầu mọi biến phải xuất hiện trong từng mệnh đề.
+**Dạng chuẩn tuyển** (*Disjunctive Normal Form*, viết tắt DNF) là một công thức có cấu trúc phép tuyển của các term; mỗi term là phép hội của các literal.
 
-## 3. Dạng chuẩn tuyển: tuyển của các hội
+Dạng tổng quát:
 
-Một công thức ở **dạng chuẩn tuyển**, viết tắt DNF từ Disjunctive Normal Form, nếu nó là phép tuyển của các hạng hội:
+\[
+T_1 \lor T_2 \lor \cdots \lor T_n,
+\]
 
-```text
-T₁ ∨ T₂ ∨ ... ∨ T_m
-```
+trong đó mỗi term có dạng:
 
-Mỗi `T_i` là một phép hội các literal.
-
-Ví dụ:
-
-```text
-(p ∧ q) ∨ (¬p ∧ r) ∨ ¬s
-```
-
-Cách đọc DNF:
-
-> Chỉ cần ít nhất một hạng hội đúng; để một hạng hội đúng, mọi literal bên trong nó phải đúng.
-
-DNF liệt kê các trường hợp đủ làm toàn bộ công thức đúng. CNF liệt kê các yêu cầu mà mọi phương án đúng đều phải đáp ứng.
-
-### 3.1. Dạng chuẩn không nhất thiết là duy nhất
+\[
+T_i = (\ell_{i1} \land \ell_{i2} \land \cdots \land \ell_{ik_i}).
+\]
 
 Ví dụ:
 
-```text
-p
-p ∨ (p ∧ q)
-```
+\[
+(p \land \neg q)
+\lor (r \land s \land \neg t)
+\lor (\neg p \land q).
+\]
 
-đều là DNF và tương đương với nhau. Dạng thứ hai dài hơn nhưng vẫn thỏa cấu trúc định nghĩa.
+Một công thức DNF đúng khi có ít nhất một term đúng. Mỗi term là hội của các điều kiện, nên tất cả literal trong term đó phải đúng cùng lúc.
 
-Tương tự, `p ∧ (p ∨ q)` là một CNF tương đương p. “Đã ở dạng chuẩn” không có nghĩa “không thể rút gọn thêm”.
+Tương tự CNF, phủ định trong DNF chỉ xuất hiện trực tiếp trước biến. Công thức `¬(p ∨ q)` chưa ở DNF, nhưng công thức tương đương `¬p ∧ ¬q` là một term và đã ở DNF.
 
-### 3.2. Có công thức thuộc cả hai dạng
+## 5. So sánh CNF và DNF
 
-Một literal p là cả CNF và DNF. `p ∨ q` là CNF có một mệnh đề tuyển, đồng thời là DNF có hai hạng hội đơn. `p ∧ q` cũng thuộc cả hai theo cách nhóm tương ứng.
+| Tiêu chí | CNF | DNF |
+|---|---|---|
+| Cấu trúc ngoài cùng | Phép hội (`∧`) | Phép tuyển (`∨`) |
+| Thành phần bên trong | Clause, mỗi clause là phép tuyển literal | Term, mỗi term là phép hội literal |
+| Điều kiện để công thức đúng | Mọi clause đều đúng | Có ít nhất một term đúng |
+| Cách nhìn trực giác | Tất cả các ràng buộc đều phải thỏa | Chỉ cần một phương án điều kiện thỏa |
+| Ứng dụng thường gặp | SAT solver, ràng buộc và mạch logic | Liệt kê các trường hợp làm công thức đúng, mô tả nhánh điều kiện |
 
-Vì vậy, không nên coi nhãn CNF và DNF là hai nhóm luôn tách rời.
+Ví dụ cùng một điều kiện có thể biểu diễn ở cả hai dạng:
 
-## 4. Những tương đương cần dùng khi chuyển đổi
+\[
+(p \land \neg r) \lor (q \land \neg r)
+\]
 
-Ta dùng `≡` để chỉ hai công thức có cùng giá trị chân lý trên mọi phép gán.
+là DNF; theo luật phân phối, công thức tương đương là:
 
-### 4.1. Loại kéo theo và tương đương hai chiều
+\[
+(p \lor q) \land \neg r,
+\]
 
-```text
-A ⇒ B ≡ ¬A ∨ B
+là CNF.
 
-A ⇔ B ≡ (¬A ∨ B) ∧ (¬B ∨ A)
-```
+CNF và DNF là hai cấu trúc khác nhau, nhưng một công thức mệnh đề bất kỳ đều có thể được chuyển sang một công thức CNF tương đương và một công thức DNF tương đương. Các công thức tương đương có thể khác nhau đáng kể về số lượng literal và kích thước.
 
-Ở đây A và B có thể là công thức ghép. Nếu xuất hiện trong nhiều vị trí, phải giữ nguyên ý nghĩa của chúng ở từng lần thay thế.
+## 6. Các luật tương đương dùng khi chuyển đổi
 
-Cũng có thể dùng:
+Chuyển đổi công thức phải bảo toàn giá trị chân lý. Ta dùng các luật tương đương sau.
 
-```text
-A ⇔ B ≡ (A ∧ B) ∨ (¬A ∧ ¬B)
-```
+### 6.1. Khử kéo theo và tương đương
 
-Hai lựa chọn tương đương nhưng có thể phù hợp với đích CNF hoặc DNF khác nhau.
+Kéo theo có thể được thay bằng phủ định và tuyển:
 
-### 4.2. Đẩy phủ định vào đến biến
+\[
+P \to Q \equiv \neg P \lor Q.
+\]
 
-```text
-¬¬A ≡ A
-¬(A ∧ B) ≡ ¬A ∨ ¬B
-¬(A ∨ B) ≡ ¬A ∧ ¬B
-```
+Tương đương có thể được thay bằng hai chiều kéo theo:
 
-Hai công thức cuối là các quy tắc De Morgan. Khi đi qua dấu phủ định, “và” và “hoặc” đổi cho nhau, đồng thời mỗi thành phần cũng bị phủ định.
+\[
+P \leftrightarrow Q
+\equiv (P \to Q) \land (Q \to P)
+\]
 
-Sau bước này, phủ định chỉ đứng ngay trước biến mệnh đề. Công thức có cấu trúc đó thường được gọi là **dạng chuẩn phủ định**, NNF. NNF là một bước trung gian hữu ích nhưng chưa chắc đã là CNF hay DNF.
+hay:
 
-### 4.3. Phân phối đúng hướng
+\[
+(\neg P \lor Q) \land (\neg Q \lor P).
+\]
 
-Để tạo CNF, dùng phép tuyển phân phối qua phép hội:
+Một biểu diễn khác của tương đương là:
 
-```text
-A ∨ (B ∧ C) ≡ (A ∨ B) ∧ (A ∨ C)
-```
+\[
+(P \land Q) \lor (\neg P \land \neg Q).
+\]
 
-Để tạo DNF, dùng phép hội phân phối qua phép tuyển:
+Sau bước này, công thức chỉ còn các phép `¬`, `∧`, `∨`.
 
-```text
-A ∧ (B ∨ C) ≡ (A ∧ B) ∨ (A ∧ C)
-```
+### 6.2. Luật De Morgan và phủ định kép
 
-Nhờ giao hoán, có thể áp dụng khi phần ghép ở bên trái thay vì bên phải. Nhờ kết hợp, có thể bỏ bớt dấu ngoặc giữa các phép nối cùng loại.
+Để đưa phủ định vào sát biến, dùng:
 
-Không được đổi tùy ý:
+\[
+\neg(P \land Q) \equiv \neg P \lor \neg Q,
+\]
 
-```text
-A ∨ (B ∧ C)
-```
+\[
+\neg(P \lor Q) \equiv \neg P \land \neg Q,
+\]
 
-thành `(A ∨ B) ∧ C`. Phần A phải được kết hợp với cả B lẫn C trong bước phân phối đúng.
+\[
+\neg(\neg P) \equiv P.
+\]
 
-## 5. Một quy trình chuyển đổi có thể dùng lại
+Ví dụ:
 
-1. **Xác định công thức và dấu ngoặc.** Phải biết phép nối nào là phép nối ngoài cùng.
-2. **Loại `⇒` và `⇔`.** Đưa về các phép `¬`, `∧`, `∨`.
-3. **Đẩy phủ định xuống literal.** Dùng De Morgan và phủ định kép.
-4. **Chọn đích CNF hoặc DNF.** Dùng đúng hướng phân phối cho đích đó.
-5. **Nhóm lại và rút gọn.** Loại lặp, hằng đúng/hằng sai và phần bị hấp thụ khi có thể.
-6. **Kiểm tra tương đương.** Với công thức nhỏ, so bảng chân lý hoặc tìm một phép gán làm hai công thức khác nhau.
+\[
+\neg(p \land (q \lor \neg r))
+\equiv \neg p \lor \neg(q \lor \neg r)
+\equiv \neg p \lor (\neg q \land r).
+\]
 
-Viết mỗi bước là một tương đương giúp theo dõi tính đúng đắn. Chỉ chứng minh công thức trước suy ra công thức sau chưa đủ để kết luận chúng có cùng tập mô hình.
+Kết quả chỉ còn phủ định trước các biến. Dạng trung gian này gọi là **dạng chuẩn phủ định** (*Negation Normal Form*, NNF).
 
-## 6. Ví dụ chuyển một công thức sang cả hai dạng
+### 6.3. Luật phân phối
 
-Xét:
+Để chuyển sang CNF, ta cần phân phối phép tuyển qua phép hội:
 
-```text
-F = ¬(p ⇒ q) ∨ (r ∧ s)
-```
+\[
+P \lor (Q \land R)
+\equiv (P \lor Q) \land (P \lor R).
+\]
 
-### 6.1. Loại kéo theo và đẩy phủ định
+Để chuyển sang DNF, ta phân phối phép hội qua phép tuyển:
 
-```text
-F ≡ ¬(¬p ∨ q) ∨ (r ∧ s)
-  ≡ (p ∧ ¬q) ∨ (r ∧ s)
-```
+\[
+P \land (Q \lor R)
+\equiv (P \land Q) \lor (P \land R).
+\]
 
-Kết quả đã là DNF: tuyển của hai hạng hội.
+Các luật phân phối có thể áp dụng lặp lại với các biểu thức con phức tạp, không chỉ với biến đơn.
 
-Cách đọc:
+### 6.4. Các luật rút gọn thường dùng
 
-```text
-Hoặc p đúng và q sai,
-hoặc r đúng và s đúng.
-```
+Sau khi phân phối, công thức có thể chứa phần dư thừa. Các luật sau giúp đơn giản hóa:
 
-Hai trường hợp có thể đồng thời xảy ra; phép “hoặc” ở đây không loại trường hợp cả hai hạng cùng đúng.
+| Luật | Phép hội | Phép tuyển |
+|---|---|---|
+| Lũy đẳng | `P ∧ P ≡ P` | `P ∨ P ≡ P` |
+| Phần tử trung hòa | `P ∧ ⊤ ≡ P` | `P ∨ ⊥ ≡ P` |
+| Phần tử hấp thụ | `P ∧ ⊥ ≡ ⊥` | `P ∨ ⊤ ≡ ⊤` |
+| Bù | `P ∧ ¬P ≡ ⊥` | `P ∨ ¬P ≡ ⊤` |
+| Hấp thụ | `P ∧ (P ∨ Q) ≡ P` | `P ∨ (P ∧ Q) ≡ P` |
 
-### 6.2. Phân phối để tạo CNF
+Tính giao hoán và kết hợp cũng cho phép đổi thứ tự hoặc nhóm lại các thành phần mà không đổi giá trị chân lý. Khi rút gọn, phải áp dụng luật tương đương; không được tự ý bỏ một literal hay clause chỉ vì chúng “có vẻ không cần thiết”.
 
-Từ DNF vừa có:
+## 7. Quy trình chuyển công thức sang CNF
 
-```text
-(p ∧ ¬q) ∨ (r ∧ s)
-```
+Một quy trình tổng quát để đưa công thức về CNF:
 
-phân phối với r và s:
+1. **Loại bỏ `→` và `↔`:** thay chúng bằng `¬`, `∧`, `∨` theo các luật tương đương.
+2. **Đưa về NNF:** dùng De Morgan và phủ định kép để mọi dấu phủ định chỉ đứng trước biến.
+3. **Phân phối `∨` qua `∧`:** áp dụng `P ∨ (Q ∧ R) ≡ (P ∨ Q) ∧ (P ∨ R)` cho đến khi biểu thức trở thành hội của các clause.
+4. **Rút gọn:** loại literal trùng trong clause, clause trùng và các phần dư thừa nếu có thể chứng minh tương đương.
+5. **Kiểm tra cấu trúc:** xác nhận công thức ngoài cùng là `∧` của các biểu thức chỉ gồm `∨` và literal.
 
-```text
-≡ [(p ∧ ¬q) ∨ r] ∧ [(p ∧ ¬q) ∨ s]
-```
-
-Tiếp tục phân phối từng ngoặc:
-
-```text
-≡ (p ∨ r) ∧ (¬q ∨ r) ∧ (p ∨ s) ∧ (¬q ∨ s)
-```
-
-Đây là CNF có bốn mệnh đề tuyển.
-
-Hai dạng nhìn khác nhau nhưng cùng đúng trên chính những phép gán làm công thức gốc đúng. Chẳng hạn p đúng, q sai làm hạng thứ nhất của DNF đúng, đồng thời cũng làm đủ bốn mệnh đề của CNF đúng bất kể r và s.
-
-### 6.3. Vì sao có bốn mệnh đề?
-
-Ta có hai literal trong hạng thứ nhất và hai literal trong hạng thứ hai. Phân phối tạo các tổ hợp lấy một literal từ mỗi hạng:
-
-```text
-p với r
-¬q với r
-p với s
-¬q với s
-```
-
-Việc công thức dài hơn sau chuyển đổi là bình thường. Một dạng thuận tiện cho cách xử lý này có thể dài hơn dạng thuận tiện cho cách xử lý khác.
-
-## 7. Ví dụ chuyển từ CNF sang DNF
+### Ví dụ: chuyển một công thức sang CNF
 
 Xét:
 
-```text
-G = (p ∨ q) ∧ (¬p ∨ r)
-```
+\[
+F = \neg(p \to q) \lor (r \land s).
+\]
 
-Đây đã là CNF. Để tạo DNF, phân phối:
+**Bước 1 — Khử kéo theo.** Vì `p → q ≡ ¬p ∨ q`, ta có:
 
-```text
-G ≡ (p ∧ ¬p) ∨ (p ∧ r) ∨ (q ∧ ¬p) ∨ (q ∧ r)
-```
+\[
+F \equiv \neg(\neg p \lor q) \lor (r \land s).
+\]
 
-Hạng `p ∧ ¬p` luôn sai, nên loại khỏi phép tuyển:
+**Bước 2 — Đưa phủ định vào trong.** Theo De Morgan và phủ định kép:
 
-```text
-G ≡ (p ∧ r) ∨ (¬p ∧ q) ∨ (q ∧ r)
-```
+\[
+F \equiv (p \land \neg q) \lor (r \land s).
+\]
 
-Kết quả là một DNF hợp lệ. Chưa cần tìm dạng ngắn nhất để hoàn thành yêu cầu chuyển đổi.
+**Bước 3 — Phân phối tuyển qua hội.** Phân phối lần lượt hai thành phần của term thứ nhất:
 
-Một phép gán làm G đúng phải thỏa cả hai ngoặc của CNF. Trong DNF, nó phải rơi vào ít nhất một trong những trường hợp hạng hội đã liệt kê. Hai cách đọc bổ sung cho nhau.
+\[
+\begin{aligned}
+F &\equiv (p \lor (r \land s))
+      \land (\neg q \lor (r \land s)) \\
+  &\equiv (p \lor r) \land (p \lor s)
+      \land (\neg q \lor r) \land (\neg q \lor s).
+\end{aligned}
+\]
 
-## 8. Rút gọn mà vẫn giữ ý nghĩa
+Kết quả là CNF gồm bốn clause:
 
-Một số quy tắc hữu ích:
+\[
+\boxed{(p \lor r) \land (p \lor s)
+\land (\neg q \lor r) \land (\neg q \lor s)}.
+\]
 
-```text
-A ∨ A ≡ A
-A ∧ A ≡ A
-A ∨ ¬A ≡ ⊤
-A ∧ ¬A ≡ ⊥
-A ∧ ⊤ ≡ A
-A ∨ ⊥ ≡ A
-A ∨ (A ∧ B) ≡ A
-A ∧ (A ∨ B) ≡ A
-```
+Mỗi clause là một phép tuyển literal và toàn bộ các clause được nối bằng phép hội. Tất cả bước biến đổi đều dùng luật tương đương, nên công thức kết quả tương đương logic với `F` ban đầu.
 
-`⊤` là hằng đúng, `⊥` là hằng sai.
+## 8. Quy trình chuyển công thức sang DNF
 
-### 8.1. Loại cả mệnh đề tuyển hoặc hạng hội khi phù hợp
+Quy trình đưa công thức về DNF tương tự, nhưng dùng luật phân phối theo chiều ngược lại:
 
-Trong CNF:
+1. **Loại bỏ `→` và `↔`.**
+2. **Đưa về NNF.**
+3. **Phân phối `∧` qua `∨`:** áp dụng `P ∧ (Q ∨ R) ≡ (P ∧ Q) ∨ (P ∧ R)` cho đến khi biểu thức trở thành tuyển của các term.
+4. **Rút gọn:** loại literal trùng, term trùng và phần dư thừa khi có căn cứ tương đương.
+5. **Kiểm tra cấu trúc:** xác nhận công thức ngoài cùng là `∨` của các biểu thức chỉ gồm `∧` và literal.
 
-```text
-(p ∨ ¬p ∨ q) ∧ C
-```
+### Ví dụ: chuyển một công thức sang DNF
 
-ngoặc đầu hằng đúng, nên toàn bộ tương đương C. Ta loại cả mệnh đề tuyển hằng đúng, không phải chỉ xóa p và ¬p rồi giữ q.
+Xét công thức CNF:
 
-Trong DNF:
+\[
+G = (p \lor q) \land \neg r.
+\]
 
-```text
-(p ∧ ¬p ∧ q) ∨ T
-```
+Phân phối phép hội `∧` qua phép tuyển `∨`:
 
-hạng đầu hằng sai, nên toàn bộ tương đương T. Ta loại cả hạng hội mâu thuẫn.
+\[
+\begin{aligned}
+G &\equiv (p \land \neg r) \lor (q \land \neg r).
+\end{aligned}
+\]
 
-### 8.2. Hấp thụ các phần mạnh hoặc yếu hơn
+Kết quả:
 
-Ví dụ CNF:
+\[
+\boxed{(p \land \neg r) \lor (q \land \neg r)}.
+\]
 
-```text
-(p ∨ q) ∧ (p ∨ q ∨ r) ≡ p ∨ q
-```
+Đây là DNF gồm hai term. Công thức đúng khi `r` sai và ít nhất một trong `p`, `q` đúng.
 
-Khi `p ∨ q` đúng, mệnh đề dài hơn tự đúng. Giữ mệnh đề dài hơn không tạo thêm ràng buộc.
+## 9. Dạng chuẩn tắc từ bảng chân trị
 
-Ví dụ DNF:
+Ngoài cách dùng luật tương đương và phân phối, ta có thể xây dựng CNF và DNF trực tiếp từ bảng chân trị. Hai dạng tạo được theo cách này thường được gọi là **dạng chuẩn tắc** (*canonical form*): mỗi term hoặc clause chứa đúng một literal cho mỗi biến đang xét.
 
-```text
-(p ∧ q) ∨ (p ∧ q ∧ r) ≡ p ∧ q
-```
+### 9.1. Dạng tuyển chuẩn tắc từ các hàng đúng
 
-Trường hợp dài hơn đã nằm trong trường hợp ngắn hơn. Nó không tạo thêm mô hình cho phép tuyển.
+Với mỗi hàng của bảng chân trị mà công thức nhận giá trị `1`, tạo một **minterm** bằng phép hội tất cả biến:
 
-Các quy tắc này có thể giúp giảm công thức, nhưng bài toán tìm dạng nhỏ nhất là một mục tiêu riêng. Không nên gọi một kết quả “tối giản” chỉ vì đã áp dụng vài phép rút gọn.
+- Biến có giá trị `1` trong hàng được viết ở dạng không phủ định.
+- Biến có giá trị `0` trong hàng được viết ở dạng phủ định.
 
-### 8.3. Trường hợp hằng đúng và hằng sai
+Minterm chỉ đúng tại đúng hàng đó. Lấy phép tuyển tất cả minterm của các hàng đúng, ta thu được DNF chuẩn tắc.
 
-Một bảng chân lý toàn đúng hoặc toàn sai cần cách biểu diễn tương ứng. Ta có thể dùng trực tiếp `⊤` và `⊥` như các dạng đặc biệt.
+### 9.2. Dạng hội chuẩn tắc từ các hàng sai
 
-Nếu dùng quy ước về phép nối rỗng:
+Với mỗi hàng mà công thức nhận giá trị `0`, tạo một **maxterm** bằng phép tuyển tất cả biến:
 
-- Hội của không mệnh đề nào được hiểu là `⊤`.
-- Tuyển của không hạng nào được hiểu là `⊥`.
+- Biến có giá trị `1` trong hàng được viết ở dạng phủ định.
+- Biến có giá trị `0` trong hàng được viết ở dạng không phủ định.
 
-Một mệnh đề tuyển rỗng có giá trị sai; vì thế CNF chứa một mệnh đề tuyển rỗng là không thỏa được. Một hạng hội rỗng có giá trị đúng; vì thế DNF chứa một hạng như vậy là hằng đúng. Nếu một công cụ dùng các trường hợp rỗng, phải đọc đúng quy ước của nó.
+Maxterm chỉ sai tại đúng hàng đó. Lấy phép hội tất cả maxterm của các hàng sai, ta thu được CNF chuẩn tắc.
 
-## 9. Dạng đầy đủ từ bảng chân lý
+### 9.3. Ví dụ: XOR của hai biến
 
-CNF và DNF thông thường không yêu cầu mọi biến xuất hiện ở từng thành phần. **Dạng đầy đủ**, thường gọi là dạng chính tắc trong ngữ cảnh này, bổ sung yêu cầu mỗi hạng hoặc mệnh đề chứa mỗi biến đúng một lần, dưới dạng khẳng định hoặc phủ định.
+Xét công thức `F = p ⊕ q`, đúng khi hai biến có giá trị khác nhau.
 
-### 9.1. Xây DNF đầy đủ từ các hàng đúng
+| `p` | `q` | `p ⊕ q` | Minterm nếu đúng | Maxterm nếu sai |
+|---:|---:|---:|---|---|
+| 0 | 0 | 0 | — | `p ∨ q` |
+| 0 | 1 | 1 | `¬p ∧ q` | — |
+| 1 | 0 | 1 | `p ∧ ¬q` | — |
+| 1 | 1 | 0 | — | `¬p ∨ ¬q` |
 
-Với mỗi hàng làm công thức đúng:
+Từ hai hàng đúng, DNF chuẩn tắc là:
 
-- Biến nhận đúng thì lấy literal khẳng định.
-- Biến nhận sai thì lấy literal phủ định.
-- Hội tất cả literal để tạo một hạng đúng chính xác ở hàng đó.
+\[
+F \equiv (\neg p \land q) \lor (p \land \neg q).
+\]
 
-Sau đó tuyển các hạng.
+Từ hai hàng sai, CNF chuẩn tắc là:
 
-Ví dụ `H = p ⇒ q`:
+\[
+F \equiv (p \lor q) \land (\neg p \lor \neg q).
+\]
 
-| p | q | H | Hạng cho hàng đúng |
-|---|---|---|---|
-| Đúng | Đúng | Đúng | p ∧ q |
-| Đúng | Sai | Sai | Không lấy |
-| Sai | Đúng | Đúng | ¬p ∧ q |
-| Sai | Sai | Đúng | ¬p ∧ ¬q |
+Hai công thức có cấu trúc khác nhau nhưng đều biểu diễn chính xác XOR. Cách xây dựng này có tính hệ thống và hữu ích khi số biến ít, nhưng bảng chân trị có `2^n` hàng với `n` biến nên nhanh chóng trở nên lớn khi số biến tăng.
 
-DNF đầy đủ là:
+Nếu công thức luôn đúng, không có hàng sai để tạo maxterm; CNF có thể biểu diễn bằng `⊤` (hội rỗng). Nếu công thức luôn sai, không có hàng đúng để tạo minterm; DNF có thể biểu diễn bằng `⊥` (tuyển rỗng). Đây là quy ước đại số logic cho phép xử lý cả hai trường hợp biên.
 
-```text
-H ≡ (p ∧ q) ∨ (¬p ∧ q) ∨ (¬p ∧ ¬q)
-```
+## 10. Phân biệt dạng chuẩn và dạng chuẩn tắc
 
-Mỗi hạng chọn đúng một hàng của bảng, nên phép tuyển chọn đúng toàn bộ các hàng H đúng.
+Trong một số tài liệu, “CNF/DNF” được dùng cho dạng chuẩn tổng quát; “canonical CNF/DNF” chỉ dạng chuẩn tắc được xây dựng từ toàn bộ các hàng sai/đúng của bảng chân trị.
 
-### 9.2. Xây CNF đầy đủ từ các hàng sai
+- Trong **CNF tổng quát**, một biến có thể không xuất hiện trong một clause; các clause có thể có số literal khác nhau.
+- Trong **CNF chuẩn tắc**, mỗi maxterm chứa mỗi biến đúng một lần, ở dạng khẳng định hoặc phủ định.
+- Trong **DNF tổng quát**, một term có thể chỉ chứa một phần biến.
+- Trong **DNF chuẩn tắc**, mỗi minterm chứa mỗi biến đúng một lần, ở dạng khẳng định hoặc phủ định.
 
-Với mỗi hàng làm công thức sai, tạo một mệnh đề tuyển sai chính xác ở hàng đó:
+Ví dụ `(p ∨ q) ∧ ¬r` là CNF tổng quát, nhưng chưa phải CNF chuẩn tắc theo tập biến `{p, q, r}` vì clause `¬r` không chứa `p` và `q`. Dạng CNF chuẩn tắc tương ứng có thể thu được từ bảng chân trị bằng cách tạo maxterm cho mọi hàng sai.
 
-- Biến nhận đúng thì lấy literal phủ định, để literal đó sai tại hàng.
-- Biến nhận sai thì lấy literal khẳng định, cũng để literal sai tại hàng.
-- Tuyển các literal rồi hội các mệnh đề tạo được.
+Dạng chuẩn tắc là một lựa chọn biểu diễn có quy tắc, nhưng không nhất thiết ngắn nhất. Một CNF hoặc DNF tổng quát có thể gọn hơn rất nhiều mà vẫn tương đương logic.
 
-Trong bảng trên, chỉ hàng p đúng, q sai làm H sai. Mệnh đề tuyển tương ứng là:
+## 11. Tính tương đương, rút gọn và kiểm chứng kết quả
 
-```text
-¬p ∨ q
-```
+Một phép chuyển đổi đúng phải bảo toàn giá trị chân lý đối với mọi phép gán. Có một số cách kiểm chứng:
 
-Đây chính là CNF đầy đủ của H đối với tập biến `{p, q}`.
+1. **Đối chiếu luật đã dùng:** ghi rõ từng bước áp dụng luật kéo theo, De Morgan, phân phối hoặc rút gọn nào.
+2. **Dùng bảng chân trị:** với số biến nhỏ, so sánh cột kết quả của công thức ban đầu và công thức sau chuyển đổi.
+3. **Dùng biến đổi hai chiều:** chứng minh công thức ban đầu kéo theo công thức mới và ngược lại.
+4. **Thử các phép gán biên:** kiểm tra tất cả biến đều sai, tất cả đều đúng và các tổ hợp đặc biệt. Đây là kiểm tra hữu ích nhưng chỉ trở thành chứng minh đầy đủ nếu đã xét mọi phép gán.
 
-Dấu literal trong cách dựng CNF ngược với cách dựng DNF. DNF cần hạng đúng ở hàng được chọn; CNF cần mệnh đề sai ở hàng cần loại.
+Khi rút gọn CNF/DNF, cần phân biệt các quy tắc:
 
-### 9.3. Vì sao luôn có thể tìm một dạng chuẩn tương đương?
+- **Literal trùng trong một clause/term:** `p ∨ p ≡ p`, `p ∧ p ≡ p`.
+- **Clause/term trùng:** `C ∧ C ≡ C`, `T ∨ T ≡ T`.
+- **Clause chứa cả `p` và `¬p`:** clause đó luôn đúng; toàn bộ CNF có thể bỏ clause ấy vì `X ∧ ⊤ ≡ X`.
+- **Term chứa cả `p` và `¬p`:** term đó luôn sai; toàn bộ DNF có thể bỏ term ấy vì `X ∨ ⊥ ≡ X`.
+- **Hấp thụ:** có thể loại phần bao hàm dư thừa, chẳng hạn `(p) ∧ (p ∨ q) ≡ p` trong CNF hoặc `(p) ∨ (p ∧ q) ≡ p` trong DNF.
 
-Với hữu hạn biến mệnh đề, bảng chân lý có hữu hạn hàng. Ta có thể liệt kê mọi hàng đúng để tạo DNF hoặc mọi hàng sai để tạo CNF. Các trường hợp không có hàng đúng hay không có hàng sai được xử lý bằng `⊥` và `⊤` hoặc quy ước phép nối rỗng.
+Một clause luôn đúng và một term luôn sai có tác dụng khác nhau trong hai cấu trúc; cần kiểm tra đúng phép hội hoặc phép tuyển bên ngoài trước khi loại bỏ.
 
-Cách dựng này chứng minh sự tồn tại của các dạng chuẩn, nhưng không bảo đảm công thức tạo ra ngắn hay thuận tiện để tính toán.
+## 12. Ứng dụng trong khoa học máy tính
 
-## 10. Kích thước có thể tăng rất nhanh
+### 12.1. Bài toán thỏa mãn mệnh đề (SAT)
 
-Xét họ công thức:
+Bài toán SAT hỏi liệu có tồn tại một phép gán giá trị cho các biến để công thức logic trở thành đúng hay không. Nhiều SAT solver nhận công thức ở CNF, thường được biểu diễn như một tập các clause. Bộ giải tìm phép gán làm cho tất cả clause đều đúng hoặc kết luận không tồn tại phép gán như vậy.
 
-```text
-(a₁ ∧ b₁) ∨ (a₂ ∧ b₂) ∨ ... ∨ (a_k ∧ b_k)
-```
+Ví dụ:
 
-Giả sử các biến được ghi là phân biệt. Công thức ban đầu có k hạng hội. Phân phối trực tiếp để tạo CNF sẽ tạo các mệnh đề bằng cách chọn một literal từ mỗi cặp, nên có `2^k` tổ hợp được tạo ra theo cách này.
+\[
+(p \lor q) \land (\neg p \lor r) \land (\neg q \lor \neg r)
+\]
 
-Theo chiều ngược lại:
+là một công thức CNF có ba clause. Bộ giải cần tìm một phép gán thỏa mãn cả ba clause cùng lúc.
 
-```text
-(a₁ ∨ b₁) ∧ (a₂ ∨ b₂) ∧ ... ∧ (a_k ∨ b_k)
-```
+### 12.2. Ràng buộc và kiểm tra cấu hình
 
-phân phối trực tiếp sang DNF cũng tạo `2^k` hạng.
+Một yêu cầu cấu hình có thể được diễn đạt bằng logic mệnh đề. Chẳng hạn:
 
-Do đó, một quy trình đúng về logic vẫn có thể tạo ra đầu ra rất lớn. Không nên coi chuyển đổi bằng phân phối là một thao tác luôn rẻ chỉ vì các quy tắc riêng lẻ đơn giản.
+- `A`: bật xác thực.
+- `B`: cho phép truy cập từ xa.
+- `C`: bắt buộc dùng kết nối an toàn.
 
-Với bài toán nhỏ, viết rõ từng bước giúp học và kiểm tra. Với bài toán lớn, cần chọn biểu diễn và phương pháp phù hợp với mục tiêu xử lý.
+Điều kiện “nếu cho phép truy cập từ xa thì phải bật xác thực và kết nối an toàn” được viết:
 
-## 11. Phân biệt tương đương với bảo toàn tính thỏa được
+\[
+B \to (A \land C).
+\]
 
-### 11.1. Chuyển đổi bằng các luật trên giữ cùng tập mô hình
+Đổi sang CNF:
 
-Nếu chỉ dùng các phép tương đương trên cùng các biến, công thức trước và sau có cùng giá trị trên mọi phép gán. Đây là yêu cầu mạnh hơn việc cả hai chỉ cùng có hoặc cùng không có mô hình.
+\[
+(\neg B \lor A) \land (\neg B \lor C).
+\]
 
-Trong một số cách mã hóa để kiểm tra thỏa được, ta giới thiệu **biến phụ** để tránh khai triển lớn. Khi đó phải nói rõ quan hệ giữa công thức mới và cũ.
+Hai clause thể hiện hai ràng buộc cần thỏa mãn: hoặc không bật truy cập từ xa, hoặc bật xác thực; đồng thời hoặc không bật truy cập từ xa, hoặc dùng kết nối an toàn.
 
-### 11.2. Ví dụ giới thiệu một biến phụ
+### 12.3. Mạch số và biểu thức điều kiện
 
-Xét:
+Các phép AND, OR và NOT tương ứng với các cổng logic cơ bản. Một công thức CNF có thể được triển khai theo cấu trúc các cổng OR ở từng clause rồi nối các đầu ra bằng AND; DNF có thể được triển khai bằng các cổng AND cho từng term rồi nối bằng OR. Biểu diễn nào phù hợp phụ thuộc vào số lượng cổng, độ sâu mạch, khả năng tối ưu và mục tiêu thiết kế.
 
-```text
-F = (p ∧ q) ∨ r
-```
+Trong lập trình, một điều kiện nhiều nhánh có thể được viết lại theo CNF hoặc DNF để làm rõ các ràng buộc. Tuy nhiên, thứ tự đánh giá, short-circuit và tác dụng phụ của biểu thức trong ngôn ngữ lập trình là vấn đề vận hành riêng; phép biến đổi logic chỉ an toàn khi các biểu thức con có ngữ nghĩa thuần hoặc việc đánh giá lại không làm thay đổi hành vi.
 
-Đưa vào biến mới z với ý nghĩa `z ⇔ (p ∧ q)`. Công thức mới gồm yêu cầu `z ∨ r` và các ràng buộc định nghĩa z. Chúng có thể viết ở CNF:
+### 12.4. Kích thước công thức và phép biến đổi Tseitin
 
-```text
-G = (z ∨ r)
-    ∧ (¬z ∨ p)
-    ∧ (¬z ∨ q)
-    ∧ (z ∨ ¬p ∨ ¬q)
-```
+Phân phối trực tiếp có thể làm công thức tăng rất nhanh. Ví dụ, phân phối một phép tuyển trên nhiều nhóm hội có thể tạo ra tích số lượng clause; tương tự, chuyển DNF có thể tạo ra số term rất lớn. Một công thức ban đầu ngắn vì vậy có thể có dạng CNF hoặc DNF tương đương dài theo cấp số mũ.
 
-Ba mệnh đề cuối buộc z bằng đúng giá trị `p ∧ q`:
+Trong SAT, một kỹ thuật thường dùng là **biến đổi Tseitin**: đưa các biểu thức con vào biến phụ và thêm các clause mô tả quan hệ giữa biến phụ với biểu thức tương ứng. Cách này tạo CNF có kích thước thường tăng tuyến tính theo kích thước biểu thức ban đầu, đồng thời bảo toàn tính thỏa mãn khi xét các biến phụ. Nó thường không phải là phép thay thế cho công thức tương đương logic trên riêng tập biến ban đầu; tính chất được giữ là tồn tại phép gán mở rộng cho biến phụ tương ứng với khả năng thỏa mãn của công thức gốc.
 
-- z đúng thì cả p và q phải đúng.
-- p và q cùng đúng thì z phải đúng.
+## 13. Lỗi thường gặp khi chuyển đổi
 
-Với mỗi phép gán cho p, q, r, F đúng khi và chỉ khi có một giá trị z làm G đúng. Do đó F và G cùng có mô hình hoặc cùng không có mô hình khi được xét với quan hệ mở rộng này.
+| Lỗi | Hậu quả | Cách tránh |
+|---|---|---|
+| Phân phối sai chiều | Công thức mới không tương đương | Ghi nhớ CNF dùng `∨` phân phối qua `∧`; DNF dùng `∧` phân phối qua `∨` |
+| Áp dụng De Morgan nhưng quên đổi phép nối | Sai giá trị chân lý | Khi phủ định hội phải thành tuyển; phủ định tuyển phải thành hội |
+| Chỉ khử phủ định ngoài cùng | Vẫn còn phủ định trước biểu thức phức tạp | Đưa toàn bộ công thức về NNF trước khi phân phối |
+| Nhầm CNF với DNF | Kết quả có cấu trúc ngược yêu cầu | Kiểm tra phép nối ngoài cùng và cấu trúc bên trong |
+| Bỏ clause/term mà không có luật | Làm thay đổi tập phép gán thỏa mãn | Chỉ rút gọn bằng luật tương đương đã biết |
+| Nhầm tương đương với tương đương thỏa mãn | Có thể dùng sai công thức trong chứng minh | Xác định rõ biến phụ và tính chất được bảo toàn |
+| Chỉ kiểm tra một vài phép gán | Có thể bỏ sót trường hợp sai | Dùng bảng chân trị đầy đủ hoặc lập luận tương đương tổng quát |
 
-Nhưng không được nói G và F có cùng giá trị với mọi phép gán tùy ý cho cả p, q, r, z. Ví dụ, p và q đúng, r sai làm F đúng; nếu tùy ý đặt z sai thì G sai.
+## 14. Ghi nhớ
 
-Biến phụ giúp mã hóa quan hệ, nhưng giá trị của nó bị ràng buộc. Khi mục tiêu là chuyển đổi tương đương trực tiếp trên các biến gốc, không thể thêm hoặc bỏ các biến ấy mà không giải thích.
-
-## 12. Dùng dạng nào cho câu hỏi nào?
-
-| Mục tiêu đọc hoặc xử lý | Cách nhìn hữu ích |
-|---|---|
-| Liệt kê những yêu cầu phải cùng đáp ứng | CNF |
-| Liệt kê những trường hợp đủ làm điều kiện đúng | DNF |
-| Dựng công thức từ các hàng đúng của bảng | DNF đầy đủ |
-| Loại những hàng sai của bảng | CNF đầy đủ |
-| Chuẩn bị bộ ràng buộc cho phương pháp xử lý theo clause | CNF với quy ước mã hóa rõ ràng |
-| Tìm một điều kiện hiển thị dễ hiểu cho người đọc | Chọn dạng theo ý nghĩa và độ dài thực tế |
-
-DNF cho phép kiểm tra tính thỏa được bằng cách xem có hạng nào không chứa mâu thuẫn giữa một biến và phủ định của chính nó hay không, vì chỉ cần một hạng đúng. Với CNF, các mệnh đề tuyển phải thỏa đồng thời, nên những lựa chọn literal có thể tương tác giữa các mệnh đề. Việc từng mệnh đề riêng có thể đúng chưa đủ bảo đảm toàn bộ CNF thỏa được.
-
-Không có dạng nào tự động tốt nhất cho mọi nhiệm vụ. Cấu trúc và kích thước của công thức, cùng mục tiêu kiểm tra, quyết định cách biểu diễn phù hợp.
-
-## 13. Bài tập tự kiểm tra
-
-### Bài 1: Nhận diện cấu trúc
-
-Cho biết công thức nào đã là CNF, DNF hoặc cả hai ở cách viết hiện tại:
-
-```text
-A. (p ∨ q) ∧ r
-B. (p ∧ q) ∨ ¬r
-C. p ∨ ¬q
-D. ¬(p ∨ q)
-```
-
-### Bài 2: Chuyển đổi đơn giản
-
-Chuyển `p ⇒ (q ∧ r)` sang CNF bằng các phép tương đương. Sau đó viết một DNF tương đương.
-
-### Bài 3: Đẩy phủ định
-
-Chuyển `¬[(p ∨ q) ∧ r]` về dạng phủ định chỉ đứng trước biến. Kết quả đã là CNF hoặc DNF chưa?
-
-### Bài 4: Rút gọn đúng phần
-
-Rút gọn:
-
-```text
-A. (p ∨ ¬p ∨ q) ∧ r
-B. (p ∧ ¬p ∧ q) ∨ r
-```
-
-Vì sao không được chỉ xóa p và ¬p rồi giữ q trong ngoặc?
-
-### Bài 5: Dạng đầy đủ
-
-Với hai biến p, q, công thức H đúng ở đúng hai hàng p đúng, q sai và p sai, q đúng. Viết DNF đầy đủ từ hai hàng đúng và CNF đầy đủ từ hai hàng sai.
-
-### Bài 6: Biến phụ
-
-Trong ví dụ phần 11, nếu p đúng, q đúng, r sai thì phải chọn z thế nào để G đúng? Nếu chọn z khác, điều đó có làm F sai không? Giải thích vì sao hai công thức không tương đương trực tiếp trên mọi phép gán bốn biến.
-
-## 14. Gợi ý lời giải
-
-**Bài 1.** A là CNF, chưa là DNF theo cấu trúc đang viết. B là DNF, chưa là CNF. C thuộc cả hai: một mệnh đề tuyển hoặc tuyển của hai hạng đơn. D chưa ở cả hai dạng vì phủ định đứng trước một công thức ghép; sau De Morgan nó tương đương `¬p ∧ ¬q`, thuộc cả CNF và DNF.
-
-**Bài 2.** `p ⇒ (q ∧ r) ≡ ¬p ∨ (q ∧ r)`. Đây là một DNF nếu xem ¬p là hạng đơn. Phân phối cho CNF `(¬p ∨ q) ∧ (¬p ∨ r)`.
-
-**Bài 3.** `¬[(p ∨ q) ∧ r] ≡ ¬(p ∨ q) ∨ ¬r ≡ (¬p ∧ ¬q) ∨ ¬r`. Đây là DNF. CNF tương đương là `(¬p ∨ ¬r) ∧ (¬q ∨ ¬r)`.
-
-**Bài 4.** A tương đương r vì ngoặc đầu luôn đúng. B tương đương r vì hạng đầu luôn sai. Chỉ xóa hai literal đối lập sẽ thay ngoặc đầu thành q, làm mất tính hằng đúng hoặc hằng sai của toàn bộ thành phần đó và có thể đổi giá trị công thức.
-
-**Bài 5.** DNF đầy đủ là `(p ∧ ¬q) ∨ (¬p ∧ q)`. Hai hàng sai là cùng đúng và cùng sai, nên CNF đầy đủ là `(¬p ∨ ¬q) ∧ (p ∨ q)`. Mỗi mệnh đề CNF loại đúng một trong hai hàng sai.
-
-**Bài 6.** Phải chọn z đúng vì p và q cùng đúng. Chọn z sai làm G sai nhưng không thay giá trị F, vì F không chứa z. Quan hệ cần dùng là phép gán của các biến gốc có thể được mở rộng bằng một giá trị z phù hợp, không phải mọi giá trị z tùy ý đều cho cùng kết quả.
-
-CNF tổ chức công thức thành các yêu cầu đồng thời, còn DNF tổ chức thành các trường hợp có thể chấp nhận. Chuyển đổi có kiểm soát cho phép thay đổi cách nhìn mà giữ ý nghĩa, đồng thời buộc ta theo dõi kích thước công thức và loại bảo đảm đang bảo toàn: cùng giá trị ở mọi phép gán hay chỉ cùng khả năng có một phép gán thỏa được.
+- Literal là biến hoặc phủ định của biến; clause là tuyển các literal; term là hội các literal.
+- CNF là hội của các clause; DNF là tuyển của các term.
+- Muốn chuyển đổi tương đương, trước hết khử kéo theo/tương đương, đưa phủ định về sát biến, sau đó phân phối theo dạng đích.
+- CNF dùng phép tuyển phân phối qua phép hội; DNF dùng phép hội phân phối qua phép tuyển.
+- Có thể xây dựng DNF chuẩn tắc từ các hàng đúng và CNF chuẩn tắc từ các hàng sai của bảng chân trị.
+- Mọi bước biến đổi tương đương phải giữ nguyên giá trị chân lý; rút gọn chỉ khi có luật làm căn cứ.
+- CNF hữu ích trong SAT và biểu diễn ràng buộc, nhưng phân phối trực tiếp có thể làm công thức tăng kích thước rất lớn.

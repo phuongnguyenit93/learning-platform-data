@@ -1,508 +1,500 @@
 # Truyền tham chiếu không có nghĩa mọi thao tác đều không sao chép
 
-Khi một hàm nhận một đối tượng thông qua tham chiếu, chương trình thường không phải nhân đôi toàn bộ dữ liệu của đối tượng đó. Tuy nhiên, điều này không có nghĩa mọi thao tác tiếp theo đều miễn phí hoặc không tạo bản sao. Một phép gán có thể chỉ sao chép một tham chiếu, trong khi phép cắt danh sách, nối chuỗi, tạo bản sao nông, sao chép sâu hoặc tuần tự hóa có thể phải cấp phát vùng nhớ và di chuyển một lượng dữ liệu lớn.
+Khi truyền một mảng lớn hoặc một đối tượng phức tạp vào hàm, truyền tham chiếu thường tránh việc tạo thêm một bản sao đầy đủ ngay tại thời điểm gọi hàm. Tuy nhiên, điều đó không có nghĩa chương trình sẽ không sao chép dữ liệu trong suốt quá trình xử lý. Một phép gán, thao tác cắt mảng, tạo bản sao phòng vệ, sửa đổi cấu trúc dùng chung hoặc trả về một giá trị mới vẫn có thể sao chép một phần hay toàn bộ dữ liệu.
 
-Để phân tích đúng thời gian và bộ nhớ, cần phân biệt **sao chép tham chiếu**, **sao chép đối tượng**, **chia sẻ dữ liệu** và **tạo cấu trúc dữ liệu mới**. Ngữ nghĩa của các thao tác còn phụ thuộc vào ngôn ngữ, kiểu dữ liệu và thư viện đang sử dụng.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, phân tích bộ nhớ cần xét kích thước biểu diễn, vùng nhớ phụ, cấp phát, vòng đời dữ liệu và chi phí di chuyển dữ liệu. Bài học này phân biệt tham chiếu với đối tượng được tham chiếu, giải thích các kiểu sao chép thường gặp và cách chúng ảnh hưởng đến thời gian cùng bộ nhớ. Ta cũng sẽ học cách đọc API và mã nguồn để xác định thao tác nào chỉ truyền một tham chiếu, thao tác nào tạo bản sao nông, bản sao sâu hoặc bản sao trì hoãn.
 
-Bài học giải thích các khái niệm đó, cách nhận diện aliasing và những bản sao ẩn trong mã nguồn, rồi đưa ra mô hình chi phí để đánh giá thuật toán xử lý đối tượng và cấu trúc dữ liệu.
+## 1. Tham chiếu là gì?
 
-## 1. Biến, đối tượng và tham chiếu
+Một đối tượng có thể chiếm nhiều bộ nhớ. Ví dụ, một mảng gồm \(n\) số nguyên, mỗi số dùng \(w\) byte, cần khoảng \(nw\) byte cho phần tử, chưa kể thông tin quản lý và căn chỉnh. Thay vì đưa toàn bộ mảng vào hàm bằng cách sao chép, một ngôn ngữ có thể truyền một tham chiếu đến vùng dữ liệu đó.
 
-Trong mô hình đối tượng phổ biến, cần phân biệt ba thành phần:
-
-- **Biến** là tên hoặc vị trí lưu giá trị mà chương trình truy cập.
-- **Đối tượng** là vùng dữ liệu có trạng thái và có thể chứa nhiều trường hoặc phần tử.
-- **Tham chiếu** là giá trị cho phép truy cập đến một đối tượng.
-
-Một biến có thể chứa trực tiếp một giá trị nhỏ, hoặc chứa tham chiếu đến một đối tượng nằm ở nơi khác trong bộ nhớ. Khi gán một tham chiếu sang biến khác, chương trình thường chỉ sao chép giá trị tham chiếu. Hai biến sau đó có thể cùng trỏ đến một đối tượng.
-
-Ví dụ khái niệm:
+Trong mô hình đơn giản, tham chiếu là một giá trị nhỏ cho phép truy cập đến đối tượng nằm ở nơi khác. Nếu kích thước tham chiếu cố định theo mô hình máy, việc truyền tham chiếu có chi phí \(O(1)\), bất kể đối tượng được tham chiếu có bao nhiêu phần tử.
 
 ~~~text
-a = createObject()
-b = a
+caller:
+    data = array of n elements
+    process(data)
+
+process(reference):
+    inspect elements through reference
 ~~~
 
-Sau phép gán, a và b là hai biến tham chiếu đến cùng một đối tượng. Không nhất thiết có đối tượng thứ hai được tạo ra.
+Hàm nhận được khả năng truy cập đến mảng gốc. Tại thời điểm truyền, nó không cần tạo thêm một mảng mới chứa \(n\) phần tử. Đây là lợi ích quan trọng của truyền tham chiếu hoặc truyền một handle đến đối tượng.
 
-Nếu đối tượng có thể thay đổi, thao tác thông qua một tham chiếu có thể được quan sát qua tham chiếu còn lại:
+Tuy nhiên, cần phân biệt ba thứ:
 
-~~~text
-b.status = "ready"
-print(a.status)  // "ready"
-~~~
+- **Đối tượng:** vùng dữ liệu thực tế, chẳng hạn mảng hoặc cây.
+- **Tham chiếu/handle:** giá trị dùng để truy cập đối tượng.
+- **Biến hoặc tham số:** tên được dùng trong một phạm vi để giữ giá trị tham chiếu hoặc giá trị khác.
 
-Chi phí gán tham chiếu thường là \(O(1)\) trong mô hình mà một tham chiếu có kích thước cố định. Nhưng kết luận đó chỉ áp dụng cho việc sao chép giá trị tham chiếu; nó không mô tả chi phí của những thao tác tiếp theo trên đối tượng.
+Sao chép tham chiếu thường chỉ sao chép handle. Sao chép đối tượng có thể phải cấp phát vùng nhớ mới và sao chép nội dung. Hai thao tác có chi phí rất khác nhau.
 
-### 1.1. Sơ đồ chia sẻ đối tượng
+## 2. Truyền tham chiếu không phải là sao chép đối tượng
 
-Hai biến a và b cùng giữ tham chiếu đến một đối tượng:
-
-~~~text
-    a --------\
-               +----> [Một đối tượng]
-    b --------/       status, fields, ...
-~~~
-
-Gán b sang a sao chép tham chiếu. Cả hai biến cùng truy cập một đối tượng.
-
-### 1.2. Tham chiếu không phải bản sao của nội dung
-
-Giả sử một đối tượng chứa một mảng có một triệu phần tử. Nếu biến chỉ giữ tham chiếu đến đối tượng, sao chép tham chiếu thường chỉ cần sao chép một giá trị có kích thước cố định.
-
-Ngược lại, nếu chương trình tạo một mảng mới và chép một triệu phần tử vào đó, chi phí thời gian và bộ nhớ phụ thuộc vào số phần tử. Cả hai thao tác có thể được viết ngắn trong mã nguồn, nhưng chúng có mô hình chi phí khác nhau.
-
-## 2. Truyền tham số: cần biết ngữ nghĩa của ngôn ngữ
-
-Cụm từ “truyền bằng tham chiếu” thường được dùng không chính xác khi nói về nhiều ngôn ngữ. Một lời gọi hàm có thể sao chép giá trị tham chiếu vào tham số, hoặc tạo một bí danh (alias) trực tiếp cho biến của bên gọi. Hai cách này có hành vi khác nhau khi gán lại tham số.
-
-### 2.1. Truyền giá trị tham chiếu
-
-Trong Python, Java và các kiểu tham chiếu thông thường của C#, tham số nhận một bản sao của giá trị tham chiếu. Bản thân đối tượng không bị sao chép chỉ vì hàm được gọi.
-
-Ví dụ Python:
-
-~~~python
-def update(record):
-    record["count"] = 5
-
-item = {"count": 1}
-update(item)
-print(item["count"])  # 5
-~~~
-
-Hàm update nhận tham chiếu đến cùng đối tượng từ điển, nên thay đổi nội dung được nhìn thấy bên ngoài.
-
-Nhưng nếu hàm gán lại biến tham số:
-
-~~~python
-def replace(record):
-    record = {"count": 99}
-
-item = {"count": 1}
-replace(item)
-print(item["count"])  # 1
-~~~
-
-Phép gán record = ... chỉ đổi tham chiếu mà biến cục bộ record giữ. Nó không thay đổi biến item ở bên gọi.
-
-Java có quy tắc tương tự đối với biến tham chiếu. Trong C#, tham số kiểu tham chiếu truyền theo giá trị cũng sao chép tham chiếu; từ khóa ref hoặc out thay đổi cách truyền và cho phép hàm cập nhật biến của bên gọi.
-
-### 2.2. Con trỏ và tham chiếu trong C++
-
-Trong C, con trỏ được truyền theo giá trị mặc định. Hàm nhận một bản sao địa chỉ, nhưng cả con trỏ gốc và bản sao vẫn có thể trỏ đến cùng vùng dữ liệu:
-
-~~~c
-void update(int *p) {
-    *p = 7;
-}
-~~~
-
-Sao chép giá trị con trỏ thường có chi phí \(O(1)\), còn thao tác giải tham chiếu con trỏ p truy cập vùng nhớ được trỏ đến.
-
-Trong C++, cần phân biệt:
-
-~~~cpp
-void byValue(BigObject x);        // nhận đối tượng theo giá trị
-void byReference(BigObject& x);   // tham chiếu đến đối tượng của bên gọi
-void byConstReference(const BigObject& x); // tham chiếu chỉ đọc
-~~~
-
-- byValue nhận một đối tượng theo giá trị; nếu không có tối ưu hoặc cơ chế di chuyển phù hợp, việc khởi tạo tham số có thể sao chép nội dung đối tượng.
-- byReference và byConstReference tạo bí danh cho đối tượng của bên gọi, không cần sao chép toàn bộ đối tượng để truyền tham số.
-- Tham chiếu chỉ đọc giúp hàm không sửa đối tượng qua tham chiếu đó, nhưng không tự động bảo đảm không có bản sao ở những nơi khác trong hàm.
-
-### 2.3. Quyền sở hữu và mượn trong Rust
-
-Rust phân biệt chuyển quyền sở hữu và mượn tham chiếu:
-
-- Truyền một giá trị không có đặc tính Copy thường chuyển quyền sở hữu sang biến hoặc hàm nhận.
-- &T mượn tham chiếu chỉ đọc.
-- &mut T mượn tham chiếu có thể thay đổi.
-- clone() yêu cầu tạo bản sao theo cách triển khai của kiểu dữ liệu.
-
-Một phép chuyển quyền sở hữu thường không cần nhân đôi payload của một cấu trúc lớn; trình biên dịch có thể chuyển quyền quản lý vùng dữ liệu. Tuy nhiên, chi phí cụ thể vẫn phụ thuộc vào kiểu và thao tác được thực hiện.
-
-### 2.4. Bảng so sánh khái quát
-
-| Cách truyền | Điều được truyền hoặc tạo | Có sao chép payload không? |
-|---|---|---|
-| Truyền tham chiếu đối tượng theo giá trị (Python, Java, C# mặc định) | Bản sao giá trị tham chiếu | Không, chỉ vì lời gọi hàm |
-| Truyền con trỏ C theo giá trị | Bản sao địa chỉ | Không, chỉ vì lời gọi hàm |
-| C++ truyền T theo giá trị | Một đối tượng tham số | Có thể có; tùy copy/move và tối ưu |
-| C++ truyền T& hoặc const T& | Bí danh đến đối tượng bên gọi | Không cần sao chép payload để truyền |
-| Rust truyền &T hoặc &mut T | Mượn tham chiếu | Không |
-| Rust chuyển giá trị không Copy | Chuyển quyền sở hữu | Thường không nhân đôi payload |
-
-Tên gọi và chi tiết ngữ nghĩa khác nhau giữa ngôn ngữ. Khi phân tích một chương trình cụ thể, hãy kiểm tra kiểu dữ liệu, chữ ký hàm và quy tắc của ngôn ngữ thay vì chỉ dựa vào cụm từ “truyền tham chiếu”.
-
-## 3. Aliasing và tác động đến tính đúng đắn
-
-Aliasing xảy ra khi nhiều biến hoặc đường truy cập cùng tham chiếu đến một vùng dữ liệu. Nó có thể tiết kiệm bộ nhớ vì không cần tạo nhiều bản sao, nhưng cũng làm thay đổi qua một đường truy cập ảnh hưởng đến những đường còn lại.
-
-### 3.1. Chia sẻ dữ liệu có thể tạo tác dụng phụ
-
-~~~python
-original = [10, 20, 30]
-alias = original
-
-alias[0] = 99
-
-print(original)  # [99, 20, 30]
-~~~
-
-alias và original là hai tên cho cùng một danh sách. Không có danh sách thứ hai được tạo ra.
-
-Nếu lập trình viên tưởng rằng alias là bản sao độc lập, thuật toán có thể vô tình sửa dữ liệu đầu vào. Đây là lỗi về ngữ nghĩa, không chỉ là vấn đề hiệu năng.
-
-### 3.2. Bí danh và bất biến thuật toán
-
-Khi thiết kế thuật toán, cần xác định:
-
-- Hàm có quyền sửa đối tượng đầu vào hay không?
-- Hàm có thể giữ tham chiếu sau khi trả về không?
-- Bên gọi có thể đồng thời sửa cùng đối tượng không?
-- Có cần tạo bản sao để bảo toàn dữ liệu ban đầu không?
-- Các cấu trúc dữ liệu có chia sẻ phần tử con hay không?
-
-Ví dụ, thuật toán sắp xếp tại chỗ thường sửa mảng mà nó nhận. Nếu bên gọi cần giữ thứ tự ban đầu, phải tạo bản sao trước khi sắp xếp. Bản sao đó có chi phí cần đưa vào phân tích.
-
-### 3.3. Aliasing và bộ nhớ sống
-
-Một tham chiếu không tạo bản sao đối tượng, nhưng có thể kéo dài thời gian tồn tại của đối tượng. Trong môi trường quản lý bộ nhớ tự động, đối tượng còn được tham chiếu có thể chưa được thu hồi. Trong hệ thống sở hữu thủ công, một tham chiếu hoặc con trỏ được giữ lại có thể làm vùng dữ liệu chưa được giải phóng.
-
-Do đó, số lượng bản sao và bộ nhớ sống là hai đại lượng khác nhau. Chia sẻ đối tượng giảm nhu cầu nhân đôi dữ liệu, nhưng giữ tham chiếu lâu hơn có thể làm tăng bộ nhớ đỉnh.
-
-## 4. Các loại thao tác và chi phí sao chép
-
-Muốn phân tích đúng, cần nhận diện thao tác thực hiện ở mức tham chiếu hay ở mức nội dung.
-
-### 4.1. Sao chép một tham chiếu
-
-Với tham chiếu có kích thước cố định:
+Giả sử một mảng có \(n\) phần tử. Nếu hàm nhận một tham chiếu đến mảng:
 
 \[
-T_{\text{ref-copy}}=\Theta(1),\qquad
-S_{\text{extra}}=\Theta(1).
+T_{\mathrm{pass}}(n)=O(1)
 \]
 
-Chi phí này thường tương ứng với việc sao chép một địa chỉ hoặc handle. Nó không tăng theo kích thước payload mà đối tượng đang giữ.
+theo mô hình tham chiếu có kích thước cố định. Bộ nhớ phụ để lưu tham số cũng là \(O(1)\).
 
-### 4.2. Sao chép nông
-
-Sao chép nông (shallow copy) tạo một vùng chứa mới, sau đó sao chép các trường hoặc tham chiếu cấp một. Các đối tượng con vẫn có thể được chia sẻ.
-
-Ví dụ, một danh sách có n phần tử:
-
-~~~python
-source = [object_a, object_b, object_c]
-copy = source.copy()
-~~~
-
-Danh sách copy là vùng chứa mới, nhưng các phần tử đối tượng bên trong vẫn được tham chiếu từ cả hai danh sách.
-
-Với danh sách n tham chiếu có kích thước cố định:
+Nếu hàm nhận một bản sao đầy đủ của mảng, nó phải đọc và ghi \(n\) phần tử:
 
 \[
-T_{\text{shallow}}(n)=\Theta(n),
+T_{\mathrm{copy}}(n)=\Theta(n),
 \qquad
-S_{\text{extra}}(n)=\Theta(n).
+S_{\mathrm{copy}}(n)=\Theta(n).
 \]
 
-Sao chép nông có thể nhanh hơn sao chép sâu nhiều lần, nhưng thay đổi một đối tượng con có thể được nhìn thấy qua cả hai vùng chứa.
+Giả sử mỗi phần tử có kích thước cố định. Nếu dữ liệu là chuỗi hoặc bản ghi có độ dài biến đổi, chi phí phù hợp hơn có thể phụ thuộc tổng số byte \(B\), không chỉ số phần tử \(n\).
 
-### 4.3. Sao chép sâu
-
-Sao chép sâu (deep copy) tạo bản sao cho các đối tượng con có thể truy cập theo quy tắc sao chép. Nếu cấu trúc đối tượng là một đồ thị, ta có thể dùng:
-
-- \(V\): số đối tượng được duyệt.
-- \(E\): số tham chiếu giữa các đối tượng.
-- \(B\): tổng kích thước payload phải sao chép.
-
-Nếu mỗi đối tượng và tham chiếu được xử lý một số lần hằng số, đồng thời dùng bảng ghi nhớ để không sao chép lặp các đối tượng dùng chung và xử lý chu trình, ta có mô hình:
-
-\[
-T_{\text{deep}}=\Theta(V+E+B).
-\]
-
-Bộ nhớ phụ có thể là \(\Theta(V+E+B)\) cho các bản sao và bảng ghi nhớ, tùy cách cài đặt.
-
-Không phải mọi hàm có tên clone đều thực hiện sao chép sâu. Cần đọc hợp đồng của kiểu dữ liệu hoặc thư viện.
-
-### 4.4. Sao chép toàn bộ byte hoặc phần tử
-
-Nếu một mảng có n phần tử kích thước cố định và chương trình tạo mảng mới rồi chép mọi phần tử:
-
-\[
-T_{\text{copy}}(n)=\Theta(n),\qquad
-S_{\text{extra}}(n)=\Theta(n).
-\]
-
-Nếu dữ liệu có B byte và sao chép toàn bộ:
-
-\[
-T_{\text{copy}}(B)=\Theta(B).
-\]
-
-Số phần tử và số byte là hai tham số khác nhau nếu phần tử có kích thước hoặc cấu trúc thay đổi.
-
-### 4.5. Tuần tự hóa và giải tuần tự
-
-Chuyển một đối tượng thành JSON, byte array hoặc định dạng lưu trữ thường phải duyệt nội dung và tạo biểu diễn mới. Nếu tổng kích thước biểu diễn là B, chi phí thường ít nhất tỷ lệ với B:
-
-\[
-T_{\text{serialize}}(B)=\Theta(B)
-\]
-
-trong mô hình xử lý từng byte một lần. Giải tuần tự cũng phải đọc biểu diễn và tạo đối tượng tương ứng, nên thường có chi phí theo kích thước đầu vào và cấu trúc được tạo.
-
-Việc truyền một tham chiếu trong cùng tiến trình không tương đương với gửi đối tượng qua mạng hoặc ghi đối tượng ra tệp. Hai trường hợp có mô hình chi phí rất khác nhau.
-
-## 5. Sao chép ẩn trong các thao tác quen thuộc
-
-Một dòng mã có thể tạo ra vùng chứa mới dù không có từ khóa copy. Cần biết thư viện đang dùng trả về bản sao, view hay iterator.
-
-### 5.1. Cắt danh sách
-
-Trong Python, cắt một list thường tạo danh sách mới và sao chép các tham chiếu của đoạn được chọn:
-
-~~~python
-tail = items[1:]
-~~~
-
-Nếu danh sách có n phần tử, thao tác cắt có thể cần \(\Theta(n)\) thời gian và bộ nhớ cho bản sao trong trường hợp lấy gần toàn bộ danh sách.
-
-Một số thư viện mảng cung cấp view hoặc slice không sao chép dữ liệu; chi phí tạo view có thể là \(O(1)\), nhưng dữ liệu vẫn được chia sẻ. Hãy kiểm tra ngữ nghĩa cụ thể của kiểu dữ liệu.
-
-### 5.2. Nối chuỗi
-
-Trong nhiều ngôn ngữ, chuỗi là bất biến. Khi nối hai chuỗi, kết quả có thể là một đối tượng chuỗi mới chứa nội dung của cả hai.
-
-Nếu lặp lại việc nối một ký tự vào cuối chuỗi và mỗi lần đều sao chép toàn bộ tiền tố, tổng số ký tự được sao chép là:
-
-\[
-1+2+\cdots+n=\Theta(n^2).
-\]
-
-Ví dụ dạng khái niệm:
+Ví dụ:
 
 ~~~text
-result = ""
-for each character ch:
-    result = result + ch
+processByReference(arrayReference):
+    inspect(arrayReference[0])
+    inspect(arrayReference[n - 1])
+
+processByValue(arrayValue):
+    inspect(arrayValue[0])
+    inspect(arrayValue[n - 1])
 ~~~
 
-Một bộ đệm có thể thay đổi, builder hoặc danh sách ký tự rồi nối một lần có thể giảm chi phí tổng thể xuống tuyến tính trong các điều kiện phù hợp. Không nên mặc định trình biên dịch hoặc runtime luôn tối ưu chuỗi nối trong vòng lặp.
+Tên hai hàm ở đây chỉ mô tả hai cách truyền trong mô hình giả định. Ở hàm đầu, việc nhận tham chiếu có thể hằng số; ở hàm thứ hai, nếu ngữ nghĩa của ngôn ngữ yêu cầu sao chép toàn bộ mảng khi truyền, chi phí sao chép là tuyến tính. Một số ngôn ngữ truyền giá trị handle hoặc dùng tối ưu hóa nên không thể suy luận chỉ từ tên tham số; phải hiểu ngữ nghĩa của ngôn ngữ và kiểu dữ liệu cụ thể.
 
-### 5.3. Các phép biến đổi tạo bộ sưu tập mới
+## 3. Truyền giá trị, truyền tham chiếu và truyền một tham chiếu bằng giá trị
 
-Các thao tác như map, filter, sorted, concat hoặc chuyển đổi kiểu có thể tạo một vùng chứa mới. Nếu kết quả có n phần tử, chi phí thường ít nhất \(O(n)\) để ghi các phần tử kết quả.
+Các ngôn ngữ lập trình dùng thuật ngữ khác nhau. Cần đọc chính xác mô hình truyền tham số.
 
-Một số API có phiên bản lazy, chỉ tạo iterator và tính phần tử khi được yêu cầu. Phiên bản lazy có thể giảm bộ nhớ trung gian, nhưng nếu toàn bộ kết quả cuối cùng vẫn phải được tiêu thụ thì tổng công việc tính toán có thể vẫn tỷ lệ với n.
+### 3.1. Truyền giá trị (pass-by-value)
 
-### 5.4. Thêm phần tử vào mảng động
+Theo mô hình truyền giá trị, hàm nhận một bản sao của giá trị đối số. Nếu giá trị là số nguyên nhỏ, sao chép nó thường là \(O(1)\). Nếu giá trị là một cấu trúc lớn được lưu trực tiếp và ngữ nghĩa yêu cầu sao chép toàn bộ, chi phí có thể tỷ lệ với kích thước cấu trúc.
 
-Thêm một phần tử vào cuối mảng động thường có chi phí khấu hao \(O(1)\). Khi vùng chứa hết dung lượng, thư viện có thể cấp phát vùng mới và chép n tham chiếu hoặc phần tử sang đó, khiến một lần thêm riêng lẻ tốn \(O(n)\).
+Nếu giá trị được sao chép là một con trỏ hoặc handle, chỉ con trỏ/handle được sao chép. Đối tượng mà nó trỏ đến không tự động được nhân đôi.
 
-Nếu dung lượng tăng theo cấp số nhân, tổng số phần tử phải di chuyển qua n lần thêm là \(O(n)\), nên chi phí khấu hao mỗi lần thêm là \(O(1)\). Tuy nhiên, các lần mở rộng vẫn tạo ra thao tác sao chép thực tế và có thể gây đỉnh bộ nhớ tạm thời.
+### 3.2. Truyền tham chiếu (pass-by-reference)
 
-## 6. Ví dụ phân tích: truyền tham chiếu và cắt danh sách trong vòng lặp
+Theo ngữ nghĩa truyền tham chiếu thực sự, tham số là một bí danh (alias) cho biến của bên gọi. Thao tác gán cho tham số có thể tác động trực tiếp đến biến bên gọi, tùy ngôn ngữ.
 
-Xét một danh sách có n phần tử. Hàm process chỉ đọc các phần tử:
+Ví dụ giả mã:
 
-~~~python
-def process(values):
+~~~text
+increment(reference to x):
+    x = x + 1
+
+caller:
+    value = 4
+    increment(value)
+    // value is now 5
+~~~
+
+Tham số không cần sao chép đối tượng lớn. Tuy nhiên, việc có thể sửa đối tượng thông qua bí danh tạo ra yêu cầu về quyền sở hữu, tính nhất quán và khả năng tối ưu hóa.
+
+### 3.3. Truyền một tham chiếu bằng giá trị
+
+Một số ngôn ngữ truyền giá trị tham chiếu (pass-by-value of a reference). Hàm nhận bản sao của tham chiếu, nhưng cả hai tham chiếu cùng trỏ đến một đối tượng:
+
+~~~text
+caller:
+    object = [10, 20]
+    function(object)
+
+function(localReference):
+    localReference[0] = 99
+    localReference = anotherObject
+~~~
+
+Trong mô hình này, sửa phần tử qua localReference có thể làm thay đổi đối tượng mà caller nhìn thấy. Nhưng gán localReference sang một đối tượng khác chỉ đổi tham chiếu cục bộ, không tự động đổi biến object của caller.
+
+Đây là mô hình hữu ích để hiểu nhiều ngôn ngữ hướng đối tượng và ngôn ngữ có đối tượng được quản lý. Không nên gọi nó là truyền tham chiếu thực sự nếu phép gán lại tham số không thể thay đổi biến của bên gọi.
+
+## 4. Sao chép tham chiếu vẫn có thể rẻ, nhưng thao tác sau đó có thể đắt
+
+Một hàm có thể nhận tham chiếu trong \(O(1)\), rồi thực hiện các thao tác cần đọc hoặc tạo dữ liệu mới. Ví dụ:
+
+~~~text
+sum(reference to array):
     total = 0
-    for value in values:
-        total += value
+    for each value in array:
+        total = total + value
     return total
 ~~~
 
-Gọi hàm:
+Chi phí truyền tham chiếu là \(O(1)\), nhưng hàm duyệt toàn bộ mảng nên thời gian là \(\Theta(n)\). Không được kết luận toàn bộ lời gọi hàm là \(O(1)\) chỉ vì tham số là tham chiếu.
 
-~~~python
-process(items)
+Tương tự, một hàm có thể nhận tham chiếu rồi tạo bản sao:
+
+~~~text
+sortWithoutChangingCaller(reference to array):
+    localCopy = copyAllElements(array)
+    sort(localCopy)
+    return localCopy
 ~~~
 
-Trong Python, lời gọi truyền giá trị tham chiếu đến danh sách. Không có bản sao toàn bộ danh sách chỉ vì hàm nhận tham số. Tuy nhiên, hàm duyệt n phần tử, nên thời gian là \(\Theta(n)\). Nếu không tạo cấu trúc phụ tỷ lệ với n, bộ nhớ phụ có thể là \(O(1)\).
+Chi phí tạo bản sao là \(\Theta(n)\), bộ nhớ phụ là \(\Theta(n)\), và việc sắp xếp còn có chi phí riêng. Tham chiếu chỉ giúp tránh sao chép tự động ở ranh giới gọi hàm; nó không ngăn mã bên trong sao chép dữ liệu.
 
-Bây giờ xét:
+## 5. Bản sao nông và bản sao sâu
 
-~~~python
-for i in range(n):
-    process(items[i:])
+Khi một đối tượng chứa tham chiếu đến các đối tượng khác, khái niệm sao chép trở nên phức tạp hơn.
+
+### 5.1. Bản sao nông (shallow copy)
+
+Bản sao nông tạo một đối tượng ngoài mới nhưng giữ lại các tham chiếu đến những đối tượng con. Ví dụ, một danh sách chứa \(n\) tham chiếu đến các đối tượng:
+
+~~~text
+original = [refA, refB, refC]
+shallow = shallowCopy(original)
 ~~~
 
-Mỗi items[i:] tạo một danh sách mới có n-i tham chiếu. Tổng số tham chiếu được sao chép là:
+Sau thao tác này, original và shallow là hai vùng chứa khác nhau, nhưng các phần tử tương ứng có thể cùng trỏ đến A, B và C.
+
+Nếu vùng chứa có \(n\) phần tử, bản sao nông thường cần \(O(n)\) thời gian để sao chép các tham chiếu và \(O(n)\) bộ nhớ cho vùng chứa mới. Nó không sao chép đệ quy toàn bộ đối tượng con.
+
+Một số cấu trúc dữ liệu cung cấp bản sao nông trong \(O(1)\) nhờ cấu trúc dùng chung hoặc biểu diễn đặc biệt; không nên mặc định mọi thao tác shallow copy đều hằng số. Cần xem hợp đồng và cách cài đặt của API.
+
+### 5.2. Bản sao sâu (deep copy)
+
+Bản sao sâu tạo bản sao độc lập của đối tượng cùng các đối tượng con thuộc phạm vi sao chép. Nếu tổng số phần tử hoặc tổng kích thước đồ thị đối tượng có thể truy cập là \(N\), chi phí thường là:
 
 \[
-\begin{aligned}
-C(n)
-&=\sum_{i=0}^{n-1}(n-i)\\
-&=n+(n-1)+\cdots+1\\
-&=\frac{n(n+1)}{2}\\
-&=\Theta(n^2).
-\end{aligned}
+T_{\mathrm{deep}}=\Theta(N),
+\qquad
+S_{\mathrm{deep}}=\Theta(N),
 \]
 
-Bên trong process, tổng số phần tử được duyệt cũng là \(\Theta(n^2)\). Vì vậy, toàn bộ đoạn mã có thời gian \(\Theta(n^2)\). Các danh sách lát cắt được tạo rồi giải phóng theo từng vòng, nên bộ nhớ đỉnh của một lát cắt có thể là \(O(n)\), nhưng lượng cấp phát tích lũy qua tất cả vòng lặp là \(\Theta(n^2)\) tham chiếu.
+giả sử mỗi đối tượng được thăm và sao chép một số lần hằng số. Nếu cấu trúc có chu trình hoặc nhiều đường dẫn cùng trỏ đến một đối tượng, thuật toán sao chép cần bảng ánh xạ để tránh lặp vô hạn và có thể giữ đúng quan hệ chia sẻ.
 
-Có thể tránh tạo bản sao bằng cách truyền danh sách cùng chỉ số bắt đầu:
+### 5.3. So sánh
 
-~~~python
-def process_from(values, start):
-    total = 0
-    for i in range(start, len(values)):
-        total += values[i]
-    return total
+| Loại thao tác | Vùng dữ liệu mới | Đối tượng con | Chi phí thường gặp |
+|---|---|---|---|
+| Sao chép tham chiếu | Không | Vẫn dùng chung | \(O(1)\) với handle cố định |
+| Bản sao nông | Có vùng chứa mới | Thường vẫn dùng chung | \(O(n)\) cho \(n\) phần tử tham chiếu |
+| Bản sao sâu | Có bản sao độc lập | Sao chép đệ quy theo phạm vi | \(O(N)\) theo tổng kích thước đồ thị đối tượng |
 
-for i in range(n):
-    process_from(items, i)
+Sự khác nhau không chỉ là hiệu năng. Nếu đối tượng con được dùng chung, sửa đổi qua một tham chiếu có thể được nhìn thấy từ nơi khác. Bản sao sâu thường tạo tính độc lập mạnh hơn, nhưng tốn thời gian và bộ nhớ hơn.
+
+## 6. Slice, view và cửa sổ dữ liệu
+
+Một thao tác lấy lát cắt (slice) có thể có ngữ nghĩa khác nhau tùy ngôn ngữ và cấu trúc dữ liệu:
+
+- Tạo một mảng mới và sao chép các phần tử trong khoảng.
+- Tạo một view chứa tham chiếu đến mảng gốc cùng vị trí bắt đầu và độ dài.
+- Tạo một đối tượng lát cắt chia sẻ vùng dữ liệu theo cơ chế quản lý bộ nhớ.
+
+Ví dụ một view:
+
+~~~text
+view = makeView(array, start, length)
 ~~~
 
-Cách viết này vẫn duyệt tổng cộng \(\Theta(n^2)\) phần tử, nhưng loại bỏ chi phí cấp phát và sao chép các lát cắt. Nếu bài toán cho phép tính trước tổng hậu tố, có thể xây dựng một mảng tổng hậu tố trong \(\Theta(n)\) thời gian và trả lời mỗi truy vấn trong \(O(1)\), tùy yêu cầu đầu ra.
+Nếu view chỉ lưu tham chiếu, chỉ số bắt đầu và độ dài, việc tạo view có thể là \(O(1)\). Đọc phần tử thứ \(i\) qua view truy cập phần tử start + i trong mảng gốc.
 
-Ví dụ này cho thấy hai vấn đề cần tách biệt: chi phí duyệt dữ liệu và chi phí sao chép dữ liệu.
+Ngược lại, nếu slice tạo một mảng mới chứa \(k\) phần tử, chi phí tạo là \(\Theta(k)\) thời gian và \(\Theta(k)\) bộ nhớ.
 
-## 7. Copy-on-write và chia sẻ cấu trúc
+### 6.1. View có thể giữ lại cả vùng dữ liệu lớn
 
-Một số hệ thống trì hoãn việc sao chép cho đến khi dữ liệu được sửa. Kỹ thuật này gọi là copy-on-write (COW).
+Một view nhỏ có thể giữ tham chiếu đến mảng gốc rất lớn. Nếu view còn tồn tại, bộ nhớ của mảng gốc có thể chưa được giải phóng dù chương trình chỉ còn sử dụng một đoạn ngắn.
 
-### 7.1. Cách hoạt động
+Ví dụ, lấy một cửa sổ 10 phần tử từ một mảng 100 triệu phần tử bằng view có thể không cấp phát mảng mới, nhưng nó có thể giữ toàn bộ vùng chứa ban đầu sống lâu hơn dự kiến. Nếu tạo bản sao độc lập 10 phần tử, ta tốn \(O(10)\) bộ nhớ mới nhưng có thể cho phép giải phóng mảng lớn.
 
-Giả sử hai biến ban đầu chia sẻ một vùng dữ liệu. Khi chỉ đọc, cả hai có thể dùng chung vùng đó. Khi một bên cần sửa, hệ thống tạo bản sao riêng hoặc tách vùng dữ liệu trước khi ghi.
+Vì vậy, “không sao chép” không đồng nghĩa với “dùng ít bộ nhớ hơn trong mọi tình huống”. Vòng đời tham chiếu và vùng dữ liệu được giữ sống cũng là một phần của phân tích bộ nhớ.
 
-Điều này có thể làm cho thao tác tạo bản sao logic ban đầu rất rẻ, nhưng lần ghi đầu tiên có thể phát sinh chi phí sao chép lớn.
+## 7. Copy-on-write: sao chép trì hoãn
 
-Nếu vùng dữ liệu có n phần tử:
+Copy-on-write (COW) là kỹ thuật cho phép nhiều tham chiếu chia sẻ dữ liệu cho đến khi có thao tác sửa đổi. Khi một bên cần sửa, hệ thống tạo bản sao riêng rồi mới ghi lên bản sao đó.
 
-- Tạo một bản chia sẻ có thể gần \(O(1)\) theo mô hình tham chiếu.
-- Lần ghi buộc tách toàn bộ vùng có thể tốn \(O(n)\).
-- Các lần ghi sau đó có thể rẻ hơn nếu vùng đã tách.
+Mô hình đơn giản:
 
-### 7.2. Không nên giả định COW ở mọi kiểu dữ liệu
+1. Hai biến cùng tham chiếu đến một vùng dữ liệu.
+2. Các thao tác chỉ đọc có thể dùng chung vùng đó.
+3. Khi một bên sửa đổi, hệ thống kiểm tra vùng dữ liệu có đang được chia sẻ không.
+4. Nếu cần bảo toàn giá trị của bên còn lại, hệ thống sao chép vùng dữ liệu trước khi ghi.
 
-COW là chi tiết triển khai của một số hệ thống hoặc thư viện. Không phải mọi phép gán hay clone đều dùng COW. Hành vi có thể khác theo phiên bản runtime, loại đối tượng và cách truy cập.
+Nếu vùng dữ liệu có \(n\) phần tử, tạo bản sao khi ghi có thể tốn \(\Theta(n)\) thời gian và \(\Theta(n)\) bộ nhớ bổ sung. Vì thế, thao tác tạo bản sao ban đầu có thể rất rẻ, nhưng lần sửa đổi đầu tiên lại đắt.
 
-Khi phân tích, cần dựa vào hợp đồng API hoặc tài liệu của kiểu dữ liệu. Nếu không có bảo đảm, hãy dùng mô hình chi phí theo ngữ nghĩa được công bố.
+### 7.1. Ví dụ
 
-### 7.3. Chia sẻ cấu trúc trong cấu trúc dữ liệu bất biến
+~~~text
+a = largeArray
+b = share(a)          // có thể chỉ tăng bộ đếm tham chiếu
+read(b[0])            // có thể không sao chép
+b[0] = 7              // có thể kích hoạt copy-on-write
+~~~
 
-Một số cấu trúc dữ liệu bất biến tạo phiên bản mới bằng cách chia sẻ những phần không thay đổi và chỉ tạo lại đường đi hoặc nhánh bị ảnh hưởng. Đây là structural sharing.
+Đây là giả mã mô tả cơ chế, không phải cú pháp bảo đảm của một ngôn ngữ cụ thể. Chi tiết COW phụ thuộc triển khai, kiểu dữ liệu, số tham chiếu, luồng thực thi và cách runtime quản lý bộ nhớ.
 
-Ví dụ, một cây cân bằng có thể tạo phiên bản mới bằng cách sao chép một đường từ gốc đến nút được sửa, thay vì sao chép toàn bộ cây. Nếu chiều cao là \(h=O(\log n)\), một thao tác cập nhật có thể cần \(O(\log n)\) nút mới, tùy cấu trúc.
+### 7.2. Tác động đến phép đo
 
-Chia sẻ cấu trúc giảm lượng sao chép, nhưng làm tăng số quan hệ tham chiếu và yêu cầu quản lý vòng đời của các phiên bản.
+Nếu benchmark chỉ tạo bản sao nhưng không sửa đổi, nó có thể đo chi phí rất thấp. Nếu workload thật thường xuyên ghi vào dữ liệu dùng chung, benchmark đó không đại diện. Khi đo COW, cần tách:
 
-## 8. Move semantics và chuyển quyền sở hữu
+- Chi phí tạo bản chia sẻ.
+- Chi phí đọc khi dữ liệu còn dùng chung.
+- Chi phí sao chép khi ghi.
+- Chi phí giải phóng và cập nhật metadata.
 
-Một số ngôn ngữ hỗ trợ chuyển tài nguyên từ đối tượng này sang đối tượng khác mà không sao chép payload.
+## 8. Di chuyển (move) và quyền sở hữu
 
-### 8.1. Chuyển tài nguyên trong C++
+Một số ngôn ngữ hoặc API cho phép chuyển quyền sở hữu một đối tượng thay vì sao chép nội dung. Sau khi di chuyển, bên nhận trở thành chủ sở hữu hợp lệ; bên gửi không còn được dùng giá trị cũ theo cách thông thường của ngôn ngữ đó.
 
-Trong C++, move constructor hoặc move assignment có thể chuyển quyền quản lý tài nguyên như vùng nhớ của vector hoặc string. Với những kiểu chuẩn và điều kiện allocator thích hợp, thao tác di chuyển thường gần \(O(1)\) vì chỉ chuyển các con trỏ, kích thước và dung lượng.
+Với một buffer lớn, move có thể chỉ chuyển một handle, con trỏ và metadata, nên chi phí gần \(O(1)\). Nội dung buffer không cần được sao chép.
 
-Tuy nhiên, không phải mọi thao tác move đều \(O(1)\). Kiểu dữ liệu tùy chỉnh có thể triển khai move bằng cách duyệt và di chuyển từng phần tử. Chi phí phụ thuộc vào định nghĩa của kiểu và điều kiện của thư viện.
+~~~text
+bufferA = allocate(n)
+fill(bufferA)
+bufferB = move(bufferA)
+// bufferB owns the allocation
+// bufferA is no longer used as the original value
+~~~
 
-Sau khi move, đối tượng nguồn vẫn ở trạng thái hợp lệ theo hợp đồng của kiểu, nhưng giá trị cụ thể có thể không còn như trước. Không nên tiếp tục giả định payload vẫn thuộc về đối tượng nguồn.
+Move không giống copy:
 
-### 8.2. Chuyển quyền sở hữu trong Rust
+- Copy tạo thêm một giá trị độc lập theo ngữ nghĩa kiểu dữ liệu.
+- Move chuyển tài nguyên hoặc quyền sở hữu sang nơi khác.
+- Borrow/reference cho phép truy cập tài nguyên trong một khoảng thời gian mà không nhất thiết chuyển quyền sở hữu.
 
-Với giá trị không có trait Copy, phép gán hoặc truyền vào hàm thường chuyển quyền sở hữu. Sau khi chuyển, mã nguồn không thể tiếp tục sử dụng biến cũ theo cách thông thường.
+Trong ngôn ngữ có quy tắc sở hữu và mượn, hệ thống kiểu có thể ngăn một số truy cập đồng thời không hợp lệ. Tuy nhiên, các quy tắc cụ thể khác nhau theo ngôn ngữ. Không thể giả định mọi tham chiếu đều an toàn để lưu lâu dài hoặc sửa đổi.
 
-Việc chuyển quyền sở hữu không đồng nghĩa với deep copy. Nó chuyển trách nhiệm quản lý giá trị sang vị trí mới. Nếu muốn nhân đôi dữ liệu theo ngữ nghĩa của kiểu, cần gọi clone() khi kiểu hỗ trợ.
+## 9. Cấp phát đối tượng cũng có chi phí
 
-### 8.3. Mô hình chi phí
+Ngay cả khi không sao chép nội dung, tạo đối tượng mới vẫn có thể cần:
 
-| Thao tác | Chi phí điển hình |
-|---|---:|
-| Sao chép một tham chiếu cố định | \(O(1)\) |
-| Chuyển handle hoặc quyền sở hữu tài nguyên | Có thể \(O(1)\) |
-| Di chuyển từng phần tử trong cấu trúc | Có thể \(O(n)\) |
-| Clone mảng n phần tử | \(\Theta(n)\) |
-| Deep copy đồ thị đối tượng | Phụ thuộc \(V,E,B\) |
+- Tìm vùng nhớ trống hoặc cập nhật bộ cấp phát.
+- Ghi metadata như kích thước, kiểu hoặc thông tin quản lý.
+- Khởi tạo các trường và vùng dữ liệu.
+- Cập nhật bộ đếm tham chiếu hoặc cấu trúc quản lý vòng đời.
+- Thu gom rác hoặc giải phóng tài nguyên về sau.
 
-Không nên kết luận move luôn miễn phí hoặc clone luôn đắt. Hãy xem kiểu dữ liệu và hợp đồng của thao tác.
+Nếu mỗi lần tạo đối tượng chỉ cần lượng công việc hằng số, \(n\) lần tạo đối tượng có thể tốn \(\Theta(n)\) tổng thời gian và tạo ra tổng lượng cấp phát \(\Theta(n)\) đối tượng. Bộ nhớ cực đại đang sống có thể chỉ là \(O(1)\) nếu mỗi đối tượng được giải phóng trước khi tạo đối tượng tiếp theo. Nếu mỗi đối tượng chứa \(k\) phần tử được khởi tạo, chi phí có thể là \(\Theta(nk)\).
 
-## 9. Chi phí thời gian, bộ nhớ và vòng đời
+Một chương trình có thể tránh sao chép mảng đầu vào nhưng vẫn cấp phát hàng triệu đối tượng nhỏ trong vòng lặp. Khi đó, chi phí cấp phát, metadata, phân mảnh bộ nhớ và thu gom rác có thể trở thành nút thắt.
 
-Phân tích thao tác tham chiếu cần xem xét ít nhất ba đại lượng:
+### 9.1. Cấp phát lặp lại và tái sử dụng
 
-1. **Thời gian thực hiện:** có bao nhiêu tham chiếu, phần tử hoặc byte được xử lý?
-2. **Bộ nhớ bổ sung:** có tạo vùng chứa hoặc payload mới không?
-3. **Bộ nhớ sống và thời gian tồn tại:** những tham chiếu nào giữ đối tượng còn được sử dụng?
+~~~text
+for each item in input:
+    temp = allocateBuffer(fixedSize)
+    process(item, temp)
+    release(temp)
+~~~
 
-### 9.1. Bộ nhớ đỉnh và lượng cấp phát tích lũy
+Nếu buffer có kích thước cố định, tổng lượng dữ liệu được cấp phát qua \(n\) lượt là \(\Theta(n)\) byte-lượt, dù bộ nhớ sống đồng thời có thể chỉ là \(O(1)\) nếu mỗi buffer được giải phóng trước lượt sau.
 
-Một thuật toán có thể tạo rất nhiều đối tượng tạm nhưng chỉ giữ một số ít tại mỗi thời điểm. Khi đó:
+Nếu tái sử dụng một buffer:
 
-- Lượng cấp phát tích lũy có thể lớn.
-- Bộ nhớ đỉnh có thể thấp hơn nhiều.
-- Bộ thu gom rác hoặc bộ cấp phát vẫn phải xử lý lượng công việc đáng kể.
+~~~text
+temp = allocateBuffer(fixedSize)
+for each item in input:
+    reset(temp)
+    process(item, temp)
+~~~
 
-Ngược lại, một thuật toán có thể chỉ tạo một bản sao lớn nhưng giữ bản sao đó trong toàn bộ quá trình, khiến bộ nhớ đỉnh tăng đáng kể.
+ta có thể giảm số lần cấp phát, nhưng cần bảo đảm reset không để sót trạng thái từ lượt trước và không làm thay đổi kết quả. Phân tích thời gian phải tính chi phí khởi tạo, reset và xử lý.
 
-### 9.2. Tham chiếu có thể kéo dài vòng đời đối tượng
+## 10. Bí danh và tác động của sửa đổi
 
-Ví dụ, một cache, closure hoặc danh sách lịch sử có thể giữ tham chiếu đến đối tượng lâu hơn dự kiến. Không có bản sao payload mới, nhưng đối tượng chưa thể được thu hồi vì vẫn còn đường tham chiếu đến nó.
+Khi nhiều tham chiếu cùng trỏ đến một đối tượng, chúng tạo ra bí danh. Sửa đối tượng qua một bí danh có thể thay đổi dữ liệu nhìn thấy từ các bí danh khác.
 
-Do đó, khi phân tích bộ nhớ, không chỉ đếm số lần copy. Cần xem cấu trúc nào giữ tham chiếu và khi nào các tham chiếu đó được giải phóng.
+~~~text
+first = sharedArray
+second = first
+second[0] = 42
+// first[0] may now be 42
+~~~
 
-### 9.3. Sao chép có thể tạo đỉnh bộ nhớ tạm thời
+Điều này quan trọng với tính đúng đắn: hàm có thể vô tình thay đổi dữ liệu mà bên gọi hoặc một thành phần khác đang dùng. Nó cũng ảnh hưởng đến hiệu năng:
 
-Khi mở rộng mảng động, chương trình có thể cần giữ vùng cũ và vùng mới cùng lúc trong quá trình chuyển dữ liệu. Dù sau đó vùng cũ được giải phóng, bộ nhớ đỉnh trong giai đoạn chuyển đổi có thể lớn hơn dung lượng cuối cùng.
+- Có thể cần sao chép phòng vệ để tránh sửa dữ liệu dùng chung.
+- Trình biên dịch khó chứng minh hai vùng nhớ không chồng lấp, nên một số tối ưu hóa có thể bị hạn chế.
+- Cập nhật đồng thời cần đồng bộ nếu nhiều luồng truy cập vùng nhớ có thể thay đổi.
+- Bộ đếm tham chiếu và kiểm tra quyền sở hữu có thể tạo thêm chi phí.
 
-Tương tự, deep copy thường giữ cả đồ thị gốc và đồ thị bản sao trong cùng một khoảng thời gian. Nếu payload lớn, chi phí bộ nhớ tạm thời cần được tính vào giới hạn tài nguyên.
+Một tham chiếu không tạo bản sao, nhưng nó làm thay đổi cách các phần của chương trình chia sẻ trạng thái. Phân tích hiệu năng cần đi cùng phân tích tính đúng đắn của quyền sửa đổi.
 
-## 10. Quy trình đọc mã để tìm bản sao ẩn
+## 11. Ví dụ phân tích chi phí qua một API
 
-Khi phân tích một hàm hoặc thuật toán làm việc với đối tượng, hãy kiểm tra:
+Giả sử một API nhận danh sách \(n\) bản ghi, lọc các bản ghi hợp lệ và trả về kết quả:
 
-1. Tham số nhận giá trị trực tiếp, tham chiếu, con trỏ hay quyền sở hữu?
-2. Phép gán chỉ sao chép tham chiếu hay gọi copy constructor/clone?
-3. Hàm có tạo danh sách, mảng, chuỗi hoặc đối tượng mới không?
-4. Slice trả về view hay bản sao?
-5. Các thao tác map, filter, sorted, concat có tạo bộ sưu tập mới không?
-6. Có nối chuỗi lặp lại hoặc tạo bản sao trong vòng lặp không?
-7. Có copy-on-write, move semantics hoặc structural sharing không?
-8. Cấu trúc dữ liệu có thể mở rộng dung lượng và sao chép phần tử không?
-9. Tham chiếu nào giữ đối tượng sống sau khi hàm kết thúc?
-10. Bộ nhớ đỉnh và lượng cấp phát tích lũy là bao nhiêu?
+~~~text
+filterRecords(recordsReference):
+    result = newList()
+    for each record in recordsReference:
+        if isValid(record):
+            result.append(record)
+    return result
+~~~
 
-Sau khi xác định ngữ nghĩa, gắn chi phí cho từng thao tác:
+Ta cần tách các thành phần:
 
-- Sao chép tham chiếu: thường \(O(1)\).
-- Duyệt n phần tử: \(O(n)\).
-- Sao chép n phần tử: \(\Theta(n)\).
-- Sao chép B byte: \(\Theta(B)\).
-- Deep copy đồ thị: thường \(\Theta(V+E+B)\) theo mô hình duyệt có ghi nhớ.
-- Thao tác mở rộng mảng động: có thể \(O(n)\) cho một lần, nhưng \(O(1)\) khấu hao cho mỗi lần thêm trong chiến lược tăng dung lượng hình học.
+1. Truyền tham chiếu đến danh sách đầu vào: \(O(1)\) nếu handle có kích thước cố định.
+2. Duyệt \(n\) bản ghi: \(O(n)\) lần kiểm tra, giả sử isValid có chi phí hằng số.
+3. Tạo danh sách kết quả: phụ thuộc số bản ghi được giữ lại, tối đa \(O(n)\) phần tử.
+4. Thêm phần tử: nếu danh sách động có tăng sức chứa theo cấp số nhân, chi phí khấu hao mỗi lần thêm thường là \(O(1)\).
+5. Trả về danh sách: có thể chuyển handle hoặc quyền sở hữu trong \(O(1)\), nhưng cũng có thể sao chép nếu API hoặc ngôn ngữ yêu cầu.
 
-## 11. Những lỗi thường gặp
+Nếu kết quả chứa tham chiếu đến bản ghi gốc, danh sách kết quả chỉ sao chép các tham chiếu; các bản ghi vẫn dùng chung. Nếu API yêu cầu bản ghi độc lập, mỗi bản ghi cần được sao chép. Với \(r\) bản ghi được giữ lại, chi phí sao chép sâu phụ thuộc tổng kích thước dữ liệu của \(r\) bản ghi, không chỉ số lượng tham chiếu.
 
-- **Cho rằng truyền tham chiếu đồng nghĩa với deep copy.** Truyền một tham chiếu thường không sao chép payload của đối tượng.
-- **Cho rằng truyền tham chiếu làm mọi thao tác đều miễn phí.** Hàm vẫn có thể clone, slice, nối chuỗi hoặc tạo cấu trúc dữ liệu mới.
-- **Nhầm gán biến với sao chép đối tượng.** Hai biến có thể cùng trỏ đến một đối tượng.
-- **Nhầm sửa đối tượng với gán lại tham số.** Sửa trạng thái đối tượng có thể được nhìn thấy bên ngoài; gán lại biến tham số thường chỉ đổi biến cục bộ nếu tham số nhận tham chiếu theo giá trị.
-- **Giả định mọi slice đều là view.** Một số kiểu dữ liệu tạo bản sao, một số kiểu khác chia sẻ vùng dữ liệu.
-- **Coi shallow copy là deep copy.** Vùng chứa mới vẫn có thể chia sẻ các đối tượng con.
-- **Bỏ qua bản sao trong vòng lặp.** Một lát cắt hoặc chuỗi mới ở mỗi vòng có thể làm tổng chi phí tăng từ tuyến tính lên bậc hai.
-- **Coi move luôn có chi phí \(O(1)\).** Kiểu dữ liệu có thể phải di chuyển từng phần tử.
-- **Chỉ đếm số bản sao mà không xét vòng đời.** Một tham chiếu có thể giữ đối tượng sống và làm tăng bộ nhớ đỉnh.
-- **Dựa vào tối ưu của trình biên dịch mà không có bảo đảm.** Copy elision, COW hoặc tối ưu chuỗi phụ thuộc ngôn ngữ và triển khai.
+Do đó, phát biểu “hàm nhận tham chiếu nên không sao chép” là thiếu. Cần mô tả toàn bộ đường đi dữ liệu từ đầu vào đến kết quả.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Mô hình chi phí theo số phần tử và số byte
 
-1. Khi gán b = a trong mô hình tham chiếu, điều gì được sao chép và hai biến có thể cùng trỏ đến đâu?
-2. Vì sao thay đổi một đối tượng qua biến b có thể được nhìn thấy qua biến a?
-3. Trong Python, tại sao truyền một danh sách vào hàm không tự tạo bản sao, nhưng items[1:] lại có thể tạo danh sách mới?
-4. Sao chép nông khác sao chép sâu ở điểm nào?
-5. Nếu deep copy duyệt một đồ thị đối tượng, vì sao cần bảng ghi nhớ để xử lý chu trình và tham chiếu dùng chung?
-6. Vì sao vòng lặp gọi process(items[i:]) có thể tạo tổng chi phí sao chép \(\Theta(n^2)\)?
-7. Copy-on-write có thể làm thao tác nào rẻ đi và chi phí có thể xuất hiện ở thời điểm nào?
-8. Move semantics khác clone ở điểm nào về quyền sở hữu và lượng dữ liệu phải sao chép?
-9. Vì sao số lượng đối tượng được cấp phát tích lũy có thể khác bộ nhớ đỉnh?
-10. Khi đọc một API slice hoặc collection transformation, cần kiểm tra điều gì để biết nó trả về view hay bản sao?
+Nếu mỗi phần tử có kích thước cố định \(w\) byte, sao chép \(n\) phần tử tốn:
 
-Truyền tham chiếu giúp tránh nhân đôi payload trong nhiều tình huống, nhưng không loại bỏ chi phí của việc tạo cấu trúc mới, duyệt dữ liệu hoặc thay đổi quyền sở hữu. Phân biệt rõ tham chiếu, aliasing, sao chép nông, sao chép sâu và các thao tác của thư viện sẽ giúp xây dựng mô hình thời gian và bộ nhớ sát với hành vi thực tế của thuật toán.
+\[
+T_{\mathrm{copy}}(n)=\Theta(nw)=\Theta(n)
+\]
 
+khi \(w\) là hằng số. Nếu kích thước mỗi phần tử thay đổi, hãy dùng tổng số byte:
+
+\[
+B=\sum_{i=1}^{n}b_i,
+\]
+
+trong đó \(b_i\) là kích thước biểu diễn của phần tử thứ \(i\). Một lần sao chép toàn bộ dữ liệu thường tốn \(\Theta(B)\) thời gian và \(\Theta(B)\) bộ nhớ mới.
+
+Đối với chuỗi, bản ghi có trường văn bản hoặc cây đối tượng lồng nhau, số phần tử không đủ để dự đoán chi phí. Hai danh sách cùng có 1.000 phần tử có thể khác nhau rất nhiều nếu một danh sách chứa số nguyên nhỏ còn danh sách kia chứa các chuỗi dài.
+
+### 12.1. Tách chi phí tham chiếu khỏi chi phí nội dung
+
+Một mô hình tổng quát:
+
+\[
+T_{\mathrm{operation}}(n,B)
+=T_{\mathrm{handle}}+T_{\mathrm{data}}(n,B)+T_{\mathrm{allocation}}.
+\]
+
+Trong đó:
+
+- \(T_{\mathrm{handle}}\) là chi phí tạo hoặc truyền tham chiếu.
+- \(T_{\mathrm{data}}\) là chi phí đọc, ghi, duyệt hoặc sao chép nội dung.
+- \(T_{\mathrm{allocation}}\) là chi phí cấp phát vùng nhớ và metadata.
+
+Nếu chỉ truyền handle, thành phần đầu có thể là \(O(1)\). Hai thành phần sau vẫn có thể phụ thuộc \(n\) hoặc \(B\).
+
+## 13. Ảnh hưởng đến bộ nhớ phụ và vòng đời dữ liệu
+
+Khi phân tích bộ nhớ, hãy phân biệt:
+
+- **Bộ nhớ đầu vào:** vùng dữ liệu mà chương trình nhận được.
+- **Bộ nhớ phụ:** vùng nhớ mới được thuật toán sử dụng ngoài đầu vào và đầu ra theo quy ước phân tích.
+- **Bộ nhớ đầu ra:** dữ liệu kết quả được tạo ra.
+- **Bộ nhớ cực đại đang sống:** tổng vùng nhớ còn được tham chiếu tại một thời điểm.
+
+Truyền tham chiếu có thể tránh một bản sao đầu vào, nhưng thuật toán vẫn có thể cần \(O(n)\) bộ nhớ đầu ra. Ngược lại, thuật toán có thể dùng \(O(1)\) bộ nhớ phụ nhưng giữ tham chiếu đến một cấu trúc lớn khiến bộ nhớ cực đại của tiến trình vẫn cao.
+
+Một view nhỏ giữ mảng lớn, một closure giữ đối tượng qua tham chiếu hoặc một cache giữ kết quả lâu dài đều có thể làm vòng đời dữ liệu dài hơn dự kiến. Vì vậy, phân tích bộ nhớ không chỉ đếm số lệnh cấp phát; nó cần xét khi nào đối tượng không còn đường tham chiếu có thể truy cập và được giải phóng theo mô hình runtime.
+
+## 14. Trình biên dịch và runtime có thể thay đổi chi phí quan sát
+
+Ngữ nghĩa của chương trình xác định kết quả phải đúng, nhưng trình biên dịch hoặc runtime có thể tối ưu cách thực hiện:
+
+- Loại bỏ bản sao không cần thiết nếu chứng minh được không ảnh hưởng ngữ nghĩa.
+- Dùng copy elision khi tạo và trả về giá trị.
+- Chuyển tài nguyên bằng move thay vì sao chép nội dung.
+- Gộp hoặc loại bỏ cấp phát tạm.
+- Dùng copy-on-write hoặc cấu trúc dữ liệu chia sẻ bất biến.
+- Inline hàm và giữ dữ liệu trong thanh ghi khi phù hợp.
+
+Vì thế, mã nguồn có vẻ trả về một đối tượng theo giá trị không nhất thiết luôn tạo một bản sao vật lý. Nhưng không nên dựa vào một tối ưu hóa tùy chọn nếu hợp đồng ngôn ngữ hoặc cấu hình biên dịch không bảo đảm nó.
+
+Khi cần kết luận chính xác, hãy phân biệt:
+
+1. **Ngữ nghĩa:** chương trình có hành vi quan sát được như thế nào?
+2. **Mô hình chi phí:** ta giả định thao tác nào có chi phí nào?
+3. **Triển khai cụ thể:** trình biên dịch, runtime và thư viện thực hiện thao tác ra sao?
+
+Phân tích tiệm cận thường dựa trên mô hình chi phí trừu tượng. Benchmark cho biết triển khai cụ thể có hằng số và chi phí phụ như thế nào.
+
+## 15. Cách đọc API để phát hiện sao chép
+
+Khi sử dụng một thư viện hoặc thiết kế hàm, hãy kiểm tra:
+
+1. Tham số được truyền bằng giá trị, tham chiếu, con trỏ hay handle?
+2. Handle có kích thước cố định hay chứa metadata phụ thuộc kích thước?
+3. Hàm có cam kết không sửa dữ liệu đầu vào không? Nếu có, nó bảo đảm bằng cách nào?
+4. Thao tác tạo slice trả về view hay vùng dữ liệu mới?
+5. Copy là nông hay sâu? Đối tượng con có còn được chia sẻ không?
+6. Có cơ chế copy-on-write hoặc lazy materialization không?
+7. Trả kết quả có chuyển quyền sở hữu, trả tham chiếu hay tạo bản sao?
+8. Vùng dữ liệu gốc phải sống bao lâu để tham chiếu hoặc view còn hợp lệ?
+9. Có cấp phát tạm, bộ đệm, chuyển đổi định dạng hoặc sao chép khi qua ranh giới API không?
+10. Khi chạy nhiều luồng, dữ liệu dùng chung có cần khóa hoặc cơ chế đồng bộ không?
+
+Tên hàm như clone, copy, slice, view, borrow, move hoặc toArray có thể gợi ý hành vi, nhưng hợp đồng tài liệu và ngữ nghĩa ngôn ngữ mới là căn cứ. Không nên giả định cùng một tên có cùng chi phí ở mọi thư viện.
+
+## 16. Ví dụ so sánh ba cách xử lý dữ liệu lớn
+
+Giả sử cần tính tổng của một mảng có \(n\) số nguyên.
+
+| Cách làm | Chi phí thời gian | Bộ nhớ phụ | Ghi chú |
+|---|---|---|---|
+| Truyền tham chiếu và duyệt trực tiếp | \(\Theta(n)\) | \(O(1)\) | Không cần bản sao mảng |
+| Sao chép mảng rồi duyệt bản sao | \(\Theta(n)\) để copy và \(\Theta(n)\) để duyệt | \(\Theta(n)\) | Tốn thêm bộ nhớ và băng thông sao chép |
+| Tạo view rồi duyệt view | \(\Theta(1)\) tạo view, \(\Theta(n)\) duyệt | \(O(1)\) metadata | View có thể giữ mảng gốc sống lâu hơn |
+
+Hai cách đầu đều có thời gian tổng \(\Theta(n)\), nhưng hằng số và bộ nhớ khác nhau. Cách thứ ba tránh sao chép nội dung khi tạo view, nhưng vẫn phải duyệt \(n\) phần tử để tính tổng. Không cách nào biến việc đọc toàn bộ mảng thành \(O(1)\).
+
+Nếu dữ liệu nằm ngoài RAM, cả ba cách còn có chi phí I/O. Một lần sao chép có thể đọc rồi ghi toàn bộ dữ liệu, làm tăng lượng byte truyền. Duyệt trực tiếp tuần tự có thể tận dụng cache và băng thông tốt hơn, nhưng kết quả thực tế vẫn phụ thuộc cách bố trí bộ nhớ.
+
+## 17. Đo thực nghiệm chi phí sao chép
+
+Để so sánh truyền tham chiếu, copy và view, có thể thiết kế benchmark với nhiều kích thước \(n\):
+
+1. Chuẩn bị dữ liệu ngoài vùng đo nếu mục tiêu là đo riêng thao tác.
+2. Đo thời gian truyền hoặc tạo handle.
+3. Đo riêng thời gian sao chép toàn bộ.
+4. Đo riêng thời gian tạo view và thời gian duyệt view.
+5. Đo thao tác đọc và ghi để nhận biết băng thông bộ nhớ.
+6. Theo dõi bộ nhớ cực đại và lượng cấp phát.
+7. Chạy đủ số lần, tránh tối ưu hóa loại bỏ công việc không quan sát được.
+8. Kiểm tra kết quả đầu ra để bảo đảm benchmark thực sự thực hiện thao tác mong muốn.
+9. Tách lần chạy nóng cache và lạnh cache nếu chúng phù hợp với workload.
+
+Nếu thời gian sao chép tăng gần tuyến tính theo số byte, đó là hành vi thường gặp khi dữ liệu lớn hơn bộ nhớ đệm hoặc băng thông truyền dữ liệu chi phối. Với dữ liệu nhỏ, chi phí cố định và cấp phát có thể che khuất xu hướng.
+
+Benchmark không thay thế hợp đồng ngữ nghĩa. Một phép đo nhanh của view không chứng minh view an toàn nếu vùng dữ liệu gốc đã hết vòng đời; một phép đo copy nhanh ở dữ liệu nhỏ không chứng minh nó rẻ với dữ liệu lớn.
+
+## 18. Những lỗi thường gặp
+
+- **Cho rằng truyền tham chiếu đồng nghĩa không có bản sao.** Mã bên trong vẫn có thể tạo bản sao hoặc bản sao tạm.
+- **Nhầm bản sao tham chiếu với bản sao đối tượng.** Sao chép handle thường rẻ; sao chép nội dung có thể tuyến tính theo kích thước.
+- **Đồng nhất bản sao nông và bản sao sâu.** Bản sao nông có thể tiếp tục chia sẻ đối tượng con; bản sao sâu sao chép theo phạm vi đệ quy.
+- **Giả định mọi slice là view.** Một số API tạo vùng dữ liệu mới, một số API chỉ tạo metadata.
+- **Bỏ qua vòng đời dữ liệu.** View nhỏ có thể giữ một mảng lớn sống lâu hơn.
+- **Xem copy-on-write là miễn phí.** Lần ghi đầu tiên có thể kích hoạt sao chép toàn bộ vùng dùng chung.
+- **Nhầm move với copy.** Move chuyển quyền sở hữu hoặc tài nguyên; copy tạo một giá trị khác theo ngữ nghĩa kiểu.
+- **Bỏ qua cấp phát đối tượng.** Không sao chép nội dung không có nghĩa không tốn chi phí tạo đối tượng và metadata.
+- **Chỉ đếm số phần tử.** Với chuỗi và bản ghi biến độ dài, tổng số byte mới là tham số phù hợp.
+- **Bỏ qua bí danh.** Nhiều tham chiếu cùng trỏ đến một đối tượng có thể làm thay đổi hành vi khi sửa đổi và giới hạn tối ưu hóa.
+- **Dựa hoàn toàn vào benchmark nhỏ.** Hằng số, cache và runtime có thể làm sai lệch dự đoán ở quy mô lớn.
+
+## 19. Tự kiểm tra
+
+**Câu 1.** Truyền một tham chiếu có kích thước cố định đến mảng \(n\) phần tử có cần sao chép \(n\) phần tử không?
+
+**Đáp án:** Không. Việc truyền handle có thể là \(O(1)\); hàm vẫn có thể tốn \(O(n)\) nếu duyệt hoặc sao chép nội dung sau đó.
+
+**Câu 2.** Bản sao nông của danh sách các tham chiếu có nhất thiết sao chép các đối tượng con không?
+
+**Đáp án:** Không. Nó thường tạo vùng chứa mới nhưng giữ lại tham chiếu đến đối tượng con, nên các đối tượng đó vẫn được chia sẻ.
+
+**Câu 3.** Nếu một slice sao chép \(k\) phần tử, chi phí thời gian và bộ nhớ thường là bao nhiêu?
+
+**Đáp án:** \(\Theta(k)\) thời gian và \(\Theta(k)\) bộ nhớ mới, giả sử mỗi phần tử có kích thước cố định.
+
+**Câu 4.** Vì sao view gồm 10 phần tử có thể giữ lại một mảng rất lớn?
+
+**Đáp án:** View có thể chứa tham chiếu đến vùng dữ liệu gốc; khi view còn sống, vùng dữ liệu gốc có thể chưa được giải phóng.
+
+**Câu 5.** Copy-on-write có thể phát sinh chi phí lớn ở thao tác nào?
+
+**Đáp án:** Ở lần sửa đổi đầu tiên khi dữ liệu còn được chia sẻ và hệ thống phải tạo bản sao riêng để bảo toàn bên còn lại.
+
+**Câu 6.** Move khác copy ở điểm nào?
+
+**Đáp án:** Copy tạo thêm giá trị độc lập theo ngữ nghĩa kiểu; move chuyển tài nguyên hoặc quyền sở hữu, thường có thể chỉ chuyển handle và metadata.
+
+---
+
+Truyền tham chiếu thường giúp tránh sao chép toàn bộ đối tượng tại ranh giới lời gọi, nhưng không quyết định chi phí của mọi thao tác tiếp theo. Hãy phân biệt handle với nội dung, xác định rõ API tạo view hay bản sao, xem xét copy-on-write, quyền sở hữu, cấp phát và vòng đời dữ liệu. Khi phân tích độ phức tạp, đếm cả số phần tử lẫn tổng số byte cần di chuyển; khi đo thực nghiệm, tách thời gian truyền tham chiếu, sao chép, cấp phát và duyệt dữ liệu để tìm đúng nguồn chi phí.

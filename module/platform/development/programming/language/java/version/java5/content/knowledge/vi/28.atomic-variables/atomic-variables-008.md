@@ -1,366 +1,610 @@
 # Tính nguyên tử từng phần tử so với toàn bộ mảng
 
-## 1. Đơn vị nguyên tử là gì?
+## 1. Vì sao cần phân biệt nguyên tử theo phần tử và nguyên tử toàn mảng?
 
-Giả sử mảng hai phần tử biểu diễn số dư của hai tài khoản:
+Trong chương trình nhiều luồng, một mảng thường chứa các bộ đếm, trạng thái hoặc số lượng theo từng nhóm. Nhiều thread có thể cập nhật các vị trí khác nhau, đồng thời một thread khác đọc nhiều vị trí để tính tổng hoặc kiểm tra một invariant chung.
 
-```text
-[100, 100]
-```
+AtomicIntegerArray, AtomicLongArray và AtomicReferenceArray cung cấp thao tác nguyên tử cho từng phần tử. Một lần đọc, ghi, compare-and-set hoặc read-modify-write trên một chỉ số được thực hiện như một thao tác nguyên tử đối với chỉ số đó.
 
-Yêu cầu nghiệp vụ là chuyển 10 đơn vị từ tài khoản 0 sang tài khoản 1, đồng thời giữ tổng bằng 200. Trạng thái hợp lệ sau chuyển là `[90, 110]`.
+Tuy nhiên, **một loạt thao tác trên nhiều chỉ số không tự trở thành một giao dịch nguyên tử cho cả mảng**. Thread khác có thể quan sát trạng thái trung gian giữa hai lần cập nhật; một vòng lặp đọc từng phần tử cũng có thể kết hợp giá trị được quan sát ở những thời điểm khác nhau.
 
-Một thao tác **nguyên tử (atomic)** có hiệu lực như một thao tác không thể bị quan sát ở trạng thái dở dang đối với đơn vị mà nó bảo vệ. Câu hỏi quan trọng là: **đơn vị ấy là một phần tử, một tham chiếu, hay cả một trạng thái nghiệp vụ?**
+Đây là ranh giới quan trọng khi chọn cấu trúc dữ liệu:
 
-`AtomicIntegerArray` hỗ trợ cập nhật nguyên tử tại từng chỉ số. Điều đó không biến chuỗi cập nhật nhiều chỉ số thành một giao dịch. Bảo đảm tương tự ở mức phần tử áp dụng cho `AtomicLongArray` và `AtomicReferenceArray`. Đây là các API còn phù hợp trên Java hiện đại; ví dụ dưới đây chạy với Java 17+.
+- Nếu mỗi chỉ số là một biến độc lập, atomic array thường phù hợp.
+- Nếu nhiều chỉ số phải thay đổi cùng nhau để giữ invariant, cần một cơ chế phối hợp ở cấp toàn bộ trạng thái, chẳng hạn lock hoặc một snapshot immutable được công bố qua AtomicReference.
+- Nếu chỉ cần một counter tổng hợp, một atomic scalar có thể đơn giản hơn cả mảng.
 
-| Cách biểu diễn | Đơn vị được thao tác nguyên tử bảo vệ | Điều vẫn phải tự thiết kế |
+Các API atomic array được đưa vào từ Java 5 và vẫn áp dụng trong Java hiện đại. Bài học này thuộc chương **Biến nguyên tử** của module JAVA_VERSION_JAVA5.
+
+Sau bài học, bạn có thể:
+
+1. Phân biệt atomicity của một phần tử với atomicity của toàn mảng.
+2. Dùng AtomicIntegerArray, AtomicLongArray và AtomicReferenceArray đúng mục đích.
+3. Hiểu CAS trên một chỉ số và giới hạn của nhiều CAS liên tiếp.
+4. Giải thích memory visibility khi đọc/ghi từng phần tử.
+5. Nhận diện snapshot đọc không nhất quán và invariant nhiều phần tử.
+6. Chọn lock hoặc immutable aggregate để cập nhật nhiều vị trí cùng lúc.
+7. Phân biệt atomic array với mảng chứa các đối tượng atomic riêng lẻ.
+
+## 2. Atomic array cung cấp điều gì?
+
+Các lớp atomic array nằm trong java.util.concurrent.atomic:
+
+| Kiểu | Giá trị mỗi phần tử | Dùng khi |
 | --- | --- | --- |
-| `AtomicIntegerArray` | Một phần tử được truy cập qua phương thức phù hợp | Quan hệ giữa nhiều phần tử; ảnh chụp nhất quán |
-| `AtomicReferenceArray<T>` | Tham chiếu tại một chỉ số | Trạng thái bên trong đối tượng; quan hệ giữa các chỉ số |
-| `AtomicReference<int[]>` | Một tham chiếu tới phiên bản mảng | Không sửa mảng đã công bố; tạo phiên bản mới đúng cách |
-| Mảng thường và một khóa chung | Cả vùng thao tác tuân thủ khóa | Mọi đường đọc/ghi liên quan đều phải dùng cùng khóa |
+| AtomicIntegerArray | int | Counter hoặc trạng thái số nguyên theo chỉ số |
+| AtomicLongArray | long | Bộ đếm lớn, sequence hoặc số liệu 64-bit |
+| AtomicReferenceArray<E> | Tham chiếu tới object | Mỗi vị trí trỏ tới một trạng thái/object có thể thay thế nguyên tử |
 
-Đừng đánh đồng tên lớp chứa chữ `Atomic` với bảo đảm cho mọi thao tác nghiệp vụ dùng lớp ấy. [Tài liệu gói atomic](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/package-summary.html) mô tả phạm vi của các lớp nguyên tử.
+Độ dài của atomic array được cố định khi tạo. Các thao tác cập nhật phần tử không thêm hoặc xóa vị trí và không biến mảng thành collection có thể resize.
 
-## 2. Nguyên tử tại một chỉ số không ghép thành nguyên tử trên nhiều chỉ số
-
-Với `AtomicIntegerArray balances = new AtomicIntegerArray(new int[]{100, 100});`, hai lệnh sau vẫn là hai thao tác tách biệt:
+Ví dụ:
 
 ```java
-balances.addAndGet(0, -10);
-balances.addAndGet(1, 10);
-```
-
-Một luồng đọc có thể chạy giữa chúng:
-
-| Thứ tự | Luồng chuyển tiền | Luồng đọc |
-| --- | --- | --- |
-| 1 | Chỉ số 0 đổi từ 100 thành 90 | |
-| 2 | | Đọc chỉ số 0: 90 |
-| 3 | | Đọc chỉ số 1: 100 |
-| 4 | Chỉ số 1 đổi từ 100 thành 110 | |
-
-Kết quả đọc là `[90, 100]`, tổng 190. Không có lần ghi nào bị “xé” ở cấp phần tử; vấn đề là bất biến nghiệp vụ chưa được bảo vệ trên toàn bộ thao tác chuyển tiền.
-
-**Bất biến (invariant)** là điều kiện phải đúng ở những thời điểm mà bên ngoài được phép quan sát trạng thái, chẳng hạn “tổng số dư luôn bằng 200”. Nếu thuật toán cho phép bên ngoài quan sát giữa hai cập nhật thì `AtomicIntegerArray` tự nó không bảo đảm bất biến ấy.
-
-Không thể ghép hai `compareAndSet(index, expected, update)` thành một CAS hai phần tử chỉ bằng cách gọi liên tiếp. CAS đầu thành công, CAS thứ hai có thể thất bại; người đọc vẫn có thể thấy cập nhật đầu. Tự hoàn tác sau thất bại cũng có thể đụng cập nhật của luồng khác. Cần một giao thức chung phù hợp thay vì coi hai lần CAS là một giao dịch.
-
-### Chương trình tái hiện chắc chắn trạng thái trung gian
-
-Lưu thành `ElementAtomicityDemo.java`:
-
-```java
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 
-public class ElementAtomicityDemo {
-    public static void main(String[] args) throws InterruptedException {
-        AtomicIntegerArray balances =
-                new AtomicIntegerArray(new int[]{100, 100});
-        CountDownLatch debited = new CountDownLatch(1);
-        CountDownLatch observed = new CountDownLatch(1);
+AtomicIntegerArray counts = new AtomicIntegerArray(4);
 
-        Thread writer = new Thread(() -> {
-            balances.addAndGet(0, -10);
-            debited.countDown();
-            try {
-                observed.await();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-            balances.addAndGet(1, 10);
-        });
+counts.set(0, 10);
+counts.incrementAndGet(0);
 
-        writer.start();
-        debited.await();
-        try {
-            int first = balances.get(0);
-            int second = balances.get(1);
-            System.out.println("During: " + first + ", " + second);
-            System.out.println("During total: " + (first + second));
-        } finally {
-            observed.countDown();
-        }
+int current = counts.get(0); // 11
+```
 
-        writer.join();
-        System.out.println("After: " + balances.get(0)
-                + ", " + balances.get(1));
+set(0, 10) ghi giá trị ở chỉ số 0. incrementAndGet(0) tăng chính phần tử đó một cách nguyên tử và trả giá trị sau khi tăng. get(0) đọc nguyên tử giá trị của chỉ số 0.
+
+### 2.1. Những thao tác phổ biến
+
+| Phương thức | Ý nghĩa |
+| --- | --- |
+| get(index) | Đọc một phần tử |
+| set(index, value) | Ghi một phần tử |
+| getAndSet(index, value) | Thay giá trị và trả giá trị cũ |
+| compareAndSet(index, expect, update) | Chỉ cập nhật nếu giá trị hiện tại bằng expected |
+| getAndIncrement(index) | Tăng một đơn vị, trả giá trị cũ |
+| incrementAndGet(index) | Tăng một đơn vị, trả giá trị mới |
+| getAndAdd(index, delta) | Cộng delta, trả giá trị cũ |
+| addAndGet(index, delta) | Cộng delta, trả giá trị mới |
+
+Các phương thức read-modify-write này thao tác nguyên tử trên **một chỉ số**. Không có overload nhận một tập index để cập nhật cả nhóm như một transaction.
+
+### 2.2. Độ dài và khởi tạo
+
+Có thể tạo atomic array bằng độ dài hoặc bằng mảng đầu vào:
+
+```java
+AtomicIntegerArray empty = new AtomicIntegerArray(3);
+
+int[] initial = { 4, 8, 12 };
+AtomicIntegerArray copied = new AtomicIntegerArray(initial);
+```
+
+Constructor nhận mảng đầu vào khởi tạo atomic array từ các giá trị của mảng đó; nó tạo trạng thái lưu trữ riêng. Thay đổi mảng đầu vào sau khi constructor trả về không phải cách cập nhật atomic array.
+
+Lấy độ dài bằng length(). Đọc hoặc ghi index ngoài phạm vi sẽ ném IndexOutOfBoundsException.
+
+## 3. Atomicity của một phần tử
+
+Một thao tác trên một index có điểm hiệu lực nguyên tử. Nếu nhiều thread cùng gọi incrementAndGet(2), mỗi lần tăng đều được tính vào cùng phần tử; các lần cập nhật không ghi đè nhau như mẫu đọc-sửa-ghi thông thường.
+
+Ví dụ:
+
+```java
+import java.util.concurrent.atomic.AtomicIntegerArray;
+
+final class ShardCounters {
+    private final AtomicIntegerArray counts;
+
+    ShardCounters(int shardCount) {
+        counts = new AtomicIntegerArray(shardCount);
+    }
+
+    void record(int shard) {
+        counts.incrementAndGet(shard);
+    }
+
+    int read(int shard) {
+        return counts.get(shard);
     }
 }
 ```
 
-Chạy:
+Nhiều thread có thể gọi record(3) cùng lúc. Atomic increment bảo đảm không mất lần tăng trên phần tử 3.
 
-```shell
-javac ElementAtomicityDemo.java
-java ElementAtomicityDemo
-```
+Các thao tác trên index khác nhau không tạo ra một critical section chung cho cả array. Vì thế, một thread cập nhật index 0 và thread khác cập nhật index 1 có thể tiến hành độc lập theo semantics của từng phần tử.
 
-Stdout khi chạy bình thường, không ngắt luồng từ bên ngoài:
+### 3.1. Không tự viết read-modify-write bằng get rồi set
 
-```text
-During: 90, 100
-During total: 190
-After: 90, 110
-```
-
-Hai `CountDownLatch` chủ động buộc luồng ghi dừng giữa hai lần cập nhật. Ví dụ chứng minh một thứ tự xen kẽ hợp lệ, không phụ thuộc may rủi của bộ lập lịch hay `Thread.sleep`. Các latch chỉ phục vụ thí nghiệm, không phải cách triển khai chuyển tiền.
-
-## 3. “Đọc từng phần tử đúng” vẫn chưa tạo ra ảnh chụp đúng
-
-**Ảnh chụp nhất quán (consistent snapshot)** biểu diễn trạng thái như tại một thời điểm chung. Vòng lặp gọi `get(i)` đọc mỗi phần tử ở một thời điểm riêng:
+Mẫu sau không nguyên tử:
 
 ```java
-// Đoạn minh họa; không bảo đảm một ảnh chụp của toàn mảng.
-int total = 0;
-for (int i = 0; i < balances.length(); i++) {
-    total += balances.get(i);
+int oldValue = counts.get(index);
+counts.set(index, oldValue + 1);
+```
+
+Hai thread có thể cùng đọc một giá trị cũ, cùng tính giá trị mới giống nhau rồi ghi đè, làm mất một lần tăng.
+
+Dùng thao tác chuyên biệt:
+
+```java
+counts.incrementAndGet(index);
+```
+
+Hoặc dùng CAS loop nếu phép cập nhật có điều kiện phức tạp.
+
+### 3.2. CAS chỉ bảo vệ index được chỉ định
+
+Ví dụ:
+
+```java
+boolean changed = counts.compareAndSet(2, 5, 6);
+```
+
+Thao tác này chỉ thành công nếu phần tử ở index 2 đang bằng 5; nó không kiểm tra hoặc khóa các index khác. Một thread khác vẫn có thể cập nhật index 0 hoặc 1 trong lúc CAS đang diễn ra.
+
+CAS không biến nhiều lời gọi liên tiếp thành một giao dịch chung.
+
+## 4. Ví dụ CAS loop cho một phần tử
+
+Khi phép cập nhật cần điều kiện, có thể dùng vòng lặp CAS:
+
+```java
+static int addIfNonNegative(
+        AtomicIntegerArray values,
+        int index,
+        int delta) {
+
+    for (;;) {
+        int current = values.get(index);
+        int next = current + delta;
+
+        if (next < 0) {
+            return current;
+        }
+
+        if (values.compareAndSet(index, current, next)) {
+            return next;
+        }
+        // Một thread khác đã thay đổi index; đọc lại và thử lại.
+    }
 }
 ```
 
-Ngay cả khi luồng đọc không chạy đúng giữa hai lệnh cập nhật, nó vẫn có thể trộn giá trị từ các thời điểm khác nhau: đọc phần tử đầu trước chuyển tiền rồi đọc phần tử sau sau chuyển tiền, thu được `[100, 110]`. Tổng 210 không đại diện cho trạng thái nghiệp vụ hợp lệ trước hoặc sau chuyển.
+Mỗi lần CAS chỉ cập nhật một phần tử. Nếu thread khác thay đổi cùng index sau khi ta đọc current, CAS thất bại; vòng lặp đọc giá trị mới và tính lại.
 
-Không nên dùng một vòng đọc như vậy để quyết định thanh toán, kiểm tra tổng hạn mức hoặc xác nhận một điều kiện liên quan nhiều vị trí. Nó có thể phù hợp với màn hình thống kê cho phép dữ liệu xấp xỉ, nếu yêu cầu đó được xác định rõ.
+Với phép cộng đơn giản không có điều kiện, hãy ưu tiên addAndGet(index, delta). CAS loop hữu ích khi logic cập nhật phụ thuộc giá trị hiện tại.
 
-`toString()` không phải API chụp ảnh nguyên tử của toàn mảng. Sao chép bằng cách đọc lần lượt phần tử cũng không tự tạo giao dịch đọc. Hai lần quét thấy cùng kết quả chưa đủ để tự nhận là một thuật toán snapshot đúng trong mọi trường hợp; cần chứng minh giao thức đồng bộ, khả năng thay đổi rồi quay về giá trị cũ và điều kiện tiến triển.
+### 4.1. Không đặt side effect vào hàm cập nhật có thể retry
 
-Theo [AtomicIntegerArray](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerArray.html), `get(i)` và `set(i, value)` có hiệu ứng bộ nhớ tương ứng với truy cập volatile. Khả năng quan sát bộ nhớ ấy không gộp các lần gọi riêng thành một thao tác chung. Bài này dùng `get`, `set`, `addAndGet` và CAS thông thường; các biến thể truy cập yếu hơn cần được phân tích theo hợp đồng riêng.
-
-## 4. Ngay trong một phần tử, chuỗi get rồi set vẫn có thể mất cập nhật
-
-Đây cũng là một lỗi về chọn sai đơn vị nguyên tử:
+Các API Java 8+ như updateAndGet(index, function) có thể gọi lại hàm cập nhật khi cạnh tranh khiến CAS thất bại. Hàm nên thuần và không có side effect bên ngoài:
 
 ```java
-// Không phải phép tăng nguyên tử.
-balances.set(0, balances.get(0) + 1);
+int updated = values.updateAndGet(
+        index,
+        current -> current < 100 ? current + 1 : current);
 ```
 
-Hai luồng cùng đọc 100 rồi cùng ghi 101: hai yêu cầu tăng nhưng giá trị chỉ tăng một lần. Từng lần đọc/ghi riêng lẻ vẫn đúng theo hợp đồng của chúng.
+Không gửi email, ghi database hoặc tăng counter khác bên trong hàm update nếu các side effect đó không được phép lặp lại.
+## 5. Atomic array và memory visibility
 
-Khi chỉ cần tăng một phần tử độc lập, dùng:
+Các thao tác đọc/ghi trên phần tử atomic có semantics bộ nhớ tương ứng với thao tác volatile trên biến phần tử đó:
+
+- get(index) có memory effect của volatile read.
+- set(index, value) có memory effect của volatile write.
+- Các thao tác CAS và read-modify-write cung cấp atomicity cùng memory effects theo hợp đồng của atomic API.
+
+Điều này giúp thread đọc một index quan sát được các cập nhật đã được công bố qua cùng cơ chế đồng bộ. Tuy nhiên, một lần ghi vào index 0 không tự tạo quan hệ thứ tự cho mọi thao tác độc lập trên index 1.
+
+Ví dụ:
 
 ```java
-int after = balances.incrementAndGet(0);
+AtomicIntegerArray state = new AtomicIntegerArray(2);
+
+// Producer
+state.set(0, 1);
+
+// Consumer
+int first = state.get(0);
 ```
 
-Phương thức này ghép đọc–sửa–ghi của **một chỉ số**. Nó không bảo vệ một điều kiện liên quan đến chỉ số khác. Tương tự, `updateAndGet(i, f)` vẫn chỉ cập nhật vị trí `i`; không nên sửa các vị trí khác hoặc gửi thông báo trong hàm `f`, vì hàm cập nhật có thể được thực hiện lại khi có tranh chấp.
+get(0) đọc phần tử bằng semantics volatile read và có thể quan sát giá trị được công bố bởi set(0, 1) theo quy tắc đồng bộ của cùng biến atomic.
 
-## 5. Cách bảo vệ nhiều phần tử: cùng dùng một khóa
+Không nên suy rộng thành: chỉ cần đọc index 0 thì mọi trường mutable không liên quan ở nơi khác đều tự an toàn. Hãy xác định đúng biến được công bố và quan hệ happens-before cần thiết.
 
-Nếu nhiều phần tử thuộc cùng một bất biến, giải pháp trực tiếp là giữ mảng ở bên trong một đối tượng và dùng cùng một khóa cho cả đọc lẫn ghi.
+### 5.1. AtomicReferenceArray công bố tham chiếu, không làm object con bất biến
 
-Đây là một lớp hoàn chỉnh, có thể biên dịch riêng trong `LockedBalances.java`:
+Ví dụ:
 
 ```java
-public final class LockedBalances {
-    private final Object lock = new Object();
-    private final int[] balances = {100, 100};
+AtomicReferenceArray<Message> messages =
+        new AtomicReferenceArray<>(10);
 
-    public void transfer(int amount) {
+Message message = new Message();
+message.initialize();
+messages.set(0, message);
+
+Message received = messages.get(0);
+```
+
+Thao tác set/get ở index 0 cung cấp semantics publication cho tham chiếu và các hành động khởi tạo xảy ra trước khi set. Nhưng nếu producer tiếp tục sửa các trường mutable của message sau set trong khi consumer đọc, atomic reference không tự bảo vệ các lần sửa sau đó.
+
+Dùng immutable object, defensive copy hoặc cơ chế đồng bộ riêng cho trạng thái mutable bên trong object.
+
+## 6. Một vòng lặp đọc mảng không phải snapshot nguyên tử
+
+Giả sử mảng có hai phần tử biểu diễn số lượng hàng tồn và số lượng đã đặt. Một thread cập nhật hai phần tử; thread khác đọc lần lượt:
+
+```java
+int available = state.get(0);
+int reserved = state.get(1);
+```
+
+Mỗi lần get là nguyên tử cho index tương ứng. Nhưng hai lần get không tạo thành một thao tác nguyên tử chung. Writer có thể cập nhật giữa hai lần đọc.
+
+Ví dụ trạng thái ban đầu là available = 10, reserved = 0. Writer chuyển một đơn vị:
+
+1. Ghi available thành 9.
+2. Ghi reserved thành 1.
+
+Reader có thể đọc available = 9 sau bước 1, rồi đọc reserved = 0 trước bước 2. Reader quan sát cặp (9, 0), dù trạng thái nghiệp vụ hợp lệ trước và sau giao dịch là (10, 0) hoặc (9, 1).
+
+Đây là **snapshot không nhất quán theo thời điểm**: từng phần tử được đọc nguyên tử nhưng toàn bộ tập giá trị không đại diện cho một trạng thái chung duy nhất.
+
+### 6.1. Tính tổng bằng vòng lặp cũng không phải snapshot
+
+```java
+long sum = 0;
+
+for (int i = 0; i < counters.length(); i++) {
+    sum += counters.get(i);
+}
+```
+
+Mỗi get an toàn ở cấp phần tử. Nhưng trong khi vòng lặp chạy, thread khác có thể tăng hoặc giảm các index chưa đọc hoặc đã đọc. Tổng thu được có thể ghép các giá trị từ những thời điểm khác nhau.
+
+Đây có thể là số liệu thống kê chấp nhận được nếu ứng dụng chỉ cần quan sát gần đúng. Không dùng kết quả này để quyết định một invariant tài chính hoặc nghiệp vụ cần snapshot nhất quán.
+
+### 6.2. Copy từng phần tử cũng không tạo snapshot
+
+Tạo một mảng thường bằng cách đọc từng index:
+
+```java
+int[] snapshot = new int[state.length()];
+
+for (int i = 0; i < state.length(); i++) {
+    snapshot[i] = state.get(i);
+}
+```
+
+Mảng đích là bản sao riêng, nhưng các giá trị có thể được đọc tại những thời điểm khác nhau. Việc copy không tự tạo tính nguyên tử cho toàn bộ snapshot.
+
+Nếu cần snapshot nhất quán, reader và writer phải dùng cùng một giao thức đồng bộ, hoặc reader lấy một tham chiếu tới immutable state đã được công bố nguyên tử.
+
+## 7. Không thể giữ invariant nhiều phần tử chỉ bằng atomic từng index
+
+Giả sử một mảng lưu số lượng theo hai kho. Nghiệp vụ chuyển một đơn vị từ kho A sang kho B và yêu cầu tổng số lượng không đổi.
+
+Nếu dùng hai thao tác riêng:
+
+```java
+stock.addAndGet(0, -1);
+stock.addAndGet(1, 1);
+```
+
+mỗi thao tác riêng lẻ là nguyên tử. Nhưng giữa hai thao tác, thread khác có thể đọc hoặc cập nhật trạng thái. Atomic array không cung cấp transaction bao trùm cả hai index.
+
+Tương tự, điều kiện kiểu:
+
+```java
+if (stock.get(0) > 0 && stock.get(1) == 0) {
+    stock.set(0, stock.get(0) - 1);
+    stock.set(1, stock.get(1) + 1);
+}
+```
+
+là một chuỗi check-then-act. Trạng thái có thể đổi giữa lúc kiểm tra và cập nhật; còn phép get thứ hai có thể đọc một giá trị khác phép get thứ nhất.
+
+**Atomicity của từng phần tử không bảo vệ invariant liên phần tử.**
+
+## 8. Cách 1: dùng một lock bảo vệ toàn bộ mảng
+
+Nếu nhiều phần tử phải được đọc hoặc cập nhật như một đơn vị, cách trực tiếp là dùng một lock chung. Mọi reader và writer phải tuân thủ cùng lock; không được có đường truy cập bỏ qua lock.
+
+Ví dụ:
+
+```java
+import java.util.concurrent.locks.ReentrantLock;
+
+final class Stock {
+    private final int[] quantities;
+    private final ReentrantLock lock = new ReentrantLock();
+
+    Stock(int warehouseCount) {
+        quantities = new int[warehouseCount];
+    }
+
+    boolean transfer(int from, int to, int amount) {
         if (amount <= 0) {
-            throw new IllegalArgumentException("amount must be positive");
+            throw new IllegalArgumentException();
         }
-        synchronized (lock) {
-            if (balances[0] < amount) {
-                throw new IllegalStateException("insufficient balance");
+
+        lock.lock();
+        try {
+            if (quantities[from] < amount) {
+                return false;
             }
-            int destination = Math.addExact(balances[1], amount);
-            balances[0] -= amount;
-            balances[1] = destination;
+
+            quantities[from] -= amount;
+            quantities[to] += amount;
+            return true;
+        } finally {
+            lock.unlock();
         }
     }
 
-    public int[] snapshot() {
-        synchronized (lock) {
-            return balances.clone();
+    int[] snapshot() {
+        lock.lock();
+        try {
+            return quantities.clone();
+        } finally {
+            lock.unlock();
         }
     }
 }
 ```
 
-Kiểm tra biên dịch:
+Trong ví dụ, cả chuyển kho và snapshot đều dùng cùng lock. Reader không thể chen vào giữa hai phép ghi của transfer. Bản sao trả về phản ánh một trạng thái nhất quán tại thời điểm giữ lock.
 
-```shell
-javac LockedBalances.java
-```
+Nếu tất cả thao tác đều phải dùng lock này, mảng thường int[] là đủ; bọc từng phần tử bằng atomic array trong cùng critical section thường không đem lại lợi ích.
 
-Lệnh thành công không in stdout. Lớp này cung cấp API sử dụng, không có `main` để chạy độc lập.
+### 8.1. Lock phải bảo vệ tất cả đường truy cập
 
-Bốn điểm quyết định tính đúng:
+Nếu writer dùng lock nhưng một reader khác đọc quantities[i] mà không lấy lock, reader đó vẫn có thể quan sát trạng thái trung gian. Đồng bộ chỉ có tác dụng khi mọi thread tham gia cùng một giao thức.
 
-1. Kiểm tra đủ tiền và cập nhật hai phần tử nằm trong cùng khối khóa.
-2. `snapshot()` cũng lấy đúng khóa ấy, nên không sao chép giữa hai bước chuyển.
-3. Mảng nội bộ là `private`; kết quả đọc là bản sao, nên bên gọi không thể sửa dữ liệu thật mà bỏ qua khóa.
-4. Tính giá trị có thể tràn bằng `Math.addExact` trước lần ghi đầu tiên, tránh ném lỗi sau khi đã trừ tiền.
+## 9. Cách 2: công bố immutable aggregate bằng AtomicReference
 
-Mảng thường đã đủ trong giao thức này. Thêm `AtomicIntegerArray` vào bên trong không thay thế yêu cầu khóa chung. Chỉ khóa luồng ghi còn luồng đọc đi thẳng vào mảng sẽ không đáp ứng giao thức.
+Một lựa chọn khác là đóng gói toàn bộ trạng thái vào một object immutable rồi thay thế tham chiếu tới object đó bằng CAS. Thao tác CAS trên tham chiếu trở thành điểm công bố nguyên tử của phiên bản trạng thái mới.
 
-Nếu chỉ cần bảo vệ một nhóm vị trí, có thể thiết kế khóa theo nhóm. Nhưng thao tác chạm nhiều nhóm phải có quy tắc phối hợp và thứ tự lấy khóa để tránh deadlock; tách nhỏ khóa không tự bảo vệ một bất biến trải qua nhiều nhóm.
-
-## 6. Cách khác: công bố một phiên bản mảng mới qua AtomicReference
-
-Thay vì sửa mảng đã công bố, ta có thể:
-
-1. Đọc một tham chiếu tới phiên bản hiện hành.
-2. Sao chép phiên bản ấy thành mảng mới.
-3. Hoàn tất mọi sửa đổi trên bản mới còn riêng tư.
-4. CAS tham chiếu cũ sang tham chiếu mới.
-5. Nếu CAS thất bại, đọc phiên bản mới nhất và tính lại.
-
-Điểm công bố của thao tác là lần CAS thành công. Với người đọc tuân thủ giao thức, phiên bản cũ và mới là hai trạng thái trọn vẹn. **Mảng đã công bố phải được đối xử như bất biến**: không luồng nào sửa lại nó, dù kiểu `int[]` bản thân vẫn là kiểu có thể sửa.
-
-Lưu thành `WholeArraySnapshotDemo.java`:
+Ví dụ:
 
 ```java
-import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReference;
 
-public class WholeArraySnapshotDemo {
-    static final class Balances {
-        private final AtomicReference<int[]> current =
-                new AtomicReference<>(new int[]{2_000, 0});
+final class StockState {
+    private final int[] quantities;
 
-        void transferOne() {
-            while (true) {
-                int[] before = current.get();
-                if (before[0] == 0) {
-                    throw new IllegalStateException("insufficient balance");
-                }
+    StockState(int[] source) {
+        quantities = source.clone();
+    }
 
-                int[] after = before.clone();
-                after[0]--;
-                after[1]++;
+    int get(int index) {
+        return quantities[index];
+    }
 
-                if (current.compareAndSet(before, after)) {
-                    return;
-                }
-            }
+    int[] copy() {
+        return quantities.clone();
+    }
+
+    StockState transfer(int from, int to, int amount) {
+        int[] next = quantities.clone();
+        next[from] -= amount;
+        next[to] += amount;
+        return new StockState(next);
+    }
+}
+
+final class ImmutableStock {
+    private final AtomicReference<StockState> current =
+            new AtomicReference<>(new StockState(new int[] { 10, 20 }));
+
+    boolean transfer(int from, int to, int amount) {
+        if (amount <= 0) {
+            throw new IllegalArgumentException();
         }
 
-        int[] snapshot() {
-            int[] version = current.get();
-            return version.clone();
+        for (;;) {
+            StockState before = current.get();
+
+            if (before.get(from) < amount) {
+                return false;
+            }
+
+            StockState after = before.transfer(from, to, amount);
+
+            if (current.compareAndSet(before, after)) {
+                return true;
+            }
         }
     }
 
-    public static void main(String[] args) throws InterruptedException {
-        Balances balances = new Balances();
-        Runnable work = () -> {
-            for (int i = 0; i < 1_000; i++) {
-                balances.transferOne();
-            }
-        };
-
-        Thread first = new Thread(work);
-        Thread second = new Thread(work);
-        first.start();
-        second.start();
-        first.join();
-        second.join();
-
-        int[] snapshot = balances.snapshot();
-        System.out.println(Arrays.toString(snapshot));
-        System.out.println("Total: " + (snapshot[0] + snapshot[1]));
+    int[] snapshot() {
+        StockState state = current.get();
+        return state.copy();
     }
 }
 ```
 
-Chạy:
+Mỗi lần cập nhật tạo một object state mới. CAS thay thế tham chiếu current từ phiên bản cũ sang phiên bản mới trong một thao tác nguyên tử. Reader lấy một tham chiếu state duy nhất và đọc tất cả phần tử từ cùng phiên bản immutable.
 
-```shell
-javac WholeArraySnapshotDemo.java
-java WholeArraySnapshotDemo
-```
+Lưu ý:
 
-Stdout:
+- Mảng bên trong không được sửa sau khi object state được tạo.
+- Constructor sao chép dữ liệu đầu vào.
+- Không trả trực tiếp mảng nội bộ ra ngoài.
+- Nếu CAS thất bại, vòng lặp đọc phiên bản mới và tính lại.
+- Hàm tạo state mới không nên thực hiện side effect bên ngoài vì có thể được chạy lại.
 
-```text
-[0, 2000]
-Total: 2000
-```
+Cách này phù hợp khi cần snapshot nhất quán và số lần đọc nhiều so với cập nhật, nhưng mỗi lần cập nhật phải copy dữ liệu và có thể retry khi cạnh tranh cao.
+## 10. AtomicReferenceArray có giải quyết atomicity toàn mảng không?
 
-Giới hạn 2.000 lần chuyển và tổng ban đầu 2.000 là dữ kiện cố định của thí nghiệm; không dùng ví dụ này như một mô hình đầy đủ cho tiền tệ hay mọi miền giá trị số.
-
-Tại sao `snapshot()` nhất quán? Nó giữ **một** tham chiếu `version`. Luồng khác có thể công bố phiên bản mới, nhưng không sửa phiên bản mà người đọc đang sao chép. Bản sao trả ra cũng ngăn bên gọi sửa mảng nằm trong `current`.
-
-Tại sao cần CAS khi có nhiều luồng ghi? Nếu dùng `get()` → sao chép → `set(after)`, hai luồng có thể cùng tính từ một phiên bản cũ rồi ghi đè kết quả của nhau. CAS kiểm tra tham chiếu hiện hành vẫn chính là `before`; nếu đã đổi, phép cập nhật phải tính lại trên trạng thái mới. `AtomicReference.compareAndSet` so sánh tham chiếu bằng `==`, không so nội dung từng phần tử.
-
-Để giữ chứng minh đơn giản, giao thức trên luôn tạo một mảng mới và không công bố lại các mảng cũ. Không được sửa trực tiếp `current.get()[0]`: đó là bỏ qua cả cơ chế công bố phiên bản lẫn CAS.
-
-Các bảo đảm của tham chiếu và hàm cập nhật được mô tả trong [AtomicReference](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html).
-
-### Chi phí và giới hạn
-
-- Mỗi lần thử sao chép một mảng `n` phần tử tốn O(n), tạo thêm rác cho GC; CAS thất bại làm tăng số lần sao chép.
-- Một tham chiếu chung khiến các cập nhật ở những chỉ số khác nhau vẫn tranh chấp với nhau.
-- Người đọc lấy được một phiên bản nhất quán, nhưng phiên bản ấy có thể đã cũ khi phương thức trả về. “Nhất quán” không có nghĩa là “không thể lỗi thời”.
-- CAS không làm một luồng cụ thể chắc chắn hoàn thành trong số bước hữu hạn; dưới tranh chấp nó có thể phải thử lại nhiều lần.
-- Không đặt gửi email, ghi log tính phí hoặc cập nhật hệ thống ngoài vào phần tính toán có thể thử lại. Thành công trong bộ nhớ cũng không tạo giao dịch chung với cơ sở dữ liệu hay dịch vụ ngoài.
-
-Với trạng thái ít trường cố định, một đối tượng bất biến có các trường đặt tên rõ, chẳng hạn `record Balances(int first, int second)`, có thể dễ hiểu hơn mảng. Nếu một record chứa trường `int[]`, record không tự làm các phần tử mảng bất biến; vẫn cần sao chép và đóng gói đúng.
-
-## 7. Những cách hiểu sai cần tránh
-
-### volatile int[] làm mọi phần tử volatile
+AtomicReferenceArray<E> cung cấp thao tác nguyên tử trên từng slot tham chiếu. Ví dụ:
 
 ```java
-private volatile int[] values = new int[2];
+AtomicReferenceArray<String> names =
+        new AtomicReferenceArray<>(3);
+
+names.set(0, "An");
+names.compareAndSet(0, "An", "Binh");
+String value = names.get(0);
 ```
 
-`volatile` áp dụng cho biến tham chiếu `values`. Nó không tự biến `values[0]++` thành phép tăng nguyên tử và không tạo giao dịch trên hai phần tử.
+Thao tác compare-and-set ở index 0 không khóa index 1 hoặc 2. Nếu cần thay ba tham chiếu cùng lúc như một phiên bản cấu hình, atomic reference array không cung cấp transaction cho ba slot.
 
-Có thể công bố một mảng mới đã chuẩn bị xong bằng ghi volatile, nếu giao thức không sửa mảng sau công bố. Nhưng nhiều luồng cùng đọc–tính–ghi vẫn cần cơ chế ngăn mất cập nhật; `volatile` không cung cấp CAS.
+Có thể thay cả cấu hình bằng một AtomicReference<ConfigSnapshot> chứa object immutable. Reader lấy một tham chiếu snapshot, nhờ đó tất cả trường thuộc cùng phiên bản.
 
-### AtomicReferenceArray làm đối tượng bên trong an toàn đồng thời
+### 10.1. Tham chiếu nguyên tử không làm object mutable an toàn
+
+Nếu một slot trỏ tới ArrayList, việc get/set tham chiếu là atomic nhưng các thao tác add/remove trên list vẫn cần đồng bộ. AtomicReferenceArray chỉ quản lý slot, không tự áp dụng khóa lên object được tham chiếu.
+
+Hãy ưu tiên object immutable hoặc một giao thức đồng bộ riêng cho nội dung object.
+
+## 11. So sánh AtomicIntegerArray với AtomicInteger[]
+
+Hai cách biểu diễn thường bị nhầm lẫn:
 
 ```java
-// Ví dụ minh họa về phạm vi bảo vệ.
-AtomicReferenceArray<StringBuilder> slots =
-        new AtomicReferenceArray<>(1);
-slots.set(0, new StringBuilder());
-slots.get(0).append("x");
+AtomicIntegerArray values = new AtomicIntegerArray(4);
+
+AtomicInteger[] cells = {
+        new AtomicInteger(),
+        new AtomicInteger(),
+        new AtomicInteger(),
+        new AtomicInteger()
+};
 ```
 
-Cần import `java.util.concurrent.atomic.AtomicReferenceArray` khi dùng đoạn này. Lần lấy tham chiếu không làm thao tác `append` trên cùng một `StringBuilder` an toàn khi nhiều luồng cùng sửa. Cần đối tượng bất biến hoặc cơ chế đồng bộ riêng cho trạng thái đối tượng.
+| Tiêu chí | AtomicIntegerArray | AtomicInteger[] |
+| --- | --- | --- |
+| Lưu trữ | Atomic array quản lý các giá trị primitive | Mảng tham chiếu tới các object AtomicInteger |
+| Cập nhật value | Atomic theo index | Atomic trong từng object AtomicInteger |
+| Thay thế slot | Không có thao tác thay object cho từng index; set giá trị primitive | Gán lại slot là thao tác trên mảng tham chiếu thường, cần publication/synchronization phù hợp |
+| Overhead | Không cần một object AtomicInteger riêng cho mỗi phần tử | Có object wrapper cho từng phần tử |
+| Snapshot toàn bộ | Không nguyên tử | Không nguyên tử |
+| Invariant nhiều phần tử | Cần cơ chế phối hợp riêng | Cần cơ chế phối hợp riêng |
 
-### Chụp xong rồi kiểm tra là đủ cho hành động tiếp theo
+Với AtomicInteger[], lời gọi cells[0].incrementAndGet() cập nhật nguyên tử giá trị bên trong object đang được tham chiếu. Nhưng nếu thread khác thay cells[0] bằng một object khác, thao tác thay slot không tự trở thành một atomic reference update. Cần bảo vệ việc thay thế slot bằng lock, volatile reference tới cấu trúc phù hợp hoặc một concurrent abstraction.
 
-Ảnh chụp nhất quán chỉ nói về trạng thái được đọc. Nếu đọc đủ tiền rồi gọi một thao tác trừ độc lập, luồng khác có thể đổi số dư giữa hai bước. Điều kiện và cập nhật phải cùng khối khóa hoặc cùng một lần chuyển phiên bản CAS.
+Đọc/ghi tham chiếu trong Java không bị xé thành một nửa reference, nhưng mảng tham chiếu thông thường không cung cấp volatile semantics hay giao thức publication cho việc thay slot đồng thời. AtomicInteger chỉ bảo vệ giá trị bên trong object mà nó đang đại diện.
 
-### synchronized trên một nơi tự bảo vệ mọi người dùng mảng
+Nếu số lượng phần tử cố định và chỉ cần cập nhật primitive theo index, AtomicIntegerArray thường biểu đạt ý định trực tiếp hơn.
 
-Khóa chỉ có tác dụng khi những đường truy cập liên quan đều tuân thủ nó. Khóa khác nhau, tham chiếu mảng bị rò rỉ hoặc đọc ngoài khóa đều phá vỡ lập luận bảo vệ chung.
+## 12. Chọn AtomicIntegerArray, AtomicLongArray hay AtomicReferenceArray
 
-## 8. Chọn giải pháp theo quan hệ dữ liệu
-
-| Nhu cầu thực tế | Hướng lựa chọn |
+| Nhu cầu | Lựa chọn |
 | --- | --- |
-| Mỗi ô là một bộ đếm độc lập; chấp nhận tổng tại nhiều thời điểm | `AtomicIntegerArray` / `AtomicLongArray` và phép cập nhật nguyên tử từng ô |
-| Cập nhật một nhóm ô và đọc trạng thái nhóm phải nhất quán | Khóa chung cho cả cập nhật và đọc |
-| Đọc nhiều, ghi ít; có thể sao chép toàn bộ trạng thái | Công bố phiên bản bất biến qua `AtomicReference`, CAS khi cần phối hợp nhiều người ghi |
-| Thay từng tham chiếu độc lập tới đối tượng bất biến | `AtomicReferenceArray<T>` |
-| Nghiệp vụ cần đồng thời thay đổi dữ liệu ngoài bộ nhớ tiến trình | Thiết kế giao dịch/phối hợp ở tầng sở hữu dữ liệu đó |
+| Counter int độc lập theo index | AtomicIntegerArray |
+| Counter có thể vượt giới hạn int | AtomicLongArray |
+| Mỗi slot trỏ tới object immutable có thể thay thế | AtomicReferenceArray<E> |
+| Cập nhật nhiều phần tử cùng nhau | Lock chung hoặc immutable aggregate qua AtomicReference |
+| Snapshot toàn bộ nhất quán, đọc nhiều | Immutable snapshot được thay thế bằng một atomic reference |
+| Cập nhật nhiều phần tử với invariant phức tạp | Lock/transaction phù hợp với phạm vi trạng thái |
+| Chỉ cần một tổng duy nhất | AtomicLong hoặc counter scalar thích hợp |
 
-Không chọn giải pháp chỉ theo số lượng phần tử. Hãy bắt đầu từ câu hỏi: “Những giá trị nào phải được quan sát và thay đổi cùng nhau?”
+Đừng chọn atomic array chỉ vì dữ liệu đang có hình dạng mảng. Nếu thao tác nghiệp vụ luôn cần đọc và cập nhật toàn bộ mảng như một đơn vị, một lock chung hoặc immutable aggregate thường dễ giải thích và kiểm chứng hơn.
 
-## 9. Tự kiểm tra
+## 13. Hiệu năng và chi phí cạnh tranh
 
-1. Hai lời gọi `addAndGet` ở hai chỉ số có giữ tổng không đổi trước mọi người đọc không?  
-   Không. Người đọc có thể chạy giữa hai lần cập nhật.
+Atomic array tránh việc ứng dụng phải khóa toàn bộ cấu trúc cho mỗi thao tác đơn phần tử. Nhưng điều đó không có nghĩa mọi workload đều nhanh hơn lock.
 
-2. `get(0) + get(1)` có luôn là tổng tại một thời điểm chung không?  
-   Không. Mỗi lời gọi là một lần đọc riêng.
+Hiệu năng phụ thuộc:
 
-3. Chỉ khóa phương thức `transfer`, còn `snapshot` đọc không khóa, đã đủ chưa?  
-   Chưa. Hai bên phải cùng tuân thủ giao thức khóa.
+- Số thread cùng cập nhật một index.
+- Tỷ lệ đọc/ghi.
+- Số lượng index được phân tán.
+- Chi phí CAS retry khi nhiều thread tranh chấp cùng phần tử.
+- Kích thước mảng và vòng đời dữ liệu.
+- Chi phí copy nếu dùng immutable snapshot.
+- Tác động cache và garbage collection.
 
-4. Trong mô hình phiên bản, có được trả thẳng mảng nội bộ để tiết kiệm sao chép không?  
-   Nếu bên gọi có thể sửa nó thì không. Mảng bị sửa sau công bố làm mất nền tảng của snapshot bất biến.
+Nếu tất cả thread cùng tăng một index duy nhất, điểm cập nhật đó vẫn là nơi tranh chấp. Chia counter theo shard có thể giảm contention nếu nghiệp vụ cho phép; tổng đọc sau đó vẫn là một phép tổng hợp không atomic snapshot.
 
-5. Khi nào `AtomicReference<int[]>` có thể bảo vệ một thay đổi nhiều ô?  
-   Khi mọi thay đổi được chuẩn bị trong phiên bản riêng, mảng đã công bố không bị sửa, và việc chuyển phiên bản được phối hợp đúng, chẳng hạn bằng CAS cho nhiều người ghi.
+Không nên suy luận lock-free hoặc atomic luôn nhanh hơn từ tên API. Hãy benchmark với số producer/consumer, tỷ lệ truy cập và kích thước dữ liệu đại diện; đo cả throughput, tail latency và allocation.
 
-Bài học cốt lõi: phạm vi của thao tác nguyên tử phải trùng với phạm vi của bất biến cần bảo vệ. Nguyên tử từng phần tử là công cụ phù hợp cho dữ liệu độc lập; trạng thái có quan hệ cần một giao thức đọc–ghi chung.
+## 14. Những lỗi thường gặp
+
+| Ngộ nhận/lỗi | Hậu quả | Cách hiểu hoặc sửa |
+| --- | --- | --- |
+| Mỗi phần tử atomic nên toàn mảng atomic | Reader có thể thấy trạng thái trung gian | Dùng lock hoặc immutable aggregate |
+| Hai CAS liên tiếp là một transaction | Thread khác có thể quan sát giữa hai CAS | Phối hợp ở cấp trạng thái |
+| Vòng lặp get từng index tạo snapshot | Các giá trị có thể đến từ thời điểm khác nhau | Dùng snapshot protocol chung |
+| get rồi set để tăng counter | Mất cập nhật khi cạnh tranh | Dùng increment/add hoặc CAS loop |
+| AtomicReferenceArray làm object con thread-safe | Chỉ slot tham chiếu được quản lý atomic | Immutable payload hoặc đồng bộ nội dung |
+| AtomicInteger[] và AtomicIntegerArray tương đương | Slot của mảng tham chiếu thường không atomic publication | Chọn kiểu theo semantics và quản lý slot replacement |
+| Lock chỉ ở writer là đủ | Reader bỏ qua lock có thể thấy trạng thái dở dang | Tất cả reader/writer phải dùng cùng lock |
+| Copy mảng atomic từng phần tử là snapshot | Copy vẫn có thể trộn nhiều thời điểm | Công bố immutable state bằng một reference |
+| CAS loop có thể chạy side effect tùy ý | Retry có thể lặp side effect | Giữ hàm cập nhật thuần |
+| Sharded counters cho tổng chính xác tại một instant | Sum đọc từng shard không atomic | Chỉ dùng như số liệu quan sát nếu chấp nhận |
+| Atomic array tự resize | Index ngoài phạm vi gây exception | Độ dài cố định; thiết kế lại nếu cần resize |
+| Atomic operation loại bỏ mọi race | Race trên state khác hoặc mutation payload vẫn còn | Phân tích toàn bộ shared state và ownership |
+
+## 15. Bài tập tự đánh giá
+
+### Bài 1. Hai lần tăng đồng thời
+
+Hai thread cùng gọi incrementAndGet(1) một lần. Phần tử index 1 tăng bao nhiêu?
+
+**Đáp án:** Tăng hai đơn vị. Mỗi thao tác increment trên cùng index là nguyên tử nên không mất lần cập nhật.
+
+### Bài 2. Hai index
+
+Một thread gọi set(0, 1) rồi set(1, 1). Reader đọc index 0 và index 1 giữa hai lần ghi. Reader có thể thấy (1, 0) không?
+
+**Đáp án:** Có. Mỗi lần set riêng lẻ atomic, nhưng hai lần set không phải transaction toàn mảng.
+
+### Bài 3. Tổng các phần tử
+
+Một thread cộng lần lượt mọi index bằng get. Trong lúc đó các thread khác cập nhật. Tổng thu được có phải snapshot nhất quán không?
+
+**Đáp án:** Không được bảo đảm. Các giá trị có thể được đọc tại các thời điểm khác nhau.
+
+### Bài 4. CAS hai vị trí
+
+Một method CAS index 0 rồi CAS index 1. Có thể gọi toàn bộ method là atomic không?
+
+**Đáp án:** Không. Thread khác có thể quan sát trạng thái sau CAS đầu và trước CAS thứ hai. CAS chỉ nguyên tử theo từng index.
+
+### Bài 5. AtomicReferenceArray
+
+Một slot trỏ tới ArrayList. Hai thread cùng gọi get slot và một thread gọi add vào list. AtomicReferenceArray có bảo vệ thao tác add không?
+
+**Đáp án:** Không. Nó bảo vệ việc đọc/thay tham chiếu ở slot; nội dung mutable của ArrayList cần cơ chế đồng bộ riêng.
+
+### Bài 6. Snapshot nhất quán
+
+Cần chuyển số lượng từ index A sang B và reader không được thấy trạng thái trung gian. Chọn cách nào?
+
+**Đáp án:** Dùng một lock chung cho mọi reader/writer hoặc đóng gói toàn bộ trạng thái immutable và thay thế bằng CAS trên một AtomicReference.
+
+### Bài 7. Mảng AtomicInteger
+
+Một thread thay cells[0] bằng AtomicInteger mới trong khi thread khác đọc cells[0]. Thao tác thay slot có được bảo vệ bởi AtomicInteger bên trong không?
+
+**Đáp án:** Không. AtomicInteger chỉ bảo vệ value của object được tham chiếu; slot của mảng thường cần publication/synchronization riêng nếu bị thay thế đồng thời.
+
+## 16. Checklist thiết kế
+
+Trước khi dùng atomic array trong production:
+
+1. Mỗi phần tử có thực sự là một đơn vị cập nhật độc lập không?
+2. Các thao tác trên cùng index có dùng get-and-update hoặc CAS thay cho get rồi set không?
+3. Có invariant liên quan hai hay nhiều index không?
+4. Reader có cần snapshot toàn mảng tại một thời điểm không?
+5. Nếu cần atomicity toàn trạng thái, đã chọn lock chung hoặc immutable aggregate chưa?
+6. Mọi reader/writer có tuân thủ cùng lock nếu dùng lock không?
+7. Với AtomicReferenceArray, payload có immutable hoặc có giao thức đồng bộ riêng không?
+8. Có alias nào tiếp tục mutate object sau khi công bố không?
+9. CAS loop có tránh side effect có thể lặp không?
+10. Có phân biệt metric tổng hợp với snapshot nghiệp vụ chính xác không?
+11. Độ dài mảng có cố định và index được kiểm tra hợp lệ không?
+12. Đã benchmark mức contention thực tế trước khi tối ưu chưa?
+
+## 17. Tài liệu tham khảo
+
+- [Java SE 25 API — AtomicIntegerArray](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicIntegerArray.html): thao tác nguyên tử theo index, CAS, read-modify-write và memory effects.
+- [Java SE 25 API — AtomicLongArray](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicLongArray.html): atomic array cho giá trị long.
+- [Java SE 25 API — AtomicReferenceArray](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReferenceArray.html): thao tác nguyên tử trên từng tham chiếu.
+- [Java SE 25 API — AtomicReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): công bố và thay thế một aggregate bằng CAS.
+- [Java SE 25 API — ReentrantLock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): khóa bảo vệ invariant nhiều thao tác.
+- [Java SE 25 API — java.util.concurrent.atomic package summary](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/package-summary.html): semantics bộ nhớ và các lớp atomic.
+
+**Ghi nhớ:** Atomic array bảo đảm thao tác nguyên tử và visibility ở cấp từng phần tử. Nhiều lần đọc/ghi trên các index khác nhau không tự tạo snapshot hay transaction cho toàn mảng. Khi invariant trải qua nhiều phần tử, hãy dùng một lock chung mà mọi reader/writer tuân thủ hoặc công bố một aggregate immutable qua một AtomicReference.

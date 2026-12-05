@@ -1,625 +1,713 @@
 # Phương trình Diophantine tuyến tính
 
-Một phương trình có thể dễ giải trên số thực nhưng không có nghiệm nguyên. Chẳng hạn, \(4x+6y=3\) có vô số nghiệm thực, nhưng không có nghiệm nguyên vì vế trái luôn chẵn. Khi số ẩn biểu diễn số gói, số lần thực hiện thao tác hoặc số đơn vị tài nguyên, điều kiện nguyên là một phần của bài toán.
-
-Phương trình Diophantine tuyến tính giúp mô hình hóa những ràng buộc đó. Với hai ẩn, ta có một quy trình hoàn chỉnh: dùng ước chung lớn nhất để kiểm tra khả năng có nghiệm, dùng Euclid mở rộng tìm một nghiệm, mô tả mọi nghiệm bằng một tham số nguyên, rồi áp dụng các ràng buộc của mô hình.
-
-## 1. Phương trình và miền nghiệm
-
-Phương trình Diophantine là phương trình mà các nghiệm cần tìm thuộc số nguyên. Trong bài này, dạng trung tâm là:
+Một phương trình Diophantine là phương trình mà ta tìm nghiệm nguyên, tức các ẩn phải nhận giá trị trong tập số nguyên. Dạng tuyến tính hai ẩn cơ bản là:
 
 \[
-\boxed{ax+by=c},
-\qquad a,b,c\in\mathbb Z,
-\qquad x,y\in\mathbb Z.
+ax+by=c
 \]
 
-Nó là **tuyến tính** vì các ẩn chỉ xuất hiện ở bậc nhất, không có tích \(xy\), lũy thừa \(x^2\) hoặc các hàm phi tuyến của ẩn.
+trong đó \(a,b,c\in\mathbb{Z}\), còn \(x,y\) là các ẩn cần tìm trong \(\mathbb{Z}\). Khác với việc giải phương trình trên số thực, một phương trình có vô số nghiệm thực vẫn có thể không có nghiệm nguyên nào.
 
-Các ví dụ:
+Điều kiện quyết định sự tồn tại nghiệm nguyên được mô tả bằng ước chung lớn nhất của hai hệ số. Nếu \(a,b\) không đồng thời bằng 0 và \(d=\gcd(|a|,|b|)\), phương trình có nghiệm nguyên khi và chỉ khi \(d\mid c\). Khi có nghiệm, thuật toán Euclid mở rộng tìm được một nghiệm riêng; từ nghiệm đó ta mô tả toàn bộ nghiệm bằng một tham số nguyên.
 
-- \(6x+9y=30\): tuyến tính, hai ẩn.
-- \(4x-7y=1\): tuyến tính, hệ số có thể âm.
-- \(2x+3y+5z=11\): tuyến tính, ba ẩn.
-- \(x^2+y^2=z^2\): Diophantine nhưng không tuyến tính.
+Phương trình Diophantine tuyến tính xuất hiện trong các bài toán phân chia số lượng nguyên, phối hợp tài nguyên, lịch chu kỳ và đồng dư. Bài học này trình bày điều kiện có nghiệm, cách tìm nghiệm bằng Euclid mở rộng, công thức nghiệm tổng quát, điều kiện nghiệm không âm và mối liên hệ với đồng dư.
 
-Cần phân biệt các yêu cầu nghiệm:
+## 1. Phát biểu bài toán và nghiệm nguyên
 
-| Miền nghiệm | Điều kiện |
-|---|---|
-| Nghiệm nguyên | \(x,y\in\mathbb Z\) |
-| Nghiệm nguyên không âm | \(x,y\in\mathbb Z\), \(x,y\ge0\) |
-| Nghiệm nguyên dương | \(x,y\in\mathbb Z\), \(x,y\ge1\) |
-| Nghiệm trong giới hạn | Thêm các bất đẳng thức như \(0\le x\le X\), \(0\le y\le Y\) |
-
-Một điều kiện đủ cho nghiệm nguyên không tự động là điều kiện đủ cho nghiệm không âm hoặc nghiệm dương.
-
-## 2. Điều kiện tồn tại nghiệm: ƯCLN phải chia hết vế phải
-
-Giả sử \(a,b\) không đồng thời bằng 0. Đặt:
+Xét phương trình:
 
 \[
-g=\gcd(a,b)>0.
+ax+by=c,\qquad a,b,c\in\mathbb{Z}
 \]
 
-Khi đó:
+Một cặp \((x,y)\in\mathbb{Z}^2\) là **nghiệm nguyên** nếu thay vào phương trình ta thu được đẳng thức đúng.
+
+Ví dụ, với:
 
 \[
-\boxed{ax+by=c\text{ có nghiệm nguyên}\iff g\mid c}.
+6x+9y=30
 \]
 
-Đây là tiêu chuẩn tồn tại nghiệm cơ bản.
-
-### 2.1. Điều kiện cần
-
-Vì \(g\mid a\) và \(g\mid b\), nên với mọi số nguyên \(x,y\):
+cặp \((2,2)\) là nghiệm vì:
 
 \[
-g\mid ax,\qquad g\mid by,
+6\cdot2+9\cdot2=12+18=30
+\]
+
+Cặp \((1,2)\) không phải nghiệm vì \(6+18=24\ne30\).
+
+Ta phân biệt ba miền nghiệm thường gặp:
+
+- **Nghiệm nguyên:** \(x,y\in\mathbb{Z}\), cho phép số âm, số 0 và số dương.
+- **Nghiệm nguyên không âm:** \(x,y\in\mathbb{Z}_{\ge0}\).
+- **Nghiệm nguyên dương:** \(x,y\in\mathbb{Z}_{>0}\).
+
+Điều kiện có nghiệm nguyên không tự động bảo đảm có nghiệm không âm hoặc nghiệm dương. Sau khi tìm nghiệm nguyên tổng quát, ta cần áp dụng thêm các bất đẳng thức tương ứng để lọc nghiệm.
+
+### 1.1. Vì sao gọi là tuyến tính?
+
+Phương trình \(ax+by=c\) là tuyến tính vì mỗi ẩn chỉ xuất hiện ở lũy thừa bậc nhất, không có tích \(xy\), bình phương hoặc hàm phi tuyến của ẩn.
+
+Ví dụ tuyến tính:
+
+\[
+7x-5y=12
+\]
+
+Các biểu thức \(7x\), \(-5y\) đều có bậc một theo ẩn.
+
+Ví dụ không tuyến tính:
+
+\[
+x^2+3y=10,\qquad xy=12
+\]
+
+Các phương trình này có thể là Diophantine nếu yêu cầu nghiệm nguyên, nhưng không thuộc dạng tuyến tính hai ẩn đang xét.
+
+## 2. Ước chung lớn nhất và điều kiện có nghiệm
+
+Với hai số nguyên \(a,b\) không đồng thời bằng 0, đặt:
+
+\[
+d=\gcd(|a|,|b|)>0
+\]
+
+Theo định nghĩa, \(d\) chia hết cả \(a\) và \(b\). Do đó, với mọi \(x,y\in\mathbb{Z}\), ta có:
+
+\[
+d\mid ax,\qquad d\mid by
 \]
 
 suy ra:
 
 \[
-g\mid(ax+by).
+d\mid(ax+by)
 \]
 
-Nếu \(ax+by=c\), bắt buộc \(g\mid c\).
+Nếu \(ax+by=c\), thì bắt buộc:
+
+\[
+d\mid c
+\]
+
+Đây là điều kiện cần để phương trình có nghiệm nguyên.
+
+Điều đáng chú ý là điều kiện này cũng đủ: nếu \(d\mid c\), định lý Bézout bảo đảm tồn tại \(u,v\in\mathbb{Z}\) sao cho:
+
+\[
+au+bv=d
+\]
+
+Nhân hai vế với \(c/d\), ta thu được:
+
+\[
+a\left(u\frac{c}{d}\right)+
+b\left(v\frac{c}{d}\right)=c
+\]
+
+Vì \(d\mid c\), các số \(u(c/d)\) và \(v(c/d)\) đều là số nguyên. Chúng tạo thành một nghiệm nguyên.
+
+Vậy ta có định lý quan trọng:
+
+**Định lý có nghiệm.** Nếu \(a,b\) không đồng thời bằng 0 và \(d=\gcd(|a|,|b|)\), thì:
+
+\[
+ax+by=c
+\]
+
+có nghiệm nguyên khi và chỉ khi:
+
+\[
+\boxed{d\mid c}
+\]
+
+### 2.1. Ví dụ không có nghiệm nguyên
+
+Xét:
+
+\[
+14x+21y=10
+\]
+
+Ta có:
+
+\[
+d=\gcd(14,21)=7
+\]
+
+Nhưng \(7\nmid10\). Vì vậy phương trình không có nghiệm nguyên.
+
+Không cần thử các giá trị của \(x,y\). Điều kiện chia hết đã đủ để kết luận.
+
+### 2.2. Ví dụ có nghiệm nguyên
+
+Xét:
+
+\[
+15x+21y=12
+\]
+
+Ta có:
+
+\[
+d=\gcd(15,21)=3
+\]
+
+Vì \(3\mid12\), phương trình có nghiệm nguyên. Để tìm một nghiệm cụ thể, ta dùng thuật toán Euclid mở rộng ở phần tiếp theo.
+
+## 3. Thuật toán Euclid và định lý Bézout
+
+Thuật toán Euclid tìm ước chung lớn nhất bằng cách thay một cặp số bằng số nhỏ hơn và số dư của phép chia. Với \(a,b\) dương và \(a\ge b\), ta liên tục thực hiện:
+
+\[
+a=bq+r,\qquad 0\le r<b
+\]
+
+Sau mỗi bước:
+
+\[
+\gcd(a,b)=\gcd(b,r)
+\]
+
+Quá trình kết thúc khi số dư bằng 0. Số dư khác 0 cuối cùng là ƯCLN.
 
 Ví dụ:
 
 \[
-18x+30y=7
+\begin{aligned}
+21&=1\cdot15+6\\
+15&=2\cdot6+3\\
+6&=2\cdot3+0
+\end{aligned}
 \]
 
-không có nghiệm nguyên vì \(\gcd(18,30)=6\) nhưng \(6\nmid7\). Không cần thử bất kỳ cặp \((x,y)\) nào.
-
-### 2.2. Điều kiện đủ và đẳng thức Bézout
-
-Đẳng thức Bézout cho biết tồn tại hai số nguyên \(u,v\) sao cho:
+Do đó:
 
 \[
-au+bv=g.
+\gcd(21,15)=3
 \]
 
-Nếu \(g\mid c\), đặt \(k=c/g\in\mathbb Z\). Nhân đẳng thức với \(k\):
+**Định lý Bézout** khẳng định rằng với hai số nguyên \(a,b\) không đồng thời bằng 0, tồn tại các số nguyên \(u,v\) sao cho:
 
 \[
-a(uk)+b(vk)=c.
+au+bv=\gcd(|a|,|b|)
+\]
+
+Các hệ số \(u,v\) được gọi là hệ số Bézout. Thuật toán Euclid mở rộng tìm đồng thời ƯCLN và hai hệ số này.
+
+### 3.1. Thế ngược để tìm hệ số Bézout
+
+Từ phép chia Euclid:
+
+\[
+\begin{aligned}
+21&=1\cdot15+6\\
+15&=2\cdot6+3
+\end{aligned}
+\]
+
+Ta biểu diễn số dư cuối khác 0 theo các số trước:
+
+\[
+3=15-2\cdot6
+\]
+
+Thay \(6=21-15\):
+
+\[
+\begin{aligned}
+3&=15-2(21-15)\\
+ &=3\cdot15-2\cdot21
+\end{aligned}
 \]
 
 Vậy:
 
 \[
-\boxed{x_0=u\frac cg,\qquad y_0=v\frac cg}
+3\cdot15+(-2)\cdot21=3
 \]
 
-là một nghiệm nguyên.
+Ta đã tìm được hệ số Bézout \(u=3\), \(v=-2\).
 
-Euclid mở rộng không chỉ tính \(g\) mà còn tìm được \(u,v\), nên tiêu chuẩn này đồng thời cung cấp một cách xây dựng nghiệm.
+Phương pháp thế ngược phù hợp khi số bước Euclid ít. Với số lớn, có thể cập nhật các hệ số ngay trong từng vòng lặp thay vì phải viết lại toàn bộ chuỗi thế ngược.
 
-## 3. Tìm một nghiệm bằng Euclid mở rộng
+### 3.2. Thuật toán Euclid mở rộng dạng lặp
 
-### 3.1. Truy ngược từ các phép chia
+Một phiên bản cho đầu vào không âm \(A,B\), không đồng thời bằng 0:
 
-Xét \(18\) và \(30\):
+~~~text
+extendedGcd(A, B):
+    oldR = A
+    r = B
+    oldS = 1
+    s = 0
+    oldT = 0
+    t = 1
+
+    while r != 0:
+        q = oldR // r
+
+        (oldR, r) = (r, oldR - q * r)
+        (oldS, s) = (s, oldS - q * s)
+        (oldT, t) = (t, oldT - q * t)
+
+    return (oldR, oldS, oldT)
+~~~
+
+Kết quả trả về \((d,u,v)\) thỏa mãn:
 
 \[
-30=18\cdot1+12,
+Au+Bv=d=\gcd(A,B)
 \]
 
-\[
-18=12\cdot1+6,
-\]
+Nếu hệ số ban đầu có thể âm, chạy thuật toán với \(A=|a|\), \(B=|b|\), rồi đổi dấu các hệ số Bézout tương ứng:
 
 \[
-12=6\cdot2+0.
-\]
-
-Vậy \(g=6\). Truy ngược:
-
-\[
-6=18-12=18-(30-18)=2\cdot18-30.
-\]
-
-Ta tìm được:
-
-\[
-u=2,\qquad v=-1.
-\]
-
-Để giải:
-
-\[
-18x+30y=114,
-\]
-
-nhân đẳng thức Bézout với \(114/6=19\):
-
-\[
-114=18\cdot38+30\cdot(-19).
-\]
-
-Một nghiệm là:
-
-\[
-(x_0,y_0)=(38,-19).
-\]
-
-Nghiệm này đúng dù có tọa độ âm. Việc tìm một nghiệm đầu tiên và việc tìm nghiệm thỏa ràng buộc không âm là hai bước khác nhau.
-
-### 3.2. Ý tưởng theo dõi hệ số
-
-Mỗi số dư trong thuật toán Euclid đều có thể biểu diễn thành một tổ hợp tuyến tính của hai đầu vào. Nếu:
-
-\[
-r_0=A s_0+B t_0,
+u_a=
+\begin{cases}
+u,&a\ge0\\
+-u,&a<0
+\end{cases}
 \qquad
-r_1=A s_1+B t_1,
+v_b=
+\begin{cases}
+v,&b\ge0\\
+-v,&b<0
+\end{cases}
 \]
 
-thì với thương \(q\):
+Khi đó \(a u_a+b v_b=d\). Nếu một hệ số bằng 0, việc đổi dấu không ảnh hưởng đến đẳng thức.
+
+Thuật toán Euclid mở rộng có thời gian chạy tăng theo số chữ số của đầu vào; số bước chia Euclid là \(O(\log \min(A,B))\) khi cả hai số dương. Đây là một thuật toán hiệu quả để tính ƯCLN và tìm nghịch đảo modulo.
+
+## 4. Tìm một nghiệm riêng
+
+Giả sử:
 
 \[
-r_0-qr_1
-=A(s_0-qs_1)+B(t_0-qt_1).
+d=\gcd(|a|,|b|),\qquad d\mid c
 \]
 
-Do đó khi cập nhật số dư, ta cập nhật hai hệ số bằng đúng phép biến đổi tương ứng. Đến số dư khác 0 cuối cùng, các hệ số chính là một cặp Bézout.
+Dùng Euclid mở rộng, tìm \(u,v\in\mathbb{Z}\) sao cho:
 
-Đây là một ví dụ về bất biến: mọi hàng đang được lưu đều tiếp tục biểu diễn đúng một tổ hợp của hai đầu vào ban đầu.
+\[
+au+bv=d
+\]
 
-## 4. Công thức mọi nghiệm nguyên
+Nhân với \(c/d\), ta có:
 
-Giả sử \(g=\gcd(a,b)>0\), \(g\mid c\), và \((x_0,y_0)\) là một nghiệm. Khi đó **mọi** nghiệm nguyên có dạng:
+\[
+a\left(u\frac{c}{d}\right)+
+b\left(v\frac{c}{d}\right)=c
+\]
+
+Do đó một nghiệm riêng là:
+
+\[
+\boxed{x_0=u\frac{c}{d},\qquad
+y_0=v\frac{c}{d}}
+\]
+
+Nghiệm riêng không nhất thiết là nghiệm dương hoặc không âm. Nó chỉ là điểm bắt đầu để tạo toàn bộ nghiệm nguyên.
+
+### 4.1. Ví dụ đầy đủ: giải \(15x+21y=12\)
+
+Ta đã có:
+
+\[
+3=3\cdot15-2\cdot21
+\]
+
+Ở đây \(d=3\), \(c/d=12/3=4\). Nhân đẳng thức Bézout với 4:
+
+\[
+12=12\cdot15-8\cdot21
+\]
+
+Vì vậy một nghiệm riêng là:
+
+\[
+(x_0,y_0)=(12,-8)
+\]
+
+Kiểm tra:
+
+\[
+15\cdot12+21\cdot(-8)=180-168=12
+\]
+
+Nghiệm này đúng, dù \(y_0\) âm. Ta sẽ thấy có nhiều nghiệm nguyên khác bằng cách thay đổi một tham số.
+
+## 5. Công thức nghiệm nguyên tổng quát
+
+Giả sử \(d=\gcd(|a|,|b|)>0\) và phương trình có một nghiệm riêng \((x_0,y_0)\). Khi đó **tất cả nghiệm nguyên** được cho bởi:
 
 \[
 \boxed{
 \begin{aligned}
-x&=x_0+\frac bg t,\\
-y&=y_0-\frac ag t,
+x&=x_0+\frac{b}{d}t\\
+y&=y_0-\frac{a}{d}t
 \end{aligned}
-\qquad t\in\mathbb Z.}
+\qquad t\in\mathbb{Z}
+}
 \]
 
-Các bước dịch chuyển là \(b/g\) và \(-a/g\), không phải luôn là \(b\) và \(-a\).
+Tham số \(t\) chạy qua mọi số nguyên.
 
-### 4.1. Vì sao mọi giá trị tham số đều tạo nghiệm?
+### 5.1. Kiểm tra công thức
 
-Thế vào vế trái:
+Thay nghiệm tổng quát vào vế trái:
 
 \[
 \begin{aligned}
 ax+by
-&=a\left(x_0+\frac bg t\right)
-+b\left(y_0-\frac ag t\right)\\
-&=ax_0+by_0+\frac{ab}{g}t-\frac{ab}{g}t\\
-&=c.
+&=a\left(x_0+\frac{b}{d}t\right)
++b\left(y_0-\frac{a}{d}t\right)\\
+&=ax_0+by_0
++\frac{ab}{d}t-\frac{ab}{d}t\\
+&=ax_0+by_0\\
+&=c
 \end{aligned}
 \]
 
-Hai phần thay đổi triệt tiêu nhau. Đây là bước chứng minh công thức không sinh nghiệm sai.
+Hai phần chứa \(t\) triệt tiêu nhau, nên mọi \(t\in\mathbb{Z}\) đều tạo ra một nghiệm.
 
-### 4.2. Vì sao không bỏ sót nghiệm?
+### 5.2. Vì sao công thức chứa mọi nghiệm?
 
-Trước hết giả sử \(a,b\ne0\). Lấy một nghiệm bất kỳ \((x,y)\). Trừ hai phương trình:
-
-\[
-a(x-x_0)+b(y-y_0)=0.
-\]
-
-Đặt \(a'=a/g\), \(b'=b/g\), khi đó \(\gcd(a',b')=1\), và:
+Giả sử \((x,y)\) là một nghiệm bất kỳ. Trừ phương trình của nghiệm riêng:
 
 \[
-a'(x-x_0)=-b'(y-y_0).
+a(x-x_0)+b(y-y_0)=0
 \]
 
-Suy ra \(b'\mid a'(x-x_0)\). Vì \(a',b'\) nguyên tố cùng nhau, ta có \(b'\mid(x-x_0)\).
-
-Có thể chứng minh bước này bằng Bézout: chọn \(p,q\) sao cho \(pa'+qb'=1\), rồi nhân với \(x-x_0\). Cả hai hạng bên phải đều chia hết cho \(b'\), nên \(x-x_0\) cũng vậy.
-
-Do đó tồn tại \(t\in\mathbb Z\) sao cho:
+Đặt:
 
 \[
-x-x_0=b't.
+\Delta x=x-x_0,\qquad
+\Delta y=y-y_0
 \]
 
-Thay lại và khử \(b'\ne0\), thu được:
+Ta có:
 
 \[
-y-y_0=-a't.
+a\Delta x+b\Delta y=0
 \]
 
-Đây chính là công thức đã nêu. Bước này chứng minh không bỏ sót nghiệm nguyên nào. Trường hợp một hệ số bằng 0 sẽ được xét riêng và cũng phù hợp công thức tổng quát.
-
-### 4.3. Ví dụ và cách đổi nghiệm gốc
-
-Với \(18x+30y=114\), từ nghiệm \((38,-19)\):
+Chia cho \(d\), đặt \(a'=a/d\), \(b'=b/d\):
 
 \[
-x=38+5t,\qquad y=-19-3t,\qquad t\in\mathbb Z.
+a'\Delta x=-b'\Delta y
 \]
 
-Chọn \(t=-7\) được nghiệm nhỏ hơn về độ lớn:
+Vì \(\gcd(|a'|,|b'|)=1\), suy ra \(b'\mid\Delta x\) và \(a'\mid\Delta y\). Do đó tồn tại \(t\in\mathbb{Z}\) sao cho:
 
 \[
-(x,y)=(3,2).
+\Delta x=b't,\qquad \Delta y=-a't
 \]
 
-Dùng \((3,2)\) làm nghiệm gốc, có thể viết lại toàn bộ họ nghiệm:
+Thay lại:
 
 \[
-\boxed{x=3+5s,\qquad y=2-3s,\qquad s\in\mathbb Z.}
+x=x_0+\frac{b}{d}t,\qquad
+y=y_0-\frac{a}{d}t
 \]
 
-Hai công thức mô tả cùng một tập nghiệm, vì \(t=s-7\). Một nghiệm gốc không duy nhất; tập nghiệm tổng quát không thay đổi khi chọn một nghiệm gốc khác.
+Vậy mọi nghiệm đều nằm trong công thức đã nêu.
 
-## 5. Diễn giải hình học: đường thẳng và lưới nguyên
+### 5.3. Viết toàn bộ nghiệm của ví dụ
 
-Trong mặt phẳng thực, \(ax+by=c\), với \((a,b)\ne(0,0)\), là một đường thẳng. Bài toán Diophantine tìm các điểm trên đường thẳng có cả hai tọa độ nguyên.
-
-Nếu có một điểm nguyên \((x_0,y_0)\), các điểm nguyên còn lại cách nó theo các bội nguyên của vectơ:
+Với phương trình:
 
 \[
-\left(\frac bg,-\frac ag\right).
+15x+21y=12
 \]
 
-Vectơ này song song với đường thẳng vì:
+ta có \(d=3\) và nghiệm riêng \((12,-8)\). Vì vậy:
 
 \[
-a\frac bg+b\left(-\frac ag\right)=0.
+\boxed{
+x=12+7t,\qquad y=-8-5t,\quad t\in\mathbb{Z}
+}
 \]
 
-Sau khi chia hai hệ số cho ƯCLN, hai tọa độ bước có ƯCLN bằng 1. Đây là bước nguyên cơ bản dọc theo đường thẳng; dùng \((b,-a)\) khi \(g>1\) sẽ nhảy quá xa và bỏ qua một số nghiệm.
+Một số giá trị:
 
-Ví dụ \(2x+4y=6\) có nghiệm tổng quát:
+| \(t\) | \(x\) | \(y\) | Kiểm tra |
+|---:|---:|---:|---|
+| \(-2\) | \(-2\) | \(2\) | \(-30+42=12\) |
+| \(-1\) | \(5\) | \(-3\) | \(75-63=12\) |
+| \(0\) | \(12\) | \(-8\) | \(180-168=12\) |
+| \(1\) | \(19\) | \(-13\) | \(285-273=12\) |
 
-\[
-x=3+2t,\qquad y=-t.
-\]
+Bảng chỉ minh họa một số nghiệm. Công thức với \(t\in\mathbb{Z}\) mới là mô tả đầy đủ.
 
-Nếu chỉ dùng bước \((4,-2)\), ta sẽ bỏ sót nghiệm \((1,1)\), vốn tương ứng với \(t=-1\).
+## 6. Trường hợp hệ số bằng 0
 
-## 6. Các trường hợp hệ số bằng 0
+Công thức nghiệm tổng quát vẫn dùng được nếu đúng một trong hai hệ số bằng 0, miễn là \(a,b\) không đồng thời bằng 0.
 
-Không nên bắt đầu bằng thao tác chia cho \(a\), \(b\) hoặc \(g\) trước khi kiểm tra các trường hợp sau.
-
-### 6.1. Cả hai hệ số bằng 0
+### 6.1. Trường hợp \(a=0\), \(b\ne0\)
 
 Phương trình trở thành:
 
 \[
-0=c.
+by=c
 \]
 
-- Nếu \(c\ne0\): không có nghiệm.
-- Nếu \(c=0\): mọi cặp \((x,y)\in\mathbb Z^2\) đều là nghiệm.
-
-Trường hợp mọi cặp đều là nghiệm có **hai tham số tự do**, không thể mô tả toàn bộ bằng một họ đường thẳng theo công thức dùng \(b/g\) và \(-a/g\), vì lúc này \(g=0\).
-
-### 6.2. Chỉ \(a=0\), còn \(b\ne0\)
-
-Phương trình là \(by=c\). Có nghiệm khi và chỉ khi \(b\mid c\). Nếu có:
+Có nghiệm nguyên khi và chỉ khi \(b\mid c\). Khi đó \(y=c/b\), còn \(x\) tùy ý:
 
 \[
-y=c/b,\qquad x\in\mathbb Z\text{ tùy ý}.
+x=t,\qquad y=\frac cb,\quad t\in\mathbb{Z}
 \]
 
-Ví dụ \(0x+5y=20\) có \(y=4\), còn \(x\) tự do.
+Với công thức tổng quát, \(d=|b|\), nên \(b/d\) bằng 1 hoặc -1 và \(a/d=0\). Công thức cũng mô tả đúng mọi nghiệm.
 
-### 6.3. Chỉ \(b=0\), còn \(a\ne0\)
+### 6.2. Trường hợp \(b=0\), \(a\ne0\)
 
-Tương tự, cần \(a\mid c\), rồi:
+Tương tự:
 
 \[
-x=c/a,\qquad y\in\mathbb Z\text{ tùy ý}.
+ax=c
 \]
 
-Khi đúng một hệ số bằng 0, công thức họ nghiệm với \(g>0\) vẫn dùng được: bước của ẩn tự do bằng \(1\) hoặc \(-1\), bước của ẩn cố định bằng 0.
-
-### 6.4. Vế phải bằng 0
-
-Nếu \((a,b)\ne(0,0)\), phương trình \(ax+by=0\) luôn có nghiệm gốc \((0,0)\). Toàn bộ nghiệm là:
+có nghiệm nguyên khi và chỉ khi \(a\mid c\). Khi đó:
 
 \[
-x=\frac bg t,\qquad y=-\frac ag t.
+x=\frac ca,\qquad y=t,\quad t\in\mathbb{Z}
 \]
 
-Không cần chạy thêm bước nhân hệ số Bézout với \(c/g\) để nhận ra nghiệm gốc này.
+### 6.3. Trường hợp \(a=b=0\)
 
-## 7. Lọc nghiệm nguyên không âm
-
-Giả sử trong phần này \(a>0,b>0\). Đặt:
+Phương trình là:
 
 \[
-s=\frac bg>0,\qquad r=\frac ag>0.
+0=c
 \]
 
-Họ nghiệm là:
+- Nếu \(c=0\), mọi cặp \((x,y)\in\mathbb{Z}^2\) đều là nghiệm.
+- Nếu \(c\ne0\), phương trình vô nghiệm.
+
+Trường hợp này phải được tách riêng vì \(\gcd(0,0)\) không được dùng làm số \(d>0\) trong định lý và công thức phía trên.
+
+## 7. Nghiệm không âm và nghiệm dương
+
+Trong ứng dụng, \(x,y\) thường biểu diễn số lượng sản phẩm, số chuyến hoặc số đơn vị tài nguyên. Khi đó nghiệm âm không có ý nghĩa, nên cần thêm điều kiện \(x,y\ge0\) hoặc \(x,y>0\).
+
+Ta bắt đầu từ nghiệm tổng quát:
 
 \[
-x=x_0+st,\qquad y=y_0-rt.
+x=x_0+\frac bd t,\qquad
+y=y_0-\frac ad t
 \]
 
-Điều kiện \(x,y\ge0\) tương đương:
+Sau đó giải hệ bất đẳng thức theo tham số nguyên \(t\).
+
+### 7.1. Ví dụ tìm nghiệm không âm
+
+Xét:
 
 \[
-t\ge-\frac{x_0}{s},\qquad t\le\frac{y_0}{r}.
+6x+9y=30,\qquad x,y\in\mathbb{Z}_{\ge0}
 \]
 
-Vì \(t\) nguyên:
+Ta có \(d=3\), và chia cả phương trình cho 3:
 
 \[
-\boxed{
-\left\lceil-\frac{x_0}{s}\right\rceil
-\le t\le
-\left\lfloor\frac{y_0}{r}\right\rfloor.}
+2x+3y=10
 \]
 
-Đặt hai cận nguyên là \(T_{\min},T_{\max}\):
-
-- Nếu \(T_{\min}>T_{\max}\), không có nghiệm không âm.
-- Nếu \(T_{\min}\le T_{\max}\), mọi số nguyên trong đoạn cho đúng một nghiệm không âm.
-- Số nghiệm là \(T_{\max}-T_{\min}+1\).
-
-### Ví dụ có đúng một nghiệm không âm
-
-Với họ:
+Một nghiệm riêng là \((-10,10)\), vì:
 
 \[
-x=3+5t,\qquad y=2-3t,
+2(-10)+3(10)=10
 \]
 
-ta được:
+Công thức nghiệm:
 
 \[
-t\ge\left\lceil-\frac35\right\rceil=0,
-\qquad
-t\le\left\lfloor\frac23\right\rfloor=0.
+x=-10+3t,\qquad y=10-2t,\quad t\in\mathbb{Z}
 \]
 
-Chỉ có \(t=0\), nên \((3,2)\) là nghiệm không âm duy nhất của \(18x+30y=114\).
-
-### Ví dụ có nghiệm nguyên nhưng không có nghiệm không âm
-
-Phương trình:
+Điều kiện không âm:
 
 \[
-6x+9y=3
+-10+3t\ge0
+\Rightarrow t\ge\frac{10}{3}
 \]
-
-có nghiệm nguyên vì \(\gcd(6,9)=3\mid3\). Chẳng hạn \((x,y)=(-1,1)\).
-
-Nhưng nếu \(x,y\ge0\), vế trái bằng 0 khi cả hai bằng 0, hoặc ít nhất bằng 6 nếu có một ẩn dương. Không thể bằng 3.
-
-Do đó, tiêu chuẩn ƯCLN không thay thế bước kiểm tra bất đẳng thức.
-
-### Lưu ý khi hệ số khác dấu
-
-Các cận vừa suy ra dựa trên \(a,b>0\). Với hệ số âm, phải giải từng bất đẳng thức theo đúng dấu của bước tham số. Có thể tồn tại vô hạn nghiệm không âm, ví dụ:
 
 \[
-x-y=1\quad\Longrightarrow\quad x=1+t,\ y=t,\quad t\ge0.
+10-2t\ge0
+\Rightarrow t\le5
 \]
 
-Không được mặc định mọi bài toán nghiệm không âm đều cho một đoạn tham số hữu hạn.
+Vì \(t\) là số nguyên, ta có \(t\in\{4,5\}\).
 
-## 8. Nghiệm trong một hình chữ nhật giới hạn
+- Với \(t=4\): \((x,y)=(2,2)\).
+- Với \(t=5\): \((x,y)=(5,0)\).
 
-Tiếp tục giả sử \(a,b>0\), \(s=b/g>0\), \(r=a/g>0\). Cần:
+Vậy phương trình có đúng hai nghiệm nguyên không âm:
 
 \[
-L_x\le x\le U_x,
-\qquad
-L_y\le y\le U_y.
+\boxed{(x,y)=(2,2)\quad\text{hoặc}\quad(5,0)}
 \]
 
-Từ điều kiện của \(x\):
+Nếu yêu cầu \(x,y>0\), chỉ giữ nghiệm \((2,2)\).
+
+### 7.2. Ví dụ số lượng hai loại gói hàng
+
+Một kho cần đóng đúng 31 sản phẩm vào các gói loại A có 4 sản phẩm và loại B có 7 sản phẩm. Gọi \(x,y\) lần lượt là số gói A và B. Ta có:
 
 \[
-\left\lceil\frac{L_x-x_0}{s}\right\rceil
-\le t\le
-\left\lfloor\frac{U_x-x_0}{s}\right\rfloor.
+4x+7y=31,\qquad x,y\in\mathbb{Z}_{\ge0}
 \]
 
-Từ điều kiện của \(y\):
+Vì \(\gcd(4,7)=1\), phương trình có nghiệm nguyên. Ta nhận thấy:
 
 \[
-\left\lceil\frac{y_0-U_y}{r}\right\rceil
-\le t\le
-\left\lfloor\frac{y_0-L_y}{r}\right\rfloor.
+31=4\cdot6+7\cdot1
 \]
 
-Lấy cận dưới lớn nhất và cận trên nhỏ nhất để được đoạn tham số cuối. Đếm nghiệm bằng số điểm nguyên trong đoạn đó.
+nên \((6,1)\) là nghiệm không âm.
 
-Cách này biến tìm kiếm trong một lưới hai chiều thành kiểm tra một khoảng một chiều. Không cần duyệt mọi cặp \((x,y)\).
-
-Khi lập trình, các phép \(\lfloor\cdot\rfloor\), \(\lceil\cdot\rceil\) phải được thực hiện chính xác trên số nguyên, kể cả tử âm. Phép chia số nguyên làm tròn về 0 không luôn bằng phép lấy sàn. Với mẫu \(d>0\):
+Công thức nghiệm tổng quát có dạng:
 
 \[
-\operatorname{ceilDiv}(n,d)=-\operatorname{floorDiv}(-n,d).
+x=6+7t,\qquad y=1-4t,\quad t\in\mathbb{Z}
 \]
 
-Đẳng thức này là công thức toán học; với kiểu số nguyên cố định, vẫn cần xét khả năng tràn khi lấy đối của giá trị nhỏ nhất.
+Điều kiện \(x\ge0\) cho \(t\ge0\) (vì \(t\le-1\) sẽ làm \(x<0\)). Điều kiện \(y\ge0\) cho \(t\le0\). Do đó \(t=0\) là lựa chọn duy nhất.
 
-## 9. Mô hình gói dữ liệu và tối ưu tuyến tính
+Vậy chỉ có cách đóng 6 gói loại A và 1 gói loại B.
 
-Cần ghép đúng 30 đơn vị dữ liệu từ hai loại gói có kích thước 6 và 9. Gọi \(x,y\) là số gói từng loại:
+## 8. Liên hệ với đồng dư tuyến tính
 
-\[
-6x+9y=30,
-\qquad x,y\in\mathbb Z_{\ge0}.
-\]
-
-Một nghiệm là \((2,2)\), và \(g=3\), nên:
-
-\[
-x=2+3t,\qquad y=2-2t.
-\]
-
-Điều kiện không âm cho:
-
-\[
-t\ge\left\lceil-\frac23\right\rceil=0,
-\qquad
-t\le\left\lfloor\frac22\right\rfloor=1.
-\]
-
-Có đúng hai nghiệm:
-
-| \(t\) | Số gói kích thước 6 | Số gói kích thước 9 |
-|---:|---:|---:|
-| 0 | 2 | 2 |
-| 1 | 5 | 0 |
-
-Giả sử chi phí mô hình cho hai loại lần lượt là 4 và 7 đơn vị. Hàm mục tiêu:
-
-\[
-C=4x+7y.
-\]
-
-Thế họ nghiệm vào:
-
-\[
-C=4(2+3t)+7(2-2t)=22-2t.
-\]
-
-Trên đoạn khả thi \(t\in\{0,1\}\), chi phí giảm khi \(t\) tăng, nên chọn \(t=1\), tương ứng \((x,y)=(5,0)\), chi phí 20.
-
-Tổng quát, với chi phí \(px+qy\):
-
-\[
-C(t)=px_0+qy_0+\left(p\frac bg-q\frac ag\right)t.
-\]
-
-Nếu đoạn tham số khả thi hữu hạn, dấu của hệ số \(t\) quyết định chọn đầu trái hay đầu phải; nếu hệ số bằng 0, mọi nghiệm khả thi có cùng chi phí. Nếu miền tham số không bị chặn, phải xét khả năng mục tiêu không có giá trị nhỏ nhất.
-
-## 10. Euclid mở rộng trong Java bằng số nguyên lớn
-
-Đoạn mã sau trả về \((g,u,v)\) thỏa:
-
-\[
-g\ge0,\qquad au+bv=g.
-\]
-
-```java
-import java.math.BigInteger;
-
-public class ExtendedEuclid {
-    public record Result(BigInteger gcd, BigInteger u, BigInteger v) {}
-
-    public static Result extendedGcd(BigInteger a, BigInteger b) {
-        BigInteger oldR = a.abs();
-        BigInteger r = b.abs();
-        BigInteger oldU = BigInteger.ONE;
-        BigInteger u = BigInteger.ZERO;
-        BigInteger oldV = BigInteger.ZERO;
-        BigInteger v = BigInteger.ONE;
-
-        while (r.signum() != 0) {
-            BigInteger q = oldR.divide(r);
-
-            BigInteger nextR = oldR.subtract(q.multiply(r));
-            BigInteger nextU = oldU.subtract(q.multiply(u));
-            BigInteger nextV = oldV.subtract(q.multiply(v));
-
-            oldR = r;
-            r = nextR;
-            oldU = u;
-            u = nextU;
-            oldV = v;
-            v = nextV;
-        }
-
-        BigInteger signedU = oldU.multiply(BigInteger.valueOf(a.signum()));
-        BigInteger signedV = oldV.multiply(BigInteger.valueOf(b.signum()));
-        return new Result(oldR, signedU, signedV);
-    }
-}
-```
-
-Thuật toán trước hết chạy trên \(|a|,|b|\), rồi đổi dấu các hệ số về đúng đầu vào ban đầu. Các đối số được giả sử khác `null`. `BigInteger` tránh tràn số trong các hệ số trung gian và bước nhân với \(c/g\).
-
-Với đầu vào \((0,0)\), hàm trả về \((0,0,0)\), thỏa đẳng thức \(0=0\). Tuy nhiên, bộ giải phương trình vẫn phải xử lý riêng trường hợp đó trước khi chia cho `gcd`.
-
-Quy trình dùng kết quả để giải phương trình:
-
-```text
-function solveIntegerEquation(a, b, c):
-    if a == 0 and b == 0:
-        if c == 0:
-            return ALL_INTEGER_PAIRS
-        return NO_SOLUTION
-
-    (g, u, v) = extendedGcd(a, b)
-    if c is not divisible by g:
-        return NO_SOLUTION
-
-    factor = c / g
-    x0 = u * factor
-    y0 = v * factor
-    stepX = b / g
-    stepY = -a / g
-
-    return FAMILY(x0, y0, stepX, stepY)
-```
-
-`FAMILY` biểu diễn các cặp \((x_0+\texttt{stepX}\cdot t,\ y_0+\texttt{stepY}\cdot t)\), với \(t\in\mathbb Z\). Tách rõ ba loại kết quả tránh nhầm “không có nghiệm”, “một họ một tham số” và “mọi cặp đều là nghiệm”.
-
-Số bước chia lấy dư của Euclid mở rộng có cùng bậc với Euclid thường. Khi đánh giá thời gian trên số lớn, còn phải tính chi phí phép chia, nhân và trừ theo số bit; không xem mọi thao tác `BigInteger` là thời gian hằng số.
-
-## 11. Liên hệ với phương trình đồng dư
-
-Với \(m>0\), điều kiện:
+Một đồng dư tuyến tính có dạng:
 
 \[
 ax\equiv c\pmod m
 \]
 
-có nghĩa \(m\mid(ax-c)\). Điều này tương đương tồn tại số nguyên \(y\) sao cho:
+với \(m>0\). Theo định nghĩa đồng dư:
 
 \[
-ax+my=c.
+ax\equiv c\pmod m
+\iff m\mid(ax-c)
 \]
 
-Do đó phương trình đồng dư có nghiệm khi và chỉ khi:
+Điều này tương đương với việc tồn tại \(y\in\mathbb{Z}\) sao cho:
 
 \[
-\gcd(a,m)\mid c.
+ax-c=my
 \]
 
-Ví dụ:
+hay:
 
 \[
-6x\equiv8\pmod{14}
+ax-my=c
 \]
 
-tương đương \(6x+14y=8\). Một nghiệm là \((6,-2)\), và mọi nghiệm có:
+Đây là một phương trình Diophantine tuyến tính theo hai ẩn \(x,y\).
+
+Vì vậy, với \(m>0\), đồng dư:
 
 \[
-x=6+7t,\qquad y=-2-3t.
-\]
-
-Vì vậy \(x\equiv6\pmod7\). Nếu biểu diễn nghiệm theo các lớp dư môđun 14, có hai lớp là 6 và 13.
-
-Đây là cách chuyển một bài toán về phần dư thành phương trình nguyên tuyến tính, dùng lại cùng tiêu chuẩn ƯCLN và công thức họ nghiệm.
-
-## 12. Mở rộng sang nhiều ẩn
-
-Với các hệ số \(a_1,\ldots,a_n\) không đồng thời bằng 0, phương trình:
-
-\[
-a_1x_1+\cdots+a_nx_n=c,
-\qquad x_i\in\mathbb Z,
+ax\equiv c\pmod m
 \]
 
 có nghiệm khi và chỉ khi:
 
 \[
-\boxed{\gcd(a_1,\ldots,a_n)\mid c}.
+\boxed{\gcd(|a|,m)\mid c}
 \]
 
-Điều kiện cần vẫn do mọi tổ hợp tuyến tính nguyên đều chia hết cho ƯCLN. Điều kiện đủ theo Bézout nhiều số, có thể xây dựng bằng cách gộp Euclid mở rộng từng cặp.
+Nếu \(d=\gcd(|a|,m)\) và \(x_0\) là nghiệm của phương trình Diophantine tương ứng, các nghiệm \(x\) của đồng dư tạo thành một lớp dư duy nhất modulo \(m/d\):
+
+\[
+x\equiv x_0\pmod{m/d}
+\]
+
+### 8.1. Ví dụ giải đồng dư bằng ƯCLN
+
+Giải:
+
+\[
+15x\equiv12\pmod{21}
+\]
+
+Ta có:
+
+\[
+d=\gcd(15,21)=3
+\]
+
+Vì \(3\mid12\), đồng dư có nghiệm. Chia hệ số, vế phải và mô-đun cho 3:
+
+\[
+5x\equiv4\pmod7
+\]
+
+Nghịch đảo của 5 modulo 7 là 3 vì:
+
+\[
+5\cdot3=15\equiv1\pmod7
+\]
+
+Nhân hai vế với 3:
+
+\[
+x\equiv12\equiv5\pmod7
+\]
+
+Vậy tất cả nghiệm là:
+
+\[
+\boxed{x=5+7t,\quad t\in\mathbb{Z}}
+\]
+
+Kết quả này cũng phù hợp với phương trình Diophantine:
+
+\[
+15x+21y=12
+\]
+
+có nghiệm tổng quát \(x=12+7t\), tức \(x\equiv5\pmod7\).
+
+### 8.2. Trường hợp hệ số có nghịch đảo modulo
+
+Nếu:
+
+\[
+\gcd(a,m)=1
+\]
+
+thì \(a\) có nghịch đảo modulo \(m\). Đồng dư:
+
+\[
+ax\equiv c\pmod m
+\]
+
+có nghiệm duy nhất modulo \(m\):
+
+\[
+x\equiv a^{-1}c\pmod m
+\]
+
+Nếu ƯCLN lớn hơn 1, đồng dư vẫn có thể có nghiệm khi ƯCLN chia \(c\), nhưng cần chia hệ số, vế phải và mô-đun cho ƯCLN trước khi tìm nghịch đảo của hệ số đã rút gọn. Không được tự ý nhân với nghịch đảo của \(a\) khi \(a\) không khả nghịch modulo \(m\).
+
+## 9. Phương trình nhiều ẩn
+
+Ý tưởng ƯCLN cũng mở rộng cho phương trình:
+
+\[
+a_1x_1+a_2x_2+\cdots+a_nx_n=c
+\]
+
+với các hệ số và ẩn nguyên. Nếu các hệ số không đồng thời bằng 0, điều kiện có nghiệm nguyên là:
+
+\[
+\gcd(|a_1|,\ldots,|a_n|)\mid c
+\]
+
+Có thể chứng minh bằng cách áp dụng định lý Bézout cho nhiều số, hoặc lặp Euclid mở rộng để kết hợp các hệ số.
 
 Ví dụ:
 
@@ -627,88 +715,93 @@ Ví dụ:
 6x+10y+15z=1
 \]
 
-có nghiệm vì \(\gcd(6,10,15)=1\). Một nghiệm là:
+Ta có:
 
 \[
-(x,y,z)=(1,-2,1),
+\gcd(6,10,15)=1
 \]
 
-vì \(6-20+15=1\).
+nên phương trình có nghiệm nguyên. Thật vậy:
 
-Nếu chỉ xét \(6x+10y=1\), phương trình không có nghiệm do ƯCLN bằng 2. Thêm biến với hệ số 15 làm thay đổi tập tổ hợp có thể tạo ra.
+\[
+6(-4)+10(1)+15(1)=1
+\]
 
-Tiêu chuẩn tồn tại nghiệm vẫn gọn, nhưng mô tả toàn bộ nghiệm nhiều ẩn và xử lý các ràng buộc không âm có thể phức tạp hơn trường hợp hai ẩn. Không nên áp dụng nguyên xi công thức một tham số cho số ẩn tùy ý.
+vì vậy \((x,y,z)=(-4,1,1)\) là một nghiệm.
 
-## 13. Sai lầm thường gặp
+Với nhiều ẩn, mô tả toàn bộ nghiệm cần nhiều tham số hơn và không còn chỉ là một công thức một tham số như trường hợp hai ẩn. Tuy nhiên, điều kiện ƯCLN vẫn là phép kiểm tra đầu tiên.
 
-| Sai lầm | Điều cần kiểm tra |
+## 10. Ứng dụng trong mô hình hóa bài toán nguyên
+
+Phương trình Diophantine tuyến tính phù hợp với bài toán có các lựa chọn số lượng nguyên.
+
+### 10.1. Ghép các đơn vị đóng gói
+
+Nếu một loại hộp chứa \(a\) sản phẩm, loại khác chứa \(b\) sản phẩm và cần đóng đúng \(c\) sản phẩm, ta lập:
+
+\[
+ax+by=c
+\]
+
+Trong đó \(x,y\) là số hộp của từng loại và thường phải thỏa \(x,y\ge0\). ƯCLN cho biết tổng \(c\) có tương thích với kích thước đóng gói hay không. Nghiệm tổng quát cho phép liệt kê mọi cách phối hợp.
+
+### 10.2. Đồng bộ chu kỳ
+
+Nếu hai sự kiện lặp theo các chu kỳ nguyên \(a,b\), điều kiện thời điểm trùng có thể được mô hình hóa bằng:
+
+\[
+ax-by=c
+\]
+
+Việc có nghiệm nguyên cho biết có thể tìm được hai số chu kỳ sao cho chênh lệch đạt giá trị yêu cầu. Nếu các biến còn phải không âm, cần kiểm tra thêm giới hạn thời gian.
+
+### 10.3. Số học modular và mật mã
+
+Đồng dư tuyến tính xuất hiện khi tính nghịch đảo modulo, giải các điều kiện phần dư và thao tác với số nguyên modulo \(m\). Euclid mở rộng vừa cho ƯCLN vừa cung cấp hệ số Bézout; khi ƯCLN bằng 1, một hệ số chính là nghịch đảo modulo cần tìm.
+
+Đây là một thành phần cơ bản trong số học modular. Trong ứng dụng mật mã, các phép toán này thường được dùng cùng những kiến thức khác về số nguyên tố, phân tích thừa số và cấu trúc modulo.
+
+## 11. Quy trình giải phương trình Diophantine tuyến tính
+
+Với phương trình \(ax+by=c\), có thể thực hiện theo trình tự:
+
+1. **Xác định miền nghiệm:** cần nghiệm nguyên, không âm hay dương?
+2. **Xử lý trường hợp đặc biệt:** nếu \(a=b=0\), xét riêng \(c=0\) và \(c\ne0\).
+3. **Tính ƯCLN:** đặt \(d=\gcd(|a|,|b|)\).
+4. **Kiểm tra điều kiện có nghiệm:** nếu \(d\nmid c\), kết luận vô nghiệm nguyên.
+5. **Dùng Euclid mở rộng:** tìm \(u,v\) sao cho \(au+bv=d\).
+6. **Tạo nghiệm riêng:** đặt \(x_0=u(c/d)\), \(y_0=v(c/d)\).
+7. **Viết nghiệm tổng quát:** dùng \(x=x_0+(b/d)t\), \(y=y_0-(a/d)t\), \(t\in\mathbb{Z}\).
+8. **Áp dụng ràng buộc:** giải bất đẳng thức theo \(t\) nếu cần nghiệm không âm hoặc dương.
+9. **Kiểm tra:** thay nghiệm riêng hoặc các nghiệm được chọn vào phương trình ban đầu.
+
+Một bảng kiểm nhanh:
+
+| Câu hỏi | Điều cần xác nhận |
 |---|---|
-| Chia hai vế cho một hệ số và chấp nhận nghiệm hữu tỉ | Các ẩn phải là số nguyên; kiểm tra điều kiện ƯCLN. |
-| Dùng \(g\mid c\) để kết luận có nghiệm không âm | Cần lọc họ nghiệm bằng bất đẳng thức. |
-| Viết bước tham số là \((b,-a)\) cho mọi trường hợp | Chia cả hai bước cho \(g\) để không bỏ sót nghiệm. |
-| Chỉ chứng minh công thức tạo được nghiệm | Cần chứng minh mọi nghiệm đều thuộc công thức. |
-| Quên yêu cầu \(t\in\mathbb Z\) | Tham số thực mô tả cả đường thẳng, không chỉ điểm nguyên. |
-| Áp dụng công thức khi \(a=b=0\) | Xử lý riêng trước khi chia cho \(g\). |
-| Dùng chia làm tròn về 0 để tính cận sàn/trần | Kiểm tra cả các tử âm và sử dụng phép chia nguyên đúng quy ước. |
-| Từ hệ số dương suy rộng cận tham số cho hệ số âm | Giải lại từng bất đẳng thức, có thể phải đảo chiều. |
-| Duyệt mọi cặp trong hai khoảng lớn | Tìm họ nghiệm rồi giao các khoảng tham số. |
+| Hệ số có đồng thời bằng 0 không? | Nếu có, xử lý phương trình \(0=c\) riêng |
+| ƯCLN là bao nhiêu? | \(d=\gcd(|a|,|b|)>0\) |
+| Điều kiện có nghiệm? | \(d\mid c\) |
+| Đã tìm hệ số Bézout? | \(au+bv=d\) |
+| Nghiệm riêng có đúng? | \(ax_0+by_0=c\) |
+| Nghiệm tổng quát có đủ? | Tham số \(t\) chạy trên toàn bộ \(\mathbb{Z}\) |
+| Ràng buộc dấu đã xét? | Giữ lại đúng các giá trị \(t\) thỏa điều kiện |
+| Kết quả đã kiểm tra? | Thay vào phương trình gốc |
 
-## 14. Bài tập tự luyện có hướng dẫn
+## 12. Những lỗi thường gặp
 
-### Bài 1: Kiểm tra tồn tại nghiệm
+1. **Chỉ giải trên số thực:** tìm được nghiệm thực không có nghĩa là tìm được nghiệm nguyên.
+2. **Bỏ qua điều kiện ƯCLN:** nếu \(d\nmid c\), không có nghiệm nguyên; thử nhiều cặp số không thay thế được chứng minh này.
+3. **Dùng ƯCLN có dấu:** \(d\) được chọn dương, tức \(\gcd(|a|,|b|)>0\) khi hai hệ số không đồng thời bằng 0.
+4. **Quên đổi dấu hệ số Bézout:** nếu chạy Euclid với \(|a|,|b|\), cần điều chỉnh dấu để thu được \(au+bv=d\) cho hệ số ban đầu.
+5. **Chỉ nêu một nghiệm:** một nghiệm riêng không phải toàn bộ nghiệm; cần viết công thức tham số.
+6. **Dùng sai dấu trong nghiệm tổng quát:** công thức chuẩn là \(x=x_0+(b/d)t\), \(y=y_0-(a/d)t\).
+7. **Giới hạn tham số sai:** với nghiệm không âm, phải giải đồng thời cả hai bất đẳng thức theo \(t\), rồi chỉ giữ giá trị nguyên.
+8. **Nhầm điều kiện đồng dư:** chỉ được chia đồng dư cho ƯCLN khi ƯCLN chia vế phải; sau khi chia, mô-đun cũng phải chia theo.
+9. **Bỏ qua trường hợp hệ số bằng 0:** nếu cả hai hệ số bằng 0, cần xét trực tiếp \(0=c\).
 
-Các phương trình sau có nghiệm nguyên không?
+## Kết luận
 
-\[
-12x+18y=15,\qquad12x+18y=30.
-\]
+Phương trình Diophantine tuyến tính \(ax+by=c\) có nghiệm nguyên khi và chỉ khi ƯCLN của \(|a|\) và \(|b|\) chia hết \(c\), với điều kiện hai hệ số không đồng thời bằng 0. Định lý Bézout và thuật toán Euclid mở rộng cung cấp một nghiệm riêng; từ đó mọi nghiệm nguyên được biểu diễn bằng một tham số nguyên.
 
-**Hướng dẫn:** ƯCLN là 6. Phương trình thứ nhất không có nghiệm vì \(6\nmid15\). Phương trình thứ hai có nghiệm vì \(6\mid30\).
-
-### Bài 2: Tìm mọi nghiệm
-
-Giải \(12x+18y=30\) trên số nguyên.
-
-**Hướng dẫn:** Một nghiệm là \((1,1)\). Vì \(g=6\), mọi nghiệm là:
-
-\[
-x=1+3t,\qquad y=1-2t,\qquad t\in\mathbb Z.
-\]
-
-### Bài 3: Lọc nghiệm không âm
-
-Từ họ nghiệm ở bài 2, tìm mọi nghiệm không âm.
-
-**Hướng dẫn:** \(t\ge\lceil-1/3\rceil=0\), \(t\le\lfloor1/2\rfloor=0\). Chỉ có nghiệm \((1,1)\).
-
-### Bài 4: Hệ số bằng 0
-
-Giải \(0x-4y=12\) trên số nguyên.
-
-**Hướng dẫn:** \(y=-3\), còn \(x\) là số nguyên tùy ý. Nếu yêu cầu nghiệm không âm thì không có nghiệm vì \(y\) bị cố định âm.
-
-### Bài 5: Chỉ ra nghiệm bị bỏ sót
-
-Một lời giải cho \(4x+6y=10\) viết \(x=1+6t\), \(y=1-4t\). Công thức này có tạo nghiệm đúng không? Nó có mô tả mọi nghiệm không?
-
-**Hướng dẫn:** Nó tạo nghiệm đúng, nhưng bỏ sót nghiệm \((4,-1)\). Công thức đầy đủ là:
-
-\[
-x=1+3t,\qquad y=1-2t.
-\]
-
-Bước phải chia cho \(\gcd(4,6)=2\).
-
-### Bài 6: Đếm nghiệm có giới hạn
-
-Tìm số nghiệm của \(2x+3y=18\) với \(0\le x\le6\), \(0\le y\le6\).
-
-**Hướng dẫn:** Dùng nghiệm gốc \((0,6)\), có \(x=3t\), \(y=6-2t\). Điều kiện của \(x\) cho \(0\le t\le2\), của \(y\) cho \(0\le t\le3\). Giao là \(t\in\{0,1,2\}\), tương ứng ba nghiệm \((0,6),(3,4),(6,2)\).
-
-### Bài 7: Chuyển từ đồng dư
-
-Xác định \(8x\equiv6\pmod{12}\) có nghiệm không.
-
-**Hướng dẫn:** Phương trình tương đương \(8x+12y=6\). Vì \(\gcd(8,12)=4\nmid6\), không có nghiệm.
-
-Khi giải một bài toán cụ thể, hãy giữ rõ ba kết quả khác nhau: có nghiệm nguyên hay không, toàn bộ nghiệm nguyên là gì, và những nghiệm nào thỏa các ràng buộc của mô hình. Chuỗi bước từ ƯCLN đến tham số hóa rồi lọc bất đẳng thức giúp thực hiện cả ba phần bằng lập luận có thể kiểm chứng.
+Khi bài toán yêu cầu nghiệm không âm hoặc dương, cần áp dụng các điều kiện dấu lên công thức tổng quát. Khi chuyển sang đồng dư tuyến tính, cùng điều kiện ƯCLN quyết định khả năng có nghiệm và cho phép rút gọn mô-đun. Đây là nền tảng để giải các bài toán số lượng nguyên, đồng bộ chu kỳ và phép toán số học modular trong khoa học máy tính.

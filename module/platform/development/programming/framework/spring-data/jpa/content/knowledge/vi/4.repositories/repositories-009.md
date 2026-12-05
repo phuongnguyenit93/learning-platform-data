@@ -31,7 +31,7 @@ public interface BookRepository extends CrudRepository<Book, String> {
 }
 ~~~
 
-Chỉ nhìn vào **CrudRepository<Book, String>**, hệ thống biết đây là một repository Spring Data, nhưng chưa đủ thông tin để kết luận repository này phải được tạo bởi JPA hay MongoDB. Kiểu khóa **String** cũng không xác định store; cả MongoDB lẫn nhiều mô hình dữ liệu khác đều có thể dùng String làm ID.
+Chỉ nhìn vào **`CrudRepository<Book, String>`**, hệ thống biết đây là một repository Spring Data, nhưng chưa đủ thông tin để kết luận repository này phải được tạo bởi JPA hay MongoDB. Kiểu khóa **String** cũng không xác định store; cả MongoDB lẫn nhiều mô hình dữ liệu khác đều có thể dùng String làm ID.
 
 Spring Data cần thêm bằng chứng từ kiểu repository, annotation domain hoặc phạm vi cấu hình cụ thể.
 

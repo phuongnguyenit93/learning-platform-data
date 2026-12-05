@@ -722,7 +722,7 @@ Sort property phải hợp lệ theo entity model và nên được giới hạn
 
 ## 21. Page và countQuery không khớp
 
-Page<T> cần content và tổng số phần tử. Với query phức tạp, có thể khai báo countQuery riêng:
+`Page<T>` cần content và tổng số phần tử. Với query phức tạp, có thể khai báo countQuery riêng:
 
 ~~~java
 @Query(
@@ -814,10 +814,10 @@ Chọn kiểu trả về theo cardinality:
 | Kiểu trả về | Kỳ vọng |
 |---|---|
 | PurchaseOrder | Một kết quả; tùy API có thể trả null khi không có |
-| Optional<PurchaseOrder> | Không có hoặc một kết quả |
-| List<PurchaseOrder> | Không hoặc nhiều kết quả |
-| Page<PurchaseOrder> | Nhiều kết quả phân trang và tổng số |
-| Slice<PurchaseOrder> | Một phần kết quả và thông tin còn trang |
+| `Optional<PurchaseOrder>` | Không có hoặc một kết quả |
+| `List<PurchaseOrder>` | Không hoặc nhiều kết quả |
+| `Page<PurchaseOrder>` | Nhiều kết quả phân trang và tổng số |
+| `Slice<PurchaseOrder>` | Một phần kết quả và thông tin còn trang |
 | long | Số lượng |
 | boolean | Kiểm tra tồn tại khi method/query được thiết kế cho exists |
 
@@ -849,7 +849,7 @@ Các điểm cần nhớ:
 - clearAutomatically có thể clear persistence context sau khi query chạy.
 - flushAutomatically yêu cầu flush thay đổi đang chờ trước bulk operation.
 - Transaction phải được quản lý phù hợp; ví dụ đặt @Transactional trên method.
-- Kiểu trả về thường là số dòng bị ảnh hưởng hoặc void, không phải List<PurchaseOrder>.
+- Kiểu trả về thường là số dòng bị ảnh hưởng hoặc void, không phải `List<PurchaseOrder>`.
 
 Không dùng @Modifying trên SELECT query. Nếu cần thay đổi nhiều entity và cần lifecycle callback/cascade, cân nhắc load entity rồi cập nhật từng object hoặc thiết kế nghiệp vụ phù hợp.
 

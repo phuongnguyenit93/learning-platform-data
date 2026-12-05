@@ -1,255 +1,711 @@
 # Quan hệ bộ nhớ khi bắt đầu và chờ kết thúc luồng
 
-## `start` và `join` không chỉ điều khiển vòng đời
+## 1. Vấn đề: truyền dữ liệu vào luồng và nhận kết quả từ luồng
 
-Một công việc thường nhận dữ liệu từ luồng tạo nó, tính toán trong luồng riêng, rồi trả kết quả cho luồng chờ. Để đọc và ghi đúng, cần biết Java bảo đảm quan hệ bộ nhớ ở hai điểm chuyển giao này như thế nào.
+Một chương trình Java thường tạo một luồng để xử lý công việc nền. Luồng gọi tạo tác vụ cần **công bố dữ liệu đầu vào** cho worker; sau khi worker hoàn tất, luồng gọi cần **đọc kết quả** mà không gặp lỗi do bộ nhớ đệm hoặc sắp xếp lại thao tác.
 
-`Thread.start()` khởi động một luồng thực thi riêng. `Thread.join()` chờ luồng được chỉ định kết thúc. Bên cạnh ý nghĩa vòng đời, chúng tham gia các cạnh **happens-before**, giúp truyền tác động bộ nhớ theo một thứ tự được Java Memory Model quy định.
-
-Bài dùng Java 17+ với các luồng tạo qua constructor `Thread`, không dùng `sleep` hoặc log để đoán thời điểm hoàn thành.
-
-## Hai cạnh có hướng khác nhau
-
-| Điểm chuyển giao | Hướng bảo đảm |
-| --- | --- |
-| Bắt đầu luồng | Các hành động trong luồng gọi, trước `start()`, được sắp trước các hành động của luồng được khởi động |
-| Phát hiện luồng đã kết thúc | Các hành động của luồng đã kết thúc được sắp trước các hành động sau khi bên chờ phát hiện kết thúc, điển hình qua `join()` thành công |
-
-Đây là quan hệ có hướng, không phải một cơ chế chia sẻ mọi cập nhật theo cả hai chiều trong suốt thời gian hai luồng cùng chạy. Xem [happens-before trong JLS](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5).
-
-Mô hình một lần tính toán:
-
-```text
-Luồng main                               Luồng worker
-ghi dữ liệu đầu vào
-       │
-gọi worker.start() ── happens-before ──> đọc đầu vào
-                                               │
-                                          ghi kết quả
-                                               │
-                                          kết thúc
-       <──────── phát hiện kết thúc qua join ───┘
-đọc kết quả sau join
-```
-
-## Ví dụ hoàn chỉnh: trường thường vẫn có thể truyền đúng
-
-Lưu tệp `StartJoinMemoryDemo.java`:
+Ví dụ:
 
 ```java
-public final class StartJoinMemoryDemo {
-    private StartJoinMemoryDemo() {
-    }
+final class Calculation extends Thread {
+    int result;
 
-    static final class State {
-        int input;
-        int result;
-        boolean completed;
+    @Override
+    public void run() {
+        result = 21 * 2;
     }
+}
 
+public class JoinVisibilityDemo {
     public static void main(String[] args) throws InterruptedException {
-        State state = new State();
-        state.input = 21;
-
-        Thread worker = new Thread(() -> {
-            state.result = state.input * 2;
-            state.completed = true;
-        }, "calculator");
+        Calculation worker = new Calculation();
 
         worker.start();
         worker.join();
 
-        System.out.println("completed: " + state.completed);
-        System.out.println("result: " + state.result);
+        System.out.println(worker.result); // 42
     }
 }
 ```
 
-Biên dịch và chạy tại thư mục chứa tệp bằng JDK 17 trở lên:
+Trong ví dụ, `result` không cần khai báo `volatile` hoặc đọc qua `synchronized`, vì có hai quan hệ bộ nhớ được Java Memory Model bảo đảm:
 
-```shell
-javac --release 17 -encoding UTF-8 -Xlint:all -Werror StartJoinMemoryDemo.java
-java StartJoinMemoryDemo
+- Các thao tác trong luồng gọi **trước khi gọi `start()`** xảy ra trước các thao tác trong luồng mới được bắt đầu.
+- Các thao tác của worker **trước khi luồng kết thúc** xảy ra trước khi luồng khác **trở về thành công từ `join()`** trên worker đó.
+
+Hai bảo đảm này là phần quan trọng của mô hình bộ nhớ Java (JMM), có từ Java 5 và vẫn còn hiệu lực trong Java hiện đại. Chúng cho phép truyền trạng thái ban đầu và thu nhận kết quả sau khi worker hoàn tất mà không phải dựa vào giả định về tốc độ CPU hay lịch chạy thread.
+
+## 2. Happens-before: quy tắc nền tảng của JMM
+
+**Happens-before** (xảy ra trước) là quan hệ thứ tự giữa các hành động trong mô hình bộ nhớ Java. Nếu hành động A happens-before hành động B, các hiệu ứng bộ nhớ của A được bảo đảm nhìn thấy theo thứ tự tại B.
+
+Quan hệ này không đơn giản có nghĩa “A xảy ra sớm hơn trên đồng hồ”. JMM định nghĩa nó bằng các quy tắc như:
+
+1. **Program order:** trong một luồng, các hành động được sắp theo thứ tự chương trình.
+2. **Synchronizes-with:** một số hành động đồng bộ tạo quan hệ giữa các luồng, ví dụ ghi/đọc cùng biến volatile, unlock/lock cùng monitor, bắt đầu thread và phát hiện thread kết thúc.
+3. **Transitivity:** nếu A happens-before B và B happens-before C thì A happens-before C.
+
+Sơ đồ khái niệm:
+
+```mermaid
+flowchart TD
+    A["Hành động A"] -->|"program order / synchronizes-with"| B["Hành động B"]
+    B -->|"happens-before"| C["Hành động C"]
+    A -. "tính bắc cầu" .-> C
 ```
 
-Khi `join()` hoàn tất bình thường, stdout chính xác:
+JMM giúp xác định những gì một luồng được phép quan sát khi nhiều luồng truy cập cùng dữ liệu. Khi có quan hệ happens-before từ thao tác ghi tới thao tác đọc, luồng đọc có bảo đảm về khả năng nhìn thấy thao tác ghi đó.
 
-```text
-completed: true
-result: 42
-```
+**Không có happens-before không có nghĩa chắc chắn đọc sai**, nhưng chương trình không được quyền dựa vào việc tình cờ chạy đúng trên một máy, một JVM hay một lần kiểm thử. Nếu hai luồng truy cập cùng biến có ít nhất một thao tác ghi và không có quan hệ thứ tự phù hợp, chương trình có thể có data race.
 
-Các trường trong `State` không phải `volatile`. Ví dụ vẫn đúng vì dữ liệu được chuyển qua hai ranh giới có happens-before, và không có truy cập cạnh tranh nằm ngoài những ranh giới ấy.
+## 3. Quan hệ bộ nhớ do Thread.start() tạo ra
 
-## Chứng minh đường truyền đầu vào
+Theo JMM, **một lời gọi `Thread.start()` happens-before mọi hành động trong thread được bắt đầu**.
 
-`main` gán `state.input = 21` trước khi gọi `worker.start()`. Luồng worker sau đó đọc trường này để tính kết quả.
-
-Thứ tự trong `main` kết hợp cạnh bắt đầu luồng tạo chuỗi:
-
-```text
-main ghi input = 21
-        happens-before
-worker bắt đầu và đọc input
-```
-
-`main` không tiếp tục sửa `input` sau khi khởi động worker. Vì vậy không có một lần sửa cạnh tranh khác làm phức tạp điều kiện đọc trong ví dụ.
-
-Chỉ tạo đối tượng bằng `new Thread(...)` chưa chạy công việc. Cạnh bắt đầu luồng liên quan tới việc gọi `start` để bắt đầu luồng đó, không phải việc đã có một đối tượng `Thread` trong bộ nhớ. Xem [`Thread.start()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#start()).
-
-## Chứng minh đường truyền kết quả
-
-Worker ghi `result`, rồi đặt `completed = true`, rồi kết thúc `run` của nó. `main` gọi `worker.join()` không thời hạn và chỉ in các trường sau khi lời gọi trở về bình thường.
-
-Phát hiện kết thúc thiết lập đường để `main` quan sát các tác động của worker. Do không có luồng nào khác sửa `result` hoặc `completed`, kết quả trong chương trình là `42` và `true`.
-
-Điều này không phụ thuộc vào việc worker kết thúc trước hay sau khi `main` bắt đầu gọi `join`. Nếu worker đã kết thúc, bên gọi vẫn có thể chờ/phát hiện trạng thái kết thúc và tiếp tục với bảo đảm tương ứng. Xem [`Thread.join()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#join()).
-
-Không nên giải thích bằng việc “đợi đủ lâu cho CPU xả cache”. Bằng chứng nằm ở quan hệ trong mô hình bộ nhớ, không ở một khoảng thời gian chờ được đoán.
-
-## Cạnh `start` không bao phủ các ghi sau nó
-
-Giả sử sửa trình tự thành:
+Điều này tạo ra một điểm công bố dữ liệu rất hữu ích: luồng tạo có thể khởi tạo đối tượng và thiết lập các trường trước `start()`; worker có thể đọc các giá trị đó khi chạy.
 
 ```java
-// Chỉ minh họa một giao thức sai nếu worker đọc input đồng thời.
-worker.start();
-state.input = 21;
-worker.join();
-```
+final class JobConfig {
+    int batchSize;
+    String destination;
 
-Ở đây lần gán `input` đứng sau `start`; quy tắc bắt đầu luồng không tự đặt lần gán đó trước lần đọc của worker. Nếu không có cơ chế phối hợp khác, có truy cập xung đột chưa được sắp thứ tự.
-
-`join` ở cuối cho phép `main` quan sát tác động của worker sau khi nó kết thúc. Nó không quay ngược lại để làm lần đọc đầu vào trước đó của worker trở nên đúng.
-
-Không gán cho phiên bản sai một stdout cố định. Chương trình có thể có vẻ đúng ở một số lần chạy nhưng thiếu bảo đảm cần thiết; kiểm thử nhiều lần không thay thế được đường happens-before bị thiếu.
-
-Nếu cần gửi cập nhật trong lúc worker đang hoạt động, dùng một giao thức phù hợp như cùng monitor, `volatile` theo thiết kế, queue hoặc cơ chế đồng bộ khác. `start` chỉ là một ranh giới ban đầu, không phải kênh cập nhật liên tục.
-
-## `join` có timeout không chứng minh luồng đã kết thúc
-
-`join(long millis)` có thể trả về vì đã hết thời gian chờ trong khi worker vẫn còn chạy. Không đọc `result` theo giả định “đã join thì xong” nếu chưa xác định điều kiện trở về.
-
-Đoạn dưới là một mẫu xử lý trong phương thức có sẵn `worker` và `state`; nó không có stdout cố định vì worker có thể hoàn thành hoặc còn chạy:
-
-```java
-worker.join(100);
-if (worker.isAlive()) {
-    System.out.println("not finished");
-    return;
+    JobConfig(int batchSize, String destination) {
+        this.batchSize = batchSize;
+        this.destination = destination;
+    }
 }
-System.out.println(state.result);
+
+public class StartPublicationDemo {
+    public static void main(String[] args) {
+        final JobConfig config =
+                new JobConfig(500, "archive");
+
+        Thread worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                System.out.println(config.batchSize);
+                System.out.println(config.destination);
+            }
+        });
+
+        worker.start();
+    }
+}
 ```
 
-Mẫu giả định `worker` đã được khởi động trước đó. Nếu `isAlive()` cho `false` và ta biết đó là luồng đã bắt đầu, việc phát hiện nó đã kết thúc là thông tin cần để dùng kết quả cuối.
+Luồng main tạo và thiết lập `config` trước khi gọi `worker.start()`. Theo program order, các thao tác khởi tạo đó đứng trước lời gọi start; theo quan hệ start, chúng happens-before các thao tác trong worker. Vì thế worker có thể nhìn thấy `batchSize = 500` và `destination = "archive"` mà không cần đánh dấu các trường này là volatile chỉ để truyền trạng thái ban đầu.
 
-Không dùng riêng `!isAlive()` để kết luận một đối tượng `Thread` bất kỳ “đã hoàn thành”: một luồng chưa từng được bắt đầu cũng không alive. Chờ trên một luồng chưa khởi động không thay thế việc chạy công việc. Xem [`join(long)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#join(long)) và [`isAlive()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html#isAlive()).
+### 3.1. Chuỗi quan hệ
 
-## `InterruptedException` không phải tín hiệu worker đã xong
+```mermaid
+sequenceDiagram
+    participant M as Luồng main
+    participant W as Worker
 
-Luồng gọi `join` có thể bị ngắt khi đang chờ. Khi lời gọi ném `InterruptedException`, không được coi như nó đã chờ worker kết thúc.
+    M->>M: config.batchSize = 500
+    M->>M: config.destination = "archive"
+    M->>W: worker.start()
+    Note over M,W: start() happens-before mọi hành động trong worker
+    W->>W: đọc batchSize và destination
+```
 
-Một lựa chọn là truyền ngoại lệ lên như `main` của ví dụ. Một lựa chọn khác trong một phương thức xử lý là khôi phục trạng thái ngắt và dừng đường đọc kết quả:
+Cần phân biệt:
+
+- Dữ liệu được ghi **trước** lời gọi `start()` được công bố cho worker.
+- Một thao tác ghi trong main **sau** `start()` không tự động được công bố cho worker bằng chính quan hệ start đó.
+- `start()` không bảo đảm worker chạy ngay trước khi main tiếp tục; nó chỉ tạo thread và thiết lập quan hệ bộ nhớ theo JMM.
+
+## 4. Khởi tạo đầy đủ rồi mới start: tránh this escape
+
+Một lỗi thiết kế là khởi động thread từ constructor khi đối tượng chưa được khởi tạo xong. Khi đó worker có thể bắt đầu đọc một số trường trước khi constructor hoàn tất việc thiết lập chúng.
+
+Ví dụ không nên dùng:
+
+```java
+class UnsafeService {
+    int port;
+
+    UnsafeService() {
+        Thread worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                System.out.println(port);
+            }
+        });
+
+        worker.start();       // this đã thoát ra ngoài
+        port = 8080;          // ghi sau start, không được cạnh start công bố
+    }
+}
+```
+
+Ở đây thread được bắt đầu trước khi `port` được gán. Việc gán sau `start()` không nằm trong chuỗi happens-before từ main sang worker. Worker có thể đọc giá trị mặc định `0`.
+
+Cách rõ ràng hơn là khởi tạo đầy đủ trước khi tạo và bắt đầu worker:
+
+```java
+class SafeService {
+    private final int port;
+
+    SafeService(int port) {
+        this.port = port;
+    }
+
+    void startWorker() {
+        final SafeService service = this;
+
+        Thread worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                System.out.println(service.port);
+            }
+        });
+
+        worker.start();
+    }
+}
+```
+
+Constructor hoàn tất trước khi bên gọi gọi `startWorker()`; các thao tác khởi tạo đối tượng vì thế nằm trước `start()` theo program order của luồng gọi. Cách tổ chức này tránh công bố `this` khi trạng thái đối tượng còn dang dở.
+
+**Quy tắc thực tế:** tạo object, gán đủ trạng thái cần thiết, sau đó mới chuyển tham chiếu cho worker và gọi `start()`.
+
+## 5. start() khác run(): gọi run() không tạo thread mới
+
+`Thread` có phương thức `run()`, nhưng gọi trực tiếp `run()` không khởi động luồng mới. Nó chỉ là lời gọi phương thức thông thường trên luồng hiện tại.
+
+```java
+Thread worker = new Thread(new Runnable() {
+    @Override
+    public void run() {
+        System.out.println(Thread.currentThread().getName());
+    }
+});
+
+worker.run();   // Chạy trên luồng đang gọi, thường là main.
+worker.start(); // Khởi động một luồng mới.
+```
+
+| Cách gọi | Điều xảy ra | Quan hệ start của JMM |
+|---|---|---|
+| `worker.run()` | Thân phương thức chạy trực tiếp trên luồng gọi | Không có; không có thread mới được bắt đầu |
+| `worker.start()` | JVM bắt đầu một thread mới để thực thi `run()` | Có; lời gọi start happens-before các hành động trong thread mới |
+
+Nếu gọi `run()` trước `start()`, phần thân đã chạy đồng bộ trên luồng gọi; việc này không thay thế quan hệ công bố dữ liệu do `start()` tạo ra. Một đối tượng `Thread` chỉ được start một lần; gọi `start()` lần nữa sau khi đã bắt đầu sẽ ném `IllegalThreadStateException`.
+
+## 6. Quan hệ bộ nhớ do join() tạo ra
+
+`Thread.join()` cho phép một thread chờ thread khác kết thúc. Khi một luồng **trở về bình thường từ `join()`** trên một thread đã kết thúc, mọi hành động của thread được chờ happens-before các hành động tiếp theo trong luồng chờ.
+
+Đây là cơ chế thu nhận kết quả sau khi worker hoàn tất:
+
+```java
+final class ReportWorker extends Thread {
+    int total;
+
+    @Override
+    public void run() {
+        total = 100 + 200 + 300;
+    }
+}
+
+public class JoinResultDemo {
+    public static void main(String[] args) throws InterruptedException {
+        ReportWorker worker = new ReportWorker();
+
+        worker.start();
+        worker.join();
+
+        // Đọc sau khi join trở về bình thường.
+        System.out.println(worker.total); // 600
+    }
+}
+```
+
+`total` không cần `volatile` trong ví dụ này vì main chỉ đọc sau khi worker đã kết thúc và main đã join thành công. Quan hệ happens-before bảo đảm thao tác ghi `total` của worker được nhìn thấy tại thao tác đọc sau join.
+
+### 6.1. Chuỗi happens-before khi nhận kết quả
+
+```mermaid
+sequenceDiagram
+    participant W as Worker
+    participant M as Luồng main
+
+    W->>W: total = 600
+    W->>W: Hoàn tất run() và kết thúc
+    M->>W: worker.join()
+    W-->>M: join() trở về bình thường
+    Note over W,M: Các hành động trong worker happens-before các hành động sau join
+    M->>M: đọc worker.total
+```
+
+`join()` không cần phải được gọi ngay sau `start()`. Worker có thể kết thúc trước khi luồng main gọi join; nếu thread đã kết thúc, join trở về ngay, và quan hệ bộ nhớ vẫn áp dụng.
+
+## 7. Kết hợp start và join thành một chuỗi truyền dữ liệu hai chiều
+
+Hai cạnh happens-before tạo thành một mô hình dễ hiểu:
+
+1. Main khởi tạo input.
+2. Main gọi `start()`.
+3. Worker đọc input, xử lý và ghi output.
+4. Worker kết thúc.
+5. Main gọi `join()` và chờ trở về.
+6. Main đọc output.
+
+```text
+Luồng main                           Worker
+-----------                          ----------------------
+input = 21
+start()  --------------------------> đọc input
+                                     output = input * 2
+join()    <------------------------- kết thúc
+đọc output
+
+Quan hệ:
+- Ghi input trước start
+  happens-before đọc input trong worker.
+- Ghi output trong worker
+  happens-before đọc output sau join.
+```
+
+Ví dụ hoàn chỉnh:
+
+```java
+final class CalculationTask implements Runnable {
+    final int input;
+    int output;
+
+    CalculationTask(int input) {
+        this.input = input;
+    }
+
+    @Override
+    public void run() {
+        output = input * 2;
+    }
+}
+
+public class StartJoinChain {
+    public static void main(String[] args) throws InterruptedException {
+        final CalculationTask task = new CalculationTask(21);
+        Thread worker = new Thread(task);
+
+        worker.start();
+        worker.join();
+
+        System.out.println(task.output); // 42
+    }
+}
+```
+
+Chuỗi này là ví dụ trực tiếp của **safe publication đầu vào** và **visibility kết quả đầu ra**. Nó không cần biến kết quả là volatile khi chỉ đọc sau khi join thành công.
+
+## 8. Tính bắc cầu: nối nhiều cạnh happens-before
+
+Happens-before có tính bắc cầu. Nếu:
+
+- A happens-before B.
+- B happens-before C.
+
+thì A happens-before C.
+
+Trong ví dụ start/join:
+
+- Ghi input trước `start()` happens-before worker đọc input.
+- Worker ghi output trước khi kết thúc happens-before main trở về từ `join()`.
+- Các thao tác trong main sau join nằm sau các thao tác trước join theo program order.
+
+Do đó main có thể quan sát kết quả mà worker đã ghi. Tương tự, nếu main sau khi join lại công bố kết quả cho một thread thứ ba bằng `start()` hoặc một cơ chế đồng bộ khác, quan hệ có thể tiếp tục được nối qua các cạnh mới.
+
+Không nên hiểu tính bắc cầu như một cơ chế toàn cục khiến **mọi thread trong JVM** tự động nhìn thấy mọi dữ liệu. Nó chỉ áp dụng theo các cạnh happens-before thực sự được tạo ra.
+
+## 9. join() không đồng nghĩa với timeout join()
+
+Có các dạng:
+
+```java
+worker.join();
+worker.join(1000);
+worker.join(1000, 500000);
+```
+
+- `join()` chờ vô thời hạn cho đến khi worker kết thúc.
+- `join(millis)` chờ tối đa số mili giây đã chỉ định.
+- `join(millis, nanos)` bổ sung độ chính xác thời gian chờ bằng nano giây trong giới hạn API.
+
+**Một lời gọi `join(timeout)` trở về bình thường không nhất thiết có nghĩa worker đã kết thúc.** Nó có thể trở về vì hết thời gian chờ.
+
+```java
+class TimedWorker extends Thread {
+    int result;
+    boolean completed;
+
+    @Override
+    public void run() {
+        try {
+            Thread.sleep(2000);
+            result = 42;
+            completed = true;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+}
+
+TimedWorker worker = new TimedWorker();
+worker.start();
+worker.join(1000);
+
+if (worker.isAlive()) {
+    System.out.println("Worker vẫn đang chạy hoặc chưa kết thúc");
+} else {
+    // Thread đã kết thúc; kiểm tra tác vụ có hoàn tất thành công không.
+    if (worker.completed) {
+        System.out.println("Kết quả: " + worker.result);
+    } else {
+        System.out.println("Worker kết thúc mà không tạo kết quả");
+    }
+}
+```
+
+Nếu `isAlive()` trả `true` sau timeout, chưa có bảo đảm hoàn tất của worker và không nên đọc kết quả như thể tác vụ đã xong. Nếu thread đã được start và một thread khác phát hiện nó kết thúc (ví dụ `isAlive()` trả `false`), JMM có quy tắc đồng bộ cho hành động phát hiện kết thúc đó.
+
+`join(0)` có nghĩa chờ vô thời hạn giống `join()`, không phải timeout bằng 0 mili giây.
+
+## 10. InterruptedException: bị ngắt khi đang chờ join
+
+`join()` có thể ném `InterruptedException` nếu **luồng đang gọi join** bị interrupt trong khi chờ. Khi exception được ném, luồng chờ chưa chắc đã đợi worker kết thúc.
 
 ```java
 try {
     worker.join();
+    System.out.println(worker.result); // Chỉ chạy nếu join trở về bình thường.
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    return;
+    // Không được mặc định worker đã kết thúc tại đây.
 }
-System.out.println(state.result);
 ```
 
-Khối mã minh họa này chỉ kết luận có thể đọc kết quả sau đường chờ bình thường. Việc luồng gọi dừng chờ không tự hủy hoặc làm worker kết thúc; quản lý hủy công việc cần chính sách riêng.
+Một số quy tắc:
 
-Cũng tránh nuốt `InterruptedException` rồi tiếp tục đọc trường như thể worker đã xong.
+- `InterruptedException` báo rằng thao tác chờ đã bị ngắt.
+- Khi exception được ném, trạng thái interrupt của luồng gọi thường đã được xóa; nếu không xử lý tiếp và muốn giữ tín hiệu ngắt, gọi lại `Thread.currentThread().interrupt()`.
+- Nếu phương thức có thể khai báo exception, có thể truyền `InterruptedException` lên caller để caller quyết định chính sách.
+- Không đọc kết quả như kết quả cuối cùng nếu việc chờ đã bị ngắt và worker còn chạy.
+- Nếu cần đợi đến khi hoàn tất bất kể bị ngắt, phải thiết kế vòng chờ và ghi nhận interrupt để khôi phục trạng thái sau; không nuốt interrupt âm thầm.
 
-## Hợp thành hai ranh giới bằng tính bắc cầu
-
-Một luồng điều phối có thể chờ giai đoạn thứ nhất xong rồi mới bắt đầu giai đoạn thứ hai. Khi đó dữ liệu có một đường truyền rõ ràng qua luồng điều phối.
-
-Lưu ví dụ riêng trong `JoinChainDemo.java`:
+Mẫu truyền exception lên trên:
 
 ```java
-public final class JoinChainDemo {
-    private JoinChainDemo() {
+static int awaitResult(CalculationTask task, Thread worker)
+        throws InterruptedException {
+    worker.join();
+    return task.output;
+}
+```
+
+Mẫu này đơn giản và rõ: chỉ trả kết quả sau khi join trở về bình thường.
+
+## 11. isAlive() và việc phát hiện thread đã kết thúc
+
+`isAlive()` trả `true` khi thread đã được start và chưa kết thúc; trả `false` nếu thread chưa được start hoặc đã kết thúc. Vì vậy, chỉ riêng giá trị `false` **không phân biệt** một thread chưa từng chạy với một thread đã hoàn tất.
+
+```java
+Thread worker = new Thread(new Runnable() {
+    @Override
+    public void run() {
+        // Xử lý công việc.
     }
+});
 
-    public static void main(String[] args) throws InterruptedException {
-        int[] result = {0};
-        Thread first = new Thread(() -> result[0] = 21, "first");
-        first.start();
-        first.join();
+System.out.println(worker.isAlive()); // false: chưa start
 
-        Thread second = new Thread(() -> result[0] *= 2, "second");
-        second.start();
-        second.join();
+worker.start();
+worker.join();
 
-        System.out.println("chainedResult: " + result[0]);
+System.out.println(worker.isAlive()); // false: đã kết thúc
+```
+
+Trong JMM, thread có thể xác định một thread khác đã kết thúc bằng cách gọi `join()` hoặc gọi `isAlive()` và nhận `false` (sau khi thread kia đã được start). Hành động cuối cùng của thread kết thúc đồng bộ với hành động phát hiện kết thúc đó.
+
+Đối với code cần kết quả, `join()` thường rõ ràng hơn vì nó vừa chờ vừa xác lập điểm tiếp tục. `isAlive()` chỉ là phép kiểm tra trạng thái; gọi `isAlive()` một lần khi còn `true` không chờ và không bảo đảm kết quả cuối cùng.
+
+## 12. start và join không cung cấp mutual exclusion
+
+Đây là giới hạn rất quan trọng: hai cạnh start/join bảo đảm **visibility và ordering tại các ranh giới tương ứng**, nhưng không khóa dữ liệu trong toàn bộ thời gian hai thread cùng chạy.
+
+Ví dụ:
+
+```java
+class SharedCounter {
+    int value;
+}
+
+SharedCounter counter = new SharedCounter();
+
+Thread worker = new Thread(new Runnable() {
+    @Override
+    public void run() {
+        counter.value++;
+    }
+});
+
+worker.start();
+
+// Main cũng thay đổi cùng biến trong khi worker có thể đang chạy.
+counter.value++;
+
+worker.join();
+System.out.println(counter.value);
+```
+
+Hai phép tăng `counter.value++` là thao tác đọc-sửa-ghi, không nguyên tử. Main và worker có thể xen kẽ khiến một lần tăng bị mất. `join()` chỉ bảo đảm main chờ worker kết thúc và nhìn thấy các hành động của worker sau khi join trở về; nó không sửa lỗi race condition đã xảy ra trong thời gian chạy đồng thời.
+
+Khi cần nhiều thread cùng cập nhật trạng thái, dùng cơ chế thích hợp:
+
+- `synchronized` hoặc `Lock` để bảo vệ vùng tới hạn.
+- `AtomicInteger`, `AtomicLong` hoặc lớp atomic phù hợp cho thao tác nguyên tử trên biến.
+- `volatile` cho trường hợp cần visibility/order của một biến đơn, nhưng không làm các phép đọc-sửa-ghi như `count++` trở thành nguyên tử.
+- Cấu trúc dữ liệu concurrent khi cần phối hợp nhiều thao tác.
+
+## 13. Ghi sau start không được công bố ngược về worker
+
+Quan hệ start chỉ bảo đảm các hành động trước lời gọi start của luồng tạo xảy ra trước các hành động trong worker. Nó **không** tạo cạnh ngược cho những thao tác mà luồng tạo thực hiện sau start.
+
+Ví dụ:
+
+```java
+class SharedConfig {
+    int port;
+}
+
+SharedConfig config = new SharedConfig();
+
+Thread worker = new Thread(new Runnable() {
+    @Override
+    public void run() {
+        System.out.println(config.port);
+    }
+});
+
+worker.start();
+config.port = 8080; // Ghi sau start; không được cạnh start công bố.
+```
+
+Worker có thể đọc giá trị mặc định hoặc giá trị mới tùy lịch thực thi và các quan hệ đồng bộ khác. Đây là data race nếu không có cơ chế phối hợp.
+
+### 13.1. Dùng CountDownLatch để công bố dữ liệu sau start
+
+`CountDownLatch` (có từ Java 5) cung cấp quan hệ bộ nhớ: các hành động trước `countDown()` happen-before các hành động sau khi một thread khác trở về thành công từ `await()` tương ứng.
+
+```java
+import java.util.concurrent.CountDownLatch;
+
+class SharedConfig {
+    int port;
+}
+
+final SharedConfig config = new SharedConfig();
+final CountDownLatch ready = new CountDownLatch(1);
+
+Thread worker = new Thread(new Runnable() {
+    @Override
+    public void run() {
+        try {
+            ready.await();
+            System.out.println(config.port);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+});
+
+worker.start();
+
+config.port = 8080;
+ready.countDown(); // Công bố các thao tác ghi trước đó.
+```
+
+Worker chờ `await()`; sau khi main ghi cấu hình rồi gọi `countDown()`, worker được phép tiếp tục và nhìn thấy giá trị đã công bố. Cơ chế latch vừa tạo điểm đồng bộ vừa thể hiện rõ ý định “chỉ xử lý sau khi cấu hình sẵn sàng”.
+
+## 14. Worker kết thúc do exception: join không truyền exception về caller
+
+Nếu `run()` ném unchecked exception, thread sẽ kết thúc; `join()` vẫn có thể trở về bình thường sau khi thread đó kết thúc. Nhưng `join()` **không ném lại exception của worker** cho luồng gọi.
+
+Nếu cần truyền kết quả lỗi, hãy lưu lỗi trong một kênh chia sẻ có đồng bộ hoặc dùng API task trả kết quả như `Future`.
+
+Ví dụ với holder đơn giản, chỉ đọc sau join:
+
+```java
+class Worker extends Thread {
+    int result;
+    RuntimeException failure;
+
+    @Override
+    public void run() {
+        try {
+            result = 10 / 2;
+        } catch (RuntimeException ex) {
+            failure = ex;
+        }
+    }
+}
+
+Worker worker = new Worker();
+worker.start();
+worker.join();
+
+if (worker.failure != null) {
+    throw worker.failure;
+}
+
+System.out.println(worker.result); // 5
+```
+
+Vì main đọc `failure` và `result` sau khi join thành công, các thao tác ghi trong worker được công bố cho main. Trong hệ thống thực tế, nên đóng gói kết quả và lỗi thành một kiểu rõ ràng, tránh chia sẻ nhiều trường mutable không có quy tắc.
+
+Nếu worker không bắt exception mà để thread kết thúc bất thường, có thể dùng `UncaughtExceptionHandler` để ghi log/quan sát lỗi; nhưng handler cũng không tự biến exception thành kết quả trả về của `join()`.
+
+## 15. ExecutorService và Future: cùng nguyên tắc, API tác vụ ở mức cao hơn
+
+`Thread.start()` và `join()` vẫn là API hợp lệ. Tuy nhiên, ứng dụng hiện đại thường quản lý tác vụ qua `ExecutorService` và lấy kết quả bằng `Future` để tránh tự tạo và quản lý vòng đời từng thread.
+
+Java 5 đã đưa vào `ExecutorService`, `Callable` và `Future`. API có bảo đảm memory consistency:
+
+- Các hành động trong luồng gọi trước khi submit một `Runnable`/`Callable` vào `ExecutorService` happens-before các hành động của task.
+- Các hành động trong task happens-before hành động lấy kết quả qua `Future.get()`.
+
+Ví dụ:
+
+```java
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+public class FutureVisibilityDemo {
+    public static void main(String[] args)
+            throws Exception {
+        final int input = 21;
+
+        ExecutorService executor =
+                Executors.newSingleThreadExecutor();
+
+        try {
+            Future<Integer> future = executor.submit(
+                    new Callable<Integer>() {
+                        @Override
+                        public Integer call() {
+                            return input * 2;
+                        }
+                    });
+
+            int result = future.get();
+            System.out.println(result); // 42
+        } finally {
+            executor.shutdown();
+        }
     }
 }
 ```
 
-```shell
-javac --release 17 -encoding UTF-8 -Xlint:all -Werror JoinChainDemo.java
-java JoinChainDemo
-```
+`Future.get()` chờ kết quả nếu task chưa hoàn tất, và có thể báo lỗi qua `ExecutionException` nếu task thất bại. Nó vừa là điểm nhận kết quả vừa là điểm đồng bộ bộ nhớ được API công bố.
 
-Stdout chính xác khi các lần chờ hoàn tất bình thường:
+Nếu chỉ cần chạy một task và lấy kết quả, `ExecutorService`/`Future` thường dễ quản lý hơn tự tạo thread. Nếu cần học trực tiếp quan hệ vòng đời thread hoặc xây dựng thành phần quản lý thread chuyên biệt, `start/join` vẫn là nền tảng cần hiểu.
 
-```text
-chainedResult: 42
-```
+## 16. So sánh start/join với các cơ chế đồng bộ khác
 
-Lần ghi `21` của `first` được truyền tới `main` sau `first.join()`. Sau đó `main` bắt đầu `second`, nên lần đọc để nhân đôi của `second` đứng sau giai đoạn trước theo happens-before. Cuối cùng `second.join()` cho `main` quan sát kết quả.
+| Cơ chế | Điểm tạo quan hệ bộ nhớ | Phù hợp khi |
+|---|---|---|
+| `Thread.start()` | Hành động trước start của thread tạo happens-before hành động trong thread mới | Công bố trạng thái khởi tạo cho worker |
+| `Thread.join()` | Hành động trong thread kết thúc happens-before luồng khác trở về từ join thành công | Đọc kết quả sau khi worker hoàn tất |
+| `volatile` | Ghi volatile happens-before lần đọc volatile tương ứng sau đó theo thứ tự đồng bộ | Trạng thái đơn cần visibility giữa các thread |
+| `synchronized` | Unlock monitor happens-before lock tiếp theo trên cùng monitor | Bảo vệ vùng tới hạn và invariant nhiều trường |
+| `Lock` | Các thao tác unlock/lock tương ứng tạo bảo đảm đồng bộ theo hợp đồng | Cần lock có tính năng bổ sung như tryLock hoặc interruptible lock |
+| `CountDownLatch` | Hành động trước countDown happens-before hành động sau await thành công | Một thread báo hiệu dữ liệu/công việc sẵn sàng |
+| `Future.get()` | Task actions happens-before thao tác lấy kết quả thành công | Nhận kết quả task được submit |
 
-Nếu chỉ gọi `first.start()` rồi `second.start()` liên tiếp mà bỏ sự phối hợp giữa hai giai đoạn, thứ tự hai lời gọi bắt đầu trong `main` không tự buộc toàn bộ hành động của `first` xảy ra trước các hành động của `second`.
+Các cơ chế này **không thay thế lẫn nhau hoàn toàn**. Start/join phù hợp với vòng đời của một thread; volatile phù hợp với giao tiếp qua biến; lock bảo vệ vùng tới hạn; latch và Future phối hợp tác vụ theo một giao thức.
 
-Ví dụ chuỗi dùng các luồng chạy theo giai đoạn, không minh họa tăng tốc bằng chạy đồng thời. Mục tiêu là chỉ ra đường truyền bộ nhớ có thể hợp thành bằng tính bắc cầu.
+## 17. Các lỗi thường gặp khi dùng start và join
 
-## `join` không tự sửa một phép cập nhật tranh chấp
+| Lỗi/nhầm lẫn | Vì sao sai | Cách sửa |
+|---|---|---|
+| Gọi `run()` rồi nghĩ đã có thread mới | `run()` chỉ là lời gọi phương thức trên luồng hiện tại | Gọi `start()` |
+| Ghi cấu hình sau `start()` và mong worker luôn thấy | Ghi sau start không nằm trong cạnh công bố start | Ghi trước start hoặc dùng latch/volatile/lock |
+| Đọc kết quả ngay sau `start()` | Worker có thể chưa chạy hoặc chưa ghi xong | Chờ `join()` hoặc `Future.get()` |
+| Dùng `join(timeout)` rồi mặc định worker đã xong | Timeout có thể hết trước khi worker kết thúc | Kiểm tra `isAlive()` sau timeout |
+| Bị `InterruptedException` nhưng vẫn đọc kết quả | Luồng chờ có thể rời join trước khi worker kết thúc | Truyền exception, hoặc chờ lại theo chính sách rõ ràng |
+| Nghĩ `join()` khóa dữ liệu trong lúc worker chạy | Join chỉ chờ và tạo cạnh visibility sau hoàn tất | Dùng lock/atomic cho cập nhật đồng thời |
+| Nghĩ exception trong worker được ném lại bởi join | Join không truyền exception của thread đích | Dùng Future hoặc kênh báo lỗi riêng |
+| Dùng một đối tượng Thread để start nhiều lần | Thread instance chỉ được start một lần | Tạo Thread mới hoặc submit task cho executor |
+| Chỉ nhìn `isAlive() == false` và cho rằng task đã chạy xong | Thread chưa start cũng trả false | Biết rõ trạng thái lifecycle; dùng join sau start khi cần chờ |
 
-Nếu hai luồng cùng làm `counter++` trên trường thường mà không có giao thức bảo vệ, việc `main` chờ cả hai kết thúc không khiến các phép tăng trước đó trở thành nguyên tử.
+## 18. Quy trình thiết kế an toàn cho tác vụ một lần
 
-`join` giúp `main` quan sát trạng thái sau khi hai luồng dừng. Nó không ngăn hai phép đọc–sửa–ghi chồng lên nhau trong thời gian chúng cùng chạy. Khi cần tăng đếm đồng thời, phải chọn cách cập nhật phù hợp ngay tại nơi cập nhật.
+Khi dùng trực tiếp `Thread`, có thể kiểm tra theo quy trình:
 
-Tương tự, chờ một worker không tự chờ mọi luồng mà worker từng tạo. Phải xác định luồng hoặc công việc nào thật sự đã hoàn tất và đường truyền dữ liệu tương ứng.
+1. **Tạo dữ liệu đầu vào:** hoàn tất các trường cần worker đọc.
+2. **Tạo task:** truyền tham chiếu tới trạng thái đã khởi tạo; tránh để `this` thoát ra khi constructor còn chạy.
+3. **Start:** gọi `start()` đúng một lần. Các hành động trước start được công bố cho worker.
+4. **Không truy cập mutable state tùy tiện:** nếu main tiếp tục sửa cùng object khi worker đang chạy, thiết lập một giao thức đồng bộ riêng.
+5. **Chờ hoàn tất:** gọi `join()` nếu cần đợi thread cụ thể kết thúc.
+6. **Xử lý interrupt:** không giả định worker đã kết thúc nếu join bị ngắt.
+7. **Đọc kết quả và lỗi:** chỉ đọc kết quả cuối cùng sau join thành công; kiểm tra trạng thái lỗi nếu worker có thể thất bại.
+8. **Chọn abstraction phù hợp:** nếu cần quản lý nhiều task, hủy, timeout hoặc lấy kết quả/exception, cân nhắc `ExecutorService` và `Future`.
 
-## Kết thúc luồng khác hoàn thành nghiệp vụ thành công
+Quy trình này giúp tách bạch ba vấn đề: **công bố đầu vào, phối hợp trong khi chạy và thu nhận đầu ra**.
 
-Một luồng có thể kết thúc vì `run` xong bình thường hoặc do lỗi không được xử lý. `join` chờ kết thúc; nó không tự truyền ngoại lệ của worker sang bên gọi như một kết quả nghiệp vụ.
+## 19. Bài tập vận dụng
 
-Trong ví dụ đầu, `completed` chỉ được gán sau phép tính. Với công việc có thể thất bại, cần mô hình rõ ràng cho kết quả và lỗi. Không xem việc `join` trở về là bằng chứng rằng mọi bước nghiệp vụ trong worker đã chạy thành công.
+### Bài A — Kiểm chứng visibility từ start
 
-Với API công việc cấp cao, các hợp đồng như gửi task tới `ExecutorService` và lấy kết quả bằng `Future.get()` cung cấp những ranh giới riêng về kết quả/bộ nhớ. Đừng thay chúng bằng việc cố `join` một luồng pool không tương ứng với vòng đời task. Xem [các bảo đảm bộ nhớ trong `java.util.concurrent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html#MemoryVisibility).
+Tạo lớp `Config` có trường `int port` không volatile. Trong main, tạo object và gán `port = 8080`, sau đó truyền object cho worker bằng `start()`. Worker đọc và in `port`.
 
-## Những thao tác dễ bị hiểu nhầm
+Giải thích tại sao thao tác ghi trước start được nhìn thấy trong worker theo JMM. Thử chuyển phép gán sang sau `start()` và giải thích vì sao không còn cùng bảo đảm.
 
-| Thao tác hoặc quan sát | Không được kết luận thêm điều gì? |
-| --- | --- |
-| Gọi trực tiếp `worker.run()` | Không phải yêu cầu bắt đầu một luồng mới bằng `start` |
-| `Thread.sleep(...)` trong `main` | Không tự xác nhận worker đã kết thúc hoặc cung cấp cạnh join |
-| Đọc log thấy worker in trước | Không tự chứng minh mọi lần đọc trường khác đã được đồng bộ đúng |
-| Thêm `join` sau một data race | Không làm các thao tác tranh chấp đã diễn ra trở nên nguyên tử |
-| Gọi `start` từ constructor còn đang gán trường | Không làm những gán sau `start` tự xảy ra trước worker |
+### Bài B — Đọc kết quả sau join
 
-Không gọi `start` nhiều lần trên cùng một đối tượng `Thread` để mong dùng lại ranh giới này cho nhiều tác vụ; một luồng đã bắt đầu không được khởi động lại.
+Tạo worker ghi ba trường `count`, `status` và `message` trong `run()`. Main start worker, join, sau đó đọc cả ba trường. Giải thích vì sao các trường không cần volatile nếu không có truy cập cạnh tranh khác và main chỉ đọc sau join thành công.
 
-## Cách rà soát đường truyền đầu vào và đầu ra
+### Bài C — Timeout và interrupt
 
-1. Xác định mọi trường đầu vào worker sẽ đọc và lần ghi nào phải hoàn tất trước `start`.
-2. Kiểm tra có cập nhật tiếp nào trong lúc worker đang hoạt động không; nếu có, xác định giao thức riêng cho chúng.
-3. Xác định bên nhận chỉ đọc kết quả sau sự kiện kết thúc đã được phát hiện thật sự.
-4. Phân loại rõ các đường `join` hoàn tất, timeout và interruption.
-5. Kiểm tra lỗi nghiệp vụ và thao tác cập nhật nguyên tử bằng thiết kế riêng, không giao hết trách nhiệm cho `join`.
+1. Tạo worker ngủ vài giây rồi ghi kết quả.
+2. Main gọi `join(100)`.
+3. Kiểm tra `isAlive()` và giải thích vì sao có thể vẫn là `true`.
+4. Thử interrupt main khi đang join; xử lý `InterruptedException` và giải thích vì sao không được giả định worker đã kết thúc.
 
-## Thực hành kiểm chứng
+### Bài D — Chứng minh run khác start
 
-1. Đổi `input` thành `35` trước `start`; kết quả phải là `70` sau `join` bình thường.
-2. Bỏ `worker.join()` trong bản thử riêng và giải thích vì sao không còn bảo đảm cho các dòng đọc kết quả ngay sau `start`; không yêu cầu bản sai luôn in cùng một giá trị.
-3. Trong ví dụ chuỗi, đổi giá trị giai đoạn đầu hoặc hệ số giai đoạn hai và kiểm tra kết quả theo đường `join` rồi `start`.
-4. Phân tích trường hợp một `join(100)` trả về nhưng `worker.isAlive()` còn `true`; không được dùng nó như kết quả cuối.
-5. Vẽ hai cạnh riêng trong ví dụ đầu: cạnh truyền input tới worker và cạnh truyền result trở lại `main`.
+Ghi tên thread từ bên trong `run()`. Gọi trực tiếp `run()` rồi gọi `start()` trên một Thread mới. So sánh tên thread và thứ tự thực thi.
 
-Người học cần xác định đúng hướng của mỗi ranh giới, chỉ ra dữ liệu nào nằm trước/sau nó và tránh dùng thời gian chờ để thay thế phát hiện hoàn tất.
+### Bài E — Tìm race condition
+
+Cho hai thread cùng tăng một trường `int count`. Dù main join cả hai trước khi đọc, giải thích tại sao kết quả vẫn có thể thiếu lượt tăng. Sửa bằng `synchronized` hoặc `AtomicInteger` và nêu cơ chế bảo đảm.
+
+### Bài F — So sánh với Future
+
+Viết cùng tác vụ tính tổng bằng `ExecutorService.submit(Callable)`. Lấy kết quả qua `Future.get()`. So sánh cách quản lý thread, nhận exception và quan hệ memory consistency với `start/join`.
+
+**Tiêu chí hoàn thành:** mô tả đúng hai cạnh happens-before, biết phân biệt dữ liệu ghi trước/sau start, chỉ đọc kết quả sau khi join hoàn tất, hiểu timeout/interrupt và không nhầm visibility với atomicity.
+
+## 20. Ghi nhớ trọng tâm
+
+- **`Thread.start()`:** các hành động trong luồng gọi trước lời gọi start happens-before mọi hành động trong thread được bắt đầu. Đây là điểm công bố trạng thái khởi tạo cho worker.
+- **`Thread.join()`:** các hành động trong thread được chờ happens-before các hành động tiếp theo của luồng khác khi luồng đó trở về bình thường từ join sau khi thread đã kết thúc.
+- **`join(timeout)`:** có thể trở về vì hết thời gian chờ; kiểm tra `isAlive()` trước khi xem công việc đã hoàn tất.
+- **Interrupt:** nếu join bị ngắt, luồng gọi có thể chưa chờ đến lúc worker kết thúc; xử lý và truyền tín hiệu interrupt đúng cách.
+- **`run()` khác `start()`:** gọi run trực tiếp không tạo thread mới và không tạo quan hệ start của JMM.
+- **Visibility khác atomicity:** start/join không bảo vệ thao tác đọc-sửa-ghi trong lúc các thread đang chạy đồng thời.
+- **Ghi sau start:** không tự động được công bố cho worker; cần volatile, lock, latch hoặc cơ chế đồng bộ phù hợp.
+- **Exception của worker:** join không truyền exception về caller; dùng kênh báo lỗi riêng hoặc Future khi cần lấy kết quả và lỗi.
+- **Java hiện đại:** start/join vẫn hợp lệ; với nhiều tác vụ, ExecutorService/Future thường cung cấp cách quản lý và nhận kết quả rõ ràng hơn.
+
+### Tài liệu tham khảo chuẩn
+
+- [Java Language Specification — mục 17.4.5, Happens-before Order](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5)
+- [Java API — Thread](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html)
+- [Java API — ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html)
+- [Java API — Future](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html)
+- [Java API — CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
+- [Java API — AtomicInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html)

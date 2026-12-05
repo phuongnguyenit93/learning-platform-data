@@ -1,483 +1,407 @@
 # Nguyên lý quy nạp toán học và tập chỉ số áp dụng
 
-Quy nạp toán học chứng minh một họ phát biểu bằng cách thiết lập một điểm bắt đầu và một quy tắc chuyển từ trường hợp đã đúng sang trường hợp kế tiếp. Một chứng minh hữu hạn nhờ đó có thể bao phủ vô hạn chỉ số.
+Quy nạp toán học là phương pháp chứng minh một mệnh đề đúng cho mọi chỉ số trong một miền số nguyên có cấu trúc thích hợp. Phương pháp này thường được dùng để chứng minh công thức tổng, tính chất của dãy số, giới hạn vòng lặp và tính đúng đắn của thuật toán. Để áp dụng đúng, cần xác định rõ **tập chỉ số** mà mệnh đề đang nói đến, điểm bắt đầu của tập đó và bước chuyển quy nạp có thể đi đến những chỉ số nào.
 
-Sức mạnh của phương pháp nằm ở cấu trúc của tập chỉ số. Từ 0 và các bước tăng 1, ta đến được mọi số nguyên không âm sau hữu hạn bước. Từ 0 và các bước tăng 2, ta chỉ đến được các số chẵn. Vì vậy, trước khi thực hiện phép biến đổi, phải xác định chính xác chỉ số nào cần được chứng minh và quy tắc chuyển có đi đến hết các chỉ số đó hay không.
+Trong module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, quy nạp là công cụ để lập luận về các cấu trúc rời rạc và hành vi lặp. Một chứng minh quy nạp không chỉ có bước cơ sở và bước quy nạp; nó còn phải chứng minh đúng trên toàn bộ miền chỉ số được yêu cầu, kể cả các điểm bắt đầu và trường hợp biên.
 
-Bài mở đầu chương **Quy nạp và bất biến** trình bày nguyên lý quy nạp, ý nghĩa của giả thiết quy nạp và cách kiểm tra miền áp dụng. Đây là nền tảng cho lập luận về công thức số học, cấu trúc rời rạc, thuật toán đệ quy và bất biến vòng lặp trong khoa học máy tính.
+## 1. Mệnh đề phụ thuộc vào chỉ số
 
-## 1. Họ phát biểu P(n) là gì?
+Một bài toán quy nạp thường yêu cầu chứng minh mệnh đề \(P(n)\) đúng với mọi \(n\) thuộc một tập chỉ số. Ví dụ:
 
-Một công thức có tham số \(n\) tạo ra một họ phát biểu:
+- \(P(n)\): tổng \(1+2+\cdots+n\) bằng \(n(n+1)/2\).
+- \(P(n)\): một dãy được định nghĩa đệ quy thỏa mãn một công thức đóng.
+- \(P(n)\): thuật toán xử lý đúng một mảng có \(n\) phần tử.
+- \(P(n)\): vòng lặp đã duy trì một bất biến sau \(n\) lần lặp.
 
-\[
-P(0),P(1),P(2),\ldots
-\]
-
-Ví dụ, đặt:
-
-\[
-P(n):\quad \sum_{i=1}^{n}i=\frac{n(n+1)}2.
-\]
-
-Khi \(n=3\), đây là phát biểu:
+Điều quan trọng là viết rõ miền của \(n\). Hai phát biểu sau có điểm bắt đầu khác nhau:
 
 \[
-1+2+3=\frac{3\cdot4}{2}.
+P(n)\text{ đúng với mọi }n\in\mathbb{N},\quad \mathbb{N}=\{0,1,2,\ldots\}
 \]
 
-Khi \(n=0\), cần quy ước tổng rỗng bằng 0 để \(P(0)\) có nghĩa và đúng.
-
-Trong bài này:
+và:
 
 \[
-\mathbb N=\{0,1,2,\ldots\}.
+P(n)\text{ đúng với mọi }n\in\mathbb{Z},\ n\ge1
 \]
 
-Nếu một tài liệu khác dùng \(\mathbb N=\{1,2,\ldots\}\), phải điều chỉnh điểm bắt đầu tương ứng. Viết rõ miền giúp tránh phụ thuộc vào khác biệt ký hiệu này.
+Một số tài liệu định nghĩa \(\mathbb{N}\) bắt đầu từ 1, trong khi tài liệu khác bao gồm 0. Vì quy ước có thể khác nhau, hãy nêu rõ tập chỉ số thay vì chỉ viết “với mọi số tự nhiên”.
 
-Mục tiêu quy nạp không phải chỉ kiểm tra một vài \(P(n)\), mà là chứng minh:
+Ví dụ, công thức:
 
 \[
-\forall n\in D,\ P(n),
+1+2+\cdots+n=\frac{n(n+1)}{2}
 \]
 
-với \(D\) là tập chỉ số đã xác định.
+có thể được phát biểu cho \(n\ge1\). Nếu mở rộng tổng rỗng bằng 0, ta cũng có thể phát biểu cho \(n\ge0\), với tổng từ 1 đến 0 được hiểu là 0. Cách chọn miền quyết định bước cơ sở phải chứng minh.
 
-## 2. Nguyên lý quy nạp trên số nguyên không âm
+## 2. Nguyên lý quy nạp toán học cơ bản
 
-Để chứng minh \(P(n)\) đúng với mọi \(n\in\mathbb N\), cần hoàn thành:
+Cho \(n_0\in\mathbb{Z}\). Nếu thỏa mãn cả hai điều kiện:
 
-1. **Cơ sở:** chứng minh \(P(0)\).
-2. **Bước quy nạp:** với \(k\in\mathbb N\) tùy ý, chứng minh \(P(k)\rightarrow P(k+1)\).
+1. **Cơ sở:** \(P(n_0)\) đúng.
+2. **Bước quy nạp:** với mọi số nguyên \(k\ge n_0\), nếu \(P(k)\) đúng thì \(P(k+1)\) cũng đúng.
 
-Khi cả hai nghĩa vụ đúng, kết luận:
+thì:
 
 \[
-\forall n\in\mathbb N,\ P(n).
+P(n)\text{ đúng với mọi }n\in\mathbb{Z},\ n\ge n_0.
 \]
 
-Dạng ký hiệu đầy đủ là:
+Có thể viết điều kiện thứ hai dưới dạng:
 
 \[
-\left[
-P(0)\land
-\forall k\in\mathbb N,\bigl(P(k)\rightarrow P(k+1)\bigr)
-\right]
-\rightarrow
-\forall n\in\mathbb N,\ P(n).
+\forall k\ge n_0,\quad P(k)\rightarrow P(k+1)
 \]
 
-Đối với bước quy nạp, ta thường viết:
-
-> Lấy \(k\ge0\) tùy ý. Giả sử \(P(k)\) đúng. Ta chứng minh \(P(k+1)\).
-
-Giả sử \(P(k)\) trong bước này được gọi là **giả thiết quy nạp**.
-
-## 3. Vì sao việc giả sử P(k) không tạo lập luận vòng tròn?
-
-Trong bước quy nạp, ta không tuyên bố toàn bộ định lý đã đúng. Ta chứng minh một quan hệ có điều kiện:
+Tập chỉ số được chứng minh là:
 
 \[
-P(k)\rightarrow P(k+1).
+S=\{n_0,n_0+1,n_0+2,\ldots\}
 \]
 
-Giả thiết \(P(k)\) chỉ có hiệu lực cục bộ để thiết lập phép chuyển. Sau đó, trường hợp cơ sở cung cấp điểm bắt đầu thực sự:
+Cơ sở xác lập mệnh đề tại phần tử đầu tiên. Bước quy nạp bảo đảm tính đúng được truyền từ một chỉ số sang chỉ số kế tiếp. Kết hợp hai điều kiện, ta lần lượt có \(P(n_0)\), \(P(n_0+1)\), \(P(n_0+2)\), và tiếp tục cho mọi chỉ số trong \(S\).
+
+### 2.1. Vì sao phải chứng minh cả hai phần?
+
+Nếu chỉ chứng minh bước quy nạp, ta mới chứng minh rằng tính đúng được truyền từ \(k\) sang \(k+1\). Ta chưa biết có điểm bắt đầu nào đúng để quá trình truyền đó khởi động.
+
+Nếu chỉ chứng minh cơ sở, ta mới biết mệnh đề đúng tại một chỉ số. Điều đó không bảo đảm mệnh đề đúng ở các chỉ số tiếp theo.
+
+Ví dụ, xét mệnh đề sai \(P(n)\): “\(n\) là số chẵn” với mọi \(n\ge0\). Cơ sở \(P(0)\) đúng, nhưng bước \(P(k)\rightarrow P(k+1)\) không đúng: từ \(k\) chẵn không suy ra \(k+1\) chẵn. Do đó không thể áp dụng nguyên lý quy nạp để kết luận mọi số không âm đều chẵn.
+
+Một ví dụ khác cho thấy bước quy nạp có thể đúng nhưng cơ sở sai. Đặt \(P(n)\) là “\(n+1=0\)” trên các số nguyên không âm. Với mọi \(k\ge0\), \(P(k)\) sai, nên kéo theo \(P(k)\rightarrow P(k+1)\) đúng một cách rỗng vì tiền đề sai. Tuy nhiên, cơ sở \(P(0)\) cũng sai. Vì vậy, bước quy nạp đúng mà không có cơ sở đúng vẫn không chứng minh được mệnh đề cho miền chỉ số.
+
+## 3. Cách tổ chức một chứng minh quy nạp
+
+Một chứng minh quy nạp nên trình bày theo trình tự:
+
+1. Phát biểu \(P(n)\) và tập chỉ số \(S\).
+2. Chứng minh cơ sở tại chỉ số đầu tiên.
+3. Giả sử \(P(k)\) đúng với một chỉ số tùy ý trong miền cho phép.
+4. Từ giả thiết quy nạp, suy ra \(P(k+1)\).
+5. Kết luận \(P(n)\) đúng với mọi chỉ số trong \(S\).
+
+Giả sử \(P(k)\) đúng trong bước quy nạp không có nghĩa là ta đã giả định kết luận cần chứng minh cho mọi \(n\). Ta chỉ tạm giả sử mệnh đề đúng tại một chỉ số tùy ý \(k\), rồi chứng minh nó kéo theo trường hợp kế tiếp. Đây là một bước suy luận có điều kiện, không phải lập luận vòng tròn.
+
+Trong phần chứng minh bước quy nạp, cần dùng đúng giả thiết \(P(k)\), cùng các định nghĩa và kết quả đã biết. Không được tự ý dùng \(P(k+1)\) khi đó chính là mục tiêu của bước đang chứng minh.
+
+## 4. Ví dụ đầy đủ: công thức tổng các số nguyên dương đầu tiên
+
+**Mệnh đề.** Với mọi số nguyên \(n\ge1\):
 
 \[
-P(0)\Rightarrow P(1)\Rightarrow P(2)\Rightarrow\cdots
+1+2+\cdots+n=\frac{n(n+1)}{2}
 \]
 
-Muốn kết luận \(P(100)\), ta có thể hình dung áp dụng phép chuyển 100 lần từ \(P(0)\). Mỗi chỉ số cụ thể đều cách 0 hữu hạn bước, dù toàn bộ tập chỉ số là vô hạn.
-
-Hai phần có vai trò riêng:
-
-- Cơ sở làm chuỗi khởi động được.
-- Bước quy nạp bảo đảm chuỗi không bị đứt khi chuyển sang chỉ số kế tiếp.
-
-Nếu không có cơ sở, các mệnh đề kéo theo có thể đúng trong khi mọi \(P(n)\) đều sai. Chẳng hạn, đặt \(P(n)\) là “\(n=n+1\)”. Mỗi \(P(n)\) sai, nên mỗi kéo theo \(P(n)\rightarrow P(n+1)\) đúng theo nghĩa của phép kéo theo, nhưng không có trường hợp cơ sở đúng.
-
-Nếu có cơ sở nhưng thiếu bước chuyển, việc \(P(0)\) đúng chưa nói gì về \(P(1)\), \(P(2)\) hay các chỉ số khác.
-
-## 4. Một cách hiểu bằng chỉ số sai nhỏ nhất
-
-Tính chất thứ tự tốt của \(\mathbb N\) nói rằng mọi tập con không rỗng của \(\mathbb N\) đều có phần tử nhỏ nhất.
-
-Giả sử cơ sở và bước quy nạp đúng, nhưng có chỉ số làm \(P(n)\) sai. Chọn chỉ số sai nhỏ nhất \(m\).
-
-- \(m\ne0\), vì \(P(0)\) đúng.
-- Do đó \(m\ge1\), nên \(m-1\in\mathbb N\).
-- Vì \(m\) là chỉ số sai nhỏ nhất, \(P(m-1)\) đúng.
-- Bước quy nạp suy ra \(P(m)\) đúng, mâu thuẫn.
-
-Vậy không có chỉ số sai.
-
-Lập luận này cho thấy vì sao không thể có một “lỗi đầu tiên” sau cơ sở. Nguyên lý quy nạp và tính thứ tự tốt có thể được xây dựng từ những hệ tiên đề thích hợp; phần giải thích ở đây sử dụng tính thứ tự tốt như một tính chất nền đã biết.
-
-## 5. Ví dụ 1: Tổng n số nguyên dương đầu tiên
-
-**Mệnh đề.** Với mọi \(n\in\mathbb N\):
+Đặt:
 
 \[
-\sum_{i=1}^{n}i=\frac{n(n+1)}2,
+P(n):\quad \sum_{i=1}^{n}i=\frac{n(n+1)}{2}
 \]
 
-trong đó tổng với \(n=0\) được hiểu là tổng rỗng bằng 0.
-
-### Cơ sở
-
-Với \(n=0\):
+**Cơ sở quy nạp.** Với \(n=1\):
 
 \[
-\sum_{i=1}^{0}i=0=\frac{0\cdot1}{2}.
+\sum_{i=1}^{1}i=1
 \]
 
-Vậy \(P(0)\) đúng.
-
-### Bước quy nạp
-
-Lấy \(k\in\mathbb N\) tùy ý và giả sử:
+và:
 
 \[
-\sum_{i=1}^{k}i=\frac{k(k+1)}2.
+\frac{1(1+1)}{2}=1
 \]
 
-Cần chứng minh:
+Hai vế bằng nhau, nên \(P(1)\) đúng.
+
+**Bước quy nạp.** Giả sử \(P(k)\) đúng với một số nguyên tùy ý \(k\ge1\), tức là:
 
 \[
-\sum_{i=1}^{k+1}i=\frac{(k+1)(k+2)}2.
+\sum_{i=1}^{k}i=\frac{k(k+1)}{2}
 \]
 
-Tách số hạng cuối và dùng giả thiết quy nạp:
+Ta cần chứng minh \(P(k+1)\):
 
 \[
 \begin{aligned}
 \sum_{i=1}^{k+1}i
-&=\left(\sum_{i=1}^{k}i\right)+(k+1)\\
-&=\frac{k(k+1)}2+(k+1)\\
-&=\frac{(k+1)(k+2)}2.
+&=\sum_{i=1}^{k}i+(k+1)\\
+&=\frac{k(k+1)}{2}+(k+1)\\
+&=\frac{(k+1)(k+2)}{2}
 \end{aligned}
 \]
 
-Vậy \(P(k)\rightarrow P(k+1)\) đúng với mọi \(k\ge0\). Theo nguyên lý quy nạp, công thức đúng với mọi \(n\in\mathbb N\). \(\square\)
+Đây chính là công thức cần chứng minh khi thay \(n=k+1\). Do đó \(P(k)\rightarrow P(k+1)\) đúng với mọi \(k\ge1\).
 
-Điểm dùng giả thiết quy nạp là dòng thay tổng đến \(k\) bằng \(k(k+1)/2\). Nếu bỏ dòng ấy và chỉ viết lại mục tiêu, chưa có phép chuyển được chứng minh.
+Theo nguyên lý quy nạp, công thức đúng với mọi số nguyên \(n\ge1\).
 
-## 6. Điểm bắt đầu có thể là n₀
+**Những điểm cần kiểm tra trong ví dụ:**
 
-Nhiều mệnh đề chỉ đúng từ một ngưỡng nào đó. Với một số nguyên cố định \(n_0\), xét:
+- Tập chỉ số là \(\{1,2,3,\ldots\}\), nên cơ sở là \(n=1\).
+- Giả thiết quy nạp được viết chính xác cho \(k\).
+- Khi chuyển sang \(k+1\), tổng mới phải thêm đúng một số là \(k+1\).
+- Biểu thức cuối phải trùng với công thức ban đầu tại \(n=k+1\).
 
-\[
-D=\{n\in\mathbb Z:n\ge n_0\}.
-\]
+Nếu định nghĩa tổng rỗng bằng 0 và muốn miền bắt đầu từ \(n=0\), có thể dùng cơ sở \(P(0)\). Khi đó bước quy nạp phải được chứng minh cho mọi \(k\ge0\). Cả hai cách đều hợp lệ nếu phát biểu và chứng minh dùng cùng một miền.
 
-Nguyên lý quy nạp tương ứng là:
+## 5. Quy nạp trên một khoảng chỉ số hữu hạn
 
-\[
-P(n_0),
-\qquad
-\forall k\ge n_0,\ P(k)\rightarrow P(k+1)
-\quad\Longrightarrow\quad
-\forall n\ge n_0,\ P(n).
-\]
-
-Điều quan trọng là cơ sở và phạm vi bước chuyển phải khớp với cùng một điểm bắt đầu.
-
-Nếu chứng minh cơ sở tại 1 và bước chuyển cho mọi \(k\ge1\), kết luận là mọi \(n\ge1\). Không tự có kết quả tại \(n=0\).
-
-Nếu cơ sở tại 5 và bước chuyển cho mọi \(k\ge5\), kết luận chỉ bao phủ \(5,6,7,\ldots\). Nếu muốn thêm các chỉ số 0 đến 4, phải kiểm tra chúng hoặc có lập luận khác.
-
-### Vì sao n₀ có thể âm?
-
-Tập \(\{-3,-2,-1,0,1,\ldots\}\) vẫn có điểm bắt đầu \(-3\), và mọi phần tử cách điểm đó hữu hạn bước tăng 1. Có thể đặt \(m=n+3\in\mathbb N\) để đưa về quy nạp thông thường.
-
-Tính chất cần thiết ở đây là cấu trúc một dãy rời rạc có điểm đầu, không phải việc ký hiệu của phần tử bắt đầu nhất thiết dương.
-
-## 7. Ví dụ 2: Một bất đẳng thức và điều kiện của bước chuyển
-
-**Mệnh đề.** Với mọi \(n\in\mathbb N\):
+Quy nạp cũng áp dụng cho một đoạn hữu hạn:
 
 \[
-2^n\ge n+1.
+S=\{a,a+1,\ldots,b\}
 \]
 
-**Cơ sở:** tại \(n=0\), \(2^0=1\ge1\).
+với \(a\le b\). Để chứng minh \(P(n)\) đúng cho mọi \(n\in S\), ta cần:
 
-**Bước quy nạp:** giả sử \(2^k\ge k+1\) với \(k\ge0\). Vì nhân với 2 giữ chiều bất đẳng thức:
+1. Chứng minh \(P(a)\).
+2. Chứng minh \(P(k)\rightarrow P(k+1)\) với mọi \(k\) thỏa \(a\le k<b\).
+
+Không cần chứng minh bước chuyển tại \(k=b\), vì \(b+1\) nằm ngoài tập chỉ số cần xét.
+
+Ví dụ, muốn chứng minh một thuộc tính đúng với mọi độ dài mảng từ 0 đến 100, ta chứng minh cơ sở tại 0 và bước chuyển từ \(k\) sang \(k+1\) cho \(0\le k<100\). Việc phát biểu rõ cận trên tránh phải chứng minh một trường hợp không thuộc yêu cầu.
+
+Nếu \(a=b\), tập chỉ số chỉ có một phần tử. Khi đó chỉ cần chứng minh \(P(a)\); không có bước chuyển nào cần thực hiện.
+
+## 6. Khi tập chỉ số không bắt đầu từ 0 hoặc 1
+
+Nguyên lý quy nạp không bắt buộc điểm bắt đầu là 0 hay 1. Nếu bài toán yêu cầu \(P(n)\) đúng với mọi \(n\ge n_0\), ta chọn cơ sở đúng tại \(n_0\).
+
+Ví dụ, xét bất đẳng thức:
 
 \[
-2^{k+1}=2\cdot2^k\ge2(k+1).
+2^n\ge n+1
 \]
 
-Mặt khác:
+với \(n\ge0\).
+
+- Cơ sở \(n=0\): \(2^0=1\ge1\).
+- Giả sử \(2^k\ge k+1\) với \(k\ge0\).
+- Khi đó:
 
 \[
-2(k+1)-(k+2)=k\ge0,
+2^{k+1}=2\cdot2^k
+\ge2(k+1)
+\ge k+2
 \]
 
-nên \(2(k+1)\ge k+2\). Do đó:
+vì \(k\ge0\).
+
+Vậy bất đẳng thức đúng với mọi \(n\ge0\).
+
+Nếu bài toán chỉ yêu cầu \(n\ge3\), ta có thể chọn cơ sở \(n=3\) và chứng minh bước chuyển cho \(k\ge3\). Không cần chứng minh các trường hợp 0, 1 hoặc 2 nếu chúng nằm ngoài miền yêu cầu và không được dùng trong lập luận.
+
+## 7. Bước nhảy lớn hơn một đơn vị
+
+Không phải mọi chứng minh đều truyền tính chất từ \(k\) sang \(k+1\). Có thể gặp bước nhảy:
 
 \[
-2^{k+1}\ge k+2,
+P(k)\rightarrow P(k+d)
 \]
 
-chính là \(P(k+1)\). Vậy bất đẳng thức đúng với mọi \(n\ge0\). \(\square\)
+với \(d>1\). Nếu chỉ có bước nhảy này, một cơ sở duy nhất thường chỉ bao phủ một lớp dư theo modulo \(d\).
 
-Điều kiện \(k\ge0\) được dùng ở bước so sánh cuối. Khi làm bất đẳng thức khác, có thể xuất hiện một ngưỡng lớn hơn; lúc đó cần chọn cơ sở phù hợp hoặc xử lý riêng các chỉ số trước ngưỡng.
-
-## 8. Bước nhảy quyết định những chỉ số được bao phủ
-
-### 8.1. Tăng 2 từ một cơ sở chỉ bao phủ một lớp chẵn lẻ
-
-Nếu chỉ có:
+Ví dụ, nếu chứng minh được:
 
 \[
-P(0),\qquad
-\forall k\ge0,\ P(k)\rightarrow P(k+2),
+P(k)\rightarrow P(k+2)
 \]
 
-thì chuỗi đi được là:
+thì từ \(P(0)\) ta suy ra \(P(2),P(4),P(6),\ldots\), tức các chỉ số chẵn. Ta không thể suy ra \(P(1),P(3),P(5),\ldots\) nếu chưa có cơ sở cho lớp chỉ số lẻ.
+
+Để chứng minh \(P(n)\) với mọi \(n\ge0\) bằng bước nhảy 2, có thể dùng hai cơ sở:
+
+- \(P(0)\) để bao phủ các chỉ số chẵn.
+- \(P(1)\) để bao phủ các chỉ số lẻ.
+
+Sau đó chứng minh bước chuyển \(P(k)\rightarrow P(k+2)\) cho mọi \(k\ge0\). Hai dãy chỉ số bắt đầu từ 0 và 1 bao phủ toàn bộ các số nguyên không âm.
+
+Tổng quát, với bước nhảy \(d\), nếu muốn bao phủ mọi số nguyên \(n\ge n_0\), ta thường cần chứng minh các trường hợp cơ sở:
 
 \[
-0\rightarrow2\rightarrow4\rightarrow6\rightarrow\cdots
+P(n_0),P(n_0+1),\ldots,P(n_0+d-1)
 \]
 
-Ta được \(P(n)\) cho mọi số nguyên không âm chẵn. Chưa có đường đi đến 1, 3, 5 và các chỉ số lẻ khác.
+và bước chuyển \(P(k)\rightarrow P(k+d)\) cho mọi \(k\ge n_0\). Mỗi cơ sở bao phủ một lớp dư khác nhau modulo \(d\).
 
-Một ví dụ làm rõ sai sót: đặt \(P(n)\) là “\(n\) chẵn”. \(P(0)\) đúng và \(P(k)\rightarrow P(k+2)\) đúng với mọi \(k\ge0\), nhưng không thể kết luận mọi số nguyên không âm đều chẵn.
+Nếu tập chỉ số vốn chỉ gồm các bội của \(d\), chẳng hạn \(S=\{0,d,2d,\ldots\}\), chỉ cần một cơ sở và bước chuyển phù hợp trên chính tập đó. Có thể đặt \(m=n/d\) rồi quy nạp theo \(m\).
 
-### 8.2. Muốn bao phủ cả hai lớp cần hai điểm bắt đầu
+## 8. Quy nạp mạnh
 
-Nếu có thêm \(P(1)\), hai chuỗi là:
+Trong quy nạp cơ bản, bước chuyển chỉ giả sử \(P(k)\) để chứng minh \(P(k+1)\). Trong **quy nạp mạnh**, ta được giả sử tất cả trường hợp trước đó đều đúng.
+
+Cho miền chỉ số \(n\ge n_0\). Một dạng quy nạp mạnh thường dùng yêu cầu:
+
+1. Chứng minh các trường hợp cơ sở cần thiết. Nếu đã chứng minh các chỉ số từ \(n_0\) đến \(n_0+r-1\), đây là khối cơ sở gồm \(r\) trường hợp.
+2. Với mỗi \(k\ge n_0+r-1\), giả sử \(P(j)\) đúng với mọi \(j\) từ \(n_0\) đến \(k\), rồi chứng minh \(P(k+1)\).
+
+Khi đó \(P(n)\) đúng với mọi \(n\ge n_0\).
+
+Dạng giả thiết quy nạp mạnh là:
 
 \[
-0\rightarrow2\rightarrow4\rightarrow\cdots,
+P(n_0)\land P(n_0+1)\land\cdots\land P(k)
 \]
+
+để chứng minh \(P(k+1)\).
+
+Quy nạp mạnh hữu ích khi trường hợp hiện tại phụ thuộc vào nhiều chỉ số nhỏ hơn, không chỉ chỉ số ngay trước nó. Ví dụ, một thuật toán đệ quy có thể giải bài toán kích thước \(n\) bằng cách gọi các bài toán kích thước \(n-2\), \(n-3\) hoặc nhỏ hơn.
+
+### 8.1. Ví dụ: biểu diễn số nguyên từ 12 trở lên bằng 4 và 5
+
+**Mệnh đề.** Mọi số nguyên \(n\ge12\) có thể viết dưới dạng:
 
 \[
-1\rightarrow3\rightarrow5\rightarrow\cdots.
+n=4a+5b
 \]
 
-Kết hợp chúng bao phủ toàn bộ \(\mathbb N\).
+với \(a,b\) là các số nguyên không âm.
 
-Có thể trình bày bằng hai phép quy nạp thông thường trên các họ \(Q(m)=P(2m)\) và \(R(m)=P(2m+1)\).
-
-### 8.3. Bước nhảy m
-
-Với bước \(k\rightarrow k+m\), \(m\ge1\) cố định, một cơ sở chỉ đi đến một lớp số dư modulo \(m\). Để bao phủ mọi \(n\ge0\) theo đúng quy tắc này, có thể dùng các cơ sở:
+**Cơ sở.** Ta kiểm tra bốn giá trị đầu:
 
 \[
-P(0),P(1),\ldots,P(m-1),
+\begin{aligned}
+12&=4\cdot3+5\cdot0\\
+13&=4\cdot2+5\cdot1\\
+14&=4\cdot1+5\cdot2\\
+15&=4\cdot0+5\cdot3
+\end{aligned}
 \]
 
-rồi chứng minh phép chuyển cho mọi \(k\ge0\).
+Cả bốn số đều có biểu diễn cần thiết.
 
-Mỗi chỉ số \(n\) có dạng \(n=qm+r\), với \(0\le r<m\), nên được đi đến từ cơ sở \(r\) sau \(q\) bước.
+**Bước quy nạp mạnh.** Giả sử với một \(k\ge15\), mọi số nguyên \(j\) thỏa \(12\le j\le k\) đều có biểu diễn dạng \(4a+5b\). Ta cần chứng minh \(k+1\) cũng có biểu diễn.
 
-Điểm cốt lõi là kiểm tra sự bao phủ bằng các bước đã chứng minh, thay vì chỉ đếm số cơ sở một cách máy móc.
-
-## 9. Quy nạp trên một tập chỉ số hữu hạn
-
-Muốn chứng minh \(P(n)\) cho:
+Vì \(k\ge15\), ta có:
 
 \[
-n\in\{0,1,\ldots,N\},
+12\le k-3\le k
 \]
 
-với \(N\in\mathbb N\), chỉ cần:
+Theo giả thiết quy nạp mạnh, tồn tại \(a,b\ge0\) sao cho:
 
 \[
-P(0),
-\qquad
-\forall k\in\mathbb Z,\ 0\le k<N\rightarrow
-\bigl(P(k)\rightarrow P(k+1)\bigr).
+k-3=4a+5b
 \]
 
-Không cần bước chuyển từ \(N\) sang \(N+1\), vì \(N+1\) nằm ngoài miền cần chứng minh.
-
-Điều này hữu ích khi một biểu thức như \(a[k+1]\) chỉ hợp lệ đến một giới hạn. Đòi hỏi bước quy nạp ngoài miền có thể dẫn đến truy cập hoặc công thức không có nghĩa.
-
-### Quy nạp đi xuống trong một đoạn hữu hạn
-
-Cũng có thể bắt đầu từ \(P(N)\) và chứng minh:
+Do đó:
 
 \[
-P(k)\rightarrow P(k-1)
-\qquad\text{với }1\le k\le N.
+k+1=(k-3)+4=4(a+1)+5b
 \]
 
-Khi đó bao phủ \(N,N-1,\ldots,0\).
+Vì \(a+1\) và \(b\) vẫn là các số nguyên không âm, \(k+1\) có biểu diễn mong muốn.
 
-Ở đây có điểm bắt đầu hữu hạn rõ ràng. Cụm từ “bắt đầu từ vô hạn rồi đi xuống” không mô tả một trường hợp cơ sở hợp lệ trên \(\mathbb N\).
+Theo quy nạp mạnh, mệnh đề đúng với mọi số nguyên \(n\ge12\).
 
-## 10. Vì sao không áp dụng nguyên xi cho mọi tập số?
+Ví dụ này cần bốn trường hợp cơ sở vì phép xây dựng sử dụng \(k-3\). Nếu chỉ bắt đầu với \(P(12)\), bước chứng minh sẽ không có đủ căn cứ cho các chỉ số 13, 14 và 15.
 
-### 10.1. Toàn bộ số nguyên
+## 9. Tập chỉ số và dạng truy hồi của dãy
 
-Từ \(P(0)\) và bước \(P(k)\rightarrow P(k+1)\), dù bước đó đúng với mọi \(k\in\mathbb Z\), chỉ có thể lan truyền từ 0 về phía không âm. Ta chưa có căn cứ để suy ra \(P(-1)\).
+Khi một dãy được định nghĩa bằng truy hồi, số lượng giá trị ban đầu phụ thuộc vào số phần tử trước đó được dùng để xác định phần tử tiếp theo.
 
-Để bao phủ toàn bộ \(\mathbb Z\), một cách là chứng minh:
-
-- Cơ sở \(P(0)\).
-- Từ \(P(k)\) suy ra \(P(k+1)\) với \(k\ge0\).
-- Từ \(P(k)\) suy ra \(P(k-1)\) với \(k\le0\).
-
-Hai hướng bao phủ phần không âm và phần không dương. Cũng có thể đổi chỉ số để làm hai phép quy nạp trên \(\mathbb N\).
-
-### 10.2. Số thực không âm
-
-Từ \(P(0)\) và \(P(x)\rightarrow P(x+1)\) với mọi số thực \(x\ge0\), ta chỉ có chuỗi khởi động từ 0:
+Ví dụ, dãy Fibonacci được định nghĩa:
 
 \[
-0,1,2,3,\ldots
+F_0=0,\qquad F_1=1
 \]
 
-Không có bước nào từ chuỗi này đi đến \(1/2\) hoặc \(\sqrt2\). Vì vậy không thể kết luận \(P(x)\) đúng với mọi số thực không âm bằng khuôn đó.
-
-Chẳng hạn, đặt \(P(x)\) là “\(x\) là số nguyên”. \(P(0)\) đúng và \(P(x)\rightarrow P(x+1)\) đúng, nhưng \(P(1/2)\) sai.
-
-Các dạng lập luận trên miền liên tục cần những cấu trúc hoặc định lý thích hợp. Không nên chuyển nguyên lý quy nạp số nguyên sang số thực chỉ vì vẫn viết được ký hiệu \(x+1\).
-
-### 10.3. Các tập có cấu trúc khác
-
-Cây, biểu thức, chuỗi và cặp số có thể có những nguyên lý quy nạp phù hợp với cách chúng được tạo ra hoặc được sắp thứ tự. Trước khi dùng, phải xác định trường hợp cơ sở và những phép tạo hoặc quan hệ thứ tự bao phủ toàn bộ đối tượng.
-
-Nguyên lý quy nạp thông thường trên \(\mathbb N\) là một trường hợp nền tảng, không phải công thức có thể áp dụng cho mọi miền mà không kiểm tra cấu trúc.
-
-## 11. Quy nạp thường và quy nạp mạnh
-
-Trong quy nạp thường, bước chuyển dùng giả thiết \(P(k)\).
-
-Trong một dạng quy nạp mạnh bắt đầu từ \(n_0\), khi chứng minh \(P(k+1)\), có thể giả sử:
+và:
 
 \[
-P(n_0),P(n_0+1),\ldots,P(k).
+F_{n+2}=F_{n+1}+F_n,\quad n\ge0
 \]
 
-Hình thức này thuận tiện khi trường hợp mới phụ thuộc vào nhiều chỉ số nhỏ hơn, thay vì chỉ chỉ số ngay trước đó. Trong phạm vi số nguyên bắt đầu từ \(n_0\), hai nguyên lý có sức mạnh tương đương, nhưng cách tổ chức giả thiết khác nhau.
+Muốn chứng minh một tính chất \(P(n)\) của mọi số hạng, thường cần hai cơ sở \(P(0)\), \(P(1)\), rồi bước quy nạp từ hai chỉ số liên tiếp để chứng minh \(P(n+2)\). Một cơ sở duy nhất không đủ vì công thức truy hồi cần hai giá trị trước.
 
-Dùng quy nạp mạnh vẫn cần kiểm tra cơ sở, miền và tất cả trường hợp nhỏ mà bước chuyển chưa xử lý. Việc cho phép dùng nhiều giả thiết hơn không tự tạo một điểm bắt đầu hoặc vá một khoảng chỉ số bị bỏ sót.
+Tổng quát, nếu truy hồi bậc \(r\) phụ thuộc vào \(r\) giá trị liên tiếp ngay trước đó, ta thường phải cung cấp \(r\) giá trị ban đầu và chứng minh bước quy nạp bắt đầu từ chỉ số đủ lớn để mọi chỉ số được tham chiếu đều nằm trong miền đã có. Nếu truy hồi bỏ qua một số chỉ số, cần kiểm tra thêm các lớp dư mà quy tắc đó tạo ra; số giá trị ban đầu không thể chỉ suy ra từ số hạng xuất hiện trong công thức.
 
-## 12. Liên hệ với bất biến vòng lặp
+Đây là lý do cần đọc kỹ chỉ số trong công thức truy hồi trước khi chọn cơ sở. Số cơ sở không phải lúc nào cũng bằng một.
 
-Xét thuật toán tính tổng từ 1 đến \(n\), với \(n\in\mathbb N\), trên mô hình số nguyên toán học:
+## 10. Tập chỉ số là các số nguyên âm hoặc toàn bộ số nguyên
 
-```text
-i = 0
-sum = 0
-while i < n:
-    i = i + 1
-    sum = sum + i
-return sum
-```
+Nguyên lý quy nạp cơ bản được phát biểu trên một dãy chỉ số tăng từ \(n_0\). Nếu bài toán yêu cầu chứng minh cho các số nguyên âm, có thể đổi biến để đưa về số nguyên không âm.
 
-Một bất biến tại đầu mỗi lần kiểm tra vòng lặp là:
+Ví dụ, để chứng minh một tính chất \(P(n)\) đúng với mọi \(n\le0\), đặt \(m=-n\). Khi đó \(m\ge0\), và ta chứng minh mệnh đề tương ứng \(P(-m)\) bằng quy nạp theo \(m\).
+
+Nếu cần chứng minh cho mọi số nguyên \(n\in\mathbb{Z}\), một cách tổ chức là:
+
+- Chứng minh \(P(0)\).
+- Chứng minh bước tiến: với mọi \(k\ge0\), \(P(k)\rightarrow P(k+1)\).
+- Chứng minh bước lùi: với mọi \(k\le0\), \(P(k)\rightarrow P(k-1)\).
+
+Khi đó, bước tiến bao phủ các số nguyên không âm và bước lùi bao phủ các số nguyên không dương. Cách làm này cần hai hướng suy luận vì một bước tiến từ 0 không thể tự bao phủ các chỉ số âm.
+
+Không nên áp dụng máy móc nguyên lý quy nạp trên \(\mathbb{N}\) cho toàn bộ \(\mathbb{Z}\) mà không xác định cách đi qua các chỉ số âm.
+
+## 11. Nguyên lý quy nạp và tính chất thứ tự tốt
+
+Một nền tảng của quy nạp là tính chất thứ tự tốt của các số nguyên không âm: mọi tập con không rỗng của \(\mathbb{N}\) đều có phần tử nhỏ nhất.
+
+Có thể hiểu quy nạp bằng lập luận phản chứng dựa trên tính chất này. Giả sử \(P(n_0)\) đúng và bước quy nạp hợp lệ, nhưng vẫn tồn tại một chỉ số \(n\ge n_0\) mà \(P(n)\) sai. Xét tập các chỉ số sai:
 
 \[
-0\le i\le n
-\quad\land\quad
-sum=\frac{i(i+1)}2.
+B=\{n\ge n_0\mid P(n)\text{ sai}\}
 \]
 
-Cấu trúc chứng minh phản ánh quy nạp:
+Tập \(\{n-n_0\mid n\in B\}\) là tập con không rỗng của \(\mathbb{N}\), nên có phần tử nhỏ nhất; do đó \(B\) có phần tử nhỏ nhất \(m\). Vì \(P(n_0)\) đúng nên \(m>n_0\). Do \(m\) là phần tử sai nhỏ nhất, \(P(m-1)\) phải đúng. Bước quy nạp suy ra \(P(m)\) đúng, mâu thuẫn với \(m\in B\). Vì vậy không tồn tại chỉ số sai.
 
-- **Trạng thái ban đầu:** \(i=0,sum=0\), tương ứng cơ sở.
-- **Một lần lặp:** từ tính chất đúng với giá trị \(i\), chứng minh đúng với giá trị \(i+1\), tương ứng bước chuyển.
-- **Phạm vi:** bước chuyển chỉ cần khi \(i<n\), tương ứng tập chỉ số hữu hạn từ 0 đến \(n\).
+Lập luận này giải thích vì sao việc kiểm tra cơ sở và bước kế tiếp đủ để chứng minh trên toàn bộ dãy chỉ số liên tiếp. Nếu tập chỉ số không có cấu trúc thứ tự phù hợp hoặc bước chuyển không bao phủ nó, lập luận phần tử sai nhỏ nhất có thể không áp dụng được.
 
-Khi thoát, \(i\ge n\); kết hợp bất biến \(i\le n\), suy ra \(i=n\). Do đó:
+## 12. Quy nạp trên cấu trúc và đối tượng không phải số
 
-\[
-sum=\frac{n(n+1)}2.
-\]
+Ý tưởng quy nạp không chỉ áp dụng cho số nguyên. Với một cấu trúc được xây dựng đệ quy, ta có thể chứng minh tính chất theo cách cấu trúc được tạo ra. Phương pháp này gọi là **quy nạp cấu trúc**.
 
-Để bảo đảm thuật toán kết thúc, xét \(n-i\): đại lượng này là số nguyên không âm và giảm 1 sau mỗi lần lặp. Việc giữ bất biến và việc kết thúc là hai nghĩa vụ cần được kiểm tra riêng.
+Ví dụ, một cây nhị phân có thể được định nghĩa đệ quy:
 
-Ví dụ dùng số nguyên toán học để tập trung vào lập luận. Khi chuyển sang kiểu số nguyên cố định của ngôn ngữ lập trình, phải nêu điều kiện tránh tràn hoặc chọn biểu diễn phù hợp; một chứng minh trên số nguyên không tự bỏ qua được hành vi số học máy.
+- Cây rỗng là một cây.
+- Nếu \(L\) và \(R\) là hai cây, thì nút mới kết hợp với \(L\) và \(R\) tạo thành một cây.
 
-## 13. Những lỗi thường gặp
+Để chứng minh một tính chất cho mọi cây nhị phân:
 
-### 13.1. Chọn một k cụ thể trong bước quy nạp
+1. Chứng minh tính chất đúng với cây rỗng hoặc các cấu trúc cơ sở được định nghĩa.
+2. Giả sử tính chất đúng với hai cây con \(L\) và \(R\).
+3. Chứng minh tính chất đúng với cây mới tạo từ một nút cùng hai cây con đó.
 
-Chứng minh \(P(5)\rightarrow P(6)\) chỉ xử lý một mắt xích. Bước quy nạp phải đúng với \(k\) tùy ý trong phạm vi đã nêu.
+Đây là phiên bản quy nạp theo cách sinh cấu trúc. Tập chỉ số ở đây là tập các cây được tạo bởi quy tắc đệ quy, không phải một đoạn số nguyên liên tiếp. Nghĩa vụ cơ sở và bước xây dựng phải khớp với chính định nghĩa cấu trúc.
 
-### 13.2. Giả sử luôn P(k+1)
+## 13. Lỗi thường gặp khi chọn tập chỉ số và cơ sở
 
-Để chứng minh \(P(k)\rightarrow P(k+1)\), ta được giả sử \(P(k)\), không được dùng \(P(k+1)\) như một dữ kiện đã có. Nếu biến đổi từ mục tiêu để tìm hướng giải, bản chứng minh cuối cần nêu các bước hợp lệ hoặc những tương đương đã được kiểm tra.
+1. **Không nêu điểm bắt đầu:** viết “với mọi \(n\)” mà không xác định \(n\) thuộc \(\mathbb{N}\), \(\mathbb{Z}\) hay một đoạn hữu hạn.
+2. **Chọn cơ sở sai:** chứng minh tại \(n=1\) trong khi miền yêu cầu bắt đầu từ \(n=0\), hoặc ngược lại.
+3. **Thiếu cơ sở cho bước nhảy:** dùng bước \(k\rightarrow k+2\) nhưng chỉ chứng minh một giá trị ban đầu.
+4. **Bước quy nạp không đúng miền:** chứng minh cho một vài \(k\) cụ thể thay vì mọi \(k\) thuộc miền cần thiết.
+5. **Bước quy nạp dùng mục tiêu:** giả sử luôn \(P(k+1)\) để chứng minh \(P(k+1)\), khiến lập luận vòng tròn.
+6. **Bỏ qua chỉ số của truy hồi:** dãy phụ thuộc hai hoặc nhiều giá trị trước nhưng chỉ có một cơ sở.
+7. **Dùng quy nạp tiến cho miền âm:** không có lập luận bao phủ các chỉ số nhỏ hơn điểm bắt đầu.
+8. **Quên cận trên trong đoạn hữu hạn:** cố chứng minh bước chuyển ra ngoài miền hoặc bỏ sót một trường hợp cuối.
+9. **Nhầm kiểm tra nhiều ví dụ với chứng minh:** các giá trị đầu tiên đúng không thay thế cho bước quy nạp.
 
-### 13.3. Cơ sở không nối được với bước chuyển
+## 14. Quy trình chọn và kiểm tra miền quy nạp
 
-Nếu cơ sở là \(P(0)\) nhưng bước chuyển chỉ được chứng minh cho \(k\ge3\), ta chưa có \(P(1),P(2),P(3)\) để nối chuỗi. Cần thêm cơ sở hoặc mở rộng phạm vi bước chuyển.
+Trước khi viết chứng minh, hãy thực hiện các bước sau:
 
-### 13.4. Nhầm vài ví dụ với bước quy nạp
+1. **Ghi chính xác tập chỉ số:** ví dụ \(n\ge0\), \(n\ge1\), \(a\le n\le b\), các bội của 3 hoặc toàn bộ số nguyên.
+2. **Xác định cách các chỉ số liên kết:** bước chuyển là \(+1\), \(+d\), phụ thuộc nhiều chỉ số trước hay theo quy tắc sinh cấu trúc.
+3. **Chọn đủ cơ sở:** một cơ sở cho bước \(+1\); nhiều cơ sở nếu bước nhảy hoặc truy hồi yêu cầu.
+4. **Phát biểu giả thiết quy nạp:** chỉ giả sử các trường hợp được phương pháp cho phép, như \(P(k)\) hoặc mọi \(P(j)\) từ đầu miền đến \(k\).
+5. **Chứng minh bước chuyển trên đúng miền:** ghi rõ cận của \(k\), bảo đảm mọi chỉ số được dùng đều hợp lệ.
+6. **Đối chiếu miền kết luận:** kiểm tra các cơ sở và các lớp chỉ số do bước chuyển tạo ra có bao phủ toàn bộ tập cần chứng minh.
+7. **Kết luận chính xác:** nhắc lại mệnh đề và miền chỉ số đã được chứng minh.
 
-Kiểm tra 10 trường hợp đầu không chứng minh quan hệ từ một \(k\) tùy ý sang \(k+1\). Các ví dụ có ích để dự đoán công thức và tìm lỗi, nhưng chưa thay thế nguyên lý quy nạp.
+Một bảng kiểm nhanh:
 
-### 13.5. Bước tăng 2 nhưng kết luận mọi chỉ số
+| Câu hỏi | Điều cần xác nhận |
+|---|---|
+| Tập chỉ số là gì? | Miền được viết rõ, gồm cận và quy ước bắt đầu |
+| Cơ sở có đúng không? | Mọi chỉ số cơ sở cần thiết đều đã được kiểm tra |
+| Bước quy nạp có đúng không? | Giả thiết tại chỉ số trước suy ra mục tiêu tại chỉ số sau |
+| Bước có bao phủ miền không? | Không bỏ sót lớp dư hoặc chỉ số đầu/cuối |
+| Truy hồi cần bao nhiêu giá trị ban đầu? | Số cơ sở đáp ứng đúng số phần tử phụ thuộc |
+| Kết luận có đúng phạm vi không? | Không khẳng định rộng hơn miền đã chứng minh |
 
-Một cơ sở và bước tăng 2 chỉ đi đến một lớp chẵn lẻ. Cần thêm cơ sở cho lớp còn lại hoặc thu hẹp kết luận về đúng tập đã được bao phủ.
+## Kết luận
 
-### 13.6. Không kiểm tra công thức có nghĩa tại cơ sở
+Nguyên lý quy nạp toán học chứng minh một mệnh đề trên dãy chỉ số bắt đầu tại \(n_0\) bằng cách xác lập trường hợp cơ sở và chứng minh bước chuyển cho mọi chỉ số hợp lệ. Tập chỉ số quyết định điểm bắt đầu, cận trên, số lượng cơ sở và dạng bước quy nạp cần dùng.
 
-Nếu \(P(n)\) chứa \(1/n\), chỉ số \(n=0\) có thể không thuộc miền xác định. Không được chọn cơ sở 0 theo thói quen; cần chọn miền và điểm bắt đầu phù hợp với phát biểu thực tế.
-
-### 13.7. Quên tham số khác
-
-Với phát biểu phụ thuộc \(n\) và một tham số \(x\), cần nói rõ \(x\) được cố định tùy ý hay có thể thay đổi theo \(n\). Giả thiết quy nạp phải giữ đúng phạm vi lượng từ, tránh dùng kết quả chỉ biết cho một giá trị \(x\) như thể đúng với mọi \(x\).
-
-## 14. Bài tập có lời giải
-
-### Bài 1: Kết luận chính xác từ một cơ sở
-
-Có \(P(3)\) và \(P(k)\rightarrow P(k+1)\) với mọi \(k\ge3\). Kết luận được những chỉ số nào?
-
-**Lời giải:** Mọi số nguyên \(n\ge3\). Chưa có kết quả cho 0, 1, 2 từ hai dữ kiện này.
-
-### Bài 2: Bước nhảy 3
-
-Có \(P(1)\) và \(P(k)\rightarrow P(k+3)\) với mọi \(k\ge1\). Kết luận được những chỉ số nào?
-
-**Lời giải:** Các chỉ số \(1,4,7,10,\ldots\), tức \(n=1+3q\) với \(q\in\mathbb N\). Để bao phủ mọi \(n\ge1\) bằng cùng bước nhảy, có thể thêm \(P(2)\) và \(P(3)\).
-
-### Bài 3: Thiếu mắt xích
-
-Một lời giải có cơ sở \(P(0)\), rồi chứng minh bước chuyển chỉ với \(k\ge1\). Có đủ kết luận mọi \(n\ge0\) chưa?
-
-**Lời giải:** Chưa, vì thiếu cách đi từ \(P(0)\) đến \(P(1)\). Có thể chứng minh thêm \(P(1)\) hoặc chứng minh bước chuyển cả tại \(k=0\).
-
-### Bài 4: Một công thức chia hết
-
-Chứng minh \(3\mid(4^n-1)\) với mọi \(n\in\mathbb N\).
-
-**Lời giải:** Tại \(n=0\), \(4^0-1=0\), chia hết cho 3. Giả sử \(4^k-1=3t\) với \(t\in\mathbb Z\). Khi đó:
-
-\[
-4^{k+1}-1=4(4^k-1)+3=3(4t+1).
-\]
-
-Vì \(4t+1\in\mathbb Z\), trường hợp \(k+1\) cũng đúng. Theo quy nạp, kết luận đúng với mọi \(n\ge0\).
-
-### Bài 5: Toàn bộ số nguyên
-
-Vì sao \(P(0)\) và \(P(k)\rightarrow P(k+1)\) với mọi \(k\in\mathbb Z\) chưa đủ kết luận mọi \(P(k)\) trên \(\mathbb Z\)?
-
-**Lời giải:** Đặt \(P(k)\) là “\(k\ge0\)”. Cơ sở đúng. Nếu \(k\ge0\), thì \(k+1\ge0\), nên mọi phép kéo theo đều đúng; nhưng \(P(-1)\) sai. Cần thêm một hướng truyền sang các số âm hoặc một cách lập luận khác.
-
-### Bài 6: Miền hữu hạn
-
-Muốn chứng minh \(P(n)\) cho \(0\le n\le10\), có cần bước \(P(10)\rightarrow P(11)\) không?
-
-**Lời giải:** Không. Chỉ cần cơ sở tại 0 và các bước chuyển với \(0\le k<10\). Chỉ số 11 nằm ngoài kết luận cần thiết.
-
-## 15. Kiểm tra tập chỉ số trước khi kết thúc
-
-Một chứng minh quy nạp hoàn chỉnh cần trả lời được:
-
-- \(P(n)\) được định nghĩa trên tập nào?
-- Cơ sở nằm ở đâu và đã được chứng minh trực tiếp chưa?
-- Bước chuyển đi từ chỉ số nào đến chỉ số nào?
-- Bước chuyển đúng trên toàn phạm vi cần dùng hay chỉ từ một ngưỡng?
-- Mỗi chỉ số trong kết luận có thể đi đến sau hữu hạn bước từ các cơ sở không?
-- Trong bước chuyển, giả thiết quy nạp được dùng đúng phạm vi và không giả sử trước kết luận mới chứ?
-
-Khi miền, cơ sở và phép chuyển khớp nhau, quy nạp biến một quy tắc cục bộ thành một kết luận cho toàn bộ tập chỉ số được bao phủ. Cách kiểm tra này cũng là nền tảng để hiểu vì sao một bất biến được giữ qua mọi lần lặp và vì sao một chứng minh đệ quy cần những trường hợp đầu vào nhỏ nhất được xử lý đầy đủ.
+Với bước nhảy lớn hơn một, cần bảo đảm mọi lớp chỉ số đều được bao phủ. Với truy hồi phụ thuộc nhiều giá trị trước, cần đủ các cơ sở hoặc dùng quy nạp mạnh. Với số nguyên âm hay cấu trúc đệ quy, phải chọn cách quy nạp phù hợp với miền và quy tắc tạo đối tượng. Xác định đúng miền trước khi chứng minh giúp tránh lỗi thiếu trường hợp và tạo lập luận đáng tin cậy cho công thức, dãy số và thuật toán.

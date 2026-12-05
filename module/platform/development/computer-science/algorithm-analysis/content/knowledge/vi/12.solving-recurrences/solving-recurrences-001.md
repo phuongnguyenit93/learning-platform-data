@@ -1,452 +1,499 @@
 # Khai triển liên tiếp và xác định số mức
 
-Khai triển liên tiếp (*repeated expansion* hoặc *unrolling*) là cách giải hệ thức truy hồi bằng cách thay một lời gọi đệ quy bằng biểu thức của nó, rồi tiếp tục thay thế cho đến khi chạm điều kiện cơ sở. Cách làm này biến một công thức đệ quy thành tổng các chi phí ở từng bước hoặc từng mức. Muốn tìm được nghiệm, ta cần xác định chính xác sau bao nhiêu lần khai triển thì kích thước bài toán đủ nhỏ để dừng.
+Khi phân tích một thuật toán đệ quy, ta thường gặp một hệ thức truy hồi mô tả thời gian chạy theo kích thước đầu vào. Khai triển liên tiếp là cách thay thế lời gọi đệ quy bằng chính hệ thức của nó nhiều lần, cho đến khi mọi bài toán con đạt trường hợp cơ sở. Cách làm này cho biết thuật toán thực hiện bao nhiêu mức đệ quy, mỗi mức xử lý bao nhiêu công việc và tổng chi phí hình thành như thế nào.
 
-Trong module `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, hệ thức truy hồi dùng để mô tả thời gian chạy của thuật toán đệ quy và chia để trị. Bài học này tập trung vào hai thao tác cốt lõi: khai triển truy hồi qua nhiều bước và giải điều kiện dừng để tìm số mức. Sau đó, ta cộng chi phí ở các mức để xác định tốc độ tăng trưởng.
+Trong phân tích thuật toán, kết quả cần giải thích được sự tăng trưởng của thời gian theo kích thước đầu vào. Vì vậy, ta phải phân biệt độ sâu đệ quy, số lời gọi ở một mức và tổng chi phí tại mức đó. Ba đại lượng này có liên quan nhưng không đồng nhất.
 
-## 1. Ý tưởng khai triển liên tiếp
+## 1. Mục tiêu học tập
 
-Xét hệ thức đơn giản:
+Sau bài học, bạn có thể:
 
-\[
-T(n)=T(n-1)+c,\qquad n>0,
-\]
+- Chuyển một hệ thức truy hồi thành các bước khai triển liên tiếp.
+- Xác định điều kiện dừng và số lần khai triển cần thiết.
+- Phân biệt số mức, độ sâu đệ quy, số bài toán con và số lời gọi đệ quy.
+- Viết tổng chi phí theo từng mức và chi phí ở các trường hợp cơ sở.
+- Dùng phép khai triển để phân tích các hệ thức chia nhỏ đầu vào, giảm đầu vào theo một lượng cố định và giảm theo một tỉ lệ thay đổi.
+- Kiểm tra kết quả bằng cách xét các trường hợp đầu vào nhỏ và đối chiếu với cấu trúc của thuật toán.
 
-với điều kiện cơ sở `T(0)=d` và `c,d` là các hằng số. Thay công thức cho `T(n-1)`:
+## 2. Hệ thức truy hồi và ý tưởng khai triển
 
-\[
-\begin{aligned}
-T(n)&=T(n-1)+c\\
-&=T(n-2)+2c\\
-&=T(n-3)+3c\\
-&=\cdots\\
-&=T(n-k)+kc.
-\end{aligned}
-\]
+Một thuật toán có thể giải một bài toán kích thước \(n\) bằng cách:
 
-Sau `k` lần khai triển, ta có biểu thức tổng quát `T(n)=T(n-k)+kc`. Để kết thúc, cần chọn `k` sao cho chỉ số `n-k` đạt điều kiện cơ sở `0`. Khi đó `k=n`, nên:
+1. Thực hiện một lượng công việc trực tiếp.
+2. Gọi đệ quy để giải một hoặc nhiều bài toán con nhỏ hơn.
+3. Kết hợp kết quả và trả về.
 
-\[
-T(n)=T(0)+nc=d+nc=\Theta(n)
-\]
-
-nếu `c>0`.
-
-Khai triển liên tiếp luôn có ba phần cần theo dõi:
-
-1. **Phần truy hồi còn lại:** Ví dụ `T(n-k)` sau `k` bước.
-2. **Chi phí đã tích lũy:** Ví dụ `kc` hoặc tổng nhiều số hạng.
-3. **Điều kiện dừng:** Giá trị `k` làm đối số của truy hồi đi vào miền cơ sở.
-
-Nếu chỉ khai triển vài bước mà không tìm được `k`, ta chưa biết tổng có bao nhiêu số hạng và chưa thể kết luận độ phức tạp.
-
-## 2. Xác định số mức khi kích thước giảm theo một lượng cố định
-
-Nếu mỗi lời gọi làm kích thước giảm một lượng cố định `c>0`, ta có dạng:
+Với thuật toán tạo ra \(a\) bài toán con, mỗi bài toán có kích thước xấp xỉ \(n/b\), một mô hình thường gặp là:
 
 \[
-n_k=n-kc.
+T(n)=aT(n/b)+f(n), \qquad n>n_0.
 \]
 
-Giả sử dừng khi `n_k≤n₀`, với `n₀` là ngưỡng cơ sở cố định. Điều kiện dừng là:
+Trong đó:
 
-\[
-n-kc\le n_0.
-\]
+- \(T(n)\) là thời gian chạy trên đầu vào kích thước \(n\).
+- \(a\) là số bài toán con ở mỗi lời gọi, thường là một hằng số nguyên dương.
+- \(b>1\) là hệ số thu nhỏ kích thước.
+- \(f(n)\) là chi phí trực tiếp của một lời gọi ở kích thước \(n\), chưa tính thời gian của các lời gọi con.
+- \(n_0\) là ngưỡng trường hợp cơ sở. Khi \(n\le n_0\), thuật toán dừng đệ quy và có chi phí cơ sở \(T(n)\).
 
-Giải bất đẳng thức theo `k`:
-
-\[
-k\ge\frac{n-n_0}{c}.
-\]
-
-Số bước nhỏ nhất là:
-
-\[
-k=\left\lceil\frac{n-n_0}{c}\right\rceil.
-\]
-
-Với `c` và `n₀` cố định, số mức là `Θ(n)`. Đây là kiểu truy hồi giảm tuyến tính.
-
-### 2.1. Ví dụ: truy hồi giảm một đơn vị
-
-Xét:
-
-\[
-T(n)=T(n-1)+n,\qquad T(0)=d.
-\]
-
-Khai triển:
+Để khai triển, ta thay \(T(n/b)\) bằng hệ thức truy hồi tương ứng:
 
 \[
 \begin{aligned}
-T(n)&=T(n-1)+n\\
-&=T(n-2)+(n-1)+n\\
-&=T(n-3)+(n-2)+(n-1)+n\\
-&=\cdots\\
-&=T(0)+\sum_{i=1}^{n}i.
+T(n)
+&=aT(n/b)+f(n)\\
+&=a\left(aT(n/b^2)+f(n/b)\right)+f(n)\\
+&=a^2T(n/b^2)+a f(n/b)+f(n).
 \end{aligned}
 \]
 
-Do đó:
+Tiếp tục thay thế, sau ba lần khai triển ta có:
 
 \[
-T(n)=d+\frac{n(n+1)}2=\Theta(n^2).
+T(n)=a^3T(n/b^3)+a^2f(n/b^2)+af(n/b)+f(n).
 \]
 
-Ở đây có `n` mức khai triển, nhưng chi phí mỗi mức không phải hằng số: nó lần lượt là `n`, `n-1`, ..., `1`. Số mức tuyến tính kết hợp với chi phí giảm dần tạo ra tổng bậc hai.
-
-### 2.2. Ví dụ: mỗi bước chỉ thêm chi phí hằng
-
-Với:
+Mỗi lần khai triển đưa lời gọi đệ quy xuống một mức nhỏ hơn. Sau \(k\) lần, công thức tổng quát là:
 
 \[
-T(n)=T(n-1)+c,\qquad T(0)=d,
+\boxed{
+T(n)=a^kT(n/b^k)+
+\sum_{i=0}^{k-1}a^i f(n/b^i)
+}
 \]
 
-ta có `n` mức và mỗi mức thêm `c`. Vì vậy:
+Công thức có hai phần:
 
-\[
-T(n)=d+\underbrace{c+c+\cdots+c}_{n\text{ số hạng}}
-=d+cn=\Theta(n).
-\]
+- \(a^kT(n/b^k)\): chi phí của các bài toán con còn lại sau \(k\) mức khai triển.
+- Tổng \(\sum_{i=0}^{k-1}a^i f(n/b^i)\): toàn bộ công việc trực tiếp đã thực hiện ở các mức từ \(0\) đến \(k-1\).
 
-Hai truy hồi đều có số mức `Θ(n)`, nhưng nghiệm khác nhau vì chi phí ở mỗi mức khác nhau. Khi giải truy hồi, phải tính cả số mức lẫn chi phí tích lũy.
+Chỉ được dừng khai triển khi kích thước bài toán con đã đạt điều kiện cơ sở. Do đó, bước tiếp theo là tìm \(k\).
 
-## 3. Xác định số mức khi kích thước giảm theo tỷ lệ
+## 3. Xác định số mức bằng điều kiện dừng
 
-Nhiều thuật toán chia để trị giảm kích thước bài toán theo một tỷ lệ cố định. Giả sử mỗi lần gọi, kích thước được nhân với `1/b`, trong đó `b>1` là hằng số:
+Ở mô hình chia cho \(b\), kích thước một bài toán con sau \(k\) lần thu nhỏ là:
 
 \[
 n_k=\frac{n}{b^k}.
 \]
 
-Thuật toán dừng khi:
+Ta dừng khi:
 
 \[
 \frac{n}{b^k}\le n_0.
 \]
 
-Nhân hai vế với `b^k` và lấy logarit cơ số `b`:
+Biến đổi bất đẳng thức:
 
 \[
-k\ge\log_b\frac{n}{n_0}.
+b^k\ge\frac{n}{n_0}
 \]
 
-Do đó số bước nhỏ nhất là:
+và vì \(b>1\):
 
 \[
-k=\left\lceil\log_b\frac{n}{n_0}\right\rceil.
+k\ge\log_b\left(\frac{n}{n_0}\right).
 \]
 
-Với `b` và `n₀` cố định, số mức là `Θ(log n)`. Đây là lý do việc giảm một nửa kích thước thường dẫn đến độ sâu đệ quy logarit.
-
-Để công thức `n/b^k` được viết chính xác, có thể giả sử kích thước chia hết qua các mức, chẳng hạn `n` là lũy thừa của `b` và ngưỡng cơ sở là `1`. Với kích thước nguyên bất kỳ, phép chia thường có `floor` hoặc `ceil`; số mức vẫn có bậc `Θ(log n)`.
-
-### 3.1. Ví dụ: tìm kiếm nhị phân
-
-Trong tìm kiếm nhị phân, sau mỗi bước, phạm vi cần tìm giảm còn khoảng một nửa. Nếu kích thước ban đầu là `n`, sau `k` bước kích thước còn nhiều nhất khoảng:
+Số lần khai triển nguyên nhỏ nhất thỏa mãn điều kiện là:
 
 \[
-n_k\le\frac{n}{2^k}.
+\boxed{
+L=\left\lceil\log_b\left(\frac{n}{n_0}\right)\right\rceil
+}
 \]
 
-Điều kiện dừng là phạm vi có kích thước không quá `1`:
+Ở đây, \(L\) là số lần đi từ mức gốc xuống mức trường hợp cơ sở, hay số cạnh trên một đường đi từ gốc đến lá trong cây đệ quy cân bằng. Nếu đánh số mức bắt đầu từ \(0\), mức gốc là mức \(0\), còn mức lá là mức \(L\). Vì thế, cây có \(L+1\) mức nếu tính cả mức gốc và mức lá.
+
+Khi \(n_0\) là hằng số, ta thường viết gọn:
 
 \[
-\frac{n}{2^k}\le1
-\quad\Longrightarrow\quad
-k\ge\log_2 n.
+L=\Theta(\log_b n)=\Theta(\log n).
 \]
 
-Vì vậy số bước là `Θ(log n)`. Nếu mỗi bước thực hiện một số phép so sánh và tính chỉ số có chi phí `Θ(1)`, ta có:
+Cơ số của logarit chỉ làm thay đổi một hệ số hằng số, nên không làm thay đổi lớp tăng trưởng tiệm cận.
+
+### Ví dụ: chia đôi đầu vào
+
+Giả sử mỗi lần gọi đệ quy, kích thước giảm từ \(n\) xuống \(n/2\), và trường hợp cơ sở có kích thước \(1\). Chọn \(n=1024=2^{10}\). Ta có:
 
 \[
-T(n)=T(\lfloor n/2\rfloor)+\Theta(1)=\Theta(\log n).
+\frac{1024}{2^k}\le 1
+\iff 2^k\ge 1024
+\iff k\ge 10.
 \]
 
-Phần `floor` xử lý kích thước nguyên không làm thay đổi bậc tiệm cận. Tuy nhiên, khi cần công thức chính xác cho mọi `n`, phải theo dõi phép làm tròn và điều kiện cơ sở cụ thể.
-
-### 3.2. Công thức tổng quát cho tỷ lệ giảm
-
-Nếu kích thước mỗi bước là `αn`, với `0<α<1`, ta có:
+Vậy cần \(L=10\) lần thu nhỏ. Các kích thước lần lượt là:
 
 \[
-n_k=\alpha^k n.
+1024,\ 512,\ 256,\ 128,\ 64,\ 32,\ 16,\ 8,\ 4,\ 2,\ 1.
 \]
 
-Dừng khi `α^k n≤n₀`. Vì `ln α<0`, giải bất đẳng thức cho `k` cho ta:
+Có 10 lần chuyển từ một mức sang mức tiếp theo và 11 mức nếu tính cả mức đầu tiên có kích thước \(1024\) lẫn mức cuối có kích thước \(1\).
 
-\[
-k\ge\frac{\ln(n/n_0)}{\ln(1/\alpha)}.
-\]
+Với kích thước nguyên không phải lũy thừa chính xác của \(b\), thuật toán thường dùng phép chia lấy phần nguyên hoặc làm tròn lên. Khi đó, số mức chính xác phụ thuộc quy tắc làm tròn và điều kiện cơ sở. Tuy nhiên, các quy tắc này thường chỉ làm thay đổi số mức một lượng nhỏ; bậc tăng trưởng vẫn là \(\Theta(\log n)\). Nếu cần số mức chính xác cho một đầu vào cụ thể, hãy lần theo đúng quy tắc cập nhật kích thước của thuật toán thay vì áp dụng máy móc công thức cho mô hình liên tục.
 
-Mẫu số là hằng số dương, nên `k=Θ(log n)`. Việc giảm còn `1/2`, `1/3` hoặc `3/4` đều cho số mức logarit nếu tỷ lệ giảm là hằng số.
+## 4. Công việc tại từng mức
 
-## 4. Truy hồi một nhánh và tổng chi phí qua các mức
+Xác định được số mức vẫn chưa đủ để kết luận thời gian chạy. Ta cần tính công việc của tất cả lời gọi ở mỗi mức.
 
-Xét truy hồi tổng quát:
-
-\[
-T(n)=T(n/b)+f(n),\qquad T(n_0)=\Theta(1),
-\]
-
-với `b>1` cố định. Sau `k` lần khai triển:
-
-\[
-T(n)=T(n/b^k)+\sum_{i=0}^{k-1}f(n/b^i).
-\]
-
-Khi `k≈log_b(n/n₀)`, đối số của truy hồi còn lại chạm cơ sở. Vì vậy:
-
-\[
-T(n)=\Theta(1)+\sum_{i=0}^{k-1}f(n/b^i).
-\]
-
-Ta đã chuyển bài toán giải truy hồi thành bài toán tính tổng chi phí ở các mức. Một số trường hợp thường gặp:
-
-| Chi phí mỗi mức `f(m)` | Tổng qua các mức | Bậc của `T(n)` |
-|---|---|---|
-| `Θ(1)` | Có `Θ(log n)` số hạng hằng | `Θ(log n)` |
-| `Θ(m)` | `n+n/b+n/b²+...` | `Θ(n)` |
-| `Θ(m²)` | `n²+n²/b²+n²/b⁴+...` | `Θ(n²)` |
-| `Θ(log m)` | Tổng logarit giảm dần theo mức | `Θ((log n)²)` |
-
-Ở dòng cuối, với `m=n/b^i`, ta có `log m=log n-i log b`. Cộng trên khoảng `Θ(log n)` mức tạo ra tổng của một cấp số cộng có `Θ(log n)` số hạng, nên tổng là `Θ((log n)^2)`.
-
-### 4.1. Tổng hình học giảm dần
-
-Với `r` là hằng số và `0<r<1`:
-
-\[
-1+r+r^2+\cdots+r^k
-=\frac{1-r^{k+1}}{1-r}=\Theta(1).
-\]
-
-Do đó:
-
-\[
-n+\frac nb+\frac n{b^2}+\cdots
-=n\left(1+\frac1b+\frac1{b^2}+\cdots\right)
-=\Theta(n).
-\]
-
-Đây là lý do truy hồi `T(n)=T(n/b)+cn` có nghiệm `Θ(n)`, dù có `Θ(log n)` mức. Chi phí mức đầu lớn nhất và tổng các mức sau bị chặn bởi một bội hằng số của `n`.
-
-### 4.2. Tổng hình học với chi phí bình phương
-
-Với `f(m)=m²`:
-
-\[
-T(n)=\Theta(1)+n^2+\frac{n^2}{b^2}+\frac{n^2}{b^4}+\cdots.
-\]
-
-Tổng trong ngoặc là cấp số nhân có công bội `1/b²<1`, nên:
-
-\[
-T(n)=\Theta(n^2).
-\]
-
-Chi phí ở mức đầu đã có bậc `n²`, còn toàn bộ các mức sau chỉ cộng thêm một hệ số hằng.
-
-## 5. Truy hồi có nhiều bài toán con
-
-Khi một lời gọi tạo ra nhiều lời gọi con, khai triển phải tính cả số nhánh. Xét:
+Với hệ thức:
 
 \[
 T(n)=aT(n/b)+f(n),
 \]
 
-trong đó `a≥1` là số nguyên cố định biểu thị số bài toán con, còn `b>1` là hằng số chia kích thước. Sau `k` mức:
+ở mức \(i\), bắt đầu từ mức \(0\):
+
+- Có \(a^i\) bài toán con.
+- Mỗi bài toán con có kích thước \(n/b^i\).
+- Mỗi lời gọi thực hiện công việc trực tiếp \(f(n/b^i)\).
+- Tổng công việc trực tiếp của cả mức là \(a^i f(n/b^i)\).
+
+Bảng sau tóm tắt cấu trúc đó:
+
+| Mức \(i\) | Số bài toán con | Kích thước mỗi bài toán | Công việc trực tiếp của mức |
+|---:|---:|---:|---:|
+| \(0\) | \(1\) | \(n\) | \(f(n)\) |
+| \(1\) | \(a\) | \(n/b\) | \(a f(n/b)\) |
+| \(2\) | \(a^2\) | \(n/b^2\) | \(a^2 f(n/b^2)\) |
+| \(i\) | \(a^i\) | \(n/b^i\) | \(a^i f(n/b^i)\) |
+| \(L\) | \(a^L\) | \(n/b^L\le n_0\) | Chi phí trường hợp cơ sở |
+
+Do đó, tổng thời gian có dạng:
 
 \[
-T(n)=a^kT(n/b^k)
-+\sum_{i=0}^{k-1}a^i f(n/b^i).
+T(n)=
+\sum_{i=0}^{L-1}a^i f(n/b^i)
++
+a^L T(n/b^L).
 \]
 
-Số bài toán con ở mức `i` là `a^i`; kích thước mỗi bài toán ở mức đó là `n/b^i`. Vì vậy, tổng chi phí của một mức là số lời gọi nhân với chi phí ngoài đệ quy của một lời gọi.
-
-Điều kiện dừng `n/b^k≤n₀` vẫn cho `k=Θ(log_b n)`. Số lá là:
+Số hạng cuối gộp chi phí của tất cả lời gọi ở mức cơ sở. Nếu mỗi trường hợp cơ sở có chi phí \(\Theta(1)\), chi phí của mức lá là \(\Theta(a^L)\). Với \(n_0\) cố định và \(L=\lceil\log_b(n/n_0)\rceil\), ta có:
 
 \[
-a^k=\Theta\left(n^{\log_b a}\right).
+a^L=\Theta\left(n^{\log_b a}\right).
 \]
 
-Số mức và số lá là hai đại lượng khác nhau: số mức là `Θ(log n)`, còn số lá có thể là đa thức `Θ(n^{log_b a})`.
+Đây là lý do số lượng lời gọi ở mức cuối có thể tăng đáng kể dù độ sâu đệ quy chỉ tăng theo logarit.
 
-### 5.1. Ví dụ: `T(n)=2T(n/2)+1`
+**Cần phân biệt ba đại lượng:**
 
-Ở mức `i` có `2^i` lời gọi, mỗi lời gọi thêm chi phí hằng `1`. Số mức là `log₂ n`, và tổng chi phí ngoài lời gọi ở các mức là:
+- **Độ sâu đệ quy** đo số lần thu nhỏ trên đường đi dài nhất từ lời gọi gốc đến trường hợp cơ sở.
+- **Số lời gọi ở một mức** đo số bài toán con tồn tại tại mức đó.
+- **Tổng thời gian** cộng công việc trực tiếp của mọi lời gọi ở mọi mức, kể cả các trường hợp cơ sở.
+
+Một cây đệ quy có thể chỉ sâu \(\Theta(\log n)\) nhưng chứa \(\Theta(n)\) lời gọi. Độ sâu nhỏ không tự động có nghĩa tổng thời gian nhỏ.
+
+## 5. Ví dụ khai triển hoàn chỉnh
+
+### Ví dụ 1: \(T(n)=2T(n/2)+n\)
+
+Giả sử \(n=2^m\), \(T(1)=\Theta(1)\). Mỗi lời gọi tạo hai bài toán con, mỗi bài toán có kích thước bằng một nửa. Số mức khai triển là:
 
 \[
-1+2+4+\cdots+2^{\log_2 n-1}=n-1.
+L=\log_2 n.
 \]
 
-Ở mức lá có `n` bài toán cơ sở. Nếu mỗi lá tốn chi phí hằng dương, tổng chi phí lá là `Θ(n)`. Do đó:
+Khai triển liên tiếp:
 
 \[
-T(n)=\Theta(n).
+\begin{aligned}
+T(n)
+&=2T(n/2)+n\\
+&=2\left(2T(n/4)+n/2\right)+n\\
+&=4T(n/4)+2n\\
+&=8T(n/8)+3n\\
+&=\cdots\\
+&=2^kT(n/2^k)+kn.
+\end{aligned}
 \]
 
-### 5.2. Ví dụ: `T(n)=2T(n/2)+n`
-
-Ở mức `i` có `2^i` bài toán kích thước `n/2^i`. Mỗi bài toán thực hiện chi phí ngoài đệ quy tỷ lệ với kích thước của nó, nên tổng chi phí mức đó là:
+Đặt \(k=L=\log_2 n\). Khi đó \(n/2^L=1\) và \(2^L=n\):
 
 \[
-2^i\cdot c\frac{n}{2^i}=cn.
+T(n)=nT(1)+n\log_2 n.
 \]
 
-Mỗi mức tốn `Θ(n)` và có `Θ(log n)` mức trước lá. Chi phí lá cũng có tổng `Θ(n)`. Vì vậy:
+Vì \(T(1)=\Theta(1)\):
 
 \[
-T(n)=\Theta(n\log n).
+\boxed{T(n)=\Theta(n\log n)}
 \]
 
-Đây là cách khai triển cây đệ quy để giải truy hồi của Merge Sort.
-
-### 5.3. Tổng quát khi chi phí mỗi lời gọi là lũy thừa
-
-Nếu `f(n)=Θ(n^d)` với `d≥0`, tổng chi phí ngoài đệ quy ở mức `i` là:
+Có thể kiểm tra kết quả bằng chi phí từng mức. Ở mức \(i\), có \(2^i\) lời gọi, mỗi lời gọi xử lý trực tiếp một lượng công việc tỷ lệ với \(n/2^i\). Tổng chi phí mức đó là:
 
 \[
-a^i\left(\frac{n}{b^i}\right)^d
-=n^d\left(\frac{a}{b^d}\right)^i.
+2^i\cdot\frac{n}{2^i}=n.
 \]
 
-Do đó, ta cần xét công bội `r=a/b^d`:
+Mỗi mức tốn \(\Theta(n)\), và có \(\Theta(\log n)\) mức có công việc trực tiếp. Vì vậy, tổng chi phí là \(\Theta(n\log n)\). Chi phí các lá là \(\Theta(n)\), không làm thay đổi kết quả.
 
-| Điều kiện | Tổng chi phí các mức | Nghiệm tổng thể |
-|---|---|---|
-| `a < b^d` | Giảm theo cấp số nhân, bị chặn bởi `Θ(n^d)` | `Θ(n^d)` |
-| `a = b^d` | Mỗi mức có chi phí `Θ(n^d)`, có `Θ(log n)` mức | `Θ(n^d log n)` |
-| `a > b^d` | Tăng theo cấp số nhân về các mức sâu; lá cùng bậc | `Θ(n^{log_b a})` |
+### Ví dụ 2: \(T(n)=T(n/2)+1\)
 
-Bảng này giả sử các bài toán con có kích thước cân bằng theo `n/b`, chi phí cơ sở dương và `f(n)=Θ(n^d)` trên miền đang xét. Đây là một trường hợp quan trọng của phân tích cây đệ quy và định lý Master.
-
-## 6. Xác định số mức khi kích thước giảm theo căn bậc hai
-
-Không phải phép giảm nào cũng tạo ra `Θ(log n)` mức. Xét truy hồi:
+Giả sử \(n=2^m\) và \(T(1)=\Theta(1)\). Mỗi lời gọi chỉ tạo một bài toán con, nên ở mỗi mức chỉ có một lời gọi. Sau \(L=\log_2 n\) lần thu nhỏ:
 
 \[
-T(n)=T(\sqrt n)+1,
+\begin{aligned}
+T(n)
+&=T(n/2)+1\\
+&=T(n/4)+2\\
+&=T(n/8)+3\\
+&=\cdots\\
+&=T(n/2^k)+k.
+\end{aligned}
 \]
 
-với điều kiện dừng khi kích thước không vượt quá một hằng số lớn hơn `1`, chẳng hạn `n≤2`.
+Cho \(k=\log_2 n\):
 
-Sau `k` lần khai triển, kích thước còn:
+\[
+T(n)=T(1)+\log_2 n.
+\]
+
+Suy ra:
+
+\[
+\boxed{T(n)=\Theta(\log n)}
+\]
+
+Ví dụ này có cùng độ sâu với ví dụ 1, nhưng tổng thời gian nhỏ hơn vì mỗi mức chỉ có một lời gọi và mỗi lời gọi thực hiện công việc hằng số.
+
+### Ví dụ 3: \(T(n)=3T(n/2)+n\)
+
+Giả sử \(n=2^m\) và chi phí trường hợp cơ sở là hằng số. Ở mức \(i\), có \(3^i\) bài toán con, mỗi bài toán có kích thước \(n/2^i\). Công việc trực tiếp của mức là:
+
+\[
+3^i\cdot\frac{n}{2^i}
+=n\left(\frac{3}{2}\right)^i.
+\]
+
+Chi phí mỗi mức tăng theo cấp số nhân. Mức cuối có \(L=\log_2 n\) và số lời gọi:
+
+\[
+3^L=3^{\log_2 n}=n^{\log_2 3}.
+\]
+
+Tổng chi phí các mức là một cấp số nhân tăng, nên có cùng bậc với số hạng cuối:
+
+\[
+T(n)=\Theta\left(n\left(\frac{3}{2}\right)^L\right)
+=\boxed{\Theta\left(n^{\log_2 3}\right)}.
+\]
+
+Ví dụ này cho thấy số mức vẫn là \(\Theta(\log n)\), nhưng công việc mỗi mức tăng dần vì số bài toán con tăng nhanh hơn mức giảm kích thước của từng bài toán.
+
+### Ví dụ 4: \(T(n)=T(n-1)+n\)
+
+Không phải mọi hệ thức truy hồi đều chia kích thước cho một hằng số. Ở đây, mỗi lần gọi đệ quy làm kích thước giảm một đơn vị. Với trường hợp cơ sở \(T(1)=\Theta(1)\):
+
+\[
+\begin{aligned}
+T(n)
+&=T(n-1)+n\\
+&=T(n-2)+(n-1)+n\\
+&=\cdots\\
+&=T(1)+2+3+\cdots+n.
+\end{aligned}
+\]
+
+Có \(n-1\) lần khai triển. Tổng các số nguyên từ \(2\) đến \(n\) là:
+
+\[
+\frac{n(n+1)}{2}-1.
+\]
+
+Do đó:
+
+\[
+\boxed{T(n)=\Theta(n^2)}
+\]
+
+Trong hệ thức này, độ sâu đệ quy là \(\Theta(n)\), khác với hệ thức chia đôi có độ sâu \(\Theta(\log n)\).
+
+## 6. Các kiểu thu nhỏ khác và cách tìm số mức
+
+Cách xác định số mức luôn bắt đầu bằng việc viết kích thước sau \(k\) lần gọi rồi giải bất đẳng thức dừng.
+
+### Giảm theo một lượng cố định
+
+Xét:
+
+\[
+T(n)=T(n-d)+g(n),
+\]
+
+trong đó \(d>0\) là hằng số. Sau \(k\) lần thu nhỏ, kích thước còn \(n-kd\). Điều kiện dừng là:
+
+\[
+n-kd\le n_0.
+\]
+
+Suy ra số lần khai triển nhỏ nhất là:
+
+\[
+L=\left\lceil\frac{n-n_0}{d}\right\rceil.
+\]
+
+Vì \(d\) và \(n_0\) là hằng số, \(L=\Theta(n)\). Khi tính thời gian, cần cộng \(g(n)\), \(g(n-d)\), \(g(n-2d)\) và các số hạng tiếp theo; không được chỉ lấy số mức làm kết quả cuối cùng.
+
+### Giảm theo một tỉ lệ tổng quát
+
+Nếu kích thước ở mỗi mức được nhân với một hệ số \(q\), với \(0<q<1\), thì:
+
+\[
+n_k=nq^k.
+\]
+
+Điều kiện dừng \(nq^k\le n_0\) dẫn đến:
+
+\[
+L=
+\left\lceil
+\frac{\ln(n/n_0)}{\ln(1/q)}
+\right\rceil.
+\]
+
+Vì \(q\) cố định, số mức vẫn là \(\Theta(\log n)\). Trường hợp chia cho \(b\) chính là \(q=1/b\).
+
+### Giảm theo căn bậc hai
+
+Xét hệ thức có kích thước bài toán con là \(\sqrt n\), chẳng hạn:
+
+\[
+T(n)=T(\sqrt n)+1.
+\]
+
+Sau một lần gọi, kích thước là \(n^{1/2}\); sau hai lần là \(n^{1/4}\); sau \(k\) lần là:
 
 \[
 n_k=n^{1/2^k}.
 \]
 
-Điều kiện dừng là:
+Giả sử dừng khi \(n_k\le 2\). Ta giải:
 
 \[
-n^{1/2^k}\le2.
+n^{1/2^k}\le 2
+\iff
+\frac{\log_2 n}{2^k}\le 1
+\iff
+2^k\ge\log_2 n.
 \]
 
-Lấy logarit tự nhiên:
+Do đó:
 
 \[
-\frac{\ln n}{2^k}\le\ln2
-\quad\Longrightarrow\quad
-2^k\ge\frac{\ln n}{\ln2}.
+L=\left\lceil\log_2\log_2 n\right\rceil
 \]
 
-Lấy logarit cơ số `2` lần nữa:
+và số mức là \(\Theta(\log\log n)\). Trường hợp này cho thấy không phải mọi thuật toán đệ quy đều có độ sâu tuyến tính hoặc logarit.
+
+### Nhiều nhánh có kích thước không bằng nhau
+
+Một hệ thức như:
 
 \[
-k\ge\log_2\log_2 n.
+T(n)=T(n/3)+T(2n/3)+f(n)
 \]
 
-Vì vậy số mức là `Θ(log log n)`. Mỗi mức thêm chi phí hằng số nên:
+tạo ra các bài toán con có kích thước khác nhau. Các nhánh không nhất thiết chạm trường hợp cơ sở ở cùng một mức. Khi đó, cần xem đường đi sâu nhất để xác định độ sâu đệ quy tối đa. Nếu kích thước lớn nhất sau mỗi bước không vượt quá \(2n/3\), độ sâu tối đa có bậc \(O(\log n)\).
+
+Để tính tổng thời gian, không thể mặc định mọi nút ở cùng một mức có cùng kích thước. Cần cộng chi phí của các nút thực sự xuất hiện, hoặc dùng một cận phù hợp cho tổng chi phí của mức. Công thức \(a^i f(n/b^i)\) ở phần trước áp dụng trực tiếp cho cây có cùng số nhánh và cùng hệ số thu nhỏ ở mỗi mức.
+
+## 7. Quy trình giải một hệ thức bằng khai triển liên tiếp
+
+Khi gặp một hệ thức truy hồi, có thể thực hiện theo trình tự sau:
+
+1. **Xác định trường hợp cơ sở.** Ghi rõ thuật toán dừng khi kích thước nhỏ hơn hoặc bằng ngưỡng nào, và chi phí ở đó là bao nhiêu.
+2. **Viết vài lần khai triển đầu tiên.** Thay lời gọi đệ quy bằng hệ thức của nó. Giữ lại các hệ số để nhận ra quy luật.
+3. **Tổng quát hóa sau \(k\) lần.** Viết kích thước bài toán con, số lời gọi và tổng chi phí trực tiếp đã phát sinh.
+4. **Giải điều kiện dừng.** Tìm giá trị nguyên nhỏ nhất của \(k\) để mọi nhánh cần xét đạt trường hợp cơ sở.
+5. **Thay số mức vào biểu thức.** Tính chi phí ở các mức và chi phí trường hợp cơ sở.
+6. **Rút gọn tổng.** Dùng tổng cấp số cộng, cấp số nhân hoặc một cận tiệm cận phù hợp.
+7. **Kiểm tra ý nghĩa.** Đối chiếu độ sâu, số lời gọi và tổng công việc với cấu trúc thuật toán.
+
+Một phép khai triển đúng phải thỏa cả hai điều kiện: khi thay \(k=1\), công thức tổng quát phải trở lại hệ thức ban đầu; khi chọn \(k=L\), kích thước bài toán con phải thỏa điều kiện cơ sở.
+
+## 8. Những lỗi thường gặp
+
+- **Nhầm số lần khai triển với số mức.** Nếu gốc được đánh số \(0\) và lá được đánh số \(L\), có \(L\) lần chuyển mức nhưng có \(L+1\) mức khi tính cả gốc và lá.
+- **Chỉ đếm một nhánh.** Với \(a\) nhánh ở mỗi lời gọi, mức \(i\) có \(a^i\) bài toán con trong mô hình cây cân bằng.
+- **Cộng chi phí của một lời gọi thay vì cả mức.** Phải nhân chi phí trực tiếp của một nút với số nút ở mức đó.
+- **Bỏ qua trường hợp cơ sở.** Sau khi khai triển, số hạng còn lại chứa tất cả lời gọi ở mức lá. Cần tính chi phí của chúng.
+- **Dừng khi kích thước “gần nhỏ”.** Điều kiện dừng phải xuất phát từ ngưỡng trường hợp cơ sở thực tế của hệ thức.
+- **Áp dụng công thức logarit cho mọi kiểu thu nhỏ.** Giảm một lượng cố định thường tạo độ sâu tuyến tính; giảm theo căn bậc hai có thể tạo độ sâu \(\Theta(\log\log n)\).
+- **Coi số mức là thời gian chạy.** Số mức chỉ cho biết độ sâu. Muốn có thời gian chạy, phải cộng công việc của tất cả lời gọi.
+- **Bỏ qua quy tắc làm tròn.** Với kích thước nguyên, phép chia lấy phần nguyên và phép làm tròn lên có thể làm thay đổi số mức chính xác. Cần nêu rõ mô hình đang dùng.
+
+## 9. Độ sâu đệ quy và bộ nhớ ngăn xếp
+
+Trong một thuật toán đệ quy chạy tuần tự, mỗi lời gọi thường cần một khung ngăn xếp chứa tham số, biến cục bộ và thông tin để tiếp tục sau khi lời gọi con kết thúc. Nếu mỗi khung dùng \(\Theta(1)\) bộ nhớ và các lời gọi được xử lý theo cách đệ quy thông thường, bộ nhớ ngăn xếp thường tỷ lệ với độ sâu lớn nhất.
+
+Ví dụ, với \(T(n)=2T(n/2)+n\), cây đệ quy có \(\Theta(\log n)\) mức. Tổng số nút có thể là \(\Theta(n)\), nhưng một đường đi từ gốc đến lá chỉ có \(\Theta(\log n)\) nút. Vì vậy, ngăn xếp của một quá trình thực thi tuần tự thường cần \(\Theta(\log n)\) khung, nếu mỗi khung có kích thước hằng số. Tổng bộ nhớ của toàn bộ thuật toán còn có thể bao gồm mảng phụ, vùng dữ liệu và bộ nhớ cấp phát bởi các lời gọi.
+
+Với thuật toán có nhiều nhánh, không nên lấy tổng số lời gọi làm độ sâu ngăn xếp. Các nhánh có thể được xử lý lần lượt; khi đó, độ sâu phụ thuộc đường đi đang hoạt động. Nếu các nhánh chạy song song, nhu cầu bộ nhớ và cách lập lịch có thể khác, nên phải phân tích theo mô hình thực thi cụ thể.
+
+## 10. Bài tập tự kiểm tra
+
+### Bài 1
+
+Cho:
 
 \[
-T(n)=\Theta(\log\log n).
+T(n)=T(n/3)+2,\qquad T(1)=\Theta(1),
 \]
 
-Ví dụ này nhấn mạnh rằng phải giải điều kiện dừng từ công thức kích thước sau `k` bước, thay vì mặc định mọi thuật toán đệ quy đều có độ sâu `log n`.
+với \(n=3^m\). Hãy xác định số lần khai triển và bậc tăng trưởng của \(T(n)\).
 
-## 7. Truy hồi có kích thước con không bằng nhau
-
-Một lời gọi có thể tạo các bài toán con kích thước khác nhau. Ví dụ:
+**Lời giải.** Sau \(k\) lần, kích thước còn \(n/3^k\). Dừng khi \(n/3^k=1\), nên \(k=\log_3 n\). Mỗi mức có một lời gọi và chi phí trực tiếp bằng hằng số:
 
 \[
-T(n)=T(n/3)+T(2n/3)+cn.
+T(n)=T(1)+2\log_3 n=\Theta(\log n).
 \]
 
-Ta bỏ qua phép làm tròn để tập trung vào cách phân tích; với các kích thước nguyên dùng `floor` và `ceil` phù hợp, kết quả tiệm cận không đổi.
+### Bài 2
 
-Không thể mô tả mọi nhánh bằng cùng một kích thước `n/b`. Ta có thể phân tích cây đệ quy:
-
-- Nhánh lớn nhất giảm từ `n` xuống `2n/3`, rồi xuống `(2/3)^2n`, ...
-- Độ sâu lớn nhất là `Θ(log n)` vì cần `Θ(log n)` lần nhân với `2/3` để xuống kích thước hằng số.
-- Ở mỗi mức, tổng kích thước các bài toán con không vượt quá tổng kích thước của cha; với truy hồi này, tổng kích thước hai con bằng `n`.
-- Vì chi phí ngoài đệ quy tỷ lệ với kích thước, tổng chi phí của một mức là `O(n)`.
-
-Có `O(log n)` mức và chi phí mỗi mức không vượt quá `O(n)`, nên tổng chi phí các nút trong là `O(n log n)`. Nếu các bài toán con không rỗng và các lá phân hoạch đầu vào, số lá là `O(n)` vì mỗi lá chứa ít nhất một phần tử. Chi phí cơ sở mỗi lá là `O(1)`, nên tổng chi phí lá là `O(n)`. Để có cận dưới, xét các mức `k<log_3(n/n_0)`: ngay cả khi đi theo nhánh nhỏ nhất, kích thước một nút ở mức `k` vẫn lớn hơn `n/3^k>n_0`. Vì vậy, trong `Θ(log n)` mức đầu này chưa có nút nào chạm cơ sở. Các bài toán ở mỗi mức phân hoạch toàn bộ kích thước `n`, nên tổng chi phí tuyến tính ở mức đó là `cn=Θ(n)`. Cộng `Θ(n)` trên `Θ(log n)` mức cho cận dưới `Ω(n log n)`. Do đó:
+Cho:
 
 \[
-T(n)=\Theta(n\log n).
+T(n)=4T(n/2)+n^2,\qquad T(1)=\Theta(1),
 \]
 
-Với cây không cân bằng hơn, không nên chỉ lấy độ sâu nhân với chi phí gốc; cần đánh giá tổng kích thước và chi phí thực tế ở từng mức.
+với \(n=2^m\). Chi phí trực tiếp ở mỗi mức là bao nhiêu?
 
-## 8. Cách tính số mức cho các dạng giảm thường gặp
+**Lời giải.** Mức \(i\) có \(4^i\) bài toán, mỗi bài toán kích thước \(n/2^i\). Vì chi phí trực tiếp của một bài toán là bình phương kích thước, tổng chi phí mức \(i\) là:
 
-| Kích thước sau `k` bước | Điều kiện dừng | Số mức điển hình |
-|---|---|---|
-| `n-kc` | `n-kc≤n₀` | `Θ(n)` nếu `c,n₀` cố định |
-| `n/b^k` | `n/b^k≤n₀` | `Θ(log n)` nếu `b>1` cố định |
-| `α^k n` | `α^k n≤n₀`, `0<α<1` | `Θ(log n)` |
-| `n^{1/2^k}` | `n^{1/2^k}≤n₀`, `n₀>1` cố định | `Θ(log log n)` |
-| `log^{(k)} n` | Logarit lặp đến ngưỡng hằng | `Θ(log* n)` |
+\[
+4^i\left(\frac{n}{2^i}\right)^2=n^2.
+\]
 
-Ở dòng cuối, `log^{(k)} n` biểu thị lấy logarit lặp `k` lần, không phải lũy thừa của logarit. Số lần lấy logarit cần thiết để xuống một hằng số là hàm logarit lặp, thường ký hiệu `log* n` trong một số ngữ cảnh. Đây là tốc độ tăng rất chậm và xuất hiện trong một số thuật toán và cấu trúc dữ liệu chuyên biệt.
+Có \(\log_2 n\) mức khai triển trước khi đến lá. Chi phí các mức là \(\Theta(n^2\log n)\); chi phí lá là \(\Theta(4^{\log_2 n})=\Theta(n^2)\). Vì vậy:
 
-## 9. Các tổng thường gặp sau khi khai triển
+\[
+T(n)=\Theta(n^2\log n).
+\]
 
-Sau khi tìm được số mức, ta thường gặp một trong các dạng tổng sau:
+### Bài 3
 
-| Dạng tổng | Kết quả | Khi xuất hiện |
-|---|---|---|
-| `1+1+...+1` có `k` số hạng | `Θ(k)` | Mỗi mức thêm chi phí hằng |
-| `1+2+...+k` | `Θ(k²)` | Chi phí mức tăng tuyến tính |
-| `1+r+r²+...+r^k`, `0<r<1` | `Θ(1)` | Chi phí giảm theo cấp số nhân |
-| `1+2+4+...+2^k` | `Θ(2^k)` | Số lời gọi tăng gấp đôi mỗi mức |
-| `n+n/b+n/b²+...` | `Θ(n)` | Một nhánh, kích thước giảm theo tỷ lệ |
-| `n+n+...+n` có `Θ(log n)` số hạng | `Θ(n log n)` | Mỗi mức của cây có tổng chi phí tuyến tính |
+Cho:
 
-Việc nhận dạng đúng dạng tổng giúp tránh cộng nhầm chi phí theo số mức hoặc nhầm chi phí một nút với chi phí toàn mức.
+\[
+T(n)=T(n-3)+n,\qquad T(n)=\Theta(1)\text{ khi }n\le 1.
+\]
 
-## 10. Quy trình giải bằng khai triển liên tiếp
+Độ sâu đệ quy có bậc nào?
 
-Khi gặp một hệ thức truy hồi, hãy thực hiện theo thứ tự:
+**Lời giải.** Mỗi lần gọi giảm kích thước ba đơn vị. Số lần cần thiết xấp xỉ \(n/3\), nên độ sâu là \(\Theta(n)\). Tổng thời gian là tổng các số hạng cách nhau ba đơn vị, từ cỡ \(n\) xuống cỡ hằng số; đây là tổng cấp số cộng có \(\Theta(n)\) số hạng và mỗi số hạng có giá trị tối đa \(O(n)\). Do đó, \(T(n)=\Theta(n^2)\).
 
-1. **Xác định miền và cơ sở:** Ghi rõ truy hồi áp dụng khi nào và dừng ở kích thước nào.
-2. **Khai triển vài bước:** Thay `T(n)` bằng biểu thức có `T` ở kích thước nhỏ hơn để nhận ra quy luật.
-3. **Viết sau `k` bước:** Không dừng ở ví dụ vài bước; tìm công thức tổng quát theo `k`.
-4. **Giải điều kiện dừng:** Đặt kích thước còn lại không vượt ngưỡng cơ sở và giải bất đẳng thức theo `k`.
-5. **Thay `k` vào biểu thức:** Xác định số lời gọi, chi phí tích lũy và chi phí tại lá.
-6. **Tính tổng:** Nhận diện tổng số học, tổng hình học hoặc tổng có nhiều nhánh.
-7. **Rút gọn tiệm cận:** Xác định số hạng chi phối và chứng minh cận cần thiết.
-8. **Kiểm tra giả định:** Xem có dùng `n` là lũy thừa của `b`, bỏ `floor/ceil`, hoặc giả định chi phí cơ sở dương không.
+### Bài 4
 
-## 11. Những lỗi thường gặp
+Một hệ thức có \(a\) bài toán con ở mỗi lời gọi, mỗi bài toán có kích thước \(n/b\). Nếu độ sâu là \(\Theta(\log n)\), có thể kết luận tổng thời gian là \(\Theta(\log n)\) không?
 
-- **Không giải điều kiện dừng:** Biết số hạng sau mỗi lần khai triển nhưng không biết cần bao nhiêu mức.
-- **Nhầm giảm một đơn vị với giảm một tỷ lệ:** `n-k` cho số mức tuyến tính, còn `n/b^k` cho số mức logarit.
-- **Quên chi phí từng mức:** Số mức `Θ(log n)` không có nghĩa tổng thời gian luôn là `Θ(log n)`.
-- **Nhầm số mức với số nút:** Cây có thể có độ sâu `Θ(log n)` nhưng số lá là `Θ(n)` hoặc lớn hơn.
-- **Không nhân số lời gọi với chi phí mỗi lời gọi:** Với nhiều nhánh, phải tính toàn bộ chi phí ở một mức.
-- **Cộng tổng hình học sai chiều:** Công bội nhỏ hơn `1` thường bị mức đầu chi phối; công bội lớn hơn `1` thường bị mức cuối chi phối.
-- **Bỏ qua điều kiện cơ sở:** Chi phí lá có thể đóng góp một số hạng quan trọng.
-- **Dùng công thức chia đều cho bài toán con không đều:** Cần xét kích thước từng nhánh và tổng chi phí từng mức.
-- **Coi `floor` và `ceil` luôn có thể bỏ trong mọi phép tính:** Chúng thường không đổi bậc tiệm cận nhưng có thể ảnh hưởng công thức chính xác và điều kiện dừng.
-- **Dùng độ sâu nhân chi phí gốc cho mọi cây:** Chỉ hợp lệ khi đã chứng minh cận chi phí mỗi mức phù hợp.
+**Lời giải.** Không. Độ sâu chỉ cho biết số mức. Tổng thời gian còn phụ thuộc số bài toán ở từng mức và chi phí trực tiếp của mỗi bài toán. Chẳng hạn \(T(n)=2T(n/2)+n\) có độ sâu \(\Theta(\log n)\), nhưng mỗi mức tốn \(\Theta(n)\), nên tổng thời gian là \(\Theta(n\log n)\).
 
-## 12. Kết luận
+## 11. Kết luận về phương pháp
 
-Khai triển liên tiếp biến một hệ thức truy hồi thành biểu thức sau `k` bước, trong đó có phần truy hồi còn lại và tổng chi phí đã tích lũy. Số mức được xác định bằng cách giải điều kiện để kích thước sau `k` lần giảm đi vào miền cơ sở. Giảm một lượng cố định thường tạo `Θ(n)` mức; giảm theo một tỷ lệ cố định tạo `Θ(log n)` mức; giảm theo căn bậc hai có thể chỉ tạo `Θ(log log n)` mức.
+Khai triển liên tiếp biến một hệ thức truy hồi thành biểu thức thể hiện rõ các bài toán con còn lại và công việc đã phát sinh. Điểm quyết định là xác định đúng kích thước sau \(k\) lần thu nhỏ, giải điều kiện dừng để tìm số mức, rồi cộng chi phí của toàn bộ lời gọi ở mỗi mức và trường hợp cơ sở.
 
-Sau khi tìm số mức, cần tính chi phí của từng mức và cộng lại. Với một nhánh, tổng thường là tổng các chi phí theo kích thước giảm dần; với nhiều nhánh, phải tính số lời gọi ở mỗi mức và chi phí mỗi lời gọi. Phân biệt số mức, số nút và tổng công việc là điều kiện để giải truy hồi chính xác và suy ra đúng độ phức tạp của thuật toán.
+Khi phân tích một thuật toán, hãy luôn ghi riêng độ sâu đệ quy, số lời gọi ở mỗi mức và chi phí của mức. Cách ghi này giúp tránh nhầm lẫn giữa chiều cao của cây đệ quy và tổng lượng công việc mà thuật toán thực hiện.
+

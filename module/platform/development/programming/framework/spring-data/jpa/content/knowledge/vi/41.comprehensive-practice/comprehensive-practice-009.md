@@ -32,34 +32,17 @@ Spring Boot cung cấp hai cách thường dùng để kiểm thử Spring Data 
 
 Không nên chọn `@DataJpaTest` chỉ vì nó chạy nhanh nếu test cần bean service hoặc cấu hình không nằm trong test slice. Test slice giới hạn component scan; có thể import bean cần thiết, hoặc chuyển sang `@SpringBootTest` khi cần toàn bộ ứng dụng.
 
-## 2. Dependency và khác biệt phiên bản
+## 2. Dependency và cấu hình cho Spring Boot 3.x + Testcontainers 1.x
 
-Ví dụ bên dưới dùng Spring Boot 4.1.x và Testcontainers 2.0.x. Các phiên bản được quản lý bằng Spring Boot dependency management và Testcontainers BOM. Testcontainers 2.x đổi tên artifact module và package container so với dòng 1.x, vì vậy không trộn tọa độ dependency hoặc import của hai dòng.
+Ví dụ bên dưới dùng **Java 17+, Spring Boot 3.x (3.1+ cho `@ServiceConnection`), Spring Data JPA 3.x và Testcontainers 1.x**. Các phiên bản được quản lý thông qua Spring Boot dependency management BOM.
 
 Ví dụ Maven:
 
 ~~~xml
-<dependencyManagement>
-    <dependencies>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>testcontainers-bom</artifactId>
-            <version>2.0.5</version>
-            <type>pom</type>
-            <scope>import</scope>
-        </dependency>
-    </dependencies>
-</dependencyManagement>
-
 <dependencies>
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-data-jpa</artifactId>
-    </dependency>
-    <dependency>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-data-jpa-test</artifactId>
-        <scope>test</scope>
     </dependency>
     <dependency>
         <groupId>org.springframework.boot</groupId>
@@ -74,17 +57,17 @@ Ví dụ Maven:
 
     <dependency>
         <groupId>org.testcontainers</groupId>
-        <artifactId>testcontainers-junit-jupiter</artifactId>
+        <artifactId>junit-jupiter</artifactId>
         <scope>test</scope>
     </dependency>
     <dependency>
         <groupId>org.testcontainers</groupId>
-        <artifactId>testcontainers-postgresql</artifactId>
+        <artifactId>postgresql</artifactId>
         <scope>test</scope>
     </dependency>
     <dependency>
         <groupId>org.testcontainers</groupId>
-        <artifactId>testcontainers-mysql</artifactId>
+        <artifactId>mysql</artifactId>
         <scope>test</scope>
     </dependency>
 
@@ -101,8 +84,8 @@ Ví dụ Maven:
 
     <!-- Chọn Flyway hoặc Liquibase, không dùng cả hai để quản lý cùng schema. -->
     <dependency>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-flyway</artifactId>
+        <groupId>org.flywaydb</groupId>
+        <artifactId>flyway-core</artifactId>
     </dependency>
     <dependency>
         <groupId>org.flywaydb</groupId>
@@ -115,9 +98,9 @@ Ví dụ Maven:
 </dependencies>
 ~~~
 
-Nếu dự án dùng Liquibase, thay starter Flyway và các Flyway database modules bằng `spring-boot-starter-liquibase`; giữ lại PostgreSQL/MySQL JDBC driver và Testcontainers modules. Đừng khai báo Flyway và Liquibase cùng quản lý một schema.
+Nếu dự án dùng Liquibase, thay các dependency Flyway bằng `org.liquibase:liquibase-core`; giữ lại PostgreSQL/MySQL JDBC driver và Testcontainers modules. Đừng khai báo Flyway và Liquibase cùng quản lý một schema.
 
-Với Spring Boot 3.1 trở lên, `@ServiceConnection` đã có sẵn nhưng package test annotation và dependency Testcontainers phụ thuộc phiên bản. Spring Boot 3.x thường dùng `org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest` và Testcontainers 1.x với artifact `postgresql`, `mysql`, `junit-jupiter`. Spring Boot 4.x và Testcontainers 2.x dùng các module test starter và package mới như trong ví dụ. Hãy dùng BOM và tài liệu đúng major version của dự án.
+Với Spring Boot 3.1 trở lên, `@ServiceConnection` có sẵn trong `spring-boot-testcontainers`, `@DataJpaTest` nằm ở `org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest`, và Testcontainers 1.x dùng các artifact `junit-jupiter`, `postgresql`, `mysql` với class container trong package `org.testcontainers.containers`. Nếu ứng dụng chỉ triển khai một engine (ví dụ chỉ PostgreSQL), chỉ giữ dependency driver, module Flyway và module Testcontainers tương ứng.
 
 ## 3. Khởi chạy PostgreSQL hoặc MySQL container
 
@@ -131,15 +114,15 @@ Spring Boot có thể quản lý container như một Spring bean. Cách này ph
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
-import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.containers.PostgreSQLContainer;
 
 @TestConfiguration(proxyBeanMethods = false)
 class PostgresContainerConfiguration {
 
     @Bean
     @ServiceConnection
-    PostgreSQLContainer postgresContainer() {
-        return new PostgreSQLContainer("postgres:16.6-alpine")
+    PostgreSQLContainer<?> postgresContainer() {
+        return new PostgreSQLContainer<>("postgres:16.6-alpine")
                 .withDatabaseName("jpa_test")
                 .withUsername("test_user")
                 .withPassword("test_password");
@@ -155,15 +138,15 @@ Khi cần kiểm thử MySQL, dùng một cấu hình riêng và import vào tes
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
-import org.testcontainers.mysql.MySQLContainer;
+import org.testcontainers.containers.MySQLContainer;
 
 @TestConfiguration(proxyBeanMethods = false)
 class MySqlContainerConfiguration {
 
     @Bean
     @ServiceConnection
-    MySQLContainer mysqlContainer() {
-        return new MySQLContainer("mysql:8.4")
+    MySQLContainer<?> mysqlContainer() {
+        return new MySQLContainer<>("mysql:8.4")
                 .withDatabaseName("jpa_test")
                 .withUsername("test_user")
                 .withPassword("test_password");
@@ -178,8 +161,8 @@ Pin image version gần với production, ví dụ PostgreSQL 16.x hoặc MySQL 
 ### Gắn container vào @DataJpaTest
 
 ~~~java
-import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
-import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -202,8 +185,8 @@ class AccountRepositoryPostgresTest {
 
 ~~~java
 @Container
-static final PostgreSQLContainer postgres =
-        new PostgreSQLContainer("postgres:16.6-alpine");
+static final PostgreSQLContainer<?> postgres =
+        new PostgreSQLContainer<>("postgres:16.6-alpine");
 
 @DynamicPropertySource
 static void datasourceProperties(DynamicPropertyRegistry registry) {

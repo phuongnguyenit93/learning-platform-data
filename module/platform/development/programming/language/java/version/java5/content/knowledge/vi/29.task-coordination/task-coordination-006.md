@@ -1,326 +1,407 @@
 # BrokenBarrierException, ngắt luồng và hết hạn chờ
 
-## 1. Một bên không qua được rào thì cả lượt phải dừng
+`CyclicBarrier` phối hợp một nhóm thread theo từng phase: mỗi thread hoàn tất phần việc của mình rồi gọi `await()`, và cả nhóm chỉ đi tiếp khi đủ số party đã đến barrier. Nếu một party bị interrupt, hết thời hạn chờ hoặc barrier action thất bại, phase hiện tại không thể hoàn tất bình thường. Barrier chuyển sang trạng thái **broken**; thread gây ra sự cố nhận exception tương ứng, còn các thread đang chờ khác nhận `BrokenBarrierException`.
 
-`CyclicBarrier` phối hợp một nhóm có số bên tham gia cố định. Mỗi bên làm phần việc của một giai đoạn rồi gọi `await()`. Khi đủ số bên đến rào, lượt đồng bộ hoàn tất và các bên có thể đi tiếp.
+Hiểu đúng ba kết quả `InterruptedException`, `TimeoutException` và `BrokenBarrierException` giúp tránh việc một nhóm worker tiếp tục xử lý như thể mọi dữ liệu của phase đã sẵn sàng. Bài thuộc chương **Phối hợp tác vụ** của module `JAVA_VERSION_JAVA5`, tập trung vào `CyclicBarrier` và các API phối hợp thread vẫn còn dùng trong Java hiện đại.
 
-Vấn đề xuất hiện khi một bên không thể tiếp tục đợi: bị ngắt, hết thời gian chờ hoặc thao tác tổng hợp tại rào thất bại. Nếu các bên còn lại vẫn coi giai đoạn đã hoàn tất, chúng có thể sử dụng dữ liệu chưa đủ.
+## 1. `CyclicBarrier` phối hợp một phase như thế nào?
 
-Vì vậy, barrier có cơ chế hỏng cả lượt: một sự cố trong việc đồng bộ có thể làm các bên khác rời rào bằng `BrokenBarrierException`.
-
-Cần phân biệt hai loại thông tin:
-
-- **Lỗi tại bên gây sự cố**, chẳng hạn `InterruptedException` hoặc `TimeoutException`.
-- **Thông báo lượt đồng bộ không còn hợp lệ** ở các bên khác: `BrokenBarrierException`.
-
-Các API này có từ Java 5 và vẫn áp dụng trong Java hiện đại. Bài dùng ví dụ Java 17 trở lên, không dùng ngủ để đoán một luồng đã kịp đến rào hay chưa.
-
-## 2. Trạng thái bình thường và trạng thái broken
-
-Một barrier có thể trải qua nhiều lượt bình thường:
-
-```text
-Lượt 1: đủ bên → tất cả qua rào
-Lượt 2: đủ bên → tất cả qua rào
-Lượt 3: ...
-```
-
-Khi một lượt bị phá vỡ:
-
-```text
-Một bên không tiếp tục chờ được
-             ↓
-Lượt hiện tại bị hỏng
-             ↓
-Các bên đang đợi rời rào bất thường
-             ↓
-Các await mới trên barrier đang hỏng cũng thất bại
-```
-
-Barrier không tự trở lại hoạt động chỉ vì số bên bị thiếu cuối cùng đã tới. Có thể kiểm tra trạng thái bằng `isBroken()`, nhưng kiểm tra trước không loại bỏ khả năng sự cố xảy ra ngay sau đó:
+Một barrier được tạo với số party cố định. Mỗi party phải gọi `await()` một lần trong phase hiện tại. Khi party cuối cùng đến, barrier được mở và các thread đang chờ được tiếp tục.
 
 ```java
-// Không thay được việc xử lý ngoại lệ từ await.
-if (!barrier.isBroken()) {
+int parties = 3;
+CyclicBarrier barrier = new CyclicBarrier(parties);
+```
+
+Mô hình:
+
+```text
+Phase N
+
+Worker A ---- hoàn tất phần A ---- await() --+
+Worker B ---- hoàn tất phần B ---- await() --+--> đủ 3 party
+Worker C ---- hoàn tất phần C ---- await() --+        |
+                                                      v
+                                                mở barrier
+                                                      |
+                                                      v
+Phase N + 1: cả nhóm tiếp tục
+```
+
+`CyclicBarrier` có thể tái sử dụng cho phase tiếp theo. Sau khi một generation được mở thành công, barrier trở về trạng thái sẵn sàng cho nhóm gọi `await()` tiếp theo.
+
+## 2. Ba loại kết quả khi chờ barrier
+
+Hai overload thường dùng:
+
+```java
+int await() throws InterruptedException, BrokenBarrierException;
+
+int await(long timeout, TimeUnit unit)
+    throws InterruptedException, BrokenBarrierException, TimeoutException;
+```
+
+| Kết quả | Ý nghĩa |
+| --- | --- |
+| Trả về bình thường | Đủ party đến và barrier mở thành công |
+| `InterruptedException` | Thread hiện tại bị interrupt trong lúc chờ |
+| `TimeoutException` | Thread hiện tại hết thời hạn chờ trước khi barrier mở |
+| `BrokenBarrierException` | Barrier đã bị phá vỡ bởi sự cố ở phase hiện tại hoặc đã ở trạng thái broken từ trước |
+
+`BrokenBarrierException` không có nghĩa nhất thiết thread hiện tại bị interrupt hoặc chính nó hết timeout. Một party khác có thể đã gây ra sự cố khiến toàn bộ phase bị hủy.
+
+## 3. Barrier chuyển sang trạng thái broken khi nào?
+
+Với `CyclicBarrier`, các tình huống chính làm barrier bị broken gồm:
+
+1. Một thread đang chờ bị interrupt.
+2. Một thread chờ có timeout và hết thời hạn trước khi barrier mở.
+3. Barrier action ném exception hoặc error khi party cuối cùng đến.
+4. Một thread gọi `reset()` trong khi các party khác đang chờ; các waiter của generation cũ được giải phóng với `BrokenBarrierException`.
+
+Khi barrier đã broken, những thread khác gọi `await()` trong generation đó cũng nhận `BrokenBarrierException`. Không thể coi một vài thread đã trở về bình thường là đủ để tiếp tục phase nếu phase đã bị phá vỡ.
+
+## 4. Thread bị interrupt khi đang chờ
+
+Nếu một thread đang ở trong `await()` và bị interrupt:
+
+- Thread đó nhận `InterruptedException`.
+- Cờ interrupt của thread bị xóa khi exception được ném.
+- Barrier chuyển sang trạng thái broken.
+- Các party khác đang chờ barrier nhận `BrokenBarrierException`.
+
+Ví dụ:
+
+```java
+try {
     barrier.await();
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+    return;
+} catch (BrokenBarrierException e) {
+    handleAbortedPhase(e);
+    return;
 }
 ```
 
-Đây là đoạn minh họa trong phương thức đã xử lý hoặc khai báo ngoại lệ. Lần kiểm tra chỉ phản ánh một thời điểm; `await` vẫn có thể thất bại.
+Trong ví dụ, thread không thể tiếp tục phase sau khi bị interrupt. Nó khôi phục cờ interrupt trước khi kết thúc vì đã bắt exception và không truyền nó tiếp cho caller.
 
-Tính tái sử dụng sau một lượt thành công khác với việc phục hồi sau một lượt hỏng.
+Nếu phương thức hiện tại có thể khai báo `throws InterruptedException`, thường nên truyền exception lên để tầng quản lý vòng đời quyết định dừng hoặc hủy các task liên quan. Không bắt rồi bỏ qua interrupt và tiếp tục gọi `await()` như không có gì xảy ra.
 
-## 3. Ngoại lệ nào đến với bên nào?
+## 5. Phân biệt `InterruptedException` và `BrokenBarrierException`
 
-| Sự kiện trong lượt hiện tại | Bên gặp trực tiếp | Những bên khác đang chờ |
+Hai exception thể hiện hai góc nhìn khác nhau:
+
+| Thread nhận exception | Exception | Diễn giải |
 | --- | --- | --- |
-| Một bên bị ngắt khi đang đợi hoặc mang cờ ngắt khi vào một lượt còn lành | Thường nhận `InterruptedException` | Nhận `BrokenBarrierException`, trừ khi đồng thời gặp ngắt riêng |
-| Một lần `await(timeout, unit)` thực sự hết hạn trước khi lượt hoàn tất | Bên hết hạn nhận `TimeoutException` | Nhận `BrokenBarrierException` |
-| Barrier action ném ngoại lệ | Bên đến cuối chạy action nhận ngoại lệ đó | Nhận `BrokenBarrierException` |
-| Có `reset()` khi các bên đang chờ | Những bên đang chờ bị đưa ra bằng `BrokenBarrierException` | Cùng bị kết thúc lượt cũ |
-| Gọi `await` trên barrier đang broken | Bên gọi nhận `BrokenBarrierException` | Không có lượt thành công để đi tiếp |
+| Party bị interrupt khi đang chờ | `InterruptedException` | Chính thread này nhận tín hiệu hủy trong lúc chờ |
+| Party khác đang chờ | `BrokenBarrierException` | Barrier bị phá vỡ do party khác bị interrupt |
+| Party hết timeout | `TimeoutException` | Chính thread này đã hết ngân sách chờ |
+| Party khác đang chờ | `BrokenBarrierException` | Barrier bị phá vỡ do party khác timeout |
+| Party chờ ở barrier đã broken | `BrokenBarrierException` | Generation hiện tại không thể mở bình thường |
 
-Bảng mô tả các trường hợp không có tranh đua phức tạp tại ranh giới kết thúc lượt. Nếu nhiều sự kiện xảy ra gần nhau, không nên gán cứng một ngoại lệ duy nhất cho mọi lịch thực thi.
+Không nên chỉ bắt `BrokenBarrierException` rồi tự động retry `await()` trên cùng barrier. Nếu barrier vẫn broken, lần chờ tiếp theo cũng thất bại. Trước khi thử lại, cần có quyết định phục hồi ở cấp phase hoặc tạo/reset barrier đúng thời điểm.
 
-`BrokenBarrierException` không tự cho biết tác vụ nào gây lỗi và không tự mang ngoại lệ nghiệp vụ gốc của tác vụ khác. Nếu cần chẩn đoán nguyên nhân đầu tiên, lưu nó qua một kênh an toàn giữa các luồng hoặc thu nhận kết quả tác vụ bằng `Future`.
+## 6. Hết thời hạn chờ với `await(timeout, unit)`
 
-## 4. Ngắt luồng không phải “cứu” riêng một người đợi
-
-Một luồng có thể bị ngắt trong `await()`, hoặc đã có cờ ngắt khi đi vào lời gọi. Khi thao tác chờ báo `InterruptedException`, trạng thái ngắt được xóa theo hợp đồng; tầng xử lý thường truyền ngoại lệ lên hoặc khôi phục cờ rồi kết thúc phần việc hiện tại.
-
-Mẫu cho một tác vụ:
-
-```java
-// Mã minh họa bên trong Runnable hoặc một phương thức void.
-try {
-    barrier.await();
-} catch (InterruptedException e) {
-    Thread.currentThread().interrupt();
-    return;
-} catch (BrokenBarrierException e) {
-    return;
-}
-continueWithNextPhase();
-```
-
-`continueWithNextPhase` đại diện cho phần việc chỉ được làm sau khi đồng bộ thành công.
-
-Không viết một `catch` chung rồi tiếp tục xử lý giai đoạn kế tiếp. Cũng không tự khôi phục cờ ngắt chỉ vì bắt được `BrokenBarrierException`: thông báo đó không có nghĩa chính luồng hiện tại bị ngắt.
-
-Có một chi tiết ở ranh giới tranh đua: nếu lượt đã hoàn tất trước khi yêu cầu ngắt được xử lý, luồng có thể đi qua rào thành công mà vẫn mang cờ ngắt. Vì vậy, phát biểu “gọi interrupt lúc nào cũng phá barrier” là quá mạnh. Bài không dựa vào cuộc đua đó; ví dụ bên dưới tạo trường hợp ngắt trước khi gọi `await` trên barrier còn lành.
-
-## 5. Hết hạn chờ là ngoại lệ, không phải giá trị false
-
-Khác với một số API chờ khác, `CyclicBarrier.await(timeout, unit)` trả chỉ số đến rào khi thành công; khi thực sự hết thời gian chờ, nó ném `TimeoutException`.
+Khi dùng overload timed, mỗi party có thể đặt ngân sách chờ:
 
 ```java
 try {
-    int arrivalIndex = barrier.await(2, TimeUnit.SECONDS);
-    // Chỉ tại đây mới được coi lượt đồng bộ là thành công.
+    barrier.await(2, TimeUnit.SECONDS);
 } catch (TimeoutException e) {
-    // Dừng hoặc báo thất bại của lượt.
+    handlePhaseTimeout();
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Dừng phần việc phụ thuộc vào lượt này.
+    return;
 } catch (BrokenBarrierException e) {
-    // Một bên khác hoặc cơ chế điều phối đã làm lượt hỏng.
+    handleAbortedPhase(e);
 }
 ```
 
-Đây là đoạn xử lý minh họa; không đặt bước xử lý giai đoạn tiếp theo vô điều kiện ở sau toàn bộ `try/catch`.
+Nếu thread hết thời hạn khi vẫn đang chờ, nó nhận `TimeoutException` và barrier bị broken. Các thread còn chờ khác nhận `BrokenBarrierException`.
 
-Thời gian chờ thuộc từng lời gọi, không phải một bộ hẹn giờ toàn cục dùng chung cho cả nhóm. Một bên có thể đang dùng `await()` không giới hạn mà vẫn bị đưa ra bằng `BrokenBarrierException` khi bên khác hết hạn.
+Timeout của `await(timeout, unit)` chỉ giới hạn thời gian chờ tại barrier. Nó không bao gồm thời gian thread thực hiện phần tính toán trước khi gọi `await()`, và cũng không giới hạn thời gian xử lý phase sau khi barrier mở.
 
-Hết hạn không tự dừng những phép tính khác còn đang chạy ngoài barrier, không hoàn tác dữ liệu chúng đã ghi và không hủy mọi tác vụ liên quan. Ứng dụng cần chính sách hủy hoặc dừng hợp tác cho cả nhóm.
+Nếu yêu cầu là toàn bộ phase phải hoàn tất trước một deadline, cần tính deadline chung ở cấp phase và phân bổ ngân sách thời gian cho từng bước. Không cộng timeout mới không giới hạn ở mỗi lần retry.
 
-Giá trị thời gian chờ bằng không cho phép thử mà không đợi thêm. Nếu chưa đủ bên, lời gọi có thể hết hạn và phá lượt; nếu chính bên gọi là bên cuối cùng đến một lượt hợp lệ thì vẫn có thể thành công. Ví dụ sau cố ý để thiếu một bên nên không phụ thuộc vào sự khác biệt này.
+## 7. Ví dụ ba worker có timeout
 
-## 6. Ví dụ chạy được: nguyên nhân cục bộ và ảnh hưởng đến bên khác
-
-Chương trình tạo barrier cần ba bên nhưng mỗi tình huống chỉ có hai bên xuất hiện. Điều đó bảo đảm không tình huống nào vô tình vượt rào thành công trước khi tạo lỗi.
-
-Lưu thành `BarrierFailureDemo.java`:
+Ví dụ sau dùng ba task cùng tính toán một phần dữ liệu rồi chờ tại barrier:
 
 ```java
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-public class BarrierFailureDemo {
-    private static Thread peer(
-            CyclicBarrier barrier,
-            String[] outcome) {
-        return new Thread(() -> {
-            try {
-                barrier.await();
-                outcome[0] = "passed";
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                outcome[0] = "InterruptedException";
-            } catch (BrokenBarrierException e) {
-                outcome[0] = "BrokenBarrierException";
-            }
-        });
-    }
+public class BarrierPhase {
+    public static void main(String[] args) {
+        int parties = 3;
+        CyclicBarrier barrier = new CyclicBarrier(parties);
+        ExecutorService pool = Executors.newFixedThreadPool(parties);
 
-    private static void timeoutCase() throws Exception {
-        CyclicBarrier barrier = new CyclicBarrier(3);
-        String[] peerOutcome = new String[1];
-        Thread other = peer(barrier, peerOutcome);
-        other.start();
+        for (int i = 0; i < parties; i++) {
+            final int workerId = i;
+            pool.submit(() -> {
+                try {
+                    preparePartition(workerId);
+                    int arrivalIndex =
+                        barrier.await(5, TimeUnit.SECONDS);
 
-        String cause;
-        try {
-            barrier.await(0, TimeUnit.NANOSECONDS);
-            cause = "passed";
-        } catch (TimeoutException e) {
-            cause = "TimeoutException";
+                    if (arrivalIndex == 0) {
+                        System.out.println("Tất cả partition đã sẵn sàng");
+                    }
+
+                    processNextPhase(workerId);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    System.out.println("Worker bị interrupt: " + workerId);
+                } catch (TimeoutException e) {
+                    System.out.println("Worker timeout: " + workerId);
+                } catch (BrokenBarrierException e) {
+                    System.out.println("Phase bị hủy: " + workerId);
+                } finally {
+                    // Cleanup tài nguyên riêng của worker nếu cần.
+                }
+            });
         }
 
-        other.join();
-        System.out.println("timeout.cause=" + cause);
-        System.out.println("timeout.peer=" + peerOutcome[0]);
-        System.out.println("timeout.broken=" + barrier.isBroken());
+        pool.shutdown();
     }
 
-    private static void interruptCase() throws InterruptedException {
-        CyclicBarrier barrier = new CyclicBarrier(3);
-        String[] peerOutcome = new String[1];
-        String[] cause = new String[1];
-        boolean[] restored = new boolean[1];
-
-        Thread other = peer(barrier, peerOutcome);
-        Thread interrupted = new Thread(() -> {
-            Thread.currentThread().interrupt();
-            try {
-                barrier.await();
-                cause[0] = "passed";
-            } catch (InterruptedException e) {
-                cause[0] = "InterruptedException";
-                Thread.currentThread().interrupt();
-                restored[0] = Thread.currentThread().isInterrupted();
-            } catch (BrokenBarrierException e) {
-                cause[0] = "BrokenBarrierException";
-            }
-        });
-
-        other.start();
-        interrupted.start();
-        interrupted.join();
-        other.join();
-
-        System.out.println("interrupt.cause=" + cause[0]);
-        System.out.println("interrupt.peer=" + peerOutcome[0]);
-        System.out.println("interrupt.restored=" + restored[0]);
-        System.out.println("interrupt.broken=" + barrier.isBroken());
+    private static void preparePartition(int workerId) {
+        // Đọc hoặc tính dữ liệu riêng cho partition.
     }
 
-    public static void main(String[] args) throws Exception {
-        timeoutCase();
-        interruptCase();
+    private static void processNextPhase(int workerId) {
+        // Chỉ chạy sau khi barrier mở thành công.
     }
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Pool có ít nhất `parties` worker để cả ba task có cơ hội chạy đồng thời. Nếu pool nhỏ hơn số party, một số task có thể nằm trong executor queue trong khi các worker đang chạy bị block tại barrier; khi đó barrier không bao giờ nhận đủ party.
 
-```shell
-javac --release 17 BarrierFailureDemo.java
-java BarrierFailureDemo
-```
+Ví dụ minh họa xử lý exception tại từng worker. Ứng dụng thật cần có một nơi tổng hợp kết quả phase và quyết định hủy, retry hoặc báo lỗi cho caller; log riêng lẻ không đủ để xác định toàn bộ phase thành công.
 
-Stdout khi chương trình không bị can thiệp bằng ngắt từ bên ngoài:
+## 8. Arrival index trả về từ `await()`
 
-```text
-timeout.cause=TimeoutException
-timeout.peer=BrokenBarrierException
-timeout.broken=true
-interrupt.cause=InterruptedException
-interrupt.peer=BrokenBarrierException
-interrupt.restored=true
-interrupt.broken=true
-```
+`await()` trả về một arrival index:
 
-Trong mỗi tình huống, luồng còn lại có thể đã vào đợi hoặc đến sau khi barrier đã hỏng. Cả hai lịch đều cho nó `BrokenBarrierException`; ví dụ không cần quan sát trạng thái luồng để ép nó đã chờ.
+- Party đến đầu tiên nhận index lớn nhất, `parties - 1`.
+- Party đến cuối cùng nhận index `0`.
 
-Lời gọi `join()` cho phép luồng chính đọc các ô kết quả mà từng luồng đã ghi. Các dòng chỉ được in sau khi các luồng tương ứng kết thúc nên stdout không phụ thuộc thứ tự in giữa các luồng.
-
-Đây là minh chứng về phân loại kết quả lỗi, không phải mẫu quản lý vòng đời hoàn chỉnh cho một dịch vụ. Ứng dụng thực tế còn phải xử lý lỗi khởi chạy, hủy nhóm và thu hồi tài nguyên.
-
-## 7. Barrier action thất bại cũng phá lượt
-
-Khi cấu hình action, bên đến cuối cùng chạy nó trước khi các bên được cho qua. Ví dụ minh họa:
+Ví dụ:
 
 ```java
-CyclicBarrier barrier = new CyclicBarrier(2, () -> {
-    throw new IllegalStateException("Cannot merge partial results");
+int index = barrier.await();
+if (index == 0) {
+    // Party cuối cùng đến barrier.
+}
+```
+
+Điều này hữu ích nếu muốn chọn một party thực hiện công việc hậu barrier. Tuy nhiên, nếu công việc đó là một bước phối hợp chung của phase, barrier action thường diễn đạt ý định rõ hơn.
+
+Không nhầm arrival index với thứ tự worker hoàn tất phase sau barrier. Sau khi barrier mở, lịch CPU quyết định thread nào thực sự tiếp tục trước.
+
+## 9. Barrier action và lỗi trong action
+
+Có thể truyền một `Runnable` làm barrier action:
+
+```java
+CyclicBarrier barrier = new CyclicBarrier(3, () -> {
+    mergePhaseResults();
 });
 ```
 
-Khi đủ hai bên:
+Barrier action được thực thi bởi party cuối cùng đến barrier, trước khi các party đang chờ được giải phóng. Đây là vị trí phù hợp cho bước tổng hợp ngắn mà mọi party đều cần chờ.
 
-- Bên chạy action nhận `IllegalStateException` từ action.
-- Bên đang đợi nhận `BrokenBarrierException`.
-- Barrier ở trạng thái broken.
+Nếu barrier action ném exception hoặc error:
 
-Chỉ bắt `InterruptedException` và `BrokenBarrierException` không tự thu nhận ngoại lệ runtime phát sinh trong action ở bên cuối. Cần đặt chính sách báo lỗi tại ranh giới tác vụ hoặc dùng cơ chế thu nhận kết quả phù hợp.
+- Party đang thực thi action nhận exception/error đó.
+- Barrier bị broken.
+- Các party còn chờ nhận `BrokenBarrierException`.
 
-Không tiếp tục dùng kết quả tổng hợp nếu action thất bại giữa chừng. Barrier không hoàn tác những thay đổi action đã thực hiện trước khi ném ngoại lệ.
+Giữ barrier action ngắn, có thể dự đoán và không thực hiện I/O chậm. Nếu action phụ thuộc tài nguyên bên ngoài hoặc có thể thất bại, hãy xác định rõ cách báo lỗi cho toàn bộ phase. Đừng để một action ném lỗi ngoài dự kiến rồi các worker khác tiếp tục dùng dữ liệu chưa được tổng hợp.
 
-Một tác vụ ném ngoại lệ **trước khi gọi await** là tình huống khác: barrier không tự nhận biết rằng bên đó đã bỏ cuộc. Những bên đã đợi có thể chờ mãi nếu không có giới hạn thời gian, yêu cầu hủy hoặc điều phối riêng.
+## 10. `isBroken()`, `getNumberWaiting()` và `reset()`
 
-## 8. reset không phải lệnh thử lại an toàn cho mọi luồng
+Một số method hữu ích để quan sát và quản lý barrier:
 
-`reset()` đưa barrier về trạng thái ban đầu; các bên đang chờ của lượt cũ nhận `BrokenBarrierException`.
+| Method | Ý nghĩa |
+| --- | --- |
+| `isBroken()` | Kiểm tra barrier hiện đang broken hay không |
+| `getNumberWaiting()` | Ước lượng số party đang chờ tại barrier |
+| `getParties()` | Số party cần cho mỗi generation |
+| `reset()` | Đưa barrier về trạng thái ban đầu cho generation mới |
 
-Nhưng tự gọi reset trong từng khối catch có thể tạo thêm cuộc đua:
+`getNumberWaiting()` chỉ là ảnh chụp tại thời điểm gọi. Số waiter có thể thay đổi ngay sau đó; không dùng giá trị này làm điều kiện đồng bộ hoặc bằng chứng phase chắc chắn sắp mở.
 
-```text
-A phát hiện lỗi → reset
-B vẫn xử lý lượt cũ
-C đi vào lượt mới
-B reset lần nữa → phá luôn lượt C đang đợi
+`isBroken()` hữu ích cho chẩn đoán và luồng điều phối phục hồi, nhưng không thay thế việc xử lý exception ở mỗi party. Một thread có thể quan sát trạng thái trước khi thread khác làm barrier broken.
+
+## 11. `reset()` không cứu generation đang chờ
+
+`reset()` đưa barrier về trạng thái ban đầu. Nếu có thread đang chờ ở generation cũ, các thread đó được giải phóng với `BrokenBarrierException`. Những lần `await()` tiếp theo có thể tham gia generation mới.
+
+Ví dụ:
+
+```java
+if (barrier.isBroken()) {
+    barrier.reset();
+}
 ```
 
-Đừng viết vòng lặp “hỏng thì reset rồi await lại” độc lập ở từng bên. Các tác vụ có thể đang ở các giai đoạn dữ liệu khác nhau mà cùng đếm vào một lượt mới.
+Đoạn này chỉ minh họa thao tác; trong ứng dụng nhiều worker, không nên để từng worker tự ý gọi `reset()` khi phát hiện exception. Nhiều thread có thể cùng reset hoặc reset đúng lúc một nhóm khác đang tham gia barrier.
 
-Quy trình phục hồi cần một bên điều phối:
+Một quy trình phục hồi có kiểm soát nên:
 
-1. Đánh dấu lượt hoặc toàn bộ lần chạy hiện tại là thất bại.
-2. Yêu cầu các bên cũ dừng và thu nhận kết quả/lỗi.
-3. Bảo đảm nhóm cũ không còn gọi vào barrier đang được phục hồi.
-4. Chọn dữ liệu bắt đầu lại và cách xử lý tác dụng phụ của lượt thất bại.
-5. Cho nhóm mới tham gia một barrier mới hoặc một barrier đã reset theo giao thức thống nhất.
+1. Đánh dấu phase hiện tại thất bại.
+2. Ngừng hoặc hủy các task còn liên quan đến generation cũ.
+3. Thu nhận kết quả lỗi và dọn tài nguyên của phase.
+4. Chỉ reset hoặc tạo barrier mới khi coordinator xác nhận nhóm cũ đã được xử lý.
+5. Khởi chạy lại một generation mới với đủ party.
 
-Tạo barrier mới thường giúp tách vòng đời rõ ràng hơn. Số bên của `CyclicBarrier` là cố định; reset không thay nó thành một nhóm có số bên mới.
+Nếu vòng đời barrier phức tạp, tạo một `CyclicBarrier` mới cho phase/retry mới thường dễ kiểm soát hơn việc reset một barrier vẫn có worker cũ đang chạy.
 
-## 9. Dữ liệu và tính đúng sau lần await thất bại
+## 12. Một party không bao giờ đến barrier
 
-Không coi `catch (BrokenBarrierException)` là đường hoàn tất thành công của giai đoạn.
+Nếu barrier cần ba party nhưng chỉ hai task được submit, hai task có thể chờ mãi ở `await()` nếu không có timeout:
 
-Khi `await` thành công, barrier có hợp đồng phối hợp và công bố dữ liệu của các bên theo ranh giới lượt. Khi một bên đi ra bằng lỗi, không được dựa vào đó để khẳng định:
+```text
+Barrier cần 3 party
 
-- Đã có đủ mọi phần kết quả.
-- Action đã hoàn tất thành công.
-- Mọi bên đều chuẩn bị xong cho giai đoạn kế tiếp.
-- Dữ liệu của lượt thất bại tạo thành một ảnh chụp hợp lệ.
+Worker A ---- await() ---- chờ
+Worker B ---- await() ---- chờ
+Worker C ---- không được submit
 
-Nếu cần xem dữ liệu để chẩn đoán sau lỗi, dùng giao thức công bố khác phù hợp, chẳng hạn chờ tác vụ kết thúc bằng `join`/`Future.get`, hoặc lưu trạng thái lỗi bằng cấu trúc an toàn giữa các luồng.
+Không đủ party => barrier không mở
+```
 
-Barrier cũng không thay thế khóa cho mọi dữ liệu dùng chung. Những phép ghi tranh chấp trước khi đến rào vẫn cần tổ chức đúng; barrier không sửa những cập nhật đã bị mất.
+Nguyên nhân thường gặp:
 
-## 10. Những lỗi thiết kế thường gặp
+- Một task không được submit do lỗi trước đó.
+- Một task kết thúc sớm mà không tham gia barrier.
+- Executor không có đủ worker để chạy đồng thời các task.
+- Một task bị block ở tài nguyên khác trước khi đến barrier.
+- Một nhánh logic gọi `await()` ít lần hơn các nhánh khác.
 
-- **Nuốt ngoại lệ rồi sang giai đoạn sau:** dữ liệu từng bên có thể không cùng lượt.
-- **Coi BrokenBarrierException là nguyên nhân gốc:** nó thường chỉ là dấu hiệu một lỗi khác đã xảy ra.
-- **Đặt thời gian chờ rồi tưởng mọi tác vụ sẽ tự bị hủy:** chỉ việc đợi đó kết thúc; công việc ngoài rào cần cơ chế dừng riêng.
-- **Chờ khi giữ khóa mà bên khác cần để đến rào:** có thể gây bế tắc.
-- **Nhóm thực thi quá ít luồng cho số tác vụ cần đồng thời đến rào:** các tác vụ đang đợi chiếm hết luồng, những bên còn thiếu không có cơ hội chạy.
-- **Gọi reset từ mọi bên:** làm lẫn lượt cũ và lượt mới.
-- **Dùng isBroken/getNumberWaiting để thay giao thức:** đây là quan sát trạng thái theo thời điểm, không đặt trước được kết quả của lời gọi await tiếp theo.
+Giải pháp:
 
-Thời gian chờ có thể giúp phát hiện một thiết kế không tiến triển, nhưng không thay thế việc sửa số bên, nguồn lực thực thi và thứ tự tài nguyên.
+- Bảo đảm số party đúng với số task thực sự tham gia mỗi phase.
+- Dùng timeout để tránh chờ vô hạn.
+- Khi một task thất bại trước barrier, báo coordinator và hủy phase thay vì để các task còn lại chờ.
+- Chọn executor có đủ năng lực chạy đồng thời số party cần thiết.
+- Nếu số participant thay đổi theo từng phase, cân nhắc `Phaser`.
 
-## 11. Tự kiểm tra
+## 13. Không được bỏ qua barrier khi một nhánh lỗi
 
-1. A hết hạn trong `await(timeout)`; B đang ở `await()`. Hai bên thường nhận ngoại lệ nào?
-2. B bắt được `BrokenBarrierException`; có nên tự đặt cờ ngắt cho B không?
-3. Một bên ném lỗi trong phần tính toán trước khi đến rào; barrier có tự biết bên đó sẽ không đến không?
-4. Mọi bên đều reset trong catch có bảo đảm cùng bước vào một lượt dữ liệu mới không?
-5. Một await thất bại có chứng minh các phần kết quả đã đủ để tổng hợp không?
+Một lỗi logic phổ biến:
 
-Đáp án:
+```java
+if (prepareSucceeded) {
+    barrier.await();
+}
+```
 
-1. A nhận `TimeoutException`, B nhận `BrokenBarrierException` nếu không có ngắt riêng đồng thời.
-2. Không; chỉ khôi phục ngắt khi chính luồng xử lý đường ngắt phù hợp.
-3. Không; cần chính sách điều phối/hủy hoặc giới hạn thời gian.
-4. Không; cần đồng bộ vòng đời ở ngoài barrier.
-5. Không; phải xem lượt đó là thất bại và xác minh dữ liệu bằng giao thức riêng.
+Nếu chỉ một worker bỏ qua `await()` vì `prepareSucceeded` là false, các worker khác có thể chờ vô hạn. Tất cả party phải có giao thức thống nhất khi một phần việc thất bại.
 
-Khi xử lý lỗi barrier, cần quyết định rõ ai ghi nhận nguyên nhân đầu tiên, ai dừng các bên còn lại, và ai được phép tạo lượt chạy tiếp theo.
+Một cách tổ chức tốt hơn là để mỗi worker báo kết quả chuẩn bị cho coordinator, và coordinator quyết định phase có đủ điều kiện đi tiếp hay phải hủy. Nếu vẫn dùng barrier, mọi đường lỗi cần kích hoạt cancellation/interrupt hoặc một cơ chế phá phase có kiểm soát để giải phóng các waiter còn lại.
 
-## Tài liệu đối chiếu
+Không gọi `await()` trong `finally` chỉ để “đủ số party”. Nếu phần chuẩn bị thất bại, việc giả vờ đã sẵn sàng có thể làm phase tiếp theo nhận dữ liệu không hợp lệ.
 
-- [CyclicBarrier — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CyclicBarrier.html): await, trạng thái broken, action và reset.
-- [BrokenBarrierException — Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BrokenBarrierException.html): ý nghĩa ngoại lệ khi rào đang hoặc trở thành broken.
+## 14. Chọn giữa `CyclicBarrier`, `CountDownLatch` và `Phaser`
+
+Các công cụ này đều hỗ trợ phối hợp thread nhưng có hợp đồng khác nhau:
+
+| Công cụ | Mô hình | Tái sử dụng | Participant |
+| --- | --- | --- | --- |
+| `CyclicBarrier` | Các party cùng chờ nhau tại một điểm | Có, theo generation | Số party cố định khi tạo |
+| `CountDownLatch` | Một hoặc nhiều thread chờ bộ đếm về 0 | Không; one-shot | Số count cố định khi tạo |
+| `Phaser` | Nhiều party phối hợp theo phase | Có | Có thể đăng ký/hủy đăng ký động |
+
+`CountDownLatch.await()` cũng có thể bị interrupt hoặc timeout, nhưng không có trạng thái broken và không ném `BrokenBarrierException`. `Phaser` có các API như `awaitAdvanceInterruptibly()` để chờ phase với interrupt/timeout; mô hình participant linh hoạt hơn.
+
+Chọn `CyclicBarrier` khi một nhóm cố định cần cùng đến một điểm đồng bộ trước khi tiếp tục. Chọn `CountDownLatch` khi một sự kiện một lần cần mở cổng cho các thread khác. Chọn `Phaser` khi số party thay đổi hoặc có nhiều phase với đăng ký/hủy đăng ký participant.
+
+## 15. Kết hợp timeout, interrupt và cancellation
+
+Timeout và interrupt là hai cách khác nhau để kết thúc việc chờ:
+
+- **Timeout:** giới hạn thời gian chờ theo ngân sách đã đặt.
+- **Interrupt:** tín hiệu từ bên ngoài yêu cầu thread dừng chờ hoặc hủy công việc.
+- **Cancellation:** quyết định ở cấp task/future/executor để không tiếp tục công việc.
+
+Một hệ thống phối hợp phase nên có chính sách thống nhất:
+
+1. Khi một worker timeout, coordinator đánh dấu phase thất bại.
+2. Coordinator hủy hoặc interrupt các worker còn lại nếu không thể tiếp tục.
+3. Mỗi worker dọn tài nguyên và giữ đúng trạng thái interrupt.
+4. Kết quả phase chỉ được publish nếu barrier mở thành công và mọi bước tổng hợp hoàn tất.
+
+Không dùng timeout rất lớn như một cách che giấu participant bị thiếu. Hãy đặt timeout theo SLA của phase và phát metric/log khi timeout xảy ra.
+
+## 16. Lỗi thường gặp
+
+| Lỗi | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Bắt `InterruptedException` rồi bỏ qua | Worker tiếp tục chạy dù đã nhận tín hiệu dừng | Truyền exception hoặc khôi phục cờ interrupt và thoát |
+| Coi `BrokenBarrierException` là thread hiện tại bị interrupt | Chẩn đoán sai nguyên nhân | Kiểm tra lỗi của phase và party gây break |
+| Retry `await()` ngay trên barrier đang broken | Tiếp tục nhận `BrokenBarrierException` | Phục hồi generation hoặc tạo barrier mới |
+| Không đặt timeout khi participant có thể biến mất | Các worker còn lại có thể chờ vô hạn | Dùng timed await và cancellation |
+| Executor có ít worker hơn số party | Worker đang chạy chờ barrier, task còn lại không có worker để chạy | Bảo đảm đủ worker hoặc dùng mô hình điều phối khác |
+| Barrier action thực hiện I/O chậm | Tất cả party bị giữ tại điểm đồng bộ | Để action ngắn; chuyển I/O sang bước riêng |
+| Barrier action ném exception | Barrier broken, các waiter nhận exception | Xác thực dữ liệu trước action và xử lý lỗi cho cả phase |
+| Gọi `reset()` từ nhiều worker | Generation cũ/mới khó phối hợp | Chỉ coordinator quản lý reset sau khi dừng generation cũ |
+| Một nhánh bỏ qua `await()` | Các party khác không đủ điều kiện mở barrier | Thiết kế giao thức lỗi/cancellation thống nhất |
+| Dùng `getNumberWaiting()` để quyết định phase đã đủ party | Snapshot có thể lỗi thời ngay lập tức | Dựa vào kết quả `await()` và hợp đồng barrier |
+
+## 17. Bài thực hành
+
+### Bài 1: Party bị interrupt
+
+Barrier có ba party. Hai worker đã gọi `await()`. Worker thứ ba bị interrupt trong lúc chờ.
+
+**Câu hỏi:** Hai worker còn lại nhận exception gì?
+
+**Đáp án:** Worker bị interrupt nhận `InterruptedException`; barrier bị broken và hai worker còn lại đang chờ nhận `BrokenBarrierException`.
+
+### Bài 2: Party hết timeout
+
+Hai worker gọi `await(1, SECONDS)`, party còn lại chưa đến khi hết thời hạn.
+
+**Đáp án:** Worker hết thời hạn nhận `TimeoutException`; barrier bị broken và waiter còn lại nhận `BrokenBarrierException`.
+
+### Bài 3: Barrier action thất bại
+
+Party cuối cùng đến barrier, nhưng barrier action ném `IllegalStateException`.
+
+**Đáp án:** Party chạy action nhận exception đó; barrier bị broken và các party đang chờ khác nhận `BrokenBarrierException`.
+
+### Bài 4: Pool thiếu worker
+
+Barrier cần bốn party nhưng executor chỉ có hai worker. Hai task đang chạy đều chờ ở barrier; hai task còn lại đang nằm trong queue của executor.
+
+**Đáp án:** Không đủ worker để chạy hai task còn lại, nên barrier không nhận đủ party. Tăng năng lực chạy đồng thời hoặc đổi mô hình phối hợp; đồng thời đặt timeout để tránh chờ vô hạn.
+
+### Bài 5: Chọn công cụ phối hợp
+
+Một pipeline có số worker thay đổi giữa các phase và participant có thể đăng ký/hủy đăng ký.
+
+**Gợi ý:** `Phaser` phù hợp hơn `CyclicBarrier` vì hỗ trợ participant động và nhiều phase.
+
+## 18. Quy tắc áp dụng trong Java hiện đại
+
+1. Dùng `CyclicBarrier` khi một nhóm party cố định phải cùng đến điểm đồng bộ trong mỗi phase.
+2. Phân biệt `InterruptedException` của party bị interrupt, `TimeoutException` của party hết hạn và `BrokenBarrierException` của waiter còn lại khi barrier bị phá vỡ.
+3. Xem interrupt, timeout và lỗi barrier action là lỗi của generation hiện tại; không tiếp tục phase bằng dữ liệu chưa đồng bộ.
+4. Dùng timed `await()` nếu participant có thể không đến; timeout phải phản ánh ngân sách chờ thực tế.
+5. Khi bắt `InterruptedException` mà không truyền tiếp, khôi phục cờ interrupt và kết thúc hoặc hủy công việc phù hợp.
+6. Giữ barrier action ngắn, không chặn I/O và có chính sách lỗi rõ ràng.
+7. Không gọi `reset()` tùy tiện từ worker; coordinator cần quản lý generation cũ và mới.
+8. Bảo đảm executor có đủ worker cho số party cần chạy đồng thời.
+9. Không dùng `getNumberWaiting()` hoặc `isBroken()` thay cho xử lý exception và giao thức phối hợp.
+10. Chọn `CountDownLatch` cho tín hiệu one-shot, `Phaser` cho participant động và `CyclicBarrier` cho nhóm cố định đồng bộ theo phase.
+
+`BrokenBarrierException` là tín hiệu cho biết phase của `CyclicBarrier` đã không thể hoàn tất bình thường. Khi kết hợp đúng timeout, interrupt, cancellation và quy trình phục hồi generation, hệ thống có thể giải phóng worker đang chờ, báo lỗi nhất quán và tránh sử dụng kết quả chưa được tất cả party chuẩn bị.

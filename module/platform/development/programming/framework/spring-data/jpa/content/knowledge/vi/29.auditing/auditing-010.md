@@ -306,10 +306,10 @@ RevisionRepository cung cấp các thao tác sau:
 
 | Method | Kết quả | Mục đích |
 |---|---|---|
-| findLastChangeRevision(id) | Optional<Revision<N,T>> | Revision gần nhất của entity |
-| findRevision(id, revisionNumber) | Optional<Revision<N,T>> | Entity tại một revision cụ thể |
-| findRevisions(id) | Revisions<N,T> | Toàn bộ revision của entity |
-| findRevisions(id, pageable) | Page<Revision<N,T>> | Phân trang lịch sử |
+| `findLastChangeRevision(id)` | `Optional<Revision<N,T>>` | Revision gần nhất của entity |
+| `findRevision(id, revisionNumber)` | `Optional<Revision<N,T>>` | Entity tại một revision cụ thể |
+| `findRevisions(id)` | `Revisions<N,T>` | Toàn bộ revision của entity |
+| `findRevisions(id, pageable)` | `Page<Revision<N,T>>` | Phân trang lịch sử |
 
 Các method này yêu cầu ID không null. Với findRevision, revision number cũng không được null.
 
@@ -453,7 +453,7 @@ Tài liệu API lưu ý implementation không bắt buộc hỗ trợ sort theo 
 
 ## 14. Revision và RevisionMetadata
 
-Spring Data biểu diễn một phiên bản bằng Revision<N,T>. Revision chứa:
+Spring Data biểu diễn một phiên bản bằng `Revision<N,T>`. Revision chứa:
 
 - Entity snapshot.
 - RevisionMetadata.
@@ -973,7 +973,7 @@ Xem lại phạm vi @Audited, field @NotAudited, tần suất ghi, modified flag
 - [ ] Tôi biết đánh dấu entity bằng org.hibernate.envers.Audited.
 - [ ] Tôi hiểu cấu trúc audit table và revision table.
 - [ ] Tôi phân biệt revision number với entity ID và @Version.
-- [ ] Tôi biết khai báo RevisionRepository<T, ID, N>.
+- [ ] Tôi biết khai báo `RevisionRepository<T, ID, N>`.
 - [ ] Tôi biết dùng findLastChangeRevision, findRevision và findRevisions.
 - [ ] Tôi biết phân trang lịch sử bằng Pageable và RevisionSort.
 - [ ] Tôi biết đọc RevisionMetadata và RevisionType.
@@ -1010,7 +1010,7 @@ Entity type, ID type và revision number type.
 
 **6. findRevision trả về entity trực tiếp không?**
 
-Không. Nó trả Optional<Revision<N,T>>, trong đó Revision chứa entity snapshot và metadata.
+Không. Nó trả `Optional<Revision<N,T>>`, trong đó `Revision` chứa entity snapshot và metadata.
 
 **7. Một transaction thay đổi ba entity audited tạo bao nhiêu revision?**
 

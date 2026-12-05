@@ -1,470 +1,432 @@
 # get, set, getAndSet và compareAndSet
 
-## 1. Bốn thao tác, bốn ý định
+## 1. Bốn thao tác cơ bản của biến nguyên tử
 
-Biến nguyên tử cho phép nhiều luồng đọc hoặc thay đổi **một giá trị** qua các thao tác có hợp đồng đồng thời rõ ràng. Các lớp thường gặp gồm `AtomicInteger`, `AtomicLong`, `AtomicBoolean` và `AtomicReference<V>`.
+Các lớp trong package `java.util.concurrent.atomic` cung cấp thao tác nguyên tử trên một giá trị được chia sẻ giữa nhiều luồng. Những lớp như `AtomicInteger`, `AtomicLong`, `AtomicBoolean` và `AtomicReference<V>` xuất hiện từ Java 5 và vẫn được sử dụng trong Java hiện đại.
 
-Điều quan trọng không chỉ là “phương thức này an toàn khi nhiều luồng gọi”. Cần chọn thao tác đúng với điều mình muốn làm:
+Bài này tập trung vào bốn thao tác nền tảng:
 
-| Thao tác | Ý định | Giá trị trả về |
-|---|---|---|
-| `get()` | Đọc giá trị | Giá trị được đọc |
-| `set(newValue)` | Ghi giá trị mới vô điều kiện | Không trả giá trị |
-| `getAndSet(newValue)` | Đổi sang giá trị mới và lấy giá trị trước lần đổi đó | Giá trị cũ |
-| `compareAndSet(expected, newValue)` | Chỉ ghi nếu giá trị hiện tại khớp giá trị kỳ vọng | `true` nếu điều kiện khớp và thao tác thành công; `false` nếu không |
+- `get()`: đọc giá trị hiện tại một cách an toàn giữa các luồng.
+- `set(value)`: ghi giá trị mới.
+- `getAndSet(value)`: thay giá trị và trả về giá trị cũ trong một thao tác nguyên tử.
+- `compareAndSet(expected, update)`: chỉ cập nhật nếu giá trị hiện tại vẫn bằng giá trị kỳ vọng; kiểm tra và cập nhật là một thao tác nguyên tử.
 
-Ví dụ với một ô trạng thái đang chứa `10`:
+Các thao tác này giải quyết hai nhu cầu khác nhau: đọc/ghi một giá trị đơn lẻ và thực hiện cập nhật có điều kiện mà không tách bước kiểm tra khỏi bước ghi. Chúng cũng cung cấp các bảo đảm về visibility và ordering theo hợp đồng bộ nhớ của Java.
 
-```text
-get()                 → trả 10, vẫn giữ 10
-set(20)               → không trả giá trị, chuyển thành 20
-getAndSet(30)          → trả 20, chuyển thành 30
-compareAndSet(20, 40)  → trả false, vẫn là 30
-compareAndSet(30, 40)  → trả true, chuyển thành 40
-```
+Sau bài học, bạn có thể:
 
-Các kết quả trên mô tả một chuỗi không có luồng khác chen vào. Trong chương trình đồng thời, mỗi lời gọi có kết quả riêng tại thời điểm thao tác có hiệu lực; một lời gọi `get()` về sau có thể đã thấy giá trị khác.
+- Phân biệt thao tác đọc/ghi đơn lẻ với read-modify-write.
+- Giải thích vì sao `get()` rồi `set()` không thay thế được CAS.
+- Dùng `getAndSet()` để lấy giá trị cũ và thay giá trị mới một cách nguyên tử.
+- Viết vòng lặp CAS để cập nhật theo điều kiện.
+- Phân biệt CAS trên kiểu nguyên thủy với CAS trên tham chiếu.
+- Nhận diện ABA và giới hạn của biến nguyên tử khi invariant liên quan nhiều biến.
 
-## 2. get(): đọc một giá trị, không giữ quyền sở hữu
+## 2. get(): đọc giá trị hiện tại
 
-`get()` lấy giá trị hiện tại qua một lần đọc có ngữ nghĩa bộ nhớ tương ứng với đọc `volatile` của các lớp nguyên tử đang xét.
-
-Nhưng giá trị trả về không phải một sự đặt chỗ. Sau khi luồng A đọc được `10`, luồng B có thể đổi biến ngay lập tức.
-
-Mã sau là đoạn minh họa bên trong một phương thức; `count` là `AtomicInteger` đã được tạo:
-
-```java
-int observed = count.get();
-// Another thread may change count here.
-System.out.println(observed);
-```
-
-Biến cục bộ `observed` giữ kết quả lần đọc của A. Nó không tự cập nhật theo `count`.
-
-Điều này đặc biệt quan trọng với kiểm tra rồi hành động:
-
-```java
-if (remaining.get() > 0) {
-    remaining.set(remaining.get() - 1);
-}
-```
-
-Đoạn trên **không phải** một phép “lấy một suất nếu còn” nguyên tử. Nhiều luồng có thể cùng vượt qua điều kiện hoặc dùng những giá trị đọc ở thời điểm khác nhau. Phải kết hợp điều kiện với thay đổi, chẳng hạn bằng CAS, nếu yêu cầu là bảo toàn số suất không âm.
-
-Không có lỗi ở bản thân `get()`. Lỗi nằm ở việc coi nhiều lần gọi riêng là một giao dịch duy nhất.
-
-## 3. set(): công bố một giá trị mới vô điều kiện
-
-`set(value)` ghi giá trị được đưa vào, không kiểm tra xem trạng thái có còn giống lúc luồng đọc trước đó hay không.
-
-Nó phù hợp khi yêu cầu thực sự là thay thế giá trị, chẳng hạn:
-
-- Đặt cờ yêu cầu dừng thành `true`.
-- Công bố một đối tượng cấu hình bất biến mới.
-- Gán lại một chỉ số theo chính sách đã xác định.
-
-Mã minh họa sau không phải phép tăng nguyên tử:
-
-```java
-count.set(count.get() + 1);
-```
-
-Một cách xen kẽ gây mất cập nhật:
-
-```text
-Ban đầu count = 0
-A đọc 0
-B đọc 0
-A tính 1 và set(1)
-B tính 1 và set(1)
-Kết quả count = 1, dù có hai lần muốn tăng
-```
-
-Mỗi lần đọc/ghi riêng đều an toàn theo hợp đồng của nó, nhưng cả chuỗi đọc–tính–ghi chưa được kết hợp.
-
-Nếu chỉ cần tăng bộ đếm, dùng thao tác chuyên biệt như `incrementAndGet()` hoặc `getAndIncrement()`. CAS hữu ích khi phép cập nhật có điều kiện riêng; không cần tự viết vòng CAS cho mọi phép toán đã có API phù hợp.
-
-Một lần `set()` cũng có thể ghi đè kết quả mà luồng khác vừa cập nhật thành công bằng CAS. Vì vậy, tất cả các đường ghi phải tuân thủ cùng giao thức. Không thể thiết kế chuyển trạng thái bằng CAS ở một phương thức nhưng cho phương thức khác tùy ý đặt lại trạng thái rồi vẫn suy ra các bảo đảm của giao thức ban đầu.
-
-## 4. getAndSet(): thay giá trị và nhận chính giá trị bị thay
-
-`getAndSet(newValue)` kết hợp việc đọc giá trị cũ với ghi giá trị mới thành một thao tác nguyên tử.
-
-Nó khác với:
-
-```java
-int old = number.get();
-number.set(newValue);
-```
-
-Trong hai lời gọi tách rời, luồng khác có thể cập nhật ở giữa. Khi đó `old` không nhất thiết là giá trị ngay trước lần ghi của luồng hiện tại.
-
-Với `getAndSet()`, giá trị trả về chính là giá trị mà thao tác đó thay thế. Tuy nhiên, biến có thể tiếp tục bị luồng khác đổi sau khi thao tác hoàn tất.
-
-### Ví dụ cờ đã nhận yêu cầu
-
-Với một `AtomicBoolean` ban đầu `false`, đoạn sau có thể phân biệt lần đầu chuyển cờ sang `true`:
-
-```java
-boolean wasRequested = requested.getAndSet(true);
-if (!wasRequested) {
-    // Handle the first transition to requested.
-}
-```
-
-Đây là đoạn minh họa, trong đó `requested` đã được khai báo và mọi lời gọi chỉ chuyển từ `false` sang `true`. Nếu không ai đặt lại cờ, chỉ một lời gọi nhận giá trị cũ là `false`.
-
-Lưu ý `getAndSet(true)` vẫn là thao tác ghi ngay cả khi cờ đã `true`. Nếu mục tiêu là “chỉ giành quyền khi còn false”, `compareAndSet(false, true)` thể hiện ý định trực tiếp hơn và trả ngay kết quả giành quyền.
-
-Nếu cờ đánh dấu “đã bắt đầu”, đừng diễn giải nó thành “đã hoàn tất thành công”. Công việc sau lần đổi cờ có thể thất bại; khi cần phân biệt đang chạy/thành công/thất bại, một boolean có thể không đủ diễn đạt trạng thái.
-
-## 5. compareAndSet(): kiểm tra và ghi tại cùng một điểm
-
-CAS là viết tắt của compare-and-set. Với `AtomicInteger`:
-
-```java
-boolean changed = state.compareAndSet(expected, replacement);
-```
-
-Thao tác kiểm tra giá trị đang giữ có bằng `expected` hay không:
-
-- Khớp: ghi `replacement`, trả `true`.
-- Không khớp: không ghi giá trị thay thế, trả `false`.
-
-Kiểm tra và ghi không tách thành hai cửa sổ cho luồng khác chen vào.
-
-`compareAndSet()` ở đây là CAS mạnh: không có thất bại giả khi điều kiện so sánh khớp tại điểm thao tác có hiệu lực. Không nhầm nó với các phương thức `weakCompareAndSet...`, vốn có hợp đồng khác.
-
-Giá trị `false` không cho biết giá trị thực tế mà CAS vừa gặp, và không chứng minh giá trị đã khác trong cả một khoảng thời gian. Muốn ra quyết định tiếp, có thể đọc lại rồi đánh giá lại điều kiện.
-
-Giá trị `true` cũng không giữ trạng thái cố định cho mã phía sau. Luồng khác có thể đổi ngay sau đó. Ngoài ra, `compareAndSet(5, 5)` có thể thành công mà không làm thay đổi giá trị số; “thành công” nghĩa là điều kiện khớp và thao tác được thực hiện theo hợp đồng.
-
-### Không viết lại CAS bằng if
-
-Đoạn sau không tương đương:
-
-```java
-if (state.get() == expected) {
-    state.set(replacement);
-}
-```
-
-Sau khi kiểm tra đúng, một luồng khác có thể thay đổi `state` trước lần `set()`. Lời gọi `set()` vẫn ghi đè vô điều kiện.
-
-## 6. Chương trình kiểm chứng cả bốn thao tác
-
-Lưu thành `AtomicOperationsDemo.java`:
+Ví dụ với `AtomicInteger`:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
-public class AtomicOperationsDemo {
-    private record User(String name) {
+public class AtomicGetDemo {
+    public static void main(String[] args) {
+        AtomicInteger activeRequests = new AtomicInteger(12);
+
+        int current = activeRequests.get();
+        System.out.println(current); // 12
+    }
+}
+```
+
+`get()` trả về giá trị được quan sát tại thời điểm thao tác đọc. Nếu một luồng khác cập nhật cùng biến nguyên tử, lần gọi `get()` tiếp theo có thể quan sát giá trị mới.
+
+Không nên giữ một giá trị đọc được rồi giả định nó vẫn là giá trị hiện tại ở những câu lệnh sau. Một luồng khác có thể cập nhật biến ngay sau khi `get()` hoàn tất:
+
+```java
+int observed = activeRequests.get();
+// Luồng khác có thể cập nhật activeRequests ở đây.
+useObservedValue(observed);
+```
+
+`observed` là snapshot của giá trị tại lần đọc; nó không tự cập nhật theo biến nguyên tử.
+
+## 3. set(): ghi một giá trị mới
+
+`set(value)` ghi giá trị mới vào biến nguyên tử:
+
+```java
+AtomicInteger activeRequests = new AtomicInteger(12);
+
+activeRequests.set(20);
+System.out.println(activeRequests.get()); // 20
+```
+
+Một lần ghi giá trị nguyên thủy qua `set()` là thao tác nguyên tử. Với các lớp atomic, `get()` và `set()` có semantics bộ nhớ tương ứng với volatile read và volatile write. Vì vậy, reader dùng cùng biến nguyên tử có thể quan sát giá trị được công bố theo hợp đồng memory consistency của API.
+
+Tuy nhiên, `set()` chỉ ghi giá trị được truyền vào. Nó không kiểm tra giá trị cũ trước khi ghi và không bảo vệ một phép tính gồm nhiều bước.
+
+### 3.1. Vì sao get() rồi set() không phải một thao tác nguyên tử?
+
+Đoạn sau có race condition nếu nhiều luồng cùng tăng bộ đếm:
+
+```java
+AtomicInteger counter = new AtomicInteger(0);
+
+int current = counter.get();
+counter.set(current + 1);
+```
+
+Hai luồng có thể cùng đọc `0`, sau đó mỗi luồng đều ghi `1`. Kết quả cuối cùng là `1` dù có hai lần tăng được yêu cầu. Từng lần `get()` và `set()` đều an toàn riêng lẻ, nhưng cả chuỗi không nguyên tử.
+
+Nếu mục tiêu là tăng bộ đếm, dùng thao tác read-modify-write có sẵn như `incrementAndGet()` hoặc `getAndIncrement()`. Nếu cập nhật phụ thuộc vào một điều kiện do ứng dụng tính, dùng vòng lặp CAS.
+
+## 4. getAndSet(): thay giá trị và nhận lại giá trị cũ
+
+`getAndSet(newValue)` thực hiện đọc giá trị hiện tại và ghi giá trị mới trong một thao tác nguyên tử. Kết quả trả về là giá trị **trước khi thay thế**:
+
+```java
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class GetAndSetDemo {
+    public static void main(String[] args) {
+        AtomicInteger state = new AtomicInteger(10);
+
+        int previous = state.getAndSet(25);
+
+        System.out.println(previous);    // 10
+        System.out.println(state.get()); // 25
+    }
+}
+```
+
+Khác với cặp `get()` và `set()`, không luồng nào có thể chen một cập nhật khác vào giữa bước đọc giá trị cũ và bước ghi giá trị mới của chính lời gọi `getAndSet()`.
+
+### 4.1. Dùng getAndSet để lấy một lô công việc đang chờ
+
+Một bộ đếm pending có thể tích lũy số sự kiện. Worker lấy số hiện tại và reset về 0 bằng một thao tác:
+
+```java
+AtomicInteger pending = new AtomicInteger();
+
+public void recordEvent() {
+    pending.incrementAndGet();
+}
+
+public int takePendingBatch() {
+    return pending.getAndSet(0);
+}
+```
+
+Nếu producer tăng bộ đếm trước điểm tuyến tính hóa của `getAndSet(0)`, giá trị tăng đó nằm trong batch vừa lấy. Nếu producer tăng sau điểm đó, giá trị mới thuộc batch tiếp theo. Không có lần tăng nào bị mất chỉ vì việc lấy và reset được thực hiện bằng một thao tác nguyên tử.
+
+Đây là mẫu hữu ích cho thống kê, gom sự kiện hoặc lấy số lượng công việc tích lũy. Trong ứng dụng thực tế, phần xử lý batch phải có chính sách retry nếu xử lý thất bại; atomic reset không tự khôi phục batch đã lấy.
+
+### 4.2. Ví dụ đổi trạng thái một lần
+
+Với `AtomicBoolean`, `getAndSet(true)` có thể cho biết trạng thái trước đó và đặt trạng thái mới trong một thao tác:
+
+```java
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public class StartFlagDemo {
+    private final AtomicBoolean started = new AtomicBoolean(false);
+
+    public boolean markStarted() {
+        return !started.getAndSet(true);
+    }
+}
+```
+
+Phương thức trả `true` cho lời gọi đầu tiên quan sát giá trị cũ là `false`; các lời gọi sau trả `false`. Nếu mục tiêu là chỉ một luồng được quyền chuyển trạng thái từ false sang true, `compareAndSet(false, true)` thường thể hiện ý định rõ hơn vì nó chỉ thành công khi trạng thái trước đó đúng bằng false.
+
+## 5. compareAndSet(): cập nhật nếu giá trị chưa thay đổi
+
+CAS (Compare-And-Set) nhận hai giá trị:
+
+```java
+boolean compareAndSet(int expectedValue, int newValue);
+```
+
+Phương thức thực hiện logic sau như **một thao tác nguyên tử**:
+
+1. Đọc giá trị hiện tại.
+2. So sánh với `expectedValue`.
+3. Nếu bằng nhau, ghi `newValue` và trả `true`.
+4. Nếu không bằng, giữ nguyên giá trị và trả `false`.
+
+Ví dụ:
+
+```java
+AtomicInteger state = new AtomicInteger(10);
+
+boolean first = state.compareAndSet(10, 20);
+boolean second = state.compareAndSet(10, 30);
+
+System.out.println(first);       // true
+System.out.println(second);      // false
+System.out.println(state.get()); // 20
+```
+
+Lần đầu thành công vì giá trị tại thời điểm CAS là 10. Sau đó giá trị là 20, nên lần CAS thứ hai với expected bằng 10 thất bại và không ghi 30.
+
+### 5.1. CAS tránh race giữa kiểm tra và cập nhật
+
+Không nên viết:
+
+```java
+if (state.get() == 10) {
+    state.set(20);
+}
+```
+
+Một luồng khác có thể thay đổi `state` sau khi điều kiện `if` được kiểm tra nhưng trước khi `set(20)` chạy. Luồng hiện tại có thể ghi đè cập nhật mới mà không biết.
+
+Hãy dùng:
+
+```java
+boolean updated = state.compareAndSet(10, 20);
+```
+
+Điều kiện và cập nhật được thực hiện nguyên tử. Nếu có luồng khác thay đổi giá trị trước CAS, CAS thất bại; caller biết rằng giả định về giá trị cũ không còn đúng.
+
+### 5.2. CAS thất bại không tự cập nhật lại
+
+Khi `compareAndSet(expected, update)` trả `false`, biến nguyên tử không bị thay đổi bởi chính lời gọi đó. Caller phải quyết định bước tiếp theo:
+
+- Bỏ qua vì một luồng khác đã xử lý.
+- Đọc lại trạng thái và tính giá trị mới.
+- Thử lại trong vòng lặp.
+- Trả lỗi hoặc báo xung đột cho tầng gọi.
+
+Không dùng lại `expected` cũ vô hạn mà không đọc lại trạng thái; điều kiện ban đầu có thể đã lỗi thời.
+## 6. Vòng lặp CAS để cập nhật theo điều kiện
+
+Một mẫu phổ biến là đọc giá trị, tính giá trị mong muốn, thử CAS; nếu thất bại thì đọc lại và thử lại:
+
+```java
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class CasUpdateDemo {
+    public static int incrementUpTo(AtomicInteger value, int limit) {
+        while (true) {
+            int current = value.get();
+            if (current >= limit) {
+                return current;
+            }
+
+            int next = current + 1;
+            if (value.compareAndSet(current, next)) {
+                return next;
+            }
+            // CAS thất bại: quay lại đọc trạng thái mới.
+        }
     }
 
     public static void main(String[] args) {
-        AtomicInteger number = new AtomicInteger(10);
-
-        System.out.println("get=" + number.get());
-
-        number.set(20);
-        System.out.println("afterSet=" + number.get());
-
-        int old = number.getAndSet(30);
-        System.out.println("swap.old=" + old);
-        System.out.println("swap.current=" + number.get());
-
-        boolean wrongExpected = number.compareAndSet(20, 40);
-        System.out.println("cas.wrong=" + wrongExpected);
-        System.out.println("afterWrong=" + number.get());
-
-        boolean matched = number.compareAndSet(30, 40);
-        System.out.println("cas.matched=" + matched);
-        System.out.println("afterMatched=" + number.get());
-
-        User original = new User("Ada");
-        User equalButDifferent = new User("Ada");
-        AtomicReference<User> owner = new AtomicReference<>(original);
-
-        System.out.println("reference.equalValue="
-                + original.equals(equalButDifferent));
-        System.out.println("reference.sameObject="
-                + (original == equalButDifferent));
-
-        boolean equalValueCas = owner.compareAndSet(
-                equalButDifferent, new User("Grace"));
-        System.out.println("reference.casEqual=" + equalValueCas);
-
-        boolean sameObjectCas = owner.compareAndSet(
-                original, new User("Grace"));
-        System.out.println("reference.casSame=" + sameObjectCas);
-        System.out.println("reference.name=" + owner.get().name());
+        AtomicInteger active = new AtomicInteger(4);
+        System.out.println(incrementUpTo(active, 5)); // 5
+        System.out.println(incrementUpTo(active, 5)); // 5
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Trong ví dụ, không luồng nào có thể tăng giá trị vượt quá `limit` thông qua phương thức này. Nếu nhiều luồng cùng gọi, chỉ một CAS có thể chuyển một giá trị `current` cụ thể sang `current + 1`; các luồng còn lại phải đọc lại.
 
-```shell
-javac --release 17 AtomicOperationsDemo.java
-java AtomicOperationsDemo
-```
+Giả sử hai luồng cùng đọc giá trị 4. Cả hai tính giá trị kế tiếp là 5. Luồng A CAS 4 thành 5 và thành công; CAS của luồng B với expected bằng 4 thất bại. B phải đọc lại 5, thấy đã đạt giới hạn và trả về. Nếu B bỏ qua thất bại hoặc thử lại mãi với expected cũ, thuật toán không hoàn thành đúng ý định.
 
-Stdout:
+## 7. CAS trên AtomicReference
 
-```text
-get=10
-afterSet=20
-swap.old=20
-swap.current=30
-cas.wrong=false
-afterWrong=30
-cas.matched=true
-afterMatched=40
-reference.equalValue=true
-reference.sameObject=false
-reference.casEqual=false
-reference.casSame=true
-reference.name=Grace
-```
-
-Phần đầu cho thấy giá trị trả về của từng thao tác. Phần sau chứng minh CAS tham chiếu không dùng `equals()`.
-
-### AtomicReference so sánh bằng ==
-
-Với `AtomicReference<V>`, đối số kỳ vọng phải là **đúng tham chiếu đang giữ**, không chỉ là một đối tượng có nội dung bằng nhau.
-
-Trong ví dụ:
-
-- Hai `User("Ada")` bằng nhau theo `equals()` do cách `record` định nghĩa so sánh.
-- Chúng vẫn là hai đối tượng riêng.
-- CAS với đối tượng thứ hai thất bại.
-- CAS với tham chiếu `original` đang được giữ thành công.
-
-Khi cập nhật tham chiếu bằng vòng CAS, thường lấy tham chiếu kỳ vọng từ `get()`, tạo một trạng thái mới dựa trên nó, rồi CAS chính tham chiếu đã đọc đó.
-
-Không dùng `AtomicReference<Integer>` như một bản thay thế máy móc cho `AtomicInteger`: cơ chế đóng hộp và việc tái sử dụng một số đối tượng `Integer` có thể làm phép so sánh danh tính gây nhầm. Chọn lớp nguyên tử số khi mô hình là một giá trị số nguyên.
-
-## 7. Vòng CAS cho cập nhật có điều kiện
-
-Giả sử còn một số suất hữu hạn. Mỗi yêu cầu chỉ được lấy một suất nếu số còn lại dương. Cần bảo toàn điều kiện:
-
-```text
-remaining >= 0
-mỗi lần thành công giảm đúng 1
-```
-
-Một vòng CAS làm như sau:
-
-1. Đọc giá trị quan sát được.
-2. Nếu đã hết, trả thất bại.
-3. Tính giá trị mới từ lần đọc đó.
-4. CAS với giá trị kỳ vọng.
-5. Thành công thì kết thúc; thất bại thì đọc lại và đánh giá lại.
-
-Không tiếp tục dùng mãi giá trị kỳ vọng cũ khi đã thất bại. Điều kiện nghiệp vụ có thể đã đổi.
-
-### Chương trình nhiều luồng lấy suất
-
-Lưu thành `CasQuotaDemo.java`:
+Với `AtomicReference<V>`, các phương thức tương tự áp dụng cho tham chiếu:
 
 ```java
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
-public class CasQuotaDemo {
-    private static final class Quota {
-        private final AtomicInteger remaining;
+public class AtomicReferenceDemo {
+    static final class Config {
+        final String mode;
 
-        Quota(int initial) {
-            if (initial < 0) {
-                throw new IllegalArgumentException("initial must be non-negative");
-            }
-            remaining = new AtomicInteger(initial);
-        }
-
-        boolean tryTake() {
-            for (;;) {
-                int observed = remaining.get();
-                if (observed == 0) {
-                    return false;
-                }
-
-                int next = observed - 1;
-                if (remaining.compareAndSet(observed, next)) {
-                    return true;
-                }
-            }
-        }
-
-        int remaining() {
-            return remaining.get();
+        Config(String mode) {
+            this.mode = mode;
         }
     }
 
-    public static void main(String[] args) throws Exception {
-        Quota quota = new Quota(10);
-        ExecutorService pool = Executors.newFixedThreadPool(4);
-        List<Future<Boolean>> results = new ArrayList<>();
+    public static void main(String[] args) {
+        Config initial = new Config("safe");
+        AtomicReference<Config> current =
+                new AtomicReference<Config>(initial);
 
-        try {
-            for (int i = 0; i < 100; i++) {
-                results.add(pool.submit(quota::tryTake));
-            }
+        Config observed = current.get();
+        Config replacement = new Config("strict");
+        boolean changed = current.compareAndSet(observed, replacement);
 
-            int accepted = 0;
-            for (Future<Boolean> result : results) {
-                if (result.get(10, TimeUnit.SECONDS)) {
-                    accepted++;
-                }
-            }
-
-            System.out.println("accepted=" + accepted);
-            System.out.println("rejected=" + (results.size() - accepted));
-            System.out.println("remaining=" + quota.remaining());
-        } finally {
-            pool.shutdownNow();
-        }
+        System.out.println(changed);
+        System.out.println(current.get().mode); // strict
     }
 }
 ```
 
-Lệnh chạy:
+Với `AtomicReference`, CAS so sánh **identity của tham chiếu** (tương đương `==`), không gọi `equals()`. Hai object có nội dung bằng nhau theo `equals()` nhưng là hai instance khác nhau vẫn không được xem là cùng expected reference.
 
-```shell
-javac --release 17 CasQuotaDemo.java
-java CasQuotaDemo
+Các object được cập nhật bằng CAS thường nên bất biến: tạo phiên bản mới, sau đó thay tham chiếu nguyên tử. Reader lấy tham chiếu hiện tại rồi đọc snapshot object mà không cần sửa object đó tại chỗ.
+
+`getAndSet()` cũng hoạt động với tham chiếu:
+
+```java
+AtomicReference<Config> current =
+        new AtomicReference<Config>(new Config("safe"));
+Config previous = current.getAndSet(new Config("strict"));
+
+System.out.println(previous.mode);       // safe
+System.out.println(current.get().mode); // strict
 ```
 
-Stdout khi các tác vụ hoàn thành trong giới hạn chờ:
+Việc thay tham chiếu và lấy tham chiếu cũ là một thao tác nguyên tử. Object cũ vẫn có thể được các luồng khác giữ tham chiếu; thay thế trong AtomicReference không tự hủy object cũ.
 
-```text
-accepted=10
-rejected=90
-remaining=0
+## 8. Memory visibility và ordering
+
+Các lớp atomic không chỉ tránh mất cập nhật do race. Chúng còn cung cấp memory effects được đặc tả trong Java API:
+
+- `get()` có semantics của một volatile read.
+- `set(value)` có semantics của một volatile write.
+- `getAndSet(value)` là một read-modify-write nguyên tử với memory effects theo hợp đồng của thao tác.
+- `compareAndSet(expected, update)` thực hiện đọc/ghi có điều kiện nguyên tử với memory effects theo hợp đồng CAS.
+
+Ví dụ công bố một cấu hình:
+
+```java
+final class Config {
+    final String endpoint;
+    final int timeoutMillis;
+
+    Config(String endpoint, int timeoutMillis) {
+        this.endpoint = endpoint;
+        this.timeoutMillis = timeoutMillis;
+    }
+}
+
+AtomicReference<Config> configRef =
+        new AtomicReference<Config>();
+
+// Producer khởi tạo object rồi công bố:
+configRef.set(new Config("https://service.example", 3000));
+
+// Reader lấy tham chiếu đã công bố:
+Config config = configRef.get();
+if (config != null) {
+    use(config.endpoint, config.timeoutMillis);
+}
 ```
 
-Thứ tự luồng nào lấy được suất không xác định, nhưng số lần thành công là `10`: không có thao tác bổ sung suất hoặc đặt lại số dư trong chương trình.
+Khi reader lấy tham chiếu thông qua biến atomic sau khi producer công bố, các thao tác khởi tạo xảy ra trước lần ghi công bố được hiển thị theo quan hệ bộ nhớ của API. Thiết kế object immutable giúp tránh phải đồng bộ các lần sửa field sau khi công bố.
 
-Nếu hai luồng cùng đọc `remaining=1`, cả hai thử CAS `1→0`. Chỉ một lần có thể thực hiện chuyển đổi đó. Luồng còn lại đọc lại, thấy `0` và trả thất bại.
+Memory visibility không có nghĩa mọi thao tác nghiệp vụ gồm nhiều biến trở thành một transaction. Atomic chỉ bảo vệ thao tác trên chính biến nguyên tử.
 
-`accepted` trong `main` không cần là biến nguyên tử vì chỉ luồng chính sửa nó sau khi nhận các kết quả. Ta không cần biến mọi biến của chương trình thành `AtomicInteger`.
+## 9. Atomic không bảo vệ invariant gồm nhiều biến
 
-### Phần tính lại phải an toàn khi lặp
+Giả sử tài khoản có hai biến:
 
-Trong ví dụ, `observed - 1` không có tác dụng phụ. Nó có thể được tính nhiều lần nếu CAS thất bại.
-
-Không đặt việc gửi email, trừ tiền bên ngoài, tăng một bộ đếm nghiệp vụ khác hoặc ghi dữ liệu ngoài hệ thống vào giữa lần đọc và CAS rồi giả định chỉ chạy một lần. Mỗi lần thử lại có thể thực hiện chúng lần nữa.
-
-CAS thành công cũng không tạo giao dịch chung với một hệ thống bên ngoài. Nếu sau khi lấy suất thành công còn cần thực hiện công việc có thể thất bại, phải định nghĩa thêm cách xác nhận, hoàn trả hoặc bù trừ. Ví dụ chỉ giải quyết thao tác lấy suất trong bộ nhớ.
-
-## 8. Ngữ nghĩa bộ nhớ: nguyên tử và nhìn thấy dữ liệu
-
-Với các phương thức không có hậu tố đặc biệt trong bài:
-
-| Thao tác | Tác dụng bộ nhớ cần nhận biết |
-|---|---|
-| `get()` | Đọc theo ngữ nghĩa `volatile` |
-| `set()` | Ghi theo ngữ nghĩa `volatile` |
-| `getAndSet()` | Thao tác đọc–ghi nguyên tử với hiệu ứng đọc/ghi `volatile` |
-| `compareAndSet()` | Đọc theo ngữ nghĩa `volatile`; khi thành công có phần ghi theo ngữ nghĩa `volatile` |
-
-Các mô tả chính thức dẫn đến các [chế độ truy cập tương ứng của `VarHandle`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/VarHandle.html). Không cần tự viết `VarHandle` để dùng bốn phương thức này đúng.
-
-Một mẫu công bố một lần có thể được hiểu như sau:
-
-```text
-Luồng sản xuất:
-    chuẩn bị dữ liệu
-    ready.set(true)
-
-Luồng tiêu thụ:
-    nếu ready.get() thấy true do lần công bố đó
-        sử dụng dữ liệu đã chuẩn bị trước khi công bố
+```java
+AtomicInteger balance = new AtomicInteger(100);
+AtomicInteger transactionCount = new AtomicInteger(0);
 ```
 
-Mối quan hệ đồng bộ giúp công bố các ghi xảy ra trước lần đặt cờ. Nhưng cờ không tự bảo vệ những thay đổi tiếp theo vào đối tượng dữ liệu. Mẫu còn cần quy tắc công bố một lần hoặc giao thức phiên bản rõ ràng; không tùy ý đặt cờ về `false` rồi tái sử dụng như thể mọi chu kỳ đều tự được ghép đúng.
+Nếu cập nhật số dư và số giao dịch bằng hai thao tác atomic riêng, luồng đọc vẫn có thể quan sát trạng thái trung gian giữa hai lần cập nhật. Mỗi biến nguyên tử đúng riêng lẻ nhưng cặp giá trị có thể không thỏa invariant tại thời điểm đọc.
 
-Tương tự, `AtomicReference` phù hợp để công bố một đối tượng trạng thái bất biến mới. Nó bảo vệ tham chiếu và hỗ trợ công bố trạng thái đã chuẩn bị, không tự biến các trường sửa được của đối tượng đó thành an toàn khi nhiều luồng cùng sửa.
+Nếu một invariant cần nhiều field thay đổi cùng nhau, hãy cân nhắc:
 
-Không đánh đồng các phương thức trong bài với `getPlain()`, `setPlain()`, `getOpaque()`, các biến thể acquire/release hay CAS yếu. Chúng có ngữ nghĩa bộ nhớ khác nhau. Khi chưa có nhu cầu và phân tích cụ thể, dùng đúng hợp đồng của API đang chọn, không thay thế dựa trên tên gần giống.
+- Dùng một lock để bảo vệ toàn bộ trạng thái và các thao tác đọc/ghi liên quan.
+- Gói trạng thái vào một object immutable rồi dùng `AtomicReference` CAS để thay toàn bộ snapshot.
+- Dùng transaction hoặc cơ chế đồng bộ ở tầng lưu trữ nếu trạng thái nằm ngoài bộ nhớ.
 
-## 9. Những giới hạn phải nhớ
+Không tạo nhiều atomic riêng rồi giả định chúng có chung một điểm commit.
 
-### Một biến nguyên tử không gộp nhiều biến thành một giao dịch
+## 10. Vấn đề ABA
 
-Nếu có `AtomicInteger used` và `AtomicInteger available`, cập nhật lần lượt hai biến không làm người đọc luôn thấy một cặp nhất quán.
+CAS thông thường chỉ so sánh giá trị hiện tại với expected. Nó không phát hiện một giá trị đã thay đổi rồi quay lại đúng giá trị ban đầu.
 
-Khi nhiều trường phải chuyển cùng nhau, có thể cân nhắc:
+Ví dụ với `AtomicReference`:
 
-- Khóa bao trùm toàn bộ trạng thái liên quan.
-- Một đối tượng trạng thái bất biến chứa cả nhóm trường, được thay bằng CAS trên một `AtomicReference`.
+1. Luồng A đọc tham chiếu A.
+2. Luồng B thay A thành B.
+3. Luồng B thay B trở lại A.
+4. Luồng A gọi `compareAndSet(A, C)` và thành công vì tham chiếu hiện tại lại là A.
 
-Hướng thứ hai vẫn yêu cầu toàn bộ quy tắc chuyển trạng thái đi qua cùng tham chiếu và đúng vòng kiểm tra/cập nhật.
+CAS thành công dù trạng thái đã trải qua thay đổi trung gian. Đây là vấn đề ABA. Nếu thuật toán chỉ quan tâm giá trị hiện tại, việc quay lại A có thể không gây vấn đề. Nếu lịch sử thay đổi cũng quan trọng, có thể dùng `AtomicStampedReference` để gắn thêm stamp/version vào tham chiếu:
 
-### CAS không ghi lại lịch sử: vấn đề ABA
+```java
+import java.util.concurrent.atomic.AtomicStampedReference;
 
-Giả sử A đọc giá trị `5`. Trong lúc A tính toán, B đổi `5→6→5`. Sau đó CAS của A với kỳ vọng `5` vẫn có thể thành công.
+String initial = "A";
+AtomicStampedReference<String> reference =
+        new AtomicStampedReference<String>(initial, 0);
 
-CAS kiểm tra giá trị tại điểm thao tác, không chứng minh “chưa ai thay đổi kể từ lần đọc của tôi”.
+int[] observedStamp = new int[1];
+String observed = reference.get(observedStamp);
+String replacement = "C";
 
-Điều này có thể hoàn toàn chấp nhận được với một số mô hình giá trị. Nếu nghiệp vụ cần phát hiện từng lần thay đổi, phải mang thêm thông tin phiên bản hoặc dùng một giao thức phù hợp, chẳng hạn trạng thái bất biến có phiên bản hay tham chiếu có dấu phiên bản. Thông tin phiên bản cũng phải được cập nhật nhất quán với trạng thái; chỉ đặt nó ở một biến độc lập không tự giải quyết vấn đề.
+boolean changed = reference.compareAndSet(
+        observed, replacement, observedStamp[0], observedStamp[0] + 1);
+```
 
-### Không có cam kết công bằng cho vòng thử lại
+CAS chỉ thành công nếu cả tham chiếu và stamp đều khớp. Stamp cần được cập nhật theo giao thức nhất quán của ứng dụng; nó không tự giải quyết mọi vấn đề về vòng đời object hoặc tràn version.
 
-Vòng CAS có thể thất bại nhiều lần khi tranh chấp cao. Không suy ra rằng mỗi luồng đều thành công trong một số lần thử cố định hoặc có độ trễ tối đa.
+## 11. Chọn thao tác nào?
 
-Các thao tác nhỏ trên một biến thường dễ sử dụng, nhưng một thuật toán gồm nhiều bước vẫn cần xem xét tiến triển, tải CPU và chi phí tạo đối tượng ứng viên. Khi yêu cầu đồng bộ phức tạp, khóa hoặc công cụ mức cao có thể diễn đạt ý định rõ hơn.
+| Nhu cầu | Phương thức | Kết quả |
+| --- | --- | --- |
+| Đọc giá trị hiện tại | `get()` | Giá trị được quan sát tại thời điểm đọc |
+| Ghi giá trị mới không cần điều kiện | `set(value)` | Ghi giá trị mới |
+| Thay giá trị và cần biết giá trị cũ | `getAndSet(value)` | Trả giá trị trước khi thay |
+| Chỉ ghi nếu giá trị vẫn như kỳ vọng | `compareAndSet(expected, update)` | `true` nếu cập nhật; `false` nếu expected không còn đúng |
+| Tăng/giảm bộ đếm | `incrementAndGet()`, `decrementAndGet()` | Read-modify-write chuyên dụng |
+| Tính giá trị mới dựa trên trạng thái hiện tại | Vòng lặp CAS | Đọc lại và tính lại khi CAS thất bại |
+| Cập nhật nhiều field phải nhất quán cùng lúc | Lock hoặc immutable snapshot qua một AtomicReference | Một điểm bảo vệ invariant rõ ràng |
 
-### Giá trị trả về cần được dùng đúng
+## 12. Những lỗi thường gặp
 
-- `getAndSet()` trả giá trị cũ, không phải giá trị mới.
-- `compareAndSet()` trả boolean, không trả giá trị cũ.
-- Không bỏ qua kết quả `false` nếu công việc phía sau chỉ hợp lệ sau khi chuyển trạng thái thành công.
-- Không dùng `get()` sau CAS để suy ngược chắc chắn giá trị tại thời điểm CAS: một cập nhật khác có thể đã xảy ra.
+| Lỗi hoặc giả định | Cách hiểu đúng |
+| --- | --- |
+| `get()` rồi `set(get() + 1)` là atomic | Hai thao tác riêng; có thể mất cập nhật |
+| `set()` kiểm tra giá trị cũ trước khi ghi | `set()` ghi vô điều kiện |
+| `getAndSet()` trả giá trị mới | Nó trả giá trị cũ trước khi thay |
+| CAS thất bại vẫn ghi giá trị update | CAS thất bại không thay đổi biến |
+| CAS thất bại nghĩa là lỗi chương trình | Có thể chỉ là một luồng khác đã cập nhật trước; caller cần quyết định retry hay bỏ qua |
+| CAS trên AtomicReference dùng `equals()` | So sánh identity của tham chiếu |
+| Một AtomicInteger bảo vệ invariant của nhiều field | Nó chỉ bảo vệ thao tác trên chính giá trị đó |
+| AtomicReference tự làm object bên trong immutable | Các field mutable vẫn cần thiết kế an toàn luồng |
+| CAS không gặp ABA | CAS có thể thành công khi giá trị đã đổi rồi quay lại expected |
+| Atomic luôn nhanh hơn lock | Hiệu năng phụ thuộc contention, thuật toán và workload; cần đo trong ngữ cảnh thực |
 
-## 10. Cách chọn nhanh theo yêu cầu
+## 13. Bài tập tự kiểm tra
 
-| Yêu cầu | Thao tác phù hợp để bắt đầu xem xét |
-|---|---|
-| Chỉ cần quan sát một giá trị | `get()` |
-| Cần công bố/ghi đè một giá trị đã xác định | `set()` |
-| Cần ghi giá trị mới và biết giá trị mình vừa thay | `getAndSet()` |
-| Chỉ chuyển khi vẫn đúng trạng thái kỳ vọng | `compareAndSet()` |
-| Tăng/giảm một bộ đếm không có điều kiện riêng | Các phép cộng/tăng/giảm nguyên tử chuyên biệt |
-| Cập nhật có điều kiện phụ thuộc lần đọc | Vòng CAS với đánh giá lại điều kiện |
-| Cần bảo toàn quan hệ của nhiều giá trị | Thiết kế miền trạng thái chung trước khi chọn công cụ |
+1. Khởi tạo `AtomicInteger(5)`. Gọi `get()`, `set(8)`, `getAndSet(10)` và `compareAndSet(10, 12)`. Ghi lại giá trị trả về và giá trị cuối.
+2. Hai luồng cùng thực hiện `get()` rồi `set(current + 1)`. Mô tả một lịch chạy làm mất một lần tăng.
+3. Thay đoạn trên bằng `incrementAndGet()`. Vì sao kết quả không mất cập nhật?
+4. Dùng `getAndSet(0)` để lấy batch counter. Một producer tăng counter đúng lúc reset; giải thích event thuộc batch trước hay batch sau theo thứ tự nguyên tử.
+5. Viết vòng lặp CAS để chỉ tăng bộ đếm tới một giới hạn. Vì sao phải đọc lại và tính lại sau CAS thất bại?
+6. Với `AtomicReference`, tạo hai object có `equals()` trả `true` nhưng là hai instance khác nhau. Kiểm tra vì sao CAS bằng instance thứ hai không khớp expected instance thứ nhất.
+7. Mô tả chuỗi A → B → A khiến CAS expected A vẫn thành công. Khi nào điều đó là vấn đề?
+8. Hai biến `AtomicInteger` biểu diễn balance và transaction count. Vì sao reader có thể thấy cặp giá trị trung gian?
+9. Thiết kế một object cấu hình immutable và công bố nó qua `AtomicReference`. Giải thích vai trò của `get()` và `set()`.
+10. Khi nào nên dùng lock thay cho nhiều biến atomic riêng lẻ?
 
-Một phép đọc và một phép ghi đều nguyên tử không làm tổng hợp của chúng nguyên tử. Câu hỏi thực hành hữu ích là: **Điều kiện và thay đổi có cần xảy ra như một thao tác duy nhất không?** Nếu có, không tách chúng thành `get()` rồi `set()`.
+## 14. Nguyên tắc áp dụng trong Java hiện đại
 
-## 11. Tự kiểm tra
+- Dùng `get()` và `set()` cho đọc/ghi đơn lẻ; không ghép chúng thành read-modify-write rồi giả định chuỗi là nguyên tử.
+- Dùng `getAndSet()` khi cần lấy giá trị cũ và thay giá trị mới tại một điểm nguyên tử.
+- Dùng `compareAndSet()` khi cập nhật chỉ hợp lệ nếu trạng thái vẫn khớp kỳ vọng.
+- Khi CAS thất bại, đọc lại trạng thái và tính lại theo chính sách retry của thuật toán.
+- Dùng `AtomicReference` với object immutable khi cần công bố một snapshot trạng thái.
+- Nhớ CAS của `AtomicReference` so sánh identity, không phải `equals()`.
+- Đánh giá ABA nếu thuật toán phụ thuộc vào lịch sử thay đổi, cân nhắc stamp/version khi phù hợp.
+- Dùng lock hoặc một snapshot nguyên tử duy nhất khi invariant trải qua nhiều field.
+- Đo hiệu năng theo contention và workload; không mặc định atomic luôn nhanh hơn lock.
 
-1. `number.getAndSet(7)` trả `3` thì có thể kết luận gì?  
-   Thao tác đó thay giá trị `3` bằng `7`. Không thể kết luận biến vẫn là `7` sau đó nếu còn luồng khác ghi.
+## Tài liệu tham khảo
 
-2. Hai luồng cùng chạy `set(get()+1)` có bảo đảm tăng hai lần không?  
-   Không. Hai luồng có thể cùng tính từ một giá trị cũ và ghi đè nhau.
-
-3. CAS trên `AtomicReference<User>` có chấp nhận một `User` mới nhưng `equals()` bằng đối tượng đang giữ không?  
-   Không chỉ vì `equals()` bằng nhau. Điều kiện so sánh là danh tính tham chiếu.
-
-4. CAS thất bại thì nên giữ nguyên giá trị kỳ vọng và thử mãi không?  
-   Thông thường cần đọc lại và đánh giá lại yêu cầu; nếu không, có thể tiếp tục thử một điều kiện đã không còn phù hợp.
-
-5. CAS thành công có nghĩa là công việc gửi ra hệ thống bên ngoài cũng đã hoàn tất đúng một lần không?  
-   Không. Nó chỉ quyết định thao tác cập nhật biến theo hợp đồng; công việc ngoài biến cần giao thức riêng.
-
-## 12. Tài liệu chính thức
-
-- [AtomicInteger — get, set, getAndSet và compareAndSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html)
-- [AtomicReference — so sánh tham chiếu và cập nhật nguyên tử](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html)
-- [AtomicBoolean — các thao tác trên cờ nguyên tử](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicBoolean.html)
-- [Gói java.util.concurrent.atomic — phạm vi và các lớp liên quan](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/package-summary.html)
-
-Các API trọng tâm vẫn được sử dụng trong Java hiện đại; hai chương trình đầy đủ chạy được trên JDK 17 trở lên.
+- [Java SE 25 API – AtomicInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) — get, set, getAndSet, compareAndSet và các phép cập nhật nguyên tử.
+- [Java SE 25 API – AtomicReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html) — thao tác nguyên tử trên tham chiếu và semantics CAS.
+- [Java SE 25 API – AtomicBoolean](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicBoolean.html) — trạng thái boolean nguyên tử.
+- [Java SE 25 API – AtomicStampedReference](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicStampedReference.html) — kết hợp tham chiếu và stamp để phát hiện một số trường hợp ABA.
+- [Java SE 25 API – Package java.util.concurrent.atomic](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/package-summary.html) — mô tả chung về atomic variables và memory effects.

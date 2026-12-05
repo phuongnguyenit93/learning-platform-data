@@ -1,379 +1,628 @@
 # Tách tác vụ khỏi cơ chế thực thi bằng Executor
 
-## Khái niệm: mô tả việc cần làm khác với quyết định cách chạy
+## 1. Executor giải quyết vấn đề gì?
 
-Một tác vụ trả lời câu hỏi **“cần làm việc gì?”**. Cơ chế thực thi trả lời **“ai chạy, trên luồng nào, khi nào và theo chính sách nào?”**.
+Trong chương trình Java, một tác vụ (task) là phần công việc cần thực hiện, ví dụ gửi email, tính báo cáo, xử lý ảnh hoặc gọi dịch vụ khác. Nếu mã nghiệp vụ tự tạo và quản lý `Thread` cho từng tác vụ, phần logic công việc sẽ bị gắn chặt với cách tạo luồng, khởi chạy, theo dõi và kết thúc luồng.
 
-Trong Java:
+**Executor** tách hai trách nhiệm đó:
 
-- `Runnable` biểu diễn một thao tác không trả kết quả trực tiếp.
-- `Executor` nhận một `Runnable` và thực thi nó theo chính sách của bộ thực thi.
+- **Tác vụ** mô tả việc cần làm, thường bằng `Runnable` hoặc `Callable`.
+- **Executor** quyết định cách thực thi tác vụ: chạy ngay trên luồng gọi, chạy trên một luồng riêng, dùng nhóm luồng, hoặc áp dụng một chiến lược điều phối khác.
 
-API tối thiểu của Executor là:
+Executor framework được đưa vào Java 5 và vẫn là nền tảng của API đồng thời trong Java hiện đại. `Executor` giúp mã gọi không cần biết tác vụ được thực thi bằng cơ chế nào.
+
+Ví dụ, một dịch vụ chỉ cần gửi công việc đi thực hiện:
 
 ```java
-void execute(Runnable command);
+import java.util.concurrent.Executor;
+
+final class ReportService {
+    private final Executor executor;
+
+    ReportService(Executor executor) {
+        this.executor = executor;
+    }
+
+    public void requestReport() {
+        executor.execute(() -> {
+            generateReport();
+        });
+    }
+
+    private void generateReport() {
+        System.out.println("Generating report...");
+    }
+}
 ```
 
-Thay vì để mỗi tác vụ tự tạo luồng, mã gửi việc có thể giao tác vụ cho một đối tượng Executor. Chính sách dùng luồng được đặt ở nơi khác.
+`ReportService` chỉ phụ thuộc vào hợp đồng `Executor`. Nó không cần tự quyết định có tạo thread mới, dùng thread pool hay dùng executor do ứng dụng quản lý.
 
-Sự tách biệt này vẫn là nền tảng hiện hành của thư viện đồng thời Java. Ví dụ trong bài chạy trên JDK 17 trở lên, không cần thư viện ngoài.
+**Lợi ích chính:** tách phần mô tả công việc khỏi chính sách thực thi, giúp thay đổi khả năng mở rộng, giới hạn tài nguyên, kiểm thử và quản lý vòng đời mà không phải viết lại logic nghiệp vụ.
 
-Định nghĩa và mục tiêu thiết kế có tại [Executor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executor.html).
-
-## Trước khi tách: nơi gửi việc bị gắn chặt với luồng
-
-Ví dụ minh họa:
+Biểu thức lambda trong ví dụ là cú pháp **Java 8+**; bản thân `Executor`, `Runnable` và `execute` đã có từ Java 5. Nếu cần viết đúng cú pháp Java 5, có thể thay lambda bằng lớp ẩn danh ngay trong `requestReport()`:
 
 ```java
-// Mảnh minh họa trong một phương thức:
-new Thread(task).start();
+executor.execute(new Runnable() {
+    @Override
+    public void run() {
+        generateReport();
+    }
+});
 ```
 
-Cách viết này có thể phù hợp với một tình huống nhỏ, nhưng nơi gửi tác vụ đồng thời đã quyết định:
+## 2. Hợp đồng tối thiểu của `Executor`
 
-- Tạo một Thread mới.
-- Dùng chính luồng đó cho tác vụ.
-- Khởi động ngay theo cơ chế Thread.
-- Tự chịu trách nhiệm tổ chức vòng đời các luồng được tạo.
-
-Nếu nhiều phần trong chương trình tự làm như vậy, việc thay đổi cách thực thi sẽ phải chạm vào nhiều nơi.
-
-Sau khi tách:
+`java.util.concurrent.Executor` là một interface rất nhỏ, chỉ có một phương thức:
 
 ```java
-// Mảnh minh họa trong phương thức có executor và task:
+public interface Executor {
+    void execute(Runnable command);
+}
+```
+
+Người gọi gửi một `Runnable` cho `execute`; executor chịu trách nhiệm thực hiện nó theo chiến lược của mình.
+
+Một số điều quan trọng trong hợp đồng:
+
+- `execute` không trả về kết quả.
+- `execute` không cung cấp một handle chuẩn để hủy hoặc chờ tác vụ hoàn thành.
+- `execute` có thể thực hiện tác vụ trên một luồng khác, một luồng worker có sẵn, hoặc ngay trên luồng gọi.
+- Hợp đồng `Executor` **không bảo đảm mọi implementation đều chạy bất đồng bộ**.
+- Executor có thể từ chối tác vụ, chẳng hạn khi đã đóng hoặc không thể tiếp nhận thêm công việc.
+
+Ví dụ một executor chạy trực tiếp trên luồng gọi:
+
+```java
+import java.util.concurrent.Executor;
+
+Executor directExecutor = new Executor() {
+    @Override
+    public void execute(Runnable command) {
+        command.run();
+    }
+};
+
+directExecutor.execute(() ->
+        System.out.println(Thread.currentThread().getName())
+);
+```
+
+Trong trường hợp này, tác vụ chạy ngay trong luồng gọi `execute`. Đây là một implementation hợp lệ của `Executor`, thường hữu ích khi kiểm thử hoặc khi cần một chiến lược thực thi trực tiếp.
+
+Vì vậy, khi viết API nhận `Executor`, không nên mặc định rằng `execute` luôn trả quyền điều khiển ngay lập tức hoặc luôn chạy trên thread khác. Nếu hợp đồng nghiệp vụ cần bảo đảm bất đồng bộ, cần quy định rõ executor được cung cấp phải đáp ứng điều đó.
+
+## 3. Tách mô tả tác vụ bằng `Runnable`
+
+`Runnable` mô tả công việc không trả về kết quả:
+
+```java
+Runnable task = () -> {
+    System.out.println("Rebuild search index");
+};
+
 executor.execute(task);
 ```
 
-Nơi gửi chỉ phụ thuộc hợp đồng Executor. Thành phần lắp ghép ứng dụng có thể cung cấp một cách chạy phù hợp.
+Một `Runnable` có phương thức `run()` không nhận tham số và không khai báo ngoại lệ checked. Nó phù hợp với công việc có tác dụng phụ như gửi thông báo, ghi dữ liệu hoặc cập nhật cache.
 
-Điểm cải thiện không phải chỉ là đổi tên một lệnh gọi. Nó là chuyển quyền lựa chọn chính sách thực thi ra khỏi phần mô tả công việc và khỏi nhiều nơi gửi việc riêng lẻ.
+Có thể viết lớp riêng nếu công việc cần tái sử dụng hoặc có nhiều trạng thái:
 
-## Ba vai trò trong một thiết kế nhỏ
+```java
+final class SendNotification implements Runnable {
+    private final String recipient;
+    private final String message;
 
-| Vai trò | Trách nhiệm |
+    SendNotification(String recipient, String message) {
+        this.recipient = recipient;
+        this.message = message;
+    }
+
+    @Override
+    public void run() {
+        System.out.println("Send to " + recipient + ": " + message);
+    }
+}
+```
+
+Sau đó gửi task:
+
+```java
+executor.execute(new SendNotification("user-01", "Your report is ready"));
+```
+
+Thiết kế này giúp kiểm thử logic tác vụ độc lập với cơ chế thực thi. Có thể gọi trực tiếp `run()` trong unit test để kiểm tra phần logic đồng bộ, hoặc đưa task vào executor phù hợp trong môi trường tích hợp.
+
+Lưu ý: gọi `task.run()` trực tiếp **không gửi task vào executor**. Nó chỉ là một lời gọi phương thức bình thường trên luồng hiện tại.
+
+## 4. Dùng `Callable` khi cần kết quả hoặc ngoại lệ checked
+
+Khi tác vụ cần trả kết quả, Java cung cấp `Callable<V>`:
+
+```java
+public interface Callable<V> {
+    V call() throws Exception;
+}
+```
+
+So với `Runnable`:
+
+| Đặc điểm | `Runnable` | `Callable<V>` |
+| --- | --- | --- |
+| Phương thức | `run()` | `call()` |
+| Giá trị trả về | `void` | Kiểu `V` |
+| Khai báo ngoại lệ checked | Không | Có thể khai báo `Exception` |
+| Dùng phổ biến với | `Executor.execute` | `ExecutorService.submit` |
+
+Ví dụ:
+
+```java
+import java.util.concurrent.Callable;
+
+Callable<Integer> countProducts = () -> {
+    int count = 12;
+    return count;
+};
+```
+
+`Callable` chỉ mô tả công việc và kiểu kết quả. Muốn gửi nó đến một executor và nhận handle kết quả, thường sử dụng `ExecutorService.submit` để nhận về `Future<V>`.
+
+## 5. `ExecutorService`: quản lý vòng đời và nhận kết quả
+
+`ExecutorService` mở rộng `Executor`, bổ sung các thao tác quản lý vòng đời, gửi tác vụ có kết quả và chờ hoàn tất.
+
+Các phương thức thường dùng:
+
+| Phương thức | Mục đích |
 | --- | --- |
-| Tác vụ | Chứa thao tác cần thực hiện và dữ liệu đầu vào cần dùng |
-| Nơi gửi tác vụ | Xác định khi nào cần yêu cầu công việc |
-| Bộ thực thi | Quyết định cách tổ chức việc chạy theo hợp đồng và cấu hình |
+| `execute(Runnable)` | Gửi một tác vụ không yêu cầu kết quả |
+| `submit(Runnable)` | Gửi tác vụ và nhận `Future<?>` để theo dõi hoàn tất/hủy |
+| `submit(Callable<T>)` | Gửi tác vụ và nhận `Future<T>` chứa kết quả |
+| `invokeAll(...)` | Gửi một nhóm tác vụ và chờ tất cả hoàn tất hoặc bị hủy |
+| `invokeAny(...)` | Chờ một tác vụ hoàn tất thành công trong nhóm |
+| `shutdown()` | Ngừng nhận tác vụ mới, tiếp tục xử lý tác vụ đã nhận |
+| `shutdownNow()` | Yêu cầu dừng, thường bằng cách interrupt các tác vụ đang chạy và trả về các tác vụ đang chờ chưa bắt đầu |
+| `awaitTermination(...)` | Chờ executor kết thúc trong một khoảng thời gian |
 
-Ví dụ, một tác vụ tính báo cáo không cần tự biết hệ thống đang dùng một luồng làm việc, một nhóm luồng hay cách chạy trực tiếp để kiểm tra đơn vị.
-
-Ngược lại, bộ thực thi không nên phải biết chi tiết nghiệp vụ của từng loại báo cáo chỉ để gọi `run()`.
-
-Điều này giúp thay cơ chế thực thi mà giữ nguyên phần thao tác, nhưng không tự làm tác vụ đúng trong mọi hoàn cảnh đồng thời. Tác vụ vẫn phải tuân thủ hợp đồng về dữ liệu, lỗi và tài nguyên.
-
-## Runnable là công việc, không phải một luồng đã chạy
-
-`Runnable` có phương thức:
+Ví dụ gửi tác vụ và lấy kết quả:
 
 ```java
-void run();
-```
-
-Tạo một đối tượng Runnable không tự thực thi nó. Lambda như:
-
-```java
-Runnable task = () -> System.out.println("work");
-```
-
-chỉ tạo một giá trị có thể được gọi để thực hiện thao tác.
-
-Gọi trực tiếp `task.run()` chạy thao tác trên luồng hiện tại. Giao nó cho Executor cho phép bộ thực thi quyết định cách gọi.
-
-Runnable cũng không bắt buộc phải chỉ dùng một lần. Nhưng nếu cùng một đối tượng Runnable bị chạy nhiều lần hoặc đồng thời, trạng thái mà nó dùng phải phù hợp với cách sử dụng đó. Chứa dữ liệu có thể thay đổi bên trong một task không làm dữ liệu ấy tự an toàn luồng.
-
-Hợp đồng của thao tác không có kết quả trực tiếp được mô tả tại [Runnable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runnable.html).
-
-## Executor không đồng nghĩa luôn bất đồng bộ
-
-Đây là điểm cần nắm ngay từ đầu: interface Executor **không bắt buộc mọi tác vụ phải chạy trên một luồng khác**.
-
-Một cách triển khai hợp lệ có thể gọi `run()` ngay trong luồng gửi:
-
-```java
-Executor direct = Runnable::run;
-```
-
-Với cách này, `execute(task)` chỉ trở về sau khi lời gọi `run()` hoàn tất bình thường hoặc ném lỗi ra theo đường gọi trực tiếp.
-
-Một cách triển khai khác có thể dùng luồng làm việc hoặc nhóm luồng. Khi đó tác vụ có thể bắt đầu trước hoặc sau lúc lời gọi `execute` trở về, tùy cơ chế và lịch chạy.
-
-Vì vậy, chỉ nhìn kiểu biến là `Executor` chưa đủ để kết luận:
-
-- Có tạo luồng mới không?
-- Tác vụ có chạy đồng thời với bên gửi không?
-- Có nhiều tác vụ chạy song song không?
-- Bên gửi có phải chờ công việc hoàn tất không?
-
-Phải biết chính sách và hợp đồng của đối tượng Executor cụ thể mà ứng dụng cung cấp.
-
-## Chương trình đầy đủ: một tác vụ, hai cơ chế thực thi
-
-Ví dụ dùng cùng một đối tượng `PrintTask`:
-
-1. Chạy thông qua Executor trực tiếp.
-2. Chạy qua một ExecutorService có một luồng làm việc.
-
-Tác vụ chỉ chứa một nhãn final và in nhãn đó. Nó không tự tạo Thread hoặc tự quyết định vòng đời của bộ thực thi.
-
-Lưu thành `ExecutorSeparationDemo.java`:
-
-```java
-import java.util.List;
-import java.util.concurrent.Executor;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+public class SubmitCallableDemo {
+    public static void main(String[] args) throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+
+        try {
+            Callable<Integer> calculation = () -> 20 + 22;
+            Future<Integer> result = executor.submit(calculation);
+
+            System.out.println(result.get()); // 42
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+`submit` trả về ngay một `Future` đại diện cho kết quả sẽ có trong tương lai. `get()` chờ cho đến khi tác vụ hoàn tất và trả về kết quả, hoặc ném ngoại lệ nếu tác vụ thất bại hay bị hủy.
+
+Đây là ví dụ tối giản; trong ứng dụng thực tế, cần có chính sách timeout, xử lý ngoại lệ và quản lý vòng đời executor rõ ràng.
+
+## 6. `Future`: theo dõi kết quả, timeout và hủy tác vụ
+
+`Future<V>` biểu diễn kết quả của một tác vụ bất đồng bộ. Các thao tác chính:
+
+| Phương thức | Ý nghĩa |
+| --- | --- |
+| `get()` | Chờ kết quả; có thể ném `InterruptedException` hoặc `ExecutionException` |
+| `get(timeout, unit)` | Chờ tối đa thời gian chỉ định; hết hạn thì ném `TimeoutException` |
+| `isDone()` | Kiểm tra tác vụ đã hoàn tất hay chưa, bao gồm hoàn tất bình thường, lỗi hoặc hủy |
+| `isCancelled()` | Kiểm tra tác vụ đã bị hủy hay chưa |
+| `cancel(mayInterruptIfRunning)` | Yêu cầu hủy; nếu cho phép, có thể gửi interrupt tới luồng đang chạy |
+
+Ví dụ có timeout:
+
+```java
+import java.util.concurrent.*;
+
+public class FutureTimeoutDemo {
+    public static void main(String[] args) {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+
+        try {
+            Future<String> future = executor.submit(() -> {
+                Thread.sleep(500);
+                return "completed";
+            });
+
+            try {
+                System.out.println(future.get(100, TimeUnit.MILLISECONDS));
+            } catch (TimeoutException ex) {
+                System.out.println("Chưa có kết quả trong thời hạn");
+                future.cancel(true);
+            } catch (ExecutionException ex) {
+                System.out.println("Tác vụ thất bại: " + ex.getCause());
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                System.out.println("Luồng chờ bị interrupt");
+            }
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+Một số lưu ý:
+
+- Timeout của `get(timeout, unit)` giới hạn **thời gian chờ kết quả**, không tự động giới hạn thời gian chạy của task. Nếu hết thời gian, ứng dụng phải quyết định có gọi `cancel` hay không.
+- `cancel(true)` chỉ yêu cầu interrupt nếu task đang chạy; tác vụ phải hợp tác với cơ chế interrupt. Không thể cưỡng bức dừng an toàn mọi đoạn mã.
+- `ExecutionException` bọc nguyên nhân lỗi do tác vụ ném ra; đọc `getCause()` để điều tra.
+- Nếu luồng gọi `get()` bị interrupt, nên khôi phục trạng thái interrupt khi không xử lý tiếp tín hiệu đó, thường bằng `Thread.currentThread().interrupt()`.
+
+Không nên gọi `get()` ngay sau từng `submit` nếu mục tiêu là chạy song song nhiều tác vụ; làm vậy có thể biến quy trình thành chờ tuần tự. Hãy submit nhóm tác vụ trước, sau đó thu kết quả theo chiến lược phù hợp.
+
+## 7. Executor tách chính sách thực thi khỏi tác vụ như thế nào?
+
+Cùng một `Runnable` có thể được gửi đến các executor khác nhau mà không thay đổi phần logic:
+
+```java
+Runnable task = () -> processOrder("order-123");
+
+// Chính sách A: chạy ngay trên luồng gọi
+Executor direct = Runnable::run;
+
+// Chính sách B: thực thi bằng nhóm luồng
+ExecutorService pool = Executors.newFixedThreadPool(4);
+
+direct.execute(task);
+pool.execute(task);
+
+pool.shutdown();
+```
+
+Ví dụ này minh họa khả năng thay đổi chiến lược, không có nghĩa nên chạy cùng một tác vụ hai lần trong ứng dụng thật. Nếu task có tác dụng phụ, thực thi hai lần có thể tạo dữ liệu trùng.
+
+Các chính sách thực thi khác nhau:
+
+- **Direct executor:** thực hiện ngay trên luồng gọi; không có chi phí chuyển giao sang worker nhưng cũng không tách thời gian thực thi khỏi caller.
+- **Thread-per-task:** tạo một luồng riêng cho mỗi tác vụ; dễ hiểu nhưng có thể tốn tài nguyên nếu số lượng task lớn.
+- **Thread pool:** tái sử dụng nhóm worker; giới hạn số luồng và quản lý hàng đợi.
+- **Fork/join hoặc work-stealing:** phù hợp với các tác vụ có thể chia nhỏ và hỗ trợ tính toán song song.
+- **Virtual-thread-per-task executor (Java 21+):** tạo virtual thread cho từng tác vụ; phù hợp với nhiều tác vụ chờ I/O, nhưng vẫn cần giới hạn tài nguyên bên ngoài như kết nối database hoặc dịch vụ từ xa.
+
+Hợp đồng `Executor` giúp phần gọi task không phải phụ thuộc trực tiếp vào một trong những chiến lược này.
+
+## 8. Tạo executor bằng các factory method
+
+Java cung cấp các factory method trong `Executors` để tạo những cấu hình thường gặp:
+
+| Factory | Đặc điểm | Lưu ý |
+| --- | --- | --- |
+| `newSingleThreadExecutor()` | Một worker xử lý tuần tự | Hàng đợi công việc chờ là không giới hạn |
+| `newFixedThreadPool(n)` | Tối đa `n` worker xử lý đồng thời | Dùng hàng đợi không giới hạn; tải đến nhanh hơn tốc độ xử lý có thể làm backlog tăng |
+| `newCachedThreadPool()` | Tạo/reuse worker linh hoạt theo nhu cầu | Có thể tăng số luồng rất lớn khi tải tăng |
+| `newScheduledThreadPool(n)` | Chạy task trễ hoặc định kỳ | Dùng `ScheduledExecutorService` |
+| `newWorkStealingPool()` (Java 8+) | Executor dựa trên work-stealing | Thứ tự thực thi không được bảo đảm như FIFO |
+
+Ví dụ một executor tuần tự:
+
+```java
+ExecutorService serial = Executors.newSingleThreadExecutor();
+
+serial.execute(() -> System.out.println("first"));
+serial.execute(() -> System.out.println("second"));
+
+serial.shutdown();
+```
+
+Một worker xử lý lần lượt các tác vụ đã được nhận theo hàng đợi. Đây là lựa chọn hữu ích khi cần tuần tự hóa một nhóm công việc trong phạm vi một executor.
+
+**Cảnh báo vận hành:** các factory tiện lợi như `newFixedThreadPool` và `newSingleThreadExecutor` dùng hàng đợi không giới hạn. Nếu tốc độ gửi task lớn hơn tốc độ xử lý trong thời gian dài, hàng đợi có thể tăng liên tục và gây tiêu thụ bộ nhớ quá mức. Không nên chọn pool chỉ dựa trên số worker mà bỏ qua năng lực hàng đợi.
+
+## 9. Cấu hình rõ ràng bằng `ThreadPoolExecutor`
+
+Khi cần kiểm soát số worker, dung lượng queue, thời gian giữ worker và chính sách từ chối, có thể cấu hình trực tiếp `ThreadPoolExecutor`.
+
+Các thành phần quan trọng:
+
+| Tham số | Ý nghĩa |
+| --- | --- |
+| `corePoolSize` | Số worker lõi mà pool duy trì theo chính sách |
+| `maximumPoolSize` | Số worker tối đa |
+| `keepAliveTime` | Thời gian worker vượt mức lõi có thể chờ task mới trước khi bị loại bỏ |
+| `workQueue` | Hàng đợi lưu task đang chờ |
+| `threadFactory` | Tạo worker thread và cấu hình tên/đặc tính luồng |
+| `RejectedExecutionHandler` | Quy định xử lý khi task không thể được nhận |
+
+Ví dụ pool có hàng đợi giới hạn:
+
+```java
+import java.util.concurrent.*;
+
+public class BoundedPoolDemo {
+    public static void main(String[] args) {
+        int workers = 4;
+        int queueCapacity = 100;
+
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                workers,
+                workers,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(queueCapacity),
+                Executors.defaultThreadFactory(),
+                new ThreadPoolExecutor.AbortPolicy()
+        );
+
+        try {
+            executor.execute(() -> System.out.println("Process event"));
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+Với cấu hình trên, pool có tối đa bốn worker và hàng đợi chứa tối đa 100 tác vụ chờ. Khi không thể nhận thêm task, `AbortPolicy` mặc định ném `RejectedExecutionException`.
+
+Đây là một chính sách **bounded resource** rõ ràng hơn việc để hàng đợi tăng vô hạn. Trong ứng dụng thực, dung lượng 100 chỉ là con số minh họa; cần chọn dựa trên tải, thời gian xử lý, bộ nhớ và yêu cầu độ trễ.
+
+## 10. Rejection policy và backpressure
+
+Khi pool đã đạt giới hạn và hàng đợi không thể nhận thêm task, executor cần một chính sách từ chối. Các chính sách có sẵn của `ThreadPoolExecutor`:
+
+| Chính sách | Hành vi |
+| --- | --- |
+| `AbortPolicy` | Ném `RejectedExecutionException` |
+| `CallerRunsPolicy` | Luồng gọi thực hiện task nếu executor chưa shutdown |
+| `DiscardPolicy` | Bỏ task mới mà không báo lỗi |
+| `DiscardOldestPolicy` | Bỏ task đầu hàng đợi rồi thử gửi lại task mới |
+
+Chọn chính sách phải phù hợp với ý nghĩa nghiệp vụ:
+
+- `AbortPolicy` phù hợp khi không được phép âm thầm mất task và caller cần xử lý lỗi.
+- `CallerRunsPolicy` có thể tạo **backpressure** bằng cách khiến caller chậm lại khi pool quá tải. Tuy nhiên, nó có thể làm tăng độ trễ của request, chạy công việc trên luồng không dự kiến hoặc gây vấn đề nếu caller đang giữ lock.
+- `DiscardPolicy` và `DiscardOldestPolicy` chỉ phù hợp khi việc bỏ task đã được chấp nhận rõ ràng, ví dụ một số loại cập nhật trạng thái có thể thay thế. Không dùng chúng cho thanh toán, ghi nhận đơn hàng hay tác vụ không được mất nếu chưa có cơ chế bảo đảm khác.
+
+Không nên xem rejection handler là chi tiết phụ. Nó là một phần của **hợp đồng tải và độ tin cậy** của hệ thống.
+
+## 11. Quản lý vòng đời: shutdown và awaitTermination
+
+Executor service thường sở hữu worker thread; nếu không đóng đúng cách, các worker có thể tiếp tục tồn tại và giữ ứng dụng không thoát.
+
+Hai phương thức quan trọng:
+
+- `shutdown()`: ngừng nhận task mới, nhưng cho phép task đã được nhận tiếp tục chạy.
+- `shutdownNow()`: yêu cầu dừng, thường interrupt task đang chạy và trả về các task chưa bắt đầu đang nằm trong queue. Nó **không bảo đảm mọi task lập tức kết thúc**.
+- `awaitTermination(timeout, unit)`: chờ executor kết thúc trong khoảng thời gian đã định.
+
+Mẫu đóng executor có thời hạn:
+
+```java
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 
-public class ExecutorSeparationDemo {
-    static final class PrintTask implements Runnable {
-        private final String label;
+static void stopExecutor(ExecutorService executor) {
+    executor.shutdown();
 
-        PrintTask(String label) {
-            this.label = label;
+    try {
+        if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+            executor.shutdownNow();
+
+            if (!executor.awaitTermination(30, TimeUnit.SECONDS)) {
+                System.err.println("Executor chưa kết thúc");
+            }
         }
-
-        @Override
-        public void run() {
-            System.out.println(label);
-        }
+    } catch (InterruptedException ex) {
+        executor.shutdownNow();
+        Thread.currentThread().interrupt();
     }
+}
+```
 
-    static void dispatch(Executor executor, Runnable task) {
-        executor.execute(task);
+Một số nguyên tắc:
+
+1. Gọi `shutdown` khi không còn nhu cầu gửi task mới.
+2. Chờ task đang chạy hoàn tất trong thời hạn phù hợp.
+3. Chỉ gọi `shutdownNow` khi cần yêu cầu dừng sớm.
+4. Task nên kiểm tra interrupt và dừng hợp tác; không bỏ qua tín hiệu này vô thời hạn.
+5. Khôi phục trạng thái interrupt khi luồng quản lý bị interrupt.
+
+**Quyền sở hữu rất quan trọng:** nếu một thành phần nhận executor do ứng dụng/container quản lý, nó không nên tự ý gọi `shutdown()` khi chưa được giao quyền quản lý vòng đời. Thành phần tạo executor thường là nơi chịu trách nhiệm đóng nó.
+
+Trên Java 19+, `ExecutorService` còn hỗ trợ `AutoCloseable` để dùng với try-with-resources. Khi viết thư viện cần tương thích Java 5 hoặc Java 8, không dùng cú pháp này; sử dụng `shutdown` và `awaitTermination` tường minh.
+
+## 12. Memory consistency: gửi task cũng là một điểm công bố an toàn
+
+Executor không chỉ là bộ điều phối thread. Hợp đồng API còn quy định bảo đảm bộ nhớ:
+
+**Các hành động trong một luồng trước khi gửi một `Runnable` đến `Executor` happens-before việc thực thi task đó bắt đầu.**
+
+Với `ExecutorService`, các hành động trong task happens-before việc lấy kết quả thành công qua `Future.get()`.
+
+Điều này có nghĩa dữ liệu được chuẩn bị trước khi submit có thể được task quan sát theo bảo đảm của API:
+
+```java
+import java.util.concurrent.*;
+
+final class Request {
+    final String id;
+    final int limit;
+
+    Request(String id, int limit) {
+        this.id = id;
+        this.limit = limit;
     }
+}
 
-    public static void main(String[] args)
-            throws InterruptedException {
-        Runnable task = new PrintTask("task");
+public class ExecutorVisibilityDemo {
+    public static void main(String[] args) throws Exception {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
 
-        Executor direct = Runnable::run;
-        System.out.println("direct.before");
-        dispatch(direct, task);
-        System.out.println("direct.after");
-
-        ExecutorService worker = Executors.newSingleThreadExecutor();
         try {
-            System.out.println("worker.before");
-            dispatch(worker, task);
-            worker.shutdown();
-            if (!worker.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("worker did not terminate");
-            }
-            System.out.println("worker.after");
+            Request request = new Request("R-100", 20);
+
+            Future<String> result = executor.submit(() ->
+                    request.id + ":" + request.limit
+            );
+
+            System.out.println(result.get()); // R-100:20
         } finally {
-            if (!worker.isTerminated()) {
-                List<Runnable> neverStarted = worker.shutdownNow();
-                System.err.println("cleanup.pending=" + neverStarted.size());
-            }
+            executor.shutdown();
         }
     }
 }
 ```
 
-Biên dịch và chạy:
+Trong ví dụ, `request` được khởi tạo trước `submit`; task đọc dữ liệu sau khi bắt đầu theo quan hệ memory consistency của executor.
 
-```shell
-javac -encoding UTF-8 ExecutorSeparationDemo.java
-java ExecutorSeparationDemo
-```
+Điều này **không có nghĩa** mọi lần sửa `request` sau khi submit đều được công bố tự động. Nếu luồng gọi sửa một trường mutable trong khi task đọc trường đó, cần đồng bộ riêng. Tốt nhất là hoàn tất dữ liệu đầu vào trước khi submit, dùng đối tượng bất biến hoặc truyền một snapshot.
 
-Trong lượt chạy bình thường khi tác vụ hoàn tất trước hạn chờ:
+## 13. Lỗi trong task: khác nhau giữa execute và submit
 
-```text
-direct.before
-task
-direct.after
-worker.before
-task
-worker.after
-```
+Cách gửi task ảnh hưởng đến cách theo dõi ngoại lệ:
 
-Hạn năm giây là giới hạn chờ của ví dụ. Nếu bộ thực thi không hoàn tất trong khoảng đó, chương trình báo lỗi thay vì in dòng `worker.after` như thể đã xác nhận hoàn tất. Thời hạn này không phải bảo đảm hiệu năng của Executor.
+- Với `execute(Runnable)`, không có `Future` để lấy kết quả hoặc ngoại lệ. Ngoại lệ unchecked không được task tự xử lý có thể đi tới cơ chế xử lý ngoại lệ của worker thread; hành vi quản lý worker còn tùy executor.
+- Với `submit(...)`, executor thường bọc task trong một `Future`; ngoại lệ từ task được lưu trong kết quả và được quan sát khi gọi `Future.get()` thông qua `ExecutionException`.
 
-## Đọc thiết kế qua ví dụ
-
-### PrintTask chỉ mô tả thao tác
-
-`PrintTask.run()` chỉ in nhãn. Nó không gọi `new Thread`, không biết về số luồng làm việc và không tự shutdown tài nguyên chung.
-
-Cùng một đối tượng `task` được chạy hai lần trong ví dụ. Điều này phù hợp vì phần trạng thái của task chỉ là nhãn bất biến, và hai lượt được tổ chức nối tiếp.
-
-Nếu đổi nó thành một tác vụ chứa bộ đếm hoặc trạng thái có thể thay đổi, cần xem lại điều kiện chạy nhiều lần hoặc đồng thời. Việc dùng Executor không tự sửa các tranh chấp bên trong tác vụ.
-
-### dispatch chỉ phụ thuộc Executor
+Ví dụ:
 
 ```java
-static void dispatch(Executor executor, Runnable task) {
-    executor.execute(task);
+import java.util.concurrent.*;
+
+public class TaskFailureDemo {
+    public static void main(String[] args) {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+
+        try {
+            Callable<Integer> failingTask = () -> {
+                throw new IllegalStateException("Invalid state");
+            };
+            Future<Integer> future = executor.submit(failingTask);
+
+            try {
+                future.get();
+            } catch (ExecutionException ex) {
+                System.out.println(ex.getCause().getMessage());
+                // Invalid state
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        } finally {
+            executor.shutdown();
+        }
+    }
 }
 ```
 
-Phương thức không cần biết đối tượng nhận là Executor trực tiếp hay ExecutorService có luồng riêng.
+Một lỗi phổ biến là gọi `submit` nhưng không bao giờ kiểm tra `Future`. Khi đó, task có thể thất bại mà luồng gọi không quan sát được lỗi. Nếu kết quả hoặc lỗi quan trọng, phải lưu và xử lý Future, hoặc dùng cơ chế báo lỗi phù hợp.
 
-Đây là điểm nối của thiết kế: cùng hợp đồng gửi việc, khác chính sách thực thi được cung cấp từ bên ngoài.
+Với tác vụ `Runnable` chỉ có side effect, hãy quyết định rõ lỗi sẽ được ghi nhận ở đâu: log, metric, callback hay hệ thống retry. Không để ngoại lệ biến mất mà không có chính sách.
 
-### Nhánh direct chạy trong đường gọi hiện tại
+## 14. Chọn executor phù hợp với loại công việc
 
-`Runnable::run` khiến bộ thực thi gọi task trực tiếp. Vì vậy dòng `task` nằm giữa `direct.before` và `direct.after`.
+Không có cấu hình pool duy nhất phù hợp mọi ứng dụng. Một số nguyên tắc định hướng:
 
-Điều này kiểm chứng rằng interface không tự yêu cầu phải có một bước chuyển luồng.
+| Loại tác vụ | Cân nhắc | Lưu ý |
+| --- | --- | --- |
+| Công việc CPU-bound, tính toán độc lập | Pool có số worker gần số CPU khả dụng, hoặc ForkJoinPool cho tác vụ chia nhỏ phù hợp | Quá nhiều worker có thể tăng context switching |
+| Công việc I/O-bound, chờ mạng/đĩa | Thread pool được giới hạn hợp lý hoặc virtual threads trên Java 21+ | Phải giới hạn tài nguyên downstream như connection pool |
+| Công việc tuần tự theo một tài nguyên | Single-thread executor hoặc hàng đợi tuần tự riêng | Một task chậm làm các task sau chờ |
+| Công việc chạy theo lịch | ScheduledExecutorService | Không dùng sleep lặp lại để mô phỏng scheduler |
+| Tác vụ có độ trễ và dung lượng backlog giới hạn | ThreadPoolExecutor với bounded queue | Chọn rejection/backpressure policy rõ ràng |
+| Tác vụ nhỏ có thể chia nhỏ và kết hợp | ForkJoinPool hoặc parallel stream khi phù hợp | Tránh blocking lâu trong worker nếu không thiết kế cho nó |
 
-Nếu task ném một ngoại lệ không được kiểm tra trong cách triển khai trực tiếp này, ngoại lệ có thể đi ngược theo chính ngăn xếp của bên gọi. Đừng viết nơi gửi với giả định rằng gọi qua Executor luôn cách ly lỗi trên luồng khác.
+### 14.1. Virtual threads trong Java hiện đại
 
-### Nhánh worker xác nhận hoàn tất một cách rõ ràng
-
-`Executors.newSingleThreadExecutor()` tạo một bộ thực thi có một luồng làm việc. Ví dụ đưa tác vụ vào, gọi shutdown để kết thúc giai đoạn nhận việc, rồi đợi nó hoàn tất.
-
-Dòng `worker.after` được in **sau khi** `awaitTermination` báo hoàn tất, không phải sau một lời gọi execute đơn lẻ.
-
-Nếu bỏ thao tác đợi, thứ tự giữa một dòng in ở bên gửi sau execute và dòng in trong task không nên được mặc định. Task có thể chạy trước hoặc sau dòng đó theo lịch thực tế.
-
-## execute không trả kết quả và không đại diện cho việc đã hoàn tất
-
-`Executor.execute` trả `void`. Nó không trả một đối tượng có thể dùng trực tiếp để:
-
-- Lấy kết quả tính toán.
-- Chờ một task cụ thể kết thúc.
-- Hủy một task cụ thể.
-- Đọc lỗi mà task lưu lại.
-
-Một lời gọi execute đã trở về không có nghĩa công việc đã thành công. Với cách chạy trực tiếp, nó có thể đã chạy xong; với cách chạy khác, nó có thể đang đợi hoặc đang chạy.
-
-Nếu ứng dụng cần theo dõi một tác vụ hoặc lấy giá trị trả về, `ExecutorService` và các API như `submit`/`Future` cung cấp hợp đồng phong phú hơn. Đó là một lớp nhu cầu bổ sung, không làm execute tự có giá trị kết quả.
-
-Không dùng một `sleep` tùy ý để thay cho API chờ hoàn tất. Chờ đủ lâu theo cảm giác không tương đương việc đã xác nhận tác vụ kết thúc.
-
-## Executor và ExecutorService có ranh giới khác nhau
-
-| API | Điều nó cung cấp |
-| --- | --- |
-| `Executor` | Khả năng giao một Runnable để thực thi |
-| `ExecutorService` | Thêm quản lý vòng đời, gửi việc có kết quả theo dõi và các thao tác điều phối |
-| `ScheduledExecutorService` | Thêm khả năng lên lịch theo hợp đồng của nó |
-
-Một thành phần chỉ cần gửi việc nên nhận giao diện tối thiểu phù hợp. Không nhất thiết cấp cho mọi tác vụ quyền đóng bộ thực thi chung.
-
-Trong ví dụ:
-
-- `dispatch` nhận `Executor`.
-- `main` tạo và sở hữu `ExecutorService`.
-- `main` chịu trách nhiệm kết thúc nó.
-
-Nếu ứng dụng cung cấp một bộ thực thi dùng chung qua constructor, thành phần nhận thường không nên tự shutdown nó chỉ vì một lời gọi của riêng mình xong. Quyền quản lý vòng đời phải được xác định ở nơi lắp ghép.
-
-Xem các thao tác bổ sung tại [ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html).
-
-## Vòng đời trong ví dụ không thuộc về tác vụ
-
-`shutdown()` ngừng nhận tác vụ mới theo hợp đồng của service và cho các tác vụ đã nhận tiếp tục hoàn tất. Nó không tự chờ cho mọi tác vụ kết thúc.
-
-`awaitTermination` mới là bước đợi sau yêu cầu shutdown. Kết quả boolean cho biết service đã kết thúc trong thời gian chờ hay chưa.
-
-Khối finally yêu cầu dừng khẩn hơn nếu ví dụ chưa kết thúc. `shutdownNow()` cố gắng dừng các tác vụ đang chạy và trả những tác vụ chưa bắt đầu; nó không cưỡng chế mọi mã đang chạy phải kết thúc ngay lập tức.
-
-Vì task của ví dụ rất ngắn và không giữ tài nguyên ngoài, lượt chạy bình thường không đi vào nhánh in thông tin dọn dẹp. Với tác vụ thật, cần có giao thức hủy và xử lý interruption phù hợp.
-
-Không coi ví dụ nhỏ này là một chính sách shutdown hoàn chỉnh cho mọi hệ thống; mục đích là cho thấy thành phần sở hữu bộ thực thi quản lý vòng đời, còn Runnable giữ phần công việc.
-
-## Gửi việc có thể bị từ chối
-
-Executor có thể không chấp nhận một tác vụ, chẳng hạn khi bộ thực thi đã ngừng nhận việc hoặc chính sách tài nguyên không cho phép nhận thêm.
-
-`RejectedExecutionException` biểu thị tình huống không thể chấp nhận tác vụ để thực thi theo cơ chế nêu trong API. Xem [RejectedExecutionException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/RejectedExecutionException.html).
-
-Cần phân biệt:
-
-- **Lỗi nhận việc:** task chưa được nhận theo đường mong đợi.
-- **Lỗi thực thi:** task đã bắt đầu và phần thân thất bại.
-- **Lỗi lấy kết quả:** tùy API theo dõi mà bên gọi đang dùng.
-
-Không bắt một ngoại lệ quanh execute rồi cho rằng đã thu được mọi lỗi phát sinh trên luồng làm việc sau đó.
-
-Chính sách khi bị từ chối phải dựa trên yêu cầu ứng dụng. Không tự lặp lại một công việc có tác động bên ngoài mà chưa xác định nó đã được thực hiện hay chưa và việc lặp có hợp lệ không.
-
-## Quan hệ bộ nhớ khi giao tác vụ
-
-Hợp đồng Executor cung cấp quan hệ happens-before từ các hành động ở luồng gửi trước khi giao Runnable tới lúc tác vụ bắt đầu thực thi, có thể ở luồng khác.
-
-Điều này giúp chuyển dữ liệu được chuẩn bị **trước khi gửi** vào tác vụ.
-
-Nhưng nó không có nghĩa mọi sửa đổi **sau khi gửi** đều tự được đồng bộ hóa với task. Nếu task và bên gửi cùng truy cập một đối tượng có thể thay đổi, vẫn cần mô hình chia sẻ phù hợp.
-
-Ví dụ, một biến cục bộ được lambda bắt giữ có thể là một tham chiếu effectively final, nhưng đối tượng được tham chiếu vẫn có thể thay đổi. Quy tắc capture không tự tạo tính bất biến sâu.
-
-Cũng không suy ra execute có một bảo đảm chuyển kết quả theo chiều ngược lại cho việc đọc tùy ý ở phía gửi. Nếu cần nhận kết quả, hãy sử dụng cơ chế hoàn tất/chuyển giao phù hợp.
-
-## Thay chính sách thực thi mà giữ nguyên tác vụ
-
-Một thành phần có thể nhận Executor qua constructor:
+Từ Java 21, có thể dùng:
 
 ```java
-// Mảnh khai báo minh họa:
-final class JobDispatcher {
+ExecutorService executor =
+        Executors.newVirtualThreadPerTaskExecutor();
+```
+
+Executor này tạo virtual thread cho từng task, thay vì tái sử dụng một nhóm platform thread cố định. Nó phù hợp với nhiều tác vụ có thời gian chờ I/O, nhưng **không phải lý do để bỏ giới hạn tài nguyên**. Ví dụ, số kết nối database vẫn cần được giới hạn bằng connection pool hoặc semaphore.
+
+Virtual threads không thay đổi mục tiêu của `Executor`: mã nghiệp vụ vẫn gửi task thông qua một hợp đồng thực thi. Chúng chỉ bổ sung một chiến lược thực thi hiện đại.
+
+Không dùng virtual thread như cách tăng tốc tác vụ CPU-bound thuần túy; số tác vụ tính toán song song vẫn bị giới hạn bởi năng lực CPU.
+
+## 15. Thiết kế API nhận Executor và kiểm thử
+
+Một lớp nghiệp vụ nên nhận `Executor` qua constructor hoặc phương thức cấu hình khi cần tách chính sách thực thi:
+
+```java
+import java.util.concurrent.Executor;
+
+final class ImageService {
     private final Executor executor;
 
-    JobDispatcher(Executor executor) {
-        this.executor = java.util.Objects.requireNonNull(executor);
+    ImageService(Executor executor) {
+        this.executor = executor;
     }
 
-    void dispatch(Runnable task) {
-        executor.execute(task);
+    public void resizeAsync(String imageId) {
+        executor.execute(() -> resize(imageId));
+    }
+
+    private void resize(String imageId) {
+        System.out.println("Resize " + imageId);
     }
 }
 ```
 
-Mảnh này cần import Executor nếu đặt trong tệp riêng.
+Lợi ích:
 
-Nơi lắp ghép có thể cung cấp bộ chạy trực tiếp cho một loại kiểm tra, hoặc bộ chạy có luồng làm việc cho môi trường ứng dụng. JobDispatcher không cần tự tạo nhóm luồng.
+- **Kiểm thử đơn giản:** truyền direct executor để chạy task ngay trên luồng test, không cần chờ thread.
+- **Triển khai linh hoạt:** ứng dụng thật truyền executor có thread pool hoặc virtual thread.
+- **Quản lý tài nguyên tập trung:** nơi tạo executor chịu trách nhiệm cấu hình và shutdown.
+- **Giảm coupling:** lớp nghiệp vụ không phụ thuộc vào `ThreadPoolExecutor`, `Executors` hoặc cách tạo thread cụ thể.
 
-Tuy nhiên, thay đổi chính sách có thể thay đổi:
+Tuy nhiên, direct executor làm task chạy đồng bộ. Nếu test dựa vào hành vi bất đồng bộ, cần dùng executor test phù hợp và chờ kết quả bằng Future hoặc latch; không nên mặc định kết quả của direct executor phản ánh đầy đủ mọi đặc tính concurrency của production.
 
-- Task có chạy đồng thời với bên gửi hay không.
-- Thứ tự hoàn tất giữa các task.
-- Nơi xuất hiện ngoại lệ.
-- Khả năng sử dụng dữ liệu gắn với một luồng.
-- Nhu cầu bảo vệ trạng thái chia sẻ.
+Cũng cần quy định rõ executor có được chia sẻ giữa nhiều thành phần, ai sở hữu vòng đời và chính sách từ chối task. Đừng để mỗi dịch vụ tự tạo một pool không giới hạn mà không có ngân sách tài nguyên chung.
 
-“Tách biệt” giúp cô lập quyết định, không làm các quyết định có thể đổi mà bỏ qua mọi hệ quả về hành vi.
+## 16. Những lỗi thường gặp
 
-## Kiểm tra với bộ chạy trực tiếp có ích nhưng có giới hạn
+| Sai lầm | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Tạo một `Thread` cho mọi yêu cầu mà không giới hạn | Tăng số luồng, bộ nhớ và chi phí lập lịch | Dùng executor với giới hạn phù hợp |
+| Nghĩ `Executor.execute` luôn bất đồng bộ | Direct executor có thể chạy task trên caller | Quy định rõ hợp đồng thực thi |
+| Gọi `run()` thay vì `execute(task)` | Task chạy ngay trên luồng hiện tại, không qua executor | Gửi task qua executor nếu cần chính sách thực thi |
+| Dùng `submit` nhưng bỏ Future | Có thể bỏ sót kết quả hoặc lỗi của task | Lưu và xử lý Future khi kết quả/lỗi quan trọng |
+| Gọi `Future.get()` ngay sau từng submit | Làm giảm khả năng chạy song song | Submit nhóm task trước, thu kết quả sau |
+| Dùng fixed pool với queue không giới hạn cho tải không kiểm soát | Backlog có thể tăng đến mức thiếu bộ nhớ | Cân nhắc ThreadPoolExecutor với bounded queue và rejection policy |
+| Gọi `shutdownNow()` và nghĩ task chắc chắn dừng | Interrupt chỉ là yêu cầu; task có thể không hợp tác | Viết task phản hồi interrupt và chờ termination |
+| Thành phần dùng executor tự shutdown executor do nơi khác sở hữu | Làm hỏng các thành phần đang dùng chung | Xác định rõ bên sở hữu vòng đời |
+| Sửa dữ liệu dùng chung sau submit mà không đồng bộ | Race condition hoặc visibility issue | Hoàn tất dữ liệu trước submit, dùng immutable snapshot hoặc đồng bộ |
+| Dùng virtual threads mà không giới hạn database/network | Quá nhiều yêu cầu đồng thời đến downstream | Giới hạn tài nguyên bên ngoài bằng semaphore/pool |
+| Chọn rejection policy bỏ task mà không xét nghiệp vụ | Mất công việc quan trọng | Chọn chính sách lỗi, retry hoặc backpressure rõ ràng |
 
-Bộ chạy trực tiếp có thể giúp kiểm tra riêng thao tác nghiệp vụ hoặc việc một thành phần có gửi đúng công việc hay không, mà không cần điều phối nhiều luồng.
+## 17. Bài tập thực hành
 
-Nhưng nếu chỉ kiểm tra bằng `Runnable::run`, bạn chưa kiểm chứng:
+**Bài tập 1 — Tách task khỏi thread.** Viết một lớp `InvoiceService` nhận `Executor` qua constructor và có phương thức `generate(invoiceId)`. Không tạo `Thread` trong lớp. Thử truyền direct executor rồi truyền single-thread executor; quan sát khác biệt về luồng thực thi.
 
-- Tranh chấp giữa các tác vụ.
-- Thứ tự hoàn tất không cố định.
-- Chờ/hủy trên luồng khác.
-- Vấn đề phát sinh khi dữ liệu bị sửa sau gửi.
-- Vòng đời của service và chính sách từ chối.
+**Bài tập 2 — Runnable và Callable.** Viết một `Runnable` ghi log và một `Callable<Integer>` tính tổng giá trị đơn hàng. Gửi cả hai qua `ExecutorService`, lấy kết quả của Callable bằng Future.
 
-Nên tách kiểm tra công việc khỏi những kiểm chứng có ý nghĩa cho cơ chế đồng thời thực tế. Không dùng sự thuận tiện của bộ chạy trực tiếp để suy ra tác vụ chắc chắn an toàn trên mọi bộ thực thi.
+**Bài tập 3 — Xử lý lỗi và timeout.** Tạo Callable có thể ném ngoại lệ. Dùng `Future.get(timeout, unit)`, xử lý `TimeoutException`, `ExecutionException` và `InterruptedException`. Giải thích vì sao timeout không tự dừng task.
 
-## Lỗi phổ biến
+**Bài tập 4 — Giới hạn queue.** Cấu hình `ThreadPoolExecutor` với hai worker và queue có sức chứa nhỏ. Gửi nhiều tác vụ hơn năng lực tiếp nhận, quan sát `RejectedExecutionException`. Thử `CallerRunsPolicy` và giải thích ảnh hưởng tới caller.
 
-| Hiểu nhầm | Cách kiểm tra |
-| --- | --- |
-| Executor luôn tạo luồng mới | Xem đối tượng triển khai và chính sách được cung cấp |
-| execute luôn bất đồng bộ | Executor có thể chạy trực tiếp |
-| execute trở về là task đã thành công | Xác định API hoàn tất/kết quả được dùng |
-| Task phải tự shutdown executor | Xác định ai sở hữu tài nguyên dùng chung |
-| Nhiều task tự nhiên có thứ tự hoàn tất như thứ tự gửi | Xem hợp đồng bộ thực thi cụ thể |
-| Runnable tự là một thread | Nó biểu diễn thao tác, không phải lịch thực thi |
-| Lambda bắt tham chiếu final nghĩa là dữ liệu sâu an toàn | Kiểm tra đối tượng có bị thay đổi sau gửi không |
-| Catch quanh execute bắt mọi lỗi ở worker | Phân biệt lỗi gửi và lỗi xảy ra sau đó |
-| Dùng direct trong kiểm tra là đã chứng minh đồng thời | Cần kiểm chứng riêng hành vi thật sự có nhiều luồng |
+**Bài tập 5 — Vòng đời.** Viết hàm đóng executor với `shutdown`, `awaitTermination`, `shutdownNow` và khôi phục interrupt. Tạo một task phản hồi interrupt bằng cách thoát khỏi vòng lặp khi `Thread.currentThread().isInterrupted()` trả về true.
 
-## Thực hành kiểm chứng
+**Bài tập 6 — Chọn chiến lược.** Với ba tình huống: xử lý ảnh CPU-bound, gọi nhiều dịch vụ I/O-bound và chạy một tác vụ định kỳ, hãy chọn loại executor phù hợp. Nêu giới hạn tài nguyên và cách xử lý khi tải vượt khả năng tiếp nhận.
 
-1. Chạy chương trình và chỉ ra chỗ nào mô tả tác vụ, chỗ nào chọn chính sách thực thi.
-2. Đổi nhãn của PrintTask mà không sửa `dispatch` hay cơ chế luồng; xác nhận công việc và chính sách là hai phần khác nhau.
-3. Trong một bản thử riêng, thêm dòng in ngay sau execute ở nhánh worker trước bước đợi; giải thích vì sao không nên cố định thứ tự giữa dòng đó và output của task.
-4. Thay bộ thực thi trong một nơi lắp ghép bằng direct, giữ nguyên nơi gửi việc. Xác định tác động tới nơi xử lý lỗi và việc chờ.
-5. Tạo một thành phần nhận Executor qua constructor và giữ quyền shutdown ở bên ngoài thành phần đó.
-6. Nếu cần trả về một kết quả tính toán, chỉ ra nhu cầu mà interface Executor chưa cung cấp trước khi chuyển sang API phong phú hơn.
+## 18. Ghi nhớ
 
-Điều cần nắm là **Runnable giữ nội dung công việc, Executor nhận quyền tổ chức cách chạy, còn thành phần sở hữu bộ thực thi chịu trách nhiệm chính sách và vòng đời phù hợp**.
+- **`Executor` tách task khỏi cơ chế thực thi**: caller gửi `Runnable`, executor quyết định cách chạy.
+- `Executor.execute` không bảo đảm bất đồng bộ; task có thể chạy trên caller, worker sẵn có hoặc một thread khác.
+- Dùng `Runnable` cho tác vụ không trả kết quả; dùng `Callable<V>` và `Future<V>` khi cần kết quả, timeout hoặc hủy.
+- `ExecutorService` quản lý vòng đời và nhóm tác vụ; phải đóng executor theo quyền sở hữu bằng `shutdown`, chờ kết thúc và chỉ yêu cầu dừng mạnh hơn khi cần.
+- Cấu hình pool phải tính cả **số worker, hàng đợi, rejection policy và backpressure**; fixed pool với queue không giới hạn có thể tích lũy backlog.
+- Executor có bảo đảm memory consistency khi submit/execute; điều đó không thay thế đồng bộ cho các lần sửa trạng thái mutable sau khi task bắt đầu.
+- Java hiện đại có virtual-thread-per-task executor, nhưng vẫn cần giới hạn tài nguyên downstream và thiết kế vòng đời rõ ràng.
+

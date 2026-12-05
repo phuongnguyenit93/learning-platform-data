@@ -1,418 +1,663 @@
 # Độ cao cây, số lá và vai trò của điều kiện cơ sở
 
-Khi giải một hệ thức truy hồi bằng cây đệ quy, ta không chỉ cần biết mỗi lời gọi tạo ra bao nhiêu lời gọi con. Ta còn phải xác định cây có bao nhiêu mức, đường đi dài nhất sâu đến đâu, có bao nhiêu lá và khi nào quá trình chia bài toán dừng lại.
+*Chương: Giải truy hồi*
 
-**Độ cao cây** cho biết số tầng lời gọi mà một nhánh phải đi qua. **Số lá** cho biết có bao nhiêu bài toán con cuối cùng được giải trực tiếp ở điều kiện cơ sở. **Điều kiện cơ sở** quyết định điểm dừng, chi phí tại lá và kích thước bài toán nhỏ nhất còn được xử lý đệ quy.
+Khi một thuật toán gọi đệ quy, ta có thể biểu diễn các lời gọi thành một cây: gốc là lời gọi ban đầu, mỗi nút con là một lời gọi được tạo ra, còn lá là những lời gọi đã chạm điều kiện dừng. Cây này cho biết hai đại lượng khác nhau: **độ cao** mô tả chuỗi lời gọi dài nhất; **số lá** mô tả có bao nhiêu bài toán con được giải trực tiếp ở điều kiện cơ sở.
 
-Ba yếu tố này giúp ta chuyển một hệ thức truy hồi thành tổng chi phí có thể phân tích. Bài học tập trung vào cây truy hồi cân bằng, cây có nhánh không đều, và cách chọn điều kiện cơ sở phù hợp trong phân tích thuật toán.
+Hai đại lượng không thể thay thế cho nhau. Một cây có thể rất cao nhưng chỉ có một lá, như đệ quy giảm một đơn vị với một lời gọi con. Một cây khác có độ cao nhỏ nhưng có rất nhiều lá, như chia bài toán thành hai nửa ở mỗi mức. Tổng thời gian còn phụ thuộc chi phí tại các nút trong và chi phí ở các lá.
 
-## 1. Cây truy hồi biểu diễn điều gì?
+Điều kiện cơ sở quyết định khi nào cây dừng, kích thước bài toán ở lá và số mức đệ quy. Nếu bỏ qua điều kiện cơ sở hoặc coi chi phí ở lá luôn bằng hằng số mà không kiểm tra, ta có thể đếm sai cả thời gian lẫn bộ nhớ.
 
-Một hệ thức truy hồi mô tả chi phí của bài toán kích thước \(n\) thông qua chi phí của các bài toán con nhỏ hơn. Ví dụ:
+Bài học này thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời kết hợp cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào. Cây đệ quy giúp chuyển cấu trúc lời gọi thành phép đếm nút, lá, độ sâu và tổng chi phí.
+
+## 1. Cây đệ quy biểu diễn các lời gọi như thế nào?
+
+Xét một hàm xử lý bài toán kích thước \(n\). Mỗi lần hàm gọi lại chính nó, ta tạo một nút con trong cây:
+
+- Nút gốc biểu diễn lời gọi với kích thước ban đầu \(n\).
+- Nút ở độ sâu \(j\) biểu diễn một bài toán con sau \(j\) lần phân rã.
+- Nút trong là lời gọi còn tạo ra ít nhất một lời gọi con.
+- Nút lá là lời gọi không tạo thêm lời gọi đệ quy, thường vì kích thước đã đạt điều kiện cơ sở.
+
+Ví dụ, nếu:
 
 \[
-T(n)=2T(n/2)+\Theta(n).
+T(n)=2T(n/2)+\Theta(1),
 \]
 
-Có thể đọc công thức này như sau:
-
-- Một lời gọi ở kích thước \(n\) thực hiện công việc ngoài đệ quy có bậc \(\Theta(n)\).
-- Nó tạo ra hai lời gọi con, mỗi lời gọi xử lý bài toán kích thước \(n/2\).
-- Các lời gọi tiếp tục chia nhỏ cho đến khi đạt điều kiện cơ sở.
-
-Biểu diễn quá trình đó thành **cây truy hồi (recursion tree)**:
-
-- Mỗi nút biểu diễn một lời gọi và chi phí cục bộ của lời gọi đó.
-- Các cạnh nối nút cha với những lời gọi con do nó tạo ra.
-- Gốc là bài toán ban đầu.
-- Lá là những lời gọi dừng ở điều kiện cơ sở.
-
-Ví dụ, nếu mỗi nút tạo hai bài toán con:
+thì mỗi nút trong tạo hai nút con, mỗi bài toán con có kích thước bằng một nửa bài toán cha. Với \(n=8\) và điều kiện cơ sở \(n=1\), cây có dạng:
 
 ~~~text
-                 T(n)
-                /    \
-           T(n/2)    T(n/2)
-           /   \      /   \
-       T(n/4) T(n/4) T(n/4) T(n/4)
-            ... tiếp tục ...
+                         8
+                    /         \
+                   4           4
+                 /   \       /   \
+                2     2     2     2
+               / \   / \   / \   / \
+              1   1 1   1 1   1 1   1
 ~~~
 
-Cây truy hồi giúp ta nhìn riêng ba thông tin: số nút ở mỗi mức, kích thước bài toán tại mức đó và chi phí cục bộ của mỗi nút. Tổng thời gian là tổng chi phí của tất cả nút, bao gồm cả lá.
+Độ cao tính theo số cạnh từ gốc đến lá là 3. Cây có 8 lá và 15 nút nếu tính cả nút trong lẫn nút lá.
 
-## 2. Độ cao, mức và số lá
+Một cây đệ quy không nhất thiết cân bằng hoặc có cùng số con ở mọi nút. Khi đó, độ cao là độ dài của đường đi dài nhất từ gốc đến một lá; số lá là tổng số nút kết thúc trên mọi nhánh.
 
-Cần thống nhất cách đếm độ cao trước khi dùng công thức.
+## 2. Phân biệt độ cao, độ sâu và số lá
 
-Trong bài này:
+Ba khái niệm thường được dùng khi phân tích cây:
 
-- Gốc nằm ở mức 0.
-- Một cạnh đi từ mức này sang mức tiếp theo.
-- **Độ cao \(h\)** là số cạnh trên đường đi dài nhất từ gốc đến một lá.
-- Cây có độ cao \(h\) có \(h+1\) mức nếu tính cả mức gốc và mức lá.
+- **Độ sâu của một nút:** số cạnh từ gốc đến nút đó.
+- **Độ cao của cây:** độ sâu lớn nhất của một lá, tức số cạnh trên đường đi dài nhất từ gốc đến lá.
+- **Số lá:** số nút không có con.
 
-Ví dụ, đường đi gốc → con → cháu có hai cạnh, nên độ cao là 2 và cây có ba mức trên đường đi đó.
+Nếu quy ước đếm số mức thay vì số cạnh, cây có độ cao \(h\) cạnh sẽ có \(h+1\) mức. Cần nêu quy ước để tránh lệch một đơn vị trong công thức.
 
-**Số lá** là số nút không tạo thêm lời gọi con. Nếu mọi nút đều có đúng \(a\) con và mọi nhánh dừng ở cùng độ sâu \(h\), thì:
+Ví dụ, một chuỗi lời gọi:
+
+~~~text
+8
+|
+4
+|
+2
+|
+1
+~~~
+
+có độ cao 3 cạnh, 4 mức và đúng 1 lá. Cây nhị phân đầy đủ ở ví dụ trước cũng có độ cao 3 cạnh nhưng có 8 lá.
+
+Vì vậy, chỉ biết độ cao chưa đủ để biết tổng số lời gọi. Ta cần biết thêm cấu trúc phân nhánh hoặc số nút ở từng mức.
+
+## 3. Độ cao khi kích thước giảm một đơn vị
+
+Xét truy hồi:
+
+\[
+T(n)=T(n-1)+f(n),
+\]
+
+với điều kiện cơ sở khi \(n\le n_0\), trong đó \(n_0\) là hằng số.
+
+Mỗi lời gọi tạo đúng một lời gọi con có kích thước nhỏ hơn 1. Kích thước dọc theo cây là:
+
+\[
+n,\ n-1,\ n-2,\ \ldots,\ n_0.
+\]
+
+Số cạnh từ gốc đến lá là:
+
+\[
+h=n-n_0.
+\]
+
+Do đó:
+
+\[
+h=\Theta(n).
+\]
+
+Cây chỉ có một nhánh, nên số lá bằng 1. Tổng số nút là \(h+1=\Theta(n)\).
+
+Nếu chi phí mỗi nút là \(\Theta(1)\), tổng thời gian là \(\Theta(n)\). Nếu chi phí tại nút kích thước \(i\) là \(\Theta(i)\), tổng thời gian là:
+
+\[
+\sum_{i=n_0+1}^{n}\Theta(i)=\Theta(n^2).
+\]
+
+Độ cao vẫn là \(\Theta(n)\) trong cả hai trường hợp; điều thay đổi là chi phí tại mỗi nút.
+
+## 4. Độ cao khi kích thước giảm theo hệ số
+
+Xét một lời gọi con có kích thước xấp xỉ \(n/b\), với \(b>1\) là hằng số:
+
+\[
+T(n)=T(\lceil n/b\rceil)+f(n).
+\]
+
+Giả sử điều kiện cơ sở là \(n\le n_0\), và ngưỡng \(n_0\) được chọn sao cho mọi kích thước lớn hơn ngưỡng đều giảm thật sự sau một lời gọi.
+
+Sau \(j\) mức, kích thước xấp xỉ:
+
+\[
+n_j\approx\frac{n}{b^j}.
+\]
+
+Ta dừng khi \(n_j\le n_0\):
+
+\[
+\frac{n}{b^j}\le n_0.
+\]
+
+Suy ra:
+
+\[
+j\ge\log_b(n/n_0).
+\]
+
+Vì vậy độ cao là:
+
+\[
+\boxed{h=\Theta(\log_b n)=\Theta(\log n)}
+\]
+
+khi \(b,n_0\) là các hằng số độc lập với \(n\).
+
+Vì mỗi nút chỉ có một con, cây vẫn có đúng một lá. Tổng số nút là \(h+1=\Theta(\log n)\).
+
+Đây là lý do truy hồi \(T(n)=T(n/2)+\Theta(1)\) có thời gian \(\Theta(\log n)\): không phải vì có nhiều lá, mà vì có một chuỗi dài \(\Theta(\log n)\) nút, mỗi nút tốn hằng số.
+
+## 5. Độ cao và số lá của cây có a nhánh
+
+Xét truy hồi chuẩn:
+
+\[
+T(n)=aT(n/b)+f(n),
+\]
+
+với \(a\ge2\) và \(b>1\) là các hằng số. Mỗi nút trong tạo \(a\) nút con có kích thước xấp xỉ \(n/b\).
+
+Nếu kích thước giảm đều và tất cả nhánh dừng ở cùng độ sâu \(h\), số nút ở mức \(j\) là:
+
+\[
+N_j=a^j.
+\]
+
+Độ cao vẫn do kích thước bài toán con quyết định:
+
+\[
+h\approx\log_b(n/n_0).
+\]
+
+Ở mức cuối, số lá là:
+
+\[
+\boxed{L=a^h.}
+\]
+
+Thay \(h\approx\log_b(n/n_0)\):
+
+\[
+L\approx a^{\log_b(n/n_0)}
+=\left(\frac{n}{n_0}\right)^{\log_b a}.
+\]
+
+Vì \(n_0\) là hằng số:
+
+\[
+\boxed{L=\Theta(n^{\log_b a}).}
+\]
+
+Đây là số lá của cây phân nhánh đều với các giả thiết vừa nêu. Nó không phải công thức áp dụng tự động cho cây có số nhánh thay đổi hoặc độ sâu lá không bằng nhau.
+
+### 5.1. Ví dụ cây nhị phân
+
+Với \(a=2,b=2,n_0=1\), ta có:
+
+\[
+h=\log_2 n,\qquad L=2^h=n.
+\]
+
+Số nút ở các mức lần lượt là:
+
+\[
+1,2,4,\ldots,n.
+\]
+
+Tổng số nút:
+
+\[
+N=1+2+4+\cdots+n=2n-1.
+\]
+
+Do đó cây có \(n\) lá, \(n-1\) nút trong và \(2n-1\) nút tổng cộng.
+
+### 5.2. Ví dụ cây có ba nhánh
+
+Nếu mỗi nút trong tạo 3 bài toán con, mỗi bài toán con giảm kích thước còn một nửa, thì:
+
+\[
+h=\Theta(\log_2 n),\qquad
+L=\Theta(3^{\log_2 n})=\Theta(n^{\log_2 3}).
+\]
+
+Số lá tăng nhanh hơn tuyến tính theo \(n\), vì mỗi mức nhân số nhánh lên 3 trong khi kích thước mỗi bài toán chỉ giảm một nửa.
+
+## 6. Số nút trong và tổng số nút
+
+Với cây đầy đủ có \(a\) con ở mỗi nút trong và tất cả lá ở độ sâu \(h\):
+
+- Mức 0 có \(1\) nút.
+- Mức 1 có \(a\) nút.
+- Mức 2 có \(a^2\) nút.
+- Mức \(j\) có \(a^j\) nút.
+- Mức \(h\) có \(a^h\) lá.
+
+Tổng số nút là:
+
+\[
+N=1+a+a^2+\cdots+a^h.
+\]
+
+Với \(a>1\), tổng hình học cho:
+
+\[
+\boxed{N=\frac{a^{h+1}-1}{a-1}.}
+\]
+
+Số nút trong là tổng các mức từ 0 đến \(h-1\):
+
+\[
+I=1+a+\cdots+a^{h-1}
+=\frac{a^h-1}{a-1}.
+\]
+
+Số lá:
 
 \[
 L=a^h.
 \]
 
-Ở đây \(a\) là hệ số phân nhánh và \(h\) là độ cao tính theo số cạnh. Nếu \(a=2\), mỗi mức có số nút gấp đôi mức trước; nếu \(a=1\), cây chỉ là một đường thẳng và có một lá.
-
-Với cây đầy đủ có \(a>1\), số nút ở mức \(i\) là \(a^i\). Tổng số nút từ mức 0 đến mức \(h\) là:
+Do đó:
 
 \[
-N_{\mathrm{tree}}
-=1+a+a^2+\cdots+a^h
-=\frac{a^{h+1}-1}{a-1}.
+N=I+L.
 \]
 
-Nếu \(a=1\), tổng số nút là \(h+1\). Công thức này chỉ áp dụng trực tiếp cho cây đầy đủ có cùng số con ở mọi nút và các lá cùng độ sâu. Với cây không đều, cần đếm theo từng mức hoặc phân tích cấu trúc nhánh cụ thể.
+Với \(a\) cố định lớn hơn 1, \(N=\Theta(a^h)=\Theta(L)\). Tổng số nút cùng bậc với số lá.
 
-## 3. Độ cao của cây khi kích thước bài toán giảm theo tỷ lệ
+Trường hợp \(a=1\) là cây một nhánh, không dùng công thức chia cho \(a-1\). Khi đó có \(h+1\) nút, một lá và \(h\) nút trong.
 
-Xét hệ thức truy hồi có \(a\) lời gọi con, mỗi lời gọi xử lý bài toán nhỏ hơn theo tỷ lệ \(b\):
+## 7. Vì sao điều kiện cơ sở quyết định cây đệ quy?
 
-\[
-T(n)=aT(n/b)+g(n),\qquad n>n_0,
-\]
-
-với \(a\ge1\), \(b>1\), và điều kiện cơ sở được áp dụng khi kích thước không vượt quá ngưỡng cố định \(n_0\).
-
-Sau một mức, kích thước bài toán còn \(n/b\). Sau hai mức, kích thước còn \(n/b^2\). Tổng quát, sau \(i\) mức:
-
-\[
-n_i=\frac{n}{b^i}.
-\]
-
-Cây dừng khi kích thước đạt ngưỡng cơ sở:
-
-\[
-\frac{n}{b^h}\le n_0.
-\]
-
-Biến đổi bất đẳng thức:
-
-\[
-b^h\ge\frac{n}{n_0}
-\]
-
-nên:
-
-\[
-h\ge\log_b\left(\frac{n}{n_0}\right).
-\]
-
-Số mức chia cần thiết là số nguyên nhỏ nhất thỏa điều kiện đó:
-
-\[
-\boxed{
-h=\left\lceil\log_b\left(\frac{n}{n_0}\right)\right\rceil
-}
-\]
-
-trong mô hình chia đều chính xác. Nếu \(n\) không chia hết theo các mức, kích thước con thường được làm tròn; khi đó dùng đường đi dài nhất và các cận tương ứng, nhưng bậc logarit vẫn giữ nguyên khi mỗi bước giảm theo một tỷ lệ cố định.
-
-Nếu \(n_0\) là hằng số không phụ thuộc \(n\), ta có:
-
-\[
-h=\Theta(\log n).
-\]
-
-Điều này giải thích vì sao các thuật toán liên tục chia đôi hoặc chia thành một số phần theo tỷ lệ cố định thường có cây truy hồi cao logarit.
-
-## 4. Số lá của cây phân nhánh đều
-
-Với cây có \(a\) lời gọi con tại mỗi nút trong và mọi nhánh dừng ở độ cao \(h\), số nút ở mức \(i\) là:
-
-\[
-N_i=a^i.
-\]
-
-Vì tất cả lá nằm ở mức \(h\), số lá là:
-
-\[
-L=a^h.
-\]
-
-Thay độ cao xấp xỉ \(\log_b(n/n_0)\):
-
-\[
-\begin{aligned}
-L
-&=a^{\log_b(n/n_0)}\\
-&=\left(\frac{n}{n_0}\right)^{\log_b a}.
-\end{aligned}
-\]
-
-Do đó, khi \(n_0\) cố định:
-
-\[
-\boxed{L=\Theta(n^{\log_b a})}.
-\]
-
-Công thức này là kết quả hình học quan trọng của cây truy hồi cân bằng. Nó cũng là số mũ xuất hiện trong định lý Master cho dạng truy hồi \(T(n)=aT(n/b)+g(n)\).
-
-Ví dụ:
-
-- \(a=1,b=2\): \(L=1\), chỉ có một nhánh tiếp tục.
-- \(a=2,b=2\): \(L=\Theta(n)\).
-- \(a=4,b=2\): \(L=\Theta(n^2)\).
-
-Số lá tăng khi có nhiều nhánh hơn, nhưng số lá không tự quyết định tổng thời gian. Ta còn phải tính chi phí cục bộ ở các nút trong.
-
-## 5. Điều kiện cơ sở quyết định điểm dừng
-
-Điều kiện cơ sở cho biết kích thước nào được xử lý trực tiếp thay vì tiếp tục chia nhỏ. Ví dụ:
+Điều kiện cơ sở xác định thời điểm một lời gọi trở thành lá. Một định nghĩa thường gặp là:
 
 \[
 T(n)=
 \begin{cases}
-\Theta(1),&n\le1,\\
-2T(n/2)+\Theta(n),&n>1.
+g(n),&n\le n_0,\\
+\text{chi phí hiện tại}+\text{chi phí các lời gọi con},&n>n_0.
 \end{cases}
 \]
 
-Ở đây, bài toán kích thước 1 được giải trực tiếp. Các lời gọi lớn hơn tiếp tục chia đôi.
+Trong đó:
+
+- \(n_0\) là ngưỡng dừng.
+- \(g(n)\) là chi phí giải trực tiếp bài toán ở kích thước cơ sở.
+- Các lời gọi ở kích thước không vượt ngưỡng không tạo thêm con.
 
 Điều kiện cơ sở có ba vai trò:
 
-1. **Bảo đảm quá trình đệ quy dừng:** mỗi nhánh phải tiến gần đến một trạng thái thỏa điều kiện cơ sở.
-2. **Xác định chi phí tại lá:** nếu mỗi lá tốn \(\Theta(1)\), tổng chi phí lá là \(\Theta(L)\).
-3. **Xác định số mức và số lá:** thay đổi ngưỡng dừng sẽ thay đổi độ cao và số bài toán con cuối cùng.
+1. **Bảo đảm kết thúc:** mỗi đường đi phải đến một kích thước thỏa điều kiện dừng.
+2. **Xác định độ cao:** thay đổi ngưỡng dừng làm thay đổi số mức đệ quy.
+3. **Xác định chi phí lá:** mỗi lá có thể tốn hằng số hoặc chi phí phụ thuộc kích thước còn lại.
 
-Nếu bỏ điều kiện cơ sở hoặc đặt điều kiện không thể đạt được, thuật toán có thể gọi đệ quy vô hạn. Nếu điều kiện cơ sở dừng quá sớm nhưng không giải đúng bài toán nhỏ còn lại, thuật toán có thể kết thúc nhưng cho kết quả sai.
+Không được chỉ ghi “khi \(n\) nhỏ thì dừng”. Cần định nghĩa ngưỡng cụ thể hoặc một điều kiện có thể kiểm tra, và chứng minh kích thước giảm sẽ đạt điều kiện đó.
 
-### Ngưỡng cơ sở cố định và ngưỡng thay đổi
+## 8. Ngưỡng cơ sở hằng số và ngưỡng phụ thuộc n
 
-Nếu \(n_0\) là một hằng số, thay đổi từ 1 lên 16 thường chỉ làm thay đổi số mức bởi một lượng hằng số và thay đổi số lá bởi một hệ số hằng số. Vì vậy, bậc tiệm cận theo \(n\) thường không đổi.
-
-Nếu \(n_0\) phụ thuộc vào \(n\), kết luận có thể khác. Ví dụ, nếu dừng khi kích thước còn \(\sqrt n\), số mức chia đôi không còn là \(\log_2 n\) mà là khoảng:
+Nếu \(n_0\) là hằng số độc lập với kích thước đầu vào, thay đổi \(n_0\) từ 1 thành 8 hoặc 32 thường chỉ thay đổi hằng số trong độ cao:
 
 \[
-\log_2\left(\frac{n}{\sqrt n}\right)
-=\frac12\log_2 n.
+\log_b(n/n_0)=\log_b n-\log_b n_0
+=\Theta(\log n).
 \]
 
-Bậc vẫn là \(\Theta(\log n)\), nhưng số lá và công việc tại lá cần được tính theo kích thước cơ sở mới. Nếu ngưỡng tăng nhanh hơn, hoặc chi phí xử lý trực tiếp tại lá không còn hằng số, kết quả tổng thể có thể thay đổi.
+Tuy nhiên, nếu ngưỡng cơ sở cũng tăng theo \(n\), độ cao có thể thay đổi về bậc.
 
-## 6. Tổng chi phí theo từng mức của cây
+Ví dụ, giả sử dừng khi:
 
-Độ cao và số lá cho biết cấu trúc cây, nhưng để giải \(T(n)\), ta cần cộng công việc của mọi nút.
+\[
+n_j\le n^\alpha,\qquad 0<\alpha<1.
+\]
+
+Với mỗi mức kích thước giảm theo \(b\), số mức xấp xỉ thỏa:
+
+\[
+\frac{n}{b^h}\le n^\alpha.
+\]
+
+Suy ra:
+
+\[
+h\ge(1-\alpha)\log_b n.
+\]
+
+Độ cao vẫn là \(\Theta(\log n)\) nếu \(\alpha\) là hằng số nhỏ hơn 1, nhưng hệ số trước logarit thay đổi. Nếu ngưỡng tăng gần bằng \(n\), số mức có thể rất nhỏ; khi ngưỡng bằng \(n\), lời gọi gốc đã là cơ sở và không có nhánh đệ quy.
+
+Với cây có \(a\) nhánh đều, số lá khi dừng ở ngưỡng \(n^\alpha\) xấp xỉ:
+
+\[
+L=a^h
+=n^{(1-\alpha)\log_b a}.
+\]
+
+Do đó ngưỡng cơ sở có thể ảnh hưởng cả số lá, không chỉ số mức.
+
+## 9. Chi phí ở lá không phải lúc nào cũng là hằng số
+
+Một giả thiết thường dùng là mỗi bài toán cơ sở có kích thước không vượt một hằng số, và được giải trong thời gian \(O(1)\). Khi đó tổng chi phí ở lá tỷ lệ với số lá:
+
+\[
+T_{\mathrm{lá}}=\Theta(L).
+\]
+
+Nhưng nếu thuật toán dừng ở kích thước \(n_0\) mà \(n_0\) không phải hằng số, hoặc lời giải cơ sở thực hiện một công việc phụ thuộc kích thước, ta phải tính riêng.
+
+Gọi \(g(m)\) là chi phí giải trực tiếp một lá có kích thước \(m\). Tổng chi phí lá là:
+
+\[
+T_{\mathrm{lá}}=\sum_{u\in\mathcal L}g(m_u),
+\]
+
+trong đó \(\mathcal L\) là tập lá và \(m_u\) là kích thước bài toán tại lá \(u\).
+
+Nếu mọi lá có cùng kích thước \(m_0\), công thức rút gọn thành:
+
+\[
+T_{\mathrm{lá}}=L\cdot g(m_0).
+\]
+
+Ví dụ, nếu có \(n\) lá và mỗi lá giải trực tiếp tối đa 32 phần tử bằng insertion sort, chi phí mỗi lá là hằng số theo \(n\), nên tổng chi phí lá là \(\Theta(n)\). Nếu ngưỡng cơ sở là \(\sqrt n\), chi phí mỗi lá có thể tăng theo \(n\), và không thể xem nó là hằng số.
+
+## 10. Tổng chi phí trên cây đệ quy
+
+Để tính thời gian, hãy cộng chi phí của mọi nút, không chỉ đếm lá hoặc độ cao.
 
 Với truy hồi:
 
 \[
-T(n)=aT(n/b)+g(n),
+T(n)=aT(n/b)+f(n),
 \]
 
-ở mức \(i\):
+giả sử cây phân nhánh đều, dừng ở kích thước hằng số và \(h\) là số mức cạnh từ gốc đến lá. Ở mức \(j\):
 
-- Có \(a^i\) nút.
-- Mỗi nút xử lý bài toán kích thước \(n/b^i\).
-- Chi phí cục bộ mỗi nút là \(g(n/b^i)\).
+- Có \(a^j\) nút.
+- Mỗi nút xử lý bài toán kích thước xấp xỉ \(n/b^j\).
+- Mỗi nút tốn \(f(n/b^j)\) ngoài các lời gọi con.
 
-Vì vậy, tổng chi phí ở mức \(i\) là:
+Chi phí của mức \(j\) là:
 
 \[
-W_i=a^i g(n/b^i).
+C_j=a^j f(n/b^j).
 \]
 
-Nếu độ cao là \(h\), tổng chi phí có dạng:
+Tổng chi phí:
 
 \[
 \boxed{
-T(n)=
-\sum_{i=0}^{h-1}a^i g(n/b^i)
-+\Theta(a^h)
+T(n)=\sum_{j=0}^{h-1}a^j f(n/b^j)+L\cdot\Theta(1)
 }
 \]
 
-khi chi phí mỗi lá là hằng số. Số hạng cuối là tổng chi phí tại các lá.
+với \(L=a^h\) nếu mọi lá có chi phí hằng số.
 
-Công thức này giải thích vì sao cần xem xét cả nút trong lẫn lá. Có trường hợp công việc tại mỗi mức bằng nhau; có trường hợp mức trên chi phối; cũng có trường hợp các mức gần lá chi phối.
+Công thức cho thấy ba thành phần phải được xét riêng:
 
-## 7. Ví dụ 1: Tìm kiếm nhị phân có một lá
+1. Độ cao \(h\): có bao nhiêu mức.
+2. Số nút mỗi mức \(a^j\): có bao nhiêu bài toán con ở mức đó.
+3. Chi phí mỗi nút \(f(n/b^j)\): mỗi bài toán con làm bao nhiêu việc.
 
-Tìm kiếm nhị phân trên dãy đã sắp xếp loại bỏ một nửa vùng tìm kiếm sau mỗi phép so sánh. Nếu không tìm thấy ngay, mỗi lời gọi chỉ phát sinh một lời gọi con:
+## 11. Ví dụ: hai nhánh, chi phí mỗi nút hằng số
 
-\[
-T(n)=T(n/2)+\Theta(1),\qquad T(1)=\Theta(1).
-\]
-
-Ở đây \(a=1\), \(b=2\), nên độ cao:
+Xét:
 
 \[
-h=\log_2 n
+T(n)=2T(n/2)+\Theta(1),\qquad T(1)=\Theta(1).
 \]
 
-với \(n\) là lũy thừa của 2. Số lá:
+Độ cao:
 
 \[
-L=1^h=1.
+h=\log_2 n.
 \]
 
-Mỗi mức có một nút và tốn \(\Theta(1)\) công việc. Có \(\Theta(\log n)\) mức, do đó:
-
-\[
-T(n)=\Theta(\log n).
-\]
-
-Trường hợp này cho thấy cây có độ cao logarit nhưng chỉ có một lá. Số lá ít không có nghĩa thời gian hằng số, vì thuật toán vẫn phải thực hiện công việc ở từng mức.
-
-## 8. Ví dụ 2: Merge Sort có n lá
-
-Merge Sort chia bài toán thành hai nửa, sắp xếp từng nửa và trộn hai kết quả. Hệ thức truy hồi là:
-
-\[
-T(n)=2T(n/2)+\Theta(n),\qquad T(1)=\Theta(1).
-\]
-
-Ở đây \(a=2,b=2\). Độ cao:
-
-\[
-h=\log_2 n
-\]
-
-và số lá:
+Số lá:
 
 \[
 L=2^h=n.
 \]
 
-Ở mức \(i\), có \(2^i\) bài toán kích thước \(n/2^i\). Mỗi bài toán tốn \(\Theta(n/2^i)\) cho bước trộn. Tổng công việc ở mức đó là:
+Số nút trong:
 
 \[
-W_i=2^i\cdot\Theta(n/2^i)=\Theta(n).
+I=1+2+\cdots+2^{h-1}=n-1.
 \]
 
-Có \(\Theta(\log n)\) mức, mỗi mức tốn \(\Theta(n)\), nên:
+Mỗi nút tốn hằng số, nên tổng chi phí tỷ lệ tổng số nút:
+
+\[
+T(n)=\Theta(I+L)=\Theta(n).
+\]
+
+Nếu chỉ nhìn độ cao, ta có thể nhầm kết quả là \(O(\log n)\). Nhưng ở mỗi mức, số lời gọi tăng gấp đôi; tổng số lời gọi là tuyến tính.
+
+## 12. Ví dụ: hai nhánh, chi phí mỗi nút tuyến tính
+
+Xét:
+
+\[
+T(n)=2T(n/2)+\Theta(n).
+\]
+
+Ở mức \(j\), có \(2^j\) nút, mỗi nút có kích thước \(n/2^j\). Tổng chi phí mức đó:
+
+\[
+C_j=2^j\cdot\Theta(n/2^j)=\Theta(n).
+\]
+
+Có \(\Theta(\log n)\) mức trong, mỗi mức tốn \(\Theta(n)\). Chi phí lá cũng là \(\Theta(n)\) nếu mỗi lá tốn hằng số:
 
 \[
 T(n)=\Theta(n\log n).
 \]
 
-Các lá có tổng chi phí \(\Theta(n)\), thấp hơn tổng chi phí các mức trong khi trộn. Đây là ví dụ mà số lá tuyến tính nhưng thời gian là \(n\log n\), vì công việc tại mỗi mức cũng đáng kể.
+Độ cao là logarit và số lá là tuyến tính, nhưng tổng chi phí còn có \(n\) công việc ở mỗi mức. Đây là dạng truy hồi quen thuộc của merge sort.
 
-## 9. Ví dụ 3: Đệ quy giảm một đơn vị tạo cây dạng đường thẳng
+## 13. Ví dụ: một nhánh, độ cao logarit nhưng chỉ một lá
 
-Xét hệ thức:
+Xét:
 
 \[
-T(n)=T(n-1)+\Theta(1),\qquad T(1)=\Theta(1).
+T(n)=T(n/2)+\Theta(1).
 \]
 
-Mỗi lời gọi chỉ tạo một lời gọi con có kích thước giảm một đơn vị. Cây truy hồi là một đường thẳng:
+Độ cao là \(\Theta(\log n)\). Mỗi nút chỉ tạo một nút con, nên số lá đúng bằng 1. Số nút tổng cộng là \(\Theta(\log n)\).
 
-~~~text
-T(n)
- |
-T(n-1)
- |
-T(n-2)
- |
- ...
- |
-T(1)
+Tổng thời gian:
+
+\[
+T(n)=\Theta(\log n).
+\]
+
+So sánh với truy hồi hai nhánh \(2T(n/2)+\Theta(1)\): hai cây có cùng độ cao, nhưng số lá và tổng số nút khác nhau:
+
+| Truy hồi | Độ cao | Số lá | Tổng thời gian |
+|---|---:|---:|---:|
+| \(T(n)=T(n/2)+1\) | \(\Theta(\log n)\) | 1 | \(\Theta(\log n)\) |
+| \(T(n)=2T(n/2)+1\) | \(\Theta(\log n)\) | \(\Theta(n)\) | \(\Theta(n)\) |
+
+## 14. Trường hợp chi phí mỗi nút là n^k
+
+Với truy hồi:
+
+\[
+T(n)=aT(n/b)+\Theta(n^k),\qquad k>0,
+\]
+
+chi phí mức \(j\) là:
+
+\[
+C_j=\Theta\left(a^j(n/b^j)^k\right)
+=\Theta\left(n^k(a/b^k)^j\right).
+\]
+
+Đặt \(q=a/b^k\). Tổng chi phí các mức phụ thuộc q:
+
+- Nếu \(q<1\), chi phí giảm theo cấp số nhân; mức gốc chi phối và \(T(n)=\Theta(n^k)\).
+- Nếu \(q=1\), mỗi mức tốn \(\Theta(n^k)\); có \(\Theta(\log n)\) mức nên \(T(n)=\Theta(n^k\log n)\).
+- Nếu \(q>1\), chi phí tăng dần về các mức lá; tổng có cùng bậc với số lá, \(T(n)=\Theta(n^{\log_b a})\), khi chi phí lá là hằng số.
+
+Đây là cách nhìn bằng cây đệ quy cho một trường hợp của định lý Master. Điều kiện về \(f(n)\), số nhánh, kích thước con và chi phí cơ sở phải phù hợp; không áp dụng bảng này máy móc cho mọi truy hồi.
+
+## 15. Cây không cân bằng và số lá không đều
+
+Không phải mọi bài toán con đều có kích thước \(n/b\). Một nút có thể tạo các bài toán con với kích thước khác nhau, ví dụ:
+
+\[
+T(n)=T(n/3)+T(2n/3)+f(n).
+\]
+
+Ở đây mỗi nút có hai con, nhưng một con lớn hơn con còn lại. Độ cao được quyết định bởi nhánh dài nhất. Nếu nhánh lớn nhất có kích thước không vượt \(\rho n\), với \(0<\rho<1\), thì sau \(h\) mức kích thước trên nhánh đó không vượt \(\rho^h n\). Để đạt ngưỡng hằng số, cần:
+
+\[
+h=O(\log n).
+\]
+
+Số lá không nhất thiết bằng \(2^h\), vì các nhánh có thể dừng ở độ sâu khác nhau. Nếu mỗi nút trong có tối đa \(a\) con và độ cao là \(h\), số lá không vượt quá \(a^h\). Cận này là cực đại có thể đạt trong cây phân nhánh đầy đủ đến độ sâu \(h\), không phải công thức chính xác cho mọi cây.
+
+### 15.1. Ví dụ chia đoạn thành một phần ba và hai phần ba
+
+Giả sử một đoạn gồm \(n\) phần tử được chia thành hai đoạn con rời nhau có kích thước xấp xỉ \(n/3\) và \(2n/3\). Quá trình tiếp tục đến khi mỗi đoạn có kích thước không vượt một hằng số.
+
+Mỗi lá tương ứng với một đoạn con rời nhau; tổng kích thước các đoạn ở lá bằng \(n\). Nếu mỗi lá có kích thước từ 1 đến một hằng số \(n_0\), số lá nằm giữa \(n/n_0\) và \(n\), nên:
+
+\[
+L=\Theta(n).
+\]
+
+Độ cao là \(\Theta(\log n)\), nhưng số lá là \(\Theta(n)\). Cần dùng tính chất các đoạn con rời nhau và phủ toàn bộ đầu vào để suy ra số lá; không thể chỉ lấy \(2^h\) khi độ sâu lá khác nhau.
+
+## 16. Điều kiện cơ sở và tính đúng đắn của đệ quy
+
+Điều kiện cơ sở không chỉ là một chi tiết để công thức dừng. Nó là một phần của chứng minh tính đúng đắn.
+
+Một định nghĩa đệ quy đúng thường cần:
+
+1. **Trường hợp cơ sở đúng:** khi đầu vào nhỏ, kết quả trả về phải đúng theo đặc tả.
+2. **Bước đệ quy giảm:** mỗi lời gọi con có thước đo nhỏ hơn theo một quan hệ well-founded, chẳng hạn số nguyên không âm giảm nghiêm ngặt.
+3. **Bước kết hợp đúng:** nếu các kết quả con đúng, thao tác tại lời gọi hiện tại phải tạo ra kết quả đúng cho bài toán lớn hơn.
+4. **Đạt cơ sở:** không có đường đi vô hạn mà kích thước không tiến đến miền dừng.
+
+Ví dụ, hàm giai thừa:
+
+~~~python
+def factorial(n):
+    if n <= 1:
+        return 1
+    return n * factorial(n - 1)
 ~~~
 
-Độ cao là:
+Điều kiện cơ sở \(n\le1\) xác định kết quả cho 0 và 1. Với \(n\ge2\), tham số giảm một đơn vị nên cuối cùng đạt cơ sở. Nếu bỏ điều kiện cơ sở, lời gọi tiếp tục giảm mãi và không trả về.
+
+Một điều kiện cơ sở sai cũng có thể làm thuật toán kết thúc nhưng trả kết quả sai. Ví dụ trả 0 cho \(n=1\) trong hàm giai thừa sẽ làm sai mọi đầu vào dương.
+
+## 17. Điều kiện cơ sở ảnh hưởng bộ nhớ ngăn xếp
+
+Nếu mỗi nút tạo đúng một lời gọi con, số khung lời gọi đồng thời trên đường đi sâu nhất xấp xỉ độ cao cộng một:
 
 \[
-h=n-1=\Theta(n).
+S_{\mathrm{stack}}(n)=\Theta(h)
 \]
 
-Chỉ có một lá:
+nếu mỗi khung chiếm bộ nhớ hằng số.
 
-\[
-L=1.
-\]
+- Giảm một đơn vị đến ngưỡng hằng số: \(h=\Theta(n)\), ngăn xếp \(O(n)\).
+- Giảm theo hệ số đến ngưỡng hằng số: \(h=\Theta(\log n)\), ngăn xếp \(O(\log n)\).
 
-Mỗi nút trong thực hiện công việc hằng số và có \(n-1\) mức trước lá, nên:
+Với nhiều nhánh được gọi tuần tự, độ sâu ngăn xếp vẫn do đường đi sâu nhất quyết định, không phải tổng số lá. Ví dụ merge sort gọi sắp xếp nửa trái xong rồi mới gọi nửa phải, nên ngăn xếp có thể là \(O(\log n)\), dù cây có \(\Theta(n)\) lá.
 
-\[
-T(n)=\Theta(n).
-\]
+Nếu các nhánh được thực thi song song, nhiều lời gọi ở cùng mức có thể đồng thời còn sống. Khi đó bộ nhớ đỉnh có thể phụ thuộc số nhánh đang chạy và dữ liệu trung gian, không chỉ độ cao.
 
-Đây là đối chiếu hữu ích với tìm kiếm nhị phân: cả hai đều có một nhánh và một lá, nhưng độ cao khác nhau do kích thước bài toán giảm theo cách khác nhau. Chia đôi tạo chiều cao logarit; giảm một đơn vị tạo chiều cao tuyến tính.
+## 18. Chọn ngưỡng cơ sở trong triển khai
 
-## 10. Cây không đều: các nhánh có độ sâu khác nhau
+Trong lý thuyết, ngưỡng cơ sở thường được xem là hằng số. Trong cài đặt thực tế, ngưỡng có thể được chọn để giảm chi phí gọi hàm và quản lý bộ nhớ.
 
-Không phải cây truy hồi nào cũng có mọi lá ở cùng một mức. Ví dụ, một thuật toán có thể chia bài toán thành hai phần kích thước \(n/3\) và \(2n/3\):
+Ví dụ, một thuật toán chia để trị có thể tiếp tục chia khi kích thước lớn hơn 32, rồi dùng insertion sort trực tiếp cho đoạn có tối đa 32 phần tử.
 
-\[
-T(n)=T(n/3)+T(2n/3)+g(n).
-\]
+Nếu 32 là hằng số cố định, số phần tử ở mỗi lá bị chặn bởi 32; chi phí giải mỗi lá là hằng số theo \(n\). Việc thay ngưỡng 16 thành 32 có thể thay đổi hằng số chạy thực tế nhưng không đổi bậc tiệm cận.
 
-Nhánh lớn \(2n/3\) tiếp tục lâu hơn nhánh nhỏ \(n/3\). Độ cao của cây được quyết định bởi đường đi dài nhất, thường là đường liên tục đi theo bài toán con lớn hơn.
+Tuy nhiên, ngưỡng cần được chọn phù hợp với thuật toán:
 
-Với ngưỡng cơ sở cố định, số mức trên đường đi dài nhất có bậc:
+- Nếu điều kiện dừng quá nhỏ, chi phí lời gọi đệ quy và cấp phát có thể lớn.
+- Nếu điều kiện dừng quá lớn, thuật toán cơ sở có thể làm nhiều công việc hơn ở mỗi lá.
+- Nếu ngưỡng phụ thuộc \(n\), phải đưa sự phụ thuộc đó vào phép tính độ cao, số lá và chi phí lá.
 
-\[
-h_{\max}=\Theta(\log n),
-\]
+Không được kết luận số lá là \(n^{\log_b a}\) nếu chưa xác định độ sâu dừng và giả thiết phân nhánh đều.
 
-vì kích thước giảm theo tỷ lệ không đổi \(2/3\) ở mỗi bước trên nhánh dài nhất.
+## 19. Quy trình phân tích một cây đệ quy
 
-Trong cây không đều:
+Khi gặp một truy hồi, hãy làm theo thứ tự:
 
-- Không thể lấy một độ cao duy nhất rồi kết luận mọi lá nằm ở mức đó.
-- Số lá không nhất thiết bằng \(a^h\).
-- Cần xét số nhánh thực tế, kích thước từng nhánh và điều kiện dừng của từng đường đi.
-- Tổng chi phí vẫn là tổng chi phí của mọi nút, không chỉ đường đi dài nhất.
+1. **Viết điều kiện cơ sở.** Xác định ngưỡng dừng và chi phí giải trực tiếp.
+2. **Xác định số nhánh.** Mỗi nút tạo một, hai hay nhiều lời gọi con?
+3. **Xác định kích thước con.** Mỗi nhánh có kích thước \(n/b\), \(n-1\), hay kích thước khác nhau?
+4. **Tính độ cao.** Xét đường đi dài nhất cho đến khi kích thước đạt ngưỡng.
+5. **Đếm số nút mỗi mức.** Với cây đều có \(a\) con, mức \(j\) có \(a^j\) nút.
+6. **Đếm số lá.** Dùng số nhánh và độ sâu nếu cây đều; nếu không, xét cấu trúc và độ sâu từng nhánh.
+7. **Tính chi phí ở nút trong.** Cộng \(f(\text{kích thước nút})\) trên mọi nút.
+8. **Tính chi phí lá.** Nhân số lá với chi phí mỗi lá chỉ khi các lá có chi phí cùng bậc; nếu khác, phải cộng riêng.
+9. **Tính bộ nhớ ngăn xếp.** Dựa vào độ sâu đường đi; nếu chạy song song, xét số nhánh sống đồng thời.
+10. **Kiểm tra giả thiết.** Xác nhận ngưỡng là hằng số hay biến thiên, phép làm tròn, số nhánh và chi phí phép toán.
 
-Độ cao giúp xác định độ sâu đệ quy lớn nhất và số tầng phụ thuộc; số lá giúp đánh giá số bài toán cơ sở. Hai đại lượng bổ sung cho nhau nhưng không thay thế việc cộng chi phí trên toàn cây.
+## 20. Những lỗi thường gặp
 
-## 11. Vai trò của điều kiện cơ sở trong tính đúng và tính dừng
-
-Điều kiện cơ sở không chỉ là một chi tiết kỹ thuật để dừng hàm. Nó phải phù hợp với đặc tả của bài toán.
-
-Khi chứng minh thuật toán đệ quy đúng, cần kiểm tra:
-
-- **Trường hợp cơ sở đúng:** thuật toán trả về kết quả đúng cho mọi đầu vào thuộc miền cơ sở.
-- **Bước đệ quy tiến triển:** mỗi bài toán con nhỏ hơn theo một đại lượng đo phù hợp.
-- **Bước kết hợp đúng:** kết quả từ các bài toán con được kết hợp để tạo ra kết quả đúng cho bài toán hiện tại.
-- **Tính kết thúc:** không có đường đi lời gọi nào kéo dài vô hạn.
-
-Ví dụ, tìm kiếm nhị phân có thể dừng khi đoạn tìm kiếm rỗng hoặc khi tìm thấy khóa. Nếu cập nhật biên sai khiến kích thước đoạn không giảm, thuật toán có thể lặp vô hạn dù đã có điều kiện cơ sở trong mã.
-
-Với hệ thức truy hồi, điều kiện cơ sở cũng cung cấp giá trị ban đầu để xác định nghiệm. Một truy hồi như \(T(n)=2T(n/2)+n\) chưa được xác định đầy đủ nếu thiếu các giá trị tại kích thước nhỏ, chẳng hạn \(T(1)\).
-
-## 12. Quy trình dùng độ cao, số lá và điều kiện cơ sở để giải truy hồi
-
-Khi phân tích một cây truy hồi, có thể làm theo các bước:
-
-1. **Viết truy hồi và điều kiện cơ sở.** Nêu rõ \(T(n)\), chi phí cục bộ và ngưỡng \(n_0\).
-2. **Xác định hệ số phân nhánh.** Mỗi lời gọi tạo ra bao nhiêu bài toán con?
-3. **Xác định kích thước bài toán con.** Các kích thước có bằng nhau hay khác nhau?
-4. **Tính độ cao.** Theo dõi kích thước trên đường đi dài nhất cho đến khi đạt điều kiện cơ sở.
-5. **Đếm số nút và số lá.** Với cây đều dùng cấp số nhân; với cây không đều cần phân tích từng loại nhánh.
-6. **Tính công việc mỗi mức.** Nhân số nút ở mức đó với chi phí cục bộ mỗi nút.
-7. **Cộng chi phí các mức và lá.** Xác định mức nào chi phối tổng.
-8. **Kiểm tra điều kiện cơ sở và tính dừng.** Bảo đảm mọi nhánh tiến đến trường hợp cơ sở và kết quả cơ sở phù hợp đặc tả.
-
-Bảng sau tóm tắt các đại lượng cần tách riêng:
-
-| Đại lượng | Ý nghĩa | Cách xác định |
+| Lỗi | Vì sao sai | Cách sửa |
 |---|---|---|
-| Độ cao \(h\) | Số cạnh trên đường đi dài nhất từ gốc đến lá | Theo dõi nhánh giảm chậm nhất |
-| Số mức | Số tầng nút trên một đường đi đầy đủ | \(h+1\) nếu gốc ở mức 0 |
-| Số lá \(L\) | Số bài toán được xử lý trực tiếp ở điều kiện cơ sở | Đếm nút không có lời gọi con |
-| Công việc mức \(i\) | Tổng chi phí tại mọi nút ở mức \(i\) | Số nút nhân chi phí mỗi nút |
-| Tổng thời gian | Chi phí của toàn bộ cây | Cộng công việc tất cả mức và lá |
+| Đồng nhất độ cao với số lá | Cây cao có thể chỉ có một lá hoặc rất nhiều lá | Đếm độ sâu và phân nhánh riêng |
+| Chỉ tính số mức để suy ra tổng thời gian | Bỏ qua số nút ở mỗi mức và chi phí tại mỗi nút | Cộng chi phí toàn bộ mức |
+| Cho rằng cây nhị phân cao \(h\) luôn có \(2^h\) lá | Chỉ đúng khi cây phân nhánh đầy đủ đến cùng độ sâu | Xét cấu trúc cây và độ sâu lá |
+| Bỏ qua điều kiện cơ sở | Không xác định được cây dừng ở đâu | Nêu ngưỡng và chi phí cơ sở |
+| Mặc định mỗi lá tốn \(O(1)\) | Kích thước hoặc công việc tại lá có thể tăng | Viết \(g(m)\) và cộng chi phí các lá |
+| Dùng ngưỡng phụ thuộc \(n\) như hằng số | Có thể làm đổi độ cao và số lá | Thay ngưỡng vào phương trình dừng |
+| Dùng số lá để suy ra bộ nhớ ngăn xếp | Các nhánh có thể được thực thi tuần tự | Dùng độ sâu cho stack; phân tích bộ nhớ sống riêng |
+| Bỏ qua nhánh lớn nhất trong cây không cân bằng | Độ cao do đường đi dài nhất quyết định | Tính kích thước theo từng nhánh |
+| Nhầm một nhánh với nhiều nhánh | Số nút và tổng chi phí khác nhau | Giữ hệ số số lời gọi con trong truy hồi |
 
-## 13. Những nhầm lẫn thường gặp
+## 21. Bài tập tự kiểm tra
 
-| Nhầm lẫn | Cách hiểu chính xác |
-|---|---|
-| Cây cao logarit thì luôn có logarit lá. | Độ cao và số lá là hai đại lượng khác nhau; cây tìm kiếm nhị phân có thể có một lá trên đường tìm kiếm. |
-| Số lá quyết định trực tiếp tổng thời gian. | Còn phải cộng chi phí tại các nút trong và từng mức. |
-| Mọi cây có \(a\) nhánh đều có \(a^h\) lá. | Công thức chỉ đúng với cây đầy đủ, mọi nút phân nhánh đều và các lá cùng độ sâu. |
-| Có điều kiện cơ sở là chắc chắn đệ quy kết thúc. | Mọi lời gọi con phải tiến triển đến miền cơ sở; điều kiện cơ sở phải có thể đạt được. |
-| Thay ngưỡng cơ sở luôn làm thay đổi bậc tiệm cận. | Với ngưỡng cố định, thay đổi thường chỉ ảnh hưởng hằng số; ngưỡng phụ thuộc \(n\) có thể làm thay đổi phân tích. |
-| Độ cao cây bằng tổng số lời gọi. | Độ cao là đường đi dài nhất; tổng lời gọi là tổng số nút của toàn cây. |
-| Có thể bỏ qua chi phí ở lá. | Chỉ được bỏ qua khi đã chứng minh tổng chi phí lá không chi phối các mức còn lại. |
+### Bài 1
 
-Khi giải truy hồi bằng cây, hãy bắt đầu từ điều kiện cơ sở, theo dõi kích thước bài toán qua từng mức và xác định đường đi dài nhất. Sau đó đếm số lá, tính chi phí mỗi mức và cộng lại. Độ cao cho biết quá trình chia sâu đến đâu; số lá cho biết có bao nhiêu bài toán cơ sở; điều kiện cơ sở quyết định điểm dừng và chi phí cuối cùng. Chỉ khi kết hợp cả ba với chi phí tại các nút trong, ta mới có thể kết luận đúng tốc độ tăng của thuật toán.
+Một thuật toán gọi đúng một bài toán con có kích thước \(n-1\) cho đến khi \(n=1\). Độ cao, số lá và số nút là bao nhiêu?
+
+**Đáp án:** Độ cao \(n-1=\Theta(n)\) cạnh, một lá và \(n\) nút nếu tính cả gốc và lá.
+
+### Bài 2
+
+Một cây đầy đủ có 2 con ở mỗi nút trong và mọi lá ở độ sâu 4. Hãy tính số lá và tổng số nút.
+
+**Đáp án:** Số lá \(2^4=16\). Tổng số nút \(1+2+4+8+16=31\).
+
+### Bài 3
+
+Với \(T(n)=2T(n/2)+1\), điều kiện cơ sở \(T(1)=1\), hãy nêu độ cao, số lá và bậc thời gian.
+
+**Đáp án:** Độ cao \(\log_2 n\), số lá \(n\), tổng số nút \(2n-1\). Mỗi nút tốn hằng số nên thời gian \(\Theta(n)\).
+
+### Bài 4
+
+Với \(T(n)=T(n/2)+1\), vì sao số lá bằng 1 dù độ cao là \(\Theta(\log n)\)?
+
+**Đáp án:** Mỗi nút chỉ tạo đúng một nút con. Cây là một chuỗi lời gọi, không phân nhánh; chỉ có một lời gọi đạt điều kiện cơ sở.
+
+### Bài 5
+
+Một cây có tối đa 3 con ở mỗi nút và độ cao \(h\). Cận trên đơn giản cho số lá là gì?
+
+**Đáp án:** Không vượt \(3^h\), nếu độ sâu được tính bằng số cạnh và mọi lá đều có độ sâu không vượt \(h\). Cận đạt được khi cây có 3 con ở mọi nút cho đến độ sâu \(h\).
+
+### Bài 6
+
+Một thuật toán chia đều đầu vào thành các đoạn con đến khi mỗi đoạn có kích thước không vượt 16. Nếu mỗi nút tạo hai con và \(n\) là lũy thừa của 2, độ cao có bậc nào?
+
+**Đáp án:** \(h=\log_2(n/16)=\Theta(\log n)\). Ngưỡng 16 là hằng số nên không đổi bậc độ cao.
+
+### Bài 7
+
+Vì sao số lá không đủ để xác định bộ nhớ ngăn xếp của merge sort?
+
+**Đáp án:** Các nhánh thường được gọi tuần tự. Số lá tổng cộng là \(\Theta(n)\), nhưng tại một thời điểm chỉ có một đường đệ quy sâu khoảng \(\Theta(\log n)\) cùng các khung cha còn sống. Vì vậy stack là \(O(\log n)\), không phải \(O(n)\).
+
+## 22. Kết luận
+
+Độ cao của cây đệ quy đếm số bước trên đường đi dài nhất từ lời gọi gốc đến điều kiện cơ sở. Số lá đếm số bài toán được giải trực tiếp ở các điểm dừng. Với một nhánh giảm một đơn vị, cây có độ cao tuyến tính và một lá; với một nhánh giảm theo hệ số, cây có độ cao logarit và vẫn chỉ một lá; với \(a\) nhánh đều giảm theo hệ số, độ cao là \(\Theta(\log n)\) còn số lá có thể là \(\Theta(n^{\log_b a})\).
+
+Điều kiện cơ sở xác định khi nào cây dừng, kích thước ở lá và chi phí giải trực tiếp. Để tính thời gian, phải cộng chi phí ở mọi nút và mọi lá; để tính bộ nhớ ngăn xếp, phải xét độ sâu và số lời gọi còn sống đồng thời. Luôn phân biệt độ cao, số lá, tổng số nút và chi phí mỗi nút, đặc biệt khi cây không cân bằng hoặc ngưỡng dừng phụ thuộc kích thước đầu vào.

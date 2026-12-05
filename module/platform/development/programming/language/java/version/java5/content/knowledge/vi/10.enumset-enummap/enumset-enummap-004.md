@@ -1,424 +1,418 @@
-# Phép hợp, giao và hiệu trên EnumSet
+# Phép hợp, giao và hiệu trên `EnumSet` trong Java
 
-## 1. Khái niệm: kết hợp các tập hằng enum
+`EnumSet<E>` là một tập hợp chuyên dụng cho các giá trị thuộc **cùng một kiểu `enum`**. Khi cần kết hợp các nhóm trạng thái, quyền thao tác, tính năng hoặc tùy chọn cố định, `EnumSet` cho phép thực hiện các phép toán tập hợp quen thuộc: **hợp** (*union*), **giao** (*intersection*) và **hiệu** (*difference*). Các phép toán này được thực hiện bằng những phương thức chuẩn của `Set`, không cần tự viết vòng lặp kiểm tra từng hằng enum.
 
-`EnumSet` biểu diễn một tập các hằng thuộc cùng một kiểu enum. Khi cần kết hợp các nhóm lựa chọn, ba phép toán cơ bản là:
+Bài học thuộc chương **EnumSet và EnumMap** trong module `JAVA_VERSION_JAVA5`, nơi hệ thống hóa các tính năng từ Java 5 còn được sử dụng trong Java hiện đại. `EnumSet` được giới thiệu từ Java 5 và vẫn phù hợp để biểu diễn một nhóm giá trị enum. Trọng tâm của bài là ý nghĩa toán học, phương thức Java tương ứng, tác động lên dữ liệu gốc và cách áp dụng an toàn trong mã thực tế.
 
-- **Hợp**: lấy phần tử thuộc ít nhất một trong hai tập.
-- **Giao**: chỉ giữ phần tử có ở cả hai tập.
-- **Hiệu A trừ B**: giữ phần tử có trong A nhưng không có trong B.
+## 1. Nhắc lại cách biểu diễn tập hợp bằng `EnumSet`
 
-Ví dụ miền giá trị:
+Giả sử ứng dụng có các quyền thao tác cố định:
 
 ```java
-// Khai báo minh họa.
-enum Capability {
-    READ,
-    WRITE,
-    DELETE,
-    EXECUTE
+enum Permission {
+    READ, WRITE, DELETE, EXPORT, ADMIN
 }
 ```
 
-Cho:
-
-```text
-A = {READ, WRITE}
-B = {WRITE, DELETE}
-```
-
-Ta có:
-
-| Phép toán | Ký hiệu | Kết quả |
-| --- | --- | --- |
-| Hợp | `A ∪ B` | `{READ, WRITE, DELETE}` |
-| Giao | `A ∩ B` | `{WRITE}` |
-| Hiệu A trừ B | `A \ B` | `{READ}` |
-| Hiệu B trừ A | `B \ A` | `{DELETE}` |
-
-Phép hiệu có hướng: đổi thứ tự hai tập có thể đổi kết quả. Đây là sự khác nhau quan trọng nhất với hợp và giao.
-
-Các phép toán và API dưới đây vẫn dùng trong Java hiện đại; chương trình thực hành chạy trên Java 17 trở lên.
-
-## 2. Ánh xạ phép toán sang phương thức
-
-`EnumSet` dùng những thao tác collection quen thuộc:
-
-| Phương thức gọi trên tập nhận | Tác dụng lên tập nhận |
-| --- | --- |
-| `addAll(other)` | Hợp với `other` |
-| `retainAll(other)` | Giữ giao với `other` |
-| `removeAll(other)` | Loại phần có trong `other`, tạo hiệu theo chiều tập nhận trừ đối số |
-
-Điểm cần nhớ: các phương thức này **sửa tập nhận lời gọi**. Chúng không tự trả về một `EnumSet` mới.
-
-```java
-// Minh họa trong một phương thức; cần import java.util.EnumSet.
-EnumSet<Capability> working = EnumSet.of(Capability.READ);
-boolean changed = working.addAll(EnumSet.of(Capability.WRITE));
-```
-
-Sau lời gọi:
-
-- `working` chứa `READ` và `WRITE`.
-- `changed` là `true` vì tập đã thay đổi.
-
-Giá trị trả về là `boolean` cho biết tập nhận có thay đổi hay không, không phải chính tập kết quả.
-
-Vì vậy, cách viết sau không biên dịch:
-
-```java
-// Minh họa lỗi kiểu trả về.
-EnumSet<Capability> result = working.addAll(other);
-```
-
-Muốn có một kết quả riêng, tạo bản sao rồi áp dụng thao tác lên bản sao.
-
-## 3. Phép hợp: addAll
-
-Hợp trả lời câu hỏi: “Có ở A hoặc có ở B?”
-
-```java
-// Minh họa trong một phương thức có hai EnumSet<Capability> a, b.
-EnumSet<Capability> union = EnumSet.copyOf(a);
-union.addAll(b);
-```
-
-Với A và B ở đầu bài:
-
-```text
-union = [READ, WRITE, DELETE]
-```
-
-`WRITE` có ở cả hai đầu vào nhưng chỉ xuất hiện một lần vì kết quả vẫn là tập hợp.
-
-Cách dùng thường gặp là gộp các nhóm khả năng hoặc lựa chọn từ nhiều nguồn. Không cần tự duyệt từng hằng để loại trùng.
-
-Nếu cố ý muốn sửa A tại chỗ, có thể gọi `a.addAll(b)`. Điều quan trọng là hợp đồng phương thức hoặc tên biến phải thể hiện rõ quyền sửa đổi ấy, tránh làm người gọi tưởng A được giữ nguyên.
-
-## 4. Phép giao: retainAll
-
-Giao trả lời câu hỏi: “Phần tử nào có ở cả A và B?”
-
-```java
-// Minh họa trong một phương thức.
-EnumSet<Capability> intersection = EnumSet.copyOf(a);
-intersection.retainAll(b);
-```
-
-Với ví dụ:
-
-```text
-intersection = [WRITE]
-```
-
-Thao tác giữ lại những thành viên của tập nhận cũng xuất hiện trong đối số, đồng thời bỏ những thành viên khác.
-
-Một tình huống sử dụng là tìm những lựa chọn vừa được yêu cầu vừa được một thành phần hỗ trợ. Phép toán chỉ xử lý quan hệ thành viên; ý nghĩa nghiệp vụ của từng nhóm cần được đặt tên rõ ở nơi gọi.
-
-Đừng nhầm `retainAll` với `containsAll`:
-
-- `retainAll` có thể sửa tập nhận để giữ phần giao.
-- `containsAll` chỉ kiểm tra tập nhận có chứa toàn bộ phần tử của đối số hay không.
-
-Kết quả `boolean` của `retainAll` là “tập có thay đổi không?”, không phải “hai tập có giao nhau không?”. Nếu tập nhận đã nằm hoàn toàn trong đối số, `retainAll` có thể trả về `false` dù giao không rỗng.
-
-## 5. Phép hiệu: removeAll và hướng phép toán
-
-Hiệu A trừ B trả lời: “Phần tử nào thuộc A nhưng không thuộc B?”
-
-```java
-// Minh họa trong một phương thức.
-EnumSet<Capability> aMinusB = EnumSet.copyOf(a);
-aMinusB.removeAll(b);
-```
-
-Kết quả:
-
-```text
-aMinusB = [READ]
-```
-
-Đổi chiều:
-
-```java
-// Minh họa trong một phương thức.
-EnumSet<Capability> bMinusA = EnumSet.copyOf(b);
-bMinusA.removeAll(a);
-```
-
-Kết quả:
-
-```text
-bMinusA = [DELETE]
-```
-
-`removeAll` không đưa các phần tử chỉ có ở B vào kết quả. Nó chỉ loại phần giao khỏi tập nhận.
-
-Một cách đặt tên hữu ích trong ứng dụng là `remaining`, `unsupported` hoặc `removedFromSelection`, tùy ý nghĩa cụ thể, thay vì một tên chung khó nhận ra chiều phép trừ.
-
-### Hiệu không phải phần bù
-
-Phần bù của B theo toàn bộ miền `Capability` là `{READ, EXECUTE}`. Nhưng A trừ B chỉ là `{READ}`, vì `EXECUTE` vốn không thuộc A.
-
-`EnumSet.complementOf(b)` xét tất cả hằng của kiểu enum. Nó không thay thế cho `a.removeAll(b)` trên một bản sao của A.
-
-### Hiệu cũng không phải hiệu đối xứng
-
-Hiệu đối xứng giữ phần chỉ xuất hiện ở một trong hai tập:
-
-```text
-(A \ B) ∪ (B \ A) = {READ, DELETE}
-```
-
-Nó khác cả hợp lẫn hiệu có hướng. Khi đề bài nói “hiệu”, phải xác định có yêu cầu thêm chữ “đối xứng” hay không.
-
-## 6. Sao chép để giữ nguyên đầu vào
-
-Một lỗi phổ biến:
-
-```java
-// Minh họa có tác dụng phụ nếu mục đích là giữ nguyên a.
-EnumSet<Capability> result = a;
-result.removeAll(b);
-```
-
-`result` và `a` là hai tham chiếu đến cùng một đối tượng. Gán một biến mới không tạo tập mới; A bị thay đổi.
-
-Dùng:
-
-```java
-// Minh họa không sửa tập a.
-EnumSet<Capability> result = EnumSet.copyOf(a);
-result.removeAll(b);
-```
-
-Bản sao có cấu trúc thành viên riêng; thêm/xóa hằng ở bản sao không tự sửa tập gốc.
-
-Một bộ hàm tiện ích có thể quy định rõ “trả kết quả mới, giữ đầu vào”:
-
-```java
-// Phương thức minh họa; cần import java.util.EnumSet.
-static <E extends Enum<E>> EnumSet<E> difference(
-        EnumSet<E> first,
-        EnumSet<E> second) {
-    EnumSet<E> result = EnumSet.copyOf(first);
-    result.removeAll(second);
-    return result;
-}
-```
-
-Tham số kiểu `E` giữ hai đầu vào và kết quả cùng một kiểu enum. Không cần ép kiểu hoặc trộn các hằng enum không liên quan.
-
-Với đầu vào là `EnumSet`, `copyOf` giữ được kiểu enum ngay cả khi tập rỗng. Không đồng nhất điều này với việc sao chép một collection rỗng thông thường không cung cấp đủ metadata kiểu enum.
-
-## 7. Nhìn các phép toán qua vector bit
-
-`EnumSet` dùng biểu diễn vector bit cho tập hằng enum. Với thứ tự bit khái niệm:
-
-```text
-Vị trí:     EXECUTE DELETE WRITE READ
-A:             0      0     1     1
-B:             0      1     1     0
-A hợp B:       0      1     1     1
-A giao B:      0      0     1     0
-A trừ B:       0      0     0     1
-```
-
-Ý nghĩa:
-
-- Hợp giữ vị trí có mặt ở ít nhất một đầu vào.
-- Giao giữ vị trí cùng có mặt.
-- Hiệu giữ vị trí có ở A và không có ở B.
-
-Đây là cách giải thích vì sao các thao tác tập hợp rất phù hợp với biểu diễn của `EnumSet`. Người dùng vẫn gọi API tập hợp, không tự thao tác số bit nội bộ.
-
-Không coi hình vẽ là một định dạng mã hóa bên ngoài hoặc tự lưu `ordinal` làm hợp đồng bền vững. Nếu kiểu enum thay đổi, các giả định dựa trên thứ tự hằng có thể không còn đúng.
-
-Các tối ưu cụ thể phụ thuộc triển khai và cách đối số được biểu diễn. Không cần khẳng định mọi phép toán luôn là một lệnh máy hoặc đưa ra một hệ số hiệu năng cố định để dùng API đúng.
-
-## 8. Tập rỗng, chính nó và giá trị boolean thay đổi
-
-Một số quy tắc giúp kiểm tra kết quả:
-
-| Biểu thức tập hợp | Kết quả |
-| --- | --- |
-| `A ∪ ∅` | A |
-| `A ∩ ∅` | Tập rỗng |
-| `A \ ∅` | A |
-| `∅ \ A` | Tập rỗng |
-| `A ∩ A` | A |
-| `A \ A` | Tập rỗng |
-
-Các phương thức tại chỗ vẫn tuân theo ý nghĩa này:
-
-- `a.addAll(a)` không thêm thành viên mới.
-- `a.retainAll(a)` không loại thành viên.
-- `a.removeAll(a)` làm A rỗng.
-
-Nếu A đã rỗng, thao tác làm rỗng không có thay đổi để báo về. Nếu thêm B vào một tập đã chứa mọi thành viên B, `addAll` trả về `false`.
-
-Ví dụ:
-
-```java
-// Minh họa trong một phương thức.
-EnumSet<Capability> working = EnumSet.of(Capability.READ);
-EnumSet<Capability> extra = EnumSet.of(Capability.WRITE);
-
-boolean firstChange = working.addAll(extra);
-boolean secondChange = working.addAll(extra);
-```
-
-`firstChange` là `true`, `secondChange` là `false`; cả hai lần đều để lại một tập hợp lệ có `READ` và `WRITE`.
-
-Không dùng giá trị trả về để thay cho kiểm tra tập kết quả rỗng hay không. Khi cần kiểm tra rỗng, gọi `isEmpty()` trên tập.
-
-## 9. Chương trình đầy đủ
-
-Lưu vào `EnumSetAlgebraDemo.java`:
+Ta xây dựng hai tập quyền:
 
 ```java
 import java.util.EnumSet;
 
-public class EnumSetAlgebraDemo {
-    enum Capability {
-        READ,
-        WRITE,
-        DELETE,
-        EXECUTE
-    }
+EnumSet<Permission> teamA = EnumSet.of(
+    Permission.READ, Permission.WRITE, Permission.EXPORT
+);
 
-    static <E extends Enum<E>> EnumSet<E> union(
-            EnumSet<E> first, EnumSet<E> second) {
-        EnumSet<E> result = EnumSet.copyOf(first);
-        result.addAll(second);
-        return result;
-    }
+EnumSet<Permission> teamB = EnumSet.of(
+    Permission.READ, Permission.DELETE, Permission.EXPORT
+);
+```
 
-    static <E extends Enum<E>> EnumSet<E> intersection(
-            EnumSet<E> first, EnumSet<E> second) {
-        EnumSet<E> result = EnumSet.copyOf(first);
-        result.retainAll(second);
-        return result;
-    }
+Khi viết dưới dạng toán học:
 
-    static <E extends Enum<E>> EnumSet<E> difference(
-            EnumSet<E> first, EnumSet<E> second) {
-        EnumSet<E> result = EnumSet.copyOf(first);
-        result.removeAll(second);
-        return result;
+- `A = {READ, WRITE, EXPORT}`.
+- `B = {READ, DELETE, EXPORT}`.
+
+`EnumSet` lưu **mỗi hằng tối đa một lần**, vì vậy thêm `READ` nhiều lần không tạo ra phần tử trùng lặp. Các phần tử khi duyệt hoặc in ra tuân theo **thứ tự khai báo hằng trong enum**, không phụ thuộc thứ tự thêm vào tập.
+
+Mọi phần tử của một `EnumSet<Permission>` phải thuộc enum `Permission`; chẳng hạn `EnumSet<DayOfWeek>` là một kiểu tập hợp khác. Sự ràng buộc kiểu ngay khi biên dịch giúp tránh trộn các nhóm hằng không liên quan.
+
+## 2. Ba phép toán cốt lõi và phương thức Java tương ứng
+
+| Phép toán | Ký hiệu toán học | Kết quả với A và B | Phương thức `EnumSet` sử dụng |
+| --- | --- | --- | --- |
+| Hợp | `A ∪ B` | `{READ, WRITE, DELETE, EXPORT}` | `addAll(B)` |
+| Giao | `A ∩ B` | `{READ, EXPORT}` | `retainAll(B)` |
+| Hiệu | `A \ B` | `{WRITE}` | `removeAll(B)` |
+
+Ba phương thức `addAll`, `retainAll` và `removeAll` được kế thừa từ hợp đồng của Java Collections. **Chúng thay đổi trực tiếp tập nhận lời gọi**, nên cần chú ý giữ dữ liệu gốc khi phải tính nhiều kết quả độc lập.
+
+### 2.1. Phép hợp: `addAll`
+
+**Hợp** chứa tất cả hằng xuất hiện trong `A` hoặc `B` (kể cả khi hằng xuất hiện ở cả hai tập).
+
+```java
+EnumSet<Permission> union = EnumSet.copyOf(teamA);
+union.addAll(teamB);
+
+System.out.println(union);
+// [READ, WRITE, DELETE, EXPORT]
+```
+
+`EnumSet.copyOf(teamA)` tạo tập mới ban đầu chứa các phần tử của `teamA`; `union.addAll(teamB)` thêm các phần tử còn thiếu từ `teamB` vào bản sao. `teamA` và `teamB` vẫn giữ nguyên.
+
+### 2.2. Phép giao: `retainAll`
+
+**Giao** chỉ giữ các hằng xuất hiện **đồng thời** trong cả hai tập.
+
+```java
+EnumSet<Permission> intersection = EnumSet.copyOf(teamA);
+intersection.retainAll(teamB);
+
+System.out.println(intersection);
+// [READ, EXPORT]
+```
+
+`retainAll(teamB)` loại khỏi `intersection` các hằng không có trong `teamB`. Phép giao thường được dùng để tìm những lựa chọn **đồng thời thỏa hai điều kiện**, chẳng hạn tính năng thiết bị hỗ trợ và tính năng người dùng được phép sử dụng.
+
+### 2.3. Phép hiệu: `removeAll`
+
+**Hiệu** `A \ B` giữ các hằng thuộc `A` nhưng **không thuộc** `B`.
+
+```java
+EnumSet<Permission> difference = EnumSet.copyOf(teamA);
+difference.removeAll(teamB);
+
+System.out.println(difference);
+// [WRITE]
+```
+
+Phép hiệu có **thứ tự**: `A \ B` thường khác `B \ A`.
+
+```java
+EnumSet<Permission> reverseDifference = EnumSet.copyOf(teamB);
+reverseDifference.removeAll(teamA);
+
+System.out.println(reverseDifference);
+// [DELETE]
+```
+
+Ở đây `WRITE` chỉ nằm trong A; `DELETE` chỉ nằm trong B. Cần xác định rõ tập nào là **tập nguồn** và tập nào là **tập loại trừ** khi viết nghiệp vụ.
+
+## 3. Ví dụ chạy đầy đủ: tính hợp, giao và hiệu mà không sửa đầu vào
+
+Chương trình dưới đây sử dụng một enum và hai nhóm quyền, thực hiện đầy đủ các phép toán rồi xác minh tập ban đầu còn nguyên:
+
+```java
+import java.util.EnumSet;
+
+public class EnumSetOperationsDemo {
+    enum Permission {
+        READ, WRITE, DELETE, EXPORT, ADMIN
     }
 
     public static void main(String[] args) {
-        EnumSet<Capability> a =
-                EnumSet.of(Capability.READ, Capability.WRITE);
-        EnumSet<Capability> b =
-                EnumSet.of(Capability.WRITE, Capability.DELETE);
+        EnumSet<Permission> teamA = EnumSet.of(
+            Permission.READ, Permission.WRITE, Permission.EXPORT
+        );
+        EnumSet<Permission> teamB = EnumSet.of(
+            Permission.READ, Permission.DELETE, Permission.EXPORT
+        );
 
-        System.out.println("A=" + a);
-        System.out.println("B=" + b);
-        System.out.println("union=" + union(a, b));
-        System.out.println("intersection=" + intersection(a, b));
-        System.out.println("A-B=" + difference(a, b));
-        System.out.println("B-A=" + difference(b, a));
-        System.out.println("complementB=" + EnumSet.complementOf(b));
+        EnumSet<Permission> union = EnumSet.copyOf(teamA);
+        union.addAll(teamB);
 
-        EnumSet<Capability> symmetric = difference(a, b);
-        symmetric.addAll(difference(b, a));
-        System.out.println("symmetric=" + symmetric);
+        EnumSet<Permission> intersection = EnumSet.copyOf(teamA);
+        intersection.retainAll(teamB);
 
-        System.out.println("A after=" + a);
-        System.out.println("B after=" + b);
+        EnumSet<Permission> differenceAB = EnumSet.copyOf(teamA);
+        differenceAB.removeAll(teamB);
 
-        EnumSet<Capability> working = EnumSet.copyOf(a);
-        boolean firstChange = working.addAll(b);
-        boolean secondChange = working.addAll(b);
-        System.out.println("changed=" + firstChange + "/" + secondChange);
+        EnumSet<Permission> differenceBA = EnumSet.copyOf(teamB);
+        differenceBA.removeAll(teamA);
 
-        EnumSet<Capability> empty =
-                EnumSet.noneOf(Capability.class);
-        System.out.println("emptyUnion=" + union(a, empty));
-        System.out.println("emptyIntersection=" + intersection(a, empty));
-        System.out.println("selfDifference=" + difference(a, a));
+        System.out.println("A: " + teamA);
+        System.out.println("B: " + teamB);
+        System.out.println("A union B: " + union);
+        System.out.println("A intersect B: " + intersection);
+        System.out.println("A minus B: " + differenceAB);
+        System.out.println("B minus A: " + differenceBA);
     }
 }
 ```
 
-Biên dịch và chạy:
-
-```shell
-javac --release 17 -encoding UTF-8 EnumSetAlgebraDemo.java
-java EnumSetAlgebraDemo
-```
-
-Stdout chính xác:
+Kết quả:
 
 ```text
-A=[READ, WRITE]
-B=[WRITE, DELETE]
-union=[READ, WRITE, DELETE]
-intersection=[WRITE]
-A-B=[READ]
-B-A=[DELETE]
-complementB=[READ, EXECUTE]
-symmetric=[READ, DELETE]
-A after=[READ, WRITE]
-B after=[WRITE, DELETE]
-changed=true/false
-emptyUnion=[READ, WRITE]
-emptyIntersection=[]
-selfDifference=[]
+A: [READ, WRITE, EXPORT]
+B: [READ, DELETE, EXPORT]
+A union B: [READ, WRITE, DELETE, EXPORT]
+A intersect B: [READ, EXPORT]
+A minus B: [WRITE]
+B minus A: [DELETE]
 ```
 
-Các điểm cần đối chiếu:
+Thứ tự in ra phản ánh thứ tự khai báo `READ, WRITE, DELETE, EXPORT, ADMIN`. Hằng `ADMIN` không nằm trong A hoặc B nên không xuất hiện trong các phép hợp, giao hoặc hiệu trên hai tập này.
 
-1. Hợp và giao giữ đúng những thành viên theo định nghĩa.
-2. Hai chiều hiệu cho hai kết quả khác nhau.
-3. Phần bù xét toàn bộ miền enum nên có thêm `EXECUTE` trong ví dụ.
-4. Hiệu đối xứng không giữ phần tử chung `WRITE`.
-5. A và B sau các lời gọi vẫn giữ nguyên vì các hàm tạo bản sao trước khi sửa.
-6. Giá trị `boolean` báo thay đổi, không thay thế tập kết quả.
-7. Tập rỗng và phép trừ chính nó hoạt động theo cùng quy tắc tập hợp.
+## 4. Vì sao nên sao chép `EnumSet` trước khi thực hiện phép toán?
 
-Các kết quả được in theo thứ tự khai báo hằng enum, không theo thứ tự một phần tử được thêm từ đầu vào nào. Thứ tự đó giúp trình bày ổn định nhưng không thay đổi ngữ nghĩa thành viên của phép toán.
+Các thao tác có tính **thay đổi trạng thái** (*mutating operations*). Ví dụ:
 
-## 10. Khi dùng trong mã ứng dụng
+```java
+EnumSet<Permission> result = teamA; // Chỉ sao chép tham chiếu!
+result.removeAll(teamB);            // teamA cũng bị thay đổi
+```
 
-Trước khi gọi phép toán, xác định rõ cần giữ nguyên hay sửa đầu vào.
+Sau lệnh gán `result = teamA`, cả hai biến cùng trỏ tới **một đối tượng**. Lệnh `removeAll` sẽ sửa `teamA` thành `[WRITE]`. Nếu hệ thống cần tái sử dụng `teamA` để tính giao hoặc hợp, các phép tính tiếp theo có thể cho kết quả sai vì đầu vào đã bị thay đổi.
 
-Nếu phương thức chỉ tính một nhóm kết quả mới, sao chép trước thường làm hợp đồng dễ hiểu hơn. Nếu một thuật toán sở hữu riêng tập làm việc và chủ động tích lũy kết quả, thao tác tại chỗ có thể phù hợp.
+Cách viết an toàn để giữ nguyên đầu vào:
 
-Không công khai một tập thay đổi được rồi giả định bên nhận sẽ không sửa nó. Khi cần một ảnh chụp thành viên không cho sửa từ bên ngoài, có thể tạo bản sao và bọc bằng một giao diện không sửa đổi phù hợp. Chỉ bọc một tham chiếu đến tập gốc không đồng nghĩa tạo ảnh chụp độc lập.
+```java
+EnumSet<Permission> result = EnumSet.copyOf(teamA);
+result.removeAll(teamB);
+```
 
-Các phép toán trên nhiều tập cũng không tự tạo một giao dịch nguyên tử. Nếu các đầu vào được luồng khác thay đổi, phải có hợp đồng chia sẻ/đồng bộ riêng. Trong ví dụ học tập, các đầu vào được sở hữu và dùng tuần tự.
+`EnumSet.copyOf(teamA)` tạo **một tập độc lập**; việc thêm hoặc xóa phần tử trong `result` không thay đổi `teamA`. Enum constants là các đối tượng có định danh cố định và bản thân `EnumSet` chỉ cần sao chép tập phần tử; không có nhu cầu sao chép sâu từng hằng.
 
-Các tập trong bài đều thuộc cùng kiểu enum và không chứa `null`. Không bỏ kiểm tra kiểu để đưa một enum khác vào chỉ vì tên hằng hoặc vị trí khai báo trông giống nhau.
+Các phương thức `addAll`, `retainAll` và `removeAll` trả về `boolean`, cho biết **tập nhận lời gọi có thực sự thay đổi hay không**, chứ không trả về tập kết quả:
 
-## 11. Những lỗi thường gặp và tự luyện
+```java
+EnumSet<Permission> copy = EnumSet.copyOf(teamA);
+boolean changed = copy.addAll(teamB); // true: có thêm DELETE
+boolean changedAgain = copy.addAll(teamB); // false: không có gì mới
+```
 
-Những lỗi cần tránh:
+Do đó, không thể viết `EnumSet<Permission> union = teamA.addAll(teamB)` vì kiểu trả về là `boolean`. Cần tạo bản sao và gọi phép toán trên bản sao như các ví dụ ở trên.
 
-- Dùng `addAll` khi cần giao hoặc dùng `retainAll` khi muốn loại phần giao.
-- Đổi nhầm chiều `A - B` thành `B - A`.
-- Gán `result = a` rồi tưởng đã sao chép.
-- Mong các phương thức bulk trả về một tập mới.
-- Đọc `false` từ `retainAll` thành “không có giao”.
-- Dùng phần bù thay cho phép hiệu mà quên miền enum.
-- Coi các nhóm tên hằng giống nhau của hai enum khác nhau là cùng miền phần tử.
+## 5. Viết hàm tái sử dụng cho các phép toán tập hợp
 
-Bài tập:
+Khi một ứng dụng thường xuyên tính hợp, giao hoặc hiệu, có thể đóng gói logic bằng các hàm generic nhận `EnumSet<E>`. Hàm sẽ trả về một tập mới và không sửa các đầu vào:
 
-1. Cho A chứa `READ, EXECUTE`, B chứa `READ, WRITE`. Dự đoán hợp, giao và cả hai chiều hiệu trước khi chạy.
-2. Thay `EnumSet.copyOf(first)` bằng `first` trong một hàm tiện ích rồi quan sát tập đầu vào thay đổi. Giải thích bằng quan hệ tham chiếu.
-3. Tạo trường hợp `retainAll` trả về `false` nhưng kết quả không rỗng.
-4. Kiểm tra phép hợp với tập rỗng và hiệu của một tập với chính nó.
-5. So sánh `difference(a, b)` với `complementOf(b)` khi miền enum có một hằng không thuộc cả A lẫn B.
-6. Viết hàm hiệu đối xứng bằng hai phép hiệu và một phép hợp, giữ nguyên đầu vào.
-7. Nếu một cấu hình cho phép bổ sung hằng enum mới, cần xét gì trước khi dùng phần bù để suy ra tập lựa chọn?
+```java
+import java.util.EnumSet;
 
-## Tài liệu đối chiếu
+public final class EnumSetAlgebra {
+    private EnumSetAlgebra() {
+    }
 
-- [Java API — EnumSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumSet.html): biểu diễn tập enum, sao chép và phần bù.
-- [Java API — Set.addAll](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html#addAll(java.util.Collection)): thêm các thành viên từ đối số.
-- [Java API — Set.retainAll](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html#retainAll(java.util.Collection)): giữ giao và ý nghĩa giá trị trả về.
-- [Java API — Set.removeAll](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html#removeAll(java.util.Collection)): loại các thành viên có trong đối số.
+    public static <E extends Enum<E>> EnumSet<E> union(
+            EnumSet<E> left, EnumSet<E> right) {
+        EnumSet<E> result = EnumSet.copyOf(left);
+        result.addAll(right);
+        return result;
+    }
+
+    public static <E extends Enum<E>> EnumSet<E> intersection(
+            EnumSet<E> left, EnumSet<E> right) {
+        EnumSet<E> result = EnumSet.copyOf(left);
+        result.retainAll(right);
+        return result;
+    }
+
+    public static <E extends Enum<E>> EnumSet<E> difference(
+            EnumSet<E> left, EnumSet<E> right) {
+        EnumSet<E> result = EnumSet.copyOf(left);
+        result.removeAll(right);
+        return result;
+    }
+}
+```
+
+Sử dụng trong chương trình có enum `Permission`:
+
+```java
+EnumSet<Permission> allVisible = EnumSetAlgebra.union(teamA, teamB);
+EnumSet<Permission> common = EnumSetAlgebra.intersection(teamA, teamB);
+EnumSet<Permission> onlyA = EnumSetAlgebra.difference(teamA, teamB);
+```
+
+Giới hạn generic `<E extends Enum<E>>` bảo đảm kiểu phần tử là enum. Vì các hàm nhận `EnumSet<E>` trực tiếp, `EnumSet.copyOf(left)` hoạt động **kể cả khi `left` đang rỗng**, do kiểu enum đã được biết từ tập đầu vào. Cách này thích hợp với những API sử dụng `EnumSet` làm kiểu dữ liệu chính.
+
+## 6. Các trường hợp biên và lỗi dễ gặp
+
+### 6.1. Tập rỗng và tạo `EnumSet` đúng kiểu
+
+Một tập rỗng vẫn cần biết nó chứa các giá trị của enum nào:
+
+```java
+EnumSet<Permission> empty = EnumSet.noneOf(Permission.class);
+EnumSet<Permission> copy = EnumSet.copyOf(empty);
+
+System.out.println(copy); // []
+```
+
+Phân biệt **hai trường hợp của `copyOf`**:
+
+- `EnumSet.copyOf(EnumSet<E>)` sao chép được cả một `EnumSet` rỗng vì tập nguồn biết kiểu enum.
+- `EnumSet.copyOf(Collection<E>)` không thể suy ra kiểu enum từ một collection rỗng thông thường và sẽ ném `IllegalArgumentException`.
+
+Ví dụ cần tránh:
+
+```java
+// Ném IllegalArgumentException vì collection rỗng không cung cấp kiểu enum:
+// EnumSet<Permission> invalid = EnumSet.copyOf(
+//     java.util.Collections.<Permission>emptySet()
+// );
+```
+
+Khi đã biết `Permission.class`, dùng `EnumSet.noneOf(Permission.class)` để khởi tạo tập rỗng rồi `addAll` nếu cần đưa dữ liệu từ một collection khác vào.
+
+Các tính chất cơ bản của tập rỗng:
+
+| Biểu thức | Kết quả |
+| --- | --- |
+| `A ∪ ∅` | `A` |
+| `A ∩ ∅` | `∅` |
+| `A \ ∅` | `A` |
+| `∅ \ A` | `∅` |
+| `A \ A` | `∅` |
+
+### 6.2. Không nhầm phép hiệu với phép bù
+
+Phép hiệu `A \ B` sử dụng **B làm tập loại trừ**. Phép bù của A sử dụng **toàn bộ hằng của enum** làm không gian tham chiếu:
+
+```java
+EnumSet<Permission> complement = EnumSet.complementOf(teamA);
+System.out.println(complement); // [DELETE, ADMIN]
+```
+
+`complementOf(teamA)` bao gồm mọi hằng trong `Permission` chưa có trong `teamA`, nên khác `teamA \ teamB` (kết quả chỉ là `[WRITE]`). Nếu chỉ muốn phép bù trong **một tập giới hạn** `scope`, hãy tính `scope \ A`:
+
+```java
+EnumSet<Permission> scope = EnumSet.of(
+    Permission.READ, Permission.WRITE, Permission.DELETE
+);
+EnumSet<Permission> outsideAWithinScope = EnumSet.copyOf(scope);
+outsideAWithinScope.removeAll(teamA);
+
+System.out.println(outsideAWithinScope); // [DELETE]
+```
+
+Khi biểu diễn quyền truy cập, cần cân nhắc kỹ `EnumSet.allOf(...)` và `EnumSet.complementOf(...)`: nếu sau này bổ sung hằng quyền mới, tập được tính từ **toàn bộ enum** cũng có thể chứa quyền mới đó. Không nên tự động coi mọi quyền mới là quyền được cấp.
+
+### 6.3. `EnumSet` chỉ chứa hằng cùng một kiểu enum, không chứa `null`
+
+```java
+EnumSet<Permission> selected = EnumSet.noneOf(Permission.class);
+selected.add(Permission.READ); // Hợp lệ
+// selected.add(null);         // NullPointerException
+```
+
+Tập chuyên dụng này không cho phép thêm phần tử `null`. Nếu biểu diễn trạng thái chưa lựa chọn, hãy dùng một tập rỗng hoặc mô hình dữ liệu riêng, tùy ý nghĩa nghiệp vụ.
+
+### 6.4. Phân biệt thao tác thay đổi tập và kiểm tra tập
+
+Khi chỉ muốn **kiểm tra** quan hệ tập hợp, không cần tạo một bản sao rồi thực hiện phép toán:
+
+```java
+boolean hasAll = teamA.containsAll(EnumSet.of(Permission.READ));
+boolean hasWrite = teamA.contains(Permission.WRITE);
+
+System.out.println(hasAll);   // true
+System.out.println(hasWrite); // true
+```
+
+`containsAll` kiểm tra quan hệ tập con; `contains` kiểm tra một phần tử có thuộc tập hay không. Nếu cần xác định hai tập hoàn toàn không có phần tử chung, có thể dùng `java.util.Collections.disjoint(teamA, teamB)` mà không sửa hai tập.
+
+### 6.5. Chia sẻ tập có thể sửa được giữa nhiều nơi
+
+`EnumSet` có thể thay đổi phần tử và **không tự đồng bộ** giữa các luồng. Khi dùng nó làm cấu hình dùng chung hoặc trả về từ API, hãy cân nhắc trả về một bản sao hoặc một giao diện chỉ đọc:
+
+```java
+import java.util.Collections;
+import java.util.Set;
+
+Set<Permission> exposed = Collections.unmodifiableSet(
+    EnumSet.copyOf(teamA)
+);
+
+// exposed.add(Permission.ADMIN); // UnsupportedOperationException
+```
+
+Trong ví dụ này, bản sao giúp `exposed` không bị thay đổi khi `teamA` được sửa sau đó. Nếu có nhiều luồng cùng sửa một `EnumSet`, cần cơ chế phối hợp phù hợp hoặc tránh dùng chung đối tượng có thể thay đổi.
+
+## 7. Ứng dụng: tính năng thực tế được phép sử dụng
+
+Một hệ thống có thể có **tập tính năng mà thiết bị hỗ trợ** và **tập tính năng mà gói dịch vụ cho phép**. Tập tính năng thực sự khả dụng là giao của hai tập:
+
+```java
+import java.util.EnumSet;
+
+public class FeatureDemo {
+    enum Feature {
+        SEARCH, DOWNLOAD, OFFLINE, SHARE
+    }
+
+    public static void main(String[] args) {
+        EnumSet<Feature> deviceSupported = EnumSet.of(
+            Feature.SEARCH, Feature.DOWNLOAD, Feature.OFFLINE
+        );
+        EnumSet<Feature> planAllowed = EnumSet.of(
+            Feature.SEARCH, Feature.DOWNLOAD, Feature.SHARE
+        );
+
+        EnumSet<Feature> available = EnumSet.copyOf(deviceSupported);
+        available.retainAll(planAllowed);
+
+        EnumSet<Feature> unsupportedByPlan = EnumSet.copyOf(deviceSupported);
+        unsupportedByPlan.removeAll(planAllowed);
+
+        System.out.println("Khả dụng: " + available);
+        System.out.println("Thiết bị có nhưng gói không cho phép: "
+            + unsupportedByPlan);
+    }
+}
+```
+
+Kết quả:
+
+```text
+Khả dụng: [SEARCH, DOWNLOAD]
+Thiết bị có nhưng gói không cho phép: [OFFLINE]
+```
+
+Phép **giao** phù hợp để tính các tính năng thỏa đồng thời hai điều kiện. Phép **hiệu** chỉ ra tính năng mà thiết bị hỗ trợ nhưng gói dịch vụ chưa cho phép. Phép **hợp** sẽ thu thập mọi tính năng xuất hiện ở một trong hai tập, nhưng không thay thế được giao nếu quy tắc nghiệp vụ yêu cầu phải đáp ứng **cả hai** điều kiện.
+
+## 8. Bài tự luyện và đáp án
+
+Cho enum và hai tập sau:
+
+```java
+enum Color {
+    RED, GREEN, BLUE, YELLOW
+}
+
+EnumSet<Color> x = EnumSet.of(Color.RED, Color.BLUE);
+EnumSet<Color> y = EnumSet.of(Color.GREEN, Color.BLUE);
+```
+
+Hãy dự đoán kết quả của các phép tính:
+
+1. `x ∪ y`.
+2. `x ∩ y`.
+3. `x \ y`.
+4. `y \ x`.
+5. `EnumSet.complementOf(x)`.
+
+**Đáp án:**
+
+| Biểu thức | Kết quả theo thứ tự khai báo enum |
+| --- | --- |
+| `x ∪ y` | `[RED, GREEN, BLUE]` |
+| `x ∩ y` | `[BLUE]` |
+| `x \ y` | `[RED]` |
+| `y \ x` | `[GREEN]` |
+| `complementOf(x)` | `[GREEN, YELLOW]` |
+
+Thử tự viết các lệnh `EnumSet.copyOf(...)`, `addAll(...)`, `retainAll(...)`, `removeAll(...)` để xác minh từng kết quả. Sau mỗi phép tính, hãy in lại `x` và `y` nhằm kiểm tra liệu mình có vô tình thay đổi đầu vào hay không.
+
+## 9. Ghi nhớ khi sử dụng `EnumSet` trong Java hiện đại
+
+- **Hợp:** sao chép A rồi `addAll(B)` — lấy mọi phần tử thuộc A hoặc B.
+- **Giao:** sao chép A rồi `retainAll(B)` — chỉ giữ những phần tử chung.
+- **Hiệu:** sao chép A rồi `removeAll(B)` — giữ phần tử thuộc A nhưng không thuộc B; thứ tự hai tập có ý nghĩa.
+- Ba phương thức **sửa trực tiếp đối tượng nhận lời gọi** và trả về `boolean`, không trả về một `EnumSet` mới.
+- Dùng `EnumSet.copyOf(existingEnumSet)` để bảo toàn đầu vào, `EnumSet.noneOf(MyEnum.class)` để tạo tập rỗng và `EnumSet.complementOf(set)` khi thực sự muốn xét toàn bộ các hằng enum.
+- Chọn phép toán theo **quy tắc nghiệp vụ**: đặc biệt, giao thường phù hợp khi nhiều điều kiện phải đồng thời thỏa mãn, còn hợp chỉ thể hiện có mặt trong ít nhất một tập.
+
+Nhờ tập phần tử được giới hạn bởi một enum và các thao tác tập hợp chuẩn, `EnumSet` giúp diễn đạt các quy tắc kết hợp tùy chọn một cách ngắn gọn, rõ nghĩa và hiệu quả. Đây vẫn là công cụ thiết thực trong các ứng dụng Java hiện nay, từ xử lý trạng thái đến cấu hình tính năng và chính sách nghiệp vụ.

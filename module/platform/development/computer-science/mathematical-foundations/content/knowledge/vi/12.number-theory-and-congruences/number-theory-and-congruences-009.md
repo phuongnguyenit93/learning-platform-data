@@ -1,735 +1,910 @@
 # Phép cộng, trừ, nhân và lũy thừa theo modulo
 
-Nếu chỉ cần biết phần dư của một biểu thức, ta thường không cần tính toàn bộ giá trị của biểu thức đó. Các quy tắc của đồng dư cho phép rút gọn sau từng phép cộng, trừ hoặc nhân. Với lũy thừa, kết hợp quy tắc này với biểu diễn nhị phân của số mũ tạo ra một thuật toán nhanh ngay cả khi giá trị lũy thừa quá lớn để biểu diễn trực tiếp.
+Trong nhiều bài toán, ta không cần biết chính xác một số nguyên lớn mà chỉ cần biết số dư của nó khi chia cho một số m cố định. Đồng hồ quay về giờ đầu sau một chu kỳ; chỉ số trong mảng vòng quay về đầu sau phần tử cuối; và nhiều thuật toán cần tính lũy thừa của số lớn nhưng chỉ giữ phần dư. Những tình huống này được mô tả bằng **số học modulo**.
 
-Bài học xây dựng các quy tắc từ định nghĩa chia hết, phân biệt phần dư chuẩn với toán tử `%` của ngôn ngữ lập trình, rồi dùng bất biến để giải thích tính đúng đắn của lũy thừa nhị phân theo modulo.
+Số học modulo cho phép thực hiện phép cộng, trừ, nhân và lũy thừa mà kết quả luôn được quy về một lớp số dư. Các phép toán này nhất quán vì quan hệ đồng dư tương thích với phép cộng, phép trừ và phép nhân. Nhờ đó, ta có thể rút gọn số trước hoặc sau khi tính mà vẫn nhận được cùng kết quả modulo m.
 
-## 1. Đồng dư và phần dư chuẩn
+Trong module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, số học modulo giúp mô hình hóa cấu trúc rời rạc và hỗ trợ lập luận về tính đúng đắn của thuật toán. Đây cũng là nền tảng cho băm, số học máy tính, bộ đếm vòng, thuật toán số học và một số thành phần của mật mã học.
 
-Trong toàn bài, môđun \(m\) là số nguyên dương:
+## Mục tiêu học tập
+
+Sau bài học, người học có thể:
+
+- Định nghĩa quan hệ đồng dư modulo m và lớp dư của một số nguyên.
+- Giải thích vì sao có thể cộng, trừ và nhân các lớp dư một cách nhất quán.
+- Thực hiện phép cộng, trừ, nhân và lũy thừa modulo bằng cách rút gọn số dư.
+- Áp dụng các quy tắc kết hợp, giao hoán và phân phối trong số học modulo.
+- Tính lũy thừa modulo bằng phương pháp bình phương và nhân.
+- Phân biệt phép chia thông thường với phép nhân nghịch đảo modulo.
+- Xác định khi nào một số có nghịch đảo modulo m bằng điều kiện ước chung lớn nhất.
+- Viết thuật toán và kiểm tra kết quả của các phép toán modulo trong khoa học máy tính.
+
+## 1. Đồng dư modulo và lớp dư
+
+Cho số nguyên dương m. Hai số nguyên a và b được gọi là **đồng dư modulo m** nếu hiệu của chúng chia hết cho m:
 
 \[
-m>0.
+a\equiv b\pmod m
+\quad\Longleftrightarrow\quad
+m\mid(a-b)
 \]
 
-Hai số nguyên \(a,b\) đồng dư theo môđun \(m\), ký hiệu:
+Điều này tương đương với việc a và b có cùng số dư khi chia cho m.
+
+Ví dụ:
 
 \[
-a\equiv b\pmod m,
+17\equiv5\pmod{12}
 \]
 
-khi:
+vì \(17-5=12\) chia hết cho 12. Tương tự:
 
 \[
-m\mid(a-b).
+-1\equiv6\pmod7
 \]
 
-Điều này tương đương với việc chúng có cùng số dư chuẩn khi chia cho \(m\).
+vì \(-1-6=-7\) chia hết cho 7.
 
-Ký hiệu:
+### 1.1. Số dư chuẩn
+
+Với m là số nguyên dương, định lý chia Euclid cho biết mỗi số nguyên a có thể viết duy nhất:
 
 \[
-[a]_m=a\bmod m
+a=qm+r,\qquad 0\leq r<m
 \]
 
-trong bài này chỉ số nguyên duy nhất thỏa:
+Trong đó q và r là số nguyên. Giá trị r được gọi là **số dư chuẩn** của a modulo m.
+
+Ví dụ:
+
+- Số dư chuẩn của 17 modulo 12 là 5.
+- Số dư chuẩn của 26 modulo 7 là 5.
+- Số dư chuẩn của -1 modulo 7 là 6, vì \(-1=(-1)\cdot7+6\).
+
+Trong lập trình, toán tử phần dư ở một số ngôn ngữ có thể trả về số dư âm khi toán hạng âm. Khi cần số dư chuẩn trong khoảng từ 0 đến m−1, phải chuẩn hóa kết quả theo quy ước của ngôn ngữ.
+
+### 1.2. Lớp dư
+
+Lớp dư của a modulo m là tập tất cả số nguyên đồng dư với a:
 
 \[
-0\le[a]_m<m,
-\qquad
-[a]_m\equiv a\pmod m.
+[a]_m=\{a+km\mid k\in\mathbb Z\}
 \]
 
 Ví dụ:
 
 \[
-[17]_5=2,\qquad[-3]_5=2,\qquad[20]_5=0.
+[2]_5=\{\ldots,-8,-3,2,7,12,17,\ldots\}
 \]
 
-Hai cách viết có vai trò khác nhau:
-
-- \(17\equiv2\pmod5\) là một mệnh đề đúng về quan hệ đồng dư.
-- \([17]_5=2\) là đẳng thức xác định phần dư chuẩn.
-
-Số \(17\) không bằng số \(2\); chúng chỉ thuộc cùng một lớp đồng dư theo môđun 5.
-
-## 2. Nguyên tắc thay bằng đại diện cùng lớp dư
-
-Nếu:
+Hai số có cùng lớp dư khi và chỉ khi chúng đồng dư modulo m:
 
 \[
-a\equiv a'\pmod m,
-\qquad
-b\equiv b'\pmod m,
+a\equiv b\pmod m
+\quad\Longleftrightarrow\quad
+[a]_m=[b]_m
 \]
 
-thì:
+Với modulo m, chỉ có m lớp dư khác nhau, có thể đại diện bằng:
 
 \[
-a+b\equiv a'+b'\pmod m,
+[0]_m,[1]_m,\ldots,[m-1]_m
 \]
 
-\[
-a-b\equiv a'-b'\pmod m,
-\]
+Tập các lớp dư này được ký hiệu \(\mathbb Z/m\mathbb Z\), thường đọc là “Z modulo m”.
+
+### 1.3. Vì sao có thể thay số bằng số dư?
+
+Nếu \(a\equiv r\pmod m\), thì a và r đại diện cho cùng một lớp dư. Khi chỉ quan tâm kết quả modulo m, ta có thể thay a bằng r trong những phép toán tương thích với đồng dư.
+
+Ví dụ, thay 38 bằng 3 khi tính modulo 5 vì:
 
 \[
-ab\equiv a'b'\pmod m.
-\]
-
-Vì vậy, có thể thay từng toán hạng bằng phần dư của nó khi thực hiện cộng, trừ và nhân.
-
-### Chứng minh bằng chia hết
-
-Do \(m\mid(a-a')\) và \(m\mid(b-b')\), ta có:
-
-\[
-(a+b)-(a'+b')=(a-a')+(b-b'),
-\]
-
-\[
-(a-b)-(a'-b')=(a-a')-(b-b'),
-\]
-
-đều chia hết cho \(m\).
-
-Với tích:
-
-\[
-ab-a'b'=b(a-a')+a'(b-b').
-\]
-
-Hai hạng ở vế phải đều chia hết cho \(m\), nên hiệu hai tích cũng vậy.
-
-Chứng minh này giải thích vì sao các phép toán không phụ thuộc vào việc chọn đại diện nào trong cùng lớp đồng dư. Rút gọn về phần dư chuẩn là một lựa chọn thuận tiện để giữ các số nhỏ.
-
-## 3. Phép cộng theo modulo
-
-Công thức cơ bản:
-
-\[
-\boxed{[a+b]_m=\big[[a]_m+[b]_m\big]_m}.
-\]
-
-Ví dụ:
-
-\[
-[17+8]_5=[2+3]_5=0.
-\]
-
-Nếu \(r=[a]_m\), \(s=[b]_m\), thì:
-
-\[
-0\le r+s\le2m-2.
-\]
-
-Do đó, sau khi cộng hai phần dư, chỉ cần trừ \(m\) một lần nếu tổng lớn hơn hoặc bằng \(m\):
-
-\[
-r\oplus s=
-\begin{cases}
-r+s,&r+s<m,\\
-r+s-m,&r+s\ge m.
-\end{cases}
-\]
-
-Đây là mô tả toán học. Khi lập trình bằng kiểu số nguyên cố định, vẫn cần bảo đảm phép cộng trung gian không bị tràn.
-
-### Tổng nhiều số
-
-Có thể rút gọn sau mỗi bước:
-
-\[
-[a_1+\cdots+a_n]_m
-=\big[[\cdots[[a_1]_m+[a_2]_m]_m+\cdots]+[a_n]_m\big]_m.
-\]
-
-Ví dụ theo môđun 7:
-
-\[
-[100+200+300]_7=[2+4+6]_7=5.
-\]
-
-Ta cũng có thể cộng dồn:
-
-```text
-result = 0
-for each value in values:
-    result = normalize(result + normalize(value, m), m)
-```
-
-Bất biến là `result` đồng dư với tổng các giá trị đã xử lý và luôn nằm trong khoảng chuẩn.
-
-## 4. Phép trừ theo modulo
-
-Tương tự:
-
-\[
-\boxed{[a-b]_m=\big[[a]_m-[b]_m\big]_m}.
-\]
-
-Ví dụ:
-
-\[
-[17-8]_5=[2-3]_5=[-1]_5=4.
-\]
-
-Kết quả chuẩn phải không âm. Nếu \(r,s\in\{0,\ldots,m-1\}\), thì:
-
-\[
--(m-1)\le r-s\le m-1.
-\]
-
-Vì thế chỉ cần cộng \(m\) một lần nếu hiệu âm:
-
-\[
-r\ominus s=
-\begin{cases}
-r-s,&r\ge s,\\
-r-s+m,&r<s.
-\end{cases}
-\]
-
-Ví dụ theo môđun 12, lùi từ vị trí 2 đi 5 bước:
-
-\[
-[2-5]_{12}=[-3]_{12}=9.
-\]
-
-### Phần tử đối
-
-Phần tử đối của \(r\) theo phép cộng modulo là \([-r]_m\), vì:
-
-\[
-[r+[-r]_m]_m=0.
-\]
-
-Với \(0<r<m\), phần tử đối là \(m-r\); với \(r=0\), phần tử đối là 0.
-
-Cộng theo modulo có tính kết hợp, nhưng phép trừ vẫn không kết hợp. Theo môđun 5:
-
-\[
-[(4-2)-1]_5=1,
-\qquad
-[4-(2-1)]_5=3.
-\]
-
-Do đó, không được tùy ý đổi dấu ngoặc trong một biểu thức trừ.
-
-## 5. Phép nhân theo modulo
-
-Công thức:
-
-\[
-\boxed{[ab]_m=\big[[a]_m[b]_m\big]_m}.
-\]
-
-Ví dụ:
-
-\[
-[17\cdot8]_5=[2\cdot3]_5=1.
-\]
-
-Nếu cần tính một tích nhiều thừa số, có thể rút gọn sau từng phép nhân:
-
-\[
-[a_1\cdots a_n]_m.
-\]
-
-```text
-result = normalize(1, m)
-for each value in values:
-    result = normalize(result * normalize(value, m), m)
-```
-
-Bất biến là `result` đồng dư với tích các thừa số đã xử lý. Giá trị khởi tạo là phần dư của 1, tương ứng tích rỗng.
-
-### Cộng, nhân và phân phối
-
-Các quy tắc đại số sau vẫn hợp lệ theo modulo:
-
-\[
-[a+b]_m=[b+a]_m,
-\qquad
-[ab]_m=[ba]_m,
-\]
-
-\[
-[(a+b)+c]_m=[a+(b+c)]_m,
-\]
-
-\[
-[(ab)c]_m=[a(bc)]_m,
-\]
-
-\[
-[a(b+c)]_m=[ab+ac]_m.
-\]
-
-Nhờ đó có thể biến đổi và tính các đa thức rồi rút gọn từng bước. Tuy nhiên, những quy tắc liên quan đến phép chia hoặc khử thừa số cần điều kiện bổ sung.
-
-### Tích bằng 0 không buộc một thừa số bằng 0
-
-Theo môđun 6:
-
-\[
-[2\cdot3]_6=0,
-\]
-
-nhưng cả 2 và 3 đều không đồng dư với 0 theo môđun 6. Vì thế không được mang nguyên xi mọi tính chất của phép nhân số nguyên sang các lớp dư.
-
-## 6. Rút gọn sau mỗi phép toán và nguy cơ tràn số
-
-Về toán học, nếu hai phần dư đều nhỏ hơn \(m\), tích của chúng nhỏ hơn \(m^2\). Nhưng với kiểu số nguyên cố định, \(m^2\) vẫn có thể rất lớn.
-
-Ví dụ một biểu thức kiểu `long`:
-
-```java
-long result = (a * b) % m;
-```
-
-thực hiện phép nhân **trước** khi lấy dư. Nếu phép nhân tràn, kết quả `% m` sau đó không tự khôi phục được tích toán học.
-
-Rút gọn đầu vào trước khi nhân giúp giảm độ lớn, nhưng không bảo đảm an toàn cho mọi môđun có kiểu `long`.
-
-Nếu `a`, `b`, `m` là các số `int`, \(m>0\), và \(0\le a,b<m\), có thể nâng kiểu trước phép nhân:
-
-```java
-long result = ((long) a * b) % m;
-```
-
-Tích hai phần dư `int` không âm nằm trong miền `long`. Vị trí ép kiểu quan trọng: `(long) (a * b)` ép kiểu sau khi phép nhân `int` đã xảy ra, nên không giải quyết được tràn ở bước đó.
-
-Đối với số lớn hoặc môđun gần giới hạn `long`, có thể dùng số nguyên lớn hoặc một thuật toán nhân modulo phù hợp. Các ví dụ Java hoàn chỉnh ở phần sau dùng `BigInteger` để giữ đúng số học nguyên.
-
-## 7. Lũy thừa theo modulo
-
-Với số mũ nguyên không âm \(e\):
-
-\[
-\boxed{[a^e]_m=\big[([a]_m)^e\big]_m}.
-\]
-
-Nếu \(a\equiv b\pmod m\), thì:
-
-\[
-a^e\equiv b^e\pmod m.
-\]
-
-Có thể chứng minh bằng quy nạp theo \(e\):
-
-- Với \(e=0\), cả hai lũy thừa được hiểu là tích rỗng bằng 1.
-- Nếu phát biểu đúng ở \(e\), nhân hai vế đồng dư tương ứng với \(a\equiv b\) để được trường hợp \(e+1\).
-
-Ví dụ:
-
-\[
-[17^4]_5=[2^4]_5=[16]_5=1.
-\]
-
-### Số mũ bằng 0
-
-Trong phép lũy thừa đại số dùng cho thuật toán này, \(a^0=1\), kể cả khi \(a=0\), theo quy ước tích rỗng. Vì vậy kết quả của hàm với số mũ 0 là:
-
-\[
-[1]_m.
-\]
-
-Khi \(m=1\), giá trị đó là 0. Hàm phải khởi tạo `result` bằng `1 mod m` để bao quát trường hợp này.
-
-### Không rút gọn tùy ý số mũ theo cùng môđun
-
-Từ các công thức trên, chỉ có thể rút gọn **cơ số** theo \(m\). Không có quy tắc chung:
-
-\[
-[a^e]_m=[a^{[e]_m}]_m.
-\]
-
-Phản ví dụ:
-
-\[
-[2^5]_5=2,
-\qquad
-[2^{[5]_5}]_5=[2^0]_5=1.
-\]
-
-Các định lý cho phép rút gọn số mũ có giả thiết và chu kỳ riêng; không thể suy ra bằng cách áp dụng quy tắc rút gọn cơ số cho số mũ.
-
-## 8. Lũy thừa nhị phân: bình phương liên tiếp
-
-Tính \(a^e\) bằng \(e\) lần nhân có thể quá chậm. Dùng hai đẳng thức:
-
-\[
-a^{2k}=(a^2)^k,
-\]
-
-\[
-a^{2k+1}=a(a^2)^k,
-\]
-
-ta có thể giảm số mũ khoảng một nửa ở mỗi bước.
-
-Mã giả:
-
-```text
-function modPow(a, e, m):
-    require e >= 0
-    require m > 0
-
-    result = normalize(1, m)
-    base = normalize(a, m)
-
-    while e > 0:
-        if e is odd:
-            result = normalize(result * base, m)
-        base = normalize(base * base, m)
-        e = floor(e / 2)
-
-    return result
-```
-
-Đây là cách đọc số mũ từ bit thấp nhất lên bit cao nhất. Mỗi lần kiểm tra lẻ tương ứng kiểm tra một bit bằng 1; mỗi lần bình phương tạo cơ số cho bit kế tiếp.
-
-### 8.1. Ví dụ: tính \(3^{13}\bmod17\)
-
-Biểu diễn nhị phân:
-
-\[
-13=8+4+1=(1101)_2.
-\]
-
-Các bình phương liên tiếp:
-
-\[
-3^1\equiv3\pmod{17},
-\]
-
-\[
-3^2\equiv9\pmod{17},
-\]
-
-\[
-3^4\equiv9^2\equiv13\pmod{17},
-\]
-
-\[
-3^8\equiv13^2\equiv16\pmod{17}.
-\]
-
-Chọn những lũy thừa tương ứng bit 1:
-
-\[
-3^{13}\equiv16\cdot13\cdot3\equiv12\pmod{17}.
-\]
-
-Theo vòng lặp, các trạng thái là:
-
-| Thời điểm | `e` | `base` | `result` |
-|---|---:|---:|---:|
-| Khởi tạo | 13 | 3 | 1 |
-| Sau bước 1 | 6 | 9 | 3 |
-| Sau bước 2 | 3 | 13 | 3 |
-| Sau bước 3 | 1 | 16 | 5 |
-| Sau bước 4 | 0 | 1 | 12 |
-
-Không cần tạo ra giá trị đầy đủ của \(3^{13}\) trong quá trình tính.
-
-### 8.2. Chứng minh bằng bất biến
-
-Gọi \(A,E\) là cơ số và số mũ ban đầu. Bất biến:
-
-\[
-\boxed{\texttt{result}\cdot\texttt{base}^{\texttt{e}}
-\equiv A^E\pmod m}.
-\]
-
-- Lúc đầu, `result` đồng dư với 1 và `base` đồng dư với \(A\), nên bất biến đúng.
-- Nếu \(e=2k\), giữ `result`, bình phương `base` và đổi số mũ thành \(k\) không thay đổi tích theo đồng dư.
-- Nếu \(e=2k+1\), đưa một thừa số `base` vào `result`, rồi bình phương `base` và đổi số mũ thành \(k\), cũng không thay đổi tích.
-
-Khi dừng, \(e=0\), nên bất biến cho:
-
-\[
-\texttt{result}\equiv A^E\pmod m.
-\]
-
-Vì `result` luôn được chuẩn hóa vào \([0,m)\), nó chính là phần dư cần tìm.
-
-Vòng lặp kết thúc vì với \(e>0\), giá trị mới \(\lfloor e/2\rfloor\) nhỏ hơn \(e\).
-
-### 8.3. Độ phức tạp
-
-Với \(e>0\), số vòng lặp bằng số bit của \(e\), tức:
-
-\[
-\lfloor\log_2e\rfloor+1.
-\]
-
-Mỗi vòng có một phép bình phương modulo và nhiều nhất một phép nhân bổ sung. Vì vậy số phép nhân modulo là \(O(\log e)\), thay cho \(O(e)\) của cách nhân tuần tự.
-
-Đánh giá này đếm các phép toán số học. Với số nguyên lớn, chi phí mỗi phép nhân và lấy dư phụ thuộc độ dài bit của môđun và cách thư viện triển khai. Các giá trị sau chuẩn hóa nhỏ hơn \(m\), thay vì tăng theo độ lớn của lũy thừa đầy đủ.
-
-## 9. Ví dụ Java với `BigInteger`
-
-Các hàm dưới đây dùng phần dư chuẩn, hỗ trợ đầu vào âm cho toán hạng và cơ số, yêu cầu môđun dương và số mũ không âm.
-
-```java
-import java.math.BigInteger;
-
-public class ModularArithmetic {
-    private static void requireModulus(BigInteger m) {
-        if (m.signum() <= 0) {
-            throw new IllegalArgumentException("modulus must be positive");
-        }
-    }
-
-    public static BigInteger addMod(
-            BigInteger a, BigInteger b, BigInteger m) {
-        requireModulus(m);
-        return a.mod(m).add(b.mod(m)).mod(m);
-    }
-
-    public static BigInteger subtractMod(
-            BigInteger a, BigInteger b, BigInteger m) {
-        requireModulus(m);
-        return a.mod(m).subtract(b.mod(m)).mod(m);
-    }
-
-    public static BigInteger multiplyMod(
-            BigInteger a, BigInteger b, BigInteger m) {
-        requireModulus(m);
-        return a.mod(m).multiply(b.mod(m)).mod(m);
-    }
-
-    public static BigInteger powerMod(
-            BigInteger a, BigInteger e, BigInteger m) {
-        requireModulus(m);
-        if (e.signum() < 0) {
-            throw new IllegalArgumentException("exponent must be nonnegative");
-        }
-
-        BigInteger result = BigInteger.ONE.mod(m);
-        BigInteger base = a.mod(m);
-        BigInteger exponent = e;
-
-        while (exponent.signum() > 0) {
-            if (exponent.testBit(0)) {
-                result = result.multiply(base).mod(m);
-            }
-            base = base.multiply(base).mod(m);
-            exponent = exponent.shiftRight(1);
-        }
-        return result;
-    }
-}
-```
-
-Các đối số được giả sử khác `null`. `BigInteger` không tràn theo miền giá trị cố định như `int` hoặc `long`; kết quả thực tế vẫn phụ thuộc bộ nhớ và thời gian tính toán sẵn có.
-
-Một số kết quả để đối chiếu:
-
-| Phép tính | Kết quả chuẩn |
-|---|---:|
-| \((17+8)\bmod5\) | 0 |
-| \((17-8)\bmod5\) | 4 |
-| \((17\cdot8)\bmod5\) | 1 |
-| \(3^{13}\bmod17\) | 12 |
-| \((-2)^3\bmod5\) | 2 |
-| \(7^0\bmod13\) | 1 |
-| \(7^0\bmod1\) | 0 |
-
-Đoạn mã tự triển khai vòng lặp để làm rõ thuật toán. Khi sử dụng thư viện trong ứng dụng, có thể dùng trực tiếp phép lũy thừa modulo của thư viện và tuân thủ hợp đồng đầu vào của phép đó.
-
-## 10. Số âm và toán tử `%` trong Java
-
-Trong Java, phép chia số nguyên làm tròn thương về 0. Vì vậy, với số bị chia âm, `%` có thể trả về phần dư âm:
-
-```java
--3 % 5                 // -3
-Math.floorMod(-3, 5)   // 2
-```
-
-Với môđun dương, `Math.floorMod` cho phần dư chuẩn không âm. `BigInteger.mod(m)` cũng trả về phần dư chuẩn khi \(m>0\), còn `BigInteger.remainder(m)` có thể cho dư âm khi toán hạng âm.
-
-Một công thức thường gặp trên số nguyên toán học là:
-
-\[
-[a]_m=((a\mathbin{\%}m)+m)\mathbin{\%}m,
-\]
-
-nếu `%` bên trong cho phần dư cùng dấu với số bị chia. Tuy nhiên, phép cộng trung gian có thể tràn khi dùng kiểu cố định với môđun lớn. Dùng hàm chuẩn hóa có hợp đồng rõ ràng thường giúp tránh lỗi này.
-
-Đối với kiểm tra chia hết, dấu của phần dư không ảnh hưởng điều kiện `% m == 0` khi \(m\ne0\). Đối với chỉ số mảng hoặc kết quả chuẩn trong \([0,m)\), dấu lại có ảnh hưởng trực tiếp.
-
-## 11. Không tự động chia hoặc khử thừa số
-
-Các quy tắc cộng, trừ và nhân không cho phép chia hai vế đồng dư tùy ý.
-
-Theo môđun 6:
-
-\[
-2\cdot1\equiv2\cdot4\pmod6,
-\]
-
-nhưng:
-
-\[
-1\not\equiv4\pmod6.
-\]
-
-Không thể khử 2 và giữ nguyên môđun 6 trong trường hợp này.
-
-Nếu \(\gcd(c,m)=1\), có thể khử thừa số \(c\):
-
-\[
-cx\equiv cy\pmod m
-\quad\Longrightarrow\quad x\equiv y\pmod m.
-\]
-
-Lý do là \(m\mid c(x-y)\) và \(c\) nguyên tố cùng nhau với \(m\), nên \(m\mid(x-y)\).
-
-Tổng quát, nếu \(d=\gcd(c,m)\), việc khử cho kết luận theo môđun nhỏ hơn:
-
-\[
-cx\equiv cy\pmod m
-\quad\Longrightarrow\quad
-x\equiv y\pmod{m/d}.
-\]
-
-Trong phản ví dụ trên, khử 2 chỉ cho \(1\equiv4\pmod3\), điều này đúng.
-
-Số mũ âm cũng không thuộc hợp đồng của thuật toán trong bài. Với \(m>1\), muốn định nghĩa \(a^{-1}\) theo modulo phải có nghịch đảo nhân, tương đương \(\gcd(a,m)=1\). Không thể đưa số mũ âm vào vòng lặp cho số mũ không âm rồi chấp nhận kết quả.
-
-## 12. Ứng dụng: xử lý số thập phân dài bằng từng chữ số
-
-Giả sử một số nguyên không âm được cho bằng dãy chữ số, dài đến mức không muốn dựng toàn bộ số trong bộ nhớ số học. Nếu tiền tố hiện tại biểu diễn số \(N\), thêm chữ số \(d\in\{0,\ldots,9\}\) tạo số:
-
-\[
-N'=10N+d.
+38\equiv3\pmod5
 \]
 
 Do đó:
 
 \[
-[N']_m=[10[N]_m+d]_m.
+38+9\equiv3+4\equiv2\pmod5
 \]
 
-Mã giả:
+Thay số lớn bằng số dư nhỏ giúp tránh tính toán với các giá trị không cần thiết.
 
-```text
-remainder = 0
-for each digit d from left to right:
-    remainder = normalize(10 * remainder + d, m)
-```
+## 2. Phép cộng modulo
 
-Ví dụ tính \(251\bmod7\):
-
-| Chữ số vừa đọc | Tiền tố | Phần dư |
-|---:|---:|---:|
-| 2 | 2 | 2 |
-| 5 | 25 | \([10\cdot2+5]_7=4\) |
-| 1 | 251 | \([10\cdot4+1]_7=6\) |
-
-Bất biến: sau mỗi chữ số, biến `remainder` là phần dư của toàn bộ tiền tố đã đọc. Khi kết thúc, nó là phần dư của cả số.
-
-Khi triển khai bằng kiểu số nguyên cố định, tích với 10 và phép cộng cũng cần đủ miền giá trị. Đầu vào có dấu hoặc ký tự không phải chữ số phải được xử lý theo quy tắc phân tích đầu vào riêng.
-
-## 13. Ứng dụng: chỉ số tuần hoàn và biểu thức băm
-
-### 13.1. Chỉ số tuần hoàn
-
-Với cấu trúc có \(n>0\) vị trí đánh số \(0,\ldots,n-1\), từ vị trí \(i\) dịch \(k\) bước sẽ đến:
+Với các số nguyên a, b và m dương, phép cộng modulo được định nghĩa bằng:
 
 \[
-j=[i+k]_n.
+(a+b)\bmod m
 \]
 
-Nếu \(k<0\), phần dư chuẩn tự xử lý việc đi lùi. Chẳng hạn trên 8 vị trí, từ 1 lùi 3 bước:
+Ta có thể rút gọn từng số trước khi cộng:
 
 \[
-[1-3]_8=6.
+a+b\equiv
+(a\bmod m)+(b\bmod m)\pmod m
 \]
 
-Công thức cho chỉ số hợp lệ về mặt toán học; mã dùng `i + k` vẫn cần tránh tràn trước khi lấy dư.
-
-### 13.2. Tính một biểu thức theo kiểu Horner
-
-Với dãy mã số \(c_1,\ldots,c_n\), định nghĩa:
+Nói theo lớp dư:
 
 \[
-h_0=0,\qquad h_i=[Bh_{i-1}+c_i]_m.
+[a]_m+[b]_m=[a+b]_m
 \]
 
-Khi khai triển:
+### 2.1. Ví dụ
+
+Tính \(38+29\pmod7\). Ta có:
 
 \[
-h_n\equiv c_1B^{n-1}+c_2B^{n-2}+\cdots+c_n\pmod m.
+38\equiv3\pmod7,\qquad29\equiv1\pmod7
 \]
 
-Các quy tắc cộng và nhân modulo cho phép tính biểu thức này bằng một lượt qua dãy, không cần tính riêng từng lũy thừa đầy đủ.
-
-Đây là mô hình của nhiều phép băm đa thức. Cùng một phần dư không chứng minh hai dãy bằng nhau: chỉ có \(m\) kết quả chuẩn, nên các đầu vào khác nhau có thể trùng kết quả. Khả năng rút gọn chính xác giá trị của biểu thức không đồng nghĩa khả năng phân biệt hoàn toàn mọi đầu vào.
-
-## 14. Những lỗi cần tránh
-
-| Lỗi | Cách xử lý |
-|---|---|
-| Dùng môđun bằng 0 | Yêu cầu \(m>0\) cho phần dư chuẩn trong bài. |
-| Để kết quả trừ hoặc đầu vào âm thành chỉ số âm | Chuẩn hóa về \([0,m)\). |
-| Cho rằng `%` của mọi ngôn ngữ là modulo không âm | Kiểm tra quy tắc của ngôn ngữ và chọn phép chuẩn hóa phù hợp. |
-| Tính tích lớn rồi mới lấy dư bằng kiểu nhỏ | Chọn kiểu đủ rộng hoặc số nguyên lớn trước khi nhân. |
-| Khởi tạo lũy thừa bằng 1 mà không xét \(m=1\) | Dùng \([1]_m\). |
-| Rút gọn số mũ bằng \(e\bmod m\) | Không có quy tắc đó nói chung. |
-| Khử thừa số trong đồng dư như đẳng thức số nguyên | Kiểm tra điều kiện nguyên tố cùng nhau hoặc thay đổi môđun thích hợp. |
-| Từ \((a+b)^k\) suy ra \(a^k+b^k\) theo mọi môđun | Các hạng hỗn hợp không tự biến mất; chẳng hạn theo môđun 5, \((1+1)^2=4\), còn \(1^2+1^2=2\). |
-| Tính lũy thừa bằng số thực rồi lấy dư | Dùng phép toán số nguyên để tránh sai số làm tròn. |
-
-## 15. Bài tập tự luyện có hướng dẫn
-
-### Bài 1: Cộng và trừ
-
-Tính \((123+456)\bmod11\) và \((123-456)\bmod11\).
-
-**Hướng dẫn:** \([123]_{11}=2\), \([456]_{11}=5\). Tổng có phần dư 7; hiệu có phần dư \([-3]_{11}=8\).
-
-### Bài 2: Nhân sau khi rút gọn
-
-Tính \((1001\cdot1002)\bmod7\).
-
-**Hướng dẫn:** \(1001\equiv0\pmod7\), \(1002\equiv1\pmod7\), nên tích có phần dư 0.
-
-### Bài 3: Lũy thừa nhị phân
-
-Tính \(5^{11}\bmod13\) bằng bình phương liên tiếp.
-
-**Hướng dẫn:** \(5^2\equiv12\), \(5^4\equiv1\), \(5^8\equiv1\pmod{13}\). Vì \(11=8+2+1\):
+Do đó:
 
 \[
-5^{11}\equiv1\cdot12\cdot5=60\equiv8\pmod{13}.
+38+29\equiv3+1=4\pmod7
 \]
 
-### Bài 4: Số âm
+Số dư chuẩn là 4. Ta cũng có thể cộng trước: \(38+29=67\equiv4\pmod7\).
 
-Tìm phần dư chuẩn của \((-7)\cdot3-4\) theo môđun 6.
+### 2.2. Các tính chất của phép cộng
 
-**Hướng dẫn:** Biểu thức bằng \(-25\). Vì \(-25=6(-5)+5\), phần dư là 5. Cũng có thể rút gọn \(-7\) thành 5 trước, rồi tính \([5\cdot3-4]_6=5\).
+Phép cộng modulo có các tính chất:
 
-### Bài 5: Phản ví dụ cho rút gọn số mũ
+**Giao hoán:**
 
-So sánh \(3^4\bmod4\) với \(3^{(4\bmod4)}\bmod4\).
+\[
+a+b\equiv b+a\pmod m
+\]
 
-**Hướng dẫn:** Cả hai tình cờ bằng 1 trong ví dụ này. Một ví dụ khớp không chứng minh quy tắc tổng quát. Đổi sang \(2^4\bmod4=0\), trong khi \(2^0\bmod4=1\), sẽ bác bỏ quy tắc.
+**Kết hợp:**
 
-### Bài 6: Tìm lỗi khử
+\[
+(a+b)+c\equiv a+(b+c)\pmod m
+\]
 
-Từ \(4x\equiv4y\pmod{10}\), có luôn kết luận \(x\equiv y\pmod{10}\) không?
+**Phần tử không:**
 
-**Hướng dẫn:** Không. Chọn \(x=0,y=5\): hai tích đồng dư nhưng hai số không đồng dư theo môđun 10. Với \(\gcd(4,10)=2\), kết luận được \(x\equiv y\pmod5\).
+\[
+a+0\equiv a\pmod m
+\]
 
-### Bài 7: Kiểm tra trường hợp biên
+**Phần tử đối:**
 
-Hàm lũy thừa theo modulo trong bài phải trả về gì cho \((a,e,m)=(0,0,7)\) và \((123,456,1)\)?
+\[
+a+(-a)\equiv0\pmod m
+\]
 
-**Hướng dẫn:** Trường hợp thứ nhất trả về 1 theo quy ước tích rỗng của hàm. Trường hợp thứ hai trả về 0 vì mọi số nguyên có phần dư 0 theo môđun 1.
+Vì vậy, các lớp dư modulo m tạo thành một nhóm giao hoán đối với phép cộng.
 
-Các quy tắc đồng dư cho phép thay số lớn bằng đại diện nhỏ sau mỗi phép toán. Khi kết hợp với một thuật toán có bất biến rõ ràng và một kiểu dữ liệu giữ đúng số học nguyên, ta có thể tính những biểu thức rất lớn mà vẫn chứng minh được kết quả phần dư là chính xác.
+### 2.3. Cộng nhiều số
+
+Khi cộng nhiều số, có thể rút gọn sau mỗi bước:
+
+\[
+a_1+a_2+\cdots+a_n\pmod m
+\]
+
+Ví dụ:
+
+\[
+123+456+789\pmod{10}
+\]
+
+Chỉ cần xét chữ số hàng đơn vị:
+
+\[
+3+6+9=18\equiv8\pmod{10}
+\]
+
+Kết quả là 8.
+
+## 3. Phép trừ modulo
+
+Phép trừ modulo được định nghĩa:
+
+\[
+(a-b)\bmod m
+\]
+
+Ta có:
+
+\[
+a-b\equiv
+(a\bmod m)-(b\bmod m)\pmod m
+\]
+
+Phép trừ tương đương với cộng số đối:
+
+\[
+a-b\equiv a+(-b)\pmod m
+\]
+
+### 3.1. Ví dụ có kết quả âm trước khi chuẩn hóa
+
+Tính:
+
+\[
+3-8\pmod7
+\]
+
+Ta có \(3-8=-5\). Vì:
+
+\[
+-5\equiv2\pmod7
+\]
+
+nên số dư chuẩn là 2.
+
+Một cách khác là rút gọn 8 trước:
+
+\[
+8\equiv1\pmod7
+\]
+
+suy ra:
+
+\[
+3-8\equiv3-1=2\pmod7
+\]
+
+### 3.2. Chuẩn hóa số dư âm
+
+Với số nguyên x và m dương, số dư chuẩn là phần tử r trong \(\{0,1,\ldots,m-1\}\) đồng dư với x.
+
+Trong ngôn ngữ lập trình có phép phần dư trả về số dư cùng dấu với toán hạng bên trái, có thể chuẩn hóa bằng:
+
+~~~text
+normalize(x, m):
+    r = x % m
+    if r < 0:
+        r = r + m
+    return r
+~~~
+
+Đoạn mã giả giả định m dương. Sau khi chuẩn hóa, kết quả luôn thuộc khoảng từ 0 đến m−1.
+
+### 3.3. Ví dụ đồng hồ
+
+Giả sử đồng hồ hiển thị giờ từ 0 đến 11. Nếu hiện tại là 3 giờ và lùi 8 giờ, ta tính:
+
+\[
+3-8\equiv-5\equiv7\pmod{12}
+\]
+
+Kết quả là 7 giờ. Mô hình modulo diễn tả việc quay vòng qua điểm đầu của chu kỳ.
+
+## 4. Phép nhân modulo
+
+Phép nhân modulo được định nghĩa:
+
+\[
+(ab)\bmod m
+\]
+
+Tính chất tương thích cho phép rút gọn cả hai thừa số trước khi nhân:
+
+\[
+ab\equiv
+(a\bmod m)(b\bmod m)\pmod m
+\]
+
+Theo lớp dư:
+
+\[
+[a]_m\cdot[b]_m=[ab]_m
+\]
+
+### 4.1. Ví dụ
+
+Tính:
+
+\[
+37\cdot24\pmod{11}
+\]
+
+Ta có:
+
+\[
+37\equiv4\pmod{11},\qquad24\equiv2\pmod{11}
+\]
+
+Do đó:
+
+\[
+37\cdot24\equiv4\cdot2=8\pmod{11}
+\]
+
+Số dư chuẩn là 8.
+
+### 4.2. Các tính chất của phép nhân
+
+Phép nhân modulo có các tính chất:
+
+**Giao hoán:**
+
+\[
+ab\equiv ba\pmod m
+\]
+
+**Kết hợp:**
+
+\[
+(ab)c\equiv a(bc)\pmod m
+\]
+
+**Phần tử đơn vị:**
+
+\[
+a\cdot1\equiv a\pmod m
+\]
+
+**Phân phối đối với phép cộng:**
+
+\[
+a(b+c)\equiv ab+ac\pmod m
+\]
+
+Phép nhân modulo cùng phép cộng modulo tạo thành một vành giao hoán \(\mathbb Z/m\mathbb Z\). Nếu m là số nguyên tố, cấu trúc này còn là một trường; khi m hợp số, không phải mọi phần tử khác 0 đều có nghịch đảo.
+
+### 4.3. Tích nhiều thừa số
+
+Với tích nhiều số, có thể rút gọn sau mỗi phép nhân:
+
+\[
+a_1a_2\cdots a_n\pmod m
+\]
+
+Ví dụ:
+
+\[
+12\cdot13\cdot14\pmod5
+\]
+
+Rút gọn:
+
+\[
+12\equiv2,\quad13\equiv3,\quad14\equiv4\pmod5
+\]
+
+Nên:
+
+\[
+12\cdot13\cdot14
+\equiv2\cdot3\cdot4=24
+\equiv4\pmod5
+\]
+
+Việc rút gọn sau từng bước đặc biệt hữu ích khi tích ban đầu rất lớn.
+
+## 5. Quy tắc chung và tính nhất quán của phép toán
+
+Các phép toán modulo hoạt động tốt vì đồng dư tương thích với phép cộng, trừ và nhân.
+
+Nếu:
+
+\[
+a\equiv a'\pmod m,\qquad
+b\equiv b'\pmod m
+\]
+
+thì:
+
+\[
+a+b\equiv a'+b'\pmod m
+\]
+
+\[
+a-b\equiv a'-b'\pmod m
+\]
+
+và:
+
+\[
+ab\equiv a'b'\pmod m
+\]
+
+### 5.1. Chứng minh tính tương thích
+
+Từ giả thiết đồng dư, tồn tại các số nguyên k và l sao cho:
+
+\[
+a-a'=km,\qquad b-b'=lm
+\]
+
+Với phép cộng:
+
+\[
+(a+b)-(a'+b')=(k+l)m
+\]
+
+Vì hiệu chia hết cho m, hai tổng đồng dư modulo m.
+
+Với phép trừ:
+
+\[
+(a-b)-(a'-b')=(k-l)m
+\]
+
+Hai hiệu cũng đồng dư modulo m.
+
+Với phép nhân, viết:
+
+\[
+ab-a'b'=a(b-b')+b'(a-a')
+\]
+
+Thay các biểu thức từ giả thiết:
+
+\[
+ab-a'b'=a(lm)+b'(km)=m(al+b'k)
+\]
+
+Vì \(al+b'k\) là số nguyên, hiệu chia hết cho m. Do đó:
+
+\[
+ab\equiv a'b'\pmod m
+\]
+
+Các chứng minh này bảo đảm kết quả không phụ thuộc vào việc ta chọn đại diện nào cho một lớp dư.
+
+### 5.2. Vì sao tính nhất quán quan trọng?
+
+Lớp dư [a] có vô hạn đại diện: a, a+m, a−m, a+2m, v.v. Nếu cộng hoặc nhân các lớp dư mà kết quả thay đổi tùy đại diện, phép toán trên lớp dư sẽ không có ý nghĩa xác định.
+
+Tính tương thích chứng minh rằng dù thay mỗi đại diện bằng một số đồng dư với nó, lớp dư của kết quả vẫn không đổi. Vì vậy, phép cộng và phép nhân được định nghĩa tốt trên \(\mathbb Z/m\mathbb Z\).
+
+## 6. Lũy thừa modulo
+
+Với số nguyên a, số nguyên không âm n và m dương, lũy thừa modulo là:
+
+\[
+a^n\bmod m
+\]
+
+Ta có thể rút gọn cơ số trước khi nâng lũy thừa:
+
+\[
+a^n\equiv(a\bmod m)^n\pmod m
+\]
+
+### 6.1. Ví dụ cơ bản
+
+Tính:
+
+\[
+3^4\pmod7
+\]
+
+Ta có:
+
+\[
+3^2=9\equiv2\pmod7
+\]
+
+Do đó:
+
+\[
+3^4=(3^2)^2\equiv2^2=4\pmod7
+\]
+
+Vậy số dư là 4.
+
+### 6.2. Quy tắc lũy thừa
+
+Với các số nguyên không âm r, s:
+
+\[
+a^{r+s}\equiv a^r a^s\pmod m
+\]
+
+Với r, s không âm:
+
+\[
+(a^r)^s\equiv a^{rs}\pmod m
+\]
+
+Với hai cơ số a, b và số mũ n không âm:
+
+\[
+(ab)^n\equiv a^n b^n\pmod m
+\]
+
+Các quy tắc này là hệ quả của tính tương thích của phép nhân và định nghĩa lũy thừa bằng phép nhân lặp.
+
+### 6.3. Lũy thừa bằng 0
+
+Theo quy ước:
+
+\[
+a^0=1
+\]
+
+Vì vậy:
+
+\[
+a^0\equiv1\pmod m
+\]
+
+với m dương. Khi m = 1, số dư chuẩn của 1 là 0; công thức đồng dư vẫn đúng.
+
+## 7. Tính lũy thừa nhanh bằng bình phương và nhân
+
+Nếu n lớn, nhân a với chính nó n−1 lần có thể rất chậm. Ta có thể sử dụng biểu diễn nhị phân của số mũ và liên tục bình phương để giảm số phép nhân.
+
+Ý tưởng:
+
+- Nếu n chẵn, \(a^n=(a^{n/2})^2\).
+- Nếu n lẻ, \(a^n=a\cdot a^{n-1}\).
+
+Trong mỗi bước, rút gọn kết quả modulo m để giữ số trung gian nhỏ.
+
+### 7.1. Thuật toán lũy thừa nhị phân
+
+~~~text
+modPow(a, n, m):
+    result = 1 mod m
+    base = normalize(a, m)
+
+    while n > 0:
+        if n is odd:
+            result = (result * base) mod m
+
+        base = (base * base) mod m
+        n = floor(n / 2)
+
+    return result
+~~~
+
+Thuật toán giả định n là số nguyên không âm và m là số nguyên dương. Trong triển khai thực tế, cần dùng kiểu số hoặc phép nhân an toàn để tích trung gian không tràn trước khi lấy modulo.
+
+### 7.2. Ví dụ tính \(3^{13}\bmod7\)
+
+Ta có thể tính lần lượt các bình phương:
+
+\[
+3^1\equiv3\pmod7
+\]
+
+\[
+3^2=9\equiv2\pmod7
+\]
+
+\[
+3^4\equiv2^2=4\pmod7
+\]
+
+\[
+3^8\equiv4^2=16\equiv2\pmod7
+\]
+
+Vì:
+
+\[
+13=8+4+1
+\]
+
+nên:
+
+\[
+\begin{aligned}
+3^{13}
+&=3^8\cdot3^4\cdot3\\
+&\equiv2\cdot4\cdot3\\
+&=24\\
+&\equiv3\pmod7
+\end{aligned}
+\]
+
+Vậy:
+
+\[
+3^{13}\bmod7=3
+\]
+
+### 7.3. Độ phức tạp
+
+Ở mỗi vòng lặp, số mũ n được chia đôi lấy phần nguyên. Vì vậy số vòng lặp là \(O(\log n)\). Mỗi vòng thực hiện một số phép nhân modulo hằng định.
+
+Nếu phép nhân số nguyên có chi phí không hằng do số bit lớn, cần tính thêm chi phí của phép nhân theo độ dài biểu diễn. Tuy vậy, so với nhân lặp tuyến tính theo n, lũy thừa nhị phân giảm mạnh số phép nhân.
+
+## 8. Nghịch đảo modulo và điều kiện chia
+
+Phép chia modulo không thể được thực hiện tùy ý như phép chia số thực. Muốn chia cho b modulo m, ta cần một phần tử nghịch đảo của b.
+
+Một số nguyên \(b^{-1}\) được gọi là **nghịch đảo modulo m** của b nếu:
+
+\[
+bb^{-1}\equiv1\pmod m
+\]
+
+Nghịch đảo modulo tồn tại khi và chỉ khi:
+
+\[
+\gcd(b,m)=1
+\]
+
+Nói cách khác, b phải nguyên tố cùng nhau với m.
+
+### 8.1. Ví dụ có nghịch đảo
+
+Tìm nghịch đảo của 3 modulo 7. Ta thấy:
+
+\[
+3\cdot5=15\equiv1\pmod7
+\]
+
+Vậy:
+
+\[
+3^{-1}\equiv5\pmod7
+\]
+
+Nếu cần giải:
+
+\[
+3x\equiv2\pmod7
+\]
+
+nhân hai vế với 5:
+
+\[
+x\equiv10\equiv3\pmod7
+\]
+
+Nghiệm lớp dư là [3] modulo 7.
+
+### 8.2. Ví dụ không có nghịch đảo
+
+Xét 2 modulo 6. Không có số nguyên x nào thỏa:
+
+\[
+2x\equiv1\pmod6
+\]
+
+Vì \(\gcd(2,6)=2\ne1\). Do đó 2 không có nghịch đảo modulo 6.
+
+Không thể “chia hai vế cho 2” trong đồng dư modulo 6 một cách tùy ý. Chẳng hạn:
+
+\[
+2\cdot1\equiv2\cdot4\pmod6
+\]
+
+nhưng:
+
+\[
+1\not\equiv4\pmod6
+\]
+
+Khử thừa số 2 ở hai vế đã làm mất thông tin vì 2 không khả nghịch modulo 6.
+
+### 8.3. Tìm nghịch đảo bằng thuật toán Euclid mở rộng
+
+Thuật toán Euclid mở rộng tìm các số nguyên x, y sao cho:
+
+\[
+bx+my=\gcd(b,m)
+\]
+
+Nếu \(\gcd(b,m)=1\), ta có:
+
+\[
+bx+my=1
+\]
+
+Lấy modulo m:
+
+\[
+bx\equiv1\pmod m
+\]
+
+Vì vậy x là nghịch đảo của b modulo m. Nếu x âm, chuẩn hóa x về số dư chuẩn.
+
+### 8.4. Phép chia khi m là số nguyên tố
+
+Nếu m là số nguyên tố, mọi lớp dư khác 0 đều có nghịch đảo modulo m. Vì vậy \(\mathbb Z/m\mathbb Z\) là một trường.
+
+Nếu m hợp số, một số lớp dư khác 0 có thể không có nghịch đảo. Ví dụ 2 khác 0 modulo 6 nhưng không có nghịch đảo modulo 6.
+
+## 9. Ví dụ tổng hợp các phép toán
+
+Xét modulo 9. Tính:
+
+\[
+(17+25)\cdot(14-8)^2\pmod9
+\]
+
+Rút gọn các thành phần:
+
+\[
+17\equiv8,\quad25\equiv7,\quad14\equiv5,\quad8\equiv8\pmod9
+\]
+
+Do đó:
+
+\[
+17+25\equiv8+7=15\equiv6\pmod9
+\]
+
+và:
+
+\[
+14-8\equiv5-8=-3\equiv6\pmod9
+\]
+
+Tiếp theo:
+
+\[
+6^2=36\equiv0\pmod9
+\]
+
+Vậy:
+
+\[
+(17+25)(14-8)^2
+\equiv6\cdot0=0\pmod9
+\]
+
+Kết quả là 0. Ví dụ này minh họa cách rút gọn sau từng phép toán. Ta không cần tính biểu thức nguyên đầy đủ rồi mới lấy số dư.
+
+## 10. Ứng dụng trong khoa học máy tính
+
+### 10.1. Chỉ số vòng trong mảng
+
+Với mảng có n phần tử và chỉ số bắt đầu từ 0, phép tăng chỉ số vòng có thể viết:
+
+\[
+next(i)=(i+1)\bmod n
+\]
+
+Nếu \(n>0\), chỉ số cuối cùng n−1 sẽ quay về 0. Tương tự, lùi một vị trí:
+
+\[
+prev(i)=(i-1)\bmod n
+\]
+
+Trong triển khai, cần chuẩn hóa kết quả để chỉ số không âm. Cấu trúc này được dùng trong queue vòng, buffer vòng và bộ lập lịch tuần hoàn.
+
+### 10.2. Băm và phân phối khóa
+
+Một hàm băm đơn giản có thể ánh xạ khóa nguyên k vào một trong m ô:
+
+\[
+h(k)=k\bmod m
+\]
+
+Kết quả được dùng làm chỉ số bảng băm. Nhiều khóa có thể cho cùng số dư nên cần cơ chế xử lý va chạm. Việc chọn m và thiết kế hàm băm ảnh hưởng đến phân bố khóa; chỉ dùng modulo không bảo đảm phân bố đều.
+
+### 10.3. Tính tổng kiểm tra
+
+Một bộ kiểm tra đơn giản có thể cộng các giá trị rồi giữ phần dư:
+
+\[
+checksum=(x_1+x_2+\cdots+x_n)\bmod m
+\]
+
+Khi dữ liệu được chia thành nhiều phần, tính tương thích của phép cộng cho phép tính checksum từng phần rồi cộng các checksum modulo m. Đây là nguyên lý của một số phép kiểm tra tổng đơn giản, dù checksum modulo nhỏ không phát hiện được mọi lỗi.
+
+### 10.4. Mật mã học và số học lớn
+
+Nhiều thuật toán số học trong mật mã sử dụng phép nhân và lũy thừa modulo với số nguyên rất lớn. Ví dụ, các hệ thống khóa công khai có thể dựa trên lũy thừa modulo và các bài toán số học khó.
+
+Phép lũy thừa nhanh giúp tính \(a^n\bmod m\) hiệu quả mà không cần tạo số \(a^n\) khổng lồ. Trong triển khai mật mã thực tế, ngoài tính đúng của phép toán, còn phải quan tâm đến số học độ chính xác cao, chống tràn, thời gian thực thi phụ thuộc dữ liệu và các yêu cầu bảo mật khác.
+
+### 10.5. Bộ đếm và lịch tuần hoàn
+
+Một bộ đếm hữu hạn có thể quay vòng qua m trạng thái:
+
+\[
+c_{t+1}=(c_t+1)\bmod m
+\]
+
+Mô hình này dùng cho đồng hồ, chu kỳ lấy mẫu, bộ đếm phần cứng và giao thức có số thứ tự tuần hoàn. Khi so sánh hai bộ đếm đã quay vòng, cần quy tắc bổ sung nếu muốn suy ra thứ tự thời gian; quan hệ đồng dư chỉ cho biết chúng cùng lớp dư.
+
+## 11. Những lỗi thường gặp
+
+**Quên lấy số dư chuẩn.** Một kết quả như -2 modulo 7 đồng dư với 5, nhưng nếu cần chỉ số hoặc đại diện chuẩn thì phải chuẩn hóa về khoảng 0 đến 6.
+
+**Dùng số dư âm như số dư chuẩn.** Quy tắc phần dư khác nhau giữa các ngôn ngữ. Cần biết ngữ nghĩa của toán tử và chuẩn hóa khi cần.
+
+**Nhân số lớn trước rồi mới lấy modulo.** Tích trung gian có thể tràn kiểu số hữu hạn. Nên rút gọn sau từng bước và dùng kiểu số đủ rộng hoặc phép nhân modulo an toàn.
+
+**Chia modulo như chia số thực.** Chỉ được nhân với nghịch đảo modulo khi nghịch đảo tồn tại, tương đương \(\gcd(b,m)=1\).
+
+**Khử một thừa số mà không kiểm tra điều kiện.** Từ \(ac\equiv bc\pmod m\) không thể luôn suy ra \(a\equiv b\pmod m\). Có thể khử c khi c khả nghịch modulo m.
+
+**Nhầm đồng dư với bằng nhau.** \(17\equiv5\pmod{12}\) không có nghĩa 17 bằng 5; nó nói hai số có cùng lớp dư modulo 12.
+
+**Dùng công thức lũy thừa với số mũ âm mà không xét nghịch đảo.** Lũy thừa âm modulo m chỉ được định nghĩa khi cơ số có nghịch đảo modulo m.
+
+**Dùng định lý về modulo nguyên tố cho modulo hợp số.** Không phải mọi phần tử khác 0 modulo m đều có nghịch đảo nếu m hợp số.
+
+**Quên điều kiện m dương.** Các định nghĩa số dư chuẩn và phép modulo trong bài học giả định m là số nguyên dương.
+
+## 12. Quy trình tính toán modulo
+
+Khi giải một biểu thức modulo, hãy làm theo các bước:
+
+1. **Xác định modulo m.** Kiểm tra m là số nguyên dương.
+2. **Rút gọn đầu vào.** Đưa mỗi số về số dư chuẩn trong \(\{0,\ldots,m-1\}\).
+3. **Áp dụng phép toán.** Dùng quy tắc cộng, trừ, nhân hoặc lũy thừa tương ứng.
+4. **Rút gọn sau từng bước.** Không giữ các giá trị lớn hơn mức cần thiết.
+5. **Với lũy thừa lớn, dùng bình phương và nhân.** Chia đôi số mũ và bình phương cơ số modulo m.
+6. **Với phép chia, kiểm tra nghịch đảo.** Chỉ nhân với nghịch đảo nếu ước chung lớn nhất với m bằng 1.
+7. **Chuẩn hóa kết quả.** Nếu cần số dư chuẩn, đưa kết quả về khoảng từ 0 đến m−1.
+8. **Kiểm tra bằng cách khác.** Với ví dụ nhỏ, có thể tính trực tiếp rồi lấy modulo để đối chiếu.
+
+## 13. Bài tập tự kiểm tra
+
+### Bài 1: Phép cộng
+
+Tính:
+
+\[
+48+37\pmod9
+\]
+
+**Đáp án:** \(48\equiv3\), \(37\equiv1\pmod9\). Tổng \(3+1=4\), nên kết quả là 4.
+
+### Bài 2: Phép trừ
+
+Tính:
+
+\[
+5-12\pmod8
+\]
+
+**Đáp án:** \(5-12=-7\equiv1\pmod8\). Số dư chuẩn là 1.
+
+### Bài 3: Phép nhân
+
+Tính:
+
+\[
+26\cdot19\pmod7
+\]
+
+**Đáp án:** \(26\equiv5\), \(19\equiv5\pmod7\). Tích \(25\equiv4\pmod7\). Kết quả là 4.
+
+### Bài 4: Lũy thừa
+
+Tính:
+
+\[
+2^{10}\pmod7
+\]
+
+**Đáp án:** \(2^3=8\equiv1\pmod7\). Vì \(2^{10}=2^9\cdot2=(2^3)^3\cdot2\), kết quả đồng dư với 2 modulo 7.
+
+### Bài 5: Lũy thừa nhanh
+
+Tính:
+
+\[
+3^{13}\pmod7
+\]
+
+**Đáp án:** \(3^2\equiv2\), \(3^4\equiv4\), \(3^8\equiv2\pmod7\). Vì \(13=8+4+1\), ta có \(3^{13}\equiv2\cdot4\cdot3=24\equiv3\pmod7\).
+
+### Bài 6: Nghịch đảo modulo
+
+Số 5 có nghịch đảo modulo 12 không? Nếu có, hãy tìm một nghịch đảo.
+
+**Đáp án:** Có vì \(\gcd(5,12)=1\). Ta có \(5\cdot5=25\equiv1\pmod{12}\), nên nghịch đảo của 5 modulo 12 là 5.
+
+### Bài 7: Phát hiện phép chia không hợp lệ
+
+Từ \(2x\equiv2y\pmod6\), có thể suy ra \(x\equiv y\pmod6\) không?
+
+**Đáp án:** Không. Chọn x = 1, y = 4 thì \(2x=2\), \(2y=8\), và \(2\equiv8\pmod6\), nhưng \(1\not\equiv4\pmod6\). Không thể khử 2 vì \(\gcd(2,6)\ne1\).
+
+### Bài 8: Chỉ số vòng
+
+Một buffer có 10 vị trí, chỉ số hiện tại là 8. Chỉ số tiếp theo sau 5 bước là bao nhiêu?
+
+**Đáp án:** \((8+5)\bmod10=13\bmod10=3\). Chỉ số tiếp theo là 3.
+
+## Kết luận
+
+Đồng dư modulo gom các số nguyên có cùng số dư thành các lớp dư. Tính tương thích của đồng dư bảo đảm phép cộng, trừ và nhân không phụ thuộc vào đại diện được chọn, nên các phép toán này có thể thực hiện trực tiếp trên lớp dư. Lũy thừa modulo được tính bằng phép nhân lặp hoặc hiệu quả hơn bằng bình phương và nhân. Phép chia cần nghịch đảo modulo và chỉ hợp lệ khi số chia nguyên tố cùng nhau với modulo. Những quy tắc này giúp xử lý số lớn, chỉ số vòng, băm, checksum và các phép tính số học trong thuật toán một cách có kiểm soát.

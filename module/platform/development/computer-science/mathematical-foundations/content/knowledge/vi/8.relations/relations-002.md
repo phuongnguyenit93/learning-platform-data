@@ -1,554 +1,388 @@
 # Quan hệ nhiều ngôi và mô hình dữ liệu
 
-Câu “sinh viên S1 học học phần Logic” mô tả một liên hệ giữa hai đối tượng. Nhưng nếu một sinh viên có thể học lại cùng học phần ở nhiều học kỳ, ta còn cần biết liên hệ đó xảy ra trong học kỳ nào.
+Trong chương **Quan hệ**, bài học này trình bày cách mô hình hóa mối liên hệ giữa nhiều đối tượng bằng quan hệ nhiều ngôi. Một quan hệ không chỉ nối hai tập hợp; nó có thể mô tả một bộ gồm ba, bốn hoặc nhiều thành phần, trong đó ý nghĩa của từng thành phần phụ thuộc vào các thành phần còn lại. Đây là nền tảng toán học để thiết kế lược đồ dữ liệu, biểu diễn sự kiện, xác định khóa và phân tích các ràng buộc toàn vẹn.
 
-Một quan hệ ba ngôi có thể biểu diễn:
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc; đồng thời rèn khả năng lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. Quan hệ nhiều ngôi giúp chuyển một tình huống thực tế thành tập các bộ dữ liệu có cấu trúc, từ đó có thể suy luận, kiểm tra tính nhất quán và triển khai trong hệ quản trị cơ sở dữ liệu.
 
-$$
-Enrolled(student,course,term).
-$$
+Sau bài học, người học có thể:
 
-Thêm điểm số, lần thi hoặc vai trò sẽ tạo các quan hệ có nhiều vị trí hơn. Quan hệ nhiều ngôi cho phép mô hình hóa một sự kiện hay sự thật có nhiều thành phần cùng tham gia, đồng thời giữ đúng ngữ cảnh gắn chúng với nhau.
+- Định nghĩa quan hệ `n` ngôi trên các tập miền và phân biệt nó với quan hệ nhị nguyên.
+- Đọc một bộ dữ liệu như một bộ có thứ tự gồm các giá trị thuộc những miền xác định.
+- Mô hình hóa một sự kiện có từ ba loại đối tượng trở lên bằng một quan hệ duy nhất.
+- Xác định lược đồ quan hệ, thể hiện quan hệ và các ràng buộc trên dữ liệu.
+- Nhận diện khóa, khóa ứng viên và phụ thuộc hàm ở mức cơ bản.
+- Hiểu phép chiếu, phép chọn và phép kết tự nhiên trong việc truy vấn hoặc phân rã quan hệ.
+- Giải thích vì sao phân rã một quan hệ nhiều ngôi thành các quan hệ nhị nguyên có thể làm mất thông tin hoặc tạo ra bộ giả.
+- Phân biệt mô hình quan hệ toán học với một số khác biệt thực tế của SQL.
 
-## 1. Từ tích Descartes đến quan hệ n ngôi
+## 1. Ôn lại quan hệ nhị nguyên
 
-Cho các miền đối tượng:
+Cho hai tập hợp `A` và `B`. Một **quan hệ nhị nguyên** từ `A` đến `B` là một tập con của tích Descartes:
 
-$$
-D_1,D_2,\ldots,D_n,
-$$
+\[
+R\subseteq A\times B.
+\]
 
-với $n\ge1$.
+Mỗi phần tử của `R` là một cặp có thứ tự `(a,b)`, trong đó `a ∈ A` và `b ∈ B`. Nếu `(a,b) ∈ R`, ta nói `a` có quan hệ `R` với `b`, đôi khi viết `aRb`.
 
-Tích Descartes là tập mọi bộ có thứ tự:
+Ví dụ, nếu `Students` là tập sinh viên và `Courses` là tập học phần, quan hệ `EnrolledIn` có thể chứa cặp `(s,c)` khi sinh viên `s` đăng ký học phần `c`.
 
-$$
-D_1\times\cdots\times D_n
-=
-\{(x_1,\ldots,x_n)\mid x_i\in D_i\text{ với mọi }i\}.
-$$
+Quan hệ nhị nguyên phù hợp khi một sự kiện chỉ cần liên kết hai đối tượng. Nhưng có những sự kiện mà ý nghĩa chỉ đầy đủ khi xét đồng thời từ ba thành phần trở lên. Chẳng hạn, “nhà cung cấp S cung cấp linh kiện P cho dự án J” cần giữ cả nhà cung cấp, linh kiện và dự án trong cùng một sự kiện.
 
-Một quan hệ $n$ ngôi trên các miền đó là một tập con:
+## 2. Quan hệ nhiều ngôi
 
-$$
-R\subseteq D_1\times\cdots\times D_n.
-$$
+Cho các tập miền `A₁, A₂, ..., Aₙ`. Một **quan hệ `n` ngôi** trên các miền đó là một tập con của tích Descartes:
 
-Mỗi bộ thuộc $R$ biểu diễn một tổ hợp đối tượng có quan hệ với nhau theo ý nghĩa đã chọn.
+\[
+R\subseteq A_1\times A_2\times\cdots\times A_n.
+\]
 
-Ký hiệu vị từ:
+Mỗi phần tử của `R` là một bộ có thứ tự:
 
-$$
-R(x_1,\ldots,x_n)
-$$
+\[
+(a_1,a_2,\ldots,a_n),\qquad a_i\in A_i.
+\]
 
-được hiểu là:
-
-$$
-(x_1,\ldots,x_n)\in R.
-$$
-
-Nếu mọi vị trí cùng lấy giá trị từ một miền $D$, có thể viết $R\subseteq D^n$. Nhưng các vị trí không bắt buộc có cùng miền.
-
-### 1.1. Số ngôi và số bộ là hai đại lượng khác nhau
-
-- **Số ngôi**, hay bậc của quan hệ, là số vị trí trong mỗi bộ.
-- **Số phần tử** $|R|$ là số bộ thuộc quan hệ.
-
-Một quan hệ ba ngôi có thể có 0, 1 hoặc hàng triệu bộ. Không có bản ghi nào không làm quan hệ ba ngôi trở thành quan hệ không ngôi; cấu trúc các vị trí vẫn được xác định.
-
-### 1.2. Các trường hợp quen thuộc
-
-| Số ngôi | Ví dụ | Miền tích |
-|---:|---|---|
-| 1 | Tài khoản đang hoạt động | $Users$ |
-| 2 | Người dùng thuộc nhóm | $Users\times Groups$ |
-| 3 | Sinh viên đăng ký học phần trong học kỳ | $Students\times Courses\times Terms$ |
-| 4 | Sinh viên có điểm học phần trong học kỳ | $Students\times Courses\times Terms\times Grades$ |
-
-Quan hệ một ngôi có thể xem là một tập các đối tượng có cùng tính chất. Quan hệ nhiều ngôi mở rộng ý tưởng đó sang các bộ đối tượng.
-
-## 2. Thứ tự vị trí và vai trò không thể bỏ qua
-
-Một bộ có thứ tự được xác định theo từng vị trí:
-
-$$
-(x_1,\ldots,x_n)=(y_1,\ldots,y_n)
-$$
-
-khi và chỉ khi $x_i=y_i$ với mọi $i$.
-
-Ví dụ:
-
-$$
-(S1,Logic,H1)
-$$
-
-nói rằng sinh viên S1 đăng ký học phần Logic trong học kỳ H1.
-
-Đổi thành:
-
-$$
-(Logic,S1,H1)
-$$
-
-không còn đúng thứ tự vai trò của quan hệ đã định nghĩa, và còn có thể vi phạm miền của các vị trí.
-
-Ngay cả khi hai vị trí cùng miền, vai trò vẫn quan trọng. Với:
-
-$$
-Transfers(sender,receiver,amount),
-$$
-
-người gửi và người nhận đều thuộc tập người dùng, nhưng đổi hai vị trí sẽ đổi hướng giao dịch.
-
-Khi mô hình hóa, nên ghi cho từng vị trí:
-
-1. Tên vai trò.
-2. Miền giá trị.
-3. Ý nghĩa của một bộ thuộc quan hệ.
-
-Điều này giúp tránh việc một bảng dữ liệu nhìn đúng kiểu nhưng bị hiểu sai ngữ nghĩa.
-
-## 3. Ví dụ xuyên suốt: đăng ký học theo học kỳ
-
-Cho các tập:
-
-$$
-S=\{S1,S2\},
-$$
-
-$$
-C=\{Logic,Sets\},
-$$
-
-$$
-T=\{H1,H2\}.
-$$
-
-Quan hệ đăng ký học:
-
-$$
-E\subseteq S\times C\times T
-$$
-
-gồm:
-
-$$
-\begin{aligned}
-E=\{& (S1,Logic,H1),\\
-& (S1,Sets,H2),\\
-& (S2,Logic,H2),\\
-& (S2,Sets,H1)\}.
-\end{aligned}
-$$
-
-Có thể trình bày bằng bảng:
-
-| student | course | term |
-|---|---|---|
-| S1 | Logic | H1 |
-| S1 | Sets | H2 |
-| S2 | Logic | H2 |
-| S2 | Sets | H1 |
-
-Quan hệ có ba ngôi và bốn phần tử.
-
-Tích $S\times C\times T$ có:
-
-$$
-2\cdot2\cdot2=8
-$$
-
-bộ có thể tạo. Chỉ bốn bộ được chọn thuộc $E$. Một quan hệ không cần chứa mọi tổ hợp mà tích Descartes cho phép.
-
-### Một sự thật gắn với cả bộ
-
-Bộ $(S1,Logic,H1)$ không chỉ nói rằng S1 có liên hệ riêng với Logic và có liên hệ riêng với H1. Nó khẳng định ba đối tượng cùng tham gia một sự kiện đăng ký cụ thể.
-
-Nếu bỏ học kỳ, ta không còn biết S1 học Logic trong H1 hay H2. Ngữ cảnh là một phần của ý nghĩa dữ liệu.
-
-## 4. Quan hệ nhiều ngôi không mặc nhiên là hàm
-
-Quan hệ $E$ ở trên cho phép một sinh viên xuất hiện trong nhiều bộ. Không có quy tắc mặc định rằng biết sinh viên thì phải xác định duy nhất học phần hoặc học kỳ.
-
-Một hàm cần thêm điều kiện xác định đầu ra cho từng đầu vào. Với quan hệ tổng quát, chưa có vị trí nào tự động đóng vai trò đầu ra chỉ vì nó nằm cuối bộ.
-
-Ví dụ, quan hệ điểm:
-
-$$
-G\subseteq S\times C\times T\times D,
-$$
-
-trong đó $D=\{0,1,\ldots,10\}$ là miền điểm nguyên trong ví dụ, có thể chứa:
-
-| student | course | term | grade |
-|---|---|---|---:|
-| S1 | Logic | H1 | 8 |
-| S1 | Sets | H2 | 7 |
-| S2 | Logic | H2 | 9 |
-| S2 | Sets | H1 | 6 |
-
-Nếu quy định mỗi sinh viên có nhiều nhất một điểm cuối cùng cho một học phần trong một học kỳ, ta phải nêu:
-
-$$
-\begin{aligned}
-\forall s,c,t,g_1,g_2:\quad
-&\bigl(G(s,c,t,g_1)\land G(s,c,t,g_2)\bigr)\\
-&\rightarrow g_1=g_2.
-\end{aligned}
-$$
-
-Các biến được hiểu là chạy trên đúng miền tương ứng.
-
-Điều kiện này là một dạng phụ thuộc hàm:
-
-$$
-(student,course,term)\rightarrow grade.
-$$
-
-Nó chỉ bảo đảm nhiều nhất một điểm, chưa bảo đảm mọi đăng ký đều đã có điểm. Sinh viên chưa hoàn thành học phần có thể chưa có bộ tương ứng trong $G$.
-
-Nếu bài toán lưu nhiều lần thi, cần bổ sung vai trò `attempt` hoặc một cách phân biệt sự kiện thích hợp. Không nên áp dụng điều kiện duy nhất của điểm cuối cùng cho dữ liệu mà mỗi lần thi là một kết quả riêng.
-
-## 5. Ràng buộc dữ liệu bằng logic vị từ
-
-Định nghĩa $R\subseteq D_1\times\cdots\times D_n$ cho biết các miền, nhưng ý nghĩa nghiệp vụ thường cần thêm ràng buộc.
-
-### 5.1. Ràng buộc miền
-
-Mỗi điểm thuộc $D=\{0,1,\ldots,10\}$. Có thể mô tả bằng:
-
-$$
-G(s,c,t,g)\rightarrow 0\le g\le10,
-$$
-
-cùng giả thiết $g$ là số nguyên trong mô hình.
-
-Miền kiểu dữ liệu quá rộng không tự bảo đảm miền nghiệp vụ. Chẳng hạn, một kiểu số nguyên trong chương trình vẫn có nhiều giá trị ngoài khoảng điểm cho phép.
-
-### 5.2. Điểm phải gắn với một đăng ký tồn tại
-
-$$
-\forall s,c,t,g:\quad
-G(s,c,t,g)\rightarrow E(s,c,t).
-$$
-
-Đây là ràng buộc tham chiếu từ kết quả đến đăng ký học.
-
-Nó không khẳng định chiều ngược lại rằng mọi đăng ký đều có điểm.
-
-### 5.3. Đăng ký đã hoàn thành phải có điểm
-
-Nếu $Completed(s,c,t)$ nghĩa là đăng ký đã hoàn thành, có thể yêu cầu:
-
-$$
-Completed(s,c,t)
-\rightarrow
-\exists g\in D\;G(s,c,t,g).
-$$
-
-Kết hợp với ràng buộc nhiều nhất một điểm, ta có đúng một điểm cho mỗi đăng ký đã hoàn thành.
-
-### 5.4. Khóa phải phù hợp đối tượng được nhận diện
-
-Nếu mỗi bộ ba $(s,c,t)$ chỉ có một bản ghi đăng ký, bộ ba đó có thể làm khóa ghép của bảng `enrollments`.
-
-Khóa chỉ gồm $(s,c)$ sẽ cấm một sinh viên xuất hiện với cùng học phần ở nhiều học kỳ. Điều này chỉ phù hợp nếu nghiệp vụ thật sự cấm học lại qua các học kỳ.
-
-Chọn khóa là một quyết định về tính đồng nhất và tính duy nhất của sự kiện, không chỉ là chọn những cột dễ sử dụng.
-
-## 6. Chọn và chiếu quan hệ
-
-Hai thao tác cơ bản giúp liên hệ mô hình toán với truy vấn dữ liệu.
-
-### 6.1. Chọn các bộ thỏa điều kiện
-
-Lấy các đăng ký trong H1:
-
-$$
-E_{H1}=\{(s,c,t)\in E\mid t=H1\}.
-$$
-
-Kết quả là:
-
-$$
-\{(S1,Logic,H1),(S2,Sets,H1)\}.
-$$
-
-Ta lọc các bộ nhưng vẫn giữ ba vị trí. Trong đại số quan hệ, thao tác này thường được gọi là phép chọn.
-
-### 6.2. Chiếu xuống một số vị trí
-
-Bỏ học kỳ và chỉ giữ sinh viên, học phần:
-
-$$
-\pi_{1,2}(E)
-=\{(s,c)\mid\exists t\in T:\ E(s,c,t)\}.
-$$
-
-Với dữ liệu ví dụ:
-
-$$
-\pi_{1,2}(E)
-=\{(S1,Logic),(S1,Sets),(S2,Logic),(S2,Sets)\}.
-$$
-
-Phép chiếu làm giảm số ngôi và có thể làm mất thông tin.
-
-Nếu hai bộ chỉ khác học kỳ, khi chiếu xuống cặp sinh viên, học phần, chúng cho cùng một bộ. Vì quan hệ toán học là tập, bộ trùng chỉ được giữ một lần.
-
-### 6.3. Chiếu tương ứng với lượng từ tồn tại
-
-Phát biểu:
-
-$$
-(s,c)\in\pi_{1,2}(E)
-$$
-
-có nghĩa “có ít nhất một học kỳ $t$ mà sinh viên $s$ đăng ký học phần $c$”.
-
-Nó không cho biết học kỳ đó là gì và cũng không nói có đúng một học kỳ. Lượng từ tồn tại giữ thông tin có sự kiện, đồng thời bỏ thông tin nhân chứng cụ thể khỏi kết quả chiếu.
-
-## 7. Vì sao ba quan hệ cặp có thể làm mất ngữ cảnh ba ngôi?
-
-Từ $E$, xét ba phép chiếu:
-
-$$
-E_{SC}=\pi_{1,2}(E),
-\qquad
-E_{ST}=\pi_{1,3}(E),
-\qquad
-E_{CT}=\pi_{2,3}(E).
-$$
-
-Với dữ liệu đã cho:
-
-- Mọi sinh viên đều có liên hệ với cả hai học phần.
-- Mọi sinh viên đều có liên hệ với cả hai học kỳ.
-- Mỗi học phần đều có liên hệ với cả hai học kỳ.
-
-Do đó cả ba quan hệ cặp đều chứa đủ các tổ hợp của hai miền tương ứng.
-
-### 7.1. Ghép các cặp có thể tạo một bộ không có thật
-
-Giả sử thử khôi phục quan hệ bằng điều kiện:
-
-$$
-R'(s,c,t)
-\leftrightarrow
-E_{SC}(s,c)\land E_{ST}(s,t)\land E_{CT}(c,t).
-$$
-
-Xét bộ:
-
-$$
-(S1,Logic,H2).
-$$
-
-Ba cặp của nó đều xuất hiện:
-
-- $(S1,Logic)$ xuất phát từ đăng ký H1.
-- $(S1,H2)$ xuất phát từ đăng ký Sets.
-- $(Logic,H2)$ xuất phát từ đăng ký của S2.
-
-Nhưng chính bộ $(S1,Logic,H2)$ không thuộc $E$.
-
-Các sự thật cặp được hỗ trợ bởi những sự kiện khác nhau. Khi ghép chúng, ta tạo một sự kiện ba ngôi chưa hề được ghi nhận.
-
-### 7.2. Kết luận đúng phạm vi
-
-Trong ví dụ, ghép các cặp sẽ tạo cả 8 bộ, trong khi quan hệ ban đầu chỉ có 4 bộ. Vì vậy không thể mặc nhiên thay một quan hệ ba ngôi bằng ba phép chiếu hai ngôi rồi kỳ vọng luôn khôi phục đúng.
-
-Một phép tách dữ liệu muốn không mất thông tin phải có những điều kiện phù hợp. Chỉ biết từng cặp có liên hệ là chưa đủ để biết cả bộ nhiều ngôi cùng có liên hệ.
-
-Điều này không có nghĩa mọi quan hệ nhiều ngôi đều không thể biểu diễn bằng các liên kết hai ngôi. Có thể đưa thêm một đối tượng sự kiện để giữ ngữ cảnh chung.
-
-## 8. Dùng đối tượng sự kiện để giữ liên hệ nhiều ngôi
-
-Giả sử tạo một đối tượng đăng ký $e$ cho mỗi sự kiện. Thay vì chỉ lưu các cặp giữa sinh viên, học phần và học kỳ, lưu:
-
-$$
-StudentOf(e,s),
-\qquad CourseOf(e,c),
-\qquad TermOf(e,t).
-$$
-
-Ví dụ, cùng sự kiện $e_1$ có:
-
-$$
-StudentOf(e_1,S1),
-$$
-
-$$
-CourseOf(e_1,Logic),
-$$
-
-$$
-TermOf(e_1,H1).
-$$
-
-Ta khôi phục đăng ký bằng:
-
-$$
-\begin{aligned}
-E(s,c,t)\leftrightarrow\exists e:\quad
-&StudentOf(e,s)\\
-&\land CourseOf(e,c)\\
-&\land TermOf(e,t).
-\end{aligned}
-$$
-
-Điểm khác biệt là các liên kết phải cùng đi qua **một sự kiện $e$**. Không thể lấy sinh viên từ sự kiện này và học kỳ từ sự kiện khác rồi coi là một đăng ký.
-
-Cần quy định mỗi đối tượng đăng ký có đúng một sinh viên, một học phần và một học kỳ để các liên kết phản ánh mô hình đã chọn.
-
-Nếu hai sự kiện khác nhau có cùng bộ ba, việc chiếu bỏ mã sự kiện sẽ hợp nhất chúng trong quan hệ tập hợp. Nếu nghiệp vụ cần phân biệt hai lần xảy ra đó, mã sự kiện hoặc số lần phải là một thành phần của dữ liệu được giữ lại.
-
-## 9. Quan hệ toán học và bảng dữ liệu
-
-Một bảng thường là cách trình bày thuận tiện cho quan hệ nhiều ngôi:
-
-- Các cột tương ứng với các vai trò hoặc thuộc tính.
-- Các hàng tương ứng với các bộ.
-- Các ràng buộc xác định những bảng nào là trạng thái hợp lệ.
-
-Tuy nhiên, không nên đồng nhất mọi hành vi của hệ quản trị dữ liệu với mô hình tập hợp một cách tự động.
-
-### 9.1. Bộ trùng và ngữ nghĩa tập
-
-Trong quan hệ toán học, cùng một bộ không xuất hiện hai lần. Nếu thêm lại cùng một phần tử vào tập, tập không thay đổi.
-
-Một kết quả truy vấn SQL có thể chứa nhiều dòng cùng giá trị nếu không có điều kiện loại lặp thích hợp. Khi muốn biểu diễn một phép chiếu theo ngữ nghĩa tập, có thể cần `DISTINCT`.
-
-Ví dụ, tìm các cặp sinh viên, học phần có điểm đạt trong H1:
-
-```sql
-SELECT DISTINCT student_id, course_id
-FROM results
-WHERE term_id = 'H1'
-  AND grade >= 5;
-```
-
-Công thức tương ứng, dưới giả thiết các cột liên quan có giá trị xác định, là:
-
-$$
-Answer(s,c)
-\leftrightarrow
-\exists g\in D\;(G(s,c,H1,g)\land g\ge5).
-$$
-
-### 9.2. Giá trị thiếu cần mô hình riêng
-
-Trong mô hình $G\subseteq S\times C\times T\times D$, mỗi bộ có một giá trị điểm thuộc $D$. Nếu chưa có điểm, có thể chưa có bộ tương ứng trong $G$.
-
-Nếu một bảng SQL dùng `NULL` để biểu diễn điểm chưa có, phép so sánh và lọc phải được hiểu theo quy tắc của SQL. Không thể mặc nhiên coi giá trị thiếu là một số trong miền điểm.
-
-Chọn biểu diễn nào phụ thuộc ý nghĩa dữ liệu, nhưng đặc tả cần nói rõ tình huống chưa có kết quả được mô tả ra sao.
-
-### 9.3. Khóa thay thế không tự thay mọi ràng buộc nghiệp vụ
-
-Một bảng có thể thêm `enrollment_id` làm mã duy nhất cho mỗi hàng. Điều đó xác định hàng theo mã, nhưng không tự cấm hai mã khác nhau cùng có bộ ba sinh viên, học phần, học kỳ.
-
-Nếu bộ ba ấy phải duy nhất, cần một ràng buộc riêng cho bộ ba. Nếu hai sự kiện như vậy được phép, mô hình phải giải thích chúng khác nhau về nghiệp vụ ở điểm nào.
-
-## 10. Số ngôi khác với kiểu liên kết một nhiều
-
-Trong thiết kế dữ liệu, “một nhiều” hoặc “nhiều nhiều” nói về số đối tượng có thể liên hệ theo các vai trò. Chúng không phải số ngôi của quan hệ.
+Số `n` được gọi là **bậc** hoặc **số ngôi** (*arity*) của quan hệ. Quan hệ nhị nguyên là trường hợp `n=2`; quan hệ tam nguyên là trường hợp `n=3`.
 
 Ví dụ, quan hệ:
 
-$$
-MemberOf(user,group)
-$$
+\[
+Supplies\subseteq Supplier\times Part\times Project
+\]
 
-là quan hệ hai ngôi dù mỗi người dùng có thể thuộc nhiều nhóm và mỗi nhóm có nhiều người dùng.
+có thể chứa bộ `(S1, P2, J4)`, biểu thị nhà cung cấp `S1` cung cấp linh kiện `P2` cho dự án `J4`.
 
-Quan hệ:
+Mỗi vị trí trong bộ có vai trò riêng. `(S1,P2,J4)` và `(P2,S1,J4)` không phải cùng một bộ nếu các miền và vị trí được định nghĩa theo thứ tự `Supplier`, `Part`, `Project`. Vì vậy, khi đọc quan hệ nhiều ngôi, cần biết chính xác ý nghĩa và miền giá trị của từng vị trí.
 
-$$
-Enrolled(student,course,term)
-$$
+Trong một lược đồ dữ liệu, ta thường đặt tên thuộc tính thay cho việc chỉ đánh số vị trí. Ví dụ:
 
-là ba ngôi vì có ba vai trò, bất kể tại một thời điểm dữ liệu chỉ có một bản ghi hay rất nhiều bản ghi.
+```text
+Supplies(SupplierID, PartID, ProjectID)
+```
 
-Khi đọc yêu cầu, cần tách hai câu hỏi:
+Một dòng dữ liệu tương ứng với một bộ `(SupplierID, PartID, ProjectID)` thuộc quan hệ.
 
-1. Một sự kiện liên hệ bao nhiêu vai trò?
-2. Khi cố định một số vai trò, có thể có bao nhiêu giá trị cho các vai trò còn lại?
+## 3. Quan hệ, lược đồ và thể hiện dữ liệu
 
-Câu thứ nhất giúp xác định số ngôi. Câu thứ hai dẫn đến các ràng buộc tồn tại, duy nhất và phụ thuộc dữ liệu.
+Khi mô hình hóa dữ liệu, cần phân biệt **lược đồ quan hệ** và **thể hiện quan hệ**:
 
-## 11. Quy trình mô hình hóa một quan hệ nhiều ngôi
+- **Lược đồ quan hệ** mô tả cấu trúc: tên quan hệ, các thuộc tính và miền giá trị tương ứng.
+- **Thể hiện quan hệ** là tập các bộ cụ thể đang có tại một thời điểm, tuân theo lược đồ và các ràng buộc.
 
-Có thể thực hiện theo trình tự:
+Ví dụ:
 
-1. **Viết một câu cho một sự thật đơn lẻ.** Ví dụ “S1 đăng ký Logic trong H1”.
-2. **Xác định vai trò và miền.** Sinh viên, học phần, học kỳ thuộc các tập nào?
-3. **Chọn thành phần cần giữ ngữ cảnh.** Học kỳ, lần thi hoặc sự kiện có ảnh hưởng ý nghĩa không?
-4. **Định nghĩa quan hệ bằng tập các bộ.** Ghi đúng thứ tự các vị trí.
-5. **Nêu các ràng buộc.** Miền giá trị, tham chiếu, tồn tại và duy nhất.
-6. **Kiểm tra tình huống lặp.** Học lại, thi lại hoặc cùng bộ giá trị ở hai sự kiện khác nhau có được phép không?
-7. **Đánh giá phép tách.** Ghép lại có tạo bộ giả hay mất sự kiện không?
-8. **Đối chiếu cách cài đặt.** Khóa, dòng trùng, giá trị thiếu và định danh phải phản ánh đúng mô hình.
+```text
+Enrollment(StudentID, CourseID, Term, Grade)
+```
 
-Một mô hình tốt không chỉ chứa đủ cột. Nó còn phải giữ được ý nghĩa của việc các giá trị cùng xuất hiện trong một bộ.
+Trong đó:
 
-## 12. Những lỗi thường gặp
-
-| Lỗi | Hậu quả | Cách sửa |
+| Thuộc tính | Miền giá trị minh họa | Ý nghĩa |
 |---|---|---|
-| Coi bộ là tập không có thứ tự | Đổi vai trò đối tượng mà không nhận ra | Ghi tên và miền cho từng vị trí |
-| Nhầm số ngôi với số bản ghi | Hiểu sai cấu trúc quan hệ | Tách số vị trí và số bộ |
-| Coi cột cuối mặc nhiên là đầu ra của hàm | Tự thêm điều kiện duy nhất chưa được nêu | Viết phụ thuộc hàm khi nghiệp vụ cần |
-| Bỏ học kỳ hoặc lần xảy ra | Hợp nhất các sự kiện khác ngữ cảnh | Giữ thành phần phân biệt cần thiết |
-| Tách quan hệ ba ngôi thành các cặp rồi ghép tự do | Tạo tổ hợp không có thật | Chứng minh phép tách không mất thông tin hoặc giữ mã sự kiện chung |
-| Có mã hàng duy nhất rồi bỏ khóa nghiệp vụ | Có thể xuất hiện hai sự kiện bị nghiệp vụ coi là trùng | Nêu riêng điều kiện duy nhất theo các vai trò |
-| Đồng nhất SQL với tập hợp trong mọi trường hợp | Có thể đếm hoặc chiếu sai vì dòng lặp và giá trị thiếu | Đối chiếu ngữ nghĩa biểu diễn và truy vấn |
-| Chỉ có ràng buộc tham chiếu rồi suy ra tồn tại ở chiều ngược | Có thể chưa có kết quả cho một đăng ký | Viết riêng yêu cầu tồn tại cần thiết |
+| `StudentID` | Mã sinh viên hợp lệ | Sinh viên tham gia đăng ký |
+| `CourseID` | Mã học phần hợp lệ | Học phần được đăng ký |
+| `Term` | Mã học kỳ | Kỳ học của lần đăng ký |
+| `Grade` | Giá trị điểm theo quy chế | Kết quả của lần đăng ký |
 
-## 13. Bài tập tự kiểm tra
+Một thể hiện có thể gồm các bộ:
 
-### Bài 1: Xác định số ngôi
+| StudentID | CourseID | Term | Grade |
+|---|---|---|---:|
+| `SV01` | `CS101` | `2026A` | 8.5 |
+| `SV01` | `MA102` | `2026A` | 9.0 |
+| `SV02` | `CS101` | `2026A` | 7.5 |
 
-Một sự kiện giao hàng gồm đơn hàng, nhân viên giao và ngày giao. Quan hệ có bao nhiêu ngôi? Nếu có 100 bản ghi, số ngôi có thay đổi không?
+Mỗi bộ biểu diễn một lần đăng ký của một sinh viên vào một học phần trong một học kỳ cùng kết quả tương ứng. Đây là quan hệ bốn ngôi vì mỗi bộ có bốn thành phần.
 
-**Gợi ý đáp án:** ba ngôi. Số bản ghi là số phần tử của quan hệ, không làm thay đổi số vai trò trong một bộ.
+Trong mô hình quan hệ toán học, một quan hệ là một **tập hợp các bộ**. Vì là tập hợp, thứ tự các bộ không có ý nghĩa và không có hai bộ trùng hệt nhau. Thứ tự hiển thị của các dòng trong một truy vấn cơ sở dữ liệu chỉ được bảo đảm khi có chỉ thị sắp xếp phù hợp; nó không phải thuộc tính toán học của quan hệ.
 
-### Bài 2: Bổ sung ngữ cảnh
+## 4. Vì sao cần quan hệ nhiều ngôi?
 
-Một bảng chỉ lưu sinh viên và học phần, nhưng nghiệp vụ cho phép học lại trong nhiều học kỳ. Cần bổ sung điều gì để phân biệt các đăng ký theo học kỳ?
+Một quan hệ nhiều ngôi biểu diễn một sự kiện hoặc ràng buộc có nhiều vai trò tham gia cùng lúc. Nếu tách sự kiện thành nhiều quan hệ nhị nguyên quá sớm, ta có thể làm mất thông tin về việc các thành phần nào thực sự đi cùng nhau.
 
-**Gợi ý đáp án:** thêm học kỳ vào quan hệ đăng ký, hoặc dùng một đối tượng đăng ký có các liên kết giữ đầy đủ sinh viên, học phần và học kỳ. Khóa phải được chọn phù hợp với việc học lại.
+Ví dụ, xét nghiệp vụ cung ứng:
 
-### Bài 3: Tìm bộ giả do ghép các cặp
+> Nhà cung cấp nào cung cấp linh kiện nào cho dự án nào?
 
-Trong ví dụ $E$ của bài, vì sao $(S2,Sets,H2)$ có thể thỏa cả ba quan hệ chiếu cặp nhưng không thuộc $E$?
+Một bộ `(S1, P1, J1)` trả lời đồng thời cả ba câu hỏi. Chỉ lưu rằng `S1` có cung cấp `P1`, `S1` có tham gia `J1`, và `P1` có xuất hiện ở `J1` chưa chắc chứng minh bộ ba đó là một sự kiện cung ứng thực tế. Mỗi cặp có thể đúng trong một giao dịch khác nhau.
 
-**Gợi ý đáp án:** cặp $(S2,Sets)$ có từ H1; cặp $(S2,H2)$ có từ Logic; cặp $(Sets,H2)$ có từ S1. Ba cặp được hỗ trợ bởi các bản ghi khác nhau, không bảo đảm cùng một sự kiện ba ngôi.
+Quan hệ nhiều ngôi đặc biệt phù hợp với:
 
-### Bài 4: Phát biểu điều kiện duy nhất
+- Đăng ký học phần theo sinh viên, học phần và học kỳ.
+- Phân công nhân viên vào dự án với một vai trò cụ thể.
+- Nhà cung cấp giao một mặt hàng cho một dự án hoặc địa điểm.
+- Bác sĩ thực hiện một dịch vụ cho bệnh nhân tại một thời điểm.
+- Một giao dịch gồm tài khoản, loại giao dịch, tài sản và thời điểm.
 
-Viết điều kiện nói mỗi bộ sinh viên, học phần, học kỳ có nhiều nhất một điểm cuối cùng.
+Khi thiết kế, hãy mô tả chính xác “một bộ dữ liệu đại diện cho một sự kiện nào?”. Nếu câu trả lời cần đồng thời nhiều đối tượng và thuộc tính của mối liên hệ, quan hệ nhiều ngôi thường là cách biểu diễn trực tiếp.
 
-**Gợi ý đáp án:** nếu $G(s,c,t,g_1)$ và $G(s,c,t,g_2)$ thì $g_1=g_2$, với các biến được lượng từ phổ quát trên miền tương ứng. Điều kiện không tự yêu cầu phải có điểm.
+## 5. Mô hình hóa một mối liên hệ nhiều ngôi
 
-### Bài 5: Chiếu và lượng từ tồn tại
+Một quy trình thực tế để chuyển nghiệp vụ thành quan hệ:
 
-Phép chiếu quan hệ đăng ký xuống cặp sinh viên, học kỳ có ý nghĩa gì?
+1. **Xác định các loại đối tượng:** tìm các thực thể tham gia, chẳng hạn sinh viên, học phần và học kỳ.
+2. **Xác định một sự kiện:** mô tả điều gì xảy ra khi các đối tượng kết hợp với nhau, chẳng hạn một lần đăng ký học.
+3. **Xác định thuộc tính của sự kiện:** thêm các giá trị thuộc về chính mối liên hệ, như ngày đăng ký, điểm hoặc vai trò.
+4. **Chọn miền cho từng thuộc tính:** xác định kiểu và tập giá trị hợp lệ.
+5. **Viết lược đồ:** ghi tên quan hệ và các thuộc tính theo thứ tự thống nhất.
+6. **Nêu ràng buộc:** xác định khóa, miền hợp lệ, điều kiện duy nhất, điều kiện bắt buộc và các quy tắc nghiệp vụ.
+7. **Kiểm tra trường hợp biên:** xem một đối tượng có thể tham gia nhiều bộ hay không, sự kiện có thể chưa có kết quả hay không, và có thể có hai bộ giống nhau hay không.
 
-**Gợi ý đáp án:**
+### Ví dụ: phân công nhân sự
 
-$$
-(s,t)\in\pi_{1,3}(E)
-\leftrightarrow
-\exists c\in C:\ E(s,c,t).
-$$
+Giả sử một nhân viên có thể tham gia nhiều dự án, một dự án có thể có nhiều nhân viên và một nhân viên có thể đảm nhiệm vai trò khác nhau ở các dự án khác nhau. Ta mô hình hóa:
 
-Nó nói sinh viên đó có đăng ký ít nhất một học phần trong học kỳ đó, nhưng không giữ lại học phần cụ thể trong kết quả.
+```text
+Assignment(EmployeeID, ProjectID, Role)
+```
 
-## 14. Cách đọc một mô hình nhiều ngôi
+Một bộ `(E07, PRJ12, Reviewer)` biểu thị nhân viên `E07` được phân công làm người đánh giá trong dự án `PRJ12`.
 
-Khi gặp một quan hệ mới, hãy đọc một bộ thành một câu hoàn chỉnh: ai tham gia, tham gia với vai trò gì và trong ngữ cảnh nào. Sau đó xác định miền của từng vị trí, những tổ hợp được phép và các ràng buộc cần giữ.
+Thuộc tính `Role` thuộc về **lần phân công** giữa nhân viên và dự án. Nếu đặt `Role` chỉ trong quan hệ `Employee`, mô hình sẽ buộc mỗi nhân viên chỉ có một vai trò chung, không thể biểu diễn các vai trò khác nhau theo dự án.
 
-Quan hệ nhiều ngôi cung cấp ngôn ngữ thống nhất giữa bộ dữ liệu, vị từ logic và các bảng trong hệ thống. Giữ đúng ngữ cảnh của cả bộ giúp tránh mất thông tin khi chiếu, tạo sự kiện giả khi ghép và áp dụng sai những điều kiện duy nhất của bài toán.
+Nếu nghiệp vụ cho phép một nhân viên giữ đồng thời nhiều vai trò trong cùng dự án, khóa có thể cần gồm cả ba thuộc tính `(EmployeeID, ProjectID, Role)`. Nếu nghiệp vụ quy định mỗi nhân viên chỉ có một vai trò trong một dự án, `(EmployeeID, ProjectID)` có thể là khóa. Lựa chọn khóa phụ thuộc vào quy tắc nghiệp vụ, không thể xác định chỉ từ tên thuộc tính.
+
+## 6. Ràng buộc trên quan hệ nhiều ngôi
+
+Một lược đồ quan hệ không chỉ quy định số lượng và kiểu thuộc tính. Nó còn có thể kèm các **ràng buộc toàn vẹn** để xác định thể hiện nào được xem là hợp lệ.
+
+### 6.1. Ràng buộc miền
+
+Mỗi thành phần của bộ phải thuộc miền đã quy định:
+
+\[
+R\subseteq A_1\times A_2\times\cdots\times A_n.
+\]
+
+Ví dụ, `Grade` phải thuộc miền điểm được quy chế cho phép; `Term` phải là mã học kỳ hợp lệ. Một bộ có `StudentID` đúng nhưng `Grade` ngoài miền vẫn không hợp lệ.
+
+### 6.2. Ràng buộc khóa
+
+Một tập thuộc tính `K` là **siêu khóa** nếu không có hai bộ khác nhau trong một thể hiện hợp lệ có cùng giá trị trên tất cả thuộc tính thuộc `K`. Nói cách khác, các giá trị của `K` xác định duy nhất một bộ.
+
+Một **khóa ứng viên** là siêu khóa tối thiểu: không thể bỏ bớt thuộc tính nào mà vẫn giữ tính chất siêu khóa.
+
+Với quan hệ `Enrollment(StudentID, CourseID, Term, Grade)`, nếu quy tắc nghiệp vụ nói rằng một sinh viên chỉ có tối đa một lần đăng ký cho một học phần trong một học kỳ, thì:
+
+\[
+(StudentID, CourseID, Term)
+\]
+
+là một siêu khóa. Nó là khóa ứng viên nếu không có tập con thực sự nào của bộ ba cũng xác định duy nhất một bộ. Nếu cho phép học lại nhiều lần trong cùng học kỳ hoặc lưu nhiều lần thử, phải thêm thuộc tính phân biệt lần thử hoặc mã đăng ký vào lược đồ/khóa.
+
+### 6.3. Phụ thuộc hàm
+
+Với các tập thuộc tính `X` và `Y`, phụ thuộc hàm:
+
+\[
+X\to Y
+\]
+
+nghĩa là trong mọi thể hiện hợp lệ, nếu hai bộ có cùng giá trị trên tất cả thuộc tính thuộc `X`, chúng cũng phải có cùng giá trị trên tất cả thuộc tính thuộc `Y`.
+
+Nếu `X` là khóa, `X` xác định mọi thuộc tính của quan hệ. Tuy nhiên, một phụ thuộc hàm có thể chỉ xác định một phần thuộc tính và không nhất thiết làm `X` trở thành khóa.
+
+Ví dụ, trong `Enrollment`, nếu quy tắc nghiệp vụ bảo đảm mỗi bộ ba `(StudentID, CourseID, Term)` xác định một `Grade`, ta có:
+
+\[
+StudentID,CourseID,Term\to Grade.
+\]
+
+Phụ thuộc này mô tả quy tắc của dữ liệu, không phải một phép tính được thực hiện trên từng dòng. Nó phải đúng với mọi thể hiện được phép theo nghiệp vụ.
+
+### 6.4. Ràng buộc tham chiếu
+
+Nếu `StudentID` tham chiếu đến tập sinh viên đã đăng ký trong hệ thống, mỗi giá trị không rỗng ở thuộc tính này phải tương ứng với một sinh viên tồn tại. Tương tự, `CourseID` phải tham chiếu đến học phần hợp lệ.
+
+Trong cơ sở dữ liệu quan hệ, các ràng buộc này thường được triển khai bằng khóa ngoại. Về mặt mô hình, chúng bảo đảm một bộ trong quan hệ nhiều ngôi không tham chiếu đến đối tượng không tồn tại trong các quan hệ thực thể liên quan.
+
+## 7. Khóa và thuộc tính của mối liên hệ
+
+Một lỗi thiết kế thường gặp là đặt thuộc tính của một **mối liên hệ** vào một thực thể riêng lẻ. Cần hỏi thuộc tính đó phụ thuộc vào đối tượng nào.
+
+Ví dụ, `Role` trong `Assignment(EmployeeID, ProjectID, Role)` phụ thuộc vào cặp nhân viên-dự án theo quy tắc nghiệp vụ. Một nhân viên có thể là `Developer` trong dự án này và `Reviewer` trong dự án khác. Nếu đặt `Role` trong `Employee`, mô hình sẽ không diễn tả được sự khác biệt theo từng lần phân công.
+
+Một cách kiểm tra là đặt câu hỏi:
+
+- Nếu giữ nhân viên cố định nhưng đổi dự án, giá trị thuộc tính có thể đổi không?
+- Nếu giữ dự án cố định nhưng đổi nhân viên, giá trị có thể đổi không?
+- Thuộc tính mô tả bản thân thực thể hay mô tả sự kiện giữa các thực thể?
+
+Nếu thuộc tính chỉ có ý nghĩa khi biết đồng thời nhiều đối tượng tham gia, nó thường thuộc quan hệ liên kết nhiều ngôi.
+
+## 8. Phép chọn, phép chiếu và phép kết
+
+Đại số quan hệ cung cấp các phép toán để truy vấn và biến đổi quan hệ. Với quan hệ nhiều ngôi, các phép toán này hoạt động trên bộ và thuộc tính.
+
+### 8.1. Phép chọn
+
+Phép chọn `σ_condition(R)` giữ lại các bộ của `R` thỏa điều kiện:
+
+\[
+\sigma_{Term='2026A'}(Enrollment)
+\]
+
+trả về các lần đăng ký thuộc học kỳ `2026A`. Phép chọn giữ nguyên các thuộc tính và bậc của quan hệ, nhưng có thể làm số bộ giảm xuống.
+
+### 8.2. Phép chiếu
+
+Phép chiếu `π_attributes(R)` giữ lại các thuộc tính được chỉ định:
+
+\[
+\pi_{StudentID,CourseID}(Enrollment)
+\]
+
+trả về các cặp sinh viên-học phần. Theo mô hình quan hệ tập hợp, các bộ trùng nhau sau khi bỏ thuộc tính sẽ chỉ xuất hiện một lần.
+
+Phép chiếu có thể làm mất thông tin. Sau khi bỏ `Term`, ta không còn biết một cặp sinh viên-học phần thuộc học kỳ nào. Vì vậy, phải kiểm tra xem thuộc tính bị bỏ có cần cho các câu hỏi hoặc ràng buộc sau này không.
+
+### 8.3. Phép kết tự nhiên
+
+Phép kết tự nhiên ghép các bộ từ hai quan hệ khi những thuộc tính cùng tên có giá trị bằng nhau, sau đó kết hợp các thuộc tính còn lại.
+
+Ví dụ:
+
+```text
+Student(StudentID, StudentName)
+Enrollment(StudentID, CourseID, Term, Grade)
+```
+
+Kết tự nhiên theo `StudentID` cho phép ghép thông tin sinh viên với các lần đăng ký của họ. Về mặt cấu trúc, phép kết tạo ra quan hệ mới có các thuộc tính của hai quan hệ, gộp thuộc tính nối chung.
+
+Khi triển khai, nên nêu rõ điều kiện nối. Nếu hai thuộc tính cùng tên nhưng không cùng ý nghĩa, không nên để phép kết tự nhiên tự động ghép chúng; hãy đổi tên hoặc dùng điều kiện nối tường minh.
+
+## 9. Phân rã quan hệ nhiều ngôi và nguy cơ tạo bộ giả
+
+Đôi khi ta muốn tách một quan hệ nhiều ngôi thành các quan hệ nhỏ hơn để tổ chức dữ liệu. Việc tách này gọi là **phân rã quan hệ**. Phân rã tốt cần bảo đảm có thể khôi phục chính xác quan hệ ban đầu bằng phép kết, đồng thời giữ được các ràng buộc quan trọng.
+
+Nếu chỉ lưu các quan hệ nhị nguyên được chiếu ra từ một quan hệ tam nguyên, ta có thể mất thông tin về bộ ba ban đầu.
+
+### Ví dụ: không thể luôn thay quan hệ tam nguyên bằng ba quan hệ nhị nguyên
+
+Xét quan hệ:
+
+\[
+R(Supplier,Part,Project)
+\]
+
+với thể hiện:
+
+| Supplier | Part | Project |
+|---|---|---|
+| `S1` | `P1` | `J1` |
+| `S1` | `P2` | `J2` |
+| `S2` | `P1` | `J2` |
+| `S2` | `P2` | `J1` |
+
+Lấy các phép chiếu từng cặp:
+
+\[
+R_{SP}=\pi_{Supplier,Part}(R),
+\]
+
+\[
+R_{SJ}=\pi_{Supplier,Project}(R),
+\]
+
+\[
+R_{PJ}=\pi_{Part,Project}(R).
+\]
+
+Trong ví dụ này, mỗi phép chiếu chứa đủ bốn cặp kết hợp giữa hai giá trị của hai thuộc tính. Khi kết tự nhiên cả ba phép chiếu, bộ `(S1,P1,J2)` xuất hiện vì:
+
+- `(S1,P1)` có trong `R_SP`.
+- `(S1,J2)` có trong `R_SJ`.
+- `(P1,J2)` có trong `R_PJ`.
+
+Nhưng `(S1,P1,J2)` không có trong quan hệ ban đầu `R`. Đây là **bộ giả** (*spurious tuple*): bộ được tạo ra khi kết các quan hệ đã phân rã nhưng không tương ứng với sự kiện nào trong dữ liệu gốc.
+
+Vì vậy, các phép chiếu nhị nguyên riêng lẻ không phải lúc nào cũng đủ để khôi phục một quan hệ tam nguyên. Phân rã phải được kiểm tra tính **không mất mát thông tin** (*lossless join*) theo lược đồ và các ràng buộc đã cho.
+
+## 10. Phân rã không mất mát và bảo toàn phụ thuộc
+
+Một phân rã `R` thành các lược đồ nhỏ hơn được gọi là **không mất mát** nếu với mọi thể hiện hợp lệ của `R`, kết tự nhiên các phép chiếu lên các lược đồ con khôi phục chính xác thể hiện ban đầu, không mất bộ và không sinh bộ giả.
+
+Với phân rã thành hai lược đồ `R₁` và `R₂`, ta thường kiểm tra điều kiện dựa trên giao thuộc tính và phụ thuộc hàm. Một điều kiện đủ quen thuộc là giao `R₁ ∩ R₂` xác định toàn bộ thuộc tính của `R₁` hoặc toàn bộ thuộc tính của `R₂` theo bao đóng phụ thuộc hàm (tức giao là siêu khóa của ít nhất một lược đồ con). Khi điều kiện này thỏa, phép phân rã hai phần là không mất mát.
+
+Một tiêu chí khác là **bảo toàn phụ thuộc**: các phụ thuộc hàm ban đầu có thể được kiểm tra bằng cách xét các quan hệ con mà không cần kết tất cả chúng lại. Một phân rã có thể không mất mát nhưng không bảo toàn mọi phụ thuộc một cách trực tiếp; ngược lại, chỉ bảo toàn phụ thuộc chưa bảo đảm không mất mát.
+
+Khi thiết kế lược đồ, cần cân nhắc cả hai mục tiêu:
+
+- Không mất mát: kết các quan hệ con phải khôi phục đúng dữ liệu gốc.
+- Bảo toàn phụ thuộc: các ràng buộc cần thiết vẫn kiểm tra được trong những quan hệ con.
+
+Không nên phân rã chỉ vì muốn mỗi bảng có ít cột hơn. Cần dựa trên khóa, phụ thuộc hàm, ý nghĩa nghiệp vụ và kiểm tra phép kết khôi phục.
+
+## 11. Quan hệ toán học và bảng trong SQL
+
+Mô hình quan hệ lý thuyết xem một quan hệ là tập hợp các bộ. Trong SQL thực tế, có một số khác biệt cần lưu ý:
+
+| Mô hình quan hệ toán học | Hành vi thường gặp trong SQL |
+|---|---|
+| Quan hệ là tập hợp, không có bộ trùng | Truy vấn có thể trả về dòng trùng nếu không dùng `DISTINCT` |
+| Bộ không có thứ tự | Kết quả không có thứ tự được bảo đảm nếu thiếu `ORDER BY` |
+| Mỗi thuộc tính có một giá trị thuộc miền xác định | SQL có thể dùng `NULL` để biểu diễn giá trị thiếu hoặc chưa biết |
+| So sánh chân trị theo logic cổ điển | Điều kiện có `NULL` có thể tạo ra giá trị `UNKNOWN` trong logic ba giá trị của SQL |
+
+Khóa chính trong SQL thường vừa xác định tính duy nhất vừa không cho phép `NULL` ở các cột khóa. Khóa ngoại thể hiện ràng buộc tham chiếu giữa các quan hệ. Tuy nhiên, việc có khóa chính không tự mô tả hết các ràng buộc nghiệp vụ; cần bổ sung `CHECK`, `UNIQUE`, khóa ngoại hoặc cơ chế kiểm tra phù hợp.
+
+Ví dụ lược đồ triển khai:
+
+```sql
+CREATE TABLE Enrollment (
+    StudentID VARCHAR(20) NOT NULL,
+    CourseID  VARCHAR(20) NOT NULL,
+    Term      VARCHAR(12) NOT NULL,
+    Grade     DECIMAL(4, 2),
+    PRIMARY KEY (StudentID, CourseID, Term),
+    FOREIGN KEY (StudentID) REFERENCES Student(StudentID),
+    FOREIGN KEY (CourseID) REFERENCES Course(CourseID)
+);
+```
+
+Khóa chính ghép ở đây phản ánh giả thiết nghiệp vụ rằng mỗi sinh viên có tối đa một bản ghi đăng ký cho một học phần trong một học kỳ. Nếu quy tắc thực tế khác, lược đồ và khóa phải được điều chỉnh tương ứng. `Grade` được phép `NULL` trong ví dụ vì điểm có thể chưa được ghi nhận; việc này là lựa chọn thiết kế, không phải đặc tính bắt buộc của quan hệ toán học.
+
+## 12. Những lỗi thường gặp khi mô hình hóa quan hệ nhiều ngôi
+
+| Lỗi | Hệ quả | Cách khắc phục |
+|---|---|---|
+| Chỉ lưu các cặp đối tượng dù sự kiện phụ thuộc vào ba đối tượng | Mất thông tin về tổ hợp thực sự | Biểu diễn sự kiện bằng quan hệ nhiều ngôi |
+| Đưa thuộc tính của mối liên hệ vào một thực thể riêng | Không biểu diễn được giá trị thay đổi theo từng liên kết | Đặt thuộc tính vào quan hệ liên kết thích hợp |
+| Chọn khóa chỉ dựa trên dữ liệu mẫu | Có thể không bảo đảm duy nhất khi dữ liệu mới xuất hiện | Suy ra khóa từ quy tắc nghiệp vụ và phụ thuộc hàm |
+| Tách quan hệ mà không kiểm tra kết tự nhiên | Có thể mất bộ hoặc sinh bộ giả | Kiểm tra tính không mất mát của phân rã |
+| Nhầm lược đồ với thể hiện | Coi các giá trị hiện tại là quy tắc cấu trúc cố định | Tách cấu trúc thuộc tính khỏi các bộ dữ liệu cụ thể |
+| Giả định bảng SQL tự có ngữ nghĩa tập hợp | Có thể bỏ sót dòng trùng, thứ tự và `NULL` | Nêu rõ khóa, `DISTINCT`, `ORDER BY` và cách xử lý giá trị thiếu |
+| Dùng phép kết tự nhiên trên thuộc tính trùng tên không cùng nghĩa | Tạo điều kiện nối sai | Đổi tên thuộc tính hoặc chỉ định điều kiện nối tường minh |
+
+## 13. Quy trình thiết kế và kiểm tra quan hệ nhiều ngôi
+
+Khi chuyển một yêu cầu nghiệp vụ thành mô hình dữ liệu, hãy thực hiện:
+
+1. **Xác định sự kiện:** viết thành một câu mô tả một bộ đại diện cho điều gì.
+2. **Liệt kê các vai trò tham gia:** xác định các loại đối tượng và miền giá trị của từng vị trí.
+3. **Xác định thuộc tính của sự kiện:** phân biệt thuộc tính của thực thể với thuộc tính của mối liên hệ.
+4. **Xác lập khóa:** viết rõ tổ hợp thuộc tính nào xác định duy nhất một sự kiện, dựa trên quy tắc nghiệp vụ.
+5. **Nêu ràng buộc:** miền, tham chiếu, duy nhất, phụ thuộc hàm và điều kiện nghiệp vụ.
+6. **Kiểm tra câu hỏi cần truy vấn:** xác định các phép chọn, chiếu, kết có giữ đủ thông tin cần thiết không.
+7. **Đánh giá phân rã:** nếu tách quan hệ, kiểm tra tính không mất mát và bảo toàn phụ thuộc.
+8. **Đối chiếu với hệ quản trị:** quyết định cách biểu diễn khóa, giá trị thiếu, dòng trùng và thứ tự kết quả trong SQL.
+
+Trước khi hoàn tất, hãy tự hỏi:
+
+- Một bộ có diễn tả trọn vẹn một sự kiện không?
+- Mỗi vị trí có miền và ý nghĩa rõ ràng không?
+- Thuộc tính nào mô tả mối liên hệ thay vì mô tả riêng một thực thể?
+- Khóa có đúng theo quy tắc nghiệp vụ trong mọi trường hợp không?
+- Phép phân rã có thể sinh ra tổ hợp không tồn tại trong dữ liệu ban đầu không?
+- Mô hình SQL có xử lý rõ `NULL`, trùng lặp và tham chiếu không?
+
+## 14. Ghi nhớ
+
+- Quan hệ `n` ngôi là tập con của tích Descartes `A₁ × ... × Aₙ`; mỗi bộ có đúng `n` thành phần theo thứ tự đã xác định.
+- Quan hệ nhiều ngôi biểu diễn một sự kiện mà ý nghĩa phụ thuộc đồng thời vào nhiều đối tượng và thuộc tính của mối liên hệ.
+- Lược đồ mô tả cấu trúc, còn thể hiện là tập các bộ dữ liệu cụ thể tuân theo cấu trúc đó.
+- Khóa, phụ thuộc hàm, ràng buộc miền và ràng buộc tham chiếu xác định những thể hiện nào hợp lệ.
+- Phép chọn lọc bộ, phép chiếu chọn thuộc tính và phép kết kết hợp thông tin từ nhiều quan hệ.
+- Phân rã quan hệ phải được kiểm tra tính không mất mát để tránh mất thông tin hoặc tạo bộ giả.
+- Mô hình quan hệ toán học là mô hình tập hợp; SQL có thể khác về dòng trùng, thứ tự và giá trị `NULL`.

@@ -170,7 +170,7 @@ List<Person> people = repository.findBy(
 Ở đây:
 - query là FetchableFluentQuery được Spring Data cung cấp trong callback.
 - sortBy() thêm thứ tự sắp xếp.
-- all() thực thi truy vấn và trả về List<Person>.
+- `all()` thực thi truy vấn và trả về `List<Person>`.
 
 Tên thuộc tính trong Sort là tên thuộc tính Java của Entity, ví dụ lastName, không phải tên cột SQL như last_name.
 
@@ -289,7 +289,7 @@ Page<Person> page = repository.findBy(
 );
 ~~~
 
-Kết quả là Page<Person>, có thể lấy:
+Kết quả là `Page<Person>`, có thể lấy:
 
 ~~~java
 List<Person> content = page.getContent();
@@ -329,7 +329,7 @@ Chọn Page cho giao diện cần “trang 2 trên 10”. Chọn Slice cho danh 
 
 ## 10. Cuộn kết quả bằng scroll()
 
-Fluent query cũng có thể trả Window<T> để cuộn theo ScrollPosition:
+Fluent query cũng có thể trả `Window<T>` để cuộn theo `ScrollPosition`:
 
 ~~~java
 Window<Person> window = repository.findBy(
@@ -453,7 +453,7 @@ Scrolling qua QBE giúp kết hợp điều kiện probe với việc đọc t�
 
 ## 12. Dùng stream() và quản lý tài nguyên
 
-Fluent query có thể trả Stream<T>:
+Fluent query có thể trả `Stream<T>`:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -503,7 +503,7 @@ Ví dụ này:
 3. Chỉ yêu cầu các thuộc tính cần cho projection.
 4. Sắp xếp theo lastName rồi id.
 5. Giới hạn tối đa 15 kết quả.
-6. Thực thi và trả List<PersonSummary>.
+6. Thực thi và trả `List<PersonSummary>`.
 
 Hãy bảo đảm projection có các thuộc tính cần cho việc sắp xếp và mọi cơ chế tiếp tục cuộn nếu dùng keyset. Khi kết hợp as() và project(), hãy kiểm tra integration test với phiên bản Spring Data JPA đang chạy để xác nhận kiểu projection và tập cột được ánh xạ như mong muốn.
 
@@ -540,11 +540,11 @@ Các terminal operation quyết định kiểu kết quả cuối cùng:
 
 | Terminal operation | Kết quả | Dùng khi |
 |---|---|---|
-| all() | List<T> hoặc List<Projection> | Lấy tất cả kết quả phù hợp trong giới hạn truy vấn |
-| page(Pageable) | Page<T> | Cần tổng số và thông tin trang |
-| slice(Pageable) | Slice<T> | Cần biết còn trang tiếp theo |
-| scroll(ScrollPosition) | Window<T> | Đọc theo cửa sổ và tiếp tục bằng vị trí |
-| stream() | Stream<T> | Xử lý luồng và quản lý tài nguyên đúng cách |
+| `all()` | `List<T>` hoặc `List<Projection>` | Lấy tất cả kết quả phù hợp trong giới hạn truy vấn |
+| `page(Pageable)` | `Page<T>` | Cần tổng số và thông tin trang |
+| `slice(Pageable)` | `Slice<T>` | Cần biết còn trang tiếp theo |
+| `scroll(ScrollPosition)` | `Window<T>` | Đọc theo cửa sổ và tiếp tục bằng vị trí |
+| `stream()` | `Stream<T>` | Xử lý luồng và quản lý tài nguyên đúng cách |
 
 Kiểu T trong bảng có thể là Entity hoặc kiểu projection sau khi cấu hình as(). Chọn terminal operation theo nhu cầu thực tế; không dùng Page chỉ vì nó có nhiều metadata nếu giao diện không cần tổng số.
 
@@ -642,7 +642,7 @@ public class PersonSearchService {
 
 Service tái sử dụng cùng quy tắc tìm kiếm nhưng chọn kết quả khác nhau:
 - suggestions() trả tối đa 10 projection cho hộp gợi ý.
-- searchPage() trả Page<Person> cho màn hình có phân trang.
+- `searchPage()` trả `Page<Person>` cho màn hình có phân trang.
 
 Đây là ví dụ cấu trúc minh họa. Dự án cần có PersonRepository, PersonSummary và các Entity accessor tương ứng. Nếu cần thay đổi điều kiện lọc, sửa createExample() hoặc tạo matcher riêng theo use case.
 

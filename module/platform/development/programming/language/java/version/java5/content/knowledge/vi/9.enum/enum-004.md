@@ -1,370 +1,406 @@
-# Quy tắc khởi tạo và tham chiếu trường `static` trong enum
+# Quy tắc khởi tạo và tham chiếu trường `static` trong `enum`
 
-## 1. Hằng enum cũng là đối tượng phải được khởi tạo
+## 1. Vấn đề cần hiểu
 
-Khai báo:
+Từ Java 5, `enum` là một kiểu lớp đặc biệt, dùng để biểu diễn một tập giá trị được đặt tên và xác định trước. `enum` hiện vẫn được sử dụng rộng rãi trong Java hiện đại: trạng thái xử lý, loại sự kiện, quyền thao tác, chiến lược đơn giản và các khóa của `EnumMap`/`EnumSet`.
+
+Một `enum` có thể có constructor, trường instance, phương thức, trường `static` và khối khởi tạo `static`. Điểm dễ sai là **các hằng enum cũng là trường `static final` của chính kiểu enum**, và chúng được tạo trước các trường `static` thông thường do người lập trình khai báo. Vì vậy, một constructor gọi từ lúc tạo enum constant không thể giả định mọi dữ liệu `static` của enum đã sẵn sàng.
+
+Sau bài này, người học có thể:
+
+- Mô tả chính xác thứ tự tạo enum constant, chạy constructor và khởi tạo các trường `static`.
+- Giải thích vì sao constructor và instance initializer bị hạn chế tham chiếu trường `static` của chính enum.
+- Phân biệt `static final` với **constant variable** (biến hằng tại thời điểm biên dịch).
+- Nhận diện vòng phụ thuộc khởi tạo, kể cả trường hợp gọi gián tiếp qua phương thức `static`.
+- Xây dựng bảng tra cứu `static` an toàn, chỉ sau khi các enum constant đã được tạo.
+
+## 2. Enum constant được khởi tạo như thế nào?
+
+Ví dụ:
 
 ```java
-enum Phase {
+enum TaskState {
     NEW("N"),
-    RUNNING("R");
+    RUNNING("R"),
+    DONE("D");
 
     private final String code;
 
-    Phase(String code) {
+    TaskState(String code) {
         this.code = code;
     }
-}
-```
 
-không chỉ định nghĩa hai tên. Java phải tạo hai đối tượng hằng, gọi constructor tương ứng và gán các tham chiếu vào những trường hằng của lớp enum.
-
-Mỗi hằng enum có một trường ngầm định dạng `public static final` mang tên hằng. Các trường hằng này được xem là khai báo trước những trường `static` viết tường minh trong phần thân enum.
-
-Đó là lý do một constructor enum không được tự do dùng mọi dữ liệu `static` của chính enum: constructor đang chạy có thể nằm ở thời điểm những dữ liệu đó chưa được khởi tạo xong.
-
-Quy tắc nền tảng nằm trong [JLS §8.9.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9.2) và [§8.9.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9.3). Bài áp dụng cho Java hiện đại, với ví dụ chạy được từ Java 17.
-
-## 2. Thứ tự cần hình dung khi enum bắt đầu được sử dụng
-
-Ở mức cần cho bài này, có thể nhìn quá trình theo các bước:
-
-1. Những trường được chuẩn bị với giá trị mặc định phù hợp; các biến hằng lúc biên dịch có quy tắc khởi tạo sớm riêng.
-2. Các hằng enum được tạo theo thứ tự khai báo, chạy phần khởi tạo đối tượng và constructor cho từng hằng.
-3. Các initializer của trường `static` thông thường và các khối `static` viết tường minh chạy theo thứ tự xuất hiện tương ứng trong phần thân lớp.
-4. Khi khởi tạo thành công, mã sử dụng bình thường có thể làm việc với các hằng và dữ liệu `static` đã sẵn sàng.
-
-Ví dụ với `NEW`, `RUNNING` rồi đến `BY_CODE = buildIndex()`, việc tạo `NEW` và `RUNNING` xảy ra trước lời gọi xây bảng `BY_CODE`.
-
-Vị trí viết **định nghĩa constructor** không làm constructor chạy muộn hơn. Nó được gọi khi hằng tương ứng được tạo. Đưa một trường map lên trên phần mã constructor, nhưng vẫn trong phần thân sau danh sách hằng, không đưa map lên trước các hằng ngầm định.
-
-Khởi tạo thành công diễn ra một lần cho mỗi danh tính lớp enum, không phải một lần mỗi khi đọc hằng. Các lớp cùng tên được nạp bởi những class loader khác nhau là một chủ đề khác; không nên diễn đạt thành “chỉ có đúng một lần cho mọi JVM và mọi class loader”.
-
-## 3. Hạn chế truy cập trực tiếp từ constructor và phần khởi tạo đối tượng
-
-Java báo lỗi biên dịch khi constructor, khối khởi tạo đối tượng hoặc initializer của trường đối tượng trong enum tham chiếu trường `static` của **chính enum đó**, trừ khi trường là một biến hằng (constant variable).
-
-Ví dụ bị từ chối:
-
-```java
-import java.util.HashMap;
-import java.util.Map;
-
-enum BadPhase {
-    NEW;
-
-    static final Map<String, BadPhase> INDEX = new HashMap<>();
-
-    BadPhase() {
-        INDEX.put(name(), this); // Lỗi biên dịch.
+    public String code() {
+        return code;
     }
 }
 ```
 
-`INDEX` là trường `static final`, nhưng chưa được khởi tạo khi Java đang tạo `NEW`. Nếu cho truy cập như trên, chương trình có thể dùng một tham chiếu map còn `null`.
+Mỗi hằng `NEW`, `RUNNING`, `DONE` đại diện cho **một đối tượng duy nhất** được tạo khi lớp enum được khởi tạo. Theo JLS §8.9.3, mỗi tên hằng tương ứng với một trường ngầm định `public static final TaskState`. Các trường ngầm định này được khai báo theo thứ tự hằng enum, **trước** những trường `static` được viết tường minh phía sau dấu `;`.
 
-Cùng hạn chế áp dụng nếu đưa thao tác đó sang một khối khởi tạo đối tượng hoặc một biểu thức khởi tạo trường đối tượng. Đó vẫn là phần việc chạy khi tạo từng hằng, không phải giai đoạn sau khi toàn bộ enum đã sẵn sàng.
+Khi một enum class cần được khởi tạo, luồng thực hiện về cơ bản là:
 
-Các hằng enum khác cũng là trường `static` nhưng không phải biến hằng theo định nghĩa ở mục tiếp theo. Đừng so `this == Phase.NEW` ngay trong constructor để quyết định cách đăng ký; hãy truyền dữ liệu riêng cho từng hằng qua tham số constructor và xử lý quan hệ giữa các hằng ở giai đoạn phù hợp.
+1. JVM chuẩn bị lớp, trong đó các trường `static` chưa có initializer chạy thường đang mang giá trị mặc định (ví dụ `null` cho tham chiếu, `0` cho `int`). Các **constant variable** có quy tắc khởi tạo đặc biệt và được gán giá trị hằng sớm.
+2. Các enum constant được tạo lần lượt theo thứ tự khai báo. Với từng hằng, phần khởi tạo instance và constructor của enum được thực thi để thiết lập trạng thái của đối tượng đó.
+3. Sau các hằng enum, initializer của những trường `static` tường minh và các khối `static { ... }` được thực hiện theo thứ tự xuất hiện trong phần thân enum.
+4. Khi lớp đã khởi tạo xong, mã bên ngoài có thể sử dụng các hằng và dữ liệu `static` đã hoàn tất.
 
-Quy tắc nói về trường `static` của chính enum, không phải một lệnh cấm mọi lời gọi hàm `static` trong constructor. Tuy nhiên, phụ thuộc sang một lớp khác vẫn có thể tạo vòng khởi tạo nếu thiết kế không cẩn thận.
+Sơ đồ thứ tự điển hình:
 
-## 4. `static final` chưa đủ để là biến hằng lúc biên dịch
+```text
+Bắt đầu khởi tạo TaskState
+  |
+  +-- Constant variable: giá trị hằng được gán sớm (nếu có)
+  |
+  +-- Tạo NEW       -> khởi tạo instance -> constructor("N")
+  +-- Tạo RUNNING   -> khởi tạo instance -> constructor("R")
+  +-- Tạo DONE      -> khởi tạo instance -> constructor("D")
+  |
+  +-- Chạy initializer của trường static tường minh
+  +-- Chạy static block theo thứ tự khai báo
+  |
+  +-- Hoàn tất khởi tạo TaskState
+```
 
-Một biến hằng theo [JLS §4.12.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.4) có kiểu nguyên thủy hoặc `String`, là `final` và được khởi tạo bằng biểu thức hằng phù hợp.
+Ở mức ứng dụng, truy cập `TaskState.NEW` hoặc gọi `TaskState.values()` lần đầu thường làm JVM khởi tạo `TaskState` nếu trước đó chưa khởi tạo. Trình tự chi tiết tuân theo quy tắc khởi tạo lớp trong JLS §12.4; Java không dựng lại các enum constant mỗi khi phương thức được gọi.
 
-| Khai báo trường | Là biến hằng? | Có thể đọc trực tiếp trong constructor enum theo ngoại lệ này? |
+### 2.1. Kiểm chứng thứ tự bằng ví dụ
+
+```java
+enum Stage {
+    FIRST("F"),
+    SECOND("S");
+
+    private final String code;
+
+    Stage(String code) {
+        this.code = code;
+        System.out.println("constructor " + name());
+    }
+
+    private static final String MESSAGE = initMessage();
+
+    private static String initMessage() {
+        System.out.println("static field initializer");
+        return "ready";
+    }
+
+    static {
+        System.out.println("static block: " + MESSAGE);
+    }
+}
+
+public class EnumInitOrderDemo {
+    public static void main(String[] args) {
+        System.out.println(Stage.SECOND);
+    }
+}
+```
+
+Kết quả lần đầu khởi tạo `Stage`:
+
+```text
+constructor FIRST
+constructor SECOND
+static field initializer
+static block: ready
+SECOND
+```
+
+Constructor chạy **một lần cho mỗi enum constant**; initializer `static` và khối `static` chạy **một lần cho cả lớp** khi lớp được khởi tạo. Ví dụ chỉ dùng `println` để minh họa; constructor thực tế nên tập trung gán trạng thái instance và kiểm tra tham số.
+
+## 3. Quy tắc hạn chế truy cập trường `static`
+
+JLS §8.9.2 quy định: bên trong **constructor**, **instance initializer block** hoặc **instance field initializer** của một enum, việc tham chiếu trực tiếp đến một trường `static` **khai báo trong chính enum đó** là lỗi biên dịch, **trừ khi trường ấy là constant variable**.
+
+Ba vị trí bị hạn chế:
+
+| Vị trí | Ví dụ | Có thể trực tiếp đọc trường `static` không phải constant variable của chính enum? |
 | --- | --- | --- |
-| `static final int LIMIT = 1 + 2;` | Có | Có |
-| `static final String PREFIX = "phase";` | Có | Có |
-| `static final Integer LIMIT = 3;` | Không | Không |
-| `static final String PREFIX = new String("phase");` | Không | Không |
-| `static final String PREFIX = makePrefix();` | Không | Không |
-| `static final Map<String, Phase> INDEX = Map.of();` | Không | Không |
+| Constructor | `State() { ... }` | Không |
+| Instance field initializer | `private final int x = counter;` | Không |
+| Instance initializer block | `{ counter++; }` | Không |
+| Static field initializer | `static final Map<?, ?> m = ...;` | Có, nhưng phải để ý thứ tự khởi tạo |
+| Static initializer block | `static { ... }` | Có, khi các dữ liệu cần thiết đã được khởi tạo |
 
-`final` trên một tham chiếu chỉ ngăn gán lại trường sau khi đã được gán theo quy tắc; nó không biến đối tượng được tham chiếu thành một hằng lúc biên dịch.
-
-Ví dụ một chuỗi literal hằng có thể được constructor dùng dù khai báo nằm sau danh sách các hằng enum:
-
-```java
-enum Tagged {
-    A;
-
-    static final String PREFIX = "tag";
-    final String tag;
-
-    Tagged() {
-        tag = PREFIX + ":" + name();
-    }
-}
-```
-
-Không suy ra rằng một `Integer` boxing hoặc một chuỗi được hàm trả về cũng có cùng ngoại lệ. Phân loại dựa vào kiểu và biểu thức khởi tạo, không chỉ dựa vào việc giá trị nhìn có vẻ cố định.
-
-## 5. Gọi qua helper có thể qua compiler nhưng vẫn sai thời điểm
-
-Một phương thức `static` có thể đọc trường `static`. Nếu constructor gọi phương thức đó, việc tham chiếu trường nằm trong thân phương thức, nên không nhất thiết bị chặn bởi cùng lỗi truy cập trực tiếp.
-
-Điều đó không khiến trường được khởi tạo sớm hơn. Một helper được gọi ngay khi enum đang khởi tạo vẫn có thể thấy giá trị mặc định của trường chưa tới lượt khởi tạo.
-
-Đặc biệt, quy tắc thường gặp “gọi phương thức static sẽ khởi tạo lớp trước” không có nghĩa lời gọi lồng ngay trong constructor sẽ buộc hoàn thành mọi phần còn lại của quá trình khởi tạo đang diễn ra trước khi helper chạy. Luồng hiện tại đang ở bên trong quá trình đó.
-
-Vì vậy, không dùng helper chỉ để tránh thông báo lỗi của compiler. Cần sửa thứ tự và hướng phụ thuộc của thiết kế.
-
-Một ví dụ lỗi chạy đầy đủ có ở mục 8. Nó dùng map còn `null` trong helper và thất bại ngay khi truy cập hằng lần đầu.
-
-## 6. Cách tổ chức bảng tra cứu phù hợp
-
-Một mẫu rõ ràng gồm hai giai đoạn:
-
-1. Constructor chỉ chuẩn bị dữ liệu của từng hằng, chẳng hạn lưu `code` vào trường `final` của đối tượng.
-2. Một initializer `static` sau các hằng duyệt `values()` để xây bảng tra cứu từ toàn bộ các hằng đã được tạo.
-
-Luồng phụ thuộc:
-
-```text
-Tạo NEW với code N
-        ↓
-Tạo RUNNING với code R
-        ↓
-Duyệt các hằng để xây BY_CODE
-        ↓
-Dùng BY_CODE khi tra cứu bình thường
-```
-
-Tránh hướng ngược lại: constructor từng hằng dùng `BY_CODE`, trong khi việc tạo `BY_CODE` lại phụ thuộc vào các hằng chưa được tạo xong.
-
-Có thể dùng một khối `static` hoặc một phương thức được gọi từ initializer của trường `static`. Điều quan trọng là **thời điểm gọi** ở sau giai đoạn tạo các hằng, không phải tên phương thức có chữ “init” hay không.
-
-Nếu có nhiều trường `static` phụ thuộc nhau, tiếp tục tuân theo thứ tự khởi tạo tường minh của chúng. Một static block đọc trường được khởi tạo về sau vẫn có thể gặp lỗi phụ thuộc; “đã chuyển sang static block” không tự giải quyết mọi vòng khởi tạo.
-
-## 7. Chương trình hoàn chỉnh: constructor trước, bảng tra cứu sau
-
-Lưu vào `EnumInitializationDemo.java`:
-
-```java
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Objects;
-
-public class EnumInitializationDemo {
-    enum Phase {
-        NEW("N"),
-        RUNNING("R");
-
-        static final String PREFIX = "phase";
-        private static final Map<String, Phase> BY_CODE = buildIndex();
-        private final String code;
-
-        Phase(String code) {
-            this.code = code;
-            System.out.println("construct " + name() + " code=" + code + " prefix=" + PREFIX);
-        }
-
-        static {
-            System.out.println("static block size = " + BY_CODE.size());
-        }
-
-        private static Map<String, Phase> buildIndex() {
-            System.out.println("build index");
-            Map<String, Phase> result = new HashMap<>();
-            for (Phase phase : values()) {
-                if (result.putIfAbsent(phase.code, phase) != null) {
-                    throw new IllegalStateException("Duplicate code: " + phase.code);
-                }
-            }
-            return Map.copyOf(result);
-        }
-
-        static Phase fromCode(String code) {
-            Objects.requireNonNull(code, "code");
-            Phase result = BY_CODE.get(code);
-            if (result == null) {
-                throw new IllegalArgumentException("Unknown code: " + code);
-            }
-            return result;
-        }
-    }
-
-    public static void main(String[] args) {
-        System.out.println("constant prefix = " + Phase.PREFIX);
-        System.out.println("request RUNNING");
-        Phase selected = Phase.RUNNING;
-        System.out.println("selected = " + selected);
-        System.out.println("lookup N = " + Phase.fromCode("N"));
-        System.out.println("same constant = " + (selected == Phase.RUNNING));
-    }
-}
-```
-
-Biên dịch và chạy bằng Java 17 trở lên:
-
-```shell
-javac --release 17 -Xlint:all -Werror -encoding UTF-8 EnumInitializationDemo.java
-java EnumInitializationDemo
-```
-
-Kết quả chuẩn:
-
-```text
-constant prefix = phase
-request RUNNING
-construct NEW code=N prefix=phase
-construct RUNNING code=R prefix=phase
-build index
-static block size = 2
-selected = RUNNING
-lookup N = NEW
-same constant = true
-```
-
-Đọc kết quả theo thứ tự:
-
-- Đọc `Phase.PREFIX` là đọc biến hằng chuỗi, không kích hoạt toàn bộ khởi tạo enum trong trường hợp này.
-- Truy cập `Phase.RUNNING` là lần sử dụng cần khởi tạo enum. Dù yêu cầu `RUNNING`, Java vẫn tạo `NEW` trước theo thứ tự khai báo.
-- Cả hai constructor đã chạy trước `buildIndex`.
-- Khối `static` ở phía sau đọc được bảng có hai mục vì initializer của `BY_CODE` đã hoàn tất.
-- Những lần tra cứu hoặc đọc lại `Phase.RUNNING` không gọi lại constructor.
-
-`buildIndex` còn kiểm tra mã trùng, rồi giữ một map không cho sửa để phục vụ tra cứu. Nó không phụ thuộc thứ tự duyệt của map; chỉ dùng tra cứu khóa và kích thước.
-
-Nếu mã trùng làm `buildIndex` ném ngoại lệ trong lúc khởi tạo lớp, đó là lỗi khởi tạo enum, khác với `fromCode` ném `IllegalArgumentException` cho một yêu cầu tra cứu tên mã không có sau khi enum đã khởi tạo bình thường.
-
-Constructor của enum không được là `public` hoặc `protected`. Không ghi access modifier thì constructor enum là `private`; mã ứng dụng không dùng `new` để tạo thêm hằng. Trong ví dụ, việc constructor được gọi cho từng hằng do khai báo enum và trình biên dịch quản lý.
-
-## 8. Chương trình phản ví dụ: helper không sửa được vòng khởi tạo
-
-Chương trình sau cố ý sai thời điểm phụ thuộc nhưng vẫn biên dịch. Lưu riêng vào `EnumInitializationFailureDemo.java`:
+Ví dụ **không biên dịch**:
 
 ```java
 import java.util.HashMap;
 import java.util.Map;
 
-public class EnumInitializationFailureDemo {
-    enum Broken {
-        A;
+enum BadState {
+    OPEN, CLOSED;
 
-        private static final Map<String, Broken> INDEX = new HashMap<>();
+    private static final Map<String, BadState> INDEX =
+            new HashMap<String, BadState>();
 
-        Broken() {
-            register(this);
-        }
-
-        private static void register(Broken value) {
-            INDEX.put(value.name(), value);
-        }
-    }
-
-    public static void main(String[] args) {
-        try {
-            System.out.println(Broken.A);
-        } catch (ExceptionInInitializerError ex) {
-            System.out.println("first failure = " + ex.getClass().getSimpleName());
-            System.out.println("cause = " + ex.getCause().getClass().getSimpleName());
-        }
-        try {
-            System.out.println(Broken.A);
-        } catch (NoClassDefFoundError ex) {
-            System.out.println("second failure = " + ex.getClass().getSimpleName());
-        }
+    BadState() {
+        // LỖI BIÊN DỊCH: tham chiếu trực tiếp INDEX từ enum constructor
+        INDEX.put(name(), this);
     }
 }
 ```
 
-Chạy riêng:
+Dù `INDEX` có từ khóa `static final`, nó **không phải constant variable**. Nếu cho phép đoạn mã này chạy, trong lúc `OPEN` đang được tạo, initializer `new HashMap<...>()` ở phía sau danh sách enum constant vẫn chưa chạy; `INDEX` lúc ấy còn `null`. Quy tắc trên giúp bắt lỗi ngay khi biên dịch.
 
-```shell
-javac --release 17 -Xlint:all -Werror -encoding UTF-8 EnumInitializationFailureDemo.java
-java EnumInitializationFailureDemo
-```
-
-Kết quả chuẩn:
-
-```text
-first failure = ExceptionInInitializerError
-cause = NullPointerException
-second failure = NoClassDefFoundError
-```
-
-Điều xảy ra:
-
-1. Đọc `Broken.A` bắt đầu khởi tạo lớp enum.
-2. Constructor của `A` gọi `register(this)`.
-3. `INDEX = new HashMap<>()` chưa tới lượt chạy; `INDEX` vẫn là `null`.
-4. `INDEX.put(...)` gây `NullPointerException`.
-5. Lỗi trong quá trình khởi tạo được phản ánh ra lần sử dụng đầu bằng `ExceptionInInitializerError` trong trường hợp này.
-6. Lớp bị đánh dấu khởi tạo thất bại; lần dùng tiếp theo trong cùng ngữ cảnh nạp lớp không tự chạy lại toàn bộ để thử cứu map, mà có thể hiện `NoClassDefFoundError` như ví dụ.
-
-Ở đây `NoClassDefFoundError` không có nghĩa tệp `.class` vừa biến mất. Cần đọc chuỗi nguyên nhân trước đó: lớp đã có lỗi khởi tạo.
-
-Cách khắc phục là bỏ việc đăng ký từ constructor và xây chỉ mục sau các hằng, như chương trình đúng. Bắt lỗi rồi gọi lại cùng enum không sửa thứ tự phụ thuộc đã sai.
-
-Quy trình đánh dấu và xử lý lỗi khởi tạo lớp được mô tả trong [JLS §12.4.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.4.2). Ví dụ dùng một `NullPointerException`, nên cần phân biệt nó với trường hợp initializer tự ném một đối tượng thuộc họ `Error`, vốn có quy tắc truyền ra tương ứng.
-
-## 9. Khi nào bắt đầu khởi tạo và điều gì không phải bằng chứng đã sẵn sàng?
-
-Các thao tác sử dụng thông thường như đọc một hằng enum hoặc gọi một phương thức `static` của enum từ bên ngoài có thể yêu cầu lớp enum được khởi tạo trước khi thao tác đó tiếp tục.
-
-Ngược lại, việc tên enum xuất hiện trong khai báo biến không tự có nghĩa các constructor đã chạy:
+Hạn chế cũng áp dụng cho chính các enum constant, vì chúng là trường `static` của enum:
 
 ```java
-Phase variable;
+enum Mode {
+    FAST(true), SAFE(false);
+
+    private final boolean fast;
+
+    Mode(boolean fast) {
+        this.fast = fast;
+        // if (this == FAST) { ... } // LỖI: tham chiếu trường static FAST
+    }
+}
 ```
 
-Đọc biến hằng lúc biên dịch như `PREFIX` cũng không kích hoạt khởi tạo như việc đọc một trường `static` thông thường. Đây là lý do dòng đầu của chương trình đúng chưa xuất hiện log constructor.
+**Giải pháp:** truyền dữ liệu cần thiết qua tham số constructor như `FAST(true)`, rồi lưu vào trường `final` của instance. Không cần dựa vào việc một hằng enum khác đã được tạo hay chưa.
 
-Không viết logic phụ thuộc vào việc “một chỗ nào đó chắc đã đụng enum rồi”. Hãy xây dữ liệu `static` theo các phụ thuộc đúng ngay trong quy trình khởi tạo.
+## 4. Khi nào `static final` được xem là constant variable?
 
-Với ứng dụng dùng nhiều luồng, quy trình khởi tạo lớp có cơ chế phối hợp riêng, nhưng điều đó không làm một vòng phụ thuộc khởi tạo trở nên đúng. Cũng không nên đưa `this` chưa hoàn tất khởi tạo ra ngoài constructor để một luồng khác sử dụng.
+`final` có nghĩa tham chiếu hoặc biến không thể được gán lại sau khi khởi tạo; **nó không tự làm initializer chạy sớm**. Theo JLS §4.12.4, *constant variable* phải là biến `final`, thuộc kiểu primitive hoặc `String`, và được khởi tạo bằng **constant expression** theo JLS §15.29.
 
-## 10. Cách rà soát mã khởi tạo enum
+Ví dụ:
 
-Có thể đi theo thứ tự sau:
+```java
+enum RetryPolicy {
+    QUICK(1),
+    NORMAL(3);
 
-1. Liệt kê các hằng theo đúng thứ tự khai báo và dữ liệu constructor của chúng.
-2. Xác định những trường đối tượng/khối khởi tạo đối tượng chạy khi tạo từng hằng.
-3. Xác định initializer của các trường `static` thông thường và khối `static` theo thứ tự khai báo.
-4. Với mỗi constructor, kiểm tra cả lời gọi gián tiếp: helper có đọc map, gọi `values()` quá sớm hoặc tham chiếu hằng khác chưa sẵn sàng không?
-5. Đưa bảng tra cứu/quy tắc giữa nhiều hằng sang bước sau khi các hằng đã được tạo.
-6. Phân biệt trường `static final` với biến hằng thực sự; không coi wrapper hoặc collection là ngoại lệ được đọc sớm.
-7. Kiểm chứng bằng một chương trình nhỏ có log nếu thứ tự chưa rõ, rồi loại bỏ log không cần thiết khỏi mã sử dụng thật.
+    private static final int MAX_ATTEMPTS = 5;          // constant variable
+    private static final String PREFIX = "retry-";      // constant variable
 
-Gọi `values()` trong bước xây bảng sau các hằng là phù hợp. Gọi nó từ constructor đang tạo một hằng có thể quá sớm vì toàn bộ cấu trúc chứa các hằng chưa hoàn tất. Tên phương thức không thay thế phân tích về thời điểm.
+    // Không phải constant variable, dù khai báo static final:
+    private static final Integer BOXED_MAX = 5;
+    private static final int PARSED_MAX = Integer.parseInt("5");
 
-Không nên dùng constructor enum để truy cập cơ sở dữ liệu, gọi một dịch vụ cần enum đã sẵn sàng hoặc tự đăng ký vào cấu trúc của cùng enum chưa được tạo. Những phụ thuộc đó cần một giai đoạn hoặc thành phần có vòng đời rõ ràng hơn.
+    private final String label;
 
-## 11. Những nhầm lẫn cần tránh
+    RetryPolicy(int attempts) {
+        if (attempts > MAX_ATTEMPTS) { // HỢP LỆ
+            throw new IllegalArgumentException("Too many attempts");
+        }
+        this.label = PREFIX + attempts; // HỢP LỆ
 
-**“Trường static luôn sẵn sàng trước mọi constructor enum.”** Không. Các đối tượng hằng enum được tạo trong chính quá trình khởi tạo lớp, trước nhiều trường `static` tường minh của nó.
+        // System.out.println(BOXED_MAX); // LỖI BIÊN DỊCH
+        // System.out.println(PARSED_MAX); // LỖI BIÊN DỊCH
+    }
 
-**“Chỉ cần thêm final là dùng được trong constructor.”** Không. Chỉ biến hằng theo định nghĩa của ngôn ngữ được ngoại lệ; `static final Map` hoặc `static final Integer` không thuộc trường hợp đó.
+    public String label() {
+        return label;
+    }
+}
+```
 
-**“Gọi qua helper là cách sửa lỗi truy cập static.”** Không. Nó có thể đổi một lỗi bị compiler chặn thành một lỗi lúc chạy, nếu thời điểm phụ thuộc vẫn sai.
+| Khai báo trường | Constant variable? | Đọc từ enum constructor? |
+| --- | --- | --- |
+| `static final int LIMIT = 10;` | Có | Được |
+| `static final long TIMEOUT = 5L * 1000;` | Có | Được |
+| `static final String PREFIX = "ID-";` | Có | Được |
+| `static final Integer LIMIT = 10;` | Không: `Integer` là kiểu tham chiếu, không phải `String` | Không |
+| `static final int LIMIT = compute();` | Không: gọi phương thức | Không |
+| `static final List<String> NAMES = ...;` | Không: tham chiếu đối tượng | Không |
+| `static int count = 0;` | Không: không `final` | Không |
 
-**“Dời khai báo map lên trên phần định nghĩa constructor là đủ.”** Không. Các trường hằng enum ngầm định vẫn đứng trước các trường `static` tường minh.
+Nếu giá trị cấu hình cần thiết để tạo từng enum constant là một constant variable, truy cập trực tiếp từ constructor là hợp lệ. Nếu đó là đối tượng hoặc kết quả tính toán lúc chạy, hãy truyền vào constructor, hoặc xây dựng cấu trúc phụ trợ sau khi các hằng đã tồn tại.
 
-**“Truy cập riêng RUNNING chỉ tạo RUNNING.”** Không. Khi lớp enum được khởi tạo bình thường, các hằng được tạo theo thứ tự khai báo của enum.
+## 5. Lỗi nguy hiểm: gọi gián tiếp qua phương thức `static`
 
-**“Lần truy cập tiếp theo sẽ tự thử khởi tạo lại sau lỗi.”** Không. Không dùng cách đọc lại cùng lớp đã lỗi như một cơ chế thử lại. Cần sửa nguyên nhân và chạy trong ngữ cảnh lớp được nạp lại phù hợp khi phát triển.
+Quy tắc kiểm tra của trình biên dịch nhắm vào **tham chiếu trường `static` từ các vị trí bị hạn chế**. Gọi một phương thức `static` từ constructor có thể biên dịch được, nhưng phương thức đó vẫn có thể truy cập một trường chưa được khởi tạo.
 
-## 12. Tự kiểm tra
+```java
+import java.util.HashMap;
+import java.util.Map;
 
-**Câu 1.** Vì sao constructor enum được phép đọc `static final String PREFIX = "phase"`, nhưng không được đọc trực tiếp `static final Integer LIMIT = 3` của cùng enum?
+enum UnsafeStatus {
+    PENDING, COMPLETE;
 
-`PREFIX` là biến hằng kiểu `String` khởi tạo bằng biểu thức hằng. `LIMIT` có kiểu wrapper, không phải biến hằng theo định nghĩa đó dù có `final`.
+    private static final Map<String, UnsafeStatus> INDEX =
+            new HashMap<String, UnsafeStatus>();
 
-**Câu 2.** Nếu một map tra cứu được xây từ tất cả hằng enum, nên xây trong constructor từng hằng hay sau khi tạo các hằng?
+    UnsafeStatus() {
+        register(this); // Lời gọi hợp lệ về cú pháp, nhưng nguy hiểm
+    }
 
-Sau khi các hằng đã được tạo, bằng initializer của trường `static` hoặc khối `static` được tổ chức theo đúng phụ thuộc.
+    private static void register(UnsafeStatus item) {
+        INDEX.put(item.name(), item); // INDEX vẫn null lúc tạo PENDING
+    }
+}
+```
 
-**Câu 3.** Vì sao helper `register` trong phản ví dụ vẫn gặp `INDEX == null`?
+Khi enum khởi tạo, constructor của `PENDING` gọi `register(this)` trước khi `INDEX = new HashMap<...>()` thực thi. Do đó mã gặp `NullPointerException` trong quá trình khởi tạo lớp; khi truy cập lần đầu, lỗi có thể được báo dưới dạng `ExceptionInInitializerError` với nguyên nhân gốc là `NullPointerException`. Sau một lần khởi tạo thất bại, các lần sử dụng tiếp theo còn có thể gặp `NoClassDefFoundError` vì lớp ở trạng thái khởi tạo lỗi.
 
-Nó chạy ngay từ constructor của hằng đầu, trước initializer của `INDEX`. Gọi gián tiếp không làm thời gian khởi tạo tiến tới phía sau.
+Một phương thức `static` không khiến trường `static` được khởi tạo sớm hơn. Nếu constructor gọi tới phương thức này, hãy kiểm tra **toàn bộ chuỗi lời gọi**, kể cả helper gián tiếp ở nơi khác, để tránh vòng phụ thuộc khởi tạo.
 
-**Câu 4.** `NoClassDefFoundError` ở lần dùng thứ hai có luôn nghĩa thiếu tệp class không?
+## 6. Mẫu đúng: tạo bảng tra cứu sau các enum constant
 
-Không. Trong ví dụ nó xuất phát từ việc lần khởi tạo trước thất bại. Cần xem lỗi gốc và chuỗi nguyên nhân.
+Một nhu cầu phổ biến là tra cứu enum theo mã lưu trong database hoặc trao đổi qua API. Thiết kế an toàn là mỗi constant nhận mã qua constructor và chỉ **sau đó** điền bảng tra cứu trong khối `static`.
 
-**Câu 5.** Tại sao truy cập `RUNNING` đầu tiên vẫn tạo `NEW` trước?
+```java
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
-Khởi tạo diễn ra cho lớp enum với các hằng theo thứ tự khai báo, không chỉ tạo tùy hằng mà biểu thức hiện tại yêu cầu.
+enum JobStatus {
+    NEW("N"),
+    RUNNING("R"),
+    DONE("D");
+
+    private static final int MAX_CODE_LENGTH = 4; // constant variable
+    private final String code;
+    private static final Map<String, JobStatus> BY_CODE;
+
+    JobStatus(String code) {
+        if (code == null || code.length() > MAX_CODE_LENGTH) {
+            throw new IllegalArgumentException("Invalid status code");
+        }
+        this.code = code;
+    }
+
+    public String code() {
+        return code;
+    }
+
+    static {
+        Map<String, JobStatus> temp = new HashMap<String, JobStatus>();
+        for (JobStatus status : values()) {
+            if (temp.put(status.code, status) != null) {
+                throw new IllegalStateException("Duplicate status code: " + status.code);
+            }
+        }
+        BY_CODE = Collections.unmodifiableMap(temp);
+    }
+
+    public static JobStatus fromCode(String code) {
+        JobStatus status = BY_CODE.get(code);
+        if (status == null) {
+            throw new IllegalArgumentException("Unknown status code: " + code);
+        }
+        return status;
+    }
+}
+
+public class JobStatusDemo {
+    public static void main(String[] args) {
+        System.out.println(JobStatus.fromCode("R")); // RUNNING
+        System.out.println(JobStatus.DONE.code());    // D
+        System.out.println(JobStatus.fromCode("R") == JobStatus.RUNNING); // true
+    }
+}
+```
+
+Giải thích tại sao an toàn:
+
+1. `NEW("N")`, `RUNNING("R")`, `DONE("D")` thiết lập từng `code` vào trường instance `final`; constructor chỉ tham chiếu `MAX_CODE_LENGTH`, là constant variable.
+2. Khi thực thi khối `static`, **tất cả enum constant đã được tạo**. Lời gọi `values()` có thể liệt kê đầy đủ hằng.
+3. Bảng `temp` được xây dựng cục bộ, phát hiện mã trùng và sau đó được bao bọc bằng `Collections.unmodifiableMap`.
+4. Trường `BY_CODE` được gán một lần sau khi dữ liệu hợp lệ; từ lúc khởi tạo lớp thành công, phương thức `fromCode` chỉ đọc bảng đã hoàn tất.
+
+Lưu ý: `Collections.unmodifiableMap` tạo một *view* không cho phép sửa qua view ấy; việc giữ `temp` chỉ ở phạm vi khối `static` giúp ứng dụng không còn đường sửa bảng gốc. Vì khóa `String` và giá trị `enum` ở đây đều bất biến, kết quả là một bảng tra cứu ổn định.
+
+Nếu khóa là **chính kiểu enum**, `EnumMap<JobStatus, Value>` hoặc `EnumSet<JobStatus>` thường phù hợp hơn `HashMap`/`HashSet`. Nhưng khi cần tra cứu từ chuỗi mã như `"R"`, `Map<String, JobStatus>` là mô hình hợp lý.
+
+## 7. Phân biệt thứ tự khởi tạo trường `static` và khối `static`
+
+Trong phần thân enum, các trường `static` thông thường và các khối `static` chạy theo **thứ tự văn bản sau danh sách constant**. Chỉ có constant variable là ngoại lệ quan trọng vì được gán sớm.
+
+```java
+enum Settings {
+    DEFAULT;
+
+    private static final String FIRST = build("first");
+
+    static {
+        System.out.println("block sees: " + FIRST); // first
+    }
+
+    private static final String SECOND = build("second");
+
+    private static String build(String input) {
+        System.out.println("init " + input);
+        return input;
+    }
+
+    public static String second() {
+        return SECOND;
+    }
+}
+```
+
+Thứ tự thực hiện lúc khởi tạo là: tạo `DEFAULT`, gán `FIRST` bằng `build("first")`, chạy khối `static`, rồi gán `SECOND`. Do `build(...)` là lời gọi phương thức, `FIRST` và `SECOND` **không phải** constant variable dù đều là `static final String`.
+
+Không gọi một phương thức khởi tạo dữ liệu phụ trợ mà bên trong dựa vào trường `static` sẽ chỉ được gán ở bước sau. Ví dụ, `static final Map ... = createMap()` an toàn khi `createMap()` chỉ dùng các constant đã tạo và không phụ thuộc những trường khác chưa sẵn sàng; việc helper có nằm trước hay sau trong tệp mã nguồn không thay đổi thứ tự thực thi initializer.
+
+## 8. Một số câu hỏi thực hành
+
+**Trường hợp A: Tham số constructor thay vì đọc bảng toàn cục**
+
+```java
+enum AccessLevel {
+    GUEST(0), MEMBER(10), ADMIN(100);
+
+    private final int weight;
+
+    AccessLevel(int weight) {
+        this.weight = weight;
+    }
+
+    public int weight() {
+        return weight;
+    }
+}
+```
+
+Đây là cách phù hợp khi dữ liệu gắn chặt với mỗi enum constant. `weight` là trường instance `final`, được khởi tạo trong constructor, không có phụ thuộc `static` nào.
+
+**Trường hợp B: Khởi tạo tập hằng sau khi tạo enum constant**
+
+```java
+import java.util.EnumSet;
+import java.util.Set;
+
+enum Operation {
+    READ, WRITE, DELETE;
+
+    private static final Set<Operation> MUTATING =
+            EnumSet.of(WRITE, DELETE);
+
+    public boolean mutatesData() {
+        return MUTATING.contains(this);
+    }
+}
+```
+
+Khởi tạo `MUTATING` ở trường `static` sau danh sách hằng là an toàn; biểu thức được thực hiện sau khi các hằng đã được tạo. Nếu cần ngăn sửa tập hợp từ các đường khác trong chương trình, hãy giữ tập ở phạm vi `private`, không trả trực tiếp tham chiếu có thể sửa ra ngoài; với dữ liệu cấu hình nhạy cảm hơn có thể bao bọc bằng `Collections.unmodifiableSet`.
+
+Ví dụ trên nhắc thêm một quy tắc thiết kế: dùng `EnumSet` cho tập các giá trị enum có kích thước hữu hạn. Cấu trúc này vẫn có chỗ đứng trong Java hiện đại.
+
+**Trường hợp C: Gọi `values()` từ constructor**
+
+Không xây dựng bảng tra cứu bằng `values()` trong constructor của enum. Khi đó lớp vẫn đang trong quá trình khởi tạo; không có bảo đảm rằng toàn bộ hằng đã sẵn sàng. Hãy để việc duyệt `values()` trong initializer `static` hoặc trong phương thức được gọi **sau khi** lớp khởi tạo thành công.
+
+## 9. Tổng hợp các quy tắc cần nhớ
+
+| Tình huống | Kết luận | Hướng thực hiện |
+| --- | --- | --- |
+| Enum constructor gán trường instance `final` từ tham số | Hợp lệ | Giữ trạng thái riêng ở instance |
+| Constructor đọc `static final int LIMIT = 5` | Hợp lệ | Đây là constant variable |
+| Constructor đọc `static final Map` của chính enum | Lỗi biên dịch | Chuyển xử lý sang static initializer sau danh sách constant |
+| Instance field initializer đọc trường `static` không phải constant variable của chính enum | Lỗi biên dịch | Khởi tạo từ tham số hoặc tính sau |
+| Constructor gọi static helper, helper đọc bản đồ chưa khởi tạo | Có thể biên dịch nhưng lỗi lúc chạy | Loại bỏ vòng phụ thuộc, xây bảng sau khi constants sẵn sàng |
+| Static block duyệt `values()` để tạo index | Hợp lệ khi khối chạy sau các hằng | Xây index một lần, kiểm tra tính duy nhất |
+| Dùng `static final` cho object để mong nó khởi tạo sớm | Không được bảo đảm | Phân biệt `final` với constant variable |
+
+Khi review enum có dữ liệu `static`, hãy lần theo thời điểm tạo enum constants và thứ tự thực thi các initializer. Mọi dữ liệu được constructor dùng phải sẵn sàng tại thời điểm constructor chạy. Nếu cần tạo một cấu trúc dựa trên toàn bộ enum constants, phần khởi tạo `static` sau danh sách constant là vị trí phù hợp.
+
+## Tài liệu tham khảo
+
+- [Java Language Specification, Java SE 26 – §8.9 Enum Classes, §8.9.2 Enum Body Declarations và §8.9.3 Enum Members](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.9.2) — hạn chế tham chiếu trường `static`, thứ tự các hằng ngầm định và ví dụ sửa lỗi vòng khởi tạo.
+- [Java Language Specification, Java SE 26 – §4.12.4 `final` Variables](https://docs.oracle.com/javase/specs/jls/se26/html/jls-4.html#jls-4.12.4) — định nghĩa constant variable.
+- [Java Language Specification, Java SE 26 – §12.4 Initialization of Classes and Interfaces](https://docs.oracle.com/javase/specs/jls/se26/html/jls-12.html#jls-12.4) — thời điểm và cơ chế khởi tạo lớp.
+- [Java SE 26 API – `EnumMap`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/EnumMap.html) và [`EnumSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/EnumSet.html) — cấu trúc dữ liệu phù hợp cho khóa hoặc tập giá trị enum.

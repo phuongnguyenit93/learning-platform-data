@@ -1,261 +1,429 @@
 # lockInterruptibly và chờ khóa có thể bị ngắt
 
-## 1. Vấn đề: tác vụ cần dừng dù chưa lấy được khóa
+## 1. Bối cảnh và mục tiêu
 
-Một tác vụ có thể mất thời gian ngay trước khi vào đoạn xử lý: nó đang chờ khóa do luồng khác giữ. Nếu dùng một cách chờ không phản hồi yêu cầu hủy, tác vụ có thể tiếp tục nằm chờ dù bên gọi đã không còn cần kết quả.
+Java 5 bổ sung framework khóa tường minh trong `java.util.concurrent.locks`, gồm `Lock` và `ReentrantLock`. Khác với `synchronized`, API `Lock` cung cấp nhiều cách lấy khóa, trong đó có `lockInterruptibly()`: luồng có thể bị ngắt trong lúc chờ lấy khóa.
 
-`ReentrantLock.lockInterruptibly()` cho phép lấy khóa với khả năng bị ngắt trong quá trình lấy. Nếu lấy được, luồng trở thành chủ khóa và đi tiếp. Nếu nhận ngắt theo hợp đồng của phương thức, lời gọi ném `InterruptedException` để bên gọi có thể hủy tác vụ hoặc chuyển yêu cầu hủy lên tầng ngoài.
+Khả năng này quan trọng trong ứng dụng có tác vụ nền, request có deadline hoặc quy trình cần hủy. Nếu một luồng phải chờ khóa quá lâu, cơ chế interrupt cho phép tầng điều phối yêu cầu luồng dừng chờ và xử lý việc hủy theo chính sách của ứng dụng.
 
-Khả năng này hỗ trợ hủy có hợp tác. Nó không cưỡng chế dừng luồng đang sở hữu khóa, không lấy khóa từ tay chủ hiện tại, và không tự hoàn tác công việc đã thực hiện.
+Sau bài học, bạn có thể:
 
-Bài dùng `ReentrantLock` hiện hành và ví dụ Java 17 trở lên. Giao diện `Lock` cho phép triển khai công bố các đặc điểm riêng về khả năng ngắt, nên khi dùng loại khóa khác cần đọc hợp đồng của chính triển khai đó.
+- Phân biệt `lock()`, `lockInterruptibly()` và `tryLock(timeout, unit)`.
+- Hiểu hành vi khi interrupt xảy ra trước hoặc trong lúc chờ lấy khóa.
+- Xử lý `InterruptedException` mà không vô tình làm mất tín hiệu hủy.
+- Chỉ gọi `unlock()` khi luồng thực sự đã lấy khóa.
+- Kết hợp interrupt với `Future.cancel(true)` và vòng đời tác vụ.
+- Phân biệt interrupt khi chờ lấy lock với interrupt khi chờ trên `Condition.await()`.
 
-## 2. Hợp đồng của ReentrantLock.lockInterruptibly
+## 2. Lock và khả năng chờ có thể bị ngắt
 
-```java
-public void lockInterruptibly() throws InterruptedException
-```
+`Lock` định nghĩa các cách lấy và nhả khóa tường minh:
 
-Có hai kết quả chính:
+| Phương thức | Hành vi |
+| --- | --- |
+| `lock()` | Chờ lấy khóa; không kết thúc việc chờ chỉ vì luồng bị interrupt. |
+| `lockInterruptibly()` | Chờ lấy khóa nhưng cho phép interrupt kết thúc việc chờ bằng `InterruptedException`. |
+| `tryLock()` | Thử lấy khóa ngay; trả `false` nếu chưa lấy được. |
+| `tryLock(timeout, unit)` | Chờ lấy khóa tối đa thời hạn chỉ định; có thể bị interrupt và trả `false` nếu hết thời gian. |
+| `unlock()` | Nhả một lần giữ khóa; chỉ chủ sở hữu khóa mới được gọi hợp lệ. |
 
-| Tình huống | Kết quả | Quyền sở hữu của lần gọi này |
-| --- | --- | --- |
-| Lấy được khóa và phương thức trả về bình thường | Tiếp tục vào khối xử lý | Đã lấy thành công, cần nhả tương ứng |
-| Bị ngắt theo hợp đồng trong quá trình lấy | Ném `InterruptedException` và xóa cờ ngắt | Lần gọi không tạo thêm quyền giữ khóa |
+`ReentrantLock` là implementation phổ biến của `Lock`:
 
-Nếu cờ ngắt của luồng đã được đặt trước khi gọi, `ReentrantLock.lockInterruptibly()` có thể ném ngay, kể cả khi khóa đang rảnh. Nếu khóa do luồng khác giữ, luồng có thể chờ cho đến khi lấy được hoặc bị ngắt.
+~~~java
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 
-`ReentrantLock` ưu tiên phản hồi ngắt tại điểm ngắt tường minh này so với một lần lấy bình thường hoặc tái nhập. Không suy rằng cùng luồng đã giữ khóa thì `lockInterruptibly` chắc chắn bỏ qua cờ ngắt và lấy thêm một mức.
+Lock lock = new ReentrantLock();
+~~~
 
-Chi tiết nằm trong [ReentrantLock.lockInterruptibly — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html#lockInterruptibly()).
+Khóa reentrant cho phép luồng đang sở hữu khóa lấy lại chính khóa đó. Mỗi lần lấy thành công làm tăng hold count; cần có số lần `unlock()` tương ứng để khóa thực sự được giải phóng.
 
-## 3. Mẫu đặt try/finally đúng quyền sở hữu
+## 3. Vì sao cần lockInterruptibly?
 
-Ở tầng cho phép chuyển ngoại lệ lên bên gọi, mẫu thông thường là:
+Giả sử luồng A đang giữ khóa để cập nhật một tài nguyên. Luồng B gọi `lock()` và phải chờ. Trong lúc đó, tầng điều phối quyết định hủy tác vụ của B.
 
-```java
-// Đoạn minh họa trong một lớp có trường lock.
-public void update() throws InterruptedException {
+Với `lock()`, interrupt không làm thao tác chờ khóa kết thúc; B vẫn đợi cho tới khi lấy được khóa. Nếu tác vụ đã bị hủy nhưng vẫn mắc kẹt trong lúc chờ, tài nguyên worker có thể bị giữ lâu và việc dừng tác vụ bị trì hoãn.
+
+Với `lockInterruptibly()`, B có thể nhận `InterruptedException` khi đang chờ. Luồng có thể thoát khỏi quy trình lấy khóa mà chưa sở hữu khóa, sau đó kết thúc tác vụ hoặc truyền tín hiệu hủy lên tầng gọi.
+
+~~~text
+Thread A                         Thread B
+   |                                |
+   | lock.lock()                    | lock.lockInterruptibly()
+   | lấy khóa                       | bắt đầu chờ
+   |                                |
+   |                         interrupt từ caller
+   |                                |
+   |                         InterruptedException
+   |                                |
+   |                         kết thúc việc chờ
+   |                                |
+   | unlock()                       |
+~~~
+
+Interrupt không tự nhả khóa mà luồng A đang giữ. Nó chỉ tác động tới luồng B đang chờ lấy khóa; quyền sở hữu khóa vẫn tuân theo quy tắc của `Lock`.
+
+## 4. Hành vi của lockInterruptibly
+
+Chữ ký:
+
+~~~java
+void lockInterruptibly() throws InterruptedException;
+~~~
+
+Các trường hợp cần hiểu:
+
+1. **Khóa đang rảnh:** luồng có thể lấy khóa và tiếp tục.
+2. **Khóa đang do luồng khác giữ:** luồng chờ; nếu bị interrupt trong lúc chờ, lời gọi ném `InterruptedException`.
+3. **Luồng đã có trạng thái interrupt khi bắt đầu lấy khóa:** thao tác lấy khóa interruptible có thể kết thúc ngay bằng `InterruptedException`; trạng thái interrupt được xóa khi exception được ném.
+4. **Lấy khóa thành công:** phương thức trả về bình thường; luồng phải nhả khóa đúng số lần trong `finally`.
+
+Với `ReentrantLock`, nếu khóa đang rảnh thì luồng có thể lấy khóa ngay cả khi có luồng khác đang chờ, bất kể fairness được bật hay không. Khi khóa đang bận, chính sách xếp hàng và fairness ảnh hưởng tới thứ tự các luồng chờ được phục vụ.
+
+Điểm quan trọng: `InterruptedException` làm trạng thái interrupt của luồng bị xóa. Nếu ứng dụng không xử lý hủy tại đây mà muốn tầng gọi tiếp tục nhìn thấy tín hiệu, phải khôi phục cờ interrupt bằng `Thread.currentThread().interrupt()`.
+
+## 5. Mẫu sử dụng an toàn: chỉ unlock khi đã acquire
+
+Ví dụ:
+
+~~~java
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+
+public class AccountService {
+    private final Lock lock = new ReentrantLock();
+    private int balance;
+
+    public void deposit(int amount) throws InterruptedException {
+        lock.lockInterruptibly();
+        try {
+            balance += amount;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public int getBalance() throws InterruptedException {
+        lock.lockInterruptibly();
+        try {
+            return balance;
+        } finally {
+            lock.unlock();
+        }
+    }
+}
+~~~
+
+Ở đây, nếu luồng bị interrupt trong lúc chờ, `lockInterruptibly()` ném exception trước khi vào khối `try`. Do đó, `finally` không gọi `unlock()` khi luồng chưa sở hữu khóa. Nếu lấy khóa thành công, mọi đường thoát khỏi phần tới hạn đều đi qua `finally` và nhả khóa.
+
+Đây là lý do nên đặt lời gọi `lockInterruptibly()` ngay trước `try` và chỉ gọi `unlock()` trong `finally` sau khi acquire thành công. Không viết mẫu sau:
+
+~~~java
+try {
+    lock.lockInterruptibly();
+    updateState();
+} finally {
+    lock.unlock(); // Sai nếu lockInterruptibly ném InterruptedException
+}
+~~~
+
+Nếu `lockInterruptibly()` ném exception, khối `finally` vẫn chạy dù khóa chưa được lấy; `unlock()` khi đó có thể ném `IllegalMonitorStateException`.
+
+## 6. Xử lý InterruptedException
+
+Có hai cách xử lý phổ biến, tùy trách nhiệm của phương thức.
+
+### 6.1. Truyền interrupt lên tầng gọi
+
+Nếu API của bạn có thể khai báo checked exception, hãy để `InterruptedException` được truyền lên:
+
+~~~java
+public void refresh() throws InterruptedException {
     lock.lockInterruptibly();
     try {
-        // Đọc/ghi dữ liệu được bảo vệ sau khi đã lấy khóa.
+        refreshInternalState();
     } finally {
         lock.unlock();
     }
 }
-```
+~~~
 
-`try/finally` để nhả khóa bắt đầu **sau** lời gọi lấy khóa thành công. Nếu `lockInterruptibly()` ném, luồng không vào khối ấy và không nhả một khóa mình chưa lấy.
+Caller quyết định dừng, thử lại hoặc khôi phục interrupt. Cách này giữ nguyên ý nghĩa của tín hiệu hủy và tránh che giấu việc luồng không thể tiếp tục.
 
-Đoạn sau dễ gây lỗi:
+### 6.2. Khôi phục cờ interrupt rồi kết thúc
 
-```java
-// Đoạn minh họa sai: unlock chạy cả khi lấy khóa bị ngắt.
-try {
-    lock.lockInterruptibly();
-    // Xử lý...
-} finally {
-    lock.unlock();
-}
-```
+Nếu chữ ký phương thức không thể khai báo `InterruptedException`, bắt exception, khôi phục trạng thái interrupt và kết thúc hoặc chuyển trạng thái hủy:
 
-Nếu luồng không hề sở hữu khóa, `unlock()` trong `finally` có thể ném `IllegalMonitorStateException`, che mất thông tin ngắt ban đầu. Nếu luồng đã giữ khóa từ một tầng gọi ngoài nhưng lần lấy thêm bị ngắt, lệnh nhả không tương ứng này còn có thể làm giảm nhầm mức giữ của tầng ngoài.
-
-Cũng cần giữ mọi thao tác có thể ném ngoại lệ sau khi lấy khóa trong vùng được `finally` bảo vệ, không chèn việc khởi tạo phức tạp giữa lần lấy thành công và `try`.
-
-## 4. Ngắt luồng là một yêu cầu hợp tác
-
-`worker.interrupt()` gửi yêu cầu ngắt tới worker. Nó không có nghĩa là “giết worker ngay tại câu lệnh này”. Tác dụng cụ thể phụ thuộc worker đang làm gì và các API đang dùng phản hồi ngắt ra sao.
-
-`Thread.currentThread().isInterrupted()` đọc trạng thái mà không xóa. `Thread.interrupted()` là phương thức tĩnh kiểm tra và xóa cờ của luồng hiện tại. Không nhầm hai cách này khi chẩn đoán vì một lần đọc có xóa có thể làm thay đổi hành vi của lời gọi chờ phía sau. Xem [Thread — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html#interrupt()).
-
-Khi `lockInterruptibly()` ném `InterruptedException`, cờ ngắt đã bị xóa theo hợp đồng. Chính sách xử lý thường thuộc một trong hai trường hợp:
-
-- **Chuyển yêu cầu lên:** để phương thức khai báo `throws InterruptedException`; tầng gọi quyết định vòng đời và hủy.
-- **Kết thúc tại ranh giới tác vụ:** nếu đang ở `Runnable` không chuyển ngoại lệ kiểm tra được lên, thường khôi phục cờ bằng `Thread.currentThread().interrupt()` rồi kết thúc tác vụ.
-
-Không khôi phục cờ rồi quay ngay vào một vòng lặp gọi `lockInterruptibly` vô hạn: cờ đang đặt có thể khiến mỗi lần gọi tiếp theo lập tức ném, tạo vòng lặp lỗi. Cũng không nuốt ngoại lệ rồi tiếp tục xử lý như thể đã có khóa.
-
-Một tầng thực sự sở hữu chính sách ngắt có thể xử lý yêu cầu khác theo thiết kế, nhưng phải thể hiện rõ việc hủy đã được giải quyết ở đâu. Không xóa/ngó lơ cờ chỉ để mã chạy tiếp mà mất thông báo từ bên gọi.
-
-## 5. Chương trình chạy đầy đủ
-
-Main giữ khóa, mở một worker chuẩn bị lấy khóa có thể ngắt, rồi gửi yêu cầu ngắt. Main vẫn giữ khóa cho đến khi worker đã kết thúc, nên worker không thể vô tình đi vào đoạn tới hạn do main vừa nhả.
-
-Lưu vào `InterruptibleLockDemo.java`:
-
-```java
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.locks.ReentrantLock;
-
-public class InterruptibleLockDemo {
-    private static void check(boolean condition) {
-        if (!condition) {
-            throw new AssertionError("Unexpected lock result");
-        }
+~~~java
+public boolean tryRefresh() {
+    try {
+        lock.lockInterruptibly();
+    } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return false;
     }
 
-    public static void main(String[] args) throws InterruptedException {
-        ReentrantLock lock = new ReentrantLock();
-        CountDownLatch attempting = new CountDownLatch(1);
-        AtomicBoolean entered = new AtomicBoolean(false);
-        AtomicBoolean caught = new AtomicBoolean(false);
-        AtomicBoolean flagInCatch = new AtomicBoolean(true);
-        AtomicBoolean restored = new AtomicBoolean(false);
+    try {
+        refreshInternalState();
+        return true;
+    } finally {
+        lock.unlock();
+    }
+}
+~~~
 
-        Thread worker = new Thread(() -> {
-            try {
-                attempting.countDown();
-                lock.lockInterruptibly();
-                try {
-                    entered.set(true);
-                } finally {
-                    lock.unlock();
-                }
-            } catch (InterruptedException e) {
-                caught.set(true);
-                flagInCatch.set(Thread.currentThread().isInterrupted());
-                Thread.currentThread().interrupt();
-                restored.set(Thread.currentThread().isInterrupted());
-            }
-        }, "worker");
+Không tiếp tục chạy công việc như thể không có interrupt sau khi đã bắt và bỏ qua exception. Làm vậy sẽ xóa tín hiệu mà tầng gọi hoặc framework có thể cần để kết thúc tác vụ.
+
+### 6.3. Không dùng cờ interrupt thay cho quyền sở hữu khóa
+
+`Thread.currentThread().isInterrupted()` chỉ cho biết trạng thái interrupt. Nó không chứng minh luồng đang sở hữu khóa. Chỉ cấu trúc điều khiển sau một lần lấy khóa thành công mới quyết định có được gọi `unlock()` hay không.
+
+## 7. So sánh lock, lockInterruptibly và tryLock
+
+| Tiêu chí | `lock()` | `lockInterruptibly()` | `tryLock(timeout, unit)` |
+| --- | --- | --- | --- |
+| Chờ nếu khóa bận | Có, không giới hạn thời gian. | Có, cho tới khi lấy được hoặc bị interrupt. | Có, tối đa thời hạn. |
+| Phản ứng với interrupt trong lúc chờ | Không hủy thao tác chờ; cờ interrupt được giữ. | Ném `InterruptedException` và xóa cờ interrupt. | Ném `InterruptedException` và xóa cờ interrupt. |
+| Có thể không lấy được khóa | Chỉ khi luồng không tiếp tục hoặc quá trình bị dừng ngoài cơ chế này. | Khi bị interrupt trước khi acquire. | Khi timeout hết hạn, trả `false`. |
+| Giá trị trả về | Không có. | Không có. | `boolean`. |
+| Phù hợp | Đoạn tới hạn phải chờ cho tới khi có khóa. | Tác vụ có thể bị hủy khi đang chờ khóa. | Cần deadline chờ khóa và nhánh xử lý khi không lấy được. |
+
+Ví dụ dùng timeout:
+
+~~~java
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Lock;
+
+boolean acquired = false;
+try {
+    acquired = lock.tryLock(500, TimeUnit.MILLISECONDS);
+    if (!acquired) {
+        return;
+    }
+    updateState();
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+    return;
+} finally {
+    if (acquired) {
+        lock.unlock();
+    }
+}
+~~~
+
+`tryLock(timeout, unit)` hữu ích khi không thể chờ vô hạn. Nếu timeout, caller có thể trả lỗi bận, đưa tác vụ vào hàng đợi khác hoặc thử lại theo chính sách. Không nên tự động retry vòng lặp liên tục mà không có backoff vì điều đó có thể làm tăng tranh chấp khóa.
+
+Lưu ý có một overload `tryLock()` không tham số. Với `ReentrantLock` công bằng, overload không tham số có thể lấy khóa ngay cả khi có luồng khác đang chờ; overload có timeout tuân theo chính sách fairness của khóa.
+
+## 8. Kết hợp interrupt với Future.cancel(true)
+
+Một use case thực tế là tác vụ được gửi vào `ExecutorService` rồi caller hủy nó:
+
+~~~java
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
+
+final class LockedTask implements Callable<String> {
+    private final Lock lock;
+    private final CountDownLatch enteringAcquire;
+
+    LockedTask(Lock lock, CountDownLatch enteringAcquire) {
+        this.lock = lock;
+        this.enteringAcquire = enteringAcquire;
+    }
+
+    public String call() throws Exception {
+        enteringAcquire.countDown();
+        lock.lockInterruptibly();
+        try {
+            return "Đã lấy khóa và xử lý";
+        } finally {
+            lock.unlock();
+        }
+    }
+}
+
+public class CancelWhileWaitingDemo {
+    public static void main(String[] args) throws Exception {
+        final Lock lock = new ReentrantLock();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch enteringAcquire = new CountDownLatch(1);
 
         lock.lock();
         try {
-            worker.start();
-            attempting.await();
-            worker.interrupt();
-            worker.join();
+            Future<String> future = executor.submit(
+                    new LockedTask(lock, enteringAcquire));
 
-            check(caught.get());
-            check(!entered.get());
-            check(!flagInCatch.get());
-            check(restored.get());
-            check(lock.isHeldByCurrentThread());
-
-            System.out.println("InterruptedException caught: " + caught.get());
-            System.out.println("worker entered critical section: " + entered.get());
-            System.out.println("flag inside catch: " + flagInCatch.get());
-            System.out.println("flag after restore: " + restored.get());
-            System.out.println("main still owns lock: "
-                    + lock.isHeldByCurrentThread());
+            // Chờ worker đi tới ngay trước thao tác lấy khóa.
+            enteringAcquire.await();
+            // Interrupt có thể đến ngay trước hoặc trong lúc chờ lấy khóa.
+            future.cancel(true);
         } finally {
             lock.unlock();
-        }
-
-        Thread.currentThread().interrupt();
-        try {
-            lock.lockInterruptibly();
-            try {
-                throw new AssertionError("Pre-interrupted call must fail");
-            } finally {
-                lock.unlock();
-            }
-        } catch (InterruptedException expected) {
-            System.out.println("pre-interrupted free lock: InterruptedException");
-            check(!Thread.currentThread().isInterrupted());
-        }
-
-        lock.lockInterruptibly();
-        try {
-            System.out.println("normal acquisition: "
-                    + lock.isHeldByCurrentThread());
-        } finally {
-            lock.unlock();
+            executor.shutdown();
         }
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+Trong ví dụ, main thread giữ khóa. `CountDownLatch` bảo đảm caller chỉ gửi yêu cầu hủy sau khi worker đã đi tới ngay trước thao tác lấy khóa. Tùy lịch chạy, interrupt có thể đến ngay trước khi `lockInterruptibly()` bắt đầu hoặc trong lúc lời gọi đang chờ; cả hai trường hợp đều làm thao tác acquire interruptible kết thúc bằng `InterruptedException`. Worker không lấy được khóa nên không gọi `unlock()`.
 
-```shell
-javac --release 17 InterruptibleLockDemo.java
-java InterruptibleLockDemo
-```
+`cancel(true)` là yêu cầu hủy, không phải cưỡng chế dừng thread. Nếu task đã lấy khóa và đang chạy phần tới hạn, nó phải kiểm tra/đáp ứng interrupt ở những điểm có thể hủy an toàn. Không nên để task tiếp tục ghi dở dữ liệu rồi thoát mà không khôi phục bất biến nghiệp vụ.
 
-Stdout:
+Trong ứng dụng thực tế, tránh giữ khóa trong luồng điều phối lâu hơn cần thiết. Ví dụ trên giữ khóa có chủ ý để minh họa worker bị hủy trong lúc chờ.
 
-```text
-InterruptedException caught: true
-worker entered critical section: false
-flag inside catch: false
-flag after restore: true
-main still owns lock: true
-pre-interrupted free lock: InterruptedException
-normal acquisition: true
-```
+## 9. Fairness và thứ tự chờ
 
-`attempting` chỉ xác nhận worker đã đi tới ngay trước lần gọi; nó không khẳng định worker đã nằm chờ bên trong khóa. Ngắt có thể tới trước lúc worker gọi `lockInterruptibly` hoặc trong lúc nó chờ. Cả hai trường hợp đều được hợp đồng hỗ trợ và cho cùng kết quả ở đây, vì main chưa nhả khóa.
+`ReentrantLock` hỗ trợ lựa chọn fairness:
 
-`worker.join()` giúp main đợi worker kết thúc rồi mới đọc các biến kiểm tra. Main giữ khóa trong đoạn đợi này là lựa chọn riêng của ví dụ để cố định kết quả: worker phải phản hồi ngắt và không cần lấy khóa để kết thúc. Không áp dụng cách đợi này cho một tác vụ có đường dọn dẹp bắt buộc phải lấy chính khóa main đang giữ.
+~~~java
+Lock fairLock = new ReentrantLock(true);
+Lock nonFairLock = new ReentrantLock(false);
+~~~
 
-Phần thứ hai chủ động đặt cờ ngắt cho main khi khóa đã rảnh. Lời gọi vẫn ném trước khi lấy được; `catch` xác nhận cờ đã được xóa. Trong đoạn minh họa kiểm tra có kiểm soát này, main chủ động tiêu thụ yêu cầu do chính nó tạo để tiếp tục thử lần lấy bình thường. Đây không phải mẫu nuốt yêu cầu hủy từ một bên gọi thật.
+- Khóa không công bằng có thể cho luồng mới lấy khóa trước luồng đã chờ, thường tối ưu thông lượng.
+- Khóa công bằng ưu tiên luồng chờ lâu hơn theo thứ tự hàng đợi, giúp giảm nguy cơ một số luồng bị bỏ đói.
+- Fairness không bảo đảm thứ tự chạy tuyệt đối của ứng dụng hoặc công bằng của bộ lập lịch hệ điều hành.
+- Nếu khóa đang rảnh, `lockInterruptibly()` có thể lấy ngay dù fairness được bật.
 
-Lần lấy cuối trả về bình thường, nên khối `finally` của nó nhả khóa đúng một lần.
+Không bật fairness chỉ vì muốn kết quả log theo thứ tự. Fairness là chính sách phục vụ luồng đang chờ lấy khóa; nó không thay thế thứ tự nghiệp vụ hay một hàng đợi FIFO ở cấp ứng dụng.
 
-## 6. So sánh với các cách lấy khóa khác
+## 10. Phân biệt interrupt khi lấy Lock và khi chờ Condition
 
-| Cách lấy | Có thể chờ khóa? | Cách phản hồi ngắt lúc lấy với ReentrantLock | Khi chưa được khóa |
-| --- | --- | --- | --- |
-| `lock()` | Có, không có thời hạn của lời gọi | Không dùng `InterruptedException` để từ bỏ chờ | Tiếp tục chờ |
-| `lockInterruptibly()` | Có, không có thời hạn của lời gọi | Có thể ném `InterruptedException` | Chờ hoặc phản hồi ngắt |
-| `tryLock()` | Không đợi khóa rảnh | Không phải điểm ngắt như dạng có ngắt | Trả `false` nếu chưa lấy được |
-| `tryLock(timeout, unit)` | Có giới hạn | Có thể ném `InterruptedException` | Hết thời gian thì trả `false` |
+`Condition` gắn với một `Lock` và cho phép luồng chờ một điều kiện logic. Hai thao tác có thể bị interrupt nhưng có ngữ nghĩa khác nhau:
 
-Chờ vào một khối `synchronized` không cung cấp API tương đương trực tiếp để ngắt việc lấy monitor bằng `InterruptedException`. Điều đó khác với `Object.wait()` khi luồng đã vào monitor và tạm nhả để chờ điều kiện; không đánh đồng hai loại chờ.
+| Thao tác | Điều kiện trước khi gọi | Khi bị interrupt |
+| --- | --- | --- |
+| `lockInterruptibly()` | Luồng chưa sở hữu khóa và đang cần lấy khóa. | Kết thúc việc chờ lấy khóa bằng `InterruptedException`; luồng chưa acquire khóa. |
+| `Condition.await()` | Luồng phải đang sở hữu lock liên kết. | Nhả lock khi bắt đầu chờ; khi interrupt, phải lấy lại lock trước khi ném `InterruptedException`. |
 
-Chọn `lockInterruptibly` khi thao tác có thể chờ không giới hạn về thời gian nhưng phải tuân theo yêu cầu hủy. Chọn timed `tryLock` nếu còn cần giới hạn thời gian lấy. Với timed `tryLock`, cũng chỉ nhả khi kết quả là `true`.
+Ví dụ chờ điều kiện:
 
-Các khả năng và nghĩa vụ triển khai của giao diện được trình bày trong [Lock — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/Lock.html#lockInterruptibly()).
+~~~java
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 
-## 7. Sau khi đã lấy khóa, khả năng ngắt vẫn phụ thuộc đoạn xử lý
+final Lock lock = new ReentrantLock();
+final Condition changed = lock.newCondition();
+boolean ready;
 
-Ngay sau khi `lockInterruptibly()` trả về, một luồng khác vẫn có thể gửi ngắt. Phương thức lấy khóa không biến mọi câu lệnh phía sau thành một điểm hủy tự động.
-
-Nếu đoạn tới hạn chỉ tính toán CPU dài mà không kiểm tra ngắt, nó vẫn có thể tiếp tục chạy. Nếu gọi API khác phản hồi ngắt, API đó có thể ném và luồng phải dọn dẹp theo hợp đồng tương ứng. Trong cả hai trường hợp, `finally` vẫn là nơi bảo đảm nhả quyền giữ khóa đã lấy.
-
-Yêu cầu hủy không tự hoàn tác thay đổi dữ liệu đã làm trước đó. Nếu cập nhật nhiều trường, cần giữ bất biến dữ liệu ngay cả khi thoát do ngắt hoặc ngoại lệ: có thể tính trước rồi công bố, dùng bước hoàn tác rõ ràng, hoặc thiết kế điểm hủy nằm giữa các thao tác hoàn chỉnh.
-
-## 8. Khi có nhiều khóa hoặc nhiều tài nguyên
-
-Giả sử tác vụ đã giữ khóa A rồi chờ khóa B bằng `lockInterruptibly()`. Nếu việc chờ B bị ngắt, chỉ lần lấy B thất bại; A vẫn thuộc tác vụ. Khối quản lý A phải nhả A trong đường thoát.
-
-```java
-// Đoạn minh họa trong phương thức throws InterruptedException.
-first.lockInterruptibly();
-try {
-    second.lockInterruptibly();
+public void awaitReady() throws InterruptedException {
+    lock.lockInterruptibly();
     try {
-        // Thao tác cần cả hai khóa.
+        while (!ready) {
+            changed.await();
+        }
+        useReadyResource();
     } finally {
-        second.unlock();
+        lock.unlock();
     }
-} finally {
-    first.unlock();
 }
-```
 
-Nếu bị ngắt khi lấy `second`, khối nhả `second` chưa được vào, còn `finally` ngoài vẫn nhả `first`. Mẫu này không tự ngăn vòng chờ giữa hai luồng lấy khóa theo thứ tự ngược nhau; cần thứ tự lấy thống nhất hoặc thiết kế tránh deadlock. Khả năng ngắt chỉ giúp một tác vụ có đường từ bỏ khi nhận yêu cầu, không thay thế thiết kế tránh chu trình.
+public void markReady() {
+    lock.lock();
+    try {
+        ready = true;
+        changed.signalAll();
+    } finally {
+        lock.unlock();
+    }
+}
+~~~
 
-Nguyên tắc tương tự áp dụng cho tệp, kết nối hoặc tài nguyên khác đã nhận trước khi chờ khóa: hủy chờ không tự giải phóng tất cả tài nguyên của tác vụ.
+`await()` phải được gọi khi đang giữ lock tương ứng. Nó nhả khóa trong lúc chờ và reacquire trước khi trả về hoặc ném exception. Dùng vòng `while` để kiểm tra lại điều kiện sau khi thức dậy, vì Condition cho phép spurious wakeup và tín hiệu có thể dành cho một luồng khác.
 
-## 9. Những lỗi thường gặp
+Nếu interrupt xảy ra khi `await()` đang chờ, phương thức ném `InterruptedException` sau khi đã reacquire lock. Do đó, khối `finally` vẫn cần gọi `unlock()`. Điều này khác với `lockInterruptibly()` ném exception trước khi acquire, khi đó không được gọi `unlock()`.
 
-- Dùng `lock()` nhưng kỳ vọng `interrupt()` chắc chắn làm luồng bỏ chờ.
-- Đặt `unlock()` trong `finally` bao cả lần lấy chưa thành công.
-- Nhận `InterruptedException` rồi vẫn đi vào đoạn xử lý cần khóa.
-- Khôi phục cờ nhưng thử lấy lại vô hạn, khiến tác vụ không thực sự kết thúc.
-- Giữ khóa A khi chờ tác vụ khác hoàn tất, trong khi tác vụ ấy cần A để dọn dẹp.
-- Cho rằng khóa rảnh hoặc đang do cùng luồng giữ thì `lockInterruptibly()` không thể ném vì cờ ngắt có sẵn.
-- Coi yêu cầu ngắt là bảo đảm mọi thay đổi nghiệp vụ trước đó đã được hoàn tác.
+## 11. Memory visibility và phạm vi đoạn tới hạn
 
-## 10. Tự kiểm tra
+Một lần unlock trên một đối tượng `Lock` xảy ra-before một lần lock thành công tiếp theo trên cùng đối tượng khóa. Điều này giúp công bố các thay đổi được thực hiện trong đoạn tới hạn cho luồng lấy khóa sau đó.
 
-1. Luồng bị ngắt trước khi gọi `lockInterruptibly` trên khóa rảnh có thể nhận ngoại lệ không? Có, với `ReentrantLock`.
-2. Lời gọi lấy khóa ném `InterruptedException`; có nhả thêm khóa cho lần gọi thất bại đó không? Không.
-3. Sau khi ngoại lệ được ném, cờ ngắt còn `true` mặc định không? Không; hợp đồng xóa cờ, tầng xử lý quyết định chuyển/khôi phục đúng chính sách.
-4. `interrupt()` có nhả khóa do luồng khác đang giữ không? Không.
-5. Lấy khóa thành công có làm mọi đoạn tính toán phía sau tự bị hủy khi ngắt không? Không; đoạn xử lý phải hợp tác.
-6. Tác vụ đang giữ khóa A rồi bị ngắt khi lấy B có mất quyền giữ A không? Không; cần nhả A trên đường thoát tương ứng.
+Ví dụ:
+
+~~~java
+private final Lock lock = new ReentrantLock();
+private int state;
+
+public void update() {
+    lock.lock();
+    try {
+        state = 42;
+    } finally {
+        lock.unlock();
+    }
+}
+
+public int read() {
+    lock.lock();
+    try {
+        return state;
+    } finally {
+        lock.unlock();
+    }
+}
+~~~
+
+Khi mọi truy cập tới `state` đều tuân theo cùng một khóa, việc đọc có thể nhìn thấy cập nhật được công bố bởi lần unlock trước. Nếu một đường truy cập đọc hoặc ghi `state` không lấy cùng khóa, bảo đảm này không tự áp dụng cho đường đó.
+
+Không giữ khóa lâu hơn phạm vi cần thiết. Tránh gọi dịch vụ mạng, chờ I/O hoặc thực thi callback không kiểm soát bên trong đoạn tới hạn; thời gian giữ khóa dài làm tăng độ trễ và tranh chấp cho các luồng khác.
+
+## 12. Những lỗi thường gặp
+
+| Giả định sai | Thực tế |
+| --- | --- |
+| `lock()` tự kết thúc chờ khi thread bị interrupt. | `lock()` không interruptible; dùng `lockInterruptibly()` hoặc `tryLock(timeout, unit)` khi cần hủy việc chờ. |
+| Bắt `InterruptedException` rồi bỏ qua là an toàn. | Exception xóa cờ interrupt; cần truyền tiếp, khôi phục cờ hoặc kết thúc theo chính sách hủy. |
+| Có thể gọi `unlock()` trong mọi khối finally. | Chỉ được unlock nếu lần lấy khóa đã thành công và luồng đang sở hữu khóa. |
+| `cancel(true)` cưỡng chế dừng tác vụ. | Nó yêu cầu interrupt; task và các API đang chặn phải hợp tác. |
+| `lockInterruptibly()` và `Condition.await()` có cùng trạng thái khóa khi ném exception. | Khi lockInterruptibly ném trước acquire, luồng không sở hữu lock; await reacquire lock trước khi ném. |
+| Fair lock bảo đảm thread chạy theo thứ tự tuyệt đối. | Nó ưu tiên hàng đợi chờ khóa, không điều khiển toàn bộ lịch chạy của hệ thống. |
+| Lock tự bảo vệ mọi truy cập vào dữ liệu. | Chỉ các đường truy cập cùng tuân theo giao thức khóa mới được bảo vệ. |
+
+## 13. Bài tập tự kiểm tra
+
+**Câu 1.** Khi luồng B đang chờ khóa bằng `lockInterruptibly()` và nhận interrupt, chuyện gì xảy ra?
+
+**Đáp án:** Lời gọi ném `InterruptedException` và kết thúc việc chờ; B chưa sở hữu khóa. Trạng thái interrupt được xóa khi exception được ném.
+
+**Câu 2.** `lock()` có ném `InterruptedException` khi luồng đang chờ bị interrupt không?
+
+**Đáp án:** Không. `lock()` không hỗ trợ hủy việc chờ bằng interrupt; cờ interrupt được giữ trong khi luồng tiếp tục chờ lấy khóa.
+
+**Câu 3.** Vì sao cần gọi `unlock()` trong `finally` sau khi lấy khóa thành công?
+
+**Đáp án:** Để nhả khóa trên mọi đường thoát, kể cả khi phần tới hạn ném exception hoặc return sớm.
+
+**Câu 4.** Nếu `lockInterruptibly()` ném exception trước khi lấy khóa, có được gọi `unlock()` không?
+
+**Đáp án:** Không. Luồng chưa sở hữu khóa; gọi unlock có thể ném `IllegalMonitorStateException`.
+
+**Câu 5.** `tryLock(1, TimeUnit.SECONDS)` trả `false` nghĩa là gì?
+
+**Đáp án:** Hết thời hạn chờ mà luồng chưa lấy được khóa. Caller cần xử lý nhánh không acquire.
+
+**Câu 6.** `Condition.await()` bị interrupt thì luồng có sở hữu lock khi exception được ném không?
+
+**Đáp án:** Có. Await nhả lock trong lúc chờ nhưng reacquire lock trước khi ném `InterruptedException`.
+
+**Câu 7.** `Future.cancel(true)` có đảm bảo một task đang thực thi dừng ngay không?
+
+**Đáp án:** Không. Nó yêu cầu interrupt; task cần đáp ứng tín hiệu tại điểm hủy an toàn và không bỏ qua interrupt.
+
+## Ghi nhớ
+
+`lockInterruptibly()` cho phép luồng kết thúc việc chờ lấy khóa khi nhận interrupt, phù hợp với tác vụ có thể bị hủy hoặc có deadline. `lock()` không interruptible; `tryLock(timeout, unit)` bổ sung giới hạn thời gian chờ. Nếu `lockInterruptibly()` ném `InterruptedException`, luồng chưa sở hữu khóa và không được gọi `unlock()`; nếu bắt exception mà không truyền tiếp, hãy khôi phục cờ interrupt hoặc kết thúc theo chính sách hủy. Sau khi acquire thành công, luôn unlock trong `finally`. Phân biệt điều này với `Condition.await()`: await nhả lock khi chờ nhưng reacquire trước khi trả về hoặc ném exception.
+
+### Tài liệu tham khảo
+
+- [Java SE API — `Lock`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/Lock.html): hợp đồng lock, lockInterruptibly, tryLock và memory synchronization effects.
+- [Java SE API — `ReentrantLock`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): hành vi interruptible acquisition, reentrancy và fairness.
+- [Java SE API — `Condition`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/Condition.html): await, signal và hành vi interrupt khi chờ điều kiện.
+- [Java SE API — `Future`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html): yêu cầu hủy tác vụ và interrupt.
+- [Java SE API — `Thread`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html): trạng thái interrupt và phương thức kiểm tra/đặt lại cờ interrupt.

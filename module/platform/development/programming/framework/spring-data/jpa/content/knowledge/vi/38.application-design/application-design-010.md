@@ -137,7 +137,7 @@ Fragment giúp chia phần triển khai theo nhóm trách nhiệm nhưng API bê
 
 ## 4. Generic CRUD: khi nào hữu ích, khi nào nguy hiểm?
 
-Generic repository hoặc generic service thường được tạo để tránh lặp code. Ví dụ một BasicRepository<T, ID> hoặc BaseService<T, ID> cung cấp các thao tác lưu, tìm theo ID, truy vấn toàn bộ và xóa theo ID cho mọi entity.
+Generic repository hoặc generic service thường được tạo để tránh lặp code. Ví dụ một `BasicRepository<T, ID>` hoặc `BaseService<T, ID>` cung cấp các thao tác lưu, tìm theo ID, truy vấn toàn bộ và xóa theo ID cho mọi entity.
 
 Tái sử dụng có ích khi hành vi thật sự giống nhau. Nhưng generic CRUD tùy tiện dễ bỏ qua sự khác nhau về vòng đời và quy tắc của từng aggregate.
 
@@ -367,7 +367,7 @@ Tên API nên phản ánh ý nghĩa. Ví dụ findByOrderNumber() mô tả truy 
 
 ## 10. Các anti-pattern thường gặp
 
-**Một GenericService<T, ID> cho toàn bộ nghiệp vụ.** Lớp chung có nhiều điều kiện theo loại entity và không thể thể hiện invariant. Hãy tái sử dụng phần kỹ thuật nhỏ, giữ hành vi nghiệp vụ ở service và domain model cụ thể.
+**Một `GenericService<T, ID>` cho toàn bộ nghiệp vụ.** Lớp chung có nhiều điều kiện theo loại entity và không thể thể hiện invariant. Hãy tái sử dụng phần kỹ thuật nhỏ, giữ hành vi nghiệp vụ ở service và domain model cụ thể.
 
 **Một repository cho mọi bảng.** Repository tổng quát làm mất ranh giới aggregate, khuyến khích cập nhật entity con trực tiếp và khó bảo vệ quy tắc miền.
 

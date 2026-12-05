@@ -155,7 +155,7 @@ public enum CustomerStatus {
 }
 ~~~
 
-The later Q-type examples also use two related entity types. Their property declarations are part of the same model: Address exposes city and countryCode; Order exposes status and its customer association. Keep each public type in its own Java source file.
+Các ví dụ Q-type phía sau cũng dùng thêm hai entity liên quan nằm trong cùng mô hình: `Address` khai báo `city` và `countryCode`; `Order` khai báo `status` và quan hệ `customer`. Mỗi public class/enum được đặt trong một file Java riêng.
 
 ~~~java
 @Entity
@@ -206,11 +206,11 @@ public enum OrderStatus {
 
 Sau khi annotation processing chạy, Querydsl sinh lớp QCustomer có các path tương ứng:
 
-- id là NumberPath<Long>.
-- name và email là StringPath.
-- age là NumberPath<Integer>.
-- enabled là BooleanPath.
-- status là EnumPath<CustomerStatus>.
+- `id` là `NumberPath<Long>`.
+- `name` và `email` là `StringPath`.
+- `age` là `NumberPath<Integer>`.
+- `enabled` là `BooleanPath`.
+- `status` là `EnumPath<CustomerStatus>`.
 
 Tên và chi tiết code sinh ra do processor quản lý. Không tự viết hoặc chỉnh sửa QCustomer bằng tay. Nếu entity thay đổi, chạy compile để sinh lại Q-type.
 
@@ -617,10 +617,10 @@ Các method thường dùng:
 
 | Method | Kết quả |
 |---|---|
-| findOne(predicate) | Optional<T> |
-| findAll(predicate) | Iterable<T> |
-| findAll(predicate, sort) | Iterable<T> |
-| findAll(predicate, pageable) | Page<T> |
+| `findOne(predicate)` | `Optional<T>` |
+| `findAll(predicate)` | `Iterable<T>` |
+| `findAll(predicate, sort)` | `Iterable<T>` |
+| `findAll(predicate, pageable)` | `Page<T>` |
 | count(predicate) | long |
 | exists(predicate) | boolean |
 

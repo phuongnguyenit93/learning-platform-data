@@ -1,450 +1,702 @@
 # Chi phí bằng số trạng thái nhân chi phí chuyển trong đúng điều kiện
 
-Quy hoạch động giải một bài toán bằng cách chia nó thành các trạng thái con, tính mỗi trạng thái một lần rồi tái sử dụng kết quả. Khi phân tích thời gian, ta thường gặp công thức:
+Trong mô-đun COMPUTER_SCIENCE_ALGORITHM_ANALYSIS, ta phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Ta cũng xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào.
+
+Bài học này thuộc chương **Quy hoạch động**. Một cách ước lượng thường gặp là: thời gian của quy hoạch động bằng số trạng thái nhân chi phí chuyển trạng thái. Công thức này rất hữu ích, nhưng chỉ đúng khi ta đếm đúng số trạng thái được tính, mỗi trạng thái được xử lý một số lần bị chặn, và chi phí liệt kê cũng như đánh giá các chuyển trạng thái đã được tính đầy đủ.
+
+Công thức tổng quát hơn là:
 
 \[
-\text{Thời gian} \approx
-\text{số trạng thái}\times
-\text{chi phí xử lý mỗi trạng thái}
+T=\sum_{s\in\mathcal S_{\mathrm{computed}}} C(s)
 \]
 
-Công thức này rất hữu ích, nhưng chỉ đúng khi xác định chính xác trạng thái nào được tính, mỗi trạng thái được xử lý bao nhiêu lần và một lần chuyển trạng thái tốn bao nhiêu công việc. Nếu mỗi trạng thái có số lựa chọn khác nhau, hoặc mỗi lựa chọn cần một phép tính không hằng số, chỉ nhân số trạng thái với một con số chung có thể cho kết quả sai.
+Trong đó \(\mathcal S_{\mathrm{computed}}\) là tập trạng thái thực sự được tính và \(C(s)\) là tổng chi phí xử lý trạng thái s, bao gồm việc liệt kê các lựa chọn hoặc trạng thái tiền nhiệm, đọc giá trị đã lưu, tính ứng viên và ghi kết quả.
 
-Bài học này xây dựng cách đếm chi phí quy hoạch động từ tập trạng thái và các chuyển tiếp. Ta sẽ phân biệt số trạng thái có thể có với số trạng thái thực sự được xử lý, đếm chuyển tiếp theo từng trạng thái và tính riêng thời gian, bộ nhớ.
-
-## 1. Trạng thái, chuyển trạng thái và thứ tự tính
-
-Một lời giải quy hoạch động cần xác định ba thành phần:
-
-- **Trạng thái:** mô tả đầy đủ phần bài toán mà kết quả phụ thuộc vào. Có thể là một chỉ số, một cặp chỉ số, một tập con hoặc một tổ hợp nhiều tham số.
-- **Chuyển trạng thái:** công thức tính giá trị của một trạng thái từ các trạng thái nhỏ hơn hoặc đã biết.
-- **Trường hợp cơ sở:** những trạng thái có thể trả lời trực tiếp mà không cần giải tiếp trạng thái con.
-
-Ví dụ, với dãy Fibonacci:
+Nếu mọi trạng thái có chi phí xử lý không vượt quá C và có S trạng thái được tính, ta có:
 
 \[
-F(0)=0,\qquad F(1)=1
+T=O(SC)
+\]
+
+Để kết luận \(\Theta(SC)\), còn cần chứng minh có đủ trạng thái và mỗi trạng thái thực sự tốn chi phí cùng bậc đó. Trong nhiều bài, chỉ có cận trên \(O(SC)\) là điều ta cần hoặc có thể chứng minh.
+
+## 1. Quy hoạch động gồm trạng thái và chuyển trạng thái
+
+Quy hoạch động giải bài toán bằng cách biểu diễn các bài toán con thành **trạng thái**. Mỗi trạng thái chứa đủ thông tin để xác định phần bài toán còn lại và kết quả cần lưu. Một **chuyển trạng thái** mô tả cách tính giá trị của trạng thái hiện tại từ một hoặc nhiều trạng thái khác.
+
+Ví dụ, với bài toán tìm số Fibonacci:
+
+\[
+F(0)=0,\quad F(1)=1
 \]
 
 \[
-F(n)=F(n-1)+F(n-2),\quad n\geq2
+F(i)=F(i-1)+F(i-2),\quad i\geq 2
 \]
 
-Trạng thái là chỉ số \(i\), giá trị của trạng thái là \(F(i)\), và trạng thái \(i\) có tối đa hai chuyển tiếp đến \(i-1\) và \(i-2\).
+Trạng thái là chỉ số i. Có n+1 trạng thái nếu tính từ 0 đến n. Mỗi trạng thái không phải cơ sở chỉ đọc hai trạng thái trước, thực hiện một phép cộng rồi lưu kết quả.
 
-Nếu dùng đệ quy có ghi nhớ, mỗi trạng thái \(i\) được tính lần đầu rồi lưu lại. Các lần gặp lại chỉ tra cứu kết quả. Để tính \(F(n)\), có \(n+1\) trạng thái từ 0 đến \(n\), mỗi trạng thái có tối đa hai chuyển tiếp. Nếu phép cộng và tra cứu có chi phí hằng số, thời gian là \(O(n)\).
-
-### 1.1. Đồ thị phụ thuộc của quy hoạch động
-
-Có thể biểu diễn bài toán quy hoạch động bằng một đồ thị có hướng:
-
-- Mỗi đỉnh là một trạng thái.
-- Cạnh từ trạng thái \(s\) đến trạng thái \(t\) thể hiện việc tính \(s\) cần kết quả của \(t\).
-- Các trạng thái cơ sở không cần cạnh đi ra đến trạng thái nhỏ hơn.
-- Thứ tự tính phải bảo đảm các trạng thái phụ thuộc đã có kết quả trước khi được dùng.
-
-Trong nhiều bài toán, đồ thị phụ thuộc là một DAG (đồ thị có hướng không chu trình). Khi đó, ta có thể tính theo thứ tự tô-pô, hoặc theo một thứ tự chỉ số phù hợp như tăng dần \(i\), tăng dần \(j\).
-
-Đệ quy có ghi nhớ thường duyệt các trạng thái có thể đi tới từ trạng thái ban đầu. Cách lập bảng từ dưới lên có thể duyệt toàn bộ miền chỉ số đã thiết kế, kể cả một số trạng thái không cần thiết cho truy vấn cụ thể.
-
-## 2. Đếm số trạng thái
-
-Gọi \(S\) là số trạng thái thực sự được xử lý trong một lần chạy. Đây là đại lượng đầu tiên cần xác định.
-
-### 2.1. Số trạng thái theo các chiều
-
-Nếu trạng thái có một chỉ số \(i\) từ 0 đến \(n\), số trạng thái tối đa là \(n+1=O(n)\).
-
-Nếu trạng thái có hai chỉ số \(i,j\), với:
+Nếu dùng bảng và tính mỗi trạng thái đúng một lần, thời gian là \(\Theta(n)\). Ta có thể diễn đạt bằng số trạng thái nhân số chuyển tối đa trên mỗi trạng thái:
 
 \[
-0\leq i\leq n,\qquad 0\leq j\leq m
+S=n+1,\qquad C=O(1)
 \]
-
-thì bảng có:
 
 \[
-(n+1)(m+1)=O(nm)
+T=O(SC)=O(n)
 \]
 
-trạng thái.
+### 1.1. Trạng thái không chỉ là một ô trong bảng
 
-Với trạng thái nhiều chiều, số ô của bảng thường là tích kích thước các chiều. Ví dụ, trạng thái \((i,j,k)\) có miền kích thước lần lượt \(n+1,m+1,p+1\), thì bảng đầy đủ có \(O(nmp)\) ô.
+Một trạng thái là một cấu hình thông tin của bài toán con. Nó có thể được biểu diễn bằng:
 
-Không nên chỉ đếm một chiều của trạng thái. Nếu bỏ sót một tham số trong khóa trạng thái, hai bài toán con khác nhau có thể bị gộp nhầm, làm sai kết quả và cả phép đếm độ phức tạp.
+- Một chỉ số, chẳng hạn \(dp[i]\).
+- Một cặp chỉ số, chẳng hạn \(dp[i][j]\).
+- Một bộ nhiều tham số, chẳng hạn \(dp[i][w][k]\).
+- Một đỉnh, tập con, mặt nạ bit hoặc cấu hình của hệ thống.
+- Một khóa phức hợp trong bảng băm hoặc từ điển.
 
-### 2.2. Trạng thái có thể có và trạng thái được xử lý
+Số biến dùng để mô tả trạng thái không tự quyết định số trạng thái. Nếu trạng thái có dạng \((i,j)\), với i có n giá trị và j có m giá trị, số tổ hợp tối đa là nm. Nếu trạng thái có ba thành phần với miền kích thước n, m và q, tích n m q là cận trên của số tổ hợp, nhưng có thể có nhiều tổ hợp không hợp lệ hoặc không thể đạt tới.
 
-Cần phân biệt:
+### 1.2. Chuyển trạng thái là công việc cần đếm
 
-- **Không gian trạng thái tiềm năng:** mọi trạng thái thuộc miền chỉ số hoặc miền giá trị đã định nghĩa.
-- **Trạng thái đạt tới:** các trạng thái có thể được truy cập từ trạng thái ban đầu thông qua các chuyển tiếp hợp lệ.
-- **Trạng thái được xử lý:** trạng thái mà chương trình thực sự tính hoặc duyệt.
+Một trạng thái có thể có một vài chuyển đơn giản, hoặc phải xét hàng nghìn lựa chọn.
 
-Với memoization, số trạng thái được xử lý thường bằng số trạng thái đạt tới, nếu mỗi trạng thái chỉ được tính khi cần. Với bảng bottom-up, chương trình có thể xử lý toàn bộ bảng, kể cả trạng thái không đạt tới từ trạng thái đích.
-
-Ví dụ, nếu một bài toán có bảng kích thước \(n\times m\) nhưng truy vấn chỉ cần một vùng tam giác của bảng, memoization có thể chỉ tính vùng đạt tới. Ngược lại, một vòng lặp lồng nhau đi qua mọi cặp \((i,j)\) sẽ xử lý đủ \(O(nm)\) ô.
-
-Vì vậy, khi báo cáo số trạng thái, hãy nói rõ đó là số ô của bảng hay số trạng thái thực tế được tính.
-
-## 3. Đếm số chuyển tiếp tại mỗi trạng thái
-
-Gọi \(d(s)\) là số chuyển tiếp hoặc lựa chọn được xét khi xử lý trạng thái \(s\). Tổng số chuyển tiếp được duyệt là:
+Ví dụ:
 
 \[
-E=\sum_{s\in\mathcal S_{\mathrm{processed}}}d(s)
+dp[i]=\min_{1\leq j\leq i}\{dp[i-j]+cost(j)\}
 \]
 
-Nếu mọi trạng thái có không quá \(D\) chuyển tiếp:
+Để tính dp[i], thuật toán xét i lựa chọn j. Nếu mỗi lựa chọn được xử lý trong \(O(1)\), chi phí trạng thái i là \(O(i)\), không phải \(O(1)\).
+
+Với i từ 1 đến n, tổng số lựa chọn là:
 
 \[
-d(s)\leq D
+1+2+\cdots+n=\Theta(n^2)
 \]
 
-thì:
+Có n trạng thái, nhưng không thể nói thời gian là \(O(n)\) chỉ vì mỗi trạng thái được tính một lần. Cần nhân số trạng thái với số chuyển được xét trên mỗi trạng thái, hoặc cộng trực tiếp số chuyển.
+
+## 2. Đếm số trạng thái S
+
+Bước đầu tiên là xác định tập trạng thái và số trạng thái thực sự được tính.
+
+Giả sử một trạng thái có dạng:
 
 \[
-E\leq SD
+dp[i_1,i_2,\ldots,i_d]
 \]
 
-Nếu mỗi chuyển tiếp được xử lý trong \(O(1)\), tổng thời gian cho phần chuyển trạng thái là \(O(SD)\).
-
-Khi \(D\) là hằng số, công thức rút gọn thành:
+và thành phần thứ j có \(r_j\) giá trị hợp lệ. Số tổ hợp tối đa là:
 
 \[
-O(S)
+S_{\max}=\prod_{j=1}^{d}r_j
 \]
 
-Đây là cơ sở của quy tắc quen thuộc “số trạng thái nhân số chuyển tiếp tối đa”. Tuy nhiên, nếu \(D\) phụ thuộc vào kích thước đầu vào, phải giữ \(D\) trong biểu thức. Nếu số chuyển tiếp thay đổi đáng kể giữa các trạng thái, có thể tính trực tiếp tổng \(E\) để có cận chặt hơn.
+Đây là cận trên nếu ta duyệt toàn bộ bảng. Số trạng thái hợp lệ hoặc đạt tới có thể nhỏ hơn.
 
-### 3.1. Chi phí của một chuyển tiếp không phải lúc nào cũng hằng số
+### 2.1. Ví dụ một chiều
 
-Một chuyển tiếp có thể cần:
-
-- Tra cứu một giá trị đã lưu.
-- Cộng hoặc so sánh một số cố định giá trị.
-- Quét một danh sách ứng viên.
-- Sao chép một chuỗi hoặc một tập hợp.
-- Tính một hàm phụ có chi phí riêng.
-
-Gọi \(c(s,t)\) là chi phí xử lý chuyển tiếp từ trạng thái \(s\) đến trạng thái phụ thuộc \(t\). Khi đó, phần chi phí chuyển trạng thái có dạng:
+Nếu dp[i] được xác định cho \(0\leq i\leq n\), số trạng thái là n+1, do đó:
 
 \[
-T_{\mathrm{trans}}
-=
-\sum_{s\in\mathcal S_{\mathrm{processed}}}
-\sum_{t\in\mathrm{Next}(s)}c(s,t)
+S=\Theta(n)
 \]
 
-Nếu mỗi chuyển tiếp có chi phí không quá \(C\), ta có:
+### 2.2. Ví dụ hai chiều
+
+Nếu dp[i][j] được định nghĩa với \(0\leq i\leq n\) và \(0\leq j\leq m\), số trạng thái trong bảng đầy đủ là:
 
 \[
-T_{\mathrm{trans}}=O(EC)
+S=(n+1)(m+1)=\Theta(nm)
 \]
 
-Khi \(E\leq SD\), suy ra \(O(SDC)\). Công thức \(O(SD)\) chỉ dùng được khi \(C=O(1)\), hoặc khi chi phí chuyển đã được tính gộp vào \(D\).
+Nếu m = n, số trạng thái là \(\Theta(n^2)\). Nếu m là một hằng số độc lập với n, số trạng thái chỉ là \(\Theta(n)\).
 
-## 4. Công thức tổng quát cho thời gian quy hoạch động
+### 2.3. Ví dụ ba chiều
 
-Ngoài chuyển tiếp, chương trình còn phải tạo khóa trạng thái, kiểm tra đã tính hay chưa, khởi tạo giá trị và có thể dựng lại lời giải.
-
-Một mô hình tổng quát là:
+Nếu trạng thái dp[i][j][k] có ba miền kích thước lần lượt là n+1, m+1 và q+1, bảng đầy đủ có:
 
 \[
-T=
-T_{\mathrm{state}}
-+T_{\mathrm{lookup}}
-+T_{\mathrm{trans}}
-+T_{\mathrm{reconstruct}}
+S=(n+1)(m+1)(q+1)=\Theta(nmq)
 \]
 
-Trong đó:
+Không nên tự động gọi đây là \(O(n^3)\) trừ khi m và q cùng bậc với n. Khi các tham số độc lập, giữ chúng trong biểu thức giúp kết luận chính xác hơn.
 
-- \(T_{\mathrm{state}}\): chi phí tạo hoặc liệt kê trạng thái.
-- \(T_{\mathrm{lookup}}\): chi phí tra cứu bảng hoặc map.
-- \(T_{\mathrm{trans}}\): chi phí xét các chuyển tiếp.
-- \(T_{\mathrm{reconstruct}}\): chi phí dựng lại lời giải nếu cần.
+### 2.4. Trạng thái hợp lệ và trạng thái đạt tới
 
-Nếu mỗi trạng thái được xử lý một lần, chi phí khởi tạo và tra cứu là \(O(1)\), mỗi trạng thái xét tối đa \(D\) chuyển tiếp với chi phí \(O(1)\), và không có bước dựng lời giải lớn hơn, thì:
+Có ba tập có thể khác nhau:
+
+1. Tất cả tổ hợp chỉ số có thể tạo ra.
+2. Các trạng thái hợp lệ theo định nghĩa bài toán.
+3. Các trạng thái thực sự được thuật toán tính trong lần chạy.
+
+Bottom-up thường duyệt một vùng bảng được xác định trước, có thể bao gồm cả những trạng thái không cần thiết nếu không tối ưu miền duyệt. Top-down với memoization thường chỉ tính các trạng thái được gọi từ trạng thái ban đầu.
+
+Khi dùng công thức \(O(SC)\), hãy nói rõ S là số tổ hợp trong bảng, số trạng thái hợp lệ hay số trạng thái thực sự được tính. Nếu muốn cận chặt cho một cách cài đặt cụ thể, phải đếm đúng tập mà cách cài đặt đó duyệt.
+
+## 3. Đếm số chuyển và chi phí xử lý mỗi trạng thái
+
+Gọi \(E_s\) là tập các chuyển hoặc lựa chọn mà thuật toán xét khi tính trạng thái s. Nếu mỗi chuyển có chi phí \(c_e\), chi phí của trạng thái là:
 
 \[
-T=O(SD)
+C(s)=C_{\mathrm{base}}(s)+\sum_{e\in E_s}c_e
 \]
 
-Nếu \(D=O(1)\), thời gian là \(O(S)\).
+Trong đó \(C_{\mathrm{base}}(s)\) bao gồm chi phí kiểm tra, khởi tạo giá trị, tra cứu và ghi kết quả không được tính trong các chuyển.
 
-Với mảng hoặc bảng truy cập trực tiếp, tra cứu theo chỉ số thường có chi phí \(O(1)\). Với bảng băm, tra cứu thường được phân tích với chi phí kỳ vọng \(O(1)\), nhưng cần ghi rõ giả định về hàm băm và va chạm. Nếu tra cứu bằng cây cân bằng, chi phí có thể là \(O(\log S)\), làm tổng thời gian tăng tương ứng.
-
-## 5. Ví dụ: quy hoạch động cho dãy con chung dài nhất (LCS)
-
-Cho hai chuỗi \(A\) và \(B\) có độ dài lần lượt là \(m\) và \(n\). Bài toán LCS tìm độ dài dãy con chung dài nhất của hai chuỗi.
-
-Định nghĩa:
+Tổng thời gian là:
 
 \[
-dp[i][j]=\text{độ dài LCS của }A[0..i-1]\text{ và }B[0..j-1]
+T=\sum_{s\in\mathcal S_{\mathrm{computed}}}C(s)
 \]
 
-Trường hợp cơ sở:
+Nếu mỗi trạng thái có tối đa C chuyển, mỗi chuyển có chi phí \(O(1)\), và chi phí cơ sở cũng \(O(1)\), ta suy ra:
 
 \[
-dp[0][j]=0,\qquad dp[i][0]=0
+T=O(SC)
 \]
 
-Với \(i,j>0\):
+Nếu số chuyển khác nhau giữa các trạng thái, công thức tổng thường chính xác hơn:
 
 \[
-dp[i][j]=
-\begin{cases}
-dp[i-1][j-1]+1,&A[i-1]=B[j-1]\\
-\max(dp[i-1][j],dp[i][j-1]),&A[i-1]\ne B[j-1]
-\end{cases}
+T=O\left(S+\sum_s |E_s|\right)
 \]
 
-### 5.1. Đếm trạng thái
+với giả định mỗi chuyển được xử lý trong thời gian hằng số.
 
-Có các chỉ số:
+### 3.1. Không phải cứ có C công thức là có C chuyển
+
+Một công thức có thể viết gọn bằng phép lấy min hoặc max trên một tập lựa chọn. Chi phí thực tế phụ thuộc cách cài đặt:
+
+- Duyệt mọi lựa chọn: số chuyển bằng số lựa chọn được xét.
+- Dùng cấu trúc dữ liệu để lấy cực trị: có thể giảm số thao tác, nhưng mỗi thao tác trên cấu trúc có chi phí riêng.
+- Dùng tiền xử lý hoặc bảng phụ: chi phí được chuyển sang một giai đoạn khác, phải tính tổng.
+- Dùng công thức đóng: có thể tránh duyệt các chuyển, nhưng cần chứng minh và tính chi phí số học.
+
+Ví dụ, biểu thức:
 
 \[
-0\leq i\leq m,\qquad0\leq j\leq n
+dp[i]=\min_{j<i}\{dp[j]+w(j,i)\}
 \]
 
-Do đó số ô của bảng là:
+có i−1 ứng viên ở trạng thái i. Nếu duyệt toàn bộ, tổng số chuyển là:
 
 \[
-S=(m+1)(n+1)=O(mn)
+\sum_{i=1}^{n}(i-1)=\Theta(n^2)
 \]
 
-### 5.2. Đếm chuyển tiếp
+Nếu có một cấu trúc dữ liệu giúp truy vấn min nhanh hơn trong điều kiện đặc biệt, độ phức tạp có thể giảm. Nhưng khi đó ta phải phân tích cấu trúc dữ liệu và số thao tác cập nhật/truy vấn mới.
 
-Mỗi trạng thái nội bộ chỉ cần xét một trong hai dạng:
+### 3.2. Chi phí của một chuyển có thể lớn hơn O(1)
 
-- Nếu hai ký tự bằng nhau: lấy trạng thái chéo và cộng 1.
-- Nếu khác nhau: so sánh hai trạng thái phía trên và bên trái.
+Giả sử mỗi chuyển tạo một chuỗi mới bằng cách nối hai chuỗi dài tối đa L. Nếu phép nối sao chép các ký tự, chi phí một chuyển có thể là \(O(L)\), không phải \(O(1)\).
 
-Số lựa chọn và phép tính tại mỗi ô là hằng số, nên \(D=O(1)\) và chi phí mỗi chuyển tiếp cũng là \(O(1)\).
-
-Vì vậy:
+Nếu có S trạng thái và tối đa C chuyển mỗi trạng thái, cận thời gian khi đó là:
 
 \[
-T=O(SD)=O(mn)
+T=O(SCL)
 \]
 
-Nếu cần tính toàn bộ bảng, có \(\Theta(mn)\) ô được xử lý, nên thời gian là \(\Theta(mn)\).
+Tương tự, nếu một chuyển sao chép mảng kích thước k, sắp xếp danh sách ứng viên hoặc tính một phép toán trên số nguyên lớn, cần đưa chi phí đó vào mô hình.
 
-### 5.3. Không gian
+Công thức số trạng thái nhân số chuyển chỉ cho đúng cận thời gian khi chi phí của từng chuyển đã được tính.
 
-Bảng lưu \((m+1)(n+1)\) giá trị, nên không gian là:
+## 4. Điều kiện để dùng công thức O(S·C)
+
+Công thức \(O(SC)\) dựa trên một số giả định. Trước khi áp dụng, hãy kiểm tra các điều kiện sau.
+
+### 4.1. Mỗi trạng thái được tính hữu hạn lần bị chặn
+
+Trong bottom-up, mỗi ô được duyệt một lần thường thỏa điều kiện này. Trong top-down, cần memoization để một trạng thái đã tính được tái sử dụng thay vì giải lại.
+
+Nếu không có memoization, cùng một trạng thái có thể được tính lặp lại qua nhiều đường trong cây lời gọi. Khi đó, số nút lời gọi có thể lớn hơn nhiều số trạng thái phân biệt.
+
+### 4.2. Số chuyển trên mỗi trạng thái có cận đã biết
+
+Nếu mỗi trạng thái xét tối đa C lựa chọn, C phải được biểu diễn theo tham số đầu vào. Không được gọi C là hằng số nếu số lựa chọn tăng theo n.
+
+Ví dụ, nếu trạng thái i xét mọi j từ 0 đến i, số chuyển ở trạng thái i là O(i), và C lớn nhất là O(n). Với n trạng thái, cận đơn giản là O(n²).
+
+### 4.3. Chi phí mỗi chuyển phải được tính đầy đủ
+
+Đọc một số nguyên cố định độ rộng có thể được xem là \(O(1)\) trong mô hình RAM. Nhưng sao chép một mảng, nối chuỗi, duyệt danh sách hoặc tính số nguyên có hàng nghìn bit có thể không phải hằng số.
+
+Nếu thao tác chuyển có chi phí D, cận phù hợp là \(O(SCD)\), cộng các chi phí phụ.
+
+### 4.4. Không bỏ sót chi phí khởi tạo và lưu trữ
+
+Khởi tạo bảng S ô thường tốn \(O(S)\) thời gian nếu phải ghi giá trị mặc định vào từng ô. Tra cứu memo, quản lý khóa, cấp phát trạng thái và lưu kết quả cũng có chi phí.
+
+Nếu C ít nhất là 1 và mỗi trạng thái có một số thao tác hằng số, \(O(S)\) thường được hấp thụ trong \(O(SC)\). Nhưng nếu có trạng thái không có chuyển, hoặc C được định nghĩa chỉ là số chuyển thành công, cần ghi rõ chi phí cơ sở riêng.
+
+### 4.5. Thứ tự tính phải bảo đảm các trạng thái phụ thuộc đã sẵn sàng
+
+Bottom-up cần duyệt theo thứ tự topo của đồ thị phụ thuộc hoặc theo thứ tự chỉ số phù hợp. Top-down cần bảo đảm trạng thái cơ sở và quy tắc đệ quy không tạo vòng lặp phụ thuộc không được xử lý.
+
+Đếm trạng thái và chuyển không thay thế chứng minh rằng thứ tự tính cho kết quả đúng.
+
+## 5. Ví dụ 1: Fibonacci với memoization
+
+Truy hồi:
 
 \[
-S_{\mathrm{memory}}=O(mn)
+F(0)=0,\quad F(1)=1
 \]
-
-Nếu chỉ cần độ dài LCS, mỗi hàng chỉ phụ thuộc hàng trước và một số giá trị trong hàng hiện tại. Có thể dùng hai hàng để giảm bộ nhớ xuống \(O(\min(m,n))\) sau khi đặt chuỗi ngắn hơn làm chiều cột. Nếu cần dựng lại chính dãy con, phải lưu thêm thông tin hoặc dùng kỹ thuật khôi phục phù hợp.
-
-## 6. Ví dụ: bài toán ba lô 0/1
-
-Có \(n\) vật, vật thứ \(i\) có trọng lượng \(w_i\) và giá trị \(v_i\). Ba lô có sức chứa \(W\). Mỗi vật được chọn tối đa một lần.
-
-Định nghĩa:
 
 \[
-dp[i][c]=\text{giá trị lớn nhất dùng các vật đầu tiên và sức chứa }c
+F(n)=F(n-1)+F(n-2)
 \]
 
-với \(0\leq i\leq n\), \(0\leq c\leq W\).
+Nếu dùng đệ quy thuần không lưu kết quả, cùng một trạng thái như F(n−2) có thể được tính lại nhiều lần. Cây lời gọi có số nút tăng theo hàm mũ.
 
-Trường hợp cơ sở:
+Dùng memoization:
+
+~~~text
+FIB(n):
+    if n <= 1:
+        return n
+
+    if memo[n] is computed:
+        return memo[n]
+
+    memo[n] = FIB(n - 1) + FIB(n - 2)
+    return memo[n]
+~~~
+
+Có n+1 trạng thái từ 0 đến n. Mỗi trạng thái không cơ sở xét tối đa hai lời gọi con; các lời gọi đã tính chỉ tra cứu bảng.
+
+Do đó:
+
+\[
+S=\Theta(n),\qquad C=O(1)
+\]
+
+và:
+
+\[
+T(n)=O(n)
+\]
+
+Bộ nhớ memo là \(O(n)\), ngăn xếp đệ quy sâu \(O(n)\). Nếu dùng bottom-up và chỉ giữ hai giá trị trước, thời gian vẫn \(O(n)\) nhưng bộ nhớ phụ có thể là \(O(1)\).
+
+Điểm quyết định là memoization làm cho mỗi trạng thái chỉ được mở rộng một lần. Nếu bỏ kiểm tra memo, công thức số trạng thái nhân số chuyển không còn mô tả số lời gọi thực tế.
+
+## 6. Ví dụ 2: Bài toán ba lô 0/1
+
+Có n món đồ. Món i có trọng lượng \(w_i\) và giá trị \(v_i\). Ba lô có sức chứa tối đa W. Mỗi món chỉ được chọn hoặc không chọn.
+
+Đặt:
+
+\[
+dp[i][c]
+\]
+
+là giá trị lớn nhất có thể đạt được khi xét i món đầu tiên với sức chứa c.
+
+Điều kiện cơ sở:
 
 \[
 dp[0][c]=0
 \]
 
-Với vật \(i\), nếu \(w_i>c\), không thể lấy vật đó:
-
-\[
-dp[i][c]=dp[i-1][c]
-\]
-
-Nếu \(w_i\leq c\), có hai lựa chọn:
+Với món i:
 
 \[
 dp[i][c]=
-\max\left(
-dp[i-1][c],
-v_i+dp[i-1][c-w_i]
-\right)
+\begin{cases}
+dp[i-1][c], & c<w_i\\
+\max(dp[i-1][c],dp[i-1][c-w_i]+v_i), & c\geq w_i
+\end{cases}
 \]
 
-### 6.1. Đếm trạng thái và chuyển tiếp
+Có tối đa \((n+1)(W+1)=\Theta(nW)\) trạng thái. Mỗi trạng thái xét tối đa hai lựa chọn: bỏ món hoặc lấy món. Mỗi lựa chọn cần một số phép toán và truy cập bảng hằng số trong mô hình RAM.
 
-Có:
+Vì vậy:
 
 \[
-S=(n+1)(W+1)=O(nW)
+S=\Theta(nW),\qquad C=O(1)
 \]
-
-trạng thái. Mỗi trạng thái có tối đa hai lựa chọn, do đó \(D=2=O(1)\). Mỗi lựa chọn cần phép tra cứu và phép so sánh hằng số trong mô hình bảng truy cập trực tiếp.
-
-Suy ra:
 
 \[
-T=O(nW)
+T(n,W)=O(nW)
 \]
 
-Với cách điền bảng đầy đủ, thời gian là \(\Theta(nW)\). Không gian bảng là \(O(nW)\).
+Nếu cài đặt duyệt đầy đủ bảng và mỗi ô được tính bằng một số thao tác cố định, thời gian thường là \(\Theta(nW)\).
 
-### 6.2. Giảm bộ nhớ xuống một chiều
+### 6.1. Vì sao đây là thời gian giả đa thức?
 
-Nếu chỉ cần giá trị tối ưu, có thể dùng mảng \(dp[c]\) và cập nhật sức chứa theo thứ tự giảm dần:
+W là giá trị số của sức chứa, không phải số bit dùng để biểu diễn W. Độ dài biểu diễn nhị phân của W chỉ là \(\Theta(\log W)\).
 
-    for each item i:
-        for c from W down to w[i]:
-            dp[c] = max(dp[c], value[i] + dp[c - w[i]])
+Nếu W rất lớn nhưng được biểu diễn bằng ít bit, thuật toán \(O(nW)\) có thể mất thời gian rất lớn. Vì vậy, đây là thuật toán giả đa thức: thời gian đa thức theo giá trị W, nhưng không nhất thiết đa thức theo độ dài mã hóa đầu vào.
 
-Thứ tự giảm dần bảo đảm \(dp[c-w_i]\) vẫn đại diện cho kết quả trước khi xét vật \(i\). Nếu duyệt tăng dần, một vật có thể bị dùng nhiều lần trong cùng lượt, biến bài toán thành dạng ba lô không giới hạn.
+Khi báo cáo độ phức tạp, cần ghi \(O(nW)\), không rút gọn thành \(O(n)\) nếu W không phải hằng số.
 
-Cách tối ưu này vẫn xử lý \(O(nW)\) chuyển tiếp, nhưng bộ nhớ giảm xuống \(O(W)\). Đây là ví dụ cho thấy tối ưu không gian có thể thay đổi cách lưu trạng thái mà không thay đổi số phép chuyển trạng thái về bậc tiệm cận.
+### 6.2. Tối ưu bộ nhớ xuống O(W)
 
-## 7. Khi số chuyển tiếp phụ thuộc vào trạng thái
+Ta có thể dùng một mảng một chiều dp[c]. Khi xử lý từng món, duyệt c giảm dần:
 
-Không phải mọi bài toán đều có số lựa chọn hằng số tại mỗi trạng thái.
+~~~text
+KNAPSACK-01(weights, values, n, W):
+    dp[0 .. W] = 0
 
-Xét bài toán cắt thanh: thanh dài \(i\) có thể được cắt thành đoạn đầu dài \(j\), với \(1\leq j\leq i\). Một dạng truy hồi là:
+    for i = 1 to n:
+        for c = W down to weights[i]:
+            dp[c] = max(
+                dp[c],
+                dp[c - weights[i]] + values[i]
+            )
+
+    return dp[W]
+~~~
+
+Duyệt c giảm dần bảo đảm dp[c - w_i] vẫn là kết quả của các món trước đó, nên mỗi món chỉ được dùng một lần. Nếu duyệt tăng dần, một giá trị vừa cập nhật có thể bị dùng lại trong cùng lượt, biến bài toán thành ba lô không giới hạn.
+
+Số phép cập nhật vẫn là tối đa n(W+1), nên thời gian \(O(nW)\), còn bộ nhớ bảng giảm xuống \(O(W)\).
+
+Đây là ví dụ cho thấy tối ưu không gian không nhất thiết làm thay đổi số trạng thái logic hoặc bậc thời gian, nhưng có thể thay đổi cách lưu các lớp trạng thái.
+
+## 7. Ví dụ 3: Dãy con chung dài nhất (LCS)
+
+Cho hai chuỗi X có độ dài m và Y có độ dài n. Tìm độ dài dãy con chung dài nhất.
+
+Đặt \(dp[i][j]\) là độ dài LCS của hai tiền tố X[0..i−1] và Y[0..j−1].
+
+Điều kiện cơ sở:
 
 \[
-dp[i]=\max_{1\leq j\leq i}
-\left(price[j]+dp[i-j]\right)
+dp[i][0]=0,\qquad dp[0][j]=0
 \]
 
-Có \(S=n+1=O(n)\) trạng thái, nhưng trạng thái \(i\) xét \(d(i)=i\) lựa chọn.
-
-Tổng số lựa chọn:
+Chuyển trạng thái:
 
 \[
-E=\sum_{i=1}^{n}i
-=\frac{n(n+1)}2
-=\Theta(n^2)
+dp[i][j]=
+\begin{cases}
+dp[i-1][j-1]+1,&X[i-1]=Y[j-1]\\
+\max(dp[i-1][j],dp[i][j-1]),&X[i-1]\ne Y[j-1]
+\end{cases}
 \]
 
-Mỗi lựa chọn có chi phí hằng số, nên thời gian là:
+Có \((m+1)(n+1)=\Theta(mn)\) trạng thái. Mỗi trạng thái so sánh hai ký tự và đọc tối đa hai ô dp tiền nhiệm (hoặc một ô chéo khi hai ký tự bằng nhau), tức chi phí \(O(1)\) nếu truy cập mảng và so sánh ký tự là hằng số.
+
+Do đó:
 
 \[
-T=\Theta(n^2)
+T(m,n)=O(mn)
 \]
 
-Nếu chỉ lấy số trạng thái \(O(n)\) nhân với “một chuyển tiếp” mà quên trạng thái \(i\) xét \(i\) lựa chọn, ta sẽ kết luận sai \(O(n)\). Cách đúng là dùng \(E=\sum_s d(s)\), hoặc dùng cận tối đa \(D=n\) để có cận trên \(O(SD)=O(n^2)\).
+Bảng đầy đủ dùng \(O(mn)\) bộ nhớ. Nếu chỉ cần độ dài, có thể lưu hai hàng liên tiếp để giảm bộ nhớ xuống \(O(\min(m,n))\), trong khi thời gian vẫn \(O(mn)\).
 
-## 8. Top-down và bottom-up ảnh hưởng đến số trạng thái được xử lý
+Nếu cần truy vết chuỗi con kết quả, ta phải lưu thêm thông tin hoặc dùng kỹ thuật truy vết phù hợp. Chi phí bộ nhớ và thời gian tái tạo kết quả cần được tính riêng theo yêu cầu đầu ra.
 
-Hai cách cài đặt quy hoạch động có thể dùng cùng công thức chuyển nhưng xử lý số lượng trạng thái khác nhau.
+### 7.1. So sánh LCS với ba lô
 
-### 8.1. Top-down với memoization
+| Bài toán | Số trạng thái | Chuyển tối đa mỗi trạng thái | Thời gian |
+|---|---:|---:|---:|
+| Ba lô 0/1 | \(\Theta(nW)\) | 2 | \(O(nW)\) |
+| LCS | \(\Theta(mn)\) | Tối đa 2 giá trị dp tiền nhiệm | \(O(mn)\) |
+
+Số chuyển của mỗi trạng thái là hằng số, nhưng số trạng thái có thể là tích của nhiều tham số đầu vào. Đó là lý do độ phức tạp không nhất thiết chỉ là O(n).
+
+## 8. Ví dụ 4: Đường đi dài nhất trên đồ thị có hướng không chu trình
+
+Với đồ thị có hướng không chu trình (DAG), ta có thể tính độ dài đường đi dài nhất kết thúc tại mỗi đỉnh.
+
+Đặt \(dp[v]\) là trọng số đường đi dài nhất kết thúc ở v. Khởi tạo \(dp[v]=0\) cho các đỉnh được phép làm điểm bắt đầu và \(-\infty\) cho các đỉnh còn lại; tương đương, có thể thêm một siêu nguồn với cạnh trọng số 0 đến mọi đỉnh. Với mỗi cạnh \(u\to v\):
+
+\[
+dp[v]=\max(dp[v],dp[u]+w(u,v))
+\]
+
+Ta xử lý các đỉnh theo thứ tự topo. Mỗi đỉnh là một trạng thái, và mỗi cạnh được xét khi cập nhật đỉnh đích.
+
+Gọi V là số đỉnh, E là số cạnh. Số trạng thái là V. Nhưng số chuyển từ trạng thái u phụ thuộc bậc ra của u. Tổng số chuyển trên toàn bộ đỉnh là:
+
+\[
+\sum_{u\in V}\deg^+(u)=E
+\]
+
+Nếu mỗi cạnh được xử lý trong \(O(1)\), tổng thời gian là:
+
+\[
+T(V,E)=O(V+E)
+\]
+
+Không nên lấy V nhân với bậc ra lớn nhất nếu có thể đếm tổng số cạnh chính xác. Cận \(O(V\cdot \Delta)\), với \(\Delta\) là bậc ra lớn nhất, là một cận trên có thể đúng nhưng thường lỏng hơn \(O(V+E)\).
+
+Ví dụ này cho công thức tổng quát theo đồ thị trạng thái:
+
+\[
+T=O(|\mathcal S|+|\mathcal E|)
+\]
+
+nếu mỗi trạng thái và mỗi cạnh chuyển được xử lý trong thời gian hằng số.
+
+## 9. Khi chi phí chuyển khác nhau giữa các trạng thái
+
+Giả sử mỗi trạng thái s có \(c(s)\) chuyển, mỗi chuyển tốn \(O(1)\). Khi đó:
+
+\[
+T=O\left(S+\sum_s c(s)\right)
+\]
+
+Nếu một số trạng thái có nhiều chuyển hơn hẳn các trạng thái khác, dùng tổng này thường chính xác hơn phép nhân S với số chuyển tối đa.
+
+Ví dụ, trong một đồ thị thưa, phần lớn đỉnh có bậc thấp và tổng bậc ra bằng E. Thời gian duyệt chuyển là O(E), không phải lúc nào cũng cần O(VΔ) nếu E nhỏ hơn.
+
+### 9.1. Cận trung bình không thay thế cận tổng
+
+Nếu trung bình mỗi trạng thái có C chuyển, tổng số chuyển là SC theo định nghĩa trung bình. Nhưng khi chi phí của một số trạng thái đặc biệt lớn, hãy kiểm tra xem phép tính trung bình đã tính đủ các trạng thái chưa và có bỏ sót chi phí ngoài chuyển hay không.
+
+Để chứng minh cận xấu nhất, có thể dùng:
+
+\[
+\sum_s c(s)\leq S\cdot \max_s c(s)
+\]
+
+Đây là cận trên tổng quát. Nếu biết tổng chuyển chính xác hoặc có cận chặt hơn, hãy dùng thông tin đó.
+
+### 9.2. Chuyển trạng thái có thể sinh nhiều ứng viên trùng
+
+Một trạng thái có thể được tạo ra từ nhiều tiền nhiệm. Nếu thuật toán liệt kê tất cả tiền nhiệm, mỗi cạnh hoặc lựa chọn vẫn phải được tính. Việc nhiều lựa chọn dẫn đến cùng một trạng thái đích không có nghĩa chúng miễn phí.
+
+Ngược lại, nếu ta có thể gộp các lựa chọn trùng trước khi xử lý, số chuyển thực sự có thể giảm. Cần phân tích đúng cách cài đặt, không chỉ đếm số trạng thái phân biệt cuối cùng.
+
+## 10. Top-down và bottom-up: số trạng thái được tính khác nhau
+
+Hai cách triển khai quy hoạch động có thể tính các tập trạng thái khác nhau.
+
+### 10.1. Top-down với memoization
 
 Top-down bắt đầu từ trạng thái cần trả lời, gọi đệ quy đến các trạng thái phụ thuộc và lưu kết quả khi tính xong.
 
 Ưu điểm:
 
-- Chỉ tính trạng thái đạt tới từ trạng thái ban đầu.
-- Tự nhiên khi công thức đệ quy đã rõ.
-- Có thể tiết kiệm thời gian nếu chỉ một phần nhỏ miền trạng thái cần thiết.
+- Chỉ tính các trạng thái thực sự được truy cập từ trạng thái ban đầu.
+- Có thể tiết kiệm công việc nếu phần lớn bảng không thể đạt tới.
+- Công thức chuyển thường gần với định nghĩa đệ quy tự nhiên.
 
-Chi phí phụ:
+Điều kiện quan trọng: mỗi trạng thái đã tính phải được nhận diện và lưu lại. Nếu tra cứu memo không hiệu quả hoặc khóa trạng thái được tạo bằng cách sao chép dữ liệu lớn, chi phí tra cứu và tạo khóa cần được tính.
 
-- Gọi hàm và quản lý stack.
-- Tra cứu bảng ghi nhớ.
-- Có thể tốn stack tỷ lệ với độ sâu đệ quy.
+Nếu số trạng thái đạt tới là R và mỗi trạng thái xét tối đa C chuyển với chi phí D, thời gian có dạng:
 
-Nếu có \(S_r\) trạng thái đạt tới và mỗi trạng thái được memoize đúng một lần, ta phân tích theo \(S_r\), không nhất thiết theo toàn bộ số ô của bảng tiềm năng.
+\[
+O(RCD)
+\]
 
-### 8.2. Bottom-up với bảng
+cộng chi phí khởi tạo và tra cứu.
 
-Bottom-up xác định thứ tự tính rồi điền bảng từ trạng thái cơ sở lên trạng thái lớn hơn.
+### 10.2. Bottom-up
+
+Bottom-up xác định thứ tự tính các trạng thái và điền bảng từ các trạng thái cơ sở lên trạng thái cần trả lời.
 
 Ưu điểm:
 
-- Không cần stack đệ quy.
-- Thứ tự tính và bộ nhớ thường dễ dự đoán.
-- Dễ tối ưu bảng, ví dụ chỉ giữ các hàng hoặc lớp trạng thái cần thiết.
+- Tránh overhead lời gọi đệ quy.
+- Dễ dự đoán vùng nhớ và thứ tự truy cập.
+- Có thể tối ưu lưu trữ bằng cách chỉ giữ các lớp phụ thuộc gần nhất.
 
-Nếu vòng lặp đi qua toàn bộ miền trạng thái, thời gian phụ thuộc số ô được duyệt, kể cả những ô không cần cho một truy vấn cụ thể. Có thể thêm điều kiện để bỏ qua trạng thái không hợp lệ, nhưng vẫn cần tính chi phí kiểm tra các ô đó.
+Nếu duyệt toàn bộ bảng có S trạng thái, thời gian phụ thuộc tổng số chuyển được xét trong toàn bộ bảng. Các trạng thái không cần thiết vẫn tạo chi phí nếu vòng lặp duyệt chúng.
 
-### 8.3. Bảng so sánh
+### 10.3. So sánh
 
-| Khía cạnh | Top-down có ghi nhớ | Bottom-up |
+| Đặc điểm | Top-down có memo | Bottom-up |
 |---|---|---|
-| Trạng thái được tính | Thường chỉ trạng thái đạt tới | Thường là toàn bộ miền được duyệt |
-| Thứ tự | Theo lời gọi phụ thuộc | Theo thứ tự vòng lặp |
-| Stack | Có thể cần \(O(H)\), với \(H\) là độ sâu | Thường không cần stack đệ quy |
-| Tra cứu | Thường qua map hoặc bảng | Thường qua mảng/bảng trực tiếp |
-| Hợp khi | Miền trạng thái lớn nhưng ít trạng thái được dùng | Phần lớn trạng thái đều cần tính |
+| Tập trạng thái | Thường là các trạng thái đạt tới | Thường là miền bảng được duyệt |
+| Tránh tính lặp | Nhờ memoization | Mỗi ô được duyệt theo thứ tự |
+| Overhead | Đệ quy, tra cứu và quản lý memo | Vòng lặp, khởi tạo bảng |
+| Thứ tự phụ thuộc | Theo lời gọi đệ quy | Phải chọn thứ tự topo hoặc thứ tự hợp lệ |
+| Tối ưu bộ nhớ | Lưu các trạng thái đã đạt tới | Có thể nén các lớp nếu phụ thuộc cho phép |
 
-Cần so sánh số trạng thái thực tế và chi phí quản lý của từng cách, thay vì cho rằng một cách luôn nhanh hơn.
+Không có cách nào luôn nhanh hơn. Nếu bảng dày và gần như mọi trạng thái đều cần, bottom-up thường có chi phí quản lý thấp. Nếu không gian trạng thái rất thưa, top-down có memo có thể tránh tính nhiều ô không cần thiết.
 
-## 9. Khi nào công thức S nhân D không đủ?
+## 11. Khi công thức số trạng thái nhân số chuyển không còn đủ
 
-Công thức \(O(SD)\) cần được mở rộng trong một số tình huống.
+Công thức \(O(SC)\) có thể sai hoặc quá lạc quan nếu bỏ qua các chi phí sau.
 
-### 9.1. Chuyển tiếp có chi phí không hằng số
+### 11.1. Không lưu kết quả nên trạng thái bị tính lặp
 
-Nếu mỗi chuyển tiếp cần tìm kiếm trong một danh sách dài \(L\), tổng chi phí có thể là \(O(SDL)\), tùy \(L\) có thay đổi theo trạng thái hay không.
+Một trạng thái có thể được gọi từ nhiều trạng thái cha. Nếu không memoize, cùng bài toán con bị giải lại nhiều lần. Khi đó số lời gọi không còn bằng số trạng thái phân biệt.
 
-Nếu mỗi chuyển tiếp sao chép một chuỗi dài \(n\), chi phí sao chép có thể là \(O(n)\), dù số chuyển tiếp chỉ là một hằng số.
+Cách khắc phục là đếm cây lời gọi thực tế, hoặc thêm memoization rồi phân tích số trạng thái phân biệt và số chuyển.
 
-### 9.2. Tạo trạng thái và khóa tốn thời gian
+### 11.2. Số lựa chọn tăng theo kích thước trạng thái
 
-Nếu trạng thái là một chuỗi dài \(k\) ký tự và mỗi lần tạo khóa cần sao chép hoặc băm toàn bộ chuỗi, chi phí có thể là \(O(k)\) mỗi trạng thái. Khi đó, không thể coi tra cứu là hằng số mà không nêu mô hình.
+Nếu trạng thái i xét i lựa chọn, C không phải hằng số. Với n trạng thái, tổng chuyển có thể là \(\Theta(n^2)\).
 
-### 9.3. Sắp xếp hoặc duyệt tập chuyển tiếp
+Không nên viết “mỗi trạng thái có một chuyển” chỉ vì công thức truy hồi có một biểu thức min hoặc max. Cần đếm số giá trị nằm trong miền của phép min/max.
 
-Một số thuật toán phải sắp xếp các lựa chọn trước khi cập nhật trạng thái. Nếu một trạng thái có \(D\) lựa chọn và cần sắp xếp chúng, chi phí có thể là \(O(D\log D)\) tại trạng thái đó.
+### 11.3. Chi phí mỗi chuyển không hằng số
 
-### 9.4. Dựng lại lời giải
+Một chuyển có thể:
 
-Tính giá trị tối ưu có thể tốn \(O(SD)\), nhưng dựng lại đường đi hoặc tập lựa chọn có chi phí riêng. Nếu kết quả cần xuất ra \(L\) phần tử, chỉ riêng việc ghi đầu ra cần \(\Omega(L)\) thời gian.
+- Sao chép chuỗi hoặc mảng.
+- Tạo một đối tượng phức tạp.
+- Tìm kiếm trong cấu trúc dữ liệu.
+- Sắp xếp một tập ứng viên.
+- Thực hiện phép toán trên số nguyên lớn.
+- Duyệt một danh sách hoặc tập con.
 
-Do đó, nên báo cáo riêng thời gian tính giá trị và thời gian khôi phục lời giải khi hai đại lượng khác nhau đáng kể.
+Nếu chi phí mỗi chuyển là D, phải nhân hoặc cộng D vào tổng.
 
-## 10. Không gian bộ nhớ của quy hoạch động
+### 11.4. Tạo khóa trạng thái tốn thời gian
 
-Nếu mỗi trạng thái lưu một giá trị có kích thước cố định, bảng lưu \(S\) trạng thái cần \(O(S)\) bộ nhớ. Nếu giá trị hoặc cấu trúc lưu có kích thước biến đổi, cần nhân thêm kích thước trung bình hoặc tổng độ dài dữ liệu.
+Top-down thường dùng tuple, chuỗi hoặc cấu trúc phức hợp làm khóa memo. Nếu tạo và băm khóa cần O(d) cho d thành phần, hoặc sao chép một chuỗi độ dài L, chi phí tra cứu không nhất thiết là O(1).
 
-Ngoài bảng, bộ nhớ có thể gồm:
+Mô hình RAM thường coi thao tác trên khóa có kích thước cố định là hằng số. Với khóa có kích thước tăng theo đầu vào, phải tính riêng.
 
-- Stack đệ quy trong top-down.
-- Bảng băm hoặc metadata cho memoization.
-- Danh sách chuyển tiếp hoặc cấu trúc phụ trợ.
-- Mảng lưu quyết định để dựng lại lời giải.
-- Bộ đệm và dữ liệu tạm trong mỗi chuyển tiếp.
+### 11.5. Số học trên số nguyên lớn
 
-Nếu có thể tính một lớp trạng thái chỉ từ lớp liền trước, có thể dùng rolling array để giảm bộ nhớ. Tuy nhiên, phải giữ lại đủ dữ liệu để không phá vỡ phụ thuộc và vẫn có thể khôi phục lời giải nếu yêu cầu.
+Nếu giá trị dp có thể chứa O(n) bit, phép cộng hoặc so sánh không còn là \(O(1)\) trong mô hình bit. Khi đó, chi phí số học phụ thuộc độ dài biểu diễn.
 
-Với trạng thái nhiều chiều, tối ưu bộ nhớ thường dựa trên việc xác định chiều nào chỉ phụ thuộc vào một hoặc vài lát trước đó. Không được xóa hoặc ghi đè giá trị trước khi tất cả trạng thái cần nó đã được tính.
+Ví dụ, cộng hai số nguyên L bit có chi phí \(O(L)\) theo mô hình thao tác bit cơ bản. Nếu mỗi trạng thái thực hiện C phép cộng số lớn, cận thời gian có thể là \(O(SCL)\).
 
-## 11. Quy trình phân tích độ phức tạp của quy hoạch động
+### 11.6. Truy vết và dựng lại nghiệm
 
-Có thể dùng checklist sau:
+Tính giá trị tối ưu có thể chỉ cần lưu một số nguyên cho mỗi trạng thái. Nhưng dựng lại lời giải có thể phải lưu quyết định, duyệt ngược bảng hoặc tạo một danh sách kết quả.
 
-1. **Định nghĩa trạng thái.** Ghi đầy đủ các tham số trong trạng thái và ý nghĩa của giá trị lưu.
-2. **Xác định miền trạng thái.** Tính số trạng thái tiềm năng từ các miền chỉ số.
-3. **Xác định trạng thái được xử lý.** Với memoization, đếm trạng thái đạt tới; với bottom-up, đếm ô thực sự được duyệt.
-4. **Liệt kê chuyển tiếp.** Với mỗi trạng thái, xác định số lựa chọn \(d(s)\).
-5. **Tính tổng chuyển tiếp.** Dùng \(E=\sum_s d(s)\), hoặc cận \(E\leq SD\) khi mỗi trạng thái có tối đa \(D\) lựa chọn.
-6. **Đếm chi phí một chuyển tiếp.** Tính tra cứu, phép so sánh, sao chép, băm hoặc thao tác trên cấu trúc dữ liệu.
-7. **Cộng chi phí phụ.** Bao gồm khởi tạo, tạo khóa, stack và dựng lại kết quả.
-8. **Phân tích bộ nhớ riêng.** Đếm giá trị trạng thái, metadata, stack và dữ liệu tạm.
-9. **Kiểm tra tối ưu hóa.** Nếu dùng rolling array hoặc nén trạng thái, xác minh thứ tự cập nhật vẫn đúng.
-10. **Nêu giả định mô hình.** Ghi rõ phép toán số học, tra cứu và thao tác dữ liệu được xem là \(O(1)\) trong điều kiện nào.
+Nếu cần xuất k phần tử, riêng việc ghi kết quả đã cần \(\Omega(k)\) thời gian. Hãy phân biệt thời gian tính giá trị, thời gian truy vết và thời gian xuất nghiệm.
 
-## 12. Bài tập tự luyện
+## 12. Bộ nhớ quy hoạch động: số trạng thái không tự động bằng peak memory
 
-1. Một bài toán có trạng thái \(dp[i]\), với \(0\leq i\leq n\). Mỗi trạng thái xét tối đa 3 chuyển tiếp, mỗi chuyển tiếp có chi phí hằng số. Hãy xác định thời gian và bộ nhớ.
-2. Một bảng \(dp[i][j]\) có \(0\leq i\leq m\), \(0\leq j\leq n\). Mỗi ô xét tối đa 4 chuyển tiếp. Hãy tính cận thời gian khi điền toàn bộ bảng.
-3. Với bài toán cắt thanh, trạng thái \(i\) xét các lựa chọn \(1,\ldots,i\). Hãy tính tổng số chuyển tiếp và độ phức tạp thời gian.
-4. Một thuật toán memoization có một triệu trạng thái tiềm năng nhưng chỉ đạt tới 2.000 trạng thái. Hãy giải thích vì sao top-down có thể xử lý ít trạng thái hơn bottom-up.
-5. Trong bài toán ba lô 0/1, vì sao vòng lặp sức chứa phải chạy giảm dần khi dùng mảng một chiều?
-6. Một chuyển tiếp cần sao chép chuỗi dài \(L\). Nếu có \(S\) trạng thái và tối đa \(D\) chuyển tiếp mỗi trạng thái, hãy đưa \(L\) vào cận thời gian.
-7. Hãy nêu một tình huống mà số trạng thái là \(O(n)\) nhưng tổng số chuyển tiếp là \(O(n^2)\).
-8. Vì sao số trạng thái nhân số chuyển tiếp chỉ là mô hình thời gian đầy đủ khi đã xác định chi phí tra cứu và thao tác trên mỗi chuyển tiếp?
+Nếu lưu một giá trị cho mỗi trạng thái, bộ nhớ bảng thường là O(S). Nhưng đây chỉ là phần lưu trạng thái.
 
-Độ phức tạp của quy hoạch động được quyết định bởi số trạng thái thực sự được xử lý và tổng công việc cần làm để chuyển giữa chúng. Công thức \(O(SD)\) là một cận thuận tiện khi mỗi trạng thái được xử lý một lần, có tối đa \(D\) lựa chọn và mỗi lựa chọn tốn thời gian hằng số. Khi số lựa chọn hoặc chi phí chuyển thay đổi theo trạng thái, hãy cộng trực tiếp chi phí của từng chuyển tiếp. Cách đếm này giúp đánh giá đúng cả thời gian lẫn bộ nhớ, đồng thời cho thấy khi nào memoization, bảng bottom-up hoặc nén bộ nhớ có lợi.
+Tổng bộ nhớ còn có thể gồm:
+
+- Bảng memo hoặc mảng dp.
+- Ngăn xếp đệ quy.
+- Danh sách chuyển hoặc cấu trúc phụ.
+- Dữ liệu đầu vào và đầu ra.
+- Các đối tượng trung gian tạo khi chuyển trạng thái.
+- Bảng cha hoặc quyết định dùng để truy vết.
+
+Nếu mỗi trạng thái lưu một giá trị kích thước cố định, bảng dùng O(S). Nếu mỗi trạng thái lưu một chuỗi hoặc tập con kích thước phụ thuộc n, bộ nhớ có thể là O(Sn) hoặc lớn hơn.
+
+### 12.1. Nén bộ nhớ cần chứng minh phụ thuộc
+
+Có thể giảm bộ nhớ nếu trạng thái hiện tại chỉ phụ thuộc một số lớp trước đó.
+
+Ví dụ Fibonacci chỉ cần hai giá trị trước. Ba lô 0/1 có thể nén từ bảng hai chiều xuống một chiều nếu duyệt sức chứa theo chiều giảm. LCS chỉ cần hai hàng nếu chỉ cần độ dài.
+
+Nén bộ nhớ không tự động giảm số trạng thái logic hoặc số chuyển cần xét. Vì vậy, thời gian có thể vẫn là O(SC) trong khi bộ nhớ giảm đáng kể.
+
+### 12.2. Bảng thưa và bảng dày
+
+Nếu chỉ một phần nhỏ các tổ hợp trạng thái hợp lệ, lưu bảng dày có thể tốn O(S_max) bộ nhớ dù chỉ R trạng thái được dùng. Một từ điển hoặc bảng băm chỉ lưu trạng thái đạt tới có thể dùng O(R) bộ nhớ, nhưng có overhead cho khóa và tra cứu.
+
+Cần so sánh:
+
+- Số trạng thái tối đa theo tích miền.
+- Số trạng thái hợp lệ.
+- Số trạng thái đạt tới.
+- Chi phí quản lý cấu trúc lưu trữ.
+
+## 13. Quy trình phân tích thời gian quy hoạch động
+
+Để tránh kết luận sai, hãy phân tích theo trình tự sau:
+
+1. **Định nghĩa trạng thái:** trạng thái đại diện cho bài toán con nào và gồm những tham số nào?
+2. **Xác định miền mỗi tham số:** mỗi thành phần có bao nhiêu giá trị hợp lệ?
+3. **Đếm trạng thái:** tính số trạng thái được duyệt hoặc đạt tới, không chỉ số chiều của bảng.
+4. **Viết chuyển trạng thái:** liệt kê chính xác các tiền nhiệm hoặc lựa chọn được xét.
+5. **Đếm chuyển mỗi trạng thái:** nếu thay đổi theo trạng thái, dùng tổng \(\sum_s c(s)\).
+6. **Tính chi phí một chuyển:** đọc bảng, so sánh, sao chép, tìm kiếm, số học lớn và tạo đối tượng.
+7. **Kiểm tra tính duy nhất:** mỗi trạng thái được tính một lần nhờ thứ tự bottom-up hoặc memoization chưa?
+8. **Cộng chi phí phụ:** khởi tạo, tra cứu, tạo khóa, truy vết và xuất kết quả.
+9. **Phân tích bộ nhớ:** số giá trị lưu, kích thước mỗi giá trị, ngăn xếp và dữ liệu tạm.
+10. **Nêu mô hình và tham số:** giữ n, m, W, V, E hoặc độ dài bit riêng nếu chúng độc lập.
+
+Một cách viết tổng quát:
+
+\[
+T=O\left(
+T_{\mathrm{init}}+
+\sum_{s\in\mathcal S_{\mathrm{computed}}}
+\left(
+C_{\mathrm{lookup}}(s)+
+\sum_{e\in E_s}C_{\mathrm{transition}}(e)
+\right)
++T_{\mathrm{reconstruct}}
+\right)
+\]
+
+Nếu các chi phí tra cứu và chuyển đều O(1), có S trạng thái và tối đa C chuyển trên mỗi trạng thái, biểu thức rút gọn thành O(SC), cộng phần truy vết nếu có.
+
+### 13.1. Bảng kiểm nhanh
+
+| Câu hỏi | Nếu câu trả lời là có | Hệ quả cần tính |
+|---|---|---|
+| Mỗi trạng thái được tính đúng một lần? | Có memo hoặc thứ tự bottom-up | Có thể đếm theo trạng thái |
+| Mỗi trạng thái có tối đa C chuyển? | C đã được chặn | Dùng cận O(SC) |
+| Mỗi chuyển O(1)? | Dữ liệu và phép toán có kích thước cố định | Không cần nhân thêm D |
+| Có trạng thái không đạt tới? | Top-down bỏ qua chúng | Đếm R trạng thái thực tế |
+| Chuyển có số lượng biến thiên? | Có trạng thái xét nhiều lựa chọn | Dùng tổng \(\sum_s c(s)\) |
+| Có sao chép hoặc số học lớn? | Chi phí phụ thuộc kích thước | Đưa chi phí đó vào mỗi chuyển |
+| Có truy vết nghiệm? | Cần dựng hoặc xuất kết quả | Cộng chi phí truy vết và đầu ra |
+
+## 14. Những lỗi thường gặp
+
+**Đếm số chiều của bảng thay cho số trạng thái.** Bảng hai chiều có thể có nm trạng thái, không phải chỉ n hoặc m.
+
+**Coi số chuyển luôn là hằng số.** Một trạng thái có thể phải xét mọi lựa chọn trước đó, khiến số chuyển tăng theo n.
+
+**Quên memoization.** Có ít trạng thái phân biệt không có nghĩa cây lời gọi chỉ có từng ấy nút nếu cùng trạng thái bị giải lại nhiều lần.
+
+**Bỏ qua chi phí một chuyển.** Nối chuỗi, sao chép mảng, tìm kiếm và số học lớn có thể tốn nhiều hơn O(1).
+
+**Dùng bậc trung bình thay cho tổng chuyển khi cần cận xấu nhất.** Nếu bậc trạng thái biến thiên, hãy cộng tổng hoặc dùng cận lớn nhất có chứng minh.
+
+**Nhầm số trạng thái tối đa với số trạng thái đạt tới.** Bottom-up có thể duyệt cả bảng; top-down có memo có thể chỉ tính phần reachable.
+
+**Bỏ qua chi phí khởi tạo.** Tạo và gán giá trị mặc định cho bảng S ô có thể tốn O(S).
+
+**Kết luận bộ nhớ bằng thời gian.** O(SC) thời gian không nói rằng bộ nhớ là O(SC). Nếu lưu một giá trị mỗi trạng thái, bảng có thể là O(S), cộng dữ liệu phụ.
+
+**Cho rằng nén bảng làm giảm thời gian.** Nén bộ nhớ có thể giữ nguyên số trạng thái và số chuyển.
+
+**Quên độ dài biểu diễn đầu vào.** O(nW) trong ba lô phụ thuộc giá trị W, nên có thể là giả đa thức theo mã hóa nhị phân.
+
+**Bỏ qua truy vết và xuất nghiệm.** Tính giá trị tối ưu và tạo lời giải cụ thể là hai phần có thể có chi phí khác nhau.
+
+## 15. Bài tập tự kiểm tra
+
+**Bài 1.** Một bảng dp[i][j] có \(0\leq i\leq n\) và \(0\leq j\leq m\). Mỗi trạng thái xét tối đa bốn chuyển, mỗi chuyển O(1). Hãy xác định cận thời gian.
+
+**Bài 2.** Một thuật toán có n trạng thái. Trạng thái i xét i lựa chọn, mỗi lựa chọn O(1). Tổng số chuyển được xét là bao nhiêu?
+
+**Bài 3.** Vì sao đệ quy Fibonacci không memoization không thể phân tích thời gian chỉ bằng số trạng thái phân biệt nhân hai chuyển?
+
+**Bài 4.** Bài toán ba lô 0/1 có n món và sức chứa W. Vì sao độ phức tạp O(nW) được gọi là giả đa thức?
+
+**Bài 5.** Với đồ thị DAG có V đỉnh và E cạnh, mỗi đỉnh là một trạng thái và mỗi cạnh là một chuyển. Vì sao thời gian có thể là O(V+E) thay vì O(V) nhân bậc ra lớn nhất?
+
+**Bài 6.** Một chuyển tạo chuỗi mới có độ dài tối đa L bằng cách sao chép ký tự. Nếu có S trạng thái và C chuyển mỗi trạng thái, hãy cho cận thời gian.
+
+**Bài 7.** Top-down có memo chỉ tính R trạng thái đạt tới trong khi bảng bottom-up có S ô. Khi nào top-down có thể tiết kiệm công việc?
+
+**Bài 8.** Một DP lưu một chuỗi độ dài O(n) ở mỗi trạng thái trong S trạng thái. Bộ nhớ bảng có thể là bao nhiêu?
+
+**Bài 9.** Một DP có O(SC) thời gian và bảng lưu một giá trị cố định cho mỗi trạng thái. Vì sao không thể kết luận bộ nhớ là O(SC)?
+
+**Bài 10.** Nếu chỉ cần giá trị tối ưu, một bảng có thể được nén xuống hai hàng. Điều kiện quan trọng nào phải được kiểm tra trước khi nén?
+
+### Gợi ý đáp án
+
+1. Có \((n+1)(m+1)=\Theta(nm)\) trạng thái, tối đa bốn chuyển O(1) mỗi trạng thái. Thời gian \(O(nm)\).
+2. Tổng số chuyển là \(1+2+\cdots+n=n(n+1)/2=\Theta(n^2)\).
+3. Cùng trạng thái F(k) được gọi lại từ nhiều nhánh. Số nút trong cây lời gọi lớn hơn số trạng thái phân biệt; memoization mới bảo đảm mỗi trạng thái chỉ mở rộng một lần.
+4. W là giá trị số, trong khi độ dài biểu diễn W chỉ là \(\Theta(\log W)\). Thời gian đa thức theo W chưa chắc đa thức theo số bit đầu vào.
+5. Tổng bậc ra của tất cả đỉnh bằng E. Cộng các chuyển trên toàn bộ trạng thái cho O(E), cộng xử lý đỉnh O(V).
+6. Mỗi chuyển O(L), nên thời gian \(O(SCL)\), cộng chi phí phụ.
+7. Khi chỉ một phần nhỏ trong S trạng thái có thể đạt tới từ trạng thái ban đầu, R nhỏ hơn S đáng kể và chi phí quản lý memo không lấn át phần tiết kiệm.
+8. Có thể là O(Sn) nếu mỗi trạng thái giữ một chuỗi dài O(n), chưa tính overhead đối tượng.
+9. Nếu mỗi trạng thái chỉ lưu một giá trị kích thước cố định, bảng cần O(S) ô. C là số chuyển được xét để tính thời gian, không phải số giá trị nhất thiết phải lưu đồng thời.
+10. Phải xác định trạng thái hiện tại chỉ phụ thuộc những hàng nào và chọn thứ tự duyệt bảo đảm giá trị cũ chưa bị ghi đè trước khi sử dụng.
+
+## Kết luận
+
+Công thức “thời gian quy hoạch động bằng số trạng thái nhân chi phí chuyển” chỉ đáng tin khi ta đếm đúng tập trạng thái được tính, bảo đảm mỗi trạng thái được xử lý một số lần bị chặn và tính đủ số chuyển cùng chi phí của từng chuyển. Dạng tổng quát là cộng chi phí của mọi trạng thái; O(SC) là cận thuận tiện khi có S trạng thái và tối đa C chuyển với chi phí hằng số trên mỗi chuyển.
+
+Hãy tách số trạng thái, số chuyển, chi phí mỗi chuyển, chi phí khởi tạo và truy vết. Với top-down, kiểm tra memoization và số trạng thái đạt tới; với bottom-up, kiểm tra vùng bảng thực sự được duyệt. Giữ các tham số độc lập như n, m, W, V và E trong kết quả, đồng thời phân biệt thời gian với bộ nhớ. Cách đếm này giúp đánh giá đúng thuật toán quy hoạch động và nhận ra khi một công thức ngắn gọn đang che giấu một vòng lặp hoặc thao tác tốn kém.

@@ -1,499 +1,719 @@
 # Kiểm tra nghiệm bằng thay ngược và đối chiếu các giá trị nhỏ
 
-Sau khi giải một hệ thức truy hồi, ta thường thu được một công thức ứng viên cho thời gian chạy hoặc bộ nhớ của thuật toán. Công thức đó có thể đúng chính xác, chỉ đúng đến bậc tiệm cận, hoặc sai vì bỏ sót điều kiện cơ sở, hệ số hay cách chia nguyên. Vì vậy, cần kiểm tra nghiệm trước khi dùng nó để kết luận về độ phức tạp.
+Sau khi lập được hệ thức truy hồi cho thời gian chạy, ta thường cần đoán hoặc tìm một công thức mô tả nghiệm. Một công thức nhìn có vẻ hợp lý vẫn có thể sai vì thiếu hằng số, sai trường hợp cơ sở, nhầm chỉ số hoặc bỏ qua phép làm tròn. Cách kiểm tra trực tiếp là **thay ngược** công thức ứng viên vào hệ thức truy hồi, rồi đối chiếu với các giá trị đầu tiên được tính từ định nghĩa.
 
-Hai công cụ bổ trợ cho nhau là **thay ngược vào hệ thức truy hồi** và **đối chiếu các giá trị nhỏ**. Thay ngược kiểm tra xem công thức có thỏa phương trình hay bất đẳng thức đã cho không. Tính các giá trị nhỏ giúp phát hiện lỗi đại số, sai điều kiện cơ sở và lỗi lệch một đơn vị. Tuy nhiên, một số hữu hạn giá trị khớp nhau chưa đủ để chứng minh công thức đúng với mọi kích thước đầu vào.
+Hai phép kiểm tra này bổ trợ cho nhau. Thay ngược cho biết công thức có tương thích với quy luật đệ quy hay không; tính các giá trị nhỏ giúp phát hiện lỗi biên, lỗi khởi tạo và sai lệch số học. Với nghiệm chính xác, cần kiểm tra cả hệ thức và điều kiện đầu. Với nghiệm tiệm cận như \(O(n\log n)\) hoặc \(\Theta(n)\), cần dùng bất đẳng thức và chứng minh quy nạp để xác nhận cận. Một số giá trị đầu đúng chưa phải là chứng minh cho mọi kích thước.
 
-## 1. Hệ thức truy hồi và nghiệm ứng viên
+Bài học thuộc chương **Giải truy hồi** của học phần phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán. Học phần dùng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất để đánh giá thuật toán theo quy mô đầu vào. Bài học này tập trung vào việc kiểm tra nghiệm trước khi sử dụng nó để kết luận về tốc độ tăng trưởng. Sau bài học, người học có thể:
 
-Một hệ thức truy hồi mô tả đại lượng ở kích thước \(n\) thông qua các kích thước nhỏ hơn. Ví dụ:
+- Phân biệt nghiệm chính xác, nghiệm tiệm cận và cận trên hoặc cận dưới của truy hồi.
+- Thay công thức ứng viên vào truy hồi và kiểm tra phần dư.
+- Đối chiếu công thức với điều kiện đầu và một bảng giá trị nhỏ.
+- Dùng quy nạp để chứng minh công thức chính xác hoặc cận tiệm cận.
+- Nhận diện lỗi do hằng số, chỉ số, cơ số logarit, phép làm tròn và trường hợp cơ sở.
+- Kiểm tra các nghiệm ứng viên của truy hồi tuyến tính và truy hồi chia để trị.
+- Biết giới hạn của kiểm tra số nhỏ và tránh xem việc khớp vài điểm là bằng chứng đầy đủ.
+
+## 1. Truy hồi luôn đi cùng điều kiện đầu
+
+Một hệ thức truy hồi mô tả giá trị ở kích thước hiện tại thông qua các kích thước nhỏ hơn. Ví dụ:
 
 \[
-T(n)=T(n-1)+2n-1,\qquad T(0)=0
+T(n)=T(n-1)+n,\qquad n\geq1
 \]
 
-Hệ thức cho biết để xử lý bài toán kích thước \(n\), thuật toán thực hiện công việc của bài toán kích thước \(n-1\), rồi thêm \(2n-1\) đơn vị công việc. Điều kiện \(T(0)=0\) xác định điểm bắt đầu.
+Hệ thức này chưa xác định duy nhất một dãy nếu chưa biết giá trị ban đầu. Nếu \(T(0)=0\), ta có một dãy; nếu \(T(0)=5\), toàn bộ các giá trị sẽ khác đi một lượng 5.
 
-Một ví dụ chia để trị:
+Vì vậy, một bài toán truy hồi cần nêu rõ:
+
+1. Miền của \(n\), chẳng hạn số nguyên không âm hoặc các lũy thừa của 2.
+2. Quy luật truy hồi áp dụng từ kích thước nào.
+3. Một hoặc nhiều điều kiện đầu, chẳng hạn \(T(0)=0\) hoặc \(T(1)=1\).
+4. Đại lượng đang mô tả: số phép toán, thời gian, bộ nhớ hay một đại lượng khác.
+
+Khi kiểm tra nghiệm, phải đối chiếu công thức với cả quy luật truy hồi lẫn mọi điều kiện đầu. Chỉ thay vào vế phải mà bỏ qua điều kiện đầu có thể chấp nhận một công thức sai.
+
+## 2. Ba loại kết quả cần phân biệt
+
+Một biểu thức được đề xuất làm nghiệm có thể mang một trong ba ý nghĩa:
+
+| Loại kết quả | Điều cần kiểm tra | Ví dụ |
+|---|---|---|
+| Nghiệm chính xác | Đẳng thức truy hồi và tất cả điều kiện đầu | \(T(n)=n(n+1)/2\) |
+| Nghiệm tiệm cận | Cận trên và cận dưới đúng từ một ngưỡng | \(T(n)=\Theta(n\log n)\) |
+| Một cận | Chỉ cần chứng minh bất đẳng thức tương ứng | \(T(n)=O(n^2)\) |
+
+Nếu đề bài yêu cầu nghiệm chính xác, một công thức chỉ cùng bậc là chưa đủ. Ngược lại, nếu mục tiêu là độ phức tạp tiệm cận, không cần tìm mọi hạng tử và hằng số chính xác, miễn là chứng minh được cận cần thiết.
+
+Ví dụ, hai hàm \(3n^2+5n+7\) và \(n^2\) không bằng nhau, nhưng cùng thuộc \(\Theta(n^2)\). Khi phân tích thuật toán, kết luận \(\Theta(n^2)\) có thể đủ; khi giải truy hồi chính xác, ta vẫn phải giữ các số hạng và điều kiện đầu.
+
+## 3. Thay ngược một nghiệm ứng viên
+
+Xét truy hồi tổng quát:
 
 \[
-T(n)=2T(n/2)+n,\qquad T(1)=1
+T(n)=F(T(n_1),T(n_2),\ldots,T(n_k),n)
 \]
 
-Ở đây, một bài toán kích thước \(n\) tạo hai bài toán con kích thước \(n/2\), rồi thực hiện thêm \(n\) đơn vị công việc. Để dùng dạng này trực tiếp, ta thường giả sử \(n\) là lũy thừa của 2; nếu kích thước bất kỳ, phải xử lý sàn, trần hoặc quy ước chia cụ thể.
+Giả sử ta đoán được công thức \(G(n)\). Để kiểm tra:
 
-Khi giải truy hồi, ta có thể tìm được một công thức ứng viên \(F(n)\). Việc cần làm là xác định phát biểu muốn chứng minh:
+1. Thay \(G(n_i)\) vào các vị trí \(T(n_i)\) ở vế phải.
+2. Rút gọn vế phải.
+3. So sánh kết quả với \(G(n)\).
+4. Kiểm tra riêng các điều kiện đầu.
 
-- **Nghiệm chính xác:** \(T(n)=F(n)\) với mọi \(n\) thuộc miền xác định.
-- **Cận trên:** \(T(n)\leq F(n)\) từ một ngưỡng trở đi, hoặc \(T(n)=O(F(n))\).
-- **Cận dưới:** \(T(n)\geq F(n)\) từ một ngưỡng trở đi, hoặc \(T(n)=\Omega(F(n))\).
-- **Cận chặt:** tồn tại hai hằng số dương sao cho \(T(n)=\Theta(F(n))\).
+Với truy hồi tuyến tính đơn giản:
 
-Các phát biểu này khác nhau. Một công thức có thể đúng về bậc tiệm cận nhưng không phải nghiệm chính xác của truy hồi.
+\[
+T(n)=T(n-1)+g(n)
+\]
 
-## 2. Quy trình kiểm tra một nghiệm ứng viên
+ta thay \(G(n-1)\) vào:
 
-Giả sử ta đoán nghiệm là \(T(n)=F(n)\). Hãy kiểm tra theo trình tự sau.
+\[
+G(n)\stackrel{?}{=}G(n-1)+g(n)
+\]
 
-**Bước 1 — Xác định miền và quy ước.** Ghi rõ \(n\) là số nguyên dương hay không âm, có phải lũy thừa của 2 không, và truy hồi dùng \(n/2\), \(\lfloor n/2\rfloor\) hay \(\lceil n/2\rceil\).
+Nếu đẳng thức đúng trên toàn miền truy hồi và \(G\) thỏa điều kiện đầu, thì \(G\) là nghiệm chính xác. Nếu chỉ có bất đẳng thức, ta có thể đang kiểm tra một cận chứ chưa phải nghiệm chính xác.
 
-**Bước 2 — Kiểm tra điều kiện cơ sở.** Thay từng giá trị cơ sở vào công thức ứng viên. Nếu không khớp, công thức không thể là nghiệm chính xác trên miền đó. Với cận tiệm cận, cần xác định ngưỡng bắt đầu áp dụng và kiểm tra các giá trị cơ sở của phép quy nạp.
+### 3.1. Phần dư khi thay ngược
 
-**Bước 3 — Thay vào vế phải của truy hồi.** Thay \(T(n_i)\) bằng \(F(n_i)\), giữ nguyên các hạng công việc cục bộ, rồi rút gọn.
+Để tổ chức phép kiểm tra, có thể định nghĩa phần dư:
 
-**Bước 4 — So sánh với vế trái.** Nếu muốn nghiệm chính xác, kết quả phải bằng \(F(n)\). Nếu muốn chứng minh cận trên hoặc cận dưới, cần thu được bất đẳng thức đúng chiều.
+\[
+R_G(n)=G(n)-F(G(n_1),\ldots,G(n_k),n)
+\]
 
-**Bước 5 — Kiểm tra mọi điều kiện phụ.** Chú ý hệ số, số hạng hằng, miền \(n\), sàn/trần, trường hợp lẻ/chẵn và giả định về kích thước bài toán con.
+- Nếu \(R_G(n)=0\) trên miền áp dụng, công thức thỏa đẳng thức truy hồi.
+- Nếu \(R_G(n)\geq0\), công thức có thể là một ứng viên cho cận trên, nhưng còn phải xác định chiều bất đẳng thức và điều kiện đầu.
+- Nếu \(R_G(n)\leq0\), công thức có thể là một ứng viên cho cận dưới.
+- Nếu phần dư đổi dấu hoặc không có quan hệ phù hợp, ứng viên chưa được xác nhận theo cách đó.
 
-**Bước 6 — Hoàn tất lập luận bằng quy nạp.** Nếu đẳng thức hoặc bất đẳng thức đúng với trường hợp cơ sở và bước thay ngược bảo toàn nó, ta có thể kết luận cho mọi \(n\) trong miền bằng quy nạp.
+Phần dư bằng 0 vẫn chưa đủ nếu điều kiện đầu sai. Ngược lại, phần dư khác 0 không nhất thiết bác bỏ một cận tiệm cận; nó chỉ cho biết công thức không phải nghiệm chính xác của đẳng thức.
 
-**Bước 7 — Đối chiếu vài giá trị nhỏ.** Tính trực tiếp từ truy hồi và so sánh với công thức. Đây là bước kiểm tra nhanh giúp tìm lỗi, không thay thế chứng minh quy nạp.
-
-## 3. Ví dụ 1: truy hồi giảm một đơn vị
+## 4. Ví dụ: truy hồi cộng thêm chỉ số
 
 Xét:
 
 \[
-T(n)=T(n-1)+2n-1,\qquad T(0)=0
+T(n)=T(n-1)+n,\quad n\geq1,\qquad T(0)=0
 \]
 
 Ta đoán nghiệm:
 
 \[
-F(n)=n^2
+G(n)=\frac{n(n+1)}{2}
 \]
 
-### Thay ngược
-
-Thay \(F(n-1)=(n-1)^2\) vào vế phải:
+Thay ngược:
 
 \[
-\begin{aligned}
-F(n-1)+2n-1
-&=(n-1)^2+2n-1\\
-&=n^2-2n+1+2n-1\\
-&=n^2\\
-&=F(n)
-\end{aligned}
+G(n-1)+n
+=\frac{(n-1)n}{2}+n
+=\frac{n(n-1)+2n}{2}
+=\frac{n(n+1)}{2}
+=G(n)
 \]
 
-Công thức ứng viên thỏa truy hồi.
-
-### Kiểm tra điều kiện cơ sở
+Đẳng thức truy hồi được thỏa mãn. Kiểm tra điều kiện đầu:
 
 \[
-F(0)=0^2=0=T(0)
+G(0)=\frac{0(0+1)}2=0=T(0)
 \]
 
-Điều kiện cơ sở cũng đúng.
+Do đó công thức ứng viên phù hợp với truy hồi và điều kiện đầu. Ta có thể chứng minh đây là nghiệm duy nhất bằng quy nạp theo \(n\): trường hợp \(n=0\) đúng; nếu công thức đúng tại \(n-1\), truy hồi cho đúng công thức tại \(n\).
 
-### Đối chiếu các giá trị nhỏ
+### 4.1. Đối chiếu các giá trị nhỏ
 
-| \(n\) | Tính trực tiếp từ truy hồi | Công thức \(F(n)=n^2\) |
+Tính trực tiếp từ truy hồi:
+
+| \(n\) | Tính từ truy hồi | \(T(n)\) |
+|---:|---|---:|
+| 0 | Điều kiện đầu | 0 |
+| 1 | \(T(0)+1\) | 1 |
+| 2 | \(T(1)+2\) | 3 |
+| 3 | \(T(2)+3\) | 6 |
+| 4 | \(T(3)+4\) | 10 |
+| 5 | \(T(4)+5\) | 15 |
+
+Công thức \(n(n+1)/2\) cho đúng các giá trị trên. Bảng này là một phép kiểm tra nhanh; chứng minh thay ngược và quy nạp mới xác nhận công thức cho mọi \(n\) trong miền.
+
+## 5. Ví dụ: truy hồi chia đôi có chi phí hằng số
+
+Xét miền \(n=2^k\), với:
+
+\[
+T(n)=T(n/2)+1,\quad n>1,\qquad T(1)=1
+\]
+
+Đoán:
+
+\[
+G(n)=\log_2 n+1
+\]
+
+Thay ngược:
+
+\[
+G(n/2)+1
+=\log_2(n/2)+1+1
+=\log_2 n-1+2
+=\log_2 n+1
+=G(n)
+\]
+
+Điều kiện đầu cũng đúng:
+
+\[
+G(1)=\log_2 1+1=1=T(1)
+\]
+
+Vì thế nghiệm chính xác trên miền lũy thừa của 2 là:
+
+\[
+T(n)=\log_2 n+1
+\]
+
+### 5.1. Đối chiếu giá trị nhỏ
+
+| \(n\) | Truy hồi | Công thức |
 |---:|---:|---:|
-| 0 | 0 | 0 |
-| 1 | \(0+1=1\) | 1 |
-| 2 | \(1+3=4\) | 4 |
-| 3 | \(4+5=9\) | 9 |
-| 4 | \(9+7=16\) | 16 |
-| 5 | \(16+9=25\) | 25 |
+| 1 | 1 | 1 |
+| 2 | \(1+1=2\) | 2 |
+| 4 | \(2+1=3\) | 3 |
+| 8 | \(3+1=4\) | 4 |
+| 16 | \(4+1=5\) | 5 |
 
-Các giá trị khớp nhau. Kết hợp với bước thay ngược và điều kiện cơ sở, ta chứng minh được bằng quy nạp:
+Bảng cho thấy mỗi khi kích thước tăng gấp đôi, số bước tăng thêm 1. Đây là hành vi logarit.
 
-\[
-\boxed{T(n)=n^2}
-\]
+Nếu \(n\) không phải lũy thừa của 2 và truy hồi dùng \(\lfloor n/2\rfloor\), công thức \(\log_2 n+1\) có thể không còn là nghiệm chính xác. Khi đó, cần xác định rõ quy tắc làm tròn và kiểm tra một công thức có sàn hoặc trần phù hợp, hoặc chỉ chứng minh cận \(\Theta(\log n)\).
 
-Vì vậy, nếu truy hồi mô tả chính xác số thao tác của thuật toán, thời gian chạy là \(\Theta(n^2)\).
-
-## 4. Ví dụ 2: truy hồi chia đôi với công việc tuyến tính
+## 6. Ví dụ: truy hồi chia đôi với chi phí tuyến tính
 
 Xét:
 
 \[
-T(n)=2T(n/2)+n,\qquad T(1)=1
+T(n)=T(n/2)+n,\quad n=2^k,\ n>1,\qquad T(1)=1
 \]
 
-Giả sử \(n=2^m\). Ta thử công thức:
+Ta đoán:
 
 \[
-F(n)=n\log_2 n+n
+G(n)=2n-1
 \]
 
-### Thay ngược
+Thay ngược:
 
-Ta có:
+\[
+G(n/2)+n
+=\left(2\frac n2-1\right)+n
+=2n-1
+=G(n)
+\]
+
+Điều kiện đầu:
+
+\[
+G(1)=2-1=1=T(1)
+\]
+
+Do đó:
+
+\[
+T(n)=2n-1=\Theta(n)
+\]
+
+### 6.1. Nhìn nghiệm qua khai triển
+
+Thay truy hồi liên tiếp:
 
 \[
 \begin{aligned}
-2F(n/2)+n
-&=2\left(\frac n2\log_2\frac n2+\frac n2\right)+n\\
-&=n(\log_2 n-1)+n+n\\
-&=n\log_2 n+n\\
-&=F(n)
+T(n)&=T(n/2)+n\\
+&=T(n/4)+n/2+n\\
+&=T(n/8)+n/4+n/2+n\\
+&\ \vdots\\
+&=T(1)+2+4+\cdots+n
 \end{aligned}
 \]
 
-Bước thay ngược cho thấy công thức thỏa truy hồi khi \(n\geq2\) và \(n\) là lũy thừa của 2.
-
-### Kiểm tra điều kiện cơ sở
+Tổng cấp số nhân:
 
 \[
-F(1)=1\cdot\log_2 1+1=1=T(1)
+2+4+\cdots+n=2n-2
 \]
 
-Điều kiện cơ sở đúng. Do đó, theo quy nạp trên \(m=\log_2 n\):
+Vì \(T(1)=1\), suy ra \(T(n)=2n-1\). Phép thay ngược xác nhận công thức; khai triển giúp hiểu vì sao tổng chi phí là tuyến tính.
+
+## 7. Ví dụ chia để trị: \(2T(n/2)+n\)
+
+Xét truy hồi trên miền \(n=2^k\):
 
 \[
-\boxed{T(n)=n\log_2 n+n}
+T(n)=2T(n/2)+n,\quad n>1,\qquad T(1)=1
 \]
 
-### Đối chiếu các giá trị nhỏ
+Một ứng viên chính xác là:
 
-| \(n\) | \(T(n)=2T(n/2)+n\) | \(F(n)=n\log_2 n+n\) |
-|---:|---:|---:|
+\[
+G(n)=n\log_2 n+n
+\]
+
+Thay ngược:
+
+\[
+\begin{aligned}
+2G(n/2)+n
+&=2\left(\frac n2\log_2\frac n2+\frac n2\right)+n\\
+&=n(\log_2 n-1)+n+n\\
+&=n\log_2 n+n\\
+&=G(n)
+\end{aligned}
+\]
+
+Điều kiện đầu:
+
+\[
+G(1)=1\cdot\log_2 1+1=1=T(1)
+\]
+
+Vì vậy:
+
+\[
+T(n)=n\log_2 n+n=\Theta(n\log n)
+\]
+
+### 7.1. Bảng giá trị nhỏ
+
+| \(n\) | Tính từ truy hồi | \(G(n)=n\log_2n+n\) |
+|---:|---|---:|
 | 1 | 1 | 1 |
 | 2 | \(2(1)+2=4\) | 4 |
 | 4 | \(2(4)+4=12\) | 12 |
 | 8 | \(2(12)+8=32\) | 32 |
 | 16 | \(2(32)+16=80\) | 80 |
 
-Nghiệm chính xác có thêm số hạng \(n\), nhưng:
+Các giá trị khớp với công thức. Mỗi mức của cây đệ quy có tổng công việc tuyến tính theo \(n\), và có \(\log_2 n\) mức, nên tổng là \(n\log_2 n\), cộng chi phí ở lá.
+
+## 8. Một ứng viên sai có thể bị phát hiện như thế nào?
+
+Vẫn xét:
 
 \[
-n\log_2 n+n=\Theta(n\log n)
+T(n)=2T(n/2)+n
 \]
 
-nên kết luận tiệm cận là \(T(n)=\Theta(n\log n)\).
-
-### Vì sao chỉ đoán \(n\log n\) chưa đủ cho nghiệm chính xác?
-
-Thử \(G(n)=n\log_2 n\):
+Một người học có thể đoán \(G(n)=n^2\) vì truy hồi có hai bài toán con. Thay ngược:
 
 \[
-\begin{aligned}
 2G(n/2)+n
-&=2\left(\frac n2\log_2\frac n2\right)+n\\
-&=n(\log_2 n-1)+n\\
-&=n\log_2 n\\
-&=G(n)
-\end{aligned}
+=2(n/2)^2+n
+=\frac{n^2}{2}+n
 \]
 
-Biểu thức này cũng thỏa bước truy hồi, nhưng:
+Biểu thức này không bằng \(n^2\) nói chung. Vì vậy \(n^2\) không phải nghiệm chính xác của truy hồi.
+
+Đối chiếu bảng giá trị cũng nhanh chóng cho thấy sai lệch:
+
+| \(n\) | Giá trị truy hồi | \(n^2\) |
+|---:|---:|---:|
+| 1 | 1 | 1 |
+| 2 | 4 | 4 |
+| 4 | 12 | 16 |
+| 8 | 32 | 64 |
+
+Hai giá trị đầu khớp nhưng các giá trị sau không khớp. Đây là ví dụ quan trọng: kiểm tra một hoặc hai đầu vào nhỏ có thể không phát hiện được công thức sai.
+
+Ứng viên \(n^2\) còn không cùng bậc với nghiệm thực \(n\log n+n\), nên không thể dùng làm cận \(\Theta\). Tuy nhiên, \(n^2\) vẫn là một cận trên \(O(n^2)\) cho truy hồi này. Muốn dùng nó như cận trên, phải chứng minh bất đẳng thức, không được gọi nó là nghiệm chính xác.
+
+## 9. Thay ngược để kiểm tra cận tiệm cận
+
+Với nghiệm tiệm cận, ta thường không có đẳng thức chính xác. Mục tiêu là chứng minh:
 
 \[
-G(1)=1\cdot\log_2 1=0\neq T(1)=1
+c_1f(n)\leq T(n)\leq c_2f(n)
 \]
 
-Vì thế \(G(n)\) không phải nghiệm chính xác của truy hồi đã cho. Tuy nhiên, với \(n\geq2\), \(G(n)\) vẫn có cùng bậc tiệm cận với nghiệm thật. Đây là ví dụ cho thấy thay ngược mà quên kiểm tra điều kiện cơ sở có thể dẫn đến một kết luận quá mạnh.
+với các hằng số dương \(c_1,c_2\) và mọi \(n\) đủ lớn. Đây là cách chứng minh \(T(n)=\Theta(f(n))\).
 
-## 5. Ví dụ 3: truy hồi giảm một nửa có phép chia nguyên
-
-Xét truy hồi trên số nguyên:
+Ta thường dùng quy nạp mạnh. Giả sử truy hồi có dạng:
 
 \[
-T(n)=T(\lfloor n/2\rfloor)+1,\quad n>1
+T(n)=aT(n/b)+g(n)
 \]
 
-với:
+với \(a\geq1\), \(b>1\), và miền kích thước phù hợp. Để chứng minh cận trên, giả sử:
 
 \[
-T(1)=1
+T(m)\leq C f(m)
 \]
 
-Một nghiệm ứng viên là:
+cho các kích thước nhỏ hơn \(n\), rồi thay vào truy hồi:
 
 \[
-F(n)=\lfloor\log_2 n\rfloor+1
+T(n)\leq aC f(n/b)+g(n)
 \]
 
-Ta cần giữ dấu sàn trong suốt quá trình kiểm tra, vì kích thước bài toán con là số nguyên.
+Ta cần chọn \(C\) sao cho vế phải không vượt quá \(C f(n)\), đồng thời xử lý các kích thước cơ sở. Với cận dưới, làm tương tự theo chiều bất đẳng thức ngược lại.
 
-Với \(n>1\), đặt \(m=\lfloor n/2\rfloor\). Ta có tính chất:
+Việc thay ngược một hàm ứng viên vào truy hồi là bước đại số; quy nạp chứng minh bất đẳng thức đó đúng cho toàn bộ miền. Hai phần phải đi cùng nhau khi chứng minh cận tiệm cận.
+
+## 10. Ví dụ chứng minh cận bằng quy nạp
+
+Xét:
 
 \[
-\lfloor\log_2\lfloor n/2\rfloor\rfloor
-=
-\lfloor\log_2 n\rfloor-1
+T(n)=2T(n/2)+1,\quad n=2^k,\ n>1,\qquad T(1)=1
 \]
 
-Để thấy đẳng thức này, đặt \(q=\lfloor\log_2 n\rfloor\). Khi đó \(2^q\leq n<2^{q+1}\). Chia cho 2 và dùng việc \(2^{q-1}\) là số nguyên, ta được \(2^{q-1}\leq\lfloor n/2\rfloor<2^q\). Vì vậy logarit cơ số 2 của \(\lfloor n/2\rfloor\) có phần nguyên là \(q-1\).
+Ta đoán \(T(n)=2n-1\).
 
-Do đó:
+**Kiểm tra thay ngược:**
+
+\[
+2(2(n/2)-1)+1=2n-1
+\]
+
+**Kiểm tra điều kiện đầu:**
+
+\[
+2\cdot1-1=1=T(1)
+\]
+
+**Chứng minh bằng quy nạp:** trường hợp \(n=1\) đúng. Giả sử \(T(n/2)=2(n/2)-1=n-1\). Khi đó:
+
+\[
+T(n)=2(n-1)+1=2n-1
+\]
+
+Vậy công thức đúng với mọi \(n\) là lũy thừa của 2. Suy ra \(T(n)=\Theta(n)\).
+
+Nếu chỉ cần cận, có thể chứng minh \(n\leq T(n)\leq2n-1\) bằng quy nạp: dùng giả thiết \(T(n/2)\leq n-1\) cho cận trên và \(T(n/2)\geq n/2\) cho cận dưới. Cách này suy ra \(\Theta(n)\) mà không cần trình bày lại toàn bộ phép khai triển nghiệm.
+
+## 11. Kiểm tra các truy hồi có phép làm tròn
+
+Trong thuật toán, kích thước bài toán con thường là \(\lfloor n/2\rfloor\) hoặc \(\lceil n/2\rceil\). Khi đó, công thức được kiểm tra phải phù hợp với miền số nguyên.
+
+Ví dụ:
+
+\[
+T(n)=T(\lfloor n/2\rfloor)+1,\quad n>1,\qquad T(1)=1
+\]
+
+Đối với \(n\) bất kỳ, số lần chia nguyên lấy phần nguyên để đưa \(n\) về 1 là \(\lfloor\log_2 n\rfloor\). Do đó:
+
+\[
+T(n)=\lfloor\log_2 n\rfloor+1
+\]
+
+Kiểm tra với \(n=5\):
+
+\[
+5\rightarrow2\rightarrow1
+\]
+
+Có hai lời gọi chưa ở cơ sở, nên \(T(5)=3\). Công thức cho:
+
+\[
+\lfloor\log_2 5\rfloor+1=2+1=3
+\]
+
+Nếu thay bằng \(\lceil\log_2 n\rceil+1\), ta nhận được 4 khi \(n=5\), sai một đơn vị.
+
+Với truy hồi có hai nhánh:
+
+\[
+T(n)=T(\lfloor n/2\rfloor)+T(\lceil n/2\rceil)+n
+\]
+
+cần kiểm tra riêng cả hai kích thước con. Chỉ thay \(n/2\) cho cả hai nhánh có thể bỏ qua sai khác ở các giá trị lẻ. Sai khác này thường không làm đổi bậc tiệm cận, nhưng có thể làm công thức chính xác sai.
+
+## 12. Đối chiếu giá trị nhỏ một cách có hệ thống
+
+Thay vì thử ngẫu nhiên, hãy lập bảng từ điều kiện đầu và lần lượt áp dụng truy hồi. Với mỗi kích thước, ghi rõ:
+
+1. Giá trị các bài toán con được dùng.
+2. Chi phí cục bộ ở kích thước hiện tại.
+3. Tổng các thành phần để có giá trị mới.
+4. Giá trị do công thức ứng viên dự đoán.
+5. Hiệu giữa hai giá trị.
+
+Ví dụ cho \(T(n)=2T(n/2)+n\), \(T(1)=1\):
+
+| \(n\) | \(2T(n/2)\) | Chi phí ngoài \(n\) | \(T(n)\) | Ứng viên \(n\log_2n+n\) |
+|---:|---:|---:|---:|---:|
+| 1 | — | — | 1 | 1 |
+| 2 | 2 | 2 | 4 | 4 |
+| 4 | 8 | 4 | 12 | 12 |
+| 8 | 24 | 8 | 32 | 32 |
+| 16 | 64 | 16 | 80 | 80 |
+
+Bảng giúp phát hiện:
+
+- Thiếu hoặc thừa một hằng số.
+- Nhầm \(T(0)\) với \(T(1)\).
+- Nhầm số mức với số lần gọi.
+- Sai cơ số hoặc sai cách làm tròn logarit.
+- Bỏ sót một nhánh hoặc chi phí ngoài lời gọi đệ quy.
+
+Nên chọn cả kích thước nhỏ nhất, kích thước ngay trên trường hợp cơ sở, một kích thước lẻ và một vài kích thước là lũy thừa của 2 khi truy hồi có chia đôi. Những điểm này thường bộc lộ lỗi biên và lỗi làm tròn.
+
+## 13. Kiểm tra nghiệm bằng cách khai triển truy hồi
+
+Thay ngược thường dễ hơn khi đã có công thức ứng viên. Nếu chưa đoán được nghiệm, khai triển vài lần có thể giúp nhận ra mẫu.
+
+Với:
+
+\[
+T(n)=T(n-1)+n,\quad T(0)=0
+\]
+
+ta có:
 
 \[
 \begin{aligned}
-F(\lfloor n/2\rfloor)+1
-&=\lfloor\log_2\lfloor n/2\rfloor\rfloor+1+1\\
-&=\lfloor\log_2 n\rfloor+1\\
-&=F(n)
+T(n)&=T(n-1)+n\\
+&=T(n-2)+(n-1)+n\\
+&=T(n-3)+(n-2)+(n-1)+n\\
+&=\cdots\\
+&=T(0)+1+2+\cdots+n
 \end{aligned}
 \]
 
-Điều kiện cơ sở:
+Sử dụng tổng:
 
 \[
-F(1)=\lfloor\log_2 1\rfloor+1=1
+1+2+\cdots+n=\frac{n(n+1)}2
 \]
 
-nên khớp với \(T(1)=1\).
+ta đoán được nghiệm. Sau đó thay ngược để xác nhận đại số và điều kiện đầu.
 
-Một vài giá trị đầu:
-
-| \(n\) | \(\lfloor n/2\rfloor\) | \(T(n)\) | \(\lfloor\log_2 n\rfloor+1\) |
-|---:|---:|---:|---:|
-| 1 | — | 1 | 1 |
-| 2 | 1 | 2 | 2 |
-| 3 | 1 | 2 | 2 |
-| 4 | 2 | 3 | 3 |
-| 5 | 2 | 3 | 3 |
-| 6 | 3 | 3 | 3 |
-| 7 | 3 | 3 | 3 |
-| 8 | 4 | 4 | 4 |
-
-Vì vậy:
+Với:
 
 \[
-T(n)=\lfloor\log_2 n\rfloor+1=\Theta(\log n)
+T(n)=2T(n/2)+n
 \]
 
-Nếu thay \(\lfloor n/2\rfloor\) bằng \(n/2\) mà không nêu quy ước miền, ta có thể bỏ qua các trường hợp lẻ hoặc tạo ra biểu thức không còn là số nguyên. Với truy hồi trên kích thước nguyên, sàn và trần cần được xử lý rõ.
+khai triển theo từng mức cho thấy mỗi mức đóng góp tổng cộng \(n\), trong khi số mức là \(\log_2 n\). Vì thế ta đoán phần tăng chính là \(n\log_2 n\), rồi cộng chi phí ở các lá để tìm nghiệm chính xác.
 
-## 6. Đối chiếu giá trị nhỏ giúp phát hiện những lỗi nào?
+Khai triển và thay ngược là hai thao tác khác nhau:
 
-Tính vài giá trị đầu thường nhanh hơn việc đọc lại toàn bộ phép biến đổi. Nó đặc biệt hữu ích để phát hiện:
+- **Khai triển:** đi từ truy hồi đến một biểu thức tổng hoặc một mẫu để đoán nghiệm.
+- **Thay ngược:** đi từ công thức ứng viên trở lại truy hồi để xác nhận nó phù hợp.
 
-**Sai điều kiện cơ sở.** Công thức có thể thỏa phương trình với \(n\) lớn nhưng không khớp giá trị tại \(n=0\), \(n=1\) hoặc một ngưỡng khác.
+## 14. Kiểm tra truy hồi tuyến tính bậc một
 
-**Sai hằng số cộng.** Hai công thức có cùng bậc tiệm cận nhưng khác giá trị chính xác. Ví dụ, \(n\log n\) và \(n\log n+n\) cùng thuộc \(\Theta(n\log n)\), nhưng chỉ một công thức khớp nghiệm chính xác ở ví dụ trên.
-
-**Sai hệ số.** Một lỗi khi nhân số lời gọi con hoặc khi cộng công việc ở mỗi mức có thể làm hệ số của nghiệm sai.
-
-**Lệch một đơn vị.** Truy hồi dùng \(T(n-1)\), \(T(n/2)\), \(\lfloor n/2\rfloor\) hoặc \(\lceil n/2\rceil\) có thể tạo ra các dãy giá trị khác nhau ở đầu miền.
-
-**Quên trường hợp đặc biệt.** Thuật toán có thể có ngưỡng chuyển cách xử lý, trường hợp mảng rỗng, kích thước lẻ hoặc kích thước không phải lũy thừa của 2.
-
-**Nhầm nghiệm chính xác với cận tiệm cận.** Bảng giá trị có thể cho thấy công thức chỉ khớp sau một ngưỡng, hoặc chỉ cùng bậc chứ không bằng nhau.
-
-Nên chọn các giá trị nhỏ có ý nghĩa: mọi trường hợp cơ sở, giá trị ngay trên ngưỡng cơ sở, số chẵn và lẻ, lũy thừa của 2 và giá trị nằm giữa hai lũy thừa liên tiếp.
-
-## 7. Vì sao một số hữu hạn giá trị không phải là chứng minh?
-
-Giả sử một công thức khớp với truy hồi tại \(n=1,2,\ldots,100\). Điều đó chỉ xác nhận 100 trường hợp đã kiểm tra. Có thể tồn tại một hàm khác khớp ở cả 100 giá trị đó nhưng khác từ \(n=101\) trở đi.
-
-Ví dụ, hai biểu thức:
+Xét dạng:
 
 \[
-F(n)=n^2
+T(n)=T(n-1)+g(n)
 \]
 
-và:
+Ta có thể kiểm tra ứng viên bằng sai phân:
 
 \[
-G(n)=n^2+\prod_{j=1}^{100}(n-j)
+G(n)-G(n-1)\stackrel{?}{=}g(n)
 \]
 
-có cùng giá trị tại mọi số nguyên \(n=1,2,\ldots,100\), vì tích trong \(G(n)\) bằng 0 tại những điểm đó. Nhưng từ \(n=101\), hai biểu thức khác nhau.
+Ví dụ, nếu \(g(n)=2n-1\) và \(T(0)=0\), thử:
 
-Ví dụ này cho thấy khớp nhiều giá trị đầu không tự suy ra đẳng thức cho mọi \(n\). Muốn chứng minh nghiệm, cần dùng cấu trúc truy hồi và lập luận quy nạp hoặc một phương pháp chứng minh tương đương.
+\[
+G(n)=n^2
+\]
 
-Đối chiếu số nhỏ vẫn rất hữu ích: nó là công cụ kiểm tra lỗi và xác nhận cách hiểu truy hồi trước khi chứng minh. Vai trò của nó giống một phép thử chẩn đoán, không phải bằng chứng phổ quát.
+Ta tính:
 
-## 8. Kiểm tra cận tiệm cận bằng thay ngược và quy nạp
+\[
+G(n)-G(n-1)
+=n^2-(n-1)^2
+=2n-1
+\]
 
-Không phải lúc nào ta cũng cần tìm nghiệm chính xác. Trong phân tích thuật toán, mục tiêu thường là chứng minh \(T(n)=O(F(n))\), \(T(n)=\Omega(F(n))\) hoặc \(T(n)=\Theta(F(n))\).
+Đúng với phần tăng của truy hồi; đồng thời \(G(0)=0\). Do đó:
 
-Xét lại:
+\[
+T(n)=n^2
+\]
+
+Nếu ứng viên là \(G(n)=n^2+5\), sai phân vẫn bằng \(2n-1\), nhưng \(G(0)=5\neq0\). Công thức này giải phương trình sai phân nhưng không thỏa điều kiện đầu của bài toán. Đây là lý do phải kiểm tra điều kiện đầu riêng.
+
+## 15. Kiểm tra truy hồi tuyến tính có nhiều lời gọi trước
+
+Với truy hồi:
+
+\[
+T(n)=T(n-1)+T(n-2)+1
+\]
+
+ta không thể kiểm tra chỉ bằng một sai phân. Phải thay cả hai giá trị ứng viên:
+
+\[
+G(n)\stackrel{?}{=}G(n-1)+G(n-2)+1
+\]
+
+Nếu ứng viên liên quan đến dãy Fibonacci, cần kiểm tra chính xác chỉ số và điều kiện đầu. Chẳng hạn, các quy ước \(F_0=0,F_1=1\) và \(F_1=1,F_2=1\) dẫn đến cách viết chỉ số khác nhau.
+
+Với truy hồi tuyến tính có hệ số hằng, có thể đoán nghiệm từ phương trình đặc trưng. Dù tìm bằng phương pháp nào, thay ngược vẫn là bước xác nhận:
+
+1. Thay công thức vào từng hạng \(T(n-i)\).
+2. Rút gọn các lũy thừa hoặc biểu thức.
+3. Kiểm tra hệ số và hằng số tự do.
+4. Đối chiếu tất cả điều kiện đầu cần thiết.
+
+Nếu nghiệm có dạng tổ hợp nhiều thành phần, cần thay toàn bộ tổ hợp; chỉ kiểm tra một nghiệm riêng lẻ có thể bỏ sót thành phần cần để khớp điều kiện đầu.
+
+## 16. Kiểm tra cận trên và cận dưới
+
+Khi không cần nghiệm chính xác, ta có thể kiểm tra một cận ứng viên.
+
+Giả sử:
 
 \[
 T(n)=2T(n/2)+n,\qquad T(1)=1
 \]
 
-Ta muốn chứng minh:
+Với \(n\) là lũy thừa của 2, ta chứng minh cận trên mạnh hơn bằng giả thiết quy nạp:
 
 \[
-T(n)=O(n\log_2 n)
+T(m)\leq C(m\log_2m+m)
 \]
 
-với \(n\) là lũy thừa của 2.
-
-Giả sử với kích thước nhỏ hơn \(n\), ta có:
-
-\[
-T(n/2)\leq c\frac n2\log_2(n/2)
-\]
-
-Thay vào truy hồi:
+Thay vào:
 
 \[
 \begin{aligned}
 T(n)
-&=2T(n/2)+n\\
-&\leq 2c\frac n2\log_2(n/2)+n\\
-&=cn(\log_2 n-1)+n\\
-&=cn\log_2 n-(c-1)n
+&\leq 2C\left(\frac n2\log_2\frac n2+\frac n2\right)+n\\
+&=Cn(\log_2n-1)+Cn+n\\
+&=Cn\log_2n+n\\
+&\leq C(n\log_2n+n)
 \end{aligned}
 \]
 
-Nếu \(c\geq1\), ta suy ra:
+Trường hợp cơ sở \(m=1\) đúng vì \(T(1)=1\leq C\) khi \(C\geq1\). Vậy \(T(n)=O(n\log n+n)=O(n\log n)\) với \(n\geq2\).
+
+Với cận dưới, dùng quy nạp tương tự. Vì \(T(1)=1\), giả sử \(T(m)\geq m\log_2m+m\) cho các kích thước nhỏ hơn. Khi đó:
 
 \[
-T(n)\leq cn\log_2 n
+T(n)\geq
+2\left(\frac n2\log_2\frac n2+\frac n2\right)+n
+=n\log_2n+n
 \]
 
-Chọn \(c\) đủ lớn để bất đẳng thức đúng tại trường hợp cơ sở, chẳng hạn \(n=2\). Ta có \(T(2)=4\), nên chọn \(c\geq2\) là đủ cho bước cơ sở đó. Bước quy nạp đã chứng minh cận trên được bảo toàn.
-
-Tương tự, có thể chứng minh cận dưới bằng cách giả sử:
+Trường hợp cơ sở đúng với dấu bằng, nên:
 
 \[
-T(n/2)\geq c\frac n2\log_2(n/2)
+T(n)=\Omega(n\log n+n)=\Omega(n\log n)
 \]
 
-Khi đó:
+Kết hợp cận trên và cận dưới, ta được \(T(n)=\Theta(n\log n)\). Thay ngược kiểm tra cấu trúc đại số; quy nạp xác nhận bất đẳng thức trên toàn miền.
+
+## 17. Khi nào bảng giá trị nhỏ không đủ?
+
+Một bảng giá trị hữu hạn không thể chứng minh một công thức đúng với mọi \(n\) vô hạn. Có vô số hàm trùng nhau trên các điểm đã thử nhưng khác nhau ở những điểm lớn hơn.
+
+Ví dụ, hai hàm:
 
 \[
-\begin{aligned}
-T(n)
-&\geq cn(\log_2 n-1)+n\\
-&=cn\log_2 n+(1-c)n
-\end{aligned}
+f(n)=n^2,\qquad
+g(n)=n^2+\prod_{i=0}^{5}(n-i)
 \]
 
-Chọn \(0<c\leq1\). Tại cơ sở \(n=2\), ta có \(T(2)=4\geq2c\log_2 2\), nên cận dưới đúng. Bước quy nạp ở trên bảo toàn bất đẳng thức, ta thu được:
+trùng nhau tại \(n=0,1,2,3,4,5\), vì tích trong \(g(n)\) bằng 0 ở các điểm đó. Nhưng từ các giá trị lớn hơn, hai hàm khác nhau.
+
+Do đó, đối chiếu giá trị nhỏ có vai trò:
+
+- Phát hiện lỗi tính toán hoặc lỗi điều kiện đầu.
+- Kiểm tra tính nhất quán của công thức ứng viên.
+- Gợi ý dạng nghiệm hoặc chỉ số đúng.
+- Tạo ví dụ phản chứng cho một ứng viên sai.
+
+Nó không thay thế phép chứng minh đại số hoặc quy nạp. Một ứng viên vượt qua bảng kiểm tra vẫn cần được xác nhận trên toàn miền.
+
+## 18. Quy trình kiểm tra một nghiệm truy hồi
+
+Khi được cung cấp hoặc tự đoán một công thức \(G(n)\), hãy thực hiện theo trình tự:
+
+1. **Ghi lại miền truy hồi:** \(n\) là số nguyên nào, có phải lũy thừa của 2 không, và truy hồi áp dụng từ đâu.
+2. **Ghi tất cả điều kiện đầu:** không bỏ sót \(T(0)\), \(T(1)\) hoặc nhiều giá trị cơ sở.
+3. **Tính một số giá trị nhỏ:** dùng chính truy hồi để lập bảng độc lập với công thức ứng viên.
+4. **Thay ngược:** thay \(G\) vào mọi lời gọi con ở vế phải.
+5. **Rút gọn:** kiểm tra đẳng thức hoặc xác định chiều bất đẳng thức.
+6. **Kiểm tra phần dư:** xem sai khác có bằng 0, không âm hay không dương theo mục tiêu.
+7. **Đối chiếu điều kiện đầu:** công thức phải khớp mọi giá trị cơ sở nếu muốn là nghiệm chính xác.
+8. **Chứng minh:** dùng quy nạp hoặc một lập luận tương đương để xác nhận trên toàn miền.
+9. **Rút ra bậc tăng:** chỉ sau khi nghiệm hoặc cận được xác nhận, mới bỏ các hạng tử cấp thấp và hằng số theo ký pháp tiệm cận.
+10. **Ghi giả định:** nêu rõ xử lý sàn, trần, cơ số logarit và mô hình chi phí.
+
+Nếu ứng viên không vượt qua phép thay ngược, hãy xác định nguyên nhân trước khi đoán lại: sai dạng hàm, thiếu hằng số, sai chỉ số hay sai miền áp dụng.
+
+## 19. Những lỗi thường gặp
+
+- **Chỉ kiểm tra vài giá trị nhỏ rồi kết luận đúng.** Các công thức khác nhau có thể trùng nhau trên một tập hữu hạn điểm.
+- **Thay ngược nhưng quên điều kiện đầu.** Nghiệm của phần truy hồi chưa chắc là nghiệm của bài toán cụ thể.
+- **Nhầm nghiệm chính xác với cận tiệm cận.** Cùng bậc không có nghĩa hai biểu thức bằng nhau.
+- **Bỏ qua miền kích thước.** Công thức trên lũy thừa của 2 có thể không đúng chính xác với mọi số nguyên.
+- **Bỏ qua sàn và trần.** \(\lfloor n/2\rfloor\) và \(\lceil n/2\rceil\) có thể dẫn đến giá trị nhỏ khác nhau.
+- **Sai số hạng hằng.** Một hằng số cộng không ảnh hưởng bậc \(\Theta\), nhưng có thể làm nghiệm chính xác sai.
+- **Dùng bảng được tạo từ chính công thức ứng viên.** Bảng kiểm tra phải được tính độc lập từ điều kiện đầu và truy hồi.
+- **Không phân biệt phần dư bằng 0 với phần dư bị chặn.** Đẳng thức chính xác và bất đẳng thức tiệm cận là hai yêu cầu khác nhau.
+- **Bỏ qua trường hợp cơ sở nhiều giá trị.** Truy hồi có thể giảm hai mức hoặc chia thành nhiều kích thước con và cần nhiều điều kiện đầu.
+- **Rút gọn quá sớm.** Loại bỏ hạng tử trước khi kiểm tra có thể che mất sai lệch quan trọng.
+
+## 20. Bài tập tự luyện
+
+**Bài 1.** Cho:
 
 \[
-T(n)=\Omega(n\log n)
+T(n)=T(n-1)+2n-1,\quad n\geq1,\qquad T(0)=0
 \]
 
-Kết hợp hai phía:
+Kiểm tra ứng viên \(G(n)=n^2\) bằng thay ngược và đối chiếu ba giá trị đầu tiên.
+
+**Gợi ý đáp án:** Ta có:
 
 \[
-\boxed{T(n)=\Theta(n\log n)}
+G(n-1)+2n-1=(n-1)^2+2n-1=n^2=G(n)
 \]
 
-Điểm quan trọng là khi chứng minh cận, ta không cần đẳng thức chính xác. Ta cần chọn hằng số và ngưỡng sao cho bất đẳng thức đúng ở cơ sở và được duy trì qua bước quy nạp.
+Điều kiện đầu \(G(0)=0\) đúng. Các giá trị đầu là \(T(0)=0,T(1)=1,T(2)=4,T(3)=9\), khớp \(n^2\). Quy nạp theo \(n\) xác nhận công thức cho mọi \(n\geq0\).
 
-## 9. Khi thay ngược không khớp ngay
+**Bài 2.** Cho:
 
-Nếu công thức ứng viên không thỏa truy hồi, đừng vội kết luận phép giải ban đầu hoàn toàn sai. Hãy kiểm tra các khả năng sau:
+\[
+T(n)=T(n/2)+1,\quad n=2^k,\ n>1,\qquad T(1)=1
+\]
 
-- **Thiếu số hạng phụ:** nghiệm tổng quát có thể cần thêm một hằng số hoặc một số hạng bậc thấp hơn.
-- **Sai điều kiện cơ sở:** công thức có thể thỏa truy hồi nhưng được chọn hằng số không đúng với giá trị ban đầu.
-- **Sai miền:** công thức chỉ đúng khi \(n\) là lũy thừa của 2, hoặc chỉ đúng từ một ngưỡng.
-- **Sai cách chia:** truy hồi dùng sàn hoặc trần nhưng phép biến đổi giả sử \(n/2\) chính xác.
-- **Sai hệ số:** số lời gọi con hoặc công việc mỗi lời gọi đã bị đếm thiếu.
-- **Nhầm loại kết luận:** một cận \(O(n\log n)\) không nhất thiết phải thỏa đẳng thức của nghiệm chính xác.
-- **Điều kiện bất thường:** thuật toán có thể đổi chiến lược khi \(n\) nhỏ hơn một ngưỡng, làm điều kiện cơ sở phức tạp hơn.
+Một bạn đề xuất \(G(n)=\log_2 n\). Hãy tìm lỗi bằng cách kiểm tra điều kiện đầu và thay ngược.
 
-Sau khi tìm ra nguyên nhân, hãy sửa công thức ứng viên hoặc điều chỉnh phát biểu cần chứng minh. Không nên thay đổi truy hồi chỉ để làm cho công thức đoán trước khớp.
+**Gợi ý đáp án:** Thay ngược cho \(n>1\):
 
-## 10. Các giá trị nhỏ nên chọn như thế nào?
+\[
+G(n/2)+1=\log_2(n/2)+1=\log_2 n
+\]
 
-Một bảng kiểm tra tốt không cần có quá nhiều hàng. Nó cần bao phủ các điểm dễ phát sinh lỗi.
+Phần truy hồi đúng, nhưng \(G(1)=0\neq T(1)=1\). Công thức chính xác phải là \(\log_2 n+1\).
 
-| Loại giá trị | Vì sao cần kiểm tra |
-|---|---|
-| Mọi trường hợp cơ sở | Xác nhận công thức khớp điều kiện ban đầu |
-| Ngay trên ngưỡng cơ sở | Kiểm tra bước chuyển sang đệ quy |
-| Số chẵn và số lẻ | Phát hiện lỗi khi dùng sàn hoặc trần |
-| Lũy thừa của 2 | Kiểm tra truy hồi chia đôi đơn giản |
-| Giữa hai lũy thừa của 2 | Kiểm tra miền không phải lũy thừa của 2 |
-| Giá trị nhỏ có kết quả đặc biệt | Phát hiện trường hợp rỗng, một phần tử hoặc nhánh riêng |
+**Bài 3.** Cho:
 
-Ví dụ, nếu truy hồi chỉ được giải cho \(n=2^m\), bảng \(1,2,4,8,16\) là phù hợp để kiểm tra đại số. Nhưng nếu thuật toán nhận mọi số nguyên dương, cần thêm \(3,5,6,7,9,10,\ldots\) và xử lý rõ sàn/trần.
+\[
+T(n)=2T(n/2)+n,\quad n=2^k,\qquad T(1)=1
+\]
 
-Khi có chương trình tính truy hồi, có thể dùng một đoạn mã ngắn để sinh bảng giá trị và so sánh với công thức ứng viên. Chương trình này giúp phát hiện lỗi tính toán nhanh, nhưng vẫn chỉ kiểm tra một số hữu hạn đầu vào.
+Kiểm tra ứng viên \(G(n)=n^2\). Ứng viên này có thể là nghiệm chính xác không? Nó có thể là cận trên \(O(n^2)\) không?
 
-~~~python
-def recurrence(n):
-    if n == 0:
-        return 0
-    return recurrence(n - 1) + 2 * n - 1
+**Gợi ý đáp án:** Thay ngược:
 
-def candidate(n):
-    return n * n
+\[
+2G(n/2)+n=n^2/2+n\neq n^2
+\]
 
-for n in range(6):
-    print(n, recurrence(n), candidate(n))
-~~~
+nên không phải nghiệm chính xác. Tuy nhiên nghiệm thực là \(n\log_2 n+n\), và với \(n\geq1\), biểu thức này bị chặn trên bởi một hằng số nhân với \(n^2\). Vì vậy \(O(n^2)\) là một cận trên hợp lệ nhưng lỏng.
 
-Với truy hồi chia để trị, nên dùng bộ nhớ đệm hoặc tính từ dưới lên nếu muốn tạo bảng lớn, vì cách đệ quy trực tiếp có thể lặp lại nhiều lời gọi.
+**Bài 4.** Một truy hồi chỉ được định nghĩa cho \(n=1,2,4,8,\ldots\), với điều kiện đầu \(T(1)=1\). Vì sao không thể dùng ngay bảng \(n=1,2,3,4,5\) để xác nhận nghiệm chính xác?
 
-## 11. Phân biệt kiểm tra nghiệm chính xác và kiểm tra cận
+**Gợi ý đáp án:** Các giá trị 3 và 5 nằm ngoài miền truy hồi đã công bố. Cần tính và kiểm tra trên miền hợp lệ, chẳng hạn \(1,2,4,8,16\). Nếu muốn mở rộng truy hồi cho mọi số nguyên, phải định nghĩa rõ cách chia và làm tròn trước.
 
-Trước khi thay ngược, hãy viết rõ mục tiêu:
+## Kết luận
 
-| Mục tiêu | Điều cần kiểm tra |
-|---|---|
-| Nghiệm chính xác \(T(n)=F(n)\) | Thay \(F\) vào truy hồi phải có đẳng thức và khớp mọi điều kiện cơ sở |
-| Cận trên \(T(n)=O(F(n))\) | Chứng minh \(T(n)\leq cF(n)\) từ một ngưỡng đủ lớn |
-| Cận dưới \(T(n)=\Omega(F(n))\) | Chứng minh \(T(n)\geq cF(n)\) từ một ngưỡng đủ lớn |
-| Cận chặt \(T(n)=\Theta(F(n))\) | Chứng minh đồng thời cận trên và cận dưới |
-| Công thức chỉ trên một miền con | Nêu rõ miền, chẳng hạn \(n=2^m\), rồi kiểm tra ngoài miền nếu muốn mở rộng kết luận |
-
-Một phép thay ngược chính xác có thể chứng minh công thức trên miền đã nêu nếu kết hợp với điều kiện cơ sở và quy nạp. Một phép thay ngược chỉ tạo bất đẳng thức cần thêm hằng số, ngưỡng và bước quy nạp tương ứng.
-
-## 12. Quy trình hoàn chỉnh để xác nhận lời giải truy hồi
-
-Có thể dùng checklist sau khi giải một hệ thức:
-
-1. Ghi lại truy hồi, điều kiện cơ sở và miền \(n\).
-2. Nêu rõ đang tìm nghiệm chính xác hay chỉ cần cận tiệm cận.
-3. Đưa ra công thức ứng viên và ghi các giả định như \(n=2^m\).
-4. Thay công thức vào vế phải, rút gọn từng bước.
-5. Kiểm tra kết quả bằng vế trái; nếu là cận, xác định chiều bất đẳng thức.
-6. Thay các giá trị cơ sở vào công thức.
-7. Tính trực tiếp một số giá trị nhỏ, gồm cả trường hợp lẻ/chẵn nếu cần.
-8. Chứng minh bằng quy nạp rằng cơ sở và bước thay ngược đúng cho toàn miền.
-9. Với cận tiệm cận, chọn hằng số \(c\), ngưỡng \(n_0\) và chứng minh cả hai phía nếu cần \(\Theta\).
-10. Viết kết luận kèm miền và giả định đã sử dụng.
-
-## 13. Những lỗi thường gặp
-
-**Chỉ thay ngược mà quên điều kiện cơ sở.** Một công thức có thể thỏa truy hồi nhưng không khớp giá trị ban đầu, nên không phải nghiệm chính xác.
-
-**Chỉ so sánh một vài giá trị nhỏ.** Một số hữu hạn điểm không chứng minh công thức đúng với mọi \(n\).
-
-**Nhầm nghiệm chính xác với bậc tiệm cận.** Hai công thức có thể khác số hạng bậc thấp nhưng cùng thuộc \(\Theta(g(n))\).
-
-**Bỏ qua sàn và trần.** Với kích thước nguyên, \(\lfloor n/2\rfloor\) và \(\lceil n/2\rceil\) tạo ra các bài toán con khác nhau khi \(n\) lẻ.
-
-**Không nêu miền áp dụng.** Công thức được chứng minh cho lũy thừa của 2 không tự động áp dụng cho mọi số nguyên dương.
-
-**Chọn hằng số cận không phù hợp.** Bước quy nạp có thể đúng đại số nhưng điều kiện cơ sở không thỏa với hằng số đã chọn.
-
-**Đếm sai công việc cục bộ.** Nếu sao chép dữ liệu, phân hoạch hoặc kết hợp kết quả chưa được tính vào truy hồi, nghiệm đúng của truy hồi vẫn có thể không mô tả đúng thuật toán.
-
-**Dùng bảng giá trị để thay cho chứng minh.** Bảng chỉ giúp tìm lỗi và kiểm tra giả thuyết; cần lập luận quy nạp hoặc phương pháp toán học khác để xác nhận tổng quát.
-
-## 14. Tự kiểm tra
-
-**Câu 1.** Với \(T(n)=T(n-1)+2n-1\), \(T(0)=0\), công thức \(T(n)=n^2\) được xác nhận bằng cách nào?
-
-**Gợi ý:** Thay \((n-1)^2\) vào vế phải, rút gọn được \(n^2\), rồi kiểm tra \(T(0)=0\). Quy nạp chứng minh công thức cho mọi \(n\geq0\).
-
-**Câu 2.** Với \(T(n)=2T(n/2)+n\), \(T(1)=1\), tại sao \(n\log_2 n\) không phải nghiệm chính xác?
-
-**Gợi ý:** Công thức thỏa bước truy hồi nhưng tại \(n=1\) cho giá trị 0, không bằng 1. Nghiệm chính xác là \(n\log_2 n+n\) trên miền lũy thừa của 2.
-
-**Câu 3.** Nếu công thức khớp 20 giá trị đầu của truy hồi, có thể kết luận nó đúng với mọi \(n\) không?
-
-**Gợi ý:** Không. Cần thay ngược và chứng minh bằng quy nạp trên toàn miền.
-
-**Câu 4.** Vì sao phải kiểm tra cả số chẵn và số lẻ khi truy hồi dùng \(\lfloor n/2\rfloor\)?
-
-**Gợi ý:** Kích thước bài toán con khác nhau theo tính chẵn lẻ; kiểm tra hai loại giúp phát hiện lỗi bỏ qua phép chia nguyên.
-
-**Câu 5.** Muốn chứng minh \(T(n)=\Theta(F(n))\), cần kiểm tra những gì?
-
-**Gợi ý:** Cần chứng minh cả cận trên \(T(n)=O(F(n))\) và cận dưới \(T(n)=\Omega(F(n))\), mỗi cận có hằng số và ngưỡng phù hợp.
-
-**Câu 6.** Một nghiệm ứng viên thỏa truy hồi nhưng không thỏa điều kiện cơ sở. Có thể sửa kết luận như thế nào?
-
-**Gợi ý:** Không thể gọi nó là nghiệm chính xác. Có thể tìm lại hằng số hoặc số hạng bị thiếu; nếu chỉ quan tâm tiệm cận, kiểm tra xem nó có còn cho cận đúng từ một ngưỡng hay không.
-
-**Câu 7.** Vai trò đúng của bảng giá trị nhỏ trong quá trình giải truy hồi là gì?
-
-**Gợi ý:** Dùng để kiểm tra nhanh công thức, điều kiện cơ sở và lỗi lệch chỉ số; bảng không thay thế chứng minh tổng quát.
-
+Thay ngược và đối chiếu giá trị nhỏ là hai bước kiểm tra quan trọng khi giải hệ thức truy hồi. Thay ngược xác nhận công thức có phù hợp với quy luật đệ quy; điều kiện đầu xác định đúng dãy cần tìm; bảng giá trị nhỏ giúp phát hiện lỗi biên, hằng số và chỉ số. Với nghiệm chính xác, cần chứng minh đẳng thức và điều kiện đầu, thường bằng quy nạp. Với cận tiệm cận, cần chứng minh bất đẳng thức trên toàn miền. Một vài điểm khớp chỉ là bằng chứng kiểm tra ban đầu, không thể thay cho chứng minh tổng quát.

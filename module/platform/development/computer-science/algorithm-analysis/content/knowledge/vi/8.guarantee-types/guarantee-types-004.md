@@ -1,223 +1,593 @@
 # Kỳ vọng theo ngẫu nhiên nội tại với một đầu vào đã cố định
 
-Một thuật toán ngẫu nhiên có thể thực hiện những bước khác nhau trong các lần chạy khác nhau, ngay cả khi đầu vào không thay đổi. Sự khác biệt đến từ các lựa chọn ngẫu nhiên bên trong thuật toán, chẳng hạn chọn pivot, lấy mẫu, chọn hàm băm hoặc quyết định thứ tự xử lý. Vì vậy, thời gian chạy không còn chỉ là hàm của đầu vào; nó còn phụ thuộc vào các bit ngẫu nhiên được sinh trong lần chạy.
+Một thuật toán ngẫu nhiên có thể chạy nhanh trong phần lớn lần thực hiện nhưng chậm hơn ở một số lần khác, dù đầu vào không thay đổi. Khi phân tích loại thuật toán này, ta cần xác định rõ yếu tố nào được xem là ngẫu nhiên. Trong bài học này, đầu vào được cố định trước; chỉ các lựa chọn ngẫu nhiên bên trong thuật toán thay đổi giữa các lần chạy. Ta lấy kỳ vọng của chi phí theo những lựa chọn ngẫu nhiên đó.
 
-Một cách bảo đảm thường dùng là xét **thời gian kỳ vọng theo ngẫu nhiên nội tại trên một đầu vào cố định**. Ta giữ nguyên đầu vào `x`, cho thuật toán chạy với các kết quả ngẫu nhiên có thể có, rồi lấy kỳ vọng thời gian chạy theo phân phối của những lựa chọn ngẫu nhiên đó. Cách phân tích này trả lời câu hỏi: với đầu vào cụ thể đã cho, trung bình qua các lần tung đồng xu nội bộ, thuật toán tốn bao nhiêu thời gian?
+Cách nhìn này khác với phân tích trung bình trên một tập đầu vào ngẫu nhiên. Nếu một thuật toán sắp xếp được chạy trên cùng một mảng cố định nhưng chọn pivot ngẫu nhiên, thời gian có thể khác nhau giữa các lần chạy. Kỳ vọng đang xét là trung bình theo các pivot được chọn, không phải trung bình trên nhiều mảng đầu vào.
 
-Trong mô-đun `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, người học phân tích thời gian và bộ nhớ theo quy mô đầu vào, đồng thời phân biệt cận xấu nhất, trung bình, kỳ vọng và xác suất. Bài học này tập trung vào nguồn ngẫu nhiên bên trong thuật toán, cách định nghĩa kỳ vọng khi đầu vào đã cố định và cách phát biểu bảo đảm đúng phạm vi.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ta phân tích tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, xác suất, hệ thức truy hồi, phân tích khấu hao và các mô hình tài nguyên. Bảo đảm kỳ vọng giúp mô tả chi phí của thuật toán ngẫu nhiên khi dữ liệu đầu vào đã được ấn định. Nó đặc biệt hữu ích khi thuật toán dùng lấy mẫu, chọn pivot, băm ngẫu nhiên hoặc các phép thử ngẫu nhiên.
 
-## 1. Cố định đầu vào, để ngẫu nhiên bên trong thay đổi
+Sau bài học, bạn có thể:
 
-Gọi `A` là một thuật toán ngẫu nhiên, `x` là một đầu vào cụ thể và `R` là toàn bộ kết quả ngẫu nhiên mà thuật toán có thể sử dụng trong lần chạy. Thời gian chạy có thể viết:
+- Mô hình hóa một thuật toán ngẫu nhiên trên đầu vào cố định bằng biến ngẫu nhiên.
+- Viết kỳ vọng chi phí theo các bit ngẫu nhiên hoặc các lựa chọn ngẫu nhiên nội tại.
+- Phân biệt kỳ vọng theo ngẫu nhiên của thuật toán với trung bình theo phân phối đầu vào.
+- Hiểu ý nghĩa của bảo đảm thời gian kỳ vọng cho mọi đầu vào cố định.
+- Tính kỳ vọng của số lần thử bằng phân phối hình học.
+- Phân tích số phép so sánh kỳ vọng của Quicksort chọn pivot ngẫu nhiên.
+- Phân biệt thuật toán Las Vegas và Monte Carlo, đồng thời hiểu giới hạn của một kết luận chỉ dựa trên kỳ vọng.
 
-\[
-T_A(x,R)
-\]
+## 1. Cố định đầu vào, để thuật toán tự tạo ngẫu nhiên
 
-Khi giữ `x` cố định, đại lượng ngẫu nhiên duy nhất trong biểu thức là `R`. Thời gian kỳ vọng trên đầu vào `x` được định nghĩa:
-
-\[
-\mathbb{E}_R[T_A(x,R)]
- = \sum_r \Pr(R=r)\,T_A(x,r)
-\]
-
-Nếu `R` có miền liên tục, tổng được thay bằng tích phân. Trong các thuật toán thực tế, `R` có thể là chuỗi bit ngẫu nhiên, một dãy lựa chọn pivot hoặc các mẫu được lấy từ một bộ sinh số giả ngẫu nhiên.
-
-Điểm quan trọng là đầu vào `x` không được lấy kỳ vọng trong biểu thức này. Ta không chọn ngẫu nhiên một đầu vào từ một phân phối; ta giữ nguyên một đầu vào và chỉ lấy trung bình theo các lựa chọn ngẫu nhiên nội tại.
-
-## 2. Phát biểu một bảo đảm kỳ vọng trên mọi đầu vào cố định
-
-Một bảo đảm thời gian kỳ vọng theo đầu vào cố định thường có dạng:
+Một thuật toán ngẫu nhiên nhận đầu vào \(x\) và sử dụng các lựa chọn ngẫu nhiên trong quá trình chạy. Ta có thể mô hình hóa nó bằng:
 
 \[
-\forall x\in I_n:\quad
-\mathbb{E}_R[T_A(x,R)]\leq c\,f(n)
+A(x;r)
 \]
 
 Trong đó:
 
-- `I_n` là tập mọi đầu vào hợp lệ có kích thước `n`.
-- `R` là ngẫu nhiên nội tại của thuật toán, theo đúng phân phối mà thuật toán sử dụng.
-- `c` là hằng số dương và không phụ thuộc vào đầu vào cụ thể.
-- `f(n)` mô tả tốc độ tăng của thời gian kỳ vọng.
+- \(x\) là đầu vào.
+- \(r\) là chuỗi bit ngẫu nhiên hoặc toàn bộ các lựa chọn ngẫu nhiên của lần chạy.
+- \(A(x;r)\) là hành vi thực tế của thuật toán khi dùng đầu vào \(x\) và chuỗi ngẫu nhiên \(r\).
 
-Vì bất đẳng thức đúng với mọi đầu vào `x` có kích thước `n`, đây cũng là một bảo đảm cho thời gian kỳ vọng trong trường hợp xấu nhất theo đầu vào:
+Gọi \(C(x;r)\) là chi phí của lần chạy đó. Chi phí có thể là thời gian, số phép so sánh, số lần truy cập bộ nhớ, lượng bộ nhớ sử dụng hoặc một đại lượng không âm khác.
 
-\[
-\max_{x\in I_n}\mathbb{E}_R[T_A(x,R)] = O(f(n))
-\]
-
-Ta thường gọi đây là **worst-case expected time**: lấy kỳ vọng theo ngẫu nhiên nội tại trước, sau đó xét đầu vào làm kỳ vọng lớn nhất.
-
-Nếu chỉ chứng minh được kỳ vọng nhỏ cho một đầu vào cụ thể hoặc cho một số loại đầu vào, không thể tự động kết luận bảo đảm đúng cho mọi đầu vào cùng kích thước. Phạm vi của lượng từ “với mọi `x`” là một phần thiết yếu của phát biểu.
-
-## 3. Phân biệt với trường hợp trung bình theo phân phối đầu vào
-
-Có hai nguồn ngẫu nhiên khác nhau thường bị gộp làm một:
-
-1. **Ngẫu nhiên nội tại:** thuật toán tự tung đồng xu hoặc sinh số ngẫu nhiên khi chạy.
-2. **Ngẫu nhiên của đầu vào:** đầu vào được chọn theo một phân phối xác suất `D`.
-
-Nếu đầu vào cũng là biến ngẫu nhiên `X`, thời gian trung bình trên đầu vào và ngẫu nhiên nội tại là:
+Khi đầu vào \(x\) đã cố định, chi phí vẫn là biến ngẫu nhiên vì nó phụ thuộc vào \(r\). Kỳ vọng cần xét là:
 
 \[
-\mathbb{E}_{X\sim D, R}[T_A(X,R)]
- = \mathbb{E}_{X\sim D}\left[
-     \mathbb{E}_R[T_A(X,R)\mid X]
-   \right]
+\mathbb{E}_{r}[C(x;r)]
 \]
 
-Trong biểu thức này, ta lấy kỳ vọng theo cả hai nguồn ngẫu nhiên. Ngược lại, với đầu vào cố định `x`, chỉ có kỳ vọng bên trong:
+Ký hiệu chỉ số dưới \(r\) nhấn mạnh rằng ta lấy trung bình theo ngẫu nhiên nội tại của thuật toán. Đầu vào \(x\) không được lấy mẫu lại.
+
+### 1.1. Không gian xác suất
+
+Giả sử thuật toán dùng một lựa chọn ngẫu nhiên có thể nhận các giá trị \(r_1,r_2,\ldots\), với xác suất tương ứng \(p_1,p_2,\ldots\). Khi đầu vào cố định, kỳ vọng chi phí là:
 
 \[
-\mathbb{E}_R[T_A(x,R)]
+\mathbb{E}_{r}[C(x;r)]
+=
+\sum_j p_j C(x;r_j)
 \]
 
-| Cách phân tích | Điều được giữ cố định | Điều được lấy kỳ vọng |
+Nếu thuật toán dùng nhiều bước ngẫu nhiên, \(r\) đại diện cho toàn bộ chuỗi lựa chọn đó. Ta không nhất thiết phải liệt kê mọi chuỗi bit; có thể xây dựng biến ngẫu nhiên cho từng quyết định hoặc từng nhóm thao tác rồi tính kỳ vọng bằng các quy tắc xác suất.
+
+Ví dụ, một thuật toán chọn ngẫu nhiên một phần tử trong mảng làm pivot. Với cùng một mảng, mỗi phần tử có thể được chọn làm pivot ở lần chạy khác nhau. Chi phí phân hoạch và các bài toán con phụ thuộc vào pivot, nên tổng số phép so sánh là một biến ngẫu nhiên.
+
+### 1.2. Đầu vào cố định có thể rất bất lợi
+
+Đầu vào cố định không có nghĩa đầu vào phải thuận lợi. Ta có thể chọn bất kỳ đầu vào hợp lệ nào, kể cả một thứ tự khiến thuật toán xác định hoạt động rất chậm.
+
+Điểm khác biệt là thuật toán vẫn có thể dùng ngẫu nhiên để tránh bị mắc kẹt ở hành vi xấu trên đầu vào đó. Khi chứng minh một bảo đảm kỳ vọng cho mọi đầu vào, ta phải giữ \(x\) tùy ý nhưng cố định trong toàn bộ phép tính kỳ vọng.
+
+## 2. Bảo đảm kỳ vọng cho một đầu vào
+
+Một thuật toán có bảo đảm thời gian kỳ vọng \(O(f(n))\) trên mọi đầu vào nếu tồn tại hằng số \(c>0\) và ngưỡng \(n_0\) sao cho:
+
+\[
+\mathbb{E}_{r}[T_A(x;r)]\leq c f(n)
+\]
+
+với mọi đầu vào hợp lệ \(x\) có kích thước \(n\geq n_0\).
+
+Ở đây, cùng một cặp hằng số phải áp dụng cho mọi đầu vào có kích thước tương ứng. Kỳ vọng được tính riêng theo ngẫu nhiên nội tại sau khi chọn đầu vào.
+
+Có thể diễn đạt đây là **thời gian kỳ vọng trong trường hợp xấu nhất theo đầu vào**:
+
+\[
+\max_{|x|=n}\mathbb{E}_{r}[T_A(x;r)]
+\]
+
+Với miền đầu vào hữu hạn ở mỗi kích thước, ta có thể dùng giá trị lớn nhất; trong mô hình tổng quát, dùng supremum nếu cần. Biểu thức này lấy kỳ vọng trước, sau đó xét đầu vào gây kỳ vọng lớn nhất.
+
+### 2.1. Phân biệt với trung bình theo phân phối đầu vào
+
+Nếu đầu vào \(X\) cũng là biến ngẫu nhiên có phân phối \(D\), ta có thể xét:
+
+\[
+\mathbb{E}_{X\sim D}\left[\mathbb{E}_{r}[T_A(X;r)]\right]
+\]
+
+Đây là kỳ vọng trên cả hai nguồn ngẫu nhiên: đầu vào và lựa chọn của thuật toán. Nó khác với:
+
+\[
+\max_{|x|=n}\mathbb{E}_{r}[T_A(x;r)]
+\]
+
+Bảng sau tóm tắt hai mô hình:
+
+| Mô hình | Điều gì được lấy ngẫu nhiên? | Câu hỏi |
 |---|---|---|
-| Kỳ vọng theo ngẫu nhiên nội tại trên `x` | Đầu vào `x` | Các lựa chọn ngẫu nhiên của thuật toán `R` |
-| Average-case theo phân phối `D` với thuật toán tất định | Phân phối `D` | Đầu vào `X` |
-| Kỳ vọng trên cả đầu vào và thuật toán ngẫu nhiên | Không cố định đầu vào cụ thể | Cả `X` và `R` |
+| Kỳ vọng trên đầu vào cố định | Lựa chọn ngẫu nhiên của thuật toán | Với một đầu vào cụ thể, thuật toán tốn bao nhiêu trung bình qua các lần chạy? |
+| Phân tích trung bình theo đầu vào | Đầu vào theo phân phối đã cho; có thể thêm ngẫu nhiên nội tại | Với dữ liệu được sinh theo phân phối đó, chi phí trung bình là bao nhiêu? |
+| Trường hợp xấu nhất theo đầu vào, kỳ vọng theo thuật toán | Đầu vào được chọn bất lợi nhất; thuật toán vẫn dùng ngẫu nhiên | Đầu vào nào làm chi phí kỳ vọng lớn nhất? |
 
-Một thuật toán có thể có thời gian kỳ vọng nhỏ với mọi đầu vào cố định, nên không cần giả định dữ liệu đầu vào “ngẫu nhiên”. Đây là điểm mạnh của bảo đảm kỳ vọng theo ngẫu nhiên nội tại.
+Một kết quả trung bình theo phân phối đầu vào có thể tốt vì phân phối ít khi sinh ra trường hợp khó. Nó không tự động bảo đảm tốt cho từng đầu vào cố định. Ngược lại, nếu ta chứng minh được một cận kỳ vọng đồng đều cho mọi đầu vào, kết quả đó không cần giả định dữ liệu được sinh ngẫu nhiên.
 
-## 4. Ví dụ: randomized quicksort
+### 2.2. Thứ tự lấy cực đại và kỳ vọng
 
-Quicksort chọn một phần tử pivot, phân hoạch các phần tử thành hai phía rồi sắp xếp đệ quy. Nếu luôn chọn phần tử đầu tiên làm pivot, đầu vào đã có thứ tự có thể khiến các lần phân hoạch rất lệch và thời gian chạy đạt `Θ(n²)`.
-
-Randomized quicksort chọn pivot ngẫu nhiên đều trong đoạn đang xét. Ta sẽ chứng minh rằng với bất kỳ đầu vào cố định gồm `n` khóa phân biệt, số phép so sánh kỳ vọng là `Θ(n log n)`.
-
-### Biến chỉ báo cho một cặp phần tử
-
-Sắp các khóa theo thứ tự tăng dần và gọi chúng là `z_1, z_2, ..., z_n`. Với mỗi cặp `i < j`, đặt biến chỉ báo:
+Hai biểu thức sau không nên bị nhầm lẫn:
 
 \[
-X_{ij}=\begin{cases}
-1 & \text{nếu } z_i \text{ và } z_j \text{ được so sánh}\\
-0 & \text{nếu không}
+\max_x \mathbb{E}_{r}[T(x;r)]
+\]
+
+và:
+
+\[
+\mathbb{E}_{r}\left[\max_x T(x;r)\right]
+\]
+
+Biểu thức thứ nhất cho phép mỗi đầu vào có phân phối chi phí riêng rồi chọn đầu vào có kỳ vọng lớn nhất. Biểu thức thứ hai, với mỗi chuỗi ngẫu nhiên, chọn đầu vào gây chi phí lớn nhất rồi mới lấy kỳ vọng. Nói chung, chúng không bằng nhau; biểu thức thứ hai có thể lớn hơn.
+
+Trong bảo đảm kỳ vọng theo đầu vào cố định, cách đặt thông dụng là chọn đầu vào trước, lấy kỳ vọng theo ngẫu nhiên của thuật toán, rồi xét trường hợp xấu nhất của đầu vào.
+
+### 2.3. Mô hình đầu vào cố định và đối thủ
+
+Ta thường giả sử đầu vào được chọn trước khi các bit ngẫu nhiên của thuật toán được sinh ra. Đây là mô hình đối thủ không quan sát trước các lựa chọn ngẫu nhiên.
+
+Nếu một đối thủ có thể quan sát các bit ngẫu nhiên rồi mới quyết định đầu vào hoặc thay đổi dữ liệu trong lúc thuật toán chạy, mô hình đã khác. Bảo đảm đã chứng minh cho đầu vào cố định không nhất thiết còn đúng trước một đối thủ thích nghi như vậy. Khi đó cần phát biểu rõ thông tin mà đối thủ được quan sát và chứng minh lại theo mô hình mới.
+
+## 3. Tính kỳ vọng của chi phí
+
+Với biến ngẫu nhiên rời rạc \(C\) nhận các giá trị \(c_i\) với xác suất \(p_i\), kỳ vọng là:
+
+\[
+\mathbb{E}[C]=\sum_i p_i c_i
+\]
+
+Trong thuật toán, \(C\) thường đếm số phép toán. Ta có thể chia chi phí thành các biến chỉ báo để tránh phải liệt kê toàn bộ đường chạy.
+
+### 3.1. Biến chỉ báo
+
+Với một sự kiện \(E\), định nghĩa biến chỉ báo:
+
+\[
+I_E=
+\begin{cases}
+1 & \text{nếu }E\text{ xảy ra}\\
+0 & \text{nếu }E\text{ không xảy ra}
 \end{cases}
 \]
 
-Hai khóa `z_i` và `z_j` được so sánh khi và chỉ khi phần tử được chọn làm pivot đầu tiên trong đoạn khóa từ `z_i` đến `z_j` là một trong hai đầu mút `z_i` hoặc `z_j`. Nếu một khóa nằm giữa được chọn trước, hai đầu mút bị tách sang hai nhánh và không còn được so sánh với nhau.
-
-Trong đoạn có `j-i+1` khóa, mỗi khóa có xác suất như nhau được chọn đầu tiên. Có hai lựa chọn làm cặp được so sánh, nên:
+Khi đó:
 
 \[
-\Pr(X_{ij}=1)=\frac{2}{j-i+1}
+\mathbb{E}[I_E]=\Pr(E)
 \]
 
-### Cộng kỳ vọng của mọi cặp
-
-Gọi `C` là tổng số phép so sánh. Ta có:
+Nếu tổng chi phí là số lần một tập sự kiện xảy ra, ta có thể viết:
 
 \[
-C=\sum_{1\leq i<j\leq n}X_{ij}
+C=I_1+I_2+\cdots+I_m
 \]
 
 Theo tính tuyến tính của kỳ vọng:
 
 \[
 \mathbb{E}[C]
- =\sum_{1\leq i<j\leq n}\mathbb{E}[X_{ij}]
- =\sum_{1\leq i<j\leq n}\frac{2}{j-i+1}
+=
+\mathbb{E}[I_1]+\cdots+\mathbb{E}[I_m]
+=
+\sum_{j=1}^{m}\Pr(E_j)
 \]
 
-Rút gọn theo khoảng cách `d=j-i`:
+Điều quan trọng: tính tuyến tính của kỳ vọng không yêu cầu các biến chỉ báo độc lập. Chỉ cần tổng có số hạng hữu hạn hoặc các điều kiện hội tụ thích hợp.
+
+### 3.2. Ví dụ chọn một vị trí ngẫu nhiên
+
+Một mảng cố định có \(n\) vị trí, trong đó đúng \(m\) vị trí chứa phần tử thỏa điều kiện. Thuật toán chọn một chỉ số đều ngẫu nhiên, kiểm tra vị trí đó và lặp lại với các lựa chọn độc lập cho đến khi tìm thấy vị trí phù hợp.
+
+Đầu vào không thay đổi: tập \(m\) vị trí tốt đã cố định. Xác suất thành công trong mỗi lần thử là:
+
+\[
+p=\frac{m}{n}
+\]
+
+Gọi \(X\) là số lần thử cho đến thành công đầu tiên. Khi đó \(X\) có phân phối hình học:
+
+\[
+\Pr(X=k)=(1-p)^{k-1}p,\quad k=1,2,\ldots
+\]
+
+Kỳ vọng:
+
+\[
+\mathbb{E}[X]=\frac{1}{p}=\frac{n}{m}
+\]
+
+Nếu mỗi lần thử tốn \(O(1)\), thời gian kỳ vọng là \(O(n/m)\).
+
+Kết quả này đúng với mọi cách bố trí cố định của \(m\) vị trí tốt, vì mỗi lần chọn chỉ số đều ngẫu nhiên. Vị trí tốt nằm đầu mảng, cuối mảng hay xen kẽ đều không thay đổi xác suất thành công.
+
+Điều kiện \(m\geq1\) là thiết yếu. Nếu \(m=0\), không có vị trí nào thỏa điều kiện và vòng lặp không thể thành công.
+
+## 4. Ví dụ phân phối hình học và đuôi xác suất
+
+Trong ví dụ trên, xác suất chưa thành công sau \(k\) lần thử là:
+
+\[
+\Pr(X>k)=(1-p)^k
+\]
+
+Vì \(0<p\leq1\), biểu thức này tiến về 0 khi \(k\) tăng. Do đó, thuật toán kết thúc với xác suất 1.
+
+Tuy nhiên, số lần thử không có cận trên hữu hạn cố định: với mọi \(k\), vẫn có xác suất dương \((1-p)^k\) để cần nhiều hơn \(k\) lần thử. Vì vậy:
+
+- Thuật toán kết thúc gần như chắc chắn.
+- Số lần thử kỳ vọng hữu hạn bằng \(1/p\).
+- Không tồn tại cận xấu nhất hữu hạn cho số lần thử trên mọi chuỗi lựa chọn ngẫu nhiên.
+
+Ba phát biểu này có thể đồng thời đúng.
+
+### 4.1. Xác suất thành công sau một số lần thử
+
+Xác suất tìm được vị trí tốt trong tối đa \(k\) lần thử là:
+
+\[
+\Pr(X\leq k)=1-(1-p)^k
+\]
+
+Nếu muốn xác suất thất bại không vượt quá \(\delta\), cần chọn \(k\) sao cho:
+
+\[
+(1-p)^k\leq\delta
+\]
+
+Lấy logarit hai vế:
+
+\[
+k\geq\frac{\ln\delta}{\ln(1-p)}
+\]
+
+Vì cả hai logarit đều âm khi \(0<\delta<1\) và \(0<p<1\), vế phải dương. Công thức cho biết cần bao nhiêu lần thử để đạt mức tin cậy mong muốn.
+
+Đây là một bảo đảm xác suất sau số lần thử hữu hạn, khác với kỳ vọng \(1/p\). Kỳ vọng và xác suất vượt một ngưỡng là hai cách mô tả khác nhau về phân phối chi phí.
+
+## 5. Ví dụ chính: số phép so sánh kỳ vọng của Quicksort ngẫu nhiên
+
+Quicksort chọn pivot, phân hoạch mảng thành phần nhỏ hơn và lớn hơn pivot, rồi đệ quy trên hai phần. Nếu pivot được chọn ngẫu nhiên đều trong mỗi đoạn con, số phép so sánh trở thành biến ngẫu nhiên.
+
+Ta sẽ chứng minh số phép so sánh kỳ vọng là \(O(n\log n)\) với **mọi mảng đầu vào cố định có các khóa phân biệt**.
+
+### 5.1. Xếp hạng các khóa
+
+Gọi các khóa theo thứ tự tăng dần là:
+
+\[
+z_1<z_2<\cdots<z_n
+\]
+
+Thứ tự ban đầu trong mảng có thể là bất kỳ và đã được cố định. Quicksort chọn pivot ngẫu nhiên đều trong từng đoạn con.
+
+Với mỗi cặp khóa \(z_i,z_j\), trong đó \(i<j\), định nghĩa:
+
+\[
+X_{ij}=
+\begin{cases}
+1 & \text{nếu Quicksort so sánh }z_i\text{ với }z_j\\
+0 & \text{nếu không}
+\end{cases}
+\]
+
+Tổng số phép so sánh giữa các cặp khóa là:
+
+\[
+C=\sum_{1\leq i<j\leq n}X_{ij}
+\]
+
+Do đó, theo tính tuyến tính của kỳ vọng:
 
 \[
 \mathbb{E}[C]
- =2\sum_{d=1}^{n-1}\frac{n-d}{d+1}
- =2(n+1)H_n-4n
+=
+\sum_{1\leq i<j\leq n}\mathbb{E}[X_{ij}]
+=
+\sum_{1\leq i<j\leq n}\Pr(X_{ij}=1)
 \]
 
-Trong đó `H_n=1+1/2+...+1/n` là số điều hòa và `H_n=Θ(log n)`. Do đó:
+Ta chỉ cần tính xác suất mỗi cặp được so sánh.
+
+### 5.2. Khi nào một cặp được so sánh?
+
+Xét hai khóa \(z_i\) và \(z_j\), với \(i<j\). Các khóa nằm giữa chúng theo thứ tự giá trị là:
+
+\[
+z_i,z_{i+1},\ldots,z_j
+\]
+
+Cặp \(z_i,z_j\) được so sánh khi và chỉ khi một trong hai khóa này là pivot đầu tiên được chọn trong nhóm khóa từ \(z_i\) đến \(z_j\).
+
+Lý do:
+
+- Nếu \(z_i\) hoặc \(z_j\) được chọn trước mọi khóa ở giữa, pivot đó được so sánh với khóa còn lại trong bước phân hoạch.
+- Nếu một khóa ở giữa được chọn trước, nó phân hoạch hai đầu vào hai nhánh khác nhau. Sau đó \(z_i\) và \(z_j\) không còn cùng một đoạn con nên sẽ không được so sánh với nhau.
+
+Vì pivot được chọn đều ngẫu nhiên trong nhóm có \(j-i+1\) khóa, xác suất khóa đầu tiên được chọn là một trong hai đầu mút bằng:
+
+\[
+\Pr(X_{ij}=1)=\frac{2}{j-i+1}
+\]
+
+Xác suất này chỉ phụ thuộc khoảng cách thứ hạng giữa hai khóa, không phụ thuộc thứ tự ban đầu của mảng.
+
+### 5.3. Cộng xác suất của mọi cặp
+
+Thay vào tổng kỳ vọng:
+
+\[
+\mathbb{E}[C]
+=
+\sum_{1\leq i<j\leq n}\frac{2}{j-i+1}
+\]
+
+Ta có thể nhóm các cặp theo khoảng cách \(d=j-i\). Với mỗi \(d\), có \(n-d\) cặp. Vì vậy:
+
+\[
+\mathbb{E}[C]
+=
+2\sum_{d=1}^{n-1}\frac{n-d}{d+1}
+\]
+
+Đặt số điều hòa:
+
+\[
+H_n=1+\frac12+\frac13+\cdots+\frac1n
+\]
+
+Rút gọn tổng cho kết quả:
+
+\[
+\mathbb{E}[C]=2(n+1)H_n-4n
+\]
+
+Mà:
+
+\[
+H_n=\Theta(\log n)
+\]
+
+nên:
 
 \[
 \mathbb{E}[C]=\Theta(n\log n)
 \]
 
-Kết quả này đúng với mọi thứ tự đầu vào cố định gồm các khóa phân biệt, vì xác suất ở trên chỉ phụ thuộc thứ hạng của các khóa và cách chọn pivot ngẫu nhiên. Một số chuỗi lựa chọn pivot vẫn có thể tạo ra thời gian `Θ(n²)`, nhưng trung bình theo các lựa chọn ngẫu nhiên của thuật toán, số phép so sánh là `Θ(n log n)`.
+Như vậy, với mọi mảng cố định có \(n\) khóa phân biệt, Quicksort chọn pivot ngẫu nhiên có số phép so sánh kỳ vọng \(O(n\log n)\).
 
-## 5. Vì sao có thể lấy kỳ vọng từng phần rồi cộng?
+### 5.4. Điều gì đã được chứng minh?
 
-Trong chứng minh quicksort, các biến chỉ báo `X_ij` không nhất thiết độc lập. Tuy nhiên, để tính kỳ vọng của tổng, ta chỉ cần tính tuyến tính của kỳ vọng:
+Chứng minh trên không giả định mảng đầu vào là một hoán vị ngẫu nhiên. Ta có thể cố định một thứ tự bất kỳ trước khi thuật toán chạy; xác suất ở đây chỉ đến từ lựa chọn pivot.
+
+Đây là bảo đảm kỳ vọng theo ngẫu nhiên nội tại với đầu vào cố định. Nếu ta thay vào đó giả định mảng đầu vào là hoán vị ngẫu nhiên và dùng Quicksort xác định, đó là một mô hình phân tích trung bình theo đầu vào khác.
+
+Với khóa trùng nhau, cần xác định rõ cách xử lý. Có thể gắn thêm chỉ số duy nhất để tạo thứ tự toàn phần hoặc dùng phân hoạch ba vùng để xử lý các khóa bằng nhau. Chứng minh cặp ở trên được trình bày cho các khóa phân biệt để xác suất không mơ hồ.
+
+## 6. Kỳ vọng tốt không loại bỏ trường hợp chạy rất chậm
+
+Quicksort ngẫu nhiên có thời gian kỳ vọng \(O(n\log n)\), nhưng vẫn có chuỗi lựa chọn pivot dẫn đến phân hoạch rất lệch ở nhiều mức. Trong trường hợp đó, tổng số phép so sánh có thể là \(\Theta(n^2)\).
+
+Do đó, cần phân biệt:
+
+| Bảo đảm | Ý nghĩa |
+|---|---|
+| Thời gian xấu nhất theo mọi chuỗi ngẫu nhiên | Cận áp dụng cho cả lựa chọn pivot thuận lợi và bất lợi |
+| Thời gian kỳ vọng trên đầu vào cố định | Trung bình theo lựa chọn ngẫu nhiên, với đầu vào đã chọn |
+| Thời gian với xác suất cao | Xác suất chi phí vượt một cận cụ thể rất nhỏ |
+| Thời gian trung bình theo đầu vào | Trung bình theo một phân phối dữ liệu được nêu rõ |
+
+Một bảo đảm kỳ vọng tốt không có nghĩa mọi lần chạy đều gần giá trị kỳ vọng. Một phân phối có thể có phần lớn lần chạy nhanh nhưng một số ít lần chạy rất chậm.
+
+### 6.1. Từ kỳ vọng suy ra một cận xác suất đơn giản
+
+Với biến ngẫu nhiên không âm \(T\), bất đẳng thức Markov cho biết:
 
 \[
-\mathbb{E}\left[\sum_i X_i\right]
- =\sum_i\mathbb{E}[X_i]
+\Pr(T\geq a)\leq\frac{\mathbb{E}[T]}{a}
 \]
 
-Tính chất này đúng ngay cả khi các biến phụ thuộc nhau, miễn các kỳ vọng tồn tại. Vì thế, ta có thể tính xác suất từng cặp được so sánh rồi cộng lại mà không cần chứng minh các sự kiện độc lập.
+với \(a>0\).
 
-Đây là một kỹ thuật phổ biến trong phân tích thuật toán ngẫu nhiên:
-
-1. Chọn một đại lượng tổng cần phân tích, chẳng hạn số phép so sánh hoặc số lần va chạm.
-2. Viết đại lượng đó thành tổng các biến chỉ báo.
-3. Tính xác suất mỗi biến chỉ báo bằng `1` khi đầu vào cố định.
-4. Cộng các kỳ vọng để thu được kỳ vọng của tổng.
-
-## 6. Kỳ vọng không có nghĩa mọi lần chạy đều nhanh
-
-Một cận kỳ vọng mô tả trung bình có trọng số của các kết quả ngẫu nhiên. Nó không khẳng định rằng mọi lần chạy đều có chi phí dưới cận đó.
-
-Ví dụ, randomized quicksort có thể gặp chuỗi pivot liên tục rất xấu và chạy trong `Θ(n²)`. Cận kỳ vọng `Θ(n log n)` vẫn đúng vì những chuỗi lựa chọn này có xác suất đủ nhỏ để không làm kỳ vọng tăng lên bậc hai.
-
-Kỳ vọng cũng không tự cho biết xác suất vượt một ngưỡng cụ thể. Với biến ngẫu nhiên không âm `T`, bất đẳng thức Markov cho:
+Nếu \(\mathbb{E}[T]\leq c f(n)\), đặt \(a=kcf(n)\), ta có:
 
 \[
-\Pr(T\geq k\mathbb{E}[T])\leq\frac{1}{k}
-\qquad (k>0)
+\Pr(T\geq kcf(n))\leq\frac1k
 \]
 
-Đây là một cận tổng quát nhưng có thể khá lỏng. Muốn chứng minh thuật toán hoàn tất trong `O(f(n))` với xác suất rất cao, thường cần phân tích đuôi mạnh hơn, chẳng hạn bất đẳng thức Chernoff hoặc một lập luận riêng về phân phối thời gian.
+Ví dụ, xác suất thời gian vượt \(10cf(n)\) không quá \(1/10\). Đây là một cận tổng quát nhưng có thể khá yếu. Muốn có cận xác suất mạnh hơn, ta thường cần phân tích thêm phương sai, tính độc lập hoặc dùng các bất đẳng thức tập trung như Chernoff hay Hoeffding khi điều kiện áp dụng được thỏa mãn.
 
-Vì vậy, cần phân biệt:
-
-- **Thời gian kỳ vọng:** trung bình theo các kết quả ngẫu nhiên.
-- **Bảo đảm với xác suất cao:** xác suất thời gian vượt ngưỡng là rất nhỏ.
-- **Cận xấu nhất theo mọi kết quả ngẫu nhiên:** giới hạn áp dụng cho cả chuỗi bit ngẫu nhiên bất lợi nhất.
-
-Ba phát biểu này cung cấp những mức bảo đảm khác nhau.
+Không được suy ra một bảo đảm “với xác suất cao” mạnh chỉ từ câu nói rằng thời gian kỳ vọng là \(O(f(n))\).
 
 ## 7. Las Vegas và Monte Carlo
 
-Hai nhóm thuật toán ngẫu nhiên thường được phân biệt theo cách xử lý tính đúng đắn.
+Hai nhóm thuật toán ngẫu nhiên thường được phân biệt theo cách ngẫu nhiên ảnh hưởng đến tính đúng đắn.
 
-**Thuật toán Las Vegas** luôn trả về kết quả đúng, nhưng thời gian chạy có thể phụ thuộc vào các lựa chọn ngẫu nhiên. Randomized quicksort là ví dụ: cách chọn pivot thay đổi thời gian, nhưng thuật toán vẫn sắp xếp đúng. Ta thường phân tích thời gian kỳ vọng trên mỗi đầu vào cố định.
+### 7.1. Thuật toán Las Vegas
 
-**Thuật toán Monte Carlo** có thời gian chạy được giới hạn theo thiết kế, nhưng có thể trả lời sai với một xác suất nhỏ. Ví dụ, một phép kiểm tra tính nguyên tố ngẫu nhiên có thể kết luận “có khả năng nguyên tố” với xác suất sai được chặn. Với loại thuật toán này, cần nêu riêng cận thời gian và xác suất sai.
+Thuật toán Las Vegas luôn trả về kết quả đúng khi kết thúc, nhưng thời gian hoặc lượng tài nguyên có thể phụ thuộc vào lựa chọn ngẫu nhiên.
 
-Kỳ vọng thời gian và xác suất đúng là hai thuộc tính khác nhau. Một thuật toán Las Vegas có thể luôn đúng nhưng có thời gian kỳ vọng cần phân tích; một thuật toán Monte Carlo có thể chạy trong thời gian giới hạn nhưng cần định lượng xác suất sai. Không nên dùng một cận kỳ vọng để thay cho bảo đảm đúng hoặc bảo đảm xác suất.
+Ví dụ, Quicksort chọn pivot ngẫu nhiên vẫn sắp xếp đúng mọi đầu vào hợp lệ. Lựa chọn pivot chỉ ảnh hưởng cấu trúc phân hoạch và số phép so sánh. Ta phân tích thời gian kỳ vọng để mô tả chi phí.
 
-## 8. Mô hình đối thủ và giả định đầu vào cố định
+Một thuật toán lấy mẫu lặp lại cho đến khi tìm thấy phần tử thỏa điều kiện cũng là kiểu Las Vegas nếu điều kiện dừng bảo đảm kết quả được kiểm tra chính xác. Thời gian có thể không có cận xấu nhất hữu hạn, nhưng có thể kết thúc với xác suất 1 và có kỳ vọng hữu hạn.
 
-Phát biểu kỳ vọng theo ngẫu nhiên nội tại trên đầu vào cố định giả định đầu vào `x` được xác định độc lập với các lựa chọn ngẫu nhiên trong lần chạy. Đây thường được gọi là mô hình đối thủ không quan sát được ngẫu nhiên (oblivious adversary) trong các phân tích liên quan.
+### 7.2. Thuật toán Monte Carlo
 
-Nếu một đối thủ có thể quan sát các lựa chọn ngẫu nhiên rồi mới quyết định phần đầu vào tiếp theo, đầu vào không còn cố định độc lập với `R`. Khi đó, bảo đảm đã chứng minh cho đầu vào cố định có thể không còn áp dụng. Đây là điểm quan trọng với thuật toán trực tuyến, giao thức tương tác hoặc cấu trúc dữ liệu phục vụ các truy vấn được chọn thích nghi.
+Thuật toán Monte Carlo có thời gian chạy được giới hạn theo thiết kế, nhưng có thể trả lời sai với xác suất nhỏ.
 
-Với thuật toán xử lý một đầu vào hoàn chỉnh như randomized quicksort, ta thường giả định mảng được cung cấp trước khi thuật toán chọn pivot. Trong bối cảnh này, phân tích theo đầu vào cố định là phù hợp.
+Ta thường phát biểu:
 
-## 9. Cách trình bày một bảo đảm kỳ vọng cho rõ ràng
+\[
+\Pr(\text{kết quả sai})\leq\delta
+\]
 
-Khi viết kết quả phân tích, nên nêu đủ các thành phần:
+với \(\delta\) là xác suất lỗi được kiểm soát. Việc lặp độc lập và kết hợp kết quả có thể giảm xác suất lỗi, tùy cấu trúc thuật toán.
 
-1. **Thuật toán:** thuật toán ngẫu nhiên nào và ngẫu nhiên được dùng ở bước nào?
-2. **Đầu vào:** đầu vào cố định `x` hay được lấy từ phân phối `D`?
-3. **Nguồn lấy kỳ vọng:** chỉ ngẫu nhiên nội tại `R`, chỉ đầu vào `X`, hay cả hai?
-4. **Đại lượng:** thời gian, số phép so sánh, bộ nhớ, số lần thử hay một đại lượng khác?
-5. **Phạm vi đầu vào:** một đầu vào cụ thể, mọi đầu vào kích thước `n`, hay chỉ một lớp đầu vào?
-6. **Mức bảo đảm:** cận kỳ vọng, cận với xác suất cao hay cận xấu nhất trên mọi kết quả ngẫu nhiên?
+Với Monte Carlo, ta cần phân tích cả chi phí lẫn xác suất đúng. Với Las Vegas, kết quả luôn đúng khi thuật toán kết thúc, còn đại lượng ngẫu nhiên chính thường là thời gian.
 
-Ví dụ, phát biểu chính xác cho randomized quicksort là: “Với mọi mảng cố định gồm `n` khóa phân biệt, nếu mỗi pivot được chọn đều và độc lập trong đoạn đang phân hoạch, số phép so sánh kỳ vọng theo các lựa chọn pivot là `Θ(n log n)`.” Phát biểu này chỉ rõ đầu vào, nguồn ngẫu nhiên và đại lượng được phân tích.
+### 7.3. Không đồng nhất hai loại bảo đảm
 
-## 10. Những lỗi thường gặp
+| Thuộc tính | Las Vegas | Monte Carlo |
+|---|---|---|
+| Tính đúng của kết quả | Luôn đúng khi kết thúc | Có thể sai với xác suất bị chặn |
+| Thời gian | Ngẫu nhiên; thường phân tích kỳ vọng | Thường có cận thời gian đã định |
+| Đại lượng xác suất chính | Chi phí hoặc thời gian | Xác suất sai, đôi khi cả chi phí |
+| Ví dụ | Quicksort pivot ngẫu nhiên | Thuật toán kiểm tra ngẫu nhiên có xác suất lỗi được kiểm soát |
 
-- **Nhầm kỳ vọng theo random bits với average-case theo input:** đầu vào cố định không cần có phân phối xác suất.
-- **Không nêu thứ tự lấy kỳ vọng và cực đại:** worst-case expected time là `max_x E_R[T(x,R)]`, không phải một phát biểu mơ hồ về “trung bình của trường hợp xấu nhất”.
-- **Cho rằng cận kỳ vọng áp dụng cho từng lần chạy:** một số kết quả ngẫu nhiên vẫn có thể tạo chi phí lớn.
-- **Suy ra xác suất cao chỉ từ kỳ vọng:** muốn có bảo đảm đuôi cần thêm bất đẳng thức hoặc lập luận xác suất.
-- **Bỏ qua mô hình đối thủ:** đầu vào thích nghi với các lựa chọn ngẫu nhiên có thể phá vỡ giả định đầu vào cố định.
-- **Nhầm thời gian với tính đúng đắn:** Las Vegas luôn đúng nhưng thời gian ngẫu nhiên; Monte Carlo có thể sai với xác suất được chặn.
-- **Không xác định phân phối của lựa chọn ngẫu nhiên:** kết quả kỳ vọng chỉ đúng với cách lấy mẫu hoặc chọn ngẫu nhiên đã nêu.
+Một thuật toán có thể được mô tả bằng nhiều bảo đảm cùng lúc, chẳng hạn thời gian kỳ vọng và xác suất lỗi. Cần nêu rõ từng đại lượng thay vì chỉ gọi chung là “ngẫu nhiên”.
 
-Khi phân tích một thuật toán ngẫu nhiên trên đầu vào cố định, hãy xem thời gian chạy là biến ngẫu nhiên theo các lựa chọn nội tại. Tính kỳ vọng trên nguồn ngẫu nhiên đó, rồi phát biểu rõ cận áp dụng cho một đầu vào hay cho mọi đầu vào cùng kích thước. Cách trình bày này tách bạch được bảo đảm kỳ vọng, average-case theo phân phối dữ liệu và bảo đảm xác suất cao, từ đó giúp đánh giá đúng mức độ tin cậy của kết quả phân tích.
+## 8. Tính tuyến tính của kỳ vọng trong phân tích thuật toán
+
+Tính tuyến tính của kỳ vọng là công cụ đặc biệt hữu ích vì nó cho phép tách một chi phí phức tạp thành nhiều phần nhỏ.
+
+Nếu:
+
+\[
+C=X_1+X_2+\cdots+X_m
+\]
+
+thì:
+
+\[
+\mathbb{E}[C]=\sum_{i=1}^{m}\mathbb{E}[X_i]
+\]
+
+Điều này đúng ngay cả khi các \(X_i\) phụ thuộc lẫn nhau.
+
+### 8.1. Ví dụ số lần va chạm trong băm
+
+Giả sử có \(n\) khóa cố định được ánh xạ ngẫu nhiên độc lập vào \(m\) ô băm. Với mỗi cặp khóa, đặt biến chỉ báo bằng 1 nếu hai khóa rơi vào cùng ô.
+
+Xác suất một cặp va chạm là \(1/m\). Gọi \(X\) là tổng số cặp va chạm:
+
+\[
+X=\sum_{1\leq i<j\leq n}X_{ij}
+\]
+
+Theo tính tuyến tính:
+
+\[
+\mathbb{E}[X]
+=
+\binom n2\frac1m
+=
+\frac{n(n-1)}{2m}
+\]
+
+Kết quả là kỳ vọng trên phép băm ngẫu nhiên, trong khi tập khóa đã cố định. Ta không cần giả định các sự kiện va chạm giữa các cặp độc lập; thực tế nhiều sự kiện có thể phụ thuộc vì cùng sử dụng một khóa.
+
+Ví dụ này cũng cho thấy phải phát biểu mô hình ngẫu nhiên cụ thể. Nếu hàm băm không phân phối đều hoặc các giá trị băm phụ thuộc theo cách khác, xác suất \(1/m\) có thể không còn đúng.
+
+### 8.2. Khi nào cần tính phụ thuộc?
+
+Tính tuyến tính của kỳ vọng không cần độc lập. Tuy nhiên, nếu muốn tính phương sai, xác suất đồng thời hoặc dùng một bất đẳng thức tập trung, quan hệ phụ thuộc có thể rất quan trọng.
+
+Vì vậy, trong bài toán kỳ vọng, hãy ưu tiên biểu diễn tổng chi phí bằng biến chỉ báo. Chỉ cần xác suất của từng sự kiện để tính kỳ vọng tổng. Khi câu hỏi chuyển sang độ phân tán hoặc xác suất vượt ngưỡng, cần thêm thông tin về sự phụ thuộc.
+
+## 9. Kỳ vọng của thời gian, bộ nhớ và các tài nguyên khác
+
+Không có gì bắt buộc biến ngẫu nhiên phải là thời gian chạy. Ta có thể lấy kỳ vọng của:
+
+- Số phép so sánh.
+- Số lần truy cập bộ nhớ.
+- Số lần đọc hoặc ghi khối dữ liệu.
+- Dung lượng bộ nhớ đồng thời được giữ.
+- Số thông điệp gửi giữa các bộ xử lý.
+- Năng lượng tiêu thụ trong một mô hình đo cụ thể.
+
+Tuy nhiên, phải định nghĩa rõ đại lượng đo. Ví dụ, bộ nhớ đỉnh là giá trị lớn nhất trong suốt một lần chạy; kỳ vọng bộ nhớ đỉnh khác với bộ nhớ trung bình theo thời gian.
+
+Nếu \(M(x;r)\) là bộ nhớ đỉnh trên đầu vào cố định \(x\), ta có thể xét:
+
+\[
+\mathbb{E}_r[M(x;r)]
+\]
+
+Nếu mục tiêu là bảo đảm bộ nhớ không bao giờ vượt giới hạn, kỳ vọng có thể không đủ. Một lần chạy hiếm gặp vẫn có thể vượt giới hạn dù bộ nhớ kỳ vọng nhỏ. Khi đó cần cận xấu nhất hoặc cận xác suất vượt ngưỡng.
+
+## 10. Cách trình bày một chứng minh kỳ vọng hoàn chỉnh
+
+Một lập luận tốt cần làm rõ mô hình trước khi tính toán. Có thể dùng quy trình sau:
+
+1. **Cố định đầu vào.** Nêu \(x\) là một đầu vào hợp lệ bất kỳ có kích thước \(n\).
+2. **Xác định nguồn ngẫu nhiên.** Nêu thuật toán chọn ngẫu nhiên gì, theo phân phối nào và các lần chọn có độc lập hay không.
+3. **Định nghĩa biến chi phí.** Chẳng hạn \(T(x;r)\) là số phép so sánh hoặc số bước.
+4. **Chọn cách phân rã.** Dùng biến chỉ báo, phân phối hình học, hệ thức truy hồi kỳ vọng hoặc tổng theo các trạng thái.
+5. **Tính kỳ vọng.** Dùng định nghĩa, tính tuyến tính hoặc các quy tắc xác suất phù hợp.
+6. **Đưa ra cận đồng đều.** Nếu cần bảo đảm cho mọi đầu vào, chứng minh cận không phụ thuộc vào cấu trúc cụ thể của \(x\).
+7. **Nêu chính xác loại bảo đảm.** Đó là kỳ vọng, xác suất cao, cận xấu nhất hay trung bình theo phân phối đầu vào?
+8. **Kiểm tra trường hợp biên.** Xác định điều gì xảy ra nếu xác suất thành công bằng 0, đầu vào rỗng hoặc một nhánh không thể kết thúc.
+
+Một chứng minh chỉ nói “do chọn ngẫu nhiên nên trung bình nhanh” là chưa đủ. Cần nêu phân phối, biến ngẫu nhiên và phép tính tạo ra cận.
+
+## 11. Những lỗi thường gặp
+
+**Nhầm ngẫu nhiên nội tại với đầu vào ngẫu nhiên.** Một mảng cố định và một pivot ngẫu nhiên là mô hình khác với một mảng được sinh ngẫu nhiên rồi chạy thuật toán xác định.
+
+**Không cố định đầu vào trong chứng minh.** Nếu đầu vào thay đổi theo từng lần chạy, ta có thể đang tính kỳ vọng trên cả dữ liệu và lựa chọn thuật toán mà không nhận ra.
+
+**Chỉ tính một trường hợp đại diện.** Muốn có bảo đảm cho mọi đầu vào cố định, phải chứng minh cận đồng đều, không chỉ với một thứ tự thuận lợi.
+
+**Cho rằng kỳ vọng là thời gian của một lần chạy điển hình.** Kỳ vọng là trung bình có trọng số xác suất; phân phối có thể lệch và có đuôi dài.
+
+**Cho rằng kỳ vọng hữu hạn đồng nghĩa có cận xấu nhất hữu hạn.** Phân phối hình học có kỳ vọng hữu hạn nhưng số lần thử không bị chặn trên bởi một hằng số cố định.
+
+**Đòi hỏi độc lập khi chỉ dùng tính tuyến tính.** Tính tuyến tính của kỳ vọng vẫn đúng với các biến phụ thuộc. Độc lập thường cần cho những kết luận mạnh hơn.
+
+**Dùng cận kỳ vọng như cận xác suất cao.** Muốn khẳng định xác suất vượt ngưỡng nhỏ, phải áp dụng Markov hoặc một công cụ xác suất thích hợp và nêu rõ điều kiện.
+
+**Không xác định đối thủ có thấy bit ngẫu nhiên hay không.** Bảo đảm cho đầu vào cố định trước khi sinh ngẫu nhiên có thể không áp dụng cho đầu vào được chọn thích nghi sau khi quan sát các lựa chọn đó.
+
+## 12. Bài tập tự kiểm tra
+
+### Bài 1: Xác định nguồn ngẫu nhiên
+
+Một mảng đã được cố định. Quicksort chọn pivot đều ngẫu nhiên trong mỗi đoạn con. Trong phân tích thời gian kỳ vọng, đại lượng nào được lấy ngẫu nhiên?
+
+**Đáp án tham khảo:** Các lựa chọn pivot của thuật toán. Mảng đầu vào được giữ cố định; số phép so sánh thay đổi theo chuỗi pivot.
+
+### Bài 2: Kỳ vọng số lần thử
+
+Một tập cố định có \(m\) phần tử tốt trong tổng số \(n\) phần tử. Mỗi lần thuật toán chọn đều ngẫu nhiên một phần tử, độc lập với các lần trước, cho đến khi chọn được phần tử tốt. Tính số lần thử kỳ vọng.
+
+**Đáp án tham khảo:** Xác suất thành công mỗi lần là \(p=m/n\). Số lần thử có phân phối hình học nên kỳ vọng là \(1/p=n/m\), với điều kiện \(m\geq1\).
+
+### Bài 3: Kỳ vọng và trường hợp xấu nhất
+
+Một thuật toán có thời gian kỳ vọng \(O(n\log n)\) trên mọi đầu vào cố định. Có thể kết luận mọi lần chạy đều mất \(O(n\log n)\) không?
+
+**Đáp án tham khảo:** Không. Một số chuỗi ngẫu nhiên vẫn có thể gây thời gian \(\Theta(n^2)\). Cận kỳ vọng là trung bình theo lựa chọn ngẫu nhiên, không phải cận cho mọi lần chạy.
+
+### Bài 4: Biến chỉ báo
+
+Có \(n\) khóa cố định được băm độc lập đều vào \(m\) ô. Đặt \(X\) là số cặp khóa va chạm. Tính \(\mathbb{E}[X]\).
+
+**Đáp án tham khảo:** Mỗi cặp va chạm với xác suất \(1/m\). Có \(\binom n2\) cặp, nên theo tính tuyến tính của kỳ vọng:
+
+\[
+\mathbb{E}[X]=\binom n2\frac1m
+\]
+
+### Bài 5: Kỳ vọng so với trung bình đầu vào
+
+Một thuật toán xác định chạy nhanh trên phần lớn hoán vị nhưng chậm trên một số hoán vị đặc biệt. Một thuật toán khác dùng pivot ngẫu nhiên trên một hoán vị đã cố định. Hai phân tích kỳ vọng đang lấy trung bình theo điều gì?
+
+**Đáp án tham khảo:** Trường hợp thứ nhất có thể lấy trung bình theo phân phối các hoán vị đầu vào. Trường hợp thứ hai lấy trung bình theo lựa chọn pivot ngẫu nhiên của thuật toán, trong khi hoán vị đầu vào được giữ nguyên.
+
+### Bài 6: Từ kỳ vọng đến xác suất
+
+Một biến ngẫu nhiên không âm \(T\) có \(\mathbb{E}[T]\leq 100\). Dùng bất đẳng thức Markov để chặn \(\Pr(T\geq1000)\).
+
+**Đáp án tham khảo:**
+
+\[
+\Pr(T\geq1000)\leq\frac{\mathbb{E}[T]}{1000}
+\leq\frac{100}{1000}=0.1
+\]
+
+Cận này không khẳng định xác suất bằng 0.1; nó chỉ cho biết xác suất không vượt quá 0.1.
+
+## 13. Ghi nhớ
+
+Kỳ vọng theo ngẫu nhiên nội tại được tính khi đầu vào đã cố định. Với đầu vào \(x\), chi phí \(C(x;r)\) thay đổi theo chuỗi lựa chọn ngẫu nhiên \(r\), và đại lượng cần phân tích là \(\mathbb{E}_r[C(x;r)]\). Một bảo đảm đồng đều cho mọi đầu vào có dạng \(\max_{|x|=n}\mathbb{E}_r[T(x;r)]\), khác với trung bình theo một phân phối đầu vào.
+
+Biến chỉ báo và tính tuyến tính của kỳ vọng giúp phân tích chi phí mà không cần giả định mọi sự kiện độc lập. Phân phối hình học cho kỳ vọng số lần thử; Quicksort ngẫu nhiên minh họa cách chứng minh \(O(n\log n)\) phép so sánh trên từng đầu vào cố định. Cuối cùng, hãy phân biệt kỳ vọng với cận xấu nhất và bảo đảm xác suất cao: một giá trị trung bình tốt không loại bỏ những lần chạy chậm hiếm gặp.

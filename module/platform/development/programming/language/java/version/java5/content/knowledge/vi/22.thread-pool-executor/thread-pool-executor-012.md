@@ -1,322 +1,528 @@
-# Các điểm mở rộng beforeExecute, afterExecute và terminated
+# Các điểm mở rộng `beforeExecute`, `afterExecute` và `terminated`
 
-## 1. Mở rộng ở đúng ranh giới vòng đời
+## 1. Bối cảnh và mục tiêu
 
-Một nhóm luồng tùy chỉnh có thể cần đo thời lượng công việc, gán và dọn ngữ cảnh theo tác vụ, ghi nhận lỗi hoặc chốt thống kê khi dừng. Không nên đưa những trách nhiệm dùng chung này vào mọi tác vụ bằng cách sao chép cùng một đoạn mã.
+`ThreadPoolExecutor` là bộ thực thi nền tảng trong gói `java.util.concurrent`. Ngoài việc quản lý worker, hàng đợi và vòng đời tác vụ, lớp này còn cung cấp ba phương thức protected để lớp con bổ sung hành vi ở các mốc trong vòng đời của pool:
 
-`ThreadPoolExecutor` cung cấp ba phương thức `protected` để lớp con can thiệp ở các ranh giới đó:
+- `beforeExecute(Thread, Runnable)` chạy trên worker ngay trước khi worker thực thi một tác vụ.
+- `afterExecute(Runnable, Throwable)` chạy trên worker sau khi phương thức `run()` của tác vụ kết thúc.
+- `terminated()` chạy khi executor đã chuyển sang trạng thái kết thúc.
 
-- `beforeExecute`: ngay trước khi một luồng thực thi gọi Runnable được giao.
-- `afterExecute`: sau khi Runnable đã được thực thi qua vòng xử lý của executor, kể cả trường hợp lỗi thoát khỏi phần chạy.
-- `terminated`: tại ranh giới executor kết thúc.
+Các hook này vẫn hữu ích trong Java hiện đại khi cần ghi log, đo thời gian xử lý, thu thập số liệu, kiểm tra lỗi tác vụ hoặc giải phóng tài nguyên gắn với executor. Chúng là điểm mở rộng ở cấp **bộ thực thi**, không phải callback nghiệp vụ cho từng tác vụ.
 
-Đây thường được gọi là các điểm móc mở rộng (hook). Chúng giúp bổ sung cơ chế quan sát và quản lý môi trường thực thi, không thay toàn bộ thuật toán hàng đợi, số luồng hoặc chính sách từ chối.
+Sau bài học, bạn có thể:
 
-Các API này vẫn áp dụng trong Java hiện nay. Ví dụ chính dùng Java 17 trở lên.
+- Xác định thời điểm và luồng gọi từng hook.
+- Viết lớp con `ThreadPoolExecutor` để đo thời gian, số tác vụ và lỗi.
+- Hiểu vì sao `afterExecute` có thể nhận `null` dù tác vụ gửi bằng `submit()` đã thất bại.
+- Phân biệt ngoại lệ do tác vụ gây ra với ngoại lệ bị lưu trong `Future`.
+- Tránh làm worker chết vì hook ném lỗi hoặc làm chậm toàn bộ pool.
+- Phân biệt hook vòng đời với `ThreadFactory` và `RejectedExecutionHandler`.
 
-## 2. Ba chữ ký và đối tượng mà chúng quan sát
+## 2. Ba hook và thứ tự gọi
 
-```java
-protected void beforeExecute(Thread thread, Runnable task)
-protected void afterExecute(Runnable task, Throwable failure)
-protected void terminated()
-```
+Với một tác vụ được worker lấy ra để thực thi, trình tự thông thường là:
 
-Các chữ ký trên để đọc hợp đồng, không phải các phương thức độc lập ngoài lớp.
+~~~text
+Worker lấy Runnable từ hàng đợi
+             |
+             v
+beforeExecute(workerThread, task)
+             |
+             v
+task.run()
+             |
+             v
+afterExecute(task, throwable)
+             |
+             v
+Worker lấy tác vụ tiếp theo
+~~~
 
-| Điểm mở rộng | Phạm vi | Luồng thực hiện | Ứng dụng thường gặp |
-|---|---|---|---|
-| beforeExecute | Một Runnable được luồng nhóm chuẩn bị chạy | Chính luồng sẽ thực thi Runnable đó | Ghi mốc bắt đầu, gán ngữ cảnh, kiểm tra môi trường |
-| afterExecute | Một Runnable vừa được thực thi | Chính luồng đã thực thi Runnable đó | Đo thời lượng, phát hiện lỗi, dọn trạng thái |
-| terminated | Vòng đời cả executor | Không giả định cố định một luồng cụ thể | Chốt thống kê, phát tín hiệu kết thúc ngắn gọn |
+Khi executor hoàn tất shutdown và không còn worker hoạt động, hook `terminated()` được gọi một lần:
 
-Với submit, Runnable nhìn thấy ở hook thường là lớp bọc FutureTask, không trực tiếp là Callable/Runnable nghiệp vụ ban đầu. Nếu cần mã công việc hoặc thuộc tính nghiệp vụ, thiết kế một lớp bọc/nhận dạng rõ ràng thay vì suy từ tên lớp nội bộ hay `toString()`.
+~~~text
+shutdown() / shutdownNow()
+             |
+             v
+Ngừng nhận tác vụ mới
+             |
+             v
+Tác vụ đang chạy và tác vụ chờ được xử lý
+             |
+             v
+Không còn worker, executor chuyển sang TERMINATED
+             |
+             v
+terminated()
+~~~
 
-## 3. Thứ tự thực thi thông thường
+Hai sơ đồ mô tả vòng đời khái niệm. `beforeExecute` và `afterExecute` được gọi cho từng tác vụ mà worker thực sự chạy; `terminated` thuộc vòng đời toàn bộ executor, không phải một tác vụ.
 
-Trong luồng của nhóm:
+| Hook | Chữ ký | Luồng gọi | Mục đích thường dùng |
+| --- | --- | --- | --- |
+| `beforeExecute` | `protected void beforeExecute(Thread t, Runnable r)` | Worker sắp chạy tác vụ. | Ghi thời điểm bắt đầu, đặt context hoặc chuẩn bị dữ liệu theo worker. |
+| `afterExecute` | `protected void afterExecute(Runnable r, Throwable t)` | Worker vừa chạy xong `Runnable`. | Đo thời gian, ghi lỗi, dọn context theo tác vụ. |
+| `terminated` | `protected void terminated()` | Luồng làm executor chuyển sang trạng thái kết thúc. | Ghi số liệu cuối, đóng tài nguyên do pool sở hữu. |
 
-```text
-Lấy một Runnable để xử lý
-    → beforeExecute(thread, task)
-    → task.run()
-    → afterExecute(task, failure)
-    → nhận công việc kế tiếp hoặc kết thúc luồng
-```
+Các phương thức là `protected`, vì vậy muốn tùy chỉnh chúng, ta thường tạo một lớp kế thừa `ThreadPoolExecutor` và tự khởi tạo lớp đó.
 
-Khi đủ điều kiện dừng toàn bộ nhóm:
+## 3. `beforeExecute`: chuẩn bị ngay trước khi chạy tác vụ
 
-```text
-Không còn công việc/luồng theo điều kiện kết thúc
-    → terminated()
-    → hoàn tất công bố trạng thái kết thúc của executor
-```
+Chữ ký:
 
-Sơ đồ là mô hình của triển khai chuẩn; không coi nó như một giao thức “after chắc chắn luôn cứu được mọi lỗi trước đó”. Nếu beforeExecute ném lỗi trước khi gọi task.run, afterExecute không phải một khối finally do ứng dụng có thể dựa vào để luôn được gọi cho cặp đó. Các hook tự ném lỗi có thể làm luồng thực thi kết thúc bất thường và có thể được thay thế. [ThreadPoolExecutor: Hook methods](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html).
+~~~java
+protected void beforeExecute(Thread t, Runnable r)
+~~~
 
-Điều đó quan trọng khi gán ngữ cảnh: phần chuẩn bị trong before phải có đường xử lý nếu chính nó thất bại giữa chừng; không mặc định một after ở tương lai sẽ luôn dọn hộ.
+Phương thức được gọi bởi **worker thread sẽ thực thi tác vụ**, ngay trước lời gọi `r.run()`. Hai tham số:
 
-## 4. beforeExecute: chuẩn bị cho từng tác vụ, không phải tạo luồng
+- `t` là luồng worker hiện tại.
+- `r` là đối tượng `Runnable` mà worker chuẩn bị chạy.
 
-Ví dụ dùng beforeExecute để ghi `System.nanoTime()` vào ThreadLocal. Giá trị này gắn với luồng đang chuẩn bị chạy một tác vụ, nên afterExecute của chính luồng đó có thể lấy lại để tính thời lượng.
+Các việc phù hợp với hook này:
 
-Nó khác ThreadFactory:
+- Ghi log tên worker và thông tin tác vụ.
+- Đánh dấu thời điểm bắt đầu để đo thời gian.
+- Thiết lập context theo worker nếu ứng dụng có cơ chế context rõ ràng.
+- Tăng bộ đếm số tác vụ worker bắt đầu xử lý.
 
-- Factory được gọi khi cần tạo luồng, một lần tạo có thể phục vụ nhiều tác vụ.
-- beforeExecute được gọi khi vòng xử lý của executor sắp thực thi một Runnable.
+Ví dụ tối giản:
 
-Có thể dùng before để khởi tạo dữ liệu theo tác vụ, nhưng cần biết dữ liệu lấy từ đâu và ai sở hữu nó. Luồng nhóm không tự nhận được mọi thông tin của người gửi chỉ vì người đó đã submit.
+~~~java
+public class LoggingPool extends ThreadPoolExecutor {
+    public LoggingPool() {
+        super(
+                2,
+                2,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<Runnable>());
+    }
 
-Theo hướng dẫn API về việc lồng nhiều lớp kế thừa, lớp con thường gọi `super.beforeExecute(thread, task)` ở **cuối** phần override. Với afterExecute, hướng dẫn là gọi super ở **đầu** phần override. Cần giữ hợp đồng của lớp cha thực tế, đặc biệt nếu lớp cha trung gian có logic riêng. [beforeExecute](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html#beforeExecute(java.lang.Thread,java.lang.Runnable)).
+    @Override
+    protected void beforeExecute(Thread thread, Runnable task) {
+        super.beforeExecute(thread, task);
+        System.out.println(
+                "Bắt đầu trên " + thread.getName()
+                + ", task=" + task.getClass().getName());
+    }
+}
+~~~
 
-## 5. afterExecute và bẫy failure bằng null
+`beforeExecute` không chạy ngay tại thời điểm caller gọi `execute()` hoặc `submit()`. Nó chỉ chạy khi worker đã lấy tác vụ khỏi hàng đợi và sắp thực thi.
 
-Tham số Throwable của afterExecute phản ánh một lỗi không được bắt thoát khỏi Runnable đang chạy. Một Runnable gửi trực tiếp bằng execute có thể ném RuntimeException hoặc Error và làm tham số này có giá trị.
+### Lưu ý về tham số `Runnable`
 
-Nhưng FutureTask thường giữ lỗi tính toán bên trong. Do đó một Callable gửi bằng submit có thể thất bại mà `failure == null` trong afterExecute: lớp bọc đã trả về bình thường, còn Future giữ trạng thái lỗi.
+Với `execute(runnable)`, tham số hook thường chính là đối tượng được gửi vào. Với `submit(callable)` hoặc `submit(runnable)`, executor thường bọc tác vụ trong một đối tượng `FutureTask`. Vì vậy, `r` có thể là wrapper do executor tạo ra, không phải đối tượng `Callable` hoặc `Runnable` ban đầu.
 
-Mô hình cần dùng khi muốn quan sát cả hai đường:
+Không nên ép kiểu `r` thành lớp tác vụ nghiệp vụ nếu API gửi việc có thể bọc nó. Nếu cần metadata ổn định, hãy tạo wrapper tác vụ của riêng ứng dụng hoặc dùng một kiểu task có hợp đồng rõ ràng.
 
-```text
-afterExecute nhận failure khác null?
-    ├─ Có → ghi nhận lỗi trực tiếp
-    └─ Không → task có là Future và đã done?
-                   ├─ Có → lấy kết quả để phát hiện lỗi/hủy
-                   └─ Không → không chờ mù quáng trong hook
-```
+## 4. `afterExecute`: quan sát kết quả thực thi
 
-`get()` trên Future đã done giúp tìm ExecutionException và nguyên nhân gốc, hoặc CancellationException. Không gọi get không thời hạn trên một Future chưa xong ngay trong hook; một RunnableFuture tùy biến có thể có hợp đồng khác với lớp bọc một lần thông thường.
+Chữ ký:
 
-Nếu việc lấy kết quả bị ngắt, khôi phục cờ ngắt khi không truyền tiếp được theo chữ ký hook. Đừng nuốt tín hiệu ngắt chỉ để thống kê trông như hoàn thành. [afterExecute](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html#afterExecute(java.lang.Runnable,java.lang.Throwable)).
+~~~java
+protected void afterExecute(Runnable r, Throwable t)
+~~~
 
-## 6. Chương trình đầy đủ: đo từng tác vụ và phát hiện lỗi submit
+Hook chạy trên worker sau khi `r.run()` kết thúc. `t` có ý nghĩa:
 
-Thí nghiệm gửi ba tác vụ theo thứ tự vào executor một luồng: thành công, thất bại, thành công. Các hook ghi số lượt, phân loại lỗi và xóa mốc thời gian khỏi ThreadLocal. Kết quả thống kê chỉ được in sau `awaitTermination` thành công.
+- Nếu tác vụ kết thúc bình thường, `t` là `null`.
+- Nếu tác vụ kết thúc bất thường do một exception/error thoát khỏi `run()`, `t` chứa nguyên nhân đó.
 
-Lưu thành `ExecutorHooksDemo.java`:
+Ví dụ khi dùng `execute`:
 
-```java
+~~~java
+ExecutorService executor = Executors.newFixedThreadPool(2);
+
+executor.execute(new Runnable() {
+    public void run() {
+        throw new IllegalStateException("Task failed");
+    }
+});
+~~~
+
+Với `ThreadPoolExecutor`, exception thoát khỏi `Runnable.run()` được chuyển tới `afterExecute` dưới dạng `t`. Sau đó worker có thể kết thúc bất thường và pool tạo worker thay thế để tiếp tục xử lý nếu cần.
+
+### Vì sao task gửi bằng `submit` có thể làm `t` vẫn là `null`?
+
+`submit()` trả về `Future`. Executor thường bọc tác vụ trong `FutureTask`; wrapper này tự bắt exception của tác vụ và lưu chúng vào trạng thái `Future`. Vì exception không thoát khỏi `FutureTask.run()`, `afterExecute` nhận `t == null` ngay cả khi phần thân `Callable.call()` đã thất bại.
+
+Muốn phát hiện lỗi của cả task gửi bằng `execute` lẫn `submit`, cần kiểm tra thêm trường hợp `r` là `Future<?>`:
+
+~~~java
+protected void afterExecute(Runnable task, Throwable failure) {
+    super.afterExecute(task, failure);
+
+    Throwable actualFailure = failure;
+    if (actualFailure == null && task instanceof Future<?>) {
+        Future<?> future = (Future<?>) task;
+        if (future.isDone()) {
+            try {
+                future.get();
+            } catch (CancellationException e) {
+                // Tác vụ bị hủy, không phải exception nghiệp vụ thông thường.
+            } catch (ExecutionException e) {
+                actualFailure = e.getCause();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    if (actualFailure != null) {
+        System.err.println("Task thất bại: " + actualFailure);
+    }
+}
+~~~
+
+Trong hook, `Future.get()` chỉ được gọi sau khi kiểm tra `isDone()`. Với `FutureTask` chuẩn được thực thi bởi worker, kết quả đã hoàn tất nên `get()` không phải chờ tác vụ chạy xong lần nữa. `ExecutionException` cho biết tác vụ đã thất bại; `CancellationException` cho biết nó bị hủy. Nếu `get()` bị interrupt, khôi phục cờ interrupt để không nuốt tín hiệu của worker.
+
+Không chỉ kiểm tra `t != null` rồi kết luận mọi tác vụ `submit` đều thành công. Đó là lỗi phổ biến khi ghi nhận exception từ `afterExecute`.
+
+## 5. Ví dụ đầy đủ: đo thời gian và thống kê kết quả
+
+Ví dụ dưới đây tạo một pool có số worker và hàng đợi hữu hạn. Lớp con:
+
+- Đếm số tác vụ worker bắt đầu xử lý.
+- Đếm số lần `afterExecute` được gọi.
+- Thu thập số tác vụ thất bại, bị hủy và tổng thời gian thực thi.
+- Ghi thống kê cuối cùng trong `terminated`.
+
+Các bộ đếm dùng `AtomicLong` và thời gian dùng `System.nanoTime()`; đây đều là API chuẩn, phù hợp với Java 5 trở lên.
+
+~~~java
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
-public class ExecutorHooksDemo {
-    static final class ObservedExecutor extends ThreadPoolExecutor {
-        private final ThreadLocal<Long> startedAt = new ThreadLocal<>();
-        final AtomicInteger beforeCalls = new AtomicInteger();
-        final AtomicInteger afterCalls = new AtomicInteger();
-        final AtomicInteger terminatedCalls = new AtomicInteger();
-        final AtomicLong measuredTasks = new AtomicLong();
-        final AtomicLong totalNanos = new AtomicLong();
-        final ConcurrentLinkedQueue<String> outcomes =
-                new ConcurrentLinkedQueue<>();
+public class InstrumentedPoolDemo {
 
-        ObservedExecutor() {
-            super(1, 1, 0, TimeUnit.MILLISECONDS,
-                    new ArrayBlockingQueue<Runnable>(8));
+    static final class InstrumentedPool extends ThreadPoolExecutor {
+        private final AtomicLong started = new AtomicLong();
+        private final AtomicLong completed = new AtomicLong();
+        private final AtomicLong failed = new AtomicLong();
+        private final AtomicLong cancelled = new AtomicLong();
+        private final AtomicLong totalNanos = new AtomicLong();
+        private final ThreadLocal<Long> startTime =
+                new ThreadLocal<Long>();
+
+        InstrumentedPool(int workers, int queueCapacity) {
+            super(
+                    workers,
+                    workers,
+                    0L,
+                    TimeUnit.MILLISECONDS,
+                    new ArrayBlockingQueue<Runnable>(queueCapacity));
         }
 
         @Override
         protected void beforeExecute(Thread thread, Runnable task) {
-            startedAt.set(System.nanoTime());
-            beforeCalls.incrementAndGet();
             super.beforeExecute(thread, task);
+            startTime.set(Long.valueOf(System.nanoTime()));
+            started.incrementAndGet();
         }
 
         @Override
         protected void afterExecute(Runnable task, Throwable failure) {
-            super.afterExecute(task, failure);
             try {
-                Long start = startedAt.get();
-                if (start != null) {
-                    totalNanos.addAndGet(System.nanoTime() - start);
-                    measuredTasks.incrementAndGet();
-                }
+                super.afterExecute(task, failure);
 
-                Throwable observed = failure;
-                if (observed == null
-                        && task instanceof Future<?> future
-                        && future.isDone()) {
-                    try {
-                        future.get();
-                    } catch (CancellationException ex) {
-                        observed = ex;
-                    } catch (ExecutionException ex) {
-                        observed = ex.getCause();
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                        observed = ex;
+                Throwable actualFailure = failure;
+                if (actualFailure == null && task instanceof Future<?>) {
+                    Future<?> future = (Future<?>) task;
+                    if (future.isDone()) {
+                        try {
+                            future.get();
+                        } catch (CancellationException e) {
+                            cancelled.incrementAndGet();
+                        } catch (ExecutionException e) {
+                            actualFailure = e.getCause();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
                     }
                 }
 
-                outcomes.add(observed == null
-                        ? "success"
-                        : observed.getClass().getSimpleName());
-                afterCalls.incrementAndGet();
+                if (actualFailure != null) {
+                    failed.incrementAndGet();
+                    System.err.println("Task thất bại: " + actualFailure);
+                }
             } finally {
-                startedAt.remove();
+                Long start = startTime.get();
+                if (start != null) {
+                    totalNanos.addAndGet(
+                            System.nanoTime() - start.longValue());
+                }
+                startTime.remove();
+                completed.incrementAndGet();
             }
         }
 
         @Override
         protected void terminated() {
             try {
-                terminatedCalls.incrementAndGet();
+                System.out.println("Executor đã kết thúc");
+                System.out.println("Worker bắt đầu task: " + started.get());
+                System.out.println("Task qua afterExecute: " + completed.get());
+                System.out.println("Task thất bại: " + failed.get());
+                System.out.println("Task bị hủy: " + cancelled.get());
+                System.out.println("Tổng thời gian (ns): " + totalNanos.get());
             } finally {
                 super.terminated();
             }
         }
     }
 
-    public static void main(String[] args) throws Exception {
-        ObservedExecutor pool = new ObservedExecutor();
+    public static void main(String[] args) {
+        InstrumentedPool pool = new InstrumentedPool(2, 10);
         try {
-            Future<Integer> first = pool.submit(() -> 21);
-            Future<Integer> failed = pool.submit(() -> {
-                throw new IllegalArgumentException("bad task");
+            Future<Integer> success = pool.submit(new java.util.concurrent.Callable<Integer>() {
+                public Integer call() {
+                    return Integer.valueOf(42);
+                }
             });
-            Future<Integer> third = pool.submit(() -> 42);
 
-            System.out.println("first result: "
-                    + first.get(10, TimeUnit.SECONDS));
-            try {
-                failed.get(10, TimeUnit.SECONDS);
-                throw new AssertionError("Expected ExecutionException");
-            } catch (ExecutionException ex) {
-                System.out.println("caller saw: "
-                        + ex.getCause().getClass().getSimpleName());
-            }
-            System.out.println("third result: "
-                    + third.get(10, TimeUnit.SECONDS));
-
-            pool.shutdown();
-            if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                throw new AssertionError("Executor did not terminate");
-            }
-
-            System.out.println("before calls: " + pool.beforeCalls.get());
-            System.out.println("after calls: " + pool.afterCalls.get());
-            System.out.println("measured tasks: " + pool.measuredTasks.get());
-            System.out.println("outcomes: " + pool.outcomes);
-            System.out.println("terminated calls: "
-                    + pool.terminatedCalls.get());
-        } finally {
-            for (Runnable task : pool.shutdownNow()) {
-                if (task instanceof Future<?> future) {
-                    future.cancel(false);
+            Future<?> failure = pool.submit(new Runnable() {
+                public void run() {
+                    throw new IllegalStateException("Lỗi minh họa");
                 }
-            }
+            });
+
             try {
-                if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("Cleanup did not terminate");
-                }
-            } catch (InterruptedException ex) {
+                System.out.println("Kết quả: " + success.get());
+                failure.get();
+            } catch (ExecutionException e) {
+                System.out.println("Caller nhận lỗi: " + e.getCause());
+            } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+        } finally {
+            pool.shutdown();
         }
     }
 }
-```
+~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+### Cách đọc số liệu
 
-```shell
-javac --release 17 ExecutorHooksDemo.java
-java ExecutorHooksDemo
-```
+| Bộ đếm | Ý nghĩa trong ví dụ |
+| --- | --- |
+| `started` | Số lần worker đi vào `beforeExecute`. |
+| `completed` | Số lần worker đi qua `afterExecute`. Bao gồm tác vụ kết thúc bình thường, thất bại hoặc bị hủy sau khi worker đã lấy nó chạy. |
+| `failed` | Số tác vụ mà hook phát hiện exception thoát trực tiếp hoặc exception được lưu trong `Future`. |
+| `cancelled` | Số `Future` mà hook quan sát thấy đã bị hủy. |
+| `totalNanos` | Tổng thời gian từ `beforeExecute` tới `afterExecute` trên các worker. |
 
-Stdout khi thí nghiệm hoàn thành bình thường:
+Các bộ đếm trên mô tả hoạt động của hook, không phải báo cáo nghiệp vụ hoàn chỉnh. Ví dụ, tác vụ nằm trong queue rồi bị trả về bởi `shutdownNow()` trước khi worker lấy ra sẽ không đi qua `beforeExecute`/`afterExecute`. `totalNanos` là thời gian tác vụ chiếm worker, bao gồm cả thời gian chờ I/O hoặc sleep bên trong task; nó không phải CPU time.
 
-```text
-first result: 21
-caller saw: IllegalArgumentException
-third result: 42
-before calls: 3
-after calls: 3
-measured tasks: 3
-outcomes: [success, IllegalArgumentException, success]
-terminated calls: 1
-```
+Ví dụ cũng minh họa vì sao `submit` cần đọc `Future`: tác vụ thất bại vẫn có thể được thống kê dù tham số `failure` truyền vào `afterExecute` là `null`.
 
-### Đọc bằng chứng
+## 6. `terminated`: dọn dẹp sau khi pool kết thúc
 
-Ba tác vụ submit được quan sát bởi before và after. Tác vụ giữa thất bại, nhưng lỗi được lớp bọc giữ lại; afterExecute phải đọc Future đã done để thấy IllegalArgumentException. Luồng main cũng nhận lỗi qua Future, nên ví dụ minh họa hai bên quan sát cùng lần thực thi chứ không phải chạy lại tác vụ.
+Chữ ký:
 
-`totalNanos` được thu để minh họa đo thời lượng nhưng không được in như một hằng số mong đợi, vì thời gian phụ thuộc lịch chạy/máy. Các mốc đo bắt đầu tại before, không phải lúc submit, nên số đo không bao gồm thời gian chờ trong queue và cũng không phải thời gian CPU thuần.
+~~~java
+protected void terminated()
+~~~
 
-Executor chỉ có một luồng nên thứ tự outcomes theo ba tác vụ là cố định trong thí nghiệm này. Đổi sang nhiều luồng có thể làm thứ tự ghi outcomes thay đổi; không viết kiểm tra so sánh đúng chuỗi thứ tự đó cho mọi cấu hình.
+`terminated` được gọi khi executor đã hoàn tất quá trình kết thúc: không nhận tác vụ mới, không còn tác vụ đang chạy và các worker đã dừng. Đây là hook phù hợp để:
 
-## 7. Vì sao không chỉ get xong rồi đọc ngay bộ đếm after?
+- Ghi thống kê cuối cùng.
+- Đóng tài nguyên phụ do chính lớp pool sở hữu.
+- Hoàn tất một tín hiệu shutdown cho thành phần quản lý.
+- Phát một sự kiện vòng đời ở cấp executor.
 
-FutureTask có thể công bố kết quả trước khi vòng xử lý của ThreadPoolExecutor gọi và hoàn thành afterExecute. Nơi gọi nhận được kết quả từ get rồi đọc ngay bộ đếm after có thể chạy sớm hơn phần ghi thống kê.
+Hook này không được gọi sau từng tác vụ. Nó cũng không được gọi chỉ vì caller vừa gọi `shutdown()`; nếu còn tác vụ đang chạy hoặc đang chờ, executor chưa ở trạng thái terminated.
 
-Cần phân biệt:
+Ví dụ tối giản:
 
-```text
-Callable hoàn thành / Future có kết quả
-    → Future.get có thể trở về ở luồng khác
-    → phần sau task.run của executor tiếp tục
-    → afterExecute cập nhật thống kê
-```
+~~~java
+@Override
+protected void terminated() {
+    try {
+        metricsReporter.flush();
+    } finally {
+        super.terminated();
+    }
+}
+~~~
 
-Ví dụ chờ executor kết thúc trước khi đọc thống kê cuối cùng. Nếu ứng dụng cần báo cáo hook hoàn thành cho từng công việc mà chưa dừng toàn bộ executor, phải thiết kế tín hiệu riêng gắn với hợp đồng đó; không dùng một get của Future làm bằng chứng mọi phần mở rộng phía sau đều đã chạy xong.
+`metricsReporter` ở đây là tài nguyên do lớp con quản lý. Trong ứng dụng thực, thao tác flush nên có giới hạn thời gian và không phụ thuộc vào việc gửi thêm tác vụ vào chính executor đã kết thúc.
 
-Đây là hệ quả của các ranh giới trong [mã nguồn ThreadPoolExecutor](https://raw.githubusercontent.com/openjdk/jdk/jdk-25-ga/src/java.base/share/classes/java/util/concurrent/ThreadPoolExecutor.java), không phải lý do thêm sleep để chờ “chắc là đủ”.
+### Phân biệt `shutdown` và `terminated`
 
-## 8. terminated: chốt vòng đời, không phải after cho từng công việc
+| Trạng thái/thao tác | Ý nghĩa |
+| --- | --- |
+| `shutdown()` | Bắt đầu đóng có trật tự: từ chối tác vụ mới, tiếp tục xử lý tác vụ đã nhận. |
+| `shutdownNow()` | Cố gắng interrupt worker và trả các tác vụ chưa bắt đầu; không đảm bảo tác vụ đang chạy dừng ngay. |
+| `isShutdown()` | Executor đã bắt đầu shutdown. |
+| `isTerminated()` | Executor đã hoàn tất kết thúc. |
+| `terminated()` | Hook được gọi khi executor chuyển sang trạng thái kết thúc. |
 
-terminated phục vụ thông báo hoặc thống kê khi executor đi tới kết thúc. Nó không được gọi sau từng tác vụ hoặc chỉ vì hàng đợi tạm thời rỗng.
+Nếu một tác vụ bỏ qua interrupt hoặc chặn vô hạn, `shutdownNow()` không thể buộc nó dừng. Khi đó `terminated()` cũng chưa thể chạy cho đến khi worker thực sự kết thúc.
 
-Không cố định giả định “terminated luôn chạy trên luồng cuối của nhóm”. Một executor trống có thể đi tới điều kiện kết thúc trong luồng gọi shutdown; các lịch chạy khác có thể đưa việc hoàn tất vào luồng khác. Logic trong hook không nên phụ thuộc tên luồng cụ thể.
+## 7. Hook chạy đồng thời: bảo vệ số liệu và context
 
-Thân terminated cần ngắn và không mắc phụ thuộc ngược. Không submit thêm việc vào chính executor đã dừng để rồi chờ việc đó trong hook. Cũng không gọi awaitTermination của chính executor ở đó: hook đang ở ranh giới chuyển sang trạng thái kết thúc, nên chờ ngược có thể gây tự mắc kẹt hoặc kéo dài việc dừng.
+Trong pool có nhiều worker, `beforeExecute` và `afterExecute` có thể được gọi đồng thời trên các worker khác nhau. Do đó, các trường dùng chung trong lớp con phải an toàn luồng.
 
-Nếu cần gửi thống kê qua mạng, cân nhắc bàn giao một bản chụp nhỏ sang một cơ chế có vòng đời độc lập và giới hạn rõ. Không để việc dừng executor phụ thuộc một lời I/O không có hạn chót trong callback. Gọi super.terminated theo hợp đồng lớp cha. [terminated](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html#terminated()).
+Không nên viết bộ đếm bằng phép tăng trên biến `long` thông thường:
 
-## 9. Hook không quan sát mọi cách công việc đi qua hệ thống
+~~~java
+private long completed;
 
-Các before/after này gắn với vòng xử lý tác vụ của các luồng trong ThreadPoolExecutor. Vì thế:
+protected void afterExecute(Runnable task, Throwable failure) {
+    completed++; // Có thể mất cập nhật khi nhiều worker chạy đồng thời
+}
+~~~
 
-- Công việc bị từ chối và không chạy không tự đi qua before/after như một tác vụ thành công.
-- Công việc bị lấy khỏi queue trước khi chạy không có phần thực thi bình thường để hook theo dõi.
-- Với CallerRunsPolicy, công việc chạy trực tiếp trên luồng gọi qua handler, không tự đi qua vòng worker có hai hook đó.
-- Một FutureTask bị hủy nhưng còn trong queue có thể được worker lấy ra và gọi run; thân Callable không chạy nữa, nhưng hook vẫn quan sát Runnable lớp bọc được xử lý. Đếm hook không luôn bằng số công việc nghiệp vụ thực sự bắt đầu.
-- Một lớp bọc tùy chỉnh có thể giữ hoặc biến đổi lỗi; tham số Throwable không phải toàn bộ lịch sử lỗi ở mọi lớp bên trong.
+Hãy dùng `AtomicLong`, `LongAdder` (Java 8+) hoặc khóa phù hợp. Ví dụ trên dùng `AtomicLong` để tương thích với nền tảng Java 5.
 
-Nếu mục tiêu là thống kê mọi công việc từ lúc người gửi yêu cầu, cần kết hợp ranh giới giao việc, từ chối, hủy, bắt đầu và hoàn tất. Không đặt tên một bộ đếm after là “mọi yêu cầu đã xử lý thành công” chỉ vì nó tăng sau task.run.
+### Dùng ThreadLocal đúng phạm vi
 
-## 10. Hook phải an toàn với đồng thời và với lỗi của chính nó
+Nếu cần lưu thời điểm bắt đầu của mỗi tác vụ, `ThreadLocal` phù hợp vì `beforeExecute` và `afterExecute` cho cùng tác vụ chạy trên cùng worker. Luôn dọn dữ liệu trong `finally`:
 
-Nhiều luồng nhóm có thể cùng gọi before/after. Dùng trạng thái theo luồng cho dữ liệu gắn với một lượt thực thi, và cấu trúc an toàn luồng cho bộ đếm/kết quả dùng chung. Tránh một trường `long startedAt` chung bị các tác vụ ghi đè lên nhau.
+~~~java
+private final ThreadLocal<Long> startedAt =
+        new ThreadLocal<Long>();
 
-Dọn ThreadLocal trong finally ở after giúp không giữ mốc hoặc ngữ cảnh sang công việc tiếp theo. Nếu hook gán ngữ cảnh nghiệp vụ, cần khôi phục trạng thái cũ hoặc remove theo hợp đồng; không xóa mù trạng thái do lớp khác sở hữu.
+protected void beforeExecute(Thread thread, Runnable task) {
+    startedAt.set(Long.valueOf(System.nanoTime()));
+}
 
-Phần ghi log, đo lường hay thu thập lỗi cũng có thể gặp lỗi. Cần xác định chính sách của hạ tầng quan sát: không để một lỗi log thông thường vô tình làm chết luồng hoặc khiến Future của công việc không được chạy. Nhưng cũng không bắt mọi Throwable rồi che giấu tình trạng tài nguyên nghiêm trọng như thể hệ thống vẫn khỏe.
+protected void afterExecute(Runnable task, Throwable failure) {
+    try {
+        Long start = startedAt.get();
+        if (start != null) {
+            recordDuration(System.nanoTime() - start.longValue());
+        }
+    } finally {
+        startedAt.remove();
+    }
+}
+~~~
 
-Nếu before thất bại trước task.run, Future của công việc có thể chưa được hoàn tất theo đường chạy bình thường. Nếu after ném lỗi, nó có thể làm luồng kết thúc sau khi công việc đã hoàn tất. Do vậy các hook cần được kiểm tra riêng với những lỗi quan sát có thể xảy ra, đặc biệt khi mở rộng từ một lớp executor tùy chỉnh khác.
+Worker được tái sử dụng cho nhiều tác vụ. Nếu không gọi `remove()`, context của tác vụ trước có thể còn sót và bị đọc nhầm trong tác vụ tiếp theo. Cùng nguyên tắc này áp dụng cho request context, tenant context hoặc tracing context do ứng dụng tự quản lý.
 
-## 11. Tự kiểm tra và thực hành
+Không dùng `ThreadLocal` làm nơi lưu trạng thái nghiệp vụ cần truyền giữa các task. Worker có thể thay đổi, task có thể chạy trên worker khác và task có thể được chuyển qua executor khác.
 
-| Ngộ nhận | Cách hiểu đúng |
-|---|---|
-| after nhận null nghĩa nghiệp vụ thành công | FutureTask có thể đang giữ lỗi bên trong |
-| after luôn dọn được mọi lỗi từ before | Nếu before ném lỗi trước task.run, không dựa vào cặp after đó |
-| get trả rồi mọi thống kê after đã xong | Future có thể công bố kết quả trước khi after hoàn tất |
-| Hook chạy tuần tự vì chỉ có một executor | Nhiều worker có thể gọi hook đồng thời |
-| terminated được gọi khi queue rỗng | Nó gắn với vòng đời kết thúc, không phải một lúc nhàn rỗi |
-| Bộ đếm before là tổng mọi yêu cầu nhận vào | Việc từ chối hoặc chạy qua handler có đường khác |
+## 8. Ngoại lệ trong hook có thể làm worker kết thúc bất thường
 
-Tự kiểm tra:
+Hook chạy bên trong vòng lặp worker. Nếu mã override ném exception không được xử lý, worker có thể kết thúc bất thường:
 
-1. Vì sao ví dụ phải thử get trên Future đã done trong afterExecute? **Để lấy lỗi do lớp bọc submit giữ mà Throwable trực tiếp không chứa.**
-2. Vì sao dùng ThreadLocal cho mốc bắt đầu? **Mỗi luồng cần mốc của lượt chạy tương ứng, không dùng một trường bị ghi đè chung.**
-3. Vì sao không in thời gian cố định trong output? **Độ dài chạy không phải hằng số của cơ chế hook.**
-4. Vì sao đọc thống kê sau awaitTermination? **Để không cạnh tranh với after/terminated còn đang cập nhật.**
+- `beforeExecute` ném lỗi có thể khiến tác vụ chưa được chạy.
+- `afterExecute` ném lỗi có thể làm worker kết thúc sau khi tác vụ đã chạy.
+- Lỗi trong mã thống kê, logging, callback hoặc cleanup cũng có thể gây ra cùng vấn đề.
 
-Thực hành: đổi tác vụ thất bại thành tác vụ trả `0`, dự đoán outcomes và kết quả main cần thay đổi thế nào. Sau đó tăng nhóm lên hai luồng và so sánh bộ đếm tổng thay vì ép thứ tự outcomes. Cuối cùng, phân tích riêng một tác vụ bị từ chối khi queue đầy: nó cần được ghi nhận ở ranh giới nào nếu before/after không được gọi cho nó?
+Vì vậy:
+
+1. Giữ hook ngắn, có chi phí thấp và tránh thao tác I/O chậm.
+2. Bắt và xử lý lỗi của phần instrumentation khi có thể; đừng để lỗi ghi log làm hỏng việc thực thi task.
+3. Không chờ một tác vụ khác trong cùng pool hoàn thành từ hook; điều đó có thể làm cạn worker hoặc deadlock.
+4. Không gọi `shutdown()` hoặc gửi tác vụ mới vào executor một cách tùy tiện từ hook.
+5. Trong `terminated`, luôn giữ cleanup gọn và gọi `super.terminated()` khi override.
+
+Một ví dụ về hook phòng thủ:
+
+~~~java
+@Override
+protected void beforeExecute(Thread thread, Runnable task) {
+    super.beforeExecute(thread, task);
+    try {
+        recordStart(thread, task);
+    } catch (RuntimeException instrumentationError) {
+        System.err.println("Không ghi được start metric: "
+                + instrumentationError);
+    }
+}
+~~~
+
+Không nên bắt mọi `Throwable` rồi âm thầm bỏ qua. `Error` có thể biểu thị tình trạng nghiêm trọng của JVM hoặc tài nguyên; chính sách xử lý phải phù hợp. Mục tiêu là không để một lỗi phụ của instrumentation vô tình phá hỏng pool, nhưng vẫn phải ghi nhận sự cố có ý nghĩa.
+
+## 9. Phân biệt hook với các điểm mở rộng khác
+
+`ThreadPoolExecutor` còn có những điểm mở rộng khác. Chúng giải quyết các thời điểm khác nhau:
+
+| API | Khi nào được gọi? | Trách nhiệm |
+| --- | --- | --- |
+| `ThreadFactory.newThread(Runnable)` | Khi executor cần tạo worker thread. | Tạo và cấu hình thread, ví dụ đặt tên hoặc nhóm thread. |
+| `RejectedExecutionHandler.rejectedExecution(Runnable, ThreadPoolExecutor)` | Khi executor không thể nhận một tác vụ mới. | Quyết định từ chối, chạy trên caller hoặc xử lý theo chính sách khác. |
+| `beforeExecute` | Worker đã lấy task, ngay trước khi chạy. | Chuẩn bị context và ghi nhận thời điểm bắt đầu. |
+| `afterExecute` | Sau khi `Runnable.run()` kết thúc. | Thu thập kết quả thực thi và dọn context. |
+| `terminated` | Khi executor đã kết thúc hoàn toàn. | Cleanup và báo cáo vòng đời pool. |
+
+Không dùng `afterExecute` để phát hiện mọi tác vụ bị từ chối: tác vụ bị từ chối trước khi được nhận vào pool sẽ không đi qua worker và không có callback `afterExecute`. Hãy dùng `RejectedExecutionHandler` cho tình huống đó.
+
+Tương tự, `ThreadFactory` không phải nơi đo thời gian từng tác vụ. Một worker thread có thể xử lý rất nhiều task trong suốt vòng đời của nó.
+
+## 10. Khi nào nên kế thừa ThreadPoolExecutor?
+
+Nếu chỉ cần pool thông thường, hãy ưu tiên API factory hoặc cấu hình executor có sẵn. Chỉ tạo lớp con khi thật sự cần các hook hoặc hành vi mở rộng ở cấp pool.
+
+Một số điểm cần cân nhắc:
+
+- `Executors.newFixedThreadPool(...)` trả về kiểu `ExecutorService`. Không dựa vào ép kiểu đối tượng trả về sang `ThreadPoolExecutor` để override hook; hãy khởi tạo lớp con của `ThreadPoolExecutor` trực tiếp.
+- Constructor `ThreadPoolExecutor` cho phép cấu hình core size, maximum size, keep-alive, queue, `ThreadFactory` và rejection handler.
+- Hàng đợi hữu hạn giúp kiểm soát backlog; hook không thay thế chính sách backpressure.
+- Hook là mã chạy trong đường thực thi của pool. Một hook chậm có thể làm giảm thông lượng và tăng độ trễ.
+- Khi executor đã được chia sẻ giữa nhiều thành phần, cần xác định rõ thành phần nào sở hữu vòng đời và được phép gọi shutdown.
+
+## 11. Những lỗi thường gặp
+
+| Giả định sai | Thực tế |
+| --- | --- |
+| `afterExecute` luôn nhận exception của task. | Task gửi qua `submit` thường lưu exception trong `FutureTask`, khiến tham số `Throwable` là `null`. |
+| `beforeExecute` chạy ngay khi gọi `submit`. | Hook chỉ chạy khi worker lấy task khỏi queue và sắp thực thi. |
+| `terminated` chạy ngay khi gọi `shutdown`. | Nó chỉ chạy sau khi executor thực sự kết thúc. |
+| `afterExecute` được gọi cho tác vụ bị từ chối. | Task bị từ chối chưa đi qua worker; xử lý trong `RejectedExecutionHandler`. |
+| Mọi hook chỉ chạy trên một luồng. | Hook trước/sau chạy đồng thời trên các worker khác nhau. |
+| `Runnable` trong hook luôn là đối tượng caller gửi. | Với `submit`, nó có thể là wrapper `FutureTask`. |
+| Hook ném exception không ảnh hưởng pool. | Worker có thể kết thúc bất thường; task có thể không chạy hoặc worker bị thay thế. |
+| `ThreadLocal` tự được xóa sau mỗi task. | Worker được tái sử dụng; phải chủ động gọi `remove()`. |
+
+## 12. Bài tập tự kiểm tra
+
+**Câu 1.** `beforeExecute` được gọi khi nào và bởi luồng nào?
+
+**Đáp án:** Bởi worker thread đã lấy tác vụ khỏi hàng đợi, ngay trước khi gọi `Runnable.run()`.
+
+**Câu 2.** Một `Callable` gửi bằng `submit()` ném `IllegalStateException`. Vì sao `afterExecute(task, throwable)` có thể nhận `throwable == null`?
+
+**Đáp án:** `submit` bọc tác vụ trong `FutureTask`; wrapper bắt exception và lưu vào `Future`. Hook cần kiểm tra `Future.get()` sau khi `isDone()` để phát hiện lỗi.
+
+**Câu 3.** `terminated` có chạy ngay sau `shutdownNow()` không?
+
+**Đáp án:** Không. `shutdownNow` chỉ cố gắng interrupt worker và trả các task chưa bắt đầu; executor chỉ terminated khi worker thực sự dừng.
+
+**Câu 4.** Vì sao bộ đếm `long completed++` trong `afterExecute` không an toàn khi pool có nhiều worker?
+
+**Đáp án:** Nhiều worker có thể cập nhật đồng thời và làm mất lần tăng. Dùng `AtomicLong`, `LongAdder` hoặc khóa.
+
+**Câu 5.** Có thể dùng `afterExecute` để xử lý task bị `RejectedExecutionException` không?
+
+**Đáp án:** Không. Task bị từ chối không được worker thực thi; dùng `RejectedExecutionHandler`.
+
+**Câu 6.** Vì sao phải gọi `ThreadLocal.remove()` sau mỗi task?
+
+**Đáp án:** Worker được tái sử dụng. Nếu không xóa, context cũ có thể rò sang task tiếp theo và giữ tham chiếu không cần thiết.
+
+**Câu 7.** Nếu `beforeExecute` ném exception, có nên giả định `afterExecute` vẫn được gọi không?
+
+**Đáp án:** Không. Tác vụ chưa đi vào `run()`; lỗi hook có thể làm worker kết thúc bất thường. Hook nên xử lý lỗi instrumentation và không ném ra ngoài.
+
+## Ghi nhớ
+
+`beforeExecute` và `afterExecute` tạo cặp hook quanh việc worker chạy một `Runnable`; `terminated` báo executor đã kết thúc hoàn toàn. Dùng chúng để đo thời gian, thống kê và quản lý context ở cấp pool. Khi đọc lỗi, nhớ rằng exception từ `execute` có thể được truyền qua tham số `Throwable`, còn exception từ `submit` thường nằm trong `Future` và cần đọc bằng `get()` sau khi `isDone()`. Các worker gọi hook đồng thời nên số liệu dùng chung phải thread-safe; hook phải ngắn, dọn `ThreadLocal` và không để exception phụ làm worker kết thúc ngoài ý muốn.
+
+### Tài liệu tham khảo
+
+- [Java SE API — `ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): các hook `beforeExecute`, `afterExecute`, `terminated` và hành vi worker.
+- [Java SE API — `ExecutorService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html): gửi tác vụ, `Future`, shutdown và hiệu ứng bộ nhớ.
+- [Java SE API — `Future`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html): trạng thái hoàn tất, lấy kết quả, hủy và ngoại lệ.
+- [Java SE API — `ThreadFactory`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadFactory.html): tạo worker thread.
+- [Java SE API — `RejectedExecutionHandler`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/RejectedExecutionHandler.html): xử lý tác vụ bị từ chối.

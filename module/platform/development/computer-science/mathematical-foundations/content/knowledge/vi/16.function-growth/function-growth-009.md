@@ -1,15 +1,15 @@
 # Xấp xỉ giai thừa bằng công thức Stirling
 
-Giai thừa xuất hiện khi đếm hoán vị, tính hệ số nhị thức và phân tích thuật toán duyệt mọi thứ tự của một tập phần tử. Tuy nhiên, giá trị \(n!\) tăng rất nhanh: tính tích trực tiếp có thể tốn công, vượt miền kiểu số hoặc tạo ra một con số quá lớn để so sánh thuận tiện.
+Giai thừa xuất hiện khi đếm số cách sắp xếp, phân tích hoán vị, tính xác suất và ước lượng số trạng thái của một bài toán. Giá trị \(n!\) tăng rất nhanh, nên việc khai triển trực tiếp tích \(1\cdot2\cdots n\) sớm trở nên bất tiện. **Công thức Stirling** cho một xấp xỉ rất chính xác của giai thừa khi \(n\) lớn, đồng thời cho ta cách hiểu rõ hơn về tốc độ tăng trưởng của nó.
 
-Công thức Stirling thay giai thừa bằng một biểu thức gồm lũy thừa, hàm mũ và căn bậc hai. Công thức này đặc biệt hữu ích để hiểu tốc độ tăng trưởng, ước lượng số chữ số và chuyển những biểu thức tổ hợp phức tạp thành dạng dễ phân tích hơn.
+Trong nền tảng toán học cho khoa học máy tính, công thức này đặc biệt hữu ích khi phân tích thuật toán vét cạn, số hoán vị, hệ số nhị thức, xác suất rời rạc và các biểu thức có giai thừa. Ta sẽ học dạng chính, dạng logarit, cách đọc sai số và những lưu ý khi dùng xấp xỉ trong tính toán.
 
-## 1. Giai thừa và bài toán xấp xỉ
+## 1. Ôn lại giai thừa
 
-Với số nguyên \(n\ge1\):
+Với số nguyên không âm \(n\), **giai thừa** của \(n\), ký hiệu \(n!\), được định nghĩa:
 
 \[
-n!=1\cdot2\cdot3\cdots n,
+n!=1\cdot2\cdot3\cdots n\qquad(n\ge1),
 \]
 
 và theo quy ước:
@@ -18,589 +18,430 @@ và theo quy ước:
 0!=1.
 \]
 
-Ví dụ, số cách sắp xếp `n` phần tử phân biệt theo một hàng là \(n!\). Với `10` phần tử đã có:
+Giai thừa cũng có thể được định nghĩa đệ quy:
 
 \[
-10!=3\,628\,800
+n!=n\cdot(n-1)!,\qquad n\ge1.
 \]
 
-thứ tự khác nhau.
+Một vài giá trị đầu:
 
-Để đánh giá một thuật toán xét mọi hoán vị, ta cần biết \(n!\) lớn đến mức nào khi `n` tăng. Các cận đơn giản như:
+| \(n\) | \(n!\) |
+|---:|---:|
+| 0 | 1 |
+| 1 | 1 |
+| 2 | 2 |
+| 3 | 6 |
+| 4 | 24 |
+| 5 | 120 |
+| 6 | 720 |
+| 10 | 3.628.800 |
+
+Giai thừa tăng nhanh vì khi chuyển từ \(n!\) sang \((n+1)!\), ta nhân thêm \(n+1\):
 
 \[
-n!\le n^n
+(n+1)!=(n+1)n!.
 \]
 
-đúng nhưng còn khá rộng. Stirling cho một mô tả chính xác hơn nhiều.
+Với \(n\) lớn, giá trị có thể vượt xa miền của các kiểu số nguyên có kích thước cố định.
 
 ## 2. Công thức Stirling
 
-Với \(n\to\infty\) qua các số nguyên dương:
+Với \(n\) là số nguyên dương và \(n\) tiến tới vô hạn, công thức Stirling cơ bản là:
 
 \[
-\boxed{
- n!\sim\sqrt{2\pi n}\left(\frac ne\right)^n
-}
+\boxed{n!\sim\sqrt{2\pi n}\left(\frac ne\right)^n}
 \]
 
 Trong đó:
 
-- \(e\) là cơ số của logarit tự nhiên.
-- \(\pi\) là hằng số pi.
-- Ký hiệu \(f(n)\sim g(n)\) nghĩa là \(f(n)/g(n)\to1\).
+- \(e\approx2.718281828\) là cơ số của logarit tự nhiên.
+- \(\pi\approx3.141592654\).
+- \(\sqrt{2\pi n}\) là thừa số căn bậc hai.
+- \((n/e)^n\) là thành phần tăng trưởng chính.
 
-Đặt:
-
-\[
-A_n=\sqrt{2\pi n}\left(\frac ne\right)^n.
-\]
-
-Công thức Stirling khẳng định:
+Ký hiệu \(\sim\) có nghĩa hai vế tương đương tiệm cận:
 
 \[
-\lim_{n\to\infty}\frac{n!}{A_n}=1.
+\lim_{n\to\infty}
+\frac{n!}{\sqrt{2\pi n}(n/e)^n}=1.
 \]
 
-Đây là **xấp xỉ theo tỉ số**, không phải một đẳng thức chính xác tại mọi `n`. Không nên viết \(n!=A_n\) khi đang thực hiện phép biến đổi chính xác.
-
-### So sánh ký hiệu ≈, ∼ và Θ
-
-| Ký hiệu | Cách hiểu |
-|---|---|
-| \(f(n)\approx g(n)\) | Xấp xỉ; cần ngữ cảnh để biết mức sai số |
-| \(f(n)\sim g(n)\) | Tỉ số tiến tới `1` |
-| \(f(n)=\Theta(g(n))\) | Tỉ số được chặn trên và chặn dưới bởi các hằng số dương khi `n` đủ lớn |
-
-Từ \(f\sim g\), với các hàm dương, suy ra \(f=\Theta(g)\). Chiều ngược lại không đúng: \(2n=\Theta(n)\), nhưng \(2n\not\sim n\) vì tỉ số luôn bằng `2`.
-
-## 3. Vì sao xuất hiện biểu thức (n/e)^n?
-
-Một cách tiếp cận tự nhiên là lấy logarit để biến tích thành tổng:
+Vì vậy, với \(n\) đủ lớn, có thể dùng:
 
 \[
-\ln(n!)=\sum_{k=1}^{n}\ln k.
+n!\approx\sqrt{2\pi n}\left(\frac ne\right)^n.
 \]
 
-Vì \(\ln x\) tăng trên miền dương, ta có các cận tích phân:
+Đây là một xấp xỉ, không phải đẳng thức chính xác cho mọi \(n\).
+
+### 2.1. Dạng viết tương đương
+
+Ta có thể biến đổi:
 
 \[
-\int_1^n\ln x\,dx
-\le\ln(n!)
-\le\int_1^n\ln x\,dx+\ln n.
+\sqrt{2\pi n}\left(\frac ne\right)^n
+=\sqrt{2\pi n}\,\frac{n^n}{e^n}.
 \]
 
-Để thấy cận dưới, trên mỗi đoạn \([k-1,k]\) với \(k\ge2\), ta có \(\ln x\le\ln k\). Để thấy cận trên, tổng từ \(\ln1\) đến \(\ln(n-1)\) không vượt quá tích phân trên \([1,n]\), sau đó cộng thêm \(\ln n\).
-
-Tính tích phân:
+Do đó cũng thường gặp dạng:
 
 \[
-\int_1^n\ln x\,dx=n\ln n-n+1.
+n!\sim\sqrt{2\pi n}\,n^n e^{-n}.
 \]
 
-Suy ra:
-
-\[
-n\ln n-n+1
-\le\ln(n!)
-\le n\ln n-n+1+\ln n.
-\]
-
-Do đó:
-
-\[
-\ln(n!)=n\ln n-n+O(\ln n).
-\]
-
-Lấy hàm mũ cho phần chính:
-
-\[
-e^{n\ln n-n}=\left(\frac ne\right)^n.
-\]
-
-Điều này giải thích nguồn gốc của \((n/e)^n\). Tuy nhiên, lập luận tích phân trên chưa xác định được chính xác hệ số \(\sqrt{2\pi n}\). Stirling là kết quả tinh hơn, cung cấp cả hệ số đó và khả năng kiểm soát sai số.
-
-Không nên coi phép so sánh với tích phân ở đây là chứng minh đầy đủ công thức Stirling.
-
-## 4. Sai số có thể được chặn cụ thể
-
-Với mọi số nguyên \(n\ge1\), có bất đẳng thức:
-
-\[
-A_n\,e^{1/(12n+1)}
-<n!
-<A_n\,e^{1/(12n)}.
-\]
-
-Ta dùng kết quả này như một dạng có kiểm soát sai số của công thức Stirling. Nó cho biết không chỉ tỉ số tiến tới `1`, mà còn tỉ số nằm trong khoảng nào ở từng `n`.
-
-Viết tương đương:
-
-\[
-n!=A_ne^{r_n},
-\qquad
-\frac1{12n+1}<r_n<\frac1{12n}.
-\]
-
-### Xấp xỉ cơ bản luôn thấp hơn giá trị thật
-
-Do \(r_n>0\):
-
-\[
-A_n<n!\qquad(n\ge1).
-\]
-
-Vì thế công thức cơ bản cho một giá trị thấp hơn giai thừa thật. Đây là tính chất của dạng xấp xỉ cụ thể này; không nên suy rộng rằng mọi công thức xấp xỉ đều lệch cùng một phía.
-
-### Sai số tương đối so với giá trị thật
-
-Định nghĩa:
-
-\[
-\delta_n=\frac{n!-A_n}{n!}.
-\]
-
-Từ \(n!=A_ne^{r_n}\):
-
-\[
-\delta_n=1-e^{-r_n}.
-\]
-
-Dùng \(1-e^{-x}<x\) với \(x>0\), suy ra:
-
-\[
-0<\delta_n<\frac1{12n}.
-\]
-
-Một số mức bảo đảm:
-
-| \(n\) | Cận trên cho sai số tương đối của \(A_n\) |
-|---:|---:|
-| 1 | nhỏ hơn 8,334% |
-| 5 | nhỏ hơn 1,667% |
-| 10 | nhỏ hơn 0,834% |
-| 100 | nhỏ hơn 0,084% |
-| 1 000 | nhỏ hơn 0,009% |
-
-Các tỷ lệ trong bảng là cận bảo đảm đã làm tròn lên, không phải sai số thực tế được đo. Khi cần một dung sai cho trước, nên dùng trực tiếp bất đẳng thức thay vì các tỷ lệ đã làm tròn.
-
-Ví dụ, muốn bảo đảm \(\delta_n<0{,}001\), tức `0,1%`, chỉ cần:
-
-\[
-\frac1{12n}\le0{,}001,
-\]
-
-nên \(n\ge84\) là đủ. Đây là điều kiện đủ, không khẳng định `84` là ngưỡng nhỏ nhất có thể.
-
-### Sai số tương đối nhỏ không có nghĩa sai số tuyệt đối nhỏ
-
-Ta có:
-
-\[
-|n!-A_n|=\delta_n\,n!.
-\]
-
-Vì \(n!\) rất lớn, sai số tuyệt đối vẫn có thể lớn dù sai số tương đối rất nhỏ. Do đó không được mặc nhiên làm tròn \(A_n\) để thu được đúng số nguyên \(n!\).
-
-## 5. Ví dụ với 10!
-
-Ta biết:
-
-\[
-10!=3\,628\,800.
-\]
-
-Công thức Stirling cơ bản cho:
-
-\[
-A_{10}=\sqrt{20\pi}\left(\frac{10}{e}\right)^{10}
-\approx3\,598\,695{,}62.
-\]
-
-Sai số tuyệt đối khoảng:
-
-\[
-30\,104{,}38,
-\]
-
-còn sai số tương đối khoảng `0,83%`.
-
-Ví dụ này cho thấy công thức có thể rất hữu ích để ước lượng quy mô nhưng chưa đủ nếu yêu cầu kết quả nguyên chính xác. Nếu cần đếm đúng số hoán vị của `10` phần tử, ta dùng phép tính giai thừa chính xác; nếu cần nhận biết quy mô tăng trưởng khi `n` lớn, Stirling thường phù hợp hơn.
-
-## 6. Dạng logarit thường hữu ích hơn dạng trực tiếp
-
-Từ công thức có sai số:
-
-\[
-\ln(n!)
-=n\ln n-n+\frac12\ln(2\pi n)+r_n,
-\]
-
-trong đó:
-
-\[
-\frac1{12n+1}<r_n<\frac1{12n}.
-\]
-
-Đặt:
-
-\[
-L_n=n\ln n-n+\frac12\ln(2\pi n).
-\]
-
-Ta có:
-
-\[
-L_n+\frac1{12n+1}
-<\ln(n!)
-<L_n+\frac1{12n}.
-\]
-
-Dạng logarit giúp:
-
-- Tránh tạo trực tiếp một số cực lớn.
-- So sánh các giai thừa bằng cách so sánh logarit.
-- Chuyển tích và thương thành tổng và hiệu.
-- Ước lượng số bit hoặc số chữ số cần để biểu diễn kết quả.
-
-### Đổi sang logarit cơ số 2 hoặc 10
-
-Với cơ số cố định \(b>1\):
-
-\[
-\log_b(n!)
-=n\log_b n-n\log_b e
-+\frac12\log_b(2\pi n)
-+\frac{r_n}{\ln b}.
-\]
-
-Cần giữ hệ số đổi cơ số ở cả phần sai số. Sai số trong logarit tự nhiên và sai số trong logarit cơ số `10` không phải cùng một giá trị số.
-
-## 7. Ước lượng số chữ số của n!
-
-Với một số nguyên dương `M`, số chữ số thập phân là:
-
-\[
-D(M)=\lfloor\log_{10}M\rfloor+1.
-\]
-
-Do đó số chữ số của \(n!\):
-
-\[
-D(n!)=\lfloor\log_{10}(n!)\rfloor+1.
-\]
-
-Dùng Stirling, đặt:
-
-\[
-B_n=n\log_{10}n-n\log_{10}e
-+\frac12\log_{10}(2\pi n).
-\]
-
-Khi đó:
-
-\[
-B_n+\frac1{(12n+1)\ln10}
-<\log_{10}(n!)
-<B_n+\frac1{12n\ln10}.
-\]
-
-### Phải kiểm tra khoảng có vượt qua số nguyên không
-
-Không thể luôn lấy \(\lfloor B_n\rfloor+1\) rồi khẳng định đó là kết quả chính xác. Phép lấy phần nguyên nhạy với việc sai số đẩy giá trị qua một số nguyên.
-
-Nếu hai đầu của khoảng bảo đảm nằm trong cùng một khoảng \([k,k+1)\), thì \(\log_{10}(n!)\) cũng nằm trong khoảng đó và số chữ số chắc chắn là \(k+1\).
-
-Nếu khoảng cắt qua một số nguyên, cần tính chính xác hơn hoặc dùng phương pháp khác.
-
-Với \(n=1000\), công thức cơ bản cho:
-
-\[
-B_{1000}\approx2567{,}604608.
-\]
-
-Phần hiệu chỉnh trong logarit cơ số `10` nhỏ hơn khoảng \(0{,}0000362\). Toàn bộ khoảng vẫn nằm giữa `2567` và `2568`, nên:
-
-\[
-D(1000!)=2568.
-\]
-
-Không cần tạo toàn bộ số nguyên có `2568` chữ số để biết độ dài biểu diễn của nó. Trong tính toán số thực thực tế, cần dành thêm khoảng đệm cho sai số làm tròn của các phép tính, ngoài sai số toán học của công thức.
-
-## 8. Stirling cho biết n! tăng nhanh đến mức nào?
-
-### Cận chặt tự nhiên của giai thừa
-
-Từ công thức Stirling:
+Hoặc viết gọn theo bậc tăng trưởng:
 
 \[
 n!=\Theta\left(\sqrt n\left(\frac ne\right)^n\right).
 \]
 
-Hệ số \(\sqrt{2\pi}\) được hấp thụ vào hằng số của ký hiệu \(\Theta\), nhưng \(\sqrt n\) thì không, vì nó phụ thuộc vào `n` và tăng không bị chặn.
+Biểu thức Big-Theta bỏ qua hằng số \(\sqrt{2\pi}\), nhưng vẫn giữ đúng bậc tăng trưởng.
 
-Vì vậy:
+## 3. Ví dụ sử dụng công thức
 
-\[
-n!\ne\Theta\left(\left(\frac ne\right)^n\right).
-\]
-
-Thật vậy:
+Xấp xỉ \(10!\) bằng công thức Stirling:
 
 \[
-\frac{n!}{(n/e)^n}\sim\sqrt{2\pi n}\longrightarrow\infty.
+10!\approx\sqrt{2\pi\cdot10}\left(\frac{10}{e}\right)^{10}.
 \]
 
-### Logarit của giai thừa có bậc n log n
-
-Từ dạng logarit:
+Giá trị gần đúng là:
 
 \[
-\ln(n!)=n\ln n-n+O(\ln n),
+10!\approx3.598.696.
 \]
 
-suy ra:
+Trong khi giá trị chính xác:
 
 \[
-\ln(n!)=\Theta(n\ln n).
+10!=3.628.800.
 \]
 
-Do đổi cơ số chỉ nhân với một hằng số:
+Hai giá trị đã khá gần nhau; sai số tương đối của xấp xỉ cơ bản vào khoảng \(0,83\%\).
+
+Khi \(n\) tăng, tỷ số giữa giá trị xấp xỉ và giai thừa thật tiến dần tới 1. Công thức đặc biệt hữu ích khi không cần giá trị nguyên chính xác, mà chỉ cần ước lượng quy mô hoặc tốc độ tăng.
+
+## 4. Dạng logarit của công thức Stirling
+
+Với các biểu thức rất lớn, tính trực tiếp \(n!\) hoặc \((n/e)^n\) có thể gây tràn số. Lấy logarit tự nhiên của công thức Stirling:
 
 \[
-\log_2(n!)=\Theta(n\log_2 n).
+\ln(n!)\approx
+\ln\left(\sqrt{2\pi n}\left(\frac ne\right)^n\right).
 \]
 
-Cách viết tương ứng cho giai thừa là:
+Dùng quy tắc logarit:
 
 \[
-n!=2^{\Theta(n\log_2 n)}.
+\boxed{
+\ln(n!)\approx
+n\ln n-n+\frac12\ln(2\pi n)
+}
 \]
 
-Ký hiệu này không đồng nghĩa với:
+Hay khai triển phần logarit của căn:
 
 \[
-n!=\Theta\left(2^{n\log_2 n}\right)=\Theta(n^n).
+\ln(n!)\approx
+n\ln n-n+\frac12\ln n+\frac12\ln(2\pi).
 \]
 
-Thực tế, Stirling cho:
+Khi chỉ cần bậc tăng trưởng chính, ta thường viết:
 
 \[
-\frac{n!}{n^n}\sim\sqrt{2\pi n}\,e^{-n}\longrightarrow0,
+\boxed{\ln(n!)=n\ln n-n+O(\ln n)}.
 \]
 
-nên \(n!\) không cùng bậc với \(n^n\).
-
-Việc lược bỏ một số hạng trong số mũ có thể tạo ra một hệ số nhân tăng hoặc giảm theo hàm mũ ở biểu thức ban đầu. Cần đặc biệt cẩn thận khi chuyển từ logarit trở lại hàm mũ.
-
-### Nhanh hơn mọi hàm mũ có cơ số cố định
-
-Với mỗi hằng số cố định \(a>1\), ta có:
+Nếu dùng logarit cơ số 2:
 
 \[
-\frac{n!}{a^n}
-\sim\sqrt{2\pi n}\left(\frac{n}{ae}\right)^n
-\longrightarrow\infty.
+\log_2(n!)=
+n\log_2 n-(\log_2 e)n+O(\log n).
 \]
 
-Vì \(n/(ae)\) cuối cùng lớn hơn một hằng số lớn hơn `1`, giai thừa vượt qua mọi \(a^n\) với cơ số cố định.
+Dạng logarit cho phép so sánh các giai thừa và tích lớn mà không cần tạo ra giá trị khổng lồ.
 
-Điều này giải thích vì sao duyệt mọi hoán vị trở nên không khả thi rất nhanh. Dù vậy, cần biết thuật toán thật sự làm bao nhiêu công việc trên mỗi hoán vị trước khi kết luận chi phí đầy đủ.
+## 5. Vì sao công thức có dạng đó?
 
-## 9. Ứng dụng: hệ số nhị thức trung tâm
+Ta có thể nhìn thấy nguồn gốc của công thức bằng cách lấy logarit:
+
+\[
+\ln(n!)=\ln1+\ln2+\cdots+\ln n
+=\sum_{k=1}^{n}\ln k.
+\]
+
+Tổng này có thể được ước lượng bằng diện tích dưới đồ thị \(y=\ln x\). Vì \(\ln x\) tăng trên miền \(x>0\), tích phân:
+
+\[
+\int_1^n\ln x\,dx
+=n\ln n-n+1
+\]
+
+cho biết phần tăng trưởng chính của tổng.
+
+Tuy nhiên, chỉ dùng tích phân chưa đủ để xác định chính xác thừa số \(\sqrt{2\pi n}\). Các phương pháp tinh hơn như công thức Euler–Maclaurin hoặc tích Wallis bổ sung phần hiệu chỉnh và hằng số, dẫn đến:
+
+\[
+\ln(n!)=
+n\ln n-n+\frac12\ln(2\pi n)+o(1).
+\]
+
+Lấy hàm mũ hai vế thu được công thức Stirling. Phần quan trọng cần nhớ là: tích phân giải thích thành phần \(n\ln n-n\), còn phân tích chính xác hơn xác định hệ số căn và hằng số \(2\pi\).
+
+## 6. Sai số và cận của công thức Stirling
+
+Ký hiệu tương đương tiệm cận cho biết sai số tương đối tiến về 0, nhưng không tự cho biết sai số ở một giá trị \(n\) cụ thể.
+
+Một dạng cận chặt hơn là bất đẳng thức Robbins. Với mọi số nguyên \(n\ge1\):
+
+\[
+\sqrt{2\pi n}\left(\frac ne\right)^n
+<n!
+<
+\sqrt{2\pi n}\left(\frac ne\right)^n
+e^{1/(12n)}.
+\]
+
+Do đó, xấp xỉ cơ bản:
+
+\[
+S_n=\sqrt{2\pi n}\left(\frac ne\right)^n
+\]
+
+luôn là cận dưới của \(n!\), và hệ số hiệu chỉnh phía trên không vượt quá \(e^{1/(12n)}\).
+
+Sai số tương đối của cận trên so với xấp xỉ cơ bản bị chặn bởi:
+
+\[
+e^{1/(12n)}-1.
+\]
+
+Khi \(n\) lớn, \(1/(12n)\) nhỏ và:
+
+\[
+e^{1/(12n)}-1\approx\frac1{12n}.
+\]
+
+Vì vậy sai số tương đối của xấp xỉ cơ bản giảm theo cỡ \(1/n\).
+
+## 7. Các số hạng hiệu chỉnh
+
+Nếu cần chính xác hơn, có thể dùng khai triển Stirling:
+
+\[
+n!=\sqrt{2\pi n}\left(\frac ne\right)^n
+\left(1+\frac1{12n}+O\left(\frac1{n^2}\right)\right).
+\]
+
+Số hạng \(1/(12n)\) là hiệu chỉnh đầu tiên. Nó cho thấy xấp xỉ cơ bản thường thấp hơn giá trị thật một lượng tương đối khoảng \(1/(12n)\) khi \(n\) lớn.
+
+Ở dạng logarit:
+
+\[
+\ln(n!)=
+n\ln n-n+\frac12\ln(2\pi n)
++\frac1{12n}+O\left(\frac1{n^3}\right).
+\]
+
+Thêm số hạng hiệu chỉnh giúp cải thiện độ chính xác, nhưng với các ứng dụng tính toán thực tế cần dùng đủ số hạng phù hợp và kiểm soát phần dư. Không nên xem một khai triển tiệm cận như công thức chính xác hữu hạn.
+
+## 8. So sánh tốc độ tăng của giai thừa
+
+Từ công thức Stirling:
+
+\[
+n!\sim\sqrt{2\pi n}\left(\frac ne\right)^n.
+\]
+
+Lấy logarit:
+
+\[
+\ln(n!)=n\ln n-n+O(\ln n).
+\]
+
+Do đó:
+
+\[
+\boxed{\log(n!)=\Theta(n\log n)}.
+\]
+
+Đây là một kết quả rất quan trọng khi phân tích số cách sắp xếp \(n\) phần tử.
+
+Giai thừa tăng nhanh hơn mọi hàm mũ \(c^n\) với \(c>0\) cố định, vì:
+
+\[
+\ln\left(\frac{n!}{c^n}\right)
+=n\ln n-n-n\ln c+O(\ln n)
+\rightarrow\infty.
+\]
+
+Nhưng giai thừa nhỏ hơn \(n^n\), vì:
+
+\[
+n!=1\cdot2\cdots n<n\cdot n\cdots n=n^n
+\]
+
+với \(n>1\). Vì vậy, về quy mô, giai thừa nằm giữa các hàm mũ cơ số cố định và \(n^n\).
+
+## 9. Ứng dụng: đếm hoán vị
+
+Số cách sắp xếp \(n\) phần tử phân biệt là:
+
+\[
+P(n)=n!.
+\]
+
+Lý do: vị trí đầu tiên có \(n\) lựa chọn, vị trí thứ hai còn \(n-1\) lựa chọn, tiếp tục cho đến vị trí cuối cùng chỉ còn một lựa chọn:
+
+\[
+P(n)=n(n-1)\cdots2\cdot1=n!.
+\]
+
+Nếu thuật toán phải tạo ra hoặc kiểm tra tất cả hoán vị, số trường hợp cần xét tăng theo \(n!\). Dùng Stirling:
+
+\[
+n!\approx\sqrt{2\pi n}\left(\frac ne\right)^n.
+\]
+
+Ta thấy không gian tìm kiếm tăng rất nhanh. Ngay cả khi \(n\) chỉ tăng thêm một, số hoán vị tăng theo:
+
+\[
+\frac{(n+1)!}{n!}=n+1.
+\]
+
+Đây là lý do thuật toán vét cạn trên mọi thứ tự thường chỉ khả thi với đầu vào nhỏ.
+
+## 10. Ứng dụng: xấp xỉ hệ số nhị thức
 
 Hệ số nhị thức:
 
 \[
-\binom{2n}{n}=\frac{(2n)!}{(n!)^2}
+\binom nk=\frac{n!}{k!(n-k)!}
 \]
 
-đếm số cách chọn `n` phần tử từ `2n` phần tử.
+đếm số cách chọn \(k\) phần tử từ \(n\) phần tử. Khi các số lớn, có thể áp dụng Stirling cho cả ba giai thừa.
 
-Thay các giai thừa bằng dạng tương đương Stirling:
+Với \(0<k<n\), xấp xỉ thu được:
 
 \[
-\binom{2n}{n}
-\sim
-\frac{\sqrt{4\pi n}(2n/e)^{2n}}
-{2\pi n\,(n/e)^{2n}}.
+\binom nk\approx
+\sqrt{\frac{n}{2\pi k(n-k)}}
+\frac{n^n}{k^k(n-k)^{n-k}}.
 \]
 
-Rút gọn phần lũy thừa:
+Trường hợp đặc biệt \(k=n/2\), với \(n\) chẵn:
 
 \[
-\frac{(2n/e)^{2n}}{(n/e)^{2n}}=2^{2n}=4^n.
+\boxed{\binom n{n/2}\approx
+\frac{2^n}{\sqrt{\pi n/2}}}.
 \]
 
-Rút gọn phần căn và hệ số:
+Ví dụ thường gặp là hệ số trung tâm:
 
 \[
-\frac{\sqrt{4\pi n}}{2\pi n}
-=\frac1{\sqrt{\pi n}}.
+\binom{2m}{m}\approx\frac{4^m}{\sqrt{\pi m}}.
 \]
 
-Do đó:
+Các xấp xỉ này hữu ích trong tổ hợp, xác suất và phân tích số trạng thái. Khi \(k\) ở gần 0 hoặc \(n\), cần chú ý điều kiện áp dụng và độ chính xác của từng thừa số; với \(k=0\) hoặc \(k=n\), hệ số nhị thức chính xác bằng 1 và nên xử lý trực tiếp.
+
+## 11. Ứng dụng trong tính toán số lớn
+
+### 11.1. Tính logarit giai thừa
+
+Nếu chỉ cần \(\ln(n!)\), không cần tính \(n!\) trước. Với \(n\) lớn, dùng:
 
 \[
-\boxed{
-\binom{2n}{n}\sim\frac{4^n}{\sqrt{\pi n}}
-}.
+\ln(n!)\approx n\ln n-n+\frac12\ln(2\pi n).
 \]
 
-Suy ra:
+Cách này tránh tràn số do giai thừa vượt miền biểu diễn.
+
+### 11.2. So sánh hai biểu thức giai thừa
+
+Để so sánh \(a!\) và \(b!\) với giá trị lớn, có thể so sánh logarit:
 
 \[
-\binom{2n}{n}=\Theta\left(\frac{4^n}{\sqrt n}\right).
+\ln(a!)\quad\text{và}\quad\ln(b!).
 \]
 
-Không được bỏ \(\sqrt n\) ở mẫu nếu mục tiêu là một cận chặt. Với số lượng hữu hạn các thừa số như trong ví dụ này, các tỉ số xấp xỉ đều tiến về `1`, nên việc nhân và chia các tương đương là hợp lệ.
+Vì logarit tự nhiên là hàm tăng nghiêm ngặt trên số dương, thứ tự của hai giá trị được bảo toàn. Nếu hai logarit rất gần nhau và cần quyết định chính xác, phải dùng độ chính xác số học phù hợp hoặc phép so sánh chính xác thay vì dựa vào xấp xỉ.
 
-## 10. Ứng dụng: lượng thông tin để phân biệt hoán vị
+### 11.3. Xác suất rất nhỏ
 
-Nếu cần phân biệt \(n!\) khả năng khác nhau bằng chuỗi bit có cùng độ dài, số bit tối thiểu `b` phải thỏa mãn:
+Trong các công thức xác suất có giai thừa ở tử và mẫu, tính trực tiếp có thể tạo ra các số rất lớn rồi chia cho nhau. Lấy logarit giúp chuyển tích thành tổng và giảm nguy cơ tràn:
 
 \[
-2^b\ge n!.
+\ln\left(\frac{n!}{k!(n-k)!}\right)
+=\ln(n!)-\ln(k!)-\ln((n-k)!).
 \]
 
-Do đó:
+Sau khi tính logarit, chỉ lấy hàm mũ nếu cần giá trị xác suất cuối cùng và miền số học cho phép.
+
+## 12. Cách dùng công thức Stirling trong phân tích thuật toán
+
+Khi một thuật toán có số trường hợp hoặc số phép toán chứa \(n!\), hãy thực hiện:
+
+1. Xác định chính xác biểu thức giai thừa, ví dụ \(n!\), \((n-1)!\) hoặc \(\binom nk\).
+2. Dùng công thức Stirling để thay từng giai thừa khi cần ước lượng cho \(n\) lớn.
+3. Nếu so sánh tốc độ tăng, lấy logarit để chuyển tích và lũy thừa thành tổng.
+4. Giữ các số hạng chính để xác định bậc tăng trưởng.
+5. Nếu cần ước lượng số lượng cụ thể, giữ cả thừa số \(\sqrt{2\pi n}\) và cân nhắc số hạng hiệu chỉnh.
+
+Ví dụ:
 
 \[
-b\ge\lceil\log_2(n!)\rceil.
+\ln(n!)=n\ln n-n+O(\ln n)
 \]
 
-Stirling cho:
+cho biết:
 
 \[
-\log_2(n!)
-=n\log_2 n-n\log_2 e
-+\frac12\log_2(2\pi n)+O(1/n).
+n!=\exp(n\ln n-n+O(\ln n))
+=2^{\Theta(n\log_2 n)}.
 \]
 
-Vì vậy số bit cần thiết có bậc \(n\log n\).
+Hai cách viết ở trên tương đương về lớp tăng trưởng vì đổi cơ số hàm mũ chỉ tạo một hằng số nhân trong số mũ. Khi cần so sánh chính xác hơn, hãy giữ các số hạng \(n\ln n-n\) và phần hiệu chỉnh thay vì chỉ dùng ký hiệu Theta.
 
-Một lập luận tương tự xuất hiện khi phân tích cây quyết định nhị phân: cây có độ sâu `h` có nhiều nhất \(2^h\) lá. Nếu mỗi thứ tự đầu vào khác nhau cần được phân biệt trong một mô hình sắp xếp bằng so sánh với các khóa phân biệt, số lá cần ít nhất \(n!\), dẫn đến cận dưới bậc \(n\log n\) cho số so sánh trong trường hợp xấu nhất.
+## 13. Những lỗi thường gặp
 
-Kết luận này phụ thuộc mô hình dùng phép so sánh và yêu cầu phân biệt các thứ tự. Nó không phải khẳng định rằng mọi thuật toán sắp xếp trong mọi mô hình đều chịu cùng cận dưới.
+| Lỗi | Vì sao sai | Cách khắc phục |
+|---|---|---|
+| Dùng dấu bằng thay cho \(\sim\) | Stirling là xấp xỉ tiệm cận, không phải đẳng thức | Viết \(n!\sim\sqrt{2\pi n}(n/e)^n\) |
+| Bỏ thừa số \(\sqrt{2\pi n}\) khi cần xấp xỉ chính xác | Phần căn cải thiện đáng kể độ chính xác | Giữ đầy đủ thừa số trong công thức cơ bản |
+| Quên điều kiện \(n\) lớn | Xấp xỉ không chính xác như nhau ở mọi \(n\) | Dùng giá trị chính xác khi \(n\) nhỏ |
+| Nhầm \(\log(n!)\) với \((\log n)!\) | Logarit của giai thừa khác giai thừa của logarit | Dùng ngoặc để xác định biểu thức |
+| Tính giai thừa trước rồi mới lấy log | Giá trị có thể tràn trước khi lấy log | Dùng công thức logarit Stirling trực tiếp |
+| Xem số hạng hiệu chỉnh là đẳng thức chính xác | Khai triển có phần dư | Giữ ký hiệu \(O(\cdot)\) hoặc dùng cận sai số |
+| Áp dụng công thức hệ số nhị thức tại biên mà không kiểm tra | Một số biểu thức chứa \(0^0\) hoặc không phù hợp dạng xấp xỉ | Xử lý riêng \(k=0,n\) |
+| Bỏ qua sai số dấu phẩy động | Giá trị xấp xỉ có thể mất độ chính xác khi so sánh gần nhau | Dùng log-gamma, độ chính xác cao hoặc số học chính xác khi cần |
 
-## 11. Gợi ý cài đặt bằng logarit
+## 14. Bài tập tự kiểm tra
 
-Để ước lượng logarit của giai thừa, có thể dùng dạng sau:
+**Câu 1.** Viết công thức Stirling cơ bản và giải thích ý nghĩa của ký hiệu \(\sim\).
 
-```java
-public final class StirlingEstimate {
-    static double logFactorialApprox(int n) {
-        if (n < 0) {
-            throw new IllegalArgumentException("n must be non-negative");
-        }
-        if (n == 0) {
-            return 0.0; // log(0!) = log(1) = 0
-        }
+**Câu 2.** Viết dạng logarit của công thức Stirling đến số hạng \(\frac12\ln(2\pi n)\).
 
-        double x = n;
-        return x * Math.log(x) - x
-                + 0.5 * Math.log(2.0 * Math.PI * x);
-    }
+**Câu 3.** Dùng Stirling để ước lượng \(5!\). Vì sao kết quả không nhất thiết bằng chính xác 120?
 
-    static double logFactorialRemainderUpperBound(int n) {
-        if (n < 1) {
-            throw new IllegalArgumentException("n must be positive");
-        }
-        return 1.0 / (12.0 * n);
-    }
-}
-```
+**Câu 4.** Chứng minh \(\log(n!)=\Theta(n\log n)\) từ dạng logarit Stirling.
 
-Hàm thứ nhất trả về logarit tự nhiên xấp xỉ, không trả về \(n!\). Với `n ≥ 1`, sai số toán học do bỏ phần dư nhỏ hơn giá trị mà hàm thứ hai biểu diễn trong số học thực chính xác.
+**Câu 5.** Có bao nhiêu cách sắp xếp 8 phần tử phân biệt? Viết biểu thức và cho biết thuật toán duyệt mọi cách sắp xếp có số trường hợp thuộc dạng tăng trưởng nào.
 
-Các phép tính `double` còn có sai số làm tròn riêng. Vì vậy cận toán học trên không tự động trở thành một chứng nhận khoảng số học nghiêm ngặt cho mọi kết quả máy tính. Nếu cần bảo đảm việc lấy phần nguyên, hãy dùng tính toán có kiểm soát sai số hoặc phương pháp chính xác phù hợp.
+**Câu 6.** Với \(m\) lớn, viết xấp xỉ Stirling cho \(\binom{2m}{m}\).
 
-### Chọn công cụ theo mục tiêu
+**Câu 7.** Vì sao tính \(\ln(n!)\) trực tiếp từ tổng \(\sum_{k=1}^n\ln k\) hoặc công thức Stirling có thể an toàn hơn tính \(n!\) rồi lấy logarit?
 
-| Mục tiêu | Cách tiếp cận phù hợp |
-|---|---|
-| Cần chính xác toàn bộ giá trị nguyên \(n!\) | Tính tích với số nguyên đủ lớn, chẳng hạn `BigInteger` |
-| Cần so sánh độ lớn hoặc tránh tràn | Làm việc với logarit |
-| Cần phân tích tăng trưởng | Dùng Stirling và ký hiệu tiệm cận |
-| Cần số chữ số chính xác | Dùng khoảng sai số, kiểm tra ranh giới số nguyên |
-| Cần xác suất có các giai thừa lớn | Chuyển sang logarit, đồng thời xem xét sai số và sự triệt tiêu |
+### Gợi ý đáp án
 
-Nếu tính một hiệu giữa các logarit rất lớn để thu được một kết quả nhỏ, sai số làm tròn tương đối của kết quả có thể tăng. Chuyển sang logarit tránh tràn không có nghĩa mọi vấn đề số học đều biến mất.
+1. \(n!\sim\sqrt{2\pi n}(n/e)^n\); ký hiệu này nghĩa là tỷ số giữa hai vế tiến đến 1 khi \(n\to\infty\).
+2. \(\ln(n!)\approx n\ln n-n+\frac12\ln(2\pi n)\).
+3. \(5!\approx\sqrt{10\pi}(5/e)^5\). Đây là xấp xỉ nên có sai số; giá trị chính xác vẫn là 120.
+4. Từ Stirling, \(\ln(n!)=n\ln n-n+O(\ln n)\). Số hạng chính có bậc \(n\ln n\), nên \(\ln(n!)=\Theta(n\ln n)\); đổi cơ số logarit chỉ nhân một hằng số.
+5. Có \(8!=40.320\) cách. Số trường hợp tăng theo giai thừa. Nếu xử lý mỗi hoán vị với chi phí hằng số thì phần xử lý là \(O(n!)\); nếu phải xuất đầy đủ \(n\) phần tử của từng hoán vị thì riêng chi phí đầu ra là \(\Theta(n\cdot n!)\).
+6. \(\binom{2m}{m}\approx4^m/\sqrt{\pi m}\).
+7. Vì \(n!\) có thể vượt miền biểu diễn số, còn tổng logarit hoặc công thức logarit chỉ cộng các giá trị có quy mô nhỏ hơn và tránh tạo tích khổng lồ.
 
-## 12. Những lỗi thường gặp
+## Kết luận
 
-### Áp dụng công thức trực tiếp ở n = 0
-
-Biểu thức \((n/e)^n\) và dạng logarit có vấn đề nếu thay `n = 0` mà không có quy ước bổ sung. Định lý và cận sai số trong bài được phát biểu cho \(n\ge1\). Xử lý riêng \(0!=1\).
-
-### Nhầm xấp xỉ với giá trị nguyên chính xác
-
-Công thức cơ bản không đủ để làm tròn ra đúng giai thừa ở mọi `n`. Sai số tương đối nhỏ vẫn có thể tương ứng sai số tuyệt đối rất lớn.
-
-### Bỏ hệ số căn khi kết luận Θ
-
-Hệ số \(\sqrt{2\pi}\) là hằng số, còn \(\sqrt n\) không phải hằng số. Chỉ phần thứ nhất được bỏ khỏi cận chặt mà không thay đổi lớp tăng trưởng.
-
-### Nhầm logarit tự nhiên với logarit cơ số 10
-
-Biểu thức \(n\ln n-n\) dùng logarit tự nhiên. Khi đổi sang cơ số `10`, số hạng \(-n\) phải trở thành \(-n\log_{10}e\), không giữ nguyên một cách máy móc.
-
-### Nhân nhiều xấp xỉ mà không xét sai số tích lũy
-
-Tương đương tiệm cận của từng thừa số cho phép xử lý một số lượng hữu hạn thừa số theo quy tắc thông thường. Nếu số thừa số cũng tăng theo `n`, các sai số nhỏ có thể tích lũy và cần được phân tích riêng.
-
-## 13. Bài tập tự luyện
-
-### Bài 1: đọc đúng công thức
-
-Giải thích vì sao:
-
-\[
-n!=\Theta\left(\sqrt n(n/e)^n\right)
-\]
-
-đúng, nhưng:
-
-\[
-n!=\Theta\left((n/e)^n\right)
-\]
-
-không đúng.
-
-**Gợi ý:** xét tỉ số với \((n/e)^n\).
-
-### Bài 2: chọn n theo dung sai
-
-Dùng cận \(\delta_n<1/(12n)\) để tìm một điều kiện đủ cho sai số tương đối nhỏ hơn `0,01%`.
-
-**Gợi ý:** đổi `0,01%` thành \(10^{-4}\), rồi giải bất đẳng thức đối với `n`.
-
-### Bài 3: phân biệt sai số tuyệt đối và tương đối
-
-Một ước lượng có sai số tương đối \(10^{-6}\) cho một số cỡ \(10^{100}\). Sai số tuyệt đối có thể có quy mô bao nhiêu? Vì sao không thể chỉ dựa vào sai số tương đối để làm tròn ra đúng số nguyên?
-
-### Bài 4: số bit của giai thừa
-
-Từ Stirling, viết xấp xỉ cho \(\log_2(n!)\), rồi giải thích vì sao đại lượng này có bậc \(n\log n\).
-
-### Bài 5: rút gọn biểu thức tổ hợp
-
-Dùng Stirling để tìm tương đương tiệm cận của:
-
-\[
-\frac{(2n)!}{(n!)^2}.
-\]
-
-Hãy giữ đầy đủ hệ số căn trước khi rút gọn. So sánh kết luận của bạn với một cận trên đơn giản \(4^n\).
-
-## 14. Điều cần nắm vững
-
-Stirling cho tương đương:
-
-\[
-n!\sim\sqrt{2\pi n}(n/e)^n,
-\]
-
-với sai số tương đối tiến về `0`. Dạng logarit cho phép làm việc với các giai thừa rất lớn mà không phải tạo trực tiếp giá trị của chúng.
-
-Khi áp dụng, hãy chọn rõ mục tiêu: giá trị chính xác, xấp xỉ số, số chữ số hay bậc tăng trưởng. Giữ những thừa số phụ thuộc vào `n` khi cần cận chặt, và dùng cận sai số nếu kết quả phải quyết định một phép làm tròn hoặc một ranh giới nguyên.
+Công thức Stirling xấp xỉ giai thừa bằng \(n!\sim\sqrt{2\pi n}(n/e)^n\), và dạng logarit là \(\ln(n!)=n\ln n-n+\frac12\ln(2\pi n)+o(1)\). Nó cho biết \(\log(n!)=\Theta(n\log n)\), giúp ước lượng số hoán vị, hệ số nhị thức và chi phí thuật toán có chứa giai thừa. Khi tính toán, cần phân biệt xấp xỉ với đẳng thức, dùng dạng logarit để tránh tràn số và bổ sung cận hoặc số hạng hiệu chỉnh khi cần kiểm soát sai số.

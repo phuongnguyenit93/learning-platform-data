@@ -1,526 +1,1090 @@
 # Cây đệ quy: chi phí tại nút, tại mức và toàn cây
 
-Khi một thuật toán gọi lại chính nó trên các bài toán con, thời gian chạy thường được mô tả bằng một hệ thức truy hồi. Cây đệ quy biến hệ thức đó thành một hình ảnh dễ đếm: mỗi nút đại diện cho một lời gọi, các nút con đại diện cho những lời gọi được sinh ra, còn chi phí tại nút là phần công việc thực hiện ngoài các lời gọi đệ quy.
+Cây đệ quy là một cách trực quan để giải hệ thức truy hồi. Mỗi nút biểu diễn một lời gọi thuật toán; các nút con biểu diễn những bài toán nhỏ hơn mà lời gọi đó tạo ra. Để tính thời gian chạy, ta gán chi phí cho từng nút rồi cộng chi phí của toàn bộ cây.
 
-Để giải một truy hồi bằng cây đệ quy, ta cần trả lời ba câu hỏi: có bao nhiêu nút ở mỗi mức, mỗi nút xử lý một bài toán có kích thước bao nhiêu, và mỗi nút tự thực hiện bao nhiêu công việc. Cộng chi phí của tất cả nút sẽ cho tổng thời gian chạy.
+Phương pháp này giúp trả lời ba câu hỏi khác nhau:
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, phương pháp này giúp phân tích các thuật toán chia để trị như Merge Sort, đồng thời giải thích vì sao có truy hồi tăng tuyến tính, \(n\log n\) hoặc theo lũy thừa. Cây đệ quy cũng cho thấy phần công việc nào chi phối tổng chi phí: mức gốc, các mức giữa hay các lá.
+- **Chi phí tại nút:** một lời gọi làm bao nhiêu công việc ngoài các lời gọi con?
+- **Chi phí tại mức:** tất cả lời gọi có cùng độ sâu đóng góp tổng cộng bao nhiêu công việc?
+- **Chi phí toàn cây:** cộng chi phí của mọi nút, kể cả các lời gọi cơ sở, ta được thời gian chạy bao nhiêu?
+
+Một cây có thể rất sâu nhưng ít nút ở mỗi mức; cũng có thể nông nhưng có rất nhiều nút. Tương tự, số nút không đủ để xác định thời gian nếu chi phí tại các nút khác nhau. Vì vậy, cần kết hợp hình dạng cây với hàm chi phí của từng lời gọi.
+
+Bài học thuộc môn **Computer Science Algorithm Analysis**, nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán theo quy mô đầu vào. Ta sẽ xây dựng cách tính chi phí theo nút, theo mức và toàn cây; phân tích các dạng tổng hình học; áp dụng vào tìm kiếm nhị phân, merge sort, quicksort và Fibonacci; đồng thời phân biệt tổng công việc tuần tự với thời gian đường găng trong mô hình song song.
+
+Sau bài học, bạn có thể:
+
+- Vẽ cây đệ quy từ một hệ thức truy hồi.
+- Xác định chi phí ngoài đệ quy tại một nút có kích thước \(m\).
+- Tính tổng chi phí ở mức \(k\) bằng cách cộng chi phí của mọi nút thuộc mức đó.
+- Xác định chiều cao, số lá và tổng số nút của cây trong các trường hợp phù hợp.
+- Cộng chi phí của toàn cây để suy ra thời gian chạy.
+- Nhận biết khi gốc, các mức giữa hoặc lá chi phối tổng.
+- Phân tích cây không cân bằng hoặc có kích thước bài toán con phụ thuộc dữ liệu.
+- Phân biệt tổng công việc, độ sâu ngăn xếp và thời gian thực thi song song.
 
 ## 1. Cây đệ quy biểu diễn điều gì?
 
-Xét một thuật toán có hệ thức truy hồi:
+Xét thuật toán có hệ thức truy hồi:
 
 \[
-T(n)=2T(n/2)+cn
+T(n)=2T(n/2)+\Theta(n),
 \]
 
-với \(T(1)=d\), trong đó \(c,d\) là các hằng số dương.
+với trường hợp cơ sở có chi phí hằng số.
 
-Hệ thức nói rằng để xử lý đầu vào kích thước \(n\), thuật toán:
+Một lời gọi kích thước \(n\):
 
-- Thực hiện công việc ngoài đệ quy có chi phí \(cn\).
-- Gọi đệ quy hai lần, mỗi lần xử lý bài toán kích thước \(n/2\).
+1. Thực hiện công việc ngoài đệ quy có chi phí \(\Theta(n)\).
+2. Tạo hai lời gọi con, mỗi lời gọi có kích thước \(n/2\).
+3. Chờ hai lời gọi con hoàn tất rồi trả kết quả.
 
-Ta biểu diễn lời gọi ban đầu bằng nút gốc. Hai lời gọi kích thước \(n/2\) là hai nút con. Mỗi nút con tiếp tục sinh hai nút kích thước \(n/4\), cho đến khi kích thước đạt điều kiện dừng.
+Ta biểu diễn cấu trúc này bằng cây:
 
 ~~~text
                          n
                     /         \
                   n/2         n/2
-                 /  \         /  \
-               n/4  n/4     n/4  n/4
-               ...  ...      ...  ...
+                 /   \       /   \
+               n/4   n/4   n/4   n/4
+               ...   ...   ...   ...
 ~~~
 
-Mỗi nút mang hai thông tin:
+- Gốc là lời gọi ban đầu.
+- Mỗi nút là một lời gọi xử lý một bài toán con.
+- Cạnh nối một lời gọi với lời gọi con do nó tạo ra.
+- Lá là lời gọi đạt trường hợp cơ sở.
+- Độ sâu của nút là số cạnh từ gốc đến nút đó.
 
-1. **Kích thước bài toán con** mà lời gọi đó xử lý.
-2. **Chi phí tại nút** để thực hiện công việc riêng của lời gọi, không tính thời gian của các lời gọi con.
+Nếu các lời gọi con được thực hiện tuần tự, thời gian tổng là tổng chi phí tại mọi nút. Cây mô tả tất cả lời gọi được thực hiện, kể cả các lời gọi đã hoàn tất trước khi nhánh tiếp theo bắt đầu.
 
-Tổng thời gian là tổng chi phí tại mọi nút, bao gồm cả các lá:
+Cây đệ quy vì thế là một cách viết lại truy hồi dưới dạng tổng:
 
 \[
-T(n)=\sum_{v\in\text{các nút của cây}} \text{cost}(v)
+T(n)=\sum_{v\in\mathcal{T}(n)}c(v),
 \]
 
-Cây đệ quy là một cách tổ chức phép cộng này. Nó không thay đổi thuật toán hay hệ thức truy hồi; nó giúp ta nhìn rõ cấu trúc của tổng.
+trong đó \(\mathcal{T}(n)\) là tập tất cả nút của cây và \(c(v)\) là chi phí tại nút \(v\), bao gồm cả chi phí ở lá theo quy ước đã chọn.
 
-## 2. Phân biệt chi phí tại nút, chi phí tại mức và tổng chi phí
+## 2. Chi phí tại một nút
 
-Ba đại lượng cần được tách riêng:
+Gọi \(m\) là kích thước bài toán được xử lý tại một nút. Chi phí tại nút thường là phần việc thực hiện trực tiếp ở lời gọi đó, không tính thời gian bên trong các lời gọi con.
 
-- **Chi phí tại nút:** phần việc riêng của một lời gọi, chẳng hạn chia mảng, kết hợp kết quả hoặc kiểm tra điều kiện.
-- **Chi phí tại mức:** tổng chi phí của tất cả nút nằm ở cùng độ sâu trong cây.
-- **Tổng chi phí toàn cây:** tổng chi phí tại tất cả các mức, kể cả mức lá.
-
-Nếu mức \(i\) có \(N_i\) nút và mỗi nút có chi phí \(C_i\) như nhau, thì:
+Ký hiệu:
 
 \[
-W_i=N_iC_i
+c(v)=g(m_v),
 \]
 
-Tổng thời gian là:
+trong đó \(m_v\) là kích thước bài toán tại nút \(v\), còn \(g\) là hàm chi phí ngoài đệ quy.
+
+Các công việc có thể nằm trong \(g(m)\):
+
+- Kiểm tra trường hợp cơ sở.
+- Tính vị trí chia hoặc chọn chốt.
+- Phân hoạch dữ liệu.
+- Sao chép hoặc cấp phát mảng con.
+- Trộn hoặc kết hợp kết quả.
+- Duyệt các phần tử không thuộc lời gọi con.
+- Đọc, ghi dữ liệu nếu mô hình chi phí có tính I/O.
+- Tạo và điều phối tác vụ nếu mô hình thực thi yêu cầu tính khoản này.
+
+### Ví dụ: ba kiểu chi phí nút
+
+| Công việc tại một lời gọi kích thước \(m\) | Chi phí nút điển hình |
+|---|---:|
+| So sánh một số hằng số phần tử | \(\Theta(1)\) |
+| Duyệt toàn bộ đoạn dữ liệu | \(\Theta(m)\) |
+| So sánh mọi cặp phần tử trong đoạn | \(\Theta(m^2)\) |
+
+Không nên gán chi phí \(\Theta(1)\) cho mọi nút chỉ vì mỗi lời gọi có số dòng mã gần như giống nhau. Một dòng quét mảng vẫn có chi phí phụ thuộc kích thước mảng.
+
+### Chi phí của lá
+
+Lá là lời gọi không tạo thêm lời gọi con. Nếu trường hợp cơ sở xử lý tối đa một số hằng số phần tử, chi phí mỗi lá thường là \(\Theta(1)\).
+
+Tuy nhiên, không phải trường hợp cơ sở nào cũng có chi phí hằng số. Một lời gọi cơ sở có thể xử lý một mảng nhỏ nhưng kích thước ngưỡng được xem là hằng số; khi đó chi phí vẫn là hằng số theo \(n\). Nếu ngưỡng phụ thuộc \(n\), hoặc một lá cần xử lý dữ liệu lớn, phải mô hình hóa riêng.
+
+Để tránh đếm hai lần, có thể chọn một trong hai cách:
+
+- Gán \(g(m)\) cho các nút trong và gán chi phí cơ sở cho các lá.
+- Gán chi phí tổng của từng lời gọi, kể cả lá, vào \(c(v)\).
+
+Sau đó chỉ cộng đúng một lần cho mỗi thao tác.
+
+## 3. Chi phí tại một mức
+
+Mức \(k\) gồm tất cả nút có độ sâu \(k\), với gốc ở mức \(0\).
+
+Gọi \(\mathcal{L}_k\) là tập các nút ở mức \(k\). Tổng chi phí ngoài đệ quy tại mức đó là:
 
 \[
-T(n)=\sum_{i=0}^{h}W_i
+\boxed{
+W_k=\sum_{v\in\mathcal{L}_k}g(m_v)
+}
 \]
 
-trong đó \(h\) là độ sâu của mức lá. Nếu chi phí các nút trong cùng một mức khác nhau, ta cộng chi phí riêng của từng nút thay vì nhân một giá trị đại diện.
+Công thức này dùng được cả khi các nút có kích thước khác nhau.
 
-### Một ví dụ nhỏ
+Với cây đều có \(a\) lời gọi con ở mỗi nút và kích thước mỗi bài toán con bằng \(1/b\) kích thước cha, ta có:
 
-Giả sử cây có:
+- Số nút ở mức \(k\): \(a^k\).
+- Kích thước mỗi nút ở mức \(k\): \(n/b^k\).
+- Chi phí mỗi nút ở mức \(k\): \(g(n/b^k)\).
 
-- Mức 0: 1 nút, chi phí 8.
-- Mức 1: 2 nút, mỗi nút chi phí 4.
-- Mức 2: 4 nút, mỗi nút chi phí 2.
-- Mức 3: 8 lá, mỗi lá chi phí 1.
-
-Chi phí từng mức là:
-
-| Mức | Số nút | Chi phí mỗi nút | Chi phí mức |
-|---:|---:|---:|---:|
-| 0 | 1 | 8 | 8 |
-| 1 | 2 | 4 | 8 |
-| 2 | 4 | 2 | 8 |
-| 3 | 8 | 1 | 8 |
-
-Tổng chi phí là \(8+8+8+8=32\). Nếu chỉ nhìn chi phí tại một nút, ta sẽ bỏ qua số lượng nút tăng theo từng mức.
-
-## 3. Cách dựng cây cho truy hồi chia đều
-
-Một dạng truy hồi thường gặp là:
+Do đó:
 
 \[
-T(n)=aT(n/b)+f(n)
+\boxed{
+W_k=a^k g(n/b^k).
+}
 \]
 
-với \(a\geq 1\), \(b>1\), và điều kiện dừng tại kích thước không vượt quá một hằng số.
+Đây là công thức quan trọng nhất khi phân tích cây đệ quy cân bằng.
 
-Ý nghĩa:
+### Ví dụ: hai nhánh chia đôi
 
-- Mỗi nút sinh ra \(a\) lời gọi con.
-- Mỗi lời gọi con có kích thước xấp xỉ \(n/b\).
-- \(f(n)\) là chi phí riêng tại nút kích thước \(n\), không bao gồm các lời gọi con.
-
-Nếu bỏ qua sai khác do làm tròn, ta có thể xác định các đại lượng theo mức.
-
-### Số nút ở mức \(i\)
-
-Mức gốc có một nút. Mỗi nút sinh \(a\) nút con, nên:
+Với:
 
 \[
-N_i=a^i
+T(n)=2T(n/2)+g(n),
 \]
 
-### Kích thước bài toán tại mức \(i\)
-
-Mỗi lần xuống một mức, kích thước giảm theo hệ số \(b\):
+mức \(k\) có \(2^k\) nút, mỗi nút có kích thước \(n/2^k\). Vì vậy:
 
 \[
-n_i=\frac{n}{b^i}
+W_k=2^k g(n/2^k).
 \]
 
-### Chi phí tại một nút ở mức \(i\)
-
-Chi phí riêng của một nút ở mức đó là:
+Nếu \(g(m)=m\), ta có:
 
 \[
-C_i=f\left(\frac{n}{b^i}\right)
+W_k=2^k\cdot\frac{n}{2^k}=n.
 \]
 
-### Tổng chi phí của mức \(i\)
+Tổng chi phí tại mỗi mức là tuyến tính, dù số nút tăng gấp đôi sau mỗi mức.
 
-Nhân số nút với chi phí mỗi nút:
+Nếu \(g(m)=m^2\), ta có:
 
 \[
-W_i=a^i f\left(\frac{n}{b^i}\right)
+W_k=2^k\left(\frac{n}{2^k}\right)^2
+=\frac{n^2}{2^k}.
 \]
 
-Đây là công thức trọng tâm của cây đệ quy: **chi phí mức bằng số nút ở mức nhân với chi phí tại mỗi nút**.
+Tổng chi phí mỗi mức giảm một nửa khi đi xuống sâu hơn.
 
-## 4. Chiều cao và số lá
+## 4. Chiều cao cây và số lá
 
-Cây dừng khi kích thước bài toán con giảm đến một ngưỡng hằng số \(n_0\). Ở mức \(h\), kích thước xấp xỉ:
+Chiều cao là số mức trên đường từ gốc đến lá sâu nhất. Với cây chia đều, kích thước ở mức \(h\) là:
 
 \[
-\frac{n}{b^h}\leq n_0
+\frac{n}{b^h}.
+\]
+
+Giả sử lời gọi dừng khi kích thước không vượt quá hằng số \(n_0\). Ta giải:
+
+\[
+\frac{n}{b^h}\leq n_0.
 \]
 
 Suy ra:
 
 \[
-h=\Theta(\log_b n)
+h\geq\log_b\frac{n}{n_0}.
 \]
 
-Nếu \(n=b^h\) và điều kiện dừng là kích thước 1, ta có chính xác \(h=\log_b n\) mức phân rã trước lá.
-
-Với cây đầy đủ có \(a\) con ở mỗi nút trong, số lá là:
+Vì \(n_0\) là hằng số:
 
 \[
-N_{\mathrm{leaf}}=a^h
+\boxed{h=\Theta(\log n).}
 \]
 
-Do \(h\approx\log_b n\):
+Nếu mỗi nút tạo \(a\) con và cây gần đầy đủ, số lá là:
 
 \[
-a^h=a^{\log_b n}=n^{\log_b a}
+L(n)=a^h.
 \]
 
-Nếu mỗi lá có chi phí hằng số, tổng chi phí tại các lá là:
+Thay \(h=\log_b n+O(1)\):
 
 \[
-W_{\mathrm{leaf}}=\Theta(n^{\log_b a})
+\boxed{
+L(n)=\Theta(n^{\log_b a}).
+}
 \]
 
-Số lá có thể chi phối tổng thời gian, nhưng không phải lúc nào cũng vậy. Cần so sánh chi phí ở các mức bên trong với chi phí lá.
+Kết quả này cho biết số lời gọi cơ sở, không trực tiếp cho biết tổng thời gian. Nếu chi phí ở các nút trong lớn, chúng có thể chi phối tổng; nếu chi phí mỗi nút hằng số, số nút hoặc số lá có thể là yếu tố chính.
 
-## 5. Tổng quát hóa tổng chi phí toàn cây
+### Tổng số nút
 
-Với truy hồi \(T(n)=aT(n/b)+f(n)\), nếu chiều cao là \(h\), ta có thể viết:
+Với cây đầy đủ có \(a\) con mỗi nút và \(h\) mức trong:
 
 \[
-T(n)=\sum_{i=0}^{h-1}a^i f(n/b^i)+\Theta(a^h)
+N_{\mathrm{internal}}
+=
+1+a+a^2+\cdots+a^{h-1}.
 \]
 
-Số hạng cuối là tổng chi phí lá khi mỗi lá có chi phí hằng số. Nếu điều kiện cơ sở có chi phí khác hằng số hoặc kích thước lá thay đổi, cần thay số hạng này bằng tổng chi phí lá thực tế.
-
-Công thức cho thấy ba phần:
-
-1. Mức gốc có một nút và chi phí \(f(n)\).
-2. Các mức giữa có số nút tăng theo \(a^i\), trong khi kích thước mỗi bài toán con giảm theo \(b^i\).
-3. Mức lá có khoảng \(n^{\log_b a}\) nút.
-
-Không nên chỉ tính chi phí của nút gốc hoặc chỉ đếm số lá. Tổng thời gian phụ thuộc vào tất cả các mức.
-
-## 6. Ví dụ 1: \(T(n)=2T(n/2)+\Theta(n)\)
-
-Đây là dạng truy hồi của Merge Sort. Ở mỗi lời gọi:
-
-- Thuật toán chia đầu vào thành hai nửa.
-- Giải quyết hai bài toán con.
-- Trộn hai kết quả đã sắp xếp trong thời gian tuyến tính theo kích thước bài toán hiện tại.
-
-Ta có \(a=2\), \(b=2\), \(f(n)=\Theta(n)\).
-
-Ở mức \(i\):
-
-- Số nút: \(2^i\).
-- Kích thước mỗi bài toán: \(n/2^i\).
-- Chi phí mỗi nút: \(\Theta(n/2^i)\).
-
-Vì vậy, chi phí mức là:
+Nếu \(a>1\), đây là tổng hình học:
 
 \[
-W_i=2^i\cdot\Theta(n/2^i)=\Theta(n)
+N_{\mathrm{internal}}=\Theta(a^h).
 \]
 
-Mỗi mức có tổng chi phí tuyến tính theo \(n\), dù số nút tăng và chi phí mỗi nút giảm.
+Cộng thêm lá, tổng số nút vẫn có bậc \(\Theta(a^h)\). Nếu \(a=1\), cây là một đường và tổng số nút là \(\Theta(h)\).
 
-Chiều cao cây:
+Cần phân biệt:
+
+- Chiều cao: số lời gọi lồng nhau sâu nhất.
+- Số lá: số lời gọi cơ sở.
+- Tổng số nút: số lời gọi được thực hiện.
+- Tổng chi phí: tổng chi phí tại mọi nút.
+
+Các đại lượng này chỉ cùng bậc trong một số cấu trúc đặc biệt.
+
+## 5. Chi phí toàn cây
+
+Nếu các lời gọi con chạy tuần tự, tổng thời gian được tính bằng tổng chi phí của tất cả nút trong cây:
 
 \[
-h=\log_2 n
+\boxed{
+T(n)=
+\sum_{k=0}^{h-1}W_k
++
+W_{\mathrm{leaves}}
+}
 \]
 
-Có \(\Theta(\log n)\) mức phân rã, mỗi mức tốn \(\Theta(n)\). Các lá có tổng chi phí \(\Theta(n)\), nên:
+Trong đó:
+
+- \(W_k\) là tổng chi phí nút trong ở mức \(k\).
+- \(W_{\mathrm{leaves}}\) là tổng chi phí của các lời gọi cơ sở.
+
+Với cây chia đều và chi phí lá \(\Theta(1)\):
 
 \[
-T(n)=\Theta(n\log n)
+T(n)
+=
+\sum_{k=0}^{h-1}
+a^k g(n/b^k)
++
+\Theta(a^h).
 \]
 
-### Bảng chi phí theo mức
+Cách tính thực tế:
 
-| Mức \(i\) | Số nút | Kích thước mỗi nút | Chi phí mỗi nút | Tổng chi phí mức |
-|---:|---:|---:|---:|---:|
-| 0 | 1 | \(n\) | \(\Theta(n)\) | \(\Theta(n)\) |
-| 1 | 2 | \(n/2\) | \(\Theta(n/2)\) | \(\Theta(n)\) |
-| 2 | 4 | \(n/4\) | \(\Theta(n/4)\) | \(\Theta(n)\) |
-| \(i\) | \(2^i\) | \(n/2^i\) | \(\Theta(n/2^i)\) | \(\Theta(n)\) |
-| \(\log_2 n\) | \(n\) | 1 | \(\Theta(1)\) | \(\Theta(n)\) |
+1. Xác định số nút ở từng mức.
+2. Xác định kích thước mỗi nút.
+3. Tính chi phí một nút.
+4. Nhân hoặc cộng để có chi phí cả mức.
+5. Cộng các mức và chi phí lá.
+6. Rút gọn tổng bằng công thức số học, hình học hoặc so sánh số hạng chi phối.
 
-### Mã giả thể hiện cấu trúc
+### Ba nơi có thể chi phối tổng
 
-~~~python
-def merge_sort(values):
-    if len(values) <= 1:
-        return values
+- **Gốc hoặc các mức trên:** chi phí tại một nút lớn và giảm nhanh khi chia nhỏ.
+- **Các mức giữa:** nhiều mức có tổng chi phí gần bằng nhau.
+- **Các mức dưới và lá:** số lượng nút tăng nhanh, khiến tổng chi phí ở gần đáy lớn nhất.
 
-    middle = len(values) // 2
-    left = merge_sort(values[:middle])
-    right = merge_sort(values[middle:])
+Không thể chọn nơi chi phối chỉ bằng cách nhìn số nút. Phải tính \(W_k\).
 
-    return merge(left, right)
+## 6. Ba mẫu tổng chi phí thường gặp
+
+Xét truy hồi chia đều:
+
+\[
+T(n)=aT(n/b)+\Theta(n^d),
+\]
+
+với \(a\geq1\), \(b>1\), \(d\geq0\) là các hằng số.
+
+Ở mức \(k\), số nút là \(a^k\), kích thước mỗi nút là \(n/b^k\), và chi phí một nút là \(\Theta((n/b^k)^d)\). Do đó:
+
+\[
+\begin{aligned}
+W_k
+&=a^k\Theta((n/b^k)^d)\\
+&=\Theta\left(n^d\left(\frac{a}{b^d}\right)^k\right).
+\end{aligned}
+\]
+
+Đặt:
+
+\[
+r=\frac{a}{b^d}.
+\]
+
+Tổng thời gian phụ thuộc vào việc \(r\) nhỏ hơn, bằng hay lớn hơn \(1\).
+
+### 6.1. Tổng giảm dần: gốc chi phối
+
+Nếu \(r<1\), chi phí mức giảm theo cấp số nhân:
+
+\[
+W_k=\Theta(n^d r^k).
+\]
+
+Tổng các mức:
+
+\[
+\sum_{k=0}^{h-1}W_k
+=
+\Theta(n^d)\sum_{k=0}^{h-1}r^k
+=
+\Theta(n^d),
+\]
+
+vì tổng hình học với \(0<r<1\) bị chặn bởi hằng số.
+
+Trong trường hợp này, chi phí ở gốc và một số mức đầu chi phối tổng. Chi phí lá có bậc \(n^{\log_b a}\), nhỏ hơn \(n^d\) do \(a<b^d\).
+
+Ví dụ:
+
+\[
+T(n)=2T(n/2)+\Theta(n^2).
+\]
+
+Ở mức \(k\):
+
+\[
+W_k
+=
+2^k\Theta((n/2^k)^2)
+=
+\Theta(n^2/2^k).
+\]
+
+Vì thế:
+
+\[
+T(n)
+=
+\Theta\left(
+n^2+\frac{n^2}{2}+\frac{n^2}{4}+\cdots
+\right)
+=
+\boxed{\Theta(n^2)}.
+\]
+
+### 6.2. Tổng không đổi theo mức: mọi mức cùng đóng góp
+
+Nếu \(r=1\), ta có:
+
+\[
+W_k=\Theta(n^d)
+\]
+
+ở mọi mức. Cây có \(\Theta(\log n)\) mức, nên:
+
+\[
+\boxed{T(n)=\Theta(n^d\log n).}
+\]
+
+Ví dụ:
+
+\[
+T(n)=2T(n/2)+\Theta(n).
+\]
+
+Ở mức \(k\):
+
+\[
+W_k
+=
+2^k\Theta(n/2^k)
+=
+\Theta(n).
+\]
+
+Có \(\Theta(\log n)\) mức trong, và tổng chi phí lá là \(\Theta(n)\). Vì vậy:
+
+\[
+T(n)=\Theta(n\log n).
+\]
+
+### 6.3. Tổng tăng dần: các mức dưới chi phối
+
+Nếu \(r>1\), chi phí mức tăng theo cấp số nhân:
+
+\[
+W_k=\Theta(n^d r^k).
+\]
+
+Các mức gần lá chi phối tổng. Với \(h=\log_b n+O(1)\), chi phí mức cuối có bậc:
+
+\[
+n^d r^h
+=
+\Theta(n^{\log_b a}).
+\]
+
+Do đó:
+
+\[
+\boxed{T(n)=\Theta(n^{\log_b a}).}
+\]
+
+Ví dụ:
+
+\[
+T(n)=4T(n/2)+\Theta(n).
+\]
+
+Ở mức \(k\):
+
+\[
+W_k
+=
+4^k\Theta(n/2^k)
+=
+\Theta(n2^k).
+\]
+
+Chi phí tăng gấp đôi qua mỗi mức. Vì có khoảng \(\log_2 n\) mức, mức cuối có chi phí bậc:
+
+\[
+n\cdot 2^{\log_2 n}=n^2.
+\]
+
+Tổng là một cấp số nhân tăng, nên:
+
+\[
+T(n)=\Theta(n^2).
+\]
+
+### Bảng tóm tắt
+
+| Tỷ lệ \(r=a/b^d\) | Chi phí mỗi mức | Phần chi phối | Tổng thời gian |
+|---|---|---|---|
+| \(r<1\) | Giảm dần | Gốc và các mức trên | \(\Theta(n^d)\) |
+| \(r=1\) | Cùng bậc | Tất cả các mức | \(\Theta(n^d\log n)\) |
+| \(r>1\) | Tăng dần | Các mức dưới và lá | \(\Theta(n^{\log_b a})\) |
+
+Bảng này áp dụng cho truy hồi chia đều với chi phí ngoài đệ quy dạng \(\Theta(n^d)\) và trường hợp cơ sở hằng số. Với chi phí dạng \(n^d\log^q n\), kích thước con không đều hoặc số nhánh thay đổi, cần tính tổng mức cụ thể thay vì áp dụng bảng trực tiếp.
+
+## 7. Ví dụ: tìm kiếm nhị phân
+
+Tìm kiếm nhị phân trên mảng đã sắp xếp chỉ tiếp tục trên một nửa đoạn còn khả năng chứa giá trị cần tìm.
+
+~~~text
+function binary_search(A, left, right, target):
+    if left > right:
+        return NOT_FOUND
+
+    mid = floor((left + right) / 2)
+
+    if A[mid] == target:
+        return mid
+    if target < A[mid]:
+        return binary_search(A, left, mid - 1, target)
+    return binary_search(A, mid + 1, right, target)
 ~~~
 
-Phép chia và trộn tại mỗi nút có chi phí tuyến tính theo kích thước mảng của nút đó. Cây có nhiều mức, và tổng công việc ở mỗi mức có cùng bậc \(\Theta(n)\).
-
-Đoạn mã dùng phép cắt danh sách để minh họa cấu trúc đệ quy; trong Python, thao tác cắt tạo danh sách mới và có chi phí tỷ lệ với số phần tử được sao chép. Chi phí này vẫn nằm trong phần công việc tuyến tính tại mỗi nút. Hàm **merge** được xem là thao tác phụ trợ trộn hai danh sách trong thời gian tuyến tính theo tổng độ dài.
-
-## 7. Ví dụ 2: \(T(n)=2T(n/2)+\Theta(1)\)
-
-Lần này mỗi nút chỉ thực hiện một lượng công việc hằng số ngoài hai lời gọi con.
-
-Ở mức \(i\):
-
-- Có \(2^i\) nút.
-- Mỗi nút tốn \(\Theta(1)\).
-- Tổng chi phí mức là \(\Theta(2^i)\).
-
-Chi phí mức tăng dần:
+Một lời gọi tạo tối đa một lời gọi con có kích thước bằng một nửa. Chi phí tại mỗi nút gồm tính mid và một số phép so sánh:
 
 \[
-1,2,4,8,\ldots,2^h
+g(m)=\Theta(1).
 \]
 
-Với \(h=\log_2 n\), số nút lá là \(2^h=n\). Tổng chi phí là cấp số nhân:
+Cây là một đường, không phải cây nhị phân đầy đủ, vì mỗi lần thực thi chỉ chọn một nhánh. Ở mức \(k\), có tối đa một nút và chi phí là \(\Theta(1)\).
+
+Chiều cao là:
 
 \[
-T(n)=\Theta(1+2+4+\cdots+n)
+h=\Theta(\log n).
 \]
+
+Tổng chi phí:
 
 \[
-T(n)=\Theta(n)
+T(n)=
+\underbrace{\Theta(1)+\Theta(1)+\cdots+\Theta(1)}_{\Theta(\log n)\text{ mức}}
+=
+\boxed{\Theta(\log n)}.
 \]
 
-Ở truy hồi này, các mức gần lá tốn nhiều chi phí hơn mức gốc. Số lá và tổng chi phí các mức cuối chi phối kết quả.
+Trường hợp tìm thấy ngay có thể chỉ đi qua một nút, nhưng trường hợp xấu nhất có \(\Theta(\log n)\) mức. Cây đệ quy mô tả đường thực thi; nó không tạo cả hai nhánh cùng lúc.
 
-## 8. Ví dụ 3: \(T(n)=T(n/2)+\Theta(1)\)
+## 8. Ví dụ: merge sort
 
-Mỗi nút chỉ sinh một lời gọi con, nên cây thực chất là một đường đi.
+Merge sort chia mảng thành hai nửa, sắp xếp từng nửa rồi trộn hai kết quả.
 
-Ở mọi mức:
+~~~text
+function merge_sort(A):
+    if size(A) <= 1:
+        return A
 
-- Có đúng một nút.
-- Chi phí tại nút là \(\Theta(1)\).
-- Kích thước bài toán giảm một nửa.
+    split A into left and right
+    sorted_left = merge_sort(left)
+    sorted_right = merge_sort(right)
 
-Chiều cao là \(\Theta(\log n)\), vì vậy:
+    return merge(sorted_left, sorted_right)
+~~~
+
+Mỗi nút trong tạo hai nút con kích thước gần \(m/2\). Chi phí ngoài đệ quy gồm chia đoạn và trộn. Trộn phải xét toàn bộ \(m\) phần tử:
 
 \[
-T(n)=\underbrace{\Theta(1)+\Theta(1)+\cdots+\Theta(1)}_{\Theta(\log n)\text{ mức}}
+g(m)=\Theta(m).
 \]
 
-Suy ra:
+Ở mức \(k\):
 
-\[
-T(n)=\Theta(\log n)
-\]
-
-Ví dụ điển hình là tìm kiếm nhị phân: mỗi bước loại bỏ một nửa vùng tìm kiếm và chỉ thực hiện một số phép so sánh hằng số.
-
-## 9. Ví dụ 4: \(T(n)=3T(n/2)+\Theta(n)\)
-
-Mỗi nút sinh ba bài toán con, mỗi bài toán có kích thước một nửa. Ở mức \(i\):
-
-- Số nút: \(3^i\).
-- Kích thước mỗi nút: \(n/2^i\).
-- Chi phí mỗi nút: \(\Theta(n/2^i)\).
+- Có \(2^k\) nút.
+- Mỗi nút có kích thước gần \(n/2^k\).
+- Chi phí mỗi nút là \(\Theta(n/2^k)\).
 
 Tổng chi phí mức:
 
 \[
-W_i=3^i\cdot\Theta(n/2^i)
-=\Theta\left(n(3/2)^i\right)
+W_k
+=
+2^k\Theta(n/2^k)
+=
+\Theta(n).
 \]
 
-Tỉ số giữa chi phí mức kế tiếp và mức hiện tại là \(3/2\), lớn hơn 1. Do đó chi phí tăng dần theo độ sâu và các mức gần lá chi phối.
+Chiều cao cây là \(\Theta(\log n)\). Chi phí lá là \(\Theta(n)\), vì có khoảng \(n\) lá với chi phí hằng số.
 
-Chiều cao là \(\log_2 n\). Ở mức cuối, số nút có bậc:
+Vì vậy:
 
 \[
-3^{\log_2 n}=n^{\log_2 3}
+T(n)
+=
+\Theta(n)\cdot\Theta(\log n)+\Theta(n)
+=
+\boxed{\Theta(n\log n)}.
 \]
 
-Tổng chi phí các mức là một cấp số nhân tăng, cùng bậc với số hạng cuối. Vì vậy:
+### Cây minh họa với \(n=8\)
+
+~~~text
+                         8
+                  /             \
+                 4               4
+               /   \           /   \
+              2     2         2     2
+             / \   / \       / \   / \
+            1   1 1   1     1   1 1   1
+~~~
+
+Nếu chi phí trộn tại một nút kích thước \(m\) tỷ lệ với \(m\), thì:
+
+| Mức | Số nút | Kích thước mỗi nút | Tổng chi phí mức |
+|---:|---:|---:|---:|
+| 0 | 1 | 8 | \(\Theta(8)\) |
+| 1 | 2 | 4 | \(\Theta(8)\) |
+| 2 | 4 | 2 | \(\Theta(8)\) |
+| 3 | 8 | 1 | \(\Theta(8)\) nếu tính lá hằng số |
+
+Ví dụ nhỏ cho thấy số nút tăng nhưng kích thước mỗi nút giảm tương ứng. Tổng chi phí mỗi mức vẫn cùng bậc.
+
+## 9. Ví dụ: chi phí nút hằng số nhưng tổng cây tuyến tính
+
+Xét:
 
 \[
-T(n)=\Theta(n^{\log_2 3})
+T(n)=2T(n/2)+\Theta(1).
 \]
 
-Ví dụ này cho thấy nếu mỗi nút sinh nhiều bài toán con hơn mức giảm kích thước có thể bù lại, tổng công việc sẽ tập trung ở gần lá.
-
-## 10. Ví dụ 5: \(T(n)=2T(n/2)+\Theta(n^2)\)
-
-Ở mức \(i\):
-
-- Số nút: \(2^i\).
-- Kích thước mỗi bài toán: \(n/2^i\).
-- Chi phí mỗi nút: \(\Theta((n/2^i)^2)\).
-
-Chi phí toàn mức:
+Mỗi nút trong làm một lượng công việc hằng số. Ở mức \(k\), có \(2^k\) nút, nên:
 
 \[
-W_i=2^i\cdot\Theta(n^2/4^i)
-=\Theta(n^2/2^i)
+W_k=\Theta(2^k).
 \]
 
-Các mức có chi phí:
+Cây dừng sau \(h=\Theta(\log n)\) mức. Số lá là:
 
 \[
-\Theta(n^2),\quad
-\Theta(n^2/2),\quad
-\Theta(n^2/4),\quad\ldots
+2^h=\Theta(n).
 \]
 
-Đây là cấp số nhân giảm. Mức gốc có chi phí lớn nhất; tổng tất cả mức bị chặn bởi một hằng số nhân với \(n^2\):
+Tổng số nút là:
 
 \[
-T(n)=\Theta(n^2)
+1+2+4+\cdots+\Theta(n)=\Theta(n).
 \]
 
-Trong trường hợp này, các lá có tổng chi phí \(\Theta(n)\), nhỏ hơn chi phí ở mức gốc.
-
-## 11. Nhận diện mức chi phối qua tỉ số chi phí
-
-Với truy hồi:
+Vì mỗi nút có chi phí hằng số:
 
 \[
-T(n)=aT(n/b)+\Theta(n^d)
+\boxed{T(n)=\Theta(n)}.
 \]
 
-chi phí mức \(i\) có dạng:
+Đây là ví dụ cho thấy một lời gọi có chi phí nhỏ vẫn có thể tạo ra tổng công việc lớn vì số lượng lời gọi tăng theo từng mức.
+
+## 10. Ví dụ: chi phí mỗi mức tăng và lá chi phối
+
+Xét:
 
 \[
-W_i=\Theta\left(a^i(n/b^i)^d\right)
-=\Theta\left(n^d(a/b^d)^i\right)
+T(n)=3T(n/2)+\Theta(n).
 \]
 
-Do đó, tỉ số giữa chi phí hai mức liên tiếp xấp xỉ:
+Ở mức \(k\):
+
+- Số nút: \(3^k\).
+- Kích thước mỗi nút: \(n/2^k\).
+- Chi phí mỗi nút: \(\Theta(n/2^k)\).
+
+Do đó:
 
 \[
-r=\frac{a}{b^d}
+W_k
+=
+3^k\Theta(n/2^k)
+=
+\Theta(n(3/2)^k).
 \]
 
-Có ba trường hợp:
+Tổng chi phí mức tăng theo tỷ lệ \(3/2\). Các mức cuối chi phối tổng.
 
-| Điều kiện | Hành vi chi phí mức | Kết quả tổng |
-|---|---|---|
-| \(a/b^d<1\) | Giảm theo độ sâu, mức gốc chi phối | \(\Theta(n^d)\) |
-| \(a/b^d=1\) | Mỗi mức có cùng bậc chi phí | \(\Theta(n^d\log n)\) |
-| \(a/b^d>1\) | Tăng theo độ sâu, mức lá chi phối | \(\Theta(n^{\log_b a})\) |
-
-Bảng này áp dụng cho dạng chia đều với \(a,b,d\) cố định, chi phí lá hằng số và chi phí ngoài đệ quy có bậc \(\Theta(n^d)\). Đây là trực giác của định lý Master trong trường hợp đa thức đơn giản; các truy hồi có hàm \(f(n)\) phức tạp hơn cần kiểm tra điều kiện của định lý hoặc cộng tổng cây trực tiếp.
-
-## 12. Truy hồi có hai nhánh kích thước khác nhau
-
-Không phải mọi thuật toán đều chia đầu vào thành các phần bằng nhau. Ví dụ:
+Chiều cao:
 
 \[
-T(n)=T(n/3)+T(2n/3)+\Theta(n)
+h=\Theta(\log_2 n).
 \]
 
-Mỗi nút sinh hai nút con có kích thước lần lượt khoảng \(n/3\) và \(2n/3\). Cây không cân bằng hoàn toàn, nhưng tổng kích thước bài toán con ở một mức trước khi dừng vẫn được kiểm soát bởi kích thước ở mức trước.
-
-Vì chi phí tại một nút tỷ lệ với kích thước bài toán của nút đó, tổng chi phí của một mức không vượt quá \(O(n)\). Chiều cao lớn nhất là \(\Theta(\log n)\), vì nhánh dài nhất giảm kích thước theo hệ số \(2/3\) ở mỗi bước. Do đó tổng chi phí có cận trên \(O(n\log n)\).
-
-Để có cận dưới, xét các mức trước khi ngay cả nhánh ngắn nhất có thể chạm ngưỡng dừng. Trong khoảng \(\Theta(\log n)\) mức đầu, tổng kích thước các bài toán đang hoạt động vẫn là \(\Theta(n)\), vì mỗi phép chia bảo toàn tổng kích thước hai phần con. Mỗi mức như vậy tốn \(\Theta(n)\). Suy ra:
+Ở mức cuối, tổng chi phí có bậc:
 
 \[
-T(n)=\Theta(n\log n)
+n(3/2)^{\log_2 n}
+=
+n\cdot n^{\log_2(3/2)}
+=
+n^{\log_2 3}.
 \]
 
-Ví dụ này minh họa rằng cây không cần cân bằng hoàn hảo để có thể phân tích theo tổng chi phí mỗi mức. Tuy nhiên, với các nhánh không đều, cần kiểm tra chiều cao và tổng kích thước bài toán đang hoạt động thay vì áp dụng máy móc công thức \(a^i\).
-
-## 13. Cây đệ quy và bộ nhớ ngăn xếp là hai cách đếm khác nhau
-
-Cây đệ quy thường được dùng để cộng **thời gian của mọi lời gọi**. Nhưng không gian ngăn xếp của lời gọi đệ quy phụ thuộc vào số khung lời gọi còn hoạt động đồng thời.
-
-Nếu các lời gọi con chạy tuần tự, khi một lời gọi con hoàn tất, khung của nó được tháo khỏi ngăn xếp trước khi lời gọi con tiếp theo hoàn tất. Vì vậy, số khung đồng thời thường tỷ lệ với độ sâu lớn nhất của một đường đi trong cây, không phải tổng số nút.
-
-Ví dụ với Merge Sort:
-
-- Cây có \(\Theta(n)\) lá và tổng số nút là \(\Theta(n)\).
-- Độ sâu cây là \(\Theta(\log n)\).
-- Ngăn xếp lời gọi khi xử lý tuần tự cần \(\Theta(\log n)\) khung.
-- Mảng tạm dùng để trộn có thể cần \(\Theta(n)\) bộ nhớ phụ.
-
-Vì vậy, không được kết luận bộ nhớ ngăn xếp là \(\Theta(n)\) chỉ vì cây có \(\Theta(n)\) nút. Cần phân biệt thời gian toàn cây, độ sâu đệ quy và bộ nhớ dữ liệu tạm.
-
-Trong thuật toán song song, nhiều nhánh có thể hoạt động đồng thời. Khi đó, lượng bộ nhớ đang sống có thể lớn hơn trường hợp chạy tuần tự vì các khung gọi và dữ liệu tạm ở nhiều nhánh cùng tồn tại.
-
-## 14. Cây đệ quy khi có bài toán con trùng lặp
-
-Cây lời gọi có thể chứa nhiều nút biểu diễn cùng một bài toán con. Fibonacci đệ quy là ví dụ quen thuộc:
+Suy ra:
 
 \[
-F(n)=F(n-1)+F(n-2)
+\boxed{T(n)=\Theta(n^{\log_2 3}).}
 \]
 
-Nếu triển khai trực tiếp mà không ghi nhớ kết quả, nhiều lời gọi sẽ tính lại cùng một giá trị. Cây lời gọi khi đó phản ánh đúng số lần thực thi, bao gồm cả công việc lặp lại.
+Ta cũng có thể thấy số lá là \(3^h=\Theta(n^{\log_2 3})\), cùng bậc với tổng chi phí vì chi phí lá hằng số và các mức trong tạo thành tổng hình học tăng.
 
-Nếu dùng memoization hoặc quy hoạch động, mỗi trạng thái chỉ cần tính một lần. Cấu trúc tính toán khi đó gần với một đồ thị phụ thuộc (DAG) hơn là cây lời gọi đầy đủ. Tổng chi phí được tính theo số trạng thái khác nhau và số cạnh phụ thuộc, không còn theo số nút của cây đệ quy nguyên thủy.
+## 11. Ví dụ: chi phí nút dạng \(m\log m\)
 
-Đây là lý do cần xác định rõ cây đang mô tả:
+Không phải chi phí ngoài đệ quy lúc nào cũng là một lũy thừa đơn giản.
 
-- Cây lời gọi của chương trình đệ quy thực thi trực tiếp.
-- Cây phân rã các bài toán con theo một hệ thức truy hồi.
-- Hay đồ thị trạng thái sau khi đã loại bỏ việc tính lặp bằng ghi nhớ.
+Xét:
 
-Ba cấu trúc này có thể cho số lượng nút và chi phí rất khác nhau.
+\[
+T(n)=2T(n/2)+\Theta(n\log n).
+\]
 
-## 15. Quy trình giải truy hồi bằng cây đệ quy
+Ở mức \(k\), có \(2^k\) nút kích thước \(n/2^k\). Chi phí một nút là:
 
-Khi gặp một truy hồi, hãy thực hiện lần lượt:
+\[
+\Theta\left(
+\frac{n}{2^k}\log\frac{n}{2^k}
+\right).
+\]
 
-1. **Xác định chi phí tại nút:** tách phần công việc riêng \(f(n)\) khỏi thời gian của các lời gọi con.
-2. **Dựng vài mức đầu:** viết kích thước bài toán con và số nút để nhận ra quy luật.
-3. **Tìm số nút ở mức \(i\):** xác định cây phân nhánh đều hay không đều.
-4. **Tìm kích thước tại mức \(i\):** xác định mỗi bài toán con giảm nhanh như thế nào.
-5. **Tính chi phí tại mức:** cộng chi phí của tất cả nút ở cùng độ sâu.
-6. **Tìm chiều cao:** giải điều kiện kích thước bài toán đạt ngưỡng dừng.
-7. **Đếm chi phí lá:** xác định số lá và chi phí tại mỗi lá.
-8. **Cộng các mức:** nhận diện tổng hằng, tuyến tính, cấp số nhân hoặc dạng khác.
-9. **Kiểm tra cận:** bảo đảm kết quả phù hợp với điều kiện cơ sở, cách làm tròn và giả định của truy hồi.
+Tổng chi phí mức:
 
-Một lời giải rõ ràng nên thể hiện đủ số nút, chi phí mỗi nút, chi phí mức, chiều cao và tổng cuối cùng. Chỉ ghi kết quả mà không chỉ ra cách cộng các mức sẽ khó kiểm tra và dễ bỏ sót chi phí lá.
+\[
+\begin{aligned}
+W_k
+&=
+2^k\Theta\left(
+\frac{n}{2^k}\log\frac{n}{2^k}
+\right)\\
+&=
+\Theta\left(n(\log n-k)\right)
+\end{aligned}
+\]
 
-## 16. Những nhầm lẫn thường gặp
+với \(k\) từ \(0\) đến khoảng \(\log_2 n\).
 
-- **Đồng nhất chi phí tại nút với chi phí tại mức:** một nút có thể rẻ nhưng một mức có rất nhiều nút.
-- **Quên nhân với số nút:** chi phí mức phải cộng tất cả nút ở mức đó.
-- **Coi mọi mức đều có cùng chi phí:** điều này chỉ đúng trong một số truy hồi như Merge Sort; các truy hồi khác có thể tăng hoặc giảm theo mức.
-- **Bỏ qua chi phí lá:** số lượng lá có thể chi phối tổng thời gian.
-- **Nhầm chiều cao cây với tổng số nút:** cây có thể rất rộng nhưng chỉ sâu logarit.
-- **Kết luận bộ nhớ ngăn xếp từ tổng số nút:** với lời gọi tuần tự, stack thường phụ thuộc độ sâu lớn nhất.
-- **Dùng công thức cây cân bằng cho cây không đều:** cần phân tích kích thước và số nút ở từng mức.
-- **Bỏ qua bài toán con trùng lặp:** memoization có thể biến cây lời gọi thành đồ thị trạng thái nhỏ hơn.
-- **Cộng số mức không chính xác:** nếu mỗi mức có chi phí \(\Theta(n)\) và có \(\Theta(\log n)\) mức, tổng là \(\Theta(n\log n)\), không phải \(\Theta(n)\).
-- **Quên điều kiện cơ sở:** kích thước lá và chi phí tại lá là một phần của tổng thời gian.
+Cộng các mức:
 
-## 17. Tự kiểm tra
+\[
+\begin{aligned}
+\sum_{k=0}^{h-1}W_k
+&=
+\Theta\left(
+n\sum_{k=0}^{h-1}(\log n-k)
+\right)\\
+&=
+\Theta(n(\log n)^2).
+\end{aligned}
+\]
 
-**Câu 1.** Với \(T(n)=2T(n/2)+\Theta(n)\), số nút ở mức \(i\) là bao nhiêu?
+Chi phí lá chỉ \(\Theta(n)\), nhỏ hơn tổng chi phí các mức trong. Vì vậy:
 
-Đáp án: \(2^i\) nút.
+\[
+\boxed{T(n)=\Theta(n(\log n)^2).}
+\]
 
-**Câu 2.** Với cùng truy hồi, kích thước mỗi bài toán tại mức \(i\) là bao nhiêu?
+Ví dụ này cho thấy phải thay đúng kích thước của nút vào hàm \(g\). Không thể lấy \(g(n)\) ở gốc rồi nhân với số mức.
 
-Đáp án: xấp xỉ \(n/2^i\).
+## 12. Cây không cân bằng và kích thước bài toán con khác nhau
 
-**Câu 3.** Vì sao tổng chi phí ở mỗi mức của Merge Sort là \(\Theta(n)\)?
+Khi các nút con không có cùng kích thước, công thức \(a^k g(n/b^k)\) không còn áp dụng trực tiếp.
 
-Đáp án: có \(2^i\) nút, mỗi nút tốn \(\Theta(n/2^i)\), nên tích là \(\Theta(n)\).
+Ta vẫn dùng định nghĩa tổng quát:
 
-**Câu 4.** Cây của \(T(n)=T(n/2)+\Theta(1)\) có bao nhiêu nút ở mỗi mức và chiều cao bao nhiêu?
+\[
+\boxed{
+W_k=\sum_{v\in\mathcal{L}_k}g(m_v)
+}
+\]
 
-Đáp án: một nút ở mỗi mức và chiều cao \(\Theta(\log n)\), nên tổng thời gian \(\Theta(\log n)\).
+với \(m_v\) là kích thước riêng của từng nút ở mức \(k\).
 
-**Câu 5.** Với \(T(n)=2T(n/2)+\Theta(1)\), mức nào chi phối tổng chi phí?
+### Ví dụ: chia thành \(n/3\) và \(2n/3\)
 
-Đáp án: các mức gần lá, vì chi phí mức tăng theo cấp số nhân \(2^i\).
+Xét truy hồi:
 
-**Câu 6.** Cây lời gọi Merge Sort có \(\Theta(n)\) nút. Vì sao ngăn xếp lời gọi tuần tự chỉ cần \(\Theta(\log n)\) khung?
+\[
+T(n)=T(n/3)+T(2n/3)+\Theta(n).
+\]
 
-Đáp án: các lời gọi con được xử lý tuần tự; số khung cùng hoạt động chỉ theo độ sâu lớn nhất, không phải tổng số nút.
+Ở một mức, các đoạn con tạo thành một phân hoạch của dữ liệu ban đầu. Tổng kích thước các đoạn còn hoạt động xấp xỉ \(n\), nên nếu chi phí tại mỗi nút tỷ lệ với kích thước đoạn, tổng chi phí mức là \(\Theta(n)\).
 
-**Câu 7.** Vì sao memoization làm thay đổi cấu trúc cây lời gọi Fibonacci?
+Vì cả hai tỷ lệ \(1/3\) và \(2/3\) đều là hằng số nhỏ hơn \(1\), đường sâu nhất và đường ngắn nhất đều có bậc \(\Theta(\log n)\). Do đó có \(\Theta(\log n)\) mức với tổng chi phí tuyến tính mỗi mức:
 
-Đáp án: kết quả của mỗi trạng thái được lưu và tái sử dụng, nên mỗi trạng thái chỉ tính một lần. Cấu trúc tính toán trở thành đồ thị phụ thuộc của các trạng thái khác nhau thay vì cây lời gọi có nhiều nhánh lặp.
+\[
+T(n)=\Theta(n\log n).
+\]
 
-## 18. Kết nối cây đệ quy với mục tiêu phân tích thuật toán
+Điểm quan trọng là các nút ở cùng mức không có cùng kích thước. Ta cộng kích thước thực của chúng, thay vì giả định mỗi nút có kích thước \(n/2^k\).
 
-Cây đệ quy biến một hệ thức truy hồi thành phép cộng có cấu trúc. Chi phí tại nút cho biết một lời gọi tự làm bao nhiêu việc; số nút và kích thước bài toán tại mỗi mức quyết định chi phí mức; chiều cao và chi phí lá hoàn thiện tổng toàn cây.
+### Ví dụ: phân hoạch lệch
 
-Khi phân tích, hãy luôn tách ba đại lượng này trước khi cộng. Nếu chi phí mức không đổi, số mức thường quyết định kết quả. Nếu chi phí mức tăng hoặc giảm theo cấp số nhân, các mức gần lá hoặc mức gốc có thể chi phối. Nếu cây không đều hoặc có bài toán con trùng lặp, hãy mô tả đúng cấu trúc thay vì áp dụng công thức cây cân bằng. Nhờ vậy, lời giải truy hồi có thể được kiểm tra và liên hệ trực tiếp với công việc mà thuật toán thực hiện.
+Trong quicksort, một lần phân hoạch có thể tạo hai đoạn kích thước \(k\) và \(n-k-1\), với chi phí \(\Theta(n)\).
 
+- Nếu \(k\) gần \(n/2\), cây tương đối cân bằng.
+- Nếu \(k=0\) hoặc \(k=n-1\), một nhánh gần như giữ nguyên kích thước.
+
+Cây lệch có thể có chiều cao \(\Theta(n)\), trong khi cây cân bằng có chiều cao \(\Theta(\log n)\). Tổng chi phí cần được tính theo kích thước từng nút ở mỗi mức.
+
+## 13. Ví dụ: quicksort nhìn từ chi phí mức
+
+Với quicksort, chi phí phân hoạch tại một nút kích thước \(m\) là \(\Theta(m)\). Ở mỗi mức, các đoạn đang được xử lý là những đoạn rời nhau của mảng; tổng kích thước của chúng không vượt quá \(n\).
+
+Nếu phân hoạch cân bằng, số mức là \(\Theta(\log n)\). Tổng kích thước các đoạn ở mỗi mức vẫn xấp xỉ \(n\), nên:
+
+\[
+W_k=\Theta(n).
+\]
+
+Cộng qua các mức:
+
+\[
+T(n)=\Theta(n\log n).
+\]
+
+Nếu phân hoạch luôn lệch tối đa, ở mức \(k\) chỉ còn một đoạn lớn kích thước gần \(n-k\). Chi phí mức là:
+
+\[
+W_k=\Theta(n-k).
+\]
+
+Tổng:
+
+\[
+T(n)=
+\Theta(n)+\Theta(n-1)+\cdots+\Theta(1)
+=
+\Theta(n^2).
+\]
+
+Như vậy, cùng một chi phí tại nút, hình dạng cây quyết định tổng chi phí toàn cây.
+
+## 14. Ví dụ: Fibonacci và số nút tăng theo mức
+
+Thuật toán Fibonacci đệ quy ngây thơ:
+
+~~~text
+function fib(n):
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
+~~~
+
+Mỗi nút trong có chi phí ngoài đệ quy \(\Theta(1)\) và tạo hai lời gọi con với kích thước \(n-1\) và \(n-2\).
+
+Cây không cân bằng hoàn toàn: hai nhánh có độ sâu khác nhau. Số nút ở các mức tăng theo một quy luật liên quan đến số Fibonacci. Tổng số nút của cây có bậc hàm mũ:
+
+\[
+N(n)=\Theta(\varphi^n),
+\qquad
+\varphi=\frac{1+\sqrt5}{2}.
+\]
+
+Vì chi phí mỗi nút là hằng số:
+
+\[
+T(n)=\Theta(N(n))
+=\boxed{\Theta(\varphi^n)}.
+\]
+
+Ví dụ này cho thấy với chi phí nút hằng số, tổng thời gian có thể được xác định chủ yếu bằng tổng số nút. Nhưng nếu chi phí nút phụ thuộc kích thước, cần cộng chi phí chứ không chỉ đếm nút.
+
+Khi dùng memoization, nhiều nút biểu diễn cùng một trạng thái được hợp nhất thành một lần tính. Khi đó, cấu trúc tính toán là đồ thị trạng thái có ghi nhớ, không còn là cây lời gọi đầy đủ của phiên bản ngây thơ. Số trạng thái khác nhau chỉ là \(n+1\), nên thời gian giảm xuống \(\Theta(n)\).
+
+## 15. Phân biệt tổng công việc và thời gian song song
+
+Trong mô hình tuần tự, các lời gọi con được thực hiện lần lượt, nên tổng thời gian là tổng chi phí toàn cây.
+
+Trong mô hình song song lý tưởng, các lời gọi con có thể chạy đồng thời. Khi đó, cần phân biệt:
+
+- **Work:** tổng số công việc phải thực hiện trên toàn bộ cây.
+- **Span:** chi phí trên đường phụ thuộc dài nhất, còn gọi là đường găng.
+
+Với một nút có các bài toán con chạy song song:
+
+\[
+W(n)=g_W(n)+\sum_jW(n_j),
+\]
+
+trong khi:
+
+\[
+S(n)=g_S(n)+\max_jS(n_j).
+\]
+
+Ví dụ, merge sort có work:
+
+\[
+W(n)=2W(n/2)+\Theta(n)
+=\Theta(n\log n).
+\]
+
+Nếu hai nửa được sắp xếp song song nhưng bước trộn vẫn tuần tự, span có dạng:
+
+\[
+S(n)=S(n/2)+\Theta(n)
+=\Theta(n).
+\]
+
+Thời gian thực tế trên \(p\) bộ xử lý còn phụ thuộc số bộ xử lý, chi phí tạo tác vụ, đồng bộ, truyền dữ liệu và cân bằng tải. Không được lấy số nút hoặc span riêng lẻ để đại diện cho toàn bộ thời gian trên hệ thống song song.
+
+## 16. Cây đệ quy và bộ nhớ
+
+Tổng chi phí toàn cây mô tả công việc, không phải lượng bộ nhớ phải giữ đồng thời.
+
+Trong thực thi đệ quy tuần tự, khi một lời gọi con trả về, khung của nó thường được giải phóng trước khi lời gọi con tiếp theo bắt đầu. Do đó, bộ nhớ ngăn xếp thường phụ thuộc vào đường gọi sâu nhất:
+
+\[
+S_{\mathrm{stack}}
+=
+\sum_{v\in P_{\max}}s(v),
+\]
+
+trong đó \(P_{\max}\) là đường gọi sâu nhất và \(s(v)\) là kích thước khung của nút \(v\).
+
+Ví dụ, merge sort có tổng số nút \(\Theta(n)\) trong cây nhưng độ sâu \(\Theta(\log n)\). Nếu mỗi khung có kích thước hằng số, stack là \(\Theta(\log n)\), không phải \(\Theta(n)\). Mảng phụ để trộn là một khoản bộ nhớ khác, thường \(\Theta(n)\).
+
+Nếu các nhánh chạy song song, nhiều lời gọi có thể cùng hoạt động và cần lưu trạng thái đồng thời. Khi đó, bộ nhớ tác vụ có thể gần với một phần lớn của cây, tùy lịch thực thi và cách runtime quản lý tác vụ.
+
+## 17. Chi phí I/O và mô hình tính toán
+
+Trong mô hình RAM cơ bản, ta thường xem một thao tác trên một từ máy có chi phí hằng số. Nhưng với dữ liệu lớn, việc đọc và ghi bộ nhớ ngoài có thể chi phối thời gian.
+
+Khi lập cây đệ quy, chi phí nút có thể được tách thành:
+
+\[
+g(m)=g_{\mathrm{CPU}}(m)+g_{\mathrm{I/O}}(m).
+\]
+
+Ví dụ, một nút chia dữ liệu có thể thực hiện \(\Theta(m)\) phép so sánh nhưng chỉ cần đọc mỗi khối một lần; nếu dữ liệu không nằm trong bộ nhớ chính, số lần truyền khối có thể là đại lượng quan trọng hơn số phép toán.
+
+Trong mô hình I/O, ta có thể gán cho mỗi nút chi phí số lần đọc/ghi khối. Tổng I/O toàn thuật toán vẫn được tính bằng cách cộng chi phí I/O của tất cả nút:
+
+\[
+Q(n)=\sum_{v\in\mathcal{T}(n)}q(v).
+\]
+
+Không nên trộn số phép toán CPU và số lần I/O thành một con số duy nhất nếu chưa nêu mô hình hoặc trọng số chi phí. Cần báo cáo riêng khi hai loại tài nguyên có ý nghĩa khác nhau.
+
+## 18. Quy trình giải một truy hồi bằng cây đệ quy
+
+Khi dùng cây đệ quy để giải một hệ thức truy hồi, hãy thực hiện:
+
+1. **Viết truy hồi và trường hợp cơ sở.** Xác định số lời gọi con, kích thước và chi phí ngoài đệ quy.
+2. **Vẽ vài mức đầu.** Kiểm tra số nút và kích thước mỗi nút.
+3. **Tìm quy luật mức \(k\).** Với cây đều, thường có \(a^k\) nút kích thước \(n/b^k\).
+4. **Tính chi phí một nút.** Thay kích thước nút vào hàm \(g\).
+5. **Tính chi phí mức.** Cộng chi phí của tất cả nút cùng mức.
+6. **Tìm chiều cao.** Giải điều kiện kích thước bài toán con chạm trường hợp cơ sở.
+7. **Tính chi phí lá.** Đếm số lá và nhân với chi phí mỗi lá.
+8. **Cộng tất cả mức.** Nhận diện tổng hình học, tổng số học hoặc tổng khác.
+9. **Xác định phần chi phối.** So sánh chi phí gốc, mức giữa và lá.
+10. **Kiểm tra giả thiết.** Xem cây có đều không, nhánh có chạy tuần tự không, chi phí có phụ thuộc dữ liệu không.
+
+### Mẫu trình bày
+
+~~~text
+T(n) = a T(n/b) + g(n)
+
+Ở mức k:
+- Số nút: a^k
+- Kích thước mỗi nút: n/b^k
+- Chi phí một nút: g(n/b^k)
+- Tổng chi phí mức: W_k = a^k g(n/b^k)
+
+Chiều cao:
+    n/b^h <= n0
+    h = Theta(log n)
+
+Chi phí lá:
+    Theta(a^h)
+
+Toàn cây:
+    T(n) = sum(W_k) + chi phí lá
+
+Rút gọn tổng và nêu rõ mức chi phối.
+~~~
+
+## 19. Những lỗi thường gặp
+
+**Đếm nút mà quên chi phí nút.** Hai cây có cùng số nút có thể có tổng thời gian khác nhau nếu một cây có chi phí nút tăng theo kích thước bài toán.
+
+**Lấy chi phí gốc nhân với số mức.** Chỉ đúng khi tổng chi phí mỗi mức cùng bậc với chi phí gốc. Với chi phí nút \(m^2\), chi phí giảm nhanh qua các mức trong cây chia đôi.
+
+**Nhầm số nút với số lá.** Số lá chỉ là số lời gọi cơ sở; cây còn có các nút trong đóng góp công việc.
+
+**Bỏ qua chi phí lá.** Nếu số lá rất lớn, tổng chi phí cơ sở có thể chi phối thời gian.
+
+**Giả định mọi mức có cùng số nút và kích thước.** Điều này chỉ đúng với cây cân bằng theo tỷ lệ cố định. Với kích thước con không đều, phải cộng chi phí thực tế của từng nút.
+
+**Cộng chi phí của các nhánh loại trừ lẫn nhau.** Nếu một lần chạy chỉ chọn một nhánh, cây thực thi của lần chạy đó chỉ chứa nhánh được chọn. Khi phân tích xấu nhất, phải xét nhánh có chi phí lớn nhất có thể xảy ra.
+
+**Dùng phép lấy cực đại trong truy hồi tuần tự.** Với các lời gọi chạy tuần tự, thời gian của chúng được cộng. Phép lấy cực đại mô tả đường găng trong mô hình song song.
+
+**Đồng nhất cây đệ quy với bộ nhớ ngăn xếp.** Cây biểu diễn mọi lời gọi theo thời gian; stack tuần tự chỉ giữ đường gọi đang hoạt động. Bộ nhớ phụ như mảng trộn cần được tính riêng.
+
+**Bỏ qua sao chép và I/O.** Chia mảng bằng tham chiếu có thể rẻ, nhưng sao chép dữ liệu hoặc đọc/ghi khối có thể làm chi phí nút tăng đáng kể.
+
+**Áp dụng tổng hình học sai chiều.** Khi tỷ lệ lớn hơn \(1\), các số hạng cuối chi phối; khi nhỏ hơn \(1\), các số hạng đầu chi phối. Hãy xác định tỷ lệ trước khi kết luận.
+
+## 20. Bài tập tự kiểm tra
+
+### Bài 1 — Tính chi phí theo mức
+
+Cho:
+
+\[
+T(n)=2T(n/2)+\Theta(n).
+\]
+
+Hãy xác định số nút, kích thước mỗi nút và tổng chi phí ở mức \(k\).
+
+**Đáp án:** Có \(2^k\) nút, mỗi nút kích thước \(n/2^k\). Chi phí mỗi nút là \(\Theta(n/2^k)\), nên tổng chi phí mức là \(\Theta(n)\).
+
+### Bài 2 — Gốc chi phối
+
+Giải bằng cây đệ quy:
+
+\[
+T(n)=2T(n/2)+\Theta(n^2).
+\]
+
+**Đáp án:** Chi phí mức \(k\) là \(\Theta(n^2/2^k)\). Tổng hình học giảm dần, nên \(T(n)=\Theta(n^2)\).
+
+### Bài 3 — Lá chi phối
+
+Giải:
+
+\[
+T(n)=4T(n/2)+\Theta(n).
+\]
+
+**Đáp án:** Chi phí mức \(k\) là \(\Theta(n2^k)\), tăng theo cấp số nhân. Mức cuối và lá có tổng chi phí \(\Theta(n^2)\), nên \(T(n)=\Theta(n^2)\).
+
+### Bài 4 — Số nút và thời gian
+
+Cho:
+
+\[
+T(n)=2T(n/2)+\Theta(1).
+\]
+
+Cây có bao nhiêu lá và tổng thời gian là bao nhiêu?
+
+**Đáp án:** Có \(\Theta(n)\) lá và tổng số nút \(\Theta(n)\). Mỗi nút có chi phí hằng số nên thời gian là \(\Theta(n)\).
+
+### Bài 5 — Chi phí \(n\log n\) tại nút
+
+Giải:
+
+\[
+T(n)=2T(n/2)+\Theta(n\log n).
+\]
+
+**Gợi ý:** Chi phí mức \(k\) là \(\Theta(n(\log n-k))\). Cộng các mức.
+
+**Đáp án:** \(T(n)=\Theta(n(\log n)^2)\).
+
+### Bài 6 — Chia không đều
+
+Cho:
+
+\[
+T(n)=T(n/3)+T(2n/3)+\Theta(n).
+\]
+
+Giải thích vì sao tổng chi phí ở mỗi mức là \(\Theta(n)\) khi các bài toán con là hai phần của cùng dữ liệu, và vì sao chiều cao là \(\Theta(\log n)\).
+
+**Đáp án:** Tổng kích thước các đoạn ở một mức xấp xỉ \(n\), nên tổng chi phí tuyến tính. Mỗi nhánh giảm theo một tỷ lệ cố định nhỏ hơn \(1\), nên số mức là \(\Theta(\log n)\). Tổng thời gian là \(\Theta(n\log n)\).
+
+### Bài 7 — Merge sort và bộ nhớ
+
+Merge sort có cây đệ quy với \(\Theta(n)\) nút, chiều cao \(\Theta(\log n)\) và chi phí trộn tuyến tính theo kích thước nút. Hãy xác định thời gian và bộ nhớ ngăn xếp nếu mỗi khung có kích thước hằng số.
+
+**Đáp án:** Thời gian \(\Theta(n\log n)\), bộ nhớ ngăn xếp \(\Theta(\log n)\). Mảng phụ trộn thường cần thêm \(\Theta(n)\).
+
+### Bài 8 — Fibonacci
+
+Vì sao tổng thời gian Fibonacci đệ quy ngây thơ có thể được tính bằng số nút của cây nhân chi phí hằng số tại mỗi nút, nhưng cách đó không còn đúng nguyên trạng khi có memoization?
+
+**Đáp án:** Phiên bản ngây thơ tính lại các trạng thái chồng lặp, nên cây chứa số nút hàm mũ. Memoization chỉ tính mỗi trạng thái một lần, biến cấu trúc thành đồ thị trạng thái có ghi nhớ với \(\Theta(n)\) trạng thái.
+
+### Bài 9 — Tuần tự và song song
+
+Với hai lời gọi con có thời gian \(T_1,T_2\), thời gian tuần tự và đường găng song song lý tưởng khác nhau thế nào?
+
+**Đáp án:** Tuần tự cộng \(T_1+T_2\); nếu chạy đồng thời lý tưởng, thời gian phần con là \(\max(T_1,T_2)\), chưa kể chi phí điều phối và đồng bộ.
+
+### Bài 10 — Tự lập bảng mức
+
+Cho:
+
+\[
+T(n)=3T(n/2)+\Theta(n^2).
+\]
+
+Hãy viết công thức \(W_k\), xác định tỷ lệ giữa hai mức liên tiếp và kết luận tổng thời gian.
+
+**Đáp án:**
+
+\[
+W_k
+=
+3^k\Theta((n/2^k)^2)
+=
+\Theta(n^2(3/4)^k).
+\]
+
+Tỷ lệ \(3/4<1\), nên chi phí giảm theo cấp số nhân và gốc chi phối. Do đó \(T(n)=\Theta(n^2)\).
+
+## 21. Tiêu chí hoàn thành bài học
+
+Bạn đã nắm được phương pháp cây đệ quy khi có thể:
+
+- Gán chi phí ngoài đệ quy cho từng nút.
+- Tính tổng chi phí của các nút cùng mức.
+- Xác định chiều cao, số lá và tổng số nút.
+- Viết \(W_k=a^k g(n/b^k)\) cho cây chia đều.
+- Cộng chi phí mức và chi phí lá để có tổng thời gian.
+- Nhận biết tổng giảm dần, không đổi hoặc tăng dần.
+- Giải thích khi nào gốc, các mức giữa hoặc lá chi phối.
+- Phân tích cây không cân bằng bằng tổng chi phí thực tế của các nút.
+- Áp dụng phương pháp vào binary search, merge sort, quicksort và Fibonacci.
+- Phân biệt tổng công việc với đường găng trong mô hình song song.
+- Phân biệt thời gian toàn cây với bộ nhớ ngăn xếp và bộ nhớ phụ.
+- Đưa chi phí sao chép và I/O vào mô hình khi chúng có ảnh hưởng.
+
+Phương pháp cây đệ quy biến một hệ thức truy hồi thành tổng các khoản công việc có thể quan sát và kiểm tra. Chi phí tại nút mô tả một lời gọi; chi phí tại mức cộng các lời gọi cùng độ sâu; chi phí toàn cây cộng tất cả mức và các lá. Khi xác định đúng kích thước bài toán ở từng nút và không bỏ sót chi phí ngoài đệ quy, ta có thể giải thích rõ phần nào chi phối thời gian chạy và vì sao kết quả tiệm cận có dạng đó.

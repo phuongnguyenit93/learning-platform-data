@@ -1,594 +1,494 @@
 # Nghiệm đặc trưng lặp và dạng nghiệm tương ứng
 
-Khi giải một truy hồi tuyến tính thuần nhất có hệ số hằng, ta thường thử nghiệm dạng \(a_n=r^n\). Các giá trị `r` thỏa mãn một phương trình đa thức gọi là nghiệm đặc trưng. Nếu các nghiệm phân biệt, mỗi nghiệm đóng góp một hàm mũ độc lập.
+Nhiều dãy số trong khoa học máy tính được mô tả bằng truy hồi: giá trị ở bước hiện tại phụ thuộc vào một số giá trị trước đó. Khi quan hệ truy hồi là tuyến tính, thuần nhất và có hệ số hằng, ta có thể tìm nghiệm bằng phương trình đặc trưng. Một trường hợp cần chú ý là **nghiệm đặc trưng lặp**: nếu một nghiệm xuất hiện nhiều lần trong đa thức đặc trưng, dạng nghiệm của dãy phải có thêm các thừa số là lũy thừa của chỉ số \(n\).
 
-Nhưng nếu phương trình đặc trưng có nghiệm lặp, viết cùng một hàm mũ nhiều lần không tạo thêm nghiệm độc lập. Khi đó phải bổ sung những thừa số đa thức theo `n`: \(r^n,nr^n,n^2r^n,\ldots\). Bài học này giải thích nguồn gốc của các thừa số ấy, cách lập dạng nghiệm và cách dùng điều kiện đầu để xác định dãy cụ thể.
+Quy tắc này giải thích vì sao nghiệm kép \(r\) tạo ra hai thành phần \(r^n\) và \(nr^n\), còn nghiệm bội ba tạo ra \(r^n,nr^n,n^2r^n\). Đây là kỹ thuật quan trọng để giải truy hồi và phân tích tốc độ tăng trưởng của thuật toán.
 
-## 1. Phạm vi của phương pháp
+## 1. Truy hồi tuyến tính thuần nhất hệ số hằng
 
-Xét truy hồi bậc `d`:
+Xét truy hồi bậc \(k\):
 
 \[
-a_n=c_1a_{n-1}+c_2a_{n-2}+\cdots+c_da_{n-d},
-\qquad n\ge d,
+a_n+c_1a_{n-1}+c_2a_{n-2}
++\cdots+c_ka_{n-k}=0,\qquad n\ge k.
 \]
 
-trong đó các hệ số \(c_1,\ldots,c_d\) là hằng số và \(c_d\ne0\). Dãy có các giá trị đầu:
+Trong đó \(c_1,\ldots,c_k\) là các hằng số không phụ thuộc vào \(n\). Ta giả sử \(c_k\ne0\), để truy hồi thực sự có bậc \(k\) và đa thức đặc trưng không có nghiệm 0.
+
+Truy hồi được gọi là:
+
+- **Tuyến tính** vì các số hạng \(a_n,a_{n-1},\ldots\) chỉ xuất hiện ở lũy thừa một và không nhân với nhau.
+- **Thuần nhất** vì vế phải bằng 0.
+- **Hệ số hằng** vì các hệ số \(c_i\) không thay đổi theo chỉ số \(n\).
+
+Để xác định duy nhất một dãy nghiệm, thường cần \(k\) điều kiện đầu như \(a_0,a_1,\ldots,a_{k-1}\).
+
+## 2. Phương trình đặc trưng
+
+Ta thử tìm nghiệm có dạng lũy thừa:
 
 \[
-a_0,a_1,\ldots,a_{d-1}.
-\]
-
-Đây là truy hồi:
-
-- **Tuyến tính:** các số hạng của dãy chỉ xuất hiện ở bậc nhất, không nhân với nhau.
-- **Thuần nhất:** không có một hạng độc lập như `n`, `1` hoặc \(2^n\) ở vế phải ngoài các số hạng của dãy.
-- **Có hệ số hằng:** các hệ số không thay đổi theo chỉ số `n`.
-
-Điều kiện \(c_d\ne0\) bảo đảm đa thức đặc trưng không có nghiệm `0`. Nhờ đó các biểu thức \(r^n\) và các phép chia theo \(r\) trong bài đều được dùng trên miền \(n\ge0\) mà không cần xử lý nghiệm `0` riêng.
-
-Không nên áp dụng trực tiếp dạng nghiệm trong bài cho truy hồi phi tuyến hoặc có hệ số phụ thuộc `n`.
-
-## 2. Từ truy hồi đến đa thức đặc trưng
-
-Thử một nghiệm dạng:
-
-\[
-a_n=r^n,\qquad r\ne0.
+a_n=r^n.
 \]
 
 Thay vào truy hồi:
 
 \[
-r^n=c_1r^{n-1}+c_2r^{n-2}+\cdots+c_dr^{n-d}.
+r^n+c_1r^{n-1}+\cdots+c_kr^{n-k}=0.
 \]
 
-Chia cho \(r^{n-d}\):
+Với \(r\ne0\), chia hai vế cho \(r^{n-k}\):
 
 \[
-r^d-c_1r^{d-1}-c_2r^{d-2}-\cdots-c_d=0.
+r^k+c_1r^{k-1}+\cdots+c_k=0.
 \]
 
-Đặt:
+Phương trình:
 
 \[
-p(r)=r^d-c_1r^{d-1}-\cdots-c_d.
+\boxed{p(r)=r^k+c_1r^{k-1}+\cdots+c_k=0}
 \]
 
-Đó là đa thức đặc trưng. Nếu \(p(r_0)=0\), dãy \(r_0^n\) là một nghiệm của truy hồi.
+được gọi là **phương trình đặc trưng**, còn \(p(r)\) là đa thức đặc trưng.
 
-### Khi các nghiệm phân biệt
+Mỗi nghiệm của phương trình đặc trưng cung cấp một thành phần cho nghiệm của truy hồi. Nếu tất cả \(k\) nghiệm phân biệt, nghiệm tổng quát là tổ hợp tuyến tính của các lũy thừa tương ứng. Nếu có nghiệm lặp, cần bổ sung các thành phần có nhân tử \(n,n^2,\ldots\).
 
-Nếu đa thức bậc `d` có `d` nghiệm phân biệt \(r_1,\ldots,r_d\), dạng nghiệm tổng quát là:
+## 3. Dạng nghiệm khi nghiệm đặc trưng bị lặp
+
+Giả sử \(r\) là nghiệm của đa thức đặc trưng với **bội \(m\)**, nghĩa là:
 
 \[
-a_n=C_1r_1^n+\cdots+C_dr_d^n.
+p(x)=(x-r)^m q(x),\qquad q(r)\ne0.
 \]
 
-Các hằng số được xác định từ `d` điều kiện đầu.
-
-Vấn đề xuất hiện khi một nghiệm, chẳng hạn \(r_1\), có bội lớn hơn `1`.
-
-## 3. Tại sao không thể chỉ lặp lại cùng hàm mũ?
-
-Xét:
+Khi đó, \(m\) nghiệm độc lập tương ứng với \(r\) có dạng:
 
 \[
-a_n=6a_{n-1}-9a_{n-2}\qquad(n\ge2).
+r^n,\quad nr^n,\quad n^2r^n,\quad\ldots,\quad n^{m-1}r^n.
 \]
 
-Đa thức đặc trưng:
-
-\[
-r^2-6r+9=(r-3)^2.
-\]
-
-Nghiệm `3` có bội `2`. Nếu viết:
-
-\[
-a_n=C_1 3^n+C_2 3^n,
-\]
-
-thì biểu thức chỉ bằng:
-
-\[
-a_n=(C_1+C_2)3^n.
-\]
-
-Ta thực chất chỉ có một hằng số tự do. Trong khi đó, truy hồi bậc hai cho phép chọn độc lập hai giá trị đầu \(a_0,a_1\).
-
-Ví dụ, dãy dạng \(C3^n\) luôn có \(a_1=3a_0\), nên không biểu diễn được dữ liệu đầu \(a_0=2,a_1=9\).
-
-Ta cần một nghiệm thứ hai độc lập với \(3^n\). Nghiệm đó là \(n3^n\).
-
-## 4. Quy tắc cho nghiệm lặp
-
-Nếu \(r\ne0\) là nghiệm của đa thức đặc trưng với bội `m`, thì phần nghiệm tương ứng có dạng:
+Do đó, phần nghiệm tổng quát do nghiệm đặc trưng \(r\) tạo ra là:
 
 \[
 \boxed{
-\left(C_0+C_1n+C_2n^2+\cdots+C_{m-1}n^{m-1}\right)r^n
-}.
+a_n^{(r)}
+=(C_0+C_1n+C_2n^2+\cdots+C_{m-1}n^{m-1})r^n
+}
 \]
 
-Nói cách khác, nghiệm bội `m` đóng góp `m` hàm:
+trong đó \(C_0,\ldots,C_{m-1}\) là các hằng số được xác định từ điều kiện đầu.
+
+Các trường hợp thường gặp:
+
+| Bội của nghiệm \(r\) | Các thành phần độc lập | Dạng kết hợp |
+|---:|---|---|
+| 1 | \(r^n\) | \(C_0r^n\) |
+| 2 | \(r^n,nr^n\) | \((C_0+C_1n)r^n\) |
+| 3 | \(r^n,nr^n,n^2r^n\) | \((C_0+C_1n+C_2n^2)r^n\) |
+| 4 | \(r^n,nr^n,n^2r^n,n^3r^n\) | \((C_0+C_1n+C_2n^2+C_3n^3)r^n\) |
+
+Quy tắc cốt lõi là: nghiệm bội \(m\) tạo ra một đa thức theo \(n\) có bậc tối đa \(m-1\), nhân với \(r^n\).
+
+### 3.1. Dạng nghiệm tổng quát cho mọi nghiệm đặc trưng
+
+Giả sử đa thức đặc trưng có các nghiệm phân biệt \(r_1,\ldots,r_s\), với bội tương ứng \(m_1,\ldots,m_s\). Khi đó:
 
 \[
-r^n,\ nr^n,\ n^2r^n,\ldots,n^{m-1}r^n.
+m_1+m_2+\cdots+m_s=k.
 \]
 
-| Bội của nghiệm \(r\) | Phần nghiệm tương ứng |
-|---:|---|
-| 1 | \(Cr^n\) |
-| 2 | \((A+Bn)r^n\) |
-| 3 | \((A+Bn+Cn^2)r^n\) |
-| \(m\) | \(P_{m-1}(n)r^n\), với \(\deg P_{m-1}\le m-1\) |
-
-Bậc đa thức tối đa là `m - 1`, không phải `m`. Một số hệ số có thể bằng `0` sau khi thay điều kiện đầu.
-
-Nếu:
+Dạng nghiệm tổng quát là:
 
 \[
-p(r)=\prod_{i=1}^{s}(r-r_i)^{m_i},
-\qquad m_1+\cdots+m_s=d,
+\boxed{
+a_n=\sum_{i=1}^{s}
+\left(\sum_{j=0}^{m_i-1}C_{i,j}n^j\right)r_i^n
+}
 \]
 
-với các \(r_i\) phân biệt, thì:
+Mỗi nghiệm đặc trưng đóng góp đúng số thành phần bằng bội của nó. Tổng số hằng số độc lập là \(k\), phù hợp với số điều kiện đầu cần để xác định nghiệm của truy hồi bậc \(k\).
 
-\[
-a_n=\sum_{i=1}^{s}P_i(n)r_i^n,
-\qquad \deg P_i\le m_i-1.
-\]
+## 4. Vì sao nghiệm lặp tạo ra nhân tử \(n\)?
 
-Tổng số hằng số tự do là `d`, đúng bằng bậc truy hồi.
-
-## 5. Giải thích trực tiếp cho nghiệm kép
-
-Xét dạng tổng quát của một nghiệm kép \(r\ne0\):
-
-\[
-a_n=2r\,a_{n-1}-r^2a_{n-2}.
-\]
-
-Đa thức đặc trưng là:
-
-\[
-x^2-2rx+r^2=(x-r)^2.
-\]
-
-Đặt:
-
-\[
-b_n=\frac{a_n}{r^n}.
-\]
-
-Chia truy hồi cho \(r^n\):
-
-\[
-b_n=2b_{n-1}-b_{n-2}.
-\]
-
-Chuyển vế:
-
-\[
-b_n-b_{n-1}=b_{n-1}-b_{n-2}.
-\]
-
-Hiệu giữa hai số hạng liên tiếp là hằng số. Do đó `b` là một cấp số cộng:
-
-\[
-b_n=A+Bn.
-\]
-
-Suy ra:
-
-\[
-a_n=(A+Bn)r^n.
-\]
-
-Thừa số `n` không phải một mẹo được thêm tùy ý. Nó xuất hiện vì sau khi loại phần hàm mũ \(r^n\), truy hồi còn lại có sai phân bậc hai bằng `0`, nên phần còn lại là đa thức bậc không quá `1`.
-
-## 6. Vì sao bội m tạo đa thức bậc m - 1?
-
-Có thể hiểu quy tắc bằng toán tử dịch và sai phân. Đây là cách giải thích cấu trúc, không bắt buộc phải dùng trong mọi bài tính.
-
-Đặt toán tử dịch `E` bởi:
+Ta có thể hiểu quy tắc bằng toán tử dịch \(E\), được định nghĩa:
 
 \[
 (Ea)_n=a_{n+1}.
 \]
 
-Với một đa thức \(P(n)\), xét dãy:
+Với một dãy có dạng:
 
 \[
-a_n=r^nP(n).
+a_n=r^nP(n),
 \]
 
-Khi đó:
+trong đó \(P(n)\) là đa thức, ta tính:
 
 \[
 \begin{aligned}
 ((E-r)a)_n
 &=a_{n+1}-ra_n\\
 &=r^{n+1}P(n+1)-r^{n+1}P(n)\\
-&=r^{n+1}\bigl(P(n+1)-P(n)\bigr).
+&=r^{n+1}(P(n+1)-P(n)).
 \end{aligned}
 \]
 
-Phép lấy:
+Hiệu \(P(n+1)-P(n)\) có bậc thấp hơn \(P(n)\) một đơn vị nếu \(P\) là đa thức không hằng. Vì vậy, mỗi lần áp dụng \(E-r\) sẽ giảm bậc của đa thức đi một.
+
+Nếu \(P(n)\) có bậc nhỏ hơn \(m\), sau \(m\) lần áp dụng \(E-r\), kết quả bằng 0:
 
 \[
-\Delta P(n)=P(n+1)-P(n)
+(E-r)^m(r^nP(n))=0.
 \]
 
-được gọi là sai phân tiến. Với đa thức không hằng, sai phân làm giảm bậc đi `1`; sai phân của hằng số bằng `0`.
+Điều này giải thích vì sao khi nhân tử \((x-r)^m\) xuất hiện trong đa thức đặc trưng, các dãy \(r^nP(n)\) với \(\deg P<m\) là nghiệm của phần toán tử tương ứng.
 
-Lặp `m` lần:
+Đa thức đặc trưng bậc \(k\) có tổng số nghiệm tính cả bội bằng \(k\) trên trường phức. Các thành phần tạo bởi mọi nghiệm và bội của chúng cho đủ \(k\) nghiệm độc lập của truy hồi bậc \(k\). Vì vậy, chúng tạo thành nghiệm tổng quát.
+
+## 5. Ví dụ nghiệm kép
+
+Xét truy hồi:
 
 \[
-((E-r)^m a)_n=r^{n+m}\Delta^mP(n).
+a_n-2a_{n-1}+a_{n-2}=0,\qquad n\ge2.
 \]
 
-Nếu \(\deg P\le m-1\), thì \(\Delta^mP=0\). Vì vậy những dãy:
+### Bước 1: Lập phương trình đặc trưng
+
+Thay \(a_n=r^n\):
 
 \[
-r^n,nr^n,\ldots,n^{m-1}r^n
+r^2-2r+1=0.
 \]
 
-đều bị toán tử \((E-r)^m\) đưa về `0`.
-
-Truy hồi ban đầu có thể viết dưới dạng \(p(E)a=0\), sau khi đặt lại chỉ số. Nếu \((x-r)^m\) là một thừa số của \(p(x)\), thì các dãy trên cũng thỏa mãn truy hồi vì các đa thức theo `E` giao hoán với nhau.
-
-Định lý về truy hồi tuyến tính có hệ số hằng bảo đảm rằng các nghiệm ứng với những nghiệm đặc trưng phân biệt, tính đủ theo bội, tạo thành một hệ nghiệm độc lập và bao phủ mọi nghiệm. Quy tắc đếm `d` hằng số dựa vào kết quả này cùng tính duy nhất của dãy khi cho đủ `d` điều kiện đầu.
-
-## 7. Ví dụ đầy đủ: nghiệm kép
-
-Giải:
+Phân tích:
 
 \[
-a_n=6a_{n-1}-9a_{n-2}\quad(n\ge2),
-\qquad a_0=2,\ a_1=9.
+(r-1)^2=0.
 \]
 
-### Bước 1: lập phương trình đặc trưng
+Nghiệm \(r=1\) có bội 2.
+
+### Bước 2: Viết dạng nghiệm
+
+Vì nghiệm có bội 2, dạng nghiệm tổng quát là:
 
 \[
-r^2-6r+9=0
-\iff(r-3)^2=0.
+\boxed{a_n=C_0+C_1n}.
 \]
 
-Nghiệm `3` có bội `2`.
+Nếu chỉ viết \(a_n=C_0\cdot1^n\), ta sẽ thiếu một nghiệm độc lập và không thể thỏa mãn hai điều kiện đầu tùy ý.
 
-### Bước 2: viết dạng nghiệm
+### Bước 3: Dùng điều kiện đầu
+
+Cho \(a_0=3\), \(a_1=5\). Từ dạng nghiệm:
 
 \[
-a_n=(A+Bn)3^n.
+a_0=C_0=3,
 \]
 
-### Bước 3: thay điều kiện đầu
-
-Tại `n = 0`:
-
 \[
-A=2.
+a_1=C_0+C_1=5.
 \]
 
-Tại `n = 1`:
+Suy ra \(C_1=2\). Do đó:
 
 \[
-3(A+B)=9
-\Rightarrow A+B=3
-\Rightarrow B=1.
+\boxed{a_n=3+2n}.
+\]
+
+### Bước 4: Kiểm tra
+
+Ta có:
+
+\[
+a_n-2a_{n-1}+a_{n-2}
+=(3+2n)-2(3+2(n-1))+(3+2(n-2))=0.
+\]
+
+Vậy dãy tìm được thỏa mãn truy hồi và điều kiện đầu.
+
+## 6. Ví dụ nghiệm kép khác 1
+
+Xét:
+
+\[
+a_n-4a_{n-1}+4a_{n-2}=0,\qquad n\ge2.
+\]
+
+Phương trình đặc trưng:
+
+\[
+r^2-4r+4=(r-2)^2=0.
+\]
+
+Nghiệm \(r=2\) có bội 2, nên:
+
+\[
+a_n=(C_0+C_1n)2^n.
+\]
+
+Cho \(a_0=1\), \(a_1=4\):
+
+\[
+a_0=C_0=1,
+\]
+
+\[
+a_1=2(C_0+C_1)=4
+\Rightarrow C_1=1.
 \]
 
 Vậy:
 
 \[
-\boxed{a_n=(n+2)3^n}.
+\boxed{a_n=(1+n)2^n}.
 \]
 
-### Bước 4: kiểm tra lại
+Kiểm tra vài số hạng:
 
-Công thức cho \(a_0=2\), \(a_1=9\). Với \(n\ge2\):
+| \(n\) | \(a_n\) |
+|---:|---:|
+| 0 | 1 |
+| 1 | 4 |
+| 2 | 12 |
+| 3 | 32 |
+| 4 | 80 |
+
+Nhân tử \(n\) xuất hiện bên cạnh \(2^n\). Về tốc độ tăng trưởng, dãy này có quy mô \(\Theta(n2^n)\), lớn hơn \(2^n\) một hệ số tuyến tính.
+
+## 7. Ví dụ nghiệm bội ba
+
+Xét truy hồi:
 
 \[
-\begin{aligned}
-6a_{n-1}-9a_{n-2}
-&=6(n+1)3^{n-1}-9n3^{n-2}\\
-&=\bigl(2(n+1)-n\bigr)3^n\\
-&=(n+2)3^n=a_n.
-\end{aligned}
+a_n-3a_{n-1}+3a_{n-2}-a_{n-3}=0,\qquad n\ge3.
 \]
 
-Ứng viên thỏa mãn cả điều kiện đầu và truy hồi, nên là nghiệm duy nhất của bài toán.
-
-## 8. Ví dụ: nghiệm bội ba
-
-Xét:
+Phương trình đặc trưng:
 
 \[
-a_n=6a_{n-1}-12a_{n-2}+8a_{n-3}\quad(n\ge3),
+r^3-3r^2+3r-1=(r-1)^3=0.
+\]
+
+Nghiệm \(r=1\) có bội 3. Vì vậy dạng nghiệm tổng quát là:
+
+\[
+\boxed{a_n=C_0+C_1n+C_2n^2}.
+\]
+
+Cho các điều kiện đầu:
+
+\[
+a_0=1,\qquad a_1=2,\qquad a_2=5.
+\]
+
+Thay vào:
+
+\[
+C_0=1,
+\]
+
+\[
+C_0+C_1+C_2=2,
+\]
+
+\[
+C_0+2C_1+4C_2=5.
+\]
+
+Giải hệ được:
+
+\[
+C_0=1,\qquad C_1=0,\qquad C_2=1.
+\]
+
+Do đó:
+
+\[
+\boxed{a_n=1+n^2}.
+\]
+
+Ta thấy nghiệm bội ba tạo ra đa thức bậc hai theo \(n\), đúng với quy tắc bậc \(m-1\).
+
+## 8. Nhiều nghiệm, trong đó có một nghiệm lặp
+
+Không phải mọi nghiệm đặc trưng đều phải lặp. Xét đa thức đặc trưng:
+
+\[
+p(r)=(r-1)^2(r+2).
+\]
+
+Nghiệm \(r=1\) có bội 2, còn \(r=-2\) có bội 1. Dạng nghiệm tổng quát là:
+
+\[
+\boxed{a_n=(C_0+C_1n)1^n+C_2(-2)^n}
+\]
+
+hay:
+
+\[
+a_n=C_0+C_1n+C_2(-2)^n.
+\]
+
+Mỗi nghiệm đóng góp số thành phần bằng bội của nó. Tổng số hằng số độc lập là \(2+1=3\), bằng bậc của đa thức đặc trưng.
+
+## 9. Nghiệm phức lặp
+
+Nếu truy hồi có hệ số thực, đa thức đặc trưng có thể có nghiệm phức. Các nghiệm phức không thực luôn xuất hiện thành cặp liên hợp:
+
+\[
+r=\rho(\cos\theta+i\sin\theta),\qquad
+\overline r=\rho(\cos\theta-i\sin\theta).
+\]
+
+Với nghiệm phức đơn, hai thành phần phức \(r^n,\overline r^{\,n}\) có thể kết hợp thành hai nghiệm thực:
+
+\[
+\rho^n\cos(n\theta),\qquad
+\rho^n\sin(n\theta).
+\]
+
+Nếu cặp nghiệm liên hợp có cùng bội \(m\), dạng nghiệm thực tương ứng là:
+
+\[
+\rho^n n^j\cos(n\theta),\qquad
+\rho^n n^j\sin(n\theta),
 \]
 
 với:
 
 \[
-a_0=1,\qquad a_1=4,\qquad a_2=20.
+j=0,1,\ldots,m-1.
 \]
 
-Đa thức đặc trưng:
+Như vậy, với nghiệm phức lặp, ta vẫn nhân các thành phần lượng giác với các lũy thừa của \(n\) đến bậc \(m-1\).
+
+Ví dụ, nếu các nghiệm \(i\) và \(-i\) đều có bội 2, các thành phần thực có thể viết:
 
 \[
-r^3-6r^2+12r-8=(r-2)^3.
+\cos\left(\frac{\pi n}{2}\right),\quad
+\sin\left(\frac{\pi n}{2}\right),\quad
+n\cos\left(\frac{\pi n}{2}\right),\quad
+n\sin\left(\frac{\pi n}{2}\right).
 \]
 
-Nghiệm `2` có bội `3`, nên:
+## 10. Xác định hằng số từ điều kiện đầu
+
+Sau khi viết dạng nghiệm tổng quát, ta cần dùng các điều kiện đầu để xác định các hằng số chưa biết.
+
+Với truy hồi bậc \(k\), nếu đa thức đặc trưng có tổng bội \(k\), dạng nghiệm tổng quát có \(k\) hằng số độc lập. Ta thường cần \(k\) điều kiện đầu để tìm chúng.
+
+Quy trình:
+
+1. Tìm đa thức đặc trưng.
+2. Phân tích đa thức thành các nhân tử và xác định từng nghiệm cùng bội.
+3. Viết đủ thành phần nghiệm ứng với từng nghiệm, kể cả các nhân tử \(n^j\).
+4. Cộng các thành phần để tạo nghiệm tổng quát.
+5. Thay \(n=0,1,\ldots,k-1\) hoặc các chỉ số đầu đã cho để lập hệ phương trình.
+6. Giải hệ tìm các hằng số.
+7. Thay nghiệm vào truy hồi để kiểm tra.
+
+Không được bỏ bớt thành phần ứng với nghiệm lặp. Nếu thiếu một hằng số, nghiệm có thể không thỏa được toàn bộ điều kiện đầu.
+
+## 11. Ảnh hưởng của nghiệm lặp đến tốc độ tăng trưởng
+
+Nghiệm lặp bổ sung một thừa số đa thức theo \(n\). Với nghiệm thực \(r>0\) có bội \(m\), thành phần có bậc cao nhất có dạng:
 
 \[
-a_n=(A+Bn+Cn^2)2^n.
+n^{m-1}r^n.
 \]
-
-Điều kiện đầu cho:
-
-\[
-A=1,
-\]
-
-\[
-2(A+B+C)=4\Rightarrow B+C=1,
-\]
-
-\[
-4(A+2B+4C)=20\Rightarrow B+2C=2.
-\]
-
-Suy ra \(C=1,B=0\), và:
-
-\[
-\boxed{a_n=(n^2+1)2^n}.
-\]
-
-Kiểm tra thêm chỉ số `3`:
-
-\[
-a_3=(9+1)8=80,
-\]
-
-còn truy hồi cho:
-
-\[
-6\cdot20-12\cdot4+8\cdot1=80.
-\]
-
-Phép kiểm tra này giúp phát hiện sai số tính toán; tính đúng với mọi chỉ số được bảo đảm bởi dạng nghiệm tổng quát và các điều kiện đầu, hoặc có thể được xác nhận trực tiếp bằng phép thế như ví dụ trước.
-
-## 9. Ví dụ: kết hợp nghiệm lặp và nghiệm đơn
-
-Cho:
-
-\[
-a_n=4a_{n-1}-5a_{n-2}+2a_{n-3}\quad(n\ge3),
-\]
-
-với \(a_0=1,a_1=3,a_2=6\).
-
-Đa thức đặc trưng:
-
-\[
-r^3-4r^2+5r-2=(r-1)^2(r-2).
-\]
-
-- Nghiệm `1` có bội `2`, đóng góp \(A+Bn\).
-- Nghiệm `2` có bội `1`, đóng góp \(C2^n\).
-
-Do đó:
-
-\[
-a_n=A+Bn+C2^n.
-\]
-
-Điều kiện đầu:
-
-\[
-\begin{cases}
-A+C=1,\\
-A+B+2C=3,\\
-A+2B+4C=6.
-\end{cases}
-\]
-
-Lấy phương trình thứ ba trừ hai lần phương trình thứ hai rồi cộng phương trình thứ nhất:
-
-\[
-C=6-2\cdot3+1=1.
-\]
-
-Suy ra \(A=0,B=1\). Vậy:
-
-\[
-\boxed{a_n=n+2^n}.
-\]
-
-Không nên gán một đa thức bậc hai cho mọi nghiệm chỉ vì truy hồi bậc ba. Bậc đa thức của mỗi phần phụ thuộc vào **bội của riêng nghiệm đặc trưng đó**.
-
-## 10. Nghiệm âm và nghiệm phức
-
-### Nghiệm âm lặp
-
-Nếu `-2` là nghiệm kép, phần nghiệm tương ứng là:
-
-\[
-(A+Bn)(-2)^n.
-\]
-
-Thừa số \((-2)^n\) khiến dấu có thể luân phiên. Quy tắc về bội vẫn giữ nguyên; không được thay \((-2)^n\) bằng \(2^n\) khi cần công thức chính xác.
-
-### Cặp nghiệm phức liên hợp
-
-Với các hệ số thực, nghiệm phức không thực xuất hiện thành cặp liên hợp. Nếu:
-
-\[
-r=\rho e^{i\theta},\qquad \overline r=\rho e^{-i\theta},
-\]
-
-và mỗi nghiệm có bội `m`, phần nghiệm thực có thể viết:
-
-\[
-\rho^n\sum_{j=0}^{m-1}n^j
-\left(A_j\cos(n\theta)+B_j\sin(n\theta)\right).
-\]
-
-Mỗi cặp đóng góp `2m` hằng số thực. Các thừa số \(n^j\) vẫn xuất hiện do nghiệm lặp, còn sin và cos biểu diễn phần dao động.
-
-Khi mới làm quen, nên giải thành thạo nghiệm thực trước, rồi dùng dạng này nếu phương trình đặc trưng có nghiệm phức.
-
-## 11. Liên hệ với tăng trưởng của dãy
-
-Nếu:
-
-\[
-a_n=(A+Bn)r^n,
-\]
-
-thì mức tăng không chỉ phụ thuộc \(|r|\) mà còn phụ thuộc hệ số nào thực sự khác `0`.
 
 Ví dụ:
 
-\[
-a_n=(n+2)3^n=\Theta(n3^n),
-\]
+| Nghiệm đặc trưng | Bội | Thành phần tăng trưởng |
+|---|---:|---|
+| \(r=1\) | 1 | \(1\) |
+| \(r=1\) | 2 | \(n\) |
+| \(r=1\) | 3 | \(n^2\) |
+| \(r=2\) | 1 | \(2^n\) |
+| \(r=2\) | 2 | \(n2^n\) |
+| \(r=2\) | 3 | \(n^2 2^n\) |
 
-nhưng không phải \(\Theta(3^n)\), vì tỉ số \(a_n/3^n=n+2\) tăng không bị chặn.
+Nếu có nhiều nghiệm khác nhau, nghiệm có mô-đun lớn nhất thường quyết định tốc độ tăng trưởng chính, trừ khi hệ số tương ứng bị triệt tiêu bởi điều kiện đầu. Khi nhiều nghiệm cùng có mô-đun lớn nhất, có thể xuất hiện dao động do dấu âm hoặc phần lượng giác của nghiệm phức.
 
-Ngược lại, nếu điều kiện đầu dẫn tới \(B=0\) và \(A>0\), ta có \(a_n=A3^n=\Theta(3^n)\), dù đa thức đặc trưng vẫn có nghiệm `3` bội `2`.
-
-Với một nghiệm thực dương `r`, phần đa thức có bậc thực sự `k` và hệ số đầu dương, ta có:
-
-\[
-P(n)r^n=\Theta(n^kr^n).
-\]
-
-Đối với dãy đổi dấu hoặc dao động, cần nói rõ đang xét giá trị hay độ lớn tuyệt đối; không tự động dùng kết luận cận dưới dương cho một dãy thường xuyên bằng `0` hoặc âm.
-
-### Nghiệm 1 lặp tạo tăng trưởng đa thức
-
-Nếu đa thức đặc trưng là \((r-1)^m\), dạng nghiệm là một đa thức theo `n` có bậc không quá `m - 1`, vì \(1^n=1\).
-
-Ví dụ, truy hồi \(a_n=2a_{n-1}-a_{n-2}\) có nghiệm tổng quát \(a_n=A+Bn\). Bội lớn hơn của nghiệm `1` tạo khả năng xuất hiện đa thức bậc cao hơn.
-
-## 12. Không nhầm với truy hồi không thuần nhất
-
-Xét:
+Với nghiệm bội, nhân tử đa thức không làm thay đổi cơ số mũ nhưng làm thay đổi hệ số đa thức. Chẳng hạn:
 
 \[
-a_n-2a_{n-1}+a_{n-2}=1.
+n2^n
 \]
 
-Phần thuần nhất có đa thức đặc trưng \((r-1)^2\), nên nghiệm thuần nhất là:
+tăng nhanh hơn \(2^n\), nhưng vẫn chậm hơn \(3^n\) khi \(n\) đủ lớn.
+
+## 12. Truy hồi không thuần nhất và hiện tượng cộng hưởng
+
+Chủ đề chính ở đây là truy hồi thuần nhất. Với truy hồi không thuần nhất:
 
 \[
-a_n^{(h)}=A+Bn.
+a_n+c_1a_{n-1}+\cdots+c_ka_{n-k}=g(n),
 \]
 
-Nhưng \(A+Bn\) thế vào vế trái luôn cho `0`, không thể bằng `1`. Đó chưa phải toàn bộ nghiệm của truy hồi đang xét.
-
-Ta cần thêm một nghiệm riêng. Vì:
+nghiệm tổng quát thường gồm:
 
 \[
-n^2-2(n-1)^2+(n-2)^2=2,
+a_n=a_n^{(h)}+a_n^{(p)},
 \]
 
-có thể chọn:
+trong đó \(a_n^{(h)}\) là nghiệm tổng quát của truy hồi thuần nhất tương ứng, còn \(a_n^{(p)}\) là một nghiệm riêng của phương trình không thuần nhất.
+
+Khi dạng dự đoán của nghiệm riêng trùng với một thành phần nghiệm thuần nhất, ta gặp hiện tượng **cộng hưởng**. Khi đó phải nhân dạng dự đoán với \(n^s\), trong đó \(s\) là bội của nghiệm đặc trưng liên quan, để tạo ra một nghiệm riêng độc lập.
+
+Ví dụ, nếu vế phải là \(2^n\) và \(r=2\) là nghiệm đặc trưng bội 2, một dạng dự đoán nghiệm riêng cần bắt đầu với \(n^2K2^n\), thay vì chỉ \(K2^n\). Đây là quy tắc điều chỉnh khi giải truy hồi không thuần nhất; cần thay vào phương trình để tìm hằng số \(K\).
+
+## 13. Những lỗi thường gặp
+
+| Lỗi | Vì sao sai | Cách khắc phục |
+|---|---|---|
+| Nghiệm kép \(r\) chỉ viết \(Cr^n\) | Thiếu một nghiệm độc lập | Dùng \((C_0+C_1n)r^n\) |
+| Nghiệm bội ba chỉ viết hai thành phần | Thiếu thành phần \(n^2r^n\) | Với bội \(m\), dùng đủ \(n^jr^n\) từ \(j=0\) đến \(m-1\) |
+| Nhầm bội nghiệm với số nghiệm phân biệt | Tổng số nghiệm tính cả bội mới bằng bậc đa thức | Phân tích nhân tử và ghi rõ bội từng nghiệm |
+| Quên điều kiện đầu | Chưa xác định các hằng số trong nghiệm tổng quát | Lập hệ từ đủ \(k\) điều kiện đầu |
+| Chỉ thử vài số hạng để xác nhận nghiệm | Kiểm tra hữu hạn không thay thế lập luận tổng quát | Thay dạng nghiệm vào truy hồi hoặc dùng toán tử đặc trưng |
+| Bỏ qua nghiệm phức | Có thể làm mất các thành phần dao động | Ghép cặp liên hợp thành sin và cos |
+| Dùng dạng nghiệm thuần nhất cho truy hồi có vế phải | Chưa tính nghiệm riêng | Tách nghiệm thuần nhất và nghiệm riêng |
+| Quên nhân \(n^s\) khi có cộng hưởng | Dạng dự đoán trùng nghiệm thuần nhất, không tạo nghiệm riêng | Nhân với lũy thừa \(n\) theo bội nghiệm tương ứng |
+
+## 14. Bài tập tự kiểm tra
+
+**Câu 1.** Viết dạng nghiệm tương ứng khi \(r=3\) là nghiệm đặc trưng bội 2.
+
+**Câu 2.** Giải truy hồi:
 
 \[
-a_n^{(p)}=\frac{n^2}{2}.
+a_n-2a_{n-1}+a_{n-2}=0,
+\quad a_0=2,\ a_1=7.
 \]
 
-Vậy dạng đầy đủ là:
+**Câu 3.** Giải truy hồi:
 
 \[
-a_n=A+Bn+\frac{n^2}{2}.
+a_n-4a_{n-1}+4a_{n-2}=0,
+\quad a_0=2,\ a_1=8.
 \]
 
-Ví dụ này giúp xác định đúng phạm vi: quy tắc nghiệm lặp trực tiếp mô tả phần thuần nhất. Hạng không thuần nhất đòi hỏi một bước xử lý bổ sung.
+**Câu 4.** Nếu đa thức đặc trưng là \((r-1)^3(r+2)^2\), dạng nghiệm tổng quát có bao nhiêu hằng số và có dạng nào?
 
-## 13. Các lỗi thường gặp
+**Câu 5.** Với nghiệm đặc trưng phức \(r=\rho e^{i\theta}\) có bội 2 và cặp liên hợp của nó, hãy viết các thành phần nghiệm thực.
 
-| Lỗi | Cách sửa |
-|---|---|
-| Viết \(Ar^n+Br^n\) cho nghiệm kép | Dùng \((A+Bn)r^n\) |
-| Nghiệm bội `m` nhưng dùng đa thức bậc `m` | Bậc tối đa là `m - 1` |
-| Truy hồi bậc `d` nhưng chỉ có ít hơn `d` hằng số trong dạng tổng quát | Đếm lại bội của các nghiệm và các hàm độc lập |
-| Chỉ kiểm tra phương trình đặc trưng | Cần thay đủ điều kiện đầu để chọn dãy cụ thể |
-| Mặc định hệ số của bậc cao nhất luôn khác `0` | Giải hệ điều kiện đầu trước khi kết luận tăng trưởng |
-| Bỏ dấu của nghiệm âm | Giữ nguyên \(r^n\) trong công thức chính xác |
-| Áp dụng nguyên dạng cho truy hồi có hạng ngoài | Tách nghiệm thuần nhất và nghiệm riêng |
+**Câu 6.** Vì sao nghiệm bội \(m\) tạo ra nhân tử đa thức có bậc tối đa \(m-1\)?
 
-Khi xác định bội bằng phép đạo hàm của đa thức, nghiệm `r` có bội đúng `m` nếu:
+**Câu 7.** Một truy hồi không thuần nhất có vế phải \(2^n\), trong khi \(r=2\) là nghiệm đặc trưng bội 2. Vì sao dạng dự đoán nghiệm riêng cần nhân với \(n^2\)?
 
-\[
-p(r)=p'(r)=\cdots=p^{(m-1)}(r)=0,
-\qquad p^{(m)}(r)\ne0.
-\]
+### Gợi ý đáp án
 
-Với đa thức có thể phân tích nhân tử chính xác, dạng nhân tử thường là cách nhìn bội rõ nhất. Một bộ giải số cho ra hai giá trị rất gần nhau chưa đủ tự nó xác nhận một nghiệm kép chính xác; sai số tính toán có thể làm sai cách nhận dạng bội.
+1. \(a_n=(C_0+C_1n)3^n\).
+2. Đa thức đặc trưng \((r-1)^2\), nên \(a_n=C_0+C_1n\). Từ điều kiện đầu \(C_0=2\), \(C_1=5\), do đó \(a_n=2+5n\).
+3. Đa thức đặc trưng \((r-2)^2\), nên \(a_n=(C_0+C_1n)2^n\). Từ \(a_0=2\) có \(C_0=2\); từ \(a_1=8\), \(2(2+C_1)=8\), nên \(C_1=2\). Do đó \(a_n=2(1+n)2^n\).
+4. Có \(3+2=5\) hằng số. Dạng nghiệm là \((C_0+C_1n+C_2n^2)1^n+(D_0+D_1n)(-2)^n\).
+5. \(\rho^n\cos(n\theta)\), \(\rho^n\sin(n\theta)\), \(n\rho^n\cos(n\theta)\), \(n\rho^n\sin(n\theta)\).
+6. Mỗi lần áp dụng toán tử \(E-r\) tương ứng với lấy hiệu tiến của đa thức và làm giảm bậc đi một; sau \(m\) lần, đa thức bậc nhỏ hơn \(m\) bị triệt tiêu.
+7. Vì \(2^n\) đã thuộc nghiệm thuần nhất do \(r=2\) là nghiệm bội 2. Nhân với \(n^2\) tạo dạng độc lập với hai thành phần thuần nhất \(2^n\) và \(n2^n\).
 
-## 14. Quy trình giải một bài có nghiệm lặp
+## Kết luận
 
-1. Chuyển truy hồi về đúng dạng tuyến tính thuần nhất với hệ số hằng.
-2. Lập đa thức đặc trưng, kiểm tra dấu của từng hệ số.
-3. Phân tích nghiệm và xác định bội chính xác.
-4. Với mỗi nghiệm bội `m`, viết đủ \(r^n,nr^n,\ldots,n^{m-1}r^n\).
-5. Cộng các phần nghiệm, kiểm tra tổng số hằng số bằng bậc truy hồi.
-6. Thay điều kiện đầu và giải hệ tuyến tính.
-7. Kiểm tra công thức thu được bằng điều kiện đầu và phép thế vào truy hồi.
-8. Nếu cần phân tích tăng trưởng, xác định phần nào có hệ số khác `0` sau khi giải hệ.
-
-## 15. Bài tập tự luyện
-
-### Bài 1: nghiệm kép đơn giản
-
-Giải:
-
-\[
-a_n=4a_{n-1}-4a_{n-2},\qquad
- a_0=1,\ a_1=4.
-\]
-
-**Gợi ý:** đa thức đặc trưng là \((r-2)^2\). Dùng \(a_n=(A+Bn)2^n\), rồi kiểm tra đủ hai điều kiện đầu.
-
-### Bài 2: nghiệm 1 có bội ba
-
-Cho:
-
-\[
-a_n=3a_{n-1}-3a_{n-2}+a_{n-3}.
-\]
-
-Hãy viết dạng nghiệm tổng quát. Nếu \(a_0=0,a_1=1,a_2=4\), dãy cụ thể là gì?
-
-**Gợi ý:** đa thức đặc trưng là \((r-1)^3\); thử đa thức bậc không quá `2`.
-
-### Bài 3: đếm hằng số
-
-Một đa thức đặc trưng là:
-
-\[
-(r-2)^3(r+1)^2.
-\]
-
-Hãy viết dạng nghiệm thực tổng quát và cho biết cần bao nhiêu điều kiện đầu để xác định duy nhất dãy.
-
-### Bài 4: điều kiện đầu loại bỏ thừa số n
-
-Với truy hồi \(a_n=6a_{n-1}-9a_{n-2}\), tìm điều kiện giữa \(a_0\) và \(a_1\) để nghiệm có dạng \(A3^n\), không có phần \(Bn3^n\).
-
-### Bài 5: đánh giá một dự đoán sai
-
-Một bạn nói: “Nghiệm đặc trưng lớn nhất là `3`, nên mọi nghiệm của truy hồi có bậc \(\Theta(3^n)\).” Hãy dùng nghiệm kép và vai trò của điều kiện đầu để giải thích vì sao kết luận này không đúng nói chung.
-
-## 16. Điều cần nắm vững
-
-Một nghiệm đặc trưng `r` có bội `m` đóng góp một đa thức bậc không quá `m - 1` nhân với \(r^n\). Các thừa số `n` xuất hiện vì phép sai phân liên tiếp làm giảm bậc đa thức, tạo đủ nghiệm độc lập cho truy hồi.
-
-Sau khi viết đúng dạng nghiệm, điều kiện đầu quyết định những hệ số nào thực sự xuất hiện. Chỉ từ dãy cụ thể đó mới có thể kết luận chính xác về giá trị và tốc độ tăng trưởng.
+Với truy hồi tuyến tính thuần nhất hệ số hằng, nghiệm được xây dựng từ các nghiệm của đa thức đặc trưng. Nếu một nghiệm \(r\) có bội \(m\), các thành phần tương ứng là \(r^n,nr^n,\ldots,n^{m-1}r^n\), tức một đa thức bậc tối đa \(m-1\) nhân với \(r^n\). Sau khi ghép các thành phần từ mọi nghiệm, dùng điều kiện đầu để xác định hằng số. Quy tắc nghiệm lặp giúp giải truy hồi chính xác và hiểu tác động của nhân tử đa thức lên tốc độ tăng trưởng thuật toán.

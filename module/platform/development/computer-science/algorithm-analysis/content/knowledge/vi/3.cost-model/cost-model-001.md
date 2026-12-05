@@ -1,172 +1,266 @@
 # Chọn phép toán cơ bản và đơn vị đo chi phí
 
-Muốn phân tích chi phí của một thuật toán, trước hết cần quyết định sẽ đếm điều gì. Một chương trình có thể thực hiện phép so sánh, phép cộng, phép nhân, truy cập bộ nhớ, đọc dữ liệu từ đĩa và trao đổi thông tin giữa các bộ xử lý. Mỗi hoạt động phản ánh một phần công việc, nhưng không phải hoạt động nào cũng quan trọng như nhau đối với mọi bài toán.
+Khi phân tích một thuật toán, ta thường muốn trả lời câu hỏi: khối lượng công việc tăng lên như thế nào khi dữ liệu đầu vào lớn dần? Muốn trả lời có ý nghĩa, trước hết phải xác định **đang đếm công việc gì** và **mỗi đơn vị công việc được tính ra sao**. Một thuật toán có thể thực hiện phép so sánh, phép cộng, truy cập bộ nhớ, cấp phát vùng nhớ và đọc dữ liệu từ đĩa. Các hoạt động này không nhất thiết có cùng chi phí.
 
-Mô hình tính chi phí xác định tài nguyên hoặc hoạt động được quan sát, đơn vị dùng để đo và các giả định khi đếm. Một mô hình phù hợp giúp mô tả cách chi phí tăng theo kích thước đầu vào, so sánh các thuật toán và nhận ra giới hạn của kết luận. Nếu chọn sai đại lượng, phép phân tích có thể rất chính xác đối với một loại thao tác nhưng lại bỏ qua nút thắt thực sự của chương trình.
+Bài học này thuộc chương **Mô hình tính chi phí** của học phần phân tích thuật toán. Nội dung tập trung vào cách chọn phép toán cơ bản, xác định kích thước đầu vào và công bố mô hình chi phí để kết quả phân tích có thể được hiểu và so sánh đúng.
 
-Trong mô-đun `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, người học phân tích tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Mô hình tính chi phí là nền tảng để kết nối các phương pháp đó với cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Bài học này tập trung vào cách chọn phép toán cơ bản và đơn vị đo sao cho phù hợp với câu hỏi cần trả lời.
+Sau bài học, người học có thể:
 
-## 1. Mô hình chi phí trả lời câu hỏi nào?
+- Xác định các tham số mô tả kích thước đầu vào của một bài toán.
+- Chọn phép toán cơ bản phù hợp với mục tiêu và cấu trúc của thuật toán.
+- Phân biệt số lần thực hiện phép toán với thời gian chạy thực tế.
+- Mô tả đơn vị chi phí bằng mô hình RAM, mô hình chi phí có trọng số, mô hình bit hoặc mô hình I/O.
+- Thiết lập biểu thức đếm phép toán và giải thích các giả định đứng sau biểu thức đó.
 
-Thời gian chạy đo bằng giây phụ thuộc vào nhiều yếu tố: bộ xử lý, bộ nhớ, hệ điều hành, trình biên dịch, ngôn ngữ lập trình, dữ liệu đầu vào và tải của hệ thống. Vì vậy, đo một chương trình trên một máy cụ thể chưa đủ để giải thích cách thuật toán mở rộng khi đầu vào lớn lên.
+## 1. Vì sao phải chọn phép toán và đơn vị đo?
 
-Phân tích lý thuyết thường xây dựng một mô hình trừu tượng. Thay vì dự đoán ngay số giây, ta đếm số thao tác hoặc lượng tài nguyên mà thuật toán sử dụng. Mô hình cần làm rõ ba điều:
+Mã nguồn chỉ cho biết những câu lệnh được viết ra. Để phân tích, ta cần chuyển các câu lệnh đó thành một đại lượng có thể đếm được. Chẳng hạn, với thuật toán tìm một phần tử trong mảng, ta có thể đếm số lần so sánh khóa với phần tử mảng. Với thuật toán sắp xếp, số lần so sánh khóa thường là một thước đo hữu ích. Với thuật toán đồ thị, số lần duyệt cạnh hoặc số lần lấy một đỉnh ra khỏi hàng đợi có thể phản ánh khối lượng công việc.
 
-1. **Đại lượng cần đo:** thời gian tính toán, bộ nhớ phụ, số lần truy cập dữ liệu, số khối I/O, lượng giao tiếp hoặc một đại lượng khác.
-2. **Đơn vị đo:** một phép toán cơ bản, một từ máy, một lần truy cập bộ nhớ, một lần truyền khối dữ liệu hoặc một đơn vị thời gian.
-3. **Giả định:** thao tác nào được xem là có chi phí cố định, đầu vào có dạng nào, và những hoạt động nào được tính hoặc bỏ qua.
+**Phép toán cơ bản** là thao tác được chọn làm đại diện để đo một phần quan trọng của công việc thuật toán. Nó thường là thao tác được lặp lại nhiều lần, gắn trực tiếp với nhiệm vụ cần giải quyết và có thể đếm được trong từng lần chạy.
 
-Mô hình không cần mô tả mọi chi tiết của máy tính. Nó cần giữ lại những yếu tố quyết định đối với câu hỏi đang nghiên cứu. Chẳng hạn, khi phân tích thuật toán sắp xếp trong bộ nhớ chính, số phép so sánh có thể là đại lượng hữu ích. Khi xử lý dữ liệu lớn hơn bộ nhớ, số lần đọc và ghi khối dữ liệu có thể phản ánh chi phí tốt hơn.
+**Đơn vị chi phí** quy định cách tính giá phải trả cho một thao tác hoặc một tài nguyên. Ví dụ:
 
-## 2. Xác định kích thước đầu vào trước khi đếm
+- Một phép so sánh hai số nguyên có độ rộng cố định được tính là một đơn vị trong mô hình RAM đơn giản.
+- Một lần đọc một khối dữ liệu từ đĩa được tính là một phép truyền khối trong mô hình I/O.
+- Một phép toán trên số nguyên lớn có thể được tính theo số thao tác bit thay vì tính cả phép toán là một đơn vị.
+- Bộ nhớ có thể được đo bằng số từ máy, số byte hoặc lượng bộ nhớ phụ cực đại được giữ đồng thời.
 
-Chi phí thường được biểu diễn như một hàm theo kích thước đầu vào. Với một danh sách, ta thường ký hiệu số phần tử là `n`. Với đồ thị, có thể cần hai tham số là số đỉnh `V` và số cạnh `E`. Với phép nhân hai ma trận vuông cùng kích thước, kích thước là số hàng hoặc cột `n`. Với chuỗi, độ dài chuỗi có thể là tham số chính.
+Không có một đơn vị duy nhất phù hợp với mọi thuật toán. Đếm phép so sánh là hợp lý khi so sánh khóa chi phối công việc, nhưng có thể gây hiểu nhầm nếu mỗi lần so sánh phải xử lý một chuỗi rất dài. Đếm số phép toán số học có thể phù hợp với một chương trình tính toán ma trận, nhưng chưa chắc phản ánh đúng thuật toán bị giới hạn bởi truy cập đĩa.
 
-Một số bài toán cần nhiều hơn một tham số. Ví dụ, thuật toán xử lý `q` truy vấn trên cơ sở dữ liệu có `n` bản ghi có thể có chi phí phụ thuộc vào cả `n` lẫn `q`. Nếu gộp các tham số thành một con số mà không có lý do, ta có thể che mất yếu tố chi phối chi phí.
+Vì vậy, một kết quả phân tích chỉ rõ ràng khi người viết công bố ít nhất ba điều: kích thước đầu vào được hiểu thế nào, phép toán hoặc tài nguyên nào được đo, và mô hình quy định chi phí của đơn vị đó.
 
-Kích thước đầu vào cũng cần phản ánh đúng dữ liệu mà thuật toán nhận. Với số nguyên rất lớn, giá trị `n` không cho biết đầy đủ chi phí của phép toán nếu số bit biểu diễn `n` cũng tăng. Với thuật toán ngẫu nhiên, số thao tác có thể phụ thuộc vào phân phối đầu vào hoặc các lựa chọn ngẫu nhiên. Vì vậy, hãy nêu rõ biến kích thước và giả định về dữ liệu trước khi viết hàm chi phí.
+## 2. Xác định kích thước đầu vào
 
-## 3. Chọn phép toán cơ bản
+Trước khi đếm phép toán, hãy xác định biến mô tả quy mô dữ liệu. Ký hiệu $n$ thường được dùng cho số phần tử, nhưng không phải bài toán nào cũng chỉ có một tham số.
 
-Phép toán cơ bản là hoạt động được chọn làm đại diện để đếm công việc của thuật toán trong một mô hình cụ thể. Việc chọn phép toán phụ thuộc vào bài toán và cấu trúc của thuật toán.
-
-Một phép toán phù hợp thường có các đặc điểm sau:
-
-- Nó gắn trực tiếp với phần công việc chính của thuật toán.
-- Số lần thực hiện có thể đếm hoặc suy ra từ cấu trúc chương trình.
-- Khi đầu vào tăng, số lần thực hiện phản ánh được xu hướng tăng trưởng của công việc.
-- Nó phù hợp với mục tiêu phân tích, chẳng hạn so sánh, tính toán số học hay truy cập dữ liệu.
-
-Ví dụ, trong các bài toán khác nhau, ta có thể chọn:
-
-| Bài toán hoặc thuật toán | Phép toán có thể chọn | Lý do |
+| Dạng bài toán | Tham số thường dùng | Ý nghĩa |
 |---|---|---|
-| Tìm kiếm một giá trị trong danh sách | So sánh khóa với phần tử | Việc tìm kiếm chủ yếu tiến triển qua các phép kiểm tra khóa |
-| Sắp xếp bằng so sánh | So sánh hai khóa | Số phép so sánh thường là thước đo chính để phân tích thuật toán sắp xếp dựa trên so sánh |
-| Nhân ma trận | Phép nhân số học hoặc cả phép nhân và phép cộng | Hai thao tác được lặp lại theo các chỉ số của ma trận |
-| Duyệt đồ thị | Xét một đỉnh hoặc một cạnh | Số đỉnh và cạnh được xử lý quyết định khối lượng công việc |
-| Tìm mẫu trong văn bản | So sánh ký tự | Công việc phụ thuộc vào số ký tự được kiểm tra |
+| Tìm kiếm hoặc sắp xếp mảng | $n$ | Số phần tử trong mảng |
+| Đồ thị | $V, E$ | Số đỉnh và số cạnh |
+| Ma trận | $r, c$, hoặc $n$ | Số hàng, số cột; $n$ nếu là ma trận vuông |
+| Chuỗi | $n$, $L$ | Số chuỗi và độ dài chuỗi, tùy bài toán |
+| Số nguyên lớn | $b$ | Số bit cần biểu diễn một giá trị |
+| Tệp dữ liệu | $N$, $B$ | Số bản ghi và số bản ghi trong một khối I/O |
 
-Không có một phép toán cơ bản dùng tốt cho mọi thuật toán. Chọn phép cộng làm đơn vị cho một thuật toán chủ yếu đọc dữ liệu từ đĩa có thể bỏ qua chi phí quan trọng nhất. Tương tự, chỉ đếm số lần gọi hàm không đủ để mô tả một thuật toán mà mỗi lần gọi xử lý lượng dữ liệu rất khác nhau.
+Chẳng hạn, hai đồ thị có cùng số đỉnh nhưng số cạnh rất khác nhau có thể tạo ra khối lượng công việc khác nhau. Nếu thuật toán duyệt từng cạnh, chỉ dùng $V$ để mô tả kích thước là chưa đủ; cần cả $E$. Tương tự, hai mảng có cùng số phần tử nhưng chứa các số nguyên có độ dài bit rất khác nhau có thể có chi phí số học khác nhau.
 
-### Đếm một loại thao tác hay nhiều loại?
+Khi có nhiều tham số, hãy giữ chúng trong biểu thức cho đến khi có căn cứ để rút gọn. Viết $T(V,E)$ thường cung cấp thông tin rõ hơn việc tùy tiện thay mọi thứ bằng một biến $n$. Nếu cần một tham số tổng hợp, phải nói rõ cách định nghĩa nó, ví dụ kích thước đầu vào tính theo tổng số bit được mã hóa.
 
-Nếu một loại thao tác chi phối công việc hoặc đủ đại diện cho mục tiêu phân tích, có thể chỉ đếm loại đó. Ví dụ, khi phân tích số phép so sánh của một thuật toán sắp xếp, ta chủ động chọn phép so sánh làm thước đo và ghi rõ phạm vi này.
+## 3. Cách chọn phép toán cơ bản
 
-Nếu các loại thao tác có vai trò đáng kể hoặc chi phí khác nhau, nên đếm riêng từng loại. Gọi `N_i(n)` là số lần thực hiện thao tác loại `i` với đầu vào kích thước `n`, và `c_i` là chi phí của một thao tác loại đó. Mô hình có trọng số có dạng:
+Có thể chọn phép toán theo quy trình sau.
+
+1. **Xác định nhiệm vụ chính.** Thuật toán đang tìm kiếm, sắp xếp, tính toán số học, duyệt đồ thị hay truyền dữ liệu?
+2. **Tìm thao tác lặp lại gắn với nhiệm vụ.** Xem các vòng lặp, lời gọi đệ quy và thao tác trên cấu trúc dữ liệu. Xác định thao tác nào được thực hiện nhiều lần hoặc phản ánh trực tiếp công việc cần làm.
+3. **Kiểm tra khả năng đếm.** Với một đầu vào cụ thể, có thể xác định số lần thao tác xảy ra bằng cách lần theo thuật toán hay không?
+4. **Kiểm tra giả định về chi phí.** Mỗi lần thao tác có thể xem là hằng số không? Chi phí có phụ thuộc vào độ dài dữ liệu, kích thước số hay vị trí truy cập không?
+5. **Nêu rõ lựa chọn.** Ghi tên phép toán, đơn vị và lý do chọn. Nếu nhiều thao tác đều quan trọng, hãy đếm riêng từng loại.
+
+Một số lựa chọn thường gặp:
+
+| Bài toán hoặc thuật toán | Phép toán cơ bản có thể chọn | Khi nào lựa chọn này hữu ích? |
+|---|---|---|
+| Tìm kiếm trong mảng | So sánh khóa cần tìm với một phần tử | Số phép so sánh phản ánh số vị trí đã kiểm tra |
+| Sắp xếp | So sánh hai khóa | Phù hợp khi so sánh quyết định thứ tự và chiếm phần đáng kể công việc |
+| Nhân hai ma trận | Nhân hai phần tử vô hướng; hoặc phép cộng tích | Cho phép đếm trực tiếp các phép toán số học của vòng lặp ba tầng |
+| Duyệt đồ thị | Kiểm tra hoặc duyệt một cạnh; lấy một đỉnh khỏi hàng đợi | Phù hợp khi khối lượng công việc phụ thuộc vào $V$ và $E$ |
+| Tìm ước chung lớn nhất bằng Euclid | Phép chia lấy dư | Số vòng lặp gắn với số lần cập nhật cặp số |
+| Xử lý tệp lớn | Đọc hoặc ghi một khối dữ liệu | Phù hợp khi truyền dữ liệu giữa bộ nhớ trong và thiết bị lưu trữ là chi phí chính |
+
+Phép toán được chọn không nhất thiết là thao tác duy nhất cần quan tâm. Ví dụ, với sắp xếp, số phép so sánh có thể là thước đo tốt để phân tích lý thuyết; khi triển khai trên dữ liệu lớn, số lần di chuyển phần tử hoặc truy cập bộ nhớ cũng có thể ảnh hưởng đáng kể. Nếu một thao tác được chọn không phản ánh được nút thắt của hệ thống, hãy bổ sung một thước đo khác thay vì cố diễn giải một con số duy nhất thành toàn bộ chi phí.
+
+## 4. Các mô hình đơn vị chi phí
+
+### 4.1. Mô hình RAM và giả định chi phí đơn vị
+
+Mô hình RAM (Random Access Machine) trừu tượng hóa máy tính thành một máy có bộ xử lý thực hiện từng thao tác và bộ nhớ cho phép truy cập theo địa chỉ. Trong mô hình RAM đơn giản, các thao tác nguyên thủy trên một từ máy, chẳng hạn cộng, trừ, so sánh, gán hoặc đọc một ô nhớ, thường được giả định có chi phí $O(1)$.
+
+Giả định này hữu ích vì giúp tập trung vào cách số lần thao tác tăng theo kích thước đầu vào, thay vì phụ thuộc vào một bộ xử lý cụ thể. Tuy nhiên, cần hiểu đúng phạm vi của nó:
+
+- Một từ máy có độ rộng cố định chỉ chứa được giá trị trong một phạm vi nhất định.
+- Phép toán trên một số nguyên tùy ý lớn không mặc nhiên có chi phí hằng số.
+- Mô hình đơn giản thường không mô tả đầy đủ cache, phân cấp bộ nhớ, truy cập đĩa hay độ trễ mạng.
+- Chi phí hằng số trong mô hình là giả định phân tích, không có nghĩa mọi lệnh trên máy thật mất cùng số chu kỳ.
+
+Nếu một thuật toán thực hiện $C(n)$ lần phép toán cơ bản và mỗi lần được tính một đơn vị, ta có thể dùng $C(n)$ làm hàm chi phí theo mô hình đó. Nếu các thao tác đều được tính với chi phí hằng số và số lần thực hiện của chúng có cùng bậc tăng trưởng, phép toán đại diện thường đủ để xác định bậc tiệm cận.
+
+### 4.2. Mô hình chi phí có trọng số
+
+Trong một mô hình chi tiết hơn, mỗi loại thao tác có một trọng số riêng. Gọi $N_i(n)$ là số lần thực hiện thao tác loại $i$, và $c_i$ là chi phí của một lần thao tác đó. Khi ấy:
 
 \[
-T(n) = \sum_{i=1}^{k} c_i N_i(n)
+T(n) = \sum_{i=1}^{k} c_i N_i(n) + T_{\text{phụ}}(n)
 \]
 
-Trong đó, `T(n)` là tổng chi phí theo mô hình, còn `c_i` là trọng số hoặc chi phí đơn vị của loại thao tác thứ `i`. Nếu chưa biết chính xác các trọng số, ta vẫn có thể giữ các số đếm riêng hoặc dùng giả định đơn giản để phân tích bậc tăng trưởng.
+Trong đó $T_{\text{phụ}}(n)$ có thể bao gồm chi phí điều khiển vòng lặp, khởi tạo, cấp phát hoặc những thao tác chưa được liệt kê riêng. Nếu đang phân tích theo mô hình RAM đơn giản, các chi phí nguyên thủy thường được coi là hằng số. Nếu đang ước lượng trên một nền tảng cụ thể, các trọng số có thể được ước lượng từ phép đo hoặc tài liệu phần cứng.
 
-## 4. Mô hình đơn vị chi phí
+Mô hình có trọng số hữu ích khi phép nhân đắt hơn phép cộng, truy cập bộ nhớ có chi phí đáng kể, hoặc các thao tác có đặc tính rất khác nhau. Các trọng số phải cùng một hệ đơn vị, chẳng hạn chu kỳ xử lý hoặc giây. Không cộng trực tiếp số byte với số giây nếu chưa có quy tắc chuyển đổi.
 
-Mô hình đơn vị chi phí (unit-cost model) giả định mỗi thao tác cơ bản thuộc tập thao tác đã chọn đều có chi phí bằng một đơn vị. Khi đó, tổng chi phí là số thao tác được đếm:
+### 4.3. Mô hình độ phức tạp bit
+
+Trong mô hình độ phức tạp bit, chi phí được tính theo số thao tác trên bit của dữ liệu. Mô hình này quan trọng với số nguyên lớn, số hữu tỉ, mật mã và các thuật toán số học.
+
+Ví dụ, cộng hai số nguyên có $b$ bit cần xử lý một số lượng bit tỷ lệ với $b$, nên phép cộng không còn được xem là một thao tác hằng số khi $b$ tăng. Phép nhân số nguyên lớn cũng có chi phí phụ thuộc vào độ dài biểu diễn và thuật toán nhân được sử dụng. Vì vậy, khi dữ liệu có thể tăng độ dài, hãy đưa số bit $b$ vào mô hình thay vì chỉ đếm số phép toán số học.
+
+Trong mô hình RAM từ máy, một phép toán trên một từ có độ rộng cố định có thể được tính là hằng số. Trong mô hình bit, cùng một phép toán trên một số có hàng nghìn bit cần được phân tích chi tiết hơn. Hai kết quả này không mâu thuẫn; chúng đang trả lời hai câu hỏi dưới hai mô hình khác nhau.
+
+### 4.4. Mô hình I/O và mô hình song song
+
+Với dữ liệu lớn hơn nhiều so với bộ nhớ chính, thời gian truyền dữ liệu giữa bộ nhớ trong và thiết bị lưu trữ có thể chi phối. Mô hình I/O thường chia dữ liệu thành các khối, mỗi khối chứa $B$ phần tử, rồi đếm số lần truyền khối. Chẳng hạn, với $N>0$, đọc tuần tự $N$ phần tử cần khoảng $\Theta(1 + N/B)$ lần đọc khối nếu dữ liệu được lưu liên tục; nếu tệp rỗng thì không cần truyền khối. Trong trường hợp này, đếm số phép cộng của chương trình có thể không phản ánh chi phí chính.
+
+Với thuật toán song song, hai đại lượng quan trọng là:
+
+- **Work (W):** tổng số thao tác mà tất cả bộ xử lý phải thực hiện.
+- **Span (S):** độ dài đường phụ thuộc dài nhất, tức số bước tối thiểu trên đường tính toán tuần tự dài nhất.
+
+Với $P$ bộ xử lý, thời gian chạy song song bị chặn dưới bởi cả $W/P$ và $S$, chưa tính đầy đủ chi phí điều phối, đồng bộ và truyền dữ liệu. Do đó, chỉ đếm tổng số phép toán chưa đủ để đánh giá mức độ song song hóa.
+
+## 5. Từ phép toán cơ bản đến hàm chi phí
+
+Sau khi chọn phép toán và mô hình, ta đếm số lần thực hiện theo kích thước đầu vào. Gọi $C(n)$ là số lần thực hiện phép toán cơ bản trên đầu vào có kích thước $n$. Các bước phân tích thường là:
+
+1. Xác định vị trí phép toán trong mã giả hoặc mã nguồn.
+2. Đếm số lần vòng lặp chứa phép toán chạy; với đệ quy, lập quan hệ truy hồi cho số lần gọi hoặc số phép toán.
+3. Xác định số lần thực hiện có phụ thuộc dữ liệu đầu vào hay không.
+4. Tách trường hợp tốt nhất, xấu nhất hoặc trung bình khi số lần thao tác thay đổi theo dữ liệu.
+5. Chuyển số lần thao tác thành hàm chi phí theo mô hình đã công bố.
+
+Nếu chỉ đo một phép toán cơ bản với chi phí đơn vị, hàm chi phí có thể chính là $C(n)$. Nếu đếm nhiều loại thao tác, dùng tổng có trọng số. Sau đó mới rút gọn về ký pháp tiệm cận như $O(n)$, $\Theta(n^2)$ hoặc $\Omega(n\log n)$, tùy kết quả và loại cận đang xét.
+
+Không nên bỏ qua trường hợp đầu vào. Một thuật toán có thể dừng ngay khi tìm thấy kết quả, nên số phép toán thay đổi theo vị trí phần tử hoặc theo cấu trúc dữ liệu. Cũng cần phân biệt:
+
+- **Tốt nhất:** số thao tác ít nhất trong các đầu vào có cùng kích thước.
+- **Xấu nhất:** số thao tác nhiều nhất trong các đầu vào có cùng kích thước.
+- **Trung bình hoặc kỳ vọng:** số thao tác trung bình theo một phân phối đầu vào đã nêu rõ.
+
+Trung bình không có nghĩa là lấy trung bình tùy ý giữa trường hợp tốt nhất và xấu nhất. Muốn tính kỳ vọng, phải mô tả phân phối hoặc giả định xác suất.
+
+## 6. Ví dụ 1: Chọn phép so sánh cho tìm kiếm tuyến tính
+
+Xét thuật toán tìm giá trị `x` trong mảng `A` gồm $n$ phần tử. Ta chọn phép toán cơ bản là **so sánh `A[i]` với `x`** vì mỗi phần tử được kiểm tra bằng phép so sánh này và kết quả so sánh quyết định thuật toán có thể dừng hay không.
+
+```text
+LinearSearch(A, x):
+    n = length(A)
+    for i = 0 to n - 1:
+        if A[i] == x:
+            return i
+    return -1
+```
+
+Đặt $C(n)$ là số phép so sánh khóa. Nếu `x` xuất hiện ở vị trí $k$, với chỉ số bắt đầu từ 0, thuật toán thực hiện $k+1$ phép so sánh. Nếu không xuất hiện, thuật toán thực hiện $n$ phép so sánh.
+
+| Trường hợp | Số phép so sánh khóa |
+|---|---:|
+| Tìm thấy ngay phần tử đầu tiên | $1$ |
+| Tìm thấy ở vị trí $k$ | $k+1$ |
+| Không tìm thấy | $n$ |
+| Xấu nhất | $n$ |
+
+Trường hợp tốt nhất có $C(n)=1$ khi $n\geq 1$. Trường hợp xấu nhất có $C(n)=n$, do đó số phép so sánh trong trường hợp xấu nhất là $\Theta(n)$.
+
+Nếu biết chắc `x` có mặt và vị trí của nó phân bố đều trên $n$ vị trí, kỳ vọng số phép so sánh là:
 
 \[
-T(n) = \sum_{i=1}^{k} N_i(n)
+\mathbb{E}[C(n)] = \frac{1+2+\cdots+n}{n} = \frac{n+1}{2}
 \]
 
-Nếu chỉ theo dõi một loại thao tác, `T(n)` đơn giản là số lần thao tác đó được thực hiện. Mô hình này hữu ích vì dễ phân tích vòng lặp, đệ quy và các thuật toán trên cấu trúc dữ liệu quen thuộc.
+Nếu xác suất `x` có mặt là $q$, và khi có mặt thì vị trí phân bố đều, còn khi không có mặt thì thuật toán phải kiểm tra hết mảng, ta có:
 
-Ví dụ, với tìm kiếm tuyến tính trên danh sách có `n` phần tử, nếu chọn phép so sánh khóa làm thao tác cơ bản thì trường hợp xấu nhất cần `n` phép so sánh. Trong mô hình đếm phép so sánh, chi phí xấu nhất là `T(n) = n`, có bậc tăng trưởng `Θ(n)`. Kết quả này không khẳng định chương trình chạy đúng `n` giây hay mọi phép so sánh trên mọi máy đều tốn cùng thời gian.
+\[
+\mathbb{E}[C(n)] = q\frac{n+1}{2} + (1-q)n
+\]
 
-Mô hình đơn vị thường gắn với mô hình máy RAM (Random Access Machine). Trong mô hình RAM cơ bản, các thao tác nguyên thủy trên một từ máy và truy cập một ô nhớ được xem là có chi phí hằng số. Giả định này giúp phân tích thuật toán độc lập tương đối với một thiết bị cụ thể.
+Các công thức kỳ vọng trên phụ thuộc vào giả định phân phối đã nêu. Nếu dữ liệu thường đặt phần tử cần tìm ở đầu mảng, kỳ vọng thực tế sẽ khác.
 
-Tuy nhiên, cần hiểu giới hạn của giả định. Một từ máy có độ rộng hữu hạn. Phép cộng hai số nguyên nằm trong một từ có thể được xem là thao tác hằng số, nhưng phép nhân hai số nguyên có hàng triệu bit không thể mặc nhiên được tính như một phép nhân đơn vị. Tương tự, truy cập mảng theo chỉ số trong RAM không phản ánh đầy đủ độ trễ khi dữ liệu nằm trên đĩa hoặc khi truy cập gây lỗi bộ nhớ đệm.
+Trong mô hình RAM với phần tử có kích thước cố định, mỗi phép so sánh được tính là một đơn vị. Khi đó số phép so sánh là một thước đo phù hợp cho bậc thời gian của tìm kiếm tuyến tính. Tuy nhiên, nếu mỗi phần tử là một chuỗi có độ dài tối đa $L$, một phép so sánh chuỗi có thể phải kiểm tra đến $L$ ký tự. Khi ấy, cần tính thêm độ dài chuỗi hoặc dùng mô hình chi phí có trọng số; không nên tự động xem mỗi phép so sánh chuỗi là $O(1)$.
 
-## 5. Ví dụ đếm chi phí trong phép nhân ma trận
+## 7. Ví dụ 2: Nhiều loại phép toán trong nhân ma trận
 
-Xét phép nhân hai ma trận vuông `A` và `B`, mỗi ma trận có kích thước `n × n`. Kết quả `C` cũng có kích thước `n × n`. Cách tính trực tiếp mỗi phần tử kết quả là tổng của `n` tích:
+Giả sử $n\geq 1$. Xét phép nhân hai ma trận vuông $A$ và $B$, mỗi ma trận có kích thước $n\times n$. Phần tử ở hàng $i$, cột $j$ của ma trận kết quả là tổng của $n$ tích tương ứng.
 
-```python
-def multiply(A, B):
-    n = len(A)
-    C = [[0] * n for _ in range(n)]
-
-    for i in range(n):
-        for j in range(n):
-            total = 0
-            for k in range(n):
-                total += A[i][k] * B[k][j]
-            C[i][j] = total
-
+```text
+MatrixMultiply(A, B):
+    for i = 0 to n - 1:
+        for j = 0 to n - 1:
+            s = A[i][0] * B[0][j]
+            for k = 1 to n - 1:
+                s = s + A[i][k] * B[k][j]
+            C[i][j] = s
     return C
 ```
 
-Có `n²` vị trí trong ma trận kết quả. Với mỗi vị trí, vòng lặp trong cùng thực hiện `n` lần. Nếu chọn phép nhân làm thao tác cơ bản, số phép nhân là:
+Ta có thể chọn phép nhân vô hướng làm phép toán cơ bản. Mỗi phần tử của $C$ cần $n$ phép nhân và có $n^2$ phần tử kết quả, nên tổng số phép nhân là:
 
 \[
-N_{mul}(n) = n^2 \cdot n = n^3
+M(n) = n^2\cdot n = n^3
 \]
 
-Nếu đếm cả phép cộng tích lũy `total += ...`, số phép cộng cũng là `n³` theo đúng cách cài đặt trong ví dụ, vì mỗi vị trí bắt đầu từ `0` rồi cộng thêm `n` tích. Bỏ qua chi phí tạo mảng, gán, truy cập chỉ số và điều khiển vòng lặp, mô hình có trọng số cho phần số học là:
+Nếu chọn phép cộng làm phép toán cơ bản, mỗi phần tử kết quả cần $n-1$ phép cộng để cộng các tích, nên:
 
 \[
-T_{arith}(n) = c_{mul} n^3 + c_{add} n^3
+A(n) = n^2(n-1)
 \]
 
-Trong mô hình đơn vị, nếu mỗi phép nhân và phép cộng đều có chi phí một đơn vị, ta có `T_arith(n) = 2n³`, do đó chi phí số học thuộc `Θ(n³)`. Nếu chỉ đếm phép nhân, kết quả cũng có bậc `Θ(n³)`, nhưng phép đếm đó không thể hiện riêng chi phí phép cộng.
+Hai lựa chọn đều hợp lý, nhưng chúng đo hai loại thao tác khác nhau. Nếu mỗi phép nhân và phép cộng có chi phí hằng số tương ứng $c_m$ và $c_a$, ta có thể mô tả phần chi phí số học bằng:
 
-Ví dụ này cho thấy cần ghi rõ mình đang đếm thao tác nào. Hai biểu thức có thể cùng bậc tiệm cận nhưng khác hằng số và khác nội dung được đo. Khi phân tích thời gian thực tế, truy cập bộ nhớ và cách lưu ma trận cũng có thể ảnh hưởng đáng kể.
+\[
+T_{\text{số học}}(n) = c_m n^3 + c_a n^2(n-1)
+\]
 
-## 6. Khi nào cần mô hình có trọng số?
+Với mô hình RAM và chi phí hằng số cho phép toán vô hướng, thời gian, kể cả chi phí điều khiển vòng lặp, có bậc $\Theta(n^3)$. Nếu các phần tử là số nguyên lớn, chi phí của phép nhân và phép cộng phụ thuộc vào số bit của chúng; khi đó cần chuyển sang mô hình bit hoặc đưa độ dài bit vào hàm chi phí.
 
-Mô hình đơn vị phù hợp khi các thao tác được chọn có chi phí tương đương theo giả định của mô hình, hoặc khi mục tiêu chỉ là so sánh bậc tăng trưởng. Trong các trường hợp khác, nên phân biệt chi phí của từng thao tác.
+Ví dụ này cho thấy phép toán cơ bản là một lựa chọn phân tích. Người viết phải nêu lựa chọn ấy, và có thể đếm nhiều loại thao tác khi cần mô tả chi phí chính xác hơn.
 
-Ví dụ, một chương trình có thể thực hiện nhiều phép cộng số nguyên nhỏ nhưng chỉ đọc dữ liệu từ đĩa vài lần. Nếu mỗi lần đọc phải chờ một khoảng thời gian lớn so với phép cộng, đếm tất cả hoạt động như nhau sẽ không phản ánh thời gian chạy. Mô hình có trọng số có thể biểu diễn phần tính toán và phần I/O riêng, miễn là các trọng số và giả định được xác định rõ.
+## 8. Đo bộ nhớ, I/O và thời gian thực nghiệm
 
-Trọng số không nhất thiết phải là thời gian tuyệt đối. Chúng có thể là chi phí tương đối, số byte, năng lượng, hoặc số đơn vị tài nguyên theo một mô hình phần cứng. Nếu trọng số thay đổi theo kích thước dữ liệu, không nên gộp chúng thành hằng số mà không chứng minh điều đó hợp lý.
+Phân tích thuật toán không chỉ có thời gian. Cũng cần xác định đơn vị đo phù hợp cho tài nguyên đang quan tâm.
 
-## 7. Chọn đơn vị theo tầng lưu trữ và cách thực thi
+**Bộ nhớ:** Có thể đếm số ô nhớ, số từ máy hoặc số byte. Với độ phức tạp không gian phụ, thường đếm lượng bộ nhớ bổ sung cực đại được sử dụng trong quá trình chạy, không tính vùng lưu đầu vào. Tuy nhiên, một số tài liệu tính cả đầu vào và đầu ra; vì vậy cần nêu quy ước. Bộ nhớ đỉnh khác với tổng số byte đã cấp phát trong suốt quá trình chạy: vùng nhớ được giải phóng rồi cấp phát lại có thể làm tổng lượng cấp phát lớn nhưng không đồng thời chiếm cùng một lượng bộ nhớ.
 
-### Bộ nhớ chính và bộ nhớ đệm
+**I/O:** Có thể đếm số lần đọc/ghi khối, số byte truyền hoặc số yêu cầu truy cập. Với hệ thống xử lý tệp lớn, số lần truyền khối thường có ý nghĩa hơn số phép toán số học. Phải nêu kích thước khối và giả định về cách dữ liệu được bố trí.
 
-Trong mô hình RAM cơ bản, truy cập một ô nhớ được xem là một thao tác có chi phí hằng số. Máy tính thực tế có nhiều tầng bộ nhớ đệm với độ trễ khác nhau. Một thuật toán truy cập tuần tự có thể tận dụng tính cục bộ không gian, trong khi truy cập ngẫu nhiên có thể gây nhiều lần bỏ lỡ bộ nhớ đệm. Nếu hiệu năng phụ thuộc mạnh vào hành vi này, cần dùng mô hình có xét số lần truy cập hoặc lỗi bộ nhớ đệm thay vì chỉ đếm phép tính.
+**Thời gian thực nghiệm:** Có thể đo bằng giây, mili giây hoặc chu kỳ xử lý. Kết quả phụ thuộc vào bộ xử lý, bộ nhớ, hệ điều hành, trình biên dịch, cách biên dịch, dữ liệu thử và tải của hệ thống. Một phép đo thời gian là bằng chứng về lần chạy trên điều kiện cụ thể; nó không tự chứng minh cận tiệm cận cho mọi đầu vào.
 
-### Dữ liệu ngoài bộ nhớ chính
+Để đối chiếu lý thuyết với thực nghiệm, có thể thêm bộ đếm cho phép toán cơ bản rồi chạy nhiều kích thước và nhiều dạng dữ liệu. Bộ đếm giúp kiểm tra số lần thao tác; đồng hồ giúp quan sát thời gian thực tế. Hai phép đo trả lời hai câu hỏi khác nhau và nên được ghi riêng.
 
-Khi dữ liệu lớn hơn RAM, đơn vị phù hợp có thể là một lần truyền khối dữ liệu giữa bộ nhớ chính và thiết bị lưu trữ. Trong mô hình I/O, thường ký hiệu `B` là số phần tử có thể truyền trong một khối. Ta đếm số lần đọc hoặc ghi khối, vì một lần truy cập đĩa có chi phí khác đáng kể so với một phép toán trong CPU.
+## 9. Những sai lầm thường gặp
 
-Ví dụ, quét tuần tự `n` phần tử được lưu liên tiếp cần khoảng `Θ(n/B)` lần truyền khối trong mô hình lý tưởng. Nếu thuật toán truy cập từng phần tử ở các vị trí rời rạc, số lần truyền có thể lớn hơn nhiều. Do đó, số phép tính CPU và số lần truyền khối trả lời hai câu hỏi hiệu năng khác nhau.
+- **Chọn thao tác dễ đếm nhưng không đại diện cho công việc.** Ví dụ, chỉ đếm số lần gán trong một thuật toán mà chi phí chính nằm ở việc đọc dữ liệu từ đĩa.
+- **Không công bố mô hình.** Nói một phép nhân là một đơn vị mà không nói số có độ dài cố định hay số nguyên lớn sẽ khiến kết quả thiếu điều kiện áp dụng.
+- **Chỉ dùng một tham số đầu vào.** Với đồ thị, bỏ qua số cạnh có thể làm mất phần lớn thông tin về quy mô công việc.
+- **Thay đổi phép toán giữa chừng.** Nếu lúc đầu đếm phép so sánh nhưng sau đó diễn giải kết quả như số lần truy cập bộ nhớ, lập luận không còn nhất quán.
+- **Đánh đồng số phép toán với số giây.** Một triệu phép toán không tương ứng với một khoảng thời gian cố định trên mọi máy và mọi chương trình.
+- **Tính trung bình mà không nêu phân phối.** Kỳ vọng chỉ có ý nghĩa khi giả định xác suất của đầu vào được xác định.
+- **Bỏ qua chi phí của dữ liệu có độ dài biến đổi.** So sánh chuỗi, số học số lớn và xử lý bản ghi dài có thể tốn nhiều công việc hơn một thao tác nguyên thủy trên từ máy.
 
-### Thuật toán song song
+## 10. Quy trình kiểm tra trước khi kết luận
 
-Trong môi trường song song, chỉ đếm tổng số phép toán chưa mô tả đầy đủ thời gian hoàn thành. Cần phân biệt ít nhất tổng công việc, độ dài đường thực thi phụ thuộc tuần tự (span), số bộ xử lý và chi phí giao tiếp hoặc đồng bộ. Hai thuật toán có cùng tổng công việc có thể có khả năng song song hóa rất khác nhau.
+Trước khi công bố kết quả phân tích, hãy tự kiểm tra:
 
-Nếu dữ liệu phải được truyền giữa các bộ xử lý, số thông điệp hoặc lượng dữ liệu truyền cũng có thể là đơn vị cần đo. Khi mục tiêu là thời gian hoàn thành, mô hình phải xét cả công việc có thể thực hiện đồng thời và phần công việc buộc phải tuần tự.
+- [ ] Đã mô tả đầu vào và các tham số kích thước cần thiết.
+- [ ] Đã nêu phép toán cơ bản hoặc các loại thao tác được đếm.
+- [ ] Đã chỉ rõ đơn vị chi phí và mô hình máy tính được giả định.
+- [ ] Đã giải thích vì sao phép toán được chọn phản ánh công việc của thuật toán.
+- [ ] Đã đếm đúng số lần thao tác theo cấu trúc vòng lặp, điều kiện dừng hoặc đệ quy.
+- [ ] Đã phân biệt trường hợp tốt nhất, xấu nhất và kỳ vọng khi cần.
+- [ ] Đã kiểm tra xem chi phí một thao tác có phụ thuộc vào độ dài dữ liệu hay không.
+- [ ] Đã tách kết quả đếm thao tác khỏi số đo thời gian thực nghiệm.
 
-## 8. Phân biệt số thao tác với thời gian chạy thực tế
+## 11. Bài tập tự luyện
 
-Số thao tác là kết quả của một mô hình; thời gian chạy thực tế là kết quả của chương trình trên một môi trường cụ thể. Hai thuật toán có cùng số phép toán tiệm cận vẫn có thể có thời gian khác nhau do hằng số, cách truy cập bộ nhớ, trình biên dịch, mức độ tối ưu hóa và tải hệ thống.
+**Bài 1.** Một thuật toán duyệt mảng từ trái sang phải để tìm phần tử nhỏ nhất. Thuật toán khởi tạo `minValue = A[0]`, sau đó so sánh từng phần tử còn lại với `minValue` và cập nhật nếu cần. Hãy chọn phép toán cơ bản và xác định số phép so sánh theo $n$, với $n\geq 1$.
 
-Khi cần thời gian thực tế, hãy đo trên môi trường và dữ liệu đại diện. Nên thử nhiều kích thước đầu vào, lặp lại phép đo, giữ điều kiện so sánh nhất quán và tách chi phí chuẩn bị dữ liệu khỏi chi phí xử lý nếu mục tiêu yêu cầu. Ghi rõ đơn vị như mili giây, giây, byte, số lần truy cập hoặc số khối I/O.
+**Gợi ý đáp án:** Chọn phép so sánh hai giá trị. Phần tử đầu tiên được dùng để khởi tạo nên vòng lặp còn lại thực hiện đúng $n-1$ phép so sánh. Số phép so sánh là $C(n)=n-1$, thuộc $\Theta(n)$. Số lần cập nhật biến `minValue` phụ thuộc vào thứ tự dữ liệu và là một đại lượng khác.
 
-Phân tích lý thuyết và đo thực nghiệm có thể kiểm tra lẫn nhau. Mô hình giải thích xu hướng và giả định; phép đo cho thấy các chi phí của hệ thống thực tế. Khi hai kết quả khác nhau, hãy kiểm tra liệu mô hình đã bỏ qua I/O, bộ nhớ đệm, phép toán trên số lớn, giao tiếp hay chi phí khởi tạo hay chưa.
+**Bài 2.** Một chương trình đọc tuần tự $N$ bản ghi từ tệp. Thiết bị lưu trữ truyền mỗi lần một khối gồm $B$ bản ghi. Nếu tệp được lưu liên tục, nên chọn đơn vị chi phí nào để đánh giá phần đọc dữ liệu?
 
-## 9. Quy trình chọn phép toán và đơn vị đo
+**Gợi ý đáp án:** Chọn một lần truyền khối làm đơn vị chi phí I/O. Với $N>0$, số lần đọc khối xấp xỉ $\lceil N/B\rceil$, thuộc $\Theta(1+N/B)$; nếu tệp rỗng thì số lần đọc khối bằng 0. Đếm số phép so sánh hoặc số phép gán trong chương trình không phản ánh trực tiếp lượng dữ liệu phải truyền từ thiết bị lưu trữ.
 
-Khi bắt đầu phân tích một thuật toán, có thể thực hiện theo trình tự sau:
+**Bài 3.** Một thuật toán cộng hai số nguyên có độ dài tối đa $b$ bit. Vì sao không nên mặc định phép cộng luôn có chi phí hằng số?
 
-1. **Nêu câu hỏi cần trả lời.** Muốn so sánh lượng tính toán, bộ nhớ, I/O, giao tiếp hay thời gian chạy?
-2. **Xác định kích thước đầu vào.** Đặt tên cho các tham số như `n`, `V`, `E`, `q` hoặc độ dài bit; nêu quan hệ giữa chúng nếu có.
-3. **Tìm phần công việc chính.** Quan sát vòng lặp, lời gọi đệ quy, thao tác trên cấu trúc dữ liệu và đường đi xử lý dữ liệu.
-4. **Chọn phép toán đại diện.** Chọn thao tác phản ánh phần công việc cần đo và giải thích vì sao nó phù hợp.
-5. **Quy định đơn vị và giả định.** Nêu thao tác nào có chi phí một đơn vị, thao tác nào có trọng số riêng, và những chi phí nào đang được bỏ qua.
-6. **Đếm theo kích thước đầu vào.** Viết số lần thực hiện dưới dạng hàm, chẳng hạn `N(n)` hoặc `N_i(n)`.
-7. **Kiểm tra mô hình.** Xem liệu bộ nhớ, I/O, số học trên số lớn hoặc thực thi song song có làm thay đổi kết luận hay không.
+**Gợi ý đáp án:** Trong mô hình RAM từ máy, phép cộng trên một từ có độ rộng cố định thường được tính là $O(1)$. Nhưng khi $b$ tăng và số nguyên cần nhiều từ máy, thuật toán phải xử lý nhiều bit hoặc nhiều từ. Trong mô hình bit, chi phí phép cộng phụ thuộc vào $b$, thường tăng tuyến tính theo số bit. Cần chọn mô hình phù hợp với phạm vi giá trị đang xét.
 
-Một mô hình tốt luôn đi kèm lời giải thích về phạm vi áp dụng. Khi báo cáo `Θ(n³)` cho phép nhân ma trận trực tiếp, cần nói rõ đó là bậc tăng trưởng của số phép toán số học trong cách tính đang xét. Khi báo cáo số lần đọc khối, cần nêu kích thước khối và giả định về cách bố trí dữ liệu. Khi báo cáo thời gian bằng giây, cần nêu môi trường đo.
+## Kết luận
 
-## 10. Những lỗi thường gặp khi lập mô hình
-
-- **Không nói rõ đang đo gì:** kết quả “chi phí là `n²`” không có ý nghĩa đầy đủ nếu thiếu tên thao tác hoặc tài nguyên.
-- **Đếm thao tác không liên quan đến nút thắt:** số phép cộng có thể không giải thích được chương trình bị chậm do đọc dữ liệu.
-- **Mặc định mọi phép toán đều như nhau:** giả định đơn vị có thể sai với số nguyên lớn, truy cập đĩa hoặc giao tiếp mạng.
-- **Bỏ qua điều kiện đầu vào:** cùng thuật toán có thể có số thao tác khác nhau theo vị trí dữ liệu, cấu trúc đồ thị hoặc phân phối xác suất.
-- **Đồng nhất số thao tác với số giây:** muốn có thời gian thực tế cần thêm mô hình phần cứng hoặc đo thực nghiệm.
-- **Không tính chi phí chuẩn bị:** sắp xếp dữ liệu, xây chỉ mục hoặc phân phối dữ liệu có thể là phần đáng kể của tổng công việc.
-
-Khi xem một kết quả phân tích, hãy kiểm tra phép toán cơ bản, đơn vị đo và giả định trước khi diễn giải bậc tăng trưởng. Ba yếu tố này quyết định kết quả đang mô tả phần nào của thuật toán và có thể dùng để trả lời câu hỏi hiệu năng nào.
+Chọn phép toán cơ bản là bước đặt nền cho mọi phép đếm chi phí. Một lựa chọn tốt phải gắn với nhiệm vụ của thuật toán, đếm được và phù hợp với tài nguyên muốn đánh giá. Đơn vị chi phí phải đi cùng mô hình tính toán: RAM, chi phí có trọng số, độ phức tạp bit, I/O hay song song. Khi nêu rõ các giả định này, hàm chi phí và kết luận tiệm cận mới có ý nghĩa, có thể kiểm tra và so sánh một cách công bằng.

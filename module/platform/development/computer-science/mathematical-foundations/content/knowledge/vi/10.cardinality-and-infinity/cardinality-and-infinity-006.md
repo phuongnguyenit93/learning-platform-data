@@ -1,448 +1,460 @@
 # Tập không đếm được và lập luận đường chéo
 
-Có những tập vô hạn không thể được đặt thành một danh sách theo các chỉ số tự nhiên sao cho danh sách chứa hết phần tử. Với bất kỳ danh sách được đề xuất, ta vẫn có thể tạo một phần tử của tập nằm ngoài danh sách ấy.
+Lực lượng của một tập hợp mô tả số lượng phần tử của tập đó. Với tập hữu hạn, ta có thể đếm trực tiếp; với tập vô hạn, cần so sánh kích thước bằng cách ghép cặp các phần tử. Một điều bất ngờ của toán học là không phải mọi tập vô hạn đều có cùng lực lượng: tập số tự nhiên là vô hạn đếm được, trong khi tập số thực là không đếm được.
 
-Lập luận đường chéo của Cantor là một cách chứng minh điều đó. Ý tưởng là tạo một đối tượng mới khác phần tử thứ \(n\) ở vị trí thứ \(n\), với mọi \(n\). Nhờ vậy, đối tượng mới không thể trùng với bất kỳ dòng nào.
+**Lập luận đường chéo Cantor** chứng minh rằng không thể liệt kê hết một số tập vô hạn, chẳng hạn tất cả các dãy nhị phân vô hạn hoặc tất cả số thực trong một khoảng. Ý tưởng là giả sử đã có một danh sách đầy đủ, rồi xây dựng một phần tử mới khác phần tử thứ nhất ở vị trí thứ nhất, khác phần tử thứ hai ở vị trí thứ hai, và cứ tiếp tục như vậy. Phần tử được tạo ra không thể xuất hiện ở bất kỳ vị trí nào trong danh sách.
 
-Bài học thuộc chương **Lực lượng và vô hạn**, giải thích tính không đếm được qua dãy bit, tập lũy thừa và số thực, đồng thời làm rõ những điều kiện giúp một lập luận đường chéo hợp lệ.
+Trong module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, việc phân biệt tập đếm được và không đếm được giúp hiểu kích thước của không gian dữ liệu, tập chương trình, tập hàm và giới hạn của các cách liệt kê. Bài học trình bày khái niệm lực lượng, ví dụ về các tập đếm được, chứng minh đường chéo và các hệ quả đối với khoa học máy tính.
 
-## 1. Thế nào là không đếm được?
+## 1. So sánh lực lượng bằng song ánh
 
-Quy ước:
+Hai tập hợp \(A\) và \(B\) được xem là có cùng lực lượng nếu tồn tại một **song ánh** giữa chúng. Song ánh là hàm vừa đơn ánh (các đầu vào khác nhau có đầu ra khác nhau), vừa toàn ánh (mọi phần tử của tập đích đều được đạt tới).
+
+Ta viết:
 
 \[
-\mathbb N=\{0,1,2,\ldots\}.
+|A|=|B|
 \]
 
-Một tập vô hạn đếm được có song ánh với \(\mathbb N\). Tập có nhiều nhất đếm được phần tử có thể hữu hạn hoặc vô hạn đếm được.
+hoặc nói \(A\) và \(B\) tương đương về lực lượng.
 
-Một tập **không đếm được** là tập không thuộc hai trường hợp đó. Nó không thể được bao phủ bởi một danh sách chỉ số tự nhiên.
+Với tập hữu hạn, định nghĩa này khớp với cách đếm thông thường. Chẳng hạn, \(A=\{a,b,c\}\) và \(B=\{1,2,3\}\) có cùng lực lượng vì có thể ghép \(a\) với 1, \(b\) với 2 và \(c\) với 3.
 
-Với một tập không rỗng \(A\), một cách chứng minh mạnh và thuận tiện là cho thấy không tồn tại toàn ánh:
+Với tập vô hạn, ta vẫn dùng cách ghép cặp này. Hai tập vô hạn có cùng lực lượng nếu có thể ghép mỗi phần tử của tập này với đúng một phần tử của tập kia và không bỏ sót phần tử nào.
+
+Ví dụ, tập số tự nhiên dương:
 
 \[
-e:\mathbb N\rightarrow A.
+\mathbb{N}^{+}=\{1,2,3,\ldots\}
 \]
 
-Ngay cả nếu danh sách được phép lặp, nó vẫn bỏ sót phần tử. Điều này đặc biệt loại được khả năng có một song ánh.
-
-Không đếm được không chỉ có nghĩa “rất nhiều” hoặc “khó liệt kê trong thực tế”. Đây là một phát biểu toán học về sự không tồn tại của mọi phép liệt kê có dạng đã nêu.
-
-## 2. Tập các dãy bit vô hạn
-
-Xét:
+và tập số tự nhiên không âm:
 
 \[
-B=\{0,1\}^{\mathbb N}.
+\mathbb{N}_0=\{0,1,2,3,\ldots\}
 \]
 
-Mỗi phần tử \(b\in B\) là một hàm từ \(\mathbb N\) đến \(\{0,1\}\), hay một dãy vô hạn:
+có cùng lực lượng. Hàm:
 
 \[
-b=(b(0),b(1),b(2),\ldots).
+f:\mathbb{N}_0\to\mathbb{N}^{+},\qquad f(n)=n+1
 \]
 
-Hai dãy bằng nhau khi mọi tọa độ bằng nhau. Muốn chứng minh hai dãy khác nhau, chỉ cần một tọa độ có hai bit khác nhau.
+là song ánh. Việc thêm một phần tử 0 vào một tập vô hạn ở ví dụ này không làm thay đổi lực lượng.
 
-Ví dụ:
+Điều đó khác với trực giác đếm tập hữu hạn: nếu thêm một phần tử mới vào tập hữu hạn, lực lượng tăng đúng 1. Với tập vô hạn, cần xét khả năng ghép cặp thay vì chỉ dựa vào phép đếm tuần tự.
+
+## 2. Tập hữu hạn, đếm được và không đếm được
+
+Trong toán rời rạc, thuật ngữ **đếm được** (countable) thường được dùng theo quy ước bao gồm cả tập hữu hạn và tập vô hạn đếm được. Một số tài liệu dùng “đếm được” chỉ cho trường hợp vô hạn; vì vậy cần đọc quy ước của tài liệu. Trong bài này, ta dùng quy ước phổ biến: đếm được nghĩa là hữu hạn hoặc có thể thiết lập song ánh với \(\mathbb{N}_0\).
+
+- **Tập hữu hạn:** có một số nguyên không âm \(n\) sao cho tập có đúng \(n\) phần tử.
+- **Tập vô hạn đếm được:** có thể liệt kê thành một dãy \(a_0,a_1,a_2,\ldots\) sao cho mỗi phần tử xuất hiện đúng một lần và không có phần tử nào bị bỏ sót.
+- **Tập không đếm được:** không hữu hạn và không thể ghép song ánh với tập số tự nhiên.
+
+Một cách mô tả tương đương: tập vô hạn \(A\) là đếm được nếu tồn tại một song ánh \(f:\mathbb{N}_0\to A\). Dãy liệt kê chính là danh sách các giá trị \(f(0),f(1),f(2),\ldots\).
+
+Nếu một tập vô hạn chỉ có thể được liệt kê bằng một danh sách vô hạn như vậy thì ta gọi nó là đếm được vô hạn. Nếu không tồn tại danh sách đầy đủ, tập đó là không đếm được.
+
+### 2.1. Ví dụ về tập đếm được
+
+Tập số tự nhiên \(\mathbb{N}_0\) hiển nhiên đếm được vì chính các phần tử đã được sắp theo thứ tự:
 
 \[
-(0,0,0,\ldots)
+0,1,2,3,\ldots
 \]
 
-và:
+Tập số nguyên \(\mathbb{Z}\) cũng đếm được. Có thể liệt kê:
 
 \[
-(1,0,0,\ldots)
+0,1,-1,2,-2,3,-3,\ldots
 \]
 
-khác ở tọa độ 0.
-
-Mỗi dãy ở đây có vô hạn tọa độ. Nó khác một chuỗi hữu hạn như `0101`, vốn có một độ dài tự nhiên và chỉ có hữu hạn vị trí.
-
-## 3. Chứng minh đường chéo cho dãy bit
-
-**Định lý.** Tập \(B=\{0,1\}^{\mathbb N}\) không đếm được.
-
-**Chứng minh.** Giả sử có một danh sách chứa mọi dãy bit:
+Mỗi số nguyên xuất hiện đúng một lần. Một song ánh từ \(\mathbb{N}_0\) sang \(\mathbb{Z}\) có thể được định nghĩa:
 
 \[
-b_0,b_1,b_2,\ldots.
-\]
-
-Dãy thứ \(i\) có các bit \(b_i(0),b_i(1),\ldots\). Có thể hình dung một ma trận vô hạn, mỗi dòng là một dãy:
-
-| Dòng | Vị trí 0 | Vị trí 1 | Vị trí 2 | Vị trí 3 | Vị trí 4 | ... |
-|---|---|---|---|---|---|---|
-| \(b_0\) | **0** | 0 | 1 | 0 | 1 | ... |
-| \(b_1\) | 1 | **1** | 0 | 0 | 1 | ... |
-| \(b_2\) | 0 | 1 | **0** | 1 | 0 | ... |
-| \(b_3\) | 1 | 0 | 1 | **1** | 0 | ... |
-| \(b_4\) | 0 | 0 | 0 | 1 | **1** | ... |
-| ... | ... | ... | ... | ... | ... | ... |
-
-Các bit in đậm nằm trên đường chéo. Những giá trị cụ thể trong bảng chỉ minh họa; lập luận áp dụng cho một danh sách bất kỳ.
-
-Định nghĩa dãy mới \(d\) bằng:
-
-\[
-\boxed{d(n)=1-b_n(n)\quad\text{với mọi }n\in\mathbb N.}
-\]
-
-Mỗi \(b_n(n)\) là 0 hoặc 1, nên \(d(n)\) cũng là 0 hoặc 1. Vì vậy \(d\in B\).
-
-Với mỗi dòng \(n\), ta có:
-
-\[
-d(n)\ne b_n(n).
-\]
-
-Do đó \(d\ne b_n\). Dãy mới khác dòng 0 ở vị trí 0, khác dòng 1 ở vị trí 1 và nói chung khác dòng \(n\) ở vị trí \(n\).
-
-Vậy \(d\) không nằm ở bất kỳ dòng nào, trái với giả sử danh sách chứa mọi dãy bit. Không có một phép liệt kê bao phủ \(B\), nên \(B\) không đếm được. \(\square\)
-
-## 4. Vì sao đây là một chứng minh tổng quát?
-
-Ta không bác bỏ riêng bảng minh họa. Bắt đầu với **bất kỳ** danh sách nào, cùng quy tắc đổi bit đường chéo đều tạo một dãy còn thiếu.
-
-Dạng lượng từ là:
-
-\[
-\forall e:\mathbb N\rightarrow B,
-\quad\exists d\in B,
-\quad\forall n\in\mathbb N,\ d\ne e(n).
-\]
-
-Dãy \(d\) phụ thuộc vào danh sách \(e\). Không có khẳng định rằng một dãy cố định nằm ngoài mọi danh sách: với bất kỳ dãy cụ thể nào, ta luôn có thể đặt nó ở dòng đầu của một danh sách nào đó.
-
-### Không cần “chờ hết vô hạn dòng”
-
-Định nghĩa \(d(n)=1-b_n(n)\) xác định trực tiếp giá trị tại từng tọa độ hữu hạn. Nó không yêu cầu hoàn thành một thao tác vô hạn rồi mới có quyền nói đến dãy \(d\).
-
-Tuy nhiên, chứng minh về sự tồn tại của dãy không tự bảo đảm một chương trình tính được mọi bit nếu chính danh sách đầu vào chưa có quy tắc tính thích hợp. Lập luận lực lượng và yêu cầu thuật toán là những vấn đề cần phát biểu riêng.
-
-### Cho phép dòng lặp cũng không cứu được danh sách
-
-Quy tắc tạo \(d\) không cần giả sử các dòng khác nhau. Nó vẫn khác từng dòng ở một tọa độ cụ thể, nên không có toàn ánh ngay cả khi danh sách lặp phần tử.
-
-## 5. Tập lũy thừa của N cũng không đếm được
-
-Với mỗi tập con \(S\subseteq\mathbb N\), định nghĩa dãy đặc trưng:
-
-\[
-\chi_S(n)=
+f(n)=
 \begin{cases}
-1 & \text{nếu }n\in S,\\
-0 & \text{nếu }n\notin S.
+n/2,&n\text{ chẵn}\\
+-(n+1)/2,&n\text{ lẻ}
 \end{cases}
 \]
 
-Mỗi tập con tạo một dãy bit duy nhất. Ngược lại, mỗi dãy bit \(b\) xác định tập:
+Với \(n=0,1,2,3,\ldots\), dãy giá trị lần lượt là \(0,-1,1,-2,2,-3,\ldots\). Thứ tự liệt kê khác ví dụ trước nhưng vẫn bao phủ mọi số nguyên đúng một lần.
+
+Điều đáng chú ý là \(\mathbb{Z}\) chứa cả số âm, số 0 và số dương, nhưng vẫn có thể liệt kê bằng số tự nhiên. Không cần danh sách kết thúc; chỉ cần mọi phần tử có một vị trí hữu hạn trong danh sách.
+
+## 3. Tập số hữu tỉ là đếm được
+
+Tập số hữu tỉ:
 
 \[
-S_b=\{n\in\mathbb N:b(n)=1\}.
+\mathbb{Q}=\left\{\frac{p}{q}\mid p\in\mathbb{Z},\ q\in\mathbb{Z},\ q\ne0\right\}
 \]
 
-Hai phép này đảo ngược nhau, nên có song ánh:
+cũng là đếm được, dù giữa hai số hữu tỉ bất kỳ luôn có vô số số hữu tỉ khác.
+
+Ta có thể giải thích bằng cách trước tiên xét các phân số dương \(\frac{p}{q}\) với \(p,q\in\mathbb{N}^{+}\). Mỗi phân số được biểu diễn bởi một cặp số nguyên dương \((p,q)\). Các cặp này có thể được liệt kê theo tổng \(p+q\):
+
+- Tổng bằng 2: \((1,1)\).
+- Tổng bằng 3: \((1,2),(2,1)\).
+- Tổng bằng 4: \((1,3),(2,2),(3,1)\).
+- Tổng bằng 5: \((1,4),(2,3),(3,2),(4,1)\).
+- Tiếp tục với các tổng lớn hơn.
+
+Mỗi cặp số nguyên dương xuất hiện ở một đường chéo hữu hạn vì \(p+q\) có một giá trị nguyên dương xác định. Ta có thể bỏ các phân số trùng giá trị, chẳng hạn \(\frac{1}{2}\) và \(\frac{2}{4}\), để mỗi số hữu tỉ dương chỉ xuất hiện một lần.
+
+Sau đó thêm số 0 và các số hữu tỉ âm bằng cách đổi dấu. Ta vẫn có một danh sách vô hạn bao phủ toàn bộ \(\mathbb{Q}\). Vì thế \(\mathbb{Q}\) là đếm được.
+
+Kết quả này cho thấy “nằm dày đặc trên trục số” không đồng nghĩa với “không đếm được”. Tập số hữu tỉ có phần tử nằm giữa hai số thực phân biệt bất kỳ, nhưng vẫn có thể liệt kê bằng một dãy.
+
+## 4. Tích của hai tập đếm được vẫn đếm được
+
+Một kết quả hữu ích là tích Descartes của hai tập đếm được cũng đếm được. Ta minh họa với:
 
 \[
-\mathcal P(\mathbb N)\longleftrightarrow\{0,1\}^{\mathbb N}.
+\mathbb{N}_0\times\mathbb{N}_0
 \]
 
-Vì tập dãy bit không đếm được, tập mọi tập con của \(\mathbb N\) cũng không đếm được.
-
-Cần phân biệt \(\mathbb N\) với \(\mathcal P(\mathbb N)\). Phần tử của tập thứ nhất là một số; phần tử của tập thứ hai là cả một tập số, có thể hữu hạn hoặc vô hạn.
-
-## 6. Định lý Cantor cho tập bất kỳ
-
-**Định lý.** Không tồn tại toàn ánh từ một tập \(A\) đến tập lũy thừa \(\mathcal P(A)\).
-
-**Chứng minh.** Giả sử có toàn ánh:
+Các cặp số tự nhiên có thể được liệt kê theo đường chéo \(i+j=k\):
 
 \[
-f:A\rightarrow\mathcal P(A).
+\begin{aligned}
+&(0,0),\\
+&(0,1),(1,0),\\
+&(0,2),(1,1),(2,0),\\
+&(0,3),(1,2),(2,1),(3,0),\ldots
+\end{aligned}
 \]
 
-Định nghĩa:
+Mỗi đường chéo chứa hữu hạn cặp, và mọi cặp \((i,j)\) thuộc đúng một đường chéo có tổng \(i+j\). Do đó, danh sách này bao phủ mọi cặp số tự nhiên.
+
+Nếu \(A\) và \(B\) đều vô hạn đếm được, ta có thể liệt kê chúng lần lượt:
 
 \[
-\boxed{D=\{a\in A:a\notin f(a)\}.}
+A=\{a_0,a_1,\ldots\},\qquad
+B=\{b_0,b_1,\ldots\}
 \]
 
-Vì \(D\subseteq A\), ta có \(D\in\mathcal P(A)\). Do \(f\) toàn ánh, tồn tại \(d\in A\) sao cho:
+Rồi dùng cách liệt kê đường chéo cho các chỉ số \((i,j)\) để liệt kê các cặp \((a_i,b_j)\). Nếu một trong hai tập hữu hạn, ta liệt kê lần lượt các bản sao hữu hạn của tập còn lại; nếu cả hai hữu hạn thì tích cũng hữu hạn. Vì vậy tích của hai tập đếm được luôn đếm được. Bằng quy nạp theo số tập, tích hữu hạn của các tập đếm được cũng đếm được.
+
+Kết quả này là cơ sở cho nhiều chứng minh về tập đếm được, bao gồm tính đếm được của tập các chuỗi hữu hạn trên một bảng chữ cái hữu hạn.
+
+## 5. Lập luận đường chéo Cantor trên các dãy nhị phân
+
+Xét tập tất cả các dãy nhị phân vô hạn:
 
 \[
-f(d)=D.
+S=\{(a_1,a_2,a_3,\ldots)\mid a_i\in\{0,1\}\}
 \]
 
-Theo định nghĩa của \(D\):
+Mỗi phần tử của \(S\) là một dãy vô hạn chỉ gồm các bit 0 và 1. Ta sẽ chứng minh \(S\) không đếm được.
+
+**Giả sử ngược lại** rằng \(S\) đếm được. Khi đó có thể liệt kê tất cả các dãy thành:
 
 \[
-d\in D
-\quad\Longleftrightarrow\quad
- d\notin f(d)
-\quad\Longleftrightarrow\quad
- d\notin D.
+s^{(1)},s^{(2)},s^{(3)},\ldots
 \]
 
-Điều này không thể xảy ra:
+Viết các dãy thành bảng, trong đó hàng thứ \(i\) là dãy thứ \(i\), cột thứ \(j\) là bit thứ \(j\):
 
-- Nếu \(d\in D\), định nghĩa buộc \(d\notin D\).
-- Nếu \(d\notin D\), do \(f(d)=D\), định nghĩa lại cho \(d\in D\).
+| Dãy | Bit 1 | Bit 2 | Bit 3 | Bit 4 | ... |
+|---|---:|---:|---:|---:|---|
+| \(s^{(1)}\) | \(a_{11}\) | \(a_{12}\) | \(a_{13}\) | \(a_{14}\) | ... |
+| \(s^{(2)}\) | \(a_{21}\) | \(a_{22}\) | \(a_{23}\) | \(a_{24}\) | ... |
+| \(s^{(3)}\) | \(a_{31}\) | \(a_{32}\) | \(a_{33}\) | \(a_{34}\) | ... |
+| \(s^{(4)}\) | \(a_{41}\) | \(a_{42}\) | \(a_{43}\) | \(a_{44}\) | ... |
+| ... | ... | ... | ... | ... | ... |
 
-Mâu thuẫn, nên \(f\) không thể toàn ánh. \(\square\)
-
-Mặt khác, ánh xạ:
+Các phần tử trên đường chéo chính là:
 
 \[
-a\longmapsto\{a\}
+a_{11},a_{22},a_{33},a_{44},\ldots
 \]
 
-là đơn ánh từ \(A\) đến \(\mathcal P(A)\). Vì vậy:
+Ta xây dựng một dãy mới \(t=(t_1,t_2,\ldots)\) bằng cách đảo bit trên đường chéo:
 
 \[
-\boxed{|A|<|\mathcal P(A)|.}
+t_i=1-a_{ii}
 \]
 
-Định lý áp dụng cả cho tập hữu hạn và vô hạn. Với tập hữu hạn \(n\) phần tử, tập lũy thừa có \(2^n\) phần tử; với tập vô hạn, định lý vẫn bảo đảm lực lượng tăng nghiêm ngặt.
+Vì \(a_{ii}\) chỉ có thể là 0 hoặc 1, nên \(t_i\) cũng là một bit. Do đó \(t\in S\).
 
-### Vai trò của tập D
+Bây giờ so sánh \(t\) với từng dãy trong danh sách:
 
-Tập \(D\) được chọn trong miền \(A\) đã có, bằng một điều kiện rõ ràng. Mâu thuẫn xuất hiện khi giả sử nó nằm trong ảnh của \(f\), không phải do việc định nghĩa một tập con như vậy tự gây mâu thuẫn.
+- \(t\) khác \(s^{(1)}\) tại bit thứ nhất.
+- \(t\) khác \(s^{(2)}\) tại bit thứ hai.
+- \(t\) khác \(s^{(3)}\) tại bit thứ ba.
+- Tổng quát, \(t\) khác \(s^{(i)}\) tại bit thứ \(i\).
 
-Khi \(A=\mathbb N\), điều kiện \(n\notin f(n)\) chính là đổi bit tại vị trí đường chéo của dãy đặc trưng của \(f(n)\).
+Vì thế \(t\) không trùng với bất kỳ dãy nào trong danh sách. Điều này mâu thuẫn với giả thiết danh sách chứa mọi phần tử của \(S\).
 
-## 7. Số thực trong khoảng (0,1) không đếm được
+Vậy tập tất cả các dãy nhị phân vô hạn là **không đếm được**.
 
-Có thể dùng khai triển thập phân, nhưng cần xử lý việc một số có hai cách viết như:
+### 5.1. Vì sao lập luận này không phụ thuộc vào thứ tự liệt kê?
+
+Ta không cần biết danh sách được tạo ra theo quy tắc nào. Danh sách có thể sắp xếp theo độ phức tạp, theo thời điểm tạo, hoặc theo một thứ tự bất kỳ. Chỉ cần mỗi dãy được gán một vị trí hữu hạn trong danh sách.
+
+Phần tử đường chéo được tạo ra dựa trực tiếp trên danh sách giả định. Nó được thiết kế để khác phần tử ở hàng thứ \(i\) tại cột thứ \(i\), nên không thể xuất hiện ở bất kỳ hàng nào. Đây là điểm cốt lõi của lập luận đường chéo: tạo ra một đối tượng nằm ngoài mọi danh sách được giả sử là đầy đủ.
+
+## 6. Chứng minh tập số thực trong một khoảng là không đếm được
+
+Tập các dãy nhị phân vô hạn đã không đếm được. Ta có thể dùng ý tưởng này để suy ra có rất nhiều số thực, và cụ thể khoảng \((0,1)\) không đếm được.
+
+Một cách chứng minh trực tiếp dùng biểu diễn thập phân.
+
+**Giả sử ngược lại** mọi số thực trong \((0,1)\) có thể được liệt kê:
 
 \[
-0.5000\ldots=0.4999\ldots.
+r_1,r_2,r_3,\ldots
 \]
 
-Ta quy ước mỗi số được viết bằng khai triển **không có một đuôi toàn chữ số 9**. Khi có hai cách viết, chọn cách kết thúc bằng các chữ số 0. Theo quy ước đó, biểu diễn thập phân là duy nhất.
-
-**Chứng minh.** Giả sử liệt kê được mọi số trong \((0,1)\):
+Với mỗi số \(r_i\), chọn biểu diễn thập phân chuẩn:
 
 \[
-r_1=0.a_{11}a_{12}a_{13}\ldots,
+r_i=0.a_{i1}a_{i2}a_{i3}\ldots
 \]
 
-\[
-r_2=0.a_{21}a_{22}a_{23}\ldots,
-\]
+Trong đó ta chọn biểu diễn không kết thúc bằng một dãy vô hạn chữ số 9; số thập phân hữu hạn được viết với các chữ số 0 ở cuối. Quy ước này loại bỏ nhập nhằng kiểu \(0.5000\ldots=0.4999\ldots\).
 
-và tiếp tục như vậy. Mỗi dòng được viết theo quy ước duy nhất đã nêu.
-
-Định nghĩa số:
+Tạo số mới:
 
 \[
-d=0.d_1d_2d_3\ldots,
+x=0.b_1b_2b_3\ldots
 \]
 
 với:
 
 \[
-d_n=
+b_i=
 \begin{cases}
-2 & \text{nếu }a_{nn}=1,\\
-1 & \text{nếu }a_{nn}\ne1.
+1,&a_{ii}\ne1\\
+2,&a_{ii}=1
 \end{cases}
 \]
 
-Mỗi \(d_n\) là 1 hoặc 2 và khác \(a_{nn}\). Dãy chữ số này xác định một số thực trong \((0,1)\), không có đuôi toàn 9.
+Số \(x\) thuộc \((0,1)\), vì nó có biểu diễn thập phân bắt đầu bằng 0 và các chữ số sau dấu phẩy chỉ là 1 hoặc 2. Biểu diễn này không kết thúc bằng một dãy 9 và cũng không phải số thập phân hữu hạn, nên không gặp nhập nhằng với dạng biểu diễn khác.
 
-Do các biểu diễn đang dùng đều duy nhất, việc khác chữ số ở vị trí \(n\) cho biết \(d\ne r_n\). Vì điều này đúng với mọi dòng, \(d\) không nằm trong danh sách, mâu thuẫn.
+Với mỗi \(i\), chữ số thứ \(i\) của \(x\) khác chữ số thứ \(i\) của \(r_i\). Vì vậy \(x\ne r_i\) với mọi \(i\). Ta đã tạo được một số thực trong \((0,1)\) không có trong danh sách giả định, mâu thuẫn.
 
-Vậy \((0,1)\) không đếm được. \(\square\)
-
-Vì \((0,1)\subseteq\mathbb R\), tập số thực cũng không đếm được. Nếu \(\mathbb R\) có nhiều nhất đếm được phần tử, mọi tập con của nó cũng có nhiều nhất đếm được phần tử, trái với kết quả vừa chứng minh.
-
-## 8. Vì sao phải cẩn thận với chữ số?
-
-Hai dãy chữ số khác nhau chưa luôn biểu diễn hai số thực khác nhau nếu cho phép các biểu diễn không chuẩn. Cặp \(0.5000\ldots\) và \(0.4999\ldots\) là ví dụ.
-
-Chứng minh thập phân đã làm hai việc:
-
-1. Chọn một biểu diễn duy nhất cho mỗi số trong danh sách.
-2. Tạo số mới chỉ dùng chữ số 1 và 2, nên số đó cũng thỏa quy ước duy nhất.
-
-Nhờ vậy, khác chữ số thực sự kéo theo khác giá trị.
-
-Không nên chỉ nói “đổi một chữ số nên chắc chắn ra số khác” mà không kiểm tra vấn đề biểu diễn. Chứng minh bằng dãy bit ở phần đầu tránh hoàn toàn vấn đề này vì đối tượng là chính dãy, không phải số thực được dãy đó mã hóa.
-
-## 9. Các khoảng thực không suy biến đều không đếm được
-
-Với \(a<b\), ánh xạ:
+Do đó:
 
 \[
-f:(0,1)\rightarrow(a,b),
-\qquad f(x)=a+(b-a)x
+(0,1)\text{ là tập không đếm được}
 \]
 
-là song ánh. Hàm ngược là:
+Vì \((0,1)\subset\mathbb{R}\), tập số thực \(\mathbb{R}\) cũng không đếm được.
+
+### 6.1. Cách nhìn qua biểu diễn tam phân
+
+Có thể liên hệ các dãy nhị phân với một tập con của đoạn \([0,1]\). Với mỗi dãy bit \(a_1,a_2,\ldots\), tạo số:
 
 \[
-f^{-1}(y)=\frac{y-a}{b-a}.
+x=\sum_{n=1}^{\infty}\frac{2a_n}{3^n}
 \]
 
-Vì vậy mọi khoảng mở \((a,b)\) với độ dài dương đều không đếm được.
+Đây là số có biểu diễn tam phân chỉ dùng các chữ số 0 và 2. Ánh xạ từ dãy bit sang số thực này là đơn ánh: nếu hai dãy khác nhau lần đầu tại vị trí \(k\), chênh lệch ở chữ số thứ \(k\) lớn hơn tổng chênh lệch tối đa có thể bù từ tất cả chữ số phía sau. Vì vậy hai dãy tạo ra hai số khác nhau.
 
-Các khoảng đóng hoặc nửa mở có hai đầu mút phân biệt cũng chứa một khoảng mở như vậy, nên không đếm được. Điều kiện hai đầu mút khác nhau là cần thiết: tập \([a,a]=\{a\}\) chỉ có một phần tử.
+Tập các số có biểu diễn tam phân chỉ gồm 0 và 2 là tập Cantor. Vì nó chứa một bản sao đơn ánh của tập tất cả dãy nhị phân vô hạn, tập Cantor không đếm được. Đây là một cách khác để thấy đoạn số thực chứa một tập không đếm được.
 
-Một tập vô hạn nằm trong \(\mathbb R\) chưa nhất thiết không đếm được. Tập \(\mathbb Z\), tập \(\mathbb Q\) hoặc một dãy giá trị \(\{1,1/2,1/3,\ldots\}\) đều có thể liệt kê.
+## 7. Định lý Cantor về tập lũy thừa
 
-## 10. Tập số vô tỉ không đếm được
-
-Gọi:
+Với một tập \(A\), **tập lũy thừa** của \(A\), ký hiệu \(\mathcal{P}(A)\), là tập tất cả các tập con của \(A\):
 
 \[
-Irr=\mathbb R\setminus\mathbb Q.
+\mathcal{P}(A)=\{X\mid X\subseteq A\}
 \]
 
-Biết \(\mathbb Q\) đếm được. Giả sử \(Irr\) cũng có nhiều nhất đếm được phần tử. Khi đó có thể xen kẽ các danh sách của hai tập để có một danh sách bao phủ:
+Nếu \(A\) có \(n\) phần tử thì tập lũy thừa có \(2^n\) phần tử, vì mỗi phần tử của \(A\) có hai lựa chọn độc lập: được chọn vào tập con hoặc không được chọn.
+
+Ví dụ, nếu \(A=\{a,b\}\), thì:
 
 \[
-\mathbb R=\mathbb Q\cup Irr.
+\mathcal{P}(A)=\{\varnothing,\{a\},\{b\},\{a,b\}\}
 \]
 
-Một hợp của hai tập có nhiều nhất đếm được phần tử vẫn có nhiều nhất đếm được phần tử: nếu danh sách hữu hạn, xử lý phần hữu hạn riêng; nếu vô hạn, xen kẽ và bỏ các lần lặp nếu cần.
+có bốn phần tử.
 
-Điều này mâu thuẫn với việc \(\mathbb R\) không đếm được. Vậy tập số vô tỉ không đếm được.
+Định lý Cantor khẳng định rằng với mọi tập \(A\), không có song ánh từ \(A\) đến \(\mathcal{P}(A)\). Nói cách khác, tập lũy thừa có lực lượng lớn hơn tập ban đầu theo nghĩa so sánh lực lượng thông thường.
 
-Đưa ra một số vô tỉ như \(\sqrt2\) chỉ chứng minh tập vô tỉ không rỗng. Kết luận không đếm được là một phát biểu mạnh hơn về cả tập, cần lập luận tương ứng.
+### 7.1. Chứng minh bằng đường chéo
 
-## 11. Chuỗi hữu hạn và dãy vô hạn khác nhau về lực lượng
-
-Với bảng chữ cái nhị phân:
+Giả sử tồn tại một hàm toàn ánh:
 
 \[
-\{0,1\}^*
+f:A\to\mathcal{P}(A)
 \]
 
-là tập mọi chuỗi hữu hạn, gồm cả chuỗi rỗng. Có thể liệt kê theo độ dài rồi theo thứ tự từ điển trong từng độ dài:
+Điều này có nghĩa là mọi tập con \(X\subseteq A\) đều bằng \(f(a)\) với ít nhất một \(a\in A\).
+
+Ta xây dựng tập con:
 
 \[
-\varepsilon,0,1,00,01,10,11,000,\ldots.
+D=\{a\in A\mid a\notin f(a)\}
 \]
 
-Mỗi khối độ dài hữu hạn có hữu hạn phần tử, nên mọi chuỗi có vị trí hữu hạn. Tập này vô hạn đếm được.
+Theo định nghĩa, \(D\subseteq A\), nên \(D\in\mathcal{P}(A)\).
 
-Trong khi đó:
+Vì \(f\) được giả sử là toàn ánh, phải tồn tại \(d\in A\) sao cho:
 
 \[
-\{0,1\}^{\mathbb N}
+f(d)=D
 \]
 
-là tập dãy bit vô hạn, đã được chứng minh không đếm được.
-
-Việc mọi đoạn đầu hữu hạn của một dãy đều xuất hiện đâu đó trong danh sách chuỗi hữu hạn không làm cho toàn bộ dãy vô hạn trở thành một phần tử của danh sách đó.
-
-Sự khác biệt này quan trọng khi phân biệt một đối tượng vô hạn với một mô tả hoặc một xấp xỉ hữu hạn của nó.
-
-## 12. Ý nghĩa đối với mô tả dữ liệu và thuật toán
-
-Một mô tả hữu hạn trên bảng chữ cái hữu hạn là một chuỗi hữu hạn. Tập mọi mô tả như vậy có nhiều nhất đếm được phần tử.
-
-Do số thực không đếm được, không thể gán cho mỗi số thực một mô tả hữu hạn khác nhau trong cùng một hệ mô tả như thế. Điều này không cấm việc xấp xỉ một số thực hoặc mô tả một số thực cụ thể; nó nói về khả năng bao phủ toàn bộ tập bằng các mã hữu hạn riêng biệt.
-
-### Có nhiều bài toán quyết định hơn các chương trình hữu hạn
-
-Lấy một bảng chữ cái hữu hạn không rỗng \(\Sigma\). Một ngôn ngữ là một tập:
+Xét câu hỏi \(d\) có thuộc \(D\) hay không:
 
 \[
-L\subseteq\Sigma^*.
+d\in D\iff d\notin f(d)
 \]
 
-Tập mọi ngôn ngữ là \(\mathcal P(\Sigma^*)\). Vì \(\Sigma^*\) vô hạn đếm được, định lý Cantor cho biết tập mọi ngôn ngữ không đếm được.
+Nhưng \(f(d)=D\), nên:
 
-Trong một mô hình thuật toán có mô tả chương trình hữu hạn, chỉ có nhiều nhất đếm được chương trình. Mỗi chương trình quyết định đúng một ngôn ngữ khi nó kết thúc với câu trả lời có/không trên mọi chuỗi đầu vào.
+\[
+d\in D\iff d\notin D
+\]
 
-Vì vậy không thể có một chương trình quyết định cho từng ngôn ngữ. Tồn tại những ngôn ngữ không có thuật toán quyết định trong mô hình đó.
+Đây là mâu thuẫn. Vì vậy không tồn tại hàm toàn ánh từ \(A\) đến \(\mathcal{P}(A)\), và đặc biệt không tồn tại song ánh giữa hai tập.
 
-Đây là một kết luận tồn tại bằng lập luận lực lượng. Nó chưa tự chỉ ra một ngôn ngữ cụ thể nào không quyết định được; để xử lý một bài toán cụ thể, cần một chứng minh riêng phù hợp.
+Mặt khác, ánh xạ \(a\mapsto\{a\}\) là đơn ánh từ \(A\) vào \(\mathcal{P}(A)\). Do đó tập lũy thừa có lực lượng lớn hơn tập ban đầu theo định lý Cantor.
 
-## 13. Khuôn kiểm tra một lập luận đường chéo
+### 7.2. Hệ quả với tập số tự nhiên
 
-Một chứng minh đường chéo thường cần bốn phần:
+Đặt \(A=\mathbb{N}_0\). Ta có:
 
-1. **Giả sử có danh sách đầy đủ.** Ghi miền chỉ số và đối tượng ở mỗi dòng.
-2. **Tạo đối tượng mới.** Cho một quy tắc xác định từng thành phần.
-3. **Chứng minh đối tượng mới thuộc tập đích.** Đây là nghĩa vụ không được bỏ qua.
-4. **Chứng minh nó khác từng dòng.** Với dòng \(n\), chỉ ra thành phần cụ thể làm hai đối tượng khác nhau.
+\[
+\mathcal{P}(\mathbb{N}_0)
+\]
 
-Khi cả bốn phần hợp lệ, ta bác bỏ khả năng danh sách đã đầy đủ.
+là tập tất cả các tập con của số tự nhiên. Theo định lý Cantor, tập này không thể được liệt kê bằng một dãy đánh số bởi các số tự nhiên.
 
-Đối tượng mới không cần khác dòng \(n\) ở mọi vị trí. Một vị trí khác là đủ, và chọn vị trí \(n\) giúp mỗi dòng có một điểm chứng kiến riêng.
+Mỗi tập con của \(\mathbb{N}_0\) có thể được biểu diễn bằng một dãy bit vô hạn: bit thứ \(n\) bằng 1 nếu \(n\) thuộc tập con, và bằng 0 nếu không thuộc. Vì vậy, tập lũy thừa của \(\mathbb{N}_0\) tương ứng với tập tất cả các dãy nhị phân vô hạn.
 
-## 14. Những lỗi thường gặp
+Điều này nối hai cách chứng minh đường chéo: một cách làm việc trực tiếp với dãy bit, cách còn lại làm việc với các tập con.
 
-### Dùng một danh sách cụ thể rồi kết luận không có danh sách nào
+## 8. Vì sao tập đếm được vẫn có thể rất lớn?
 
-Phải bắt đầu từ một danh sách tùy ý và cho cách tạo phần tử còn thiếu với mọi danh sách như vậy. Bác bỏ riêng một cách sắp xếp chưa đủ.
+Một tập đếm được không nhất thiết nhỏ theo nghĩa hữu hạn. Tập số nguyên và tập số hữu tỉ đều vô hạn, nhưng vẫn đếm được. Một tập có thể chứa vô hạn phần tử và vẫn có thể liệt kê bằng các chỉ số tự nhiên.
 
-### Quên kiểm tra phần tử đường chéo thuộc tập đích
+Tập số hữu tỉ còn dày đặc trong \(\mathbb{R}\): giữa hai số thực \(a<b\), luôn có một số hữu tỉ. Thậm chí có vô hạn số hữu tỉ trong khoảng đó. Tuy nhiên, toàn bộ \(\mathbb{Q}\) vẫn đếm được.
 
-Nếu định bác bỏ phép liệt kê số hữu tỉ bằng cách đổi chữ số thập phân, số tạo ra chưa chắc hữu tỉ. Khi nó nằm ngoài \(\mathbb Q\), việc không có trong danh sách hữu tỉ không tạo mâu thuẫn.
+Ngược lại, khoảng \((0,1)\) chứa không đếm được số thực. Vì vậy, không thể có một danh sách \(r_1,r_2,\ldots\) bao phủ toàn bộ các số thực trong khoảng này.
 
-Tương tự, đổi bit trên vô hạn dòng có thể tạo dãy vô hạn; dãy đó không phải chuỗi hữu hạn để dùng làm phản ví dụ cho danh sách \(\{0,1\}^*\).
+Không nên suy luận rằng một tập không đếm được chỉ vì nó “có rất nhiều phần tử”, hoặc một tập đếm được vì các phần tử của nó có thể viết bằng ký hiệu ngắn. Khái niệm quyết định là có tồn tại một phép liệt kê đầy đủ bằng các chỉ số tự nhiên hay không.
 
-### Nhầm dãy chữ số với giá trị số
+## 9. Tập hợp chuỗi hữu hạn và chuỗi vô hạn trong khoa học máy tính
 
-Các biểu diễn có đuôi 9 có thể tạo hai cách viết của một số. Phải dùng quy ước duy nhất hoặc một cách mã hóa đã chứng minh đơn ánh.
+Giả sử \(\Sigma\) là một bảng chữ cái hữu hạn, chẳng hạn:
 
-### Đổi thứ tự lượng từ
+\[
+\Sigma=\{0,1\}
+\]
 
-Kết luận là mỗi danh sách có một phần tử riêng bị bỏ sót, không phải có một phần tử cố định nằm ngoài mọi danh sách.
+Tập \(\Sigma^*\) gồm tất cả các chuỗi hữu hạn tạo từ các ký hiệu trong \(\Sigma\), bao gồm cả chuỗi rỗng. Tập này là đếm được vì có thể liệt kê theo độ dài:
 
-### Cho rằng hợp vô hạn bất kỳ của các tập đếm được vẫn đếm được
+- Độ dài 0: chuỗi rỗng.
+- Độ dài 1: 0, 1.
+- Độ dài 2: 00, 01, 10, 11.
+- Độ dài 3: 000, 001, 010, 011, 100, 101, 110, 111.
+- Tiếp tục với độ dài tăng dần.
 
-Phải kiểm soát cả tập chỉ số. Một hợp được đánh chỉ số bởi một tập không đếm được có thể không đếm được, dù mỗi tập thành viên chỉ có một phần tử.
+Với mỗi độ dài hữu hạn \(n\), chỉ có hữu hạn chuỗi độ dài \(n\). Hợp của các tập chuỗi theo từng độ dài, được đánh chỉ số bởi số tự nhiên, là đếm được.
 
-### Xem chữ số thập phân vô hạn là dấu hiệu không đếm được
+Trong khi đó, tập \(\Sigma^\omega\) gồm tất cả các chuỗi vô hạn trên bảng chữ cái \(\Sigma=\{0,1\}\) không đếm được, như đã chứng minh bằng lập luận đường chéo.
 
-Một số hữu tỉ như \(1/3\) có khai triển vô hạn tuần hoàn. Độ dài biểu diễn của một phần tử không tự quyết định lực lượng của tập chứa nó.
+Sự khác biệt này có ý nghĩa trong khoa học máy tính:
 
-## 15. Bài tập có lời giải
+- Một dữ liệu đầu vào hữu hạn được mã hóa thành một chuỗi hữu hạn.
+- Một luồng vô hạn hoặc một dãy bit vô hạn là đối tượng toán học thuộc một không gian lớn hơn.
+- Không thể liệt kê mọi luồng nhị phân vô hạn bằng một danh sách đếm được.
 
-### Bài 1: Bit đường chéo
+## 10. Có nhiều hàm hơn chương trình
 
-Nếu các bit đường chéo đầu tiên là \(0,1,1,0,1\), năm bit đầu của dãy mới là gì?
+Một chương trình hữu hạn có thể được mã hóa thành một chuỗi hữu hạn trên một bảng chữ cái hữu hạn. Vì tập các chuỗi hữu hạn là đếm được, tập tất cả chương trình cũng đếm được.
 
-**Lời giải:** Đổi từng bit cho \(1,0,0,1,0\). Dãy mới khác mỗi dòng tương ứng ở vị trí đường chéo đã chọn.
+Mỗi chương trình xác định nhiều nhất một hàm đầu ra theo mô hình tính toán đang xét. Do đó, tập các hàm có thể tính được bằng chương trình hữu hạn là đếm được.
 
-### Bài 2: Danh sách có lặp
+Tuy nhiên, tập tất cả các hàm Boolean trên số tự nhiên:
 
-Nếu một danh sách dãy bit lặp cùng một dòng nhiều lần, lập luận đường chéo có còn dùng được không?
+\[
+f:\mathbb{N}_0\to\{0,1\}
+\]
 
-**Lời giải:** Có. Dãy mới khác dòng thứ \(n\) ở tọa độ \(n\), bất kể dòng đó có trùng dòng khác hay không. Vì vậy danh sách vẫn thiếu dãy mới.
+là không đếm được. Mỗi hàm như vậy tương ứng với một dãy bit vô hạn:
 
-### Bài 3: Tập đường chéo của Cantor
+\[
+(f(0),f(1),f(2),\ldots)
+\]
 
-Với \(f:A\rightarrow\mathcal P(A)\), đặt \(D=\{a\in A:a\notin f(a)\}\). Nếu giả sử \(D=f(d)\), điều gì xảy ra?
+Mà tập tất cả dãy bit vô hạn đã được chứng minh là không đếm được.
 
-**Lời giải:** Ta có \(d\in D\) khi và chỉ khi \(d\notin f(d)=D\), tức một phát biểu đúng khi và chỉ khi phủ định của nó đúng. Mâu thuẫn cho thấy \(D\) không thể là giá trị của \(f\) tại bất kỳ đầu vào nào.
+Suy ra có nhiều hàm Boolean trên \(\mathbb{N}_0\) hơn số chương trình hữu hạn. Vì vậy, tồn tại các hàm không thể được tính bởi bất kỳ chương trình nào trong mô hình chương trình hữu hạn đã xét. Nói cách khác, **không phải mọi hàm toán học đều tính được**.
 
-### Bài 4: Khoảng nhỏ
+Lập luận này không cần chỉ ra cụ thể một hàm không tính được. Nó chứng minh sự tồn tại bằng cách so sánh lực lượng: tập hàm là không đếm được, còn tập chương trình là đếm được.
 
-Khoảng \((0,0.001)\) có đếm được vì rất ngắn không?
+Đây là một kết quả nền tảng để hiểu giới hạn của tính toán. Việc có thể mô tả một hàm bằng định nghĩa toán học không bảo đảm tồn tại thuật toán hữu hạn tính được giá trị của nó trên mọi đầu vào.
 
-**Lời giải:** Không. Ánh xạ \(x\mapsto0.001x\) là song ánh từ \((0,1)\) đến khoảng đó. Độ dài hình học nhỏ không làm nó trở thành tập đếm được.
+## 11. Lực lượng và giới hạn của việc liệt kê
 
-### Bài 5: Đường chéo trên danh sách hữu tỉ
+Lập luận đường chéo không chỉ nói rằng một danh sách cụ thể bị thiếu phần tử. Nó cho thấy mọi danh sách có thể được đề xuất đều thiếu ít nhất một phần tử được tạo ra từ chính danh sách đó.
 
-Vì sao không thể chỉ đổi chữ số thập phân của một danh sách hữu tỉ rồi tuyên bố \(\mathbb Q\) không đếm được?
+Quy trình tổng quát:
 
-**Lời giải:** Phải chứng minh số mới vẫn hữu tỉ, trong khi quy tắc đổi chữ số không bảo đảm điều đó. Một số thực nằm ngoài danh sách hữu tỉ có thể chỉ là số vô tỉ, nên không bác bỏ tính đầy đủ của danh sách trong miền \(\mathbb Q\).
+1. Giả sử tập cần xét có thể liệt kê thành \(x_1,x_2,x_3,\ldots\).
+2. Xác định một đặc trưng ở vị trí thứ \(i\) của phần tử thứ \(i\).
+3. Tạo đối tượng mới bằng cách thay đổi đặc trưng đó ở từng vị trí.
+4. Chứng minh đối tượng mới thuộc tập đang xét.
+5. Chứng minh đối tượng mới khác phần tử thứ \(i\) tại vị trí \(i\), với mọi \(i\).
+6. Kết luận danh sách giả định không đầy đủ.
 
-### Bài 6: Mô tả hữu hạn
+Điều quan trọng là đối tượng mới phải vẫn nằm trong tập đang xét. Với dãy nhị phân, đổi 0 thành 1 và 1 thành 0 luôn tạo ra một dãy nhị phân hợp lệ. Với số thập phân, ta chọn chữ số 1 hoặc 2 để số mới vẫn nằm trong khoảng \((0,1)\).
 
-Vì sao một hệ mã gồm các chuỗi hữu hạn trên bảng chữ cái hữu hạn không thể có một mã khác nhau cho mỗi số thực?
+Nếu chỉ tạo ra một chuỗi ký hiệu không thuộc miền đối tượng, ta chưa chứng minh được tập ban đầu không đếm được.
 
-**Lời giải:** Tập mã có nhiều nhất đếm được phần tử, còn tập số thực không đếm được. Một phép gán mã riêng biệt cho mọi số thực sẽ là một đơn ánh từ tập không đếm được vào tập có nhiều nhất đếm được, điều không thể có.
+## 12. Phân biệt lập luận đường chéo với liệt kê thông thường
 
-## 16. Điều làm lập luận đường chéo hiệu quả
+Liệt kê thông thường có thể chứng minh một tập là đếm được khi ta đưa ra một danh sách bao phủ mọi phần tử và có thể xác định vị trí của từng phần tử.
 
-Một danh sách theo chỉ số tự nhiên cho mỗi dòng một vị trí hữu hạn. Đường chéo tận dụng chính cấu trúc đó để chọn một điểm khác biệt cho từng dòng, rồi ghép các khác biệt thành một đối tượng mới thuộc cùng tập đích.
+Lập luận đường chéo dùng chiều ngược lại: giả sử một danh sách như vậy tồn tại, rồi xây dựng một phần tử chắc chắn bị bỏ sót.
 
-Khi đọc hoặc viết chứng minh, hãy kiểm tra cả tư cách phần tử của đối tượng mới lẫn sự khác nhau với mọi dòng. Hai nghĩa vụ đó làm rõ vì sao một số tập vô hạn có thể liệt kê, trong khi những tập khác lớn hơn mọi danh sách tự nhiên.
+Hai cách lập luận có vai trò khác nhau:
+
+| Mục tiêu | Cách tiếp cận |
+|---|---|
+| Chứng minh tập đếm được | Xây dựng một phép liệt kê hoặc song ánh với \(\mathbb{N}_0\) |
+| Chứng minh tập không đếm được | Giả sử có liệt kê rồi tạo phần tử ngoài danh sách, hoặc dùng định lý Cantor |
+| Chứng minh hai tập cùng lực lượng | Xây dựng song ánh giữa chúng |
+| Chứng minh tập này không thể được liệt kê bởi tập kia | Chỉ ra không tồn tại song ánh hoặc không tồn tại toàn ánh thích hợp |
+
+Không thể chứng minh một tập không đếm được chỉ bằng cách thử liệt kê vài phần tử rồi nhận thấy danh sách chưa kết thúc. Một danh sách vô hạn có thể tiếp tục mãi và vẫn bao phủ toàn bộ tập. Cần một lập luận tổng quát loại trừ mọi danh sách.
+
+## 13. Những lỗi thường gặp
+
+1. **Nhầm vô hạn với không đếm được:** \(\mathbb{N}_0\), \(\mathbb{Z}\) và \(\mathbb{Q}\) đều vô hạn nhưng đếm được.
+2. **Cho rằng tập dày đặc là không đếm được:** \(\mathbb{Q}\) dày đặc trong \(\mathbb{R}\) nhưng vẫn đếm được.
+3. **Nhầm liệt kê vô hạn với liệt kê không đầy đủ:** danh sách có thể vô hạn và vẫn bao phủ toàn bộ tập.
+4. **Quên giả thiết phản chứng:** cần nói rõ ta giả sử có một danh sách chứa mọi phần tử trước khi xây dựng phần tử đường chéo.
+5. **Tạo đối tượng ngoài miền:** đối tượng mới phải thuộc chính tập đang được chứng minh là không đếm được.
+6. **Không chứng minh khác từng hàng:** phải chỉ ra phần tử mới khác hàng thứ \(i\) tại vị trí thứ \(i\), với mọi \(i\).
+7. **Bỏ qua nhập nhằng biểu diễn thập phân:** các biểu diễn như \(0.5000\ldots\) và \(0.4999\ldots\) là cùng một số; cần chọn biểu diễn chuẩn hoặc dùng dãy nhị phân và ánh xạ đơn ánh.
+8. **Nhầm tập chương trình với tập hàm:** một chương trình có thể mô tả một hàm, nhưng có nhiều hàm toán học không được chương trình hữu hạn nào tính được.
+9. **Dùng ví dụ hữu hạn để kết luận về tập vô hạn:** một danh sách hữu hạn không cho biết tập vô hạn có đếm được hay không.
+
+## 14. Quy trình giải bài tập về tập không đếm được
+
+Khi gặp một bài toán về lực lượng, có thể làm theo trình tự:
+
+1. **Xác định đối tượng:** tập đang xét gồm số, dãy, chuỗi, hàm hay tập con?
+2. **Xác định mục tiêu:** cần chứng minh hữu hạn, đếm được, cùng lực lượng hay không đếm được?
+3. **Nếu muốn chứng minh đếm được:** tìm cách liệt kê theo độ dài, theo tổng chỉ số hoặc bằng một song ánh.
+4. **Nếu muốn chứng minh không đếm được:** cân nhắc lập luận đường chéo hoặc định lý Cantor về tập lũy thừa.
+5. **Nêu rõ giả thiết phản chứng:** viết dạng danh sách hoặc hàm toàn ánh giả định.
+6. **Xây dựng phần tử đường chéo:** thay đổi thành phần thứ \(i\) ở vị trí \(i\).
+7. **Kiểm tra phần tử mới thuộc tập:** bảo đảm đối tượng tạo ra hợp lệ.
+8. **Chỉ ra mâu thuẫn:** chứng minh phần tử mới khác mọi phần tử trong danh sách.
+9. **Kết luận đúng phạm vi:** nêu chính xác tập nào không đếm được và hệ quả nào được suy ra.
+
+## Kết luận
+
+Tập đếm được là tập hữu hạn hoặc có thể liệt kê đầy đủ bằng các chỉ số tự nhiên. Tập số nguyên và tập số hữu tỉ là những ví dụ vô hạn đếm được, trong khi tập các dãy nhị phân vô hạn và tập số thực trong một khoảng là không đếm được.
+
+Lập luận đường chéo Cantor chứng minh tính không đếm được bằng cách tạo một phần tử khác phần tử thứ \(i\) tại vị trí thứ \(i\) trong mọi danh sách giả định. Định lý Cantor mở rộng ý tưởng này cho tập lũy thừa của bất kỳ tập nào. Trong khoa học máy tính, các kết quả đó giải thích vì sao tập chuỗi hữu hạn và tập chương trình là đếm được, nhưng tập các dãy vô hạn và tập hàm Boolean trên số tự nhiên là không đếm được; do đó có những hàm toán học không thể được tính bằng chương trình hữu hạn.

@@ -1,264 +1,509 @@
 # @Override và kiểm tra ý định ghi đè
 
-## Khái niệm: ghi rõ điều ta muốn trình biên dịch xác nhận
+## 1. Vì sao cần khai báo rõ ý định ghi đè?
 
-Ghi đè (overriding) là việc một kiểu con cung cấp khai báo phương thức phù hợp với phương thức ở kiểu cha theo các quy tắc của Java. Nó cho phép cùng một lời gọi phương thức thực thi hành vi phù hợp với đối tượng thực tế.
+Khi một lớp con muốn thay đổi hành vi của phương thức được kế thừa, hoặc khi một lớp triển khai phương thức do interface yêu cầu, **tên phương thức giống nhau chưa đủ để bảo đảm phương thức mới thực sự ghi đè (*override*)**. Chỉ cần sai một kiểu tham số, đổi cách viết tên hoặc thay đổi hợp đồng ở lớp cha, lập trình viên có thể vô tình tạo một phương thức khác (*overload*) mà chương trình vẫn biên dịch trong một số tình huống.
 
-`@Override` ghi rõ ý định: **phương thức này phải thực sự ghi đè hoặc triển khai một phương thức của kiểu cha**. Trình biên dịch kiểm tra ý định đó và báo lỗi nếu khai báo không phù hợp.
+Annotation `@Override` yêu cầu trình biên dịch Java xác minh: **phương thức được đánh dấu phải thực sự ghi đè hoặc triển khai phương thức của một kiểu cha theo quy tắc ngôn ngữ**. Nếu không đáp ứng, lỗi xuất hiện khi biên dịch thay vì chỉ bộc lộ lúc chạy ứng dụng.
 
-Annotation này đặc biệt hữu ích khi tên hoặc kiểu tham số bị viết sai, hoặc khi chữ ký phương thức ở kiểu cha thay đổi. Một lỗi vốn có thể âm thầm tạo phương thức khác sẽ trở thành lỗi biên dịch ngay tại nơi khai báo.
+Đây là một phần quan trọng của module `JAVA_VERSION_JAVA5`: annotation và `@Override` được giới thiệu từ Java 5; cách dùng `@Override` vẫn là thực hành thông dụng trong Java hiện đại, từ thiết kế hướng đối tượng đến các interface của Collections, Executor, callback và ứng dụng dùng nhiều lớp kế thừa.
 
-`@Override` thuộc `java.lang`, nên không cần import. Đây vẫn là cách viết phù hợp trong Java hiện đại, bao gồm mã triển khai interface. Các ví dụ trong bài chạy trên JDK 17 trở lên và không cần thư viện ngoài.
+Sau bài học, bạn có thể:
 
-## Vì sao cần annotation khi Java đã có quy tắc ghi đè?
+- Viết `@Override` cho phương thức của lớp cha, lớp trừu tượng và interface.
+- Phân biệt **override**, **overload** và **hiding** để hiểu khi nào compiler chấp nhận annotation.
+- Phân tích lỗi do khác kiểu tham số, số lượng tham số, kiểu trả về, quyền truy cập hoặc khai báo `static`/`private`/`final`.
+- Dùng `@Override` để ngăn lỗi khi thay đổi API và khi triển khai các hợp đồng quan trọng như `equals(Object)` và `hashCode()`.
+- Hiểu giới hạn của kiểm tra compile-time: annotation xác minh quan hệ ghi đè, không xác minh đầy đủ ý nghĩa nghiệp vụ của phương thức.
 
-So sánh hai ý định:
+## 2. Một ví dụ: sai chữ ký nhưng tưởng đã ghi đè
 
-- “Tôi muốn thêm một phương thức mới có tên `describe`.”
-- “Tôi muốn thay thế cách thực thi `describe(String)` đã có ở lớp cha.”
+Xét hợp đồng xử lý một thông điệp:
 
-Nếu chỉ nhìn khai báo phương thức, trình biên dịch không thể luôn đoán được người viết đang muốn gì. Một phương thức cùng tên nhưng khác kiểu tham số có thể là nạp chồng hợp lệ.
-
-Ví dụ, lớp cha có `describe(String)`, lớp con viết `describe(Object)`. Hai khai báo có thể cùng tồn tại dưới dạng nạp chồng (overloading). Việc `Object` là kiểu cha của `String` không khiến `describe(Object)` ghi đè `describe(String)`.
-
-Thêm `@Override` vào phương thức lớp con biến ý định ghi đè thành yêu cầu được kiểm tra. Khi trình biên dịch báo lỗi, cần sửa mối quan hệ giữa các khai báo; không nên xóa annotation chỉ để làm lỗi biến mất.
-
-## Cơ chế và vòng đời của @Override
-
-Theo [API Override](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Override.html), annotation có đích áp dụng là `METHOD` và chính sách lưu giữ `SOURCE`.
-
-Điều đó dẫn đến ba điểm thực hành:
-
-1. Đặt `@Override` trên khai báo phương thức.
-2. Trình biên dịch dùng nó để kiểm tra trong quá trình biên dịch.
-3. Nó không được lưu như annotation của phương thức trong tệp `.class`, nên reflection lúc chạy không đọc được `@Override` trên phương thức đó.
-
-Không thể gắn `@Override` vào constructor, field hay lớp. Constructor không phải phương thức được thừa kế rồi ghi đè.
-
-`@Override` cũng không bật hay tắt đa hình. Nếu hai phương thức đã có quan hệ ghi đè hợp lệ, việc bỏ annotation không làm quan hệ đó biến mất. Annotation bổ sung khả năng kiểm tra ý định và giúp người đọc nhận ra quan hệ nhanh hơn.
-
-### Phạm vi hợp lệ rộng hơn “chỉ ghi đè lớp cha trực tiếp”
-
-Các tình huống thông dụng gồm:
-
-- Ghi đè phương thức của lớp cha, kể cả được thừa kế qua nhiều cấp.
-- Triển khai phương thức được yêu cầu bởi interface.
-- Ghi đè phương thức như `toString()`, `equals(Object)` hoặc `hashCode()` của `Object`.
-- Ghi đè phương thức `default` được thừa kế từ interface khi các quy tắc ngôn ngữ cho phép.
-
-Chi tiết đặc tả còn cho phép annotation trên khai báo có chữ ký tương đương ghi đè với phương thức public của `Object`; chẳng hạn một interface có thể khai báo lại `boolean equals(Object other)` với `@Override`. Vì vậy, không nên giản lược thành quy tắc “chỉ dùng trong lớp con có `extends`”.
-
-Xem điều kiện chính xác tại [JLS §9.6.4.4](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.6.4.4).
-
-## Những điều kiện phải hiểu trước khi sửa lỗi
-
-### Tên và tham số phải tạo được quan hệ ghi đè
-
-Với các phương thức không generic thông thường, cần cùng tên và cùng danh sách kiểu tham số theo thứ tự. Tên biến tham số không quyết định quan hệ đó: `format(String value)` và `format(String text)` có thể tương ứng với nhau.
-
-Không thể đổi `String` thành `Object`, `int` thành `Integer`, hay thêm một tham số rồi vẫn mặc nhiên gọi đó là ghi đè. Boxing và khả năng chuyển đổi đối số khi gọi phương thức không thay thế quy tắc chữ ký khi khai báo.
-
-Với kiểu generic, phải xét tham số kiểu sau khi được gắn vào kiểu cụ thể. Ví dụ, triển khai `Formatter<String>` yêu cầu `format(String)` nếu interface khai báo `format(T)`. Đừng tự thay bằng `format(Object)` chỉ vì biết Java có xóa kiểu (type erasure); hãy để trình biên dịch kiểm tra khai báo với `@Override`.
-
-### Kiểu trả về phải tương thích
-
-Kiểu trả về không phải thành phần để tạo nạp chồng. Không thể có hai phương thức chỉ khác kiểu trả về mà cùng chữ ký trong một lớp.
-
-Khi ghi đè, Java cho phép kiểu trả về hiệp biến (covariant return): với kiểu tham chiếu phù hợp, phương thức lớp con có thể trả kiểu cụ thể hơn. Chẳng hạn phương thức cha trả `Object`, phương thức con trả `String`.
-
-Không áp dụng quy tắc đó để tùy ý đổi kiểu nguyên thủy, ví dụ từ `int` sang `long`.
-
-### Không thu hẹp quyền truy cập hoặc mở rộng ngoại lệ được kiểm tra
-
-Phương thức ghi đè không được giảm khả năng truy cập. Nếu phương thức cha là `public`, phương thức con cũng phải là `public`. Phương thức trừu tượng thông thường được khai báo trong interface là `public`, nên phương thức triển khai trong lớp không được bỏ `public` để thành package-private.
-
-Phương thức ghi đè cũng không được khai báo ngoại lệ được kiểm tra (checked exception) rộng hơn những gì hợp đồng của phương thức cha cho phép. Ví dụ, nếu phương thức cha cho phép `IOException`, phương thức con có thể bỏ `throws` hoặc dùng một ngoại lệ con thích hợp, nhưng không thể đổi thành `throws Exception`.
-
-Đây là ràng buộc của ngôn ngữ. `@Override` không miễn trừ hoặc nới lỏng các ràng buộc đó.
-
-### Phân biệt các trường hợp không ghi đè
-
-| Khai báo ở kiểu cha | Điều cần nhớ |
-| --- | --- |
-| Phương thức instance có thể ghi đè | Có thể khai báo phương thức ghi đè nếu thỏa các điều kiện liên quan |
-| Phương thức `static` | Phương thức `static` cùng chữ ký ở lớp con là che khuất (hiding), không phải ghi đè |
-| Phương thức `private` | Không được thừa kế để phương thức lớp con ghi đè nó |
-| Phương thức `final` | Không được ghi đè |
-| Phương thức package-private ở package khác | Không thể chỉ dựa vào cùng chữ ký để kết luận có quan hệ ghi đè |
-| Constructor | Không được ghi đè |
-
-Không được thay phương thức instance bằng phương thức `static` cùng chữ ký hoặc làm ngược lại để lách các quy tắc này. Với trường hợp package-private qua package khác, cần kiểm tra đầy đủ quan hệ truy cập và các lớp trung gian, thay vì suy luận chỉ từ tên phương thức.
-
-Các quy tắc nền tảng được mô tả tại [JLS §8.4.8](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.4.8).
-
-## Ví dụ chạy đầy đủ: lớp cha, interface, Object và nạp chồng
-
-Lưu thành `OverrideDemo.java`:
-
-```java
-import java.util.Locale;
-
-public class OverrideDemo {
-    static class Processor {
-        public Object convert(String input) {
-            return "base:" + input;
-        }
+~~~java
+class MessageHandler {
+    public void handle(Object message) {
+        System.out.println("Base handler: " + message);
     }
+}
 
-    static class UpperCaseProcessor extends Processor {
-        @Override
-        public String convert(String input) {
-            return input.toUpperCase(Locale.ROOT);
-        }
-
-        public String convert(int count) {
-            return "count:" + count;
-        }
-
-        @Override
-        public String toString() {
-            return "UpperCaseProcessor";
-        }
+class TextHandler extends MessageHandler {
+    // Lập trình viên muốn override, nhưng thực tế đây là overload:
+    public void handle(String message) {
+        System.out.println("Text handler: " + message);
     }
+}
+~~~
 
-    interface Formatter<T> {
-        String format(T input);
-    }
+Cả hai phương thức đều tên là `handle`, nhưng kiểu tham số khác nhau: `handle(Object)` và `handle(String)`. Điều này tạo **overload** trong lớp con, không thay thế phương thức `handle(Object)` được kế thừa.
 
-    static class BracketFormatter implements Formatter<String> {
-        @Override
-        public String format(String input) {
-            return "[" + input + "]";
-        }
-    }
-
+~~~java
+public final class DispatchDemo {
     public static void main(String[] args) {
-        Processor processor = new UpperCaseProcessor();
-        UpperCaseProcessor concrete = new UpperCaseProcessor();
-        Formatter<String> formatter = new BracketFormatter();
-
-        System.out.println("polymorphism=" + processor.convert("hello"));
-        System.out.println("overload=" + concrete.convert(3));
-        System.out.println("interface=" + formatter.format("java"));
-        System.out.println("toString=" + concrete);
+        MessageHandler handler = new TextHandler();
+        handler.handle("hello"); // Base handler: hello
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+Vì biến `handler` có kiểu khai báo `MessageHandler`, compiler chọn chữ ký `handle(Object)` từ các phương thức khả dụng ở kiểu này. Khi chạy, Java tìm bản ghi đè tương ứng với chữ ký `handle(Object)` trong đối tượng thực, nhưng `TextHandler` không ghi đè chữ ký đó. Do vậy phiên bản của lớp cha chạy; `handle(String)` không tự động được chọn lại dựa trên kiểu đối tượng ở runtime.
 
-```shell
-javac -encoding UTF-8 OverrideDemo.java
-java OverrideDemo
-```
+Thêm `@Override` vào phương thức có ý định thay thế:
 
-Kết quả:
-
-```text
-polymorphism=HELLO
-overload=count:3
-interface=[java]
-toString=UpperCaseProcessor
-```
-
-### Giải thích mối quan hệ giữa các khai báo
-
-`UpperCaseProcessor.convert(String)` ghi đè `Processor.convert(String)`. Phương thức cha trả `Object`, còn phương thức con trả `String`; đây là kiểu trả về hiệp biến hợp lệ.
-
-Biến `processor` có kiểu khai báo `Processor`, nhưng đối tượng thực tế là `UpperCaseProcessor`. Sau khi lời gọi `convert("hello")` được xác định hợp lệ, việc chọn phần thực thi phương thức instance tương ứng dựa trên đối tượng thực tế. Vì thế kết quả là `HELLO`.
-
-`UpperCaseProcessor.convert(int)` là nạp chồng với `convert(String)`. Nó không có phương thức tương ứng ở `Processor` để ghi đè, nên không được gắn `@Override` trong chương trình này.
-
-`BracketFormatter.format(String)` triển khai phương thức của `Formatter<String>`. `@Override` là hợp lệ dù lớp dùng `implements` và không viết một lớp cha riêng bằng `extends`.
-
-`UpperCaseProcessor.toString()` ghi đè phương thức của `Object`. Khi nối chuỗi với đối tượng `concrete`, phương thức `toString()` này cung cấp phần biểu diễn đối tượng.
-
-### Kiểu khai báo vẫn quyết định những lời gọi có thể viết
-
-Trong ví dụ, có thể gọi `concrete.convert(3)` vì kiểu khai báo của `concrete` là `UpperCaseProcessor`, nơi có phiên bản nhận `int`.
-
-Nếu thay bằng `processor.convert(3)`, chương trình sẽ không biên dịch: kiểu khai báo `Processor` không cung cấp phương thức nhận `int` phù hợp. Đối tượng thực tế là lớp con không làm mọi phương thức mới của lớp con trở nên gọi được qua biến kiểu cha.
-
-Đây là hai vấn đề riêng: chọn chữ ký khả dụng khi biên dịch và chọn phần thực thi của phương thức instance khi chạy. `@Override` không gộp hai bước đó.
-
-## Ví dụ cố ý sai: khác tham số nhưng tưởng đã ghi đè
-
-Đoạn dưới đây là một tệp độc lập **cố ý không biên dịch**, dùng để quan sát lỗi. Lưu thành `BrokenOverride.java`:
-
-```java
-public class BrokenOverride {
-    static class Parent {
-        public String describe(String text) {
-            return "parent:" + text;
-        }
-    }
-
-    static class Child extends Parent {
-        @Override
-        public String describe(Object text) {
-            return "child:" + text;
-        }
+~~~java
+class TextHandler extends MessageHandler {
+    @Override
+    public void handle(String message) {
+        System.out.println("Text handler: " + message);
     }
 }
-```
+~~~
 
-Thử biên dịch:
+Lúc này **compiler báo lỗi**, vì `handle(String)` không ghi đè `handle(Object)`. Cách sửa là dùng đúng chữ ký của lớp cha:
 
-```shell
-javac -encoding UTF-8 BrokenOverride.java
-```
+~~~java
+class TextHandler extends MessageHandler {
+    @Override
+    public void handle(Object message) {
+        System.out.println("Text handler: " + message);
+    }
+}
+~~~
 
-Trình biên dịch sẽ báo lỗi tại `@Override` vì `Child.describe(Object)` không ghi đè `Parent.describe(String)`. Câu chữ chẩn đoán có thể khác tùy JDK và ngôn ngữ hiển thị; điểm cần quan sát là quá trình biên dịch thất bại.
+Khi đó `new TextHandler()` thực sự có bản ghi đè của `handle(Object)`, và lời gọi qua biến kiểu `MessageHandler` sẽ được phân phối đến phương thức của lớp con.
 
-Có hai hướng sửa tùy đúng ý định:
+**Điểm quan trọng:** `@Override` không tạo ra quan hệ ghi đè. Quan hệ đó được quyết định bởi các quy tắc của Java; annotation chỉ yêu cầu compiler **kiểm tra ý định đã khai báo**.
 
-- Muốn ghi đè: đổi tham số của phương thức con thành `String text`, giữ `@Override`.
-- Muốn nạp chồng: giữ `Object text`, bỏ `@Override`, rồi kiểm tra lại cách các lời gọi chọn phương thức.
+## 3. Annotation `@Override` là gì?
 
-Hướng thứ hai là một quyết định thay đổi thiết kế, không phải thao tác sửa lỗi máy móc. Nếu chỉ xóa annotation trong khi vẫn tưởng mình ghi đè, chương trình có thể biên dịch nhưng gọi hành vi khác dự kiến.
+`@Override` là annotation chuẩn trong package `java.lang`, nên không cần `import` tường minh:
 
-## Lỗi thường gặp và cách đọc chẩn đoán
+~~~java
+class Parent {
+    public String display() {
+        return "parent";
+    }
+}
 
-### Viết nhầm equals(Object) thành equals(KieuCuThe)
+class Child extends Parent {
+    @Override
+    public String display() {
+        return "child";
+    }
+}
+~~~
 
-Chẳng hạn trong lớp `User`, khai báo `boolean equals(User other)` tạo một phương thức khác với `equals(Object)` của `Object`. Nếu thực sự muốn ghi đè, thêm `@Override` sẽ phát hiện sai tham số.
+Trong Java hiện đại, `@Override` có các đặc điểm:
 
-Khai báo đúng phải có dạng `public boolean equals(Object other)` với phần thân phù hợp. Việc annotation được chấp nhận chỉ xác nhận quan hệ khai báo; nó không chứng minh thuật toán so sánh đúng. Khi thay đổi `equals`, còn phải bảo đảm hợp đồng tương ứng với `hashCode`; đây là phần kiểm tra thiết kế riêng.
+| Thuộc tính | Ý nghĩa |
+| --- | --- |
+| Vị trí áp dụng | Trên khai báo **phương thức**, không phải trên trường, constructor hoặc một lớp |
+| Thời điểm kiểm tra | Trình biên dịch xác minh quan hệ override/implement |
+| Vòng đời annotation | Có `RetentionPolicy.SOURCE`: không phải metadata runtime để truy vấn bằng reflection |
+| Độ ảnh hưởng đến logic | Không làm thay đổi dynamic dispatch, visibility, việc chọn overload hoặc hiệu năng |
+| Giá trị cung cấp | Biến “tôi định ghi đè phương thức này” thành điều kiện biên dịch bắt buộc |
 
-### Quên public khi triển khai interface
+Cú pháp điển hình là đặt annotation ngay trước phương thức:
 
-Nếu interface có `String format(String input)`, phương thức trong lớp triển khai phải là `public String format(String input)`. Thêm `@Override` không làm Java tự nâng quyền truy cập của phương thức.
+~~~java
+@Override
+public String toString() {
+    return "some-value";
+}
+~~~
 
-### Tên hoặc hợp đồng ở kiểu cha đã thay đổi
+Với source code Java cần bảo trì, nên sử dụng `@Override` nhất quán ở mọi phương thức thực sự ghi đè/triển khai, thay vì chỉ dùng khi gặp lỗi. Nó là một chỉ dẫn rõ ràng cho cả compiler và người đọc code.
 
-Khi nâng cấp một thư viện hoặc sửa interface, phương thức từng ghi đè có thể không còn tương ứng. Lỗi xuất hiện tại `@Override` giúp xác định phần triển khai cần cập nhật.
+## 4. Ghi đè phương thức từ lớp cha
 
-Nếu kiểu con là lớp cụ thể, thiếu triển khai phương thức abstract cũng có thể đã bị trình biên dịch bắt dù không dùng annotation. Giá trị bổ sung của `@Override` đặc biệt rõ khi phương thức cha có sẵn phần thân: một khai báo viết nhầm có thể âm thầm tồn tại như phương thức mới.
+Ghi đè thực sự xảy ra khi lớp con định nghĩa một **instance method** thỏa quan hệ chữ ký và những giới hạn của ngôn ngữ so với phương thức ở lớp cha. Những đặc điểm cần nhớ:
 
-### Cho rằng không thấy qua reflection nghĩa là không ghi đè
+- Tên và danh sách kiểu tham số phải tạo quan hệ chữ ký phù hợp; chỉ đổi **tên tham số** không ảnh hưởng chữ ký.
+- Kiểu trả về phải tương thích với quy tắc override; với kiểu tham chiếu, Java hỗ trợ **covariant return type**.
+- Không được thu hẹp quyền truy cập. Ví dụ, phương thức `public` của lớp cha không thể thành `protected` ở lớp con.
+- Phương thức ghi đè không thể bổ sung một checked exception mới/rộng hơn mức mà phương thức cha cho phép.
+- Các phương thức `static` được xử lý theo cơ chế hiding; phương thức `private` không được kế thừa để override và `final` không cho phép override.
 
-`@Override` có `SOURCE` retention. Việc không thấy annotation này qua reflection là đúng thiết kế và không nói lên phương thức có quan hệ ghi đè hay không.
+### 4.1. Kiểu trả về covariant
 
-Không dùng `method.isAnnotationPresent(Override.class)` làm cách nhận diện các phương thức ghi đè khi chương trình chạy.
+~~~java
+class Document {
+    public Document copy() {
+        return new Document();
+    }
+}
 
-## Giới hạn của phép kiểm tra ý định
+class PdfDocument extends Document {
+    @Override
+    public PdfDocument copy() {
+        return new PdfDocument();
+    }
+}
+~~~
 
-Biên dịch thành công với `@Override` không chứng minh:
+`PdfDocument` là subtype của `Document`, nên phương thức con có thể trả về `PdfDocument` dù lớp cha khai báo `Document`. Đây là **covariant return**, hoàn toàn hợp lệ. Tuy nhiên, đổi kiểu trả về sang một kiểu không tương thích sẽ không biến phương thức thành overload: Java không dùng kiểu trả về để phân biệt hai overload cùng tên và tham số.
 
-- Giá trị trả về đúng yêu cầu nghiệp vụ.
-- Phương thức xử lý đúng `null`, dữ liệu biên hoặc lỗi đầu vào.
-- Hợp đồng hành vi của kiểu cha được giữ nguyên.
-- Phương thức an toàn luồng hoặc có hiệu năng đạt yêu cầu.
-- Các annotation khác trên phương thức cha đã được sao chép sang phương thức con.
+### 4.2. Quy tắc quyền truy cập
 
-Ví dụ, phương thức `convert(String)` trong chương trình không định nghĩa cách xử lý `null`; `@Override` không kiểm tra thay vấn đề đó. Vẫn cần xác định hợp đồng đầu vào và kiểm chứng phần thân phương thức bằng các trường hợp có ý nghĩa.
+~~~java
+class BaseService {
+    protected void process() {
+        // ...
+    }
+}
 
-## Thực hành kiểm chứng
+class PublicService extends BaseService {
+    @Override
+    public void process() {
+        // Được phép mở rộng visibility từ protected lên public.
+    }
+}
+~~~
 
-1. Trong `OverrideDemo.java`, đổi `convert(String input)` của lớp con thành `convert(Object input)` và điều chỉnh phần thân cho hợp kiểu. Giữ `@Override`, biên dịch để quan sát việc sai tham số bị phát hiện.
-2. Khôi phục chương trình, rồi gắn `@Override` vào `convert(int)`. Biên dịch sẽ thất bại vì trong ví dụ không có phương thức kiểu cha tương ứng.
-3. Khôi phục, đổi kiểu trả về của phương thức con từ `String` thành `Object` và giữ phần thân. Chương trình vẫn có quan hệ ghi đè hợp lệ, nhưng mất cam kết kiểu trả về cụ thể hơn cho lời gọi qua kiểu lớp con.
-4. Khôi phục, bỏ `@Override` khỏi riêng `convert(String)`. Chạy lại sẽ vẫn in `polymorphism=HELLO`: annotation kiểm tra ý định, không tạo cơ chế đa hình.
-5. Đổi tên phương thức ở cả interface và lớp triển khai một cách nhất quán. Sau đó đổi tên ở riêng interface để thấy lỗi biên dịch chỉ ra sự lệch hợp đồng.
+Nếu thay `public void process()` bằng `private void process()`, trình biên dịch báo lỗi vì mức truy cập bị thu hẹp. `@Override` giúp biểu đạt ý định, nhưng chính quy tắc override khiến khai báo không hợp lệ.
 
-Trong mã thực tế, nên viết `@Override` ngay khi có ý định ghi đè hoặc triển khai phương thức, rồi dùng lỗi biên dịch để kiểm tra lại ý định ấy trước khi tiếp tục viết phần thân.
+### 4.3. Checked exceptions
+
+~~~java
+import java.io.IOException;
+
+class ReaderBase {
+    public String read() throws IOException {
+        return "data";
+    }
+}
+
+class SafeReader extends ReaderBase {
+    @Override
+    public String read() {
+        return "safe"; // Không khai báo checked exception cũng hợp lệ.
+    }
+}
+~~~
+
+Bản override có thể thu hẹp hoặc bỏ checked exceptions được khai báo. Nhưng nếu `SafeReader.read()` khai báo `throws Exception` trong ví dụ này, Java báo lỗi vì `Exception` rộng hơn `IOException`. Với unchecked exceptions (`RuntimeException` và các lớp con), giới hạn của `throws` khác; annotation không thay thế thiết kế cách xử lý lỗi.
+
+## 5. Ghi đè và triển khai phương thức interface
+
+Một công dụng thường xuyên của `@Override` là đánh dấu phương thức triển khai một hợp đồng interface. Trong Java hiện đại, đây là cách dùng chuẩn, bao gồm cả các interface thuộc Collection Framework hoặc các API callback.
+
+~~~java
+interface PriceCalculator {
+    long totalInCents(int units);
+}
+
+final class FixedPriceCalculator implements PriceCalculator {
+    private final long unitPriceInCents;
+
+    FixedPriceCalculator(long unitPriceInCents) {
+        this.unitPriceInCents = unitPriceInCents;
+    }
+
+    @Override
+    public long totalInCents(int units) {
+        if (units < 0) {
+            throw new IllegalArgumentException("units must be non-negative");
+        }
+        return Math.multiplyExact(unitPriceInCents, units);
+    }
+}
+~~~
+
+Ở đây `totalInCents(int)` triển khai phương thức của `PriceCalculator`. Compiler kiểm tra kiểu trả về, tên và tham số; nếu bạn vô tình viết `totalInCents(long)`, annotation sẽ báo rằng phương thức đó không thực sự triển khai hợp đồng. Vì lớp `FixedPriceCalculator` không phải `abstract`, compiler còn báo lớp chưa triển khai phương thức bắt buộc.
+
+### 5.1. Interface có default method
+
+Các interface hiện đại có thể có `default method`. Lớp triển khai có thể thay đổi hành vi mặc định và đánh dấu `@Override`:
+
+~~~java
+interface Greeter {
+    default String greet(String user) {
+        return "Hello, " + user;
+    }
+}
+
+final class FormalGreeter implements Greeter {
+    @Override
+    public String greet(String user) {
+        return "Good morning, " + user;
+    }
+}
+~~~
+
+`@Override` cũng giúp phát hiện sai chữ ký ở tình huống này. Tuy nhiên, **static method trong interface không được implement/override bởi instance method** của lớp thực thi; phải gọi static method của interface qua tên interface thích hợp.
+
+### 5.2. Interface kế thừa interface khác
+
+~~~java
+interface Encoder {
+    String encode(String text);
+}
+
+interface SafeEncoder extends Encoder {
+    @Override
+    String encode(String text);
+}
+~~~
+
+Dù là khai báo interface, `encode(String)` vẫn có thể ghi đè khai báo từ superinterface. Việc đánh dấu `@Override` làm rõ mục đích bổ sung/redeclare hợp đồng ở lớp interface con.
+
+## 6. Phân biệt override, overload và method hiding
+
+Đây là ba khái niệm khác nhau:
+
+| Hiện tượng | Khi nào xảy ra? | Có dùng `@Override`? | Điểm cần nhớ |
+| --- | --- | --- | --- |
+| **Override** | Lớp con có instance method với quan hệ chữ ký ghi đè hợp lệ | Có; nên dùng | Lời gọi instance có thể dispatch đến phương thức con ở runtime |
+| **Implement** | Lớp hiện thực hóa phương thức instance do interface yêu cầu | Có; nên dùng | Compiler kiểm tra hợp đồng phương thức của interface |
+| **Overload** | Các phương thức cùng tên nhưng khác danh sách tham số | Không, trừ khi phương thức đó đồng thời override một phương thức từ kiểu cha | Compiler chọn overload theo kiểu đối số tại điểm gọi |
+| **Method hiding** | Lớp con khai báo static method trùng với static method ở lớp cha | Không | Phương thức static không tham gia dynamic dispatch như instance method |
+
+### 6.1. Overload không tương đương override
+
+~~~java
+class AuditLogger {
+    public void log(Object event) {}
+}
+
+class JsonAuditLogger extends AuditLogger {
+    public void log(String json) {} // Overload, không override log(Object).
+}
+~~~
+
+Thêm `@Override` trên `log(String)` sẽ tạo lỗi biên dịch. Nếu mục đích chỉ thêm một cách gọi mới cho `String`, overload là hợp lệ và không cần annotation. Nếu mục đích thay đổi hành vi gọi `log(Object)`, hãy override chính phương thức đó.
+
+Trong Java, autoboxing cũng không giúp một `log(Integer)` tự trở thành override của `log(int)`: danh sách kiểu tham số khác nhau. Tương tự, `log(Object)` không biến thành override của `log(String)` chỉ vì `String` là subtype của `Object`.
+
+### 6.2. Static hiding không phải override
+
+~~~java
+class BaseFormatter {
+    static String label() {
+        return "base";
+    }
+}
+
+class SpecializedFormatter extends BaseFormatter {
+    static String label() {
+        return "specialized"; // Đây là hiding, không phải override.
+    }
+}
+~~~
+
+`@Override` trên `SpecializedFormatter.label()` sẽ bị từ chối vì cả hai phương thức đều `static`. Gọi `BaseFormatter.label()` hay `SpecializedFormatter.label()` xác định rõ phương thức tĩnh nào được gọi; cơ chế này khác với dynamic dispatch của instance method.
+
+### 6.3. Private và final
+
+- `private` method của superclass không phải phương thức được lớp con kế thừa để override. Một phương thức cùng tên ở lớp con có thể là khai báo độc lập; đặt `@Override` vào nó sẽ lỗi nếu không có một phương thức hợp lệ khác để ghi đè.
+- `final` instance method cấm lớp con override. Đặt `@Override` không thể bỏ giới hạn này.
+- Constructor không được kế thừa và không thể override; annotation `@Override` không dùng trên constructor.
+
+Khi gặp lỗi compiler, hãy kiểm tra **loại thành viên** và **tính truy cập/kế thừa**, không chỉ nhìn tên.
+
+## 7. Tình huống thường gặp: viết sai `equals(Object)`
+
+Một lỗi phổ biến là muốn sửa cách so sánh giá trị nhưng vô tình overload `equals` bằng kiểu đối số cụ thể:
+
+~~~java
+class ProductId {
+    private final String value;
+
+    ProductId(String value) {
+        this.value = value;
+    }
+
+    // Đây chỉ là overload, không override equals(Object):
+    public boolean equals(ProductId other) {
+        return other != null && value.equals(other.value);
+    }
+}
+~~~
+
+Phương thức `equals(ProductId)` ở trên không thay thế `Object.equals(Object)`. Nếu gọi qua tham chiếu `Object` hoặc trong collection dựa trên `equals(Object)`, hành vi vẫn có thể là so sánh tham chiếu mặc định. Đặt `@Override` lên khai báo `equals(ProductId)` sẽ khiến compiler báo sai chữ ký, giúp phát hiện lỗi sớm.
+
+Cách viết đúng phải có tham số kiểu `Object` và phối hợp với `hashCode()`:
+
+~~~java
+import java.util.Objects;
+
+public final class ProductId {
+    private final String value;
+
+    public ProductId(String value) {
+        this.value = Objects.requireNonNull(value, "value");
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
+        if (!(other instanceof ProductId)) {
+            return false;
+        }
+        ProductId that = (ProductId) other;
+        return value.equals(that.value);
+    }
+
+    @Override
+    public int hashCode() {
+        return value.hashCode();
+    }
+
+    @Override
+    public String toString() {
+        return "ProductId[" + value + "]";
+    }
+}
+~~~
+
+Ví dụ trên trình bày mỗi đoạn code như một phương án độc lập (không đặt hai lớp cùng tên trong một file). `@Override` xác nhận cả ba phương thức `equals(Object)`, `hashCode()`, `toString()` thực sự ghi đè các phương thức của `Object`. Nhưng **annotation không bảo đảm hợp đồng của `equals` được viết đúng về mặt ngữ nghĩa**, ví dụ tính đối xứng, tính bắc cầu, tính nhất quán hoặc mối liên hệ giữa `equals` và `hashCode`. Những thuộc tính này vẫn cần được thiết kế và kiểm thử.
+
+Với một kiểu dữ liệu đơn thuần trong Java hiện đại, `record` có thể tự sinh `equals`, `hashCode` và `toString` phù hợp với các thành phần record. Đó là một lựa chọn khác của thiết kế kiểu dữ liệu; khi tự khai báo các phương thức ghi đè, `@Override` vẫn hữu ích.
+
+## 8. Generics và việc kiểm tra chữ ký sau chuyên biệt hóa
+
+Generic interface/class giúp diễn đạt cùng một hợp đồng với nhiều kiểu dữ liệu. `@Override` kiểm tra quan hệ phương thức theo quy tắc generic của Java; không cần tự tạo phương thức dùng `Object` để xử lý type erasure.
+
+~~~java
+interface Converter<I, O> {
+    O convert(I input);
+}
+
+final class TrimConverter implements Converter<String, String> {
+    @Override
+    public String convert(String input) {
+        return input.trim();
+    }
+}
+~~~
+
+Khi `Converter<String, String>` được hiện thực, phương thức cần triển khai có kiểu hiệu quả `String convert(String)`. Vì thế annotation trên `convert(String)` là đúng. Trình biên dịch có thể sinh **bridge method** ở bytecode để bảo đảm đa hình khi generic bị xóa kiểu; phần này do compiler xử lý, không phải việc của người viết mã.
+
+Đừng “sửa” một lỗi `@Override` bằng cách ép bỏ kiểu generic hoặc bỏ annotation. Hãy đối chiếu chính xác khai báo ở supertype, cách gán tham số kiểu và chữ ký phương thức. Nếu một method vô tình dùng sai kiểu tham số, có thể dẫn đến lỗi không implement hợp đồng hoặc xung đột tên sau erasure.
+
+### Chữ ký có varargs
+
+Varargs `String... args` được biểu diễn như `String[]` ở tham số phương thức. Vì vậy, chữ ký override phải được xem theo quy tắc varargs/mảng của Java, không suy luận rằng ba dấu chấm tạo một phương thức hoàn toàn khác.
+
+~~~java
+class Source {
+    public void accept(String[] values) {}
+}
+
+class Target extends Source {
+    @Override
+    public void accept(String... values) {} // Cùng tham số mảng String[].
+}
+~~~
+
+Điểm quan trọng là kiểu tham số sau quy tắc chữ ký, không chỉ hình thức của cú pháp `...` hoặc `[]`. Compiler có thể cung cấp cảnh báo về cách dùng varargs/mảng, nhưng `@Override` vẫn bảo vệ quan hệ ghi đè nếu chữ ký tương thích.
+
+## 9. Những lỗi compiler thường được phát hiện nhờ `@Override`
+
+| Thay đổi/sai sót | Ví dụ có vấn đề | Hệ quả |
+| --- | --- | --- |
+| Sai tên phương thức | `toStirng()` thay vì `toString()` | Không override `Object.toString` |
+| Sai kiểu tham số | `equals(ProductId)` thay vì `equals(Object)` | Tạo overload thay vì override |
+| Sai thứ tự hoặc số tham số | `process(int, String)` thay vì `process(String, int)` | Khác chữ ký với supertype |
+| Dùng `static` khi muốn override instance method | `static void run()` thay cho instance `run()` | Không được phép override, báo lỗi |
+| Ghi đè phương thức `final` | Cố triển khai lại `final void close()` | Không hợp lệ theo Java |
+| Thu hẹp visibility | Override `public` bằng `protected` | Không hợp lệ |
+| Kiểu trả về không tương thích | Supertype trả `String`, override trả `Integer` | Không đáp ứng quy tắc kiểu trả về |
+| Khai báo checked exception rộng hơn | Cha `throws IOException`, con `throws Exception` | Vi phạm giới hạn throws của override |
+| API supertype đổi tên/chữ ký | Code lớp con còn khai báo chữ ký cũ | Biên dịch lại có thể phát hiện không còn override |
+| Chọn nhầm kiểu generic trong supertype | `Converter<String, String>` nhưng khai báo `convert(Integer)` | Không triển khai đúng hợp đồng |
+
+Không phải mọi trường hợp trên đều chỉ bị phát hiện **nhờ annotation**: nhiều thay đổi đã là lỗi của Java kể cả khi không đánh dấu `@Override`. Giá trị nổi bật nhất của annotation là phát hiện **lỗi ý định** trong những trường hợp phương thức sai chữ ký vẫn có thể tồn tại như một phương thức mới hợp lệ.
+
+## 10. Giới hạn: `@Override` không kiểm chứng mọi yêu cầu nghiệp vụ
+
+Giả sử interface quy định phép xử lý cần trả về số lượng đơn hàng hợp lệ:
+
+~~~java
+interface QuantityPolicy {
+    int normalize(int input);
+}
+
+final class WrongQuantityPolicy implements QuantityPolicy {
+    @Override
+    public int normalize(int input) {
+        return -1; // Chữ ký đúng, nhưng có thể vi phạm hợp đồng nghiệp vụ.
+    }
+}
+~~~
+
+Annotation xác nhận `normalize(int)` là phương thức triển khai interface. Nó **không thể kết luận** giá trị `-1` có hợp lệ hay không; kiểm chứng cần đến điều kiện đầu vào/đầu ra, test case và quy tắc nghiệp vụ.
+
+Các giới hạn đáng nhớ:
+
+- `@Override` không bảo đảm method được gọi trong mọi trường hợp: overload resolution tại compile-time, kiểu tham chiếu, cách khởi tạo và luồng điều khiển vẫn quan trọng.
+- Nó không tự thêm xử lý `null`, không bảo đảm thread-safety, không làm phương thức nhanh hơn và không kiểm tra tính đúng đắn của thuật toán.
+- Vì là annotation chỉ phục vụ source/compiler, không nên dựa vào reflection lúc chạy để tìm `@Override`.
+- Khi chỉnh sửa thư viện phụ thuộc, lợi ích phát hiện thay đổi chữ ký xuất hiện khi **biên dịch lại source** tương ứng. Annotation không thay thế kiểm tra tương thích nhị phân, chạy thử hệ thống hoặc kiểm thử tích hợp.
+
+Vì vậy, nên coi `@Override` là một **hàng rào kiểm tra ý định tại biên dịch**, bổ sung cho thiết kế và kiểm thử chứ không thay thế chúng.
+
+## 11. Thực hành: phân biệt phương thức hợp lệ và phương thức sai
+
+Cho một API:
+
+~~~java
+abstract class TaskProcessor {
+    public abstract String process(String task);
+    protected void afterProcess() {}
+    public final String type() {
+        return "task";
+    }
+    public static String category() {
+        return "general";
+    }
+}
+~~~
+
+Một lập trình viên viết:
+
+~~~java
+class EmailTaskProcessor extends TaskProcessor {
+    @Override
+    public String process(String task) {
+        return "email:" + task;
+    }
+
+    @Override
+    public void afterProcess() {
+        System.out.println("done");
+    }
+
+    // Đừng bật cùng lúc các đoạn sai bên dưới:
+    // @Override public String process(Object task) { return "x"; }
+    // @Override public String type() { return "email"; }
+    // @Override public static String category() { return "email"; }
+}
+~~~
+
+**Câu hỏi:** Với từng phương thức, hãy quyết định annotation có hợp lệ không, nguyên nhân và cách sửa theo đúng ý định.
+
+| Phương thức | Kết quả | Giải thích |
+| --- | --- | --- |
+| `process(String)` | Hợp lệ | Triển khai phương thức abstract với đúng chữ ký |
+| `afterProcess()` | Hợp lệ | Override instance method; mở quyền truy cập từ `protected` sang `public` |
+| `process(Object)` | Không hợp lệ với `@Override` | Là overload, khác tham số; nếu muốn thêm overload thì bỏ annotation |
+| `type()` | Không hợp lệ | Phương thức lớp cha là `final` |
+| `static category()` | Không hợp lệ với `@Override` | Method static không override, chỉ có thể hiding |
+
+**Mở rộng:** Giả sử đổi `TaskProcessor.process(String)` thành `process(Object)` và lớp con chưa cập nhật. Vì phương thức cũ là abstract, lớp con sẽ không đáp ứng hợp đồng; `@Override` trên `process(String)` còn chỉ ra ngay rằng phương thức này không thực sự ghi đè khai báo mới. Hãy sửa theo chữ ký mới và kiểm tra lại ngữ nghĩa xử lý mọi kiểu `Object`, thay vì chỉ xóa annotation để ép code biên dịch.
+
+## 12. Checklist đưa vào dự án Java
+
+Khi review một class có `extends` hoặc `implements`:
+
+1. **Đánh dấu tất cả ghi đè có chủ đích:** Dùng `@Override` với các phương thức thực sự override/implement.
+2. **Đối chiếu hợp đồng supertype:** Kiểm tra tên, kiểu/số lượng tham số, kiểu trả về, quyền truy cập, generic và checked exceptions.
+3. **Tách override khỏi overload:** Nếu muốn thêm overload, không đặt `@Override`; nếu muốn thay hành vi inherited method, cần chính xác chữ ký.
+4. **Xem xét static/private/final:** Không dùng annotation với các phương thức không có cơ chế override.
+5. **Chú ý các method thuộc `Object`:** Viết đúng `equals(Object)`, `hashCode()`, `toString()`; đặc biệt kiểm thử hợp đồng `equals` và `hashCode`.
+6. **Biên dịch lại khi thay API:** Khi supertype thay đổi, lỗi `@Override` có thể giúp phát hiện một lớp con không còn đúng ý định.
+7. **Kiểm thử hành vi:** Xác nhận kết quả nghiệp vụ và lời gọi đa hình thực tế; compiler chỉ kiểm tra cấu trúc chữ ký và quy tắc ngôn ngữ.
+
+`@Override` là một công cụ nhỏ nhưng hiệu quả để giữ mã Java dễ hiểu và dễ bảo trì: nó công khai ý định ghi đè, phát hiện những sai lệch chữ ký ngay khi biên dịch, đồng thời khuyến khích lập trình viên đối chiếu hợp đồng giữa các kiểu. Đây vẫn là thực hành phù hợp trong Java hiện đại, đặc biệt khi phát triển cùng interface, generic, collections và các API mở rộng qua nhiều phiên bản.

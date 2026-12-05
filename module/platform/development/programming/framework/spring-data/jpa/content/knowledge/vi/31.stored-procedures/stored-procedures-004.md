@@ -336,7 +336,7 @@ Cần phân biệt:
 - **name**: tên named stored procedure query được khai báo trong JPA metadata.
 - **value**: alias của thuộc tính procedureName trong annotation @Procedure.
 
-Nếu method có một output scalar, có thể dùng kiểu trả về tương ứng. Với nhiều output parameters, Spring Data JPA hỗ trợ trả về **Map<String, Object>** trong các trường hợp khai báo phù hợp bằng named stored procedure metadata. Key của map gắn với tên output parameter theo mapping của framework/provider.
+Nếu method có một output scalar, có thể dùng kiểu trả về tương ứng. Với nhiều output parameters, Spring Data JPA hỗ trợ trả về **`Map<String, Object>`** trong các trường hợp khai báo phù hợp bằng named stored procedure metadata. Key của map gắn với tên output parameter theo mapping của framework/provider.
 
 Đối với INOUT, REF_CURSOR hoặc procedure trả đồng thời nhiều result set và output parameters, nên kiểm tra cách Spring Data JPA và provider của phiên bản đang dùng xử lý kết quả. Nếu cần điều khiển chi tiết, EntityManager StoredProcedureQuery thường rõ ràng hơn.
 

@@ -1,290 +1,613 @@
 # Truyền một mảng có sẵn vào phương thức varargs
 
-## 1. Mảng và varargs có quan hệ gì?
+**Varargs** (*variable arguments*) cho phép phương thức Java nhận số lượng đối số thay đổi thông qua cú pháp `Type... name`. Tính năng này được giới thiệu từ Java 5 và vẫn được sử dụng trong Java hiện đại, chẳng hạn ở các API định dạng chuỗi, ghi log, xử lý tập hợp và những phương thức tiện ích. Một điểm đặc biệt quan trọng là: **có thể truyền trực tiếp một mảng đã tồn tại vào tham số varargs cùng kiểu**. Khi đó phương thức nhận chính mảng ấy, nên cần hiểu rõ cách truyền tham chiếu, dữ liệu có thể bị sửa, việc xử lý `null` và khác biệt giữa mảng nguyên thủy với mảng đối tượng.
 
-Varargs cho phép một phương thức nhận số lượng đối số thay đổi ở tham số cuối. Với khai báo `sum(int... values)`, kiểu của `values` trong thân phương thức là `int[]`. Vì vậy, ngoài cách gọi `sum(10, 20, 30)`, ta có thể truyền một mảng tương thích đã tồn tại:
+Bài thuộc chương **Varargs** của module `JAVA_VERSION_JAVA5`. Nội dung tập trung vào kiến thức nền tảng vẫn đúng trong Java hiện đại, với ví dụ có thể viết bằng Java 5. Mục tiêu là biết khi nào truyền mảng trực tiếp, khi nào phải sao chép mảng và cách tránh lỗi khi một phương thức varargs được gọi từ mã có sẵn mảng.
 
-```java
-int[] scores = {10, 20, 30};
-int total = sum(scores);
-```
+## 1. Cú pháp varargs và dạng mảng thực tế
 
-Đây là cách dùng vẫn có giá trị trong Java hiện đại: dữ liệu thường đã được thu thập vào mảng, và không cần lấy từng phần tử ra để gọi một API varargs. Các ví dụ trong bài dùng cú pháp thông thường, chạy được trên Java 17+.
+Định nghĩa phương thức:
 
-Có hai hình thức cần phân biệt:
-
-| Cách gọi với `int... values` | Mảng mà phương thức nhận |
-| --- | --- |
-| `sum(10, 20, 30)` | Mảng do cơ chế varargs tạo để chứa các đối số |
-| `sum(scores)` với `scores` là `int[]` | Chính đối tượng mảng mà `scores` đang tham chiếu |
-| `sum()` | Mảng rỗng được tạo cho lời gọi không có đối số |
-| `sum(new int[0])` | Mảng rỗng được tạo tường minh trong biểu thức gọi |
-
-Khi truyền mảng tương thích, Java không tự sao chép mảng hoặc gói thêm một mảng bên ngoài cho tham số đó. Về việc áp dụng lời gọi, phương thức varargs có thể được gọi như một phương thức có số lượng đối số cố định, nhận tham số mảng. Đây không phải cơ chế “trải mảng” tổng quát như một số ngôn ngữ khác.
-
-## 2. Ví dụ chạy đầy đủ
-
-Lưu chương trình sau thành `ExistingArrayVarargs.java`:
-
-```java
-import java.util.Arrays;
-
-public class ExistingArrayVarargs {
-    static int sum(int... values) {
-        int total = 0;
-        for (int value : values) {
-            total += value;
-        }
-        return total;
-    }
-
-    static boolean receivesSameArray(int[] expected, int... actual) {
-        return expected == actual;
-    }
-
-    static void increaseFirst(int... values) {
-        if (values.length > 0) {
-            values[0]++;
-        }
-    }
-
-    static void replaceLocalReference(int... values) {
-        values = new int[] {999};
-    }
-
-    static void inspect(String label, Object... values) {
-        System.out.println(label + ": length=" + values.length
-                + ", firstType="
-                + values[0].getClass().getSimpleName());
-    }
-
-    static String describe(String... values) {
-        if (values == null) {
-            return "null array";
-        }
-        return "length=" + values.length + ", values="
-                + Arrays.toString(values);
-    }
-
-    public static void main(String[] args) {
-        int[] numbers = {10, 20, 30};
-
-        System.out.println("array sum=" + sum(numbers));
-        System.out.println("separate sum=" + sum(10, 20, 30));
-        System.out.println("same array="
-                + receivesSameArray(numbers, numbers));
-
-        increaseFirst(numbers);
-        System.out.println("after mutation="
-                + Arrays.toString(numbers));
-
-        replaceLocalReference(numbers);
-        System.out.println("after local rebind="
-                + Arrays.toString(numbers));
-
-        System.out.println("empty sum=" + sum(new int[0]));
-
-        String[] words = {"Java", "array"};
-        inspect("reference array", (Object[]) words);
-        inspect("single array object", (Object) words);
-        inspect("primitive array", numbers);
-
-        System.out.println(describe((String[]) null));
-        System.out.println(describe((String) null));
-        System.out.println(describe());
+~~~java
+static void printNames(String... names) {
+    for (String name : names) {
+        System.out.println(name);
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+Có thể gọi theo ba cách:
 
-```shell
-javac -encoding UTF-8 ExistingArrayVarargs.java
-java ExistingArrayVarargs
-```
+~~~java
+printNames("An", "Bình", "Chi"); // Truyền ba đối số riêng lẻ
+printNames();                    // Không truyền phần tử nào
+
+String[] existing = {"Dung", "Hà"};
+printNames(existing);            // Truyền một mảng đã tồn tại
+~~~
+
+Trong thân phương thức, `names` **là một biến kiểu `String[]`**, không phải một kiểu collection mới. Có thể dùng `names.length`, `names[i]`, vòng lặp `for-each` và các thao tác mảng thông thường.
+
+Về chữ ký ở mức tham số, khai báo `String... names` tương ứng với `String[] names`. Cú pháp dấu ba chấm chủ yếu làm cho **nơi gọi** có thể liệt kê nhiều đối số riêng lẻ; nó không thay đổi bản chất của dữ liệu trong phương thức.
+
+~~~java
+static int count(String... values) {
+    return values.length;
+}
+~~~
 
 Kết quả:
 
-```text
-array sum=60
-separate sum=60
-same array=true
-after mutation=[11, 20, 30]
-after local rebind=[11, 20, 30]
-empty sum=0
-reference array: length=2, firstType=String
-single array object: length=1, firstType=String[]
-primitive array: length=1, firstType=int[]
-null array
-length=1, values=[null]
-length=0, values=[]
-```
+| Lời gọi | Đối tượng mà `values` biểu diễn | `count` trả về |
+|---|---|---:|
+| `count()` | Một mảng `String[]` rỗng do lời gọi varargs tạo | `0` |
+| `count("A")` | Mảng một phần tử | `1` |
+| `count("A", "B")` | Mảng hai phần tử | `2` |
+| `count(new String[]{"A", "B"})` | Mảng được truyền trực tiếp | `2` |
+| `count(existing)` với `existing` là `String[]` hai phần tử | Chính mảng `existing` | `2` |
 
-Phương thức `receivesSameArray` dùng `==` để kiểm tra hai tham chiếu có trỏ tới cùng đối tượng mảng hay không. Kết quả `true` chứng minh lời gọi đang chuyển cùng mảng tới tham số varargs; việc tổng bằng nhau đơn thuần chưa chứng minh được điều đó.
+**Quy tắc khai báo:** mỗi phương thức chỉ có tối đa một tham số varargs và tham số này phải đứng cuối danh sách tham số.
 
-## 3. Mảng có sẵn được truyền như thế nào?
-
-Xét:
-
-```java
-static void send(String prefix, String... messages) {
+~~~java
+static void write(String prefix, String... messages) {
     for (String message : messages) {
-        System.out.println(prefix + message);
+        System.out.println(prefix + ": " + message);
     }
 }
-```
 
-Đoạn mã minh họa lời gọi bên trong một phương thức:
+String[] batch = {"Bắt đầu", "Hoàn tất"};
+write("INFO", batch); // Hợp lệ: mảng được truyền vào tham số cuối
+~~~
 
-```java
-String[] messages = {"created", "saved"};
-send("INFO: ", messages);
-```
+Không thể khai báo `void write(String... messages, int level)` hoặc hai tham số varargs cùng lúc.
 
-`prefix` nhận chuỗi `"INFO: "`; `messages` trong `send` nhận tham chiếu tới mảng có sẵn. Mảng chỉ thay thế phần tham số varargs ở cuối, không thay thế các tham số đứng trước nó.
+## 2. Mảng có sẵn được truyền trực tiếp, không tự tạo bản sao
 
-Nếu gọi:
+Giả sử ta đã có mảng từ một bộ phận khác của ứng dụng:
 
-```java
-send("INFO: ", "created", "saved");
-```
-
-thì có thể hình dung phần đối số cuối được gom thành `new String[] {"created", "saved"}`. Cách hình dung này giải thích hành vi; không cần tự viết mảng khi API đã cung cấp varargs.
-
-Một phương thức `send(String, String...)` không thể đồng thời được khai báo thêm phiên bản `send(String, String[])` trong cùng lớp với cùng tên và phần còn lại của chữ ký. Dấu `...` không tạo ra một kiểu tham số khác với kiểu mảng tương ứng.
-
-## 4. Chia sẻ mảng: sửa phần tử khác với gán lại tham số
-
-Java luôn truyền đối số theo giá trị. Với mảng, giá trị được sao chép sang tham số là giá trị tham chiếu, không phải toàn bộ các phần tử.
-
-Sau lời gọi `increaseFirst(numbers)`, biến `numbers` bên ngoài và tham số `values` bên trong đều trỏ tới cùng một mảng. Vì vậy, `values[0]++` sửa phần tử của mảng dùng chung; bên gọi thấy `[11, 20, 30]`.
-
-Trong `replaceLocalReference`, câu lệnh `values = new int[] {999}` chỉ đổi tham chiếu lưu trong biến tham số. Nó không gán lại biến `numbers` của bên gọi, nên mảng bên ngoài vẫn là `[11, 20, 30]`.
-
-Nếu không muốn phương thức có khả năng sửa trực tiếp mảng ban đầu, có thể truyền bản sao:
-
-```java
-int[] original = {1, 2, 3};
-increaseFirst(original.clone());
-// original vẫn chứa 1, 2, 3.
-```
-
-Với mảng đối tượng, `clone()` là sao chép nông: mảng ngoài là mảng mới nhưng các phần tử tham chiếu vẫn có thể cùng trỏ tới các đối tượng cũ. Bản sao mảng không tự bảo vệ trạng thái của đối tượng có thể thay đổi bên trong.
-
-Khi thiết kế API varargs, nên ghi rõ phương thức chỉ đọc, sửa phần tử hay giữ tham chiếu mảng để dùng sau. Tính thuận tiện của cú pháp không tạo ra cam kết bất biến hoặc độc lập dữ liệu.
-
-## 5. Kiểu mảng quyết định cách truyền
-
-### 5.1. Mảng nguyên thủy phải khớp loại phần tử
-
-Với `sum(int... values)`:
-
-```java
-int[] values = {1, 2, 3};
-int result = sum(values); // Hợp lệ.
-```
-
-Các dòng sau chỉ minh họa lỗi biên dịch, không đưa vào chương trình chạy:
-
-```java
-// sum(new long[] {1L, 2L});
-// sum(new Integer[] {1, 2});
-// sum(new short[] {1, 2});
-```
-
-Java có thể mở rộng một đối số `short` riêng lẻ thành `int` hoặc bỏ hộp một `Integer` riêng lẻ. Nhưng nó không tự biến toàn bộ `short[]` thành `int[]`, cũng không tự bỏ hộp từng phần tử của `Integer[]` để tạo `int[]`.
-
-Nếu cần chuyển đổi, phải tạo mảng đích và chuyển từng phần tử một cách tường minh. Đừng suy từ quy tắc chuyển đổi một giá trị sang quy tắc chuyển đổi cả mảng.
-
-### 5.2. Mảng tham chiếu và `Object...`
-
-Mảng tham chiếu có tính tương thích theo kiểu phần tử: `String[]` có thể được dùng ở nơi cần `Object[]`. Trong chương trình đầy đủ:
-
-```java
-inspect("reference array", (Object[]) words);
-```
-
-tham số `Object...` nhận chính mảng `String[]`, với hai phần tử là hai chuỗi. Ép kiểu `(Object[])` thể hiện rõ ý định truyền mảng làm danh sách đối số; không tạo bản sao.
-
-Ngược lại:
-
-```java
-inspect("single array object", (Object) words);
-```
-
-khiến biểu thức đối số có kiểu `Object`. Java tạo mảng `Object[]` một phần tử để truyền theo cơ chế varargs; phần tử duy nhất đó là đối tượng mảng `words`. Kết quả độ dài là `1`, không phải `2`.
-
-Với `int[]`, tình huống tự nhiên đã khác:
-
-```java
-inspect("primitive array", numbers);
-```
-
-Một `int[]` là một `Object`, nhưng không phải `Object[]`. Do đó lời gọi trên tạo `Object[]` một phần tử chứa cả `int[]`; nó không tự trải các số nguyên và không tự đóng hộp từng số.
-
-| Đối số vào `Object... values` | Số phần tử trong `values` | Ý nghĩa |
-| --- | --- | --- |
-| `(Object[]) words` | `words.length` | Dùng mảng tham chiếu có sẵn |
-| `(Object) words` | `1` | Dùng cả mảng như một đối tượng |
-| `numbers`, kiểu `int[]` | `1` | Dùng cả mảng nguyên thủy như một đối tượng |
-
-Các ví dụ này giả định chỉ có phương thức `inspect(String, Object...)` như trên; một tập phương thức nạp chồng khác có thể làm thay đổi lựa chọn lời gọi.
-
-### 5.3. Không thể trộn “một phần tử” và “một mảng để trải”
-
-Với `String... messages`, lời gọi sau không hợp lệ:
-
-```java
-// send("INFO: ", "created", messages);
-```
-
-Khi phần varargs có nhiều đối số rời, mỗi đối số phải tương thích với kiểu phần tử `String`. Biến `messages` có kiểu `String[]`, không phải `String`. Muốn thêm một phần tử vào danh sách mảng, hãy tạo mảng kết hợp trước rồi truyền mảng kết quả.
-
-## 6. Mảng rỗng, mảng null và một phần tử null
-
-Ba trạng thái khác nhau:
-
-```java
-describe();                 // Mảng rỗng, length = 0.
-describe(new String[0]);     // Mảng rỗng được tạo tường minh.
-describe((String[]) null);  // Tham số mảng bằng null.
-describe((String) null);    // Mảng length = 1, phần tử duy nhất bằng null.
-```
-
-Một biến `String[] data = null;` truyền vào `describe(data)` cũng chuyển mảng null tới phương thức. Cơ chế varargs không tự đổi nó thành mảng rỗng. Nếu thân phương thức truy cập `values.length` mà không kiểm tra, nó sẽ gây `NullPointerException`.
-
-Trong trường hợp chỉ có `describe(String...)`, viết `describe(null)` được hiểu là truyền mảng null và có thể sinh cảnh báo của trình biên dịch về lời gọi varargs. Ép kiểu rõ như trên giúp phân biệt ý định. Nếu có nhiều phương thức nạp chồng nhận các kiểu tham chiếu khác nhau, đối số `null` còn có thể làm lời gọi mơ hồ.
-
-Quyết định có chấp nhận mảng null hay không là hợp đồng API. Ví dụ `sum` trong bài yêu cầu mảng khác null; nó không có chính sách tự coi null là tổng bằng 0. Ngược lại, `describe` chủ động xử lý null để minh họa ba trường hợp.
-
-## 7. Lưu ý khi phương thức ghi vào mảng tham chiếu
-
-Truyền `String[]` cho `Object...` không thay đổi kiểu thực lúc chạy của mảng thành `Object[]`. Đoạn mã minh họa:
-
-```java
-static void replaceFirst(Object... values) {
-    values[0] = Integer.valueOf(42);
+~~~java
+static void inspect(String... values) {
+    System.out.println(values.length);
+    System.out.println(values[0]);
 }
 
-// Bên trong một phương thức:
-// String[] names = {"An"};
-// replaceFirst((Object[]) names);
-```
+String[] names = {"Minh", "Lan", "Tuấn"};
+inspect(names);
+~~~
 
-Lời gọi được chú thích ở trên biên dịch được nhưng khi thực hiện sẽ ném `ArrayStoreException`: đối tượng mảng thực vẫn là `String[]` và không thể chứa `Integer`. Kiểu khai báo `Object...` cho phép viết câu lệnh gán trong thân phương thức; kiểm tra kiểu của đối tượng mảng lúc chạy vẫn được giữ nguyên.
+Khi dùng `inspect(names)`, Java xem đây là lời gọi hợp lệ với **tham số mảng**: đối số `names` đã có đúng kiểu `String[]` mà tham số varargs cần. Java **không tự sao chép** mảng `names`.
 
-Vì vậy, với API nhận `Object...` để đọc dữ liệu, tránh tùy tiện dùng mảng đối số làm nơi chứa kết quả thuộc kiểu khác. Nếu cần bộ nhớ độc lập có kiểu thực là `Object[]`, hãy tạo đúng loại mảng đó trước khi ghi.
+Có thể chứng minh bằng so sánh danh tính tham chiếu:
 
-## 8. Thực hành và tự kiểm tra
+~~~java
+static boolean isSameArray(String[] original, String... received) {
+    return original == received;
+}
 
-1. Thay `sum(new int[0])` bằng `sum()`. Kết quả vẫn bằng `0`; khác biệt nằm ở cách tạo mảng đối số.
-2. Thay `increaseFirst(numbers)` bằng `increaseFirst(numbers.clone())`. Mảng `numbers` sẽ không bị sửa; ở chương trình đầy đủ nó giữ `[10, 20, 30]`.
-3. Với `String[] words = {"a", "b", "c"}`, dự đoán độ dài trong `inspect` khi truyền `(Object[]) words` và `(Object) words`: lần lượt là `3` và `1`.
-4. Giải thích vì sao `sum(new Integer[] {1, 2})` không hợp lệ dù `sum(Integer.valueOf(1), Integer.valueOf(2))` hợp lệ: chuyển đổi từng đối số rời khác với chuyển đổi một đối tượng mảng.
-5. Trước khi truyền mảng có sẵn vào API varargs, kiểm tra kiểu mảng, chính sách null và khả năng phương thức sửa hoặc lưu giữ mảng. Đây là những yếu tố quyết định tính đúng đắn của lời gọi.
+String[] names = {"Minh", "Lan"};
 
-## Tài liệu đối chiếu
+System.out.println(isSameArray(names, names)); // true
+~~~
 
-- [JLS §8.4.1 — Tham số hình thức và tham số varargs](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.1).
-- [JLS §15.12.2 và §15.12.4.2 — Chọn phương thức và đánh giá đối số](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.4.2).
-- [JLS §10.5 — Kiểm tra khi ghi phần tử mảng](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html#jls-10.5).
+Hai tham số của `isSameArray` ở ví dụ này cùng tham chiếu đến một mảng. Biểu thức `original == received` kiểm tra danh tính mảng, phù hợp với mục đích minh họa.
+
+Ngược lại, khi truyền các đối số riêng lẻ như `inspect("Minh", "Lan")`, trình biên dịch xử lý lời gọi varargs bằng cách đóng gói các phần tử vào một mảng thích hợp để đưa cho phương thức.
+
+~~~mermaid
+flowchart TD
+    A["Có sẵn String[] names"] --> B["inspect(names)"]
+    B --> C["Tham số values nhận cùng tham chiếu mảng"]
+    D["Các đối số: A, B"] --> E["inspect(\"A\", \"B\")"]
+    E --> F["Đóng gói đối số thành String[]"]
+    F --> G["Tham số values nhận mảng mới"]
+~~~
+
+Sự khác nhau này quan trọng nếu thân phương thức sửa nội dung mảng, lưu tham chiếu để dùng về sau hoặc truyền tiếp mảng cho API khác.
+
+## 3. Sửa phần tử trong phương thức có thể làm thay đổi mảng của bên gọi
+
+Vì hai phía chia sẻ cùng mảng, sửa một **phần tử** trong phương thức có thể được quan sát từ bên gọi:
+
+~~~java
+public class VarargsArrayIdentityDemo {
+    static void replaceFirst(String... values) {
+        if (values.length > 0) {
+            values[0] = "Đã thay";
+        }
+    }
+
+    public static void main(String[] args) {
+        String[] original = {"Ban đầu", "Giữ nguyên"};
+
+        replaceFirst(original);
+
+        System.out.println(original[0]); // Đã thay
+        System.out.println(original[1]); // Giữ nguyên
+    }
+}
+~~~
+
+Đây là tác động trên **mảng của bên gọi**, không phải đặc tính đặc biệt của varargs. Bất kỳ phương thức nào nhận `String[]` rồi thay đổi phần tử đều có thể gây hiện tượng tương tự.
+
+Tuy nhiên, **gán lại biến tham số** không thay thế mảng mà caller đang giữ:
+
+~~~java
+static void reassign(String... values) {
+    values = new String[] {"Mảng mới"};
+    values[0] = "Nội dung khác";
+}
+
+String[] original = {"Mảng ban đầu"};
+reassign(original);
+
+System.out.println(original[0]); // Mảng ban đầu
+~~~
+
+Java truyền **giá trị tham chiếu** vào tham số phương thức: caller và callee ban đầu cùng trỏ tới đối tượng mảng, nhưng việc callee gán `values = ...` chỉ đổi biến cục bộ của callee.
+
+| Thao tác bên trong phương thức | Ảnh hưởng đến mảng ban đầu? |
+|---|---|
+| `values[0] = "X"` | Có, nếu `values` vẫn trỏ đến mảng của caller |
+| `values = new String[]{"X"}` | Không đổi biến hoặc mảng mà caller giữ |
+| `values[0].length()` | Chỉ đọc; không sửa phần tử |
+| `Arrays.sort(values)` | Có, nếu sắp xếp trực tiếp mảng được truyền vào |
+| `String[] copy = values.clone()` rồi sửa `copy[0]` | Không sửa phần tử trong mảng gốc |
+
+Khi thiết kế API, nên giữ nguyên dữ liệu đầu vào trừ khi hợp đồng phương thức nói rõ sẽ sửa mảng.
+
+## 4. Chủ động sao chép mảng khi cần độc lập dữ liệu
+
+Nếu phương thức được phép thay đổi mảng nhưng bên gọi cần giữ dữ liệu gốc, có thể sao chép trước khi truyền:
+
+~~~java
+static void upperCaseFirst(String... values) {
+    if (values.length > 0 && values[0] != null) {
+        values[0] = values[0].toUpperCase();
+    }
+}
+
+String[] input = {"java", "varargs"};
+
+upperCaseFirst(input.clone());
+
+System.out.println(input[0]); // java
+~~~
+
+`clone()` trên mảng tạo một mảng mới **cùng kiểu và cùng số phần tử**. Đây là phép sao chép nông (*shallow copy*): các phần tử kiểu tham chiếu vẫn trỏ tới những đối tượng ban đầu. Trong ví dụ dùng `String`, mỗi chuỗi bất biến nên cách sao chép này đủ để ngăn việc thay thế phần tử ở mảng gốc.
+
+Cũng có thể để **phương thức nhận mảng** tự bảo vệ dữ liệu:
+
+~~~java
+static void normalize(String... input) {
+    if (input == null) {
+        throw new IllegalArgumentException("Mảng không được null");
+    }
+
+    String[] workingCopy = input.clone();
+
+    for (int i = 0; i < workingCopy.length; i++) {
+        if (workingCopy[i] != null) {
+            workingCopy[i] = workingCopy[i].trim();
+        }
+    }
+
+    // Xử lý tiếp trên workingCopy, không sửa input.
+}
+~~~
+
+Khi phương thức giữ mảng làm trạng thái lâu dài, ví dụ trong constructor của một lớp, nên cân nhắc sao chép ngay lúc nhận và sao chép khi trả dữ liệu ra ngoài để tránh người gọi thay đổi dữ liệu sau khi cấu hình đã được lưu.
+
+> **Phạm vi của sao chép nông:** nếu mảng chứa các đối tượng có thể thay đổi, sao chép mảng không sao chép sâu từng đối tượng. Hai mảng vẫn có thể trỏ tới cùng một đối tượng bên trong. Chỉ dùng `clone()` như một biện pháp cách ly đầy đủ khi phần tử bất biến hoặc hợp đồng cho phép chia sẻ phần tử.
+
+## 5. Mảng rỗng khác mảng `null`
+
+Varargs cho phép gọi không có đối số:
+
+~~~java
+static int size(String... values) {
+    return values.length;
+}
+
+System.out.println(size());               // 0
+System.out.println(size(new String[0]));  // 0
+~~~
+
+Cả hai lời gọi đều đưa đến **một mảng rỗng hợp lệ** trong phương thức. Khác với chúng, một tham chiếu mảng `null` không có `length`:
+
+~~~java
+String[] missing = null;
+
+// size(missing); // NullPointerException trong size() khi đọc values.length
+~~~
+
+Đối với lời gọi literal `null`, Java phân biệt hai cách diễn giải:
+
+~~~java
+static void describe(String... values) {
+    if (values == null) {
+        System.out.println("Tham chiếu mảng null");
+        return;
+    }
+    System.out.println("Số phần tử: " + values.length);
+}
+
+describe((String[]) null); // Tham chiếu mảng null
+describe((String) null);   // Số phần tử: 1
+describe(new String[0]);   // Số phần tử: 0
+~~~
+
+Lý do:
+
+- `(String[]) null` mang kiểu **mảng `String[]`** nên truyền cả tham chiếu mảng `null`.
+- `(String) null` mang kiểu **một phần tử `String`**; lời gọi varargs tạo mảng gồm một phần tử có giá trị `null`.
+- `new String[0]` là **mảng có thực, độ dài bằng 0**.
+
+`describe(null)` không có ép kiểu thường được Java xem là truyền một mảng `null`; trình biên dịch có thể cảnh báo về lời gọi varargs không rõ ý định. Để mã dễ hiểu, **ép kiểu tường minh** hoặc truyền mảng rõ ràng, và đừng coi `null` như cách biểu diễn danh sách trống.
+
+Khi viết API mới, thường hợp lý hơn nếu đầu vào danh sách trống được biểu diễn bằng mảng rỗng. Nếu muốn hỗ trợ `null`, hãy công bố và xử lý trường hợp đó trong hợp đồng phương thức.
+
+## 6. Kiểu phần tử phải tương thích với tham số varargs
+
+Một phương thức nhận `int...` thực chất nhận `int[]`:
+
+~~~java
+static int sum(int... values) {
+    int result = 0;
+    for (int value : values) {
+        result += value;
+    }
+    return result;
+}
+
+int[] numbers = {2, 3, 5};
+System.out.println(sum(numbers)); // 10
+System.out.println(sum(2, 3, 5)); // 10
+~~~
+
+Nhưng `Integer[]` và `int[]` **không phải hai kiểu mảng có thể thay thế lẫn nhau**, dù boxing/unboxing có thể diễn ra ở cấp giá trị đơn:
+
+~~~java
+Integer[] boxed = {2, 3, 5};
+
+// sum(boxed); // Không biên dịch: Integer[] không chuyển thành int[]
+// sum((int[]) boxed); // Không thể ép kiểu giữa hai loại mảng này
+
+int[] converted = new int[boxed.length];
+for (int i = 0; i < boxed.length; i++) {
+    converted[i] = boxed[i]; // Unboxing từng Integer; null sẽ gây NPE
+}
+System.out.println(sum(converted)); // 10
+~~~
+
+Tương tự, `String[]` không thể truyền cho `int...` vì loại phần tử khác nhau. **Autoboxing áp dụng cho giá trị**, không tự động chuyển toàn bộ một mảng primitive thành mảng wrapper hoặc ngược lại.
+
+## 7. Điểm dễ nhầm với `Object...` và mảng primitive
+
+Đặc biệt cẩn thận khi phương thức khai báo `Object...`. Vì `Object...` tương đương `Object[]`, cách Java hiểu mảng truyền vào phụ thuộc **kiểu mảng** đó.
+
+~~~java
+static void report(Object... items) {
+    System.out.println("Số phần tử: " + items.length);
+}
+
+String[] words = {"Java", "Varargs"};
+Integer[] boxedNumbers = {1, 2, 3};
+int[] primitiveNumbers = {1, 2, 3};
+
+report(words);            // 2: String[] tương thích với Object[]
+report(boxedNumbers);     // 3: Integer[] tương thích với Object[]
+report(primitiveNumbers); // 1: một phần tử kiểu int[]
+~~~
+
+**Giải thích:**
+
+- `String[]` và `Integer[]` là các mảng kiểu tham chiếu. Chúng tương thích với `Object[]` nên được truyền trực tiếp ở dạng mảng.
+- `int[]` là một đối tượng Java, nhưng **không** phải là `Object[]`. Vì vậy Java đóng gói **toàn bộ `int[]` thành một phần tử** trong mảng `Object[]` mới.
+
+Nếu muốn truyền một mảng đối tượng thành **một phần tử duy nhất** của `Object...`, ép kiểu mảng thành `Object`:
+
+~~~java
+String[] words = {"Java", "Varargs"};
+
+report(words);            // 2 phần tử
+report((Object) words);   // 1 phần tử: chính mảng String[]
+
+// Tương đương mục đích:
+report(new Object[] {words}); // 1 phần tử: mảng String[] nằm bên trong
+~~~
+
+Ép kiểu `(Object)` có ý nghĩa ở đây vì nó buộc lời gọi được xử lý như truyền **một giá trị `Object`**, thay vì truyền một mảng `Object[]` trực tiếp.
+
+### Cẩn thận với mảng hiệp biến khi bị sửa
+
+Mảng tham chiếu trong Java có tính *hiệp biến* (*covariant*): `String[]` có thể được sử dụng ở vị trí `Object[]`. Tuy vậy, một mảng có kiểu thực `String[]` không thể chứa `Integer`:
+
+~~~java
+static void replaceWithNumber(Object... values) {
+    values[0] = Integer.valueOf(99);
+}
+
+String[] words = {"A"};
+
+// replaceWithNumber(words); // ArrayStoreException lúc chạy
+~~~
+
+Khi truyền `words`, tham số `values` trỏ đến mảng có kiểu thực là `String[]`, vì vậy phép gán `Integer` sẽ thất bại ở thời điểm chạy. Đây là thêm một lý do để **không thay đổi kiểu hoặc nội dung phần tử** của mảng do người khác cung cấp. Giữ API theo kiểu phần tử cụ thể sẽ dễ kiểm soát hơn.
+
+## 8. Các API chuẩn nhận varargs và hành vi với mảng
+
+### `Arrays.asList(T... a)`
+
+`Arrays.asList` là ví dụ thực tế vì phương thức nhận tham số kiểu `T...`, tương ứng với mảng `T[]`:
+
+~~~java
+import java.util.Arrays;
+import java.util.List;
+
+String[] names = {"An", "Bình"};
+
+List<String> list = Arrays.asList(names);
+System.out.println(list.size()); // 2
+System.out.println(list.get(1)); // Bình
+~~~
+
+Danh sách trả về từ `Arrays.asList` có **kích thước cố định** và được **backed by** mảng đầu vào, tức là thay đổi phần tử qua `set` sẽ phản ánh lên mảng gốc:
+
+~~~java
+list.set(0, "Chi");
+
+System.out.println(names[0]); // Chi
+// list.add("Dung"); // UnsupportedOperationException
+~~~
+
+Nếu cần danh sách độc lập và có thể thay đổi kích thước, tạo danh sách mới từ kết quả:
+
+~~~java
+List<String> independent =
+    new java.util.ArrayList<String>(Arrays.asList(names));
+~~~
+
+Một cạm bẫy khác là mảng primitive:
+
+~~~java
+int[] numbers = {10, 20};
+
+List<int[]> oneElement = Arrays.asList(numbers);
+System.out.println(oneElement.size()); // 1
+~~~
+
+`int[]` không phải `Integer[]`, vì vậy cả mảng primitive được xem như **một phần tử** trong lời gọi varargs generic này. Muốn danh sách các `Integer`, hãy chuyển từng phần tử hoặc dùng một mảng `Integer[]`.
+
+### `String.format(String, Object...)`
+
+Một lời gọi định dạng cũng có thể nhận trực tiếp mảng các đối số:
+
+~~~java
+Object[] fields = {"HD-001", Integer.valueOf(3)};
+String message = String.format("Mã: %s, số lượng: %d", fields);
+
+System.out.println(message); // Mã: HD-001, số lượng: 3
+~~~
+
+`fields` có đúng kiểu `Object[]` nên được truyền trực tiếp vào tham số `Object...` của `String.format`. Dùng mảng có sẵn đặc biệt hữu ích khi danh sách đối số được chuẩn bị trước bởi một bước xử lý khác.
+
+Trong hệ thống thực tế, hãy giữ chuỗi định dạng và số lượng/kiểu đối số tương thích để tránh lỗi định dạng khi chạy.
+
+## 9. Một lời gọi varargs có thể đi qua nhiều phương thức
+
+Ta có thể viết một phương thức nhận varargs rồi chuyển mảng nhận được cho phương thức varargs khác:
+
+~~~java
+static void printItems(String... values) {
+    for (String value : values) {
+        System.out.println(value);
+    }
+}
+
+static void printWithHeader(String header, String... values) {
+    System.out.println(header);
+    printItems(values); // Chuyển trực tiếp mảng hiện có
+}
+~~~
+
+Ví dụ:
+
+~~~java
+String[] items = {"Mục A", "Mục B"};
+printWithHeader("Danh sách:", items);
+~~~
+
+Mảng `items` có thể được chuyển qua nhiều tầng lời gọi mà không cần đóng gói lại thành một mảng mới. Lợi ích là mã gọn và tránh việc sao chép không cần thiết. Mặt khác, nếu một tầng lưu tham chiếu hoặc thay đổi phần tử, các tầng khác vẫn có thể quan sát tác động đó.
+
+Nếu một phương thức cần gửi lại mảng dưới dạng **một phần tử của `Object...`**, hãy tạo một đối số kiểu `Object` hoặc viết lời gọi mảng lồng rõ ràng như ở phần 7, thay vì dựa vào suy đoán.
+
+## 10. Giới hạn khi overload và truyền mảng
+
+Varargs không tạo ra một kiểu tham số riêng khác với array. Vì vậy hai khai báo dưới đây **không thể cùng tồn tại** trong một lớp:
+
+~~~java
+// Hai khai báo minh họa xung đột chữ ký, không đặt cùng lớp:
+// static void process(String[] args) { }
+// static void process(String... args) { }
+~~~
+
+Cả hai có dạng tham số `String[]` ở mức chữ ký phương thức; trình biên dịch báo trùng định nghĩa phương thức.
+
+Việc có nhiều overload mang tham số varargs cũng có thể làm lời gọi khó hiểu hoặc mơ hồ. Ví dụ:
+
+~~~java
+// Hai overload minh họa:
+static void display(String... values) { }
+static void display(Integer... values) { }
+
+// display(); // Mơ hồ: không biết chọn String... hay Integer...
+~~~
+
+Đây là mã mô tả hai overload; riêng lời gọi `display()` được chú thích vì không biên dịch. Cách thiết kế dễ dùng hơn là đặt tên phương thức rõ mục đích hoặc tránh các overload varargs cùng số lượng đối số khiến việc chọn kiểu khó đoán.
+
+Khi gọi phương thức varargs với **một biến mảng có sẵn**, hãy kiểm tra kiểu mảng thực tế, nhất là khi API có overload và kiểu khai báo ở nơi gọi rộng hơn kiểu phần tử thực.
+
+## 11. Thiết kế phương thức nhận cả đối số rời và mảng sẵn có
+
+Một tiện ích nối chuỗi có thể hỗ trợ cả hai cách gọi một cách tự nhiên:
+
+~~~java
+public class JoinValuesDemo {
+
+    public static String join(String separator, String... values) {
+        if (separator == null) {
+            throw new IllegalArgumentException("Dấu phân cách không được null");
+        }
+        if (values == null) {
+            throw new IllegalArgumentException("Mảng giá trị không được null");
+        }
+
+        StringBuilder result = new StringBuilder();
+
+        for (int i = 0; i < values.length; i++) {
+            if (i > 0) {
+                result.append(separator);
+            }
+            if (values[i] != null) {
+                result.append(values[i]);
+            }
+        }
+        return result.toString();
+    }
+
+    public static void main(String[] args) {
+        String[] parts = {"Java", "5", "varargs"};
+
+        System.out.println(join("-", parts));          // Java-5-varargs
+        System.out.println(join("/", "A", "B", "C"));    // A/B/C
+        System.out.println(join(",", new String[0]));   // Chuỗi rỗng
+        System.out.println(join(",", (String) null));   // Chuỗi rỗng
+    }
+}
+~~~
+
+Thiết kế này có một số quyết định rõ ràng:
+
+1. `separator` là tham số bắt buộc, đặt trước `String... values`.
+2. `values == null` bị từ chối để tránh dereference mảng `null`.
+3. Mảng rỗng được coi là đầu vào hợp lệ và cho kết quả chuỗi rỗng.
+4. Phần tử `null` được biểu diễn bằng chuỗi rỗng. Đây là **quy ước riêng của ví dụ**, không phải hành vi mặc định của mọi API varargs.
+5. Phương thức chỉ đọc `values` nên người gọi có thể truyền trực tiếp mảng mà không sợ bị chỉnh sửa phần tử.
+6. `StringBuilder` giúp nối nhiều giá trị mà không tạo chuỗi trung gian cho từng lần cộng chuỗi.
+
+Nếu muốn phân biệt phần tử `null` với chuỗi rỗng, hãy thay quy tắc tại bước xử lý `values[i]` và ghi rõ trong API.
+
+## 12. Các lỗi thường gặp và cách sửa
+
+| Tình huống | Nguyên nhân | Cách xử lý |
+|---|---|---|
+| Truyền `String[]` rồi mảng bên gọi bị thay đổi | Phương thức varargs chỉnh sửa cùng mảng | Tránh sửa đầu vào; dùng `clone()` khi cần cách ly |
+| Gọi với `null` rồi `values.length` gây NPE | Đã truyền tham chiếu **mảng** `null` | Quy định rõ đầu vào; kiểm tra `values == null` |
+| Nghĩ `(String) null` là mảng rỗng | Đây là **một phần tử** có giá trị `null` | Dùng `new String[0]` hoặc lời gọi không đối số |
+| Truyền `int[]` vào `Object...` nhưng tưởng có nhiều phần tử | Mảng primitive được đóng gói như một đối tượng | Chuyển thành `Integer[]` hoặc xử lý `int[]` riêng |
+| Dùng `Arrays.asList(int[])` rồi thấy danh sách có một phần tử | Không có chuyển đổi mảng primitive thành wrapper array | Chuyển từng giá trị hoặc dùng `Integer[]` |
+| Khai báo cả `f(String[])` và `f(String...)` | Hai chữ ký trùng nhau | Chỉ giữ một khai báo `f(String...)` nếu muốn cho phép đối số rời |
+| Truyền `String[]` vào `Object...` rồi gán `Integer` vào phần tử | Mảng thực tế vẫn là `String[]` | Không thay đổi kiểu phần tử; dùng bản sao kiểu phù hợp |
+| Dựa vào varargs để tự bảo vệ dữ liệu | Truyền mảng sẵn có **không tự copy** | Sao chép phòng vệ tại ranh giới sở hữu |
+
+## 13. Bài tập tự kiểm tra
+
+### Bài tập 1 — Dự đoán số phần tử
+
+~~~java
+static void printLength(String... values) {
+    System.out.println(values == null ? "null-array" : values.length);
+}
+
+String[] values = {"X", "Y", "Z"};
+
+printLength(values);
+printLength("X", "Y");
+printLength();
+printLength(new String[0]);
+printLength((String[]) null);
+printLength((String) null);
+~~~
+
+**Đáp án theo thứ tự:** `3`, `2`, `0`, `0`, `null-array`, `1`. Trường hợp cuối tạo một mảng gồm một phần tử `null`; trường hợp trước đó truyền tham chiếu mảng `null`.
+
+### Bài tập 2 — Theo dõi mảng dùng chung
+
+~~~java
+static void change(String... values) {
+    values[0] = "B";
+}
+
+String[] original = {"A"};
+change(original);
+System.out.println(original[0]);
+
+original[0] = "A";
+change(original.clone());
+System.out.println(original[0]);
+~~~
+
+**Đáp án:** lần lượt in `B` và `A`. Lần gọi đầu thay đổi chính mảng `original`; lần gọi thứ hai thay đổi bản sao nên mảng gốc giữ nguyên `A`.
+
+### Bài tập 3 — Phân biệt một mảng và nhiều phần tử
+
+~~~java
+static int numberOfArguments(Object... values) {
+    return values.length;
+}
+
+String[] words = {"A", "B"};
+int[] numbers = {1, 2};
+
+System.out.println(numberOfArguments(words));
+System.out.println(numberOfArguments((Object) words));
+System.out.println(numberOfArguments(numbers));
+~~~
+
+**Đáp án:** `2`, `1`, `1`. `String[]` tương thích `Object[]` nên truyền trực tiếp; phép ép kiểu `(Object)` biến cả mảng thành một đối số; còn `int[]` là đối tượng đơn nhưng không phải `Object[]`.
+
+### Bài tập 4 — Viết hàm an toàn với đầu vào mảng có sẵn
+
+Yêu cầu: viết `normalize(String... values)` trả về một mảng mới, loại khoảng trắng ở hai đầu từng phần tử, giữ `null` nguyên trạng, không sửa mảng của người gọi và từ chối tham chiếu mảng `null`. Có thể gọi bằng các chuỗi rời hoặc một mảng có sẵn.
+
+**Gợi ý lời giải:**
+
+~~~java
+static String[] normalize(String... values) {
+    if (values == null) {
+        throw new IllegalArgumentException("values không được null");
+    }
+
+    String[] result = values.clone();
+
+    for (int i = 0; i < result.length; i++) {
+        if (result[i] != null) {
+            result[i] = result[i].trim();
+        }
+    }
+    return result;
+}
+~~~
+
+Kiểm tra:
+
+~~~java
+String[] source = {" Java ", null, " 5 "};
+String[] normalized = normalize(source);
+
+System.out.println(source[0]);     // " Java "
+System.out.println(normalized[0]); // "Java"
+System.out.println(normalized[1]); // null
+~~~
+
+### Bài tập 5 — Giải thích lỗi kiểu mảng
+
+Cho `static void total(int... values)` và hai biến `int[] raw`, `Integer[] boxed`. Vì sao `total(raw)` hợp lệ nhưng `total(boxed)` không biên dịch? Hãy nêu một cách chuyển đổi dữ liệu đúng và xử lý trường hợp phần tử `null`.
+
+**Định hướng:** varargs `int...` yêu cầu mảng `int[]` khi truyền trực tiếp; Java không chuyển `Integer[]` thành `int[]` hàng loạt. Có thể tạo mảng `int[]` mới và lặp để unbox từng `Integer`. Cần xác định chính sách với `null` (báo lỗi, bỏ qua hay thay giá trị mặc định) trước khi unboxing.
+
+## 14. Ghi nhớ khi áp dụng trong Java hiện đại
+
+**Phương thức `T...` nhận mảng `T[]`.** Nếu caller đã có mảng phù hợp, gọi `method(existingArray)` sẽ chuyển thẳng tham chiếu ấy; việc tạo mảng mới chỉ cần thiết khi muốn liệt kê các đối số rời hoặc cố ý sao chép để cách ly dữ liệu. Hãy phân biệt **mảng rỗng**, **mảng `null`** và **mảng chứa phần tử `null`**; không dựa vào cú pháp varargs để tự động bảo vệ mảng của người gọi.
+
+Với `Object...`, mảng đối tượng như `String[]` có thể được truyền trực tiếp, còn mảng primitive như `int[]` thường trở thành **một đối số**. Khi thiết kế API, ưu tiên hợp đồng rõ ràng về kiểu phần tử, quy tắc xử lý `null` và quyền thay đổi dữ liệu; nếu muốn giữ đầu vào bất biến ở góc nhìn của người gọi, hãy **đọc mà không sửa** hoặc tạo **bản sao phòng vệ**.

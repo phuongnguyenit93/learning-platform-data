@@ -1,463 +1,524 @@
 # Mô hình hóa dữ liệu và không gian trạng thái bằng tập hợp
 
-Tập hợp giúp mô tả đối tượng nào được phép xuất hiện, bản ghi nào đang có và cấu hình nào thỏa yêu cầu của một hệ thống. Khi bổ sung các quy tắc chuyển trạng thái, ta có một mô hình để kiểm tra thao tác có hợp lệ hay không và tính chất nào được giữ sau mọi bước.
+Trong **Computer Science Mathematical Foundations**, tập hợp cung cấp cách mô tả chính xác những đối tượng mà một hệ thống lưu trữ, những giá trị mà dữ liệu có thể nhận và những trạng thái mà chương trình có thể đi qua. Khi xác định rõ miền dữ liệu và các tập con hợp lệ, ta có thể phát biểu ràng buộc, kiểm tra tính hợp lệ của bản ghi và suy luận về hành vi của hệ thống bằng ký hiệu toán học.
 
-Ví dụ, trong một hệ thống mượn sách, tập dữ liệu phải phân biệt các bản sách vật lý. Một người có thể mượn nhiều bản, nhưng mỗi bản chỉ được gắn với nhiều nhất một người mượn tại một thời điểm. Câu nghiệp vụ đó có thể được chuyển thành một điều kiện chính xác trên tập các cặp người dùng–bản sách.
+Bài học này trình bày cách dùng tập hợp để mô hình hóa miền dữ liệu, bản ghi, tổ hợp giá trị, tập trạng thái và các bước chuyển trạng thái. Ta cũng xem cách xác định trạng thái đầu, trạng thái kết thúc, trạng thái đạt tới và bất biến của hệ thống; cuối cùng là cách cài đặt một mô hình nhỏ bằng Python và nhận biết vấn đề bùng nổ không gian trạng thái.
 
-Bài học thuộc chương **Tập hợp**, kết nối ký hiệu toán học với mô hình dữ liệu, bất biến và tính đúng đắn của thao tác trong khoa học máy tính.
+## 1. Từ đối tượng thực tế đến miền dữ liệu
 
-## 1. Bắt đầu từ đối tượng và ý nghĩa của sự bằng nhau
+Một mô hình dữ liệu bắt đầu bằng việc xác định những loại đối tượng mà bài toán quan tâm. Mỗi loại được mô tả bằng một **miền** (domain), tức tập hợp các giá trị được phép dùng cho loại đó.
 
-Trước khi chọn ký hiệu, cần xác định đối tượng mà mô hình quan tâm.
-
-Trong một thư viện:
-
-- Đầu sách là một tác phẩm hoặc một ấn bản được mô tả chung.
-- Bản sách là một đơn vị vật lý cụ thể có thể được mượn.
-- Người dùng là một tài khoản được nhận diện ổn định.
-
-Nếu hai bản vật lý của cùng đầu sách được xem là cùng một phần tử, tập hợp sẽ làm mất thông tin rằng có hai bản để cho mượn. Nếu hai người có cùng tên hiển thị được xem là một phần tử, các lượt mượn của họ có thể bị ghép nhầm.
-
-Vì vậy, mô hình nên ghi rõ tiêu chí nhận diện, chẳng hạn mã người dùng và mã bản sách. Ký hiệu \(u_1\ne u_2\) có nghĩa hai người dùng khác nhau theo tiêu chí đó, không nhất thiết có tên khác nhau.
-
-### Tập hợp giữ thông tin gì?
-
-Tập hợp giữ việc một đối tượng có xuất hiện hay không. Nó không giữ thứ tự hoặc số lần xuất hiện lặp lại.
-
-Nếu cần số lượng từng loại sản phẩm, có thể dùng một hàm gán số lượng hoặc một đa tập. Nếu cần thứ tự sự kiện, phải giữ chỉ số thời gian hoặc cấu trúc dãy. Việc chọn tập hợp phải phù hợp với thông tin cần biểu diễn.
-
-## 2. Miền dữ liệu và tích Descartes
-
-Cho hai tập \(A,B\). Tích Descartes là:
+Ví dụ, một hệ thống quản lý tài khoản có thể dùng các miền:
 
 \[
-A\times B=\{(a,b):a\in A\land b\in B\}.
+UserId=\{u_1,u_2,\ldots\},
 \]
 
-Mỗi phần tử là một cặp có thứ tự. Vai trò của hai vị trí được định nghĩa trước.
-
-Nếu \(U\) là tập người dùng và \(C\) là tập bản sách, một cặp:
-
 \[
-(u,c)\in U\times C
+Role=\{reader,editor,admin\},
 \]
 
-có thể biểu diễn việc người dùng \(u\) đang mượn bản sách \(c\).
-
-Một tập các lượt mượn hiện tại là:
-
 \[
-L\subseteq U\times C.
+AccountStatus=\{active,locked,disabled\}.
 \]
 
-Tập con của tích Descartes cũng được gọi là một quan hệ giữa hai miền.
+UserId là miền mã định danh người dùng; Role là miền vai trò; AccountStatus là miền trạng thái tài khoản. Trong một mô hình cụ thể, miền mã định danh có thể hữu hạn nếu hệ thống chỉ xét một tập tài khoản đã biết, hoặc được xem là miền giá trị rộng hơn nếu mô tả mọi mã có thể cấp.
 
-### Bản ghi nhiều thuộc tính
+Miền phải phù hợp với loại dữ liệu. Nếu age là tuổi nguyên không âm, ta có thể chọn \(\mathbb{N}_0=\{0,1,2,\ldots\}\) làm miền. Nếu price là số tiền theo đơn vị nhỏ nhất, dùng số nguyên không âm có thể tránh sai số làm tròn của số thực. Nếu thời gian cần độ chính xác liên tục, miền số thực hoặc một miền thời gian có độ phân giải đã xác định có thể phù hợp hơn.
 
-Một bản ghi đơn hàng có thể được biểu diễn bằng một bộ:
+### Miền dữ liệu và tập giá trị đang có
+
+Cần phân biệt miền giá trị có thể có với tập giá trị hiện đang xuất hiện trong dữ liệu. Ví dụ:
+
+- Role là tập mọi vai trò được hệ thống hỗ trợ.
+- AssignedRoles là tập các vai trò hiện đang được gán cho người dùng.
+
+Ta có \(AssignedRoles\subseteq Role\). Nếu một vai trò chưa được gán cho tài khoản nào, nó vẫn thuộc miền Role nhưng không thuộc AssignedRoles hiện tại.
+
+Sự phân biệt này giúp đặc tả hệ thống rõ ràng: miền xác định những giá trị hợp lệ về mặt kiểu; tập dữ liệu hiện có mô tả các đối tượng đang tồn tại.
+
+## 2. Mô hình hóa bản ghi bằng tích Descartes
+
+Một bản ghi thường chứa nhiều trường. Ta có thể biểu diễn miền của từng trường bằng một tập hợp, rồi dùng **tích Descartes** để mô tả mọi tổ hợp giá trị có thể có.
+
+Với hai tập \(A\) và \(B\):
 
 \[
-(id,customer,status,amount)
-\in ID\times Customer\times Status\times Amount.
+A\times B=\{(a,b)\mid a\in A,\ b\in B\}.
+\]
+
+Với ba miền, tích Descartes là:
+
+\[
+A\times B\times C
+=\{(a,b,c)\mid a\in A,\ b\in B,\ c\in C\}.
+\]
+
+Thứ tự trong bộ (tuple) có ý nghĩa vì mỗi vị trí tương ứng với một trường đã định nghĩa. Ví dụ, nếu quy ước bộ có dạng (user_id, role, status), thì (u1, admin, active) mang thông tin khác với (u1, active, admin).
+
+Giả sử miền dữ liệu là:
+
+\[
+U=\{u_1,u_2\},\quad R=\{reader,admin\},
+\]
+
+\[
+S=\{active,locked\}.
+\]
+
+Tất cả tổ hợp bản ghi có thể có nằm trong:
+
+\[
+U\times R\times S.
+\]
+
+Một tập bản ghi cụ thể là tập con của tích đó:
+
+\[
+UserRecords\subseteq U\times R\times S.
 \]
 
 Ví dụ:
 
 \[
-Status=\{\texttt{NEW},\texttt{PAID},\texttt{CANCELLED}\}.
+UserRecords=\{
+(u_1,admin,active),
+(u_2,reader,locked)
+\}.
 \]
 
-Tích Descartes mô tả những tổ hợp có thể biểu diễn từ các miền. Nó chưa tự bảo đảm mọi tổ hợp đều đúng nghiệp vụ. Một ràng buộc có thể tiếp tục giới hạn những bản ghi hoặc tập bản ghi được chấp nhận.
+Mô hình này nói rằng chỉ hai bộ giá trị trên đang xuất hiện trong tập bản ghi. Các tổ hợp khác thuộc miền có thể có nhưng không nằm trong UserRecords hiện tại.
 
-## 3. Tập bản ghi không tự bảo đảm tính duy nhất của khóa
+### Ràng buộc trên bản ghi
 
-Giả sử dữ liệu hiện tại được mô hình hóa bằng một tập bản ghi \(R\). Vì là tập, một bản ghi giống hệt không được giữ hai lần. Tuy nhiên, hai bản ghi có cùng mã mà khác thuộc tính vẫn là hai phần tử khác nhau.
+Không phải mọi tổ hợp trong tích Descartes đều hợp lệ theo quy tắc nghiệp vụ. Ta dùng một điều kiện để chọn ra tập con hợp lệ:
 
-Ví dụ:
+\[
+ValidRecords=\{r\in U\times R\times S\mid Constraint(r)\}.
+\]
 
-```text
-(17, An, NEW)
-(17, An, PAID)
+Ví dụ, nếu tài khoản bị vô hiệu hóa không được giữ vai trò quản trị đang hoạt động, điều kiện có thể loại bỏ một số bộ nhất định. Ràng buộc phải được định nghĩa cụ thể; tên gọi như “tài khoản tốt” không đủ để quyết định một bản ghi có hợp lệ hay không.
+
+Nếu mỗi người dùng chỉ có một vai trò và một trạng thái hiện tại, tập bản ghi cần thỏa điều kiện duy nhất theo user_id: với hai bản ghi (u,r1,s1) và (u,r2,s2) cùng thuộc UserRecords, ta phải có r1=r2 và s1=s2. Nếu hệ thống cho phép nhiều vai trò trên một tài khoản, mô hình nên tách quan hệ người dùng-vai trò thành UserRoles là tập con của U × R; khi đó một người dùng có thể xuất hiện trong nhiều cặp khác nhau.
+
+### Ví dụ trong Python
+
+```python
+user_records = {
+    ("u1", "admin", "active"),
+    ("u2", "reader", "locked"),
+    ("u3", "editor", "active"),
+}
+
+active_users = {
+    user_id
+    for user_id, role, status in user_records
+    if status == "active"
+}
+
+print(active_users)  # {'u1', 'u3'}
 ```
 
-là hai bộ khác nhau, nên một tập có thể chứa cả hai. Nếu \(R\) được dùng cho trạng thái hiện tại và mã 17 chỉ được có một trạng thái, cần một ràng buộc khóa riêng.
+Tập user_records biểu diễn các bộ bản ghi phân biệt. Biểu thức tập hợp tạo ra active_users bằng cách lọc những bộ có trường status bằng "active" rồi lấy mã người dùng. Tập kết quả không lặp mã người dùng, đúng với ngữ nghĩa tập hợp.
 
-Với bản ghi \((id,customer,status)\), có thể viết:
+## 3. Dùng các phép toán tập hợp để truy vấn dữ liệu
 
-\[
-\begin{aligned}
-\forall id,c_1,c_2,s_1,s_2,\quad
-&\bigl((id,c_1,s_1)\in R\land(id,c_2,s_2)\in R\bigr)\\
-&\rightarrow(c_1=c_2\land s_1=s_2),
-\end{aligned}
-\]
+Sau khi dữ liệu được mô hình hóa bằng tập hợp, các phép toán tập hợp diễn đạt nhiều thao tác truy vấn quen thuộc.
 
-với mỗi biến chạy trên miền thuộc tính tương ứng.
+Với hai tập \(A\) và \(B\):
 
-Nếu mục tiêu là lịch sử thay đổi, nhiều phiên bản cùng mã có thể có ý nghĩa. Khi đó cần thêm thông tin như phiên bản hoặc thời điểm và xác định lại khóa phù hợp. Trạng thái hiện tại và lịch sử là hai đối tượng mô hình khác nhau.
+- **Hợp** \(A\cup B\): phần tử thuộc ít nhất một trong hai tập.
+- **Giao** \(A\cap B\): phần tử thuộc cả hai tập.
+- **Hiệu** \(A\setminus B\): phần tử thuộc \(A\) nhưng không thuộc \(B\).
+- **Phần bù** \(U\setminus A\): phần tử trong miền vũ trụ \(U\) không thuộc \(A\).
 
-## 4. Trạng thái là một cấu hình dữ liệu
-
-Một trạng thái có thể là một giá trị, một tập hoặc một bộ gồm nhiều thành phần.
-
-Ví dụ:
+Ví dụ, gọi Active là tập tài khoản đang hoạt động, Admin là tập tài khoản có vai trò quản trị và U là tập tất cả tài khoản:
 
 \[
-s=(ActiveUsers,Loans,Reservations).
+ActiveAdmins=Active\cap Admin
 \]
 
-Mỗi thành phần có miền riêng:
+là tập tài khoản vừa hoạt động vừa có vai trò quản trị.
 
 \[
-ActiveUsers\subseteq U,
-\qquad Loans\subseteq U\times C.
+NeedReview=(U\setminus Active)\cup Locked
 \]
 
-Không gian trạng thái là tập các cấu hình được xét. Nếu một thành phần là một tập con tùy ý của \(X\), miền của thành phần đó là tập lũy thừa:
+có thể biểu diễn nhóm tài khoản không hoạt động hoặc đang bị khóa, nếu Locked là tập con của U.
+
+Trong Python:
+
+```python
+active = {"u1", "u2", "u4"}
+admins = {"u2", "u3"}
+locked = {"u4"}
+all_users = {"u1", "u2", "u3", "u4"}
+
+active_admins = active & admins
+not_active = all_users - active
+needs_review = not_active | locked
+```
+
+Các toán tử &, - và | tương ứng với giao, hiệu và hợp của tập trong Python. Cần bảo đảm các tập đang thao tác có cùng loại phần tử và cùng miền ngữ nghĩa; lấy giao giữa tập mã người dùng và tập vai trò tuy hợp cú pháp nhưng không có ý nghĩa trong mô hình này.
+
+### Tập hợp và ngữ nghĩa truy vấn cơ sở dữ liệu
+
+Mô hình toán học của quan hệ thường xem một quan hệ là tập các bộ (tuple), do đó một bộ trùng hoàn toàn không làm tăng số phần tử. Tuy nhiên, một số ngôn ngữ truy vấn và hệ quản trị cơ sở dữ liệu có thể trả kết quả theo ngữ nghĩa đa tập (bag/multiset), nghĩa là hàng trùng có thể xuất hiện nhiều lần nếu truy vấn không loại trùng. Khi chuyển từ mô hình tập hợp sang SQL, cần phân biệt ngữ nghĩa toán học mong muốn với hành vi truy vấn thực tế; DISTINCT hoặc ràng buộc khóa có thể cần thiết tùy yêu cầu.
+
+## 4. Tập lũy thừa và các lựa chọn cấu hình
+
+**Tập lũy thừa** của \(A\), ký hiệu \(\mathcal{P}(A)\) hoặc \(2^A\), là tập gồm tất cả các tập con của \(A\):
 
 \[
-\mathcal P(X)=\{Y:Y\subseteq X\}.
+\mathcal{P}(A)=\{X\mid X\subseteq A\}.
 \]
 
-Chẳng hạn, nếu trạng thái chỉ gồm tập lượt mượn \(L\), không gian biểu diễn ban đầu có thể là:
+Ví dụ, nếu \(A=\{a,b\}\) thì:
 
 \[
-\mathcal S=\mathcal P(U\times C).
+\mathcal{P}(A)=\{\varnothing,\{a\},\{b\},\{a,b\}\}.
 \]
 
-Một trạng thái cụ thể là một phần tử \(L\in\mathcal S\). Một lượt mượn cụ thể lại là một phần tử \((u,c)\in L\). Phân biệt các mức này giúp tránh lẫn một bản ghi với toàn bộ cấu hình hệ thống.
-
-## 5. Ràng buộc chọn ra những trạng thái hợp lệ
-
-Cho điều kiện \(I(s)\) mô tả những ràng buộc cần thỏa. Tập trạng thái hợp lệ là:
+Nếu \(|A|=n\) với \(A\) hữu hạn, thì:
 
 \[
-\mathcal V=\{s\in\mathcal S:I(s)\}.
+|\mathcal{P}(A)|=2^n.
 \]
 
-Các ràng buộc có thể gồm:
+Mỗi phần tử của \(A\) có hai lựa chọn độc lập: có mặt hoặc không có mặt trong một tập con. Vì vậy có 2 lựa chọn cho mỗi phần tử và tổng cộng \(2^n\) tập con.
 
-- Miền giá trị: trạng thái đơn hàng phải thuộc tập nhãn đã quy định.
-- Tham chiếu: người dùng trong một lượt mượn phải thuộc \(U\).
-- Tính duy nhất: một bản sách chỉ có nhiều nhất một người đang mượn.
-- Giới hạn số lượng: một người được giữ nhiều nhất một số lượng bản nhất định.
-- Quan hệ giữa các thành phần: tập bản có sẵn phải nhất quán với tập lượt mượn.
+### Ví dụ: tập tính năng được bật
 
-Một số điều đã được bảo đảm bằng cách chọn miền. Chẳng hạn, \(L\subseteq U\times C\) bảo đảm các cặp trong \(L\) dùng người dùng và bản sách thuộc đúng miền. Các điều khác cần một mệnh đề riêng.
-
-Không nên xem mọi phần tử của không gian biểu diễn là trạng thái nghiệp vụ hợp lệ chỉ vì chương trình có thể lưu được nó.
-
-## 6. Mô hình cụ thể: Các lượt mượn hiện tại
-
-Cố định:
+Giả sử ứng dụng có tập tính năng:
 
 \[
-U=\{An,Bình\},
-\qquad
-C=\{c_1,c_2\},
+Features=\{search,export,notifications\}.
 \]
 
-trong đó \(c_1,c_2\) là hai bản sách khác nhau. Giả sử mọi người trong \(U\) được phép mượn mọi bản trong \(C\), và không có giới hạn số bản theo từng người trong mô hình này.
-
-Trạng thái là \(L\subseteq U\times C\). Ràng buộc chính:
+Một cấu hình bật một số tính năng được biểu diễn bằng một phần tử của \(\mathcal{P}(Features)\). Chẳng hạn:
 
 \[
-I(L):\quad
-\forall u,v\in U,\forall c\in C,
-\bigl((u,c)\in L\land(v,c)\in L\bigr)\rightarrow u=v.
+Enabled=\{search,notifications\}.
 \]
 
-Nó nói rằng nếu cùng một bản \(c\) xuất hiện trong hai lượt mượn hiện tại, người mượn phải là cùng một người.
+Cấu hình này là một tập con của Features. Có tất cả \(2^3=8\) cấu hình bật/tắt khác nhau nếu các tính năng độc lập và mỗi tính năng chỉ có hai trạng thái bật hoặc tắt.
 
-Ví dụ:
+Nếu các tính năng có phụ thuộc, không phải mọi tập con đều hợp lệ. Ví dụ, export chỉ được bật khi search cũng bật. Khi đó tập cấu hình hợp lệ là:
 
 \[
-L_1=\{(An,c_1),(Bình,c_2)\}
+ValidConfigs=\{X\in\mathcal{P}(Features)\mid
+export\in X\rightarrow search\in X\}.
 \]
 
-hợp lệ.
+Ta đã dùng một tập con của tập lũy thừa để loại bỏ các cấu hình vi phạm ràng buộc.
 
-Tập:
+## 5. Trạng thái của hệ thống là một phần tử của tập hợp
+
+Một **trạng thái** (state) là mô tả đủ các giá trị liên quan để xác định hệ thống đang ở tình huống nào tại một thời điểm. Tập tất cả trạng thái được mô hình gọi là **không gian trạng thái** (state space), ký hiệu \(S\).
+
+Một trạng thái có thể chỉ là một giá trị đơn, chẳng hạn trạng thái của một đơn hàng; hoặc là một bộ nhiều thành phần, chẳng hạn trạng thái đơn hàng cùng trạng thái thanh toán và số dư.
+
+Nếu trạng thái gồm ba thành phần:
+
+- \(order\in OrderStatus\);
+- \(payment\in PaymentStatus\);
+- \(amount\in Amount\);
+
+Với trường amount, nếu số tiền được lưu theo đơn vị nhỏ nhất và không cho phép số âm, ta có thể chọn \(Amount=\mathbb{N}_0\). Mỗi trường có miền riêng và mô hình cần nêu rõ ý nghĩa của từng trường.
+
+Miền tổ hợp ban đầu là:
 
 \[
-L_2=\{(An,c_1),(Bình,c_1)\}
+OrderStatus\times PaymentStatus\times Amount.
 \]
 
-không hợp lệ vì bản \(c_1\) có hai người mượn khác nhau.
-
-Còn:
+Không gian trạng thái hợp lệ là tập con thỏa các ràng buộc:
 
 \[
-L_3=\{(An,c_1),(An,c_2)\}
+S\subseteq OrderStatus\times PaymentStatus\times Amount.
 \]
 
-hợp lệ theo những quy ước đã nêu: một người được phép mượn cả hai bản. Nếu nghiệp vụ có thêm hạn mức, phải bổ sung ràng buộc và điều kiện thao tác tương ứng.
+Ví dụ, một đơn hàng đã giao phải được thanh toán; một đơn hàng đã hủy có thể chưa thanh toán hoặc đã được hoàn tiền. Những tổ hợp không thể xảy ra theo quy tắc nghiệp vụ phải bị loại khỏi S.
 
-## 7. Dữ liệu suy ra từ một trạng thái
+### Trạng thái là một bộ có thứ tự
 
-Từ \(L\), có thể định nghĩa tập bản đang được mượn:
+Nếu một trạng thái được biểu diễn bằng bộ (order_status, payment_status), thứ tự trường phải thống nhất. Hai bộ (Paid, Confirmed) và (Confirmed, Paid) không được tự động xem là cùng trạng thái, vì mỗi vị trí có ý nghĩa khác nhau.
+
+Khi định nghĩa không gian trạng thái, hãy ghi rõ ý nghĩa của từng thành phần, miền giá trị và mọi điều kiện liên kết chúng. Nếu thiếu một biến ảnh hưởng đến hành vi tương lai, hai tình huống khác nhau có thể bị gộp nhầm thành cùng một trạng thái.
+
+## 6. Ví dụ: mô hình trạng thái của đơn hàng
+
+Xét một hệ thống đơn hàng với các miền. Trong ví dụ cụ thể này, mỗi trạng thái chỉ gồm cặp trạng thái đơn hàng và trạng thái thanh toán:
 
 \[
-Borrowed(L)=\{c\in C:\exists u\in U,(u,c)\in L\}.
+OrderStatus=\{Draft,Confirmed,Shipped,Cancelled\},
 \]
-
-Tập bản có sẵn là:
 
 \[
-Available(L)=C\setminus Borrowed(L).
+PaymentStatus=\{Unpaid,Paid,Refunded\}.
 \]
 
-Tập bản một người \(u\) đang giữ là:
+Nếu lấy tích Descartes, ta có \(4\times3=12\) cặp tổ hợp. Nhưng không phải cả 12 cặp đều hợp lệ. Ta định nghĩa không gian trạng thái:
 
 \[
-Held(L,u)=\{c\in C:(u,c)\in L\}.
+S=\{
+(Draft,Unpaid),
+(Confirmed,Paid),
+(Shipped,Paid),
+(Cancelled,Unpaid),
+(Cancelled,Refunded)
+\}.
 \]
 
-Những tập này được suy từ trạng thái \(L\). Nếu trong một mô hình khác ta lưu cả \(L\) và tập bản có sẵn \(A\) như hai thành phần độc lập, cần thêm điều kiện nhất quán:
+Ví dụ, (Shipped, Unpaid) không thuộc S vì mô hình yêu cầu đơn hàng phải được thanh toán trước khi giao. (Draft, Refunded) cũng không thuộc S vì đơn hàng chưa được xác nhận thanh toán nên chưa có khoản nào cần hoàn.
+
+Trạng thái ban đầu là:
 
 \[
-A=C\setminus Borrowed(L).
+s_0=(Draft,Unpaid).
 \]
 
-Điều đó tạo thêm nghĩa vụ cho mỗi thao tác cập nhật. Mô hình cần chỉ rõ thông tin nào là dữ liệu gốc và thông tin nào được định nghĩa từ dữ liệu đã có.
-
-## 8. Chuyển trạng thái bằng tiền điều kiện và hậu trạng thái
-
-Một thao tác nhận trạng thái hiện tại và tạo trạng thái mới. Có thể mô hình hóa các bước được phép bằng một quan hệ:
+Tập trạng thái kết thúc có thể được chọn là:
 
 \[
-T\subseteq\mathcal S\times\mathcal S.
+F=\{(Shipped,Paid),(Cancelled,Unpaid),(Cancelled,Refunded)\}.
 \]
 
-Nếu \((s,s')\in T\), có một bước chuyển được phép từ \(s\) sang \(s'\).
+Các trạng thái Draft và Confirmed chưa phải trạng thái kết thúc vì quy trình vẫn có thể tiếp tục.
 
-Với một thao tác xác định, có thể viết trực tiếp quy tắc tạo \(s'\) dưới một tiền điều kiện. Quan hệ tổng quát còn cho phép nhiều trạng thái kế tiếp khi hệ thống có lựa chọn hoặc có nhiều thao tác có thể thực hiện.
+## 7. Quan hệ chuyển trạng thái
 
-### 8.1. Mượn một bản sách
-
-Thao tác \(Borrow(u,c)\) có tiền điều kiện:
+Một hệ thống thay đổi trạng thái thông qua các bước chuyển (transition). Nếu một trạng thái có thể chuyển sang một số trạng thái khác, ta mô tả bằng **quan hệ chuyển trạng thái**:
 
 \[
-u\in U,
-\qquad c\in C,
-\qquad c\in Available(L).
+T\subseteq S\times S.
 \]
 
-Hậu trạng thái:
+Ký hiệu \((s,s')\in T\) hoặc \(s\rightarrow s'\) nghĩa là hệ thống được phép chuyển từ trạng thái \(s\) sang trạng thái \(s'\).
+
+Với ví dụ đơn hàng, quan hệ chuyển có thể gồm:
 
 \[
-L'=L\cup\{(u,c)\}.
+T=\{
+((Draft,Unpaid),(Confirmed,Paid)),
+((Draft,Unpaid),(Cancelled,Unpaid)),
+((Confirmed,Paid),(Shipped,Paid)),
+((Confirmed,Paid),(Cancelled,Refunded))
+\}.
 \]
 
-Điều kiện có sẵn tương đương:
+Có thể biểu diễn các bước chuyển bằng sơ đồ:
+
+```mermaid
+flowchart LR
+    D[Draft, Unpaid] --> C[Confirmed, Paid]
+    D --> X[Cancelled, Unpaid]
+    C --> H[Shipped, Paid]
+    C --> R[Cancelled, Refunded]
+```
+
+Mỗi cặp trong T mô tả một bước chuyển hợp lệ. Tập trạng thái cho biết những tình huống nào hợp lệ; quan hệ chuyển cho biết hệ thống được phép đi từ tình huống nào đến tình huống nào.
+
+### Hàm chuyển và quan hệ chuyển
+
+Nếu mỗi trạng thái có đúng một trạng thái kế tiếp theo quy tắc đang xét, ta có thể dùng hàm chuyển:
 
 \[
-\neg\exists v\in U,\ (v,c)\in L.
+\delta:S\rightarrow S.
 \]
 
-### 8.2. Trả một bản sách
+Nếu một trạng thái có nhiều lựa chọn tiếp theo, hoặc có thể không có bước chuyển nào, quan hệ \(T\subseteq S\times S\) mô tả linh hoạt hơn. Ví dụ, từ (Draft, Unpaid) người dùng có thể xác nhận đơn hoặc hủy đơn; đây là hai lựa chọn khác nhau.
 
-Thao tác \(Return(u,c)\) có tiền điều kiện:
+Không nên gọi một quan hệ là hàm nếu cùng một đầu vào có thể ghép với nhiều đầu ra. Ngược lại, một hàm chuyển có thể được xem như một quan hệ đặc biệt, trong đó mỗi trạng thái đầu vào có đúng một kết quả.
+
+### Chuyển trạng thái có nhãn sự kiện
+
+Đôi khi cần biết sự kiện nào gây ra bước chuyển. Ta có thể định nghĩa một họ quan hệ \(T_e\), mỗi quan hệ ứng với một sự kiện \(e\):
 
 \[
-(u,c)\in L.
+T_{confirm},\quad T_{cancel},\quad T_{ship}.
 \]
 
-Hậu trạng thái:
+Ví dụ, \((s,s')\in T_{ship}\) chỉ hợp lệ khi đơn hàng đã được xác nhận và thanh toán. Cách mô tả có nhãn giúp phân biệt các thao tác khác nhau dù chúng có thể tạo ra cùng một trạng thái đích.
+
+## 8. Trạng thái ban đầu, kết thúc và đạt tới
+
+Một mô hình chuyển trạng thái thường cần chỉ rõ:
+
+- \(S\): tập tất cả trạng thái hợp lệ.
+- \(S_0\subseteq S\): tập trạng thái ban đầu; có thể chỉ có một trạng thái hoặc nhiều trạng thái khởi tạo.
+- \(F\subseteq S\): tập trạng thái kết thúc theo mục tiêu của hệ thống.
+- \(T\subseteq S\times S\): quan hệ chuyển trạng thái.
+
+Một **đường đi** (path) là dãy trạng thái:
 
 \[
-L'=L\setminus\{(u,c)\}.
+s_0,s_1,\ldots,s_n
 \]
 
-Các quy tắc này mô tả thao tác thành công. Nếu hệ thống phải phản hồi thế nào khi yêu cầu không thỏa tiền điều kiện, hành vi đó cần được đặc tả thêm, chẳng hạn trả lỗi và giữ nguyên trạng thái.
+sao cho mỗi cặp liên tiếp thỏa \((s_i,s_{i+1})\in T\). Một trạng thái \(s\) được gọi là **đạt tới** (reachable) từ \(S_0\) nếu tồn tại đường đi bắt đầu ở một trạng thái ban đầu và kết thúc tại \(s\). Đường đi có thể có độ dài 0, vì vậy mọi trạng thái ban đầu đều đạt tới chính nó.
 
-### 8.3. Một diễn tiến cụ thể
+Tập trạng thái đạt tới là tập nhỏ nhất \(Reach\subseteq S\) thỏa mãn:
 
-| Bước | Yêu cầu | Kết quả theo mô hình |
-|---|---|---|
-| Ban đầu | Chưa có lượt mượn | \(L=\varnothing\) |
-| 1 | An mượn \(c_1\) | \(L=\{(An,c_1)\}\) |
-| 2 | Bình mượn \(c_1\) | Không thỏa điều kiện có sẵn |
-| 3 | Bình mượn \(c_2\) | \(L=\{(An,c_1),(Bình,c_2)\}\) |
-| 4 | An trả \(c_1\) | \(L=\{(Bình,c_2)\}\) |
+1. \(S_0\subseteq Reach\).
+2. Nếu \(s\in Reach\) và \((s,s')\in T\) thì \(s'\in Reach\).
 
-Bảng phân biệt dữ liệu trạng thái với yêu cầu thao tác và điều kiện cho phép thực hiện yêu cầu đó.
+Tập này cho biết những trạng thái thực sự có thể xuất hiện khi chạy hệ thống từ điều kiện khởi tạo. Một trạng thái có thể thuộc S nhưng không thuộc Reach nếu không có đường đi hợp lệ nào dẫn đến nó.
 
-## 9. Chứng minh thao tác bảo toàn ràng buộc
+### Tìm trạng thái đạt tới bằng duyệt đồ thị
 
-Muốn xem \(I\) là một bất biến, cần chứng minh:
+Với không gian trạng thái hữu hạn, có thể dùng BFS hoặc DFS để duyệt từ các trạng thái đầu. Ví dụ Python:
 
-1. Trạng thái ban đầu thỏa \(I\).
-2. Mọi thao tác được phép, khi bắt đầu từ trạng thái thỏa \(I\), tạo trạng thái mới cũng thỏa \(I\).
+```python
+from collections import deque
 
-### 9.1. Khởi tạo
+start = ("Draft", "Unpaid")
+transitions = {
+    ("Draft", "Unpaid"): {
+        ("Confirmed", "Paid"),
+        ("Cancelled", "Unpaid"),
+    },
+    ("Confirmed", "Paid"): {
+        ("Shipped", "Paid"),
+        ("Cancelled", "Refunded"),
+    },
+}
 
-Với \(L_0=\varnothing\), không có hai lượt mượn nào vi phạm tính duy nhất. Vì thế \(I(L_0)\) đúng.
+def reachable_states(initial, graph):
+    reached = {initial}
+    queue = deque([initial])
 
-### 9.2. Bảo toàn khi mượn
+    while queue:
+        state = queue.popleft()
+        for next_state in graph.get(state, set()):
+            if next_state not in reached:
+                reached.add(next_state)
+                queue.append(next_state)
 
-Giả sử \(I(L)\) đúng và \(Borrow(u,c)\) thỏa tiền điều kiện.
+    return reached
 
-Trạng thái mới chỉ thêm cặp \((u,c)\). Các bản khác không nhận lượt mượn mới, nên tính duy nhất của chúng được giữ từ \(I(L)\).
+print(reachable_states(start, transitions))
+```
 
-Với bản \(c\), trước thao tác không có cặp \((v,c)\) nào trong \(L\), vì \(c\) có sẵn. Sau thao tác chỉ có cặp mới \((u,c)\). Do đó không xuất hiện hai người khác nhau cùng giữ \(c\).
+Tập reached ngăn thuật toán xử lý lặp một trạng thái đã gặp. Với đồ thị hữu hạn, BFS kết thúc sau khi mọi trạng thái đạt tới đã được thăm. Độ phức tạp phụ thuộc vào số trạng thái đạt tới và số cạnh được duyệt, thường được viết là \(O(|V_r|+|E_r|)\) với \(V_r\) là tập trạng thái đạt tới và \(E_r\) là các chuyển tiếp giữa chúng.
 
-Cặp mới thuộc \(U\times C\) theo tiền điều kiện, nên trạng thái mới vẫn có đúng miền biểu diễn. Vậy \(I(L')\) được giữ.
+## 9. Bất biến trạng thái và tính đúng đắn
 
-### 9.3. Bảo toàn khi trả
+Một **bất biến trạng thái** (state invariant) là thuộc tính phải đúng ở mọi trạng thái mà mô hình cho phép hoặc ở mọi trạng thái đạt tới, tùy cách phát biểu. Bất biến giúp phát hiện mô hình sai, kiểm tra quy tắc chuyển và chứng minh hệ thống không đi vào trạng thái vi phạm điều kiện an toàn.
 
-Thao tác trả chỉ loại một cặp khỏi \(L\). Việc loại bớt phần tử không thể tạo thêm hai cặp khác người dùng cùng một bản sách. Mọi cặp còn lại vẫn thuộc \(U\times C\), nên \(I(L')\) đúng.
-
-Theo quy nạp trên số bước thao tác, mọi trạng thái đạt được từ \(L_0\) bằng các thao tác hợp lệ đều thỏa ràng buộc.
-
-Đây là cách tập hợp, logic và quy nạp cùng tham gia một lập luận tính đúng đắn.
-
-## 10. Trạng thái biểu diễn được, hợp lệ và đạt được
-
-Có ba lớp cần phân biệt:
+Ví dụ, với đơn hàng ở trên, có thể phát biểu bất biến:
 
 \[
-Reach(L_0,T)\subseteq\mathcal V\subseteq\mathcal S,
+\forall (o,p)\in S,\quad o=Shipped\rightarrow p=Paid.
 \]
 
-trong đó:
+Trong mô hình cụ thể, điều này có nghĩa mọi trạng thái có order_status bằng Shipped đều có payment_status bằng Paid.
 
-- \(\mathcal S\) là tập mọi cấu hình có thể biểu diễn theo kiểu đã chọn.
-- \(\mathcal V\) là các cấu hình thỏa ràng buộc.
-- \(Reach(L_0,T)\) là các trạng thái đi đến được từ \(L_0\) sau một số hữu hạn bước chuyển, kể cả 0 bước.
+Có hai cách kiểm tra:
 
-Quan hệ \(Reach\subseteq\mathcal V\) cần chứng minh bằng khởi tạo và bảo toàn như trên. Nó không tự có chỉ vì ta muốn hệ thống hợp lệ.
+- Nếu S đã được định nghĩa chỉ gồm các trạng thái hợp lệ, kiểm tra bất biến trên mọi phần tử của S.
+- Nếu S là miền rộng hơn và một số trạng thái chỉ bị cấm khi thực thi, kiểm tra bất biến trên mọi trạng thái đạt tới từ \(S_0\).
 
-Một trạng thái thỏa ràng buộc chưa nhất thiết đi đến được từ một trạng thái ban đầu cụ thể dưới những thao tác được phép. Khả năng đạt được còn phụ thuộc vào quy tắc chuyển.
+### Chứng minh bất biến bằng quy nạp trên đường đi
 
-Trong mô hình mượn sách đơn giản này, mọi \(L\in\mathcal V\) đều đạt được từ \(\varnothing\): lần lượt thực hiện các lượt mượn trong \(L\). Vì mỗi bản có nhiều nhất một người mượn, không lượt thêm nào xung đột với các lượt đã thêm trước đó. Do tập dữ liệu trong ví dụ hữu hạn, quá trình xây dựng có hữu hạn bước.
+Một cách chứng minh mọi trạng thái đạt tới đều thỏa bất biến \(I(s)\) gồm hai bước:
 
-Vậy ở mô hình cụ thể này, tập đạt được bằng tập hợp lệ. Nếu thêm các quy tắc khác, kết luận đó phải được kiểm tra lại.
+1. **Cơ sở:** mọi trạng thái ban đầu đều thỏa \(I\), tức \(\forall s\in S_0, I(s)\).
+2. **Bảo toàn:** nếu \(I(s)\) đúng và \((s,s')\in T\), thì \(I(s')\) cũng đúng.
 
-## 11. Đếm kích thước không gian trạng thái
+Từ hai điều kiện này, theo quy nạp trên độ dài đường đi, mọi trạng thái đạt tới đều thỏa bất biến. Đây là nền tảng toán học của nhiều kỹ thuật kiểm chứng chương trình và giao thức.
 
-Giả sử có \(p\) người dùng và \(q\) bản sách, đều hữu hạn.
+Nếu chỉ kiểm tra một số ví dụ chạy thử mà không chứng minh cơ sở và bảo toàn, ta chưa chứng minh được bất biến đúng với mọi đường thực thi.
 
-Tích \(U\times C\) có \(pq\) cặp, nên tập lũy thừa có:
+## 10. Không gian trạng thái lớn đến mức nào?
+
+Kích thước không gian trạng thái phụ thuộc vào số thành phần và số giá trị mỗi thành phần có thể nhận. Với các tập hữu hạn:
 
 \[
-|\mathcal S|=2^{pq}
+|A\times B|=|A|\cdot|B|.
 \]
 
-cấu hình biểu diễn được.
-
-Để đếm trạng thái hợp lệ trong mô hình mỗi bản có nhiều nhất một người mượn, với từng bản ta có:
-
-- Một lựa chọn là chưa được mượn.
-- \(p\) lựa chọn là được một trong \(p\) người mượn.
-
-Các lựa chọn giữa những bản sách độc lập theo ràng buộc hiện tại, nên:
+Tổng quát, nếu trạng thái gồm \(k\) thành phần có miền \(D_1,\ldots,D_k\), kích thước miền tổ hợp là:
 
 \[
-|\mathcal V|=(p+1)^q.
+\prod_{i=1}^{k}|D_i|.
 \]
 
-Với \(p=2,q=2\):
+Nếu có 5 biến Boolean, miền tổ hợp có \(2^5=32\) trạng thái. Nếu có 20 biến Boolean, con số là \(2^{20}=1,048,576\). Nếu một mô hình có nhiều thành phần với hàng chục giá trị, số tổ hợp có thể tăng rất nhanh.
 
-\[
-|\mathcal S|=2^4=16,
-\qquad |\mathcal V|=3^2=9.
-\]
+Không gian trạng thái hợp lệ thường là tập con của miền tổ hợp vì các ràng buộc loại bỏ những cấu hình không thể xảy ra. Tuy nhiên, chỉ thêm biến hoặc thêm giá trị cũng có thể khiến số trạng thái tăng theo cấp số nhân hoặc tích lũy rất lớn. Vấn đề này thường được gọi là **bùng nổ không gian trạng thái** (state-space explosion).
 
-Bảy cấu hình còn lại vi phạm ràng buộc một bản chỉ có nhiều nhất một người mượn.
+Một số cách giảm phạm vi cần phân tích:
 
-Nếu thêm hạn mức tổng số bản mỗi người, các lựa chọn theo từng bản không còn độc lập theo cách trên. Công thức \((p+1)^q\) phải được xem xét lại.
+- Loại bỏ các tổ hợp vi phạm ràng buộc ngay khi định nghĩa S.
+- Chỉ giữ các thành phần trạng thái có ảnh hưởng đến hành vi đang kiểm tra.
+- Gộp các trạng thái tương đương theo một quan hệ tương đương đã chứng minh là bảo toàn thuộc tính cần xét.
+- Tìm kiếm theo chiều sâu, chiều rộng hoặc dùng giới hạn phù hợp thay vì liệt kê mọi tổ hợp một cách mù quáng.
+- Dùng bất biến và ràng buộc để chứng minh một nhóm trạng thái không thể đạt tới.
 
-Ngay cả một mô hình ít thành phần cũng có thể tạo không gian trạng thái tăng rất nhanh. Khi kiểm tra hệ thống lớn, cần tận dụng ràng buộc, biểu diễn có cấu trúc hoặc lập luận tổng quát thay vì mặc nhiên liệt kê mọi cấu hình.
+Việc trừu tượng hóa phải bảo toàn câu hỏi đang kiểm tra. Nếu bỏ một biến ảnh hưởng đến quyền truy cập, hai trạng thái có thể trông giống nhau trong mô hình rút gọn nhưng cho phép hành động khác nhau trong hệ thống thực.
 
-## 12. Cấp độ thao tác và sự đồng thời
+## 11. Quy trình xây dựng mô hình dữ liệu và trạng thái
 
-Quy tắc mượn đã mô tả việc kiểm tra có sẵn và thêm lượt mượn như một bước chuyển hoàn chỉnh.
+Khi chuyển một hệ thống thực tế thành mô hình tập hợp, có thể làm theo trình tự:
 
-Nếu triển khai tách thành các bước có thể xen kẽ, cần xem lại mô hình. Chẳng hạn, từ \(L=\varnothing\):
+1. **Xác định đối tượng.** Liệt kê các thực thể, sự kiện và loại dữ liệu cần mô tả.
+2. **Định nghĩa miền.** Với mỗi trường, nêu tập giá trị hợp lệ và kiểu của giá trị.
+3. **Chọn cấu trúc biểu diễn.** Dùng tập phần tử cho nhóm đối tượng, bộ có thứ tự cho bản ghi nhiều trường và tích Descartes cho miền tổ hợp.
+4. **Chọn tập bản ghi hợp lệ.** Dùng điều kiện để loại bỏ các bộ vi phạm ràng buộc nghiệp vụ.
+5. **Định nghĩa trạng thái.** Xác định những thành phần nào mô tả đầy đủ tình huống hiện tại; tạo tập S là tập con của tích các miền thành phần.
+6. **Định nghĩa trạng thái đầu và chuyển tiếp.** Nêu S0, T và các điều kiện cho phép mỗi bước chuyển.
+7. **Xác định trạng thái kết thúc và bất biến.** Nêu rõ trạng thái nào được xem là hoàn tất và thuộc tính nào phải luôn đúng.
+8. **Kiểm tra tính đạt tới.** Tìm xem các trạng thái quan trọng có thể xuất hiện từ S0 hay không; kiểm tra cả trạng thái bị cấm.
+9. **Đánh giá kích thước.** Ước lượng số trạng thái và chọn phương pháp duyệt hoặc trừu tượng hóa phù hợp.
 
-1. Yêu cầu của An kiểm tra \(c_1\) đang có sẵn.
-2. Yêu cầu của Bình cũng kiểm tra \(c_1\) đang có sẵn.
-3. Cả hai cập nhật dựa trên thông tin đã đọc.
+Mô hình tốt cần giữ đủ thông tin để trả lời câu hỏi đang xét. Nếu mục tiêu chỉ là kiểm tra quy trình đơn hàng có cho phép giao trước khi thanh toán hay không, trạng thái thanh toán và trạng thái giao hàng là cần thiết; địa chỉ giao hàng hoặc tên người nhận có thể không cần đưa vào không gian trạng thái của phép kiểm tra đó.
 
-Một trạng thái chứa cả \((An,c_1)\) và \((Bình,c_1)\) sẽ vi phạm ràng buộc. Chứng minh cho bước chuyển nguyên tử không tự bảo đảm một cách triển khai cho phép chuỗi xen kẽ đó.
+## 12. Những nhầm lẫn thường gặp
 
-Cần hoặc mô hình hóa rõ các bước xen kẽ và chứng minh chúng đúng, hoặc bảo đảm thao tác kiểm tra và cập nhật có hành vi phù hợp với bước chuyển đã đặc tả. Mức chi tiết của trạng thái và thao tác phải khớp với tính chất đang muốn chứng minh.
+| Nhầm lẫn | Cách phân biệt |
+|---|---|
+| Xem miền giá trị là tập dữ liệu hiện có | Miền cho biết giá trị nào được phép; tập bản ghi cho biết những tổ hợp nào đang tồn tại. |
+| Xem mọi phần tử của tích Descartes đều hợp lệ | Tích Descartes tạo miền tổ hợp; tập hợp hợp lệ thường là tập con thỏa ràng buộc. |
+| Dùng tập hợp thay cho bộ có thứ tự | Tập không ghi nhận thứ tự; bản ghi nhiều trường thường cần tuple hoặc cấu trúc tương đương để giữ vị trí trường. |
+| Xem trạng thái là một trường đơn lẻ trong mọi hệ thống | Trạng thái có thể là bộ nhiều thành phần; phải giữ mọi giá trị ảnh hưởng đến hành vi tương lai. |
+| Đồng nhất tập trạng thái với trạng thái đạt tới | S gồm trạng thái hợp lệ theo mô hình; Reach gồm trạng thái có đường đi từ trạng thái đầu. |
+| Gọi mọi quan hệ chuyển là hàm | Một trạng thái có thể có nhiều trạng thái kế tiếp; khi đó dùng quan hệ chuyển. |
+| Chỉ thử vài đường chạy để kết luận bất biến | Cần chứng minh bất biến đúng ở trạng thái đầu và được bảo toàn qua mọi chuyển tiếp hợp lệ. |
+| Bỏ qua kích thước tích miền | Số tổ hợp có thể tăng rất nhanh khi thêm thành phần trạng thái. |
 
-## 13. Bất biến an toàn chưa nói hết hành vi mong muốn
+## 13. Tự kiểm tra
 
-Tính chất “không có hai người cùng mượn một bản” là một tính chất an toàn: các trạng thái xung đột không được xuất hiện.
+**Câu 1.** Nếu \(UserId=\{u_1,u_2\}\), \(Role=\{reader,admin\}\) và \(Status=\{active,locked\}\), có bao nhiêu bộ bản ghi trong miền \(UserId\times Role\times Status\)?
 
-Nó chưa bảo đảm một yêu cầu chờ mượn sẽ được phục vụ trong tương lai. Điều đó còn phụ thuộc vào việc sách được trả, chính sách chọn yêu cầu và tiến trình thực thi. Cũng vậy, dữ liệu không bị sai chưa tự bảo đảm từng thao tác kết thúc.
+**Gợi ý:** Có \(2\times2\times2=8\) bộ tổ hợp trước khi áp dụng các ràng buộc nghiệp vụ.
 
-Khi đọc yêu cầu, nên tách:
+**Câu 2.** Vì sao tập bản ghi hợp lệ thường là tập con của tích Descartes?
 
-- Điều gì phải đúng trong mọi trạng thái đạt được?
-- Chuyển nào được phép trong mỗi tình huống?
-- Điều gì phải xảy ra sau hữu hạn thời gian hoặc bước thực hiện?
+**Gợi ý:** Tích Descartes chứa mọi tổ hợp giá trị theo miền trường; ràng buộc nghiệp vụ có thể loại bỏ những tổ hợp không hợp lệ.
 
-Tập hợp và quan hệ chuyển cung cấp nền để phát biểu những yêu cầu này; mỗi loại yêu cầu cần nghĩa vụ chứng minh thích hợp.
+**Câu 3.** Với ba tính năng bật/tắt độc lập, tập cấu hình có bao nhiêu phần tử?
 
-## 14. Quy trình xây dựng một mô hình tập hợp
+**Gợi ý:** Có \(2^3=8\) tập con của tập ba tính năng.
 
-1. **Chốt phạm vi.** Hệ thống được xét ở một thời điểm, trong một phiên hay qua nhiều bước?
-2. **Chọn đối tượng và định danh.** Điều gì làm hai phần tử bằng nhau?
-3. **Định nghĩa miền.** Ghi các tập người dùng, tài nguyên, nhãn trạng thái và giá trị thuộc tính.
-4. **Chọn cấu trúc bản ghi.** Dùng bộ có thứ tự, quan hệ hoặc hàm theo vai trò từng trường.
-5. **Định nghĩa trạng thái.** Xác định tập hoặc bộ dữ liệu mô tả toàn cấu hình.
-6. **Viết ràng buộc.** Chuyển yêu cầu miền, tham chiếu, duy nhất và số lượng thành mệnh đề.
-7. **Viết thao tác.** Ghi điều kiện trước và quy tắc trạng thái sau.
-8. **Kiểm tra bảo toàn.** Chứng minh khởi tạo và từng thao tác giữ ràng buộc.
-9. **Kiểm tra mức trừu tượng.** Xem thứ tự, số lần lặp, lịch sử, thời gian và đồng thời có cần được biểu diễn thêm không.
+**Câu 4.** Phân biệt tập trạng thái S và tập trạng thái đạt tới Reach.
 
-Một mô hình nhỏ, rõ và đủ cho câu hỏi đang xét thường dễ kiểm tra hơn một mô hình chứa mọi chi tiết mà chưa xác định nghĩa vụ.
+**Gợi ý:** S là mọi trạng thái được mô hình xem là hợp lệ; Reach chỉ gồm trạng thái có đường đi từ trạng thái ban đầu theo quan hệ chuyển.
 
-## 15. Bài tập có lời giải
+**Câu 5.** Khi nào nên dùng hàm chuyển và khi nào nên dùng quan hệ chuyển?
 
-### Bài 1: Bản ghi trùng và khóa trùng
+**Gợi ý:** Dùng hàm khi mỗi trạng thái đầu vào xác định đúng một trạng thái tiếp theo. Dùng quan hệ khi có nhiều lựa chọn hoặc không có bước chuyển.
 
-Vì sao một tập bản ghi không tự bảo đảm mỗi mã chỉ xuất hiện ở một bản ghi?
+**Câu 6.** Muốn chứng minh một thuộc tính là bất biến trên mọi trạng thái đạt tới, cần chứng minh những gì?
 
-**Lời giải:** Hai bản ghi cùng mã nhưng khác thuộc tính là hai bộ khác nhau. Tập chỉ loại sự lặp của toàn bộ phần tử bằng nhau. Cần ràng buộc rằng hai bản ghi cùng mã phải bằng nhau ở các trường còn lại nếu mã là khóa của trạng thái hiện tại.
+**Gợi ý:** Chứng minh mọi trạng thái ban đầu thỏa thuộc tính và mọi bước chuyển từ trạng thái thỏa thuộc tính đều dẫn đến trạng thái tiếp tục thỏa thuộc tính.
 
-### Bài 2: Kiểm tra trạng thái mượn
+**Câu 7.** Vì sao không gian trạng thái có thể tăng rất nhanh khi thêm biến Boolean?
 
-Với \(U=\{An,Bình\}\), \(C=\{c_1,c_2\}\), trạng thái \(\{(An,c_1),(An,c_2)\}\) có hợp lệ theo mô hình chính không?
+**Gợi ý:** Mỗi biến Boolean nhân đôi số tổ hợp; với n biến độc lập có \(2^n\) cấu hình.
 
-**Lời giải:** Có. Mỗi bản chỉ có một người mượn. Mô hình chính không giới hạn một người chỉ được giữ một bản.
+## 14. Kết nối với các chủ đề tiếp theo
 
-### Bài 3: Điều kiện trước bị thiếu
+Mô hình hóa bằng tập hợp tạo nền tảng để nghiên cứu quan hệ, hàm và đồ thị. Tập bản ghi là một quan hệ trên tích các miền; quan hệ chuyển là tập con của \(S\times S\); hàm chuyển là trường hợp đặc biệt có đầu ra duy nhất. Không gian trạng thái và bất biến kết nối trực tiếp với chứng minh quy nạp, kiểm chứng chương trình và phân tích thuật toán tìm kiếm.
 
-Nếu thao tác mượn luôn thêm \((u,c)\) mà không kiểm tra \(c\) có sẵn, ràng buộc nào có thể bị phá?
-
-**Lời giải:** Tính duy nhất người mượn của từng bản. Nếu trước đó \((v,c)\in L\) với \(v\ne u\), trạng thái sau chứa cả hai cặp và vi phạm bất biến.
-
-### Bài 4: Dữ liệu được lưu dư
-
-Nếu lưu cả \(L\) và \(A\), trong đó \(A\) được gọi là tập bản có sẵn, cần ràng buộc gì?
-
-**Lời giải:**
-
-\[
-A=C\setminus\{c\in C:\exists u\in U,(u,c)\in L\}.
-\]
-
-Mỗi thao tác cập nhật phải giữ quan hệ này. Nếu chỉ thêm lượt mượn mà không cập nhật \(A\), hai thành phần có thể mâu thuẫn.
-
-### Bài 5: Đếm trạng thái
-
-Có 3 người dùng và 2 bản sách, mỗi bản có nhiều nhất một người mượn, không có hạn mức theo người. Có bao nhiêu trạng thái hợp lệ?
-
-**Lời giải:** Mỗi bản có 4 lựa chọn: chưa mượn hoặc được một trong ba người mượn. Hai bản cho \(4^2=16\) trạng thái hợp lệ. Không gian tập con chưa áp dụng ràng buộc có \(2^{3\cdot2}=64\) cấu hình.
-
-### Bài 6: Bằng chứng bất biến
-
-Chỉ kiểm tra trạng thái ban đầu hợp lệ có đủ kết luận mọi trạng thái sau đó hợp lệ không?
-
-**Lời giải:** Chưa. Phải chứng minh từng loại chuyển được phép bảo toàn ràng buộc. Khi có cả cơ sở và bước bảo toàn, quy nạp theo số bước mới cho mọi trạng thái đạt được.
-
-## 16. Dùng mô hình để làm rõ yêu cầu
-
-Giá trị của mô hình tập hợp là biến những câu nghiệp vụ thành đối tượng và điều kiện có thể kiểm tra: phần tử nào được tồn tại, cặp nào được ghi nhận, cấu hình nào hợp lệ và thao tác nào được thực hiện.
-
-Khi dữ liệu, ràng buộc và chuyển trạng thái được viết riêng nhưng nối với nhau rõ ràng, ta có thể tìm phản ví dụ nhỏ, kiểm tra sự nhất quán và chứng minh bất biến. Việc triển khai sau đó cần giữ đúng ý nghĩa phần tử, phạm vi dữ liệu và cấp độ thao tác mà mô hình đã sử dụng.
+Khi thiết kế một mô hình, hãy xác định miền dữ liệu trước, mô tả tập bản ghi và các ràng buộc, rồi xác định những giá trị cần thiết để biểu diễn trạng thái. Sau đó, dùng quan hệ chuyển để mô tả hành vi và dùng bất biến để kiểm tra tính đúng đắn. Cách tổ chức này giúp một hệ thống thực tế trở thành cấu trúc toán học có thể phân tích và kiểm chứng.

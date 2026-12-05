@@ -731,7 +731,7 @@ Nếu ứng dụng cần ẩn một vài field trong một endpoint đặc biệ
 ## 21. Không để Jackson serialize quan hệ hai chiều của Entity
 
 Ví dụ:
-- Customer có List<Order>.
+- Customer có `List<Order>`.
 - Order có Customer.
 
 Serialize Customer có thể đi theo orders rồi quay lại customer và tiếp tục lặp. Có thể dùng Jackson annotations như JsonManagedReference/JsonBackReference hoặc JsonIdentityInfo trong một số trường hợp, nhưng các annotation này vẫn gắn API serialization vào Entity graph.

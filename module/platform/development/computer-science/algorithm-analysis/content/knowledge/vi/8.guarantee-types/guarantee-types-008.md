@@ -1,445 +1,904 @@
-# Cận kỳ vọng khác với cận có xác suất cao
+# Các loại bảo đảm
 
-Khi phân tích một thuật toán ngẫu nhiên, ta thường gặp hai phát biểu:
+## Cận kỳ vọng khác với cận có xác suất cao
 
-- Thời gian chạy kỳ vọng là \(O(g(n))\).
-- Thời gian chạy không vượt quá \(O(g(n))\) với xác suất cao.
+Khi phân tích một thuật toán ngẫu nhiên, thời gian chạy có thể thay đổi giữa các lần thực thi dù đầu vào không đổi. Một lần chạy có thể rất nhanh, một lần khác có thể tốn nhiều bước hơn. Vì vậy, chỉ ghi một con số thời gian mà không nói rõ cách đo sẽ làm thiếu thông tin về hiệu năng.
 
-Hai phát biểu đều dùng xác suất, nhưng chúng diễn tả những bảo đảm khác nhau. **Cận kỳ vọng** giới hạn giá trị trung bình của chi phí. **Cận có xác suất cao** giới hạn xác suất chi phí vượt một ngưỡng cụ thể. Một kỳ vọng nhỏ không tự động loại trừ những lần chạy rất tốn kém; ngược lại, một cận đúng với xác suất cao vẫn có thể bỏ sót những trường hợp hiếm nhưng có chi phí cực lớn.
+Hai cách mô tả phổ biến là **cận kỳ vọng** và **cận có xác suất cao**:
 
-Để đọc đúng kết quả phân tích, cần xác định biến ngẫu nhiên đang đo, nguồn tạo ra ngẫu nhiên, ngưỡng chi phí và xác suất thất bại. Bài học này xây dựng hai loại cận, chỉ ra quan hệ giữa chúng bằng bất đẳng thức Markov, rồi giải thích cách dùng cận đuôi và hợp các biến cố để đưa ra bảo đảm xác suất.
+- Cận kỳ vọng giới hạn giá trị trung bình của tài nguyên trên không gian xác suất đang xét.
+- Cận có xác suất cao giới hạn tài nguyên với xác suất ít nhất \(1-\delta(n)\), trong đó xác suất thất bại \(\delta(n)\) giảm khi kích thước đầu vào tăng.
 
-## 1. Mô hình hóa chi phí bằng biến ngẫu nhiên
+Hai loại bảo đảm trả lời hai câu hỏi khác nhau. Kỳ vọng kiểm soát trung bình qua nhiều lần chạy; cận xác suất cao kiểm soát phần lớn các lần chạy và cho biết mức độ hiếm của những lần chạy vượt ngưỡng. Một cận kỳ vọng không tự động cho cận xác suất cao cùng bậc, và một cận xác suất cao cũng không tự động kiểm soát được kỳ vọng nếu những trường hợp hiếm có chi phí cực lớn.
 
-Gọi \(A\) là một thuật toán và \(x\) là đầu vào có kích thước \(n\). Nếu thuật toán có lựa chọn ngẫu nhiên, chi phí có thể phụ thuộc vào kết quả ngẫu nhiên \(R\). Ta ký hiệu:
+Bài học thuộc chương **Các loại bảo đảm** của module COMPUTER_SCIENCE_ALGORITHM_ANALYSIS. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời kết hợp cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào.
 
-\[
-X_{A,x}=C_A(x,R),
-\]
+Sau bài học, người học có thể:
 
-trong đó \(X_{A,x}\) là biến ngẫu nhiên biểu diễn chi phí chạy thuật toán trên đầu vào \(x\). Chi phí có thể là thời gian, số phép so sánh, số phép toán, số lần truy cập bộ nhớ hoặc một tài nguyên khác.
+- Phân biệt cận kỳ vọng với cận có xác suất cao.
+- Xác định không gian xác suất: ngẫu nhiên của thuật toán, của đầu vào hoặc của cả hai.
+- Phát biểu chính xác một bảo đảm có xác suất thất bại \(\delta(n)\).
+- Dùng bất đẳng thức Markov để suy ra cận xác suất từ kỳ vọng.
+- Giải thích vì sao Markov thường không cho cận cùng bậc với kỳ vọng.
+- Dùng ví dụ phân phối đuôi dài để phân biệt hai loại bảo đảm.
+- Nhận diện vai trò của Chernoff, Chebyshev và hợp xác suất.
+- Phân biệt bảo đảm thời gian chạy với xác suất thuật toán trả lời đúng.
 
-Vì chi phí không âm, ta có:
+## 1. Thời gian chạy ngẫu nhiên là một biến ngẫu nhiên
 
-\[
-X_{A,x}\ge0.
-\]
+Với thuật toán tất định và một đầu vào cố định, số bước chạy thường được xác định. Với thuật toán ngẫu nhiên, thuật toán còn sử dụng các lựa chọn ngẫu nhiên như chọn pivot, lấy mẫu, băm hoặc tung đồng xu. Khi giữ nguyên đầu vào nhưng thay đổi các lựa chọn ngẫu nhiên, số bước có thể khác nhau.
 
-Phân phối của \(X_{A,x}\) mô tả những giá trị chi phí có thể xuất hiện và xác suất tương ứng. Hai cách tóm tắt phân phối thường gặp là:
-
-- **Kỳ vọng** \(\mathbb{E}[X]\): mức chi phí trung bình theo phân phối.
-- **Xác suất đuôi** \(\Pr[X>t]\): xác suất chi phí vượt ngưỡng \(t\).
-
-Kỳ vọng là một con số; xác suất đuôi là một hàm theo ngưỡng. Chỉ biết kỳ vọng thường chưa mô tả đầy đủ phần đuôi của phân phối.
-
-## 2. Cận kỳ vọng nói điều gì?
-
-Ta nói chi phí có cận kỳ vọng \(O(g(n))\) nếu tồn tại hằng số \(C>0\) và \(n_0\) sao cho:
+Ta ký hiệu:
 
 \[
-\mathbb{E}[X_n]\le Cg(n)
-\qquad\text{với mọi }n\ge n_0.
+T(x;R)
 \]
 
-Nếu thuật toán ngẫu nhiên phải có bảo đảm trên mọi đầu vào kích thước \(n\), phát biểu chặt chẽ thường là:
+là thời gian chạy trên đầu vào x khi thuật toán sử dụng kết quả ngẫu nhiên R. Nếu kích thước đầu vào là n, có thể viết gọn \(T(n)\) khi ngữ cảnh đã xác định đầu vào và không gian xác suất.
+
+Với một đầu vào cố định x, T là biến ngẫu nhiên theo R. Ta có thể nghiên cứu:
+
+- Giá trị kỳ vọng \(\mathbb{E}_R[T(x;R)]\).
+- Xác suất thời gian vượt ngưỡng \(\Pr_R(T(x;R)>t)\).
+- Phân vị, chẳng hạn ngưỡng mà 99% lần chạy không vượt qua.
+- Cận xấu nhất trên mọi lựa chọn ngẫu nhiên có thể xảy ra.
+
+Cần xác định rõ biến nào được xem là ngẫu nhiên. Nếu đầu vào cũng được lấy từ một phân phối, ký hiệu kỳ vọng có thể bao gồm cả ngẫu nhiên của đầu vào X và của thuật toán R:
 
 \[
-\max_{|x|=n}
-\mathbb{E}_{R}[C_A(x,R)]
-=O(g(n)).
+\mathbb{E}_{X,R}[T(X;R)]
 \]
 
-Nghĩa là với từng đầu vào cố định, lấy kỳ vọng theo các lựa chọn ngẫu nhiên của thuật toán; sau đó xét đầu vào có kỳ vọng lớn nhất.
-
-Một phát biểu khác là kỳ vọng theo phân phối đầu vào \(D_n\):
+Đại lượng này khác với bảo đảm cho mọi đầu vào cố định:
 
 \[
-\mathbb{E}_{x\sim D_n}[C_A(x)]
-=O(g(n)).
+\forall x,\quad
+\mathbb{E}_R[T(x;R)]\le f(|x|)
 \]
 
-Đây là phân tích trung bình theo dữ liệu. Nó phụ thuộc vào phân phối \(D_n\), và không nhất thiết bảo đảm cho mọi đầu vào riêng lẻ.
+Bảo đảm thứ hai mạnh hơn về phạm vi đầu vào: nó yêu cầu cận kỳ vọng đúng cho từng đầu vào hợp lệ, không chỉ trung bình trên một phân phối dữ liệu cụ thể.
 
-Vì vậy, khi đọc “thời gian kỳ vọng \(O(g(n))\)”, cần hỏi kỳ vọng được lấy theo:
+## 2. Cận kỳ vọng
 
-- Các lựa chọn ngẫu nhiên bên trong thuật toán.
+Một cận kỳ vọng của thời gian chạy có dạng:
+
+\[
+\mathbb{E}[T(n)] = O(f(n))
+\]
+
+Nghĩa là tồn tại hằng số C và ngưỡng \(n_0\) sao cho:
+
+\[
+\mathbb{E}[T(n)]\le C f(n)
+\]
+
+với mọi n đủ lớn.
+
+Kỳ vọng được tính bằng cách lấy mỗi giá trị có thể có của T nhân với xác suất tương ứng rồi cộng lại. Với biến ngẫu nhiên rời rạc:
+
+\[
+\mathbb{E}[T]
+=
+\sum_t t\Pr(T=t)
+\]
+
+Với biến ngẫu nhiên không âm liên tục, có thể dùng tích phân mật độ hoặc công thức đuôi:
+
+\[
+\mathbb{E}[T]
+=
+\int_0^\infty \Pr(T>t)\,dt
+\]
+
+Công thức đuôi cũng cho thấy kỳ vọng phụ thuộc vào toàn bộ phân phối, kể cả phần đuôi có xác suất nhỏ nhưng giá trị rất lớn.
+
+### 2.1. Ví dụ tính kỳ vọng
+
+Giả sử một thuật toán có thời gian chạy:
+
+- 10 bước với xác suất 0,8.
+- 50 bước với xác suất 0,2.
+
+Kỳ vọng là:
+
+\[
+\mathbb{E}[T]
+=10\cdot0.8+50\cdot0.2
+=18
+\]
+
+Con số 18 mô tả trung bình qua nhiều lần chạy trong cùng mô hình xác suất. Nó không nói rằng một lần chạy cụ thể sẽ cần 18 bước, cũng không nói rằng mọi lần chạy đều hoàn tất trong 18 bước.
+
+### 2.2. Kỳ vọng không phải trường hợp chạy điển hình
+
+Một giá trị trung bình có thể bị kéo lên bởi một số ít trường hợp rất tốn kém. Ngược lại, trung bình nhỏ cũng không đảm bảo mọi lần chạy đều nhanh.
+
+Ví dụ, nếu T bằng 1 với xác suất 0,99 và bằng 1.000 với xác suất 0,01, thì:
+
+\[
+\mathbb{E}[T]=1\cdot0.99+1000\cdot0.01=10.99
+\]
+
+Phần lớn lần chạy chỉ cần một bước, nhưng có một tỷ lệ nhỏ cần tới 1.000 bước. Kỳ vọng phản ánh cả hai nhóm.
+
+### 2.3. Cận kỳ vọng theo đầu vào cố định
+
+Trong phân tích thuật toán ngẫu nhiên, phát biểu có ý nghĩa thường là:
+
+\[
+\forall x,\quad
+\mathbb{E}_R[T(x;R)] = O(f(|x|))
+\]
+
+Điều này nói rằng với mọi đầu vào x hợp lệ, nếu chạy thuật toán nhiều lần và thay đổi các lựa chọn ngẫu nhiên, thời gian trung bình được chặn theo f.
+
+Nếu chỉ chứng minh:
+
+\[
+\mathbb{E}_{X,R}[T(X;R)]=O(f(n))
+\]
+
+thì kết luận phụ thuộc phân phối đầu vào X. Một số loại đầu vào có thể có thời gian kỳ vọng lớn hơn đáng kể, miễn là các loại đó đủ hiếm trong phân phối đã chọn.
+
+## 3. Cận có xác suất cao
+
+Một cận có xác suất cao (high-probability bound) giới hạn tài nguyên với xác suất ít nhất \(1-\delta(n)\).
+
+Ta có thể viết:
+
+\[
+\Pr(T(n)\le C f(n))\ge1-\delta(n)
+\]
+
+trong đó C là hằng số dương và \(\delta(n)\) là xác suất thất bại của bảo đảm.
+
+Một quy ước thường gặp là gọi một sự kiện xảy ra **với xác suất cao** nếu tồn tại hằng số c > 0 sao cho:
+
+\[
+\Pr(\text{sự kiện})\ge1-\frac{1}{n^c}
+\]
+
+Một số tài liệu dùng quy ước mạnh hơn hoặc chỉ rõ một hàm \(\delta(n)\) cụ thể. Vì vậy, khi phát biểu kết quả, tốt nhất là ghi chính xác xác suất thất bại thay vì chỉ dùng cụm từ “với xác suất cao”.
+
+Ví dụ:
+
+\[
+\Pr(T(n)\le 10n\log n)
+\ge1-\frac{1}{n^3}
+\]
+
+Nghĩa là với xác suất ít nhất \(1-n^{-3}\), thời gian chạy không vượt quá \(10n\log n\). Phát biểu này không cam kết gì về những lần chạy thuộc sự kiện thất bại, ngoài việc tổng xác suất của chúng không vượt quá \(n^{-3}\).
+
+### 3.1. Xác suất thất bại cần gắn với một sự kiện rõ ràng
+
+Có thể định nghĩa:
+
+\[
+E=\{T(n)>C f(n)\}
+\]
+
+Khi đó, cận có xác suất cao tương đương:
+
+\[
+\Pr(E)\le\delta(n)
+\]
+
+Sự kiện E phải được mô tả chính xác. Nếu đang xét thời gian chạy, E là sự kiện vượt ngưỡng thời gian. Nếu đang xét tính đúng đắn, E có thể là sự kiện thuật toán trả lời sai. Hai loại xác suất thất bại này không giống nhau.
+
+### 3.2. Bảo đảm cho mọi đầu vào hay theo phân phối?
+
+Một bảo đảm mạnh thường có dạng:
+
+\[
+\forall x,\quad
+\Pr_R(T(x;R)\le C f(|x|))
+\ge1-\delta(|x|)
+\]
+
+Xác suất chỉ lấy theo các lựa chọn ngẫu nhiên của thuật toán, còn đầu vào x được giữ cố định.
+
+Một phát biểu khác có thể là:
+
+\[
+\Pr_{X,R}(T(X;R)\le C f(n))
+\ge1-\delta(n)
+\]
+
+Phát biểu này lấy xác suất cả trên phân phối đầu vào. Nó có thể đúng ngay cả khi tồn tại một số đầu vào cụ thể khiến thuật toán thường xuyên chạy chậm.
+
+Khi đọc một định lý hoặc báo cáo hiệu năng, hãy kiểm tra xem xác suất được lấy trên:
+
+- Các bit ngẫu nhiên của thuật toán.
 - Phân phối đầu vào.
-- Cả đầu vào lẫn lựa chọn ngẫu nhiên.
+- Cả hai nguồn ngẫu nhiên.
+- Một tập sự kiện đồng thời, chẳng hạn tất cả truy vấn trong một phiên chạy.
 
-Cận kỳ vọng hữu ích để dự báo chi phí trung bình qua nhiều lần chạy theo mô hình xác suất đã chọn. Nó không trực tiếp cho biết xác suất một lần chạy vượt một ngưỡng cụ thể.
+Không nêu không gian xác suất có thể khiến một bảo đảm bị hiểu mạnh hơn thực tế.
 
-## 3. Cận có xác suất cao nói điều gì?
+## 4. Cận kỳ vọng không tự động cho cận xác suất cao cùng bậc
 
-Một phát biểu cận có xác suất cao (with high probability — w.h.p.) thường có dạng:
+Một cận kỳ vọng kiểm soát trung bình nhưng không giới hạn trực tiếp xác suất vượt một ngưỡng gần giá trị trung bình. Phần đuôi của phân phối có thể chứa những lần chạy rất tốn kém.
 
-\[
-\Pr[X_n\le Cg(n)]
-\ge 1-\delta(n),
-\]
-
-trong đó \(C\) là hằng số và \(\delta(n)\) tiến về 0 khi \(n\) tăng.
-
-Một quy ước phổ biến trong phân tích thuật toán là gọi một sự kiện xảy ra với xác suất cao nếu tồn tại \(c>0\) sao cho:
+Xét biến ngẫu nhiên T phụ thuộc vào n:
 
 \[
-\Pr[\text{sự kiện}]\ge1-\frac1{n^c}
-\]
-
-khi \(n\) đủ lớn. Một số tài liệu dùng mức mạnh hơn như \(1-\exp(-\Omega(n))\). Vì vậy, nên ghi rõ xác suất thất bại thay vì chỉ viết “với xác suất cao”.
-
-Nếu phát biểu là:
-
-\[
-\Pr[X_n\le Cn\log n]\ge1-\frac1{n^3},
-\]
-
-thì với xác suất ít nhất \(1-1/n^3\), chi phí không vượt quá \(Cn\log n\). Vẫn có một xác suất nhỏ thuật toán vượt ngưỡng đó. Cận không nói rằng mọi lần chạy đều nằm dưới ngưỡng.
-
-Cận xác suất cao thường hữu ích khi cần kiểm soát rủi ro của một lần chạy, đặt ngân sách tài nguyên hoặc chứng minh nhiều sự kiện cùng đúng đồng thời.
-
-## 4. Quan hệ từ kỳ vọng đến xác suất: bất đẳng thức Markov
-
-Với biến ngẫu nhiên không âm \(X\) và mọi \(t>0\), bất đẳng thức Markov cho:
-
-\[
-\Pr[X\ge t]\le\frac{\mathbb{E}[X]}{t}.
-\]
-
-Giả sử:
-
-\[
-\mathbb{E}[X_n]\le Cg(n).
-\]
-
-Chọn ngưỡng \(t=Cg(n)/\delta\), ta được:
-
-\[
-\begin{aligned}
-\Pr\left[X_n\ge\frac{Cg(n)}{\delta}\right]
-&\le
-\frac{\mathbb{E}[X_n]}{Cg(n)/\delta}\\
-&\le\delta.
-\end{aligned}
-\]
-
-Tương đương:
-
-\[
-\boxed{
-\Pr\left[X_n<\frac{Cg(n)}{\delta}\right]
-\ge1-\delta.
-}
-\]
-
-Như vậy, cận kỳ vọng có thể suy ra một cận xác suất, nhưng ngưỡng chi phí tăng thêm hệ số \(1/\delta\).
-
-Ví dụ, nếu \(\mathbb{E}[X_n]\le 10n\), thì:
-
-- Với xác suất ít nhất \(0{,}9\), \(X_n<100n\).
-- Với xác suất ít nhất \(0{,}99\), \(X_n<1000n\).
-- Với xác suất ít nhất \(1-1/n^2\), \(X_n<10n^3\).
-
-Đây là hệ quả tổng quát, không cần giả định các lần chạy độc lập. Tuy nhiên, Markov thường không sắc: nếu biết thêm phương sai, tính độc lập hoặc cấu trúc của thuật toán, ta có thể chứng minh cận đuôi tốt hơn.
-
-## 5. Vì sao kỳ vọng \(O(g(n))\) không bảo đảm cùng ngưỡng \(O(g(n))\) với xác suất cao?
-
-Xét biến ngẫu nhiên:
-
-\[
-X_n=
+T(n)=
 \begin{cases}
-n\log n,&\text{với xác suất }1/\log n,\\
-0,&\text{với xác suất }1-1/\log n,
+\lceil n\ln n\rceil,
+& \text{với xác suất }1/\ln n\\
+0,
+& \text{với xác suất }1-1/\ln n
 \end{cases}
 \]
 
-với \(n\) đủ lớn để \(\log n>0\). Khi đó:
+với n đủ lớn để \(\ln n>1\).
+
+Kỳ vọng là:
 
 \[
-\mathbb{E}[X_n]
-=\frac1{\log n}\cdot n\log n
-=n.
+\begin{aligned}
+\mathbb{E}[T(n)]
+&=\frac{\lceil n\ln n\rceil}{\ln n}\\
+&=O(n)
+\end{aligned}
+\]
+
+Như vậy, T có cận kỳ vọng O(n).
+
+Tuy nhiên, với bất kỳ hằng số C cố định nào, khi n đủ lớn thì:
+
+\[
+\lceil n\ln n\rceil>Cn
 \]
 
 Do đó:
 
 \[
-\mathbb{E}[X_n]=O(n).
+\Pr(T(n)>Cn)=\frac{1}{\ln n}
 \]
 
-Nhưng với mọi hằng số \(C>0\), khi \(n\) đủ lớn để \(\log n>C\):
+Xác suất này giảm rất chậm. Với mọi hằng số c > 0, \(1/\ln n\) lớn hơn \(1/n^c\) khi n đủ lớn. Vì vậy, không thể kết luận T = O(n) với xác suất cao theo quy ước xác suất thất bại đa thức nhỏ.
+
+Ví dụ này chứng minh:
 
 \[
-\Pr[X_n>Cn]=\frac1{\log n}.
+\mathbb{E}[T(n)]=O(n)
 \]
 
-Xác suất vượt \(Cn\) chỉ giảm theo \(1/\log n\), không giảm theo \(1/n^c\) với bất kỳ \(c>0\) cố định. Vì vậy, từ kỳ vọng \(O(n)\) không thể kết luận rằng \(X_n=O(n)\) với xác suất cao theo quy ước đa thức.
-
-Markov vẫn cho một bảo đảm, nhưng phải nâng ngưỡng lên \(Cn/\delta(n)\). Ví dụ để xác suất thất bại không quá \(1/n^2\), ngưỡng tổng quát có thể lên đến \(O(n^3)\).
-
-Điều này minh họa sự khác biệt giữa “trung bình nhỏ” và “hầu hết lần chạy đều nằm trong một ngưỡng chặt”.
-
-## 6. Chiều ngược lại cũng không tự động đúng
-
-Một cận có xác suất cao ở ngưỡng \(g(n)\) chưa đủ để suy ra kỳ vọng \(O(g(n))\). Lý do là phần xác suất rất nhỏ bên ngoài ngưỡng có thể mang chi phí cực lớn.
-
-Xét:
+không đủ để suy ra:
 
 \[
-X_n=
+\Pr(T(n)=O(n))\ge1-\frac{1}{n^c}
+\]
+
+cho một hằng số c dương.
+
+### 4.1. Có thể đổi cận kỳ vọng thành cận xác suất bằng cách tăng ngưỡng
+
+Dù không giữ được cùng bậc, ta vẫn có thể suy ra một cận xác suất yếu hơn bằng bất đẳng thức Markov. Nếu:
+
+\[
+\mathbb{E}[T(n)]\le C f(n)
+\]
+
+thì với một ngưỡng \(a>0\):
+
+\[
+\Pr(T(n)\ge a)
+\le\frac{\mathbb{E}[T(n)]}{a}
+\]
+
+Chọn:
+
+\[
+a=\frac{C f(n)}{\delta}
+\]
+
+ta nhận được:
+
+\[
+\Pr\left(T(n)\ge\frac{C f(n)}{\delta}\right)
+\le\delta
+\]
+
+Tương đương, với xác suất ít nhất \(1-\delta\):
+
+\[
+T(n)<\frac{C f(n)}{\delta}
+\]
+
+Nếu muốn xác suất thất bại không quá \(n^{-c}\), có thể chọn \(\delta=n^{-c}\), khi đó:
+
+\[
+T(n)=O(n^c f(n))
+\]
+
+với xác suất ít nhất \(1-n^{-c}\), theo cận Markov và các hằng số phù hợp.
+
+Ngưỡng này có thể lớn hơn cận kỳ vọng một hệ số đa thức. Để giữ cận cùng bậc hoặc chỉ tăng thêm một hệ số logarit, thường cần thông tin mạnh hơn về phân phối.
+
+## 5. Bất đẳng thức Markov
+
+Bất đẳng thức Markov là công cụ cơ bản để chuyển cận kỳ vọng thành cận xác suất cho biến ngẫu nhiên không âm.
+
+Nếu X >= 0 và a > 0, thì:
+
+\[
+\boxed{
+\Pr(X\ge a)\le\frac{\mathbb{E}[X]}{a}
+}
+\]
+
+Ý tưởng chứng minh rất đơn giản. Trên sự kiện X >= a, giá trị X ít nhất bằng a. Vì vậy:
+
+\[
+X\ge a\cdot\mathbf{1}_{\{X\ge a\}}
+\]
+
+Lấy kỳ vọng hai vế:
+
+\[
+\mathbb{E}[X]
+\ge
+a\Pr(X\ge a)
+\]
+
+Suy ra bất đẳng thức Markov.
+
+### 5.1. Ví dụ áp dụng
+
+Giả sử:
+
+\[
+\mathbb{E}[T(n)]\le 20n
+\]
+
+Ta muốn giới hạn xác suất thời gian vượt 200n:
+
+\[
+\Pr(T(n)\ge200n)
+\le
+\frac{20n}{200n}
+=0.1
+\]
+
+Vậy xác suất thời gian đạt ít nhất 200n không quá 10%. Tương đương, xác suất T(n) nhỏ hơn 200n ít nhất là 90%.
+
+Nếu dùng ngưỡng 2.000n:
+
+\[
+\Pr(T(n)\ge2000n)
+\le\frac{20n}{2000n}=0.01
+\]
+
+Ta có xác suất vượt ngưỡng không quá 1%, nhưng phải chấp nhận ngưỡng lớn gấp 100 lần cận kỳ vọng đã cho.
+
+### 5.2. Markov không cần giả định độc lập
+
+Markov chỉ yêu cầu X không âm và có kỳ vọng hữu hạn. Không cần các phép thử độc lập, không cần biết phân phối đầy đủ và không cần giả định phương sai hữu hạn.
+
+Đổi lại, cận Markov có thể lỏng. Nó chỉ sử dụng giá trị kỳ vọng nên không khai thác được cấu trúc tập trung của phân phối.
+
+### 5.3. Khi nào Markov hữu ích?
+
+Markov phù hợp khi:
+
+- Chỉ biết kỳ vọng và chưa có thông tin về phương sai hoặc cấu trúc phân phối.
+- Muốn có một bảo đảm xác suất đơn giản, tổng quát.
+- Cần chuyển cận trung bình thành một cận ngưỡng thô.
+- Muốn chứng minh một xác suất đuôi không vượt quá một giá trị cho trước.
+
+Nếu biết thêm phương sai, tính độc lập hoặc giới hạn của từng biến thành phần, có thể dùng các bất đẳng thức chặt hơn.
+
+## 6. Vì sao cận xác suất cao không tự động cho cận kỳ vọng?
+
+Chiều ngược lại cũng không đúng nếu không kiểm soát các trường hợp hiếm có chi phí rất lớn.
+
+Xét biến ngẫu nhiên:
+
+\[
+X(n)=
 \begin{cases}
-n,&\text{với xác suất }1-\frac1{n^2},\\
-n^5,&\text{với xác suất }\frac1{n^2}.
+1,& \text{với xác suất }1-1/n\\
+n^3,& \text{với xác suất }1/n
 \end{cases}
 \]
 
-Với xác suất \(1-1/n^2\), ta có \(X_n=n\). Do đó:
+Ta có:
 
 \[
-\Pr[X_n\le n]=1-\frac1{n^2}.
+\Pr(X(n)\le1)=1-\frac1n
 \]
 
-Đây là cận \(O(n)\) với xác suất cao. Nhưng kỳ vọng là:
+Vì vậy, X <= 1 với xác suất cao theo quy ước \(1-n^{-c}\) với c = 1.
+
+Nhưng kỳ vọng là:
 
 \[
 \begin{aligned}
-\mathbb{E}[X_n]
-&=n\left(1-\frac1{n^2}\right)
-+n^5\frac1{n^2}\\
-&=n-\frac1n+n^3\\
-&=\Theta(n^3).
+\mathbb{E}[X(n)]
+&=1\left(1-\frac1n\right)+n^3\frac1n\\
+&=1-\frac1n+n^2\\
+&=\Theta(n^2)
 \end{aligned}
 \]
 
-Một xác suất thất bại nhỏ không đủ để kiểm soát kỳ vọng nếu chi phí khi thất bại quá lớn.
+Như vậy, X có cận O(1) với xác suất cao nhưng kỳ vọng lại là Θ(n²).
 
-Muốn suy ra cận kỳ vọng từ cận xác suất cao, cần thêm thông tin về phần đuôi, chẳng hạn một cận trên tuyệt đối cho chi phí, hoặc một họ cận đuôi đủ mạnh để tổng hợp phần kỳ vọng ngoài ngưỡng.
+Phần xác suất chỉ bằng 1/n có vẻ nhỏ, nhưng chi phí ở phần đó lớn tới n³. Tích giữa xác suất và chi phí tạo ra đóng góp n² vào kỳ vọng.
 
-## 7. Cận đuôi mô tả rủi ro chi tiết hơn
+### 6.1. Khi nào có thể suy ra kỳ vọng từ cận xác suất?
 
-Thay vì chỉ biết kỳ vọng hoặc một ngưỡng xác suất duy nhất, ta có thể nghiên cứu hàm đuôi:
+Giả sử X không âm, X <= a với xác suất ít nhất 1 - δ, và luôn có X <= M. Khi đó:
 
 \[
-\overline F_X(t)=\Pr[X>t].
+\mathbb{E}[X]
+\le a(1-\delta)+M\delta
+\le a+\delta M
 \]
 
-Hàm này cho biết xác suất chi phí vượt từng mức \(t\). Hai biến ngẫu nhiên có cùng kỳ vọng vẫn có thể có hàm đuôi rất khác nhau.
+Nếu M không được kiểm soát, thành phần \(\delta M\) có thể rất lớn. Vì vậy, cận xác suất cao cần được kết hợp với một cận trên cho trường hợp thất bại hoặc một mô tả đuôi đầy đủ để suy ra kỳ vọng hữu ích.
 
-Ví dụ, một biến có chi phí gần như ổn định quanh \(n\), còn biến khác thường bằng 0 nhưng thỉnh thoảng tăng rất lớn. Cả hai có thể có cùng kỳ vọng, nhưng mức rủi ro cho một lần chạy khác nhau đáng kể.
-
-Một cận đuôi có dạng:
+Một cách khác là tích phân hàm đuôi:
 
 \[
-\Pr[X_n>\mu(n)+t]\le q(n,t).
+\mathbb{E}[X]=\int_0^\infty\Pr(X>t)\,dt
 \]
 
-Nếu \(q(n,t)\) giảm nhanh theo \(t\), ta có thể chọn ngưỡng sao cho xác suất vượt ngưỡng rất nhỏ. Cận đuôi vì thế hữu ích khi phân tích độ ổn định, độ trễ đuôi (tail latency) và xác suất vượt ngân sách.
+Nếu chỉ biết xác suất vượt một ngưỡng a, ta mới biết một điểm trên đường cong đuôi. Muốn tính kỳ vọng, phải kiểm soát diện tích dưới toàn bộ đường cong đó.
 
-## 8. Các bất đẳng thức thường dùng để chứng minh cận xác suất
+## 7. Cận tập trung: mạnh hơn Markov khi có thêm giả định
 
-Markov là công cụ cơ bản, nhưng không phải công cụ duy nhất.
+Một cận xác suất cao thường được chứng minh bằng các bất đẳng thức tập trung. Chúng cho biết tổng hoặc hàm của nhiều biến ngẫu nhiên khó lệch xa kỳ vọng đến mức nào.
 
-### Markov
+Không có một bất đẳng thức dùng được cho mọi phân phối. Mỗi công cụ đi kèm giả định riêng.
 
-Với \(X\ge0\):
+### 7.1. Bất đẳng thức Chebyshev
+
+Nếu X có kỳ vọng \(\mu\) và phương sai hữu hạn \(\sigma^2\), thì với mọi t > 0:
 
 \[
-\Pr[X\ge t]\le\frac{\mathbb{E}[X]}{t}.
+\boxed{
+\Pr(|X-\mu|\ge t)
+\le\frac{\sigma^2}{t^2}
+}
 \]
 
-Chỉ cần biết kỳ vọng hữu hạn. Cận tổng quát nhưng thường lỏng.
+Chebyshev kiểm soát độ lệch khỏi kỳ vọng bằng phương sai. Nó không yêu cầu các biến thành phần độc lập, vì phát biểu chỉ xét một biến X đã có phương sai.
 
-### Chebyshev
-
-Nếu \(X\) có kỳ vọng \(\mu\) và phương sai hữu hạn \(\sigma^2\), thì:
+Nếu \(\sigma^2=O(n)\), chọn \(t=n^{2/3}\), ta có:
 
 \[
-\Pr[|X-\mu|\ge t]
-\le\frac{\sigma^2}{t^2}.
+\Pr(|X-\mu|\ge n^{2/3})=O(n^{-1/3})
 \]
 
-Chebyshev dùng thêm thông tin phương sai để kiểm soát độ lệch khỏi kỳ vọng. Nó không yêu cầu phân phối chuẩn hoặc các biến thành phần độc lập.
+Cận này cho xác suất sai lệch lớn giảm theo một lũy thừa của n, nhưng độ rộng sai lệch \(n^{2/3}\) có thể chưa tối ưu.
 
-### Chernoff
+### 7.2. Bất đẳng thức Chernoff
 
-Với tổng các biến Bernoulli độc lập \(X=\sum_i X_i\), kỳ vọng \(\mu=\mathbb{E}[X]\), một dạng cận Chernoff là:
+Chernoff thường áp dụng cho tổng các biến Bernoulli độc lập hoặc những biến có điều kiện phụ thuộc phù hợp.
+
+Cho:
 
 \[
-\Pr[X\ge(1+\varepsilon)\mu]
+X=X_1+\cdots+X_n
+\]
+
+trong đó các \(X_i\) độc lập, nhận giá trị 0 hoặc 1. Đặt \(\mu=\mathbb{E}[X]\). Với \(0<\varepsilon\le1\), một dạng cận Chernoff là:
+
+\[
+\Pr(|X-\mu|\ge\varepsilon\mu)
 \le
-\left(
-\frac{e^\varepsilon}
-{(1+\varepsilon)^{1+\varepsilon}}
-\right)^\mu
+2\exp\left(-\frac{\varepsilon^2\mu}{3}\right)
 \]
 
-với \(\varepsilon>0\).
+Khi \(\mu=\Theta(n)\) và \(\varepsilon\) là hằng số dương, xác suất lệch tương đối ít nhất \(\varepsilon\) giảm theo hàm mũ của n.
 
-Cận này giảm theo hàm mũ của \(\mu\) khi \(\varepsilon\) cố định. Nó mạnh hơn Markov trong nhiều bài toán đếm độc lập, nhưng cần thỏa giả định về các biến thành phần. Không được áp dụng Chernoff cho mọi biến ngẫu nhiên chỉ vì tổng có dạng phép cộng.
-
-## 9. Ví dụ: tổng nhiều quyết định ngẫu nhiên
-
-Giả sử một thuật toán thực hiện \(n\) bước. Mỗi bước luôn tốn một đơn vị công việc và có thêm một đơn vị nếu một phép thử Bernoulli độc lập thành công với xác suất \(1/2\).
-
-Gọi \(X_i\) là biến chỉ báo cho phép thử ở bước \(i\):
+Cụ thể, nếu X là số lần thành công trong n phép thử độc lập, mỗi phép thử thành công với xác suất 1/2, thì:
 
 \[
-X_i=
-\begin{cases}
-1,&\text{nếu phép thử thành công},\\
-0,&\text{nếu thất bại}.
-\end{cases}
+\mu=n/2
 \]
 
-Tổng chi phí:
+Với một \(\varepsilon\) cố định trong (0,1], Chernoff cho:
 
 \[
-T_n=n+\sum_{i=1}^{n}X_i.
+\Pr(|X-n/2|\ge\varepsilon n/2)
+\le2\exp(-\varepsilon^2 n/6)
 \]
 
-Vì \(\mathbb{E}[X_i]=1/2\), tuyến tính kỳ vọng cho:
+Đây là cận mạnh hơn nhiều so với một cận chỉ giảm theo 1/n. Với n đủ lớn, xác suất thất bại nhỏ hơn mọi đa thức nghịch đảo cố định.
+
+### 7.3. Bất đẳng thức Azuma và McDiarmid
+
+Một số thuật toán tạo ra các đại lượng phụ thuộc theo từng bước, không phải tổng các biến độc lập. Khi có một quá trình martingale với các bước thay đổi bị chặn, bất đẳng thức Azuma có thể kiểm soát xác suất lệch khỏi kỳ vọng.
+
+Bất đẳng thức McDiarmid áp dụng cho hàm của nhiều biến độc lập khi thay đổi một biến đầu vào chỉ làm giá trị hàm thay đổi một lượng bị chặn.
+
+Các công cụ này hữu ích khi phân tích:
+
+- Số lần va chạm của một cấu trúc băm.
+- Số phần tử được lấy mẫu hoặc chọn.
+- Kích thước một lát cắt ngẫu nhiên.
+- Chi phí của thuật toán có các bước phụ thuộc nhưng mức ảnh hưởng mỗi bước bị giới hạn.
+
+Không nên áp dụng một cận tập trung chỉ vì biến đang xét có vẻ ngẫu nhiên. Phải kiểm tra chính xác giả định độc lập, giới hạn, phương sai hoặc điều kiện martingale của định lý.
+
+## 8. Hợp xác suất và bảo đảm đồng thời
+
+Một thuật toán hoặc hệ thống có thể cần nhiều sự kiện cùng đúng. Ví dụ, n truy vấn đều phải hoàn thành dưới một ngưỡng thời gian. Nếu mỗi truy vấn có xác suất thất bại nhỏ, ta cần kiểm soát xác suất có ít nhất một truy vấn thất bại.
+
+**Bất đẳng thức hợp** (union bound) phát biểu:
 
 \[
-\mathbb{E}[T_n]
-=n+\frac n2
-=\frac{3n}{2}
-=\Theta(n).
-\]
-
-Để có cận xác suất cao, đặt \(Y_n=\sum_i X_i\), có kỳ vọng \(\mu=n/2\). Bất đẳng thức Chernoff cho mọi \(\varepsilon>0\):
-
-\[
-\Pr[Y_n\ge(1+\varepsilon)n/2]
+\Pr\left(\bigcup_{i=1}^{k}E_i\right)
 \le
-\left(
-\frac{e^\varepsilon}
-{(1+\varepsilon)^{1+\varepsilon}}
-\right)^{n/2}.
+\sum_{i=1}^{k}\Pr(E_i)
 \]
 
-Với \(\varepsilon\) cố định, vế phải giảm theo \(\exp(-\Omega(n))\). Vì vậy, tổng chi phí \(T_n\) không vượt quá một hằng số nhân \(n\) với xác suất ít nhất \(1-\exp(-\Omega(n))\).
+Định lý này không cần các sự kiện độc lập.
 
-Trong ví dụ này, tính độc lập của các phép thử cho phép dùng Chernoff để có cận mạnh. Nếu chỉ biết \(\mathbb{E}[T_n]=\Theta(n)\) mà không biết cấu trúc các biến thành phần, ta không thể tự động đưa ra cận đuôi mạnh tương tự.
-
-## 10. Xác suất thất bại khi kết hợp nhiều sự kiện
-
-Một thuật toán có thể cần nhiều bảo đảm cùng đúng: nhiều truy vấn, nhiều bước ngẫu nhiên hoặc nhiều thành phần của hệ thống. Nếu mỗi sự kiện \(A_i\) có xác suất thất bại không quá \(\delta_i\), bất đẳng thức hợp (union bound) cho:
+Nếu mỗi sự kiện \(E_i\) có xác suất không quá \(\delta/k\), thì:
 
 \[
-\Pr\left[\bigcup_{i=1}^{m}A_i\right]
-\le\sum_{i=1}^{m}\Pr[A_i]
-\le\sum_{i=1}^{m}\delta_i.
+\Pr(\text{có ít nhất một sự kiện thất bại})
+\le\delta
 \]
 
-Không cần giả định các sự kiện độc lập.
+Vì vậy, xác suất tất cả k sự kiện đều thành công ít nhất là \(1-\delta\).
 
-Nếu có \(m\) sự kiện và muốn xác suất bất kỳ sự kiện nào thất bại không quá \(\delta\), có thể phân bổ ngân sách:
+### 8.1. Ví dụ với nhiều truy vấn
+
+Giả sử hệ thống xử lý k truy vấn. Với mỗi truy vấn i:
 
 \[
-\delta_i=\frac{\delta}{m}.
+\Pr(E_i)\le n^{-4}
+\]
+
+Trong đó E_i là sự kiện truy vấn i vượt giới hạn thời gian. Theo hợp xác suất:
+
+\[
+\Pr\left(\bigcup_{i=1}^{k}E_i\right)
+\le kn^{-4}
+\]
+
+Nếu k <= n, xác suất có ít nhất một truy vấn vượt ngưỡng không quá:
+
+\[
+n^{-3}
+\]
+
+Do đó, với xác suất ít nhất \(1-n^{-3}\), mọi truy vấn đều nằm trong giới hạn đã nêu.
+
+### 8.2. Vì sao cần chia ngân sách xác suất?
+
+Nếu cần bảo đảm đồng thời k sự kiện với tổng xác suất thất bại không quá δ, có thể phân bổ ngân sách:
+
+\[
+\delta_1+\cdots+\delta_k\le\delta
+\]
+
+và chứng minh:
+
+\[
+\Pr(E_i)\le\delta_i
+\]
+
+Cách chia đều \(\delta_i=\delta/k\) là lựa chọn đơn giản. Trong một số hệ thống, các sự kiện có mức độ quan trọng hoặc chi phí chứng minh khác nhau, nên có thể phân bổ ngân sách không đều.
+
+Hợp xác suất cho một cận tổng quát. Nếu các sự kiện độc lập hoặc có cấu trúc đặc biệt, có thể chứng minh cận tốt hơn.
+
+## 9. Kết hợp kỳ vọng và xác suất cao
+
+Trong nhiều phân tích, ta có thể chứng minh cả cận kỳ vọng và cận xác suất cao. Mỗi cận cung cấp một góc nhìn khác nhau về hiệu năng.
+
+Một báo cáo có thể nêu:
+
+\[
+\mathbb{E}[T(n)]=O(n\log n)
+\]
+
+và đồng thời:
+
+\[
+\Pr(T(n)\le Cn\log n)
+\ge1-n^{-3}
+\]
+
+Phát biểu đầu giới hạn trung bình. Phát biểu sau nói phần lớn các lần chạy nằm trong ngưỡng đã cho, với xác suất thất bại đa thức nhỏ.
+
+Nếu cận xác suất cao có ngưỡng lớn hơn, ví dụ \(O(n\log^2 n)\), điều đó vẫn có thể hữu ích khi muốn một bảo đảm ổn định cho từng lần chạy.
+
+### 9.1. Cận kỳ vọng cùng Markov
+
+Từ kỳ vọng O(n log n), Markov có thể cho:
+
+\[
+\Pr(T(n)\ge n^{1+c}\log n)\le O(n^{-c})
+\]
+
+với c > 0 cố định và các hằng số phù hợp.
+
+Đây là cận có xác suất thất bại nhỏ, nhưng ngưỡng lớn hơn nhiều so với n log n. Nếu cần ngưỡng gần kỳ vọng, phải tìm hiểu thêm phân phối của T.
+
+### 9.2. Cận tập trung có thể giữ ngưỡng gần kỳ vọng
+
+Nếu T là tổng của nhiều biến độc lập và có điều kiện phù hợp cho Chernoff, ta có thể chứng minh:
+
+\[
+\Pr(T>(1+\varepsilon)\mathbb{E}[T])
+\le e^{-\Omega(\mathbb{E}[T])}
+\]
+
+trong những điều kiện áp dụng tương ứng.
+
+Khi kỳ vọng tăng ít nhất theo logarit của n, xác suất thất bại có thể giảm theo một đa thức nghịch đảo hoặc nhanh hơn. Trong các trường hợp kỳ vọng tăng tuyến tính, xác suất thất bại thường giảm theo hàm mũ.
+
+Cận tập trung không tự động đúng cho mọi thời gian chạy ngẫu nhiên. Cần chứng minh biến thời gian có cấu trúc phù hợp với định lý được dùng.
+
+## 10. Phân biệt bảo đảm thời gian và bảo đảm tính đúng
+
+Một thuật toán ngẫu nhiên có thể dùng ngẫu nhiên theo hai mục đích:
+
+1. Chọn cách thực hiện để cải thiện thời gian chạy.
+2. Tạo ra kết quả có xác suất sai khác 0.
+
+Hai mục đích này dẫn đến các loại bảo đảm khác nhau.
+
+### 10.1. Thuật toán Las Vegas
+
+Thuật toán Las Vegas luôn trả về kết quả đúng, nhưng thời gian chạy là biến ngẫu nhiên.
+
+Ta có thể chứng minh:
+
+\[
+\Pr(\text{đầu ra sai})=0
+\]
+
+đồng thời:
+
+\[
+\mathbb{E}[T(n)]=O(f(n))
+\]
+
+Một phân tích mạnh hơn có thể bổ sung cận xác suất cao cho T(n). Bảo đảm đúng đắn không thay thế cho phân tích thời gian; cả hai đều cần được phát biểu.
+
+### 10.2. Thuật toán Monte Carlo
+
+Thuật toán Monte Carlo có thời gian chạy được giới hạn hoặc kiểm soát, nhưng có thể trả lời sai với xác suất nhỏ.
+
+Ví dụ, một thuật toán kiểm tra tính chất có thể chạy trong O(f(n)) bước và có xác suất trả lời sai không quá \(n^{-3}\). Đây là cận xác suất cho **độ chính xác của đầu ra**, không nhất thiết là cận xác suất cho thời gian chạy.
+
+Một phát biểu đầy đủ có thể cần cả hai:
+
+\[
+\Pr(\text{đầu ra đúng})\ge1-\delta_1(n)
+\]
+
+và:
+
+\[
+\Pr(T(n)\le C f(n))\ge1-\delta_2(n)
+\]
+
+Nếu muốn cả hai thuộc tính cùng đúng, dùng hợp xác suất:
+
+\[
+\Pr(\text{đầu ra đúng và thời gian trong ngưỡng})
+\ge1-\delta_1(n)-\delta_2(n)
+\]
+
+Không nên gọi xác suất trả lời đúng là xác suất chạy nhanh; đó là hai sự kiện riêng.
+
+## 11. Ví dụ trong thuật toán ngẫu nhiên
+
+### 11.1. Chọn pivot ngẫu nhiên trong QuickSort
+
+QuickSort chọn một pivot rồi phân hoạch mảng thành các phần nhỏ hơn và lớn hơn pivot. Nếu pivot được chọn ngẫu nhiên, kích thước hai phần có thể thay đổi giữa các lần chạy.
+
+Với mọi đầu vào cố định, kỳ vọng số phép so sánh của một biến thể QuickSort ngẫu nhiên chuẩn là O(n log n). Kết luận này lấy kỳ vọng theo lựa chọn pivot ngẫu nhiên.
+
+Để có cận xác suất cao, ta cần chứng minh thêm rằng số phép so sánh vượt một ngưỡng như Cn log n là hiếm. Chỉ biết kỳ vọng O(n log n) chưa đủ để kết luận ngay xác suất vượt ngưỡng đó là đa thức nghịch đảo nhỏ. Một phân tích đuôi hoặc cận tập trung thích hợp sẽ cung cấp bảo đảm mạnh hơn.
+
+### 11.2. Băm ngẫu nhiên
+
+Giả sử một hàm băm được chọn ngẫu nhiên từ một họ hàm băm. Số va chạm hoặc độ dài chuỗi trong một bảng băm trở thành đại lượng ngẫu nhiên.
+
+Kỳ vọng số phần tử trong một bucket có thể nhỏ, nhưng điều đó không tự động bảo đảm mọi bucket đều nhỏ với xác suất cao. Để bảo đảm đồng thời cho tất cả bucket, thường cần:
+
+- Một cận đuôi cho số phần tử trong một bucket.
+- Hợp xác suất trên số bucket.
+- Các giả định chính xác về họ hàm băm và mức độ độc lập.
+
+Cận kỳ vọng cho một bucket và cận xác suất cao cho bucket lớn nhất là hai mục tiêu khác nhau.
+
+### 11.3. Lấy mẫu
+
+Giả sử lấy mẫu độc lập để ước lượng tỷ lệ p của một thuộc tính. Trung bình số mẫu thành công là \(\mu=mp\), với m là số mẫu.
+
+Kỳ vọng cho biết số thành công trung bình. Nếu cần đảm bảo ước lượng nằm gần p với xác suất cao, ta cần một cận tập trung cho tổng biến Bernoulli, chẳng hạn Chernoff hoặc Hoeffding.
+
+Để đạt xác suất sai nhỏ hơn δ, kích thước mẫu m thường phải tăng theo log(1/δ) cùng các tham số độ chính xác. Chỉ biết kỳ vọng số thành công không đủ để khẳng định sai số của ước lượng nhỏ.
+
+## 12. Chọn loại bảo đảm phù hợp
+
+Không có một loại bảo đảm tốt nhất cho mọi mục tiêu. Cần chọn theo câu hỏi cần trả lời và mức rủi ro có thể chấp nhận.
+
+| Mục tiêu | Bảo đảm nên quan tâm |
+|---|---|
+| Hiệu năng trung bình qua nhiều lần chạy | Cận kỳ vọng |
+| Giới hạn phần lớn các lần chạy | Cận có xác suất cao |
+| Không có lần chạy nào vượt ngưỡng | Cận xấu nhất tất định |
+| Độ chính xác của kết quả ngẫu nhiên | Xác suất lỗi |
+| Nhiều truy vấn đều đáp ứng SLA | Cận xác suất đồng thời và hợp xác suất |
+| Phân tích dữ liệu từ một phân phối cụ thể | Kỳ vọng hoặc xác suất theo phân phối đó |
+
+Trong hệ thống thực tế, một cận kỳ vọng thấp có thể phù hợp với thông lượng dài hạn. Nhưng nếu yêu cầu phản hồi trong thời hạn nghiêm ngặt cho từng yêu cầu, phân vị cao hoặc cận có xác suất cao thường quan trọng hơn.
+
+### 12.1. Phân vị và SLA
+
+Phân vị 99% của thời gian phản hồi là ngưỡng mà ít nhất 99% yêu cầu hoàn thành không vượt quá. Nó cung cấp thông tin về phần lớn yêu cầu và gần với cách diễn đạt xác suất cao ở một mức xác suất cố định.
+
+Tuy nhiên, “99%” là xác suất cố định, không nhất thiết tăng theo n. Nếu lý thuyết yêu cầu xác suất thành công ít nhất \(1-n^{-c}\), ta có một bảo đảm thay đổi theo kích thước đầu vào. Hai loại ngưỡng có thể phục vụ các mục tiêu khác nhau.
+
+Một báo cáo vận hành tốt nên nêu:
+
+- Trung bình hoặc kỳ vọng.
+- Phân vị quan trọng như p95, p99.
+- Tỷ lệ vượt ngưỡng.
+- Phạm vi đầu vào và môi trường đo.
+- Cách tạo mẫu và số lần lặp.
+
+### 12.2. Bảo đảm xấu nhất vẫn có vai trò riêng
+
+Cận xác suất cao cho phép một xác suất thất bại nhỏ. Trong một số hệ thống an toàn hoặc thời gian thực cứng, dù xác suất rất nhỏ vẫn có thể không được chấp nhận. Khi đó, cần cận xấu nhất hoặc cơ chế giới hạn tài nguyên chắc chắn.
+
+Cận kỳ vọng cũng không thay thế cận xấu nhất. Một thuật toán có thể có kỳ vọng tốt nhưng vẫn có một số đầu vào hoặc chuỗi lựa chọn ngẫu nhiên gây thời gian rất lớn.
+
+## 13. Quy trình chứng minh một cận có xác suất cao
+
+Khi cần chứng minh thuật toán chạy dưới một ngưỡng với xác suất cao, hãy làm theo trình tự:
+
+1. **Xác định đại lượng ngẫu nhiên:** thời gian, số phép so sánh, số va chạm, bộ nhớ hoặc sai số đầu ra.
+2. **Xác định không gian xác suất:** ngẫu nhiên của thuật toán, đầu vào hay cả hai.
+3. **Nêu sự kiện thành công:** ví dụ \(T(n)\le C f(n)\).
+4. **Nêu xác suất thất bại mục tiêu:** \(\delta(n)\), chẳng hạn \(n^{-3}\) hoặc \(e^{-\alpha n}\).
+5. **Tính kỳ vọng và các thông tin phụ:** phương sai, tính độc lập, giới hạn của từng biến hoặc điều kiện martingale.
+6. **Chọn bất đẳng thức phù hợp:** Markov nếu chỉ biết kỳ vọng; Chebyshev nếu biết phương sai; Chernoff hoặc công cụ tập trung khác nếu có cấu trúc phù hợp.
+7. **Nếu cần nhiều sự kiện cùng đúng, dùng hợp xác suất** và phân bổ ngân sách thất bại.
+8. **Kiểm tra các giả định của định lý** trước khi áp dụng.
+9. **Phát biểu kết quả với đầy đủ ngưỡng, hằng số và xác suất**, đồng thời nêu phạm vi đầu vào mà bảo đảm áp dụng.
+
+Một chứng minh tốt không chỉ ghi “với xác suất cao”. Nó phải cho biết xác suất được lấy trên biến ngẫu nhiên nào, xác suất thất bại giảm ra sao và ngưỡng tài nguyên cụ thể là gì.
+
+## 14. Những lỗi thường gặp
+
+1. **Đồng nhất kỳ vọng với một lần chạy điển hình.** Trung bình có thể bị ảnh hưởng bởi các trường hợp hiếm nhưng rất tốn kém.
+2. **Suy ra cận xác suất cao cùng bậc trực tiếp từ kỳ vọng.** Markov thường làm ngưỡng tăng theo \(1/\delta\).
+3. **Bỏ qua phần đuôi phân phối.** Xác suất nhỏ nhân với chi phí rất lớn vẫn có thể đóng góp lớn vào kỳ vọng.
+4. **Cho rằng cận xác suất cao luôn suy ra cận kỳ vọng.** Cần kiểm soát chi phí trong sự kiện thất bại.
+5. **Không nêu không gian xác suất.** Kỳ vọng theo đầu vào và kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán là hai phát biểu khác nhau.
+6. **Nhầm xác suất đúng với xác suất chạy nhanh.** Thuật toán Monte Carlo có thể có xác suất lỗi nhỏ; điều đó không tự nói về thời gian chạy.
+7. **Dùng Chernoff mà không kiểm tra tính độc lập hoặc giả định liên quan.** Mỗi bất đẳng thức tập trung có điều kiện áp dụng cụ thể.
+8. **Quên hợp xác suất khi có nhiều sự kiện.** Bảo đảm riêng lẻ không tự động tạo thành bảo đảm đồng thời với cùng xác suất.
+9. **Không định lượng xác suất thất bại.** “Rất hiếm” không thay thế được một hàm \(\delta(n)\).
+10. **Đồng nhất cận xác suất cao với cận xấu nhất.** Một cận có xác suất thất bại dương vẫn cho phép các trường hợp vượt ngưỡng.
+
+## 15. Bài tập tự kiểm tra
+
+### Bài 1: Tính kỳ vọng
+
+Một thuật toán cần 20 bước với xác suất 0,7 và 100 bước với xác suất 0,3. Tính kỳ vọng số bước.
+
+**Đáp án:**
+
+\[
+\mathbb{E}[T]=20\cdot0.7+100\cdot0.3=44
+\]
+
+Kỳ vọng là 44 bước. Điều này không có nghĩa mỗi lần chạy cần đúng 44 bước.
+
+### Bài 2: Áp dụng Markov
+
+Biến ngẫu nhiên không âm T có kỳ vọng không quá 50. Dùng Markov để chặn xác suất T >= 500.
+
+**Đáp án:**
+
+\[
+\Pr(T\ge500)
+\le\frac{\mathbb{E}[T]}{500}
+\le\frac{50}{500}=0.1
+\]
+
+Xác suất vượt hoặc bằng 500 không quá 10%.
+
+### Bài 3: Đổi mức xác suất
+
+Biết \(\mathbb{E}[T(n)]\le 8n\). Dùng Markov để tìm ngưỡng bảo đảm xác suất thất bại không quá \(1/n^2\).
+
+**Đáp án:**
+
+Chọn ngưỡng:
+
+\[
+a=\frac{8n}{1/n^2}=8n^3
 \]
 
 Khi đó:
 
 \[
-\Pr[\text{ít nhất một sự kiện thất bại}]
-\le\delta.
+\Pr(T(n)\ge8n^3)\le\frac{1}{n^2}
 \]
 
-Ví dụ, nếu một hệ thống thực hiện \(m\) truy vấn và mỗi truy vấn có xác suất vượt ngân sách không quá \(\delta/m\), union bound bảo đảm xác suất có ít nhất một truy vấn vượt ngân sách không quá \(\delta\).
+Vì vậy T(n) < 8n³ với xác suất ít nhất \(1-1/n^2\).
 
-Cách phân bổ đều là đơn giản, nhưng không bắt buộc. Nếu các sự kiện có mức rủi ro khác nhau, có thể chọn các \(\delta_i\) khác nhau miễn tổng không vượt ngân sách xác suất cho phép.
+### Bài 4: Kỳ vọng O(n) nhưng không có cận O(n) với xác suất cao
 
-## 11. Kỳ vọng trên đầu vào khác với xác suất theo lựa chọn ngẫu nhiên
+Cho T(n) bằng \(\lceil n\ln n\rceil\) với xác suất \(1/\ln n\), và bằng 0 trong các trường hợp còn lại. Tính kỳ vọng và xác suất T(n) > Cn với C cố định.
 
-Có hai nguồn ngẫu nhiên thường xuất hiện trong phân tích thuật toán:
-
-**Đầu vào ngẫu nhiên:** thuật toán có thể xác định, nhưng đầu vào được lấy theo một phân phối \(D_n\). Khi đó, chi phí là biến ngẫu nhiên theo \(x\sim D_n\).
-
-**Thuật toán ngẫu nhiên:** đầu vào \(x\) được cố định, nhưng thuật toán dùng các bit ngẫu nhiên \(R\). Khi đó, chi phí là biến ngẫu nhiên theo \(R\).
-
-Hai câu hỏi khác nhau:
+**Đáp án:**
 
 \[
-\mathbb{E}_{x\sim D_n}[C_A(x)]
+\mathbb{E}[T(n)]
+=
+\frac{\lceil n\ln n\rceil}{\ln n}
+=O(n)
 \]
 
-là chi phí trung bình theo phân phối đầu vào, còn:
+Khi n đủ lớn để \(\ln n>C\):
 
 \[
-\mathbb{E}_{R}[C_A(x,R)]
+\Pr(T(n)>Cn)=\frac1{\ln n}
 \]
 
-là chi phí kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán trên đầu vào cố định.
+Xác suất thất bại giảm chậm hơn mọi \(n^{-c}\) với c > 0. Do đó cận kỳ vọng O(n) không bảo đảm cận O(n) với xác suất cao theo quy ước xác suất thất bại đa thức nhỏ.
 
-Một bảo đảm xác suất cao cũng cần nêu rõ xác suất lấy theo nguồn nào. Chẳng hạn:
+### Bài 5: Cận xác suất cao nhưng kỳ vọng lớn
+
+Cho X(n) bằng 1 với xác suất \(1-1/n\), và bằng n³ với xác suất 1/n. Xác định cận xác suất cao và kỳ vọng.
+
+**Đáp án:**
 
 \[
-\Pr_R[C_A(x,R)\le Cg(n)]\ge1-\delta(n)
+\Pr(X(n)\le1)=1-\frac1n
 \]
 
-có thể là bảo đảm cho từng đầu vào cố định \(x\). Nếu chỉ có:
+Nhưng:
 
 \[
-\Pr_{x\sim D_n}[C_A(x)\le Cg(n)]\ge1-\delta(n),
+\mathbb{E}[X(n)]
+=1-\frac1n+n^2
+=\Theta(n^2)
 \]
 
-thì bảo đảm chỉ đúng theo phân phối đầu vào đã chọn, không nhất thiết cho mọi đầu vào.
+Vì vậy X có cận O(1) với xác suất cao nhưng kỳ vọng không phải O(1).
 
-Đối với thuật toán ngẫu nhiên, nên ghi rõ liệu cận áp dụng cho mọi đầu vào cố định hay chỉ trung bình trên phân phối đầu vào.
+### Bài 6: Dùng hợp xác suất
 
-## 12. Phân biệt rủi ro thời gian với xác suất sai kết quả
+Có 100 sự kiện, mỗi sự kiện có xác suất thất bại không quá 0,0001. Dùng hợp xác suất để chặn xác suất có ít nhất một sự kiện thất bại.
 
-Một thuật toán ngẫu nhiên có thể có hai loại bảo đảm xác suất riêng:
-
-- **Bảo đảm hiệu năng:** xác suất thời gian chạy hoặc số phép toán vượt ngưỡng.
-- **Bảo đảm tính đúng:** xác suất thuật toán trả về kết quả sai.
-
-Hai xác suất này không đồng nghĩa. Một thuật toán có thể luôn trả lời đúng nhưng thời gian chạy biến động (ví dụ thuật toán kiểu Las Vegas). Một thuật toán khác có thể có thời gian chạy được chặn chặt nhưng có xác suất nhỏ trả lời sai (ví dụ thuật toán kiểu Monte Carlo).
-
-Khi trình bày kết quả, cần ghi rõ biến cố đang xét. Ví dụ:
+**Đáp án:**
 
 \[
-\Pr[T(n)\le Cn\log n]\ge1-\delta(n)
+\Pr(\text{ít nhất một thất bại})
+\le100\cdot0.0001=0.01
 \]
 
-là bảo đảm thời gian. Còn:
+Xác suất có ít nhất một thất bại không quá 1%, nên xác suất tất cả sự kiện đều thành công ít nhất là 99%.
 
-\[
-\Pr[\text{đầu ra sai}]\le\delta(n)
-\]
+### Bài 7: Chọn công cụ phù hợp
 
-là bảo đảm độ chính xác. Không được dùng một phát biểu để thay thế cho phát biểu còn lại.
+Một đại lượng X là tổng của n biến Bernoulli độc lập. Cần chứng minh X gần kỳ vọng với xác suất rất cao. Nên cân nhắc công cụ nào?
 
-## 13. Cách đọc và xây dựng một bảo đảm xác suất
+**Đáp án:**
 
-Khi đọc một kết luận như “thuật toán chạy \(O(n\log n)\) với xác suất cao”, hãy kiểm tra:
+Có thể dùng bất đẳng thức Chernoff vì X là tổng các biến Bernoulli độc lập. Cần xác định kỳ vọng \(\mu\), sai lệch tương đối \(\varepsilon\) và kiểm tra điều kiện của dạng cận được áp dụng. Nếu chỉ biết kỳ vọng mà không có tính độc lập hay thông tin phân phối, Markov là lựa chọn tổng quát hơn nhưng thường lỏng hơn.
 
-1. **Biến ngẫu nhiên:** đang đo thời gian, số phép so sánh, bộ nhớ hay số lỗi?
-2. **Nguồn ngẫu nhiên:** lựa chọn nội bộ, đầu vào theo phân phối hay cả hai?
-3. **Ngưỡng chi phí:** có hằng số \(C\) cụ thể trong \(Cg(n)\) không?
-4. **Xác suất thất bại:** là \(1/n\), \(1/n^3\), \(\exp(-cn)\) hay một mức cố định?
-5. **Phạm vi đầu vào:** bảo đảm cho mọi đầu vào kích thước \(n\) hay trung bình theo một phân phối?
-6. **Giả định phụ:** có cần độc lập, phương sai hữu hạn hoặc điều kiện về phân phối không?
-7. **Loại bảo đảm:** là cận kỳ vọng, cận xác suất cao hay xác suất trả lời sai?
+## 16. Kết luận về hai loại bảo đảm
 
-Một phát biểu đủ rõ có thể viết:
+Cận kỳ vọng mô tả trung bình của tài nguyên trên một không gian xác suất đã xác định. Cận có xác suất cao mô tả ngưỡng tài nguyên mà phần lớn các lần chạy không vượt qua, cùng với xác suất thất bại được định lượng.
 
-> Với mọi đầu vào cố định kích thước \(n\), xác suất theo các lựa chọn ngẫu nhiên của thuật toán để số phép so sánh không vượt quá \(C n\log n\) ít nhất là \(1-1/n^2\), khi \(n\) đủ lớn.
+Markov cho phép chuyển cận kỳ vọng thành cận xác suất, nhưng thường phải tăng ngưỡng theo nghịch đảo xác suất thất bại. Muốn giữ ngưỡng gần kỳ vọng, cần khai thác thêm cấu trúc phân phối bằng Chebyshev, Chernoff, Azuma, McDiarmid hoặc các công cụ phù hợp khác. Ở chiều ngược lại, cận xác suất cao không đủ để suy ra kỳ vọng nếu chi phí trong các trường hợp hiếm không bị giới hạn.
 
-Cách viết này cho biết tài nguyên được đo, nguồn xác suất, ngưỡng và mức thất bại.
+Khi đọc hoặc trình bày một bảo đảm thuật toán, hãy nêu rõ đại lượng được đo, không gian xác suất, phạm vi đầu vào, ngưỡng tài nguyên và xác suất thất bại. Việc phân biệt các yếu tố đó giúp đánh giá đúng mức độ tin cậy của thuật toán và chọn bảo đảm phù hợp với yêu cầu vận hành.
 
-## 14. Những nhầm lẫn thường gặp
-
-| Nhầm lẫn | Cách hiểu chính xác |
-|---|---|
-| Kỳ vọng \(O(g(n))\) nghĩa là hầu hết lần chạy đều có chi phí \(O(g(n))\). | Kỳ vọng có thể bị ảnh hưởng bởi một số lần chạy rất lớn; cần cận đuôi để kiểm soát xác suất vượt ngưỡng. |
-| Cận xác suất cao \(O(g(n))\) luôn kéo theo kỳ vọng \(O(g(n))\). | Phần xác suất nhỏ ngoài ngưỡng có thể có chi phí rất lớn và làm kỳ vọng tăng mạnh. |
-| Markov cho cùng ngưỡng \(g(n)\) với xác suất tùy ý gần 1. | Muốn xác suất thất bại \(\delta\), ngưỡng tổng quát tăng thành \(O(g(n)/\delta)\). |
-| Xác suất cao luôn có nghĩa xác suất 99%. | Trong phân tích tiệm cận, thường cần xác suất tiến đến 1 theo tốc độ được nêu rõ, chẳng hạn \(1-1/n^c\). |
-| Kỳ vọng trung bình theo dữ liệu giống kỳ vọng theo bit ngẫu nhiên. | Hai phép lấy kỳ vọng theo hai nguồn ngẫu nhiên khác nhau. |
-| Chernoff áp dụng cho mọi tổng biến ngẫu nhiên. | Cần điều kiện thích hợp, thường là các biến Bernoulli độc lập hoặc giả định tương đương được định lý cho phép. |
-| Xác suất chạy chậm là xác suất trả lời sai. | Đây là hai biến cố khác nhau và cần hai phân tích riêng. |
-| Các xác suất thất bại của nhiều bước có thể bỏ qua khi ghép lại. | Phải cộng ngân sách thất bại, chẳng hạn bằng union bound. |
-
-Cận kỳ vọng mô tả mức chi phí trung bình; cận có xác suất cao mô tả mức chi phí mà một lần chạy thường không vượt qua, cùng xác suất thất bại cụ thể. Markov nối hai loại cận nhưng thường phải tăng ngưỡng theo \(1/\delta\). Muốn có bảo đảm xác suất mạnh ở cùng bậc chi phí, cần thêm cấu trúc phân phối hoặc công cụ như Chebyshev, Chernoff và union bound. Khi báo cáo độ phức tạp của thuật toán ngẫu nhiên, hãy nêu rõ biến ngẫu nhiên, nguồn ngẫu nhiên, ngưỡng chi phí và xác suất thất bại để người đọc hiểu đúng mức bảo đảm.

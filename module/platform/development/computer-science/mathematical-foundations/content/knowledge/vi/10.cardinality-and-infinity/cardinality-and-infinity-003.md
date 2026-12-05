@@ -1,442 +1,579 @@
 # Tập vô hạn đếm được và cách xây dựng phép liệt kê
 
-Một tập vô hạn đếm được có thể được ghép một–một với các số tự nhiên. Ta có thể đặt các phần tử thành một danh sách vô hạn sao cho mỗi phần tử xuất hiện ở một vị trí hữu hạn và không bị lặp.
+Một tập có thể chứa vô hạn phần tử nhưng vẫn có thể được sắp thành một danh sách theo thứ tự: phần tử thứ nhất, thứ hai, thứ ba và cứ tiếp tục như vậy, sao cho không bỏ sót phần tử nào. Những tập như thế được gọi là **vô hạn đếm được**. Khái niệm này cho thấy “vô hạn” không phải lúc nào cũng có cùng kích thước: tập số tự nhiên, tập số nguyên và tập số hữu tỉ đều vô hạn đếm được, trong khi tập số thực thì không.
 
-Điều đó không có nghĩa việc đếm toàn bộ tập sẽ kết thúc. Với mỗi phần tử cụ thể, phải có một chỉ số hữu hạn dành cho nó; còn toàn bộ danh sách vẫn kéo dài vô hạn.
+Trong toán rời rạc và khoa học máy tính, phép liệt kê giúp mô tả cách duyệt không gian trạng thái, sinh cấu hình, tổ chức tìm kiếm và phân tích kích thước dữ liệu. Tuy nhiên, cần phân biệt khả năng liệt kê về mặt toán học với khả năng xây dựng một thuật toán hữu hạn để sinh phần tử. Một tập có thể đếm được mà chưa chắc có một chương trình hiệu quả để liệt kê theo cách ta mong muốn.
 
-Bài học thuộc chương **Lực lượng và vô hạn**, trình bày các cách xây dựng phép liệt kê cho số nguyên, cặp số tự nhiên, số hữu tỉ và chuỗi hữu hạn. Những cách này cũng gợi nguyên tắc tổ chức tìm kiếm để không bỏ quên một nhóm ứng viên vô hạn.
+## 1. Hữu hạn, vô hạn và vô hạn đếm được
 
-## 1. Định nghĩa và quy ước
+### 1.1. Tập hữu hạn
 
-Trong bài này:
-
-\[
-\mathbb N=\{0,1,2,\ldots\}.
-\]
-
-Một tập \(A\) là **vô hạn đếm được** nếu tồn tại một song ánh:
-
-\[
-e:\mathbb N\rightarrow A.
-\]
-
-Khi đó:
-
-\[
-A=\{e(0),e(1),e(2),\ldots\},
-\]
-
-với mỗi phần tử của \(A\) xuất hiện đúng một lần. Ta viết:
-
-\[
-|A|=\aleph_0.
-\]
-
-Ký hiệu \(\aleph_0\) chỉ lực lượng của tập số tự nhiên.
-
-Một số tài liệu dùng “đếm được” để bao gồm cả tập hữu hạn. Trong bài, khi nói “có nhiều nhất đếm được”, ta cho phép hữu hạn hoặc vô hạn đếm được; còn “vô hạn đếm được” luôn có nghĩa vô hạn và có song ánh với \(\mathbb N\).
-
-## 2. Những nghĩa vụ của một phép liệt kê
-
-Để chứng minh một quy tắc \(e\) là song ánh từ \(\mathbb N\) đến \(A\), cần kiểm tra:
-
-1. **Được xác định:** mỗi chỉ số \(n\in\mathbb N\) có một giá trị \(e(n)\).
-2. **Đúng miền đích:** mọi \(e(n)\) đều thuộc \(A\).
-3. **Không bỏ sót:** mỗi \(a\in A\) có một chỉ số hữu hạn \(n\) sao cho \(e(n)=a\).
-4. **Không lặp:** nếu \(e(n)=e(m)\), thì \(n=m\).
-
-Hai điều cuối chính là toàn ánh và đơn ánh.
-
-Viết một vài phần tử đầu chỉ gợi ý danh sách. Phải có quy tắc đủ rõ để biết nó tiếp tục thế nào và vì sao mọi phần tử đều được bao phủ.
-
-### Liệt kê có lặp vẫn có thể dùng làm bước trung gian
-
-Nếu một dãy chứa mọi phần tử của \(A\) nhưng có lặp, ta mới có một toàn ánh từ \(\mathbb N\) đến \(A\). Khi \(A\) vô hạn, có thể giữ lần xuất hiện đầu tiên của mỗi giá trị để thu một danh sách không lặp.
-
-Về mặt toán học, mỗi giá trị có một chỉ số xuất hiện đầu tiên, vì tập các chỉ số xuất hiện của nó là tập con không rỗng của \(\mathbb N\). Khi muốn thực hiện việc lọc bằng chương trình, còn cần cách biểu diễn và so sánh phần tử phù hợp.
-
-Sự tồn tại của một song ánh là một khẳng định về lực lượng. Yêu cầu có một thuật toán tính danh sách theo mô hình cụ thể cần được phát biểu riêng. Các ví dụ chính trong bài đều đưa ra những quy tắc liệt kê cụ thể.
-
-## 3. Ví dụ đơn giản: Số nguyên dương và số chẵn
-
-Tập số nguyên dương \(\mathbb Z_{>0}\) vô hạn đếm được qua:
-
-\[
-e(n)=n+1.
-\]
-
-Mỗi số nguyên dương \(k\) có chỉ số \(k-1\), và hai chỉ số khác nhau cho hai giá trị khác nhau.
-
-Tập số nguyên chẵn không âm:
-
-\[
-E=\{0,2,4,6,\ldots\}
-\]
-
-có song ánh:
-
-\[
-f:\mathbb N\rightarrow E,
-\qquad f(n)=2n.
-\]
-
-Với \(2k\in E\), chỉ số là \(k\). Tính đơn ánh theo ngay từ \(2n=2m\Rightarrow n=m\).
-
-Dù \(E\) là tập con thực sự của \(\mathbb N\), hai tập có cùng lực lượng. Tính chất “tập con thực sự có ít phần tử hơn” của tập hữu hạn không được áp dụng nguyên vẹn cho tập vô hạn.
-
-## 4. Liệt kê toàn bộ số nguyên bằng cách xen kẽ
-
-Không thể bắt đầu liệt kê \(\mathbb Z\) theo thứ tự tăng thông thường từ một số nguyên nhỏ nhất, vì số nguyên không có phần tử nhỏ nhất.
-
-Có thể dùng thứ tự khác:
-
-\[
-0,1,-1,2,-2,3,-3,4,-4,\ldots
-\]
-
-Một công thức theo chỉ số là:
-
-\[
-e(n)=
-\begin{cases}
--\dfrac n2 & \text{nếu }n\text{ chẵn},\\
-\dfrac{n+1}{2} & \text{nếu }n\text{ lẻ}.
-\end{cases}
-\]
-
-| n | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
-|---|---|---|---|---|---|---|---|---|---|
-| e(n) | 0 | 1 | -1 | 2 | -2 | 3 | -3 | 4 | -4 |
-
-### Không bỏ sót
-
-Nếu \(z>0\), chọn \(n=2z-1\), là số tự nhiên lẻ, thì \(e(n)=z\).
-
-Nếu \(z\le0\), chọn \(n=-2z\), là số tự nhiên chẵn, thì \(e(n)=z\).
-
-### Không lặp
-
-Nhánh chẵn chỉ cho các số không dương, nhánh lẻ chỉ cho các số dương, nên hai nhánh không trùng nhau. Trong mỗi nhánh, công thức gán các giá trị khác nhau cho các chỉ số khác nhau.
-
-Vậy \(e\) là song ánh và \(\mathbb Z\) vô hạn đếm được. \(\square\)
-
-Đếm được không đòi hỏi phép liệt kê phải giữ thứ tự lớn–bé quen thuộc của phần tử.
-
-## 5. Vì sao liệt kê từng hàng có thể bỏ sót?
-
-Với các cặp \((m,n)\in\mathbb N^2\), có thể hình dung bảng:
-
-```text
-(0,0)  (0,1)  (0,2)  (0,3)  ...
-(1,0)  (1,1)  (1,2)  (1,3)  ...
-(2,0)  (2,1)  (2,2)  (2,3)  ...
-  ...
-```
-
-Nếu nói “liệt kê hết hàng 0, rồi hàng 1”, ta không bao giờ xong hàng 0 sau hữu hạn bước. Cặp \((1,0)\) không nhận được vị trí hữu hạn nào trong quy trình đó.
-
-Mỗi hàng riêng lẻ có thể liệt kê được, nhưng ghép các hàng theo cách dành vô hạn bước cho hàng đầu chưa tạo một phép liệt kê toàn bảng.
-
-Cần một lịch duyệt dành cơ hội cho mọi hàng sau hữu hạn thời gian. Cách theo đường chéo đáp ứng điều này.
-
-## 6. Liệt kê N² theo đường chéo
-
-Nhóm các cặp theo tổng:
-
-\[
-t=m+n.
-\]
-
-Với mỗi \(t\), chỉ có hữu hạn cặp:
-
-\[
-(0,t),(1,t-1),\ldots,(t,0).
-\]
-
-Liệt kê lần lượt các đường chéo \(t=0,1,2,\ldots\):
-
-| Tổng t | Các cặp được liệt kê |
-|---|---|
-| 0 | \((0,0)\) |
-| 1 | \((0,1),(1,0)\) |
-| 2 | \((0,2),(1,1),(2,0)\) |
-| 3 | \((0,3),(1,2),(2,1),(3,0)\) |
-
-Mỗi cặp \((m,n)\) nằm ở đường chéo hữu hạn \(t=m+n\). Trước đường chéo đó chỉ có hữu hạn đường, mỗi đường hữu hạn, nên cặp xuất hiện ở một vị trí hữu hạn.
-
-Cặp không lặp vì tổng xác định duy nhất đường chéo, còn tọa độ thứ nhất xác định duy nhất vị trí trong đường.
-
-### Một công thức đánh số cụ thể
-
-Số cặp trước đường chéo tổng \(t\) là:
-
-\[
-1+2+\cdots+t=\frac{t(t+1)}2.
-\]
-
-Với quy tắc đi từ tọa độ thứ nhất 0 đến \(t\), đặt:
-
-\[
-\boxed{\pi(m,n)=\frac{(m+n)(m+n+1)}2+m.}
-\]
-
-Đây là chỉ số bắt đầu từ 0 của cặp \((m,n)\).
+Một tập \(A\) là hữu hạn nếu nó có đúng \(n\) phần tử với một số tự nhiên \(n\) nào đó. Ta ký hiệu số phần tử của tập hữu hạn là \(|A|=n\).
 
 Ví dụ:
 
 \[
-\pi(2,3)=\frac{5\cdot6}{2}+2=17.
+A=\{2,4,6,8\},\qquad |A|=4.
 \]
 
-Các chỉ số của đường chéo \(t\) tạo đoạn:
+Tập rỗng \(\varnothing\) là tập hữu hạn có 0 phần tử.
+
+### 1.2. Tập vô hạn
+
+Một tập không hữu hạn được gọi là vô hạn. Ví dụ:
 
 \[
-\frac{t(t+1)}2,
-\ldots,
-\frac{(t+1)(t+2)}2-1.
+\mathbb{N}=\{0,1,2,3,\ldots\}
 \]
 
-Các đoạn liên tiếp không chồng nhau và phủ \(\mathbb N\), nên \(\pi\) là song ánh từ \(\mathbb N^2\) đến \(\mathbb N\). Đảo cách đánh số đó cho một phép liệt kê \(\mathbb N\rightarrow\mathbb N^2\).
+là tập vô hạn vì với mọi số tự nhiên \(n\), số \(n+1\) vẫn là số tự nhiên và lớn hơn \(n\). Không có phần tử cuối cùng trong dãy này.
 
-Vậy \(\mathbb N^2\) vô hạn đếm được. \(\square\)
-
-## 7. Mở rộng sang những bộ hữu hạn nhiều tọa độ
-
-Từ phép đánh số cặp, có thể tiếp tục mã hóa bộ ba bằng cách ghép hai lần:
+Trong bài học này, dùng quy ước:
 
 \[
-(m,n,p)\longmapsto\pi(\pi(m,n),p).
+\mathbb{N}=\{0,1,2,3,\ldots\},\qquad
+\mathbb{N}^{+}=\{1,2,3,\ldots\}.
 \]
 
-Vì mỗi lần ghép là song ánh giữa hai tập tương ứng, ta có cách đánh số các bộ ba số tự nhiên. Tiếp tục tương tự cho \(\mathbb N^k\), với \(k\ge1\) cố định hữu hạn.
+Một số tài liệu ký hiệu \(\mathbb{N}\) bắt đầu từ 1. Cần kiểm tra quy ước trước khi xây dựng song ánh hoặc viết phép liệt kê.
 
-Kết hợp phép liệt kê \(\mathbb Z\) với cách duyệt cặp, ta cũng có thể liệt kê \(\mathbb Z^2\): duyệt \((i,j)\in\mathbb N^2\), rồi xuất \((e(i),e(j))\).
+### 1.3. Tập vô hạn đếm được
 
-Cần giữ điều kiện số tọa độ là một số hữu hạn cố định trong lập luận này. Dãy vô hạn tọa độ là một kiểu đối tượng khác, chưa được bao phủ chỉ bằng việc lặp hữu hạn phép ghép cặp.
-
-## 8. Liệt kê các số hữu tỉ dương
-
-Mỗi số hữu tỉ dương có một biểu diễn phân số tối giản:
+Một tập \(A\) được gọi là **vô hạn đếm được** (countably infinite) nếu tồn tại một song ánh:
 
 \[
-\frac pq,
-\qquad p,q\in\mathbb Z_{>0},
-\qquad\gcd(p,q)=1.
+f:\mathbb{N}\rightarrow A.
 \]
 
-Với mẫu dương, biểu diễn tối giản của cùng một số hữu tỉ là duy nhất.
+Điều này có nghĩa là ta có thể ghép mỗi số tự nhiên với đúng một phần tử của \(A\), và mỗi phần tử của \(A\) được ghép với đúng một số tự nhiên.
 
-Ta duyệt các cặp \((p,q)\) theo tổng \(p+q=2,3,4,\ldots\), và chỉ giữ cặp có \(\gcd(p,q)=1\):
-
-```text
-với s = 2, 3, 4, ...:
-    với p = 1, 2, ..., s - 1:
-        q = s - p
-        nếu gcd(p, q) = 1:
-            xuất p/q
-```
-
-Những phần tử đầu là:
+Tương đương, ta có thể viết các phần tử của \(A\) thành một dãy:
 
 \[
-1,\frac12,2,\frac13,3,\frac14,
-\frac23,\frac32,4,\frac15,5,\ldots
+a_0,a_1,a_2,\ldots
 \]
 
-Ví dụ, ở tổng 4, cặp \((2,2)\) bị bỏ vì phân số chưa tối giản; số 1 đã được xuất từ \((1,1)\).
+sao cho:
 
-### Không bỏ sót
+- Mỗi \(a_n\) thuộc \(A\).
+- Mọi phần tử của \(A\) xuất hiện trong dãy.
+- Không có phần tử nào xuất hiện lặp lại nếu dãy được xây dựng theo dạng song ánh.
 
-Với bất kỳ số hữu tỉ dương, lấy biểu diễn tối giản \(p/q\). Cặp này thuộc đường chéo hữu hạn \(p+q\), nên được xét và được giữ.
+Ví dụ, \(\mathbb{N}\) là vô hạn đếm được vì ánh xạ đồng nhất \(f(n)=n\) là song ánh từ \(\mathbb{N}\) đến chính nó.
 
-### Không lặp
+### 1.4. Thuật ngữ “đếm được” có thể bao gồm tập hữu hạn
 
-Hai cặp khác nhau có tử và mẫu dương, tối giản không biểu diễn cùng một số hữu tỉ. Vì vậy mỗi giá trị chỉ được xuất một lần.
+Trong nhiều tài liệu, **đếm được** (countable) được dùng theo nghĩa rộng: tập hữu hạn hoặc vô hạn đếm được. Theo cách dùng này:
 
-### Có vô hạn đầu ra
+- Tập hữu hạn là đếm được.
+- Tập vô hạn đếm được là đếm được nhưng không hữu hạn.
+- Tập không đếm được (uncountable) là tập không hữu hạn và không thể ghép song ánh với \(\mathbb{N}\).
 
-Các cặp \((1,q)\), với \(q\ge1\), đều tối giản và cho các giá trị khác nhau. Do đó việc lọc không làm danh sách trở thành hữu hạn. Mỗi vị trí đầu ra đều có thể được tìm sau hữu hạn cặp được xét.
+Trong bài học, cụm “vô hạn đếm được” luôn chỉ trường hợp vô hạn có thể liệt kê bằng các chỉ số tự nhiên.
 
-Vậy tập số hữu tỉ dương là vô hạn đếm được.
+## 2. Phép liệt kê và song ánh
 
-## 9. Liệt kê toàn bộ Q
+### 2.1. Liệt kê không bỏ sót
 
-Gọi danh sách hữu tỉ dương vừa xây dựng là:
+Một phép liệt kê của tập \(A\) là cách tạo ra một dãy các phần tử sao cho mọi phần tử của \(A\) đều xuất hiện ở một vị trí hữu hạn nào đó.
+
+Nếu dãy không lặp phần tử:
 
 \[
-r_1,r_2,r_3,\ldots.
+A=\{a_0,a_1,a_2,\ldots\},
 \]
 
-Xen kẽ số đối và thêm số 0:
+thì nó xác định một song ánh giữa \(\mathbb{N}\) và \(A\).
+
+Nếu dãy cho phép lặp, ta có thể mô tả bằng một toàn ánh:
 
 \[
-0,r_1,-r_1,r_2,-r_2,r_3,-r_3,\ldots.
+g:\mathbb{N}\rightarrow A.
 \]
 
-Những phần tử đầu là:
+Với một tập vô hạn, nếu mỗi phần tử xuất hiện ít nhất một lần trong dãy thì ta có thể bỏ những lần xuất hiện lặp để thu được một phép liệt kê không lặp. Vì vậy, với tập vô hạn, hai cách mô tả “có một toàn ánh từ \(\mathbb{N}\)” và “có một song ánh với \(\mathbb{N}\)” dẫn đến cùng khái niệm vô hạn đếm được.
+
+### 2.2. Vì sao phải xuất hiện ở một vị trí hữu hạn?
+
+Một phép liệt kê phải cho biết mỗi phần tử nằm ở một chỉ số \(n\in\mathbb{N}\) cụ thể. Không thể nói một phần tử chỉ xuất hiện “sau vô hạn bước”, vì không có chỉ số tự nhiên nào biểu diễn vị trí đó.
+
+Ví dụ, dãy:
 
 \[
-0,1,-1,\frac12,-\frac12,2,-2,
-\frac13,-\frac13,3,-3,\ldots.
+0,2,4,6,8,\ldots
 \]
 
-Số 0 xuất hiện một lần. Mọi số hữu tỉ khác 0 có một dấu và một độ lớn hữu tỉ dương, nên xuất hiện đúng một lần trong danh sách.
+liệt kê tất cả số tự nhiên chẵn không âm. Mỗi số chẵn \(2k\) xuất hiện ở vị trí \(k\), là một chỉ số hữu hạn.
 
-Do đó:
+### 2.3. Tập vô hạn đếm được có thể có phần tử lớn tùy ý
+
+Một tập vô hạn đếm được không nhất thiết có một thứ tự tự nhiên đi kèm hoặc có một quy luật số học đơn giản. Nếu tập có một quan hệ thứ tự được xác định, nó cũng không nhất thiết có phần tử nhỏ nhất theo quan hệ đó. Điều quan trọng đối với tính đếm được là tồn tại cách ghép các phần tử của tập với các chỉ số tự nhiên.
+
+Ví dụ, tập:
 
 \[
-|\mathbb Q|=\aleph_0.
+S=\{2^n\mid n\in\mathbb{N}\}
+=\{1,2,4,8,16,\ldots\}
 \]
 
-### Dày đặc không đồng nghĩa không đếm được
+là vô hạn đếm được qua ánh xạ \(f(n)=2^n\). Các phần tử tăng rất nhanh, nhưng mỗi phần tử vẫn có một chỉ số tự nhiên xác định.
 
-Giữa hai số hữu tỉ phân biệt \(a<b\), số \((a+b)/2\) là một số hữu tỉ khác nằm giữa. Vì vậy không có hai số hữu tỉ kề nhau theo thứ tự lớn–bé.
+## 3. Liệt kê các số nguyên
 
-Điều này không cản phép liệt kê, vì danh sách không cần đi theo thứ tự tăng. Mật độ giữa các giá trị và lực lượng của cả tập là hai khái niệm khác nhau.
-
-## 10. Liệt kê mọi chuỗi bit hữu hạn
-
-Cho bảng chữ cái \(\Sigma=\{0,1\}\). Tập \(\Sigma^*\) gồm mọi chuỗi hữu hạn, bao gồm chuỗi rỗng \(\varepsilon\).
-
-Liệt kê theo độ dài tăng dần, rồi theo thứ tự từ điển trong mỗi độ dài:
+Tập số nguyên:
 
 \[
-\varepsilon,
-0,1,
-00,01,10,11,
-000,001,010,011,100,101,110,111,\ldots
+\mathbb{Z}=\{\ldots,-3,-2,-1,0,1,2,3,\ldots\}
 \]
 
-Mỗi độ dài \(\ell\) có đúng \(2^\ell\) chuỗi, là một số hữu hạn. Mọi chuỗi có một độ dài hữu hạn, nên xuất hiện sau hữu hạn khối.
-
-Nếu \(w\) có độ dài \(\ell\) và giá trị nhị phân \(v\in\{0,\ldots,2^\ell-1\}\), chỉ số của nó là:
+không thể liệt kê theo thứ tự tăng dần bắt đầu từ một phần tử nhỏ nhất, vì không có số nguyên nhỏ nhất. Tuy vậy, ta có thể xen kẽ số không âm và số âm:
 
 \[
-\boxed{index(w)=2^\ell-1+v.}
+0,1,-1,2,-2,3,-3,\ldots
 \]
 
-Với chuỗi rỗng, quy ước giá trị \(v=0\), nên chỉ số là 0.
-
-Ví dụ, chuỗi `101` có \(\ell=3\), \(v=5\), nên chỉ số là \(7+5=12\).
-
-Độ dài phải được giữ trong mô hình: chuỗi `0` và `00` là hai phần tử khác nhau dù cùng có giá trị số bằng 0.
-
-Cách liệt kê này mở rộng cho một bảng chữ cái hữu hạn không rỗng bằng cách xếp theo độ dài rồi theo thứ tự các ký tự đã chọn. Tập các chuỗi hợp lệ theo một quy tắc cú pháp là tập con của tập chuỗi hữu hạn, nên có nhiều nhất đếm được.
-
-Các chuỗi có độ dài vô hạn là đối tượng khác. Cách xếp theo từng độ dài hữu hạn ở đây không liệt kê chúng.
-
-## 11. Một tập con vô hạn của N cũng đếm được
-
-Cho \(S\subseteq\mathbb N\) vô hạn. Có thể định nghĩa:
+Định nghĩa ánh xạ \(f:\mathbb{N}\rightarrow\mathbb{Z}\):
 
 \[
-s_0=\min S,
+f(n)=
+\begin{cases}
+0,&n=0,\\
+\frac{n+1}{2},&n\text{ lẻ},\\
+-\frac{n}{2},&n>0\text{ chẵn}.
+\end{cases}
 \]
 
-và:
+Một vài giá trị đầu:
+
+| \(n\) | \(f(n)\) |
+|---:|---:|
+| 0 | 0 |
+| 1 | 1 |
+| 2 | -1 |
+| 3 | 2 |
+| 4 | -2 |
+| 5 | 3 |
+| 6 | -3 |
+
+Mỗi số nguyên không âm \(k\) xuất hiện tại chỉ số \(2k-1\) nếu \(k>0\), còn 0 ở chỉ số 0. Mỗi số nguyên âm \(-k\), với \(k>0\), xuất hiện tại chỉ số \(2k\). Do đó mọi số nguyên đều xuất hiện đúng một lần.
+
+Ta đã xây dựng một song ánh từ \(\mathbb{N}\) đến \(\mathbb{Z}\), nên:
 
 \[
-s_{k+1}=\min\bigl(S\setminus\{s_0,\ldots,s_k\}\bigr).
+|\mathbb{Z}|=|\mathbb{N}|.
 \]
 
-Sau khi bỏ hữu hạn phần tử khỏi một tập vô hạn, vẫn còn phần tử. Nguyên lý thứ tự tốt bảo đảm mỗi bước có minimum.
+Đẳng thức này nói hai tập có cùng lực lượng, dù \(\mathbb{N}\) là tập con thực sự của \(\mathbb{Z}\). Với tập vô hạn, một tập con thực sự vẫn có thể có cùng lực lượng với tập ban đầu.
 
-Danh sách tăng nghiêm ngặt, nên không lặp. Nó cũng không bỏ sót một \(s\in S\): nếu \(s\) chưa được chọn, mỗi lần chọn minimum còn lại phải cho giá trị không lớn hơn \(s\). Không thể tạo vô hạn giá trị khác nhau chỉ trong tập hữu hạn \(\{0,1,\ldots,s\}\). Vì vậy \(s\) phải xuất hiện.
+## 4. Liệt kê các cặp số tự nhiên
 
-Đây là một phép liệt kê về mặt toán học. Muốn thực hiện quy tắc bằng chương trình, phải có cách thích hợp để tìm hoặc kiểm tra các ứng viên thuộc \(S\); định nghĩa bằng minimum không tự cung cấp mọi chi tiết tính toán.
+### 4.1. Vì sao không thể liệt kê theo từng hàng mãi mãi?
 
-Kết quả này cũng giúp hiểu việc bỏ lặp khỏi một danh sách có lặp: các chỉ số xuất hiện đầu tiên tạo một tập con của \(\mathbb N\), và có thể được sắp tăng dần.
+Xét tích Descartes:
 
-## 12. Ghép các danh sách bằng cách duyệt đường chéo
+\[
+\mathbb{N}\times\mathbb{N}
+=\{(a,b)\mid a,b\in\mathbb{N}\}.
+\]
 
-Giả sử đã có cách liệt kê cho từng tập \(A_0,A_1,A_2,\ldots\), mỗi tập có hữu hạn hoặc vô hạn đếm được phần tử.
+Có thể hình dung các cặp số như một bảng vô hạn:
 
-Xếp danh sách của \(A_i\) thành hàng thứ \(i\). Duyệt các vị trí \((i,j)\) theo đường chéo, bỏ vị trí không có phần tử nếu hàng hữu hạn, rồi giữ lần xuất hiện đầu tiên của mỗi giá trị.
+| \(a\backslash b\) | 0 | 1 | 2 | 3 | ... |
+|---|---|---|---|---|---|
+| 0 | (0,0) | (0,1) | (0,2) | (0,3) | ... |
+| 1 | (1,0) | (1,1) | (1,2) | (1,3) | ... |
+| 2 | (2,0) | (2,1) | (2,2) | (2,3) | ... |
+| 3 | (3,0) | (3,1) | (3,2) | (3,3) | ... |
+| ... | ... | ... | ... | ... | ... |
 
-Mỗi phần tử của hợp nằm ở một hàng và một vị trí hữu hạn nào đó, nên được gặp. Do đó hợp có nhiều nhất đếm được phần tử.
+Nếu liệt kê hết hàng 0 trước, ta sẽ không bao giờ chuyển sang hàng 1 vì hàng 0 có vô hạn phần tử. Cách khắc phục là đi theo các đường chéo có tổng tọa độ cố định.
 
-Nếu hợp là vô hạn, phép bỏ lặp cho một danh sách vô hạn không lặp, nên hợp vô hạn đếm được. Nếu hợp hữu hạn, không được kết luận nó vô hạn chỉ vì có vô hạn hàng.
+### 4.2. Liệt kê theo đường chéo
 
-Ví dụ, nếu \(A_i=\{0\}\) với mọi \(i\), hợp chỉ có một phần tử. Còn tập chuỗi hữu hạn là hợp theo độ dài của các tập chuỗi độ dài cố định; các khối độ dài tạo cách liệt kê đã trình bày.
+Ta lần lượt liệt kê các cặp có tổng tọa độ:
 
-Khi diễn giải cách duyệt như thuật toán, cần bảo đảm có thể truy cập vị trí của từng hàng và nhận diện phần tử trùng. Phần lập luận về bao phủ và phần điều kiện thực thi cần được giữ rõ ràng.
+\[
+a+b=0,\;1,\;2,\;3,\ldots
+\]
 
-## 13. Nguyên tắc công bằng khi tìm kiếm
+Dãy bắt đầu:
 
-Duyệt đường chéo minh họa một nguyên tắc: mỗi nhóm ứng viên phải được xử lý sau một số bước hữu hạn, thay vì để một nhóm vô hạn chiếm toàn bộ quá trình.
+\[
+(0,0),
+(0,1),(1,0),
+(0,2),(1,1),(2,0),
+\]
 
-Nếu tìm trên cặp \((m,n)\), việc tăng dần tổng \(m+n\) bảo đảm một cặp đích cụ thể sẽ được xét. Đây là một bảo đảm về lịch duyệt, chưa tự bảo đảm toàn bộ công việc tìm kiếm kết thúc nếu không có đích.
+\[
+(0,3),(1,2),(2,1),(3,0),\ldots
+\]
 
-Mỗi thao tác kiểm tra ứng viên cũng phải kết thúc. Một lịch duyệt tốt vẫn có thể bị chặn nếu dừng mãi ở phép kiểm tra đầu tiên chưa hoàn thành.
+Với mỗi cặp \((a,b)\), tổng \(a+b\) là một số tự nhiên hữu hạn. Vì vậy, cặp đó nằm trên một đường chéo hữu hạn và sẽ được liệt kê sau hữu hạn bước.
 
-Vì vậy, khi chuyển phép liệt kê thành chương trình tìm kiếm, cần kiểm tra cả cách phân phối lượt xét lẫn hành vi của công việc thực hiện ở từng lượt.
+Mỗi cặp xuất hiện đúng một lần vì tổng \(a+b\) xác định duy nhất đường chéo, còn vị trí trên đường chéo xác định \(a\) và \(b\). Do đó \(\mathbb{N}\times\mathbb{N}\) vô hạn đếm được.
 
-## 14. Những lỗi thường gặp
+### 4.3. Công thức ghép cặp
 
-### Chỉ viết một đoạn đầu mà không chứng minh bao phủ
+Có thể xây dựng song ánh từ \(\mathbb{N}\times\mathbb{N}\) đến \(\mathbb{N}\) bằng cách đánh chỉ số các đường chéo.
 
-Một danh sách có vẻ đều đặn vẫn có thể bỏ một lớp phần tử. Hãy lấy phần tử tùy ý và chỉ ra vì sao nó có vị trí hữu hạn.
+Đặt \(s=a+b\). Trước đường chéo thứ \(s\) có:
 
-### Duyệt hết một nhóm vô hạn rồi mới sang nhóm sau
+\[
+0+1+\cdots+s-1=\frac{s(s+1)}{2}
+\]
 
-Không có thời điểm hữu hạn để hoàn thành nhóm đầu. Với bảng vô hạn, cần xen kẽ hoặc duyệt đường chéo.
+cặp. Trong đường chéo \(s\), nếu đi theo thứ tự \((0,s),(1,s-1),\ldots,(s,0)\), vị trí của \((a,b)\) là \(a\). Vì vậy chỉ số của cặp là:
 
-### Đồng nhất đếm được với sắp tăng dần
+\[
+\pi(a,b)=\frac{(a+b)(a+b+1)}{2}+a.
+\]
 
-\(\mathbb Z\) và \(\mathbb Q\) có phép liệt kê nhưng không được liệt kê bằng cách lấy một số nhỏ nhất rồi liên tiếp đi đến số kế tiếp theo thứ tự thông thường.
+Đây là một hàm ghép cặp (pairing function). Mỗi cặp số tự nhiên có một chỉ số tự nhiên duy nhất.
 
-### Bỏ qua các giá trị lặp
+## 5. Liệt kê các số hữu tỉ
 
-Danh sách mọi phân số có thể lặp cùng một số hữu tỉ nhiều lần. Nếu tuyên bố song ánh, cần một quy tắc tránh lặp hoặc lọc lặp có căn cứ.
+### 5.1. Số hữu tỉ là thương của hai số nguyên
 
-### Kết luận vô hạn từ hợp của vô hạn tập
+Tập số hữu tỉ:
 
-Các tập có thể cùng chứa đúng một phần tử. Cần chứng minh hợp thực sự vô hạn nếu muốn dùng thuật ngữ “vô hạn đếm được”.
+\[
+\mathbb{Q}=
+\left\{\frac{p}{q}\mid p\in\mathbb{Z},\;q\in\mathbb{Z},\;q\ne0\right\}.
+\]
 
-### Chuyển kết luận từ chuỗi hữu hạn sang chuỗi vô hạn
+Mỗi số hữu tỉ có thể được biểu diễn bằng một phân số. Tuy nhiên, một số có nhiều cách biểu diễn:
 
-Một chuỗi hữu hạn có một độ dài tự nhiên để xếp vào một khối hữu hạn. Dãy vô hạn ký tự không có độ dài hữu hạn đó, nên chưa thuộc cách liệt kê này.
+\[
+\frac12=\frac24=\frac36=\cdots.
+\]
 
-## 15. Bài tập có lời giải
+Nếu liệt kê mọi cặp tử số và mẫu số mà không xử lý trùng lặp, cùng một số hữu tỉ sẽ xuất hiện nhiều lần.
 
-### Bài 1: Chỉ số trong phép liệt kê số nguyên
+### 5.2. Dùng phân số tối giản
 
-Trong danh sách \(0,1,-1,2,-2,\ldots\), số \(-5\) ở chỉ số nào nếu bắt đầu từ 0?
+Với số hữu tỉ dương, ta có thể chọn biểu diễn tối giản:
 
-**Lời giải:** Với số không dương \(z\), chỉ số là \(-2z\). Do đó \(-5\) ở chỉ số 10. Kiểm tra \(e(10)=-10/2=-5\).
+\[
+\frac{p}{q},\qquad p,q\in\mathbb{N}^{+},\quad
+\gcd(p,q)=1.
+\]
 
-### Bài 2: Chỉ số của một cặp
+Điều kiện \(\gcd(p,q)=1\) bảo đảm tử số và mẫu số không có ước chung lớn hơn 1. Mỗi số hữu tỉ dương có đúng một biểu diễn tối giản với mẫu số dương.
 
-Dùng \(\pi(m,n)=(m+n)(m+n+1)/2+m\), tìm chỉ số của \((2,3)\).
+Ta liệt kê các cặp \((p,q)\) theo đường chéo \(p+q=s\), chỉ giữ các cặp nguyên tố cùng nhau:
 
-**Lời giải:** Tổng bằng 5, trước đường chéo đó có 15 cặp. Vị trí trong đường là 2, nên chỉ số bằng 17.
+\[
+\begin{aligned}
+s=2 &: \quad \frac11,\\
+s=3 &: \quad \frac12,\frac21,\\
+s=4 &: \quad \frac13,\frac31,\\
+s=5 &: \quad \frac14,\frac23,\frac32,\frac41,\\
+s=6 &: \quad \frac15,\frac51,\\
+&\quad\ldots
+\end{aligned}
+\]
 
-### Bài 3: Phân số lặp
+Các phân số \(2/2\), \(2/4\), \(3/3\) không xuất hiện vì chúng không tối giản.
 
-Vì sao cặp \((2,4)\) bị bỏ trong phép liệt kê hữu tỉ dương theo phân số tối giản?
+Mọi cặp số nguyên dương \((p,q)\) có tổng hữu hạn, nên nó thuộc một đường chéo hữu hạn. Nếu \(\gcd(p,q)=1\), phân số tương ứng sẽ được liệt kê. Vì mọi số hữu tỉ dương có biểu diễn tối giản, phép liệt kê này không bỏ sót số nào và cũng không lặp số.
 
-**Lời giải:** \(\gcd(2,4)=2\), nên phân số chưa tối giản. Giá trị \(2/4=1/2\) đã có đại diện tối giản \((1,2)\), được xuất ở đường chéo tổng 3.
+### 5.3. Liệt kê tất cả số hữu tỉ
 
-### Bài 4: Chuỗi bit
+Sau khi liệt kê số hữu tỉ dương, ta có thể thêm 0 và xen kẽ mỗi số dương với số đối của nó:
 
-Tìm chỉ số của `101` trong thứ tự độ dài rồi từ điển đã dùng.
+\[
+0,\;1,\;-1,\;\frac12,\;-\frac12,\;2,\;-2,\;
+\frac13,\;-\frac13,\ldots
+\]
 
-**Lời giải:** Có \(1+2+4=7\) chuỗi ngắn hơn độ dài 3. Giá trị nhị phân `101` là 5, nên chỉ số là 12.
+Thứ tự cụ thể có thể khác; điều quan trọng là mọi số hữu tỉ dương xuất hiện, mọi số đối của chúng xuất hiện, và 0 xuất hiện đúng một lần.
 
-### Bài 5: Hợp có vô hạn phần tử không?
+Do đó tồn tại một phép liệt kê không lặp của \(\mathbb{Q}\), suy ra:
 
-Cho \(A_i=\{0\}\) với mọi \(i\in\mathbb N\). Hợp có vô hạn đếm được không?
+\[
+|\mathbb{Q}|=|\mathbb{N}|.
+\]
 
-**Lời giải:** Không. Hợp bằng \(\{0\}\), là tập hữu hạn. Nó có nhiều nhất đếm được phần tử nhưng không phải vô hạn đếm được.
+Vậy tập số hữu tỉ là vô hạn đếm được, dù giữa hai số hữu tỉ khác nhau luôn có một số hữu tỉ khác.
 
-### Bài 6: Phép liệt kê sai miền đích
+### 5.4. Mật độ không đồng nghĩa với không đếm được
 
-Quy tắc \(e(n)=2n\) có chứng minh \(\mathbb N\) được liệt kê không lặp và không bỏ sót không?
+Tính chất “giữa hai số khác nhau luôn có một số khác” là tính **trù mật** của thứ tự trên \(\mathbb{Q}\). Nó không làm tập số hữu tỉ trở thành không đếm được.
 
-**Lời giải:** Nó không lặp nhưng bỏ mọi số lẻ, nên không toàn ánh đến \(\mathbb N\). Quy tắc là một phép liệt kê đúng của tập số chẵn không âm, không phải của toàn bộ \(\mathbb N\).
+Đếm được nói về khả năng ghép các phần tử với chỉ số tự nhiên, còn trù mật nói về vị trí tương đối giữa các phần tử theo thứ tự. Đây là hai thuộc tính khác nhau.
 
-## 16. Cách kiểm tra một phép liệt kê vô hạn
+## 6. Những quy tắc xây dựng tập đếm được
 
-Hãy xác định tập đích, chỉ số bắt đầu và quy tắc tạo phần tử. Sau đó tách hai việc: chứng minh mỗi phần tử đích xuất hiện sau hữu hạn bước và chứng minh không có hai vị trí cho cùng một phần tử, hoặc nêu rõ bước lọc lặp.
+Các kết quả sau rất hữu ích khi chứng minh một tập mới là đếm được.
 
-Các kỹ thuật xen kẽ, duyệt theo tổng và chia thành các khối hữu hạn biến những tập có vẻ lớn thành một danh sách có cấu trúc. Điều cần giữ xuyên suốt là mọi phần tử cụ thể đều có cơ hội xuất hiện ở một vị trí hữu hạn, dù toàn bộ danh sách không có điểm kết thúc.
+### 6.1. Tập con của một tập đếm được
+
+Mọi tập con của một tập đếm được cũng đếm được hoặc hữu hạn.
+
+Nếu \(A\) có phép liệt kê \(a_0,a_1,\ldots\), ta duyệt dãy này và chỉ giữ lại những phần tử thuộc tập con \(B\subseteq A\). Nếu \(B\) vô hạn, quá trình lọc tạo ra một phép liệt kê của \(B\). Nếu \(B\) hữu hạn, ta thu được một danh sách hữu hạn.
+
+Ví dụ, tập số chính phương:
+
+\[
+S=\{0,1,4,9,16,\ldots\}
+\]
+
+là tập con của \(\mathbb{N}\), nên đếm được. Có thể liệt kê trực tiếp bằng \(n\mapsto n^2\).
+
+### 6.2. Hợp của hữu hạn tập đếm được
+
+Nếu \(A_1,\ldots,A_k\) đều đếm được, thì hợp:
+
+\[
+A_1\cup A_2\cup\cdots\cup A_k
+\]
+
+cũng đếm được. Ta lần lượt liệt kê từng tập; nếu có phần tử lặp giữa các tập, có thể bỏ lần xuất hiện sau.
+
+Ví dụ:
+
+\[
+\mathbb{Z}=\mathbb{N}\cup(-\mathbb{N}^{+})
+\]
+
+là hợp của hai tập đếm được.
+
+### 6.3. Hợp đếm được của các tập đếm được
+
+Một kết quả mạnh hơn: nếu mỗi tập \(A_i\) đếm được, với \(i\in\mathbb{N}\), thì:
+
+\[
+\bigcup_{i\in\mathbb{N}}A_i
+\]
+
+cũng đếm được.
+
+Giả sử mỗi tập \(A_i\) có một phép liệt kê \(a_{i,0},a_{i,1},\ldots\). Ta có thể sắp các cặp chỉ số \((i,j)\) theo đường chéo như phần tích \(\mathbb{N}\times\mathbb{N}\), rồi xuất phần tử \(a_{i,j}\). Vì mọi cặp chỉ số xuất hiện ở một vị trí hữu hạn, mọi phần tử thuộc hợp đều được gặp. Nếu phần tử lặp, bỏ các lần lặp sau.
+
+Đây là lý do hợp đếm được của các tập đếm được vẫn đếm được. Kết quả này thường được dùng khi chia một tập thành các nhóm theo độ dài, kích thước hoặc một chỉ số tự nhiên.
+
+### 6.4. Tích Descartes của hai tập đếm được
+
+Nếu \(A\) và \(B\) đếm được, thì \(A\times B\) đếm được. Thật vậy, có thể mã hóa mỗi phần tử của \(A\) và \(B\) bằng một chỉ số tự nhiên, rồi dùng hàm ghép cặp để mã hóa cặp chỉ số thành một số tự nhiên.
+
+Lặp lại lập luận này, tích hữu hạn:
+
+\[
+A_1\times A_2\times\cdots\times A_k
+\]
+
+của các tập đếm được cũng đếm được.
+
+### 6.5. Tập chuỗi hữu hạn trên bảng chữ cái hữu hạn
+
+Cho bảng chữ cái hữu hạn \(\Sigma\). Gọi \(\Sigma^n\) là tập các chuỗi có độ dài \(n\), và \(\Sigma^*\) là tập mọi chuỗi hữu hạn, kể cả chuỗi rỗng:
+
+\[
+\Sigma^*=\bigcup_{n=0}^{\infty}\Sigma^n.
+\]
+
+Với mỗi \(n\), tập \(\Sigma^n\) là hữu hạn vì bảng chữ cái hữu hạn. \(\Sigma^*\) là hợp đếm được của các tập hữu hạn, nên đếm được.
+
+Đây là nền tảng toán học cho việc liệt kê chuỗi, tên biến, biểu thức cú pháp và đầu vào hữu hạn của một chương trình.
+
+## 7. Tập không đếm được: đối chiếu với số thực
+
+### 7.1. Tập số thực không thể liệt kê
+
+Tập số thực \(\mathbb{R}\) không đếm được. Một kết quả quan trọng hơn là khoảng \((0,1)\) cũng không đếm được.
+
+Ý tưởng chứng minh Cantor là giả sử có một danh sách chứa tất cả số thực trong khoảng, rồi xây dựng một số thực mới khác mọi phần tử trong danh sách ở ít nhất một chữ số.
+
+Để tránh sự nhập nhằng của biểu diễn thập phân như \(0.5000\ldots=0.4999\ldots\), có thể chứng minh trước rằng tập tất cả dãy nhị phân vô hạn không đếm được.
+
+### 7.2. Lập luận đường chéo Cantor cho dãy nhị phân
+
+Giả sử mọi dãy vô hạn gồm các chữ số 0 và 1 có thể được liệt kê:
+
+\[
+\begin{aligned}
+s_0&=(s_{00},s_{01},s_{02},\ldots),\\
+s_1&=(s_{10},s_{11},s_{12},\ldots),\\
+s_2&=(s_{20},s_{21},s_{22},\ldots),\\
+&\vdots
+\end{aligned}
+\]
+
+Ta xây dựng dãy \(t=(t_0,t_1,t_2,\ldots)\) bằng cách đổi chữ số trên đường chéo:
+
+\[
+t_n=1-s_{nn}.
+\]
+
+Vì \(t_n\ne s_{nn}\), dãy \(t\) khác \(s_n\) ít nhất ở vị trí thứ \(n\). Điều này đúng với mọi \(n\), nên \(t\) không trùng bất kỳ dãy nào trong danh sách.
+
+Ta đã xây dựng một dãy nhị phân vô hạn bị bỏ sót, trái với giả sử danh sách chứa tất cả các dãy. Vì vậy tập các dãy nhị phân vô hạn không đếm được.
+
+### 7.3. Liên hệ dãy nhị phân với một tập con của số thực
+
+Mỗi dãy nhị phân \((b_1,b_2,\ldots)\) xác định một số thực:
+
+\[
+x=\sum_{n=1}^{\infty}\frac{2b_n}{3^n},
+\qquad b_n\in\{0,1\}.
+\]
+
+Đây là biểu diễn trong hệ tam phân chỉ dùng các chữ số 0 và 2. Hai dãy nhị phân khác nhau cho hai số thực khác nhau: tại vị trí đầu tiên khác nhau, chênh lệch ở chữ số đó lớn hơn tổng tối đa của tất cả phần đuôi có thể bù lại.
+
+Do đó có một đơn ánh từ tập dãy nhị phân vô hạn vào đoạn \([0,1]\). Vì tập dãy nhị phân không đếm được, đoạn \([0,1]\), và do đó \(\mathbb{R}\), cũng không đếm được.
+
+Kết quả này cho thấy có nhiều hơn một kích thước vô hạn: \(\mathbb{N}\) và \(\mathbb{Q}\) đếm được, còn \(\mathbb{R}\) không đếm được.
+
+## 8. Phép liệt kê toán học và thuật toán sinh phần tử
+
+### 8.1. Phép liệt kê có tính toán được
+
+Trong toán học, nói một tập đếm được chỉ khẳng định tồn tại một song ánh với \(\mathbb{N}\), hoặc một dãy bao phủ tập đó. Điều này tự nó không bảo đảm ta có một chương trình hữu hạn, hiệu quả để tính phần tử thứ \(n\).
+
+Một **phép liệt kê hiệu quả** cần có một thủ tục tính được phần tử tiếp theo sau hữu hạn bước. Trong khoa học máy tính, đây là khác biệt quan trọng giữa:
+
+- Tồn tại một cách đánh số về mặt toán học.
+- Có thuật toán cụ thể để sinh phần tử theo chỉ số.
+- Có thuật toán hiệu quả với thời gian và bộ nhớ chấp nhận được.
+
+Ba điều kiện này không đồng nghĩa.
+
+### 8.2. Sinh số nguyên theo thứ tự xen kẽ
+
+Một bộ sinh số nguyên đơn giản:
+
+    def integers():
+        yield 0
+        n = 1
+        while True:
+            yield n
+            yield -n
+            n += 1
+
+Dãy được sinh là:
+
+    0, 1, -1, 2, -2, 3, -3, ...
+
+Mỗi số nguyên xuất hiện đúng một lần. Bộ sinh là vô hạn, nhưng tại mỗi thời điểm chỉ cần lưu một biến đếm và giá trị hiện tại.
+
+### 8.3. Sinh số hữu tỉ dương bằng phân số tối giản
+
+Có thể sinh số hữu tỉ dương theo tổng tử số và mẫu số. Dùng Fraction để chuẩn hóa phân số và gcd để giữ các cặp nguyên tố cùng nhau:
+
+    from fractions import Fraction
+    from math import gcd
+
+    def positive_rationals():
+        total = 2
+        while True:
+            for numerator in range(1, total):
+                denominator = total - numerator
+                if gcd(numerator, denominator) == 1:
+                    yield Fraction(numerator, denominator)
+            total += 1
+
+Mỗi phân số dương tối giản \(p/q\) xuất hiện khi total = p + q. Vì mỗi số hữu tỉ dương có đúng một dạng tối giản với mẫu dương, bộ sinh không bỏ sót và không lặp giá trị.
+
+Để sinh toàn bộ số hữu tỉ, có thể xuất 0 trước rồi xen kẽ mỗi số dương với số đối:
+
+    def rationals():
+        yield Fraction(0, 1)
+        for value in positive_rationals():
+            yield value
+            yield -value
+
+Đây là bộ sinh vô hạn. Không có một lần gọi nào trả về “toàn bộ” \(\mathbb{Q}\); mỗi lần lặp chỉ lấy thêm một phần tử.
+
+### 8.4. Liệt kê theo đường chéo để tránh mắc kẹt
+
+Một nguyên tắc quan trọng trong thiết kế phép liệt kê là không để một nhóm vô hạn chiếm toàn bộ thời gian trước khi chuyển sang nhóm tiếp theo.
+
+Nếu duyệt hết một hàng vô hạn trước khi chuyển hàng, các hàng sau không bao giờ được xét. Duyệt theo đường chéo bảo đảm mỗi cặp chỉ số có tổng hữu hạn được gặp sau hữu hạn bước.
+
+Ý tưởng này xuất hiện trong:
+
+- Sinh mọi cặp tham số.
+- Duyệt các cấu hình có nhiều chiều.
+- Tìm kiếm công bằng (fair search) trong nhiều nhánh sinh vô hạn.
+- Duyệt các cặp chương trình, công thức hoặc trạng thái được mã hóa bằng số tự nhiên.
+
+## 9. Ứng dụng trong khoa học máy tính
+
+### 9.1. Không gian trạng thái đếm được
+
+Nếu trạng thái của một hệ thống được mô tả bằng một số hữu hạn thành phần lấy từ các tập đếm được, tập trạng thái có thể được mã hóa bằng một tập chỉ số tự nhiên.
+
+Ví dụ, trạng thái gồm một cặp số nguyên \((a,b)\) thuộc \(\mathbb{Z}\times\mathbb{Z}\) là đếm được vì \(\mathbb{Z}\) đếm được và tích của hai tập đếm được cũng đếm được.
+
+Việc mã hóa trạng thái bằng chỉ số hữu ích khi xây dựng thuật toán duyệt, lưu trữ, tìm kiếm hoặc chứng minh rằng mọi trạng thái sẽ được xét ở một bước hữu hạn.
+
+### 9.2. Chuỗi hữu hạn và dữ liệu tuần tự
+
+Với bảng chữ cái hữu hạn, tập tất cả chuỗi hữu hạn là đếm được. Điều này bao gồm:
+
+- Tên biến và định danh hữu hạn.
+- Chuỗi lệnh trong một ngôn ngữ lập trình.
+- Thông điệp có độ dài hữu hạn trên một bảng ký tự.
+- Các cấu hình văn bản hoặc giao thức được mã hóa thành chuỗi hữu hạn.
+
+Về mặt lý thuyết, có thể liệt kê mọi chuỗi theo độ dài tăng dần, rồi theo thứ tự từ điển trong từng độ dài. Mỗi chuỗi hữu hạn sẽ xuất hiện sau hữu hạn bước.
+
+### 9.3. Tìm kiếm công bằng trong không gian vô hạn
+
+Một thuật toán tìm kiếm có nhiều nhánh, mỗi nhánh có thể sinh vô hạn ứng viên. Nếu thuật toán đi sâu mãi trong nhánh đầu tiên, nó có thể không bao giờ kiểm tra nghiệm nằm ở nhánh thứ hai.
+
+Duyệt theo tầng hoặc theo đường chéo phân bổ lượt kiểm tra cho các nhánh. Nếu một nghiệm nằm ở một vị trí hữu hạn trong phép liệt kê, chiến lược công bằng sẽ gặp nghiệm đó sau hữu hạn bước, với điều kiện mỗi bước xử lý từng ứng viên kết thúc.
+
+Đây là ý tưởng cơ bản của tìm kiếm theo chiều rộng trên cây có phân nhánh hữu hạn và các chiến lược dovetailing trong tính toán.
+
+### 9.4. Không gian đầu vào hữu hạn của chương trình
+
+Với bảng chữ cái hữu hạn và đầu vào là chuỗi có độ dài hữu hạn, mọi đầu vào có thể được liệt kê. Điều này hỗ trợ:
+
+- Kiểm thử vét cạn cho giới hạn độ dài nhỏ.
+- Tìm phản ví dụ theo thứ tự kích thước.
+- Sinh dữ liệu kiểm thử có hệ thống.
+- Đặc tả không gian đầu vào trong mô hình toán học.
+
+Tuy nhiên, một tập đầu vào đếm được có thể vô hạn. Kiểm tra một tiền tố hữu hạn của phép liệt kê không chứng minh chương trình đúng với mọi đầu vào.
+
+## 10. Những nhầm lẫn thường gặp
+
+- **Nhầm vô hạn với không đếm được:** tập số tự nhiên, số nguyên và số hữu tỉ đều vô hạn đếm được.
+- **Nhầm tập con thực sự với nhỏ hơn về lực lượng:** một tập vô hạn có thể song ánh với tập con thực sự của nó.
+- **Duyệt theo hàng vô hạn:** có thể khiến các hàng sau không bao giờ được xét; cần dùng đường chéo hoặc cách sắp xếp công bằng.
+- **Liệt kê cặp phân số mà không loại trùng:** \(1/2\), \(2/4\) và \(3/6\) là cùng một số hữu tỉ.
+- **Nhầm trù mật với không đếm được:** giữa hai số hữu tỉ luôn có số hữu tỉ khác, nhưng \(\mathbb{Q}\) vẫn đếm được.
+- **Cho rằng mọi phép liệt kê toán học đều tính được:** tồn tại song ánh không tự động cung cấp thuật toán hiệu quả.
+- **Cho rằng một tiền tố hữu hạn bao phủ tập vô hạn:** mọi phần tử phải xuất hiện tại một chỉ số hữu hạn, nhưng không có tiền tố hữu hạn nào chứa toàn bộ tập vô hạn.
+- **Nhầm toàn ánh với song ánh:** một dãy có thể lặp phần tử mà vẫn bao phủ tập; để có song ánh, cần liệt kê không lặp.
+
+## 11. Tự kiểm tra
+
+1. Định nghĩa một tập vô hạn đếm được bằng song ánh.
+2. Vì sao dãy \(0,1,-1,2,-2,\ldots\) chứng minh \(\mathbb{Z}\) đếm được?
+3. Vì sao duyệt từng hàng của \(\mathbb{N}\times\mathbb{N}\) có thể không bao giờ đến hàng thứ hai?
+4. Vai trò của điều kiện \(\gcd(p,q)=1\) khi liệt kê số hữu tỉ dương là gì?
+5. Vì sao \(\mathbb{Q}\) trù mật nhưng vẫn đếm được?
+6. Nêu một lý do tập chuỗi hữu hạn trên bảng chữ cái hữu hạn là đếm được.
+7. Phép liệt kê toán học khác phép liệt kê hiệu quả ở điểm nào?
+8. Ý tưởng đường chéo Cantor dùng để chứng minh điều gì?
+9. Vì sao duyệt theo đường chéo hữu ích khi tìm kiếm trong nhiều nhánh vô hạn?
+
+**Gợi ý trả lời:**
+
+1. Tồn tại song ánh \(f:\mathbb{N}\rightarrow A\).
+2. Mỗi số nguyên không âm và âm đều xuất hiện tại một chỉ số tự nhiên hữu hạn, đúng một lần.
+3. Vì hàng đầu tiên có vô hạn phần tử; nếu chờ duyệt hết hàng đó thì không bao giờ chuyển hàng.
+4. Nó giữ lại biểu diễn tối giản duy nhất của mỗi số hữu tỉ dương, tránh lặp cùng một giá trị.
+5. Trù mật mô tả thứ tự giữa các phần tử; đếm được mô tả khả năng ghép với \(\mathbb{N}\). Hai thuộc tính độc lập.
+6. Tập chuỗi là hợp đếm được của các tập chuỗi có độ dài cố định; mỗi tập ở một độ dài là hữu hạn.
+7. Phép liệt kê toán học chỉ cần tồn tại một cách đánh số; phép liệt kê hiệu quả cần một thủ tục tính được phần tử sau hữu hạn bước.
+8. Nó chứng minh tập tất cả dãy nhị phân vô hạn không thể được liệt kê đầy đủ, từ đó suy ra số thực không đếm được.
+9. Nó bảo đảm mọi cặp chỉ số hữu hạn được gặp sau hữu hạn bước, tránh một nhánh vô hạn chiếm toàn bộ quá trình.
+
+## 12. Kết nối với các chủ đề tiếp theo
+
+Tập vô hạn đếm được cho thấy một tập vô hạn vẫn có thể được đánh số bằng các số tự nhiên. Các phép liệt kê số nguyên, số hữu tỉ và cặp số tự nhiên minh họa những kỹ thuật xây dựng song ánh, còn quy tắc đóng dưới hợp đếm được và tích hữu hạn giúp chứng minh nhiều cấu trúc mới vẫn đếm được.
+
+Đối chiếu với lập luận đường chéo Cantor cho thấy tồn tại những tập lớn hơn về lực lượng, chẳng hạn tập số thực. Trong khoa học máy tính, cách liệt kê và duyệt công bằng hỗ trợ sinh cấu hình, tìm kiếm không gian vô hạn và mô hình hóa chuỗi hữu hạn. Hãy luôn phân biệt khả năng liệt kê về mặt toán học với khả năng tính toán một phần tử cụ thể bằng thuật toán.

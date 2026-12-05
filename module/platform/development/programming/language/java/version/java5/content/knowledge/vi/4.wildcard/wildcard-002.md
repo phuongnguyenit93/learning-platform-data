@@ -1,266 +1,497 @@
-# Wildcard giới hạn trên với ? extends T
+# Wildcard giới hạn trên với `? extends T`
 
-## 1. Khi API cần đọc từ nhiều kiểu danh sách
+## 1. Mục tiêu và bối cảnh
 
-Giả sử một hàm cần đọc các giá trị số để tính tổng theo `double`. Nếu nhận `List<Number>`, hàm không nhận trực tiếp được một biến `List<Integer>` hoặc `List<Double>`, dù `Integer` và `Double` đều là kiểu con của `Number`.
+Trong Java, **upper-bounded wildcard** (`? extends T`) biểu diễn một kiểu chưa biết nhưng được bảo đảm là **`T` hoặc một kiểu con của `T`**. Đây là thành phần của **generics từ Java 5**, tiếp tục được dùng rộng rãi trong API Collections, thư viện chuẩn và mã Java hiện đại.
 
-Nguyên nhân là các kiểu như `List<Integer>` và `List<Number>` có tính bất biến (invariance): quan hệ kế thừa giữa kiểu phần tử không tự tạo quan hệ kiểu con giữa hai lần tham số hóa đó.
+Ví dụ, `List<? extends Number>` có thể tham chiếu đến `List<Integer>`, `List<Double>` hoặc `List<Number>`. Nhờ vậy, một phương thức chỉ cần đọc các số có thể xử lý nhiều loại danh sách mà vẫn giữ kiểm tra kiểu tại thời điểm biên dịch.
 
-Khi API chỉ cần lấy ra giá trị dùng được như `Number`, có thể khai báo:
+Kết thúc bài học, bạn có thể:
 
-```java
-static double total(List<? extends Number> source) {
-    double result = 0.0;
-    for (Number value : source) {
-        result += value.doubleValue();
-    }
-    return result;
-}
-```
+1. Đọc và khai báo đúng cú pháp `? extends T`.
+2. Giải thích **vì sao đọc được dưới kiểu `T` nhưng không tùy ý thêm đối tượng `T`**.
+3. Phân biệt `List<T>`, `List<? extends T>`, `List<?>` và `<T extends Number>`.
+4. Chọn upper-bounded wildcard khi thiết kế API đọc dữ liệu và kết hợp với `? super T` khi sao chép phần tử.
+5. Tránh nhầm wildcard với tính bất biến (immutability), kế thừa của chính `List` hoặc kiểu của đối tượng lúc chạy.
 
-Đây là đoạn phương thức minh họa, cần `import java.util.List;` và một lớp bao ngoài. Chương trình hoàn chỉnh có xử lý phần tử `null` ở mục 6.
+## 2. Cú pháp và ý nghĩa của giới hạn trên
 
-`? extends Number` là **wildcard có giới hạn trên** (upper bounded wildcard). Nó nói rằng kiểu phần tử thực tế của danh sách là một kiểu chưa được nêu tên cụ thể, nhưng kiểu ấy là `Number` hoặc kiểu con của `Number`.
-
-Nhờ vậy, `total` có thể nhận `List<Integer>`, `List<Double>` hoặc `List<Number>`. Mã trong hàm được bảo đảm có thể dùng phần tử đọc ra theo hợp đồng của `Number`.
-
-Wildcard không đổi mọi danh sách thành `List<Number>` và không chuyển đổi các phần tử. Nó tạo một hợp đồng sử dụng cho phép đọc theo giới hạn trên đã biết.
-
-## 2. Cách hiểu kiểu chưa biết
-
-Với một biến:
+Mẫu chung:
 
 ```java
-List<Integer> counts = new ArrayList<>();
-List<? extends Number> view = counts;
+GenericType<? extends UpperBound>
 ```
 
-Có thể hình dung `view` là `List<X>`, trong đó `X` là một kiểu chưa biết chính xác tại nơi dùng biến và có quan hệ `X` là kiểu con của hoặc chính `Number`.
+Trong đó:
 
-Ta biết đủ để dùng một giá trị `X` như `Number`, nhưng không biết đủ để đưa một `Number` bất kỳ trở lại vào vị trí yêu cầu `X`.
-
-Điều này không có nghĩa mọi phần tử phải có cùng lớp cụ thể lúc chạy. Một `List<Number>` chứa cả `Integer` và `Double` cũng phù hợp với `List<? extends Number>`: khi đó kiểu phần tử được khai báo là `Number`, còn các giá trị có thể thuộc những kiểu con khác nhau.
-
-`?` biểu đạt phần thông tin kiểu chưa được nêu rõ trong hợp đồng sử dụng, không có nghĩa danh sách không có kiểu hay chương trình sẽ chọn kiểu tùy ý cho từng thao tác.
-
-Đối chiếu định nghĩa wildcard tại [JLS §4.5.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5.1).
-
-## 3. Đọc được theo T, không thêm tùy ý một T
-
-### 3.1. Đọc theo giới hạn trên
-
-```java
-Number value = view.get(0);
-double converted = value.doubleValue();
-Object broad = view.get(0);
-```
-
-Với `List<? extends Number>`, kết quả đọc có thể được dùng như `Number` hoặc một kiểu cha phù hợp như `Object`. Không thể mặc định gán nó cho `Integer` chỉ vì ta đang nghĩ đến một danh sách đếm.
-
-```java
-// Integer narrow = view.get(0); // Lỗi biên dịch nếu bỏ chú thích
-```
-
-Kiểu tĩnh của `view` cũng có thể tham chiếu tới `List<Double>`. Khi cần giữ hợp đồng kết quả là `Integer`, hãy giữ và sử dụng một biến `List<Integer>` phù hợp hoặc thiết kế tham số kiểu có tên nối nguồn và đầu ra.
-
-### 3.2. Vì sao không thêm Integer hay Double?
-
-Các dòng sau đều không hợp lệ qua biến `view`:
-
-```java
-// view.add(4);
-// view.add(2.5);
-// view.set(0, Integer.valueOf(4));
-```
-
-Nếu danh sách thực tế là `List<Double>`, thêm `Integer` sẽ sai. Nếu danh sách thực tế là `List<Integer>`, thêm `Double` cũng sai. Chỉ biết một giá trị là `Number` không chứng minh nó thuộc đúng kiểu phần tử chưa biết của danh sách.
-
-Đây là cơ chế ngăn làm hỏng hợp đồng của danh sách gốc. Trình biên dịch có thể nói đến `capture of ? extends Number` hoặc `CAP#1` trong chẩn đoán: nó đang đại diện kiểu chưa biết bằng một biến kiểu nội bộ để kiểm tra tính tương thích.
-
-Đừng thêm phép ép kiểu danh sách hoặc che cảnh báo chỉ để vượt qua giới hạn này. Cần chọn đúng hợp đồng cho thao tác muốn thực hiện.
-
-### 3.3. Ngoại lệ kiểu học là null
-
-`null` có thể tương thích với kiểu tham chiếu chưa biết, nên `view.add(null)` hoặc `view.set(index, null)` có thể biên dịch về mặt kiểu. Nhưng thao tác thành công lúc chạy còn tùy danh sách có cho sửa và có chấp nhận `null` hay không.
-
-Ví dụ `ArrayList` có thể nhận `null`; một danh sách không cho sửa có thể từ chối thao tác thay đổi. Quy tắc wildcard và chính sách của đối tượng danh sách là hai vấn đề khác nhau.
-
-Không nên hiểu việc `null` được chấp nhận về kiểu là khuyến nghị đưa `null` vào dữ liệu. Nếu API không cho phần tử `null`, cần kiểm tra hoặc quy tắc dữ liệu riêng.
-
-## 4. Không phải danh sách bất biến
-
-Một hiểu nhầm phổ biến là gọi `List<? extends T>` là “danh sách chỉ đọc” theo nghĩa không thể thay đổi bất cứ thứ gì. Cách nói đó quá rộng.
-
-Wildcard giới hạn trên chặn việc đưa một giá trị ngoài vào vị trí có kiểu phần tử chưa biết, nhưng nhiều thao tác thay đổi không cần một giá trị phần tử mới vẫn có thể hợp lệ:
-
-| Thao tác qua `List<? extends Number>` | Kiểm tra kiểu | Điều kiện lúc chạy |
-| --- | --- | --- |
-| `get(index)` | Hợp lệ, dùng kết quả như `Number` | Chỉ số phải hợp lệ; giá trị có thể là `null` |
-| `add(4)` | Bị từ chối | Không đến bước chạy |
-| `set(index, 4)` | Bị từ chối | Không đến bước chạy |
-| `add(null)` | Hợp lệ về kiểu | Danh sách phải cho thêm và chấp nhận `null` |
-| `remove(index)` | Hợp lệ | Danh sách phải hỗ trợ xóa và chỉ số hợp lệ |
-| `clear()` | Hợp lệ | Danh sách phải hỗ trợ thao tác tương ứng |
-
-Ngoài ra, các thuật toán được thiết kế để giữ an toàn kiểu, chẳng hạn hoán đổi các phần tử đang có thông qua API phù hợp, có thể thay đổi thứ tự mà không thêm một giá trị ngoài không rõ kiểu. Không thể từ dấu `extends` kết luận rằng nội dung và thứ tự sẽ giữ nguyên.
-
-Phép gán `List<? extends Number> view = counts` không sao chép danh sách. Nếu gọi `view.clear()` thành công, danh sách mà `counts` đang tham chiếu cũng bị xóa vì hai biến cùng trỏ tới một đối tượng.
-
-Wildcard cũng không làm những đối tượng phần tử trở nên bất biến. Nếu giới hạn là một kiểu có phương thức thay đổi trạng thái, người đọc phần tử vẫn có thể gọi các phương thức được hợp đồng cho phép.
-
-Hành vi tùy chọn của các thao tác sửa đổi được nêu trong tài liệu [List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html).
-
-## 5. Dùng ? extends T trong API có tham số kiểu
-
-Giới hạn wildcard có thể dùng một kiểu cụ thể như `Number`, hoặc dùng một tham số kiểu đã khai báo như `T`:
-
-```java
-static <T> List<T> editableCopy(List<? extends T> source) {
-    return new ArrayList<>(source);
-}
-```
-
-`<T>` khai báo tham số kiểu có tên của phương thức. `? extends T` cho phép nguồn có kiểu phần tử là `T` hoặc một kiểu con phù hợp, còn kết quả là một danh sách mới có hợp đồng phần tử `T`.
-
-```java
-List<Integer> counts = List.of(1, 2, 3);
-List<Number> copy = editableCopy(counts);
-copy.add(2.5);
-```
-
-Trong ngữ cảnh này có thể chọn `T = Number`; nguồn `List<Integer>` đáp ứng quan hệ giới hạn trên. Bản sao là một `ArrayList` mới theo hợp đồng `List<Number>`, nên có thể thêm một `Double` vào bản sao mà không làm danh sách số nguyên nguồn vi phạm kiểu.
-
-Đây là sao chép danh sách chứa các tham chiếu phần tử, không phải sao chép sâu từng đối tượng phần tử. Những phần tử có trạng thái sửa đổi được vẫn có thể được chia sẻ giữa nguồn và bản sao.
-
-Phân biệt các chữ ký gần giống nhau:
-
-| Chữ ký | Ý nghĩa chính |
+| Thành phần | Ý nghĩa |
 | --- | --- |
-| `void inspect(List<Number> values)` | Yêu cầu đúng một danh sách theo hợp đồng `Number`; không nhận trực tiếp biến `List<Integer>` |
-| `void inspect(List<? extends Number> values)` | Nhận nguồn số với kiểu phần tử tương thích; đọc ra theo `Number` |
-| `<N extends Number> N head(List<N> values)` | Đặt tên `N` để nối kiểu phần tử nguồn với kiểu trả về |
-| `<T> List<T> editableCopy(List<? extends T> values)` | Chấp nhận nguồn phù hợp và tạo danh sách kết quả theo `T` |
+| `?` | Đại diện cho **một kiểu cụ thể nhưng chưa biết**, được trình biên dịch quản lý. |
+| `extends` | Giới hạn kiểu chưa biết là `UpperBound` hoặc kiểu con/kiểu triển khai phù hợp của `UpperBound`. |
+| `UpperBound` | Có thể là **lớp**, **interface** hoặc **tham số kiểu đã được khai báo**. |
+| `GenericType<...>` | Một kiểu generic, chẳng hạn `List`, `Collection`, `Iterable` hoặc `Class`. |
 
-Các dòng bảng minh họa chữ ký. Chọn wildcard khi không cần gọi tên kiểu phần tử chính xác nhưng cần một giới hạn để sử dụng nó. Chọn tham số kiểu có tên khi phải nối quan hệ giữa nhiều vị trí trong API. Hai cách có thể kết hợp như `editableCopy`.
+Ví dụ khai báo:
 
-Trong quy tắc thiết kế thường được gọi là PECS, phần “Producer Extends” gợi ý dùng `extends` cho nguồn cung cấp giá trị. Cần hiểu đây là vai trò trong một thao tác cụ thể, không phải lời hứa rằng đối tượng nguồn bất biến.
+```java
+List<? extends Number> numbers;
+Collection<? extends CharSequence> texts;
+Iterable<? extends Runnable> tasks;
+Class<? extends Number> numericClass;
+```
 
-## 6. Chương trình chạy đầy đủ
+Với `List<? extends Number>`, trình biên dịch hiểu rằng phần tử có kiểu **CAP#1**, tức là một kiểu chưa biết thỏa `CAP#1 extends Number`. Không được tự chọn `CAP#1 = Number`, vì danh sách thực tế có thể là `List<Integer>`.
 
-Lưu thành `UpperWildcardDemo.java`:
+**`extends` ở vị trí wildcard áp dụng được cho cả interface**. Ví dụ `List<? extends CharSequence>` nhận `List<String>`, dù `String` **implements** `CharSequence`. Java không cho viết `? implements CharSequence`.
+
+Nếu giới hạn là tham số kiểu, hãy khai báo nó trong lớp hoặc phương thức trước:
+
+```java
+public static <T> void inspect(List<? extends T> source) {
+    // T do phương thức khai báo; ? extends T là wildcard trong List.
+}
+```
+
+`? extends T` không phải một kiểu có thể đứng một mình thay cho tên kiểu trong khai báo biến thông thường. Nó là **đối số kiểu wildcard** nằm bên trong một kiểu được tham số hóa như `List<? extends T>`.
+
+## 3. Vì sao cần `? extends T`? Tính bất biến của generic
+
+Giả sử có `Integer extends Number`. Nhiều người nghĩ `List<Integer>` cũng phải là `List<Number>`. Nhưng Java generics **invariant** (bất biến theo tham số kiểu):
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
-public class UpperWildcardDemo {
-    static double total(List<? extends Number> source) {
-        double result = 0.0;
-        for (Number value : source) {
-            result += Objects.requireNonNull(value, "element").doubleValue();
-        }
-        return result;
+List<Integer> integers = new ArrayList<Integer>();
+integers.add(10);
+
+// Không biên dịch:
+// List<Number> numbers = integers;
+
+// Hợp lệ:
+List<? extends Number> readableNumbers = integers;
+```
+
+Nếu `List<Integer>` được xem như `List<Number>`, code khác có thể thêm một `Double` vào danh sách vốn chỉ được phép chứa `Integer`:
+
+```java
+// Mã GIẢ ĐỊNH để thấy nguy cơ nếu Java cho phép gán sai:
+// List<Number> invalidView = integers;
+// invalidView.add(Double.valueOf(2.5)); // Phá cam kết List<Integer>.
+```
+
+Java ngăn kiểu gán đó; thay vào đó, `List<? extends Number>` cung cấp **một góc nhìn giới hạn**: cho phép đọc như `Number` nhưng không cho thêm một `Number` bất kỳ. Điều này đôi khi được gọi là **covariance ở vị trí sử dụng** (*use-site variance*) của kiểu generic.
+
+Hình dung quan hệ được phép:
+
+```text
+                    List<? extends Number>
+                       /      |       \
+                      /       |        \
+         List<Integer>  List<Double>  List<Number>
+
+      List<Integer>  -X->  List<Number>    (không hợp lệ)
+```
+
+Mũi tên ở trên diễn tả **tương thích phép gán với kiểu wildcard**, không có nghĩa bản thân interface `List` trở thành kiểu covariant.
+
+## 4. Đọc được gì, ghi được gì?
+
+Khi có biến `List<? extends Number> values`, mọi phần tử đọc ra đều có thể được xử lý **dưới kiểu `Number`**, vì kiểu phần tử thực tế là `Number` hoặc một kiểu con của nó.
+
+```java
+import java.util.Arrays;
+import java.util.List;
+
+List<Integer> integers = Arrays.asList(1, 2, 3);
+List<? extends Number> values = integers;
+
+Number first = values.get(0);   // Hợp lệ.
+double amount = first.doubleValue();
+
+for (Number value : values) {  // Hợp lệ.
+    System.out.println(value.doubleValue());
+}
+```
+
+Ngược lại, các phép thêm thông thường không hợp lệ:
+
+```java
+// Các dòng sau không biên dịch:
+// values.add(Integer.valueOf(4));
+// values.add(Double.valueOf(2.5));
+// values.add((Number) Integer.valueOf(4));
+// values.set(0, Integer.valueOf(4));
+```
+
+**Lý do:** Giả sử `values` thực chất tham chiếu đến `List<Double>`, thì thêm `Integer` sẽ sai. Nếu `values` thực chất tham chiếu đến `List<Integer>`, thì thêm `Double` cũng sai. Khi biết chắc mỗi phần tử *là một `Number` để đọc*, ta vẫn **không biết kiểu con chính xác để ghi**.
+
+| Thao tác với `List<? extends Number> values` | Được phép? | Giải thích |
+| --- | --- | --- |
+| `Number n = values.get(0);` | Có | Kết quả chắc chắn có thể gán cho `Number`, dù có thể là `null`. |
+| `Object o = values.get(0);` | Có | Mọi `Number` là một `Object`. |
+| `Integer n = values.get(0);` | Không trực tiếp | Phần tử có thể là `Double`; cần bảo đảm runtime và ép kiểu nếu thực sự có lý do. |
+| `values.add(Integer.valueOf(1));` | Không | Không biết kiểu phần tử cụ thể được wildcard đại diện. |
+| `values.add((Number) 1);` | Không | Giới hạn trên không có nghĩa loại phần tử thực tế là `Number`. |
+| `values.add(null);` | **Có về mặt kiểm tra kiểu** | `null` phù hợp với mọi kiểu tham chiếu; chính đối tượng list vẫn có thể cấm `null`. |
+| `values.clear();` hoặc `values.remove(0);` | Có về mặt kiểm tra kiểu | Xóa không yêu cầu cung cấp phần tử kiểu `CAP#1`; list thực tế có thể không cho phép sửa đổi. |
+
+### `? extends T` có nghĩa danh sách chỉ đọc hay không?
+
+**Không hoàn toàn.** Upper-bounded wildcard hạn chế các thao tác **đưa phần tử mới vào danh sách** do thiếu thông tin về kiểu phần tử, nhưng **không tạo danh sách bất biến**:
+
+- `clear()`, `remove(int)` và những thao tác không cần cung cấp phần tử thuộc kiểu ẩn vẫn có thể hợp lệ về mặt kiểu.
+- `add(null)` cũng có thể qua kiểm tra kiểu, nhưng thường không có ích và có thể bị từ chối lúc chạy.
+- `List<? extends T>` có thể trỏ đến `ArrayList` sửa đổi được hoặc một danh sách không cho sửa đổi.
+
+Vì thế, lời khuyên “`extends` thì đọc” là quy tắc **về an toàn kiểu và thiết kế API**, không phải lời bảo đảm rằng đối tượng là immutable. Muốn hợp đồng không cho sửa đổi, cần chọn API thích hợp (ví dụ danh sách không cho sửa đổi) và mô tả rõ điều đó.
+
+## 5. Ví dụ thực tế: tính tổng trên nhiều kiểu số
+
+Một phương thức nhận `List<Number>` sẽ **không** nhận trực tiếp `List<Integer>` hay `List<Double>`. Nếu phương thức chỉ cần đọc mỗi số, dùng `List<? extends Number>`:
+
+```java
+import java.util.Arrays;
+import java.util.List;
+
+public final class UpperBoundedDemo {
+    private UpperBoundedDemo() {
     }
 
-    static <T> List<T> editableCopy(List<? extends T> source) {
-        return new ArrayList<>(source);
+    // Chỉ đọc: có thể nhận List<Integer>, List<Double>, List<Number>...
+    public static double sum(List<? extends Number> values) {
+        double total = 0.0;
+        for (Number value : values) {
+            if (value == null) {
+                throw new IllegalArgumentException("Không chấp nhận null");
+            }
+            total += value.doubleValue();
+        }
+        return total;
     }
 
     public static void main(String[] args) {
-        List<Integer> counts = new ArrayList<>(List.of(1, 2, 3));
-        List<Double> measurements = List.of(1.5, 2.5);
-        System.out.println("counts total=" + total(counts));
-        System.out.println("measurements total=" + total(measurements));
+        List<Integer> ints = Arrays.asList(1, 2, 3);
+        List<Double> doubles = Arrays.asList(1.5, 2.5);
+        List<Number> mixed = Arrays.<Number>asList(
+                Integer.valueOf(10), Double.valueOf(0.5));
 
-        List<? extends Number> view = counts;
-        Number first = view.get(0);
-        System.out.println("first=" + first);
-
-        List<Number> copy = editableCopy(counts);
-        copy.add(2.5);
-        System.out.println("copy=" + copy);
-
-        view.remove(0);
-        System.out.println("counts after remove=" + counts);
-        view.clear();
-        System.out.println("counts after clear=" + counts);
-
-        List<Integer> nullable = new ArrayList<>();
-        List<? extends Number> nullableView = nullable;
-        nullableView.add(null);
-        System.out.println("nullable=" + nullable);
+        System.out.println(sum(ints));    // 6.0
+        System.out.println(sum(doubles)); // 4.0
+        System.out.println(sum(mixed));   // 10.5
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Ví dụ dùng cú pháp và API có từ **Java 5**: generics, wildcard, enhanced for, autoboxing, `Arrays.asList`. `Number.doubleValue()` là một phương thức của `Number` được dùng để đọc giá trị; đối với bài toán yêu cầu độ chính xác thập phân như tiền tệ, hãy lựa chọn mô hình số thích hợp (chẳng hạn `BigDecimal`) và không dựa vào việc cộng bằng `double`.
 
-```shell
-javac --release 17 -Xlint:all -Werror UpperWildcardDemo.java
-java UpperWildcardDemo
+**Chọn kiểu tham số vừa đủ:** Nếu chỉ muốn duyệt tuần tự, có thể dùng `Iterable<? extends Number>`; nếu cần số phần tử, thao tác tập hợp, hãy dùng `Collection<? extends Number>`; chỉ yêu cầu `List<? extends Number>` khi bài toán cần thao tác đặc thù của `List` như `get(index)`.
+
+## 6. Từ nguyên tắc PECS đến chữ ký API thực tế
+
+Quy tắc phổ biến trong thiết kế generic API là **PECS — Producer Extends, Consumer Super**.
+
+- **Producer (nguồn sinh/đọc `T`):** sử dụng `? extends T`.
+- **Consumer (đích nhận/ghi `T`):** sử dụng `? super T`.
+
+Ví dụ sao chép phần tử từ một list nguồn sang một list đích:
+
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+public final class CopyExample {
+    private CopyExample() {
+    }
+
+    public static <T> void appendAll(
+            List<? super T> destination,
+            List<? extends T> source) {
+        for (T element : source) {
+            destination.add(element);
+        }
+    }
+
+    public static void main(String[] args) {
+        List<Integer> source = Arrays.asList(3, 5, 8);
+        List<Number> destination = new ArrayList<Number>();
+
+        appendAll(destination, source);
+        System.out.println(destination); // [3, 5, 8]
+    }
+}
 ```
 
-Stdout:
+Trong `appendAll`:
 
-```text
-counts total=6.0
-measurements total=4.0
-first=1
-copy=[1, 2, 3, 2.5]
-counts after remove=[2, 3]
-counts after clear=[]
-nullable=[null]
+1. `<T>` là **tham số kiểu của phương thức**, gắn quan hệ kiểu giữa nguồn và đích.
+2. `List<? extends T> source` là nguồn có thể cung cấp các phần tử **gán được cho `T`**.
+3. `List<? super T> destination` là đích nhận được các phần tử kiểu `T`.
+4. Trình biên dịch có thể suy luận một `T` phù hợp để gọi `appendAll(List<Number>, List<Integer>)`; thân phương thức giữ được an toàn kiểu.
+
+Trong thư viện chuẩn, `Collections.copy` thể hiện đúng nguyên tắc:
+
+```java
+public static <T> void copy(
+        List<? super T> dest,
+        List<? extends T> src)
 ```
 
-Hai danh sách có kiểu phần tử khác nhau đều vào được `total`. Biến `view` đọc theo `Number`, còn các thao tác `remove` và `clear` cho thấy wildcard không tạo một bản sao hoặc khóa nội dung danh sách.
+Phương thức chuẩn này **thay thế phần tử sẵn có ở vị trí tương ứng** trong `dest` và yêu cầu `dest` có ít nhất số phần tử bằng `src`. Nó khác với phương thức `appendAll` vừa tự viết, vốn **thêm phần tử vào cuối danh sách**. Nếu dùng `Collections.copy` với list đích rỗng và nguồn không rỗng, lời gọi sẽ thất bại lúc chạy do đích không đủ chỗ.
 
-`copy` là danh sách riêng: thêm `2.5` không đưa số thực vào `counts`. Dòng cuối chỉ minh họa rằng giá trị `null` đi qua được kiểm tra kiểu và được `ArrayList` chấp nhận; không truyền danh sách đó vào `total` vì phần triển khai tổng yêu cầu phần tử khác `null`.
+Ví dụ dùng đúng `Collections.copy`:
 
-Phép tính tổng chủ động dùng biểu diễn `double`. Chuyển đổi từ các kiểu `Number` khác có thể mất độ chính xác; wildcard chỉ quyết định tính tương thích kiểu, không định nghĩa một cơ chế số học chính xác cho mọi loại số.
+```java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
-## 7. Lỗi cần tránh
+List<Integer> source = Arrays.asList(1, 2, 3);
+List<Number> destination = new ArrayList<Number>();
+destination.add(0);
+destination.add(0);
+destination.add(0);
 
-### 7.1. Nhầm ? extends T với một lớp có tên T
+Collections.copy(destination, source);
+System.out.println(destination); // [1, 2, 3]
+```
 
-`?` không phải tên mà ta có thể dùng làm kiểu biến cục bộ hay kiểu trả về của một phương thức khác. Khi cần một tên để nối nhiều vị trí, khai báo tham số kiểu như `<T>`.
+Với một tham số phương thức **vừa đọc vừa ghi phần tử**, không áp dụng máy móc PECS để thay bằng `? extends T`. Nếu một phương thức cần đặt lại giá trị bằng phần tử mới thuộc `T`, hãy thiết kế ràng buộc cho phép thao tác ghi an toàn, ví dụ dùng `List<T>` khi phù hợp.
 
-Cũng không khai báo biến bằng `? extends Number value`. Wildcard xuất hiện làm đối số kiểu trong những vị trí phù hợp như `List<? extends Number>`; nó không thay thế trực tiếp một kiểu khai báo biến thông thường.
+## 7. Phân biệt wildcard giới hạn trên với các khai báo gần giống
 
-### 7.2. Mỗi wildcard không mặc nhiên cùng kiểu chưa biết
+| Cú pháp | Diễn giải | Khi nào dùng? |
+| --- | --- | --- |
+| `List<Number>` | Danh sách **có tham số kiểu chính xác là `Number`**. | Cần thêm `Integer`, `Double`... dưới kiểu `Number`; không nhận trực tiếp `List<Integer>`. |
+| `List<? extends Number>` | Danh sách có một kiểu phần tử chưa biết, là `Number` hoặc subtype. | Đọc số từ nhiều loại danh sách mà không cần biết subtype cụ thể. |
+| `List<? super Integer>` | Danh sách có kiểu phần tử chưa biết nhưng là `Integer` hoặc supertype. | Thêm `Integer` vào đích phù hợp, đọc ra an toàn tối thiểu dưới kiểu `Object`. |
+| `List<?>` | Danh sách có kiểu phần tử chưa biết, không yêu cầu giới hạn cụ thể. | Chỉ cần thao tác không phụ thuộc kiểu phần tử hoặc đọc dưới kiểu `Object`. |
+| `<T extends Number>` | **Khai báo biến kiểu tên `T` có giới hạn trên** ở cấp lớp/phương thức. | Cần sử dụng hoặc liên kết tên `T` ở nhiều vị trí, ví dụ kiểu trả về cùng kiểu đầu vào. |
 
-Hai tham số đều có dạng `List<? extends Number>` không bảo đảm chúng có cùng kiểu phần tử chính xác: một bên có thể là `List<Integer>`, bên kia là `List<Double>`. Vì thế không được tùy ý đọc một phần tử bên này rồi thêm sang bên kia.
+So sánh hai phương thức đều hợp lệ:
 
-Nếu thuật toán cần quan hệ chung giữa các nguồn/đích, phải diễn đạt bằng tham số kiểu có tên và giới hạn phù hợp, thay vì chỉ viết hai wildcard trông giống nhau.
+```java
+// Không cần đặt tên kiểu ẩn: nhận nhiều kiểu list và chỉ đọc số.
+public static double sum(List<? extends Number> values) {
+    double result = 0;
+    for (Number value : values) {
+        result += value.doubleValue();
+    }
+    return result;
+}
 
-### 7.3. Đừng gọi set bằng một Number vừa đọc ra để lách kiểm tra
+// Cần giữ nguyên kiểu phần tử khi trả về:
+public static <T extends Number> T first(List<T> values) {
+    return values.get(0);
+}
+```
 
-Đọc `Number item = view.get(0)` chỉ giữ hợp đồng `Number` ở biến `item`. Nó không biến `item` thành một giá trị có thể truyền lại cho mọi kiểu phần tử mà `view` có thể đại diện.
+Khi gọi `Integer n = first(List<Integer>)`, `T` được suy luận là `Integer` nên giá trị trả về giữ nguyên kiểu đó. Nếu chỉ dùng `Number first(List<? extends Number>)` thì thông tin subtype sẽ không còn trong kiểu trả về. Với list rỗng, cả hai cách truy cập phần tử đầu tiên đều cần kiểm tra trước (nếu không sẽ ném `IndexOutOfBoundsException`).
 
-Khi cần thao tác giữ nguyên kiểu phần tử chưa biết, một phương thức trợ giúp generic có thể nắm bắt wildcard một cách an toàn. Đó là cơ chế nắm bắt kiểu (capture conversion), không phải ép danh sách sang một kiểu rộng hơn.
+**Chú ý ranh giới cú pháp:**
 
-Quy tắc nắm bắt wildcard được mô tả tại [JLS §5.1.10](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.10).
+```java
+public static <T extends Number> T first(List<T> xs) { ... }
+//             ^^^^^^^^^^^^^^^
+//             Khai báo biến kiểu T ở mức phương thức.
 
-### 7.4. Không biến wildcard thành hợp đồng trả về mặc định
+public static void printAll(List<? extends Number> xs) { ... }
+//                                 ^^^^^^^^^^^^^^^^
+//                                 Đối số kiểu wildcard của List.
+```
 
-Nếu API có thể trả về một `List<Integer>` cụ thể và người gọi cần giữ thông tin ấy, không nên tự mở rộng kết quả thành `List<? extends Number>` mà không có lý do. Kiểu trả về có wildcard có thể làm người gọi mất những thao tác kiểu cụ thể vốn hợp lệ.
+Hai dòng trên có dấu `extends` nhưng đóng vai trò khác nhau. Trong khai báo type parameter, có thể liệt kê nhiều giới hạn bằng `<T extends Number & Comparable<T>>`. Wildcard giới hạn trên chỉ có cú pháp `? extends Bound` với **một giới hạn**; không dùng `? extends Number & Comparable<?>`.
 
-Dùng wildcard ở nơi nó giải quyết một yêu cầu tương thích thực tế, thường là tham số nhận nguồn. Không thay mọi kiểu cụ thể bằng wildcard chỉ vì muốn API trông tổng quát hơn.
+## 8. Wildcard capture: khi cần thao tác với đúng kiểu ẩn
 
-## 8. Tự kiểm tra
+Wildcard thường được **capture** thành một biến kiểu nội bộ do trình biên dịch đặt ra. Điều này giải thích vì sao `List<? extends Number>` có thể đọc ra `Number` nhưng không chấp nhận thêm `Integer` chỉ vì `Integer extends Number`.
 
-1. `List<? extends Number>` có thể tham chiếu tới một biến `List<Integer>` không?
-2. Đọc `get(0)` qua kiểu đó được bảo đảm dùng như kiểu nào?
-3. Vì sao không thêm được `Integer` qua biến wildcard, dù đối tượng thực tế đang là `List<Integer>`?
-4. `clear()` có thể làm thay đổi danh sách gốc không?
-5. Hai biến `List<? extends Number>` có chắc cùng một kiểu phần tử chưa biết không?
+Đôi khi cần thao tác kiểu như “đặt lại chính phần tử vừa đọc” mà vẫn giữ **kiểu thực sự được capture**. Một helper generic có thể biểu diễn mối liên hệ đó:
 
-Đáp án:
+```java
+import java.util.List;
 
-1. Có. `Integer` phù hợp với giới hạn trên `Number`.
-2. `Number` hoặc một kiểu cha phù hợp; không mặc định là `Integer`.
-3. Thao tác được kiểm tra theo kiểu tĩnh chứa wildcard; hợp đồng đó không nêu rõ kiểu phần tử là `Integer` và cũng có thể đại diện một danh sách số khác.
-4. Có nếu đối tượng hỗ trợ xóa; phép gán wildcard không sao chép danh sách.
-5. Không. Mỗi nguồn có thể có một kiểu phần tử phù hợp khác nhau.
+public final class CaptureExample {
+    private CaptureExample() {
+    }
 
-Khi thấy `? extends T`, hãy nghĩ đến một nguồn có kiểu phần tử chưa biết nhưng đọc được theo `T`. Sau đó kiểm tra riêng thao tác sửa đổi, chính sách `null` và việc các biến có đang chia sẻ cùng đối tượng hay không.
+    public static void replaceFirstWithItself(
+            List<? extends Number> values) {
+        if (!values.isEmpty()) {
+            replaceCaptured(values);
+        }
+    }
+
+    private static <N extends Number> void replaceCaptured(List<N> values) {
+        N first = values.get(0);
+        values.set(0, first); // Ghi lại đúng kiểu N vừa đọc.
+    }
+}
+```
+
+Đây là trường hợp **hợp lệ về an toàn kiểu**, nhưng đối tượng danh sách vẫn có thể không cho thao tác `set` (ví dụ list không cho sửa đổi), dẫn đến `UnsupportedOperationException` khi chạy. Ví dụ minh họa **capture conversion**, không phải khuyến nghị thay phần tử bằng chính nó trong ứng dụng.
+
+Khi code báo lỗi có dạng `capture of ? extends Number`, hãy tự hỏi: thao tác có đòi đưa một giá trị **cụ thể** vào vị trí cần kiểu ẩn hay không? Nếu cần giữ quan hệ giữa các giá trị thuộc cùng kiểu ẩn, một helper với `<N>` có thể là giải pháp. Không sửa lỗi bằng cách ép sang raw `List` hoặc tắt cảnh báo vì các cách đó đánh mất kiểm tra kiểu.
+
+## 9. Các lỗi thường gặp
+
+### Lỗi 1 — Thêm phần tử vào producer
+
+```java
+List<? extends Number> values = new ArrayList<Integer>();
+// values.add(Integer.valueOf(7)); // compile-time error
+```
+
+**Cách xử lý:** Nếu cần đọc danh sách các subtype, giữ `? extends Number`. Nếu nghiệp vụ thực sự cần thêm `Number` bất kỳ, dùng danh sách được khai báo `List<Number>` và kiểm soát cách tạo/nhận tham số đó.
+
+### Lỗi 2 — Nhận sai kiểu từ wildcard
+
+```java
+Number number = values.get(0); // Đúng về kiểu, nếu danh sách có phần tử.
+// Integer integer = values.get(0); // Không được suy ra Integer.
+```
+
+`? extends Number` bao gồm `List<Double>`, nên không thể mặc nhiên coi phần tử đọc ra là `Integer`. Chỉ ép kiểu khi có hợp đồng hoặc kiểm tra runtime rõ ràng; trong đa số trường hợp chỉ cần thao tác qua API của `Number`.
+
+### Lỗi 3 — Tưởng rằng `List<Integer>` gán được cho `List<Number>`
+
+```java
+List<Integer> ints = new ArrayList<Integer>();
+// List<Number> nums = ints;  // Sai: invariance.
+List<? extends Number> nums = ints; // Hợp lệ cho chiều đọc.
+```
+
+**Cách xử lý:** Dùng `? extends Number` ở tham số nhận nguồn chỉ đọc, hoặc dùng `? super Integer` ở đích cần nhận giá trị `Integer`. Không ép kiểu để bỏ qua kiểm tra.
+
+### Lỗi 4 — Đồng nhất wildcard với immutable list
+
+```java
+List<Integer> original = new ArrayList<Integer>();
+original.add(1);
+List<? extends Number> view = original;
+view.clear();                     // Biên dịch được, danh sách mutable sẽ bị xóa.
+System.out.println(original.size()); // 0
+```
+
+**Cách xử lý:** Nếu API không được phép sửa đổi dữ liệu đầu vào, xác định rõ hợp đồng và chỉ sử dụng các thao tác đọc; cân nhắc dạng danh sách không cho sửa đổi hoặc sao chép phòng vệ khi cần.
+
+### Lỗi 5 — Dùng `? extends T` cho mục tiêu chính là thêm dữ liệu
+
+```java
+// Không thể thêm Integer bất kỳ vào đích sau:
+// static void addValue(List<? extends Integer> target, Integer value) {
+//     target.add(value);
+// }
+
+// Nếu chỉ cần đích nhận Integer:
+static void addValue(List<? super Integer> target, Integer value) {
+    target.add(value);
+}
+```
+
+`? super Integer` nhận được `List<Integer>`, `List<Number>` và `List<Object>`. Đọc lại từ một biến `List<? super Integer>` chỉ bảo đảm kiểu `Object`, vì kiểu phần tử thực tế của danh sách có thể là `Object`.
+
+## 10. Thực hành và tự kiểm tra
+
+### Bài tập 1 — Sửa chữ ký cho phương thức thống kê
+
+Đoạn code sau chỉ đọc số nhưng không nhận `List<Integer>`:
+
+```java
+static double average(List<Number> values) {
+    double total = 0;
+    for (Number value : values) {
+        total += value.doubleValue();
+    }
+    return total / values.size();
+}
+```
+
+**Yêu cầu:** Sửa chữ ký để chấp nhận `List<Integer>`, `List<Double>`, `List<Number>`. Đồng thời quyết định cách xử lý danh sách rỗng.
+
+**Đáp án gợi ý:**
+
+```java
+static double average(List<? extends Number> values) {
+    if (values.isEmpty()) {
+        throw new IllegalArgumentException("Danh sách rỗng");
+    }
+    double total = 0;
+    for (Number value : values) {
+        if (value == null) {
+            throw new IllegalArgumentException("Không chấp nhận null");
+        }
+        total += value.doubleValue();
+    }
+    return total / values.size();
+}
+```
+
+### Bài tập 2 — Dự đoán kết quả biên dịch
+
+Cho các khai báo:
+
+```java
+List<Integer> ints = new ArrayList<Integer>();
+ints.add(10);
+List<? extends Number> nums = ints;
+```
+
+Hãy đánh giá từng câu:
+
+| Câu lệnh | Kết quả |
+| --- | --- |
+| `Number n = nums.get(0);` | Biên dịch được. |
+| `Object o = nums.get(0);` | Biên dịch được. |
+| `Integer n = nums.get(0);` | Không biên dịch: subtype chưa biết. |
+| `nums.add(20);` | Không biên dịch: không thể thêm `Integer` tùy ý. |
+| `nums.add(null);` | Biên dịch được về mặt kiểu; việc có chấp nhận `null` lúc chạy phụ thuộc list. |
+| `nums.clear();` | Biên dịch được; `ArrayList` thực tế sẽ bị xóa hết phần tử. |
+
+### Bài tập 3 — Thiết kế API sao chép phần tử
+
+**Yêu cầu:** Một phương thức đọc các phần tử từ `List<Integer>` và thêm chúng vào `List<Number>`. Nên dùng cặp khai báo nào?
+
+```java
+public static <T> void append(
+        List<? super T> destination,
+        List<? extends T> source) {
+    for (T item : source) {
+        destination.add(item);
+    }
+}
+```
+
+Nguồn dùng `extends` vì **sản xuất dữ liệu kiểu `T`**; đích dùng `super` vì **tiêu thụ dữ liệu kiểu `T`**. Đây là cách viết linh hoạt, an toàn kiểu và không đòi ép kiểu.
+
+### Câu hỏi củng cố
+
+1. **`? extends Number` có bao gồm chính `Number` không?** Có: giới hạn trên cho phép `Number` hoặc subtype.
+2. **Vì sao không gọi được `add(Integer)` trên `List<? extends Number>`?** Vì kiểu phần tử thực tế có thể là `Double` hoặc một subtype khác.
+3. **Có thể viết `? extends Runnable` dù `Runnable` là interface không?** Có. `extends` áp dụng cho cả giới hạn kiểu interface trong generics.
+4. **`List<? extends Number>` có tự động trở thành danh sách immutable không?** Không. Đây là ràng buộc kiểu, không phải cơ chế khóa sửa đổi.
+5. **Khi cần giữ kiểu chính xác của phần tử đầu vào ở giá trị trả về, ưu tiên gì?** Khai báo phương thức `<T extends Number> T first(List<T> values)` để liên kết kiểu.
+6. **Khi nguồn được đọc, đích được ghi, nguyên tắc nào hữu ích?** PECS: producer dùng `extends`, consumer dùng `super`.
+
+## 11. Áp dụng trong Java hiện đại
+
+**`? extends T` không phải kỹ thuật cũ đã bị thay thế.** Dù dự án dùng Java 8, 17, 21 hay các JDK mới, upper-bounded wildcard vẫn cần thiết để diễn đạt quan hệ an toàn kiểu giữa các collection. Stream, lambda, diamond operator và các factory như `List.of` ra đời ở các phiên bản sau, nhưng không thay đổi nguyên tắc **invariance của generic** và **PECS**.
+
+Khi review chữ ký API, hãy đặt ba câu hỏi:
+
+1. Tham số collection này có chủ yếu **cung cấp** phần tử kiểu `T` không? Nếu có, cân nhắc `? extends T`.
+2. Tham số này có cần **nhận** phần tử kiểu `T` không? Nếu có, cân nhắc `? super T` hoặc `T` tùy hợp đồng.
+3. Có cần giữ **liên hệ chính xác** giữa kiểu của đầu vào và đầu ra không? Nếu có, cân nhắc khai báo phương thức `<T>` thay vì chỉ dùng wildcard.
+
+Để hiểu đúng kiểu của một phương thức, đọc cả **type parameter** khai báo ở đầu phương thức (`<T>`) và **wildcard** bên trong tham số (`? extends T`). Hai thành phần bổ sung cho nhau, giúp viết API linh hoạt mà vẫn được trình biên dịch kiểm tra.
+
+## Tài liệu tham khảo
+
+1. [Oracle Java Tutorials — Upper Bounded Wildcards](https://docs.oracle.com/javase/tutorial/java/generics/upperBounded.html): cú pháp và ví dụ `List<? extends Number>`.
+2. [Oracle Java Tutorials — Wildcards and Subtyping](https://docs.oracle.com/javase/tutorial/java/generics/subtyping.html): minh họa invariance và quan hệ giữa kiểu generic có wildcard.
+3. [Oracle Java Tutorials — Guidelines for Wildcard Use](https://docs.oracle.com/javase/tutorial/java/generics/wildcardGuidelines.html): lựa chọn `extends`, `super` theo vai trò nguồn/đích.
+4. [Oracle Java Tutorials — Wildcard Capture and Helper Methods](https://docs.oracle.com/javase/tutorial/java/generics/capture.html): cách helper generic xử lý kiểu ẩn do wildcard capture.
+5. [Java Language Specification, mục 4.5.1 — Type Arguments of Parameterized Types](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html#jls-4.5.1) và [mục 5.1.10 — Capture Conversion](https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.1.10): quy tắc chính thức của wildcard.
+6. [Javadoc — Collections.copy](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#copy(java.util.List,java.util.List)): chữ ký `<T> copy(List<? super T>, List<? extends T>)` và điều kiện kích thước đích.

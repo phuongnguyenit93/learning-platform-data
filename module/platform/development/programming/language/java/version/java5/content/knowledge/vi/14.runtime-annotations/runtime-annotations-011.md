@@ -1,322 +1,580 @@
-# Chi phí tra cứu và quản lý bộ nhớ đệm annotation
+# Chi phí tra cứu và quản lý bộ nhớ đệm annotation lúc chạy
 
-## 1. Cache giải quyết phần công việc nào?
+## 1. Vì sao cần quan tâm tới chi phí tra cứu annotation?
 
-Một công cụ có thể lặp lại cùng thao tác cho hàng nghìn yêu cầu: tìm phương thức, đọc annotation, lấy thuộc tính, kiểm tra cấu hình, rồi dựng thông tin xử lý. Nếu cấu trúc lớp và chính sách đọc không đổi, phần **phân tích metadata** này có thể được dùng lại.
+Trong nhiều ứng dụng Java, annotation là cách khai báo siêu dữ liệu cho một lớp, phương thức hoặc trường. Chẳng hạn, một thư viện có thể tìm các phương thức mang `@Handler` để xây dựng bảng định tuyến, hoặc tìm `@Retry` để đọc cấu hình thử lại.
 
-Không nên gom mọi chi phí vào một câu “reflection luôn chậm”. Cần tách các bước:
+Cơ chế annotation có từ Java 5 và vẫn được sử dụng rộng rãi trong Java hiện đại. Khi kiểu annotation được khai báo `@Retention(RetentionPolicy.RUNTIME)`, chương trình có thể đọc siêu dữ liệu của kiểu đó bằng Java Reflection API, ví dụ:
 
-| Công việc | Ví dụ | Có thể lưu lại gì? |
-| --- | --- | --- |
-| Tìm phần tử | `getDeclaredMethod`, duyệt `getDeclaredMethods` | Đối tượng mô tả hoặc kết quả phân tích |
-| Đọc annotation | `getDeclaredAnnotation` | Annotation hoặc metadata đã chuyển đổi |
-| Diễn giải | Kiểm tra đường dẫn, loại bỏ mục không phù hợp, sắp xếp | Kế hoạch xử lý đã xác thực |
-| Thực thi với dữ liệu hiện tại | Đọc giá trị đối tượng, kiểm tra yêu cầu | Thường phải làm lại theo từng đầu vào |
-
-Các phương thức reflection có hợp đồng về kết quả, không hứa một chi phí thời gian cố định cho mọi JVM. Cache của ứng dụng cũng không thay đổi hợp đồng đọc annotation. [API AnnotatedElement](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedElement.html)
-
-Một cache hữu ích thường lưu **kết quả phân tích phù hợp mục đích sử dụng**, thay vì chỉ thêm một bản sao của từng lời gọi lấy annotation. Ví dụ, lưu danh sách tuyến xử lý đã kiểm tra và sắp xếp có thể tránh cả vòng quét lẫn bước diễn giải.
-
-## 2. Đổi thời gian lấy bộ nhớ và độ phức tạp
-
-Gọi `S` là chi phí phân tích một lớp, `L` là chi phí lấy kết quả từ cache, `N` là số lần cần metadata. Với mô hình đơn giản một luồng và không vô hiệu hóa:
-
-```text
-Không cache:             N × S
-Có cache sau lần đầu:    S + N × L
+```java
+MyPolicy policy = MyService.class.getAnnotation(MyPolicy.class);
 ```
 
-Đây là mô hình suy luận, không phải số đo. Nó chưa tính cấp phát, tranh chấp luồng, thu gom rác và chi phí lưu metadata. Nếu mỗi lớp chỉ được dùng một lần, cache có thể giữ thêm dữ liệu mà gần như không tiết kiệm công việc. Nếu ứng dụng gặp nhiều lớp động khác nhau, số mục cũng có thể tăng dù mỗi lớp chỉ lưu một lần.
+Một lần tra cứu đơn lẻ thường không phải vấn đề lớn. Nhưng việc đọc annotation lặp đi lặp lại trong đường xử lý nhiều yêu cầu có thể làm phát sinh công việc không cần thiết, nhất là khi ứng dụng còn phải tìm phương thức, duyệt tập annotation, đọc các phần tử và dựng cấu hình tương ứng.
 
-Trước khi tối ưu, hãy xác định:
+**Mục tiêu bài học** của chương **Annotation lúc chạy** trong module `JAVA_VERSION_JAVA5` là hiểu chính xác chi phí nào cần chú ý, trường hợp nào đáng cache, cách quản lý cache an toàn và các giới hạn của cơ chế cache. Các ví dụ sử dụng API chuẩn vẫn có ích trong Java ngày nay, tránh phụ thuộc kỹ thuật hoặc thư viện đã lỗi thời.
 
-- Phần phân tích nào đang lặp?
-- Có bao nhiêu lớp/phần tử khác nhau?
-- Metadata được dùng lại bao nhiêu lần?
-- Kết quả phụ thuộc thêm vào cấu hình hay phiên bản chính sách nào?
-- Ai sở hữu cache và khi nào cache hết cần thiết?
+**Nguyên tắc quan trọng:** không mặc định `getAnnotation()` luôn chậm. JVM và thư viện lõi Java có thể thực hiện tối ưu hóa hoặc tái sử dụng siêu dữ liệu nội bộ. Cache ở cấp ứng dụng chỉ có giá trị khi loại bỏ được công việc thực tế và không gây thêm vấn đề về bộ nhớ, tính đúng đắn hoặc đồng thời.
 
-## 3. Khóa cache phải giữ đúng ngữ nghĩa tra cứu
+## 2. Tra cứu annotation ở runtime diễn ra như thế nào?
 
-### Dùng Class thay vì chỉ dùng tên lớp
-
-Hai lớp có cùng tên nhị phân nhưng được định nghĩa bởi hai class loader khác nhau là hai kiểu khác nhau tại lúc chạy. Khóa chỉ là `"com.example.Service"` có thể trộn metadata của hai bản triển khai. Với dữ liệu theo lớp, `Class<?>` là lựa chọn thể hiện được danh tính lúc chạy. [JVMS §5.3](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html#jvms-5.3)
-
-Nếu lưu theo phương thức, chỉ tên `"handle"` chưa đủ vì phương thức có thể nạp chồng. Cần giữ chữ ký và lớp khai báo, hoặc dùng đối tượng `Method` theo thiết kế phù hợp.
-
-### Chính sách đọc cũng là một phần của khóa
-
-Kết quả `getAnnotation`, `getDeclaredAnnotation` và `getAnnotationsByType` có thể khác nhau. Nếu một cache trộn kết quả các chế độ này, khóa phải phân biệt chế độ. Cũng cần phân biệt đọc annotation khai báo với đọc annotation trên kiểu sử dụng. [Các chế độ đọc AnnotatedElement](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedElement.html)
-
-Một cách giảm độ phức tạp là để **mỗi đối tượng cache có một chính sách cố định**: cùng kiểu annotation, cùng quy tắc kế thừa và cùng thuật toán phân tích. Khi chính sách khác, dùng cache khác thay vì ngầm tái sử dụng mục cũ.
-
-### Lưu cả kết quả “không có”
-
-Nếu một lớp không có annotation phù hợp mà lần nào cũng bị quét lại, cache chưa giải quyết trường hợp này. Có thể lưu danh sách rỗng hay một giá trị đại diện rõ nghĩa.
-
-Với `ConcurrentHashMap`, không dùng `null` làm giá trị vì map không chấp nhận nó; hàm `computeIfAbsent` trả `null` cũng không tạo mục. Khi cần lưu kết quả không tìm thấy, có thể dùng `Optional` hoặc một đối tượng kết quả riêng. [API ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
-
-## 4. Ví dụ ClassValue: phân tích một lần và tái sử dụng
-
-`ClassValue<T>` gắn một giá trị được tính khi cần với một `Class`. Nó thích hợp cho dữ liệu có đơn vị khóa là lớp; không cần tự dựng map toàn cục theo tên lớp. [API ClassValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassValue.html)
-
-Ví dụ dưới đây chỉ phân tích các phương thức khai báo trực tiếp có `@Endpoint`, dựng danh sách metadata bất biến và sắp xếp theo chữ ký. Nó không điều phối lời gọi phương thức, không xử lý kế thừa và không đo thời gian.
-
-Lưu thành **AnnotationCacheDemo.java**:
+Ví dụ định nghĩa annotation:
 
 ```java
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
-import java.lang.reflect.Method;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface ServicePolicy {
+    String owner();
+    int timeoutSeconds() default 30;
+}
+```
+
+Sử dụng trên một lớp:
+
+```java
+@ServicePolicy(owner = "orders-team", timeoutSeconds = 15)
+final class OrderService {
+}
+```
+
+Đọc metadata:
+
+```java
+ServicePolicy policy = OrderService.class.getAnnotation(ServicePolicy.class);
+
+if (policy == null) {
+    throw new IllegalStateException("Thiếu @ServicePolicy");
+}
+
+String owner = policy.owner();
+int timeout = policy.timeoutSeconds();
+```
+
+Bản thân `policy` là một đối tượng có giao diện của kiểu annotation; chương trình đọc các phần tử bằng cách gọi `owner()` và `timeoutSeconds()`. Annotation không tự tạo timeout, kiểm soát quyền hoặc hành vi xử lý: đó là trách nhiệm của mã đọc và sử dụng metadata.
+
+### 2.1. Các mức công việc cần phân biệt
+
+| Công việc | Ví dụ | Điều có thể phát sinh |
+| --- | --- | --- |
+| Xác định phần tử cần tra cứu | `SomeClass.class`, `Class.getDeclaredMethod(...)` | Tìm kiếm hoặc tạo đối tượng phản chiếu phù hợp |
+| Tra cứu annotation | `type.getAnnotation(ServicePolicy.class)` | Kiểm tra metadata, sử dụng cấu trúc nội bộ của JDK |
+| Truy cập phần tử annotation | `policy.owner()` | Trả giá trị, xử lý proxy hoặc mảng annotation tùy phần tử |
+| Diễn giải metadata thành cấu hình ứng dụng | `new HandlerConfig(owner, timeout)` | Cấp phát đối tượng, kiểm tra quy tắc, hợp nhất cấu hình |
+| Thực hiện hành vi đã cấu hình | Chạy handler, retry, ghi log | Chi phí riêng của nghiệp vụ, thường lớn hơn phần tra cứu |
+
+Phải phân biệt **chi phí API reflection** với **chi phí công việc ứng dụng tự làm sau khi đọc reflection**. Ví dụ quét tất cả phương thức của một lớp rồi phân tích nhiều annotation có thể đắt hơn việc tra cứu một annotation đã biết trên một `Class<?>`.
+
+Không có cam kết chung trong Java Language Specification rằng `getAnnotation()` có độ phức tạp thời gian cố định hay một thời lượng cố định. Chi phí thực tế phụ thuộc phiên bản JDK, trạng thái nạp lớp, kiểu phần tử, số annotation, dữ liệu cần trích xuất và cách mã sử dụng API.
+
+### 2.2. Những API thường gặp
+
+`java.lang.reflect.AnnotatedElement` là giao diện chung cho nhiều phần tử có thể đọc annotation, bao gồm `Class`, `Method`, `Field`, `Constructor` và `Package`.
+
+| API | Ý nghĩa | Lưu ý |
+| --- | --- | --- |
+| `getAnnotation(A.class)` | Lấy annotation theo kiểu hoặc `null` | Với lớp, có thể xét `@Inherited` theo hợp đồng API |
+| `getDeclaredAnnotation(A.class)` | Lấy annotation **khai báo trực tiếp** hoặc `null` | Phù hợp khi không muốn xét kế thừa trên lớp |
+| `isAnnotationPresent(A.class)` | Kiểm tra sự hiện diện | Không bảo đảm rẻ hơn `getAnnotation()` |
+| `getAnnotations()` | Lấy mảng annotation hiện diện | Không nên gọi nếu chỉ cần một kiểu đã biết |
+| `getDeclaredAnnotations()` | Lấy mảng annotation khai báo trực tiếp | Người gọi vẫn phải lọc kiểu nếu cần |
+| `getAnnotationsByType(A.class)` | Lấy các annotation theo kiểu, gồm quy tắc repeatable | Có thể trả mảng; dùng khi cần đầy đủ annotation lặp |
+
+**Chọn API theo ngữ nghĩa trước khi tối ưu.** `getDeclaredAnnotation` không tương đương hoàn toàn với `getAnnotation` trên lớp có liên quan tới `@Inherited`. Với phương thức, annotation đặt trên phương thức cha không tự được truyền cho phương thức ghi đè chỉ vì khai báo kiểu annotation có `@Inherited`.
+
+Nếu chỉ cần hỏi một lớp có `@ServicePolicy` hay không, `isAnnotationPresent(ServicePolicy.class)` thể hiện ý định rõ ràng. Không suy đoán rằng việc gọi phương thức này chắc chắn nhanh hơn lấy annotation: vẫn cần đo đạc trên môi trường thực tế.
+
+## 3. Vì sao tra cứu lặp lại có thể lãng phí?
+
+Một thiết kế dễ gặp là kiểm tra metadata trên mỗi yêu cầu:
+
+```java
+static int timeoutFor(Class<?> serviceType) {
+    ServicePolicy policy = serviceType.getAnnotation(ServicePolicy.class);
+    return policy != null ? policy.timeoutSeconds() : 30;
+}
+```
+
+Giả sử endpoint cố định được gọi nhiều lần mỗi giây. Chữ ký và annotation của lớp không thay đổi giữa các yêu cầu thông thường, nhưng mã trên vẫn đi qua API reflection để tìm cùng thông tin.
+
+Có ba cách tiếp cận phổ biến:
+
+1. **Đọc một lần khi khởi tạo:** nếu đã biết tập lớp cần xử lý, tạo cấu hình và bảng định tuyến khi ứng dụng khởi động, sau đó sử dụng đối tượng cấu hình đã xây dựng.
+2. **Tra cứu theo nhu cầu rồi cache:** khi tập lớp hoặc phương thức được khám phá dần, dùng một cache có vòng đời và khóa phù hợp.
+3. **Tra cứu trực tiếp:** với mã quản trị hiếm chạy, số phần tử nhỏ hoặc API không nằm trên đường nóng, cách đơn giản nhất có thể là không cần cache.
+
+Đặt cache không đồng nghĩa tất cả đường xử lý sẽ nhanh hơn. Bản thân cache có chi phí tra khóa, giữ bộ nhớ, đồng bộ và làm mới dữ liệu. Một phép tra cứu đã rẻ có thể không bù được chi phí này.
+
+### 3.1. Dữ liệu nào nên cache?
+
+Thường nên cache **kết quả diễn giải nghiệp vụ** thay vì cache riêng đối tượng annotation:
+
+```text
+Class/Method
+   |
+   v
+Tra cứu annotation + xác thực giá trị
+   |
+   v
+Tạo cấu hình bất biến (Policy, HandlerMetadata, ...)
+   |
+   v
+Cache cấu hình đã xử lý
+   |
+   v
+Yêu cầu tiếp theo dùng cấu hình trực tiếp
+```
+
+Ví dụ, nếu chương trình luôn cần `owner` và `timeoutSeconds`, giữ một cấu hình gồm hai trường này sẽ tránh lặp lại cả bước tra cứu lẫn bước diễn giải dữ liệu.
+
+Một số annotation có phần tử mảng, chẳng hạn `String[] roles()`. API annotation trả về mảng theo hợp đồng bảo vệ tính bất biến. Khi đưa các giá trị đó vào một cấu hình cache dùng chung, nên sao chép hoặc chuyển thành cấu trúc bất biến để mã gọi không vô tình sửa dữ liệu đang chia sẻ.
+
+## 4. Thiết kế cache: khóa, giá trị và vòng đời
+
+Trước khi chọn `Map` hay `ClassValue`, xác định rõ **khóa** và **giá trị** mà ứng dụng cần giữ.
+
+| Câu hỏi | Ví dụ lựa chọn | Vì sao quan trọng |
+| --- | --- | --- |
+| Metadata gắn ở đâu? | `Class<?>`, `Method`, `Field` | Mỗi loại phần tử có cách nhận diện và ngữ nghĩa khác nhau |
+| Cần đọc annotation nào? | `ServicePolicy.class`, `Retry.class` | Nếu có nhiều kiểu annotation, cache phải phân biệt chúng |
+| API tra cứu nào được dùng? | Declared, inherited, repeatable | Kết quả có thể khác nhau theo quy tắc truy vấn |
+| Giá trị cache là gì? | DTO bất biến, `Optional<T>`, sentinel | Tránh phải xử lý lại hoặc nhầm dữ liệu vắng mặt |
+| Cache tồn tại bao lâu? | Trong request, trong một thành phần, toàn ứng dụng | Tác động đến bộ nhớ và tính đúng đắn |
+| Có nạp lớp động không? | Plugin, container, nhiều classloader | Cache giữ `Class`/`Method` quá lâu có thể cản giải phóng lớp |
+
+Một cache `Class<?> → Metadata` phù hợp nếu chỉ đọc **một kiểu annotation xác định** cho mỗi lớp. Nếu muốn cache mọi kiểu annotation và nhiều chế độ truy vấn, không thể dùng duy nhất `Class<?>` làm khóa mà bỏ qua loại annotation hoặc chế độ tìm kiếm.
+
+Có thể biểu diễn rõ:
+
+```text
+CacheKey = (phần tử phản chiếu, kiểu annotation, quy tắc tra cứu)
+CacheValue = metadata đã chuẩn hóa hoặc trạng thái "không có"
+```
+
+Khi cache được thiết kế riêng cho một annotation duy nhất và một kiểu phần tử duy nhất, một số thành phần của khóa đã cố định trong lớp quản lý cache nên có thể lược khỏi khóa thực tế.
+
+## 5. Cache theo lớp với ClassValue: lựa chọn hữu ích trong Java hiện đại
+
+`java.lang.ClassValue<T>` được bổ sung từ **Java 7**. Nó cho phép gắn một giá trị tính toán với một đối tượng `Class<?>` mà không cần ứng dụng tự quản lý một `HashMap<Class<?>, T>` sống mãi. Đây là lựa chọn đáng cân nhắc khi metadata cần cache **theo lớp**, đặc biệt nếu chương trình có nhiều classloader.
+
+Ví dụ sau dùng `ClassValue` để cache cấu hình đọc từ `@ServicePolicy`. Dữ liệu được chuyển sang một đối tượng bất biến trước khi lưu.
+
+### 5.1. Ví dụ chạy được: RuntimeAnnotationCacheDemo.java
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
-public class AnnotationCacheDemo {
-    @Retention(RetentionPolicy.RUNTIME)
-    @Target(ElementType.METHOD)
-    public @interface Endpoint {
-        String value();
-        int priority() default 0;
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface ServicePolicy {
+    String owner();
+    int timeoutSeconds() default 30;
+}
+
+public class RuntimeAnnotationCacheDemo {
+    @ServicePolicy(owner = "orders-team", timeoutSeconds = 15)
+    static final class OrdersService {
     }
 
-    public record EndpointInfo(
-            String signature, String path, int priority) {
+    static final class PlainService {
     }
 
-    public static final class EndpointCache {
-        private final AtomicInteger scanAttempts =
-                new AtomicInteger();
+    // Đối tượng bất biến, không giữ tham chiếu tới annotation proxy.
+    static final class PolicyInfo {
+        final boolean present;
+        final String owner;
+        final int timeoutSeconds;
 
-        private final ClassValue<List<EndpointInfo>> plans =
-                new ClassValue<>() {
-                    @Override
-                    protected List<EndpointInfo> computeValue(
-                            Class<?> type) {
-                        scanAttempts.incrementAndGet();
-                        return scan(type);
-                    }
-                };
-
-        public List<EndpointInfo> describe(Class<?> type) {
-            return plans.get(type);
+        PolicyInfo(boolean present, String owner, int timeoutSeconds) {
+            this.present = present;
+            this.owner = owner;
+            this.timeoutSeconds = timeoutSeconds;
         }
+    }
 
-        public void invalidate(Class<?> type) {
-            plans.remove(type);
-        }
+    // Chỉ dùng để quan sát số lần tính trong ví dụ đơn luồng.
+    static final AtomicInteger calculations = new AtomicInteger();
 
-        public int scanAttempts() {
-            return scanAttempts.get();
-        }
+    static final ClassValue<PolicyInfo> POLICIES =
+            new ClassValue<PolicyInfo>() {
+        @Override
+        protected PolicyInfo computeValue(Class<?> type) {
+            calculations.incrementAndGet();
 
-        private static List<EndpointInfo> scan(Class<?> type) {
-            List<EndpointInfo> result = new ArrayList<>();
+            ServicePolicy annotation =
+                    type.getAnnotation(ServicePolicy.class);
 
-            for (Method method : type.getDeclaredMethods()) {
-                if (method.isSynthetic() || method.isBridge()) {
-                    continue;
-                }
-
-                Endpoint endpoint =
-                        method.getDeclaredAnnotation(Endpoint.class);
-                if (endpoint == null) {
-                    continue;
-                }
-
-                if (!endpoint.value().startsWith("/")) {
-                    throw new IllegalStateException(
-                            "path must start with / on "
-                                    + method.getName());
-                }
-
-                String parameters = Stream.of(
-                            method.getParameterTypes())
-                        .map(Class::getTypeName)
-                        .collect(Collectors.joining(","));
-
-                String signature = method.getName()
-                        + "(" + parameters + ")";
-
-                result.add(new EndpointInfo(
-                        signature,
-                        endpoint.value(),
-                        endpoint.priority()));
+            if (annotation == null) {
+                // Cache cả trường hợp annotation không xuất hiện.
+                return new PolicyInfo(false, "", 30);
             }
 
-            result.sort(Comparator.comparing(
-                    EndpointInfo::signature));
-            return List.copyOf(result);
-        }
-    }
+            if (annotation.timeoutSeconds() <= 0) {
+                throw new IllegalArgumentException(
+                    "timeoutSeconds phải > 0 trên " + type.getName()
+                );
+            }
 
-    static class Service {
-        @Endpoint(value = "/orders", priority = 2)
-        void list() {
+            return new PolicyInfo(
+                true,
+                annotation.owner(),
+                annotation.timeoutSeconds()
+            );
         }
-
-        @Endpoint("/orders/detail")
-        void detail(String id) {
-        }
-    }
-
-    static class EmptyService {
-        void health() {
-        }
-    }
+    };
 
     public static void main(String[] args) {
-        EndpointCache cache = new EndpointCache();
+        PolicyInfo first = POLICIES.get(OrdersService.class);
+        PolicyInfo second = POLICIES.get(OrdersService.class);
+        PolicyInfo missing = POLICIES.get(PlainService.class);
 
-        List<EndpointInfo> first =
-                cache.describe(Service.class);
-        for (EndpointInfo info : first) {
-            System.out.println(info.signature()
-                    + " -> " + info.path()
-                    + ",priority=" + info.priority());
-        }
-        System.out.println("afterFirst=" + cache.scanAttempts());
-
-        List<EndpointInfo> second =
-                cache.describe(Service.class);
-        System.out.println("sameSnapshot=" + (first == second));
-        System.out.println("afterSecond=" + cache.scanAttempts());
-
-        System.out.println("emptySize="
-                + cache.describe(EmptyService.class).size());
-        cache.describe(EmptyService.class);
-        System.out.println("afterEmptyTwice="
-                + cache.scanAttempts());
-
-        cache.invalidate(Service.class);
-        cache.describe(Service.class);
-        System.out.println("afterInvalidate="
-                + cache.scanAttempts());
-
-        try {
-            second.clear();
-        } catch (UnsupportedOperationException ex) {
-            System.out.println("modifiable=false");
-        }
+        System.out.println("sameInfo=" + (first == second));
+        System.out.println("owner=" + first.owner);
+        System.out.println("timeout=" + first.timeoutSeconds);
+        System.out.println("plainHasPolicy=" + missing.present);
+        System.out.println("computations=" + calculations.get());
     }
 }
 ```
 
-Biên dịch và chạy:
+Biên dịch và chạy với JDK 7 trở lên:
 
-```shell
-javac --release 17 -encoding UTF-8 AnnotationCacheDemo.java
-java AnnotationCacheDemo
+```bash
+javac RuntimeAnnotationCacheDemo.java
+java RuntimeAnnotationCacheDemo
 ```
 
-Kết quả chuẩn trong lần chạy một luồng này:
+Kết quả dự kiến khi chạy đơn luồng:
 
 ```text
-detail(java.lang.String) -> /orders/detail,priority=0
-list() -> /orders,priority=2
-afterFirst=1
-sameSnapshot=true
-afterSecond=1
-emptySize=0
-afterEmptyTwice=2
-afterInvalidate=3
-modifiable=false
+sameInfo=true
+owner=orders-team
+timeout=15
+plainHasPolicy=false
+computations=2
+```
+
+Phân tích:
+
+1. `POLICIES.get(OrdersService.class)` tra cứu giá trị được liên kết với đúng lớp `OrdersService`.
+2. Lần đầu chưa có dữ liệu, `computeValue` đọc annotation, kiểm tra `timeoutSeconds` và tạo một `PolicyInfo`.
+3. Lần gọi tiếp theo cho cùng `Class<?>` trả lại giá trị đã liên kết. Trong ví dụ đơn luồng, `first == second` là `true`.
+4. `PlainService` không có `@ServicePolicy` nhưng vẫn được cache bằng một đối tượng `PolicyInfo` có `present == false`. Đây là **negative caching**, tránh tra cứu lại sự vắng mặt.
+5. Sau hai lớp khác nhau, bộ đếm `calculations` bằng `2` trong lần chạy đơn luồng như ví dụ.
+
+**Lưu ý đồng thời:** `ClassValue.computeValue` **có thể được gọi nhiều lần cho cùng một lớp khi có các luồng chạy đua**, dù các lệnh `get` cuối cùng dùng giá trị được liên kết. Vì vậy, đừng đưa side effect không lặp lại an toàn (như gửi email, ghi giao dịch, tăng số thứ tự nghiệp vụ) vào `computeValue`. Bộ đếm trong ví dụ chỉ dùng để quan sát lần tính ở tình huống đơn luồng, không thể dùng để khẳng định “chính xác một lần” dưới mọi tải.
+
+### 5.2. Vì sao ClassValue giúp quản lý vòng đời?
+
+Nếu dùng một static `ConcurrentHashMap<Class<?>, PolicyInfo>` tồn tại đến hết đời JVM, mỗi khóa `Class<?>` được giữ bằng tham chiếu mạnh. Trong môi trường plugin hoặc ứng dụng có thay classloader, các khóa cũ có thể giữ lớp và classloader ở lại bộ nhớ lâu hơn mong muốn.
+
+`ClassValue` cung cấp cơ chế liên kết giá trị với lớp và quản lý vòng đời theo các đối tượng `Class`, giúp tránh việc ứng dụng phải tự giữ một bảng toàn cục khóa `Class<?>`. Nó cũng cung cấp phương thức `remove(Class<?>)` khi cần loại bỏ một liên kết đã lưu.
+
+Dù vậy, `ClassValue` không phải giải pháp cho mọi loại cache:
+
+- Nó phù hợp với **khóa là `Class<?>`**, không phải mọi `Method`/`Field` riêng lẻ.
+- Một giá trị cache được công bố ở nơi khác vẫn có thể kéo dài vòng đời của các đối tượng mà nó tham chiếu tới.
+- Nếu một thành phần tiếp tục giữ trực tiếp tham chiếu tới lớp hoặc classloader, `ClassValue` không thể xóa tham chiếu đó hộ ứng dụng.
+- Thay đổi chính sách trong dữ liệu bên ngoài không tự làm thay đổi annotation hay kết quả đã cache; cần chiến lược cấu hình và vô hiệu hóa phù hợp.
+
+## 6. Cache theo phương thức với ConcurrentHashMap
+
+Nếu metadata gắn trên từng phương thức, `ClassValue<Metadata>` đơn giản như ví dụ trước không còn đủ chi tiết. Một giải pháp trực tiếp là `ConcurrentHashMap<Method, Metadata>` trong **phạm vi vòng đời được quản lý**, chẳng hạn một registry của ứng dụng.
+
+### 6.1. Caching kết quả hiện diện và vắng mặt
+
+Giả sử có annotation sau:
+
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface RetryBudget {
+    int attempts();
+}
+```
+
+Một cách cache metadata:
+
+```java
+import java.lang.reflect.Method;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+
+final class RetryMetadataCache {
+    private final ConcurrentMap<Method, Optional<Integer>> attemptsByMethod =
+            new ConcurrentHashMap<>();
+
+    Optional<Integer> attemptsFor(Method method) {
+        return attemptsByMethod.computeIfAbsent(method, m -> {
+            RetryBudget annotation =
+                    m.getDeclaredAnnotation(RetryBudget.class);
+            return annotation == null
+                    ? Optional.empty()
+                    : Optional.of(annotation.attempts());
+        });
+    }
+
+    void clear() {
+        attemptsByMethod.clear();
+    }
+}
 ```
 
 Giải thích:
 
-- Lần đầu với `Service` quét metadata; lần thứ hai lấy cùng kết quả đã gắn với lớp.
-- `EmptyService` tạo danh sách rỗng. Lần đọc tiếp không quét lại.
-- `invalidate(Service.class)` bỏ liên kết của lớp đó; lần đọc sau phân tích lại.
-- `List.copyOf` cùng record chỉ chứa chuỗi và số tạo kết quả không cho bên gọi sửa.
-- `priority` được lưu nhưng thứ tự ví dụ cố ý theo chữ ký, không theo priority.
-- Bộ đếm chỉ ghi nhận số lần hàm phân tích được gọi, **không chứng minh hệ số tăng tốc**.
+- `Method` làm khóa vì annotation được đặt trên từng **khai báo phương thức**.
+- `getDeclaredAnnotation` chỉ xem annotation khai báo trực tiếp trên phương thức đó; điều này tránh hiểu nhầm về kế thừa annotation ở phương thức ghi đè.
+- `Optional<Integer>` biểu diễn cả hai trường hợp: có `@RetryBudget` và không có. `ConcurrentHashMap` không nhận giá trị `null`, vì vậy không thể dùng `null` làm kết quả cache vắng mặt.
+- `computeIfAbsent` giúp thiết lập giá trị khi chưa có khóa, hỗ trợ truy cập đồng thời theo hợp đồng của `ConcurrentHashMap`.
+- `clear()` cho phép giải phóng bảng khi registry kết thúc vòng đời hoặc khi người quản lý hệ thống quyết định xây lại metadata.
 
-Cache không giữ đối tượng nghiệp vụ `Service` và không lưu trạng thái của một yêu cầu. Dữ liệu trong `EndpointInfo` là bản chiếu metadata phục vụ mục đích cụ thể.
+**Giới hạn quan trọng:** nếu `RetryMetadataCache` là một trường static tồn tại suốt JVM và tiếp nhận `Method` từ các plugin liên tục được nạp rồi gỡ, các khóa `Method` có thể giữ tham chiếu đến lớp khai báo và classloader. Khi đó cần quản lý vòng đời cache hoặc chuyển sang cache theo lớp với cấu trúc con phù hợp, thay vì cứ để bảng tăng vô hạn.
 
-## 5. Đồng thời: không giả định computeValue chỉ chạy đúng một lần
+### 6.2. Vì sao nên dùng computeIfAbsent cẩn thận?
 
-Khi nhiều luồng cùng gọi `ClassValue.get` cho một lớp chưa có giá trị, có thể có nhiều lần gọi `computeValue` cạnh tranh; một giá trị được liên kết và trả về theo hợp đồng của `ClassValue`. Vì vậy không dùng hàm tính như một điểm thực hiện tác dụng phụ cần “đúng một lần”, chẳng hạn đăng ký dịch vụ bên ngoài. [ClassValue: tính giá trị khi cạnh tranh](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassValue.html)
+Hàm cung cấp cho `computeIfAbsent` nên tính metadata **nhanh, xác định được và không có tác dụng phụ bất ngờ**. Tránh gọi lại chính cache theo cách đệ quy, tránh các hoạt động chậm hoặc I/O không cần thiết, và không giả định rằng mọi ngoại lệ đều được cache.
 
-Trong ví dụ, quét cùng một lớp nhiều lần vẫn tạo kết quả tương đương. `AtomicInteger` chỉ là công cụ quan sát, nên giá trị bộ đếm khi có cạnh tranh không được khẳng định bằng stdout một luồng.
+Nếu hàm tính ném ngoại lệ, ánh xạ thường không được thiết lập; lần gọi sau có thể tính lại và lại ném ngoại lệ. Nên kiểm tra và báo lỗi cấu hình ở bước khởi tạo nếu có thể.
 
-Cần giữ hai điều riêng:
+Trường hợp giá trị cache dựa trên nhiều điều kiện (ví dụ annotation trên lớp và phương thức, thứ tự ưu tiên của cấu hình), hãy gộp việc diễn giải ấy vào một hàm duy nhất và cache **kết quả cuối cùng**, không tùy tiện cache những kết quả trung gian có ngữ nghĩa khác nhau.
 
-- Cơ chế lấy/lưu mục phải đúng khi nhiều luồng dùng chung.
-- Đối tượng kết quả cũng phải an toàn để chia sẻ.
+## 7. Chọn đúng ngữ nghĩa tra cứu để tránh cache sai dữ liệu
 
-Dùng một map an toàn theo luồng không tự làm một `ArrayList` giá trị có thể thay đổi trở nên an toàn. Xây hoàn chỉnh kết quả trước khi đưa vào cache, rồi ưu tiên metadata bất biến. Nếu metadata chứa mảng hay collection lồng, cần bảo vệ cả phần bên trong; bọc danh sách ngoài là chưa đủ.
+Một cache chạy nhanh nhưng trả metadata sai sẽ làm lỗi xảy ra trên mọi yêu cầu tiếp theo.
 
-Nếu hàm tính ném lỗi, không nên coi lớp đó đã được lưu thành công. Với lỗi cấu hình cố định, ứng dụng có thể chọn phát hiện sớm khi khởi động; không âm thầm trả kế hoạch rỗng để làm biến mất lỗi.
+### 7.1. Annotation kế thừa trên lớp
 
-## 6. Quản lý bộ nhớ và vòng đời class loader
+Annotation có thể được khai báo `@Inherited`. Khi đó, với truy vấn được Java cho phép, `Class.getAnnotation(A.class)` trên lớp con có thể trả annotation kế thừa từ lớp cha; `getDeclaredAnnotation(A.class)` chỉ tìm trên chính lớp con.
 
-Cache tồn tại lâu có thể giữ `Class`, `Method`, `Field`, kiểu annotation hoặc các đối tượng liên quan đến class loader. Ví dụ suy luận đường tham chiếu cần xem xét:
+```java
+import java.lang.annotation.Inherited;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 
-```text
-đối tượng sống lâu
-    → map cache
-    → khóa Class hoặc giá trị Method
-    → lớp và class loader liên quan
+@Inherited
+@Retention(RetentionPolicy.RUNTIME)
+@interface Region {
+    String value();
+}
+
+@Region("ap-southeast")
+class ParentService {
+}
+
+class ChildService extends ParentService {
+}
+
+// ChildService.class.getAnnotation(Region.class) != null
+// ChildService.class.getDeclaredAnnotation(Region.class) == null
 ```
 
-Nếu ứng dụng có nạp lại plugin hoặc tạo nhiều class loader, một map toàn cục không dọn mục có thể giữ những cấu trúc đáng lẽ đã hết cần thiết. Việc dỡ lớp phụ thuộc vòng đời class loader và không được bảo đảm xảy ra ngay tại một thời điểm cụ thể. [JLS §12.7](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.7)
+Nếu cache cho cả hai cách tra cứu, phải phân biệt **chế độ declared** và **chế độ inherited**. `@Inherited` chỉ có ngữ nghĩa kế thừa trên lớp; không tự làm annotation trên phương thức, interface hoặc package được kế thừa theo cùng cách.
 
-| Cách quản lý | Điểm cần quyết định |
+### 7.2. Repeatable annotation và nhiều kết quả
+
+Từ Java 8, `@Repeatable` cho phép cùng một kiểu annotation xuất hiện nhiều lần trên một khai báo. API `getAnnotationsByType(...)` được thiết kế để trả về các annotation theo quy tắc repeatable, khác với việc chỉ lấy một annotation bằng `getAnnotation(...)`.
+
+Nếu nghiệp vụ cần **toàn bộ** các quyền, route hoặc nhãn, cache chỉ một annotation sẽ làm mất dữ liệu. Hãy sử dụng API đúng và lưu **danh sách bất biến** của tất cả giá trị đã chuẩn hóa.
+
+### 7.3. Metadata có thể đến từ nhiều cấp
+
+Một framework có thể xây chính sách theo độ ưu tiên:
+
+```text
+Annotation trên method
+        |
+        v
+Nếu vắng, xem annotation trên class
+        |
+        v
+Nếu vắng, sử dụng cấu hình mặc định
+```
+
+Đây là **quy tắc riêng của ứng dụng**, không phải hành vi mặc định của tất cả Reflection API. Nếu đã tính chính sách hiệu lực theo nhiều cấp, cache kết quả cuối theo đúng phương thức và lớp liên quan. Không lấy một kết quả “có annotation trực tiếp không?” rồi dùng như thể đó là “chính sách hiệu lực là gì?”.
+
+## 8. Bộ nhớ, classloader và vô hiệu hóa cache
+
+### 8.1. Các rủi ro giữ bộ nhớ quá lâu
+
+Một cache mạnh toàn cục như:
+
+```java
+static final ConcurrentMap<Class<?>, Object> cache =
+        new ConcurrentHashMap<>();
+```
+
+không có giới hạn số khóa và không tự hết hạn. Trong ứng dụng có nạp lớp động, nó có thể giữ lại nhiều đối tượng `Class`, từ đó cản quá trình thu gom classloader. Khóa `Method` hoặc `Field` cũng có thể giữ các lớp liên quan.
+
+Bộ nhớ mà cache sử dụng không chỉ là các entry: giá trị có thể chứa mảng, danh sách, đối tượng metadata, tham chiếu tới kiểu Java hoặc callback của plugin. Ngay cả cache có khóa yếu cũng cần xem xét **giá trị có tham chiếu ngược về khóa hay không**, vì tham chiếu mạnh từ giá trị có thể làm vô hiệu mục tiêu giải phóng bộ nhớ.
+
+### 8.2. Chiến lược phù hợp với vòng đời
+
+| Bối cảnh | Cách tiếp cận thường phù hợp |
 | --- | --- |
-| Cache thuộc một ứng dụng/plugin | Bỏ toàn bộ cache khi chủ sở hữu kết thúc; tránh để nơi sống lâu hơn giữ nó |
-| `ConcurrentHashMap<Class<?>, ...>` | Tự quản lý số mục và việc xóa; map giữ tham chiếu mạnh |
-| `ClassValue<Metadata>` | Phù hợp metadata gắn với lớp; không cần tự giữ một bảng khóa lớp toàn cục |
-| Cache có giới hạn số mục | Quyết định dung lượng, đẩy mục và chấp nhận tính lại |
+| Một tập lớp cố định, ứng dụng chạy lâu dài | Khởi tạo registry metadata một lần và dùng lại |
+| Tra cứu metadata theo `Class<?>`, có classloader động | Cân nhắc `ClassValue` |
+| Tra cứu theo `Method` trong một thành phần ngắn hạn | `ConcurrentHashMap<Method, Metadata>` thuộc vòng đời thành phần |
+| Plugin được tải/gỡ nhiều lần | Giữ cache trong plugin/registry và đóng, xóa khi gỡ; rà soát tham chiếu sống lâu |
+| Dữ liệu đọc từ cấu hình thay đổi lúc chạy | Phân biệt cache metadata annotation tĩnh với cache cấu hình động; làm mới rõ ràng |
 
-`ClassValue` không phải bộ cache có giới hạn dung lượng theo LRU hay hết hạn theo thời gian. Nó cũng không sửa những tham chiếu khác do ứng dụng giữ bên ngoài. Nếu sao chép mọi metadata đã đọc vào một danh sách toàn cục khác, vẫn cần xem lại vòng đời danh sách đó.
+### 8.3. Khi nào phải làm mới cache?
 
-### Vì sao WeakHashMap không tự giải quyết mọi vấn đề?
+Thông thường annotation của một lớp đã nạp là metadata cố định theo mã được biên dịch. Tuy nhiên, ứng dụng có thể **nạp lại lớp bằng classloader mới**, thay module/plugin hoặc thay đổi dữ liệu dùng để diễn giải annotation.
 
-`WeakHashMap` giữ khóa yếu nhưng giữ giá trị bằng tham chiếu mạnh. Nếu giá trị trỏ ngược về khóa, chẳng hạn metadata chứa một `Method` thuộc chính lớp khóa, đường tham chiếu qua giá trị có thể giữ khóa sống. Map này cũng không tự đồng bộ hóa cho nhiều luồng. [API WeakHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/WeakHashMap.html)
+Ví dụ, `@ServicePolicy(timeoutSeconds = 15)` không tự thay đổi chỉ vì cơ sở dữ liệu cấu hình mới đặt timeout là `20`. Nếu một policy cuối cùng được xây từ cả annotation và cấu hình runtime, cache policy đó cần cơ chế vô hiệu hóa/phiên bản hóa khi nguồn cấu hình thay đổi.
 
-Vì vậy, thay tên kiểu map chưa đủ; phải kiểm tra cả đồ thị tham chiếu và cách dùng đồng thời. Không viết kiểm thử khẳng định mục yếu chắc chắn biến mất ngay sau một lời gọi `System.gc()`: thời điểm thu gom không phải hợp đồng của cache.
+Có hai lớp dữ liệu khác nhau:
 
-## 7. Khi nào cần vô hiệu hóa cache?
+- **Metadata từ bytecode:** thường ổn định trong vòng đời của một `Class<?>` đã nạp.
+- **Chính sách hiệu lực từ nhiều nguồn:** có thể thay đổi mà không nạp lại class.
 
-Với lớp đã nạp và chính sách phân tích cố định, metadata thường được tái sử dụng suốt vòng đời đó. Tuy nhiên, kết quả dẫn xuất có thể phụ thuộc cấu hình thay đổi ngoài lớp.
+Vì vậy, đừng đánh đồng cache annotation với cache toàn bộ cấu hình ứng dụng.
 
-Ví dụ, nếu đường dẫn annotation được ghép với một tiền tố cấu hình, chỉ khóa bằng `Class` không đủ khi tiền tố đổi. Có thể:
+## 9. Đo hiệu năng đúng cách trước khi tối ưu
 
-- Chỉ cache phần metadata thuần từ lớp; ghép cấu hình hiện tại ở bước sau.
-- Tạo cache mới cho mỗi phiên bản chính sách/cấu hình.
-- Vô hiệu hóa mục liên quan theo cơ chế rõ ràng của ứng dụng.
+**Không gán một con số cố định** như “reflection chậm gấp N lần” cho mọi hệ thống. Mỗi tình huống có tập phần tử, thư viện, JVM và tần suất khác nhau.
 
-Trong ví dụ, `remove` chỉ bỏ liên kết cho những lần lấy tiếp theo; các bên đã giữ `first` hay `second` vẫn giữ bản metadata cũ. Nó không biến đổi các bản đã phát ra và không chờ mọi luồng dừng dùng bản cũ. Nếu cần chuyển đổi chính sách đồng bộ trên toàn hệ thống, ứng dụng phải thiết kế ranh giới phiên bản riêng.
+Để đánh giá có nên cache, nên làm theo trình tự:
 
-Không thêm thời gian hết hạn tùy ý chỉ vì cache “nên có TTL”. Với dữ liệu cố định theo lớp, TTL có thể làm lặp phân tích mà không cải thiện tính đúng. Ngược lại, không giữ kết quả chứa cấu hình thay đổi mãi mãi chỉ vì annotation gốc không đổi.
+1. **Xác định đường nóng:** lấy một yêu cầu thực tế, xem mã có gọi `getAnnotation`, `getAnnotations`, quét `getDeclaredMethods` hay dựng metadata nhiều lần không.
+2. **Phân tích bằng profiler:** tách thời gian tìm phương thức, đọc annotation, chuyển metadata thành cấu hình và xử lý nghiệp vụ.
+3. **Tạo baseline:** đo một phiên bản hiện tại chưa thêm cache.
+4. **So sánh với thiết kế cache:** đọc một lần lúc khởi tạo, `ClassValue` hoặc cache theo `Method`.
+5. **Đo cả bộ nhớ:** số entry, lượng dữ liệu được giữ, khả năng giải phóng lớp/classloader và chi phí khởi động.
+6. **Kiểm tra tình huống thực tế:** đa luồng, nhiều classloader, tốc độ thay đổi plugin và trường hợp không có annotation.
 
-## 8. Đo lợi ích đúng câu hỏi
+Nếu cần microbenchmark một thao tác cụ thể, có thể sử dụng **JMH** (Java Microbenchmark Harness) cùng workload được thiết kế cẩn thận. Một vòng `for` đo bằng `System.nanoTime()` dễ bị ảnh hưởng bởi JIT, tối ưu hóa loại bỏ kết quả, warm-up, hoạt động GC và trạng thái cache nội bộ. Kết quả một phép đo thô không đủ cơ sở kết luận.
 
-Đo một vòng lặp bằng `System.nanoTime()` rồi kết luận tỷ lệ tăng tốc dễ bị ảnh hưởng bởi khởi động JVM, tối ưu JIT, mã không được dùng và thứ tự chạy các trường hợp.
+Đặc biệt, nếu JDK đã cache một phần metadata reflection, thêm cache bên ngoài có thể chủ yếu tiết kiệm **bước chuyển metadata thành cấu hình** chứ không tiết kiệm toàn bộ chi phí giả định của quá trình đọc bytecode.
 
-Khi cần microbenchmark, JMH là công cụ OpenJDK dành cho việc xây dựng và chạy benchmark JVM. Hãy dùng cấu hình benchmark đúng thay vì sao chép số liệu từ một máy khác. [Dự án OpenJDK JMH](https://github.com/openjdk/jmh)
+## 10. Tối ưu cho tính đúng đắn: các lỗi thường gặp
 
-Một thiết kế đo nên tách:
+### 10.1. Quên runtime retention
 
-1. **Lần đầu:** tính metadata cho lớp chưa có mục.
-2. **Đã có mục:** lấy và sử dụng metadata đã tính.
-3. **Luồng xử lý đầy đủ:** so sánh cùng hành vi với/không cache.
-4. **Nhiều lớp:** xem bộ nhớ khi số lớp tăng.
-5. **Nhiều luồng:** xem ảnh hưởng cạnh tranh lúc tạo mục và lúc đọc.
+```java
+@interface NoRuntimeTag {
+}
 
-Đảm bảo kết quả benchmark được sử dụng để tránh mã bị tối ưu bỏ. Có warmup, các lần chạy độc lập và thông tin JDK/môi trường. Báo cả thời gian, lượng cấp phát và điều kiện đo khi chúng có liên quan; không diễn giải bộ đếm quét của ví dụ thành thông lượng.
+// Khi không có @Retention(RUNTIME), mặc định retention là CLASS:
+// SomeType.class.getAnnotation(NoRuntimeTag.class) trả null.
+```
 
-### Tự kiểm tra
+Một cache không thể tự khắc phục việc annotation không hiện diện ở runtime. Nếu cần reflection, khai báo đúng `@Retention(RetentionPolicy.RUNTIME)` và đưa metadata vào sản phẩm build.
 
-1. Bỏ dòng `invalidate` trong chương trình: bộ đếm cuối thay đổi thế nào?
-2. Gọi `describe(EmptyService.class)` nhiều lần: vì sao danh sách rỗng cũng đáng được cache?
-3. Thêm phương thức nạp chồng `list(String)`: tại sao chỉ tên `list` không đủ làm danh tính phương thức?
-4. Để hai cache có chính sách đọc khác nhau dùng chung một map chỉ khóa bằng lớp: mô tả trường hợp kết quả bị trộn sai.
-5. Nếu cache trả `ArrayList` có thể sửa, một bên gọi xóa phần tử sẽ ảnh hưởng những bên nào?
-6. Nếu metadata chứa trạng thái yêu cầu hiện tại thay vì cấu hình cố định, vì sao việc chia sẻ nó giữa các yêu cầu làm sai kết quả?
+### 10.2. Dùng null trực tiếp làm giá trị ConcurrentHashMap
+
+```java
+// Không hợp lệ với ConcurrentHashMap: map không chấp nhận null value.
+// cache.put(method, null);
+```
+
+Dùng `Optional.empty()`, một đối tượng sentinel hoặc một kiểu kết quả có cờ `present` rõ ràng để cache “không có annotation”.
+
+### 10.3. Dùng sai khóa cache
+
+```java
+// Ví dụ rủi ro:
+// Map<String, PolicyInfo> byName = ...;
+// byName.put(serviceClass.getName(), info);
+```
+
+Hai classloader có thể nạp các lớp **trùng tên nhưng khác kiểu thực tế**. Cache toàn cục chỉ dùng `Class.getName()` có thể làm metadata của classloader này xuất hiện cho classloader khác.
+
+Ưu tiên khóa `Class<?>` hoặc `Method` khi metadata gắn với đúng đối tượng phản chiếu đó, và kết hợp chiến lược vòng đời phù hợp.
+
+### 10.4. Cache dữ liệu mutable rồi trả ra trực tiếp
+
+```java
+@interface Permissions {
+    String[] value();
+}
+```
+
+Nếu diễn giải `Permissions.value()` thành một `ArrayList<String>` rồi cache danh sách đó, trả thẳng cùng danh sách mutable cho mọi caller có thể khiến một caller sửa dữ liệu của caller khác.
+
+Hãy tạo một cấu hình bất biến hoặc trả bản sao phòng vệ khi cần. Ví dụ, dùng `List.copyOf(...)` (Java 10+) khi dữ liệu không có `null`, hoặc các lựa chọn bất biến tương đương với mức Java dự án hỗ trợ.
+
+### 10.5. Quên quản lý vòng đời khi dùng plugin
+
+Một `static Map<Method, ...>` sống đến hết JVM và tích lũy metadata từ nhiều lần tải plugin có thể làm classloader cũ không được giải phóng. Cần thiết kế sự kiện kết thúc plugin/registry rõ ràng, hoặc sử dụng cơ chế cache có vòng đời gắn với lớp.
+
+### 10.6. Tính lại vì quên cache kết quả thiếu annotation
+
+Nếu phương thức không mang annotation, gọi `getAnnotation(...)` và nhận `null` liên tục vẫn là công việc. Khi tỷ lệ vắng mặt cao, hãy cache **kết quả vắng mặt** bằng sentinel hoặc `Optional.empty()`, đồng thời bảo đảm cache vẫn có vòng đời phù hợp.
+
+### 10.7. Đọc cùng annotation nhưng sai quy tắc kế thừa
+
+`getAnnotation`, `getDeclaredAnnotation` và `getAnnotationsByType` có quy tắc khác nhau, nhất là với lớp sử dụng `@Inherited` và repeatable annotation. Cần định nghĩa rõ cache lưu **kết quả của thao tác nào** và không dùng một giá trị đơn lẻ thay thế tùy tiện cho các chế độ tra cứu khác nhau.
+
+## 11. Bài tập tự kiểm tra
+
+Xét annotation và hai lớp:
+
+```java
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+import java.lang.annotation.ElementType;
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface Endpoint {
+    String value();
+}
+
+@Endpoint("/orders")
+class OrderEndpoint {
+}
+
+class HealthEndpoint {
+}
+```
+
+Giả sử có cache:
+
+```java
+static final ClassValue<String> ROUTE = new ClassValue<String>() {
+    @Override
+    protected String computeValue(Class<?> type) {
+        Endpoint route = type.getAnnotation(Endpoint.class);
+        return route == null ? "<none>" : route.value();
+    }
+};
+```
+
+**Câu hỏi:**
+
+1. `ROUTE.get(OrderEndpoint.class)` và `ROUTE.get(HealthEndpoint.class)` trả về gì?
+2. Vì sao nên lưu chuỗi `"<none>"` hoặc một cấu trúc đánh dấu vắng mặt khi annotation không tồn tại?
+3. Trong trường hợp hai luồng gọi đồng thời `ROUTE.get(OrderEndpoint.class)` khi cache chưa được thiết lập, có thể khẳng định `computeValue` chạy đúng một lần không?
+4. Nếu một static `ConcurrentHashMap<Class<?>, String>` liên tục nhận lớp từ các plugin đã gỡ, rủi ro gì có thể xảy ra?
+5. Nếu muốn đọc `@Endpoint` trên từng phương thức thay vì trên lớp, có thể dùng `ClassValue<String>` trên kiểu lớp như ví dụ để phân biệt mọi phương thức không?
+6. Khi cấu hình URL runtime được thay đổi trong cơ sở dữ liệu, việc cache chuỗi đọc từ `@Endpoint` có tự phản ánh cấu hình mới không?
+
+**Gợi ý đáp án:**
+
+1. Kết quả lần lượt là `"/orders"` và `"<none>"`.
+2. Ghi nhận trường hợp vắng mặt giúp tránh tra cứu reflection lặp lại khi lớp không có annotation.
+3. **Không.** `ClassValue.computeValue` có thể chạy hơn một lần dưới cạnh tranh; không đặt side effect đòi hỏi exactly-once vào hàm này.
+4. Cache với khóa tham chiếu mạnh có thể giữ `Class`/classloader ở lại bộ nhớ, dẫn đến tăng mức sử dụng bộ nhớ và cản thu gom lớp.
+5. **Không đủ.** Cần khóa hoặc cấu trúc có thể phân biệt từng `Method`, có thể thiết kế cache theo lớp chứa map phương thức hoặc một cache `Method` có vòng đời quản lý rõ ràng.
+6. **Không.** Annotation là metadata được biên dịch vào lớp; dữ liệu cấu hình runtime cần cơ chế hợp nhất và làm mới riêng.
+
+## 12. Tài liệu tham khảo
+
+- [Java SE API — AnnotatedElement](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedElement.html): hợp đồng các phương thức tra cứu annotation, declared, inherited và repeatable.
+- [Java SE API — ClassValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassValue.html): gắn giá trị theo `Class<?>`, tính toán khi thiếu và quản lý vòng đời.
+- [Java SE API — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): map đồng thời và `computeIfAbsent`.
+- [Java SE API — RetentionPolicy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/RetentionPolicy.html): các chính sách lưu giữ metadata.
+- [OpenJDK — JMH](https://openjdk.org/projects/code-tools/jmh/): công cụ microbenchmark dành cho môi trường JVM.
+
+**Ghi nhớ:** runtime annotation là metadata được đọc bằng reflection; chi phí đáng tối ưu thường là **tra cứu và diễn giải lặp lại trên đường nóng**. Khi cần cache, ưu tiên cấu hình đã chuẩn hóa, chọn khóa đúng ngữ nghĩa, lưu cả kết quả vắng mặt và quản lý vòng đời theo lớp hoặc thành phần. `ClassValue` là công cụ phù hợp cho cache theo `Class<?>`; cache theo `Method` đòi hỏi quản lý đồng thời và rủi ro giữ classloader. Chỉ thêm tối ưu hóa khi có nhu cầu và bằng chứng đo đạc phù hợp.

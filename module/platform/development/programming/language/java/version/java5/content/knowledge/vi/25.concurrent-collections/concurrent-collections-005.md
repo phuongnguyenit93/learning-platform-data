@@ -1,269 +1,648 @@
-# Quy tắc `null` của `ConcurrentHashMap`
+# Quy tắc null của ConcurrentHashMap
 
-## 1. Quy tắc nền tảng: không lưu khóa hoặc giá trị `null`
+## 1. Vì sao ConcurrentHashMap không nhận null?
 
-`ConcurrentHashMap<K,V>` không cho phép khóa `null` và không cho phép giá trị ánh xạ là `null`. Đó là hợp đồng của lớp, không phải một tùy chọn có thể bật khi tạo map.
+`ConcurrentHashMap` là một collection đồng thời trong `java.util.concurrent`. Nó cho phép nhiều luồng đọc và cập nhật map cùng lúc với các bảo đảm đồng bộ được định nghĩa trong API. Một quy tắc quan trọng của lớp này là **không chấp nhận `null` làm key hoặc value**.
 
-```java
-ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>();
-map.put(null, "A");     // NullPointerException
-map.put("key", null);   // NullPointerException
-```
+Quy tắc này áp dụng cho cả hai vị trí:
 
-Đoạn trên minh họa hai thao tác lỗi riêng biệt; nếu chạy lần lượt mà không bắt ngoại lệ, chương trình dừng ở thao tác đầu và không tự chạy tiếp đến thao tác thứ hai.
+- Không thể thêm mapping có key là `null`.
+- Không thể thêm mapping có value là `null`.
+- Các thao tác tra cứu hoặc cập nhật dùng key `null` cũng bị từ chối.
+- Các thao tác nhận value không được phép dùng `null` làm giá trị cần so sánh hoặc ghi vào map.
 
-Tuy nhiên, không được rút gọn thành “mọi chỗ xuất hiện `null` đều ném lỗi”. `null` có ba vai trò cần tách rõ:
+Ví dụ:
 
-| Vai trò | Ví dụ | Ý nghĩa |
-| --- | --- | --- |
-| Dữ liệu định lưu vào map | `put("key", null)` | Không hợp lệ |
-| Kết quả tra cứu | `get("missing")` trả `null` | Không có ánh xạ ở lần tra cứu đó |
-| Kết quả của hàm tính lại | `compute(key, (k, old) -> null)` | Có thể yêu cầu không lưu hoặc xóa ánh xạ, tùy phương thức |
+~~~java
+ConcurrentHashMap<String, String> map =
+    new ConcurrentHashMap<String, String>();
 
-Quy tắc khóa/giá trị và các hợp đồng phương thức đang dùng được mô tả tại [Java SE `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html). Nội dung trong bài không cần API đã lỗi thời.
+map.put("user-1", "An");
 
-## 2. Vì sao “không tìm thấy” có thể được biểu diễn rõ bằng `null`?
+String name = map.get("user-1"); // "An"
+String missing = map.get("user-2"); // null: không có mapping
+~~~
 
-Với `HashMap`, một khóa có thể được gắn với giá trị `null`, nên `get(key) == null` có thể là “không có khóa” hoặc “có khóa nhưng giá trị là null”. Với `ConcurrentHashMap`, trường hợp thứ hai không tồn tại trong dữ liệu được lưu.
+Nếu key không tồn tại, `get(key)` trả về `null`. Vì map không bao giờ lưu value `null`, kết quả này có ý nghĩa rõ ràng: tại thời điểm đọc, map không có mapping cho key đó.
 
-Do đó, một lần `get(key)` trả `null` có ý nghĩa rõ: lần đọc đó không tìm thấy ánh xạ. Điều này đặc biệt hữu ích khi các luồng có thể đồng thời thêm và xóa khóa.
+Quy tắc này vẫn được giữ trong Java hiện đại. Nó là một phần của hợp đồng sử dụng `ConcurrentHashMap`, không phải chi tiết triển khai có thể tùy ý thay đổi.
 
-Nhưng “rõ nghĩa tại lần đọc” không có nghĩa “sẽ giữ nguyên đến bước kế tiếp”. Ví dụ:
+Bài thuộc chương **Collection đồng thời** của module **JAVA_VERSION_JAVA5**. Trọng tâm là lý do cấm null, cách diễn giải kết quả tra cứu, những API bị ảnh hưởng và cách biểu diễn trạng thái “chưa có dữ liệu”, “đã tìm nhưng không có kết quả” hoặc “có kết quả” mà không đưa null vào map.
 
-```java
-String value = map.get("job-1");
+## 2. Những thao tác nào từ chối null?
+
+Các thao tác chính của `ConcurrentHashMap` không chấp nhận null key hoặc null value:
+
+| Thao tác | Hành vi với null |
+|---|---|
+| `put(null, value)` | Ném `NullPointerException` |
+| `put(key, null)` | Ném `NullPointerException` |
+| `putIfAbsent(null, value)` | Ném `NullPointerException` |
+| `putIfAbsent(key, null)` | Ném `NullPointerException` |
+| `get(null)` | Ném `NullPointerException` |
+| `containsKey(null)` | Ném `NullPointerException` |
+| `containsValue(null)` | Ném `NullPointerException` |
+| `remove(null)` | Ném `NullPointerException` |
+| `replace(key, null)` | Ném `NullPointerException` |
+| `replace(key, oldValue, null)` | Ném `NullPointerException` |
+
+Các overload có đối số key hoặc value cũng tuân theo quy tắc không-null. Khi dùng một API cụ thể, hãy kiểm tra hợp đồng của phương thức đó; nguyên tắc thiết kế vẫn là không truyền null vào vị trí key/value của map.
+
+Ví dụ:
+
+~~~java
+ConcurrentHashMap<String, String> map =
+    new ConcurrentHashMap<String, String>();
+
+map.put("theme", "dark");
+
+// Mỗi dòng sau đều ném NullPointerException:
+map.put(null, "value");
+map.put("theme", null);
+map.get(null);
+map.containsKey(null);
+map.containsValue(null);
+~~~
+
+Không dùng `NullPointerException` làm nhánh điều khiển thông thường. Hãy kiểm tra dữ liệu đầu vào tại ranh giới nhận dữ liệu và trả lỗi có ý nghĩa cho tầng gọi.
+
+### Null key khác key không tồn tại
+
+Hai trường hợp sau không giống nhau:
+
+- `map.get("unknown")`: key hợp lệ nhưng chưa có mapping, kết quả là null.
+- `map.get(null)`: đối số key không hợp lệ, phương thức ném `NullPointerException`.
+
+Đừng gộp hai trường hợp thành cùng một trạng thái “không tìm thấy”. Key null thường là lỗi dữ liệu đầu vào hoặc lỗi lập trình cần được phát hiện sớm.
+
+## 3. Ý nghĩa của get(key) khi value không thể null
+
+Ở một map cho phép lưu value null, kết quả null từ `get(key)` có thể có hai nghĩa:
+
+1. Key không có trong map.
+2. Key có trong map nhưng value được lưu là null.
+
+Caller phải gọi thêm `containsKey(key)` mới phân biệt được hai trường hợp.
+
+`ConcurrentHashMap` loại bỏ sự mơ hồ này bằng cách không cho lưu null value:
+
+~~~java
+String value = map.get(key);
+
 if (value == null) {
-    map.put("job-1", "NEW");
+    // Không có mapping cho key tại thời điểm get được thực hiện.
+} else {
+    // Có mapping và value khác null.
 }
-```
+~~~
 
-Đoạn minh họa vẫn có khoảng đua: một luồng khác có thể thêm giá trị sau `get` và trước `put`, rồi bị ghi đè. Quy tắc không lưu `null` không làm cả chuỗi kiểm tra – hành động trở thành nguyên tử.
+Đây là lợi ích trực tiếp của quy tắc null: một lần tra cứu có thể phân biệt “không có mapping” với “có mapping mang dữ liệu” mà không cần đọc thêm bằng `containsKey`.
 
-Nếu ý định là chỉ thêm khi chưa có, dùng:
+Tuy nhiên, cần hiểu chính xác giới hạn thời gian: kết quả null chỉ nói rằng lần đọc đó không quan sát thấy mapping. Một luồng khác vẫn có thể thêm key ngay sau khi `get` trả về. Nó không bảo đảm key sẽ tiếp tục vắng mặt trong tương lai.
 
-```java
-String previous = map.putIfAbsent("job-1", "NEW");
-```
+## 4. Vì sao quy tắc này hữu ích trong môi trường đồng thời?
 
-`previous == null` nghĩa là lời gọi đã thêm giá trị vì trước đó chưa có ánh xạ tại thao tác nguyên tử này. Nếu trả về giá trị khác `null`, đó là giá trị đang có mà thao tác không ghi đè. Dù vậy, một luồng khác vẫn có thể thay đổi map sau khi phương thức trở về.
+Trong một map thông thường, caller đôi khi phải kết hợp hai thao tác:
 
-## 3. Các đầu vào thường gây `NullPointerException`
+~~~java
+if (map.containsKey(key)) {
+    return map.get(key);
+}
+return loadValue();
+~~~
 
-Với một `ConcurrentHashMap<String, String>` hợp lệ, có thể nhớ theo nhóm:
+Nếu map cho phép null value, hai thao tác giúp phân biệt mapping null và key vắng mặt. Nhưng trong môi trường nhiều luồng, giữa hai lần gọi có thể có luồng khác cập nhật hoặc xóa mapping. Kết quả của hai thao tác không tạo thành một giao dịch nguyên tử.
 
-| Lời gọi | Hành vi với `null` |
-| --- | --- |
-| `put(null, "A")` | Khóa không hợp lệ, ném `NullPointerException` |
-| `put("k", null)` | Giá trị không hợp lệ, ném `NullPointerException` |
-| `putIfAbsent("k", null)` | Giá trị không hợp lệ, kể cả khi khóa đã có |
-| `get(null)` | Khóa tra cứu không hợp lệ |
-| `containsKey(null)` | Khóa tra cứu không hợp lệ |
-| `containsValue(null)` | Giá trị tìm kiếm không hợp lệ |
-| `remove(null)` | Khóa không hợp lệ |
-| `replace("k", null)` | Giá trị thay thế không hợp lệ |
-| `merge("k", null, function)` | Giá trị đưa vào không hợp lệ; không phải yêu cầu xóa |
-| `computeIfAbsent("k", null)` | Hàm tính bị thiếu, không hợp lệ |
+Với `ConcurrentHashMap`, value null bị cấm nên `get(key)` trả null đã biểu thị key vắng mặt tại thời điểm đọc. Điều này đơn giản hóa đường đọc và tránh phải dùng cặp `containsKey` rồi `get` chỉ để phân biệt mapping null.
 
-Bảng tập trung vào các lời gọi cụ thể, không tuyên bố mọi tham số của mọi phương thức đều xử lý `null` giống nhau.
+Ví dụ:
 
-### Hai trường hợp dễ kết luận sai
+~~~java
+String cached = cache.get(userId);
 
-**`getOrDefault("missing", null)` có thể trả `null`.** Giá trị mặc định chỉ là kết quả trả về khi chưa tìm thấy khóa; nó không được chèn vào map. Vì vậy việc dùng mặc định `null` ở đây không vi phạm quy tắc lưu trữ.
+if (cached != null) {
+    return cached;
+}
 
-**`remove("k", null)` trả `false` khi khóa hợp lệ.** Đây là phương thức xóa có điều kiện: chỉ xóa nếu giá trị hiện tại khớp giá trị dự kiến. Vì không có ánh xạ mang giá trị `null` trong `ConcurrentHashMap`, điều kiện đó không khớp. Không dùng nó để xóa một khóa bất kể giá trị; nếu đó là ý định, dùng `remove("k")`.
+// Không có mapping được quan sát ở lần get.
+// Có thể cần tải dữ liệu và cập nhật cache.
+~~~
 
-Hai overload `remove(key)` và `remove(key, expectedValue)` có ý nghĩa khác nhau. Cũng không suy rộng hành vi của `ConcurrentHashMap` sang mọi triển khai `Map` chỉ vì cùng tên phương thức.
+Đoạn code này chỉ minh họa cách diễn giải kết quả đọc. Nếu nhiều luồng cùng tải dữ liệu cho một key, chúng vẫn có thể cùng thấy cache miss và cùng thực hiện việc tải. Quy tắc null không tự bảo đảm chỉ một luồng làm công việc đó. Cần dùng thao tác nguyên tử hoặc một cơ chế phối hợp riêng nếu muốn tránh tải trùng.
 
-## 4. `null` trong `compute`: tín hiệu điều khiển, không phải dữ liệu được lưu
+## 5. Không dùng containsKey rồi put như một thao tác nguyên tử
 
-### `computeIfAbsent`: không tạo ánh xạ nếu hàm trả `null`
+Mẫu sau có race condition:
 
-```java
-String result = map.computeIfAbsent("unknown", key -> null);
-```
+~~~java
+if (!map.containsKey(key)) {
+    map.put(key, value);
+}
+~~~
 
-Nếu khóa đang vắng mặt, hàm được dùng để thử tính giá trị. Kết quả `null` khiến map không lưu ánh xạ mới; `result` là `null`. Lần gọi tương lai có thể tính lại vì khóa vẫn chưa có.
+Hai luồng có thể cùng thực hiện:
 
-Nếu khóa đã có giá trị, hàm không được dùng để thay giá trị đó. Không hiểu việc hàm có thể trả `null` là cách xóa một giá trị đang tồn tại qua `computeIfAbsent`.
+1. Luồng A kiểm tra và thấy key chưa có.
+2. Luồng B cũng kiểm tra và thấy key chưa có.
+3. Cả hai cùng gọi put.
+4. Giá trị của luồng ghi sau có thể thay thế giá trị trước.
 
-### `computeIfPresent`: hàm trả `null` thì xóa ánh xạ đang có
+Nếu mục tiêu là chỉ cài đặt giá trị khi key chưa tồn tại, hãy dùng `putIfAbsent`:
 
-```java
-map.computeIfPresent("active", (key, oldValue) -> null);
-```
+~~~java
+String previous = map.putIfAbsent(key, value);
 
-Nếu `"active"` đang có giá trị, hàm được gọi và `null` yêu cầu gỡ ánh xạ. Nếu không có khóa, hàm không cần chạy và map không tạo giá trị mới.
+if (previous == null) {
+    // Lời gọi này đã cài đặt mapping.
+} else {
+    // Một mapping đã tồn tại; previous là value hiện có.
+}
+~~~
 
-### `compute`: nhận `null` cho giá trị cũ khi chưa có khóa
+Do value null bị cấm, kết quả null từ `putIfAbsent` biểu thị thao tác đã thêm mapping. Đây là một thao tác nguyên tử cho một key theo hợp đồng `ConcurrentMap`.
 
-```java
-map.compute("attempts", (key, oldValue) ->
-        oldValue == null ? "first" : "again");
-```
+Đầu vào key và value vẫn phải khác null. `putIfAbsent` không phải cách chuyển null thành giá trị mặc định; nó từ chối null như các thao tác cập nhật khác.
 
-Ở đây `oldValue == null` là đầu vào hợp lệ của hàm để biểu diễn chưa có ánh xạ. Nó không chứng minh map đã lưu một giá trị `null`.
+## 6. Các thao tác nguyên tử liên quan đến mapping
 
-Nếu hàm `compute` trả `null`, ánh xạ đang có bị gỡ; nếu vốn chưa có, khóa tiếp tục vắng mặt. Map không tạo một mục mới với giá trị `null`.
+Quy tắc null giúp kết quả của các thao tác có điều kiện dễ diễn giải hơn. Những phương thức quan trọng đã có từ Java 5 gồm:
 
-Phần cập nhật theo khóa của các phương thức này là nguyên tử theo hợp đồng `ConcurrentHashMap`, nhưng hàm phải ngắn và không sửa chính map trong lúc tính. Không dùng tác dụng phụ bên ngoài rồi mặc định chúng cũng được đưa vào cùng một giao dịch.
+| Phương thức | Ý nghĩa | Kết quả |
+|---|---|---|
+| `putIfAbsent(key, value)` | Thêm nếu chưa có mapping | Trả null nếu vừa thêm; nếu đã có thì trả value cũ |
+| `remove(key, value)` | Xóa nếu key đang ánh xạ đúng value được chỉ định | Trả boolean |
+| `replace(key, value)` | Thay value nếu key đang tồn tại | Trả value cũ hoặc null nếu không có |
+| `replace(key, oldValue, newValue)` | Thay nếu mapping hiện tại khớp oldValue | Trả boolean |
 
-## 5. `merge`: phân biệt giá trị đầu vào và kết quả hàm gộp
+Ví dụ cập nhật có điều kiện:
 
-Với lời gọi:
+~~~java
+ConcurrentHashMap<String, Integer> counters =
+    new ConcurrentHashMap<String, Integer>();
 
-```java
-map.merge("state", "NEW", (oldValue, incomingValue) -> null);
-```
+counters.put("login", Integer.valueOf(3));
 
-Có hai tình huống khác nhau:
+boolean replaced = counters.replace(
+    "login",
+    Integer.valueOf(3),
+    Integer.valueOf(4)
+);
+~~~
 
-- Nếu chưa có `"state"`, map gắn trực tiếp giá trị `"NEW"`. Hàm gộp không cần chạy.
-- Nếu đã có giá trị, hàm gộp chạy; kết quả `null` yêu cầu xóa ánh xạ đó.
+`replace(key, oldValue, newValue)` chỉ thay khi mapping hiện tại vẫn có value bằng `oldValue`. Nếu một luồng khác đã đổi value, thao tác trả false thay vì ghi đè một cách mù quáng.
 
-Trong cả hai tình huống, không có giá trị `null` nào được lưu. Ngược lại, lời gọi dưới đây không phải cách xóa:
+Ví dụ xóa có điều kiện:
 
-```java
-map.merge("state", null, (oldValue, incomingValue) -> "X");
-```
+~~~java
+boolean removed = counters.remove(
+    "login",
+    Integer.valueOf(4)
+);
+~~~
 
-Đây là mã minh họa lỗi: giá trị đầu vào của `merge` phải khác `null`, nên lời gọi ném `NullPointerException`. Không nhầm “hàm được phép trả null” với “mọi đối số null đều được phép”.
+Thao tác chỉ xóa nếu mapping tại thời điểm thực hiện vẫn khớp cặp key/value chỉ định. Các đối số key và value không được null.
 
-Tương tự, `replaceAll` không dùng kết quả `null` làm giao thức xóa từng ánh xạ như `compute`. Nếu hàm thay thế tạo giá trị `null`, đó là lỗi với `ConcurrentHashMap`; cũng không được mặc định mọi cập nhật trước đó sẽ được hoàn tác như một giao dịch.
+Những thao tác này hữu ích hơn chuỗi `get` rồi `put` hoặc `containsKey` rồi `remove` khi cần cập nhật một mapping dựa trên trạng thái hiện tại của chính key đó.
 
-## 6. Ví dụ Java 17+ kiểm chứng các vai trò của `null`
+## 7. Phân biệt key vắng mặt với dữ liệu nghiệp vụ không tìm thấy
 
-Lưu thành `ConcurrentNullDemo.java`. Ví dụ chạy một luồng để quan sát đúng hợp đồng `null` mà không phụ thuộc thứ tự lập lịch. Quy tắc này vẫn áp dụng khi map được dùng bởi nhiều luồng.
+Một cache thường có ít nhất ba trạng thái:
 
-```java
-import java.util.Map;
-import java.util.Optional;
+| Trạng thái | Ý nghĩa |
+|---|---|
+| Chưa có entry | Chưa tra cứu hoặc entry đã hết hạn/bị xóa |
+| Có entry biểu thị không tìm thấy | Đã tra cứu và xác nhận không có dữ liệu |
+| Có entry chứa dữ liệu | Đã tra cứu và tìm thấy dữ liệu |
+
+Không thể biểu diễn cả ba trạng thái bằng cách dùng null làm value trong `ConcurrentHashMap`. Thay vào đó, hãy lưu một đối tượng kết quả không-null.
+
+Ví dụ:
+
+~~~java
+final class LookupResult<V> {
+    private final boolean found;
+    private final V value;
+
+    private LookupResult(boolean found, V value) {
+        this.found = found;
+        this.value = value;
+    }
+
+    static <V> LookupResult<V> found(V value) {
+        if (value == null) {
+            throw new IllegalArgumentException(
+                "Giá trị tìm thấy không được null"
+            );
+        }
+        return new LookupResult<V>(true, value);
+    }
+
+    static <V> LookupResult<V> notFound() {
+        return new LookupResult<V>(false, null);
+    }
+
+    boolean isFound() {
+        return found;
+    }
+
+    V getValue() {
+        if (!found) {
+            throw new IllegalStateException("Không có giá trị");
+        }
+        return value;
+    }
+}
+~~~
+
+Dùng trong cache:
+
+~~~java
+ConcurrentHashMap<String, LookupResult<User>> users =
+    new ConcurrentHashMap<String, LookupResult<User>>();
+
+users.put("u-100", LookupResult.found(user));
+users.put("u-404", LookupResult.<User>notFound());
+~~~
+
+Ở đây value của map luôn là một đối tượng `LookupResult` khác null. Trường `value` bên trong kết quả `notFound` có thể là null vì đó là trạng thái nội bộ của đối tượng, không phải value null được đưa trực tiếp vào `ConcurrentHashMap`.
+
+Khi đọc:
+
+~~~java
+LookupResult<User> result = users.get(userId);
+
+if (result == null) {
+    // Chưa có cache entry.
+} else if (!result.isFound()) {
+    // Đã tra cứu và xác nhận không tìm thấy user.
+} else {
+    User user = result.getValue();
+    // Đã tìm thấy user.
+}
+~~~
+
+Cách biểu diễn này phân biệt rõ cache miss với negative cache. Trong hệ thống thật, negative entry thường cần thời hạn sống (TTL) để dữ liệu mới được tạo sau đó có thể xuất hiện; `ConcurrentHashMap` không tự cung cấp TTL.
+
+## 8. Dùng Optional trong Java hiện đại
+
+Từ Java 8, có thể dùng `Optional` để biểu diễn một kết quả có hoặc không có giá trị:
+
+~~~java
+ConcurrentHashMap<String, Optional<User>> users =
+    new ConcurrentHashMap<String, Optional<User>>();
+
+users.put("u-100", Optional.of(user));
+users.put("u-404", Optional.<User>empty());
+~~~
+
+Ý nghĩa:
+
+- `users.get("u-999") == null`: cache chưa có entry.
+- `users.get("u-404")` trả một `Optional.empty()`: đã lưu kết quả tra cứu âm.
+- `users.get("u-100")` trả `Optional.of(user)`: đã lưu kết quả tìm thấy.
+
+`Optional.empty()` là một object không-null, nên có thể được lưu làm value. Không được gọi `Optional.of(null)`; phương thức này ném `NullPointerException`. Nếu nguồn dữ liệu có thể null và muốn chuyển thành Optional rỗng, `Optional.ofNullable(value)` là một lựa chọn, nhưng phải xác định rõ null nguồn có thật sự mang nghĩa “không tìm thấy” hay không.
+
+`Optional` thuộc Java 8 trở lên. Trong code cần tương thích Java 5, dùng một lớp kết quả riêng như `LookupResult` ở phần trước hoặc một sentinel object có kiểu và ý nghĩa rõ ràng.
+
+Không lạm dụng `Optional` cho mọi field hoặc mọi tham số. Nó hữu ích khi biểu diễn kết quả có thể vắng mặt tại API, nhưng không làm cho `ConcurrentHashMap` chấp nhận null.
+
+## 9. Quy tắc null của computeIfAbsent và các API tính toán mapping
+
+Từ Java 8, `ConcurrentHashMap` có các phương thức tính toán mapping như `computeIfAbsent`, `computeIfPresent`, `compute` và `merge`. Chúng vẫn tuân thủ quy tắc không-null đối với key/value được truyền vào.
+
+### computeIfAbsent
+
+~~~java
+ConcurrentHashMap<String, User> users =
+    new ConcurrentHashMap<String, User>();
+
+User user = users.computeIfAbsent(
+    userId,
+    new java.util.function.Function<String, User>() {
+        public User apply(String id) {
+            return loadUser(id);
+        }
+    }
+);
+~~~
+
+Hành vi:
+
+- Key null hoặc function null: ném `NullPointerException`.
+- Function trả về một user khác null: mapping được cài đặt nếu key chưa có.
+- Function trả về null: không tạo mapping; key vẫn vắng mặt.
+
+Điểm cuối rất quan trọng: trả null từ mapping function không phải cách lưu một negative cache entry. Nếu muốn cache kết quả “không tìm thấy”, function phải trả về một đối tượng kết quả khác null, chẳng hạn `LookupResult.notFound()` hoặc `Optional.empty()`.
+
+### computeIfPresent
+
+`computeIfPresent` chỉ gọi remapping function khi key đang có mapping. Nếu function trả null, mapping hiện tại bị xóa.
+
+### compute
+
+`compute` gọi remapping function với value hiện tại (hoặc null nếu chưa có mapping). Nếu function trả null, mapping bị xóa hoặc không được tạo. Đối số key và function không được null.
+
+### merge
+
+`merge` yêu cầu key, value được cung cấp và remapping function khác null. Nếu key chưa có mapping, value được cung cấp được gắn vào. Nếu đã có mapping, function kết hợp value cũ với value mới. Nếu kết quả function là null, mapping bị xóa.
+
+| API | Đầu vào null | Khi function trả null |
+|---|---|---|
+| `computeIfAbsent` | Key/function null bị từ chối | Không tạo mapping |
+| `computeIfPresent` | Key/function null bị từ chối | Xóa mapping hiện có |
+| `compute` | Key/function null bị từ chối | Xóa mapping hoặc giữ trạng thái vắng mặt |
+| `merge` | Key/value/function null bị từ chối | Xóa mapping nếu remapping được gọi và trả null |
+
+Các API tính toán mapping là thao tác nguyên tử theo hợp đồng của `ConcurrentHashMap` cho key được xử lý. Mapping function nên ngắn và đơn giản. Không thực hiện I/O lâu, chờ khóa bên ngoài hoặc cập nhật đệ quy các mapping khác trong cùng map bên trong function; những thao tác như vậy có thể làm các cập nhật khác bị chặn hoặc dẫn đến lỗi cập nhật đệ quy.
+
+## 10. Null không phải tín hiệu để xóa mapping trong put
+
+Không thể gọi `put(key, null)` để yêu cầu xóa mapping. Thao tác đó ném `NullPointerException`.
+
+Muốn xóa, dùng API xóa:
+
+~~~java
+map.remove(key);
+~~~
+
+Nếu chỉ xóa khi value vẫn bằng giá trị đã đọc, dùng dạng có điều kiện:
+
+~~~java
+map.remove(key, expectedValue);
+~~~
+
+Tương tự, không dùng `replace(key, null)` để biểu diễn “đã xóa” hoặc “không có giá trị”. Hãy gọi `remove` hoặc lưu một trạng thái nghiệp vụ rõ ràng nếu key vẫn cần tồn tại.
+
+Phân biệt:
+
+- **Không có mapping:** dùng `remove` hoặc chưa từng thêm key.
+- **Có mapping nhưng kết quả nghiệp vụ là không tìm thấy:** lưu một object trạng thái không-null.
+- **Muốn cập nhật mapping:** dùng `put`, `replace`, `putIfAbsent` hoặc API compute phù hợp.
+
+## 11. Kiểm tra null tại ranh giới dữ liệu
+
+Trong ứng dụng thực tế, null có thể đến từ request, file cấu hình, dữ liệu giải mã, database hoặc API bên ngoài. Hãy xác thực trước khi truy cập map:
+
+~~~java
+public User findCachedUser(
+        ConcurrentHashMap<String, User> cache,
+        String userId) {
+
+    if (userId == null) {
+        throw new IllegalArgumentException(
+            "userId không được null"
+        );
+    }
+
+    return cache.get(userId);
+}
+~~~
+
+Ví dụ chuyển lỗi đầu vào thành `IllegalArgumentException` ở API nghiệp vụ. Nếu phương thức là API nội bộ và hợp đồng quy định null là lập trình sai, có thể dùng `NullPointerException` có thông điệp rõ ràng hoặc một cơ chế kiểm tra tham số thống nhất trong dự án.
+
+Không nên âm thầm đổi key null thành chuỗi rỗng:
+
+~~~java
+// Tránh nếu chuỗi rỗng không phải một key nghiệp vụ hợp lệ.
+String safeKey = userId == null ? "" : userId;
+~~~
+
+Cách này có thể làm nhiều request lỗi cùng ghi vào một key và gây lẫn dữ liệu. Chỉ chuẩn hóa null thành một key thay thế nếu đó là quy tắc nghiệp vụ được định nghĩa rõ ràng, không phải cách né ngoại lệ.
+
+## 12. Những thao tác ghép vẫn cần thiết kế đồng thời
+
+Quy tắc null làm cho một lần `get` dễ diễn giải, nhưng không khiến chuỗi nhiều thao tác trở thành nguyên tử.
+
+Ví dụ:
+
+~~~java
+User user = cache.get(userId);
+
+if (user == null) {
+    user = loadUser(userId);
+    cache.putIfAbsent(userId, user);
+}
+~~~
+
+Nếu `loadUser` trả null, `putIfAbsent` ném `NullPointerException`. Nếu hai luồng cùng thấy cache miss, cả hai có thể cùng gọi `loadUser`. `putIfAbsent` chỉ bảo đảm một mapping thắng khi cập nhật; nó không ngăn việc tải trùng đã xảy ra trước đó.
+
+Có thể xử lý giá trị null từ nguồn theo hợp đồng nghiệp vụ:
+
+~~~java
+User loaded = loadUser(userId);
+
+if (loaded != null) {
+    User previous = cache.putIfAbsent(userId, loaded);
+    if (previous != null) {
+        loaded = previous;
+    }
+} else {
+    // Không tìm thấy: quyết định không cache hoặc cache
+    // một LookupResult.notFound() khác null.
+}
+~~~
+
+Nếu cần chỉ một luồng thực hiện việc tải cho mỗi key, cần một cơ chế phối hợp bổ sung. Với Java 8+, `computeIfAbsent` có thể tính mapping nguyên tử cho key, nhưng function cần ngắn và đơn giản. Với tải I/O dài, cân nhắc lưu một future/task đại diện cho việc tải hoặc dùng cơ chế cache chuyên dụng có kiểm soát thời gian chờ và lỗi.
+
+Không đặt một `Future` hoặc kết quả placeholder null vào map. Placeholder phải là object không-null, và vòng đời hoàn tất, lỗi, timeout, retry phải được định nghĩa.
+
+## 13. Phân biệt quy tắc của ConcurrentHashMap với HashMap
+
+`HashMap` và `ConcurrentHashMap` có hợp đồng null khác nhau:
+
+| Đặc điểm | HashMap | ConcurrentHashMap |
+|---|---|---|
+| Null key | Cho phép một key null | Không cho phép |
+| Null value | Cho phép nhiều mapping có value null | Không cho phép |
+| `get(key)` trả null | Có thể là key vắng mặt hoặc value được lưu null | Biểu thị không có mapping tại thời điểm đọc |
+| An toàn khi nhiều luồng cập nhật đồng thời | Không | Có theo hợp đồng concurrent map |
+| Cập nhật nguyên tử theo key | Không cung cấp các bảo đảm tương đương ConcurrentMap | Có các thao tác như `putIfAbsent`, `replace`, `remove(key,value)` |
+
+Không chuyển code từ `HashMap` sang `ConcurrentHashMap` mà bỏ qua các vị trí đang ghi null. Một ứng dụng có thể chạy bình thường với `HashMap` nhưng bắt đầu ném `NullPointerException` sau khi đổi sang `ConcurrentHashMap`.
+
+Trước khi chuyển đổi, hãy kiểm tra:
+
+- Có key nào có thể null không?
+- Có value nào có thể null không?
+- Null đang mang nghĩa “không tìm thấy”, “chưa tải”, “đã xóa” hay “không áp dụng”?
+- Có đoạn code dùng `containsKey` để phân biệt mapping null không?
+- Có API cập nhật nào đang truyền null với ý định xóa không?
+
+Chuyển đổi cấu trúc dữ liệu đồng thời cũng là cơ hội làm rõ mô hình trạng thái của ứng dụng.
+
+## 14. Lỗi thường gặp và cách xử lý
+
+| Lỗi | Hậu quả | Cách xử lý |
+|---|---|---|
+| Đưa null key vào map | `NullPointerException` | Xác thực key trước khi cập nhật |
+| Đưa null value vào map | `NullPointerException` | Dùng kiểu kết quả hoặc sentinel không-null |
+| Nghĩ `get` trả null có nghĩa key chắc chắn không xuất hiện sau đó | Bỏ qua khả năng luồng khác thêm mapping ngay sau lần đọc | Chỉ diễn giải kết quả tại thời điểm đọc; dùng thao tác nguyên tử khi cần |
+| Dùng `containsKey` rồi `put` | Race condition giữa các lời gọi | Dùng `putIfAbsent` |
+| Dùng null để xóa | `NullPointerException` | Dùng `remove` |
+| Dùng `computeIfAbsent` trả null để cache negative result | Không có mapping được tạo; lần sau function có thể được gọi lại | Trả object trạng thái không-null |
+| Nghĩ `compute` trả null sẽ lưu value null | Mapping bị xóa hoặc không được tạo | Trả object trạng thái không-null nếu cần giữ entry |
+| Lưu Optional bằng `Optional.of(null)` | `NullPointerException` | Dùng `Optional.empty()` hoặc xác thực dữ liệu |
+| Dùng một key thay thế cho mọi null đầu vào | Có thể trộn các request không hợp lệ vào cùng entry | Từ chối null hoặc chuẩn hóa theo nghiệp vụ |
+| Cho mapping function làm I/O lâu hoặc cập nhật map đệ quy | Có thể làm các cập nhật khác bị chặn hoặc gây lỗi cập nhật đệ quy | Giữ function ngắn, đơn giản; điều phối I/O riêng |
+
+## 15. Ví dụ hoàn chỉnh: cache phân biệt miss, not found và found
+
+Ví dụ sau dùng cú pháp tương thích Java 5. Cache lưu `LookupResult<User>` để phân biệt ba trạng thái mà không lưu null value:
+
+~~~java
 import java.util.concurrent.ConcurrentHashMap;
 
-public class ConcurrentNullDemo {
-    private static void expectNpe(String label, Runnable action) {
-        try {
-            action.run();
-            throw new AssertionError("Expected NullPointerException: " + label);
-        } catch (NullPointerException ex) {
-            System.out.println(label + ": NullPointerException");
+public class UserCacheDemo {
+
+    static final class User {
+        final String id;
+        final String name;
+
+        User(String id, String name) {
+            this.id = id;
+            this.name = name;
         }
     }
 
-    public static void main(String[] args) {
-        ConcurrentHashMap<String, String> map = new ConcurrentHashMap<>();
-        expectNpe("null key", () -> map.put(null, "A"));
-        expectNpe("null value", () -> map.put("k", null));
-        expectNpe("merge null input", () ->
-                map.merge("k", null, (old, incoming) -> incoming));
+    static final class LookupResult<V> {
+        private final boolean found;
+        private final V value;
 
-        System.out.println("missing: " + map.get("missing"));
-        System.out.println("null fallback: " + map.getOrDefault("missing", null));
-        map.computeIfAbsent("none", key -> null);
-        System.out.println("none stored: " + map.containsKey("none"));
+        private LookupResult(boolean found, V value) {
+            this.found = found;
+            this.value = value;
+        }
 
-        map.put("state", "READY");
-        map.computeIfPresent("state", (key, old) -> null);
-        System.out.println("state after compute: " + map.containsKey("state"));
+        static <V> LookupResult<V> found(V value) {
+            if (value == null) {
+                throw new IllegalArgumentException(
+                    "value không được null"
+                );
+            }
+            return new LookupResult<V>(true, value);
+        }
 
-        map.put("merged", "A");
-        map.merge("merged", "B", (old, incoming) -> null);
-        System.out.println("merged stored: " + map.containsKey("merged"));
-        map.merge("fresh", "A", (old, incoming) -> null);
-        System.out.println("fresh: " + map.get("fresh"));
+        static <V> LookupResult<V> notFound() {
+            return new LookupResult<V>(false, null);
+        }
 
-        map.put("keep", "VALUE");
-        System.out.println("remove expected null: " + map.remove("keep", null));
-        System.out.println("keep: " + map.get("keep"));
+        boolean isFound() {
+            return found;
+        }
 
-        Map<String, String> source = Map.of("u1", "Lan");
-        ConcurrentHashMap<String, Optional<String>> cache = new ConcurrentHashMap<>();
-        System.out.println("uncached u2: " + cache.get("u2"));
-        Optional<String> result = cache.computeIfAbsent("u2", key ->
-                Optional.ofNullable(source.get(key)));
-        System.out.println("cached u2: " + cache.containsKey("u2"));
-        System.out.println("u2 has value: " + result.isPresent());
+        V getValue() {
+            if (!found) {
+                throw new IllegalStateException("Không tìm thấy");
+            }
+            return value;
+        }
+    }
+
+    private final ConcurrentHashMap<String, LookupResult<User>> cache =
+        new ConcurrentHashMap<String, LookupResult<User>>();
+
+    LookupResult<User> find(String userId) {
+        if (userId == null) {
+            throw new IllegalArgumentException("userId không được null");
+        }
+
+        LookupResult<User> result = cache.get(userId);
+
+        if (result == null) {
+            User loaded = loadUser(userId);
+
+            LookupResult<User> candidate;
+            if (loaded == null) {
+                candidate = LookupResult.<User>notFound();
+            } else {
+                candidate = LookupResult.found(loaded);
+            }
+
+            LookupResult<User> previous =
+                cache.putIfAbsent(userId, candidate);
+
+            result = previous == null ? candidate : previous;
+        }
+
+        return result;
+    }
+
+    private User loadUser(String userId) {
+        if ("u-100".equals(userId)) {
+            return new User("u-100", "An");
+        }
+        return null;
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+Diễn giải:
 
-```shell
-javac --release 17 ConcurrentNullDemo.java
-java ConcurrentNullDemo
-```
+- `cache.get(userId) == null`: chưa có cache entry.
+- `LookupResult.notFound()`: đã tra cứu và xác nhận không tìm thấy.
+- `LookupResult.found(user)`: đã tìm thấy user.
+- Map luôn nhận một `LookupResult` không-null.
+- `putIfAbsent` quyết định atomically entry nào được giữ nếu nhiều luồng cùng tải.
 
-Stdout:
+Ví dụ vẫn có thể tải cùng một user nhiều lần khi nhiều luồng cùng thấy cache miss. `putIfAbsent` ngăn việc ghi đè mapping đã được cài đặt, nhưng không đảm bảo chỉ một lần gọi `loadUser`. Nếu chi phí tải lớn, cần thêm cơ chế single-flight hoặc dùng API tính toán phù hợp ở Java 8+.
 
-```text
-null key: NullPointerException
-null value: NullPointerException
-merge null input: NullPointerException
-missing: null
-null fallback: null
-none stored: false
-state after compute: false
-merged stored: false
-fresh: A
-remove expected null: false
-keep: VALUE
-uncached u2: null
-cached u2: true
-u2 has value: false
-```
+Trong cache thật, cần xác định thời hạn cho kết quả `notFound`, cách xóa hoặc refresh entry và cách xử lý lỗi nguồn dữ liệu. Không nên biến lỗi kết nối hoặc timeout thành `notFound`, vì hai trạng thái đó có ý nghĩa nghiệp vụ khác nhau.
 
-`expectNpe` chỉ bắt ngoại lệ dự kiến trong các phép thử đầu vào của ví dụ, rồi in tên ngoại lệ. Nó không phải khuyến nghị bắt mọi `NullPointerException` trong ứng dụng để tiếp tục chạy bất kể lỗi lập trình.
+## 16. Bài tập tự kiểm tra
 
-Các dòng `fresh: A` và `merged stored: false` cho thấy cùng một hàm gộp trả `null` có tác động khác nhau tùy việc hàm có được gọi hay không. Các dòng cuối phân biệt khóa chưa được lưu với một kết quả “đã tra cứu nhưng không có dữ liệu”.
+### Bài 1 — Tra cứu key vắng mặt
 
-## 7. Biểu diễn “đã tra cứu nhưng không có kết quả” bằng dữ liệu rõ nghĩa
+Một map được tạo bằng `new ConcurrentHashMap<String, String>()` và chưa có mapping cho `"missing"`. Kết quả của `map.get("missing")` là gì?
 
-Nếu một hàm nạp dữ liệu trả `null`, việc đưa trực tiếp kết quả đó vào `computeIfAbsent` không ghi nhớ lần tìm không thấy. Mỗi lần gọi sau có thể tiếp tục tìm lại.
+**Đáp án:** `null`, vì key không có mapping tại thời điểm đọc. Đây không phải value null được lưu trong map.
 
-Khi cần ghi nhớ cả kết quả không tìm thấy, có thể chọn một kiểu giá trị khác `null`. Ví dụ trong chương trình dùng `Optional<String>`:
+### Bài 2 — Null key
 
-| Trạng thái ở lớp lưu tạm | Giá trị quan sát |
-| --- | --- |
-| Chưa có bản ghi cho khóa | `cache.get(key)` trả `null` |
-| Đã tra cứu và không có kết quả | Ánh xạ chứa `Optional.empty()` |
-| Đã tra cứu và có kết quả | Ánh xạ chứa `Optional` có giá trị |
+Điều gì xảy ra khi gọi `map.get(null)`?
 
-`Optional.empty()` là một đối tượng hợp lệ, không phải giá trị ánh xạ `null`. [Java SE `Optional`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html) cung cấp `ofNullable` để chuyển một kết quả có thể là `null` thành kiểu biểu diễn có hoặc không có giá trị.
+**Đáp án:** `NullPointerException`. Key null không được phép; nó khác với một key hợp lệ nhưng chưa tồn tại.
 
-Đây là một lựa chọn mô hình hóa, không có nghĩa mọi map đều nên dùng `Optional`. Nếu cần phân biệt thêm trạng thái đang nạp, không tìm thấy, lỗi tạm thời hoặc đã hết hạn, một kiểu kết quả riêng có thể rõ ràng hơn.
+### Bài 3 — Null value
 
-Phải quyết định vòng đời kết quả không tìm thấy: nguồn dữ liệu có thể bổ sung giá trị sau đó. Lưu `Optional.empty()` mãi mãi sẽ giữ một kết luận cũ. `ConcurrentHashMap` không tự cung cấp thời hạn hết hạn hoặc giới hạn dung lượng cho cơ chế này.
+Có thể gọi `map.put("user-1", null)` để biểu diễn rằng user chưa được tải không?
 
-Không đổi lỗi kết nối hoặc lỗi truy vấn thành “không tìm thấy” rồi lưu như một kết quả bình thường. Không tìm thấy là một kết quả nghiệp vụ; lỗi là đường xử lý khác.
+**Đáp án:** Không. `ConcurrentHashMap` từ chối null value. Hãy không tạo entry khi chưa tải hoặc lưu một object trạng thái không-null.
 
-Hàm nạp trong ví dụ chỉ đọc một map cục bộ, rất ngắn. Nếu nguồn thật là dịch vụ mạng chậm, cần thiết kế cách nạp và quản lý việc chờ riêng, thay vì mặc định đặt mọi I/O vào trong hàm tính của map.
+### Bài 4 — Kết quả putIfAbsent
 
-## 8. Kiểm tra đầu vào tại ranh giới và tránh thay nghĩa dữ liệu
+`putIfAbsent(key, value)` trả null có ý nghĩa gì khi các đối số hợp lệ?
 
-Nếu khóa hoặc giá trị là bắt buộc, nên kiểm tra tại ranh giới lớp ứng dụng và báo lỗi gắn với tên tham số:
+**Đáp án:** Lời gọi đã cài đặt mapping vì trước đó key chưa có mapping. Nếu key đã có, phương thức trả value hiện tại. Value null không thể tồn tại nên kết quả không mơ hồ.
 
-```java
-static void store(ConcurrentHashMap<String, String> map,
-                  String userId, String displayName) {
-    java.util.Objects.requireNonNull(userId, "userId");
-    java.util.Objects.requireNonNull(displayName, "displayName");
-    map.put(userId, displayName);
-}
-```
+### Bài 5 — Cache kết quả không tìm thấy
 
-Đây là phương thức minh họa để đặt trong một lớp Java. Kiểm tra không làm dữ liệu `null` trở nên hợp lệ; nó làm lỗi xuất hiện rõ hơn ở ranh giới trách nhiệm.
+Một hệ thống muốn ghi nhớ rằng mã sản phẩm đã được tra cứu nhưng không tồn tại. Có nên dùng null làm value không?
 
-Nếu nghiệp vụ thật sự cho phép thiếu dữ liệu, hãy biểu diễn trạng thái đó theo thiết kế. Đừng tự thay mọi khóa `null` bằng chuỗi rỗng hoặc mọi giá trị `null` bằng `"N/A"`: các giá trị đó có thể là dữ liệu hợp lệ và gây trùng nghĩa.
+**Đáp án:** Không. Hãy lưu một sentinel hoặc đối tượng kết quả không-null như `LookupResult.notFound()`; Java 8+ có thể dùng `Optional.empty()`.
 
-Khi nạp hàng loạt từ một nguồn cho phép `null`, cần xác định cách xử lý trước khi đưa vào map. Không gọi `putAll` rồi mặc định nó bỏ qua các mục `null` hoặc hoàn tác mọi mục đã thêm nếu gặp lỗi ở giữa. Việc sao chép nhiều ánh xạ không tự tạo một giao dịch trên cả map.
+### Bài 6 — computeIfAbsent trả null
 
-## 9. Tự kiểm tra
+Nếu mapping function của `computeIfAbsent` trả null, điều gì được lưu?
 
-1. `get("missing")` trả `null` có chứng minh `ConcurrentHashMap` đang lưu một giá trị `null` không?
-2. Vì sao `getOrDefault("missing", null)` không giống `put("missing", null)`?
-3. `computeIfAbsent` trả `null` có ghi nhớ rằng đã tìm không thấy không?
-4. `merge("k", "A", (old, incoming) -> null)` sẽ làm gì khi `k` chưa có, và khi `k` đã có?
-5. `remove("k", null)` có nghĩa là xóa khóa bất kể giá trị không?
-6. Vì sao một kết quả không tìm thấy được lưu bằng `Optional.empty()` vẫn cần chính sách làm mới?
+**Đáp án:** Không có mapping nào được tạo. Lần gọi sau vẫn có thể chạy mapping function nếu key vẫn vắng mặt. Muốn cache negative result, hãy trả object không-null biểu diễn kết quả đó.
 
-Gợi ý: (1) Không, lần đọc đó không có ánh xạ. (2) Giá trị mặc định chỉ trả về cho bên gọi, không được lưu. (3) Không tạo ánh xạ mới, nên lần sau có thể tìm lại. (4) Chưa có thì gắn `"A"`; đã có thì hàm gộp trả `null` và xóa. (5) Không, đây là điều kiện so khớp không thể khớp với giá trị đang lưu hợp lệ. (6) Dữ liệu ở nguồn có thể thay đổi, còn map không tự hết hạn kết luận cũ.
+### Bài 7 — Race condition
+
+Hai luồng cùng chạy `if (!map.containsKey(key)) map.put(key, value)`. Có bảo đảm chỉ một luồng thực hiện phần cập nhật không?
+
+**Đáp án:** Không. Hai thao tác riêng biệt không tạo thành một thao tác nguyên tử. Dùng `putIfAbsent` nếu mục tiêu là thêm chỉ khi key chưa có.
+
+### Bài 8 — Xóa mapping
+
+Muốn xóa key khỏi `ConcurrentHashMap`, có thể gọi `put(key, null)` không?
+
+**Đáp án:** Không. Dùng `remove(key)` hoặc `remove(key, expectedValue)` nếu cần xóa có điều kiện.
+
+## 17. Ghi nhớ khi áp dụng trong Java hiện đại
+
+**`ConcurrentHashMap` không cho phép null key hoặc null value.** Vì vậy, `get(key)` trả null có nghĩa là lần đọc không thấy mapping cho key đó; không có trường hợp key đang được ánh xạ tới null. Quy tắc này làm kết quả tra cứu rõ ràng và hỗ trợ các thao tác đồng thời như `putIfAbsent`, `replace` và `remove(key, value)`.
+
+Không dùng null để biểu diễn cache miss đã được xác nhận, không tìm thấy dữ liệu, lỗi tải hoặc yêu cầu xóa. Hãy phân biệt các trạng thái bằng object kết quả không-null, sentinel có kiểu rõ ràng hoặc `Optional` trong Java 8+. Dùng `remove` để xóa, `putIfAbsent` để thêm có điều kiện và các API compute khi cần cập nhật nguyên tử theo key.
+
+Null không phải một giao thức đồng bộ. Một lần `get` trả null không ngăn luồng khác thêm mapping ngay sau đó; các chuỗi nhiều lời gọi như `containsKey` rồi `put` vẫn có race condition. Xác thực key/value ở ranh giới dữ liệu, giữ mapping function ngắn và thiết kế rõ vòng đời cache để quy tắc null tiếp tục giúp hệ thống dễ hiểu, an toàn trong môi trường nhiều luồng.

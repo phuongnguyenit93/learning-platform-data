@@ -1,500 +1,839 @@
 # Heap: thêm, lấy cực trị, đổi ưu tiên và xây từ dưới lên
 
-Heap nhị phân (binary heap) là cấu trúc dữ liệu dạng cây gần hoàn chỉnh, thường được dùng để cài đặt hàng đợi ưu tiên. Nó cho phép xem phần tử có ưu tiên cao nhất hoặc thấp nhất ở đỉnh trong \(O(1)\), thêm phần tử trong \(O(\log n)\), và lấy phần tử cực trị trong \(O(\log n)\). Khi cần tạo heap từ một dãy có sẵn, thuật toán xây heap từ dưới lên (bottom-up build-heap) chỉ cần \(\Theta(n)\), tốt hơn cách chèn từng phần tử với \(O(n\log n)\).
+Heap là cấu trúc dữ liệu thường dùng để triển khai hàng đợi ưu tiên. Nó cho phép truy cập phần tử có độ ưu tiên cao nhất hoặc thấp nhất ngay tại đỉnh, đồng thời hỗ trợ thêm phần tử và lấy phần tử cực trị trong thời gian \(O(\log n)\). Điểm quan trọng là heap không duy trì thứ tự đầy đủ như cây tìm kiếm nhị phân; nó chỉ duy trì quan hệ thứ tự giữa cha và các con. Nhờ yêu cầu yếu hơn này, heap có thể được lưu gọn trong một mảng.
 
-Chi phí của heap đến từ một bất biến đơn giản: mỗi nút phải có thứ tự ưu tiên phù hợp với các nút con. Sau khi thêm, xóa hoặc đổi khóa ưu tiên, một đường đi từ nút bị ảnh hưởng lên gốc hoặc xuống lá có thể vi phạm bất biến. Heap sửa đường đi đó bằng cách đổi chỗ các phần tử, mỗi lần đi qua một mức của cây.
+Bài học tập trung vào heap nhị phân, bao gồm thêm phần tử, lấy cực trị, đổi ưu tiên của một phần tử đã biết vị trí và xây heap từ một mảng chưa có thứ tự. Ta cũng phân tích vì sao các thao tác cập nhật có thời gian \(O(\log n)\), trong khi thuật toán xây heap từ dưới lên chỉ cần \(O(n)\), không phải \(O(n\log n)\).
 
-Bài này tập trung vào heap nhị phân lưu trong mảng, gồm min-heap và max-heap. Ta sẽ học cách biểu diễn cây, thực hiện các thao tác cơ bản, xử lý đổi ưu tiên và phần tử tùy ý, xây heap từ dưới lên, chứng minh độ phức tạp và nhận diện các điều kiện cần có để một thao tác đạt \(O(1)\), \(O(\log n)\) hoặc \(O(n)\).
+## 1. Mục tiêu học tập
 
-Sau bài học, người học có thể:
+Sau bài học, bạn có thể:
 
-- Phát biểu tính chất cây gần hoàn chỉnh và bất biến thứ tự của min-heap/max-heap.
-- Tính chỉ số cha và con khi heap được lưu trong mảng.
-- Phân tích thao tác xem cực trị, thêm, lấy cực trị và đổi ưu tiên.
-- Phân biệt cập nhật một phần tử khi đã biết chỉ số với việc tìm phần tử theo giá trị.
-- Dùng sift-up và sift-down để khôi phục bất biến heap.
-- Giải thích vì sao xây heap bottom-up tốn \(\Theta(n)\), không phải \(\Theta(n\log n)\).
-- Chọn cách cài đặt heap phù hợp với hàng đợi ưu tiên và các thao tác của ứng dụng.
+- Phân biệt tính chất hình dạng và tính chất thứ tự của heap.
+- Mô tả min-heap, max-heap và cách biểu diễn heap nhị phân bằng mảng.
+- Tính chỉ số cha, con trái và con phải trong mảng đánh chỉ số từ 0.
+- Thực hiện thao tác xem cực trị, thêm phần tử và lấy cực trị.
+- Giải thích cách đổi ưu tiên và chọn hướng điều chỉnh lên hoặc xuống.
+- Phân biệt cập nhật một phần tử đã biết chỉ số với tìm phần tử theo giá trị.
+- Xây heap từ dưới lên bằng thao tác sift-down.
+- Chứng minh thời gian xây heap là \(O(n)\) bằng cách đếm số nút theo chiều cao.
+- Chọn cách xây heap phù hợp với đầu vào và yêu cầu sử dụng.
+- Nhận biết các lỗi thường gặp về chỉ số, thứ tự ưu tiên, phần tử trùng và cập nhật vị trí.
 
-## 1. Heap là gì?
+## 2. Heap là gì?
 
-Heap nhị phân là một cây nhị phân thỏa mãn đồng thời hai tính chất.
+Heap nhị phân là một cây nhị phân gần hoàn chỉnh thỏa mãn tính chất heap-order.
 
-**Tính chất hình dạng:** cây là cây nhị phân gần hoàn chỉnh (complete binary tree). Mọi mức, ngoại trừ có thể mức cuối, đều được lấp đầy; các nút ở mức cuối được đặt liên tiếp từ trái sang phải. Tính chất này giữ chiều cao cây ở mức logarithm theo số nút.
+Một cây nhị phân gần hoàn chỉnh có các tầng, trong đó mọi tầng trừ tầng cuối đều được lấp đầy; các nút ở tầng cuối được xếp liên tiếp từ trái sang phải. Hình dạng này giúp lưu cây trong một mảng mà không cần con trỏ cho từng nút.
 
-**Tính chất thứ tự:** mỗi nút có khóa ưu tiên được sắp xếp tương đối với các nút con.
+Tính chất heap-order quy định quan hệ giữa một nút và các con của nó:
 
-- **Min-heap:** khóa của cha không lớn hơn khóa của từng con. Phần tử nhỏ nhất nằm ở gốc.
-- **Max-heap:** khóa của cha không nhỏ hơn khóa của từng con. Phần tử lớn nhất nằm ở gốc.
+- **Min-heap:** khóa của nút cha nhỏ hơn hoặc bằng khóa của mỗi nút con.
+- **Max-heap:** khóa của nút cha lớn hơn hoặc bằng khóa của mỗi nút con.
 
-Với min-heap, bất biến thứ tự là:
+Với min-heap, phần tử nhỏ nhất luôn nằm ở gốc. Với max-heap, phần tử lớn nhất luôn nằm ở gốc.
 
-\[
-key(parent(i))\le key(i)
-\]
+### 2.1. Heap không phải cây tìm kiếm nhị phân
 
-cho mọi nút khác gốc. Với max-heap, dấu bất đẳng thức đổi chiều.
+Trong cây tìm kiếm nhị phân, các khóa ở cây con trái và phải phải thỏa một quy tắc so sánh với nút cha. Quy tắc đó hỗ trợ tìm kiếm một khóa cụ thể.
 
-Heap chỉ bảo đảm quan hệ giữa cha và con. Nó không bảo đảm toàn bộ mảng được sắp xếp, cũng không bảo đảm hai nút cùng mức có thứ tự với nhau. Vì vậy, heap hỗ trợ lấy cực trị nhanh nhưng không hỗ trợ tìm kiếm một khóa bất kỳ nhanh như cây tìm kiếm cân bằng hoặc bảng băm.
+Trong heap, ta chỉ biết cha có độ ưu tiên không thấp hơn các con theo quy ước của heap. Không có đảm bảo rằng mọi phần tử ở cây con trái nhỏ hơn mọi phần tử ở cây con phải, hoặc ngược lại.
 
-    Heap ví dụ (min-heap):
-              2
-            /   \
-           5     7
-          / \   /
-         9   8 11
-
-Cây trên là một min-heap: mỗi cha không lớn hơn con của nó. Các nút 5 và 7 không cần được sắp xếp theo một quan hệ nào khác ngoài điều kiện với cha chung là 2.
-
-## 2. Biểu diễn heap bằng mảng
-
-Do cây gần hoàn chỉnh, có thể lưu các nút theo thứ tự từng mức, từ trái sang phải, trong một mảng liên tiếp. Không cần lưu con trỏ trái/phải cho từng nút.
-
-Với mảng đánh chỉ số từ 0, nút ở vị trí \(i\) có:
+Ví dụ, mảng sau là một min-heap hợp lệ:
 
 \[
-parent(i)=\left\lfloor\frac{i-1}{2}\right\rfloor
-\quad (i>0)
+[2,5,3,9,8,7,4].
+\]
+
+Ta có thể kiểm tra từng cặp cha-con:
+
+- \(2\le 5\) và \(2\le 3\).
+- \(5\le 9\) và \(5\le 8\).
+- \(3\le 7\) và \(3\le 4\).
+
+Tuy nhiên, mảng không được sắp xếp tăng dần. Heap chỉ bảo đảm phần tử cực trị nằm ở gốc, không bảo đảm thứ tự toàn phần.
+
+### 2.2. Hai tính chất phải được duy trì
+
+Mỗi thao tác cập nhật heap phải bảo toàn cả hai tính chất:
+
+1. **Tính chất hình dạng:** cây vẫn gần hoàn chỉnh.
+2. **Tính chất thứ tự:** mọi nút cha vẫn thỏa quan hệ heap-order với các con.
+
+Thêm phần tử phải đặt nó vào vị trí trống tiếp theo ở tầng cuối để giữ hình dạng. Lấy phần tử gốc phải thay bằng nút cuối cùng rồi điều chỉnh thứ tự. Đổi ưu tiên không làm thay đổi hình dạng, nhưng có thể phá vỡ thứ tự ở phía cha hoặc phía con.
+
+## 3. Biểu diễn heap bằng mảng
+
+Vì cây gần hoàn chỉnh, ta lưu các nút theo thứ tự từng tầng, từ trái sang phải, trong một mảng \(A\).
+
+Với chỉ số bắt đầu từ 0, nút ở vị trí \(i\) có:
+
+\[
+\operatorname{parent}(i)=\left\lfloor\frac{i-1}{2}\right\rfloor
+\quad (i>0),
 \]
 
 \[
-left(i)=2i+1
+\operatorname{left}(i)=2i+1,
+\qquad
+\operatorname{right}(i)=2i+2.
 \]
+
+Nếu chỉ số con không nhỏ hơn kích thước mảng, nút con tương ứng không tồn tại.
+
+Ví dụ với mảng:
 
 \[
-right(i)=2i+2.
+A=[2,5,3,9,8,7,4],
 \]
 
-Chỉ số con hợp lệ khi nhỏ hơn kích thước heap \(n\). Gốc nằm tại **A[0]**; nút cuối cùng nằm tại **A[n-1]**.
-
-Ví dụ:
-
-    Heap dạng cây:                  Mảng theo thứ tự mức:
-              2                     index:  0  1  2  3  4  5
-            /   \                   value: [2, 5, 7, 9, 8, 11]
-           5     7
-          / \   /
-         9   8 11
-
-Để tìm cha hoặc con, chỉ cần tính chỉ số bằng một vài phép toán số học, nên thao tác này là \(O(1)\). Vì cây gần hoàn chỉnh, chiều cao của heap có \(n\) nút là:
-
-\[
-h=\lfloor\log_2 n\rfloor.
-\]
-
-Chiều cao là số cạnh trên đường đi dài nhất từ gốc đến lá. Các thao tác sift-up và sift-down chỉ đi qua tối đa một đường như vậy, nên có thời gian \(O(\log n)\).
-
-Nếu dùng mảng đánh chỉ số từ 1, công thức sẽ là **parent(i)=floor(i/2)**, **left(i)=2i**, **right(i)=2i+1**. Cần chọn một quy ước và dùng nhất quán trong toàn bộ cài đặt.
-
-## 3. Xem phần tử cực trị: peek
-
-Với min-heap, phần tử nhỏ nhất luôn nằm ở gốc; với max-heap, phần tử lớn nhất nằm ở gốc. Vì vậy thao tác **peek** chỉ đọc phần tử đầu mảng:
-
-    function peek(heap):
-        if heap.size == 0:
-            return EMPTY
-        return heap[0]
-
-Thời gian là \(O(1)\), không phụ thuộc số phần tử. Thao tác này không xóa phần tử và không làm thay đổi heap.
-
-Nếu heap rỗng, chương trình cần quy định hành vi rõ ràng: trả về trạng thái rỗng, giá trị tùy chọn, hoặc báo lỗi. Không nên truy cập **A[0]** khi kích thước bằng 0.
-
-## 4. Thêm phần tử: sift-up
-
-Khi thêm phần tử vào heap, trước hết đặt nó ở vị trí cuối cùng của mảng. Vị trí đó giữ tính chất cây gần hoàn chỉnh. Tuy nhiên, khóa mới có thể vi phạm thứ tự với cha của nó.
-
-Với min-heap, nếu khóa mới nhỏ hơn cha, ta đổi chỗ hai nút. Tiếp tục đi lên cho đến khi:
-
-- Nút mới không còn nhỏ hơn cha; hoặc
-- Nút mới đã trở thành gốc.
-
-Quá trình này gọi là **sift-up** (còn gọi là bubble-up hoặc percolate-up).
-
-Mã giả:
-
-    function sift_up(A, i):
-        while i > 0:
-            p = floor((i - 1) / 2)
-            if A[p] <= A[i]:
-                break
-            swap(A[p], A[i])
-            i = p
-
-    function insert(heap, x):
-        A = heap.array
-        A.append(x)
-        sift_up(A, length(A) - 1)
-        heap.size = length(A)
-
-Trong mã giả, **append** tăng kích thước mảng; chỉ số phần tử mới vì vậy là **length(A)-1**. Nếu cài đặt lưu thêm biến kích thước riêng, hãy đồng bộ nó với kích thước mảng sau khi thêm.
-
-Với max-heap, điều kiện đổi chỗ đảo lại: đổi khi cha nhỏ hơn nút mới.
-
-Một phần tử mới có thể đi từ lá lên đến gốc, tối đa \(h\) lần đổi chỗ. Mỗi vòng lặp tốn \(O(1)\), nên:
-
-\[
-T_{\text{insert}}(n)=O(h)=O(\log n).
-\]
-
-Trường hợp tốt nhất là khóa mới đã thỏa quan hệ với cha, khi đó chỉ cần một lần kiểm tra và không đổi chỗ: \(O(1)\). Cận worst-case vẫn là \(O(\log n)\).
-
-Nếu mảng nền phải tự tăng sức chứa, một lần thêm có thể còn tốn \(O(n)\) để cấp phát và sao chép. Với mảng động tăng theo hệ số cố định, phần chi phí lưu trữ có thể được phân tích amortized; chi phí sửa heap vẫn là \(O(\log n)\). Vì thế, nhiều thư viện mô tả **insert** là \(O(\log n)\) theo mô hình heap có chỗ lưu trữ, hoặc \(O(\log n)\) amortized nếu tính cả resize của mảng động.
-
-## 5. Lấy phần tử cực trị: extract-min hoặc extract-max
-
-Với min-heap, **extract-min** lấy và xóa gốc; với max-heap, **extract-max** làm tương tự với phần tử lớn nhất.
-
-Không thể chỉ xóa **A[0]**, vì điều đó sẽ để lại một khoảng trống ở gốc và làm hỏng hình dạng cây gần hoàn chỉnh. Cách làm chuẩn:
-
-1. Lưu giá trị ở gốc để trả về.
-2. Chuyển phần tử cuối cùng lên gốc.
-3. Xóa ô cuối cùng khỏi mảng.
-4. Gọi sift-down từ gốc để khôi phục thứ tự heap.
-
-Với min-heap, ở mỗi bước chọn con có khóa nhỏ hơn. Nếu cha đã không lớn hơn con nhỏ hơn, bất biến được khôi phục. Nếu không, đổi cha với con nhỏ hơn rồi tiếp tục đi xuống.
-
-Mã giả:
-
-    function sift_down(A, n, i):
-        while true:
-            left = 2 * i + 1
-            right = 2 * i + 2
-            smallest = i
-
-            if left < n and A[left] < A[smallest]:
-                smallest = left
-
-            if right < n and A[right] < A[smallest]:
-                smallest = right
-
-            if smallest == i:
-                break
-
-            swap(A[i], A[smallest])
-            i = smallest
-
-    function extract_min(heap):
-        A = heap.array
-        if length(A) == 0:
-            return EMPTY
-
-        result = A[0]
-        A[0] = A[length(A) - 1]
-        remove_last(A)
-        heap.size = length(A)
-
-        if heap.size > 0:
-            sift_down(A, heap.size, 0)
-
-        return result
-
-Với max-heap, thay **smallest** bằng **largest** và chọn con có khóa lớn hơn. Nếu chỉ có một con, thuật toán chỉ so sánh với con tồn tại.
-
-Sift-down đi qua tối đa chiều cao \(h\). Mỗi mức cần tối đa hai phép so sánh và một lần đổi chỗ, đều là \(O(1)\). Do đó:
-
-\[
-T_{\text{extract}}(n)=O(\log n).
-\]
-
-Đọc gốc là \(O(1)\), nhưng xóa gốc cần khôi phục heap nên tổng thời gian là \(O(\log n)\).
-
-## 6. Đổi ưu tiên: decrease-key và increase-key
-
-Trong hàng đợi ưu tiên, một phần tử đang chờ có thể được cập nhật độ ưu tiên. Ví dụ, thuật toán đường đi ngắn nhất phát hiện ra một đường đi tốt hơn và cần giảm khoảng cách tạm thời của một đỉnh.
-
-Với min-heap:
-
-- Nếu khóa giảm, phần tử có thể nhỏ hơn cha; cần **sift-up**.
-- Nếu khóa tăng, phần tử có thể lớn hơn con; cần **sift-down**.
-- Nếu khóa không đổi, không cần di chuyển.
-
-Với max-heap, hướng xử lý đảo lại:
-
-- Tăng khóa có thể cần sift-up.
-- Giảm khóa có thể cần sift-down.
-
-Mã giả khi đã biết chỉ số phần tử:
-
-    function update_key(A, n, i, new_key):
-        old_key = A[i]
-        A[i] = new_key
-
-        if new_key < old_key:
-            sift_up(A, i)
-        else if new_key > old_key:
-            sift_down(A, n, i)
-
-Mã giả trên dành cho min-heap. Với khóa là một cấu trúc gồm nhiều trường, phép so sánh phải dùng cùng quy tắc ưu tiên mà heap đang duy trì. Nếu hai phần tử có cùng mức ưu tiên, heap không tự bảo đảm thứ tự FIFO; muốn có tính ổn định cần thêm bộ đếm thứ tự vào khóa so sánh.
-
-Nếu đã biết chỉ số, đổi ưu tiên chỉ cần đi lên hoặc đi xuống một đường trong cây:
-
-\[
-T_{\text{update-key}}(n)=O(\log n).
-\]
-
-Nếu chỉ biết mã định danh hoặc giá trị phần tử mà chưa biết vị trí trong heap, trước tiên phải tìm phần tử. Tìm tuyến tính trong mảng heap tốn \(O(n)\), vì heap không có tính chất tìm kiếm toàn cục. Khi đó tổng thời gian là \(O(n)\) để tìm và \(O(\log n)\) để sửa, tức \(O(n)\).
-
-### Lưu chỉ số để cập nhật nhanh
-
-Một cách cài đặt hàng đợi ưu tiên hỗ trợ đổi ưu tiên nhanh là duy trì bảng ánh xạ:
-
-\[
-position[id]=i,
-\]
-
-cho biết phần tử có định danh **id** đang nằm ở chỉ số \(i\) trong mảng heap.
-
-Mỗi khi hai phần tử đổi chỗ, phải cập nhật lại hai mục tương ứng trong bảng **position**. Nhờ đó, tìm vị trí theo định danh có thể là \(O(1)\) expected nếu dùng bảng băm, sau đó sift-up hoặc sift-down tốn \(O(\log n)\).
-
-Nếu không cập nhật bảng vị trí trong mọi phép swap, ánh xạ sẽ sai và thao tác đổi ưu tiên có thể sửa nhầm phần tử. Chi phí và tính đúng đắn của bảng chỉ số là một phần của cấu trúc hàng đợi ưu tiên.
-
-## 7. Xóa một phần tử bất kỳ
-
-Để xóa một phần tử không nằm ở gốc, cần biết chỉ số \(i\) của nó. Ta thay phần tử đó bằng phần tử cuối, bỏ ô cuối, rồi khôi phục heap tại \(i\).
-
-Sau khi thay, khóa mới có thể vi phạm quan hệ với cha hoặc với con. Nếu \(i>0\) và phần tử mới ưu tiên hơn cha trong min-heap, gọi sift-up. Ngược lại, gọi sift-down.
-
-    function remove_at(A, n, i):
-        if i < 0 or i >= n:
-            return INVALID_INDEX
-
-        A[i] = A[n - 1]
-        remove_last(A)
-        n = n - 1
-
-        if i < n:
-            if i > 0 and A[i] < A[floor((i - 1) / 2)]:
-                sift_up(A, i)
-            else:
-                sift_down(A, n, i)
-
-Thời gian sửa heap là \(O(\log n)\), vì chỉ đi theo một đường lên hoặc xuống. Nếu chỉ biết giá trị cần xóa mà chưa biết chỉ số, phải tìm kiếm tuyến tính trước, nên tổng worst-case là \(O(n)\).
-
-Một số cài đặt cho phép xóa theo handle hoặc iterator. Handle thường chứa định danh ổn định và được ánh xạ tới vị trí hiện tại. Khi đó thao tác có thể đạt \(O(\log n)\), với điều kiện cập nhật ánh xạ sau mọi lần đổi chỗ và xử lý handle đã bị xóa.
-
-## 8. Xây heap từ dưới lên: bottom-up build-heap
-
-Giả sử có sẵn một mảng gồm \(n\) phần tử chưa được sắp xếp và muốn biến nó thành min-heap hoặc max-heap. Có hai cách cơ bản:
-
-- Chèn từng phần tử vào heap rỗng: mỗi lần chèn tốn tối đa \(O(\log n)\), tổng \(O(n\log n)\).
-- Xem mảng như một cây gần hoàn chỉnh rồi sửa các nút từ dưới lên: tổng chỉ \(O(n)\).
-
-Thuật toán bottom-up bắt đầu từ nút trong cùng bên phải, tức nút cuối cùng còn có con, rồi gọi sift-down lần lượt cho các nút cha cho đến gốc.
-
-Với mảng đánh chỉ số từ 0, nút cuối cùng có con nằm tại:
+ta có:
+
+| Chỉ số | Giá trị | Cha | Con trái | Con phải |
+|---:|---:|---:|---:|---:|
+| 0 | 2 | Không có | 1 (5) | 2 (3) |
+| 1 | 5 | 0 (2) | 3 (9) | 4 (8) |
+| 2 | 3 | 0 (2) | 5 (7) | 6 (4) |
+| 3 | 9 | 1 (5) | Không có | Không có |
+
+Với \(n\) phần tử, các nút không có con là các vị trí từ \(\lfloor n/2\rfloor\) đến \(n-1\). Do đó, nút trong cùng cuối cùng có thể bắt đầu xử lý từ:
 
 \[
 \left\lfloor\frac n2\right\rfloor-1.
 \]
 
-Mã giả cho min-heap:
+Đây là điểm bắt đầu của thuật toán xây heap từ dưới lên.
 
-    function build_min_heap(A):
-        n = length(A)
+### 3.1. Chiều cao heap
 
-        for i = floor(n / 2) - 1 down to 0:
-            sift_down(A, n, i)
+Một heap có \(n\) nút có chiều cao:
 
-Sau khi xử lý một nút \(i\), hai cây con của nó đã là heap vì chúng nằm thấp hơn và đã được xử lý trước. Sift-down chỉ cần kết hợp hai heap con thành một heap có gốc tại \(i\). Khi vòng lặp kết thúc, gốc cũng được xử lý và toàn bộ cây là min-heap.
+\[
+h=\lfloor\log_2 n\rfloor.
+\]
 
-### Ví dụ
+Vì mỗi tầng tăng gấp đôi số nút tối đa, chiều cao tăng theo logarit của số phần tử.
 
-Cho mảng:
+Một đường đi từ gốc đến lá có độ dài tối đa \(O(\log n)\). Các thao tác sift-up và sift-down chỉ đi dọc theo một đường như vậy, nên có thể hoàn thành trong \(O(\log n)\).
+
+## 4. Xem phần tử cực trị
+
+Trong min-heap, phần tử nhỏ nhất ở vị trí 0:
+
+\[
+\operatorname{min}(A)=A[0].
+\]
+
+Trong max-heap, phần tử lớn nhất ở vị trí 0:
+
+\[
+\operatorname{max}(A)=A[0].
+\]
+
+Vì vậy, thao tác xem cực trị không cần duyệt cây và có thời gian:
+
+\[
+T_{\text{peek}}(n)=\Theta(1).
+\]
+
+Thao tác này không xóa phần tử khỏi heap và không làm thay đổi cấu trúc.
+
+Nếu heap rỗng, không tồn tại phần tử cực trị. Cài đặt phải xác định hành vi rõ ràng, chẳng hạn trả về trạng thái rỗng, giá trị tùy chọn hoặc phát sinh lỗi phù hợp với ngôn ngữ lập trình.
+
+## 5. Thêm phần tử: sift-up
+
+Để thêm một khóa \(x\) vào heap:
+
+1. Đặt \(x\) vào cuối mảng, tức vị trí trống tiếp theo theo thứ tự tầng.
+2. So sánh nó với nút cha.
+3. Nếu quan hệ heap-order bị vi phạm, đổi chỗ hai nút.
+4. Tiếp tục kiểm tra ở vị trí mới cho đến khi không còn vi phạm hoặc đã tới gốc.
+
+Quá trình di chuyển một nút lên phía gốc được gọi là **sift-up** hoặc **bubble-up**.
+
+### 5.1. Sift-up trong min-heap
+
+Với min-heap, nếu khóa ở vị trí \(i\) nhỏ hơn khóa cha, ta đổi chỗ chúng. Dừng khi:
+
+- \(i=0\), tức nút đã lên gốc; hoặc
+- \(A[\operatorname{parent}(i)]\le A[i]\).
+
+Mã giả:
+
+~~~text
+sift_up(A, i):
+    while i > 0:
+        p = (i - 1) // 2
+        if A[p] <= A[i]:
+            break
+        swap(A[p], A[i])
+        i = p
+~~~
+
+Thao tác thêm:
+
+~~~text
+insert_min_heap(A, x):
+    append x to A
+    sift_up(A, length(A) - 1)
+~~~
+
+Với max-heap, điều kiện so sánh đảo lại: đổi chỗ khi khóa con lớn hơn khóa cha.
+
+### 5.2. Ví dụ thêm phần tử
+
+Bắt đầu với min-heap:
+
+\[
+[2,5,3,9,8,7,4].
+\]
+
+Thêm khóa \(1\). Đầu tiên đặt \(1\) vào cuối:
+
+\[
+[2,5,3,9,8,7,4,1].
+\]
+
+Vị trí 7 có cha ở vị trí:
+
+\[
+\left\lfloor\frac{7-1}{2}\right\rfloor=3.
+\]
+
+Cha có giá trị 9. Vì \(1<9\), đổi chỗ:
+
+\[
+[2,5,3,1,8,7,4,9].
+\]
+
+Nút \(1\) hiện ở vị trí 3; cha của nó ở vị trí 1 có giá trị 5. Vì \(1<5\), tiếp tục đổi:
+
+\[
+[2,1,3,5,8,7,4,9].
+\]
+
+Cha tiếp theo là gốc có giá trị 2. Vì \(1<2\), đổi lần nữa:
+
+\[
+[1,2,3,5,8,7,4,9].
+\]
+
+Nút mới đã đến gốc. Cả hình dạng gần hoàn chỉnh và tính chất min-heap đều được bảo toàn.
+
+### 5.3. Phân tích thời gian thêm
+
+Việc thêm phần tử vào cuối mảng có thời gian \(O(1)\) khấu hao trong mô hình mảng động. Sift-up đi lên tối đa bằng chiều cao heap:
+
+\[
+h=O(\log n).
+\]
+
+Vì vậy:
+
+\[
+T_{\text{insert}}(n)=O(\log n).
+\]
+
+Trong trường hợp xấu, khóa mới có thể phải đi từ lá lên gốc, nên cận trên là chặt:
+
+\[
+T_{\text{insert}}(n)=\Theta(\log n).
+\]
+
+Nếu mảng động phải cấp phát lại, một lần thêm riêng lẻ có thể tốn \(O(n)\) do sao chép mảng; nhưng chi phí đó được phân tích khấu hao trên chuỗi thao tác thêm. Chi phí điều chỉnh heap vẫn là \(O(\log n)\).
+
+## 6. Lấy phần tử cực trị: sift-down
+
+Với min-heap, thao tác lấy cực trị loại bỏ phần tử nhỏ nhất ở gốc. Không thể chỉ xóa vị trí 0 trong mảng vì các phần tử phía sau sẽ phải dịch chuyển và hình dạng cây bị phá vỡ.
+
+Cách thực hiện:
+
+1. Lưu giá trị ở gốc để trả về.
+2. Lấy phần tử cuối mảng và đặt nó vào gốc.
+3. Xóa vị trí cuối, vì phần tử đó đã được chuyển lên gốc.
+4. So sánh nút ở gốc với các con.
+5. Nếu một con nhỏ hơn nút cha, đổi chỗ với **con nhỏ hơn**.
+6. Tiếp tục ở vị trí mới cho đến khi tính chất min-heap được khôi phục.
+
+Quá trình di chuyển một nút xuống dưới được gọi là **sift-down** hoặc **heapify-down**.
+
+### 6.1. Vì sao phải đổi với con nhỏ hơn?
+
+Trong min-heap, nút cha phải không lớn hơn cả hai con. Giả sử nút hiện tại có giá trị 8, con trái là 3 và con phải là 5.
+
+Nếu đổi 8 với con trái 3, nút 3 lên cha và thỏa thứ tự với cả hai con. Nút 8 đi xuống vị trí con trái; ta tiếp tục kiểm tra các con của nó.
+
+Nếu thay vào đó đổi 8 với con phải 5, nút 5 lên cha nhưng con trái vẫn là 3. Khi ấy cha có giá trị 5 lớn hơn con trái 3, nên vi phạm vẫn còn.
+
+Vì vậy, với min-heap phải chọn con có khóa nhỏ nhất trong các con tồn tại. Với max-heap phải chọn con có khóa lớn nhất.
+
+### 6.2. Mã giả sift-down cho min-heap
+
+~~~text
+sift_down(A, i):
+    n = length(A)
+
+    while true:
+        left = 2 * i + 1
+        right = 2 * i + 2
+        smallest = i
+
+        if left < n and A[left] < A[smallest]:
+            smallest = left
+
+        if right < n and A[right] < A[smallest]:
+            smallest = right
+
+        if smallest == i:
+            break
+
+        swap(A[i], A[smallest])
+        i = smallest
+~~~
+
+Thao tác lấy phần tử nhỏ nhất:
+
+~~~text
+extract_min(A):
+    if length(A) == 0:
+        report empty heap
+
+    answer = A[0]
+    last = remove_last(A)
+
+    if length(A) > 0:
+        A[0] = last
+        sift_down(A, 0)
+
+    return answer
+~~~
+
+Trường hợp heap chỉ có một phần tử cần được xử lý: lấy phần tử cuối làm rỗng mảng, không thực hiện truy cập lại vị trí 0.
+
+### 6.3. Ví dụ lấy phần tử nhỏ nhất
+
+Xét min-heap:
+
+\[
+[1,2,3,5,8,7,4,9].
+\]
+
+Phần tử trả về là \(1\). Lấy phần tử cuối \(9\) lên gốc và xóa vị trí cuối:
+
+\[
+[9,2,3,5,8,7,4].
+\]
+
+Hai con của gốc là 2 và 3. Chọn con nhỏ hơn là 2, đổi chỗ:
+
+\[
+[2,9,3,5,8,7,4].
+\]
+
+Tại vị trí mới của 9, hai con là 5 và 8. Chọn 5 và đổi:
+
+\[
+[2,5,3,9,8,7,4].
+\]
+
+Nút 9 hiện không có con nhỏ hơn nó, nên dừng. Mảng trở lại là một min-heap hợp lệ.
+
+### 6.4. Phân tích thời gian lấy cực trị
+
+Đọc gốc và lấy phần tử cuối tốn \(O(1)\). Sift-down chỉ đi xuống một đường từ gốc tới lá, có độ dài tối đa \(O(\log n)\).
+
+Do đó:
+
+\[
+T_{\text{extract}}(n)=O(\log n).
+\]
+
+Trong trường hợp xấu, phần tử cuối có thể đi xuống gần tầng lá:
+
+\[
+T_{\text{extract}}(n)=\Theta(\log n).
+\]
+
+Thao tác xem cực trị chỉ đọc gốc nên \(O(1)\), còn lấy cực trị phải khôi phục heap nên \(O(\log n)\).
+
+## 7. Đổi ưu tiên của một phần tử
+
+Trong hàng đợi ưu tiên, một phần tử có thể thay đổi mức ưu tiên khi trạng thái của hệ thống thay đổi. Ví dụ:
+
+- Một tác vụ cần được xử lý sớm hơn sau khi phát hiện nó quan trọng hơn.
+- Một đường đi tạm thời trong thuật toán tìm đường được cải thiện.
+- Một sự kiện được dời sang thời điểm sớm hơn hoặc muộn hơn.
+- Một công việc được tăng hoặc giảm trọng số ưu tiên.
+
+Nếu phần tử đã biết vị trí \(i\) trong heap, ta có thể cập nhật khóa và khôi phục heap bằng sift-up hoặc sift-down.
+
+### 7.1. Đổi ưu tiên trong min-heap
+
+Trong min-heap, khóa nhỏ hơn có nghĩa là ưu tiên cao hơn.
+
+- Nếu khóa mới nhỏ hơn khóa cũ, phần tử có thể cần đi lên: dùng sift-up.
+- Nếu khóa mới lớn hơn khóa cũ, phần tử có thể cần đi xuống: dùng sift-down.
+- Nếu khóa không đổi, không cần điều chỉnh.
+
+Mã giả:
+
+~~~text
+change_key_min(A, i, new_key):
+    old_key = A[i]
+    A[i] = new_key
+
+    if new_key < old_key:
+        sift_up(A, i)
+    else if new_key > old_key:
+        sift_down(A, i)
+~~~
+
+Với max-heap, chiều điều chỉnh đảo lại theo định nghĩa ưu tiên. Nếu khóa tăng trong max-heap, nút có thể đi lên; nếu khóa giảm, nút có thể đi xuống.
+
+### 7.2. Ví dụ giảm khóa
+
+Xét min-heap:
+
+\[
+[2,5,3,9,8,7,4].
+\]
+
+Giả sử phần tử ở vị trí 4 có khóa 8 được giảm thành 1:
+
+\[
+[2,5,3,9,1,7,4].
+\]
+
+Cha của vị trí 4 là vị trí 1, khóa 5. Vì \(1<5\), đổi chỗ:
+
+\[
+[2,1,3,9,5,7,4].
+\]
+
+Cha tiếp theo là gốc có khóa 2. Vì \(1<2\), tiếp tục đổi:
+
+\[
+[1,2,3,9,5,7,4].
+\]
+
+Heap đã hợp lệ.
+
+### 7.3. Ví dụ tăng khóa
+
+Vẫn với min-heap:
+
+\[
+[1,2,3,5,8,7,4].
+\]
+
+Giả sử khóa ở gốc tăng từ 1 lên 10:
+
+\[
+[10,2,3,5,8,7,4].
+\]
+
+Hai con có khóa 2 và 3. Chọn 2, đổi chỗ:
+
+\[
+[2,10,3,5,8,7,4].
+\]
+
+Hai con của nút 10 hiện là 5 và 8. Chọn 5:
+
+\[
+[2,5,3,10,8,7,4].
+\]
+
+Nút 10 không còn con nhỏ hơn nó, nên dừng.
+
+### 7.4. Phân tích thời gian và điều kiện quan trọng
+
+Nếu đã biết chỉ số của phần tử, đổi khóa chỉ cần một đường sift-up hoặc sift-down:
+
+\[
+T_{\text{change-key}}(n)=O(\log n).
+\]
+
+Nhưng heap không hỗ trợ tìm kiếm tùy ý theo giá trị trong \(O(\log n)\). Nếu chỉ biết khóa hoặc mã phần tử mà không biết vị trí, ta có thể phải quét mảng:
+
+\[
+T_{\text{find}}(n)=O(n).
+\]
+
+Sau đó mới điều chỉnh heap trong \(O(\log n)\). Tổng thời gian vẫn là:
+
+\[
+O(n)+O(\log n)=O(n).
+\]
+
+Đây là lý do một hàng đợi ưu tiên cần cập nhật thường xuyên thường đi kèm **heap có chỉ mục** hoặc bảng ánh xạ từ mã phần tử sang vị trí trong mảng.
+
+### 7.5. Heap có chỉ mục
+
+Một indexed heap duy trì thêm ánh xạ:
+
+\[
+\operatorname{pos}[id]=\text{vị trí hiện tại của phần tử }id.
+\]
+
+Mỗi lần đổi chỗ hai phần tử trong mảng, phải cập nhật cả hai vị trí trong bảng ánh xạ. Khi đó:
+
+- Tìm vị trí phần tử theo mã: \(O(1)\) kỳ vọng với bảng băm hoặc \(O(1)\) nếu mã dùng trực tiếp làm chỉ số trong miền phù hợp.
+- Đổi ưu tiên sau khi biết vị trí: \(O(\log n)\).
+- Thêm và xóa cũng phải cập nhật ánh xạ để không giữ vị trí lỗi thời.
+
+Nếu quên cập nhật bảng ánh xạ khi sift-up hoặc sift-down đổi chỗ, lần cập nhật sau có thể tác động nhầm phần tử.
+
+### 7.6. Chiến lược thêm bản ghi mới thay vì cập nhật tại chỗ
+
+Một số cài đặt không hỗ trợ giảm khóa trực tiếp. Khi ưu tiên thay đổi, chúng thêm một bản ghi mới chứa khóa mới và đánh dấu bản ghi cũ là lỗi thời. Khi lấy phần tử cực trị, chương trình bỏ qua bản ghi lỗi thời.
+
+Chiến lược này dễ triển khai, nhưng heap có thể chứa nhiều bản ghi cho cùng một phần tử. Vì thế:
+
+- Số phần tử trong heap có thể lớn hơn số tác vụ đang hoạt động.
+- Thời gian và bộ nhớ phụ thuộc tổng số lần cập nhật, không chỉ số tác vụ hiện hành.
+- Cần một cách xác định bản ghi nào còn hiệu lực.
+
+Nếu cần giới hạn kích thước heap và có cập nhật thường xuyên, indexed heap thường kiểm soát tốt hơn.
+
+## 8. Xây heap từ dưới lên
+
+Giả sử ta có một mảng \(n\) phần tử chưa được sắp xếp và muốn biến nó thành min-heap hoặc max-heap.
+
+Có hai cách đơn giản:
+
+1. Bắt đầu với heap rỗng rồi thêm lần lượt \(n\) phần tử.
+2. Xem mảng đầu vào như cây nhị phân gần hoàn chỉnh, sau đó điều chỉnh các nút từ dưới lên.
+
+Cách thứ hai gọi là **bottom-up heap construction** hoặc **build-heap**. Nó có thời gian \(O(n)\), tốt hơn cận \(O(n\log n)\) của cách thêm từng phần tử trong trường hợp xấu.
+
+### 8.1. Ý tưởng xây từ dưới lên
+
+Các lá không có con nên tự động thỏa tính chất heap-order. Ta chỉ cần điều chỉnh các nút trong.
+
+Duyệt các nút trong theo thứ tự chỉ số giảm dần, bắt đầu từ:
+
+\[
+i=\left\lfloor\frac n2\right\rfloor-1
+\]
+
+và kết thúc ở gốc \(0\).
+
+Tại mỗi nút \(i\), gọi sift-down. Vì các nút con có chỉ số lớn hơn \(i\), chúng đã được xử lý trước đó. Do đó, hai cây con của nút \(i\) đã là heap khi ta điều chỉnh nút cha.
+
+Mã giả xây min-heap:
+
+~~~text
+build_min_heap(A):
+    n = length(A)
+
+    for i = n // 2 - 1 down to 0:
+        sift_down(A, i)
+~~~
+
+Để xây max-heap, thay phép so sánh trong sift-down theo hướng ngược lại.
+
+### 8.2. Ví dụ xây min-heap
+
+Cho mảng ban đầu:
 
 \[
 A=[9,4,7,1,3,6,2].
 \]
 
-Coi mảng là cây gần hoàn chỉnh:
+Có \(n=7\), nên nút trong cuối cùng có chỉ số:
 
-    Cây ban đầu:
-              9
-            /   \
-           4     7
-          / \   / \
-         1   3 6   2
+\[
+\left\lfloor\frac72\right\rfloor-1=2.
+\]
 
-Các nút lá đã tự thỏa điều kiện heap vì không có con. Bắt đầu từ nút có con cuối cùng, lần lượt sift-down:
+Xử lý theo thứ tự \(2,1,0\).
 
-- Nút ở chỉ số 2 có giá trị 7, hai con là 6 và 2. Đổi 7 với 2.
-- Nút ở chỉ số 1 có giá trị 4, hai con là 1 và 3. Đổi 4 với 1.
-- Nút gốc có giá trị 9, hai con hiện tại là 1 và 2. Đổi 9 với 1; tiếp tục sift-down trong cây con để đưa 9 xuống đúng vị trí.
+**Bước 1 — nút 2:** giá trị 7, các con là 6 và 2. Chọn 2, đổi chỗ:
 
-Một kết quả min-heap hợp lệ là:
+\[
+[9,4,2,1,3,6,7].
+\]
+
+**Bước 2 — nút 1:** giá trị 4, các con là 1 và 3. Chọn 1, đổi chỗ:
+
+\[
+[9,1,2,4,3,6,7].
+\]
+
+**Bước 3 — nút 0:** giá trị 9, các con là 1 và 2. Chọn 1, đổi chỗ:
+
+\[
+[1,9,2,4,3,6,7].
+\]
+
+Tiếp tục sift-down ở vị trí 1. Hai con là 4 và 3; chọn 3:
 
 \[
 [1,3,2,4,9,6,7].
 \]
 
-Có thể có nhiều mảng kết quả khác nhau vẫn là heap hợp lệ, vì heap không quy định thứ tự giữa các nút không có quan hệ cha-con.
+Kết quả là min-heap hợp lệ:
 
-## 9. Vì sao bottom-up build-heap là O(n)?
+\[
+[1,3,2,4,9,6,7].
+\]
 
-Một phân tích đơn giản có thể nói có \(n\) nút và mỗi lần sift-down tốn \(O(\log n)\), rồi kết luận \(O(n\log n)\). Cận này đúng nhưng quá lỏng vì hầu hết nút nằm gần lá, nơi chúng chỉ có thể đi xuống rất ít mức.
+Mảng không được sắp xếp hoàn toàn; nó chỉ thỏa điều kiện cha không lớn hơn các con.
 
-Số nút có chiều cao ít nhất \(h\) trong cây nhị phân gần hoàn chỉnh bị chặn bởi khoảng \(n/2^h\). Vì vậy, số nút có chiều cao đúng bằng hoặc ở mức \(h\) giảm theo cấp số nhân khi \(h\) tăng.
+## 9. Vì sao build-heap là \(O(n)\)?
 
-Một cách chặn tổng công việc là:
+Một phân tích đơn giản có thể nói có \(O(n)\) nút và mỗi sift-down tốn \(O(\log n)\), từ đó kết luận \(O(n\log n)\). Đây là cận trên đúng nhưng không chặt, vì phần lớn nút nằm gần lá và chỉ có thể di chuyển xuống rất ít tầng.
+
+Để có cận chặt hơn, ta đếm số nút theo chiều cao.
+
+Gọi chiều cao của một nút là số cạnh tối đa từ nút đó xuống một lá trong cây con của nó. Nút lá có chiều cao 0. Một nút có chiều cao \(h\) cần nhiều nhất \(O(h)\) bước sift-down.
+
+Trong cây nhị phân gần hoàn chỉnh:
+
+- Số nút có chiều cao 0 xấp xỉ \(n/2\).
+- Số nút có chiều cao 1 không quá \(\lceil n/4\rceil\).
+- Số nút có chiều cao 2 không quá \(\lceil n/8\rceil\).
+- Tổng quát, số nút có chiều cao \(h\) không quá \(\left\lceil n/2^{h+1}\right\rceil\).
+
+Tổng công việc sift-down được chặn bởi:
 
 \[
 T(n)
 \le
 \sum_{h=0}^{\lfloor\log_2 n\rfloor}
-O\left(\frac{n}{2^{h+1}}\cdot(h+1)\right).
+\left\lceil\frac{n}{2^{h+1}}\right\rceil O(h).
 \]
 
 Đưa \(n\) ra ngoài:
 
 \[
-T(n)
-=O\left(
+T(n)=
+O\left(
 n\sum_{h=0}^{\lfloor\log_2 n\rfloor}
-\frac{h+1}{2^{h+1}}
+\frac{h}{2^{h+1}}
++
+\sum_{h=0}^{\lfloor\log_2 n\rfloor}h
 \right).
 \]
 
 Chuỗi:
 
 \[
-\sum_{h=0}^{\infty}\frac{h+1}{2^{h+1}}
+\sum_{h=0}^{\infty}\frac{h}{2^{h+1}}
 \]
 
-hội tụ về một hằng số. Do đó:
+hội tụ đến một hằng số hữu hạn. Số hạng làm tròn còn lại có tổng \(O((\log n)^2)\), cũng bị chặn bởi \(O(n)\). Vì vậy:
 
 \[
-T(n)=O(n).
+\boxed{T_{\text{build-heap}}(n)=O(n)}.
 \]
 
-Mặt khác, thuật toán phải đọc hoặc xử lý các phần tử đầu vào để xây heap; trong mô hình thông thường cần ít nhất \(\Omega(n)\) công việc. Kết hợp hai cận:
+Thuật toán phải đọc hoặc xử lý mảng đầu vào có \(n\) phần tử, nên thời gian xây heap trong mô hình thông thường có cận dưới \(\Omega(n)\). Kết hợp hai phía:
 
 \[
-\boxed{T_{\text{build-heap}}(n)=\Theta(n).}
+\boxed{T_{\text{build-heap}}(n)=\Theta(n)}.
 \]
 
-Trực giác là phần lớn nút ở gần đáy và chỉ sift-down một hoặc hai mức. Chỉ một số rất nhỏ nút gần gốc có thể đi qua nhiều mức. Vì vậy không thể nhân \(n\) với chiều cao cực đại rồi coi đó là chi phí thực tế của toàn bộ thuật toán.
+Đây là khác biệt quan trọng giữa xây heap từ dưới lên và thêm từng phần tử.
 
-### So sánh hai cách xây heap
+### 9.1. So sánh hai cách xây heap
 
-| Cách xây dựng | Chi phí worst-case |
-|---|---:|
-| Chèn lần lượt \(n\) phần tử, mỗi lần tối đa \(O(\log n)\) | \(O(n\log n)\) |
-| Bottom-up build-heap, sift-down từ nút cha cuối về gốc | \(\Theta(n)\) |
-
-Nếu cần tạo heap từ một mảng có sẵn, bottom-up thường là lựa chọn hiệu quả hơn. Nếu dữ liệu đến dần theo thời gian và cần hàng đợi ưu tiên hoạt động sau mỗi lần nhận phần tử, chèn từng phần tử là cách phù hợp.
-
-## 10. Bảng độ phức tạp các thao tác heap
-
-Bảng sau xét heap nhị phân được lưu trong mảng. Các cận \(O(\log n)\) giả định đã biết chỉ số phần tử cần sửa; nếu phải tìm phần tử theo giá trị tùy ý, chi phí tìm kiếm \(O(n)\) cần được cộng thêm.
-
-| Thao tác | Min-heap / Max-heap | Độ phức tạp |
+| Cách xây | Công việc | Thời gian |
 |---|---|---:|
-| Xem phần tử cực trị (peek) | Đọc gốc | \(O(1)\) |
-| Thêm phần tử (insert) | Thêm cuối rồi sift-up | \(O(\log n)\) |
-| Lấy cực trị (extract-min/max) | Đưa phần tử cuối lên gốc rồi sift-down | \(O(\log n)\) |
-| Giảm khóa trong min-heap | Sift-up | \(O(\log n)\) |
-| Tăng khóa trong min-heap | Sift-down | \(O(\log n)\) |
-| Tăng khóa trong max-heap | Sift-up | \(O(\log n)\) |
-| Giảm khóa trong max-heap | Sift-down | \(O(\log n)\) |
-| Cập nhật khóa khi đã biết chỉ số | Sift-up hoặc sift-down | \(O(\log n)\) |
-| Tìm một giá trị bất kỳ | Duyệt mảng | \(O(n)\) |
-| Xóa phần tử đã biết chỉ số | Thay bằng phần tử cuối rồi sửa heap | \(O(\log n)\) |
-| Xây heap bottom-up từ mảng | Sift-down các nút trong | \(\Theta(n)\) |
-| Xây bằng chèn từng phần tử | \(n\) lần insert | \(O(n\log n)\) |
-| Lấy toàn bộ phần tử theo thứ tự | Lặp extract cực trị | \(O(n\log n)\) |
+| Thêm lần lượt \(n\) phần tử | Mỗi lần thêm có thể sift-up \(O(\log n)\) | \(O(n\log n)\) |
+| Xây từ dưới lên | Sift-down các nút trong theo thứ tự ngược | \(\Theta(n)\) |
 
-Chi phí bộ nhớ của heap lưu mảng là \(O(n)\). Các thao tác sift-up và sift-down có thể cài đặt lặp, dùng \(O(1)\) bộ nhớ phụ; nếu cài đặt đệ quy, ngăn xếp lời gọi có thể dùng \(O(\log n)\).
+Cách thêm lần lượt có thể thuận tiện khi dữ liệu đến theo luồng và cần duy trì heap sau từng phần tử. Cách bottom-up phù hợp khi đã có toàn bộ mảng đầu vào và muốn tạo heap ngay từ đầu.
 
-## 11. Heap như một hàng đợi ưu tiên
+## 10. Bảng độ phức tạp các thao tác
 
-Hàng đợi ưu tiên (priority queue) lưu các phần tử kèm mức ưu tiên. Khác với hàng đợi FIFO, phần tử được lấy ra dựa trên ưu tiên thay vì thời điểm đến.
+Với heap nhị phân lưu trong mảng, các chi phí điển hình là:
 
-Min-heap phù hợp khi cần lấy phần tử có khóa nhỏ nhất; max-heap phù hợp khi cần lấy phần tử có khóa lớn nhất. Ví dụ:
+| Thao tác | Điều kiện | Thời gian |
+|---|---|---:|
+| Xem cực trị | Heap không rỗng | \(\Theta(1)\) |
+| Thêm phần tử | Mảng có chỗ hoặc chi phí cấp phát được tính khấu hao | \(O(\log n)\) |
+| Lấy cực trị | Heap không rỗng | \(O(\log n)\) |
+| Đổi khóa | Đã biết chỉ số phần tử | \(O(\log n)\) |
+| Tìm phần tử theo giá trị | Không có bảng chỉ mục bổ sung | \(O(n)\) |
+| Xây heap bottom-up | Đã có mảng \(n\) phần tử | \(\Theta(n)\) |
+| Duyệt mọi phần tử | Cần thăm toàn bộ mảng | \(\Theta(n)\) |
 
-- Bộ lập lịch chọn tác vụ có thời điểm hoặc mức ưu tiên nhỏ nhất.
-- Thuật toán Dijkstra lấy đỉnh có khoảng cách tạm thời nhỏ nhất.
-- Thuật toán Prim chọn cạnh hoặc đỉnh có trọng số nhỏ nhất tiếp theo.
-- Bộ xử lý sự kiện mô phỏng lấy sự kiện có thời điểm xảy ra sớm nhất.
-- Hệ thống xử lý tác vụ ưu tiên lấy công việc có mức ưu tiên cao nhất.
+Bảng này giả định phép so sánh khóa có chi phí \(O(1)\). Nếu khóa là chuỗi dài hoặc cấu trúc dữ liệu phức tạp, cần nhân số phép so sánh với chi phí so sánh tương ứng.
 
-Heap không tự quyết định quy tắc nghiệp vụ cho trường hợp hai phần tử có cùng ưu tiên. Nếu cần thứ tự ổn định, có thể dùng khóa ghép:
+## 11. Bất biến và lập luận đúng đắn
+
+Một cách kiểm tra thuật toán heap là xác định phần nào của cấu trúc đã hợp lệ trước và sau mỗi thao tác.
+
+### 11.1. Đúng đắn của sift-up
+
+Giả sử trước khi thêm phần tử, heap đã hợp lệ. Khi thêm nút mới vào cuối:
+
+- Hình dạng gần hoàn chỉnh vẫn đúng vì nút mới chiếm vị trí trống tiếp theo.
+- Chỉ quan hệ giữa nút mới và cha của nó có thể vi phạm.
+- Sift-up chỉ đổi nút mới với cha khi quan hệ heap-order bị vi phạm.
+- Sau mỗi lần đổi, các cây con bên dưới vẫn giữ tính chất heap; vị trí mới của nút cần kiểm tra chỉ còn quan hệ với cha mới.
+
+Khi thuật toán dừng, nút mới không còn nhỏ hơn cha trong min-heap hoặc đã ở gốc. Mọi quan hệ khác không bị phá vỡ. Vì vậy heap hợp lệ.
+
+### 11.2. Đúng đắn của sift-down
+
+Giả sử hai cây con của nút \(i\) đều đã là min-heap. Khi nút \(i\) vi phạm thứ tự, chọn con nhỏ nhất và đổi với cha:
+
+- Nút nhỏ nhất trong ba giá trị cha, con trái, con phải được đưa lên vị trí cha.
+- Quan hệ của nút mới ở cha với hai con được thỏa mãn.
+- Nút bị đẩy xuống chỉ có thể vi phạm với các con ở vị trí mới.
+- Vì vậy chỉ cần tiếp tục sift-down trên nhánh vừa chọn.
+
+Khi dừng, không còn vi phạm ở đường đi đó. Các nhánh khác không bị thay đổi, nên cây con tại \(i\) trở thành heap.
+
+### 11.3. Đúng đắn của build-heap
+
+Duyệt nút trong từ chỉ số lớn về nhỏ. Khi đến nút \(i\), mọi nút con của nó có chỉ số lớn hơn \(i\) và đã được xử lý. Do đó hai cây con đã là heap.
+
+Áp dụng sift-down tại \(i\) biến cây con gốc \(i\) thành heap. Theo quy nạp ngược trên chỉ số, sau khi xử lý nút 0, toàn bộ cây là heap.
+
+## 12. Phần tử trùng và tiêu chí ưu tiên
+
+Heap cho phép nhiều phần tử có cùng khóa. Với min-heap, nếu hai nút bằng nhau thì quan hệ cha nhỏ hơn hoặc bằng con vẫn được thỏa mãn. Thuật toán có thể dừng khi hai khóa bằng nhau và không cần đổi chỗ.
+
+Nếu ứng dụng cần thứ tự ổn định giữa các phần tử có cùng mức ưu tiên, chỉ lưu khóa ưu tiên là chưa đủ. Có thể so sánh theo cặp:
 
 \[
-(priority,\ sequence).
+(\text{priority},\text{sequence}).
 \]
 
-Trong min-heap, so sánh trước theo **priority**; nếu bằng nhau, so sánh theo **sequence** tăng dần để phần tử đến trước được lấy trước. Nếu ưu tiên được biểu diễn theo chiều ngược, cần điều chỉnh comparator tương ứng.
+Trong min-heap, phần tử có priority nhỏ hơn được lấy trước; nếu priority bằng nhau, sequence nhỏ hơn được lấy trước. Bộ đếm sequence tăng theo thời điểm thêm phần tử giúp phân biệt thứ tự đến.
 
-## 12. Heap sort và các ứng dụng khác
+Cần bảo đảm hàm so sánh tạo ra một thứ tự nhất quán. Nếu quy tắc so sánh không bắc cầu hoặc thay đổi trong lúc phần tử đang ở heap, tính chất heap-order có thể không còn đáng tin cậy.
 
-Heap cũng có thể dùng để sắp xếp. Với heapsort tăng dần:
+## 13. Bộ nhớ và các biến thể
 
-1. Xây max-heap từ mảng trong \(\Theta(n)\).
-2. Đổi gốc (phần tử lớn nhất) với phần tử cuối vùng heap.
-3. Giảm kích thước heap đi 1.
-4. Sift-down gốc để khôi phục max-heap.
-5. Lặp cho đến khi heap còn một phần tử.
+Heap nhị phân lưu trong mảng cần:
 
-Mỗi lần lấy cực trị tốn \(O(\log n)\), thực hiện \(n\) lần, nên tổng thời gian:
+- \(O(n)\) ô để lưu \(n\) phần tử.
+- \(O(1)\) bộ nhớ phụ cho sift-up và sift-down dạng lặp.
+- \(O(\log n)\) ngăn xếp nếu cài đặt sift-down đệ quy.
+- Thêm \(O(n)\) bộ nhớ nếu dùng bảng vị trí cho indexed heap.
+
+Mảng động có thể dành dung lượng lớn hơn số phần tử hiện tại để giảm số lần cấp phát lại. Phần dung lượng dư không làm thay đổi bậc bộ nhớ \(O(n)\).
+
+Một số biến thể:
+
+- **Heap nhị phân:** mỗi nút có tối đa hai con; đơn giản và phổ biến.
+- **Heap d-ary:** mỗi nút có tối đa \(d\) con; chiều cao giảm còn \(O(\log_d n)\), nhưng sift-down phải xét tối đa \(d\) con tại mỗi tầng.
+- **Heap có chỉ mục:** bổ sung ánh xạ vị trí để hỗ trợ cập nhật phần tử theo mã.
+- **Heap ổn định:** thêm thành phần phụ trong khóa để giải quyết trường hợp ưu tiên bằng nhau.
+
+Không có một biến thể tốt nhất cho mọi bài toán. Cần xem xét tần suất thêm, lấy cực trị, cập nhật khóa, yêu cầu bộ nhớ và chi phí so sánh.
+
+## 14. Những lỗi thường gặp
+
+- **Nhầm heap với mảng đã sắp xếp.** Heap chỉ bảo đảm quan hệ cha-con.
+- **Quên tính chất hình dạng.** Khi thêm, phải đặt phần tử vào cuối mảng; khi lấy gốc, phải đưa phần tử cuối lên thay.
+- **Sift-down với con không phù hợp.** Min-heap phải chọn con nhỏ nhất; max-heap phải chọn con lớn nhất.
+- **Không kiểm tra chỉ số con.** Nút cuối có thể chỉ có con trái hoặc không có con nào.
+- **Dùng sai công thức chỉ số.** Với mảng bắt đầu từ 0, cha là \(\lfloor(i-1)/2\rfloor\), con trái là \(2i+1\), con phải là \(2i+2\).
+- **Cho rằng cập nhật khóa luôn sift-up.** Tăng khóa trong min-heap có thể cần sift-down.
+- **Tìm phần tử bất kỳ trong heap với giả định \(O(\log n)\).** Nếu không có bảng chỉ mục, tìm kiếm tổng quát có thể tốn \(O(n)\).
+- **Quên cập nhật bảng vị trí khi đổi chỗ.** Indexed heap sẽ trả về vị trí sai nếu ánh xạ không được đồng bộ.
+- **Kết luận build-heap là \(O(n\log n)\).** Cần tính theo chiều cao của các nút; đa số nút ở gần lá.
+- **Dùng build-heap bottom-up khi dữ liệu đến từng phần tử mà vẫn cần kết quả sau mỗi lần thêm.** Trong trường hợp luồng, thao tác insert có thể phù hợp hơn.
+- **Bỏ qua trường hợp heap rỗng hoặc chỉ có một phần tử.** Đây là các trường hợp dễ gây truy cập ngoài phạm vi.
+- **Không định nghĩa cách xử lý khóa bằng nhau.** Nếu cần ổn định, phải đưa tiêu chí phụ vào phép so sánh.
+
+## 15. Bài tập tự kiểm tra
+
+### Bài 1: Kiểm tra min-heap
+
+Mảng sau có phải min-heap không?
 
 \[
-T(n)=\Theta(n)+O(n\log n)=O(n\log n).
+[3,5,4,9,8,7,6].
 \]
 
-Cận dưới cho sắp xếp so sánh là \(\Omega(n\log n)\) trong mô hình tổng quát, nên heapsort có thời gian worst-case \(\Theta(n\log n)\). Nếu thực hiện trực tiếp trên mảng đầu vào, heapsort có thể dùng \(O(1)\) bộ nhớ phụ ngoài một số biến tạm.
+**Lời giải.** Có. Gốc 3 không lớn hơn 5 và 4; nút 5 không lớn hơn 9 và 8; nút 4 không lớn hơn 7 và 6. Mọi quan hệ cha-con đều hợp lệ.
 
-Một số ứng dụng khác dùng heap để giữ \(k\) phần tử tốt nhất, hợp nhất nhiều dãy đã sắp xếp hoặc quản lý sự kiện tiếp theo. Chẳng hạn, để tìm \(k\) phần tử nhỏ nhất trong luồng dữ liệu lớn, có thể giữ một max-heap kích thước \(k\): gốc là phần tử lớn nhất trong nhóm đang giữ; khi gặp phần tử nhỏ hơn gốc, thay gốc và sift-down. Mỗi phần tử mới cần tối đa \(O(\log k)\) khi được chấp nhận, và bộ nhớ là \(O(k)\).
+### Bài 2: Tính chỉ số cha và con
 
-## 13. Các lỗi thường gặp
+Trong mảng đánh chỉ số từ 0, nút ở vị trí 10 có cha và con trái, con phải ở vị trí nào?
 
-**Nhầm heap với mảng đã sắp xếp.** Heap chỉ bảo đảm thứ tự giữa cha và con. Không thể tìm phần tử bất kỳ bằng tìm kiếm nhị phân trên mảng heap.
+**Lời giải.**
 
-**Chỉ đổi gốc mà không sift-down.** Sau khi lấy cực trị, đưa phần tử cuối lên gốc có thể phá vỡ bất biến. Phải khôi phục bằng sift-down.
+\[
+parent(10)=\left\lfloor\frac{9}{2}\right\rfloor=4,
+\]
 
-**Chọn sai con khi sift-down.** Với min-heap phải đổi với con nhỏ hơn; với max-heap phải đổi với con lớn hơn. Chọn con còn lại có thể để vi phạm bất biến ở nhánh kia.
+\[
+left(10)=21,\qquad right(10)=22.
+\]
 
-**Đổi khóa nhưng luôn sift-up.** Khóa tăng trong min-heap thường phải sift-down; hướng di chuyển phụ thuộc khóa mới so với khóa cũ.
+Con chỉ tồn tại nếu chỉ số đó nhỏ hơn kích thước mảng.
 
-**Nghĩ rằng đổi ưu tiên theo ID luôn là O(log n).** Heap không tìm ID nhanh. Cần biết chỉ số hoặc duy trì bảng ánh xạ vị trí; nếu tìm tuyến tính trước, tổng thời gian là \(O(n)\).
+### Bài 3: Thêm vào min-heap
 
-**Quên cập nhật bảng vị trí khi swap.** Nếu có **position[id]**, mọi lần đổi chỗ phải cập nhật ánh xạ của cả hai phần tử.
+Thêm khóa 2 vào min-heap:
 
-**Cho rằng build-heap là O(n log n).** Cận này áp dụng cho cách chèn từng phần tử. Bottom-up build-heap là \(\Theta(n)\), vì phần lớn nút ở gần lá và chỉ đi xuống ít mức.
+\[
+[3,5,4,9,8,7,6].
+\]
 
-**Bỏ qua trường hợp heap rỗng hoặc chỉ có một phần tử.** **extract** cần xử lý riêng khi kích thước bằng 0; khi kích thước bằng 1, không cần sift-down sau khi xóa gốc.
+**Lời giải.** Đặt 2 vào cuối:
 
-**Không xử lý khóa bằng nhau.** Comparator cần tạo quy tắc nhất quán. Nếu cần FIFO giữa các phần tử cùng ưu tiên, phải thêm thành phần thứ tự vào khóa.
+\[
+[3,5,4,9,8,7,6,2].
+\]
 
-## 14. Quy trình chọn và phân tích heap
+Đổi với cha 9:
 
-Khi quyết định dùng heap, hãy trả lời lần lượt:
+\[
+[3,5,4,2,8,7,6,9].
+\]
 
-1. **Cực trị cần lấy là gì?** Dùng min-heap cho khóa nhỏ nhất, max-heap cho khóa lớn nhất.
-2. **Dữ liệu đến theo lô hay theo luồng?** Có sẵn toàn bộ mảng thì bottom-up build-heap là \(\Theta(n)\); dữ liệu đến dần thì insert từng phần tử.
-3. **Có cần đổi ưu tiên không?** Nếu có, xác định ứng dụng giữ chỉ số, handle hay ID và cách ánh xạ đến vị trí.
-4. **Có cần xóa phần tử bất kỳ không?** Nếu có, phải biết chỉ số hoặc dùng handle; nếu chỉ có giá trị, tìm kiếm vẫn \(O(n)\).
-5. **Có cần thứ tự ổn định khi ưu tiên bằng nhau không?** Nếu có, thêm bộ đếm thứ tự vào comparator.
-6. **Tính chi phí chuỗi thao tác.** Cộng số lần insert, extract, update và build; không chỉ nêu chi phí của một thao tác.
-7. **Tính bộ nhớ.** Heap mảng cần \(O(n)\); bảng ánh xạ ID-vị trí cần thêm \(O(n)\).
-8. **Kiểm tra bất biến sau mọi thay đổi.** Mỗi thao tác phải giữ hình dạng cây gần hoàn chỉnh và khôi phục thứ tự heap.
+Đổi tiếp với cha 5:
 
-## 15. Tự kiểm tra cách hiểu
+\[
+[3,2,4,5,8,7,6,9].
+\]
 
-**Tình huống 1.** Vì sao **peek** của min-heap là \(O(1)\)? Vì phần tử nhỏ nhất luôn ở gốc, được lưu tại chỉ số 0.
+Đổi tiếp với gốc 3:
 
-**Tình huống 2.** Vì sao thêm một phần tử cần tối đa \(O(\log n)\)? Phần tử được thêm ở lá rồi sift-up qua tối đa chiều cao cây, mà chiều cao heap là \(O(\log n)\).
+\[
+[2,3,4,5,8,7,6,9].
+\]
 
-**Tình huống 3.** Vì sao **extract-min** không chỉ đơn giản xóa phần tử đầu mảng? Xóa gốc làm hỏng hình dạng cây; cần đưa phần tử cuối lên gốc rồi sift-down để giữ cây gần hoàn chỉnh và khôi phục thứ tự.
+### Bài 4: Chọn hướng đổi khóa
 
-**Tình huống 4.** Trong min-heap, nếu khóa của một phần tử giảm, nên sift-up hay sift-down? Sift-up, vì phần tử có thể nhỏ hơn cha.
+Trong min-heap, một khóa ở nút trong tăng từ 4 lên 12. Nên sift-up hay sift-down?
 
-**Tình huống 5.** Trong min-heap, nếu khóa tăng, nên sift-up hay sift-down? Sift-down, vì phần tử có thể lớn hơn một trong các con.
+**Lời giải.** Sift-down. Khóa tăng có thể lớn hơn một hoặc cả hai khóa con, nhưng không tạo vi phạm với cha theo hướng cần xử lý.
 
-**Tình huống 6.** Vì sao bottom-up build-heap là \(\Theta(n)\)? Phần lớn nút nằm gần lá và chỉ sift-down một số mức nhỏ; tổng \(\sum_h O((n/2^{h+1})(h+1))\) là \(O(n)\), đồng thời cần \(\Omega(n)\) để xử lý đầu vào.
+### Bài 5: Độ phức tạp build-heap
 
-**Tình huống 7.** Heap có tìm kiếm một giá trị bất kỳ trong \(O(\log n)\) không? Không. Quan hệ cha-con không tạo ra thứ tự toàn cục; worst-case cần duyệt \(O(n)\) nút.
+Vì sao không thể lấy số nút \(n\) nhân với chi phí \(O(\log n)\) của sift-down để kết luận cận chặt \(O(n\log n)\)?
 
-**Tình huống 8.** Nếu đã có ID của phần tử cần đổi ưu tiên nhưng chưa biết vị trí, làm sao đạt \(O(\log n)\)? Duy trì bảng ánh xạ ID sang chỉ số heap và cập nhật nó sau mọi lần swap; tìm vị trí rồi sift-up hoặc sift-down.
+**Lời giải.** Vì không phải mọi nút đều có chiều cao \(\log n\). Số nút có chiều cao \(h\) giảm theo cấp số nhân, không quá \(\lceil n/2^{h+1}\rceil\). Tổng công việc:
 
-## Kết luận
+\[
+O\left(n\sum_{h\ge0}\frac{h}{2^{h+1}}+(\log n)^2\right)=O(n).
+\]
 
-Heap nhị phân giữ cây gần hoàn chỉnh và bất biến thứ tự cha-con để hỗ trợ hàng đợi ưu tiên. Xem cực trị tốn \(O(1)\); thêm, lấy cực trị, đổi khóa khi đã biết vị trí và xóa phần tử đã biết chỉ số đều cần tối đa \(O(\log n)\). Tìm phần tử bất kỳ vẫn \(O(n)\) nếu không có bảng vị trí. Khi đã có cả mảng, bottom-up build-heap chỉ tốn \(\Theta(n)\), vì phần lớn nút ở gần lá và chỉ di chuyển qua ít mức. Phân tích đúng điều kiện về chỉ số, handle, comparator và hướng sift-up/sift-down giúp lựa chọn heap chính xác cho từng hàng đợi ưu tiên.
+### Bài 6: Tìm phần tử theo khóa
+
+Một min-heap không có bảng chỉ mục chứa \(n\) phần tử. Chỉ biết mã của phần tử cần cập nhật, không biết vị trí. Có thể đổi khóa trong \(O(\log n)\) không?
+
+**Lời giải.** Không thể bảo đảm. Cần tìm phần tử trước, có thể tốn \(O(n)\). Sau khi tìm được vị trí, sift-up hoặc sift-down tốn \(O(\log n)\), nên tổng vẫn là \(O(n)\). Indexed heap có thể hỗ trợ tìm vị trí nhanh hơn.
+
+### Bài 7: Chọn cách xây heap
+
+Bạn đã có sẵn một mảng gồm một triệu khóa và muốn tạo min-heap trước khi xử lý. Nên thêm từng phần tử hay dùng build-heap bottom-up?
+
+**Lời giải.** Build-heap bottom-up có thời gian \(\Theta(n)\), trong khi thêm từng phần tử có cận trên \(O(n\log n)\). Khi toàn bộ dữ liệu đã có sẵn, bottom-up thường là lựa chọn hiệu quả hơn.
+
+## 16. Kết luận
+
+Heap nhị phân duy trì hai tính chất: cây gần hoàn chỉnh và thứ tự heap giữa cha với các con. Nhờ lưu theo mảng, heap không cần con trỏ cho từng nút và có thể thực hiện các thao tác ưu tiên hiệu quả.
+
+Trong min-heap, phần tử nhỏ nhất ở gốc; trong max-heap, phần tử lớn nhất ở gốc. Thêm phần tử đặt nó ở cuối rồi sift-up. Lấy cực trị thay gốc bằng phần tử cuối rồi sift-down. Đổi khóa cần biết vị trí phần tử và chọn hướng điều chỉnh dựa trên việc khóa tăng hay giảm. Các thao tác đi theo một đường của cây nên có thời gian \(O(\log n)\), trong khi xem cực trị là \(O(1)\).
+
+Khi đã có toàn bộ mảng đầu vào, xây heap từ dưới lên bằng cách sift-down các nút trong theo thứ tự ngược đạt \(\Theta(n)\). Lý do là phần lớn nút nằm gần lá và chỉ cần rất ít bước điều chỉnh. Phân biệt rõ chi phí từng thao tác, cách tìm phần tử và cách xây ban đầu giúp chọn đúng cấu trúc hàng đợi ưu tiên cho bài toán thực tế.

@@ -439,8 +439,8 @@ Muốn bảo vệ đúng nghiệp vụ, hãy bắt đầu từ vị trí khóa n
 
 ## Tài liệu tham khảo
 
-- [Jakarta Persistence 3.2 — Locking and concurrency](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html)
-- [Jakarta Persistence API — PessimisticLockScope](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/pessimisticlockscope)
+- [Jakarta Persistence 3.1 — Locking and concurrency](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html)
+- [Jakarta Persistence 3.1 API — PessimisticLockScope](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/pessimisticlockscope)
 - [Spring Data JPA — Locking](https://docs.spring.io/spring-data/jpa/reference/jpa/locking.html)
 - [Spring Data JPA — Query methods and query hints](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
 

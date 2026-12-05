@@ -1,649 +1,381 @@
 # Minh hạng, đại hạng và các dạng biểu diễn chuẩn
 
-Một hàm Boolean có thể được mô tả bằng công thức hoặc bằng bảng chân trị. Minh hạng và đại hạng tạo cầu nối có hệ thống giữa hai cách mô tả: mỗi minh hạng nhận diện đúng một hàng đầu vào, còn mỗi đại hạng loại trừ đúng một hàng.
+Trong module **Computer Science Mathematical Foundations**, đại số Boolean mô tả các hàm nhận giá trị `0` hoặc `1` và là nền tảng để thiết kế mạch logic, bộ điều khiển và các biểu thức điều kiện trong chương trình. Một hàm Boolean có thể được biểu diễn bằng biểu thức, bảng chân trị hoặc mạch. **Minh hạng** (minterm) và **đại hạng** (maxterm) tạo ra cách biểu diễn chuẩn tắc: mỗi minh hạng tương ứng đúng một hàng có đầu ra `1`, còn mỗi đại hạng tương ứng đúng một hàng có đầu ra `0`. Từ đó ta xây dựng dạng tổng các tích và tích các tổng một cách có hệ thống.
 
-Từ những hàng hàm bằng 1, ta xây dựng tổng các minh hạng. Từ những hàng hàm bằng 0, ta xây dựng tích các đại hạng. Hai dạng chính tắc này mô tả cùng một hàm, nhưng không nhất thiết là biểu thức ngắn nhất để tính hàm đó.
+## 1. Ôn tập phép toán Boolean
 
-## 1. Ký hiệu và danh sách biến phải được cố định
+Biến Boolean chỉ nhận một trong hai giá trị `0` (sai) hoặc `1` (đúng). Ba phép toán cơ bản là:
 
-Cho hàm Boolean:
-
-\[
-f:\{0,1\}^n\longrightarrow\{0,1\},
-\]
-
-với danh sách biến có thứ tự:
-
-\[
-(x_1,x_2,\ldots,x_n).
-\]
-
-Trong bài, giả sử \(n\ge1\). Ký hiệu:
-
-- \(\land\): hội, còn gọi là tích Boolean.
-- \(\lor\): tuyển bao hàm, còn gọi là tổng Boolean.
-- \(\neg x\): phủ định của \(x\).
-- Một **literal** là một biến hoặc phủ định của biến đó.
-
-“Tổng” và “tích” ở đây là phép tuyển và hội, không phải cộng và nhân số nguyên. Chẳng hạn \(1\lor1=1\).
-
-Một hàng đầu vào \((b_1,\ldots,b_n)\) được gán chỉ số nhị phân:
-
-\[
-\boxed{i=b_1 2^{n-1}+b_2 2^{n-2}+\cdots+b_n}.
-\]
-
-Biến đầu tiên là bit có trọng số lớn nhất. Với thứ tự \((a,b,c)\), hàng \((1,0,1)\) có chỉ số 5.
-
-Nếu đổi thứ tự biến, chỉ số cũng có thể đổi. Hàng \((a,b,c)=(1,0,0)\) có chỉ số 4 theo thứ tự \((a,b,c)\), nhưng có chỉ số 1 theo thứ tự \((c,b,a)\). Vì vậy một danh sách chỉ số chỉ có ý nghĩa khi đi kèm số biến và thứ tự biến.
-
-## 2. Minh hạng: đúng tại chính xác một hàng
-
-Một **minh hạng** trên \(n\) biến là phép hội của đúng \(n\) literal, mỗi biến xuất hiện đúng một lần, ở dạng khẳng định hoặc phủ định.
-
-Với hàng \(i\) có các bit \((b_1,\ldots,b_n)\), minh hạng \(m_i\) được tạo theo quy tắc:
-
-\[
-\boxed{
-\text{bit }1\Rightarrow x_j,
-\qquad
-\text{bit }0\Rightarrow\neg x_j.
-}
-\]
-
-Sau đó hội tất cả các literal.
-
-Ví dụ theo thứ tự \((a,b,c)\), chỉ số \(5=(101)_2\) cho:
-
-\[
-\boxed{m_5=a\land\neg b\land c}.
-\]
-
-Nó bằng 1 tại hàng \((1,0,1)\). Tại bất kỳ hàng khác, ít nhất một biến có giá trị khác bit yêu cầu, làm literal tương ứng bằng 0, nên cả hội bằng 0.
-
-Do đó:
-
-\[
-\boxed{m_i\text{ bằng 1 đúng tại hàng }i.}
-\]
-
-Một tích như \(a\land b\) chưa phải minh hạng trên danh sách ba biến \((a,b,c)\), vì thiếu \(c\). Nó đúng ở hai hàng \((1,1,0)\) và \((1,1,1)\), thay vì đúng một hàng.
-
-## 3. Đại hạng: sai tại chính xác một hàng
-
-Một **đại hạng** trên \(n\) biến là phép tuyển của đúng \(n\) literal, mỗi biến xuất hiện đúng một lần.
-
-Đại hạng \(M_i\) phải bằng 0 tại hàng \(i\). Vì một phép tuyển chỉ bằng 0 khi mọi literal đều bằng 0, quy tắc dấu là:
-
-\[
-\boxed{
-\text{bit }0\Rightarrow x_j,
-\qquad
-\text{bit }1\Rightarrow\neg x_j.
-}
-\]
-
-Quy tắc này ngược với minh hạng.
-
-Ví dụ \(5=(101)_2\), theo thứ tự \((a,b,c)\):
-
-\[
-\boxed{M_5=\neg a\lor b\lor\neg c}.
-\]
-
-Tại \((1,0,1)\), cả ba literal đều bằng 0, nên đại hạng bằng 0. Tại mọi hàng khác, có ít nhất một literal bằng 1.
-
-Vì vậy:
-
-\[
-\boxed{M_i\text{ bằng 0 đúng tại hàng }i.}
-\]
-
-Có thể nhớ hai quy tắc bằng mục tiêu:
-
-- Minh hạng cần **mọi literal đúng** tại hàng chỉ định.
-- Đại hạng cần **mọi literal sai** tại hàng chỉ định.
-
-## 4. Bảng đối chiếu hai biến
-
-Với danh sách biến \((x,y)\):
-
-| Chỉ số \(i\) | \(x\) | \(y\) | Minh hạng \(m_i\) | Đại hạng \(M_i\) |
-|---:|---:|---:|---|---|
-| 0 | 0 | 0 | \(\neg x\land\neg y\) | \(x\lor y\) |
-| 1 | 0 | 1 | \(\neg x\land y\) | \(x\lor\neg y\) |
-| 2 | 1 | 0 | \(x\land\neg y\) | \(\neg x\lor y\) |
-| 3 | 1 | 1 | \(x\land y\) | \(\neg x\lor\neg y\) |
-
-Bằng De Morgan:
-
-\[
-\boxed{M_i=\neg m_i},
-\qquad
-\boxed{m_i=\neg M_i}.
-\]
-
-Đây là quan hệ **phủ định**, với cùng chỉ số hàng. Nó không chỉ là đổi hội thành tuyển mà giữ nguyên mọi literal; từng literal cũng bị phủ định.
-
-Với một đầu vào cố định, chỉ có đúng một minh hạng bằng 1, là minh hạng của hàng đó. Tương tự, chỉ có đúng một đại hạng bằng 0. Vì vậy:
-
-\[
-\bigvee_{i=0}^{2^n-1}m_i=1,
-\qquad
-\bigwedge_{i=0}^{2^n-1}M_i=0.
-\]
-
-## 5. Tổng các minh hạng: dạng chính tắc theo các hàng bằng 1
-
-Đặt tập chỉ số các hàng mà hàm nhận giá trị 1:
-
-\[
-S=\{i\mid f(i)=1\}.
-\]
-
-Khi đó:
-
-\[
-\boxed{f=\bigvee_{i\in S}m_i}.
-\]
-
-Đây là **dạng chuẩn tuyển chính tắc**, hay **tổng các minh hạng**. Cũng có thể gọi là dạng SOP chính tắc, trong đó SOP là “sum of products”.
-
-Ký hiệu ngắn:
-
-\[
-\boxed{f=\Sigma m(S)}.
-\]
-
-Dấu \(\Sigma\) trong ký hiệu này biểu thị tuyển các minh hạng, không phải tổng số học.
-
-### Vì sao biểu diễn đúng?
-
-Xét một hàng đầu vào \(j\):
-
-- Nếu \(f(j)=1\), thì \(j\in S\), nên có \(m_j\) trong biểu thức và \(m_j(j)=1\). Kết quả tuyển bằng 1.
-- Nếu \(f(j)=0\), thì \(j\notin S\). Mọi minh hạng được chọn đều mang chỉ số khác \(j\), nên đều bằng 0 tại hàng đó. Kết quả tuyển bằng 0.
-
-Biểu thức khớp bảng chân trị ở mọi hàng, nên biểu diễn đúng hàm.
-
-## 6. Tích các đại hạng: dạng chính tắc theo các hàng bằng 0
-
-Đặt:
-
-\[
-Z=\{i\mid f(i)=0\}.
-\]
-
-Khi đó:
-
-\[
-\boxed{f=\bigwedge_{i\in Z}M_i}.
-\]
-
-Đây là **dạng chuẩn hội chính tắc**, hay **tích các đại hạng**, còn gọi là POS chính tắc, với POS là “product of sums”.
-
-Ký hiệu:
-
-\[
-\boxed{f=\Pi M(Z)}.
-\]
-
-Dấu \(\Pi\) biểu thị hội các đại hạng.
-
-### Vì sao biểu diễn đúng?
-
-Tại hàng \(j\):
-
-- Nếu \(f(j)=0\), có \(M_j\) trong biểu thức và đại hạng đó bằng 0, nên cả hội bằng 0.
-- Nếu \(f(j)=1\), không chọn \(M_j\). Mọi đại hạng được chọn có chỉ số khác \(j\), nên đều bằng 1 tại hàng này. Cả hội bằng 1.
-
-Hai dạng chính tắc chọn hai tập chỉ số đối nhau:
-
-\[
-S\cap Z=\varnothing,
-\qquad
-S\cup Z=\{0,1,\ldots,2^n-1\}.
-\]
-
-## 7. Ví dụ đầy đủ từ một bảng chân trị
-
-Xét thứ tự biến \((a,b,c)\) và hàm:
-
-\[
-f(a,b,c)=\neg c\lor(a\land b).
-\]
-
-Bảng chân trị:
-
-| Chỉ số | \(a\) | \(b\) | \(c\) | \(f\) |
-|---:|---:|---:|---:|---:|
-| 0 | 0 | 0 | 0 | 1 |
-| 1 | 0 | 0 | 1 | 0 |
-| 2 | 0 | 1 | 0 | 1 |
-| 3 | 0 | 1 | 1 | 0 |
-| 4 | 1 | 0 | 0 | 1 |
-| 5 | 1 | 0 | 1 | 0 |
-| 6 | 1 | 1 | 0 | 1 |
-| 7 | 1 | 1 | 1 | 1 |
-
-### 7.1. Chọn các hàng bằng 1
-
-\[
-S=\{0,2,4,6,7\}.
-\]
-
-Vì vậy:
-
-\[
-f=\Sigma m(0,2,4,6,7).
-\]
-
-Viết đầy đủ:
-
-\[
-\begin{aligned}
-f={}&(\neg a\land\neg b\land\neg c)\\
-&\lor(\neg a\land b\land\neg c)\\
-&\lor(a\land\neg b\land\neg c)\\
-&\lor(a\land b\land\neg c)\\
-&\lor(a\land b\land c).
-\end{aligned}
-\]
-
-Mỗi hàng được chọn tạo một tích có đủ ba biến.
-
-### 7.2. Chọn các hàng bằng 0
-
-\[
-Z=\{1,3,5\}.
-\]
-
-Vì vậy:
-
-\[
-f=\Pi M(1,3,5).
-\]
-
-Viết đầy đủ:
-
-\[
-\begin{aligned}
-f={}&(a\lor b\lor\neg c)\\
-&\land(a\lor\neg b\lor\neg c)\\
-&\land(\neg a\lor b\lor\neg c).
-\end{aligned}
-\]
-
-Ví dụ đại hạng chỉ số 3 ứng với hàng \((0,1,1)\), nên các literal phải là \(a,\neg b,\neg c\), để tất cả bằng 0 tại hàng đó.
-
-### 7.3. Cùng hàm nhưng có thể viết ngắn hơn
-
-Biểu thức ban đầu:
-
-\[
-f=\neg c\lor(a\land b)
-\]
-
-cũng có thể viết bằng phân phối:
-
-\[
-f=(a\lor\neg c)\land(b\lor\neg c).
-\]
-
-Các biểu thức này ngắn hơn, nhưng không còn chính tắc trên ba biến vì mỗi tích hoặc mệnh đề tuyển không chứa đủ mọi biến.
-
-Dạng chính tắc giúp đọc trực tiếp từ bảng chân trị và tạo một biểu diễn có hệ thống; tối giản kích thước là một mục tiêu khác.
-
-## 8. DNF, CNF và tính chính tắc
-
-Một biểu thức ở **dạng chuẩn tuyển**, hay DNF, là tuyển của các tích literal. Các tích không bắt buộc chứa đủ mọi biến.
-
-Một biểu thức ở **dạng chuẩn hội**, hay CNF, là hội của các mệnh đề tuyển literal. Các mệnh đề không bắt buộc chứa đủ mọi biến.
-
-| Dạng | Hình dạng | Có yêu cầu mọi biến xuất hiện trong từng hạng không? |
+| Phép toán | Ký hiệu | Ý nghĩa |
 |---|---|---|
-| DNF / SOP | Tuyển của các tích literal | Không |
-| Tổng minh hạng chính tắc | Tuyển của các minh hạng | Có |
-| CNF / POS | Hội của các tuyển literal | Không |
-| Tích đại hạng chính tắc | Hội của các đại hạng | Có |
+| NOT | `¬x` hoặc `x'` | Đảo giá trị của `x` |
+| AND | `x ∧ y` hoặc `xy` | Bằng `1` khi cả hai đầu vào bằng `1` |
+| OR | `x ∨ y` hoặc `x + y` | Bằng `1` khi ít nhất một đầu vào bằng `1` |
 
-Ví dụ \((a\land b)\lor\neg c\) là DNF: một tích hai literal và một tích chỉ có một literal. Nó không là tổng minh hạng chính tắc trên \((a,b,c)\).
+Trong bài này, dấu `+` biểu diễn OR, phép nhân hoặc viết liền biểu diễn AND, và dấu phẩy trên `x'` biểu diễn NOT. Vì vậy `x'y` có nghĩa là `¬x ∧ y`.
 
-Biểu thức \((a\lor\neg c)\land(b\lor\neg c)\) là CNF nhưng không là tích đại hạng chính tắc trên ba biến.
-
-Phủ định phải nằm trực tiếp trên biến để là literal. Biểu thức \(\neg(a\lor b)\) không được coi là một literal; cần dùng De Morgan để biến đổi khi đưa về các dạng trên.
-
-Thuật ngữ “dạng chuẩn” đôi khi được tài liệu dùng theo những mức độ khác nhau. Trong bài này, từ **chính tắc** hoặc **đầy đủ** chỉ rõ yêu cầu mỗi hạng chứa đủ danh sách biến đã cố định.
-
-## 9. Mở rộng biểu thức thành dạng chính tắc
-
-### 9.1. Bổ sung biến còn thiếu trong một tích
-
-Nếu tích \(T\) không chứa biến \(x\), dùng:
-
-\[
-T=T\land1=T\land(x\lor\neg x).
-\]
-
-Phân phối:
-
-\[
-\boxed{T=(T\land x)\lor(T\land\neg x)}.
-\]
-
-Ví dụ trên danh sách \((a,b,c)\):
-
-\[
-a\land b
-=(a\land b\land c)\lor(a\land b\land\neg c)
-=m_7\lor m_6.
-\]
-
-Tiếp tục bổ sung mọi biến còn thiếu trong mọi tích. Sau đó loại các minh hạng trùng nhau bằng lũy đẳng.
-
-Nếu một tích có cả \(x\) và \(\neg x\), tích đó bằng 0 và không đóng góp vào tuyển. Nếu một literal lặp trong tích, dùng \(x\land x=x\) trước khi chuẩn hóa.
-
-### 9.2. Bổ sung biến còn thiếu trong một tuyển
-
-Nếu mệnh đề tuyển \(C\) không chứa \(x\), dùng:
-
-\[
-C=C\lor0=C\lor(x\land\neg x).
-\]
-
-Phân phối:
-
-\[
-\boxed{C=(C\lor x)\land(C\lor\neg x)}.
-\]
-
-Ví dụ trên danh sách \((a,b,c)\):
-
-\[
-a\lor\neg c
-=(a\lor b\lor\neg c)
-\land(a\lor\neg b\lor\neg c)
-=M_1\land M_3.
-\]
-
-Tiếp tục cho mọi biến còn thiếu và loại đại hạng trùng. Nếu một mệnh đề chứa \(x\lor\neg x\), nó bằng 1 và có thể bỏ khỏi phép hội.
-
-Hai quy tắc mở rộng giữ nguyên hàm nhưng có thể làm số hạng tăng rất nhanh. Chúng phục vụ chuẩn hóa, không phải luôn phục vụ rút gọn.
-
-## 10. Chuyển giữa hai dạng bằng tập chỉ số
-
-Khi đã biết số biến \(n\) và thứ tự biến, nếu:
-
-\[
-f=\Sigma m(S),
-\]
-
-thì:
-
-\[
-\boxed{f=\Pi M(\{0,\ldots,2^n-1\}\setminus S)}.
-\]
-
-Ví dụ với ba biến:
-
-\[
-\Sigma m(0,2,4,6,7)=\Pi M(1,3,5).
-\]
-
-Không dùng cùng một tập chỉ số cho cả hai dạng để biểu diễn cùng hàm. Thực tế:
-
-\[
-\neg f
-=\bigwedge_{i\in S}\neg m_i
-=\bigwedge_{i\in S}M_i.
-\]
-
-Do đó:
-
-\[
-\boxed{f=\Sigma m(S)\quad\Longrightarrow\quad\neg f=\Pi M(S)}.
-\]
-
-Tương tự, nếu \(f=\Pi M(Z)\), thì \(\neg f=\Sigma m(Z)\).
-
-Đây là ứng dụng trực tiếp của De Morgan và quan hệ \(M_i=\neg m_i\).
-
-## 11. Hàm hằng và các phép gộp rỗng
-
-### 11.1. Hàm luôn bằng 0
-
-Không có hàng nào bằng 1, nên tổng minh hạng là tuyển rỗng:
-
-\[
-\boxed{0=\Sigma m(\varnothing)}.
-\]
-
-Dạng đại hạng chọn mọi hàng:
-
-\[
-0=\Pi M(0,1,\ldots,2^n-1).
-\]
-
-### 11.2. Hàm luôn bằng 1
-
-Mọi hàng được chọn trong tổng minh hạng:
-
-\[
-1=\Sigma m(0,1,\ldots,2^n-1).
-\]
-
-Không có hàng bằng 0, nên tích đại hạng là hội rỗng:
-
-\[
-\boxed{1=\Pi M(\varnothing)}.
-\]
-
-Các kết quả khớp với quy ước:
-
-\[
-\bigvee\varnothing=0,
-\qquad
-\bigwedge\varnothing=1.
-\]
-
-### 11.3. Biến không ảnh hưởng kết quả vẫn thuộc danh sách chuẩn hóa
-
-Hàm \(f(a,b)=a\) không phụ thuộc \(b\), nhưng nếu danh sách biến đã cố định là \((a,b)\), dạng chính tắc vẫn là:
-
-\[
-f=(a\land\neg b)\lor(a\land b)=\Sigma m(2,3),
-\]
-
-\[
-f=(a\lor b)\land(a\lor\neg b)=\Pi M(0,1).
-\]
-
-Bỏ biến không dùng có thể tạo một bài toán biểu diễn trên danh sách ngắn hơn, nhưng lúc đó số hàng và chỉ số chuẩn hóa cũng thay đổi.
-
-## 12. Tính duy nhất và số lượng hàm Boolean
-
-Với danh sách biến và quy tắc đánh chỉ số cố định, dạng tổng minh hạng chính tắc xác định duy nhất tập hàng bằng 1. Tương tự, dạng tích đại hạng xác định duy nhất tập hàng bằng 0.
-
-Tính duy nhất được hiểu sau khi bỏ hạng trùng và không xét thứ tự các hạng hoặc thứ tự literal trong từng hạng. Chẳng hạn \(m_1\lor m_3\) và \(m_3\lor m_1\) có cùng dạng chính tắc theo tập chỉ số.
-
-Có \(2^n\) hàng đầu vào, nên có \(2^n\) minh hạng và \(2^n\) đại hạng khác nhau. Mỗi tập con của các hàng có thể được chọn làm tập hàng bằng 1. Vì vậy có:
-
-\[
-\boxed{2^{2^n}}
-\]
-
-hàm Boolean trên \(n\) biến.
-
-Sự duy nhất của dạng chính tắc không đồng nghĩa biểu thức Boolean nói chung là duy nhất. Một hàm có thể có nhiều công thức tương đương, với kích thước rất khác nhau.
-
-## 13. Thuật toán sinh từ bảng chân trị
-
-Đầu vào phải chứa đúng một giá trị 0 hoặc 1 cho mỗi hàng theo thứ tự đã công bố.
+Một hàm Boolean `f` với `n` biến là ánh xạ:
 
 ```text
-function canonicalForms(variableOrder, truthTable):
-    n = length(variableOrder)
-    require truthTable contains exactly 2^n Boolean values
-
-    minterms = []
-    maxterms = []
-
-    for i from 0 to 2^n - 1:
-        bits = n-bit binary representation of i
-        if truthTable[i] == 1:
-            term = AND of n literals:
-                bit 1 -> variable
-                bit 0 -> NOT variable
-            append term to minterms
-        else:
-            clause = OR of n literals:
-                bit 0 -> variable
-                bit 1 -> NOT variable
-            append clause to maxterms
-
-    sop = OR(minterms), using 0 if the list is empty
-    pos = AND(maxterms), using 1 if the list is empty
-    return (sop, pos)
+f: {0,1}^n → {0,1}
 ```
 
-Mỗi hàng sinh một hạng có \(n\) literal trong đúng một trong hai danh sách. Chi phí sinh cả hai biểu thức là \(O(n2^n)\) theo số lần xử lý literal, và kích thước đầu ra tệ nhất cũng có cỡ đó.
+Với `n` biến, có `2^n` tổ hợp đầu vào và bảng chân trị có `2^n` hàng. Mỗi hàng là một phép gán cụ thể cho tất cả biến.
 
-Nếu chỉ sinh dạng SOP với \(|S|\) minh hạng, phần biểu thức có \(n|S|\) literal; nếu chỉ sinh POS với \(|Z|\) đại hạng, có \(n|Z|\) literal. Bảng đầu vào vẫn có \(2^n\) hàng.
+## 2. Literal, tích và tổng
 
-Với 20 biến đã có \(2^{20}=1{,}048{,}576\) hàng. Dạng chính tắc rất rõ về mặt định nghĩa, nhưng có thể quá lớn so với một công thức rút gọn. Một thuật toán sinh cơ học đúng chưa chắc là cách biểu diễn hiệu quả cho mọi kích thước đầu vào.
+**Literal** là một biến Boolean hoặc phần bù của biến đó. Ví dụ, với biến `x`, hai literal là `x` và `x'`.
 
-## 14. Khi bảng có ô không quan tâm
+**Tích các literal** là phép AND của một hoặc nhiều literal, ví dụ `x'yz`. Tích này bằng `1` khi tất cả literal trong tích đều bằng `1`.
 
-Một số đặc tả dùng ký hiệu “không quan tâm” cho những đầu vào không bị ràng buộc đầu ra. Đây là **đặc tả chưa đầy đủ**, không phải một giá trị Boolean thứ ba trong mô hình hai giá trị.
+**Tổng các literal** là phép OR của một hoặc nhiều literal, ví dụ `x + y' + z`. Tổng này bằng `0` khi tất cả literal trong tổng đều bằng `0`.
 
-Gọi:
+Trong biểu thức Boolean:
 
-- \(S\): các hàng bắt buộc bằng 1.
-- \(Z\): các hàng bắt buộc bằng 0.
-- \(D\): các hàng chưa quy định.
+- Một tích được nối với các tích khác bằng OR tạo thành **tổng các tích** (sum of products, SOP).
+- Một tổng được nối với các tổng khác bằng AND tạo thành **tích các tổng** (product of sums, POS).
 
-Trước khi nói một hàm đầy đủ có dạng chính tắc duy nhất, cần chọn giá trị 0 hoặc 1 cho mọi hàng trong \(D\).
+Để biểu diễn chuẩn tắc, mỗi tích hoặc tổng sẽ chứa đúng một literal cho mỗi biến của hàm.
 
-Ví dụ hai biến \((x,y)\):
+## 3. Minh hạng (minterm)
 
-\[
-S=\{1\},\qquad Z=\{0,2\},\qquad D=\{3\}.
-\]
+Với `n` biến Boolean `x₁, x₂, ..., xₙ`, một **minterm** là phép AND của đúng `n` literal, trong đó mỗi biến xuất hiện đúng một lần, ở dạng thuận hoặc dạng phủ định.
 
-Biểu thức \(\Sigma m(1)=\neg x\land y\) chọn hàng 3 bằng 0. Biểu thức \(\Pi M(0,2)=y\) lại chọn hàng 3 bằng 1. Chúng đều đáp ứng các hàng bắt buộc nhưng không phải cùng một hàm trên toàn bộ đầu vào.
+Ví dụ với ba biến `x, y, z`, các minh hạng có dạng như:
 
-Vì vậy, quy tắc “SOP theo hàng 1 tương đương POS theo hàng 0” ở các phần trước giả sử bảng chân trị **đã đầy đủ**. Với ô không quan tâm, không tự xem hai biểu thức là tương đương ở những hàng chưa được quy định.
+```text
+x'y'z,  x'yz,  xy'z',  xyz
+```
 
-## 15. Vai trò trong mô hình hóa và mạch logic
+Mỗi minh hạng bằng `1` tại đúng một tổ hợp đầu vào và bằng `0` ở tất cả tổ hợp còn lại. Vì vậy với `n` biến có đúng `2^n` minh hạng.
 
-Một minh hạng có thể được hiểu là bộ nhận diện một cấu hình đầu vào chính xác. Tuyển các minh hạng ghép các cấu hình được chấp nhận.
+### 3.1. Quy tắc tạo minh hạng từ một hàng
 
-Một đại hạng có thể được hiểu là một điều kiện loại trừ đúng một cấu hình. Hội các đại hạng đồng thời loại tất cả những cấu hình không được chấp nhận.
+Để tạo minh hạng tương ứng với một hàng bảng chân trị:
 
-Hai cách nhìn phục vụ những mục tiêu khác nhau:
+- Nếu biến ở hàng đó bằng `1`, dùng literal thuận của biến.
+- Nếu biến ở hàng đó bằng `0`, dùng literal phủ định của biến.
+- Nối tất cả literal bằng AND.
 
-- Dùng tập hàng 1 khi muốn liệt kê các cấu hình tạo kết quả đúng.
-- Dùng tập hàng 0 khi muốn liệt kê các cấu hình phải bị loại.
-- Chọn dạng có ít hạng hơn khi cần một biểu diễn chính tắc thuận tiện để đọc.
-- Tiếp tục rút gọn nếu mục tiêu là giảm số literal hoặc số phép toán.
+Ví dụ, hàng `x=0, y=1, z=0` cho minh hạng:
 
-Trong mô hình mạch AND–OR, tổng minh hạng tạo một tầng các cổng hội rồi một tầng tuyển, với các phủ định đầu vào cần thiết. Dạng POS sử dụng tầng tuyển rồi tầng hội. Đây là cách xây dựng từ bảng chân trị; chưa bảo đảm số cổng hoặc độ trễ nhỏ nhất.
+```text
+x' y z'
+```
 
-Từ góc nhìn lập luận, hai dạng cung cấp chứng minh trực tiếp về tính đúng: kiểm tra điều kiện của từng hàng, rồi dùng tính chất nhận diện của minh hạng hoặc loại trừ của đại hạng.
+Chỉ tại hàng `010`, ta có `x'=1`, `y=1`, `z'=1`, nên tích bằng `1`. Ở bất kỳ hàng khác, ít nhất một literal sẽ bằng `0`.
+
+### 3.2. Chỉ số minh hạng
+
+Ta thường đánh số hàng bằng cách xem các giá trị biến theo thứ tự đã chọn là một số nhị phân. Với thứ tự biến `x, y, z`, hàng `010` có chỉ số nhị phân `010₂ = 2`, nên minh hạng tương ứng được ký hiệu `m₂`.
+
+Với ba biến theo thứ tự `x, y, z`:
+
+| Chỉ số `i` | Hàng `xyz` | Minh hạng `mᵢ` |
+|---:|:---:|---|
+| 0 | 000 | `x'y'z'` |
+| 1 | 001 | `x'y'z` |
+| 2 | 010 | `x'yz'` |
+| 3 | 011 | `x'yz` |
+| 4 | 100 | `xy'z'` |
+| 5 | 101 | `xy'z` |
+| 6 | 110 | `xyz'` |
+| 7 | 111 | `xyz` |
+
+Thứ tự biến phải được giữ nhất quán khi gán chỉ số. Nếu đổi thứ tự từ `xyz` sang `zyx`, chỉ số của cùng một phép gán có thể thay đổi.
+
+## 4. Đại hạng (maxterm)
+
+Với `n` biến Boolean, một **maxterm** là phép OR của đúng `n` literal, trong đó mỗi biến xuất hiện đúng một lần.
+
+Mỗi đại hạng bằng `0` tại đúng một tổ hợp đầu vào và bằng `1` ở tất cả tổ hợp còn lại. Với `n` biến có đúng `2^n` đại hạng.
+
+### 4.1. Quy tắc tạo đại hạng từ một hàng
+
+Để tạo đại hạng bằng `0` tại một hàng cụ thể:
+
+- Nếu biến ở hàng đó bằng `0`, dùng literal thuận của biến.
+- Nếu biến ở hàng đó bằng `1`, dùng literal phủ định của biến.
+- Nối các literal bằng OR.
+
+Ví dụ, hàng `x=0, y=1, z=0` cho đại hạng:
+
+```text
+(x + y' + z)
+```
+
+Tại hàng `010`, cả ba literal đều bằng `0`, nên tổng bằng `0`. Ở mọi hàng khác, ít nhất một literal bằng `1`, nên tổng bằng `1`.
+
+### 4.2. Chỉ số đại hạng
+
+Đại hạng tương ứng hàng có chỉ số `i` được ký hiệu `Mᵢ`. Với thứ tự biến `x, y, z`:
+
+| Chỉ số `i` | Hàng `xyz` | Đại hạng `Mᵢ` |
+|---:|:---:|---|
+| 0 | 000 | `(x + y + z)` |
+| 1 | 001 | `(x + y + z')` |
+| 2 | 010 | `(x + y' + z)` |
+| 3 | 011 | `(x + y' + z')` |
+| 4 | 100 | `(x' + y + z)` |
+| 5 | 101 | `(x' + y + z')` |
+| 6 | 110 | `(x' + y' + z)` |
+| 7 | 111 | `(x' + y' + z')` |
+
+Quy tắc chọn literal của đại hạng ngược với quy tắc của minh hạng: biến bằng `0` dùng dạng thuận, biến bằng `1` dùng dạng phủ định. Điều này bảo đảm tổng chỉ bằng `0` tại đúng hàng cần biểu diễn.
+
+## 5. Quan hệ giữa minh hạng và đại hạng
+
+Minh hạng `mᵢ` bằng `1` đúng tại hàng `i`; đại hạng `Mᵢ` bằng `0` đúng tại hàng `i`. Do đó hai biểu thức là phần bù của nhau:
+
+```text
+Mᵢ = (mᵢ)'
+mᵢ = (Mᵢ)'
+```
+
+Ví dụ với hàng `010`:
+
+```text
+m₂ = x' y z'
+M₂ = x + y' + z
+```
+
+Theo định luật De Morgan:
+
+```text
+(x' y z')' = x + y' + z
+```
+
+Vì vậy `M₂ = (m₂)'`.
+
+## 6. Dạng tổng các minh hạng chuẩn tắc (canonical SOP)
+
+Mọi hàm Boolean có thể được biểu diễn thành OR của tất cả minh hạng ứng với những hàng mà hàm nhận giá trị `1`. Dạng này gọi là **tổng các tích chuẩn tắc** (canonical sum of products).
+
+Nếu `f` bằng `1` tại các hàng có chỉ số trong tập `I`, ta viết:
+
+```text
+f = Σ m(I) = Σ mᵢ, với i ∈ I
+```
+
+Ví dụ, nếu hàm ba biến bằng `1` tại các hàng `001`, `010` và `111`, ta có:
+
+```text
+f(x,y,z) = Σm(1, 2, 7)
+         = m₁ + m₂ + m₇
+         = x'y'z + x'yz' + xyz
+```
+
+Kiểm tra theo từng hàng:
+
+- Hàng `001`: `m₁=1`, nên `f=1`.
+- Hàng `010`: `m₂=1`, nên `f=1`.
+- Hàng `111`: `m₇=1`, nên `f=1`.
+- Mọi hàng khác: cả ba minh hạng đều bằng `0`, nên `f=0`.
+
+### 6.1. Vì sao SOP chuẩn tắc luôn biểu diễn đúng hàm?
+
+Với mỗi hàng mà `f=1`, minh hạng của hàng đó bằng `1`; do đó OR của các minh hạng này bằng `1` tại hàng ấy. Ở một hàng mà `f=0`, không minh hạng nào được chọn bằng `1`, vì mỗi minh hạng chỉ đúng tại hàng riêng của nó. Vì vậy OR bằng `0` tại hàng đó.
+
+Do biểu thức và hàm có cùng giá trị trên mọi hàng, chúng tương đương.
+
+## 7. Dạng tích các đại hạng chuẩn tắc (canonical POS)
+
+Mọi hàm Boolean cũng có thể được biểu diễn thành AND của tất cả đại hạng ứng với những hàng mà hàm nhận giá trị `0`. Dạng này gọi là **tích các tổng chuẩn tắc** (canonical product of sums).
+
+Nếu `f` bằng `0` tại các hàng có chỉ số trong tập `J`, ta viết:
+
+```text
+f = Π M(J) = Π Mⱼ, với j ∈ J
+```
+
+Với ví dụ ở phần trước, `f=1` tại các chỉ số `1, 2, 7`, nên `f=0` tại các chỉ số `0, 3, 4, 5, 6`. Do đó:
+
+```text
+f(x,y,z) = ΠM(0, 3, 4, 5, 6)
+         = M₀ M₃ M₄ M₅ M₆
+         = (x+y+z)
+           (x+y'+z')
+           (x'+y+z)
+           (x'+y+z')
+           (x'+y'+z)
+```
+
+Ở mỗi hàng mà `f=0`, đại hạng tương ứng bằng `0`, nên toàn bộ tích bằng `0`. Ở hàng mà `f=1`, tất cả đại hạng được chọn đều bằng `1`, nên tích bằng `1`.
+
+### 7.1. Vì sao POS chuẩn tắc luôn biểu diễn đúng hàm?
+
+Mỗi đại hạng `Mⱼ` chỉ bằng `0` tại hàng `j`. Vì vậy tại một hàng mà `f=0`, tích có thừa số tương ứng bằng `0`. Tại hàng mà `f=1`, không có đại hạng nào trong tích bằng `0`, nên mọi thừa số đều bằng `1` và tích bằng `1`.
+
+Do đó POS chuẩn tắc có cùng bảng chân trị với hàm ban đầu.
+
+## 8. Quy tắc chọn SOP hay POS từ bảng chân trị
+
+Cho bảng chân trị của hàm `f`:
+
+1. Liệt kê các hàng có đầu ra `1`; tạo minh hạng cho từng hàng; OR các minh hạng để được canonical SOP.
+2. Liệt kê các hàng có đầu ra `0`; tạo đại hạng cho từng hàng; AND các đại hạng để được canonical POS.
+3. Dùng cùng một thứ tự biến khi đánh chỉ số các hàng.
+4. Kiểm tra biểu thức bằng cách thế từng hàng hoặc so sánh bảng chân trị.
+
+SOP thuận tiện khi số hàng đầu ra `1` ít; POS thuận tiện khi số hàng đầu ra `0` ít. Tuy nhiên, dạng chuẩn tắc có thể dài vì mỗi hạng chứa tất cả biến, bất kể biểu thức có thể rút gọn hay không.
+
+## 9. Ví dụ đầy đủ từ bảng chân trị
+
+Xét hàm ba biến `f(x,y,z)` có bảng chân trị:
+
+| `x` | `y` | `z` | `f` | Chỉ số |
+|---:|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 | 0 |
+| 0 | 0 | 1 | 1 | 1 |
+| 0 | 1 | 0 | 1 | 2 |
+| 0 | 1 | 1 | 0 | 3 |
+| 1 | 0 | 0 | 0 | 4 |
+| 1 | 0 | 1 | 0 | 5 |
+| 1 | 1 | 0 | 0 | 6 |
+| 1 | 1 | 1 | 1 | 7 |
+
+Các hàng đầu ra `1` có chỉ số `1, 2, 7`, nên:
+
+```text
+f = Σm(1, 2, 7)
+  = x'y'z + x'yz' + xyz
+```
+
+Các hàng đầu ra `0` có chỉ số `0, 3, 4, 5, 6`, nên:
+
+```text
+f = ΠM(0, 3, 4, 5, 6)
+  = (x+y+z)(x+y'+z')(x'+y+z)
+    (x'+y+z')(x'+y'+z)
+```
+
+Hai biểu thức có hình thức khác nhau nhưng biểu diễn cùng một hàm Boolean. Một biểu thức là OR của các tích, biểu thức còn lại là AND của các tổng.
+
+## 10. Dạng chuẩn tắc và dạng chuẩn rút gọn
+
+Cần phân biệt **dạng chuẩn tắc đầy đủ** với dạng SOP/POS thông thường:
+
+- Trong canonical SOP, mỗi tích (minterm) chứa đúng một literal cho mọi biến.
+- Trong canonical POS, mỗi tổng (maxterm) chứa đúng một literal cho mọi biến.
+- Trong SOP/POS rút gọn, một tích hoặc tổng có thể chỉ chứa một phần biến.
+
+Ví dụ, với ba biến `x,y,z`:
+
+```text
+g = xy + z
+```
+
+`g` là một SOP nhưng không phải canonical SOP vì tích `xy` thiếu biến `z`, còn tích `z` thiếu biến `x` và `y`. Để đưa về canonical SOP, cần khai triển các hạng còn thiếu biến bằng các đẳng thức như `z = z(x + x')(y + y')`.
+
+Ở ví dụ khác, với hai biến `x,y`, biểu thức `x'y + xy` là canonical SOP của hàm `f=y`; sau khi rút gọn thành `y`, ta có biểu thức ngắn hơn nhưng không còn ở dạng canonical SOP vì tích chỉ chứa một trong hai biến.
+
+Dạng chuẩn tắc có tính xác định theo bảng chân trị và thứ tự biến đã chọn. Dạng rút gọn có thể ngắn hơn, nhưng có thể có nhiều biểu thức tương đương cùng biểu diễn một hàm.
+
+## 11. Chuyển đổi giữa hai dạng chuẩn tắc
+
+Một hàm có thể được chuyển từ canonical SOP sang canonical POS bằng cách xác định các hàng còn lại trong bảng chân trị:
+
+- Chỉ số minterm được chọn là tập các hàng `f=1`.
+- Chỉ số maxterm được chọn là tập các hàng `f=0`.
+- Hai tập chỉ số này rời nhau và hợp của chúng là toàn bộ `{0,1,...,2^n−1}`.
+
+Nếu:
+
+```text
+f = Σm(1, 2, 7)
+```
+
+với ba biến, thì các hàng còn lại là `0,3,4,5,6`, do đó:
+
+```text
+f = ΠM(0, 3, 4, 5, 6)
+```
+
+Hai tập chỉ số này luôn rời nhau và hợp lại thành toàn bộ `{0,1,...,2^n−1}`. Vì vậy, không thể dùng cùng một tập chỉ số cho cả canonical SOP và canonical POS của cùng một hàm.
+
+## 12. Hàm hằng và trường hợp biên
+
+Với `n` biến:
+
+- Hàm hằng `0` có canonical SOP là tổng rỗng, quy ước bằng `0`; canonical POS là tích tất cả `2^n` đại hạng.
+- Hàm hằng `1` có canonical SOP là tổng tất cả `2^n` minh hạng; canonical POS là tích rỗng, quy ước bằng `1`.
+
+Quy ước tổng rỗng bằng `0` và tích rỗng bằng `1` phù hợp với vai trò phần tử đơn vị của OR và AND.
+
+Nếu chỉ có một biến `x`, hai minh hạng là `x'`, `x`; hai đại hạng là `x`, `x'`. Các quy tắc tổng quát vẫn áp dụng bình thường.
+
+## 13. Tối giản biểu thức sau khi có dạng chuẩn
+
+Canonical SOP/POS bảo đảm biểu diễn đúng nhưng không nhất thiết tối giản. Để giảm số literal hoặc số cổng logic, ta có thể dùng các luật đại số Boolean hoặc bản đồ Karnaugh.
+
+Một số luật thường dùng:
+
+```text
+x + 0 = x             x · 1 = x
+x + 1 = 1             x · 0 = 0
+x + x = x             x · x = x
+x + x' = 1            x · x' = 0
+x + xy = x            x(x + y) = x
+```
+
+Ví dụ:
+
+```text
+f = x'y + xy
+  = y(x' + x)
+  = y · 1
+  = y
+```
+
+Phép rút gọn không làm thay đổi hàm, chỉ thay đổi cách biểu diễn. Khi thiết kế mạch, biểu thức ngắn hơn thường có thể giảm số cổng hoặc độ phức tạp, nhưng chi phí thực tế còn phụ thuộc thư viện cổng, độ trễ và yêu cầu thiết kế.
+
+## 14. Ứng dụng trong khoa học máy tính
+
+**Thiết kế mạch tổ hợp.** Mỗi hàm đầu ra của mạch có thể được mô tả bằng bảng chân trị, sau đó chuyển thành SOP hoặc POS để tạo sơ đồ cổng AND-OR hoặc OR-AND.
+
+**Bộ giải mã và mạch chọn.** Một minterm nhận diện đúng một tổ hợp đầu vào, nên các minterm là cơ sở để xây dựng decoder và các tín hiệu chọn riêng biệt.
+
+**Điều kiện trong chương trình.** Một biểu thức Boolean mô tả chính xác điều kiện nhánh. SOP thể hiện các trường hợp đủ để điều kiện đúng; POS thể hiện các ràng buộc mà từng nhóm điều kiện phải thỏa.
+
+**Kiểm tra tương đương logic.** Hai biểu thức tương đương khi chúng có cùng bảng chân trị. Chuyển cả hai về dạng chuẩn tắc hoặc so sánh tập chỉ số minterm/maxterm là một cách kiểm tra có hệ thống.
+
+**Sinh kiểm thử.** Các hàng làm hàm nhận `1` hoặc `0` cung cấp các bộ đầu vào cụ thể để kiểm thử mạch hay hàm điều kiện. Với nhiều biến, bảng chân trị có `2^n` hàng nên cần cân nhắc cách kiểm thử rút gọn hoặc phân hoạch tương đương.
+
+## 15. Quy trình lập dạng chuẩn từ bảng chân trị
+
+Thực hiện theo các bước:
+
+1. Ghi rõ thứ tự biến, ví dụ `x,y,z`; thứ tự này quyết định chỉ số nhị phân.
+2. Liệt kê tất cả `2^n` hàng theo thứ tự nhị phân tăng dần.
+3. Đọc đầu ra `f` ở từng hàng.
+4. Với mỗi hàng `f=1`, tạo minterm: bit `1` dùng biến thuận, bit `0` dùng biến phủ định.
+5. OR tất cả minterm để có canonical SOP và ghi `Σm(...)`.
+6. Với mỗi hàng `f=0`, tạo maxterm: bit `0` dùng biến thuận, bit `1` dùng biến phủ định.
+7. AND tất cả maxterm để có canonical POS và ghi `ΠM(...)`.
+8. Kiểm tra hai biểu thức cho kết quả đúng ở các hàng đại diện hoặc đối chiếu toàn bộ bảng chân trị.
 
 ## 16. Những lỗi thường gặp
 
-| Lỗi | Cách sửa |
-|---|---|
-| Dùng cùng quy tắc dấu cho minh hạng và đại hạng | Minh hạng phải đúng tại hàng chỉ định; đại hạng phải sai tại hàng đó. |
-| Chọn hàng 0 để lập tổng minh hạng của \(f\) | Tổng minh hạng của \(f\) chọn hàng 1; hàng 0 thuộc tổng minh hạng của \(\neg f\). |
-| Dùng cùng tập chỉ số cho SOP và POS rồi cho là cùng hàm | Cùng hàm dùng hai tập chỉ số bù nhau. |
-| Gọi một tích thiếu biến là minh hạng trên danh sách đầy đủ | Bổ sung các biến thiếu hoặc gọi đúng là một tích literal thông thường. |
-| Mặc định mọi DNF/CNF đều chính tắc | Chính tắc yêu cầu mỗi hạng chứa mỗi biến đúng một lần. |
-| Đổi thứ tự biến mà giữ nguyên chỉ số | Công bố thứ tự biến và chuyển chỉ số tương ứng. |
-| Coi dạng chính tắc là dạng ngắn nhất | Chuẩn hóa và tối giản là hai mục tiêu riêng. |
-| Bỏ qua hàm hằng do danh sách hạng rỗng | Dùng tuyển rỗng bằng 0, hội rỗng bằng 1. |
-| Xem ô không quan tâm là một giá trị Boolean xác định | Chọn một phép hoàn thiện hoặc chỉ khẳng định tương đương trên các hàng bị ràng buộc. |
+1. **Đảo quy tắc literal của minterm:** minterm dùng biến thuận khi bit là `1`, biến phủ định khi bit là `0`.
+2. **Đảo quy tắc literal của maxterm:** maxterm dùng biến thuận khi bit là `0`, biến phủ định khi bit là `1`.
+3. **Nhầm hàng minterm với hàng maxterm:** `mᵢ` bằng `1` tại hàng `i`, còn `Mᵢ` bằng `0` tại hàng `i`.
+4. **Dùng nhầm chỉ số:** chỉ số phụ thuộc thứ tự biến đã chọn; phải giữ thứ tự đó nhất quán.
+5. **Nhầm Σ và Π:** canonical SOP lấy các hàng `f=1`; canonical POS lấy các hàng `f=0`.
+6. **Gọi SOP bất kỳ là canonical SOP:** dạng chuẩn tắc đầy đủ yêu cầu mỗi tích có đủ một literal cho mọi biến.
+7. **Cho rằng SOP và POS phải có cùng số hạng:** số minterm là số hàng `f=1`; số maxterm là số hàng `f=0`.
+8. **Quên trường hợp hàm hằng:** tổng rỗng bằng `0`, tích rỗng bằng `1`.
+9. **Cho rằng dạng chuẩn tắc luôn tối giản:** dạng chuẩn bảo đảm tính đầy đủ, không bảo đảm số literal hoặc số cổng ít nhất.
 
-## 17. Bài tập tự luyện có hướng dẫn
+## 17. Tự kiểm tra
 
-### Bài 1: Viết hạng từ chỉ số
+1. Với ba biến, có bao nhiêu minterm và maxterm? Đáp án: mỗi loại có `2^3 = 8`.
+2. Minterm của hàng `x=1,y=0,z=1` là gì? Đáp án: `xy'z`.
+3. Maxterm bằng `0` tại hàng `x=1,y=0,z=1` là gì? Đáp án: `(x' + y + z')`.
+4. Hàm bằng `1` tại các hàng `0` và `3` có canonical SOP nào? Đáp án: `Σm(0,3) = x'y' + xy` với thứ tự biến `x,y`.
+5. Canonical POS lấy các hàng đầu ra nào? Đáp án: các hàng có `f=0`.
+6. Vì sao mỗi minterm chỉ đúng tại một hàng? Vì mỗi biến được chọn literal sao cho chỉ phép gán tương ứng làm tất cả literal bằng `1`.
+7. Vì sao mỗi maxterm chỉ sai tại một hàng? Vì chỉ phép gán tương ứng làm mọi literal trong tổng bằng `0`.
+8. Canonical SOP khác SOP rút gọn thế nào? Mỗi tích trong canonical SOP chứa đúng một literal cho mọi biến; SOP rút gọn có thể bỏ biến.
+9. Dạng chuẩn tắc có nhất thiết là dạng tối giản không? Không; nó là biểu diễn đầy đủ theo bảng chân trị, còn tối giản là mục tiêu rút gọn riêng.
 
-Với thứ tự \((a,b,c)\), viết \(m_6\) và \(M_6\).
-
-**Hướng dẫn:** \(6=(110)_2\), nên:
-
-\[
-m_6=a\land b\land\neg c,
-\qquad M_6=\neg a\lor\neg b\lor c.
-\]
-
-### Bài 2: Chuyển dạng chỉ số
-
-Cho hàm hai biến \(f=\Sigma m(1,2)\). Viết dạng tích đại hạng chính tắc.
-
-**Hướng dẫn:** Tập tất cả chỉ số là \(\{0,1,2,3\}\), nên \(f=\Pi M(0,3)\). Đây là hàm XOR:
-
-\[
-f=(x\lor y)\land(\neg x\lor\neg y).
-\]
-
-### Bài 3: Tìm hàm phủ định
-
-Nếu trên ba biến \(f=\Pi M(0,3,7)\), hãy viết tổng minh hạng của \(\neg f\).
-
-**Hướng dẫn:** \(\neg f=\Sigma m(0,3,7)\), do De Morgan và \(\neg M_i=m_i\).
-
-### Bài 4: Bổ sung biến
-
-Trên danh sách \((a,b,c)\), biến tích \(a\land\neg c\) thành tuyển các minh hạng.
-
-**Hướng dẫn:**
-
-\[
-a\land\neg c
-=(a\land\neg b\land\neg c)
-\lor(a\land b\land\neg c)
-=m_4\lor m_6.
-\]
-
-### Bài 5: Bổ sung biến cho một tuyển
-
-Trên danh sách \((a,b,c)\), biến \(b\lor c\) thành hội các đại hạng.
-
-**Hướng dẫn:**
-
-\[
-b\lor c=(a\lor b\lor c)\land(\neg a\lor b\lor c)
-=M_0\land M_4.
-\]
-
-### Bài 6: Chính tắc hay chỉ là DNF?
-
-Trên ba biến \((a,b,c)\), \((a\land b)\lor(\neg a\land c)\) có là tổng minh hạng chính tắc không?
-
-**Hướng dẫn:** Không. Nó là DNF, nhưng mỗi tích thiếu một biến. Mở rộng được các chỉ số \(1,3,6,7\), nên dạng chính tắc là \(\Sigma m(1,3,6,7)\).
-
-### Bài 7: Hàm hằng
-
-Trên hai biến, viết hàm 1 dưới dạng tổng minh hạng và tích đại hạng.
-
-**Hướng dẫn:**
-
-\[
-1=\Sigma m(0,1,2,3)=\Pi M(\varnothing).
-\]
-
-### Bài 8: Kiểm tra quy tắc đại hạng
-
-Một lời giải viết \(M_2=x\lor\neg y\) trên thứ tự \((x,y)\). Hãy phát hiện lỗi bằng cách thế đầu vào.
-
-**Hướng dẫn:** Hàng 2 là \((1,0)\). Biểu thức đã viết bằng 1 tại hàng đó, nên không phải đại hạng chỉ số 2. Đại hạng đúng là \(\neg x\lor y\), bằng 0 tại \((1,0)\).
-
-### Bài 9: Số lượng hạng tối đa
-
-Một hàm bốn biến có tối đa bao nhiêu minh hạng trong biểu diễn chính tắc không lặp? Mỗi minh hạng có bao nhiêu literal?
-
-**Hướng dẫn:** Có tối đa \(2^4=16\) minh hạng, mỗi minh hạng có 4 literal. Số lượng thật bằng số hàng đầu ra 1.
-
-Minh hạng và đại hạng biến bảng chân trị thành hai cách biểu diễn có quy tắc rõ ràng. Cố định danh sách biến, dùng đúng quy tắc dấu và chọn đúng các hàng đầu ra giúp tạo biểu thức chính xác; phân biệt tính chính tắc với tối giản giúp lựa chọn biểu diễn phù hợp cho bước tính toán tiếp theo.
+Minh hạng và đại hạng liên kết trực tiếp từng hàng của bảng chân trị với một biểu thức Boolean. Hãy nhớ minterm nhận giá trị `1` đúng tại hàng được đánh chỉ số, maxterm nhận giá trị `0` đúng tại hàng đó; từ hai quy tắc này, canonical SOP lấy các hàng đầu ra `1` còn canonical POS lấy các hàng đầu ra `0`. Đây là cách chuyển đổi có hệ thống giữa bảng chân trị và biểu thức logic.

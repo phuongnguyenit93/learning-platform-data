@@ -1,310 +1,410 @@
 # Chọn mô hình theo mục tiêu phân tích và công bố rõ giả định
 
-Một kết quả như \(O(n\log n)\) chỉ có ý nghĩa khi ta biết đang đếm chi phí nào và thuật toán được đặt trong mô hình tính toán nào. Cùng một chương trình có thể được đánh giá theo số phép so sánh, số phép toán trên từ máy, số lần chuyển khối dữ liệu, tổng công việc song song hoặc thời gian kỳ vọng. Mỗi cách nhìn trả lời một câu hỏi khác nhau.
+Một kết luận như “thuật toán chạy trong \(O(n\log n)\)” chỉ có ý nghĩa khi người đọc biết ta đang đếm điều gì và đang giả định máy tính hoạt động ra sao. Một thuật toán có thể được đánh giá bằng số phép so sánh, số phép toán trên từ máy, số thao tác bit, số lần truyền khối dữ liệu, tổng công việc của các bộ xử lý hoặc thời gian đo trên một hệ thống cụ thể. Mỗi cách nhìn trả lời một câu hỏi khác nhau.
 
-Vì vậy, phân tích thuật toán cần bắt đầu bằng câu hỏi: **Ta muốn biết điều gì về chi phí của giải pháp?** Nếu muốn so sánh hai cách sắp xếp các khóa tổng quát, mô hình phép so sánh có thể phù hợp. Nếu dữ liệu nằm trên đĩa và lớn hơn RAM, số lần đọc ghi khối có thể quan trọng hơn số phép so sánh. Nếu chương trình chạy trên nhiều bộ xử lý, cần phân biệt tổng công việc với độ sâu phụ thuộc. Nếu thao tác trên số nguyên rất lớn, phải tính đến độ dài bit của chúng.
+**Mô hình tính toán** xác định những thao tác mà thuật toán được phép thực hiện và cách biểu diễn dữ liệu. **Mô hình chi phí** quy định mỗi thao tác hoặc mỗi loại tài nguyên được tính như thế nào. Chọn đúng mô hình giúp kết quả phân tích phù hợp với mục tiêu; công bố đầy đủ giả định giúp người khác kiểm tra, tái sử dụng và so sánh kết quả.
 
-Bài học này trình bày cách chọn mô hình theo mục tiêu, xác định giả định và giới hạn kết luận. Đây là nền tảng để đánh giá thời gian, bộ nhớ, I/O, xác suất và tính song song trong phân tích thuật toán.
+Bài học này thuộc chương **Mô hình tính chi phí** của module phân tích thuật toán. Nội dung đặt việc chọn mô hình trong bối cảnh rộng hơn: đánh giá tính đúng đắn, thời gian, bộ nhớ, độ tăng trưởng tiệm cận, xác suất, khấu hao, cận dưới, I/O, xử lý song song và đo thực nghiệm.
 
-## 1. Phân biệt mô hình tính toán và đại lượng chi phí
+## 1. Mục tiêu học tập
 
-Hai quyết định thường bị gộp làm một:
+Sau bài học, bạn có thể:
 
-- **Mô hình tính toán (computational model):** mô tả máy trừu tượng có những thao tác nào, thao tác nào được xem là cơ bản và thao tác đó có chi phí ra sao.
-- **Đại lượng chi phí (cost measure):** xác định tài nguyên nào được đếm, chẳng hạn số phép toán, số phép so sánh, số bit bộ nhớ, số lần chuyển khối, tổng công việc hoặc thời gian chạy.
+- Phân biệt mô hình tính toán, mô hình chi phí, đại lượng đo và kích thước đầu vào.
+- Chọn mô hình phù hợp với câu hỏi phân tích và đặc điểm dữ liệu.
+- Xác định thao tác cơ bản, đơn vị chi phí, cách biểu diễn số và các giả định về bộ nhớ.
+- Biết khi nào cần dùng mô hình RAM, chi phí theo bit, word RAM, mô hình I/O, mô hình song song hoặc đo thực nghiệm.
+- Phân biệt thời gian xấu nhất, trung bình theo phân phối đầu vào, thời gian kỳ vọng và chi phí khấu hao.
+- Trình bày nhiều tham số đầu vào và nhiều loại tài nguyên mà không gộp chúng một cách tùy tiện.
+- Viết kết luận có thể kiểm chứng bằng cách nêu rõ mô hình, giả định, phạm vi và giới hạn.
 
-Ví dụ, mô hình RAM thường xem các phép toán cơ bản trên từ máy có chi phí hằng số. Trong mô hình đó, ta có thể chọn đếm số phép toán để mô tả thời gian và số ô nhớ để mô tả không gian. Mô hình I/O cũng có thể xét cùng một thuật toán, nhưng đại lượng chính là số khối dữ liệu được chuyển giữa bộ nhớ ngoài và bộ nhớ trong.
+## 2. Mô hình là một phần của phát biểu phân tích
 
-Một mô hình không phải bản sao hoàn chỉnh của máy tính thật. Nó giữ lại những đặc điểm có ảnh hưởng đến câu hỏi đang nghiên cứu và đơn giản hóa phần còn lại. Để kết quả có thể diễn giải được, cần ghi rõ phần nào đã được mô hình hóa và phần nào chưa được tính.
+Một thuật toán không tự mang theo một con số thời gian duy nhất. Chi phí phụ thuộc vào đầu vào, cách biểu diễn, tập thao tác, phần cứng được trừu tượng hóa và đại lượng ta muốn đo.
 
-## 2. Các mô hình thường dùng và câu hỏi chúng trả lời
+Có thể mô tả một phát biểu phân tích bằng các thành phần sau:
 
-| Mô hình | Thao tác hoặc tài nguyên được chú ý | Phù hợp khi cần trả lời |
+1. **Bài toán và thuật toán:** thuật toán phải giải nhiệm vụ nào, với yêu cầu đúng đắn nào?
+2. **Họ đầu vào:** dữ liệu nào được phép xuất hiện, và kích thước được đo bằng tham số nào?
+3. **Biểu diễn dữ liệu:** số nguyên có bao nhiêu bit, đồ thị dùng danh sách kề hay ma trận kề, chuỗi dùng mã hóa nào?
+4. **Mô hình tính toán:** RAM, word RAM, mô hình bit, mô hình I/O hay mô hình song song?
+5. **Quy tắc tính chi phí:** phép so sánh, phép cộng, đọc một từ hoặc truyền một khối tốn bao nhiêu?
+6. **Tài nguyên được đo:** thời gian, bộ nhớ, số phép toán, số lần I/O, work, span hay một đại lượng khác?
+7. **Loại bảo đảm:** trường hợp xấu nhất, tốt nhất, trung bình theo phân phối, kỳ vọng hay khấu hao?
+8. **Phạm vi kết luận:** kết quả đúng với kích thước nào, giả định nào và giới hạn nào?
+
+Ta có thể biểu diễn chi phí của một lần chạy trên đầu vào \(x\) bằng:
+
+\[
+C(x)=\sum_{j=1}^{k(x)}c(op_j,\ state_j),
+\]
+
+trong đó \(op_j\) là thao tác thứ \(j\), \(state_j\) là trạng thái liên quan khi thao tác diễn ra và \(c\) là hàm chi phí do mô hình quy định. Trong mô hình đơn vị, \(c=1\) cho mỗi thao tác cơ bản. Trong mô hình khác, chi phí có thể phụ thuộc độ dài toán hạng, số từ được xử lý hoặc số khối dữ liệu truyền.
+
+Vì vậy, một kết quả \(O(n)\) không đầy đủ nếu chưa biết \(n\) là gì và mỗi bước được tính theo quy tắc nào. Số thao tác có thể tuyến tính theo số phần tử nhưng không tuyến tính theo tổng số bit, số lần truyền đĩa hoặc thời gian thực tế.
+
+## 3. Bắt đầu từ câu hỏi cần trả lời
+
+Không nên chọn mô hình chỉ vì mô hình đó quen thuộc. Hãy bắt đầu bằng việc xác định mục tiêu.
+
+| Mục tiêu phân tích | Câu hỏi chính | Mô hình hoặc đại lượng thường phù hợp |
 |---|---|---|
-| RAM (Random Access Machine) | Phép toán cơ bản trên từ máy, truy cập ô nhớ theo địa chỉ | Thuật toán cần bao nhiêu bước và bao nhiêu ô nhớ trong mô hình tuần tự? |
-| Mô hình phép so sánh | Số lần so sánh giữa các khóa | Có thể sắp xếp hoặc tìm kiếm nhanh đến mức nào nếu chỉ thu thập thứ tự bằng so sánh? |
-| Mô hình I/O hoặc external-memory | Số khối dữ liệu chuyển giữa bộ nhớ ngoài và RAM | Thuật toán xử lý dữ liệu lớn hơn RAM cần bao nhiêu lần đọc/ghi? |
-| Mô hình bộ nhớ đệm (cache) | Truy cập giữa các mức cache và bộ nhớ, tính cục bộ dữ liệu | Cách tổ chức dữ liệu có tận dụng cache hiệu quả không? |
-| Mô hình song song | Tổng công việc, độ sâu phụ thuộc, số bộ xử lý và đồng bộ | Công việc có thể chạy đồng thời đến mức nào và thời gian giảm ra sao khi tăng bộ xử lý? |
-| Mô hình bit hoặc độ phức tạp số học | Số bit của toán hạng và chi phí phép toán trên số lớn | Thuật toán xử lý số nguyên, phân số hoặc số chính xác tùy ý cần bao nhiêu thao tác bit? |
-| Mô hình xác suất | Kỳ vọng hoặc xác suất của chi phí theo phân phối đầu vào hay lựa chọn ngẫu nhiên | Thuật toán thường tốn bao nhiêu chi phí và rủi ro vượt ngưỡng là bao nhiêu? |
+| So sánh cấu trúc thuật toán tổng quát | Số thao tác tăng thế nào theo đầu vào? | RAM hoặc word RAM |
+| Xử lý số nguyên lớn, số chính xác | Chi phí phụ thuộc số bit ra sao? | Mô hình chi phí theo bit |
+| Sắp xếp hoặc tìm kiếm dựa trên phép so sánh | Cần bao nhiêu phép so sánh? | Mô hình so sánh |
+| Dữ liệu lớn hơn bộ nhớ chính | Cần bao nhiêu lần đọc/ghi khối? | Mô hình I/O hoặc ngoài bộ nhớ |
+| Tận dụng nhiều lõi hoặc bộ xử lý | Tổng công việc và đường phụ thuộc dài bao nhiêu? | Mô hình song song, work và span |
+| Cấu trúc dữ liệu có thao tác đắt không thường xuyên | Tổng chi phí của cả chuỗi thao tác là bao nhiêu? | Phân tích khấu hao |
+| Thuật toán có lựa chọn ngẫu nhiên | Chi phí kỳ vọng hoặc xác suất vượt ngưỡng là bao nhiêu? | Mô hình xác suất |
+| So sánh triển khai trên máy thật | Chương trình chạy nhanh đến đâu trong môi trường mục tiêu? | Benchmark và đo thực nghiệm |
 
-Không có mô hình nào luôn tốt nhất. Mô hình phù hợp là mô hình giữ lại các yếu tố quyết định đối với câu hỏi cụ thể, đồng thời đủ đơn giản để phân tích.
+Một mô hình có thể phù hợp cho câu hỏi lý thuyết nhưng chưa đủ cho quyết định triển khai. Ngược lại, số đo trên một máy cụ thể hữu ích cho kỹ sư nhưng không tự chứng minh một cận tiệm cận cho mọi đầu vào.
 
-## 3. Mô hình RAM: lựa chọn nền tảng cho thuật toán tuần tự
+## 4. Xác định đúng kích thước đầu vào
 
-Mô hình RAM giả định máy có một tập ô nhớ được đánh địa chỉ và có thể thực hiện các phép toán cơ bản như cộng, trừ, so sánh, gán và truy cập ô nhớ. Trong mô hình RAM đơn giản, mỗi thao tác cơ bản được tính là một đơn vị thời gian.
+Chọn mô hình mà không xác định kích thước đầu vào dễ dẫn đến kết luận sai. Kích thước không phải lúc nào cũng chỉ là số phần tử.
 
-Nếu \(n\) là kích thước đầu vào và thuật toán thực hiện \(T(n)\) thao tác cơ bản, ta dùng \(T(n)\) làm thước đo thời gian. Nếu thuật toán cần \(S(n)\) ô nhớ phụ, ta dùng \(S(n)\) để mô tả không gian.
+### 4.1. Một tham số hoặc nhiều tham số
 
-Ví dụ, với điều kiện mảng không rỗng, duyệt một mảng \(n\) phần tử để tìm giá trị lớn nhất cần một số thao tác hằng số cho mỗi phần tử. Thời gian là \(\Theta(n)\); nếu chỉ giữ biến lưu giá trị lớn nhất và chỉ số hiện tại, không gian phụ là \(\Theta(1)\).
+Với mảng có \(n\) phần tử, \(n\) thường là tham số tự nhiên. Với đồ thị, hai tham số quan trọng là:
 
-~~~text
-max_value = A[0]
-for i = 1 đến n - 1:
-    if A[i] > max_value:
-        max_value = A[i]
-return max_value
-~~~
+- \(V\): số đỉnh.
+- \(E\): số cạnh.
 
-RAM phù hợp với nhiều phân tích thuật toán thông thường, nhưng giả định chi phí hằng số cần được hiểu đúng. Với mô hình word-RAM, từ máy có \(w\) bit; các phép toán trên một từ và địa chỉ vừa trong một từ được xem là hằng số. Nếu số nguyên có độ dài tùy ý, phép cộng hoặc nhân có thể cần nhiều thao tác theo số bit. Khi đó, phân tích chỉ đếm một phép nhân là một thao tác có thể đánh giá thấp chi phí thực.
+Nếu dùng danh sách kề, duyệt toàn bộ đỉnh và cạnh thường cần \(O(V+E)\) thao tác. Nếu dùng ma trận kề, duyệt toàn bộ ô có thể cần \(O(V^2)\). Việc chỉ viết \(O(n)\) sẽ che mất cấu trúc dữ liệu và quan hệ giữa hai tham số.
 
-### Khi nào cần mô hình bit?
+Với ma trận \(r\times c\), nên giữ cả số hàng \(r\) và số cột \(c\) khi chúng có thể thay đổi độc lập. Với thuật toán xử lý \(m\) truy vấn trên dữ liệu có \(n\) phần tử, tổng chi phí có thể phụ thuộc cả \(n\) và \(m\).
 
-Xét phép cộng hai số nguyên có \(b\) bit. Thuật toán cộng nhị phân cơ bản cần thời gian \(O(b)\), vì phải xử lý các bit và nhớ. Một phép nhân hai số nguyên lớn bằng phương pháp phổ thông cần \(O(b^2)\) thao tác bit. Các thuật toán nhân nhanh có thể giảm chi phí này.
+Không nên thay nhiều tham số bằng một ký hiệu duy nhất nếu phép thay đó làm mất thông tin. Chỉ dùng một tham số tổng hợp khi đã nêu rõ quan hệ giữa các tham số.
 
-Nếu bài toán nhận đầu vào là các số nguyên lớn, kích thước đầu vào không chỉ là số lượng số \(n\), mà còn phụ thuộc số bit của từng số. Một số nguyên có giá trị \(K\) cần khoảng \(\log_2(K+1)\) bit để biểu diễn. Do đó, hai đầu vào có cùng số lượng phần tử có thể có chi phí rất khác nhau nếu độ dài biểu diễn khác nhau.
+### 4.2. Số phần tử và số bit
 
-Hãy dùng mô hình RAM với phép toán hằng số khi toán hạng có kích thước từ máy cố định hoặc khi đó là xấp xỉ phù hợp. Hãy dùng phân tích bit khi độ dài số có thể tăng theo đầu vào và chi phí xử lý từng bit ảnh hưởng đến kết quả.
-
-## 4. Mô hình phép so sánh: khi thông tin thứ tự là trọng tâm
-
-Trong mô hình phép so sánh, thuật toán chỉ thu thập thông tin về quan hệ thứ tự giữa các khóa thông qua phép so sánh. Ta đếm số phép so sánh, không tính trực tiếp các thao tác di chuyển hay tính toán chỉ số.
-
-Mô hình này giúp chứng minh cận dưới cho sắp xếp tổng quát: với \(n\) khóa phân biệt, có \(n!\) hoán vị cần phân biệt. Cây quyết định nhị phân phải có ít nhất \(n!\) lá, nên chiều cao của cây ít nhất là \(\log_2(n!)=\Omega(n\log n)\).
-
-Mô hình này phù hợp khi:
-
-- Khóa có thể là các đối tượng tổng quát, chỉ có phép so sánh được cung cấp.
-- Câu hỏi tập trung vào số lần thuật toán phải so sánh để xác định thứ tự.
-- Ta muốn chứng minh cận dưới độc lập với cách cài đặt cụ thể.
-
-Mô hình này không trực tiếp bao gồm Counting Sort hoặc Radix Sort khi chúng khai thác miền giá trị nguyên, chữ số hoặc biểu diễn khóa. Nó cũng không phản ánh đầy đủ chi phí so sánh chuỗi dài, di chuyển phần tử, bộ nhớ hoặc I/O. Nếu mục tiêu là thời gian thực tế, cần bổ sung các chi phí đó.
-
-## 5. Mô hình I/O: khi dữ liệu lớn hơn bộ nhớ chính
-
-Khi dữ liệu lớn hơn RAM, thuật toán không thể giữ toàn bộ dữ liệu trong bộ nhớ trong. Nó phải đọc và ghi dữ liệu qua thiết bị lưu trữ. Lúc này, chi phí truy cập đĩa thường lớn hơn nhiều so với phép toán số học trong RAM.
-
-Mô hình I/O, còn gọi là mô hình bộ nhớ ngoài, dùng hai tham số chính:
-
-- \(M\): dung lượng bộ nhớ trong, tính theo số phần tử có thể lưu.
-- \(B\): số phần tử được chuyển trong một khối dữ liệu (block) giữa bộ nhớ ngoài và bộ nhớ trong.
-
-Đại lượng chi phí chính là số lần chuyển khối, thường gọi là số I/O. Ta có thể giả định \(M\ge B\), dữ liệu được lưu thành các khối và một lần đọc/ghi khối chuyển được tối đa \(B\) phần tử.
-
-### Ví dụ: quét dữ liệu
-
-Nếu cần đọc tuần tự \(N\) phần tử, mỗi lần đọc được \(B\) phần tử, số lần chuyển khối xấp xỉ:
+Xét một số nguyên \(N\). Độ dài biểu diễn nhị phân của nó là:
 
 \[
-\operatorname{Scan}(N)=\Theta\left(1+\frac{N}{B}\right).
+b=\lfloor\log_2 N\rfloor+1
 \]
 
-Với \(N\) lớn hơn nhiều so với \(B\), chi phí là \(\Theta(N/B)\) I/O. Một thuật toán có nhiều phép tính trên mỗi khối nhưng đọc tuần tự có thể tốt hơn thuật toán thực hiện ít phép tính nhưng liên tục nhảy đến các khối khác nhau.
+với \(N>0\). Một thuật toán có thể thực hiện một số lượng phép toán tỷ lệ với số phần tử, nhưng mỗi phép toán trên số nguyên lớn lại tốn thời gian phụ thuộc \(b\).
 
-### Ví dụ: sắp xếp ngoài
+Ví dụ, cộng \(n\) số nguyên, mỗi số có tối đa \(b\) bit, trong mô hình từ máy có thể cần \(O(n)\) phép cộng nếu mỗi số vừa trong một từ. Trong mô hình bit, đọc và cộng các số có độ dài \(b\) bit có thể cần \(O(nb)\) thao tác bit theo một cận đơn giản; độ dài của tổng trung gian cũng phải được xét.
 
-Một cách sắp xếp ngoài phổ biến là:
+Với văn bản, số ký tự và số byte có thể khác nhau do mã hóa. Với dữ liệu nén, kích thước tệp và kích thước sau giải nén cũng khác nhau. Phải dùng đúng đại lượng mà thuật toán thực sự xử lý.
 
-1. Đọc một lượng dữ liệu vừa bộ nhớ \(M\), sắp xếp trong RAM và ghi thành một run đã sắp xếp.
-2. Lặp lại để tạo nhiều run.
-3. Trộn nhiều run theo từng khối cho đến khi còn một run hoàn chỉnh.
+### 4.3. Họ đầu vào và ràng buộc dữ liệu
 
-Giả sử \(N\ge M\ge 2B\), một lượt trộn có thể giữ các bộ đệm đầu vào và đầu ra trong RAM, và thuật toán trộn tối đa \(\Theta(M/B)\) run cùng lúc. Khi đó, số I/O của sắp xếp ngoài tối ưu có bậc:
+Ngoài kích thước, cần nêu các đặc điểm có thể ảnh hưởng đến chi phí:
+
+- Dữ liệu đã sắp xếp hay theo thứ tự tùy ý.
+- Đồ thị thưa hay dày.
+- Số nguyên thuộc miền nhỏ hay có độ dài tùy ý.
+- Chuỗi có ký tự từ bảng chữ cái cố định hay mã Unicode nhiều byte.
+- Dữ liệu có trùng lặp hay tất cả khóa đều phân biệt.
+- Tập truy vấn có phân bố đều hay tập trung vào một vùng dữ liệu.
+
+Những đặc điểm này có thể làm thay đổi số thao tác thực tế, trường hợp tốt nhất, kỳ vọng hoặc hiệu quả của cache. Nếu kết quả chỉ đúng cho một họ đầu vào, phải mô tả họ đó.
+
+## 5. Xác định thao tác cơ bản và cách tính chi phí
+
+Sau khi xác định đầu vào, hãy nêu thao tác nào được xem là đơn vị. Một số lựa chọn phổ biến:
+
+- **Số phép so sánh:** phù hợp khi giới hạn thông tin mà thuật toán thu được thông qua so sánh.
+- **Số phép toán từ máy:** phù hợp khi dữ liệu vừa trong từ và các thao tác từ được xem là hằng số.
+- **Số thao tác bit:** phù hợp khi độ dài biểu diễn là yếu tố quan trọng.
+- **Số lần truy cập bộ nhớ:** hữu ích khi muốn nghiên cứu lưu lượng đọc/ghi.
+- **Số lần truyền khối I/O:** phù hợp với dữ liệu ngoài bộ nhớ.
+- **Work và span:** phù hợp với thuật toán song song.
+- **Thời gian đồng hồ:** phù hợp khi đo triển khai trong môi trường đã xác định.
+
+Không phải mọi phép toán đều có chi phí như nhau. Trong một mô hình chi tiết hơn, ta có thể dùng chi phí có trọng số:
 
 \[
-\Theta\left(
-\frac{N}{B}
-\log_{M/B}\frac{N}{B}
-\right).
+C=\alpha N_{\mathrm{read}}
++\beta N_{\mathrm{write}}
++\gamma N_{\mathrm{compare}}
++\delta N_{\mathrm{arith}},
 \]
 
-Công thức này mô tả chi phí chuyển khối trong mô hình external-memory chuẩn; nó phụ thuộc các giả định về kích thước khối, bộ nhớ và khả năng truy cập tuần tự. Nó không phải công thức thời gian chạy trực tiếp: tốc độ thiết bị, độ trễ, băng thông, bộ đệm hệ điều hành và cách triển khai vẫn ảnh hưởng đến thời gian thực tế.
+trong đó \(N_{\mathrm{read}}\), \(N_{\mathrm{write}}\), \(N_{\mathrm{compare}}\) và \(N_{\mathrm{arith}}\) là số thao tác từng loại; các hệ số biểu thị chi phí tương đối theo mô hình.
 
-Hãy ưu tiên mô hình I/O khi dữ liệu lớn hơn RAM, thao tác đọc/ghi là nút thắt hoặc thuật toán làm việc trên tệp, cơ sở dữ liệu và hệ thống lưu trữ ngoài.
+Nếu tất cả hệ số là hằng số dương độc lập với \(n\), việc thay đổi trọng số thường không làm thay đổi bậc tiệm cận của tổng một số loại thao tác cố định. Tuy nhiên, trọng số có thể ảnh hưởng mạnh đến thời gian thực tế và lựa chọn triển khai. Nếu chi phí thao tác phụ thuộc kích thước toán hạng hoặc vị trí dữ liệu, không thể đơn giản xem mọi trọng số là hằng số.
 
-## 6. Mô hình cache: quan tâm đến tính cục bộ truy cập
+### 5.1. Ví dụ: tìm phần tử trong mảng
 
-CPU thường có nhiều mức cache trước khi truy cập RAM. Dữ liệu được nạp theo dòng hoặc khối cache, nên hai thuật toán có cùng số phép toán có thể có tốc độ khác nhau do cách truy cập bộ nhớ.
+Nếu chỉ số của phần tử đã biết, đọc \(A[i]\) là một lần truy cập theo địa chỉ. Trong RAM hoặc word RAM, thao tác đó có chi phí \(O(1)\) theo giả định địa chỉ hợp lệ và phần tử vừa trong từ.
 
-Hai dạng tính cục bộ quan trọng:
+Nếu cần tìm giá trị \(x\) trong mảng chưa sắp xếp, thuật toán tìm kiếm tuyến tính có thể phải đọc \(n\) phần tử. Thời gian xấu nhất là \(\Theta(n)\) lần so sánh và đọc phần tử.
 
-- **Tính cục bộ không gian:** sau khi truy cập một địa chỉ, thuật toán có khả năng truy cập các địa chỉ lân cận.
-- **Tính cục bộ thời gian:** dữ liệu vừa được truy cập có khả năng được dùng lại trong thời gian gần.
+Hai nhiệm vụ cùng dùng mảng và truy cập RAM nhưng có số thao tác khác nhau. Mô hình không thay thế việc xác định thuật toán đang thực hiện.
 
-Ví dụ, duyệt ma trận theo từng hàng trong cách lưu row-major thường tận dụng tính cục bộ tốt hơn việc nhảy qua các cột với bước lớn. Tiling hoặc blocking chia ma trận thành các ô nhỏ để phần dữ liệu đang xử lý có thể nằm trong cache lâu hơn.
+## 6. Chọn giữa RAM, word RAM và mô hình chi phí theo bit
 
-Mô hình cache phù hợp khi hiệu năng bị ảnh hưởng rõ bởi cache miss, băng thông bộ nhớ hoặc cách bố trí dữ liệu. Một phân tích RAM thuần túy có thể xem hai cách duyệt ma trận là cùng \(\Theta(n^2)\), trong khi mô hình cache giải thích vì sao thời gian đo được khác nhau đáng kể.
+Ba cách nhìn này thường xuất hiện trong phân tích tuần tự, nhưng có các giả định khác nhau.
 
-## 7. Mô hình song song: tách tổng công việc và độ sâu
+### 6.1. RAM đơn vị
 
-Khi thuật toán có thể chạy trên nhiều bộ xử lý, chỉ đếm tổng số thao tác là chưa đủ để suy ra thời gian hoàn thành. Ta cần biết những thao tác nào phụ thuộc tuần tự và những thao tác nào có thể thực hiện đồng thời.
+Mô hình RAM đơn vị xem mỗi thao tác cơ bản trên toán hạng hợp lệ là có chi phí hằng số. Nó hữu ích khi quan tâm đến số thao tác ở mức trừu tượng và dữ liệu có thể được xem như các giá trị máy.
 
-Hai đại lượng cơ bản:
+Khi dùng mô hình này, hãy nêu những phép toán được tính hằng số. Không nên ngầm giả định một phép toán trên số nguyên dài tùy ý cũng có chi phí hằng số.
 
-- **Work \(W(n)\):** tổng số thao tác mà tất cả bộ xử lý thực hiện, tương đương tổng công việc.
-- **Span \(S(n)\):** độ dài đường phụ thuộc dài nhất, tức số bước tuần tự tối thiểu trên đường găng của phép tính.
+### 6.2. Word RAM
 
-Với \(P\) bộ xử lý, thời gian chạy \(T_P(n)\) có cận dưới:
+Word RAM chia bộ nhớ thành các từ, mỗi từ có \(w\) bit. Các phép toán được định nghĩa trên một từ hoặc một số cố định từ thường được tính \(O(1)\). Mô hình này phù hợp với nhiều thuật toán xử lý số nguyên máy, chỉ số, con trỏ và thao tác bit.
+
+Cần nêu quan hệ giữa \(w\) và kích thước đầu vào. Chẳng hạn, nếu \(w=\Theta(\log n)\), một từ có thể chứa địa chỉ của \(O(n^c)\) ô nhớ với \(c\) là hằng số thích hợp. Nếu dữ liệu vượt quá một từ, phải tính số từ cần xử lý.
+
+### 6.3. Mô hình chi phí theo bit
+
+Mô hình bit tính chi phí theo số bit cần đọc, ghi hoặc xử lý. Đây là lựa chọn phù hợp khi các số có thể lớn tùy ý, khi độ dài biểu diễn thay đổi theo đầu vào hoặc khi độ chính xác số học là một phần của yêu cầu.
+
+Ví dụ, cộng hai số \(b\) bit bằng thuật toán nhị phân cơ bản cần \(O(b)\) thao tác bit. Nhân hai số \(b\) bit bằng phương pháp phổ thông cần \(O(b^2)\) phép toán bit. Nếu bài toán yêu cầu số học chính xác trên các số rất lớn, mô hình bit thường mô tả chi phí sát hơn mô hình đơn vị.
+
+### 6.4. Ví dụ chọn mô hình cho phép tính số lớn
+
+Giả sử cần cộng \(n\) số nguyên có tối đa \(b\) bit.
+
+| Câu hỏi | Giả định | Cách báo cáo |
+|---|---|---|
+| Số phép cộng trên từ máy | Mỗi số vừa trong một từ, phép cộng từ có chi phí hằng số | \(O(n)\) phép cộng từ |
+| Chi phí xử lý biểu diễn nhị phân | Mỗi toán hạng có tối đa \(b\) bit | Cận đơn giản \(O(nb)\) thao tác bit, cộng thêm việc xét độ dài tổng trung gian |
+| Thời gian trên một máy cụ thể | Kiểu số, trình biên dịch và CPU đã xác định | Benchmark với dữ liệu có độ dài bit được ghi rõ |
+
+Một kết luận chỉ nêu “\(O(n)\)” mà không nói phép cộng đang diễn ra trên từ máy hay trên số nguyên dài sẽ dễ gây hiểu nhầm.
+
+## 7. Chọn mô hình cho bộ nhớ, cache và I/O
+
+Thời gian CPU không phải lúc nào cũng là tài nguyên chi phối. Khi dữ liệu lớn hoặc cách truy cập bộ nhớ ảnh hưởng mạnh đến hiệu năng, cần chọn mô hình phù hợp.
+
+### 7.1. Bộ nhớ phụ trợ và bộ nhớ đỉnh
+
+Nếu câu hỏi là thuật toán cần thêm bao nhiêu dung lượng, hãy phân biệt:
+
+- Bộ nhớ đầu vào: vùng chứa dữ liệu ban đầu.
+- Bộ nhớ phụ trợ: vùng nhớ thêm ngoài đầu vào.
+- Bộ nhớ đỉnh: lượng bộ nhớ đồng thời lớn nhất trong quá trình chạy.
+- Tổng lượng cấp phát: tổng kích thước các vùng nhớ được cấp phát trong toàn bộ quá trình, kể cả vùng đã giải phóng.
+
+Cũng cần chọn đơn vị: bit, byte, từ máy hay số ô nhớ. Nếu báo cáo \(O(1)\) bộ nhớ phụ trợ, hãy nói rõ có tính ngăn xếp đệ quy và vùng đệm hay không.
+
+### 7.2. Mô hình cache
+
+RAM cơ bản xem mỗi lần truy cập ô nhớ có chi phí bằng nhau. Trên máy thật, cache giữ các khối dữ liệu được dùng gần đây. Thuật toán truy cập tuần tự thường tận dụng tính cục bộ tốt hơn thuật toán truy cập rời rạc.
+
+Nếu muốn so sánh hai cách duyệt ma trận, có thể cần xem xét thứ tự hàng/cột, kích thước dòng cache và số lần cache miss. Khi đó, mô hình cache hoặc đo thực nghiệm có kiểm soát sẽ phù hợp hơn việc chỉ đếm phép cộng.
+
+### 7.3. Mô hình I/O
+
+Với dữ liệu lớn hơn bộ nhớ chính, một mô hình I/O thường dùng hai tham số:
+
+- \(M\): dung lượng bộ nhớ trong, tính theo số phần tử hoặc từ.
+- \(B\): số phần tử hoặc từ được truyền trong một khối.
+
+Chi phí được đo bằng số lần đọc hoặc ghi khối giữa bộ nhớ ngoài và bộ nhớ trong. Quét tuần tự \(n\) phần tử được bố trí liên tục thường cần \(\Theta(1+n/B)\) lần truyền khối, khi các giả định về bộ nhớ và cách đọc khối được đáp ứng.
+
+Mô hình này giúp phân biệt thuật toán dùng nhiều phép toán CPU với thuật toán cần nhiều lần truy cập lưu trữ. Nếu hệ thống bị giới hạn bởi I/O, giảm số lần truyền khối có thể quan trọng hơn giảm một số phép tính số học.
+
+## 8. Chọn mô hình cho thuật toán song song
+
+RAM tuần tự đếm một chuỗi thao tác của một bộ xử lý. Khi có nhiều bộ xử lý, cần thêm các đại lượng:
+
+- **Work \(W(n)\):** tổng số thao tác của tất cả tiến trình hoặc bộ xử lý.
+- **Span \(S(n)\):** độ dài đường phụ thuộc dài nhất trong đồ thị tính toán.
+- **Số bộ xử lý \(P\):** mức tài nguyên song song sẵn có.
+- **Chi phí truyền thông và đồng bộ:** thời gian hoặc số thao tác cần để trao đổi dữ liệu và phối hợp.
+
+Trong mô hình lập lịch lý tưởng, thời gian song song không thể nhỏ hơn:
 
 \[
 T_P(n)\ge \max\left(\frac{W(n)}{P},S(n)\right).
 \]
 
-Cận dưới thứ nhất xuất phát từ việc \(P\) bộ xử lý không thể hoàn thành tổng công việc nhanh hơn \(W/P\). Cận dưới thứ hai xuất phát từ đường phụ thuộc: các bước trên đường găng phải chờ nhau.
-
-Trong mô hình lập lịch lý tưởng, định lý Brent cho một cận trên thường được biểu diễn:
+Với các giả định lập lịch thích hợp, định lý work-span cho một cận trên thường được viết dưới dạng:
 
 \[
 T_P(n)=O\left(\frac{W(n)}{P}+S(n)\right).
 \]
 
-Cận này giả định có thể lập lịch công việc với chi phí điều phối phù hợp. Trên hệ thống thực, đồng bộ, truyền thông, tranh chấp bộ nhớ, phân phối tải và chi phí khởi chạy luồng có thể làm thời gian tăng thêm.
+Các công thức này chưa tính đầy đủ mọi chi phí truyền thông, tranh chấp bộ nhớ, đồng bộ và chi phí khởi tạo. Nếu các yếu tố đó quan trọng, mô hình cần bổ sung chúng hoặc kết hợp đo thực nghiệm.
 
-### Ví dụ: tổng các phần tử
+Một thuật toán có work thấp nhưng span lớn có thể không tăng tốc tốt khi tăng số bộ xử lý. Vì vậy, chỉ báo cáo số thao tác tuần tự không đủ để đánh giá khả năng song song.
 
-Có thể chia mảng thành \(P\) đoạn, mỗi bộ xử lý tính tổng một đoạn, rồi kết hợp các tổng con bằng cây giảm (reduction). Tổng công việc là \(\Theta(n)\). Nếu chia tương đối đều và kết hợp theo cây cân bằng, span lý tưởng là \(\Theta(n/P+\log P)\).
+## 9. Chọn mô hình xác suất và khấu hao
 
-Khi \(P\) tăng, phần quét mỗi đoạn giảm, nhưng chi phí kết hợp và truyền thông vẫn tồn tại. Nếu số bộ xử lý quá lớn so với dữ liệu, chi phí phối hợp có thể vượt lợi ích song song hóa.
+Không phải mọi phép lấy trung bình đều có cùng ý nghĩa.
 
-Mô hình song song phù hợp khi câu hỏi là thuật toán mở rộng thế nào theo số bộ xử lý, có bao nhiêu công việc có thể thực hiện đồng thời hoặc đường găng giới hạn tốc độ ra sao. Cần nêu mô hình chia sẻ bộ nhớ hay truyền thông điệp, cách đồng bộ và giả định chi phí truyền dữ liệu.
+### 9.1. Trung bình theo phân phối đầu vào
 
-## 8. Mô hình xác suất và phân tích trung bình
-
-Một số thuật toán có chi phí phụ thuộc vào lựa chọn ngẫu nhiên hoặc vào cách dữ liệu xuất hiện. Khi đó, có thể phân tích kỳ vọng thay vì chỉ xét trường hợp xấu nhất.
-
-Cần phân biệt hai nguồn ngẫu nhiên:
-
-- **Đầu vào ngẫu nhiên:** thuật toán cố định, nhưng dữ liệu được lấy từ một phân phối xác suất.
-- **Thuật toán ngẫu nhiên:** thuật toán tự đưa ra lựa chọn ngẫu nhiên, chẳng hạn chọn pivot ngẫu nhiên trong Quick Sort.
-
-Ký hiệu \(C(x,r)\) là chi phí khi đầu vào là \(x\) và các lựa chọn ngẫu nhiên là \(r\). Có thể xét kỳ vọng theo thuật toán:
+Với thuật toán xác định, thời gian trung bình phụ thuộc phân phối đầu vào. Nếu \(X_n\) là đầu vào ngẫu nhiên theo phân phối \(D_n\), có thể xét:
 
 \[
-\mathbb{E}_{r}[C(x,r)]
+\mathbb{E}_{X_n\sim D_n}[T(X_n)].
 \]
 
-cho một đầu vào cố định, hoặc kỳ vọng theo cả đầu vào và lựa chọn ngẫu nhiên:
+Phải nêu phân phối \(D_n\). Giả định dữ liệu phân bố đều, phân phối thực tế thu thập từ người dùng hoặc phân phối theo một mô hình xác suất cụ thể có thể dẫn đến kết quả khác nhau.
+
+### 9.2. Kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán
+
+Nếu thuật toán tự chọn pivot hoặc lấy mẫu ngẫu nhiên, giữ đầu vào cố định vẫn có thể có nhiều lần chạy với chi phí khác nhau. Khi đó, cần xét kỳ vọng theo các lựa chọn ngẫu nhiên của thuật toán:
 
 \[
-\mathbb{E}_{x,r}[C(x,r)].
+\mathbb{E}_{R}[T(x,R)].
 \]
 
-Hai biểu thức trả lời hai câu hỏi khác nhau. Kỳ vọng trên mọi đầu vào theo một phân phối không bảo đảm chi phí thấp cho từng đầu vào riêng lẻ. Nếu cần bảo đảm mạnh hơn, có thể phân tích xác suất vượt ngưỡng hoặc cận xác suất cao (high probability).
+Kết quả kỳ vọng không bảo đảm mọi lần chạy đều có chi phí bằng giá trị trung bình. Nếu cần bảo đảm xác suất cao hoặc cận xác suất vượt ngưỡng, phải phân tích thêm phân phối hoặc cận đuôi.
 
-Ví dụ, Quick Sort chọn pivot ngẫu nhiên có thời gian kỳ vọng \(O(n\log n)\) dưới mô hình phép so sánh, nhưng vẫn có trường hợp xấu nhất \(\Theta(n^2)\). Khi công bố kết quả, cần nói rõ đó là kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán hay theo phân phối đầu vào.
+### 9.3. Phân tích khấu hao
 
-## 9. Phân tích khấu hao không phải mô hình xác suất
+Phân tích khấu hao giới hạn tổng chi phí của một chuỗi thao tác hợp lệ. Nó không cần giả định xác suất. Một thao tác riêng lẻ có thể đắt, nhưng tổng chi phí của \(m\) thao tác có thể được chứng minh là \(O(m)\), từ đó có chi phí khấu hao \(O(1)\) trên mỗi thao tác.
 
-Phân tích khấu hao (amortized analysis) thường được dùng khi một thao tác riêng lẻ đôi lúc rất tốn kém, nhưng một chuỗi thao tác dài có chi phí trung bình trên mỗi thao tác được kiểm soát.
+Khi chọn mô hình, hãy hỏi: muốn lấy trung bình theo xác suất hay muốn chứng minh cận tổng chi phí cho mọi chuỗi thao tác? Hai mục tiêu này khác nhau.
 
-Ví dụ, mảng động có thể phải cấp phát vùng nhớ mới và sao chép toàn bộ phần tử khi dung lượng đầy. Một lần thêm phần tử như vậy tốn \(O(n)\), nhưng nếu tăng dung lượng theo hệ số cố định, chi phí khấu hao của thao tác thêm là \(O(1)\) trong chuỗi thao tác.
+## 10. Kết hợp phân tích lý thuyết với đo thực nghiệm
 
-Phân tích khấu hao có thể dùng phương pháp tổng hợp, phương pháp kế toán hoặc hàm thế năng. Nó không cần giả định thao tác xảy ra theo phân phối xác suất. Kết luận khấu hao bảo đảm chi phí trung bình trên một chuỗi thao tác theo cách phân tích đã chứng minh, kể cả khi chuỗi được chọn bất lợi.
+Phân tích lý thuyết và benchmark bổ sung cho nhau. Phân tích lý thuyết giải thích sự tăng trưởng theo mô hình đã chọn. Benchmark cho biết một triển khai cụ thể hoạt động thế nào trên phần cứng, dữ liệu và môi trường cụ thể.
 
-Ngược lại, phân tích kỳ vọng dùng xác suất và phụ thuộc vào phân phối hoặc nguồn ngẫu nhiên đã nêu. Không nên gọi chi phí kỳ vọng là chi phí khấu hao, hoặc ngược lại.
+### 10.1. Câu hỏi benchmark phải trả lời
 
-## 10. Chọn mô hình theo mục tiêu: một quy trình thực tế
+Trước khi đo, hãy xác định:
 
-Có thể chọn mô hình theo trình tự sau.
+- Chương trình và phiên bản mã nguồn nào được đo?
+- Dữ liệu đầu vào được sinh ra hoặc lấy từ đâu?
+- Kích thước, phân phối và cấu trúc dữ liệu là gì?
+- Đo thời gian CPU, thời gian đồng hồ thực (wall-clock), bộ nhớ đỉnh hay số lần I/O?
+- Có tính thời gian đọc tệp, phân tích đầu vào, cấp phát bộ nhớ và ghi kết quả không?
+- Môi trường phần cứng, hệ điều hành, trình biên dịch và cờ tối ưu hóa là gì?
+- Số lần lặp và cách tổng hợp kết quả ra sao?
 
-### Bước 1: Xác định câu hỏi chính
+Không nên thay đổi nhiều yếu tố cùng lúc nếu mục tiêu là xác định nguyên nhân khác biệt hiệu năng.
 
-Hãy diễn đạt câu hỏi thành một đại lượng cụ thể:
+### 10.2. Thiết kế phép đo có thể lặp lại
 
-- Số phép so sánh tối thiểu cần có?
-- Thời gian theo kích thước đầu vào?
-- Số bit bộ nhớ phụ?
-- Số lần đọc/ghi khối dữ liệu?
-- Thời gian khi có \(P\) bộ xử lý?
-- Chi phí kỳ vọng hay bảo đảm trong trường hợp xấu nhất?
+Một quy trình đo thực tế có thể gồm:
 
-Nếu chưa xác định được đại lượng, chưa nên chọn mô hình.
+1. Xác định trước tập kích thước và loại dữ liệu cần thử.
+2. Tạo dữ liệu đúng với họ đầu vào đã công bố.
+3. Chạy bước làm nóng nếu môi trường có JIT, cache hoặc trạng thái khởi tạo ảnh hưởng đến lần chạy đầu.
+4. Đo nhiều lần với cùng điều kiện, ghi lại cả dữ liệu thô.
+5. Báo cáo trung vị hoặc phân vị phù hợp; nếu cần, báo cáo thêm trung bình và độ phân tán.
+6. Tách thời gian khởi tạo, nạp dữ liệu và xử lý nếu chúng trả lời các câu hỏi khác nhau.
+7. Ghi lại cấu hình máy, phiên bản phần mềm và cách biên dịch.
 
-### Bước 2: Kiểm tra đặc điểm dữ liệu và môi trường
+Một benchmark đáng tin cậy cần tránh kết luận từ một lần chạy đơn lẻ. Khi thời gian đo rất ngắn, nhiễu từ hệ điều hành, tiến trình nền và độ phân giải đồng hồ có thể chiếm phần lớn kết quả.
 
-Xem xét:
+### 10.3. Vì sao benchmark không thay thế chứng minh?
 
-- Dữ liệu có vừa RAM không?
-- Khóa là số nguyên có độ dài cố định, chuỗi dài hay đối tượng tổng quát?
-- Có thể dùng phép toán ngoài so sánh không?
-- Bộ nhớ có nhiều mức cache và truy cập không đồng đều không?
-- Có nhiều bộ xử lý, truyền thông hoặc đồng bộ không?
-- Đầu vào có phân phối đã biết hay thuật toán có lựa chọn ngẫu nhiên không?
+Một benchmark chỉ quan sát hữu hạn đầu vào và một môi trường cụ thể. Nó không chứng minh thuật toán có cận \(O(n\log n)\) cho mọi đầu vào, cũng không chứng minh không tồn tại trường hợp xấu hơn.
 
-### Bước 3: Chọn mô hình giữ lại yếu tố chi phối
+Ngược lại, một cận lý thuyết có thể không dự đoán chính xác tốc độ trên dữ liệu nhỏ vì hệ số hằng, chi phí cấp phát, cache hoặc cách triển khai. Cách làm tốt là dùng phân tích để hiểu cơ chế tăng trưởng và dùng đo thực nghiệm để đánh giá triển khai trong bối cảnh mục tiêu.
 
-| Mục tiêu hoặc bối cảnh | Mô hình nên cân nhắc | Đại lượng cần công bố |
+## 11. Ví dụ tổng hợp: chọn mô hình cho thuật toán sắp xếp
+
+Giả sử cần sắp xếp \(n\) phần tử. Cùng một nhiệm vụ có thể được phân tích theo nhiều mục tiêu:
+
+| Mục tiêu | Cần nêu | Kết quả có thể báo cáo |
 |---|---|---|
-| Phân tích thuật toán tuần tự thông thường | RAM hoặc word-RAM | Số thao tác cơ bản, số ô nhớ |
-| Chứng minh cận dưới sắp xếp tổng quát | Phép so sánh | Số phép so sánh trong trường hợp xấu nhất |
-| Xử lý tệp lớn hơn RAM | I/O hoặc external-memory | Số lần chuyển khối, \(M\), \(B\) |
-| Tối ưu duyệt ma trận, xử lý mảng lớn | Cache hoặc ideal-cache | Cache miss, kích thước cache và khối |
-| Tính toán đa lõi hoặc cụm máy | Mô hình song song | Work, span, \(P\), chi phí giao tiếp |
-| Số nguyên lớn hoặc số chính xác tùy ý | Mô hình bit hoặc độ phức tạp số học | Độ dài bit, chi phí phép toán số học |
-| Quick Sort ngẫu nhiên hoặc lấy mẫu | Mô hình xác suất | Phân phối, kỳ vọng, xác suất vượt ngưỡng |
-| Chuỗi thao tác có thao tác hiếm nhưng đắt | Phân tích khấu hao | Tổng chi phí chuỗi và chi phí khấu hao mỗi thao tác |
+| Giới hạn thông tin qua so sánh | Khóa chỉ được kiểm tra bằng phép so sánh; khóa phân biệt nếu dùng cận dưới chuẩn | Số phép so sánh và cận dưới trong mô hình so sánh |
+| Phân tích thời gian tuần tự | RAM hoặc word RAM; chi phí đọc, ghi, so sánh và thao tác trên từ | Số thao tác và độ phức tạp thời gian |
+| Sắp xếp số nguyên có miền khóa giới hạn | Miền giá trị, số bit khóa, tập phép toán từ máy | Chi phí theo số phần tử và kích thước miền khóa |
+| Sắp xếp tệp lớn hơn bộ nhớ | Dung lượng bộ nhớ \(M\), kích thước khối \(B\), cách truyền khối | Số lần I/O |
+| Sắp xếp trên nhiều lõi | Work, span, số bộ xử lý và chi phí giao tiếp | Cận thời gian song song và mức tăng tốc |
+| Chọn thư viện cho ứng dụng | Phân phối dữ liệu, phần cứng, trình biên dịch, bộ nhớ và phép đo | Benchmark có thể lặp lại |
 
-### Bước 4: Ghi rõ giả định và đơn vị chi phí
+Không thể so sánh trực tiếp số phép so sánh của một thuật toán với số lần I/O của thuật toán khác như thể chúng cùng đơn vị. Cũng không thể dùng cận dưới của mô hình so sánh để khẳng định một thuật toán dựa trên phép toán số nguyên đặc biệt không thể nhanh hơn.
 
-Một mô hình tốt phải cho người đọc biết:
+Mỗi mô hình nên được xem như một góc nhìn có điều kiện. Khi các điều kiện khác nhau, cần diễn đạt kết luận riêng thay vì trộn chúng thành một con số duy nhất.
 
-- Kích thước đầu vào được đo bằng gì: số phần tử, số bit, số bản ghi hay số khối.
-- Thao tác nào được tính và chi phí của nó là bao nhiêu.
-- Dữ liệu có đặc điểm gì: khóa phân biệt, miền giá trị, phân phối hoặc cách lưu trữ.
-- Môi trường có bao nhiêu bộ xử lý, dung lượng RAM, kích thước block hoặc cache nếu liên quan.
-- Kết quả là trường hợp xấu nhất, tốt nhất, trung bình, kỳ vọng hay khấu hao.
-- Những chi phí nào bị bỏ qua và vì sao chúng không chi phối câu hỏi đang xét.
+## 12. Mẫu công bố giả định
 
-### Bước 5: Kiểm tra độ nhạy của kết luận
+Một báo cáo phân tích nên giúp người đọc tái dựng được phép đếm. Có thể dùng mẫu sau và lược bỏ các mục không liên quan:
 
-Nếu thay đổi giả định, kết luận có còn đúng không? Ví dụ:
+~~~text
+Bài toán:
+Thuật toán và yêu cầu đúng đắn:
 
-- Nếu khóa dài gấp đôi, chi phí so sánh có còn được xem là hằng số không?
-- Nếu dữ liệu không còn vừa RAM, thuật toán có phát sinh nhiều I/O ngẫu nhiên không?
-- Nếu số bộ xử lý tăng, span hoặc giao tiếp có trở thành nút thắt không?
-- Nếu phân phối đầu vào thay đổi, kỳ vọng có còn đại diện không?
+Họ đầu vào:
+- Tham số kích thước:
+- Ràng buộc hoặc phân phối dữ liệu:
+- Cách biểu diễn dữ liệu:
 
-Nếu kết luận thay đổi mạnh khi thay đổi một giả định, cần làm nổi bật giả định đó trong báo cáo.
+Mô hình tính toán:
+- RAM / word RAM / chi phí bit / I/O / song song / mô hình khác:
+- Kích thước từ hoặc dung lượng bộ nhớ nếu có:
 
-## 11. Ví dụ tổng hợp: chọn mô hình để đánh giá thuật toán sắp xếp
+Mô hình chi phí:
+- Các thao tác được tính là cơ bản:
+- Chi phí của thao tác có phụ thuộc kích thước toán hạng hay không:
+- Đơn vị đo:
 
-Giả sử cần sắp xếp một tập \(N\) bản ghi theo khóa. Có ba tình huống triển khai khác nhau.
+Tài nguyên:
+- Thời gian / bộ nhớ / số phép toán / I/O / work / span:
 
-**Tình huống A: bản ghi nằm trong RAM, khóa là đối tượng tổng quát.**
+Loại bảo đảm:
+- Tốt nhất / xấu nhất / trung bình / kỳ vọng / khấu hao:
 
-Nếu mục tiêu là đánh giá số lần so sánh cần để sắp xếp, mô hình phép so sánh phù hợp. Có thể dùng cận dưới \(\Omega(N\log N)\) và so sánh với Merge Sort hoặc Heap Sort. Nếu cần đánh giá thời gian tổng thể, dùng RAM hoặc word-RAM và tính thêm chi phí di chuyển bản ghi, cấp phát bộ nhớ.
+Kết quả:
+- Cận tiệm cận:
+- Điều kiện áp dụng:
 
-**Tình huống B: tập dữ liệu lớn hơn RAM và lưu trên SSD hoặc đĩa.**
+Đo thực nghiệm (nếu có):
+- Phần cứng và phần mềm:
+- Dữ liệu và số lần chạy:
+- Cách tổng hợp số đo:
 
-Mô hình I/O phù hợp hơn để dự đoán số lần chuyển khối. Một thuật toán sắp xếp ngoài có thể giảm số lượt đọc ghi bằng cách tạo run và trộn nhiều run cùng lúc. Số phép so sánh vẫn có ích, nhưng không đủ để đánh giá hiệu năng nếu I/O là nút thắt.
+Giới hạn:
+- Những chi phí hoặc trường hợp chưa được mô hình hóa:
+~~~
 
-**Tình huống C: khóa là số nguyên có miền nhỏ đã biết.**
+Mẫu này không phải thủ tục hình thức bắt buộc cho mọi bài toán. Mục tiêu là làm lộ ra những giả định có thể ảnh hưởng đến kết luận. Một phát biểu ngắn vẫn có thể đầy đủ nếu nó nêu được các thông tin cốt yếu.
 
-Counting Sort có thể dùng bảng đếm và đạt \(O(N+k)\) thời gian với \(k\) giá trị trong miền. Cận dưới sắp xếp bằng so sánh không áp dụng trực tiếp vì thuật toán khai thác giá trị khóa qua chỉ số bảng. Mô hình RAM hoặc word-RAM có thể phù hợp, đồng thời cần tính bộ nhớ \(O(k)\).
+## 13. Những lỗi thường gặp khi chọn mô hình
 
-Ba tình huống có cùng mục tiêu đầu ra là sắp xếp, nhưng giả định về dữ liệu và môi trường khác nhau nên mô hình phân tích cũng khác nhau. Chọn một mô hình duy nhất cho cả ba có thể che khuất yếu tố quyết định hiệu năng.
+- **Chọn mô hình trước khi xác định mục tiêu.** Hãy hỏi muốn giới hạn số phép so sánh, thời gian CPU, I/O hay thời gian thực tế.
+- **Dùng một tham số kích thước cho dữ liệu nhiều chiều.** Đồ thị, ma trận và chuỗi truy vấn có thể cần nhiều tham số độc lập.
+- **Đánh đồng số phần tử với số bit.** Số nguyên lớn và văn bản mã hóa có chi phí phụ thuộc độ dài biểu diễn.
+- **Không nêu tập thao tác cơ bản.** Một kết luận về thời gian cần cho biết phép cộng, so sánh, truy cập bộ nhớ hoặc phép toán đặc biệt được tính thế nào.
+- **Coi mọi truy cập bộ nhớ có chi phí thực tế như nhau.** RAM cơ bản bỏ qua cache và tính cục bộ; khi chúng quan trọng, cần mô hình hoặc phép đo khác.
+- **Dùng RAM cho dữ liệu ngoài bộ nhớ mà bỏ qua I/O.** Số thao tác CPU ít không đồng nghĩa số lần truyền khối ít.
+- **Dùng work để kết luận thời gian song song.** Cần xét thêm span, số bộ xử lý và giao tiếp.
+- **Gọi chi phí khấu hao là kỳ vọng.** Khấu hao là cận tổng trên chuỗi thao tác; kỳ vọng cần phân phối xác suất.
+- **Báo cáo thời gian trung bình mà không nêu phân phối.** Phân phối đầu vào quyết định ý nghĩa của kết quả trung bình.
+- **Dùng benchmark để khẳng định cận cho mọi đầu vào.** Số đo hữu hạn không thay thế chứng minh lý thuyết.
+- **So sánh kết quả từ các mô hình khác nhau như cùng đơn vị.** Phải quy đổi hoặc báo cáo riêng theo từng tài nguyên.
+- **Ẩn giả định thuận lợi.** Nếu kết quả cần khóa phân biệt, số nguyên vừa trong một từ hoặc bộ nhớ đủ chứa dữ liệu, hãy nêu rõ điều kiện đó.
 
-## 12. Cách công bố một kết quả phân tích
+## 14. Bài tập tự kiểm tra
 
-Một báo cáo phân tích nên giúp người đọc tái tạo cách hiểu về kết quả. Có thể dùng cấu trúc sau:
+### Bài 1: Chọn kích thước đầu vào
 
-| Thành phần | Nội dung cần nêu |
-|---|---|
-| Bài toán | Đầu vào, đầu ra, tiền điều kiện và giới hạn |
-| Mục tiêu phân tích | Thời gian, bộ nhớ, phép so sánh, I/O, work/span hoặc kỳ vọng |
-| Mô hình | RAM, word-RAM, comparison, I/O, cache, parallel hoặc bit model |
-| Kích thước đầu vào | Số phần tử \(n\), số bit \(b\), số khối \(N/B\), hoặc đại lượng phù hợp |
-| Giả định | Chi phí thao tác, cấu trúc dữ liệu, phân phối, \(M\), \(B\), \(P\), kích thước từ máy |
-| Kết quả | Công thức, ký pháp tiệm cận và trường hợp phân tích |
-| Giới hạn | Chi phí bị bỏ qua, điều kiện không còn áp dụng và yếu tố môi trường |
+Một thuật toán xử lý \(n\) số nguyên, mỗi số có tối đa \(b\) bit. Khi nào nên báo cáo kết quả theo \(n\), khi nào cần thêm \(b\)?
 
-Ví dụ về một kết luận có thể kiểm chứng:
+**Lời giải.** Nếu mục tiêu là số thao tác trên từ máy và mỗi số vừa trong một từ, có thể báo cáo theo \(n\) cùng giả định về kích thước từ. Nếu chi phí số học phụ thuộc độ dài biểu diễn, cần thêm \(b\) hoặc tổng số bit của đầu vào. Không nên bỏ qua \(b\) khi nó có thể tăng độc lập với \(n\).
 
-> Với \(N\) khóa phân biệt nằm trong RAM, giả sử thuật toán chỉ thu thập thông tin thứ tự qua phép so sánh hai khóa và mỗi phép so sánh có chi phí đơn vị, mọi thuật toán sắp xếp đúng cần \(\Omega(N\log N)\) phép so sánh trong trường hợp xấu nhất. Kết luận này không tính chi phí di chuyển bản ghi, bộ nhớ phụ hoặc thời gian I/O.
+### Bài 2: Chọn mô hình cho đồ thị
 
-Cách viết này nêu rõ bài toán, mô hình, giả định, đại lượng đo và giới hạn. Người đọc sẽ không nhầm cận dưới phép so sánh với một khẳng định về mọi dạng sắp xếp hoặc thời gian chạy trên mọi phần cứng.
+Một thuật toán duyệt đồ thị thưa có \(V\) đỉnh và \(E\) cạnh. Dữ liệu nằm trong bộ nhớ chính. Nên giữ những tham số nào và mô hình nào là điểm bắt đầu hợp lý?
 
-## 13. Những nhầm lẫn thường gặp
+**Lời giải.** Giữ riêng \(V\) và \(E\), vì chúng có thể thay đổi độc lập. Nếu biểu diễn bằng danh sách kề và đếm thao tác đọc, ghi, đánh dấu đỉnh trong RAM, ta có thể phân tích thời gian \(O(V+E)\). Nếu đồ thị nằm trên đĩa hoặc dữ liệu truy cập không tuần tự, cần bổ sung mô hình I/O hoặc cache.
 
-| Nhầm lẫn | Cách hiểu chính xác |
-|---|---|
-| Một thuật toán có \(O(n\log n)\) trong mọi mô hình. | Ký pháp phải gắn với đại lượng và mô hình cụ thể; số phép so sánh, số I/O và số phép toán RAM là các chi phí khác nhau. |
-| Mô hình RAM xem mọi phép toán trên mọi số nguyên là \(O(1)\). | Giả định hằng số thường áp dụng cho toán hạng vừa một từ máy; số nguyên dài tùy ý cần phân tích theo số bit. |
-| Cận dưới \(\Omega(n\log n)\) cấm sắp xếp tuyến tính. | Cận dưới áp dụng cho sắp xếp tổng quát chỉ dựa trên so sánh; Counting Sort và Radix Sort khai thác thêm cấu trúc miền khóa. |
-| Ít phép toán hơn luôn có nghĩa chạy nhanh hơn. | Cache miss, I/O, truyền thông, đồng bộ và di chuyển dữ liệu có thể chi phối thời gian. |
-| Tăng số bộ xử lý lên gấp đôi thì thời gian luôn giảm một nửa. | Work, span, tải không đều và chi phí giao tiếp giới hạn mức tăng tốc. |
-| Chi phí kỳ vọng và chi phí khấu hao giống nhau. | Kỳ vọng dựa trên phân phối xác suất; khấu hao bảo đảm chi phí trung bình trên chuỗi thao tác bằng lập luận tất định. |
-| Một kết quả đo thực nghiệm đủ để chứng minh cận tiệm cận. | Đo thực nghiệm phản ánh các kích thước và môi trường đã thử; phân tích tiệm cận cần lập luận về mô hình và quy mô tổng quát. |
+### Bài 3: Chọn giữa kỳ vọng và khấu hao
 
-Khi chọn mô hình, hãy bắt đầu từ câu hỏi cần trả lời, xác định tài nguyên chi phối, rồi nêu thao tác được tính và giả định về dữ liệu, máy tính cùng phân phối. Sau đó mới phân tích cận trên, cận dưới hoặc kỳ vọng. Một kết quả có giá trị không chỉ nằm ở công thức tiệm cận, mà còn ở việc người đọc hiểu chính xác công thức đó đang đo điều gì và áp dụng trong điều kiện nào.
+Một cấu trúc dữ liệu có thao tác thỉnh thoảng phải mở rộng mảng. Ta muốn chứng minh mọi chuỗi \(m\) thao tác đều có tổng chi phí \(O(m)\). Nên dùng mô hình nào?
+
+**Lời giải.** Dùng phân tích khấu hao, chẳng hạn phương pháp tổng hợp, kế toán hoặc thế năng. Không cần phân phối xác suất vì kết luận áp dụng cho mọi chuỗi thao tác hợp lệ theo giả định.
+
+### Bài 4: Chọn mô hình cho tệp lớn
+
+Một tệp có \(n\) bản ghi, lớn hơn bộ nhớ chính. Thuật toán quét tệp một lượt theo khối có kích thước \(B\). Nên đếm đại lượng nào?
+
+**Lời giải.** Dùng mô hình I/O, trong đó một lần đọc hoặc ghi khối là một thao tác. Với truy cập tuần tự và giả định bộ nhớ đủ xử lý khối, số lần đọc có bậc \(\Theta(1+n/B)\). Số phép toán RAM vẫn có thể hữu ích nhưng không mô tả đầy đủ chi phí truyền dữ liệu.
+
+### Bài 5: Đọc một kết luận
+
+Một báo cáo viết: “Thuật toán có thời gian \(O(n\log n)\) và chạy nhanh hơn thuật toán khác trong thử nghiệm.” Những thông tin nào cần bổ sung để đánh giá kết luận?
+
+**Lời giải.** Cần nêu \(n\) đo gì, mô hình và thao tác cơ bản, trường hợp hoặc phân phối đầu vào của cận \(O(n\log n)\), cùng tài nguyên đang đo. Với thử nghiệm, cần nêu dữ liệu, kích thước, phần cứng, phần mềm, số lần chạy, cách tổng hợp kết quả và phạm vi phép đo. Cận lý thuyết và kết quả benchmark cần được trình bày như hai loại bằng chứng khác nhau.
+
+## 15. Kết luận
+
+Chọn mô hình là chọn cách diễn đạt chính xác câu hỏi về chi phí. RAM và word RAM phù hợp với nhiều phân tích tuần tự; mô hình bit cần thiết khi độ dài toán hạng quan trọng; mô hình I/O phù hợp với dữ liệu ngoài bộ nhớ; mô hình song song cần work, span và chi phí giao tiếp; xác suất và khấu hao trả lời những câu hỏi khác nhau về chi phí trung bình và chuỗi thao tác. Benchmark cho biết triển khai cụ thể hoạt động thế nào trong môi trường đã đo.
+
+Một kết luận có thể kiểm chứng phải nêu kích thước đầu vào, biểu diễn dữ liệu, thao tác cơ bản, đơn vị chi phí, tài nguyên, loại bảo đảm và điều kiện áp dụng. Khi các giả định được công bố rõ, người đọc có thể hiểu kết quả đang bảo đảm điều gì, so sánh nó với kết quả khác một cách công bằng và nhận ra khi nào cần một mô hình bổ sung.

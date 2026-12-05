@@ -1,372 +1,324 @@
 # Enum triển khai giao diện
 
-## 1. Enum có thể vừa là một tập lựa chọn, vừa cung cấp hành vi
+## 1. Vì sao một enum cần triển khai interface?
 
-Một enum không chỉ có các nhãn để so sánh trong `switch`. Nó có thể thực hiện interface như một lớp Java thông thường, miễn đáp ứng đầy đủ hợp đồng của interface đó.
+**Enum** được đưa vào từ Java 5 để biểu diễn tập hằng có kiểu rõ ràng và số lượng phần tử xác định, chẳng hạn trạng thái đơn hàng, mức ưu tiên hoặc loại phép toán. Trong Java hiện đại, enum vẫn hữu ích vì mỗi hằng là một đối tượng có thể mang dữ liệu và hành vi riêng.
 
-Ví dụ một hợp đồng tính toán trên hai số nguyên:
+Một enum có thể triển khai (`implements`) một hoặc nhiều **interface**. Nhờ vậy, các hằng enum có thể được truyền đến những API làm việc với một *hợp đồng hành vi chung*, không cần phụ thuộc vào một kiểu enum cụ thể.
+
+Ví dụ, hệ thống cần mọi trạng thái có một mã ổn định để hiển thị hoặc trao đổi với hệ thống bên ngoài:
 
 ```java
-interface IntOperation {
-    int apply(int left, int right);
+interface HasCode {
+    String code();
 }
-```
 
-Một enum thực hiện hợp đồng:
+enum TicketStatus implements HasCode {
+    OPEN("O"),
+    IN_PROGRESS("P"),
+    CLOSED("C");
 
-```java
-enum SelectionOperation implements IntOperation {
-    MIN,
-    MAX;
+    private final String code;
+
+    TicketStatus(String code) {
+        this.code = code;
+    }
 
     @Override
-    public int apply(int left, int right) {
-        return switch (this) {
-            case MIN -> Math.min(left, right);
-            case MAX -> Math.max(left, right);
-        };
+    public String code() {
+        return code;
     }
 }
-```
 
-Mỗi hằng `MIN`, `MAX` là một giá trị `SelectionOperation`, đồng thời dùng được ở vị trí cần `IntOperation`:
-
-```java
-IntOperation operation = SelectionOperation.MAX;
-int result = operation.apply(12, 5); // 12
-```
-
-Interface mô tả **đối tượng làm được gì**. Enum xác định **những lựa chọn cụ thể nào thuộc cùng kiểu liệt kê**. Hai vai trò bổ sung cho nhau.
-
-Khả năng enum thực hiện superinterface được quy định trong [JLS §8.9](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9). Các ví dụ trong bài dùng Java 17 trở lên và vẫn áp dụng cho Java hiện đại.
-
-## 2. Vì sao truyền interface thay vì buộc nơi gọi dùng đúng một enum?
-
-Giả sử một hàm cần thực hiện phép toán, không cần biết phép toán thuộc nhóm enum nào:
-
-```java
-static int evaluate(IntOperation operation, int left, int right) {
-    return Objects.requireNonNull(operation, "operation").apply(left, right);
-}
-```
-
-Nơi gọi có thể truyền bất kỳ đối tượng nào thực hiện đúng hợp đồng `IntOperation` của ví dụ. Hàm không cần kiểm tra tên enum hoặc viết một chuỗi nhánh phụ thuộc mọi loại phép toán có thể xuất hiện.
-
-Điều này là đa hình: cùng lời gọi `apply` nhưng hành vi được quyết định bởi đối tượng thực tế đang được truyền vào.
-
-Nếu chữ ký nhận riêng `SelectionOperation`, nó chỉ chấp nhận `MIN` và `MAX` của kiểu đó. Nếu chữ ký nhận `IntOperation`, nó có thể làm việc với một enum phép toán số học khác, một lớp thông thường hoặc một lambda/method reference phù hợp khi interface là functional interface.
-
-Không phải lúc nào cũng nên mở chữ ký thành interface. Nếu nghiệp vụ thực sự chỉ chấp nhận một tập hằng cụ thể, tham số enum có thể chính xác hơn. Hãy chọn kiểu tham số theo điều hàm cần bảo đảm, không chỉ theo mong muốn có thêm tính linh hoạt.
-
-Các đoạn rời trong bài cần import kiểu thư viện chuẩn tương ứng khi đưa vào một lớp Java.
-
-## 3. Cách thứ nhất: triển khai chung trong thân enum
-
-`SelectionOperation` phía trên có một phương thức `apply` chung cho mọi hằng. Phương thức dùng `this` để phân biệt `MIN` với `MAX`.
-
-Cách này phù hợp khi hành vi có chung cấu trúc và phần lựa chọn còn gọn, dễ đọc. Một enum cũng có thể lưu dữ liệu riêng của từng hằng rồi dùng một phương thức chung dựa trên dữ liệu đó.
-
-Không cần tạo một phần thân riêng cho mọi hằng nếu khác biệt chỉ là một giá trị cấu hình nhỏ. Ngược lại, nếu mỗi hằng có thuật toán khác hẳn nhau và nhiều nơi phải lặp lại cùng một `switch`, có thể cân nhắc đưa hành vi vào từng hằng.
-
-Điều quan trọng là interface được thỏa mãn bởi các phương thức phù hợp, không phải mọi enum thực hiện interface đều bắt buộc theo một mẫu cấu trúc duy nhất.
-
-## 4. Cách thứ hai: mỗi hằng có phần triển khai riêng
-
-Có thể đặt phương thức ghi đè trong phần thân của hằng:
-
-```java
-enum ArithmeticOperation implements IntOperation {
-    ADD {
-        @Override
-        public int apply(int left, int right) {
-            return Math.addExact(left, right);
-        }
-    },
-    MULTIPLY {
-        @Override
-        public int apply(int left, int right) {
-            return Math.multiplyExact(left, right);
-        }
-    };
-
-    @Override
-    public abstract int apply(int left, int right);
-}
-```
-
-Ví dụ này là một phiên bản rút gọn độc lập; chương trình đầy đủ phía dưới còn thêm nhãn cho các phép toán.
-
-`ADD` và `MULTIPLY` vẫn là các hằng của cùng kiểu `ArithmeticOperation`, nhưng lời gọi `apply` đi tới phần triển khai tương ứng của từng hằng.
-
-Khi enum khai báo một phương thức abstract như trên, mỗi hằng phải cung cấp một triển khai cụ thể phù hợp. Không dùng `abstract enum` để biểu đạt điều đó; quy tắc riêng của enum kiểm tra rằng các hằng có triển khai đầy đủ.
-
-Phần thân riêng của hằng được ngôn ngữ mô hình hóa bằng một lớp con ẩn danh của enum. Điều này không mở quyền cho mã bên ngoài tự kế thừa enum để thêm hằng mới. Các quy tắc được mô tả ở [JLS §8.9.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9.1).
-
-Trong ví dụ, `Math.addExact` và `multiplyExact` ném `ArithmeticException` nếu kết quả tràn `int`. Đây là lựa chọn hợp đồng của phép toán, không phải một đặc tính tự động của enum hoặc interface.
-
-## 5. Phương thức triển khai phải có mức truy cập phù hợp
-
-Phương thức abstract thông thường được khai báo trong interface là `public`. Khi thực hiện nó trong enum, cần giữ mức truy cập đó:
-
-```java
-@Override
-public int apply(int left, int right) {
-    return Math.min(left, right);
-}
-```
-
-Nếu bỏ `public` và chỉ tạo một phương thức có quyền truy cập package, enum không thỏa mãn phương thức public mà interface yêu cầu.
-
-`@Override` giúp compiler phát hiện những nhầm lẫn như sai tên, sai kiểu tham số hoặc vô tình tạo overload thay vì triển khai đúng phương thức. Enum không được miễn các quy tắc về kiểu trả về, ngoại lệ được phép hay khả năng truy cập của interface.
-
-Một triển khai có thể được cung cấp bởi phương thức chung trong enum, phần thân hằng hoặc một phương thức kế thừa phù hợp. Không cần viết lại một phương thức đã được thỏa mãn đúng chỉ vì kiểu đang là enum.
-
-## 6. Một enum có thể thực hiện nhiều interface
-
-Có thể khai báo:
-
-```text
-enum ArithmeticOperation implements IntOperation, Labeled
-```
-
-Đây là dạng tiêu đề khai báo rút gọn. `IntOperation` mô tả phép tính; `Labeled` mô tả khả năng cung cấp một nhãn.
-
-Với:
-
-```java
-interface Labeled {
-    String label();
-}
-```
-
-một hằng có thể được dùng qua hai góc nhìn:
-
-```java
-IntOperation operation = ArithmeticOperation.MULTIPLY;
-Labeled labeled = ArithmeticOperation.MULTIPLY;
-```
-
-Hai biến cùng có thể trỏ tới một đối tượng hằng nhưng cho phép gọi những phương thức khác nhau theo kiểu tĩnh của chúng. Qua `IntOperation` đã định nghĩa trong bài, không tự gọi được `label()`; qua `Labeled`, không tự gọi được `apply()`.
-
-Mọi enum trực tiếp kế thừa `java.lang.Enum<E>` theo cơ chế ngôn ngữ. Không viết một `extends` để enum kế thừa lớp dữ liệu khác. Việc thực hiện nhiều interface không chiếm vị trí lớp cha đó. Xem lớp nền [Enum](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Enum.html).
-
-## 7. Phương thức default và hợp đồng kế thừa vẫn theo quy tắc Java
-
-Interface có thể cung cấp một phương thức `default` xây từ phương thức bắt buộc:
-
-```java
-@FunctionalInterface
-interface IntOperation {
-    int apply(int left, int right);
-
-    default int applyToSameValue(int value) {
-        return apply(value, value);
-    }
-}
-```
-
-Trong phiên bản này, interface vẫn có một phương thức abstract nên có thể là functional interface. Enum thực hiện `apply` có thể dùng luôn `applyToSameValue`; lời gọi bên trong tiếp tục đi tới hành vi của hằng cụ thể.
-
-Nếu hai interface cung cấp các default xung đột và những quy tắc ưu tiên không giải quyết được, enum phải ghi đè để xác định rõ hành vi, giống một lớp thông thường. Không có cơ chế riêng tự chọn ngẫu nhiên default vì đối tượng là enum.
-
-Các quy tắc kế thừa/ghi đè của interface nằm trong [JLS §9.4.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1).
-
-## 8. Tập hằng vẫn thuộc từng enum, không thuộc interface
-
-Giả sử `ArithmeticOperation` và `SelectionOperation` đều thực hiện `IntOperation`:
-
-- `ArithmeticOperation.values()` liệt kê hằng của `ArithmeticOperation`.
-- `SelectionOperation.values()` liệt kê hằng của `SelectionOperation`.
-- `IntOperation` không tự có một `values()` tổng hợp mọi cách triển khai.
-
-Hai enum không trở thành cùng một kiểu chỉ vì cùng interface. Một biến `ArithmeticOperation` không tự nhận được `SelectionOperation.MIN`. Nhưng cả hai dùng được trong `List<IntOperation>` để xử lý thống nhất theo hành vi.
-
-Qua tham chiếu `IntOperation` của bài này, cũng không tự gọi được `name()` hoặc `ordinal()`: chúng không thuộc hợp đồng interface đã khai báo. Nếu một hàm cần biết danh tính hằng enum chứ không chỉ cần phép tính, phải biểu đạt thêm yêu cầu đó trong thiết kế API phù hợp.
-
-Đừng thêm `name()` vào mọi interface chỉ để ép mọi triển khai có hình thức giống enum. Một lớp thông thường hoặc method reference thực hiện hành vi có thể không có khái niệm tên hằng enum.
-
-Interface thông thường của ví dụ cho phép có những triển khai khác ngoài hai enum. Thêm một enum mới thực hiện interface không thêm hằng vào các enum cũ; tập lựa chọn của mỗi enum vẫn do chính khai báo đó xác định.
-
-## 9. Chương trình hoàn chỉnh
-
-Lưu vào `EnumInterfaceDemo.java`, dùng Java 17 trở lên:
-
-```java
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Objects;
-
-public class EnumInterfaceDemo {
-    @FunctionalInterface
-    interface IntOperation {
-        int apply(int left, int right);
-
-        default int applyToSameValue(int value) {
-            return apply(value, value);
-        }
-    }
-
-    interface Labeled {
-        String label();
-    }
-
-    enum ArithmeticOperation implements IntOperation, Labeled {
-        ADD("+") {
-            @Override
-            public int apply(int left, int right) {
-                return Math.addExact(left, right);
-            }
-        },
-        MULTIPLY("*") {
-            @Override
-            public int apply(int left, int right) {
-                return Math.multiplyExact(left, right);
-            }
-        };
-
-        private final String label;
-
-        ArithmeticOperation(String label) {
-            this.label = label;
-        }
-
-        @Override
-        public String label() {
-            return label;
-        }
-
-        @Override
-        public abstract int apply(int left, int right);
-    }
-
-    enum SelectionOperation implements IntOperation {
-        MIN,
-        MAX;
-
-        @Override
-        public int apply(int left, int right) {
-            return switch (this) {
-                case MIN -> Math.min(left, right);
-                case MAX -> Math.max(left, right);
-            };
-        }
-    }
-
-    static int evaluate(IntOperation operation, int left, int right) {
-        return Objects.requireNonNull(operation, "operation").apply(left, right);
+public class Demo {
+    static void printCode(HasCode item) {
+        System.out.println(item.code());
     }
 
     public static void main(String[] args) {
-        IntOperation arithmetic = ArithmeticOperation.ADD;
-        IntOperation selection = SelectionOperation.MAX;
-        IntOperation subtraction = Math::subtractExact;
-        System.out.println("add = " + evaluate(arithmetic, 12, 5));
-        System.out.println("max = " + evaluate(selection, 12, 5));
-        System.out.println("subtract = " + evaluate(subtraction, 12, 5));
-        System.out.println("same value = " + ArithmeticOperation.ADD.applyToSameValue(3));
-
-        Labeled labeled = ArithmeticOperation.MULTIPLY;
-        System.out.println("label = " + labeled.label());
-
-        List<IntOperation> operations = List.of(
-                ArithmeticOperation.ADD,
-                ArithmeticOperation.MULTIPLY,
-                SelectionOperation.MIN,
-                SelectionOperation.MAX,
-                subtraction);
-        List<Integer> results = new ArrayList<>();
-        for (IntOperation operation : operations) {
-            results.add(evaluate(operation, 12, 5));
-        }
-        System.out.println("results = " + results);
+        TicketStatus status = TicketStatus.IN_PROGRESS;
+        printCode(status); // P
     }
 }
 ```
 
-Biên dịch và chạy:
+`TicketStatus` vừa là **kiểu enum** với ba giá trị hợp lệ, vừa thỏa mãn **kiểu interface** `HasCode`. Phương thức `printCode()` chỉ quan tâm đối tượng có cung cấp `code()`.
 
-```shell
-javac --release 17 -Xlint:all -Werror -encoding UTF-8 EnumInterfaceDemo.java
-java EnumInterfaceDemo
+Cú pháp tổng quát:
+
+```java
+enum TenEnum implements GiaoDienA, GiaoDienB {
+    HANG_1, HANG_2;
+    // Các trường và phương thức nếu cần
+}
 ```
 
-Kết quả chuẩn:
+Các quy tắc ngôn ngữ quan trọng:
 
-```text
-add = 17
-max = 12
-subtract = 7
-same value = 6
-label = *
-results = [17, 60, 5, 12, 7]
+- Mọi enum đều kế thừa ngầm định `java.lang.Enum<TenEnum>`; enum không thể `extends` thêm một lớp khác nhưng có thể `implements` nhiều interface.
+- Phương thức thực thi hợp đồng interface phải có đúng chữ ký và quyền truy cập hợp lệ; thông thường là `public`. Nên dùng `@Override` để phát hiện sai sót lúc biên dịch.
+- Nếu sau danh sách hằng có thêm trường, constructor hoặc phương thức, cần kết thúc danh sách hằng bằng dấu `;`. Constructor enum không thể là `public` hay `protected`.
+- Hằng enum được tạo và quản lý bởi JVM; mã ứng dụng không được tạo hằng mới bằng `new`.
+
+## 2. Hai cách cung cấp hành vi cho interface
+
+Các hằng có thể **dùng chung một cách triển khai** hoặc **cung cấp cách triển khai khác nhau**.
+
+### 2.1. Phương thức dùng chung ở cấp enum
+
+Trong ví dụ `TicketStatus`, tất cả hằng dùng chung phương thức:
+
+```java
+@Override
+public String code() {
+    return code;
+}
 ```
 
-Các điểm cần đọc từ ví dụ:
+Sự khác biệt nằm ở dữ liệu `code` được truyền vào constructor. Cách này phù hợp khi các hằng chỉ khác *tham số* hoặc *dữ liệu bất biến*. Không cần lặp lại cùng một phương thức cho mỗi hằng.
 
-1. `evaluate` chỉ cần khả năng `apply`, nên nhận `IntOperation`.
-2. `ArithmeticOperation` dùng phần triển khai riêng từng hằng và một phần triển khai nhãn chung.
-3. `SelectionOperation` dùng một phương thức chung với `switch` gọn.
-4. Phương thức `default` gọi lại hành vi được enum cung cấp.
-5. `Math::subtractExact` thực hiện cùng functional interface mà không cần là hằng enum.
-6. Danh sách thao tác được nhóm tường minh bằng `List.of`; interface không tự cung cấp một bộ liệt kê tất cả triển khai.
+### 2.2. Phương thức riêng cho từng hằng
 
-Dữ liệu đầu vào được truyền qua tham số và kết quả được trả về; các hằng không lưu dữ liệu riêng của từng lần yêu cầu. Điều này giữ vai trò “lựa chọn hành vi dùng chung” rõ ràng.
+Khi hành vi thực sự khác nhau, Java cho phép đặt một phần thân lớp ngay sau tên hằng (*constant-specific class body*). Ví dụ, enum triển khai interface chuẩn `IntBinaryOperator` để tính toán:
 
-## 10. Khi nào thiết kế này hữu ích?
+```java
+import java.util.function.IntBinaryOperator;
 
-Enum thực hiện interface phù hợp khi có một tập lựa chọn hành vi đã biết, cần danh tính hằng rõ ràng và muốn dùng các lựa chọn đó qua một hợp đồng chung.
+enum Calculation implements IntBinaryOperator {
+    ADD {
+        @Override
+        public int applyAsInt(int left, int right) {
+            return Math.addExact(left, right);
+        }
+    },
+    MAX {
+        @Override
+        public int applyAsInt(int left, int right) {
+            return Math.max(left, right);
+        }
+    };
+}
 
-Ví dụ một bộ xử lý cần chọn một trong vài chính sách tính toán cố định có thể nhận interface của chính sách. Enum cung cấp những lựa chọn chuẩn, còn nơi gọi không phải biết chi tiết từng hằng thực hiện thế nào.
+public class CalculationDemo {
+    static int execute(IntBinaryOperator operation, int a, int b) {
+        return operation.applyAsInt(a, b);
+    }
 
-Tuy nhiên, không nên gom mọi dịch vụ khác nhau vào một enum chỉ để có cú pháp `implements`. Nếu mỗi cách triển khai cần dữ liệu cấu hình riêng cho từng đối tượng, phụ thuộc có vòng đời riêng hoặc cần tạo số lượng instance tùy ý, một lớp thông thường có thể phù hợp hơn.
+    public static void main(String[] args) {
+        System.out.println(execute(Calculation.ADD, 8, 5)); // 13
+        System.out.println(execute(Calculation.MAX, 8, 5)); // 8
+    }
+}
+```
 
-Một hằng enum là đối tượng được dùng chung. Thêm trường mutable ghi trạng thái riêng của từng yêu cầu có thể làm các nơi gọi tác động lẫn nhau. Việc thực hiện interface không tự tạo bản sao hằng hoặc bảo đảm an toàn luồng cho mọi trường dữ liệu.
+`IntBinaryOperator` là functional interface trong `java.util.function`, được bổ sung ở Java 8 và vẫn dùng phổ biến. `Math.addExact()` cũng có từ Java 8, ném `ArithmeticException` nếu phép cộng `int` bị tràn. Đây là ví dụ kết hợp nền tảng enum của Java 5 với các API Java hiện đại.
 
-Cũng cần tách hai quyết định:
+Mỗi hằng `ADD` và `MAX` cung cấp thuật toán riêng cho cùng một hợp đồng `applyAsInt`. Hàm `execute()` không cần dùng `if` hoặc `switch` để phân biệt hằng. Nếu không có triển khai chung của phương thức trừu tượng, các hằng có phần thân riêng phải cung cấp triển khai cần thiết, nếu không sẽ có lỗi biên dịch.
 
-| Quyết định | Câu hỏi cần trả lời |
-| --- | --- |
-| Dùng enum hay lớp thông thường | Tập lựa chọn và cách tạo instance có phù hợp miền hữu hạn không? |
-| API nhận enum hay interface | Nơi nhận cần chính tập hằng đó hay chỉ cần một khả năng hành vi? |
-| Triển khai chung hay riêng từng hằng | Khác biệt chủ yếu là dữ liệu hay những thuật toán khác nhau? |
-| Có cần nhiều interface không | Các khả năng có hợp đồng độc lập, có ý nghĩa cho người dùng không? |
+| Tiêu chí | Triển khai chung | Triển khai theo từng hằng |
+| --- | --- | --- |
+| Hành vi | Cùng thuật toán, khác dữ liệu | Có thuật toán khác nhau |
+| Vị trí | Trong phần thân chính của enum | Trong `{ ... }` của từng hằng |
+| Trường hợp phù hợp | Mã, nhãn, cấu hình cố định | Quy tắc tính toán, hành vi cố định |
+| Cần chú ý | Tránh tạo `switch` quá dài để mô tả quá nhiều khác biệt | Tránh lặp cùng logic chỉ khác một tham số |
 
-Không cần tránh mọi `switch`. Một `switch` nội bộ đơn giản có thể dễ đọc hơn nhiều phần thân riêng gần như giống nhau. Ngược lại, nhiều `switch` rải khắp ứng dụng chỉ để chọn cùng một hành vi có thể là dấu hiệu nên đưa hành vi vào hợp đồng và triển khai tương ứng.
+## 3. Một interface có thể thống nhất nhiều enum khác nhau
 
-## 11. Những lỗi thường gặp
+Các module nghiệp vụ có thể có các tập sự kiện riêng nhưng cùng cần ghi nhật ký audit. Interface cho phép nhận chúng qua một hợp đồng:
 
-**Quên `public` ở phương thức triển khai.** Phương thức cần đáp ứng hợp đồng public của interface; giảm quyền truy cập gây lỗi biên dịch.
+```java
+interface AuditEvent {
+    String code();
+}
 
-**Sai chữ ký rồi tưởng đã triển khai.** `apply(long, long)` không thay thế cho `apply(int, int)` chỉ vì cùng tên. Dùng `@Override` để phát hiện sớm.
+enum AccountEvent implements AuditEvent {
+    SIGN_IN("account.sign_in"),
+    SIGN_OUT("account.sign_out");
 
-**Một hằng không triển khai phương thức abstract bắt buộc.** Khi enum yêu cầu từng hằng cung cấp hành vi cụ thể, bỏ trống một hằng làm enum không hoàn chỉnh theo quy tắc ngôn ngữ.
+    private final String code;
 
-**Dùng `static` để thay phương thức instance của interface.** Một phương thức static cùng tên không cung cấp hành vi đa hình cho đối tượng theo hợp đồng instance.
+    AccountEvent(String code) {
+        this.code = code;
+    }
 
-**Truy cập mọi tiện ích enum qua biến interface.** Kiểu tĩnh `IntOperation` chỉ cho phép các thành viên thuộc hợp đồng tương ứng. Không tự có `values()`, `name()` hay phương thức riêng của enum.
+    @Override
+    public String code() {
+        return code;
+    }
+}
 
-**Nghĩ cùng interface làm mọi hằng thuộc cùng enum.** Interface cho một kiểu cha hành vi chung; nó không hợp nhất các tập hằng hay cho phép kế thừa enum để thêm hằng.
+enum OrderEvent implements AuditEvent {
+    CREATED("order.created"),
+    CANCELLED("order.cancelled");
 
-**Đặt trạng thái riêng mỗi lần gọi vào hằng dùng chung.** Truyền trạng thái qua đối số hoặc dùng đối tượng có vòng đời phù hợp khi cần; đừng mặc định mỗi nơi gọi được một bản hằng enum độc lập.
+    private final String code;
 
-## 12. Tự kiểm tra
+    OrderEvent(String code) {
+        this.code = code;
+    }
 
-**Câu 1.** Vì sao có thể gán `ArithmeticOperation.ADD` vào biến `IntOperation`?
+    @Override
+    public String code() {
+        return code;
+    }
+}
 
-Vì enum đã khai báo thực hiện interface và đáp ứng hợp đồng `apply`. Hằng của enum là đối tượng dùng được ở vị trí cần interface đó.
+public class AuditDemo {
+    static void record(AuditEvent event) {
+        System.out.println("Audit: " + event.code());
+    }
 
-**Câu 2.** Một enum có thể triển khai cả `IntOperation` và `Labeled` không?
+    public static void main(String[] args) {
+        record(AccountEvent.SIGN_IN); // Audit: account.sign_in
+        record(OrderEvent.CREATED);   // Audit: order.created
+    }
+}
+```
 
-Có, nếu đáp ứng các hợp đồng và giải quyết các xung đột phương thức nếu có. Enum vẫn có lớp cha do ngôn ngữ quản lý.
+Trong thiết kế này, `AccountEvent` và `OrderEvent` vẫn giữ các tập hằng riêng theo từng miền. Cả hai triển khai `AuditEvent` nên `record(AuditEvent)` nhận được cả hai mà không cần kiểu kiểm tra đặc biệt.
 
-**Câu 3.** Nếu chỉ cần gọi `apply`, hàm phải nhận chính xác `ArithmeticOperation` không?
+Mã bên ngoài như `"account.sign_in"` có thể cần giữ ổn định để tương thích với dữ liệu đã lưu. Nếu dùng `name()` làm mã giao tiếp, việc đổi tên hằng Java có thể phá vỡ tương thích; nếu dùng `ordinal()`, việc đổi thứ tự khai báo hằng có thể làm sai dữ liệu. Trường `code` riêng giúp kiểm soát hợp đồng bên ngoài.
 
-Không nhất thiết. Nhận `IntOperation` biểu đạt nhu cầu hành vi và cho phép những triển khai phù hợp khác. Nếu nghiệp vụ cố ý chỉ cho nhóm hằng số học, kiểu enum riêng vẫn có thể là lựa chọn đúng.
+Đây là **đa hình theo interface**: nhiều enum khác nhau cùng cung cấp hành vi mà không phải nhập mọi giá trị thành một enum khổng lồ.
 
-**Câu 4.** `IntOperation.values()` có tự liệt kê cả hai enum và method reference trong chương trình không?
+## 4. Triển khai nhiều interface và dùng `default` method
 
-Không. `values()` thuộc từng kiểu enum cụ thể, không phải cơ chế liệt kê mọi đối tượng thực hiện interface.
+Một enum có thể triển khai nhiều hợp đồng. Ví dụ một hợp đồng xác định mã, hợp đồng khác cung cấp mô tả:
 
-**Câu 5.** Vì sao các phương thức `apply` trong enum đều ghi `public`?
+```java
+interface Identified {
+    String id();
+}
 
-Chúng phải thực hiện phương thức public của interface mà không giảm mức truy cập. Enum không có ngoại lệ cho quy tắc này.
+interface Described {
+    String description();
+}
+
+enum Severity implements Identified, Described {
+    LOW("L", "Thấp"),
+    HIGH("H", "Cao");
+
+    private final String id;
+    private final String description;
+
+    Severity(String id, String description) {
+        this.id = id;
+        this.description = description;
+    }
+
+    @Override
+    public String id() {
+        return id;
+    }
+
+    @Override
+    public String description() {
+        return description;
+    }
+}
+```
+
+Kể từ Java 8, interface có thể định nghĩa `default` method, giúp dùng chung logic nhỏ mà không lặp lại trong nhiều enum:
+
+```java
+interface LabeledCode {
+    String code();
+
+    default String displayCode() {
+        return "[" + code() + "]";
+    }
+}
+
+enum ProcessState implements LabeledCode {
+    READY("READY"),
+    FAILED("FAILED");
+
+    private final String code;
+
+    ProcessState(String code) {
+        this.code = code;
+    }
+
+    @Override
+    public String code() {
+        return code;
+    }
+}
+
+// ProcessState.READY.displayCode() trả về "[READY]".
+```
+
+Nếu hai interface cùng cung cấp `default` method trùng chữ ký và xảy ra xung đột kế thừa, enum phải giải quyết xung đột, thường bằng cách tự ghi đè phương thức đó.
+
+## 5. Kiểu interface không thay thế mọi khả năng của kiểu enum
+
+Khi tham chiếu được khai báo theo kiểu interface, ta chỉ gọi trực tiếp được những phương thức có trong hợp đồng đó. Các phương thức đặc thù của enum không tự xuất hiện trong interface:
+
+```java
+AuditEvent event = AccountEvent.SIGN_IN;
+System.out.println(event.code()); // account.sign_in
+
+// event.name();              // Lỗi biên dịch: AuditEvent không khai báo name()
+// AuditEvent.values();       // Lỗi biên dịch: interface không có values()
+// AuditEvent.valueOf("..."); // Không có phương thức như enum cụ thể
+
+System.out.println(AccountEvent.SIGN_IN.name()); // SIGN_IN
+System.out.println(AccountEvent.values().length); // 2
+```
+
+`values()` và `valueOf(String)` được cung cấp cho **từng kiểu enum cụ thể**, không phải cho interface mà enum triển khai. Nếu API cần liệt kê các hằng của một enum, nó phải biết chính xác kiểu enum đó hoặc được cung cấp đối tượng `Class` tương ứng để dùng các API phản chiếu phù hợp.
+
+Hai collection được tối ưu cho enum cũng yêu cầu **kiểu enum cụ thể**:
+
+```java
+import java.util.EnumMap;
+import java.util.EnumSet;
+
+EnumSet<AccountEvent> watched = EnumSet.of(
+    AccountEvent.SIGN_IN, AccountEvent.SIGN_OUT
+);
+
+EnumMap<AccountEvent, Integer> counts =
+    new EnumMap<>(AccountEvent.class);
+counts.put(AccountEvent.SIGN_IN, 1);
+
+// EnumSet<AuditEvent> invalid; // AuditEvent chỉ là interface
+// EnumMap<AuditEvent, Integer> invalid;
+```
+
+`EnumSet<E>` và `EnumMap<K, V>` yêu cầu tham số phần tử hoặc khóa là kiểu enum. Vì vậy không thể khai báo chúng với `AuditEvent`, dù tất cả đối tượng runtime đều là enum. Nếu cần tập hợp nhiều enum khác nhau cùng triển khai một interface, hãy sử dụng collection thông thường như `List<AuditEvent>` hoặc `Set<AuditEvent>`.
+
+Với các hằng **cùng kiểu enum**, toán tử `==` là cách so sánh hợp lệ và thường được ưu tiên vì mỗi hằng là một đối tượng duy nhất:
+
+```java
+boolean same = AccountEvent.SIGN_IN == AccountEvent.SIGN_IN; // true
+```
+
+Không suy rộng đặc điểm này sang các lớp bao như `Integer`, nơi `==` trên hai tham chiếu không biểu thị phép so sánh giá trị.
+
+## 6. Chọn cách thiết kế phù hợp trong Java hiện đại
+
+| Nhu cầu | Cách thiết kế | Lý do |
+| --- | --- | --- |
+| Tập giá trị cố định cùng cung cấp mã/nhãn | Enum có trường bất biến, triển khai interface | Hợp đồng rõ ràng, ít lặp mã |
+| Mỗi giá trị có một thuật toán riêng | Enum triển khai interface, hằng ghi đè phương thức | Đa hình, tránh rải nhánh điều kiện |
+| Nhiều enum ở nhiều miền cần một API chung | Interface chung, từng enum triển khai | Giữ ranh giới từng miền |
+| Hành vi phụ thuộc dịch vụ bên ngoài hoặc dữ liệu từng request | Strategy/service được quản lý và tiêm phụ thuộc | Enum không nên giữ trạng thái thay đổi theo request |
+| Mã cần lưu trong cơ sở dữ liệu hoặc trao đổi qua API | Trường mã ổn định được khai báo tường minh | Tránh phụ thuộc vào tên hoặc thứ tự hằng |
+| Cần `EnumSet` hoặc `EnumMap` | Dùng kiểu enum cụ thể | Các collection này có ràng buộc kiểu enum |
+
+**Tránh đặt trạng thái thay đổi theo request trong trường của enum.** Hằng enum được chia sẻ trong ứng dụng; trạng thái có thể thay đổi sẽ gây lỗi logic hoặc vấn đề đồng thời nếu không quản lý cẩn thận. Các ví dụ dùng trường `private final` và phương thức không sửa trạng thái hằng. Với thao tác có phụ thuộc như truy cập cơ sở dữ liệu, gọi dịch vụ hoặc sử dụng cấu hình động, nên cân nhắc đưa hành vi vào lớp service/strategy.
+
+Enum triển khai interface phù hợp nhất khi **tập lựa chọn cố định** và **hợp đồng hành vi ổn định**. Nếu các hằng chỉ khác một nhãn, một trường dữ liệu và phương thức dùng chung thường đã đủ; không nhất thiết tạo phần thân cho từng hằng.
+
+## 7. Bài tập vận dụng
+
+**Bài 1 — Phương thức chung:** Tạo interface `CodeLabel` có `String code()` và enum `PaymentState` gồm `PENDING("P")`, `PAID("D")`, `FAILED("F")`. Viết hàm nhận `CodeLabel` rồi in mã. Xác nhận `PaymentState.PAID` cho kết quả `D`.
+
+**Bài 2 — Hành vi theo hằng:** Tạo enum `NumberOperation implements IntBinaryOperator` có `MULTIPLY` (dùng `Math.multiplyExact`) và `MIN` (dùng `Math.min`). Viết hàm nhận `IntBinaryOperator` và hai số nguyên; đầu vào `(6, 4)` lần lượt cho kết quả `24` và `4`.
+
+**Bài 3 — Nhiều enum chung interface:** Tạo `UserEvent` và `InvoiceEvent`, mỗi enum có mã ổn định và cùng triển khai `DomainEvent { String code(); }`. Viết `publish(DomainEvent event)` nhận được cả hai loại. Giải thích vì sao `EnumSet<DomainEvent>` không hợp lệ.
+
+Khi tự đánh giá lời giải, hỏi ba điều: phương thức được triển khai **ở cấp enum hay từng hằng**; API nhìn thấy **kiểu enum hay kiểu interface**; và dữ liệu cần lưu có thật sự là **trạng thái bất biến của một hằng** hay không.
+
+**Ghi nhớ:** Khả năng enum triển khai interface đã có từ Java 5 và vẫn là nền tảng thiết kế hữu ích. Nó kết hợp tập hằng an toàn kiểu với tính đa hình, và có thể dùng cùng các API hiện đại như `java.util.function`, `default` method, `EnumSet` và `EnumMap` khi phù hợp.

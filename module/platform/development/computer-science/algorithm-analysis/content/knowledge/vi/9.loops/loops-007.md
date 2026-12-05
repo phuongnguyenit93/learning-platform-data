@@ -1,92 +1,158 @@
 # Tổng điều hòa từ các bước nhảy phụ thuộc chỉ số
 
-Trong một vòng lặp lồng nhau, số lần lặp của vòng trong không phải lúc nào cũng giống nhau ở mỗi lượt của vòng ngoài. Nếu bước nhảy của vòng trong phụ thuộc vào chỉ số `i` của vòng ngoài, số lần lặp có thể tỷ lệ với `n/i`. Khi cộng chi phí của tất cả các lượt, ta thu được tổng điều hòa:
+Trong một vòng lặp lồng nhau, số lần chạy của vòng trong không nhất thiết giống nhau ở mọi lượt của vòng ngoài. Nếu bước nhảy của vòng trong phụ thuộc vào chỉ số hiện tại của vòng ngoài, mỗi lượt có thể thực hiện khoảng \(n/i\) lần. Khi cộng số lần chạy qua mọi giá trị \(i\), ta thu được tổng điều hòa:
 
 \[
-H_n=1+\frac12+\frac13+\cdots+\frac1n.
+H_n=\sum_{i=1}^{n}\frac1i.
 \]
 
-Vì `H_n = Θ(log n)`, một mẫu vòng lặp có `n` lượt bên ngoài và khoảng `n/i` lượt bên trong ở lượt thứ `i` thường có tổng thời gian `Θ(n log n)`. Đây là một cách phổ biến để phân tích thuật toán duyệt các bội số, xử lý ước số hoặc cập nhật cấu trúc theo khoảng cách tăng dần.
+Tổng này tăng theo \(\log n\), vì vậy một vòng lặp có bước nhảy phụ thuộc chỉ số có thể tạo ra tổng thời gian \(\Theta(n\log n)\), dù nhìn riêng từng lượt vòng ngoài ta có thể thấy số lần lặp giảm dần. Bài học này chỉ ra cách đếm chính xác số vòng, chuyển phép đếm thành tổng, chứng minh cận trên và cận dưới, rồi mở rộng sang các bước nhảy có dạng khác.
 
-Bài học này tập trung vào cách đếm chính xác số lần lặp, biến số lần lặp thành tổng điều hòa, chứng minh bậc tăng trưởng bằng cận tích phân và mở rộng kết quả khi bước nhảy là một hàm khác của chỉ số.
+## 1. Mục tiêu học tập
 
-## 1. Mẫu vòng lặp tạo ra tổng điều hòa
+Sau bài học, bạn có thể:
 
-Xét đoạn mã giả:
+- Nhận ra vòng lặp có bước nhảy phụ thuộc chỉ số của vòng ngoài.
+- Đếm chính xác số lần lặp của một cấp vòng lặp có bước nhảy cố định trong mỗi lượt ngoài.
+- Chuyển số lần lặp thành tổng có dạng điều hòa.
+- Chứng minh \(H_n=\Theta(\log n)\) bằng so sánh tích phân.
+- Chứng minh tổng \(\sum_{i=1}^{n}\lfloor n/i\rfloor\) có bậc \(\Theta(n\log n)\).
+- Phân biệt bước nhảy phụ thuộc chỉ số với bước nhảy nhân theo giá trị hiện tại.
+- Phân tích các biến thể có bước nhảy tỷ lệ với \(i\) hoặc \(i^p\).
+- Xác định khi nào cận \(\Theta(n\log n)\) không còn đúng vì điều kiện dừng hoặc chi phí thân vòng lặp thay đổi.
+- Trình bày phép đếm có xét dấu sàn, dấu trần và các trường hợp biên.
 
-```text
+## 2. Mẫu vòng lặp tạo ra tổng điều hòa
+
+Xét đoạn giả mã:
+
+~~~text
 for i = 1 to n:
-    for j = i to n step i:
-        process(i, j)   // O(1)
-```
+    j = i
+    while j <= n:
+        do_constant_work()
+        j = j + i
+~~~
 
-Vòng ngoài chạy `n` lần. Khi `i` được cố định, vòng trong duyệt các giá trị:
+Vòng ngoài lần lượt nhận các giá trị \(i=1,2,\ldots,n\). Khi \(i\) đã cố định, vòng trong bắt đầu tại \(j=i\) và mỗi lần tăng \(j\) thêm đúng \(i\).
+
+Các giá trị của \(j\) trong lượt ngoài thứ \(i\) là:
 
 \[
-i,\ 2i,\ 3i,\ \ldots,\ \left\lfloor\frac ni\right\rfloor i.
+i,2i,3i,\ldots,ki
 \]
 
-Vì vậy, ở lượt ngoài thứ `i`, số lần lặp của vòng trong là:
+với điều kiện \(ki\le n\). Số nguyên dương lớn nhất \(k\) thỏa điều kiện đó là:
 
 \[
-N_i=\left\lfloor\frac ni\right\rfloor.
+k=\left\lfloor\frac ni\right\rfloor.
 \]
 
-Tổng số lần thực hiện `process` là:
+Vì vậy, lượt ngoài có chỉ số \(i\) thực hiện đúng \(\lfloor n/i\rfloor\) lần thân vòng trong.
+
+Tổng số lần thực hiện thân vòng trong là:
 
 \[
-\boxed{S(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor.}
+T(n)=
+\sum_{i=1}^{n}
+\left\lfloor\frac ni\right\rfloor.
 \]
 
-Đây là tổng cần phân tích. Không thể lấy số lần lặp của vòng trong ở lượt đầu rồi nhân với `n`, vì số lần lặp giảm khi `i` tăng.
+Nếu mỗi lần thực hiện thân vòng trong có chi phí hằng số, thời gian chạy có cùng bậc với tổng này.
 
-## 2. Từ số lần lặp đến tổng điều hòa
+### 2.1. Bảng đếm với một đầu vào nhỏ
 
-Với mọi số thực `x ≥ 1`, ta có:
+Với \(n=12\), số lần lặp của vòng trong ở từng lượt ngoài như sau:
+
+| Chỉ số ngoài \(i\) | Các giá trị của \(j\) | Số lần lặp |
+|---:|---|---:|
+| 1 | 1, 2, 3, ..., 12 | 12 |
+| 2 | 2, 4, 6, 8, 10, 12 | 6 |
+| 3 | 3, 6, 9, 12 | 4 |
+| 4 | 4, 8, 12 | 3 |
+| 5 | 5, 10 | 2 |
+| 6 | 6, 12 | 2 |
+| 7 | 7 | 1 |
+| 8 | 8 | 1 |
+| 9 | 9 | 1 |
+| 10 | 10 | 1 |
+| 11 | 11 | 1 |
+| 12 | 12 | 1 |
+
+Tổng số lần lặp là:
 
 \[
-\frac{x}{2}\le\lfloor x\rfloor\le x.
+12+6+4+3+2+2+1+1+1+1+1+1=35.
 \]
 
-Trong tổng đang xét, `n/i ≥ 1` với mọi `1 ≤ i ≤ n`. Do đó:
+Bảng cho thấy số lần lặp giảm khi \(i\) tăng. Tuy nhiên, không thể chỉ lấy số lần lặp ở lượt đầu hoặc lượt cuối để đại diện cho toàn bộ vòng lặp. Cần cộng số lần lặp của tất cả lượt.
+
+### 2.2. Vì sao xuất hiện \(n/i\)?
+
+Trong lượt ngoài có chỉ số \(i\), mỗi bước của vòng trong nhảy qua \(i\) đơn vị. Khoảng từ \(i\) đến \(n\) vì vậy chứa xấp xỉ \(n/i\) bước nhảy.
+
+Số lần lặp chính xác có dấu sàn:
 
 \[
-\frac{n}{2i}
-\le\left\lfloor\frac ni\right\rfloor
-\le\frac ni.
+\left\lfloor\frac ni\right\rfloor.
 \]
 
-Cộng theo `i` từ `1` đến `n`:
+Khi tìm bậc tiệm cận, dấu sàn thường không làm thay đổi bậc tăng trưởng, nhưng phải chứng minh điều đó bằng cận trên và cận dưới.
+
+## 3. Tổng điều hòa
+
+Tổng điều hòa thứ \(n\) được định nghĩa:
 
 \[
-\frac n2\sum_{i=1}^{n}\frac1i
-\le S(n)
-\le n\sum_{i=1}^{n}\frac1i.
+H_n=\sum_{i=1}^{n}\frac1i
+=1+\frac12+\frac13+\cdots+\frac1n.
 \]
 
-Đặt:
+Các số hạng giảm dần, nhưng tổng không hội tụ đến một hằng số. Nó tăng chậm theo logarit.
+
+Với mọi \(n\ge1\), ta có các cận:
 
 \[
-H_n=\sum_{i=1}^{n}\frac1i,
+\boxed{
+\ln(n+1)\le H_n\le1+\ln n
+}
 \]
 
-ta được:
+Do đó:
 
 \[
-\boxed{\frac n2H_n\le S(n)\le nH_n.}
+\boxed{H_n=\Theta(\log n)}.
 \]
 
-Vì vậy, `S(n)=Θ(nH_n)`. Ta chỉ còn cần xác định bậc tăng trưởng của tổng điều hòa.
+Ở đây \(\log\) có thể dùng bất kỳ cơ số cố định lớn hơn 1, vì đổi cơ số chỉ nhân với một hằng số.
 
-## 3. Chứng minh Hₙ = Θ(log n) bằng tích phân
+### 3.1. Chứng minh cận dưới bằng tích phân
 
-Hàm `1/x` dương và giảm trên miền `x ≥ 1`. Có thể so sánh tổng với diện tích dưới đường cong `y=1/x`.
-
-Với cận dưới:
+Xét hàm:
 
 \[
-\int_1^{n+1}\frac{1}{x}\,dx
-\le\sum_{i=1}^{n}\frac1i=H_n.
+f(x)=\frac1x.
+\]
+
+Hàm dương và giảm trên khoảng \([1,+\infty)\). Với mỗi số nguyên \(i\ge1\), trên đoạn \([i,i+1]\), ta có:
+
+\[
+\frac1x\le\frac1i.
+\]
+
+Tích phân hai vế trên đoạn đó:
+
+\[
+\int_i^{i+1}\frac1x\,dx
+\le\frac1i.
+\]
+
+Cộng các bất đẳng thức từ \(i=1\) đến \(n\):
+
+\[
+\int_1^{n+1}\frac1x\,dx
+\le
+\sum_{i=1}^{n}\frac1i.
 \]
 
 Suy ra:
@@ -95,380 +161,692 @@ Suy ra:
 \ln(n+1)\le H_n.
 \]
 
-Với cận trên:
+Vì \(\ln(n+1)=\Theta(\log n)\), đây là cận dưới \(\Omega(\log n)\).
+
+### 3.2. Chứng minh cận trên bằng tích phân
+
+Với \(i\ge2\), trên đoạn \([i-1,i]\), do hàm \(1/x\) giảm nên:
 
 \[
-H_n\le 1+\int_1^n\frac1x\,dx
+\frac1i\le\frac1x.
+\]
+
+Tích phân trên đoạn đó:
+
+\[
+\frac1i\le
+\int_{i-1}^{i}\frac1x\,dx.
+\]
+
+Cộng từ \(i=2\) đến \(n\):
+
+\[
+\sum_{i=2}^{n}\frac1i
+\le
+\int_1^n\frac1x\,dx.
+\]
+
+Cộng thêm số hạng đầu tiên:
+
+\[
+H_n
+\le
+1+\int_1^n\frac1x\,dx
 =1+\ln n.
+\]
+
+Do đó \(H_n=O(\log n)\).
+
+Kết hợp cận trên và cận dưới:
+
+\[
+\ln(n+1)\le H_n\le1+\ln n
+\]
+
+nên \(H_n=\Theta(\log n)\).
+
+## 4. Chứng minh tổng số lần lặp là \(\Theta(n\log n)\)
+
+Ta đã có:
+
+\[
+T(n)=\sum_{i=1}^{n}
+\left\lfloor\frac ni\right\rfloor.
+\]
+
+Để tìm bậc tiệm cận, ta chứng minh hai phía.
+
+### 4.1. Cận trên
+
+Với mọi số thực \(x\):
+
+\[
+\lfloor x\rfloor\le x.
+\]
+
+Áp dụng cho từng số hạng:
+
+\[
+\begin{aligned}
+T(n)
+&=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor\\
+&\le\sum_{i=1}^{n}\frac ni\\
+&=n\sum_{i=1}^{n}\frac1i\\
+&=nH_n.
+\end{aligned}
+\]
+
+Vì \(H_n=O(\log n)\), suy ra:
+
+\[
+T(n)=O(n\log n).
+\]
+
+### 4.2. Cận dưới
+
+Với mọi \(x\ge1\), ta có:
+
+\[
+\lfloor x\rfloor\ge\frac x2.
+\]
+
+Thật vậy, nếu \(1\le x<2\), vế trái bằng 1 và lớn hơn hoặc bằng \(x/2\). Nếu \(x\ge2\), ta có \(\lfloor x\rfloor\ge x-1\ge x/2\).
+
+Với \(1\le i\le n\), ta có \(n/i\ge1\), nên:
+
+\[
+\left\lfloor\frac ni\right\rfloor
+\ge\frac{n}{2i}.
+\]
+
+Cộng từ \(i=1\) đến \(n\):
+
+\[
+\begin{aligned}
+T(n)
+&\ge\sum_{i=1}^{n}\frac{n}{2i}\\
+&=\frac n2H_n.
+\end{aligned}
+\]
+
+Vì \(H_n=\Omega(\log n)\), suy ra:
+
+\[
+T(n)=\Omega(n\log n).
+\]
+
+### 4.3. Kết luận
+
+Ta có cả hai cận:
+
+\[
+T(n)=O(n\log n)
+\]
+
+và:
+
+\[
+T(n)=\Omega(n\log n).
+\]
+
+Do đó:
+
+\[
+\boxed{T(n)=\Theta(n\log n)}.
+\]
+
+Kết quả này giả định thân vòng trong có chi phí \(\Theta(1)\), vòng ngoài chạy từ 1 đến \(n\), và bước nhảy của vòng trong bằng chỉ số \(i\) của lượt ngoài hiện tại.
+
+## 5. Một biến thể bắt đầu từ 0
+
+Xét đoạn mã:
+
+~~~text
+for i = 1 to n:
+    j = 0
+    while j < n:
+        do_constant_work()
+        j = j + i
+~~~
+
+Trong lượt ngoài có chỉ số \(i\), các giá trị của \(j\) là:
+
+\[
+0,i,2i,\ldots,ki
+\]
+
+với \(ki<n\). Số lần lặp là:
+
+\[
+\left\lceil\frac ni\right\rceil.
+\]
+
+Tổng số lần lặp:
+
+\[
+T_0(n)=\sum_{i=1}^{n}\left\lceil\frac ni\right\rceil.
+\]
+
+Với \(x>0\):
+
+\[
+x\le\lceil x\rceil\le x+1.
+\]
+
+Do đó:
+
+\[
+nH_n
+\le T_0(n)
+\le nH_n+n.
+\]
+
+Vì \(nH_n=\Theta(n\log n)\), còn \(n=O(n\log n)\), nên:
+
+\[
+T_0(n)=\Theta(n\log n).
+\]
+
+Việc bắt đầu từ 0 và dùng điều kiện nhỏ hơn \(n\) làm thay đổi số lần lặp chính xác, nhưng không làm thay đổi bậc tiệm cận.
+
+## 6. Bước nhảy tỷ lệ với chỉ số ngoài
+
+Bước nhảy không nhất thiết phải bằng đúng \(i\). Nếu bước nhảy là một bội hằng số của \(i\), tổng điều hòa vẫn xuất hiện.
+
+Xét:
+
+~~~text
+for i = 1 to n:
+    j = i
+    while j <= n:
+        do_constant_work()
+        j = j + 3 * i
+~~~
+
+Trong lượt ngoài thứ \(i\), các giá trị của \(j\) là:
+
+\[
+i,4i,7i,10i,\ldots
+\]
+
+Số nguyên không âm lớn nhất \(k\) thỏa:
+
+\[
+i+3ki\le n.
+\]
+
+Vì vậy, số lần lặp chính xác là:
+
+\[
+\left\lfloor\frac{n-i}{3i}\right\rfloor+1.
+\]
+
+Biểu thức này có bậc \(\Theta(n/i)\): khi \(i\) là một phần cố định của \(n\), cả hai đều là hằng số dương; khi \(i\) nhỏ hơn, số lần lặp tỷ lệ với \(n/i\). Cộng qua các lượt ngoài cho tổng có dạng:
+
+\[
+\sum_{i=1}^{n}\Theta\left(\frac ni\right)
+=\Theta(nH_n)
+=\Theta(n\log n).
+\]
+
+Tổng quát, nếu bước nhảy \(d(i)\) thỏa:
+
+\[
+d(i)=\Theta(i)
+\]
+
+và vòng trong đi qua một khoảng có độ dài \(\Theta(n)\), số lần lặp ở lượt \(i\) có bậc \(\Theta(n/i)\). Tổng thời gian là \(\Theta(n\log n)\) khi thân vòng lặp có chi phí hằng số và các điều kiện dừng tương ứng được thỏa mãn.
+
+### 6.1. Bước nhảy là \(i+c\)
+
+Với một hằng số \(c\ge0\), bước nhảy \(d(i)=i+c\) vẫn có bậc \(\Theta(i)\) khi \(i\) đủ lớn. Số lần lặp ở lượt \(i\), khi bắt đầu tại \(j=i\), là:
+
+\[
+\left\lfloor\frac{n-i}{i+c}\right\rfloor+1.
+\]
+
+Một số lượt đầu có chỉ số nhỏ cố định, mỗi lượt đóng góp \(O(n)\), nên tổng của chúng là \(O(n)\). Với các lượt còn lại, số lần lặp có bậc \(\Theta(n/i)\). Vì:
+
+\[
+\sum_{i=i_0}^{n}\frac ni=\Theta(n\log n)
+\]
+
+với mọi ngưỡng cố định \(i_0\ge1\), tổng số lần lặp vẫn là \(\Theta(n\log n)\).
+
+### 6.2. Bước nhảy có hệ số phụ thuộc \(n\)
+
+Nếu bước nhảy là \(d(i,n)=n+i\), thì bước nhảy đã có cỡ ít nhất \(n\). Vòng trong có thể chỉ chạy một lần hoặc không chạy, tùy điểm bắt đầu và điều kiện dừng.
+
+Khi đó không thể thay bước nhảy bằng \(i\) để áp dụng tổng điều hòa. Cần viết lại số lần lặp từ điều kiện dừng thực tế.
+
+## 7. Khái quát với bước nhảy \(i^p\)
+
+Một cách mở rộng hữu ích là cho bước nhảy tăng theo lũy thừa của chỉ số ngoài.
+
+Giả sử trong lượt ngoài \(i\), vòng trong bắt đầu tại số nguyên dương \(d_i\), mỗi lần tăng thêm \(d_i\), và:
+
+\[
+d_i=\Theta(i^p)
+\]
+
+với \(p\ge0\) cố định. Khi \(d_i\le n\), số lần lặp chính xác là:
+
+\[
+\left\lfloor\frac{n}{d_i}\right\rfloor.
+\]
+
+Nếu \(d_i>n\), lượt đó không thực hiện vòng trong. Tổng số lần lặp là:
+
+\[
+S_p(n)=\sum_{\substack{1\le i\le n\\d_i\le n}}
+\left\lfloor\frac{n}{d_i}\right\rfloor,
+\]
+
+với \(d_i=\Theta(i^p)\). Các hằng số ẩn trong ký hiệu \(\Theta\) được giữ cố định khi \(n\) tăng.
+
+Các trường hợp chính:
+
+| Dạng bước nhảy | Tổng số lần lặp điển hình | Bậc tiệm cận |
+|---|---|---|
+| \(d_i=\Theta(1)\) | \(\sum \Theta(n)\) | \(\Theta(n^2)\) |
+| \(d_i=\Theta(i^p)\), \(0\le p<1\) | \(\sum \Theta(n/i^p)\) | \(\Theta(n^{2-p})\) |
+| \(d_i=\Theta(i)\) | \(nH_n\) | \(\Theta(n\log n)\) |
+| \(d_i=\Theta(i^p)\), \(p>1\) | Các lượt có \(i\lesssim n^{1/p}\) | \(\Theta(n)\) |
+
+### 7.1. Trường hợp \(0\le p<1\)
+
+Vì \(d_i=\Theta(i^p)\), tồn tại các hằng số dương \(a,b\) và một ngưỡng cố định \(i_0\) sao cho \(a i^p\le d_i\le b i^p\) với mọi \(i\ge i_0\). Khi \(0\le p<1\), với \(i_0\le i\le n\):
+
+\[
+\frac{n}{d_i}\ge\frac{n}{b i^p}
+\ge\frac{n^{1-p}}{b}.
+\]
+
+Vế phải tăng vô hạn theo \(n\), nên với \(n\) đủ lớn, mọi lượt \(i_0\le i\le n\) đều có \(d_i\le n\), và dấu sàn chỉ làm thay đổi biểu thức một hệ số hằng. Do đó:
+
+\[
+\left\lfloor\frac{n}{d_i}\right\rfloor
+=\Theta\left(\frac{n}{i^p}\right)
+\]
+
+trên miền chỉ số này.
+
+Ta cần đánh giá:
+
+\[
+n\sum_{i=1}^{n}\frac1{i^p}.
+\]
+
+Với \(0\le p<1\), tổng lũy thừa nghịch đảo có bậc:
+
+\[
+\sum_{i=1}^{n}\frac1{i^p}
+=\Theta(n^{1-p}).
+\]
+
+Các chỉ số nhỏ hơn \(i_0\) chỉ đóng góp \(O(n)\), thấp hơn bậc \(n^{2-p}\). Do đó:
+
+\[
+S_p(n)=\Theta(n^{2-p}).
+\]
+
+Khi \(p=0\), bước nhảy là hằng số và kết quả trở thành \(\Theta(n^2)\). Khi \(p\) tiến đến 1 từ dưới, bậc tiến đến dạng \(n\log n\).
+
+### 7.2. Trường hợp \(p=1\)
+
+Với \(p=1\), tồn tại các hằng số \(a,b>0\) sao cho \(ai\le d_i\le bi\) khi \(i\) đủ lớn. Có thể tăng \(b\) để bảo đảm \(b\ge1\). Ta xét hai phía.
+
+Cận trên: với mọi lượt có \(d_i\le n\):
+
+\[
+\left\lfloor\frac{n}{d_i}\right\rfloor
+\le\frac{n}{a i}.
+\]
+
+Các chỉ số nhỏ bị bỏ khỏi điều kiện \(ai\le d_i\) chỉ có số lượng hữu hạn và mỗi chỉ số đóng góp \(O(n)\). Vì vậy:
+
+\[
+S_1(n)\le O(n)+\frac na H_n
+=O(n\log n).
+\]
+
+Cận dưới: với \(i\le n/(2b)\) và \(i\) đủ lớn, ta có \(d_i\le bi\le n/2\). Do đó \(n/d_i\ge2\), nên:
+
+\[
+\left\lfloor\frac{n}{d_i}\right\rfloor
+\ge\frac{n}{2d_i}
+\ge\frac{n}{2bi}.
+\]
+
+Cộng trên các chỉ số từ một ngưỡng cố định đến \(\lfloor n/(2b)\rfloor\):
+
+\[
+S_1(n)
+\ge
+\frac{n}{2b}
+\sum_{i=i_0}^{\lfloor n/(2b)\rfloor}\frac1i
+=\Omega(n\log n).
 \]
 
 Kết hợp hai phía:
 
 \[
-\ln(n+1)\le H_n\le1+\ln n.
+S_1(n)=\Theta(n\log n).
 \]
 
-Do đó:
+Đây là trường hợp tổng điều hòa.
+
+### 7.3. Trường hợp \(p>1\)
+
+Cận trên, dùng \(d_i\ge a i^p\) với các chỉ số đủ lớn, đồng thời tính riêng hữu hạn chỉ số nhỏ:
 
 \[
-\boxed{H_n=\Theta(\log n).}
+S_p(n)
+\le
+O(n)+\frac na\sum_{i=1}^{n}\frac1{i^p}
+\le
+O(n)+\frac na\sum_{i=1}^{\infty}\frac1{i^p}.
 \]
 
-Thay vào cận của `S(n)`:
+Vì \(p>1\), chuỗi lũy thừa nghịch đảo hội tụ, nên tổng vô hạn là một hằng số. Do đó:
 
 \[
-\boxed{S(n)=\Theta(n\log n).}
+S_p(n)=O(n).
 \]
 
-Như vậy, đoạn vòng lặp ở mục đầu có thời gian `Θ(n log n)` nếu thao tác `process` tốn `Θ(1)` ở mỗi lần gọi.
-
-## 4. Cận chính xác hơn và vai trò của phần làm tròn
-
-Tổng thực tế có chứa phép lấy phần nguyên:
+Cận dưới đến từ lượt \(i=1\), vốn có \(d_1=\Theta(1)\) và \(\Theta(n)\) lần lặp. Vì vậy:
 
 \[
-S(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor.
+S_p(n)=\Omega(n).
 \]
 
-Vì `x-1 ≤ floor(x) ≤ x`, ta cũng có:
+Kết hợp:
 
 \[
-nH_n-n\le S(n)\le nH_n.
+S_p(n)=\Theta(n).
 \]
 
-Hai cận này cho thấy sai khác do phép lấy phần nguyên không làm thay đổi bậc `n log n`. Khi cần chứng minh `Θ`, không nhất thiết phải tìm công thức đóng chính xác của tổng.
+Điều này cho thấy khi bước nhảy tăng nhanh hơn tuyến tính theo chỉ số ngoài, tổng công việc của vòng trong có thể giảm xuống bậc tuyến tính.
 
-Với `H_n=ln n+γ+O(1/n)`, trong đó `γ` là hằng số Euler–Mascheroni, có thể viết:
+## 8. Phân biệt bước nhảy cộng và bước nhảy nhân
+
+Hai vòng lặp sau có quy luật khác nhau:
+
+~~~text
+j = i
+while j <= n:
+    do_constant_work()
+    j = j + i
+~~~
+
+và:
+
+~~~text
+j = i
+while j <= n:
+    do_constant_work()
+    j = 2 * j
+~~~
+
+Trong đoạn thứ nhất, bước nhảy cộng là \(i\), nên các giá trị của \(j\) tạo thành cấp số cộng:
 
 \[
-S(n)=n\ln n+O(n).
+i,2i,3i,\ldots
 \]
 
-Ở mức phân tích thuật toán cơ bản, kết luận `Θ(n log n)` thường đã đủ. Phần hạng `O(n)` mô tả độ chính xác cao hơn nhưng không thay đổi bậc tiệm cận.
+Số lần lặp là \(\Theta(n/i)\).
 
-## 5. Nhìn bằng cách nhóm các lượt lặp
-
-Một cách trực quan khác là chia chỉ số `i` thành các khoảng có kích thước tăng gấp đôi:
+Trong đoạn thứ hai, giá trị của \(j\) nhân đôi sau mỗi vòng:
 
 \[
-[1,1],\ [2,3],\ [4,7],\ [8,15],\ldots
+i,2i,4i,8i,\ldots
 \]
 
-Trong nhóm `2^k ≤ i < 2^{k+1}`, mỗi lượt có không quá `n/2^k` lần lặp, và có tối đa `2^k` giá trị `i`. Vì vậy, tổng số lần lặp của cả nhóm không vượt quá:
+Số lần lặp là:
 
 \[
-2^k\cdot\frac{n}{2^k}=n.
+\Theta\left(\log\frac ni\right)
 \]
 
-Có `Θ(log n)` nhóm, nên tổng không vượt quá `O(n log n)`.
+khi \(i\le n\).
 
-Để có cận dưới, chỉ xét các nhóm đầy đủ thỏa `2^{k+1} ≤ n/2`. Khi đó mọi chỉ số `i` trong nhóm `2^k ≤ i < 2^{k+1}` đều không vượt `n/2`, và ta có:
+Nếu đặt đoạn thứ hai bên trong vòng ngoài \(i=1,\ldots,n\), tổng số lần lặp là:
 
 \[
-\left\lfloor\frac ni\right\rfloor
-\ge\frac{n}{2i}
->\frac{n}{2^{k+2}}.
+\sum_{i=1}^{n}\Theta\left(\log\frac ni+1\right).
 \]
 
-Nhóm có đúng `2^k` chỉ số, nên đóng góp ít nhất một hằng số nhân với `n`. Có `Θ(log n)` nhóm đầy đủ thỏa điều kiện trên, do đó tổng ít nhất `Ω(n log n)`. Hai phía xác nhận `Θ(n log n)`.
+Tổng này có bậc \(\Theta(n)\), vì:
 
-Lập luận nhóm theo lũy thừa của hai hữu ích khi số lần lặp có dạng gần `n/i` nhưng biểu thức đếm không tiện viết thành tổng điều hòa trực tiếp.
+\[
+\sum_{i=1}^{n}\log\frac ni
+=
+n\log n-\log(n!)
+=\Theta(n)
+\]
 
-## 6. Ví dụ: liệt kê các bội số của từng số
+theo công thức Stirling hoặc so sánh tích phân.
 
-Đoạn mã sau đánh dấu mọi bội số của mỗi `i` trong một mảng:
+Vì vậy, không được nhìn thấy biến \(i\) trong câu lệnh cập nhật rồi kết luận có tổng điều hòa. Cần xác định biến được cộng thêm một lượng hay được nhân với một hệ số.
 
-```text
+## 9. Diễn giải bằng các cặp chia hết
+
+Tổng:
+
+\[
+T(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor
+\]
+
+cũng có một cách diễn giải tổ hợp.
+
+Với mỗi \(i\), có \(\lfloor n/i\rfloor\) bội dương của \(i\) không vượt quá \(n\):
+
+\[
+i,2i,3i,\ldots.
+\]
+
+Do đó \(T(n)\) đếm số cặp số nguyên dương \((i,k)\) thỏa:
+
+\[
+1\le i\le n,\qquad 1\le k,\qquad ik\le n.
+\]
+
+Tương đương, nó đếm số cặp \((i,j)\) sao cho:
+
+\[
+1\le i\le j\le n,\qquad i\mid j.
+\]
+
+Cách nhìn này hữu ích trong các chương trình liệt kê bội số, phân tích ước số hoặc duyệt các cặp có quan hệ chia hết.
+
+Ví dụ, nếu với mỗi số \(i\), chương trình duyệt qua tất cả bội của \(i\) không vượt quá \(n\), tổng số lượt duyệt là \(\Theta(n\log n)\). Đây là cùng một phép đếm với vòng lặp có bước nhảy \(j\mathrel{+}=i\).
+
+## 10. Khi thân vòng lặp không có chi phí hằng số
+
+Các kết quả trên giả định mỗi lần chạy thân vòng trong có chi phí \(\Theta(1)\). Nếu chi phí phụ thuộc \(i\), \(j\) hoặc trạng thái dữ liệu, phải đưa chi phí đó vào tổng.
+
+Giả sử chi phí thân vòng trong ở lượt ngoài \(i\) là \(w(i)\), không phụ thuộc \(j\). Khi đó:
+
+\[
+T(n)=
+\sum_{i=1}^{n}
+w(i)\left\lfloor\frac ni\right\rfloor.
+\]
+
+Ví dụ, nếu \(w(i)=i\), ta có:
+
+\[
+T(n)=
+\sum_{i=1}^{n}
+i\left\lfloor\frac ni\right\rfloor.
+\]
+
+Vì:
+
+\[
+i\left\lfloor\frac ni\right\rfloor
+\le n,
+\]
+
+nên \(T(n)\le n^2\). Đồng thời, với mỗi \(i\le n/2\), số hạng có cỡ ít nhất một hằng số nhân \(n\), nên tổng có cận dưới \(\Omega(n^2)\). Do đó \(T(n)=\Theta(n^2)\).
+
+Nếu chi phí thân phụ thuộc cả \(i\) và \(j\), cần viết:
+
+\[
+T(n)=
+\sum_{i=1}^{n}
+\sum_{\substack{j=i,\,2i,\ldots\\j\le n}}
+w(i,j).
+\]
+
+Sau đó mới chọn cách chặn tổng phù hợp.
+
+## 11. Quy trình phân tích một vòng lặp có bước nhảy phụ thuộc chỉ số
+
+Có thể dùng quy trình sau để tránh đoán bậc tăng trưởng từ hình thức mã nguồn:
+
+1. **Xác định biến vòng ngoài.** Ghi miền giá trị của chỉ số \(i\) và số lượt ngoài.
+2. **Cố định một lượt ngoài.** Xem \(i\) là hằng số trong khi phân tích vòng trong.
+3. **Viết dãy giá trị của biến vòng trong.** Xác định giá trị đầu, bước nhảy và điều kiện dừng.
+4. **Giải bất đẳng thức dừng.** Tìm số nguyên lớn nhất hoặc nhỏ nhất thỏa điều kiện.
+5. **Đếm chính xác số lần lặp.** Dùng dấu sàn hoặc dấu trần đúng với điều kiện vòng lặp.
+6. **Lập tổng theo chỉ số ngoài.** Cộng số lần lặp của mọi lượt.
+7. **Tách chi phí thân vòng lặp.** Nếu thân không có chi phí hằng số, nhân hoặc cộng chi phí tương ứng.
+8. **Tìm cận trên.** Có thể dùng \(\lfloor x\rfloor\le x\), tổng điều hòa hoặc so sánh tích phân.
+9. **Tìm cận dưới.** Chọn một miền chỉ số đủ lớn hoặc dùng \(\lfloor x\rfloor\ge x/2\) khi \(x\ge1\).
+10. **Kết luận bậc tiệm cận.** Chỉ viết \(\Theta\) khi hai cận cùng bậc.
+11. **Kiểm tra điều kiện biên.** Bước nhảy phải dương để vòng lặp tiến triển; xét riêng \(n=0\) hoặc \(n=1\) nếu cần.
+
+## 12. Những lỗi thường gặp
+
+- **Nhân số lượt ngoài với số lượt trong lớn nhất.** Cách này thường cho cận \(O(n^2)\), nhưng quá lỏng vì số lượt trong giảm theo \(i\).
+- **Dùng \(n/i\) như số lần lặp chính xác.** Số lần lặp chính xác thường là dấu sàn hoặc dấu trần.
+- **Quên cộng qua mọi giá trị \(i\).** Chi phí của một lượt ngoài không phải chi phí toàn thuật toán.
+- **Coi tổng điều hòa là hằng số.** \(H_n\) tăng không bị chặn và có bậc \(\Theta(\log n)\).
+- **Kết luận \(\Theta(n\log n)\) chỉ từ cận trên.** Cần chứng minh thêm cận dưới.
+- **Nhầm bước nhảy cộng với bước nhảy nhân.** Cập nhật \(j=j+i\) tạo cấp số cộng; cập nhật \(j=2j\) tạo cấp số nhân.
+- **Cho phép bước nhảy bằng 0.** Vòng lặp có thể không bao giờ tiến tới điều kiện dừng.
+- **Bỏ qua dấu của điều kiện dừng.** Điều kiện \(j<n\) và \(j\le n\) có thể tạo số lần lặp khác nhau một đơn vị.
+- **Giữ kết luận khi thân vòng lặp có chi phí khác nhau.** Phải tính cả chi phí của từng lần thực hiện.
+- **Áp dụng công thức tổng điều hòa khi bước nhảy không tỷ lệ với \(i\).** Nếu bước nhảy là \(i^p\), cần đánh giá tổng lũy thừa nghịch đảo tương ứng.
+- **Không xác định biến nào được giữ cố định.** Trong lượt ngoài, bước nhảy \(i\) là cố định; nếu vòng trong thay đổi chính \(i\), mô hình phân tích phải khác.
+
+## 13. Bài tập tự kiểm tra
+
+### Bài 1: Đếm số lần lặp
+
+Xét đoạn mã:
+
+~~~text
 for i = 1 to n:
     j = i
     while j <= n:
-        mark(j)
+        work()
         j = j + i
-```
+~~~
 
-Với mỗi `i`, các vị trí được đánh dấu là `i, 2i, 3i, ...`. Số lần đánh dấu là `floor(n/i)`. Tổng số lần gọi `mark` là:
+Viết tổng số lần thực hiện thân vòng trong.
 
-\[
-\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor
-=\Theta(n\log n).
-\]
-
-Nếu `mark` là thao tác `O(1)`, tổng thời gian là `Θ(n log n)`. Nếu thao tác đánh dấu có chi phí phụ thuộc dữ liệu, phải nhân số lần xuất hiện với chi phí tương ứng thay vì mặc định hằng số.
-
-Một ứng dụng liên quan là duyệt các cặp số nguyên dương `(i,k)` thỏa `ik ≤ n`. Với mỗi `i`, có `floor(n/i)` lựa chọn cho `k`; vì vậy số cặp chính là `S(n)`. Cách nhìn này giúp hiểu tổng đang đếm số điểm nguyên nằm dưới hyperbol `ik=n`.
-
-## 7. Ví dụ: cập nhật theo khoảng cách i
-
-Giả sử một thuật toán cập nhật các ô cách nhau `i` vị trí trong một mảng:
-
-```text
-for i = 1 to n:
-    for pos = i; pos <= n; pos = pos + i:
-        update(pos)
-```
-
-Ở lượt `i`, thuật toán chạm vào mọi bội số của `i` không vượt quá `n`. Tổng số cập nhật vẫn là:
+**Lời giải.** Với mỗi \(i\), biến \(j\) nhận các giá trị \(i,2i,\ldots,ki\) với \(ki\le n\). Do đó có \(\lfloor n/i\rfloor\) lần lặp. Tổng là:
 
 \[
-S(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor.
+T(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor.
 \]
 
-Nếu mỗi cập nhật có chi phí hằng số, thời gian `Θ(n log n)`. Nếu thao tác cập nhật là cập nhật cây hoặc cấu trúc dữ liệu có chi phí `O(log n)`, cận trên tổng thời gian trở thành:
+### Bài 2: Tìm bậc tiệm cận
+
+Dùng tổng điều hòa để chứng minh tổng ở Bài 1 có bậc \(\Theta(n\log n)\).
+
+**Lời giải.** Cận trên:
 
 \[
-O(n\log^2 n).
+T(n)\le nH_n=O(n\log n).
 \]
 
-Phải tách hai yếu tố: số lần lặp và chi phí mỗi lần lặp. Tổng điều hòa xác định yếu tố thứ nhất; cấu trúc dữ liệu xác định yếu tố thứ hai.
-
-## 8. Tổng quát hóa: bước nhảy phụ thuộc i^α
-
-Xét mẫu:
-
-```text
-for i = 1 to n:
-    step = max(1, ceil(i^alpha))
-    for j = 1 to n step step:
-        process(i, j)   // O(1)
-```
-
-Với `α ≥ 0` cố định, số lần lặp bên trong ở lượt `i` có bậc:
+Vì \(n/i\ge1\), ta có \(\lfloor n/i\rfloor\ge n/(2i)\). Do đó:
 
 \[
-N_i=\Theta\left(\frac{n}{i^\alpha}+1\right).
+T(n)\ge\frac n2H_n=\Omega(n\log n).
 \]
 
-Do đó:
+Suy ra \(T(n)=\Theta(n\log n)\).
+
+### Bài 3: Thay đổi điểm bắt đầu
+
+Vòng trong bắt đầu từ \(j=0\), chạy khi \(j<n\), và tăng \(j\) thêm \(i\). Số lần lặp ở lượt ngoài \(i\) là bao nhiêu?
+
+**Lời giải.** Các giá trị là \(0,i,2i,\ldots,ki<n\). Số lần lặp là:
 
 \[
-T(n)=\Theta\left(
- n\sum_{i=1}^{n}\frac1{i^\alpha}+n
-\right).
+\left\lceil\frac ni\right\rceil.
 \]
 
-Ta xét ba trường hợp:
-
-### Trường hợp 0 < α < 1
-
-Tổng lũy thừa nghịch đảo có bậc:
+Tổng vẫn có bậc \(\Theta(n\log n)\), vì:
 
 \[
-\sum_{i=1}^{n}\frac1{i^\alpha}
-=\Theta(n^{1-\alpha}).
+nH_n\le
+\sum_{i=1}^{n}\left\lceil\frac ni\right\rceil
+\le nH_n+n.
 \]
 
-Suy ra:
+### Bài 4: Bước nhảy gấp đôi
+
+Trong mỗi lượt ngoài \(i\), vòng trong bắt đầu tại \(j=i\), sau đó nhân \(j\) với 2 cho đến khi \(j>n\). Số lần lặp của vòng trong có bậc nào?
+
+**Lời giải.** Các giá trị là \(i,2i,4i,\ldots\). Sau \(k\) lần, giá trị là \(2^ki\). Điều kiện tiếp tục là \(2^ki\le n\), nên số lần lặp là \(\Theta(\log(n/i)+1)\). Đây là bài toán cấp số nhân, khác với bước nhảy cộng \(i\).
+
+### Bài 5: Bước nhảy bình phương
+
+Giả sử ở lượt ngoài \(i\), bước nhảy của vòng trong là \(i^2\), và số lần lặp có dạng \(\lfloor n/i^2\rfloor\). Chứng minh tổng có bậc \(\Theta(n)\).
+
+**Lời giải.** Cận trên:
 
 \[
-\boxed{T(n)=\Theta(n^{2-\alpha}).}
+\sum_{i=1}^{n}\left\lfloor\frac n{i^2}\right\rfloor
+\le n\sum_{i=1}^{\infty}\frac1{i^2}
+=O(n),
 \]
 
-### Trường hợp α = 1
+vì chuỗi nghịch đảo bình phương hội tụ. Cận dưới đến từ số hạng \(i=1\), bằng \(n\), nên tổng là \(\Omega(n)\). Kết hợp hai phía, tổng là \(\Theta(n)\).
 
-Tổng trở thành tổng điều hòa:
+### Bài 6: Chi phí thân vòng lặp phụ thuộc chỉ số
+
+Với vòng lặp ở Bài 1, giả sử mỗi lần chạy thân có chi phí \(i\). Viết tổng chi phí và tìm một cận tiệm cận.
+
+**Lời giải.**
 
 \[
-\sum_{i=1}^{n}\frac1i=\Theta(\log n).
+T(n)=\sum_{i=1}^{n}i\left\lfloor\frac ni\right\rfloor.
 \]
 
-Vì vậy:
+Mỗi số hạng không vượt quá \(n\), nên \(T(n)\le n^2\). Với \(1\le i\le n/2\), ta có \(n/i\ge2\) và:
 
 \[
-\boxed{T(n)=\Theta(n\log n).}
+i\left\lfloor\frac ni\right\rfloor
+\ge i\frac{n}{2i}
+=\frac n2.
 \]
 
-### Trường hợp α > 1
-
-Chuỗi `Σ 1/i^α` hội tụ và bị chặn bởi một hằng số. Do đó:
-
-\[
-\boxed{T(n)=\Theta(n).}
-\]
-
-Thành phần `+n` vẫn tồn tại vì vòng ngoài có `n` lượt và mỗi lượt có ít nhất một lần thực hiện vòng trong.
-
-### Trường hợp α = 0
-
-Bước nhảy bằng `1`, nên mỗi lượt ngoài có `n` lần lặp. Tổng thời gian là:
+Có \(\Theta(n)\) chỉ số như vậy, nên \(T(n)=\Omega(n^2)\). Kết luận:
 
 \[
 T(n)=\Theta(n^2).
 \]
 
-| Bước nhảy | Tổng số lần lặp | Độ phức tạp |
-| --- | --- | --- |
-| `1` (`α=0`) | `Θ(n²)` | `Θ(n²)` |
-| `i^α`, `0<α<1` | `Θ(n^(2-α))` | `Θ(n^(2-α))` |
-| `i` (`α=1`) | `Θ(n log n)` | `Θ(n log n)` |
-| `i^α`, `α>1` | `Θ(n)` | `Θ(n)` |
+### Bài 7: Nhận diện lỗi phân tích
 
-Kết quả cho thấy bước nhảy càng tăng nhanh theo `i`, số lần lặp tổng thể càng giảm. Trường hợp `α=1` là điểm chuyển tạo ra tổng điều hòa.
+Một người phân tích cho rằng vòng ngoài chạy \(n\) lần, mỗi lần vòng trong chạy không quá \(n\) lần, nên thuật toán có thời gian \(\Theta(n^2)\). Vì sao kết luận này chưa đúng?
 
-## 9. Phân biệt bước nhảy cộng với bước nhảy nhân
+**Lời giải.** Lập luận đó chỉ cho cận trên \(O(n^2)\). Nó không chứng minh cận dưới \(\Omega(n^2)\), và còn bỏ qua việc số lần lặp của vòng trong phụ thuộc vào \(i\). Với bước nhảy \(j\mathrel{+}=i\), tổng chính xác là \(\sum_i\lfloor n/i\rfloor\), có bậc \(\Theta(n\log n)\).
 
-Hai câu lệnh cập nhật chỉ số có thể tạo ra hai loại tổng rất khác nhau.
+## 14. Kết luận
 
-### Bước nhảy cộng
-
-```text
-j = i
-while j <= n:
-    process(j)
-    j = j + i
-```
-
-Số lần lặp là `Θ(n/i)`, nên cộng theo `i` tạo tổng điều hòa:
+Khi bước nhảy của vòng trong phụ thuộc vào chỉ số vòng ngoài, số lần lặp của mỗi lượt có thể giảm theo tỷ lệ nghịch với chỉ số đó. Với bước nhảy bằng \(i\), số lần lặp là \(\lfloor n/i\rfloor\), nên tổng số lần thực hiện thân vòng trong là:
 
 \[
-\sum_{i=1}^{n}\Theta(n/i)=\Theta(n\log n).
+\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor
+=\Theta(nH_n)
+=\Theta(n\log n).
 \]
 
-### Bước nhảy nhân
-
-```text
-j = 1
-while j <= n:
-    process(j)
-    j = 2 * j
-```
-
-Các giá trị `j` là `1, 2, 4, 8, ...`; số lần lặp là `Θ(log n)`. Đây là một vòng lặp đơn có chi phí logarit, không tạo ra tổng điều hòa theo `i`.
-
-Nếu vòng lặp nhân có cơ số `q>1` cố định, số lần lặp là `Θ(log_q n)=Θ(log n)`. Không nên nhầm `j += i` với `j *= 2`: một bên tạo số lần lặp tỷ lệ nghịch với bước nhảy, bên kia tạo dãy hình học.
-
-## 10. Khi bước nhảy không bắt đầu từ i
-
-Giả sử vòng trong bắt đầu tại `j₀(i)` và tăng mỗi lần `s(i)>0`:
-
-```text
-for i = 1 to n:
-    for j = j0(i); j <= n; j = j + s(i):
-        process(i, j)
-```
-
-Nếu `j₀(i) ≤ n`, số lần lặp là:
-
-\[
-N_i=\left\lfloor\frac{n-j_0(i)}{s(i)}\right\rfloor+1.
-\]
-
-Khi `j₀(i)` bị chặn bởi `O(s(i))` và `s(i)≤n` trong miền đang xét, số lần lặp thường có bậc `Θ(n/s(i))`. Tuy nhiên, nếu điểm bắt đầu tiến sát `n`, hoặc vòng trong chỉ chạy trên một đoạn ngắn, không thể tự động thay bằng `n/s(i)`.
-
-Ví dụ, nếu `j₀(i)=n-i+1` và bước nhảy là `i`, vòng trong có thể chỉ chạy một lần, dù `n/i` lớn. Vì vậy, phải đếm từ cả giá trị bắt đầu, điều kiện dừng và bước cập nhật.
-
-## 11. Khi chi phí mỗi lần lặp không cố định
-
-Tổng điều hòa ở trên giả sử mỗi lần gọi `process` tốn `Θ(1)`. Nếu chi phí tại cặp `(i,j)` là `c(i,j)`, tổng thời gian phải viết:
-
-\[
-T(n)=\sum_{i=1}^{n}
-\sum_{k=1}^{\lfloor n/i\rfloor}c(i,ki).
-\]
-
-Nếu mỗi thao tác có cận trên `O(g(i))`, ta có:
-
-\[
-T(n)=O\left(
-\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor g(i)
-\right).
-\]
-
-Ví dụ, nếu chi phí mỗi lần ở lượt `i` là `Θ(i)`, thì:
-
-\[
-T(n)=\Theta\left(
-\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor i
-\right).
-\]
-
-Vì `floor(n/i)·i` có bậc `n` với mỗi `i`, tổng có bậc `Θ(n²)`. Kết quả khác hẳn `Θ(n log n)` của trường hợp chi phí hằng số.
-
-Do đó, không được dừng ở việc đếm vòng lặp nếu phần thân có thao tác phụ thuộc kích thước dữ liệu, gọi hàm đắt, truy cập cấu trúc dữ liệu hoặc xử lý số nguyên lớn.
-
-## 12. Một cách chứng minh khác bằng tổng từng lượt
-
-Khi phân tích vòng lặp lồng nhau, hãy lập bảng số lần lặp theo chỉ số ngoài:
-
-| Chỉ số ngoài `i` | Bước nhảy | Số lần lặp bên trong |
-| ---: | ---: | ---: |
-| `1` | `1` | `n` |
-| `2` | `2` | `floor(n/2)` |
-| `3` | `3` | `floor(n/3)` |
-| `4` | `4` | `floor(n/4)` |
-| `...` | `...` | `...` |
-| `n` | `n` | `1` |
-
-Từ bảng, tổng số lần lặp là:
-
-\[
-n+\left\lfloor\frac n2\right\rfloor
-+\left\lfloor\frac n3\right\rfloor
-+\cdots+1.
-\]
-
-Ta có thể ước lượng bằng:
-
-\[
-n\left(1+\frac12+\cdots+\frac1n\right)
-=nH_n.
-\]
-
-Phép thay này là cận trên; để kết luận `Θ`, cần thêm cận dưới, chẳng hạn `floor(x) ≥ x/2` với `x≥1`. Đây là thói quen quan trọng khi dùng tổng tiệm cận: luôn kiểm tra cả hai phía.
-
-## 13. Quy trình phân tích vòng lặp có bước nhảy phụ thuộc chỉ số
-
-Khi gặp vòng lặp lồng nhau có bước nhảy phụ thuộc biến ngoài, hãy làm theo các bước:
-
-1. Cố định chỉ số vòng ngoài `i`.
-2. Viết dãy giá trị của biến vòng trong: giá trị đầu, bước nhảy và điều kiện dừng.
-3. Tính số lần lặp chính xác, thường có dạng `floor((n-start)/step)+1`.
-4. Xác định chi phí thân vòng lặp; nếu không hằng số, giữ nó trong tổng.
-5. Cộng số lần lặp theo mọi giá trị của `i`.
-6. Nhận diện tổng quen thuộc như `H_n`, tổng lũy thừa hoặc tổng hình học.
-7. Dùng cận tích phân, so sánh chuỗi hoặc nhóm theo khoảng để xác định bậc.
-8. Kiểm tra cận trên và cận dưới trước khi kết luận `Θ`.
-9. Tách chi phí khởi tạo, kiểm tra điều kiện và cập nhật nếu chúng không cùng bậc với thân vòng lặp.
-
-```mermaid
-flowchart TD
-    A[Cố định chỉ số vòng ngoài i] --> B[Viết start, step và điều kiện dừng]
-    B --> C[Đếm số lượt bên trong N_i]
-    C --> D[Xác định chi phí mỗi lượt]
-    D --> E[Cộng theo i: tổng T(n)]
-    E --> F{Nhận diện tổng quen thuộc?}
-    F -->|Tổng điều hòa| G[Dùng H_n = Theta(log n)]
-    F -->|Tổng lũy thừa| H[Dùng cận tổng lũy thừa]
-    F -->|Tổng khác| I[So sánh tích phân hoặc nhóm mức]
-    G --> J[Kiểm tra cận trên và dưới]
-    H --> J
-    I --> J
-    J --> K[Kết luận độ phức tạp]
-```
-
-## 14. Những lỗi thường gặp
-
-- **Nhân `n` với số lượt ở vòng trong đầu tiên:** số lượt giảm theo `i`; cần cộng từng lượt.
-- **Bỏ qua bước nhảy:** vòng trong tăng `j` thêm `i` nên số lượt là khoảng `n/i`, không phải `n`.
-- **Quên phép lấy phần nguyên:** số lượt chính xác có `floor` hoặc `ceil`; có thể bỏ khi tìm bậc nhưng phải chứng minh sai khác không đổi bậc.
-- **Nhầm tổng điều hòa với tổng hình học:** `1+1/2+...+1/n` tăng như `log n`, còn `1+1/2+1/4+...` bị chặn bởi hằng số.
-- **Nhầm bước nhảy cộng và nhân:** `j += i` và `j *= 2` tạo số lượt rất khác nhau.
-- **Chỉ chứng minh cận trên:** `S(n)≤nH_n` chưa đủ cho `Θ`; cần thêm cận dưới.
-- **Bỏ qua điểm bắt đầu:** nếu vòng trong bắt đầu gần `n`, số lượt có thể nhỏ hơn nhiều so với `n/step`.
-- **Giả định thân vòng lặp luôn O(1):** thao tác có thể phụ thuộc chỉ số, kích thước chuỗi hoặc cấu trúc dữ liệu.
-- **Không tính chi phí cập nhật và kiểm tra:** thường cùng bậc với số lần lặp, nhưng cần nêu giả định khi thân vòng lặp rất nhỏ.
-
-## 15. Danh sách kiểm tra
-
-Trước khi kết luận độ phức tạp của mẫu vòng lặp này, hãy tự hỏi:
-
-- Bước nhảy có phụ thuộc vào chỉ số vòng ngoài không?
-- Với một `i` cố định, biến vòng trong nhận những giá trị nào?
-- Số lượt chính xác có phải `floor(n/i)` hoặc một biến thể gần tương đương không?
-- Chi phí thân vòng lặp là `O(1)` hay phụ thuộc `i`, `j` hoặc kích thước dữ liệu?
-- Tổng theo `i` có trở thành `nH_n` hoặc một tổng lũy thừa nghịch đảo không?
-- Đã chứng minh `H_n=Θ(log n)` bằng cận trên và dưới chưa?
-- Có phân biệt bước nhảy cộng với bước nhảy nhân không?
-- Phần làm tròn và điểm bắt đầu có ảnh hưởng đến bậc không?
-- Kết luận `Θ` có đủ cả cận trên và cận dưới không?
-
-Một bước nhảy phụ thuộc chỉ số có thể làm số lượt của vòng trong giảm theo tỷ lệ nghịch với chỉ số đó. Khi bước nhảy ở lượt `i` là `i`, số lượt xấp xỉ `n/i`; cộng qua `n` lượt tạo tổng điều hòa `nH_n`, có bậc `Θ(n log n)`. Chìa khóa là đếm từng lượt trước, lập tổng sau, rồi chứng minh bậc tăng trưởng bằng các cận phù hợp.
+Muốn phân tích đúng, hãy cố định chỉ số ngoài, giải điều kiện dừng để đếm số lần lặp chính xác, rồi cộng qua tất cả lượt. Tổng điều hòa xuất hiện khi số lần lặp có dạng \(n/i\); các bước nhảy khác có thể tạo ra tổng lũy thừa nghịch đảo hoặc tổng hình học. Luôn kiểm tra điểm bắt đầu, điều kiện dừng, tính dương của bước nhảy và chi phí thân vòng lặp trước khi kết luận bậc thời gian.

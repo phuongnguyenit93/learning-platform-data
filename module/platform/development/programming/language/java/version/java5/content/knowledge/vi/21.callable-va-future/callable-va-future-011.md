@@ -1,362 +1,484 @@
-# invokeAny và lựa chọn một kết quả thành công
+# `invokeAny` và lựa chọn một kết quả thành công
 
-## 1. Khi nhiều tác vụ là những cách thay thế nhau
+## 1. Bối cảnh và mục tiêu
 
-Giả sử có hai bản sao dữ liệu. Ứng dụng có thể đọc từ một trong hai, miễn kết quả đáp ứng yêu cầu. Chờ mọi nguồn hoàn tất sẽ làm độ trễ phụ thuộc cả nguồn chậm; điều ta cần là **một kết quả chấp nhận được**.
+Java 5 đưa `Callable`, `Future` và `ExecutorService` vào thư viện chuẩn để tổ chức công việc bất đồng bộ có kết quả. Bên cạnh việc gửi từng tác vụ bằng `submit()`, `ExecutorService` còn có `invokeAny()`: gửi một nhóm tác vụ và nhận kết quả của **một tác vụ hoàn tất thành công**.
 
-`ExecutorService.invokeAny` thực hiện một nhóm `Callable<T>` và trả kết quả của một tác vụ hoàn thành thành công. Những tác vụ chưa hoàn tất bị hủy khi phương thức trả về, dù trả bình thường hay ném ngoại lệ.
+API này phù hợp khi có nhiều cách độc lập để tạo ra cùng một loại kết quả, chẳng hạn hỏi nhiều replica của dịch vụ và dùng phản hồi hợp lệ đầu tiên, thử nhiều nguồn dữ liệu dự phòng, chạy nhiều chiến lược tìm kiếm hoặc gửi yêu cầu tới nhiều nhà cung cấp có cùng hợp đồng.
 
-Khác với việc ghép nhiều phần của báo cáo:
+`invokeAny()` không đơn giản là “chạy tác vụ đầu tiên trong danh sách”. Nó thực thi các `Callable` được cung cấp, chờ một tác vụ hoàn tất thành công, trả về kết quả của tác vụ đó và yêu cầu hủy những tác vụ chưa hoàn tất. Nếu mọi tác vụ đều thất bại, lời gọi ném `ExecutionException`.
 
-- Các phần báo cáo bổ sung cho nhau: thường cần tất cả.
-- Các bản sao hoặc thuật toán thay thế nhau: có thể chỉ cần một.
+Sau bài học, bạn có thể:
 
-Chọn `invokeAny` khi một kết quả đã đủ theo hợp đồng nghiệp vụ, không phải chỉ vì tên gọi nghe có vẻ nhanh. Những API trong bài có từ Java 5 và vẫn áp dụng trên Java hiện đại; ví dụ chạy với Java 17+.
+- Dùng hai overload `invokeAny()` có và không có timeout.
+- Hiểu “một kết quả thành công” và cách các tác vụ thất bại được xử lý.
+- Phân biệt `invokeAny()` với `invokeAll()`, `submit()` và `ExecutorCompletionService`.
+- Xử lý `InterruptedException`, `ExecutionException`, `TimeoutException` và tác vụ bị hủy.
+- Thiết kế tác vụ có thể hủy, tránh side effect không kiểm soát và tránh deadlock khi gọi từ worker của cùng executor.
 
-## 2. “Thành công” theo API nghĩa là gì?
+## 2. Chữ ký và cách hoạt động
 
-Một `Callable` thành công khi nó **trả về bình thường, không ném ngoại lệ**. API không biết dữ liệu bên trong đúng nghiệp vụ hay không.
+`ExecutorService` cung cấp hai dạng:
 
-| Kết quả của Callable | API coi là thành công? |
-| --- | --- |
-| Trả một đối tượng hợp lệ | Có |
-| Trả `null` | Có |
-| Trả chuỗi rỗng hoặc dữ liệu cũ | Có, nếu không ném ngoại lệ |
-| Ném ngoại lệ vì nguồn lỗi | Không |
-| Ném ngoại lệ vì dữ liệu không đạt yêu cầu | Không |
-
-Nếu null, dữ liệu hết hạn hoặc sai phiên bản không được chấp nhận, phải kiểm tra **bên trong tác vụ trước khi trả về**. Nếu chờ `invokeAny` trả xong mới kiểm tra, các ứng viên khác đã có thể bị hủy.
-
-Các chữ ký:
-
-```java
+~~~java
 <T> T invokeAny(Collection<? extends Callable<T>> tasks)
         throws InterruptedException, ExecutionException;
 
-<T> T invokeAny(Collection<? extends Callable<T>> tasks,
-                long timeout, TimeUnit unit)
+<T> T invokeAny(
+        Collection<? extends Callable<T>> tasks,
+        long timeout,
+        TimeUnit unit)
         throws InterruptedException, ExecutionException, TimeoutException;
-```
+~~~
 
-Đây là chữ ký API để đọc hợp đồng, không phải phương thức ứng dụng phải tự triển khai. [Tài liệu invokeAny](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html#invokeAny(java.util.Collection))
-
-Kết quả trả về là `T`, không phải `Future<T>`. Luồng gọi đang chờ trong chính phương thức cho tới lúc có kết quả hoặc một điều kiện kết thúc khác.
-
-## 3. Không phải ứng viên đầu tiên trong danh sách, cũng không phải kết quả tốt nhất
-
-`invokeAny` không là cơ chế ưu tiên nguồn theo thứ tự đầu vào. Một ứng viên trong danh sách trước có thể thất bại, còn ứng viên sau trả kết quả.
-
-Cũng không coi nó là phép chọn tối ưu:
-
-- Không bảo đảm giá thấp nhất nếu các tác vụ trả báo giá.
-- Không bảo đảm dữ liệu mới nhất nếu các tác vụ đọc nhiều bản sao.
-- Không bảo đảm một nguồn cụ thể thắng nếu nhiều ứng viên đều thành công.
-- Không cam kết mọi tác vụ đều đã bắt đầu trước khi có kết quả.
-
-Mức đồng thời phụ thuộc bộ thực thi và cách lập lịch. Bộ thực thi một luồng không làm các nguồn chạy cùng lúc; một ứng viên chặn có thể giữ vị trí cần cho ứng viên khác.
-
-Cách diễn đạt chính xác là “trả một kết quả thành công được cơ chế điều phối chọn”, thường được dùng để phản hồi sớm khi một ứng viên đã đạt yêu cầu. Không viết logic nghiệp vụ phụ thuộc vào một bên thắng cố định khi nhiều bên đều có thể thắng.
-
-## 4. Thí nghiệm: một bên lỗi, một bên thắng, một bên bị hủy
-
-Chương trình có ba ứng viên:
-
-- Nguồn A báo lỗi.
-- Nguồn chậm giữ ở một chốt và chỉ thoát khi bị ngắt.
-- Nguồn B chờ hai ứng viên kia đi tới mốc đã định, rồi trả kết quả đã được kiểm tra.
-
-Tệp **InvokeAnyWinnerDemo.java**:
-
-```java
-import java.io.IOException;
-import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-
-public class InvokeAnyWinnerDemo {
-    record Snapshot(String source, String payload) {}
-
-    private static Snapshot validate(Snapshot value) throws IOException {
-        if (value == null || value.payload() == null || value.payload().isBlank()) {
-            throw new IOException("Unusable snapshot");
-        }
-        return value;
-    }
-
-    public static void main(String[] args) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(3);
-        CountDownLatch otherCandidatesReachedPoint = new CountDownLatch(2);
-        CountDownLatch holdSlow = new CountDownLatch(1);
-        CountDownLatch slowExited = new CountDownLatch(1);
-        AtomicBoolean slowObservedInterrupt = new AtomicBoolean();
-
-        List<Callable<Snapshot>> candidates = List.of(
-                () -> {
-                    otherCandidatesReachedPoint.countDown();
-                    throw new IOException("Source A unavailable");
-                },
-                () -> {
-                    otherCandidatesReachedPoint.countDown();
-                    try {
-                        holdSlow.await();
-                        return validate(new Snapshot("slow", "late-payload"));
-                    } catch (InterruptedException ex) {
-                        slowObservedInterrupt.set(true);
-                        throw ex;
-                    } finally {
-                        slowExited.countDown();
-                    }
-                },
-                () -> {
-                    otherCandidatesReachedPoint.await();
-                    return validate(new Snapshot("B", "payload-v1"));
-                }
-        );
-
-        try {
-            Snapshot result = pool.invokeAny(candidates);
-            System.out.println("winner=" + result.source());
-            System.out.println("payload=" + result.payload());
-
-            if (!slowExited.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Slow task did not exit");
-            }
-            System.out.println("slowObservedInterrupt="
-                    + slowObservedInterrupt.get());
-            System.out.println("executorShutdown=" + pool.isShutdown());
-        } finally {
-            holdSlow.countDown();
-            pool.shutdownNow();
-            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Executor did not terminate");
-            }
-        }
-    }
-}
-```
-
-Chạy:
-
-```shell
-javac --release 17 InvokeAnyWinnerDemo.java
-java InvokeAnyWinnerDemo
-```
-
-Stdout khi hoàn tất bình thường:
-
-```text
-winner=B
-payload=payload-v1
-slowObservedInterrupt=true
-executorShutdown=false
-```
-
-B được chọn vì A không thể trả kết quả và ứng viên chậm chưa thể trả kết quả khi B thành công. Các chốt tạo điều kiện xác định cho thí nghiệm, không khẳng định mọi lần gọi `invokeAny` đều cho các ứng viên bắt đầu cùng lúc.
-
-Chương trình chờ `slowExited` để xác nhận tác vụ chậm đi qua điểm dọn dẹp. Nó không giả định việc `invokeAny` đã trả về đồng nghĩa mọi mã của các ứng viên khác đều dừng thực tế.
-
-`executorShutdown=false` cũng cho thấy hủy phần việc còn lại của nhóm không đóng bộ thực thi. Bên sở hữu vẫn quản lý vòng đời tài nguyên đó.
-
-Hàm `validate` kiểm tra mức tối thiểu phục vụ ví dụ. Ứng dụng thực tế có thể cần kiểm tra phiên bản, thời gian cập nhật, chữ ký hoặc điều kiện nhất quán trước khi chấp nhận nguồn.
-
-## 5. Khi không có kết quả: phân biệt ba đường thoát
-
-| Tình huống | Cách lời gọi kết thúc |
+| Thành phần | Vai trò |
 | --- | --- |
-| Có một tác vụ thành công | Trả kết quả của một tác vụ thành công |
-| Không tác vụ nào có thể hoàn thành thành công | Ném `ExecutionException` |
-| Bản có timeout chưa có kết quả thành công trước hết hạn | Ném `TimeoutException` |
-| Luồng đang gọi bị ngắt trong lúc chờ | Ném `InterruptedException` |
+| `Collection<? extends Callable<T>> tasks` | Nhóm tác vụ có thể tạo ra kết quả kiểu `T`. |
+| `T` | Kiểu kết quả của một tác vụ thành công. |
+| Overload không timeout | Chờ đến khi có một tác vụ thành công hoặc mọi tác vụ đều thất bại. |
+| Overload có timeout | Chỉ chờ tối đa thời gian chỉ định; nếu chưa có tác vụ thành công, ném `TimeoutException`. |
+| Giá trị trả về | Kết quả của một tác vụ hoàn tất thành công. |
 
-Một ứng viên lỗi chưa đủ để kết luận cả lời gọi thất bại. Cơ chế điều phối còn có thể chờ các ứng viên khác.
+Có thể hình dung quy trình:
 
-Nhưng nếu tất cả đều kết thúc bằng lỗi, `ExecutionException` cho biết không có kết quả thành công. Không có cam kết rằng cause của ngoại lệ này chứa toàn bộ lỗi, theo thứ tự đầu vào hoặc theo nguồn ưu tiên. Nếu cần chẩn đoán mọi ứng viên, hãy có cơ chế ghi nhận từng lỗi hoặc dùng cách điều phối thu thập kết quả phù hợp.
+~~~text
+Caller
+  |
+  | invokeAny(tasks)
+  v
+ExecutorService gửi các Callable
+  |
+  +------ Task A -------- thất bại
+  |
+  +------ Task B -------- chạy tiếp
+  |
+  +------ Task C -------- thành công: trả kết quả C
+  |                         |
+  |                         +--> yêu cầu hủy tác vụ chưa hoàn tất
+  |
+  +------ Task D -------- bị yêu cầu hủy nếu chưa hoàn tất
+  |
+  v
+Caller nhận kết quả của C
+~~~
 
-Timeout là thời hạn của cả lời gọi nhóm, gồm thời gian chờ luồng rảnh; không phải ngân sách mới cấp cho từng ứng viên lúc bắt đầu. Bản không timeout có thể chờ vô hạn nếu vẫn còn ứng viên chưa kết thúc mà không ứng viên nào thành công. [Tài liệu invokeAny có timeout](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html#invokeAny(java.util.Collection,long,java.util.concurrent.TimeUnit))
+Đây là sơ đồ khái niệm. Thứ tự chạy thực tế phụ thuộc executor, số worker và thời gian của từng tác vụ. Các tác vụ có thể bắt đầu gần như đồng thời; thứ tự trong collection không xác định tác vụ nào thắng.
 
-## 6. Thí nghiệm các trường hợp biên
+### Một kết quả thành công, không nhất thiết là tác vụ gửi đầu tiên
 
-Ví dụ sau tạo riêng ba tình huống: mọi ứng viên lỗi, ứng viên không thể hoàn tất trước khi mở chốt, và một Callable trả null bình thường. Nó cũng xác minh nhóm rỗng bị từ chối.
+Giả sử collection chứa A, B và C theo thứ tự đó:
 
-Tệp **InvokeAnyOutcomesDemo.java**:
+- A bắt đầu trước nhưng mất nhiều thời gian.
+- B hoàn tất nhanh nhưng ném exception.
+- C hoàn tất sau B và trả về kết quả hợp lệ.
 
-```java
-import java.io.IOException;
-import java.util.List;
+`invokeAny()` có thể trả kết quả của C. Thất bại của B không làm lời gọi kết thúc ngay nếu vẫn còn tác vụ khác có thể thành công.
+
+Nếu nhiều tác vụ hoàn tất thành công gần nhau, API chỉ cam kết trả về kết quả của **một tác vụ thành công**; không nên dựa vào quy tắc tie-break hoặc thứ tự cụ thể giữa các tác vụ đồng thời.
+
+## 3. Ví dụ hoàn chỉnh: chọn phản hồi thành công đầu tiên
+
+Ví dụ sau dùng cú pháp Java 5 với anonymous class và `Callable<String>`. Ba replica được hỏi song song: replica đầu tiên chậm, replica thứ hai thất bại nhanh, replica thứ ba trả kết quả hợp lệ.
+
+~~~java
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ExecutionException;
 
-public class InvokeAnyOutcomesDemo {
-    public static void main(String[] args) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        CountDownLatch hold = new CountDownLatch(1);
-        AtomicInteger attempts = new AtomicInteger();
+public class InvokeAnyDemo {
+    public static void main(String[] args) {
+        ExecutorService executor = Executors.newFixedThreadPool(3);
+        Collection<Callable<String>> candidates =
+                new ArrayList<Callable<String>>();
+
+        candidates.add(new Callable<String>() {
+            public String call() throws Exception {
+                return queryReplica("replica-A", 700, false);
+            }
+        });
+        candidates.add(new Callable<String>() {
+            public String call() throws Exception {
+                return queryReplica("replica-B", 100, true);
+            }
+        });
+        candidates.add(new Callable<String>() {
+            public String call() throws Exception {
+                return queryReplica("replica-C", 250, false);
+            }
+        });
 
         try {
-            List<Callable<String>> failing = List.of(
-                    () -> {
-                        attempts.incrementAndGet();
-                        throw new IOException("A failed");
-                    },
-                    () -> {
-                        attempts.incrementAndGet();
-                        throw new IOException("B failed");
-                    }
-            );
-
-            try {
-                pool.invokeAny(failing);
-            } catch (ExecutionException ex) {
-                System.out.println("allFailed=ExecutionException");
-                System.out.println("reportedCauseType="
-                        + ex.getCause().getClass().getSimpleName());
-            }
-            System.out.println("failedAttempts=" + attempts.get());
-
-            List<Callable<String>> blocked = List.of(() -> {
-                hold.await();
-                return "late";
-            });
-
-            try {
-                pool.invokeAny(blocked, 100, TimeUnit.MILLISECONDS);
-            } catch (TimeoutException ex) {
-                System.out.println("noSuccessBeforeDeadline=TimeoutException");
-            }
-
-            List<Callable<String>> returnsNull = List.of(() -> null);
-            System.out.println("nullIsNormalResult="
-                    + (pool.invokeAny(returnsNull) == null));
-
-            try {
-                pool.invokeAny(List.<Callable<String>>of());
-            } catch (IllegalArgumentException ex) {
-                System.out.println("emptyGroup=IllegalArgumentException");
-            }
+            String response = executor.invokeAny(
+                    candidates, 2, TimeUnit.SECONDS);
+            System.out.println("Kết quả được chọn: " + response);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            System.err.println("Luồng gọi bị interrupt");
+        } catch (ExecutionException e) {
+            System.err.println("Không có replica nào thành công: "
+                    + e.getCause());
+        } catch (TimeoutException e) {
+            System.err.println("Hết thời gian chờ kết quả");
         } finally {
-            hold.countDown();
-            pool.shutdownNow();
-            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Executor did not terminate");
-            }
+            executor.shutdownNow();
         }
     }
+
+    private static String queryReplica(
+            String replica, long delayMillis, boolean fail)
+            throws Exception {
+        try {
+            Thread.sleep(delayMillis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
+        }
+        if (fail) {
+            throw new Exception(replica + " không phản hồi hợp lệ");
+        }
+        return "Dữ liệu từ " + replica;
+    }
 }
-```
+~~~
 
-Chạy:
+Trong tình huống thời gian minh họa:
 
-```shell
-javac --release 17 InvokeAnyOutcomesDemo.java
-java InvokeAnyOutcomesDemo
-```
+1. `replica-B` thất bại sau khoảng 100 ms. `invokeAny()` ghi nhận thất bại và tiếp tục chờ.
+2. `replica-C` thành công sau khoảng 250 ms. Kết quả của C được trả về.
+3. `replica-A` chưa hoàn tất nên bị yêu cầu hủy.
 
-Stdout:
+Thời gian trong ví dụ chỉ để minh họa. Trong ứng dụng thực, độ trễ mạng và lịch chạy thread không cố định; không viết kiểm thử phụ thuộc vào đúng thứ tự mili giây này.
 
-```text
-allFailed=ExecutionException
-reportedCauseType=IOException
-failedAttempts=2
-noSuccessBeforeDeadline=TimeoutException
-nullIsNormalResult=true
-emptyGroup=IllegalArgumentException
-```
+### Ví dụ ngắn bằng lambda trong Java hiện đại
 
-Hai lỗi trong nhóm đầu đều là IOException nên kiểu cause được in chắc chắn như nhau; chương trình không đoán thông điệp A hay B sẽ được chọn.
+Với Java 8 trở lên, có thể viết gọn:
 
-Nhóm bị giữ bởi chốt không thể trả thành công trước khi lời gọi hết hạn. Không đo rồi tuyên bố nó luôn mất đúng 100 ms; chi phí lập lịch và xử lý có thể làm thời gian quan sát chênh lệch.
+~~~java
+Collection<Callable<String>> candidates = Arrays.asList(
+        () -> queryPrimary(),
+        () -> queryReplica(),
+        () -> queryBackup()
+);
 
-Nhóm trả null chỉ có một ứng viên, nên nó minh họa rõ null là kết quả bình thường của API. Nếu null không hợp lệ theo nghiệp vụ, phải biến nó thành đường thất bại ngay trong Callable.
+String result = executor.invokeAny(candidates, 1, TimeUnit.SECONDS);
+~~~
 
-## 7. Hủy các ứng viên khác không hoàn tác tác dụng phụ
+Lambda chỉ rút gọn cách tạo `Callable`; ngữ nghĩa lựa chọn kết quả, thất bại và hủy tác vụ vẫn như nhau.
 
-Khi một bên thắng, các tác vụ chưa xong bị hủy; trong bộ thực thi chuẩn, điều đó có thể gửi tín hiệu ngắt tới luồng thực hiện. Nhưng:
+## 4. Thất bại được xử lý như thế nào?
 
-- Tác vụ có thể đang chạy mã không kiểm tra ngắt.
-- API chặn có thể cần timeout hoặc cơ chế đóng tài nguyên riêng.
-- Yêu cầu mạng đã gửi có thể tiếp tục được xử lý ở máy chủ khác.
-- Dữ liệu đã ghi không tự bị hoàn tác.
+`invokeAny()` tìm một tác vụ hoàn tất **mà không ném exception**. Một tác vụ thất bại không nhất thiết làm cả lời gọi thất bại:
 
-Vì vậy, đọc từ các bản sao là ví dụ dễ phù hợp hơn so với “gửi cùng một thanh toán tới ba cổng rồi chọn một bên”. Gọi hủy ở phía Java không chứng minh hai thanh toán còn lại chưa xảy ra.
-
-Ngay cả với tác vụ đọc, gửi đồng thời nhiều yêu cầu vẫn có chi phí kết nối, CPU và hạn mức dịch vụ. Phải giới hạn số ứng viên, lượng công việc đồng thời và mức lặp yêu cầu theo tài nguyên thực tế.
-
-Nếu một ứng viên bắt lỗi ngắt rồi trả dữ liệu giả để thoát bình thường, nó có thể vô tình được coi là thành công. Mã tác vụ nên giữ đúng ý nghĩa: trả dữ liệu đã được chấp nhận, hoặc báo không thể cung cấp dữ liệu.
-
-## 8. Chọn cấu trúc kết quả đủ ngữ cảnh
-
-Nếu chỉ trả một chuỗi, bên gọi có thể không biết dữ liệu đến từ nguồn nào. Một kiểu kết quả như record `Snapshot(source, payload)` giúp giữ danh tính nguồn cùng dữ liệu.
-
-Có thể cần thêm:
-
-- Phiên bản dữ liệu hoặc thời điểm cập nhật.
-- Mã truy vết thao tác.
-- Những giới hạn của kết quả đã được kiểm tra.
-- Trạng thái dùng nguồn dự phòng nếu nghiệp vụ cần phân biệt.
-
-Không dùng tên luồng làm danh tính nguồn. Một luồng làm việc có thể xử lý tác vụ của nhiều nguồn ở các lần gọi khác nhau.
-
-Nếu cần so sánh chất lượng giữa nhiều kết quả, `invokeAny` có thể không phải công cụ đúng: nó dừng ở một thành công được chọn. Khi yêu cầu là “chọn bản mới nhất từ mọi nguồn”, cần thu đủ kết quả hoặc có tiêu chí chấp nhận rõ hơn để một kết quả sớm đã đủ giá trị.
-
-## 9. Lỗi tiếp nhận và đầu vào cũng cần xử lý
-
-Nhóm đầu vào phải khác null, không rỗng và không chứa phần tử null. Không thay đổi collection trong lúc `invokeAny` đang hoạt động.
-
-Bộ thực thi đã đóng hoặc không tiếp nhận được tác vụ theo chính sách có thể dẫn tới `RejectedExecutionException`. Đây là lỗi lập lịch, khác `ExecutionException` dùng để báo không có tác vụ hoàn thành thành công.
-
-Không giả định gửi nhóm là một giao dịch “hoặc chạy hết hoặc không chạy gì”. Nếu lập lịch gặp lỗi, một số công việc có thể đã bắt đầu và tạo tác dụng phụ.
-
-Đừng bắt mọi ngoại lệ rồi trả `null` để thể hiện “không có dữ liệu”. Bạn sẽ trộn lẫn null hợp lệ, mọi nguồn lỗi, hết hạn và yêu cầu ngắt; người gọi mất khả năng quyết định đúng.
-
-Khi bắt `InterruptedException` của luồng điều phối, truyền tiếp hoặc khôi phục cờ ngắt rồi rời luồng xử lý theo hợp đồng. Không biến yêu cầu dừng thành một lần thử lại vô hạn.
-
-## 10. So sánh các cách chờ nhóm
-
-| Nhu cầu | API/cách tiếp cận |
+| Kết quả từng tác vụ | Hành vi của `invokeAny()` |
 | --- | --- |
-| Chỉ cần một tác vụ trả thành công | `invokeAny` |
-| Cần Future cho toàn bộ nhóm | `invokeAll` |
-| Cần xử lý từng kết quả theo lúc hoàn thành | `ExecutorCompletionService` |
-| Kết hợp chuỗi bất đồng bộ theo mô hình CompletionStage | Thiết kế với `CompletableFuture` phù hợp |
+| Một tác vụ thành công, các tác vụ khác đang chạy | Trả kết quả thành công đó; yêu cầu hủy các tác vụ chưa hoàn tất. |
+| Một tác vụ thất bại, tác vụ khác chưa hoàn tất | Tiếp tục chờ tác vụ còn lại. |
+| Một số tác vụ thất bại, một tác vụ thành công | Trả kết quả thành công. |
+| Tất cả tác vụ đều thất bại | Ném `ExecutionException`; nguyên nhân của một thất bại được giữ trong `getCause()`. |
+| Không tác vụ nào thành công trước timeout | Overload có timeout ném `TimeoutException`. |
+| Luồng đang chờ bị interrupt | Ném `InterruptedException`. |
 
-`CompletableFuture.anyOf` không phải phép thay tên trực tiếp cho `invokeAny`: anyOf hoàn thành theo một future hoàn tất, có thể hoàn tất bằng ngoại lệ. Nó không mang cùng ý nghĩa “chờ một thành công” và cũng không tự có chính sách hủy các tác vụ còn lại như lời gọi invokeAny. [Tài liệu CompletableFuture.anyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html#anyOf(java.util.concurrent.CompletableFuture...))
+Ví dụ xử lý khi tất cả nguồn đều thất bại:
 
-Một vòng lặp `get()` theo thứ tự Future cũng không tương đương: nó có thể chờ ứng viên đầu đang chậm dù ứng viên thứ hai đã có dữ liệu.
+~~~java
+try {
+    String result = executor.invokeAny(candidates);
+    use(result);
+} catch (ExecutionException e) {
+    Throwable cause = e.getCause();
+    logFailure("Tất cả nguồn đều thất bại", cause);
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+    return;
+}
+~~~
 
-Nếu cần lỗi chi tiết từng nguồn và tiêu chí thành công phức tạp, dùng cơ chế thu nhận từng kết quả rồi tự quyết định lúc chấp nhận/dừng. Độ linh hoạt đó đi kèm trách nhiệm giữ handle, hủy phần việc còn lại và dọn tài nguyên.
+`ExecutionException` là lỗi ở cấp lời gọi `invokeAny()`: không có tác vụ nào cung cấp kết quả thành công. `getCause()` cho phép xem nguyên nhân của một lỗi tác vụ; không nên giả định nó tổng hợp toàn bộ exception từ tất cả tác vụ.
 
-## 11. Ranh giới vòng đời và quan hệ chờ
+### Giá trị null vẫn có thể là một kết quả thành công
 
-`invokeAny` quản lý nhóm ứng viên của lời gọi, không quản lý toàn bộ vòng đời ứng dụng.
+`Callable<T>` có thể trả `null`. Nếu một tác vụ kết thúc bình thường và trả `null`, đó vẫn là **thành công** theo hợp đồng của `invokeAny()`. Vì vậy:
 
-- Không đóng một bộ thực thi mượn dùng chung sau mỗi lần chọn nguồn.
-- Bên sở hữu đóng bộ thực thi khi vòng đời thật sự kết thúc.
-- Nếu cần xác nhận các tác vụ đã dọn dẹp, đừng chỉ dựa vào việc lời gọi đã trả về.
-- Không gọi chờ nhóm con từ tác vụ đang giữ toàn bộ vị trí chạy của chính bộ thực thi đó.
+- `null` trả về không đồng nghĩa tất cả tác vụ thất bại.
+- Nếu nghiệp vụ cần phân biệt “không có dữ liệu” với “tác vụ thành công”, hãy dùng kiểu kết quả rõ ràng như `Optional<T>` (Java 8+) hoặc một đối tượng kết quả có trạng thái.
+- Đừng dùng riêng giá trị `null` làm tín hiệu suy đoán rằng không tác vụ nào thành công.
 
-Ví dụ với bộ thực thi một luồng: tác vụ cha gọi `invokeAny` cho các tác vụ con trên cùng bộ thực thi rồi chờ. Cha giữ luồng duy nhất, các con không có cơ hội chạy. Bản có timeout chỉ khiến nó thất bại sau thời hạn; không sửa được quan hệ chờ.
+## 5. Overload có timeout
 
-Việc điều phối nên nằm ngoài nhóm luồng công việc khi thiết kế phụ thuộc như vậy.
+Khi một nhóm tác vụ có thể bị chậm hoặc không phản hồi, overload có timeout giúp caller không chờ vô hạn:
 
-## 12. Tự đánh giá một lựa chọn nguồn dữ liệu
+~~~java
+try {
+    String result = executor.invokeAny(
+            candidates,
+            500,
+            TimeUnit.MILLISECONDS);
+    System.out.println(result);
+} catch (TimeoutException e) {
+    System.err.println("Không có kết quả thành công trong thời hạn");
+} catch (ExecutionException e) {
+    System.err.println("Tất cả tác vụ đều thất bại: " + e.getCause());
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+}
+~~~
 
-Ứng dụng có ba bản sao và cần một bản có phiên bản ít nhất là 12. Hãy xác định:
+Timeout áp dụng cho **toàn bộ lời gọi chờ kết quả**, không phải timeout riêng cho từng `Callable`. Nếu hết thời hạn mà chưa có tác vụ thành công, `invokeAny()` ném `TimeoutException` và yêu cầu hủy những tác vụ chưa hoàn tất.
 
-1. Kiểm tra phiên bản nằm trong Callable hay sau `invokeAny`?
-2. Nguồn trả null có được coi là ứng viên thành công không?
-3. Nếu một nguồn lỗi nhưng hai nguồn còn chạy, nên kết luận điều gì?
-4. Hết thời hạn nhóm báo ngoại lệ nào?
-5. Sau khi một nguồn thắng, tác vụ còn lại có thể vẫn giữ tài nguyên không?
-6. Nếu cần bản có phiên bản cao nhất, có còn đủ điều kiện dùng một kết quả sớm không?
+Các điểm cần nhớ:
 
-Câu trả lời làm rõ ý nghĩa của “một thành công”: dữ liệu phải được xác thực trước khi được chấp nhận, những nguồn khác có chính sách hủy và quyền quản lý tài nguyên phải tiếp tục được giữ đúng nơi.
+- `timeout` và `unit` cùng mô tả một thời hạn; dùng `TimeUnit` để tránh tự đổi đơn vị.
+- Timeout bằng hoặc nhỏ hơn 0 không tạo thời gian chờ hữu ích; nếu không có kết quả thành công sẵn sàng, lời gọi hết hạn.
+- Timeout không đảm bảo mọi hoạt động bên ngoài dừng ngay tại đúng thời điểm đó.
+- Nếu tác vụ đang gọi API mạng hoặc I/O, hãy đặt timeout ở chính API đó nữa. Interrupt không phải mọi thư viện I/O đều xử lý giống nhau.
+
+Không dùng timeout quá ngắn đến mức phần lớn tác vụ luôn bị hủy trước khi có cơ hội hoàn thành. Hãy chọn thời hạn theo SLA và đo độ trễ thực tế của hệ thống.
+
+## 6. Hủy tác vụ còn lại: best-effort, không phải rollback
+
+Khi `invokeAny()` có kết quả thành công hoặc kết thúc bằng lỗi/timeout, các tác vụ chưa hoàn tất được yêu cầu hủy. Cơ chế hủy của `Future` thường dựa trên interrupt đối với tác vụ đang chạy.
+
+Điều đó **không có nghĩa tác vụ bị hủy chắc chắn dừng ngay**:
+
+- Tác vụ đang chờ trong thao tác interruptible như `Thread.sleep()` thường nhận `InterruptedException`.
+- Tác vụ có vòng lặp dài nên kiểm tra `Thread.currentThread().isInterrupted()` định kỳ.
+- Tác vụ gọi thư viện bên ngoài có thể không phản ứng với interrupt đúng thời điểm.
+- Tác vụ đã ghi dữ liệu ra database, gửi email hoặc tạo side effect trước khi bị hủy thì side effect đó không tự được hoàn tác.
+
+Ví dụ một tác vụ hợp tác với interrupt:
+
+~~~java
+Callable<String> cancellable = new Callable<String>() {
+    public String call() throws Exception {
+        while (!Thread.currentThread().isInterrupted()) {
+            doOneSmallStep();
+        }
+        throw new InterruptedException("Đã nhận yêu cầu hủy");
+    }
+};
+~~~
+
+Nếu `doOneSmallStep()` có thể chặn lâu, nó cũng cần có timeout hoặc cơ chế hủy phù hợp. Chỉ kiểm tra cờ interrupt sau một lời gọi có thể treo vô hạn là chưa đủ.
+
+### Side effect của các tác vụ thua cuộc
+
+Giả sử ba tác vụ đều ghi vào cùng một hệ thống bên ngoài trước khi trả kết quả. `invokeAny()` có thể trả kết quả từ tác vụ C, nhưng A hoặc B có thể đã hoàn tất một side effect trước khi lệnh hủy đến.
+
+Do đó, mô hình “race nhiều nguồn, lấy một kết quả” phù hợp nhất khi tác vụ:
+
+- Chủ yếu đọc dữ liệu hoặc tính toán độc lập.
+- Có thể hủy an toàn.
+- Không tạo side effect, hoặc side effect có tính idempotent và được kiểm soát.
+- Có timeout cho I/O và tài nguyên bên ngoài.
+
+Nếu tác vụ thực hiện thanh toán, gửi lệnh hoặc cập nhật trạng thái không thể lặp lại, không nên nhân bản tác vụ chỉ để chọn kết quả nhanh nhất nếu chưa có cơ chế idempotency, khóa nghiệp vụ hoặc điều phối giao dịch.
+
+## 7. So sánh invokeAny, invokeAll, submit và CompletionService
+
+Các API này giải quyết những nhu cầu khác nhau:
+
+| API | Kết quả nhận được | Khi nào caller tiếp tục? | Tác vụ còn lại |
+| --- | --- | --- | --- |
+| `submit(callable)` | Một `Future<T>` cho một tác vụ. | Khi submit trả về; chờ kết quả sau bằng `get()`. | Chỉ quản lý tác vụ đã gửi. |
+| `invokeAny(tasks)` | Một giá trị `T` thành công. | Khi có một tác vụ thành công hoặc tất cả thất bại. | Tác vụ chưa hoàn tất được yêu cầu hủy. |
+| `invokeAll(tasks)` | `List<Future<T>>`. | Khi tất cả tác vụ hoàn tất, hoặc timeout ở overload có thời hạn. | Với overload timeout, tác vụ chưa hoàn tất bị hủy. |
+| `ExecutorCompletionService<T>` | `Future<T>` theo thứ tự hoàn tất qua queue. | Caller tự lấy từng kết quả bằng `take()`/`poll()`. | Caller tự quyết định dừng, hủy hoặc tiếp tục thu kết quả. |
+
+### Khi nào dùng invokeAny?
+
+Dùng khi chỉ cần **một kết quả thành công** và không cần biết chính xác tác vụ nào đã tạo ra nó. Đây là API gọn cho “first successful result”.
+
+### Khi nào dùng invokeAll?
+
+Dùng khi cần kết quả của tất cả tác vụ, chẳng hạn truy vấn nhiều phần độc lập rồi tổng hợp:
+
+~~~java
+List<Future<String>> futures = executor.invokeAll(candidates);
+for (Future<String> future : futures) {
+    try {
+        System.out.println(future.get());
+    } catch (ExecutionException e) {
+        logFailure("Một tác vụ thất bại", e.getCause());
+    }
+}
+~~~
+
+`invokeAll()` chờ toàn bộ nhóm hoàn tất; nó không dừng khi vừa có một tác vụ thành công.
+
+### Khi cần biết tác vụ nào hoàn thành
+
+`invokeAny()` chỉ trả giá trị `T`, không trả `Future` của tác vụ thắng. Nếu cần biết nguồn, metadata hoặc thứ tự hoàn tất, `ExecutorCompletionService` phù hợp hơn:
+
+~~~java
+ExecutorCompletionService<String> completion =
+        new ExecutorCompletionService<String>(executor);
+
+List<Future<String>> submitted = new ArrayList<Future<String>>();
+for (Callable<String> task : candidates) {
+    submitted.add(completion.submit(task));
+}
+
+int remaining = candidates.size();
+String winner = null;
+boolean found = false;
+
+while (remaining > 0 && !found) {
+    Future<String> completed = completion.take();
+    remaining--;
+    try {
+        winner = completed.get();
+        found = true; // Kể cả khi kết quả hợp lệ là null
+    } catch (ExecutionException e) {
+        logFailure("Tác vụ vừa hoàn tất thất bại", e.getCause());
+    }
+}
+
+if (found) {
+    for (Future<String> future : submitted) {
+        if (!future.isDone()) {
+            future.cancel(true);
+        }
+    }
+    use(winner);
+} else {
+    logFailure("Không có tác vụ nào thành công", null);
+}
+~~~
+
+Đoạn ví dụ chỉ lấy một completion; ứng dụng đầy đủ cần tiếp tục lấy các completion khác, xử lý lỗi, xác định điều kiện dừng và hủy `Future` còn lại nếu chỉ cần một thành công. `CompletionService` cho quyền kiểm soát chi tiết hơn, đổi lại caller phải tự quản lý vòng đời các tác vụ.
+
+## 8. Tránh deadlock khi gọi invokeAny từ chính executor
+
+Một lỗi thiết kế dễ gặp là một tác vụ đang chạy trong executor lại gọi `invokeAny()` trên **chính executor đó** để gửi các tác vụ con.
+
+Ví dụ nguy hiểm với single-thread executor:
+
+~~~java
+final Collection<Callable<String>> childTasks =
+        Collections.<Callable<String>>singletonList(
+                new Callable<String>() {
+                    public String call() {
+                        return "child result";
+                    }
+                });
+
+ExecutorService executor = Executors.newSingleThreadExecutor();
+
+executor.submit(new Runnable() {
+    public void run() {
+        // Tác vụ cha đang chiếm worker duy nhất.
+        // Các Callable con được gửi vào cùng executor nhưng không có worker chạy.
+        // Lời gọi invokeAny sẽ chờ các tác vụ con và có thể deadlock.
+        try {
+            executor.invokeAny(childTasks);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+});
+~~~
+
+Worker duy nhất đang bị chặn bên trong `invokeAny()`, trong khi các task con nằm trong hàng đợi và không có worker rảnh để chạy. Với fixed pool, vấn đề tương tự có thể xảy ra nếu tất cả worker đều bị các tác vụ cha chiếm và mỗi tác vụ cha chờ các tác vụ con trên cùng pool.
+
+Cách tránh:
+
+- Gọi `invokeAny()` từ luồng điều phối bên ngoài executor đang chạy các tác vụ con.
+- Dùng executor riêng cho nhóm tác vụ con nếu thực sự cần mô hình lồng nhau.
+- Tránh để toàn bộ worker của một pool chờ công việc chỉ có thể chạy trên chính pool đó.
+- Khi có thể, thiết kế luồng xử lý phẳng hơn thay vì lồng lời gọi blocking.
+
+## 9. Lỗi đầu vào và các ngoại lệ cần biết
+
+| Ngoại lệ | Nguyên nhân thường gặp | Cách xử lý |
+| --- | --- | --- |
+| `InterruptedException` | Luồng caller bị interrupt trong lúc chờ. | Khôi phục cờ interrupt nếu không xử lý tiếp; kết thúc hoặc truyền tín hiệu hủy lên tầng gọi. |
+| `ExecutionException` | Tất cả tác vụ đều thất bại, không có kết quả thành công. | Kiểm tra `getCause()` và áp dụng chính sách fallback. |
+| `TimeoutException` | Overload có timeout hết hạn trước khi có tác vụ thành công. | Trả trạng thái timeout, thử lại có giới hạn hoặc dùng nguồn dự phòng khác. |
+| `RejectedExecutionException` | Executor không nhận tác vụ, ví dụ đã shutdown hoặc chính sách từ chối kích hoạt. | Kiểm tra vòng đời executor và xử lý tải/từ chối. |
+| `IllegalArgumentException` | Collection tác vụ rỗng. | Kiểm tra danh sách đầu vào trước khi gọi. |
+| `NullPointerException` | Collection, phần tử tác vụ hoặc `TimeUnit` không hợp lệ theo hợp đồng API. | Xác thực đầu vào; không đưa `null` vào collection tác vụ. |
+
+`invokeAny()` cần ít nhất một `Callable`. Nếu danh sách rỗng, không có ứng viên nào có thể thành công nên API báo `IllegalArgumentException`. Một `Callable` trả `null` vẫn là hoàn tất bình thường, khác với một phần tử tác vụ `null` trong collection đầu vào.
+
+## 10. Thiết kế nhóm tác vụ cạnh tranh an toàn
+
+Trước khi gửi cùng một loại yêu cầu tới nhiều nguồn, hãy xác định:
+
+1. **Kết quả nào được xem là thành công?** `Callable.call()` phải trả về bình thường chỉ khi kết quả đáp ứng điều kiện hợp lệ.
+2. **Lỗi nào có thể bỏ qua?** Ví dụ một replica lỗi tạm thời có thể được xem là ứng viên thất bại; lỗi cấu hình hoặc lỗi bảo mật có thể cần báo ngay ở tầng nghiệp vụ.
+3. **Có thể hủy an toàn không?** Tác vụ phải phản ứng với interrupt hoặc có timeout I/O.
+4. **Có side effect không?** Đảm bảo các tác vụ cạnh tranh không cùng thực hiện một thao tác không thể lặp lại.
+5. **Có deadline tổng thể không?** Dùng overload timeout và đặt timeout tương ứng ở client mạng/database.
+6. **Có cần biết nguồn thắng không?** Nếu cần, trả về một đối tượng chứa cả source và value, hoặc dùng `ExecutorCompletionService`.
+7. **Ai sở hữu executor?** Thành phần tạo executor thường chịu trách nhiệm shutdown; không đóng một executor dùng chung do thành phần khác quản lý.
+
+Ví dụ có thể gói nguồn và kết quả trong cùng kiểu:
+
+~~~java
+final class LookupResult {
+    private final String source;
+    private final String value;
+
+    LookupResult(String source, String value) {
+        this.source = source;
+        this.value = value;
+    }
+
+    String source() {
+        return source;
+    }
+
+    String value() {
+        return value;
+    }
+}
+~~~
+
+Mỗi `Callable<LookupResult>` trả cả nguồn và dữ liệu. `invokeAny()` vẫn chỉ chọn một kết quả thành công, nhưng caller có thể biết nguồn thắng thông qua trường `source`.
+
+## 11. Bài tập tự kiểm tra
+
+**Câu 1.** Ba `Callable` được gửi theo thứ tự A, B, C. A hoàn tất sau 500 ms, B thất bại sau 100 ms, C thành công sau 200 ms. `invokeAny()` có thể trả kết quả nào?
+
+**Đáp án:** Kết quả của C. B thất bại nên không kết thúc lời gọi; C là tác vụ thành công đầu tiên trong tình huống này.
+
+**Câu 2.** Nếu một tác vụ trả `null` mà không ném exception, đó có được tính là thành công không?
+
+**Đáp án:** Có. `null` là một giá trị trả về bình thường; caller cần kiểu kết quả rõ ràng nếu muốn phân biệt trạng thái không có dữ liệu.
+
+**Câu 3.** Khi tất cả `Callable` đều ném exception, `invokeAny()` ném gì?
+
+**Đáp án:** `ExecutionException`. Có thể xem một nguyên nhân lỗi qua `getCause()`.
+
+**Câu 4.** `invokeAny(tasks, 300, TimeUnit.MILLISECONDS)` có timeout riêng 300 ms cho từng tác vụ không?
+
+**Đáp án:** Không. Đây là thời hạn chờ tổng thể của lời gọi `invokeAny()`.
+
+**Câu 5.** Sau khi một tác vụ thành công, các tác vụ còn lại có chắc chắn đã dừng ngay không?
+
+**Đáp án:** Không. Chúng được yêu cầu hủy; tác vụ đang chạy phải hợp tác với interrupt hoặc cơ chế timeout. Side effect đã xảy ra không tự rollback.
+
+**Câu 6.** Vì sao `invokeAny()` không phù hợp nếu caller cần danh sách tất cả kết quả?
+
+**Đáp án:** Nó chỉ trả về một giá trị thành công và hủy các tác vụ chưa hoàn tất. Dùng `invokeAll()` nếu cần kết quả của toàn bộ nhóm.
+
+**Câu 7.** Vì sao một tác vụ trong single-thread executor gọi `invokeAny()` trên chính executor đó có thể deadlock?
+
+**Đáp án:** Tác vụ cha giữ worker duy nhất và chờ các task con; task con nằm trong hàng đợi nhưng không có worker rảnh để chạy.
+
+## Ghi nhớ
+
+`ExecutorService.invokeAny()` chạy một nhóm `Callable<T>` và trả kết quả của **một tác vụ hoàn tất thành công**. Tác vụ thất bại không ngăn các ứng viên còn lại tiếp tục; chỉ khi mọi tác vụ đều thất bại mới nhận `ExecutionException`. Overload có timeout giới hạn thời gian chờ bằng `TimeoutException`. Khi lời gọi kết thúc, tác vụ chưa hoàn tất được yêu cầu hủy, nhưng interrupt không rollback side effect và không buộc mọi tác vụ dừng ngay. Dùng `invokeAny()` khi chỉ cần một kết quả; chọn `invokeAll()` nếu cần tất cả kết quả, hoặc `ExecutorCompletionService` nếu cần xử lý theo thứ tự hoàn tất và nhận diện từng tác vụ.
+
+### Tài liệu tham khảo
+
+- [Java SE API — `ExecutorService.invokeAny`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html#invokeAny(java.util.Collection)): overload không timeout, kết quả thành công và hủy tác vụ chưa hoàn tất.
+- [Java SE API — `ExecutorService.invokeAny` có timeout](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html#invokeAny(java.util.Collection,long,java.util.concurrent.TimeUnit)): timeout và ngoại lệ.
+- [Java SE API — `Callable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Callable.html): tác vụ có kết quả và có thể ném exception.
+- [Java SE API — `ExecutorCompletionService`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorCompletionService.html): thu kết quả theo thứ tự tác vụ hoàn tất.
+- [Java SE API — `Future`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html): trạng thái, lấy kết quả và yêu cầu hủy tác vụ.

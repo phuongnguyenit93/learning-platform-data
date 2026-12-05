@@ -604,7 +604,7 @@ menu:
     summary: ''
   - slug: induction-and-invariants-012
     title: Lỗi thường gặp khi chọn giả thiết hoặc bước cơ sở
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1372,7 +1372,7 @@ menu:
     summary: ''
   - slug: algebraic-structures-012
     title: Ứng dụng cấu trúc đại số trong mã hóa và tính toán
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1465,7 +1465,7 @@ menu:
     summary: ''
   - slug: boolean-algebra-010
     title: Ứng dụng vào điều kiện, mặt nạ bit và mạch số
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1678,7 +1678,7 @@ menu:
     summary: ''
   - slug: function-growth-011
     title: Chứng minh cận từ định nghĩa thay vì chỉ so vài giá trị
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1690,7 +1690,7 @@ menu:
   childs:
   - slug: recursion-and-recurrences-001
     title: Định nghĩa đệ quy và điều kiện làm cho định nghĩa hợp lệ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1699,7 +1699,7 @@ menu:
     summary: ''
   - slug: recursion-and-recurrences-002
     title: Quan hệ truy hồi, điều kiện đầu và nghiệm
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1708,7 +1708,7 @@ menu:
     summary: ''
   - slug: recursion-and-recurrences-003
     title: Giải truy hồi bằng khai triển lặp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1717,7 +1717,7 @@ menu:
     summary: ''
   - slug: recursion-and-recurrences-004
     title: Dự đoán nghiệm và kiểm chứng bằng quy nạp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1726,7 +1726,7 @@ menu:
     summary: ''
   - slug: recursion-and-recurrences-005
     title: Truy hồi tuyến tính thuần nhất với hệ số hằng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1735,7 +1735,7 @@ menu:
     summary: ''
   - slug: recursion-and-recurrences-006
     title: Phương trình đặc trưng và nghiệm phân biệt
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1744,7 +1744,7 @@ menu:
     summary: ''
   - slug: recursion-and-recurrences-007
     title: Nghiệm đặc trưng lặp và dạng nghiệm tương ứng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1753,7 +1753,7 @@ menu:
     summary: ''
   - slug: recursion-and-recurrences-008
     title: Truy hồi tuyến tính không thuần nhất
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1762,7 +1762,7 @@ menu:
     summary: ''
   - slug: recursion-and-recurrences-009
     title: Hệ truy hồi và cách biểu diễn bằng ma trận
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1771,7 +1771,7 @@ menu:
     summary: ''
   - slug: recursion-and-recurrences-010
     title: Truy hồi chia để trị và ý nghĩa của các số hạng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1780,7 +1780,7 @@ menu:
     summary: ''
   - slug: recursion-and-recurrences-011
     title: Cận trên, cận dưới và so sánh nghiệm truy hồi
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1789,7 +1789,7 @@ menu:
     summary: ''
   - slug: recursion-and-recurrences-012
     title: Mô hình hóa quá trình rời rạc bằng phương trình sai phân
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1801,7 +1801,7 @@ menu:
   childs:
   - slug: counting-principles-001
     title: Xác định đối tượng cần đếm và điều kiện hợp lệ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1810,7 +1810,7 @@ menu:
     summary: ''
   - slug: counting-principles-002
     title: Quy tắc cộng và các trường hợp rời nhau
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1819,7 +1819,7 @@ menu:
     summary: ''
   - slug: counting-principles-003
     title: Quy tắc nhân và quá trình lựa chọn theo bước
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1828,7 +1828,7 @@ menu:
     summary: ''
   - slug: counting-principles-004
     title: Đếm phần bù và tránh đếm trực tiếp phức tạp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1837,7 +1837,7 @@ menu:
     summary: ''
   - slug: counting-principles-005
     title: Hoán vị, chỉnh hợp và tổ hợp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1846,7 +1846,7 @@ menu:
     summary: ''
   - slug: counting-principles-006
     title: Lựa chọn có lặp và không lặp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1855,7 +1855,7 @@ menu:
     summary: ''
   - slug: counting-principles-007
     title: Phân biệt thứ tự có ý nghĩa với thứ tự không có ý nghĩa
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1864,7 +1864,7 @@ menu:
     summary: ''
   - slug: counting-principles-008
     title: Hoán vị của các phần tử không hoàn toàn phân biệt
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1873,7 +1873,7 @@ menu:
     summary: ''
   - slug: counting-principles-009
     title: Phân phối đồ vật phân biệt vào hộp phân biệt
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1882,7 +1882,7 @@ menu:
     summary: ''
   - slug: counting-principles-010
     title: Phương pháp sao và vạch cho các nghiệm nguyên không âm
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1891,7 +1891,7 @@ menu:
     summary: ''
   - slug: counting-principles-011
     title: Nguyên lý chuồng bồ câu và dạng tổng quát
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1900,7 +1900,7 @@ menu:
     summary: ''
   - slug: counting-principles-012
     title: Đếm hai cách và chứng minh bằng song ánh
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1909,7 +1909,7 @@ menu:
     summary: ''
   - slug: counting-principles-013
     title: Phân biệt đếm thiếu, đếm trùng và chia theo đối xứng không hợp lệ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1921,7 +1921,7 @@ menu:
   childs:
   - slug: advanced-combinatorics-001
     title: Nguyên lý bù trừ cho nhiều tập hợp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1930,7 +1930,7 @@ menu:
     summary: ''
   - slug: advanced-combinatorics-002
     title: Nhị thức Newton và hệ số nhị thức
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1939,7 +1939,7 @@ menu:
     summary: ''
   - slug: advanced-combinatorics-003
     title: Tam giác Pascal và các đồng nhất thức tổ hợp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1948,7 +1948,7 @@ menu:
     summary: ''
   - slug: advanced-combinatorics-004
     title: Định lý đa thức (multinomial) và hệ số đa thức
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1957,7 +1957,7 @@ menu:
     summary: ''
   - slug: advanced-combinatorics-005
     title: Phân hoạch số nguyên và phân hoạch tập hợp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1966,7 +1966,7 @@ menu:
     summary: ''
   - slug: advanced-combinatorics-006
     title: Số Stirling và các cách chia tập thành nhóm
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1975,7 +1975,7 @@ menu:
     summary: ''
   - slug: advanced-combinatorics-007
     title: Số Bell và số phân hoạch của một tập
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1984,7 +1984,7 @@ menu:
     summary: ''
   - slug: advanced-combinatorics-008
     title: Số Catalan và các cấu trúc được đếm
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1993,7 +1993,7 @@ menu:
     summary: ''
   - slug: advanced-combinatorics-009
     title: Phép đếm theo quỹ đạo và vai trò của đối xứng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2002,7 +2002,7 @@ menu:
     summary: ''
   - slug: advanced-combinatorics-010
     title: Bổ đề Burnside trong đếm các cấu hình tương đương
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2011,7 +2011,7 @@ menu:
     summary: ''
   - slug: advanced-combinatorics-011
     title: Xây dựng truy hồi từ cấu trúc của đối tượng tổ hợp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2023,7 +2023,7 @@ menu:
   childs:
   - slug: generating-functions-001
     title: Chuỗi lũy thừa hình thức và cách đọc hệ số
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2032,7 +2032,7 @@ menu:
     summary: ''
   - slug: generating-functions-002
     title: Hàm sinh thông thường của một dãy
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2041,7 +2041,7 @@ menu:
     summary: ''
   - slug: generating-functions-003
     title: Dịch chỉ số và nhân với một lũy thừa
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2050,7 +2050,7 @@ menu:
     summary: ''
   - slug: generating-functions-004
     title: Cộng và nhân hàm sinh để kết hợp phép đếm
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2059,7 +2059,7 @@ menu:
     summary: ''
   - slug: generating-functions-005
     title: Tích chập và hệ số của tích
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2068,7 +2068,7 @@ menu:
     summary: ''
   - slug: generating-functions-006
     title: Trích hệ số từ các khai triển quen thuộc
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2077,7 +2077,7 @@ menu:
     summary: ''
   - slug: generating-functions-007
     title: Giải quan hệ truy hồi bằng hàm sinh
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2086,7 +2086,7 @@ menu:
     summary: ''
   - slug: generating-functions-008
     title: Mô hình hóa lựa chọn lặp bằng tích các hàm sinh
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2095,7 +2095,7 @@ menu:
     summary: ''
   - slug: generating-functions-009
     title: Hàm sinh mũ cho các đối tượng có nhãn
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2104,7 +2104,7 @@ menu:
     summary: ''
   - slug: generating-functions-010
     title: Phân biệt thao tác hình thức với yêu cầu hội tụ giải tích
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2116,7 +2116,7 @@ menu:
   childs:
   - slug: graph-theory-001
     title: Đỉnh, cạnh và mô hình quan hệ bằng đồ thị
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2125,7 +2125,7 @@ menu:
     summary: ''
   - slug: graph-theory-002
     title: Đồ thị vô hướng, có hướng và có trọng số
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2134,7 +2134,7 @@ menu:
     summary: ''
   - slug: graph-theory-003
     title: Đồ thị đơn, đa đồ thị và khuyên
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2143,7 +2143,7 @@ menu:
     summary: ''
   - slug: graph-theory-004
     title: Bậc đỉnh, bậc vào, bậc ra và bổ đề bắt tay
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2152,7 +2152,7 @@ menu:
     summary: ''
   - slug: graph-theory-005
     title: Đồ thị con, đồ thị cảm sinh và đồ thị bù
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2161,7 +2161,7 @@ menu:
     summary: ''
   - slug: graph-theory-006
     title: Đẳng cấu đồ thị và các tính chất được bảo toàn
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2170,7 +2170,7 @@ menu:
     summary: ''
   - slug: graph-theory-007
     title: Đường đi, hành trình, vết đi và chu trình
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2179,7 +2179,7 @@ menu:
     summary: ''
   - slug: graph-theory-008
     title: Tính liên thông và các thành phần liên thông
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2188,7 +2188,7 @@ menu:
     summary: ''
   - slug: graph-theory-009
     title: Đồ thị hai phía và các cách nhận biết về mặt toán học
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2197,7 +2197,7 @@ menu:
     summary: ''
   - slug: graph-theory-010
     title: Đồ thị đầy đủ, đồ thị chính quy và các họ đồ thị cơ bản
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2206,7 +2206,7 @@ menu:
     summary: ''
   - slug: graph-theory-011
     title: Ma trận kề, ma trận liên thuộc và diễn giải quan hệ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2215,7 +2215,7 @@ menu:
     summary: ''
   - slug: graph-theory-012
     title: Đồ thị phẳng và công thức Euler
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2224,7 +2224,7 @@ menu:
     summary: ''
   - slug: graph-theory-013
     title: Tô màu đỉnh, tô màu cạnh và các bài toán xung đột
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2233,7 +2233,7 @@ menu:
     summary: ''
   - slug: graph-theory-014
     title: Mô hình hóa các bài toán thực tế bằng loại đồ thị phù hợp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2245,7 +2245,7 @@ menu:
   childs:
   - slug: trees-001
     title: Cây, rừng và các đặc trưng tương đương
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2254,7 +2254,7 @@ menu:
     summary: ''
   - slug: trees-002
     title: Quan hệ giữa số đỉnh, số cạnh và tính liên thông
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2263,7 +2263,7 @@ menu:
     summary: ''
   - slug: trees-003
     title: Tính duy nhất của đường đi trong cây
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2272,7 +2272,7 @@ menu:
     summary: ''
   - slug: trees-004
     title: Cây có gốc, quan hệ tổ tiên và quan hệ hậu duệ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2281,7 +2281,7 @@ menu:
     summary: ''
   - slug: trees-005
     title: Độ sâu, chiều cao, lá và nút trong
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2290,7 +2290,7 @@ menu:
     summary: ''
   - slug: trees-006
     title: Cây có thứ tự và cây không có thứ tự
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2299,7 +2299,7 @@ menu:
     summary: ''
   - slug: trees-007
     title: Cây nhị phân, cây m nhánh và các cận số nút
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2308,7 +2308,7 @@ menu:
     summary: ''
   - slug: trees-008
     title: Cây khung và mối liên hệ với đồ thị gốc
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2317,7 +2317,7 @@ menu:
     summary: ''
   - slug: trees-009
     title: Đếm cây và các bài toán tổ hợp trên cây
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2326,7 +2326,7 @@ menu:
     summary: ''
   - slug: trees-010
     title: Chứng minh tính chất của cây bằng quy nạp cấu trúc
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2335,7 +2335,7 @@ menu:
     summary: ''
   - slug: trees-011
     title: Mô hình phân cấp, cây quyết định và biểu thức toán học
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2347,7 +2347,7 @@ menu:
   childs:
   - slug: paths-and-networks-001
     title: Đường đi ngắn nhất và các giả thiết về trọng số
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2356,7 +2356,7 @@ menu:
     summary: ''
   - slug: paths-and-networks-002
     title: Khoảng cách đồ thị và các tính chất của khoảng cách
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2365,7 +2365,7 @@ menu:
     summary: ''
   - slug: paths-and-networks-003
     title: Đường đi Euler, chu trình Euler và điều kiện tồn tại
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2374,7 +2374,7 @@ menu:
     summary: ''
   - slug: paths-and-networks-004
     title: Đường đi Hamilton, chu trình Hamilton và sự khác biệt với Euler
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2383,7 +2383,7 @@ menu:
     summary: ''
   - slug: paths-and-networks-005
     title: Đồ thị có hướng không chu trình và thứ tự tô-pô
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2392,7 +2392,7 @@ menu:
     summary: ''
   - slug: paths-and-networks-006
     title: Điểm khớp, cạnh cầu và tính bền vững của kết nối
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2401,7 +2401,7 @@ menu:
     summary: ''
   - slug: paths-and-networks-007
     title: Lát cắt, khả năng liên thông và các đường đi rời nhau
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2410,7 +2410,7 @@ menu:
     summary: ''
   - slug: paths-and-networks-008
     title: Định lý Menger và quan hệ giữa đường đi với lát cắt
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2419,7 +2419,7 @@ menu:
     summary: ''
   - slug: paths-and-networks-009
     title: Mạng luồng, sức chứa và điều kiện bảo toàn luồng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2428,7 +2428,7 @@ menu:
     summary: ''
   - slug: paths-and-networks-010
     title: Định lý luồng cực đại–lát cắt cực tiểu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2437,7 +2437,7 @@ menu:
     summary: ''
   - slug: paths-and-networks-011
     title: Ghép cặp trong đồ thị hai phía và điều kiện Hall
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2446,7 +2446,7 @@ menu:
     summary: ''
   - slug: paths-and-networks-012
     title: Phủ đỉnh, ghép cặp và các quan hệ cực tiểu–cực đại
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2458,7 +2458,7 @@ menu:
   childs:
   - slug: probability-basics-001
     title: Phép thử ngẫu nhiên, không gian mẫu và biến cố
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2467,7 +2467,7 @@ menu:
     summary: ''
   - slug: probability-basics-002
     title: Các phép toán trên biến cố và quan hệ với tập hợp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2476,7 +2476,7 @@ menu:
     summary: ''
   - slug: probability-basics-003
     title: Các tiên đề xác suất và hệ quả cơ bản
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2485,7 +2485,7 @@ menu:
     summary: ''
   - slug: probability-basics-004
     title: Mô hình hữu hạn đồng khả năng và phép đếm
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2494,7 +2494,7 @@ menu:
     summary: ''
   - slug: probability-basics-005
     title: Xác suất của hợp, giao và biến cố đối
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2503,7 +2503,7 @@ menu:
     summary: ''
   - slug: probability-basics-006
     title: Xác suất có điều kiện và điều kiện xác định
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2512,7 +2512,7 @@ menu:
     summary: ''
   - slug: probability-basics-007
     title: Công thức nhân và chuỗi điều kiện
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2521,7 +2521,7 @@ menu:
     summary: ''
   - slug: probability-basics-008
     title: Công thức xác suất toàn phần
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2530,7 +2530,7 @@ menu:
     summary: ''
   - slug: probability-basics-009
     title: Định lý Bayes và ảnh hưởng của xác suất nền
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2539,7 +2539,7 @@ menu:
     summary: ''
   - slug: probability-basics-010
     title: Độc lập giữa hai biến cố và độc lập đồng thời
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2548,7 +2548,7 @@ menu:
     summary: ''
   - slug: probability-basics-011
     title: Phân biệt độc lập với xung khắc
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2557,7 +2557,7 @@ menu:
     summary: ''
   - slug: probability-basics-012
     title: Cận hợp và đánh giá xác suất của nhiều sự kiện
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2566,7 +2566,7 @@ menu:
     summary: ''
   - slug: probability-basics-013
     title: Xây dựng mô hình xác suất từ giả thiết thay vì trực giác
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2578,7 +2578,7 @@ menu:
   childs:
   - slug: random-variables-001
     title: Biến ngẫu nhiên là hàm từ kết quả phép thử đến giá trị
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2587,7 +2587,7 @@ menu:
     summary: ''
   - slug: random-variables-002
     title: Biến ngẫu nhiên rời rạc và hàm khối xác suất
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2596,7 +2596,7 @@ menu:
     summary: ''
   - slug: random-variables-003
     title: Biến ngẫu nhiên liên tục và hàm mật độ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2605,7 +2605,7 @@ menu:
     summary: ''
   - slug: random-variables-004
     title: Hàm phân phối tích lũy và các tính chất
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2614,7 +2614,7 @@ menu:
     summary: ''
   - slug: random-variables-005
     title: Phân phối chung của nhiều biến ngẫu nhiên
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2623,7 +2623,7 @@ menu:
     summary: ''
   - slug: random-variables-006
     title: Phân phối biên và phân phối có điều kiện
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2632,7 +2632,7 @@ menu:
     summary: ''
   - slug: random-variables-007
     title: Độc lập của các biến ngẫu nhiên
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2641,7 +2641,7 @@ menu:
     summary: ''
   - slug: random-variables-008
     title: Biến chỉ báo và cách biểu diễn số lượng sự kiện
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2650,7 +2650,7 @@ menu:
     summary: ''
   - slug: random-variables-009
     title: Hàm của biến ngẫu nhiên và phân phối kết quả
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2659,7 +2659,7 @@ menu:
     summary: ''
   - slug: random-variables-010
     title: Biến đổi tuyến tính và thay đổi thang đo
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2668,7 +2668,7 @@ menu:
     summary: ''
   - slug: random-variables-011
     title: Vectơ ngẫu nhiên và mối liên hệ giữa các thành phần
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2680,7 +2680,7 @@ menu:
   childs:
   - slug: probability-distributions-001
     title: Phân phối Bernoulli và một phép thử hai kết quả
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2689,7 +2689,7 @@ menu:
     summary: ''
   - slug: probability-distributions-002
     title: Phân phối nhị thức và số lần thành công
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2698,7 +2698,7 @@ menu:
     summary: ''
   - slug: probability-distributions-003
     title: Phân phối hình học và số lần chờ đầu tiên
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2707,7 +2707,7 @@ menu:
     summary: ''
   - slug: probability-distributions-004
     title: Phân phối nhị thức âm và quy ước đếm
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2716,7 +2716,7 @@ menu:
     summary: ''
   - slug: probability-distributions-005
     title: Phân phối siêu bội và lấy mẫu không hoàn lại
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2725,7 +2725,7 @@ menu:
     summary: ''
   - slug: probability-distributions-006
     title: Phân phối Poisson và mô hình đếm sự kiện
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2734,7 +2734,7 @@ menu:
     summary: ''
   - slug: probability-distributions-007
     title: Phân phối đều rời rạc và phân phối đều liên tục
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2743,7 +2743,7 @@ menu:
     summary: ''
   - slug: probability-distributions-008
     title: Phân phối mũ và thời gian chờ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2752,7 +2752,7 @@ menu:
     summary: ''
   - slug: probability-distributions-009
     title: Phân phối chuẩn và chuẩn hóa
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2761,7 +2761,7 @@ menu:
     summary: ''
   - slug: probability-distributions-010
     title: Phân phối đa thức và nhiều loại kết quả
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2770,7 +2770,7 @@ menu:
     summary: ''
   - slug: probability-distributions-011
     title: Phân phối beta, gamma và quan hệ với các mô hình xác suất
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2779,7 +2779,7 @@ menu:
     summary: ''
   - slug: probability-distributions-012
     title: Quan hệ xấp xỉ giữa các phân phối và điều kiện sử dụng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2788,7 +2788,7 @@ menu:
     summary: ''
   - slug: probability-distributions-013
     title: Lựa chọn phân phối từ cơ chế sinh dữ liệu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2800,7 +2800,7 @@ menu:
   childs:
   - slug: expectations-and-convergence-001
     title: Kỳ vọng trong trường hợp rời rạc và liên tục
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2809,7 +2809,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-002
     title: Tính tuyến tính của kỳ vọng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2818,7 +2818,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-003
     title: Kỳ vọng có điều kiện và quy tắc kỳ vọng lặp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2827,7 +2827,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-004
     title: Phương sai, độ lệch chuẩn và phép biến đổi tuyến tính
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2836,7 +2836,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-005
     title: Hiệp phương sai, tương quan và sự phụ thuộc
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2845,7 +2845,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-006
     title: Phương sai của tổng và vai trò của giả thiết độc lập
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2854,7 +2854,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-007
     title: Mômen (moment) và hàm sinh xác suất
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2863,7 +2863,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-008
     title: Hàm sinh mômen và cách dùng để đánh giá xác suất
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2872,7 +2872,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-009
     title: Bất đẳng thức Markov và giới hạn từ kỳ vọng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2881,7 +2881,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-010
     title: Bất đẳng thức Chebyshev và giới hạn từ phương sai
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2890,7 +2890,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-011
     title: Cận Chernoff và hiện tượng tập trung xác suất
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2899,7 +2899,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-012
     title: Luật số lớn và ý nghĩa của trung bình mẫu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2908,7 +2908,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-013
     title: Định lý giới hạn trung tâm và các giả thiết áp dụng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2917,7 +2917,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-014
     title: Phân biệt hội tụ gần chắc chắn, theo xác suất và theo phân phối
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2926,7 +2926,7 @@ menu:
     summary: ''
   - slug: expectations-and-convergence-015
     title: Ứng dụng kỳ vọng vào số lần thử và thời gian chờ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2938,7 +2938,7 @@ menu:
   childs:
   - slug: statistics-and-inference-001
     title: Tổng thể, mẫu và cơ chế thu thập dữ liệu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2947,7 +2947,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-002
     title: Tham số, thống kê và phân phối lấy mẫu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2956,7 +2956,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-003
     title: Trung bình, trung vị, phân vị và các thước đo phân tán
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2965,7 +2965,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-004
     title: Ước lượng điểm, độ chệch và tính nhất quán
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2974,7 +2974,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-005
     title: Sai số chuẩn và sự khác biệt với độ lệch chuẩn
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2983,7 +2983,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-006
     title: Khoảng tin cậy và cách diễn giải đúng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2992,7 +2992,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-007
     title: Giả thuyết không, giả thuyết đối và thống kê kiểm định
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3001,7 +3001,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-008
     title: Giá trị p, mức ý nghĩa và giới hạn kết luận
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3010,7 +3010,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-009
     title: Sai lầm loại I, sai lầm loại II và lực kiểm định
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3019,7 +3019,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-010
     title: Cỡ mẫu, kích thước hiệu ứng và ý nghĩa thực tế
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3028,7 +3028,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-011
     title: Ước lượng hợp lý cực đại và ý tưởng suy luận Bayes
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3037,7 +3037,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-012
     title: Bootstrap, lấy mẫu lại và đánh giá độ bất định
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3046,7 +3046,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-013
     title: Tương quan, hồi quy và giới hạn suy luận nhân quả
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3055,7 +3055,7 @@ menu:
     summary: ''
   - slug: statistics-and-inference-014
     title: Thiên lệch chọn mẫu, kiểm định nhiều lần và khả năng tái lập
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3067,7 +3067,7 @@ menu:
   childs:
   - slug: information-theory-001
     title: Tự thông tin và độ bất ngờ của một kết quả
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3076,7 +3076,7 @@ menu:
     summary: ''
   - slug: information-theory-002
     title: Entropy và mức độ bất định của phân phối
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3085,7 +3085,7 @@ menu:
     summary: ''
   - slug: information-theory-003
     title: Entropy chung, entropy có điều kiện và quy tắc chuỗi
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3094,7 +3094,7 @@ menu:
     summary: ''
   - slug: information-theory-004
     title: Thông tin tương hỗ và mức độ phụ thuộc
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3103,7 +3103,7 @@ menu:
     summary: ''
   - slug: information-theory-005
     title: Độ phân kỳ KL và điều kiện để giá trị hữu hạn
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3112,7 +3112,7 @@ menu:
     summary: ''
   - slug: information-theory-006
     title: Entropy chéo và quan hệ với sai khác phân phối
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3121,7 +3121,7 @@ menu:
     summary: ''
   - slug: information-theory-007
     title: Mã nhị phân, độ dài từ mã và tính giải mã duy nhất
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3130,7 +3130,7 @@ menu:
     summary: ''
   - slug: information-theory-008
     title: Mã tiền tố và bất đẳng thức Kraft
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3139,7 +3139,7 @@ menu:
     summary: ''
   - slug: information-theory-009
     title: Giới hạn nén không mất dữ liệu và độ dài mã trung bình
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3148,7 +3148,7 @@ menu:
     summary: ''
   - slug: information-theory-010
     title: Khoảng cách Hamming và ý tưởng phát hiện, sửa lỗi
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3157,7 +3157,7 @@ menu:
     summary: ''
   - slug: information-theory-011
     title: Mối liên hệ giữa thông tin, xác suất và lựa chọn biểu diễn
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3169,7 +3169,7 @@ menu:
   childs:
   - slug: vectors-and-spaces-001
     title: Đại lượng vô hướng, vectơ và cách biểu diễn tọa độ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3178,7 +3178,7 @@ menu:
     summary: ''
   - slug: vectors-and-spaces-002
     title: Phép cộng vectơ và phép nhân với vô hướng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3187,7 +3187,7 @@ menu:
     summary: ''
   - slug: vectors-and-spaces-003
     title: Không gian vectơ và các tiên đề
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3196,7 +3196,7 @@ menu:
     summary: ''
   - slug: vectors-and-spaces-004
     title: Không gian con và cách kiểm tra
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3205,7 +3205,7 @@ menu:
     summary: ''
   - slug: vectors-and-spaces-005
     title: Tổ hợp tuyến tính và không gian sinh
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3214,7 +3214,7 @@ menu:
     summary: ''
   - slug: vectors-and-spaces-006
     title: Độc lập tuyến tính và phụ thuộc tuyến tính
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3223,7 +3223,7 @@ menu:
     summary: ''
   - slug: vectors-and-spaces-007
     title: Cơ sở, tọa độ theo cơ sở và số chiều
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3232,7 +3232,7 @@ menu:
     summary: ''
   - slug: vectors-and-spaces-008
     title: Ánh xạ tuyến tính và các tính chất bảo toàn
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3241,7 +3241,7 @@ menu:
     summary: ''
   - slug: vectors-and-spaces-009
     title: Hạt nhân, ảnh và định lý liên hệ hạng với số chiều hạt nhân
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3250,7 +3250,7 @@ menu:
     summary: ''
   - slug: vectors-and-spaces-010
     title: Tích vô hướng, độ dài và góc
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3259,7 +3259,7 @@ menu:
     summary: ''
   - slug: vectors-and-spaces-011
     title: Chuẩn vectơ, khoảng cách và các chuẩn thường gặp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3268,7 +3268,7 @@ menu:
     summary: ''
   - slug: vectors-and-spaces-012
     title: Trực giao, trực chuẩn và phép chiếu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3280,7 +3280,7 @@ menu:
   childs:
   - slug: matrices-and-linear-systems-001
     title: Ma trận, kích thước và các loại ma trận cơ bản
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3289,7 +3289,7 @@ menu:
     summary: ''
   - slug: matrices-and-linear-systems-002
     title: Cộng, nhân, chuyển vị và các quy tắc đại số
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3298,7 +3298,7 @@ menu:
     summary: ''
   - slug: matrices-and-linear-systems-003
     title: Ma trận biểu diễn ánh xạ tuyến tính
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3307,7 +3307,7 @@ menu:
     summary: ''
   - slug: matrices-and-linear-systems-004
     title: Hợp thành ánh xạ và phép nhân ma trận
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3316,7 +3316,7 @@ menu:
     summary: ''
   - slug: matrices-and-linear-systems-005
     title: Hệ phương trình tuyến tính và ma trận mở rộng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3325,7 +3325,7 @@ menu:
     summary: ''
   - slug: matrices-and-linear-systems-006
     title: Biến đổi sơ cấp, dạng bậc thang và khử Gauss
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3334,7 +3334,7 @@ menu:
     summary: ''
   - slug: matrices-and-linear-systems-007
     title: Điều kiện có nghiệm, vô nghiệm và nghiệm duy nhất
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3343,7 +3343,7 @@ menu:
     summary: ''
   - slug: matrices-and-linear-systems-008
     title: Hạng ma trận và cấu trúc tập nghiệm
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3352,7 +3352,7 @@ menu:
     summary: ''
   - slug: matrices-and-linear-systems-009
     title: Ma trận khả nghịch và hệ phương trình
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3361,7 +3361,7 @@ menu:
     summary: ''
   - slug: matrices-and-linear-systems-010
     title: Định thức và ý nghĩa về biến đổi thể tích
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3370,7 +3370,7 @@ menu:
     summary: ''
   - slug: matrices-and-linear-systems-011
     title: Đổi cơ sở và biểu diễn của cùng một ánh xạ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3379,7 +3379,7 @@ menu:
     summary: ''
   - slug: matrices-and-linear-systems-012
     title: Ma trận thưa, ma trận khối và ý nghĩa cấu trúc
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3391,7 +3391,7 @@ menu:
   childs:
   - slug: eigenvalues-and-decompositions-001
     title: Trị riêng, vectơ riêng và phương trình đặc trưng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3400,7 +3400,7 @@ menu:
     summary: ''
   - slug: eigenvalues-and-decompositions-002
     title: Không gian riêng và bội của trị riêng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3409,7 +3409,7 @@ menu:
     summary: ''
   - slug: eigenvalues-and-decompositions-003
     title: Điều kiện chéo hóa và vai trò của cơ sở vectơ riêng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3418,7 +3418,7 @@ menu:
     summary: ''
   - slug: eigenvalues-and-decompositions-004
     title: Ma trận đối xứng và định lý phổ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3427,7 +3427,7 @@ menu:
     summary: ''
   - slug: eigenvalues-and-decompositions-005
     title: Ma trận xác định dương và dạng toàn phương
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3436,7 +3436,7 @@ menu:
     summary: ''
   - slug: eigenvalues-and-decompositions-006
     title: Phân rã LU và giải nhiều hệ với cùng ma trận
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3445,7 +3445,7 @@ menu:
     summary: ''
   - slug: eigenvalues-and-decompositions-007
     title: Phân rã QR và cơ sở trực chuẩn
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3454,7 +3454,7 @@ menu:
     summary: ''
   - slug: eigenvalues-and-decompositions-008
     title: Phân rã giá trị kỳ dị (SVD)
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3463,7 +3463,7 @@ menu:
     summary: ''
   - slug: eigenvalues-and-decompositions-009
     title: Hạng thấp và xấp xỉ ma trận
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3472,7 +3472,7 @@ menu:
     summary: ''
   - slug: eigenvalues-and-decompositions-010
     title: Bài toán bình phương tối thiểu và phần dư trực giao
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3481,7 +3481,7 @@ menu:
     summary: ''
   - slug: eigenvalues-and-decompositions-011
     title: Ứng dụng phổ và lũy thừa ma trận vào quá trình lặp
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3493,7 +3493,7 @@ menu:
   childs:
   - slug: single-variable-calculus-001
     title: Hàm số thực, miền xác định và đồ thị
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3502,7 +3502,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-002
     title: Giới hạn hàm và giới hạn dãy
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3511,7 +3511,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-003
     title: Tính liên tục và các tính chất trên khoảng đóng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3520,7 +3520,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-004
     title: Đạo hàm và tốc độ biến thiên cục bộ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3529,7 +3529,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-005
     title: Quy tắc đạo hàm và quy tắc dây chuyền
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3538,7 +3538,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-006
     title: Định lý giá trị trung bình và các giả thiết áp dụng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3547,7 +3547,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-007
     title: Đơn điệu, cực trị và phân tích đồ thị
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3556,7 +3556,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-008
     title: Khai triển Taylor và phần dư xấp xỉ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3565,7 +3565,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-009
     title: Nguyên hàm và tích phân xác định
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3574,7 +3574,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-010
     title: Định lý cơ bản của giải tích
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3583,7 +3583,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-011
     title: Tích phân suy rộng và điều kiện hội tụ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3592,7 +3592,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-012
     title: Chuỗi số và các tiêu chuẩn hội tụ cơ bản
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3601,7 +3601,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-013
     title: Chuỗi lũy thừa và bán kính hội tụ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3610,7 +3610,7 @@ menu:
     summary: ''
   - slug: single-variable-calculus-014
     title: Đánh giá tổng bằng tích phân trong bài toán tăng trưởng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3622,7 +3622,7 @@ menu:
   childs:
   - slug: multivariable-calculus-001
     title: Hàm nhiều biến và không gian đầu vào
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3631,7 +3631,7 @@ menu:
     summary: ''
   - slug: multivariable-calculus-002
     title: Giới hạn, liên tục và đường tiếp cận
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3640,7 +3640,7 @@ menu:
     summary: ''
   - slug: multivariable-calculus-003
     title: Đạo hàm riêng và sự phụ thuộc theo từng biến
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3649,7 +3649,7 @@ menu:
     summary: ''
   - slug: multivariable-calculus-004
     title: Gradient và hướng tăng nhanh nhất
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3658,7 +3658,7 @@ menu:
     summary: ''
   - slug: multivariable-calculus-005
     title: Đạo hàm theo hướng và vai trò của chuẩn
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3667,7 +3667,7 @@ menu:
     summary: ''
   - slug: multivariable-calculus-006
     title: Khả vi toàn phần và xấp xỉ tuyến tính
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3676,7 +3676,7 @@ menu:
     summary: ''
   - slug: multivariable-calculus-007
     title: Ma trận Jacobian của ánh xạ nhiều đầu ra
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3685,7 +3685,7 @@ menu:
     summary: ''
   - slug: multivariable-calculus-008
     title: Quy tắc dây chuyền với nhiều biến
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3694,7 +3694,7 @@ menu:
     summary: ''
   - slug: multivariable-calculus-009
     title: Ma trận Hessian và thông tin độ cong
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3703,7 +3703,7 @@ menu:
     summary: ''
   - slug: multivariable-calculus-010
     title: Điểm dừng, cực trị và điểm yên ngựa
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3712,7 +3712,7 @@ menu:
     summary: ''
   - slug: multivariable-calculus-011
     title: Tích phân nhiều chiều và đổi biến
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3721,7 +3721,7 @@ menu:
     summary: ''
   - slug: multivariable-calculus-012
     title: Khai triển Taylor nhiều biến và ước lượng cục bộ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3733,7 +3733,7 @@ menu:
   childs:
   - slug: optimization-001
     title: Biến quyết định, hàm mục tiêu và miền khả thi
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3742,7 +3742,7 @@ menu:
     summary: ''
   - slug: optimization-002
     title: Bài toán có ràng buộc và không có ràng buộc
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3751,7 +3751,7 @@ menu:
     summary: ''
   - slug: optimization-003
     title: Cực tiểu cục bộ, cực tiểu toàn cục và sự tồn tại nghiệm
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3760,7 +3760,7 @@ menu:
     summary: ''
   - slug: optimization-004
     title: Tập lồi, tổ hợp lồi và hàm lồi
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3769,7 +3769,7 @@ menu:
     summary: ''
   - slug: optimization-005
     title: Điều kiện bậc nhất và bậc hai cho cực trị
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3778,7 +3778,7 @@ menu:
     summary: ''
   - slug: optimization-006
     title: Ý nghĩa của tính lồi đối với nghiệm tối ưu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3787,7 +3787,7 @@ menu:
     summary: ''
   - slug: optimization-007
     title: Nhân tử Lagrange cho ràng buộc đẳng thức
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3796,7 +3796,7 @@ menu:
     summary: ''
   - slug: optimization-008
     title: Điều kiện KKT và các giả thiết chính quy
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3805,7 +3805,7 @@ menu:
     summary: ''
   - slug: optimization-009
     title: Quy hoạch tuyến tính và hình học miền đa diện
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3814,7 +3814,7 @@ menu:
     summary: ''
   - slug: optimization-010
     title: Đối ngẫu và các cận cho giá trị tối ưu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3823,7 +3823,7 @@ menu:
     summary: ''
   - slug: optimization-011
     title: Hạ gradient, lựa chọn bước và tiêu chí dừng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3832,7 +3832,7 @@ menu:
     summary: ''
   - slug: optimization-012
     title: Phương pháp Newton và vai trò của độ cong
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3841,7 +3841,7 @@ menu:
     summary: ''
   - slug: optimization-013
     title: Điều chuẩn và đánh đổi giữa độ khớp với độ ổn định
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3850,7 +3850,7 @@ menu:
     summary: ''
   - slug: optimization-014
     title: Mô hình hóa tối ưu rời rạc và giới hạn của nới lỏng liên tục
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3862,7 +3862,7 @@ menu:
   childs:
   - slug: numerical-computation-001
     title: Phân biệt bài toán toán học với cách giải gần đúng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3871,7 +3871,7 @@ menu:
     summary: ''
   - slug: numerical-computation-002
     title: Sai số tuyệt đối, sai số tương đối và số chữ số có nghĩa
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3880,7 +3880,7 @@ menu:
     summary: ''
   - slug: numerical-computation-003
     title: Biểu diễn dấu phẩy động và giới hạn độ chính xác
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3889,7 +3889,7 @@ menu:
     summary: ''
   - slug: numerical-computation-004
     title: Làm tròn, mất chữ số và hiện tượng triệt tiêu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3898,7 +3898,7 @@ menu:
     summary: ''
   - slug: numerical-computation-005
     title: Sai số dữ liệu đầu vào, sai số rời rạc hóa và sai số tính toán
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3907,7 +3907,7 @@ menu:
     summary: ''
   - slug: numerical-computation-006
     title: Độ nhạy của bài toán và số điều kiện
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3916,7 +3916,7 @@ menu:
     summary: ''
   - slug: numerical-computation-007
     title: Tính ổn định của phương pháp và lan truyền sai số
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3925,7 +3925,7 @@ menu:
     summary: ''
   - slug: numerical-computation-008
     title: Tìm nghiệm gần đúng và tiêu chí kiểm tra phần dư
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3934,7 +3934,7 @@ menu:
     summary: ''
   - slug: numerical-computation-009
     title: Giải hệ tuyến tính trong số học hữu hạn
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3943,7 +3943,7 @@ menu:
     summary: ''
   - slug: numerical-computation-010
     title: Nội suy và xấp xỉ hàm
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3952,7 +3952,7 @@ menu:
     summary: ''
   - slug: numerical-computation-011
     title: Tích phân số và sự cân bằng giữa bước lưới với sai số
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3961,7 +3961,7 @@ menu:
     summary: ''
   - slug: numerical-computation-012
     title: Monte Carlo và đánh giá độ bất định của ước lượng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3970,7 +3970,7 @@ menu:
     summary: ''
   - slug: numerical-computation-013
     title: Kiểm tra hội tụ, độ chính xác và khả năng tái lập kết quả
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3982,7 +3982,7 @@ menu:
   childs:
   - slug: models-and-practice-001
     title: Từ bài toán thực tế đến biến, miền giá trị và giả thiết
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3991,7 +3991,7 @@ menu:
     summary: ''
   - slug: models-and-practice-002
     title: Chọn mô hình tập hợp, quan hệ, hàm hoặc đồ thị
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4000,7 +4000,7 @@ menu:
     summary: ''
   - slug: models-and-practice-003
     title: Viết đặc tả bằng logic và tìm phản ví dụ
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4009,7 +4009,7 @@ menu:
     summary: ''
   - slug: models-and-practice-004
     title: Chứng minh tính chất bằng quy nạp và bất biến
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4018,7 +4018,7 @@ menu:
     summary: ''
   - slug: models-and-practice-005
     title: Đếm cấu hình bằng nhiều phương pháp để đối chiếu
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4027,7 +4027,7 @@ menu:
     summary: ''
   - slug: models-and-practice-006
     title: Lập và giải truy hồi cho một quá trình rời rạc
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4036,7 +4036,7 @@ menu:
     summary: ''
   - slug: models-and-practice-007
     title: Xây dựng mô hình xác suất và kiểm tra giả thiết độc lập
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4045,7 +4045,7 @@ menu:
     summary: ''
   - slug: models-and-practice-008
     title: Phân tích dữ liệu với ước lượng và độ bất định
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4054,7 +4054,7 @@ menu:
     summary: ''
   - slug: models-and-practice-009
     title: Biểu diễn phép biến đổi bằng vectơ và ma trận
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4063,7 +4063,7 @@ menu:
     summary: ''
   - slug: models-and-practice-010
     title: Chọn công cụ giải tích hoặc tối ưu hóa cho một mô hình
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4072,7 +4072,7 @@ menu:
     summary: ''
   - slug: models-and-practice-011
     title: Đối chiếu lời giải chính xác, lời giải số và mô phỏng
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4081,7 +4081,7 @@ menu:
     summary: ''
   - slug: models-and-practice-012
     title: Kiểm tra trường hợp biên, đơn vị đo và mức độ nhạy
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4090,7 +4090,7 @@ menu:
     summary: ''
   - slug: models-and-practice-013
     title: Trình bày lập luận cùng giới hạn áp dụng của kết luận
-    status: WRITTEN
+    status: ""
     difficult: ''
     focus: ''
     problemSolved: ''

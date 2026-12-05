@@ -1,157 +1,235 @@
 # Tổng cấp số cộng và tổng cấp số nhân
 
-Trong phân tích thuật toán, nhiều vòng lặp tạo ra số phép toán tăng đều theo từng lượt hoặc tăng, giảm theo một tỉ lệ cố định. Hai kiểu tăng trưởng này dẫn đến **cấp số cộng** và **cấp số nhân**. Biết cách tính tổng của chúng giúp ta đếm chính xác số lần thực hiện lệnh, sau đó xác định bậc tăng trưởng bằng ký pháp tiệm cận.
+Khi phân tích một thuật toán, ta thường phải cộng chi phí của nhiều lần lặp hoặc nhiều lời gọi đệ quy. Nếu số lần thực hiện tăng đều, tổng chi phí thường tạo thành **cấp số cộng**. Nếu số lần thực hiện tăng hoặc giảm theo một tỷ lệ cố định, tổng chi phí thường tạo thành **cấp số nhân**. Nhận ra hai dạng tổng này giúp ta chuyển một đoạn mã hoặc một cây đệ quy thành hàm chi phí và xác định tốc độ tăng tiệm cận.
 
-Ví dụ, một vòng lặp lồng nhau có thể thực hiện lần lượt 1, 2, 3, ..., \(n\) phép toán ở các lượt ngoài. Tổng số phép toán là tổng cấp số cộng. Một thuật toán khác có thể xử lý các nhóm kích thước 1, 2, 4, 8, ...; tổng khối lượng công việc là tổng cấp số nhân. Các công thức dưới đây là công cụ cơ bản để phân tích hai dạng hành vi đó.
+Bài học thuộc chương **Công cụ toán** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Trong phạm vi này, tổng cấp số cộng và cấp số nhân là công cụ cơ bản để đếm số thao tác, tính chi phí theo từng mức và giải thích vì sao một thuật toán có thời gian tuyến tính, logarit, \(n\log n\) hoặc hàm mũ.
+
+## Mục tiêu học tập
+
+Sau bài học, bạn có thể:
+
+- Nhận diện một dãy số hạng tạo thành cấp số cộng hoặc cấp số nhân.
+- Viết công thức tổng hữu hạn và xác định đúng số hạng đầu, công sai, công bội và số lượng số hạng.
+- Dùng tổng cấp số cộng để phân tích vòng lặp có giới hạn tăng tuyến tính.
+- Dùng tổng cấp số nhân để phân tích vòng lặp nhân, chia miền tìm kiếm và cây đệ quy.
+- Chuyển các công thức tổng thành cận \(O\), \(\Omega\) hoặc \(\Theta\).
+- Tránh các lỗi thường gặp về chỉ số, số lần lặp và điều kiện dừng.
 
 ## 1. Ký hiệu tổng
 
-Ký hiệu sigma \(\sum\) dùng để viết gọn phép cộng nhiều số hạng:
+Ký hiệu tổng giúp viết gọn phép cộng nhiều số hạng. Ví dụ:
 
 \[
-\sum_{i=1}^{n} a_i=a_1+a_2+\cdots+a_n
+\sum_{i=1}^{n} i = 1+2+\cdots+n
 \]
 
-Trong đó:
+Trong biểu thức:
 
-- \(i\) là chỉ số chạy qua các giá trị nguyên từ cận dưới đến cận trên.
-- \(a_i\) là số hạng phụ thuộc vào chỉ số \(i\).
-- \(n\) là số lượng số hạng nếu chỉ số chạy từ 1 đến \(n\).
+- \(\sum\) là ký hiệu lấy tổng.
+- \(i\) là chỉ số chạy qua các giá trị nguyên.
+- \(1\) là cận dưới của chỉ số.
+- \(n\) là cận trên.
+- \(i\) là số hạng được cộng ở mỗi bước.
 
-Ví dụ:
+Tổng có \(n\) số hạng nếu chỉ số chạy từ 1 đến \(n\), bao gồm cả hai đầu mút. Nếu chỉ số chạy từ 0 đến \(n-1\), tổng cũng có \(n\) số hạng. Cần đếm số hạng trước khi áp dụng công thức, vì sai lệch một đơn vị có thể làm sai kết quả chính xác dù đôi khi không đổi lớp tiệm cận.
+
+Một số quy tắc hữu ích:
+
+### Tách tổng
 
 \[
-\sum_{i=1}^{4} i=1+2+3+4=10
+\sum_{i=1}^{n}(a_i+b_i)
+=\sum_{i=1}^{n}a_i+\sum_{i=1}^{n}b_i
 \]
 
-Nếu chỉ số bắt đầu từ 0, cần đếm lại số số hạng. Chẳng hạn, \(\sum_{i=0}^{n} i\) có \(n+1\) số hạng, còn \(\sum_{i=1}^{n} i\) có \(n\) số hạng. Việc xác định đúng cận và số số hạng là bước đầu tiên để tránh sai lệch khi đếm vòng lặp.
+### Đưa hằng số ra ngoài
+
+\[
+\sum_{i=1}^{n}c\,a_i
+=c\sum_{i=1}^{n}a_i
+\]
+
+### Tổng của một hằng số
+
+\[
+\sum_{i=1}^{n}c=cn
+\]
+
+Quy tắc cuối rất thường gặp trong phân tích thuật toán: nếu mỗi lần lặp thực hiện \(c\) thao tác và vòng lặp chạy \(n\) lần, tổng số thao tác là \(cn=\Theta(n)\).
 
 ## 2. Cấp số cộng
 
-### Định nghĩa và số hạng tổng quát
-
-Một dãy là **cấp số cộng** nếu hiệu giữa hai số hạng liên tiếp luôn bằng một hằng số \(d\), gọi là công sai:
+Một dãy \(a_1,a_2,\ldots,a_n\) là cấp số cộng nếu hiệu giữa hai số hạng liên tiếp luôn bằng một hằng số \(d\), gọi là **công sai**:
 
 \[
-a_{k+1}-a_k=d
+a_{i+1}-a_i=d
 \]
 
-Nếu số hạng đầu là \(a_1\), các số hạng tiếp theo có dạng:
+Dạng tổng quát của số hạng thứ \(i\) là:
 
 \[
-a_1,\quad a_1+d,\quad a_1+2d,\quad \ldots
+a_i=a_1+(i-1)d
 \]
 
-Số hạng thứ \(k\) là:
-
-\[
-a_k=a_1+(k-1)d
-\]
-
-Nếu \(d>0\), dãy tăng đều; nếu \(d<0\), dãy giảm đều; nếu \(d=0\), mọi số hạng bằng nhau.
-
-Ví dụ, dãy \(3,7,11,15,19\) có \(a_1=3\), \(d=4\). Số hạng thứ năm là:
+Ví dụ, dãy \(3,7,11,15,19\) có số hạng đầu \(a_1=3\), công sai \(d=4\). Số hạng thứ năm là:
 
 \[
 a_5=3+(5-1)\cdot4=19
 \]
 
-### Công thức tổng \(n\) số hạng đầu
+### Công thức tổng cấp số cộng
 
-Tổng \(n\) số hạng đầu của cấp số cộng được ký hiệu là \(S_n\):
+Tổng \(n\) số hạng đầu:
 
 \[
 S_n=a_1+a_2+\cdots+a_n
 \]
 
-Viết tổng theo thứ tự xuôi và ngược:
-
-\[
-\begin{aligned}
-S_n&=a_1+a_2+\cdots+a_{n-1}+a_n\\
-S_n&=a_n+a_{n-1}+\cdots+a_2+a_1
-\end{aligned}
-\]
-
-Cộng từng cột, mỗi cặp đều có tổng \(a_1+a_n\). Có \(n\) cặp như vậy, nên:
+Ghép số hạng đầu với số hạng cuối, số hạng thứ hai với số hạng áp chót, ta thấy mỗi cặp có tổng \(a_1+a_n\). Có thể viết:
 
 \[
 2S_n=n(a_1+a_n)
 \]
 
-Suy ra công thức:
+Do đó:
 
 \[
 \boxed{S_n=\frac{n(a_1+a_n)}{2}}
 \]
 
-Thay \(a_n=a_1+(n-1)d\), ta cũng có:
+Vì \(a_n=a_1+(n-1)d\), một dạng tương đương là:
 
 \[
-\boxed{S_n=\frac{n\left(2a_1+(n-1)d\right)}{2}}
+\boxed{S_n=\frac{n}{2}\left(2a_1+(n-1)d\right)}
 \]
 
-Hai công thức tương đương. Công thức thứ nhất thuận tiện khi biết số hạng đầu và cuối; công thức thứ hai thuận tiện khi biết số hạng đầu, công sai và số lượng số hạng.
+Hai công thức áp dụng cho cả công sai dương, bằng không và âm. Điều quan trọng là dãy có số hạng cách đều theo một công sai cố định.
 
-### Ví dụ tính tổng
+### Các tổng quen thuộc
 
-Tính tổng dãy \(3,7,11,15,19\):
-
-- \(a_1=3\), \(d=4\), \(n=5\), \(a_5=19\).
-- Áp dụng công thức:
+Cho \(n\) là số nguyên không âm:
 
 \[
-S_5=\frac{5(3+19)}{2}=55
+1+2+\cdots+n
+=\sum_{i=1}^{n}i
+=\frac{n(n+1)}{2}
 \]
 
-Có thể kiểm tra trực tiếp: \(3+7+11+15+19=55\).
-
-### Tổng các số nguyên liên tiếp
-
-Một trường hợp đặc biệt quan trọng là:
+Nếu chỉ số bắt đầu từ 0:
 
 \[
-1+2+\cdots+n=\sum_{i=1}^{n}i
-=\boxed{\frac{n(n+1)}{2}}
+\sum_{i=0}^{n-1}i
+=0+1+\cdots+(n-1)
+=\frac{n(n-1)}{2}
 \]
 
-Nếu bắt đầu từ 0:
+Tổng các số lẻ đầu tiên:
 
 \[
-\sum_{i=0}^{n}i=\frac{n(n+1)}{2}
+1+3+5+\cdots+(2n-1)
+=\sum_{i=1}^{n}(2i-1)
+=n^2
 \]
 
-vì số hạng đầu tiên bằng 0 và không làm thay đổi tổng. Tuy nhiên, tổng số số hạng vẫn là \(n+1\). Nếu cộng các số từ 1 đến \(n+1\), tổng sẽ là \((n+1)(n+2)/2\).
-
-## 3. Cấp số nhân
-
-### Định nghĩa và số hạng tổng quát
-
-Một dãy là **cấp số nhân** nếu tỉ số giữa hai số hạng liên tiếp luôn bằng một hằng số \(r\), gọi là công bội:
+Tổng các số chẵn đầu tiên:
 
 \[
-\frac{a_{k+1}}{a_k}=r
+2+4+\cdots+2n
+=\sum_{i=1}^{n}2i
+=n(n+1)
 \]
 
-Khi biểu thức tỉ số không xác định, có thể dùng quan hệ \(a_{k+1}=r a_k\) để định nghĩa dãy, kể cả trường hợp có số hạng bằng 0.
+Các công thức này thường xuất hiện khi số lần lặp ở vòng trong tăng hoặc giảm đều theo chỉ số vòng ngoài.
 
-Nếu số hạng đầu là \(a_1\), dãy có dạng:
+## 3. Dùng cấp số cộng để phân tích vòng lặp
+
+### Vòng lặp lồng nhau có giới hạn tăng dần
+
+~~~text
+for i = 1 to n:
+    for j = 1 to i:
+        do_constant_work()
+~~~
+
+Với \(i=1\), vòng trong chạy một lần. Với \(i=2\), vòng trong chạy hai lần. Tiếp tục như vậy, tổng số lần gọi thao tác là:
 
 \[
-a_1,\quad a_1r,\quad a_1r^2,\quad \ldots
+T(n)=1+2+\cdots+n
+=\frac{n(n+1)}{2}
 \]
 
-Số hạng thứ \(k\) là:
+Khai triển:
 
 \[
-a_k=a_1r^{k-1}
+T(n)=\frac{n^2+n}{2}
 \]
 
-Ví dụ, dãy \(2,6,18,54,162\) có \(a_1=2\), \(r=3\). Số hạng thứ năm là \(2\cdot3^4=162\).
+Thành phần bậc cao nhất là \(n^2\), vì vậy:
 
-### Công thức tổng hữu hạn
+\[
+T(n)\in\Theta(n^2)
+\]
 
-Tổng \(n\) số hạng đầu của cấp số nhân là:
+Đây là ví dụ quan trọng cho thấy hai vòng lặp lồng nhau không nhất thiết chạy đúng \(n^2\) lần. Cần cộng số lần thực hiện của vòng trong theo từng giá trị của vòng ngoài.
+
+### Vòng lặp lồng nhau có giới hạn tuyến tính khác
+
+~~~text
+for i = 1 to n:
+    for j = 1 to 2 * i:
+        do_constant_work()
+~~~
+
+Ở vòng ngoài thứ \(i\), vòng trong chạy \(2i\) lần. Tổng số lần thực hiện:
+
+\[
+T(n)=\sum_{i=1}^{n}2i
+=2\cdot\frac{n(n+1)}{2}
+=n(n+1)
+\]
+
+Do đó \(T(n)=\Theta(n^2)\).
+
+Nếu vòng trong chạy từ \(i\) đến \(n\), số lần chạy ở vòng ngoài thứ \(i\) là \(n-i+1\):
+
+\[
+T(n)=\sum_{i=1}^{n}(n-i+1)
+=n+(n-1)+\cdots+1
+=\frac{n(n+1)}{2}
+\]
+
+Kết quả vẫn là \(\Theta(n^2)\).
+
+### Tổng quát hóa
+
+Nếu lần lặp thứ \(i\) thực hiện \(a+di\) thao tác, tổng chi phí có dạng:
+
+\[
+T(n)=\sum_{i=1}^{n}(a+di)
+=an+d\frac{n(n+1)}{2}
+\]
+
+Nếu \(d>0\) là hằng số, thành phần bậc hai chi phối và tổng là \(\Theta(n^2)\). Nếu \(d=0\), tổng chỉ còn \(\Theta(n)\), giả sử \(a\) là hằng số dương.
+
+## 4. Cấp số nhân
+
+Một dãy \(a_1,a_2,\ldots,a_n\) là cấp số nhân nếu tỷ số giữa hai số hạng liên tiếp luôn bằng một hằng số \(r\), gọi là **công bội**:
+
+\[
+\frac{a_{i+1}}{a_i}=r
+\]
+
+Khi \(a_1\) khác 0, số hạng thứ \(i\) là:
+
+\[
+a_i=a_1r^{i-1}
+\]
+
+Ví dụ, dãy \(2,6,18,54\) có số hạng đầu \(a_1=2\) và công bội \(r=3\).
+
+### Công thức tổng cấp số nhân hữu hạn
+
+Đặt:
 
 \[
 S_n=a_1+a_1r+a_1r^2+\cdots+a_1r^{n-1}
@@ -169,207 +247,310 @@ Lấy \(S_n-rS_n\), các số hạng ở giữa triệt tiêu:
 (1-r)S_n=a_1(1-r^n)
 \]
 
-Với \(r\ne1\), ta được:
+Với \(r\ne1\):
 
 \[
 \boxed{S_n=a_1\frac{1-r^n}{1-r}}
 \]
 
-Có thể viết tương đương:
+Một dạng tương đương thường dùng khi \(r>1\):
 
 \[
 S_n=a_1\frac{r^n-1}{r-1}
 \]
 
-Nếu \(r=1\), mọi số hạng đều bằng \(a_1\), nên phải dùng trường hợp riêng:
+Nếu \(r=1\), mọi số hạng đều bằng \(a_1\), nên:
 
 \[
 \boxed{S_n=na_1}
 \]
 
-Công thức tổng hữu hạn vẫn áp dụng với công bội âm hoặc bằng 0 khi \(r\ne1\); dấu của các số hạng có thể luân phiên nếu \(r<0\).
+### Ví dụ
 
-### Ví dụ tính tổng
-
-Tính tổng dãy \(2,6,18,54,162\):
-
-- \(a_1=2\), \(r=3\), \(n=5\).
-- Áp dụng công thức:
+Tổng năm số hạng đầu của dãy \(2,6,18,54,162\):
 
 \[
-S_5=2\cdot\frac{1-3^5}{1-3}
-=2\cdot\frac{-242}{-2}=242
+S_5=2\frac{1-3^5}{1-3}
+=2\frac{-242}{-2}
+=242
 \]
 
 Kiểm tra trực tiếp: \(2+6+18+54+162=242\).
 
-### Tổng cấp số nhân vô hạn
+## 5. Tốc độ tăng của tổng cấp số nhân
 
-Trong một số bài toán, ta xét tổng vô hạn:
+Trong phân tích thuật toán, không chỉ cần tính tổng chính xác mà còn phải biết tổng tăng theo bậc nào. Giả sử \(a_1>0\) và công bội \(r>0\) là hằng số.
 
-\[
-a_1+a_1r+a_1r^2+\cdots
-\]
+### Trường hợp \(r>1\)
 
-Tổng riêng \(S_n\) hội tụ đến một giới hạn hữu hạn khi \(|r|<1\). Vì \(r^n\) tiến về 0 trong trường hợp này:
+Các số hạng tăng theo cấp số nhân. Tổng bị chi phối bởi số hạng cuối:
 
 \[
-S_\infty=\lim_{n\to\infty}S_n
-=\boxed{\frac{a_1}{1-r}}
+S_n=a_1\frac{r^n-1}{r-1}
 \]
 
-Nếu \(|r|\ge1\), tổng vô hạn nói chung không hội tụ đến một giá trị hữu hạn (ngoại lệ tầm thường là \(a_1=0\)). Trong phân tích thuật toán, ta thường dùng tổng hữu hạn; tổng vô hạn giúp hiểu giới hạn của các chuỗi chi phí giảm theo tỉ lệ.
+Vì \(a_1\) và \(r\) là hằng số, ta có:
+
+\[
+S_n\in\Theta(r^n)
+\]
 
 Ví dụ:
-
-\[
-1+\frac12+\frac14+\frac18+\cdots=2
-\]
-
-Tổng của một số hữu hạn số hạng luôn nhỏ hơn 2 và tiến gần 2 khi số số hạng tăng.
-
-## 4. Nhận biết dạng tổng trong vòng lặp
-
-Khi đếm số phép toán, hãy viết số lần thực hiện thân vòng lặp theo chỉ số của lượt lặp. Nếu lượng công việc ở mỗi lượt tăng thêm một lượng cố định, tổng thường là cấp số cộng. Nếu lượng công việc nhân với một tỉ lệ cố định, tổng thường là cấp số nhân.
-
-### Vòng lặp có lượng việc tăng đều
-
-Đoạn mã sau thực hiện vòng lặp trong đúng \(i\) lần ở lượt ngoài thứ \(i\):
-
-    count = 0
-    for i in range(1, n + 1):
-        for j in range(i):
-            count += 1
-
-Với mỗi giá trị \(i\), vòng lặp trong chạy đúng \(i\) lần. Tổng số lần tăng count là:
-
-\[
-T(n)=\sum_{i=1}^{n}i
-=\frac{n(n+1)}{2}
-=\frac12n^2+\frac12n
-\]
-
-Số phép toán tăng theo bậc hai, do đó:
-
-\[
-T(n)\in\Theta(n^2)
-\]
-
-Nếu vòng lặp trong chạy từ 0 đến \(i\) bao gồm cả hai đầu mút, số lượt ở vòng ngoài thứ \(i\) là \(i+1\), và tổng sẽ là \(\sum_{i=1}^{n}(i+1)\). Cần đọc đúng cận vòng lặp trước khi chọn công thức.
-
-### Vòng lặp có lượng việc nhân theo tỉ lệ
-
-Giả sử ở lượt thứ \(k\), một thuật toán xử lý \(2^k\) phần tử, với \(k=0,1,\ldots,m\). Tổng số phần tử được xử lý là:
-
-\[
-T(m)=1+2+4+\cdots+2^m
-=\frac{2^{m+1}-1}{2-1}
-=2^{m+1}-1
-\]
-
-Nếu \(n=2^m\), tổng này là \(2n-1\), nên:
-
-\[
-T(m)\in\Theta(n)
-\]
-
-Đây là ví dụ quan trọng: dù số phần tử ở lượt cuối là \(n\), tổng khối lượng qua tất cả các lượt vẫn chỉ cùng bậc với \(n\), không phải \(n\log n\).
-
-## 5. Hai dạng vòng lặp thường gặp
-
-### Chia đôi kích thước sau mỗi lượt
-
-    # Giả sử n >= 1
-    i = n
-    while i > 0:
-        do_constant_work()
-        i //= 2
-
-Sau mỗi lượt, \(i\) lần lượt xấp xỉ \(n,n/2,n/4,\ldots\). Vòng lặp dừng khi \(n/2^k<1\), tương đương \(2^k>n\). Số lượt là:
-
-\[
-k=\lfloor\log_2 n\rfloor+1
-\]
-
-Vì mỗi lượt làm lượng công việc hằng số, tổng thời gian là:
-
-\[
-T(n)\in\Theta(\log n)
-\]
-
-Nếu lượng công việc ở mỗi lượt tỉ lệ với giá trị hiện tại của \(i\), tổng chi phí có dạng:
-
-\[
-n+\frac n2+\frac n4+\cdots
-<2n
-\]
-
-Do đó, tổng chi phí vẫn là \(\Theta(n)\). Cần phân biệt số lượt lặp với lượng công việc trong một lượt: cùng một chuỗi kích thước giảm một nửa, hai cách tính chi phí có thể cho kết quả khác nhau.
-
-### Nhân đôi chỉ số sau mỗi lượt
-
-    # Giả sử n >= 1
-    i = 1
-    while i <= n:
-        do_constant_work()
-        i *= 2
-
-Các giá trị của \(i\) là \(1,2,4,\ldots,2^k\), trong đó \(2^k\le n<2^{k+1}\). Số lượt là \(k+1=\lfloor\log_2 n\rfloor+1\), nên thời gian là \(\Theta(\log n)\) nếu thân vòng lặp có chi phí hằng số.
-
-Nếu mỗi lượt thực hiện công việc tỉ lệ với \(i\), tổng là:
 
 \[
 1+2+4+\cdots+2^k=2^{k+1}-1
 \]
 
-Vì \(2^k\le n<2^{k+1}\), tổng này nhỏ hơn \(2n\) và lớn hơn hoặc bằng \(n\). Do đó tổng thời gian là \(\Theta(n)\).
+Tổng này thuộc \(\Theta(2^k)\). Số hạng cuối lớn hơn tổng các số hạng trước nó không quá một hệ số hằng số.
 
-## 6. So sánh hai loại tổng
+### Trường hợp \(r=1\)
 
-| Đặc điểm | Cấp số cộng | Cấp số nhân |
-|---|---|---|
-| Quy luật giữa hai số hạng | Cộng thêm công sai \(d\) | Nhân với công bội \(r\) |
-| Số hạng thứ \(k\) | \(a_1+(k-1)d\) | \(a_1r^{k-1}\) |
-| Tổng hữu hạn | \(n(a_1+a_n)/2\) | \(a_1(1-r^n)/(1-r)\), nếu \(r\ne1\) |
-| Trường hợp đặc biệt | \(d=0\): \(S_n=na_1\) | \(r=1\): \(S_n=na_1\) |
-| Dạng thường gặp trong thuật toán | \(1+2+\cdots+n\) | \(1+2+4+\cdots+2^k\) |
-| Bậc tổng điển hình | \(\Theta(n^2)\) với \(n\) số hạng tăng đều từ 1 | \(\Theta(2^k)\) với \(k+1\) số hạng công bội 2 |
-
-Không phải mọi cấp số cộng đều có tổng \(\Theta(n^2)\), cũng không phải mọi cấp số nhân đều có tổng mũ theo số lượng số hạng. Bậc tăng trưởng phụ thuộc vào các tham số và cách chúng liên hệ với kích thước đầu vào. Chẳng hạn, tổng cấp số nhân \(1+\frac12+\cdots+\frac{1}{2^{n-1}}\) bị chặn trên bởi 2, tức là \(\Theta(1)\).
-
-## 7. Quy trình dùng công thức để phân tích thuật toán
-
-Khi gặp tổng trong một đoạn chương trình, có thể làm theo các bước:
-
-1. **Xác định số lượt:** tìm giá trị nhỏ nhất và lớn nhất của chỉ số, chú ý cận có bao gồm hay không.
-2. **Viết chi phí mỗi lượt:** xác định thân vòng lặp thực hiện hằng số thao tác, \(i\) thao tác, hay một lượng phụ thuộc theo lũy thừa của chỉ số.
-3. **Lập tổng:** cộng chi phí của tất cả lượt bằng ký hiệu sigma.
-4. **Nhận diện quy luật:** kiểm tra hiệu giữa các số hạng có cố định hay tỉ số giữa chúng có cố định.
-5. **Áp dụng công thức:** dùng tổng cấp số cộng hoặc cấp số nhân, xử lý riêng trường hợp đặc biệt như \(r=1\).
-6. **Rút gọn tiệm cận:** giữ thành phần tăng nhanh nhất khi \(n\) lớn, rồi nêu kết quả bằng \(O\), \(\Omega\) hoặc \(\Theta\) tùy loại cận đang chứng minh.
-
-Ví dụ, nếu:
+Mọi số hạng bằng nhau:
 
 \[
-T(n)=5\sum_{i=1}^{n}i+3n
+S_n=na_1\in\Theta(n)
 \]
 
-thì:
+### Trường hợp \(0<r<1\)
+
+Các số hạng giảm dần. Với mọi \(n\):
 
 \[
-T(n)=5\frac{n(n+1)}{2}+3n
-=\frac52n^2+\frac{11}{2}n
+S_n=a_1\frac{1-r^n}{1-r}
+<\frac{a_1}{1-r}
 \]
 
-Thành phần bậc hai chi phối khi \(n\) đủ lớn, do đó \(T(n)\in\Theta(n^2)\).
+Tổng bị chặn trên bởi một hằng số không phụ thuộc vào \(n\). Vì thế, nếu \(a_1\) và \(r\) cố định, tổng là \(O(1)\). Nếu tổng có ít nhất số hạng đầu dương, nó cũng có cận dưới hằng số dương, nên là \(\Theta(1)\).
 
-## 8. Những lỗi thường gặp
+Khi phân tích một thuật toán, các trường hợp này giúp phân biệt tổng tăng nhanh, tăng tuyến tính hay bị chặn.
 
-- **Nhầm số số hạng với cận trên:** tổng từ 0 đến \(n\) có \(n+1\) số hạng.
-- **Dùng sai công thức tổng:** cấp số cộng dựa trên trung bình của số hạng đầu và cuối; cấp số nhân dựa trên công bội.
-- **Quên trường hợp \(r=1\):** công thức có mẫu \(1-r\) không áp dụng khi mẫu bằng 0.
-- **Nhầm số lượt với tổng lượng việc:** vòng lặp chia đôi có \(\Theta(\log n)\) lượt, nhưng nếu mỗi lượt xử lý lượng dữ liệu giảm theo \(n/2^k\), tổng lượng việc có thể là \(\Theta(n)\).
-- **Kết luận bậc tiệm cận quá sớm:** cần rút gọn tổng và xác định biến nào là kích thước đầu vào trước khi kết luận.
-- **Bỏ qua cận vòng lặp:** điều kiện nhỏ hơn \(n\) và nhỏ hơn hoặc bằng \(n\) có thể làm thay đổi số số hạng, dù đôi khi không làm đổi bậc tiệm cận.
+## 6. Dùng cấp số nhân để phân tích vòng lặp
 
-Tổng cấp số cộng và cấp số nhân biến việc đếm các vòng lặp nhiều lượt thành phép tính có công thức. Khi mô hình hóa đúng số hạng, cận và chi phí từng lượt, ta có thể giải thích rõ vì sao một thuật toán tăng theo \(n\), \(n^2\), \(\log n\) hay một biểu thức khác.
+### Vòng lặp nhân biến đếm
+
+~~~text
+i = 1
+while i < n:
+    do_constant_work()
+    i = 2 * i
+~~~
+
+Sau mỗi lần lặp, \(i\) được nhân đôi. Sau \(k\) lần, \(i=2^k\). Vòng lặp dừng khi:
+
+\[
+2^k\geq n
+\]
+
+Lấy logarit cơ số 2:
+
+\[
+k\geq\log_2 n
+\]
+
+Số lần lặp là \(\lceil\log_2 n\rceil\) với cách khởi tạo và điều kiện trên khi \(n>1\). Do đó thời gian là:
+
+\[
+T(n)\in\Theta(\log n)
+\]
+
+Điểm cần chú ý: số lần lặp của vòng này là logarit vì giá trị biến tăng theo cấp số nhân. Không phải vì thân vòng lặp chỉ có một dòng lệnh.
+
+### Vòng lặp giảm một nửa
+
+~~~text
+i = n
+while i > 1:
+    do_constant_work()
+    i = floor(i / 2)
+~~~
+
+Sau \(k\) lần, giá trị \(i\) xấp xỉ \(n/2^k\). Vòng lặp dừng khi giá trị còn không lớn hơn 1, nên số lần lặp là \(\Theta(\log n)\).
+
+### Vòng lặp có số lần thực hiện tăng theo lũy thừa
+
+~~~text
+for i = 1; i <= n; i = i * 2:
+    for j = 1; j <= i; j = j + 1:
+        do_constant_work()
+~~~
+
+Các giá trị của \(i\) là \(1,2,4,\ldots,2^k\), trong đó \(2^k\leq n<2^{k+1}\). Tổng số lần thực hiện thân vòng trong là:
+
+\[
+T(n)=1+2+4+\cdots+2^k
+=2^{k+1}-1
+\]
+
+Vì \(2^k\leq n<2^{k+1}\), tổng này bị chặn trên bởi một hằng số nhân với \(n\), đồng thời có số hạng cuối lớn hơn \(n/2\). Do đó:
+
+\[
+T(n)\in\Theta(n)
+\]
+
+Đây là ví dụ cho thấy một vòng ngoài chỉ chạy \(\Theta(\log n)\) lần nhưng tổng số thao tác của vòng trong có thể là \(\Theta(n)\).
+
+## 7. Tổng trong cây đệ quy
+
+Tổng cấp số cộng và cấp số nhân cũng xuất hiện khi cộng chi phí ở các mức của cây đệ quy.
+
+### Cây có số nút tăng gấp đôi mỗi mức
+
+Giả sử mỗi nút tạo ra hai nút con và chi phí xử lý tại mỗi nút là hằng số. Ở độ sâu:
+
+- Mức 0 có \(1\) nút.
+- Mức 1 có \(2\) nút.
+- Mức 2 có \(4\) nút.
+- Mức \(i\) có \(2^i\) nút.
+
+Nếu cây có \(h+1\) mức, tổng số nút là:
+
+\[
+1+2+4+\cdots+2^h
+=2^{h+1}-1
+\]
+
+Do đó tổng chi phí theo số nút là \(\Theta(2^h)\). Nếu mỗi nút tốn \(c\) thao tác, tổng chi phí là \(c(2^{h+1}-1)\), vẫn thuộc \(\Theta(2^h)\).
+
+### Merge sort: tổng chi phí tuyến tính trên mỗi mức
+
+Merge sort chia mảng thành hai nửa, giải đệ quy hai nửa và trộn kết quả. Ở mỗi mức của cây đệ quy, tổng kích thước các đoạn cần trộn là \(n\), nên chi phí của một mức là \(\Theta(n)\).
+
+Mỗi lần chia đôi kích thước, số mức trước khi đạt đoạn có một phần tử là \(\Theta(\log n)\). Vì vậy tổng chi phí là:
+
+\[
+T(n)=
+\underbrace{\Theta(n)+\Theta(n)+\cdots+\Theta(n)}_
+{\Theta(\log n)\text{ mức}}
+=\Theta(n\log n)
+\]
+
+Ở đây ta đang cộng một cấp số cộng có các số hạng bằng nhau, tức tổng của \(\Theta(\log n)\) giá trị \(\Theta(n)\). Cách nhìn theo cây đệ quy giúp giải thích trực tiếp kết quả của hệ thức \(T(n)=2T(n/2)+\Theta(n)\).
+
+### Khi chi phí mỗi mức giảm theo một nửa
+
+Giả sử \(n=2^k\), một số thuật toán có chi phí ở các mức lần lượt là:
+
+\[
+n+\frac{n}{2}+\frac{n}{4}+\cdots+1
+\]
+
+Đây là tổng cấp số nhân với công bội \(1/2\), nên:
+
+\[
+S=n\frac{1-(1/2)^{k+1}}{1-1/2}<2n
+\]
+
+Tổng bị chặn bởi \(2n\), và có số hạng đầu bằng \(n\), nên \(S\in\Theta(n)\). Nếu \(n\) không phải lũy thừa của 2, số mức và số hạng cuối thay đổi theo cách làm tròn, nhưng tổng vẫn bị chặn trên bởi \(2n\) và có cận dưới \(n\), nên vẫn là \(\Theta(n)\). Nhiều thuật toán có chi phí giảm theo kích thước ở mỗi mức có tổng toàn bộ vẫn tuyến tính.
+
+## 8. Cận trên và cận dưới khi dùng công thức tổng
+
+Trong phân tích tiệm cận, đôi khi không cần công thức chính xác. Ta có thể chặn tổng bằng những biểu thức đơn giản hơn.
+
+### Chặn tổng tăng tuyến tính
+
+Với \(1\leq i\leq n\):
+
+\[
+1+2+\cdots+n=\frac{n(n+1)}{2}
+\]
+
+Vì:
+
+\[
+\frac{n^2}{2}\leq\frac{n(n+1)}{2}\leq n^2
+\quad\text{với } n\geq1
+\]
+
+nên tổng là \(\Theta(n^2)\).
+
+### Chặn tổng nhân đôi
+
+Với \(k\geq0\):
+
+\[
+2^k\leq1+2+\cdots+2^k<2^{k+1}
+\]
+
+Do đó tổng là \(\Theta(2^k)\). Ta không cần cộng riêng từng số hạng.
+
+### Chặn tổng giảm theo tỷ lệ
+
+Với \(0<r<1\):
+
+\[
+a+ar+ar^2+\cdots+ar^k
+<\frac{a}{1-r}
+\]
+
+Nếu \(a\) và \(r\) là hằng số, tổng không vượt quá một hằng số. Đây là cách chứng minh một chuỗi chi phí giảm theo cấp số nhân có tổng hữu hạn bị chặn.
+
+## 9. Cách chọn công thức đúng
+
+Khi gặp một tổng, hãy làm theo các bước:
+
+1. Viết các số hạng đầu tiên để nhìn ra quy luật.
+2. Xác định số hạng đầu và số lượng số hạng.
+3. Tính hiệu hai số hạng liên tiếp. Nếu hiệu không đổi, đó là cấp số cộng.
+4. Nếu số hạng trước khác 0, tính tỷ số giữa hai số hạng liên tiếp. Nếu tỷ số không đổi, đó là cấp số nhân.
+5. Xác định công sai \(d\) hoặc công bội \(r\).
+6. Áp dụng công thức tổng hữu hạn với đúng cận chỉ số.
+7. Nếu cần Big-O hoặc Theta, xác định thành phần chi phối khi \(n\) lớn.
+8. Kiểm tra bằng cách thay một kích thước nhỏ để xem công thức có khớp với phép cộng trực tiếp không.
+
+Không phải tổng nào cũng là cấp số cộng hoặc cấp số nhân. Nếu hiệu và tỷ số đều thay đổi, có thể cần một công thức tổng khác, một phép chặn hoặc so sánh với tổng đã biết. Không nên ép một tổng vào công thức chỉ vì vài số hạng đầu trông giống nhau.
+
+## 10. Những lỗi thường gặp
+
+- **Nhầm số lượng số hạng:** tổng từ 0 đến \(n\) có \(n+1\) số hạng, còn từ 0 đến \(n-1\) có \(n\) số hạng.
+- **Nhầm công sai với công bội:** cấp số cộng có hiệu không đổi; cấp số nhân có tỷ số không đổi.
+- **Dùng công thức cấp số nhân khi \(r=1\):** công thức có mẫu \(1-r\), nên trường hợp \(r=1\) phải xử lý riêng.
+- **Bỏ số hạng đầu:** công thức tổng phụ thuộc \(a_1\); không phải mọi cấp số nhân đều bắt đầu bằng 1.
+- **Quên điều kiện của biến:** khi chuyển \(2^k\leq n<2^{k+1}\) sang tổng theo \(n\), cần dùng cả hai bất đẳng thức để lập cận.
+- **Đếm số mức sai:** cây có mức 0 đến mức \(h\) là \(h+1\) mức.
+- **Cộng chi phí mỗi mức không đúng:** merge sort có \(\Theta(n)\) việc ở mỗi mức và \(\Theta(\log n)\) mức; không phải chỉ có \(\Theta(\log n)\) thao tác.
+- **Cho rằng vòng ngoài logarit thì toàn bộ thuật toán logarit:** phải cộng số lần thực hiện của vòng trong ở từng vòng ngoài.
+- **Bỏ qua chi phí ngoài tổng:** sắp xếp, cấp phát hoặc xử lý đầu vào có thể thêm một thành phần vào hàm tổng.
+- **Dùng công thức chính xác nhưng kết luận sai lớp:** sau khi có tổng, vẫn phải rút gọn và xác định bậc tăng trưởng chi phối.
+
+## 11. Ví dụ tổng hợp: phân tích hai đoạn mã
+
+Xét hai đoạn mã sau.
+
+**Đoạn A:**
+
+~~~text
+for i = 1 to n:
+    for j = 1 to i:
+        work()
+~~~
+
+Số lần gọi thao tác:
+
+\[
+T_A(n)=\sum_{i=1}^{n}i
+=\frac{n(n+1)}{2}
+\in\Theta(n^2)
+\]
+
+**Đoạn B:**
+
+~~~text
+i = 1
+while i <= n:
+    work()
+    i = 2 * i
+~~~
+
+Giá trị \(i\) lần lượt là \(1,2,4,\ldots,2^k\), với \(2^k\leq n<2^{k+1}\). Số lần gọi thao tác là \(k+1=\lfloor\log_2 n\rfloor+1\), nên:
+
+\[
+T_B(n)\in\Theta(\log n)
+\]
+
+Đoạn A dùng tổng cấp số cộng vì số lần lặp bên trong tăng thêm một đơn vị. Đoạn B dùng lập luận logarit vì biến điều khiển được nhân đôi. Cả hai ví dụ đều cho thấy việc viết tổng hoặc xác định số mũ của biến điều khiển là bước quan trọng trước khi kết luận độ phức tạp.
+
+## Kết luận
+
+Tổng cấp số cộng mô tả tổng của các số hạng tăng hoặc giảm đều; công thức cơ bản là \(S_n=n(a_1+a_n)/2\). Tổng cấp số nhân mô tả các số hạng thay đổi theo một tỷ lệ cố định; với \(r\ne1\), công thức là \(S_n=a_1(1-r^n)/(1-r)\), còn \(r=1\) cho tổng \(na_1\).
+
+Trong phân tích thuật toán, cấp số cộng thường xuất hiện ở vòng lặp có giới hạn tuyến tính và tạo ra tổng bậc hai. Cấp số nhân xuất hiện ở vòng lặp nhân hoặc chia biến điều khiển, cây đệ quy và chi phí giảm theo từng mức. Khi xác định đúng số hạng, chỉ số và công sai hoặc công bội, ta có thể tính tổng, lập cận và chuyển kết quả thành ký pháp tiệm cận một cách có hệ thống.

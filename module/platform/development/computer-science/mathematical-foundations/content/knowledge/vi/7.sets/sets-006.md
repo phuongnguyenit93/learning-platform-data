@@ -1,497 +1,304 @@
 # Chứng minh hai tập bằng nhau bằng hai quan hệ bao hàm
 
-Hai tập bằng nhau khi chúng có đúng cùng các phần tử. Một cách chứng minh trực tiếp là tách yêu cầu đó thành hai phần: mọi phần tử của tập thứ nhất thuộc tập thứ hai, và mọi phần tử của tập thứ hai thuộc tập thứ nhất.
+Trong chương **Tập hợp**, bài học này trình bày phương pháp chứng minh hai tập hợp bằng nhau bằng cách chứng minh mỗi tập là tập con của tập còn lại. Đây là một kỹ thuật nền tảng của toán rời rạc: thay vì so sánh trực tiếp hai tập, ta lấy một phần tử tùy ý và chứng minh nó thuộc tập thứ hai, sau đó thực hiện chiều ngược lại.
 
-Ví dụ, để khẳng định hai cách lọc dữ liệu tạo cùng tập kết quả, phải kiểm tra cả việc bộ lọc thứ nhất không đưa ra phần tử ngoài kết quả của bộ lọc thứ hai và việc nó không bỏ sót phần tử mà bộ lọc thứ hai chấp nhận.
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc; đồng thời rèn khả năng lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. Phương pháp hai chiều bao hàm được dùng để chứng minh các đẳng thức tập hợp, xác minh kết quả truy vấn, phân tích tập dữ liệu và kiểm tra các phép biến đổi trên cấu trúc toán học.
 
-Trong chương **Tập hợp**, phương pháp hai quan hệ bao hàm là công cụ nền tảng để chứng minh đẳng thức, kiểm tra các mô tả tập bằng điều kiện và lập luận về tính tương đương của những mô hình dữ liệu.
+Sau bài học, người học có thể:
 
-## 1. Cơ sở logic của phương pháp
+- Phát biểu định nghĩa tập con và đẳng thức hai tập hợp.
+- Chuyển mục tiêu `A = B` thành hai mục tiêu `A ⊆ B` và `B ⊆ A`.
+- Viết chứng minh bao hàm bằng cách lấy phần tử tùy ý và suy luận từ điều kiện thuộc tập.
+- Chứng minh các đẳng thức tập hợp cơ bản bằng phương pháp phần tử.
+- Phân biệt bao hàm với bao hàm thực sự và nhận diện những suy luận thiếu một chiều.
+- Dùng phương pháp này để xác minh đặc tả và phép biến đổi dữ liệu trong khoa học máy tính.
 
-Cho \(A,B\subseteq U\). Theo định nghĩa:
+## 1. Tập con và quan hệ bao hàm
+
+Cho hai tập hợp `A` và `B`. Ta nói `A` là **tập con** của `B`, ký hiệu `A ⊆ B`, nếu mọi phần tử thuộc `A` cũng thuộc `B`:
 
 \[
 A\subseteq B
 \quad\Longleftrightarrow\quad
-\forall x\in U,\bigl(x\in A\rightarrow x\in B\bigr).
+\forall x\,(x\in A\Rightarrow x\in B).
 \]
 
-Quan hệ bao hàm \(A\subseteq B\) cho biết không phần tử nào của \(A\) nằm ngoài \(B\). Nó vẫn cho phép \(B\) có thêm phần tử.
+Để chứng minh `A ⊆ B`, ta không cần liệt kê tất cả phần tử của `A`. Ta lấy một phần tử `x` tùy ý, giả sử `x ∈ A`, rồi chứng minh `x ∈ B`. Vì `x` được chọn tùy ý, kết luận đúng với mọi phần tử của `A`.
 
-Hai tập bằng nhau khi:
+Một số tính chất cơ bản:
+
+- **Phản xạ:** `A ⊆ A` với mọi tập `A`.
+- **Bắc cầu:** nếu `A ⊆ B` và `B ⊆ C` thì `A ⊆ C`.
+- **Tập rỗng:** `∅ ⊆ A` với mọi tập `A`, vì không có phần tử nào của `∅` có thể làm phản ví dụ.
+
+Nếu `A ⊆ B` nhưng `A ≠ B`, ta nói `A` là **tập con thực sự** của `B`, ký hiệu `A ⊊ B` (một số tài liệu dùng `A ⊂ B`; cần xem quy ước ký hiệu của tài liệu). Bao hàm thực sự đòi hỏi có ít nhất một phần tử thuộc `B` nhưng không thuộc `A`.
+
+## 2. Đẳng thức hai tập hợp và nguyên lý ngoại diên
+
+Hai tập hợp `A` và `B` bằng nhau khi chúng có chính xác cùng các phần tử. Nguyên lý này được gọi là **nguyên lý ngoại diên của tập hợp**:
 
 \[
-\forall x\in U,\bigl(x\in A\leftrightarrow x\in B\bigr).
+A=B
+\quad\Longleftrightarrow\quad
+\forall x\,(x\in A\Longleftrightarrow x\in B).
 \]
 
-Một tương đương gồm hai chiều kéo theo, nên:
+Từ định nghĩa tập con, ta có tiêu chuẩn tương đương:
 
 \[
 \boxed{A=B\quad\Longleftrightarrow\quad
-A\subseteq B\ \land\ B\subseteq A.}
+(A\subseteq B)\land(B\subseteq A).}
 \]
 
-Đây là tính phản đối xứng của quan hệ bao hàm, đồng thời là khuôn chứng minh mà bài học sử dụng.
+Đây là phương pháp **chứng minh bằng hai quan hệ bao hàm** hay **chứng minh hai chiều**. Ta tách mục tiêu thành hai phần:
 
-### Bao hàm không bắt buộc nghiêm ngặt
+1. Chứng minh `A ⊆ B`: mọi phần tử của `A` đều thuộc `B`.
+2. Chứng minh `B ⊆ A`: mọi phần tử của `B` đều thuộc `A`.
 
-Ký hiệu \(\subseteq\) cho phép hai tập bằng nhau. Bao hàm nghiêm ngặt có thể viết \(A\subsetneq B\), nghĩa là \(A\subseteq B\) và \(A\ne B\).
+Khi cả hai chiều đúng, mỗi tập chứa tất cả phần tử của tập kia. Do đó chúng có cùng các phần tử và bằng nhau.
 
-Muốn chứng minh bằng nhau, cần hai bao hàm không nghiêm ngặt. Không thể có đồng thời \(A\subsetneq B\) và \(B\subsetneq A\).
+Điểm cần nhớ là chỉ một chiều bao hàm chưa đủ. `A ⊆ B` chỉ cho biết `A` nằm trong `B`; `B` vẫn có thể chứa thêm phần tử. Muốn kết luận bằng nhau, phải chứng minh cả chiều ngược lại.
 
-## 2. Khuôn viết một chứng minh
+## 3. Mẫu chứng minh bằng hai quan hệ bao hàm
 
-Một bản chứng minh có thể có cấu trúc:
+Khi cần chứng minh `A = B`, có thể trình bày theo khuôn sau:
 
 ```text
-Cần chứng minh A = B.
+Ta chứng minh A = B.
 
-Chiều A ⊆ B:
-    Lấy x tùy ý và giả sử x thuộc A.
-    Dùng định nghĩa của A cùng các dữ kiện đã biết.
-    Suy ra x thuộc B.
-    Vậy A ⊆ B.
+Chiều 1: A ⊆ B.
+Lấy x tùy ý và giả sử x ∈ A.
+Từ định nghĩa của A và các giả thiết, suy ra x ∈ B.
+Vậy A ⊆ B.
 
-Chiều B ⊆ A:
-    Lấy x tùy ý và giả sử x thuộc B.
-    Dùng định nghĩa của B cùng các dữ kiện đã biết.
-    Suy ra x thuộc A.
-    Vậy B ⊆ A.
+Chiều 2: B ⊆ A.
+Lấy x tùy ý và giả sử x ∈ B.
+Từ định nghĩa của B và các giả thiết, suy ra x ∈ A.
+Vậy B ⊆ A.
 
-Do hai quan hệ bao hàm, A = B.
+Từ hai chiều bao hàm, kết luận A = B.
 ```
 
-Trong mỗi chiều, có thể dùng một tên biến khác. Điều quan trọng là đối tượng phải tùy ý trong tập xuất phát, thay vì chỉ là một phần tử thuận tiện.
+Trong mỗi chiều, phần tử `x` phải được chọn **tùy ý**. Không nên chọn một giá trị cụ thể rồi xem đó là chứng minh cho mọi phần tử, trừ khi tập đang xét thực sự chỉ có một phần tử và điều này đã được xác lập.
 
-### 2.1. “Lấy phần tử tùy ý” là một giả thiết điều kiện
+Một cách viết ngắn gọn hơn là bắt đầu từ `x ∈ A` và chứng minh tương đương `x ∈ B`, nhưng cần bảo đảm các phép biến đổi đều có thể đảo chiều. Nếu chỉ suy ra một chiều kéo theo, ta mới chứng minh được một quan hệ bao hàm.
 
-Câu “lấy \(x\in A\) tùy ý” được hiểu là xét một đối tượng bất kỳ dưới giả thiết nó thuộc \(A\). Ta đang chứng minh:
+## 4. Ví dụ 1: hai cách mô tả tập số chẵn
 
-\[
-x\in A\rightarrow x\in B.
-\]
-
-Cách viết đó không cần giả sử \(A\) thực sự có phần tử. Nếu \(A=\varnothing\), quan hệ \(A\subseteq B\) vẫn đúng vì không có phần tử nào của \(A\) vi phạm.
-
-Nếu muốn tránh hiểu nhầm, có thể viết đầy đủ “Lấy \(x\in U\) tùy ý và giả sử \(x\in A\)”.
-
-### 2.2. Điểm xuất phát và điểm đến khác nhau ở mỗi chiều
-
-Ở chiều \(A\subseteq B\), dữ kiện xuất phát là \(x\in A\), mục tiêu là \(x\in B\). Không được dùng \(x\in B\) như một điều đã biết.
-
-Ở chiều ngược, vai trò đổi lại. Có thể suy luận bằng một ý tưởng khác; hai chiều không nhất thiết có cùng độ dài.
-
-## 3. Khai triển định nghĩa thành điều kiện phần tử
-
-Những quy tắc thường dùng là:
-
-| Thông tin về phần tử | Điều kiện tương đương |
-|---|---|
-| \(x\in A\cup B\) | \(x\in A\lor x\in B\) |
-| \(x\in A\cap B\) | \(x\in A\land x\in B\) |
-| \(x\in A\setminus B\) | \(x\in A\land x\notin B\) |
-| \(x\in A^c\) | \(x\in U\land x\notin A\) |
-| \(x\in\{y\in D:P(y)\}\) | \(x\in D\land P(x)\) |
-
-Nếu tập được mô tả bằng một công thức tạo phần tử:
+Xét hai tập con của số nguyên:
 
 \[
-S=\{f(t):t\in D\},
+A=\{n\in\mathbb Z\mid n\text{ là số chẵn}\},
 \]
-
-thì:
 
 \[
-x\in S
-\quad\Longleftrightarrow\quad
-\exists t\in D,\ x=f(t).
+B=\{2k\mid k\in\mathbb Z\}.
 \]
 
-Để đi từ một mô tả tham số sang mô tả khác, thường phải tạo một nhân chứng mới. Nhân chứng đó cần thuộc đúng miền và cho đúng giá trị \(x\).
+Ta chứng minh `A = B`.
 
-Không nhất thiết phải liệt kê phần tử. Các điều kiện logic và các nhân chứng cho phép chứng minh cả những đẳng thức giữa tập vô hạn.
+**Chiều 1: chứng minh `A ⊆ B`.** Lấy `n` tùy ý thuộc `A`. Theo định nghĩa của `A`, `n` là số nguyên chẵn. Do đó tồn tại `k ∈ ℤ` sao cho `n=2k`. Theo định nghĩa của `B`, ta có `n ∈ B`. Vậy `A ⊆ B`.
 
-## 4. Ví dụ 1: Miền số nguyên tạo ra một đẳng thức
+**Chiều 2: chứng minh `B ⊆ A`.** Lấy `n` tùy ý thuộc `B`. Theo định nghĩa của `B`, tồn tại `k ∈ ℤ` sao cho `n=2k`. Vì `k` là số nguyên nên `n` là số nguyên chẵn. Do đó `n ∈ A`. Vậy `B ⊆ A`.
 
-Cho:
+Từ hai chiều, suy ra:
 
 \[
-A=\{n\in\mathbb Z:n>3\},
-\qquad
-B=\{n\in\mathbb Z:n\ge4\}.
+\boxed{A=B.}
 \]
 
-Chứng minh \(A=B\).
+Ví dụ cho thấy hai tập có thể được mô tả bằng ngôn ngữ khác nhau: một tập dùng tính chất “số chẵn”, tập kia dùng dạng biểu diễn `2k`. Chứng minh hai chiều xác nhận hai cách mô tả tạo ra cùng một tập.
 
-**Chiều \(A\subseteq B\).** Lấy \(n\in A\). Khi đó \(n\) là số nguyên và \(n>3\). Do không có số nguyên nào nằm nghiêm ngặt giữa 3 và 4, ta có \(n\ge4\). Vậy \(n\in B\).
+## 5. Ví dụ 2: chứng minh luật phân phối của giao đối với hợp
 
-**Chiều \(B\subseteq A\).** Lấy \(n\in B\). Khi đó \(n\in\mathbb Z\) và \(n\ge4>3\), nên \(n\in A\).
-
-Hai chiều cho \(A=B\). \(\square\)
-
-Nếu thay miền \(\mathbb Z\) bằng \(\mathbb R\), đẳng thức không còn đúng: \(3.5\) thuộc tập thứ nhất nhưng không thuộc tập thứ hai. Chiều đầu đã dùng tính rời rạc của số nguyên, nên miền là một phần thiết yếu của lập luận.
-
-## 5. Ví dụ 2: Luật phân phối của giao qua hợp
-
-**Mệnh đề.** Với mọi tập \(A,B,C\):
+Với ba tập `A`, `B`, `C`, ta chứng minh:
 
 \[
-A\cap(B\cup C)=(A\cap B)\cup(A\cap C).
+\boxed{A\cap(B\cup C)=(A\cap B)\cup(A\cap C).}
 \]
 
-### Chiều từ trái sang phải
+Theo định nghĩa:
 
-Lấy:
+- `x ∈ A ∩ (B ∪ C)` khi và chỉ khi `x ∈ A` và (`x ∈ B` hoặc `x ∈ C`).
+- `x ∈ (A ∩ B) ∪ (A ∩ C)` khi và chỉ khi (`x ∈ A` và `x ∈ B`) hoặc (`x ∈ A` và `x ∈ C`).
 
-\[
-x\in A\cap(B\cup C).
-\]
+Ta trình bày theo hai chiều.
 
-Khi đó \(x\in A\) và \(x\in B\cup C\). Từ điều thứ hai, \(x\in B\) hoặc \(x\in C\).
+**Chiều 1:** giả sử `x ∈ A ∩ (B ∪ C)`. Khi đó `x ∈ A` và `x ∈ B ∪ C`. Vì `x ∈ B ∪ C`, ta có `x ∈ B` hoặc `x ∈ C`.
 
-- Nếu \(x\in B\), kết hợp \(x\in A\), ta có \(x\in A\cap B\).
-- Nếu \(x\in C\), kết hợp \(x\in A\), ta có \(x\in A\cap C\).
+- Nếu `x ∈ B`, thì `x ∈ A ∩ B`, nên `x ∈ (A ∩ B) ∪ (A ∩ C)`.
+- Nếu `x ∈ C`, thì `x ∈ A ∩ C`, nên `x ∈ (A ∩ B) ∪ (A ∩ C)`.
 
-Trong cả hai trường hợp:
-
-\[
-x\in(A\cap B)\cup(A\cap C).
-\]
-
-Vậy:
+Trong cả hai trường hợp, kết luận đều đúng. Vậy:
 
 \[
 A\cap(B\cup C)\subseteq(A\cap B)\cup(A\cap C).
 \]
 
-### Chiều từ phải sang trái
+**Chiều 2:** giả sử `x ∈ (A ∩ B) ∪ (A ∩ C)`. Khi đó xảy ra ít nhất một trong hai trường hợp:
 
-Lấy:
+- `x ∈ A ∩ B`, suy ra `x ∈ A` và `x ∈ B`. Do đó `x ∈ B ∪ C`, nên `x ∈ A ∩ (B ∪ C)`.
+- `x ∈ A ∩ C`, suy ra `x ∈ A` và `x ∈ C`. Do đó `x ∈ B ∪ C`, nên `x ∈ A ∩ (B ∪ C)`.
 
-\[
-x\in(A\cap B)\cup(A\cap C).
-\]
-
-Xét hai khả năng theo định nghĩa hợp:
-
-- Nếu \(x\in A\cap B\), thì \(x\in A\) và \(x\in B\). Suy ra \(x\in A\) và \(x\in B\cup C\).
-- Nếu \(x\in A\cap C\), thì \(x\in A\) và \(x\in C\). Ta cũng có \(x\in A\) và \(x\in B\cup C\).
-
-Trong cả hai khả năng, \(x\in A\cap(B\cup C)\). Vì thế có bao hàm ngược, và hai tập bằng nhau. \(\square\)
-
-Các khả năng không cần rời nhau. Nếu \(x\) thuộc cả \(B\) lẫn \(C\), một trong hai nhánh đã đủ suy ra mục tiêu.
-
-## 6. Ví dụ 3: Một đẳng thức với phép hiệu lồng nhau
-
-**Mệnh đề.** Với mọi tập \(A,B,C\):
+Vậy:
 
 \[
-A\setminus(B\setminus C)
-=(A\setminus B)\cup(A\cap C).
+(A\cap B)\cup(A\cap C)\subseteq A\cap(B\cup C).
 \]
 
-### Chiều từ trái sang phải
+Từ hai chiều bao hàm, ta có đẳng thức cần chứng minh.
 
-Lấy \(x\in A\setminus(B\setminus C)\). Ta có:
+## 6. Ví dụ 3: hiệu hai tập và giao với phần bù
+
+Cho `U` là tập nền, `A,B ⊆ U` và `Bᶜ = U \ B` là phần bù của `B` trong `U`. Hiệu hai tập được định nghĩa:
 
 \[
-x\in A,
-\qquad x\notin B\setminus C.
+A\setminus B=\{x\in U\mid x\in A\land x\notin B\}.
 \]
 
-Xét việc \(x\) có thuộc \(B\) không.
-
-- Nếu \(x\notin B\), thì \(x\in A\setminus B\), nên thuộc vế phải.
-- Nếu \(x\in B\), từ \(x\notin B\setminus C\) suy ra \(x\in C\). Thật vậy, nếu \(x\notin C\), kết hợp \(x\in B\) sẽ cho \(x\in B\setminus C\), mâu thuẫn. Do đó \(x\in A\cap C\), cũng thuộc vế phải.
-
-Vậy vế trái là tập con của vế phải.
-
-### Chiều từ phải sang trái
-
-Lấy \(x\in(A\setminus B)\cup(A\cap C)\).
-
-- Nếu \(x\in A\setminus B\), thì \(x\in A\) và \(x\notin B\). Vì thế \(x\notin B\setminus C\), nên \(x\in A\setminus(B\setminus C)\).
-- Nếu \(x\in A\cap C\), thì \(x\in A\) và \(x\in C\). Một phần tử thuộc \(C\) không thể đồng thời thuộc \(B\setminus C\), nên kết luận tương tự.
-
-Vậy vế phải là tập con của vế trái. Hai tập bằng nhau. \(\square\)
-
-Điểm cần chú ý là:
+Ta chứng minh:
 
 \[
-x\notin B\setminus C
-\quad\Longleftrightarrow\quad
-\neg(x\in B\land x\notin C).
+\boxed{A\setminus B=A\cap B^c.}
 \]
 
-Theo De Morgan, điều này cho \(x\notin B\) **hoặc** \(x\in C\), chứ không bắt buộc cả hai. Việc chia trường hợp trong chiều đầu thể hiện chính phép hoặc đó.
+**Chiều 1:** lấy `x ∈ A \ B`. Theo định nghĩa, `x ∈ A` và `x ∉ B`. Vì `x ∈ U` và không thuộc `B`, nên `x ∈ Bᶜ`. Do đó `x ∈ A ∩ Bᶜ`. Suy ra `A \ B ⊆ A ∩ Bᶜ`.
 
-## 7. Ví dụ 4: Hai tập mô tả bằng tham số
+**Chiều 2:** lấy `x ∈ A ∩ Bᶜ`. Khi đó `x ∈ A` và `x ∈ Bᶜ`. Theo định nghĩa phần bù, `x ∈ U` và `x ∉ B`. Vì thế `x ∈ A \ B`. Suy ra `A ∩ Bᶜ ⊆ A \ B`.
 
-Cho:
+Vậy hai tập bằng nhau. Ví dụ này nhấn mạnh rằng khi dùng phần bù, phải xác định tập nền `U`; nếu không nêu tập nền, ký hiệu phần bù có thể không rõ nghĩa.
+
+## 7. Ví dụ 4: ảnh của hợp qua một hàm
+
+Cho hàm `f: X → Y` và hai tập con `A,B ⊆ X`. Ảnh của tập `A` là:
 
 \[
-S=\{2k+1:k\in\mathbb Z\},
-\qquad
-T=\{2t-1:t\in\mathbb Z\}.
+f(A)=\{f(x)\mid x\in A\}.
 \]
 
-Chứng minh \(S=T\).
-
-**Chiều \(S\subseteq T\).** Lấy \(x\in S\). Có \(k\in\mathbb Z\) sao cho \(x=2k+1\). Đặt \(t=k+1\), khi đó \(t\in\mathbb Z\) và:
+Ta chứng minh:
 
 \[
-2t-1=2(k+1)-1=2k+1=x.
+\boxed{f(A\cup B)=f(A)\cup f(B).}
 \]
 
-Vậy \(x\in T\).
+**Chiều 1:** lấy `y ∈ f(A ∪ B)`. Theo định nghĩa ảnh, tồn tại `x ∈ A ∪ B` sao cho `y=f(x)`. Vì `x ∈ A ∪ B`, ta có `x ∈ A` hoặc `x ∈ B`.
 
-**Chiều \(T\subseteq S\).** Lấy \(x\in T\). Có \(t\in\mathbb Z\) sao cho \(x=2t-1\). Đặt \(k=t-1\), khi đó \(k\in\mathbb Z\) và:
+- Nếu `x ∈ A`, thì `y=f(x) ∈ f(A)`.
+- Nếu `x ∈ B`, thì `y=f(x) ∈ f(B)`.
+
+Do đó `y ∈ f(A) ∪ f(B)`, suy ra `f(A ∪ B) ⊆ f(A) ∪ f(B)`.
+
+**Chiều 2:** lấy `y ∈ f(A) ∪ f(B)`. Khi đó `y ∈ f(A)` hoặc `y ∈ f(B)`.
+
+- Nếu `y ∈ f(A)`, tồn tại `x ∈ A` sao cho `y=f(x)`. Vì `A ⊆ A ∪ B`, ta có `x ∈ A ∪ B`, nên `y ∈ f(A ∪ B)`.
+- Nếu `y ∈ f(B)`, tồn tại `x ∈ B` sao cho `y=f(x)`. Vì `B ⊆ A ∪ B`, ta cũng có `y ∈ f(A ∪ B)`.
+
+Vậy `f(A) ∪ f(B) ⊆ f(A ∪ B)`. Kết hợp hai chiều, ta có đẳng thức.
+
+Đẳng thức này đúng với mọi hàm `f`, không cần giả thiết đơn ánh hay toàn ánh. Khi làm việc với giao của hai tập, ảnh của giao chỉ luôn được bao hàm trong giao của các ảnh; chiều ngược lại nói chung cần điều kiện bổ sung như tính đơn ánh. Không nên áp dụng máy móc luật phân phối của ảnh đối với hợp cho phép giao.
+
+## 8. Cách dùng tương đương logic để rút gọn chứng minh
+
+Một chứng minh bằng phần tử có thể được viết thành chuỗi tương đương:
 
 \[
-2k+1=2(t-1)+1=2t-1=x.
+x\in A
+\Longleftrightarrow P(x)
+\Longleftrightarrow Q(x)
+\Longleftrightarrow x\in B.
 \]
 
-Vậy \(x\in S\).
+Nếu mọi dấu `⇔` đều được giải thích bằng định nghĩa hoặc luật logic hợp lệ, ta có thể kết luận `A=B` theo nguyên lý ngoại diên.
 
-Do đó \(S=T\). \(\square\)
-
-Hai tham số ở hai cách mô tả không cần nhận cùng giá trị. Chỉ cần mỗi giá trị phần tử được sinh ở một phía cũng có một cách sinh hợp lệ ở phía còn lại.
-
-### Vì sao không được đổi miền tham số tùy tiện?
-
-Nếu thay \(\mathbb Z\) bằng \(\mathbb N=\{0,1,2,\ldots\}\) ở cả hai tập, ta có:
-
-\[
-S_0=\{1,3,5,\ldots\},
-\qquad
-T_0=\{-1,1,3,5,\ldots\}.
-\]
-
-Khi đó \(-1\in T_0\) nhưng \(-1\notin S_0\), nên hai tập không bằng nhau.
-
-Chỗ chứng minh hỏng là phép chọn \(k=t-1\): với \(t=0\), ta được \(k=-1\notin\mathbb N\). Mỗi nhân chứng cần được kiểm tra miền, không chỉ kiểm tra đẳng thức đại số.
-
-## 8. Có thể viết gọn bằng chuỗi tương đương
-
-Khi đã quen với hai chiều, có thể dùng một phần tử tùy ý và viết:
+Ví dụ, với `A,B,C` là các tập:
 
 \[
 \begin{aligned}
 x\in A\cap(B\cup C)
 &\Longleftrightarrow x\in A\land(x\in B\lor x\in C)\\
-&\Longleftrightarrow (x\in A\land x\in B)
-\lor(x\in A\land x\in C)\\
+&\Longleftrightarrow (x\in A\land x\in B)\lor
+                    (x\in A\land x\in C)\\
 &\Longleftrightarrow x\in(A\cap B)\cup(A\cap C).
 \end{aligned}
 \]
 
-Mỗi dấu \(\Longleftrightarrow\) bảo đảm cả hai chiều. Do đó chuỗi này đồng thời hoàn thành hai quan hệ bao hàm.
+Chuỗi tương đương này cô đọng hai chiều bao hàm vào một dòng lập luận. Tuy nhiên, nếu một bước chỉ là kéo theo `⇒` chứ không phải tương đương `⇔`, không thể kết luận hai tập bằng nhau chỉ từ chuỗi đó.
 
-Nếu một bước chỉ chứng minh được \(\Longrightarrow\), chuỗi mới chỉ cung cấp một chiều. Không được đổi ký hiệu sang tương đương để làm lời giải trông ngắn hơn.
+## 9. Chứng minh bao hàm thực sự
 
-Cách tách riêng hai chiều thường dễ kiểm tra khi phải dựng nhân chứng, chia nhiều trường hợp hoặc dùng các lập luận khác nhau ở hai phía. Chuỗi tương đương phù hợp khi các định nghĩa và quy tắc logic đều đảo chiều rõ ràng.
-
-## 9. Khi một phía là tập rỗng
-
-Muốn chứng minh \(A=\varnothing\), một trong hai bao hàm luôn đúng:
+Để chứng minh `A ⊊ B`, cần có cả:
 
 \[
-\varnothing\subseteq A.
+A\subseteq B
+\quad\text{và}\quad
+\exists x\,(x\in B\land x\notin A).
 \]
 
-Phần cần chứng minh là:
+Phần thứ nhất chứng minh mọi phần tử của `A` nằm trong `B`. Phần thứ hai cung cấp một nhân chứng thuộc `B` nhưng không thuộc `A`, qua đó chứng minh hai tập không bằng nhau.
 
-\[
-A\subseteq\varnothing.
-\]
+Ví dụ, `2ℤ ⊊ ℤ`:
 
-Nghĩa là không có phần tử nào thuộc \(A\). Một cách viết là giả sử \(x\in A\) rồi suy ra mâu thuẫn.
+- Mọi số nguyên chẵn đều là số nguyên, nên `2ℤ ⊆ ℤ`.
+- Số `1` thuộc `ℤ` nhưng không thuộc `2ℤ`, nên `ℤ` có phần tử không thuộc `2ℤ`.
 
-Ví dụ, đặt:
+Do đó `2ℤ` là tập con thực sự của `ℤ`.
 
-\[
-A=\{x\in\mathbb R:x^2<0\}.
-\]
+## 10. Các lỗi thường gặp
 
-Nếu \(x\in A\), thì \(x\) thực và \(x^2<0\). Nhưng bình phương một số thực không âm, mâu thuẫn. Vậy \(A\) không có phần tử và \(A=\varnothing\).
+| Lỗi | Vì sao chưa đủ hoặc sai? | Cách khắc phục |
+|---|---|---|
+| Chỉ chứng minh `A ⊆ B` rồi kết luận `A = B` | `B` có thể chứa phần tử không thuộc `A` | Chứng minh thêm `B ⊆ A` |
+| Chọn một phần tử cụ thể để chứng minh bao hàm | Một ví dụ không đại diện cho mọi phần tử | Lấy phần tử tùy ý trong tập nguồn |
+| Bắt đầu từ `x ∈ A` nhưng dùng điều cần chứng minh `x ∈ B` | Lập luận vòng tròn | Chỉ dùng định nghĩa, giả thiết và kết quả đã được chứng minh |
+| Đảo chiều một suy luận không tương đương | Có thể làm mất một chiều bao hàm | Kiểm tra điều kiện đảo chiều hoặc chứng minh riêng |
+| Bỏ qua miền của biến | Có thể dùng sai tập nền, đặc biệt với phần bù | Ghi rõ `x ∈ U` hoặc miền đang xét |
+| Nhầm `⊆` với `⊊` | Bao hàm không nhất thiết là bao hàm thực sự | Muốn chứng minh thực sự phải tìm phần tử của tập lớn không thuộc tập nhỏ |
+| Dựa vào hình vẽ Venn như một chứng minh | Hình chỉ minh họa một cách bố trí, không bao quát mọi tập | Viết lập luận cho phần tử tùy ý |
 
-Việc một chiều là hiển nhiên không làm mất yêu cầu logic hai chiều; nó chỉ cho phép trình bày phần đó ngắn hơn.
+Một lỗi khác là dùng số phần tử để thay thế hoàn toàn chứng minh bao hàm. Với tập hữu hạn, nếu đã chứng minh `A ⊆ B` và `|A|=|B|`, ta có thể suy ra `A=B`. Nhưng điều kiện hữu hạn và đẳng thức lực lượng phải được xác lập. Chỉ biết hai tập có cùng số phần tử không đủ để kết luận chúng bằng nhau; chẳng hạn `{1,2}` và `{3,4}` có cùng lực lượng nhưng không bằng nhau.
 
-## 10. Các đường tắt cần điều kiện rõ ràng
+## 11. Liên hệ với đặc tả và xử lý dữ liệu
 
-### 10.1. Có thể dùng một tập trung gian
+Phương pháp hai chiều bao hàm hữu ích khi hai biểu thức mô tả cùng một tập dữ liệu theo hai cách khác nhau.
 
-Nếu đã biết:
+**Ví dụ về lọc dữ liệu.** Giả sử `A` là tập bản ghi có trạng thái `active`, còn `B` là tập bản ghi được truy vấn bằng điều kiện `status = ACTIVE`. Muốn chứng minh hai cách lọc cho cùng kết quả, ta cần:
 
-\[
-A\subseteq C\subseteq B,
-\]
+- Mọi bản ghi được đưa vào `A` đều thỏa điều kiện truy vấn của `B`.
+- Mọi bản ghi được truy vấn đưa vào `B` đều thỏa định nghĩa của `A`.
 
-thì có \(A\subseteq B\) theo tính bắc cầu. Nhưng muốn kết luận \(A=B\), vẫn cần \(B\subseteq A\) hoặc một lập luận khác đủ mạnh.
+Nếu chỉ chứng minh chiều đầu, truy vấn có thể bỏ sót bản ghi hợp lệ. Nếu chỉ chứng minh chiều sau, truy vấn có thể trả về bản ghi thừa. Hai chiều bảo đảm hai tập kết quả trùng nhau.
 
-Một chuỗi bao hàm chỉ đi theo một hướng không tự trở thành chuỗi đẳng thức.
+**Ví dụ về quyền truy cập.** Gọi `A` là tập người dùng được phép truy cập theo chính sách và `B` là tập người dùng mà hàm kiểm tra quyền trả về `true`. Chứng minh `A=B` cần xác nhận hàm chấp nhận mọi người dùng hợp lệ và không chấp nhận người dùng nào nằm ngoài chính sách.
 
-### 10.2. Cùng số phần tử chưa đủ
+Trong cả hai trường hợp, phần tử `x` có thể là bản ghi, người dùng, mã định danh hoặc đối tượng bất kỳ. Cấu trúc chứng minh không thay đổi: lấy một phần tử tùy ý, khai triển định nghĩa, rồi chứng minh điều kiện thành viên tương ứng.
 
-Hai tập hữu hạn:
+## 12. Quy trình thực hiện
 
-\[
-A=\{1,2\},\qquad B=\{3,4\}
-\]
+Khi cần chứng minh hai tập `A` và `B` bằng nhau, hãy thực hiện:
 
-có cùng số phần tử nhưng không bằng nhau. Số lượng không xác định danh tính phần tử.
+1. **Viết định nghĩa của hai tập:** chuyển mô tả bằng lời thành điều kiện thành viên `P(x)` và `Q(x)`.
+2. **Xác định miền:** nêu rõ phần tử `x` lấy từ tập nền hoặc miền nào.
+3. **Chứng minh chiều thứ nhất:** giả sử `x ∈ A`, dùng định nghĩa để suy ra `x ∈ B`.
+4. **Chứng minh chiều thứ hai:** giả sử `x ∈ B`, dùng định nghĩa để suy ra `x ∈ A`.
+5. **Kết luận:** viện dẫn tiêu chuẩn ngoại diên hoặc tiêu chuẩn hai bao hàm để kết luận `A=B`.
+6. **Kiểm tra trường hợp biên:** xem xét tập rỗng, tập toàn phần, phần tử biên và các điều kiện của phần bù nếu có.
 
-### 10.3. Hữu hạn, cùng số phần tử và một bao hàm
+Trước khi hoàn tất, tự hỏi:
 
-Nếu \(A,B\) hữu hạn, \(A\subseteq B\) và \(|A|=|B|\), thì có thể kết luận \(A=B\).
+- Mỗi chiều có bắt đầu từ đúng giả thiết thuộc tập nguồn không?
+- Phần tử được chọn có tùy ý không?
+- Có sử dụng định nghĩa của tập đích để chứng minh thành viên không?
+- Mọi phép biến đổi có thể đảo chiều hay chỉ là kéo theo?
+- Hai tập có cùng tập nền và cùng cách diễn giải phần tử không?
+- Nếu kết luận là bao hàm thực sự, đã đưa ra nhân chứng chứng minh hai tập khác nhau chưa?
 
-Thật vậy, nếu có một phần tử của \(B\) nằm ngoài \(A\), tập \(B\) phải chứa ít nhất \(|A|+1\) phần tử, trái với số lượng bằng nhau.
+## 13. Ghi nhớ
 
-Đường tắt này đã dùng thông tin hữu hạn để bảo đảm chiều còn lại. Không được bỏ điều kiện hữu hạn khi dùng lập luận trừ hoặc đếm phần tử theo cách đó.
-
-Phương pháp hai bao hàm không cần giả thiết hữu hạn, nên dùng được trực tiếp cho nhiều đẳng thức giữa các tập vô hạn.
-
-## 11. Ứng dụng: Hai cách lọc tạo cùng tập kết quả
-
-Cho \(U\) là tập người dùng ở một thời điểm cố định. Đặt:
-
-\[
-Active(u):\text{ “}u\text{ đang hoạt động”},
-\]
-
-\[
-Paid(u):\text{ “}u\text{ có gói trả phí”},
-\qquad
-Trial(u):\text{ “}u\text{ đang dùng thử”}.
-\]
-
-Cách lọc thứ nhất trả về:
-
-\[
-R_1=\{u\in U:Active(u)\land(Paid(u)\lor Trial(u))\}.
-\]
-
-Cách thứ hai hợp hai nhóm:
-
-\[
-R_2=
-\{u\in U:Active(u)\land Paid(u)\}
-\cup
-\{u\in U:Active(u)\land Trial(u)\}.
-\]
-
-Để chứng minh cùng kết quả:
-
-**\(R_1\subseteq R_2\).** Một người trong \(R_1\) đang hoạt động và thuộc ít nhất một trong hai loại trả phí hoặc dùng thử. Vì thế họ thuộc ít nhất một nhóm tạo \(R_2\).
-
-**\(R_2\subseteq R_1\).** Một người thuộc \(R_2\) xuất hiện trong một trong hai nhóm. Nhóm nào cũng bảo đảm đang hoạt động, đồng thời bảo đảm trả phí hoặc dùng thử. Vậy họ thuộc \(R_1\).
-
-Do đó \(R_1=R_2\).
-
-Đây là mô hình kết quả theo tập hợp, không lưu số lần xuất hiện. Nếu một cơ chế truy vấn thực tế giữ bản ghi lặp hoặc thứ tự, việc chứng minh cùng tập phần tử chưa tự chứng minh hai kết quả có cùng số lần và cùng thứ tự. Phải khớp cấu trúc kết quả của chương trình với đối tượng toán học đang dùng.
-
-## 12. Dùng một bao hàm thất bại để tìm phản ví dụ
-
-Xét đẳng thức được đề xuất:
-
-\[
-A\setminus(B\cap C)
-\stackrel{?}{=}
-(A\setminus B)\cap(A\setminus C).
-\]
-
-Khi thử chiều từ trái sang phải, ta có:
-
-\[
-x\in A,
-\qquad \neg(x\in B\land x\in C).
-\]
-
-Phủ định phép hội chỉ cho \(x\notin B\) hoặc \(x\notin C\). Trong khi đó, vế phải đòi cả \(x\notin B\) lẫn \(x\notin C\). Nghĩa vụ mạnh hơn này gợi một trường hợp phản ví dụ: \(x\in B\) nhưng \(x\notin C\).
-
-Chọn:
-
-\[
-A=\{1\},\qquad B=\{1\},\qquad C=\varnothing.
-\]
-
-Khi đó vế trái bằng \(\{1\}\), còn vế phải bằng \(\varnothing\). Đẳng thức sai.
-
-Công thức đúng là:
-
-\[
-A\setminus(B\cap C)
-=(A\setminus B)\cup(A\setminus C).
-\]
-
-Một chiều chứng minh chưa hoàn thành có thể là dấu hiệu còn thiếu ý tưởng, nhưng cũng có thể chỉ ra phát biểu sai. Cần kiểm tra điều kiện phần tử trước khi cố ép kết luận.
-
-## 13. Những lỗi thường gặp
-
-### 13.1. Chỉ chứng minh một chiều
-
-Từ \(A\subseteq B\) chưa suy ra \(A=B\). Ví dụ \(\{1\}\subseteq\{1,2\}\) nhưng hai tập khác nhau.
-
-### 13.2. Kiểm tra một phần tử thay vì phần tử tùy ý
-
-Thấy số 1 thuộc cả hai tập chưa chứng minh mọi phần tử đều giống nhau. Mỗi chiều phải xử lý một đối tượng tùy ý thuộc tập xuất phát.
-
-### 13.3. Dùng kết luận ngay trong bước chứng minh
-
-Ở chiều \(A\subseteq B\), câu “vì \(x\in B\) nên…” cần một căn cứ độc lập. Nếu \(x\in B\) chính là mục tiêu chưa thiết lập, lập luận sẽ vòng tròn.
-
-### 13.4. Chọn nhân chứng ngoài miền
-
-Một phép đổi tham số có thể cho cùng biểu thức nhưng tạo chỉ số âm khi miền chỉ cho số tự nhiên. Phải kiểm tra cả giá trị biểu thức lẫn tính hợp lệ của tham số mới.
-
-### 13.5. Viết “chiều ngược tương tự” khi còn nghĩa vụ mới
-
-Nếu chiều ngược cần một phép dựng khác, điều kiện dấu khác hoặc một trường hợp biên riêng, cần viết rõ. Chỉ rút gọn khi cấu trúc thực sự đối xứng và phép đổi vai trò hợp lệ.
-
-### 13.6. Xem hình vẽ hoặc ví dụ là chứng minh tổng quát
-
-Hình minh họa có thể gợi ý các vùng phần tử, nhưng một hình cụ thể chưa tự bao phủ mọi tập. Các định nghĩa phần tử và suy luận hai chiều cung cấp căn cứ tổng quát.
-
-## 14. Bài tập có lời giải
-
-### Bài 1: Một bao hàm đơn giản
-
-Chứng minh \(A\cap B\subseteq A\).
-
-**Lời giải:** Lấy \(x\in A\cap B\) tùy ý. Theo định nghĩa giao, \(x\in A\) và \(x\in B\). Suy ra \(x\in A\). Đây là một quan hệ bao hàm, chưa nói \(A\cap B=A\) nếu không có điều kiện bổ sung.
-
-### Bài 2: Đẳng thức với hợp
-
-Chứng minh \(A\cup\varnothing=A\) bằng hai bao hàm.
-
-**Lời giải:** Nếu \(x\in A\cup\varnothing\), thì \(x\in A\) hoặc \(x\in\varnothing\). Khả năng thứ hai không xảy ra, nên \(x\in A\). Ngược lại, nếu \(x\in A\), thì theo định nghĩa hợp, \(x\in A\cup\varnothing\). Vậy hai tập bằng nhau.
-
-### Bài 3: Đổi tham số
-
-Cho \(S=\{k+1:k\in\mathbb Z\}\). Chứng minh \(S=\mathbb Z\).
-
-**Lời giải:** Nếu \(x\in S\), có \(k\in\mathbb Z\) sao cho \(x=k+1\), nên \(x\in\mathbb Z\). Ngược lại, nếu \(x\in\mathbb Z\), chọn \(k=x-1\in\mathbb Z\), khi đó \(x=k+1\), nên \(x\in S\). Hai bao hàm cho đẳng thức.
-
-### Bài 4: Nhận ra chiều bị thiếu
-
-Một lời giải chứng minh mọi nghiệm của phương trình đều thuộc \(\{-1,1\}\), rồi kết luận tập nghiệm là \(\{-1,1\}\). Còn cần kiểm tra gì?
-
-**Lời giải:** Cần kiểm tra cả \(-1\) và 1 thực sự là nghiệm. Phần đã chứng minh mới cho tập nghiệm là tập con của \(\{-1,1\}\); có thể một hoặc cả hai giá trị chỉ là ứng viên nếu các phép biến đổi trước đó không đảo chiều được.
-
-### Bài 5: Hấp thụ
-
-Chứng minh \(A\cap(A\cup B)=A\).
-
-**Lời giải:** Nếu \(x\in A\cap(A\cup B)\), định nghĩa giao cho \(x\in A\). Ngược lại, nếu \(x\in A\), thì cũng có \(x\in A\cup B\), nên \(x\in A\cap(A\cup B)\). Do đó hai tập bằng nhau.
-
-### Bài 6: Điều kiện miền
-
-Cho \(S=\{2k+1:k\in\mathbb N\}\), \(T=\{2t-1:t\in\mathbb N\}\), với \(\mathbb N\) chứa 0. Chiều bao hàm nào đúng, chiều nào sai?
-
-**Lời giải:** \(S\subseteq T\) đúng bằng cách chọn \(t=k+1\). Chiều ngược sai vì \(-1\in T\) khi \(t=0\), nhưng \(-1\notin S\). Phép đổi ngược \(k=t-1\) không luôn cho một số tự nhiên.
-
-## 15. Kiểm tra một chứng minh trước khi kết thúc
-
-Với mỗi chiều, hãy xác định rõ tập xuất phát, tập đích và điều kiện phần tử. Nếu có tham số, chỉ ra nhân chứng hợp lệ. Nếu có hợp, xem có cần chia trường hợp; nếu có phần bù hoặc hiệu, kiểm tra phạm vi phủ định. Cuối cùng, xác nhận cả hai quan hệ bao hàm thực sự đã được thiết lập.
-
-Cách tổ chức này làm đẳng thức tập hợp trở thành hai nghĩa vụ cụ thể. Nó dùng được cho tập hữu hạn, tập vô hạn và các tập kết quả được mô tả bằng điều kiện trong chương trình, miễn là miền và ý nghĩa phần tử được giữ nhất quán.
+- `A ⊆ B` nghĩa là mọi phần tử của `A` đều thuộc `B`.
+- Hai tập bằng nhau khi và chỉ khi mỗi tập là tập con của tập còn lại.
+- Để chứng minh một chiều bao hàm, lấy phần tử tùy ý của tập nguồn và chứng minh nó thuộc tập đích.
+- Để chứng minh đẳng thức, phải hoàn thành cả hai chiều; một chiều chỉ chứng minh được bao hàm.
+- Có thể dùng chuỗi tương đương logic về điều kiện thành viên để viết chứng minh ngắn gọn.
+- Bao hàm thực sự cần thêm một phần tử thuộc tập lớn nhưng không thuộc tập nhỏ.
+- Phương pháp hai chiều giúp xác minh hai cách định nghĩa, lọc hoặc biểu diễn cùng một tập dữ liệu.

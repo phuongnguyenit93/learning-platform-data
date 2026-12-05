@@ -1,471 +1,318 @@
 # Quan hệ đạt tới trong mô hình chuyển trạng thái
 
-Một bước chuyển cho biết hệ thống có thể đi đâu ngay từ trạng thái hiện tại. Quan hệ đạt tới trả lời câu hỏi rộng hơn: sau một số hữu hạn bước, hệ thống có thể đến trạng thái nào?
-
-Ví dụ, một trạng thái lỗi có thể không xuất hiện ngay sau khởi tạo nhưng vẫn đến được qua nhiều thao tác. Ngược lại, một cấu hình có thể được mô tả trong không gian trạng thái nhưng không có đường đi nào từ trạng thái ban đầu đến nó.
-
-Trong chương **Quan hệ**, khái niệm đạt tới nối quan hệ nhị phân với đường đi trong đồ thị, bất biến và kiểm tra tính đúng đắn của hệ thống trong khoa học máy tính.
+Trong module **Computer Science Mathematical Foundations**, quan hệ giúp mô tả cách các trạng thái hoặc đối tượng liên hệ với nhau. Với một hệ thống thay đổi theo thời gian, ta thường biết một trạng thái có thể chuyển trực tiếp sang trạng thái nào. Tuy nhiên, nhiều câu hỏi quan trọng cần xét nhiều bước liên tiếp: từ trạng thái hiện tại có thể đi đến trạng thái đích hay không, trạng thái nào có thể xuất hiện sau một chuỗi thao tác, hoặc một trạng thái lỗi có thể xảy ra từ trạng thái khởi đầu không. **Quan hệ đạt tới** mô tả chính xác khả năng đi từ trạng thái này đến trạng thái khác qua không hoặc nhiều chuyển tiếp.
 
 ## 1. Mô hình chuyển trạng thái
 
-Một mô hình cơ bản gồm:
+Một mô hình chuyển trạng thái cơ bản gồm:
 
-- \(S\): tập trạng thái.
-- \(T\subseteq S\times S\): quan hệ chuyển một bước.
-- \(I\subseteq S\): tập trạng thái ban đầu.
+- `S`: tập hợp các trạng thái có thể có của hệ thống.
+- `T ⊆ S × S`: quan hệ chuyển trạng thái một bước.
+- `S₀ ⊆ S`: tập trạng thái khởi đầu, nếu bài toán có quy định trạng thái bắt đầu.
 
-Viết:
+Nếu `(s, t) ∈ T`, ta viết `s → t` và đọc là “hệ thống có thể chuyển trực tiếp từ trạng thái `s` sang trạng thái `t`”.
 
-\[
-s\rightarrow t
-\quad\Longleftrightarrow\quad
-(s,t)\in T.
-\]
+Quan hệ `T` không nhất thiết là hàm. Một trạng thái có thể có nhiều trạng thái kế tiếp (hệ không tất định), chỉ có một trạng thái kế tiếp, hoặc không có trạng thái kế tiếp nào. Trạng thái không có chuyển tiếp ra được gọi là trạng thái kết thúc hoặc trạng thái cụt, tùy ngữ cảnh.
 
-Quan hệ có thể không xác định duy nhất trạng thái tiếp theo. Nếu có nhiều bước được phép, một trạng thái có thể có nhiều trạng thái kế tiếp.
-
-Một trạng thái cần chứa đủ thông tin để xác định các khả năng chuyển đang xét. Trong mô hình chương trình, thông tin này có thể gồm vị trí thực thi, giá trị biến, dữ liệu lưu trữ và trạng thái tài nguyên. Chỉ giữ một vài giá trị mà bỏ thông tin ảnh hưởng đến bước tiếp theo có thể làm thay đổi ý nghĩa của mô hình.
-
-### Bước chuyển và thao tác thực tế
-
-Một cạnh có thể biểu diễn một lệnh, một giao dịch hoặc một thao tác lớn hơn. Cần nói rõ cấp độ đã chọn, đặc biệt khi thao tác có thể xen kẽ hoặc phụ thuộc môi trường.
-
-## 2. Đường đi hữu hạn
-
-Một đường đi độ dài \(k\) từ \(s\) đến \(t\) là một dãy trạng thái:
-
-\[
-s=s_0,s_1,\ldots,s_k=t,
-\]
-
-sao cho:
-
-\[
-\forall j\in\{0,\ldots,k-1\},\ (s_j,s_{j+1})\in T.
-\]
-
-Độ dài được tính bằng số bước chuyển, không phải số trạng thái viết ra. Dãy có \(k+1\) trạng thái và \(k\) cạnh.
-
-Cho phép \(k=0\): khi đó chỉ có trạng thái \(s=t\), không thực hiện cạnh nào. Đường đi cũng được phép lặp trạng thái hoặc cạnh; vì vậy có thể đi qua chu trình.
-
-Quan hệ đạt tới trong bài chỉ nói về một số **hữu hạn** bước. Một diễn tiến vô hạn không tự tạo thêm một trạng thái cuối “ở sau vô hạn bước”.
-
-## 3. Các quan hệ T⁰, T¹, T² và Tᵏ
-
-Đặt quan hệ đồng nhất trên \(S\):
-
-\[
-T^0=\Delta_S=\{(s,s):s\in S\}.
-\]
-
-Đây là các cặp nối một trạng thái với chính nó qua 0 bước.
-
-Tiếp theo:
-
-\[
-T^1=T,
-\]
-
-và:
-
-\[
-T^{k+1}
-=\{(s,t)\in S\times S:
-\exists u\in S,\ (s,u)\in T^k\land(u,t)\in T\}.
-\]
-
-Vì vậy:
-
-- \((s,t)\in T^1\): có đường đi đúng 1 bước.
-- \((s,t)\in T^2\): có đường đi đúng 2 bước.
-- \((s,t)\in T^k\): có đường đi đúng \(k\) bước.
-
-“Đúng \(k\) bước” khác “nhiều nhất \(k\) bước”. Một chu trình hoặc khuyên có thể giúp kéo dài đường đi, nhưng không được mặc nhiên thêm bước nếu cạnh đó không có trong mô hình.
-
-## 4. Đạt tới qua ít nhất một bước và qua không hoặc nhiều bước
-
-Hai quy ước cần được phân biệt:
-
-\[
-\boxed{T^+=\bigcup_{k\ge1}T^k,}
-\]
-
-\[
-\boxed{T^*=\bigcup_{k\ge0}T^k.}
-\]
-
-- \(T^+\) biểu diễn đạt tới qua ít nhất một bước.
-- \(T^*\) biểu diễn đạt tới qua 0 hoặc nhiều bước hữu hạn.
-
-Ta có:
-
-\[
-T^*=\Delta_S\cup T^+.
-\]
-
-Trong bài, khi nói “đạt tới” mà không ghi khác, ta dùng \(T^*\).
-
-### Một trạng thái có đạt tới chính nó không?
-
-Luôn có \((s,s)\in T^*\), nhờ đường đi 0 bước.
-
-Để có \((s,s)\in T^+\), cần một đường đi độ dài dương quay về \(s\), chẳng hạn một khuyên hoặc chu trình. Một trạng thái không có cạnh ra vẫn đạt tới chính nó theo \(T^*\).
-
-## 5. Tính chất của quan hệ đạt tới
-
-Quan hệ \(T^*\) có tính phản xạ vì chứa \(T^0\).
-
-Nó có tính bắc cầu: nếu có đường đi hữu hạn từ \(s\) đến \(u\) và từ \(u\) đến \(t\), nối hai đường đó tạo một đường đi hữu hạn từ \(s\) đến \(t\).
-
-Nó không bắt buộc đối xứng. Có thể đi từ trạng thái chờ sang trạng thái hoàn tất mà không có thao tác đi ngược.
-
-\(T^+\) cũng bắc cầu vì nối hai đường đi dương vẫn cho đường đi dương, nhưng không bắt buộc phản xạ.
-
-### Bao đóng phản xạ và bắc cầu
-
-\(T^*\) là quan hệ phản xạ, bắc cầu nhỏ nhất chứa \(T\), theo quan hệ bao hàm.
-
-Thật vậy, nó có các tính chất vừa nêu và chứa mọi cạnh một bước. Nếu một quan hệ \(Q\) khác phản xạ, bắc cầu và chứa \(T\), thì \(Q\) chứa cặp đầu–cuối của mọi đường đi hữu hạn: 0 bước do phản xạ, các bước dương do lặp áp dụng bắc cầu. Vậy:
-
-\[
-T^*\subseteq Q.
-\]
-
-Tương tự, \(T^+\) là quan hệ bắc cầu nhỏ nhất chứa \(T\). Đây là cách biến mô tả một bước thành mô tả toàn bộ khả năng đi qua nhiều bước.
-
-## 6. Ví dụ đồ thị chuyển trạng thái
-
-Cho:
-
-\[
-S=\{s_0,s_1,s_2,s_3,s_4,s_5\},
-\qquad I=\{s_0\},
-\]
-
-với các bước chuyển:
-
-\[
-\begin{aligned}
-T=\{&(s_0,s_1),(s_0,s_2),(s_1,s_3),\\
-&(s_2,s_2),(s_2,s_3),(s_3,s_4),(s_4,s_3)\}.
-\end{aligned}
-\]
-
-```mermaid
-flowchart LR
-    s0((s0)) --> s1((s1))
-    s0 --> s2((s2))
-    s1 --> s3((s3))
-    s2 --> s2
-    s2 --> s3
-    s3 --> s4((s4))
-    s4 --> s3
-    s5((s5))
-```
-
-Một số nhận xét:
-
-- \(s_4\) đạt tới từ \(s_0\) qua đường \(s_0\rightarrow s_1\rightarrow s_3\rightarrow s_4\).
-- \(s_5\) không đạt tới từ \(s_0\), dù nó thuộc không gian trạng thái.
-- \(s_0T^*s_0\) đúng do 0 bước, nhưng \(s_0T^+s_0\) sai vì không có đường đi dương quay về \(s_0\).
-- \(s_3T^+s_3\) đúng qua chu trình \(s_3\rightarrow s_4\rightarrow s_3\).
-- \(s_2T^+s_2\) đúng nhờ khuyên.
-
-Các cặp của \(T\) chỉ mô tả cạnh trực tiếp. Chẳng hạn, \((s_0,s_4)\notin T\) nhưng \((s_0,s_4)\in T^*\).
-
-## 7. Tập trạng thái đạt được từ tập ban đầu
-
-Định nghĩa:
-
-\[
-\boxed{Reach(I)=
-\{t\in S:\exists s\in I,\ (s,t)\in T^*\}.}
-\]
-
-Đây là một tập con của \(S\), khác kiểu đối tượng với quan hệ \(T^*\subseteq S\times S\).
-
-Với ví dụ:
-
-\[
-Reach(\{s_0\})=\{s_0,s_1,s_2,s_3,s_4\}.
-\]
-
-Còn:
-
-\[
-Reach(\{s_3\})=\{s_3,s_4\},
-\qquad
-Reach(\{s_5\})=\{s_5\}.
-\]
-
-Nếu \(I=\varnothing\), không có trạng thái đầu để làm nhân chứng, nên \(Reach(I)=\varnothing\).
-
-Nếu có nhiều trạng thái ban đầu, tập đạt được là hợp của các tập đạt được từ từng trạng thái đầu. Mỗi đường đi chỉ cần bắt đầu từ một phần tử của \(I\), không phải từ tất cả các phần tử cùng lúc.
-
-## 8. Tính bằng mở rộng từng lớp
-
-Với \(X\subseteq S\), đặt:
-
-\[
-Post(X)=\{t\in S:\exists s\in X,\ (s,t)\in T\}.
-\]
-
-Đây là tập trạng thái đi đến được sau đúng một bước từ một trạng thái của \(X\).
-
-Bắt đầu:
-
-\[
-R_0=I,
-\]
-
-và lặp:
-
-\[
-R_{k+1}=R_k\cup Post(R_k).
-\]
-
-Khi đó \(R_k\) là các trạng thái đạt được sau nhiều nhất \(k\) bước từ \(I\). Chứng minh bằng quy nạp: cơ sở là 0 bước; mỗi lần mở rộng giữ các trạng thái cũ và thêm một bước từ chúng.
-
-Với ví dụ:
-
-| Lần mở rộng | Tập tích lũy |
-|---|---|
-| \(R_0\) | \(\{s_0\}\) |
-| \(R_1\) | \(\{s_0,s_1,s_2\}\) |
-| \(R_2\) | \(\{s_0,s_1,s_2,s_3\}\) |
-| \(R_3\) | \(\{s_0,s_1,s_2,s_3,s_4\}\) |
-| \(R_4\) | Giữ nguyên \(R_3\) |
-
-Tổng quát:
-
-\[
-Reach(I)=\bigcup_{k\ge0}R_k.
-\]
-
-Nếu \(R_{k+1}=R_k\), tập đã đóng dưới bước chuyển và các lần sau không thêm trạng thái mới.
-
-Với \(S\) hữu hạn, chuỗi tăng không thể thêm trạng thái mới mãi, nên đạt điểm ổn định sau hữu hạn lần mở rộng. Với \(S\) vô hạn, sự ổn định hữu hạn không được bảo đảm.
-
-## 9. Đạt được là tập đóng nhỏ nhất chứa trạng thái đầu
-
-Ta luôn có:
-
-\[
-I\subseteq Reach(I),
-\]
-
-và:
-
-\[
-Post(Reach(I))\subseteq Reach(I).
-\]
-
-Một trạng thái đầu đạt được qua 0 bước. Một bước từ trạng thái đã đạt được có thể nối vào đường đi hiện có, nên trạng thái mới cũng đạt được.
-
-Nếu \(P\subseteq S\) thỏa:
-
-\[
-I\subseteq P,
-\qquad Post(P)\subseteq P,
-\]
-
-thì:
-
-\[
-Reach(I)\subseteq P.
-\]
-
-Lý do là mọi đường đi bắt đầu trong \(P\), và từng bước đều giữ trạng thái ở trong \(P\). Có thể chứng minh chính xác bằng quy nạp theo độ dài đường đi.
-
-Vậy \(Reach(I)\) là tập nhỏ nhất chứa \(I\) và đóng dưới các bước chuyển. Tính chất này là nền của phương pháp chứng minh bất biến mà không liệt kê từng trạng thái.
-
-## 10. Tìm kiếm theo chiều rộng trên không gian hữu hạn
-
-Nếu các trạng thái và các bước kế tiếp có thể được liệt kê hữu hạn, có thể tính tập đạt được bằng hàng đợi:
+Ví dụ, xét quy trình xử lý đơn hàng:
 
 ```text
-seen = tập các trạng thái ban đầu
-queue = hàng đợi chứa các trạng thái ban đầu
-
-khi queue chưa rỗng:
-    s = lấy phần tử đầu queue
-    với mỗi trạng thái t kế tiếp trực tiếp của s:
-        nếu t chưa thuộc seen:
-            thêm t vào seen
-            ghi predecessor[t] = s
-            thêm t vào cuối queue
-
-trả về seen
+New → Reviewed
+Reviewed → Approved
+Reviewed → Rejected
+Approved → Shipped
+Rejected → Closed
+Shipped → Closed
 ```
 
-Tập `seen` ngăn một trạng thái được đưa vào hàng đợi lặp lại do chu trình hoặc khuyên.
+Tập trạng thái là `S = {New, Reviewed, Approved, Rejected, Shipped, Closed}`. Mỗi mũi tên biểu diễn một chuyển tiếp trực tiếp. Từ `New`, hệ thống không chuyển thẳng đến `Shipped`; cần đi qua `Reviewed` và `Approved`.
 
-### Vì sao mọi trạng thái được thêm đều đạt được?
+## 2. Đường đi và quan hệ đạt tới
 
-Trạng thái đầu đạt được qua 0 bước. Mỗi trạng thái mới được thêm từ một cạnh đi ra của trạng thái đã biết đạt được. Nối cạnh đó vào đường đi cũ tạo một đường đi hợp lệ.
+**Đường đi độ dài `n`** từ trạng thái `s` đến trạng thái `t` là một dãy trạng thái:
 
-### Vì sao không bỏ sót trạng thái đạt được?
+```text
+s₀, s₁, ..., sₙ
+```
 
-Xét một đường đi hữu hạn từ tập ban đầu. Trạng thái đầu được đưa vào hàng đợi. Khi một trạng thái trên đường được xử lý, trạng thái kế tiếp sẽ được ghi nhận hoặc đã có trong `seen`. Theo quy nạp trên vị trí trong đường, mọi trạng thái trên đường đều được tìm.
+thỏa mãn `s₀ = s`, `sₙ = t` và `sᵢ → sᵢ₊₁` với mọi `i` từ `0` đến `n - 1`. Độ dài đường đi là số chuyển tiếp, tức `n`.
 
-Trong một không gian hữu hạn, mỗi trạng thái được xử lý nhiều nhất một lần và mỗi tập trạng thái kế tiếp được duyệt đầy đủ, nên thuật toán kết thúc.
+Ta nói `t` **đạt tới được** từ `s` nếu tồn tại một đường đi hữu hạn từ `s` đến `t`. Ký hiệu quan hệ đạt tới:
 
-### Lưu một đường đi làm bằng chứng
+```text
+s →* t
+```
 
-Con trỏ `predecessor` cho phép dựng ngược một đường từ trạng thái được tìm về trạng thái đầu. Đảo thứ tự chuỗi đó để có bằng chứng đạt tới.
+Ở đây cho phép đường đi có độ dài `0`. Vì vậy mỗi trạng thái đạt tới được từ chính nó:
 
-Tìm kiếm theo chiều rộng xử lý theo lớp số bước, nên lần tìm đầu cho đường ngắn nhất về số cạnh từ tập đầu. Đây là độ dài bước chuyển, không tự là thời gian hay chi phí tối thiểu nếu các bước có trọng số khác nhau.
+```text
+s →* s
+```
 
-## 11. Giới hạn khi không gian trạng thái vô hạn
+Điều này không khẳng định hệ thống thực hiện một chuyển tiếp từ `s` về `s`; đó là đường đi rỗng, không có bước nào.
 
-Một chương trình có biến nguyên không bị chặn có thể tạo vô hạn trạng thái. Khi đó, việc mở rộng không tìm thêm được trạng thái lỗi sau một số bước chưa đủ chứng minh lỗi không thể đạt tới.
+Đôi khi ta cần yêu cầu có ít nhất một chuyển tiếp. Khi đó dùng quan hệ đạt tới dương:
 
-Tìm kiếm theo chiều rộng vẫn có thể tìm một đích đạt được ở độ sâu hữu hạn nếu mỗi trạng thái có hữu hạn trạng thái kế tiếp và việc liệt kê chúng kết thúc. Mỗi lớp khi ấy hữu hạn, nên cuối cùng có thể đến lớp chứa đích.
+```text
+s →+ t
+```
 
-Nếu đích không đạt được, quá trình có thể tiếp tục mãi mà không cung cấp kết luận phủ định. Nếu ngay một trạng thái có vô hạn trạng thái kế tiếp hoặc việc sinh trạng thái kế tiếp không kết thúc, cần một cách tổ chức và những điều kiện khác; không được tự áp dụng bảo đảm của thuật toán hữu hạn.
+`s →+ t` nghĩa là có một đường đi độ dài lớn hơn hoặc bằng `1`. Nếu có một vòng lặp bắt đầu và kết thúc tại `s`, thì `s →+ s` đúng; nếu không có vòng lặp như vậy, `s →+ s` sai dù `s →* s` luôn đúng.
 
-Ngay cả không gian hữu hạn cũng có thể quá lớn để liệt kê thực tế. Bất biến và lập luận tổng quát giúp chứng minh tính chất trên nhiều trạng thái cùng lúc.
+## 3. Bao đóng phản xạ và bắc cầu
 
-## 12. Kiểm tra tính an toàn
+Quan hệ đạt tới được xây dựng từ quan hệ chuyển trạng thái một bước bằng cách cho phép ghép nhiều chuyển tiếp liên tiếp. Với `T` là quan hệ một bước trên `S`, ký hiệu:
 
-Cho \(Bad\subseteq S\) là tập trạng thái không được phép xuất hiện. Tính an toàn được phát biểu:
+```text
+T⁰ = Id_S = {(s, s) | s ∈ S}
+T* = ⋃_{n ≥ 0} Tⁿ
+T+ = ⋃_{n ≥ 1} Tⁿ
+```
 
-\[
-\boxed{Reach(I)\cap Bad=\varnothing.}
-\]
+`Id_S` là quan hệ đồng nhất trên `S`. `Tⁿ` mô tả các cặp trạng thái nối với nhau bằng đúng `n` chuyển tiếp. Do đó `T*` là **bao đóng phản xạ và bắc cầu** của `T`, còn `T+` là bao đóng bắc cầu với ít nhất một bước.
 
-Nếu giao không rỗng, một đường đi từ trạng thái đầu đến phần tử của \(Bad\) là phản ví dụ cho tính an toàn.
+`T*` là quan hệ nhỏ nhất vừa phản xạ, vừa bắc cầu, đồng thời chứa `T`:
 
-Trong đồ thị ví dụ:
+- **Phản xạ:** với mọi `s ∈ S`, `s T* s` vì có đường đi độ dài `0`.
+- **Bắc cầu:** nếu `s T* t` và `t T* u`, ghép hai đường đi tại `t` để được `s T* u`.
+- **Chứa chuyển tiếp ban đầu:** nếu `s T t`, đường đi một bước cho ta `s T* t`.
 
-- Nếu \(Bad=\{s_5\}\), tập lỗi không đạt được từ \(s_0\).
-- Nếu \(Bad=\{s_4\}\), đường \(s_0\rightarrow s_1\rightarrow s_3\rightarrow s_4\) bác bỏ tính an toàn.
+Ví dụ, nếu `A → B` và `B → C`, thì `A →* C`, dù không có chuyển tiếp trực tiếp `A → C`. Đây là khác biệt cốt lõi giữa quan hệ chuyển một bước và quan hệ đạt tới.
 
-Một cách chứng minh không cần liệt kê là tìm \(P\subseteq S\) sao cho:
+## 4. Ví dụ xác định các trạng thái đạt tới
 
-\[
-I\subseteq P,
-\qquad Post(P)\subseteq P,
-\qquad P\cap Bad=\varnothing.
-\]
+Cho mô hình:
 
-Hai điều đầu cho \(Reach(I)\subseteq P\); điều cuối loại trạng thái lỗi. Tập \(P\) có thể chứa cả trạng thái không thực sự đạt được, miễn là những điều kiện dùng trong chứng minh đều được đáp ứng.
+```text
+S = {A, B, C, D}
+T = {(A, B), (B, C), (B, D), (C, C)}
+```
 
-## 13. Có đường đến mục tiêu khác với chắc chắn đến mục tiêu
+Các đường đi từ `A` gồm:
 
-Quan hệ đạt tới dùng lượng từ tồn tại: có một đường đi hữu hạn.
+- Độ dài `0`: `A`.
+- Độ dài `1`: `A → B`.
+- Độ dài `2`: `A → B → C` và `A → B → D`.
+- Từ `C` có thể tiếp tục ở `C` qua chuyển tiếp `C → C` bao nhiêu lần cũng được.
 
-Trong ví dụ, \(s_4\) đạt được từ \(s_0\). Nhưng hệ thống cũng có thể đi:
+Vì vậy tập trạng thái đạt tới từ `A` là:
 
-\[
-s_0\rightarrow s_2\rightarrow s_2\rightarrow s_2\rightarrow\cdots.
-\]
+```text
+Reach(A) = {A, B, C, D}
+```
 
-Diễn tiến này không đến \(s_4\). Vì vậy có đường đến mục tiêu chưa bảo đảm mọi diễn tiến đều đến mục tiêu.
+Một số nhận định:
 
-Muốn một bảo đảm trên mọi diễn tiến được phép, cần phát biểu yêu cầu mạnh hơn và xem các giả thiết về lựa chọn, lập lịch hoặc tiến triển. Không được đổi “có thể” thành “cuối cùng chắc chắn” chỉ từ một đường đi đã tìm được.
+| Nhận định | Đúng/Sai | Lý do |
+|---|---|---|
+| `A →* A` | Đúng | Đường đi độ dài 0 |
+| `A →+ A` | Sai | Không có đường đi dương từ A quay về A |
+| `A →* C` | Đúng | Có đường `A → B → C` |
+| `C →* D` | Sai | Không có đường từ C đến D |
+| `B →* D` | Đúng | Có chuyển tiếp trực tiếp `B → D` |
 
-Tương tự, một trạng thái không có bước chuyển ra có thể là kết thúc thành công hoặc bế tắc, tùy ý nghĩa mô hình. Cần một tập trạng thái hoàn tất hoặc điều kiện thành công để phân biệt hai trường hợp.
+Để kiểm tra `s →* t`, ta không chỉ xem có cạnh trực tiếp hay không. Ta phải xét tất cả các chuỗi chuyển tiếp có thể dẫn từ `s` đến `t`.
 
-## 14. Chu trình và sự kết thúc
+## 5. Các tính chất của quan hệ đạt tới
 
-Trong một không gian trạng thái hữu hạn, một diễn tiến vô hạn phải lặp lại một trạng thái, từ đó tạo chu trình đạt được.
+### 5.1. Phản xạ và bắc cầu
 
-Vì vậy, trong mô hình mà mỗi bước riêng lẻ kết thúc và mọi cạnh của \(T\) đều được phép chọn không kèm ràng buộc bổ sung, việc không có chu trình đạt được loại bỏ các diễn tiến vô hạn. Nếu có một chu trình đạt được, có thể đi đến chu trình rồi lặp nó vô hạn, nên tồn tại một diễn tiến không kết thúc.
+Quan hệ đạt tới `T*` luôn phản xạ và bắc cầu theo định nghĩa. Vì thế nó là một **quan hệ tiền thứ tự** (preorder).
 
-Có chu trình không có nghĩa mọi diễn tiến đều không kết thúc. Một diễn tiến khác có thể thoát khỏi vùng chu trình nếu có cạnh phù hợp.
+### 5.2. Không nhất thiết đối xứng
 
-Trên không gian vô hạn, không có chu trình vẫn chưa đủ bảo đảm kết thúc. Mô hình:
+Quan hệ đạt tới nói chung không đối xứng. Nếu `s →* t`, không có nghĩa `t →* s`. Ví dụ trong quy trình đơn hàng, `New` có thể đạt tới `Shipped`, nhưng từ `Shipped` không thể quay lại `New`.
 
-\[
-0\rightarrow1\rightarrow2\rightarrow3\rightarrow\cdots
-\]
+### 5.3. Không nhất thiết phản đối xứng
 
-không lặp trạng thái nhưng có diễn tiến vô hạn. Khi đó một hàm biến thiên nhận giá trị trong miền có thứ tự thích hợp có thể cung cấp lập luận kết thúc mạnh hơn.
+Quan hệ đạt tới cũng không nhất thiết phản đối xứng. Nếu có chu trình giữa hai trạng thái khác nhau, ta có thể vừa đạt từ `s` đến `t`, vừa đạt từ `t` về `s`, dù `s ≠ t`.
 
-## 15. Khi lược bớt thông tin trạng thái
+Ví dụ `A → B` và `B → A` cho ta `A →* B` và `B →* A`. Vì vậy không thể mặc định quan hệ đạt tới là quan hệ thứ tự bộ phận.
 
-Một mô hình trừu tượng có thể gộp nhiều trạng thái cụ thể vào một trạng thái chung. Việc này làm mô hình nhỏ hơn, nhưng có thể tạo những đường đi chỉ tồn tại ở mức trừu tượng.
+### 5.4. Quan hệ đạt tới hai chiều và thành phần liên thông mạnh
 
-Ví dụ, trạng thái cụ thể là \(s_0,a,b,error\), chỉ có hai cạnh:
+Định nghĩa quan hệ:
 
-\[
-s_0\rightarrow a,
-\qquad b\rightarrow error.
-\]
+```text
+s ~ t  ⇔  (s →* t và t →* s)
+```
 
-Nếu gộp \(a,b\) thành cùng một trạng thái \(X\), mô hình gộp có:
+Quan hệ `~` là quan hệ tương đương:
 
-\[
-s_0\rightarrow X\rightarrow error.
-\]
+- Phản xạ vì `s →* s`.
+- Đối xứng vì điều kiện hai chiều không đổi khi hoán đổi `s` và `t`.
+- Bắc cầu vì có thể ghép các đường đi theo cả hai chiều.
 
-Nhưng trong mô hình cụ thể, từ \(s_0\) chỉ đến \(a\), và \(a\) không có cạnh đến lỗi. Đường trừu tượng đã ghép bước vào \(a\) với bước ra vốn chỉ thuộc \(b\).
+Các lớp tương đương của quan hệ này chính là **thành phần liên thông mạnh** (strongly connected components, SCC) trong đồ thị có hướng. Mọi trạng thái trong cùng một SCC đều đạt tới lẫn nhau. Khi co mỗi SCC thành một đỉnh, đồ thị thu được không còn chu trình có hướng giữa các đỉnh khác nhau.
 
-Vì vậy, một đường lỗi trong mô hình có gộp trạng thái cần được đối chiếu với các trạng thái cụ thể. Khi dùng phép trừu tượng để chứng minh an toàn, phải nêu rõ quan hệ giữa các bước và trạng thái lỗi của hai mô hình.
+## 6. Tập trạng thái đạt tới từ tập khởi đầu
 
-## 16. Những lỗi thường gặp
+Nếu hệ thống có tập trạng thái khởi đầu `S₀`, tập tất cả trạng thái có thể xuất hiện sau một số hữu hạn bước là:
 
-### Nhầm một bước với đạt tới
+```text
+Reach(S₀) = {t ∈ S | tồn tại s₀ ∈ S₀ sao cho s₀ →* t}
+```
 
-Một cặp không thuộc \(T\) vẫn có thể thuộc \(T^*\). Cần kiểm tra đường đi, không chỉ cạnh trực tiếp.
+Có thể xây dựng tập này theo từng lớp:
 
-### Quên quy ước 0 bước
+```text
+R₀ = S₀
+Rₖ₊₁ = Rₖ ∪ Post(Rₖ)
+Reach(S₀) = ⋃_{k ≥ 0} Rₖ
+```
 
-\(T^*\) luôn cho trạng thái đạt tới chính nó. \(T^+\) chỉ có điều đó khi có đường đi dương quay lại. Viết rõ ký hiệu để tránh lệch kết luận.
+`Post(X)` là tập các trạng thái có thể đạt trực tiếp từ ít nhất một trạng thái trong `X`:
 
-### Bỏ qua chu trình trong thuật toán duyệt
+```text
+Post(X) = {t ∈ S | tồn tại s ∈ X sao cho s → t}
+```
 
-Không có tập đã gặp, chương trình có thể duyệt đi duyệt lại cùng trạng thái. Việc đồ thị hữu hạn không tự làm một đoạn code bỏ qua kiểm tra lặp kết thúc.
+Ta bắt đầu từ trạng thái khởi đầu, thêm các trạng thái kế tiếp, rồi tiếp tục thêm trạng thái kế tiếp của những trạng thái vừa tìm được. Quá trình dừng khi không còn trạng thái mới.
 
-### Kiểm tra hữu hạn bước rồi kết luận không đạt được
+Nếu `S` hữu hạn, quá trình này chắc chắn ổn định sau hữu hạn vòng cập nhật, vì mỗi vòng có thêm trạng thái mới hoặc không thêm gì; tổng số trạng thái mới không thể vượt quá `|S|`.
 
-Nếu không có một chặn đầy đủ hoặc một chứng minh bất biến, việc chưa tìm thấy đích sau \(k\) bước chỉ loại các đường trong phạm vi đã xét.
+## 7. Tìm kiếm trạng thái đạt tới bằng BFS và DFS
 
-### Nhầm khả năng đạt tới với bảo đảm tiến triển
+Với đồ thị trạng thái hữu hạn được biểu diễn tường minh bằng danh sách kề, ta có thể dùng tìm kiếm theo chiều rộng (BFS) hoặc chiều sâu (DFS). Cả hai đều tìm được toàn bộ trạng thái đạt tới từ một trạng thái nguồn nếu đánh dấu các trạng thái đã thăm.
 
-Một đường đi thành công chứng minh có một khả năng thành công. Bảo đảm cho mọi diễn tiến cần loại những lựa chọn có thể trì hoãn hoặc tránh mục tiêu mãi.
+### 7.1. BFS
 
-## 17. Bài tập có lời giải
+BFS dùng hàng đợi và duyệt theo số cạnh tính từ nguồn. Nó phù hợp khi cần tìm đường đi có ít chuyển tiếp nhất trong đồ thị không trọng số.
 
-### Bài 1: Trạng thái cô lập
+```text
+BFS(G, source):
+    visited = {source}
+    queue = [source]
+    parent[source] = NONE
 
-Nếu \(s\) không có cạnh đi vào hoặc đi ra, \((s,s)\) thuộc \(T^*\) hay \(T^+\)?
+    while queue không rỗng:
+        s = queue.pop_front()
+        for each t trong neighbors(s):
+            if t không thuộc visited:
+                visited.add(t)
+                parent[t] = s
+                queue.push_back(t)
 
-**Lời giải:** Thuộc \(T^*\) qua 0 bước. Không thuộc \(T^+\) vì không có đường đi dương từ \(s\) quay về \(s\).
+    return visited, parent
+```
 
-### Bài 2: Tập đạt được
+`visited` là tập trạng thái đạt tới từ `source`. Mảng `parent` lưu trạng thái đi trước để có thể khôi phục một đường đi đến mỗi trạng thái đã tìm thấy.
 
-Trong ví dụ chính, tìm \(Reach(\{s_3\})\).
+### 7.2. DFS
 
-**Lời giải:** \(\{s_3,s_4\}\). Từ \(s_3\) có thể đi sang \(s_4\) rồi quay lại, nhưng không có cạnh từ vùng này ra những trạng thái còn lại.
+DFS dùng ngăn xếp hoặc lời gọi đệ quy để đi sâu theo một nhánh trước khi quay lui. Nó phù hợp khi chỉ cần xác định khả năng đạt tới hoặc duyệt toàn bộ vùng trạng thái; thứ tự duyệt không bảo đảm tìm được đường đi ngắn nhất.
 
-### Bài 3: Điểm ổn định
+```text
+DFS(G, source):
+    visited = empty set
+    stack = [source]
 
-Nếu \(R_{k+1}=R_k\) trong phép lặp \(R_{k+1}=R_k\cup Post(R_k)\), vì sao các lần sau không thêm trạng thái?
+    while stack không rỗng:
+        s = stack.pop()
+        if s thuộc visited:
+            continue
+        visited.add(s)
+        for each t trong neighbors(s):
+            if t không thuộc visited:
+                stack.push(t)
 
-**Lời giải:** Đẳng thức cho \(Post(R_k)\subseteq R_k\). Lần áp dụng tiếp trên cùng tập cũng tạo đúng tập đó. Bằng quy nạp, mọi lần sau đều bằng \(R_k\).
+    return visited
+```
 
-### Bài 4: Bất biến và an toàn
+### 7.3. Độ phức tạp
 
-Cho \(I\subseteq P\), \(Post(P)\subseteq P\), \(P\cap Bad=\varnothing\). Kết luận gì?
+Với đồ thị hữu hạn được lưu bằng danh sách kề, BFS và DFS có thời gian:
 
-**Lời giải:** Mọi trạng thái đạt được đều thuộc \(P\), do quy nạp theo đường đi. Vì \(P\) không chứa trạng thái lỗi, \(Reach(I)\cap Bad=\varnothing\).
+```text
+O(|S| + |T|)
+```
 
-### Bài 5: Có đường đến đích
+Trong đó `|S|` là số trạng thái (đỉnh) và `|T|` là số chuyển tiếp (cạnh). Bộ nhớ phụ trợ thường là `O(|S|)` cho tập đã thăm, cấu trúc hàng đợi/ngăn xếp và thông tin cha. Nếu không gian trạng thái được sinh động thay vì lưu tường minh, chi phí còn phụ thuộc vào chi phí sinh trạng thái kế tiếp và số trạng thái thực sự được khám phá.
 
-Từ \(s_0T^*goal\), có thể kết luận mọi diễn tiến từ \(s_0\) cuối cùng vào `goal` không?
+## 8. Chứng minh một trạng thái không thể đạt tới
 
-**Lời giải:** Không. Quan hệ đạt tới chỉ đòi có một đường. Một nhánh khác có thể dẫn vào chu trình và không bao giờ đến đích.
+Muốn chứng minh một trạng thái đích `bad` không đạt tới từ tập khởi đầu, có thể dùng **bất biến trạng thái**. Tìm một thuộc tính `I(s)` sao cho:
 
-### Bài 6: Không có chu trình
+1. Mọi trạng thái khởi đầu đều thỏa `I`.
+2. Nếu `I(s)` đúng và `s → t`, thì `I(t)` cũng đúng.
+3. Mọi trạng thái thỏa `I` đều không phải trạng thái `bad`, hoặc riêng `bad` không thỏa `I`.
 
-Trên \(S=\mathbb N\), cho \(T=\{(n,n+1):n\in\mathbb N\}\). Quan hệ có chu trình không, và có diễn tiến vô hạn từ 0 không?
+Khi đó mọi trạng thái đạt tới đều thỏa `I`, nên `bad` không đạt tới.
 
-**Lời giải:** Không có chu trình vì mỗi bước tăng giá trị. Nhưng có diễn tiến vô hạn \(0,1,2,\ldots\). Giả thiết không gian hữu hạn là cần thiết cho lập luận dùng chu trình để phát hiện mọi khả năng chạy vô hạn.
+Ví dụ, một bộ điều khiển có biến `doorOpen` và `motorOn`. Nếu trạng thái ban đầu thỏa `¬doorOpen`, và mọi chuyển tiếp được thiết kế sao cho `motorOn ⇒ ¬doorOpen`, ta có thể dùng mệnh đề `motorOn ⇒ ¬doorOpen` làm bất biến an toàn. Nếu trạng thái nguy hiểm được định nghĩa là `motorOn ∧ doorOpen`, trạng thái nguy hiểm vi phạm bất biến nên không thể đạt tới từ trạng thái ban đầu, miễn là bước khởi tạo và mọi chuyển tiếp đều đã được chứng minh giữ bất biến.
 
-## 18. Cách đặt câu hỏi đạt tới chính xác
+Đây là cách lập luận thường dùng trong xác minh mô hình (model checking) và chứng minh thuộc tính an toàn (safety).
 
-Hãy xác định trạng thái chứa thông tin gì, cạnh biểu diễn bước nào, trạng thái đầu là gì và có cho phép 0 bước hay không. Sau đó phân biệt câu hỏi tìm một đường, tìm mọi trạng thái đạt được, loại trạng thái lỗi hay bảo đảm mọi diễn tiến đều đạt mục tiêu.
+## 9. Đạt tới được không đồng nghĩa chắc chắn sẽ xảy ra
 
-Khi các thành phần đó rõ ràng, quan hệ đạt tới trở thành một công cụ chính xác để nối đồ thị trạng thái với tìm kiếm, phản ví dụ và chứng minh bất biến. Kết luận khi ấy nói đúng về những hành vi mà mô hình và giả thiết thực sự bao phủ.
+Phát biểu `s →* t` có ý nghĩa **tồn tại ít nhất một đường đi** từ `s` đến `t`. Nó không khẳng định mọi cách thực thi đều đi đến `t`.
+
+Ví dụ, từ trạng thái `Reviewed`, hệ thống có hai lựa chọn: `Approved` hoặc `Rejected`. Nếu có đường đi đến `Approved`, ta nói `Approved` đạt tới được. Nhưng điều đó không có nghĩa mọi đơn hàng đều được duyệt; một đường đi khác có thể đi đến `Rejected`.
+
+Cần phân biệt:
+
+- **Có thể đạt tới:** tồn tại một đường đi đưa hệ thống đến trạng thái đích.
+- **Bắt buộc cuối cùng đạt tới:** mọi đường thực thi được xét đều phải đi đến trạng thái đích theo điều kiện công bằng hoặc giả thiết bổ sung của mô hình.
+
+Thuộc tính thứ hai mạnh hơn và cần một cách đặc tả riêng. Không thể suy ra nó chỉ từ việc tìm được một đường đi.
+
+## 10. Mô hình chuyển trạng thái có nhãn
+
+Trong một hệ thống thực tế, chuyển tiếp có thể gắn với hành động hoặc sự kiện. Khi đó dùng quan hệ chuyển có nhãn:
+
+```text
+s ──a──> t
+```
+
+Ý nghĩa là hệ thống chuyển từ `s` sang `t` khi thực hiện hành động `a`. Một mô hình chuyển trạng thái có nhãn thường có dạng `S`, tập nhãn hành động `Act` và quan hệ chuyển `→ ⊆ S × Act × S`.
+
+Đường đi có nhãn ghi lại cả trạng thái lẫn hành động. Nếu chỉ quan tâm trạng thái nào đạt tới được, ta có thể bỏ qua nhãn và xét các cặp trạng thái có ít nhất một hành động chuyển tiếp. Nếu bài toán yêu cầu một chuỗi hành động cụ thể, phải giữ nhãn trong điều kiện của đường đi.
+
+Ví dụ trong giao thức mạng, trạng thái có thể là `Disconnected`, `Connecting`, `Connected`; nhãn hành động có thể là `connect`, `accept` hoặc `timeout`. Quan hệ đạt tới cho biết những trạng thái nào có thể xuất hiện qua các sự kiện được mô hình hóa.
+
+## 11. Ứng dụng trong khoa học máy tính
+
+**Xác minh giao thức và máy trạng thái.** Ta kiểm tra từ trạng thái khởi đầu có thể đạt đến trạng thái lỗi hay không. Nếu không, một thuộc tính an toàn có thể được bảo đảm bằng tìm kiếm đầy đủ hoặc bằng bất biến.
+
+**Phân tích chương trình.** Mỗi trạng thái có thể biểu diễn giá trị biến và vị trí thực thi. Quan hệ một bước mô tả một lệnh hoặc một bước thực thi; quan hệ đạt tới mô tả trạng thái có thể xuất hiện sau nhiều lệnh.
+
+**Phân tích phụ thuộc và đồ thị.** Trong đồ thị có hướng, quan hệ đạt tới cho biết có đường đi từ đỉnh này đến đỉnh kia. Nó được dùng để phân tích phụ thuộc, tổ tiên/hậu duệ, khả năng truy cập và cấu trúc thành phần liên thông mạnh.
+
+**Kiểm tra trạng thái kết thúc.** Một trạng thái kết thúc đạt tới được từ trạng thái khởi đầu nếu tồn tại một đường thực thi hữu hạn đi đến nó. Để chứng minh mọi thực thi đều kết thúc, cần phân tích thêm chu trình, tính công bằng hoặc một hàm giảm; chỉ có đường đi đến trạng thái kết thúc là chưa đủ.
+
+## 12. Những lỗi thường gặp
+
+1. **Nhầm một bước với nhiều bước:** `s → t` chỉ nói có chuyển tiếp trực tiếp; `s →* t` cho phép chuỗi chuyển tiếp.
+2. **Quên đường đi độ dài 0:** theo quy ước `→*`, mỗi trạng thái đạt tới chính nó.
+3. **Dùng `→*` khi cần ít nhất một bước:** nếu yêu cầu phải có chuyển tiếp thực sự, dùng `→+`.
+4. **Cho rằng đạt tới có tính đối xứng:** đường đi có hướng thường không thể đảo ngược.
+5. **Cho rằng có đường đi nghĩa là mọi lần chạy đều đi qua đó:** đạt tới là mệnh đề tồn tại về một đường đi.
+6. **Bỏ qua chu trình:** chu trình có thể làm hai trạng thái khác nhau đạt tới lẫn nhau, nên quan hệ đạt tới không nhất thiết phản đối xứng.
+7. **Dừng BFS/DFS quá sớm:** nếu mục tiêu là liệt kê toàn bộ trạng thái đạt tới, phải tiếp tục cho đến khi cấu trúc chờ rỗng.
+8. **Không đánh dấu trạng thái đã thăm:** đồ thị có chu trình có thể khiến thuật toán lặp vô hạn hoặc xử lý cùng trạng thái nhiều lần.
+9. **Áp dụng độ phức tạp đồ thị tường minh cho mô hình ẩn:** nếu không gian trạng thái được sinh động, cần tính cả chi phí sinh trạng thái và kích thước không gian có thể rất lớn.
+
+## 13. Quy trình phân tích quan hệ đạt tới
+
+Khi giải một bài toán, hãy lần lượt:
+
+1. Xác định tập trạng thái `S` và ý nghĩa của từng trạng thái.
+2. Liệt kê hoặc mô tả chính xác quan hệ chuyển một bước `T`.
+3. Xác định có cho phép đường đi độ dài `0` hay cần ít nhất một bước.
+4. Viết điều kiện đạt tới bằng một dãy trạng thái hoặc bằng bao đóng `T*`/`T+`.
+5. Nếu cần liệt kê trạng thái đạt tới, chọn BFS hoặc DFS và đánh dấu trạng thái đã thăm.
+6. Nếu cần chứng minh không đạt tới, tìm bất biến được khởi tạo đúng và được bảo toàn qua mọi chuyển tiếp.
+7. Phân biệt câu hỏi “có một đường đi” với “mọi đường thực thi đều phải đi đến”.
+
+## 14. Tự kiểm tra
+
+1. Nếu `s → t` và `t → u`, ta có thể kết luận gì? Đáp án: `s →* u`, vì ghép hai chuyển tiếp thành một đường đi dài hai bước.
+2. Vì sao `s →* s` luôn đúng? Vì quan hệ đạt tới cho phép đường đi độ dài `0`.
+3. Khi nào `s →+ s` đúng? Khi tồn tại một đường đi có ít nhất một chuyển tiếp quay từ `s` về `s`.
+4. Quan hệ đạt tới `T*` có những tính chất nào luôn đúng? Đáp án: phản xạ và bắc cầu.
+5. Hai trạng thái đạt tới lẫn nhau tạo thành quan hệ gì? Đáp án: quan hệ tương đương; các lớp tương đương là thành phần liên thông mạnh.
+6. BFS và DFS khác nhau thế nào khi tìm đường? BFS tìm đường ít cạnh nhất trong đồ thị không trọng số; DFS không bảo đảm đường ngắn nhất.
+7. Nếu tìm thấy một đường đến trạng thái lỗi, điều đó chứng minh điều gì? Trạng thái lỗi có thể đạt tới; chưa nói rằng mọi lần thực thi đều đến trạng thái đó.
+8. Muốn chứng minh trạng thái lỗi không đạt tới, có thể dùng cách nào? Đáp án: tìm bất biến đúng ở trạng thái đầu, được bảo toàn qua mọi chuyển tiếp và loại trừ trạng thái lỗi.
+
+Quan hệ đạt tới mở rộng quan hệ chuyển một bước thành khả năng đi qua một chuỗi hữu hạn các trạng thái. Hãy phân biệt rõ `T` với `T*`, đường đi rỗng với đường đi dương, và khả năng tồn tại với tính bắt buộc. Những phân biệt này là nền tảng để phân tích đồ thị, xác minh giao thức và chứng minh tính an toàn của chương trình.

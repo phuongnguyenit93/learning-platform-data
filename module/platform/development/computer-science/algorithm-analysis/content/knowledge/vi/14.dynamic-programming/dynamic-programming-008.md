@@ -1,449 +1,600 @@
 # Bộ nhớ bảng kết quả và ngăn xếp lời gọi
 
-Quy hoạch động (Dynamic Programming — DP) lưu kết quả của các bài toán con để có thể dùng lại thay vì tính đi tính lại. Khi cài đặt DP theo kiểu đệ quy có ghi nhớ (top-down memoization), chương trình thường sử dụng đồng thời hai vùng bộ nhớ có vai trò khác nhau:
+Quy hoạch động (dynamic programming, DP) giải bài toán bằng cách xác định các trạng thái con, tính kết quả của mỗi trạng thái và tái sử dụng kết quả đó. Cách triển khai thường gặp là đệ quy có ghi nhớ (top-down memoization) hoặc lặp theo thứ tự phụ thuộc (bottom-up tabulation). Cả hai đều có thể tính cùng một tập trạng thái, nhưng cách chúng sử dụng bộ nhớ khác nhau.
 
-- **Bảng kết quả (memo table):** lưu kết quả của các trạng thái đã tính để những lời gọi sau có thể tra cứu.
-- **Ngăn xếp lời gọi (call stack):** lưu trạng thái tạm thời của những lời gọi hàm chưa hoàn tất, chẳng hạn tham số, biến cục bộ và vị trí tiếp tục sau khi lời gọi con trả về.
+Trong DP top-down, chương trình lưu kết quả trạng thái vào bảng hoặc bản đồ ghi nhớ, đồng thời tạo các khung lời gọi trên ngăn xếp khi đi sâu vào đệ quy. Trong DP bottom-up, chương trình thường lưu bảng kết quả nhưng dùng vòng lặp thay cho lời gọi đệ quy, nên không cần ngăn xếp lời gọi sâu. Nếu chỉ nhìn vào kích thước bảng DP, ta có thể bỏ sót một phần bộ nhớ đáng kể của cách đệ quy. Ngược lại, nếu chỉ đếm độ sâu đệ quy, ta có thể đánh giá thấp bộ nhớ cần để lưu các trạng thái đã tính.
 
-Bảng kết quả có thể giữ dữ liệu trong suốt quá trình chạy, còn các khung ngăn xếp được thêm vào khi gọi hàm và được tháo ra khi hàm trả về. Vì vậy, khi phân tích bộ nhớ, phải tính riêng số trạng thái được lưu và số lời gọi có thể đang hoạt động đồng thời.
+Bài học thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, tập trung phân tích tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Phạm vi học tập còn kết hợp cận dưới, độ khó tính toán, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào. Bài này giải thích cách phân biệt bộ nhớ bảng kết quả với ngăn xếp lời gọi, cách tính bộ nhớ đỉnh và cách giảm bộ nhớ khi không cần giữ toàn bộ trạng thái.
 
-Bài học này so sánh bộ nhớ của memoization và quy hoạch động từ dưới lên (bottom-up tabulation), chỉ ra cách ước lượng bảng và stack, rồi xem xét các kỹ thuật giảm bộ nhớ mà vẫn giữ được kết quả cần thiết.
+## 1. Hai nguồn bộ nhớ khác nhau trong DP
 
-## 1. Hai vùng bộ nhớ có vòng đời khác nhau
+Một chương trình DP có thể cần nhiều vùng nhớ cùng lúc. Hai thành phần quan trọng nhất là:
 
-Một lời gọi đệ quy thường tạo một **stack frame**. Khung này chứa thông tin cần để tiếp tục lời gọi sau khi các lời gọi con hoàn tất. Tùy ngôn ngữ và môi trường chạy, nó có thể chứa:
+**Bảng kết quả (DP table hoặc memo table):** lưu giá trị đã tính cho các trạng thái để tránh tính lại. Bảng có thể là mảng một chiều, ma trận, mảng nhiều chiều, bảng băm hoặc một cấu trúc thưa.
 
-- Tham số và biến cục bộ.
-- Địa chỉ hoặc thông tin quay về.
-- Giá trị tạm được giữ qua lời gọi con.
-- Thông tin quản lý lời gọi và dữ liệu thực thi khác.
+**Ngăn xếp lời gọi (call stack):** lưu thông tin của các hàm đang thực thi và chưa trả về. Mỗi lời gọi thường có một khung chứa tham số, biến cục bộ, địa chỉ quay về và thông tin thực thi khác.
 
-Khi hàm gọi một hàm con, khung của hàm cha vẫn còn trên stack vì nó chưa hoàn tất. Khung con được đặt phía trên. Khi hàm con trả về, khung con được giải phóng và hàm cha tiếp tục.
+Ngoài hai thành phần này, chương trình còn có thể cần:
 
-Ngược lại, bảng memo lưu kết quả theo khóa trạng thái. Khi một trạng thái đã được tính, kết quả thường vẫn còn trong bảng cho đến khi bảng bị giải phóng hoặc chương trình kết thúc.
+- Dữ liệu đầu vào.
+- Mảng hoặc cấu trúc phụ dùng để chuyển trạng thái.
+- Bộ nhớ lưu đường đi hoặc quyết định để khôi phục lời giải.
+- Kết quả đầu ra.
+- Bộ nhớ do runtime, trình thông dịch hoặc bộ cấp phát quản lý.
 
-Có thể hình dung:
+Một mô hình đơn giản:
+
+\[
+S_{\text{peak}}
+\approx
+S_{\text{input}}
++S_{\text{DP}}
++S_{\text{stack}}
++S_{\text{aux}}
++S_{\text{output}}.
+\]
+
+Đây là cách phân rã để phân tích; trong thực tế, một số vùng có thể được giải phóng hoặc tái sử dụng trước khi vùng khác đạt kích thước lớn nhất. Muốn ước lượng bộ nhớ đỉnh chính xác hơn, cần xét thời điểm các vùng cùng tồn tại.
+
+## 2. Đếm bộ nhớ của bảng DP
+
+Giả sử DP có \(N\) trạng thái và mỗi trạng thái lưu một giá trị có kích thước cố định. Khi đó:
+
+\[
+S_{\text{DP}}=\Theta(N).
+\]
+
+Nếu bảng có \(r\) chiều với kích thước lần lượt \(n_1,n_2,\ldots,n_r\), số ô là:
+
+\[
+N=\prod_{i=1}^{r}n_i.
+\]
+
+Ví dụ:
+
+- Bảng một chiều có \(n+1\) ô: \(O(n)\) bộ nhớ.
+- Bảng hai chiều \((n+1)\times(m+1)\): \(O(nm)\) bộ nhớ.
+- Bảng ba chiều \((n+1)(m+1)(k+1)\): \(O(nmk)\) bộ nhớ.
+
+Các chỉ số thường cần thêm một hàng hoặc cột cho trạng thái cơ sở, nhưng việc cộng 1 không làm thay đổi bậc tiệm cận khi kích thước lớn.
+
+### 2.1. Số trạng thái có thể khác số trạng thái được tính
+
+Một bài toán có thể định nghĩa \(O(nm)\) trạng thái, nhưng top-down chỉ thăm một phần trong số đó. Nếu dùng bảng băm và chỉ tạo mục khi trạng thái được yêu cầu, bộ nhớ thực tế có thể tỷ lệ với số trạng thái đạt tới \(R\):
+
+\[
+S_{\text{memo}}=O(R),\qquad R\le(n+1)(m+1).
+\]
+
+Ngược lại, bottom-up thường cấp phát bảng theo toàn bộ miền trạng thái trước khi điền kết quả, nên có thể dùng \(O(nm)\) bộ nhớ ngay cả khi một số trạng thái không cần thiết.
+
+Bảng thưa có thể tiết kiệm bộ nhớ khi chỉ một phần nhỏ trạng thái được truy cập, nhưng mỗi mục thường có thêm chi phí khóa, con trỏ, metadata và cấu trúc băm. Một mảng đặc có thể dùng ít byte hơn trên mỗi trạng thái và có tính cục bộ bộ nhớ tốt hơn.
+
+### 2.2. Kích thước của mỗi ô
+
+Phân tích \(O(N)\) thường giả định mỗi ô chiếm một lượng bộ nhớ cố định, chẳng hạn một số nguyên có độ rộng cố định. Nếu giá trị là số nguyên lớn tùy ý, số bit cần lưu có thể tăng theo kích thước đầu vào.
+
+Khi đó, nên tách:
+
+\[
+S_{\text{DP}}
+=
+\text{số trạng thái}
+\times
+\text{số bit trung bình mỗi giá trị}.
+\]
+
+Ví dụ, nếu có \(N\) giá trị và mỗi giá trị có thể cần \(B\) bit, bộ nhớ dữ liệu là \(O(NB)\) bit. Mô hình RAM từ thường gộp một từ máy thành một đơn vị, nhưng với số nguyên lớn hoặc chuỗi dài, cần xét số bit thực tế.
+
+## 3. Đếm bộ nhớ của ngăn xếp lời gọi
+
+Nếu mỗi lời gọi đệ quy cần một khung có kích thước \(O(1)\), và độ sâu đệ quy lớn nhất là \(D(n)\), thì:
+
+\[
+S_{\text{stack}}=O(D(n)).
+\]
+
+Độ sâu là số lời gọi đang hoạt động đồng thời trên một nhánh thực thi. Nó khác với tổng số lời gọi mà thuật toán thực hiện.
+
+Ví dụ, một thuật toán có thể thực hiện hàng triệu lời gọi tuần tự nhưng mỗi lời gọi trả về trước khi lời gọi kế tiếp bắt đầu; khi đó độ sâu ngăn xếp có thể nhỏ. Ngược lại, một chuỗi đệ quy tuyến tính có \(n\) lời gọi lồng nhau sẽ cần \(O(n)\) khung trên ngăn xếp.
+
+Cần kiểm tra thêm kích thước mỗi khung. Nếu một lời gọi tạo bản sao mảng \(O(n)\), giữ một bộ đệm lớn hoặc lưu một cấu trúc phụ, bộ nhớ ngăn xếp có thể lớn hơn \(O(D(n))\) với giả định khung hằng số.
+
+## 4. Ví dụ Fibonacci: bảng nhớ và ngăn xếp
+
+Dãy Fibonacci được định nghĩa:
+
+\[
+F(0)=0,\qquad F(1)=1,
+\]
+
+\[
+F(n)=F(n-1)+F(n-2),\qquad n\ge2.
+\]
+
+### 4.1. Đệ quy trực tiếp không ghi nhớ
 
 ~~~text
-Memo table — tồn tại qua nhiều lời gọi
-+----------------------+
-| state A -> result A  |
-| state B -> result B  |
-| state C -> result C  |
-| ...                  |
-+----------------------+
-
-Call stack — chỉ giữ các lời gọi chưa hoàn tất
-+----------------------+
-| frame: solve(C)      |  <- đỉnh stack
-+----------------------+
-| frame: solve(B)      |
-+----------------------+
-| frame: solve(A)      |
-+----------------------+
-~~~
-
-Bảng kết quả trả lời câu hỏi “đã tính những trạng thái nào và kết quả là gì?”. Stack trả lời câu hỏi “những lời gọi nào đang chờ hoàn tất?”. Hai vùng có thể cùng tăng theo \(n\), nhưng chúng biểu diễn hai loại trạng thái khác nhau.
-
-## 2. Mô hình tổng bộ nhớ
-
-Gọi:
-
-- \(V\) là số trạng thái DP được lưu kết quả.
-- \(B\) là dung lượng trung bình cần cho một mục trong bảng, gồm khóa và giá trị nếu dùng cấu trúc tra cứu.
-- \(D\) là số khung lời gọi tối đa cùng hoạt động.
-- \(F\) là dung lượng trung bình của một stack frame.
-- \(S_{\mathrm{other}}\) là bộ nhớ phụ khác như mảng tạm, hàng đợi hoặc cấu trúc dữ liệu.
-
-Một mô hình ước lượng là:
-
-\[
-S_{\mathrm{total}}
-=
-S_{\mathrm{memo}}+
-S_{\mathrm{stack}}+
-S_{\mathrm{other}}.
-\]
-
-Trong đó:
-
-\[
-S_{\mathrm{memo}}=O(VB),
-\qquad
-S_{\mathrm{stack}}=O(DF).
-\]
-
-Nếu mỗi mục bảng và mỗi khung có kích thước \(O(1)\), ta thường viết:
-
-\[
-\boxed{S_{\mathrm{total}}=O(V+D+S_{\mathrm{other}}).}
-\]
-
-Trong phân tích tiệm cận theo mô hình từ (word-RAM), các số nguyên, chỉ số và giá trị DP có kích thước một từ máy được xem là \(O(1)\). Nếu giá trị lưu là số nguyên rất lớn, chuỗi hoặc đối tượng có kích thước tăng theo đầu vào, phải tính thêm số bit hoặc dung lượng thực tế của mỗi mục.
-
-Cũng cần phân biệt **số trạng thái có thể có** với **số trạng thái thực sự được tính**. Bảng mảng hai chiều có thể cấp phát đủ mọi ô, trong khi memoization bằng từ điển thường chỉ tạo mục cho trạng thái được truy cập. Khi đó, số mục thực tế có thể nhỏ hơn nhiều so với miền trạng thái đầy đủ.
-
-## 3. Bảng kết quả phụ thuộc vào số trạng thái
-
-Giả sử DP có trạng thái một chiều \(dp[i]\) với \(0\le i\le n\). Nếu mỗi trạng thái lưu một giá trị kích thước hằng số, bảng cần:
-
-\[
-S_{\mathrm{memo}}=\Theta(n).
-\]
-
-Nếu trạng thái có hai chỉ số \(dp[i][j]\), với \(0\le i\le n\) và \(0\le j\le m\), bảng đầy đủ có:
-
-\[
-(n+1)(m+1)=\Theta(nm)
-\]
-
-ô, nên bộ nhớ là \(\Theta(nm)\) khi mỗi ô có kích thước hằng số.
-
-Một số ví dụ thường gặp:
-
-| Kiểu trạng thái | Số ô tối đa | Bộ nhớ bảng |
-|---|---:|---:|
-| \(dp[i]\), \(0\le i\le n\) | \(n+1\) | \(O(n)\) |
-| \(dp[i][j]\), \(0\le i\le n,0\le j\le m\) | \((n+1)(m+1)\) | \(O(nm)\) |
-| \(dp[v]\) trên đồ thị \(V\) đỉnh | \(V\) | \(O(V)\) |
-| Memo hóa chỉ các trạng thái đạt tới | \(V_{\mathrm{reachable}}\) | \(O(V_{\mathrm{reachable}})\) mục |
-
-Nếu bảng được cấp phát dày, các trạng thái không đạt tới vẫn chiếm ô nhớ. Nếu dùng cấu trúc thưa, chỉ các trạng thái được lưu mới chiếm mục dữ liệu, nhưng mỗi mục có thể cần thêm chi phí quản lý khóa, con trỏ và vùng cấp phát.
-
-## 4. Ngăn xếp phụ thuộc vào độ sâu, không phụ thuộc tổng số lời gọi
-
-Gọi \(D\) là độ sâu lớn nhất của chuỗi lời gọi đang hoạt động. Trong thực thi đệ quy tuần tự, stack chỉ giữ các lời gọi chưa trả về trên đường đi hiện tại. Những nhánh đã hoàn tất được tháo khỏi stack.
-
-Nếu mỗi khung có kích thước \(O(1)\), ta có:
-
-\[
-S_{\mathrm{stack}}=O(D).
-\]
-
-Không được thay \(D\) bằng tổng số lần hàm được gọi trong toàn bộ quá trình. Một thuật toán có thể tạo ra rất nhiều lời gọi theo thời gian nhưng chỉ giữ một đường đi lời gọi tại mỗi thời điểm.
-
-Ví dụ Fibonacci đệ quy trực tiếp tạo số lời gọi tăng theo hàm mũ, nhưng độ sâu của một nhánh chỉ là \(O(n)\). Với thực thi tuần tự và mỗi khung \(O(1)\), stack space chỉ là \(O(n)\).
-
-Nếu một lời gọi tạo ra hai nhánh và thực hiện chúng lần lượt, nhánh thứ hai chỉ bắt đầu sau khi nhánh thứ nhất trả về. Vì thế, độ sâu stack phụ thuộc nhánh đang hoạt động sâu nhất, không phải tổng số lời gọi của cả hai nhánh. Nếu các nhánh được khởi chạy đồng thời, phải phân tích riêng số tác vụ và khung còn được runtime giữ lại.
-
-Nếu mỗi khung giữ một mảng hoặc dữ liệu cục bộ phụ thuộc kích thước, cần cộng dung lượng các khung cùng tồn tại thay vì chỉ đếm số khung:
-
-\[
-S_{\mathrm{stack}}
-=
-O\left(
-\max_{\text{đường gọi hoạt động}}
-\sum_{f}\operatorname{size}(f)
-\right).
-\]
-
-Vì vậy, độ sâu là yếu tố chính khi khung có kích thước hằng số; nếu khung lớn hoặc thay đổi theo mức đệ quy, phải phân tích cả nội dung từng khung.
-
-## 5. Ví dụ: Fibonacci với memoization
-
-Xét Fibonacci dạng đệ quy có ghi nhớ:
-
-~~~python
-from functools import cache
-
-@cache
-def fib(n):
-    if n <= 1:
-        return n
-    return fib(n - 1) + fib(n - 2)
-~~~
-
-Nếu gọi hàm với đối số \(n\ge0\), các trạng thái khác nhau là:
-
-\[
-fib(0),fib(1),\ldots,fib(n).
-\]
-
-Mỗi trạng thái được tính một lần; những lần gọi sau lấy kết quả đã lưu. Do đó:
-
-\[
-V=n+1,\qquad S_{\mathrm{memo}}=O(n).
-\]
-
-Để tính trạng thái \(fib(n)\), nhánh đầu tiên có thể đi qua:
-
-\[
-fib(n)\to fib(n-1)\to\cdots\to fib(1).
-\]
-
-Số khung đồng thời lớn nhất có bậc \(n\), nên:
-
-\[
-D=O(n),\qquad S_{\mathrm{stack}}=O(n).
-\]
-
-Tổng bộ nhớ phụ là:
-
-\[
-S_{\mathrm{total}}=O(n)+O(n)=O(n).
-\]
-
-Thời gian tính các trạng thái là \(O(n)\) nếu thao tác tra cứu và lưu trong cache có chi phí kỳ vọng \(O(1)\) và phép cộng được xem là thao tác hằng số.
-
-Điều đáng chú ý: memoization loại bỏ phần lớn công việc lặp của Fibonacci trực tiếp, nhưng không loại bỏ độ sâu đệ quy. Bảng kết quả và stack đều có thể dùng \(O(n)\) bộ nhớ.
-
-## 6. So sánh top-down memoization và bottom-up tabulation
-
-Hai cách triển khai DP có thể tính cùng một tập trạng thái nhưng dùng bộ nhớ khác nhau.
-
-**Top-down memoization:**
-
-1. Bắt đầu từ trạng thái cần trả lời.
-2. Gọi đệ quy đến các trạng thái tiên quyết.
-3. Khi một trạng thái được tính xong, lưu kết quả vào memo.
-4. Nếu trạng thái đã có trong memo, trả về ngay kết quả đã lưu.
-
-Bộ nhớ thường gồm bảng memo và stack. Nếu chỉ một phần miền trạng thái có thể đạt tới, cách top-down có thể tránh cấp phát và tính các trạng thái không cần thiết.
-
-**Bottom-up tabulation:**
-
-1. Xác định thứ tự mà trạng thái tiên quyết được tính trước.
-2. Khởi tạo các trạng thái cơ sở.
-3. Duyệt theo thứ tự đó và điền bảng.
-4. Trả về trạng thái đích.
-
-Cách bottom-up thường không cần stack đệ quy. Tuy nhiên, nó có thể cấp phát cả bảng trạng thái, kể cả một số trạng thái không cần cho truy vấn cụ thể.
-
-| Tiêu chí | Top-down memoization | Bottom-up tabulation |
-|---|---|---|
-| Cách duyệt | Theo lời gọi từ trạng thái đích | Theo thứ tự tính đã chọn |
-| Lưu kết quả | Bảng memo hoặc cache | Bảng DP |
-| Stack đệ quy | Có, phụ thuộc độ sâu | Thường không |
-| Trạng thái không đạt tới | Có thể không được tính/lưu | Có thể vẫn được cấp phát và tính |
-| Rủi ro bộ nhớ | Bảng cộng stack; độ sâu có thể lớn | Bảng có thể lớn, nhưng tránh stack đệ quy |
-| Thuận lợi | Tự nhiên khi quan hệ đệ quy rõ và trạng thái đạt tới thưa | Dễ kiểm soát thứ tự, tránh giới hạn stack |
-
-Không có cách nào luôn dùng ít bộ nhớ hơn. Cần xét số trạng thái thực tế, độ sâu phụ thuộc, cấu trúc bảng và yêu cầu khôi phục nghiệm.
-
-## 7. Ví dụ: Fibonacci bottom-up và tối ưu bộ nhớ
-
-Bản bottom-up lưu toàn bộ dãy:
-
-~~~python
-def fib_table(n):
+FIB-NAIVE(n):
     if n <= 1:
         return n
 
-    dp = [0] * (n + 1)
-    dp[1] = 1
+    return FIB-NAIVE(n - 1) + FIB-NAIVE(n - 2)
+~~~
 
-    for i in range(2, n + 1):
+Cách này gọi lặp lại nhiều trạng thái. Thời gian tăng theo hàm mũ, thường được chặn bởi \(O(\varphi^n)\), trong đó \(\varphi\) là tỷ lệ vàng.
+
+Tuy nhiên, bộ nhớ ngăn xếp không phải \(O(\varphi^n)\). Độ sâu lớn nhất của chuỗi lời gọi là \(n\), nên ngăn xếp cần \(O(n)\) bộ nhớ nếu mỗi khung có kích thước hằng số. Tổng số lời gọi là hàm mũ, nhưng chúng không cùng nằm trên ngăn xếp tại một thời điểm.
+
+### 4.2. Top-down có memoization
+
+~~~text
+memo = array of n + 1 entries, initially UNKNOWN
+
+FIB(n):
+    if n <= 1:
+        return n
+
+    if memo[n] is known:
+        return memo[n]
+
+    memo[n] = FIB(n - 1) + FIB(n - 2)
+    return memo[n]
+~~~
+
+Mỗi trạng thái \(F(i)\) được tính tối đa một lần. Có \(n+1\) trạng thái, nên:
+
+- Thời gian: \(O(n)\).
+- Bảng nhớ: \(O(n)\).
+- Ngăn xếp lời gọi: \(O(n)\), vì nhánh đầu tiên có thể đi từ \(n\) xuống 1.
+- Tổng bộ nhớ phụ: \(O(n)\).
+
+Bảng nhớ và ngăn xếp cùng tồn tại trong lúc thuật toán đi sâu vào lời gọi. Vì cả hai đều là \(O(n)\), tổng vẫn là \(O(n)\), nhưng hệ số bộ nhớ có thể gần gấp đôi hoặc lớn hơn tùy cách triển khai.
+
+### 4.3. Bottom-up dùng bảng
+
+~~~text
+FIB-TABLE(n):
+    dp = array of n + 1 entries
+    dp[0] = 0
+
+    if n >= 1:
+        dp[1] = 1
+
+    for i = 2 to n:
         dp[i] = dp[i - 1] + dp[i - 2]
 
     return dp[n]
 ~~~
 
-Bảng có \(n+1\) phần tử:
+Cách này có:
 
-\[
-S_{\mathrm{table}}=O(n).
-\]
+- Thời gian: \(O(n)\).
+- Bảng DP: \(O(n)\).
+- Ngăn xếp lời gọi: \(O(1)\) vì không dùng đệ quy.
+- Tổng bộ nhớ phụ: \(O(n)\).
 
-Vòng lặp không tạo lời gọi đệ quy, nên stack phụ do thuật toán dùng là \(O(1)\). Tổng bộ nhớ phụ vẫn là \(O(n)\).
+Đổi từ top-down sang bottom-up loại bỏ ngăn xếp đệ quy nhưng vẫn giữ toàn bộ bảng kết quả.
 
-Nhưng công thức chỉ cần hai giá trị trước đó. Ta có thể giữ hai biến:
+### 4.4. Bottom-up chỉ giữ hai giá trị
 
-~~~python
-def fib_rolling(n):
-    if n <= 1:
-        return n
+Nếu chỉ cần \(F(n)\), mỗi bước chỉ phụ thuộc hai giá trị trước đó:
 
-    prev, curr = 0, 1
-    for _ in range(2, n + 1):
-        prev, curr = curr, prev + curr
+~~~text
+FIB-ROLLING(n):
+    if n == 0:
+        return 0
 
-    return curr
+    previous = 0
+    current = 1
+
+    for i = 2 to n:
+        next_value = previous + current
+        previous = current
+        current = next_value
+
+    return current
 ~~~
 
-Lúc này:
+Cách này có thời gian \(O(n)\), bộ nhớ phụ \(O(1)\), vì chỉ giữ hai trạng thái gần nhất và một biến tạm.
+
+Bảng đầy đủ không cần thiết nếu kết quả cũ không được truy vấn lại và không cần dùng để khôi phục lời giải.
+
+## 5. Top-down: bảng nhớ và độ sâu đệ quy không giống nhau
+
+Trong top-down, số trạng thái đã ghi nhớ và độ sâu lời gọi đo hai điều khác nhau:
+
+- Bảng nhớ phụ thuộc số trạng thái đã được tính và giữ lại.
+- Ngăn xếp phụ thuộc số lời gọi đang hoạt động trên đường đi sâu nhất.
+
+Gọi \(R(n)\) là số trạng thái đã được tính và \(D(n)\) là độ sâu lời gọi lớn nhất. Với mỗi ô có kích thước cố định:
 
 \[
-S_{\mathrm{table}}=O(1),
-\qquad
-S_{\mathrm{stack}}=O(1).
+S_{\text{top-down}}=O(R(n)+D(n)).
 \]
 
-Thời gian vẫn \(O(n)\), nhưng bộ nhớ phụ giảm còn \(O(1)\). Kỹ thuật này chỉ đúng vì khi tính \(F(i)\), các giá trị cũ hơn \(F(i-2)\) không còn cần thiết.
+Không nên mặc định \(R(n)=D(n)\). Một trạng thái có thể có nhiều trạng thái con, nhưng sau khi một nhánh trả về, nhánh kế tiếp mới được xử lý. Bảng nhớ tích lũy kết quả của nhiều nhánh, còn ngăn xếp chỉ giữ đường đi hiện tại.
 
-## 8. Ví dụ: LCS cần bảng lớn nhưng không cần stack đệ quy
+### 5.1. Ví dụ đường đi trên lưới
 
-Bài toán dãy con chung dài nhất (Longest Common Subsequence — LCS) giữa hai chuỗi độ dài \(m\) và \(n\) có thể dùng trạng thái \(dp[i][j]\), biểu diễn độ dài LCS của hai tiền tố tương ứng.
+Cho lưới có \(n\) hàng và \(m\) cột. Từ ô \((i,j)\), chỉ được đi xuống hoặc sang phải. Đếm số đường đi từ góc trên trái đến ô \((n-1,m-1)\).
 
-Một công thức bottom-up phổ biến:
+Định nghĩa:
+
+\[
+D(i,j)=D(i-1,j)+D(i,j-1)
+\]
+
+với các điều kiện biên thích hợp.
+
+Top-down có memoization có thể được viết:
+
+~~~text
+COUNT(i, j):
+    if i < 0 or j < 0:
+        return 0
+
+    if i == 0 and j == 0:
+        return 1
+
+    if memo[i][j] is known:
+        return memo[i][j]
+
+    memo[i][j] = COUNT(i - 1, j) + COUNT(i, j - 1)
+    return memo[i][j]
+~~~
+
+Nếu các trạng thái đều được thăm:
+
+- Bảng nhớ có \(O(nm)\) ô.
+- Độ sâu lớn nhất không vượt quá \(O(n+m)\), vì mỗi bước giảm một tọa độ đi một đơn vị.
+- Tổng bộ nhớ phụ là \(O(nm+n+m)=O(nm)\) với \(n,m\ge1\).
+
+Nếu chỉ một vùng nhỏ của lưới có thể tới được, bảng băm memo có thể chỉ lưu các trạng thái đã thăm. Tuy nhiên, ngăn xếp vẫn phụ thuộc đường đi đệ quy sâu nhất.
+
+### 5.2. Đếm độ sâu bằng đường đi dài nhất
+
+Với DP top-down trên một đồ thị trạng thái không có chu trình phụ thuộc, lời gọi đệ quy đi theo các cạnh từ trạng thái đến trạng thái con. Độ sâu ngăn xếp không vượt quá số trạng thái trên một đường đi phụ thuộc dài nhất.
+
+Nếu mỗi cạnh làm giảm một đại lượng nguyên không âm \(r\) ít nhất một đơn vị, và \(r\) ban đầu không vượt \(L\), độ sâu thường bị chặn bởi \(O(L)\).
+
+Ví dụ, trong bài toán lưới, đại lượng \(i+j\) giảm một đơn vị mỗi bước quay ngược, nên độ sâu là \(O(n+m)\).
+
+## 6. Bottom-up: bỏ ngăn xếp nhưng chưa chắc giảm bảng
+
+Bottom-up tính trạng thái theo thứ tự mà các trạng thái phụ thuộc đã có kết quả. Nó thường thay thế đệ quy bằng vòng lặp.
+
+Lợi ích:
+
+- Không cần ngăn xếp lời gọi sâu.
+- Tránh chi phí tạo và hủy nhiều khung hàm.
+- Thứ tự truy cập bộ nhớ có thể liên tục và thân thiện với cache.
+- Có thể dễ dàng tái sử dụng vùng nhớ.
+
+Tuy nhiên, bottom-up không tự động giảm số ô của bảng. Nếu chương trình vẫn lưu tất cả trạng thái, bộ nhớ vẫn là \(O(N)\), trong đó \(N\) là số trạng thái.
+
+Muốn giảm bộ nhớ, phải chứng minh chỉ một phần trạng thái cũ là cần thiết cho các bước sau. Khi đó mới có thể dùng rolling array, hai hàng, deque hoặc một cấu trúc nhỏ hơn.
+
+## 7. Rolling array: chỉ giữ những lớp trạng thái cần thiết
+
+Giả sử trạng thái ở hàng \(i\) chỉ phụ thuộc hàng \(i-1\). Khi tính hàng mới, không cần giữ toàn bộ các hàng trước đó.
+
+Ví dụ, đếm số đường đi trên lưới bằng hai hàng:
+
+~~~text
+previous = array of m entries, initialized to 0
+
+for i = 0 to n - 1:
+    current = array of m entries
+
+    for j = 0 to m - 1:
+        if i == 0 and j == 0:
+            current[j] = 1
+        else:
+            from_top = previous[j] if i > 0 else 0
+            from_left = current[j - 1] if j > 0 else 0
+            current[j] = from_top + from_left
+
+    previous = current
+
+return previous[m - 1]
+~~~
+
+Bảng đầy đủ cần \(O(nm)\) bộ nhớ. Hai hàng cần \(O(m)\) bộ nhớ, còn thời gian vẫn là \(O(nm)\).
+
+Có thể dùng một hàng duy nhất nếu cập nhật theo thứ tự phù hợp:
+
+~~~text
+dp = array of m entries, initialized to 0
+
+for i = 0 to n - 1:
+    for j = 0 to m - 1:
+        if i == 0 and j == 0:
+            dp[j] = 1
+        else:
+            from_top = dp[j]
+            from_left = dp[j - 1] if j > 0 else 0
+            dp[j] = from_top + from_left
+
+return dp[m - 1]
+~~~
+
+Ở đây, trước khi ghi **dp[j]**, giá trị cũ của nó là trạng thái từ hàng trên; **dp[j-1]** đã được cập nhật trong hàng hiện tại. Vì vòng trong đi từ trái sang phải, hai nguồn phụ thuộc được giữ đúng.
+
+Bộ nhớ giảm còn \(O(m)\). Đổi lại, bảng không còn chứa kết quả của mọi ô, nên không thể truy vấn tùy ý trạng thái cũ sau khi hoàn tất.
+
+## 8. Thứ tự cập nhật quyết định tính đúng đắn khi nén bảng
+
+Nén bảng DP có thể làm sai thuật toán nếu ghi đè một giá trị trước khi nó được sử dụng.
+
+Ví dụ, bài toán ba lô 0/1 có \(n\) món đồ, trọng lượng \(w_i\), giá trị \(v_i\), sức chứa \(W\). Đặt:
+
+\[
+dp[c]=\text{giá trị lớn nhất đạt được với sức chứa không vượt }c.
+\]
+
+Khi xử lý món đồ \(i\), công thức là:
+
+\[
+dp_{\text{mới}}[c]
+=\max(dp_{\text{cũ}}[c],
+dp_{\text{cũ}}[c-w_i]+v_i).
+\]
+
+Nếu dùng một mảng một chiều, phải duyệt sức chứa theo thứ tự giảm dần:
+
+~~~text
+dp = array of W + 1 zeros
+
+for each item (weight, value):
+    for c = W down to weight:
+        dp[c] = max(dp[c], dp[c - weight] + value)
+
+return dp[W]
+~~~
+
+Duyệt giảm dần bảo đảm **dp[c - weight]** vẫn là giá trị trước khi xử lý món đồ hiện tại. Nhờ đó, mỗi món đồ chỉ được dùng tối đa một lần.
+
+Nếu duyệt tăng dần, **dp[c - weight]** có thể đã được cập nhật bằng chính món đồ đang xét, khiến một món đồ bị dùng nhiều lần. Thứ tự tăng dần phù hợp với một biến thể khác là ba lô không giới hạn số lần dùng mỗi món.
+
+Đây là ví dụ cho thấy tiết kiệm bộ nhớ phải đi cùng chứng minh phụ thuộc và thứ tự cập nhật.
+
+## 9. Khi nào cần giữ toàn bộ bảng?
+
+Không phải bài toán nào cũng có thể nén bộ nhớ xuống vài hàng. Ta có thể cần toàn bộ bảng khi:
+
+- Cần truy vấn nhiều trạng thái sau khi tính xong.
+- Cần khôi phục đường đi hoặc lựa chọn tối ưu.
+- Một trạng thái tương lai phụ thuộc vào nhiều lớp trước đó.
+- Các trạng thái được yêu cầu theo thứ tự không thể tái tạo nếu đã xóa.
+- Cần kiểm tra, đối chiếu hoặc lưu vết kết quả trung gian.
+
+Ví dụ, bảng LCS (Longest Common Subsequence) cho hai chuỗi dài \(n\) và \(m\) thường cần \(O(nm)\) ô để lưu độ dài tiền tố:
 
 \[
 dp[i][j]=
 \begin{cases}
-0,&i=0\text{ hoặc }j=0,\\
-dp[i-1][j-1]+1,&x_i=y_j,\\
-\max(dp[i-1][j],dp[i][j-1]),&x_i\ne y_j.
+dp[i-1][j-1]+1,& x_i=y_j,\\
+\max(dp[i-1][j],dp[i][j-1]),& x_i\ne y_j.
 \end{cases}
 \]
 
-Có \((m+1)(n+1)\) trạng thái. Nếu lưu toàn bộ bảng:
+Nếu chỉ cần độ dài LCS, có thể dùng hai hàng và giảm bộ nhớ xuống \(O(\min(n,m))\) bằng cách đặt chiều ngắn hơn làm số cột.
 
-\[
-S_{\mathrm{table}}=O(mn).
-\]
+Nếu cần khôi phục một dãy con cụ thể, ta phải lưu thêm thông tin hoặc dùng một thuật toán khôi phục phù hợp. Không thể xóa bảng rồi vẫn giả định có thể lần ngược mọi quyết định như trước.
 
-Vì triển khai bằng vòng lặp, không có stack đệ quy tăng theo kích thước đầu vào; stack phụ của vòng lặp là \(O(1)\) nếu tính các biến chỉ số và biến tạm.
+## 10. Bộ nhớ để khôi phục lời giải
 
-Tuy nhiên, nếu chỉ cần độ dài LCS, mỗi hàng chỉ phụ thuộc hàng trước và ô bên trái trong hàng hiện tại. Có thể dùng hai hàng:
+Một DP có thể trả về giá trị tối ưu mà không lưu đường đi, nhưng yêu cầu khôi phục lời giải làm tăng nhu cầu bộ nhớ.
 
-\[
-S_{\mathrm{table}}=O(\min(m,n))
-\]
+Có một số lựa chọn:
 
-bằng cách chọn chiều ngắn hơn làm số cột.
+**Lưu bảng cha hoặc hướng đi:** mỗi trạng thái lưu thêm lựa chọn dẫn tới trạng thái trước đó. Bộ nhớ phụ thường cùng bậc với số trạng thái, chẳng hạn \(O(nm)\).
 
-Nếu cần khôi phục chính chuỗi con chung, chỉ giữ hai hàng có thể không đủ thông tin để truy vết trực tiếp. Có thể lưu bảng đầy đủ, lưu hướng lựa chọn, hoặc dùng thuật toán chia để trị như Hirschberg để khôi phục nghiệm với bộ nhớ tuyến tính theo chiều ngắn hơn, đổi lại cách triển khai phức tạp hơn.
+**Lưu toàn bộ bảng giá trị:** sau khi tính xong, lần ngược từ trạng thái cuối bằng cách so sánh các ô lân cận. Không cần bảng cha riêng trong một số bài toán, nhưng vẫn giữ bảng \(O(nm)\).
 
-Ví dụ này cho thấy yêu cầu đầu ra ảnh hưởng đến bộ nhớ. Chỉ tính giá trị tối ưu có thể cần ít bộ nhớ hơn việc phải khôi phục cấu trúc nghiệm.
+**Tính lại khi truy vết:** không giữ mọi quyết định, nhưng có thể phải tính lại các phần của DP, làm tăng thời gian.
 
-## 9. Tối ưu bảng bằng rolling array và thứ tự cập nhật
+**Chia để trị khi khôi phục:** một số thuật toán có thể khôi phục lời giải với bộ nhớ thấp hơn bằng cách tính các điểm chia trung gian. Ví dụ, biến thể Hirschberg khôi phục LCS trong \(O(nm)\) thời gian và \(O(\min(n,m))\) bộ nhớ phụ, thay vì giữ toàn bộ bảng. Cách này đổi thêm công việc tính toán để giảm bộ nhớ.
 
-Nhiều công thức DP chỉ phụ thuộc một vài hàng hoặc cột trước đó. Nếu các trạng thái cũ không còn cần sau khi tính lớp mới, ta có thể tái sử dụng vùng nhớ.
+Khi phân tích, cần nêu rõ bài toán yêu cầu “giá trị tối ưu” hay “một lời giải tối ưu cụ thể”. Hai yêu cầu có thể có độ phức tạp bộ nhớ khác nhau.
 
-Với DP phụ thuộc hai hàng liên tiếp:
+## 11. Đệ quy không ghi nhớ: ngăn xếp và tổng số lời gọi
 
-~~~python
-prev = [base_value] * width
-curr = [base_value] * width
+Một lỗi phổ biến là suy ra bộ nhớ ngăn xếp từ tổng số lời gọi đệ quy.
 
-for i in range(1, height):
-    for j in range(width):
-        curr[j] = combine(prev, curr, i, j)
+Xét Fibonacci đệ quy trực tiếp:
 
-    prev, curr = curr, prev
+~~~text
+FIB(n):
+    if n <= 1:
+        return n
+
+    return FIB(n - 1) + FIB(n - 2)
 ~~~
 
-Hai mảng có tổng \(O(width)\) ô thay vì bảng \(O(height \cdot width)\) ô.
+Số lời gọi tăng theo hàm mũ, nhưng chương trình thực hiện theo chiều sâu: lời gọi **FIB(n - 1)** phải trả về trước khi lời gọi **FIB(n - 2)** của khung hiện tại được thực hiện. Độ sâu tối đa chỉ là \(O(n)\).
 
-Với bài toán ba lô 0/1, công thức:
+Do đó:
 
-\[
-dp[i][w]
-=
-\max\bigl(dp[i-1][w],
-dp[i-1][w-weight_i]+value_i\bigr)
-\]
+- Thời gian: hàm mũ.
+- Ngăn xếp: \(O(n)\).
+- Bảng nhớ: không có.
 
-chỉ cần hàng trước. Có thể nén còn một mảng:
+Khi thêm memoization:
 
-~~~python
-dp = [0] * (capacity + 1)
+- Thời gian: \(O(n)\).
+- Bảng nhớ: \(O(n)\).
+- Ngăn xếp: \(O(n)\).
 
-for weight, value in items:
-    for w in range(capacity, weight - 1, -1):
-        dp[w] = max(dp[w], dp[w - weight] + value)
-~~~
+Sự khác biệt về thời gian đến từ việc không tính lại trạng thái, còn ngăn xếp vẫn phụ thuộc cấu trúc đường đi đệ quy sâu nhất.
 
-Duyệt dung lượng theo chiều giảm là điều quan trọng. Nó bảo đảm trạng thái ở vế phải vẫn thuộc lượt xử lý món đồ trước, nên mỗi món chỉ được dùng tối đa một lần. Nếu duyệt tăng, giá trị vừa cập nhật có thể được dùng lại ngay trong cùng lượt, làm thay đổi bài toán thành dạng cho phép dùng một món nhiều lần.
+## 12. Độ sâu đệ quy và nguy cơ tràn ngăn xếp
 
-Rolling array giảm bộ nhớ nhưng có thể làm mất thông tin truy vết. Trước khi nén, hãy xác định chính xác những hàng, cột hoặc trạng thái cũ nào còn được công thức tương lai sử dụng.
+Bộ nhớ ngăn xếp không chỉ là một đại lượng trong ký hiệu Big-O. Hệ điều hành và runtime thường đặt giới hạn kích thước stack. Một thuật toán có độ sâu \(O(n)\) có thể gặp stack overflow khi \(n\) đủ lớn, ngay cả khi bảng DP vẫn vừa RAM.
 
-## 10. Memoization thưa và chi phí của cấu trúc lưu trữ
+Cần xem xét:
 
-Một miền trạng thái có thể rất lớn nhưng chỉ một phần nhỏ được truy cập từ trạng thái đích. Ví dụ, trạng thái có dạng \(dp[i][j]\) với \(O(n^2)\) cặp chỉ số, nhưng điều kiện của bài toán chỉ dẫn đến một tập nhỏ các cặp.
+- Kích thước mỗi khung lời gọi.
+- Giới hạn stack của tiến trình hoặc runtime.
+- Chi phí tham số truyền theo giá trị hay tham chiếu.
+- Biến cục bộ có chứa mảng lớn hay không.
+- Có tối ưu lời gọi đuôi (tail-call optimization) hay không.
 
-Nếu dùng bảng mảng cấp phát đầy đủ, bộ nhớ là \(O(n^2)\), bất kể bao nhiêu ô được dùng. Nếu dùng từ điển hoặc hash map để lưu các trạng thái đã tính, số mục có thể chỉ là \(V_{\mathrm{reachable}}\):
+Không nên giả định trình biên dịch hoặc runtime luôn loại bỏ khung lời gọi đuôi. Tối ưu này phụ thuộc ngôn ngữ, trình biên dịch và chế độ chạy. Nếu độ sâu có thể rất lớn, bottom-up thường dễ kiểm soát hơn.
 
-\[
-S_{\mathrm{memo}}=O(V_{\mathrm{reachable}})
-\]
+## 13. Đồ thị phụ thuộc và lịch thực thi
 
-khi mỗi mục có kích thước hằng số theo mô hình từ máy.
+Có thể mô hình hóa DP bằng một đồ thị có hướng:
 
-Đổi lại, cấu trúc thưa có chi phí quản lý cao hơn mảng liên tục: khóa, hash, con trỏ, metadata và cấp phát từng mục. Vì vậy:
+- Mỗi đỉnh là một trạng thái.
+- Cạnh \(u\to v\) biểu diễn trạng thái \(u\) cần kết quả của trạng thái \(v\).
+- Một thứ tự tính hợp lệ phải đảm bảo trạng thái phụ thuộc đã có kết quả trước khi trạng thái hiện tại được tính.
 
-- Mảng thường tiết kiệm chi phí trên mỗi trạng thái và có truy cập tuần tự tốt.
-- Hash map linh hoạt khi trạng thái đạt tới thưa hoặc khóa không ánh xạ thuận tiện vào chỉ số liên tục.
-- Tập trạng thái đạt tới có thể phụ thuộc đầu vào cụ thể; cần nêu rõ đang phân tích trường hợp nào.
+Top-down dùng đệ quy để đi theo các cạnh phụ thuộc và bảng memo để ghi nhớ trạng thái đã hoàn tất. Bottom-up chọn trước một thứ tự topo hoặc một thứ tự vòng lặp phù hợp.
 
-Memoization thưa không tự động bảo đảm bộ nhớ nhỏ. Nếu mọi trạng thái đều đạt tới, số mục vẫn có thể bằng toàn bộ miền trạng thái, cộng thêm overhead của cấu trúc tra cứu.
+Đồ thị này giúp tách hai câu hỏi:
 
-## 11. Khôi phục nghiệm cần giữ lại thông tin nào?
+1. **Có bao nhiêu trạng thái cần lưu?** Đây là câu hỏi về bảng DP.
+2. **Đường đi thực thi sâu nhất dài bao nhiêu?** Đây là câu hỏi về ngăn xếp trong top-down.
 
-Một số bài toán chỉ yêu cầu giá trị tối ưu, ví dụ độ dài LCS hoặc giá trị lớn nhất của ba lô. Bài toán khác yêu cầu cả đường đi, tập phần tử được chọn hoặc chuỗi thao tác tạo ra kết quả.
+Một đồ thị có nhiều đỉnh nhưng đường đi dài nhất ngắn có thể cần bảng lớn nhưng stack nông. Ngược lại, một chuỗi phụ thuộc dài có thể cần stack sâu dù số trạng thái chỉ tuyến tính.
 
-Để khôi phục nghiệm, có thể cần:
+Nếu đồ thị phụ thuộc có chu trình, cần xác định đó có phải DP theo một thứ tự giảm hay không. Memoization đơn giản có thể lặp vô hạn nếu trạng thái gọi lại chính nó trước khi được đánh dấu đang xử lý. Cần phát hiện trạng thái đang thăm hoặc dùng một mô hình giải bài toán khác.
 
-- Lưu bảng DP đầy đủ để lần ngược các trạng thái.
-- Lưu một mảng cha hoặc quyết định tại mỗi trạng thái.
-- Lưu một số checkpoint rồi tính lại các đoạn khi truy vết.
-- Dùng phương pháp chia để trị để khôi phục nghiệm với bộ nhớ nhỏ hơn.
+## 14. So sánh top-down và bottom-up
 
-Ví dụ, nếu mỗi trạng thái lưu thêm một lựa chọn cha có kích thước hằng số, bộ nhớ vẫn là \(O(V)\), nhưng hệ số hằng số tăng. Nếu lưu toàn bộ bảng và mảng cha, phải cộng cả hai phần; chúng có thể cùng bậc \(O(V)\).
+| Tiêu chí | Top-down + memoization | Bottom-up |
+|---|---|---|
+| Cách đi qua trạng thái | Theo lời gọi đệ quy | Theo vòng lặp |
+| Bảng kết quả | Lưu trạng thái đã tính | Thường lưu miền trạng thái cần thiết |
+| Ngăn xếp lời gọi | Có, phụ thuộc độ sâu | Thường \(O(1)\) |
+| Trạng thái không tới được | Có thể không tính | Có thể vẫn cấp phát bảng cho chúng |
+| Thứ tự phụ thuộc | Được điều khiển bởi lời gọi | Phải xác định thứ tự lặp hợp lệ |
+| Khả năng nén bộ nhớ | Có thể, nhưng khó hơn trong nhiều bài | Thường thuận lợi cho rolling array |
+| Nguy cơ stack overflow | Có nếu đệ quy sâu | Không có đệ quy DP |
+| Chi phí điều phối | Gọi hàm, tra memo | Vòng lặp và truy cập bảng |
 
-Không nên tuyên bố đã giảm bộ nhớ xuống \(O(1)\) chỉ vì giá trị DP được tính bằng vài biến nếu yêu cầu đầu ra vẫn cần truy vết toàn bộ nghiệm và thông tin truy vết chưa được tính vào phân tích.
+Không có cách nào luôn tốt hơn. Top-down thuận tiện khi chỉ một phần trạng thái được truy cập hoặc công thức đệ quy tự nhiên. Bottom-up phù hợp khi có thứ tự tính rõ ràng và cần kiểm soát bộ nhớ, tránh đệ quy sâu hoặc nén bảng.
 
-## 12. Độ sâu đệ quy, giới hạn runtime và đệ quy đuôi
+## 15. Tính bộ nhớ đỉnh thay vì chỉ cộng Big-O một cách máy móc
 
-Một thuật toán top-down có thể cần độ sâu đệ quy \(D=\Theta(n)\) hoặc lớn hơn. Dù bảng memo chỉ cần \(O(V)\), stack vẫn có thể chạm giới hạn của ngôn ngữ hoặc môi trường chạy.
+Tổng bộ nhớ trong một chương trình có thể thay đổi theo thời gian. Ví dụ, khi xây bảng DP:
 
-Ví dụ, một truy hồi tuyến tính:
+1. Đầu vào vẫn còn trong RAM.
+2. Bảng DP được cấp phát.
+3. Ngăn xếp đệ quy tăng khi đi sâu.
+4. Bảng hoặc bộ đệm phụ được tạo khi khôi phục kết quả.
+5. Một số vùng được giải phóng sau khi tính xong.
 
-\[
-T(n)=T(n-1)+O(1)
-\]
-
-có độ sâu \(\Theta(n)\). Với đầu vào lớn, phiên bản đệ quy có thể tràn stack dù số trạng thái cần lưu không quá lớn.
-
-Đệ quy đuôi có thể cho phép runtime tái sử dụng khung lời gọi, nhưng không phải ngôn ngữ hay trình thông dịch nào cũng bảo đảm tối ưu hóa lời gọi đuôi. Khi phân tích chương trình cụ thể, chỉ được tính stack \(O(1)\) nếu môi trường thực thi thật sự áp dụng tối ưu hóa đó.
-
-Nếu cần tránh rủi ro giới hạn stack, có thể chuyển sang bottom-up hoặc dùng stack tường minh. Stack tường minh vẫn dùng bộ nhớ; nó chỉ giúp chương trình kiểm soát cấu trúc và vòng đời của các mục thay vì dựa vào call stack của runtime.
-
-## 13. Quy trình phân tích bộ nhớ cho một bài toán DP
-
-Khi đánh giá bộ nhớ, hãy thực hiện theo trình tự:
-
-1. **Xác định miền trạng thái.** Mỗi trạng thái có bao nhiêu chỉ số và mỗi chỉ số có miền giá trị nào?
-2. **Đếm trạng thái được lưu.** Bảng đầy đủ có bao nhiêu ô; memoization thực tế đạt tới bao nhiêu trạng thái?
-3. **Ước lượng kích thước mỗi mục.** Giá trị, khóa và metadata có kích thước hằng số hay tăng theo đầu vào?
-4. **Tính độ sâu lời gọi.** Tìm đường phụ thuộc dài nhất có thể đang hoạt động đồng thời.
-5. **Ước lượng kích thước stack frame.** Xem biến cục bộ hoặc dữ liệu tạm có phụ thuộc kích thước hay không.
-6. **Cộng bộ nhớ phụ khác.** Bao gồm hàng đợi, đồ thị, mảng tạm, bảng cha và dữ liệu khôi phục nghiệm.
-7. **Kiểm tra khả năng nén.** Xác định công thức chỉ cần bao nhiêu lớp trạng thái trước đó.
-8. **Kiểm tra yêu cầu đầu ra.** Nếu cần khôi phục nghiệm, tính cả thông tin truy vết hoặc chi phí tính lại.
-9. **Nêu rõ mô hình.** Phân biệt auxiliary space với bộ nhớ đầu vào, bộ nhớ do runtime quản lý và dung lượng bit của giá trị lớn.
-
-Có thể tóm tắt bằng công thức:
+Bộ nhớ đỉnh là giá trị lớn nhất của tổng các vùng còn sống tại cùng một thời điểm:
 
 \[
-S_{\mathrm{DP}}
-=
-S_{\mathrm{table}}
-+
-S_{\mathrm{stack}}
-+
-S_{\mathrm{auxiliary}}.
+S_{\text{peak}}=\max_t S_{\text{live}}(t).
 \]
 
-Với top-down memoization, thường có:
+Nếu đầu vào \(O(n)\), bảng \(O(nm)\), stack \(O(n+m)\), và bộ đệm đầu ra \(O(\min(n,m))\), ta có thể viết:
 
 \[
-S_{\mathrm{DP}}=O(V+D)
+S_{\text{peak}}=O(nm+n+m).
 \]
 
-nếu mỗi mục bảng và mỗi stack frame có kích thước hằng số. Với bottom-up, stack đệ quy thường không xuất hiện, nhưng bảng có thể cần \(O(V)\) hoặc ít hơn nếu nén được các lớp trạng thái.
+Với \(n,m\ge1\), biểu thức này rút gọn thành \(O(nm)\), nhưng việc ghi các thành phần riêng vẫn hữu ích để tìm cách tối ưu. Nếu bảng có thể được nén xuống \(O(m)\), stack hoặc bản sao đầu vào có thể trở thành phần chi phối tiếp theo.
 
-## 14. Những nhầm lẫn thường gặp
+### 15.1. Vòng đời của vùng nhớ
 
-| Nhầm lẫn | Cách hiểu chính xác |
-|---|---|
-| Bảng memo và call stack là cùng một vùng nhớ. | Memo lưu kết quả trạng thái; stack lưu các lời gọi chưa hoàn tất. |
-| Có \(V\) trạng thái thì stack space là \(O(V)\). | Stack phụ thuộc độ sâu lời gọi \(D\), không phải tổng số trạng thái hay tổng số lần gọi. |
-| Memoization loại bỏ toàn bộ bộ nhớ đệ quy. | Nó tránh tính lại trạng thái nhưng các lời gọi vẫn tạo stack frame. |
-| Bottom-up luôn dùng ít bộ nhớ hơn top-down. | Bottom-up có thể cấp phát cả bảng; top-down có thể chỉ lưu trạng thái đạt tới, nhưng lại có stack. |
-| Nén bảng luôn giữ được khả năng truy vết. | Rolling array có thể xóa thông tin cần để khôi phục nghiệm. |
-| Chỉ tính số ô bảng, bỏ qua kích thước giá trị. | Số nguyên lớn, chuỗi hoặc đối tượng có thể chiếm bộ nhớ tăng theo đầu vào. |
-| Đệ quy nhiều nhánh làm stack tăng bằng tổng số lời gọi. | Trong thực thi tuần tự, stack peak theo đường gọi sâu nhất; các nhánh đã hoàn tất được giải phóng. |
-| Đệ quy đuôi luôn dùng stack \(O(1)\). | Chỉ đúng khi runtime hoặc trình biên dịch thực hiện tối ưu hóa lời gọi đuôi. |
-| Memoization thưa luôn nhỏ hơn bảng mảng. | Nếu hầu hết trạng thái đều đạt tới, hash map có thể tốn thêm overhead đáng kể. |
+Một số cách giảm bộ nhớ:
 
-Khi phân tích bộ nhớ của DP, hãy đếm riêng số kết quả cần lưu và số lời gọi chưa hoàn tất. Bảng memo phản ánh số trạng thái được ghi nhớ; call stack phản ánh độ sâu của đường phụ thuộc đang được xử lý. Bottom-up có thể bỏ stack đệ quy, còn rolling array có thể giảm bảng nếu các trạng thái cũ không còn cần. Lựa chọn cuối cùng phải giữ đủ thông tin cho giá trị đầu ra và yêu cầu khôi phục nghiệm của bài toán.
+- Tái sử dụng hai mảng hàng thay vì cấp phát hàng mới ở mỗi vòng.
+- Giải phóng bảng memo khi không còn cần truy vấn.
+- Không giữ cả đầu vào đã chuẩn hóa và bản sao nếu có thể xử lý tại chỗ.
+- Truy vết sau khi giải phóng những vùng không còn cần thiết.
+- Xử lý theo khối nếu dữ liệu lớn hơn RAM.
+
+Khi tối ưu, phải bảo đảm không giải phóng vùng dữ liệu vẫn được một trạng thái hoặc lời gọi khác tham chiếu.
+
+## 16. Đo bộ nhớ thực nghiệm
+
+Phân tích tiệm cận cho biết xu hướng tăng, nhưng đo thực nghiệm giúp ước lượng byte và bộ nhớ đỉnh trên môi trường cụ thể.
+
+Một quy trình đo hữu ích:
+
+1. Chọn kích thước đầu vào đại diện và tăng dần \(n\), \(m\).
+2. Đo riêng bộ nhớ bảng DP, stack nếu công cụ hỗ trợ, và tổng RSS hoặc working set của tiến trình.
+3. Chạy top-down và bottom-up với cùng dữ liệu và cùng đặc tả.
+4. Ghi nhận số trạng thái thực sự được tính, không chỉ số ô được cấp phát.
+5. Đo cả giai đoạn khởi tạo, tính toán và khôi phục lời giải.
+6. Lặp phép đo để giảm ảnh hưởng của tiến trình nền và trạng thái cấp phát.
+7. Ghi rõ ngôn ngữ, runtime, kiểu dữ liệu và giới hạn stack.
+
+Một bảng đo có thể ghi:
+
+| Kích thước | Số trạng thái đã tính | Bộ nhớ DP | Độ sâu stack lớn nhất | Bộ nhớ đỉnh |
+|---|---:|---:|---:|---:|
+| \(n_1\) | ... | ... | ... | ... |
+| \(n_2\) | ... | ... | ... | ... |
+| \(n_3\) | ... | ... | ... | ... |
+
+Không nên suy ra độ phức tạp chỉ từ một lần đo. Hãy tăng kích thước và quan sát xu hướng: bảng hai chiều thường tăng gần tỷ lệ \(nm\), còn stack có thể tăng theo chiều dài đường phụ thuộc lớn nhất.
+
+## 17. Quy trình phân tích bộ nhớ của một bài DP
+
+Khi đánh giá một lời giải quy hoạch động, hãy thực hiện theo các bước:
+
+1. **Liệt kê trạng thái.** Mỗi trạng thái được xác định bởi những tham số nào?
+2. **Đếm miền trạng thái.** Có bao nhiêu tổ hợp chỉ số hợp lệ?
+3. **Xác định cách lưu.** Mảng đặc, bảng nhiều chiều, hash map hay chỉ một vài biến?
+4. **Tính bộ nhớ bảng.** Số trạng thái nhân kích thước mỗi giá trị và metadata cần thiết.
+5. **Nếu dùng đệ quy, tính độ sâu.** Tìm đường phụ thuộc dài nhất hoặc một đại lượng giảm ở mỗi lời gọi.
+6. **Tính kích thước khung.** Kiểm tra mỗi khung có biến cục bộ hoặc bản sao dữ liệu lớn không.
+7. **Cộng bộ nhớ phụ.** Bao gồm đầu vào, kết quả, bảng cha và cấu trúc tạm.
+8. **Tìm cơ hội nén.** Xác định trạng thái cũ nào không còn được dùng sau khi tính lớp mới.
+9. **Kiểm tra khả năng khôi phục.** Nén bảng có làm mất thông tin cần cho lời giải cuối không?
+10. **Ước lượng bộ nhớ đỉnh.** Xét các vùng còn sống đồng thời và giới hạn RAM/stack của môi trường.
+
+## 18. Những lỗi thường gặp
+
+- **Đồng nhất số lời gọi với bộ nhớ stack.** Stack phụ thuộc độ sâu đồng thời, không phải tổng số lời gọi.
+- **Chỉ tính bảng DP.** Top-down còn có ngăn xếp và khung lời gọi.
+- **Cho rằng bottom-up luôn dùng ít bộ nhớ.** Nếu giữ toàn bộ bảng, bộ nhớ vẫn tỷ lệ với số trạng thái.
+- **Cho rằng memoization luôn cần bảng đặc.** Có thể dùng map thưa nếu chỉ một phần trạng thái được thăm.
+- **Bỏ qua metadata của bảng băm.** Bảng thưa có thể tốn nhiều byte mỗi mục hơn mảng đặc.
+- **Nén bảng mà không kiểm tra thứ tự phụ thuộc.** Có thể ghi đè trạng thái cũ trước khi dùng.
+- **Không phân biệt tính giá trị và khôi phục lời giải.** Khôi phục có thể cần bảng hoặc thông tin bổ sung.
+- **Giả định tail-call optimization luôn tồn tại.** Không phải runtime nào cũng tối ưu lời gọi đuôi.
+- **Bỏ qua bản sao dữ liệu trong khung hàm.** Truyền hoặc sao chép mảng có thể làm bộ nhớ tăng mạnh.
+- **Chỉ đo bộ nhớ sau khi kết thúc.** Bộ nhớ đỉnh có thể xuất hiện giữa quá trình tính.
+- **Đếm mỗi ô là một từ cố định trong mọi mô hình.** Số nguyên lớn hoặc đối tượng động có thể cần nhiều byte thay đổi theo giá trị.
+- **Quên giới hạn stack.** Một thuật toán có độ phức tạp bộ nhớ lý thuyết chấp nhận được vẫn có thể tràn stack trong runtime cụ thể.
+
+## 19. Bài tập tự kiểm tra
+
+1. Một DP có \(n+1\) trạng thái, mỗi trạng thái lưu một số nguyên cố định. Bảng cần bao nhiêu bộ nhớ?
+2. Một top-down memoization có \(R\) trạng thái đã tính và độ sâu đệ quy lớn nhất \(D\). Bộ nhớ phụ có thể được chặn như thế nào nếu mỗi ô và mỗi khung có kích thước hằng số?
+3. Vì sao Fibonacci đệ quy trực tiếp có số lời gọi hàm mũ nhưng stack chỉ cần \(O(n)\)?
+4. Top-down trên lưới \(n\times m\) có thể dùng bao nhiêu bộ nhớ cho bảng và stack?
+5. Nếu bottom-up LCS chỉ cần độ dài kết quả, vì sao có thể giảm từ \(O(nm)\) xuống \(O(\min(n,m))\) bộ nhớ?
+6. Trong ba lô 0/1, vì sao vòng sức chứa phải duyệt giảm dần khi dùng một mảng DP?
+7. Khi nào bảng băm memo có thể dùng ít bộ nhớ hơn mảng đặc?
+8. Vì sao nén bảng có thể làm mất khả năng khôi phục lời giải?
+9. Một hàm đệ quy có độ sâu \(O(n)\), mỗi khung giữ một mảng cục bộ \(O(n)\). Cận bộ nhớ stack đơn giản có thể lên đến bao nhiêu?
+10. Bộ nhớ đỉnh khác bộ nhớ sau khi hàm kết thúc như thế nào?
+
+**Đáp án gợi ý**
+
+1. \(O(n)\), vì có \(n+1\) ô và mỗi ô có kích thước cố định.
+2. \(O(R+D)\), gồm bảng nhớ và ngăn xếp lời gọi.
+3. Các nhánh được thực thi tuần tự; tổng số lời gọi lớn nhưng chỉ một đường gọi sâu nhất tồn tại đồng thời trên stack.
+4. Bảng \(O(nm)\), stack \(O(n+m)\); tổng là \(O(nm+n+m)\), thường rút gọn thành \(O(nm)\) với \(n,m\ge1\).
+5. Mỗi hàng chỉ phụ thuộc hàng trước và ô bên trái của hàng hiện tại, nên chỉ cần giữ hai hàng; đặt chiều ngắn hơn làm số cột.
+6. Duyệt giảm để trạng thái ở sức chứa nhỏ hơn vẫn là giá trị trước khi xét món đồ hiện tại, tránh dùng một món nhiều lần.
+7. Khi chỉ một phần nhỏ miền trạng thái được truy cập; map chỉ tạo mục cho trạng thái thực sự cần tính.
+8. Vì trạng thái cũ có thể là thông tin duy nhất để lần ngược các quyết định hoặc tái tạo đường đi.
+9. Có thể lên đến \(O(n^2)\), vì mỗi khung giữ \(O(n)\) dữ liệu và có \(O(n)\) khung đồng thời.
+10. Bộ nhớ đỉnh là mức sử dụng lớn nhất tại bất kỳ thời điểm nào; sau khi hàm kết thúc, nhiều vùng tạm hoặc stack đã được giải phóng.
+
+## 20. Ghi nhớ
+
+Bảng DP và ngăn xếp lời gọi là hai nguồn bộ nhớ riêng. Bảng phụ thuộc số trạng thái được lưu; stack phụ thuộc độ sâu lời gọi đang hoạt động và kích thước từng khung. Trong top-down, hai phần thường cùng tồn tại. Bottom-up loại bỏ stack đệ quy nhưng chỉ giảm bộ nhớ bảng khi ta chứng minh có thể bỏ các lớp trạng thái cũ.
+
+Muốn phân tích chính xác, hãy đếm số trạng thái, kích thước mỗi giá trị, độ sâu đường phụ thuộc, bộ nhớ khôi phục và các vùng cùng tồn tại ở thời điểm đỉnh. Rolling array có thể giảm bộ nhớ mạnh, nhưng thứ tự cập nhật phải giữ đúng quan hệ phụ thuộc. Lựa chọn top-down hay bottom-up nên dựa trên cấu trúc trạng thái, số trạng thái thực sự cần tính, giới hạn stack và yêu cầu khôi phục lời giải.

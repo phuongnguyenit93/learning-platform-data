@@ -1,757 +1,558 @@
 # Đẳng thức Bézout và tính chất của các tổ hợp tuyến tính nguyên
 
-Ước chung lớn nhất của hai số nguyên không chỉ là một số chia hết cả hai. Nó còn có thể được tạo thành bằng cách nhân hai số ban đầu với các hệ số nguyên rồi cộng lại. Phát biểu này là đẳng thức Bézout, một cầu nối giữa phép chia hết, phương trình nghiệm nguyên và phép tính đồng dư.
+Một tổ hợp tuyến tính nguyên của hai số nguyên `a` và `b` là biểu thức `ax + by`, trong đó `x` và `y` cũng là số nguyên. Đẳng thức Bézout khẳng định rằng nếu `a` và `b` không đồng thời bằng 0, luôn tồn tại hai số nguyên `x`, `y` sao cho:
 
-Trong khoa học máy tính, Bézout giúp tìm nghịch đảo theo môđun, kiểm tra một phương trình tuyến tính có nghiệm nguyên hay không, và xây dựng thuật toán trả về một chứng nhận có thể kiểm tra trực tiếp cho kết quả tính ước chung lớn nhất.
+\[
+\boxed{ax+by=\gcd(a,b).}
+\]
 
-## 1. Tổ hợp tuyến tính nguyên là gì?
+Kết quả này cho biết ước chung lớn nhất không chỉ là một số chia hết cả `a` và `b`; nó còn có thể được tạo ra từ `a` và `b` bằng một tổ hợp tuyến tính với hệ số nguyên. Từ đó, ta mô tả được toàn bộ các giá trị mà biểu thức `ax+by` có thể nhận, giải phương trình Diophantine tuyến tính và tìm nghịch đảo modulo. Đây là những công cụ quan trọng trong số học và các thuật toán làm việc với số nguyên.
 
-Cho $a,b\in\mathbb Z$. Một **tổ hợp tuyến tính nguyên** của $a$ và $b$ là số có dạng
+## 1. Ước chung lớn nhất
 
-$$
-ax+by,\qquad x,y\in\mathbb Z.
-$$
-
-Từ “nguyên” nói về các hệ số $x,y$. Chúng có thể dương, âm hoặc bằng $0$.
-
-Ví dụ, với $a=12,b=18$:
-
-$$
-12\cdot2+18(-1)=6,
-$$
-
-$$
-12(-3)+18\cdot2=0,
-$$
-
-$$
-12\cdot0+18\cdot3=54.
-$$
-
-Vậy $6,0,54$ đều là tổ hợp tuyến tính nguyên của $12$ và $18$.
-
-Nếu chỉ cho phép hệ số không âm, ta nhận được một tập khác. Chẳng hạn, $6=18-12$ là một tổ hợp với hệ số nguyên, nhưng không thể viết $6=12x+18y$ với $x,y\ge0$.
-
-Ký hiệu tập tất cả tổ hợp tuyến tính là
-
-$$
-L(a,b)=\{ax+by\mid x,y\in\mathbb Z\}.
-$$
-
-Bài học sẽ xác định chính xác tập này, thay vì chỉ tìm một vài phần tử riêng lẻ.
-
-## 2. Đẳng thức Bézout
-
-Giả sử $a,b$ không đồng thời bằng $0$, và đặt
-
-$$
-d=\gcd(a,b)=\gcd(|a|,|b|)>0.
-$$
-
-**Đẳng thức Bézout:** Tồn tại các số nguyên $u,v$ sao cho
-
-$$
-\boxed{au+bv=d.}
-$$
-
-Các số $u,v$ được gọi là hệ số Bézout. Chúng thường không duy nhất.
+Với hai số nguyên `a` và `b` không đồng thời bằng 0, ước chung lớn nhất `gcd(a,b)` là số nguyên dương lớn nhất chia hết cả `a` và `b`.
 
 Ví dụ:
 
-$$
-252\cdot4+198(-5)=1008-990=18.
-$$
+\[
+\gcd(30,18)=6,
+\]
 
-Vì $\gcd(252,198)=18$, cặp $(u,v)=(4,-5)$ là một cặp hệ số Bézout.
+vì các ước chung dương của 30 và 18 là `1, 2, 3, 6`, trong đó 6 lớn nhất.
 
-Một ví dụ khác:
+Một số quy ước hữu ích:
 
-$$
-35\cdot3+22(-4)=105-88=17.
-$$
+- `gcd(a,b) = gcd(|a|,|b|)`, nên dấu của hai số không ảnh hưởng đến gcd.
+- `gcd(a,0)=|a|` với `a ≠ 0`.
+- Thường quy ước `gcd(0,0)=0` để các công thức về tổ hợp tuyến tính vẫn nhất quán.
 
-Đẳng thức sau đúng nhưng **không** phải biểu diễn ước chung lớn nhất của $35$ và $22$, vì $\gcd(35,22)=1$. Một tổ hợp tuyến tính dương bất kỳ chưa chắc là gcd.
+Trong bài học này, khi dùng `d = gcd(a,b)` làm ước dương và chia cho `d`, ta giả sử `a,b` không đồng thời bằng 0, nên `d>0`.
 
-Đẳng thức Bézout khẳng định rằng gcd là một phần tử cụ thể có thể biểu diễn được, chứ không khẳng định mọi tổ hợp dương đều bằng gcd.
+## 2. Tổ hợp tuyến tính nguyên
 
-### 2.1. Trường hợp có số bằng $0$
+Cho `a,b ∈ ℤ`. Một số có dạng:
 
-Nếu $a\ne0,b=0$ thì
+\[
+ax+by,\qquad x,y\in\mathbb{Z}
+\]
 
-$$
-\gcd(a,0)=|a|=a\operatorname{sgn}(a)+0\cdot0.
-$$
+được gọi là tổ hợp tuyến tính nguyên của `a` và `b`.
 
-Nếu $a=0,b\ne0$, lập luận tương tự áp dụng cho $b$.
+Ví dụ với `a=12`, `b=8`:
 
-Với $a=b=0$, ta thường quy ước $\gcd(0,0)=0$. Khi đó đẳng thức $0x+0y=0$ đúng với mọi $x,y$, nhưng không có tổ hợp tuyến tính dương nào. Vì vậy, chứng minh bằng “tổ hợp dương nhỏ nhất” phải tách riêng trường hợp này.
+- `12·1 + 8·1 = 20`.
+- `12·2 + 8·(-1) = 16`.
+- `12·(-1) + 8·2 = 4`.
 
-## 3. Hai quan sát về chia hết
+Các hệ số có thể dương, âm hoặc bằng 0. Điều kiện hệ số là số nguyên rất quan trọng: nếu cho phép hệ số thực, ta có thể tạo ra nhiều giá trị hơn và kết luận về gcd sẽ không còn đúng theo cách phát biểu này.
 
-### 3.1. Mọi ước chung đều chia hết mọi tổ hợp tuyến tính
+Tập tất cả tổ hợp tuyến tính nguyên của `a,b` là:
 
-Nếu $c\mid a$ và $c\mid b$, ta có $a=c\alpha$, $b=c\beta$ với $\alpha,\beta\in\mathbb Z$. Khi đó
+\[
+L(a,b)=\{ax+by\mid x,y\in\mathbb{Z}\}.
+\]
 
-$$
-ax+by=c(\alpha x+\beta y),
-$$
+Đẳng thức Bézout cho biết `gcd(a,b)` luôn thuộc tập `L(a,b)` khi `a,b` không đồng thời bằng 0.
 
-nên
+## 3. Đẳng thức Bézout
 
-$$
-c\mid(ax+by)
-$$
+**Định lý Bézout:** Với mọi `a,b ∈ ℤ` không đồng thời bằng 0, tồn tại `x,y ∈ ℤ` sao cho:
 
-với mọi $x,y\in\mathbb Z$.
+\[
+\boxed{ax+by=d,\qquad d=\gcd(a,b).}
+\]
 
-Đặc biệt, $d=\gcd(a,b)$ chia hết mọi phần tử của $L(a,b)$.
+Hai số nguyên `x,y` như vậy được gọi là các hệ số Bézout của `a,b`. Chúng không nhất thiết duy nhất.
 
-### 3.2. Một chứng nhận ngắn cho gcd
+Ví dụ:
 
-Nếu tìm được $d>0$ và $u,v\in\mathbb Z$ thỏa
+\[
+30(-1)+18(2)=-30+36=6.
+\]
 
-$$
-d\mid a,\qquad d\mid b,\qquad au+bv=d,
-$$
+Vì `gcd(30,18)=6`, ta có:
 
-thì $d=\gcd(a,b)$.
+\[
+30(-1)+18(2)=\gcd(30,18).
+\]
 
-Thật vậy, $d$ là một ước chung. Mọi ước chung dương $c$ lại phải chia hết $au+bv=d$, nên $c\le d$. Do đó không có ước chung dương nào lớn hơn $d$.
+Một cặp hệ số Bézout là `x=-1`, `y=2`.
 
-Cần cả hai loại điều kiện. Chỉ kiểm tra $au+bv=d$ chưa bảo đảm $d$ là một ước chung, như ví dụ tạo ra $17$ từ $35$ và $22$ ở trên.
+Với `a=0`, `b=15`, ta có `gcd(0,15)=15` và đẳng thức `0·0 + 15·1 = 15`. Trường hợp một số bằng 0 vẫn được bao phủ bởi định lý.
 
-## 4. Chứng minh Bézout bằng nguyên lý sắp thứ tự tốt
+## 4. Vì sao gcd chia mọi tổ hợp tuyến tính?
 
-Xét tập các tổ hợp tuyến tính dương
+Đặt `d = gcd(a,b)`. Theo định nghĩa, `d | a` và `d | b`. Vì thế tồn tại `r,s ∈ ℤ` sao cho:
 
-$$
-S=\{ax+by\mid x,y\in\mathbb Z,\ ax+by>0\}.
-$$
+\[
+a=dr,\qquad b=ds.
+\]
 
-Vì $a,b$ không đồng thời bằng $0$, tập $S$ không rỗng. Chẳng hạn, nếu $a\ne0$ thì $|a|=a\operatorname{sgn}(a)+b\cdot0$ thuộc $S$.
+Với mọi `x,y ∈ ℤ`:
 
-Theo nguyên lý sắp thứ tự tốt, $S$ có phần tử nhỏ nhất. Gọi nó là $d$, và chọn $u,v\in\mathbb Z$ sao cho
+\[
+ax+by=drx+dsy=d(rx+sy).
+\]
 
-$$
-d=au+bv>0.
-$$
+Do `rx+sy` là số nguyên, `d` chia hết `ax+by`:
 
-Ta sẽ chứng minh $d$ chính là gcd.
+\[
+\boxed{d\mid(ax+by)\quad\text{với mọi }x,y\in\mathbb{Z}.}
+\]
 
-### 4.1. Chứng minh $d$ chia hết $a$
+Ví dụ, mọi số dạng `30x+18y` đều chia hết cho 6. Vì vậy, không thể tạo ra 1 bằng một tổ hợp tuyến tính nguyên của 30 và 18. Ngược lại, đẳng thức Bézout bảo đảm có thể tạo ra chính 6.
 
-Chia $a$ cho số dương $d$ theo phép chia Euclid:
+## 5. Chứng minh sự tồn tại của hệ số Bézout
 
-$$
-a=dq+r,\qquad0\le r<d.
-$$
+Ta có thể chứng minh định lý bằng nguyên lý thứ tự tốt của các số nguyên dương.
 
-Thay $d=au+bv$ vào, ta được
+Giả sử `a,b` không đồng thời bằng 0. Xét tập các tổ hợp tuyến tính dương:
 
-$$
-r=a-dq=a(1-uq)+b(-vq).
-$$
+\[
+L^+=\{ax+by\mid x,y\in\mathbb{Z},\ ax+by>0\}.
+\]
 
-Vậy $r$ cũng là một tổ hợp tuyến tính nguyên của $a,b$. Nếu $r>0$ thì $r\in S$ và $r<d$, trái với tính nhỏ nhất của $d$.
+Tập này không rỗng: nếu `a ≠ 0`, có thể chọn dấu của `x` để `ax=|a|>0`; nếu `a=0`, thì `b ≠ 0` và có thể chọn dấu của `y` để `by=|b|>0`.
 
-Do đó $r=0$, nghĩa là $d\mid a$.
+Theo nguyên lý thứ tự tốt, `L⁺` có phần tử nhỏ nhất. Gọi phần tử đó là `d`, nên tồn tại `x₀,y₀ ∈ ℤ` sao cho:
 
-### 4.2. Chứng minh $d$ chia hết $b$
+\[
+d=ax_0+by_0,\qquad d>0.
+\]
 
-Chia $b$ cho $d$ và lặp lại lập luận trên. Số dư cũng là một tổ hợp tuyến tính nguyên, nên nó buộc phải bằng $0$. Vì vậy $d\mid b$.
+**Bước 1: Chứng minh `d | a`.** Theo phép chia có dư, tồn tại `q,r ∈ ℤ` sao cho:
 
-### 4.3. Chứng minh $d$ là ước chung lớn nhất
+\[
+a=qd+r,\qquad 0\le r<d.
+\]
 
-Mọi ước chung $c$ của $a,b$ đều chia hết tổ hợp $au+bv=d$. Nếu $c>0$ thì $c\le d$.
+Thay `d=ax₀+by₀`:
 
-Kết hợp với việc $d$ là ước chung dương, ta có
-
-$$
-d=\gcd(a,b).
-$$
-
-Chứng minh này đồng thời cho một mô tả quan trọng:
-
-> Ước chung lớn nhất của hai số nguyên không đồng thời bằng $0$ là tổ hợp tuyến tính nguyên dương nhỏ nhất của chúng.
-
-Cụm từ “nhỏ nhất” chỉ xét những tổ hợp **dương**. Tập mọi tổ hợp có cả số âm nên không có phần tử nhỏ nhất khi tồn tại một tổ hợp khác $0$.
-
-## 5. Cấu trúc đầy đủ của tập tổ hợp tuyến tính
-
-Đặt $d=\gcd(a,b)$. Khi đó
-
-$$
-\boxed{L(a,b)=d\mathbb Z=\{dk\mid k\in\mathbb Z\}.}
-$$
-
-Nghĩa là những số tạo được từ $a,b$ bằng hệ số nguyên chính xác là các bội của gcd.
-
-### 5.1. Chiều thứ nhất: tổ hợp nào cũng là bội của gcd
-
-Do $d\mid a$ và $d\mid b$, quan sát ở mục 3 cho
-
-$$
-d\mid(ax+by).
-$$
-
-Suy ra $L(a,b)\subseteq d\mathbb Z$.
-
-### 5.2. Chiều thứ hai: mọi bội của gcd đều tạo được
-
-Bézout cho $au+bv=d$. Nhân với một số nguyên $k$ bất kỳ:
-
-$$
-a(ku)+b(kv)=kd.
-$$
-
-Do đó $kd\in L(a,b)$, suy ra $d\mathbb Z\subseteq L(a,b)$.
-
-Hai chiều cho đẳng thức tập hợp cần chứng minh. Với $a=b=0$, đẳng thức cũng đúng nếu quy ước $d=0$, vì cả hai vế đều bằng $\{0\}$.
-
-### 5.3. Ví dụ về những số có thể và không thể tạo ra
-
-Với $a=12,b=18$, gcd là $6$, nên
-
-$$
-L(12,18)=\{\ldots,-12,-6,0,6,12,18,\ldots\}.
-$$
-
-- $42$ tạo được vì $6\mid42$; ví dụ $42=12\cdot2+18\cdot1$.
-- $-30$ tạo được; ví dụ $-30=12(-1)+18(-1)$.
-- $7$ không tạo được vì $6\nmid7$.
-- $0$ luôn tạo được bằng các hệ số $0$, và thường còn nhiều cách khác.
-
-Bài toán tìm hệ số có thể khó hơn kiểm tra chia hết, nhưng tiêu chuẩn tồn tại nghiệm chỉ cần gcd.
-
-## 6. Các tính chất đóng của tổ hợp tuyến tính
-
-Tập $L(a,b)$ chứa $0$, đóng dưới cộng, trừ và nhân với một số nguyên:
-
-Nếu
-
-$$
-s=ax_1+by_1,\qquad t=ax_2+by_2,
-$$
-
-thì
-
-$$
-s+t=a(x_1+x_2)+b(y_1+y_2),
-$$
-
-$$
-s-t=a(x_1-x_2)+b(y_1-y_2),
-$$
-
-và với $k\in\mathbb Z$,
-
-$$
-ks=a(kx_1)+b(ky_1).
-$$
-
-Những phép biến đổi này giữ ta bên trong tập tổ hợp tuyến tính. Đây là cơ sở để số dư của phép chia và các bước truy hồi của thuật toán Euclid vẫn biểu diễn được từ hai số ban đầu.
-
-Một hệ quả là, với mọi $k\in\mathbb Z$,
-
-$$
-L(a,b)=L(a,b+ka).
-$$
-
-Thật vậy,
-
-$$
-ax+(b+ka)y=a(x+ky)+by,
-$$
-
-nên mọi tổ hợp bên phải đều thuộc tập bên trái. Chiều ngược lại có được từ $b=(b+ka)-ka$.
-
-Vì tập tổ hợp có cùng phần tử dương nhỏ nhất,
-
-$$
-\gcd(a,b)=\gcd(a,b+ka).
-$$
-
-Phép đổi chỗ $a,b$ cũng giữ nguyên tập tổ hợp. Các bước “đổi chỗ” và “trừ một bội của số kia” giải thích tính bất biến của gcd trong thuật toán Euclid.
-
-## 7. Tìm hệ số bằng Euclid và thế ngược
-
-Xét $a=252,b=198$.
-
-Thuật toán Euclid cho:
-
-$$
+\[
 \begin{aligned}
-252&=198\cdot1+54,\\
-198&=54\cdot3+36,\\
-54&=36\cdot1+18,\\
-36&=18\cdot2+0.
+r&=a-qd\\
+ &=a-q(ax_0+by_0)\\
+ &=a(1-qx_0)+b(-qy_0).
 \end{aligned}
-$$
+\]
 
-Số dư khác $0$ cuối cùng là $18$, nên $\gcd(252,198)=18$.
+Vậy `r` cũng là một tổ hợp tuyến tính nguyên của `a,b`. Nếu `r>0`, ta có `r∈L⁺` và `r<d`, trái với việc `d` là phần tử dương nhỏ nhất. Do đó `r=0`, suy ra `a=qd`, tức `d | a`.
 
-Bắt đầu từ phương trình tạo ra $18$, thế ngược:
+**Bước 2: Chứng minh `d | b`.** Thực hiện phép chia có dư tương tự với `b`:
 
-$$
-18=54-36.
-$$
+\[
+b=q'd+r',\qquad 0\le r'<d.
+\]
 
-Dùng $36=198-3\cdot54$:
+Vì `r'=b-q'd` cũng là tổ hợp tuyến tính nguyên của `a,b`, tính nhỏ nhất của `d` buộc `r'=0`. Do đó `d | b`.
 
-$$
-18=54-(198-3\cdot54)=4\cdot54-198.
-$$
+**Bước 3: Chứng minh `d` là gcd.** Ta đã biết `d` là ước dương chung của `a,b`, nên `d ≤ gcd(a,b)`. Mặt khác, mọi ước chung `c` của `a,b` đều chia mọi tổ hợp `ax+by`, đặc biệt chia `d=ax₀+by₀`. Vì vậy `c | d`, nên mọi ước chung dương không lớn hơn `d`. Suy ra:
 
-Dùng $54=252-198$:
+\[
+d=\gcd(a,b).
+\]
 
-$$
-18=4(252-198)-198=4\cdot252-5\cdot198.
-$$
+Do `d=ax₀+by₀`, ta có đẳng thức Bézout.
 
-Vậy một cặp hệ số là
+## 6. Tập tất cả tổ hợp tuyến tính bằng các bội của gcd
 
-$$
-(u,v)=(4,-5).
-$$
+Định lý Bézout và tính chia hết ở phần trước cho ta một kết quả mạnh hơn:
 
-Thế ngược chuyển từ chứng minh tồn tại sang một phương pháp tính cụ thể. Mỗi lần thay số dư bằng hiệu của hai số trước đó, ta vẫn giữ một tổ hợp tuyến tính nguyên của $252$ và $198$.
+\[
+\boxed{
+L(a,b)=\{ax+by\mid x,y\in\mathbb{Z}\}
+=d\mathbb{Z},\quad d=\gcd(a,b).
+}
+\]
 
-## 8. Thuật toán Euclid mở rộng
+Ở đây `dℤ = {dk | k ∈ ℤ}` là tập tất cả bội nguyên của `d`.
 
-Thay vì lưu các phép chia rồi thế ngược, ta có thể theo dõi hệ số ngay trong quá trình tính. Mỗi số dư $r_i$ được biểu diễn dưới dạng
+**Chứng minh hai chiều:**
 
-$$
-r_i=as_i+bt_i.
-$$
+- Vì `d` chia mọi tổ hợp tuyến tính, `L(a,b) ⊆ dℤ`.
+- Theo Bézout, tồn tại `x₀,y₀` sao cho `ax₀+by₀=d`. Với mọi `k∈ℤ`:
 
-Ban đầu:
+  \[
+  kd=a(kx_0)+b(ky_0),
+  \]
 
-$$
-a=a\cdot1+b\cdot0,\qquad b=a\cdot0+b\cdot1.
-$$
+  nên mọi bội của `d` đều thuộc `L(a,b)`. Do đó `dℤ ⊆ L(a,b)`.
 
-Nếu một bước có
+Hai tập bằng nhau.
 
-$$
-r_{i+1}=r_{i-1}-q_ir_i,
-$$
+Nếu `a=b=0`, mọi tổ hợp `ax+by` đều bằng 0; với quy ước `gcd(0,0)=0`, ta vẫn có `L(0,0)={0}=0ℤ`.
 
-thì
+**Hệ quả:** một số nguyên `c` biểu diễn được dưới dạng `ax+by` khi và chỉ khi:
 
-$$
-s_{i+1}=s_{i-1}-q_is_i,\qquad
- t_{i+1}=t_{i-1}-q_it_i.
-$$
+\[
+\boxed{\gcd(a,b)\mid c.}
+\]
 
-Với ví dụ trên:
+Ví dụ, vì `gcd(30,18)=6`, phương trình `30x+18y=c` có nghiệm nguyên khi và chỉ khi `c` là bội của 6.
 
-| Số dư $r_i$ | Hệ số $s_i$ của $252$ | Hệ số $t_i$ của $198$ | Kiểm tra |
-|---|---|---|---|
-| $252$ | $1$ | $0$ | $252=252$ |
-| $198$ | $0$ | $1$ | $198=198$ |
-| $54$ | $1$ | $-1$ | $54=252-198$ |
-| $36$ | $-3$ | $4$ | $36=-3\cdot252+4\cdot198$ |
-| $18$ | $4$ | $-5$ | $18=4\cdot252-5\cdot198$ |
-| $0$ | $-11$ | $14$ | $0=-11\cdot252+14\cdot198$ |
+## 7. Thuật toán Euclid và Euclid mở rộng
 
-Mã giả cho đầu vào không âm, không đồng thời bằng $0$:
+Thuật toán Euclid tính gcd dựa trên tính chất:
+
+\[
+\gcd(a,b)=\gcd(b,a-qb)
+\]
+
+với mọi số nguyên `q`. Chọn `q` là thương trong phép chia có dư, ta được:
+
+\[
+\boxed{\gcd(a,b)=\gcd(b,a\bmod b)}
+\]
+
+với `b ≠ 0` và cách lấy phần dư không ảnh hưởng đến gcd. Lặp lại cho đến khi số dư bằng 0; số khác 0 cuối cùng là gcd dương của hai giá trị ban đầu (sau khi chuẩn hóa dấu).
+
+**Euclid mở rộng** bổ sung việc tìm hệ số `x,y` sao cho `ax+by=gcd(a,b)`. Ý tưởng là tính gcd bằng các phép chia liên tiếp, sau đó thế ngược các đẳng thức để biểu diễn gcd thành tổ hợp tuyến tính của hai số ban đầu.
+
+### Ví dụ: tìm gcd và hệ số Bézout của 252 và 198
+
+Thực hiện phép chia liên tiếp:
+
+\[
+\begin{aligned}
+252&=1\cdot198+54,\\
+198&=3\cdot54+36,\\
+54&=1\cdot36+18,\\
+36&=2\cdot18+0.
+\end{aligned}
+\]
+
+Số dư khác 0 cuối cùng là 18, nên `gcd(252,198)=18`.
+
+Thế ngược:
+
+\[
+\begin{aligned}
+18&=54-36\\
+ &=54-(198-3\cdot54)\\
+ &=4\cdot54-198\\
+ &=4(252-198)-198\\
+ &=4\cdot252-5\cdot198.
+\end{aligned}
+\]
+
+Vậy một cặp hệ số Bézout là `x=4`, `y=-5`:
+
+\[
+252(4)+198(-5)=1008-990=18.
+\]
+
+## 8. Dạng truy hồi của Euclid mở rộng
+
+Với `a,b` không âm và không đồng thời bằng 0, có thể định nghĩa hàm đệ quy trả về bộ `(g,x,y)` thỏa `ax+by=g`:
 
 ```text
 extendedGcd(a, b):
-    require a >= 0 and b >= 0
-    require a != 0 or b != 0
+    if b == 0:
+        return (a, 1, 0)
 
-    oldR, r = a, b
-    oldS, s = 1, 0
-    oldT, t = 0, 1
-
-    while r != 0:
-        q = oldR div r
-
-        oldR, r = r, oldR - q * r
-        oldS, s = s, oldS - q * s
-        oldT, t = t, oldT - q * t
-
-    return oldR, oldS, oldT
+    (g, x1, y1) = extendedGcd(b, a mod b)
+    x = y1
+    y = x1 - floor(a / b) * y1
+    return (g, x, y)
 ```
 
-Mỗi dòng cập nhật một cặp sử dụng **gán đồng thời**: toàn bộ vế phải được tính từ giá trị cũ của cặp đó. Khi chuyển sang một ngôn ngữ không hỗ trợ cách gán này, cần dùng biến tạm.
+Ở bước đệ quy, ta có:
 
-### 8.1. Bất biến và kết thúc
+\[
+g=bx_1+(a\bmod b)y_1.
+\]
 
-Trong suốt vòng lặp:
+Vì `a mod b = a - floor(a/b)·b`, nên:
 
-$$
-\text{oldR}=a\cdot\text{oldS}+b\cdot\text{oldT},
-$$
+\[
+\begin{aligned}
+g&=bx_1+(a-\lfloor a/b\rfloor b)y_1\\
+ &=a y_1+b(x_1-\lfloor a/b\rfloor y_1).
+\end{aligned}
+\]
 
-$$
-\text{r}=a\cdot\text{s}+b\cdot\text{t}.
-$$
+Do đó ta đặt `x=y₁` và `y=x₁-floor(a/b)·y₁` để nhận được `ax+by=g`.
 
-Phép cập nhật giữ các đẳng thức này đúng. Đồng thời, các số dư không âm giảm theo quy tắc Euclid. Khi `r` bằng $0$, `oldR` là gcd và hai hệ số đi kèm tạo ra chính gcd đó.
+Đoạn giả mã trên giả sử `a,b ≥ 0`. Với số nguyên có dấu, có thể chạy thuật toán trên `|a|,|b|`, sau đó đổi dấu hệ số tương ứng để bảo đảm đẳng thức dùng đúng `a,b` ban đầu. Trường hợp `a=b=0` nên xử lý riêng.
 
-Với hai đầu vào dương, số phép chia là $O(\log\max(a,b))$. Đây là số bước số học; chi phí trên từng bit của phép chia và các phép nhân không được coi là hằng số khi số có độ dài tùy ý.
+## 9. Các hệ số Bézout không nhất thiết duy nhất
 
-### 8.2. Đầu vào âm và giới hạn kiểu dữ liệu
+Nếu `(x₀,y₀)` là một cặp hệ số thỏa:
 
-Có thể chạy thuật toán trên $|a|,|b|$. Nếu nó trả
+\[
+ax_0+by_0=d,
+\]
 
-$$
-|a|u'+|b|v'=d,
-$$
+thì với mọi `t∈ℤ`, cặp:
 
-thì đổi dấu hệ số tương ứng để có hệ số cho $a,b$: khi $a<0$ lấy $u=-u'$, khi $a\ge0$ lấy $u=u'$, và tương tự với $v$.
-
-Trong chương trình, cần xử lý riêng trường hợp cả hai bằng $0$. Cũng cần xét miền kiểu số: trị tuyệt đối của số nguyên nhỏ nhất có thể không biểu diễn được trong cùng kiểu, và các phép tính hệ số trung gian có thể tràn. Một gcd nhỏ không bảo đảm mọi phép nhân hệ số đều nhỏ. Khi cần độ lớn tùy ý trong Java, mô hình số nguyên chính xác như `BigInteger` phù hợp hơn kiểu số nguyên có giới hạn.
-
-## 9. Phương trình tuyến tính nghiệm nguyên
-
-Xét phương trình
-
-$$
-ax+by=c,
-$$
-
-với $a,b$ không đồng thời bằng $0$ và $d=\gcd(a,b)$.
-
-**Tiêu chuẩn có nghiệm:**
-
-$$
-\boxed{ax+by=c\text{ có nghiệm nguyên}\quad\Longleftrightarrow\quad d\mid c.}
-$$
-
-### 9.1. Điều kiện cần
-
-Vì $d\mid a$ và $d\mid b$, $d$ chia hết mọi tổ hợp $ax+by$. Nếu phương trình có nghiệm, $d\mid c$.
-
-### 9.2. Điều kiện đủ
-
-Nếu $c=dk$, chọn hệ số Bézout $au+bv=d$. Nhân với $k$:
-
-$$
-a(ku)+b(kv)=c.
-$$
-
-Vậy một nghiệm là
-
-$$
-x_0=ku,\qquad y_0=kv.
-$$
-
-### 9.3. Ví dụ tìm một nghiệm
-
-Với
-
-$$
-252x+198y=90,
-$$
-
-vì $18\mid90$, phương trình có nghiệm nguyên. Từ
-
-$$
-252\cdot4+198(-5)=18,
-$$
-
-nhân với $5$ cho
-
-$$
-252\cdot20+198(-25)=90.
-$$
-
-Một nghiệm là $(20,-25)$. Đây chưa phải nghiệm duy nhất, cũng chưa chắc là nghiệm có hệ số nhỏ nhất theo một tiêu chí nào đó.
-
-Nếu vế phải là $91$, phương trình không có nghiệm nguyên vì $18\nmid91$.
-
-## 10. Mô tả tất cả nghiệm
-
-Giả sử $(x_0,y_0)$ là một nghiệm của $ax+by=c$ và $d=\gcd(a,b)>0$. Khi đó mọi nghiệm được cho bởi
-
-$$
+\[
 \boxed{
-x=x_0+\frac bd\,t,\qquad
-y=y_0-\frac ad\,t,\qquad t\in\mathbb Z.
+x=x_0+\frac{b}{d}t,\qquad
+y=y_0-\frac{a}{d}t
 }
-$$
+\]
 
-Thay vào phương trình:
+cũng thỏa đẳng thức, với `d=gcd(a,b)>0`.
 
-$$
-a\left(x_0+\frac bd t\right)
-+b\left(y_0-\frac ad t\right)
-=ax_0+by_0=c.
-$$
+Thật vậy:
 
-Hai phần thêm vào triệt tiêu, nên mọi cặp trong công thức đều là nghiệm.
+\[
+\begin{aligned}
+ax+by
+&=a\left(x_0+\frac bd t\right)
+ +b\left(y_0-\frac ad t\right)\\
+&=ax_0+by_0+\frac{ab}{d}t-\frac{ab}{d}t\\
+&=d.
+\end{aligned}
+\]
 
-Để hiểu vì sao không bỏ sót nghiệm khi $b\ne0$, lấy một nghiệm khác $(x,y)$. Đặt $a'=a/d,b'=b/d$. Ta có
+Ngược lại, mọi nghiệm nguyên của `ax+by=d` đều có dạng trên. Ý tưởng là lấy hiệu với một nghiệm riêng, rồi dùng `gcd(a/d,b/d)=1` để suy ra các độ lệch phải là bội tương ứng của `b/d` và `a/d`.
 
-$$
-a'(x-x_0)+b'(y-y_0)=0,\qquad\gcd(a',b')=1.
-$$
+Ví dụ, với `30x+18y=6`, một nghiệm là `(-1,2)` và `d=6`. Mọi nghiệm nguyên có dạng:
 
-Bézout cho $a'u+b'v=1$. Nhân với $x-x_0$, rồi dùng việc $b'$ chia hết $a'(x-x_0)$, suy ra $b'\mid(x-x_0)$. Vậy $x-x_0=b't$ với một $t\in\mathbb Z$. Thế trở lại và khử $b'\ne0$ cho $y-y_0=-a't$.
+\[
+x=-1+3t,\qquad y=2-5t,\qquad t\in\mathbb{Z}.
+\]
 
-Nếu $b=0$ thì $a\ne0$, phương trình bắt buộc $x=c/a$ khi $a\mid c$, còn $y$ tùy ý. Công thức tổng quát vẫn mô tả đúng vì $b/d=0$ và $a/d$ bằng $1$ hoặc $-1$.
+Chọn `t=1` được `(x,y)=(2,-3)`, và `30·2+18·(-3)=6`.
 
-Với ví dụ $252x+198y=90$, ta được
+## 10. Phương trình Diophantine tuyến tính
 
-$$
-x=20+11t,\qquad y=-25-14t.
-$$
+Phương trình:
 
-Chọn $t=-2$ cho nghiệm $(-2,3)$, và kiểm tra:
+\[
+ax+by=c,\qquad a,b,c\in\mathbb{Z}
+\]
 
-$$
-252(-2)+198\cdot3=-504+594=90.
-$$
+được gọi là phương trình Diophantine tuyến tính theo hai ẩn `x,y`.
 
-Do các nghiệm được dịch chuyển theo một tham số nguyên, việc tìm nghiệm có giới hạn hoặc không âm trở thành bài toán tìm những giá trị $t$ thỏa các bất đẳng thức tương ứng.
+Nếu `a,b` không đồng thời bằng 0 và `d=gcd(a,b)`, phương trình có nghiệm nguyên khi và chỉ khi:
 
-## 11. Nghiệm nguyên không đồng nghĩa với nghiệm không âm
+\[
+\boxed{d\mid c.}
+\]
 
-Đẳng thức Bézout cho phép hệ số âm. Điều này quan trọng khi mô hình thực tế chỉ cho phép số lượng không âm.
+**Điều kiện cần:** nếu `ax+by=c`, vì `d` chia mọi tổ hợp tuyến tính của `a,b`, nên `d|c`.
 
-Ví dụ, phương trình
+**Điều kiện đủ:** nếu `d|c`, đặt `c=kd`. Từ Bézout có `ax₀+by₀=d`. Nhân hai vế với `k`:
 
-$$
-6x+9y=3
-$$
+\[
+a(kx_0)+b(ky_0)=kd=c.
+\]
 
-có nghiệm nguyên $x=-1,y=1$ vì $-6+9=3$. Nhưng không có nghiệm $x,y\ge0$: nếu ít nhất một biến dương, vế trái ít nhất là $6$, còn nếu cả hai bằng $0$ thì vế trái bằng $0$.
+Vậy tồn tại nghiệm nguyên.
 
-Với phương trình
+### Ví dụ có nghiệm
 
-$$
-6x+9y=21,
-$$
+Giải:
 
-một nghiệm là $(2,1)$. Vì gcd bằng $3$, mọi nghiệm có dạng
+\[
+26x+15y=1.
+\]
 
-$$
-x=2+3t,\qquad y=1-2t.
-$$
+Thuật toán Euclid:
 
-Đòi hỏi $x,y\ge0$ cho
+\[
+\begin{aligned}
+26&=1\cdot15+11,\\
+15&=1\cdot11+4,\\
+11&=2\cdot4+3,\\
+4&=1\cdot3+1.
+\end{aligned}
+\]
 
-$$
-t\ge0,\qquad t\le0.
-$$
+Thế ngược:
 
-Vậy chỉ $t=0$ phù hợp, nên nghiệm không âm duy nhất là $(2,1)$.
+\[
+\begin{aligned}
+1&=4-3\\
+ &=4-(11-2\cdot4)\\
+ &=3\cdot4-11\\
+ &=3(15-11)-11\\
+ &=3\cdot15-4(26-15)\\
+ &=-4\cdot26+7\cdot15.
+\end{aligned}
+\]
 
-Trong bài toán đếm vật phẩm, phối hợp gói hoặc tạo tổng tiền từ các mệnh giá, điều kiện gcd chia hết là điều kiện cần cho nghiệm không âm nhưng chưa đủ. Cần áp dụng thêm các ràng buộc của mô hình.
+Một nghiệm riêng là `x₀=-4`, `y₀=7`. Vì `d=1`, mọi nghiệm có dạng:
 
-## 12. Các hệ quả cơ bản về nguyên tố cùng nhau
+\[
+x=-4+15t,\qquad y=7-26t,\qquad t\in\mathbb{Z}.
+\]
 
-### 12.1. Biểu diễn số $1$
+### Ví dụ không có nghiệm
 
-Ta có
+Phương trình:
 
-$$
-\gcd(a,b)=1
-\quad\Longleftrightarrow\quad
-\exists u,v\in\mathbb Z:\ au+bv=1.
-$$
+\[
+18x+30y=7
+\]
 
-Chiều thuận là Bézout. Ở chiều ngược, mọi ước chung dương phải chia hết $1$, nên chỉ có thể là $1$.
+không có nghiệm nguyên vì `gcd(18,30)=6` nhưng `6` không chia hết `7`.
 
-Hơn nữa, nếu gcd bằng $1$, mọi số nguyên $c$ đều là tổ hợp tuyến tính của $a,b$, vì nhân đẳng thức trên với $c$ cho
+### Trường hợp hai hệ số cùng bằng 0
 
-$$
-a(cu)+b(cv)=c.
-$$
+Nếu `a=b=0`, phương trình trở thành `0=c`:
 
-### 12.2. Khử một thừa số trong quan hệ chia hết
+- Nếu `c=0`, mọi cặp số nguyên `(x,y)` đều là nghiệm.
+- Nếu `c≠0`, phương trình không có nghiệm.
 
-Nếu
+Trường hợp này cần tách riêng vì công thức tham số dùng `d` ở mẫu số và giả sử `d>0`.
 
-$$
-\gcd(a,b)=1\quad\text{và}\quad a\mid bc,
-$$
+## 11. Ứng dụng: tìm nghịch đảo modulo
 
-thì
+Cho số nguyên `a` và mô-đun dương `m>1`. Nghịch đảo modulo của `a` là một số nguyên `x` thỏa:
 
-$$
-a\mid c.
-$$
+\[
+ax\equiv1\pmod m.
+\]
 
-Thật vậy, chọn $au+bv=1$, rồi nhân với $c$:
+Nghịch đảo modulo tồn tại khi và chỉ khi:
 
-$$
-acu+bcv=c.
-$$
+\[
+\boxed{\gcd(a,m)=1.}
+\]
 
-Cả hai số hạng ở vế trái đều chia hết cho $a$: số hạng đầu hiển nhiên, số hạng sau do giả thiết $a\mid bc$. Vì vậy $a\mid c$.
+Nếu `gcd(a,m)=1`, theo Bézout tồn tại `x,y` sao cho:
 
-Giả thiết nguyên tố cùng nhau là thiết yếu. Chẳng hạn $6\mid2\cdot3$, nhưng $6\nmid3$, vì $\gcd(6,2)=2$.
+\[
+ax+my=1.
+\]
 
-### 12.3. Nghịch đảo theo môđun
+Lấy hai vế modulo `m`, ta được `ax ≡ 1 (mod m)`. Ngược lại, nếu có `x` thỏa `ax ≡ 1 (mod m)`, thì `ax-1` chia hết cho `m`, nên tồn tại `y` sao cho `ax+my=1` (đổi dấu hệ số của `m` nếu cần). Mọi ước chung của `a,m` khi đó phải chia 1, nên gcd bằng 1.
 
-Với $m>1$, số nguyên $a$ có nghịch đảo nhân theo môđun $m$ khi và chỉ khi
+**Ví dụ:** tìm nghịch đảo của 15 modulo 26. Từ phép thế ngược ở phần trước:
 
-$$
-\gcd(a,m)=1.
-$$
+\[
+1=-4\cdot26+7\cdot15.
+\]
 
-Nếu $au+mv=1$ thì lấy đồng dư theo $m$ cho
+Suy ra:
 
-$$
-au\equiv1\pmod m.
-$$
+\[
+15\cdot7\equiv1\pmod{26}.
+\]
 
-Vậy $u$ là một nghịch đảo của $a$. Ngược lại, nếu $au\equiv1\pmod m$ thì tồn tại $k$ sao cho $au-mk=1$, nên gcd bằng $1$.
+Vậy nghịch đảo của 15 modulo 26 là 7. Ta kiểm tra `15·7=105=4·26+1`.
+
+Ứng dụng này quan trọng trong số học modulo, mật mã khóa công khai và các thuật toán tính toán trên trường hữu hạn. Không phải mọi phần tử khác 0 modulo một hợp số đều có nghịch đảo; điều kiện đúng là phần tử phải nguyên tố cùng nhau với mô-đun.
+
+## 12. Ứng dụng: giải đồng dư tuyến tính
+
+Đồng dư:
+
+\[
+ax\equiv c\pmod m
+\]
+
+tương đương với việc tồn tại số nguyên `y` sao cho:
+
+\[
+ax-my=c.
+\]
+
+Đây là phương trình Diophantine tuyến tính. Vì vậy, đồng dư có nghiệm khi và chỉ khi:
+
+\[
+\boxed{\gcd(a,m)\mid c.}
+\]
 
 Ví dụ:
 
-$$
-17(-5)+43\cdot2=1.
-$$
+\[
+6x\equiv8\pmod{14}.
+\]
 
-Do đó nghịch đảo của $17$ theo môđun $43$ là lớp của $-5$, có đại diện không âm là $38$:
+Ta có `gcd(6,14)=2` và `2|8`, nên có nghiệm. Chia cả hệ số và vế phải cho 2:
 
-$$
-17\cdot38=646=43\cdot15+1.
-$$
+\[
+3x\equiv4\pmod7.
+\]
 
-Hệ số Bézout âm không làm kết quả sai. Khi muốn đại diện trong $\{0,1,\ldots,m-1\}$, chỉ cần chuẩn hóa hệ số theo môđun dương $m$.
+Vì `3·5=15≡1 (mod 7)`, nhân hai vế với 5:
 
-## 13. Mở rộng sang nhiều số nguyên
+\[
+x\equiv20\equiv6\pmod7.
+\]
 
-Với $a_1,\ldots,a_n$ không đồng thời bằng $0$, tồn tại các hệ số nguyên $x_1,\ldots,x_n$ sao cho
+Do đó nghiệm modulo 14 là:
 
-$$
-\gcd(a_1,\ldots,a_n)=a_1x_1+\cdots+a_nx_n.
-$$
+\[
+x\equiv6\quad\text{hoặc}\quad x\equiv13\pmod{14}.
+\]
 
-Có thể xây dựng bằng cách ghép từng cặp. Ví dụ, trước hết tìm
+Nói chung, nếu `d=gcd(a,m)` chia `c`, đồng dư có đúng `d` nghiệm không đồng dư modulo `m`. Ta có thể rút gọn về mô-đun `m/d`, giải một nghiệm modulo `m/d`, rồi nhận `d` lớp nghiệm modulo `m`.
 
-$$
-g=\gcd(a_1,a_2)=a_1u+a_2v,
-$$
+## 13. Độ phức tạp của thuật toán Euclid mở rộng
 
-rồi tìm
+Thuật toán Euclid làm giảm nhanh kích thước các số qua mỗi phép chia có dư. Số bước chia là `O(log min(|a|,|b|))` khi cả hai khác 0; trường hợp xấu nhất xảy ra với các cặp số Fibonacci liên tiếp.
 
-$$
-d=\gcd(g,a_3)=gs+a_3t.
-$$
+Euclid mở rộng thực hiện thêm một lượng công việc hằng số ở mỗi bước để cập nhật hệ số Bézout, nên số bước đệ quy vẫn có cùng bậc `O(log min(|a|,|b|))` phép chia.
 
-Thế biểu diễn của $g$ vào cho
+Khi phân tích thời gian thực thi trên số nguyên lớn, cần phân biệt số bước với chi phí của mỗi phép chia. Nếu số có `n` bit, phép chia số nguyên lớn không nhất thiết có chi phí hằng số; tổng thời gian bit phụ thuộc thuật toán số học lớn được dùng. Dù vậy, Euclid mở rộng vẫn là phương pháp hiệu quả để tính gcd và hệ số Bézout so với thử lần lượt các ước.
 
-$$
-d=a_1(us)+a_2(vs)+a_3t.
-$$
+## 14. Những tính chất quan trọng cần ghi nhớ
 
-Tập mọi tổ hợp tuyến tính nguyên của các số ban đầu chính là các bội của gcd chung.
+Với `d=gcd(a,b)`:
 
-Cần phân biệt gcd chung bằng $1$ với nguyên tố cùng nhau từng đôi. Ví dụ:
+1. `d` chia mọi tổ hợp tuyến tính `ax+by` với `x,y∈ℤ`.
+2. Có ít nhất một tổ hợp tuyến tính bằng `d`: tồn tại `x₀,y₀` sao cho `ax₀+by₀=d`.
+3. Tập tất cả tổ hợp tuyến tính là `dℤ`.
+4. Phương trình `ax+by=c` có nghiệm nguyên khi và chỉ khi `d|c` (trừ trường hợp `a=b=0` được xét riêng theo `c`).
+5. `a` có nghịch đảo modulo `m` khi và chỉ khi `gcd(a,m)=1`.
+6. Hệ số Bézout không nhất thiết duy nhất; khi `d>0`, mọi nghiệm của `ax+by=d` có dạng tham số đã nêu.
 
-$$
-\gcd(6,10,15)=1,
-$$
+## 15. Những lỗi thường gặp
 
-và
+**Cho rằng gcd luôn là một trong hai số ban đầu.** Ví dụ `gcd(30,18)=6`, khác cả 30 và 18. Đẳng thức Bézout biểu diễn gcd bằng tổ hợp tuyến tính, không yêu cầu gcd phải bằng một toán hạng.
 
-$$
-6+10-15=1.
-$$
+**Giới hạn hệ số ở số tự nhiên.** Hệ số Bézout có thể âm. Với `30` và `18`, một biểu diễn là `6=30(-1)+18(2)`.
 
-Nhưng các gcd từng đôi là $2,3,5$, đều lớn hơn $1$. Biểu diễn số $1$ bằng tổ hợp của cả ba số không có nghĩa mọi cặp trong chúng đều nguyên tố cùng nhau.
+**Nhầm “gcd chia mọi tổ hợp” với “mọi tổ hợp đều bằng gcd”.** Mọi tổ hợp là bội của gcd; chỉ một số lựa chọn hệ số tạo ra chính gcd.
 
-## 14. Những lỗi thường gặp
+**Quên điều kiện chia hết trong phương trình Diophantine.** Phương trình `ax+by=c` không phải lúc nào cũng có nghiệm nguyên. Điều kiện cần và đủ là `gcd(a,b)` chia `c`, khi `a,b` không đồng thời bằng 0.
 
-| Lập luận sai | Điều cần thay đổi |
-|---|---|
-| “Một tổ hợp tuyến tính dương là gcd.” | Gcd là tổ hợp dương nhỏ nhất; hoặc cần kiểm tra nó còn chia hết cả hai số ban đầu. |
-| “Mọi hệ số Bézout phải không âm.” | Hệ số được phép là số nguyên âm. |
-| “Gcd chia hết vế phải nên có nghiệm không âm.” | Điều kiện chỉ bảo đảm nghiệm nguyên; cần xét thêm bất đẳng thức. |
-| “Hệ số Bézout là duy nhất.” | Thường có vô hạn cặp, được liên hệ bởi tham số nghiệm. |
-| “Có thể khử $b$ từ $a\mid bc$ mà không cần điều kiện.” | Cần giả thiết phù hợp, chẳng hạn $\gcd(a,b)=1$. |
-| “Gcd của nhiều số bằng $1$ thì chúng nguyên tố cùng nhau từng đôi.” | Xét phản ví dụ $6,10,15$. |
-| “Gcd nhỏ nên mọi biến trung gian của Euclid mở rộng đều nhỏ.” | Cần phân tích miền kiểu số và phép tính hệ số trung gian riêng. |
+**Tìm nghịch đảo modulo khi gcd khác 1.** Nếu `gcd(a,m)>1`, không có số `x` nào làm `ax≡1 (mod m)`.
 
-## 15. Bài tập tự kiểm tra
+**Không chuẩn hóa dấu.** GCD được lấy không âm. Khi chạy Euclid trên số âm, nên xử lý giá trị tuyệt đối rồi điều chỉnh dấu các hệ số Bézout.
 
-### Bài 1: Tìm hệ số Bézout
+**Bỏ qua trường hợp `(0,0)`.** Không được chia cho `gcd(0,0)` trong công thức nghiệm tham số. Phương trình `0x+0y=c` cần xét riêng.
 
-Tìm $u,v\in\mathbb Z$ sao cho
+## 16. Quy trình giải bài toán bằng Bézout
 
-$$
-84u+30v=\gcd(84,30).
-$$
+Khi gặp bài toán về tổ hợp tuyến tính hoặc đồng dư, hãy làm theo các bước:
 
-**Lời giải:**
+1. Xác định các hệ số nguyên `a,b` và đại lượng cần biểu diễn `c`.
+2. Tính `d=gcd(a,b)` bằng thuật toán Euclid.
+3. Kiểm tra điều kiện `d|c` nếu cần giải `ax+by=c`.
+4. Chạy Euclid mở rộng để tìm `x₀,y₀` sao cho `ax₀+by₀=d`.
+5. Nếu cần biểu diễn `c`, nhân nghiệm Bézout với `c/d` để nhận một nghiệm riêng.
+6. Nếu cần tất cả nghiệm, dùng công thức tham số với `t∈ℤ`.
+7. Nếu bài toán là đồng dư hoặc nghịch đảo modulo, chuyển về phương trình Diophantine và kiểm tra gcd.
+8. Thế kết quả trở lại phương trình ban đầu để xác minh dấu, hệ số và mô-đun.
 
-$$
-84=30\cdot2+24,\qquad30=24+6,\qquad24=6\cdot4.
-$$
+## 17. Tự kiểm tra
 
-Vậy gcd bằng $6$. Thế ngược:
+1. Với `a=30`, `b=18`, hãy tìm `gcd(a,b)` và một cặp hệ số Bézout.
+2. Vì sao mọi số dạng `30x+18y` đều chia hết cho 6?
+3. Tập tất cả các giá trị `30x+18y` với `x,y∈ℤ` là tập nào?
+4. Phương trình `14x+21y=5` có nghiệm nguyên không? Giải thích.
+5. Tìm một nghịch đảo của 7 modulo 26.
+6. Đồng dư `6x≡8 (mod 14)` có nghiệm không? Nêu các nghiệm modulo 14.
+7. Vì sao hệ số Bézout không nhất thiết duy nhất?
+8. Nếu `a=b=0`, phương trình `ax+by=c` có nghiệm trong những trường hợp nào?
 
-$$
-6=30-24=30-(84-2\cdot30)=-84+3\cdot30.
-$$
+**Gợi ý trả lời:**
 
-Một cặp hệ số là $u=-1,v=3$.
+1. `gcd(30,18)=6` và `6=30(-1)+18(2)`.
+2. Vì 6 chia cả 30 và 18, nên chia mọi tổ hợp tuyến tính nguyên của chúng.
+3. `6ℤ`, tức tập tất cả bội nguyên của 6.
+4. Không, vì `gcd(14,21)=7` nhưng `7` không chia `5`.
+5. `15`, vì `7·15=105=4·26+1`, nên `7·15≡1 (mod 26)`.
+6. Có, vì `gcd(6,14)=2` chia 8. Các nghiệm là `x≡6` hoặc `x≡13 (mod 14)`.
+7. Nếu có một nghiệm, cộng thêm các bội theo công thức `x=x₀+(b/d)t`, `y=y₀-(a/d)t` vẫn tạo nghiệm.
+8. Nếu `c=0`, mọi cặp `(x,y)` là nghiệm; nếu `c≠0`, không có nghiệm.
 
-### Bài 2: Kiểm tra khả năng biểu diễn
+## Kết luận
 
-Những số nào trong $15,42,100$ là tổ hợp tuyến tính nguyên của $84$ và $30$?
-
-**Lời giải:** Gcd bằng $6$, nên một số biểu diễn được khi và chỉ khi chia hết cho $6$. Chỉ có $42$ phù hợp. Nhân đẳng thức Bézout ở bài 1 với $7$ cho
-
-$$
-42=84(-7)+30\cdot21.
-$$
-
-### Bài 3: Tìm tất cả nghiệm
-
-Giải trong số nguyên phương trình
-
-$$
-14x+21y=35.
-$$
-
-**Lời giải:** Gcd bằng $7$ và $7\mid35$. Một nghiệm là $(x_0,y_0)=(1,1)$. Mọi nghiệm là
-
-$$
-x=1+3t,\qquad y=1-2t,\qquad t\in\mathbb Z.
-$$
-
-Nếu thêm $x,y\ge0$ thì chỉ $t=0$ phù hợp.
-
-### Bài 4: Tìm nghịch đảo môđun
-
-Tìm nghịch đảo của $7$ theo môđun $26$.
-
-**Lời giải:**
-
-$$
-7\cdot15+26(-4)=105-104=1.
-$$
-
-Vậy nghịch đảo chuẩn là $15$. Có thể kiểm tra bằng $7\cdot15\equiv1\pmod{26}$.
-
-### Bài 5: Phân tích một chứng nhận
-
-Một chương trình trả $d=17,u=3,v=-4$ cho đầu vào $35,22$, vì $35\cdot3+22(-4)=17$. Có thể kết luận gcd là $17$ không?
-
-**Lời giải:** Không. Mặc dù đẳng thức đúng, $17$ không chia hết $35$ hoặc $22$. Để chứng nhận gcd, cần cả điều kiện ước chung và biểu diễn Bézout. Gcd thực tế là $1$.
-
-### Bài 6: Chứng minh tập tổ hợp không đổi
-
-Chứng minh $L(a,b)=L(a-qb,b)$ với mọi $q\in\mathbb Z$, rồi suy ra một bước của thuật toán Euclid bảo toàn gcd.
-
-**Lời giải:** Ta có
-
-$$
-(a-qb)x+by=ax+b(y-qx),
-$$
-
-nên tổ hợp của $a-qb,b$ là tổ hợp của $a,b$. Ngược lại, dùng $a=(a-qb)+qb$ để biểu diễn mọi tổ hợp của $a,b$ từ cặp mới. Hai tập bằng nhau nên có cùng phần tử dương nhỏ nhất khi cặp không đồng thời bằng $0$.
-
-## 16. Những điểm cần giữ trong lập luận
-
-Đẳng thức Bézout nói rằng gcd có thể được biểu diễn bằng hệ số nguyên. Khi kết hợp với việc mọi ước chung đều chia hết mọi tổ hợp tuyến tính, nó cho mô tả đầy đủ $L(a,b)=\gcd(a,b)\mathbb Z$.
-
-Từ đó, một bài toán tưởng như phải thử nhiều hệ số có thể được chuyển thành kiểm tra chia hết, rồi xây dựng nghiệm bằng Euclid mở rộng. Sau khi có nghiệm nguyên, các yêu cầu về không âm, giới hạn tài nguyên hoặc đại diện môđun cần được bổ sung theo đúng ý nghĩa bài toán. Sự phân biệt này giúp dùng Bézout như một công cụ chứng minh và thiết kế thuật toán chính xác.
+Đẳng thức Bézout khẳng định rằng gcd của hai số nguyên không đồng thời bằng 0 luôn là một tổ hợp tuyến tính nguyên của chúng. Kết hợp với việc gcd chia mọi tổ hợp, ta thu được toàn bộ tập giá trị `ax+by` chính là `gcd(a,b)ℤ`. Kết quả này cho điều kiện cần và đủ để phương trình Diophantine tuyến tính có nghiệm, đồng thời giải thích điều kiện tồn tại nghịch đảo modulo và nghiệm của đồng dư tuyến tính. Thuật toán Euclid mở rộng tính được cả gcd lẫn hệ số Bézout trong số bước logarithm, là công cụ thiết yếu của số học thuật toán và nhiều ứng dụng mật mã.

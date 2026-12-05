@@ -1,620 +1,774 @@
 # Hiệu đối xứng và các phép biến đổi tập hợp
 
-Khi so sánh hai tập, ta có thể muốn tìm các phần tử xuất hiện ở đúng một trong hai phía. Ví dụ, từ hai tập mã người dùng ở hai thời điểm, cần biết mã nào đã được thêm hoặc bị loại bỏ. Phép toán mô tả toàn bộ những phần tử thay đổi đó là **hiệu đối xứng**.
+Khi so sánh hai tập hợp, đôi khi ta không cần biết những phần tử chung hoặc toàn bộ phần tử xuất hiện trong ít nhất một tập. Điều cần tìm là những phần tử xuất hiện trong đúng một trong hai tập. Tập hợp các phần tử như vậy được gọi là **hiệu đối xứng**.
 
-Hiệu đối xứng liên hệ trực tiếp với phép hoặc loại trừ trong logic và phép XOR trên bit. Các quy tắc như giao hoán, kết hợp và triệt tiêu giúp biến đổi biểu thức tập hợp, giải phương trình tập hợp và mô hình hóa việc đảo trạng thái.
+Hiệu đối xứng liên hệ chặt chẽ với phép hợp, phép giao, phép hiệu và phép bù. Nhờ các đẳng thức biến đổi, ta có thể chuyển một biểu thức tập hợp sang dạng dễ tính toán, chứng minh hoặc cài đặt hơn. Trong khoa học máy tính, hiệu đối xứng còn tương ứng với phép XOR trên bit, giúp so sánh trạng thái, phát hiện thay đổi và mô hình hóa thao tác bật/tắt thành viên.
 
-Bài học thuộc chương **Tập hợp**, dùng nền tảng logic để giải thích các phép biến đổi và kết nối chúng với biểu diễn dữ liệu trong khoa học máy tính.
+Bài học thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Sau bài học, người học có thể:
 
-## 1. Những phép toán được dùng trong bài
+- Định nghĩa hiệu đối xứng bằng điều kiện thuộc tập và bằng các phép toán tập hợp.
+- Tính hiệu đối xứng của hai hoặc nhiều tập hợp.
+- Vận dụng các tính chất giao hoán, kết hợp, phần tử trung hòa và phép triệt tiêu.
+- Biến đổi biểu thức tập hợp bằng phép bù, hiệu, hợp và giao.
+- Chứng minh đẳng thức tập hợp bằng cách xét phần tử tùy ý.
+- Liên hệ hiệu đối xứng với XOR, so sánh dữ liệu và biểu diễn tập bằng bit.
 
-Cho \(A,B,C\) là các tập con của một tập nền \(U\). Nhắc lại:
+## 1. Ôn lại các phép toán tập hợp
+
+Cho hai tập hợp \(A\) và \(B\) nằm trong một tập nền \(U\). Tập nền xác định phạm vi các phần tử đang xét.
+
+Các phép toán cơ bản:
+
+- **Hợp** \(A\cup B\): gồm các phần tử thuộc \(A\), thuộc \(B\), hoặc thuộc cả hai.
+- **Giao** \(A\cap B\): gồm các phần tử đồng thời thuộc \(A\) và \(B\).
+- **Hiệu** \(A\setminus B\): gồm các phần tử thuộc \(A\) nhưng không thuộc \(B\).
+- **Phần bù** \(A^c\) (hoặc \(U\setminus A\)): gồm các phần tử thuộc \(U\) nhưng không thuộc \(A\).
+
+Với một phần tử tùy ý \(x\in U\), ta có thể diễn đạt các phép toán bằng điều kiện:
 
 \[
-A\cup B=\{x\in U:x\in A\lor x\in B\},
+\begin{aligned}
+x\in A\cup B &\iff (x\in A)\lor(x\in B),\\
+x\in A\cap B &\iff (x\in A)\land(x\in B),\\
+x\in A\setminus B &\iff (x\in A)\land(x\notin B),\\
+x\in A^c &\iff x\notin A.
+\end{aligned}
 \]
 
-\[
-A\cap B=\{x\in U:x\in A\land x\in B\},
-\]
-
-\[
-A\setminus B=\{x\in U:x\in A\land x\notin B\},
-\]
-
-\[
-A^c=U\setminus A.
-\]
-
-Ở đây \(\lor\) là hoặc bao hàm: một phần tử thuộc hợp nếu thuộc ít nhất một tập, kể cả khi thuộc cả hai.
-
-Phần bù luôn gắn với tập nền đang xét. Trong những đẳng thức có \(A^c,B^c\), các phần bù được lấy trong cùng \(U\).
+Cách diễn đạt theo phần tử sẽ là công cụ chính để chứng minh các đẳng thức tập hợp ở những phần sau.
 
 ## 2. Định nghĩa hiệu đối xứng
 
-Hiệu đối xứng của \(A\) và \(B\), ký hiệu \(A\triangle B\), là:
+**Hiệu đối xứng** của hai tập hợp \(A\) và \(B\), ký hiệu \(A\triangle B\), là tập gồm những phần tử thuộc đúng một trong hai tập.
+
+Có thể viết bằng điều kiện thành viên:
 
 \[
-\boxed{A\triangle B=(A\setminus B)\cup(B\setminus A).}
+x\in A\triangle B
+\iff
+(x\in A\land x\notin B)
+\lor
+(x\in B\land x\notin A).
 \]
 
-Nó gồm các phần tử thuộc \(A\) nhưng không thuộc \(B\), cùng các phần tử thuộc \(B\) nhưng không thuộc \(A\).
-
-Tương đương:
+Từ định nghĩa này, ta có các biểu diễn tương đương:
 
 \[
-\boxed{A\triangle B=(A\cup B)\setminus(A\cap B).}
+\boxed{
+A\triangle B
+=(A\setminus B)\cup(B\setminus A)
+}
 \]
 
-Một phần tử được giữ lại khi nó thuộc ít nhất một phía và không thuộc đồng thời cả hai phía.
+và:
 
-Một số tài liệu dùng ký hiệu \(\oplus\) cho phép toán này. Trong bài, ký hiệu chính là \(\triangle\).
+\[
+\boxed{
+A\triangle B
+=(A\cup B)\setminus(A\cap B)
+}
+\]
 
-### Ví dụ
+Biểu thức thứ nhất cho thấy hiệu đối xứng là hợp của hai phần hiệu theo hai hướng. Biểu thức thứ hai cho thấy ta lấy tất cả phần tử xuất hiện trong ít nhất một tập rồi loại bỏ những phần tử xuất hiện trong cả hai.
+
+### 2.1. Ví dụ tính trực tiếp
 
 Cho:
 
 \[
-A=\{1,2,3,5\},
-\qquad
-B=\{3,4,5,6\}.
+A=\{1,2,3,5\},\qquad
+B=\{2,4,5,6\}.
 \]
-
-Khi đó:
-
-\[
-A\setminus B=\{1,2\},
-\qquad
-B\setminus A=\{4,6\},
-\]
-
-nên:
-
-\[
-A\triangle B=\{1,2,4,6\}.
-\]
-
-Các phần tử 3 và 5 bị loại vì chúng có mặt trong cả hai tập.
-
-Hiệu một phía \(A\setminus B\) chỉ giữ phần riêng của \(A\). Hiệu đối xứng giữ phần riêng của cả hai phía, nên hai phép toán có ý nghĩa khác nhau.
-
-## 3. Bảng phần tử và phép XOR
-
-Đặt \(p\) là phát biểu \(x\in A\), \(q\) là phát biểu \(x\in B\). Khi đó:
-
-\[
-x\in A\triangle B
-\quad\Longleftrightarrow\quad
-(p\land\neg q)\lor(\neg p\land q).
-\]
-
-Đây là phép hoặc loại trừ, hay XOR.
-
-| x thuộc A? | x thuộc B? | x thuộc A Δ B? |
-|---|---|---|
-| Không | Không | Không |
-| Không | Có | Có |
-| Có | Không | Có |
-| Có | Có | Không |
-
-Bảng cho thấy hai trường hợp được chọn là “khác nhau về trạng thái thuộc”. Vì thế, hiệu đối xứng thường được dùng để biểu diễn sai khác giữa hai tập.
-
-Dấu “hoặc” trong định nghĩa phải được đọc cùng điều kiện loại phần chung. Chỉ dùng \(x\in A\lor x\in B\) sẽ tạo hợp, không tạo hiệu đối xứng.
-
-## 4. Chứng minh hai cách viết của định nghĩa tương đương
-
-Ta dùng các phép biến đổi tập hợp, với phần bù trong \(U\):
-
-\[
-\begin{aligned}
-(A\cup B)\setminus(A\cap B)
-&=(A\cup B)\cap(A\cap B)^c\\
-&=(A\cup B)\cap(A^c\cup B^c)\\
-&=(A\cap A^c)\cup(A\cap B^c)\\
-&\quad\cup(B\cap A^c)\cup(B\cap B^c)\\
-&=(A\cap B^c)\cup(B\cap A^c)\\
-&=(A\setminus B)\cup(B\setminus A).
-\end{aligned}
-\]
-
-Các bước lần lượt dùng:
-
-- Hiệu tập hợp viết thành giao với phần bù.
-- Định luật De Morgan.
-- Phân phối giao qua hợp.
-- Hai phần giao với phần bù bằng tập rỗng.
-
-Có thể chứng minh bằng phần tử thay vì biến đổi biểu thức: lấy \(x\) tùy ý và kiểm tra hai phía tương đương với việc \(x\) thuộc đúng một trong hai tập. Hai cách đều cần bảo đảm các tập kết quả có cùng phần tử.
-
-## 5. Một số luật biến đổi nền tảng
-
-Các phép biến đổi hiệu đối xứng thường dùng lại những luật của hợp, giao và phần bù.
-
-| Luật | Đẳng thức |
-|---|---|
-| Giao hoán | \(A\cup B=B\cup A\), \(A\cap B=B\cap A\) |
-| Kết hợp | \((A\cup B)\cup C=A\cup(B\cup C)\), tương tự với giao |
-| Phân phối | \(A\cap(B\cup C)=(A\cap B)\cup(A\cap C)\) |
-| Phân phối đối ngẫu | \(A\cup(B\cap C)=(A\cup B)\cap(A\cup C)\) |
-| Hấp thụ | \(A\cup(A\cap B)=A\), \(A\cap(A\cup B)=A\) |
-| Phần tử đơn vị | \(A\cup\varnothing=A\), \(A\cap U=A\) |
-| Phần bù | \(A\cup A^c=U\), \(A\cap A^c=\varnothing\) |
-| De Morgan | \((A\cup B)^c=A^c\cap B^c\), \((A\cap B)^c=A^c\cup B^c\) |
-
-Một số dạng hiệu thường gặp là:
-
-\[
-A\setminus(B\cup C)
-=(A\setminus B)\cap(A\setminus C),
-\]
-
-\[
-A\setminus(B\cap C)
-=(A\setminus B)\cup(A\setminus C).
-\]
-
-Ví dụ, để một phần tử thuộc \(A\) nhưng không thuộc \(B\cup C\), nó phải thuộc \(A\), không thuộc \(B\) và không thuộc \(C\). Điều này giải thích phép giao ở công thức thứ nhất.
-
-Khi không chắc một luật, hãy chuyển sang điều kiện phần tử và dùng logic. Không nên suy đoán chỉ từ hình thức giống các phép toán số học.
-
-## 6. Các luật chính của hiệu đối xứng
-
-### 6.1. Giao hoán và kết hợp
-
-\[
-A\triangle B=B\triangle A,
-\]
-
-\[
-(A\triangle B)\triangle C=A\triangle(B\triangle C).
-\]
-
-Giao hoán dễ thấy vì định nghĩa đối xử như nhau với hai phía. Kết hợp có thể được hiểu qua số lần xuất hiện: một phần tử thuộc kết quả khi nó thuộc một số lẻ trong ba tập. Cả hai cách đặt ngoặc đều cho cùng điều kiện đó.
-
-Do tính kết hợp, có thể viết \(A\triangle B\triangle C\) mà không cần chỉ rõ ngoặc.
-
-### 6.2. Tập rỗng và tự triệt tiêu
-
-\[
-A\triangle\varnothing=A,
-\qquad
-A\triangle A=\varnothing.
-\]
-
-Một phần tử thuộc \(A\) và tập rỗng ở đúng một phía, nên được giữ. Một phần tử khi so \(A\) với chính nó không thể khác trạng thái giữa hai phía, nên không phần tử nào được giữ.
-
-Khác với hợp và giao, hiệu đối xứng không có luật \(A\triangle A=A\) nói chung. Hai lần xuất hiện của cùng một tập triệt tiêu nhau.
-
-### 6.3. Triệt tiêu một tập xuất hiện hai lần
-
-Từ giao hoán, kết hợp và tự triệt tiêu:
-
-\[
-\begin{aligned}
-(A\triangle B)\triangle B
-&=A\triangle(B\triangle B)\\
-&=A\triangle\varnothing\\
-&=A.
-\end{aligned}
-\]
-
-Tổng quát, có thể đổi thứ tự và ghép các lần xuất hiện giống nhau thành cặp để loại bỏ.
-
-Ví dụ:
-
-\[
-A\triangle B\triangle C\triangle A\triangle C=B.
-\]
-
-### 6.4. Quan hệ với phần bù
-
-Với \(A\subseteq U\):
-
-\[
-A\triangle U=A^c,
-\qquad
-A\triangle A^c=U.
-\]
-
-Ngoài ra:
-
-\[
-A^c\triangle B^c=A\triangle B.
-\]
-
-Nếu đảo cả hai trạng thái thuộc, việc hai trạng thái có khác nhau hay không vẫn giữ nguyên.
-
-Nếu chỉ đảo một phía:
-
-\[
-A\triangle B^c=(A\triangle B)^c.
-\]
-
-Các công thức này yêu cầu những phần bù được lấy trong cùng tập nền.
-
-## 7. Nhiều tập: Một số lẻ lần xuất hiện
-
-Với một dãy hữu hạn các tập \(A_1,\ldots,A_k\), một phần tử \(x\) thuộc:
-
-\[
-A_1\triangle A_2\triangle\cdots\triangle A_k
-\]
-
-khi và chỉ khi số tập trong dãy chứa \(x\) là số lẻ.
-
-Đối với ba tập:
-
-| Số tập trong A, B, C chứa x | x thuộc A Δ B Δ C? |
-|---|---|
-| 0 | Không |
-| 1 | Có |
-| 2 | Không |
-| 3 | Có |
-
-Vì vậy, “thuộc hiệu đối xứng của ba tập” không có nghĩa chỉ thuộc đúng một tập. Một phần tử thuộc cả ba tập cũng được giữ lại.
-
-Ví dụ, với:
-
-\[
-A=\{1,2\},\quad B=\{2,3\},\quad C=\{2,4\},
-\]
-
-ta có:
-
-\[
-A\triangle B=\{1,3\},
-\]
-
-rồi:
-
-\[
-(A\triangle B)\triangle C=\{1,2,3,4\}.
-\]
-
-Phần tử 2 xuất hiện trong cả ba tập nên được giữ trong kết quả cuối.
-
-Mỗi lần lấy hiệu đối xứng với một tập sẽ đảo trạng thái của các phần tử thuộc tập ấy. Sau số chẵn lần đảo, trạng thái trở về ban đầu; sau số lẻ lần, trạng thái bị đảo.
-
-## 8. Giao phân phối qua hiệu đối xứng
 
 Ta có:
 
 \[
-\boxed{C\cap(A\triangle B)
-=(C\cap A)\triangle(C\cap B).}
+A\setminus B=\{1,3\}
 \]
 
-Có thể chứng minh bằng phần tử, chia theo việc \(x\in C\):
-
-- Nếu \(x\notin C\), nó không thuộc phía trái. Nó cũng không thuộc cả \(C\cap A\) lẫn \(C\cap B\), nên không thuộc phía phải.
-- Nếu \(x\in C\), phía trái chọn \(x\) khi nó thuộc đúng một trong \(A,B\). Hai tập giao ở phía phải cũng giữ chính trạng thái đó.
-
-Vậy hai phía có cùng phần tử.
-
-Một cách hiểu thực tế: lọc phần sai khác bằng điều kiện \(C\) cho cùng kết quả với việc lọc riêng hai tập rồi tìm sai khác.
-
-Tương tự:
+và:
 
 \[
-(A\triangle B)\setminus C
-=(A\setminus C)\triangle(B\setminus C).
+B\setminus A=\{4,6\}.
 \]
 
-### Không thay giao bằng hợp một cách máy móc
-
-Công thức:
+Vì vậy:
 
 \[
-C\cup(A\triangle B)
-=(C\cup A)\triangle(C\cup B)
+A\triangle B=\{1,3,4,6\}.
 \]
 
-không đúng nói chung.
-
-Chọn \(C=\{1\}\), \(A=B=\varnothing\). Phía trái bằng \(\{1\}\), còn phía phải là \(\{1\}\triangle\{1\}=\varnothing\).
-
-Công thức đúng có liên quan là:
+Có thể kiểm tra bằng hợp và giao:
 
 \[
-(A\cup C)\triangle(B\cup C)
-=(A\triangle B)\setminus C.
+A\cup B=\{1,2,3,4,5,6\},
 \]
-
-Những phần tử thuộc \(C\) xuất hiện ở cả hai phía của hiệu đối xứng nên đều bị loại. Ngoài \(C\), trạng thái sai khác giữa \(A,B\) được giữ nguyên.
-
-## 9. Biến đổi một biểu thức có nhiều phép toán
-
-Xét:
 
 \[
-E=\bigl((A\triangle B)\triangle(A\triangle C)\bigr)\cap D.
+A\cap B=\{2,5\}.
 \]
 
-Dùng giao hoán và kết hợp để ghép hai lần xuất hiện của \(A\):
+Suy ra:
 
 \[
-\begin{aligned}
-E
-&=(A\triangle A\triangle B\triangle C)\cap D\\
-&=(B\triangle C)\cap D\\
-&=(B\cap D)\triangle(C\cap D).
-\end{aligned}
+(A\cup B)\setminus(A\cap B)
+=\{1,3,4,6\}.
 \]
 
-Mỗi bước có căn cứ riêng:
+Hai cách tính cho cùng kết quả.
 
-1. Đổi thứ tự và đặt ngoặc trong chuỗi hiệu đối xứng.
-2. Triệt tiêu \(A\triangle A\).
-3. Phân phối giao qua hiệu đối xứng.
+### 2.2. Bảng thành viên
 
-Không cần liệt kê phần tử của các tập để thực hiện những biến đổi này. Chúng đúng với mọi tập đáp ứng cùng phạm vi ký hiệu.
+Với mỗi phần tử \(x\), đặt giá trị 1 nếu \(x\) thuộc tập và 0 nếu không thuộc tập. Khi đó:
 
-Nếu xuất hiện phép hiệu một phía, phải giữ đúng thứ tự. Nói chung:
+| \(x\in A\) | \(x\in B\) | \(x\in A\triangle B\) | Giải thích |
+|---:|---:|---:|---|
+| 0 | 0 | 0 | Không thuộc tập nào |
+| 0 | 1 | 1 | Chỉ thuộc \(B\) |
+| 1 | 0 | 1 | Chỉ thuộc \(A\) |
+| 1 | 1 | 0 | Thuộc cả hai |
+
+Do đó, hiệu đối xứng đúng khi hai giá trị thành viên khác nhau. Đây chính là bảng chân trị của phép XOR.
+
+## 3. Chứng minh các biểu diễn tương đương
+
+Để chứng minh hai tập hợp bằng nhau, ta có thể chứng minh chúng có cùng phần tử. Cụ thể, với mọi \(x\in U\), chứng minh:
 
 \[
-A\setminus B\ne B\setminus A.
+x\in X\iff x\in Y.
 \]
 
-Quy tắc giao hoán của \(\triangle\) không thể được áp dụng cho ký hiệu \(\setminus\).
-
-## 10. Giải phương trình tập hợp bằng triệt tiêu
-
-Giả sử biết \(A,B\) và cần tìm tập \(X\) sao cho:
+Ta chứng minh:
 
 \[
-A\triangle X=B.
+A\triangle B=(A\cup B)\setminus(A\cap B).
 \]
 
-Lấy hiệu đối xứng với \(A\) ở hai phía:
+Lấy một phần tử tùy ý \(x\in U\). Khi đó:
 
 \[
 \begin{aligned}
-A\triangle(A\triangle X)&=A\triangle B,\\
-X&=A\triangle B.
+x\in A\triangle B
+&\iff (x\in A\land x\notin B)\\
+&\qquad\lor(x\in B\land x\notin A)\\
+&\iff (x\in A\lor x\in B)\\
+&\qquad\land\neg(x\in A\land x\in B)\\
+&\iff x\in(A\cup B)\setminus(A\cap B).
 \end{aligned}
 \]
 
-Để hoàn tất lời giải, thay lại:
+Vì phép tương đương đúng với mọi \(x\in U\), hai tập hợp bằng nhau.
+
+Cũng có thể chứng minh theo hai chiều:
+
+1. Nếu \(x\in A\triangle B\), thì \(x\) thuộc ít nhất một trong hai tập và không thuộc giao của chúng. Vì vậy \(x\in(A\cup B)\setminus(A\cap B)\).
+2. Nếu \(x\in(A\cup B)\setminus(A\cap B)\), thì \(x\) thuộc ít nhất một tập nhưng không thuộc cả hai cùng lúc. Do đó \(x\) thuộc đúng một tập và \(x\in A\triangle B\).
+
+Phương pháp phần tử tùy ý áp dụng được cho nhiều đẳng thức khác, đặc biệt khi biểu thức có nhiều phép hợp, giao, hiệu và bù.
+
+## 4. Các tính chất đại số của hiệu đối xứng
+
+Hiệu đối xứng có nhiều tính chất tương tự phép cộng. Các tính chất này giúp rút gọn biểu thức và chứng minh đẳng thức.
+
+### 4.1. Tính giao hoán
 
 \[
-A\triangle(A\triangle B)=B.
+\boxed{A\triangle B=B\triangle A}
 \]
 
-Vậy nghiệm tồn tại và là duy nhất.
+Thứ tự hai tập không ảnh hưởng kết quả, vì một phần tử thuộc đúng một trong hai tập dù ta đổi vị trí \(A\) và \(B\).
 
-Ví dụ, nếu \(A=\{1,2\}\), \(B=\{2,3\}\), thì:
+### 4.2. Tính kết hợp
 
 \[
-X=A\triangle B=\{1,3\}.
+\boxed{(A\triangle B)\triangle C
+=A\triangle(B\triangle C)}
 \]
 
-Đảo trạng thái của phần tử 1 và 3 biến \(A\) thành \(B\): loại 1, thêm 3, giữ 2.
-
-Hệ quả quan trọng là:
+Vì phép toán kết hợp, ta có thể viết gọn:
 
 \[
-A\triangle B=\varnothing
-\quad\Longleftrightarrow\quad A=B.
+A\triangle B\triangle C
 \]
 
-Hai tập bằng nhau chính xác khi không có phần tử nào khác trạng thái thuộc giữa hai tập.
+mà không cần đặt ngoặc để chỉ thứ tự thực hiện.
 
-## 11. Số phần tử khi các tập hữu hạn
+Một phần tử thuộc \(A\triangle B\triangle C\) khi nó xuất hiện trong một số lẻ các tập trong ba tập \(A,B,C\): một tập hoặc cả ba tập. Nếu nó xuất hiện trong đúng hai tập hoặc không xuất hiện ở tập nào, nó không thuộc kết quả.
 
-Với \(A,B\) hữu hạn, hai phần \(A\setminus B\) và \(B\setminus A\) rời nhau, nên:
+### 4.3. Phần tử trung hòa và phép tự triệt tiêu
+
+Tập rỗng \(\varnothing\) là phần tử trung hòa:
 
 \[
-|A\triangle B|=|A\setminus B|+|B\setminus A|.
+\boxed{A\triangle\varnothing=A}
 \]
 
-Vì:
+Vì không có phần tử nào thuộc \(\varnothing\), phần tử thuộc \(A\) sẽ thuộc đúng một trong hai tập \(A\) và \(\varnothing\).
+
+Một tập đối xứng với chính nó sẽ triệt tiêu:
 
 \[
-|A\setminus B|=|A|-|A\cap B|,
+\boxed{A\triangle A=\varnothing}
 \]
 
-và tương tự cho \(B\), ta có:
+Mỗi phần tử thuộc \(A\) xuất hiện ở cả hai phía, nên không thuộc hiệu đối xứng.
+
+Từ đó:
 
 \[
-\boxed{|A\triangle B|=|A|+|B|-2|A\cap B|.}
+A\triangle A\triangle B
+=\varnothing\triangle B
+=B.
 \]
 
-Cũng có thể viết:
+Đây là quy tắc hữu ích khi rút gọn biểu thức có các tập lặp lại.
+
+### 4.4. Tính triệt tiêu
+
+Nếu:
 
 \[
-|A\triangle B|=|A\cup B|-|A\cap B|.
+A\triangle B=A\triangle C
 \]
 
-Trong ví dụ \(A=\{1,2,3,5\}\), \(B=\{3,4,5,6\}\):
+thì:
 
 \[
-|A\triangle B|=4+4-2\cdot2=4.
+B=C.
 \]
 
-Các phép trừ số lượng ở đây được nêu cho tập hữu hạn. Không được tự chuyển thành phép tính “vô hạn trừ vô hạn” khi làm việc với tập vô hạn.
-
-Trên một tập nền hữu hạn có các phần tử được gán vị trí bit cố định, \(|A\triangle B|\) chính là số vị trí khác nhau giữa hai biểu diễn bit. Điều này nối phép toán tập hợp với việc đo sai khác giữa các cấu hình nhị phân.
-
-## 12. Ví dụ đối soát hai trạng thái dữ liệu
-
-Giả sử tập mã đang có là:
+Có thể chứng minh bằng cách lấy hiệu đối xứng hai vế với \(A\) và dùng tính kết hợp:
 
 \[
-Old=\{u_1,u_2,u_3\},
+\begin{aligned}
+A\triangle(A\triangle B)
+&=A\triangle(A\triangle C),\\
+(A\triangle A)\triangle B
+&=(A\triangle A)\triangle C,\\
+\varnothing\triangle B
+&=\varnothing\triangle C,\\
+B&=C.
+\end{aligned}
 \]
 
-và tập mã cần có là:
+Do đó, phép hiệu đối xứng cho phép khử cùng một tập ở hai vế, tương tự phép cộng có phép cộng nghịch đảo.
+
+### 4.5. Quan hệ với phần bù
+
+Với tập nền \(U\), ta có:
 
 \[
-New=\{u_2,u_3,u_4\}.
+\boxed{A\triangle U=A^c}
 \]
 
-Các nhóm được xác định như sau:
+vì phần tử thuộc đúng một trong \(A\) và \(U\) chính là phần tử thuộc \(U\) nhưng không thuộc \(A\).
+
+Ngoài ra:
 
 \[
-Added=New\setminus Old=\{u_4\},
+\boxed{A\triangle A^c=U}
+\]
+
+vì mỗi phần tử của \(U\) thuộc đúng một trong \(A\) và phần bù của nó.
+
+Khi lấy hai phần bù theo cùng tập nền \(U\), ta còn có:
+
+\[
+\boxed{A\triangle B=A^c\triangle B^c}
+\]
+
+Thật vậy, một phần tử thuộc đúng một trong hai tập \(A,B\) khi và chỉ khi nó thuộc đúng một trong hai phần bù \(A^c,B^c\).
+
+## 5. Biến đổi tập hợp bằng hợp, giao, hiệu và bù
+
+Các phép toán tập hợp có thể chuyển đổi qua lại bằng những đẳng thức chuẩn. Khi biến đổi, cần giữ nguyên tập nền và thứ tự của phép hiệu.
+
+### 5.1. Biểu diễn hiệu bằng giao và phần bù
+
+\[
+\boxed{A\setminus B=A\cap B^c}
+\]
+
+Một phần tử thuộc \(A\setminus B\) khi nó thuộc \(A\) và không thuộc \(B\). Đây chính là điều kiện thuộc \(A\cap B^c\).
+
+Từ đẳng thức này, nhiều biểu thức có phép hiệu có thể chuyển thành biểu thức chỉ dùng giao và bù.
+
+Ví dụ:
+
+\[
+(A\setminus B)\cap C
+=(A\cap B^c)\cap C
+=A\cap C\cap B^c.
+\]
+
+### 5.2. Các định luật De Morgan
+
+Với phần bù lấy theo cùng tập nền \(U\):
+
+\[
+\boxed{(A\cup B)^c=A^c\cap B^c}
 \]
 
 \[
-Removed=Old\setminus New=\{u_1\},
+\boxed{(A\cap B)^c=A^c\cup B^c}
+\]
+
+Định luật thứ nhất nói rằng một phần tử không thuộc hợp khi nó không thuộc \(A\) và cũng không thuộc \(B\). Định luật thứ hai nói rằng một phần tử không thuộc giao \(A\cap B\) khi nó thiếu ít nhất một trong hai điều kiện thuộc \(A\) và \(B\).
+
+Các luật này mở rộng cho nhiều tập:
+
+\[
+\left(\bigcup_{i=1}^{n}A_i\right)^c
+=\bigcap_{i=1}^{n}A_i^c,
 \]
 
 \[
-Changed=Old\triangle New=\{u_1,u_4\}.
+\left(\bigcap_{i=1}^{n}A_i\right)^c
+=\bigcup_{i=1}^{n}A_i^c.
 \]
 
-Hiệu đối xứng cho biết phần tử nào đổi trạng thái có mặt. Nó không tự gắn nhãn thêm hay xóa cho từng phần tử. Muốn giữ hướng thay đổi, dùng hai hiệu một phía.
+### 5.3. Hiệu của một tập với hợp hoặc giao
 
-Nếu còn giữ \(Old\) và biết \(Changed\), có thể khôi phục:
+Các đẳng thức sau thường được dùng khi phân rã điều kiện:
 
 \[
-New=Old\triangle Changed.
+\boxed{A\setminus(B\cup C)
+=(A\setminus B)\cap(A\setminus C)}
 \]
-
-Điều này dùng đúng tính triệt tiêu đã chứng minh.
-
-### Mô hình đảo trạng thái
-
-Nếu \(A\) là tập đang được chọn và \(T\) là tập phần tử cần đảo trạng thái, trạng thái mới là:
 
 \[
-A'=A\triangle T.
+\boxed{A\setminus(B\cap C)
+=(A\setminus B)\cup(A\setminus C)}
 \]
 
-Áp dụng cùng một phép đảo lần nữa:
+Đẳng thức thứ nhất cho biết muốn thuộc \(A\) nhưng không thuộc \(B\cup C\), một phần tử phải thuộc \(A\), đồng thời không thuộc cả \(B\) lẫn \(C\).
+
+Đẳng thức thứ hai cho biết muốn thuộc \(A\) nhưng không thuộc giao \(B\cap C\), phần tử chỉ cần thiếu ít nhất một trong hai điều kiện thuộc \(B\) và \(C\).
+
+### 5.4. Giao phân phối qua hiệu đối xứng
+
+Với mọi tập \(A,B,C\):
 
 \[
-A''=(A\triangle T)\triangle T=A.
-\]
-
-Do đó hai lần đảo không giữ nguyên kết quả của lần đảo đầu. Khi mô hình hóa một danh sách thao tác lặp, cần tính số lần xuất hiện theo chẵn lẻ; chỉ chuyển danh sách thành một tập rồi bỏ mọi phần tử lặp có thể làm mất thông tin về số lần đảo.
-
-## 13. Biểu diễn bằng bit và ví dụ Java
-
-Với một tập nền hữu hạn được đánh số vị trí, dùng bit 1 để chỉ thuộc tập và bit 0 để chỉ không thuộc. Khi đó:
-
-| Phép toán tập hợp | Phép toán bit tương ứng |
-|---|---|
-| Hợp | OR |
-| Giao | AND |
-| Hiệu đối xứng | XOR |
-
-Phần bù cần được giới hạn trong những vị trí bit thuộc tập nền; không được vô tình coi các bit ngoài miền là phần tử của kết quả.
-
-Với `Set`, có thể cài đặt trực tiếp ý tưởng đảo trạng thái:
-
-```java
-import java.util.HashSet;
-import java.util.Set;
-
-static <T> Set<T> symmetricDifference(Set<T> a, Set<T> b) {
-    Set<T> result = new HashSet<>(a);
-    for (T value : b) {
-        if (!result.add(value)) {
-            result.remove(value);
-        }
-    }
-    return result;
+\boxed{
+A\cap(B\triangle C)
+=(A\cap B)\triangle(A\cap C)
 }
-```
+\]
 
-Giả sử hai đầu vào khác `null`, không bị thay đổi đồng thời và quy tắc xác định phần tử bằng nhau nhất quán với các tập dùng trong phép tính.
+Cả hai vế đều gồm những phần tử thuộc \(A\) và thuộc đúng một trong \(B,C\).
 
-Ban đầu `result` chứa \(A\). Với mỗi phần tử của \(B\):
+Đây là một tính chất phân phối hữu ích khi biểu thức có giao và hiệu đối xứng. Không nên tự động thay hiệu đối xứng bằng phép hợp hoặc giao trong những biểu thức khác; cần dựa trên đẳng thức đã được chứng minh.
 
-- Nếu chưa có, `add` thêm nó vào.
-- Nếu đã có, `add` trả `false`, nên ta loại nó khỏi kết quả.
+## 6. Các công thức biến đổi của hiệu đối xứng
 
-Mỗi phần tử của tập \(B\) được xét một lần, nên kết quả giữ những phần tử thuộc đúng một phía. Bản sao ban đầu giúp phép tính không phải thay đổi tập đầu vào \(A\).
+Từ định nghĩa và các phép toán cơ bản, ta có thể suy ra nhiều công thức.
 
-Lập luận dựa vào việc \(B\) là một tập có các phần tử phân biệt theo cùng quy tắc bằng nhau. Nếu thay đầu vào này bằng một danh sách có phần tử lặp, đoạn lặp sẽ đảo nhiều lần và kết quả thể hiện chẵn lẻ số lần xuất hiện, cần một đặc tả khác cho trường hợp đó.
+### 6.1. Biểu diễn bằng giao và phần bù
 
-## 14. Những lỗi thường gặp
+\[
+\boxed{
+A\triangle B
+=(A\cap B^c)\cup(A^c\cap B)
+}
+\]
 
-### 14.1. Nhầm hiệu đối xứng với hợp
+Hai phần ở vế phải rời nhau: một phần gồm các phần tử chỉ thuộc \(A\), phần còn lại gồm các phần tử chỉ thuộc \(B\).
 
-Phần chung bị loại khỏi hiệu đối xứng nhưng được giữ trong hợp. Luôn kiểm tra trường hợp \(x\) thuộc cả hai tập.
+### 6.2. Biểu diễn bằng hợp và giao
 
-### 14.2. Nhầm với hiệu một phía
+\[
+\boxed{
+A\triangle B
+=(A\cup B)\cap(A\cap B)^c
+}
+\]
 
-\(A\setminus B\) không giữ những phần tử chỉ thuộc \(B\), còn \(A\triangle B\) có giữ chúng. Hiệu đối xứng giao hoán, hiệu một phía nói chung không giao hoán.
+Công thức này tương đương với:
 
-### 14.3. Cho rằng nhiều tập nghĩa là đúng một lần xuất hiện
+\[
+(A\cup B)\setminus(A\cap B).
+\]
 
-Với ba tập trở lên, phép toán lặp chọn số lần xuất hiện lẻ. Một phần tử thuộc ba tập được giữ, thuộc bốn tập bị loại.
+Nó phù hợp khi biểu thức đang có sẵn hợp và giao.
 
-### 14.4. Dùng tính lũy đẳng của hợp cho hiệu đối xứng
+### 6.3. Phần bù của hiệu đối xứng
 
-\(A\cup A=A\), nhưng \(A\triangle A=\varnothing\). Khi rút gọn phải kiểm tra đang dùng phép toán nào.
+\[
+\boxed{
+(A\triangle B)^c
+=(A\cap B)\cup(A^c\cap B^c)
+}
+\]
 
-### 14.5. Phân phối tùy tiện
+Phần tử không thuộc hiệu đối xứng khi nó thuộc cả hai tập hoặc không thuộc tập nào. Vì vậy, phần bù của hiệu đối xứng là hợp của giao hai tập và giao hai phần bù.
 
-Giao phân phối qua hiệu đối xứng theo công thức đã nêu. Hợp không có công thức giống hệt. Một phản ví dụ với tập một phần tử thường đủ để phát hiện một luật đoán sai.
+### 6.4. Hiệu đối xứng với ba tập
 
-### 14.6. Quên tập nền của phần bù
+Nhờ tính kết hợp:
 
-Các công thức với \(A^c\) chỉ được dùng nhất quán khi biết phần bù lấy trong đâu. Nếu tập nền thay đổi giữa hai vế, trạng thái phần tử có thể thay đổi theo.
+\[
+A\triangle B\triangle C
+\]
 
-## 15. Bài tập có lời giải
+có thể hiểu là tập gồm các phần tử thuộc một hoặc ba trong ba tập. Công thức tổng quát cho \(n\) tập là:
 
-### Bài 1: Tính trực tiếp
+\[
+x\in A_1\triangle A_2\triangle\cdots\triangle A_n
+\]
 
-Cho \(A=\{1,2,4\}\), \(B=\{2,3,4\}\). Tìm \(A\triangle B\).
+khi và chỉ khi \(x\) thuộc một số lẻ trong các tập \(A_1,\ldots,A_n\).
 
-**Lời giải:** Phần riêng của \(A\) là \(\{1\}\), phần riêng của \(B\) là \(\{3\}\). Vậy \(A\triangle B=\{1,3\}\).
+Vì vậy, hiệu đối xứng nhiều tập biểu diễn tính chẵn lẻ của số lần xuất hiện.
 
-### Bài 2: Triệt tiêu
+## 7. Ví dụ biến đổi biểu thức tập hợp
+
+Cho ba tập:
+
+\[
+A=\{1,2,3,4\},\quad
+B=\{3,4,5\},\quad
+C=\{2,4,6\}.
+\]
+
+Ta cần tính:
+
+\[
+(A\triangle B)\cap C.
+\]
+
+Trước hết:
+
+\[
+A\setminus B=\{1,2\},
+\qquad
+B\setminus A=\{5\}.
+\]
+
+Do đó:
+
+\[
+A\triangle B=\{1,2,5\}.
+\]
+
+Suy ra:
+
+\[
+(A\triangle B)\cap C
+=\{1,2,5\}\cap\{2,4,6\}
+=\{2\}.
+\]
+
+Có thể dùng tính phân phối đã nêu:
+
+\[
+\begin{aligned}
+(A\triangle B)\cap C
+&=(A\cap C)\triangle(B\cap C),\\
+A\cap C&=\{2,4\},\\
+B\cap C&=\{4\},\\
+(A\cap C)\triangle(B\cap C)&=\{2\}.
+\end{aligned}
+\]
+
+Hai cách biến đổi cho cùng kết quả.
+
+### 7.1. Rút gọn biểu thức
 
 Rút gọn:
 
 \[
-A\triangle B\triangle C\triangle B\triangle A.
+(A\triangle B)\triangle A.
 \]
 
-**Lời giải:** Dùng giao hoán và kết hợp để ghép các cặp giống nhau. Hai lần \(A\) và hai lần \(B\) triệt tiêu, kết quả là \(C\).
-
-### Bài 3: Ba lần xuất hiện
-
-Nếu \(x\in A\cap B\cap C\), liệu \(x\) có thuộc \(A\triangle B\triangle C\) không?
-
-**Lời giải:** Có. Trước hết \(x\notin A\triangle B\), nhưng \(x\in C\), nên nó thuộc hiệu đối xứng của hai tập đó. Đây là ba lần xuất hiện, một số lẻ.
-
-### Bài 4: Giải phương trình
-
-Tìm \(X\) biết:
+Dùng tính kết hợp và giao hoán:
 
 \[
-X\triangle A\triangle B=C.
+\begin{aligned}
+(A\triangle B)\triangle A
+&=A\triangle B\triangle A\\
+&=A\triangle A\triangle B\\
+&=\varnothing\triangle B\\
+&=B.
+\end{aligned}
 \]
 
-**Lời giải:** Lấy hiệu đối xứng với \(A\triangle B\) ở hai phía và triệt tiêu, ta có:
+Do đó:
 
 \[
-X=A\triangle B\triangle C.
+\boxed{(A\triangle B)\triangle A=B}
 \]
 
-Thay lại cho \(C\), nên đây là nghiệm; phép triệt tiêu cũng cho tính duy nhất.
+Kết quả cho thấy khi một tập xuất hiện hai lần trong hiệu đối xứng, hai lần xuất hiện đó triệt tiêu nhau.
 
-### Bài 5: Đếm phần tử
+### 7.2. Nhận biết đẳng thức không đúng
 
-Cho \(|A|=12\), \(|B|=9\), \(|A\cap B|=4\). Tính \(|A\triangle B|\).
+Không phải mọi tính chất quen thuộc của hợp và giao đều đúng với hiệu đối xứng.
 
-**Lời giải:**
+Chẳng hạn, nói chung:
+
+\[
+A\triangle B\ne A\cup B.
+\]
+
+Chọn \(A=\{1,2\}\), \(B=\{2,3\}\):
+
+\[
+A\triangle B=\{1,3\},\qquad
+A\cup B=\{1,2,3\}.
+\]
+
+Hai kết quả khác nhau vì phần tử chung 2 bị loại khỏi hiệu đối xứng.
+
+Tương tự, phép hiệu đối xứng không có tính lũy đẳng:
+
+\[
+A\triangle A=\varnothing
+\]
+
+trong khi:
+
+\[
+A\cup A=A,\qquad A\cap A=A.
+\]
+
+Khi biến đổi biểu thức, cần dùng đúng tính chất của từng phép toán.
+
+## 8. Lực lượng của hiệu đối xứng
+
+Nếu \(A\) và \(B\) là các tập hữu hạn, số phần tử của hiệu đối xứng được tính bằng:
+
+\[
+\boxed{
+|A\triangle B|
+=|A|+|B|-2|A\cap B|
+}
+\]
+
+Giải thích: hợp có lực lượng:
+
+\[
+|A\cup B|=|A|+|B|-|A\cap B|.
+\]
+
+Hiệu đối xứng loại bỏ toàn bộ phần giao khỏi hợp, nên trừ thêm \(|A\cap B|\):
+
+\[
+|A\triangle B|
+=|A\cup B|-|A\cap B|.
+\]
+
+Kết hợp hai công thức thu được đẳng thức trên.
+
+Ví dụ, nếu:
+
+\[
+|A|=12,\quad |B|=9,\quad |A\cap B|=4
+\]
+
+thì:
 
 \[
 |A\triangle B|=12+9-2\cdot4=13.
 \]
 
-Phần chung đã được tính trong cả \(|A|\) và \(|B|\), rồi phải loại khỏi kết quả, nên cần trừ hai lần.
+Cũng có thể tính từ hai phần rời nhau:
 
-### Bài 6: Lọc phần thay đổi
+\[
+|A\triangle B|
+=|A\setminus B|+|B\setminus A|.
+\]
 
-Vì sao các phần tử thuộc \(C\) và có trạng thái khác nhau giữa \(A,B\) tạo thành tập \((A\cap C)\triangle(B\cap C)\)?
+### 8.1. Khoảng cách giữa hai tập hữu hạn
 
-**Lời giải:** Tập cần tìm là \((A\triangle B)\cap C\). Dùng luật giao phân phối qua hiệu đối xứng, ta có đúng biểu thức đã cho. Việc lọc trước hay sau đều giữ cùng điều kiện phần tử.
+Với các tập hữu hạn, có thể định nghĩa:
 
-## 16. Cách biến đổi một biểu thức tập hợp có kiểm soát
+\[
+d(A,B)=|A\triangle B|.
+\]
 
-Trước hết, xác định tập nền nếu có phần bù. Với hiệu một phía, có thể đổi thành giao với phần bù. Với hiệu đối xứng, có thể chọn giữa hai hướng: khai triển thành hợp các phần riêng để dùng luật logic, hoặc giữ ký hiệu \(\triangle\) để tận dụng giao hoán, kết hợp và triệt tiêu.
+Đây là một khoảng cách trên họ các tập hữu hạn:
 
-Sau mỗi bước, cần biết luật nào đã được dùng. Khi nghi ngờ, lấy một phần tử tùy ý, chuyển biểu thức thành điều kiện đúng/sai và kiểm tra trường hợp phần tử thuộc cả hai phía. Cách làm đó giữ cho các phép biến đổi gắn với ý nghĩa phần tử và làm rõ thông tin sai khác mà hiệu đối xứng biểu diễn.
+- \(d(A,B)\geq0\).
+- \(d(A,B)=0\) khi và chỉ khi \(A=B\).
+- \(d(A,B)=d(B,A)\).
+- \(d(A,C)\leq d(A,B)+d(B,C)\).
+
+Ý nghĩa trực quan: \(d(A,B)\) đếm số phần tử cần thêm hoặc loại bỏ để biến trạng thái thành viên của \(A\) thành trạng thái thành viên của \(B\). Khoảng cách này hữu ích khi so sánh tập tính năng, tập quyền hoặc tập cạnh của hai đồ thị.
+
+## 9. Hiệu đối xứng và XOR trong khoa học máy tính
+
+Phép XOR (exclusive OR) trả về đúng khi hai bit khác nhau. Bảng chân trị của XOR giống hệt bảng thành viên của hiệu đối xứng:
+
+| Bit \(a\) | Bit \(b\) | \(a\oplus b\) |
+|---:|---:|---:|
+| 0 | 0 | 0 |
+| 0 | 1 | 1 |
+| 1 | 0 | 1 |
+| 1 | 1 | 0 |
+
+Nếu biểu diễn tập con của một tập nền hữu hạn \(U=\{u_1,\ldots,u_n\}\) bằng vector bit, mỗi vị trí bằng 1 khi phần tử tương ứng thuộc tập và bằng 0 nếu không thuộc tập, thì:
+
+\[
+\operatorname{bits}(A\triangle B)
+=\operatorname{bits}(A)\oplus\operatorname{bits}(B).
+\]
+
+### 9.1. Ví dụ biểu diễn bằng bit
+
+Cho tập nền:
+
+\[
+U=\{a,b,c,d,e\}.
+\]
+
+Giả sử:
+
+\[
+A=\{a,c,e\},\qquad B=\{b,c,d\}.
+\]
+
+Theo thứ tự \(a,b,c,d,e\), ta có:
+
+\[
+\operatorname{bits}(A)=10101,
+\]
+
+\[
+\operatorname{bits}(B)=01110.
+\]
+
+XOR từng vị trí:
+
+\[
+10101\oplus01110=11011.
+\]
+
+Vector kết quả biểu diễn tập:
+
+\[
+A\triangle B=\{a,b,d,e\}.
+\]
+
+Phần tử \(c\) xuất hiện trong cả hai tập nên hai bit 1 triệt tiêu thành 0.
+
+### 9.2. Cài đặt với kiểu tập hợp
+
+Trong Python, kiểu tập hợp hỗ trợ hiệu đối xứng bằng toán tử XOR hoặc phương thức symmetric_difference:
+
+~~~python
+A = {1, 2, 3, 5}
+B = {2, 4, 5, 6}
+
+print(A ^ B)
+# {1, 3, 4, 6}
+
+print(A.symmetric_difference(B))
+# {1, 3, 4, 6}
+~~~
+
+Các phép toán liên quan:
+
+~~~python
+print(A | B)  # Hợp
+print(A & B)  # Giao
+print(A - B)  # Hiệu A trừ B
+print(A ^ B)  # Hiệu đối xứng
+~~~
+
+Thứ tự của phép hiệu có ý nghĩa: A trừ B có thể khác B trừ A. Trong khi đó, hiệu đối xứng có tính giao hoán nên A XOR B và B XOR A cho cùng một tập.
+
+### 9.3. Ứng dụng thực tế
+
+- **So sánh hai phiên bản cấu hình:** hiệu đối xứng cho biết các khóa hoặc tùy chọn chỉ xuất hiện ở một phiên bản.
+- **Phát hiện thay đổi thành viên:** so sánh hai tập người dùng, quyền truy cập hoặc tính năng để tìm phần được thêm hoặc bị loại bỏ.
+- **Đồ thị:** nếu biểu diễn cạnh bằng tập hợp, hiệu đối xứng của hai tập cạnh cho biết các cạnh khác nhau giữa hai đồ thị.
+- **Mặt nạ bit:** XOR bật/tắt bit; XOR cùng một mặt nạ hai lần đưa trạng thái trở lại ban đầu.
+- **Kiểm tra chẵn lẻ:** XOR nhiều bit bằng 1 khi có số bit 1 lẻ, tương ứng với hiệu đối xứng của nhiều tập.
+
+Cần phân biệt hiệu đối xứng với phép hợp khi so sánh phiên bản. Hợp cho biết mọi phần tử xuất hiện ở ít nhất một phiên bản; hiệu đối xứng chỉ giữ những phần tử có trạng thái thành viên thay đổi giữa hai phiên bản.
+
+## 10. Quy trình giải bài toán biến đổi tập hợp
+
+Khi gặp biểu thức phức hợp, có thể áp dụng các bước sau:
+
+1. **Xác định tập nền:** làm rõ miền chứa các phần tử và phạm vi của phép bù.
+2. **Nhận diện phép toán:** phân biệt hợp, giao, hiệu, bù và hiệu đối xứng.
+3. **Chuyển về điều kiện thành viên:** viết \(x\in A\), \(x\notin A\) và các phép logic tương ứng.
+4. **Chọn luật biến đổi:** dùng De Morgan, \(A\setminus B=A\cap B^c\), tính kết hợp, giao hoán hoặc các tính chất của hiệu đối xứng.
+5. **Giữ đúng thứ tự phép hiệu:** \(A\setminus B\) không nhất thiết bằng \(B\setminus A\).
+6. **Kiểm tra bằng phần tử hoặc ví dụ hữu hạn:** xác nhận các bước biến đổi và phát hiện nhầm lẫn.
+7. **Trình bày phạm vi:** nêu rõ đẳng thức đúng với mọi tập trong tập nền đang xét hay chỉ đúng khi có điều kiện bổ sung.
+
+Khi chứng minh một đẳng thức, phương pháp phần tử tùy ý thường đáng tin cậy: lấy \(x\) bất kỳ và biến đổi điều kiện thành viên từ vế trái sang vế phải. Khi tính một ví dụ hữu hạn, có thể liệt kê các phần tử hoặc dùng vector bit để kiểm tra.
+
+## 11. Những nhầm lẫn thường gặp
+
+**Nhầm hiệu đối xứng với hợp.** Hợp giữ cả phần tử chung; hiệu đối xứng loại bỏ phần giao.
+
+**Nhầm hiệu đối xứng với hiệu thông thường.** \(A\setminus B\) chỉ lấy phần tử thuộc \(A\) mà không thuộc \(B\), còn \(A\triangle B\) lấy cả phần chỉ thuộc \(A\) và phần chỉ thuộc \(B\).
+
+**Cho rằng phép hiệu có tính giao hoán.** Nói chung \(A\setminus B\ne B\setminus A\). Hiệu đối xứng mới có tính giao hoán.
+
+**Quên tập nền khi lấy phần bù.** \(A^c\) luôn được hiểu tương đối với một tập nền \(U\). Thay đổi \(U\) có thể thay đổi phần bù.
+
+**Dùng sai định luật De Morgan.** Phần bù của hợp là giao các phần bù; phần bù của giao là hợp các phần bù.
+
+**Cho rằng \(A\triangle A=A\).** Hiệu đối xứng của một tập với chính nó là tập rỗng, vì mỗi phần tử xuất hiện hai lần và bị triệt tiêu.
+
+**Dùng phép biến đổi chưa được chứng minh.** Khi không chắc một đẳng thức đúng, hãy thử một ví dụ nhỏ để tìm lỗi, sau đó chứng minh hoặc bác bỏ bằng điều kiện thành viên.
+
+## 12. Bài tập tự kiểm tra
+
+**Bài 1 — Tính hiệu đối xứng.** Cho \(A=\{1,2,4,6\}\) và \(B=\{2,3,6,7\}\). Tính \(A\triangle B\) bằng hai cách: hợp hai hiệu và hợp trừ giao.
+
+**Bài 2 — Chứng minh tính giao hoán.** Dùng định nghĩa thành viên để chứng minh:
+
+\[
+A\triangle B=B\triangle A.
+\]
+
+**Bài 3 — Rút gọn.** Rút gọn biểu thức:
+
+\[
+A\triangle B\triangle A\triangle C\triangle C.
+\]
+
+**Bài 4 — Biến đổi hiệu.** Chứng minh:
+
+\[
+A\setminus(B\cup C)
+=(A\setminus B)\cap(A\setminus C).
+\]
+
+**Bài 5 — Lực lượng.** Cho \(|A|=15\), \(|B|=11\), \(|A\cap B|=6\). Tính \(|A\triangle B|\).
+
+**Bài 6 — Phần bù.** Chứng minh với tập nền \(U\):
+
+\[
+A\triangle U=A^c.
+\]
+
+**Bài 7 — XOR.** Với vector bit \(A=11010\), \(B=01100\), hãy tính \(A\oplus B\) và diễn giải vị trí nào có trạng thái thành viên khác nhau.
+
+**Bài 8 — Nhận diện điều kiện.** Khi nào \(A\triangle B=A\cup B\)? Hãy phát biểu điều kiện cần và đủ.
+
+**Bài 9 — Khoảng cách tập hợp.** Cho \(A=\{a,b,c\}\), \(B=\{b,d\}\). Tính \(d(A,B)=|A\triangle B|\) và giải thích ý nghĩa.
+
+**Đáp án gợi ý:**
+
+1. \(A\setminus B=\{1,4\}\), \(B\setminus A=\{3,7\}\), nên \(A\triangle B=\{1,3,4,7\}\). Mặt khác \(A\cup B=\{1,2,3,4,6,7\}\), \(A\cap B=\{2,6\}\); lấy hợp trừ giao cũng được \(\{1,3,4,7\}\).
+2. Từ định nghĩa, điều kiện “\(x\) thuộc đúng một trong \(A,B\)” không thay đổi khi đổi thứ tự hai tập.
+3. Do \(A\triangle A=\varnothing\), \(C\triangle C=\varnothing\) và \(\varnothing\triangle B=B\), kết quả là \(B\).
+4. Một phần tử thuộc vế trái khi nó thuộc \(A\), không thuộc \(B\) và không thuộc \(C\). Đây cũng chính là điều kiện thuộc vế phải.
+5. \(15+11-2\cdot6=14\).
+6. Một phần tử thuộc \(A\triangle U\) khi nó thuộc \(U\) nhưng không thuộc \(A\), tức thuộc \(A^c\).
+7. \(11010\oplus01100=10110\). Các vị trí 1, 3 và 4 có hai bit khác nhau theo thứ tự đã cho.
+8. Khi và chỉ khi \(A\cap B=\varnothing\). Nếu hai tập rời nhau thì không có phần tử chung để bị loại khỏi hợp.
+9. \(A\triangle B=\{a,c,d\}\), nên \(d(A,B)=3\). Có ba phần tử có trạng thái thành viên khác nhau giữa hai tập.
+
+## 13. Kết luận học tập
+
+Hiệu đối xứng \(A\triangle B\) gồm những phần tử thuộc đúng một trong hai tập. Nó có thể được biểu diễn bằng hợp của hai hiệu, hoặc bằng hợp trừ giao. Các tính chất giao hoán, kết hợp, phần tử trung hòa và tự triệt tiêu giúp rút gọn biểu thức; các luật De Morgan và công thức hiệu bằng giao với phần bù hỗ trợ biến đổi những biểu thức tập hợp phức hợp.
+
+Trong khoa học máy tính, hiệu đối xứng tương ứng với XOR: một bit kết quả bằng 1 khi hai trạng thái thành viên khác nhau. Nhờ đó, khái niệm này được dùng để so sánh phiên bản, phát hiện thay đổi, xử lý mặt nạ bit và đo khoảng cách giữa các tập hữu hạn. Khi giải bài toán, hãy xác định tập nền, miền và điều kiện thành viên trước khi áp dụng các đẳng thức biến đổi.

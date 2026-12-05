@@ -520,8 +520,8 @@ Không nên giả định một ví dụ Sort/native parser chạy giống nhau 
 Một số mốc thực tế:
 
 - **Sort và Pageable** là API nền tảng của Spring Data, được dùng rộng rãi trong nhiều release.
-- Tài liệu chính thức của **Spring Data JPA 3.5.13** mô tả thuộc tính spring.data.jpa.query.native.parser với các lựa chọn auto, regex và jsqlparser.
-- Tài liệu hiện hành của Spring Data JPA **4.1.0** tiếp tục có phần hướng dẫn về Sort, JpaSort và native query enhancement. Khi dùng phiên bản mới, vẫn phải kiểm tra compatibility của Spring Framework, JPA provider và parser.
+- Tài liệu chính thức của **Spring Data JPA 3.5.13** mô tả thuộc tính `spring.data.jpa.query.native.parser` với các lựa chọn `auto`, `regex` và `jsqlparser`.
+- Các bản phát hành trong dòng **Spring Data JPA 3.x** (như 3.4 và 3.5) tiếp tục mở rộng và tinh chỉnh phần hỗ trợ `Sort`, `JpaSort` và native query enhancement. Khi nâng cấp phiên bản, luôn kiểm tra compatibility của Spring Boot, Spring Framework, JPA provider và parser.
 - Annotation chuyên biệt như **@NativeQuery** có thể không có trong release cũ. Dạng **@Query(nativeQuery = true)** là lựa chọn quen thuộc hơn khi cần tương thích với nhiều phiên bản.
 - Tài liệu Spring Data JPA **3.5.13** ghi rõ scrolling với string-based query methods chưa được hỗ trợ. Nếu cần cuộn kết quả lớn, hãy xác nhận trạng thái hỗ trợ của đúng phiên bản trước khi thiết kế API.
 - Tên thuộc tính cấu hình, parser mặc định và dependency JSqlParser có thể thay đổi theo release. Không sao chép cấu hình của phiên bản mới vào dự án cũ mà không kiểm tra.

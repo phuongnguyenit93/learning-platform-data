@@ -1,268 +1,338 @@
 # Đánh giá tổng bằng chặn trên, chặn dưới và tích phân
 
-Phân tích thời gian của thuật toán thường dẫn đến một tổng có số hạng phụ thuộc vào chỉ số vòng lặp. Ví dụ, nếu vòng lặp thứ \(i\) thực hiện \(i\) thao tác, tổng số thao tác là \(1+2+\cdots+n\). Nếu chi phí kỳ vọng ở bước \(i\) tỷ lệ với \(1/i\), ta gặp tổng điều hòa \(1+\frac12+\cdots+\frac1n\).
-
-Để xác định tốc độ tăng của những tổng như vậy, ta có thể so sánh chúng với các hàm quen thuộc, tìm chặn trên và chặn dưới, hoặc dùng tích phân để ước lượng diện tích dưới đồ thị. Phương pháp này biến một phép đếm rời rạc thành bài toán giải tích dễ xử lý hơn.
-
-Bài học trình bày cách đánh giá tổng bằng bất đẳng thức, phép so sánh và tích phân; áp dụng cho các tổng chuẩn; sau đó dùng kết quả để phân tích vòng lặp lồng nhau và các thuật toán có số bước thay đổi theo từng vòng.
-
-## 1. Vì sao phải đánh giá tổng?
-
-Khi đếm thao tác, một vòng lặp đơn giản thường tạo ra tổng:
+Khi phân tích thời gian chạy của một thuật toán, ta thường phải đếm một thao tác được thực hiện nhiều lần. Nếu vòng lặp thứ \(i\) thực hiện \(f(i)\) thao tác, tổng chi phí có dạng:
 
 \[
-T(n)=\sum_{i=1}^{n} a_i,
+S(n)=\sum_{i=1}^{n} f(i).
 \]
 
-trong đó \(a_i\) là số thao tác ở bước thứ \(i\).
+Vấn đề là làm sao đánh giá tổng này khi \(n\) lớn mà không cần tính chính xác mọi số hạng. Ta có thể dùng bất đẳng thức để xây dựng **chặn trên** và **chặn dưới**, sau đó dùng tích phân để so sánh tổng rời rạc với diện tích dưới đồ thị của một hàm liên tục.
 
-Một số ví dụ:
+Bài học thuộc môn **Computer Science Algorithm Analysis**, nơi ta phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán theo quy mô đầu vào. Kỹ thuật đánh giá tổng xuất hiện trong phân tích vòng lặp lồng nhau, thuật toán đệ quy, số lần truy cập dữ liệu và nhiều mô hình chi phí khác.
 
-- Vòng lặp thứ \(i\) làm \(i\) thao tác: \(T(n)=\sum_{i=1}^{n}i\).
-- Vòng lặp thứ \(i\) làm \(i^2\) thao tác: \(T(n)=\sum_{i=1}^{n}i^2\).
-- Chi phí kỳ vọng ở bước thứ \(i\) tỷ lệ với \(1/i\): \(T(n)=\sum_{i=1}^{n}1/i\).
-- Một thuật toán gọi đệ quy hoặc xử lý theo từng mức có thể tạo tổng chi phí của các mức: \(T(n)=\sum_{j=0}^{\log n} C_j\).
+Sau bài học, bạn có thể:
+- Biến một đoạn mã có vòng lặp thành tổng theo chỉ số.
+- Dùng bất đẳng thức để chặn tổng từ trên và dưới.
+- Áp dụng so sánh tích phân cho hàm không âm đơn điệu.
+- Đánh giá các tổng thường gặp như tổng số mũ, tổng điều hòa và tổng \(p\)-series.
+- Sử dụng các cận để suy ra \(O\), \(\Omega\) và \(\Theta\) cho thuật toán.
 
-Ta thường không cần tìm công thức chính xác cho \(T(n)\). Mục tiêu là xác định tốc độ tăng tiệm cận, chẳng hạn \(\Theta(n)\), \(\Theta(n\log n)\) hoặc \(\Theta(n^2)\).
+## 1. Từ số lần lặp đến tổng
 
-Để kết luận \(\Theta(g(n))\), cần chứng minh cả hai phía:
+Một vòng lặp đơn có thể thực hiện một thao tác hằng số \(c\) lần trong mỗi lượt:
+
+~~~text
+for i = 1 to n:
+    perform one constant-cost operation
+~~~
+
+Tổng số thao tác là:
 
 \[
-c_1 g(n) \leq T(n) \leq c_2 g(n)
+S(n)=\sum_{i=1}^{n}c=cn=\Theta(n).
 \]
 
-với các hằng số dương \(c_1,c_2\) và mọi \(n\) đủ lớn.
+Với vòng lặp lồng nhau, số thao tác bên trong có thể phụ thuộc vào chỉ số của vòng ngoài:
 
-- Bất đẳng thức phía trên cho chặn trên \(O(g(n))\).
-- Bất đẳng thức phía dưới cho chặn dưới \(\Omega(g(n))\).
-- Khi có cả hai, ta có chặn chặt \(\Theta(g(n))\).
+~~~text
+for i = 1 to n:
+    for j = 1 to i:
+        perform one constant-cost operation
+~~~
 
-Chỉ chứng minh một phía thì chưa đủ để kết luận \(\Theta\).
-
-## 2. So sánh từng số hạng
-
-Một cách trực tiếp để đánh giá tổng là so sánh từng số hạng với một dãy đơn giản hơn.
-
-Giả sử \(a_i\) và \(b_i\) không âm. Nếu tồn tại các hằng số dương \(c,C\) sao cho:
+Khi \(i=1\), vòng trong chạy một lần; khi \(i=2\), vòng trong chạy hai lần; cứ thế đến \(n\). Tổng số thao tác là:
 
 \[
-c b_i \leq a_i \leq C b_i
+S(n)=\sum_{i=1}^{n}i.
 \]
 
-với mọi \(i\) đủ lớn, thì cộng các bất đẳng thức từ một chỉ số cố định đến \(n\) cho ta:
+Ta có thể tính chính xác tổng này bằng công thức cấp số cộng, nhưng trong nhiều bài toán, điều quan trọng là xác định tốc độ tăng trưởng:
 
 \[
-c\sum b_i \leq \sum a_i \leq C\sum b_i.
+S(n)=\frac{n(n+1)}{2}=\Theta(n^2).
 \]
 
-Vì vậy, hai tổng có cùng bậc tăng:
+Với một thuật toán phức tạp hơn, hàm \(f(i)\) có thể là \(i^2\), \(\log i\), \(1/i\), hoặc một biểu thức khác. Kỹ thuật chung là:
+
+1. Xác định số thao tác ở lượt thứ \(i\).
+2. Viết tổng theo đúng miền chỉ số.
+3. Tìm một biểu thức đơn giản chặn tổng từ trên.
+4. Tìm một biểu thức đơn giản chặn tổng từ dưới nếu cần cận chặt.
+5. Kết hợp hai phía để kết luận bậc tiệm cận.
+
+## 2. Chặn trên và chặn dưới bằng bất đẳng thức
+
+Giả sử các số hạng không âm:
 
 \[
-\sum_{i=1}^{n}a_i = \Theta\left(\sum_{i=1}^{n}b_i\right).
+S(n)=\sum_{i=1}^{n}a_i,\qquad a_i\geq 0.
 \]
 
-Đây là phép so sánh theo từng số hạng. Nó hữu ích khi biểu thức phức tạp có thể được chặn bởi một biểu thức chuẩn.
-
-### 2.1. Ví dụ: bỏ qua phần nhỏ hơn
-
-Xét:
+Nếu với mọi \(i\) trong miền đang xét, ta có:
 
 \[
-T(n)=\sum_{i=1}^{n}(3i+7).
+a_i\leq b_i,
 \]
 
-Với \(i\geq1\), ta có:
+thì cộng từng bất đẳng thức cho ta:
 
 \[
-3i \leq 3i+7 \leq 10i.
+\sum_{i=1}^{n}a_i\leq \sum_{i=1}^{n}b_i.
 \]
 
-Do đó:
+Đây là cách tạo chặn trên. Tương tự, nếu \(a_i\geq c_i\), ta có:
+
+\[
+\sum_{i=1}^{n}a_i\geq \sum_{i=1}^{n}c_i,
+\]
+
+đó là chặn dưới.
+
+### 2.1. Chặn từng số hạng
+
+Xét tổng:
+
+\[
+S(n)=\sum_{i=1}^{n}(3i+2).
+\]
+
+Với \(i\geq 1\):
+
+\[
+3i\leq 3i+2\leq 5i.
+\]
+
+Cộng từ \(i=1\) đến \(n\):
 
 \[
 3\sum_{i=1}^{n}i
-\leq T(n)
-\leq 10\sum_{i=1}^{n}i.
+\leq S(n)\leq
+5\sum_{i=1}^{n}i.
 \]
 
-Vì tổng \(1+2+\cdots+n\) có bậc \(\Theta(n^2)\), suy ra:
+Vì:
 
 \[
-T(n)=\Theta(n^2).
+\sum_{i=1}^{n}i=\Theta(n^2),
 \]
 
-Ta không cần tính chính xác mọi hạng tử để biết bậc tăng.
-
-### 2.2. Chặn bằng số hạng lớn nhất
-
-Nếu \(a_i\geq0\), luôn có:
-
-\[
-\max_{1\leq i\leq n}a_i
-\leq
-\sum_{i=1}^{n}a_i
-\leq
-n\max_{1\leq i\leq n}a_i.
-\]
-
-Đây là một chặn tổng quát, nhưng đôi khi còn lỏng. Chẳng hạn, nếu \(a_i=i\), chặn trên cho \(O(n^2)\) và chặn dưới cho \(\Omega(n)\); hai phía chưa khớp để kết luận \(\Theta\). Khi đó, cần khai thác cấu trúc của tổng hoặc dùng tích phân.
-
-### 2.3. Chia tổng thành các đoạn
-
-Có thể chia tổng thành những khoảng chỉ số để tìm chặn dễ hơn. Ví dụ:
-
-\[
-\sum_{i=1}^{n}a_i
-=
-\sum_{i=1}^{\lfloor n/2\rfloor}a_i
-+
-\sum_{i=\lfloor n/2\rfloor+1}^{n}a_i.
-\]
-
-Nếu số hạng ở nửa sau có cùng bậc và có ít nhất \(n/2\) số hạng, riêng nửa sau có thể cung cấp một chặn dưới hữu ích.
-
-Cách chia đoạn thường hiệu quả với các tổng mà số hạng tăng hoặc giảm đều theo chỉ số.
-
-## 3. So sánh tổng với tích phân
-
-Tích phân xác định có thể được hiểu như giới hạn của tổng diện tích các hình chữ nhật. Ý tưởng này cho phép ước lượng tổng rời rạc bằng diện tích dưới đồ thị của một hàm.
-
-Xét hàm \(f(x)\) không âm và đơn điệu. Ta dùng chiều cao hình chữ nhật tại đầu trái hoặc đầu phải để đặt diện tích tích phân dưới hoặc trên tổng.
-
-### 3.1. Hàm không tăng
-
-Giả sử \(f(x)\) không âm và không tăng trên \([1,n+1]\). Với mỗi \(k=1,\ldots,n\):
-
-- Trên đoạn \([k,k+1]\), ta có \(f(x)\leq f(k)\).
-- Với \(k=2,\ldots,n\), trên đoạn \([k-1,k]\), ta có \(f(x)\geq f(k)\).
-
-Cộng diện tích các đoạn thích hợp, ta được:
-
-\[
-\boxed{
-\int_{1}^{n+1}f(x)\,dx
-\leq
-\sum_{k=1}^{n}f(k)
-\leq
-f(1)+\int_{1}^{n}f(x)\,dx
-}
-\]
-
-Công thức này áp dụng cho các hàm dương giảm như \(1/x\) hoặc \(1/x^p\) với \(p>0\).
-
-### 3.2. Hàm không giảm
-
-Giả sử \(f(x)\) không âm và không giảm trên \([1,n+1]\). Ta có:
-
-- Với \(k=2,\ldots,n\), trên đoạn \([k-1,k]\), \(f(x)\leq f(k)\).
-- Với \(k=1,\ldots,n\), trên đoạn \([k,k+1]\), \(f(x)\geq f(k)\).
-
-Cộng các bất đẳng thức tích phân tương ứng, suy ra:
-
-\[
-\boxed{
-\int_{1}^{n}f(x)\,dx
-\leq
-\sum_{k=1}^{n}f(k)
-\leq
-\int_{1}^{n+1}f(x)\,dx
-}
-\]
-
-Công thức này hữu ích với các hàm tăng như \(x\), \(x^2\), \(x^p\) với \(p>0\), hoặc \(\log x\) trên miền \(x\geq1\).
-
-### 3.3. Hình dung bằng hình chữ nhật
-
-Trên mỗi khoảng đơn vị, ta dựng một hình chữ nhật có chiều rộng 1 và chiều cao bằng giá trị hàm tại một đầu mút. Cần phân biệt hình chữ nhật nằm trên hay dưới đồ thị, vì điều đó quyết định chiều bất đẳng thức:
-
-- Với hàm giảm, trên \([k,k+1]\), hình chữ nhật lấy chiều cao ở đầu trái \(f(k)\) nằm trên đồ thị. Vì thế \(\int_k^{k+1}f(x)\,dx\leq f(k)\), tạo chặn dưới cho tổng. Trên \([k-1,k]\), hình chữ nhật lấy chiều cao ở đầu phải \(f(k)\) nằm dưới đồ thị; cộng các khoảng này và tách riêng \(f(1)\) sẽ tạo chặn trên.
-- Với hàm tăng, trên \([k-1,k]\), hình chữ nhật lấy chiều cao ở đầu phải \(f(k)\) nằm trên đồ thị, nên tích phân không vượt quá tổng. Trên \([k,k+1]\), hình chữ nhật lấy chiều cao ở đầu trái \(f(k)\) nằm dưới đồ thị, nên tổng không vượt quá tích phân trên các khoảng đó.
-
-Cách nhìn bằng diện tích giải thích vì sao hàm tăng và hàm giảm dùng các cận tích phân khác nhau.
-
-## 4. Đánh giá các tổng chuẩn
-
-Nhiều tổng xuất hiện lặp lại trong phân tích thuật toán. Ghi nhớ bậc tăng của chúng giúp giải nhanh các bài toán đếm.
-
-### 4.1. Tổng các số nguyên liên tiếp
-
-Xét:
-
-\[
-S(n)=\sum_{k=1}^{n}k.
-\]
-
-Ta có công thức chính xác:
-
-\[
-S(n)=\frac{n(n+1)}{2}.
-\]
-
-Do đó:
+nên:
 
 \[
 S(n)=\Theta(n^2).
 \]
 
-Có thể dùng tích phân để tìm cùng bậc. Vì \(f(x)=x\) không giảm:
+Ta không cần tính chính xác tổng ban đầu để xác định bậc tăng trưởng.
+
+### 2.2. Chặn bằng số hạng lớn nhất
+
+Nếu có \(n\) số hạng không âm và mỗi số hạng không vượt quá \(M(n)\), thì:
 
 \[
-\int_1^n x\,dx
-\leq
-\sum_{k=1}^{n}k
-\leq
-\int_1^{n+1}x\,dx.
+S(n)\leq nM(n).
 \]
 
-Hai tích phân đều có bậc \(n^2\), nên tổng là \(\Theta(n^2)\).
+Ví dụ:
 
-### 4.2. Tổng bình phương
+\[
+S(n)=\sum_{i=1}^{n}i^2.
+\]
+
+Vì \(i^2\leq n^2\), ta có:
+
+\[
+S(n)\leq n\cdot n^2=n^3.
+\]
+
+Đây là chặn trên \(O(n^3)\). Tuy nhiên, chỉ dùng số hạng lớn nhất chưa cho ta biết tổng có thật sự là \(\Theta(n^3)\) hay không. Ta cần thêm chặn dưới.
+
+### 2.3. Chặn dưới bằng một đoạn chỉ số
+
+Để chứng minh tổng có bậc ít nhất \(n^3\), xét các chỉ số từ khoảng \(n/2\) đến \(n\). Có ít nhất một hằng số nhân với \(n\) số hạng trong đoạn này, và mỗi số hạng thỏa:
+
+\[
+i^2\geq (n/2)^2.
+\]
+
+Do đó, với \(n\) đủ lớn:
+
+\[
+S(n)\geq
+\left(\frac{n}{2}\right)
+\left(\frac{n}{2}\right)^2
+=\frac{n^3}{8}
+\]
+
+(bỏ qua sai khác làm tròn ở số lượng chỉ số). Kết hợp với chặn trên:
+
+\[
+\frac{n^3}{8}\leq S(n)\leq n^3
+\]
+
+theo một cách chọn cận thích hợp cho \(n\) đủ lớn. Suy ra:
+
+\[
+\boxed{\sum_{i=1}^{n}i^2=\Theta(n^3).}
+\]
+
+Kỹ thuật lấy một đoạn gồm tỷ lệ cố định các chỉ số cuối rất hữu ích: nếu các số hạng ở đoạn đó đều lớn, riêng đoạn đó đã đủ tạo ra chặn dưới cho toàn bộ tổng.
+
+## 3. So sánh tổng với tích phân
+
+Tích phân cho phép đánh giá tổng của các giá trị rời rạc bằng diện tích dưới đồ thị. Ý tưởng dựa trên việc so sánh từng hình chữ nhật với phần diện tích tương ứng.
+
+Xét một hàm \(f(x)\) không âm và đơn điệu. Nếu \(f\) tăng, giá trị ở đầu phải của mỗi khoảng là lớn nhất. Nếu \(f\) giảm, giá trị ở đầu trái là lớn nhất. Từ đó ta có các bất đẳng thức dưới đây.
+
+### 3.1. Hàm không âm và tăng
+
+Nếu \(f(x)\) không âm và tăng trên đoạn thích hợp, thì với mọi \(n\geq 1\):
+
+\[
+\boxed{
+\int_{0}^{n}f(x)\,dx
+\leq
+\sum_{i=1}^{n}f(i)
+\leq
+\int_{1}^{n+1}f(x)\,dx
+}
+\]
+
+với điều kiện các tích phân tồn tại.
+
+Giải thích:
+
+- Trên đoạn \([i-1,i]\), vì \(f\) tăng nên \(f(x)\leq f(i)\). Diện tích dưới đường cong không vượt quá hình chữ nhật cao \(f(i)\). Cộng các đoạn cho bất đẳng thức bên trái.
+- Trên đoạn \([i,i+1]\), vì \(f\) tăng nên \(f(x)\geq f(i)\). Hình chữ nhật cao \(f(i)\) không vượt quá diện tích dưới đường cong. Cộng các đoạn cho bất đẳng thức bên phải.
+
+### 3.2. Hàm không âm và giảm
+
+Nếu \(f(x)\) không âm và giảm trên \([1,n+1]\), thì:
+
+\[
+\boxed{
+\int_{1}^{n+1}f(x)\,dx
+\leq
+\sum_{i=1}^{n}f(i)
+\leq
+f(1)+\int_{1}^{n}f(x)\,dx
+}
+\]
+
+Giải thích:
+
+- Trên đoạn \([i,i+1]\), \(f(x)\leq f(i)\), nên diện tích dưới đường cong không vượt quá hình chữ nhật cao \(f(i)\). Cộng từ \(i=1\) đến \(n\) cho cận dưới.
+- Với \(i\geq 2\), trên đoạn \([i-1,i]\), \(f(x)\geq f(i)\). Vì vậy, \(f(i)\leq\int_{i-1}^{i}f(x)\,dx\). Cộng các số hạng từ \(2\) đến \(n\), rồi giữ riêng \(f(1)\), ta được cận trên.
+
+Các bất đẳng thức này không yêu cầu tổng phải bằng tích phân. Chúng chỉ cho phép dùng tích phân để chặn tổng. Đây là điểm quan trọng khi áp dụng vào phân tích thuật toán.
+
+### 3.3. Hình dung bằng các hình chữ nhật
+
+~~~text
+Hàm tăng:                 Hàm giảm:
+
+       /                       \
+      /                         \
+  ___/|                      |---\
+ |   ||                      |    \
+ |___||___                  _|_____\__
+  1  2  3                    1  2  3
+  hình chữ nhật              hình chữ nhật
+  đầu trái thấp              đầu trái cao
+~~~
+
+Sơ đồ chỉ mang tính trực quan. Khi chứng minh, hãy dùng đúng bất đẳng thức cho hàm tăng hoặc giảm và kiểm tra miền tích phân.
+
+## 4. Tổng lũy thừa: \(\sum i^k\)
 
 Xét:
 
 \[
-S(n)=\sum_{k=1}^{n}k^2.
+S_k(n)=\sum_{i=1}^{n}i^k,\qquad k\geq 0
 \]
 
-Hàm \(f(x)=x^2\) không giảm trên miền không âm. Dùng so sánh tích phân:
+với \(k\) là hằng số.
+
+Hàm \(f(x)=x^k\) không giảm trên \([0,\infty)\) khi \(k\geq 0\). Dùng so sánh tích phân:
 
 \[
-\int_1^n x^2\,dx
+\int_0^n x^k\,dx
 \leq
-S(n)
+S_k(n)
 \leq
-\int_1^{n+1}x^2\,dx.
+\int_1^{n+1}x^k\,dx.
 \]
 
-Ta có:
+Ta biết:
 
 \[
-\int x^2\,dx=\frac{x^3}{3}.
+\int x^k\,dx=\frac{x^{k+1}}{k+1}
+\quad (k\neq -1).
 \]
 
-Vì vậy, hai cận đều có bậc \(n^3\), suy ra:
+Do đó:
 
 \[
-\boxed{\sum_{k=1}^{n}k^2=\Theta(n^3)}.
+\frac{n^{k+1}}{k+1}
+\leq
+S_k(n)
+\leq
+\frac{(n+1)^{k+1}-1}{k+1}.
 \]
 
-Công thức chính xác là \(n(n+1)(2n+1)/6\), nhưng khi phân tích tiệm cận, chỉ cần bậc \(n^3\).
-
-Tổng quát, với \(p\geq0\) cố định:
+Hai vế đều có bậc \(n^{k+1}\), vì vậy:
 
 \[
-\boxed{\sum_{k=1}^{n}k^p=\Theta(n^{p+1})}.
+\boxed{
+\sum_{i=1}^{n}i^k=\Theta(n^{k+1})
+}
 \]
 
-### 4.3. Tổng điều hòa
+với \(k\) cố định và không âm.
+
+Một vài trường hợp thường gặp:
+
+| Tổng | Bậc tiệm cận |
+|---|---|
+| \(\sum_{i=1}^{n}1\) | \(\Theta(n)\) |
+| \(\sum_{i=1}^{n}i\) | \(\Theta(n^2)\) |
+| \(\sum_{i=1}^{n}i^2\) | \(\Theta(n^3)\) |
+| \(\sum_{i=1}^{n}i^3\) | \(\Theta(n^4)\) |
+
+### Ví dụ: vòng lặp lồng nhau
+
+~~~text
+for i = 1 to n:
+    for j = 1 to i:
+        for k = 1 to j:
+            perform one constant-cost operation
+~~~
+
+Với mỗi \(i\), tổng số lần thực hiện thao tác bên trong là:
+
+\[
+\sum_{j=1}^{i}j=\Theta(i^2).
+\]
+
+Tổng trên tất cả các giá trị \(i\) là:
+
+\[
+T(n)=\sum_{i=1}^{n}\Theta(i^2)
+=\Theta\left(\sum_{i=1}^{n}i^2\right)
+=\Theta(n^3).
+\]
+
+Đây là ví dụ cho thấy số vòng lặp lồng nhau không phải lúc nào cũng được xử lý bằng cách nhân ngay các giới hạn vòng lặp. Khi giới hạn trong phụ thuộc vào chỉ số ngoài, hãy viết tổng lồng nhau rồi rút gọn từng lớp.
+
+## 5. Tổng điều hòa: \(\sum 1/i\)
 
 Tổng điều hòa là:
 
 \[
-H_n=\sum_{k=1}^{n}\frac1k.
+H_n=\sum_{i=1}^{n}\frac{1}{i}
+=1+\frac12+\frac13+\cdots+\frac1n.
 \]
 
-Hàm \(f(x)=1/x\) không tăng và dương trên \([1,\infty)\). Áp dụng chặn tích phân:
+Hàm \(f(x)=1/x\) không âm và giảm trên \([1,\infty)\). Theo bất đẳng thức tích phân cho hàm giảm:
 
 \[
 \int_1^{n+1}\frac{1}{x}\,dx
@@ -271,211 +341,60 @@ Hàm \(f(x)=1/x\) không tăng và dương trên \([1,\infty)\). Áp dụng ch�
 1+\int_1^n\frac{1}{x}\,dx.
 \]
 
-Vì nguyên hàm của \(1/x\) là \(\ln x\), ta được:
-
-\[
-\ln(n+1)\leq H_n\leq1+\ln n.
-\]
-
-Hai cận đều có bậc \(\log n\), do đó:
-
-\[
-\boxed{H_n=\Theta(\log n)}.
-\]
-
-Cơ số logarit không ảnh hưởng đến bậc tiệm cận vì các cơ số khác nhau chỉ tạo ra một hệ số hằng số.
-
-### 4.4. Tổng nghịch đảo lũy thừa
-
-Xét tổng:
-
-\[
-S_p(n)=\sum_{k=1}^{n}\frac{1}{k^p},
-\qquad p>0.
-\]
-
-Hàm \(f(x)=x^{-p}\) không tăng và dương. Ta xét ba trường hợp.
-
-**Trường hợp \(0<p<1\):**
-
-\[
-\int_1^n x^{-p}\,dx
-=
-\frac{n^{1-p}-1}{1-p}.
-\]
-
-Tích phân có bậc \(n^{1-p}\), và chặn tích phân cho cùng bậc:
-
-\[
-S_p(n)=\Theta(n^{1-p}).
-\]
-
-**Trường hợp \(p=1\):**
-
-\[
-S_1(n)=H_n=\Theta(\log n).
-\]
-
-**Trường hợp \(p>1\):**
-
-\[
-\int_1^\infty x^{-p}\,dx=\frac{1}{p-1}
-\]
-
-là hữu hạn. Mọi tổng riêng phần \(S_p(n)\) đều ít nhất bằng 1 và bị chặn trên bởi một hằng số:
-
-\[
-1\leq S_p(n)
-\leq 1+\frac{1}{p-1}.
-\]
-
-Do đó:
-
-\[
-S_p(n)=\Theta(1).
-\]
-
-Bảng tổng hợp:
-
-| Giá trị \(p\) | Bậc của \(\sum_{k=1}^{n}1/k^p\) | Tính chất khi \(n\to\infty\) |
-|---|---:|---|
-| \(0<p<1\) | \(\Theta(n^{1-p})\) | Tăng không bị chặn |
-| \(p=1\) | \(\Theta(\log n)\) | Tăng không bị chặn |
-| \(p>1\) | \(\Theta(1)\) | Hội tụ đến giới hạn hữu hạn |
-
-Kết quả này giúp nhận biết khi nào một tổng các chi phí nhỏ vẫn tích lũy thành chi phí tăng theo \(n\), và khi nào tổng chi phí bị chặn.
-
-### 4.5. Tổng cấp số nhân
-
-Xét:
-
-\[
-G_n=\sum_{k=0}^{n}r^k.
-\]
-
-Với \(r\neq1\), công thức tổng là:
-
-\[
-G_n=\frac{r^{n+1}-1}{r-1}.
-\]
-
-Ta có ba trường hợp thường dùng:
-
-- Nếu \(0<r<1\), tổng bị chặn trên bởi \(1/(1-r)\), nên \(G_n=\Theta(1)\).
-- Nếu \(r=1\), có \(n+1\) số hạng bằng 1, nên \(G_n=\Theta(n)\).
-- Nếu \(r>1\), số hạng cuối chi phối tổng, nên \(G_n=\Theta(r^n)\).
-
-Tổng cấp số nhân thường xuất hiện khi kích thước công việc tăng hoặc giảm theo một tỷ lệ cố định qua từng mức.
-
-### 4.6. Tổng logarit
-
-Xét:
-
-\[
-L_n=\sum_{k=1}^{n}\log k.
-\]
-
-Hàm \(\log x\) không giảm trên \(x\geq1\). So sánh với tích phân:
-
-\[
-\int_1^n\log x\,dx
-\leq L_n
-\leq
-\int_1^{n+1}\log x\,dx.
-\]
-
 Vì:
 
 \[
-\int\log x\,dx=x\log x-x,
+\int\frac{1}{x}\,dx=\ln x,
 \]
 
-hai cận đều có bậc \(n\log n\). Suy ra:
+ta được:
 
 \[
-\boxed{\sum_{k=1}^{n}\log k=\Theta(n\log n)}.
+\ln(n+1)\leq H_n\leq 1+\ln n.
 \]
 
-Tổng này cũng chính là \(\log(n!)\), nếu dùng cùng cơ số logarit.
+Cả hai vế đều có bậc \(\log n\), nên:
 
-## 5. Bảng nhận diện nhanh các tổng
+\[
+\boxed{H_n=\Theta(\log n).}
+\]
 
-| Tổng | Bậc tiệm cận |
-|---|---:|
-| \(\sum_{k=1}^{n}1\) | \(\Theta(n)\) |
-| \(\sum_{k=1}^{n}k\) | \(\Theta(n^2)\) |
-| \(\sum_{k=1}^{n}k^p\), \(p\geq0\) cố định | \(\Theta(n^{p+1})\) |
-| \(\sum_{k=1}^{n}1/k\) | \(\Theta(\log n)\) |
-| \(\sum_{k=1}^{n}1/k^p\), \(0<p<1\) | \(\Theta(n^{1-p})\) |
-| \(\sum_{k=1}^{n}1/k^p\), \(p>1\) | \(\Theta(1)\) |
-| \(\sum_{k=0}^{n}r^k\), \(0<r<1\) | \(\Theta(1)\) |
-| \(\sum_{k=0}^{n}1\) | \(\Theta(n)\) |
-| \(\sum_{k=0}^{n}r^k\), \(r>1\) | \(\Theta(r^n)\) |
-| \(\sum_{k=1}^{n}\log k\) | \(\Theta(n\log n)\) |
+Cơ số của logarit không ảnh hưởng đến bậc tiệm cận vì:
 
-Bảng này là công cụ nhận diện. Khi áp dụng, cần kiểm tra chỉ số bắt đầu, số hạng cuối và giả định về tham số. Thay đổi một số hữu hạn số hạng đầu thường không làm đổi bậc tiệm cận.
+\[
+\log_a n=\frac{\ln n}{\ln a}
+\]
 
-## 6. Ứng dụng vào vòng lặp lồng nhau
+với \(a>1\) cố định.
 
-Đếm vòng lặp lồng nhau thường dẫn đến một tổng mà giới hạn vòng trong phụ thuộc vào chỉ số vòng ngoài. Ta không nên mặc định mọi vòng lặp lồng nhau đều tạo \(n^2\) thao tác; phải viết tổng chính xác trước.
-
-### 6.1. Vòng trong chạy từ 1 đến i
+### Ví dụ: vòng lặp có bước nhảy phụ thuộc \(i\)
 
 ~~~text
+count = 0
 for i = 1 to n:
-    for j = 1 to i:
-        doConstantWork()
+    for j = i to n step i:
+        count = count + 1
 ~~~
 
-Ở vòng ngoài thứ \(i\), vòng trong chạy \(i\) lần. Tổng số thao tác là:
+Với một giá trị \(i\), vòng trong chạy:
 
 \[
-T(n)=\sum_{i=1}^{n}i.
+\left\lfloor\frac{n}{i}\right\rfloor
 \]
 
-Do đó:
+lần. Tổng số thao tác là:
 
 \[
-T(n)=\Theta(n^2).
+S(n)=\sum_{i=1}^{n}\left\lfloor\frac{n}{i}\right\rfloor.
 \]
 
-### 6.2. Vòng trong chạy từ i đến n
-
-~~~text
-for i = 1 to n:
-    for j = i to n:
-        doConstantWork()
-~~~
-
-Ở vòng ngoài thứ \(i\), số lần lặp là \(n-i+1\). Tổng:
+Với mọi \(x\geq 1\), ta có:
 
 \[
-T(n)=\sum_{i=1}^{n}(n-i+1).
+\frac{x}{2}\leq\lfloor x\rfloor\leq x.
 \]
 
-Đổi biến \(k=n-i+1\), tổng trở thành:
-
-\[
-T(n)=\sum_{k=1}^{n}k=\Theta(n^2).
-\]
-
-Hai vòng lặp có giới hạn khác nhau nhưng cùng bậc thời gian.
-
-### 6.3. Vòng trong chạy n/i lần
-
-~~~text
-for i = 1 to n:
-    for j = 1 to floor(n / i):
-        doConstantWork()
-~~~
-
-Số thao tác là:
-
-\[
-T(n)=\sum_{i=1}^{n}\left\lfloor\frac{n}{i}\right\rfloor.
-\]
-
-Với \(x\geq1\), ta có \(x/2\leq\lfloor x\rfloor\leq x\). Vì \(n/i\geq1\) trong miền đang xét:
+Thay \(x=n/i\), vì \(1\leq i\leq n\), suy ra:
 
 \[
 \frac{n}{2i}
@@ -489,220 +408,400 @@ Cộng theo \(i\):
 
 \[
 \frac{n}{2}H_n
-\leq T(n)\leq nH_n.
+\leq S(n)\leq nH_n.
 \]
 
-Mà \(H_n=\Theta(\log n)\), nên:
+Vì \(H_n=\Theta(\log n)\), ta có:
 
 \[
-\boxed{T(n)=\Theta(n\log n)}.
+\boxed{S(n)=\Theta(n\log n).}
 \]
 
-Đây là ví dụ cho thấy một vòng lặp lồng nhau có thể tạo ra \(n\log n\), thay vì \(n^2\).
+Ví dụ này minh họa cách kết hợp hai kỹ thuật: chặn phần nguyên bằng một biểu thức đơn giản, rồi dùng tổng điều hòa để đánh giá tổng còn lại.
 
-### 6.4. Vòng trong tăng gấp đôi
-
-~~~text
-for i = 1 to n:
-    j = 1
-    while j <= n:
-        doConstantWork()
-        j = 2 * j
-~~~
-
-Với mỗi giá trị \(i\), biến \(j\) nhận các giá trị \(1,2,4,8,\ldots\) cho đến khi vượt \(n\). Số lần lặp vòng trong là \(\lfloor\log_2 n\rfloor+1\), tức \(\Theta(\log n)\).
-
-Vòng ngoài chạy \(n\) lần, nên:
-
-\[
-T(n)=\sum_{i=1}^{n}\Theta(\log n)
-=\Theta(n\log n).
-\]
-
-Ở đây, mỗi số hạng trong tổng giống nhau. Không cần tích phân; chỉ cần nhân số lần lặp với chi phí mỗi lần.
-
-## 7. Dùng tích phân khi tổng chưa có công thức quen thuộc
-
-Không phải tổng nào cũng thuộc danh sách chuẩn. Phương pháp tích phân đặc biệt hữu ích khi số hạng là một hàm đơn điệu và có nguyên hàm dễ tính.
-
-### 7.1. Ví dụ: tổng căn bậc hai
+## 6. Tổng \(p\)-series: \(\sum 1/i^p\)
 
 Xét:
 
 \[
-S(n)=\sum_{k=1}^{n}\sqrt{k}.
+P_p(n)=\sum_{i=1}^{n}\frac{1}{i^p},
+\qquad p>0.
 \]
 
-Hàm \(f(x)=\sqrt{x}\) không giảm. Vì thế:
+Hàm \(f(x)=x^{-p}\) không âm và giảm trên \([1,\infty)\). Dùng so sánh tích phân:
 
 \[
-\int_1^n\sqrt{x}\,dx
+\int_1^{n+1}x^{-p}\,dx
+\leq P_p(n)
+\leq 1+\int_1^n x^{-p}\,dx.
+\]
+
+Có hai trường hợp chính.
+
+### Trường hợp \(p=1\)
+
+Ta thu được tổng điều hòa:
+
+\[
+P_1(n)=H_n=\Theta(\log n).
+\]
+
+### Trường hợp \(p\neq 1\)
+
+Tích phân là:
+
+\[
+\int x^{-p}\,dx
+=\frac{x^{1-p}}{1-p}.
+\]
+
+Vì thế:
+
+\[
+\int_1^n x^{-p}\,dx
+=\frac{n^{1-p}-1}{1-p}.
+\]
+
+Từ các cận tích phân, suy ra:
+
+\[
+P_p(n)=
+\begin{cases}
+\Theta(n^{1-p}), & 0<p<1,\\
+\Theta(1), & p>1.
+\end{cases}
+\]
+
+Khi \(p>1\), tổng riêng phần bị chặn trên bởi một hằng số độc lập với \(n\), nên nó không tăng vô hạn. Vì tổng luôn ít nhất bằng số hạng đầu tiên \(1\), bậc của nó là \(\Theta(1)\).
+
+Bảng tổng hợp:
+
+| Giá trị \(p\) | Bậc của \(\sum_{i=1}^{n}1/i^p\) |
+|---|---|
+| \(0<p<1\) | \(\Theta(n^{1-p})\) |
+| \(p=1\) | \(\Theta(\log n)\) |
+| \(p>1\) | \(\Theta(1)\) |
+
+### Ý nghĩa khi phân tích thuật toán
+
+Nếu một thuật toán thực hiện \(1/i^p\) đơn vị công việc theo một mô hình chi phí liên tục hoặc tổng có trọng số tương ứng, các miền \(p\) cho tốc độ tăng rất khác nhau. Trong các thuật toán rời rạc, tổng \(p\)-series thường xuất hiện khi số thao tác ở mức \(i\) giảm theo \(1/i^p\), hoặc trong các chứng minh xác suất và phân tích khấu hao.
+
+## 7. Tổng hình học
+
+Một dạng tổng khác thường gặp là:
+
+\[
+G(n)=1+q+q^2+\cdots+q^n.
+\]
+
+Nếu \(q\neq 1\), công thức cấp số nhân cho:
+
+\[
+G(n)=\frac{q^{n+1}-1}{q-1}.
+\]
+
+Các trường hợp:
+
+- Nếu \(q>1\) là hằng số, \(G(n)=\Theta(q^n)\).
+- Nếu \(0<q<1\) là hằng số, \(G(n)=\Theta(1)\).
+- Nếu \(q=1\), \(G(n)=n+1=\Theta(n)\).
+
+Tổng hình học cũng có thể được chặn mà không cần dùng công thức chính xác. Với \(q>1\), số hạng cuối có bậc \(q^n\), và tổng không vượt quá một hằng số nhân với số hạng cuối:
+
+\[
+q^n\leq G(n)
+\leq q^n\left(1+\frac1q+\frac1{q^2}+\cdots\right)
+=O(q^n).
+\]
+
+### Ví dụ: thuật toán nhân đôi phạm vi
+
+~~~text
+i = 1
+while i <= n:
+    process one item
+    i = 2 * i
+~~~
+
+Các giá trị của \(i\) là \(1,2,4,8,\ldots\). Sau \(k\) lần lặp, \(i=2^k\). Vòng lặp dừng khi \(2^k>n\), nên:
+
+\[
+k>\log_2 n.
+\]
+
+Số vòng lặp là \(\Theta(\log n)\). Nếu mỗi lượt còn xử lý một khối có kích thước tỷ lệ với \(i\), tổng công việc có thể là:
+
+\[
+1+2+4+\cdots+2^k=\Theta(2^k),
+\]
+
+và cần xác định \(k\) theo điều kiện dừng trước khi kết luận độ phức tạp.
+
+## 8. Tổng có logarit
+
+Các biểu thức chứa logarit xuất hiện trong thuật toán chia để trị và trong các vòng lặp có số thao tác thay đổi chậm.
+
+Xét:
+
+\[
+S(n)=\sum_{i=1}^{n}\log i.
+\]
+
+Hàm \(f(x)=\log x\) tăng trên \([1,\infty)\), nên có thể dùng cận tích phân:
+
+\[
+\int_1^n\log x\,dx
 \leq S(n)
-\leq \int_1^{n+1}\sqrt{x}\,dx.
+\leq \int_1^{n+1}\log x\,dx.
 \]
 
 Ta có:
 
 \[
-\int\sqrt{x}\,dx=\frac{2}{3}x^{3/2}.
+\int\ln x\,dx=x\ln x-x.
 \]
 
-Hai cận có bậc \(n^{3/2}\), suy ra:
+Do đó:
 
 \[
-S(n)=\Theta(n^{3/2}).
+\int_1^n\ln x\,dx=n\ln n-n+1.
 \]
 
-### 7.2. Ví dụ: tổng nghịch đảo căn bậc hai
-
-Xét:
+Cận dưới và cận trên đều có bậc \(n\log n\), nên:
 
 \[
-S(n)=\sum_{k=1}^{n}\frac{1}{\sqrt{k}}.
+\boxed{\sum_{i=1}^{n}\log i=\Theta(n\log n).}
 \]
 
-Hàm \(f(x)=x^{-1/2}\) không tăng và dương. Ta dùng chặn tích phân:
+Nếu dùng logarit cơ số khác, kết quả chỉ thay đổi một hệ số hằng số.
+
+### Ví dụ: mỗi lượt xử lý một số bước giảm dần
+
+Giả sử ở lượt \(i\), một thủ tục thực hiện \(\lfloor\log_2 i\rfloor\) thao tác. Tổng số thao tác là:
 
 \[
-\int_1^{n+1}x^{-1/2}\,dx
-\leq S(n)
-\leq
-1+\int_1^n x^{-1/2}\,dx.
+S(n)=\sum_{i=1}^{n}\lfloor\log_2 i\rfloor.
 \]
 
-Vì nguyên hàm là \(2\sqrt{x}\), hai phía có bậc \(\sqrt n\). Do đó:
+Vì với \(i\geq 2\):
 
 \[
-S(n)=\Theta(\sqrt n).
+\log_2 i-1
+\leq \lfloor\log_2 i\rfloor
+\leq \log_2 i,
 \]
 
-### 7.3. Ví dụ: tổng có số hạng logarit trên k
-
-Xét:
+nên tổng được chặn bởi tổng logarit cộng/trừ một lượng tuyến tính. Vì \(n\log n\) tăng nhanh hơn \(n\), ta suy ra:
 
 \[
-S(n)=\sum_{k=2}^{n}\frac{\log k}{k}.
+S(n)=\Theta(n\log n).
 \]
 
-Hàm \(f(x)=\log x/x\) không giảm trên \((0,e)\), đạt cực đại tại \(e\), rồi giảm khi \(x>e\). Ta chỉ cần xét đoạn \(x\geq3\), nơi hàm giảm. Bỏ qua một số hữu hạn số hạng đầu không làm thay đổi bậc tiệm cận.
+## 9. Kỹ thuật chia miền chỉ số
 
-Khi \(x\geq3\), dùng so sánh tích phân:
-
-\[
-\int_3^{n+1}\frac{\log x}{x}\,dx
-\leq
-\sum_{k=3}^{n}\frac{\log k}{k}
-\leq
-\frac{\log 3}{3}+\int_3^n\frac{\log x}{x}\,dx.
-\]
-
-Vì:
-
-\[
-\int\frac{\log x}{x}\,dx
-=\frac{(\log x)^2}{2},
-\]
-
-ta suy ra:
-
-\[
-S(n)=\Theta((\log n)^2).
-\]
-
-Ví dụ này cho thấy một tổng có thể có bậc thấp hơn \(n\) đáng kể dù mỗi số hạng đều dương.
-
-## 8. Cách xử lý số hạng có phần nguyên và cận không nguyên
-
-Trong mã giả, giới hạn vòng lặp thường chứa phép chia nguyên, làm tròn xuống hoặc làm tròn lên. Ta cần chứng minh việc làm tròn không thay đổi bậc tăng.
-
-Với \(x\geq1\):
-
-\[
-\frac{x}{2}\leq\lfloor x\rfloor\leq x.
-\]
-
-Và:
-
-\[
-x\leq\lceil x\rceil\leq x+1\leq2x.
-\]
-
-Vì vậy:
-
-\[
-\lfloor x\rfloor=\Theta(x),
-\qquad
-\lceil x\rceil=\Theta(x)
-\]
-
-khi \(x\geq1\).
+Không phải tổng nào cũng cần tích phân. Một cách hữu ích là chia miền chỉ số thành các đoạn để mỗi đoạn có một cận đơn giản.
 
 Ví dụ:
 
 \[
-\sum_{i=1}^{n}\left\lceil\frac{n}{i}\right\rceil
+S(n)=\sum_{i=1}^{n}\frac{i}{n+i}.
 \]
 
-có cùng bậc với:
+Với \(1\leq i\leq n\), ta có \(n+i\leq 2n\), nên:
 
 \[
-\sum_{i=1}^{n}\frac{n}{i}
-=nH_n.
+\frac{i}{n+i}\geq \frac{i}{2n}.
 \]
 
-Do đó tổng là \(\Theta(n\log n)\).
+Mặt khác, \(n+i\geq n\), nên:
 
-Các bất đẳng thức này không áp dụng nguyên xi khi \(0\leq x<1\), vì phần nguyên dưới có thể bằng 0. Khi miền chỉ số có những giá trị như vậy, cần tách riêng đoạn đó hoặc dùng một chặn phù hợp.
+\[
+\frac{i}{n+i}\leq \frac{i}{n}.
+\]
 
-## 9. Khi nào không nên dùng tích phân trực tiếp?
+Cộng các bất đẳng thức:
 
-Phương pháp tích phân có điều kiện áp dụng. Trước khi dùng, hãy kiểm tra:
+\[
+\frac{1}{2n}\sum_{i=1}^{n}i
+\leq S(n)\leq
+\frac{1}{n}\sum_{i=1}^{n}i.
+\]
 
-- Số hạng có không âm trên miền xét không?
-- Hàm tương ứng có đơn điệu trên miền đó không?
-- Hàm có xác định và tích phân được trên khoảng cần xét không?
-- Chiều bất đẳng thức đã phù hợp với hàm tăng hay giảm chưa?
+Vì \(\sum i=\Theta(n^2)\), ta được:
 
-Nếu hàm không đơn điệu trên toàn miền, có thể chia miền thành một số đoạn mà hàm đơn điệu trên từng đoạn. Một số hữu hạn đoạn thường không làm thay đổi bậc tiệm cận nếu các phần đầu mút chỉ đóng góp chi phí nhỏ hơn hoặc cùng bậc đã được kiểm soát.
+\[
+S(n)=\Theta(n).
+\]
 
-Nếu số hạng có dấu âm và dương xen kẽ, không thể cộng bất đẳng thức theo từng số hạng để chặn tổng trị tuyệt đối một cách tùy tiện. Cần phân tích dấu, dùng trị tuyệt đối hoặc khai thác cấu trúc triệt tiêu riêng.
+Kỹ thuật này thường đơn giản hơn tìm nguyên hàm. Hãy thử so sánh mẫu số hoặc tử số với các biểu thức dễ cộng trước khi chuyển sang tích phân.
 
-Tích phân cũng không nhất thiết là phương pháp nhanh nhất. Nếu có công thức tổng chính xác hoặc phép so sánh trực tiếp, hãy dùng cách đơn giản hơn.
+### Chia miền thành hai nửa
 
-## 10. Quy trình đánh giá một tổng trong phân tích thuật toán
+Với tổng có hành vi khác nhau ở đầu và cuối miền, ta có thể viết:
 
-Khi gặp tổng \(T(n)=\sum a_i\), có thể làm theo trình tự:
+\[
+S(n)=\sum_{i=1}^{\lfloor n/2\rfloor}a_i
++\sum_{i=\lfloor n/2\rfloor+1}^{n}a_i.
+\]
 
-1. Viết rõ giới hạn chỉ số và số hạng ở mỗi vòng lặp.
-2. Xác định số hạng không âm hay có thể đổi dấu.
-3. Tìm một tổng chuẩn có thể so sánh với tổng đang xét.
-4. Nếu hàm tương ứng đơn điệu, chọn chặn tích phân phù hợp.
-5. Tính nguyên hàm và đánh giá bậc của hai cận.
-6. Nếu cần \(\Theta\), kiểm tra cả chặn trên lẫn chặn dưới.
-7. Xử lý riêng phần nguyên, cận làm tròn hoặc một số hữu hạn số hạng đầu.
-8. Đưa kết quả trở lại biểu thức đếm thao tác của thuật toán.
-9. Ghi rõ giả định về chi phí mỗi thao tác và mô hình số học.
+Sau đó, đánh giá riêng mỗi phần. Chẳng hạn, nếu ở nửa cuối có \(\Theta(n)\) số hạng và mỗi số hạng ít nhất là \(c n^2\), thì riêng nửa cuối đã cho cận dưới \(\Omega(n^3)\).
+
+Chia miền đặc biệt hữu ích khi hàm không đơn điệu trên toàn bộ miền nhưng có thể chia thành một số đoạn đơn điệu.
+
+## 10. Áp dụng cận tổng vào phân tích thuật toán
+
+Khi đã có tổng, hãy quyết định cần loại cận nào.
+
+- **Cận trên \(O(g(n))\):** đủ khi mục tiêu là chứng minh thuật toán không vượt quá một mức chi phí tiệm cận.
+- **Cận dưới \(\Omega(g(n))\):** hữu ích khi cần chứng minh thuật toán phải tốn ít nhất một mức chi phí.
+- **Cận chặt \(\Theta(g(n))\):** cần cả hai phía và mô tả chính xác bậc tăng trưởng.
+
+Ví dụ, một vòng lặp lồng nhau có chi phí:
+
+\[
+T(n)=\sum_{i=1}^{n}(2i+5).
+\]
+
+Với \(i\geq 1\):
+
+\[
+2i\leq 2i+5\leq 7i.
+\]
+
+Vì tổng \(1+2+\cdots+n=\Theta(n^2)\), ta có:
+
+\[
+T(n)=\Theta(n^2).
+\]
+
+Nếu chỉ chứng minh được \(T(n)=O(n^2)\), kết luận vẫn đúng nhưng chưa cho biết có tồn tại cận dưới cùng bậc hay không.
+
+### Một quy trình thực hành
+
+Khi phân tích tổng từ mã giả, hãy làm theo các bước:
+
+1. Viết rõ miền chạy của từng chỉ số, bao gồm điều kiện bắt đầu, kết thúc và bước nhảy.
+2. Xác định chi phí trong thân vòng lặp; không mặc định mọi lượt đều có cùng số thao tác.
+3. Viết tổng một lớp hoặc tổng lồng nhau.
+4. Kiểm tra các số hạng có không âm hay không và hàm tương ứng tăng hay giảm.
+5. Thử chặn từng số hạng hoặc chia miền trước.
+6. Nếu hàm đơn điệu và nguyên hàm dễ tính, dùng bất đẳng thức tích phân.
+7. Tìm cả cận trên và cận dưới nếu muốn kết luận \(\Theta\).
+8. Kiểm tra các giá trị nhỏ, điều kiện biên và giả thiết về hằng số.
 
 ## 11. Những lỗi thường gặp
 
-- **Chỉ tìm chặn trên rồi kết luận \(\Theta\).** Muốn kết luận chặt cần có cả chặn dưới cùng bậc.
-- **Dùng sai chiều bất đẳng thức tích phân.** Với hàm tăng và hàm giảm, hình chữ nhật tạo ra cận khác nhau.
-- **Quên điều kiện đơn điệu.** Hàm đổi chiều tăng giảm cần được chia miền hoặc xử lý bằng phương pháp khác.
-- **Bỏ qua số hạng cuối hoặc giới hạn tổng.** Thay đổi miền chỉ số có thể làm thay đổi số hạng được tính; phải viết đúng tổng trước khi rút gọn.
-- **Coi \(\lfloor x\rfloor=x\) trong mọi trường hợp.** Chỉ có thể thay bằng cùng bậc khi miền giá trị thỏa các điều kiện thích hợp.
-- **Nhầm tổng điều hòa với tổng hằng.** Mỗi số hạng \(1/k\) nhỏ dần nhưng tổng vẫn tăng theo \(\log n\).
-- **Áp dụng kết quả hội tụ cho tổng hữu hạn mà không nêu ý nghĩa.** Với \(p>1\), tổng riêng phần \(\sum_{k=1}^{n}1/k^p\) có bậc \(\Theta(1)\), vì nó bị chặn trên và dưới bởi hằng số dương.
-- **Bỏ qua đơn vị và mô hình phép toán.** Nếu số hạng chứa số nguyên lớn hoặc số thực độ chính xác tùy ý, chi phí của phép tính có thể phụ thuộc kích thước biểu diễn.
+**Coi tổng bằng tích phân.** Tổng là đại lượng rời rạc, tích phân là diện tích liên tục. So sánh tích phân cho bất đẳng thức, không phải đẳng thức tổng quát.
 
-## 12. Câu hỏi tự kiểm tra
+**Dùng sai chiều bất đẳng thức.** Với hàm tăng, đầu phải lớn hơn đầu trái; với hàm giảm, chiều so sánh đổi lại. Hãy kiểm tra tính đơn điệu trước khi áp dụng công thức.
 
-1. Vì sao muốn chứng minh \(T(n)=\Theta(g(n))\) cần cả chặn trên và chặn dưới?
-2. Với hàm không tăng, vì sao \(\int_1^{n+1}f(x)\,dx\) là chặn dưới của \(\sum_{k=1}^{n}f(k)\)?
-3. Dùng tích phân để giải thích vì sao \(\sum_{k=1}^{n}1/k=\Theta(\log n)\).
-4. Tổng \(\sum_{k=1}^{n}1/k^p\) có bậc gì khi \(0<p<1\), \(p=1\) và \(p>1\)?
-5. Vì sao vòng lặp có giới hạn trong là \(\lfloor n/i\rfloor\) tạo ra \(\Theta(n\log n)\) thao tác?
-6. Khi nào phép thay \(\lfloor x\rfloor\) bằng \(x\) giữ nguyên bậc tiệm cận?
-7. Nếu hàm dùng để so sánh không đơn điệu trên toàn miền, có thể điều chỉnh phương pháp tích phân như thế nào?
+**Bỏ sót một số hạng ở đầu tổng.** Cận trên cho hàm giảm thường có thêm \(f(1)\). Nếu bỏ số hạng này, chứng minh có thể sai, dù bậc tiệm cận đôi khi vẫn không đổi.
 
-Đánh giá tổng bằng chặn và tích phân giúp biến số lần thực hiện thay đổi theo chỉ số thành một hàm tăng trưởng có thể so sánh. Khi viết đúng tổng, chọn đúng chiều bất đẳng thức và chứng minh đủ hai phía, ta có thể phân tích chính xác nhiều vòng lặp lồng nhau, tổng điều hòa và các thuật toán có chi phí tích lũy theo từng mức.
+**Chỉ tìm cận trên rồi kết luận \(\Theta\).** Một cận trên \(O(n^2)\) chưa đủ chứng minh cận chặt. Cần một cận dưới \(\Omega(n^2)\) nữa.
 
+**Dùng số hạng lớn nhất để kết luận quá mạnh.** Từ \(a_i\leq n^2\) và có \(n\) số hạng, ta chỉ suy ra tổng không vượt quá \(n^3\). Muốn có \(\Theta(n^3)\), cần chứng minh tổng cũng ít nhất là một hằng số nhân với \(n^3\).
+
+**Quên điều kiện đơn điệu.** Bất đẳng thức tích phân ở bài học này cần hàm không âm và đơn điệu trên miền xét. Nếu hàm dao động, hãy chia miền, lấy trị tuyệt đối hoặc tìm một cách chặn khác.
+
+**Không phân biệt chỉ số nguyên với biến liên tục.** Khi dùng tích phân, phải xác định rõ các khoảng \([i-1,i]\), \([i,i+1]\) và miền tích phân. Việc đổi cận tùy tiện có thể làm mất một số hạng hoặc đổi chiều bất đẳng thức.
+
+**Bỏ qua hằng số và miền áp dụng.** Cận tiệm cận chỉ cần đúng từ một ngưỡng đủ lớn, nhưng các bất đẳng thức dùng trong chứng minh vẫn phải có điều kiện rõ ràng.
+
+## 12. Bài tập tự kiểm tra
+
+### Bài 1 — Tổng tuyến tính
+
+Đánh giá:
+
+\[
+S(n)=\sum_{i=1}^{n}(4i+7).
+\]
+
+Hãy tìm chặn trên và chặn dưới để kết luận bậc tiệm cận.
+
+**Gợi ý:** Với \(i\geq 1\), \(4i\leq 4i+7\leq 11i\). So sánh với tổng \(1+\cdots+n\).
+
+### Bài 2 — Tổng bình phương
+
+Dùng so sánh tích phân để chứng minh:
+
+\[
+\sum_{i=1}^{n}i^2=\Theta(n^3).
+\]
+
+**Gợi ý:** Dùng hàm tăng \(f(x)=x^2\), rồi so sánh với \(\int_0^n x^2dx\) và \(\int_1^{n+1}x^2dx\).
+
+### Bài 3 — Tổng điều hòa
+
+Chứng minh:
+
+\[
+\ln(n+1)\leq
+\sum_{i=1}^{n}\frac1i
+\leq 1+\ln n.
+\]
+
+Từ đó suy ra bậc tiệm cận của tổng.
+
+**Gợi ý:** Dùng hàm giảm \(f(x)=1/x\).
+
+### Bài 4 — Vòng lặp phụ thuộc chỉ số
+
+~~~text
+for i = 1 to n:
+    for j = i to n step i:
+        perform one constant-cost operation
+~~~
+
+Hãy xác định số lần thực hiện thao tác trong thân vòng lặp và chứng minh tổng là \(\Theta(n\log n)\).
+
+**Gợi ý:** Viết \(\sum_{i=1}^{n}\lfloor n/i\rfloor\), chặn phần nguyên giữa \(n/(2i)\) và \(n/i\), rồi dùng tổng điều hòa.
+
+### Bài 5 — Tổng \(p\)-series
+
+Cho:
+
+\[
+P_p(n)=\sum_{i=1}^{n}\frac1{i^p},\qquad p>0.
+\]
+
+Nêu bậc tiệm cận trong ba trường hợp \(0<p<1\), \(p=1\) và \(p>1\).
+
+**Gợi ý:** Tính \(\int_1^n x^{-p}dx\) và xét riêng \(p=1\).
+
+### Bài 6 — Tổng logarit
+
+Chứng minh:
+
+\[
+\sum_{i=1}^{n}\log i=\Theta(n\log n).
+\]
+
+**Gợi ý:** Hàm \(\log x\) tăng trên \([1,\infty)\). Dùng cận tích phân và nguyên hàm \(x\ln x-x\).
+
+### Bài 7 — Đánh giá một tổng hữu tỉ
+
+Cho:
+
+\[
+S(n)=\sum_{i=1}^{n}\frac{i}{n+i}.
+\]
+
+Tìm hai biểu thức đơn giản chặn mỗi số hạng từ trên và dưới để xác định bậc của \(S(n)\).
+
+**Gợi ý:** Với \(1\leq i\leq n\), \(n\leq n+i\leq 2n\). So sánh với \(i/n\) và \(i/(2n)\).
+
+## 13. Tiêu chí hoàn thành bài học
+
+Bạn đã nắm được cách đánh giá tổng bằng chặn trên, chặn dưới và tích phân khi có thể:
+
+- Chuyển số lần lặp của vòng lặp thành tổng đúng miền chỉ số.
+- Cộng các bất đẳng thức từng số hạng để tạo chặn tổng.
+- Dùng một đoạn chỉ số để chứng minh chặn dưới.
+- Phân biệt bất đẳng thức tích phân cho hàm tăng và hàm giảm.
+- Suy ra bậc của tổng lũy thừa, tổng điều hòa, tổng \(p\)-series, tổng hình học và tổng logarit.
+- Phân tích được vòng lặp lồng nhau có giới hạn phụ thuộc chỉ số.
+- Kết hợp chặn trên và chặn dưới để kết luận \(\Theta\).
+- Nêu rõ điều kiện đơn điệu, tính không âm và ngưỡng áp dụng của các bất đẳng thức.
+
+Đánh giá tổng là một bước trung tâm khi chuyển mã giả thành mô hình chi phí. Chặn trên cho biết lượng công việc tối đa cần xét, chặn dưới xác nhận mức công việc không thể thấp hơn, còn tích phân cung cấp công cụ có hệ thống để so sánh tổng rời rạc với hàm liên tục. Khi kết hợp đúng các kỹ thuật này, ta có thể rút ra bậc tăng trưởng của nhiều thuật toán mà không cần tính chính xác từng phép toán.

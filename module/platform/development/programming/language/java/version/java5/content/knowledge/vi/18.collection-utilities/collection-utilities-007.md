@@ -1,304 +1,431 @@
 # Collections.frequency để đếm phần tử theo equals
 
-`Collections.frequency(collection, target)` trả về số phần tử trong collection bằng với giá trị cần tìm theo quy tắc `equals`, có xử lý riêng cho `null`.
+## 1. Đếm phần tử theo ý nghĩa bằng nhau
 
-Đây là một phép **đếm số lần xuất hiện**, không phải phép kiểm tra có/không, không phải tìm chỉ số và cũng không tự sắp xếp hay thay đổi collection.
+Khi xử lý dữ liệu trong Java, một collection có thể chứa nhiều phần tử biểu diễn cùng một giá trị logic. Ví dụ, danh sách mã sản phẩm có thể chứa nhiều đối tượng khác nhau nhưng cùng mã; danh sách nhãn có thể lặp lại cùng chuỗi; một tập kết quả có thể cần biết một trạng thái xuất hiện bao nhiêu lần.
 
-Ví dụ ngắn:
+`Collections.frequency(collection, target)` là tiện ích chuẩn của `java.util.Collections` để **đếm số phần tử trong collection được xem là bằng đối tượng cần tìm theo `equals`**. Phương thức duyệt collection và đếm từng phần tử phù hợp. Nó không cần collection phải là `List`, cũng không sử dụng thứ tự sắp xếp của `Comparator` để quyết định phần tử nào được tính.
 
-```java
-List<String> words = List.of("java", "spring", "java");
-int count = Collections.frequency(words, "java"); // 2
-```
+Đây là API được giới thiệu từ Java 5 và vẫn áp dụng trong Java hiện đại. Trong module `JAVA_VERSION_JAVA5`, bài học kết nối `Collections` với hợp đồng `equals/hashCode`, các triển khai collection, hiệu năng và những trường hợp dễ nhầm giữa “cùng giá trị”, “cùng đối tượng” và “đứng cùng vị trí trong thứ tự sắp xếp”.
 
-Đoạn này giả định đã import `java.util.List` và `java.util.Collections`, nằm trong một phương thức.
+Sau bài học, bạn có thể:
 
-## 1. Chữ ký và cách đọc hợp đồng
+- Sử dụng đúng chữ ký `Collections.frequency(Collection<?> c, Object o)`.
+- Giải thích chính xác cách `equals` quyết định phần tử được đếm.
+- Đếm cả phần tử `null` và hiểu giới hạn do từng collection đặt ra.
+- Phân biệt kết quả của `frequency` với `contains`, `Set`, `Comparator` và thao tác stream.
+- Ước lượng độ phức tạp và chọn cách đếm phù hợp khi có nhiều truy vấn.
+- Tránh lỗi do `equals` không đúng hợp đồng, phần tử mutable hoặc collection bị thay đổi đồng thời.
+
+## 2. Cú pháp và hành vi cơ bản
 
 Chữ ký API:
 
-```java
+~~~java
 public static int frequency(Collection<?> c, Object o)
-```
+~~~
 
-Đây là mô tả phương thức thư viện, không phải khai báo hoàn chỉnh để chép nguyên vào một lớp.
+- `c` là collection cần duyệt.
+- `o` là đối tượng cần đếm.
+- Kết quả là số phần tử trong `c` được xem là bằng `o` theo `equals`.
+- Phương thức trả về `int`; không sửa collection và không sắp xếp lại phần tử.
 
-| Thành phần | Ý nghĩa |
-| --- | --- |
-| `c` | Collection được duyệt để đếm |
-| `o` | Giá trị mục tiêu cần so với từng phần tử |
-| Kết quả `int` | Số lần khớp; bằng 0 nếu không có |
+Ví dụ với chuỗi:
 
-Mỗi phần tử `e` được tính nếu điều kiện theo hợp đồng tương đương `Objects.equals(o, e)`.
-
-Có thể hiểu:
-
-- Nếu `o == null`, đếm các phần tử `e == null`.
-- Nếu `o != null`, dùng phép bằng nhau từ giá trị mục tiêu để so với phần tử.
-- Mỗi vị trí được duyệt phù hợp làm số đếm tăng một lần.
-
-Hai phần tử là cùng một đối tượng được lưu hai lần vẫn được tính hai lần nếu cả hai lần xuất hiện đều khớp. Tần suất gắn với các phần tử mà collection đang chứa, không phải chỉ số đối tượng riêng biệt trong bộ nhớ.
-
-`Collection<?>` cho phép đọc collection có kiểu phần tử bất kỳ. Đối số mục tiêu là `Object`, nên Java không buộc nó có cùng kiểu generic với collection tại lời gọi. Nếu chọn nhầm kiểu mục tiêu, lời gọi vẫn có thể biên dịch nhưng không khớp phần tử nào.
-
-## 2. Dùng equals, không dùng ==
-
-Hai đối tượng `String` riêng có cùng nội dung vẫn có thể được đếm chung:
-
-```java
-List<String> values = List.of("java", new String("java"));
-int count = Collections.frequency(values, "java"); // 2
-```
-
-`String.equals` so nội dung chuỗi. Không cần các tham chiếu phải giống nhau.
-
-Ngược lại, `"java"` và `"Java"` khác nhau theo `String.equals`, nên không tự được gom thành một nhóm. `frequency` không có tham số comparator hoặc chế độ bỏ phân biệt hoa/thường.
-
-Nếu muốn đếm theo tiêu chí khác như mã sản phẩm, chuỗi chuẩn hóa hoặc độ dài tên, cần một quy tắc riêng: trích khóa rồi đếm, hoặc duyệt với điều kiện rõ ràng. Không sửa `equals` của kiểu chỉ để đáp ứng một báo cáo cục bộ nếu thay đổi đó làm sai ý nghĩa bằng nhau của toàn bộ mô hình.
-
-### Với lớp tự định nghĩa
-
-Nếu một lớp không override `equals`, nó thường dùng so sánh định danh kế thừa từ `Object`. Hai đối tượng có các trường nhìn giống nhau không tự được coi là cùng giá trị.
-
-Một record được tạo `equals` theo các thành phần của nó. Ví dụ record một thành phần `Category(String code)` sẽ coi hai giá trị code giống nhau là bằng nhau.
-
-Việc đếm không cần gọi `hashCode` để so từng phần tử, nhưng kiểu đối tượng vẫn cần đáp ứng hợp đồng `equals/hashCode` nếu còn dùng với các collection băm.
-
-## 3. Null mục tiêu và null collection khác nhau
-
-`frequency` cho phép giá trị mục tiêu là `null`:
-
-```java
-List<String> values = Arrays.asList("java", null, null);
-int missing = Collections.frequency(values, null); // 2
-```
-
-Đoạn này giả định đã import `Arrays` cùng các kiểu liên quan. `Arrays.asList` được dùng vì danh sách này chấp nhận các giá trị null.
-
-Phân biệt:
-
-| Trường hợp | Kết quả |
-| --- | --- |
-| Collection có hai phần tử null, tìm null | `2` |
-| Collection rỗng, tìm bất kỳ mục tiêu nào | `0` |
-| Collection không có null, tìm null | `0` |
-| Chính đối số collection bằng null | `NullPointerException` |
-
-Không dùng `List.of("java", null)` để chuẩn bị ví dụ đếm null: `List.of` từ chối null ngay khi tạo danh sách, trước khi `frequency` được gọi.
-
-Nếu API của ứng dụng muốn xem collection null như collection rỗng, đó phải là một quyết định của API bao ngoài. `Collections.frequency` không tự áp dụng quy ước đó.
-
-## 4. Chương trình kiểm chứng hoàn chỉnh
-
-Ví dụ chạy trên Java 17+, có chuỗi, null, kiểu bao số, record, mảng và một tập có comparator riêng.
-
-Lưu thành `CollectionFrequencyDemo.java`:
-
-```java
-import java.util.ArrayList;
+~~~java
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+
+public final class FrequencyStringsDemo {
+    public static void main(String[] args) {
+        List<String> languages =
+                Arrays.asList("Java", "Kotlin", "Java", "Go", "Java");
+
+        int javaCount = Collections.frequency(languages, "Java");
+        int goCount = Collections.frequency(languages, "Go");
+        int rustCount = Collections.frequency(languages, "Rust");
+
+        System.out.println(javaCount); // 3
+        System.out.println(goCount);   // 1
+        System.out.println(rustCount); // 0
+    }
+}
+~~~
+
+Phương thức chỉ đếm các phần tử bằng đối tượng đích. Nó không trả về vị trí, không xóa phần tử và không gộp các phần tử trùng nhau.
+
+| Collection | Đối tượng đích | Kết quả |
+| --- | --- | ---: |
+| `["Java", "Go", "Java"]` | `"Java"` | 2 |
+| `["Java", "Go", "Java"]` | `"Go"` | 1 |
+| `["Java", "Go", "Java"]` | `"Rust"` | 0 |
+| `[]` | Bất kỳ giá trị nào | 0 |
+
+Thứ tự tham số cần nhớ là **collection trước, đối tượng cần đếm sau**: `Collections.frequency(languages, "Java")`. Đây là phương thức static, nên không gọi theo dạng `languages.frequency("Java")`.
+
+## 3. `equals` mới là tiêu chí quyết định
+
+Về hành vi, phương thức đếm mỗi phần tử `e` theo logic tương đương:
+
+~~~java
+target == null ? element == null : target.equals(element)
+~~~
+
+Nếu đối tượng đích không `null`, `equals` của đối tượng đích được dùng để so sánh với từng phần tử. Nếu đối tượng đích là `null`, chỉ những phần tử `null` mới được tính.
+
+Vì vậy, kết quả không dựa trên:
+
+- Cùng tham chiếu bộ nhớ (`==`).
+- Cùng vị trí trong danh sách.
+- Cùng kết quả của một comparator bất kỳ.
+- Cùng `hashCode()`.
+- Cùng chuỗi hiển thị từ `toString()`.
+
+### 3.1. Đối tượng khác nhau nhưng bằng nhau theo giá trị
+
+Với lớp tự định nghĩa, nếu muốn hai đối tượng khác instance nhưng cùng mã được tính là bằng nhau, cần cài đặt `equals` theo giá trị:
+
+~~~java
+import java.util.Objects;
+
+final class ProductCode {
+    private final String value;
+
+    ProductCode(String value) {
+        this.value = Objects.requireNonNull(value, "value");
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        if (this == other) {
+            return true;
+        }
+        if (!(other instanceof ProductCode)) {
+            return false;
+        }
+        ProductCode that = (ProductCode) other;
+        return value.equals(that.value);
+    }
+
+    @Override
+    public int hashCode() {
+        return value.hashCode();
+    }
+}
+~~~
+
+Dùng lớp này để đếm:
+
+~~~java
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+public final class FrequencyObjectDemo {
+    public static void main(String[] args) {
+        List<ProductCode> codes = new ArrayList<>();
+        codes.add(new ProductCode("P-100"));
+        codes.add(new ProductCode("P-200"));
+        codes.add(new ProductCode("P-100"));
+
+        ProductCode search = new ProductCode("P-100");
+
+        System.out.println(codes.get(0) == search); // false
+        System.out.println(codes.get(0).equals(search)); // true
+        System.out.println(Collections.frequency(codes, search)); // 2
+    }
+}
+~~~
+
+Hai đối tượng `ProductCode("P-100")` không phải cùng một instance, nhưng `equals` cho biết chúng biểu diễn cùng mã. Do đó cả hai đều được đếm.
+
+### 3.2. Nếu không override `equals` thì sao?
+
+Mọi lớp Java đều kế thừa `Object.equals`. Mặc định, phương thức này so sánh định danh đối tượng (tương đương kiểm tra cùng tham chiếu). Nếu lớp `ProductCode` không ghi đè `equals`, hai đối tượng được tạo riêng với cùng `value` sẽ không được xem là bằng nhau.
+
+Khi đó, `Collections.frequency(codes, new ProductCode("P-100"))` có thể trả `0` dù collection chứa đối tượng có trường `value` giống hệt. Đây không phải lỗi của `frequency`; collection đang tuân theo hợp đồng `equals` mà lớp đã cung cấp.
+
+### 3.3. Vì sao vẫn cần `hashCode`?
+
+`Collections.frequency` duyệt collection và so sánh bằng `equals`; nó **không dùng `hashCode` để đếm**. Tuy nhiên, nếu lớp định nghĩa equality theo giá trị, vẫn phải tuân thủ hợp đồng chung:
+
+> Nếu hai đối tượng bằng nhau theo `equals` thì chúng phải có cùng `hashCode`.
+
+Điều này cần thiết cho `HashSet`, `HashMap` và các cấu trúc dựa trên hash. Cài đặt `equals` mà bỏ qua `hashCode` có thể khiến những API khác xử lý đối tượng sai, dù một lần gọi `frequency` trên `List` vẫn cho kết quả như mong muốn.
+
+Một triển khai `equals` đúng còn phải có tính phản xạ, đối xứng, bắc cầu, nhất quán và trả `false` khi so với `null`. Nếu hợp đồng này bị phá vỡ, kết quả đếm có thể phụ thuộc vào hướng so sánh và không còn đáng tin cậy.
+
+## 4. Đếm phần tử `null`
+
+`Collections.frequency` hỗ trợ đối tượng đích `null`. Khi gọi:
+
+~~~java
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+List<String> values = Arrays.asList("A", null, "B", null, "A");
+
+int nullCount = Collections.frequency(values, null); // 2
+int aCount = Collections.frequency(values, "A");     // 2
+~~~
+
+Phương thức đếm các phần tử `null` trong collection, không gọi `equals` trên `null`.
+
+Tuy nhiên, khả năng **lưu `null`** phụ thuộc vào collection:
+
+| Collection | Có cho phép thêm `null`? | Hệ quả khi đếm |
+| --- | --- | --- |
+| `ArrayList` | Có | Có thể đếm các phần tử `null` |
+| `LinkedList` | Có | Có thể đếm các phần tử `null` |
+| `HashSet` | Cho phép một `null` | Kết quả tối đa 1 nếu phần tử null tồn tại |
+| `TreeSet` tự nhiên với kiểu không hỗ trợ null | Thường từ chối `null` | Không thể thêm null theo thứ tự tự nhiên thông thường |
+| `List.of(...)` | Không cho phép `null` | Tạo list với null sẽ ném `NullPointerException` |
+
+Không nên nhầm `Collections.frequency(collection, null)` với việc collection chắc chắn có thể chứa null. Đối tượng đích null được hỗ trợ; collection vẫn tuân theo quy tắc riêng của nó.
+
+Nếu truyền chính collection là `null`, phương thức không thể duyệt và sẽ ném `NullPointerException`. Trong API ứng dụng, nên xác định rõ collection đầu vào có bắt buộc khác null hay không.
+
+## 5. Phần tử trùng trong List, Set và các collection khác
+
+`frequency` áp dụng cho interface `Collection`, nên có thể dùng với nhiều triển khai. Nhưng số lượng phần tử được đếm phụ thuộc vào **những phần tử thực sự được collection lưu giữ**.
+
+### 5.1. List có thể chứa nhiều phần tử bằng nhau
+
+~~~java
+List<String> names = Arrays.asList("An", "Bình", "An", "An");
+int count = Collections.frequency(names, "An"); // 3
+~~~
+
+`List` cho phép phần tử lặp, nên kết quả có thể lớn hơn 1. `frequency` duyệt mọi lần xuất hiện và cộng từng phần tử phù hợp.
+
+### 5.2. Set đã loại trùng theo hợp đồng của nó
+
+~~~java
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+
+Set<String> roles = new HashSet<>(Arrays.asList(
+        "ADMIN", "USER", "ADMIN"));
+
+int count = Collections.frequency(roles, "ADMIN"); // 1
+~~~
+
+`HashSet` không lưu nhiều phần tử bằng nhau theo `equals`/`hashCode`. Do đó, một giá trị chỉ có thể xuất hiện tối đa một lần trong tập hợp hợp lệ theo hợp đồng `Set`. Nếu mục tiêu chỉ là biết có hay không, `roles.contains("ADMIN")` thể hiện ý định rõ hơn và thường hiệu quả hơn so với quét bằng `frequency`.
+
+### 5.3. Comparator có thể không tương đương `equals`
+
+Một tình huống tinh tế xuất hiện với `SortedSet` hoặc `TreeSet`: cấu trúc sắp xếp dùng `compareTo`/`Comparator.compare` để xác định hai phần tử có cùng vị trí thứ tự hay không. `Collections.frequency` vẫn đếm theo `equals`.
+
+Ví dụ với `BigDecimal`:
+
+~~~java
+import java.math.BigDecimal;
+import java.util.Collections;
 import java.util.TreeSet;
 
-public class CollectionFrequencyDemo {
-    record Category(String code) {
-    }
+TreeSet<BigDecimal> amounts = new TreeSet<>();
+amounts.add(new BigDecimal("1.0"));
 
-    public static void main(String[] args) {
-        List<String> words = Arrays.asList(
-                "java", new String("java"), "Java", null, "java", null);
+boolean contains = amounts.contains(new BigDecimal("1.00")); // true
+int frequency = Collections.frequency(
+        amounts, new BigDecimal("1.00"));                    // 0
+~~~
 
-        System.out.println("java: "
-                + Collections.frequency(words, "java"));
-        System.out.println("Java: "
-                + Collections.frequency(words, "Java"));
-        System.out.println("null: "
-                + Collections.frequency(words, null));
-        System.out.println("absent: "
-                + Collections.frequency(words, "kotlin"));
+`BigDecimal.compareTo` xem `1.0` và `1.00` có cùng giá trị số, nên `TreeSet` coi chúng là tương đương theo thứ tự và không thêm một phần tử thứ hai. Nhưng `BigDecimal.equals` còn xét scale, nên `new BigDecimal("1.00").equals(new BigDecimal("1.0"))` là `false`. Khi `frequency` duyệt phần tử đã lưu `1.0`, nó dùng `equals` theo đối tượng đích và trả 0.
 
-        List<Integer> numbers = List.of(1, 1, 2);
-        System.out.println("Integer 1: "
-                + Collections.frequency(numbers, 1));
-        System.out.println("Long 1: "
-                + Collections.frequency(numbers, 1L));
+Đây là ví dụ của comparator **không nhất quán với equals**. Tài liệu `TreeSet` khuyến nghị thứ tự phải nhất quán với `equals` nếu muốn tập hợp tuân thủ đầy đủ hợp đồng chung của `Set`. Khi gặp collection được sắp theo comparator riêng, cần biết chính xác tiêu chí mà mỗi API sử dụng; đừng suy luận kết quả `frequency` từ `contains`.
 
-        List<Category> categories = List.of(
-                new Category("A"), new Category("A"), new Category("B"));
-        System.out.println("Category A: "
-                + Collections.frequency(categories, new Category("A")));
+## 6. `frequency` khác gì `contains` và stream?
 
-        int[] row = {1, 2};
-        List<int[]> arrays = new ArrayList<>();
-        arrays.add(row);
-        arrays.add(row);
-        arrays.add(new int[] {1, 2});
-        System.out.println("same array reference: "
-                + Collections.frequency(arrays, row));
-        System.out.println("new equal-content array: "
-                + Collections.frequency(arrays, new int[] {1, 2}));
+Ba cách dưới đây giải quyết những nhu cầu khác nhau:
 
-        TreeSet<String> insensitive =
-                new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        insensitive.add("java");
-        System.out.println("set contains JAVA: "
-                + insensitive.contains("JAVA"));
-        System.out.println("frequency JAVA: "
-                + Collections.frequency(insensitive, "JAVA"));
+| API | Kết quả | Mục đích |
+| --- | --- | --- |
+| `Collections.frequency(c, o)` | Số lần xuất hiện kiểu `int` | Đếm tất cả phần tử bằng `o` theo `equals` |
+| `c.contains(o)` | `boolean` | Kiểm tra có ít nhất một phần tử phù hợp |
+| `c.stream().filter(...).count()` | Số lượng kiểu `long` | Đếm theo predicate tùy chỉnh |
 
-        try {
-            Collections.frequency(null, "java");
-        } catch (NullPointerException e) {
-            System.out.println("null collection: NullPointerException");
-        }
+Ví dụ:
 
-        System.out.println("words unchanged: " + words);
-    }
-}
-```
+~~~java
+List<String> states = List.of("READY", "RUNNING", "READY");
 
-Biên dịch và chạy:
+boolean exists = states.contains("READY"); // true
+int count = Collections.frequency(states, "READY"); // 2
 
-```shell
-javac -encoding UTF-8 CollectionFrequencyDemo.java
-java CollectionFrequencyDemo
-```
+long longCount = states.stream()
+        .filter("READY"::equals)
+        .count(); // 2
+~~~
 
-Stdout:
+Dùng `contains` khi chỉ cần câu trả lời có/không; dùng `frequency` khi muốn số lượng theo `equals`; dùng stream khi tiêu chí đếm phức tạp hơn, chẳng hạn đếm chuỗi không phân biệt chữ hoa/thường hoặc đối tượng thỏa nhiều điều kiện.
 
-```text
-java: 3
-Java: 1
-null: 2
-absent: 0
-Integer 1: 2
-Long 1: 0
-Category A: 2
-same array reference: 2
-new equal-content array: 0
-set contains JAVA: true
-frequency JAVA: 0
-null collection: NullPointerException
-words unchanged: [java, java, Java, null, java, null]
-```
+Với đối tượng đích có thể null, predicate nên xử lý rõ:
 
-### Những kết quả cần giải thích
+~~~java
+long countIncludingNull = states.stream()
+        .filter(value -> java.util.Objects.equals(null, value))
+        .count();
+~~~
 
-`"java"` được đếm ba lần, bao gồm chuỗi được tạo thành đối tượng riêng. `"Java"` chỉ được đếm một lần do khác chữ hoa/thường.
+Stream `count()` trả `long`, trong khi `frequency` trả `int`. Với một collection thông thường, số phần tử cũng được biểu diễn qua `size()` kiểu `int`; nếu cần xử lý luồng dữ liệu rất lớn hoặc nguồn không phải collection, API stream có thể phù hợp hơn.
 
-Literal `1` được boxing thành `Integer`, nên khớp hai phần tử của `List<Integer>`. Literal `1L` được boxing thành `Long`; `Long.equals` không tự coi một `Integer` có cùng giá trị số là bằng nó, nên kết quả là 0.
+## 7. Độ phức tạp và khi nào nên dùng
 
-Hai `Category("A")` là hai đối tượng nhưng bằng nhau theo hợp đồng của record một thành phần. Giá trị mục tiêu mới cũng có thể khớp cả hai.
-
-Ở cuối, nội dung `words` không thay đổi. Phương thức thực hiện truy vấn đếm, không loại trùng, xóa hay sắp xếp danh sách.
-
-## 5. Mảng là phần tử: không tự so sánh sâu
-
-Trong chương trình, cùng tham chiếu `row` được lưu hai lần, nên tìm `row` cho kết quả 2.
-
-Mảng mới `new int[] {1, 2}` có cùng dữ liệu nhưng là đối tượng khác. Mảng không override `Object.equals` để so sánh nội dung, nên tìm mảng mới cho kết quả 0.
-
-`frequency` không tự chuyển sang `Arrays.equals` hoặc `Arrays.deepEquals` khi thấy phần tử là mảng.
-
-Nếu mục tiêu nghiệp vụ là đếm hàng có cùng dữ liệu số, có thể duyệt với phép so sánh mảng thích hợp:
-
-```java
-int[] target = {1, 2};
-int count = 0;
-for (int[] candidate : arrays) {
-    if (Arrays.equals(target, candidate)) {
-        count++;
-    }
-}
-```
-
-Đoạn này giả định `arrays` là danh sách mảng đã có và được đặt trong một phương thức. Với dữ liệu của chương trình gốc, kết quả theo nội dung sẽ là 3. Đây là tiêu chí khác với `frequency(arrays, target)`.
-
-Nếu thường xuyên cần đếm theo giá trị mảng, nên có một kiểu giá trị với `equals/hashCode` phù hợp và cách bảo vệ dữ liệu khỏi thay đổi ngoài ý muốn.
-
-## 6. Comparator của collection không thay hợp đồng frequency
-
-Trong chương trình, `TreeSet` dùng `String.CASE_INSENSITIVE_ORDER`. Với dữ liệu lưu là `"java"`:
-
-- `contains("JAVA")` dùng quy tắc của tập sắp thứ tự và có thể trả `true`.
-- `frequency(set, "JAVA")` vẫn đếm theo `equals`; `"JAVA".equals("java")` là `false`, nên kết quả là 0.
-
-Sự khác biệt không có nghĩa `frequency` đã đổi comparator hoặc làm mất phần tử. Hai thao tác đang trả lời câu hỏi theo hai cơ chế khác nhau.
-
-`TreeSet` với comparator không nhất quán với `equals` cần được dùng cẩn thận vì quan hệ coi là trùng của nó không khớp hoàn toàn với hợp đồng bằng nhau chung của `Set`. Ví dụ ở đây chủ động dùng sự khác biệt để học cách đọc API.
-
-Với một tập tuân thủ đúng hợp đồng bằng nhau theo `equals`, tần suất một giá trị thường chỉ là 0 hoặc 1 vì tập không giữ các phần tử trùng theo quan hệ đó. Với danh sách, tần suất có thể lớn hơn 1.
-
-## 7. Chỉ một truy vấn hay bảng tần suất?
-
-`frequency` duyệt collection để đếm, nên với n phần tử và chi phí `equals` xem như hằng, một lần gọi có chi phí `O(n)` và không cần tạo bảng đếm.
-
-Nó phù hợp khi muốn biết số lần xuất hiện của một hoặc vài giá trị.
-
-Nếu cần đếm k mục tiêu bằng k lần gọi, tổng công việc có thể là `O(n * k)`. Không nên gọi `frequency` cho mỗi phần tử rồi tưởng rằng toàn bộ báo cáo chỉ duyệt nguồn một lần.
-
-Để tạo bảng tần suất, có thể duyệt một lần:
-
-```java
-// Minh họa trong một phương thức, đã import các kiểu tương ứng.
-Map<String, Integer> counts = new LinkedHashMap<>();
-for (String word : words) {
-    counts.merge(word, 1, Integer::sum);
-}
-```
-
-`LinkedHashMap` giữ thứ tự khóa theo lần xuất hiện đầu và hỗ trợ khóa null. Với dữ liệu `words` của chương trình, bảng có các mục `java=3`, `Java=1`, `null=2`.
-
-Thiết kế bảng đếm dùng thêm bộ nhớ theo số giá trị khác nhau và dựa vào cả `equals` lẫn `hashCode` của khóa. Đó là đánh đổi khác với một truy vấn tần suất đơn lẻ.
-
-## 8. Độ đúng phụ thuộc dữ liệu trong khi duyệt
-
-Hợp đồng `equals` cần nhất quán, đối xứng và đáp ứng các quy tắc bằng nhau thông thường. Nếu một kiểu tự định nghĩa `equals` bất đối xứng hoặc ném lỗi với một loại đối số thông thường, phép đếm có thể trở nên khó hiểu hoặc thất bại.
-
-Không dựa vào việc đảo chiều so sánh để sửa một `equals` sai. Hãy sửa hợp đồng của kiểu dữ liệu.
-
-Với dữ liệu hoặc collection thay đổi đồng thời:
-
-- `frequency` không tự tạo một ảnh chụp bất biến.
-- Collection fail-fast có thể báo lỗi nếu cấu trúc bị sửa trong khi duyệt.
-- Collection đồng thời có quy tắc duyệt riêng; kết quả không mặc nhiên là số lượng tại một thời điểm duy nhất.
-- Thay đổi trường tham gia `equals` trong lúc đếm cũng có thể làm kết quả không phản ánh một trạng thái ổn định.
-
-Nếu cần thống kê nhất quán, hãy có hợp đồng đồng bộ hoặc tạo ảnh chụp dữ liệu phù hợp trước khi đếm. Không chỉ chọn hàm tiện ích mà bỏ qua cách dữ liệu được cập nhật.
-
-## 9. Cách áp dụng ngắn gọn
+`Collections.frequency` phải duyệt các phần tử để biết số lần xuất hiện, nên độ phức tạp thời gian thông thường là **`O(n)`**, với `n` là số phần tử được duyệt. Nó dùng thêm bộ nhớ phụ không đáng kể, về cơ bản là **`O(1)`** ngoài iterator và chi tiết của collection.
 
 | Nhu cầu | Cách phù hợp |
 | --- | --- |
-| Đếm một giá trị theo equals | `Collections.frequency` |
-| Chỉ biết có ít nhất một phần tử | Xem hợp đồng `contains` hoặc điều kiện kiểm tra phù hợp |
-| Đếm không phân biệt hoa/thường | Chuẩn hóa theo chính sách hoặc duyệt với điều kiện riêng |
-| Đếm theo một thuộc tính | Trích khóa hoặc dùng điều kiện theo thuộc tính |
-| Đếm mảng theo nội dung | Dùng phép so sánh mảng phù hợp |
-| Tạo tần suất cho mọi giá trị | Bảng đếm một lần duyệt |
-| Đếm trên dữ liệu đang thay đổi | Xác định quy tắc nhất quán trước |
+| Đếm một giá trị trong một collection vừa phải | `Collections.frequency` |
+| Chỉ kiểm tra có tồn tại hay không | `contains` |
+| Đếm theo điều kiện tùy chỉnh | `stream().filter(...).count()` |
+| Đếm nhiều giá trị khác nhau trên cùng dữ liệu | Xây dựng bảng tần suất bằng `Map<E, Long>` hoặc collector phù hợp |
+| Đếm trong dữ liệu lớn/chảy liên tục | Xử lý theo batch/streaming và lưu bộ đếm theo khóa |
 
-Điều quan trọng nhất là quyết định “hai phần tử được coi là cùng một giá trị” nghĩa là gì. `frequency` cung cấp sẵn câu trả lời theo `equals`, không tự suy luận tiêu chí nghiệp vụ.
+Không nên gọi `Collections.frequency` lặp lại cho hàng nghìn giá trị khác nhau trên cùng một collection lớn nếu có thể duyệt một lần để xây dựng bảng tần suất. Ví dụ:
 
-## 10. Tự kiểm tra
+~~~java
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
-1. Hai String khác tham chiếu nhưng cùng nội dung có được đếm chung không?
-2. Tìm null trong collection hợp lệ có làm `frequency` ném lỗi chỉ vì mục tiêu là null không?
-3. Vì sao tìm `1L` trong `List<Integer>` có thể biên dịch nhưng trả 0?
-4. Đếm một mảng mới có cùng dữ liệu với các phần tử mảng cũ có tự dùng deep equals không?
-5. Comparator của `TreeSet` có được `frequency` dùng làm tiêu chí đếm không?
-6. Gọi `frequency` cho n giá trị, mỗi lần trên danh sách n phần tử, có thể tốn bao nhiêu công việc?
+List<String> events = List.of("LOGIN", "READ", "LOGIN", "WRITE", "READ", "LOGIN");
+Map<String, Long> counts = new HashMap<>();
 
-Đáp án:
+for (String event : events) {
+    counts.merge(event, 1L, Long::sum);
+}
 
-1. Có, theo `String.equals`.
-2. Không; nó đếm các phần tử null.
-3. Mục tiêu có kiểu `Long`, không bằng các `Integer`; tham số mục tiêu của API là `Object`.
-4. Không.
-5. Không; phương thức đếm theo `equals`.
-6. Có thể ở bậc `O(n²)`, nếu các phép bằng nhau có chi phí hằng.
+System.out.println(counts.get("LOGIN")); // 3
+System.out.println(counts.get("READ"));  // 2
+~~~
 
-## Tài liệu đối chiếu
+Cách này duyệt dữ liệu một lần trung bình `O(n)`, rồi tra cứu từng số đếm trung bình `O(1)` với `HashMap` khi hash phân bố tốt. Đổi lại, nó cần bộ nhớ cho các giá trị phân biệt. `Map` cũng dựa vào `equals`/`hashCode` của khóa; với khóa mutable hoặc triển khai equality sai, bảng tần suất sẽ không đáng tin cậy.
 
-Xem hợp đồng [Collections.frequency](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#frequency(java.util.Collection,java.lang.Object)), quy tắc [Object.equals](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#equals(java.lang.Object)) và lưu ý về thứ tự nhất quán với equals của [TreeSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeSet.html).
+Nếu chỉ có một hoặc vài giá trị cần đếm, `frequency` đơn giản và dễ đọc hơn. Chọn theo quy mô và số lượng truy vấn thực tế, không tối ưu quá sớm.
+
+## 8. Collection view và wrapper: đếm trên dữ liệu nào?
+
+Tham số của `frequency` là một `Collection`, nên có thể truyền các view do collection hoặc map cung cấp:
+
+~~~java
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+
+Map<String, String> owners = new HashMap<>();
+owners.put("service-a", "team-x");
+owners.put("service-b", "team-y");
+owners.put("service-c", "team-x");
+
+int teamXCount = Collections.frequency(owners.values(), "team-x"); // 2
+int keyCount = Collections.frequency(owners.keySet(), "service-a"); // 1
+~~~
+
+`Map.values()` là collection view của các giá trị; nhiều khóa có thể ánh xạ đến cùng một giá trị nên số đếm có thể lớn hơn 1. `Map.keySet()` là view của khóa, mỗi khóa chỉ xuất hiện một lần theo hợp đồng map.
+
+Một số collection view khác:
+
+- `list.subList(from, to)` cho phép đếm trong một đoạn của danh sách, không phải toàn bộ danh sách.
+- `Collections.unmodifiableCollection(c)` cho view không sửa được; `frequency` vẫn có thể đọc và đếm.
+- `Collections.synchronizedCollection(c)` cung cấp wrapper đồng bộ cho các thao tác riêng lẻ, nhưng việc duyệt cần tuân theo hướng dẫn đồng bộ của wrapper.
+
+Ví dụ đếm trong synchronized collection:
+
+~~~java
+List<String> synchronizedNames =
+        Collections.synchronizedList(new java.util.ArrayList<>());
+
+synchronized (synchronizedNames) {
+    int count = Collections.frequency(synchronizedNames, "alice");
+    System.out.println(count);
+}
+~~~
+
+Cần giữ khóa trên chính wrapper trong suốt thao tác duyệt. Chỉ gọi `frequency` mà không đồng bộ bên ngoài không biến quá trình duyệt nhiều bước thành một thao tác nguyên tử.
+
+## 9. Mutable object và thay đổi collection trong khi đếm
+
+`frequency` so sánh trạng thái `equals` tại thời điểm duyệt từng phần tử. Nếu những trường tham gia `equals` thay đổi trong khi đếm, kết quả có thể không còn đại diện cho một trạng thái logic duy nhất.
+
+Ví dụ, một đối tượng `CustomerKey` có `equals` dựa trên trường `code`. Nếu code bị sửa giữa hai lần so sánh, cùng một collection có thể cho kết quả khác nhau dù không có phần tử nào được thêm/xóa. Vì vậy:
+
+- Ưu tiên đối tượng bất biến cho khóa hoặc giá trị dùng trong collection.
+- Không sửa trường equality của phần tử khi đang duyệt/đếm.
+- Với collection có cấu trúc dựa trên hash hoặc thứ tự, thay đổi trường tham gia `hashCode`/`compareTo` khi phần tử đang nằm trong đó còn có thể phá vỡ các thao tác khác.
+- Không dựa vào kết quả `frequency` như một snapshot giao dịch nếu dữ liệu có thể thay đổi đồng thời.
+
+### 9.1. Collection không thread-safe
+
+`ArrayList` và `HashSet` không hỗ trợ thao tác cấu trúc đồng thời tùy tiện. Nếu thread khác thêm hoặc xóa phần tử trong lúc `frequency` duyệt, có thể xuất hiện `ConcurrentModificationException` hoặc hành vi không đáp ứng mong đợi. Fail-fast chỉ là cơ chế phát hiện best-effort, không phải khóa đồng bộ.
+
+Hãy dùng khóa chung hoặc một cấu trúc concurrent phù hợp nếu cần đọc trong lúc ghi. Đối với `Collections.synchronizedList`, đồng bộ ngoài quanh cả vòng duyệt như phần trước.
+
+### 9.2. Concurrent collection không hứa snapshot nguyên tử
+
+Với collection concurrent, iterator có thể có ngữ nghĩa weakly consistent hoặc snapshot tùy implementation. `Collections.frequency` chỉ duyệt qua iterator được cung cấp; nó không thêm bảo đảm snapshot hay khóa toàn collection. Ví dụ, view `ConcurrentHashMap.values()` có iterator weakly consistent: kết quả có thể phản ánh một phần thay đổi diễn ra trong khi duyệt.
+
+Nếu nghiệp vụ yêu cầu con số chính xác tại một thời điểm chốt, cần cơ chế snapshot, khóa hoặc giao thức đồng bộ phù hợp với nguồn dữ liệu. Đừng xem một lần gọi `frequency` là phép đọc thống nhất theo thời gian chỉ vì collection có hỗ trợ concurrent.
+
+## 10. Những hiểu nhầm thường gặp
+
+| Hiểu nhầm | Cách hiểu đúng |
+| --- | --- |
+| `frequency` so sánh bằng `==` | Nó đếm theo `equals`, với trường hợp `null` được xử lý riêng |
+| Hai object có cùng trường dữ liệu chắc chắn được đếm chung | Chỉ khi `equals` của lớp định nghĩa chúng bằng nhau |
+| `hashCode` quyết định số lần đếm | `frequency` không dùng hash để đếm; `hashCode` vẫn cần nhất quán với `equals` cho hash collection |
+| Comparator trả `0` thì `frequency` cũng xem là bằng | Không; `frequency` dùng `equals`, không dùng comparator |
+| `Set` luôn có thể trả tần suất lớn hơn 1 | Set hợp lệ không giữ nhiều phần tử bằng nhau theo hợp đồng của nó |
+| `contains` và `frequency` tương đương | Một bên trả boolean, bên kia đếm toàn bộ phần tử |
+| Iterator của PriorityQueue là thứ tự ưu tiên | Iterator không đảm bảo thứ tự ưu tiên; `frequency` chỉ đếm nên không cần giả định thứ tự |
+| `frequency` nhanh như `HashSet.contains` | `frequency` phải duyệt toàn bộ collection, thường `O(n)` |
+| Có thể sửa phần tử tùy ý khi đếm | Equality mutable có thể làm kết quả không nhất quán; cấu trúc collection cũng có thể bị ảnh hưởng |
+| Dùng concurrent collection thì kết quả luôn là snapshot | Iterator concurrent có ngữ nghĩa riêng; `frequency` không tạo snapshot nguyên tử |
+
+## 11. Bài tập thực hành
+
+Một hệ thống quản lý quyền dùng danh sách:
+
+~~~java
+List<String> permissions = Arrays.asList(
+        "READ", "WRITE", "READ", "ADMIN", null, "READ", null);
+~~~
+
+Hãy dự đoán kết quả:
+
+1. `Collections.frequency(permissions, "READ")`
+2. `Collections.frequency(permissions, "ADMIN")`
+3. `Collections.frequency(permissions, "DELETE")`
+4. `Collections.frequency(permissions, null)`
+
+Tiếp theo, xét lớp `ProductCode` ở phần 3.1. Tạo hai đối tượng `p1` và `p2` với cùng value, rồi đặt cả hai vào một `ArrayList`. Đếm bằng một đối tượng thứ ba `p3` có cùng value. Sau đó thử bỏ `equals` và `hashCode` để quan sát khác biệt.
+
+### Đáp án định hướng
+
+- `READ` xuất hiện 3 lần.
+- `ADMIN` xuất hiện 1 lần.
+- `DELETE` không xuất hiện nên kết quả 0.
+- `null` xuất hiện 2 lần.
+- Với `ProductCode` triển khai `equals` theo value, đối tượng thứ ba vẫn đếm được cả hai phần tử dù không cùng tham chiếu.
+- Khi bỏ `equals`, mặc định `Object.equals` so sánh định danh; đối tượng thứ ba không bằng hai instance đã lưu nên kết quả 0. Khi dùng `HashSet`/`HashMap`, việc bỏ hoặc triển khai sai `hashCode` còn gây vấn đề cho cấu trúc dựa trên hash.
+
+## 12. Checklist sử dụng trong dự án
+
+Trước khi dùng `Collections.frequency`, hãy xác định:
+
+1. **Collection nào cần đếm?** Toàn bộ collection, một subList, view của map hay wrapper?
+2. **Đối tượng đích được so sánh bằng gì?** Kiểm tra `equals` của lớp và chiều so sánh của đối tượng đích.
+3. **Có phần tử null không?** Collection có cho phép null hay không, và null mang ý nghĩa gì?
+4. **Collection có phần tử trùng không?** List có thể có nhiều; Set thường chỉ có một theo equality contract.
+5. **Comparator có khác equals không?** Đặc biệt với SortedSet/TreeSet và các kiểu như BigDecimal.
+6. **Chỉ cần có/không hay cần số lượng?** Dùng `contains` nếu chỉ cần boolean.
+7. **Có nhiều truy vấn đếm không?** Cân nhắc xây dựng bảng tần suất một lần bằng Map.
+8. **Dữ liệu có thay đổi đồng thời không?** Chọn khóa hoặc snapshot phù hợp; đừng giả định frequency là atomic.
+9. **Đối tượng có mutable equality không?** Ưu tiên key bất biến và tuân thủ equals/hashCode.
+10. **Có yêu cầu kiểu đếm lớn hơn int không?** `frequency` trả int; cân nhắc luồng dữ liệu/stream và kiểu long khi hợp đồng yêu cầu.
+
+`Collections.frequency` là một API nhỏ nhưng diễn đạt rõ ý định: đếm mọi phần tử bằng đối tượng đích theo `equals`. Khi hiểu đúng hợp đồng equality, cách collection lưu phần tử, giới hạn comparator và chi phí duyệt tuyến tính, ta có thể sử dụng nó an toàn cho các bài toán thống kê và kiểm tra dữ liệu trong Java hiện đại.

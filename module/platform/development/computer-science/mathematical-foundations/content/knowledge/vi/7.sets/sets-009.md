@@ -1,546 +1,322 @@
 # Họ tập hợp, hợp chỉ số và giao chỉ số
 
-Một bài toán thường cần xét nhiều tập cùng lúc: tập người dùng hoạt động theo từng ngày, tập quyền của từng vai trò hoặc tập đầu vào được chấp nhận bởi từng điều kiện. Thay vì đặt tên rời rạc cho mỗi tập, ta dùng một tập chỉ số để tổ chức chúng thành một họ.
+Trong module **Computer Science Mathematical Foundations**, tập hợp là công cụ mô hình hóa các nhóm đối tượng, miền dữ liệu và điều kiện của bài toán. Khi cần làm việc với nhiều tập hợp cùng lúc, ta thường gom chúng thành một **họ tập hợp có chỉ số**. Từ họ đó, **hợp chỉ số** chọn những phần tử xuất hiện trong ít nhất một tập, còn **giao chỉ số** chọn những phần tử xuất hiện trong tất cả các tập. Hai phép toán này liên hệ trực tiếp với lượng từ tồn tại và phổ quát trong logic.
 
-Hợp của họ thu thập các phần tử xuất hiện trong ít nhất một tập. Giao của họ giữ những phần tử xuất hiện trong mọi tập. Hai cách chọn này tương ứng với lượng từ tồn tại và lượng từ phổ quát, nên việc đọc đúng chỉ số cũng là việc đọc đúng cấu trúc logic.
+## 1. Họ tập hợp có chỉ số
 
-Bài học thuộc chương **Tập hợp**, phát triển cách biểu diễn tập có hệ thống để phục vụ quan hệ, hàm, cấu trúc dữ liệu và các điều kiện trong khoa học máy tính.
+Cho `I` là một tập hợp gọi là **tập chỉ số**. Với mỗi chỉ số `i ∈ I`, ta gán một tập hợp `A_i`. Toàn bộ cách gán này được gọi là một họ tập hợp và thường ký hiệu:
 
-## 1. Họ tập hợp được đánh chỉ số
+```text
+(A_i)_{i ∈ I}
+```
 
-Cho \(I\) là một tập chỉ số. Với mỗi \(i\in I\), có một tập \(A_i\). Ta viết họ tập hợp:
+`I` có thể hữu hạn hoặc vô hạn. Chỉ số dùng để phân biệt các tập trong họ; nó không nhất thiết là phần tử của tập `A_i`.
 
-\[
-(A_i)_{i\in I}.
-\]
+Ví dụ, lấy `I = {1, 2, 3}` và:
 
-Chỉ số \(i\) dùng để xác định tập nào đang được xét. Nó không nhất thiết là một số nguyên.
+```text
+A_1 = {1, 2}
+A_2 = {2, 3}
+A_3 = {2, 4}
+```
 
-Ví dụ:
+Ta có một họ gồm ba tập hợp. Các chỉ số `1`, `2`, `3` cho biết đang xét tập nào. Hai chỉ số khác nhau vẫn có thể gán cùng một tập hợp; việc một tập xuất hiện nhiều lần theo các chỉ số khác nhau không làm thay đổi hợp hoặc giao của cả họ.
 
-- \(I=\{1,2,3\}\): ba tập \(A_1,A_2,A_3\).
-- \(I=\mathbb N\): một họ có các tập \(A_0,A_1,A_2,\ldots\).
-- \(I\) là tập ngày trong một tháng: \(A_d\) là tập người dùng hoạt động ngày \(d\).
-- \(I\) là tập vai trò: \(A_r\) là tập quyền được cấp cho vai trò \(r\).
-
-Trong bài này, cố định một tập nền \(U\) và giả sử:
-
-\[
-\forall i\in I,\ A_i\subseteq U.
-\]
-
-Có thể xem họ là một hàm gán cho mỗi chỉ số một tập con của \(U\):
-
-\[
-i\longmapsto A_i.
-\]
-
-Nếu dùng ký hiệu \(\mathcal P(U)\) cho tập mọi tập con của \(U\), đây là một hàm từ \(I\) đến \(\mathcal P(U)\).
-
-### 1.1. Chỉ số khác nhau có thể trỏ đến cùng một tập
-
-Không bắt buộc \(A_i\ne A_j\) khi \(i\ne j\). Hai ngày khác nhau có thể có đúng cùng nhóm người dùng hoạt động.
-
-Họ được đánh chỉ số vẫn giữ hai vị trí chỉ số đó. Trong khi đó, tập:
-
-\[
-\{A_i:i\in I\}
-\]
-
-chỉ giữ các giá trị tập khác nhau. Việc lặp lại một tập không làm thay đổi hợp hoặc giao, nhưng có thể quan trọng nếu bài toán còn đếm chỉ số hoặc theo dõi nguồn dữ liệu.
-
-### 1.2. Phân biệt chỉ số và phần tử
-
-Trong câu \(x\in A_i\), \(i\) chọn một tập, còn \(x\) là đối tượng được kiểm tra thuộc tập đó. Không được tự suy \(i\in A_i\), hoặc cho rằng \(x\) phải thuộc \(I\), trừ khi định nghĩa cụ thể bảo đảm điều ấy.
+Họ tập hợp có chỉ số hữu ích khi số tập lớn, khi các tập được tạo theo quy tắc, hoặc khi số lượng tập có thể vô hạn. Thay vì liệt kê từng tập, ta mô tả chúng bằng một chỉ số và một công thức.
 
 ## 2. Hợp chỉ số
 
-Hợp của họ \((A_i)_{i\in I}\), ký hiệu:
+**Hợp chỉ số** của họ `(A_i)_{i ∈ I}` là tập gồm tất cả phần tử thuộc ít nhất một tập trong họ. Ký hiệu:
 
-\[
-\bigcup_{i\in I}A_i,
-\]
+```text
+⋃_{i ∈ I} A_i
+```
 
-được định nghĩa bởi:
+Định nghĩa bằng điều kiện thuộc:
 
-\[
-\boxed{\bigcup_{i\in I}A_i
-=\{x\in U:\exists i\in I,\ x\in A_i\}.}
-\]
+```text
+x ∈ ⋃_{i ∈ I} A_i  ⇔  ∃i ∈ I sao cho x ∈ A_i
+```
 
-Một phần tử thuộc hợp nếu tìm được **ít nhất một chỉ số** mà tập ở chỉ số đó chứa phần tử.
+Đọc là: `x` thuộc hợp chỉ số khi và chỉ khi tồn tại ít nhất một chỉ số `i` để `x` thuộc `A_i`. Từ khóa logic tương ứng là **tồn tại** (`∃`).
 
-Với \(I=\{1,2,3\}\):
+Với ví dụ ở trên:
 
-\[
-\bigcup_{i=1}^{3}A_i=A_1\cup A_2\cup A_3.
-\]
+```text
+A_1 = {1, 2}
+A_2 = {2, 3}
+A_3 = {2, 4}
 
-Ví dụ:
+⋃_{i ∈ {1,2,3}} A_i = {1, 2, 3, 4}
+```
 
-\[
-A_1=\{1,2\},\quad A_2=\{2,3\},\quad A_3=\{3,4\},
-\]
+Phần tử `2` chỉ được ghi một lần trong hợp, dù nó xuất hiện ở cả ba tập. Hợp là một tập hợp nên không lưu số lần lặp.
 
-thì:
+### 2.1. Hợp của một họ hữu hạn
 
-\[
-\bigcup_{i=1}^{3}A_i=\{1,2,3,4\}.
-\]
+Nếu `I = {1, 2, ..., n}`, hợp chỉ số có thể viết:
 
-Để chứng minh \(x\) thuộc hợp, thường chỉ cần đưa ra một chỉ số phù hợp. Để chứng minh \(x\) không thuộc hợp, phải chứng minh nó không thuộc bất kỳ tập nào trong họ.
+```text
+⋃_{i=1}^{n} A_i = A_1 ∪ A_2 ∪ ... ∪ A_n
+```
+
+Đây là cách viết gọn của phép hợp thông thường được áp dụng nhiều lần. Ví dụ:
+
+```text
+{a, b} ∪ {b, c} ∪ {c, d} = {a, b, c, d}
+```
+
+### 2.2. Hợp của một họ vô hạn
+
+Chỉ số không cần là hữu hạn. Xét `I = ℕ⁺ = {1, 2, 3, ...}` và:
+
+```text
+A_n = [0, 1/n]  với n ∈ ℕ⁺
+```
+
+Khi `n` tăng, các khoảng này thu hẹp dần. Vì `A_1 = [0, 1]` đã chứa tất cả các tập còn lại, nên:
+
+```text
+⋃_{n ∈ ℕ⁺} A_n = [0, 1]
+```
+
+Một phần tử thuộc hợp nếu nó thuộc ít nhất một khoảng. Ở ví dụ này, mọi phần tử của `[0, 1]` đã thuộc `A_1`, còn số nằm ngoài `[0, 1]` không thuộc tập nào.
 
 ## 3. Giao chỉ số
 
-Giao của họ, ký hiệu:
+**Giao chỉ số** của họ `(A_i)_{i ∈ I}` là tập gồm các phần tử đồng thời thuộc mọi tập trong họ. Ký hiệu:
 
-\[
-\bigcap_{i\in I}A_i,
-\]
+```text
+⋂_{i ∈ I} A_i
+```
 
-được định nghĩa tương đối với \(U\) bởi:
+Định nghĩa bằng điều kiện thuộc:
 
-\[
-\boxed{\bigcap_{i\in I}A_i
-=\{x\in U:\forall i\in I,\ x\in A_i\}.}
-\]
+```text
+x ∈ ⋂_{i ∈ I} A_i  ⇔  ∀i ∈ I, x ∈ A_i
+```
 
-Một phần tử thuộc giao khi nó thuộc **mọi tập** mang chỉ số trong \(I\).
+Đọc là: `x` thuộc giao chỉ số khi và chỉ khi với mọi chỉ số `i`, `x` thuộc `A_i`. Từ khóa logic tương ứng là **với mọi** (`∀`).
 
-Với \(I=\{1,2,3\}\):
+Với ba tập đã cho:
 
-\[
-\bigcap_{i=1}^{3}A_i=A_1\cap A_2\cap A_3.
-\]
+```text
+A_1 = {1, 2}
+A_2 = {2, 3}
+A_3 = {2, 4}
 
-Trong ví dụ trên, không có phần tử nào thuộc cả ba tập, nên giao rỗng.
+⋂_{i ∈ {1,2,3}} A_i = {2}
+```
 
-Nếu thay \(A_3\) bằng \(\{2,4\}\), giao của ba tập là \(\{2\}\).
+Chỉ có phần tử `2` xuất hiện trong cả ba tập.
 
-Để chứng minh \(x\) thuộc giao, cần lấy một chỉ số \(i\in I\) tùy ý và chứng minh \(x\in A_i\). Để chứng minh \(x\) không thuộc giao, chỉ cần tìm một chỉ số mà \(x\) không thuộc tập tương ứng.
+### 3.1. Giao của một họ hữu hạn
 
-## 4. Quy tắc đọc bằng lượng từ
+Nếu `I = {1, 2, ..., n}` thì:
 
-| Phát biểu tập hợp | Nội dung logic |
-|---|---|
-| \(x\in\bigcup_{i\in I}A_i\) | Có ít nhất một \(i\in I\) sao cho \(x\in A_i\) |
-| \(x\in\bigcap_{i\in I}A_i\) | Với mọi \(i\in I\), \(x\in A_i\) |
-| \(x\notin\bigcup_{i\in I}A_i\) | Với mọi \(i\in I\), \(x\notin A_i\) |
-| \(x\notin\bigcap_{i\in I}A_i\) | Có ít nhất một \(i\in I\) sao cho \(x\notin A_i\) |
-
-Các hàng phủ định giả sử \(x\in U\), là miền đang dùng cho những tập kết quả.
-
-Tên chỉ số chỉ là tên biến ràng buộc. Hai cách viết:
-
-\[
-\bigcup_{i\in I}A_i
-\qquad\text{và}\qquad
-\bigcup_{j\in I}A_j
-\]
-
-có cùng ý nghĩa nếu việc đổi tên không làm thay đổi phần tham số khác của bài.
-
-Một tập chỉ số có thể không có thứ tự, nên “hợp chỉ số” không mặc nhiên nói đến thao tác hợp theo một thứ tự thực thi cụ thể.
-
-## 5. Ví dụ hữu hạn: Hoạt động theo ngày
-
-Cho \(D\) là ba ngày đang xét và \(A_d\) là tập người dùng hoạt động trong ngày \(d\):
-
-\[
-A_{d_1}=\{An,Bình\},
-\]
-
-\[
-A_{d_2}=\{Bình,Chi\},
-\]
-
-\[
-A_{d_3}=\{Bình,Dũng\}.
-\]
-
-Khi đó:
-
-\[
-\bigcup_{d\in D}A_d=\{An,Bình,Chi,Dũng\}
-\]
-
-là tập người dùng hoạt động ít nhất một ngày.
-
-Còn:
-
-\[
-\bigcap_{d\in D}A_d=\{Bình\}
-\]
-
-là tập người dùng hoạt động trong cả ba ngày.
-
-Hai kết quả trả lời hai câu hỏi khác nhau. Một người xuất hiện nhiều lần trong các tập vẫn chỉ là một phần tử của hợp hoặc giao. Nếu cần số ngày hoạt động của từng người, phải giữ thêm thông tin về chỉ số mà người đó xuất hiện.
-
-## 6. Ví dụ vô hạn: Các đoạn đầu của số tự nhiên
-
-Quy ước \(\mathbb N=\{0,1,2,\ldots\}\), và đặt:
-
-\[
-A_i=\{0,1,\ldots,i\},\qquad i\in\mathbb N.
-\]
-
-Đây là họ tăng dần:
-
-\[
-A_0\subseteq A_1\subseteq A_2\subseteq\cdots.
-\]
-
-Ta có:
-
-\[
-\bigcup_{i\in\mathbb N}A_i=\mathbb N.
-\]
-
-Thật vậy, mỗi \(A_i\) chỉ chứa số tự nhiên, nên hợp là tập con của \(\mathbb N\). Ngược lại, với \(n\in\mathbb N\), chọn chỉ số \(i=n\), khi đó \(n\in A_i\). Vậy mọi số tự nhiên đều thuộc hợp.
-
-Đồng thời:
-
-\[
-\bigcap_{i\in\mathbb N}A_i=\{0\}.
-\]
-
-Số 0 thuộc mọi \(A_i\). Nếu \(x\) thuộc giao, nó phải thuộc \(A_0=\{0\}\), nên \(x=0\). Hai chiều hoàn tất đẳng thức.
-
-Dù mỗi \(A_i\) hữu hạn, hợp của cả họ có thể vô hạn. Không được suy tính hữu hạn của hợp chỉ từ tính hữu hạn của từng tập nếu số chỉ số là vô hạn.
-
-## 7. Ví dụ vô hạn: Mỗi tập không rỗng nhưng giao rỗng
-
-Đặt:
-
-\[
-B_i=\{n\in\mathbb N:n\ge i\},\qquad i\in\mathbb N.
-\]
-
-Mỗi \(B_i\) không rỗng, vì \(i\in B_i\). Chúng còn giảm dần:
-
-\[
-B_0\supseteq B_1\supseteq B_2\supseteq\cdots.
-\]
-
-Tuy nhiên:
-
-\[
-\bigcap_{i\in\mathbb N}B_i=\varnothing.
-\]
-
-Nếu một số tự nhiên \(n\) thuộc giao, nó phải thuộc \(B_{n+1}\). Điều đó đòi \(n\ge n+1\), không thể xảy ra. Vậy không có phần tử chung.
-
-Trong khi đó:
-
-\[
-\bigcup_{i\in\mathbb N}B_i=\mathbb N,
-\]
-
-vì \(B_0=\mathbb N\).
-
-Phát biểu “mỗi tập không rỗng” có dạng:
-
-\[
-\forall i\in\mathbb N,\exists n\in\mathbb N,\ n\in B_i.
-\]
-
-Phát biểu “giao không rỗng” có dạng:
-
-\[
-\exists n\in\mathbb N,\forall i\in\mathbb N,\ n\in B_i.
-\]
-
-Nhân chứng trong câu thứ nhất có thể thay đổi theo chỉ số. Câu thứ hai đòi một nhân chứng chung cho mọi chỉ số. Không được đổi thứ tự hai lượng từ này.
-
-## 8. Khi tập chỉ số rỗng
-
-Theo các định nghĩa tương đối với tập nền \(U\):
-
-\[
-\boxed{\bigcup_{i\in\varnothing}A_i=\varnothing,}
-\]
-
-\[
-\boxed{\bigcap_{i\in\varnothing}A_i=U.}
-\]
-
-Với hợp, không có chỉ số nào để làm nhân chứng cho lượng từ tồn tại, nên không phần tử nào được chọn.
-
-Với giao, điều kiện “với mọi chỉ số trong tập rỗng” đúng với mọi \(x\in U\), vì không có một tập thành viên nào để loại \(x\). Do đó toàn bộ \(U\) được giữ.
-
-Giao của họ rỗng ở đây được hiểu theo tập nền đã cố định. Nếu một ngữ cảnh không cố định tập nền, cần xem rõ quy ước sử dụng, thay vì nói giao rỗng là một “tập tất cả đối tượng” tuyệt đối.
-
-### Họ rỗng khác họ chứa một tập rỗng
-
-Nếu \(I=\{1\}\) và \(A_1=\varnothing\), thì:
-
-\[
-\bigcup_{i\in I}A_i=\varnothing,
-\qquad
-\bigcap_{i\in I}A_i=\varnothing.
-\]
-
-Họ này có một tập thành viên, và tập ấy không chứa phần tử nào. Nó khác với việc không có tập thành viên nào để kiểm tra.
-
-Tổng quát, nếu một tập trong họ là rỗng thì giao của họ rỗng. Nếu một tập trong họ bằng \(U\), hợp của họ bằng \(U\).
-
-## 9. Các quan hệ bao hàm cơ bản
-
-Với mỗi \(j\in I\):
-
-\[
-A_j\subseteq\bigcup_{i\in I}A_i,
-\]
-
-\[
-\bigcap_{i\in I}A_i\subseteq A_j.
-\]
-
-Một phần tử của \(A_j\) có ngay nhân chứng \(j\) để thuộc hợp. Một phần tử của giao phải thuộc riêng tập \(A_j\).
-
-Hai tính chất bao quát hơn là:
-
-\[
-\left(\forall i\in I,\ A_i\subseteq C\right)
-\Longrightarrow
-\bigcup_{i\in I}A_i\subseteq C,
-\]
-
-\[
-\left(\forall i\in I,\ C\subseteq A_i\right)
-\Longrightarrow
-C\subseteq\bigcap_{i\in I}A_i,
-\]
-
-với \(C\subseteq U\).
-
-Hợp là tập nhỏ nhất chứa mọi tập của họ. Giao là tập lớn nhất nằm trong mọi tập của họ, theo quan hệ bao hàm.
-
-### Thêm chỉ số làm thay đổi kết quả theo hướng nào?
-
-Nếu \(I\subseteq J\) và cùng dùng họ được xác định trên \(J\), thì:
-
-\[
-\bigcup_{i\in I}A_i\subseteq\bigcup_{j\in J}A_j,
-\]
-
-\[
-\bigcap_{j\in J}A_j\subseteq\bigcap_{i\in I}A_i.
-\]
-
-Hợp có thêm nguồn cung cấp phần tử nên có thể lớn hơn. Giao có thêm điều kiện phải thỏa nên có thể nhỏ hơn. Các bao hàm không bắt buộc nghiêm ngặt, vì tập được thêm vào có thể không làm thay đổi kết quả.
-
-## 10. Luật De Morgan cho họ tập hợp
-
-Với các phần bù trong cùng \(U\):
-
-\[
-\boxed{\left(\bigcup_{i\in I}A_i\right)^c
-=\bigcap_{i\in I}A_i^c,}
-\]
-
-\[
-\boxed{\left(\bigcap_{i\in I}A_i\right)^c
-=\bigcup_{i\in I}A_i^c.}
-\]
-
-Ví dụ, với \(x\in U\):
-
-\[
-\begin{aligned}
-x\in\left(\bigcup_{i\in I}A_i\right)^c
-&\Longleftrightarrow
-\neg\exists i\in I,\ x\in A_i\\
-&\Longleftrightarrow
-\forall i\in I,\ x\notin A_i\\
-&\Longleftrightarrow
-x\in\bigcap_{i\in I}A_i^c.
-\end{aligned}
-\]
-
-Công thức thứ hai dùng quy tắc phủ định lượng từ phổ quát tương tự.
-
-Hai luật vẫn nhất quán khi \(I\) rỗng: phần bù của hợp rỗng là \(U\), đúng bằng giao rỗng theo quy ước; phần bù của giao rỗng là \(\varnothing\), đúng bằng hợp rỗng.
-
-## 11. Phân phối với một tập cố định
-
-Với \(C\subseteq U\):
-
-\[
-C\cap\left(\bigcup_{i\in I}A_i\right)
-=\bigcup_{i\in I}(C\cap A_i),
-\]
-
-\[
-C\cup\left(\bigcap_{i\in I}A_i\right)
-=\bigcap_{i\in I}(C\cup A_i).
-\]
-
-Công thức thứ nhất nói rằng lọc hợp của nhiều nguồn bằng điều kiện \(C\) tương đương với lọc từng nguồn rồi lấy hợp.
-
-Chẳng hạn, \(x\) thuộc vế trái khi \(x\in C\) và có một \(i\) sao cho \(x\in A_i\). Điều đó tương đương có một \(i\) sao cho \(x\in C\cap A_i\), chính là điều kiện vế phải.
-
-Các công thức đã nêu đúng cả khi tập chỉ số rỗng theo quy ước của bài. Với những công thức khác được đoán bằng cách thay phép hợp và giao tùy ý, cần kiểm tra lại điều kiện phần tử và trường hợp chỉ số rỗng.
-
-## 12. Giao rỗng không đồng nghĩa rời nhau từng đôi
-
-Một họ rời nhau từng đôi thỏa:
-
-\[
-i\ne j\Longrightarrow A_i\cap A_j=\varnothing.
-\]
-
-Điều kiện giao của toàn họ bằng rỗng yếu hơn đối với một họ có ít nhất ba tập.
+```text
+⋂_{i=1}^{n} A_i = A_1 ∩ A_2 ∩ ... ∩ A_n
+```
 
 Ví dụ:
 
-\[
-A_1=\{1,2\},\quad A_2=\{2,3\},\quad A_3=\{1,3\}.
-\]
-
-Không có phần tử nào thuộc cả ba tập, nên:
-
-\[
-A_1\cap A_2\cap A_3=\varnothing.
-\]
-
-Nhưng từng cặp đều giao nhau: các giao lần lượt chứa 2, 1 và 3. Vì vậy họ không rời nhau từng đôi.
-
-Khi đếm hoặc phân chia dữ liệu, phải xác định bài yêu cầu không có phần tử chung cho toàn bộ họ hay không có phần tử nào xuất hiện ở hai tập khác nhau. Hai điều đó có ý nghĩa khác nhau.
-
-## 13. Hai lớp chỉ số và thứ tự lượng từ
-
-Giả sử có họ \(A_{i,j}\subseteq U\), với \(i\in I,j\in J\).
-
-Hai lớp hợp có thể đổi thứ tự:
-
-\[
-\bigcup_{i\in I}\bigcup_{j\in J}A_{i,j}
-=
-\bigcup_{j\in J}\bigcup_{i\in I}A_{i,j},
-\]
-
-vì điều kiện phần tử là \(\exists i\exists j\), có thể đổi thứ tự hai lượng từ tồn tại. Tương tự, hai lớp giao tương ứng với \(\forall i\forall j\) cũng đổi thứ tự được.
-
-Nhưng với hợp và giao lẫn nhau, nói chung chỉ có:
-
-\[
-\bigcup_{i\in I}\bigcap_{j\in J}A_{i,j}
-\subseteq
-\bigcap_{j\in J}\bigcup_{i\in I}A_{i,j}.
-\]
-
-Vế trái đòi có một chỉ số \(i\) dùng được cho mọi \(j\). Vế phải cho phép chọn \(i\) khác nhau theo từng \(j\).
-
-Ví dụ, chọn \(U=\{x\}\), \(I=J=\{1,2\}\), và:
-
-\[
-A_{1,1}=A_{2,2}=\{x\},
-\qquad A_{1,2}=A_{2,1}=\varnothing.
-\]
-
-Giao trên mỗi hàng là rỗng, nên vế trái rỗng. Hợp trên mỗi cột là \(\{x\}\), nên vế phải bằng \(\{x\}\). Hai vế không bằng nhau.
-
-Đây là cách các phép tập hợp thể hiện chính sự khác biệt giữa \(\exists i\forall j\) và \(\forall j\exists i\).
-
-## 14. Tính hợp và giao của một họ hữu hạn trong chương trình
-
-Với danh sách hữu hạn các tập con của \(U\), có thể dùng:
-
 ```text
-unionResult = tập rỗng
-intersectionResult = bản sao của U
-
-với mỗi tập A trong họ:
-    unionResult = unionResult hợp A
-    intersectionResult = intersectionResult giao A
+{1, 2, 3} ∩ {2, 3, 4} ∩ {0, 2, 5} = {2}
 ```
 
-Sau khi xử lý \(k\) tập đầu tiên, bất biến là:
+### 3.2. Giao của một họ vô hạn
 
-\[
-unionResult=\bigcup_{j<k}A_j,
-\qquad
-intersectionResult=\bigcap_{j<k}A_j,
-\]
+Với họ `A_n = [0, 1/n]` ở phần trước, một phần tử thuộc giao phải nằm trong mọi khoảng, kể cả các khoảng ngày càng nhỏ:
 
-trong đó các tập được đánh số từ 0 và giao được lấy trong \(U\).
+```text
+⋂_{n ∈ ℕ⁺} [0, 1/n] = {0}
+```
 
-Khởi tạo tương ứng với họ rỗng. Mỗi cập nhật thêm đúng một tập vào hợp hoặc giao. Khi đã xử lý hết họ hữu hạn, kết quả đáp ứng định nghĩa.
+Số `0` thuộc mọi khoảng. Nếu `x > 0`, ta có thể chọn một số nguyên dương `n` đủ lớn sao cho `1/n < x`; khi đó `x` không thuộc `[0, 1/n]`. Vì vậy không có số dương nào thuộc tất cả các khoảng, và giao chỉ còn `{0}`.
 
-Nếu không có sẵn tập nền hữu hạn để biểu diễn, một cách tính giao của họ hữu hạn không rỗng là bắt đầu từ bản sao của tập đầu tiên, rồi giao với các tập còn lại. Tuy nhiên, cách đó cần xử lý riêng đầu vào là họ rỗng và xác định kết quả theo đặc tả.
+Ví dụ này cho thấy giao của vô hạn tập có thể nhỏ hơn từng tập riêng lẻ, thậm chí có thể rỗng.
 
-Một họ vô hạn có thể được định nghĩa toán học bằng điều kiện phần tử mà không cần một vòng lặp thực sự duyệt xong mọi chỉ số. Muốn tính toán một biểu diễn hữu hạn của kết quả, cần tận dụng cấu trúc của họ hoặc một cách đặc tả thích hợp.
+## 4. Miền nền và họ tập hợp rỗng
 
-## 15. Những lỗi thường gặp
+Trong nhiều bài toán, ta cố định một **tập nền** `U` chứa mọi phần tử đang xét. Khi đó mỗi `A_i` thường là tập con của `U`.
 
-### Nhầm tồn tại với mọi
+Với một họ không có chỉ số, tức `I = ∅`, ta dùng hai quy ước chuẩn:
 
-Một phần tử thuộc hợp chỉ cần có một nguồn chứa nó. Thuộc giao đòi mọi nguồn chứa nó. Không thể dùng một chỉ số thuận tiện để chứng minh thuộc giao.
+```text
+⋃_{i ∈ ∅} A_i = ∅
+⋂_{i ∈ ∅} A_i = U
+```
 
-### Quên tập chỉ số nào đang được xét
+Hợp của họ rỗng là tập rỗng vì không có tập nào cung cấp phần tử. Giao của họ rỗng là tập nền `U` vì mệnh đề “thuộc mọi tập trong họ” đúng một cách rỗng: không có tập nào để vi phạm điều kiện.
 
-Cùng các ký hiệu \(A_i\), việc thay \(I\) bằng một tập chỉ số lớn hơn có thể đổi kết quả. Phải ghi phạm vi chỉ số rõ ràng, nhất là điểm bắt đầu 0 hay 1.
+Quy ước giao rỗng phụ thuộc vào tập nền đang xét. Vì vậy khi dùng `⋂` cho họ rỗng, cần nêu rõ `U`. Trong một số ngữ cảnh, người ta chọn một tập nền mặc định và quy ước này được hiểu ngầm.
 
-### Nhầm họ rỗng với một tập thành viên rỗng
+## 5. Quan hệ giữa hợp, giao và lượng từ
 
-Một họ không có tập nào và một họ chứa tập rỗng có cùng hợp rỗng, nhưng giao khác nhau theo tập nền. Kiểm tra riêng hai trường hợp này trong đặc tả chương trình.
+Hợp và giao chỉ số là cách viết tập hợp cho hai dạng lượng từ:
 
-### Cho rằng mỗi tập không rỗng thì giao không rỗng
+| Phép toán | Điều kiện để `x` thuộc | Cách đọc |
+|---|---|---|
+| Hợp `⋃_{i∈I} A_i` | `∃i∈I: x∈A_i` | Có ít nhất một tập chứa `x` |
+| Giao `⋂_{i∈I} A_i` | `∀i∈I: x∈A_i` | Mọi tập trong họ đều chứa `x` |
 
-Mỗi tập có thể có một nhân chứng riêng mà không có nhân chứng chung. Họ \(B_i=\{n\in\mathbb N:n\ge i\}\) là phản ví dụ ngay cả khi các tập lồng nhau giảm dần.
+Phân biệt hai câu:
 
-### Cho rằng giao cả họ rỗng thì các tập rời nhau từng đôi
+- “`x` thuộc ít nhất một tập” là hợp.
+- “`x` thuộc tất cả các tập” là giao.
 
-Một phần tử có thể nằm ở hai tập nhưng không nằm ở tập thứ ba. Cần kiểm tra giao của từng cặp khi tính rời nhau từng đôi là điều được yêu cầu.
+Ví dụ, nếu `A_i` là tập người dùng được cấp quyền `i`, thì hợp của họ là những người có ít nhất một quyền được liệt kê; giao của họ là những người có tất cả các quyền được liệt kê.
 
-## 16. Bài tập có lời giải
+## 6. Các tính chất cơ bản
 
-### Bài 1: Họ hữu hạn
+### 6.1. Quan hệ bao hàm với từng tập
 
-Cho \(A_i=\{i,i+1\}\), với \(i\in\{0,1,2\}\). Tính hợp và giao.
+Với mỗi `i ∈ I`, ta có:
 
-**Lời giải:** Ba tập là \(\{0,1\},\{1,2\},\{2,3\}\). Hợp bằng \(\{0,1,2,3\}\). Giao bằng \(\varnothing\), vì không có phần tử thuộc cả ba.
+```text
+A_i ⊆ ⋃_{j ∈ I} A_j
+⋂_{j ∈ I} A_j ⊆ A_i
+```
 
-### Bài 2: Chỉ số rỗng
+Mọi phần tử của một tập thành viên đều thuộc hợp. Ngược lại, một phần tử thuộc giao phải thuộc từng tập thành viên.
 
-Cho \(U=\{a,b,c\}\) và \(I=\varnothing\). Tính hợp và giao của họ được đánh chỉ số bởi \(I\), theo quy ước của bài.
+### 6.2. Tính đơn điệu theo tập chỉ số
 
-**Lời giải:** Hợp bằng \(\varnothing\), giao bằng \(U=\{a,b,c\}\).
+Nếu `J ⊆ I`, thì:
 
-### Bài 3: Mở rộng tập chỉ số
+```text
+⋃_{j ∈ J} A_j ⊆ ⋃_{i ∈ I} A_i
+⋂_{i ∈ I} A_i ⊆ ⋂_{j ∈ J} A_j
+```
 
-Nếu thêm một tập vào họ, hợp có thể nhỏ đi hoặc giao có thể lớn lên không?
+Khi thêm tập vào một họ, hợp chỉ có thể giữ nguyên hoặc lớn hơn vì có thêm nguồn phần tử. Giao chỉ có thể giữ nguyên hoặc nhỏ đi vì phải thỏa thêm điều kiện.
 
-**Lời giải:** Không theo quan hệ bao hàm. Hợp mới chứa hợp cũ; giao mới nằm trong giao cũ. Chúng có thể giữ nguyên nếu tập thêm vào không làm thay đổi điều kiện phần tử.
+### 6.3. Tính đơn điệu theo từng tập thành viên
 
-### Bài 4: Phủ định việc xuất hiện
+Giả sử hai họ `(A_i)_{i∈I}` và `(B_i)_{i∈I}` có cùng tập chỉ số, đồng thời `A_i ⊆ B_i` với mọi `i ∈ I`. Khi đó:
 
-Viết bằng hợp và giao tập người dùng không xuất hiện ở bất kỳ ngày nào trong \(D\), với \(A_d\) là tập xuất hiện ngày \(d\).
+```text
+⋃_{i ∈ I} A_i ⊆ ⋃_{i ∈ I} B_i
+⋂_{i ∈ I} A_i ⊆ ⋂_{i ∈ I} B_i
+```
 
-**Lời giải:** Trong tập nền người dùng \(U\), kết quả là:
+Thay mỗi tập bằng một tập lớn hơn không thể làm hợp hoặc giao trở nên nhỏ hơn theo quan hệ bao hàm tương ứng.
 
-\[
-\left(\bigcup_{d\in D}A_d\right)^c
-=\bigcap_{d\in D}A_d^c.
-\]
+### 6.4. Phân phối với một tập cố định
 
-Không xuất hiện ở ngày nào nghĩa là với mọi ngày, người đó đều không thuộc tập của ngày ấy.
+Với tập `B` và một họ `(A_i)_{i∈I}`, hai đẳng thức sau đúng:
 
-### Bài 5: Giao không rỗng
+```text
+B ∩ (⋃_{i∈I} A_i) = ⋃_{i∈I} (B ∩ A_i)
+B ∪ (⋂_{i∈I} A_i) = ⋂_{i∈I} (B ∪ A_i)
+```
 
-Nếu có một \(x\in U\) sao cho \(x\in A_i\) với mọi \(i\in I\), có thể kết luận gì?
+Đẳng thức thứ nhất nói rằng một phần tử vừa thuộc `B`, vừa thuộc ít nhất một `A_i`, tương đương với việc tồn tại một chỉ số sao cho phần tử đó thuộc `B ∩ A_i`. Đẳng thức thứ hai có thể chứng minh tương tự bằng cách xét các điều kiện thuộc.
 
-**Lời giải:** \(x\in\bigcap_{i\in I}A_i\), nên giao không rỗng. Điều này mạnh hơn việc chỉ biết với mỗi \(i\) có thể chọn một phần tử riêng thuộc \(A_i\).
+### 6.5. Luật De Morgan cho họ tập hợp
 
-### Bài 6: Kiểm tra một phép đổi thứ tự
+Với tập nền `U`, ký hiệu `Aᶜ = U ∖ A` là phần bù của `A` trong `U`. Khi đó:
 
-Vì sao không thể luôn đổi \(\bigcup_i\bigcap_j A_{i,j}\) thành \(\bigcap_j\bigcup_i A_{i,j}\)?
+```text
+U ∖ (⋃_{i∈I} A_i) = ⋂_{i∈I} (U ∖ A_i)
+U ∖ (⋂_{i∈I} A_i) = ⋃_{i∈I} (U ∖ A_i)
+```
 
-**Lời giải:** Phép đổi này biến “có một \(i\) dùng chung cho mọi \(j\)” thành “với mỗi \(j\), có thể tìm một \(i\)”. Cách chọn \(i\) có thể thay đổi theo \(j\), nên vế sau có thể chứa thêm phần tử. Ví dụ đường chéo hai tập \(\{x\}\) và hai tập rỗng trong bài cho hai vế khác nhau.
+Phần tử không thuộc hợp khi và chỉ khi nó không thuộc bất kỳ tập nào; tức nó thuộc phần bù của tất cả các tập. Phần tử không thuộc giao khi và chỉ khi có ít nhất một tập mà nó không thuộc.
 
-## 17. Cách đọc một phép hợp hoặc giao chỉ số
+Các luật này là phiên bản tập hợp của hai luật De Morgan trong logic: phủ định “tồn tại” thành “với mọi”, và phủ định “với mọi” thành “tồn tại”. Chúng vẫn đúng với họ rỗng khi sử dụng nhất quán tập nền `U` và hai quy ước ở phần 4.
 
-Trước hết, xác định tập nền, tập chỉ số và cách mỗi chỉ số chọn một tập. Sau đó chuyển điều kiện phần tử sang lượng từ: hợp dùng “tồn tại”, giao dùng “mọi”. Nếu có phủ định, đổi lượng từ theo đúng quy tắc. Nếu có nhiều lớp chỉ số, giữ rõ thứ tự và phạm vi của từng lượng từ.
+## 7. Chứng minh đẳng thức hợp và giao bằng phần tử
 
-Cách đọc này giúp xử lý thống nhất họ hữu hạn, họ vô hạn và trường hợp chỉ số rỗng. Nó cũng làm rõ một phép tổng hợp dữ liệu đang chọn phần tử từ bất kỳ nguồn nào hay đang yêu cầu phần tử phải thỏa điều kiện ở tất cả các nguồn.
+Một cách đáng tin cậy để chứng minh hai tập hợp bằng nhau là lấy một phần tử tùy ý `x` và chứng minh:
+
+```text
+x ∈ X  ⇔  x ∈ Y
+```
+
+Với hợp, ta thường chuyển điều kiện thuộc thành một mệnh đề tồn tại. Với giao, ta chuyển thành một mệnh đề phổ quát.
+
+Ví dụ, chứng minh luật De Morgan thứ nhất:
+
+```text
+x ∈ U ∖ (⋃_{i∈I} A_i)
+⇔ x ∈ U và x ∉ ⋃_{i∈I} A_i
+⇔ x ∈ U và không tồn tại i∈I sao cho x∈A_i
+⇔ x ∈ U và với mọi i∈I, x∉A_i
+⇔ x ∈ ⋂_{i∈I} (U ∖ A_i)
+```
+
+Vì chuỗi tương đương đúng với mọi `x`, hai tập ở hai vế bằng nhau.
+
+## 8. Họ tập hợp và phân hoạch
+
+Một họ tập hợp có thể được dùng để chia một tập nền `U` thành các nhóm. Họ `(A_i)_{i∈I}` là một **phân hoạch** của `U` nếu:
+
+1. Mỗi tập `A_i` không rỗng.
+2. Hợp của các tập bằng tập nền: `⋃_{i∈I} A_i = U`.
+3. Hai tập mang chỉ số khác nhau đôi một rời nhau: nếu `i ≠ j` thì `A_i ∩ A_j = ∅`.
+
+Điều này có nghĩa mỗi phần tử của `U` nằm trong đúng một nhóm.
+
+Ví dụ, với `U = {1, 2, 3, 4, 5, 6}`:
+
+```text
+A_1 = {1, 3, 5}
+A_2 = {2, 4, 6}
+```
+
+Hai tập không rỗng, hợp của chúng là `U`, và giao của chúng rỗng. Do đó chúng tạo thành một phân hoạch của `U` theo tính chẵn lẻ.
+
+Trong khoa học máy tính, phân hoạch xuất hiện khi chia dữ liệu thành các nhóm không chồng lấn, chia người dùng theo một phân loại duy nhất, hoặc chia tập trạng thái thành các lớp tương đương.
+
+## 9. Biểu diễn và tính toán trên họ tập hợp hữu hạn
+
+Với một họ hữu hạn, có thể tính hợp bằng cách bắt đầu từ tập rỗng và lần lượt thêm phần tử; tính giao bằng cách bắt đầu từ tập nền và lần lượt loại phần tử không thỏa điều kiện.
+
+```text
+union = ∅
+for each i in I:
+    union = union ∪ A_i
+
+intersection = U
+for each i in I:
+    intersection = intersection ∩ A_i
+```
+
+Khởi tạo giao bằng `U` giúp thuật toán phù hợp cả khi `I` rỗng: vòng lặp không chạy và kết quả vẫn là `U`. Nếu khởi tạo giao bằng tập rỗng, kết quả sẽ sai khi có ít nhất một tập thành viên không rỗng.
+
+Trong triển khai thực tế, tập hợp có thể được biểu diễn bằng hash set, bitset hoặc cấu trúc dữ liệu khác. Chi phí tính hợp/giao phụ thuộc cách biểu diễn, số tập, số phần tử và thao tác hỗ trợ; định nghĩa toán học không phụ thuộc vào cách cài đặt đó.
+
+## 10. Ứng dụng trong khoa học máy tính
+
+**Gom nhóm quyền truy cập.** Với mỗi vai trò `r`, đặt `Users_r` là tập người dùng có vai trò đó. Hợp `⋃ Users_r` là những người có ít nhất một vai trò trong danh sách. Giao `⋂ Users_r` là những người đồng thời có tất cả các vai trò được xét.
+
+**Kết hợp kết quả truy vấn.** Nếu `A_i` là tập bản ghi thỏa điều kiện thứ `i`, hợp chỉ số cho kết quả thỏa ít nhất một điều kiện (OR), còn giao chỉ số cho kết quả thỏa tất cả điều kiện (AND). Điều này giúp chuyển giữa mô tả logic và thao tác tập hợp.
+
+**Phân tích đồ thị.** Với mỗi đỉnh `v`, có thể đặt `N(v)` là tập các đỉnh kề với `v`. Hợp các tập láng giềng của một nhóm đỉnh cho biết những đỉnh kề với ít nhất một đỉnh trong nhóm; giao cho biết những đỉnh kề với tất cả các đỉnh trong nhóm.
+
+**Chia dữ liệu theo phân vùng.** Các tập dữ liệu theo shard hoặc nhóm có thể tạo thành phân hoạch nếu mỗi bản ghi thuộc đúng một shard. Hợp các shard phải khôi phục tập dữ liệu tổng; giao giữa hai shard khác nhau phải rỗng.
+
+## 11. Những lỗi thường gặp
+
+1. **Nhầm chỉ số với phần tử:** `i ∈ I` nói chỉ số thuộc tập chỉ số; `x ∈ A_i` nói phần tử thuộc tập thành viên.
+2. **Nhầm “ít nhất một” với “tất cả”:** hợp dùng lượng từ tồn tại, giao dùng lượng từ phổ quát.
+3. **Cho rằng chỉ số phải nằm trong tập thành viên:** không có yêu cầu như vậy; chỉ số và phần tử là hai vai trò khác nhau.
+4. **Bỏ qua phần tử trùng:** hợp vẫn chỉ chứa mỗi phần tử một lần, dù nó xuất hiện trong nhiều tập thành viên.
+5. **Quên tập nền khi giao rỗng:** giao của họ rỗng được quy ước là `U`, không thể xác định cụ thể nếu chưa biết tập nền.
+6. **Đảo chiều tính đơn điệu:** thêm tập vào họ làm hợp lớn hơn hoặc bằng, nhưng làm giao nhỏ hơn hoặc bằng.
+7. **Kết luận phân hoạch chỉ từ hợp bằng tập nền:** còn cần các tập thành viên không rỗng và đôi một rời nhau.
+8. **Dùng ví dụ hữu hạn để suy ra luật cho mọi họ:** ví dụ giúp minh họa; muốn chứng minh tổng quát cần dựa vào điều kiện thuộc và lượng từ.
+
+## 12. Tự kiểm tra
+
+1. Điều kiện để `x` thuộc `⋃_{i∈I} A_i` là gì? Đáp án: tồn tại ít nhất một `i ∈ I` sao cho `x ∈ A_i`.
+2. Điều kiện để `x` thuộc `⋂_{i∈I} A_i` là gì? Đáp án: với mọi `i ∈ I`, `x ∈ A_i`.
+3. Nếu `I = ∅`, hợp chỉ số bằng gì? Đáp án: `∅`.
+4. Nếu `I = ∅` và tập nền là `U`, giao chỉ số bằng gì? Đáp án: `U`.
+5. Với `J ⊆ I`, quan hệ nào đúng giữa hai hợp? Đáp án: `⋃_{j∈J} A_j ⊆ ⋃_{i∈I} A_i`.
+6. Với `J ⊆ I`, quan hệ nào đúng giữa hai giao? Đáp án: `⋂_{i∈I} A_i ⊆ ⋂_{j∈J} A_j`.
+7. Điều kiện nào cùng với hợp bằng `U` tạo thành phân hoạch? Đáp án: các tập thành viên không rỗng và đôi một rời nhau.
+8. Trong mô hình quyền truy cập, hợp và giao của các tập người dùng lần lượt biểu thị điều gì? Đáp án: có ít nhất một quyền được xét và có tất cả quyền được xét.
+
+Họ tập hợp giúp mô tả đồng thời nhiều nhóm dữ liệu bằng một tập chỉ số. Hãy nhớ quy tắc cốt lõi: hợp tương ứng với “tồn tại ít nhất một”, giao tương ứng với “với mọi”. Khi kết hợp hai định nghĩa này với tập nền, tính đơn điệu và luật De Morgan, ta có thể mô hình hóa và chứng minh các thao tác tập hợp một cách chính xác.

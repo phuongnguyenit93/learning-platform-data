@@ -1,397 +1,430 @@
-# Tra cứu hằng bằng values() và valueOf()
+# Tra cứu hằng bằng `values()` và `valueOf()`
 
-## 1. Hai nhu cầu khác nhau: liệt kê và tìm theo tên
+## 1. Mục tiêu và bối cảnh
 
-Với enum:
+**`enum`** là kiểu dữ liệu biểu diễn một tập giá trị được xác định trước. Được giới thiệu từ Java 5, `enum` vẫn là lựa chọn thông dụng trong Java hiện đại cho trạng thái đơn hàng, quyền hạn, loại sự kiện, mức ưu tiên và các tập giá trị đóng. Mỗi hằng enum là một đối tượng có định danh riêng, không phải một chuỗi ký tự hoặc số nguyên tùy ý.
+
+Khi làm việc với enum, hai thao tác nền tảng là:
+
+- **Liệt kê:** `OrderStatus.values()` lấy tất cả hằng của `OrderStatus`.
+- **Tra theo tên khai báo:** `OrderStatus.valueOf("PAID")` lấy hằng `OrderStatus.PAID`.
+
+Bài học này giải thích hợp đồng của hai phương thức, phân biệt chúng với `name()`, `toString()` và `ordinal()`, sau đó áp dụng vào xử lý dữ liệu đầu vào, danh sách lựa chọn và các API generic. Tất cả quy tắc chính vẫn dùng được trên các JDK hiện nay.
+
+Sau bài học, bạn có thể dự đoán kết quả và ngoại lệ khi gọi `values()`/`valueOf()`, tra cứu enum đúng cách từ đầu vào người dùng, và chọn cách lưu mã định danh phù hợp để tránh phụ thuộc vào tên enum khi tích hợp hệ thống.
+
+## 2. Một enum mẫu và hai phương thức tự động có sẵn
+
+`values()` và `valueOf(String)` là các phương thức `public static` được **trình biên dịch khai báo ngầm cho từng kiểu enum**; lập trình viên không cần tự viết và không được khai báo phương thức trùng chữ ký.
 
 ```java
-enum TaskState {
+enum OrderStatus {
     NEW,
-    IN_PROGRESS,
-    DONE
+    PAID,
+    SHIPPED,
+    CANCELLED
 }
-```
-
-Java cung cấp ngầm định hai phương thức static trên chính kiểu `TaskState`:
-
-```java
-public static TaskState[] values()
-public static TaskState valueOf(String name)
-```
-
-Đây là các chữ ký để giải thích API, không phải mã khai báo lại trong enum.
-
-| Phương thức | Câu hỏi được trả lời | Kết quả |
-| --- | --- | --- |
-| `TaskState.values()` | Kiểu này có những hằng nào? | Mảng chứa các hằng theo thứ tự khai báo |
-| `TaskState.valueOf(name)` | Tên khai báo này ứng với hằng nào? | Một hằng đã tồn tại, hoặc ngoại lệ nếu đầu vào không hợp lệ |
-
-`valueOf` không tạo hằng mới. `values` không cho sửa tập hằng của enum. Cả hai giúp truy cập tập giá trị đã được định nghĩa trong kiểu.
-
-Các cơ chế này vẫn áp dụng trên Java hiện đại. Ví dụ chạy độc lập bên dưới dùng Java 17+.
-
-## 2. values(): liệt kê theo thứ tự khai báo
-
-### 2.1. Mảng có kiểu phần tử cụ thể
-
-```java
-TaskState[] states = TaskState.values();
-```
-
-Không cần cast từ `Object[]`. Với enum khác, kiểu mảng tương ứng cũng khác.
-
-Thứ tự là:
-
-```text
-NEW
-IN_PROGRESS
-DONE
-```
-
-theo thứ tự đã viết trong khai báo. Đây không phải thứ tự chữ cái, nhãn hiển thị hay thứ tự lấy từ cơ sở dữ liệu.
-
-Ví dụ duyệt:
-
-```java
-for (TaskState state : TaskState.values()) {
-    System.out.println(state.name());
-}
-```
-
-Vòng lặp hữu ích khi cần sinh danh sách lựa chọn, kiểm tra mọi hằng hoặc tạo một cấu trúc ánh xạ dựa trên tập giá trị.
-
-### 2.2. Mảng trả về không phải nơi định nghĩa enum
-
-```java
-TaskState[] states = TaskState.values();
-states[0] = TaskState.DONE;
-
-System.out.println(TaskState.values()[0]); // NEW
-```
-
-Thay đổi mảng nhận được không đổi định nghĩa hằng và không làm lần gọi `values()` tiếp theo mất `NEW`.
-
-Cần tách hai lớp dữ liệu:
-
-- Mảng chứa các tham chiếu tới hằng.
-- Những đối tượng hằng enum đã tồn tại.
-
-Mảng của từng lần gọi có thể được xử lý như dữ liệu riêng. Các phần tử vẫn tham chiếu tới những hằng dùng chung; nếu enum có trường mutable, việc sửa trường đó là một vấn đề khác với sửa mảng.
-
-### 2.3. Thứ tự khai báo không phải mã định danh ổn định
-
-Có thể đọc `values()[0]`, nhưng đó là truy cập theo vị trí. Nếu thêm hoặc sắp xếp lại hằng, vị trí có thể thay đổi.
-
-Không dùng:
-
-```java
-TaskState state = TaskState.values()[externalNumber];
-```
-
-như một quy tắc chuyển mã nghiệp vụ nếu `externalNumber` cần ổn định qua các phiên bản. Chỉ số ngoài mảng còn có thể gây `ArrayIndexOutOfBoundsException`.
-
-Nếu bên ngoài dùng mã số hoặc mã chuỗi riêng, cần định nghĩa trường mã và hàm tra cứu theo mã đó.
-
-## 3. valueOf(): tên phải khớp chính xác
-
-### 3.1. Đầu vào là tên hằng, không phải nhãn
-
-```java
-TaskState state = TaskState.valueOf("IN_PROGRESS");
-System.out.println(state == TaskState.IN_PROGRESS); // true
-```
-
-Phương thức trả đúng đối tượng hằng đã tồn tại. Nó không dựng một đối tượng mới chứa tên `"IN_PROGRESS"`.
-
-Chuỗi được đối chiếu với tên khai báo của hằng, tương ứng với `name()`.
-
-### 3.2. Phân biệt chữ hoa–thường và giữ nguyên khoảng trắng
-
-| Đầu vào | Kết quả với enum trên |
-| --- | --- |
-| `"NEW"` | `TaskState.NEW` |
-| `"IN_PROGRESS"` | `TaskState.IN_PROGRESS` |
-| `"in_progress"` | `IllegalArgumentException` |
-| `" IN_PROGRESS "` | `IllegalArgumentException` |
-| `""` | `IllegalArgumentException` |
-| `"CANCELLED"` | `IllegalArgumentException` |
-| `null` | `NullPointerException` |
-
-`valueOf` không tự cắt khoảng trắng, không tự đổi chữ hoa và không trả `null` khi không tìm thấy.
-
-Nếu đầu vào được tạo trong mã nguồn và đã biết là tên hợp lệ, dùng trực tiếp `valueOf` có thể phù hợp. Nếu đầu vào do người dùng hoặc hệ thống bên ngoài gửi, cần quyết định cách báo lỗi hoặc chuẩn hóa trước khi tra cứu.
-
-### 3.3. Ghi đè toString() không thay đổi valueOf()
-
-Một enum có thể dùng `toString()` để biểu diễn thân thiện, hoặc có trường `label` như `"Đang xử lý"`. Những chuỗi đó không tự trở thành tên được `valueOf` chấp nhận.
-
-Quan hệ cần nhớ:
-
-```text
-name()      → tên chính xác trong khai báo
-toString()  → biểu diễn chuỗi, có thể được ghi đè
-code/label  → dữ liệu do người viết thiết kế
-valueOf()   → tìm theo name, không theo mọi biểu diễn khác
-```
-
-Nếu dùng `valueOf` để đọc dữ liệu đã lưu bằng tên, đổi tên hằng có thể phá vỡ khả năng đọc dữ liệu cũ. Khi định dạng bên ngoài cần mã ổn định độc lập với tên Java, hãy thiết kế mã riêng và quy tắc tương thích tương ứng.
-
-## 4. Hai dạng valueOf và cách dùng trong mã tổng quát
-
-### 4.1. Khi biết cụ thể kiểu enum
-
-```java
-TaskState state = TaskState.valueOf("DONE");
-```
-
-Phương thức static này được cung cấp trên `TaskState`, với kiểu trả về chính xác là `TaskState`.
-
-### 4.2. Khi kiểu enum được truyền bằng Class<E>
-
-`java.lang.Enum` có một phương thức static tổng quát:
-
-```java
-static <E extends Enum<E>> E valueOf(Class<E> enumType, String name)
-```
-
-Đây là chữ ký API để giải thích, không phải phần cài đặt.
-
-Cách gọi:
-
-```java
-TaskState state = Enum.valueOf(TaskState.class, "DONE");
-```
-
-Với utility có tham số `Class<E>`, dạng này giữ quan hệ giữa thẻ kiểu và kết quả:
-
-```java
-static <E extends Enum<E>> E parseExact(Class<E> enumType, String name) {
-    return Enum.valueOf(enumType, name);
-}
-```
-
-`E extends Enum<E>` ràng buộc `E` là một kiểu enum phù hợp. `Class<E>` cung cấp thông tin lớp thực thi. Không cần raw type hoặc cast không được kiểm tra.
-
-`enumType` hoặc `name` là `null` đều không hợp lệ. `Enum.valueOf` cũng không phải nơi tự suy ra kiểu enum chỉ từ một chuỗi; nhiều enum có thể cùng có hằng `NEW`.
-
-Không có một lời gọi `Enum.values()` chung tương đương `TaskState.values()`. Khi đã có `Class<E>` và cần liệt kê bằng API lớp, `enumType.getEnumConstants()` là một lựa chọn khác, nhưng cần giữ đúng hợp đồng về kiểu enum. Với kiểu cụ thể, `TaskState.values()` thường rõ ràng hơn.
-
-## 5. Thiết kế một lớp xử lý đầu vào
-
-### 5.1. Giữ chế độ chính xác khi hợp đồng yêu cầu chính xác
-
-Nếu một giao thức quy định tên hằng viết hoa và không có khoảng trắng thừa, đầu vào sai nên được báo là sai. Chuẩn hóa tự động có thể che lỗi từ hệ thống gửi.
-
-Một API nghiêm ngặt có thể gọi trực tiếp `TaskState.valueOf(raw)` rồi chuyển lỗi sang cách báo lỗi phù hợp với giao thức.
-
-### 5.2. Chỉ chuẩn hóa khi đó là một phần hợp đồng
-
-Với ô nhập liệu thân thiện, có thể chọn:
-
-1. `null` hoặc chuỗi trống sau khi bỏ khoảng trắng → không có kết quả.
-2. Bỏ khoảng trắng ở hai đầu bằng `strip()`.
-3. Đổi sang chữ hoa bằng `toUpperCase(Locale.ROOT)`.
-4. Gọi `Enum.valueOf`.
-5. Tên không tồn tại → `Optional.empty()`.
-
-`Locale.ROOT` giúp việc đổi hoa–thường của định danh kỹ thuật không phụ thuộc locale mặc định của máy, chẳng hạn khác biệt chữ cái ở một số ngôn ngữ.
-
-Đây là quy tắc do API thêm vào, không phải hành vi mặc định của `valueOf`. Mẫu này phù hợp với quy ước tên hằng chữ hoa như enum trong bài; nó không phải bộ chuẩn hóa đúng cho mọi enum có quy tắc đặt tên khác.
-
-Nếu cần phân biệt “thiếu dữ liệu”, “rỗng” và “không nhận diện được”, chỉ một `Optional.empty()` chưa đủ thông tin. Khi đó dùng một mô hình lỗi hoặc kết quả chi tiết phù hợp.
-
-### 5.3. Bắt đúng ngoại lệ
-
-Sau khi xử lý `null` tường minh, một wrapper có thể bắt riêng `IllegalArgumentException` do tên không hợp lệ. Không nên bắt `Exception` hoặc `Throwable` rồi coi mọi lỗi là “không tìm thấy”.
-
-Các lỗi cấu hình hoặc lỗi lập trình khác cần còn khả năng được phát hiện đúng ngữ cảnh.
-
-## 6. Chương trình hoàn chỉnh
-
-Lưu thành `EnumLookupDemo.java`:
-
-```java
-import java.util.Arrays;
-import java.util.Locale;
-import java.util.Objects;
-import java.util.Optional;
 
 public class EnumLookupDemo {
-    public enum TaskState {
-        NEW,
-        IN_PROGRESS,
-        DONE
+    public static void main(String[] args) {
+        OrderStatus[] all = OrderStatus.values();
+        System.out.println(all.length);               // 4
+        System.out.println(all[0]);                    // NEW
+
+        OrderStatus status = OrderStatus.valueOf("PAID");
+        System.out.println(status == OrderStatus.PAID); // true
     }
+}
+```
 
-    static <E extends Enum<E>> Optional<E> parseNormalized(
-            Class<E> enumType, String raw) {
-        Objects.requireNonNull(enumType, "enumType");
+Tệp `EnumLookupDemo.java` chứa hai kiểu như trên có thể được biên dịch bằng `javac EnumLookupDemo.java` và chạy với `java EnumLookupDemo`.
 
+Một hằng enum được dùng lại như cùng một đối tượng mỗi khi ta tham chiếu đến nó; `valueOf("PAID")` không tạo đối tượng `OrderStatus` mới. Vì vậy so sánh bằng `==` là đúng và quen thuộc đối với enum:
+
+```java
+OrderStatus first = OrderStatus.PAID;
+OrderStatus second = OrderStatus.valueOf("PAID");
+
+System.out.println(first == second);      // true
+System.out.println(first.equals(second)); // true
+```
+
+Dùng `==` cũng có ưu điểm là biểu thức `first == OrderStatus.PAID` không gây `NullPointerException` khi `first` là `null`.
+
+## 3. `values()`: Liệt kê toàn bộ hằng của enum
+
+### 3.1. Kiểu trả về và thứ tự
+
+Đối với enum `E`, trình biên dịch cung cấp phương thức có dạng tương đương:
+
+```java
+public static E[] values();
+```
+
+`OrderStatus.values()` trả về `OrderStatus[]` với các phần tử theo **đúng thứ tự khai báo**:
+
+| Vị trí mảng | Hằng | `name()` |
+| --- | --- | --- |
+| `0` | `OrderStatus.NEW` | `"NEW"` |
+| `1` | `OrderStatus.PAID` | `"PAID"` |
+| `2` | `OrderStatus.SHIPPED` | `"SHIPPED"` |
+| `3` | `OrderStatus.CANCELLED` | `"CANCELLED"` |
+
+Cách duyệt thông dụng là vòng lặp `for-each` (cũng được giới thiệu trong Java 5):
+
+```java
+for (OrderStatus status : OrderStatus.values()) {
+    System.out.println(status.name());
+}
+```
+
+Kết quả lần lượt là `NEW`, `PAID`, `SHIPPED`, `CANCELLED`. Đoạn code này tự động bao gồm hằng mới được thêm vào enum mà không phải sửa vòng lặp.
+
+### 3.2. Mảng trả về có thể sửa, nhưng không sửa được tập hằng enum
+
+Trong mã do trình biên dịch Java phổ biến sinh ra, mỗi lần gọi `values()` nhận một mảng riêng chứa **tham chiếu tới các hằng có sẵn**. Thay phần tử của mảng nhận về không thay đổi định nghĩa enum:
+
+```java
+OrderStatus[] snapshot = OrderStatus.values();
+snapshot[0] = OrderStatus.CANCELLED;
+
+System.out.println(snapshot[0]);            // CANCELLED
+System.out.println(OrderStatus.values()[0]); // NEW
+```
+
+Tuy vậy, **không nên sửa mảng từ `values()`** vì nó được dùng như dữ liệu để duyệt, không phải nơi cập nhật trạng thái. Nếu phải cung cấp tập hằng cho mã khác, hãy trả về kiểu dữ liệu có hợp đồng rõ ràng thay vì lưu và chia sẻ một mảng có thể bị thay đổi.
+
+### 3.3. Khi nào dùng `values()`?
+
+Các trường hợp thực tế:
+
+- Tạo danh sách các trạng thái trong bộ lọc hoặc giao diện chọn.
+- Duyệt tất cả khả năng khi kiểm tra logic phân loại.
+- Khởi tạo bảng tra cứu phụ trợ từ từng hằng.
+- Kiểm tra kích thước tập hằng qua `OrderStatus.values().length`.
+
+```java
+for (OrderStatus candidate : OrderStatus.values()) {
+    if (candidate == OrderStatus.CANCELLED) {
+        continue;
+    }
+    System.out.println("Có thể tiếp tục xử lý: " + candidate.name());
+}
+```
+
+Thứ tự từ `values()` là **thứ tự khai báo hiện tại**, không phải mã nghiệp vụ bảo đảm bất biến. Nếu đổi vị trí các hằng trong mã nguồn, thứ tự mảng cũng đổi. Khi giao diện cần thứ tự nghiệp vụ cố định, nên khai báo trọng số/thuộc tính sắp xếp riêng.
+
+Trong một đường xử lý gọi rất nhiều lần, nhớ rằng cách triển khai thông dụng của `values()` tạo mảng kết quả để bảo vệ tập hằng. Không cần lo ngại ở vòng lặp bình thường, nhưng tránh gọi lại `values()` vô ích trong vòng lặp lồng nhau; khi cần lưu tập hằng để thao tác với tập hợp, cân nhắc `EnumSet`.
+
+## 4. `valueOf(String)`: Tra cứu chính xác bằng tên khai báo
+
+Đối với enum `E`, trình biên dịch cung cấp:
+
+```java
+public static E valueOf(String name);
+```
+
+`name` phải **khớp chính xác** với tên hằng trong khai báo enum: phân biệt hoa/thường, không tự bỏ khoảng trắng và không nhận nhãn hiển thị.
+
+```java
+OrderStatus a = OrderStatus.valueOf("NEW");       // OrderStatus.NEW
+OrderStatus b = OrderStatus.valueOf("SHIPPED");   // OrderStatus.SHIPPED
+
+// OrderStatus.valueOf("new");      // IllegalArgumentException
+// OrderStatus.valueOf(" NEW ");    // IllegalArgumentException
+// OrderStatus.valueOf("UNKNOWN");  // IllegalArgumentException
+// OrderStatus.valueOf("");         // IllegalArgumentException
+// OrderStatus.valueOf(null);       // NullPointerException
+```
+
+| Đầu vào | Hành vi của `OrderStatus.valueOf(...)` |
+| --- | --- |
+| `"PAID"` | Trả về `OrderStatus.PAID` |
+| `"paid"` | Ném `IllegalArgumentException` |
+| `" PAID "` | Ném `IllegalArgumentException` |
+| `"UNKNOWN"` | Ném `IllegalArgumentException` |
+| `""` | Ném `IllegalArgumentException` |
+| `null` | Ném `NullPointerException` |
+
+Nếu tên enum hợp lệ và thuộc đúng kiểu enum, `valueOf` trả về chính đối tượng hằng đang tồn tại. Đây là tra cứu có kiểm tra: không tự tạo ra giá trị lạ khi dữ liệu không khớp.
+
+### 4.1. Lỗi phổ biến: Cho rằng `valueOf` tự chuẩn hóa chuỗi
+
+`valueOf` **không** tự gọi `trim()`, đổi chữ hoa/thường, dịch ngôn ngữ hoặc thử tên gần đúng. Nếu nguồn dữ liệu cần chuẩn hóa, hãy thiết lập quy tắc đó ở biên nhận dữ liệu.
+
+Ví dụ dưới đây chấp nhận `" paid "` hoặc `"Paid"` theo một hợp đồng đầu vào **không phân biệt chữ hoa/thường và bỏ khoảng trắng ở hai đầu**:
+
+```java
+import java.util.Locale;
+import java.util.Optional;
+
+enum OrderStatus {
+    NEW, PAID, SHIPPED, CANCELLED;
+
+    static Optional<OrderStatus> parseInput(String raw) {
         if (raw == null) {
             return Optional.empty();
         }
 
-        String name = raw.strip().toUpperCase(Locale.ROOT);
-        if (name.isEmpty()) {
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
+        if (normalized.isEmpty()) {
             return Optional.empty();
         }
 
         try {
-            return Optional.of(Enum.valueOf(enumType, name));
-        } catch (IllegalArgumentException failure) {
+            return Optional.of(OrderStatus.valueOf(normalized));
+        } catch (IllegalArgumentException ignored) {
             return Optional.empty();
         }
-    }
-
-    public static void main(String[] args) {
-        System.out.println("all = " + Arrays.toString(TaskState.values()));
-
-        TaskState[] local = TaskState.values();
-        local[0] = TaskState.DONE;
-        System.out.println("after array change = "
-                + Arrays.toString(TaskState.values()));
-
-        TaskState exact = TaskState.valueOf("IN_PROGRESS");
-        System.out.println("exact = " + exact.name());
-        System.out.println("same constant = "
-                + (exact == TaskState.IN_PROGRESS));
-
-        try {
-            TaskState.valueOf("in_progress");
-        } catch (IllegalArgumentException failure) {
-            System.out.println("lowercase exact = rejected");
-        }
-
-        TaskState normalized = parseNormalized(
-                TaskState.class, " in_progress ").orElseThrow();
-        System.out.println("normalized = " + normalized.name());
-        System.out.println("unknown = "
-                + parseNormalized(TaskState.class, "cancelled").isEmpty());
-        System.out.println("null input = "
-                + parseNormalized(TaskState.class, null).isEmpty());
-        System.out.println("blank input = "
-                + parseNormalized(TaskState.class, "   ").isEmpty());
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
-
-```shell
-javac --release 17 -encoding UTF-8 -Xlint:all EnumLookupDemo.java
-java EnumLookupDemo
+```java
+System.out.println(OrderStatus.parseInput(" paid ")); // Optional[PAID]
+System.out.println(OrderStatus.parseInput("unknown")); // Optional.empty
+System.out.println(OrderStatus.parseInput(null));      // Optional.empty
 ```
 
-Stdout chính xác:
+Giải thích các lựa chọn:
 
-```text
-all = [NEW, IN_PROGRESS, DONE]
-after array change = [NEW, IN_PROGRESS, DONE]
-exact = IN_PROGRESS
-same constant = true
-lowercase exact = rejected
-normalized = IN_PROGRESS
-unknown = true
-null input = true
-blank input = true
-```
+- `Locale.ROOT` làm phép đổi hoa/thường độc lập với thiết lập locale của máy chạy. Điều này quan trọng khi tên hằng được định nghĩa bằng mã kỹ thuật.
+- `Optional.empty()` biểu diễn việc không tìm thấy; lớp gọi quyết định trả lỗi xác thực đầu vào, cho nhập lại hay xử lý theo luật nghiệp vụ.
+- Chỉ bắt `IllegalArgumentException` do tra cứu tên không hợp lệ. Các lỗi lập trình khác không nên bị nuốt dưới dạng giá trị vắng mặt.
+- `Optional` là API từ Java 8 và vẫn được sử dụng rộng rãi. `trim()` tương thích với nhiều phiên bản Java; nếu cần xử lý nhiều dạng khoảng trắng Unicode, xem xét `strip()` từ Java 11.
 
-Ví dụ tách rõ hai hợp đồng:
+Nếu hợp đồng của API yêu cầu **khớp chính xác**, hãy gọi `valueOf(raw)` trực tiếp sau khi đã kiểm tra `null` và không thực hiện chuẩn hóa. Chuẩn hóa là quyết định nghiệp vụ, không phải tính năng mặc định của `valueOf`.
 
-- `TaskState.valueOf` giữ nguyên quy tắc tên chính xác của Java.
-- `parseNormalized` thêm một chính sách đầu vào được công bố, rồi sử dụng `Enum.valueOf` để tra cứu.
+### 4.2. Không đổi giá trị lỗi thành một hằng hợp lệ một cách tùy tiện
 
-Việc sửa mảng cục bộ không sửa tập hằng. Việc phân tích thành công trả lại hằng hiện có, nên so sánh với `TaskState.IN_PROGRESS` bằng `==` cho kết quả `true`.
-
-## 7. Tra cứu theo thuộc tính riêng: dùng values() với quy tắc rõ ràng
-
-Nếu enum có mã ngoài khác tên khai báo:
+Ví dụ sau dễ che giấu lỗi dữ liệu:
 
 ```java
-enum ResultKind {
-    SUCCESS("ok"),
-    FAILURE("error");
+// Không nên mặc định UNKNOWN thành NEW nếu NEW nghĩa là đơn hàng mới.
+// OrderStatus status = OrderStatus.parseInput(input).orElse(OrderStatus.NEW);
+```
+
+Khi dữ liệu đầu vào phải là một trạng thái có thật, nên thông báo rõ `"Invalid order status"` tại biên API thay vì coi dữ liệu lạ là `NEW`. Nếu miền nghiệp vụ thực sự có trạng thái `UNKNOWN`, có thể khai báo hằng đó cùng quy tắc sử dụng rõ ràng.
+
+## 5. `name()`, `toString()` và `ordinal()` khác gì `valueOf()`?
+
+| API | Ý nghĩa | Dùng khi nào? |
+| --- | --- | --- |
+| `status.name()` | Trả về tên hằng trong mã nguồn, ví dụ `"PAID"` | Khi cần tên enum chính xác |
+| `status.toString()` | Mặc định giống `name()` nhưng **có thể override** | Hiển thị/ghi log theo quyết định của enum |
+| `status.ordinal()` | Vị trí khai báo bắt đầu từ `0` | Nội bộ thư viện hoặc thuật toán dựa vào thứ tự, **không lưu như mã bền vững** |
+| `OrderStatus.valueOf(text)` | Chuyển **tên hằng chính xác** thành đối tượng enum | Đọc một tên enum đã được kiểm tra |
+| `OrderStatus.values()` | Liệt kê hằng của enum theo thứ tự khai báo | Duyệt hoặc xây bảng dữ liệu |
+
+Quan trọng: **`valueOf` tra theo `name()`, không tra theo `toString()`**.
+
+```java
+enum PaymentState {
+    WAITING, COMPLETED;
+
+    @Override
+    public String toString() {
+        return this == WAITING ? "Đang chờ" : "Hoàn thành";
+    }
+}
+
+System.out.println(PaymentState.WAITING.name());      // WAITING
+System.out.println(PaymentState.WAITING.toString());  // Đang chờ
+System.out.println(PaymentState.valueOf("WAITING"));   // Đang chờ (do toString())
+// PaymentState.valueOf("Đang chờ");                  // IllegalArgumentException
+```
+
+Dòng `println(PaymentState.valueOf("WAITING"))` **in ra** `"Đang chờ"` do `println` gọi `toString()`, nhưng đối tượng trả về vẫn là `PaymentState.WAITING`.
+
+`name()` là `final`, do đó enum không override được. `ordinal()` thay đổi khi vị trí khai báo thay đổi; không dùng ordinal làm mã lưu DB, khóa giao tiếp API hoặc mã serial hóa liên hệ đối tác.
+
+## 6. Đọc mã nghiệp vụ bên ngoài: khi nào `valueOf` không phù hợp?
+
+Giả sử API đối tác gửi `"created"`, `"sent"` và `"received"`. Những chuỗi này là **mã giao tiếp**, không nhất thiết trùng tên enum trong Java:
+
+```java
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+
+enum DeliveryStatus {
+    CREATED("created"),
+    DISPATCHED("sent"),
+    RECEIVED("received");
 
     private final String code;
+    private static final Map<String, DeliveryStatus> BY_CODE;
 
-    ResultKind(String code) {
+    DeliveryStatus(String code) {
         this.code = code;
     }
 
-    static Optional<ResultKind> fromCode(String code) {
-        Objects.requireNonNull(code, "code");
-        for (ResultKind kind : values()) {
-            if (kind.code.equals(code)) {
-                return Optional.of(kind);
+    public String code() {
+        return code;
+    }
+
+    static {
+        Map<String, DeliveryStatus> index = new HashMap<>();
+        for (DeliveryStatus status : values()) {
+            DeliveryStatus previous = index.put(status.code, status);
+            if (previous != null) {
+                throw new IllegalStateException("Trùng code: " + status.code);
             }
         }
-        return Optional.empty();
+        BY_CODE = Collections.unmodifiableMap(index);
+    }
+
+    public static Optional<DeliveryStatus> fromCode(String code) {
+        return Optional.ofNullable(code == null ? null : BY_CODE.get(code));
     }
 }
 ```
 
-Đây là một lớp enum minh họa riêng, cần import `Objects` và `Optional`.
+```java
+DeliveryStatus internal = DeliveryStatus.valueOf("DISPATCHED");
+System.out.println(internal.code());                 // sent
 
-`ResultKind.valueOf("SUCCESS")` hợp lệ. `ResultKind.valueOf("ok")` không hợp lệ. `ResultKind.fromCode("ok")` theo phương thức tự viết thì trả `SUCCESS`.
+System.out.println(DeliveryStatus.fromCode("sent")); // Optional[DISPATCHED]
+// DeliveryStatus.valueOf("sent");                    // IllegalArgumentException
+```
 
-Vòng lặp trên `values()` cho phép áp dụng một tiêu chí ngoài tên, nhưng phải quyết định:
+Thiết kế này tách biệt:
 
-- Mã có phân biệt chữ hoa–thường không?
-- Có cho `null` không?
-- Không tìm thấy thì trả gì hoặc ném gì?
-- Nếu hai hằng trùng mã, đó là lỗi khai báo hay chọn hằng đầu tiên?
+- **Tên enum** (`DISPATCHED`): phục vụ việc đọc và tổ chức mã Java, `valueOf` dùng tên này.
+- **Mã giao tiếp** (`"sent"`): là hợp đồng tích hợp, `fromCode` tra theo mã này.
+- **Nhãn người dùng** (ví dụ `"Đang giao"`): có thể đổi theo ngôn ngữ hoặc giao diện.
 
-Với ít hằng và tra cứu không dày đặc, một vòng lặp rõ ràng có thể đủ. Nếu cần một bảng tra cứu dùng lại, xây nó sau khi các hằng đã khởi tạo, kiểm tra mã trùng và bảo vệ map khỏi sửa ngoài ý muốn. Không đăng ký vào một trường map static chưa sẵn sàng ngay trong hàm tạo enum.
+Nếu sau này cần đổi tên hằng Java, nhà phát triển có thể giữ nguyên `code` để tránh thay đổi giao thức bên ngoài. Với các ứng dụng lưu tên enum trong DB hoặc thông điệp, đổi tên hằng sẽ làm dữ liệu cũ không còn tra được bằng `valueOf`; cần kế hoạch tương thích hoặc ánh xạ mã ổn định.
 
-## 8. Các lưu ý về tần suất gọi và dữ liệu công bố
+Lưu ý về ví dụ: `Map` được xây dựng trong `static` block **sau khi các hằng enum đã được tạo**, kiểm tra mã trùng và cung cấp bản đồ chỉ đọc ra bên ngoài. Không cần tự viết một vòng lặp qua `values()` cho **mỗi lần** tra cứu mã ngoài khi tập giá trị cố định.
 
-### 8.1. Không gọi values() lặp lại chỉ để duyệt cùng một mảng
+## 7. Tra cứu enum trong code generic
 
-Viết:
+Hai phương thức `values()` và `valueOf(String)` là static của **từng enum cụ thể**. Không thể gọi `E.values()` trên tham số kiểu `E extends Enum<E>`, bởi vì `values()` không phải một phương thức static chung được kế thừa từ `java.lang.Enum`.
+
+Khi viết tiện ích generic, sử dụng `Enum.valueOf(Class<E>, String)` hoặc `Class<E>.getEnumConstants()`:
 
 ```java
-for (TaskState state : TaskState.values()) {
-    System.out.println(state);
+public final class EnumHelpers {
+    private EnumHelpers() {}
+
+    public static <E extends Enum<E>> E requireByName(
+            Class<E> enumType, String name) {
+        return Enum.valueOf(enumType, name);
+    }
+
+    public static <E extends Enum<E>> void printAll(Class<E> enumType) {
+        for (E constant : enumType.getEnumConstants()) {
+            System.out.println(constant.name());
+        }
+    }
 }
 ```
 
-rõ ràng hơn việc gọi `TaskState.values()` nhiều lần ở điều kiện và thân một vòng lặp theo chỉ số. Một lần lấy mảng rồi duyệt là đủ cho một lượt xử lý.
+```java
+OrderStatus paid = EnumHelpers.requireByName(OrderStatus.class, "PAID");
+EnumHelpers.printAll(OrderStatus.class);
+```
 
-Trong cách triển khai thông thường của `javac`, `values()` trả một bản sao mảng chứa các tham chiếu hằng. Khi tối ưu đoạn gọi rất thường xuyên, có thể đo đạc rồi chọn cấu trúc lưu dùng lại phù hợp; đừng đánh đổi tính rõ ràng chỉ từ phỏng đoán.
+Các điểm cần nhớ:
 
-Nếu cache một mảng nội bộ, không trả thẳng mảng mutable đó ra ngoài để người dùng thay đổi cache. Tập hằng vẫn cố định nhưng bộ dữ liệu công bố của API có thể bị hỏng.
+- `Enum.valueOf(OrderStatus.class, "PAID")` có cùng ý nghĩa tra tên như `OrderStatus.valueOf("PAID")`.
+- `Enum.valueOf` ném `IllegalArgumentException` nếu tên không tồn tại; ném `NullPointerException` nếu `enumType` hoặc `name` là `null`.
+- `getEnumConstants()` trả về mảng hằng theo thứ tự khai báo khi `Class` đại diện cho enum; với lớp không phải enum, phương thức trả `null`.
+- Trong hàm generic có ràng buộc `E extends Enum<E>` và `Class<E>` hợp lệ, `getEnumConstants()` dùng được như cách liệt kê tổng quát.
 
-### 8.2. Không suy diễn độ phức tạp thành một hợp đồng không có
+Nếu mục tiêu là **tập hợp** các hằng với phép thêm/xóa/kiểm tra thuộc tập, `EnumSet` thường phù hợp hơn thao tác thủ công trên mảng:
 
-`valueOf` là API chuẩn để tìm theo tên; không cần tự viết vòng lặp tên chỉ vì cho rằng nó “chắc phải nhanh hơn”. Chi tiết tối ưu nội bộ của JDK không phải phần cần lặp lại trong API ứng dụng.
+```java
+import java.util.EnumSet;
 
-Với tìm kiếm thuộc tính riêng, lựa chọn vòng lặp hoặc map phụ thuộc số hằng, tần suất và hợp đồng. Đo đạc khi hiệu năng thật sự quan trọng.
+EnumSet<OrderStatus> active = EnumSet.of(
+        OrderStatus.NEW, OrderStatus.PAID, OrderStatus.SHIPPED);
 
-## 9. Những lỗi dễ gặp
+System.out.println(active.contains(OrderStatus.PAID)); // true
 
-| Lỗi | Nguyên nhân | Cách xử lý |
-| --- | --- | --- |
-| Mong `valueOf` trả `null` khi sai tên | Nhầm hợp đồng thất bại | Bắt đúng lỗi hoặc viết wrapper có hợp đồng riêng |
-| Truyền nhãn hiển thị vào `valueOf` | Nhầm nhãn với `name()` | Dùng hàm tra cứu thuộc tính nếu cần |
-| Truyền tên có khoảng trắng hoặc sai hoa–thường | Không có chuẩn hóa mặc định | Giữ chính xác hoặc chuẩn hóa tường minh |
-| Sửa mảng `values()` để “xóa hằng” | Nhầm mảng kết quả với định nghĩa enum | Tạo danh sách lọc riêng cho nhu cầu hiển thị |
-| Dùng vị trí mảng làm mã lưu ổn định | Thứ tự khai báo có thể thay đổi | Khai báo mã ngoài rõ ràng |
-| Đổi tên hằng nhưng bỏ qua dữ liệu đã lưu | Tên có thể là một phần định dạng trao đổi | Thiết kế và chuyển đổi định dạng có chủ đích |
-| Gọi `Enum.values()` | Không có phương thức liệt kê chung như vậy | Dùng kiểu enum cụ thể hoặc API `Class` phù hợp |
-| Bắt mọi lỗi rồi trả rỗng | Che mất lỗi khác | Giới hạn vùng thử và loại ngoại lệ cần xử lý |
+EnumSet<OrderStatus> everyStatus = EnumSet.allOf(OrderStatus.class);
+System.out.println(everyStatus.size()); // 4
+```
 
-## 10. Cách chọn đúng thao tác
+`EnumSet` là collection chuyên biệt cho enum, gọn và hiệu quả. Nó hữu ích cho tập trạng thái được phép hoặc tập quyền; còn `values()` là lựa chọn tự nhiên khi chỉ cần danh sách các hằng.
 
-- Cần toàn bộ hằng: dùng `TaskState.values()`.
-- Cần hằng theo đúng tên Java: dùng `TaskState.valueOf(name)`.
-- Kiểu enum được truyền bằng `Class<E>`: dùng `Enum.valueOf(enumType, name)`.
-- Đầu vào thân thiện cần chuẩn hóa: viết một lớp xử lý có quy tắc rõ ràng.
-- Cần tra theo mã hoặc nhãn riêng: viết một API tra thuộc tính, không ép `valueOf` làm công việc khác.
+## 8. Tình huống thực tế: Nhận trạng thái từ request và trả thông báo lỗi
 
-Sự phân biệt này giữ được một định nghĩa enum rõ ràng, đồng thời làm cho quy tắc tiếp nhận dữ liệu bên ngoài dễ hiểu và kiểm chứng.
+Giả sử endpoint nhận chuỗi query `status`. Nếu hợp đồng API cho phép nhập không phân biệt chữ hoa, bạn có thể dùng phương thức `parseInput` ở phần 4:
 
-## Tài liệu đối chiếu
+```java
+// Mã minh họa phần logic xử lý, không phụ thuộc framework.
+public static String handleStatusFilter(String rawStatus) {
+    return OrderStatus.parseInput(rawStatus)
+            .map(s -> "Đang lọc theo: " + s.name())
+            .orElse("Trạng thái không hợp lệ");
+}
+```
 
-- [JLS §8.9.3 — Enum Members](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.9.3): các phương thức `values()` và `valueOf(String)` được khai báo ngầm định.
-- [Java Enum.valueOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Enum.html#valueOf(java.lang.Class,java.lang.String)): yêu cầu khớp tên và các ngoại lệ.
-- [Java String API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#toUpperCase(java.util.Locale)) và [Locale.ROOT](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html#ROOT): chuẩn hóa chữ hoa theo locale được chọn tường minh.
+```java
+System.out.println(handleStatusFilter(" paid "));
+// Đang lọc theo: PAID
+
+System.out.println(handleStatusFilter("archived"));
+// Trạng thái không hợp lệ
+```
+
+Trong API thật, nhánh không hợp lệ nên được chuyển thành phản hồi kiểm tra đầu vào thích hợp, ví dụ HTTP 400 nếu request yêu cầu một trạng thái hợp lệ. `Optional.empty()` giúp lớp giao tiếp quyết định chính sách thay vì để `IllegalArgumentException` lan truyền ngoài ý muốn.
+
+Nếu đầu vào đã được hệ thống nội bộ bảo đảm là tên enum hợp lệ, lời gọi trực tiếp `OrderStatus.valueOf(name)` ngắn gọn và rõ ý định. Việc tự duyệt `values()` để so khớp từng `name()` không cần thiết trong trường hợp này.
+
+## 9. Các lỗi và ngộ nhận thường gặp
+
+| Ngộ nhận hoặc cách dùng dễ lỗi | Quy tắc đúng |
+| --- | --- |
+| `valueOf("paid")` tìm được `PAID` | `valueOf` phân biệt hoa/thường, chỉ nhận tên chính xác |
+| `valueOf(null)` trả về `null` | Ném `NullPointerException` |
+| `values()` trả về các tên dạng `String[]` | Trả về mảng các **đối tượng enum** (`E[]`) |
+| Có thể tạo thêm hằng mới bằng `valueOf` | Không; `valueOf` chỉ trả về hằng đã khai báo |
+| `valueOf` sẽ tìm theo `toString()` | Tìm theo `name()`, bất kể `toString()` có override hay không |
+| `ordinal()` là ID ổn định | Vị trí thay đổi khi sửa thứ tự khai báo; nên dùng mã riêng |
+| Có thể gọi `E.values()` trong hàm generic | Dùng `enumType.getEnumConstants()` hoặc `EnumSet.allOf(enumType)` |
+| Cứ sửa mảng từ `values()` là sửa tập hằng | Mảng kết quả có thể thay phần tử, nhưng định nghĩa hằng không đổi |
+| Mọi chuỗi từ API đều nên chuyển bằng `valueOf` | Chỉ khi hợp đồng nguồn dữ liệu đúng bằng tên khai báo |
+
+## 10. Tự luyện tập và đáp án
+
+Cho enum:
+
+```java
+enum Priority { LOW, MEDIUM, HIGH }
+```
+
+**Bài 1.** Dự đoán giá trị của `Priority.values()[1]` và `Priority.values().length`.
+
+**Bài 2.** Lệnh nào chạy thành công: `Priority.valueOf("HIGH")`, `Priority.valueOf("high")`, `Priority.valueOf(null)`?
+
+**Bài 3.** Nếu đổi thứ tự khai báo thành `HIGH, LOW, MEDIUM`, điều gì xảy ra với `values()[0]` và `ordinal()` của `HIGH`?
+
+**Bài 4.** Viết hàm generic `byName(Class<E> type, String text)` nhận vào lớp enum và tên hằng, trả về đối tượng enum tương ứng.
+
+**Bài 5.** API gửi mã ngoài `"H"` nhưng hằng có tên `HIGH`. Nên dùng `valueOf("H")` hay một bộ ánh xạ mã riêng?
+
+**Đáp án tham khảo:**
+
+1. `Priority.values()[1] == Priority.MEDIUM`; độ dài là `3`.
+2. `"HIGH"` trả về `Priority.HIGH`; `"high"` ném `IllegalArgumentException`; `null` ném `NullPointerException`.
+3. `values()[0]` trở thành `HIGH`; `Priority.HIGH.ordinal()` đổi từ `2` thành `0`.
+4. Có thể dùng:
+   ```java
+   static <E extends Enum<E>> E byName(Class<E> type, String text) {
+       return Enum.valueOf(type, text);
+   }
+   ```
+5. Dùng thuộc tính mã ngoài cùng bảng ánh xạ hoặc hàm `fromCode("H")`; `valueOf("H")` sẽ ném `IllegalArgumentException` nếu hằng có tên `HIGH`.
+
+## 11. Nguồn tham khảo và cách áp dụng
+
+- [Java Language Specification, `8.9.3 — Enum Members](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.9.3): định nghĩa hai phương thức tự động `values()` và `valueOf(String)`, cùng thứ tự hằng.
+- [Java SE 26 API — `java.lang.Enum`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Enum.html): quy tắc `name()`, `ordinal()`, `toString()` và `Enum.valueOf(Class, String)`.
+- [Java SE 26 API — `java.lang.Class`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `getEnumConstants()` cho xử lý generic.
+- [Java SE 26 API — `java.util.EnumSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/EnumSet.html): thao tác tập hợp chuyên biệt cho enum.
+
+**Ghi nhớ:** `values()` để liệt kê, `valueOf(String)` để tra **tên khai báo chính xác**, `Enum.valueOf(Class, String)` để tra tên trong code generic. Với mã từ hệ thống bên ngoài hoặc dữ liệu cần tương thích lâu dài, định nghĩa mã ổn định riêng và quy tắc chuyển đổi ở ranh giới hệ thống.

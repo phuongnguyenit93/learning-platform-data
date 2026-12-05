@@ -1,91 +1,70 @@
-# @Retention với SOURCE, CLASS và RUNTIME
+# `@Retention` với `SOURCE`, `CLASS` và `RUNTIME`
 
-## 1. Retention trả lời câu hỏi annotation được giữ tới đâu
+Annotation là cách gắn **metadata có cấu trúc** lên lớp, phương thức, trường, tham số hoặc những vị trí khác trong mã Java. Từ Java 5, Java có cú pháp annotation và các meta-annotation như `@Retention`, `@Target`. Chúng vẫn là nền tảng của các công cụ phân tích mã, annotation processor, thư viện kiểm thử và nhiều framework Java hiện đại.
 
-Annotation gắn siêu dữ liệu vào mã Java. Sau khi trình biên dịch xử lý mã nguồn và tạo tệp `.class`, không phải annotation nào cũng còn có thể được đọc theo cùng một cách.
+Một annotation có thể được sử dụng khi **biên dịch**, được **lưu trong tệp `.class`**, hoặc được **truy cập qua reflection ở thời điểm chạy**. Ba nhu cầu này không giống nhau. `@Retention` xác định annotation được giữ lại đến giai đoạn nào; lựa chọn sai có thể khiến công cụ cần metadata không nhìn thấy annotation, hoặc khiến chương trình giả định nhầm rằng reflection sẽ đọc được mọi annotation.
 
-Meta-annotation `@Retention` được đặt trên khai báo một kiểu annotation để chỉ định chính sách lưu giữ những lần sử dụng annotation đó:
+**Mục tiêu:** hiểu chính xác ba giá trị `RetentionPolicy.SOURCE`, `RetentionPolicy.CLASS` và `RetentionPolicy.RUNTIME`; viết và sử dụng annotation theo đúng mục đích; biết cách quan sát metadata trong class file và qua reflection; nhận diện các giới hạn thường gặp.
+
+> Bài tập trung vào cơ chế annotation có từ Java 5 và vẫn áp dụng trong Java hiện đại. Các ví dụ sử dụng thư viện chuẩn; một số API hỗ trợ như `Class.getDeclaredAnnotation` (Java 8) được chỉ rõ trong phần giải thích kế thừa.
+
+## 1. `@Retention` điều khiển điều gì?
+
+`java.lang.annotation.Retention` là một **meta-annotation**: annotation dùng để khai báo đặc điểm của **một kiểu annotation khác**.
 
 ```java
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 
 @Retention(RetentionPolicy.RUNTIME)
-@interface Feature {
+@interface RuntimeLabel {
     String value();
 }
 ```
 
-Khi viết `@Feature("search")` trên một lớp, chính sách RUNTIME cho phép annotation đó được giữ để đọc qua reflection lúc chạy.
+Trong đó:
 
-Điểm cần tách rõ:
+- `@interface RuntimeLabel` khai báo kiểu annotation `RuntimeLabel`.
+- `@Retention(...)` quy định thời gian lưu giữ metadata của những lần sử dụng `@RuntimeLabel`.
+- `RetentionPolicy` là enum trong gói `java.lang.annotation`, với ba giá trị `SOURCE`, `CLASS`, `RUNTIME`.
 
-- `@Retention` đặt trên **kiểu annotation**.
-- Chính sách đó điều khiển cách giữ **những lần dùng annotation** trên các phần tử chương trình.
-- Chính sách lưu giữ không tự chạy một hành vi nghiệp vụ, không tự gọi framework và không thay thế đoạn mã đọc annotation.
-
-Đây là cơ chế vẫn dùng trong Java hiện đại. Các ví dụ trong bài chạy được trên Java 17+.
-
-## 2. So sánh ba chính sách
-
-| Chính sách | Khi xử lý mã nguồn | Metadata của lần dùng được ghi vào class file | Đọc lần dùng qua reflection thông thường lúc chạy |
-| --- | --- | --- | --- |
-| SOURCE | Có thể được trình biên dịch/công cụ xử lý | Không | Không |
-| CLASS | Có thể được xử lý | Có | Không |
-| RUNTIME | Có thể được xử lý | Có | Có, qua API phù hợp |
-
-Bảng mô tả trường hợp annotation trên khai báo kiểu như các ví dụ trong bài. Một số vị trí có quy tắc lưu giữ riêng, được lưu ý ở phần cuối.
-
-Thứ tự SOURCE → CLASS → RUNTIME là cách hình dung phạm vi lưu giữ tăng dần. Nó không có nghĩa annotation thuộc chính sách sau thì không thể được đọc ở giai đoạn trước. Chẳng hạn annotation có RUNTIME vẫn có thể được công cụ đọc khi biên dịch.
-
-### SOURCE: chỉ cần thông tin trong quá trình xử lý nguồn
-
-Những lần dùng annotation SOURCE bị loại khỏi metadata của class file. Ví dụ quen thuộc là `@Override` và `@SuppressWarnings`: trình biên dịch dùng chúng để kiểm tra hoặc điều chỉnh cảnh báo, không cần phản chiếu lại chúng từ lớp đã biên dịch.
-
-Nếu tự định nghĩa annotation SOURCE, nó không tự có công dụng kiểm tra như `@Override`. Muốn nó có ý nghĩa riêng, cần trình xử lý/công cụ hiểu annotation đó.
-
-SOURCE không có nghĩa “không sinh mã”. Một công cụ xử lý annotation có thể dùng dữ liệu từ nguồn để sinh mã khác; mã được sinh có thể tồn tại lúc chạy dù annotation nguồn không còn được lưu.
-
-### CLASS: giữ metadata trong tệp nhị phân
-
-Lần dùng annotation CLASS được ghi trong class file, để công cụ đọc bytecode hoặc công cụ phân tích nhị phân có thể sử dụng.
-
-Reflection thông thường như `Class.getAnnotation(...)` không cung cấp annotation có chính sách CLASS. Vì vậy, kết quả null từ reflection không đủ để kết luận annotation đã biến mất khỏi tệp `.class`.
-
-Tên CLASS cũng không nói rằng annotation chỉ dùng được trên lớp; vị trí áp dụng do `@Target` quy định.
-
-### RUNTIME: cho phép đọc metadata lúc chạy
-
-Lần dùng annotation RUNTIME được lưu trong class file và có thể được truy cập qua cơ chế reflection thích hợp.
-
-Ví dụ, một framework có thể đọc annotation trên lớp hoặc phương thức để quyết định cách cấu hình. Công việc đó do framework thực hiện; RUNTIME không tự tạo cơ chế quét lớp, không gọi phương thức và không tự đăng ký đối tượng.
-
-Không phải mọi framework đều bắt buộc dùng RUNTIME cho mọi annotation. Một công cụ xây chỉ mục hoặc đọc bytecode có thể có cách tiêu thụ annotation CLASS. Phải dựa vào cơ chế đọc thực tế của bên sử dụng.
-
-## 3. Nếu không khai báo @Retention thì mặc định là CLASS
-
-Ví dụ:
+Không nhầm meta-annotation `@Retention` với một annotation nghiệp vụ đặt trên lớp đang xử lý:
 
 ```java
-@interface DefaultMark {
+@RuntimeLabel("order-service")
+class OrderService {
 }
 ```
 
-Những lần sử dụng `DefaultMark` có chính sách mặc định CLASS. Chúng không mặc định trở thành annotation runtime chỉ vì kiểu annotation có thể được nạp hoặc vì tên kết thúc bằng `Mark`.
+`@Retention` đặt trên phần **định nghĩa annotation**; `@RuntimeLabel` đặt trên phần **sử dụng annotation**. Không cần lặp lại `@Retention` tại mỗi nơi sử dụng.
 
-Đây là một nguyên nhân thường gặp khi tự viết annotation rồi thấy:
+### Bảng so sánh ba chính sách
+
+| Chính sách | Có trong mã nguồn | Được lưu vào `.class` do compiler tạo? | Có thể đọc bằng core reflection ở runtime? | Nhu cầu tiêu biểu |
+| --- | --- | --- | --- | --- |
+| `SOURCE` | Có | Không | Không | Chỉ thị cho compiler, annotation processor hoặc công cụ phân tích source |
+| `CLASS` | Có | Có, dưới dạng metadata không hiển thị cho reflection thông thường | Không | Công cụ phân tích/chỉnh sửa bytecode, metadata cần tồn tại trong class file |
+| `RUNTIME` | Có | Có, dưới dạng metadata được đánh dấu hiển thị tại runtime | Có, nếu loại phần tử và API reflection hỗ trợ | Framework hoặc chương trình đọc metadata trong lúc chạy |
+
+**Quy tắc chọn đơn giản:** đặt câu hỏi **“Ai cần đọc annotation và đọc ở giai đoạn nào?”**. Chọn `SOURCE` cho nhu cầu chỉ ở lúc biên dịch, `CLASS` cho công cụ cần class file, và `RUNTIME` khi chương trình phải dùng reflection lúc chạy.
+
+Nếu **không viết `@Retention`**, mặc định là **`RetentionPolicy.CLASS`**. Đây là mặc định của ngôn ngữ Java, không phụ thuộc framework hoặc phiên bản JDK.
 
 ```java
-SomeType.class.getAnnotation(DefaultMark.class)
+// Tương đương về chính sách retention:
+@interface FirstMarker {
+}
+
+@Retention(RetentionPolicy.CLASS)
+@interface SecondMarker {
+}
 ```
 
-trả về null. Nếu nhu cầu là đọc bằng reflection lúc chạy, cần khai báo RUNTIME và biên dịch lại các lớp có sử dụng annotation.
+Hai annotation có tên và kiểu khác nhau, nhưng đều có chính sách retention là `CLASS`.
 
-Không nên hiểu mặc định CLASS là có một dòng `@Retention(CLASS)` được tự chèn vào mã nguồn. Đó là chính sách hiệu lực khi thiếu meta-annotation tường minh.
+## 2. `RetentionPolicy.SOURCE`: chỉ cần tại thời điểm biên dịch
 
-## 4. Ví dụ đầy đủ: cùng một lớp, bốn chính sách
-
-Lưu thành `RetentionDemo.java`:
+`SOURCE` nghĩa là annotation được compiler nhận diện trong quá trình xử lý nguồn nhưng **không được ghi vào class file đầu ra**.
 
 ```java
 import java.lang.annotation.ElementType;
@@ -93,168 +72,431 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-public class RetentionDemo {
-    @Retention(RetentionPolicy.SOURCE)
-    @Target(ElementType.TYPE)
-    @interface SourceMark {
+@Retention(RetentionPolicy.SOURCE)
+@Target(ElementType.TYPE)
+@interface ReviewRequired {
+    String ticket();
+}
+
+@ReviewRequired(ticket = "OPS-123")
+class PaymentService {
+}
+```
+
+Một công cụ annotation processing được cấu hình cho quá trình biên dịch có thể đọc `ReviewRequired` và trường `ticket` khi xử lý `PaymentService` từ mã nguồn. Sau khi biên dịch, annotation này **không còn trong `PaymentService.class`**, nên việc quét class file hoặc gọi reflection ở runtime không tìm thấy nó.
+
+Trong JDK, các ví dụ quen thuộc cho chính sách `SOURCE` gồm `@Override` và `@SuppressWarnings`:
+
+```java
+class Parent {
+    void execute() {
     }
+}
 
-    @Retention(RetentionPolicy.CLASS)
-    @Target(ElementType.TYPE)
-    @interface BinaryMark {
-    }
-
-    @Retention(RetentionPolicy.RUNTIME)
-    @Target(ElementType.TYPE)
-    @interface RuntimeMark {
-        String value();
-    }
-
-    @Target(ElementType.TYPE)
-    @interface DefaultMark {
-    }
-
-    @SourceMark
-    @BinaryMark
-    @RuntimeMark("enabled")
-    @DefaultMark
-    static class Example {
-    }
-
-    public static void main(String[] args) {
-        Class<Example> type = Example.class;
-
-        System.out.println("SOURCE="
-                + type.isAnnotationPresent(SourceMark.class));
-        System.out.println("CLASS="
-                + type.isAnnotationPresent(BinaryMark.class));
-        System.out.println("RUNTIME="
-                + type.isAnnotationPresent(RuntimeMark.class));
-        System.out.println("DEFAULT="
-                + type.isAnnotationPresent(DefaultMark.class));
-
-        RuntimeMark mark = type.getAnnotation(RuntimeMark.class);
-        System.out.println("runtime value=" + mark.value());
+class Child extends Parent {
+    @Override
+    void execute() {
+        // Compiler kiểm tra phương thức đang override/implement hợp lệ.
     }
 }
 ```
 
-Biên dịch và chạy:
+`@Override` hữu ích để compiler kiểm tra lỗi khai báo, nhưng phần lớn ứng dụng không cần tìm `@Override` khi đang chạy. Tương tự, `@SuppressWarnings` được compiler dùng để điều chỉnh cảnh báo liên quan mã nguồn.
 
-```shell
+**Lưu ý:** `@Retention(SOURCE)` tự nó không tạo ra một annotation processor, không sinh mã và không thực thi quy tắc nghiệp vụ. Muốn có hành vi tùy chỉnh, phải có compiler/plugin/processor đọc annotation tương ứng và được cấu hình chạy trong quá trình build.
+
+### Khi nào SOURCE phù hợp?
+
+- Một quy tắc kiểm tra hoặc công cụ sinh mã chỉ cần annotation trong lúc compile.
+- Metadata không cần tồn tại trong artifact triển khai.
+- Không có framework runtime nào cần truy vấn annotation đó.
+
+Nếu processor phải xử lý lại **thư viện đã biên dịch** chỉ từ các tệp `.class`, `SOURCE` không phù hợp vì metadata đã biến mất ở ranh giới biên dịch.
+
+## 3. `RetentionPolicy.CLASS`: còn trong bytecode, không hiện qua reflection thường
+
+`CLASS` yêu cầu compiler giữ annotation trong **class file**, nhưng không yêu cầu JVM cung cấp nó qua cơ chế reflection đọc annotation. Theo cách ghi class file tiêu chuẩn, đây là metadata kiểu **runtime-invisible annotation**.
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Retention(RetentionPolicy.CLASS)
+@Target(ElementType.TYPE)
+@interface BuildTag {
+    String value();
+}
+
+@BuildTag("batch-processor")
+class BatchProcessor {
+}
+```
+
+Khi biên dịch, dữ liệu `BuildTag` được lưu trong `BatchProcessor.class`. Một công cụ đọc class file (ví dụ công cụ phân tích bytecode) có thể tra cứu metadata đó mà không cần chạy lớp `BatchProcessor`.
+
+Tuy nhiên, nếu chương trình viết:
+
+```java
+System.out.println(
+        BatchProcessor.class.isAnnotationPresent(BuildTag.class)
+); // false
+```
+
+thì kết quả là `false`: core reflection không trả về annotation có retention `CLASS`. Việc class file có metadata **không đồng nghĩa** API `Class.getAnnotation(...)` có thể đọc nó.
+
+### Khi nào CLASS phù hợp?
+
+- Công cụ cần phân tích hoặc biến đổi class file sau khi code đã compile.
+- Một bước xử lý build cần thông tin còn lại trong bytecode.
+- Không muốn định nghĩa annotation như một hợp đồng phải phản chiếu qua reflection ở runtime.
+
+`CLASS` cũng là chính sách mặc định nếu không có `@Retention`. Vì thế, một lỗi hay gặp là định nghĩa annotation cho framework runtime nhưng quên khai báo `RUNTIME`.
+
+**Không nên xem `CLASS` là biện pháp giữ bí mật metadata.** Tệp `.class` trong JAR vẫn có thể được đọc bằng công cụ phân tích bytecode. Tuy vậy, ngay cả với `RUNTIME`, annotation cũng không phải nơi lưu mật khẩu, token hoặc dữ liệu nhạy cảm.
+
+## 4. `RetentionPolicy.RUNTIME`: có thể đọc trong lúc ứng dụng chạy
+
+`RUNTIME` yêu cầu compiler lưu annotation vào class file dưới dạng metadata **runtime-visible**. Với annotation gắn trên các phần tử phù hợp, Java cung cấp API reflection để đọc nó.
+
+Ví dụ định nghĩa annotation cho phương thức xử lý nghiệp vụ:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface ActionName {
+    String value();
+}
+```
+
+Sử dụng trên một phương thức:
+
+```java
+class OrderActions {
+    @ActionName("approve")
+    public void approve() {
+    }
+}
+```
+
+Đọc annotation bằng reflection:
+
+```java
+import java.lang.reflect.Method;
+
+class ActionReader {
+    public static void main(String[] args) throws NoSuchMethodException {
+        Method method = OrderActions.class.getMethod("approve");
+        ActionName annotation = method.getAnnotation(ActionName.class);
+
+        if (annotation != null) {
+            System.out.println(annotation.value()); // approve
+        }
+    }
+}
+```
+
+Ở ví dụ này, `@Target(ElementType.METHOD)` quy định annotation có thể đặt lên **phương thức**, còn `@Retention(RetentionPolicy.RUNTIME)` cho phép chương trình đọc metadata của phương thức bằng reflection.
+
+Không nên nghĩ một annotation có `RUNTIME` tự động khiến mã thực thi trước/sau phương thức. `@ActionName` chỉ cung cấp metadata; muốn thay đổi luồng xử lý phải có chương trình hoặc framework **chủ động tìm và diễn giải** metadata đó.
+
+### Khi nào RUNTIME phù hợp?
+
+- Framework kiểm tra annotation để cấu hình route, dependency injection, validation hoặc test discovery.
+- Thư viện cần đọc metadata của lớp, phương thức, trường hoặc tham số lúc chạy.
+- Tính năng phụ thuộc `getAnnotation`, `getDeclaredAnnotations`, `isAnnotationPresent` hay API reflection phù hợp.
+
+Thêm `RUNTIME` có thể làm metadata có mặt trong class file và được tải khi cần. Nó **không có nghĩa** mỗi lần gọi phương thức được annotate đều phải chạy reflection hoặc có một overhead cố định; chi phí thực tế phụ thuộc cách chương trình/framework truy cập và cache metadata.
+
+## 5. Thử nghiệm hoàn chỉnh: ba annotation trên cùng một lớp
+
+Có thể đặt các annotation với retention khác nhau lên **cùng một lớp** để so sánh trực tiếp. Ví dụ sau là một tệp `RetentionDemo.java` độc lập:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Retention(RetentionPolicy.SOURCE)
+@Target(ElementType.TYPE)
+@interface SourceOnly {
+}
+
+@Retention(RetentionPolicy.CLASS)
+@Target(ElementType.TYPE)
+@interface ClassOnly {
+}
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface RuntimeVisible {
+    String value();
+}
+
+@SourceOnly
+@ClassOnly
+@RuntimeVisible("orders")
+class OrderService {
+}
+
+public class RetentionDemo {
+    public static void main(String[] args) {
+        Class<OrderService> type = OrderService.class;
+
+        System.out.println(type.isAnnotationPresent(SourceOnly.class));
+        System.out.println(type.isAnnotationPresent(ClassOnly.class));
+        System.out.println(type.isAnnotationPresent(RuntimeVisible.class));
+
+        RuntimeVisible metadata = type.getAnnotation(RuntimeVisible.class);
+        System.out.println(metadata.value());
+    }
+}
+```
+
+**Kết quả mong đợi:**
+
+```text
+false
+false
+true
+orders
+```
+
+Tại sao hai dòng đầu là `false`? Vì `Class.isAnnotationPresent(...)` dùng reflection lúc runtime. `SOURCE` không còn trong class file; `CLASS` có thể còn trong class file nhưng không được hiển thị qua API này. Chỉ `RuntimeVisible` có retention `RUNTIME`.
+
+### Quan sát metadata bằng `javap`
+
+Với JDK có sẵn `javac` và `javap`, có thể tự khảo sát:
+
+```bash
 javac -encoding UTF-8 RetentionDemo.java
+javap -v OrderService
 java RetentionDemo
 ```
 
-Kết quả:
+Trong kết quả `javap -v`, tìm các nhóm thông tin sau:
 
-```text
-SOURCE=false
-CLASS=false
-RUNTIME=true
-DEFAULT=false
-runtime value=enabled
+| Annotation trên `OrderService` | Khi xem class file `OrderService.class` |
+| --- | --- |
+| `@SourceOnly` | Không có metadata annotation này |
+| `@ClassOnly` | Có thể quan sát dưới `RuntimeInvisibleAnnotations` |
+| `@RuntimeVisible` | Có thể quan sát dưới `RuntimeVisibleAnnotations` |
+
+Các tên thuộc tính `RuntimeInvisibleAnnotations` và `RuntimeVisibleAnnotations` là thuật ngữ của định dạng class file. **“Runtime invisible” không có nghĩa “được mã hóa” hoặc “không ai đọc được”**; đó là metadata không được JVM cung cấp qua core reflection theo hợp đồng của `CLASS`.
+
+Ví dụ biên dịch trên môi trường thực tế còn phụ thuộc công cụ, phiên bản JDK và cấu hình compiler, nhưng bản chất ba mức retention không thay đổi.
+
+## 6. `@Retention` và `@Target` giải quyết hai câu hỏi khác nhau
+
+Hai meta-annotation này thường đi cùng nhau nhưng không thay thế nhau:
+
+- `@Target` trả lời: **annotation được phép đặt ở đâu?**
+- `@Retention` trả lời: **annotation còn tồn tại đến giai đoạn nào?**
+
+Ví dụ:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Target({ElementType.FIELD, ElementType.METHOD})
+@Retention(RetentionPolicy.RUNTIME)
+@interface PublicLabel {
+    String value();
+}
 ```
 
-`isAnnotationPresent` kiểm tra khả năng quan sát annotation theo mô hình reflection. Các dòng false cho CLASS và DEFAULT không chứng minh hai lần dùng đó không được ghi trong class file.
+`@PublicLabel` được dùng trên **trường** hoặc **phương thức** và được giữ lại ở runtime; không thể đặt trực tiếp lên lớp vì `ElementType.TYPE` không có trong `@Target`.
 
-Biến `mark` khác null vì `Example` được gắn trực tiếp `RuntimeMark` có RUNTIME. Trong mã tổng quát không biết trước annotation có hiện diện hay không, cần xử lý trường hợp `getAnnotation` trả về null.
+Ví dụ sử dụng:
 
-Một chi tiết quan trọng: chương trình vẫn tham chiếu được tới `SourceMark.class`. SOURCE loại metadata của **lần dùng** `@SourceMark` trên `Example`; nó không cấm trình biên dịch sinh class file cho chính kiểu annotation `SourceMark`.
+```java
+class CustomerRecord {
+    @PublicLabel("customer_name")
+    private String name;
 
-## 5. Kiểm tra class file để phân biệt SOURCE với CLASS
-
-Sau khi biên dịch, dùng công cụ đi kèm JDK:
-
-```shell
-javap -v -p 'RetentionDemo$Example'
+    @PublicLabel("current-name")
+    public String getName() {
+        return name;
+    }
+}
 ```
 
-Cách đặt tên lớp trong dấu nháy đơn phù hợp với PowerShell và các shell phổ biến hỗ trợ dấu nháy đơn; nếu dùng một shell khác, cần giữ nguyên ký tự `$` trong tên lớp lồng.
+Đọc annotation trên trường:
 
-Trong kết quả, quan sát các mục metadata annotation:
+```java
+import java.lang.reflect.Field;
 
-- `RuntimeVisibleAnnotations` chứa lần dùng `RetentionDemo$RuntimeMark` và giá trị `"enabled"`.
-- `RuntimeInvisibleAnnotations` chứa lần dùng `RetentionDemo$BinaryMark` và `RetentionDemo$DefaultMark`.
-- Không có lần dùng `RetentionDemo$SourceMark` trên `Example`.
+class FieldReader {
+    public static void main(String[] args) throws NoSuchFieldException {
+        Field field = CustomerRecord.class.getDeclaredField("name");
+        PublicLabel label = field.getAnnotation(PublicLabel.class);
+        System.out.println(label.value()); // customer_name
+    }
+}
+```
 
-Ở đây, “Invisible” nghĩa là không được cung cấp qua reflection runtime thông thường. Metadata vẫn có trong class file và công cụ phân tích class file vẫn đọc được nó.
+Không cần gọi `setAccessible(true)` chỉ để đọc metadata annotation của một `Field` đã lấy được bằng reflection. Tuy nhiên, việc **truy cập giá trị của trường private** là một hoạt động khác và phải tôn trọng các quy tắc truy cập.
 
-Không nên chỉ tìm chuỗi tên annotation trong mọi tệp `.class` để kết luận retention. Tệp của chính kiểu annotation, tham chiếu trong phương thức kiểm tra hoặc dữ liệu khác có thể chứa tên đó. Cần xem đúng class file và đúng thuộc tính annotation của phần tử được gắn annotation.
+**Đừng suy luận:** vì annotation có `RUNTIME` nên mọi API `Class.getAnnotation(...)` sẽ tìm thấy nó. Annotation đặt trên **field** phải đọc từ `Field`; đặt trên **method** phải đọc từ `Method`; đặt trên **parameter** phải dùng API phản ánh tham số tương ứng. Các annotation đặt lên vị trí **type use** có API reflection riêng như `AnnotatedType` trên JDK hiện đại.
 
-Bytecode của ví dụ giúp phân biệt:
+Một trường hợp giới hạn khác là annotation khai báo trên **biến cục bộ**: việc có `RUNTIME` không tạo ra API core reflection thông thường để lấy annotation khai báo của biến cục bộ sau biên dịch. Vì vậy chọn retention dựa trên cả nơi sử dụng và phương thức đọc metadata.
 
-1. SOURCE không lưu lần dùng trong class file đích.
-2. CLASS có lưu lần dùng nhưng reflection không thấy.
-3. RUNTIME có lưu lần dùng và reflection đọc được.
+## 7. `@Inherited` và reflection: hai khái niệm khác nhau
 
-## 6. Chọn retention theo bên tiêu thụ metadata
+`@Retention(RUNTIME)` cho phép đọc annotation bằng reflection; nó **không tự động làm annotation được kế thừa** bởi lớp con.
 
-### Chọn SOURCE khi nhu cầu kết thúc ở xử lý nguồn
+Nếu muốn Java reflection xem một annotation trên **khai báo lớp cha** là hiện diện khi hỏi lớp con, có thể dùng `@Inherited`:
 
-Phù hợp khi annotation phục vụ kiểm tra nguồn hoặc sinh mã và các bên dùng class file sau đó không cần đọc lại annotation gốc.
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Inherited;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 
-Cần kiểm tra vòng đời công cụ. Nếu một công cụ ở bước sau chỉ có class file và không có nguồn, annotation SOURCE không còn là dữ liệu đầu vào cho bước đó.
+@Inherited
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface Audited {
+}
 
-### Chọn CLASS khi công cụ cần đọc dữ liệu từ class file
+@Audited
+class BaseService {
+}
 
-Phù hợp khi có công cụ quét bytecode, tạo chỉ mục hoặc phân tích nhị phân được thiết kế để đọc annotation đó mà không cần reflection trên các lớp đã nạp.
+class ChildService extends BaseService {
+}
 
-CLASS là một lựa chọn có ý nghĩa riêng; không phải một trạng thái “annotation chưa cấu hình xong”. Nhưng nếu bên tiêu thụ chỉ dùng `getAnnotation`, CLASS không đáp ứng nhu cầu đó.
+class InheritanceDemo {
+    public static void main(String[] args) {
+        System.out.println(
+            ChildService.class.isAnnotationPresent(Audited.class)
+        ); // true
 
-### Chọn RUNTIME khi metadata phải có sẵn cho reflection
+        System.out.println(
+            ChildService.class.getDeclaredAnnotation(Audited.class)
+        ); // null
+    }
+}
+```
 
-Phù hợp khi ứng dụng hoặc framework thực sự đọc annotation lúc chạy qua reflection.
+Vì `@Audited` được khai báo trực tiếp trên `BaseService`, `getDeclaredAnnotation` của `ChildService` không tìm thấy annotation đó. Nhưng `isAnnotationPresent` có thể báo `true` nhờ ngữ nghĩa `@Inherited` khi truy vấn qua `Class`.
 
-Không cần chọn RUNTIME cho mọi annotation theo thói quen. Việc giữ thêm metadata không thay thế thiết kế rõ ràng về nơi đặt annotation, cách đọc, thời điểm đọc và ý nghĩa của các phần tử.
+`Class.getDeclaredAnnotation(Class)` được bổ sung trong Java 8. Khi làm việc với mã Java 5, có thể quan sát các annotation khai báo trực tiếp bằng `getDeclaredAnnotations()` và duyệt mảng kết quả.
 
-Nếu đổi annotation từ CLASS/SOURCE sang RUNTIME, phải biên dịch lại các lớp sử dụng để class file của chúng có đúng metadata. Chỉ thay tệp chứa định nghĩa annotation không thể làm xuất hiện hồi tố lần dùng đã bị loại khỏi một class file cũ.
+Giới hạn quan trọng: `@Inherited` chỉ áp dụng cho cơ chế tìm annotation trên **lớp con trong chuỗi kế thừa class**. Nó **không** đồng nghĩa annotation trên interface hoặc phương thức bị override sẽ tự động được kế thừa theo cùng cách.
 
-## 7. Retention độc lập với các quy tắc nào?
+Điểm cần nhớ ở đây là `@Retention` trả lời **“có thể còn đọc được không?”**, còn `@Inherited` trả lời một phần của câu hỏi **“khi truy vấn một lớp con, reflection có tính annotation từ lớp cha không?”**.
 
-### @Target: được đặt ở đâu
+## 8. Chọn retention cho công cụ và framework
 
-`@Target` xác định vị trí được phép dùng annotation, ví dụ TYPE hoặc METHOD. Nó không quyết định annotation có được giữ tới runtime.
+| Bối cảnh | Chính sách thường phù hợp | Vì sao |
+| --- | --- | --- |
+| Chỉ thị cho compiler hoặc processor xử lý mã nguồn | `SOURCE` | Không cần mang metadata sang class file |
+| Đánh dấu lớp cho bước phân tích/chỉnh sửa bytecode | `CLASS` | Dữ liệu nằm trong class file nhưng không cần reflection |
+| Đánh dấu phương thức để framework quét bằng reflection | `RUNTIME` | Framework cần metadata khi ứng dụng đang chạy |
+| Metadata cần được compiler và runtime đọc | `RUNTIME` | Vẫn có trong source/build và tồn tại ở runtime |
+| Một marker chỉ dùng trong build, không có consumer đọc class file | Thường là `SOURCE` | Tránh giữ metadata không cần thiết |
+| Không xác định consumer hoặc giai đoạn đọc | Cần làm rõ hợp đồng trước khi chọn | Không nên chọn `RUNTIME` theo thói quen |
 
-`@Retention` quyết định lưu giữ, không cho phép bỏ qua lỗi đặt annotation sai vị trí. Trong ví dụ, cả ba kiểu SourceMark, BinaryMark, RuntimeMark đều có cùng target TYPE nhưng retention khác nhau.
+Một số thư viện hoặc framework có cơ chế phân tích class file lúc khởi động, trong bước build, hoặc trong công đoạn tạo metadata. Chúng có thể có quy tắc riêng về annotation cần giữ ở `CLASS` hay `RUNTIME`. Vì vậy khi dùng annotation do framework cung cấp, phải tuân thủ hợp đồng của annotation/framework đó; không tự đổi retention của một annotation tùy chỉnh nếu consumer chưa được kiểm tra.
 
-### @Inherited: tra cứu qua lớp cha
+**Ví dụ tình huống:** một thư viện muốn tìm các phương thức có `@ActionName` lúc runtime bằng `Method.getAnnotation(...)`. Nếu ai đó sửa định nghĩa thành `@Retention(CLASS)`, source code dùng `@ActionName` có thể vẫn biên dịch, nhưng consumer runtime sẽ không tìm được metadata. Đây là lỗi thiết kế hợp đồng, không phải lỗi ở cú pháp sử dụng annotation.
 
-RUNTIME không tự làm annotation trên lớp cha trở thành annotation được kế thừa khi tra cứu lớp con. Đó là một quy tắc riêng liên quan tới `@Inherited` và cách dùng API tra cứu.
+### Thay đổi retention sau khi đã biên dịch
 
-Không nên xem kết quả null ở lớp con là bằng chứng retention sai mà chưa kiểm tra nơi annotation được đặt và chính sách kế thừa.
+Retention được compiler sử dụng **khi biên dịch các chỗ dùng annotation**. Nếu đổi `@Retention(CLASS)` thành `@Retention(RUNTIME)` trong định nghĩa annotation, các class file đã được build trước đó **không tự được viết lại** để chuyển metadata từ runtime-invisible sang runtime-visible. Cần build lại các lớp đã được annotate trước khi kỳ vọng reflection nhìn thấy annotation.
 
-### Annotation processing: ai đọc trong quá trình biên dịch
+Tương tự, muốn bỏ metadata `RUNTIME` khỏi artifact đã phát hành, phải build lại những class file liên quan. Thay đổi mã nguồn annotation không tác động ngược tới các JAR đã biên dịch.
 
-Retention không tự bật một bộ xử lý annotation. Một annotation tự định nghĩa vẫn cần bộ xử lý được cấu hình nếu muốn kiểm tra hoặc sinh mã.
+## 9. Lỗi thường gặp
 
-Bộ xử lý làm việc với mô hình phần tử trong quá trình biên dịch; annotation có RUNTIME không vì thế bị loại khỏi khả năng xử lý ở giai đoạn này. Retention quy định lưu giữ, không phải danh sách duy nhất các giai đoạn công cụ được phép đọc dữ liệu.
+| Lỗi | Biểu hiện | Cách khắc phục |
+| --- | --- | --- |
+| Quên `@Retention` trên annotation dùng cho reflection | `getAnnotation(...)` trả về `null` | Khai báo `@Retention(RUNTIME)` trên kiểu annotation và build lại nơi sử dụng |
+| Hiểu `CLASS` là không có trong bytecode | Công cụ `javap` vẫn thấy metadata | Phân biệt class file với reflection |
+| Mong reflection đọc annotation `SOURCE` | Không tìm thấy lúc chạy | Chuyển nhu cầu sang compile time hoặc chọn retention phù hợp |
+| Đọc annotation field bằng `SomeClass.class.getAnnotation(...)` | Không tìm được annotation trên field | Lấy `Field` rồi đọc annotation của field |
+| Tưởng `RUNTIME` tự kích hoạt nghiệp vụ | Annotation tồn tại nhưng không có hành vi | Viết hoặc cấu hình consumer/processor cần thiết |
+| Tưởng `@Inherited` bao phủ method và interface | Không thấy annotation như kỳ vọng | Thiết kế quy tắc tìm annotation riêng nếu cần |
+| Đổi retention nhưng không build lại các lớp dùng annotation | Runtime vẫn quan sát hành vi cũ | Recompile/rebuild artifact chứa chỗ dùng |
+| Ghi token, secret vào giá trị annotation | Dữ liệu có thể bị trích từ class file | Đặt bí mật trong cơ chế quản lý cấu hình phù hợp |
 
-## 8. Ngoại lệ vị trí cần biết
+Một lưu ý riêng về **dữ liệu nhập từ bên ngoài**: metadata annotation mô tả khai báo của chương trình; nó không thay thế kiểm tra tính hợp lệ của dữ liệu người dùng. Ví dụ, một annotation `@Required` trong framework chỉ có tác dụng nếu consumer thực sự kiểm tra đối tượng theo quy tắc đã cấu hình.
 
-Bảng đầu bài áp dụng trực tiếp cho ví dụ gắn annotation trên khai báo kiểu. Không nên suy rộng rằng mọi lần dùng có RUNTIME ở bất kỳ vị trí nào cũng có thể lấy bằng `Class.getAnnotation`.
+## 10. Bài tập tự kiểm tra
 
-- Annotation trên phương thức phải được đọc từ đối tượng `Method` tương ứng; tương tự với trường và tham số.
-- Annotation trên khai báo biến cục bộ hoặc khai báo tham số của biểu thức lambda không được giữ trong biểu diễn nhị phân chỉ nhờ đặt RUNTIME.
-- Annotation đặt trên một lần dùng kiểu (type-use annotation) có cơ chế lưu giữ và API đọc riêng, chẳng hạn các API thuộc mô hình `AnnotatedType` tại những vị trí phản chiếu được. Nó không tự trở thành annotation trên khai báo lớp.
-- Không phải mọi vị trí có dữ liệu type-use trong class file đều có một đối tượng reflection trực tiếp cho từng biểu thức trong thân phương thức.
+**Bài 1 — Dự đoán khả năng đọc:**
 
-Vì vậy, khi không đọc được annotation, cần kiểm tra cả **retention**, **vị trí gắn** và **API đang dùng để đọc**.
+```java
+@Retention(RetentionPolicy.CLASS)
+@Target(ElementType.TYPE)
+@interface IndexHint {
+}
 
-## 9. Quy trình kiểm tra khi reflection trả về null
+@IndexHint
+class CustomerIndex {
+}
+```
 
-1. Annotation có được gắn trực tiếp ở phần tử đang đọc không?
-2. Kiểu annotation đã có `@Retention(RUNTIME)` chưa?
-3. Đã biên dịch lại lớp sử dụng annotation sau khi đổi chính sách chưa?
-4. Đang đọc đúng lớp/phương thức/trường hoặc mô hình type-use chưa?
-5. Nếu tra cứu trên lớp con, có đang nhầm retention với kế thừa annotation không?
-6. Nếu mục tiêu là đọc từ class file, đã dùng công cụ đọc bytecode thay vì chỉ dùng reflection chưa?
+Hỏi: `CustomerIndex.class.isAnnotationPresent(IndexHint.class)` trả về gì? Metadata có thể xuất hiện khi xem `CustomerIndex.class` bằng công cụ đọc class file không?
 
-Thực hành: đổi `BinaryMark` trong ví dụ thành RUNTIME, biên dịch lại rồi chạy. Dòng `CLASS=` sẽ trở thành true vì nó đang kiểm tra tên kiểu `BinaryMark`, còn chính sách thực của kiểu đó đã đổi. Sau đó xem lại `javap` để thấy lần dùng chuyển từ nhóm invisible sang visible.
+**Đáp án:** kết quả là `false`; thông tin `IndexHint` vẫn được lưu dưới dạng annotation không hiển thị với reflection, nên công cụ đọc class file có thể tìm thấy.
 
-## Tài liệu đối chiếu
+**Bài 2 — Phát hiện default:**
 
-- [RetentionPolicy — Ý nghĩa SOURCE, CLASS, RUNTIME](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/annotation/RetentionPolicy.html).
-- [Retention — Chính sách mặc định CLASS](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/annotation/Retention.html).
-- [JLS §9.6.4.2 — Quy tắc retention](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.2).
-- [JVMS §4.7.17 — RuntimeInvisibleAnnotations](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-4.html#jvms-4.7.17).
+```java
+@interface ServiceFlag {
+    String value();
+}
+```
+
+Hỏi: không có `@Retention` thì mặc định là `SOURCE`, `CLASS` hay `RUNTIME`? Một framework chỉ dùng reflection có đọc được `@ServiceFlag` không?
+
+**Đáp án:** mặc định là `CLASS`; core reflection không đọc được `@ServiceFlag` được dùng trên lớp/phương thức. Nếu muốn dùng như một marker runtime, cần khai báo retention `RUNTIME` và build lại các lớp liên quan.
+
+**Bài 3 — Chọn chính sách:**
+
+Một annotation `@GenerateMapper` được processor đọc khi compile để sinh lớp chuyển đổi dữ liệu; ứng dụng không dùng annotation đó lúc chạy. Chọn retention nào? Nếu một công cụ khác chỉ được cung cấp JAR đã biên dịch và phải tìm `@GenerateMapper`, lựa chọn có thay đổi không?
+
+**Đáp án:** với processor chỉ làm việc lúc compile source, `SOURCE` là đủ. Nếu cần truy vấn metadata từ class file đã biên dịch, phải giữ ít nhất tới `CLASS`; nếu muốn core reflection đọc lúc runtime thì chọn `RUNTIME`.
+
+**Bài 4 — Đọc đúng vị trí:**
+
+```java
+class Item {
+    @PublicLabel("sku")
+    private String code;
+}
+```
+
+Hỏi: vì sao `Item.class.getAnnotation(PublicLabel.class)` không tìm thấy metadata? Viết cách đọc đúng.
+
+**Đáp án:** annotation đặt lên **field**, không phải lớp. Với `PublicLabel` định nghĩa ở phần 6:
+
+```java
+java.lang.reflect.Field field = Item.class.getDeclaredField("code");
+PublicLabel label = field.getAnnotation(PublicLabel.class);
+System.out.println(label.value()); // sku
+```
+
+Đoạn đọc này cần được đặt trong phương thức xử lý hoặc khai báo `throws NoSuchFieldException` (hoặc bắt ngoại lệ) theo đúng quy tắc Java.
+
+## Ghi nhớ
+
+- `@Retention(SOURCE)`: chỉ dùng khi xử lý source/compile; không xuất hiện trong class file.
+- `@Retention(CLASS)`: còn trong class file nhưng không hiển thị qua core reflection; đây cũng là **mặc định** nếu bỏ qua `@Retention`.
+- `@Retention(RUNTIME)`: còn trong class file và có thể đọc qua reflection khi phần tử và API tương ứng hỗ trợ.
+- `@Retention` điều khiển **thời gian lưu giữ**; `@Target` điều khiển **vị trí sử dụng**; `@Inherited` có quy tắc riêng khi truy vấn annotation của lớp con.
+- Annotation tự nó là metadata; compiler, processor hoặc framework phải có logic đọc và áp dụng metadata thì mới tạo hành vi.
+- Khi thay đổi retention, build lại các class file sử dụng annotation và kiểm tra đúng cơ chế mà consumer dùng để đọc.

@@ -1,551 +1,607 @@
 # Đơn ánh, toàn ánh và song ánh
 
-Một hàm gán cho mỗi đầu vào đúng một đầu ra. Nhưng điều đó chưa nói hai đầu vào khác nhau có thể trùng đầu ra hay không, hoặc mọi phần tử của tập đích có được hàm đạt tới hay không.
+Khi mô tả một hàm số, chỉ biết mỗi đầu vào cho ra một đầu ra là chưa đủ để hiểu toàn bộ cách hàm liên kết hai tập hợp. Ta còn cần biết hai đầu vào khác nhau có thể cho cùng một đầu ra hay không, mọi phần tử ở tập đích có được nhận tới hay không, và liệu mỗi đầu ra có tương ứng với đúng một đầu vào hay không. Ba câu hỏi này dẫn đến ba tính chất quan trọng: **đơn ánh**, **toàn ánh** và **song ánh**.
 
-Ba khái niệm trả lời các câu hỏi đó là:
+Các tính chất này là nền tảng để phân tích hàm số trong toán rời rạc và khoa học máy tính. Chúng giúp xác định phép ánh xạ có giữ được tính phân biệt của dữ liệu, có bao phủ toàn bộ miền đích và có thể đảo ngược hay không. Những ý tưởng đó xuất hiện trong thiết kế mã định danh, chuyển đổi dữ liệu, biểu diễn cấu trúc, chứng minh thuật toán và so sánh kích thước tập hợp.
 
-- **Đơn ánh:** không gộp hai đầu vào phân biệt thành cùng một đầu ra.
-- **Toàn ánh:** đạt tới mọi phần tử của tập đích đã chọn.
-- **Song ánh:** đồng thời đơn ánh và toàn ánh.
+## 1. Miền xác định, miền đích và tập giá trị
 
-Chúng giúp mô tả mã định danh, phép mã hóa có thể khôi phục, quan hệ giữa số lượng phần tử và những điều kiện cần để một hàm có hàm nghịch đảo.
+### 1.1. Định nghĩa hàm số
 
-## 1. Luôn ghi miền xác định và tập đích
+Một hàm \(f:A\rightarrow B\) gán cho mỗi phần tử \(x\in A\) đúng một phần tử \(f(x)\in B\).
 
-Xét một hàm:
+- \(A\) là **miền xác định** (domain), chứa các đầu vào được phép.
+- \(B\) là **miền đích** (codomain), chứa các giá trị đầu ra được phép theo định nghĩa hàm.
+- \(f(x)\) là ảnh của \(x\) qua hàm \(f\).
+- **Tập giá trị** (image hoặc range) là tập các đầu ra thực sự đạt được:
 
-$$
-f:A\to B.
-$$
+\[
+f(A)=\{f(x)\mid x\in A\}\subseteq B.
+\]
 
-Trong đó:
+Miền đích và tập giá trị có liên quan nhưng không nhất thiết bằng nhau. Miền đích được chỉ định khi định nghĩa hàm; tập giá trị được xác định từ hành vi thực tế của hàm trên toàn miền xác định.
 
-- $A$ là miền xác định.
-- $B$ là tập đích.
-- Mỗi $x\in A$ có đúng một giá trị $f(x)\in B$.
+Ví dụ, xét:
 
-Ảnh của hàm là:
+\[
+f:\mathbb{R}\rightarrow\mathbb{R},\qquad f(x)=x^2.
+\]
 
-$$
-f(A)=\{f(x)\mid x\in A\}.
-$$
+Miền đích là \(\mathbb{R}\), nhưng tập giá trị là \([0,\infty)\), vì bình phương của số thực không âm và mọi số thực không âm đều là bình phương của một số thực.
 
-Luôn có:
+Nếu thay miền đích thành \([0,\infty)\), ta có một hàm khác về mặt đặc tả:
 
-$$
-f(A)\subseteq B,
-$$
+\[
+g:\mathbb{R}\rightarrow[0,\infty),\qquad g(x)=x^2.
+\]
 
-nhưng không nhất thiết $f(A)=B$.
+Quy tắc tính không đổi, nhưng tính toàn ánh sẽ thay đổi vì miền đích đã được thu hẹp.
 
-Ví dụ, với:
+### 1.2. Tính chất phụ thuộc vào cả hai tập
 
-$$
-f:\mathbb Z\to\mathbb Z,\qquad f(n)=2n,
-$$
+Khi xét đơn ánh, toàn ánh hay song ánh, phải nêu rõ miền xác định và miền đích. Chỉ viết công thức \(f(x)=x^2\) là chưa đủ để kết luận hàm có toàn ánh hay song ánh.
 
-ảnh là tập các số nguyên chẵn. Tập đích vẫn là toàn bộ $\mathbb Z$, bao gồm những số lẻ không được đạt tới.
+Ví dụ:
 
-Một công thức như $x^2$ chưa đủ để phân loại hàm. Cần biết đầu vào được lấy ở đâu và đầu ra được yêu cầu phủ hết tập nào.
+- \(f:\mathbb{R}\rightarrow\mathbb{R}\), \(f(x)=x^2\): không đơn ánh và không toàn ánh.
+- \(g:\mathbb{R}\rightarrow[0,\infty)\), \(g(x)=x^2\): không đơn ánh nhưng toàn ánh.
+- \(h:[0,\infty)\rightarrow[0,\infty)\), \(h(x)=x^2\): vừa đơn ánh vừa toàn ánh, do đó song ánh.
 
-## 2. Đơn ánh: mỗi đầu ra có nhiều nhất một đầu vào
+Ba hàm có cùng quy tắc tính nhưng có các miền khác nhau, nên tính chất ánh xạ khác nhau.
 
-Hàm $f:A\to B$ đơn ánh nếu:
+## 2. Hàm đơn ánh
 
-$$
-\forall x_1,x_2\in A:\quad
+### 2.1. Định nghĩa
+
+Hàm \(f:A\rightarrow B\) được gọi là **đơn ánh** (injective, one-to-one) nếu hai đầu vào khác nhau luôn cho hai đầu ra khác nhau.
+
+Định nghĩa bằng ký hiệu:
+
+\[
+\forall x_1,x_2\in A,\quad
 f(x_1)=f(x_2)\rightarrow x_1=x_2.
-$$
+\]
 
-Dạng tương đương bằng phản đảo:
+Một cách viết tương đương:
 
-$$
-\forall x_1,x_2\in A:\quad
+\[
+\forall x_1,x_2\in A,\quad
 x_1\ne x_2\rightarrow f(x_1)\ne f(x_2).
-$$
+\]
 
-Hai đầu vào phân biệt luôn cho hai đầu ra phân biệt.
+Nói cách khác, không có hai phần tử phân biệt trong miền xác định cùng ánh xạ đến một phần tử của miền đích.
 
-### 2.1. Điều kiện này thêm gì vào định nghĩa hàm?
+### 2.2. Ví dụ về hàm đơn ánh
 
-Định nghĩa hàm đã yêu cầu một đầu vào chỉ có một đầu ra. Đơn ánh yêu cầu thêm rằng hai đầu vào khác nhau cũng không được dùng chung một đầu ra.
+Xét hàm:
 
-Vì vậy:
+\[
+f:\mathbb{Z}\rightarrow\mathbb{Z},\qquad f(x)=3x+2.
+\]
 
-- Một đầu vào có hai đầu ra là vi phạm việc là một hàm theo mô hình đang xét.
-- Hai đầu vào khác nhau có cùng đầu ra vẫn có thể là một hàm hợp lệ, nhưng hàm đó không đơn ánh.
+Ta chứng minh \(f\) đơn ánh. Lấy \(x_1,x_2\in\mathbb{Z}\) tùy ý và giả sử:
 
-### 2.2. Ví dụ đơn ánh
-
-Với:
-
-$$
-f:\mathbb Z\to\mathbb Z,\qquad f(n)=2n,
-$$
-
-nếu $f(a)=f(b)$ thì $2a=2b$, nên $a=b$. Vậy hàm đơn ánh.
-
-Không cần mọi số nguyên đều là đầu ra để có đơn ánh. Tính chất này chỉ ngăn các đầu vào bị gộp với nhau.
-
-### 2.3. Cách bác bỏ đơn ánh
-
-Phủ định của đơn ánh là:
-
-$$
-\exists x_1,x_2\in A:\quad
-x_1\ne x_2\land f(x_1)=f(x_2).
-$$
-
-Chỉ cần một cặp đầu vào phân biệt trùng đầu ra.
-
-Ví dụ, $f(x)=x^2$ trên $\mathbb R$ không đơn ánh vì:
-
-$$
-1\ne-1,
-\qquad f(1)=f(-1)=1.
-$$
-
-## 3. Toàn ánh: tập đích không có phần tử bị bỏ sót
-
-Hàm $f:A\to B$ toàn ánh nếu:
-
-$$
-\forall y\in B\;\exists x\in A:\quad f(x)=y.
-$$
-
-Tương đương:
-
-$$
-f(A)=B.
-$$
-
-Mỗi phần tử của tập đích có ít nhất một đầu vào tạo ra nó. Có thể có nhiều đầu vào cùng tạo ra một phần tử; toàn ánh không yêu cầu duy nhất.
-
-### 3.1. Ví dụ toàn ánh nhưng không đơn ánh
-
-Xét:
-
-$$
-f:\mathbb R\to[0,+\infty),\qquad f(x)=x^2.
-$$
-
-Với $y\ge0$ tùy ý, chọn:
-
-$$
-x=\sqrt y.
-$$
-
-Khi đó $x\in\mathbb R$ và $f(x)=y$. Vậy hàm toàn ánh.
-
-Nhưng $f(1)=f(-1)$ nên hàm không đơn ánh.
-
-### 3.2. Cách bác bỏ toàn ánh
-
-Phủ định của toàn ánh là:
-
-$$
-\exists y\in B\;\forall x\in A:\quad f(x)\ne y.
-$$
-
-Cần tìm một phần tử của tập đích không có đầu vào nào tạo ra nó.
-
-Với:
-
-$$
-f:\mathbb R\to\mathbb R,\qquad f(x)=x^2,
-$$
-
-chọn $y=-1$. Bình phương số thực luôn không âm, nên không có $x\in\mathbb R$ thỏa $x^2=-1$. Hàm không toàn ánh lên $\mathbb R$.
-
-### 3.3. Một lỗi lượng từ thường gặp
-
-Lập luận “với mỗi $x$, ta chọn $y=f(x)$, nên hàm toàn ánh” chưa đúng. Nó chỉ nhắc lại việc mỗi đầu vào có một đầu ra.
-
-Để chứng minh toàn ánh, phải bắt đầu bằng **một $y$ tùy ý trong tập đích**, rồi tìm $x$ tạo ra chính $y$ đó.
-
-## 4. Song ánh: mỗi phần tử đích có đúng một đầu vào
-
-Hàm $f:A\to B$ song ánh nếu nó vừa đơn ánh vừa toàn ánh.
-
-Có thể gộp hai điều kiện thành:
-
-$$
-\forall y\in B\;\exists!x\in A:\quad f(x)=y.
-$$
-
-- Toàn ánh cung cấp sự tồn tại của đầu vào cho mỗi $y$.
-- Đơn ánh cung cấp tính duy nhất của đầu vào đó.
-
-Song ánh thiết lập một cách ghép đôi một một giữa các phần tử của $A$ và $B$.
-
-Không phải mọi đầu vào phải khác mọi đầu ra: hai tập có thể trùng nhau. Điều cần kiểm tra là cách các phần tử được ghép, không phải tên hoặc loại đối tượng có khác nhau hay không.
-
-## 5. Chứng minh một hàm tuyến tính là song ánh
-
-Xét:
-
-$$
-f:\mathbb R\to\mathbb R,\qquad f(x)=3x-2.
-$$
-
-### 5.1. Đơn ánh
-
-Lấy $x_1,x_2\in\mathbb R$ tùy ý và giả sử:
-
-$$
+\[
 f(x_1)=f(x_2).
-$$
+\]
 
-Suy ra:
+Theo định nghĩa hàm:
 
-$$
-3x_1-2=3x_2-2,
-$$
+\[
+3x_1+2=3x_2+2.
+\]
 
-nên $3x_1=3x_2$. Vì $3\ne0$, ta có $x_1=x_2$.
+Trừ 2 ở hai vế rồi chia cho 3:
 
-Vậy $f$ đơn ánh.
+\[
+x_1=x_2.
+\]
 
-### 5.2. Toàn ánh
+Vì hai đầu vào được chọn tùy ý, điều kiện đơn ánh được thỏa mãn.
 
-Lấy $y\in\mathbb R$ tùy ý. Giải phương trình $3x-2=y$ gợi ý chọn:
+### 2.3. Ví dụ không đơn ánh
 
-$$
-x=\frac{y+2}{3}.
-$$
+Xét:
 
-Giá trị này thuộc $\mathbb R$, và:
+\[
+f:\mathbb{Z}\rightarrow\mathbb{Z},\qquad f(x)=x^2.
+\]
 
-$$
-f\left(\frac{y+2}{3}\right)
-=3\cdot\frac{y+2}{3}-2
-=y.
-$$
+Ta có:
 
-Vậy mọi $y$ trong tập đích đều được đạt tới. Hàm toàn ánh.
+\[
+f(2)=4,\qquad f(-2)=4,
+\]
 
-### 5.3. Kết luận
+nhưng \(2\ne-2\). Hai đầu vào khác nhau cho cùng đầu ra, nên \(f\) không đơn ánh.
 
-$f$ vừa đơn ánh vừa toàn ánh, nên song ánh.
+Để bác bỏ tính đơn ánh, chỉ cần một cặp đầu vào phân biệt có cùng ảnh. Đây là một phản ví dụ đủ để kết luận.
 
-Chứng minh toàn ánh không chỉ giải ra một biểu thức cho $x$. Nó còn kiểm tra biểu thức thuộc miền xác định và thay lại để xác nhận đúng đầu ra cần tìm.
+Nếu đổi miền xác định thành số nguyên không âm:
 
-## 6. Cùng công thức nhưng khác miền hoặc tập đích
+\[
+g:\mathbb{N}\rightarrow\mathbb{N},\qquad g(x)=x^2,
+\]
 
-Với công thức $f(x)=x^2$:
+thì \(g\) đơn ánh, vì với \(x_1,x_2\in\mathbb{N}\), từ \(x_1^2=x_2^2\) suy ra \(x_1=x_2\) khi cả hai đều không âm.
 
-| Miền xác định | Tập đích | Đơn ánh? | Toàn ánh? |
-|---|---|:---:|:---:|
-| $\mathbb R$ | $\mathbb R$ | Không | Không |
-| $\mathbb R$ | $[0,+\infty)$ | Không | Có |
-| $[0,+\infty)$ | $\mathbb R$ | Có | Không |
-| $[0,+\infty)$ | $[0,+\infty)$ | Có | Có |
+### 2.4. Cách kiểm tra đơn ánh
 
-Giới hạn miền về số không âm loại cặp trùng đầu ra do hai số đối nhau. Giới hạn tập đích về số không âm loại những phần tử không thể là bình phương số thực.
+Để chứng minh một hàm đơn ánh:
 
-### 6.1. Thay tập đích bằng ảnh
+1. Lấy hai đầu vào tùy ý \(x_1,x_2\) trong miền xác định.
+2. Giả sử \(f(x_1)=f(x_2)\).
+3. Dùng công thức hoặc định nghĩa của hàm để biến đổi.
+4. Chứng minh \(x_1=x_2\).
 
-Với mọi hàm $f:A\to B$, nếu xem cùng quy tắc gán là hàm:
+Để chứng minh hàm không đơn ánh, hãy tìm \(x_1\ne x_2\) nhưng \(f(x_1)=f(x_2)\).
 
-$$
-f:A\to f(A),
-$$
+Không được chỉ kiểm tra vài đầu vào khác nhau rồi kết luận hàm đơn ánh. Muốn chứng minh, phải lập luận cho hai đầu vào tùy ý.
 
-thì hàm toàn ánh lên tập đích mới theo định nghĩa của ảnh.
+### 2.5. Ý nghĩa hình dung
 
-Điều này không làm hàm tự trở thành đơn ánh. Các cặp đầu vào trùng đầu ra vẫn còn nếu trước đó đã có.
+Trong một sơ đồ ánh xạ, tính đơn ánh có nghĩa là mỗi phần tử ở miền đích nhận nhiều nhất một mũi tên từ miền xác định. Có thể có phần tử ở miền đích không nhận mũi tên nào; điều đó không vi phạm tính đơn ánh.
 
-### 6.2. Giới hạn miền cần được khai báo
+Đơn ánh bảo đảm thông tin đầu vào không bị nhập nhằng qua hàm: nếu biết đầu ra và biết đầu ra đó thực sự đến từ một đầu vào, thì không có đầu vào thứ hai khác cũng tạo ra đầu ra ấy.
 
-Hàm bình phương song ánh trên miền không âm không có nghĩa nó song ánh trên toàn bộ số thực. Một chứng minh dùng $x\ge0$ phải có giả thiết đó trong miền hoặc điều kiện của bài toán.
+## 3. Hàm toàn ánh
 
-## 7. Nhìn qua tập các đầu vào tạo cùng một đầu ra
+### 3.1. Định nghĩa
 
-Với $y\in B$, đặt:
+Hàm \(f:A\rightarrow B\) được gọi là **toàn ánh** (surjective, onto) nếu mọi phần tử của miền đích đều là ảnh của ít nhất một phần tử thuộc miền xác định.
 
-$$
-F_y=\{x\in A\mid f(x)=y\}.
-$$
+\[
+\forall y\in B,\quad
+\exists x\in A,\quad f(x)=y.
+\]
 
-Đây là tập các đầu vào đi tới $y$, cũng là nghịch ảnh của tập một phần tử $\{y\}$.
+Điều này tương đương với:
 
-Ba tính chất có thể đọc như sau:
+\[
+f(A)=B.
+\]
 
-| Tính chất | Điều kiện với mọi $y\in B$ |
-|---|---|
-| Đơn ánh | $F_y$ có nhiều nhất một phần tử |
-| Toàn ánh | $F_y$ có ít nhất một phần tử |
-| Song ánh | $F_y$ có đúng một phần tử |
+Khác với đơn ánh, toàn ánh không cấm nhiều đầu vào cùng cho một đầu ra. Nó chỉ yêu cầu không có phần tử nào trong miền đích bị bỏ sót.
 
-Với hàm $x^2:\mathbb R\to\mathbb R$:
+### 3.2. Ví dụ về hàm toàn ánh
 
-- $F_{-1}=\varnothing$.
-- $F_0=\{0\}$.
-- $F_4=\{-2,2\}$.
+Xét:
 
-Một hàm có thể có đúng một đầu vào cho một giá trị riêng mà vẫn không đơn ánh trên toàn miền. Tính đơn ánh yêu cầu điều kiện nhiều nhất một cho **mọi** đầu ra.
+\[
+f:\mathbb{R}\rightarrow[0,\infty),\qquad f(x)=x^2.
+\]
 
-Ký hiệu nghịch ảnh $f^{-1}(\{y\})$ cho tập $F_y$ vẫn có nghĩa khi $f$ không song ánh. Nó không tự khẳng định tồn tại một hàm nghịch đảo $f^{-1}:B\to A$.
+Để chứng minh toàn ánh, lấy \(y\in[0,\infty)\) tùy ý. Khi đó \(y\geq0\), nên tồn tại căn bậc hai không âm \(\sqrt{y}\in\mathbb{R}\). Chọn:
 
-## 8. Hàm nghịch đảo và khôi phục đầu vào
+\[
+x=\sqrt{y}.
+\]
 
-Nếu $f:A\to B$ song ánh, mỗi $y\in B$ có đúng một đầu vào $x$. Ta định nghĩa:
+Ta có:
 
-$$
-f^{-1}(y)=x\quad\text{khi }f(x)=y.
-$$
+\[
+f(x)=(\sqrt{y})^2=y.
+\]
 
-Khi đó:
+Vậy với mọi \(y\) trong miền đích đều tìm được một \(x\) thuộc miền xác định sao cho \(f(x)=y\). Hàm là toàn ánh.
 
-$$
-f^{-1}(f(x))=x\quad\text{với mọi }x\in A,
-$$
+### 3.3. Ví dụ không toàn ánh
 
-và:
+Xét:
 
-$$
-f(f^{-1}(y))=y\quad\text{với mọi }y\in B.
-$$
+\[
+f:\mathbb{R}\rightarrow\mathbb{R},\qquad f(x)=x^2.
+\]
 
-Với $f(x)=3x-2$ trên $\mathbb R$:
+Mọi giá trị đầu ra đều không âm. Chẳng hạn, không tồn tại \(x\in\mathbb{R}\) sao cho:
 
-$$
-f^{-1}(y)=\frac{y+2}{3}.
-$$
+\[
+x^2=-1.
+\]
 
-### 8.1. Vì sao đơn ánh cần cho khôi phục?
+Vì \(-1\in\mathbb{R}\) nhưng không có phần tử nào trong miền xác định ánh xạ tới \(-1\), hàm không toàn ánh lên \(\mathbb{R}\).
 
-Giả sử có một hàm $g:B\to A$ thỏa:
+### 3.4. Cách kiểm tra toàn ánh
 
-$$
-g(f(x))=x\quad\text{với mọi }x\in A.
-$$
+Để chứng minh toàn ánh:
 
-Nếu $f(x_1)=f(x_2)$, áp dụng $g$ vào hai vế được:
+1. Lấy \(y\) tùy ý thuộc miền đích \(B\).
+2. Giải phương trình \(f(x)=y\) theo \(x\), hoặc xây dựng trực tiếp một \(x\).
+3. Chứng minh giá trị \(x\) tìm được thuộc miền xác định \(A\).
+4. Thay lại để xác nhận \(f(x)=y\).
 
-$$
-x_1=g(f(x_1))=g(f(x_2))=x_2.
-$$
+Để chứng minh không toàn ánh, chỉ cần tìm một \(y\in B\) không có tiền ảnh trong \(A\).
 
-Vậy $f$ phải đơn ánh. Nếu hai đầu vào đã biến thành cùng một mã, một hàm chỉ nhận mã đó không thể trả lại hai đầu vào khác nhau một cách đồng thời.
+Một lỗi thường gặp là tìm được nghiệm của \(f(x)=y\) nhưng nghiệm đó không thuộc miền xác định. Khi đó chưa chứng minh được toàn ánh.
 
-### 8.2. Vì sao toàn ánh cần cho nghịch đảo trên toàn tập đích?
+### 3.5. Ý nghĩa hình dung
 
-Nếu có $g:B\to A$ với:
+Trong sơ đồ ánh xạ, tính toàn ánh có nghĩa là mỗi phần tử ở miền đích nhận ít nhất một mũi tên. Một phần tử ở miền đích có thể nhận hai hoặc nhiều mũi tên; trường hợp đó vẫn toàn ánh.
 
-$$
-f(g(y))=y\quad\text{với mọi }y\in B,
-$$
+Toàn ánh bảo đảm hàm bao phủ toàn bộ miền đích, nhưng không bảo đảm mỗi đầu ra xác định duy nhất một đầu vào.
 
-thì mỗi $y$ có đầu vào $g(y)$ tạo ra nó. Do đó $f$ toàn ánh.
+## 4. Hàm song ánh
 
-Muốn một hàm nghịch đảo hai phía trên toàn bộ $B$, cần cả hai điều kiện, tức $f$ song ánh.
+### 4.1. Định nghĩa
 
-### 8.3. Chỉ chọn một đầu vào chưa phải nghịch đảo hai phía
+Hàm \(f:A\rightarrow B\) là **song ánh** (bijective, one-to-one correspondence) nếu nó vừa đơn ánh vừa toàn ánh.
 
-Với $f:\mathbb R\to[0,+\infty)$, $f(x)=x^2$, hàm $g(y)=\sqrt y$ cho:
+Có thể viết:
 
-$$
-f(g(y))=y.
-$$
+\[
+\begin{aligned}
+&\forall x_1,x_2\in A,\;
+f(x_1)=f(x_2)\rightarrow x_1=x_2,\\
+&\forall y\in B,\;\exists x\in A,\;f(x)=y.
+\end{aligned}
+\]
 
-Nhưng:
+Song ánh tạo ra sự tương ứng một-một giữa hai tập:
 
-$$
-g(f(-1))=1\ne-1.
-$$
+- Mỗi phần tử của \(A\) được ánh xạ tới đúng một phần tử của \(B\), theo định nghĩa hàm.
+- Mỗi phần tử của \(B\) được nhận tới bởi ít nhất một phần tử của \(A\), theo tính toàn ánh.
+- Không có hai phần tử khác nhau của \(A\) cùng ánh xạ đến một phần tử của \(B\), theo tính đơn ánh.
 
-Chọn một căn không âm tạo được một đầu vào cho mỗi đầu ra, nhưng không khôi phục mọi đầu vào ban đầu.
+Kết hợp hai điều kiện cuối, mỗi phần tử của \(B\) có đúng một tiền ảnh trong \(A\).
 
-Nếu $f$ chỉ đơn ánh, có thể nghịch đảo nó trên ảnh $f(A)$; không nên tự coi mọi phần tử ngoài ảnh cũng có đầu vào tương ứng.
+### 4.2. Ví dụ về hàm song ánh
 
-## 9. Tập hữu hạn: số lượng đặt ra những giới hạn
+Xét:
 
-Giả sử $A,B$ hữu hạn, $|A|=m$, $|B|=n$.
+\[
+f:\mathbb{Z}\rightarrow\mathbb{Z},\qquad f(x)=x+5.
+\]
 
-| Tính chất của $f:A\to B$ | Điều kiện số lượng cần có |
-|---|---|
-| Đơn ánh | $m\le n$ |
-| Toàn ánh | $m\ge n$ |
-| Song ánh | $m=n$ |
+**Đơn ánh:** nếu \(f(x_1)=f(x_2)\), thì:
 
-Nếu có nhiều đầu vào hơn vị trí đầu ra, ít nhất hai đầu vào phải trùng đầu ra. Nếu có ít đầu vào hơn phần tử tập đích, không thể phủ hết tập đích.
+\[
+x_1+5=x_2+5\Rightarrow x_1=x_2.
+\]
 
-Các bất đẳng thức là điều kiện cần, không tự chứng minh một hàm cụ thể có tính chất đó. Khi $m<n$, vẫn có thể tạo một hàm không đơn ánh bằng cách gán nhiều đầu vào về cùng một giá trị.
+**Toàn ánh:** lấy \(y\in\mathbb{Z}\) tùy ý. Chọn \(x=y-5\). Vì \(y\) nguyên nên \(x\) cũng nguyên, và:
 
-### 9.1. Hai tập hữu hạn cùng số phần tử
+\[
+f(x)=(y-5)+5=y.
+\]
 
-Nếu $|A|=|B|$ hữu hạn, với một hàm $f:A\to B$:
+Hàm vừa đơn ánh vừa toàn ánh, nên song ánh.
 
-$$
-\text{đơn ánh}
-\quad\leftrightarrow\quad
-\text{toàn ánh}
-\quad\leftrightarrow\quad
-\text{song ánh}.
-$$
+### 4.3. Ví dụ song ánh giữa hai tập khác nhau
 
-Nếu đơn ánh, $m$ đầu vào tạo $m$ đầu ra phân biệt; tập đích cũng có đúng $m$ phần tử, nên được phủ hết.
+Xét:
 
-Nếu toàn ánh, mọi phần tử đích đã có đầu vào. Nếu có hai đầu vào trùng đầu ra, số đầu ra phân biệt sẽ nhỏ hơn $m$, trái với việc phủ hết $m$ phần tử đích.
+\[
+f:\mathbb{N}\rightarrow 2\mathbb{N},\qquad f(n)=2n,
+\]
 
-### 9.2. Không chuyển kết luận này sang tập vô hạn một cách tự động
+với quy ước \(\mathbb{N}=\{0,1,2,\ldots\}\) và \(2\mathbb{N}=\{0,2,4,\ldots\}\).
 
-Trên $\mathbb N=\{0,1,2,\ldots\}$:
+Hàm đơn ánh vì:
 
-$$
-f(n)=n+1
-$$
+\[
+2n_1=2n_2\Rightarrow n_1=n_2.
+\]
 
-đơn ánh nhưng không toàn ánh vì bỏ sót 0.
+Hàm toàn ánh lên \(2\mathbb{N}\) vì mọi phần tử \(y\in2\mathbb{N}\) có dạng \(y=2k\) với \(k\in\mathbb{N}\); chọn \(n=k\) thì \(f(n)=y\).
 
-Cũng trên $\mathbb N$:
+Do đó \(f\) là song ánh. Ví dụ này cho thấy hai tập có thể có cùng lực lượng dù một tập là tập con thực sự của tập kia.
 
-$$
-g(n)=\left\lfloor\frac n2\right\rfloor
-$$
+### 4.4. Bảng phân biệt ba tính chất
 
-toàn ánh vì $g(2k)=k$ với mọi $k\in\mathbb N$, nhưng không đơn ánh vì:
-
-$$
-g(2k)=g(2k+1)=k.
-$$
-
-Miền và tập đích là cùng một tập vô hạn mà đơn ánh và toàn ánh vẫn là hai yêu cầu khác nhau.
-
-### 9.3. Trường hợp tập rỗng
-
-Có đúng một hàm từ $\varnothing$ đến một tập $B$: hàm không có cặp đầu vào–đầu ra nào. Hàm này luôn đơn ánh vì không có hai đầu vào phân biệt để gây trùng.
-
-Nó toàn ánh khi và chỉ khi $B=\varnothing$. Vì vậy hàm từ $\varnothing$ đến $\varnothing$ là song ánh.
-
-Nếu $A\ne\varnothing$ và $B=\varnothing$, không có hàm toàn phần $A\to B$, vì một đầu vào trong $A$ không thể được gán giá trị nào thuộc $B$.
-
-## 10. Ứng dụng trong khoa học máy tính
-
-### 10.1. Mã định danh
-
-Một phép gán mã:
-
-$$
-id:Users\to IDs
-$$
-
-cần đơn ánh nếu hai người dùng khác nhau phải có mã khác nhau.
-
-Không cần toàn ánh lên toàn bộ không gian mã có thể có. Mã chưa được dùng không vi phạm tính duy nhất.
-
-Nếu tập đích được chọn là chính các mã đã được dùng, phép gán lại toàn ánh lên tập đích đó. Cách chọn tập đích ảnh hưởng đúng tính chất đang xét.
-
-### 10.2. Mã hóa có thể giải mã chính xác
-
-Gọi $encode:X\to C$ là phép mã hóa và $decode$ là phép giải mã trên các mã hợp lệ.
-
-Yêu cầu khôi phục:
-
-$$
-decode(encode(x))=x\quad\text{với mọi }x\in X
-$$
-
-buộc $encode$ đơn ánh, theo lập luận ở phần trước.
-
-Có thể chọn $C=encode(X)$ là tập mã hợp lệ. Khi đó $encode:X\to C$ song ánh và giải mã là hàm nghịch đảo trên $C$.
-
-Nếu nhận mọi chuỗi byte làm đầu vào giải mã, những chuỗi không hợp lệ cần có hành vi được mô tả riêng; chúng không tự là phần tử trong ảnh của phép mã hóa.
-
-### 10.3. Hàm băm hữu hạn và va chạm
-
-Nếu miền đầu vào có nhiều phần tử hơn tập mã băm hữu hạn, hàm băm không thể đơn ánh trên toàn miền. Theo nguyên lý đếm, phải có hai đầu vào khác nhau cùng mã.
-
-Chẳng hạn, 10 đối tượng được gán vào 8 mã thì không thể có mã khác nhau cho mọi đối tượng.
-
-Kết luận này xác lập sự tồn tại của va chạm. Nó chưa xác định cặp nào va chạm hoặc cách tìm cặp đó hiệu quả đến mức nào.
-
-## 11. Kiểm tra trên miền hữu hạn
-
-Giả sử $A,B$ hữu hạn và đã có một hàm hợp lệ $f:A\to B$. Liệt kê mỗi phần tử của $A$ đúng một lần:
-
-```text
-image = empty set
-injective = true
-
-for x in A:
-    y = f(x)
-    require y is in B
-
-    if y is already in image:
-        injective = false
-    add y to image
-
-surjective = (image equals B)
-bijective = injective AND surjective
-```
-
-Nếu một đầu ra đã xuất hiện ở một đầu vào trước đó, có hai đầu vào phân biệt trùng đầu ra, nên không đơn ánh.
-
-Sau khi duyệt hết, `image` chính là $f(A)$. So sánh với $B$ kiểm tra toàn ánh.
-
-Cần duyệt mỗi đầu vào một lần. Nếu danh sách đầu vào lặp lại cùng một phần tử, việc gặp lại cùng đầu ra không chứng minh có hai đầu vào phân biệt.
-
-Chi phí phụ thuộc việc tính $f$, so sánh phần tử và kiểm tra tập. Nếu các thao tác này có chi phí trung bình hằng số bằng cấu trúc dữ liệu phù hợp, có thể kiểm tra với số thao tác bậc $O(|A|+|B|)$, cùng vùng lưu ảnh theo số đầu ra phân biệt.
-
-Với miền vô hạn, không thể mặc nhiên kết luận bằng cách duyệt một số mẫu hữu hạn. Khi đó cần lập luận tổng quát hoặc những giả thiết cấu trúc thích hợp.
-
-## 12. Những lỗi thường gặp
-
-| Lỗi | Vấn đề | Cách sửa |
+| Tính chất | Điều kiện trên đầu vào | Điều kiện trên đầu ra |
 |---|---|---|
-| Chỉ nhìn công thức mà bỏ miền và tập đích | Cùng công thức có thể đổi tính chất | Ghi đầy đủ $f:A\to B$ |
-| Hiểu đơn ánh là mỗi đầu vào có một đầu ra | Đó là điều kiện cơ bản của hàm | Kiểm tra hai đầu vào phân biệt có thể trùng đầu ra không |
-| Chứng minh toàn ánh bằng cách chọn $y=f(x)$ | Chưa bắt đầu từ một đích tùy ý | Lấy $y\in B$ tùy ý rồi tìm $x$ |
-| Tìm một cặp trùng mà hai đầu vào thực ra bằng nhau | Chưa có phản ví dụ cho đơn ánh | Nêu rõ $x_1\ne x_2$ |
-| Tìm giá trị không đạt được nhưng nằm ngoài tập đích | Không liên quan yêu cầu toàn ánh | Chọn $y\in B$ |
-| Có công thức nghịch đảo nhưng bỏ điều kiện miền | Có thể không xác định hoặc không khôi phục mọi đầu vào | Kiểm tra hai đẳng thức hợp thành trên đúng miền |
-| Dùng số lượng bằng nhau để suy ra mọi hàm đều song ánh | Một hàm cụ thể vẫn có thể gộp đầu vào | Với tập hữu hạn cùng cỡ, cần chứng minh đơn ánh hoặc toàn ánh |
-| Áp dụng kết quả hữu hạn cho tập vô hạn | Đơn ánh và toàn ánh có thể tách nhau | Giữ giả thiết hữu hạn của lập luận đếm |
+| Đơn ánh | Hai đầu vào khác nhau không có cùng ảnh | Mỗi phần tử miền đích có nhiều nhất một tiền ảnh |
+| Toàn ánh | Không yêu cầu đầu vào khác nhau phải có ảnh khác nhau | Mỗi phần tử miền đích có ít nhất một tiền ảnh |
+| Song ánh | Đơn ánh và toàn ánh | Mỗi phần tử miền đích có đúng một tiền ảnh |
 
-## 13. Bài tập tự kiểm tra
+## 5. So sánh bằng các ví dụ quen thuộc
 
-### Bài 1: Hàm cộng một hằng số
+Các hàm dưới đây giúp thấy rõ tính chất thay đổi theo miền xác định và miền đích:
 
-Phân loại $f:\mathbb Z\to\mathbb Z$, $f(n)=n+5$.
+| Hàm | Đơn ánh? | Toàn ánh? | Giải thích |
+|---|---|---|---|
+| \(f:\mathbb{R}\rightarrow\mathbb{R}, f(x)=x^2\) | Không | Không | \(f(1)=f(-1)\), và không có ảnh âm |
+| \(g:\mathbb{R}\rightarrow[0,\infty), g(x)=x^2\) | Không | Có | Mọi số không âm có căn bậc hai, nhưng hai đầu vào đối nhau cho cùng bình phương |
+| \(h:[0,\infty)\rightarrow[0,\infty), h(x)=x^2\) | Có | Có | Hàm tăng nghiêm ngặt trên miền không âm và mọi \(y\geq0\) có \(x=\sqrt y\) |
+| \(p:\mathbb{R}\rightarrow(0,\infty), p(x)=e^x\) | Có | Có | Hàm mũ tăng nghiêm ngặt và ảnh là mọi số thực dương |
+| \(q:\mathbb{R}\rightarrow\mathbb{R}, q(x)=e^x\) | Có | Không | Không có đầu ra bằng 0 hoặc âm |
+| \(r:\mathbb{Z}\rightarrow\{0,1,2\}, r(n)=n\bmod 3\) | Không | Có | Các số nguyên khác nhau có thể cùng số dư, nhưng cả ba số dư đều đạt được |
 
-**Gợi ý đáp án:** song ánh. Hai đầu ra bằng nhau suy ra hai đầu vào bằng nhau. Với $y\in\mathbb Z$ tùy ý, chọn $n=y-5$ để có $f(n)=y$.
+Ở đây \(n\bmod 3\) là số dư trong tập \(\{0,1,2\}\) khi chia \(n\) cho 3. Với số nguyên âm, quy ước phép lấy số dư phải được xác định nhất quán; các ngôn ngữ lập trình có thể có quy tắc biểu diễn số dư khác nhau.
 
-### Bài 2: Hàm nhân đôi trên số nguyên
+## 6. Hàm ngược và mối liên hệ với song ánh
 
-Phân loại $f:\mathbb Z\to\mathbb Z$, $f(n)=2n$.
+### 6.1. Định nghĩa hàm ngược
 
-**Gợi ý đáp án:** đơn ánh nhưng không toàn ánh. Các số lẻ, chẳng hạn 1, không thuộc ảnh. Nếu đổi tập đích thành tập số nguyên chẵn, hàm trở thành song ánh.
+Với hàm \(f:A\rightarrow B\), một hàm \(g:B\rightarrow A\) được gọi là hàm ngược của \(f\) nếu:
 
-### Bài 3: Giá trị tuyệt đối
+\[
+g(f(x))=x\quad\forall x\in A
+\]
 
-Phân loại $f:\mathbb Z\to\mathbb N$, $f(n)=|n|$, với $\mathbb N=\{0,1,2,\ldots\}$.
+và
 
-**Gợi ý đáp án:** toàn ánh vì mỗi $k\in\mathbb N$ được tạo bởi đầu vào $n=k$. Không đơn ánh vì $f(1)=f(-1)$.
+\[
+f(g(y))=y\quad\forall y\in B.
+\]
 
-### Bài 4: Tập hữu hạn cùng kích thước
+Khi đó ta ký hiệu \(g=f^{-1}\).
 
-Một hàm giữa hai tập cùng có 6 phần tử đã được chứng minh đơn ánh. Có cần chứng minh riêng toàn ánh để kết luận song ánh không?
+Hai đẳng thức có ý nghĩa:
 
-**Gợi ý đáp án:** có thể dùng định lý cho hai tập hữu hạn cùng số phần tử: 6 đầu ra phân biệt phải phủ hết 6 phần tử đích. Do đó hàm toàn ánh và song ánh.
+- Bắt đầu từ \(x\in A\), áp dụng \(f\) rồi \(f^{-1}\) sẽ quay lại đúng \(x\).
+- Bắt đầu từ \(y\in B\), áp dụng \(f^{-1}\) rồi \(f\) sẽ quay lại đúng \(y\).
 
-### Bài 5: Bằng chứng khôi phục
+### 6.2. Hàm có hàm ngược khi và chỉ khi song ánh
 
-Cho $encode:X\to C$ và một hàm $decode:C\to X$ thỏa $decode(encode(x))=x$ với mọi $x\in X$. Hãy chứng minh $encode$ đơn ánh.
+Một hàm \(f:A\rightarrow B\) có hàm ngược hai phía \(f^{-1}:B\rightarrow A\) khi và chỉ khi \(f\) là song ánh.
 
-**Gợi ý đáp án:** nếu $encode(x_1)=encode(x_2)$, áp dụng $decode$ vào hai vế để được $x_1=x_2$.
+**Chiều thứ nhất: có hàm ngược thì đơn ánh và toàn ánh.**
 
-## 14. Quy trình phân loại một hàm
+- Nếu \(f(x_1)=f(x_2)\), áp dụng \(f^{-1}\) vào hai vế:
 
-Có thể thực hiện theo thứ tự:
+  \[
+  f^{-1}(f(x_1))=f^{-1}(f(x_2)).
+  \]
 
-1. Ghi đúng miền xác định, tập đích và quy tắc gán.
-2. Kiểm tra quy tắc thật sự cho một hàm từ miền vào tập đích.
-3. Muốn đơn ánh, bắt đầu từ $f(x_1)=f(x_2)$ hoặc chứng minh đầu vào khác nhau cho đầu ra khác nhau.
-4. Muốn toàn ánh, lấy một phần tử đích tùy ý rồi xây dựng đầu vào tương ứng.
-5. Muốn bác bỏ, đưa ra đúng cặp trùng hoặc đúng phần tử đích bị bỏ sót.
-6. Kết luận song ánh khi cả hai nghĩa vụ đã hoàn tất.
-7. Nếu có hàm nghịch đảo, kiểm tra các đẳng thức khôi phục trên đúng miền.
+  Suy ra \(x_1=x_2\), nên \(f\) đơn ánh.
 
-Đơn ánh nói về việc giữ phân biệt giữa các đầu vào. Toàn ánh nói về việc phủ hết tập đích. Song ánh kết hợp hai điều đó thành một phép ghép đôi mà mỗi phần tử đích có đúng một đầu vào tương ứng.
+- Với mọi \(y\in B\), chọn \(x=f^{-1}(y)\in A\). Khi đó \(f(x)=y\), nên \(f\) toàn ánh.
+
+**Chiều thứ hai: song ánh thì có hàm ngược.**
+
+Vì \(f\) toàn ánh, với mỗi \(y\in B\) có ít nhất một \(x\in A\) sao cho \(f(x)=y\). Vì \(f\) đơn ánh, \(x\) đó là duy nhất. Ta có thể định nghĩa:
+
+\[
+f^{-1}(y)=\text{phần tử duy nhất }x\in A
+\text{ sao cho }f(x)=y.
+\]
+
+Định nghĩa này tạo thành một hàm từ \(B\) đến \(A\), và theo cách xây dựng, nó thỏa hai đẳng thức của hàm ngược.
+
+Vì vậy, song ánh chính là điều kiện để đảo ngược một hàm trên toàn bộ miền đích theo cách xác định duy nhất.
+
+### 6.3. Ví dụ tính hàm ngược
+
+Xét:
+
+\[
+f:\mathbb{R}\rightarrow\mathbb{R},\qquad f(x)=3x-4.
+\]
+
+Đặt \(y=3x-4\). Giải theo \(x\):
+
+\[
+x=\frac{y+4}{3}.
+\]
+
+Vậy:
+
+\[
+f^{-1}(y)=\frac{y+4}{3}.
+\]
+
+Kiểm tra:
+
+\[
+f^{-1}(f(x))
+=\frac{(3x-4)+4}{3}=x
+\]
+
+và
+
+\[
+f(f^{-1}(y))
+=3\left(\frac{y+4}{3}\right)-4=y.
+\]
+
+### 6.4. Vì sao chỉ đơn ánh hoặc chỉ toàn ánh chưa đủ?
+
+- Nếu hàm đơn ánh nhưng không toàn ánh, một số phần tử của miền đích không có tiền ảnh. Không thể định nghĩa hàm ngược trên toàn bộ \(B\), dù có thể đảo hàm trên tập giá trị \(f(A)\).
+- Nếu hàm toàn ánh nhưng không đơn ánh, một đầu ra có thể đến từ nhiều đầu vào. Không thể chọn một đầu vào duy nhất để làm giá trị của hàm ngược mà vẫn thỏa yêu cầu đảo hai phía.
+
+Ví dụ \(f:\mathbb{R}\rightarrow[0,\infty)\), \(f(x)=x^2\) toàn ánh nhưng không đơn ánh. Giá trị 4 có hai tiền ảnh là 2 và \(-2\), nên không có hàm ngược hai phía từ \([0,\infty)\) về \(\mathbb{R}\).
+
+## 7. Tính chất của hợp hàm
+
+Cho hai hàm:
+
+\[
+f:A\rightarrow B,\qquad g:B\rightarrow C.
+\]
+
+Hợp hàm \(g\circ f:A\rightarrow C\) được định nghĩa bởi:
+
+\[
+(g\circ f)(x)=g(f(x)).
+\]
+
+Một số tính chất hữu ích:
+
+- Nếu \(f\) và \(g\) đều đơn ánh thì \(g\circ f\) đơn ánh.
+- Nếu \(f\) và \(g\) đều toàn ánh thì \(g\circ f\) toàn ánh.
+- Nếu \(g\circ f\) đơn ánh thì \(f\) đơn ánh.
+- Nếu \(g\circ f\) toàn ánh thì \(g\) toàn ánh.
+- Nếu \(f\) và \(g\) đều song ánh thì \(g\circ f\) song ánh.
+
+### 7.1. Chứng minh hợp của hai hàm đơn ánh là đơn ánh
+
+Giả sử \(f\) và \(g\) đều đơn ánh. Lấy \(x_1,x_2\in A\) và giả sử:
+
+\[
+(g\circ f)(x_1)=(g\circ f)(x_2).
+\]
+
+Theo định nghĩa hợp hàm:
+
+\[
+g(f(x_1))=g(f(x_2)).
+\]
+
+Vì \(g\) đơn ánh, suy ra \(f(x_1)=f(x_2)\). Vì \(f\) đơn ánh, suy ra \(x_1=x_2\). Do đó \(g\circ f\) đơn ánh.
+
+### 7.2. Chứng minh hợp của hai hàm toàn ánh là toàn ánh
+
+Giả sử \(f\) và \(g\) đều toàn ánh. Lấy \(z\in C\) tùy ý. Vì \(g\) toàn ánh, tồn tại \(y\in B\) sao cho \(g(y)=z\). Vì \(f\) toàn ánh, tồn tại \(x\in A\) sao cho \(f(x)=y\). Khi đó:
+
+\[
+(g\circ f)(x)=g(f(x))=g(y)=z.
+\]
+
+Vậy mọi \(z\in C\) đều có tiền ảnh trong \(A\), nên \(g\circ f\) toàn ánh.
+
+Không nên suy ngược các tính chất này một cách tùy tiện. Chẳng hạn, \(g\circ f\) đơn ánh không buộc \(g\) đơn ánh trên toàn bộ \(B\), vì một số phần tử của \(B\) có thể không thuộc tập giá trị của \(f\).
+
+## 8. Ánh xạ giữa các tập hữu hạn
+
+Với hai tập hữu hạn \(A,B\), ký hiệu \(|A|\) và \(|B|\) là số phần tử của chúng.
+
+### 8.1. Đơn ánh và kích thước tập
+
+Nếu tồn tại một đơn ánh \(f:A\rightarrow B\), thì:
+
+\[
+|A|\leq|B|.
+\]
+
+Lý do là mỗi phần tử của \(A\) cần một ảnh riêng biệt trong \(B\), nên \(B\) phải có ít nhất số phần tử bằng \(A\).
+
+### 8.2. Toàn ánh và kích thước tập
+
+Nếu tồn tại một toàn ánh \(f:A\rightarrow B\), thì:
+
+\[
+|A|\geq|B|.
+\]
+
+Mọi phần tử của \(B\) phải được nhận tới bởi ít nhất một phần tử của \(A\). Một số phần tử của \(A\) có thể cùng ánh xạ đến một phần tử của \(B\), nên \(A\) không thể ít phần tử hơn \(B\).
+
+### 8.3. Khi hai tập hữu hạn có cùng số phần tử
+
+Nếu \(A,B\) hữu hạn và \(|A|=|B|\), thì với mọi hàm \(f:A\rightarrow B\):
+
+- \(f\) đơn ánh khi và chỉ khi \(f\) toàn ánh.
+- Nếu một trong hai tính chất đúng thì hàm song ánh.
+
+Đây là tính chất đặc trưng của tập hữu hạn. Với tập vô hạn, một hàm có thể đơn ánh mà không toàn ánh ngay cả khi hai tập có cùng lực lượng.
+
+### 8.4. Ví dụ
+
+Cho:
+
+\[
+A=\{a,b,c\},\qquad B=\{1,2,3\}.
+\]
+
+Ánh xạ:
+
+\[
+f(a)=1,\quad f(b)=2,\quad f(c)=3
+\]
+
+là song ánh vì mỗi phần tử của \(B\) được nhận tới đúng một lần.
+
+Nếu thay bằng:
+
+\[
+g(a)=1,\quad g(b)=1,\quad g(c)=2,
+\]
+
+thì \(g\) không đơn ánh vì \(a,b\) cùng có ảnh 1; đồng thời không toàn ánh vì phần tử 3 của \(B\) không có tiền ảnh.
+
+## 9. Ứng dụng trong khoa học máy tính
+
+### 9.1. Mã định danh và tính duy nhất
+
+Một hệ thống có thể ánh xạ mỗi đối tượng sang một mã định danh. Nếu yêu cầu hai đối tượng khác nhau không được có cùng mã, phép ánh xạ cần có tính đơn ánh trên tập đối tượng đang xét.
+
+Ví dụ, ánh xạ từ mã nhân viên sang hồ sơ nhân viên cần bảo đảm không có hai nhân viên khác nhau dùng cùng một mã. Nếu dùng hàm băm, va chạm có thể xảy ra; do đó hàm băm nói chung không phải là ánh xạ đơn ánh trên toàn bộ miền đầu vào.
+
+### 9.2. Bao phủ toàn bộ miền đích
+
+Một API chuyển đổi dữ liệu có thể được đặc tả là toàn ánh nếu mọi giá trị hợp lệ ở miền đích đều có thể được tạo ra từ ít nhất một đầu vào hợp lệ.
+
+Ví dụ, khi ánh xạ các trạng thái nội bộ sang tập trạng thái công khai, nếu một trạng thái công khai được định nghĩa nhưng không có trạng thái nội bộ nào ánh xạ tới, phép ánh xạ không toàn ánh lên tập trạng thái công khai đó.
+
+### 9.3. Chuyển đổi có thể đảo ngược
+
+Khi mã hóa và giải mã được yêu cầu khôi phục chính xác dữ liệu, ta thường cần một song ánh giữa các trạng thái hợp lệ của hai biểu diễn.
+
+Nếu hai đầu vào khác nhau bị nhập thành cùng một mã, quá trình giải mã không thể biết đầu vào ban đầu là gì. Nếu một mã đích không thể được tạo ra, phép giải mã cũng không thể nhận mọi mã thuộc miền đích. Song ánh loại bỏ cả hai vấn đề trên trong phạm vi miền đã xác định.
+
+Trong thiết kế thực tế, cần xác định rõ miền dữ liệu hợp lệ, quy tắc chuẩn hóa và cách xử lý dữ liệu ngoài miền trước khi kết luận một chuyển đổi là song ánh.
+
+### 9.4. Đánh chỉ số và cấu trúc dữ liệu
+
+Một mảng có \(n\) vị trí có thể được xem là ánh xạ từ tập chỉ số \(\{0,1,\ldots,n-1\}\) đến các ô nhớ hoặc phần tử được lưu. Nếu mỗi chỉ số tương ứng đúng một ô và mỗi ô trong phạm vi được xét có đúng một chỉ số, phép ánh xạ chỉ số – vị trí là song ánh.
+
+Khi thiết kế bảng tra cứu hoặc cấu trúc lưu trữ, việc xác định ánh xạ có đơn ánh, toàn ánh hay song ánh giúp phát hiện:
+
+- Hai khóa có thể trỏ đến cùng một bản ghi hay không.
+- Có bản ghi nào không thể được truy cập qua khóa hay không.
+- Có thể khôi phục duy nhất khóa từ bản ghi hay không.
+
+### 9.5. Kiểm thử theo tính chất
+
+Thay vì chỉ kiểm tra vài đầu vào cụ thể, có thể xây dựng kiểm thử dựa trên tính chất:
+
+- Với đơn ánh: sinh hai đầu vào khác nhau và kiểm tra ảnh của chúng khác nhau.
+- Với toàn ánh: chọn các giá trị thuộc miền đích và tìm đầu vào tương ứng.
+- Với song ánh: kiểm tra cả hai hướng, đồng thời kiểm tra hai phép hợp với hàm ngược trả về đầu vào ban đầu.
+
+Kiểm thử hữu hạn giúp tìm lỗi, nhưng không thay thế chứng minh tổng quát nếu miền đầu vào vô hạn hoặc quá lớn.
+
+## 10. Quy trình giải bài toán về đơn ánh, toàn ánh và song ánh
+
+Khi gặp một bài toán, có thể làm theo trình tự:
+
+1. **Ghi đầy đủ hàm:** nêu \(f:A\rightarrow B\), công thức và điều kiện miền.
+2. **Xác định tập giá trị:** tìm hoặc mô tả \(f(A)\) để so sánh với \(B\).
+3. **Kiểm tra đơn ánh:** giả sử hai ảnh bằng nhau và chứng minh hai đầu vào bằng nhau.
+4. **Kiểm tra toàn ánh:** lấy đầu ra tùy ý trong \(B\), giải \(f(x)=y\) và kiểm tra nghiệm thuộc \(A\).
+5. **Kết luận song ánh:** chỉ kết luận khi cả hai tính chất đều được chứng minh.
+6. **Nếu cần hàm ngược:** giải \(y=f(x)\) theo \(x\), xác định miền và miền đích của hàm ngược, rồi kiểm tra hai phép hợp.
+
+Với bài toán hữu hạn, có thể lập bảng ánh xạ để phát hiện đầu vào trùng ảnh hoặc đầu ra chưa được nhận tới. Với bài toán tổng quát, cần dùng định nghĩa và chứng minh cho mọi phần tử trong miền.
+
+## 11. Những lỗi thường gặp
+
+- **Không nêu miền đích:** tính toàn ánh không thể được xác định nếu chưa biết tập nào cần được bao phủ.
+- **Nhầm miền đích với tập giá trị:** tập giá trị là các đầu ra thực sự đạt được và luôn là tập con của miền đích.
+- **Nhầm đơn ánh với toàn ánh:** đơn ánh nói về việc các đầu vào có bị trùng ảnh không; toàn ánh nói về việc miền đích có bị bỏ sót không.
+- **Chỉ kiểm tra vài cặp đầu vào:** điều đó không chứng minh đơn ánh trên toàn miền.
+- **Tìm nghiệm ngoài miền xác định:** nghiệm của \(f(x)=y\) phải thuộc \(A\) mới chứng minh được \(y\) có tiền ảnh hợp lệ.
+- **Nhầm tồn tại với duy nhất:** toàn ánh chỉ yêu cầu ít nhất một tiền ảnh; tính đơn ánh mới bảo đảm không có hai tiền ảnh khác nhau.
+- **Kết luận có hàm ngược khi chỉ đơn ánh:** hàm đơn ánh nhưng không toàn ánh không có hàm ngược trên toàn bộ miền đích.
+- **Quên kiểm tra cả hai phép hợp:** hàm ngược hai phía phải khôi phục được cả đầu vào lẫn đầu ra trong đúng miền.
+- **Suy luận từ tập hữu hạn sang tập vô hạn:** tính chất “đơn ánh tương đương toàn ánh” khi hai tập có cùng kích thước hữu hạn không áp dụng chung cho tập vô hạn.
+
+## 12. Tự kiểm tra
+
+1. Phân biệt miền xác định, miền đích và tập giá trị của một hàm.
+2. Viết định nghĩa đơn ánh bằng ký hiệu lượng từ.
+3. Muốn bác bỏ tính đơn ánh, cần tìm loại phản ví dụ nào?
+4. Viết định nghĩa toàn ánh bằng ký hiệu lượng từ.
+5. Vì sao \(f:\mathbb{R}\rightarrow\mathbb{R}\), \(f(x)=x^2\) không toàn ánh?
+6. Một hàm song ánh có bao nhiêu tiền ảnh cho mỗi phần tử của miền đích?
+7. Nêu điều kiện cần và đủ để một hàm có hàm ngược hai phía.
+8. Nếu có một đơn ánh \(A\rightarrow B\) giữa hai tập hữu hạn, quan hệ giữa \(|A|\) và \(|B|\) là gì?
+9. Vì sao hàm băm nói chung không phải là đơn ánh trên toàn bộ miền đầu vào?
+
+**Gợi ý trả lời:**
+
+1. Miền xác định chứa đầu vào; miền đích là tập đầu ra được khai báo; tập giá trị gồm các đầu ra thực sự đạt được.
+2. \(\forall x_1,x_2\in A,\;f(x_1)=f(x_2)\rightarrow x_1=x_2\).
+3. Hai đầu vào phân biệt \(x_1\ne x_2\) nhưng có cùng ảnh.
+4. \(\forall y\in B,\;\exists x\in A,\;f(x)=y\).
+5. Vì các số thực âm, chẳng hạn \(-1\), không có tiền ảnh qua phép bình phương.
+6. Đúng một tiền ảnh.
+7. Hàm phải song ánh, tức vừa đơn ánh vừa toàn ánh.
+8. \(|A|\leq|B|\).
+9. Miền đầu vào thường lớn hơn miền mã đầu ra hữu hạn, nên có thể có nhiều đầu vào cùng mã băm.
+
+## 13. Kết nối với các chủ đề tiếp theo
+
+Đơn ánh, toàn ánh và song ánh cung cấp ba cách nhìn bổ sung về một hàm: giữ sự phân biệt của đầu vào, bao phủ miền đích và tạo tương ứng một-một. Chúng giúp xác định tập giá trị, chứng minh sự tồn tại và duy nhất của tiền ảnh, cũng như xác lập điều kiện để một hàm có thể đảo ngược.
+
+Trong khoa học máy tính, các tính chất này hỗ trợ thiết kế mã định danh, chuyển đổi dữ liệu, ánh xạ chỉ số, kiểm tra tính đầy đủ của API và chứng minh tính đúng đắn của phép mã hóa. Khi phân tích một hàm, hãy luôn nêu rõ miền xác định và miền đích trước khi kết luận về đơn ánh, toàn ánh hoặc song ánh.

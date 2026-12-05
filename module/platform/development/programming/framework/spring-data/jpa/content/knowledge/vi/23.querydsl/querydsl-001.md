@@ -324,7 +324,7 @@ Không nên kết hợp collection fetch join với phân trang một cách tùy
 
 ## 9. Specification là gì?
 
-Spring Data JPA Specification là abstraction để xây dựng predicate bằng JPA Criteria API. Interface Specification<T> có phương thức toPredicate() nhận Root, CriteriaQuery và CriteriaBuilder rồi trả về Predicate.
+Spring Data JPA Specification là abstraction để xây dựng predicate bằng JPA Criteria API. Interface `Specification<T>` có phương thức `toPredicate()` nhận `Root`, `CriteriaQuery` và `CriteriaBuilder` rồi trả về `Predicate`.
 
 Repository cần kế thừa JpaSpecificationExecutor:
 

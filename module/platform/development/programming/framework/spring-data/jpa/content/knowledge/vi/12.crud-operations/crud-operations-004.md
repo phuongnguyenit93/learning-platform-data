@@ -50,10 +50,10 @@ save() không phải lúc nào cũng gọi EntityManager.persist(). Spring Data 
 - Entity mới: gọi persist(entity), thường trả lại chính instance đầu vào.
 - Entity không mới: gọi merge(entity), trả về instance managed nhận trạng thái từ object truyền vào.
 
-Cơ chế nhận diện entity mới mặc định thường kiểm tra:
-1. Nếu entity có thuộc tính @Version không phải kiểu primitive, giá trị version null cho biết entity mới.
-2. Nếu không có version phù hợp, kiểm tra identifier: ID null thường được xem là mới.
-3. Nếu entity implement Persistable, Spring Data dùng isNew() do entity cung cấp.
+Cơ chế nhận diện entity mới mặc định trong Spring Data JPA thường kiểm tra theo thứ tự ưu tiên:
+1. Nếu entity implement `Persistable`, Spring Data dùng `isNew()` do entity cung cấp.
+2. Nếu không implement `Persistable` và entity có thuộc tính `@Version` không phải kiểu primitive, giá trị version `null` cho biết entity mới.
+3. Nếu không có version phù hợp, kiểm tra identifier: ID `null` thường được xem là mới.
 
 Điều này quan trọng với ID tự gán. Nếu một entity mới có ID được gán sẵn, Spring Data có thể xem nó là entity đã tồn tại và chọn merge(). Trong trường hợp đó, provider có thể phải đọc trạng thái hiện có hoặc thực hiện xử lý khác trước khi ghi. Không giả định entity mới có ID khác null sẽ luôn được persist.
 

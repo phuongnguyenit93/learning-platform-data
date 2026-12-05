@@ -1,412 +1,388 @@
 # Giới hạn của việc mã hóa đối tượng bằng chuỗi hữu hạn
 
-Một máy tính lưu và truyền các chuỗi ký hiệu hữu hạn. Điều đó cho phép biểu diễn chính xác rất nhiều đối tượng, kể cả số nguyên lớn tùy ý hoặc những đối tượng vô hạn có quy luật mô tả ngắn. Tuy nhiên, một hệ mã hữu hạn không thể cung cấp một mô tả riêng cho mọi đối tượng của một tập không đếm được.
+Trong chương **Lực lượng và vô hạn**, bài học này phân tích giới hạn toán học của việc biểu diễn đối tượng bằng chuỗi hữu hạn ký hiệu. Một máy tính lưu trữ chương trình, dữ liệu và mô tả bằng những chuỗi có độ dài hữu hạn trên một bảng chữ cái hữu hạn. Điều đó tạo ra một giới hạn quan trọng: chỉ có đếm được nhiều chuỗi hữu hạn, trong khi có những tập đối tượng không đếm được, chẳng hạn tập số thực. Vì vậy, không thể gán một mã hữu hạn chính xác và phân biệt được cho mọi đối tượng thuộc một tập không đếm được.
 
-Giới hạn cần được phân biệt theo mục tiêu: mã có độ dài cố định hay được dài tùy ý nhưng hữu hạn, phải khôi phục chính xác hay chỉ xấp xỉ, và việc mã hóa–giải mã có cần thực hiện bằng thuật toán không.
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc; đồng thời rèn khả năng lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. Kết quả về lực lượng giúp hiểu giới hạn của biểu diễn dữ liệu, chương trình hữu hạn, số có thể tính được, độ chính xác hữu hạn và sự khác nhau giữa mô tả một đối tượng với xấp xỉ đối tượng đó.
 
-Bài học thuộc chương **Lực lượng và vô hạn**, dùng hàm, song ánh và nguyên lý đếm để làm rõ những khả năng và giới hạn đó trong khoa học máy tính.
+Sau bài học, người học có thể:
 
-## 1. Mô hình một hệ mã
+- Mô hình hóa một bộ mã hóa bằng hàm từ tập đối tượng sang tập chuỗi hữu hạn.
+- Chứng minh tập tất cả chuỗi hữu hạn trên bảng chữ cái hữu hạn là đếm được.
+- Phân biệt tập hữu hạn, tập đếm được và tập không đếm được.
+- Giải thích vì sao không thể mã hóa đơn ánh mọi số thực bằng chuỗi hữu hạn trên một bảng chữ cái hữu hạn.
+- Dùng lập luận đường chéo Cantor để chứng minh một số tập chuỗi vô hạn hoặc tập số thực là không đếm được.
+- Phân biệt mô tả hữu hạn, chương trình sinh đối tượng, biểu diễn chính xác và biểu diễn xấp xỉ.
+- Hiểu vì sao chỉ có đếm được nhiều chương trình hữu hạn và số thực tính được, dù tập số thực là không đếm được.
+- Nhận diện những giới hạn này khi thiết kế định dạng dữ liệu, thuật toán và hệ thống số.
 
-Cho bảng chữ cái hữu hạn \(\Sigma\). Tập:
+## 1. Đối tượng, mã và phép giải mã
+
+Giả sử `X` là tập các đối tượng cần biểu diễn, còn `Σ` là một bảng chữ cái hữu hạn, chẳng hạn:
 
 \[
-\Sigma^*
+\Sigma=\{0,1\}
 \]
 
-gồm mọi chuỗi hữu hạn trên \(\Sigma\), kể cả chuỗi rỗng.
+hoặc tập các ký tự ASCII được chọn. Ký hiệu `Σ*` là tập tất cả chuỗi hữu hạn trên `Σ`, bao gồm chuỗi rỗng `ε`.
 
-Giả sử \(A\) là tập đối tượng cần biểu diễn. Một hàm mã hóa có dạng:
+Một bộ mã hóa chính xác có thể được mô hình hóa bằng hàm:
 
 \[
-E:A\rightarrow\Sigma^*.
+enc:X\to\Sigma^*.
 \]
 
-Một hàm giải mã trên tập mã hợp lệ \(C\subseteq\Sigma^*\) có dạng:
+Nếu cần khôi phục chính xác đối tượng từ mã, hai đối tượng khác nhau phải có mã khác nhau:
 
 \[
-D:C\rightarrow A.
+enc(x)=enc(y)\Rightarrow x=y.
 \]
 
-Muốn khôi phục chính xác mọi đầu vào, cần:
+Đó là điều kiện **đơn ánh**. Nếu `enc` không đơn ánh, có hai đối tượng khác nhau cùng mã; chỉ nhìn vào mã sẽ không thể xác định duy nhất đối tượng ban đầu.
+
+Ta cũng có thể mô hình hóa bộ giải mã bằng hàm:
 
 \[
-\boxed{D(E(a))=a\quad\text{với mọi }a\in A.}
+dec:\Sigma^*\rightharpoonup X,
 \]
 
-Điều này cũng đòi \(E(a)\in C\).
-
-### Mã hóa không mất dữ liệu phải đơn ánh
-
-Nếu \(E(a)=E(b)\), áp dụng \(D\) cho hai vế:
+trong đó ký hiệu mũi tên một phần cho biết không phải chuỗi nào cũng cần là mã hợp lệ. Với mọi đối tượng được mã hóa, cần có:
 
 \[
-a=D(E(a))=D(E(b))=b.
+dec(enc(x))=x.
 \]
 
-Vì vậy \(E\) phải đơn ánh. Hai đối tượng khác nhau không được có cùng mã nếu chỉ dùng mã đó để khôi phục chính xác.
+Điều kiện này cũng buộc `enc` phải đơn ánh: nếu `enc(x)=enc(y)`, áp dụng `dec` hai vế sẽ cho `x=y`.
 
-Một hàm biến đổi có mất dữ liệu có thể gộp nhiều đối tượng vào cùng kết quả, nhưng khi đó không có cùng cam kết khôi phục nguyên bản.
+Nếu một chuỗi chỉ mô tả gần đúng đối tượng, hoặc nhiều đối tượng được xem là cùng một kết quả, ta đang xét một phép biểu diễn mất thông tin hoặc một quan hệ tương đương trên đối tượng. Khi đó không thể mặc nhiên coi mã là phép mã hóa chính xác từng đối tượng.
 
-## 2. Mã có độ dài cố định và mã hữu hạn tùy ý
+## 2. Tập chuỗi hữu hạn là đếm được
 
-Với bảng chữ cái nhị phân, có:
+Một tập được gọi là **đếm được** nếu nó hữu hạn hoặc có thể liệt kê thành một dãy hữu hạn hay vô hạn đếm được. Một tập vô hạn đếm được có thể đặt các phần tử tương ứng một-một với các số tự nhiên `0,1,2,...`.
+
+Giả sử bảng chữ cái `Σ` có `k` ký hiệu, với `1≤k<∞`. Xét các chuỗi theo độ dài:
 
 \[
-|\{0,1\}^b|=2^b
+\Sigma^*=\bigcup_{n=0}^{\infty}\Sigma^n.
 \]
 
-chuỗi dài đúng \(b\) bit.
-
-Tập mọi chuỗi dài không quá \(b\) bit, kể cả chuỗi rỗng, có:
+Ở đây `Σ⁰={ε}` chỉ có một chuỗi rỗng. Với mỗi độ dài `n`, số chuỗi là:
 
 \[
-1+2+\cdots+2^b=2^{b+1}-1
+|\Sigma^n|=k^n.
 \]
 
-phần tử.
+Vì `k` hữu hạn, mỗi tập `Σⁿ` là hữu hạn. Tập `Σ*` là hợp đếm được của các tập hữu hạn, nên `Σ*` là đếm được.
 
-Nếu không có một cận chung cho độ dài, nhưng mỗi mã riêng vẫn hữu hạn, ta có tập:
+Có thể hình dung cách liệt kê như sau:
+
+1. Liệt kê chuỗi rỗng `ε`.
+2. Liệt kê tất cả chuỗi có độ dài 1.
+3. Liệt kê tất cả chuỗi có độ dài 2.
+4. Tiếp tục với độ dài 3, 4 và tăng dần.
+
+Trong mỗi độ dài, chọn một thứ tự cố định, chẳng hạn thứ tự từ điển. Mỗi chuỗi hữu hạn sẽ xuất hiện ở một nhóm độ dài cụ thể và ở một vị trí hữu hạn trong nhóm đó. Vì vậy, ta có thể đánh số tất cả chuỗi bằng các số tự nhiên.
+
+### Ví dụ với bảng chữ cái nhị phân
+
+Với `Σ={0,1}`, các chuỗi đầu tiên theo độ dài là:
+
+| Độ dài | Các chuỗi |
+|---:|---|
+| 0 | `ε` |
+| 1 | `0`, `1` |
+| 2 | `00`, `01`, `10`, `11` |
+| 3 | `000`, `001`, `010`, `011`, `100`, `101`, `110`, `111` |
+
+Ở độ dài `n`, có `2ⁿ` chuỗi. Tổng số chuỗi là:
 
 \[
-\{0,1\}^*.
+1+2+2^2+2^3+\cdots
 \]
 
-Tập này vô hạn đếm được: liệt kê theo độ dài tăng dần, rồi theo thứ tự từ điển trong từng độ dài.
+Tổng này không hữu hạn, nhưng các chuỗi vẫn liệt kê được theo độ dài. Do đó `{0,1}*` là vô hạn đếm được, không phải không đếm được.
 
-| Ràng buộc mã | Số mã có thể có |
-|---|---|
-| Đúng \(b\) bit | \(2^b\), hữu hạn |
-| Không quá \(b\) bit | \(2^{b+1}-1\), hữu hạn |
-| Mỗi mã hữu hạn, không có cận độ dài chung | Vô hạn đếm được |
+Kết quả không chỉ đúng với bảng chữ cái nhị phân. Mọi bảng chữ cái hữu hạn, không rỗng đều tạo ra một tập chuỗi hữu hạn đếm được. Thậm chí nếu bảng chữ cái là vô hạn đếm được, `Σ*` vẫn đếm được: với mỗi độ dài hữu hạn `n`, tích Descartes `Σⁿ` đếm được và hợp đếm được của các tập đếm được vẫn đếm được.
 
-Bảng xét mỗi mã như một chuỗi độc lập có độ dài xác định. Nếu ghép nhiều mã thành một luồng, còn cần quy tắc nhận biết ranh giới từng mã.
+## 3. Độ dài mã bị chặn và số lượng mã có thể có
 
-Đổi sang một bảng chữ cái hữu hạn khác không làm thay đổi kết luận đếm được của tập mọi chuỗi hữu hạn. Một bảng chữ cái chỉ có một ký hiệu vẫn cho các chuỗi theo độ dài \(0,1,2,\ldots\); bảng chữ cái rỗng chỉ cho chuỗi rỗng.
+Tập tất cả chuỗi hữu hạn là vô hạn đếm được vì không giới hạn độ dài. Nếu đặt một giới hạn độ dài tối đa `L`, số mã có thể có trở thành hữu hạn.
 
-## 3. Điều kiện về lực lượng để có mã hữu hạn chính xác
-
-Giả sử \(\Sigma\) hữu hạn và không rỗng. Nếu có mã hóa không mất dữ liệu:
+Với bảng chữ cái có `k` ký hiệu, số chuỗi có độ dài đúng `L` là:
 
 \[
-E:A\rightarrow\Sigma^*,
+k^L.
 \]
 
-thì \(A\) có nhiều nhất đếm được phần tử, vì nó được nhúng đơn ánh vào một tập đếm được.
-
-Ngược lại, nếu \(A\) có nhiều nhất đếm được phần tử, về mặt tập hợp có thể gán mã hữu hạn riêng cho từng đối tượng. Chẳng hạn, đánh số các phần tử bằng những số tự nhiên thích hợp, rồi dùng độ dài chuỗi một ký hiệu hoặc một biểu diễn nhị phân để mã hóa chỉ số.
-
-Vì vậy, ở mức tồn tại tập hợp:
+Số chuỗi có độ dài không vượt quá `L` là:
 
 \[
-\boxed{A\text{ có mã hữu hạn chính xác riêng biệt}
-\quad\Longleftrightarrow\quad
-A\text{ có nhiều nhất đếm được phần tử}.}
+\sum_{i=0}^{L}k^i=
+\begin{cases}
+\dfrac{k^{L+1}-1}{k-1},&k>1,\\
+L+1,&k=1.
+\end{cases}
 \]
 
-Phát biểu này chưa bảo đảm có thuật toán hiệu quả để tìm mã, nhận biết mã hợp lệ hoặc giải mã. Những yêu cầu tính toán cần được đặt thêm.
-
-### Cho phép nhiều mã cho một đối tượng không vượt được giới hạn
-
-Một đối tượng có thể có nhiều cách viết, như số hữu tỉ \(1/2\) và \(2/4\). Điều đó không làm một mã có hai ý nghĩa cạnh tranh; mỗi cách viết vẫn được giải mã xác định.
-
-Nhưng ảnh của tập mã đếm được qua một hàm giải mã vẫn có nhiều nhất đếm được phần tử. Cho phép nhiều mã cho cùng đối tượng không giúp phủ hết một tập không đếm được.
-
-## 4. Những đối tượng có mã hữu hạn chính xác
-
-### Số nguyên lớn tùy ý
-
-Mỗi số nguyên có một biểu diễn dấu và chữ số hữu hạn. Không có cận chung cho độ dài, nhưng mỗi số cụ thể vẫn có một mã hữu hạn.
-
-Điều này không có nghĩa một vùng lưu trữ \(b\) bit cố định chứa được mọi số nguyên. Mô hình cho phép độ dài mã tăng theo đối tượng.
-
-### Số hữu tỉ
-
-Một số hữu tỉ được biểu diễn bằng cặp số nguyên \((p,q)\), với \(q>0\), chẳng hạn dùng định dạng tử–mẫu.
-
-Để có dạng chuẩn duy nhất, có thể yêu cầu \(\gcd(p,q)=1\). Dù \(1/3\) có khai triển thập phân vô hạn tuần hoàn, cặp \((1,3)\) vẫn là một mô tả hữu hạn chính xác.
-
-### Tập con hữu hạn của N
-
-Có thể sắp phần tử tăng dần và viết thành danh sách có dấu phân tách. Ví dụ, \(\{2,5,9\}\) có thể được mã hóa bằng chuỗi tương ứng với danh sách `[2,5,9]`; tập rỗng dùng `[]`.
-
-Định dạng cần quy định rõ cú pháp và cách đọc. Khi đã có quy tắc cố định, mỗi tập hữu hạn có một mã hữu hạn.
-
-### Một số đối tượng vô hạn có quy luật
-
-Tập số chẵn có thể được mô tả bằng điều kiện:
+Với mã nhị phân có độ dài đúng 8 bit, chỉ có `2⁸=256` mã. Nếu cho phép độ dài từ 0 đến 8 bit, có:
 
 \[
-\{2n:n\in\mathbb N\}.
+1+2+4+\cdots+256=511
 \]
 
-Dãy toàn bit 0 cũng có một mô tả ngắn. Đối tượng vô hạn không nhất thiết cần ghi từng phần tử trong một mã; một quy tắc hữu hạn có thể xác định nó.
+mã khác nhau.
 
-Tuy nhiên, từ những ví dụ này không được suy ra mọi đối tượng vô hạn đều có một quy tắc hữu hạn như vậy.
-
-## 5. Vì sao không thể mã hóa mọi dãy bit vô hạn?
-
-Tập dãy bit vô hạn:
+Theo nguyên lý Dirichlet (nguyên lý chuồng bồ câu), nếu cần mã hóa đơn ánh `N` đối tượng khác nhau bằng các chuỗi nhị phân có độ dài đúng `L`, điều kiện cần là:
 
 \[
-B=\{0,1\}^{\mathbb N}
-\]
-
-không đếm được. Nhắc lại ý tưởng chứng minh: nếu có danh sách \(b_0,b_1,\ldots\), định nghĩa:
-
-\[
-d(n)=1-b_n(n).
-\]
-
-Dãy \(d\) vẫn là một dãy bit nhưng khác dòng \(n\) ở tọa độ \(n\). Do đó mọi danh sách theo chỉ số tự nhiên đều bỏ sót một dãy.
-
-Trong khi đó, tập mọi mã hữu hạn \(\Sigma^*\) đếm được. Vì vậy không có mã hóa hữu hạn không mất dữ liệu cho **toàn bộ** \(B\) trong cùng một hệ mã.
-
-Tương tự, tập mọi tập con của \(\mathbb N\) tương ứng với các dãy đặc trưng 0–1, nên không thể tất cả đều có mô tả hữu hạn riêng biệt trong một hệ giải mã cố định.
-
-Điều được loại bỏ là khả năng phủ hết toàn bộ tập. Một số dãy vô hạn riêng lẻ vẫn có mã ngắn, như dãy toàn 0 hoặc dãy luân phiên 0, 1.
-
-## 6. Số thực và mô tả hữu hạn
-
-Tập số thực không đếm được. Có thể nối điều này với dãy bit bằng cách gán:
-
-\[
-b\longmapsto r_b=\sum_{n=0}^{\infty}\frac{2b(n)}{3^{n+1}}.
-\]
-
-Mỗi giá trị nằm trong \([0,1]\). Hai dãy khác nhau cho hai số khác nhau: nếu vị trí khác đầu tiên là \(k\), chênh lệch do chữ số đó là \(2/3^{k+1}\), còn tổng mức bù tối đa của toàn bộ phần đuôi chỉ là \(1/3^{k+1}\). Vì vậy chênh lệch không thể bị triệt tiêu.
-
-Ta có một đơn ánh từ tập dãy bit không đếm được vào \([0,1]\), nên \([0,1]\) và \(\mathbb R\) không đếm được.
-
-Do đó một hệ mô tả hữu hạn trên bảng chữ cái hữu hạn không thể có một mã chính xác riêng cho mỗi số thực.
-
-### Một số vô tỉ vẫn có biểu thức hữu hạn
-
-Biểu thức `sqrt(2)` có thể xác định chính xác \(\sqrt2\) khi ngôn ngữ đã quy định ý nghĩa căn không âm. Việc số đó có khai triển thập phân vô hạn không ngăn một biểu thức hữu hạn xác định nó.
-
-Nhưng tập tất cả biểu thức hữu hạn trong một ngôn ngữ cố định vẫn đếm được. Dù ngôn ngữ mô tả được nhiều số thực quen thuộc, nó không thể mô tả chính xác mọi số thực.
-
-### Không thể giấu thông tin trong ngữ cảnh không được tính đến
-
-Nếu cùng mã `x` được gán ý nghĩa khác nhau theo một bảng tra bên ngoài, bảng tra hoặc tham số ngữ cảnh là một phần của thông tin cần để giải mã. Muốn đánh giá giới hạn mã hóa, phải xác định cả hệ giải nghĩa đã cố định và những dữ liệu thay đổi được truyền kèm.
-
-Một mã ngắn chỉ có ý nghĩa xác định khi người nhận có đủ quy tắc và dữ liệu mà nó dựa vào.
-
-## 7. Biểu diễn bằng chương trình tạo xấp xỉ
-
-Một số thực có thể được biểu diễn bằng một quy trình tạo xấp xỉ ngày càng chính xác, thay vì một chuỗi chứa toàn bộ chữ số.
-
-Một yêu cầu điển hình là chương trình nhận \(n\in\mathbb N\) và trả số hữu tỉ \(q_n\) sao cho:
-
-\[
-|q_n-x|\le2^{-n}.
-\]
-
-Nếu một chương trình hữu hạn đáp ứng điều này và kết thúc với mọi \(n\), nó cung cấp một cách tính số thực \(x\) đến độ chính xác tùy ý.
-
-Một chương trình đáp ứng ràng buộc như vậy không thể cùng xác định hai số thực khác nhau. Nếu nó dùng cho cả \(x\) và \(y\), ta có:
-
-\[
-|x-y|\le|x-q_n|+|q_n-y|\le2^{1-n}
-\]
-
-với mọi \(n\), buộc \(x=y\).
-
-Chỉ có nhiều nhất đếm được chương trình hữu hạn. Vì vậy các số thực có thể được tính theo một mô hình chương trình hữu hạn như thế có nhiều nhất đếm được phần tử, trong khi \(\mathbb R\) không đếm được. Không phải mọi số thực đều có một chương trình tạo xấp xỉ với bảo đảm này.
-
-Cần phân biệt “có một chương trình cho mọi mức chính xác” với “có thể chọn một xấp xỉ hữu hạn tại một mức chính xác đã cho”. Câu thứ hai có yêu cầu yếu hơn.
-
-## 8. Xấp xỉ hữu hạn không mâu thuẫn với tính không đếm được
-
-Xét các số thực trong \([0,1]\). Với \(b\ge1\), chia đoạn thành \(2^b\) ô có độ dài \(2^{-b}\). Gán cho mỗi ô một mã \(b\) bit và giải mã về đầu mút trái của ô. Điểm 1 được gán vào ô cuối.
-
-Mỗi số thực được đưa về một trong hữu hạn giá trị lưới, và sai số thỏa:
-
-\[
-|x-\widehat x|\le2^{-b}.
-\]
-
-Nhiều số trong cùng ô có cùng mã. Vì vậy đây là mã hóa có mất thông tin, không có cam kết khôi phục đúng \(x\).
-
-Với \(b=2\), bốn giá trị giải mã có thể là:
-
-\[
-0,\frac14,\frac12,\frac34.
-\]
-
-Mã của một số như 0.87 có thể giải mã thành 0.75, với sai số 0.12 không vượt quá 0.25.
-
-Bằng cách tăng \(b\), có thể giảm chặn sai số. Nhưng tại mỗi độ dài hữu hạn cố định, vẫn có nhiều đầu vào chung mã. Mức chính xác hữu hạn và biểu diễn chính xác mọi số thực là hai mục tiêu khác nhau.
-
-## 9. Giới hạn số bit khi mã hóa một tập hữu hạn
-
-Giả sử có \(M\ge1\) đối tượng phân biệt và mọi mã phải dài đúng \(b\) bit. Đơn ánh yêu cầu:
-
-\[
-M\le2^b.
+N\le2^L.
 \]
 
 Do đó:
 
 \[
-\boxed{b\ge\lceil\log_2M\rceil.}
+L\ge\lceil\log_2N\rceil.
 \]
 
-Ví dụ, 300 đối tượng không thể có mã 8 bit khác nhau vì chỉ có 256 mã. Cần ít nhất 9 bit nếu dùng cùng một độ dài cố định.
+Đây là cận dưới cho mã có độ dài cố định. Với mã có độ dài thay đổi nhưng không vượt quá `L`, số mã khả dụng lớn hơn vì có nhiều độ dài; khi đó phải dùng tổng `1+2+...+2^L` để tính số khả năng. Dù chọn cách nào, nếu tập đối tượng hữu hạn lớn hơn số mã có thể có thì chắc chắn có ít nhất hai đối tượng phải dùng chung một mã.
 
-Đây là một điều kiện về dung lượng. Một định dạng thực tế còn có thể cần bit cho cấu trúc, phát hiện lỗi hoặc những yêu cầu khác. Các phần đó cũng thuộc mã được lưu hoặc truyền theo đặc tả.
+## 4. Hệ quả: chỉ đếm được nhiều đối tượng có mã hữu hạn
 
-Nếu cho phép các mã có độ dài khác nhau, không được dùng nguyên xi số lượng \(2^b\) cho tập mọi mã dài không quá \(b\); số lượng khi ấy là \(2^{b+1}-1\), trước khi xét các ràng buộc bổ sung của định dạng.
-
-## 10. Không thể nén ngắn hơn mọi chuỗi cùng độ dài
-
-Xét một phép nén không mất dữ liệu cho tất cả chuỗi dài đúng \(n\ge1\) bit. Có \(2^n\) đầu vào khác nhau.
-
-Giả sử mọi đầu ra đều ngắn hơn \(n\) bit. Số chuỗi đầu ra có thể có là:
+Vì `Σ*` là đếm được, nếu tồn tại một phép mã hóa đơn ánh:
 
 \[
-1+2+\cdots+2^{n-1}=2^n-1.
+enc:X\hookrightarrow\Sigma^*,
 \]
 
-Không thể ánh xạ đơn ánh \(2^n\) đầu vào vào chỉ \(2^n-1\) mã. Theo nguyên lý Dirichlet, có hai đầu vào chung đầu ra, làm việc giải nén chính xác cả hai trở nên không thể.
+thì `X` phải là tập hữu hạn hoặc vô hạn đếm được. Không thể có phép đơn ánh từ một tập không đếm được vào một tập đếm được.
 
-Vậy không tồn tại một bộ nén không mất dữ liệu làm mọi chuỗi \(n\) bit ngắn hơn \(n\) bit.
+Ta có thể phát biểu theo chiều giải mã: nếu một bộ giải mã cố định nhận chuỗi hữu hạn và mỗi chuỗi hợp lệ chỉ xác định một đối tượng, thì tập đối tượng mà bộ giải mã có thể tạo ra là ảnh của một tập con của `Σ*`. Ảnh của tập đếm được vẫn đếm được. Vì vậy, một bộ giải mã cố định không thể tạo ra mọi phần tử của một tập không đếm được.
 
-Kết luận không phủ nhận khả năng nén tốt nhiều loại dữ liệu có cấu trúc. Nó chỉ loại một bảo đảm áp dụng cho **mọi** chuỗi cùng độ dài.
+Kết luận này không phụ thuộc vào việc mã có dài hay phức tạp đến đâu. Cho phép mã dài tùy ý nhưng vẫn yêu cầu mỗi mã là một chuỗi hữu hạn chỉ tạo ra thêm nhiều mã trong một tập đếm được. Không có cách chọn độ dài hữu hạn nào biến tập chuỗi hữu hạn thành không đếm được.
 
-Nếu thông tin bổ sung được dùng để phân biệt đầu vào, phải tính nó vào toàn bộ dữ liệu cần để giải mã, thay vì chỉ đếm một phần được gọi là nội dung nén.
+## 5. Tập số thực không đếm được
 
-## 11. Tồn tại mã chưa bảo đảm có bộ mã hóa hữu hiệu
+Tập số thực `ℝ` là không đếm được. Ta chứng minh một tập con của nó, khoảng `(0,1)`, đã không đếm được bằng lập luận đường chéo Cantor.
 
-Lực lượng trả lời câu hỏi có đủ chuỗi để gán mã hay không. Một hệ thực hiện được còn cần nhiều điều kiện:
-
-- Có cách tính mã từ đối tượng đầu vào theo biểu diễn đang dùng.
-- Có cách nhận biết hoặc xử lý những mã được phép.
-- Có quy tắc giải mã xác định và kết thúc trên miền đã cam kết.
-- Có biểu diễn đầu ra phù hợp với đối tượng được khôi phục.
-- Có giới hạn tài nguyên đáp ứng yêu cầu của bài toán.
-
-Việc một tập có nhiều nhất đếm được phần tử chỉ giải quyết trở ngại về lực lượng. Nó chưa tự tạo các thủ tục trên hoặc bảo đảm chúng nhanh.
-
-Ngược lại, nếu tập đích không đếm được, không thể khắc phục giới hạn mã hữu hạn chính xác cho toàn bộ tập chỉ bằng việc chọn thuật toán tốt hơn, khi vẫn giữ cùng các giả thiết về hệ mã hữu hạn.
-
-## 12. Mã chuẩn và nhiều cách biểu diễn
-
-Một hàm giải mã có thể chấp nhận nhiều mã cho cùng đối tượng. Ví dụ, một định dạng số có thể cho cả `1/2` và `2/4` cùng giải mã về một số hữu tỉ.
-
-Điều này vẫn xác định nếu mỗi mã riêng có một ý nghĩa duy nhất. **Dạng chuẩn** là một quy tắc chọn một mã đại diện cho mỗi đối tượng, chẳng hạn phân số tối giản có mẫu dương.
-
-Dạng chuẩn hữu ích cho việc so sánh, lưu khóa hoặc loại cách viết lặp, nhưng nó không làm tăng số đối tượng có thể mô tả. Tập mã hữu hạn vẫn có nhiều nhất đếm được phần tử.
-
-Cũng cần giữ khác biệt giữa mã và đối tượng: chuỗi `00` và `0` là hai chuỗi khác nhau, dù một cách giải nghĩa số có thể gán cả hai cùng giá trị 0.
-
-## 13. Một khung đặc tả để tránh hiểu sai giới hạn
-
-Trước khi thiết kế mã, có thể viết:
+Giả sử ngược lại rằng mọi số thực trong `(0,1)` có thể liệt kê thành một dãy:
 
 \[
-E:A\rightarrow C,
-\qquad D:C_{valid}\rightarrow A,
+x_1,x_2,x_3,\ldots
 \]
 
-và chọn mục tiêu:
-
-### Khôi phục chính xác
+Viết mỗi số ở dạng khai triển thập phân không kết thúc bằng vô hạn chữ số 9. Có thể biểu diễn:
 
 \[
-D(E(a))=a.
+x_i=0.d_{i1}d_{i2}d_{i3}\ldots
 \]
 
-Khi đó cần đơn ánh và đủ số mã.
+trong đó `dᵢⱼ` là chữ số thập phân ở vị trí `j` của số thứ `i`.
 
-### Khôi phục theo một quan hệ tương đương
-
-Nếu chỉ cần giữ loại thông tin nào đó, có thể yêu cầu:
+Xây dựng số mới:
 
 \[
-D(E(a))\sim a.
+y=0.c_1c_2c_3\ldots
 \]
 
-Những đối tượng cùng lớp được phép chung kết quả. Cần xác định rõ quan hệ \(\sim\) và thông tin bị bỏ.
-
-### Xấp xỉ theo sai số
-
-Với một khoảng cách hoặc sai số \(d\), có thể yêu cầu:
+với:
 
 \[
-d(D(E(a)),a)\le\varepsilon.
+c_i=
+\begin{cases}
+1,&d_{ii}\ne1,\\
+2,&d_{ii}=1.
+\end{cases}
 \]
 
-Khi đó cần nêu miền đầu vào, cách đo sai số và \(\varepsilon\), thay vì diễn đạt như một mã chính xác.
+Mỗi chữ số `cᵢ` chỉ là 1 hoặc 2, nên `y` là một số thực trong `(0,1)` và khai triển của nó không có vấn đề kết thúc bằng vô hạn chữ số 9.
 
-Mỗi mục tiêu dẫn đến nghĩa vụ khác nhau. Một phép chuẩn hóa văn bản, một bộ nén không mất dữ liệu và một phép lượng tử hóa số không có cùng cam kết khôi phục.
+Với mọi `i`, chữ số thứ `i` của `y` khác chữ số thứ `i` của `xᵢ`. Vì vậy `y≠xᵢ` với mọi `i`. Số `y` thuộc `(0,1)` nhưng không xuất hiện trong danh sách, mâu thuẫn với giả thiết danh sách chứa mọi số trong khoảng.
 
-## 14. Những lỗi thường gặp
+Do đó `(0,1)` và vì thế `ℝ` là không đếm được.
 
-### Đồng nhất hữu hạn mỗi mã với hữu hạn toàn hệ
+## 6. Không thể mã hóa chính xác mọi số thực bằng chuỗi hữu hạn
 
-Có vô hạn mã hữu hạn nếu không có cận chung cho độ dài. Chúng đủ cho một tập vô hạn đếm được, dù một độ dài cố định chỉ có hữu hạn mã.
+Giả sử có một bộ mã hóa đơn ánh từ tập số thực vào chuỗi hữu hạn nhị phân:
 
-### Cho rằng mọi đối tượng vô hạn đều cần mã vô hạn
+\[
+enc:\mathbb R\to\{0,1\}^*.
+\]
 
-Một quy tắc hữu hạn có thể mô tả một đối tượng vô hạn, như dãy toàn 0. Giới hạn lực lượng nói rằng không thể làm vậy cho mọi đối tượng trong một tập không đếm được.
+Vì `{0,1}*` là đếm được, tính đơn ánh sẽ buộc `ℝ` đếm được. Nhưng ta đã chứng minh `ℝ` không đếm được. Đây là mâu thuẫn.
 
-### Cho rằng mọi số vô tỉ đều không có mô tả hữu hạn
+Vậy:
 
-Biểu thức căn bậc hai của 2 là một mô tả hữu hạn chính xác theo ngữ nghĩa đã quy định. Không đếm được là tính chất của cả tập số thực, không phải một quy tắc cấm mô tả từng số vô tỉ quen thuộc.
+\[
+\boxed{\text{Không tồn tại mã hóa đơn ánh }
+\mathbb R\to\{0,1\}^*.}
+\]
 
-### Dùng xấp xỉ như thể có thể giải mã nguyên bản
+Nói bằng lời, không thể gán cho mỗi số thực một chuỗi bit hữu hạn sao cho mọi số thực có mã riêng và từ mã có thể khôi phục chính xác số đó.
 
-Một mã lưới có thể cung cấp chặn sai số nhưng gộp nhiều đầu vào. Không có đủ thông tin để xác định duy nhất số ban đầu trong ô.
+Điều này vẫn đúng nếu dùng bảng chữ cái hữu hạn khác, như các chữ số thập phân, ký tự Unicode hoặc một bộ ký hiệu hữu hạn. Thay đổi bảng chữ cái hữu hạn chỉ thay đổi cách biểu diễn, không thay đổi lực lượng của tập tất cả chuỗi hữu hạn.
 
-### Quên thông tin phụ của định dạng
+### Vì sao biểu diễn thập phân hữu hạn không đủ?
 
-Độ dài, bảng tra, tham số mô hình hoặc dữ liệu phục hồi có thể mang thông tin phân biệt đầu vào. Khi phân tích dung lượng, cần xác định toàn bộ những gì người giải mã nhận.
+Các số thập phân hữu hạn như `0.5`, `2.75` có thể viết bằng chuỗi hữu hạn. Một số hữu tỉ bất kỳ cũng có thể được biểu diễn bằng một cặp số nguyên hữu hạn, chẳng hạn `p/q` với `q≠0`.
 
-### Suy hiệu quả thuật toán từ tính đếm được
+Nhưng nhiều số thực có khai triển thập phân vô hạn không tuần hoàn, như `√2` và `π`. Khai triển đầy đủ của chúng cần vô hạn chữ số. Một chuỗi hữu hạn không thể chứa toàn bộ khai triển đó theo cách viết trực tiếp từng chữ số.
 
-Có đủ mã về mặt số lượng chưa chứng minh một quy trình tìm mã, giải mã hoặc kiểm tra hợp lệ có thể được thực hiện với tài nguyên mong muốn.
+Điều này không có nghĩa `√2` hay `π` không thể có mô tả hữu hạn. Ta có thể mô tả `√2` là nghiệm dương duy nhất của phương trình `x²=2`, hoặc mô tả `π` bằng một định nghĩa toán học hay chương trình tính xấp xỉ. Đây là mô tả sinh ra hoặc xác định đối tượng, không phải khai triển thập phân hữu hạn liệt kê mọi chữ số của nó.
 
-## 15. Bài tập có lời giải
+## 7. Mô tả hữu hạn không đồng nghĩa mọi đối tượng đều mô tả được
 
-### Bài 1: Mã cố định
+Một đối tượng có cấu trúc vô hạn vẫn có thể được xác định bằng một mô tả hữu hạn. Ví dụ:
 
-Có thể gán mã 8 bit khác nhau cho 300 đối tượng không?
+- `√2` được xác định bằng phương trình `x²=2` cùng điều kiện `x>0`.
+- Dãy `1,1,1,...` được mô tả bằng quy tắc “mọi phần tử đều bằng 1”.
+- Tập số chẵn được mô tả bằng `{2n | n∈ℤ}`.
+- Một chương trình có thể sinh vô hạn phần tử theo một quy tắc hữu hạn.
 
-**Lời giải:** Không, vì \(2^8=256<300\). Với độ dài cố định, ít nhất cần 9 bit vì \(2^9=512\).
+Những ví dụ này không mâu thuẫn với giới hạn lực lượng. Tập tất cả mô tả hữu hạn vẫn chỉ đếm được. Chúng chỉ cho thấy một số đối tượng vô hạn thuộc tập đối tượng có thể được mô tả hữu hạn.
 
-### Bài 2: Nén mọi chuỗi 3 bit
+Đối với một bộ giải mã cố định, mỗi chuỗi hữu hạn hợp lệ phải xác định một đối tượng hoặc một kết quả theo quy tắc đã định. Vì chỉ có đếm được nhiều chuỗi, chỉ có đếm được nhiều đối tượng có thể được mô tả theo cách đó. Trong một tập không đếm được, chắc chắn có những đối tượng không có mô tả hữu hạn theo ngôn ngữ mã hóa đang xét.
 
-Có thể nén không mất dữ liệu mọi chuỗi 3 bit thành chuỗi ngắn hơn 3 bit không?
+## 8. Chương trình hữu hạn và số có thể tính được
 
-**Lời giải:** Không. Có 8 đầu vào, nhưng chỉ có \(1+2+4=7\) chuỗi ngắn hơn 3 bit. Hai đầu vào phải trùng mã, trái với khôi phục chính xác.
+Một chương trình máy tính thông thường là một chuỗi hữu hạn ký hiệu trong một ngôn ngữ lập trình. Với một bảng chữ cái hữu hạn hoặc đếm được, tập tất cả chương trình hữu hạn là đếm được.
 
-### Bài 3: Chuỗi hữu hạn và vô hạn
+Mỗi chương trình có thể tính một hàm, sinh một dãy hoặc xác định một số thực theo một quy ước tính toán cụ thể. Do chỉ có đếm được nhiều chương trình, chỉ có đếm được nhiều đối tượng được xác định bởi các chương trình như vậy.
 
-Có thể dùng chính chuỗi hữu hạn làm mã cho nó. Vì sao điều này không tạo mã hữu hạn cho mọi dãy bit vô hạn?
+Một **số thực tính được** thường được hiểu là số thực mà tồn tại thuật toán hữu hạn có thể tạo ra xấp xỉ hữu tỉ với sai số nhỏ tùy ý, khi được cung cấp độ chính xác yêu cầu. Vì mỗi thuật toán là một chuỗi hữu hạn, tập số thực tính được là đếm được.
 
-**Lời giải:** Hai tập đối tượng khác nhau. Tập chuỗi hữu hạn đếm được và có mã đồng nhất. Tập dãy bit vô hạn không đếm được, nên không thể có đơn ánh vào tập mã hữu hạn.
+Trong khi đó, tập số thực là không đếm được. Vì một tập đếm được không thể chứa toàn bộ tập không đếm được, tồn tại vô hạn không đếm được các số thực không tính được theo mô hình tính toán này.
 
-### Bài 4: Hai mã cùng một số
+Điều đó không cho biết một số thực cụ thể bất kỳ có tính được hay không. Nó là kết quả về lực lượng: số lượng số thực không tính được lớn hơn rất nhiều so với số lượng số thực có thể được xác định bằng chương trình hữu hạn.
 
-Một bộ giải mã đọc `1/2` và `2/4` đều thành cùng số hữu tỉ. Điều đó có làm nó không xác định không?
+## 9. Tập hữu tỉ, đại số và các đối tượng có mô tả hữu hạn
 
-**Lời giải:** Không. Mỗi mã riêng vẫn có đúng một ý nghĩa. Điều bị cấm với khôi phục chính xác là hai đối tượng đầu vào khác nhau được bộ mã hóa gán cùng một mã. Nhiều mã cùng giải về một đối tượng có thể được cho phép.
+Không phải mọi tập số quan trọng đều không đếm được. Một số tập vô hạn có thể mã hóa bằng chuỗi hữu hạn vì chúng đếm được.
 
-### Bài 5: Số vô tỉ có biểu thức ngắn
+### 9.1. Số tự nhiên, số nguyên và số hữu tỉ
 
-Biểu thức `sqrt(2)` có bác bỏ giới hạn về mô tả hữu hạn số thực không?
+Các tập `ℕ` và `ℤ` là đếm được. Tập số hữu tỉ `ℚ` cũng đếm được vì mỗi số hữu tỉ có thể biểu diễn bằng một cặp số nguyên `(p,q)` với `q≠0`, sau đó có thể liệt kê các cặp theo thứ tự phù hợp.
 
-**Lời giải:** Không. Nó mô tả một số cụ thể. Tập mọi biểu thức hữu hạn vẫn đếm được, trong khi tập mọi số thực không đếm được, nên còn những số không có mô tả trong cùng hệ đó.
+Có nhiều cặp biểu diễn cùng một số hữu tỉ, chẳng hạn `1/2=2/4`. Ta có thể chọn dạng tối giản với mẫu dương để có biểu diễn chuẩn duy nhất. Dù không chuẩn hóa, tập các cặp số nguyên vẫn đếm được nên tập các giá trị hữu tỉ là đếm được.
 
-### Bài 6: Sai số của mã lưới
+### 9.2. Số đại số
 
-Dùng bốn mã 2 bit cho các giá trị \(0,1/4,1/2,3/4\), giải mã 0.87 về 0.75. Đây có phải khôi phục chính xác không?
+Một số thực được gọi là **đại số** nếu nó là nghiệm của một đa thức khác không có hệ số nguyên. Có đếm được nhiều đa thức với hệ số nguyên hữu hạn, vì mỗi đa thức được mô tả bằng một dãy hữu hạn số nguyên. Mỗi đa thức khác không chỉ có hữu hạn nghiệm phức. Hợp đếm được của các tập nghiệm hữu hạn là đếm được.
 
-**Lời giải:** Không. Sai số là 0.12, đáp ứng chặn 0.25 của mô hình lưới nhưng không bằng 0. Nhiều số trong ô cuối có cùng mã, nên không thể biết duy nhất đầu vào gốc.
+Do đó tập số đại số là đếm được. Các số như `√2` là số đại số và có mô tả hữu hạn bằng đa thức `x²-2=0` cùng điều kiện chọn nghiệm phù hợp.
 
-## 16. Cách dùng giới hạn mã hóa trong một bài toán cụ thể
+### 9.3. Số siêu việt
 
-Hãy xác định tập đối tượng, tập mã, độ dài cho phép và cam kết khôi phục. Nếu cần chính xác, kiểm tra đơn ánh và lực lượng; nếu chỉ cần xấp xỉ hoặc giữ một lớp thông tin, viết rõ sai số hoặc quan hệ tương đương được chấp nhận.
+Số thực không đại số được gọi là số siêu việt. Vì số đại số đếm được còn `ℝ` không đếm được, tập số siêu việt là không đếm được. Điều này cho thấy phần lớn số thực theo nghĩa lực lượng là siêu việt, dù nhiều hằng số quen thuộc có mô tả ngắn.
 
-Sau đó kiểm tra riêng các thủ tục mã hóa, giải mã và chi phí thực hiện. Cách tách các câu hỏi này giúp nhận ra một thiết kế đang gặp giới hạn số lượng mã, đang làm mất thông tin theo chủ đích hay còn thiếu một thuật toán đáp ứng đặc tả.
+## 10. Chuỗi vô hạn khác với chuỗi hữu hạn
+
+Một điểm quan trọng là:
+
+- Tập tất cả chuỗi **hữu hạn** trên bảng chữ cái hữu hạn là đếm được.
+- Tập tất cả chuỗi **vô hạn** trên bảng chữ cái có ít nhất hai ký hiệu là không đếm được.
+
+Với bảng chữ cái nhị phân, tập chuỗi vô hạn là:
+
+\[
+\{0,1\}^{\mathbb N}.
+\]
+
+Mỗi phần tử là một dãy vô hạn `b₀b₁b₂...`. Ta chứng minh tập này không đếm được bằng đường chéo Cantor.
+
+Giả sử các chuỗi vô hạn được liệt kê:
+
+\[
+s_0,s_1,s_2,\ldots
+\]
+
+trong đó `sᵢ` có ký hiệu thứ `j` là `sᵢ(j)`. Xây dựng chuỗi `t` bằng:
+
+\[
+t(i)=1-s_i(i).
+\]
+
+Chuỗi `t` khác `sᵢ` tại vị trí `i` với mọi `i`. Vì thế `t` không nằm trong danh sách, mâu thuẫn. Vậy tập chuỗi nhị phân vô hạn không đếm được.
+
+Một số thực có thể được liên hệ với một chuỗi chữ số vô hạn. Nhưng nếu muốn lưu tất cả chữ số chính xác, ta cần một đối tượng vô hạn hoặc một quy tắc hữu hạn xác định các chữ số. Chỉ lưu một số lượng chữ số hữu hạn là lưu một xấp xỉ, không phải toàn bộ chuỗi vô hạn.
+
+## 11. Mô tả, sinh, lưu trữ và xấp xỉ
+
+Khi nói một đối tượng “được mã hóa”, cần xác định chính xác mục tiêu:
+
+| Mục tiêu | Ý nghĩa | Ví dụ |
+|---|---|---|
+| Lưu trực tiếp | Ghi toàn bộ biểu diễn trong chuỗi hữu hạn | Số nguyên `12345` |
+| Mô tả bằng quy tắc | Chuỗi hữu hạn chỉ định một quy tắc xác định đối tượng | “Nghiệm dương của `x²=2`” |
+| Sinh theo yêu cầu | Chương trình hữu hạn tạo từng phần của đối tượng khi cần | Chương trình sinh các số nguyên tố |
+| Xấp xỉ | Lưu một giá trị gần đúng với sai số hoặc độ chính xác quy định | `π ≈ 3.14159` |
+| Tham chiếu bên ngoài | Chuỗi là khóa để truy xuất dữ liệu ở nơi khác | URI, ID trong cơ sở dữ liệu |
+
+Các mục tiêu này không tương đương nhau. Một chương trình sinh các chữ số của `π` không lưu tất cả chữ số của `π`; nó lưu một quy tắc cho phép tính thêm chữ số. Một số thập phân hữu hạn gần `π` là xấp xỉ, không bằng `π` chính xác. Một ID trong cơ sở dữ liệu chỉ xác định đối tượng khi kết hợp với cơ sở dữ liệu và quy tắc tra cứu.
+
+Nếu tham chiếu ngoài được dùng, thông tin đầy đủ để nhận diện đối tượng gồm cả mã lẫn môi trường bên ngoài. Không thể quy toàn bộ thông tin đó cho riêng chuỗi ID.
+
+## 12. Giới hạn của độ chính xác hữu hạn trong máy tính
+
+Máy tính lưu trữ một lượng bit hữu hạn trong mỗi vùng nhớ hữu hạn. Một định dạng số dấu phẩy động có độ dài cố định chỉ biểu diễn được hữu hạn mẫu bit, nên chỉ có hữu hạn giá trị khác nhau trong định dạng đó.
+
+Ví dụ, một định dạng có `b` bit tổng cộng có tối đa `2ᵇ` mẫu bit. Một số mẫu có thể được dành cho giá trị đặc biệt, nhưng tổng số biểu diễn vẫn hữu hạn. Trong khi đó, tập số thực trong bất kỳ khoảng có độ dài dương nào là không đếm được. Do vậy, số thực dấu phẩy động chỉ là một tập con hữu hạn của các giá trị có thể có trong mô hình toán học.
+
+Hệ quả:
+
+- Không thể biểu diễn chính xác mọi số thực bằng một định dạng số có độ dài cố định.
+- Các phép tính dấu phẩy động có thể làm tròn, tràn số hoặc mất độ chính xác.
+- Tăng số bit làm tăng số giá trị có thể biểu diễn nhưng với mỗi độ dài hữu hạn, số giá trị vẫn hữu hạn.
+- Biểu diễn độ chính xác tùy ý có thể tăng độ dài theo yêu cầu, nhưng mỗi kết quả lưu tại một thời điểm vẫn dùng một chuỗi hữu hạn; nó không tạo ra mã hữu hạn chính xác cho mọi số thực.
+
+Đây là giới hạn về lực lượng, không chỉ là hạn chế của một chuẩn phần cứng cụ thể.
+
+## 13. Giới hạn khi mã hóa toàn bộ chương trình và dữ liệu
+
+Vì tập chương trình hữu hạn là đếm được, không thể có một chương trình hữu hạn riêng biệt cho mỗi hàm tùy ý trên một miền không đếm được nếu yêu cầu tất cả hàm đều được mô tả chính xác bằng chương trình.
+
+Tập tất cả hàm từ `ℕ` đến `{0,1}` tương đương với tập tất cả chuỗi nhị phân vô hạn. Tập này không đếm được, trong khi tập chương trình hữu hạn đếm được. Vì vậy, tồn tại các hàm từ số tự nhiên sang bit không được tính bởi bất kỳ chương trình nào trong mô hình đã chọn.
+
+Kết quả này không nói rằng mọi dữ liệu thực tế đều cần một chương trình riêng. Nhiều đối tượng có thể được mô tả bằng cùng một chương trình cùng tham số hữu hạn, hoặc được sinh từ dữ liệu đầu vào. Tuy nhiên, toàn bộ mô tả vẫn thuộc một tập đếm được nếu mọi thành phần mô tả đều là chuỗi hữu hạn trên bảng chữ cái đếm được.
+
+## 14. Những giới hạn của kết luận và các trường hợp cần nêu rõ
+
+Kết luận “không thể mã hóa mọi đối tượng bằng chuỗi hữu hạn” cần được hiểu đúng phạm vi.
+
+**Thứ nhất, đối tượng phải được xác định chính xác.** Nếu nhiều đối tượng được xem là tương đương hoặc chỉ cần xấp xỉ, ta đang mã hóa lớp tương đương hoặc kết quả gần đúng, không phải từng đối tượng ban đầu.
+
+**Thứ hai, bộ giải mã phải cố định.** Nếu chuỗi được diễn giải dựa trên một cơ sở dữ liệu, thiết bị, khóa bí mật hoặc trạng thái bên ngoài, thì ngữ cảnh đó là một phần của cơ chế giải mã. Một mã ngắn có thể tham chiếu đến dữ liệu lớn, nhưng bản thân mã không chứa toàn bộ dữ liệu.
+
+**Thứ ba, ngôn ngữ mã hóa phải có bảng chữ cái hữu hạn hoặc đếm được.** Đây là điều kiện để tập chuỗi hữu hạn đếm được. Nếu cho phép mỗi “ký hiệu” là một phần tử tùy ý của một tập không đếm được, thì một chuỗi chỉ có một ký hiệu đã có thể mã hóa nhiều khả năng không đếm được. Nhưng đó không còn là mô hình ký hiệu hữu hạn thông thường của máy tính số.
+
+**Thứ tư, chuỗi vô hạn không phải chuỗi hữu hạn.** Một luồng bit vô hạn có thể chứa thông tin không đếm được, nhưng không thể được lưu trọn vẹn trong một đối tượng hữu hạn. Một thuật toán có thể tạo luồng theo thời gian; điều đó chỉ tạo ra luồng cụ thể theo quy tắc của thuật toán, không cho phép chương trình hữu hạn tạo mọi luồng vô hạn.
+
+## 15. Quy trình đánh giá một tuyên bố về mã hóa
+
+Khi gặp tuyên bố rằng một loại đối tượng có thể được mã hóa bằng chuỗi hữu hạn, hãy kiểm tra:
+
+1. **Xác định tập đối tượng:** đối tượng là số nguyên, số hữu tỉ, số thực, chương trình, hàm hay cấu trúc khác?
+2. **Xác định bảng chữ cái:** tập ký hiệu dùng để tạo mã là hữu hạn, đếm được hay không đếm được?
+3. **Xác định độ dài:** mã có độ dài cố định, bị chặn hay là chuỗi hữu hạn với độ dài tùy ý?
+4. **Xác định yêu cầu chính xác:** cần khôi phục đúng đối tượng, mô tả quy tắc, tạo xấp xỉ hay chỉ tham chiếu đến dữ liệu ngoài?
+5. **Xác định phép giải mã:** mỗi mã hợp lệ có xác định một đối tượng duy nhất theo một quy tắc cố định không?
+6. **So sánh lực lượng:** tập mã có đủ lực lượng để có ánh xạ đơn ánh từ tập đối tượng hay không?
+7. **Nêu giới hạn:** nếu không thể mã hóa toàn bộ tập, xác định tập con nào có thể mã hóa, chẳng hạn các đối tượng hữu tỉ, đại số hoặc tính được.
+
+Trước khi kết luận, hãy tự hỏi:
+
+- Tập chuỗi đang xét có đếm được không?
+- Tập đối tượng cần mã hóa có đếm được không?
+- Mã có khôi phục chính xác đối tượng hay chỉ mô tả hoặc xấp xỉ?
+- Có thông tin bên ngoài nào đang được ngầm dùng không?
+- Đang xét chuỗi hữu hạn hay chuỗi vô hạn?
+- Một ví dụ về đối tượng có mô tả ngắn có bị nhầm thành kết luận rằng mọi đối tượng đều có mô tả ngắn không?
+
+## 16. Ghi nhớ
+
+- Với bảng chữ cái hữu hạn không rỗng, tập tất cả chuỗi hữu hạn `Σ*` là vô hạn đếm được.
+- Nếu mã hóa chính xác cần khôi phục từng đối tượng, bộ mã hóa phải đơn ánh.
+- Không có ánh xạ đơn ánh từ một tập không đếm được vào tập chuỗi hữu hạn đếm được.
+- Tập số thực và tập chuỗi nhị phân vô hạn là không đếm được; vì vậy không thể mã hóa chính xác tất cả chúng bằng chuỗi hữu hạn.
+- Chỉ có đếm được nhiều chương trình hữu hạn, số thực tính được và đối tượng có mô tả hữu hạn theo một ngôn ngữ cố định.
+- Một đối tượng vô hạn vẫn có thể có mô tả hữu hạn, nhưng không phải mọi đối tượng trong một tập không đếm được đều có mô tả như vậy.
+- Mô tả bằng quy tắc, sinh theo yêu cầu, tham chiếu bên ngoài và xấp xỉ là những mục tiêu khác với lưu trữ chính xác toàn bộ đối tượng.
+- Độ dài hữu hạn và độ chính xác hữu hạn đặt ra giới hạn về số giá trị có thể biểu diễn trong máy tính.

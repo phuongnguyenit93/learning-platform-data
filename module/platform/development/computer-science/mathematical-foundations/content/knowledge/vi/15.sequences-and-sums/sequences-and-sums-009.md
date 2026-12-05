@@ -1,698 +1,548 @@
 # Tổng kép và đổi thứ tự lấy tổng hữu hạn
 
-Một tổng kép thường xuất hiện khi mỗi đối tượng ở vòng ngoài có nhiều đóng góp ở vòng trong: các phần tử của một ma trận, các cặp chỉ số trong một vùng tam giác hoặc số lần một số hạng xuất hiện trong nhiều tổng tiền tố.
+Trong một vòng lặp lồng nhau, chương trình có thể duyệt nhiều cặp chỉ số `(i,j)` rồi cộng một giá trị tại mỗi cặp. Toán học mô tả phép tính đó bằng **tổng kép**. Khi miền chỉ số là một hình chữ nhật, ta có thể cộng theo từng hàng hoặc theo từng cột. Khi giới hạn của vòng lặp trong phụ thuộc vào vòng lặp ngoài, miền chỉ số thường có dạng tam giác; muốn đổi thứ tự lấy tổng, ta phải mô tả lại đúng miền cặp chỉ số.
 
-Đổi thứ tự lấy tổng giúp nhìn cùng một tập đóng góp từ một hướng khác. Bước quan trọng nhất là giữ nguyên **miền các cặp chỉ số**, rồi viết lại các cận theo thứ tự mới. Với tổng hữu hạn của các số thực hoặc số phức, tính kết hợp và giao hoán của phép cộng bảo đảm giá trị được giữ nguyên.
+Với tổng hữu hạn, đổi thứ tự cộng không làm thay đổi kết quả vì phép cộng có tính giao hoán và kết hợp. Tuy nhiên, các cận của hai tổng lồng nhau có thể thay đổi. Việc đổi thứ tự đúng đòi hỏi giữ nguyên tập các cặp chỉ số được cộng, không bỏ sót và không tính lặp.
 
-## 1. Tổng kép là tổng trên một tập cặp chỉ số
+Bài học thuộc chương **Dãy và tổng** của module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, nơi ký hiệu tổng giúp mô hình hóa các phép tính lặp, đếm số thao tác và phân tích thuật toán. Bài học tập trung vào định nghĩa tổng kép hữu hạn, tổng trên miền chữ nhật và miền không chữ nhật, cách đổi thứ tự lấy tổng, cùng ứng dụng trong vòng lặp lồng nhau và đếm cặp.
 
-Xét
+Sau bài học, bạn có thể:
 
-$$
-S=\sum_{i=1}^{m}\sum_{j=1}^{n}a_{ij}.
-$$
+- Đọc và diễn giải ký hiệu tổng kép `ΣᵢΣⱼ aᵢⱼ`.
+- Biểu diễn tổng trên một miền chỉ số hữu hạn bằng tập các cặp `(i,j)`.
+- Đổi thứ tự hai tổng trên miền chữ nhật mà giữ nguyên cận.
+- Đổi thứ tự tổng trên miền tam giác hoặc miền phụ thuộc bằng cách mô tả lại cận.
+- Kiểm tra một phép đổi thứ tự có giữ nguyên tập chỉ số hay không.
+- Dùng tổng kép để đếm cặp, tính tổng ma trận và phân tích số lần lặp của thuật toán.
 
-Nghĩa là với mỗi $i$, ta cộng các số hạng theo $j$, rồi cộng những kết quả ấy theo $i$:
+## 1. Tổng kép là gì?
 
-$$
-S=(a_{11}+\cdots+a_{1n})+\cdots+(a_{m1}+\cdots+a_{mn}).
-$$
+Cho hai tập chỉ số hữu hạn I, J và một giá trị `aᵢⱼ` ứng với mỗi cặp `(i,j)∈I×J`. **Tổng kép** của các giá trị này là:
 
-Miền chỉ số là hình chữ nhật rời rạc
+\[
+\boxed{\sum_{i\in I}\sum_{j\in J}a_{ij}.}
+\]
 
-$$
-D=\{(i,j)\mid1\le i\le m,\ 1\le j\le n\}.
-$$
+Ta hiểu ký hiệu theo thứ tự từ trong ra ngoài:
 
-Một cách viết nhấn mạnh bản chất là
+1. Giữ i cố định, tính tổng theo j: `Σⱼ aᵢⱼ`.
+2. Cộng các tổng đó theo mọi i thuộc I.
 
-$$
-S=\sum_{(i,j)\in D}a_{ij}.
-$$
+Vì I và J hữu hạn, mỗi tổng đều có hữu hạn số hạng và toàn bộ phép tính kết thúc.
 
-Thứ tự lấy tổng mô tả cách liệt kê miền $D$. Để đổi thứ tự đúng, cần mỗi cặp trong $D$ vẫn xuất hiện đúng một lần và không thêm cặp ngoài $D$.
+### Ví dụ nhỏ
 
-Trong bài, các miền đều hữu hạn và mỗi số hạng được xác định. Số hạng có thể âm; không cần giả thiết mọi số hạng đều không âm để đổi thứ tự một tổng hữu hạn.
+Cho `I={1,2}` và `J={1,2,3}`, với `aᵢⱼ=i+j`. Khi đó:
 
-## 2. Miền chữ nhật: đổi thứ tự trực tiếp
+\[
+\begin{aligned}
+\sum_{i=1}^{2}\sum_{j=1}^{3}(i+j)
+&=[(1+1)+(1+2)+(1+3)]\\
+&\quad+[(2+1)+(2+2)+(2+3)]\\
+&=2+3+4+3+4+5\\
+&=21.
+\end{aligned}
+\]
 
-Vì các cận không phụ thuộc nhau:
+Có thể nhóm theo i:
 
-$$
+\[
+\begin{aligned}
+&\sum_{j=1}^{3}(1+j)+\sum_{j=1}^{3}(2+j)\\
+&=(2+3+4)+(3+4+5)=21.
+\end{aligned}
+\]
+
+### Bảng giá trị và cách đọc theo hàng
+
+Với `aᵢⱼ=i+j`:
+
+| i \\ j | 1 | 2 | 3 | Tổng hàng |
+|---:|---:|---:|---:|---:|
+| 1 | 2 | 3 | 4 | 9 |
+| 2 | 3 | 4 | 5 | 12 |
+| **Tổng cột** | **5** | **7** | **9** | **21** |
+
+Tổng kép bằng tổng tất cả ô trong bảng. Cộng theo hàng cho `9+12=21`; cộng theo cột cho `5+7+9=21`.
+
+## 2. Đổi thứ tự tổng trên miền chữ nhật
+
+Với các cận nguyên cố định m,n,p,q, ta có:
+
+\[
 \boxed{
-\sum_{i=1}^{m}\sum_{j=1}^{n}a_{ij}
-=\sum_{j=1}^{n}\sum_{i=1}^{m}a_{ij}.
+\sum_{i=m}^{n}\sum_{j=p}^{q}a_{ij}
+=\sum_{j=p}^{q}\sum_{i=m}^{n}a_{ij}.
 }
-$$
+\]
 
-Vế trái cộng theo hàng rồi theo các hàng. Vế phải cộng theo cột rồi theo các cột.
+Vế trái cộng theo j bên trong rồi theo i bên ngoài. Vế phải cộng theo i bên trong rồi theo j bên ngoài. Cả hai vế đều cộng đúng một lần mỗi phần tử `aᵢⱼ` với:
 
-### Ví dụ số
+\[
+m\le i\le n,\qquad p\le j\le q.
+\]
 
-Cho ma trận
+### Vì sao đổi được thứ tự?
 
-$$
-A=\begin{pmatrix}
-1&2&3\\
-4&5&6
-\end{pmatrix}.
-$$
+Tập chỉ số của cả hai cách viết đều là tích Descartes:
 
-Cộng theo hàng:
+\[
+S=\{(i,j)\mid m\le i\le n,\ p\le j\le q\}.
+\]
 
-$$
-(1+2+3)+(4+5+6)=6+15=21.
-$$
+Đổi thứ tự chỉ thay cách nhóm các phần tử của S thành các hàng hoặc cột. Mỗi cặp `(i,j)` vẫn xuất hiện đúng một lần. Vì phép cộng hữu hạn có tính kết hợp và giao hoán, tổng không thay đổi.
 
-Cộng theo cột:
+### Ví dụ
 
-$$
-(1+4)+(2+5)+(3+6)=5+7+9=21.
-$$
+Tính:
 
-Các số hạng không đổi; chỉ cách nhóm chúng thay đổi.
+\[
+S=\sum_{i=1}^{2}\sum_{j=1}^{3}(2i-j).
+\]
 
-### Không đổi vị trí của chỉ số trong số hạng một cách tùy ý
+Cộng theo j trước:
 
-Đổi thứ tự lấy tổng giữ số hạng là $a_{ij}$:
+\[
+\begin{aligned}
+S&=[(2-1)+(2-2)+(2-3)]\\
+ &\quad+[(4-1)+(4-2)+(4-3)]\\
+ &=0+3=3.
+\end{aligned}
+\]
 
-$$
-\sum_j\sum_i a_{ij}.
-$$
+Đổi thứ tự:
 
-Nó không tự cho phép thay bằng $a_{ji}$. Nếu đổi tên các biến chỉ số, phải đổi nhất quán toàn bộ cận và biểu thức. Với ma trận không vuông, một chỉ số bị đảo còn có thể vượt ngoài miền được định nghĩa.
+\[
+S=\sum_{j=1}^{3}\sum_{i=1}^{2}(2i-j).
+\]
 
-## 3. Vì sao trường hợp cận phụ thuộc nhau cần viết lại?
+Tính theo từng cột:
 
-Xét tổng tam giác
+\[
+\begin{aligned}
+S&=[(2-1)+(4-1)]\\
+ &\quad+[(2-2)+(4-2)]\\
+ &\quad+[(2-3)+(4-3)]\\
+ &=4+2+0=6.
+\end{aligned}
+\]
 
-$$
+Tính theo hàng cũng cho hàng i=1 là `1+0+(−1)=0`, hàng i=2 là `3+2+1=6`, tổng bằng 6. Hai cách đều bằng 6.
+
+## 3. Miền chỉ số phụ thuộc: tổng tam giác
+
+Không phải tổng kép nào cũng có cận trong cố định. Xét:
+
+\[
 S=\sum_{i=1}^{n}\sum_{j=1}^{i}a_{ij}.
-$$
+\]
 
-Miền của nó là
+Với mỗi i, chỉ số j chạy từ 1 đến i. Tập cặp chỉ số là:
 
-$$
-D=\{(i,j)\mid1\le j\le i\le n\}.
-$$
+\[
+T=\{(i,j)\mid1\le j\le i\le n\}.
+\]
 
-Với $n=4$, các cặp gồm:
+Đây là miền tam giác gồm các cặp nằm trên hoặc dưới đường chéo tùy cách đặt trục. Nếu đổi thứ tự, ta phải mô tả cùng tập T theo j trước:
 
-```text
-i=1: (1,1)
-i=2: (2,1), (2,2)
-i=3: (3,1), (3,2), (3,3)
-i=4: (4,1), (4,2), (4,3), (4,4)
-```
-
-Bảng vị trí cho thấy miền tam giác:
-
-| $i\backslash j$ | $1$ | $2$ | $3$ | $4$ |
-|---|---|---|---|---|
-| $1$ | Có |  |  |  |
-| $2$ | Có | Có |  |  |
-| $3$ | Có | Có | Có |  |
-| $4$ | Có | Có | Có | Có |
-
-Nếu cố định $j$ trước, các giá trị hợp lệ của $i$ là
-
-$$
-j,j+1,\ldots,n.
-$$
+\[
+1\le j\le n,\qquad j\le i\le n.
+\]
 
 Do đó:
 
-$$
+\[
 \boxed{
 \sum_{i=1}^{n}\sum_{j=1}^{i}a_{ij}
 =\sum_{j=1}^{n}\sum_{i=j}^{n}a_{ij}.
 }
-$$
+\]
 
-Không thể chỉ đổi hai ký hiệu sigma rồi giữ nguyên một cận đang phụ thuộc vào biến chưa được chọn.
+### Hình dung miền chỉ số
 
-## 4. Quy trình đổi thứ tự trên một miền bất kỳ
-
-Một cách làm có hệ thống gồm năm bước.
-
-### Bước 1: Viết miền bằng điều kiện đồng thời
-
-Ví dụ:
-
-$$
-D=\{(i,j)\in\mathbb Z^2\mid1\le i\le n,\ i\le j\le2i\}.
-$$
-
-### Bước 2: Tìm miền của biến sẽ làm chỉ số ngoài
-
-Nếu chọn $j$ làm chỉ số ngoài, giá trị nhỏ nhất là $1$ và lớn nhất là $2n$.
-
-### Bước 3: Cố định biến ngoài rồi giải bất đẳng thức cho biến trong
-
-Từ $i\le j\le2i$:
-
-$$
-i\le j,\qquad i\ge\frac j2.
-$$
-
-Vì $i$ nguyên và còn có $i\le n$:
-
-$$
-\left\lceil\frac j2\right\rceil
-\le i\le\min(j,n).
-$$
-
-### Bước 4: Viết tổng mới
-
-$$
-\boxed{
-\sum_{i=1}^{n}\sum_{j=i}^{2i}a_{ij}
-=\sum_{j=1}^{2n}
-\sum_{i=\lceil j/2\rceil}^{\min(j,n)}a_{ij}.
-}
-$$
-
-### Bước 5: Kiểm tra lại bằng một miền nhỏ
-
-Với $n=2$, tổng ban đầu có các cặp
-
-$$
-(1,1),(1,2),(2,2),(2,3),(2,4).
-$$
-
-Theo $j$, ta có:
-
-- $j=1$: $i=1$.
-- $j=2$: $i=1,2$.
-- $j=3$: $i=2$.
-- $j=4$: $i=2$.
-
-Hai cách liệt kê cho cùng năm cặp. Kiểm tra nhỏ giúp phát hiện lỗi cận, còn việc giải hệ bất đẳng thức là cơ sở chứng minh tổng quát.
-
-## 5. Đếm số lần một số hạng xuất hiện
-
-Một ứng dụng quan trọng là khi số hạng chỉ phụ thuộc một chỉ số.
-
-Cho các số $b_1,\ldots,b_n$. Xét
-
-$$
-S=\sum_{i=1}^{n}\sum_{j=1}^{i}b_j.
-$$
-
-Sau khi đổi thứ tự:
-
-$$
-S=\sum_{j=1}^{n}\sum_{i=j}^{n}b_j.
-$$
-
-Với $j$ cố định, số $b_j$ không đổi theo $i$ và xuất hiện $n-j+1$ lần. Vì vậy:
-
-$$
-\boxed{
-\sum_{i=1}^{n}\sum_{j=1}^{i}b_j
-=\sum_{j=1}^{n}(n-j+1)b_j.
-}
-$$
-
-Đây là một phép đếm bội số xuất hiện: $b_1$ nằm trong mọi tổng tiền tố, còn $b_n$ chỉ nằm trong tổng cuối.
-
-### Ví dụ với $b_j=j$
-
-Ta có
-
-$$
-\begin{aligned}
-\sum_{i=1}^{n}\sum_{j=1}^{i}j
-&=\sum_{j=1}^{n}j(n-j+1)\\
-&=(n+1)\sum_{j=1}^{n}j-\sum_{j=1}^{n}j^2.
-\end{aligned}
-$$
-
-Dùng các công thức tổng hữu hạn:
-
-$$
-\sum_{j=1}^{n}j=\frac{n(n+1)}2,
-$$
-
-$$
-\sum_{j=1}^{n}j^2=\frac{n(n+1)(2n+1)}6,
-$$
-
-suy ra
-
-$$
-\boxed{
-\sum_{i=1}^{n}\sum_{j=1}^{i}j
-=\frac{n(n+1)(n+2)}6.
-}
-$$
-
-Với $n=3$, vế trái là $1+(1+2)+(1+2+3)=10$, khớp công thức.
-
-## 6. Tổng của các tổng điều hòa
-
-Đặt
-
-$$
-H_i=\sum_{j=1}^{i}\frac1j.
-$$
-
-Xét
-
-$$
-\sum_{i=1}^{n}H_i
-=\sum_{i=1}^{n}\sum_{j=1}^{i}\frac1j.
-$$
-
-Theo công thức đếm số lần xuất hiện:
-
-$$
-\begin{aligned}
-\sum_{i=1}^{n}H_i
-&=\sum_{j=1}^{n}\frac{n-j+1}{j}\\
-&=\sum_{j=1}^{n}\left(\frac{n+1}{j}-1\right)\\
-&=(n+1)H_n-n.
-\end{aligned}
-$$
-
-Vậy
-
-$$
-\boxed{\sum_{i=1}^{n}H_i=(n+1)H_n-n.}
-$$
-
-Thay vì phải tính từng $H_i$ riêng rồi cộng, ta nhìn trực tiếp xem số hạng $1/j$ đã được sử dụng bao nhiêu lần.
-
-Với $n=3$:
-
-$$
-H_1+H_2+H_3=1+\frac32+\frac{11}6=\frac{13}3,
-$$
-
-và
-
-$$
-4H_3-3=4\cdot\frac{11}6-3=\frac{13}3.
-$$
-
-Nếu đã biết $H_n=\Theta(\log n)$, đẳng thức còn giúp phân tích bậc tăng trưởng của tổng các $H_i$.
-
-## 7. Tách và ghép trên miền chữ nhật
-
-### 7.1. Số hạng tách thành tích
-
-Nếu $a_{ij}=u_i v_j$, ta có
-
-$$
-\begin{aligned}
-\sum_{i=1}^{m}\sum_{j=1}^{n}u_i v_j
-&=\sum_{i=1}^{m}u_i\left(\sum_{j=1}^{n}v_j\right)\\
-&=\left(\sum_{i=1}^{m}u_i\right)
-\left(\sum_{j=1}^{n}v_j\right).
-\end{aligned}
-$$
-
-Đẳng thức này dùng luật phân phối. Không cần lập toàn bộ $mn$ tích riêng nếu mục tiêu chỉ là tổng và dữ liệu được cho dưới dạng hai dãy $u,v$.
-
-### 7.2. Số hạng tách thành tổng
-
-Nếu $a_{ij}=u_i+v_j$:
-
-$$
-\boxed{
-\sum_{i=1}^{m}\sum_{j=1}^{n}(u_i+v_j)
-=n\sum_{i=1}^{m}u_i+m\sum_{j=1}^{n}v_j.
-}
-$$
-
-Mỗi $u_i$ xuất hiện $n$ lần, mỗi $v_j$ xuất hiện $m$ lần.
-
-### 7.3. Cận phụ thuộc có thể ngăn việc tách tích
-
-Trên miền tam giác:
-
-$$
-\sum_{i=1}^{n}\sum_{j=1}^{i}u_i v_j
-=\sum_{i=1}^{n}u_i\left(\sum_{j=1}^{i}v_j\right).
-$$
-
-Tổng bên trong còn phụ thuộc $i$, nên không thể kéo nó ra ngoài như một hằng số chung.
-
-Một phép biến đổi đúng trên miền chữ nhật cần được kiểm tra lại khi miền chỉ số thay đổi.
-
-## 8. Đường chéo và các cặp không có thứ tự
-
-Miền vuông $1\le i,j\le n$ tách thành ba phần không giao nhau:
-
-$$
-i=j,\qquad i<j,\qquad i>j.
-$$
-
-Do đó:
-
-$$
-\boxed{
-\sum_{i=1}^{n}\sum_{j=1}^{n}a_{ij}
-=\sum_{i=1}^{n}a_{ii}
-+\sum_{1\le i<j\le n}(a_{ij}+a_{ji}).
-}
-$$
-
-Nếu có tính đối xứng $a_{ij}=a_{ji}$, công thức rút thành
-
-$$
-\sum_{i=1}^{n}\sum_{j=1}^{n}a_{ij}
-=\sum_{i=1}^{n}a_{ii}
-+2\sum_{1\le i<j\le n}a_{ij}.
-$$
-
-Điều kiện đối xứng phải được nêu rõ trước khi thay $a_{ij}+a_{ji}$ bằng $2a_{ij}$.
-
-### Ví dụ đếm cặp
-
-Số cặp có thứ tự với $i\ne j$ là $n(n-1)$. Mỗi cặp không có thứ tự gồm hai phần tử khác nhau tương ứng với hai cặp có thứ tự, nên số cặp $i<j$ là
-
-$$
-\frac{n(n-1)}2.
-$$
-
-Khi viết tổng theo vòng lặp, miền $i<j$ có thể dùng:
-
-$$
-\sum_{i=1}^{n-1}\sum_{j=i+1}^{n}a_{ij}
-=\sum_{j=2}^{n}\sum_{i=1}^{j-1}a_{ij}.
-$$
-
-Đường chéo không xuất hiện ở cả hai vế.
-
-## 9. Đổi biến theo đường chéo: đưa tổng về dạng tích chập
-
-Đổi thứ tự là một trường hợp của việc liệt kê lại miền bằng một song ánh. Ta cũng có thể dùng một chỉ số mới như $k=i+j$.
-
-Xét miền
-
-$$
-D=\{(i,j)\mid i,j\ge0,\ i+j\le n\}.
-$$
-
-Tổng ban đầu là
-
-$$
-S=\sum_{i=0}^{n}\sum_{j=0}^{n-i}u_i v_j.
-$$
-
-Đặt $k=i+j$. Khi ấy:
-
-$$
-0\le k\le n,\qquad0\le i\le k,\qquad j=k-i.
-$$
-
-Mỗi cặp $(i,j)$ tương ứng duy nhất với cặp $(k,i)$. Do đó:
-
-$$
-\boxed{
-\sum_{i=0}^{n}\sum_{j=0}^{n-i}u_i v_j
-=\sum_{k=0}^{n}\sum_{i=0}^{k}u_i v_{k-i}.
-}
-$$
-
-Tổng trong
-
-$$
-c_k=\sum_{i=0}^{k}u_i v_{k-i}
-$$
-
-là hệ số dạng tích chập của hai dãy. Đây là dạng xuất hiện khi nhân các đa thức: để tạo số mũ $k$, ta ghép những số mũ $i,j$ có tổng bằng $k$.
-
-Bài học phương pháp vẫn giữ nguyên: tìm phép chuyển chỉ số, mô tả đúng miền mới và kiểm tra mỗi phần tử được đếm đúng một lần.
-
-## 10. Một miền theo tích và cách đếm ước
-
-Xét các cặp nguyên dương thỏa
-
-$$
-ij\le n.
-$$
-
-Miền có thể được liệt kê bằng
-
-$$
-1\le i\le n,\qquad1\le j\le\left\lfloor\frac ni\right\rfloor.
-$$
-
-Với số hạng $1$, tổng đếm số cặp là
-
-$$
-\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor.
-$$
-
-Ta cũng có thể nhóm các cặp theo giá trị $k=ij$. Với $k$ cố định, mỗi ước dương $i$ của $k$ xác định duy nhất $j=k/i$.
-
-Nếu $d(k)$ là số ước dương của $k$, suy ra
-
-$$
-\boxed{
-\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor
-=\sum_{k=1}^{n}d(k).
-}
-$$
-
-Tổng bên trái đếm theo thừa số thứ nhất; tổng bên phải đếm theo tích. Đây là một ví dụ về phép đếm đôi: hai biểu thức khác nhau đếm cùng một tập hữu hạn.
-
-Với $n=4$, vế trái là $4+2+1+1=8$. Vế phải là $d(1)+d(2)+d(3)+d(4)=1+2+2+3=8$.
-
-## 11. Dùng hàm chỉ báo để mô tả miền
-
-Nếu $D$ nằm trong hình chữ nhật hữu hạn $I\times J$, có thể dùng hàm chỉ báo
-
-$$
-\mathbf1_D(i,j)=
-\begin{cases}
-1,&(i,j)\in D,\\
-0,&(i,j)\notin D.
-\end{cases}
-$$
-
-Nếu $a_{ij}$ đã được định nghĩa trên cả hình chữ nhật, thì
-
-$$
-\sum_{(i,j)\in D}a_{ij}
-=\sum_{i\in I}\sum_{j\in J}\mathbf1_D(i,j)a_{ij}.
-$$
-
-Bây giờ có thể đổi thứ tự trên hình chữ nhật rồi đọc lại điều kiện $\mathbf1_D=1$ để tìm cận mới.
-
-Nếu số hạng chỉ được định nghĩa trên $D$, cần mở rộng nó bằng $0$ ra ngoài miền trước khi viết tổng hình chữ nhật. Không thể dùng “$0$ nhân với một biểu thức chưa xác định” như một giá trị đã có nghĩa.
-
-Cách dùng chỉ báo hữu ích khi miền được mô tả bởi nhiều điều kiện, hoặc khi muốn chuyển một bài toán đếm thành tổng các giá trị $0,1$.
-
-## 12. Liên hệ với vòng lặp và chi phí tính toán
-
-Tổng tam giác
-
-$$
-\sum_{i=1}^{n}\sum_{j=1}^{i}a_{ij}
-$$
-
-tương ứng với mã giả:
+Với n=4, các cặp `(i,j)` được lấy là:
 
 ```text
-total = 0
-for i from 1 to n:
-    for j from 1 to i:
-        total = total + value(i, j)
+i là hàng, j là cột
+
+          j=1  j=2  j=3  j=4
+i=1        x
+i=2        x    x
+i=3        x    x    x
+i=4        x    x    x    x
 ```
 
-Sau khi đổi thứ tự:
+Theo cách lấy tổng ban đầu, ta đi lần lượt từng hàng: hàng i=1 có j=1; hàng i=2 có j=1,2; hàng i=3 có j=1,2,3; hàng i=4 có j=1,2,3,4.
+
+Sau khi đổi thứ tự, ta đi từng cột: cột j=1 có i=1,2,3,4; cột j=2 có i=2,3,4; cột j=3 có i=3,4; cột j=4 có i=4. Mỗi ô vẫn được lấy đúng một lần.
+
+### Ví dụ số
+
+Tính:
+
+\[
+S=\sum_{i=1}^{3}\sum_{j=1}^{i}(i+j).
+\]
+
+Theo thứ tự ban đầu:
+
+\[
+\begin{aligned}
+S&=(1+1)+[(2+1)+(2+2)]\\
+ &\quad+[(3+1)+(3+2)+(3+3)]\\
+ &=2+(3+4)+(4+5+6)\\
+ &=2+7+15=24.
+\end{aligned}
+\]
+
+Đổi thứ tự:
+
+\[
+S=\sum_{j=1}^{3}\sum_{i=j}^{3}(i+j).
+\]
+
+Khai triển theo cột:
+
+\[
+\begin{aligned}
+S&=[(1+1)+(2+1)+(3+1)]\\
+ &\quad+[(2+2)+(3+2)]\\
+ &\quad+[(3+3)]\\
+ &=2+3+4+4+5+6\\
+ &=24.
+\end{aligned}
+\]
+
+Hai cách nhóm cùng sáu cặp chỉ số, nên cho cùng kết quả.
+
+## 4. Đổi thứ tự với miền tam giác ngược
+
+Một dạng thường gặp khác là:
+
+\[
+S=\sum_{i=1}^{n-1}\sum_{j=1}^{n-i}a_{ij}.
+\]
+
+Miền chỉ số là:
+
+\[
+S_I=\{(i,j)\mid i\ge1,\ j\ge1,\ i+j\le n\}.
+\]
+
+Với j cố định, i chạy từ 1 đến `n−j`, còn j chạy từ 1 đến `n−1`. Vì vậy:
+
+\[
+\boxed{
+\sum_{i=1}^{n-1}\sum_{j=1}^{n-i}a_{ij}
+=\sum_{j=1}^{n-1}\sum_{i=1}^{n-j}a_{ij}.
+}
+\]
+
+Ví dụ với n=5 và `aᵢⱼ=1`, tổng ban đầu có:
+
+\[
+4+3+2+1=10
+\]
+
+hạng. Sau khi đổi thứ tự, số hạng theo từng j cũng là:
+
+\[
+4+3+2+1=10.
+\]
+
+Đây là cách đếm số cặp số nguyên dương `(i,j)` thỏa `i+j≤5`.
+
+## 5. Phương pháp tổng quát để đổi thứ tự
+
+Khi cận của tổng trong phụ thuộc vào biến ngoài, không nên đổi vị trí hai ký hiệu tổng một cách máy móc. Hãy bắt đầu từ miền cặp chỉ số.
+
+Giả sử tổng có dạng:
+
+\[
+S=\sum_{i=a}^{b}\sum_{j=L(i)}^{U(i)}a_{ij}.
+\]
+
+Tập chỉ số là:
+
+\[
+\mathcal I=\{(i,j)\mid a\le i\le b,\ L(i)\le j\le U(i)\}.
+\]
+
+Muốn lấy j ở ngoài, ta thực hiện:
+
+1. Xác định giá trị nhỏ nhất và lớn nhất mà j có thể nhận trên toàn miền.
+2. Giữ j cố định và tìm tất cả i thỏa các bất đẳng thức ban đầu.
+3. Viết cận dưới và cận trên mới của i theo j.
+4. Kiểm tra các cặp `(i,j)` được mô tả có đúng bằng tập `𝓘` ban đầu.
+5. Viết lại tổng theo thứ tự mới và kiểm tra bằng một ví dụ nhỏ.
+
+### Ví dụ: miền nằm giữa hai đường
+
+Xét:
+
+\[
+S=\sum_{i=1}^{4}\sum_{j=i}^{4}a_{ij}.
+\]
+
+Miền chỉ số:
+
+\[
+\mathcal I=\{(i,j)\mid1\le i\le4,\ i\le j\le4\}.
+\]
+
+Giữ j cố định, ta có `1≤j≤4` và `1≤i≤j`. Do đó:
+
+\[
+\boxed{
+\sum_{i=1}^{4}\sum_{j=i}^{4}a_{ij}
+=\sum_{j=1}^{4}\sum_{i=1}^{j}a_{ij}.
+}
+\]
+
+Với n=4, miền gồm các cặp:
 
 ```text
-total = 0
-for j from 1 to n:
-    for i from j to n:
-        total = total + value(i, j)
+          j=1  j=2  j=3  j=4
+i=1        x    x    x    x
+i=2             x    x    x
+i=3                  x    x
+i=4                       x
 ```
 
-Nếu `value(i, j)` là một giá trị cố định độc lập với thứ tự thực thi và phép cộng là phép cộng chính xác, hai đoạn gộp cùng các số hạng.
+Ở dạng ban đầu, ta đi theo hàng từ đường chéo chính sang bên phải. Ở dạng mới, ta đi theo cột từ hàng 1 đến đường chéo chính. Hai cách duyệt cùng một tập ô.
 
-### 12.1. Đổi thứ tự không tự giảm số lượng số hạng
+## 6. Tách tổng kép thành các tổng đơn
 
-Cả hai cùng xét
+Trên miền chữ nhật, nếu số hạng tách thành tích của hàm chỉ phụ thuộc i và hàm chỉ phụ thuộc j:
 
-$$
-1+2+\cdots+n=\frac{n(n+1)}2
-$$
+\[
+a_{ij}=u_i v_j,
+\]
 
-cặp. Do đó, nếu mỗi lần xử lý có chi phí hằng số, riêng việc đảo hai vòng không đổi bậc $\Theta(n^2)$.
+thì:
 
-Lợi ích có thể nằm ở việc tạo một công thức mới, tận dụng kết quả tích lũy hoặc thay đổi cách truy cập dữ liệu. Muốn giảm số phép toán, cần phân tích biến đổi cụ thể chứ không chỉ thứ tự liệt kê.
+\[
+\boxed{
+\sum_{i=m}^{n}\sum_{j=p}^{q}u_i v_j
+=\left(\sum_{i=m}^{n}u_i\right)
+\left(\sum_{j=p}^{q}v_j\right).
+}
+\]
 
-Ví dụ, với số hạng tách được thành $u_i v_j$ trên miền chữ nhật, tính hai tổng riêng rồi nhân có thể tránh việc tạo mọi tích $u_i v_j$. Điều này sử dụng cấu trúc đặc biệt của số hạng.
+Thật vậy, với i cố định, `uᵢ` không phụ thuộc j nên:
 
-### 12.2. Phụ thuộc giữa các vòng cần được giữ đúng
+\[
+\sum_{j=p}^{q}u_i v_j
+=u_i\sum_{j=p}^{q}v_j.
+\]
 
-Nếu các lần lặp sửa dữ liệu mà những lần sau sẽ đọc, số hạng không còn là một giá trị cố định chỉ phụ thuộc cặp $(i,j)$. Khi đó đổi thứ tự thực thi cần kiểm tra thêm các quan hệ phụ thuộc.
+Tiếp tục cộng theo i:
 
-Đẳng thức tổng hữu hạn không tự chứng minh được rằng mọi chương trình có hai vòng lồng nhau đều được phép đổi vòng.
+\[
+\sum_{i=m}^{n}u_i\left(\sum_{j=p}^{q}v_j\right)
+=\left(\sum_{j=p}^{q}v_j\right)\sum_{i=m}^{n}u_i.
+\]
 
-## 13. Phép cộng máy và tổng vô hạn cần giả thiết riêng
+### Ví dụ
 
-### 13.1. Số dấu phẩy động
+\[
+\sum_{i=1}^{3}\sum_{j=1}^{2}ij
+=\left(1+2+3\right)(1+2)=6\cdot3=18.
+\]
 
-Phép cộng số thực chính xác có tính kết hợp. Phép cộng có làm tròn có thể không có tính chất đó.
+Tính trực tiếp cũng cho:
 
-Ví dụ, với mô hình số dấu phẩy động nhị phân độ chính xác kép thông thường, xét
+\[
+(1+2)+(2+4)+(3+6)=3+6+9=18.
+\]
 
-$$
-A=\begin{pmatrix}
-10^{16}&-10^{16}\\
-1&0
-\end{pmatrix}.
-$$
+Điều kiện miền chữ nhật quan trọng: nếu cận j phụ thuộc i, ta không thể tự động tách thành tích hai tổng độc lập như trên.
 
-Cộng hai hàng riêng rồi cộng kết quả có thể cho $1$. Cộng hai cột riêng rồi cộng kết quả có thể cho $0$, vì $10^{16}+1$ bị làm tròn về $10^{16}$.
+## 7. Tổng kép với hằng số và đếm số phần tử
 
-Đẳng thức trên số thực vẫn đúng; khác biệt đến từ mô hình tính toán có làm tròn. Khi cần giá trị chính xác trong một miền hữu hạn, phải chọn cách biểu diễn và phép toán phù hợp.
+Nếu mỗi cặp chỉ số đóng góp 1, tổng kép đếm số cặp trong miền:
 
-### 13.2. Không tự mở rộng kết quả hữu hạn sang vô hạn
+\[
+\sum_{(i,j)\in\mathcal I}1=|\mathcal I|.
+\]
 
-Với tổng kép vô hạn, hội tụ và điều kiện cho phép đổi thứ tự là những vấn đề riêng. Chỉ việc mọi hàng hoặc mọi cột có tổng chưa đủ để dùng nguyên kết luận hữu hạn.
+Với miền chữ nhật có m giá trị i và n giá trị j:
 
-Ví dụ, với $i,j\ge1$, đặt $a_{ij}=1$ nếu $j=i$, bằng $-1$ nếu $j=i+1$, và bằng $0$ ở các vị trí khác.
+\[
+\sum_{i=1}^{m}\sum_{j=1}^{n}1=mn.
+\]
 
-Mỗi hàng có tổng $0$, nên cộng các tổng hàng cho $0$. Cột đầu có tổng $1$, các cột sau có tổng $0$, nên cộng các tổng cột cho $1$.
+Với miền tam giác `1≤j≤i≤n`:
 
-Ví dụ vô hạn này không mâu thuẫn với định lý hữu hạn: một hình chữ nhật cắt hữu hạn vẫn có cùng tổng theo hai thứ tự. Khi đưa các cận ra vô hạn, cần kiểm tra phép chuyển giới hạn và điều kiện hội tụ.
+\[
+\sum_{i=1}^{n}\sum_{j=1}^{i}1
+=1+2+\cdots+n
+=\frac{n(n+1)}2.
+\]
 
-## 14. Trường hợp biên và kiểm tra miền
+Kết quả này đếm số cặp `(i,j)` thỏa `1≤j≤i≤n`, hay số cặp chỉ số với `j≤i`.
 
-Ta quy ước tổng trên miền rỗng bằng $0$. Với ký hiệu khoảng chỉ số trong bài, nếu cận dưới lớn hơn cận trên thì tổng tương ứng rỗng.
+Nếu bỏ đường chéo, tức chỉ lấy `1≤j<i≤n`, số cặp là:
 
-Ví dụ, khi $n=0$:
+\[
+\sum_{i=1}^{n}\sum_{j=1}^{i-1}1
+=0+1+\cdots+(n-1)
+=\frac{n(n-1)}2.
+\]
 
-$$
-\sum_{i=1}^{n}\sum_{j=1}^{i}a_{ij}=0.
-$$
+Đây là số cặp không thứ tự gồm hai chỉ số khác nhau được chọn từ n chỉ số.
 
-Khi kiểm tra một công thức đổi thứ tự, nên hỏi:
+## 8. Ứng dụng trong vòng lặp lồng nhau và phân tích thuật toán
 
-1. Giá trị nhỏ nhất và lớn nhất của biến ngoài mới là gì?
-2. Với mỗi giá trị ấy, biến trong chạy qua những số nguyên nào?
-3. Có cần floor, ceiling, min hoặc max không?
-4. Đường biên có được lấy hay không?
-5. Các miền nhỏ có cho cùng danh sách cặp không?
+Tổng kép mô tả trực tiếp số lần thực hiện thân vòng lặp khi mỗi lượt được xác định bởi một cặp chỉ số.
 
-Kiểm tra số lượng cặp là một phép kiểm tra cần thiết nhưng chưa đủ: hai miền khác nhau có thể cùng số phần tử. Cần giữ đúng cả điều kiện của từng cặp.
+### Vòng lặp chữ nhật
 
-## 15. Các lỗi thường gặp
+```text
+for i = 1 to m:
+    for j = 1 to n:
+        process(i, j)
+```
 
-| Lỗi | Cách sửa |
+Thân vòng lặp chạy đúng:
+
+\[
+\sum_{i=1}^{m}\sum_{j=1}^{n}1=mn
+\]
+
+lần. Nếu mỗi lần xử lý tốn thời gian hằng số, thời gian chạy là `Θ(mn)`.
+
+### Vòng lặp tam giác
+
+```text
+for i = 1 to n:
+    for j = 1 to i:
+        process(i, j)
+```
+
+Số lần thực hiện là:
+
+\[
+\sum_{i=1}^{n}\sum_{j=1}^{i}1
+=\frac{n(n+1)}2.
+\]
+
+Do đó độ phức tạp là `Θ(n²)`. Việc tổng trong có i lượt thay vì n lượt không làm vòng lặp trở thành tuyến tính; tổng số lượt vẫn tăng bậc hai.
+
+### Đếm số phép so sánh giữa các phần tử
+
+Giả sử thuật toán so sánh mỗi cặp vị trí `i<j` đúng một lần:
+
+```text
+for i = 1 to n - 1:
+    for j = i + 1 to n:
+        compare(A[i], A[j])
+```
+
+Số phép so sánh là:
+
+\[
+\sum_{i=1}^{n-1}\sum_{j=i+1}^{n}1
+=\frac{n(n-1)}2.
+\]
+
+Đổi thứ tự:
+
+\[
+\sum_{j=2}^{n}\sum_{i=1}^{j-1}1
+=\sum_{j=2}^{n}(j-1)
+=\frac{n(n-1)}2.
+\]
+
+Hai cách đếm mô tả cùng tập cặp `i<j`: một cách cố định i, cách kia cố định j.
+
+### Tổng các phần tử của ma trận
+
+Với ma trận A có m hàng và n cột, tổng tất cả phần tử là:
+
+\[
+S=\sum_{i=1}^{m}\sum_{j=1}^{n}A_{ij}.
+\]
+
+Ta có thể duyệt theo hàng hoặc theo cột:
+
+```text
+sum = 0
+for i = 1 to m:
+    for j = 1 to n:
+        sum = sum + A[i][j]
+```
+
+Đổi thứ tự duyệt:
+
+```text
+sum = 0
+for j = 1 to n:
+    for i = 1 to m:
+        sum = sum + A[i][j]
+```
+
+Hai vòng lặp cộng cùng m·n phần tử nên cho cùng tổng. Trong chương trình thực tế, thứ tự duyệt có thể ảnh hưởng hiệu năng bộ nhớ đệm do cách lưu ma trận theo hàng hoặc cột, dù kết quả toán học không đổi.
+
+## 9. Cẩn thận khi đổi thứ tự với tổng vô hạn
+
+Bài học này xét **tổng hữu hạn**. Với hữu hạn số hạng, phép cộng có tính giao hoán và kết hợp nên đổi thứ tự không gây vấn đề về hội tụ.
+
+Với tổng vô hạn, không thể suy rộng kết luận này một cách tùy tiện. Nếu chuỗi kép không hội tụ tuyệt đối, việc đổi thứ tự có thể làm thay đổi tổng hoặc khiến tổng không còn xác định theo cùng cách. Các định lý về đổi thứ tự tổng vô hạn cần những giả thiết hội tụ riêng.
+
+Ví dụ, định lý Fubini cho chuỗi hoặc tích phân có các điều kiện hội tụ thích hợp; không được dùng quy tắc tổng hữu hạn để đổi thứ tự một tổng vô hạn chưa kiểm tra. Khi bài toán có cận hữu hạn, ta không gặp trở ngại hội tụ này.
+
+## 10. Những lỗi thường gặp
+
+- **Đổi chỗ hai dấu tổng nhưng giữ nguyên cận phụ thuộc:** nếu cận trong phụ thuộc biến ngoài, phải suy ra cận mới từ cùng miền chỉ số.
+- **Bỏ sót cặp nằm trên biên:** cần kiểm tra dấu `≤` hay `<` trong bất đẳng thức.
+- **Đếm một cặp hai lần:** hãy xác định miền có chứa `(i,j)` và `(j,i)` hay chỉ một trong hai.
+- **Nhầm tổng theo hàng với tổng theo cột:** tổng cuối giống nhau, nhưng các tổng trung gian khác nhau.
+- **Tách tích thành hai tổng trên miền tam giác:** công thức tách tổng thành tích yêu cầu miền tích chữ nhật và số hạng phân tích được thành `uᵢvⱼ`.
+- **Dùng cận không hợp lệ:** khi giải điều kiện để tìm i theo j, phải giữ mọi ràng buộc ban đầu.
+- **Nhầm tổng kép với tích hai tổng:** `ΣᵢΣⱼ aᵢⱼ` không nói chung bằng `(Σᵢ aᵢ)(Σⱼ aⱼ)`.
+- **Không kiểm tra ví dụ nhỏ:** thay n bằng 2 hoặc 3 và liệt kê các cặp thường giúp phát hiện cận sai.
+- **Đổi thứ tự tổng vô hạn mà không xét hội tụ:** quy tắc trong bài chỉ áp dụng trực tiếp cho tổng hữu hạn.
+- **Đồng nhất số lần lặp với độ phức tạp mà bỏ chi phí thân vòng lặp:** tổng kép đếm số lượt; nếu mỗi lượt có chi phí không hằng, cần cộng chi phí tương ứng.
+
+## 11. Quy trình đổi thứ tự tổng hữu hạn
+
+Khi gặp một tổng kép cần đổi thứ tự, hãy làm theo các bước:
+
+1. **Viết miền chỉ số:** chuyển các cận thành điều kiện trên cặp `(i,j)`.
+2. **Vẽ hoặc liệt kê miền:** với n nhỏ, lập bảng ô hoặc danh sách cặp để nhìn rõ biên.
+3. **Chọn biến ngoài mới:** xác định giá trị nhỏ nhất và lớn nhất của biến đó.
+4. **Tìm cận biến trong mới:** giữ biến ngoài cố định rồi giải các bất đẳng thức ban đầu.
+5. **Viết tổng mới:** đặt đúng cận dưới, cận trên và thứ tự tổng.
+6. **Kiểm tra hai miền:** bảo đảm hai cách viết chọn đúng cùng tập cặp, mỗi cặp một lần.
+7. **Thử giá trị nhỏ:** khai triển với n=2 hoặc n=3 để phát hiện sai sót.
+8. **Tính tổng:** chỉ sau khi xác nhận miền tương đương mới tiến hành rút gọn hoặc tính toán.
+
+| Dạng miền ban đầu | Dạng sau khi đổi thứ tự |
 |---|---|
-| Chỉ đổi vị trí hai sigma, giữ nguyên cận phụ thuộc | Viết miền chung rồi giải lại cận theo thứ tự mới. |
-| Đổi $a_{ij}$ thành $a_{ji}$ mà không giải thích | Giữ nguyên số hạng, hoặc đổi tên toàn bộ chỉ số nhất quán. |
-| Đếm đoạn từ $j$ đến $n$ thành $n-j$ phần tử | Số lượng là $n-j+1$. |
-| Kéo một tổng phụ thuộc $i$ ra ngoài tổng theo $i$ | Chỉ đưa ra ngoài biểu thức không phụ thuộc chỉ số đang lấy tổng. |
-| Nhân đôi phần tam giác mà không có đối xứng | Tách thành $a_{ij}+a_{ji}$; chỉ gộp thành $2a_{ij}$ khi hai số hạng bằng nhau. |
-| Chia theo vùng nhưng bỏ sót hoặc đếm lặp đường biên | Mô tả các miền không giao nhau và kiểm tra dấu $<$, $\le$. |
-| Đổi hai vòng nên số lần xử lý tự giảm | Miền cặp không đổi thì số hạng không đổi; cần thêm một biến đổi khai thác cấu trúc. |
-| Dùng định lý tổng hữu hạn cho mọi tổng vô hạn | Xét điều kiện hội tụ và chuyển giới hạn riêng. |
-| Coi mọi phép cộng máy là cộng chính xác | Phân tích làm tròn hoặc giới hạn kiểu dữ liệu khi triển khai. |
+| `m≤i≤n`, `p≤j≤q` | `p≤j≤q`, `m≤i≤n` |
+| `1≤j≤i≤n` | `1≤j≤n`, `j≤i≤n` |
+| `i≥1`, `j≥1`, `i+j≤n` | `1≤j≤n−1`, `1≤i≤n−j` |
+| `1≤i≤n`, `i≤j≤n` | `1≤j≤n`, `1≤i≤j` |
 
-## 16. Bài tập tự kiểm tra
+## 12. Bài tập tự kiểm tra
 
-### Bài 1: Miền tam giác dưới
+**Bài 1 – Tổng trên hình chữ nhật.** Tính \(\sum_{i=1}^{2}\sum_{j=1}^{3}(i+2j)\) bằng cách cộng theo hàng, sau đó đổi thứ tự và cộng theo cột. Kiểm tra hai kết quả.
 
-Đổi thứ tự của
+**Bài 2 – Miền tam giác.** Viết lại \(\sum_{i=1}^{5}\sum_{j=1}^{i}a_{ij}\) theo thứ tự j ở ngoài, i ở trong. Giải thích cận mới bằng bất đẳng thức trên miền chỉ số.
 
-$$
-\sum_{i=1}^{n}\sum_{j=1}^{i}a_{ij}.
-$$
+**Bài 3 – Miền tam giác ngược.** Đổi thứ tự của \(\sum_{i=1}^{5}\sum_{j=1}^{6-i}a_{ij}\). Viết rõ miền cặp chỉ số trước và sau khi đổi.
 
-**Lời giải:**
+**Bài 4 – Miền nằm phía trên đường chéo.** Đổi thứ tự của \(\sum_{i=1}^{n}\sum_{j=i}^{n}a_{ij}\). Với n=3, liệt kê tất cả cặp chỉ số để kiểm tra.
 
-$$
-\sum_{j=1}^{n}\sum_{i=j}^{n}a_{ij}.
-$$
+**Bài 5 – Đếm cặp.** Dùng tổng kép để đếm số cặp `(i,j)` thỏa `1≤i<j≤n`. Sau đó giải thích vì sao kết quả bằng `n(n−1)/2`.
 
-Miền chung là $1\le j\le i\le n$.
+**Bài 6 – Tách tổng.** Chứng minh trên miền chữ nhật rằng \(\sum_{i=1}^{m}\sum_{j=1}^{n}u_iv_j=(\sum_{i=1}^{m}u_i)(\sum_{j=1}^{n}v_j)\). Nêu vì sao không thể áp dụng trực tiếp công thức này cho miền tam giác phụ thuộc.
 
-### Bài 2: Tam giác không có đường chéo
+**Bài 7 – Phân tích vòng lặp.** Cho vòng lặp ngoài chạy `i=1..n`, vòng trong chạy `j=i..n`. Viết tổng đếm số lượt, đổi thứ tự lấy tổng và xác định độ phức tạp tiệm cận.
 
-Đổi thứ tự của
+**Bài 8 – Tổng ma trận.** Mô tả hai thứ tự duyệt để tính tổng phần tử của ma trận m×n. Chứng minh hai cách có cùng kết quả và cùng số lượt truy cập phần tử.
 
-$$
-\sum_{i=1}^{n}\sum_{j=i+1}^{n}b_{ij}.
-$$
+**Bài tập tổng hợp:** Một thuật toán duyệt mọi cặp chỉ số `(i,j)` với `1≤i≤n` và `i≤j≤n`, sau đó thực hiện một phép kiểm tra có chi phí hằng số. Hãy viết tổng đếm số phép kiểm tra; đổi thứ tự hai tổng; liệt kê miền chỉ số khi n=4; tính số phép kiểm tra dưới dạng công thức đóng; và suy ra cận tiệm cận chặt. Giải thích cách xác nhận rằng phép đổi thứ tự không làm mất hoặc lặp cặp nào.
 
-**Lời giải:**
-
-$$
-\sum_{j=2}^{n}\sum_{i=1}^{j-1}b_{ij}.
-$$
-
-Hàng $i=n$ của tổng ban đầu rỗng, phù hợp với quy ước tổng rỗng.
-
-### Bài 3: Đếm số lần xuất hiện
-
-Rút gọn
-
-$$
-\sum_{i=1}^{n}\sum_{j=1}^{i}x_j
-$$
-
-thành một tổng đơn.
-
-**Lời giải:**
-
-$$
-\sum_{j=1}^{n}(n-j+1)x_j.
-$$
-
-Số $x_j$ xuất hiện trong mọi tổng có $i\ge j$.
-
-### Bài 4: Miền có ceiling
-
-Đổi thứ tự của
-
-$$
-\sum_{i=1}^{n}\sum_{j=i}^{2i}c_{ij}.
-$$
-
-**Lời giải:**
-
-$$
-\sum_{j=1}^{2n}\sum_{i=\lceil j/2\rceil}^{\min(j,n)}c_{ij}.
-$$
-
-Điều kiện $j\le2i$ tạo ra cận dưới ceiling cho $i$.
-
-### Bài 5: Miền chữ nhật có số hạng tách được
-
-Tính
-
-$$
-\sum_{i=1}^{3}\sum_{j=1}^{4}ij.
-$$
-
-**Lời giải:**
-
-$$
-(1+2+3)(1+2+3+4)=6\cdot10=60.
-$$
-
-### Bài 6: Tổng các số điều hòa
-
-Biểu diễn $H_1+\cdots+H_n$ chỉ bằng $H_n$ và $n$.
-
-**Lời giải:** $(n+1)H_n-n$.
-
-### Bài 7: Kiểm tra một lập luận sai
-
-Một người nói $\sum_{i=1}^{n}\sum_{j=1}^{i}a_{ij}=\sum_{j=1}^{n}\sum_{i=1}^{j}a_{ij}$ vì “hai miền đều có $n(n+1)/2$ cặp”. Điều này có đúng với mọi $a_{ij}$ không?
-
-**Lời giải:** Không. Vế trái dùng miền $j\le i$, vế phải dùng miền $i\le j$. Chúng khác nhau ngoài đường chéo. Với $n=2$, cho $a_{21}=1$ và mọi số hạng khác bằng $0$, hai vế lần lượt là $1$ và $0$.
-
-## 17. Cách dùng tổng kép trong lập luận
-
-Hãy bắt đầu bằng miền cặp chỉ số thay vì thao tác trực tiếp với hai dấu sigma. Sau đó chọn cách liệt kê hoặc nhóm miền giúp thấy rõ số lần đóng góp của từng số hạng, các đối xứng hoặc cấu trúc tách được.
-
-Trong một tổng hữu hạn chính xác, đổi thứ tự hợp lệ khi giữ nguyên mọi cặp và số lần xuất hiện. Nguyên tắc ấy kết nối đại số của tổng với đếm đôi, tổng tiền tố, tích chập và phân tích vòng lặp, đồng thời giúp xác định rõ các giả thiết cần bổ sung khi chuyển sang mã máy hoặc miền vô hạn.
+Tổng kép hữu hạn cộng các giá trị gắn với một miền cặp chỉ số. Trên miền chữ nhật, đổi thứ tự chỉ thay cách nhóm hàng và cột. Trên miền phụ thuộc, phải viết lại miền bằng các bất đẳng thức rồi suy ra cận mới. Hãy giữ nguyên tập cặp chỉ số trước khi tính tổng để bảo đảm phép đổi thứ tự chính xác.

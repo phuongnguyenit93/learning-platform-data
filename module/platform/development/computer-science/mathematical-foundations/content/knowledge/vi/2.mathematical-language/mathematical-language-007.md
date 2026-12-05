@@ -1,805 +1,476 @@
 # Ký hiệu tổng, tích và các quy ước biên
 
-Trong khoa học máy tính, nhiều đại lượng được tạo bằng cách cộng hoặc nhân một họ giá trị: tổng số thao tác của các vòng lặp, tổng chi phí các cạnh, tích số lựa chọn qua nhiều bước hoặc xác suất của một chuỗi sự kiện theo mô hình phù hợp.
+Khi mô tả một dãy phép tính, viết lần lượt từng số hạng sẽ nhanh chóng trở nên dài và khó kiểm tra. Ký hiệu tổng \(\sum\) và ký hiệu tích \(\prod\) cho phép biểu diễn gọn một phép cộng hoặc phép nhân gồm nhiều phần tử theo một quy tắc chung. Các ký hiệu này xuất hiện trong công thức toán học, chứng minh, xác suất, phân tích thuật toán và đặc tả vòng lặp.
 
-Ký hiệu tổng `∑` và tích `∏` giúp viết những phép tính này gọn hơn. Nhưng sự ngắn gọn chỉ có ích khi bạn đọc đúng chỉ số, cận và trường hợp không có số hạng nào. Nhầm cận cuối có thể thêm một phép toán; khởi tạo tích bằng `0` có thể làm toàn bộ kết quả sai.
+Trong nền tảng toán học cho khoa học máy tính, điều quan trọng là đọc đúng chỉ số bắt đầu, chỉ số kết thúc và điều kiện lấy phần tử. Chỉ nhầm một đầu mút có thể làm sai kết quả đếm, công thức truy hồi hoặc số lần lặp của thuật toán. Bài học này trình bày ký hiệu tổng, tích, các phép biến đổi cơ bản và cách liên hệ quy ước biên trong toán học với khoảng chỉ số trong chương trình.
 
-Trong chương **Ngôn ngữ toán học**, bài học này tập trung vào tổng và tích hữu hạn của các số, cách chuyển chúng thành vòng lặp, các quy ước biên và những điều kiện cần giữ khi biến đổi.
+## 1. Ký hiệu tổng \(\sum\)
 
-## 1. Cấu tạo của ký hiệu tổng
-
-Biểu thức:
+Cho dãy số \(a_m,a_{m+1},\ldots,a_n\), với \(m,n\) là số nguyên và \(m\le n\). Tổng các phần tử từ chỉ số \(m\) đến \(n\) được viết:
 
 \[
-\sum_{k=m}^{n}a_k
+\sum_{i=m}^{n} a_i
+=a_m+a_{m+1}+\cdots+a_n.
 \]
 
-được đọc là “tổng của `a_k` khi `k` chạy từ `m` đến `n`”.
+Trong ký hiệu này:
 
-Trong phạm vi bài học, `m,n` là các số nguyên. Nếu `m≤n`, biểu thức được khai triển thành:
+- \(\sum\) là ký hiệu tổng.
+- \(i\) là chỉ số chạy, còn gọi là biến chỉ số.
+- \(m\) là cận dưới, xác định chỉ số đầu tiên được lấy.
+- \(n\) là cận trên, xác định chỉ số cuối cùng được lấy.
+- \(a_i\) là số hạng ứng với chỉ số \(i\).
 
-\[
-a_m+a_{m+1}+\cdots+a_n.
-\]
-
-Có bốn thành phần cần đọc:
-
-| Thành phần | Vai trò |
-|---|---|
-| `∑` | Yêu cầu cộng các số hạng |
-| `k` | Chỉ số chạy |
-| `m` và `n` | Cận dưới và cận trên, đều được tính |
-| `a_k` | Số hạng được cộng ở mỗi giá trị của chỉ số |
-
-Ví dụ:
-
-\[
-\sum_{k=2}^{5}k^2
-=2^2+3^2+4^2+5^2
-=54.
-\]
-
-Cận trên không phải số lần cộng. Ở đây có bốn số hạng, không phải năm.
-
-### 1.1. Chỉ số là một biến cục bộ
-
-Tên chỉ số có thể thay đổi nếu thay nhất quán:
-
-\[
-\sum_{k=1}^{n}k^2
-=
-\sum_{j=1}^{n}j^2.
-\]
-
-Hai biểu thức chọn cùng các giá trị và cộng cùng các số hạng. Chữ `k` hay `j` không thay đổi kết quả.
-
-Không được đổi tên ở một nơi rồi quên nơi khác. Chẳng hạn, `∑_{j=1}^n k²` không còn mang ý nghĩa “cộng các bình phương từ `1` đến `n`” nếu `k` không phải chỉ số chạy.
-
-### 1.2. Phân biệt chỉ số chạy với tham số
-
-Trong:
-
-\[
-\sum_{k=1}^{n}c\,k,
-\]
-
-`k` thay đổi, còn `c` và `n` được giữ cố định trong phép tổng này.
-
-Với `c=3`, `n=4`:
-
-\[
-\sum_{k=1}^{4}3k=3+6+9+12=30.
-\]
-
-Khi phân tích thuật toán, `n` thường là kích thước đầu vào. Ta xem nó là tham số của hàm chi phí, còn `k` mô tả từng bước hoặc từng nhóm thao tác.
-
-## 2. Cấu tạo của ký hiệu tích
-
-Tương tự:
-
-\[
-\prod_{k=m}^{n}a_k
-\]
-
-được đọc là “tích của `a_k` khi `k` chạy từ `m` đến `n`”.
-
-Với `m≤n`:
-
-\[
-\prod_{k=m}^{n}a_k
-=a_m a_{m+1}\cdots a_n.
-\]
-
-Ví dụ:
-
-\[
-\prod_{k=2}^{5}k
-=2\cdot3\cdot4\cdot5
-=120.
-\]
-
-Nếu họ giá trị là `a_1=2, a_2=3, a_3=4`, thì:
-
-\[
-\sum_{k=1}^{3}a_k=9,
-\qquad
-\prod_{k=1}^{3}a_k=24.
-\]
-
-Tổng kết hợp bằng phép cộng; tích kết hợp bằng phép nhân. Không được thay ký hiệu chỉ vì cả hai đều “gom nhiều giá trị”.
-
-### 2.1. Tích có thể chứa số âm hoặc số không
-
-Ví dụ:
-
-\[
-\prod_{k=1}^{3}(-2)=-8.
-\]
-
-Nếu ít nhất một thừa số của một tích hữu hạn bằng `0`, tích bằng `0`. Chẳng hạn:
-
-\[
-\prod_{k=0}^{4}k=0,
-\]
-
-vì thừa số tại `k=0` bằng `0`.
-
-Điều này khác với tích rỗng. Tích rỗng không chứa thừa số nào, còn tích trên có năm thừa số và một trong số đó bằng không.
-
-### 2.2. Nêu rõ loại phép nhân
-
-Trong bài học, các số hạng và thừa số là số nguyên hoặc số thực trong tính toán chính xác, trừ khi nói khác.
-
-Nếu sau này dùng ký hiệu tích cho ma trận, phép hợp thành hàm hoặc đối tượng không giao hoán, thứ tự có thể ảnh hưởng kết quả. Khi đó, phải xác định rõ thứ tự của phép tích, không tự áp dụng quy tắc đổi chỗ của phép nhân số thực.
-
-## 3. Cận được tính cả hai đầu
-
-Với `m≤n`, số chỉ số nguyên từ `m` đến `n`, tính cả hai đầu, là:
+Theo quy ước thông dụng, cả cận dưới và cận trên đều được lấy. Nếu \(m\le n\), số số hạng là:
 
 \[
 n-m+1.
 \]
 
-Ví dụ, từ `3` đến `7` có các chỉ số `3,4,5,6,7`, tức năm giá trị.
-
-Một số dạng thường gặp:
-
-| Dạng | Điều kiện | Số số hạng hoặc thừa số |
-|---|---|---:|
-| `∑_{k=1}^n a_k` hoặc `∏_{k=1}^n a_k` | `n≥0` | `n` |
-| `∑_{k=0}^{n−1} a_k` hoặc `∏_{k=0}^{n−1} a_k` | `n≥0` | `n` |
-| `∑_{k=0}^{n} a_k` hoặc `∏_{k=0}^{n} a_k` | `n≥0` | `n+1` |
-| `∑_{k=m}^{n} a_k` hoặc `∏_{k=m}^{n} a_k` | `m≤n` | `n−m+1` |
-
-Khi `n=0`, hai dòng đầu là trường hợp rỗng. Quy ước của chúng sẽ được trình bày ở phần tiếp theo.
-
-### 3.1. Cận bằng nhau chỉ có một giá trị
-
-Nếu số hạng được xác định tại `m`:
+**Ví dụ 1.** Tính tổng:
 
 \[
-\sum_{k=m}^{m}a_k=a_m,
-\qquad
-\prod_{k=m}^{m}a_k=a_m.
+\sum_{i=1}^{4}i=1+2+3+4=10.
 \]
 
-Không có quy tắc nào nói “cận bằng nhau thì kết quả bằng không”. Với một giá trị chỉ số, tổng và tích đều nhận đúng giá trị của số hạng hoặc thừa số đó.
-
-### 3.2. Phép tổng không tự chạy lùi
-
-Trong bài học, ký hiệu từ `m` đến `n` chọn các số nguyên thỏa `m≤k≤n`. Nếu `m>n`, không có chỉ số nào.
-
-Vì vậy, `∑_{k=5}^{3}a_k` được hiểu là tổng rỗng, không phải `a_5+a_4+a_3`.
-
-Nếu muốn duyệt theo chiều giảm, cần mô tả điều đó rõ ràng, chẳng hạn bằng một dãy chỉ số hoặc bằng cách đổi biến. Không nên suy ý nghĩa của cận chỉ từ cách một vòng lặp cụ thể có thể chạy.
-
-## 4. Tổng rỗng bằng không, tích rỗng bằng một
-
-Quy ước:
+**Ví dụ 2.** Nếu \(a_i=i^2\), thì:
 
 \[
-\sum_{k\in\varnothing}a_k=0,
-\qquad
-\prod_{k\in\varnothing}a_k=1.
+\sum_{i=1}^{3}i^2=1^2+2^2+3^2=14.
 \]
 
-Theo quy ước cận của bài học, khi `m>n`:
+**Ví dụ 3.** Tổng một dãy có các phần tử giống nhau:
 
 \[
-\sum_{k=m}^{n}a_k=0,
-\qquad
-\prod_{k=m}^{n}a_k=1.
+\sum_{i=2}^{5} 7=7+7+7+7=28.
 \]
 
-Các giá trị này không được chọn ngẫu nhiên. Chúng là phần tử trung hòa của phép kết hợp đang dùng.
+Có bốn số hạng vì \(5-2+1=4\).
 
-### 4.1. Vì sao tổng rỗng bằng không?
+### 1.1. Chỉ số tổng là biến giả
 
-Khi tích lũy một tổng, ban đầu chưa có số hạng. Ta khởi tạo:
-
-```text
-total = 0
-với mỗi giá trị cần cộng:
-    total = total + giá_trị
-```
-
-Nếu không có giá trị nào, kết quả giữ nguyên là `0`. Thêm một nhóm rỗng cũng không làm tổng cũ thay đổi:
+Tên của chỉ số không quyết định giá trị tổng. Chỉ số chỉ đóng vai trò đánh dấu từng số hạng, nên có thể đổi tên nếu đổi nhất quán:
 
 \[
-s+0=s.
+\sum_{i=1}^{n}a_i
+=\sum_{j=1}^{n}a_j.
 \]
 
-### 4.2. Vì sao tích rỗng bằng một?
-
-Khi tích lũy một tích, ta khởi tạo:
-
-```text
-result = 1
-với mỗi giá trị cần nhân:
-    result = result * giá_trị
-```
-
-Nếu không có giá trị nào, kết quả là `1`. Thêm một nhóm thừa số rỗng không làm tích cũ thay đổi:
+Biến chỉ số \(i\) hoặc \(j\) trong biểu thức tổng được gọi là biến giả (dummy index). Nó chỉ có phạm vi ý nghĩa bên trong ký hiệu tổng. Chẳng hạn, hai biểu thức sau giống nhau:
 
 \[
-p\cdot1=p.
+\sum_{i=1}^{3}i^2
+=\sum_{k=1}^{3}k^2.
 \]
 
-Nếu khởi tạo tích bằng `0`, mọi tích sau đó đều bằng `0`, kể cả khi các thừa số đều khác không.
+Tuy nhiên, phải phân biệt biến chỉ số với biến xuất hiện tự do trong số hạng. Nếu viết \(\sum_{i=1}^{n}x_i\), thì \(i\) là chỉ số được lấy tổng, còn \(n\) và dãy \(x_i\) xác định biểu thức. Không thể tùy ý đổi một ký hiệu khác trong số hạng nếu việc đó làm thay đổi giá trị.
 
-### 4.3. Tách đoạn vẫn hoạt động ở biên
+## 2. Ký hiệu tích \(\prod\)
 
-Với `n≥1`:
+Ký hiệu tích dùng để nhân các phần tử của một dãy. Với \(m,n\) là số nguyên và \(m\le n\):
 
 \[
-\sum_{k=1}^{n}a_k
-=
-\left(\sum_{k=1}^{n-1}a_k\right)+a_n,
+\prod_{i=m}^{n}a_i
+=a_m\cdot a_{m+1}\cdots a_n.
 \]
 
-và:
+Các thành phần của ký hiệu tương tự ký hiệu tổng: \(i\) là chỉ số, \(m\) là cận dưới, \(n\) là cận trên, và \(a_i\) là thừa số tại chỉ số \(i\). Hai cận cũng được lấy theo quy ước thông dụng.
+
+**Ví dụ 1.**
 
 \[
-\prod_{k=1}^{n}a_k
-=
-\left(\prod_{k=1}^{n-1}a_k\right)a_n.
+\prod_{i=1}^{4}i=1\cdot2\cdot3\cdot4=24.
 \]
 
-Khi `n=1`, tổng bên trong là tổng rỗng bằng `0`, nên vế phải là `0+a_1=a_1`. Tích bên trong là tích rỗng bằng `1`, nên vế phải là `1·a_1=a_1`.
-
-Quy ước biên giúp một công thức chung làm việc ngay tại trường hợp nhỏ nhất.
-
-### 4.4. Giai thừa của không
-
-Với số nguyên `n≥0`, có thể định nghĩa:
+**Ví dụ 2.**
 
 \[
-n!=\prod_{k=1}^{n}k.
+\prod_{i=1}^{3}(i+1)=2\cdot3\cdot4=24.
 \]
 
-Do đó:
+**Ví dụ 3.** Tích bốn số 5:
 
 \[
-0!=\prod_{k=1}^{0}k=1.
+\prod_{i=2}^{5}5=5^4=625.
 \]
 
-Ở đây không có thừa số `0`. Cận dưới là `1`, cận trên là `0`, nên tập chỉ số rỗng.
-
-Từ góc nhìn đếm, có đúng một cách sắp xếp toàn bộ phần tử của một tập rỗng: thứ tự rỗng. Điều này cũng phù hợp với `0!=1`.
-
-## 5. Đọc miền chỉ số trước khi tính
-
-Không phải mọi chỉ số đều hợp lệ cho mọi số hạng.
-
-Ví dụ:
+Chỉ số tích cũng là biến giả. Vì vậy:
 
 \[
-\sum_{k=1}^{3}\frac1k
-=1+\frac12+\frac13
+\prod_{i=1}^{n}a_i
+=\prod_{j=1}^{n}a_j.
 \]
 
-được xác định trên số thực. Nhưng:
+Ký hiệu \(\sum\) và \(\prod\) có cấu trúc chỉ số giống nhau, nhưng phép toán được thực hiện khác nhau: tổng cộng các số hạng, còn tích nhân các thừa số.
+
+## 3. Tổng rỗng và tích rỗng
+
+Một quy ước quan trọng là cho phép cận dưới lớn hơn cận trên. Với tổng và tích hữu hạn trên các chỉ số nguyên liên tiếp, nếu \(m>n\), không có chỉ số nào được lấy. Khi đó:
 
 \[
-\sum_{k=0}^{3}\frac1k
+\sum_{i=m}^{n}a_i=0,\qquad
+\prod_{i=m}^{n}a_i=1
+\quad\text{khi }m>n.
 \]
 
-không được xác định theo phép chia số thực thông thường vì có số hạng `1/0`.
+Tổng không có số hạng được gọi là **tổng rỗng**, có giá trị 0. Tích không có thừa số được gọi là **tích rỗng**, có giá trị 1.
 
-Ký hiệu tổng không làm một phép toán vốn không xác định trở nên hợp lệ.
+Hai giá trị này không tùy ý chọn. Chúng là phần tử đơn vị của phép toán tương ứng:
 
-Các trường hợp thường phải kiểm tra:
+- Cộng với 0 không làm thay đổi một số: \(x+0=0+x=x\).
+- Nhân với 1 không làm thay đổi một số: \(x\cdot1=1\cdot x=x\).
 
-- Chỉ số có vượt phạm vi của dãy hoặc mảng không?
-- Mẫu số có bằng không không?
-- Biểu thức trong căn hoặc logarit có thuộc miền đang dùng không?
-- Cận có phụ thuộc vào biến nào chưa được xác định không?
-
-Một tổng rỗng không cần tính giá trị của số hạng ở bất kỳ chỉ số nào. Nhưng khi phát biểu công thức cho nhiều giá trị của tham số, vẫn phải bảo đảm tất cả số hạng thực sự được chọn đều có nghĩa.
-
-## 6. Tổng và tích theo tập chỉ số
-
-Thay vì chỉ dùng một đoạn số nguyên, có thể viết:
+Nhờ quy ước này, nhiều công thức vẫn đúng ở trường hợp không có phần tử. Ví dụ:
 
 \[
-\sum_{k\in I}a_k,
-\qquad
-\prod_{k\in I}a_k,
+\sum_{i=1}^{0}i=0,\qquad
+\prod_{i=1}^{0}i=1.
 \]
 
-với `I` là một tập chỉ số hữu hạn.
-
-Ví dụ:
+Giai thừa được định nghĩa bởi:
 
 \[
-\sum_{k\in\{1,3,5\}}k^2
-=1^2+3^2+5^2
-=35.
+n!=\prod_{i=1}^{n}i\quad(n\ge1),\qquad 0!=1.
 \]
 
-Hoặc tổng chi phí của các cạnh trong một tập `E`:
+Quy ước \(0!=1\) chính là trường hợp tích rỗng. Nó giúp các công thức tổ hợp, chẳng hạn công thức hệ số nhị thức, hoạt động nhất quán khi chọn 0 phần tử.
+
+Trong chương trình, quy ước này tương ứng với vòng lặp không chạy lần nào: biến tích vẫn giữ giá trị khởi tạo 1, còn biến tổng vẫn giữ giá trị khởi tạo 0. Vì vậy, khi viết thuật toán tính tổng hoặc tích, phải khởi tạo biến tích bằng 1 thay vì 0.
+
+## 4. Các quy tắc biến đổi tổng
+
+Các quy tắc dưới đây áp dụng cho tổng hữu hạn với cùng một tập chỉ số. Chúng giúp rút gọn biểu thức và chứng minh công thức.
+
+### 4.1. Tách tổng và tính tuyến tính
+
+Có thể tách một tổng của hai dãy thành hai tổng:
 
 \[
-\sum_{e\in E}w(e).
+\sum_{i=m}^{n}(a_i+b_i)
+=\sum_{i=m}^{n}a_i+\sum_{i=m}^{n}b_i.
 \]
 
-Cách viết này thường gặp khi mô hình hóa đồ thị, nhóm đối tượng hoặc dữ liệu được lọc theo điều kiện.
-
-### 6.1. Điều kiện dưới dấu tổng giới hạn chỉ số
-
-Ví dụ:
+Một hằng số có thể đưa ra ngoài dấu tổng:
 
 \[
-\sum_{\substack{1\le k\le6\\k\text{ chẵn}}}k
-=2+4+6
-=12.
+\sum_{i=m}^{n}c\,a_i
+=c\sum_{i=m}^{n}a_i.
 \]
 
-Ta chỉ cộng các số hạng mà chỉ số thỏa toàn bộ điều kiện.
-
-Nếu không có chỉ số nào thỏa điều kiện, kết quả là tổng rỗng hoặc tích rỗng tương ứng.
-
-### 6.2. Lặp giá trị khác với lặp chỉ số
-
-Cho dãy:
+Kết hợp hai tính chất:
 
 \[
-a_1=1,\qquad a_2=1,\qquad a_3=2.
-\]
-
-Khi đó:
-
-\[
-\sum_{k=1}^{3}a_k=1+1+2=4.
-\]
-
-Hai giá trị `1` đều được cộng vì chúng nằm ở hai chỉ số khác nhau.
-
-Ngược lại:
-
-\[
-\sum_{x\in\{1,2\}}x=3.
-\]
-
-Một tập hợp không chứa một phần tử nhiều lần. Nếu thay dãy bằng tập giá trị mà không chú ý, ta có thể mất thông tin về số lần xuất hiện.
-
-Điều tương tự đúng với tích: tích các giá trị của một dãy không nhất thiết bằng tích trên tập các giá trị phân biệt của dãy.
-
-## 7. Đổi chỉ số mà không đổi số hạng
-
-Đổi chỉ số là thay cách đánh số nhưng giữ nguyên các giá trị được kết hợp.
-
-### 7.1. Chuyển giữa chỉ số bắt đầu từ không và từ một
-
-Với `n≥0`:
-
-\[
-\sum_{k=0}^{n-1}a_k
-=
-\sum_{j=1}^{n}a_{j-1}.
-\]
-
-Đặt `j=k+1`:
-
-- `k=0` tương ứng `j=1`.
-- `k=n−1` tương ứng `j=n`.
-- Số hạng `a_k` trở thành `a_{j−1}`.
-
-Tích cũng có phép đổi chỉ số tương tự:
-
-\[
-\prod_{k=0}^{n-1}a_k
-=
-\prod_{j=1}^{n}a_{j-1}.
-\]
-
-Nếu `n=0`, cả hai vế của công thức tổng bằng `0`; cả hai vế của công thức tích bằng `1`.
-
-### 7.2. Không chỉ đổi cận
-
-Biểu thức:
-
-\[
-\sum_{k=0}^{n-1}a_k
-\]
-
-không thể tự thay bằng:
-
-\[
-\sum_{k=1}^{n}a_k.
-\]
-
-Biểu thức đầu dùng `a_0,...,a_{n−1}`; biểu thức sau dùng `a_1,...,a_n`. Chúng bỏ và thêm các số hạng khác nhau.
-
-Quy trình đổi chỉ số an toàn:
-
-1. Viết quan hệ giữa chỉ số cũ và mới.
-2. Đổi cả hai cận.
-3. Đổi biểu thức số hạng.
-4. Kiểm tra số hạng đầu và cuối.
-
-## 8. Một số quy tắc biến đổi hữu hạn
-
-Các quy tắc dưới đây áp dụng cho các số thực hoặc số nguyên trong tính toán chính xác, với cùng miền chỉ số hữu hạn và các biểu thức đều xác định.
-
-### 8.1. Tính tuyến tính của tổng
-
-\[
-\sum_{k=1}^{n}(a_k+b_k)
-=
-\sum_{k=1}^{n}a_k
-+
-\sum_{k=1}^{n}b_k.
-\]
-
-Nếu `c` không phụ thuộc `k`:
-
-\[
-\sum_{k=1}^{n}ca_k
-=
-c\sum_{k=1}^{n}a_k.
+\sum_{i=m}^{n}(c\,a_i+d\,b_i)
+=c\sum_{i=m}^{n}a_i+d\sum_{i=m}^{n}b_i.
 \]
 
 Ví dụ:
 
 \[
-\sum_{k=1}^{4}(2k+3)
-=
-2\sum_{k=1}^{4}k+\sum_{k=1}^{4}3
-=2\cdot10+4\cdot3
-=32.
+\sum_{i=1}^{3}(2i+1)
+=2(1+2+3)+(1+1+1)=15.
 \]
 
-Khi cộng một hằng số, phải nhân với số số hạng, không mặc nhiên nhân với cận trên trong mọi dạng cận.
-
-### 8.2. Nhân hai họ thừa số theo cùng chỉ số
+Đặc biệt, nếu \(m\le n\):
 
 \[
-\prod_{k=1}^{n}(a_kb_k)
-=
-\left(\prod_{k=1}^{n}a_k\right)
-\left(\prod_{k=1}^{n}b_k\right).
+\sum_{i=m}^{n}c=c(n-m+1).
 \]
 
-Đây là hệ quả của tính kết hợp và giao hoán của phép nhân số.
+### 4.2. Chia tổng thành các đoạn
 
-Nhưng không có quy tắc:
+Với \(m\le k<n\), tổng trên một đoạn có thể chia tại \(k\):
 
 \[
-\prod_{k=1}^{n}(a_k+b_k)
-=
-\prod_{k=1}^{n}a_k+\prod_{k=1}^{n}b_k
+\sum_{i=m}^{n}a_i
+=\sum_{i=m}^{k}a_i+\sum_{i=k+1}^{n}a_i.
 \]
 
-trong trường hợp tổng quát.
-
-Với `n=2`, vế trái khai triển thành:
+Ví dụ:
 
 \[
-(a_1+b_1)(a_2+b_2)
-=a_1a_2+a_1b_2+b_1a_2+b_1b_2.
+\sum_{i=1}^{5}i
+=\sum_{i=1}^{2}i+\sum_{i=3}^{5}i
+=(1+2)+(3+4+5)=15.
 \]
 
-Nếu chỉ giữ hai tích `a_1a_2` và `b_1b_2`, ta đã bỏ các số hạng chéo.
+Đầu mút \(k\) chỉ xuất hiện ở đoạn thứ nhất; đoạn thứ hai bắt đầu từ \(k+1\). Nếu cả hai đoạn cùng lấy \(k\), phần tử đó sẽ bị đếm hai lần.
 
-### 8.3. Tổng các tích không phải tích các tổng
+### 4.3. Đổi chỉ số
 
-Nói chung:
+Có thể thay chỉ số bằng một biến mới để đưa cận về dạng thuận tiện. Ví dụ, đặt \(j=i+c\), trong đó \(c\) là hằng số nguyên. Khi \(i\) chạy từ \(m\) đến \(n\), \(j\) chạy từ \(m+c\) đến \(n+c\):
 
 \[
-\sum_{k=1}^{n}a_kb_k
+\sum_{i=m}^{n}a_{i+c}
+=\sum_{j=m+c}^{n+c}a_j.
+\]
+
+Ví dụ:
+
+\[
+\sum_{i=0}^{3}(i+1)
+=\sum_{j=1}^{4}j=10.
+\]
+
+Khi đổi chỉ số, phải đổi đồng thời:
+
+1. Biểu thức số hạng.
+2. Cận dưới.
+3. Cận trên.
+
+Nếu chỉ đổi tên chỉ số giả mà không thay cận, giá trị không đổi. Nếu dịch chỉ số, cận cũng phải dịch tương ứng. Đây là nguyên nhân phổ biến gây sai lệch một đơn vị trong chứng minh và công thức đếm.
+
+## 5. Các quy tắc biến đổi tích
+
+Tích cũng có thể chia thành các đoạn chỉ số:
+
+\[
+\prod_{i=m}^{n}a_i
+=\left(\prod_{i=m}^{k}a_i\right)
+\left(\prod_{i=k+1}^{n}a_i\right)
+\quad(m\le k<n).
+\]
+
+Nếu nhân mỗi thừa số với cùng một hằng số \(c\), và có \(n-m+1\) thừa số, ta có:
+
+\[
+\prod_{i=m}^{n}(c\,a_i)
+=c^{n-m+1}\prod_{i=m}^{n}a_i.
+\]
+
+Ví dụ:
+
+\[
+\prod_{i=1}^{3}(2i)
+=2^3(1\cdot2\cdot3)=48.
+\]
+
+Không có quy tắc phân phối tích qua phép cộng tương tự tính tuyến tính của tổng. Nói chung:
+
+\[
+\prod_{i=1}^{n}(a_i+b_i)
 \ne
-\left(\sum_{k=1}^{n}a_k\right)
-\left(\sum_{k=1}^{n}b_k\right).
+\left(\prod_{i=1}^{n}a_i\right)
++
+\left(\prod_{i=1}^{n}b_i\right).
 \]
 
-Ví dụ, với `a=(1,2)` và `b=(3,4)`:
+Chẳng hạn với \(n=2\), vế trái là \((a_1+b_1)(a_2+b_2)\), có cả các tích chéo. Vì vậy, không được tách tích của một tổng thành tổng của các tích theo cách trên.
+
+## 6. Một số công thức tổng và tích thường gặp
+
+Các công thức sau hữu ích khi tính toán và phân tích thuật toán. Với \(n\) là số nguyên không âm:
+
+### 6.1. Tổng các số tự nhiên liên tiếp
 
 \[
-1\cdot3+2\cdot4=11,
+\sum_{i=1}^{n}i
+=1+2+\cdots+n
+=\frac{n(n+1)}{2}.
 \]
 
-còn:
+Ví dụ, \(1+2+\cdots+100=100\cdot101/2=5050\).
+
+### 6.2. Tổng bình phương
 
 \[
-(1+2)(3+4)=21.
+\sum_{i=1}^{n}i^2
+=\frac{n(n+1)(2n+1)}{6}.
 \]
 
-Hai biểu thức đếm những nhóm tích khác nhau.
+Với \(n=3\), công thức cho \(3\cdot4\cdot7/6=14\), đúng với \(1^2+2^2+3^2\).
 
-### 8.4. Tổng rút gọn
+### 6.3. Tổng cấp số nhân
 
-Với dãy `b_0,...,b_n` và `n≥0`:
+Với \(r\ne1\):
 
 \[
-\sum_{k=1}^{n}(b_k-b_{k-1})=b_n-b_0.
+\sum_{i=0}^{n-1}r^i
+=1+r+r^2+\cdots+r^{n-1}
+=\frac{1-r^n}{1-r}.
 \]
 
-Khi khai triển, các số hạng ở giữa triệt tiêu:
+Nếu \(r=1\), tổng có \(n\) số hạng đều bằng 1 nên kết quả là \(n\). Trường hợp này phải tách riêng vì công thức phân thức có mẫu \(1-r=0\).
+
+### 6.4. Giai thừa và tích liên tiếp
+
+Với \(n\ge1\):
 
 \[
-(b_1-b_0)+(b_2-b_1)+\cdots+(b_n-b_{n-1}).
+n!=\prod_{i=1}^{n}i.
 \]
 
-Khi `n=0`, vế trái là tổng rỗng bằng `0`; vế phải là `b_0−b_0=0`. Công thức vẫn đúng tại biên.
+Ví dụ \(5!=1\cdot2\cdot3\cdot4\cdot5=120\). Giai thừa xuất hiện trong hoán vị, tổ hợp và số cách sắp xếp. Quy ước \(0!=1\) được dùng nhất quán với tích rỗng.
 
-Tổng này hữu ích khi cộng các thay đổi qua từng bước để tìm thay đổi tổng thể.
+## 7. Tổng nhiều lớp và cận phụ thuộc chỉ số
 
-## 9. Tổng lồng nhau và cận phụ thuộc
-
-Một tổng có thể nằm bên trong tổng khác:
+Một tổng có thể chứa một tổng khác. Ví dụ:
 
 \[
 \sum_{i=1}^{n}\sum_{j=1}^{i}1.
 \]
 
-Cách đọc:
-
-1. Giữ một giá trị `i`.
-2. Tính tổng bên trong theo `j` từ `1` đến `i`.
-3. Cộng các kết quả theo `i`.
-
-Với mỗi `i`, tổng bên trong có `i` số hạng bằng `1`, nên:
+Với mỗi \(i\), tổng bên trong có \(i\) số hạng bằng 1, nên biểu thức bằng:
 
 \[
-\sum_{i=1}^{n}\sum_{j=1}^{i}1
-=
-\sum_{i=1}^{n}i
-=
-\frac{n(n+1)}2.
+\sum_{i=1}^{n}i=\frac{n(n+1)}{2}.
 \]
 
-Nếu `n=0`, tổng ngoài rỗng và giá trị là `0`.
+Đây cũng là số cặp số nguyên \((i,j)\) thỏa mãn \(1\le j\le i\le n\). Cận của \(j\) phụ thuộc vào \(i\), vì vậy cần đọc tổng bên trong sau khi cố định một giá trị của chỉ số bên ngoài.
 
-### 9.1. Diễn giải bằng vòng lặp
+Với các tổng hữu hạn, nếu miền chỉ số là một hình chữ nhật độc lập, có thể đổi thứ tự lấy tổng:
 
-```text
+\[
+\sum_{i=m}^{n}\sum_{j=p}^{q}a_{i,j}
+=\sum_{j=p}^{q}\sum_{i=m}^{n}a_{i,j}.
+\]
+
+Khi miền chỉ số phụ thuộc lẫn nhau, đổi thứ tự có thể cần viết lại cận. Không thể chỉ hoán đổi hai dấu tổng mà giữ nguyên mọi cận nếu điều kiện của các chỉ số đã thay đổi.
+
+## 8. Quy ước biên trong toán học và lập trình
+
+Đây là phần đặc biệt quan trọng khi chuyển công thức thành vòng lặp. Ký hiệu tổng và tích với hai cận nguyên thường lấy **cả hai đầu mút**:
+
+\[
+\sum_{i=l}^{r}a_i
+=a_l+a_{l+1}+\cdots+a_r
+\quad(l\le r).
+\]
+
+Số chỉ số được lấy là \(r-l+1\). Trong nhiều ngôn ngữ lập trình và thư viện, khoảng chỉ số lại thường được biểu diễn theo dạng **nửa mở** \([l,r)\): lấy \(l\), nhưng không lấy \(r\). Khi đó:
+
+\[
+[l,r)=\{l,l+1,\ldots,r-1\},
+\]
+
+và có \(r-l\) phần tử nếu \(l\le r\). Mối liên hệ với ký hiệu tổng là:
+
+\[
+\sum_{i=l}^{r-1}a_i.
+\]
+
+Hai cách viết mô tả hai quy ước biên khác nhau:
+
+| Cách viết | Chỉ số được lấy | Số phần tử khi khoảng không rỗng |
+|---|---|---:|
+| Cận đóng \([l,r]\) | \(l,l+1,\ldots,r\) | \(r-l+1\) |
+| Cận nửa mở \([l,r)\) | \(l,l+1,\ldots,r-1\) | \(r-l\) |
+
+### 8.1. Ví dụ chuyển tổng sang vòng lặp
+
+Giả sử cần tính:
+
+\[
+S=\sum_{i=2}^{5}i=2+3+4+5=14.
+\]
+
+Vòng lặp dùng điều kiện nhỏ hơn hoặc bằng cận trên:
+
+~~~java
+int sum = 0;
+for (int i = 2; i <= 5; i++) {
+    sum += i;
+}
+~~~
+
+Nếu dùng điều kiện \(i<5\), vòng lặp chỉ lấy 2, 3, 4 và bỏ sót số hạng 5. Ngược lại, nếu cận trên đã là cận loại trừ thì phải dùng \(i<r\):
+
+~~~java
+int sum = 0;
+for (int i = 2; i < 6; i++) {
+    sum += i;
+}
+~~~
+
+Hai đoạn mã trên đều tính tổng từ 2 đến 5. Điều kiện dừng phải phù hợp với ý nghĩa của cận.
+
+### 8.2. Khoảng nửa mở và chỉ số mảng
+
+Mảng có \(n\) phần tử thường có chỉ số từ 0 đến \(n-1\). Vì thế, duyệt toàn bộ mảng có thể viết:
+
+~~~java
+for (int i = 0; i < n; i++) {
+    // xử lý phần tử a[i]
+}
+~~~
+
+Khoảng \([0,n)\) có đúng \(n\) vị trí. Khi cần duyệt một đoạn từ vị trí \(l\) đến trước vị trí \(r\), dùng \([l,r)\); số phần tử là \(r-l\). Cách biểu diễn này thuận tiện khi chia đoạn liền nhau: \([l,k)\) và \([k,r)\) không chồng lấn, không bỏ sót phần tử và ghép lại thành \([l,r)\).
+
+### 8.3. Trường hợp khoảng rỗng
+
+Khoảng nửa mở \([l,l)\) không chứa phần tử nào. Vòng lặp:
+
+~~~java
+for (int i = l; i < l; i++) {
+    // không chạy
+}
+~~~
+
+sẽ không thực hiện thân vòng lặp. Nếu biến tích được khởi tạo bằng 1, kết quả giữ nguyên là 1; nếu biến tổng được khởi tạo bằng 0, kết quả giữ nguyên là 0. Điều này khớp với quy ước tích rỗng và tổng rỗng.
+
+## 9. Dùng ký hiệu tổng để phân tích thuật toán
+
+Ký hiệu tổng giúp đếm số thao tác của các vòng lặp lồng nhau. Xét thuật toán có vòng lặp ngoài chạy \(i=1,\ldots,n\), còn vòng lặp trong chạy \(j=1,\ldots,i\):
+
+~~~text
 count = 0
-với i từ 1 đến n, tính cả n:
-    với j từ 1 đến i, tính cả i:
+for i = 1 to n:
+    for j = 1 to i:
         count = count + 1
-```
+~~~
 
-Không thể nói “hai vòng lặp nên chính xác có `n²` lần tăng”. Vòng trong có số lần chạy phụ thuộc `i`.
-
-### 9.2. Đổi thứ tự phải giữ đúng miền cặp chỉ số
-
-Miền đang xét là:
+Ở lượt \(i\), vòng lặp trong chạy \(i\) lần. Tổng số lần thực hiện câu lệnh bên trong là:
 
 \[
-1\le j\le i\le n.
+T(n)=\sum_{i=1}^{n}i
+=\frac{n(n+1)}{2}
+=\frac{n^2+n}{2}.
 \]
 
-Nếu đổi sang chọn `j` trước, với mỗi `j`, chỉ số `i` phải chạy từ `j` đến `n`. Vì vậy:
+Khi \(n\) tăng, số thao tác tăng theo bậc hai, nên \(T(n)\in\Theta(n^2)\). Nếu nhầm cận trong thành \(j=1,\ldots,i-1\), số thao tác sẽ là:
 
 \[
-\sum_{i=1}^{n}\sum_{j=1}^{i}a_{i,j}
-=
-\sum_{j=1}^{n}\sum_{i=j}^{n}a_{i,j}.
+\sum_{i=1}^{n}(i-1)=\frac{n(n-1)}{2}.
 \]
 
-Đổi thứ tự tổng hữu hạn được phép trong tính toán chính xác, nhưng đổi cận sai sẽ chọn những cặp chỉ số khác.
+Hai biểu thức khác nhau về giá trị chính xác, dù đều có bậc tăng trưởng \(\Theta(n^2)\). Khi cần chứng minh số thao tác chính xác, không được bỏ qua sai khác ở cận.
 
-Ví dụ, thay bằng `∑_{j=1}^n ∑_{i=1}^n a_{i,j}` tạo miền hình vuông, gồm cả các cặp vốn không thuộc miền tam giác ban đầu.
+## 10. Các lỗi thường gặp
 
-### 9.3. Đếm các cặp vị trí khác nhau
+1. **Quên tính cận trên.** Với \(\sum_{i=1}^{n}a_i\), chỉ số \(n\) được lấy. Nếu muốn dừng trước \(n\), phải viết cận hoặc điều kiện rõ ràng theo quy ước nửa mở.
+2. **Đếm sai số phần tử.** Khoảng đóng \([l,r]\) có \(r-l+1\) phần tử; khoảng nửa mở \([l,r)\) có \(r-l\) phần tử.
+3. **Đổi chỉ số nhưng quên đổi cận.** Khi đặt \(j=i+c\), cả cận dưới lẫn cận trên phải được dịch thêm \(c\).
+4. **Khởi tạo tích bằng 0.** Tích cần khởi tạo bằng phần tử đơn vị 1; nếu khởi tạo bằng 0, mọi kết quả sau đó đều bằng 0.
+5. **Áp dụng tính tuyến tính cho tích.** Tổng có thể tách theo phép cộng, nhưng tích không phân phối theo cách tương tự.
+6. **Quên trường hợp rỗng.** Khi cận dưới lớn hơn cận trên, cần áp dụng quy ước tổng rỗng bằng 0 và tích rỗng bằng 1 nếu đang dùng quy ước tổng/tích hữu hạn chuẩn.
+7. **Dùng công thức có điều kiện mà bỏ qua trường hợp đặc biệt.** Công thức cấp số nhân có mẫu \(1-r\), nên phải xét riêng \(r=1\).
 
-Với `n≥0` vị trí đánh số từ `0` đến `n−1`, số cặp `i<j` là:
+## 11. Bài tập tự kiểm tra
 
-\[
-\sum_{i=0}^{n-1}\sum_{j=i+1}^{n-1}1
-=
-\frac{n(n-1)}2.
-\]
+**Câu 1.** Khai triển và tính \(\sum_{i=3}^{6}(2i-1)\).
 
-Ở `i=n−1`, tổng trong rỗng vì không còn `j` lớn hơn `i` trong phạm vi. Khi `n=0` hoặc `n=1`, không có cặp hợp lệ và kết quả bằng `0`.
+**Câu 2.** Có bao nhiêu số hạng trong \(\sum_{i=4}^{12}a_i\)?
 
-Quy ước tổng rỗng giúp diễn đạt cùng một công thức cho cả các trường hợp nhỏ này.
+**Câu 3.** Tính \(\prod_{i=1}^{4}(i+1)\).
 
-## 10. Chuyển công thức thành vòng lặp
+**Câu 4.** Theo quy ước tổng rỗng và tích rỗng, giá trị của \(\sum_{i=5}^{2}a_i\) và \(\prod_{i=5}^{2}a_i\) là bao nhiêu?
 
-Cho mảng có `n≥0` phần tử và các chỉ số hợp lệ `0≤k<n`.
+**Câu 5.** Đổi chỉ số để viết \(\sum_{i=0}^{n-1}a_{i+1}\) với chỉ số bắt đầu từ 1.
 
-Tổng:
+**Câu 6.** Một vòng lặp có điều kiện \(i<10\), bắt đầu tại \(i=3\) và tăng mỗi lần 1, chạy bao nhiêu lần và tương ứng với khoảng chỉ số nào?
 
-\[
-S=\sum_{k=0}^{n-1}a_k.
-\]
+**Câu 7.** Một vòng lặp ngoài chạy \(i=1,\ldots,n\), vòng lặp trong chạy \(j=1,\ldots,i-1\). Hãy biểu diễn tổng số lần chạy của vòng trong bằng ký hiệu tổng và rút gọn.
 
-Mã giả:
+### Gợi ý đáp án
 
-```text
-total = 0
-k = 0
-trong khi k < n:
-    total = total + a[k]
-    k = k + 1
-trả về total
-```
+1. \(5+7+9+11=32\).
+2. \(12-4+1=9\) số hạng.
+3. \(2\cdot3\cdot4\cdot5=120\).
+4. Tổng rỗng bằng 0; tích rỗng bằng 1.
+5. Đặt \(j=i+1\), được \(\sum_{j=1}^{n}a_j\).
+6. Chạy 7 lần với các giá trị \(3,4,5,6,7,8,9\), tức khoảng \([3,10)\).
+7. Số lần chạy là \(\sum_{i=1}^{n}(i-1)=n(n-1)/2\).
 
-Tích:
+## Kết luận
 
-\[
-P=\prod_{k=0}^{n-1}a_k.
-\]
-
-Mã giả:
-
-```text
-result = 1
-k = 0
-trong khi k < n:
-    result = result * a[k]
-    k = k + 1
-trả về result
-```
-
-Với mảng rỗng, vòng lặp không chạy. Hai giá trị trả về lần lượt là `0` và `1`.
-
-### 10.1. Bất biến cho phép tích lũy
-
-Ở đầu vòng lặp tổng, sau khi đã xử lý `k` phần tử:
-
-\[
-\operatorname{total}
-=
-\sum_{j=0}^{k-1}a_j.
-\]
-
-- Khi `k=0`, vế phải là tổng rỗng bằng `0`, khớp khởi tạo.
-- Mỗi bước thêm `a_k`, nên giá trị mới là tổng của đoạn đầu dài `k+1`.
-- Khi `k=n`, bất biến cho đúng tổng cần tính.
-
-Với tích, bất biến tương ứng là:
-
-\[
-\operatorname{result}
-=
-\prod_{j=0}^{k-1}a_j.
-\]
-
-Giá trị khởi tạo `1` chính là điều cần để bất biến đúng tại `k=0`.
-
-Như vậy, quy ước biên liên hệ trực tiếp với chứng minh tính đúng đắn của vòng lặp, không chỉ là một chi tiết ký hiệu.
-
-### 10.2. Cận đóng và điều kiện vòng lặp
-
-Biểu thức `∑_{k=0}^{n−1}a_k` dùng cận trên được tính, nhưng vòng lặp có thể dùng điều kiện `k<n`. Hai cách chọn cùng tập chỉ số.
-
-Các lỗi thường gặp là:
-
-- Dùng `k≤n` cho mảng có `n` phần tử, dẫn đến truy cập `a[n]`.
-- Dùng `k<n−1`, bỏ mất phần tử cuối.
-- Khởi tạo tích bằng `0`.
-- Bắt đầu tổng bằng phần tử đầu mà chưa xử lý trường hợp mảng rỗng.
-
-Để kiểm tra, hãy thử `n=0`, `n=1` và một dãy ngắn có các giá trị phân biệt.
-
-## 11. Tính toán chính xác và số máy
-
-Các đẳng thức đại số trong bài được hiểu trên các phép toán chính xác. Khi lập trình, còn có giới hạn biểu diễn.
-
-### 11.1. Số nguyên có thể tràn
-
-Tổng hoặc tích có thể lớn hơn miền biểu diễn của kiểu số đang dùng. Tích thường tăng rất nhanh; một công thức đúng về mặt toán không bảo đảm biến của chương trình chứa được kết quả.
-
-Cần lựa chọn kiểu biểu diễn và kiểm tra giới hạn theo yêu cầu. Không nên xem giá trị sai do tràn là một sai sót của ký hiệu tổng hoặc tích.
-
-### 11.2. Số dấu phẩy động có sai số làm tròn
-
-Phép cộng số thực là kết hợp:
-
-\[
-(a+b)+c=a+(b+c).
-\]
-
-Phép cộng số dấu phẩy động có thể cho kết quả khác khi đổi cách nhóm do làm tròn ở các bước trung gian.
-
-Vì vậy, đổi thứ tự cộng một tổng hữu hạn có thể giữ nguyên giá trị toán học nhưng thay đổi giá trị tính được trên máy. Điều tương tự có thể xảy ra với tích, tràn hoặc giá trị quá nhỏ để biểu diễn.
-
-Khi phân tích một thuật toán số, cần phân biệt:
-
-- Công thức toán cần tính.
-- Thứ tự và cách nhóm phép tính.
-- Sai số của biểu diễn và phép toán.
-
-### 11.3. Tổng hữu hạn khác chuỗi vô hạn
-
-Trong bài học, các tập chỉ số đều hữu hạn. Với tổng vô hạn, cần thêm khái niệm hội tụ và những điều kiện cho phép đổi thứ tự hoặc biến đổi.
-
-Không nên lấy quy tắc đổi thứ tự của tổng hữu hạn rồi áp dụng cho mọi chuỗi vô hạn mà không kiểm tra điều kiện.
-
-## 12. Bảng các quy ước biên cần nhớ
-
-| Trường hợp | Tổng | Tích |
-|---|---|---|
-| Một chỉ số `k=m` | `a_m` | `a_m` |
-| Không có chỉ số | `0` | `1` |
-| `k=1,...,n`, `n≥0` | Có `n` số hạng | Có `n` thừa số |
-| `k=0,...,n`, `n≥0` | Có `n+1` số hạng | Có `n+1` thừa số |
-| Có một giá trị bằng `0` trong miền không rỗng | Chỉ đóng góp số hạng `0` | Làm cả tích bằng `0` |
-| Một giá trị được chọn không xác định | Phép tổng chưa có nghĩa theo miền đã chọn | Phép tích chưa có nghĩa theo miền đã chọn |
-
-Khi ký hiệu của một nguồn tài liệu khác có quy ước riêng, cần đọc quy ước đó. Trong các bài toán hữu hạn ở đây, cận dưới lớn hơn cận trên biểu thị miền chỉ số rỗng.
-
-## 13. Bài tập tự kiểm tra
-
-### Bài 1 — Khai triển và đếm số hạng
-
-Tính:
-
-\[
-\sum_{k=3}^{6}(k-1).
-\]
-
-**Gợi ý trả lời:** có bốn số hạng: `2+3+4+5=14`.
-
-### Bài 2 — Tích và cận một phần tử
-
-Tính:
-
-\[
-\prod_{k=4}^{4}(k+2).
-\]
-
-**Gợi ý trả lời:** chỉ có một thừa số là `6`, nên kết quả bằng `6`.
-
-### Bài 3 — Hai miền rỗng
-
-Theo quy ước của bài, tính:
-
-\[
-\sum_{k=2}^{1}k,
-\qquad
-\prod_{k=2}^{1}k.
-\]
-
-**Gợi ý trả lời:** lần lượt là `0` và `1`. Không có chỉ số nguyên nào thỏa `2≤k≤1`.
-
-### Bài 4 — Không nhầm tích rỗng với tích có số không
-
-So sánh:
-
-\[
-\prod_{k=1}^{0}k
-\quad\text{và}\quad
-\prod_{k=0}^{0}k.
-\]
-
-**Gợi ý trả lời:** biểu thức đầu bằng `1` vì rỗng; biểu thức sau bằng `0` vì có một thừa số tại `k=0`.
-
-### Bài 5 — Đổi chỉ số
-
-Viết `∑_{k=0}^{n−1}(k+1)²` thành tổng có chỉ số bắt đầu từ `1`.
-
-**Gợi ý trả lời:** đặt `j=k+1`, được `∑_{j=1}^n j²`. Cần đổi cả cận và số hạng.
-
-### Bài 6 — Số lần tăng trong vòng lặp
-
-Một chương trình có vòng ngoài `i=1,...,4`, vòng trong `j=1,...,i`; mỗi bước trong tăng biến đếm một lần. Kết quả là bao nhiêu?
-
-**Gợi ý trả lời:** `1+2+3+4=10`, tương ứng `∑_{i=1}^4 ∑_{j=1}^i 1`.
-
-### Bài 7 — Dãy và tập giá trị
-
-Cho dãy `[2,2,3]`. Tổng theo các vị trí và tổng trên tập các giá trị phân biệt có giống nhau không?
-
-**Gợi ý trả lời:** không. Tổng theo vị trí là `7`; tổng trên tập `{2,3}` là `5`.
-
-### Bài 8 — Tìm lỗi miền xác định
-
-Biểu thức `∑_{k=0}^2 1/k` có được xác định trên số thực không?
-
-**Gợi ý trả lời:** không, vì chứa `1/0`. Nếu chủ ý chỉ cộng `k=1,2`, phải đổi miền chỉ số.
-
-### Bài 9 — Kiểm tra bất biến của tích
-
-Vì sao chương trình nhân lần lượt các phần tử không nên khởi tạo biến tích bằng `0`?
-
-**Gợi ý trả lời:** trước khi xử lý phần tử nào, giá trị cần khớp tích rỗng là `1`. Khởi tạo bằng `0` vừa sai ở đầu vào rỗng, vừa khiến mọi phép nhân tiếp theo vẫn cho `0`.
-
-## 14. Đọc cận như một phần của đặc tả
-
-Ký hiệu tổng hoặc tích không chỉ nói “cộng” hay “nhân”. Nó còn xác định chính xác những giá trị nào được đưa vào phép tính. Đọc đúng cần đủ ba yếu tố: miền chỉ số, biểu thức số hạng và quy ước khi miền rỗng.
-
-Khi phân tích thuật toán, hãy viết tập chỉ số mà vòng lặp thực sự duyệt trước khi dùng công thức. Khi chứng minh, hãy kiểm tra trường hợp khởi đầu và một phần tử. Khi triển khai, hãy nối giá trị khởi tạo `0` hoặc `1` với bất biến cần giữ, rồi kiểm tra giới hạn biểu diễn của dữ liệu.
+Ký hiệu \(\sum\) mô tả phép cộng các số hạng theo chỉ số, còn \(\prod\) mô tả phép nhân các thừa số. Cận dưới và cận trên của hai ký hiệu này thường được hiểu là bao gồm cả hai đầu mút; khi cận dưới lớn hơn cận trên, tổng rỗng bằng 0 và tích rỗng bằng 1. Khi chuyển công thức sang chương trình, cần phân biệt khoảng đóng \([l,r]\) với khoảng nửa mở \([l,r)\), kiểm tra số phần tử và xử lý đúng trường hợp không có phần tử. Những quy ước này giúp viết công thức, chứng minh và đếm thao tác thuật toán chính xác.

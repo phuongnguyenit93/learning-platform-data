@@ -34,7 +34,7 @@ Một package compile được không có nghĩa nó là API được hỗ trợ
 - Kiểm tra annotation trạng thái như `@Incubating` hoặc `@Internal` nếu có.
 - Tránh phụ thuộc class trong package `org.hibernate.internal` hoặc chi tiết implementation không được tài liệu cam kết.
 - Nếu extension bắt buộc dùng SPI, pin phiên bản Hibernate tương thích và chạy compatibility test khi nâng version.
-- Không giả định extension compile với Hibernate 6 sẽ chạy nguyên trạng trên Hibernate 7.
+- Không giả định extension compile với một minor version của Hibernate sẽ chạy nguyên trạng khi nâng lên minor hoặc major version mới hơn.
 
 Unit test có thể xác nhận thuật toán riêng của extension, nhưng chỉ integration test với Hibernate thật mới xác nhận việc bootstrap, đăng ký và gọi extension qua đúng lifecycle.
 
@@ -57,7 +57,7 @@ Ví dụ bảng quản lý:
 
 | Thành phần | Phiên bản production | Phiên bản cần thử nâng cấp | Ghi chú |
 |---|---|---|---|
-| JDK | 21 | 25 | Cả compile và runtime |
+| JDK | 17 | 21 | Cả compile và runtime |
 | Spring Boot | Phiên bản BOM đang triển khai | BOM mục tiêu | Không tự ý override Hibernate |
 | Hibernate ORM | Bản được BOM quản lý | Bản được hỗ trợ trong stack mới | Kiểm tra API/SPI thay đổi |
 | Jakarta Persistence | Phiên bản do stack quản lý | Phiên bản tương ứng Hibernate | Tránh trộn namespace/API |
@@ -67,7 +67,7 @@ Ví dụ bảng quản lý:
 
 Không lấy phiên bản mới nhất của từng thư viện rồi ghép tùy ý. Hãy dùng compatibility matrix và dependency management của Spring Boot/Hibernate để chọn tổ hợp được hỗ trợ.
 
-Tại thời điểm 09-11-2026, trang phát hành Hibernate ghi nhận Hibernate ORM 7.4.15.Final là bản stable mới nhất; dòng 7.4 tương thích với Java 17, 21, 25 hoặc 26 và Jakarta Persistence 3.2, đồng thời liệt kê Spring Boot 4.1 trong ma trận. Hibernate 6.6 vẫn là dòng limited-support và tương thích Spring Boot 3.4–3.5. Dòng 7.1 đã end-of-life. Đây là ví dụ cho thấy phải đọc trạng thái hỗ trợ của cả stack trước khi quyết định nâng cấp; dự án đang chạy Spring Boot 3 không nên chỉ đổi riêng hibernate-core sang 7.4. [Hibernate ORM releases and compatibility matrix](https://hibernate.org/orm/releases/).
+Trong stack Spring Boot 3.x GA / Spring Data JPA 3.x, Hibernate ORM 6.x (như 6.4–6.6) tương thích với Java 17–21 và Jakarta Persistence 3.1. Luôn kiểm tra trạng thái hỗ trợ và ma trận tương thích của cả stack trước khi quyết định nâng cấp; tránh tự ý override riêng `hibernate-core` lệch khỏi Spring Boot BOM vì có thể gây xung đột API/SPI với Spring Data JPA và Jakarta Persistence. [Hibernate ORM releases and compatibility matrix](https://hibernate.org/orm/releases/).
 
 ### 2.1. Đọc đúng compatibility matrix
 
@@ -113,7 +113,7 @@ Không được bỏ test trên production database chỉ vì H2 và một datab
 
 Dialect cung cấp thông tin về đặc điểm database và chuyển biểu thức Hibernate thành SQL phù hợp. Cùng một mapping có thể sinh kiểu cột, function, pagination, locking hoặc DDL khác nhau trên PostgreSQL, MySQL, Oracle và SQL Server.
 
-Với Hibernate ORM 7.4, dialect guide công bố các mức database tối thiểu tương ứng, ví dụ PostgreSQL 14, MySQL 8.0, MariaDB 10.6, Oracle 19, SQL Server 12 và H2 2.1.214. Đây là mức tối thiểu của dialect trong tài liệu, không phải cam kết rằng mọi tính năng ứng dụng đều hoạt động trên mọi bản database ở mức đó. [Hibernate Dialects](https://docs.hibernate.org/stable/core/dialect/).
+Với Hibernate ORM 6.x, dialect guide công bố các mức database tối thiểu tương ứng theo từng minor version (ví dụ PostgreSQL, MySQL, MariaDB, Oracle, SQL Server và H2). Đây là mức tối thiểu của dialect trong tài liệu, không phải cam kết rằng mọi tính năng ứng dụng đều hoạt động trên mọi bản database ở mức đó. [Hibernate Dialects](https://docs.hibernate.org/orm/6.6/userguide/html_single/#database-dialect).
 
 Đối với third-party dialect, trách nhiệm tương thích thuộc nhà phát triển dialect; Hibernate không chạy CI chính thức cho mọi dialect bên ngoài. Cần kiểm tra tài liệu và test suite của chính dialect đó.
 
@@ -703,10 +703,10 @@ Khi test fail, lưu dữ liệu đủ để tái hiện: Hibernate version, JDBC
 ## 19. Tài liệu tham khảo
 
 - [Hibernate ORM Releases and Compatibility Matrix](https://hibernate.org/orm/releases/) — trạng thái release, JDK, Jakarta Persistence, Spring Boot và các dòng Hibernate được hỗ trợ.
-- [Hibernate ORM 7.4 Documentation](https://hibernate.org/orm/documentation/7.4/) — User Guide, Integration Guide, Migration Guide và Javadoc theo đúng dòng version.
-- [Hibernate ORM Integration Guide](https://docs.hibernate.org/stable/core/integrationguide/html_single/) — ServiceRegistry, Integrator và các integration point dành cho extension developer.
-- [Hibernate ORM User Guide](https://docs.hibernate.org/stable/core/userguide/html_single/) — mapping, type system, fetching, cache, schema và query behavior.
-- [Hibernate Dialects](https://docs.hibernate.org/stable/core/dialect/) — dialect được hỗ trợ và database version tối thiểu.
+- [Hibernate ORM 6.6 Documentation](https://hibernate.org/orm/documentation/6.6/) — User Guide, Integration Guide, Migration Guide và Javadoc theo đúng dòng version.
+- [Hibernate ORM Integration Guide](https://docs.hibernate.org/orm/6.6/integrationguide/html_single/) — ServiceRegistry, Integrator và các integration point dành cho extension developer.
+- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/) — mapping, type system, fetching, cache, schema và query behavior.
+- [Hibernate Dialects](https://docs.hibernate.org/orm/6.6/userguide/html_single/#database-dialect) — dialect được hỗ trợ và database version tối thiểu.
 - [Hibernate Migration Guides](https://hibernate.org/orm/documentation/migrate/) — thay đổi API/SPI, default và DDL theo từng dòng version.
 - [Testcontainers JDBC Support](https://java.testcontainers.org/modules/databases/jdbc/) — database container và cách kết nối JDBC trong integration test.
 

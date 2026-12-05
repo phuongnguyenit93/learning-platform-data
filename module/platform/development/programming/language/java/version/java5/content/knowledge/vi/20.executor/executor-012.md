@@ -1,293 +1,586 @@
 # Quyền sở hữu và trách nhiệm đóng vòng đời ExecutorService
 
-## 1. Câu hỏi đầu tiên: ai có quyền quyết định dừng?
+`ExecutorService` quản lý việc tiếp nhận và thực thi các tác vụ bất đồng bộ. Tạo được thread pool và gọi `submit()` mới chỉ là một phần của trách nhiệm vận hành; ứng dụng còn phải quyết định **ai sở hữu executor, khi nào ngừng nhận việc mới, xử lý các tác vụ đã nhận ra sao và chờ tài nguyên kết thúc thế nào**.
 
-Một bộ thực thi có thể được nhiều dịch vụ dùng chung. Dịch vụ tạo báo cáo gửi xong tác vụ rồi gọi `shutdown()`; ngay sau đó dịch vụ lập chỉ mục gửi việc và bị từ chối. Từng phương thức có vẻ đã “dọn tài nguyên”, nhưng toàn ứng dụng bị lỗi vì quyền đóng đặt sai nơi.
+Một executor không được đóng đúng lúc có thể giữ worker thread sống sau khi ứng dụng tưởng đã dừng; với thread factory mặc định, các worker là non-daemon nên có thể ngăn tiến trình thoát. Executor cũng có thể giữ tài nguyên lâu hơn cần thiết hoặc tiếp tục thực thi công việc trong lúc các dịch vụ phụ thuộc đã bị đóng. Ngược lại, một thành phần tự ý gọi `shutdown()` trên executor dùng chung có thể làm hỏng các thành phần khác vẫn cần gửi tác vụ.
 
-**Bên sở hữu** là thành phần chịu trách nhiệm cho vòng đời tài nguyên: khởi tạo hoặc tiếp nhận quyền quản lý, xác định lúc ngừng sử dụng, yêu cầu dừng và xác nhận kết quả.
+`ExecutorService`, `shutdown()`, `shutdownNow()` và `awaitTermination()` có từ Java 5. Chúng vẫn là API nền tảng của Java hiện đại. Từ Java 19, `ExecutorService` còn triển khai `AutoCloseable` và có `close()`, giúp dùng try-with-resources cho executor có phạm vi sở hữu rõ ràng.
 
-**Bên mượn** được sử dụng tài nguyên trong một phạm vi đã thỏa thuận. Nó không tự kết thúc vòng đời tài nguyên dùng chung.
+## 1. Quyền sở hữu executor là gì?
 
-Cần phân biệt ba phạm vi:
+**Chủ sở hữu (owner)** là thành phần chịu trách nhiệm tạo hoặc tiếp nhận quyền quản lý vòng đời của executor, quyết định lúc ngừng nhận tác vụ và thực hiện shutdown khi phạm vi sử dụng kết thúc. Một thành phần chỉ **mượn (borrow)** executor để gửi tác vụ không mặc nhiên có quyền đóng nó.
 
-- Một **tác vụ** kết thúc khi công việc đó thành công, thất bại hoặc bị hủy.
-- Một **yêu cầu** có thể hoàn thành trong khi ứng dụng tiếp tục dùng cùng bộ thực thi.
-- Một **bộ thực thi** chỉ kết thúc khi toàn bộ vòng đời của nó được bên sở hữu đóng lại.
+Một quy tắc thiết kế hữu ích:
 
-Quyền gửi công việc không tự kéo theo quyền đóng bộ thực thi. Bài này tập trung vào quyết định sở hữu và thứ tự dọn tài nguyên; các ví dụ chính dùng Java 17+, phần `try-with-resources` cho `ExecutorService` dùng Java 21+.
+- Thành phần tạo executor cho một phạm vi cụ thể thường chịu trách nhiệm đóng nó.
+- Thành phần nhận executor từ bên ngoài qua constructor hoặc dependency injection chỉ sử dụng executor theo hợp đồng; không tự ý shutdown nếu không được giao quyền sở hữu.
+- Thành phần ở cấp ứng dụng hoặc container thường quản lý executor dùng chung và đóng nó khi ứng dụng dừng.
+- Mỗi executor cần có **một chủ sở hữu vòng đời rõ ràng**. Nhiều thành phần cùng nghĩ mình là owner thường dẫn đến shutdown quá sớm hoặc đóng lặp không có chủ đích.
 
-## 2. Quyền sở hữu là hợp đồng của thiết kế
+### 1.1. Ví dụ về ranh giới sở hữu
 
-| Cách nhận bộ thực thi | Cách hiểu nên thể hiện trong hợp đồng |
-| --- | --- |
-| Hàm tạo bên trong một đối tượng một bộ thực thi riêng | Đối tượng thường sở hữu và phải có cơ chế kết thúc |
-| Hàm nhận bộ thực thi dùng chung qua tham số | Thường là mượn; hàm không đóng |
-| Container tạo và quản lý vòng đời | Container sở hữu; thành phần sử dụng tuân theo vòng đời đó |
-| Factory chuyển giao một bộ thực thi mới cho bên gọi | Bên gọi nhận trách nhiệm đóng |
-| Truyền một instance có sẵn với thỏa thuận chuyển quyền | Bên nhận trở thành chủ sở hữu theo hợp đồng tường minh |
+```text
+ApplicationRuntime (owner)
+  |
+  | creates and closes
+  v
+ExecutorService (shared worker pool)
+  |
+  +----> OrderService (borrower: submit task)
+  |
+  +----> ReportService (borrower: submit task)
+  |
+  +----> NotificationService (borrower: submit task)
 
-“Bên tạo thì bên đó đóng” là quy tắc khởi đầu tốt, nhưng có trường hợp **chuyển giao quyền sở hữu**. Vì vậy không chỉ nhìn vị trí lệnh `new`; cần biết tài nguyên được trao cho ai và còn ai tiếp tục sử dụng.
+Application stops:
+  stop accepting requests
+       -> stop task producers
+       -> shutdown executor once
+       -> await / escalate if needed
+       -> close dependent resources
+```
 
-Một hợp đồng đủ rõ nên trả lời:
+`OrderService`, `ReportService` và `NotificationService` dùng chung một executor nhưng không sở hữu nó. Nếu `OrderService` gọi `shutdown()` sau khi xử lý xong một yêu cầu, các dịch vụ còn lại có thể nhận `RejectedExecutionException` khi tiếp tục submit.
 
-1. Ai được gửi công việc và trong khoảng thời gian nào?
-2. Ai ngừng việc tiếp nhận?
-3. Công việc đã nhận được chờ hoàn tất hay hủy?
-4. Ai theo dõi lỗi và kết quả?
-5. Ai xác nhận bộ thực thi đã kết thúc?
+### 1.2. Tạo và sử dụng executor không đồng nghĩa với sở hữu
 
-Không cần cho mọi lớp đều có phương thức `close()`. Nếu một lớp chỉ mượn bộ thực thi, việc thêm `close()` rồi đóng tài nguyên mượn có thể làm người dùng hiểu sai phạm vi quyền hạn.
-
-## 3. Ví dụ Java 17: hai bên mượn, một bên sở hữu
-
-Chương trình dưới đây tạo một bộ thực thi ở điểm ghép ứng dụng, truyền nó cho hai khách sử dụng rồi đóng ở cuối phạm vi ứng dụng. Mỗi khách chỉ gửi việc và trả `Future`.
-
-Tệp **ExecutorOwnershipDemo.java**:
+Những đoạn mã sau có hai hợp đồng khác nhau:
 
 ```java
-import java.util.Objects;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
+// Thành phần tự tạo executor và tự chịu trách nhiệm đóng.
+ExecutorService owned = Executors.newFixedThreadPool(4);
 
-public class ExecutorOwnershipDemo {
-    static final class TaskClient {
-        private final String role;
-        private final ExecutorService borrowedExecutor;
+// Thành phần nhận executor từ nơi quản lý vòng đời.
+final class ReportService {
+    private final ExecutorService executor;
 
-        // Bo thuc thi duoc muon; ben goi giu quyen quan ly vong doi.
-        TaskClient(String role, ExecutorService borrowedExecutor) {
-            this.role = Objects.requireNonNull(role);
-            this.borrowedExecutor = Objects.requireNonNull(borrowedExecutor);
+    ReportService(ExecutorService executor) {
+        if (executor == null) {
+            throw new NullPointerException("executor");
         }
-
-        Future<String> process(int id) {
-            return borrowedExecutor.submit(() -> role + "-" + id);
-        }
+        this.executor = executor;
     }
 
-    private static boolean stopOwnedExecutor(ExecutorService executor) {
+    Future<String> generate() {
+        return executor.submit(new Callable<String>() {
+            public String call() {
+                return "report-ready";
+            }
+        });
+    }
+}
+```
+
+`ReportService` không có phương thức đóng executor vì nó chỉ mượn tài nguyên. Chủ sở hữu ở composition root hoặc application lifecycle sẽ quyết định thời điểm shutdown sau khi các producer đã dừng gửi công việc.
+
+## 2. Các trạng thái vòng đời quan trọng
+
+Có thể nhìn vòng đời `ExecutorService` qua ba trạng thái khái quát:
+
+| Trạng thái | Ý nghĩa | Tác vụ mới |
+| --- | --- | --- |
+| Đang hoạt động | Chấp nhận tác vụ theo chính sách executor | Có thể được chấp nhận |
+| Đã shutdown | Đã ngừng nhận tác vụ mới; tác vụ đã được nhận có thể tiếp tục | Bị từ chối |
+| Đã terminated | Tất cả tác vụ đã hoàn tất sau shutdown và executor đã kết thúc | Bị từ chối |
+
+Hai phương thức kiểm tra không giống nhau:
+
+- `isShutdown()` trả `true` sau khi đã gọi `shutdown()` hoặc `shutdownNow()`, kể cả khi tác vụ đang chạy chưa kết thúc.
+- `isTerminated()` chỉ trả `true` khi executor đã shutdown **và** mọi tác vụ đã hoàn tất.
+
+Vì vậy, `isShutdown() == true` không chứng minh thread pool đã dừng hoàn toàn.
+
+## 3. Phân biệt shutdown, shutdownNow và awaitTermination
+
+Ba phương thức này có vai trò khác nhau; hiểu đúng chúng là phần cốt lõi của quản lý vòng đời.
+
+| API | Hành vi | Có chờ tác vụ hoàn tất không? | Kết quả |
+| --- | --- | --- | --- |
+| `shutdown()` | Ngừng nhận tác vụ mới; tiếp tục thực thi các tác vụ đã được chấp nhận | Không | `void` |
+| `shutdownNow()` | Cố gắng dừng tác vụ đang chạy bằng interrupt và ngừng xử lý tác vụ đang chờ | Không | Danh sách `Runnable` chưa bắt đầu |
+| `awaitTermination(timeout, unit)` | Chờ executor kết thúc sau khi đã shutdown | Có, tối đa thời gian chỉ định | `true` nếu terminated, `false` nếu hết thời gian |
+
+### 3.1. shutdown: đóng tiếp nhận, cho phép drain
+
+`shutdown()` là lựa chọn phù hợp khi ứng dụng cần **graceful shutdown**:
+
+```java
+ExecutorService executor = Executors.newFixedThreadPool(4);
+
+executor.submit(new Runnable() {
+    public void run() {
+        processOrder();
+    }
+});
+
+executor.shutdown();
+```
+
+Sau `shutdown()`:
+
+- Các lần submit/execute mới bị từ chối bằng `RejectedExecutionException`.
+- Những tác vụ đã được chấp nhận trước đó được phép chạy đến khi hoàn tất.
+- Lời gọi `shutdown()` trả về mà không đợi toàn bộ tác vụ kết thúc.
+- Có thể gọi `awaitTermination()` để chờ executor kết thúc.
+
+`shutdown()` không có nghĩa “hủy tất cả tác vụ”, và cũng không có nghĩa “mọi tác vụ đã xong”.
+
+### 3.2. shutdownNow: yêu cầu dừng sớm, không phải cưỡng chế kết thúc
+
+`shutdownNow()` là yêu cầu dừng mạnh hơn:
+
+- Ngừng nhận tác vụ mới.
+- Cố gắng interrupt các thread đang thực thi tác vụ.
+- Lấy ra và trả về các tác vụ chưa bắt đầu thực thi.
+- Không đợi các thread đang chạy kết thúc.
+
+Interrupt là một **yêu cầu hợp tác**. Nếu tác vụ bỏ qua interrupt hoặc đang chạy đoạn code không phản ứng với interrupt, executor có thể vẫn chưa terminated sau `shutdownNow()`.
+
+Ví dụ tác vụ phản ứng đúng với interrupt:
+
+```java
+Runnable worker = new Runnable() {
+    public void run() {
+        try {
+            while (!Thread.currentThread().isInterrupted()) {
+                doOneUnitOfWork();
+            }
+        } finally {
+            releaseTaskResources();
+        }
+    }
+};
+```
+
+Nếu tác vụ đang chờ trong phương thức ném `InterruptedException`, cần xử lý có chủ đích:
+
+```java
+Runnable worker = new Runnable() {
+    public void run() {
+        try {
+            while (hasMoreWork()) {
+                String item = queue.take();
+                process(item);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            // Rời tác vụ sau khi khôi phục trạng thái interrupt.
+        } finally {
+            releaseTaskResources();
+        }
+    }
+};
+```
+
+Không nuốt `InterruptedException` rồi tiếp tục vòng lặp như chưa có gì xảy ra. Nếu tầng hiện tại không thể truyền exception lên, thường cần khôi phục trạng thái interrupt bằng `Thread.currentThread().interrupt()` và kết thúc hoặc chuyển trạng thái dừng phù hợp.
+
+### 3.3. awaitTermination: chờ và kiểm tra kết quả
+
+`awaitTermination()` được gọi sau một yêu cầu shutdown để chờ executor kết thúc:
+
+```java
+executor.shutdown();
+
+boolean terminated = executor.awaitTermination(
+        30,
+        TimeUnit.SECONDS
+);
+
+if (!terminated) {
+    System.out.println("Executor has not terminated yet");
+}
+```
+
+Phương thức trả `true` khi executor đã terminated trong thời gian chờ; trả `false` khi hết timeout. Nó có thể ném `InterruptedException` nếu thread đang chờ bị interrupt.
+
+`awaitTermination()` không tự gọi `shutdown()` và cũng không tự hủy tác vụ khi hết timeout. Caller phải quyết định bước tiếp theo.
+
+## 4. Quy trình graceful shutdown có giới hạn thời gian
+
+Một quy trình thường dùng:
+
+1. Ngừng nhận request hoặc công việc mới ở tầng ứng dụng.
+2. Ngừng các producer đang gửi tác vụ vào executor.
+3. Gọi `shutdown()` để từ chối tác vụ mới nhưng cho tác vụ đã nhận chạy hết.
+4. Gọi `awaitTermination()` với thời hạn phù hợp.
+5. Nếu hết thời hạn, gọi `shutdownNow()` để yêu cầu interrupt và lấy danh sách tác vụ chưa chạy.
+6. Chờ thêm một khoảng giới hạn để các tác vụ phản ứng với interrupt.
+7. Ghi nhận trường hợp executor vẫn chưa dừng; không giả vờ rằng shutdown đã hoàn tất.
+
+Ví dụ helper có thể dùng từ Java 5:
+
+```java
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
+
+public final class ExecutorShutdown {
+    private ExecutorShutdown() {
+    }
+
+    public static boolean shutdownAndAwaitTermination(
+            ExecutorService executor,
+            long timeout,
+            TimeUnit unit) {
         executor.shutdown();
         try {
-            if (executor.awaitTermination(5, TimeUnit.SECONDS)) {
+            if (executor.awaitTermination(timeout, unit)) {
                 return true;
             }
-            executor.shutdownNow();
-            return executor.awaitTermination(5, TimeUnit.SECONDS);
+
+            List<Runnable> neverStarted = executor.shutdownNow();
+            if (!neverStarted.isEmpty()) {
+                System.err.println(
+                        "Tasks never started: " + neverStarted.size());
+            }
+
+            return executor.awaitTermination(timeout, unit);
         } catch (InterruptedException ex) {
             executor.shutdownNow();
             Thread.currentThread().interrupt();
             return false;
         }
     }
-
-    public static void main(String[] args) throws Exception {
-        ExecutorService ownedExecutor = Executors.newFixedThreadPool(2);
-
-        try {
-            TaskClient reports = new TaskClient("report", ownedExecutor);
-            TaskClient indexing = new TaskClient("index", ownedExecutor);
-
-            System.out.println(reports.process(7).get());
-            System.out.println("shutdownAfterReport=" + ownedExecutor.isShutdown());
-            System.out.println(indexing.process(8).get());
-        } finally {
-            boolean terminated = stopOwnedExecutor(ownedExecutor);
-            System.out.println("ownerObservedTermination=" + terminated);
-            if (!terminated) {
-                System.err.println("Executor termination was not confirmed");
-            }
-        }
-    }
 }
 ```
 
-Biên dịch và chạy:
+Giá trị boolean cho biết executor đã terminated trong quy trình chờ hay chưa. Nếu trả `false`, caller cần ghi nhận shutdown chưa hoàn tất và quyết định chính sách vận hành tiếp theo. Không nên tiếp tục đóng các tài nguyên mà tác vụ còn chạy vẫn cần sử dụng.
 
-```shell
-javac --release 17 ExecutorOwnershipDemo.java
-java ExecutorOwnershipDemo
-```
+Danh sách `neverStarted` là các `Runnable` chưa được bắt đầu tại thời điểm `shutdownNow()`. Nếu cần bảo toàn các công việc này, ứng dụng phải có cơ chế lưu bền vững hoặc đưa chúng trở lại một hàng đợi do owner quản lý. Không giả định mọi phần tử trong danh sách luôn có đúng lớp triển khai mà caller đã submit; executor có thể dùng wrapper như `FutureTask`.
 
-Stdout khi thực thi hoàn tất bình thường:
+### 4.1. Vì sao phải có hai khoảng chờ?
 
-```text
-report-7
-shutdownAfterReport=false
-index-8
-ownerObservedTermination=true
-```
+Khoảng chờ đầu cho tác vụ hoàn tất tự nhiên. Nếu không kịp, `shutdownNow()` gửi tín hiệu interrupt để các tác vụ hợp tác dừng. Khoảng chờ thứ hai cho các thread thời gian phản ứng và giải phóng tài nguyên.
 
-Sau khi xử lý báo cáo, bộ thực thi vẫn tiếp nhận công việc lập chỉ mục. Điều đó minh họa một yêu cầu kết thúc không kéo theo tài nguyên dùng chung kết thúc.
+Nếu bỏ lần chờ thứ hai, hàm có thể trả về ngay khi vừa gửi interrupt; caller sẽ không biết các worker đã kết thúc hay còn chạy. Nếu bỏ kiểm tra boolean, chương trình có thể đóng database/client mà task vẫn đang sử dụng chúng.
 
-`TaskClient` giữ tham chiếu riêng nhưng không cung cấp thao tác đóng. Tên `borrowedExecutor` và chú thích hợp đồng làm rõ ý định; hệ thống kiểu của Java không tự chứng minh quyền sở hữu này. Người viết lớp vẫn có trách nhiệm không gọi `shutdown()` trên tài nguyên mượn.
+### 4.2. Timeout phải xuất phát từ hợp đồng vận hành
 
-Phương thức dừng có hai lượt chờ. Trả `true` nghĩa đã quan sát kết thúc; trả `false` nghĩa chưa xác nhận, bao gồm trường hợp luồng điều phối bị ngắt. Cờ ngắt được khôi phục để tầng trên còn nhận biết tín hiệu. Không đổi `false` thành thông báo “đã dừng thành công”.
+Không có một timeout phù hợp cho mọi ứng dụng. Hãy dựa vào:
 
-Các tác vụ trong ví dụ rất ngắn và đã được lấy kết quả trước khi đóng. Nếu ứng dụng hủy khi còn nhiều tác vụ chờ, bên sở hữu cần thêm chính sách cho các công việc đó.
+- Thời gian tối đa một tác vụ hợp lệ cần để hoàn tất.
+- Thời hạn dừng của ứng dụng/container/orchestrator.
+- Thời gian dành cho việc flush hoặc xác nhận dữ liệu.
+- Khả năng hủy an toàn của tác vụ.
+- Tác động nếu tác vụ đang xử lý bị interrupt giữa chừng.
 
-## 4. Quyền đóng gồm cả trách nhiệm xử lý phần việc còn lại
+Timeout quá ngắn làm hủy các tác vụ hợp lệ; timeout quá dài có thể làm quá trình deploy hoặc restart kéo dài. Hãy chọn theo SLA và khả năng khôi phục công việc.
 
-Các API dừng giải quyết những phần khác nhau:
+## 5. Chỉ owner mới đóng executor dùng chung
 
-| API | Bên sở hữu có thể kết luận gì? |
-| --- | --- |
-| `shutdown()` | Đã yêu cầu ngừng nhận mới; việc đã nhận vẫn được phép tiếp tục |
-| `shutdownNow()` | Đã yêu cầu dừng mạnh hơn và nhận danh sách công việc chưa bắt đầu |
-| `awaitTermination(...)` trả `true` | Bộ thực thi đã kết thúc |
-| `isShutdown()` trả `true` | Quá trình dừng đã được khởi động; chưa chứng minh kết thúc |
-
-`shutdown()` và `shutdownNow()` đều không tự chờ mọi tác vụ dừng. Yêu cầu ngắt cũng không cưỡng ép một tác vụ bỏ qua tín hiệu phải kết thúc. [Tài liệu ExecutorService trên Java 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html)
-
-Quyết định đóng cần gắn với chính sách công việc:
-
-- **Đã hoàn tất:** quan sát kết quả, ghi nhận thành công hoặc lỗi.
-- **Đang chạy:** cho hoàn tất trong ngân sách, hoặc yêu cầu hủy có hợp tác.
-- **Chưa bắt đầu:** hủy, báo không được xử lý hoặc chuyển sang nơi tiếp nhận khác theo hợp đồng.
-- **Đã tạo tác dụng phụ:** xác định có cần dọn dữ liệu tạm hay hỗ trợ chạy lại an toàn.
-
-Danh sách trả về từ `shutdownNow()` không phải giấy xác nhận mọi `Future` tương ứng đã chuyển sang trạng thái hủy. Mã quản lý công việc nên giữ các handle cần thiết và hoàn tất/hủy chúng theo chính sách; không để bên gọi chờ vô hạn một việc sẽ không được chạy.
-
-Đóng bộ thực thi cũng không tự hoàn tác hóa đơn đã ghi, tệp đã tạo hay yêu cầu đã gửi ra ngoài. Khả năng chạy lại an toàn thuộc về thiết kế tác vụ.
-
-## 5. Thứ tự dừng phải theo quan hệ phụ thuộc
-
-Giả sử các tác vụ dùng kết nối cơ sở dữ liệu:
-
-```text
-Nguồn gửi công việc
-    -> bộ thực thi
-        -> tác vụ
-            -> tài nguyên cơ sở dữ liệu
-```
-
-Một thứ tự dừng thường hợp lý:
-
-1. Ngừng hoặc điều phối các nguồn tạo công việc mới.
-2. Ngừng bộ thực thi tiếp nhận thêm.
-3. Chờ hoặc hủy công việc đã nhận và xác nhận kết quả dừng.
-4. Đóng tài nguyên mà các tác vụ sử dụng.
-
-Đóng cơ sở dữ liệu ở bước đầu có thể làm tác vụ đang xử lý thất bại giữa chừng. Ngược lại, giữ nguồn gửi hoạt động trong khi bộ thực thi đã dừng sẽ tạo yêu cầu bị từ chối. Cần xác định cách phản hồi các yêu cầu đến đúng lúc chuyển trạng thái.
-
-Nếu lượt chờ hết hạn và vẫn còn tác vụ chạy, không được giả định đã an toàn để đóng mọi tài nguyên phụ thuộc. Bên sở hữu phải áp dụng chính sách vận hành rõ ràng: báo lỗi dừng, tiếp tục chờ có giới hạn khác hoặc chấp nhận việc chấm dứt tiến trình theo cơ chế triển khai. Không có một chuỗi API nào thay thế được quyết định này.
-
-### Không để tác vụ tự chờ bộ thực thi của chính nó
-
-Một tác vụ gọi `awaitTermination` hoặc `close()` trên bộ thực thi đang chạy chính nó có thể chờ sự kết thúc của bản thân. Điểm điều phối đóng nên nằm ngoài nhóm công việc đang được chờ.
-
-Nếu một tác vụ phát hiện cần dừng hệ thống, nó có thể báo tín hiệu cho bên sở hữu. Bên sở hữu thực hiện quy trình dừng từ phạm vi điều phối thích hợp.
-
-## 6. Java 19+: AutoCloseable diễn đạt một phạm vi sở hữu
-
-Từ Java 19, `ExecutorService` triển khai `AutoCloseable`, nên Java 21+ cho phép dùng trực tiếp trong `try-with-resources`.
-
-`close()` bắt đầu dừng có trật tự và chờ bộ thực thi kết thúc. Nó không có tham số timeout. Nếu luồng đóng bị ngắt, nó yêu cầu dừng như `shutdownNow()`, tiếp tục chờ rồi khôi phục cờ ngắt trước khi trả về. Vì vậy, khối đóng có thể chờ lâu nếu tác vụ không chịu kết thúc. [Tài liệu ExecutorService.close](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html#close())
-
-Cú pháp tự đóng không tự quyết định ai là chủ sở hữu. Đặt một bộ thực thi dùng chung được truyền vào trong `try-with-resources` của một yêu cầu vẫn là lỗi thiết kế nếu yêu cầu đó không có quyền đóng.
-
-`AutoCloseable` chỉ cung cấp giao thức `close()`; hợp đồng của từng loại tài nguyên mới xác định đóng sẽ làm gì. Nó không tự có nghĩa “đóng ngay”, “chờ tối đa vài giây” hoặc “không ảnh hưởng những bên khác”. [Tài liệu AutoCloseable](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html)
-
-### Ví dụ: đóng bộ thực thi trước tài nguyên mà tác vụ sử dụng
-
-Tệp **ResourceOrderDemo.java**, chạy trên JDK 21+:
+Một ví dụ phân tách quyền sở hữu:
 
 ```java
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-public class ResourceOrderDemo {
-    static final class MemoryStore implements AutoCloseable {
-        private volatile boolean closed;
+final class EmailService {
+    private final ExecutorService executor;
 
-        String read() {
-            if (closed) {
-                throw new IllegalStateException("Store is closed");
-            }
-            return "payload";
-        }
-
-        @Override
-        public void close() {
-            closed = true;
-            System.out.println("store=closed");
-        }
+    EmailService(ExecutorService executor) {
+        this.executor = executor; // Mượn, không sở hữu.
     }
 
-    public static void main(String[] args) throws Exception {
-        Future<String> result;
+    Future<?> sendAsync(final String address) {
+        return executor.submit(new Runnable() {
+            public void run() {
+                sendEmail(address);
+            }
+        });
+    }
 
-        try (MemoryStore store = new MemoryStore();
-             ExecutorService executor = Executors.newSingleThreadExecutor()) {
-            result = executor.submit(store::read);
-            System.out.println("scope=leaving");
+    private void sendEmail(String address) {
+        // Gửi email theo implementation của ứng dụng.
+    }
+}
+
+final class ApplicationRuntime {
+    private final ExecutorService executor =
+            Executors.newFixedThreadPool(4);
+    private final EmailService emailService =
+            new EmailService(executor);
+
+    EmailService emailService() {
+        return emailService;
+    }
+
+    void stop() {
+        boolean terminated = ExecutorShutdown.shutdownAndAwaitTermination(
+                executor, 30, java.util.concurrent.TimeUnit.SECONDS);
+        if (!terminated) {
+            // Ghi nhận shutdown chưa hoàn tất; chưa đóng dependency
+            // mà các task còn chạy có thể vẫn cần dùng.
         }
-
-        System.out.println("result=" + result.get());
-        System.out.println("allResources=closed");
     }
 }
 ```
 
-Chạy:
+`ApplicationRuntime` tạo executor và là owner, nên có trách nhiệm dừng nó. `EmailService` chỉ submit tác vụ; nó không đóng executor trong một phương thức như `sendAsync()` hoặc `close()` tùy tiện nếu hợp đồng không chuyển quyền sở hữu.
 
-```shell
-javac --release 21 ResourceOrderDemo.java
-java ResourceOrderDemo
+### 5.1. Executor được inject từ container
+
+Trong ứng dụng dùng dependency injection hoặc framework quản lý lifecycle:
+
+- Container có thể tạo executor và cấu hình thread factory, pool size, queue, metrics.
+- Bean/service được inject executor chỉ sử dụng nó.
+- Lifecycle hook hoặc container shutdown quản lý việc ngừng producer, shutdown và chờ executor.
+- Không gọi `shutdown()` từ một request handler hoặc một bean không sở hữu executor.
+
+Nếu API cần cho phép caller truyền executor tự quản lý, hãy thể hiện rõ trong tài liệu và tên/kiểu cấu hình. Tránh một constructor nhận executor nhưng âm thầm giữ quyền shutdown mà caller không biết.
+
+### 5.2. Tránh tạo executor cho từng request
+
+Mẫu dễ gây rò rỉ:
+
+```java
+void handleRequest() {
+    ExecutorService executor = Executors.newFixedThreadPool(4);
+    executor.submit(new Runnable() {
+        public void run() {
+            processRequest();
+        }
+    });
+    // Không shutdown và không giữ owner để đóng.
+}
 ```
 
-Stdout:
+Mỗi request tạo một pool mới; nếu không đóng, thread và tài nguyên có thể tồn tại sau khi request kết thúc. Ngay cả khi gọi `shutdown()` ngay sau `submit()`, việc tạo pool riêng cho từng request thường không phải thiết kế quản lý tải tốt. Thông thường, executor được tạo ở phạm vi ứng dụng hoặc thành phần có vòng đời rõ ràng và được tái sử dụng.
+
+## 6. Tác vụ mới bị từ chối sau shutdown
+
+Sau khi executor bắt đầu shutdown, các lệnh `execute()` hoặc `submit()` mới không được nhận:
+
+```java
+ExecutorService executor = Executors.newSingleThreadExecutor();
+executor.shutdown();
+
+try {
+    executor.submit(new Runnable() {
+        public void run() {
+            process();
+        }
+    });
+} catch (java.util.concurrent.RejectedExecutionException ex) {
+    // Executor đã ngừng nhận tác vụ.
+}
+```
+
+`RejectedExecutionException` là một phần của hợp đồng cần xử lý ở ranh giới submit. Không nên bắt exception rồi bỏ qua nếu caller cần biết công việc chưa được nhận.
+
+Với `ThreadPoolExecutor`, từ chối cũng có thể xảy ra do chính sách giới hạn tài nguyên/queue hoặc rejection handler. Vì vậy, không phải mọi `RejectedExecutionException` đều có nghĩa “ứng dụng đang shutdown”; hãy ghi nhận trạng thái và chính sách rejection cụ thể.
+
+### 6.1. Dừng producer trước khi shutdown
+
+Nếu producer vẫn tiếp tục submit trong khi owner gọi shutdown, một số tác vụ có thể được nhận trước thời điểm shutdown, số khác bị từ chối. Đây là race ở **ranh giới tiếp nhận công việc**.
+
+Quy trình dừng nên chặn request mới trước, đợi producer đang xử lý kết thúc hoặc chuyển trạng thái, rồi mới shutdown executor. Nếu hệ thống chấp nhận từ chối request đang đến trong giai đoạn dừng, hãy trả lỗi hoặc trạng thái retry rõ ràng cho caller.
+
+## 7. Shutdown và Future: đừng nhầm executor đã dừng với mọi kết quả đã được thu thập
+
+`shutdown()` cho phép các tác vụ đã được chấp nhận chạy xong, nhưng không tự động gọi `Future.get()` để lấy kết quả hoặc exception của từng tác vụ.
+
+```java
+ExecutorService executor = Executors.newFixedThreadPool(2);
+Future<Integer> future = executor.submit(new Callable<Integer>() {
+    public Integer call() {
+        return 42;
+    }
+});
+
+executor.shutdown();
+
+try {
+    Integer result = future.get();
+    System.out.println(result);
+} catch (java.util.concurrent.ExecutionException ex) {
+    // Task đã chạy nhưng thất bại.
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+}
+```
+
+`awaitTermination()` chỉ báo executor đã terminated; nó không tự ném lại exception từ các task đã submit. Nếu cần biết một tác vụ thành công hay thất bại, theo dõi `Future` và gọi `get()` theo chính sách ứng dụng.
+
+### 7.1. cancel không thay thế shutdown
+
+- `Future.cancel(false)` yêu cầu hủy nếu task chưa bắt đầu; không yêu cầu interrupt task đang chạy.
+- `Future.cancel(true)` có thể yêu cầu interrupt thread đang chạy task.
+- `cancel()` tác động tới một tác vụ cụ thể; `shutdown()` tác động tới việc tiếp nhận và vòng đời toàn executor.
+- Task phải hợp tác với interruption nếu cần dừng nhanh và giải phóng tài nguyên đúng cách.
+
+Nếu một tác vụ bị hủy, `Future.get()` có thể ném `CancellationException`. Nếu task thất bại khi thực thi, `get()` ném `ExecutionException`. Các trạng thái này cần được phân biệt khi tổng hợp kết quả shutdown.
+
+### 7.2. Tác vụ submit nhưng bị lấy khỏi queue bởi shutdownNow
+
+`shutdownNow()` trả các tác vụ chưa bắt đầu. Nếu tác vụ được submit qua `submit()`, executor thường xếp một wrapper như `FutureTask` vào work queue. Khi wrapper bị lấy ra và không được chạy, `Future` tương ứng có thể không tự chuyển sang trạng thái cancelled.
+
+Nếu ứng dụng cần chờ hoặc thông báo trạng thái của mọi future, phải quản lý danh sách future và chính sách hủy riêng; không giả định chỉ cần gọi `shutdownNow()` là mọi `Future.get()` đều sẽ kết thúc. Đặc biệt, không chờ vô hạn trên future của tác vụ đã bị lấy khỏi queue nhưng chưa được hoàn tất/hủy.
+
+## 8. try-with-resources với ExecutorService từ Java 19
+
+Từ Java 19, `ExecutorService` mở rộng `AutoCloseable` và cung cấp `close()`. Vì vậy có thể dùng try-with-resources:
+
+```java
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+class ScopedExecutor {
+    public static void main(String[] args) throws Exception {
+        try (ExecutorService executor =
+                     Executors.newFixedThreadPool(2)) {
+            Future<Integer> result = executor.submit(() -> 6 * 7);
+            System.out.println(result.get()); // 42
+        }
+        // close() đã thực hiện orderly shutdown và chờ executor kết thúc.
+    }
+}
+```
+
+`close()` thực hiện orderly shutdown và chờ các tác vụ đã được submit hoàn tất, sau đó executor terminated. Nếu thread gọi `close()` bị interrupt trong lúc chờ, phương thức tiếp tục chờ cho tới khi hoàn tất rồi khôi phục trạng thái interrupt của thread theo hợp đồng API.
+
+Đây là lựa chọn gọn cho executor **được tạo và sở hữu ngay trong một phạm vi lexical ngắn**. Có hai điểm cần nhớ:
+
+- `close()` không nhận timeout. Nếu task không bao giờ kết thúc hoặc không hợp tác với cơ chế dừng, việc rời try-with-resources có thể chờ rất lâu.
+- Không dùng try-with-resources để đóng một executor dùng chung do container hoặc thành phần khác sở hữu; đóng tài nguyên mượn sẽ phá vỡ hợp đồng của owner.
+
+Với JDK 5 đến JDK 18, `ExecutorService` chưa có `close()`/`AutoCloseable`; dùng `shutdown()` kết hợp `awaitTermination()` và chính sách escalation như phần 4.
+
+## 9. ExecutorService và các executor chuyên biệt
+
+Quy tắc sở hữu vẫn áp dụng cho các factory method và implementation khác nhau:
+
+| Executor | Cách dùng phổ biến | Trách nhiệm lifecycle |
+| --- | --- | --- |
+| `newSingleThreadExecutor()` | Tuần tự hóa tác vụ trên một worker | Owner shutdown sau khi producer dừng |
+| `newFixedThreadPool(n)` | Giới hạn số worker đồng thời | Owner shutdown; lưu ý queue mặc định không giới hạn logic |
+| `newCachedThreadPool()` | Tái sử dụng worker và có thể mở rộng theo tải | Owner shutdown; theo dõi khả năng tạo nhiều thread khi tải tăng |
+| `newScheduledThreadPool(n)` | Lập lịch tác vụ định kỳ hoặc trì hoãn | Owner quản lý cả policy của tác vụ đã schedule khi shutdown |
+| `ThreadPoolExecutor` tự cấu hình | Kiểm soát worker, queue và rejection policy | Owner quản lý cấu hình và shutdown |
+
+Không chọn executor chỉ dựa trên tên. Ví dụ, `newFixedThreadPool(n)` giới hạn số thread hoạt động nhưng dùng queue không giới hạn logic; nó không tự tạo backpressure khi producer gửi nhanh hơn consumer. Nếu cần giới hạn lượng công việc chờ, cân nhắc `ThreadPoolExecutor` với bounded queue và rejection policy phù hợp.
+
+Với `ScheduledThreadPoolExecutor`, cần xem chính sách shutdown dành cho delayed task và periodic task. Mặc định, delayed task đã được lên lịch có thể tiếp tục sau shutdown, còn periodic task không tiếp tục sau shutdown; các policy này có thể được cấu hình lại. Vì vậy, một delayed task vẫn có thể ảnh hưởng đến thời gian dừng nếu ứng dụng giữ policy mặc định. Cấu hình policy phải phù hợp với yêu cầu vận hành; không giả định mọi executor đều drain công việc theo cùng một cách.
+
+## 10. Các lỗi lifecycle thường gặp
+
+| Lỗi | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Không gọi shutdown cho executor do ứng dụng tạo | Worker thread có thể giữ tài nguyên và ngăn tiến trình thoát | Gắn executor với owner và lifecycle rõ ràng |
+| Gọi shutdown ngay sau từng request | Các request sau bị từ chối | Dùng executor ở phạm vi phù hợp, đóng khi owner dừng |
+| Thành phần mượn executor nhưng tự shutdown | Làm gián đoạn các thành phần dùng chung | Tách rõ owner và borrower |
+| Nghĩ shutdown đợi tất cả task | Đóng resource khi task vẫn chạy | Gọi awaitTermination hoặc dùng close ở Java 19+ |
+| Nghĩ shutdownNow giết thread ngay lập tức | Task không phản ứng interrupt vẫn chạy | Thiết kế task cooperative cancellation và kiểm tra kết quả chờ |
+| Bỏ qua danh sách task chưa chạy | Công việc đã nhận có thể bị mất khi cưỡng chế dừng | Ghi nhận, hủy hoặc requeue theo hợp đồng bền vững |
+| Nuốt InterruptedException | Mất tín hiệu dừng và có thể kéo dài shutdown | Truyền exception hoặc khôi phục interrupt |
+| Không xử lý RejectedExecutionException | Request có thể tưởng đã được nhận nhưng thực tế bị từ chối | Xử lý trạng thái submit và phản hồi caller |
+| Chỉ kiểm tra isShutdown | Nhầm executor đã terminated | Dùng awaitTermination/isTerminated |
+| Dựa vào awaitTermination để biết task thành công | Không thu exception/result của từng Future | Theo dõi Future và gọi get khi cần |
+| Dùng try-with-resources cho executor dùng chung | Đóng tài nguyên của owner khác | Chỉ close executor do scope hiện tại sở hữu |
+| Giả định mọi executor có cùng chính sách drain | Scheduled task hoặc queue có thể có hành vi khác | Đọc policy của implementation cụ thể |
+
+## 11. Ví dụ tổng hợp: dừng ứng dụng theo thứ tự
+
+Ứng dụng có một service nhận request, một executor dùng chung và một client mà các task cần sử dụng. Thứ tự dừng an toàn có thể là:
+
+1. Đổi trạng thái ứng dụng sang stopping để từ chối request mới.
+2. Dừng nguồn phát task (HTTP listener, scheduler, message consumer hoặc producer).
+3. Đợi các handler đang xử lý không còn submit task mới.
+4. Gọi `shutdown()` trên executor do application runtime sở hữu.
+5. Chờ task đã nhận hoàn tất bằng `awaitTermination()`.
+6. Nếu hết hạn, gọi `shutdownNow()`, xử lý danh sách task chưa chạy và chờ thêm.
+7. Chỉ sau khi executor đã terminated mới đóng client/database/resource mà task cần dùng.
 
 ```text
-scope=leaving
-store=closed
-result=payload
-allResources=closed
+Stop ingress
+    |
+    v
+Stop producers
+    |
+    v
+Wait for in-flight submissions
+    |
+    v
+ExecutorService.shutdown()
+    |
+    v
+awaitTermination(timeout)
+    |
+    +---- terminated ----> Close task dependencies
+    |
+    +---- timeout -------> shutdownNow()
+                              |
+                              v
+                        await again
+                              |
+                   +----------+----------+
+                   |                     |
+               terminated          still running
+                   |                     |
+                   v                     v
+             Close resources      Report incomplete stop;
+                                  keep dependencies safe
 ```
 
-Các tài nguyên được đóng theo thứ tự ngược với khai báo: `executor` trước, `store` sau. Lệnh đóng bộ thực thi chờ tác vụ hoàn tất, nên tác vụ không phải đọc một store đã đóng. `Future.get()` sau khối vẫn quan sát kết quả hoặc lỗi đã được lưu; nó không cần store còn mở.
+Không có một cách đóng executor nào có thể đảm bảo an toàn nếu task giữ tài nguyên vô thời hạn hoặc bỏ qua interruption. Đó là lý do task cần timeout cho I/O, giới hạn thời gian cho thao tác bên ngoài và điểm kiểm tra interrupt phù hợp.
 
-`MemoryStore` là tài nguyên giả lập để thấy thứ tự, không phải triển khai cơ sở dữ liệu. Khi áp dụng thực tế, cần xác minh tài nguyên phụ thuộc có hợp đồng đóng và dùng đồng thời phù hợp.
+## 12. Bài tập thực hành
 
-Nếu khai báo bộ thực thi trước store, thứ tự đóng bị đảo và có nguy cơ đóng store khi công việc vẫn chạy. Khi khối thân hoặc thao tác đóng ném lỗi, cơ chế `try-with-resources` vẫn thực hiện quy tắc dọn tài nguyên và có thể lưu lỗi đóng bổ sung trong danh sách suppressed exceptions. [JLS: try-with-resources](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3)
+### Bài 1 — shutdown có chờ không?
 
-## 7. Thu hẹp quyền trong API
+```java
+ExecutorService executor = Executors.newFixedThreadPool(2);
+executor.submit(new Runnable() {
+    public void run() {
+        performSlowWork();
+    }
+});
+executor.shutdown();
+System.out.println(executor.isShutdown());
+System.out.println(executor.isTerminated());
+```
 
-Nếu một thành phần chỉ cần gửi `Runnable`, có thể nhận giao diện `Executor` thay vì toàn bộ `ExecutorService`. Bề mặt API lúc đó không cung cấp phương thức đóng hay chờ kết thúc.
+**Câu hỏi:** `isShutdown()` có thể là `true` trong khi `isTerminated()` là `false` không?
 
-Nếu cần trả `Future`, một lựa chọn là cung cấp giao diện nghiệp vụ như `submitReport`, để quyền quản lý bộ thực thi ở thành phần sở hữu. Không nhất thiết phát tán tham chiếu bộ thực thi khắp hệ thống chỉ vì nhiều nơi cần gửi một loại công việc.
+**Đáp án:** có. `shutdown()` ngừng nhận tác vụ mới nhưng không chờ tác vụ đang chạy. `isTerminated()` chỉ thành `true` khi mọi tác vụ đã hoàn tất và executor đã kết thúc.
 
-Đây là cách thể hiện ranh giới bằng thiết kế API, không phải cơ chế bảo vệ tuyệt đối. Không ép kiểu tài nguyên mượn chỉ để truy cập `shutdown()`; không dựa vào việc “vẫn gọi được phương thức” làm bằng chứng có quyền gọi.
+### Bài 2 — Ai có quyền shutdown?
 
-Tránh constructor với tham số boolean mơ hồ như `closeExecutor` nếu người dùng khó xác định ý nghĩa. Nếu thư viện hỗ trợ cả hai chế độ, nên có cách tạo rõ như “tạo riêng và sở hữu” hoặc “dùng bộ thực thi bên ngoài”, kèm hợp đồng đóng.
+`OrderService` và `EmailService` được inject cùng một `ExecutorService` từ `ApplicationRuntime`. Sau khi gửi một email, `EmailService` gọi `executor.shutdown()`.
 
-## 8. Những lỗi sở hữu thường gặp
+**Câu hỏi:** thiết kế này có vấn đề gì?
 
-| Lỗi | Hậu quả | Cách sửa ở mức thiết kế |
-| --- | --- | --- |
-| Mỗi yêu cầu đóng bộ thực thi dùng chung | Yêu cầu sau bị từ chối | Đóng ở cuối vòng đời thành phần sở hữu |
-| Tạo bộ thực thi mới trong mỗi lần gọi rồi quên đóng | Tích tụ luồng và tài nguyên | Dùng phạm vi riêng có dọn dẹp hoặc chia sẻ theo vòng đời |
-| Nhiều bên đều nghĩ bên khác sẽ đóng | Không ai thực sự dọn tài nguyên | Ghi rõ một bên chịu trách nhiệm cuối cùng |
-| Nhiều bên cùng tự đóng theo lịch riêng | Dừng ngoài dự kiến, lỗi khó truy vết | Một đầu mối quản lý, các bên khác báo tín hiệu |
-| Đóng tài nguyên dữ liệu trước khi tác vụ kết thúc | Công việc đang chạy lỗi giữa chừng | Theo thứ tự phụ thuộc |
-| Dừng từ một tác vụ rồi chờ chính bộ thực thi đó | Kẹt hoặc chờ vô ích | Đưa việc điều phối ra bên ngoài |
+**Đáp án:** `EmailService` chỉ mượn executor dùng chung, không sở hữu lifecycle. Shutdown ở đây làm `OrderService` không thể submit tác vụ tiếp theo. `ApplicationRuntime` phải là owner và shutdown khi ứng dụng dừng.
 
-Gọi `shutdown()` nhiều lần không tạo thêm tác dụng dừng, nhưng tính chất đó không làm một thiết kế nhiều chủ sở hữu trở nên đúng. Vấn đề lớn hơn là ai quyết định **thời điểm** gọi.
+### Bài 3 — shutdownNow có đảm bảo task dừng?
 
-Cũng không dùng thu gom rác hoặc cờ daemon thay cho quản lý vòng đời. Một chương trình cần biết lúc nào công việc không còn chạy và tài nguyên được giải phóng theo hợp đồng; việc một đối tượng không còn được mã nghiệp vụ giữ tham chiếu chưa chứng minh điều đó.
+Một task chạy vòng lặp vô hạn và không kiểm tra interrupt. Owner gọi `shutdownNow()` rồi thấy `isShutdown() == true`.
 
-## 9. Kiểm chứng hợp đồng đóng
+**Câu hỏi:** có thể kết luận executor đã terminated không?
 
-Một bài kiểm chứng có ý nghĩa nên đánh giá hành vi:
+**Đáp án:** không. `shutdownNow()` chỉ cố gắng interrupt worker; task bỏ qua interrupt có thể tiếp tục chạy. Cần chờ `awaitTermination()`, thiết kế task hợp tác dừng và kiểm tra `isTerminated()`.
 
-- Sau khi một bên mượn hoàn thành công việc, bên mượn khác vẫn gửi được.
-- Khi bên sở hữu bắt đầu dừng, yêu cầu đến muộn nhận phản hồi đúng hợp đồng.
-- Công việc đã nhận được hoàn tất hoặc hủy đúng chính sách.
-- Sau quy trình dừng thành công, bộ thực thi thực sự đã terminated.
-- Tài nguyên phụ thuộc chỉ được đóng tại mốc thích hợp.
+### Bài 4 — Future nào có thể không hoàn tất?
 
-Dùng chốt hoặc `Future` để tạo các mốc kiểm chứng; không suy luận “ngủ 100 ms chắc đã dừng”. Kiểm tra lỗi tác vụ riêng với kiểm tra kết thúc bộ thực thi: terminated không chứng minh mọi tác vụ thành công.
+Một tác vụ được submit vào queue nhưng chưa bắt đầu. Owner gọi `shutdownNow()` và nhận tác vụ đó trong danh sách trả về.
 
-Khi đọc một lớp có trường `ExecutorService`, hãy tìm câu trả lời cho hai câu hỏi: **lớp này sở hữu hay mượn**, và **ai chịu trách nhiệm khi còn công việc vào lúc đóng**. Nếu chưa trả lời được, hợp đồng vòng đời vẫn còn thiếu dù mã đã biên dịch.
+**Câu hỏi:** có nên mặc định `Future.get()` tương ứng sẽ tự kết thúc không?
+
+**Đáp án:** không. Tác vụ chưa được chạy có thể đã bị lấy khỏi queue mà future chưa được hoàn tất/cancel. Nếu cần trạng thái cho caller, owner phải quản lý future và chính sách cancel/requeue rõ ràng.
+
+### Bài 5 — Chọn cách đóng
+
+Một chương trình ngắn tự tạo một executor, submit vài tác vụ rồi cần đợi chúng hoàn tất. Một service dài hạn lại nhận executor dùng chung từ container.
+
+**Đáp án:** chương trình ngắn có thể dùng try-with-resources với `ExecutorService` từ Java 19+, hoặc `shutdown()`/`awaitTermination()` trên JDK cũ. Service dài hạn chỉ mượn executor; container/application owner chịu trách nhiệm đóng nó.
+
+## Ghi nhớ
+
+- Mỗi `ExecutorService` cần có **owner** rõ ràng. Thành phần chỉ mượn executor không tự ý shutdown tài nguyên dùng chung.
+- `shutdown()` ngừng nhận task mới nhưng để task đã nhận tiếp tục; nó không chờ task hoàn tất.
+- `shutdownNow()` yêu cầu interrupt worker và trả các task chưa bắt đầu; nó không cưỡng chế giết thread.
+- `awaitTermination()` chờ executor terminated sau shutdown và trả boolean theo timeout; `isShutdown()` khác `isTerminated()`.
+- Dừng ứng dụng theo thứ tự: stop ingress/producers, shutdown, await, escalation khi cần, rồi mới đóng dependency mà task sử dụng.
+- Xử lý interruption, rejection, task chưa chạy và trạng thái Future theo hợp đồng; không giả định shutdown tự thu kết quả hoặc exception.
+- Từ Java 19, `ExecutorService` hỗ trợ `AutoCloseable`/try-with-resources cho executor có ownership cục bộ. Không close executor được chia sẻ hoặc quản lý bởi container.

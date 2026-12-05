@@ -1,125 +1,644 @@
 # Hàm sàn, hàm trần và xử lý số phần tử không chia hết
 
-Khi phân tích thuật toán, ta thường chia dữ liệu thành các nhóm, xử lý từng đoạn có kích thước cố định hoặc lặp qua một khoảng chỉ số. Kích thước đầu vào không phải lúc nào cũng chia hết cho kích thước nhóm. Khi đó, nhóm cuối có thể ngắn hơn các nhóm trước, hoặc ta phải làm tròn số nhóm lên để bảo đảm mọi phần tử đều được xử lý.
+## Mục tiêu học tập
 
-**Hàm sàn** và **hàm trần** mô tả chính xác những tình huống này. Hàm sàn làm tròn xuống số nguyên gần nhất; hàm trần làm tròn lên. Chúng xuất hiện trong số vòng lặp, số khối I/O, số lô công việc song song, cách chia mảng và kích thước bài toán con trong thuật toán đệ quy. Hiểu đúng hai hàm này giúp tránh lỗi lệch một đơn vị và viết cận độ phức tạp chính xác.
+Sau bài học này, bạn có thể:
 
-## 1. Định nghĩa hàm sàn và hàm trần
+- Định nghĩa hàm sàn (floor) và hàm trần (ceiling) bằng bất đẳng thức.
+- Tính đúng phần nguyên của một thương, kể cả khi thương âm.
+- Dùng phép chia có dư để xử lý số phần tử không chia hết cho kích thước nhóm.
+- Tính số khối, kích thước khối cuối và cách phân phối công việc cân bằng.
+- Phân tích số lần lặp khi bước nhảy không chia hết miền chỉ số.
+- Dùng floor và ceil trong phân hoạch đệ quy, cây tìm kiếm và cận tiệm cận.
+- Tránh lỗi do quy ước chia số nguyên, tràn số và làm tròn dấu phẩy động.
 
-Với một số thực \(x\):
+## 1. Vì sao cần hàm sàn và hàm trần?
 
-- **Hàm sàn** \(\lfloor x\rfloor\) là số nguyên lớn nhất không vượt quá \(x\).
-- **Hàm trần** \(\lceil x\rceil\) là số nguyên nhỏ nhất không nhỏ hơn \(x\).
+Trong thuật toán, dữ liệu thường được chia thành nhóm có kích thước cố định. Ví dụ:
 
-Ví dụ:
+- Chia 23 bản ghi thành các trang, mỗi trang chứa tối đa 5 bản ghi.
+- Phân phối 100 tác vụ cho 6 bộ xử lý.
+- Duyệt một mảng theo từng khối 8 phần tử.
+- Chia một bài toán có \(n\) phần tử thành hai bài toán con gần bằng nhau.
+- Tính số vòng lặp khi mỗi bước tăng chỉ số thêm \(k\).
 
-\[
-\lfloor 4.2\rfloor=4,\qquad \lceil 4.2\rceil=5
-\]
+Khi số phần tử không chia hết cho kích thước nhóm, ta cần quyết định làm gì với phần dư. Nếu chỉ dùng phép chia nguyên mà không xác định quy ước làm tròn, chương trình có thể bỏ sót phần tử cuối hoặc tạo thiếu một nhóm.
 
-Nếu \(x\) đã là số nguyên thì hai giá trị bằng nhau:
+Hai hàm toán học giải quyết việc này là **hàm sàn** và **hàm trần**:
 
-\[
-\lfloor 7\rfloor=\lceil 7\rceil=7
-\]
+- Hàm sàn lấy số nguyên lớn nhất không vượt quá một số thực.
+- Hàm trần lấy số nguyên nhỏ nhất không nhỏ hơn một số thực.
 
-Nếu \(x\) nằm giữa hai số nguyên liên tiếp \(m\) và \(m+1\), ta có:
+Chúng xuất hiện thường xuyên trong phân tích thuật toán vì nhiều đại lượng đếm được phải là số nguyên, trong khi phép chia hai kích thước có thể cho kết quả không nguyên.
 
-\[
-m < x < m+1
-\quad\Rightarrow\quad
-\lfloor x\rfloor=m,\quad \lceil x\rceil=m+1
-\]
+## 2. Định nghĩa hàm sàn và hàm trần
 
-Hai hàm luôn thỏa mãn:
-
-\[
-\lfloor x\rfloor\leq x\leq\lceil x\rceil
-\]
+Với số thực \(x\), hàm sàn của \(x\), ký hiệu \(\lfloor x\rfloor\), là số nguyên lớn nhất không vượt quá \(x\):
 
 \[
-x-1<\lfloor x\rfloor,\qquad \lceil x\rceil<x+1
+\lfloor x\rfloor \leq x < \lfloor x\rfloor+1.
 \]
 
-Sai khác do làm tròn nhỏ hơn một đơn vị:
+Hàm trần của \(x\), ký hiệu \(\lceil x\rceil\), là số nguyên nhỏ nhất không nhỏ hơn \(x\):
 
 \[
-0\leq x-\lfloor x\rfloor<1,\qquad
-0\leq \lceil x\rceil-x<1
+\lceil x\rceil-1 < x \leq \lceil x\rceil.
 \]
 
-### 1.1. Quan hệ giữa hàm sàn và hàm trần
+Nói cách khác:
 
-Hai hàm có thể được biểu diễn qua nhau:
+- Floor làm tròn xuống theo trục số.
+- Ceiling làm tròn lên theo trục số.
+
+Nếu \(x\) đã là số nguyên thì hai hàm cho cùng kết quả:
 
 \[
-\lfloor x\rfloor=-\lceil -x\rceil,\qquad
-\lceil x\rceil=-\lfloor -x\rfloor
+\lfloor x\rfloor=\lceil x\rceil=x.
 \]
 
-Ví dụ:
+Nếu \(x\) không nguyên thì:
+
+\[
+\lfloor x\rfloor < x < \lceil x\rceil
+\]
+
+và
+
+\[
+\lceil x\rceil=\lfloor x\rfloor+1.
+\]
+
+### Ví dụ với số dương
+
+\[
+\lfloor 4.2\rfloor=4,\qquad
+\lceil 4.2\rceil=5.
+\]
+
+\[
+\lfloor 7\rfloor=7,\qquad
+\lceil 7\rceil=7.
+\]
+
+### Ví dụ với số âm
 
 \[
 \lfloor -2.3\rfloor=-3,\qquad
-\lceil -2.3\rceil=-2
+\lceil -2.3\rceil=-2.
 \]
 
-Làm tròn xuống nghĩa là đi về phía âm vô cực, không phải luôn bỏ phần thập phân. Làm tròn lên nghĩa là đi về phía dương vô cực. Vì vậy, khi xử lý số âm cần phân biệt hàm sàn với phép chia nguyên làm tròn về 0 trong một số ngôn ngữ lập trình.
-
-### 1.2. Tính đơn điệu
-
-Nếu \(x\leq y\), thì:
-
 \[
-\lfloor x\rfloor\leq\lfloor y\rfloor,\qquad
-\lceil x\rceil\leq\lceil y\rceil
+\lfloor -5\rfloor=-5,\qquad
+\lceil -5\rceil=-5.
 \]
 
-Tăng đầu vào không làm giảm kết quả của hàm sàn hoặc hàm trần. Tính chất này hữu ích khi thay một kích thước bằng cận trên hoặc cận dưới trong chứng minh.
+Điểm cần nhớ là floor không có nghĩa là bỏ phần thập phân. Với số âm, bỏ phần thập phân thường làm tròn về 0, trong khi floor làm tròn về phía âm vô hạn. Chẳng hạn, \(-2.3\) có floor là \(-3\), không phải \(-2\).
 
-## 2. Hàm sàn, hàm trần và phép chia nguyên
+## 3. Một số tính chất hữu ích
 
-Giả sử \(n\) là số nguyên không âm và \(k\) là số nguyên dương. Khi chia \(n\) phần tử thành các nhóm có tối đa \(k\) phần tử, định lý chia có dư cho biết tồn tại duy nhất hai số nguyên \(q,r\) sao cho:
+Với mọi số thực \(x\), ta có:
 
 \[
-n=qk+r,\qquad 0\leq r<k
+\lfloor x\rfloor \leq x \leq \lceil x\rceil.
+\]
+
+Và hai phép toán liên hệ với nhau qua phép đổi dấu:
+
+\[
+\lfloor -x\rfloor=-\lceil x\rceil,
+\qquad
+\lceil -x\rceil=-\lfloor x\rfloor.
+\]
+
+Ví dụ:
+
+\[
+\lfloor -3.7\rfloor=-4
+=-\lceil 3.7\rceil.
+\]
+
+Nếu \(m\) là số nguyên thì:
+
+\[
+\lfloor x+m\rfloor=\lfloor x\rfloor+m,
+\]
+
+\[
+\lceil x+m\rceil=\lceil x\rceil+m.
+\]
+
+Nếu \(a\leq b\), cả hai hàm đều bảo toàn thứ tự:
+
+\[
+\lfloor a\rfloor\leq\lfloor b\rfloor,
+\qquad
+\lceil a\rceil\leq\lceil b\rceil.
+\]
+
+Với \(n\) không âm và \(k\) là số nguyên dương, ta có thể dùng các hàm này để chuyển thương thực thành số nhóm nguyên. Ví dụ, số nhóm tối thiểu có sức chứa \(k\) để chứa \(n\) phần tử là \(\lceil n/k\rceil\).
+
+### Floor và ceiling không phân phối tùy ý qua phép cộng
+
+Không có đẳng thức tổng quát cho phép bỏ dấu floor hoặc ceiling qua phép cộng:
+
+\[
+\lfloor a+b\rfloor
+\ne
+\lfloor a\rfloor+\lfloor b\rfloor
+\]
+
+và
+
+\[
+\lceil a+b\rceil
+\ne
+\lceil a\rceil+\lceil b\rceil.
+\]
+
+Chẳng hạn, với \(a=b=0.6\):
+
+\[
+\lfloor a+b\rfloor=1,
+\quad
+\lfloor a\rfloor+\lfloor b\rfloor=0.
+\]
+
+Ta có các bất đẳng thức hữu ích:
+
+\[
+\lfloor a\rfloor+\lfloor b\rfloor
+\leq \lfloor a+b\rfloor
+\]
+
+và
+
+\[
+\lceil a+b\rceil
+\leq \lceil a\rceil+\lceil b\rceil.
+\]
+
+Những quan hệ này thường giúp chặn số lượng phần tử hoặc số bước trong chứng minh.
+
+## 4. Phép chia có dư và cách viết floor, ceiling bằng số nguyên
+
+Với hai số nguyên \(n\geq 0\) và \(k>0\), phép chia Euclid cho ta hai số nguyên \(q,r\) sao cho:
+
+\[
+n=qk+r,\qquad 0\leq r<k.
 \]
 
 Trong đó:
 
 \[
-q=\left\lfloor\frac{n}{k}\right\rfloor,\qquad
-r=n\bmod k
+q=\left\lfloor\frac{n}{k}\right\rfloor,
+\qquad
+r=n\bmod k.
 \]
 
-\(q\) là số nhóm đầy đủ, còn \(r\) là số phần tử còn lại sau khi lấy đủ các nhóm đó. Nếu \(r=0\), tất cả các nhóm đều đầy đủ. Nếu \(r>0\), cần thêm một nhóm để chứa phần còn lại. Vì vậy, tổng số nhóm là:
+- \(q\) là số nhóm đầy đủ có đúng \(k\) phần tử.
+- \(r\) là số phần tử còn dư sau khi lấy các nhóm đầy đủ.
+
+Số nhóm cần thiết nếu mỗi nhóm chứa tối đa \(k\) phần tử là:
 
 \[
-\left\lceil\frac{n}{k}\right\rceil=
+\left\lceil\frac{n}{k}\right\rceil
+=
 \begin{cases}
-q,&r=0\\
-q+1,&r>0
+q, & r=0,\\
+q+1, & r>0.
 \end{cases}
 \]
 
-Ví dụ, có 23 phần tử và mỗi nhóm chứa tối đa 5 phần tử:
+Có thể viết gọn:
 
 \[
-23=4\cdot5+3
+\left\lceil\frac{n}{k}\right\rceil
+=
+\left\lfloor\frac{n}{k}\right\rfloor
++
+\begin{cases}
+0,&n\bmod k=0,\\
+1,&n\bmod k\ne 0.
+\end{cases}
 \]
 
-Ta có 4 nhóm đầy đủ và 3 phần tử còn lại, do đó cần 5 nhóm:
+Với số nguyên không âm, công thức lập trình phổ biến là:
+
+~~~text
+groups = n / k
+if n % k != 0:
+    groups = groups + 1
+~~~
+
+Ở đây phép chia nguyên \(n/k\) cho kết quả floor vì \(n\) không âm và \(k\) dương.
+
+Một cách viết toán học quen thuộc khác là:
 
 \[
-\left\lfloor\frac{23}{5}\right\rfloor=4,\qquad
-\left\lceil\frac{23}{5}\right\rceil=5
+\left\lceil\frac{n}{k}\right\rceil
+=
+\left\lfloor\frac{n+k-1}{k}\right\rfloor.
 \]
 
-Nếu có đúng 20 phần tử, hai kết quả đều bằng 4.
+Công thức này tiện để suy luận, nhưng trong chương trình có kiểu số nguyên giới hạn, phép cộng \(n+k-1\) có thể bị tràn. Cách chia rồi kiểm tra phần dư thường an toàn hơn khi \(n\) và \(k\) gần giới hạn kiểu dữ liệu.
 
-### 2.1. Công thức tính số nhóm khi \(n\) không chia hết cho \(k\)
+### Ví dụ: 23 phần tử, mỗi nhóm tối đa 5 phần tử
 
-Với \(n\geq0\) và \(k>0\), ta thường dùng:
+Ta có:
+
+\[
+23=4\cdot 5+3.
+\]
+
+Vì vậy:
+
+- Có 4 nhóm đầy đủ, mỗi nhóm 5 phần tử.
+- Còn 3 phần tử.
+- Cần thêm một nhóm cuối.
+
+Tổng số nhóm là:
+
+\[
+\left\lceil\frac{23}{5}\right\rceil
+=4+1=5.
+\]
+
+Nếu dùng floor, ta nhận được 4 nhóm và bỏ sót 3 phần tử. Floor chỉ đếm nhóm đầy đủ; ceiling đếm số nhóm cần để chứa tất cả phần tử.
+
+### Trường hợp chia hết
+
+Với \(n=25\), \(k=5\):
+
+\[
+25=5\cdot5+0,
+\qquad
+\left\lceil\frac{25}{5}\right\rceil=5.
+\]
+
+Không có nhóm dư, nên floor và ceiling bằng nhau.
+
+### Trường hợp ít phần tử hơn sức chứa
+
+Với \(n=3\), \(k=8\):
+
+\[
+\left\lceil\frac{3}{8}\right\rceil=1.
+\]
+
+Ta vẫn cần một nhóm để chứa ba phần tử. Không được dùng floor vì \(\lfloor 3/8\rfloor=0\).
+
+Nếu \(n=0\), số nhóm cần thiết là 0. Công thức ceiling cũng cho kết quả này khi \(k>0\).
+
+## 5. Kích thước nhóm cuối và cách chia đều công việc
+
+Không phải lúc nào ta cũng chỉ cần biết số nhóm. Đôi khi cần xác định kích thước của từng nhóm.
+
+Với \(n\) phần tử được chia thành các nhóm có sức chứa tối đa \(k\), số nhóm là:
+
+\[
+g=\left\lceil\frac{n}{k}\right\rceil.
+\]
+
+Nếu \(n>0\), kích thước nhóm cuối là:
+
+\[
+last=n-k(g-1).
+\]
+
+Một cách khác là dùng phần dư:
+
+\[
+last=
+\begin{cases}
+k,&n\bmod k=0,\\
+n\bmod k,&n\bmod k\ne 0.
+\end{cases}
+\]
+
+Ví dụ, chia 23 phần tử thành các nhóm có tối đa 5 phần tử:
+
+| Nhóm | Phần tử | Kích thước |
+|---|---|---:|
+| 1 | 1–5 | 5 |
+| 2 | 6–10 | 5 |
+| 3 | 11–15 | 5 |
+| 4 | 16–20 | 5 |
+| 5 | 21–23 | 3 |
+
+Nhóm cuối nhỏ hơn các nhóm trước nhưng không có phần tử nào bị bỏ sót.
+
+### Chia đều cho đúng \(p\) bộ xử lý
+
+Một bài toán khác là chia \(n\) công việc cho đúng \(p\) bộ xử lý sao cho tải công việc cân bằng nhất. Đặt:
+
+\[
+q=\left\lfloor\frac{n}{p}\right\rfloor,
+\qquad
+r=n\bmod p.
+\]
+
+Ta phân công:
+
+- \(r\) bộ xử lý nhận \(q+1\) công việc.
+- \(p-r\) bộ xử lý còn lại nhận \(q\) công việc.
+
+Khi đó tổng số công việc là:
+
+\[
+r(q+1)+(p-r)q=pq+r=n.
+\]
+
+Số công việc giữa hai bộ xử lý bất kỳ chênh lệch nhiều nhất 1.
+
+Ví dụ, chia 23 công việc cho 5 bộ xử lý:
+
+\[
+q=\lfloor 23/5\rfloor=4,\qquad r=3.
+\]
+
+Ba bộ xử lý nhận 5 công việc, hai bộ xử lý nhận 4 công việc. Tổng là \(3\cdot5+2\cdot4=23\).
+
+Nếu \(n<p\), một số bộ xử lý nhận 0 công việc. Đây là kết quả hợp lệ khi ta có đúng \(p\) bộ xử lý nhưng ít công việc hơn số bộ xử lý.
+
+## 6. Số khối và chỉ số khối trong mảng
+
+Khi xử lý mảng theo từng khối có kích thước \(B\), ta thường cần ánh xạ một chỉ số phần tử sang khối chứa nó.
+
+Giả sử mảng đánh chỉ số từ 0 và \(B>0\). Với phần tử ở chỉ số \(i\):
+
+\[
+block(i)=\left\lfloor\frac{i}{B}\right\rfloor,
+\qquad
+offset(i)=i\bmod B.
+\]
+
+Trong đó:
+
+- \(block(i)\) là số hiệu khối.
+- \(offset(i)\) là vị trí của phần tử bên trong khối.
+
+Ví dụ với \(B=4\):
+
+| Chỉ số phần tử \(i\) | Khối | Vị trí trong khối |
+|---:|---:|---:|
+| 0 | 0 | 0 |
+| 1 | 0 | 1 |
+| 2 | 0 | 2 |
+| 3 | 0 | 3 |
+| 4 | 1 | 0 |
+| 5 | 1 | 1 |
+| 8 | 2 | 0 |
+| 9 | 2 | 1 |
+
+Nếu mảng có \(n\) phần tử, số khối cần xử lý là:
+
+\[
+blocks=\left\lceil\frac{n}{B}\right\rceil.
+\]
+
+Ví dụ \(n=10\), \(B=4\), số khối là 3. Hai khối đầu có 4 phần tử, khối cuối có 2 phần tử.
+
+Nếu dùng chỉ số bắt đầu từ 1, công thức ánh xạ thay đổi:
+
+\[
+block(i)=\left\lfloor\frac{i-1}{B}\right\rfloor,
+\qquad
+offset(i)=(i-1)\bmod B.
+\]
+
+Đây là lý do cần thống nhất quy ước chỉ số. Dùng công thức dành cho chỉ số bắt đầu từ 0 trên mảng bắt đầu từ 1 có thể tạo lỗi lệch khối.
+
+## 7. Hàm sàn và hàm trần trong vòng lặp
+
+Xét vòng lặp:
+
+~~~text
+for i = 0; i < n; i = i + k:
+    process(i)
+~~~
+
+với \(n\geq0\), \(k>0\). Các giá trị của \(i\) là:
+
+\[
+0,k,2k,3k,\ldots
+\]
+
+Vòng lặp chạy khi \(jk<n\). Số nguyên \(j\) không âm thỏa điều kiện là:
+
+\[
+j=0,1,\ldots,\left\lceil\frac{n}{k}\right\rceil-1
+\]
+
+nếu \(n>0\). Do đó, số lần lặp là:
+
+\[
+iterations=\left\lceil\frac{n}{k}\right\rceil.
+\]
+
+Ví dụ \(n=17\), \(k=5\), các chỉ số được xử lý là 0, 5, 10, 15. Vòng lặp có 4 lần chạy, đúng bằng:
+
+\[
+\left\lceil\frac{17}{5}\right\rceil=4.
+\]
+
+Nếu dùng \(\lfloor n/k\rfloor=3\), ta sẽ đếm thiếu lần lặp cuối.
+
+### Vòng lặp bắt đầu từ 1
+
+Với vòng lặp:
+
+~~~text
+for i = 1; i <= n; i = i + k:
+    process(i)
+~~~
+
+các giá trị được xử lý là \(1,1+k,1+2k,\ldots\), miễn là không vượt quá \(n\). Với \(n\geq1\), số lần lặp vẫn là:
+
+\[
+\left\lceil\frac{n}{k}\right\rceil.
+\]
+
+Nếu miền bắt đầu từ \(a\) và kết thúc tại \(b\), với \(a\leq b\), bước nhảy \(k>0\), số lần lặp là:
+
+\[
+\left\lfloor\frac{b-a}{k}\right\rfloor+1.
+\]
+
+Ta dùng floor vì chỉ đếm các bước nhảy hoàn chỉnh không vượt quá \(b-a\).
+
+Ví dụ, từ 3 đến 20 với bước nhảy 6, các giá trị là 3, 9, 15. Số lần lặp:
+
+\[
+\left\lfloor\frac{20-3}{6}\right\rfloor+1
+=\lfloor 17/6\rfloor+1
+=2+1=3.
+\]
+
+### Cẩn thận với bước nhảy ở cuối miền
+
+Một vòng lặp tăng chỉ số bằng cách cộng \(k\) có thể gặp tràn số nếu chỉ số gần giới hạn kiểu số nguyên. Trong chương trình cần xử lý kích thước rất lớn, có thể tính biên cuối của từng khối bằng phép lấy giá trị nhỏ hơn giữa giới hạn mảng và vị trí bắt đầu cộng kích thước khối, đồng thời tránh phép cộng vượt miền biểu diễn.
+
+Một cách tổ chức an toàn hơn là tính số phần tử còn lại rồi lấy kích thước khối kế tiếp:
+
+~~~text
+start = 0
+while start < n:
+    count = min(k, n - start)
+    process_range(start, start + count)
+    start = start + count
+~~~
+
+Ở đây \(n-start\) không âm nếu bất biến \(0\leq start\leq n\) được duy trì. Cách viết này cũng làm rõ khối cuối có thể nhỏ hơn \(k\).
+
+## 8. Floor và ceiling khi chia bài toán đệ quy
+
+Trong thuật toán chia để trị, kích thước bài toán thường không chia hết cho số phần bằng nhau. Ta có thể chia thành các phần có kích thước floor và ceiling để bảo đảm không mất phần tử.
+
+Ví dụ, chia một mảng \(n\) phần tử thành hai nửa:
+
+\[
+n_1=\left\lfloor\frac{n}{2}\right\rfloor,
+\qquad
+n_2=\left\lceil\frac{n}{2}\right\rceil.
+\]
+
+Ta luôn có:
+
+\[
+n_1+n_2=n
+\]
+
+và
+
+\[
+|n_1-n_2|\leq1.
+\]
+
+Nếu \(n=9\), hai nửa có kích thước 4 và 5. Nếu \(n=10\), hai nửa đều có kích thước 5.
+
+### Ví dụ trong sắp xếp trộn
+
+Sắp xếp trộn chia mảng thành hai nửa, sắp xếp từng nửa rồi trộn kết quả. Với \(n\) không phải lũy thừa của 2, hai bài toán con có kích thước floor và ceiling:
+
+\[
+T(n)=T(\lfloor n/2\rfloor)
++T(\lceil n/2\rceil)
++\Theta(n).
+\]
+
+Số hạng \(\Theta(n)\) là chi phí trộn hai nửa. Dù hai kích thước con đôi khi khác nhau một phần tử, độ sâu cây đệ quy vẫn là \(O(\log n)\), và tổng chi phí vẫn là \(\Theta(n\log n)\).
+
+Nếu chỉ viết \(T(n)=2T(n/2)+\Theta(n)\), ta đang dùng một dạng xấp xỉ tiện lợi. Dạng floor/ceil diễn tả chính xác hơn kích thước nguyên của các bài toán con.
+
+### Chiều cao cây chia đôi
+
+Nếu mỗi bước chia một tập có \(n\) phần tử thành hai phần gần bằng nhau cho đến khi mỗi phần còn một phần tử, số tầng chia tối đa là:
+
+\[
+h=\lceil\log_2 n\rceil
+\]
+
+với \(n\geq1\). Ví dụ, 9 phần tử cần tối đa 4 lần chia trên một đường từ gốc đến lá vì:
+
+\[
+\lceil\log_2 9\rceil=4.
+\]
+
+Khi \(n\) là lũy thừa của 2, logarit đã là số nguyên và không cần làm tròn. Khi \(n\) nằm giữa hai lũy thừa liên tiếp, ceiling bảo đảm ta có đủ tầng để giảm kích thước xuống 1.
+
+## 9. Floor và ceiling trong phân tích tiệm cận
+
+Floor và ceiling thường không làm thay đổi bậc tiệm cận khi đối số tăng đủ lớn. Từ định nghĩa:
+
+\[
+x-1<\lfloor x\rfloor\leq x
+\]
+
+và
+
+\[
+x\leq\lceil x\rceil<x+1.
+\]
+
+Do đó, hai hàm chỉ khác đối số của chúng ít hơn 1.
+
+Với \(n\) tăng và \(k>0\) cố định:
+
+\[
+\left\lfloor\frac{n}{k}\right\rfloor
+=\Theta(n),
+\qquad
+\left\lceil\frac{n}{k}\right\rceil
+=\Theta(n).
+\]
+
+Nếu \(k\) cũng thay đổi theo \(n\), cần giữ \(k\) trong biểu thức. Với \(n\geq k>0\):
+
+\[
+\left\lceil\frac{n}{k}\right\rceil
+=\Theta\left(\frac{n}{k}\right).
+\]
+
+Điều kiện \(n\geq k\) quan trọng. Nếu \(0<n<k\), ceiling bằng 1 trong khi \(n/k<1\), nên không thể kết luận hai đại lượng cùng bậc trên toàn bộ miền \(n,k>0\) mà không nêu điều kiện.
+
+Trong nhiều phân tích, ta có thể thay \(\lceil n/2\rceil\) bằng \(n/2\) để áp dụng định lý hoặc rút gọn biểu thức. Nhưng khi chứng minh tính đúng đắn của chỉ số, phân hoạch hoặc số nhóm, cần giữ floor/ceil chính xác.
+
+## 10. Chia số âm: floor khác phép cắt về 0
+
+Trong toán học, floor luôn làm tròn về phía âm vô hạn. Nhưng nhiều ngôn ngữ lập trình định nghĩa phép chia số nguyên bằng cách cắt phần thập phân về 0.
+
+Ví dụ, với phép chia cho số dương 5:
+
+| Biểu thức | Floor division | Cắt về 0 |
+|---|---:|---:|
+| \(-17/5\) | \(-4\) | \(-3\) |
+| \(-12/5\) | \(-3\) | \(-2\) |
+| \(17/5\) | \(3\) | \(3\) |
+
+Một số ngôn ngữ dùng phép chia làm tròn xuống cho toán tử chia nguyên; một số ngôn ngữ phổ biến như C, C++ và Java cắt thương về 0. Vì vậy, cùng biểu thức mã nguồn có thể cần xử lý khác nhau khi số âm xuất hiện.
+
+### Ví dụ về chỉ số âm
+
+Giả sử ta muốn ánh xạ tọa độ nguyên \(i\) vào khối kích thước \(B=5\), trong đó khối số 0 chứa các tọa độ 0 đến 4, khối số -1 chứa các tọa độ -5 đến -1.
+
+Với \(i=-1\), phép chia theo floor cho:
+
+\[
+\left\lfloor-\frac{1}{5}\right\rfloor=-1.
+\]
+
+Đó là khối đúng. Nếu ngôn ngữ cắt về 0, kết quả chia nguyên là 0 và phần tử bị xếp nhầm vào khối 0.
+
+Vì vậy, khi xử lý tọa độ âm, phân hoạch không gian, chỉ số dịch chuyển hoặc cửa sổ thời gian trước mốc 0, phải chọn đúng quy ước chia.
+
+### Điều chỉnh thương cắt về 0 thành floor
+
+Giả sử \(a\) là số nguyên, \(b>0\), và ngôn ngữ cung cấp thương cắt về 0 \(q_0\) cùng số dư \(r_0\):
+
+\[
+a=q_0b+r_0.
+\]
+
+Nếu \(a<0\) và \(r_0\ne0\), thương floor nhỏ hơn thương cắt về 0 một đơn vị:
+
+\[
+\lfloor a/b\rfloor=q_0-1.
+\]
+
+Trong các trường hợp còn lại, floor bằng \(q_0\).
+
+Tương tự, ceiling có thể được tính từ thương cắt về 0:
+
+- Nếu \(a>0\) và \(r_0\ne0\), cộng 1 vào thương.
+- Nếu không, giữ nguyên thương.
+
+Trong chương trình thực tế, nên ưu tiên hàm chia floor hoặc hàm ceiling đã được thư viện/ngôn ngữ cung cấp và hiểu rõ hợp đồng của chúng. Khi tự điều chỉnh, phải kiểm tra cả quy ước dấu của phép lấy dư.
+
+## 11. Tránh lỗi tràn số và làm tròn dấu phẩy động
+
+### Tràn trong công thức cộng trước khi chia
+
+Công thức:
 
 \[
 \left\lceil\frac{n}{k}\right\rceil
@@ -127,338 +646,97 @@ Với \(n\geq0\) và \(k>0\), ta thường dùng:
 \left\lfloor\frac{n+k-1}{k}\right\rfloor
 \]
 
-Ví dụ:
+đúng trong toán học với \(n\geq0\), \(k>0\). Nhưng nếu \(n\) và \(k\) là số nguyên có giới hạn, phép tính \(n+k-1\) có thể vượt giá trị tối đa trước khi phép chia diễn ra.
 
-\[
-\left\lceil\frac{23}{5}\right\rceil
-=
-\left\lfloor\frac{23+5-1}{5}\right\rfloor=5
-\]
+Ví dụ, nếu kiểu số nguyên chỉ biểu diễn đến \(M\), và \(n\) gần \(M\), phép cộng \(k-1\) có thể tràn dù kết quả số nhóm vẫn nhỏ hơn hoặc bằng \(M\).
 
-Công thức này đúng trong số học nguyên không âm. Trong chương trình dùng số nguyên có độ rộng cố định, phép cộng \(n+k-1\) có thể tràn nếu giá trị gần giới hạn kiểu dữ liệu. Một cách tính thường an toàn hơn với \(n\geq0,k>0\) là lấy \(q=n/k\), \(r=n\bmod k\), rồi cộng 1 vào \(q\) khi \(r>0\). Cách này giả định phép chia nguyên trên số không âm làm tròn xuống.
+Cách tính:
 
-Không được dùng \(k=0\), vì phép chia cho 0 không xác định.
+~~~text
+groups = n / k
+if n % k != 0:
+    groups = groups + 1
+~~~
 
-### 2.2. Phân biệt số nhóm đầy đủ và tổng số nhóm
+tránh phép cộng \(n+k-1\) và phù hợp cho \(n\geq0\), \(k>0\), nếu phép chia và phép lấy dư được định nghĩa theo quy ước tương ứng.
 
-Khi \(n\) không chia hết cho \(k\), hai đại lượng sau khác nhau:
+### Không nên dùng số thực cho phép chia nguyên chính xác
 
-- Số nhóm đầy đủ: \(\lfloor n/k\rfloor\).
-- Tổng số nhóm cần có để chứa mọi phần tử: \(\lceil n/k\rceil\).
+Có thể tính số nhóm bằng cách chuyển sang số thực rồi gọi hàm ceiling:
 
-Nếu bài toán yêu cầu đếm số nhóm đã hoàn tất, dùng hàm sàn. Nếu yêu cầu bảo đảm mọi phần tử đều nằm trong một nhóm, dùng hàm trần.
+~~~text
+groups = ceil(n / k)
+~~~
 
-Chẳng hạn, 23 hồ sơ được xếp vào các thùng tối đa 5 hồ sơ. Có 4 thùng đầy và cần tổng cộng 5 thùng. Trả lời “4 thùng” sẽ bỏ quên thùng chứa 3 hồ sơ cuối.
+Cách này có thể gặp vấn đề nếu phép chuyển đổi hoặc phép chia dấu phẩy động làm tròn sai gần một số nguyên. Với các số nguyên rất lớn, kiểu dấu phẩy động không biểu diễn chính xác mọi số nguyên.
 
-## 3. Chia một dãy thành các đoạn
+Nếu chỉ cần số nhóm nguyên, dùng phép chia nguyên và phần dư thường chính xác hơn. Hàm ceil dấu phẩy động thích hợp khi đầu vào thực sự là số thực và sai số biểu diễn đã được xem xét.
 
-Xét mảng có \(n\) phần tử, đánh chỉ số từ 0 đến \(n-1\). Ta muốn chia mảng thành các đoạn liên tiếp, mỗi đoạn có tối đa \(k\) phần tử. Số đoạn cần dùng là:
+### Kiểm tra mẫu số
 
-\[
-g=\left\lceil\frac{n}{k}\right\rceil
-\]
+Mọi phép chia trong các công thức trên đều yêu cầu \(k>0\). Nếu \(k=0\), số nhóm không được xác định. Trong chương trình, cần kiểm tra điều kiện này trước khi chia để tránh lỗi chia cho 0.
 
-Đoạn thứ \(t\), với \(0\leq t<g\), có thể được mô tả bằng:
+Với số lượng phần tử, \(n\) thường phải không âm. Nếu đầu vào âm, cần từ chối hoặc định nghĩa rõ ý nghĩa trước khi áp dụng công thức đếm nhóm.
 
-\[
-start_t=tk,\qquad end_t=\min((t+1)k,n)
-\]
+## 12. Quy trình chọn floor hay ceiling
 
-Ở đây, \(end_t\) là chỉ số kết thúc không bao gồm. Đoạn chứa các chỉ số trong khoảng \([start_t,end_t)\), và có kích thước \(end_t-start_t\). Mọi đoạn trước đoạn cuối có đúng \(k\) phần tử; đoạn cuối có thể ngắn hơn.
+Khi gặp phép chia trong bài toán đếm, hãy hỏi:
 
-Ví dụ, mảng có \(n=13\) phần tử, chia nhóm \(k=5\):
+1. **Ta đang đếm nhóm đầy đủ hay số nhóm cần có?** Nhóm đầy đủ thường dùng floor; số nhóm tối thiểu để chứa mọi phần tử thường dùng ceiling.
+2. **Có cần giữ phần dư không?** Nếu có, dùng phép chia và phép lấy dư thay vì chỉ giữ thương.
+3. **Có chấp nhận nhóm cuối nhỏ hơn không?** Nếu có, ceiling thường phù hợp để tính số nhóm.
+4. **Miền giá trị có số âm không?** Nếu có, phải kiểm tra quy ước chia của ngôn ngữ.
+5. **Kiểu số nguyên có thể tràn không?** Tránh công thức cộng trước khi chia nếu phép cộng có nguy cơ vượt giới hạn.
+6. **Đối số là số nguyên hay số thực?** Dùng phép toán chính xác phù hợp với loại dữ liệu.
+7. **Ta cần số đếm chính xác hay chỉ cần bậc tiệm cận?** Với cận tiệm cận có thể rút gọn floor/ceil khi điều kiện phù hợp, nhưng không được bỏ chúng trong phép tính biên.
 
-| Nhóm | Khoảng chỉ số | Số phần tử |
-|---:|---|---:|
-| 0 | [0, 5) | 5 |
-| 1 | [5, 10) | 5 |
-| 2 | [10, 13) | 3 |
+Một cách diễn giải hữu ích là: floor thường đếm số lần hoàn tất trọn vẹn một khoảng; ceiling thường đếm số khoảng cần mở ra để bao phủ toàn bộ miền.
 
-Số nhóm là \(\lceil13/5\rceil=3\). Tổng số phần tử được xử lý là \(5+5+3=13\), không bỏ sót và không xử lý trùng.
+## 13. Các lỗi thường gặp
 
-### 3.1. Dùng khoảng nửa mở để tránh lệch một đơn vị
+- **Dùng floor để tính số nhóm cần thiết.** Phần dư sẽ bị bỏ sót nếu không tạo nhóm cuối.
+- **Dùng ceiling để đếm số nhóm đầy đủ.** Kết quả có thể thừa một nhóm khi còn phần dư.
+- **Nhầm floor với cắt về 0.** Hai quy ước khác nhau với thương âm.
+- **Dùng công thức \((n+k-1)/k\) mà không xét tràn số.** Phép cộng trung gian có thể vượt giới hạn kiểu dữ liệu.
+- **Chia cho 0 hoặc dùng kích thước nhóm âm.** Các công thức đếm nhóm yêu cầu \(k>0\).
+- **Quên trường hợp \(n=0\).** Không có phần tử thì số nhóm cần thiết là 0.
+- **Nhầm chỉ số bắt đầu từ 0 với chỉ số bắt đầu từ 1.** Công thức tính khối và độ lệch phải thay đổi tương ứng.
+- **Bỏ qua nhóm cuối nhỏ hơn.** Vòng lặp xử lý khối cần giới hạn số phần tử thực tế còn lại.
+- **Thay floor/ceil bằng số thực thiếu chính xác.** Với số nguyên lớn, phép toán số nguyên thường đáng tin cậy hơn.
+- **Rút gọn tiệm cận quá sớm.** Floor/ceil có thể không ảnh hưởng bậc tăng nhưng vẫn quyết định tính đúng đắn của số lượng và chỉ số.
 
-Khoảng nửa mở \([a,b)\) bao gồm \(a\) nhưng không bao gồm \(b\). Số số nguyên trong khoảng này là:
+## 14. Tự kiểm tra
 
-\[
-b-a
-\]
+### Câu 1
 
-Ví dụ, \([3,8)\) chứa các chỉ số 3, 4, 5, 6, 7, tổng cộng 5 phần tử.
+Có 41 phần tử, mỗi nhóm chứa tối đa 8 phần tử. Cần bao nhiêu nhóm và nhóm cuối có bao nhiêu phần tử?
 
-Khoảng đóng \([a,b]\) bao gồm cả hai đầu mút, nên số số nguyên là:
+**Đáp án:** \(41=5\cdot8+1\), nên cần \(\lceil41/8\rceil=6\) nhóm. Năm nhóm đầu có 8 phần tử, nhóm cuối có 1 phần tử.
 
-\[
-b-a+1
-\]
+### Câu 2
 
-Ví dụ, \([3,8]\) chứa 6 số nguyên. Khi chia đoạn, cần thống nhất dùng khoảng nửa mở hay khoảng đóng; trộn lẫn hai quy ước là nguyên nhân phổ biến của lỗi lệch một phần tử.
+Chia 29 công việc cho 4 bộ xử lý sao cho số công việc giữa các bộ xử lý chênh lệch nhiều nhất 1. Mỗi bộ xử lý nhận bao nhiêu công việc?
 
-Nếu dùng chỉ số từ 1 đến \(n\), một đoạn gồm \(k\) phần tử bắt đầu ở \(s\) sẽ kết thúc ở \(s+k-1\) nếu dùng khoảng đóng. Với khoảng nửa mở, ta viết \([s,s+k)\).
+**Đáp án:** \(q=\lfloor29/4\rfloor=7\), \(r=29\bmod4=1\). Một bộ xử lý nhận 8 công việc, ba bộ xử lý còn lại nhận 7 công việc.
 
-## 4. Hàm sàn và hàm trần trong vòng lặp
+### Câu 3
 
-Số lần lặp phụ thuộc vào điểm bắt đầu, điều kiện dừng và bước tăng của biến lặp. Khi bước tăng lớn hơn 1, số vòng lặp thường cần hàm trần.
+Vòng lặp bắt đầu từ 0, tăng 6 mỗi lần và chạy khi chỉ số nhỏ hơn 20. Có bao nhiêu lần lặp?
 
-### 4.1. Vòng lặp tăng từng đơn vị
+**Đáp án:** Các chỉ số là 0, 6, 12, 18. Số lần lặp là \(\lceil20/6\rceil=4\).
 
-Xét:
+### Câu 4
 
-    for i = 0; i < n; i++:
-        process(i)
+Trong một ngôn ngữ có phép chia số nguyên cắt về 0, biểu thức chia \(-17/5\) cho kết quả \(-3\). Floor của thương này là bao nhiêu?
 
-Với \(n\geq0\), vòng lặp chạy \(n\) lần, ứng với các giá trị \(0,1,\ldots,n-1\). Nếu đổi điều kiện thành \(i\leq n\), vòng lặp chạy \(n+1\) lần, từ 0 đến \(n\). Sự khác nhau giữa hai điều kiện này là một đơn vị nhưng có thể làm sai chỉ số cuối hoặc số lần xử lý.
+**Đáp án:** \(\lfloor-17/5\rfloor=-4\), vì \(-4\leq-3.4<-3\). Kết quả cắt về 0 không phải floor.
 
-### 4.2. Vòng lặp tăng theo bước \(k\)
+### Câu 5
 
-Xét:
+Một mảng đánh chỉ số từ 0 có 18 phần tử, chia thành các khối kích thước 7. Phần tử ở chỉ số 16 thuộc khối nào và ở vị trí nào trong khối?
 
-    for i = 0; i < n; i += k:
-        process(i)
+**Đáp án:** \(block=\lfloor16/7\rfloor=2\), \(offset=16\bmod7=2\). Đây là phần tử thứ ba nếu đếm vị trí trong khối từ 1.
 
-với \(n\geq0\) và \(k>0\). Các giá trị của \(i\) là \(0,k,2k,\ldots\) cho đến khi \(i\geq n\). Số lần lặp là:
+## Kết luận
 
-\[
-\left\lceil\frac{n}{k}\right\rceil
-\]
-
-Ví dụ, \(n=23,k=5\), biến \(i\) nhận các giá trị 0, 5, 10, 15, 20. Có 5 lần lặp.
-
-Nếu \(n=20,k=5\), biến nhận 0, 5, 10, 15, có 4 lần lặp. Không có lần lặp tại \(i=20\) vì điều kiện là \(i<n\).
-
-Nếu \(n=0\), vòng lặp không chạy và \(\lceil0/k\rceil=0\).
-
-### 4.3. Vòng lặp bắt đầu từ 1
-
-Xét:
-
-    for i = 1; i <= n; i += k:
-        process(i)
-
-Với \(n\geq1,k>0\), các giá trị là \(1,1+k,1+2k,\ldots\). Số lần lặp là:
-
-\[
-\left\lfloor\frac{n-1}{k}\right\rfloor+1
-=\left\lceil\frac{n}{k}\right\rceil
-\]
-
-Ví dụ, \(n=12,k=5\), các giá trị là 1, 6, 11, nên có 3 lần lặp.
-
-Công thức có thể thay đổi nếu điều kiện dừng hoặc điểm bắt đầu khác. Cách chắc chắn là viết ra dãy giá trị biến lặp, tìm số nguyên \(t\) lớn nhất thỏa điều kiện, rồi đếm các giá trị từ 0 đến \(t\) hoặc từ 1 đến \(t\).
-
-### 4.4. Đếm vòng lặp lồng nhau
-
-Xét:
-
-    for i = 0; i < n; i++:
-        for j = 0; j < m; j += k:
-            process(i, j)
-
-Vòng ngoài chạy \(n\) lần. Vòng trong chạy \(\lceil m/k\rceil\) lần ở mỗi lần chạy vòng ngoài. Tổng số lần gọi hàm xử lý là:
-
-\[
-n\left\lceil\frac{m}{k}\right\rceil
-\]
-
-Nếu mỗi lần xử lý có chi phí hằng số, thời gian là:
-
-\[
-O\left(n\left\lceil\frac{m}{k}\right\rceil\right)
-\]
-
-Nếu \(k\) là hằng số dương, biểu thức này thuộc \(O(nm)\). Nếu \(k\) cũng thay đổi theo đầu vào, không được bỏ \(k\) khỏi biểu thức trước khi xét quan hệ giữa \(m\) và \(k\).
-
-## 5. Chia bài toán thành các phần gần bằng nhau
-
-Trong thuật toán chia để trị, kích thước bài toán con thường là \(\lfloor n/2\rfloor\) hoặc \(\lceil n/2\rceil\). Khi \(n\) lẻ, không thể chia thành hai phần có cùng số phần tử nguyên.
-
-Ví dụ, với \(n=11\):
-
-\[
-\left\lfloor\frac{11}{2}\right\rfloor=5,\qquad
-\left\lceil\frac{11}{2}\right\rceil=6
-\]
-
-Hai phần có kích thước 5 và 6. Tổng vẫn là 11.
-
-Một phép chia cân bằng được mô tả bằng:
-
-\[
-n_1=\left\lfloor\frac{n}{2}\right\rfloor,\qquad
-n_2=\left\lceil\frac{n}{2}\right\rceil
-\]
-
-\[
-n_1+n_2=n,\qquad |n_1-n_2|\leq1
-\]
-
-Đây là cách viết chính xác cho các thuật toán như mergesort khi số phần tử không chia hết cho 2.
-
-### 5.1. Ví dụ trong mergesort
-
-Mergesort chia mảng thành hai nửa, sắp xếp đệ quy từng nửa rồi trộn lại. Với mảng có \(n\) phần tử, kích thước hai nửa là \(\lfloor n/2\rfloor\) và \(\lceil n/2\rceil\).
-
-Hệ thức truy hồi có thể viết:
-
-\[
-T(n)=T(\lfloor n/2\rfloor)+T(\lceil n/2\rceil)+\Theta(n)
-\]
-
-với trường hợp cơ sở \(T(1)=\Theta(1)\). Việc hai kích thước con chênh nhau tối đa một không làm thay đổi bậc tiệm cận của thuật toán:
-
-\[
-T(n)=\Theta(n\log n)
-\]
-
-Hàm sàn và hàm trần mô tả chính xác việc chia dữ liệu; phân tích tiệm cận sau đó cho phép đơn giản hóa kết quả.
-
-### 5.2. Độ sâu của cây chia đôi
-
-Nếu mỗi bước chia một bài toán thành các phần có kích thước gần một nửa, số lần chia đôi trên nhánh dài nhất cho đến khi mỗi phần có kích thước không quá 1 thường được chặn bởi:
-
-\[
-\lceil\log_2 n\rceil
-\]
-
-Với \(n=8\), cần 3 lần chia đôi để mỗi phần còn một phần tử. Với \(n=9\), cần 4 tầng trong nhánh dài nhất nếu liên tục lấy nửa lớn hơn. Hàm trần biểu diễn việc số tầng phải là số nguyên và đủ lớn để bao phủ cả nhánh dài nhất.
-
-## 6. Ứng dụng trong xử lý theo lô, song song và I/O
-
-Hàm trần thường xuất hiện khi cần xác định số lượt xử lý để bao phủ toàn bộ dữ liệu.
-
-### 6.1. Xử lý theo lô
-
-Một dịch vụ xử lý \(n\) bản ghi, mỗi lô nhận tối đa \(k\) bản ghi. Số lượt gửi là:
-
-\[
-B=\left\lceil\frac{n}{k}\right\rceil
-\]
-
-Nếu mỗi lô có chi phí khởi tạo \(c\) và mỗi bản ghi có chi phí xử lý \(d\), một mô hình đơn giản là:
-
-\[
-T(n)=c\left\lceil\frac{n}{k}\right\rceil+dn
-\]
-
-Chi phí khởi tạo lô và chi phí xử lý từng bản ghi là hai thành phần riêng. Khi \(k\) tăng, số lô có thể giảm, nhưng lô lớn hơn có thể đòi hỏi nhiều bộ nhớ hoặc làm tăng độ trễ chờ đủ dữ liệu.
-
-### 6.2. Chia công việc cho bộ xử lý
-
-Giả sử có \(n\) tác vụ độc lập và \(p\) bộ xử lý. Nếu mỗi bộ xử lý nhận tối đa một tác vụ trong mỗi lượt, số lượt cần thiết tối thiểu trong mô hình lý tưởng là:
-
-\[
-R=\left\lceil\frac{n}{p}\right\rceil
-\]
-
-Ví dụ, 17 tác vụ chia cho 4 bộ xử lý tạo ra 4 lượt đầy đủ và 1 tác vụ ở lượt cuối, tổng cộng 5 lượt.
-
-Đây chỉ là mô hình chia đều đơn giản. Thời gian thực tế còn phụ thuộc thời lượng từng tác vụ, chi phí phân phối, đồng bộ và giao tiếp. Nếu các tác vụ có thời gian khác nhau, số lượt theo số lượng chưa chắc dự đoán chính xác thời gian hoàn thành.
-
-### 6.3. Đọc dữ liệu theo khối I/O
-
-Giả sử tệp có \(N\) byte và thiết bị đọc mỗi khối \(K\) byte. Số khối cần đọc để bao phủ toàn bộ tệp là:
-
-\[
-I=\left\lceil\frac{N}{K}\right\rceil
-\]
-
-Nếu \(N\) chia hết cho \(K\), mọi khối đều đầy. Nếu không, khối cuối chứa phần byte còn lại. Khi phân tích thuật toán ngoài bộ nhớ, số lần truy cập khối thường quan trọng hơn số phép toán CPU.
-
-Ví dụ, tệp 10.500 byte với kích thước khối 4.096 byte cần:
-
-\[
-\left\lceil\frac{10500}{4096}\right\rceil=3
-\]
-
-khối đọc. Hai khối đầu chứa 8.192 byte; khối cuối chứa 2.308 byte dữ liệu.
-
-## 7. Bất đẳng thức và cách bỏ hàm sàn, hàm trần trong ký pháp tiệm cận
-
-Trong phân tích tiệm cận, đôi khi ta có thể bỏ hàm sàn hoặc hàm trần mà không thay đổi bậc tăng, nhưng cần hiểu điều kiện.
-
-Với mọi \(x\):
-
-\[
-x-1<\lfloor x\rfloor\leq x,\qquad
-x\leq\lceil x\rceil<x+1
-\]
-
-Do đó:
-
-\[
-\lfloor x\rfloor=x+O(1),\qquad
-\lceil x\rceil=x+O(1)
-\]
-
-Khi \(x\) tăng lớn, sai khác tối đa một đơn vị thường không ảnh hưởng đến bậc tiệm cận. Chẳng hạn, với \(n\geq1\) và \(k>0\) cố định:
-
-\[
-\left\lceil\frac{n}{k}\right\rceil=\Theta(n)
-\]
-
-Tuy nhiên, nếu \(k\) cũng phụ thuộc vào \(n\), cần giữ quan hệ đó. Ví dụ:
-
-- Nếu \(k=1\), số nhóm là \(n\).
-- Nếu \(k=\Theta(n)\), số nhóm là \(\Theta(1)\).
-- Nếu \(k=\Theta(\sqrt n)\), số nhóm là \(\Theta(\sqrt n)\).
-
-Ta cũng có thể dùng bất đẳng thức để chặn số nhóm:
-
-\[
-\frac{n}{k}\leq\left\lceil\frac{n}{k}\right\rceil
-<\frac{n}{k}+1
-\]
-
-Khi \(n/k\geq1\), suy ra:
-
-\[
-\frac{n}{k}\leq\left\lceil\frac{n}{k}\right\rceil
-<2\frac{n}{k}
-\]
-
-Vì vậy, trong miền \(n\geq k>0\), số nhóm là \(\Theta(n/k)\).
-
-## 8. Lỗi thường gặp khi làm tròn và đếm phần tử
-
-**Dùng hàm sàn khi cần bao phủ toàn bộ dữ liệu.** Với 23 phần tử, nhóm tối đa 5 phần tử, dùng \(\lfloor23/5\rfloor=4\) sẽ bỏ quên nhóm cuối có 3 phần tử. Tổng số nhóm phải dùng hàm trần.
-
-**Dùng hàm trần khi chỉ hỏi số nhóm đầy đủ.** Nếu cần đếm số nhóm có đủ \(k\) phần tử, kết quả là hàm sàn. Nhóm cuối chưa đầy cần được đếm riêng.
-
-**Nhầm khoảng đóng với khoảng nửa mở.** Khoảng \([a,b]\) có \(b-a+1\) số nguyên; khoảng \([a,b)\) có \(b-a\) số nguyên.
-
-**Bỏ qua trường hợp \(n=0\).** Không có phần tử thì số nhóm cần thiết là 0. Công thức \(\lceil n/k\rceil\) vẫn cho kết quả đúng khi \(k>0\).
-
-**Cho phép \(k=0\).** Kích thước nhóm phải dương; chia cho 0 không xác định.
-
-**Áp dụng công thức cho số âm mà không xét quy tắc chia.** Các ngôn ngữ lập trình có thể định nghĩa phép chia nguyên âm theo cách làm tròn về 0, trong khi hàm sàn làm tròn về âm vô cực. Cần dùng đúng quy tắc toán học hoặc ngôn ngữ đang phân tích.
-
-**Để phép cộng làm tràn số.** Công thức \((n+k-1)/k\) có thể tràn trong kiểu số nguyên cố định. Có thể dùng thương và phần dư để tính số nhóm an toàn hơn.
-
-**Bỏ hàm trần quá sớm.** Khi \(k\) thay đổi theo \(n\), việc thay \(\lceil n/k\rceil\) bằng \(\Theta(n)\) có thể làm sai kết quả.
-
-## 9. Quy trình chọn hàm sàn hay hàm trần
-
-Khi gặp bài toán chia dữ liệu hoặc đếm vòng lặp, hãy thực hiện các bước:
-
-1. **Xác định đại lượng cần đếm.** Đó là số nhóm đầy đủ, tổng số nhóm, số lượt chạy hay số phần tử còn lại?
-2. **Xác định kích thước mỗi nhóm.** Gọi \(k\) là số phần tử tối đa hoặc bước tăng, với \(k>0\).
-3. **Viết phép chia có dư.** Dùng \(n=qk+r\), \(0\leq r<k\), để tách phần đầy đủ và phần còn lại.
-4. **Chọn cách làm tròn.** Dùng \(\lfloor n/k\rfloor\) để đếm nhóm đầy đủ; dùng \(\lceil n/k\rceil\) để đếm số nhóm cần có nhằm bao phủ mọi phần tử.
-5. **Kiểm tra trường hợp chia hết.** Khi \(r=0\), hàm sàn và hàm trần phải bằng nhau.
-6. **Kiểm tra trường hợp còn dư.** Khi \(r>0\), tổng số nhóm phải nhiều hơn số nhóm đầy đủ đúng một nhóm.
-7. **Kiểm tra kích thước biên.** Xét \(n=0\), \(n<k\), \(n=k\), \(n=k+1\) và các giá trị gần giới hạn kiểu dữ liệu.
-8. **Đưa vào phân tích chi phí.** Giữ tham số \(k\) nếu nó thay đổi theo đầu vào; chỉ đơn giản hóa sau khi đã nêu điều kiện.
-
-## 10. Bài tập tự luyện
-
-1. Có 47 phần tử, mỗi nhóm chứa tối đa 8 phần tử. Hãy tính số nhóm đầy đủ, số phần tử còn lại và tổng số nhóm cần dùng.
-2. Một vòng lặp bắt đầu từ \(i=0\), tiếp tục khi \(i<n\) và tăng \(i\) thêm 7 sau mỗi lần. Hãy xác định số lần lặp khi \(n=30\), rồi viết công thức tổng quát.
-3. Một mảng có 19 phần tử được chia đôi theo cách một nửa có \(\lfloor n/2\rfloor\) phần tử và nửa kia có \(\lceil n/2\rceil\) phần tử. Hãy tính kích thước hai nửa và kiểm tra tổng.
-4. Một tệp có \(N\) byte, thiết bị đọc khối \(K\) byte. Hãy giải thích vì sao số lần đọc là \(\lceil N/K\rceil\), kể cả khi khối cuối không đầy.
-5. Một nhóm gồm \(n\) tác vụ được chia cho \(p\) bộ xử lý. Hãy nêu điều kiện để số lượt lý tưởng là \(\lceil n/p\rceil\), và giải thích vì sao kết quả này chưa đủ xác định thời gian thực tế.
-6. Với \(n=0\), \(k=5\), số nhóm cần dùng là bao nhiêu? Vì sao công thức \(\lceil n/k\rceil\) vẫn hoạt động?
-7. Một người dùng công thức \((n+k-1)/k\) để tính số nhóm. Hãy nêu điều kiện để công thức đúng và một rủi ro khi triển khai bằng số nguyên có độ rộng cố định.
-
-Hàm sàn và hàm trần biến các phép chia thực thành số lượng nguyên có ý nghĩa trong thuật toán. Hàm sàn thường đếm phần đầy đủ; hàm trần thường đếm số nhóm hoặc số lượt cần thiết để bao phủ phần còn lại. Khi xác định đúng khoảng chỉ số, điều kiện vòng lặp và trường hợp biên, ta có thể mô tả chính xác cách chia dữ liệu và đưa các biểu thức đó vào phân tích thời gian, bộ nhớ và I/O.
-
-
+Hàm sàn và hàm trần chuyển các thương thành số nguyên theo hai mục đích khác nhau: floor đếm phần hoàn tất, còn ceiling thường đếm số nhóm hoặc số bước cần thiết để bao phủ toàn bộ dữ liệu. Khi xử lý số phần tử không chia hết, phép chia có dư cho biết số nhóm đầy đủ và phần còn lại; kết hợp với ceiling giúp tránh bỏ sót nhóm cuối. Trong phân tích thuật toán, các hàm này còn mô tả kích thước bài toán con, số vòng lặp và chiều cao cây đệ quy. Để triển khai chính xác, cần chú ý quy ước chia số âm, tràn số, chỉ số bắt đầu và sai số dấu phẩy động.

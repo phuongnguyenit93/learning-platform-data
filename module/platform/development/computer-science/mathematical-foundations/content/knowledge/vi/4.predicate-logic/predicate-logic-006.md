@@ -1,634 +1,362 @@
 # Diễn đạt tồn tại duy nhất và các ràng buộc số lượng
 
-Trong logic vị từ, nói “có một đối tượng” chưa có nghĩa là chỉ có một đối tượng. Một hệ thống có thể có tài khoản quản trị, nhưng yêu cầu nghiệp vụ lại là **có đúng một tài khoản quản trị đang hoạt động**. Tương tự, “mỗi người có hai địa chỉ” có thể được hiểu thành ít nhất hai địa chỉ, nhiều nhất hai địa chỉ hoặc đúng hai địa chỉ. Ba cách hiểu này cho ba ràng buộc khác nhau.
+Trong logic vị từ, câu “có một đối tượng thỏa điều kiện” khác với câu “có đúng một đối tượng thỏa điều kiện”. Câu thứ nhất chỉ yêu cầu ít nhất một đối tượng; câu thứ hai còn yêu cầu mọi đối tượng thỏa điều kiện đều phải là cùng một đối tượng. Khi mô tả dữ liệu và quy tắc của phần mềm, ta cũng thường cần diễn đạt các giới hạn như ít nhất hai bản ghi, nhiều nhất ba người duyệt hoặc chính xác một tài khoản quản trị.
 
-Bài học trình bày cách diễn đạt những yêu cầu đó bằng lượng từ, phép nối logic và quan hệ bằng nhau. Đây là công cụ để viết đặc tả, mô hình hóa dữ liệu và lập luận về tính đúng đắn của chương trình trong nền tảng toán học cho khoa học máy tính.
+Trong module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, logic vị từ giúp mô hình hóa các đối tượng, thuộc tính và quan hệ trong một miền xác định. Bài học thuộc chương **Logic vị từ**, tập trung vào lượng từ tồn tại duy nhất và cách biểu diễn ràng buộc số lượng bằng lượng từ, điều kiện phân biệt và lực lượng của tập hợp.
 
-## 1. Miền, vị từ và thứ đang được đếm
+Sau bài học, bạn có thể:
 
-Giả sử miền đối tượng là $D$ và $P(x)$ có nghĩa “$x$ thỏa điều kiện cần xét”. Ta muốn ràng buộc số lượng phần tử của tập:
+- Phân biệt tồn tại, tồn tại duy nhất, ít nhất k và nhiều nhất k.
+- Viết công thức cho “đúng một”, “không quá một” và “ít nhất một”.
+- Diễn đạt điều kiện có chính xác k đối tượng thỏa mãn một vị từ.
+- Xác định đúng miền lượng từ và phạm vi của từng lượng từ khi mô hình hóa câu tiếng Việt.
+- Áp dụng các công thức số lượng vào ràng buộc dữ liệu, phân quyền và kiểm tra tính nhất quán.
 
-$$
-S = \{x\in D\mid P(x)\}.
-$$
+## 1. Miền xét, vị từ và lượng từ tồn tại
+
+Một **miền xét** (domain of discourse) là tập hợp các đối tượng mà biến trong công thức được phép nhận. Một **vị từ** `P(x)` là mệnh đề phụ thuộc vào đối tượng x; sau khi thay x bằng một phần tử thuộc miền xét, ta nhận được một mệnh đề có giá trị đúng hoặc sai.
+
+Ví dụ, nếu miền xét là tập người dùng U, ta có thể định nghĩa:
+
+- `Active(x)`: người dùng x đang hoạt động.
+- `Admin(x)`: người dùng x có vai trò quản trị.
+- `Owns(x,d)`: người dùng x sở hữu tài liệu d.
+
+Lượng từ tồn tại `∃x P(x)` khẳng định có ít nhất một phần tử trong miền xét làm P(x) đúng. Lượng từ phổ quát `∀x P(x)` khẳng định mọi phần tử trong miền xét đều làm P(x) đúng.
+
+Nếu muốn nói rõ miền, ta viết:
+
+\[
+\exists x\in U\;P(x)
+\qquad\text{hoặc}\qquad
+\forall x\in U\;P(x).
+\]
+
+Ký hiệu `∃x∈U` là cách viết gọn của `∃x (x∈U ∧ ...)`; ký hiệu `∀x∈U` là cách viết gọn của `∀x (x∈U ⇒ ...)`.
+
+Ví dụ, `∃x∈U Admin(x)` có nghĩa là có ít nhất một người dùng là quản trị viên. Công thức này không giới hạn số quản trị viên: có thể có một, hai hoặc nhiều người dùng thỏa mãn.
+
+### Vì sao phải nêu miền xét?
+
+Xét vị từ `P(x): x^2=1`. Nếu miền là số nguyên `ℤ`, cả `x=1` và `x=-1` đều thỏa mãn. Nếu miền là số tự nhiên có chứa 0, ký hiệu `ℕ₀`, chỉ có `x=1` thỏa mãn. Cùng một biểu thức nhưng số nghiệm phụ thuộc vào miền xét.
+
+Khi diễn đạt ràng buộc số lượng, luôn xác định rõ đối tượng đang đếm: người dùng, đơn hàng, sinh viên, tài liệu hay một kiểu phần tử khác. Nếu miền không được nêu, kết luận về số lượng có thể bị hiểu sai.
+
+## 2. Tồn tại ít nhất một và tồn tại duy nhất
+
+### Tồn tại ít nhất một
+
+Mệnh đề `∃x P(x)` nói rằng có một hoặc nhiều đối tượng thỏa mãn P. Nó không nói rằng đối tượng đó là duy nhất.
 
 Ví dụ:
 
-- $D$ là tập tài khoản; $P(x)$ nghĩa là “$x$ là quản trị viên đang hoạt động”.
-- $D$ là tập máy chủ; $P(x)$ nghĩa là “$x$ được chọn làm máy chủ chính”.
-- $D$ là tập sinh viên; $P(x)$ nghĩa là “$x$ đăng ký học phần CS101”.
+\[
+\exists x\in U\;Admin(x)
+\]
 
-Trước khi viết công thức, phải xác định rõ:
+nghĩa là hệ thống có ít nhất một người dùng quản trị. Nếu có ba người dùng quản trị thì mệnh đề vẫn đúng.
 
-1. **Đơn vị được đếm:** tài khoản, người dùng, bản ghi hay giá trị mã định danh?
-2. **Điều kiện được đếm:** quản trị viên nói chung hay quản trị viên đang hoạt động?
-3. **Phạm vi:** toàn hệ thống, từng nhóm hay từng người dùng?
-4. **Tiêu chuẩn đồng nhất:** khi nào hai phần tử được coi là cùng một đối tượng?
+### Tồn tại duy nhất
 
-Trong bài, $x=y$ diễn đạt hai biến cùng chỉ một đối tượng; $x\ne y$ viết tắt cho $\neg(x=y)$. Hai đối tượng có cùng tên hiển thị chưa chắc là cùng một đối tượng. Vì vậy, đếm tên khác nhau và đếm tài khoản khác nhau là hai yêu cầu riêng.
+Ký hiệu `∃!x P(x)` (đọc là “tồn tại duy nhất x sao cho P(x)”) khẳng định đồng thời hai điều:
 
-Ký hiệu $\exists x\in D$ và $\forall x\in D$ được dùng để nhắc rõ miền. Khi miền đã cố định, ta viết gọn $\exists x$ và $\forall x$.
+1. Có ít nhất một đối tượng x thỏa mãn P(x).
+2. Không có hai đối tượng khác nhau cùng thỏa mãn P; nói cách khác, mọi đối tượng thỏa P đều bằng đối tượng đã chọn.
 
-## 2. Tồn tại và duy nhất là hai yêu cầu độc lập
+Định nghĩa hình thức thường dùng là:
 
-Công thức:
+\[
+\boxed{\exists!x\;P(x)\;\equiv\;\exists x\big(P(x)\land\forall y(P(y)\Rightarrow y=x)\big)}
+\]
 
-$$
-\exists x\,P(x)
-$$
+Ta cũng có thể tách thành hai phần:
 
-chỉ khẳng định **có ít nhất một** đối tượng thỏa $P$. Nó vẫn đúng nếu có hai, ba hoặc rất nhiều đối tượng thỏa điều kiện.
+\[
+\underbrace{\exists x\;P(x)}_{\text{có ít nhất một}}
+\quad\land\quad
+\underbrace{\forall x\forall y\big((P(x)\land P(y))\Rightarrow x=y\big)}_{\text{không có hai đối tượng khác nhau cùng thỏa P}}.
+\]
 
-Để diễn đạt **có nhiều nhất một** đối tượng thỏa $P$, ta viết:
+Hai cách viết tương đương trong logic vị từ có quan hệ bằng. Điều kiện `x=y` trong công thức thứ hai đảm bảo hai đối tượng thỏa P phải là cùng một đối tượng.
 
-$$
-\forall x\forall y\,
-\bigl((P(x)\land P(y))\rightarrow x=y\bigr).
-$$
+### Ví dụ: một tài khoản chính
 
-Công thức nói: lấy bất kỳ hai đối tượng nào cùng thỏa $P$, chúng phải là cùng một đối tượng. Đây là điều kiện duy nhất, nhưng nó **không bảo đảm có đối tượng nào tồn tại**.
+Giả sử U là tập người dùng và `Primary(x)` nghĩa là x được đánh dấu là tài khoản chính. Yêu cầu “có đúng một tài khoản chính” được viết:
 
-Nếu không có đối tượng nào thỏa $P$, tiền đề $P(x)\land P(y)$ luôn sai. Mọi kéo theo trong công thức đều đúng, nên toàn bộ điều kiện “nhiều nhất một” vẫn đúng.
+\[
+\exists!x\in U\;Primary(x).
+\]
 
-| Số đối tượng thỏa $P$ | Có ít nhất một | Có nhiều nhất một | Có đúng một |
-|---:|:---:|:---:|:---:|
-| 0 | Sai | Đúng | Sai |
-| 1 | Đúng | Đúng | Đúng |
-| 2 | Đúng | Sai | Sai |
-| 3 trở lên | Đúng | Sai | Sai |
+Nó tương đương với hai điều kiện:
 
-Bảng này cho thấy muốn có đúng một, ta phải ghép **tồn tại** và **duy nhất**.
+\[
+\exists x\in U\;Primary(x)
+\]
 
-## 3. Diễn đạt tồn tại duy nhất
+và
 
-### 3.1. Ký hiệu và công thức khai triển
+\[
+\forall x,y\in U\;\big((Primary(x)\land Primary(y))\Rightarrow x=y\big).
+\]
 
-Ký hiệu:
+Điều kiện thứ nhất ngăn hệ thống không có tài khoản chính; điều kiện thứ hai ngăn hệ thống có hai tài khoản chính khác nhau. Chỉ kiểm tra điều kiện thứ hai sẽ cho phép trường hợp không có tài khoản chính, vì khi đó không tồn tại cặp tài khoản nào vi phạm tính duy nhất.
 
-$$
-\exists!x\,P(x)
-$$
+## 3. Phân biệt “ít nhất một”, “nhiều nhất một” và “đúng một”
 
-được đọc là “tồn tại duy nhất một $x$ sao cho $P(x)$”, hay ngắn hơn là “có đúng một $x$ thỏa $P$”.
+Ba cách nói này thường bị nhầm lẫn:
 
-Đây có thể được xem là ký hiệu viết tắt của công thức dùng lượng từ thông thường:
+| Cách diễn đạt | Công thức | Số đối tượng thỏa mãn |
+|---|---|---:|
+| Ít nhất một | `∃x P(x)` | 1 hoặc nhiều hơn |
+| Nhiều nhất một | `∀x∀y((P(x) ∧ P(y)) ⇒ x=y)` | 0 hoặc 1 |
+| Đúng một | `∃!x P(x)` | Chính xác 1 |
 
-$$
-\exists x\left(
-P(x)\land
-\forall y\,(P(y)\rightarrow y=x)
-\right).
-$$
+**Nhiều nhất một** (at most one) chỉ giới hạn số lượng tối đa. Công thức vẫn đúng nếu không có đối tượng nào thỏa P. Vì vậy, để diễn đạt đúng một, phải kết hợp tồn tại với tính duy nhất.
 
-Cách đọc theo từng phần:
+Ví dụ với `Admin(x)`:
 
-- $\exists x$: chọn được một nhân chứng.
-- $P(x)$: nhân chứng đó thật sự thỏa yêu cầu.
-- $\forall y(P(y)\rightarrow y=x)$: mọi đối tượng khác thỏa yêu cầu đều phải trùng với nhân chứng đã chọn.
+- “Có ít nhất một quản trị viên” không cấm có nhiều quản trị viên.
+- “Có nhiều nhất một quản trị viên” cho phép không có quản trị viên hoặc có một quản trị viên.
+- “Có đúng một quản trị viên” yêu cầu có một quản trị viên và không có quản trị viên thứ hai khác người đó.
 
-Phần cuối không nói rằng miền chỉ có một đối tượng. Miền vẫn có thể có nhiều phần tử; chỉ các phần tử thỏa $P$ mới bị ràng buộc phải trùng nhau.
+Trong câu tiếng Việt, cụm “chỉ có một” đôi khi được dùng với nghĩa “đúng một”, đôi khi nhấn mạnh “không quá một”. Khi chuyển thành công thức, cần dựa vào ý định của quy tắc: hệ thống có bắt buộc phải có đối tượng hay không?
 
-Một dạng tương đương khác là:
+## 4. Diễn đạt ít nhất k đối tượng
 
-$$
-\left(\exists x\,P(x)\right)
-\land
-\forall u\forall v\left(
-(P(u)\land P(v))\rightarrow u=v
-\right).
-$$
+Với một số nguyên cố định `k ≥ 1`, câu “có ít nhất k đối tượng thỏa P” nghĩa là tồn tại k đối tượng thỏa P và từng cặp trong số đó phải khác nhau.
 
-Dạng này tách rõ hai nghĩa vụ: tìm được ít nhất một đối tượng và chứng minh không thể có hai đối tượng phân biệt cùng thỏa yêu cầu.
-
-### 3.2. Ví dụ: đúng một máy chủ chính
-
-Cho $Primary(s)$ nghĩa là “máy chủ $s$ đang giữ vai trò chính”. Yêu cầu “hệ thống có đúng một máy chủ chính” được viết:
-
-$$
-\exists s\left(
-Primary(s)\land
-\forall t\,(Primary(t)\rightarrow t=s)
-\right).
-$$
-
-Xét ba trạng thái:
-
-| Các máy chủ chính | Công thức đúng? | Lý do |
-|---|:---:|---|
-| Không có | Không | Không tìm được nhân chứng $s$ |
-| Chỉ máy A | Có | A tồn tại và mọi máy chủ chính đều là A |
-| Máy A và máy B, với $A\ne B$ | Không | Điều kiện duy nhất bị vi phạm |
-
-Công thức mô tả trạng thái đang xét. Nếu yêu cầu phải đúng ở mọi thời điểm, ta còn cần mô hình hóa thời gian, chẳng hạn đưa thời điểm vào vị từ; không thể tự suy ra tính “luôn luôn” chỉ từ một lượng từ trên máy chủ.
-
-### 3.3. Cách chứng minh một phát biểu tồn tại duy nhất
-
-Để chứng minh $\exists!x\,P(x)$, thường làm hai bước:
-
-1. **Tồn tại:** chỉ ra một đối tượng $a$ và chứng minh $P(a)$.
-2. **Duy nhất:** lấy một đối tượng $b$ bất kỳ thỏa $P(b)$ rồi chứng minh $b=a$.
-
-Ví dụ, trên miền số nguyên, xét $P(x)$ là $x+3=8$:
-
-- $x=5$ thỏa điều kiện vì $5+3=8$.
-- Nếu $b+3=8$ thì trừ 3 ở hai vế được $b=5$.
-
-Vậy:
-
-$$
-\exists!x\in\mathbb Z\;(x+3=8).
-$$
-
-Chỉ tìm được nghiệm 5 chưa đủ để kết luận duy nhất; bước thứ hai mới loại trừ khả năng có nghiệm khác.
-
-## 4. Có ít nhất k đối tượng
-
-### 4.1. Ít nhất hai và ít nhất ba
-
-“Có ít nhất hai đối tượng thỏa $P$” được viết:
-
-$$
-\exists x\exists y\,
-\bigl(P(x)\land P(y)\land x\ne y\bigr).
-$$
-
-Điều kiện $x\ne y$ là thiết yếu. Hai biến khác tên vẫn có thể cùng nhận một giá trị.
-
-Nếu viết:
-
-$$
-\exists x\exists y\,(P(x)\land P(y)),
-$$
-
-thì một đối tượng duy nhất thỏa $P$ đã đủ: cho cả $x$ và $y$ cùng chỉ đối tượng đó. Công thức này chỉ tương đương với “có ít nhất một đối tượng thỏa $P$”.
-
-“Có ít nhất ba đối tượng thỏa $P$” là:
-
-$$
-\exists x\exists y\exists z\left(
-P(x)\land P(y)\land P(z)
-\land x\ne y\land x\ne z\land y\ne z
-\right).
-$$
-
-Ba đối tượng phải **đôi một phân biệt**. Chỉ có $x\ne y$ và $y\ne z$ chưa đủ, vì vẫn có thể xảy ra $x=z$.
-
-### 4.2. Mẫu tổng quát
-
-Với một số nguyên $k\ge 1$ cố định, đặt:
-
-$$
-Distinct(x_1,\ldots,x_k)
-\equiv
-\bigwedge_{1\le i<j\le k}x_i\ne x_j.
-$$
-
-Khi $k=1$, không có cặp nào cần kiểm tra; điều kiện phân biệt được hiểu là đúng.
-
-“Có ít nhất $k$ đối tượng thỏa $P$” có mẫu:
-
-$$
-\exists x_1\cdots\exists x_k\left(
+\[
+\exists x_1\ldots\exists x_k\;\Big(
 \bigwedge_{i=1}^{k}P(x_i)
-\land Distinct(x_1,\ldots,x_k)
-\right).
-$$
+\;\land\;
+\bigwedge_{1\le i<j\le k}x_i\ne x_j
+\Big).
+\]
 
-Đây là mẫu để tạo một công thức hữu hạn cho từng giá trị $k$ cố định. Ký hiệu $\bigwedge$ chỉ viết gọn một chuỗi phép hội; nó không tự biến số lượng biến lượng từ thành một số lượng thay đổi lúc chạy chương trình.
+Hai phần trong công thức có vai trò riêng:
 
-Ví dụ, “có ít nhất hai máy chủ sẵn sàng” chỉ cần hai nhân chứng sẵn sàng và khác nhau. Công thức không cấm máy thứ ba, thứ tư cũng sẵn sàng.
+- `P(x_i)` yêu cầu từng đối tượng được chọn đều thỏa điều kiện.
+- `x_i ≠ x_j` yêu cầu các đối tượng được chọn là phân biệt, tránh đếm cùng một đối tượng nhiều lần.
 
-## 5. Có nhiều nhất k đối tượng
+Ví dụ, “có ít nhất ba người dùng đang hoạt động” được viết:
 
-### 5.1. Tư tưởng: không thể chọn k + 1 đối tượng phân biệt
-
-“Có nhiều nhất hai đối tượng thỏa $P$” có nghĩa là không tồn tại ba đối tượng đôi một phân biệt cùng thỏa $P$:
-
-$$
-\neg\exists x\exists y\exists z\left(
-P(x)\land P(y)\land P(z)
+\[
+\exists x\exists y\exists z\;\big(
+Active(x)\land Active(y)\land Active(z)
 \land x\ne y\land x\ne z\land y\ne z
-\right).
-$$
+\big).
+\]
 
-Một dạng tương đương là:
+Nếu bỏ các điều kiện khác nhau, một người dùng duy nhất có thể được gán cho cả x, y và z, khiến công thức không còn diễn đạt được yêu cầu có ba người dùng khác nhau.
 
-$$
-\forall x\forall y\forall z\left(
-(P(x)\land P(y)\land P(z))
-\rightarrow
-(x=y\lor x=z\lor y=z)
-\right).
-$$
+Với `k=0`, mệnh đề “có ít nhất 0 đối tượng” luôn đúng. Công thức trên thường được trình bày cho `k≥1` để tránh phải viết một chuỗi lượng từ rỗng.
 
-Cách đọc: bất cứ khi nào lấy ba đối tượng thỏa $P$, ít nhất một cặp phải trùng nhau. Vì thế không thể có ba đối tượng phân biệt cùng thỏa điều kiện.
+## 5. Diễn đạt nhiều nhất k đối tượng
 
-Lưu ý vế kết luận dùng phép **hoặc**. Nếu buộc tất cả các đối tượng bằng nhau, ta đang áp đặt nhiều nhất một, mạnh hơn yêu cầu nhiều nhất hai.
+Với `k ≥ 0`, “có nhiều nhất k đối tượng thỏa P” nghĩa là không thể chọn ra `k+1` đối tượng thỏa P mà tất cả đều khác nhau.
 
-### 5.2. Mẫu tổng quát
+Với `k ≥ 0`, công thức tổng quát là:
 
-Với $k\ge 0$ cố định:
+\[
+\forall x_0\ldots\forall x_k\;\Big(
+\bigwedge_{i=0}^{k}P(x_i)
+\;\Rightarrow\;
+\bigvee_{0\le i<j\le k}x_i=x_j
+\Big).
+\]
 
-$$
-\text{Nhiều nhất }k
-\quad\equiv\quad
-\neg\bigl(\text{Ít nhất }k+1\bigr).
-$$
+Nếu có `k+1` đối tượng đều thỏa P, ít nhất hai trong số chúng phải bằng nhau. Vì vậy không thể có `k+1` đối tượng phân biệt cùng thỏa P.
 
-Với $k\ge 1$, có thể khai triển thành:
+Với `k=1`, ta nhận được công thức “nhiều nhất một”:
 
-$$
-\forall x_1\cdots\forall x_{k+1}\left(
-\left(\bigwedge_{i=1}^{k+1}P(x_i)\right)
-\rightarrow
-\bigvee_{1\le i<j\le k+1}x_i=x_j
-\right).
-$$
+\[
+\forall x\forall y\;\big((P(x)\land P(y))\Rightarrow x=y\big).
+\]
 
-Công thức chấp nhận mọi số lượng từ 0 đến $k$. Nó không yêu cầu phải có đủ $k$ đối tượng.
+Với `k=0`, công thức trở thành `∀x ¬P(x)`, nghĩa là không có đối tượng nào thỏa P.
 
-Ví dụ, “mỗi yêu cầu được phép thử lại nhiều nhất ba lần” chấp nhận cả trường hợp không thử lại lần nào. Nếu cần đúng ba lần thì phải bổ sung điều kiện ít nhất ba.
+Ví dụ, “có nhiều nhất hai người duyệt một yêu cầu” có thể diễn đạt bằng cách yêu cầu: với mọi bộ ba người `x,y,z` đều là người duyệt yêu cầu đó, ít nhất hai người trong ba phải là cùng một người. Công thức loại trừ trường hợp có ba người duyệt phân biệt.
 
-## 6. Có đúng k đối tượng
+## 6. Diễn đạt chính xác k đối tượng
 
-### 6.1. Ghép cận dưới và cận trên
+“Có chính xác k đối tượng thỏa P” kết hợp hai yêu cầu:
 
-“Có đúng $k$ đối tượng thỏa $P$” nghĩa là:
+- Có ít nhất k đối tượng thỏa P.
+- Có nhiều nhất k đối tượng thỏa P.
 
-$$
-\bigl(\text{Có ít nhất }k\bigr)
-\land
-\bigl(\text{Có nhiều nhất }k\bigr).
-$$
+Do đó, với `k ≥ 1`, ta có thể viết:
 
-Với $k\ge 1$, một mẫu trực tiếp là:
-
-$$
-\exists x_1\cdots\exists x_k\left(
+\[
+\boxed{\exists x_1\ldots\exists x_k\;\Big(
 \bigwedge_{i=1}^{k}P(x_i)
-\land Distinct(x_1,\ldots,x_k)
-\land
-\forall y\left(P(y)\rightarrow\bigvee_{i=1}^{k}y=x_i\right)
-\right).
-$$
+\land\bigwedge_{1\le i<j\le k}x_i\ne x_j
+\land\forall y\big(P(y)\Rightarrow\bigvee_{i=1}^{k}y=x_i\big)
+\Big)}
+\]
 
-Mẫu gồm ba thành phần:
+Các biến `x_1,...,x_k` là k đối tượng phân biệt đã tìm được. Mệnh đề cuối khẳng định mọi đối tượng thỏa P đều phải bằng một trong k đối tượng đó; vì vậy không thể có đối tượng thứ `k+1` khác.
 
-1. Có $k$ nhân chứng thật sự thỏa $P$.
-2. Các nhân chứng đôi một phân biệt.
-3. Mọi đối tượng thỏa $P$ đều nằm trong danh sách nhân chứng đó.
+Một cách viết ngắn gọn khi tập đối tượng thỏa P có lực lượng hữu hạn là:
 
-Thành phần thứ ba là điều kiện **bao phủ hết**: không còn đối tượng thỏa $P$ nào ở ngoài danh sách.
+\[
+\left|\{x\in D\mid P(x)\}\right|=k,
+\]
 
-### 6.2. Ví dụ: đúng hai người phê duyệt
+trong đó D là miền xét. Ký hiệu `|S|` chỉ số phần tử của tập S. Công thức lượng từ ở trên diễn đạt chính xác điều kiện này mà không cần dùng trực tiếp ký hiệu lực lượng.
 
-Cho $Approver(x)$ nghĩa là “$x$ là người phê duyệt của hồ sơ đang xét”. Khi đó:
+Với `k=0`, chính xác 0 đối tượng nghĩa là không có đối tượng nào thỏa P:
 
-$$
-\exists a\exists b\left(
-Approver(a)\land Approver(b)\land a\ne b
-\land
-\forall c\left(Approver(c)\rightarrow(c=a\lor c=b)\right)
-\right).
-$$
+\[
+\forall x\;\neg P(x).
+\]
 
-- Nếu bỏ $a\ne b$, một người có thể đóng cả hai vai trò nhân chứng.
-- Nếu bỏ điều kiện bao phủ, hồ sơ có ba người phê duyệt vẫn thỏa công thức còn lại.
-- Nếu bỏ $Approver(a)\land Approver(b)$, danh sách bao phủ không bảo đảm cả hai người đều là người phê duyệt.
+### Bảng tổng hợp các ràng buộc số lượng
 
-Có thể gộp điều kiện các nhân chứng thỏa $P$ và điều kiện bao phủ thành một tương đương:
-
-$$
-\exists a\exists b\left(
-a\ne b\land
-\forall c\left(Approver(c)\leftrightarrow(c=a\lor c=b)\right)
-\right).
-$$
-
-Ở dạng này, hai chiều của $\leftrightarrow$ đều có vai trò: người phê duyệt phải nằm trong danh sách, và người nằm trong danh sách phải là người phê duyệt.
-
-### 6.3. Trường hợp số lượng bằng không
-
-“Không có đối tượng nào thỏa $P$”, “có đúng 0” và “có nhiều nhất 0” đều được viết:
-
-$$
-\neg\exists x\,P(x)
-\quad\equiv\quad
-\forall x\,\neg P(x).
-$$
-
-“Có ít nhất 0 đối tượng” luôn đúng, vì không đòi hỏi nhân chứng nào.
-
-Nếu một tập con dùng làm miền xét là rỗng, chẳng hạn tập thành viên của một nhóm mới tạo, thì “mọi thành viên đều có thuộc tính $P$” có thể đúng trong khi “nhóm có một thành viên thỏa $P$” sai. Cần phân biệt lượng từ phổ quát với yêu cầu tồn tại ngay cả ở trường hợp biên này.
-
-## 7. Ràng buộc số lượng theo từng đối tượng
-
-Trong phần mềm, ràng buộc thường không đếm toàn hệ thống mà đếm riêng theo một tham số.
-
-Giả sử:
-
-- $U$ là tập người dùng.
-- $A$ là tập tài khoản.
-- $Owns(u,a)$ nghĩa là người dùng $u$ sở hữu tài khoản $a$.
-- $Primary(a)$ nghĩa là $a$ được đánh dấu là tài khoản chính.
-- $Active(a)$ nghĩa là $a$ đang hoạt động.
-
-Đặt:
-
-$$
-Q(u,a)\equiv Owns(u,a)\land Primary(a)\land Active(a).
-$$
-
-### 7.1. Mỗi người dùng có đúng một tài khoản chính đang hoạt động
-
-Yêu cầu được viết:
-
-$$
-\forall u\in U\;\exists!a\in A\;Q(u,a).
-$$
-
-Khai triển:
-
-$$
-\forall u\in U\;\exists a\in A\left(
-Q(u,a)\land
-\forall b\in A\,(Q(u,b)\rightarrow b=a)
-\right).
-$$
-
-Nhân chứng $a$ được chọn bên trong phạm vi của $u$, nên có thể phụ thuộc vào người dùng đang xét. Người dùng An có tài khoản chính A1, người dùng Bình có tài khoản chính B1 vẫn hoàn toàn phù hợp.
-
-Công thức chỉ đếm các tài khoản thỏa toàn bộ $Q(u,a)$. Nó cho phép một người có tài khoản phụ, tài khoản không hoạt động hoặc các tài khoản khác không thỏa đủ điều kiện đó.
-
-Công thức cũng chưa cấm hai người dùng cùng sở hữu một tài khoản. Nếu nghiệp vụ yêu cầu mỗi tài khoản thuộc nhiều nhất một người dùng, phải viết thêm:
-
-$$
-\forall a\in A\;\forall u\in U\;\forall v\in U\left(
-(Owns(u,a)\land Owns(v,a))\rightarrow u=v
-\right).
-$$
-
-Đây là một ràng buộc khác, theo chiều ngược lại của quan hệ.
-
-### 7.2. Thêm điều kiện cho nhóm đối tượng cần áp dụng
-
-Nếu chỉ người dùng đã xác minh mới bắt buộc có đúng một tài khoản chính đang hoạt động, ta viết:
-
-$$
-\forall u\in U\left(
-Verified(u)\rightarrow\exists!a\in A\;Q(u,a)
-\right).
-$$
-
-Với người chưa xác minh, kéo theo trên không đặt ra giới hạn số lượng tài khoản chính đang hoạt động. Nếu họ phải có nhiều nhất một, cần nêu riêng điều kiện đó.
-
-Không nên viết:
-
-$$
-\forall u\in U\left(
-Verified(u)\land\exists!a\in A\;Q(u,a)
-\right)
-$$
-
-để diễn đạt cùng yêu cầu. Công thức này còn bắt buộc **mọi người dùng đều đã xác minh**.
-
-### 7.3. Thứ tự lượng từ làm thay đổi phạm vi đếm
-
-Hai công thức sau khác nhau:
-
-$$
-\forall u\in U\;\exists!a\in A\;Q(u,a)
-$$
-
-và:
-
-$$
-\exists!a\in A\;\forall u\in U\;Q(u,a).
-$$
-
-Công thức thứ nhất nói mỗi người dùng có đúng một tài khoản phù hợp riêng với họ. Công thức thứ hai nói có đúng một tài khoản phù hợp với **tất cả** người dùng.
-
-Ví dụ, An chỉ có A1 phù hợp, Bình chỉ có B1 phù hợp, với $A1\ne B1$: công thức thứ nhất đúng, công thức thứ hai sai.
-
-Chiều ngược lại cũng không được bảo đảm. Giả sử A1 phù hợp với cả An lẫn Bình, còn A2 chỉ phù hợp với An. Khi đó chỉ A1 phù hợp với tất cả người dùng, nhưng An có hai tài khoản phù hợp. Công thức thứ hai đúng trong khi công thức thứ nhất sai.
-
-## 8. Khóa dữ liệu và quan hệ hàm
-
-### 8.1. Mã định danh không trùng là điều kiện nhiều nhất một
-
-Cho $HasId(r,v)$ nghĩa là bản ghi $r$ mang giá trị mã $v$. Yêu cầu “mỗi giá trị mã định danh được gán cho nhiều nhất một bản ghi” là:
-
-$$
-\forall v\;\forall r\forall s\left(
-(HasId(r,v)\land HasId(s,v))\rightarrow r=s
-\right).
-$$
-
-Công thức này không bắt mọi mã có thể có đều phải được sử dụng. Mã chưa được gán cho bản ghi nào vẫn thỏa điều kiện duy nhất.
-
-Nếu còn yêu cầu mỗi bản ghi có đúng một mã, viết thêm:
-
-$$
-\forall r\;\exists!v\;HasId(r,v).
-$$
-
-Hai công thức kiểm soát hai hướng khác nhau:
-
-| Ràng buộc | Đối tượng cố định | Đối tượng được đếm |
-|---|---|---|
-| Mỗi bản ghi có đúng một mã | Bản ghi $r$ | Giá trị mã $v$ |
-| Mỗi mã thuộc nhiều nhất một bản ghi | Giá trị mã $v$ | Bản ghi $r$ |
-
-Không nên dùng một câu “mã là duy nhất” để thay thế cả hai yêu cầu mà không làm rõ nghĩa.
-
-### 8.2. Khi nào một quan hệ biểu diễn một hàm?
-
-Cho quan hệ $R\subseteq X\times Y$. Để $R$ biểu diễn một hàm toàn phần từ $X$ đến $Y$, cần:
-
-$$
-\forall x\in X\;\exists!y\in Y\;R(x,y).
-$$
-
-Với mỗi đầu vào, phải có đầu ra và đầu ra đó phải duy nhất.
-
-Nếu chỉ có:
-
-$$
-\forall x\in X\;\forall y\in Y\;\forall z\in Y\left(
-(R(x,y)\land R(x,z))\rightarrow y=z
-\right),
-$$
-
-thì mỗi đầu vào có nhiều nhất một đầu ra, nhưng có thể có đầu vào chưa có đầu ra. Điều kiện này phù hợp với một hàm bộ phận.
-
-Nếu chỉ có $\forall x\exists y\,R(x,y)$, mỗi đầu vào có ít nhất một đầu ra nhưng có thể có nhiều đầu ra; chưa đủ để biểu diễn hàm.
-
-## 9. Phủ định ràng buộc số lượng
-
-Biết cách phủ định giúp mô tả chính xác một trạng thái vi phạm và tìm phản ví dụ.
-
-| Yêu cầu | Điều kiện vi phạm |
+| Yêu cầu | Điều kiện tương ứng |
 |---|---|
-| Có ít nhất $k$, với $k\ge 1$ | Có nhiều nhất $k-1$ |
-| Có nhiều nhất $k$, với $k\ge 0$ | Có ít nhất $k+1$ |
-| Có đúng $k$, với $k\ge 1$ | Có nhiều nhất $k-1$ hoặc có ít nhất $k+1$ |
-| Có đúng 0 | Có ít nhất 1 |
-| Có đúng 1 | Không có đối tượng nào hoặc có ít nhất 2 |
+| Ít nhất k | Có k đối tượng thỏa P và đôi một phân biệt |
+| Nhiều nhất k | Không tồn tại k+1 đối tượng thỏa P đôi một phân biệt |
+| Chính xác k | Ít nhất k và nhiều nhất k |
+| Không có đối tượng | `∀x ¬P(x)` |
+| Đúng một đối tượng | `∃x P(x)` và mọi đối tượng thỏa P đều bằng x |
 
-Đặc biệt:
+## 7. Phạm vi lượng từ và thứ tự lượng từ
 
-$$
-\neg\exists!x\,P(x)
-\equiv
-\left(\forall x\,\neg P(x)\right)
-\lor
-\exists x\exists y\left(P(x)\land P(y)\land x\ne y\right).
-$$
+Khi có nhiều loại đối tượng, thứ tự và phạm vi của lượng từ quyết định ý nghĩa câu. Hãy đọc từ trái sang phải và xác định biến nào được chọn trước, biến nào có thể phụ thuộc vào biến đã chọn.
 
-Vì vậy, phủ định của “có đúng một” không phải là “có đúng hai”. Ba, bốn hoặc nhiều hơn cũng vi phạm, và không có đối tượng nào cũng vi phạm.
+Giả sử S là tập sinh viên, A là tập cố vấn và `Advises(a,s)` nghĩa là cố vấn a hướng dẫn sinh viên s.
 
-Với yêu cầu:
+Yêu cầu “mỗi sinh viên có đúng một cố vấn” là:
 
-$$
-\forall u\in U\;\exists!a\in A\;Q(u,a),
-$$
+\[
+\forall s\in S\;\exists!a\in A\;Advises(a,s).
+\]
 
-một phản ví dụ là **một người dùng cụ thể** không có tài khoản phù hợp hoặc có ít nhất hai tài khoản phù hợp phân biệt. Không cần mọi người dùng cùng vi phạm thì toàn bộ yêu cầu mới sai.
+Với từng sinh viên s, có một cố vấn a và cố vấn đó là duy nhất đối với sinh viên ấy. Hai sinh viên khác nhau có thể có cùng một cố vấn.
 
-## 10. Chuyển sang kiểm tra trên một miền hữu hạn
+Yêu cầu “có một cố vấn duy nhất hướng dẫn tất cả sinh viên” lại là:
 
-Nếu $D$ hữu hạn, ta có thể đếm các phần tử thỏa $P$. Giả mã sau kiểm tra “có đúng $k$”:
+\[
+\exists!a\in A\;\forall s\in S\;Advises(a,s).
+\]
 
-```text
-function hasExactlyK(D, P, k):
-    require k is an integer and k >= 0
-    require D lists each domain object exactly once
+Đây là điều kiện mạnh hơn và có ý nghĩa khác: cùng một cố vấn phải hướng dẫn mọi sinh viên, đồng thời không có cố vấn nào khác cũng hướng dẫn tất cả sinh viên.
 
-    count = 0
+Không được tự ý đổi `∀` và `∃!`. Ví dụ:
 
-    for x in D:
-        if P(x):
-            count = count + 1
-            if count > k:
-                return false
+- `∀s∈S ∃!a∈A Advises(a,s)`: mỗi sinh viên có đúng một cố vấn.
+- `∃!a∈A ∀s∈S Advises(a,s)`: có đúng một cố vấn chung cho tất cả sinh viên.
 
-    return count == k
-```
+### Ràng buộc số lượng theo từng đối tượng
 
-Điều kiện vượt $k$ cho phép dừng sớm vì các phần tử còn lại không thể làm giảm số lượng đã đếm. Nếu chưa vượt $k$, cần duyệt hết để biết có đủ $k$ đối tượng và không có đối tượng phù hợp nào còn sót.
+Nếu mỗi đơn hàng phải có đúng hai sản phẩm khác nhau, với `Order(o)` và `Product(p)`, quan hệ `Contains(o,p)` có thể được dùng để viết:
 
-Với $n$ phần tử miền, thuật toán dùng thời gian $O(n)$ nếu mỗi lần tính $P(x)$ có chi phí hằng số, và dùng thêm $O(1)$ bộ nhớ cho bộ đếm. Để diễn giải trực tiếp như công thức logic, phép đánh giá $P$ phải kết thúc và miền cùng các thuộc tính đang xét cần ổn định trong lượt kiểm tra.
+\[
+\forall o\;\Big(Order(o)\Rightarrow
+\exists p_1\exists p_2\big(
+Product(p_1)\land Product(p_2)
+\land Contains(o,p_1)\land Contains(o,p_2)
+\land p_1\ne p_2
+\land\forall p((Product(p)\land Contains(o,p))\Rightarrow(p=p_1\lor p=p_2))
+\big)\Big).
+\]
 
-Ví dụ, danh sách `[A1, A1]` có hai vị trí nhưng chỉ có một đối tượng tài khoản A1. Nếu miền toán học là tập tài khoản, việc đếm cả hai vị trí sẽ sai. Ngược lại, nếu miền là các bản ghi giao dịch, hai giao dịch có cùng số tiền vẫn là hai đối tượng cần đếm riêng.
+Với mỗi đơn hàng, công thức chọn hai sản phẩm khác nhau và khẳng định mọi sản phẩm thuộc đơn hàng đều nằm trong hai sản phẩm đó. Như vậy mỗi đơn hàng có chính xác hai sản phẩm phân biệt theo quan hệ `Contains`.
 
-Đối với miền vô hạn, công thức logic vẫn có nghĩa nhưng không thể mặc nhiên kiểm tra bằng cách duyệt mọi phần tử. Khi đó thường cần chứng minh, khai thác cấu trúc của miền hoặc dùng các giả thiết bổ sung.
+## 8. Ứng dụng trong mô hình hóa dữ liệu và phần mềm
 
-## 11. Các lỗi thường gặp và cách sửa
+Ràng buộc số lượng thường xuất hiện trong đặc tả hệ thống, thiết kế cơ sở dữ liệu, kiểm tra cấu hình và phân quyền. Chuyển yêu cầu thành logic giúp phát hiện các trường hợp bị bỏ sót.
 
-| Cách viết hoặc suy luận | Vấn đề | Cách sửa |
-|---|---|---|
-| Dùng $\exists xP(x)$ cho “đúng một” | Chưa có điều kiện duy nhất | Thêm $\forall y(P(y)\rightarrow y=x)$ trong phạm vi của nhân chứng |
-| Chỉ chứng minh hai nghiệm bất kỳ bằng nhau | Chưa chứng minh có nghiệm | Bổ sung một nhân chứng thỏa điều kiện |
-| Dùng hai biến tồn tại để đếm hai đối tượng | Hai biến có thể nhận cùng giá trị | Thêm điều kiện khác nhau |
-| Chỉ viết $x\ne y$ và $y\ne z$ cho ba đối tượng | Vẫn cho phép $x=z$ | Liệt kê mọi cặp hoặc dùng ký hiệu đôi một phân biệt |
-| Liệt kê $k$ nhân chứng cho “đúng $k$” | Vẫn có thể có đối tượng thứ $k+1$ | Thêm điều kiện bao phủ mọi đối tượng thỏa vị từ |
-| Dùng điều kiện duy nhất cho toàn miền | Ép cả đối tượng không thỏa $P$ phải trùng nhau | Chỉ áp dụng khi cả hai đối tượng đều thỏa $P$ |
-| Đổi $\forall x\exists!y$ thành $\exists!y\forall x$ | Đổi từ số lượng theo từng $x$ sang đối tượng chung | Giữ đúng phạm vi và thứ tự lượng từ |
-| Đếm giá trị thuộc tính thay vì đếm đối tượng | Đổi đơn vị được đếm | Xác định miền và tiêu chuẩn bằng nhau trước |
+### Ví dụ 1: mã định danh duy nhất
 
-Một ví dụ về lỗi ép toàn miền là:
+Giả sử `User(u)` biểu diễn u là người dùng và `HasEmail(u,e)` biểu diễn người dùng u có email e. Quy tắc “mỗi email thuộc về nhiều nhất một người dùng” có thể viết:
 
-$$
-\exists x\left(P(x)\land\forall y\;(y=x)\right).
-$$
+\[
+\forall u_1\forall u_2\forall e\;\Big(
+\big(User(u_1)\land User(u_2)\land HasEmail(u_1,e)\land HasEmail(u_2,e)\big)
+\Rightarrow u_1=u_2\Big).
+\]
 
-Công thức này nói có một đối tượng thỏa $P$ và **mọi đối tượng trong miền** đều bằng nó. Nó chỉ đúng khi miền có đúng một phần tử và phần tử ấy thỏa $P$. Điều cần viết cho tồn tại duy nhất là kéo theo có điều kiện $P(y)$ ở tiền đề.
+Quy tắc này không tự đảm bảo mọi người dùng đều có email. Nếu yêu cầu là mỗi người dùng có đúng một email, cần thêm điều kiện tồn tại và duy nhất theo từng người dùng:
 
-## 12. Bài tập tự kiểm tra
+\[
+\forall u\;\Big(User(u)\Rightarrow\exists!e\;HasEmail(u,e)\Big).
+\]
 
-### Bài 1: Một bộ điều phối
+Hai ràng buộc nói về hai phía khác nhau: email không được dùng chung giữa hai người dùng, và mỗi người dùng phải có đúng một email. Khi thiết kế dữ liệu, cần xác định rõ yêu cầu nào thực sự thuộc đặc tả.
 
-Cho $Coordinator(x)$ nghĩa là “$x$ đang làm bộ điều phối”. Viết công thức nói có đúng một bộ điều phối.
+### Ví dụ 2: số lượng người phê duyệt
 
-**Gợi ý đáp án:**
+Một yêu cầu thanh toán cần chính xác hai người phê duyệt khác nhau. Gọi `Approves(u,r)` nghĩa là người dùng u phê duyệt yêu cầu r. Ta diễn đạt:
 
-$$
-\exists c\left(
-Coordinator(c)\land
-\forall d\,(Coordinator(d)\rightarrow d=c)
-\right).
-$$
+\[
+\forall r\;\Big(Payment(r)\Rightarrow
+\exists u_1\exists u_2\big(
+Approves(u_1,r)\land Approves(u_2,r)\land u_1\ne u_2
+\land\forall u(Approves(u,r)\Rightarrow(u=u_1\lor u=u_2))
+\big)\Big).
+\]
 
-### Bài 2: Tối đa hai phiên đang hoạt động cho mỗi người dùng
+Với mỗi yêu cầu thanh toán, công thức tìm hai người phê duyệt phân biệt và loại trừ mọi người phê duyệt thứ ba.
 
-Cho $SessionOf(s,u)$ nghĩa là phiên $s$ thuộc người dùng $u$, và $Active(s)$ nghĩa là phiên đang hoạt động. Đặt:
+### Ví dụ 3: kiểm tra số lượng thành viên trong nhóm
 
-$$
-T(u,s)\equiv SessionOf(s,u)\land Active(s).
-$$
+Giả sử `Member(u,g)` nghĩa là người dùng u là thành viên nhóm g. Điều kiện “mỗi nhóm có ít nhất ba thành viên” là:
 
-**Gợi ý đáp án**, với $u$ chạy trên tập người dùng và các biến phiên chạy trên tập phiên:
+\[
+\forall g\;\Big(Group(g)\Rightarrow
+\exists u_1\exists u_2\exists u_3\big(
+Member(u_1,g)\land Member(u_2,g)\land Member(u_3,g)
+\land u_1\ne u_2\land u_1\ne u_3\land u_2\ne u_3
+\big)\Big).
+\]
 
-$$
-\forall u\forall s_1\forall s_2\forall s_3\left(
-(T(u,s_1)\land T(u,s_2)\land T(u,s_3))
-\rightarrow
-(s_1=s_2\lor s_1=s_3\lor s_2=s_3)
-\right).
-$$
+Nếu yêu cầu đổi thành “mỗi nhóm có từ ba đến năm thành viên”, ta kết hợp điều kiện ít nhất ba với điều kiện nhiều nhất năm cho từng nhóm.
 
-Người dùng có 0, 1 hoặc 2 phiên hoạt động đều thỏa yêu cầu.
+### Từ logic đến ràng buộc cơ sở dữ liệu
 
-### Bài 3: Đúng hai bản sao sẵn sàng cho mỗi tài liệu
+Trong một hệ quản trị cơ sở dữ liệu, các ràng buộc như `UNIQUE`, `PRIMARY KEY`, `NOT NULL`, khóa ngoại hoặc kiểm tra số lượng bằng truy vấn có thể thực thi một phần đặc tả. Tuy nhiên, ý nghĩa chính xác phụ thuộc vào hệ quản trị, cách xử lý giá trị `NULL`, phạm vi giao dịch và cách đếm bản ghi. Khi ánh xạ công thức logic sang lược đồ dữ liệu, cần kiểm tra các quy tắc thực thi cụ thể để bảo đảm chúng tương đương với yêu cầu toán học.
 
-Cho $ReadyCopy(d,c)$ nghĩa là $c$ là bản sao sẵn sàng của tài liệu $d$.
+Ví dụ, khóa chính thường bảo đảm giá trị định danh duy nhất và không rỗng cho mỗi hàng. Một ràng buộc duy nhất trên cột email có thể biểu diễn tính không trùng lặp của email, nhưng cách xử lý nhiều giá trị `NULL` có thể khác nhau giữa các hệ quản trị. Không nên mặc định rằng một ràng buộc triển khai đã bao phủ toàn bộ yêu cầu “mỗi người dùng có đúng một email”.
 
-**Gợi ý đáp án**, với $d$ chạy trên tài liệu và các biến còn lại chạy trên bản sao:
+## 9. Các lỗi thường gặp khi diễn đạt số lượng
 
-$$
-\forall d\exists c_1\exists c_2\left(
-ReadyCopy(d,c_1)\land ReadyCopy(d,c_2)\land c_1\ne c_2
-\land
-\forall c\left(ReadyCopy(d,c)\rightarrow(c=c_1\lor c=c_2)\right)
-\right).
-$$
+- **Quên điều kiện tồn tại khi viết “đúng một”:** công thức chỉ nói không có hai đối tượng khác nhau cùng thỏa P vẫn đúng khi không có đối tượng nào. Cần thêm `∃x P(x)`.
+- **Quên điều kiện phân biệt khi viết “ít nhất k”:** nếu không có `x_i ≠ x_j`, cùng một đối tượng có thể được chọn lặp lại.
+- **Nhầm nhiều nhất k với chính xác k:** nhiều nhất k cho phép số lượng nhỏ hơn k, kể cả 0.
+- **Đếm sai miền:** một công thức có thể đúng trên tập người dùng nhưng sai trên tập tất cả đối tượng nếu miền không được giới hạn.
+- **Đặt sai phạm vi lượng từ:** “mỗi sinh viên có một cố vấn” khác với “có một cố vấn chung cho mọi sinh viên”.
+- **Bỏ qua giá trị rỗng hoặc miền rỗng:** phải xem công thức còn đúng không khi không có phần tử thỏa điều kiện hoặc khi miền xét không có phần tử.
+- **Dùng từ “duy nhất” không rõ đối tượng:** cần nói rõ duy nhất theo mã định danh, theo quan hệ, theo người dùng hay theo toàn bộ hệ thống.
 
-### Bài 4: Tìm phản ví dụ
+Một cách kiểm tra hữu ích là thử ba tình huống: không có đối tượng nào thỏa P, có đúng một đối tượng thỏa P, và có hai đối tượng phân biệt thỏa P. Ba tình huống này giúp phân biệt rõ tồn tại, duy nhất và tồn tại duy nhất.
 
-Một người viết:
+## 10. Quy trình chuyển câu tiếng Việt thành công thức
 
-$$
-\exists a\exists b\left(P(a)\land P(b)\land a\ne b\right)
-$$
+Khi gặp một yêu cầu có từ chỉ số lượng, hãy thực hiện theo thứ tự:
 
-và khẳng định công thức có nghĩa “có đúng hai đối tượng thỏa $P$”. Hãy xây dựng một mô hình bác bỏ cách hiểu đó.
+1. **Xác định miền:** đối tượng nào đang được đếm? Ghi rõ `x∈D`.
+2. **Định nghĩa vị từ:** điều kiện nào khiến một đối tượng được tính? Viết thành `P(x)`.
+3. **Xác định ngưỡng:** yêu cầu là ít nhất k, nhiều nhất k hay chính xác k?
+4. **Chọn lượng từ:** dùng tồn tại, phổ quát hoặc một tổ hợp của chúng.
+5. **Bảo đảm phân biệt:** khi chọn nhiều đối tượng, thêm điều kiện đôi một khác nhau.
+6. **Kiểm tra phạm vi:** lượng từ có áp dụng cho từng đối tượng bên ngoài hay cho toàn bộ miền?
+7. **Thử trường hợp biên:** 0, 1, k-1, k và k+1 đối tượng thỏa P.
 
-**Gợi ý đáp án:** lấy miền $D=\{1,2,3\}$ và cho cả ba phần tử đều thỏa $P$. Chọn $a=1$, $b=2$ thì công thức đúng, dù có ba đối tượng thỏa $P$. Công thức chỉ nói “ít nhất hai”.
+## 11. Bài tập tự kiểm tra
 
-### Bài 5: Phủ định tính duy nhất
+**Bài 1 – Phân biệt tồn tại và duy nhất.** Cho `Admin(x)` là “x là quản trị viên”. Viết công thức cho các yêu cầu: có ít nhất một quản trị viên; có nhiều nhất một quản trị viên; có đúng một quản trị viên. Giải thích vì sao điều kiện nhiều nhất một vẫn đúng khi không có quản trị viên.
 
-Hãy diễn đạt bằng lời và công thức tình huống vi phạm yêu cầu “mỗi nhóm có đúng một trưởng nhóm”.
+**Bài 2 – Tồn tại duy nhất trên các miền khác nhau.** Xét `P(x): x^2=1`. Phân loại mệnh đề `∃!x P(x)` khi miền là `ℤ` và khi miền là `ℕ₀`. Giải thích vai trò của miền xét.
 
-**Gợi ý đáp án:** tồn tại một nhóm không có trưởng nhóm hoặc có ít nhất hai trưởng nhóm phân biệt. Nếu $Leads(p,g)$ nghĩa là người $p$ là trưởng nhóm của nhóm $g$, với các lượng từ được hiểu theo đúng miền, thì:
+**Bài 3 – Ít nhất k.** Viết công thức “có ít nhất ba tài liệu được xuất bản”, dùng vị từ `Published(d)`. Vì sao phải thêm ba điều kiện bất đẳng thức đôi một?
 
-$$
-\exists g\left[
-\left(\forall p\,\neg Leads(p,g)\right)
-\lor
-\exists p\exists q\left(Leads(p,g)\land Leads(q,g)\land p\ne q\right)
-\right].
-$$
+**Bài 4 – Nhiều nhất k.** Viết công thức “một dự án có nhiều nhất hai người quản lý”, dùng `Manages(u,p)`. Hãy giải thích công thức loại trừ trường hợp ba người quản lý phân biệt.
 
-## 13. Quy trình viết một ràng buộc số lượng
+**Bài 5 – Chính xác k.** Viết công thức “mỗi lớp có chính xác 30 sinh viên”, dùng `Class(c)`, `Student(s)` và `Enrolled(s,c)`. Chỉ rõ phần đảm bảo có ít nhất 30 và phần đảm bảo không có sinh viên thứ 31.
 
-Khi gặp một yêu cầu mới, có thể thực hiện theo thứ tự:
+**Bài 6 – Thứ tự lượng từ.** Phân biệt `∀s∈S ∃!a∈A Advises(a,s)` với `∃!a∈A ∀s∈S Advises(a,s)`. Cho một tình huống mà công thức thứ nhất đúng nhưng công thức thứ hai sai.
 
-1. Chọn miền và xác định đối tượng được đếm.
-2. Viết vị từ mô tả chính xác điều kiện chọn đối tượng.
-3. Xác định số lượng là ít nhất, nhiều nhất hay đúng một giá trị.
-4. Nếu ràng buộc áp dụng theo từng người, từng nhóm hoặc từng đầu vào, đặt lượng từ cho tham số đó ở bên ngoài.
-5. Khi cần nhiều nhân chứng, buộc chúng đôi một phân biệt.
-6. Khi cần đúng số lượng, vừa bảo đảm đủ nhân chứng vừa loại trừ mọi đối tượng bổ sung.
-7. Thử các trường hợp 0, thiếu một, vừa đủ và thừa một đối tượng để phát hiện cách hiểu sai.
+**Bài tập tổng hợp:** Một hệ thống có tập yêu cầu R và tập nhân viên E. Mỗi yêu cầu khẩn cấp phải có ít nhất hai nhân viên khác nhau phụ trách, nhiều nhất ba nhân viên phụ trách và chính xác một người chịu trách nhiệm chính. Hãy định nghĩa các vị từ cần thiết và viết công thức logic cho cả ba ràng buộc. Kiểm tra các trường hợp một, hai, ba và bốn nhân viên phụ trách để giải thích trường hợp nào được chấp nhận.
 
-Tồn tại duy nhất là trường hợp “đúng một”. Từ trường hợp này, cùng hai thành phần tồn tại và giới hạn số lượng, ta có thể xây dựng các ràng buộc chính xác cho dữ liệu, quan hệ hàm và trạng thái của hệ thống.
+Khi hoàn thành, bạn cần đọc được từ “một” theo đúng nghĩa của yêu cầu: có ít nhất một, có nhiều nhất một hay có chính xác một. Với các giới hạn lớn hơn, hãy luôn thể hiện rõ số đối tượng phân biệt và phạm vi của lượng từ. Đây là cách chuyển một câu đặc tả tự nhiên thành ràng buộc logic có thể phân tích và kiểm chứng.

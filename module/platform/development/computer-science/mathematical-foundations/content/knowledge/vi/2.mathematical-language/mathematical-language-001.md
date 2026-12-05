@@ -1,569 +1,233 @@
 # Biến, hằng, tham số và miền giá trị
 
-Một công thức như `f(x) = ax + b` chỉ có ý nghĩa đầy đủ khi ta biết x, a và b đại diện cho điều gì, những giá trị nào được phép dùng và đại lượng nào được giữ cố định trong lúc xem xét. Các chữ cái tự chúng chưa nói hết điều đó.
+Trong khoa học máy tính, ta thường mô tả một đối tượng tổng quát trước khi biết giá trị cụ thể của nó: một số nguyên bất kỳ, độ dài của một dãy, số đỉnh của đồ thị hoặc kích thước đầu vào của thuật toán. Ngôn ngữ toán học dùng **biến**, **hằng**, **tham số** và **miền giá trị** để diễn đạt những tình huống đó một cách chính xác.
 
-Trong khoa học máy tính, cùng một vấn đề xuất hiện khi ta mô tả đầu vào của thuật toán, điều kiện hợp lệ của dữ liệu, kích thước mảng, ngưỡng cấu hình hoặc trạng thái trước và sau một thao tác. Việc ghi rõ **biến**, **hằng**, **tham số** và **miền giá trị** giúp chuyển một ý tưởng bằng lời thành một đặc tả có thể kiểm tra và lập luận.
+Bài học này thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, nơi xây dựng nền tảng toán học cho logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Nắm vững cách dùng các ký hiệu này giúp ta phát biểu mệnh đề đúng phạm vi, định nghĩa hàm rõ ràng, lập luận về tính đúng đắn và mô hình hóa kích thước đầu vào khi phân tích thuật toán.
 
-Bài học thuộc chương **Ngôn ngữ toán học**, xây dựng cách đọc và viết các công thức dùng trong logic, tập hợp, hàm, chứng minh và phân tích thuật toán. Mục tiêu không phải đoán vai trò từ hình dạng của chữ cái, mà là xác định vai trò ấy từ ngữ cảnh và định nghĩa.
+## 1. Biến: ký hiệu đại diện cho một giá trị
 
-## 1. Đọc một công thức bằng những câu hỏi đúng
+**Biến** là một ký hiệu đại diện cho một giá trị có thể được chọn từ một tập hợp đã xác định. Các chữ \(x,y,z,n,i\) thường được dùng làm tên biến, nhưng tên chữ không quyết định bản chất của nó. Điều quan trọng là biến đại diện cho giá trị nào và được phép nhận những giá trị nào.
 
-Xét mô hình chi phí:
+Ví dụ, phát biểu “\(n\) là một số nguyên không âm” có thể viết:
 
-```text
-C(q) = rq + b
-```
+\[
+n \in \mathbb{N}_0 = \{0,1,2,3,\ldots\}.
+\]
 
-Ta có thể đặt ngữ cảnh như sau:
+Khi đó, \(n\) là biến và \(\mathbb{N}_0\) là miền giá trị được quy định cho biến ấy. Nếu chưa nêu miền, người đọc có thể không biết \(n\) được phép là số tự nhiên, số nguyên, số thực hay một phần tử của tập hợp khác.
 
-- q là số yêu cầu xử lý trong một kỳ, nhận giá trị nguyên không âm.
-- r là đơn giá cho một yêu cầu, được giữ cố định khi xét một gói dịch vụ.
-- b là phí cơ bản của gói dịch vụ, cũng được giữ cố định.
-- C(q) là tổng chi phí theo mô hình, gồm phí cơ bản ngay cả khi q bằng 0.
+Biến có thể biểu diễn:
 
-Khi đó q đóng vai trò biến đầu vào, r và b đóng vai trò tham số của gói. Nếu chọn `r = 2` và `b = 10`, ta được một hàm cụ thể:
+- **Giá trị chưa biết** trong một bài toán, chẳng hạn tìm \(x\) sao cho \(x+5=12\).
+- **Giá trị bất kỳ** trong một phát biểu tổng quát, chẳng hạn với mọi số nguyên \(n\), \(n(n+1)\) là số chẵn.
+- **Giá trị thay đổi theo đầu vào** của một hàm hoặc thuật toán, chẳng hạn \(n\) là số phần tử của mảng.
 
-```text
-C(q) = 2q + 10
-C(3) = 16
-```
+Không nên đồng nhất biến với một ô nhớ trong chương trình. Trong toán học, biến là ký hiệu có ý nghĩa theo định nghĩa và phạm vi xét. Trong chương trình, một biến thường gắn với trạng thái có thể được cập nhật khi chạy. Hai cách dùng có liên hệ, nhưng ngữ cảnh toán học quyết định ý nghĩa của ký hiệu trong một biểu thức hay chứng minh.
 
-Không có định nghĩa đi kèm, biểu thức `rq + b` chưa cho biết q có được âm hay không, r có thay đổi theo từng yêu cầu không hoặc các đại lượng có đơn vị gì.
+### Ví dụ: biến trong mệnh đề
 
-Khi gặp một công thức, nên hỏi:
+Xét vị từ:
 
-1. Mỗi ký hiệu đại diện cho loại đối tượng nào?
-2. Nó được phép nhận những giá trị nào?
-3. Trong câu hỏi hiện tại, nó thay đổi hay được giữ cố định?
-4. Nó có phụ thuộc vào đại lượng khác không?
-5. Công thức được xét trong phạm vi nào và có điều kiện gì?
+\[
+P(n): n \bmod 2 = 0, \qquad n \in \mathbb{Z}.
+\]
 
-## 2. Biến: một ký hiệu có thể đại diện cho các giá trị khác nhau
+Ở đây, \(P(n)\) diễn đạt tính chất “\(n\) là số chẵn”. Với \(n=8\), mệnh đề \(P(8)\) đúng; với \(n=5\), mệnh đề \(P(5)\) sai. Khi chưa gán một giá trị cụ thể hoặc chưa lượng hóa \(n\), \(P(n)\) mới là một vị từ chứa biến, chưa phải một mệnh đề có giá trị đúng/sai xác định.
 
-### 2.1. Biến không nhất thiết là số chưa biết cần giải
+## 2. Hằng: giá trị cố định trong phạm vi đang xét
 
-Một **biến** là ký hiệu được dùng để đại diện cho một phần tử trong miền đang xét. Tùy ngữ cảnh, biến có thể đóng những vai trò khác nhau:
+**Hằng** là ký hiệu đại diện cho một giá trị được giữ cố định trong phạm vi thảo luận. Ví dụ:
 
-| Ngữ cảnh | Ví dụ | Vai trò của biến |
-|---|---|---|
-| Giải phương trình | `2x + 1 = 7` | Giá trị cần tìm |
-| Định nghĩa hàm | `f(x) = x²` | Đầu vào có thể thay đổi |
-| Phát biểu điều kiện | `n ≥ 0` | Đối tượng cần kiểm tra |
-| Mô tả thuật toán | `i` là chỉ số đang duyệt | Thành phần trạng thái thay đổi theo bước |
-| Phát biểu tổng quát | Với mọi số nguyên n, n + 1 là số nguyên | Đối tượng tùy ý trong miền |
+- \(0\), \(1\), \(2\) là các giá trị số cố định.
+- \(\pi\) là hằng số toán học biểu diễn tỉ số giữa chu vi và đường kính của một đường tròn Euclid.
+- Trong một mô hình cụ thể, \(|V|=5\) có thể được dùng để chỉ một giá trị cố định.
 
-Vì vậy, đọc mọi chữ cái như một “ẩn số cần giải” sẽ làm mất nhiều cách sử dụng quan trọng của toán học.
+Ví dụ công thức diện tích hình tròn:
 
-Biến cũng có thể đại diện cho một chuỗi, tập hợp, hàm hoặc đồ thị. Ví dụ:
+\[
+A(r)=\pi r^2, \qquad r \geq 0.
+\]
 
-```text
-s là một chuỗi ký tự
-A là một tập số nguyên
-G là một đồ thị
-f là một hàm từ số nguyên đến số nguyên
-```
+Trong công thức này, \(r\) là biến đầu vào, \(A(r)\) là diện tích tương ứng và \(\pi\) là hằng số. Khi \(r\) thay đổi, diện tích thay đổi theo, còn giá trị của \(\pi\) không thay đổi.
 
-Không có yêu cầu biến toán học phải là số.
+Tính cố định của một hằng luôn được hiểu theo phạm vi. Một ký hiệu có thể được cố định trong một bài toán nhưng được chọn khác đi khi chuyển sang mô hình khác. Chẳng hạn, số lượng đỉnh \(|V|\) của một đồ thị cụ thể là cố định khi ta phân tích đồ thị đó; khi xét một họ đồ thị có kích thước khác nhau, số lượng đỉnh có thể trở thành biến hoặc tham số.
 
-### 2.2. Biến cần đi cùng miền
+## 3. Tham số: giá trị cố định khi phân tích một trường hợp
 
-Ký hiệu:
-
-```text
-x ∈ ℤ
-```
-
-đọc là “x thuộc tập số nguyên”. Nó nói rằng x được xét trong miền số nguyên. Nếu đổi thành `x ∈ ℝ`, x được phép là số thực, bao gồm cả các giá trị như 1/2.
-
-Phương trình `2x = 1` minh họa sự khác biệt:
-
-- Trong miền số nguyên, không có nghiệm.
-- Trong miền số thực, có nghiệm `x = 1/2`.
-
-Không thể xác định đầy đủ tập nghiệm nếu chưa biết miền đang xét.
-
-### 2.3. Giá trị của biến và tên biến là hai thứ khác nhau
-
-Trong `f(x) = x²`, chữ x là tên ký hiệu cho đầu vào. Có thể đổi nhất quán thành:
-
-```text
-f(t) = t²
-```
-
-Hàm được mô tả vẫn như cũ. Nhưng khi thay x bằng một giá trị cụ thể, ta đang làm việc khác:
-
-```text
-f(3) = 3² = 9
-```
-
-Đổi tên ký hiệu không làm thay đổi quan hệ toán học nếu thực hiện đúng phạm vi. Thế một giá trị vào biến là chọn một trường hợp cụ thể của quan hệ đó.
-
-## 3. Hằng: điều được giữ cố định trong ngữ cảnh
-
-### 3.1. Hằng số cụ thể và ký hiệu cho giá trị cố định
-
-Các giá trị như 0, 1 và 10 là những hằng số cụ thể trong các miền số quen thuộc. Ta cũng có thể dùng một chữ cái cho một giá trị cố định:
-
-```text
-Cho c = 5. Xét f(x) = x + c.
-```
-
-Trong ngữ cảnh này, c luôn có giá trị 5 còn x là đầu vào thay đổi.
-
-Một giá trị cố định không nhất thiết đã được viết ra bằng số cụ thể:
-
-```text
-Cho c là một số thực cố định. Xét f(x) = x + c.
-```
-
-Ta chưa biết c bằng bao nhiêu, nhưng trong lúc xét một hàm cụ thể, c không thay đổi. “Chưa biết giá trị” và “được phép thay đổi trong phép xét hiện tại” là hai ý khác nhau.
-
-### 3.2. “Cố định nhưng tùy ý” trong lập luận
-
-Một chứng minh có thể bắt đầu:
-
-> Lấy n là một số nguyên không âm bất kỳ và giữ n cố định trong phần lập luận sau.
-
-Điều này không có nghĩa n là một hằng số đặc biệt của toàn bộ toán học. Ta chọn một phần tử tùy ý của miền và lập luận mà không dùng một tính chất riêng như `n = 7`. Nếu kết luận đúng với lựa chọn tùy ý đó dưới các giả thiết đã nêu, ta có thể tiến tới một phát biểu tổng quát phù hợp.
-
-Trong phân tích thuật toán, câu “với n cố định, xét mọi đầu vào có độ dài n” cũng dùng ý tưởng này. Độ dài được giữ cố định khi so sánh các đầu vào cùng kích thước; sau đó ta có thể thay n để xem chi phí tăng trưởng thế nào.
-
-### 3.3. Quy ước tên không thay thế định nghĩa
-
-Người viết thường dùng `x, y` cho biến, `a, b, c` cho hệ số và chữ hoa cho hằng cấu hình. Đó chỉ là thói quen.
-
-```text
-K có thể là tham số sức chứa.
-C có thể là hàm chi phí.
-c có thể là biến đếm trong một ngữ cảnh khác.
-```
-
-Vai trò phải được xác định bằng câu mô tả, khai báo miền và phạm vi sử dụng. Không nên suy ra “chữ hoa luôn là hằng” hoặc “a luôn cố định”.
-
-## 4. Tham số: chọn một thành viên của một họ mô hình
-
-### 4.1. Tham số và biến đầu vào khác nhau về vai trò
+**Tham số** là một giá trị được giữ cố định trong một lần phân tích, nhưng có thể nhận các giá trị khác nhau khi ta chuyển sang trường hợp hoặc mô hình khác. Tham số cho phép mô tả cả một họ bài toán bằng một biểu thức chung.
 
 Xét họ hàm:
 
-```text
-f_a(x) = ax
-```
+\[
+f_a(x)=ax+1.
+\]
 
-Ta có thể chọn:
+Nếu đang nghiên cứu sự thay đổi của đầu ra theo \(x\), ta xem \(x\) là biến và \(a\) là tham số. Khi cố định \(a=2\), ta có hàm \(f_2(x)=2x+1\). Khi chọn \(a=5\), ta có hàm \(f_5(x)=5x+1\). Mỗi giá trị của \(a\) xác định một hàm trong cùng một họ hàm.
 
-```text
-a = 2 → f₂(x) = 2x
-a = 5 → f₅(x) = 5x
-```
+Một ví dụ khác xuất hiện khi mô tả thuật toán. Giả sử một thuật toán xử lý đồ thị có \(n\) đỉnh và \(m\) cạnh. Khi phân tích một đồ thị cụ thể, \(n\) và \(m\) là các giá trị đầu vào đã được cố định. Khi phân tích độ phức tạp trên nhiều đồ thị, chúng được xem là các biến kích thước đầu vào. Cách gọi phụ thuộc vào câu hỏi đang được đặt ra.
 
-a là **tham số** dùng để chọn một hàm trong họ. Sau khi chọn a, x tiếp tục thay đổi để tạo các đầu ra của hàm đó.
+### Phân biệt biến và tham số
 
-Tham số thường được giữ cố định trong một lần xét nhưng có thể thay đổi giữa các cấu hình, các mô hình hoặc các lần chạy. Do đó, nó vừa có thể xem là một giá trị cố định ở phạm vi hẹp, vừa là đại lượng thay đổi khi xét cả họ mô hình.
+Biến và tham số không phải hai loại ký hiệu có hình thức khác nhau. Cùng một ký hiệu có thể được gọi là biến hoặc tham số tùy vai trò trong lập luận.
 
-### 4.2. Cùng một công thức có thể có cách nhìn khác
-
-Với `F(a, x) = ax`, nếu cả a và x được xem là đầu vào thì F là một hàm hai biến. Nếu giữ a cố định rồi chỉ thay x, ta có hàm một biến `f_a`.
-
-Hai cách nhìn đều hợp lệ. Chúng trả lời những câu hỏi khác nhau:
-
-- Giữ a, thay x: đầu ra thay đổi theo đầu vào của một mô hình cụ thể ra sao?
-- Giữ x, thay a: mô hình nhạy thế nào với tham số?
-- Thay cả a và x: toàn bộ quan hệ hai đầu vào có đặc điểm gì?
-
-“Biến” và “tham số” không phải hai loại ký hiệu có ranh giới tuyệt đối. Sự phân biệt phụ thuộc vào điều đang được giữ cố định trong câu hỏi.
-
-### 4.3. Ví dụ trong thuật toán và cấu hình
-
-Xét một bộ đệm có sức chứa K và đang chứa n phần tử:
-
-```text
-K ∈ ℤ, K > 0
-n ∈ ℤ, 0 ≤ n ≤ K
-```
-
-K có thể là tham số cấu hình của bộ đệm; n là trạng thái hiện tại. Trong một lần hoạt động không thay đổi sức chứa, K được giữ cố định còn n thay đổi khi thêm hoặc lấy phần tử.
-
-Nếu phân tích nhiều bộ đệm có sức chứa khác nhau, K lại là đại lượng thay đổi giữa các trường hợp. Một giá trị có thể là tham số trong phân tích và là đầu vào cấu hình của chương trình.
-
-Trong lập trình, từ “tham số” còn chỉ tên xuất hiện trong khai báo hàm. Khái niệm đó có liên hệ với việc nhận đầu vào, nhưng không đồng nhất hoàn toàn với vai trò tham số trong mô hình toán. Một tham số hàm của chương trình có thể đại diện cho biến dữ liệu, cấu hình hoặc đối tượng cố định tùy cách sử dụng.
-
-## 5. Miền giá trị: những giá trị nào được phép dùng?
-
-### 5.1. Ghi miền bằng tập hợp
-
-Miền của một biến là tập các giá trị mà biến được phép nhận trong ngữ cảnh đang xét. Một số miền thường dùng:
-
-| Ký hiệu hoặc cách ghi | Ý nghĩa |
-|---|---|
-| `ℤ` | Tập số nguyên |
-| `ℝ` | Tập số thực |
-| `{0, 1, 2, ...}` | Tập số nguyên không âm |
-| `{1, 2, 3, ...}` | Tập số nguyên dương |
-| `{true, false}` | Hai giá trị logic |
-| `{đỏ, xanh, vàng}` | Một tập trạng thái được liệt kê |
-
-Ký hiệu `ℕ` cho số tự nhiên có những quy ước khác nhau về việc bao gồm 0. Khi 0 có ảnh hưởng đến kết quả, nên nói rõ quy ước hoặc dùng cách ghi không mơ hồ như “số nguyên không âm”. Trong bài này, khi cần phân biệt ta viết trực tiếp tập hoặc điều kiện.
-
-Miền có thể được nêu bằng một tính chất:
-
-```text
-D = {x ∈ ℝ | x ≥ 0}
-```
-
-Đọc là “D là tập các số thực x sao cho x lớn hơn hoặc bằng 0”. Dấu `|` ở đây có nghĩa “sao cho”, không phải phép chia hay giá trị tuyệt đối.
-
-### 5.2. Miền có thể phụ thuộc tham số
-
-Với bộ đệm sức chứa K, miền của n là:
-
-```text
-D_K = {n ∈ ℤ | 0 ≤ n ≤ K}
-```
-
-Khi `K = 3`, miền này là `{0, 1, 2, 3}`. Khi thay K, tập giá trị hợp lệ của n cũng thay đổi.
-
-Nếu a là một dãy có độ dài n và đánh chỉ số từ 0, miền chỉ số hợp lệ là:
-
-```text
-I_n = {i ∈ ℤ | 0 ≤ i < n}
-```
-
-Khi n bằng 0, miền chỉ số là tập rỗng: không có vị trí hợp lệ. Cách ghi điều kiện này giúp diễn đạt chính xác cả trường hợp dãy rỗng.
-
-Các biến cũng có thể phụ thuộc nhau. Nếu đã định nghĩa `n = length(a)`, n không còn là một giá trị độc lập tùy chọn khi a đã cố định. Thay a có thể làm n thay đổi theo.
-
-### 5.3. Kiểu dữ liệu và miền nghiệp vụ
-
-Một kiểu dữ liệu thường xác định một miền biểu diễn, nhưng chưa chắc đủ để xác định miền hợp lệ của bài toán.
-
-Ví dụ, “số phần tử” có thể được lưu bằng kiểu số nguyên. Miền nghiệp vụ của nó thường không cho phép số âm. Nếu có sức chứa K, miền còn bị giới hạn bởi `n ≤ K`.
-
-Ta có ba lớp cần phân biệt:
-
-```text
-Loại đại lượng: số nguyên
-Điều kiện bài toán: 0 ≤ n ≤ K
-Biểu diễn máy tính: kiểu số nguyên hữu hạn cụ thể
-```
-
-Số nguyên toán học không có giới hạn trên cố định. Một kiểu số nguyên với số bit cố định chỉ biểu diễn được hữu hạn giá trị. Khi suy luận về chương trình, cần biết công thức đang dùng số nguyên toán học hay giá trị máy tính và có thể xảy ra vượt miền biểu diễn hay không.
-
-### 5.4. Đơn vị là một phần của ý nghĩa
-
-Hai biến cùng nhận số thực nhưng có thể không thay thế cho nhau nếu khác đại lượng:
-
-```text
-t: thời gian theo giây
-r: tốc độ theo MB/giây
-D = rt: lượng dữ liệu theo MB
-```
-
-Nếu một đầu vào t được đo bằng mili giây nhưng công thức hiểu là giây, điều kiện “t là số thực không âm” vẫn chưa ngăn được lỗi. Miền số cần đi cùng ý nghĩa và đơn vị khi bài toán có đại lượng đo lường.
-
-## 6. Phân biệt miền của biến, miền xác định, tập đích và tập giá trị
-
-Trong tiếng Việt, cụm “miền giá trị” đôi khi được dùng để chỉ các giá trị được phép của một biến, đôi khi lại chỉ các đầu ra đạt được của một hàm. Cần nêu rõ đang nói đến khái niệm nào.
-
-### 6.1. Ba tập gắn với một hàm
-
-Khi viết:
-
-```text
-f: D → C
-```
-
-ta có:
-
-- **Miền xác định D:** các đầu vào mà hàm nhận.
-- **Tập đích C:** tập chứa đầu ra theo khai báo của hàm.
-- **Tập giá trị f(D):** các đầu ra thật sự nhận được khi đầu vào chạy qua D.
-
-Theo định nghĩa của một hàm toàn phần từ D đến C, mỗi đầu vào thuộc D phải có đúng một đầu ra thuộc C. Tập giá trị là một tập con của tập đích:
-
-```text
-f(D) = {f(x) | x ∈ D}
-f(D) ⊆ C
-```
-
-Ví dụ:
-
-```text
-f: ℝ → ℝ
-f(x) = x²
-```
-
-Miền xác định và tập đích đều là `ℝ`, nhưng tập giá trị chỉ là các số thực không âm. Giá trị −1 thuộc tập đích đã khai báo nhưng không có đầu vào thực nào để `f(x) = −1`.
-
-Nếu đổi miền xác định thành số nguyên, tập giá trị trở thành các bình phương của số nguyên: `{0, 1, 4, 9, ...}`. Cùng quy tắc x² nhưng đổi miền sẽ đổi các đầu ra đạt được.
-
-### 6.2. Công thức có thể áp đặt điều kiện xác định
-
-Xét công thức thực:
-
-```text
-h(x) = sqrt(x + 1) / (x − 2)
-```
-
-Để biểu thức có nghĩa trong số thực:
-
-- Căn bậc hai yêu cầu `x + 1 ≥ 0`.
-- Mẫu số yêu cầu `x − 2 ≠ 0`.
-
-Kết hợp lại:
-
-```text
-x ≥ −1 và x ≠ 2
-```
-
-Đây là miền xác định lớn nhất trong số thực cho công thức theo cách hiểu thông thường của căn bậc hai. Người xây dựng mô hình vẫn có thể chủ động chỉ xét một miền nhỏ hơn, chẳng hạn `0 ≤ x < 2`, nếu bài toán yêu cầu.
-
-Không nên gán tùy tiện một giá trị cho biểu thức ngoài miền. Chẳng hạn `1/0` không bằng 0 trong số thực. Nếu chương trình cần xử lý đầu vào đó, phải định nghĩa một nhánh lỗi hoặc một loại kết quả thích hợp; không coi nó là phép chia số thực bình thường.
-
-### 6.3. Miền không chỉ đến từ phép tính
-
-Biểu thức `age + 1` có nghĩa với số âm về mặt đại số, nhưng biến age dùng cho tuổi có thể bị mô hình giới hạn là số nguyên không âm. Tương tự, `n/2` có nghĩa với nhiều số thực, nhưng n là số phần tử thì vẫn cần điều kiện nguyên không âm.
-
-Miền hợp lệ thường là phần giao của:
-
-1. Điều kiện do loại đối tượng quyết định.
-2. Điều kiện để các phép toán có nghĩa.
-3. Điều kiện do bài toán hoặc nghiệp vụ đặt ra.
-
-Một công thức tự nó không thay thế được toàn bộ ba nhóm điều kiện này.
-
-## 7. Phạm vi và việc thế giá trị
-
-### 7.1. Phạm vi cho biết một ký hiệu có nghĩa ở đâu
-
-Hai phần lập luận riêng có thể cùng dùng chữ n mà không nói đến cùng một đối tượng. Trong một công thức lớn, một số ký hiệu chỉ có nghĩa bên trong phần được ràng buộc bởi toán tử.
-
-Ví dụ:
-
-```text
-S(n) = ∑ từ i = 1 đến n của i²
-```
-
-i là chỉ số chạy trong tổng. Ta có thể đổi tên nhất quán thành j:
-
-```text
-S(n) = ∑ từ j = 1 đến n của j²
-```
-
-Hai tổng có cùng ý nghĩa. i hoặc j là biến được ràng buộc bởi ký hiệu tổng, còn n quyết định giới hạn của tổng. Không thể tùy tiện thay n bằng i hoặc thay một phần các lần xuất hiện của chỉ số mà không kiểm tra phạm vi.
-
-Tương tự, trong câu “với mọi x thuộc D, P(x)”, lượng từ “với mọi” ràng buộc x trong phát biểu tương ứng. Phạm vi ký hiệu giúp ta biết đang nói về một giá trị được truyền từ bên ngoài hay một đối tượng được xét bên trong biểu thức.
-
-### 7.2. Thế giá trị phải nhất quán và đúng miền
-
-Với:
-
-```text
-p(x) = x² − 2x
-```
-
-thay x bằng 3 nghĩa là thay tất cả các lần xuất hiện liên quan:
-
-```text
-p(3) = 3² − 2 × 3 = 3
-```
-
-Nếu thay x bằng `t + 1`, cần dùng dấu ngoặc:
-
-```text
-p(t + 1) = (t + 1)² − 2(t + 1)
-```
-
-Bỏ ngoặc có thể tạo biểu thức khác. Trước khi thế, còn phải kiểm tra giá trị thay vào thuộc miền đang xét. Nếu h chỉ nhận số nguyên, việc thế `x = 1/2` không phải đánh giá một đầu vào hợp lệ của h, dù công thức số học riêng lẻ có thể vẫn tính được.
-
-### 7.3. Biểu thức và mệnh đề khác nhau
-
-`x + 1` là một biểu thức tạo ra giá trị khi x được xác định. `x + 1 > 3` là một điều kiện phụ thuộc x; nó chưa có một giá trị đúng/sai cố định nếu chưa biết x hoặc chưa có lượng từ thích hợp.
-
-Ví dụ:
-
-```text
-x = 5 → x + 1 > 3 là đúng
-x = 0 → x + 1 > 3 là sai
-```
-
-Một câu tổng quát như “với mọi số nguyên x, x + 1 > 3” lại là một phát biểu có thể đánh giá: nó sai vì có phản ví dụ x bằng 0. Phân biệt biểu thức, điều kiện có biến và phát biểu đầy đủ là bước đầu để đọc logic chính xác.
-
-## 8. Biến toán học và biến trong chương trình
-
-### 8.1. Dấu bằng mô tả quan hệ, phép gán mô tả thay đổi
-
-Trong toán học thông thường, `x = x + 1` là một phương trình; trên số nguyên hoặc số thực nó không có nghiệm. Nó không có nghĩa “tăng x lên một”.
-
-Trong một số ngôn ngữ lập trình, dòng tương tự lại dùng dấu `=` làm phép gán. Khi mô tả thuật toán bằng toán học, ta có thể tránh nhầm bằng hai cách:
-
-```text
-x := x + 1
-```
-
-trong mã giả, hoặc:
-
-```text
-x' = x + 1
-```
-
-trong mô hình trạng thái. Ở cách thứ hai, x là giá trị trước, x' là giá trị sau. Dấu phẩy trên chỉ vai trò trạng thái trong ngữ cảnh này, không phải đạo hàm.
-
-### 8.2. Giá trị mới phải tiếp tục thuộc miền hợp lệ
-
-Với bộ đệm sức chứa K, bất biến là:
-
-```text
-n ∈ ℤ và 0 ≤ n ≤ K
-```
-
-Muốn thêm một phần tử bằng cách đặt `n' = n + 1`, cần tiền điều kiện:
-
-```text
-n < K
-```
-
-Từ đó suy ra `n + 1 ≤ K` và `n + 1 ≥ 0`, nên n' vẫn thuộc miền hợp lệ. Nếu chỉ biết `n ≤ K`, trường hợp `n = K` sẽ làm n' vượt sức chứa.
-
-Ví dụ này cho thấy khai báo miền không chỉ giúp đọc công thức. Nó tạo cơ sở để tìm điều kiện đầu vào và chứng minh thao tác giữ trạng thái hợp lệ.
-
-### 8.3. Hằng trong ngôn ngữ lập trình cần đọc theo quy tắc cụ thể
-
-Một chương trình có thể có biến không được phép gán lại, tham chiếu đến đối tượng có thể thay đổi hoặc giá trị được tính lúc chạy rồi giữ nguyên. Các quy tắc này phụ thuộc ngôn ngữ và loại dữ liệu.
-
-Trong mô hình toán, nói “K được giữ cố định” chỉ nêu giả thiết của phần lập luận. Để phần mềm thật đáp ứng giả thiết đó, thiết kế và cơ chế cài đặt phải bảo đảm không có thay đổi trái với mô hình trong phạm vi đang xét.
-
-Không nên chỉ nhìn tên `MAX_SIZE` rồi mặc nhiên kết luận giá trị của nó không bao giờ thay đổi, cũng không nên coi mọi đối tượng được tham chiếu bởi một tên cố định là có trạng thái bất biến.
-
-## 9. Một ví dụ đặc tả đầy đủ: trung bình của một dãy
-
-Ta muốn mô tả phép tính trung bình số học của một dãy hữu hạn các số thực.
-
-### 9.1. Khai báo đối tượng và phụ thuộc
-
-```text
-a = (a₀, a₁, ..., a_(n−1)) là một dãy số thực
-n = length(a)
-n là số nguyên dương
-```
-
-Vì yêu cầu n dương, miền đầu vào không bao gồm dãy rỗng. Mỗi chỉ số i dùng để truy cập a phải là số nguyên thỏa `0 ≤ i < n`.
-
-### 9.2. Định nghĩa kết quả
-
-```text
-mean(a) = (a₀ + a₁ + ... + a_(n−1)) / n
-```
-
-Các vai trò được phân biệt như sau:
-
-| Ký hiệu | Vai trò |
-|---|---|
-| a | Đầu vào là một dãy |
-| n | Độ dài suy ra từ a, được giữ cố định trong một lần tính |
-| i | Chỉ số khi diễn đạt quá trình duyệt hoặc tổng |
-| 0 và 1 | Các hằng số dùng trong điều kiện và chỉ số |
-| mean(a) | Kết quả số thực |
-
-Khi xét nhiều đầu vào, n có thể thay đổi. Khi chứng minh cho một đầu vào cố định, n được giữ cố định. Không có mâu thuẫn giữa hai cách nhìn vì phạm vi khác nhau.
-
-### 9.3. Trường hợp biên cần được nói rõ
-
-Nếu a rỗng thì `n = 0` và công thức yêu cầu chia cho 0. Có thể chọn hợp đồng “không nhận dãy rỗng”, như trên, hoặc thiết kế một kiểu kết quả biểu thị không có trung bình. Nếu chọn trả về một giá trị quy ước, phải nói rõ quy ước đó và xem nó có phù hợp mục đích hay không.
-
-Không nên âm thầm trả 0 rồi xem đó là hệ quả của công thức trung bình. Với dãy `(0)`, trung bình thật sự bằng 0; với dãy rỗng, vấn đề là thiếu dữ liệu theo định nghĩa hiện tại. Hai trường hợp có ý nghĩa khác nhau.
-
-Nếu chương trình dùng số hữu hạn trong máy tính, còn cần xét sai số hoặc giới hạn biểu diễn của tổng. Đặc tả bằng số thực giúp định nghĩa kết quả toán học; việc cài đặt cần làm rõ mức phù hợp với đặc tả đó.
-
-## 10. Những lỗi thường gặp và cách tự kiểm tra
-
-| Lỗi | Ví dụ hoặc hệ quả | Cách kiểm tra |
+| Tiêu chí | Biến | Tham số |
 |---|---|---|
-| Không nêu miền | Không biết `2x = 1` có nghiệm hay không | Ghi x thuộc tập nào trước khi giải |
-| Coi tham số là cố định trong mọi ngữ cảnh | Không phân biệt một hàm với cả họ hàm | Nói rõ đang giữ đại lượng nào cố định |
-| Đoán vai trò từ tên chữ | Mặc nhiên xem a là hằng | Đọc khai báo và phạm vi |
-| Nhầm miền xác định với tập giá trị | Gọi toàn bộ số thực là đầu ra của x² | Liệt kê riêng đầu vào, tập đích và đầu ra đạt được |
-| Bỏ trường hợp biên | Dãy rỗng dẫn đến chia cho 0 | Thử n bằng 0, bằng 1 và sát giới hạn |
-| Coi các biến phụ thuộc là độc lập | Cho n khác độ dài của a | Ghi quan hệ định nghĩa như `n = length(a)` |
-| Thế biểu thức thiếu ngoặc | Thay x bằng t + 1 làm sai thứ tự phép tính | Thay nhất quán và giữ cấu trúc bằng ngoặc |
-| Nhầm phép gán với đẳng thức | Dùng `x = x + 1` như phương trình | Dùng mã giả rõ quy ước hoặc phân biệt trạng thái trước/sau |
-| Bỏ đơn vị và giới hạn biểu diễn | Trộn giây với mili giây, bỏ qua tràn số | Ghi đơn vị và miền biểu diễn khi cần |
+| Vai trò thường gặp | Đại diện cho giá trị đang được xét hoặc thay đổi trong biểu thức | Chọn một trường hợp trong một họ biểu thức hay mô hình |
+| Trong \(f_a(x)=ax+1\) | \(x\) thay đổi khi khảo sát đầu vào | \(a\) được cố định khi khảo sát một hàm cụ thể |
+| Có thể thay đổi ở ngữ cảnh khác? | Có | Có |
 
-Miền còn có thể làm thay đổi tính đúng/sai của một phát biểu. Chẳng hạn:
+Điểm phân biệt cốt lõi là **vai trò trong câu hỏi hiện tại**. Nếu ta khảo sát sự phụ thuộc của \(f_a(x)\) theo \(a\) và giữ \(x\) cố định, lúc này \(a\) là biến đang được khảo sát, còn \(x\) đóng vai trò tham số. Vì vậy, không nên phân loại một ký hiệu chỉ dựa vào chữ cái được dùng.
 
-```text
-x² ≥ x
-```
+## 4. Miền giá trị: biến được phép nhận những giá trị nào?
 
-đúng với mọi số nguyên x: số nguyên hoặc không lớn hơn 0, hoặc không nhỏ hơn 1, và ở hai trường hợp đó `x(x − 1) ≥ 0`. Nhưng phát biểu không đúng với mọi số thực; `x = 1/2` cho `1/4 < 1/2`. Bỏ miền khỏi một câu tổng quát có thể làm mất ngay thông tin quyết định.
+**Miền giá trị của biến** là tập hợp tất cả giá trị mà biến được phép nhận trong một phát biểu hoặc mô hình. Miền thường được biểu diễn bằng một tập hợp và viết sau ký hiệu thuộc \(\in\).
 
-## 11. Bài tập tự kiểm tra
+Ví dụ:
 
-### Bài 1: Xác định vai trò
+\[
+x \in \mathbb{R}, \qquad n \in \mathbb{N}_0, \qquad v \in V.
+\]
 
-Cho họ hàm:
+Ba dòng trên lần lượt cho biết \(x\) là số thực, \(n\) là số nguyên không âm, còn \(v\) là một phần tử của tập \(V\). Trong toán rời rạc, miền giá trị không nhất thiết là một tập số. Nó có thể là tập đỉnh của đồ thị, tập chuỗi nhị phân có độ dài cố định, tập trạng thái hoặc tập các tập con.
 
-```text
-f_t(x) = tx² + c
-c = 2
-t là số thực dương
-x là số thực
-```
+Miền giá trị có thể là:
 
-Trong lúc xét một thành viên cụ thể của họ, x, t và c đóng vai trò gì? Nếu thay đổi t để so sánh các thành viên, vai trò của t được hiểu thế nào?
+- **Hữu hạn**, ví dụ \(B=\{0,1\}\) là miền của một biến Boolean.
+- **Vô hạn**, ví dụ \(\mathbb{Z}\) là tập số nguyên.
+- **Một tập con được giới hạn bởi điều kiện**, ví dụ \(D=\{n\in\mathbb{N}_0\mid n\leq 10\}\).
 
-### Bài 2: Tìm miền xác định
+Việc công bố miền giúp loại bỏ những cách hiểu không mong muốn. Chẳng hạn, phương trình \(x^2=9\) có nghiệm \(x=-3\) và \(x=3\) nếu miền là \(\mathbb{Z}\) hoặc \(\mathbb{R}\). Nếu miền là \(\mathbb{N}_0\), nghiệm duy nhất là \(x=3\). Phương trình không đổi, nhưng tập nghiệm phụ thuộc vào miền xét.
 
-Tìm miền xác định lớn nhất trong số thực của:
+## 5. Miền xác định, tập đích và tập giá trị của hàm
 
-```text
-h(x) = sqrt(x + 1) / (x − 2)
-```
+Khi làm việc với hàm, cần phân biệt ba khái niệm thường dễ bị gọi lẫn:
 
-Hãy viết riêng từng điều kiện trước khi kết hợp.
+1. **Miền xác định** (domain) là tập đầu vào mà hàm được định nghĩa.
+2. **Tập đích** (codomain) là tập được công bố làm nơi chứa các đầu ra.
+3. **Tập ảnh** (image hoặc range) là tập các đầu ra thực sự đạt được từ những đầu vào trong miền xác định.
 
-### Bài 3: Phân biệt ba tập của hàm
+Nếu viết:
 
-Cho:
+\[
+f:D\rightarrow C, \qquad f(x)=x^2,
+\]
 
-```text
-D = {−2, −1, 0, 1, 2}
-g: D → ℝ
-g(x) = x²
-```
+thì \(D\) là miền xác định và \(C\) là tập đích. Tập ảnh là:
 
-Nêu miền xác định, tập đích và tập giá trị. Giá trị 2 thuộc những tập nào trong ba tập đó?
+\[
+f(D)=\{f(x)\mid x\in D\}\subseteq C.
+\]
 
-### Bài 4: Kiểm tra điều kiện cập nhật
+Ví dụ, với \(f:\mathbb{Z}\rightarrow\mathbb{N}_0\), \(f(x)=x^2\), miền xác định là \(\mathbb{Z}\), tập đích là \(\mathbb{N}_0\), còn tập ảnh là các số chính phương không âm:
 
-Một bộ đệm có `K = 1`, hiện có `n = 1`. Trạng thái hiện tại có hợp lệ không? Phép thêm phần tử bằng `n' = n + 1` có được phép theo đặc tả `n < K` không? Phân biệt hai câu hỏi này.
+\[
+f(\mathbb{Z})=\{0,1,4,9,16,\ldots\}.
+\]
 
-### Bài 5: Phạm vi chỉ số
+Trong một số tài liệu, cụm “miền giá trị” được dùng để chỉ tập đầu ra hoặc tập ảnh của hàm. Để tránh nhập nhằng, bài học này dùng “miền giá trị của biến” cho tập giá trị hợp lệ của biến, “miền xác định” cho đầu vào của hàm, “tập đích” cho codomain và “tập ảnh” cho các đầu ra thực sự đạt được.
 
-Xét tổng:
+## 6. Miền của biểu thức có thể bị giới hạn bởi phép toán
 
-```text
-S(n, a) = ∑ từ k = 1 đến n của (k + a)
-```
+Không phải biểu thức nào cũng có nghĩa với mọi số thực. Miền xác định phải tuân theo các điều kiện của phép toán xuất hiện trong biểu thức.
 
-Giả sử n là số nguyên dương và a là số thực. Ký hiệu nào là chỉ số bị ràng buộc bởi tổng? Có thể đổi tên nó thành j như thế nào? Vì sao không được chỉ đổi k ở giới hạn tổng nhưng giữ k trong biểu thức cộng?
+| Biểu thức trên \(\mathbb{R}\) | Điều kiện hợp lệ | Miền xác định |
+|---|---|---|
+| \(\frac{1}{x-2}\) | Mẫu số khác \(0\) | \(\mathbb{R}\setminus\{2\}\) |
+| \(\sqrt{x}\) | Biểu thức dưới căn không âm | \([0,+\infty)\) |
+| \(\log x\) | Đối số dương | \((0,+\infty)\) |
+| \(\frac{\sqrt{x-1}}{x-3}\) | \(x-1\geq 0\) và \(x-3\neq 0\) | \([1,+\infty)\setminus\{3\}\) |
 
-## 12. Gợi ý lời giải
+Khi kết hợp nhiều điều kiện, miền hợp lệ là giao của các tập thỏa từng điều kiện. Với biểu thức cuối bảng, điều kiện dưới căn cho \(x\geq 1\), còn mẫu số loại \(x=3\). Vì vậy miền là \([1,+\infty)\setminus\{3\}\).
 
-**Bài 1.** x là biến đầu vào, t là tham số chọn một thành viên của họ, c là giá trị cố định bằng 2. Khi so sánh nhiều thành viên, t được phép thay đổi trong miền số thực dương. Trong một thành viên cụ thể, t được giữ cố định còn x thay đổi. Nếu coi cả t và x là đầu vào, cũng có thể mô tả bằng một hàm hai biến.
+Miền của biểu thức cũng phụ thuộc vào hệ số và cấu trúc của biểu thức. Chẳng hạn, với tham số \(a\in\mathbb{R}\):
 
-**Bài 2.** Điều kiện căn bậc hai là `x + 1 ≥ 0`, tức `x ≥ −1`. Điều kiện mẫu khác 0 là `x ≠ 2`. Miền cần tìm là `{x ∈ ℝ | x ≥ −1 và x ≠ 2}`.
+\[
+g_a(x)=\frac{1}{x-a},
+\]
 
-**Bài 3.** Miền xác định là D, tập đích là `ℝ`, tập giá trị là `{0, 1, 4}`. Giá trị 2 thuộc D và thuộc tập đích, nhưng không thuộc tập giá trị: không có phần tử nào của D có bình phương bằng 2. Việc một số vừa là đầu vào vừa thuộc tập đích không bắt buộc nó phải xuất hiện như một đầu ra.
+miền xác định theo \(x\), khi cố định \(a\), là \(\mathbb{R}\setminus\{a\}\). Thay đổi tham số \(a\) làm thay đổi điểm bị loại khỏi miền.
 
-**Bài 4.** Trạng thái hiện tại hợp lệ vì `0 ≤ 1 ≤ 1`. Nhưng nó không thỏa tiền điều kiện thêm vì `1 < 1` là sai. Nếu vẫn tăng n, kết quả 2 sẽ nằm ngoài miền hợp lệ `{0, 1}`. Một trạng thái hợp lệ không có nghĩa mọi thao tác đều được phép thực hiện tại trạng thái đó.
+## 7. Biến tự do, biến bị ràng buộc và lượng từ
 
-**Bài 5.** k là chỉ số bị ràng buộc. Đổi tên nhất quán cho:
+Trong logic và chứng minh, cần biết biến nào đang được lượng hóa. Một biến được gọi là **bị ràng buộc** khi phạm vi của nó được xác định bởi lượng từ hoặc cấu trúc ràng buộc; biến chưa được ràng buộc trong biểu thức đang xét được gọi là **tự do**.
 
-```text
-S(n, a) = ∑ từ j = 1 đến n của (j + a)
-```
+Ví dụ:
 
-n và a là các đại lượng từ bên ngoài quyết định giá trị tổng. Nếu chỉ đổi k ở giới hạn thành j nhưng vẫn giữ `(k + a)`, j không còn được dùng trong số hạng, còn k không được tổng ràng buộc theo cách cũ; đó là một biểu thức khác hoặc một biểu thức chưa được xác định đủ ngữ cảnh.
+\[
+\forall n\in\mathbb{Z},\quad n^2\geq 0.
+\]
 
-Một mô tả toán học rõ ràng cần cho người đọc biết ký hiệu đang đại diện cho điều gì, được phép nhận những giá trị nào và được giữ cố định ở phạm vi nào. Khi những điều này đã rõ, ta có thể viết điều kiện logic, định nghĩa hàm, tìm phản ví dụ và chứng minh hành vi của thuật toán mà không phải dựa vào những giả định ngầm về các chữ cái.
+Lượng từ \(\forall n\in\mathbb{Z}\) nói rằng \(n\) chạy qua mọi số nguyên. Biến \(n\) bị ràng buộc bởi lượng từ này. Câu trên là một mệnh đề có giá trị đúng/sai xác định.
+
+Ngược lại, biểu thức:
+
+\[
+P(n): n^2\geq 0
+\]
+
+vẫn chứa biến tự do \(n\). Nó mô tả một vị từ; để có mệnh đề cụ thể, ta có thể gán giá trị cho \(n\) hoặc lượng hóa biến đó.
+
+Ví dụ có nhiều biến:
+
+\[
+\forall x\in\mathbb{Z},\ \exists y\in\mathbb{Z}: y>x.
+\]
+
+Cả \(x\) và \(y\) đều được lượng hóa. Thứ tự lượng từ cũng có ý nghĩa: với mỗi \(x\), ta có thể chọn một \(y\) lớn hơn \(x\). Khi phát biểu một định lý, cần kiểm tra tất cả biến đã được lượng hóa hoặc đã được xác định miền và giá trị theo đúng ý định.
+
+## 8. Cách xác định biến, hằng, tham số và miền trong một bài toán
+
+Khi đọc hoặc viết một biểu thức toán học, có thể thực hiện theo trình tự sau:
+
+1. **Xác định đối tượng cần khảo sát.** Đó là một số, một phần tử tập hợp, đầu vào hàm, kích thước dữ liệu hay cấu trúc khác?
+2. **Liệt kê các ký hiệu.** Ghi rõ ký hiệu nào đại diện cho giá trị thay đổi, ký hiệu nào được giữ cố định và ký hiệu nào chọn một trường hợp trong một họ mô hình.
+3. **Công bố miền.** Nêu tập hợp mà mỗi biến được phép nhận giá trị. Nếu miền phụ thuộc tham số, hãy ghi rõ điều kiện đó.
+4. **Kiểm tra điều kiện của biểu thức.** Xem phép chia, căn, logarit hoặc các phép toán khác có loại bỏ giá trị nào khỏi miền hay không.
+5. **Kiểm tra lượng từ và phạm vi.** Bảo đảm mọi biến trong mệnh đề đã được gán, lượng hóa hoặc quy định rõ phạm vi.
+6. **Phân biệt đầu vào và đầu ra của hàm.** Ghi miền xác định, tập đích và tập ảnh khi cần phân tích tính chất của hàm.
+
+### Ví dụ tổng hợp: mô tả số chẵn và hàm bình phương
+
+Ta muốn phát biểu rằng bình phương của mọi số nguyên đều không âm, rồi mô tả hàm bình phương trên số nguyên:
+
+\[
+\forall n\in\mathbb{Z},\quad n^2\geq 0.
+\]
+
+Trong phát biểu này, \(n\) là biến, \(\mathbb{Z}\) là miền giá trị, số \(0\) là hằng số và lượng từ \(\forall\) ràng buộc \(n\). Tiếp theo, định nghĩa:
+
+\[
+q:\mathbb{Z}\rightarrow\mathbb{N}_0,\qquad q(n)=n^2.
+\]
+
+Miền xác định là \(\mathbb{Z}\), tập đích là \(\mathbb{N}_0\), và tập ảnh là tập các số chính phương không âm. Cùng một ký hiệu \(n\) có thể được dùng trong cả hai biểu thức, nhưng mỗi biểu thức có phạm vi riêng; việc dùng lại tên biến không làm thay đổi định nghĩa của hàm.
+
+## 9. Những nhầm lẫn thường gặp
+
+- **Không ghi miền của biến:** viết “\(n\) là số chẵn” mà không xác định \(n\) thuộc tập nào có thể khiến phạm vi phát biểu không rõ. Hãy ghi, chẳng hạn, \(n\in\mathbb{Z}\).
+- **Coi tham số luôn là hằng số tuyệt đối:** tham số chỉ được giữ cố định trong lần phân tích đang thực hiện; khi xét họ mô hình, nó có thể thay đổi.
+- **Coi tập đích luôn bằng tập ảnh:** hàm \(f:\mathbb{Z}\to\mathbb{N}_0\), \(f(x)=x^2\) có tập đích là mọi số nguyên không âm, nhưng chỉ đạt được các số chính phương.
+- **Bỏ qua điều kiện của phép toán:** biểu thức \(1/(x-2)\) không xác định tại \(x=2\), dù \(2\) là số thực.
+- **Không lượng hóa biến tự do:** \(P(x)\) chưa khẳng định điều gì cho mọi \(x\) nếu chưa có giá trị cụ thể hoặc lượng từ.
+- **Phân loại ký hiệu chỉ theo tên:** chữ \(n\) không tự động là biến kích thước và chữ \(a\) không tự động là tham số. Vai trò được xác định bởi câu hỏi và phạm vi lập luận.
+
+## 10. Bài tập tự kiểm tra
+
+**Bài 1.** Xét \(h_a(x)=x^2+a\), với \(x\in\mathbb{R}\) và \(a\in\mathbb{R}\). Khi khảo sát \(h_a\) theo \(x\) với một \(a\) đã chọn, đâu là biến và đâu là tham số?
+
+**Bài 2.** Tìm miền xác định trên \(\mathbb{R}\) của biểu thức \(p(x)=\frac{\sqrt{x+2}}{x-1}\).
+
+**Bài 3.** Với hàm \(f:\mathbb{Z}\to\mathbb{N}_0\), \(f(n)=n^2\), hãy nêu miền xác định, tập đích và tập ảnh.
+
+**Bài 4.** Trong phát biểu \(\forall n\in\mathbb{N}_0,\ n+1>n\), biến nào được lượng hóa và miền của biến là gì?
+
+### Đáp án gợi ý
+
+1. \(x\) là biến đang được khảo sát; \(a\) là tham số được giữ cố định cho mỗi hàm cụ thể. Nếu khảo sát sự thay đổi theo \(a\), vai trò có thể đảo lại.
+2. Điều kiện dưới căn là \(x+2\geq 0\), tức \(x\geq -2\); mẫu số yêu cầu \(x\neq 1\). Miền xác định là \([-2,+\infty)\setminus\{1\}\).
+3. Miền xác định là \(\mathbb{Z}\); tập đích là \(\mathbb{N}_0\); tập ảnh là \(\{0,1,4,9,16,\ldots\}\).
+4. \(n\) được lượng hóa bởi \(\forall\), miền của nó là \(\mathbb{N}_0\). Phát biểu khẳng định mọi số nguyên không âm cộng \(1\) đều lớn hơn chính nó.
+
+## Kết luận
+
+Biến cho phép diễn đạt giá trị thay đổi hoặc chưa biết; hằng biểu diễn giá trị cố định trong phạm vi đang xét; tham số chọn một trường hợp trong một họ mô hình; miền giá trị quy định những giá trị hợp lệ mà biến có thể nhận. Khi làm việc với hàm, cần tiếp tục phân biệt miền xác định, tập đích và tập ảnh. Việc nêu rõ các yếu tố này tạo nền tảng cho phát biểu logic chính xác, định nghĩa hàm và quan hệ chặt chẽ, cũng như chứng minh và phân tích thuật toán trong khoa học máy tính.

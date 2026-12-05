@@ -1,302 +1,574 @@
 # Phần tử có cùng độ ưu tiên và tính ổn định
 
-Hai phần tử khác nhau có thể được comparator của `PriorityQueue` đánh giá là ngang nhau. Khi đó, hàng đợi vẫn giữ cả hai nhưng **không bảo đảm phần tử được thêm trước sẽ được lấy trước**.
+## 1. Vấn đề thực tế: hai công việc có mức ưu tiên bằng nhau thì ai đi trước?
 
-Nếu nghiệp vụ yêu cầu công bằng theo thứ tự tiếp nhận trong cùng một mức ưu tiên, cần biểu diễn thứ tự đó thành dữ liệu và đưa nó vào comparator như một khóa phụ.
+Giả sử một dịch vụ có hàng chờ xử lý công việc. Mỗi công việc có một mức `priority`; công việc khẩn cấp phải được lấy trước công việc thông thường. Tuy nhiên, khi hai công việc cùng mức ưu tiên, sản phẩm còn có yêu cầu **công việc đến trước phải được xử lý trước**.
 
-## 1. “Cùng độ ưu tiên” nghĩa là gì?
+Người lập trình có thể chọn `java.util.PriorityQueue` vì đây là cấu trúc dữ liệu phù hợp để lấy phần tử có độ ưu tiên cao nhất theo một thứ tự so sánh. Nhưng có một điểm quan trọng: **`PriorityQueue` không cam kết giữ thứ tự thêm vào đối với các phần tử có độ ưu tiên bằng nhau**. Nếu cần FIFO giữa các phần tử đồng hạng, phải đưa quy tắc đó vào chính cách so sánh.
 
-Giả sử các công việc có tên và mức ưu tiên:
+Bài thuộc chương **Queue và PriorityQueue** của module `JAVA_VERSION_JAVA5`. `PriorityQueue`, `Comparator`, Collections và các nguyên tắc về thứ tự vẫn là nền tảng thiết thực trong Java hiện đại, đặc biệt khi xử lý tác vụ, mô phỏng sự kiện, chọn kết quả xếp hạng và thiết kế bộ lập lịch.
 
-```java
-record Job(String name, int priority, long sequence) {
+Sau bài học, bạn sẽ có thể:
+
+- Phân biệt thứ tự FIFO của queue thông thường với thứ tự ưu tiên của `PriorityQueue`.
+- Giải thích thế nào là **tính ổn định** khi nhiều phần tử được comparator xếp ngang nhau.
+- Viết comparator dùng **priority + sequence number** để đạt FIFO trong cùng mức ưu tiên.
+- Kiểm tra các bẫy về `compare() == 0`, tràn số, đảo thứ tự, đối tượng thay đổi và thứ tự iterator.
+- Phân biệt thứ tự **lấy ra khỏi queue** với thứ tự **thực thi/hoàn thành** trong hệ thống nhiều luồng.
+
+## 2. `Queue` không đồng nghĩa mọi triển khai đều FIFO
+
+`Queue<E>` là interface mô tả các thao tác thêm, xem phần tử đầu và lấy phần tử đầu. Thứ tự phần tử phụ thuộc **hợp đồng của triển khai**.
+
+| Triển khai | Thứ tự lấy phần tử | Tình huống phù hợp |
+| --- | --- | --- |
+| `ArrayDeque` dùng như queue | FIFO: thêm cuối, lấy đầu | Hàng chờ thông thường trong một luồng hoặc có đồng bộ hóa bên ngoài |
+| `LinkedBlockingQueue` | FIFO theo thứ tự queue nhận phần tử, hỗ trợ chờ có điều kiện | Producer/consumer nhiều luồng |
+| `PriorityQueue` | Theo **thứ tự do comparator hoặc natural ordering quyết định** | Lấy công việc “tốt nhất” theo tiêu chí |
+| `PriorityBlockingQueue` | Theo ưu tiên, có thao tác blocking, hỗ trợ nhiều luồng | Consumer nhiều luồng cần ưu tiên, nhưng không mặc nhiên ổn định khi đồng hạng |
+
+Với `PriorityQueue`, **đầu hàng chờ (*head*) là phần tử nhỏ nhất theo thứ tự sắp xếp được áp dụng**. Vì vậy:
+
+- Nếu số **nhỏ hơn** biểu thị ưu tiên **cao hơn** (ví dụ `0` khẩn cấp hơn `10`), có thể so sánh số theo chiều tăng dần.
+- Nếu số **lớn hơn** biểu thị ưu tiên **cao hơn**, hãy đảo **riêng tiêu chí priority** để phần tử có số lớn được lấy trước.
+
+Không được tự suy luận rằng một đối tượng `Task(priority=10)` tự động được ưu tiên hơn `Task(priority=1)`: phải đọc hợp đồng comparator để biết ý nghĩa.
+
+## 3. Comparator quyết định thứ tự, nhưng có thể tạo các phần tử đồng hạng
+
+Ví dụ đơn giản dùng `Integer` làm độ ưu tiên:
+
+~~~java
+import java.util.PriorityQueue;
+import java.util.Queue;
+
+public final class BasicPriorityQueueDemo {
+    public static void main(String[] args) {
+        Queue<Integer> queue = new PriorityQueue<>();
+        queue.offer(5);
+        queue.offer(1);
+        queue.offer(3);
+
+        while (!queue.isEmpty()) {
+            System.out.println(queue.poll());
+        }
+        // 1
+        // 3
+        // 5
+    }
 }
+~~~
 
-Comparator<Job> byPriority = Comparator.comparingInt(Job::priority);
-```
+`PriorityQueue` trong ví dụ sử dụng **natural ordering** của `Integer`, nên `poll()` trả phần tử nhỏ nhất còn lại. Với đối tượng không có natural ordering thích hợp, cần cung cấp `Comparator` tương thích.
 
-Đây là đoạn minh họa đặt trong một lớp phù hợp, với `Comparator` đã được import.
+Giờ xét công việc có **hai thông tin khác nhau**: mã công việc và độ ưu tiên.
 
-Với hai công việc:
-
-```java
-Job first = new Job("A", 1, 0);
-Job second = new Job("B", 1, 1);
-```
-
-`byPriority.compare(first, second)` trả 0 vì comparator chỉ đọc `priority`. Tên khác nhau và sequence khác nhau không tạo khác biệt nếu comparator không xét chúng.
-
-Phân biệt ba câu hỏi:
-
-| Câu hỏi | Cơ chế |
-| --- | --- |
-| Hai phần tử có cùng vị trí ưu tiên không? | Comparator trả 0 hoặc `compareTo` trả 0 |
-| Hai giá trị có bằng nhau theo mô hình đối tượng không? | `equals` |
-| Hai tham chiếu có trỏ đến cùng một đối tượng không? | `==` |
-
-Ba kết quả này không bắt buộc giống nhau. Với `record Job` ở trên, `first.equals(second)` là `false`, trong khi comparator chỉ theo priority vẫn trả 0.
-
-`PriorityQueue` không phải `Set`: comparator trả 0 không khiến nó tự loại phần tử trùng mức ưu tiên. Nếu thêm hai công việc hợp lệ, cả hai lần thêm vẫn có thể thành công và kích thước tăng hai lần.
-
-## 2. Tính ổn định là giữ thứ tự nào?
-
-Trong ngữ cảnh này, thứ tự ổn định nghĩa là: **giữa các phần tử bằng nhau theo khóa ưu tiên chính, thứ tự tương đối lúc tiếp nhận vẫn được giữ khi lấy ra**.
-
-Giả sử tiếp nhận:
-
-```text
-A(priority=2)
-B(priority=1)
-C(priority=2)
-D(priority=1)
-```
-
-Nếu ưu tiên số nhỏ trước và giữ FIFO trong từng mức, kết quả mong muốn là:
-
-```text
-B, D, A, C
-```
-
-`B` đứng trước `D` vì cả hai có priority 1 nhưng `B` được tiếp nhận trước. Tương tự, `A` đứng trước `C` ở priority 2.
-
-Đây không phải FIFO cho toàn bộ hàng đợi. `A` đến trước `B` nhưng vẫn phải nhường do mức ưu tiên khác nhau.
-
-`PriorityQueue` chỉ được cấu hình comparator theo priority không cam kết thứ tự tương đối `B/D` hoặc `A/C`. Kết quả quan sát ở một lần chạy không nâng điều đó thành hợp đồng.
-
-## 3. Vì sao heap có thể đổi vị trí các phần tử đồng hạng?
-
-Heap cần giữ quan hệ cha–con theo comparator để đầu hàng đợi là phần tử có ưu tiên đứng đầu. Nó không cần giữ lịch sử thêm của các phần tử mà comparator coi như nhau.
-
-Khi lấy gốc:
-
-1. Một phần tử ở cuối cấu trúc được đưa vào vùng cần điều chỉnh.
-2. Thao tác đẩy xuống phục hồi quan hệ heap.
-3. Các phần tử có thể đổi vị trí mà vẫn đúng cùng một thứ tự ưu tiên.
-
-Nếu comparator không có thông tin về thứ tự đến, quan hệ heap không có điều kiện nào buộc phần tử đến sớm hơn phải ở trước phần tử đến muộn hơn.
-
-“Không bảo đảm” không có nghĩa mỗi lần chạy phải ngẫu nhiên hoặc kết quả phải thay đổi liên tục. Một JDK và cùng một chuỗi thao tác có thể cho kết quả lặp lại. Điều không hợp lệ là thiết kế chương trình dựa vào kết quả đó như một bảo đảm FIFO của API.
-
-Cũng không dùng thứ tự vòng lặp `for-each`, iterator hoặc `toString()` để kiểm tra tính ổn định của việc lấy ưu tiên. Chúng không bảo đảm duyệt theo thứ tự `poll`.
-
-## 4. Dùng khóa phụ sequence để biểu diễn thứ tự tiếp nhận
-
-Mỗi công việc được gắn một số thứ tự tăng dần tại thời điểm tiếp nhận:
-
-```text
-A(priority=2, sequence=0)
-B(priority=1, sequence=1)
-C(priority=2, sequence=2)
-D(priority=1, sequence=3)
-```
-
-Comparator:
-
-```java
-Comparator<Job> order = Comparator
-        .comparingInt(Job::priority)
-        .thenComparingLong(Job::sequence);
-```
-
-Cách đọc:
-
-1. So sánh priority trước, số nhỏ được lấy trước.
-2. Chỉ khi priority bằng nhau, so sánh sequence.
-3. Sequence nhỏ hơn được lấy trước.
-
-Các công việc khác nhau với sequence khác nhau không còn ngang nhau theo comparator đầy đủ, dù chúng vẫn cùng mức ưu tiên nghiệp vụ. Kết quả FIFO trong từng mức đến từ **quy tắc so sánh do chương trình cung cấp**, không phải vì `PriorityQueue` tự thay đổi thành cấu trúc ổn định.
-
-Khóa phụ phải thực sự phản ánh điều muốn giữ. Tên công việc tăng dần tạo thứ tự từ điển, không phải thứ tự tiếp nhận. ID duy nhất nhưng được tạo không theo thứ tự đến cũng không tự mang nghĩa FIFO.
-
-## 5. Chương trình hoàn chỉnh
-
-Ví dụ dùng Java 17+. Phần đầu kiểm tra comparator và việc giữ đủ các phần tử; phần sau dùng một lớp nhận công việc trên một luồng, tự cấp sequence theo thứ tự gọi `submit`.
-
-Lưu thành `EqualPriorityDemo.java`:
-
-```java
-import java.util.ArrayList;
+~~~java
 import java.util.Comparator;
-import java.util.List;
 import java.util.PriorityQueue;
 
-public class EqualPriorityDemo {
-    record Job(String name, int priority, long sequence) {
+public final class SamePriorityDemo {
+    private record Job(String id, int priority) {}
+
+    public static void main(String[] args) {
+        PriorityQueue<Job> queue = new PriorityQueue<>(
+                Comparator.comparingInt(Job::priority));
+
+        queue.offer(new Job("A", 5));
+        queue.offer(new Job("B", 5));
+        queue.offer(new Job("C", 5));
     }
+}
+~~~
 
-    static final class StableInbox {
-        private final PriorityQueue<Job> queue = new PriorityQueue<>(
-                Comparator.comparingInt(Job::priority)
-                        .thenComparingLong(Job::sequence));
-        private long nextSequence;
+Ví dụ trên có thể đặt trong file `SamePriorityDemo.java`; cú pháp `record` và `comparingInt` được dùng trong Java hiện đại. Comparator chỉ xem `priority`, nên cả ba cặp công việc đều có kết quả so sánh bằng `0`.
 
-        void submit(String name, int priority) {
-            long sequence = nextSequence;
-            nextSequence = Math.incrementExact(nextSequence);
-            queue.offer(new Job(name, priority, sequence));
+**Kết luận quan trọng:** `PriorityQueue` không cam kết `poll()` phải trả theo thứ tự `A, B, C`. Một lần chạy nào đó có thể tình cờ trùng thứ tự thêm vào, nhưng kết quả ấy **không phải hợp đồng** để dựa vào.
+
+## 4. Tính ổn định nghĩa là gì?
+
+Trong bài toán này, **ổn định (*stable ordering*)** nghĩa là: nếu hai phần tử có cùng mức ưu tiên, phần tử được **đưa vào hàng chờ trước** sẽ được **lấy ra trước** (giả sử chưa bị xóa, thay thế hoặc chịu quy tắc khác).
+
+| Điều kiện | Yêu cầu của hệ thống ổn định |
+| --- | --- |
+| `A.priority < B.priority`, số nhỏ ưu tiên cao | Lấy `A` trước `B` bất kể ai được đưa vào trước |
+| `A.priority == B.priority`, thêm `A` rồi `B` | Lấy `A` trước `B` |
+| `A.priority == B.priority`, thêm `B` rồi `A` | Lấy `B` trước `A` |
+| Nhiều phần tử có cùng priority và sequence trùng nhau | Không đủ dữ kiện xác định FIFO; cần sequence duy nhất trong queue |
+
+Cần phân biệt **thứ tự ưu tiên** với **tính ổn định**:
+
+- Ưu tiên xác định mức nào được lấy trước.
+- Ổn định xác định cách phá hòa khi hai công việc có mức bằng nhau.
+
+Nói `PriorityQueue` “không ổn định” **không có nghĩa** nó xử lý priority sai. Nó vẫn bảo đảm đầu queue là phần tử nhỏ nhất theo comparator; chỉ là khi có nhiều phần tử nhỏ nhất tương đương, **một trong số đó** có thể được chọn làm head.
+
+Cũng không nên đồng nhất tính ổn định ở đây với `Collections.sort`. Một thuật toán sắp xếp ổn định có thể giữ thứ tự nguồn khi comparator trả `0`, còn `PriorityQueue` có hợp đồng riêng và không cam kết điều này.
+
+## 5. Vì sao `compare(a, b) == 0` không có nghĩa “cùng một đối tượng”?
+
+`Comparator.compare(a, b)` trả về:
+
+- Số âm nếu `a` đứng trước `b` theo thứ tự comparator.
+- `0` nếu `a` và `b` **tương đương theo tiêu chí so sánh**.
+- Số dương nếu `a` đứng sau `b`.
+
+Nếu comparator chỉ đọc priority, `Job("A", 5)` và `Job("B", 5)` sẽ tương đương theo comparator **dù mã ID và đối tượng khác nhau**.
+
+~~~java
+Comparator<Job> byPriority =
+        Comparator.comparingInt(Job::priority);
+
+Job a = new Job("A", 5);
+Job b = new Job("B", 5);
+
+System.out.println(byPriority.compare(a, b)); // 0
+System.out.println(a.equals(b));               // false
+~~~
+
+`PriorityQueue` **cho phép các phần tử trùng lặp** và cho phép nhiều phần tử được comparator so sánh bằng `0`. Nó không phải `TreeSet`: việc comparator trả `0` không khiến queue tự loại bỏ công việc “trùng ưu tiên”.
+
+Ngược lại, các thao tác như `contains(Object)` và `remove(Object)` được định nghĩa theo quan hệ `equals` của phần tử, không có nghĩa tìm/bỏ tất cả phần tử mang cùng priority. Phân biệt “bằng nhau theo comparator”, “bằng nhau theo `equals`” và “cùng tham chiếu” giúp tránh lỗi khi quản lý các công việc riêng biệt.
+
+## 6. Giải pháp chuẩn: tiêu chí phụ là số thứ tự thêm vào
+
+Để FIFO giữa các phần tử cùng priority, bổ sung một số `sequence` duy nhất, tăng dần khi thêm phần tử:
+
+~~~text
+Khóa xếp thứ tự của một công việc
+       |
+       +-- priority: nhỏ hơn đứng trước
+       |
+       +-- sequence: nếu priority bằng nhau,
+                     nhỏ hơn (đến trước) đứng trước
+~~~
+
+Comparator là **thứ tự từ điển (lexicographic order)** trên cặp `(priority, sequence)`:
+
+1. So sánh `priority`.
+2. Chỉ khi priority bằng nhau mới so sánh `sequence`.
+3. Nếu sequence là duy nhất trong các phần tử của queue, hai công việc khác nhau không còn bị so sánh hòa bởi hai tiêu chí này.
+
+Cần gán sequence vào **thời điểm tiếp nhận/enqueue được xác định trong hợp đồng**, không lấy timestamp thiếu độ phân giải hoặc chỉ lấy ID ngẫu nhiên rồi mặc nhiên gọi đó là FIFO.
+
+### Ví dụ chạy được: hàng chờ ổn định
+
+Ví dụ tự chứa trong file `StablePriorityQueueDemo.java`. Nó sử dụng `PriorityQueue` của Java, `Comparator.comparingInt` và `thenComparingLong`, những API hiện vẫn được dùng trong Java hiện đại.
+
+~~~java
+import java.util.Comparator;
+import java.util.PriorityQueue;
+import java.util.Queue;
+import java.util.Objects;
+
+public final class StablePriorityQueueDemo {
+    private static final class Task {
+        private final String id;
+        private final int priority;
+        private final long sequence;
+
+        private Task(String id, int priority, long sequence) {
+            this.id = Objects.requireNonNull(id, "id");
+            this.priority = priority;
+            this.sequence = sequence;
         }
 
-        Job poll() {
-            return queue.poll();
+        String id() {
+            return id;
+        }
+
+        int priority() {
+            return priority;
+        }
+
+        long sequence() {
+            return sequence;
+        }
+    }
+
+    private static final class StableTaskQueue {
+        private final Queue<Task> tasks = new PriorityQueue<>(
+                Comparator.comparingInt(Task::priority)
+                          .thenComparingLong(Task::sequence));
+
+        private long nextSequence;
+
+        void offer(String id, int priority) {
+            if (nextSequence == Long.MAX_VALUE) {
+                throw new IllegalStateException("Sequence exhausted");
+            }
+            tasks.offer(new Task(id, priority, nextSequence++));
+        }
+
+        Task poll() {
+            return tasks.poll(); // null nếu queue rỗng
+        }
+
+        boolean isEmpty() {
+            return tasks.isEmpty();
         }
     }
 
     public static void main(String[] args) {
-        Comparator<Job> priorityOnly =
-                Comparator.comparingInt(Job::priority);
-        Job a = new Job("A", 1, 0);
-        Job b = new Job("B", 1, 1);
+        StableTaskQueue queue = new StableTaskQueue();
 
-        System.out.println("compare by priority: "
-                + priorityOnly.compare(a, b));
-        System.out.println("equals: " + a.equals(b));
+        queue.offer("A", 5);      // sequence 0
+        queue.offer("B", 5);      // sequence 1
+        queue.offer("URGENT", 1); // sequence 2
+        queue.offer("C", 5);      // sequence 3
 
-        PriorityQueue<Job> tied = new PriorityQueue<>(priorityOnly);
-        tied.offer(a);
-        tied.offer(b);
-        tied.offer(new Job("C", 1, 2));
-        System.out.println("tied size: " + tied.size());
-
-        List<Integer> priorities = new ArrayList<>();
-        while (!tied.isEmpty()) {
-            priorities.add(tied.poll().priority());
-        }
-        System.out.println("polled priorities: " + priorities);
-
-        StableInbox inbox = new StableInbox();
-        inbox.submit("low-A", 5);
-        inbox.submit("critical-A", 1);
-        inbox.submit("critical-B", 1);
-        inbox.submit("low-B", 5);
-
-        Job job;
-        while ((job = inbox.poll()) != null) {
-            System.out.println(job.name()
-                    + " priority=" + job.priority()
-                    + " sequence=" + job.sequence());
+        while (!queue.isEmpty()) {
+            Task task = queue.poll();
+            System.out.println(task.id() + " / " + task.priority());
         }
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+Kết quả có thứ tự được xác định:
 
-```shell
-javac -encoding UTF-8 EqualPriorityDemo.java
-java EqualPriorityDemo
-```
+~~~text
+URGENT / 1
+A / 5
+B / 5
+C / 5
+~~~
 
-Stdout:
+`URGENT` được lấy trước vì có mức priority `1`, nhỏ hơn `5`. Các công việc `A`, `B`, `C` có cùng priority `5` nên được phân xử theo sequence `0, 1, 3` — đúng thứ tự được thêm.
 
-```text
-compare by priority: 0
-equals: false
-tied size: 3
-polled priorities: [1, 1, 1]
-critical-A priority=1 sequence=1
-critical-B priority=1 sequence=2
-low-A priority=5 sequence=0
-low-B priority=5 sequence=3
-```
+Những lựa chọn thiết kế quan trọng:
 
-### Tại sao phần đầu không in tên A, B, C theo một thứ tự cố định?
+- `Task` là đối tượng **bất biến** về priority và sequence trong suốt thời gian nằm trong queue. Điều này giữ comparator ổn định.
+- `nextSequence` được sở hữu bởi một queue; không cần dùng thời gian đồng hồ, vì hai công việc có thể nhận cùng timestamp.
+- Có kiểm tra tràn `long` trước khi gán sequence. Ứng dụng thực tế có thể thiết kế lại vòng đời queue hoặc dùng ID thứ tự khác nếu phải tồn tại qua thời gian cực dài.
+- `StableTaskQueue` này **chỉ dành cho truy cập một luồng hoặc được đồng bộ hóa bên ngoài**. `PriorityQueue` không thread-safe, và việc gán sequence phải gắn với trật tự nhận công việc nếu cần bảo đảm FIFO khi nhiều producer cùng thêm.
 
-Comparator của `tied` chỉ xét priority. Việc lấy đủ ba mức 1 là kết quả được dùng trong bài; thứ tự tên của ba công việc đồng hạng không được API bảo đảm.
+Giải pháp dùng comparator, không đòi sửa thuật toán heap bên trong `PriorityQueue`.
 
-Chương trình chủ động không gán một stdout tên cụ thể cho phần đó. Thay đổi cách triển khai hợp lệ không nên khiến một ví dụ học tập trở thành lời khẳng định sai về FIFO.
+## 7. Số priority lớn hơn nghĩa là ưu tiên cao hơn: đảo đúng tiêu chí
 
-Trong `StableInbox`, comparator có sequence nên các tên ở phần sau có thứ tự được xác định. Hai công việc khẩn cấp cùng priority được lấy theo sequence 1 rồi 2; hai công việc priority 5 theo sequence 0 rồi 3.
+Ở một số hệ thống, priority `100` có nghĩa khẩn cấp hơn `10`. Khi đó cần **đảo chiều so sánh priority**, nhưng với cùng priority vẫn muốn **sequence tăng dần**.
 
-`Math.incrementExact` giúp tránh âm thầm quay vòng bộ đếm `long`. Nếu bộ đếm không thể tăng nữa, thao tác báo lỗi thay vì sinh sequence làm đảo trật tự. Hệ thống sống rất lâu cần chính sách rõ ràng cho tình huống giới hạn đó; không đặt lại bộ đếm khi hàng đợi còn phần tử cũ.
+Đúng:
 
-## 6. Đảo chiều ưu tiên mà vẫn giữ FIFO đồng hạng
+~~~java
+Comparator<Task> byHighPriorityFirst =
+        Comparator.comparingInt(Task::priority)
+                  .reversed()
+                  .thenComparingLong(Task::sequence);
+~~~
 
-Nếu số priority lớn hơn phải được xử lý trước:
+Cách này so priority giảm dần, rồi sequence tăng dần.
 
-```java
-Comparator<Job> order = Comparator
-        .comparingInt(Job::priority)
-        .reversed()
-        .thenComparingLong(Job::sequence);
-```
+Cần đặc biệt tránh viết:
 
-`reversed()` ở đây áp dụng cho thứ tự priority, sau đó khóa sequence vẫn tăng dần.
+~~~java
+Comparator<Task> wrongForFifoTies =
+        Comparator.comparingInt(Task::priority)
+                  .thenComparingLong(Task::sequence)
+                  .reversed();
+~~~
 
-Cẩn thận với:
+Ở đây `reversed()` được áp dụng cho **toàn bộ comparator**, nghĩa là priority giảm dần **và sequence cũng giảm dần**. Kết quả các phần tử đồng hạng đến sau được lấy trước — trái yêu cầu FIFO.
 
-```java
-Comparator<Job> differentOrder = Comparator
-        .comparingInt(Job::priority)
-        .thenComparingLong(Job::sequence)
-        .reversed();
-```
+Nếu cần dùng comparator này bên ngoài ví dụ `StablePriorityQueueDemo`, hãy bảo đảm `Task` là kiểu được truy cập ở đúng phạm vi, rồi tạo `new PriorityQueue<>(byHighPriorityFirst)`. Hai đoạn trên là ví dụ về **cách ghép comparator** chứ không phải hai phương thức cùng tồn tại trong cùng lớp một cách bắt buộc.
 
-Cách thứ hai đảo **toàn bộ** comparator, gồm cả sequence. Nó có thể làm công việc đến sau trong cùng priority đứng trước. Hai biểu thức nhìn gần giống nhưng chính sách đồng hạng khác nhau.
+## 8. Đừng so sánh bằng phép trừ: nguy cơ tràn số và sai hợp đồng comparator
 
-Không tự viết comparator bằng phép trừ như `(int) (a.sequence() - b.sequence())`: hiệu có thể tràn hoặc bị mất thông tin khi ép kiểu. Dùng `thenComparingLong` hoặc `Long.compare`.
+Một lỗi phổ biến:
 
-## 7. Các điều kiện để chính sách ổn định đáng tin
+~~~java
+Comparator<Task> unsafe = (a, b) -> a.priority() - b.priority();
+~~~
 
-### Sequence phải riêng cho từng lần tiếp nhận
+Nếu `a.priority() == Integer.MIN_VALUE` và `b.priority() == Integer.MAX_VALUE`, phép trừ có thể tràn `int`, tạo dấu sai. Comparator có thể vi phạm tính nhất quán cần thiết cho cấu trúc dữ liệu ưu tiên.
 
-Nếu thêm lại cùng một đối tượng có cùng sequence nhiều lần, comparator vẫn có thể coi những lần ấy ngang nhau. Muốn thứ tự theo **mỗi lần thêm**, hãy tạo một bản ghi bao ngoài mới và cấp sequence mới cho lần thêm đó.
+Với sequence kiểu `long`, cách ép kết quả hiệu sang `int` càng nguy hiểm:
 
-Các hàng đợi khác nhau có thể có bộ đếm riêng nếu chỉ cần FIFO trong từng hàng đợi. Nếu gộp dữ liệu từ nhiều nguồn, cần xác định một thứ tự chung thay vì giả định các bộ đếm cục bộ không trùng.
+~~~java
+Comparator<Task> alsoUnsafe =
+        (a, b) -> (int) (a.sequence() - b.sequence());
+~~~
 
-### Khóa so sánh không được âm thầm thay đổi
+Thay vào đó:
 
-Thay priority hoặc sequence của một phần tử đang nằm trong heap không tự làm nó được đưa về vị trí đúng. Dùng khóa bất biến như record trong chương trình, hoặc xây dựng quy trình loại bỏ rồi thêm lại phiên bản mới phù hợp.
+~~~java
+Comparator<Task> safe = (a, b) -> {
+    int byPriority = Integer.compare(a.priority(), b.priority());
+    return byPriority != 0
+            ? byPriority
+            : Long.compare(a.sequence(), b.sequence());
+};
+~~~
 
-Việc thử `peek` hoặc `poll` nhiều lần không phải cơ chế thông báo rằng khóa đã đổi.
+Hoặc dùng cách tạo comparator có kiểu rõ ràng:
 
-### Nhiều luồng cần xác định rõ thứ tự “đến”
+~~~java
+Comparator<Task> safeDeclarative =
+        Comparator.comparingInt(Task::priority)
+                  .thenComparingLong(Task::sequence);
+~~~
 
-`PriorityQueue` không an toàn khi nhiều luồng cùng truy cập và có luồng sửa. Thay bộ đếm bằng `AtomicLong` không tự làm toàn bộ cấu trúc an toàn.
+Bên cạnh tránh tràn số, comparator phải tuân thủ quan hệ thứ tự nhất quán: phản xứng dấu khi đảo đối số, có tính bắc cầu và không thay đổi bất thường giữa các lần so sánh với cùng dữ liệu. Không nên dùng random, thời gian hiện tại, hoặc trạng thái ngoài dễ thay đổi **bên trong `compare`** để phá hòa.
 
-Ngay cả với một hàng đợi đồng thời, cấp sequence trước khi thêm cũng có thể tạo khác biệt giữa “thứ tự cấp số” và “thứ tự thật sự thêm”: luồng nhận số nhỏ có thể bị dừng trong khi luồng nhận số lớn đã thêm xong.
+**Sequence được gán một lần lúc nhận công việc** khác với việc gọi `System.nanoTime()` mỗi lần comparator chạy. Cách thứ hai làm thứ tự thay đổi theo thời điểm so sánh và có thể phá tính đúng đắn của heap.
 
-Nếu cần FIFO theo một điểm tiếp nhận duy nhất, phải thiết kế thao tác cấp số và thêm phù hợp với điểm đó, chẳng hạn bảo vệ cả hai bằng cùng cơ chế đồng bộ. Bên lấy dữ liệu cũng cần tuân thủ hợp đồng đồng thời của cấu trúc.
+## 9. Heap không phải một danh sách đã được sắp xếp
 
-`PriorityBlockingQueue` hỗ trợ truy cập đồng thời nhưng bản thân nó cũng không cam kết thứ tự giữa các phần tử bằng nhau về priority. Khóa phụ vẫn cần thiết nếu ứng dụng yêu cầu.
+`PriorityQueue` thường được triển khai bằng **heap**. Tính chất cốt lõi của heap là dễ lấy được phần tử tốt nhất ở đầu, không phải toàn bộ phần tử bên trong đều ở thứ tự tăng dần.
 
-## 8. Ổn định không đồng nghĩa với mọi dạng công bằng
-
-Một hàng đợi giữ FIFO trong cùng priority vẫn có thể trì hoãn công việc priority thấp khi công việc ưu tiên cao liên tục xuất hiện.
-
-Khóa sequence trong comparator trên chỉ được xét sau priority. Nó không làm công việc cũ tự được tăng ưu tiên.
-
-Nếu nghiệp vụ cần chống chờ quá lâu, có thể cần chính sách khác như chia lượt theo nhóm hoặc điều chỉnh ưu tiên theo tuổi chờ. Chính sách đó cần thuật toán riêng; comparator đọc thời gian thay đổi liên tục có thể làm quan hệ heap mất hiệu lực nếu các khóa đổi mà cấu trúc không được cập nhật.
-
-Cũng cần phân biệt thứ tự lấy ra với thứ tự hoàn tất. Nhiều worker có thể lấy công việc theo thứ tự đã định nhưng hoàn thành khác thứ tự do thời gian xử lý khác nhau. Hàng đợi ổn định không tự tuần tự hóa toàn bộ quá trình thực thi.
-
-## 9. Cách kiểm chứng đúng
-
-| Điều muốn kiểm chứng | Cách quan sát |
+| Thao tác | Đặc tính quan trọng |
 | --- | --- |
-| Không mất phần tử đồng hạng | Kiểm tra số phần tử và dữ liệu sau khi lấy hết |
-| Đúng thứ tự priority | So sánh các khóa khi `poll` |
-| FIFO trong từng priority | So sánh sequence tăng dần trong từng nhóm |
-| Không phụ thuộc iterator | Dùng chuỗi `poll`, có thể trên bản sao |
-| Có khóa phụ đầy đủ | Kiểm tra những cặp cùng priority nhưng khác thời điểm tiếp nhận |
+| `offer(e)` | Thêm phần tử theo trật tự ưu tiên, thông thường `O(log n)` |
+| `peek()` | Xem head mà không xóa, `O(1)`; trả `null` khi rỗng |
+| `poll()` | Lấy và xóa head, thông thường `O(log n)`; trả `null` khi rỗng |
+| `element()` | Xem head nhưng ném `NoSuchElementException` nếu rỗng |
+| `remove()` | Lấy và xóa head nhưng ném `NoSuchElementException` nếu rỗng |
+| `iterator()` hoặc `toArray()` | **Không bảo đảm thứ tự ưu tiên hay FIFO** |
+| `remove(Object)` / `contains(Object)` | Tìm theo phần tử, thường `O(n)` |
 
-Đừng viết bài kiểm tra đòi tên đồng hạng phải ra theo FIFO khi comparator chỉ xét priority. Khi đó, bài kiểm tra đang đòi một hợp đồng mà cấu trúc chưa được thiết kế để cung cấp.
+Nếu muốn xuất danh sách công việc theo đúng thứ tự sẽ được xử lý, hãy tạo một queue **bản sao** và gọi `poll()` trên bản sao, hoặc sắp xếp một bản sao danh sách bằng comparator phù hợp. Đừng nghĩ vòng lặp `for (Task task : queue)` tương đương với việc lần lượt lấy head.
 
-## 10. Tự kiểm tra
+~~~java
+PriorityQueue<Integer> queue = new PriorityQueue<>();
+queue.offer(3);
+queue.offer(1);
+queue.offer(2);
 
-1. Comparator trả 0 có khiến `PriorityQueue` bỏ một phần tử như tập hợp không?
-2. Thấy A luôn ra trước B trong các lần chạy hiện tại có chứng minh FIFO được bảo đảm không?
-3. Dùng tên tăng dần làm khóa phụ có giữ thứ tự tiếp nhận không?
-4. Đặt `reversed()` sau cả chuỗi priority và sequence thay đổi điều gì?
-5. Hàng đợi lấy ra theo FIFO đồng hạng có bảo đảm các công việc hoàn tất cùng thứ tự không?
+// Không cam kết 1, 2, 3:
+for (int number : queue) {
+    System.out.println(number);
+}
 
-Đáp án:
+// Cam kết thứ tự ưu tiên vì dùng poll():
+while (!queue.isEmpty()) {
+    System.out.println(queue.poll()); // 1, 2, 3
+}
+~~~
 
-1. Không.
-2. Không; cần dựa vào hợp đồng và comparator.
-3. Không, trừ khi tên thật sự được thiết kế mã hóa thứ tự ấy.
-4. Đảo cả khóa phụ, nên sequence lớn có thể đứng trước trong cùng priority.
-5. Không; thực thi đồng thời và thời lượng xử lý là vấn đề riêng.
+Ngay cả `stream().sorted(comparator)` cũng không phải một biện pháp khôi phục FIFO đã mất nếu comparator chỉ xét priority: phần tử nguồn của `PriorityQueue` không có encounter order được bảo đảm, và comparator vẫn trả `0` giữa các phần tử đồng hạng. Nếu cần thứ tự chặt chẽ, **tiêu chí phá hòa phải là một phần của dữ liệu và comparator**.
 
-## Tài liệu đối chiếu
+## 10. Không thay đổi khóa sắp xếp khi đối tượng đang nằm trong queue
 
-Xem hợp đồng đồng hạng của [PriorityQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/PriorityQueue.html), phép ghép khóa của [Comparator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Comparator.html) và ghi chú về khóa phụ của [PriorityBlockingQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/PriorityBlockingQueue.html).
+Một heap không tự biết rằng người dùng đã sửa trường mà comparator dùng. Ví dụ:
+
+~~~java
+class MutableTask {
+    int priority;
+
+    MutableTask(int priority) {
+        this.priority = priority;
+    }
+}
+
+PriorityQueue<MutableTask> queue = new PriorityQueue<>(
+        Comparator.comparingInt(task -> task.priority));
+
+MutableTask task = new MutableTask(10);
+queue.offer(task);
+task.priority = 0; // Queue không tự reheapify vì sự thay đổi này.
+~~~
+
+Đoạn trên chỉ minh họa vấn đề; khi có nhiều phần tử trong heap, thay đổi priority tại chỗ có thể khiến `peek()` hoặc `poll()` không phản ánh ngay thứ tự mong muốn. Kết quả tình cờ đúng trong một tình huống nhỏ **không chứng minh thao tác sửa là an toàn**.
+
+Cách thiết kế đáng tin cậy:
+
+1. Dùng đối tượng bất biến cho các trường mà comparator đọc.
+2. Muốn cập nhật độ ưu tiên, **loại bỏ phần tử cũ trước**, sau đó thêm một phần tử mới với priority mới (và quy tắc sequence được xác định rõ).
+3. Nếu số lần cập nhật priority rất lớn, cân nhắc một cấu trúc dữ liệu/thuật toán khác được thiết kế cho thao tác cập nhật khóa; không kỳ vọng `PriorityQueue` có phép `decreaseKey` công khai như một priority heap chuyên dụng.
+
+`remove(Object)` trên `PriorityQueue` tìm tuyến tính và sử dụng `equals`, nên với nhu cầu cập nhật thường xuyên cần đánh giá chi phí `O(n)` và cách xác định phần tử cần xóa. Nếu muốn giữ thứ tự enqueue cũ khi cập nhật priority, chính hợp đồng phải quy định có giữ sequence ban đầu hay cấp sequence mới; không thể để chi tiết triển khai quyết định thay người dùng.
+
+## 11. Queue ổn định có đồng nghĩa hệ thống xử lý công bằng không?
+
+**Không.** Thứ tự lấy khỏi queue chỉ là một phần của câu chuyện:
+
+- Với một consumer đơn luồng, nếu mỗi công việc được thực thi tuần tự ngay sau `poll()`, thứ tự bắt đầu xử lý có thể khớp thứ tự lấy.
+- Với nhiều consumer, công việc được lấy trước **chưa chắc bắt đầu hoặc hoàn thành trước**. Lập lịch thread, thời gian xử lý và I/O vẫn ảnh hưởng.
+- Nếu liên tục có công việc ưu tiên cao hơn được thêm vào, công việc ưu tiên thấp có thể chờ rất lâu (*starvation*) dù giữa các phần tử cùng priority vẫn FIFO.
+- Quy tắc phá hòa theo sequence không thay thế cơ chế deadline, aging, quota, timeout hay chính sách fairness nếu sản phẩm cần các yêu cầu đó.
+
+Vì vậy, hãy định nghĩa rõ **loại ổn định** mà hệ thống cam kết:
+
+| Cam kết | Cần kỹ thuật nào? |
+| --- | --- |
+| Thứ tự lấy công việc khỏi queue khi cùng priority | Comparator có tie-break sequence |
+| Thứ tự nhận công việc giữa nhiều producer | Xác định điểm tuần tự hóa enqueue và gán sequence phù hợp |
+| Thứ tự bắt đầu thực thi | Điều phối consumer phù hợp, không chỉ heap |
+| Thứ tự hoàn thành | Có cơ chế thực thi tuần tự/ghép kết quả theo thứ tự riêng |
+| Tránh starvation của priority thấp | Chính sách lập lịch bổ sung như aging hoặc quota |
+
+Tính ổn định được bàn trong bài này chủ yếu là **ổn định khi `poll()` các phần tử đồng hạng**.
+
+## 12. `PriorityBlockingQueue` trong hệ thống đa luồng
+
+Khi nhiều producer hoặc consumer truy cập đồng thời, `PriorityQueue` **không thread-safe**. Một lựa chọn chuẩn trong Java là `PriorityBlockingQueue`:
+
+~~~java
+import java.util.Comparator;
+import java.util.concurrent.PriorityBlockingQueue;
+
+public final class ConcurrentPriorityDemo {
+    private record WorkItem(String id, int priority, long sequence) {}
+
+    public static void main(String[] args) throws InterruptedException {
+        PriorityBlockingQueue<WorkItem> queue =
+                new PriorityBlockingQueue<>(
+                        11,
+                        Comparator.comparingInt(WorkItem::priority)
+                                  .thenComparingLong(WorkItem::sequence));
+
+        queue.offer(new WorkItem("A", 5, 0));
+        System.out.println(queue.take().id()); // A
+    }
+}
+~~~
+
+`PriorityBlockingQueue` bảo đảm truy cập concurrent phù hợp và có phương thức `take()` để đợi khi queue đang rỗng. Nhưng **nó cũng không bảo đảm FIFO giữa các phần tử được comparator xếp ngang nhau**, nếu chưa thêm tiêu chí phụ.
+
+Điều đặc biệt quan trọng trong đa luồng: **gán sequence và `offer` có thể bị đảo thứ tự giữa các thread** nếu không được điều phối.
+
+~~~text
+Producer A: được sequence 10 --------- tạm dừng --------> offer(A)
+Producer B:             được sequence 11 -> offer(B)
+Consumer :                                -> take() B
+~~~
+
+Trong ví dụ, `B` có thể được lấy trước vì `A` chưa vào queue khi consumer lấy `B`, dù `A` có sequence nhỏ hơn. Comparator chỉ sắp xếp **các phần tử đang hiện diện trong queue tại thời điểm lấy**, không thể trì hoãn để chờ phần tử có sequence thấp hơn chưa được enqueue.
+
+Nếu hợp đồng yêu cầu FIFO theo **thứ tự thao tác enqueue đã được tuần tự hóa**, cần tạo thứ tự tiếp nhận xác định và phối hợp việc gán sequence với thao tác thêm, ví dụ qua một cổng producer được đồng bộ hóa hoặc luồng tiếp nhận duy nhất. `AtomicLong.getAndIncrement()` tạo sequence duy nhất an toàn giữa các thread nhưng **chỉ riêng nó không bảo đảm thứ tự sequence trùng với thời điểm các lời gọi `offer` thực sự hoàn tất**.
+
+Lưu ý vận hành: `PriorityBlockingQueue` là hàng chờ **không bị giới hạn dung lượng về mặt logic** dù constructor nhận `initialCapacity`; tham số đó chỉ là kích thước khởi tạo, không phải giới hạn tối đa. Cần có backpressure hoặc giới hạn nhận việc riêng nếu tốc độ sản xuất có thể vượt tiêu thụ. Không sử dụng `PriorityBlockingQueue` để thay thế một hàng chờ bounded nếu hợp đồng yêu cầu chặn producer khi đầy.
+
+## 13. Kiểm thử đúng: đừng biến một hành vi tình cờ thành hợp đồng
+
+Nếu test chỉ tạo ba phần tử cùng priority rồi thấy kết quả theo thứ tự thêm vào, không nên kết luận `PriorityQueue` mặc định ổn định. Một test đáng tin cậy cần kiểm tra **giải pháp có tie-break rõ ràng**, thay vì mặc định mong chờ một kết quả không được cam kết.
+
+### Kiểm tra queue có sequence
+
+~~~java
+import java.util.Comparator;
+import java.util.PriorityQueue;
+
+public final class StablePriorityCheck {
+    record Item(String id, int priority, long sequence) {}
+
+    public static void main(String[] args) {
+        PriorityQueue<Item> queue = new PriorityQueue<>(
+                Comparator.comparingInt(Item::priority)
+                          .thenComparingLong(Item::sequence));
+
+        queue.offer(new Item("A", 5, 0));
+        queue.offer(new Item("B", 5, 1));
+        queue.offer(new Item("Urgent", 1, 2));
+        queue.offer(new Item("C", 5, 3));
+
+        assertEquals("Urgent", queue.poll().id());
+        assertEquals("A", queue.poll().id());
+        assertEquals("B", queue.poll().id());
+        assertEquals("C", queue.poll().id());
+        if (queue.poll() != null) {
+            throw new AssertionError("Expected an empty queue");
+        }
+    }
+
+    private static void assertEquals(String expected, String actual) {
+        if (!expected.equals(actual)) {
+            throw new AssertionError(
+                    "Expected " + expected + " but got " + actual);
+        }
+    }
+}
+~~~
+
+Đây là kiểm thử dùng Java thuần, không yêu cầu thư viện test. Trong dự án có JUnit, có thể chuyển sang `assertEquals` và tập hợp nhiều test case.
+
+Những kiểm thử bổ sung nên có:
+
+1. Nhiều phần tử priority giống nhau nhưng sequence khác nhau, chèn xen kẽ các priority khác.
+2. Priority âm hoặc sát giới hạn `Integer.MIN_VALUE`/`Integer.MAX_VALUE` để xác nhận comparator không dùng phép trừ gây tràn.
+3. Thứ tự ưu tiên đảo chiều với **sequence vẫn tăng dần**.
+4. Queue rỗng: `peek()` và `poll()` trả `null`.
+5. Phần tử có sequence không duy nhất do lỗi dữ liệu: kiểm tra chính sách tạo sequence, không dựa vào heap tự phân xử.
+6. Truy cập nhiều luồng: kiểm thử quy tắc thứ tự tiếp nhận và nhận việc, phân biệt thứ tự `take()` và thời gian hoàn tất.
+
+Để kiểm tra comparator độc lập, có thể xác nhận với hai công việc đồng hạng `A(seq=1)` và `B(seq=2)` rằng `compare(A,B) < 0` và `compare(B,A) > 0`, đồng thời tính nhất quán khi so sánh lại các phần tử bất biến.
+
+## 14. Bảng sai lầm thường gặp
+
+| Sai lầm | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Nghĩ `PriorityQueue` giống FIFO queue | Công việc đồng hạng có thể bị lấy khác thứ tự đến | Dùng `ArrayDeque` nếu chỉ cần FIFO; nếu cần ưu tiên, thêm sequence |
+| Comparator chỉ đọc priority nhưng đòi FIFO giữa đồng hạng | Comparator trả `0` với mọi công việc cùng priority | So tiếp sequence có ý nghĩa và duy nhất |
+| Dùng timestamp làm sequence mà không kiểm tra trùng | Hai tác vụ có thể có cùng timestamp | Dùng bộ đếm thứ tự tiếp nhận |
+| Viết `a.priority - b.priority` | Tràn số, đảo dấu so sánh | Dùng `Integer.compare`/`comparingInt` |
+| Dùng `(int)(a.sequence - b.sequence)` | Tràn hoặc cắt mất bit, thứ tự sai | Dùng `Long.compare`/`thenComparingLong` |
+| Gọi `reversed()` sau khi ghép cả priority và sequence | Đảo luôn thứ tự enqueue, biến FIFO đồng hạng thành LIFO | Chỉ đảo comparator priority trước khi thêm tie-break |
+| Tự sửa priority của phần tử đang nằm trong heap | Heap không tự tái sắp xếp | Bỏ phần tử cũ và thêm phần tử mới có khóa bất biến |
+| Duyệt `iterator()` rồi tưởng thứ tự đã ưu tiên | Iterator không phải chuỗi `poll()` | Lấy bằng `poll()` hoặc sắp xếp bản sao theo comparator |
+| Dùng `PriorityQueue` nhiều producer/consumer không đồng bộ | Data race và hành vi không an toàn | Dùng `PriorityBlockingQueue` hoặc cơ chế đồng bộ phù hợp |
+| Dùng `AtomicLong` rồi mặc định bảo đảm thứ tự hoàn tất enqueue | Sequence có thể được cấp trước nhưng `offer` thực hiện sau | Đồng bộ hóa quy trình tiếp nhận nếu cần cam kết nghiêm ngặt |
+| Nghĩ stable priority queue bảo đảm fairness/không starvation | Priority thấp vẫn có thể chờ vô hạn | Thiết kế chính sách lập lịch và backpressure |
+| Nghĩ `PriorityBlockingQueue(initialCapacity)` có giới hạn tối đa | Producer có thể tạo backlog lớn | Giới hạn nhận việc ở tầng điều phối |
+
+## 15. Bài tập tình huống và lời giải
+
+Một dịch vụ nhận các tác vụ theo thứ tự sau (số **nhỏ hơn** nghĩa là ưu tiên **cao hơn**):
+
+| Thứ tự nhận | ID | Priority |
+| ---: | --- | ---: |
+| 1 | `A` | 3 |
+| 2 | `B` | 1 |
+| 3 | `C` | 3 |
+| 4 | `D` | 2 |
+| 5 | `E` | 1 |
+
+**Yêu cầu:** Các tác vụ có priority khác nhau phải theo priority; các tác vụ cùng priority phải theo FIFO. Hãy xác định thứ tự `poll()`, đề xuất comparator và trả lời:
+
+1. Vì sao comparator chỉ `comparingInt(Task::priority)` chưa đủ?
+2. Thêm `sequence` có ảnh hưởng đến việc ưu tiên `B` so với `A` không?
+3. Nếu dùng priority lớn đứng trước, phải đổi comparator như thế nào mà vẫn giữ FIFO trong nhóm?
+4. Nếu chạy bằng hai worker thread, thứ tự kết thúc có nhất thiết giống thứ tự `poll()` không?
+5. Nếu `E` được tạo sequence trước `D` nhưng `offer(E)` xảy ra sau `D` do cạnh tranh giữa producer, cần làm gì để định nghĩa “thứ tự đến” chính xác?
+
+### Lời giải
+
+Thứ tự `poll()` ổn định là **`B, E, D, A, C`**: priority `1` trước `2` trước `3`; trong priority `1` thì `B` trước `E`, trong priority `3` thì `A` trước `C`.
+
+Comparator cho số nhỏ đứng trước:
+
+~~~java
+Comparator<Task> comparator =
+        Comparator.comparingInt(Task::priority)
+                  .thenComparingLong(Task::sequence);
+~~~
+
+Với yêu cầu số lớn đứng trước:
+
+~~~java
+Comparator<Task> comparator =
+        Comparator.comparingInt(Task::priority)
+                  .reversed()
+                  .thenComparingLong(Task::sequence);
+~~~
+
+Giải thích: comparator chỉ xét priority không bảo đảm thứ tự giữa `A` và `C` hoặc giữa `B` và `E`. Sequence chỉ phá hòa khi priority bằng nhau; không làm `A` (priority `3`) vượt `B` (priority `1`). Hai worker có thể hoàn thành khác thứ tự lấy việc. Với producer đồng thời, phải định nghĩa điểm tiếp nhận được tuần tự hóa và gán sequence phù hợp; chỉ có sequence cấp phát trước `offer` chưa chứng minh được thứ tự enqueue thực tế.
+
+Hai đoạn comparator trên là ví dụ thay thế nhau; `Task` cần cung cấp hai accessor tương ứng như trong `StablePriorityQueueDemo`.
+
+## 16. Checklist áp dụng trong dự án
+
+Trước khi chọn `PriorityQueue` hoặc `PriorityBlockingQueue`:
+
+1. **Xác định ý nghĩa priority:** Số lớn hay nhỏ được ưu tiên; có bao nhiêu mức?
+2. **Chốt hợp đồng tie-break:** Nếu cùng mức, có cần FIFO, theo deadline hay theo ID ổn định khác?
+3. **Thiết kế comparator tổng quát:** So priority trước, sequence sau; tránh phép trừ có thể tràn và tránh đảo nhầm tie-break.
+4. **Định nghĩa thời điểm cấp sequence:** Với một producer hay nhiều producer, cần quy tắc thứ tự nhận rõ ràng.
+5. **Giữ khóa sắp xếp bất biến:** Không sửa priority/sequence trong heap rồi kỳ vọng queue tự cập nhật.
+6. **Chọn cấu trúc phù hợp:** FIFO thuần thì dùng FIFO queue; ưu tiên đơn luồng thì `PriorityQueue`; ưu tiên nhiều luồng thì `PriorityBlockingQueue` và kiểm soát tải.
+7. **Không nhầm các thứ tự:** Thứ tự `poll()`, bắt đầu xử lý và hoàn tất có thể khác nhau.
+8. **Kiểm thử hợp đồng được cam kết:** Xác nhận tie-break, biên số nguyên, đường xử lý rỗng và tình huống concurrent.
+9. **Cân nhắc fairness:** Tính ổn định trong một nhóm không giải quyết starvation giữa các nhóm.
+10. **Đừng dựa vào iterator:** Nếu cần dãy đã xếp theo tiêu chí ưu tiên, dùng `poll()` trên bản sao hoặc sắp xếp bản sao theo cùng comparator.
+
+**Thông điệp cốt lõi:** `PriorityQueue` bảo đảm lấy phần tử tốt nhất theo **thứ tự so sánh**, nhưng **không bảo đảm FIFO giữa các phần tử mà comparator coi ngang nhau**. Khi nghiệp vụ yêu cầu tính ổn định, hãy biến quy tắc đến trước thành tiêu chí so sánh thứ hai bằng một sequence rõ ràng, bất biến và được gán nhất quán. Đây là cách thiết kế còn thiết thực trong Java hiện đại với collections, task scheduling và các hệ thống xử lý bất đồng bộ.

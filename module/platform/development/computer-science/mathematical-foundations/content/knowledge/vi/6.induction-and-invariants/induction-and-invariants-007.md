@@ -1,443 +1,331 @@
 # Quy nạp nhiều biến và thứ tự từ điển
 
-Một tính chất có thể phụ thuộc vào hai chỉ số, chẳng hạn kích thước hai chuỗi, số hàng và số cột của một bảng hoặc hai tham số của một hàm đệ quy. Khi đó, câu “giả sử đúng với trường hợp nhỏ hơn” chưa đủ rõ: nhỏ hơn theo tổng hai chỉ số, theo từng thành phần hay ưu tiên một chỉ số trước?
+Quy nạp toán học thường được giới thiệu với một biến tự nhiên \(n\): chứng minh trường hợp cơ sở, rồi chứng minh mệnh đề ở \(n\) kéo theo mệnh đề ở \(n+1\). Trong khoa học máy tính, nhiều trạng thái có nhiều thành phần, chẳng hạn một ô trong bảng hai chiều, một cặp số trong thuật toán hoặc một bộ chỉ số trong cấu trúc dữ liệu. Khi đó, ta cần mở rộng cách quy nạp để lập luận trên nhiều biến.
 
-Quy nạp nhiều biến cần một cách tổ chức những trường hợp đã biết và những trường hợp mới. Thứ tự từ điển cung cấp một lựa chọn quan trọng: so thành phần thứ nhất trước; chỉ khi thành phần đó bằng nhau mới so thành phần tiếp theo. Nhờ vậy, một tham số có thể tăng khi một tham số được ưu tiên hơn đã giảm.
+Quy nạp nhiều biến cho phép chứng minh một tính chất đúng với mọi bộ số tự nhiên. Quy nạp theo thứ tự từ điển (lexicographic induction) sắp các bộ thành một thứ tự có cấu trúc: so sánh thành phần đầu tiên khác nhau. Đây cũng là nền tảng để chứng minh một thuật toán kết thúc khi một thành phần giảm, còn các thành phần phía sau có thể thay đổi hoặc tăng lên.
 
-Trong chương **Quy nạp và bất biến**, kỹ năng này giúp lập luận về bảng quy hoạch động, các đối tượng có nhiều kích thước và sự kết thúc của đệ quy có nhiều tham số.
+## 1. Ôn lại quy nạp trên một biến
 
-## 1. Mục tiêu có nhiều biến phải được viết đúng lượng từ
+Với \(P(n)\) là mệnh đề về số tự nhiên \(n\), nguyên lý quy nạp toán học phát biểu rằng nếu:
 
-Quy ước:
+1. **Cơ sở:** \(P(0)\) đúng.
+2. **Bước quy nạp:** với mọi \(n\in\mathbb N\), \(P(n)\rightarrow P(n+1)\).
 
-\[
-\mathbb N=\{0,1,2,\ldots\}.
-\]
+thì \(P(n)\) đúng với mọi \(n\in\mathbb N\). Trong bài này, ta dùng quy ước \(\mathbb N=\{0,1,2,\ldots\}\). Nếu một bài toán bắt đầu từ 1 hoặc một số \(n_0\), chỉ cần thay trường hợp cơ sở và miền chỉ số tương ứng.
 
-Giả sử cần chứng minh:
-
-\[
-\forall m\in\mathbb N,\forall n\in\mathbb N,\ P(m,n).
-\]
-
-Ta cần bao phủ mọi cặp \((m,n)\in\mathbb N^2\), không chỉ đường chéo \((0,0),(1,1),(2,2),\ldots\).
-
-Nếu chứng minh \(P(k,k)\rightarrow P(k+1,k+1)\) từ cơ sở \(P(0,0)\), ta mới có kết quả trên đường chéo. Các cặp \((0,1),(1,0),(2,5)\) vẫn chưa được xử lý.
-
-Một bước chuyển phải được đánh giá cùng với các trường hợp cơ sở để biết chính xác chúng bao phủ phần nào của miền hai chiều.
-
-## 2. Quy nạp lồng nhau
-
-Một cách tự nhiên là coi mỗi hàng là một phát biểu lớn:
+Ví dụ, để chứng minh:
 
 \[
-Q(m):\quad\forall n\in\mathbb N,\ P(m,n).
+1+2+\cdots+n=\frac{n(n+1)}2,
 \]
 
-Sau đó quy nạp theo \(m\).
-
-### 2.1. Cơ sở ngoài
-
-Cần chứng minh:
-
-\[
-Q(0),\quad\text{tức là}\quad
-\forall n\in\mathbb N,\ P(0,n).
-\]
-
-Nếu điều này chưa có trực tiếp, có thể dùng quy nạp bên trong theo \(n\): chứng minh \(P(0,0)\), rồi chứng minh \(P(0,n)\rightarrow P(0,n+1)\).
-
-Chỉ kiểm tra \(P(0,0)\) chưa tự chứng minh toàn bộ hàng 0.
-
-### 2.2. Bước ngoài
-
-Giả sử:
-
-\[
-Q(k):\quad\forall n\in\mathbb N,\ P(k,n).
-\]
-
-Cần chứng minh \(Q(k+1)\), tức toàn bộ hàng \(k+1\). Ta có thể lại quy nạp theo \(n\):
-
-- Cơ sở trong: chứng minh \(P(k+1,0)\).
-- Bước trong: giả sử \(P(k+1,n)\), chứng minh \(P(k+1,n+1)\).
-
-Ở bước trong, có thể dùng cả:
-
-\[
-\forall t\in\mathbb N,\ P(k,t)
-\]
-
-và:
-
-\[
-P(k+1,n).
-\]
-
-Thông tin của hàng trước đúng với **mọi** chỉ số thứ hai. Thông tin của hàng hiện tại mới chỉ được cấp đến mức giả thiết trong đang cho phép.
-
-### 2.3. Lỗi về phạm vi giả thiết
-
-Nếu chỉ giả sử \(P(k,n)\) cho một \(n\) cụ thể, ta không được tự dùng \(P(k,n+10)\). Ngược lại, khi giả thiết ngoài là \(\forall t\,P(k,t)\), ta có quyền thay \(t\) bằng một giá trị phù hợp, miễn là nó nằm trong miền.
-
-Viết tên hai giả thiết “ngoài” và “trong” giúp người đọc biết mỗi lần áp dụng đang dựa vào thông tin nào.
-
-## 3. Quy nạp theo tổng hai chỉ số
-
-Khi các trường hợp phụ đều giảm tổng kích thước, có thể đặt:
-
-\[
-t=m+n.
-\]
-
-Một lựa chọn là:
-
-\[
-Q(t):\quad
-\forall m,n\in\mathbb N,
-\ m+n=t\rightarrow P(m,n).
-\]
-
-Sau đó chứng minh \(Q(t)\) bằng quy nạp trên \(t\). Mỗi lớp \(m+n=t\) là một đường chéo của lưới chỉ số.
-
-Nếu chứng minh một cặp có tổng \(t+1\) chỉ dùng những cặp có tổng đúng bằng \(t\), quy nạp thường trên \(Q(t)\) có thể đủ. Nếu cần dùng nhiều tổng nhỏ hơn, có thể dùng quy nạp mạnh hoặc đặt mục tiêu tích lũy \(m+n\le t\).
-
-Không được dùng một trường hợp có tổng lớn hơn trong khi chỉ có giả thiết về các tổng nhỏ hơn.
-
-## 4. Ví dụ: Đếm đường đi trên lưới
-
-Gọi \(G(m,n)\) là số đường đi từ \((0,0)\) đến \((m,n)\), mỗi bước chỉ đi sang phải một đơn vị hoặc lên trên một đơn vị.
-
-Ta có:
-
-\[
-G(m,0)=G(0,n)=1.
-\]
-
-Với \(m,n>0\), bước cuối đi đến từ \((m-1,n)\) hoặc \((m,n-1)\), hai loại không trùng nhau, nên:
-
-\[
-G(m,n)=G(m-1,n)+G(m,n-1).
-\]
-
-**Mệnh đề.** Với mọi \(m,n\in\mathbb N\):
-
-\[
-G(m,n)=\binom{m+n}{m}.
-\]
-
-Ở đây \(\binom ab=a!/[b!(a-b)!]\) với \(0\le b\le a\), và \(0!=1\).
-
-### Chứng minh theo tổng t = m + n
-
-**Cơ sở t = 0.** Khi đó \(m=n=0\). Có một đường đi rỗng, nên:
-
-\[
-G(0,0)=1=\binom00.
-\]
-
-**Bước quy nạp.** Giả sử công thức đúng với mọi cặp có tổng \(t\). Xét cặp \((m,n)\) có tổng \(t+1\).
-
-Nếu \(m=0\) hoặc \(n=0\), kết quả đúng theo công thức ở biên và \(\binom a0=\binom aa=1\).
-
-Nếu \(m,n>0\), cả hai cặp \((m-1,n)\) và \((m,n-1)\) đều có tổng \(t\). Theo giả thiết quy nạp:
+ta kiểm tra \(n=0\), khi hai vế đều bằng 0. Giả sử công thức đúng tại \(n\), khi đó:
 
 \[
 \begin{aligned}
-G(m,n)
-&=G(m-1,n)+G(m,n-1)\\
-&=\binom{t}{m-1}+\binom{t}{m}\\
-&=\binom{t+1}{m}\\
-&=\binom{m+n}{m}.
+1+\cdots+n+(n+1)
+&=\frac{n(n+1)}2+(n+1)\\
+&=\frac{(n+1)(n+2)}2.
 \end{aligned}
 \]
 
-Dòng cộng hai hệ số dùng đẳng thức Pascal, có thể kiểm tra trực tiếp từ công thức giai thừa trong miền \(1\le m\le t\) đang xét.
+Đó chính là công thức tại \(n+1\).
 
-Vậy công thức đúng với mọi cặp có tổng \(t+1\). Theo quy nạp, nó đúng trên toàn bộ \(\mathbb N^2\). \(\square\)
+Điểm cốt lõi là mỗi bước quy nạp phải chỉ rõ mệnh đề nào được giả sử đúng và từ đó suy ra mệnh đề nào.
 
-Các điểm trên hai trục được xử lý trực tiếp trong bước quy nạp; không được dùng công thức \(G(m-1,n)\) tại \(m=0\), vì khi đó chỉ số âm nằm ngoài định nghĩa.
+## 2. Quy nạp trên hai biến
 
-## 5. Định nghĩa thứ tự từ điển trên N²
+Giả sử cần chứng minh \(P(m,n)\) đúng với mọi \(m,n\in\mathbb N\). Ta có thể xây dựng cách quy nạp theo hai tọa độ.
 
-Với hai cặp số tự nhiên, định nghĩa:
+### 2.1. Quy nạp theo lưới hai chiều
+
+Một nguyên lý đủ dùng là chứng minh ba điều:
+
+1. \(P(0,0)\) đúng.
+2. Với mọi \(m,n\), nếu \(P(m,n)\) đúng thì \(P(m+1,n)\) đúng.
+3. Với mọi \(m,n\), nếu \(P(m,n)\) đúng thì \(P(m,n+1)\) đúng.
+
+Khi đó \(P(m,n)\) đúng với mọi cặp số tự nhiên. Thật vậy, từ \((0,0)\), ta có thể đi đến bất kỳ \((m,n)\) bằng cách tăng tọa độ thứ nhất \(m\) lần và tọa độ thứ hai \(n\) lần. Mỗi bước đều bảo toàn tính đúng của \(P\).
+
+Ta có thể hình dung các cặp \((m,n)\) nằm trên một lưới:
+
+~~~text
+(0,2)  -> (1,2)  -> (2,2)  -> ...
+  ^        ^         ^
+(0,1)  -> (1,1)  -> (2,1)  -> ...
+  ^        ^         ^
+(0,0)  -> (1,0)  -> (2,0)  -> ...
+~~~
+
+Mũi tên biểu thị một bước tăng một tọa độ. Từ ô gốc, mọi ô trong lưới đều đến được sau hữu hạn bước.
+
+### 2.2. Ví dụ: đếm số ô trong hình chữ nhật
+
+Xét mệnh đề:
 
 \[
-(a,b)<_{\mathrm{lex}}(m,n)
+P(m,n):\quad
+\sum_{i=0}^{m}\sum_{j=0}^{n}1=(m+1)(n+1).
 \]
 
-khi và chỉ khi:
+Ta chứng minh bằng quy nạp hai chiều.
+
+**Cơ sở.** Với \(m=n=0\):
 
 \[
-a<m
-\quad\lor\quad
-(a=m\land b<n).
+\sum_{i=0}^{0}\sum_{j=0}^{0}1=1=(0+1)(0+1).
 \]
 
-Thành phần thứ nhất được ưu tiên. Nếu nó nhỏ hơn, không cần so sánh thành phần thứ hai.
+**Tăng tọa độ thứ nhất.** Giả sử \(P(m,n)\) đúng. Khi tăng \(m\) lên \(m+1\), ta thêm một hàng gồm \(n+1\) số hạng bằng 1:
+
+\[
+\begin{aligned}
+\sum_{i=0}^{m+1}\sum_{j=0}^{n}1
+&=\sum_{i=0}^{m}\sum_{j=0}^{n}1+(n+1)\\
+&=(m+1)(n+1)+(n+1)\\
+&=(m+2)(n+1).
+\end{aligned}
+\]
+
+Vậy \(P(m+1,n)\) đúng.
+
+**Tăng tọa độ thứ hai.** Tương tự, tăng \(n\) lên \(n+1\) là thêm một cột gồm \(m+1\) số hạng:
+
+\[
+\begin{aligned}
+\sum_{i=0}^{m}\sum_{j=0}^{n+1}1
+&=\sum_{i=0}^{m}\sum_{j=0}^{n}1+(m+1)\\
+&=(m+1)(n+1)+(m+1)\\
+&=(m+1)(n+2).
+\end{aligned}
+\]
+
+Vậy \(P(m,n+1)\) đúng. Theo nguyên lý quy nạp hai chiều, công thức đúng với mọi \(m,n\in\mathbb N\). Trong cách nhìn tổ hợp, đây chính là số cặp chỉ số \((i,j)\) với \(0\le i\le m\) và \(0\le j\le n\).
+
+### 2.3. Quy nạp lồng nhau
+
+Một cách tổ chức chứng minh khác là dùng quy nạp lồng nhau:
+
+1. Với mỗi \(m\) cố định, chứng minh \(P(m,n)\) đúng với mọi \(n\) bằng quy nạp theo \(n\).
+2. Dùng quy nạp theo \(m\) để chứng minh rằng kết luận “\(P(m,n)\) đúng với mọi \(n\)” đúng với mọi \(m\).
+
+Đặt:
+
+\[
+Q(m):\quad \forall n\in\mathbb N,\ P(m,n).
+\]
+
+Ta chứng minh \(Q(m)\) bằng quy nạp theo \(m\):
+
+- **Cơ sở ngoài:** chứng minh \(Q(0)\). Điều này được thực hiện bằng quy nạp theo \(n\): kiểm tra \(P(0,0)\), rồi chứng minh \(P(0,n)\rightarrow P(0,n+1)\).
+- **Bước ngoài:** giả sử \(Q(m)\), tức \(P(m,n)\) đúng với mọi \(n\). Để chứng minh \(Q(m+1)\), lại dùng quy nạp theo \(n\): kiểm tra \(P(m+1,0)\), rồi chứng minh \(P(m+1,n)\rightarrow P(m+1,n+1)\). Hai bước bên trong có thể sử dụng giả thiết \(Q(m)\) nếu công thức cần các giá trị ở hàng trước.
+
+Các điều kiện cơ sở và kéo theo cụ thể phụ thuộc vào bài toán; điều cần giữ là mỗi tầng quy nạp phải có cơ sở và bước chuyển riêng được chứng minh.
+
+Quy nạp lồng nhau đặc biệt phù hợp khi một công thức có hai chỉ số với một chỉ số được giữ cố định trong vòng chứng minh bên trong. Không nên chỉ viết “quy nạp theo cả \(m,n\)” mà bỏ qua thứ tự và các giả thiết được sử dụng ở từng tầng.
+
+## 3. Quy nạp mạnh và quan hệ thứ tự
+
+Quy nạp mạnh trên \(\mathbb N\) cho phép ở bước chứng minh \(P(n)\), ta giả sử \(P(k)\) đúng với mọi \(k<n\), thay vì chỉ giả sử \(P(n-1)\). Nguyên lý này hữu ích khi trường hợp hiện tại phụ thuộc vào nhiều trường hợp nhỏ hơn.
+
+Với nhiều biến, câu hỏi tương tự là: làm thế nào xác định những cặp nào “nhỏ hơn” cặp đang xét? Một lựa chọn quan trọng là thứ tự từ điển.
+
+## 4. Thứ tự từ điển trên các cặp số tự nhiên
+
+Với hai cặp \((a,b)\) và \((c,d)\), ta nói:
+
+\[
+(a,b)<_{\mathrm{lex}}(c,d)
+\]
+
+nếu:
+
+\[
+(a<c)\quad\text{hoặc}\quad(a=c\land b<d).
+\]
+
+Ta so sánh tọa độ thứ nhất trước. Chỉ khi hai tọa độ thứ nhất bằng nhau mới so sánh tọa độ thứ hai. Quy tắc giống thứ tự từ điển khi sắp xếp từ: so sánh ký tự đầu tiên, nếu bằng nhau mới xét ký tự tiếp theo.
 
 Ví dụ:
 
-\[
-(1,1000)<_{\mathrm{lex}}(2,0),
-\]
+- \((1,100)<_{\mathrm{lex}}(2,0)\), vì \(1<2\), dù \(100>0\).
+- \((3,4)<_{\mathrm{lex}}(3,7)\), vì tọa độ thứ nhất bằng nhau và \(4<7\).
+- \((2,9)>_{\mathrm{lex}}(2,5)\), vì tọa độ thứ nhất bằng nhau và \(9>5\).
 
-vì \(1<2\). Đồng thời:
+Thứ tự từ điển khác với thứ tự theo từng tọa độ. Trong thứ tự từ điển, chỉ cần tọa độ đầu tiên khác nhau quyết định kết quả; không yêu cầu mọi tọa độ cùng tăng hoặc cùng giảm.
 
-\[
-(2,3)<_{\mathrm{lex}}(2,4),
-\]
-
-vì thành phần thứ nhất bằng nhau và \(3<4\).
-
-Nhưng:
+Với bộ \(k\) tọa độ, ta so sánh từ trái sang phải và dùng tọa độ khác nhau đầu tiên để quyết định:
 
 \[
-(3,0)\not<_{\mathrm{lex}}(2,1000),
+(a_1,\ldots,a_k)<_{\mathrm{lex}}(b_1,\ldots,b_k)
 \]
 
-vì thành phần được ưu tiên đã lớn hơn.
+nếu tồn tại vị trí \(r\) sao cho \(a_i=b_i\) với mọi \(i<r\), và \(a_r<b_r\).
 
-Tên gọi xuất phát từ cách so từ theo vị trí đầu tiên khác nhau. Với cặp số, thứ tự ưu tiên cần được nêu rõ; nếu ưu tiên thành phần thứ hai, ta đang dùng một quan hệ khác.
+## 5. Vì sao thứ tự từ điển trên bộ số tự nhiên là tốt nền
 
-## 6. Vì sao thứ tự từ điển trên N² là thứ tự tốt?
+Một quan hệ thứ tự được gọi là **tốt nền** (well-founded) nếu không tồn tại dãy vô hạn giảm nghiêm ngặt theo quan hệ đó. Tính chất này bảo đảm một quá trình không thể giảm mãi mà không kết thúc.
 
-Cần chứng minh mọi tập con không rỗng \(S\subseteq\mathbb N^2\) có phần tử nhỏ nhất theo thứ tự từ điển.
+Thứ tự từ điển trên \(\mathbb N^2\), với tọa độ thứ nhất được ưu tiên, là tốt nền. Ta có thể chứng minh bằng cách chọn phần tử nhỏ nhất:
 
-Xét tập các thành phần thứ nhất xuất hiện trong \(S\):
+1. Lấy một tập con khác rỗng \(S\subseteq\mathbb N^2\).
+2. Trong tất cả tọa độ thứ nhất xuất hiện ở các cặp của \(S\), chọn giá trị nhỏ nhất \(a\).
+3. Trong các cặp của \(S\) có tọa độ thứ nhất bằng \(a\), chọn tọa độ thứ hai nhỏ nhất \(b\).
+4. Khi đó \((a,b)\) là phần tử nhỏ nhất của \(S\) theo thứ tự từ điển.
+
+Vì mọi tập con khác rỗng đều có phần tử nhỏ nhất, thứ tự này là tốt nền. Tương đương, không thể có dãy vô hạn:
 
 \[
-M=\{m\in\mathbb N:\exists n\in\mathbb N,(m,n)\in S\}.
+(a_0,b_0)>_{\mathrm{lex}}(a_1,b_1)>_{\mathrm{lex}}\cdots
 \]
 
-Tập \(M\) không rỗng, nên có phần tử nhỏ nhất \(m_0\).
+với mọi \(a_i,b_i\in\mathbb N\).
 
-Tiếp theo xét các thành phần thứ hai trong hàng đó:
+Trực giác là tọa độ thứ nhất không thể giảm vô hạn. Nếu nó cuối cùng giữ nguyên, tọa độ thứ hai cũng không thể giảm vô hạn. Với bộ hữu hạn tọa độ, lập luận này mở rộng lần lượt qua từng tọa độ.
+
+## 6. Nguyên lý quy nạp theo thứ tự từ điển
+
+Với mệnh đề \(P(m,n)\), nguyên lý quy nạp mạnh theo thứ tự từ điển nói rằng: nếu với mọi cặp \((m,n)\), từ giả thiết rằng \(P(i,j)\) đúng với mọi cặp nhỏ hơn \((m,n)\) theo thứ tự từ điển, ta suy ra được \(P(m,n)\), thì \(P(m,n)\) đúng với mọi cặp trong \(\mathbb N^2\).
+
+Viết hình thức:
 
 \[
-N_0=\{n\in\mathbb N:(m_0,n)\in S\}.
+\left[
+\forall m,n\in\mathbb N,\ 
+\left(
+\forall(i,j)<_{\mathrm{lex}}(m,n),\ P(i,j)
+\right)\rightarrow P(m,n)
+\right]
 \]
 
-Theo cách chọn \(m_0\), tập \(N_0\) không rỗng. Chọn \(n_0=\min N_0\).
+\[
+\Longrightarrow\quad
+\forall m,n\in\mathbb N,\ P(m,n).
+\]
 
-Khi đó \((m_0,n_0)\in S\). Với bất kỳ \((m,n)\in S\):
+Điều kiện \((i,j)<_{\mathrm{lex}}(m,n)\) bao gồm hai trường hợp:
 
-- Hoặc \(m>m_0\), khi đó \((m_0,n_0)<_{\mathrm{lex}}(m,n)\).
-- Hoặc \(m=m_0\), khi đó \(n\ge n_0\).
+- \(i<m\), với \(j\) là số tự nhiên bất kỳ.
+- \(i=m\) và \(j<n\).
 
-Vậy \((m_0,n_0)\) là phần tử nhỏ nhất của \(S\) theo thứ tự từ điển. \(\square\)
+Nghĩa là khi chứng minh \(P(m,n)\), ta được sử dụng mọi trường hợp ở các hàng trước và các phần tử đứng trước trong cùng hàng. Đây là quy nạp mạnh theo một thứ tự tốt nền, không phải chỉ là hai bước tăng từng tọa độ.
 
-Do đó không tồn tại một dãy cặp số tự nhiên giảm nghiêm ngặt vô hạn theo thứ tự này. Nếu có, tập các cặp xuất hiện sẽ có một phần tử nhỏ nhất, nhưng cặp tiếp theo trong dãy lại nhỏ hơn nó.
+### 6.1. Tổ chức chứng minh theo hàng
 
-## 7. Nguyên lý quy nạp theo thứ tự từ điển
+Với thứ tự ưu tiên tọa độ thứ nhất, ta có thể diễn giải quy nạp từ điển như sau:
 
-Để chứng minh \(P(m,n)\) đúng với mọi \((m,n)\in\mathbb N^2\), có thể làm như sau:
+1. Giả sử đã chứng minh \(P(i,j)\) cho mọi \(i<m\) và mọi \(j\).
+2. Với \(m\) cố định, chứng minh \(P(m,n)\) theo quy nạp mạnh trên \(n\), sử dụng các trường hợp \(P(m,j)\) với \(j<n\).
+3. Sau khi hoàn tất hàng \(m\), chuyển sang hàng tiếp theo.
 
-> Lấy \((m,n)\) tùy ý. Giả sử \(P(a,b)\) đúng với mọi \((a,b)<_{\mathrm{lex}}(m,n)\). Từ đó chứng minh \(P(m,n)\).
+Do mỗi hàng được chứng minh bằng quy nạp trên số tự nhiên, và hàng hiện tại chỉ dựa vào các hàng trước, toàn bộ các cặp được bao phủ. Cách diễn giải này làm rõ vì sao một hàng có vô hạn phần tử vẫn không gây trở ngại: mỗi phần tử \((m,n)\) chỉ cần các phần tử có chỉ số thứ hai nhỏ hơn \(n\) trong hàng đó.
 
-Giả thiết này cho phép dùng:
+### 6.2. Ví dụ về định nghĩa đệ quy theo thứ tự từ điển
 
-1. Mọi cặp có thành phần thứ nhất nhỏ hơn \(m\), với thành phần thứ hai tùy ý trong \(\mathbb N\).
-2. Mọi cặp có thành phần thứ nhất bằng \(m\) và thành phần thứ hai nhỏ hơn \(n\).
+Giả sử một hàm \(F:\mathbb N^2\to D\) được xác định sao cho giá trị tại \((m,n)\) chỉ phụ thuộc vào các giá trị ở những cặp nhỏ hơn theo thứ tự từ điển. Chẳng hạn:
 
-Lý do nguyên lý đúng là lập luận phản ví dụ nhỏ nhất. Nếu có cặp sai, tập các cặp sai có phần tử nhỏ nhất \((m,n)\). Mọi cặp nhỏ hơn đều đúng, nên bước suy luận đã nêu làm \(P(m,n)\) đúng, mâu thuẫn.
+- \(F(0,0)\) được cho trực tiếp.
+- \(F(0,n)\), với \(n>0\), được tính từ \(F(0,n-1)\).
+- \(F(m,0)\), với \(m>0\), được tính từ một số giá trị \(F(m-1,j)\).
+- \(F(m,n)\), với \(m,n>0\), được tính từ \(F(m,n-1)\) và các giá trị ở hàng \(m-1\).
 
-### Các trường hợp cơ sở không biến mất
+Mọi lời gọi đệ quy đều chuyển đến một cặp nhỏ hơn theo thứ tự từ điển. Vì thứ tự đó tốt nền, quá trình định nghĩa không thể tiếp tục lùi vô hạn. Điều này cung cấp cơ sở để chứng minh hàm được xác định cho mọi cặp đầu vào, miễn là mỗi trường hợp đệ quy được định nghĩa đầy đủ và các lời gọi đều nằm trong miền đã cho.
 
-Tại \((0,0)\), không có cặp nhỏ hơn để viện dẫn. Phải chứng minh mục tiêu trực tiếp từ dữ kiện nền.
+## 7. Dùng thứ tự từ điển để chứng minh thuật toán kết thúc
 
-Tại \((0,n)\) với \(n>0\), chỉ có thông tin cùng hàng 0 ở những chỉ số thứ hai nhỏ hơn.
+Một **hàm xếp hạng** (ranking function) ánh xạ trạng thái của thuật toán vào một tập có thứ tự tốt nền. Nếu mỗi bước lặp làm giá trị xếp hạng giảm nghiêm ngặt, thuật toán không thể thực hiện vô hạn bước.
 
-Tại \((m,0)\) với \(m>0\), có thể dùng toàn bộ các hàng có thành phần thứ nhất nhỏ hơn \(m\), nhưng không có cặp cùng hàng với thành phần thứ hai âm.
+Với trạng thái có hai biến tự nhiên \(x,y\), ta có thể chọn:
 
-Viết dạng tổng quát “giả sử mọi trường hợp nhỏ hơn đúng” không cho phép bỏ qua những nghĩa vụ biên này.
+\[
+\rho(x,y)=(x,y)
+\]
 
-## 8. Một điểm khác với quy nạp n → n + 1
+và so sánh các giá trị \(\rho\) theo thứ tự từ điển, ưu tiên \(x\).
 
-Theo thứ tự từ điển, mọi cặp \((0,n)\) đều đứng trước \((1,0)\). Vì hàng 0 không có phần tử lớn nhất, \((1,0)\) không có một cặp đứng ngay trước nó.
+Xét thuật toán:
 
-Vì vậy không nên hình dung quy nạp từ điển là một chương trình đi qua từng cặp của hàng 0 rồi sau một số bước hữu hạn mới đến \((1,0)\). Đó không phải cách nguyên lý hoạt động.
+~~~text
+while x > 0 or y > 0:
+    if y > 0:
+        y = y - 1
+    else:
+        x = x - 1
+        y = x + 2
+~~~
 
-Lập luận cho \((1,0)\) dùng một kết quả phổ quát đã được chứng minh về hàng 0. Quy nạp là cách tổ chức chứng minh, không bắt buộc là thao tác liệt kê tuần tự mọi trường hợp đứng trước.
+Giả sử ban đầu \(x,y\in\mathbb N\). Ta kiểm tra từng nhánh:
 
-Tập \(\mathbb N^2\) vẫn có thể được liệt kê theo đường chéo. Tuy nhiên, cách liệt kê theo đường chéo và thứ tự từ điển là hai cách tổ chức khác nhau; không được tự đồng nhất chúng.
+- Nếu \(y>0\), \(x\) không đổi còn \(y\) giảm 1. Do đó \((x,y-1)<_{\mathrm{lex}}(x,y)\).
+- Nếu \(y=0\) và vòng lặp vẫn chạy, ta có \(x>0\). Sau lệnh giảm, tọa độ thứ nhất thành \(x-1\); tọa độ thứ hai được đặt thành \(x+2\) theo giá trị mới. Dù tọa độ thứ hai tăng, ta vẫn có \((x-1,x+2)<_{\mathrm{lex}}(x,0)\) vì tọa độ thứ nhất giảm.
 
-## 9. Phân biệt ba cách so độ lớn
+Trong cả hai nhánh, cặp \((x,y)\) giảm nghiêm ngặt theo thứ tự từ điển trên \(\mathbb N^2\). Vì thứ tự này tốt nền, không thể có vô hạn bước lặp. Khi vòng lặp dừng, điều kiện \(x>0\) hoặc \(y>0\) sai, nên \(x=y=0\).
 
-| Cách tổ chức | Điều kiện giảm điển hình | Có cho phép một thành phần tăng không? |
+Ví dụ này cho thấy một biến phụ có thể được đặt lại thành giá trị lớn sau khi biến ưu tiên giảm. Điều đó vẫn phù hợp với chứng minh kết thúc nếu toàn bộ bộ xếp hạng giảm theo thứ tự từ điển.
+
+## 8. Phân biệt thứ tự từ điển và thứ tự từng tọa độ
+
+Với các cặp số:
+
+- **Thứ tự từng tọa độ:** \((a,b)\le(c,d)\) khi \(a\le c\) và \(b\le d\). Đây là một thứ tự bộ phận; có những cặp không so sánh được.
+- **Thứ tự từ điển:** so sánh tọa độ đầu tiên khác nhau. Với hai cặp số tự nhiên bất kỳ, ta luôn so sánh được.
+
+Ví dụ, \((1,8)\) và \((2,3)\) không so sánh được theo thứ tự từng tọa độ vì tọa độ thứ nhất của cặp đầu nhỏ hơn, nhưng tọa độ thứ hai lại lớn hơn. Theo thứ tự từ điển, \((1,8)<_{\mathrm{lex}}(2,3)\).
+
+Thứ tự từ điển hữu ích khi một bước thuật toán có thể cải thiện thành phần ưu tiên, dù các thành phần sau tạm thời xấu đi. Ngược lại, nếu yêu cầu mọi thành phần đều không tăng, thứ tự từng tọa độ có thể là mô hình phù hợp hơn.
+
+## 9. Quy nạp trên bộ nhiều hơn hai biến
+
+Với bộ \(k\) số tự nhiên:
+
+\[
+\mathbf n=(n_1,n_2,\ldots,n_k),
+\]
+
+thứ tự từ điển ưu tiên tọa độ thứ nhất, rồi thứ hai, tiếp tục đến tọa độ thứ \(k\). Bộ \(\mathbf a\) nhỏ hơn \(\mathbf b\) nếu tại tọa độ khác nhau đầu tiên, thành phần của \(\mathbf a\) nhỏ hơn thành phần tương ứng của \(\mathbf b\).
+
+Thứ tự từ điển trên \(\mathbb N^k\), với \(k\) hữu hạn, là tốt nền. Có thể chứng minh bằng cách chọn tọa độ đầu tiên nhỏ nhất trong tập đang xét, sau đó chọn tọa độ thứ hai nhỏ nhất trong các bộ có tọa độ đầu tiên đã chọn, và tiếp tục cho đến tọa độ cuối cùng.
+
+Nguyên lý quy nạp mạnh vẫn giữ nguyên: để chứng minh \(P(\mathbf n)\), giả sử \(P(\mathbf m)\) đúng với mọi bộ \(\mathbf m<_{\mathrm{lex}}\mathbf n\), rồi suy ra \(P(\mathbf n)\).
+
+Khi thiết kế hàm xếp hạng cho thuật toán, thứ tự ưu tiên các tọa độ phải được chọn sao cho mọi chuyển trạng thái đều giảm theo thứ tự đó. Chỉ nói “một thành phần giảm” là chưa đủ nếu chưa xác định thành phần nào được ưu tiên và các thành phần trước nó có thay đổi hay không.
+
+## 10. Những lỗi thường gặp
+
+| Lỗi | Vấn đề | Cách kiểm tra |
 |---|---|---|
-| Theo tổng | \(a+b<m+n\) | Có, nếu tổng vẫn giảm |
-| Theo từng thành phần | \(a\le m,b\le n\), và ít nhất một bất đẳng thức nghiêm | Không |
-| Theo thứ tự từ điển, ưu tiên thành phần đầu | \(a<m\), hoặc \(a=m,b<n\) | Có, ở thành phần sau khi thành phần đầu đã giảm |
+| Chỉ kiểm tra \(P(0,0)\) | Một trường hợp cơ sở không chứng minh các cặp khác | Nêu rõ các bước tăng tọa độ hoặc giả thiết quy nạp |
+| Chỉ chứng minh tăng \(m\), bỏ qua \(n\) | Không bao phủ mọi cặp | Dùng quy nạp lưới, quy nạp lồng nhau hoặc quy nạp từ điển phù hợp |
+| Dùng giả thiết \(P(m,n)\) để suy ra mọi \(P(m+1,n)\) mà không chứng minh | Bước quy nạp chưa được thiết lập | Viết phép biến đổi cụ thể từ giả thiết đến kết luận |
+| Nhầm thứ tự từ điển với thứ tự từng tọa độ | Có thể kết luận sai rằng cặp không so sánh được | So sánh tọa độ đầu tiên khác nhau |
+| Cho phép tọa độ sau tăng nhưng không kiểm tra tọa độ ưu tiên | Chưa chứng minh bộ giảm | Kiểm tra thành phần ưu tiên đầu tiên thay đổi |
+| Dùng thứ tự không tốt nền | Có thể tồn tại dãy giảm vô hạn | Chứng minh mọi tập con khác rỗng có phần tử nhỏ nhất |
+| Hàm xếp hạng có giá trị âm hoặc không thuộc miền tốt nền | Không áp dụng được lập luận kết thúc | Xác định miền xếp hạng và chứng minh mọi trạng thái hợp lệ thuộc miền |
+| Không kiểm tra mọi nhánh vòng lặp | Một nhánh có thể không làm giảm xếp hạng | Phân tích riêng từng nhánh chuyển trạng thái |
 
-Quan hệ theo từng thành phần không so sánh được mọi cặp. Ví dụ, \((1,5)\) và \((2,0)\) có một thành phần nhỏ hơn và một thành phần lớn hơn, nên không cặp nào nhỏ hơn cặp kia theo nghĩa từng thành phần.
+## 11. Bài tập tự kiểm tra
 
-Theo từ điển ưu tiên thành phần đầu:
+**Câu 1.** Phát biểu nguyên lý quy nạp hai chiều trên \(\mathbb N^2\) bằng trường hợp cơ sở và hai bước tăng tọa độ.
 
-\[
-(1,5)<_{\mathrm{lex}}(2,0).
-\]
+**Câu 2.** So sánh \((2,100)\) và \((3,0)\) theo thứ tự từ điển. Vì sao kết quả không phụ thuộc vào việc \(100>0\)?
 
-Theo tổng, tổng của cặp đầu là 6, lớn hơn tổng của cặp sau là 2. Vì vậy ba cách không thể thay thế lẫn nhau trong một chứng minh.
+**Câu 3.** Chứng minh thứ tự từ điển trên \(\mathbb N^2\) là tốt nền bằng cách chọn phần tử nhỏ nhất của một tập con khác rỗng.
 
-Cần chọn quan hệ phù hợp với các phụ thuộc thực tế. Nếu có một lời gọi giảm tham số đầu nhưng tăng mạnh tham số sau, tổng hai tham số có thể không giảm, trong khi thứ tự từ điển vẫn phù hợp.
+**Câu 4.** Một thuật toán có trạng thái \((a,b)\in\mathbb N^2\). Mỗi bước hoặc giảm \(b\) khi \(b>0\), hoặc khi \(b=0\) thì giảm \(a\) và gán lại \(b\) một giá trị tự nhiên bất kỳ. Chọn hàm xếp hạng và giải thích vì sao thuật toán kết thúc.
 
-## 10. Ví dụ: Một bộ đếm được đặt lại
+**Câu 5.** Phân biệt quy nạp lưới hai chiều và quy nạp mạnh theo thứ tự từ điển. Mỗi cách cần giả thiết nào ở bước quy nạp?
 
-Xét thủ tục trên số tự nhiên:
+**Câu 6.** Vì sao không thể kết luận một cặp giảm theo thứ tự từ điển chỉ từ việc tọa độ thứ hai giảm?
 
-```text
-process(m, n):
-    nếu m = 0:
-        kết thúc
-    nếu n > 0:
-        process(m, n - 1)
-    ngược lại:
-        process(m - 1, 2*m + 3)
-```
+### Gợi ý đáp án
 
-Mỗi lời gọi chỉ thực hiện một lời gọi con. Các phép tính được hiểu trên số nguyên toán học.
+1. Chứng minh \(P(0,0)\), \(P(m,n)\rightarrow P(m+1,n)\), và \(P(m,n)\rightarrow P(m,n+1)\) với mọi \(m,n\in\mathbb N\).
+2. \((2,100)<_{\mathrm{lex}}(3,0)\), vì tọa độ đầu tiên \(2<3\) quyết định kết quả.
+3. Chọn tọa độ thứ nhất nhỏ nhất xuất hiện trong tập, rồi chọn tọa độ thứ hai nhỏ nhất trong các cặp có tọa độ thứ nhất đó. Cặp thu được là nhỏ nhất theo thứ tự từ điển.
+4. Dùng \(\rho(a,b)=(a,b)\). Khi \(b>0\), tọa độ thứ nhất giữ nguyên và tọa độ thứ hai giảm. Khi \(b=0\), tọa độ thứ nhất giảm; giá trị mới của \(b\) không ảnh hưởng đến thứ tự vì tọa độ ưu tiên đã giảm.
+5. Quy nạp lưới dùng một cơ sở và hai bước tăng từng tọa độ. Quy nạp mạnh từ điển giả sử mệnh đề đúng với mọi cặp nhỏ hơn theo thứ tự từ điển.
+6. Vì nếu tọa độ thứ nhất tăng thì cặp mới lớn hơn theo thứ tự từ điển, bất kể tọa độ thứ hai giảm bao nhiêu.
 
-Nếu dùng tổng \(m+n\), nhánh \(n=0\) gây khó khăn:
+## Kết luận
 
-\[
-(m,0)\longrightarrow(m-1,2m+3).
-\]
-
-Tổng mới là \(3m+2\), lớn hơn tổng cũ \(m\) khi \(m>0\). Tổng không phải đại lượng giảm cho nhánh này.
-
-### Chứng minh kết thúc bằng quy nạp từ điển
-
-Gọi \(P(m,n)\) là “lời gọi `process(m,n)` kết thúc”. Giả sử mọi lời gọi có cặp tham số nhỏ hơn \((m,n)\) theo từ điển đều kết thúc.
-
-- Nếu \(m=0\), thủ tục kết thúc trực tiếp.
-- Nếu \(m>0,n>0\), lời gọi con có cặp \((m,n-1)<_{\mathrm{lex}}(m,n)\), nên kết thúc theo giả thiết.
-- Nếu \(m>0,n=0\), lời gọi con có cặp \((m-1,2m+3)<_{\mathrm{lex}}(m,0)\), vì thành phần đầu đã giảm. Thành phần thứ hai vẫn là số tự nhiên, nên lời gọi con kết thúc theo giả thiết.
-
-Ba trường hợp bao phủ miền; các thao tác ngoài lời gọi con đều hữu hạn. Vậy thủ tục kết thúc với mọi \(m,n\in\mathbb N\). \(\square\)
-
-Một đoạn diễn tiến là:
-
-\[
-(2,1)\rightarrow(2,0)\rightarrow(1,7)\rightarrow(1,6)
-\rightarrow\cdots\rightarrow(1,0)\rightarrow(0,5).
-\]
-
-Tại \((0,5)\), thủ tục kết thúc theo nhánh cơ sở, không cần thành phần thứ hai bằng 0.
-
-## 11. Lời gọi đệ quy lồng nhau cần giả thiết đủ mạnh
-
-Xét các phương trình định nghĩa một hàm trên \(\mathbb N^2\):
-
-\[
-A(m,n)=
-\begin{cases}
-n+1 & \text{nếu }m=0,\\
-A(m-1,1) & \text{nếu }m>0,n=0,\\
-A\bigl(m-1,A(m,n-1)\bigr) & \text{nếu }m>0,n>0.
-\end{cases}
-\]
-
-Ta muốn bảo đảm việc tính theo các quy tắc này kết thúc và cho một số tự nhiên xác định.
-
-Dùng quy nạp từ điển, giả sử điều đó đúng với mọi cặp nhỏ hơn \((m,n)\).
-
-- Với \(m=0\), kết quả \(n+1\) xác định và thuộc \(\mathbb N\).
-- Với \(m>0,n=0\), cặp \((m-1,1)\) nhỏ hơn, nên lời gọi được xác định và kết thúc.
-- Với \(m>0,n>0\), trước hết cặp \((m,n-1)\) nhỏ hơn. Do đó lời gọi trong kết thúc và cho một giá trị \(v\in\mathbb N\). Tiếp theo, cặp \((m-1,v)\) nhỏ hơn \((m,n)\), bất kể \(v\) lớn đến đâu, nên lời gọi ngoài cũng kết thúc và cho một số tự nhiên xác định.
-
-Điểm quan trọng là phải giải quyết lời gọi trong trước để có một giá trị hợp lệ làm đối số cho lời gọi ngoài. Giả thiết về toàn bộ các hàng nhỏ hơn cho phép dùng mọi \(v\in\mathbb N\), không chỉ những \(v<n\).
-
-Nếu giả thiết chỉ nói về các cặp có cả hai thành phần nhỏ hơn hoặc chỉ nói về tổng nhỏ hơn, bước áp dụng cho \((m-1,v)\) chưa chắc hợp lệ.
-
-Chứng minh kết thúc trong mô hình toán học không cung cấp ngay một chặn tài nguyên hữu ích cho máy tính. Độ sâu đệ quy và kích thước giá trị trung gian vẫn cần phân tích riêng trước khi triển khai với bộ nhớ và kiểu số hữu hạn.
-
-## 12. Mở rộng lên hữu hạn nhiều thành phần
-
-Với bộ \((x_1,\ldots,x_d)\in\mathbb N^d\), trong đó \(d\) là số nguyên dương cố định, thứ tự từ điển so ở vị trí đầu tiên có giá trị khác nhau.
-
-Để một bộ mới nhỏ hơn bộ cũ:
-
-- Các thành phần trước vị trí quyết định phải giữ nguyên.
-- Thành phần ở vị trí quyết định phải giảm.
-- Các thành phần sau đó có thể thay đổi tùy ý trong \(\mathbb N\).
-
-Tính thứ tự tốt được thiết lập bằng cách chọn lần lượt giá trị nhỏ nhất ở thành phần thứ nhất, rồi thành phần thứ hai trong nhóm đã chọn, tiếp tục đến thành phần thứ \(d\).
-
-Điều kiện các miền thành phần có thứ tự tốt là quan trọng. Nếu thành phần thứ hai được phép là số nguyên tùy ý, dãy:
-
-\[
-(0,0)>(0,-1)>(0,-2)>\cdots
-\]
-
-giảm vô hạn theo từ điển. Vì vậy không thể dùng kết luận kết thúc tương tự mà bỏ qua miền của các thành phần.
-
-## 13. Các lỗi thường gặp
-
-### 13.1. Không nói “nhỏ hơn” theo quan hệ nào
-
-Câu “các tham số nhỏ hơn nên áp dụng quy nạp” cần một quan hệ cụ thể và một kiểm tra tương ứng. Trong ví dụ bộ đếm, tham số thứ hai có thể tăng, nên không thể viện dẫn quan hệ giảm theo từng thành phần.
-
-### 13.2. Chỉ chứng minh trên một đường của lưới
-
-Cơ sở \((0,0)\) và bước \((m,n)\rightarrow(m+1,n+1)\) chỉ đi theo đường chéo. Muốn kết luận toàn bộ \(\mathbb N^2\), phải có cấu trúc bao phủ các cặp ngoài đường chéo.
-
-### 13.3. Thiếu các trục hoặc chỉ số biên
-
-Một công thức sử dụng \(m-1\) và \(n-1\) chỉ có nghĩa trong miền \(m,n>0\). Các trường hợp \(m=0\) hoặc \(n=0\) cần được xử lý bằng cơ sở hoặc quy tắc riêng.
-
-### 13.4. Đảo thứ tự ưu tiên giữa chừng
-
-Nếu đã dùng thứ tự ưu tiên \(m\), không được ở một nhánh khác kết luận “nhỏ hơn” chỉ vì \(n\) giảm trong khi \(m\) tăng. Cần một thứ tự hoặc đại lượng thống nhất xử lý mọi nhánh, hoặc một cách chứng minh khác đủ rõ.
-
-### 13.5. Cho rằng tổng luôn giảm khi một tham số giảm
-
-Từ \(m' < m\) không suy ra \(m'+n'<m+n\) nếu \(n'\) có thể tăng mạnh. Cần kiểm tra tổng bằng bất đẳng thức thực sự hoặc dùng một quan hệ phù hợp hơn.
-
-### 13.6. Bỏ qua lời gọi con trong cùng
-
-Với biểu thức \(A(m-1,A(m,n-1))\), không thể dùng ngay giá trị của lời gọi trong nếu chưa bảo đảm nó được xác định và thuộc miền. Phần quy nạp phải chứng minh điều đó trước khi sử dụng kết quả làm đối số mới.
-
-## 14. Bài tập có lời giải
-
-### Bài 1: So cặp theo từ điển
-
-Với ưu tiên thành phần thứ nhất, so sánh \((2,100)\) và \((3,0)\).
-
-**Lời giải:** \((2,100)<_{\mathrm{lex}}(3,0)\), vì \(2<3\). Thành phần thứ hai không quyết định trong trường hợp này.
-
-### Bài 2: Kiểm tra tổng
-
-Một lời gọi chuyển từ \((m,n)\) sang \((m-1,n+10)\), với \(m>0\). Có thể dùng tổng hai tham số làm đại lượng giảm không?
-
-**Lời giải:** Không, tổng tăng 9. Tuy nhiên, cặp giảm theo thứ tự từ điển ưu tiên \(m\), miễn là các tham số vẫn ở trong \(\mathbb N\).
-
-### Bài 3: Đổi thứ tự ưu tiên
-
-Một lời gọi chuyển từ \((m,n)\) sang \((m+5,n-1)\), với \(n>0\). Nó có giảm theo từ điển ưu tiên \(m\) không?
-
-**Lời giải:** Không, vì thành phần đầu tăng. Nếu đo bằng cặp \((n,m)\), tức ưu tiên \(n\), bước đó giảm theo từ điển. Để chứng minh toàn thuật toán kết thúc, phải kiểm tra cách chọn ưu tiên này phù hợp với mọi lời gọi còn lại.
-
-### Bài 4: Giả thiết ngoài
-
-Trong quy nạp lồng nhau, giả thiết ngoài là \(\forall n\,P(k,n)\). Khi chứng minh \(P(k+1,7)\), có được dùng \(P(k,100)\) không?
-
-**Lời giải:** Có, nếu 100 thuộc miền chỉ số. Giả thiết ngoài bao phủ toàn bộ hàng \(k\), không chỉ những cột nhỏ hơn 7. Tuy nhiên nó chưa cho phép dùng \(P(k+1,100)\).
-
-### Bài 5: Thiếu biên
-
-Một chứng minh cho mọi \(m,n\in\mathbb N\) dùng \(P(m-1,n)\) và \(P(m,n-1)\) mà không tách trường hợp. Điều gì cần kiểm tra?
-
-**Lời giải:** Tại \(m=0\) hoặc \(n=0\), một chỉ số bị âm. Cần xử lý các trục bằng quy tắc riêng và chỉ áp dụng bước có hai chỉ số trước trong miền \(m,n>0\).
-
-### Bài 6: Thứ tự từ điển có dãy giảm vô hạn không?
-
-Vì \((1,0)\) lớn hơn mọi \((0,n)\), liệu có thể tạo một dãy giảm vô hạn bắt đầu từ \((1,0)\) không?
-
-**Lời giải:** Không. Bước đầu có thể chọn một \((0,N)\) với \(N\) rất lớn nhưng hữu hạn. Sau đó, thành phần đầu không thể giảm dưới 0, nên thành phần thứ hai phải giảm nghiêm ngặt trong \(\mathbb N\) và chỉ giảm được hữu hạn lần. Không có một số tự nhiên “vô hạn” để chọn làm \(N\).
-
-## 15. Chọn một cấu trúc quy nạp phù hợp
-
-Trước khi viết, hãy xác định mọi trường hợp mà một bước chứng minh hoặc lời gọi đệ quy cần dùng. Nếu chúng giảm tổng kích thước, quy nạp theo tổng thường đơn giản. Nếu toàn bộ một hàng nhỏ hơn cần được dùng với chỉ số thứ hai tùy ý, quy nạp lồng nhau hoặc thứ tự từ điển thường thể hiện đúng sự phụ thuộc.
-
-Trong mọi cách, cần nêu miền, thứ tự ưu tiên, các trường hợp biên và điều kiện để từng trường hợp phụ thực sự nhỏ hơn. Một khi các phụ thuộc này rõ ràng, quy nạp nhiều biến trở thành một chuỗi nghĩa vụ cụ thể thay vì một lời nhắc mơ hồ rằng “bài toán nhỏ hơn nên đúng”.
+Quy nạp nhiều biến mở rộng lập luận quy nạp sang các bộ chỉ số, trong khi thứ tự từ điển cung cấp một cách sắp xếp các bộ để áp dụng quy nạp mạnh. Trên các bộ số tự nhiên có số tọa độ hữu hạn, thứ tự từ điển là tốt nền: không có dãy giảm vô hạn. Vì vậy, nó vừa hỗ trợ chứng minh các tính chất đệ quy, vừa tạo ra hàm xếp hạng để chứng minh thuật toán kết thúc, kể cả khi một thành phần giảm còn thành phần phía sau được đặt lại hoặc tăng lên.

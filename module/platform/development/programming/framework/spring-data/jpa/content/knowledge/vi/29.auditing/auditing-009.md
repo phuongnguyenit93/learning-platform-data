@@ -174,7 +174,7 @@ Dùng **updatable = false** cho createdBy và createdAt giúp JPA không đưa c
 
 ## 3. Bật auditing và cung cấp AuditorAware
 
-Spring Data cần biết actor hiện tại để điền @CreatedBy và @LastModifiedBy. Interface **AuditorAware<T>** cung cấp thông tin đó.
+Spring Data cần biết actor hiện tại để điền `@CreatedBy` và `@LastModifiedBy`. Interface **`AuditorAware<T>`** cung cấp thông tin đó.
 
 Cấu hình:
 

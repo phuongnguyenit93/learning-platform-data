@@ -1,512 +1,603 @@
 # Phạm vi tham số kiểu và giới hạn trong ngữ cảnh static
 
-## 1. Khái niệm: mỗi tham số kiểu thuộc về một khai báo
+> **Chương:** Kiểu generic  
+> **Bối cảnh:** Java 5 đưa generics vào ngôn ngữ. Việc xác định đúng phạm vi sử dụng tham số kiểu (`T`, `E`, `K`, `V`, ...) là kiến thức nền tảng vẫn cần khi viết Java hiện đại, đặc biệt khi kết hợp lớp generic, phương thức generic, lớp lồng nhau và thành phần `static`.
 
-Tham số kiểu là một tên do khai báo generic giới thiệu. Trong `class Box<T>`, lớp khai báo `T`; trong `static <U> U identity(U value)`, phương thức khai báo `U`.
+## 1. Tham số kiểu là gì và “phạm vi” nghĩa là gì?
 
-Hai câu hỏi cần tách riêng:
-
-1. **Phạm vi tên (scope):** tên tham số kiểu được nhận diện ở những phần nào của mã nguồn?
-2. **Quy tắc sử dụng:** tại vị trí đó, Java có cho phép dùng tham số thuộc khai báo ấy hay không?
-
-Tên tham số kiểu của lớp có phạm vi từ vựng bao gồm thân lớp, nhưng Java vẫn cấm tham chiếu tham số ấy trong những ngữ cảnh `static` liên quan. Vì vậy, nói đơn giản “`static` không có `T`” dễ gây hiểu nhầm: một phương thức `static` hoàn toàn có thể khai báo và dùng tham số kiểu riêng.
-
-Điểm quyết định là **tham số kiểu đang thuộc lớp nào hoặc phương thức nào**, không phải nó được đặt tên bằng chữ `T` hay chữ `U`.
-
-Các quy tắc dưới đây vẫn áp dụng trên Java hiện đại. Chương trình thực hành dùng Java 17 trở lên và không phụ thuộc thư viện ngoài.
-
-## 2. Vì sao tham số kiểu của lớp gắn với cách nhìn đối tượng?
-
-Xét lớp chứa một giá trị:
+Xét một lớp generic:
 
 ```java
-// Khai báo minh họa; chưa phải chương trình chạy độc lập.
+public class Box<T> {
+    private final T value;
+
+    public Box(T value) {
+        this.value = value;
+    }
+
+    public T get() {
+        return value;
+    }
+}
+```
+
+- `T` trong `class Box<T>` là **tham số kiểu** (*type parameter*) do lớp khai báo.
+- `String` trong `Box<String>` là **đối số kiểu** (*type argument*) được truyền tại vị trí sử dụng.
+- `T` có thể xuất hiện ở các thành phần gắn với một thể hiện `Box<T>`: trường `value`, tham số constructor, kiểu trả về của `get()` và phương thức thể hiện.
+- Khi viết `Box<String> box = new Box<String>("hi")`, trình biên dịch kiểm tra `value` và `get()` theo kiểu `String`. Generics cung cấp **kiểm tra kiểu tại thời điểm biên dịch**, không tạo thêm một lớp runtime riêng cho mỗi `T`.
+
+Một tham số kiểu chỉ được dùng ở những vị trí mà khai báo của nó có hiệu lực **và** ngữ cảnh Java cho phép tham chiếu đến tham số đó. Hai câu hỏi cần tách bạch:
+
+1. **Ai khai báo tham số kiểu?** Lớp, interface, phương thức hay constructor?
+2. **Đang ở ngữ cảnh nào?** Thành phần thể hiện, `static`, lớp trong không `static` hay lớp lồng nhau `static`?
+
+Đây là lý do cùng tên `T` có thể dùng được trong `public T get()` nhưng không dùng được trong `public static T create()` nếu `T` chỉ do lớp bên ngoài khai báo.
+
+## 2. Phạm vi tham số kiểu do lớp hoặc interface khai báo
+
+Trong `Repository<T>` sau, `T` thuộc về lớp generic và có thể dùng ở các vị trí phụ thuộc vào kiểu thể hiện của lớp:
+
+```java
+interface Repository<T> {
+    void save(T item);
+    T findById(String id);
+}
+
+final class MemoryRepository<T> implements Repository<T> {
+    private T current;
+
+    public void save(T item) {
+        current = item;
+    }
+
+    public T findById(String id) {
+        return current;
+    }
+}
+```
+
+Khi sử dụng `Repository<String>`, hai phương thức làm việc với `String`; với `Repository<Integer>`, chúng làm việc với `Integer`. Việc một interface generic được triển khai bằng lớp generic không làm `T` trở thành biến toàn cục: mỗi khai báo định nghĩa phạm vi tham số kiểu riêng.
+
+Một lớp có thể khai báo nhiều tham số:
+
+```java
+final class Entry<K, V> {
+    private final K key;
+    private final V value;
+
+    Entry(K key, V value) {
+        this.key = key;
+        this.value = value;
+    }
+
+    K key() { return key; }
+    V value() { return value; }
+}
+```
+
+Tên tham số kiểu chỉ là định danh trong mã nguồn. `T` không phải từ khóa đặc biệt và không đại diện cho một lớp runtime cụ thể. Quy ước thường gặp: `T` (type), `E` (element), `K` (key), `V` (value), `R` (result).
+
+### Các vị trí điển hình của `T` ở lớp generic
+
+| Vị trí | Có thể dùng `T` của `class Box<T>`? | Ví dụ |
+|---|---:|---|
+| Trường thể hiện | Có | `private T value;` |
+| Constructor của lớp | Có | `Box(T value)` |
+| Kiểu trả về/tham số của phương thức thể hiện | Có | `T get()`, `void set(T value)` |
+| Kiểu generic dùng trong trường/phương thức thể hiện | Có | `List<T> values;` |
+| Phương thức `static` | **Không** | `static T get()` sai |
+| Trường `static` | **Không** | `static T current;` sai |
+| Khối khởi tạo `static` | **Không** | Không thể dùng `T` của lớp trong khối này |
+| Lớp lồng nhau `static` | **Không** | Lớp lồng `static` phải khai báo tham số riêng nếu cần |
+| Lớp bên trong không `static` | Có | `class Reader { T read() { ... } }` |
+
+Về mặt quy tắc ngôn ngữ, tham số kiểu của lớp có phạm vi theo khai báo lớp, nhưng **Java cấm tham chiếu đến tham số kiểu của lớp bên ngoài trong ngữ cảnh `static`**. Nói “`T` không còn trong phạm vi” là cách nói tắt dễ hiểu nhưng chưa hoàn toàn chính xác: cần phân biệt *phạm vi khai báo* với *hạn chế sử dụng ở static context*.
+
+## 3. Vì sao `static` không thể dùng trực tiếp `T` của lớp?
+
+`static` là thành phần thuộc về **lớp**, không thuộc về một đối tượng cụ thể. Trong khi đó, đối số kiểu như `String` hay `Integer` được sử dụng để kiểm tra kiểu của từng biểu thức và thể hiện generic tại thời điểm biên dịch.
+
+Nếu có:
+
+```java
+Box<String> words = new Box<String>("hello");
+Box<Integer> count = new Box<Integer>(10);
+```
+
+cả hai đối tượng đều thuộc cùng một lớp runtime `Box`. Generics của Java phần lớn dựa trên **type erasure** (xóa thông tin tham số kiểu khỏi dạng runtime tương ứng). Không tồn tại hai ô `static` độc lập dành riêng cho `Box<String>` và `Box<Integer>`.
+
+Đoạn dưới đây **không biên dịch**:
+
+```java
 class Box<T> {
-    private final T value;
+    static T lastValue;         // Sai: dùng T của lớp ở trường static
 
-    Box(T value) {
-        this.value = value;
-    }
-
-    T get() {
+    static T identity(T value) { // Sai: cả kiểu trả về và tham số
         return value;
     }
 }
 ```
 
-Với `Box<String>`, người dùng nhìn `get()` như phương thức trả về `String`. Với `Box<Integer>`, kết quả được nhìn qua `Integer`.
+Giả sử `static T lastValue` được phép, biểu thức `Box<String>.lastValue` và `Box<Integer>.lastValue` sẽ hướng tới cùng một trường của lớp, trong khi người viết mong đợi hai kiểu bất đồng. Quy tắc cấm dùng `T` của lớp ở đây giúp duy trì tính nhất quán và an toàn kiểu.
 
-`T` giúp kiểm tra kiểu của các thành viên gắn với đối tượng. Tuy nhiên, Java không tạo một bản sao thành viên `static` riêng cho `Box<String>`, một bản khác cho `Box<Integer>`. Thành viên `static` thuộc lớp; các đối số kiểu khác nhau không tạo những lớp runtime riêng biệt.
+**Điểm phân biệt:** Java không cấm *mọi* thành phần `static` trong lớp generic. Nó chỉ cấm dùng **tham số kiểu do lớp bao ngoài khai báo** trong ngữ cảnh `static`. Trường `static int count` và phương thức `static void reset()` hoàn toàn hợp lệ.
 
-Nếu cho phép một trường `static T defaultValue`, cùng một trường sẽ bị yêu cầu có kiểu `String` khi nhìn từ một chỗ và `Integer` khi nhìn từ chỗ khác. Java không cung cấp hợp đồng như vậy và bác bỏ khai báo.
+## 4. Phương thức static vẫn có thể là phương thức generic
 
-Đây là cách hiểu thiết kế để nhớ quy tắc. Khi sửa lỗi, vẫn phải dựa vào chủ sở hữu tham số và ngữ cảnh khai báo, thay vì chỉ tìm một đối tượng để gọi phương thức.
-
-## 3. Phạm vi của tham số kiểu lớp và phương thức
-
-### 3.1. Tham số do lớp khai báo
-
-Trong `class Box<T>`, `T` có thể tham gia phần khai báo giới hạn của lớp, các đối số kiểu ở phần kế thừa/thực hiện interface, và thân lớp theo quy tắc phạm vi của Java.
-
-Những chỗ dùng phổ biến hợp lệ:
+Giải pháp cho phương thức cần kiểu tham số là **khai báo tham số kiểu ngay trên phương thức**, đặt `<U>` trước kiểu trả về:
 
 ```java
-// Khai báo minh họa.
-class Container<T> {
-    private T value;            // Trường gắn với đối tượng.
-
-    Container(T initial) {      // Tham số của constructor.
-        this.value = initial;
-    }
-
-    T get() {                  // Kiểu trả về.
-        T result = value;      // Biến cục bộ trong phương thức đối tượng.
-        return result;
-    }
-
-    void set(T next) {         // Tham số của phương thức đối tượng.
-        value = next;
-    }
-}
-```
-
-Không cần thêm `<T>` trước mỗi phương thức trong `Container<T>`. `get()` và `set()` đang dùng tham số đã được lớp khai báo, không tự trở thành phương thức generic chỉ vì có chữ `T` trong chữ ký.
-
-### 3.2. Tham số do phương thức khai báo
-
-```java
-// Phương thức minh họa, đặt bên trong một lớp.
-static <U> U identity(U value) {
-    U result = value;
-    return result;
-}
-```
-
-`U` được khai báo giữa dấu `<...>` trước kiểu trả về. Nó dùng được trong phần khai báo phương thức và phần thân theo quy tắc phạm vi; không trở thành một tham số của toàn bộ lớp hay của phương thức bên cạnh.
-
-```java
-// Minh họa lỗi trong cùng một lớp; không biên dịch.
-static <U> U identity(U value) {
-    return value;
-}
-
-U other;  // U của identity không có phạm vi tại trường này.
-```
-
-Một constructor cũng có thể tự khai báo tham số kiểu; tham số đó thuộc constructor, không tự mở rộng thành tham số của cả lớp. Khi đọc mã, luôn tìm đúng danh sách `<...>` đã giới thiệu tên.
-
-## 4. Các vị trí static không được dùng trực tiếp tham số của lớp bao ngoài
-
-Xét `T` do `Box<T>` khai báo, không có một khai báo `T` khác che khuất nó.
-
-| Vị trí | Dùng trực tiếp `T` của `Box<T>`? | Ghi chú |
-| --- | --- | --- |
-| Trường đối tượng `T value` | Có | Kiểu thuộc hợp đồng của đối tượng |
-| Constructor `Box(T value)` | Có | Nhận giá trị theo đối số kiểu của lớp |
-| Phương thức đối tượng `T get()` | Có | Không cần khai báo lại `T` |
-| Trường `static T shared` | Không | Trường tĩnh không chuyên biệt theo đối số kiểu |
-| Phương thức `static T getDefault()` | Không | Đang dùng tham số của lớp |
-| Biến cục bộ `T x` trong khối `static` | Không | Nằm trong ngữ cảnh tĩnh |
-| Thành viên của lớp lồng `static` dùng `T` ngoài | Không | Lớp lồng cần tham số riêng nếu muốn generic |
-| Phương thức `static <U> U identity(U x)` | Có với `U` | `U` do chính phương thức khai báo |
-
-### 4.1. Thêm final không làm trường tĩnh hợp lệ
-
-```java
-// Minh họa lỗi; cả hai trường đều không hợp lệ.
-class BadDefaults<T> {
-    static T shared;
-    static final T EMPTY = null;
-}
-```
-
-`final` giới hạn việc gán lại trường; nó không đổi chủ sở hữu của `T`. Việc khởi tạo bằng `null` cũng không làm kiểu khai báo trở nên hợp lệ.
-
-Một hằng không phụ thuộc `T` vẫn được phép:
-
-```java
-// Khai báo minh họa hợp lệ.
-class LabeledBox<T> {
-    static final String LABEL = "box";
-    private T value;
-}
-```
-
-### 4.2. Sai ở chữ ký và sai trong thân đều bị cấm
-
-```java
-// Minh họa lỗi; không biên dịch.
-class BadOperations<T> {
-    static T identity(T value) {
-        return value;
-    }
-
-    static void prepare() {
-        T temporary = null;
-    }
-
-    static {
-        T temporary = null;
-    }
-}
-```
-
-Không chỉ việc truy cập một trường đối tượng mới gây lỗi. Chỉ riêng dùng tên `T` của lớp trong những vị trí tĩnh này đã không hợp lệ.
-
-## 5. Phương thức static generic: khai báo tham số riêng
-
-Một phương thức tĩnh có thể tự đưa vào tham số kiểu:
-
-```java
-// Khai báo minh họa hợp lệ.
-class Box<T> {
+final class Box<T> {
     private final T value;
 
-    Box(T value) {
+    private Box(T value) {
         this.value = value;
     }
 
-    T get() {
+    public T get() {
         return value;
     }
 
-    static <U> Box<U> of(U value) {
-        return new Box<>(value);
+    public static <U> Box<U> of(U value) {
+        return new Box<U>(value);
+    }
+
+    public static <U> U echo(U value) {
+        return value;
     }
 }
 ```
 
-Đọc chữ ký `static <U> Box<U> of(U value)`:
+Ở đây:
 
-- `static`: không cần đối tượng `Box` làm đối tượng nhận lời gọi.
-- `<U>`: phương thức tự khai báo một tham số kiểu.
-- `Box<U>`: kiểu trả về dùng đúng `U` đó.
-- `U value`: đối số đầu vào liên hệ với kiểu của `Box` kết quả.
-
-Lời gọi minh họa:
+- `T` được khai báo bởi `Box<T>`, dùng bởi constructor và `get()`.
+- `U` được khai báo **riêng** bởi mỗi phương thức `static`. `U` không phụ thuộc vào `T` của lớp bao ngoài.
+- `<U>` phải đứng trước **kiểu trả về**. `public static Box<U> of(U value)` là sai vì `U` chưa được khai báo.
+- Trình biên dịch thường suy luận `U` từ đối số truyền vào hoặc ngữ cảnh lời gọi.
 
 ```java
-// Các câu lệnh bên trong một phương thức.
-Box<String> text = Box.of("Java");
-Box<Integer> number = Box.of(42);
-Box<Number> widened = Box.<Number>of(Integer.valueOf(42));
+Box<String> a = Box.of("Java");
+Box<Integer> b = Box.of(Integer.valueOf(5));
+
+String text = Box.echo("ok");
+Integer number = Box.<Integer>echo(Integer.valueOf(7));
 ```
 
-`U` có thể được suy luận từ đối số và ngữ cảnh. Khi chỉ định tường minh, `<Number>` nằm trước tên phương thức: `Box.<Number>of(...)`.
+`Box.<Integer>echo(...)` cho thấy cú pháp truyền **đối số kiểu cho phương thức** một cách tường minh. Trong đa số lời gọi, suy luận kiểu khiến không cần viết phần này.
 
-Không viết `Box<String>.of(...)` để chuyên biệt một phương thức tĩnh theo tham số của lớp. Gọi thành viên tĩnh qua tên lớp giúp thể hiện đúng quyền sở hữu: `Box.of(...)`.
+### Bounded type parameter trong phương thức static
 
-Phương thức tĩnh cũng có thể làm việc với một đối tượng generic được truyền vào:
+Phương thức `static` cũng có thể tự đặt giới hạn cho tham số kiểu:
 
 ```java
-// Phương thức minh họa, đặt trong một lớp có định nghĩa Box.
-static <U> U read(Box<U> box) {
-    return box.get();
+public static <U extends Number> double twice(U value) {
+    return value.doubleValue() * 2.0;
 }
 ```
 
-`read` không dùng `T` của lớp bao ngoài; nó dùng `U` của chính mình và đọc đối tượng `box` được truyền rõ ràng. Thông tin kiểu được nối qua tham số đầu vào, không qua một đối tượng nhận lời gọi ngầm định.
+`U extends Number` cho phép gọi `doubleValue()` trên `U`. Đây là ràng buộc **của phương thức**, không cần lớp chứa phương thức là generic. Cú pháp `extends` cũng được dùng với interface bound (ví dụ `<U extends Comparable<U>>`).
 
-## 6. Giới hạn của lớp không tự trở thành giới hạn của phương thức static
-
-Giả sử kiểu chứa chỉ chấp nhận các kiểu số:
+Đừng nhầm hai khai báo sau:
 
 ```java
-// Khai báo minh họa hợp lệ.
-class NumericBox<T extends Number> {
+class Holder<T> {
+    T instanceValue(T input) {       // T của lớp
+        return input;
+    }
+
+    static <U> U staticValue(U input) { // U của phương thức
+        return input;
+    }
+}
+```
+
+Đôi khi mã viết `static <T> T staticValue(T input)`; điều này **hợp lệ**, nhưng `T` của phương thức là một tham số kiểu *khác*, che khuất `T` của lớp. Dùng tên `U` hoặc `R` trong trường hợp này thường dễ đọc hơn.
+
+## 5. Phương thức generic, constructor generic và sự khác nhau về phạm vi
+
+Không chỉ phương thức `static` mới có tham số kiểu riêng. Phương thức thể hiện có thể khai báo một tham số kiểu độc lập với tham số kiểu của lớp:
+
+```java
+class Pair<A, B> {
+    private final A first;
+    private final B second;
+
+    Pair(A first, B second) {
+        this.first = first;
+        this.second = second;
+    }
+
+    A first() { return first; }
+    B second() { return second; }
+}
+
+class Holder<T> {
     private final T value;
 
-    NumericBox(T value) {
+    Holder(T value) {
         this.value = value;
     }
 
-    static <U extends Number> NumericBox<U> of(U value) {
-        return new NumericBox<>(value);
+    <U> Pair<T, U> attach(U other) {
+        return new Pair<T, U>(value, other);
     }
 }
 ```
 
-Phương thức cần tự khai báo `U extends Number` để `NumericBox<U>` thỏa giới hạn của lớp.
+Với `Holder<String> h = new Holder<String>("id")`, lời gọi `h.attach(123)` trả về `Pair<String, Integer>`. `T` gắn với thể hiện `Holder<String>`; `U` do phương thức `attach` khai báo và được suy luận tại lời gọi.
 
-Cách sau không hợp lệ:
+Constructor cũng có thể khai báo tham số kiểu **riêng**, đặt trước tên constructor:
 
 ```java
-// Minh họa lỗi, đặt trong lớp NumericBox<T extends Number>.
-static <U> NumericBox<U> wrong(U value) {
-    return new NumericBox<>(value);
+class TaggedValue<T> {
+    private final T value;
+
+    <U extends CharSequence> TaggedValue(T value, U label) {
+        this.value = value;
+        System.out.println("Độ dài nhãn: " + label.length());
+    }
+
+    T get() { return value; }
 }
+
+TaggedValue<Integer> x =
+        new TaggedValue<Integer>(42, new StringBuilder("mã"));
 ```
 
-`U` không có giới hạn số nên có thể là `String`; trình biên dịch không thể chấp nhận `NumericBox<U>`.
+`U` chỉ thuộc constructor ở đây. Một constructor generic không khiến cả lớp trở thành generic nếu lớp chưa khai báo tham số kiểu. Ngược lại, `<U>` trên constructor không thay thế `T` của lớp.
 
-Cũng không được nối phương thức tĩnh với tham số của lớp bằng cách viết:
+**Quy tắc nhận diện nhanh:** tìm cặp dấu `<...>` ngay sau tên lớp/interface, hoặc ngay trước kiểu trả về của phương thức, hoặc ngay trước tên constructor. Vị trí khai báo cho biết tham số kiểu thuộc về ai.
 
-```java
-// Minh họa lỗi, đặt trong lớp NumericBox<T extends Number>.
-static <U extends T> NumericBox<U> wrong(U value) {
-    return new NumericBox<>(value);
-}
-```
+## 6. Lớp lồng nhau: `static nested class` và `inner class`
 
-Dù `U` do phương thức khai báo, giới hạn của nó vẫn tham chiếu `T` của lớp tại vị trí không được phép. Hãy khai báo giới hạn cần thiết từ một kiểu hợp lệ, như `Number`, hoặc dùng phương thức đối tượng nếu hợp đồng phải phụ thuộc vào đúng `T` của đối tượng hiện có.
-
-## 7. Lớp lồng static và lớp bên trong gắn với đối tượng
-
-### 7.1. Lớp lồng static tự khai báo tham số
+Một nhầm lẫn phổ biến là tưởng mọi lớp đặt bên trong `Outer<T>` đều dùng được `T`. Điều đó phụ thuộc vào loại lớp lồng nhau.
 
 ```java
-// Khai báo minh họa.
 class Outer<T> {
-    static class Node<U> {
-        private final U value;
+    private final T item;
 
-        Node(U value) {
-            this.value = value;
+    Outer(T item) {
+        this.item = item;
+    }
+
+    // Inner class: gắn với thể hiện Outer<T>.
+    class Reader {
+        T read() {
+            return item; // Hợp lệ: tham chiếu T của Outer<T>
+        }
+    }
+
+    // Static nested class: không mang theo một Outer<T> cụ thể.
+    static class Holder<U> {
+        private final U item;
+
+        Holder(U item) {
+            this.item = item;
         }
 
-        U get() {
-            return value;
+        U read() {
+            return item;
         }
+
+        // T readOuter() { ... } // Sai: T thuộc Outer<T>
     }
 }
 ```
-
-`Node<U>` có tham số riêng nên hợp lệ. `U` không tự bằng `T`; người dùng chọn đối số kiểu cho `Node` độc lập.
 
 Cách sử dụng:
 
 ```java
-// Câu lệnh minh họa trong một phương thức.
-Outer.Node<Integer> node = new Outer.Node<>(7);
+Outer<String> outer = new Outer<String>("abc");
+Outer<String>.Reader reader = outer.new Reader();
+
+Outer.Holder<Integer> holder =
+        new Outer.Holder<Integer>(10);
+
+System.out.println(reader.read()); // abc
+System.out.println(holder.read()); // 10
 ```
 
-Không cần tạo một đối tượng `Outer`, cũng không viết `Outer<String>.Node<Integer>` để truy cập lớp lồng `static`.
+- `Outer<String>.Reader` là kiểu của inner class gắn với `Outer<String>`; một thể hiện `Reader` được tạo từ một đối tượng `outer` cụ thể.
+- `Outer.Holder<Integer>` là lớp lồng nhau `static` với tham số `U` do **chính `Holder`** khai báo. Không viết `Outer<String>.Holder<Integer>`: lớp `static` không sử dụng đối số kiểu của lớp ngoài.
+- Khi mã trong `static nested class` cần giá trị kiểu `T` của bên ngoài, hãy **khai báo kiểu riêng** hoặc **nhận đối tượng/dữ liệu qua tham số**, thay vì giả định có sẵn một `Outer<T>`.
 
-Nếu bỏ `<U>` và khai báo trường `T value` trong `static class Node`, mã không hợp lệ vì nó dùng tham số của `Outer`.
+Hai kiểu lớp lồng nhau này vẫn là lựa chọn thiết kế thông dụng trong Java hiện đại: inner class khi thực sự cần ngữ cảnh của thể hiện bên ngoài; static nested class khi muốn đóng gói một kiểu phụ trợ không phụ thuộc thể hiện đó.
 
-### 7.2. Lớp bên trong không static có thể dùng T của đối tượng ngoài
+## 7. Ví dụ hoàn chỉnh: một lớp generic có thành phần instance và static
+
+Lưu mã sau trong tệp `GenericScopeDemo.java`. Ví dụ dùng các tính năng có từ Java 5 và tiếp tục hoạt động với JDK hiện đại.
 
 ```java
-// Khai báo minh họa.
-class Outer<T> {
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class GenericScopeDemo<T> {
+    // static: một bộ đếm chung cho mọi GenericScopeDemo<...>.
+    private static final AtomicInteger CREATED = new AtomicInteger();
+
+    // instance: kiểu T do từng đối số kiểu của lớp xác định.
     private final T value;
 
-    Outer(T value) {
+    private GenericScopeDemo(T value) {
         this.value = value;
+        CREATED.incrementAndGet();
     }
 
-    class Reader {
-        T read() {
+    public T get() {
+        return value;
+    }
+
+    // Phương thức instance dùng cả T của lớp và U riêng của phương thức.
+    public <U> Pair<T, U> attach(U extra) {
+        return new Pair<T, U>(value, extra);
+    }
+
+    // Phương thức static khai báo U riêng; không dùng T của lớp.
+    public static <U> GenericScopeDemo<U> of(U value) {
+        return new GenericScopeDemo<U>(value);
+    }
+
+    public static int createdCount() {
+        return CREATED.get();
+    }
+
+    // Inner class sử dụng T của GenericScopeDemo<T>.
+    public class Reader {
+        public T read() {
             return value;
         }
     }
-}
-```
 
-`Reader` gắn với một đối tượng `Outer<T>`; phương thức đối tượng của nó có thể dùng `T` và đọc `value` của đối tượng ngoài.
+    // Static nested class khai báo U riêng.
+    public static final class Label<U> {
+        private final U data;
 
-Ví dụ:
+        public Label(U data) {
+            this.data = data;
+        }
 
-```java
-// Các câu lệnh minh họa trong một phương thức.
-Outer<String> outer = new Outer<>("Java");
-Outer<String>.Reader reader = outer.new Reader();
-String value = reader.read();
-```
+        public U get() {
+            return data;
+        }
+    }
 
-Sự khác nhau cần học ở đây là mối liên hệ với đối tượng ngoài và khả năng dùng tham số kiểu tương ứng. Không cần chuyển mọi lớp lồng thành lớp bên trong chỉ để khắc phục lỗi generic; nếu không cần đối tượng ngoài, lớp lồng `static` có tham số riêng thường biểu đạt đúng ý định hơn.
+    // Static nested class khác, có hai tham số kiểu riêng.
+    public static final class Pair<A, B> {
+        private final A first;
+        private final B second;
 
-## 8. Che khuất tên: cùng chữ T nhưng là hai tham số khác nhau
+        private Pair(A first, B second) {
+            this.first = first;
+            this.second = second;
+        }
 
-Khai báo sau hợp lệ nhưng dễ đọc nhầm:
+        public A first() { return first; }
+        public B second() { return second; }
+    }
 
-```java
-// Khai báo minh họa; không khuyến khích đặt tên như vậy.
-class ConfusingBox<T> {
-    <T> T echo(T input) {
-        return input;
+    public static void main(String[] args) {
+        GenericScopeDemo<String> text = GenericScopeDemo.of("hello");
+        GenericScopeDemo<Integer> count =
+                GenericScopeDemo.of(Integer.valueOf(42));
+
+        GenericScopeDemo<String>.Reader reader = text.new Reader();
+        Pair<String, Integer> pair =
+                text.attach(Integer.valueOf(7));
+        Label<Boolean> label = new Label<Boolean>(Boolean.TRUE);
+
+        System.out.println("reader = " + reader.read());
+        System.out.println("count = " + count.get());
+        System.out.println("pair = " + pair.first() + " / " + pair.second());
+        System.out.println("label = " + label.get());
+        System.out.println("created = " + createdCount());
+        System.out.println(
+                "same class = " + text.getClass().equals(count.getClass()));
     }
 }
 ```
 
-`T` của phương thức che khuất tên `T` của lớp trong phạm vi phương thức. Vì vậy, với đối tượng `ConfusingBox<String>`, lời gọi `box.echo(7)` vẫn có thể trả về `Integer`: phương thức đang dùng tham số của chính nó.
+Kết quả mong đợi:
 
-Nên đổi tên để chỉ rõ hai vai trò:
+```text
+reader = hello
+count = 42
+pair = hello / 7
+label = true
+created = 2
+same class = true
+```
+
+Đọc kết quả theo ba lớp ý nghĩa:
+
+1. **Kiểu ở compile time:** `Reader.read()` trả `String` vì `text` có kiểu `GenericScopeDemo<String>`; `attach(...)` kết hợp `T = String` và `U = Integer`.
+2. **Thành phần static dùng chung:** cả hai lần tạo đối tượng cùng tăng `CREATED`. `AtomicInteger` ở đây giúp phép tăng bộ đếm an toàn khi nhiều luồng cùng tạo đối tượng; bản thân `static` không tự làm cho truy cập đồng thời an toàn.
+3. **Kiểu ở runtime:** hai thể hiện có `getClass()` bằng nhau vì cùng một lớp runtime, dù tham số kiểu dùng tại compile time khác nhau.
+
+Ví dụ này không cần dùng raw type `GenericScopeDemo` và không cần ép kiểu không kiểm soát. Đó là cách tổ chức nên ưu tiên trong mã Java hiện đại.
+
+## 8. Các giới hạn khác liên quan đến `T` và type erasure
+
+Không nên quy mọi lỗi với `T` về `static`. Một số giới hạn xảy ra **ngay cả trong phương thức thể hiện**, do kiểu generic không luôn tồn tại dưới dạng kiểu có thể kiểm tra đầy đủ lúc chạy.
+
+| Biểu thức | Hợp lệ? | Nguyên nhân/cách thay thế |
+|---|---:|---|
+| `static T cached;` trong `class Box<T>` | Không | `T` của lớp không được dùng trong static context |
+| `static <U> U copy(U value)` | Có | `U` được khai báo bởi chính phương thức |
+| `static List<?> values;` | Có | Dùng wildcard, không tham chiếu `T` của lớp; cần quản lý trạng thái chia sẻ cẩn thận |
+| `new T()` | Không | Không thể khởi tạo trực tiếp đối tượng từ type variable |
+| `T.class` | Không | Không tồn tại class literal dành cho type variable |
+| `new T[10]` | Không | Không được tạo mảng trực tiếp có component type là type variable |
+| `value instanceof T` | Không | `T` không phải kiểu có thể kiểm tra bằng `instanceof` sau type erasure |
+| `value instanceof List<String>` | Không | `List<String>` không phải kiểu reifiable; thường kiểm tra `instanceof List<?>` |
+| `Class<T> type` làm trường **instance** | Có | Có thể nhận `String.class`, `Integer.class` từ bên ngoài và lưu type token |
+| `Box.class` | Có | Đây là class literal của `Box` dạng runtime chung, không chứa đối số kiểu |
+
+Ví dụ lưu `Class<T>` để kiểm tra kiểu runtime trong những trường hợp cần thiết:
 
 ```java
-// Khai báo minh họa rõ hơn.
-class ClearBox<T> {
-    private T value;
+final class TypedValue<T> {
+    private final Class<T> type;
+    private final T value;
+
+    TypedValue(Class<T> type, T value) {
+        this.type = type;
+        this.value = value;
+    }
+
+    T cast(Object candidate) {
+        return type.cast(candidate);
+    }
 
     T get() {
         return value;
     }
-
-    <U> U echo(U input) {
-        return input;
-    }
 }
+
+TypedValue<String> v =
+        new TypedValue<String>(String.class, "Java");
+
+String result = v.cast("hello"); // Hợp lệ lúc chạy
+// v.cast(123);                 // ClassCastException lúc chạy
 ```
 
-`get()` dùng `T` của lớp. `echo()` có một tham số độc lập `U`; phương thức đối tượng cũng có thể generic.
+`Class<T>` là *type token* của một lớp có thể biểu diễn bằng `Class`. Nó không tự bảo toàn mọi thông tin generic lồng nhau: chẳng hạn không có class literal `List<String>.class` để phân biệt chính xác với `List<Integer>` khi chạy.
 
-Tương tự, `static <T> T identity(T value)` bên trong `Box<T>` có thể hợp lệ vì nó khai báo một `T` mới. Đừng hiểu đó là cách “lấy lại `T` của lớp” trong `static`. Đổi tên phương thức thành `<U>` sẽ làm bản chất rõ hơn.
+Phân biệt thêm một giới hạn liên quan nhưng khác nguồn gốc: kiểu tham số hóa có thể được ghi trong metadata của **khai báo** (chẳng hạn trường `List<String>`) và đôi khi đọc được qua reflection, trong khi đối tượng `new ArrayList<String>()` và `new ArrayList<Integer>()` dùng cùng lớp runtime. Bởi vậy không thể suy ra đầy đủ đối số kiểu của mọi đối tượng chỉ từ `getClass()`.
 
-## 9. Thực hành: chương trình chạy đầy đủ
+## 9. Lỗi thường gặp và cách sửa
 
-Lưu vào tệp `TypeParameterScopeDemo.java`:
+### Lỗi 1 — Tưởng `static` tự động dùng được `T` của lớp
 
 ```java
-public class TypeParameterScopeDemo {
-    static final class Box<T> {
-        static final String LABEL = "box";
-        private final T value;
-
-        Box(T value) {
-            this.value = value;
-        }
-
-        T get() {
-            return value;
-        }
-
-        <U> U echo(U input) {
-            return input;
-        }
-
-        static <U> Box<U> of(U value) {
-            return new Box<>(value);
-        }
-
-        static final class Holder<U> {
-            private final U value;
-
-            Holder(U value) {
-                this.value = value;
-            }
-
-            U get() {
-                return value;
-            }
-        }
-
-        final class Reader {
-            T read() {
-                return value;
-            }
-        }
-    }
-
-    static <N extends Number> double twice(N value) {
-        return value.doubleValue() * 2;
-    }
-
-    public static void main(String[] args) {
-        Box<String> text = Box.of("Java");
-        Box<Integer> number = Box.of(42);
-
-        System.out.println(text.get());
-        System.out.println(number.get());
-
-        Integer echoed = text.echo(7);
-        System.out.println(echoed);
-
-        Box.Holder<Double> holder = new Box.Holder<>(2.5);
-        System.out.println(holder.get());
-
-        Box<String>.Reader reader = text.new Reader();
-        System.out.println(reader.read());
-
-        System.out.println(text.getClass().equals(number.getClass()));
-        System.out.println(Box.LABEL);
-        System.out.println(twice(4));
-    }
+class Cache<T> {
+    // static T latest;       // Lỗi biên dịch
+    // static T lookup() {    // Lỗi biên dịch
+    //     return latest;
+    // }
 }
 ```
 
-Biên dịch và chạy:
+**Cách sửa:** Nếu dữ liệu gắn với một `Cache<T>` cụ thể, dùng trường và phương thức **instance**. Nếu cần tiện ích `static` dùng cho mọi kiểu, cho phương thức tự khai báo `<U>`. Nếu cần trạng thái dùng chung, thiết kế kiểu dữ liệu của trạng thái đó độc lập với `T` của lớp và cân nhắc tính an toàn đồng thời.
 
-```shell
-javac --release 17 -encoding UTF-8 TypeParameterScopeDemo.java
-java TypeParameterScopeDemo
-```
-
-Stdout chính xác:
-
-```text
-Java
-42
-7
-2.5
-Java
-true
-box
-8.0
-```
-
-Các điểm cần quan sát:
-
-- Hai đối tượng chọn hai đối số kiểu khác nhau cho `Box<T>`.
-- `text.echo(7)` trả về `Integer` dù `text` là `Box<String>`: `U` của phương thức độc lập với `T`.
-- `Holder<Double>` là lớp lồng `static` có tham số riêng; không cần một đối tượng `Box`.
-- `Reader` gắn với `text`, nên kết quả đọc có kiểu `String`.
-- `getClass()` của hai đối tượng trả về cùng đối tượng lớp. Đối số generic không tạo hai lớp runtime riêng trong ví dụ này.
-- `LABEL` được truy cập qua `Box`, thể hiện đây là thành viên lớp.
-- `twice` dùng tham số `N` của chính phương thức tĩnh, với giới hạn `Number`, để gọi `doubleValue()`.
-
-`Box` tự nó được khai báo `static` vì là lớp lồng của `TypeParameterScopeDemo`. Nó vẫn được phép có tham số `T` riêng. Điều bị cấm là dùng tham số của lớp bao ngoài qua ranh giới tĩnh, không phải việc một lớp lồng tĩnh tự khai báo generics.
-
-## 10. Những cách sửa lỗi dễ làm sai hợp đồng
-
-### Thêm <T> nhưng tưởng đang dùng T cũ
+### Lỗi 2 — Đặt `<U>` sai chỗ
 
 ```java
-// Khai báo minh họa hợp lệ nhưng T của create là một tham số mới.
-class FactoryBox<T> {
-    static <T> FactoryBox<T> create(T value) {
-        return new FactoryBox<T>();
+class Util {
+    // static U first(U value) { return value; } // Sai
+    static <U> U first(U value) { return value; } // Đúng
+}
+```
+
+**Cách sửa:** Phần khai báo tham số kiểu của phương thức phải nằm **trước kiểu trả về**. `<U>` không phải kiểu trả về mà là bộ khai báo tham số kiểu.
+
+### Lỗi 3 — Cho rằng phương thức static generic dùng cùng `T` với lớp
+
+```java
+class Container<T> {
+    static <T> T echo(T value) {
+        return value;
     }
 }
 ```
 
-Phương thức chọn kiểu riêng cho từng lời gọi; không có mối liên hệ với một đối tượng `FactoryBox<T>` đã tồn tại. Trong thiết kế thực tế, tên `U` làm điều này dễ nhận ra hơn.
+Đoạn này **biên dịch được**. Tuy nhiên `T` trong `echo` là kiểu riêng của phương thức; nó **che khuất tên `T`** của lớp. Ví dụ, `Container.echo(123)` có thể trả về `Integer` dù ta cũng đang sử dụng các đối tượng `Container<String>` ở nơi khác. Nên đổi tên tham số kiểu của phương thức thành `U` hoặc `R` để ý nghĩa rõ hơn.
 
-### Thay T bằng Object ở mọi nơi
+### Lỗi 4 — Tưởng mỗi đối số kiểu có một static field riêng
 
-Đổi kiểu thành `Object` có thể làm mất lỗi biên dịch nhưng cũng làm mất mối liên hệ kiểu mà API cần bảo toàn. Với hàm tạo đối tượng tĩnh, `static <U> Box<U> of(U value)` giữ được quan hệ đầu vào–đầu ra tốt hơn một hàm trả về `Box<Object>`.
+```java
+class Counter<T> {
+    static int total = 0;
+}
 
-### Gọi static qua đối tượng để mong truyền kiểu của đối tượng
+// Counter<String> và Counter<Integer> đều chia sẻ Counter.total.
+```
 
-Dù Java cho phép nhiều trường hợp gọi phương thức tĩnh qua biểu thức đối tượng, cách gọi đó không biến nó thành phương thức đối tượng và không truyền `T` của đối tượng làm tham số kiểu ngầm định. Hãy gọi qua tên lớp và khai báo hợp đồng generic rõ ràng.
+**Cách sửa:** Nếu cần bộ đếm riêng theo từng loại nghiệp vụ, thiết kế bảng ánh xạ hoặc đối tượng quản lý phù hợp; đừng dựa vào `Counter<String>` và `Counter<Integer>` để có vùng nhớ `static` riêng. Việc đặt đối số kiểu khi sử dụng lớp không nhân bản lớp runtime.
 
-### Nhầm lỗi static với mọi giới hạn khác của generics
+### Lỗi 5 — Nhầm inner class với static nested class
 
-Ngay trong phương thức đối tượng có quyền dùng `T`, biểu thức `T.class` vẫn không hợp lệ. Nếu cần một đối tượng `Class<T>`, có thể truyền nó từ ngoài vào. Đây là giới hạn về biểu diễn kiểu lúc runtime, khác với lỗi dùng `T` của lớp trong ngữ cảnh tĩnh.
+```java
+class Outer<T> {
+    class Inner {
+        T get(T value) { return value; } // Hợp lệ
+    }
 
-Không nên chữa mọi lỗi generic bằng phép ép kiểu hoặc chuyển toàn bộ dữ liệu sang trường tĩnh. Trước hết cần xác định dữ liệu thuộc từng đối tượng hay thuộc lớp.
+    static class Nested<U> {
+        U get(U value) { return value; } // Hợp lệ
+        // T bad(T value) { return value; } // Không hợp lệ
+    }
+}
+```
 
-## 11. Quy trình tự kiểm tra và bài tập
+**Cách sửa:** Nếu lớp lồng `static` cần generic type riêng, khai báo nó trên chính lớp đó; nếu cần ngữ cảnh thể hiện của lớp ngoài, xét inner class không `static`.
 
-Khi gặp lỗi liên quan tham số kiểu:
+## 10. Hướng dẫn thiết kế khi dùng Java hiện đại
 
-1. Tìm khai báo `<...>` đã giới thiệu tên đang dùng.
-2. Xác định tên có nằm trong phạm vi khai báo đó hay không.
-3. Kiểm tra có đi qua một ranh giới `static` khiến việc dùng tham số của lớp bao ngoài bị cấm hay không.
-4. Nếu thao tác độc lập với đối tượng, tự khai báo tham số phương thức và các giới hạn cần thiết.
-5. Nếu thao tác phụ thuộc đúng kiểu của đối tượng hiện có, cân nhắc phương thức đối tượng hoặc truyền một đối tượng generic tường minh.
-6. Đổi tên tham số bị che khuất để tránh suy luận nhầm quan hệ.
+- **Ưu tiên instance state cho dữ liệu gắn với `T`.** Nếu một giá trị phải luôn là `T` của từng `Box<T>`, trường của đối tượng là lựa chọn trực tiếp.
+- **Ưu tiên static generic factory cho việc tạo đối tượng.** Mẫu `static <U> Box<U> of(U value)` giúp mã gọi ngắn hơn mà vẫn có kiểm tra kiểu và suy luận kiểu.
+- **Giữ tiện ích static độc lập với tham số kiểu của lớp.** Nếu một thuật toán không cần trạng thái của thể hiện, khai báo các tham số kiểu trên chính phương thức hoặc chuyển nó sang một lớp tiện ích phù hợp.
+- **Chọn static nested class khi kiểu lồng không cần đối tượng ngoài.** Nó có thể có tham số kiểu riêng và tránh sự phụ thuộc không cần thiết vào thể hiện bên ngoài.
+- **Không dùng raw type hoặc ép kiểu unchecked để vượt qua giới hạn static.** Những cách đó bỏ qua lợi ích kiểm tra kiểu của generics và dễ dẫn đến lỗi `ClassCastException` ở nơi khác.
+- **Phân biệt an toàn kiểu và an toàn luồng.** Generics giúp trình biên dịch kiểm tra kiểu; `static` tạo trạng thái chia sẻ; nếu nhiều luồng cùng cập nhật trạng thái, vẫn cần thiết kế đồng bộ thích hợp, chẳng hạn `AtomicInteger` cho bộ đếm.
 
-Bài tập:
+Dù ví dụ dùng cú pháp Java 5 để thể hiện nền tảng gốc, các nguyên tắc về phạm vi và `static` vẫn áp dụng trên các JDK hiện đại. Những cú pháp bổ sung ở phiên bản sau, như toán tử kim cương `<>` và `var`, có thể làm code ngắn hơn nhưng **không thay đổi** nguyên tắc rằng `static` không được tham chiếu trực tiếp tới tham số kiểu của lớp bao ngoài.
 
-- Trong chương trình đầy đủ, thử thêm `static T cached;` vào `Box<T>`. Giải thích vì sao lỗi vẫn tồn tại nếu thêm `final` và khởi tạo bằng `null`.
-- Viết `static <U> U read(Box<U> box)`, rồi gọi với `Box<String>` và `Box<Integer>`. Kiểm tra các kiểu trả về bằng phép gán.
-- Đổi `Holder<U>` thành `Holder<V>`. Giải thích vì sao việc đổi tên nhất quán không đổi hợp đồng.
-- Xóa `<U>` của `echo`. Dự đoán lỗi do thiếu khai báo tên, rồi so sánh với lỗi dùng tham số lớp trong một phương thức tĩnh.
-- Với `NumericBox<T extends Number>`, viết hàm tạo tĩnh chấp nhận một kiểu số và kiểm tra rằng lời gọi truyền `String` bị trình biên dịch từ chối.
+## 11. Bài tập thực hành và gợi ý kiểm tra
 
-## Tài liệu đối chiếu
+**Bài 1 — Sửa lỗi static.** Cho đoạn mã:
 
-- [Java Language Specification — Scope of a Declaration (§6.3)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.3): phạm vi tham số kiểu lớp, phương thức và constructor.
-- [Java Language Specification — Generic Classes and Type Parameters (§8.1.2)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.2): khai báo lớp generic và các ràng buộc liên quan.
-- [Java Language Specification — Generic Methods (§8.4.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4): tham số kiểu riêng của phương thức.
-- [Java Language Specification — static Fields (§8.3.1.1)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.3.1.1): quyền sở hữu trường tĩnh.
+```java
+class Response<T> {
+    private final T body;
+
+    Response(T body) { this.body = body; }
+
+    static Response<T> wrap(T body) {
+        return new Response<T>(body);
+    }
+}
+```
+
+Hãy sửa `wrap` để có thể gọi `Response.wrap("ok")` và `Response.wrap(200)` mà không dùng raw type. **Gợi ý:** khai báo tham số kiểu riêng ở trước kiểu trả về.
+
+**Bài 2 — Xác định từng `T` thuộc về ai.**
+
+```java
+class Sample<T> {
+    T instance(T input) { return input; }
+    static <T> T echo(T input) { return input; }
+    <U> U convert(U input) { return input; }
+}
+```
+
+Hãy xác định `T` trong `instance` và `T` trong `echo` có cùng nghĩa hay không. Sau đó thử đổi tên `T` trong `echo` thành `R` mà không thay đổi cách hoạt động.
+
+**Bài 3 — Phân biệt hai lớp lồng nhau.** Tạo `Store<T>` có inner class `Reader` trả về `T`, và static nested class `Record<U>` chứa `U`. Viết các khai báo kiểu chính xác để đọc `String` từ `Store<String>.Reader` và `Integer` từ `Store.Record<Integer>`.
+
+**Bài 4 — Kiểm chứng trạng thái static chia sẻ.** Dùng `GenericScopeDemo<String>` và `GenericScopeDemo<Integer>` ở mục 7. Tạo thêm một thể hiện `GenericScopeDemo<Boolean>` rồi giải thích vì sao `createdCount()` tăng lên 3 và vì sao không có bộ đếm khác cho từng đối số kiểu.
+
+**Đáp án tham khảo cho bài 1:**
+
+```java
+class Response<T> {
+    private final T body;
+
+    Response(T body) { this.body = body; }
+
+    static <U> Response<U> wrap(U body) {
+        return new Response<U>(body);
+    }
+}
+```
+
+Ở lời gọi `Response.wrap("ok")`, `U` được suy luận là `String`; ở `Response.wrap(200)`, `U` được suy luận là `Integer` nhờ autoboxing. Cách sửa đúng là đưa tham số kiểu vào phương thức `static`, không cần thay đổi kiểu `T` của từng `Response<T>`.
+
+### Ghi nhớ
+
+**Tham số kiểu thuộc về nơi nó được khai báo.** `T` của lớp generic phục vụ các thành phần gắn với thể hiện; thành phần `static` không thể dùng trực tiếp `T` đó. Khi thành phần `static` cần tính generic, nó khai báo tham số kiểu **riêng**, chẳng hạn `static <U> U identity(U value)`. Với lớp lồng nhau, inner class có thể sử dụng kiểu của thể hiện bao ngoài, còn static nested class phải dùng các tham số kiểu của chính mình.
+
+### Tài liệu tham khảo
+
+- [Java Language Specification — Type Parameters (mục 8.1.2)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.2): phạm vi và ràng buộc tham số kiểu của lớp.
+- [Java Language Specification — Generic Methods (mục 8.4.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4): cú pháp và phạm vi tham số kiểu của phương thức.
+- [Java Language Specification — Nested Classes (mục 8.5)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.5): các loại lớp thành viên và ngữ cảnh static.
+- [`Class<T>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html) và [`AtomicInteger`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): type token và bộ đếm an toàn đồng thời.

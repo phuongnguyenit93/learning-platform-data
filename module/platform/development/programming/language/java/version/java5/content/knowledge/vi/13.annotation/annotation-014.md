@@ -1,134 +1,67 @@
 # Annotation trên package qua package-info.java
 
-## Khái niệm và mục đích
+## 1. Vì sao cần annotation ở cấp package?
 
-Một annotation không nhất thiết chỉ gắn vào lớp hoặc phương thức. Java cho phép gắn annotation vào **khai báo package**, nhờ đó công cụ có thể đọc siêu dữ liệu chung của package mà không phải lặp cùng một thông tin trên từng lớp.
+Khi nhiều lớp cùng thuộc một nhóm chức năng, một số thông tin mô tả **toàn bộ package** có thể hữu ích hơn việc lặp lại cùng một annotation trên từng lớp. Ví dụ, trong hệ thống Java có package `com.example.orders`, nhóm phát triển muốn ghi nhận:
 
-`package-info.java` là tệp nguồn chuyên dùng cho tài liệu và annotation ở cấp package. Nó vẫn được sử dụng trong Java hiện đại. Tệp thường đặt cùng thư mục nguồn với các lớp của package tương ứng.
+- Nhóm chịu trách nhiệm bảo trì package.
+- Chu kỳ rà soát thiết kế hoặc tài liệu.
+- Các nhóm cần tham gia review thay đổi liên quan.
 
-Cần phân biệt ba tầng:
+Thông tin này có thể được khai báo một lần bằng **package-level annotation**, đặt trên khai báo `package` trong tệp `package-info.java`.
 
-- **Package:** không gian tên chứa các kiểu Java, ví dụ `learn.model`.
-- **Tệp `package-info.java`:** nơi viết tài liệu và annotation cho package ấy.
-- **Thành phần đọc annotation:** trình biên dịch, công cụ phân tích, bộ xử lý annotation hoặc mã chạy dùng reflection để diễn giải siêu dữ liệu.
+Java 5 đã đưa annotation tùy chỉnh vào ngôn ngữ, bao gồm annotation cho package. Kỹ thuật này vẫn phù hợp trong Java hiện đại: các công cụ biên dịch, phân tích mã, sinh tài liệu và chương trình dùng reflection có thể đọc siêu dữ liệu theo một hợp đồng xác định. Điểm quan trọng là **annotation mô tả metadata; sự hiện diện của annotation không tự thực thi kiểm tra, phân quyền, logging hay chính sách vận hành**.
 
-Annotation chỉ cung cấp thông tin. Nó không tự tạo hành vi, thay đổi quyền truy cập hoặc áp đặt quy tắc cho mọi lớp trong package.
+Bài thuộc chương **Annotation** của module `JAVA_VERSION_JAVA5`. Nội dung tập trung vào cơ chế `package-info.java`, những API chuẩn còn sử dụng được và cách tổ chức an toàn trong dự án Java ngày nay.
 
-Một trường hợp sử dụng dễ hiểu là ghi nhận tầng kiến trúc và nhóm phụ trách của package. Công cụ nội bộ có thể đọc các giá trị đó để lập báo cáo hoặc kiểm tra quy ước. Nếu không có thành phần đọc và áp dụng, annotation chỉ là siêu dữ liệu.
+## 2. Tệp package-info.java chứa gì?
 
-## Cấu trúc của package-info.java
+Một tệp `package-info.java` có thể chứa:
 
-Dạng minh họa:
+1. Khối **Javadoc** mô tả ý nghĩa, phạm vi và quy ước sử dụng của package.
+2. Một hoặc nhiều **annotation gắn với khai báo package**, nếu cần.
+3. Khai báo `package some.name;`, theo sau là các khai báo `import` phục vụ annotation hoặc tài liệu nguồn.
+
+Ví dụ khái quát:
 
 ```java
 /**
- * Tài liệu chung của package.
+ * Chứa các API liên quan đến xử lý đơn hàng.
+ *
+ * <p>Thay đổi trong package này cần được rà soát theo quy ước của nhóm.</p>
  */
-@PackagePolicy(layer = "domain", owner = "training")
-package learn.model;
+@PackagePolicy(owner = "order-platform", reviewIntervalDays = 30)
+package com.example.orders;
 
-import learn.meta.PackagePolicy;
+import com.example.meta.PackagePolicy;
 ```
 
-Trong cấu trúc này:
+Ở ví dụ này, `@PackagePolicy(...)` nằm **ngay trước câu lệnh `package`**. Annotation áp dụng cho package `com.example.orders`, không áp dụng riêng cho một lớp cụ thể.
 
-1. Khối Javadoc mô tả package.
-2. Annotation đứng **trước** câu lệnh `package`.
-3. Câu lệnh `package learn.model;` chỉ rõ package được gắn annotation.
-4. Các `import` vẫn đứng sau khai báo package theo cấu trúc tệp Java thông thường.
-
-Dù `import` xuất hiện sau khai báo package, tên kiểu annotation được import vẫn có thể dùng cho annotation trên khai báo package của cùng tệp.
-
-Không tạo một lớp tên `package-info`. Tệp này không cần `main`, constructor hay một lớp public để làm nhiệm vụ của nó. Nên giữ phần thân tệp tập trung vào tài liệu và annotation cấp package.
-
-Khai báo annotation của package trong `package-info.java`, thay vì rải trên các khai báo package của nhiều tệp lớp khác nhau. Đặc tả đặt ràng buộc đối với số khai báo package được gắn annotation và hướng việc tổ chức chúng vào tệp này; xem [JLS §7.4.1](https://docs.oracle.com/javase/specs/jls/se21/html/jls-7.html#jls-7.4.1).
-
-## Điều kiện để một annotation dùng được trên package
-
-### Target phải cho phép PACKAGE
-
-Một kiểu annotation giới hạn vị trí sử dụng bằng `@Target` phải bao gồm `ElementType.PACKAGE` nếu muốn dùng trên khai báo package.
-
-Ví dụ:
-
-```java
-@Target(ElementType.PACKAGE)
-public @interface PackagePolicy {
-    String layer();
-    String owner();
-}
-```
-
-Đây chỉ là phần khai báo minh họa; ví dụ đầy đủ bên dưới có toàn bộ import và chính sách lưu giữ.
-
-Nếu kiểu annotation chỉ cho phép `ElementType.TYPE`, không thể đưa nó vào `package-info.java` rồi mặc nhiên dùng như annotation của package. `TYPE` và `PACKAGE` là hai đích khác nhau.
-
-Một kiểu annotation có thể cho phép nhiều đích, nhưng việc cho phép nhiều nơi sử dụng không làm các annotation ở những nơi đó tự đồng bộ với nhau.
-
-Định nghĩa từng đích có trong [ElementType](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/annotation/ElementType.html).
-
-### Retention phải phù hợp với thời điểm đọc
-
-| Chính sách lưu giữ | Hệ quả đối với việc đọc annotation |
-| --- | --- |
-| `SOURCE` | Dùng ở giai đoạn xử lý nguồn; không giữ annotation trong tệp class |
-| `CLASS` | Giữ annotation trong tệp class; reflection lúc chạy không đọc theo cách thông thường |
-| `RUNTIME` | Có thể đọc bằng reflection lúc chạy |
-
-Nếu không khai báo `@Retention`, mặc định là `CLASS`. Vì ví dụ trong bài cần đọc bằng `Package.getAnnotation`, kiểu annotation sẽ dùng `RUNTIME`.
-
-`@Documented` là một lựa chọn khác: nó cho biết việc sử dụng annotation được đưa vào tài liệu API theo công cụ hỗ trợ. Nó không thay cho `@Retention(RUNTIME)` và không làm annotation tự có hiệu lực nghiệp vụ.
-
-## Annotation của package không phải annotation của mọi lớp
-
-Giả sử `learn.model` có `@PackagePolicy`:
-
-- `Customer.class.getPackage().getAnnotation(PackagePolicy.class)` đọc annotation của package chứa `Customer`.
-- `Customer.class.getAnnotation(PackagePolicy.class)` đọc annotation của chính lớp `Customer`.
-
-Đó là hai phần tử phản chiếu khác nhau. Việc package có annotation không khiến mỗi lớp tự mang một bản sao annotation ấy.
-
-Một công cụ có thể quy định “nếu lớp không tự khai báo cấu hình thì đọc cấu hình của package”, nhưng đó là quy tắc do công cụ thiết kế. Java không tự thực hiện mọi dạng tìm cấu hình như vậy.
-
-Tương tự, một annotation biểu thị giá trị mặc định ở cấp package chỉ tác động đến phân tích kiểu, kiểm tra dữ liệu hoặc sinh mã nếu hệ công cụ tương ứng định nghĩa và thực hiện ngữ nghĩa đó. Chỉ viết annotation không tự thêm kiểm tra `null` hoặc kiểm tra đầu vào vào các phương thức.
-
-## Package con là một package riêng
-
-`learn.model` và `learn.model.order` có tên liên quan nhưng là hai package riêng.
-
-Annotation của `learn.model` không tự xuất hiện trên `learn.model.order`. Nếu muốn package con có cùng annotation, cần khai báo `package-info.java` riêng cho package con hoặc sử dụng một công cụ có quy tắc mặc định được định nghĩa rõ.
-
-`@Inherited` cũng không tạo việc truyền annotation giữa package cha và package con. Cơ chế đó dành cho tra cứu annotation qua chuỗi lớp cha trong những trường hợp được Java quy định, không dành cho cấu trúc tên package.
-
-Tính độc lập này còn giúp tránh hiểu nhầm rằng một annotation của package cha có thể tự thay đổi quyền truy cập ở tất cả package con.
-
-## Ví dụ đầy đủ: khai báo, biên dịch và đọc annotation
-
-Ví dụ dùng năm tệp nguồn, JDK 17 trở lên, không có thư viện ngoài và không cần module descriptor.
-
-### Cây thư mục
+Cấu trúc thư mục thông thường:
 
 ```text
-project/
-└── src/
-    └── learn/
+src/
+└── com/
+    └── example/
         ├── meta/
         │   └── PackagePolicy.java
-        ├── model/
-        │   ├── package-info.java
-        │   ├── Customer.java
-        │   └── order/
-        │       └── Order.java
-        └── app/
-            └── Main.java
+        └── orders/
+            ├── package-info.java
+            ├── OrderService.java
+            └── OrderValidator.java
 ```
 
-### 1. Khai báo kiểu annotation
+Tên `package-info.java` là quy ước tiêu chuẩn được Java khuyến nghị để lưu thông tin cấp package. Tệp có thể chỉ chứa Javadoc và khai báo `package` khi không cần annotation; không phải tự tạo một lớp có tên `PackageInfo`.
 
-Tệp `src/learn/meta/PackagePolicy.java`:
+**Lưu ý về vị trí:** phần `import` trong tệp Java nằm **sau khai báo package**, kể cả khi tên annotation xuất hiện trước dòng `package`. Trình biên dịch vẫn có thể phân giải tên annotation qua các `import` của cùng compilation unit.
+
+## 3. Khai báo một annotation chỉ dành cho package
+
+Để tạo annotation tùy chỉnh, sử dụng `@interface` và các meta-annotation thuộc `java.lang.annotation`:
 
 ```java
-package learn.meta;
+package com.example.meta;
 
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
@@ -137,216 +70,508 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 @Documented
-@Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.PACKAGE)
+@Retention(RetentionPolicy.RUNTIME)
 public @interface PackagePolicy {
-    String layer();
     String owner();
+    int reviewIntervalDays() default 90;
+    String[] reviewers() default {};
 }
 ```
 
-Đặt kiểu annotation trong package `learn.meta` giúp ví dụ thể hiện rõ việc import khi dùng nó ở package khác. Kiểu annotation là `public` để có thể được sử dụng từ các package đó.
+Giải thích:
 
-### 2. Gắn annotation vào package
+| Thành phần | Ý nghĩa | Điều cần nhớ |
+| --- | --- | --- |
+| `@interface PackagePolicy` | Khai báo một kiểu annotation | Dùng tên `PackagePolicy` ở vị trí gắn annotation |
+| `@Target(ElementType.PACKAGE)` | Chỉ cho phép dùng ở khai báo package | Trình biên dịch phát hiện nếu gắn lên lớp, phương thức, trường |
+| `@Retention(RetentionPolicy.RUNTIME)` | Lưu metadata để truy cập khi chạy | Cần thiết cho ví dụ sử dụng reflection bên dưới |
+| `@Documented` | Yêu cầu công cụ tài liệu thích hợp thể hiện annotation | Không thay thế cho Javadoc diễn giải của package |
+| `String owner();` | Phần tử bắt buộc | Phải truyền `owner = "..."` khi sử dụng |
+| `int reviewIntervalDays() default 90;` | Phần tử tùy chọn | Nếu bỏ qua, giá trị đọc được là `90` |
+| `String[] reviewers() default {};` | Phần tử mảng tùy chọn | Có thể truyền một hoặc nhiều chuỗi hằng |
 
-Tệp `src/learn/model/package-info.java`:
+**`ElementType.PACKAGE` là điểm phân biệt quan trọng nhất.** Khi annotation có target này, khai báo dưới đây hợp lệ:
+
+```java
+@PackagePolicy(owner = "order-platform")
+package com.example.orders;
+
+import com.example.meta.PackagePolicy;
+```
+
+Nhưng cách này không hợp lệ:
+
+```java
+// @PackagePolicy(owner = "order-platform")
+// public class OrderService { }
+// Lỗi biên dịch: PackagePolicy không áp dụng cho TYPE.
+```
+
+Không nên bỏ `@Target` nếu thiết kế yêu cầu rõ ràng rằng annotation chỉ dành cho package. Thiếu `@Target` có thể khiến annotation được gắn tại những vị trí ngoài ý định thiết kế.
+
+## 4. Ví dụ hoàn chỉnh: khai báo và đọc annotation ở runtime
+
+Ví dụ dưới đây sử dụng **bốn tệp Java** và thư viện chuẩn, không phụ thuộc framework. Các đoạn mã là một chương trình thống nhất.
+
+### 4.1. Bố cục mã nguồn
+
+```text
+src/
+└── demo/
+    ├── App.java
+    ├── meta/
+    │   └── PackagePolicy.java
+    └── orders/
+        ├── package-info.java
+        └── OrderService.java
+```
+
+### 4.2. Tệp 1 — Định nghĩa annotation
+
+`src/demo/meta/PackagePolicy.java`:
+
+```java
+package demo.meta;
+
+import java.lang.annotation.Documented;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Documented
+@Target(ElementType.PACKAGE)
+@Retention(RetentionPolicy.RUNTIME)
+public @interface PackagePolicy {
+    String owner();
+    int reviewIntervalDays() default 90;
+    String[] reviewers() default {};
+}
+```
+
+Kiểu annotation là `public` để package `demo.orders` có thể sử dụng. Đây là một định nghĩa Java bình thường và có thể được tham chiếu từ nhiều package.
+
+### 4.3. Tệp 2 — Gắn annotation vào package
+
+`src/demo/orders/package-info.java`:
 
 ```java
 /**
- * Các kiểu mô hình của ví dụ.
- * Siêu dữ liệu mô tả tầng kiến trúc và nhóm phụ trách package.
+ * Cung cấp các thao tác và quy tắc nghiệp vụ cho đơn hàng.
+ *
+ * <p>Các thay đổi trong package này được rà soát theo
+ * chính sách review khai báo bởi PackagePolicy.</p>
  */
-@PackagePolicy(layer = "domain", owner = "training")
-package learn.model;
+@PackagePolicy(
+    owner = "commerce-team",
+    reviewIntervalDays = 30,
+    reviewers = {"api-review", "security-review"}
+)
+package demo.orders;
 
-import learn.meta.PackagePolicy;
+import demo.meta.PackagePolicy;
 ```
 
-Annotation gắn vào `learn.model`, không gắn vào một lớp ngầm định tên `package-info`.
+Từ góc nhìn ngôn ngữ:
 
-### 3. Tạo lớp đại diện trong package đã được gắn annotation
+- `package demo.orders;` định danh **chính package** được chú thích.
+- `@PackagePolicy(...)` gắn metadata cho package `demo.orders`.
+- `owner` là phần tử bắt buộc; `reviewIntervalDays` và `reviewers` được cung cấp tường minh dù có giá trị mặc định.
+- Khối Javadoc là phần giải thích cho người đọc tài liệu; không cần reflection để đọc nó như annotation.
 
-Tệp `src/learn/model/Customer.java`:
+### 4.4. Tệp 3 — Một lớp thông thường trong package
 
-```java
-package learn.model;
-
-public final class Customer {
-}
-```
-
-Lớp này không cần tự khai báo `@PackagePolicy`. Ta sẽ dùng đối tượng `Class` của nó làm mốc để lấy đúng đối tượng `Package`.
-
-### 4. Tạo lớp ở package con chưa có annotation
-
-Tệp `src/learn/model/order/Order.java`:
+`src/demo/orders/OrderService.java`:
 
 ```java
-package learn.model.order;
+package demo.orders;
 
-public final class Order {
-}
-```
-
-Không tạo `package-info.java` cho `learn.model.order` trong ví dụ ban đầu. Điều này giúp quan sát rằng annotation không tự lan xuống package con.
-
-### 5. Đọc bằng reflection
-
-Tệp `src/learn/app/Main.java`:
-
-```java
-package learn.app;
-
-import learn.meta.PackagePolicy;
-import learn.model.Customer;
-import learn.model.order.Order;
-
-public class Main {
-    public static void main(String[] args) {
-        Package modelPackage = Customer.class.getPackage();
-        PackagePolicy policy =
-                modelPackage.getAnnotation(PackagePolicy.class);
-
-        System.out.println("package=" + modelPackage.getName());
-        System.out.println("layer="
-                + (policy == null ? "none" : policy.layer()));
-        System.out.println("owner="
-                + (policy == null ? "none" : policy.owner()));
-        System.out.println("class.policy="
-                + Customer.class.isAnnotationPresent(PackagePolicy.class));
-
-        Package orderPackage = Order.class.getPackage();
-        System.out.println("subpackage=" + orderPackage.getName());
-        System.out.println("subpackage.policy="
-                + orderPackage.isAnnotationPresent(PackagePolicy.class));
+public final class OrderService {
+    public String confirm() {
+        return "Order confirmed";
     }
 }
 ```
 
-`Package` thuộc `java.lang`, nên không cần import riêng.
+Không cần lặp lại `@PackagePolicy` trên lớp. Lớp thuộc package theo khai báo `package demo.orders;`, còn annotation cấp package nằm trong `package-info.java`.
 
-Điểm bắt đầu là `Customer.class.getPackage()`, sau đó mới gọi `getAnnotation` trên đối tượng package. Với các lớp thuộc package có tên trong ví dụ, cách này gắn phép tra cứu vào đúng lớp đại diện.
+### 4.5. Tệp 4 — Đọc metadata bằng reflection
 
-Mã xử lý khả năng `getAnnotation` trả `null`, thay vì giả định môi trường nào cũng đóng gói annotation đầy đủ.
+`src/demo/App.java`:
 
-### Biên dịch và chạy
+```java
+package demo;
 
-Đứng trong thư mục `project`, chạy lệnh sau trên một dòng:
+import demo.meta.PackagePolicy;
+import demo.orders.OrderService;
+import java.util.Arrays;
 
-```shell
-javac -encoding UTF-8 -d out src/learn/meta/PackagePolicy.java src/learn/model/package-info.java src/learn/model/Customer.java src/learn/model/order/Order.java src/learn/app/Main.java
-java -cp out learn.app.Main
+public final class App {
+    public static void main(String[] args) {
+        Package pkg = OrderService.class.getPackage();
+
+        PackagePolicy policy = pkg.getAnnotation(PackagePolicy.class);
+        if (policy == null) {
+            throw new IllegalStateException(
+                "Thiếu PackagePolicy cho " + pkg.getName()
+            );
+        }
+
+        System.out.println("package=" + pkg.getName());
+        System.out.println("owner=" + policy.owner());
+        System.out.println("reviewIntervalDays=" + policy.reviewIntervalDays());
+        System.out.println("reviewers=" + Arrays.toString(policy.reviewers()));
+        System.out.println(
+            "onClass=" + OrderService.class.isAnnotationPresent(PackagePolicy.class)
+        );
+    }
+}
 ```
 
-Không bỏ `package-info.java` khỏi danh sách nguồn. Ví dụ ghi rõ từng tệp để việc tái tạo không phụ thuộc vào cách một IDE tự tìm nguồn.
+`OrderService.class.getPackage()` lấy đối tượng `java.lang.Package` tương ứng với package của lớp. `Package` triển khai `AnnotatedElement`, vì vậy có thể dùng `getAnnotation` hoặc `isAnnotationPresent` để kiểm tra annotation ở **cấp package**.
 
-Kết quả:
+Ở dòng cuối, `OrderService.class.isAnnotationPresent(PackagePolicy.class)` trả về `false`: annotation đã được gắn trên **package**, nên không tự xuất hiện thành annotation của từng lớp.
+
+### 4.6. Biên dịch, chạy và kết quả
+
+Từ thư mục chứa `src`, dùng JDK hỗ trợ Java 5 trở lên:
+
+```bash
+mkdir out
+javac -d out src/demo/meta/PackagePolicy.java src/demo/orders/package-info.java src/demo/orders/OrderService.java src/demo/App.java
+java -cp out demo.App
+```
+
+Kết quả dự kiến:
 
 ```text
-package=learn.model
-layer=domain
-owner=training
-class.policy=false
-subpackage=learn.model.order
-subpackage.policy=false
+package=demo.orders
+owner=commerce-team
+reviewIntervalDays=30
+reviewers=[api-review, security-review]
+onClass=false
 ```
 
-### Giải thích kết quả
+Khi dùng Maven, Gradle hoặc IDE, hãy để `package-info.java` trong cùng source set với package tương ứng và chắc chắn quá trình build **đưa metadata của package vào đầu ra**. Với ví dụ biên dịch trực tiếp, `javac` tạo các tệp class cần thiết trong `out`; việc đóng gói ứng dụng cũng phải giữ thông tin annotation cấp package khi muốn đọc lúc chạy.
 
-- `package=learn.model` xác nhận đang đọc package của `Customer`.
-- `layer=domain` và `owner=training` đến từ annotation trên khai báo package trong `package-info.java`.
-- `class.policy=false` cho thấy annotation của package không biến thành annotation trực tiếp của `Customer`.
-- `subpackage=learn.model.order` xác nhận `Order` thuộc một package khác.
-- `subpackage.policy=false` cho thấy annotation không tự truyền từ `learn.model` sang package con.
+## 5. Phạm vi của annotation cấp package
 
-Nếu đổi `RetentionPolicy.RUNTIME` thành `RetentionPolicy.CLASS`, biên dịch lại đầy đủ rồi chạy, tên hai package vẫn như cũ, nhưng `layer` và `owner` sẽ là `none`. Lý do là annotation không còn đọc được qua reflection lúc chạy.
+### 5.1. Nó thuộc package, không thuộc mỗi lớp
 
-## Từ package-info.java đến package-info.class
-
-Với annotation trong ví dụ, quá trình biên dịch tạo `out/learn/model/package-info.class`. Annotation của package khi chạy được đọc từ tệp class tương ứng, không được đọc trực tiếp từ tệp `.java` trong thư mục nguồn.
-
-Chuỗi dữ liệu cần giữ đúng là:
+Xét các lớp:
 
 ```text
-package-info.java
-        |
-        | javac
-        v
-package-info.class
-        |
-        | nam trong dau ra build / JAR
-        v
-Package.getAnnotation(...)
+demo.orders.OrderService
+demo.orders.OrderValidator
+demo.orders.internal.CacheHelper
 ```
 
-Vì vậy, việc IDE nhìn thấy annotation trong mã nguồn không đủ chứng minh một ứng dụng đã đóng gói đọc được annotation đó.
+`OrderService` và `OrderValidator` cùng thuộc `demo.orders`. `CacheHelper` thuộc `demo.orders.internal`, là **một package khác**.
 
-Khi tạo JAR, cần bảo đảm `package-info.class` đi cùng các lớp của package tại đúng vị trí. Ví dụ, sau lệnh biên dịch ở trên:
+Một annotation trên `demo.orders`:
 
-```shell
-jar --create --file app.jar -C out .
-java -cp app.jar learn.app.Main
+- Có thể được tra cứu qua `OrderService.class.getPackage()` hoặc `OrderValidator.class.getPackage()`.
+- Không trở thành annotation trực tiếp trên `OrderService.class`, `OrderValidator.class` hay phương thức của chúng.
+- **Không tự áp dụng cho `demo.orders.internal`**. Package con theo cách đặt tên không thừa kế metadata của package cha.
+
+Nếu `demo.orders.internal` cũng cần `@PackagePolicy`, hãy khai báo riêng ở `demo/orders/internal/package-info.java` và định nghĩa giá trị thích hợp.
+
+Điều này đặc biệt quan trọng khi công cụ muốn kiểm tra tất cả package có annotation: **không được giả định một package được chú thích thì toàn bộ package có tiền tố tên giống nó cũng đã được chú thích**.
+
+### 5.2. `@Inherited` không làm package con kế thừa annotation
+
+Meta-annotation `@Inherited` có ngữ nghĩa riêng liên quan tới việc tra cứu một annotation trên **khai báo lớp** qua quan hệ kế thừa lớp. Nó không biến cấu trúc tên package thành quan hệ kế thừa annotation.
+
+Ví dụ, nếu có `demo.orders` và `demo.orders.internal`, việc thêm `@Inherited` vào kiểu `PackagePolicy` không làm metadata của `demo.orders` tự xuất hiện trên `demo.orders.internal`.
+
+### 5.3. Một package nên có một nơi khai báo metadata
+
+Một dự án thường có nhiều tệp `.java` cùng câu lệnh `package demo.orders;`, nhưng annotation **cấp package** nên được khai báo tập trung trong một `package-info.java`. Tránh đặt các package annotation trùng lặp trong nhiều compilation unit của cùng package: điều đó tạo cấu hình mâu thuẫn hoặc lỗi biên dịch.
+
+`package-info.java` không thay thế câu lệnh `package` trong các tệp nguồn khác. Mỗi lớp vẫn khai báo package của mình theo cấu trúc mã nguồn bình thường.
+
+## 6. Retention quyết định dữ liệu có đọc được lúc chạy hay không
+
+`@Retention` xác định annotation được giữ lại tới giai đoạn nào:
+
+| Chính sách | Trong nguồn | Trong `.class` | Reflection tại runtime |
+| --- | --- | --- | --- |
+| `RetentionPolicy.SOURCE` | Có | Không | Không |
+| `RetentionPolicy.CLASS` | Có | Có | Không |
+| `RetentionPolicy.RUNTIME` | Có | Có | **Có** |
+
+Nếu không khai báo `@Retention`, mặc định là **`CLASS`**. Vì thế, định nghĩa:
+
+```java
+@Target(ElementType.PACKAGE)
+public @interface PackageTag {
+    String value();
+}
 ```
 
-Kết quả phải giống khi chạy từ thư mục `out`.
+có thể được sử dụng tại `package-info.java`, nhưng `pkg.getAnnotation(PackageTag.class)` sẽ **không đọc được annotation đó tại runtime** khi không có `RetentionPolicy.RUNTIME`.
 
-API [Package](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Package.html) mô tả annotation của package lúc chạy được đọc từ `package-info.class` ở cùng nguồn mã với các lớp trong package đó.
+Cách chọn:
 
-Trong ứng dụng dùng nhiều bộ nạp lớp (class loader), cùng chuỗi tên package có thể gắn với những ngữ cảnh lúc chạy khác nhau. Khi đã có một lớp đại diện, nên đi từ lớp đó để lấy package thay vì xem tên package như một định danh toàn cục đủ để tìm mọi thông tin. Xem thêm [Class.getPackage](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html#getPackage()).
+- Nếu một công cụ hoặc annotation processor xử lý nguồn/metadata trong quá trình biên dịch, có thể sử dụng `SOURCE` hoặc `CLASS` tùy nhu cầu.
+- Nếu ứng dụng cần `Package.getAnnotation(...)` khi chạy, chọn `RUNTIME`.
+- Nếu annotation chỉ hỗ trợ sinh tài liệu, cân nhắc công cụ tài liệu cụ thể và chính sách retention phù hợp, không mặc định phải dùng `RUNTIME`.
 
-## Khi nào đọc ở cấp package và khi nào đọc ở cấp lớp?
+**Không nhầm `@Documented` với `@Retention(RUNTIME)`.** `@Documented` liên quan đến cách trình bày annotation trong tài liệu API; nó không làm cho reflection đọc được annotation thiếu runtime retention.
 
-| Nhu cầu | Nơi khai báo và nơi đọc |
-| --- | --- |
-| Tài liệu chung về vai trò của package | Javadoc trong `package-info.java` |
-| Siêu dữ liệu chung của package | Annotation trên khai báo package; đọc qua `Package` |
-| Cấu hình riêng cho một lớp | Annotation trên lớp; đọc qua `Class` nếu dùng reflection |
-| Quy tắc áp dụng mặc định từ package cho các lớp | Cần công cụ quy định và thực hiện cách áp dụng |
-| Quy tắc riêng của một package con | `package-info.java` của chính package con |
+## 7. package-info.java và tài liệu Javadoc
 
-Không dùng package annotation để thay cho cơ chế `exports` hoặc `opens` của Java modules. Chúng phục vụ các mục đích khác nhau: siêu dữ liệu mô tả package và quyền truy cập do hệ module kiểm soát.
+Một trong những giá trị ổn định của `package-info.java` là cung cấp **tài liệu cấp package**:
 
-Không đặt logic nghiệp vụ hoặc danh sách khởi tạo đối tượng vào `package-info.java`. Phần xử lý nên nằm trong lớp hoặc công cụ sử dụng annotation.
+```java
+/**
+ * Các kiểu dữ liệu đầu vào cho nghiệp vụ đơn hàng.
+ *
+ * <p>Mọi API công khai trong package cần giữ hợp đồng nhất quán.</p>
+ *
+ * @since 1.0
+ */
+package demo.orders.dto;
+```
 
-## Lỗi phổ biến và cách chẩn đoán
+Đoạn này **không cần annotation nào**. Khi tạo Javadoc từ nguồn, phần mô tả package giúp người đọc hiểu mục tiêu và quy ước của nhóm lớp.
 
-### Annotation không được chấp nhận khi biên dịch
+Javadoc và annotation bổ sung cho nhau:
 
-Kiểm tra lần lượt:
+| Thành phần | Dùng để | Ai thường tiêu thụ |
+| --- | --- | --- |
+| Javadoc trước `package` | Mô tả bằng ngôn ngữ tự nhiên | Lập trình viên, tài liệu API |
+| `@PackagePolicy(...)` | Dữ liệu có cấu trúc và kiểu kiểm tra được | Annotation processor, kiểm tra build, reflection |
+| `@Documented` trên kiểu annotation | Yêu cầu đưa annotation vào tài liệu sinh ra khi thích hợp | Công cụ Javadoc |
 
-1. Kiểu annotation có cho phép `ElementType.PACKAGE` không?
-2. Annotation có đứng trước khai báo `package` không?
-3. Tên package có đúng với package cần mô tả không?
-4. Kiểu annotation có khả năng truy cập phù hợp và được import đúng không?
-5. Có khai báo annotation của cùng package bị lặp trong các tệp nguồn khác không?
+Không nên dùng annotation với nhiều chuỗi dài để thay thế tài liệu diễn giải phức tạp. Giữ metadata ngắn gọn và máy có thể hiểu được; dùng Javadoc để trình bày bối cảnh, lý do và cách sử dụng.
 
-Không chuyển annotation sang lớp chỉ để làm lỗi biến mất nếu mục tiêu thực sự là mô tả package. Việc đó đổi phần tử được gắn annotation.
+## 8. Kiểu phần tử và dữ liệu phù hợp cho package annotation
 
-### getAnnotation trả null
+Package annotation tuân theo **cùng quy tắc phần tử** như mọi annotation khác. Kiểu phần tử hợp lệ gồm primitive, `String`, `Class`, enum, kiểu annotation khác và mảng một chiều của những kiểu trên.
 
-Kiểm tra:
+Ví dụ:
 
-1. Đang gọi trên `Package` hay trên `Class`?
-2. Đã dùng `RetentionPolicy.RUNTIME` chưa?
-3. Đã biên dịch tệp `package-info.java` chưa?
-4. `package-info.class` có trong đầu ra và trong JAR đang chạy không?
-5. Lớp dùng làm mốc có thực sự thuộc package đó không?
-6. Ứng dụng có đang chạy đúng phiên bản đầu ra và đúng ngữ cảnh nạp lớp không?
+```java
+enum DataClass {
+    INTERNAL, CONFIDENTIAL
+}
 
-Thư mục nguồn có tên gần giống nhau không đảm bảo các lớp thuộc cùng package. Hãy đối chiếu `package` trong mã nguồn và tên trả về từ `getPackage().getName()`.
+@Target(ElementType.PACKAGE)
+@Retention(RetentionPolicy.RUNTIME)
+@interface DataPolicy {
+    DataClass classification();
+    String[] reviewers() default {};
+    boolean requiresReview() default true;
+}
+```
 
-### Trông chờ hiệu lực trên mọi package con
+Tại nơi sử dụng:
 
-Nếu công cụ không có quy tắc mở rộng riêng, hãy đọc annotation trên từng package cụ thể. Muốn áp dụng cho `learn.model.order`, tạo tệp `src/learn/model/order/package-info.java` với khai báo `package learn.model.order;` và annotation phù hợp.
+```java
+@DataPolicy(
+    classification = DataClass.CONFIDENTIAL,
+    reviewers = {"architecture", "security"},
+    requiresReview = true
+)
+package demo.reports;
 
-Đừng dùng quan hệ chuỗi “tên bắt đầu bằng `learn.model`” thay thế cho việc hiểu phạm vi áp dụng. Nếu công cụ chủ động dùng quy tắc tiền tố, cần xác định rõ ranh giới tên package và thứ tự ưu tiên của cấu hình.
+import demo.meta.DataClass;
+import demo.meta.DataPolicy;
+```
 
-## Thực hành kiểm chứng
+Đoạn này chỉ minh họa cú pháp; trong dự án thật, `DataPolicy` và `DataClass` cần được khai báo có khả năng truy cập từ package đang sử dụng, ví dụ dưới dạng kiểu `public` trong package `demo.meta`.
 
-1. Chạy ví dụ ban đầu để đối chiếu đủ sáu dòng output.
-2. Đổi `owner = "training"` thành một giá trị khác, biên dịch lại rồi xác nhận chỉ giá trị đọc tương ứng thay đổi.
-3. Đổi retention thành `CLASS`, biên dịch lại và giải thích vì sao package vẫn tồn tại nhưng không đọc được annotation bằng reflection.
-4. Khôi phục `RUNTIME`, tạo `package-info.java` riêng cho `learn.model.order`. Gắn cùng kiểu annotation với giá trị riêng rồi xác nhận `subpackage.policy` thành `true`.
-5. Đóng gói thành JAR, chạy lại từ JAR và kiểm tra kết quả khớp với chạy từ thư mục biên dịch.
+Các hạn chế cần nhớ:
 
-Sau bài này, cần chỉ ra được **annotation gắn vào phần tử nào, được lưu đến giai đoạn nào, thành phần nào đọc nó và phạm vi nào thực sự chịu tác động**.
+- Giá trị `String`/primitive thông thường phải là **biểu thức hằng hợp lệ khi biên dịch**; không đọc trực tiếp biến môi trường hoặc gọi hàm runtime trong annotation.
+- Không khai báo phần tử kiểu `List<String>`, `Map<String, Object>` hoặc đối tượng tùy ý.
+- Không truyền `null` làm giá trị phần tử annotation.
+- Các phần tử không có `default` phải được cung cấp trong nơi sử dụng.
+- Với một phần tử chính tên `value`, có thể viết dạng rút gọn như `@PackageTag("orders")`.
+
+Nếu một thuộc tính thay đổi theo môi trường triển khai, theo người dùng hoặc theo dữ liệu runtime, nên đưa nó vào cơ chế cấu hình động phù hợp. Package annotation không phải nơi chứa mật khẩu, token hoặc bí mật triển khai.
+
+## 9. Dùng annotation processor hay reflection?
+
+Cùng một annotation cấp package có thể được sử dụng ở các giai đoạn khác nhau:
+
+| Cách xử lý | Thời điểm | Cách tiếp cận |
+| --- | --- | --- |
+| Annotation processing | Khi biên dịch | Bộ xử lý tìm metadata của `PackageElement`, kiểm tra quy ước hoặc sinh tài liệu/mã |
+| Reflection | Khi chạy | Lấy `Package` từ một lớp đã nạp, rồi gọi `getAnnotation(...)` |
+| Công cụ sinh tài liệu | Khi xử lý nguồn/Javadoc | Lấy mô tả và annotation cấp package để dựng tài liệu |
+
+Một công cụ **kiểm tra bắt buộc mọi package nghiệp vụ đều có chủ sở hữu** có thể xử lý khi build. Cách này giúp phát hiện thiếu metadata sớm, trước khi triển khai ứng dụng.
+
+Đọc bằng reflection phù hợp nếu ứng dụng thực sự cần tra cứu metadata lúc chạy, nhưng cần hiểu rằng:
+
+- Runtime phải có thông tin annotation đã được biên dịch và đóng gói.
+- Không phải mọi package đều có sẵn một lớp có thể nạp để làm điểm bắt đầu lấy đối tượng `Package`.
+- Không có cơ chế trong `Package.getAnnotation(...)` tự quét tất cả classpath hoặc tự áp dụng chính sách nghiệp vụ.
+- Các class loader hoặc module khác nhau có thể tạo những ngữ cảnh package khác nhau. Không nên coi tên chuỗi package là một định danh metadata toàn cục bất biến trên mọi class loader.
+
+Do đó, nếu mục tiêu chỉ là **kiểm tra quy ước nguồn** hoặc **sinh tài liệu**, xử lý khi build thường rõ ràng hơn việc xây hệ thống reflection phức tạp tại runtime.
+
+## 10. Những lỗi thường gặp
+
+### 10.1. Đặt annotation trước lớp thay vì trước package
+
+Sai vị trí:
+
+```java
+package demo.orders;
+
+// @PackagePolicy(owner = "commerce-team")
+// class OrderService {}
+// Không hợp lệ vì @Target chỉ cho phép ElementType.PACKAGE.
+```
+
+Đúng cách:
+
+```java
+@PackagePolicy(owner = "commerce-team")
+package demo.orders;
+
+import demo.meta.PackagePolicy;
+```
+
+### 10.2. Nhầm thứ tự annotation, package và import
+
+Cấu trúc hợp lệ:
+
+```java
+/** Tài liệu về package. */
+@PackagePolicy(owner = "team-a")
+package demo.orders;
+
+import demo.meta.PackagePolicy;
+```
+
+Không thể đặt `import` **trước câu lệnh `package`**, hoặc gắn annotation cấp package ở cuối tệp sau các khai báo lớp. Quy tắc ngữ pháp Java yêu cầu package annotation xuất hiện như một phần của **package declaration**.
+
+### 10.3. Đọc annotation trên `Class` thay vì `Package`
+
+Sai cấp độ truy vấn:
+
+```java
+// Sai mục tiêu: không tìm thấy annotation đã đặt lên package.
+PackagePolicy fromClass =
+    OrderService.class.getAnnotation(PackagePolicy.class);
+```
+
+Đúng cấp độ:
+
+```java
+Package pkg = OrderService.class.getPackage();
+PackagePolicy fromPackage = pkg.getAnnotation(PackagePolicy.class);
+```
+
+Nếu `fromPackage` có thể bằng `null`, phải kiểm tra trước khi gọi `owner()` hoặc các phần tử khác.
+
+### 10.4. Quên chính sách runtime retention
+
+Định nghĩa không có `@Retention(RUNTIME)` sẽ không cho kết quả mong đợi khi gọi `Package.getAnnotation(...)` ở runtime.
+
+Đồng thời, nếu build bỏ sót `package-info.java` hoặc không đưa `package-info.class` tương ứng vào sản phẩm đóng gói, ứng dụng cũng có thể thiếu metadata cần đọc. Hãy kiểm tra cấu hình source set và tệp đầu ra khi có sự khác biệt giữa môi trường phát triển và môi trường chạy.
+
+### 10.5. Giả định package con thừa kế thông tin
+
+`demo.orders.internal` không tự nhận `@PackagePolicy` của `demo.orders`. Nếu chính sách thực sự áp dụng cho cả một cây package, **quy tắc lan truyền phải được định nghĩa và hiện thực trong công cụ**. Java không tự áp dụng quy tắc đó qua `package-info.java`.
+
+### 10.6. Xem annotation là sự thực thi chính sách
+
+Giả sử đã khai báo:
+
+```java
+@PackagePolicy(owner = "team-a", reviewIntervalDays = 30)
+package demo.orders;
+
+import demo.meta.PackagePolicy;
+```
+
+Điều này không chứng minh rằng package đã được review trong 30 ngày gần đây. Nó chỉ lưu **giá trị khai báo**. Muốn kiểm tra việc thực hiện, hệ thống cần quy trình, dữ liệu thực tế và công cụ kiểm tra riêng. Với thông tin liên quan bảo mật hoặc kiểm toán, hãy phân biệt metadata mục tiêu với bằng chứng thực thi.
+
+## 11. Package annotation có liên quan gì tới module-info.java?
+
+Trong Java hiện đại, **package** và **module** là hai mức tổ chức khác nhau:
+
+- `package-info.java` mô tả và gắn metadata cho một **package** như `demo.orders`.
+- `module-info.java` (cơ chế module từ Java 9) mô tả **module**, gồm tên module, các quan hệ phụ thuộc và những package được export/open theo khai báo của module.
+- `ElementType.PACKAGE` dùng cho package; `ElementType.MODULE` dùng khi thiết kế annotation cho khai báo module và công cụ hỗ trợ.
+
+Không nên chuyển metadata của package sang `module-info.java` chỉ vì dự án sử dụng Java modules. Một module có thể chứa nhiều package và chúng có mục đích, người phụ trách hoặc chính sách tài liệu khác nhau.
+
+Tương tự, package annotation không thay thế các quy tắc truy cập của hệ thống module; `@PackagePolicy` không khiến package tự được export, open hoặc truy cập qua reflection.
+
+## 12. Hướng dẫn thiết kế và bảo trì
+
+1. **Đặt annotation ở đúng phạm vi:** metadata áp dụng cho toàn package thì dùng `package-info.java`; metadata gắn với lớp/phương thức cụ thể thì đặt trực tiếp tại khai báo đó.
+2. **Khai báo `@Target(ElementType.PACKAGE)`:** giúp trình biên dịch phát hiện các vị trí dùng sai.
+3. **Chọn `@Retention` theo bên tiêu thụ:** chỉ dùng `RUNTIME` khi cần đọc lúc chạy.
+4. **Đặt tên phần tử rõ nghĩa:** ví dụ `owner()`, `reviewIntervalDays()` thay vì tên quá chung chung như `config()`.
+5. **Giữ giá trị là metadata ổn định:** không nhúng dữ liệu động, bí mật hoặc logic phụ thuộc môi trường.
+6. **Tập trung một nguồn khai báo:** mỗi package có một `package-info.java` trong source set thích hợp để tránh chồng chéo.
+7. **Kiểm tra tích hợp build:** với ứng dụng dùng reflection, xác nhận annotation hiện diện trong đầu ra và tệp đóng gói.
+8. **Không suy luận từ tên package con:** khi cần chính sách theo cây package, định nghĩa thuật toán phân giải rõ ràng và kiểm thử riêng.
+
+## 13. Bài tập tự kiểm tra
+
+Cho kiểu annotation:
+
+```java
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Target(ElementType.PACKAGE)
+@Retention(RetentionPolicy.RUNTIME)
+public @interface TeamOwner {
+    String value();
+    String[] contacts() default {};
+}
+```
+
+Giả sử kiểu này được đặt trong tệp `demo/meta/TeamOwner.java` với khai báo `package demo.meta;` thích hợp.
+
+Tệp `src/demo/inventory/package-info.java`:
+
+```java
+/**
+ * Các thành phần quản lý kho.
+ */
+@TeamOwner(value = "inventory-team", contacts = {"maintainer", "reviewer"})
+package demo.inventory;
+
+import demo.meta.TeamOwner;
+```
+
+Hãy trả lời:
+
+1. `@TeamOwner("inventory-team")` có hợp lệ không? Nếu hợp lệ thì `contacts()` có giá trị gì?
+2. `@TeamOwner` có thể gắn trực tiếp lên lớp `StockService` không? Vì sao?
+3. `StockService.class.getAnnotation(TeamOwner.class)` và `StockService.class.getPackage().getAnnotation(TeamOwner.class)` khác nhau như thế nào?
+4. `demo.inventory.internal` có nhận cùng annotation vì trùng tiền tố package không?
+5. Nếu đổi retention thành `CLASS`, điều gì xảy ra khi đọc annotation bằng reflection?
+6. Nếu không có công cụ nào đọc `@TeamOwner`, annotation có tự tạo nhiệm vụ thông báo cho nhóm hay không?
+
+**Đáp án:**
+
+1. **Có**, vì `value()` là tên phần tử đặc biệt cho phép cú pháp một phần tử. `contacts()` nhận mảng rỗng theo `default {}`.
+2. **Không**, vì `@Target(ElementType.PACKAGE)` chỉ cho phép gắn lên khai báo package.
+3. Lời gọi trên `Class` không thấy annotation cấp package; lời gọi trên `Package` có thể thấy nó khi runtime retention và metadata đóng gói đúng.
+4. **Không.** `demo.inventory.internal` là package riêng, phải khai báo riêng nếu cần metadata tương ứng.
+5. `getAnnotation(...)` trên `Package` trả về `null`, vì metadata không được giữ cho reflection runtime.
+6. **Không.** Annotation chỉ khai báo metadata; cần công cụ hoặc mã xử lý thực sự triển khai hành vi đó.
+
+## 14. Tài liệu chuẩn để đối chiếu
+
+- [JLS 7.4.1 — Named Packages](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.4.1): khai báo package, package annotations và quy ước `package-info.java`.
+- [JLS 9.7 — Annotations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.7): cách sử dụng annotation tại các vị trí hợp lệ.
+- [Java SE API — ElementType](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/ElementType.html): `ElementType.PACKAGE` và các vị trí khác.
+- [Java SE API — Retention](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Retention.html): chính sách lưu metadata.
+- [Java SE API — Package](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Package.html): đối tượng `Package` và các API kế thừa từ `AnnotatedElement` để đọc annotation.
+
+**Ghi nhớ:** `package-info.java` là nơi chuẩn để viết Javadoc và gắn annotation cho **một package**. Dùng `@Target(ElementType.PACKAGE)` để giới hạn vị trí, `@Retention(RetentionPolicy.RUNTIME)` nếu cần reflection, và tra cứu bằng `SomeClass.class.getPackage().getAnnotation(...)`. Metadata này không tự truyền xuống lớp hoặc package con và chỉ tạo ra hành vi khi có mã hay công cụ xử lý tương ứng.

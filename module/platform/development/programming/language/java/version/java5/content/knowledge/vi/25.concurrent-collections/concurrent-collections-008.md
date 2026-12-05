@@ -1,268 +1,404 @@
-# `CopyOnWriteArrayList` và chi phí sao chép khi ghi
+# CopyOnWriteArrayList và chi phí sao chép khi ghi
 
-## 1. Đổi chi phí ghi lấy một cách duyệt ổn định
+## 1. Bối cảnh và mục tiêu
 
-`CopyOnWriteArrayList<E>` là một danh sách an toàn khi nhiều luồng cùng truy cập. Ý tưởng chính là giữ một phiên bản mảng cho việc đọc; khi nội dung danh sách thay đổi, tạo và công bố phiên bản mảng mới thay vì sửa mảng mà những iterator hiện có đang dùng.
+`CopyOnWriteArrayList<E>` là một implementation của `List` an toàn luồng trong `java.util.concurrent`. Điểm thiết kế đặc trưng của nó là **mỗi lần cập nhật tạo một mảng mới chứa trạng thái mới của danh sách**. Các luồng đọc có thể truy cập mảng hiện tại, trong khi luồng ghi chuẩn bị và công bố một bản sao mới.
 
-Cách này phù hợp với những dữ liệu được duyệt rất nhiều nhưng thay đổi ít, chẳng hạn một danh sách nhỏ các bên nhận sự kiện. Mỗi lần phát sự kiện cần duyệt ổn định; việc đăng ký hoặc hủy đăng ký xảy ra thưa hơn nhiều.
+`CopyOnWriteArrayList` được đưa vào Java 5 và vẫn hữu ích trong Java hiện đại khi danh sách được đọc rất thường xuyên nhưng thay đổi tương đối hiếm, chẳng hạn danh sách listener, observer, handler hoặc cấu hình dùng chung.
 
-Điều được đánh đổi là chi phí: một thay đổi nhỏ có thể phải sao chép tham chiếu của cả danh sách. Vì vậy, “an toàn khi nhiều luồng truy cập” không có nghĩa đây là lựa chọn mặc định cho mọi danh sách dùng chung.
+Chiến lược này đổi chi phí ghi và bộ nhớ lấy khả năng đọc đơn giản cùng iterator snapshot. Mỗi lần thêm, xóa hoặc thay thế phần tử có thể phải sao chép một mảng có kích thước tỷ lệ với số phần tử hiện có. Vì vậy, đây không phải lựa chọn mặc định cho mọi danh sách được chia sẻ giữa nhiều luồng.
 
-[Java SE `CopyOnWriteArrayList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html) mô tả cơ chế sao chép khi thay đổi và iterator theo ảnh chụp (snapshot). Bài dùng các API vẫn áp dụng trên Java hiện hành, với ví dụ chạy trên Java 17+.
+Sau bài học, bạn có thể:
 
-## 2. Mảng cũ cho người đang đọc, mảng mới cho thay đổi tiếp theo
+- Giải thích cơ chế copy-on-write và lý do thao tác ghi tốn kém.
+- Hiểu iterator snapshot và vì sao nó không thấy cập nhật sau khi được tạo.
+- Dùng `addIfAbsent` để thêm phần tử không trùng lặp theo một thao tác nguyên tử.
+- Phân biệt tính an toàn của cấu trúc list với tính an toàn của object được lưu bên trong.
+- Chọn `CopyOnWriteArrayList` cho workload đọc nhiều, ghi ít và nhận diện khi nào nên dùng cấu trúc khác.
+- Ước lượng tác động của sao chép mảng, tranh chấp ghi và bộ nhớ được giữ bởi iterator cũ.
 
-Giả sử danh sách đang biểu diễn:
+## 2. Cơ chế copy-on-write
 
-```text
-phiên bản mảng V1: [A, B]
-                   ↑
-               iterator cũ
-```
+Danh sách giữ các phần tử trong một mảng nội bộ. Khi một luồng ghi muốn thay đổi danh sách, implementation tạo mảng mới, áp dụng thay đổi lên bản mới rồi công bố mảng đó để các luồng khác đọc.
 
-Một luồng gọi `add(C)`. Sau khi cập nhật được công bố:
+Ví dụ khái niệm:
 
-```text
-iterator cũ ─────→ V1: [A, B]
+~~~text
+Trạng thái ban đầu:
+Mảng A: [red] [green] [blue]
+                 ^
+          các luồng đọc
 
-danh sách hiện tại → V2: [A, B, C]
-                           ↑
-                   iterator được tạo mới
-```
+Một luồng thêm "yellow":
+1. Tạo mảng B mới
+2. Sao chép phần tử từ A sang B
+3. Ghi phần tử mới vào B
+4. Công bố B làm trạng thái hiện tại
 
-Iterator cũ tiếp tục nhìn V1; nó không bị buộc chuyển sang V2 ở giữa lần duyệt. Việc tạo iterator kiểu này giữ tham chiếu tới phiên bản mảng, không phải mỗi iterator lại tự sao chép toàn bộ phần tử ngay khi được tạo.
+Sau cập nhật:
+Mảng A: [red] [green] [blue]          <- iterator cũ vẫn có thể giữ A
+Mảng B: [red] [green] [blue] [yellow] <- các lần đọc mới thấy B
+~~~
 
-Các thao tác ghi phải phối hợp với nhau để công bố cập nhật đúng. Không hiểu copy-on-write là mọi luồng ghi tự sao chép độc lập rồi tùy ý thay mảng, vì như vậy có thể mất cập nhật. Bên sử dụng dựa vào hợp đồng an toàn của lớp, không cần tự quản lý các phiên bản mảng nội bộ.
+Các điểm quan trọng:
 
-Khi một iterator được tạo trước một cập nhật, việc nó vẫn nhìn thấy danh sách cũ là hành vi có chủ ý. Đó không phải một lỗi “chưa nhìn thấy bộ nhớ mới” cần chữa bằng cách thêm `sleep` hoặc đọc lại `size()` trong vòng lặp.
+- Các thao tác ghi được phối hợp bằng khóa nội bộ để tránh hai writer ghi đè trạng thái của nhau.
+- Mỗi thao tác thay đổi cấu trúc công bố một mảng mới.
+- Các thao tác đọc thông thường lấy trạng thái mảng hiện tại; chúng không phải chờ writer hoàn tất việc sao chép theo cách khóa toàn bộ list cho mọi lần đọc.
+- Iterator đã tạo giữ tham chiếu tới mảng tại thời điểm tạo iterator.
 
-## 3. Chi phí sao chép khi ghi tăng theo số phần tử
+Đây là mô tả cơ chế của implementation chuẩn. Ứng dụng nên dựa vào hợp đồng API về an toàn luồng và snapshot iterator, không phụ thuộc tên trường hoặc chi tiết nội bộ của một phiên bản JDK cụ thể.
 
-Với danh sách có khoảng `n` phần tử, một lần thêm hoặc loại phần tử làm thay đổi mảng thường phải tạo mảng khác và sao chép số tham chiếu tỷ lệ với `n`. Một lần thay phần tử ở chỉ số bằng `set` cũng không có mô hình chi phí giống việc ghi trực tiếp vào một `ArrayList` do một luồng sở hữu.
+## 3. Chi phí của thao tác ghi
 
-| Hoạt động | Điều cần dự trù |
+Giả sử list đang có `n` phần tử. Khi thêm một phần tử, implementation cần tạo mảng mới đủ chỗ và sao chép các phần tử hiện có. Chi phí thời gian và bộ nhớ cho một lần ghi vì vậy thường là `O(n)`.
+
+| Thao tác | Đặc điểm chi phí |
 | --- | --- |
-| `get(index)` | Truy cập phần tử theo chỉ số, không sao chép cả danh sách cho mỗi lần đọc |
-| Tạo iterator | Giữ phiên bản mảng tại lúc tạo |
-| Duyệt hết iterator | Đi qua các phần tử của phiên bản đó |
-| `add`, `remove` làm thay đổi nội dung | Cấp phát mảng và sao chép tham chiếu theo kích thước danh sách; tìm kiếm/xê dịch có thể có thêm chi phí |
-| Nhiều luồng cùng ghi | Có phối hợp giữa các bên ghi; không loại bỏ tranh chấp ghi |
+| `get(index)` | Đọc theo chỉ số, thường là `O(1)`. |
+| `size()` | Đọc độ dài mảng hiện tại, `O(1)`. |
+| `contains(value)` | Tìm tuyến tính, thường `O(n)`. |
+| `add(value)` | Tạo mảng mới và sao chép phần tử hiện có, thường `O(n)`. |
+| `set(index, value)` | Tạo mảng mới để thay thế phần tử, thường `O(n)`. |
+| `remove(index)` | Tạo mảng mới và sao chép phần tử còn lại, thường `O(n)`. |
+| `addIfAbsent(value)` | Tìm phần tử rồi, nếu chưa có, tạo mảng mới; chi phí thường `O(n)`. |
 
-Không lấy bảng này làm cam kết mỗi lời gọi đều cấp phát một mảng. Một thao tác không làm thay đổi nội dung, chẳng hạn xóa một phần tử vốn không có, có thể không cần sao chép; triển khai cũng có thể tối ưu một số trường hợp. Điều phải lập ngân sách là đặc điểm chi phí của các thay đổi thực sự.
+Nếu list có `n` phần tử và ứng dụng gọi `add` từng phần tử `m` lần, tổng số phần tử phải sao chép có thể tăng theo cấp số cộng, xấp xỉ `O(mn + m^2)` khi kích thước tăng dần. Khi cần thêm một nhóm phần tử, `addAll(collection)` thường hiệu quả hơn việc gọi `add` lặp lại vì một lần bulk update có thể tạo một mảng mới cho cả nhóm.
 
-### Nhiều thay đổi nhỏ có thể tạo lượng sao chép lớn
+### 3.1. Bộ nhớ và garbage collection
 
-Ví dụ danh sách thường quanh 10.000 phần tử, có 1.000 thay đổi cần sao chép mỗi giây. Chỉ riêng phần sao chép đã có thể liên quan cỡ 10 triệu tham chiếu mỗi giây. Nếu giả định mỗi tham chiếu là 4 hoặc 8 byte, đó là cỡ 40–80 MB dữ liệu tham chiếu trước khi tính header mảng và các chi phí khác.
+Trong lúc ghi, mảng cũ và mảng mới có thể cùng tồn tại. Khi không còn luồng nào giữ mảng cũ, garbage collector mới có thể thu hồi nó.
 
-Đây là ước lượng mô hình, không phải kết quả đo và không phải kích thước tham chiếu cố định của mọi JVM. Nó cho thấy vì sao danh sách dài kết hợp nhiều lần ghi có thể làm tăng cấp phát, công việc của bộ thu gom rác và độ trễ của bên ghi.
+Điều này có một số hệ quả:
 
-### Cân nhắc cập nhật theo lô khi ý nghĩa nghiệp vụ cho phép
+- Ghi thường xuyên tạo nhiều mảng tạm và tăng áp lực cấp phát/GC.
+- List lớn làm mỗi lần cập nhật sao chép nhiều tham chiếu.
+- Iterator sống lâu có thể giữ mảng cũ cùng các phần tử của nó lâu hơn dự kiến.
+- Nhiều writer cùng cập nhật phải chờ nhau ở cơ chế phối hợp ghi.
 
-```java
-list.addAll(batch);
-```
+Iterator snapshot không nhất thiết sao chép thêm mảng khi được tạo; nó giữ tham chiếu tới mảng hiện hành. Nhưng khi list tiếp tục thay đổi, iterator cũ vẫn giữ mảng phiên bản trước cho đến khi iterator không còn được tham chiếu.
 
-Một lần thêm theo lô thường tránh việc tạo lần lượt nhiều phiên bản mảng như vòng lặp gọi `add` cho từng phần tử. Nếu thêm `m` phần tử vào danh sách ban đầu có `n` phần tử bằng từng lần `add`, lượng tham chiếu phải sao chép tích lũy có thể tăng theo cỡ `m × n + m²`, thay vì một lượt xử lý theo cỡ `n + m` cho thêm theo lô.
+## 4. Khởi tạo và các thao tác cơ bản
 
-Đây là phân tích chi phí điển hình của cách sao chép, không thay cho đo đạc triển khai cụ thể. Cũng cần xét ý nghĩa: một lần thêm theo lô công bố cả đợt thay đổi khác với nhiều lần thêm mà luồng đọc có thể quan sát các trạng thái trung gian.
+Có thể tạo list rỗng hoặc khởi tạo từ một collection:
 
-## 4. Iterator là ảnh chụp của danh sách tại lúc tạo
-
-Iterator cũ không phản ánh các phần tử được thêm, bị xóa hoặc bị thay thế sau thời điểm tạo nó. Nó không dùng `ConcurrentModificationException` để phản ứng với các thay đổi đó.
-
-Ví dụ về một dòng thời gian:
-
-1. Danh sách là `[A, B]`; tạo iterator `old`.
-2. Luồng khác thêm `C`, xóa `A`, thay `B` bằng `B2`.
-3. Danh sách hiện tại là `[B2, C]`.
-4. Duyệt `old` vẫn nhận `A`, rồi `B`.
-
-Các thao tác thay đổi qua chính iterator không được hỗ trợ:
-
-- `Iterator.remove()` ném `UnsupportedOperationException`.
-- Các thao tác `set` và `add` của `ListIterator` cũng không được hỗ trợ.
-
-Muốn sửa danh sách, dùng phương thức của danh sách. Nhưng sửa danh sách không làm iterator đang duyệt đổi sang một phiên bản mới. Nếu muốn một lần duyệt khác nhìn thấy cập nhật, tạo iterator mới theo thời điểm phù hợp.
-
-Bảo đảm này cũng không nói rằng có thể chia sẻ một iterator cho nhiều luồng và cho các luồng gọi `next()` tùy ý. An toàn của collection và quy tắc sử dụng một đối tượng iterator là hai vấn đề khác nhau.
-
-## 5. Ví dụ Java 17+ chạy được
-
-Lưu thành `CopyOnWriteDemo.java`. Luồng chính tạo iterator trước; luồng ghi thay đổi danh sách; sau khi xác nhận luồng ghi xong, luồng chính đọc iterator cũ. Cách sắp xếp này tạo stdout xác định mà không đoán lịch chạy bằng `sleep`.
-
-```java
-import java.util.ArrayList;
-import java.util.Iterator;
+~~~java
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.FutureTask;
 
-public class CopyOnWriteDemo {
-    public static void main(String[] args) throws Exception {
-        CopyOnWriteArrayList<String> list =
-                new CopyOnWriteArrayList<>(List.of("A", "B"));
-        Iterator<String> old = list.iterator();
+CopyOnWriteArrayList<String> names =
+        new CopyOnWriteArrayList<String>();
 
-        FutureTask<Void> update = new FutureTask<>(() -> {
-            list.add("C");
-            list.remove("A");
-            list.set(0, "B2");
-            return null;
-        });
-        Thread writer = new Thread(update, "writer");
-        writer.start();
-        update.get();
-        writer.join();
+names.add("An");
+names.add("Binh");
+names.add("Chi");
 
-        List<String> oldView = new ArrayList<>();
-        old.forEachRemaining(oldView::add);
-        System.out.println("old iterator: " + oldView);
-        System.out.println("current list: " + list);
+List<String> initial = Arrays.asList("red", "green", "blue");
+CopyOnWriteArrayList<String> colors =
+        new CopyOnWriteArrayList<String>(initial);
+~~~
 
-        try {
-            old.remove();
-        } catch (UnsupportedOperationException ex) {
-            System.out.println("iterator remove: "
-                    + ex.getClass().getSimpleName());
-        }
+Các đặc điểm của list:
 
-        System.out.println("add existing B2: " + list.addIfAbsent("B2"));
-        System.out.println("add new D: " + list.addIfAbsent("D"));
-        System.out.println("after registration: " + list);
+- Giữ thứ tự phần tử được thêm vào.
+- Cho phép phần tử trùng lặp.
+- Cho phép giá trị `null`.
+- Hỗ trợ truy cập theo chỉ số như một `List` thông thường.
+- An toàn luồng cho các thao tác trên cấu trúc danh sách.
 
-        StringBuilder shared = new StringBuilder("before");
-        CopyOnWriteArrayList<StringBuilder> values =
-                new CopyOnWriteArrayList<>();
-        values.add(shared);
-        Iterator<StringBuilder> shallowSnapshot = values.iterator();
-        shared.replace(0, shared.length(), "after");
-        System.out.println("shared element: " + shallowSnapshot.next());
+Việc cho phép `null` khác với `ConcurrentHashMap` và `BlockingQueue`. Dù API cho phép, hãy cân nhắc có nên dùng `null` làm dữ liệu nghiệp vụ hay không; giá trị rõ ràng thường giúp code dễ hiểu hơn.
+
+Ví dụ cập nhật:
+
+~~~java
+names.add("Dung");
+names.set(0, "Anh");
+names.remove("Binh");
+names.remove(0);
+
+String first = names.get(0);
+int count = names.size();
+~~~
+
+Mỗi thao tác thay đổi list là một cập nhật riêng. Nếu nhiều lời gọi ghi độc lập phải tạo thành một thay đổi nghiệp vụ duy nhất, cần thiết kế giao thức đồng bộ ở cấp ứng dụng.
+
+## 5. Iterator snapshot
+
+Đây là đặc điểm quan trọng nhất của `CopyOnWriteArrayList`. Iterator được tạo sẽ duyệt trên **snapshot của mảng tại thời điểm iterator được tạo**:
+
+~~~java
+import java.util.Iterator;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+CopyOnWriteArrayList<String> names =
+        new CopyOnWriteArrayList<String>();
+names.add("An");
+names.add("Binh");
+
+Iterator<String> iterator = names.iterator();
+
+names.add("Chi");
+
+while (iterator.hasNext()) {
+    System.out.println(iterator.next());
+}
+~~~
+
+Iterator trên chỉ thấy `An` và `Binh`. Phần tử `Chi` được thêm sau khi iterator được tạo nên không xuất hiện trong lượt duyệt đó. Một iterator mới tạo sau cập nhật sẽ thấy `Chi`.
+
+### 5.1. Không ném ConcurrentModificationException do cập nhật đồng thời
+
+Iterator snapshot không phụ thuộc vào mảng đang được cập nhật. Vì vậy, một luồng khác có thể thêm hoặc xóa phần tử trong lúc luồng hiện tại duyệt mà iterator không ném `ConcurrentModificationException` chỉ vì những cập nhật đó.
+
+Điều này không có nghĩa iterator luôn phản ánh trạng thái mới nhất. Nó cố ý duyệt một phiên bản cũ ổn định để tránh phải khóa list trong suốt thời gian duyệt.
+
+### 5.2. Iterator không hỗ trợ sửa list
+
+`Iterator` và `ListIterator` của `CopyOnWriteArrayList` không hỗ trợ các thao tác thay đổi qua iterator:
+
+- `iterator.remove()` ném `UnsupportedOperationException`.
+- `listIterator.add(...)` ném `UnsupportedOperationException`.
+- `listIterator.set(...)` ném `UnsupportedOperationException`.
+
+Nếu cần sửa list, gọi các phương thức trên chính list. Iterator tiếp tục giữ snapshot ban đầu; tạo iterator mới nếu cần duyệt phiên bản mới.
+
+### 5.3. Snapshot là snapshot tham chiếu, không phải deep copy
+
+Iterator lưu một mảng các **tham chiếu phần tử** tại thời điểm tạo. Nó không sao chép sâu từng object.
+
+~~~java
+import java.util.Iterator;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+final class User {
+    private volatile String displayName;
+
+    User(String displayName) {
+        this.displayName = displayName;
+    }
+
+    String displayName() {
+        return displayName;
+    }
+
+    void rename(String value) {
+        displayName = value;
     }
 }
-```
 
-Biên dịch và chạy:
+CopyOnWriteArrayList<User> users =
+        new CopyOnWriteArrayList<User>();
+User user = new User("Lan");
+users.add(user);
 
-```shell
-javac --release 17 CopyOnWriteDemo.java
-java CopyOnWriteDemo
-```
+Iterator<User> snapshot = users.iterator();
+user.rename("Lan Nguyen");
+~~~
 
-Stdout:
+Iterator vẫn giữ cùng object `user`. Khi gọi getter, nó có thể thấy tên mới vì trạng thái của object được thay đổi riêng và trường trong ví dụ là `volatile`. Nếu trường mutable không có đồng bộ, việc đọc/ghi object vẫn có thể data race. Copy-on-write chỉ bảo vệ mảng và mapping phần tử của list, không làm object bên trong bất biến hoặc thread-safe.
 
-```text
-old iterator: [A, B]
-current list: [B2, C]
-iterator remove: UnsupportedOperationException
-add existing B2: false
-add new D: true
-after registration: [B2, C, D]
-shared element: after
-```
+## 6. Thêm không trùng lặp bằng addIfAbsent
 
-Đọc kết quả theo hai lớp:
+Mẫu sau có race condition:
 
-- Ba thay đổi của luồng ghi không ảnh hưởng nội dung danh sách mà iterator `old` đang duyệt.
-- Dòng cuối cho thấy ảnh chụp không sao chép sâu đối tượng `StringBuilder`. Phần này chỉ sửa và đọc trong luồng chính, không khẳng định `StringBuilder` an toàn khi nhiều luồng cùng sửa.
+~~~java
+CopyOnWriteArrayList<String> listeners =
+        new CopyOnWriteArrayList<String>();
+String listener = "metrics";
 
-`FutureTask.get()` chuyển lỗi của tác vụ ghi về luồng chính nếu có; `join()` xác nhận luồng ghi đã kết thúc. `ArrayList` dùng để gom `oldView` chỉ do luồng chính truy cập, nên không có yêu cầu phải biến nó thành collection đồng thời.
-
-## 6. Sao chép mảng tham chiếu, không sao chép sâu phần tử
-
-Đây là khác biệt dễ bị bỏ sót nhất khi nói “snapshot”. Hai phiên bản mảng có thể cùng trỏ đến một đối tượng phần tử:
-
-```text
-mảng V1[0] ──┐
-             ├──→ cùng một đối tượng có thể sửa
-mảng V2[0] ──┘
-```
-
-Nếu trường bên trong đối tượng đó bị sửa, ảnh chụp của danh sách không tự giữ lại toàn bộ dữ liệu cũ của đối tượng. Nó chỉ giữ tập tham chiếu và thứ tự tham chiếu của phiên bản mảng.
-
-Vì vậy, cần cân nhắc một trong các cách:
-
-- Dùng phần tử bất biến khi phù hợp.
-- Thay cả phần tử bằng một đối tượng mới thay vì sửa đối tượng đã chia sẻ.
-- Để bản thân đối tượng phần tử có cơ chế đồng bộ phù hợp nếu thật sự cần sửa dùng chung.
-
-Đưa một đối tượng đã được khởi tạo vào danh sách có bảo đảm hiển thị bộ nhớ theo hợp đồng collection đồng thời. Các thay đổi không đồng bộ vào trường đối tượng sau đó vẫn phải được giải quyết riêng; copy-on-write ở cấp mảng không tự làm các trường ấy thành `volatile` hoặc nguyên tử.
-
-Lớp này cho phép phần tử `null`, nhưng ứng dụng có thể cấm ở ranh giới riêng. Ví dụ một danh sách bên nhận sự kiện cần gọi phương thức trên từng phần tử thường không nên nhận `null` chỉ vì collection cho phép.
-
-## 7. Iterator tồn tại lâu có thể giữ phiên bản cũ trong bộ nhớ
-
-Sau khi danh sách công bố mảng mới, một iterator còn được giữ lại vẫn có thể giữ mảng cũ. Mảng cũ tiếp tục giữ các tham chiếu tới phần tử của nó, kể cả phần tử đã bị xóa khỏi danh sách hiện tại.
-
-Thu gom rác không loại bỏ một phiên bản vẫn còn có thể được truy cập qua các tham chiếu đang sống. Khi có nhiều iterator ở nhiều thời điểm và chúng tồn tại lâu, nhiều phiên bản mảng cùng các đối tượng chúng giữ có thể đồng thời còn trong heap.
-
-Không phải mỗi lần ghi đều giữ mọi phiên bản mãi mãi. Phiên bản không còn được danh sách hoặc bất kỳ đối tượng nào tham chiếu có thể được thu gom. Vấn đề là vòng đời tham chiếu, không phải một bộ lịch sử vô hạn do lớp chủ động lưu.
-
-Do đó cần tránh giữ iterator trong trường dùng chung hoặc một tác vụ chờ lâu nếu không thật sự cần. Khi đo bộ nhớ, hãy xem cả tốc độ tạo mảng mới và các phiên bản còn được giữ, thay vì chỉ nhìn `list.size()` hiện tại.
-
-## 8. Nhiều thao tác vẫn có thể có khoảng đua
-
-An toàn của từng phương thức không biến chuỗi sau thành nguyên tử:
-
-```java
 if (!listeners.contains(listener)) {
     listeners.add(listener);
 }
-```
+~~~
 
-Hai luồng có thể cùng thấy chưa có rồi cùng thêm. Nếu ý định là chỉ thêm khi chưa có, `CopyOnWriteArrayList` có `addIfAbsent(listener)`. Nó trả `true` nếu đã thêm, `false` nếu không cần thêm vì có phần tử được xem là bằng nhau.
+Hai luồng có thể cùng kiểm tra thấy listener chưa tồn tại rồi cùng thêm. `CopyOnWriteArrayList` cung cấp `addIfAbsent` để kết hợp kiểm tra và thêm thành một thao tác:
 
-Tuy nhiên, danh sách vẫn cho phép trùng phần tử qua `add`. Dùng `addIfAbsent` ở một chỗ không ép mọi nơi khác phải tuân theo quy tắc duy nhất. Ý nghĩa bằng nhau cũng phụ thuộc `equals`, nên các trường ảnh hưởng việc so sánh cần có thiết kế ổn định.
-
-Một khoảng đua khác:
-
-```java
-if (!list.isEmpty()) {
-    Object first = list.get(0);
+~~~java
+boolean added = listeners.addIfAbsent(listener);
+if (added) {
+    System.out.println("Đã đăng ký listener");
 }
-```
+~~~
 
-Luồng khác có thể xóa phần tử giữa hai bước, làm `get(0)` không còn hợp lệ. Tương tự, vòng lặp dùng `size()` rồi gọi nhiều `get(i)` riêng có thể đọc từ nhiều phiên bản, hoặc gặp chỉ số không còn tồn tại.
+`addIfAbsent` trả `true` nếu phần tử được thêm, `false` nếu phần tử bằng theo `equals` đã tồn tại. Phép kiểm tra và thêm được phối hợp nguyên tử với các cập nhật đồng thời trên list.
 
-Nếu yêu cầu là duyệt một phiên bản ổn định, dùng iterator/for-each phù hợp với hợp đồng snapshot. Nếu cần một chuỗi sửa phức tạp nguyên tử theo nghiệp vụ, phải có thiết kế phối hợp riêng. `synchronized(list)` chỉ điều phối những bên cũng lấy đúng khóa ngoài đó; các lời gọi bình thường từ nơi khác không tự tuân theo khóa của ứng dụng.
+Nếu cần thêm nhiều phần tử không trùng lặp, có thể dùng `addAllAbsent(collection)`. Phương thức trả số phần tử mới được thêm và tránh thêm các phần tử đã có theo quy tắc bằng nhau của list.
 
-## 9. Ví dụ bên nhận sự kiện: gỡ đăng ký chưa chắc hủy lần gọi đang diễn ra
+Lưu ý: “không trùng lặp” ở đây dựa trên `equals`, không nhất thiết là cùng object theo toán tử `==`. Hãy triển khai `equals`/`hashCode` nhất quán với ý nghĩa định danh của listener hoặc phần tử.
 
-Một tình huống phù hợp là phát sự kiện qua danh sách nhỏ:
+## 7. Ví dụ thực tế: danh sách listener
 
-```java
-for (Listener listener : listeners) {
-    listener.onEvent(event);
+`CopyOnWriteArrayList` phù hợp với registry listener khi:
+
+- Sự kiện được phát rất thường xuyên.
+- Listener chỉ đăng ký hoặc hủy đăng ký tương đối hiếm.
+- Mỗi lần phát sự kiện có thể dùng snapshot danh sách listener tại thời điểm bắt đầu duyệt.
+
+Ví dụ tương thích Java 5:
+
+~~~java
+import java.util.concurrent.CopyOnWriteArrayList;
+
+interface EventListener {
+    void onEvent(String event);
 }
-```
 
-Đây là đoạn minh họa ứng dụng, giả định `Listener`, `event` và `listeners` đã được khai báo. For-each tạo iterator nên lần phát hiện tại dùng phiên bản danh sách tại lúc bắt đầu duyệt.
+final class EventBus {
+    private final CopyOnWriteArrayList<EventListener> listeners =
+            new CopyOnWriteArrayList<EventListener>();
 
-Nếu một luồng khác hủy đăng ký bằng `listeners.remove(listener)`, các lần duyệt được tạo sau cập nhật có thể không còn thấy phần tử đó. Nhưng một lần duyệt cũ vẫn có thể gọi nó từ ảnh chụp cũ. Tương tự, bên mới được đăng ký giữa lượt phát không bắt buộc nhận sự kiện của lượt đang diễn ra.
+    public boolean register(EventListener listener) {
+        if (listener == null) {
+            throw new IllegalArgumentException("listener must not be null");
+        }
+        return listeners.addIfAbsent(listener);
+    }
 
-Nếu yêu cầu là “sau khi hủy đăng ký trả về thì không còn lời gọi nào được phép thực hiện”, chỉ xóa khỏi `CopyOnWriteArrayList` chưa đủ. Cần cơ chế phối hợp với các lời gọi đang diễn ra, chẳng hạn quản lý trạng thái hoạt động và việc đợi các lời gọi kết thúc theo thiết kế rõ ràng.
+    public boolean unregister(EventListener listener) {
+        return listeners.remove(listener);
+    }
 
-Collection cũng không làm phương thức `onEvent` tự an toàn nếu nhiều luồng phát sự kiện đồng thời. Thứ tự gọi, lỗi trong callback và việc chạy lâu của một bên nhận đều là trách nhiệm của cơ chế phát sự kiện.
+    public void publish(String event) {
+        for (EventListener listener : listeners) {
+            listener.onEvent(event);
+        }
+    }
+}
+~~~
 
-## 10. Chọn theo tỷ lệ đọc/ghi và ý nghĩa của lần duyệt
+Khi `publish` bắt đầu duyệt, iterator giữ snapshot listener hiện có. Nếu một listener bị hủy đăng ký giữa lúc duyệt, nó vẫn có thể nhận sự kiện hiện tại nếu đã nằm trong snapshot. Listener mới đăng ký giữa lúc duyệt thường chỉ được thấy ở lần publish tạo iterator sau đó.
 
-| Nhu cầu | Điểm cần cân nhắc |
+Nếu yêu cầu nghiệp vụ là “hủy đăng ký phải có hiệu lực ngay cả với lượt phát đang chạy”, cần thêm trạng thái hoạt động hoặc cơ chế đồng bộ riêng cho listener. Snapshot iterator chỉ bảo đảm tính ổn định của lượt duyệt, không cung cấp cơ chế thu hồi callback đang diễn ra.
+
+Trong ví dụ trên, exception từ một listener có thể thoát khỏi `publish` và ngăn các listener sau được gọi. Nếu mỗi listener cần được cô lập lỗi, hãy bắt exception quanh từng lời gọi và ghi nhận lỗi theo chính sách của event bus.
+
+## 8. Bulk operations và cập nhật theo lô
+
+Khi cần thay đổi nhiều phần tử, ưu tiên một phương thức bulk thay vì nhiều lần ghi riêng:
+
+~~~java
+import java.util.Arrays;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+CopyOnWriteArrayList<String> values =
+        new CopyOnWriteArrayList<String>();
+
+values.addAll(Arrays.asList("A", "B", "C", "D"));
+values.removeAll(Arrays.asList("B", "D"));
+values.addAllAbsent(Arrays.asList("C", "E", "F"));
+~~~
+
+Một lời gọi `addAll` có thể tạo một mảng mới và sao chép cả nhóm phần tử trong một lần cập nhật. Nếu thay bằng nhiều lời gọi `add`, mỗi lần thêm có thể tạo một mảng mới, gây nhiều lần sao chép và cấp phát hơn.
+
+Trong Java 8+, list còn hỗ trợ các thao tác như `removeIf`, `replaceAll` và `sort`. Chúng vẫn là thao tác thay đổi list và chịu chi phí copy-on-write; chỉ dùng khi số lần cập nhật ít và việc tạo snapshot mới là phù hợp.
+
+Đừng hiểu bulk operation là transaction cho nhiều lời gọi riêng biệt. Một lời gọi bulk là một thao tác API, nhưng chuỗi nhiều phương thức trên list vẫn có thể bị luồng khác xen vào giữa.
+
+## 9. Memory consistency và publication
+
+`CopyOnWriteArrayList` có memory consistency effect: hành động trong một luồng trước khi đặt một object vào list xảy ra-before các hành động tiếp theo của luồng khác sau khi truy cập hoặc lấy object đó khỏi list.
+
+Ví dụ:
+
+~~~java
+import java.util.concurrent.CopyOnWriteArrayList;
+
+final class TaskConfig {
+    String endpoint;
+    int timeoutMillis;
+}
+
+CopyOnWriteArrayList<TaskConfig> configs =
+        new CopyOnWriteArrayList<TaskConfig>();
+
+TaskConfig config = new TaskConfig();
+config.endpoint = "https://service.example";
+config.timeoutMillis = 1500;
+configs.add(config);
+
+// Luồng khác:
+TaskConfig received = configs.get(0);
+System.out.println(received.endpoint);
+System.out.println(received.timeoutMillis);
+~~~
+
+Luồng đọc nhận được object qua list sẽ thấy các phép ghi khởi tạo diễn ra trước khi thêm object vào list. Đây là bảo đảm publication của trạng thái ban đầu.
+
+Nếu sau khi thêm, một luồng tiếp tục sửa `config.timeoutMillis` trong khi luồng khác đọc, những thay đổi đó không được tự động bảo vệ bởi list. Hãy dùng object bất biến, trường `volatile`, khóa hoặc kiểu dữ liệu đồng thời thích hợp cho trạng thái mutable.
+
+## 10. Khi nào nên và không nên dùng CopyOnWriteArrayList?
+
+| Đặc điểm workload | Đánh giá |
 | --- | --- |
-| Danh sách nhỏ, duyệt liên tục, rất ít thay đổi, chấp nhận một lần duyệt thấy phiên bản cũ | `CopyOnWriteArrayList` có thể phù hợp |
-| Danh sách lớn, thêm/xóa liên tục | Chi phí sao chép và cấp phát có thể quá cao |
-| Cần hàng công việc với thao tác chờ và lấy phần tử | Xem mô hình hàng đợi phù hợp, không dùng danh sách chỉ vì nó an toàn đa luồng |
-| Cần sửa nhiều bước và nhìn một trạng thái đang được bảo vệ chung | Cân nhắc thiết kế khóa hoặc trạng thái bất biến có quản lý riêng |
+| Rất nhiều lượt đọc/duyệt, ít thêm/xóa | Phù hợp. |
+| Danh sách listener thay đổi hiếm, phát sự kiện thường xuyên | Rất phù hợp với snapshot iteration. |
+| Cần duyệt ổn định mà không khóa list trong suốt lượt duyệt | Phù hợp. |
+| Danh sách lớn và thường xuyên thêm/xóa | Không phù hợp do sao chép mảng liên tục. |
+| Nhiều writer cập nhật cùng lúc | Có thể tranh chấp khóa ghi và tạo nhiều bản sao. |
+| Phần tử mutable được nhiều luồng cập nhật | Cần đồng bộ riêng cho object phần tử. |
+| Cần iterator nhìn thấy mọi cập nhật mới nhất ngay lập tức | Không phù hợp; iterator là snapshot. |
+| Cần queue producer-consumer hoặc thao tác chờ | Dùng một implementation `BlockingQueue` phù hợp. |
 
-`Collections.synchronizedList` là một phương án khác khi muốn đồng bộ trên danh sách, nhưng cách duyệt phải tuân theo quy tắc khóa mà wrapper yêu cầu. [Tài liệu `Collections.synchronizedList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#synchronizedList(java.util.List)) nêu việc phải đồng bộ thủ công khi duyệt. Không thay một loại bằng loại kia mà giữ nguyên mọi giả định về iterator.
+Các lựa chọn khác:
 
-Khi đánh giá hiệu năng, đo kích thước danh sách, số lần ghi mỗi giây, số lượt duyệt, thời gian giữ iterator, tốc độ cấp phát và độ trễ ghi. Không dùng nhận xét “đọc nhiều” nếu danh sách quá lớn hoặc số lần ghi tuyệt đối vẫn rất cao.
+- `ConcurrentLinkedQueue` khi cần queue không chặn với nhiều thao tác thêm/lấy và không cần truy cập theo chỉ số.
+- `ConcurrentHashMap` khi dữ liệu có dạng ánh xạ khóa-giá trị và cần cập nhật theo khóa.
+- `Collections.synchronizedList` khi muốn list thông thường được bảo vệ bằng monitor; khi duyệt cần đồng bộ trên wrapper theo đúng hợp đồng.
+- Một list bất biến được thay thế bằng tham chiếu `volatile` hoặc atomic khi ứng dụng muốn tự quản lý snapshot cấu hình.
 
-## 11. Tự kiểm tra
+Không chọn cấu trúc chỉ dựa trên tên “concurrent”. Hãy xác định tỷ lệ đọc/ghi, kích thước danh sách, yêu cầu snapshot, độ trễ cho phép và cách xử lý object mutable.
 
-1. Vì sao thêm một phần tử có thể tốn công sao chép cả danh sách tham chiếu?
-2. Iterator được tạo trước một lần xóa có thể vẫn trả phần tử đã xóa không?
-3. Vì sao snapshot của danh sách không bảo vệ dữ liệu cũ bên trong một phần tử có thể sửa?
-4. `addIfAbsent` có làm cả danh sách thành một tập hợp không cho trùng trong mọi trường hợp không?
-5. Vì sao một iterator tồn tại lâu có thể giữ đối tượng mà danh sách hiện tại đã không còn chứa?
-6. Vì sao hủy đăng ký một bên nhận chưa chắc chặn được lời gọi từ một lượt phát đang diễn ra?
+## 11. Những lỗi thường gặp
 
-Gợi ý: (1) Để công bố mảng mới mà giữ mảng cũ cho các lần đọc hiện có. (2) Có, nó giữ phiên bản trước khi xóa. (3) Chỉ tham chiếu được giữ, không sao chép sâu đối tượng. (4) Không, nơi khác vẫn có thể dùng `add`. (5) Mảng snapshot vẫn giữ tham chiếu tới đối tượng đó. (6) Lượt phát có thể đã tạo iterator trước khi thao tác gỡ xảy ra.
+| Giả định sai | Thực tế |
+| --- | --- |
+| Iterator thấy mọi cập nhật mới nhất. | Iterator giữ snapshot của mảng tại thời điểm được tạo. |
+| Iterator snapshot là deep copy. | Nó giữ mảng tham chiếu tới các object; object mutable vẫn có thể thay đổi. |
+| Không có `ConcurrentModificationException` nghĩa là iterator luôn mới nhất. | Không ném lỗi do cập nhật đồng thời, nhưng vẫn duyệt snapshot cũ. |
+| `iterator.remove()` cập nhật list an toàn. | Iterator snapshot không hỗ trợ remove/set/add; dùng phương thức trên list. |
+| Ghi cũng rẻ như đọc. | Mỗi thao tác ghi thường tạo mảng mới và sao chép phần tử, chi phí O(n). |
+| Nhiều lần `add` tương đương `addAll`. | Nhiều lần add có thể tạo nhiều bản sao; bulk operation thường giảm số lần sao chép. |
+| `contains` rồi `add` bảo đảm không trùng. | Hai thao tác riêng có race; dùng `addIfAbsent`. |
+| List thread-safe nên object bên trong thread-safe. | Chỉ cấu trúc list được bảo vệ; object mutable cần cơ chế riêng. |
+
+## 12. Bài tập tự kiểm tra
+
+**Câu 1.** Một iterator được tạo khi list chứa A và B. Sau đó một luồng thêm C. Iterator cũ có thấy C không?
+
+**Đáp án:** Không. Iterator giữ snapshot tại thời điểm tạo; iterator mới tạo sau cập nhật mới thấy C.
+
+**Câu 2.** Vì sao `add` trên `CopyOnWriteArrayList` thường có chi phí O(n)?
+
+**Đáp án:** Vì thao tác ghi tạo mảng mới và sao chép các phần tử hiện có trước khi công bố trạng thái mới.
+
+**Câu 3.** `CopyOnWriteArrayList` có cho phép phần tử trùng lặp và null không?
+
+**Đáp án:** Có. Đây là List nên cho phép phần tử trùng lặp; implementation này cũng cho phép null.
+
+**Câu 4.** Vì sao không nên dùng `contains` rồi `add` để đăng ký listener không trùng?
+
+**Đáp án:** Hai lời gọi có thể bị luồng khác xen vào; dùng `addIfAbsent` để kiểm tra và thêm theo một thao tác nguyên tử.
+
+**Câu 5.** Iterator snapshot có sao chép sâu các object trong list không?
+
+**Đáp án:** Không. Nó giữ snapshot của mảng tham chiếu; object mutable vẫn cần đồng bộ riêng.
+
+**Câu 6.** Vì sao `CopyOnWriteArrayList` phù hợp với listener registry?
+
+**Đáp án:** Listener thường được đăng ký/hủy ít hơn nhiều so với số lần phát sự kiện; snapshot iterator giúp duyệt ổn định mà không khóa list trong suốt callback.
+
+**Câu 7.** Khi list lớn và có nhiều lần ghi mỗi giây, nên tiếp tục dùng `CopyOnWriteArrayList` không?
+
+**Đáp án:** Thường không. Chi phí sao chép mảng và tranh chấp writer có thể cao; hãy chọn cấu trúc đồng thời khác theo thao tác cần thiết.
+
+## Ghi nhớ
+
+`CopyOnWriteArrayList` giữ một mảng snapshot và công bố mảng mới sau mỗi thao tác ghi. Đọc và duyệt phù hợp với workload đọc nhiều, ghi ít; iterator giữ snapshot tại thời điểm tạo nên không thấy cập nhật về sau và không ném `ConcurrentModificationException` chỉ vì writer thay đổi list. Đổi lại, thêm, xóa hoặc thay thế thường tốn `O(n)` do sao chép mảng, tạo áp lực bộ nhớ/GC và làm các writer tranh chấp. Dùng `addIfAbsent` thay cho cặp `contains` rồi `add`; nhớ rằng list chỉ bảo vệ cấu trúc và publication của phần tử, không làm object mutable bên trong tự thread-safe.
+
+### Tài liệu tham khảo
+
+- [Java SE API — `CopyOnWriteArrayList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html): copy-on-write, snapshot iterator, thao tác thêm/xóa và memory consistency.
+- [Java SE API — `List`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): hợp đồng danh sách và iterator.
+- [Java SE API — `ConcurrentLinkedQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentLinkedQueue.html): lựa chọn queue đồng thời khi workload có nhiều cập nhật.
+- [Java SE API — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): lựa chọn map đồng thời cho cập nhật theo khóa.

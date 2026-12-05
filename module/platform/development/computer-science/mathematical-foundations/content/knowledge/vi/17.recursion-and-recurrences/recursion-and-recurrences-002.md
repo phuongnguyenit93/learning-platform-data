@@ -1,563 +1,566 @@
 # Quan hệ truy hồi, điều kiện đầu và nghiệm
 
-## 1. Mô tả một đại lượng thông qua những trường hợp nhỏ hơn
+Trong chương **Đệ quy và truy hồi**, bài học này trình bày cách mô tả một dãy bằng quan hệ truy hồi, vai trò của các điều kiện đầu và cách tìm nghiệm của quan hệ đó. Quan hệ truy hồi quy định cách tạo một số hạng từ những số hạng trước; điều kiện đầu xác định điểm bắt đầu. Hai thành phần phải đi cùng nhau để xác định một dãy cụ thể.
 
-Giả sử một hệ thống có \(100\) bản ghi ở thời điểm ban đầu. Sau mỗi đợt, hệ thống thêm đúng \(20\) bản ghi. Gọi \(a_n\) là số bản ghi sau \(n\) đợt. Ta có thể mô tả quá trình bằng:
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc; đồng thời rèn khả năng lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. Quan hệ truy hồi là công cụ quan trọng để mô tả dãy số, thuật toán đệ quy, số bước thực thi, bộ nhớ và các quá trình được xây dựng từ những trạng thái trước đó.
 
-\[
-a_0=100,
-\qquad a_n=a_{n-1}+20\quad(n\ge1).
-\]
+Sau bài học, người học có thể:
 
-Ta cũng có thể viết trực tiếp:
+- Nhận diện quan hệ truy hồi, bậc truy hồi và các điều kiện đầu cần thiết.
+- Giải thích vì sao quy tắc truy hồi và điều kiện đầu cùng xác định một dãy.
+- Tính các số hạng đầu và kiểm tra một công thức ứng viên.
+- Tìm nghiệm đóng của một số quan hệ truy hồi tuyến tính hệ số hằng bậc một và bậc hai.
+- Dùng phương trình đặc trưng cho nghiệm phân biệt và nghiệm lặp.
+- Xử lý một số truy hồi không thuần nhất đơn giản.
+- Chứng minh công thức nghiệm bằng quy nạp và kiểm tra điều kiện đầu.
+- Liên hệ truy hồi với phân tích thuật toán đệ quy.
 
-\[
-a_n=100+20n\quad(n\ge0).
-\]
+## 1. Quan hệ truy hồi là gì?
 
-Mô tả thứ nhất cho biết cách đi từ một trạng thái sang trạng thái tiếp theo. Mô tả thứ hai cho biết giá trị ở vị trí bất kỳ mà không cần ghi lại toàn bộ các bước trước. Cả hai biểu diễn cùng một dãy.
-
-Trong khoa học máy tính, kiểu mô tả qua trường hợp nhỏ hơn xuất hiện khi đếm số cấu trúc, mô hình hóa trạng thái, phân tích thuật toán đệ quy và chứng minh tính đúng đắn. Để dùng nó chính xác, phải phân biệt ba thành phần: **quan hệ truy hồi**, **điều kiện đầu** và **nghiệm**.
-
-## 2. Quan hệ truy hồi là gì?
-
-### 2.1. Dãy số và chỉ số
-
-Một dãy \((a_n)_{n\ge0}\) có thể xem là một hàm:
+Một **quan hệ truy hồi** (*recurrence relation*) mô tả một số hạng của dãy thông qua một hoặc nhiều số hạng trước đó. Chẳng hạn:
 
 \[
-a:\mathbb N_0\to S,
+a_n=a_{n-1}+3,\qquad n\ge1
 \]
 
-với \(\mathbb N_0=\{0,1,2,\ldots\}\), còn \(S\) là miền giá trị, chẳng hạn số nguyên hoặc số thực. Ký hiệu \(a_n\) chỉ giá trị của dãy tại chỉ số \(n\).
+quy định mỗi số hạng bằng số hạng ngay trước cộng 3.
 
-Một **quan hệ truy hồi** liên hệ một số hạng với những số hạng khác của dãy, thường ở các chỉ số nhỏ hơn. Ví dụ:
+Một quan hệ truy hồi thường gồm:
+
+- **Quy tắc truy hồi:** công thức xác định số hạng mới từ các số hạng trước.
+- **Điều kiện đầu:** một hoặc nhiều giá trị ban đầu của dãy.
+- **Miền chỉ số:** các giá trị `n` mà quy tắc được áp dụng.
+
+Ví dụ, quy tắc `aₙ=aₙ₋₁+3` chưa xác định duy nhất một dãy nếu chưa biết `a₀`. Nếu cho thêm `a₀=2`, ta có:
 
 \[
-a_n=a_{n-1}+3\quad(n\ge1),
+a_0=2,\quad a_1=5,\quad a_2=8,\quad a_3=11,\ldots
 \]
+
+Nếu thay điều kiện đầu bằng `a₀=10`, quy tắc vẫn giữ nguyên nhưng dãy thu được là `10,13,16,19,...`.
+
+Vì vậy, khi đề bài yêu cầu tìm dãy hoặc nghiệm truy hồi, cần đọc cả quy tắc lẫn điều kiện đầu.
+
+## 2. Bậc của quan hệ truy hồi và số điều kiện đầu
+
+Với truy hồi tuyến tính dạng:
 
 \[
-b_n=2b_{n-1}\quad(n\ge1),
+a_n=c_1a_{n-1}+c_2a_{n-2}+\cdots+c_ka_{n-k},
 \]
+
+trong đó `cₖ≠0`, ta gọi đây là truy hồi bậc `k`. Để xác định dãy theo quy tắc này, thông thường cần biết `k` giá trị đầu liên tiếp:
 
 \[
-c_n=c_{n-1}+c_{n-2}\quad(n\ge2).
+a_0,a_1,\ldots,a_{k-1}.
 \]
 
-Quan hệ truy hồi mô tả một quy luật. Riêng quy luật đó chưa nhất thiết xác định được một dãy duy nhất.
+Sau khi có đủ các giá trị đó, quy tắc tính được `aₖ`, rồi `aₖ₊₁` và các số hạng tiếp theo.
 
-### 2.2. Miền chỉ số là một phần của phát biểu
-
-Công thức:
+Ví dụ truy hồi Fibonacci:
 
 \[
-a_n=a_{n-1}+3
+F_n=F_{n-1}+F_{n-2},\qquad n\ge2
 \]
 
-cần đi kèm miền áp dụng. Nếu dãy bắt đầu tại \(n=0\), quan hệ trên thường được áp dụng từ \(n=1\), vì khi \(n=0\) nó sẽ nhắc tới \(a_{-1}\), một giá trị chưa được định nghĩa.
+cần hai điều kiện đầu `F₀=0` và `F₁=1`. Nếu chỉ cho `F₀=0`, ta chưa biết `F₁`, nên chưa thể xác định duy nhất dãy.
 
-Tương tự, quan hệ có \(a_{n-2}\) thường bắt đầu từ \(n=2\), trừ khi bài toán đã định nghĩa cả các chỉ số âm. Không được bỏ qua miền chỉ số rồi tự gán nghĩa cho những giá trị nằm ngoài miền của dãy.
+Số điều kiện đầu cần thiết phụ thuộc vào dạng và miền xác định của truy hồi. Với truy hồi phi tuyến hoặc truy hồi có hệ số thay đổi theo `n`, cũng phải kiểm tra quy tắc có xác định duy nhất số hạng kế tiếp hay không.
 
-### 2.3. Truy hồi không nhất thiết chỉ dùng số hạng liền trước
+## 3. Từ truy hồi tính các số hạng đầu
 
-Ta có thể gặp:
-
-\[
-a_n=a_{n-2}+1,
-\]
-
-hoặc:
-
-\[
-T(n)=T\left(\left\lfloor\frac n2\right\rfloor\right)+1.
-\]
-
-Ở quan hệ thứ nhất, dãy tiến theo bước hai. Ở quan hệ thứ hai, đối số được thu nhỏ theo một tỉ lệ. Điều quan trọng là nêu rõ các giá trị nào được dùng và chúng có dẫn về các trường hợp đã biết hay không.
-
-## 3. Điều kiện đầu chọn ra một dãy cụ thể
-
-### 3.1. Cùng quy luật, nhiều dãy khác nhau
-
-Xét quan hệ:
-
-\[
-a_n=a_{n-1}+3\quad(n\ge1).
-\]
-
-Nếu \(a_0=0\), ta có dãy:
-
-\[
-0,3,6,9,\ldots
-\]
-
-Nếu \(a_0=10\), ta có dãy:
-
-\[
-10,13,16,19,\ldots
-\]
-
-Cả hai đều thỏa quan hệ truy hồi. Điều kiện đầu phân biệt hai dãy này. Tổng quát, với \(a_0=c\):
-
-\[
-a_n=c+3n.
-\]
-
-Nếu chưa cho \(a_0\), nghiệm vẫn chứa một tham số tự do \(c\).
-
-### 3.2. Bậc của truy hồi và số điều kiện đầu
-
-Với dạng truy hồi theo các chỉ số liên tiếp:
-
-\[
-a_n=F(n,a_{n-1},a_{n-2},\ldots,a_{n-r}),
-\]
-
-người ta thường gọi \(r\) là bậc hoặc độ dài phụ thuộc của truy hồi, khi sự phụ thuộc vào số hạng cách \(r\) bước là thực sự có mặt. Một truy hồi bậc \(r\) theo dạng tường minh này thường cần \(r\) giá trị đầu liên tiếp để tính tiếp.
-
-Ví dụ:
-
-\[
-a_n=a_{n-1}+a_{n-2}\quad(n\ge2)
-\]
-
-cần biết cả \(a_0\) lẫn \(a_1\). Biết riêng \(a_0=0\) chưa đủ, vì chọn \(a_1=1\) hoặc \(a_1=2\) cho hai dãy khác nhau.
-
-Tuy nhiên, không nên biến nhận xét “cần \(r\) giá trị” thành quy tắc áp dụng cho mọi phương trình có chỉ số. Cấu trúc phương trình, miền giá trị, các điều kiện bổ sung và tính xác định của \(F\) đều quan trọng. Các kết luận đơn giản nhất áp dụng cho truy hồi tường minh, có giá trị xác định và sử dụng các chỉ số nhỏ hơn.
-
-### 3.3. Ví dụ phụ thuộc vào tính chẵn lẻ
+Trước khi tìm công thức đóng, hãy tính một vài số hạng đầu trực tiếp từ điều kiện đầu và quy tắc.
 
 Xét:
 
 \[
-a_n=a_{n-2}\quad(n\ge2),\qquad a_0=0.
+a_0=1,\qquad a_n=2a_{n-1}+1\quad(n\ge1).
 \]
 
-Ta suy ra mọi số hạng có chỉ số chẵn đều bằng \(0\). Nhưng các số hạng có chỉ số lẻ phụ thuộc vào \(a_1\), một giá trị chưa được cho:
+Ta tính lần lượt:
 
 \[
-a_{2k}=0,\qquad a_{2k+1}=a_1.
+\begin{aligned}
+a_1&=2\cdot1+1=3,\\
+a_2&=2\cdot3+1=7,\\
+a_3&=2\cdot7+1=15,\\
+a_4&=2\cdot15+1=31.
+\end{aligned}
 \]
 
-Đây là cách nhìn rõ vì sao thiếu một điều kiện đầu có thể để lại cả một nhánh của dãy chưa được xác định.
+Các số hạng đầu là `1,3,7,15,31,...`. Ta có thể dự đoán `aₙ=2ⁿ⁺¹−1`, nhưng dãy vài số hạng chỉ gợi ý công thức; cần chứng minh công thức đúng với mọi `n` trong miền.
 
-## 4. Nghiệm của một bài toán truy hồi
+## 4. Truy hồi bậc một dạng cộng hằng số
 
-### 4.1. Nghiệm là cả dãy, không chỉ một số
-
-Một **nghiệm** của quan hệ truy hồi kèm điều kiện đầu là một dãy thỏa mãn:
-
-1. Mọi điều kiện đầu đã cho.
-2. Quan hệ truy hồi tại mọi chỉ số thuộc miền áp dụng.
-
-Ví dụ, bài toán:
+Xét dãy:
 
 \[
-a_0=2,\qquad a_n=3a_{n-1}\quad(n\ge1)
+a_0=A,\qquad a_n=a_{n-1}+d\quad(n\ge1),
 \]
 
-có nghiệm:
+trong đó `A,d` là các hằng số.
+
+Mỗi bước cộng thêm `d`:
 
 \[
-a_n=2\cdot3^n\quad(n\ge0).
+\begin{aligned}
+a_1&=A+d,\\
+a_2&=A+2d,\\
+a_3&=A+3d.
+\end{aligned}
 \]
 
-Giá trị \(a_4=162\) là một số hạng của nghiệm, không phải toàn bộ nghiệm.
-
-### 4.2. Dạng truy hồi và công thức tường minh
-
-Một nghiệm có thể được biểu diễn bằng bảng giá trị, một thuật toán tính hoặc một công thức tường minh. Công thức tường minh thường tính \(a_n\) trực tiếp từ \(n\) và các tham số đã biết, không còn tham chiếu các số hạng trước của chính dãy.
-
-Ví dụ:
+Do đó nghiệm đóng là:
 
 \[
-a_0=c,\quad a_n=a_{n-1}+d
-\quad\Longrightarrow\quad a_n=c+nd.
+\boxed{a_n=A+nd.}
 \]
 
-Việc tìm công thức tường minh thường được gọi là giải truy hồi. Tuy nhiên, không phải mọi truy hồi đều có một công thức đơn giản bằng các phép toán quen thuộc. Một dãy vẫn có thể được xác định rõ và tính được dù chưa tìm ra dạng tường minh thuận tiện.
+### Chứng minh bằng quy nạp
 
-Ngoài ra, các mục tiêu khác nhau cần các kiểu nghiệm khác nhau:
+Đặt `P(n): aₙ=A+nd`.
 
-- Muốn biết một giá trị cụ thể: tính các số hạng cần thiết có thể đủ.
-- Muốn chứng minh một tính chất: quy nạp trực tiếp trên quan hệ có thể phù hợp.
-- Muốn phân tích thuật toán: một chặn hoặc lớp tăng trưởng có thể đủ, dù chưa biết giá trị chính xác.
+**Cơ sở:** `n=0`, ta có `a₀=A=A+0·d`.
 
-### 4.3. Nghiệm của quan hệ và nghiệm thỏa điều kiện đầu
-
-Công thức \(a_n=C2^n\), với \(C\) là hằng số bất kỳ, đều thỏa:
+**Bước quy nạp:** giả sử `aₖ=A+kd`. Khi đó:
 
 \[
-a_n=2a_{n-1}\quad(n\ge1).
+\begin{aligned}
+a_{k+1}&=a_k+d\\
+&=A+kd+d\\
+&=A+(k+1)d.
+\end{aligned}
 \]
 
-Khi thêm \(a_0=5\), chỉ còn \(C=5\). Do đó, một công thức có thể thỏa quy luật truy hồi nhưng vẫn không phải nghiệm của **bài toán đầy đủ** nếu không thỏa điều kiện đầu.
+Vậy công thức đúng với mọi `n≥0`.
 
-## 5. Vì sao có thể xác định duy nhất một dãy?
+Đây là cấp số cộng. Trường hợp `d=0` cho dãy hằng `aₙ=A`.
 
-### 5.1. Các điều kiện đủ quen thuộc
-
-Giả sử đã cho:
-
-\[
-a_0,a_1,\ldots,a_{r-1},
-\]
-
-và với mọi \(n\ge r\):
-
-\[
-a_n=F(n,a_{n-1},\ldots,a_{n-r}).
-\]
-
-Nếu \(F\) cho đúng một giá trị thuộc miền cần xét đối với mọi bộ dữ liệu xuất hiện trong quá trình tính, thì:
-
-- **Tồn tại:** có thể lần lượt tạo \(a_r,a_{r+1},\ldots\).
-- **Duy nhất:** không có hai dãy khác nhau cùng thỏa toàn bộ dữ liệu.
-
-Điều kiện về miền giá trị cần được kiểm tra. Chẳng hạn, một công thức có phép chia cho số hạng trước có thể không dùng được nếu quá trình tính tạo ra mẫu số bằng \(0\).
-
-### 5.2. Chứng minh tính duy nhất bằng quy nạp
-
-Giả sử hai dãy \((a_n)\) và \((b_n)\) cùng thỏa điều kiện đầu và cùng quan hệ tường minh ở trên.
-
-- Với \(0\le n<r\), hai dãy bằng nhau vì có cùng các giá trị đầu.
-- Giả sử các giá trị cần dùng ở các chỉ số nhỏ hơn \(n\) đã bằng nhau. Khi tính số hạng thứ \(n\), hai dãy đưa cùng đối số vào cùng hàm \(F\), nên thu được cùng kết quả.
-
-Theo quy nạp, \(a_n=b_n\) với mọi \(n\ge0\).
-
-Lập luận này giải thích mối liên hệ giữa truy hồi và quy nạp: truy hồi tạo dữ liệu từ trường hợp nhỏ hơn, còn quy nạp chứng minh các khẳng định về toàn bộ dữ liệu đó.
-
-### 5.3. Không phải phương trình nào cũng cho tồn tại và duy nhất
-
-Xét ba tình huống:
-
-| Dữ liệu | Vấn đề |
-|---|---|
-| \(a_n=a_{n-1}+1\) nhưng không cho giá trị đầu | Có nhiều nghiệm |
-| \(a_0=0\) và đồng thời \(a_0=1\) | Các điều kiện mâu thuẫn, không có nghiệm |
-| \(a_n^2=a_{n-1}^2\), \(a_0=1\), trên số thực | Khi tính tiếp có thể có nhiều lựa chọn; không phải truy hồi tường minh đơn trị |
-
-Trong ví dụ cuối, \(a_1\) có thể bằng \(1\) hoặc \(-1\). Ở mỗi bước tiếp theo, ta vẫn có thể chọn một trong hai dấu vì bình phương của cả hai giá trị đều bằng \(1\). Vì vậy có nhiều dãy trên toàn miền cùng thỏa điều kiện đã cho; không thể áp dụng kết luận tính duy nhất của dạng truy hồi tường minh đơn trị.
-
-## 6. Ví dụ đầy đủ: tổng các số nguyên đầu tiên
+## 5. Truy hồi bậc một dạng nhân với hằng số
 
 Xét:
 
 \[
-s_0=0,
-\qquad s_n=s_{n-1}+n\quad(n\ge1).
+a_0=A,\qquad a_n=ra_{n-1}\quad(n\ge1),
 \]
 
-### 6.1. Tính vài số hạng
-
-| \(n\) | Cách tính | \(s_n\) |
-|---:|---|---:|
-| 0 | Điều kiện đầu | 0 |
-| 1 | \(0+1\) | 1 |
-| 2 | \(1+2\) | 3 |
-| 3 | \(3+3\) | 6 |
-| 4 | \(6+4\) | 10 |
-| 5 | \(10+5\) | 15 |
-
-Các số hạng gợi ý rằng:
+trong đó `r` là hằng số. Ta có:
 
 \[
-s_n=1+2+\cdots+n=\frac{n(n+1)}2.
+a_1=Ar,\quad a_2=Ar^2,\quad a_3=Ar^3.
 \]
 
-Bảng giá trị giúp tìm giả thuyết, nhưng chưa chứng minh công thức đúng ở mọi \(n\).
-
-### 6.2. Kiểm tra công thức bằng quy nạp
-
-**Cơ sở:** tại \(n=0\), công thức cho \(0(0+1)/2=0=s_0\).
-
-**Bước quy nạp:** giả sử:
+Nghiệm đóng là:
 
 \[
-s_{n-1}=\frac{(n-1)n}2.
+\boxed{a_n=Ar^n.}
 \]
 
-Dùng quan hệ truy hồi:
+Chứng minh quy nạp tương tự: cơ sở `a₀=A`; nếu `aₖ=Arᵏ` thì `aₖ₊₁=raₖ=Arᵏ⁺¹`.
+
+Đây là cấp số nhân. Nếu `r=0`, dãy có `a₀=A` và mọi số hạng sau bằng 0. Nếu `A=0`, toàn bộ dãy bằng 0.
+
+## 6. Truy hồi bậc một dạng tuyến tính không thuần nhất
+
+Một dạng thường gặp là:
 
 \[
-s_n=s_{n-1}+n
-=\frac{(n-1)n}2+n
-=\frac{n(n+1)}2.
+a_0=A,\qquad a_n=ca_{n-1}+d\quad(n\ge1),
 \]
 
-Vậy công thức đúng với mọi \(n\ge0\). Vì bài toán truy hồi xác định duy nhất dãy, đây chính là nghiệm của bài toán, không chỉ là một dãy có vài số hạng đầu trùng khớp.
+với `c,d` là hằng số. Đây là truy hồi tuyến tính bậc một không thuần nhất vì có số hạng cộng thêm `d`.
 
-## 7. Ví dụ có nhân và cộng: tách một hằng số bù
+Nếu `c≠1`, nghiệm là:
+
+\[
+\boxed{a_n=c^nA+d\frac{c^n-1}{c-1}.}
+\]
+
+Có thể viết tương đương:
+
+\[
+a_n=\left(A-\frac{d}{1-c}\right)c^n+\frac{d}{1-c}.
+\]
+
+Nếu `c=1`, truy hồi trở thành `aₙ=aₙ₋₁+d`, nên:
+
+\[
+\boxed{a_n=A+nd.}
+\]
+
+### Ví dụ
+
+Với:
+
+\[
+a_0=0,\qquad a_n=2a_{n-1}+1,
+\]
+
+ta có `c=2`, `d=1`, `A=0`. Vì vậy:
+
+\[
+a_n=2^n\cdot0+\frac{2^n-1}{2-1}
+=\boxed{2^n-1}.
+\]
+
+Kiểm tra: `a₀=0`, `a₁=1`, `a₂=3`, `a₃=7`, khớp với truy hồi.
+
+## 7. Kiểm tra công thức ứng viên có phải nghiệm không
+
+Một dãy `aₙ` là nghiệm của truy hồi khi đồng thời:
+
+1. Công thức thỏa mọi điều kiện đầu.
+2. Thay công thức vào hai vế của quan hệ truy hồi, đẳng thức đúng với mọi chỉ số mà truy hồi áp dụng.
+
+Ví dụ, đề xuất `aₙ=2ⁿ⁺¹−1` cho truy hồi:
+
+\[
+a_0=1,\qquad a_n=2a_{n-1}+1.
+\]
+
+Điều kiện đầu được thỏa vì `2⁰⁺¹−1=1`. Với `n≥1`:
+
+\[
+\begin{aligned}
+2a_{n-1}+1
+&=2(2^n-1)+1\\
+&=2^{n+1}-1\\
+&=a_n.
+\end{aligned}
+\]
+
+Vậy công thức là nghiệm.
+
+Nếu công thức chỉ thỏa truy hồi nhưng không thỏa điều kiện đầu, nó vẫn là một nghiệm của phương trình truy hồi theo nghĩa rộng, nhưng không phải nghiệm của bài toán giá trị đầu đang xét. Điều kiện đầu chọn đúng một dãy trong họ các nghiệm có thể có.
+
+## 8. Truy hồi tuyến tính thuần nhất hệ số hằng
+
+Một truy hồi tuyến tính bậc `k` thuần nhất hệ số hằng có dạng:
+
+\[
+a_n=c_1a_{n-1}+c_2a_{n-2}+\cdots+c_ka_{n-k},
+\qquad n\ge k,
+\]
+
+trong đó các hệ số `c₁,...,cₖ` không phụ thuộc vào `n` và không có số hạng cộng thêm.
+
+Ta tìm nghiệm bằng cách thử dạng lũy thừa:
+
+\[
+a_n=r^n.
+\]
+
+Thay vào truy hồi:
+
+\[
+r^n=c_1r^{n-1}+c_2r^{n-2}+\cdots+c_kr^{n-k}.
+\]
+
+Với `r` khác 0, chia cho `rⁿ⁻ᵏ` để thu được phương trình đặc trưng:
+
+\[
+\boxed{r^k-c_1r^{k-1}-c_2r^{k-2}-\cdots-c_k=0.}
+\]
+
+Các nghiệm của phương trình đặc trưng quyết định dạng nghiệm tổng quát của truy hồi. Sau đó dùng các điều kiện đầu để tìm các hằng số chưa biết.
+
+## 9. Nghiệm đặc trưng phân biệt
+
+Với truy hồi bậc `k`, nếu phương trình đặc trưng có `k` nghiệm phân biệt `r₁,...,rₖ` (trên trường số phức nếu cần), nghiệm tổng quát có dạng:
+
+\[
+\boxed{a_n=C_1r_1^n+C_2r_2^n+\cdots+C_kr_k^n.}
+\]
+
+Các hằng số `Cᵢ` được xác định từ `k` điều kiện đầu.
+
+### Ví dụ: truy hồi bậc hai có hai nghiệm phân biệt
 
 Xét:
 
 \[
-a_0=1,
-\qquad a_n=3a_{n-1}+2\quad(n\ge1).
+\begin{cases}
+a_0=2,\\
+a_1=5,\\
+a_n=5a_{n-1}-6a_{n-2},&n\ge2.
+\end{cases}
 \]
 
-Các giá trị đầu là \(1,5,17,53,\ldots\). Một cách biến đổi là cộng \(1\) vào hai vế:
+Phương trình đặc trưng:
 
 \[
-a_n+1=3a_{n-1}+3=3(a_{n-1}+1).
+r^2-5r+6=0
 \]
 
-Đặt \(b_n=a_n+1\). Ta có:
+phân tích thành:
 
 \[
-b_0=2,
-\qquad b_n=3b_{n-1}.
+(r-2)(r-3)=0.
 \]
 
-Do đó:
+Hai nghiệm là 2 và 3, nên:
 
 \[
-b_n=2\cdot3^n,
+a_n=C_1 2^n+C_2 3^n.
 \]
 
-và:
+Dùng điều kiện đầu:
 
 \[
-\boxed{a_n=2\cdot3^n-1.}
-\]
-
-Kiểm tra điều kiện đầu: \(2\cdot3^0-1=1\). Kiểm tra quan hệ:
-
-\[
-3(2\cdot3^{n-1}-1)+2
-=2\cdot3^n-1.
-\]
-
-Ví dụ này minh họa việc tìm một cách biểu diễn thuận lợi hơn cho cùng dãy. Không nhất thiết phải có một phương pháp giải giống nhau cho mọi loại truy hồi; cấu trúc của từng quan hệ quyết định biến đổi phù hợp.
-
-## 8. Ví dụ bậc hai: dãy Fibonacci
-
-Dãy Fibonacci được xác định bởi:
-
-\[
-F_0=0,\qquad F_1=1,
+C_1+C_2=2,
 \]
 
 \[
-F_n=F_{n-1}+F_{n-2}\quad(n\ge2).
+2C_1+3C_2=5.
 \]
 
-Các số hạng đầu là:
+Giải hệ được `C₁=1`, `C₂=1`. Do đó:
 
 \[
-0,1,1,2,3,5,8,13,\ldots
+\boxed{a_n=2^n+3^n.}
 \]
 
-Ta có thể lập bảng tính từng số hạng từ hai số hạng gần nhất. Không cần có công thức tường minh mới xác định được dãy.
-
-Nếu thay điều kiện đầu bằng \(G_0=1\), \(G_1=1\), nhưng giữ nguyên quan hệ:
+Kiểm tra hai số hạng đầu: `a₀=1+1=2`, `a₁=2+3=5`. Thay công thức vào truy hồi cũng cho:
 
 \[
-G_n=G_{n-1}+G_{n-2},
+5(2^{n-1}+3^{n-1})-6(2^{n-2}+3^{n-2})
+=2^n+3^n.
 \]
 
-thì dãy trở thành \(1,1,2,3,5,8,\ldots\). Hai dãy có liên hệ \(G_n=F_{n+1}\), nhưng không bằng nhau tại cùng một chỉ số nói chung.
+Vì vậy công thức thỏa cả phương trình truy hồi lẫn điều kiện đầu.
 
-Điều kiện đầu và quy ước đánh chỉ số là một phần của định nghĩa. Khi so sánh công thức từ hai tài liệu, phải kiểm tra cả hai yếu tố này trước khi kết luận có sai khác.
+## 10. Nghiệm đặc trưng lặp
 
-## 9. Truy hồi thu nhỏ đối số và điều kiện dừng
+Nếu phương trình đặc trưng có nghiệm `r` với bội `m`, các nghiệm tương ứng không chỉ là các bản sao của `rⁿ`. Ta cần các dạng độc lập:
 
-### 9.1. Một ví dụ trên số nguyên
+\[
+r^n,\quad nr^n,\quad n^2r^n,\quad\ldots,\quad n^{m-1}r^n.
+\]
+
+Vì vậy, với một nghiệm `r` bội `m`, phần nghiệm tương ứng có dạng:
+
+\[
+\boxed{(C_0+C_1n+\cdots+C_{m-1}n^{m-1})r^n.}
+\]
+
+### Ví dụ: nghiệm kép
 
 Xét:
 
 \[
-T(0)=0,
+\begin{cases}
+a_0=1,\\
+a_1=6,\\
+a_n=6a_{n-1}-9a_{n-2},&n\ge2.
+\end{cases}
 \]
+
+Phương trình đặc trưng:
 
 \[
-T(n)=T\left(\left\lfloor\frac n2\right\rfloor\right)+1
-\quad(n\ge1).
+r^2-6r+9=(r-3)^2=0.
 \]
 
-Với mọi số nguyên \(n\ge1\):
+Nghiệm `r=3` có bội 2. Nghiệm tổng quát:
 
 \[
-0\le\left\lfloor\frac n2\right\rfloor<n.
+a_n=(C_0+C_1n)3^n.
 \]
 
-Vì đối số giảm nghiêm ngặt trong tập số nguyên không âm, việc áp dụng quan hệ cuối cùng dẫn đến \(T(0)\). Do đó, có thể xác định dãy theo quy nạp mạnh.
-
-Ví dụ:
+Từ `a₀=1`, suy ra `C₀=1`. Từ `a₁=6`:
 
 \[
-T(13)=T(6)+1=T(3)+2=T(1)+3=T(0)+4=4.
+(1+C_1)3=6\quad\Rightarrow\quad C_1=1.
 \]
 
-### 9.2. Nghiệm chính xác
-
-Với \(n\ge1\), có số nguyên \(k=\lfloor\log_2 n\rfloor\) sao cho:
+Vậy:
 
 \[
-2^k\le n<2^{k+1}.
+\boxed{a_n=(n+1)3^n.}
 \]
 
-Sau \(k\) lần lấy phần nguyên của một nửa, đối số bằng \(1\); sau thêm một lần, nó bằng \(0\). Mỗi lần đóng góp \(1\), nên:
+Nghiệm lặp là lý do cần thêm thừa số đa thức theo `n`; nếu chỉ viết `C·3ⁿ`, ta không thể thỏa mãn đồng thời hai điều kiện đầu tùy ý của truy hồi bậc hai.
+
+## 11. Trường hợp nghiệm phức
+
+Phương trình đặc trưng có hệ số thực vẫn có thể có nghiệm phức. Nếu `r=α+iβ` là nghiệm thì nghiệm liên hợp `α−iβ` cũng là nghiệm.
+
+Hai thành phần:
 
 \[
-\boxed{T(n)=\lfloor\log_2 n\rfloor+1\quad(n\ge1),}
+C_1(\alpha+i\beta)^n+C_2(\alpha-i\beta)^n
 \]
 
-còn \(T(0)=0\) được xử lý riêng. Từ nghiệm chính xác, suy ra \(T(n)=\Theta(\log n)\) khi \(n\to\infty\).
+có thể được kết hợp để viết nghiệm thực dưới dạng liên quan đến biên độ và các hàm lượng giác. Nếu biểu diễn nghiệm bằng số phức, cần chọn các hằng số liên hợp phù hợp để dãy cuối cùng có giá trị thực khi điều kiện đầu và hệ số truy hồi là thực.
 
-### 9.3. Vì sao cần làm tròn hoặc giới hạn miền?
+Ở mức nhập môn, điều quan trọng là không loại bỏ nghiệm phức khỏi phương trình đặc trưng. Nghiệm phức vẫn góp phần tạo ra nghiệm thực của dãy, thường dẫn đến dao động kết hợp với tăng trưởng hoặc suy giảm.
 
-Nếu viết \(T(n)=T(n/2)+1\) trên số nguyên mà không có quy ước làm tròn, trường hợp \(n=3\) sẽ yêu cầu \(T(1.5)\), nằm ngoài miền đã định nghĩa.
+## 12. Truy hồi không thuần nhất
 
-Có hai cách phát biểu rõ ràng thường gặp:
-
-- Dùng \(\lfloor n/2\rfloor\) hoặc \(\lceil n/2\rceil\) cùng trường hợp cơ sở phù hợp.
-- Chỉ xét \(n\) là lũy thừa của \(2\), rồi nói rõ đó là miền của bài toán đang giải.
-
-Không được bỏ qua chi tiết này khi cần nghiệm chính xác hoặc một định nghĩa hợp lệ.
-
-## 10. Quan hệ truy hồi và chương trình đệ quy
-
-### 10.1. Giá trị trả về và chi phí tính là hai dãy khác nhau
-
-Xét mã giả:
-
-```text
-fib(n):
-    nếu n = 0: trả về 0
-    nếu n = 1: trả về 1
-    trả về fib(n - 1) + fib(n - 2)
-```
-
-Với \(n\) nguyên không âm, **giá trị trả về** thỏa truy hồi Fibonacci:
+Một truy hồi tuyến tính không thuần nhất có dạng:
 
 \[
-F_0=0,\quad F_1=1,\quad
-F_n=F_{n-1}+F_{n-2}.
+a_n=c_1a_{n-1}+\cdots+c_ka_{n-k}+g(n),
 \]
 
-Nhưng nếu \(C_n\) là **tổng số lần gọi hàm**, bao gồm cả lời gọi hiện tại, thì:
+trong đó `g(n)` là số hạng cưỡng bức. Nghiệm thường được tìm bằng cách cộng:
 
 \[
-C_0=C_1=1,
+\text{nghiệm tổng quát}
+=\text{nghiệm thuần nhất}
++\text{một nghiệm riêng}.
 \]
+
+Nghiệm thuần nhất giải phương trình nhận được khi đặt `g(n)=0`. Nghiệm riêng là một dãy cụ thể thỏa truy hồi không thuần nhất. Dạng nghiệm riêng thường được đoán dựa trên dạng của `g(n)`, rồi thay vào để xác định hệ số; nếu dạng đoán trùng với nghiệm thuần nhất thì phải nhân thêm một lũy thừa của `n` thích hợp.
+
+### Ví dụ: số hạng cộng hằng
+
+Xét:
 
 \[
-C_n=1+C_{n-1}+C_{n-2}\quad(n\ge2).
+a_0=0,\qquad a_n=2a_{n-1}+1.
 \]
 
-Số \(1\) xuất hiện vì phải đếm chính lời gọi đang xét. Điều kiện đầu cũng khác: giá trị `fib(0)` là \(0\), nhưng để tính nó vẫn có một lời gọi hàm.
-
-Từ các dữ liệu trên, có thể kiểm tra nghiệm:
+Truy hồi thuần nhất tương ứng là:
 
 \[
-C_n=2F_{n+1}-1.
+a_n=2a_{n-1},
 \]
 
-Tại \(n=0,1\), công thức cho \(1\). Tại \(n\ge2\), thay vào quan hệ và dùng \(F_{n+1}=F_n+F_{n-1}\) sẽ thu được đúng vế trái. Ví dụ, \(F_3=2\), còn \(C_3=5\).
+có nghiệm `C·2ⁿ`. Ta thử nghiệm riêng hằng `p`. Thay vào truy hồi:
 
-### 10.2. Một truy hồi giá trị có thể có nhiều cách tính
+\[
+p=2p+1\quad\Rightarrow\quad p=-1.
+\]
 
-Dãy Fibonacci có thể được tính bằng đệ quy trực tiếp, bằng bảng từ dưới lên hoặc bằng cách lưu kết quả đã tính. Giá trị toán học của \(F_n\) không thay đổi, nhưng số thao tác và lượng bộ nhớ có thể khác.
+Vậy nghiệm tổng quát là:
 
-Do đó, một quan hệ truy hồi định nghĩa dãy không tự quyết định phải cài đặt bằng lời gọi hàm đệ quy. Tương tự, thấy quan hệ có hai số hạng trước không đủ để kết luận một chương trình cụ thể phải tính lặp lại cả hai nhánh ở mọi bước.
+\[
+a_n=C2^n-1.
+\]
 
-### 10.3. Dừng và tính đúng đắn là hai nghĩa vụ riêng
+Dùng `a₀=0`, ta có `C−1=0`, nên `C=1`. Kết quả:
 
-Một chương trình đệ quy cần:
+\[
+\boxed{a_n=2^n-1.}
+\]
 
-- Đường tính toán thực sự dẫn tới trường hợp cơ sở.
-- Giá trị ở trường hợp cơ sở đúng.
-- Quy tắc kết hợp các kết quả nhỏ hơn đúng.
+Đây là cùng ví dụ đã giải bằng cách lặp ở phần trước, nay được nhìn qua nghiệm thuần nhất và nghiệm riêng.
 
-Đối số giảm là một cách chứng minh dừng khi nó giảm trong một tập được sắp thứ tự tốt, chẳng hạn các số nguyên không âm. Sau đó, quy nạp giúp chứng minh giá trị trả về thỏa đặc tả. Chỉ viết ra một quan hệ đại số chưa thay thế được các kiểm tra này.
+## 13. Truy hồi và thuật toán đệ quy
 
-## 11. Những lỗi thường gặp khi lập hoặc đọc truy hồi
+Một thuật toán đệ quy gọi lại chính nó trên bài toán con. Số bước chạy hoặc lượng bộ nhớ có thể được mô tả bằng quan hệ truy hồi.
 
-### Thiếu điều kiện đầu
+### Ví dụ: thuật toán tìm kiếm nhị phân
 
-Quan hệ \(a_n=2a_{n-1}\) không chọn ra một dãy duy nhất. Cần biết giá trị khởi đầu hoặc một điều kiện tương đương đủ để xác định tham số còn lại.
+Với mảng đã sắp xếp có `n` phần tử, mỗi bước tìm kiếm nhị phân loại bỏ khoảng một nửa phần tử. Bỏ qua chi phí hằng số của phép so sánh, số bước có dạng:
 
-### Áp dụng công thức ở chỉ số không hợp lệ
+\[
+T(n)=T(\lfloor n/2\rfloor)+c,
+\]
 
-Nếu \(a_n=a_{n-1}+a_{n-2}\) chỉ được định nghĩa từ \(n=2\), không thay \(n=1\) rồi yêu cầu \(a_{-1}\) khi dãy không có chỉ số âm.
+với `T(1)` là một giá trị cơ sở và `c` là chi phí mỗi bước. Độ sâu đệ quy tỷ lệ với `log₂ n`, nên:
 
-### Chỉ khớp vài số hạng đầu
+\[
+T(n)=\Theta(\log n).
+\]
 
-Nhiều công thức khác nhau có thể cùng khớp một bảng hữu hạn. Muốn xác nhận nghiệm tổng quát, phải kiểm tra điều kiện đầu và quan hệ tại mọi chỉ số, thường bằng quy nạp hoặc phép thế đại số kết hợp tính duy nhất.
+Quan hệ này phản ánh số lần chia đôi kích thước đầu vào trước khi đạt trường hợp cơ sở.
 
-### Gọi một chặn là nghiệm chính xác
+### Ví dụ: Tháp Hà Nội
 
-Với \(a_n=2\cdot3^n-1\), phát biểu \(a_n=\Theta(3^n)\) là một mô tả tăng trưởng đúng nhưng không phải công thức giá trị chính xác. Phải nói rõ mục tiêu là tính giá trị hay chỉ cần phân tích độ lớn.
+Để chuyển `n` đĩa, thuật toán chuyển `n−1` đĩa sang cọc phụ, chuyển đĩa lớn nhất, rồi chuyển `n−1` đĩa lên cọc đích. Số bước thỏa:
 
-### Quên kiểm tra miền giá trị
+\[
+T(0)=0,\qquad T(n)=2T(n-1)+1.
+\]
 
-Quan hệ \(a_n=1/a_{n-1}\) không dùng được nếu \(a_0=0\). Một truy hồi được viết đúng cú pháp vẫn có thể không tạo được dãy trong miền mong muốn.
+Giải truy hồi thu được:
 
-### Trộn chi phí với kết quả bài toán
+\[
+\boxed{T(n)=2^n-1.}
+\]
 
-Một hàm tính \(F_n\) không có nghĩa số lần gọi hàm cũng bằng \(F_n\). Phải đặt tên riêng cho giá trị, số thao tác, độ sâu lời gọi hoặc lượng bộ nhớ đang được mô hình hóa.
+Vì vậy số bước tăng theo cấp số mũ. Một thuật toán có mô tả đệ quy ngắn vẫn có thể cần thời gian rất lớn khi kích thước đầu vào tăng.
 
-## 12. Quy trình làm việc với một bài toán truy hồi
+## 14. Chứng minh nghiệm bằng quy nạp
 
-1. **Đặt tên đại lượng.** Nói rõ \(a_n\) hoặc \(T(n)\) đếm hay biểu diễn điều gì.
-2. **Nêu miền chỉ số và miền giá trị.** Dãy bắt đầu ở \(0\) hay \(1\)? Có làm tròn đối số không?
-3. **Ghi toàn bộ điều kiện đầu.** Kiểm tra chúng đủ để xử lý các nhánh phụ thuộc và không mâu thuẫn.
-4. **Kiểm tra tính xác định.** Quy tắc có cho một giá trị hợp lệ và dẫn về dữ liệu đã biết không?
-5. **Tính vài số hạng.** Dùng chúng để hiểu mô hình, tìm lỗi chỉ số hoặc gợi ý công thức.
-6. **Tìm biểu diễn phù hợp mục tiêu.** Có thể là công thức tường minh, bảng tính, bất biến hay cận tăng trưởng.
-7. **Xác minh kết quả.** Kiểm tra điều kiện đầu và quan hệ; dùng quy nạp khi cần chứng minh cho mọi chỉ số.
+Sau khi tìm được công thức đóng, nên chứng minh nó thỏa truy hồi và điều kiện đầu. Với truy hồi bậc `k`, bước quy nạp thường dùng `k` giả thiết trước đó.
 
-Quy trình này tách phần xây dựng mô hình khỏi phần giải, giúp tránh việc giải rất đúng một quan hệ lại không mô tả đúng vấn đề ban đầu.
+Ví dụ với Fibonacci:
 
-## 13. Bài tập tự kiểm tra có lời giải
+\[
+F_0=0,\quad F_1=1,\quad F_n=F_{n-1}+F_{n-2}.
+\]
 
-### Bài 1: Điều kiện đầu chọn nghiệm
+Giả sử đã đề xuất một công thức `G(n)`. Để chứng minh `Fₙ=G(n)`, cần:
 
-Cho \(a_n=a_{n-1}+4\) với \(n\ge1\). Nếu \(a_0=7\), tìm công thức \(a_n\).
+1. Kiểm tra `G(0)=F₀` và `G(1)=F₁`.
+2. Giả sử `Fₖ=G(k)` và `Fₖ₊₁=G(k+1)`.
+3. Dùng truy hồi để viết `Fₖ₊₂=Fₖ₊₁+Fₖ`.
+4. Thay giả thiết quy nạp và chứng minh kết quả bằng `G(k+2)`.
 
-**Lời giải:** \(a_n=7+4n\). Công thức cho đúng \(a_0=7\), và hiệu giữa hai số hạng liên tiếp bằng \(4\).
+Với truy hồi bậc cao hơn, số giá trị ban đầu và số giả thiết quy nạp cần dùng phải tương ứng với bậc truy hồi. Không thể dùng một điều kiện đầu duy nhất để chứng minh một truy hồi bậc hai nếu chưa có thông tin bổ sung.
 
-### Bài 2: Kiểm tra công thức
+## 15. Tính duy nhất của dãy khi đã có đủ điều kiện đầu
 
-Có phải \(a_n=2^n\) là nghiệm của \(a_0=3\), \(a_n=2a_{n-1}\) với \(n\ge1\) không?
+Xét một truy hồi xác định số hạng tiếp theo từ các số hạng trước, ví dụ:
 
-**Lời giải:** Không. Công thức thỏa quan hệ nhưng cho \(a_0=1\), trái điều kiện đầu. Nghiệm đầy đủ là \(a_n=3\cdot2^n\).
+\[
+a_n=F(n,a_{n-1},\ldots,a_{n-k}).
+\]
 
-### Bài 3: Thiếu một giá trị đầu
+Nếu biết `k` giá trị đầu liên tiếp và hàm `F` xác định duy nhất một kết quả cho mỗi bộ đầu vào hợp lệ, thì dãy được xác định duy nhất.
 
-Cho \(a_n=a_{n-2}+2\) với \(n\ge2\), \(a_0=0\). Có xác định được \(a_5\) duy nhất không?
+Có thể chứng minh bằng quy nạp. Hai dãy `aₙ` và `bₙ` cùng thỏa truy hồi và có cùng `k` điều kiện đầu. Chúng bằng nhau tại các chỉ số ban đầu. Giả sử chúng bằng nhau ở các chỉ số trước `n`; khi thay vào cùng quy tắc `F`, ta thu được cùng giá trị ở chỉ số `n`. Vì vậy chúng bằng nhau tại mọi chỉ số.
 
-**Lời giải:** Không. Ta có \(a_3=a_1+2\), \(a_5=a_1+4\), nhưng chưa biết \(a_1\). Các số hạng chẵn đã được xác định từ \(a_0\), còn các số hạng lẻ cần dữ liệu bổ sung.
+Điều này giải thích vai trò của điều kiện đầu: chúng không chỉ giúp tính các số hạng đầu mà còn chọn ra một nghiệm duy nhất trong họ nghiệm của quan hệ truy hồi.
 
-### Bài 4: Giải một truy hồi có hằng số cộng
+## 16. Những lỗi thường gặp
 
-Cho \(b_0=0\), \(b_n=2b_{n-1}+1\) với \(n\ge1\). Tìm và kiểm tra nghiệm.
+| Lỗi | Vì sao sai hoặc chưa đủ? | Cách khắc phục |
+|---|---|---|
+| Chỉ nêu truy hồi mà thiếu điều kiện đầu | Có thể có nhiều dãy cùng thỏa một quy tắc | Cung cấp đủ giá trị đầu theo bậc truy hồi |
+| Nhầm chỉ số bắt đầu | Công thức có thể dùng `a₀` nhưng truy hồi bắt đầu tại `n=1` hoặc ngược lại | Ghi rõ miền chỉ số và kiểm tra các số hạng đầu |
+| Tìm công thức rồi chỉ kiểm tra vài số hạng | Một số ví dụ không chứng minh công thức tổng quát | Thay vào truy hồi và chứng minh bằng quy nạp |
+| Dùng phương trình đặc trưng sai dấu | Hệ số của đa thức đặc trưng không khớp truy hồi | Thay dạng `rⁿ` trực tiếp vào truy hồi trước khi lập phương trình |
+| Bỏ qua nghiệm lặp | Thiếu các nghiệm độc lập để thỏa điều kiện đầu | Với nghiệm bội `m`, dùng `n^j r^n` cho `j=0,...,m−1` |
+| Bỏ nghiệm phức | Có thể làm mất thành phần cần thiết của nghiệm thực | Giữ nghiệm phức liên hợp hoặc chuyển sang dạng lượng giác |
+| Áp dụng công thức thuần nhất cho truy hồi có số hạng cộng | Bỏ qua tác động của `g(n)` | Tìm thêm một nghiệm riêng hoặc dùng phương pháp phù hợp |
+| Không kiểm tra nghiệm riêng | Công thức tổng quát có thể không thỏa điều kiện đầu | Dùng điều kiện đầu để xác định mọi hằng số |
+| Nhầm truy hồi của số bước với công thức của dãy dữ liệu | Có thể bỏ sót chi phí tại mỗi lời gọi | Xác định rõ đại lượng đang được đếm và chi phí mỗi bước |
 
-**Lời giải:** Đặt \(c_n=b_n+1\), khi đó \(c_0=1\), \(c_n=2c_{n-1}\). Suy ra \(b_n=2^n-1\). Công thức đúng tại \(n=0\), và \(2(2^{n-1}-1)+1=2^n-1\).
+## 17. Quy trình giải một bài toán truy hồi
 
-### Bài 5: Đối số phải giảm về trường hợp cơ sở
+Khi gặp một quan hệ truy hồi, hãy thực hiện theo thứ tự:
 
-Quan hệ \(T(0)=0\), \(T(n)=T(\lceil n/2\rceil)+1\) với mọi \(n\ge1\) có hợp lệ không?
+1. **Xác định dãy cần mô tả:** ghi ý nghĩa của `aₙ` hoặc `T(n)`.
+2. **Ghi miền chỉ số:** xác định truy hồi bắt đầu tại `n=1`, `n=2` hay một giá trị khác.
+3. **Kiểm tra điều kiện đầu:** xác định có bao nhiêu giá trị ban đầu và chúng có đầy đủ không.
+4. **Tính vài số hạng đầu:** dùng để hiểu quy tắc và phát hiện sai lệch chỉ số.
+5. **Nhận diện dạng truy hồi:** bậc một, tuyến tính hệ số hằng, thuần nhất hay không thuần nhất.
+6. **Chọn phương pháp:** lặp trực tiếp, biến đổi truy hồi, phương trình đặc trưng hoặc tìm nghiệm riêng.
+7. **Dùng điều kiện đầu:** xác định các hằng số trong nghiệm tổng quát.
+8. **Kiểm tra nghiệm:** thay công thức vào truy hồi và từng điều kiện đầu.
+9. **Chứng minh:** dùng quy nạp để xác nhận công thức trên toàn miền chỉ số.
+10. **Diễn giải:** nếu truy hồi mô tả thuật toán, chuyển nghiệm thành nhận xét về thời gian hoặc bộ nhớ.
 
-**Lời giải:** Không. Tại \(n=1\), quan hệ thành \(T(1)=T(1)+1\), không có nghiệm hữu hạn thông thường. Có thể phát biểu một bài toán khác bằng cách cho thêm trường hợp cơ sở \(T(1)\) và chỉ áp dụng quan hệ từ \(n\ge2\).
+Trước khi kết luận, tự hỏi:
 
-### Bài 6: Phân biệt giá trị với số lời gọi
+- Quy tắc có xác định duy nhất số hạng tiếp theo không?
+- Đã có đủ điều kiện đầu chưa?
+- Bậc truy hồi có được xác định đúng không?
+- Phương trình đặc trưng có nghiệm lặp hoặc nghiệm phức không?
+- Có số hạng không thuần nhất cần xử lý riêng không?
+- Công thức có thỏa cả truy hồi lẫn điều kiện đầu không?
 
-Với mã giả `fib` trong bài, tại \(n=2\), giá trị trả về và tổng số lời gọi là bao nhiêu?
+## 18. Ghi nhớ
 
-**Lời giải:** Giá trị là \(F_2=F_1+F_0=1\). Số lời gọi là \(C_2=1+C_1+C_0=3\), gồm lời gọi gốc cùng hai lời gọi cơ sở.
-
-### Bài 7: Truy hồi bậc hai nhưng nghiệm đơn giản
-
-Cho \(a_0=0\), \(a_1=1\), \(a_n=2a_{n-1}-a_{n-2}\) với \(n\ge2\). Kiểm tra công thức \(a_n=n\).
-
-**Lời giải:** Công thức thỏa hai điều kiện đầu. Với \(n\ge2\), \(2(n-1)-(n-2)=n\), nên nó thỏa quan hệ. Tính duy nhất của truy hồi tường minh cho biết đây là nghiệm cần tìm.
-
-## 14. Các điểm cần nắm chắc
-
-- Quan hệ truy hồi mô tả quy luật liên hệ giữa các số hạng; điều kiện đầu chọn ra dãy cụ thể.
-- Nghiệm của bài toán đầy đủ phải thỏa cả quy luật lẫn mọi điều kiện đầu trong đúng miền chỉ số.
-- Truy hồi tường minh dựa trên chỉ số nhỏ hơn, cùng dữ liệu đầu hợp lệ, cho phép xây dựng và chứng minh tính duy nhất bằng quy nạp.
-- Công thức tường minh là một cách biểu diễn nghiệm, không phải điều kiện bắt buộc để một dãy được xác định rõ.
-- Khi áp dụng trong khoa học máy tính, cần phân biệt dãy giá trị trả về với dãy chi phí, số lời gọi và độ sâu tính toán.
+- Quan hệ truy hồi xác định số hạng mới từ các số hạng trước; điều kiện đầu xác định điểm bắt đầu.
+- Truy hồi bậc `k` thường cần `k` giá trị đầu liên tiếp để xác định duy nhất dãy.
+- Truy hồi cộng hằng tạo cấp số cộng; truy hồi nhân hằng tạo cấp số nhân.
+- Truy hồi tuyến tính thuần nhất hệ số hằng được giải bằng phương trình đặc trưng.
+- Nghiệm đặc trưng phân biệt tạo các thành phần `rᵢⁿ`; nghiệm bội cần thêm các thừa số đa thức theo `n`.
+- Truy hồi không thuần nhất cần xét cả nghiệm thuần nhất và một nghiệm riêng.
+- Công thức nghiệm phải thỏa cả phương trình truy hồi và tất cả điều kiện đầu.
+- Quy nạp là cách xác nhận công thức đóng; truy hồi là công cụ mô tả các thuật toán đệ quy và phân tích tăng trưởng của chúng.

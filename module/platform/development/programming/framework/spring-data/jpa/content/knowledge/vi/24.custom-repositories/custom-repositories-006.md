@@ -231,7 +231,7 @@ if (criteria.emailEquals() != null) {
 }
 ~~~
 
-Điều kiện 1 = 1 giúp nối các mệnh đề AND dễ dàng, nhưng không bắt buộc. Có thể dùng List<String> predicates rồi String.join(" and ", predicates) để tránh predicate giả.
+Điều kiện 1 = 1 giúp nối các mệnh đề AND dễ dàng, nhưng không bắt buộc. Có thể dùng `List<String>` predicates rồi `String.join(" and ", predicates)` để tránh predicate giả.
 
 Không nối giá trị trực tiếp vào JPQL:
 
@@ -383,7 +383,7 @@ Map giúp cùng một tập giá trị được bind vào cả content query và
 
 Dùng LinkedHashMap để giữ thứ tự thêm parameter ổn định khi debug, dù thứ tự bind named parameter không ảnh hưởng ngữ nghĩa.
 
-Không cần ép kiểu thủ công nếu createQuery nhận result type rõ ràng. TypedQuery<Customer> giúp compiler và IDE phát hiện một số lỗi kiểu trả về sớm hơn API Query không generic.
+Không cần ép kiểu thủ công nếu createQuery nhận result type rõ ràng. `TypedQuery<Customer>` giúp compiler và IDE phát hiện một số lỗi kiểu trả về sớm hơn API Query không generic.
 
 ## 9. Tạo ORDER BY động an toàn
 
@@ -641,7 +641,7 @@ Nếu pageable là unpaged, implementation không gọi setFirstResult hoặc se
 
 ## 11. Vì sao content và count phải dùng cùng WHERE?
 
-Page<T> chứa content cùng totalElements. Nếu content query có điều kiện status và name nhưng count query chỉ lọc status, số trang sẽ lớn hơn thực tế.
+`Page<T>` chứa content cùng totalElements. Nếu content query có điều kiện status và name nhưng count query chỉ lọc status, số trang sẽ lớn hơn thực tế.
 
 Ví dụ:
 

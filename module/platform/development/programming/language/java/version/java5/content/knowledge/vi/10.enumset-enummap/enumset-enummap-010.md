@@ -1,304 +1,257 @@
 # Chi phí và tiêu chí chọn EnumMap so với Map thông thường
 
-## 1. Khái niệm: Map là giao diện, EnumMap là một triển khai
+Khi khóa của một bảng ánh xạ là các hằng của một kiểu `enum`, Java cung cấp `EnumMap<K, V>` để biểu diễn tập khóa hữu hạn đó. `EnumMap` ra đời từ Java 5 cùng với `enum`, generics và `EnumSet`, nhưng vẫn hữu ích trong Java hiện đại để lưu cấu hình theo trạng thái, ánh xạ mã xử lý, thống kê kết quả, quy tắc phân quyền hoặc thông điệp theo loại sự kiện.
 
-`EnumMap` không đứng ngoài họ `Map`. Nó là một triển khai chuyên dụng khi toàn bộ khóa thuộc cùng một kiểu enum.
+Ví dụ, một hệ thống xử lý tác vụ chỉ có bốn trạng thái `QUEUED`, `RUNNING`, `SUCCEEDED` và `FAILED`. Nếu cần lưu số lượng tác vụ cho mỗi trạng thái, `EnumMap<JobState, Integer>` thường là ứng viên tự nhiên hơn `HashMap<JobState, Integer>`. Tuy vậy, lựa chọn nên dựa trên **miền khóa, thứ tự duyệt, chi phí bộ nhớ, cách cập nhật và yêu cầu đồng thời**, thay vì mặc định `EnumMap` luôn nhanh và nhỏ hơn.
 
-```java
-// Minh họa; cần import EnumMap và Map, cùng khai báo Mode tương ứng.
-Map<Mode, Integer> limits = new EnumMap<>(Mode.class);
-```
+## 1. Khác biệt cốt lõi: miền khóa đã biết trước
 
-Kiểu biến là `Map`, nhưng đối tượng thật sự vẫn là `EnumMap`. Khai báo qua giao diện không làm nó đổi sang một cấu trúc băm tổng quát.
-
-Vì vậy, câu hỏi thực tế là: với yêu cầu dữ liệu và tải sử dụng cụ thể, nên chọn `EnumMap`, `HashMap`, `LinkedHashMap`, `TreeMap` hay một cấu trúc khác?
-
-Không có một lựa chọn thắng mọi tiêu chí. Trước hết phải xác định đúng miền khóa và hợp đồng hành vi, sau đó mới so sánh chi phí.
-
-Các API và nguyên tắc trong bài vẫn áp dụng trong Java hiện đại. Ví dụ chạy trên Java 17 trở lên; một số chi tiết chi phí được giải thích theo mã nguồn OpenJDK 21 và được ghi rõ ở phần tương ứng.
-
-## 2. Lợi thế cấu trúc của EnumMap
-
-Khi kiểu khóa là enum, thư viện biết trước toàn bộ miền khóa. Trong triển khai OpenJDK 21, `EnumMap` có một mảng các vị trí giá trị tương ứng với miền enum.
-
-Một khóa enum giúp xác định trực tiếp vị trí liên quan, thay vì cần tìm một entry bằng cơ chế bảng băm tổng quát.
-
-Điều này tạo ra các lợi thế thường gặp:
-
-- Cấu trúc chuyên dụng, nhỏ gọn cho một miền enum phù hợp.
-- Các thao tác tra cứu, thêm/thay và xóa một khóa có đường truy cập trực tiếp.
-- Không phải quản lý node băm cho từng ánh xạ theo cách của một map băm thông thường.
-- Thứ tự duyệt theo thứ tự khai báo hằng enum đã được bảo đảm bởi API.
-
-Đây là lý do `EnumMap` thường là một điểm xuất phát phù hợp khi bài toán thật sự là ánh xạ từ một enum. Nó không phải bằng chứng rằng mọi thao tác trong mọi tải sử dụng đều nhanh hơn một triển khai khác.
-
-## 3. Theo dõi hai kích thước: miền khóa k và số ánh xạ n
-
-Để phân tích chi phí, đặt:
-
-- `k`: tổng số hằng của kiểu enum.
-- `n`: số ánh xạ hiện có trong một map.
-
-Luôn có `0 <= n <= k`, nhưng hai đại lượng không nhất thiết gần nhau.
-
-Ví dụ giả định một enum có 1.000 hằng, nhưng mỗi map chỉ dùng 3 khóa. Khi đó `k = 1000`, `n = 3`: map rất thưa so với miền khóa.
-
-Trong triển khai đã nêu, mảng giá trị của mỗi `EnumMap` có số vị trí theo `k`, không chỉ theo `n`:
-
-```text
-Miền enum:   K0 K1 K2 K3 K4 K5 K6 K7
-Map thưa:     -  V  -  -  -  -  V  -
-Map dày:      V  V  V  V  V  V  V  V
-
-Cả hai cùng miền khóa; số ánh xạ thực tế khác nhau.
-```
-
-Dấu `-` trong hình chỉ vị trí chưa có ánh xạ, không phải một giá trị mà ứng dụng truy cập trực tiếp.
-
-Nếu có rất nhiều map sống cùng lúc, chi phí các mảng vị trí theo miền enum có thể trở nên đáng kể. Không nên chỉ nhìn `size() = 3` rồi suy ra mỗi map chỉ cần cấu trúc cho ba vị trí.
-
-Ngược lại, nếu enum nhỏ hoặc các map dùng phần lớn miền, biểu diễn trực tiếp thường rất phù hợp.
-
-## 4. Chi phí thời gian: tách thao tác đơn lẻ khỏi vòng đời map
-
-Với kiểu enum cố định, nhiều thao tác cơ bản của `EnumMap` có chi phí hằng số. Nhưng để so sánh các miền enum lớn nhỏ khác nhau, cần nhìn thêm những thao tác xử lý mảng theo `k`.
-
-Theo cấu trúc OpenJDK 21 được đối chiếu:
-
-| Hoạt động | Điểm chi phí cần xét |
-| --- | --- |
-| `get`, `put`, `remove` một khóa phù hợp | Truy cập vị trí liên quan; không cần quét toàn miền |
-| Tạo một map rỗng với kiểu enum | Cần mảng giá trị theo miền khóa |
-| Sao chép từ một EnumMap | Sao chép mảng vị trí, kể cả các vị trí chưa có ánh xạ |
-| `clear()` | Làm rỗng các vị trí của mảng giá trị |
-| Duyệt toàn bộ map | Iterator có thể phải đi qua các vị trí trống trong miền enum |
-
-Nếu coi `k` là một đại lượng thay đổi giữa các kiểu enum đang so sánh, việc cấp phát/khởi tạo mảng, sao chép mảng, làm rỗng hoặc quét miền có thể mang chi phí theo `k`. Nếu xét riêng một kiểu enum cố định, `k` là cố định đối với số ánh xạ `n`; hai cách mô tả không mâu thuẫn.
-
-Bài học thực tế: một map được tạo một lần rồi tra cứu rất nhiều lần có hồ sơ chi phí khác với hàng triệu map thưa được tạo, sao chép và bỏ đi liên tục.
-
-Không chỉ benchmark `get` rồi suy ra kết luận cho cả vòng đời ứng dụng.
-
-## 5. Chi phí bộ nhớ so với HashMap
-
-Một cách so sánh định tính:
-
-| Khía cạnh | EnumMap trong triển khai đang xét | HashMap |
-| --- | --- | --- |
-| Miền khóa | Một kiểu enum | Kiểu khóa tổng quát phù hợp với khai báo |
-| Cấu trúc chính | Mảng vị trí theo miền enum | Bảng bucket và các entry theo triển khai |
-| Yếu tố cần theo dõi | `k`, số đối tượng map, dữ liệu giá trị | `n`, capacity, dữ liệu entry và giá trị |
-| Trạng thái thưa | Vẫn có các vị trí cho miền enum | Phụ thuộc cách cấp sức chứa và số ánh xạ |
-| Dữ liệu ứng dụng V | Vẫn có thể là các đối tượng tốn bộ nhớ | Cũng phải tính cùng dữ liệu V |
-
-Không thể kết luận bằng một con số “mỗi entry tiết kiệm X byte” cho mọi JVM. Kích thước tham chiếu, cấu trúc đối tượng, cấu hình JVM và cách chia sẻ dữ liệu đều ảnh hưởng.
-
-Cũng không cộng toàn bộ bộ nhớ của hằng enum như thể mỗi map tạo lại mọi khóa. Các hằng đã thuộc kiểu enum; chi phí cấu trúc của từng map và chi phí các đối tượng giá trị là những phần cần tách riêng.
-
-Một enum rất lớn với nhiều map rất thưa là tình huống đáng đo thay vì áp dụng máy móc “khóa enum thì luôn tối ưu mọi mặt”. Việc có thể chọn `HashMap` trong trường hợp đó là một giả thuyết kỹ thuật cần đối chiếu với tải thật, không phải một kết luận về số byte đã được đo trong bài.
-
-## 6. So sánh hợp đồng hành vi trước khi so tốc độ
-
-| Yêu cầu | EnumMap | HashMap |
-| --- | --- | --- |
-| Kiểu khóa | Các hằng của một enum đã xác định | Khóa tổng quát theo kiểu khai báo |
-| Khóa null | Không cho thêm | Cho phép |
-| Giá trị null | Cho phép | Cho phép |
-| Thứ tự duyệt | Thứ tự khai báo hằng enum | Không bảo đảm |
-| Thao tác cơ bản | Cấu trúc chuyên biệt cho miền enum | Hiệu quả hằng số với giả định phân bố băm phù hợp |
-| Tự đồng bộ nhiều luồng | Không | Không |
-
-`HashMap` không có một thứ tự duyệt ổn định được API bảo đảm. Nếu ứng dụng đang dùng thứ tự khai báo enum để hiển thị, thay bằng `HashMap` có thể làm mất một phần hợp đồng dù các cặp khóa–giá trị vẫn bằng nhau.
-
-`HashMap` cũng không có nghĩa mọi thao tác đều có chi phí chỉ theo `n`. Tài liệu API mô tả thời gian duyệt theo capacity cộng với số ánh xạ; một cấu hình sức chứa quá lớn có thể làm việc duyệt kém hơn mong đợi.
-
-Không so một `EnumMap` cung cấp đúng thứ tự yêu cầu với một `HashMap` rồi bỏ qua chi phí sắp xếp bổ sung mà ứng dụng phải làm để có cùng đầu ra.
-
-## 7. Khi cần thứ tự khác hoặc khả năng khác
-
-### Thứ tự chèn
-
-Nếu yêu cầu là giữ thứ tự các khóa được thêm vào, `LinkedHashMap` thường diễn đạt đúng hơn. `EnumMap` không đổi thứ tự duyệt chỉ vì chương trình chèn hằng theo một thứ tự khác.
-
-### Thứ tự tùy biến và truy vấn có thứ tự
-
-Nếu cần một comparator riêng hoặc các khả năng của map có thứ tự như tìm khóa gần nhất, xem xét `TreeMap`. Nó cung cấp các thao tác cây với chi phí logarit cho những thao tác cơ bản được API quy định.
-
-Với khóa enum, thứ tự tự nhiên của `TreeMap` cũng theo thứ tự enum; nếu cần thứ tự chữ cái hoặc quy tắc khác, phải cung cấp comparator phù hợp. Không dùng cấu trúc cây chỉ để tái tạo một thứ tự mà `EnumMap` đã có nếu không cần khả năng bổ sung.
-
-### Truy cập đồng thời
-
-Không thay `EnumMap` bằng `HashMap` rồi cho rằng đã giải quyết truy cập đồng thời; cả hai không tự đồng bộ.
-
-Một lựa chọn như `ConcurrentHashMap` có hợp đồng thao tác đồng thời riêng, nhưng không bảo đảm thứ tự enum và không cho khóa/giá trị `null`. Hoặc ứng dụng có thể giữ `EnumMap` sau một cơ chế phối hợp phù hợp với toàn bộ thao tác cần bảo đảm.
-
-Chọn cấu trúc theo những yêu cầu ấy trước; không lấy một phép đo đơn luồng để quyết định thay thế hợp đồng đồng thời.
-
-### Chỉ đọc sau khi khởi tạo
-
-Nếu muốn công khai một ảnh chụp không cho sửa, có thể sao chép và bọc:
+`EnumMap<K, V>` chỉ nhận khóa thuộc **một kiểu enum cụ thể**. Trong khi đó, `HashMap<K, V>` nhận nhiều loại khóa tham chiếu phù hợp với tham số generic, chẳng hạn `String`, `UUID`, `Long` hoặc chính một kiểu `enum`.
 
 ```java
-// Minh họa; cần import Collections, EnumMap và Map.
-// enumMap ở đây có kiểu EnumMap<Mode, Integer>.
-Map<Mode, Integer> snapshot =
-        Collections.unmodifiableMap(new EnumMap<>(enumMap));
-```
-
-Bản sao tạo chi phí riêng; wrapper và sao chép dữ liệu không phải cùng một thao tác. Các đối tượng giá trị bên trong vẫn là tham chiếu được sao chép, không tự trở thành bản sao sâu.
-
-## 8. Một quy trình lựa chọn thực dụng
-
-1. **Xác định miền khóa.** Nếu khóa không thuộc một enum phù hợp, loại `EnumMap` khỏi lựa chọn.
-2. **Ghi các yêu cầu bắt buộc.** Thứ tự, `null`, truy cập đồng thời, khả năng sửa đổi và truy vấn có thứ tự.
-3. **Xem hình dạng dữ liệu.** Tổng hằng `k`, số ánh xạ `n`, mật độ dùng khóa và số map cùng sống.
-4. **Xem tải thao tác.** Chủ yếu tra cứu hay chủ yếu tạo/copy/clear/duyệt?
-5. **Chọn cấu trúc có hợp đồng rõ nhất.** Với enum nhỏ và thứ tự khai báo phù hợp, `EnumMap` thường là lựa chọn tự nhiên.
-6. **Đo nếu chi phí có ý nghĩa với yêu cầu.** Tập trung vào phần tải quyết định, không chỉ một thao tác thuận lợi.
-7. **Giữ ranh giới giao diện phù hợp.** Có thể trả về `Map<K,V>` khi người gọi không cần API đặc thù, nhưng vẫn phải mô tả những bảo đảm như thứ tự hoặc khả năng sửa đổi nếu chúng quan trọng.
-
-Không cần viết một lớp chọn map động cho mọi enum chỉ để chuẩn bị cho một tối ưu chưa được chứng minh. Một lựa chọn trực tiếp, đúng hợp đồng và dễ đọc thường là điểm xuất phát tốt.
-
-## 9. Chương trình so sánh hành vi, không phải benchmark
-
-Lưu vào `EnumMapChoiceDemo.java`:
-
-```java
-import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.TreeMap;
 
-public class EnumMapChoiceDemo {
-    enum Mode {
-        BATCH,
-        INTERACTIVE,
-        BACKGROUND
+enum JobState {
+    QUEUED, RUNNING, SUCCEEDED, FAILED
+}
+
+Map<JobState, Integer> byState = new EnumMap<>(JobState.class);
+Map<JobState, Integer> byStateHash = new HashMap<>();
+
+byState.put(JobState.QUEUED, 12);
+byStateHash.put(JobState.QUEUED, 12);
+```
+
+Hai biến có cùng hợp đồng `Map<JobState, Integer>` nên đều có `put`, `get`, `containsKey`, `entrySet`, `merge` và các thao tác `Map` khác. Sự khác biệt nằm ở **cách hiện thực** và các bảo đảm cụ thể:
+
+- `EnumMap` biết kiểu enum ngay khi tạo, chỉ chứa khóa của kiểu đó và duyệt khóa theo **thứ tự khai báo trong enum**.
+- `HashMap` dùng bảng băm, không bảo đảm thứ tự duyệt và không giới hạn hiện thực vào khóa enum.
+- Cả hai đều hỗ trợ kiểm tra kiểu ở thời điểm biên dịch khi dùng generics. Không nên hiểu rằng chỉ `EnumMap` mới có type safety.
+
+Tên lớp là `EnumMap`, nhưng nó **không phải** một `EnumSet`. `EnumSet<E>` biểu diễn một **tập các hằng enum**; `EnumMap<K, V>` biểu diễn quan hệ **hằng enum → giá trị**. Nếu chỉ cần biết trạng thái nào được phép, thường nên dùng `EnumSet`; nếu cần gắn thông tin với từng trạng thái, dùng `EnumMap`.
+
+## 2. Chi phí thực thi và bộ nhớ
+
+Tài liệu Java SE mô tả `EnumMap` dùng **mảng nội bộ** để lưu ánh xạ từ hằng enum tới giá trị. Vì miền khóa enum cố định, cấu trúc có thể tìm vị trí tương ứng rất hiệu quả, không cần cấu trúc nút và bucket băm như `HashMap`.
+
+Đặt:
+
+- **`U`**: tổng số hằng được khai báo trong kiểu enum.
+- **`n`**: số khóa thực sự có trong map, với `0 ≤ n ≤ U`.
+- **`C`**: số bucket (dung lượng bảng) mà một `HashMap` hiện đang cấp phát.
+
+| Tiêu chí | `EnumMap` | `HashMap` |
+| --- | --- | --- |
+| `get`, `put`, `remove` | Thời gian **O(1)** cho thao tác cơ bản | **O(1)** kỳ vọng khi phân bố hash hợp lý; không có bảo đảm thời gian hằng số cho mọi tình huống |
+| Cấu trúc lưu trữ | Mảng gắn với toàn bộ miền enum, có chi phí cơ bản theo **`U`** | Bảng bucket và các entry, chi phí phụ thuộc **`C`** và **`n`** |
+| Thêm khóa mới | Chỉ thêm ánh xạ cho hằng enum đã tồn tại | Có thể cần tăng kích thước và phân bố lại bảng khi ngưỡng tải bị vượt |
+| Duyệt toàn map | Duyệt theo thứ tự enum, có thể cần xét những vị trí chưa chứa ánh xạ; phụ thuộc **`U`** | Theo tài liệu `HashMap`, chi phí duyệt tỷ lệ với **`C + n`** |
+| Bộ nhớ khi rất nhiều map cùng tồn tại | Thường gọn khi enum vừa và nhỏ | Có overhead của bảng băm và các entry |
+| Khi `U` lớn nhưng `n` rất nhỏ | Vẫn phải tính tới mảng biểu diễn toàn bộ miền khóa | Có thể kinh tế hơn trong một số trường hợp thưa; cần đo trên workload thực tế |
+
+**Đọc bảng đúng cách:** `O(1)` mô tả độ phức tạp theo số phần tử, không nói một thao tác luôn mất đúng số nano giây cố định. Chi phí thực tế còn phụ thuộc JDK, JVM, số lần tạo map, kích thước enum, loại giá trị, bộ nhớ đệm CPU, GC và kiểu truy cập. Tài liệu Java cũng chỉ nói `EnumMap` *có khả năng* nhanh hơn `HashMap` ở các thao tác cơ bản; đây không phải cam kết về mọi chương trình.
+
+### Hai trường hợp minh họa chi phí bộ nhớ
+
+**Trường hợp A — enum nhỏ, nhiều bảng ánh xạ:** ứng dụng có 6 trạng thái và tạo hàng nghìn đối tượng cấu hình, mỗi đối tượng có một `Map<Status, Handler>`. Mảng nội bộ của `EnumMap` thường giúp giảm phần overhead so với nhiều bảng băm riêng biệt.
+
+**Trường hợp B — enum rất lớn, mỗi bảng chỉ có 1–2 khóa:** nếu enum có hàng nghìn hằng nhưng mỗi bản ghi chỉ dùng vài trạng thái, chi phí cấu trúc theo toàn bộ miền enum có thể không còn hấp dẫn. `HashMap` có thể sử dụng ít bộ nhớ hơn trong một số cấu hình. Đây là **lý do cần đo**, không phải quy tắc rằng map thưa luôn nên dùng `HashMap`.
+
+Các giá trị `V` như `String`, danh sách hoặc đối tượng nghiệp vụ có chi phí riêng; thay `HashMap` bằng `EnumMap` không làm chúng tự động nhỏ đi. Nếu dùng `Integer` làm value để đếm, còn có khả năng phát sinh boxing khi cập nhật giá trị.
+
+## 3. Thứ tự duyệt: một lợi thế chức năng, không chỉ hiệu năng
+
+Thứ tự các entry trong `EnumMap` tuân theo **thứ tự khai báo các hằng enum**, bất kể thứ tự `put`:
+
+```java
+import java.util.EnumMap;
+import java.util.Map;
+
+enum JobState {
+    QUEUED, RUNNING, SUCCEEDED, FAILED
+}
+
+Map<JobState, String> labels = new EnumMap<>(JobState.class);
+labels.put(JobState.FAILED, "Lỗi");
+labels.put(JobState.QUEUED, "Chờ xử lý");
+labels.put(JobState.SUCCEEDED, "Hoàn tất");
+
+for (Map.Entry<JobState, String> entry : labels.entrySet()) {
+    System.out.println(entry.getKey() + ": " + entry.getValue());
+}
+```
+
+Kết quả:
+
+```text
+QUEUED: Chờ xử lý
+SUCCEEDED: Hoàn tất
+FAILED: Lỗi
+```
+
+`RUNNING` không xuất hiện vì chưa có ánh xạ. Không nên nhầm thứ tự này với **thứ tự chèn**: `FAILED` được thêm trước nhưng vẫn được duyệt sau `QUEUED` và `SUCCEEDED`.
+
+Nếu cần thứ tự chèn, `LinkedHashMap` thường phù hợp hơn. Nếu cần thứ tự sắp xếp tùy biến dựa vào `Comparator`, cân nhắc `TreeMap`. `HashMap` không hứa hẹn một thứ tự duyệt cụ thể, ngay cả khi kết quả ở một lần chạy trông có vẻ ổn định.
+
+Lưu ý: đổi vị trí khai báo hằng trong mã nguồn sẽ đổi thứ tự duyệt `EnumMap`. Nếu thứ tự đó là hợp đồng nghiệp vụ, hãy xem việc sắp xếp lại enum là thay đổi hành vi có thể quan sát được.
+
+## 4. So sánh với các lựa chọn Map khác
+
+| Hiện thực | Miền khóa | Thứ tự duyệt | Tình huống phù hợp |
+| --- | --- | --- | --- |
+| **`EnumMap`** | Một kiểu enum | Thứ tự khai báo enum | Ánh xạ theo trạng thái, loại sự kiện, quyền hoặc mã phân loại cố định |
+| **`HashMap`** | Bất kỳ kiểu khóa phù hợp | Không bảo đảm | Khóa động như ID, chuỗi, đối tượng; hoặc khi không cần thứ tự |
+| **`LinkedHashMap`** | Khóa tổng quát | Thường là thứ tự chèn | Bảo toàn thứ tự người dùng nhập hoặc thứ tự cấu hình |
+| **`TreeMap`** | Khóa có thứ tự tự nhiên hoặc comparator | Thứ tự sắp xếp | Cần phép truy vấn theo khoảng/khóa liền trước, liền sau, hoặc thứ tự sắp xếp tùy chỉnh |
+| **`ConcurrentHashMap`** | Khóa tổng quát | Không bảo đảm | Nhiều luồng cùng truy cập và cập nhật, cần hợp đồng đồng thời của map |
+
+Mỗi lựa chọn có chi phí khác nhau. `LinkedHashMap` phải duy trì cấu trúc liên kết phục vụ thứ tự; `TreeMap` thường có thao tác tìm/thêm/xóa **O(log n)**; `ConcurrentHashMap` có cơ chế hỗ trợ truy cập đồng thời nhưng không tự mang thứ tự enum.
+
+Để chọn nhanh, đặt các câu hỏi theo thứ tự:
+
+1. **Mọi khóa có thuộc cùng một kiểu enum không?** Nếu không, `EnumMap` không đáp ứng mô hình dữ liệu.
+2. **Có cần lưu giá trị theo từng hằng không?** Nếu chỉ cần tập các hằng, xem xét `EnumSet`.
+3. **Có cần bảo toàn thứ tự chèn hoặc sắp xếp tùy biến không?** Nếu có, chọn hiện thực có hợp đồng thứ tự tương ứng.
+4. **Map có bị nhiều luồng sửa cùng lúc không?** Nếu có, chọn chiến lược đồng bộ hoặc cấu trúc đồng thời phù hợp.
+5. **Số hằng `U`, số entry `n` và số lượng map được tạo là bao nhiêu?** Nếu khác biệt chi phí quan trọng, kiểm chứng bằng phép đo phù hợp.
+
+Khi các khóa là enum, cần thứ tự khai báo và không có yêu cầu cập nhật đồng thời đặc biệt, **`EnumMap` thường là lựa chọn đầu tiên nên thử**.
+
+## 5. Cách viết mã ứng dụng dễ duy trì
+
+Nên khai báo biến hoặc tham số bằng giao diện `Map` khi phần còn lại của chương trình chỉ cần hợp đồng `Map`. Chọn `EnumMap` tại vị trí tạo đối tượng:
+
+```java
+import java.util.EnumMap;
+import java.util.Map;
+
+enum JobState {
+    QUEUED, RUNNING, SUCCEEDED, FAILED
+}
+
+class JobStatistics {
+    private final Map<JobState, Integer> counts =
+            new EnumMap<>(JobState.class);
+
+    public void record(JobState state) {
+        counts.merge(state, 1, Integer::sum);
     }
 
-    static void populate(Map<Mode, Integer> map) {
-        map.put(Mode.INTERACTIVE, 20);
-        map.put(Mode.BACKGROUND, 30);
-        map.put(Mode.BATCH, 10);
-    }
-
-    public static void main(String[] args) {
-        EnumMap<Mode, Integer> enumMap = new EnumMap<>(Mode.class);
-        HashMap<Mode, Integer> hashMap = new HashMap<>();
-        LinkedHashMap<Mode, Integer> linkedMap = new LinkedHashMap<>();
-        TreeMap<Mode, Integer> sortedMap =
-                new TreeMap<>(Comparator.comparing(Mode::name));
-
-        populate(enumMap);
-        populate(hashMap);
-        populate(linkedMap);
-        populate(sortedMap);
-
-        System.out.println("enumKeys=" + enumMap.keySet());
-        System.out.println("linkedKeys=" + linkedMap.keySet());
-        System.out.println("sortedKeys=" + sortedMap.keySet());
-        System.out.println("sameMappings=" + enumMap.equals(hashMap));
-        System.out.println("lookup=" + enumMap.get(Mode.BATCH));
-
-        hashMap.put(null, 99);
-        System.out.println("hashAllowsNull=" + hashMap.containsKey(null));
-
-        try {
-            enumMap.put(null, 99);
-        } catch (NullPointerException ex) {
-            System.out.println("enumRejectsNull");
-        }
-
-        Map<Mode, Integer> throughInterface = enumMap;
-        System.out.println("implementation="
-                + throughInterface.getClass().getSimpleName());
-
-        EnumMap<Mode, Integer> sparse = new EnumMap<>(Mode.class);
-        sparse.put(Mode.BATCH, 10);
-        System.out.println("domain=" + Mode.values().length
-                + ", mappings=" + sparse.size());
-
-        EnumMap<Mode, Integer> copy = new EnumMap<>(enumMap);
-        copy.remove(Mode.INTERACTIVE);
-        System.out.println("originalSize=" + enumMap.size()
-                + ", copySize=" + copy.size());
+    public int count(JobState state) {
+        return counts.getOrDefault(state, 0);
     }
 }
 ```
 
-Biên dịch và chạy:
+`Map.merge` và `Map.getOrDefault` có từ Java 8, vẫn được dùng trong Java hiện đại. Ví dụ trên minh họa API sạch trong **bối cảnh một luồng hoặc đã được đồng bộ từ bên ngoài**; `merge` trên `EnumMap` không tự trở thành phép cập nhật nguyên tử giữa nhiều luồng.
 
-```shell
-javac --release 17 -encoding UTF-8 EnumMapChoiceDemo.java
-java EnumMapChoiceDemo
+Khi cần tạo map rỗng, nên chỉ rõ lớp enum bằng `new EnumMap<>(JobState.class)`. Có thể sao chép từ một `EnumMap` sẵn có, nhưng **`new EnumMap<>(someMap)` sẽ ném `IllegalArgumentException` nếu `someMap` là một map rỗng không phải `EnumMap`**, vì không suy ra được kiểu khóa.
+
+```java
+Map<JobState, Integer> empty = new java.util.HashMap<>();
+
+// new EnumMap<>(empty); // IllegalArgumentException khi chạy
+Map<JobState, Integer> safeCopy = new EnumMap<>(JobState.class);
+safeCopy.putAll(empty);
 ```
 
-Stdout chính xác:
+Đừng tự quản lý mảng với `state.ordinal()` để thay thế `EnumMap`. Số thứ tự có thể đổi khi thêm hoặc sắp xếp lại hằng enum; việc phụ thuộc trực tiếp vào `ordinal()` làm mã dễ gãy, đặc biệt nếu dùng ordinal làm dữ liệu lưu trữ dài hạn. `EnumMap` đã đóng gói chi tiết đó trong API thích hợp.
 
-```text
-enumKeys=[BATCH, INTERACTIVE, BACKGROUND]
-linkedKeys=[INTERACTIVE, BACKGROUND, BATCH]
-sortedKeys=[BACKGROUND, BATCH, INTERACTIVE]
-sameMappings=true
-lookup=10
-hashAllowsNull=true
-enumRejectsNull
-implementation=EnumMap
-domain=3, mappings=1
-originalSize=3, copySize=2
+## 6. Các khác biệt dễ gây lỗi
+
+### 6.1. `null`: khóa và giá trị có quy tắc khác nhau
+
+`EnumMap` **không cho phép khóa `null`**, nhưng **cho phép giá trị `null`**:
+
+```java
+Map<JobState, String> errors = new EnumMap<>(JobState.class);
+
+errors.put(JobState.FAILED, null);     // Hợp lệ
+System.out.println(errors.get(JobState.FAILED));         // null
+System.out.println(errors.containsKey(JobState.FAILED)); // true
+System.out.println(errors.containsKey(null));            // false
+
+// errors.put(null, "Không rõ"); // NullPointerException
 ```
 
-Điều chương trình chứng minh:
+`get` trả về `null` có thể mang nghĩa “không có ánh xạ” hoặc “có ánh xạ tới `null`”. Khi cần phân biệt, dùng `containsKey`. Lưu ý `getOrDefault` cũng trả về `null` khi có entry hiện hữu với value `null`. `HashMap` cho phép cả một khóa `null` lẫn các giá trị `null`, nên thay thế giữa hai hiện thực phải kiểm tra hợp đồng dữ liệu.
 
-- Cùng dữ liệu ánh xạ không có nghĩa cùng thứ tự duyệt.
-- `EnumMap` dùng thứ tự khai báo, `LinkedHashMap` dùng thứ tự chèn trong cấu hình mặc định ở đây, `TreeMap` dùng comparator đã cung cấp.
-- Kiểu giao diện `Map` không đổi đối tượng thực tế.
-- Kích thước miền khóa khác với số ánh xạ đang có.
-- Sao chép tạo cấu trúc map riêng.
-- Hợp đồng khóa `null` của hai triển khai khác nhau.
+### 6.2. Thứ tự khai báo enum khác thứ tự nghiệp vụ tùy biến
 
-Chương trình cố ý không in thứ tự khóa của `HashMap` như một kết quả kỳ vọng được bảo đảm. Nó cũng không đo thời gian hoặc bộ nhớ, nên không chứng minh một hệ số nhanh/chậm hay một số byte tiết kiệm.
+`EnumMap` không có tham số `Comparator`. Nếu báo cáo muốn ưu tiên `FAILED` trước `RUNNING` dù enum khai báo ngược lại, hãy sắp xếp đầu ra một cách tường minh hoặc dùng cấu trúc có thứ tự theo comparator. Đừng chỉnh thứ tự enum chỉ để làm đẹp một báo cáo nếu thay đổi đó tác động đến nơi khác.
 
-## 10. Nếu cần đo hiệu năng, đo đúng câu hỏi
+### 6.3. Iterator nhất quán yếu không đồng nghĩa an toàn đa luồng
 
-Một phép đo đơn lẻ bằng `System.nanoTime()` quanh một vòng lặp rất ngắn dễ bị ảnh hưởng bởi khởi động JVM, biên dịch JIT, tối ưu loại bỏ công việc, cấp phát và thu gom rác.
+Iterator của `EnumMap` là **weakly consistent**: không ném `ConcurrentModificationException` và có thể nhìn thấy hoặc không nhìn thấy thay đổi trong lúc duyệt. Đây là thuộc tính của iterator, **không có nghĩa** map hỗ trợ cập nhật đa luồng an toàn.
 
-Khi cần bằng chứng hiệu năng, có thể dùng một công cụ tổ chức phép đo như JMH và thiết kế các trường hợp tách biệt:
+Nếu nhiều luồng cùng đọc/ghi một `EnumMap`, cần đồng bộ bên ngoài hoặc thiết kế lại quyền sở hữu dữ liệu. Với `Collections.synchronizedMap`, việc duyệt collection view vẫn cần giữ cùng khóa đồng bộ:
 
-| Trường hợp đo | Câu hỏi |
-| --- | --- |
-| Map đã tạo, liên tục get khóa có/không có | Chi phí tra cứu trong tải ổn định |
-| Tạo nhiều map rồi bỏ đi | Chi phí cấp phát và vòng đời |
-| Sao chép hoặc clear thường xuyên | Chi phí xử lý cấu trúc theo miền |
-| Duyệt map thưa và dày | Ảnh hưởng của `k`, `n` và capacity |
-| Nhiều map sống đồng thời | Dấu chân bộ nhớ của toàn bộ tải |
-| Yêu cầu đầu ra có thứ tự | Chi phí bao gồm những bước cần để đáp ứng cùng hợp đồng |
+```java
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Map;
 
-Giữ dữ liệu, giá trị `V`, số thao tác và yêu cầu đầu ra tương đương giữa các lựa chọn. Nếu một phương án cần sắp xếp bổ sung, đừng loại bước đó khỏi phép đo rồi kết luận nó rẻ hơn cho cùng chức năng.
+Map<JobState, Integer> shared =
+        Collections.synchronizedMap(new EnumMap<>(JobState.class));
 
-Ghi rõ JDK, cấu hình chạy, cách khởi động nóng, số lần lặp và cách sử dụng kết quả để tránh tối ưu xóa mất công việc. Phân biệt số đo thu được với suy luận từ cấu trúc dữ liệu.
+shared.put(JobState.QUEUED, 5);
 
-Bài này cung cấp mô hình phân tích và ví dụ hợp đồng; không đưa ra một kết quả benchmark thực nghiệm.
+synchronized (shared) {
+    for (Map.Entry<JobState, Integer> entry : shared.entrySet()) {
+        System.out.println(entry.getKey() + "=" + entry.getValue());
+    }
+}
+```
 
-## 11. Tự kiểm tra
+Nếu truy cập ghi đồng thời là nhu cầu thường xuyên, có thể cân nhắc `ConcurrentHashMap<JobState, V>`, đồng thời chấp nhận chi phí và sự khác biệt về thứ tự duyệt, `null`. Với thống kê tần suất cập nhật cao, một thiết kế dùng bộ đếm nguyên tử có thể phù hợp hơn; không chọn cấu trúc chỉ vì phép `get` đơn lẻ nhanh.
 
-1. Vì sao `Map<Mode, Integer> m = new EnumMap<>(Mode.class)` vẫn có chi phí cấu trúc của `EnumMap`?
-2. Với enum có rất nhiều hằng nhưng mỗi map dùng vài khóa, cần theo dõi thêm đại lượng nào ngoài `size()`?
-3. Vì sao chỉ đo `get` không đủ để quyết định cho một tải tạo và sao chép rất nhiều map?
-4. Nếu cần thứ tự chèn, vì sao `EnumMap` không thay thế trực tiếp `LinkedHashMap`?
-5. Nếu dùng `HashMap` thay `EnumMap`, tại sao không được giữ một stdout thứ tự khóa cố định làm hợp đồng?
-6. Nếu phải chia sẻ có ghi giữa nhiều luồng, vì sao cả `EnumMap` và `HashMap` thông thường đều chưa giải quyết xong yêu cầu?
-7. Đề xuất bộ trường hợp đo cho một bảng cấu hình enum nhỏ tạo một lần, rồi so sánh với một hệ thống tạo nhiều bảng thưa trong thời gian ngắn.
-8. Một nhận định “EnumMap luôn dùng ít bộ nhớ hơn” thiếu những dữ liệu nào để đánh giá?
+### 6.4. Map chỉ đọc và thứ tự duyệt
 
-## Tài liệu đối chiếu
+`Collections.unmodifiableMap(enumMap)` tạo một *view* không cho phép sửa thông qua view đó và vẫn dựa vào thứ tự duyệt của `EnumMap` bên dưới. Nếu còn tham chiếu tới map gốc và sửa nó, nội dung view cũng thay đổi. Khi cần snapshot độc lập:
 
-- [Java API — EnumMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumMap.html): cấu trúc chuyên dụng, thứ tự và hợp đồng.
-- [OpenJDK 21 — EnumMap implementation](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/util/EnumMap.java): mảng giá trị theo miền, sao chép, clear và iterator.
-- [Java API — HashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashMap.html): giả định hiệu năng, capacity và chi phí duyệt.
-- [Java API — LinkedHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashMap.html): thứ tự chèn trong cấu hình thông thường.
-- [Java API — TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html): thứ tự/comparator và chi phí logarit.
-- [Java API — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): hợp đồng truy cập đồng thời và giới hạn null.
-- [OpenJDK — JMH](https://github.com/openjdk/jmh): bộ công cụ đo hiệu năng trên JVM.
+```java
+Map<JobState, Integer> mutable = new EnumMap<>(JobState.class);
+mutable.put(JobState.QUEUED, 5);
+
+Map<JobState, Integer> snapshot =
+        Collections.unmodifiableMap(new EnumMap<>(mutable));
+```
+
+Với `Map.copyOf` (Java 10+), không nên suy ra rằng map kết quả giữ thứ tự enum: các map không sửa được tạo bằng factory này **không bảo đảm thứ tự duyệt**. `Map.copyOf` cũng từ chối khóa/giá trị `null`. Nếu giữ thứ tự là yêu cầu nghiệp vụ, cần chọn cách tạo snapshot có hợp đồng rõ ràng.
+
+## 7. Khi nào lợi ích hiệu năng đáng đo?
+
+Với vài chục entry và một số map không nhiều, ưu tiên **đọc hiểu, hợp đồng dữ liệu và tính đúng đắn**. Chỉ nên đầu tư đo chi tiết nếu map xuất hiện trong đường xử lý nóng, được tạo rất nhiều lần hoặc chiếm phần đáng kể của bộ nhớ.
+
+Một phép thử có ý nghĩa nên:
+
+1. Dùng **cùng kiểu enum, cùng tập entry và cùng mô hình truy cập** cho `EnumMap` và phương án thay thế.
+2. Phân biệt **chi phí tạo map** với **chi phí `get`/`put`**; một ứng dụng đọc nhiều và ghi ít có yêu cầu khác ứng dụng liên tục tạo map.
+3. Thử cả tình huống **đầy** (`n` gần `U`) và **thưa** (`n` rất nhỏ so với `U`), nếu chúng có trong dữ liệu thực.
+4. Đo cả **throughput/latency**, số lần cấp phát và bộ nhớ giữ lại. Nếu cần microbenchmark, sử dụng JMH và tránh tự kết luận từ một vòng lặp đo thời gian đơn giản.
+5. Lặp lại trên JDK và cấu hình JVM mà hệ thống thực sự sử dụng, rồi đối chiếu với profiler của ứng dụng.
+
+Không đưa ra tỷ lệ kiểu “EnumMap nhanh gấp X lần HashMap” nếu chưa có kết quả đo cho chính workload. Chênh lệch cấu trúc dữ liệu là cơ sở để **đặt giả thuyết**, không phải kết luận định lượng.
+
+## 8. Tình huống lựa chọn thực tế
+
+| Bài toán | Lựa chọn gợi ý | Giải thích |
+| --- | --- | --- |
+| Cấu hình timeout cho từng `RequestType` (enum) | `EnumMap<RequestType, Duration>` | Miền khóa cố định, tra cứu nhanh, duyệt ổn định theo khai báo |
+| Những trạng thái có quyền truy cập | `EnumSet<Permission>` | Chỉ lưu tập enum, không cần value |
+| Tra cứu người dùng theo `UUID` | `HashMap<UUID, User>` | Khóa không thuộc enum |
+| Xuất cấu hình theo đúng thứ tự người dùng nhập | `LinkedHashMap` | Thứ tự chèn quan trọng hơn thứ tự enum |
+| Cần xử lý khóa theo phạm vi có comparator | `TreeMap` | Cung cấp quan hệ sắp xếp và thao tác navigable |
+| Các luồng cập nhật chung một bảng ánh xạ | `ConcurrentHashMap` hoặc thiết kế đồng bộ thích hợp | `EnumMap` tự thân không an toàn khi cùng bị ghi |
+| Enum cực lớn, mỗi map chỉ lưu 1–2 khóa, tạo hàng triệu map | Đo `EnumMap` và `HashMap` trước khi chốt | Chi phí cấu trúc theo toàn bộ miền enum có thể đáng kể |
+
+**Nguyên tắc áp dụng:** Khi khóa thuộc **một kiểu enum**, muốn lưu **giá trị cho từng hằng**, không cần thứ tự chèn hoặc cập nhật đồng thời đặc biệt, hãy bắt đầu với `EnumMap`. Chỉ đổi sang map khác khi hợp đồng hành vi, khả năng đồng thời hoặc số đo thực tế cho thấy cần thiết.
+
+## Tài liệu tham khảo
+
+- [Java SE 25 — `EnumMap` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumMap.html): cấu trúc, độ phức tạp, thứ tự, `null`, iterator và đồng bộ.
+- [Java SE 25 — `HashMap` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashMap.html): cấu trúc bảng băm, chi phí duyệt, capacity và load factor.
+- [Java SE 25 — `LinkedHashMap` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashMap.html): thứ tự duyệt dựa trên liên kết.
+- [Java SE 25 — `Map` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): hợp đồng `Map` và các map không sửa được.

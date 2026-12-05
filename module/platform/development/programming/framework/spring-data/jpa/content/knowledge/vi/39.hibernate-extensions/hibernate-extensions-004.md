@@ -32,12 +32,11 @@ Vì vậy, nếu yêu cầu là gọi `EntityManager.remove()` nhưng giữ lạ
 | 6.3 | `@SQLDelete` + `@SQLRestriction`; `@Filter` | `@Where` bị deprecated từ 6.3; dùng `@SQLRestriction` cho restriction tĩnh |
 | 6.4–6.5 | Ưu tiên `@SoftDelete` cho entity/collection được hỗ trợ; `@Filter` cho điều kiện động | `@SoftDelete` được thêm ở 6.4; các tài liệu 6.4/6.5 mô tả chiến lược boolean `ACTIVE` và `DELETED` |
 | 6.6 | `@SoftDelete`, `@SQLRestriction`, `@Filter` | `@FilterDef` có thêm các tùy chọn như `applyToLoadByKey`; kiểm tra trạng thái incubating và đúng minor version |
-| 7.x | `@SoftDelete`, `@SQLRestriction`, `@Filter` | Tài liệu Hibernate 7.4 hiện hành còn mô tả chiến lược `TIMESTAMP`; không mặc định tính năng này có mặt ở mọi minor 7.x hoặc ở Hibernate 6.x |
 
 Điểm chuyển phiên bản cần nhớ:
 
 - Hibernate 5.6 thường đi cùng Spring Boot 2.x và import `javax.persistence.*`.
-- Hibernate 6.x và 7.x dùng Jakarta Persistence, nên entity import `jakarta.persistence.*`.
+- Hibernate 6.x dùng Jakarta Persistence 3.1 trong Spring Boot 3.x, nên entity import `jakarta.persistence.*`.
 - `@SoftDelete` có từ Hibernate 6.4. Nếu dự án dùng Hibernate 6.3 trở xuống, code có annotation này sẽ không biên dịch.
 - `@Where` deprecated từ Hibernate 6.3; `@SQLRestriction` là API thay thế cho restriction SQL tĩnh.
 - `@SoftDelete` là API Hibernate. Nếu cần đổi provider JPA, phải thiết kế lại hoặc chuyển logic sang tầng database/application.
@@ -130,22 +129,7 @@ private Set<String> labels = new HashSet<>();
 
 Đây là ví dụ cho `@ElementCollection`; cần các import và khai báo field trong một entity thực tế. Với `@OneToMany`, hãy xác định rõ việc xóa parent có cần xóa mềm child hay không và kiểm thử cascade/orphan removal. Không suy ra rằng đánh dấu parent đã xóa sẽ tự động đánh dấu mọi entity con.
 
-### 3.3. Timestamp strategy trong Hibernate 7.x hiện hành
-
-Tài liệu Hibernate 7.4 hiện hành mô tả thêm strategy `TIMESTAMP`, lưu thời điểm hàng bị xóa thay vì chỉ lưu boolean. Ví dụ:
-
-```java
-@Entity
-@Table(name = "documents")
-@SoftDelete(strategy = SoftDeleteType.TIMESTAMP, columnName = "deleted_at")
-public class Document {
-    // Các thuộc tính entity
-}
-```
-
-Với strategy này, cột lưu thời điểm xóa; không cấu hình boolean `AttributeConverter` cùng `TIMESTAMP`. Tài liệu Hibernate 6.4/6.5 và 6.6 mô tả các strategy boolean, nên chỉ dùng `TIMESTAMP` khi Javadocs/User Guide của đúng phiên bản đang chạy xác nhận có hỗ trợ. Không lấy ví dụ 7.4 rồi đưa thẳng vào dự án 6.x.
-
-`TIMESTAMP` giúp biết thời điểm xóa, nhưng không tự ghi người thực hiện, lý do xóa hoặc toàn bộ lịch sử thay đổi. Nếu cần audit đầy đủ, bổ sung các trường audit hoặc dùng cơ chế audit như Hibernate Envers theo yêu cầu.
+`SoftDeleteType` trong Hibernate 6.4–6.6 quản lý cờ boolean (`DELETED` hoặc `ACTIVE`), nên không tự ghi người thực hiện, lý do xóa hoặc toàn bộ lịch sử thay đổi. Nếu cần audit đầy đủ hoặc lưu thời điểm xóa, bổ sung các trường audit riêng hoặc kết hợp audit log / Hibernate Envers theo yêu cầu.
 
 ## 4. Dùng `@SQLDelete` với Hibernate 5.6 đến 6.2
 
@@ -388,7 +372,7 @@ Nếu cần restore:
 
 Nếu cần truy vấn dữ liệu đã xóa, hãy tạo repository/query admin rõ ràng hoặc dùng native SQL/reporting path được kiểm soát. Không tắt toàn bộ filter/restriction một cách ngẫu nhiên trong request người dùng thông thường.
 
-Soft delete không phải audit log. Nếu cần lịch sử trước/sau của nhiều lần cập nhật, người thao tác và revision, dùng bảng audit hoặc giải pháp như Hibernate Envers. Chiến lược `TIMESTAMP` trong Hibernate 7.x có thể lưu thời điểm xóa, nhưng không lưu đầy đủ người thực hiện hay lý do.
+Soft delete không phải audit log. Nếu cần lịch sử trước/sau của nhiều lần cập nhật, người thao tác và revision, dùng bảng audit hoặc giải pháp như Hibernate Envers. `@SoftDelete` trên Hibernate 6.x chỉ quản lý trạng thái xóa/hoạt động, không tự lưu thời điểm xóa, người thực hiện hay lý do.
 
 ## 12. Bulk DML và native SQL cần kiểm tra riêng
 
@@ -532,4 +516,4 @@ Chọn cơ chế theo đúng mục đích và phiên bản. Hibernate 6.4+ có `
 - [Hibernate ORM 6.4 User Guide – `@SoftDelete`](https://docs.hibernate.org/orm/6.4/userguide/html_single/)
 - [Hibernate ORM 6.4 Migration Guide – soft delete added in 6.4](https://docs.hibernate.org/orm/6.4/migration-guide/)
 - [Hibernate ORM 6.6 `@FilterDef` Javadocs – `applyToLoadByKey`](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/annotations/FilterDef.html)
-- [Hibernate ORM current User Guide – soft delete and filters](https://docs.hibernate.org/orm/current/userguide/html_single/)
+- [Hibernate ORM 6.6 User Guide – soft delete and filters](https://docs.hibernate.org/orm/6.6/userguide/html_single/)

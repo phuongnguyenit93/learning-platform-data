@@ -1,339 +1,782 @@
 # Thứ tự duyệt phụ thuộc cấu trúc dữ liệu
 
-## 1. `for-each` không tự quyết định thứ tự phần tử
+> **Chương:** Vòng lặp for-each  
+> **Phạm vi:** Hiểu thứ tự phần tử được duyệt bằng enhanced `for` trong Java 5 và Java hiện đại; phân biệt cấu trúc giữ thứ tự chèn, thứ tự theo chỉ số, thứ tự sắp xếp và cấu trúc không cam kết thứ tự.  
+> **Nguyên tắc xuyên suốt:** Vòng lặp `for-each` **không tự sắp xếp** dữ liệu; thứ tự quan sát được đến từ mảng, `Iterable` và hợp đồng của cấu trúc dữ liệu được duyệt.
 
-Khi viết:
+Java 5 giới thiệu vòng lặp enhanced `for` (thường gọi là **for-each**) để duyệt mảng và các đối tượng triển khai `Iterable`. Đây vẫn là cú pháp rất phổ biến trong Java hiện đại. Tuy nhiên, nhìn một đoạn `for (T value : collection)` **không đủ để kết luận** các giá trị xuất hiện theo thứ tự nào. Muốn biết thứ tự, cần xem loại dữ liệu thực tế và đặc tả của nó.
+
+Ví dụ, cả ba vòng lặp bên dưới đều hợp lệ, nhưng có hợp đồng khác nhau:
 
 ```java
-for (Integer value : source) {
-    System.out.println(value);
+for (String name : namesList) { /* ... */ }
+for (String name : namesHashSet) { /* ... */ }
+for (String name : namesTreeSet) { /* ... */ }
+```
+
+Với `List`, vòng lặp đi theo thứ tự phần tử trong danh sách; với `HashSet`, thứ tự duyệt **không được bảo đảm**; với `TreeSet`, thứ tự duyệt tuân theo bộ so sánh của tập. Kiến thức này ảnh hưởng trực tiếp tới kết quả hiển thị, tạo báo cáo, kiểm thử, xuất dữ liệu và cách thiết kế API.
+
+## 1. Kết quả học tập
+
+Sau bài này, bạn có thể:
+
+1. Giải thích vì sao cùng một cú pháp for-each lại cho thứ tự khác nhau với `List`, `Set`, `Map` và các cấu trúc khác.
+2. Phân biệt **thứ tự theo vị trí**, **thứ tự chèn**, **thứ tự truy cập**, **thứ tự sắp xếp** và **thứ tự không cam kết**.
+3. Dự đoán kết quả duyệt của mảng, `ArrayList`, `LinkedHashSet`, `TreeSet`, `LinkedHashMap` và `TreeMap`.
+4. Duyệt `Map` đúng cách qua `entrySet()`, `keySet()` hoặc `values()` mà không ngộ nhận mọi map có thứ tự.
+5. Nhận biết những ngoại lệ dễ nhầm: `PriorityQueue`, `Set.of(...)`, `Map.of(...)`, access-order map và cấu trúc đồng thời.
+6. Chọn cấu trúc và viết kiểm thử phù hợp khi chương trình thực sự yêu cầu thứ tự ổn định.
+
+## 2. For-each duyệt như thế nào?
+
+### 2.1. Mảng: thứ tự chỉ số từ đầu tới cuối
+
+Với mảng, enhanced `for` duyệt phần tử theo thứ tự chỉ số tăng dần, bắt đầu từ `0`:
+
+```java
+int[] scores = {30, 10, 20};
+
+for (int score : scores) {
+    System.out.print(score + " ");
+}
+// 30 10 20
+```
+
+Thứ tự này do **mảng** quyết định, không phải vì for-each sắp xếp các điểm. Nếu viết vòng lặp truyền thống tương đương về thứ tự, ta sẽ đi từ chỉ số `0` tới `scores.length - 1`:
+
+```java
+for (int i = 0; i < scores.length; i++) {
+    System.out.print(scores[i] + " ");
 }
 ```
 
-vòng lặp lấy các phần tử theo cơ chế mà nguồn cung cấp. Nó không tự sắp xếp, không tự giữ lịch sử thêm phần tử và không biến mọi collection thành một danh sách có thứ tự ổn định.
+Nếu cần duyệt **ngược**, enhanced for-each không cung cấp chỉ số hay chế độ đảo chiều; hãy dùng vòng `for` theo chỉ số hoặc tạo cách duyệt đảo phù hợp.
 
-Với mảng, Java duyệt theo chỉ số tăng dần. Với `Iterable`, Java dùng iterator của đối tượng nguồn. Vì thế, muốn biết thứ tự của một vòng lặp, phải đọc hợp đồng của cấu trúc dữ liệu và cách cấu trúc đó được tạo/cấu hình.
+### 2.2. `Iterable`: thứ tự đến từ `Iterator`
 
-Một chương trình in cùng thứ tự trong vài lần chạy chưa đủ để coi thứ tự đó là cam kết của API. Cần phân biệt **thứ tự quan sát được** với **thứ tự được hợp đồng bảo đảm**.
-
-## 2. Những loại thứ tự dễ bị nhầm
-
-- **Thứ tự vị trí:** phần tử ở vị trí nào thì được gặp ở vị trí đó, như mảng hoặc `List`.
-- **Thứ tự thêm vào:** phản ánh quá trình đưa phần tử/khóa vào một cấu trúc có giữ thứ tự đó.
-- **Thứ tự so sánh:** được xác định bởi thứ tự tự nhiên hoặc `Comparator`.
-- **Thứ tự truy cập:** có thể thay đổi khi truy cập phần tử trong một cấu hình cấu trúc cụ thể.
-- **Không được quy định:** API không cam kết một thứ tự mà chương trình có thể dựa vào.
-
-Thuật ngữ **thứ tự gặp (encounter order)** mô tả trình tự phần tử được cung cấp khi duyệt. Cần hỏi thêm thứ tự gặp đó được duy trì theo vị trí, thao tác thêm, comparator hay một chính sách khác.
-
-“Không được quy định” không có nghĩa mỗi lần duyệt phải ngẫu nhiên khác nhau. Nó có nghĩa chương trình không được dùng một thứ tự tình cờ quan sát thấy làm tiền đề đúng đắn.
-
-## 3. Bảng đọc nhanh theo nguồn
-
-| Nguồn đang duyệt | Cam kết cần biết |
-| --- | --- |
-| Mảng | Theo chỉ số `0` đến `length - 1` |
-| `List` | Theo thứ tự phần tử của list, tương ứng vị trí tăng dần khi dùng iterator thông thường |
-| `HashSet` | Không bảo đảm thứ tự duyệt |
-| `LinkedHashSet` | Có thứ tự gặp; với thao tác `add` thông thường là thứ tự thêm mới |
-| `TreeSet` | Theo thứ tự tự nhiên hoặc comparator đã cấu hình |
-| `ArrayDeque` | Iterator thông thường đi từ đầu đến cuối deque |
-| `HashMap` qua các view | Không bảo đảm thứ tự các entry/khóa/giá trị |
-| `LinkedHashMap` qua các view | Thường là thứ tự thêm khóa; có thể được cấu hình theo truy cập |
-| `TreeMap` qua các view thông thường | Theo thứ tự khóa, không theo giá trị |
-| `PriorityQueue` qua `for-each` | Iterator không bảo đảm thứ tự ưu tiên |
-| `Set.of`, `Set.copyOf` | Không bảo đảm thứ tự duyệt phần tử |
-
-Các kiểu khung nhìn (view) đảo chiều hoặc iterator chuyên biệt có hợp đồng riêng. Bảng nói về cách duyệt thông thường của những nguồn được nêu, không thay thế việc đọc cấu hình và thao tác tạo view thực tế.
-
-## 4. Mảng và list: thứ tự vị trí, không phải tự sắp xếp
-
-Với dữ liệu `3, 1, 2`, duyệt mảng hoặc list giữ các vị trí đó. Kết quả không tự thành `1, 2, 3`.
-
-List có thể chứa phần tử lặp lại. Ví dụ `List.of(3, 1, 2, 1)` vẫn gặp đủ bốn phần tử theo thứ tự đã tạo.
-
-Nếu list đã được sắp xếp hoặc được xây theo một trình tự khác, `for-each` đi theo thứ tự hiện tại của nó. Vòng lặp không biết các phần tử ban đầu đến từ cơ sở dữ liệu, tập hợp băm hay một list khác.
-
-Với `ArrayDeque`, thứ tự iterator là từ đầu đến cuối deque. Các thao tác thêm ở đầu hoặc cuối làm trình tự đó khác nhau. Đừng chỉ dựa vào thứ tự gọi phương thức mà bỏ qua việc phương thức thêm phần tử vào vị trí nào.
-
-## 5. `HashSet`: không suy ra thứ tự từ một lần in thử
-
-[HashSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashSet.html) không bảo đảm thứ tự duyệt, kể cả việc thứ tự duy trì không đổi theo thời gian.
-
-Một ví dụ số nguyên nhỏ có thể tình cờ xuất hiện như đã sắp tăng dần. Điều đó không khiến `HashSet` trở thành cấu trúc sắp xếp. Các chi tiết như dữ liệu, mã băm, dung lượng hoặc triển khai có thể ảnh hưởng thứ tự quan sát được, và chúng không phải hợp đồng thứ tự mà ứng dụng nên tự suy diễn.
-
-Nếu yêu cầu nghiệp vụ chỉ là kiểm tra một phần tử có thuộc tập hợp không, thứ tự có thể không cần thiết. Nếu yêu cầu là xuất báo cáo hoặc tạo kết quả có thứ tự xác định, hãy chủ động xây thứ tự phù hợp.
+Đối với đối tượng triển khai `Iterable<T>`, for-each dựa vào iterator mà đối tượng cung cấp. Có thể hiểu ở mức ý tưởng:
 
 ```java
-Set<Integer> values = new HashSet<>(List.of(3, 1, 2));
-List<Integer> ordered = new ArrayList<>(values);
-ordered.sort(Comparator.naturalOrder());
-for (Integer value : ordered) {
-    System.out.println(value);
+for (String name : names) {
+    System.out.println(name);
+}
+
+// Về mặt duyệt, tương đương:
+Iterator<String> iterator = names.iterator();
+while (iterator.hasNext()) {
+    String name = iterator.next();
+    System.out.println(name);
 }
 ```
 
-Đầu ra `1`, `2`, `3` lúc này đến từ thao tác `sort`, không phải từ một lời hứa của `HashSet`. Các đoạn rời trong bài cần import kiểu thư viện tương ứng khi đặt vào một lớp Java.
+Đây là minh họa, trong một chương trình đầy đủ cần khai báo `names` và import `java.util.Iterator`. Trình biên dịch xử lý mảng khác với `Iterable`, nhưng **không tự đổi thứ tự** của iterator.
 
-Sao chép một `HashSet` sang `ArrayList` rồi không sắp xếp chỉ ghi nhận thứ tự gặp ở lượt sao chép đó. Sao chép sang `LinkedHashSet` cũng không khôi phục được lịch sử thêm phần tử đã không được nguồn giữ lại.
+Một lớp tự triển khai `Iterable<T>` có thể cung cấp iterator đi từ cuối về đầu, đi theo BFS/DFS hoặc đi theo một quy ước miền dữ liệu. Vì vậy, `Iterable` **định nghĩa khả năng duyệt**, chứ không tự cam kết thứ tự chèn hay thứ tự tăng dần.
 
-## 6. `LinkedHashSet`: giữ trình tự nhưng phải biết thao tác được dùng
-
-Với các thao tác `add` thông thường:
+### 2.3. Không phải đối tượng nào cũng dùng trực tiếp được for-each
 
 ```java
-Set<Integer> values = new LinkedHashSet<>();
-values.add(3);
-values.add(1);
-values.add(2);
-values.add(1);
-```
+Map<String, Integer> ages = Map.of("An", 20);
 
-Thứ tự gặp là `3, 1, 2`. Thêm lại phần tử đang có bằng `add` không chuyển nó tới cuối; set vẫn chỉ giữ một phần tử tương đương theo `equals`.
+// for (var item : ages) { } // Không hợp lệ: Map không phải Iterable
 
-Java hiện đại còn có các thao tác định vị tường minh trên những cấu trúc có thứ tự. Chẳng hạn `LinkedHashSet.addFirst` hoặc `addLast` trên Java 21 trở lên có thể đổi vị trí phần tử. Vì vậy, “luôn là thứ tự thêm ban đầu bất kể thao tác” là một kết luận quá rộng.
-
-Hãy dựa trên hợp đồng [LinkedHashSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashSet.html) và những thao tác thực tế được dùng. Chương trình minh họa cuối bài chỉ sử dụng các API tương thích Java 17.
-
-## 7. `TreeSet`: có thứ tự và có quy tắc tương đương theo so sánh
-
-[TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html) duyệt theo thứ tự tự nhiên hoặc comparator được truyền vào khi tạo.
-
-Với các số `3, 1, 2, 1`, một `TreeSet<Integer>` tự nhiên có thứ tự `1, 2, 3`.
-
-Nhưng không nên dùng `TreeSet` chỉ để “sắp xếp một list” nếu phải giữ mọi phần tử. Set không giữ phần tử trùng; với `TreeSet`, hai giá trị được coi là tương đương khi phép so sánh cho kết quả `0`.
-
-Ví dụ hai công việc khác mã nhưng cùng độ ưu tiên sẽ bị xem là tương đương nếu comparator chỉ so độ ưu tiên. Một công việc có thể không được thêm vào set dù `equals` của chúng khác nhau.
-
-Nếu cần giữ đủ các bản ghi và phần tử lặp lại, tạo một `ArrayList` rồi gọi `sort`. Việc sắp xếp và việc loại trùng là hai yêu cầu riêng cần được chọn có chủ đích.
-
-## 8. Map: thứ tự của view đến từ map, không tự theo giá trị
-
-`Map` không trực tiếp là `Iterable`. Thường duyệt các view như `entrySet()`, `keySet()` hoặc `values()`.
-
-- Với `HashMap`, không giả định một thứ tự.
-- Với `LinkedHashMap` mặc định và thao tác `put` thông thường, thứ tự khóa theo lần thêm mới; cập nhật giá trị của khóa đang có không tự chuyển khóa đó tới cuối.
-- Với `TreeMap`, thứ tự các entry theo khóa, bằng thứ tự tự nhiên hoặc comparator của khóa.
-
-Ví dụ thêm các khóa `3`, `1`, `2` vào `LinkedHashMap` mặc định cho thứ tự gặp khóa `3, 1, 2`. Tạo `TreeMap` từ dữ liệu đó cho thứ tự khóa `1, 2, 3`; giá trị gắn với từng khóa được giữ theo entry, không được sắp riêng theo nội dung giá trị.
-
-[TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html) xác định thứ tự theo khóa. Nếu muốn xếp các entry theo giá trị, cần một quy tắc khác, chẳng hạn đưa entry vào list rồi sắp xếp bằng comparator phù hợp.
-
-### Cấu hình theo truy cập làm `LinkedHashMap` khác mặc định
-
-Có thể tạo map theo thứ tự truy cập:
-
-```java
-LinkedHashMap<Integer, String> values = new LinkedHashMap<>(16, 0.75f, true);
-values.put(3, "C");
-values.put(1, "A");
-values.put(2, "B");
-values.get(3);
-```
-
-Sau lần `get(3)`, thứ tự khóa là `1, 2, 3`: khóa vừa được truy cập chuyển về phía mới truy cập nhất trong thứ tự gặp thông thường.
-
-Chương trình minh họa thực hiện lần truy cập này **trước khi** duyệt lại. Không nên suy ra có thể tùy ý gọi các thao tác thay đổi thứ tự ngay trong vòng duyệt đang chạy.
-
-[LinkedHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashMap.html) còn có các thao tác định vị tường minh ở Java hiện đại. Phải đọc cả cấu hình lẫn các thao tác đã thực hiện để hiểu thứ tự hiện tại.
-
-## 9. `PriorityQueue`: thứ tự lấy đầu hàng đợi khác thứ tự iterator
-
-Một `PriorityQueue` có phần tử đầu là phần tử nhỏ nhất theo quan hệ thứ tự đã chọn. Nếu dùng comparator đảo, “nhỏ nhất theo comparator” có thể là số lớn nhất theo thứ tự số thông thường.
-
-Nhưng [PriorityQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/PriorityQueue.html) không bảo đảm iterator duyệt theo thứ tự ưu tiên.
-
-Vì vậy, đoạn sau không phải cách xuất hàng đợi đã sắp xếp:
-
-```java
-for (Integer value : queue) {
-    System.out.println(value);
+for (Map.Entry<String, Integer> item : ages.entrySet()) {
+    System.out.println(item.getKey() + ": " + item.getValue());
 }
 ```
 
-Nếu cần lần lượt lấy theo ưu tiên, dùng `poll()` trên hàng đợi hoặc trên một bản sao:
+`Map` có thể được duyệt thông qua những collection view như `entrySet()` hoặc `keySet()`. **Thứ tự của view phụ thuộc vào hợp đồng thứ tự của map**, không phải do cú pháp for-each.
+
+## 3. Bốn nhóm thứ tự dễ nhầm lẫn
+
+| Kiểu thứ tự | Ý nghĩa | Cấu trúc tiêu biểu |
+| --- | --- | --- |
+| **Thứ tự theo chỉ số/vị trí** | Phần tử được duyệt theo vị trí hiện có từ đầu danh sách tới cuối | Mảng, `List` như `ArrayList` |
+| **Thứ tự chèn** (*insertion order*) | Phần tử/khóa mới được đưa vào trước sẽ được duyệt trước; có quy tắc riêng khi thay thế hoặc xóa/chèn lại | `LinkedHashSet`, `LinkedHashMap` ở chế độ mặc định |
+| **Thứ tự sắp xếp** (*sorted order*) | Phần tử/khóa được duyệt theo natural ordering hoặc `Comparator` | `TreeSet`, `TreeMap` |
+| **Không cam kết thứ tự** (*unspecified order*) | API không hứa về thứ tự; kết quả quan sát được có thể khác giữa môi trường, lần chạy hoặc sau khi cấu trúc thay đổi | `HashSet`, `HashMap`, `Set.of(...)` |
+
+**Không cam kết thứ tự không đồng nghĩa với ngẫu nhiên.** Một `HashSet` có thể nhiều lần in ra đúng cùng một dãy trong một môi trường nhất định; điều đó vẫn **không phải** là bảo đảm của API. Không nên lấy thứ tự quan sát được trong thử nghiệm làm hợp đồng chương trình.
+
+Ngoài ra, **thứ tự chèn** khác **thứ tự sắp xếp**. Dữ liệu được thêm vào theo thứ tự `["C", "A", "B"]` có thể được duyệt đúng `C, A, B` trong cấu trúc giữ thứ tự chèn nhưng thành `A, B, C` trong cấu trúc sắp xếp tự nhiên.
+
+## 4. Mảng và `List`: thứ tự duyệt theo vị trí
+
+Các triển khai phổ biến của `List` như `ArrayList` và `LinkedList` duy trì thứ tự phần tử theo chỉ số. Phần tử có thể trùng nhau, và phương thức như `add(index, element)` có thể thay đổi vị trí các phần tử tiếp theo.
+
+Ví dụ hoàn chỉnh trong `ListOrderDemo.java`:
 
 ```java
-PriorityQueue<Integer> copy = new PriorityQueue<>(queue);
-while (!copy.isEmpty()) {
-    System.out.println(copy.poll());
+import java.util.ArrayList;
+import java.util.List;
+
+public class ListOrderDemo {
+    public static void main(String[] args) {
+        List<String> tasks = new ArrayList<>();
+        tasks.add("Kiểm tra");
+        tasks.add("Triển khai");
+        tasks.add("Theo dõi");
+
+        for (String task : tasks) {
+            System.out.println(task);
+        }
+        // Kiểm tra
+        // Triển khai
+        // Theo dõi
+
+        tasks.add(1, "Duyệt thay đổi");
+        System.out.println(tasks);
+        // [Kiểm tra, Duyệt thay đổi, Triển khai, Theo dõi]
+    }
 }
 ```
 
-Trong các đoạn trên, `queue` là một biến `PriorityQueue<Integer>` đã có. Bản sao kiểu `PriorityQueue` giữ quy tắc so sánh của nguồn; việc lấy phần tử làm rỗng bản sao, không làm rỗng hàng đợi gốc.
+`List` cam kết thứ tự theo vị trí phần tử, nhưng **không cam kết luôn theo thời điểm thêm** nếu chương trình chủ động chèn ở vị trí khác, sắp xếp danh sách hay xóa phần tử. Cụ thể, `Collections.sort(...)` hoặc `List.sort(...)` thay đổi thứ tự theo bộ so sánh; for-each lần sau đi theo **thứ tự mới của danh sách**.
 
-Nếu chỉ cần một list trình bày có thứ tự, có thể sao chép phần tử rồi sắp xếp theo comparator tương ứng. Khi có nhiều phần tử cùng ưu tiên, đừng tự giả định hàng đợi giữ thứ tự thêm giữa những phần tử hòa nhau; cần một tiêu chí phụ nếu thứ tự đó quan trọng.
+### Khi cần đảo chiều
 
-## 10. Sắp xếp ổn định chưa đủ để tạo kết quả xác định từ nguồn không có thứ tự
-
-`List.sort` là phép sắp xếp ổn định: những phần tử so sánh bằng `0` giữ thứ tự tương đối từ list đầu vào. Điều này hữu ích nhưng không tự tạo ra một thứ tự gốc mà nguồn không bảo đảm.
-
-Ví dụ list chứa công việc `B`, `A`, `C`, với độ ưu tiên tương ứng `1`, `1`, `2`:
-
-- Sắp theo độ ưu tiên giữ `B` trước `A` vì hai phần tử hòa nhau và thứ tự nguồn đã là `B, A`.
-- Sắp theo độ ưu tiên rồi mã cho `A, B, C`.
-
-Nếu list được sao chép từ một nguồn không cam kết thứ tự, chỉ so độ ưu tiên có thể giữ lại một thứ tự hòa nhau không được nghiệp vụ xác định. Muốn đầu ra xác định, cần đủ tiêu chí so sánh để giải quyết những trường hợp cần phân biệt.
+Với `List`, cách trực tiếp và rõ ràng là dùng chỉ số:
 
 ```java
-Comparator<Task> order = Comparator.comparingInt(Task::priority)
-                                   .thenComparing(Task::id);
+for (int i = tasks.size() - 1; i >= 0; i--) {
+    System.out.println(tasks.get(i));
+}
 ```
 
-`Task` được khai báo trong chương trình dưới đây. Tính ổn định của [List.sort](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#sort(java.util.Comparator)) và độ đầy đủ của comparator là hai điều khác nhau.
+Cách trên phù hợp cho danh sách truy cập ngẫu nhiên hiệu quả như `ArrayList`. Với danh sách liên kết lớn, gọi `get(i)` lặp đi lặp lại có thể tốn chi phí; có thể dùng `ListIterator` từ cuối:
 
-Các tập hợp không cho sửa như `Set.of` cũng không tự có thứ tự thêm đáng dựa vào. Hợp đồng [Set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html#unmodifiable) nêu thứ tự duyệt của các tập hợp đó không được quy định.
+```java
+ListIterator<String> cursor = tasks.listIterator(tasks.size());
+while (cursor.hasPrevious()) {
+    System.out.println(cursor.previous());
+}
+```
 
-## 11. Chương trình hoàn chỉnh
+Đoạn trên cần import `java.util.ListIterator` và một biến `tasks` đã có. Điểm chính: muốn thứ tự khác, hãy chọn **cách duyệt phù hợp** thay vì giả định for-each sẽ tự hiểu ý định.
 
-Lưu vào `EncounterOrderDemo.java`, dùng Java 17 trở lên:
+## 5. `Set`: không trùng lặp không có nghĩa là có thứ tự
+
+`Set` bảo đảm không có hai phần tử bằng nhau theo quy tắc của nó; **interface `Set` tự nó không xác định một thứ tự duyệt chung**. Các triển khai khác nhau cung cấp hợp đồng khác nhau.
+
+### 5.1. `HashSet`: không dựa vào thứ tự quan sát được
+
+```java
+Set<String> tags = new HashSet<>();
+tags.add("java");
+tags.add("api");
+tags.add("generic");
+
+for (String tag : tags) {
+    System.out.println(tag);
+}
+// Không nên ghi một thứ tự đầu ra cố định cho đoạn này.
+```
+
+Ví dụ giả định có import `java.util.Set` và `java.util.HashSet`. `HashSet` không hứa thứ tự của iterator; thứ tự có thể phụ thuộc cách phân bố phần tử trong cấu trúc băm và thay đổi theo điều kiện triển khai.
+
+Việc phần tử có hash code hoặc chuỗi được thêm theo một thứ tự nào đó **không cấp cho iterator một bảo đảm sắp xếp**. Khi yêu cầu nghiệp vụ cần xuất dữ liệu lặp lại một cách ổn định, không nên dùng trực tiếp thứ tự của `HashSet`.
+
+### 5.2. `LinkedHashSet`: thứ tự chèn
+
+`LinkedHashSet` duy trì thứ tự lần đầu các phần tử được chèn vào tập. Thêm lại phần tử đã có không làm nó nhảy xuống cuối.
+
+Ví dụ hoàn chỉnh trong `SetOrderDemo.java`:
+
+```java
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.TreeSet;
+
+public class SetOrderDemo {
+    public static void main(String[] args) {
+        Set<String> insertion = new LinkedHashSet<>();
+        insertion.add("C");
+        insertion.add("A");
+        insertion.add("B");
+        insertion.add("A"); // Đã có, không tạo phần tử mới
+
+        System.out.println(insertion); // [C, A, B]
+
+        Set<String> sorted = new TreeSet<>(insertion);
+        System.out.println(sorted);    // [A, B, C]
+    }
+}
+```
+
+Nếu xóa `"A"` rồi thêm lại, phần tử đó sẽ xuất hiện ở cuối thứ tự chèn của `LinkedHashSet`. Điều này hữu ích khi cần loại trùng nhưng vẫn giữ **thứ tự xuất hiện lần đầu** trong dữ liệu đầu vào.
+
+### 5.3. `TreeSet`: thứ tự theo comparator hoặc natural ordering
+
+`TreeSet` là một `NavigableSet` có sắp xếp. Với `String`, nếu không truyền comparator, nó dùng thứ tự tự nhiên của chuỗi (theo cách `String.compareTo` xác định), **không phải thứ tự từ điển theo ngôn ngữ người dùng**.
+
+```java
+Set<Integer> values = new TreeSet<>();
+values.add(20);
+values.add(5);
+values.add(10);
+
+for (Integer value : values) {
+    System.out.print(value + " ");
+}
+// 5 10 20
+```
+
+Có thể thay quy tắc bằng comparator:
+
+```java
+Set<Integer> descending = new TreeSet<>(
+        java.util.Comparator.reverseOrder());
+descending.add(20);
+descending.add(5);
+descending.add(10);
+System.out.println(descending); // [20, 10, 5]
+```
+
+Với sorted set, **bộ so sánh còn ảnh hưởng tới việc xem hai phần tử có trùng hay không**: nếu comparator trả `0` cho hai giá trị thì tập coi chúng như cùng một phần tử theo quy tắc sắp xếp. Vì vậy comparator không nhất quán với `equals` có thể tạo hành vi bất ngờ. Không thay đổi thuộc tính dùng để sắp xếp của phần tử đang nằm trong `TreeSet`.
+
+### 5.4. `EnumSet`: thứ tự khai báo enum
+
+`EnumSet` (xuất hiện từ Java 5) là một tập chuyên biệt cho một kiểu enum và duyệt phần tử theo **thứ tự khai báo các hằng enum**, bất kể thứ tự gọi `add`:
+
+```java
+import java.util.EnumSet;
+
+enum Stage { DRAFT, REVIEW, APPROVED }
+
+public class EnumSetOrderDemo {
+    public static void main(String[] args) {
+        EnumSet<Stage> stages = EnumSet.noneOf(Stage.class);
+        stages.add(Stage.APPROVED);
+        stages.add(Stage.DRAFT);
+        stages.add(Stage.REVIEW);
+
+        for (Stage stage : stages) {
+            System.out.println(stage);
+        }
+        // DRAFT
+        // REVIEW
+        // APPROVED
+    }
+}
+```
+
+Đây là quy tắc đáng dùng khi biểu diễn một tập các trạng thái/khả năng được định nghĩa bằng enum; không cần tự chuyển qua `TreeSet` để lấy thứ tự khai báo.
+
+## 6. `Map`: duyệt theo khóa, giá trị hoặc cặp khóa–giá trị
+
+`Map` không trực tiếp triển khai `Iterable`, nhưng cung cấp những collection view:
+
+- `keySet()`: tập khóa, dùng khi chỉ cần khóa.
+- `values()`: collection các giá trị, có thể chứa giá trị trùng nhau.
+- `entrySet()`: tập các `Map.Entry<K,V>`, dùng khi cần đồng thời khóa và giá trị.
+
+Ví dụ duyệt map trong `MapIterationDemo.java`:
+
+```java
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+public class MapIterationDemo {
+    public static void main(String[] args) {
+        Map<String, Integer> stock = new LinkedHashMap<>();
+        stock.put("C", 30);
+        stock.put("A", 10);
+        stock.put("B", 20);
+
+        for (Map.Entry<String, Integer> entry : stock.entrySet()) {
+            System.out.println(entry.getKey() + "=" + entry.getValue());
+        }
+        // C=30
+        // A=10
+        // B=20
+
+        for (String key : stock.keySet()) {
+            System.out.println(key);
+        }
+        // C, A, B (mỗi dòng một khóa)
+
+        for (Integer quantity : stock.values()) {
+            System.out.println(quantity);
+        }
+        // 30, 10, 20 (mỗi dòng một giá trị)
+    }
+}
+```
+
+Ba view của cùng `LinkedHashMap` có thứ tự tương ứng với thứ tự duyệt các mục của map. Đối với một map **không cam kết thứ tự** như `HashMap`, gọi `entrySet()` không làm dữ liệu trở nên có thứ tự.
+
+Thông thường, nếu cần cả khóa lẫn giá trị, nên dùng `entrySet()` để có sẵn hai giá trị trong mỗi lượt lặp, thay vì duyệt `keySet()` rồi gọi `map.get(key)` lặp lại.
+
+## 7. `HashMap`, `LinkedHashMap` và `TreeMap`
+
+Các lớp đều hiện thực `Map<K,V>` nhưng có quy tắc thứ tự khác nhau.
+
+| Triển khai | Thứ tự khi duyệt `entrySet()` | Ứng dụng thường gặp |
+| --- | --- | --- |
+| `HashMap` | **Không cam kết** | Tra cứu khóa–giá trị khi thứ tự không quan trọng |
+| `LinkedHashMap` mặc định | **Thứ tự chèn** của các khóa | Báo cáo hoặc xử lý cần tái hiện thứ tự thêm vào |
+| `LinkedHashMap` cấu hình access-order | **Thứ tự truy cập**, từ ít được truy cập gần đây tới mới được truy cập gần đây | Nền tảng cho một số mô hình cache |
+| `TreeMap` | **Thứ tự sắp xếp các khóa** theo natural ordering hoặc comparator | Bảng thống kê, tra cứu theo khoảng khóa, xuất dữ liệu có sắp xếp |
+| `EnumMap` | **Thứ tự khai báo hằng enum** | Ánh xạ sử dụng enum làm khóa |
+
+### 7.1. `HashMap`: không kiểm thử dựa trên thứ tự in
+
+```java
+Map<String, Integer> map = new HashMap<>();
+map.put("C", 3);
+map.put("A", 1);
+map.put("B", 2);
+
+for (Map.Entry<String, Integer> entry : map.entrySet()) {
+    System.out.println(entry.getKey());
+}
+// Không có thứ tự được API bảo đảm.
+```
+
+Việc các khóa tình cờ được in theo thứ tự chữ cái trong một lần chạy không chứng minh rằng `HashMap` luôn sắp xếp. Thay đổi dữ liệu, kích thước bảng băm hoặc cách triển khai có thể làm thứ tự thay đổi.
+
+### 7.2. `LinkedHashMap` mặc định: thứ tự chèn khóa
+
+```java
+Map<String, Integer> events = new LinkedHashMap<>();
+events.put("LOGIN", 1);
+events.put("UPDATE", 2);
+events.put("LOGOUT", 3);
+events.put("LOGIN", 4); // Cập nhật giá trị, không đổi vị trí khóa
+
+System.out.println(events.keySet());
+// [LOGIN, UPDATE, LOGOUT]
+```
+
+Nếu xóa `"LOGIN"` rồi chèn lại, khóa này trở thành một mục mới ở cuối thứ tự chèn.
+
+### 7.3. `LinkedHashMap` ở access-order: thao tác đọc cũng ảnh hưởng thứ tự
+
+Đây là trường hợp dễ gây lỗi logic nếu mã đang giả định rằng một map “giữ thứ tự” luôn là insertion-order:
+
+```java
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+public class AccessOrderDemo {
+    public static void main(String[] args) {
+        Map<String, Integer> cache = new LinkedHashMap<>(
+                16, 0.75f, true); // true: access-order
+
+        cache.put("A", 1);
+        cache.put("B", 2);
+        cache.put("C", 3);
+        System.out.println(cache.keySet()); // [A, B, C]
+
+        cache.get("A"); // A vừa được truy cập
+        System.out.println(cache.keySet()); // [B, C, A]
+    }
+}
+```
+
+Ở chế độ access-order, những thao tác phù hợp như `get` có thể đưa mục được truy cập về cuối thứ tự; đặc biệt, việc `get` một khóa trong lúc đang duyệt map có thể thay đổi cấu trúc thứ tự và làm iterator fail-fast báo `ConcurrentModificationException`. Vì vậy, không nên vừa duyệt bằng `entrySet()` vừa truy cập lại các khóa bằng `get` trên chính access-order map.
+
+### 7.4. `TreeMap`: thứ tự theo khóa
+
+```java
+import java.util.Map;
+import java.util.TreeMap;
+
+public class TreeMapOrderDemo {
+    public static void main(String[] args) {
+        Map<Integer, String> byYear = new TreeMap<>();
+        byYear.put(2026, "Hoàn thành");
+        byYear.put(2024, "Khởi động");
+        byYear.put(2025, "Triển khai");
+
+        for (Map.Entry<Integer, String> entry : byYear.entrySet()) {
+            System.out.println(entry.getKey() + ": " + entry.getValue());
+        }
+        // 2024: Khởi động
+        // 2025: Triển khai
+        // 2026: Hoàn thành
+    }
+}
+```
+
+`TreeMap` sắp xếp **theo khóa**, không theo giá trị. Muốn sắp xếp các mục theo giá trị, hãy tạo danh sách entry và áp dụng comparator thích hợp; bản thân `TreeMap` không giải quyết yêu cầu này bằng `entrySet()`.
+
+### 7.5. `EnumMap`: thứ tự khai báo hằng enum
+
+`EnumMap` (Java 5) là map chuyên biệt cho khóa kiểu enum, và các view được duyệt theo thứ tự hằng enum khai báo:
+
+```java
+import java.util.EnumMap;
+import java.util.Map;
+
+enum Level { LOW, MEDIUM, HIGH }
+
+public class EnumMapOrderDemo {
+    public static void main(String[] args) {
+        Map<Level, String> labels = new EnumMap<>(Level.class);
+        labels.put(Level.HIGH, "Cao");
+        labels.put(Level.LOW, "Thấp");
+
+        for (Map.Entry<Level, String> entry : labels.entrySet()) {
+            System.out.println(entry.getKey());
+        }
+        // LOW
+        // HIGH
+    }
+}
+```
+
+## 8. `Queue` và `Deque`: thứ tự duyệt có thể khác thứ tự lấy phần tử
+
+Một nhầm lẫn rất phổ biến là cho rằng `PriorityQueue` luôn được duyệt theo mức ưu tiên vì `poll()` lấy phần tử theo ưu tiên. Đây là **hai hợp đồng khác nhau**.
+
+### 8.1. `PriorityQueue`: iterator không được bảo đảm theo ưu tiên
+
+```java
+import java.util.PriorityQueue;
+import java.util.Queue;
+
+public class PriorityQueueOrderDemo {
+    public static void main(String[] args) {
+        Queue<Integer> queue = new PriorityQueue<>();
+        queue.add(30);
+        queue.add(10);
+        queue.add(20);
+
+        // Chỉ minh họa: không được giả định for-each in 10, 20, 30.
+        for (Integer value : queue) {
+            System.out.println(value);
+        }
+
+        while (!queue.isEmpty()) {
+            System.out.print(queue.poll() + " ");
+        }
+        // 10 20 30
+    }
+}
+```
+
+`PriorityQueue` dùng cấu trúc heap. Iterator của nó **không cam kết** trình tự phần tử tăng dần theo comparator; `peek()` và `poll()` mới gắn với quy tắc ưu tiên. Nếu chỉ cần xem thứ tự ưu tiên mà không làm cạn hàng đợi gốc, có thể tạo một bản sao `PriorityQueue` rồi liên tiếp `poll()` từ bản sao. Nếu cần thứ tự được sắp xếp và duyệt nhiều lần, cân nhắc cấu trúc sorted collection phù hợp với yêu cầu trùng lặp.
+
+### 8.2. `ArrayDeque`: từ đầu tới cuối deque
+
+`ArrayDeque` có iterator duyệt từ **đầu (head) đến cuối (tail)**, còn `descendingIterator()` duyệt ngược lại.
 
 ```java
 import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.PriorityQueue;
-import java.util.TreeMap;
-import java.util.TreeSet;
+import java.util.Deque;
+import java.util.Iterator;
 
-public class EncounterOrderDemo {
-    record Task(String id, int priority) {
-        @Override
-        public String toString() { return id; }
-    }
-
+public class DequeOrderDemo {
     public static void main(String[] args) {
-        int[] array = {3, 1, 2};
-        List<Integer> arrayOrder = new ArrayList<>();
-        for (int value : array) {
-            arrayOrder.add(value);
+        Deque<String> pending = new ArrayDeque<>();
+        pending.addLast("B");
+        pending.addFirst("A");
+        pending.addLast("C");
+
+        for (String item : pending) {
+            System.out.print(item + " ");
         }
-        System.out.println("array = " + arrayOrder);
+        // A B C
 
-        List<Integer> input = List.of(3, 1, 2, 1);
-        System.out.println("list = " + input);
-        System.out.println("linked set = " + new LinkedHashSet<>(input));
-        System.out.println("tree set = " + new TreeSet<>(input));
-
-        HashSet<Integer> hashSet = new HashSet<>(input);
-        List<Integer> sortedHashCopy = new ArrayList<>();
-        for (Integer value : hashSet) {
-            sortedHashCopy.add(value);
+        System.out.println();
+        Iterator<String> backwards = pending.descendingIterator();
+        while (backwards.hasNext()) {
+            System.out.print(backwards.next() + " ");
         }
-        sortedHashCopy.sort(Comparator.naturalOrder());
-        System.out.println("hash set sorted copy = " + sortedHashCopy);
-
-        ArrayDeque<Integer> deque = new ArrayDeque<>(List.of(3, 1, 2));
-        deque.addFirst(9);
-        System.out.println("deque head to tail = " + new ArrayList<>(deque));
-
-        Map<Integer, String> insertionMap = new LinkedHashMap<>();
-        insertionMap.put(3, "C");
-        insertionMap.put(1, "A");
-        insertionMap.put(2, "B");
-        System.out.println("linked map keys = " + new ArrayList<>(insertionMap.keySet()));
-        System.out.println("tree map keys = " + new ArrayList<>(new TreeMap<>(insertionMap).keySet()));
-
-        LinkedHashMap<Integer, String> accessMap = new LinkedHashMap<>(16, 0.75f, true);
-        accessMap.putAll(insertionMap);
-        System.out.println("access map before get = " + new ArrayList<>(accessMap.keySet()));
-        accessMap.get(3);
-        System.out.println("access map after get = " + new ArrayList<>(accessMap.keySet()));
-
-        PriorityQueue<Integer> queue = new PriorityQueue<>(List.of(5, 1, 4, 2, 3));
-        List<Integer> queueMembers = new ArrayList<>();
-        for (Integer value : queue) {
-            queueMembers.add(value);
-        }
-        queueMembers.sort(Comparator.naturalOrder());
-        System.out.println("queue members sorted copy = " + queueMembers);
-        List<Integer> polled = new ArrayList<>();
-        while (!queue.isEmpty()) {
-            polled.add(queue.poll());
-        }
-        System.out.println("queue poll order = " + polled);
-
-        List<Task> tasks = List.of(new Task("B", 1), new Task("A", 1), new Task("C", 2));
-        Comparator<Task> priorityOnly = Comparator.comparingInt(Task::priority);
-        List<Task> stable = new ArrayList<>(tasks);
-        stable.sort(priorityOnly);
-        System.out.println("stable priority sort = " + stable);
-        stable.sort(priorityOnly.thenComparing(Task::id));
-        System.out.println("priority then id = " + stable);
-
-        TreeSet<Task> priorities = new TreeSet<>(priorityOnly);
-        priorities.addAll(tasks);
-        System.out.println("tree set with priority comparator size = " + priorities.size());
+        // C B A
     }
 }
 ```
 
-Biên dịch và chạy:
+**Kết luận từ hai ví dụ:** không thể suy từ “đây là Queue” rằng iterator sẽ luôn đi theo cùng thứ tự với `poll()`. Cần đọc hợp đồng của từng implementation.
 
-```shell
-javac --release 17 -Xlint:all -Werror -encoding UTF-8 EncounterOrderDemo.java
-java EncounterOrderDemo
+## 9. Factory collections hiện đại: `List.of` khác `Set.of` và `Map.of`
+
+Các factory method `List.of(...)`, `Set.of(...)` và `Map.of(...)` được giới thiệu từ Java 9; chúng rất phổ biến hiện nay. Quy tắc thứ tự của chúng **không giống nhau**:
+
+```java
+List<String> list = List.of("C", "A", "B");
+Set<String> set = Set.of("C", "A", "B");
+Map<String, Integer> map = Map.of("C", 3, "A", 1, "B", 2);
+
+System.out.println(list); // [C, A, B]
+// Không giả định thứ tự in của set hoặc map.
 ```
 
-Kết quả chuẩn:
+| API | Cam kết thứ tự duyệt | Lưu ý |
+| --- | --- | --- |
+| `List.of(...)` | Giữ thứ tự phần tử theo vị trí đối số | Không cho sửa cấu trúc; không nhận `null` |
+| `Set.of(...)` | Không cam kết | Không cho sửa; không nhận `null` hoặc phần tử trùng |
+| `Map.of(...)` | Không cam kết | Không cho sửa; không nhận khóa/giá trị `null` hoặc khóa trùng |
+| `List.copyOf(collection)` | Tạo list có thứ tự theo lượt duyệt collection nguồn tại thời điểm copy | Nếu nguồn không có thứ tự xác định, list kết quả cũng không có quy luật thứ tự mong đợi từ nguồn |
+| `Set.copyOf(collection)` | Không cam kết | Có thể loại phần tử trùng; thứ tự của nguồn không trở thành cam kết |
+| `Map.copyOf(map)` | Không cam kết | Không tự giữ hợp đồng thứ tự chèn của `LinkedHashMap` |
 
-```text
-array = [3, 1, 2]
-list = [3, 1, 2, 1]
-linked set = [3, 1, 2]
-tree set = [1, 2, 3]
-hash set sorted copy = [1, 2, 3]
-deque head to tail = [9, 3, 1, 2]
-linked map keys = [3, 1, 2]
-tree map keys = [1, 2, 3]
-access map before get = [3, 1, 2]
-access map after get = [1, 2, 3]
-queue members sorted copy = [1, 2, 3, 4, 5]
-queue poll order = [1, 2, 3, 4, 5]
-stable priority sort = [B, A, C]
-priority then id = [A, B, C]
-tree set with priority comparator size = 2
+Ví dụ, `List.copyOf(hashSet)` tạo một danh sách có thứ tự **cố định theo những phần tử đã đọc trong lượt copy đó**, nhưng vì `HashSet` không cam kết thứ tự duyệt nên không được coi kết quả là danh sách đã sắp xếp. Nếu cần xuất theo thứ tự cố định, hãy **sắp xếp rõ ràng** sau khi sao chép hoặc dùng nguồn có hợp đồng thứ tự đáp ứng yêu cầu.
+
+## 10. For-each và thay đổi collection trong lúc duyệt
+
+Thứ tự duyệt có nghĩa khi collection có trạng thái ổn định trong lượt duyệt. Nhiều iterator của collections thông thường là **fail-fast**, có thể ném `ConcurrentModificationException` nếu collection bị sửa cấu trúc theo cách không được iterator hỗ trợ trong lúc đang duyệt:
+
+```java
+List<String> names = new ArrayList<>(List.of("A", "B", "C"));
+
+// Không nên làm:
+// for (String name : names) {
+//     if (name.equals("B")) {
+//         names.remove(name); // Có thể gây ConcurrentModificationException
+//     }
+// }
 ```
 
-Chương trình cố ý không đưa thứ tự iterator thô của `HashSet` hoặc `PriorityQueue` vào đầu ra cần khớp. Với hai cấu trúc này, list phần tử được sắp tường minh trước khi in; thứ tự `poll` của queue được kiểm tra riêng.
+Khi muốn xóa phần tử theo điều kiện, có thể dùng API hiện đại `removeIf` (Java 8) nếu collection hỗ trợ:
 
-Hai công việc `B` và `A` cùng độ ưu tiên khiến `TreeSet` dùng comparator chỉ theo độ ưu tiên giữ hai mức ưu tiên, không giữ đủ ba công việc. Đây là hệ quả của quy tắc tương đương theo comparator, không phải lỗi của `for-each`.
+```java
+names.removeIf("B"::equals);
+System.out.println(names); // [A, C]
+```
 
-## 12. Chọn cấu trúc theo yêu cầu thứ tự
+Hoặc dùng chính `Iterator.remove()` khi iterator đó hỗ trợ:
 
-- Cần giữ vị trí và phần tử lặp: dùng list; sắp xếp tường minh nếu cần.
-- Cần loại trùng và giữ thứ tự thêm thông thường: cân nhắc `LinkedHashSet`.
-- Cần tập hợp luôn theo comparator và chấp nhận quy tắc tương đương của nó: cân nhắc `TreeSet`.
-- Cần lưu khóa/giá trị theo thứ tự thêm hoặc truy cập: chọn cấu hình `LinkedHashMap` phù hợp.
-- Cần map theo thứ tự khóa: cân nhắc `TreeMap`.
-- Cần lấy phần tử kế tiếp theo ưu tiên: dùng `PriorityQueue.poll()`, không coi iterator của queue là một danh sách đã sắp xếp.
-- Chỉ cần kiểm tra thành viên/tra cứu và không có yêu cầu thứ tự: không thêm giả định thứ tự vào hợp đồng của cấu trúc băm.
+```java
+Iterator<String> iterator = names.iterator();
+while (iterator.hasNext()) {
+    if (iterator.next().equals("A")) {
+        iterator.remove();
+    }
+}
+```
 
-Khi thứ tự là một phần của API, hãy ghi rõ cho người dùng. Chỉ khai báo `Set<T>` hoặc `Collection<T>` không tự nói hết những cam kết về thứ tự mà một triển khai cụ thể có thể cung cấp.
+Hai ví dụ trên cần import các loại dữ liệu tương ứng; phương thức `removeIf` và method reference là những bổ sung từ Java 8. Fail-fast là cơ chế giúp phát hiện lỗi trong những tình huống thường gặp, **không phải** bảo đảm phát hiện mọi sửa đổi đồng thời. Để xử lý đa luồng cần cách đồng bộ hoặc collection được thiết kế cho truy cập đồng thời.
 
-## 13. Tự kiểm tra
+**Lưu ý về thứ tự:** thay đổi cấu trúc khi duyệt không chỉ có nguy cơ ném ngoại lệ; còn có thể làm giả định “đang duyệt một danh sách cố định” trở nên không đúng. Với `LinkedHashMap` access-order, ngay cả `get()@ cũng có thể cập nhật thứ tự và tác động đến iterator đang hoạt động.
 
-**Câu 1.** Một `HashSet<Integer>` in `1, 2, 3` nhiều lần có chứng minh nó sắp tăng dần không?
+## 11. Collection đồng thời: đừng nhầm thứ tự với snapshot và tính nhất quán
 
-Không. Đó là kết quả quan sát, không phải hợp đồng thứ tự của `HashSet`.
+Các API `java.util.concurrent` do Java 5 giới thiệu tiếp tục giữ vai trò quan trọng. Tuy nhiên, **mỗi kiểu collection đồng thời có quy tắc iterator riêng**:
 
-**Câu 2.** Vì sao `for-each` qua `PriorityQueue` không thay thế vòng `poll()`?
+- `ConcurrentHashMap`: không cam kết thứ tự duyệt; iterator **weakly consistent**, có thể phản ánh một số thay đổi đồng thời và không ném `ConcurrentModificationException` theo cơ chế fail-fast thông thường.
+- `CopyOnWriteArrayList`: có thứ tự theo vị trí phần tử như một `List`, nhưng iterator dùng **snapshot mảng** tại thời điểm tạo iterator; những thay đổi sau đó không xuất hiện trong lượt duyệt ấy.
+- `ConcurrentSkipListMap`: map đồng thời có sắp xếp theo khóa; iterator weakly consistent và duyệt theo quy tắc sắp xếp của map.
 
-Iterator không bảo đảm thứ tự ưu tiên, còn `poll()` lấy phần tử đầu theo quy tắc ưu tiên và loại nó khỏi hàng đợi.
+Ví dụ về snapshot iteration:
 
-**Câu 3.** `TreeMap` sắp các entry theo khóa hay theo giá trị?
+```java
+import java.util.Iterator;
+import java.util.concurrent.CopyOnWriteArrayList;
 
-Theo khóa và comparator của khóa. Muốn theo giá trị cần một thao tác sắp xếp khác.
+public class SnapshotIteratorDemo {
+    public static void main(String[] args) {
+        CopyOnWriteArrayList<String> values = new CopyOnWriteArrayList<>();
+        values.add("A");
+        values.add("B");
 
-**Câu 4.** Sắp list ổn định theo độ ưu tiên có luôn cho thứ tự mã công việc giống nhau không?
+        Iterator<String> snapshot = values.iterator();
+        values.add("C");
 
-Không. Phần tử hòa nhau giữ thứ tự đầu vào. Cần tiêu chí phụ nếu yêu cầu có một thứ tự mã xác định.
+        while (snapshot.hasNext()) {
+            System.out.print(snapshot.next() + " ");
+        }
+        // A B
 
-**Câu 5.** Sao chép `HashSet` sang `LinkedHashSet` có tìm lại được thứ tự thêm ban đầu không?
+        System.out.println();
+        for (String value : values) {
+            System.out.print(value + " ");
+        }
+        // A B C
+    }
+}
+```
 
-Không. Nó giữ thứ tự gặp trong lúc sao chép, không khôi phục lịch sử mà nguồn không cung cấp.
+Đối với xử lý đồng thời, một iterator có thứ tự sắp xếp hoặc thứ tự theo vị trí chưa chắc cho thấy **mọi thay đổi trong lúc duyệt**. Cần phân biệt ba câu hỏi:
+
+1. Phần tử có thứ tự so sánh hoặc thứ tự vị trí hay không?
+2. Iterator quan sát những phiên bản dữ liệu nào?
+3. Collection có cho phép truy cập/sửa đổi đồng thời và cam kết nhất quán như thế nào?
+
+Không nên suy diễn rằng dùng `ConcurrentHashMap` thì for-each sẽ in theo thứ tự chèn, hoặc rằng nó sẽ phản ánh đúng cùng một snapshot dữ liệu khi có nhiều luồng cùng cập nhật.
+
+## 12. So sánh for-each với Stream và yêu cầu thứ tự
+
+Java 8 bổ sung Stream API. Dù `for-each` và `stream().forEach(...)` trông giống nhau, **không nên coi chúng là một cơ chế thứ tự giống hệt nhau**, đặc biệt khi chạy song song.
+
+```java
+List<String> values = List.of("C", "A", "B");
+
+for (String value : values) {
+    System.out.print(value + " ");
+}
+// C A B: List có thứ tự theo vị trí.
+
+System.out.println();
+values.parallelStream().forEach(System.out::print);
+// KHÔNG bảo đảm thứ tự C A B.
+
+System.out.println();
+values.parallelStream().forEachOrdered(System.out::print);
+// CAB: giữ encounter order của nguồn List.
+```
+
+`forEachOrdered` có ý nghĩa khi nguồn stream có **encounter order**. Nếu nguồn là `HashSet` hoặc `HashMap` không cam kết thứ tự, gọi `forEachOrdered` không tự tạo thứ tự tăng dần hay thứ tự chèn cho nguồn.
+
+Nếu muốn sắp xếp thực sự, hãy sử dụng `sorted()` trên stream hoặc tạo một bản sao list và gọi `sort(...)` với comparator phù hợp:
+
+```java
+List<String> ordered = values.stream()
+        .sorted()
+        .toList(); // Stream.toList(): Java 16+
+System.out.println(ordered); // [A, B, C]
+```
+
+**Phân biệt ba khái niệm:** `for-each` là cú pháp duyệt; stream có *encounter order* tùy nguồn và các bước trung gian; `sorted()` là thao tác **chủ động sắp xếp**.
+
+## 13. Chọn cấu trúc khi yêu cầu nghiệp vụ cần thứ tự
+
+Không có một cấu trúc duy nhất tốt nhất cho mọi bài toán. Hãy chọn theo **hợp đồng đầu ra** trước khi chọn cách duyệt:
+
+| Yêu cầu | Lựa chọn phù hợp | Vì sao |
+| --- | --- | --- |
+| Giữ nguyên thứ tự các mục và cho phép trùng | `ArrayList<T>` hoặc `List<T>` thích hợp | Có thứ tự theo vị trí; giữ trùng lặp |
+| Loại trùng nhưng giữ lần xuất hiện đầu tiên | `LinkedHashSet<T>` | Giữ thứ tự chèn; phần tử lặp không được thêm lần nữa |
+| Chỉ cần tập duy nhất, không quan tâm thứ tự | `HashSet<T>` | Không phải duy trì hợp đồng thứ tự |
+| Tập phần tử luôn được duyệt theo comparator | `TreeSet<T>` | Duyệt theo thứ tự sắp xếp |
+| Tra cứu map và xuất theo thứ tự nhập khóa | `LinkedHashMap<K,V>` mặc định | Giữ thứ tự chèn |
+| Map duyệt theo khóa từ nhỏ tới lớn / comparator | `TreeMap<K,V>` | Sorted map |
+| Tập hoặc map với khóa enum | `EnumSet<E>` hoặc `EnumMap<E,V>` | Duyệt theo thứ tự khai báo enum |
+| Xử lý các phần tử theo mức ưu tiên | `PriorityQueue<T>` với `poll()` | Thao tác lấy phần tử mới tuân thứ tự ưu tiên |
+| Chỉ cần sắp xếp khi xuất báo cáo | Tạo bản sao `List<T>` và gọi `sort(...)` | Tránh biến dữ liệu nguồn thành cấu trúc khác khi không cần |
+
+### Ví dụ thực tế: xuất danh sách mã duy nhất theo thứ tự nhận được
+
+Một dịch vụ nhận các mã yêu cầu: `["REQ-3", "REQ-1", "REQ-3", "REQ-2"]`. Nếu yêu cầu là **loại trùng và giữ thứ tự xuất hiện lần đầu**, `LinkedHashSet` khớp trực tiếp:
+
+```java
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+public class RequestOrderDemo {
+    public static void main(String[] args) {
+        List<String> input = List.of(
+                "REQ-3", "REQ-1", "REQ-3", "REQ-2");
+
+        Set<String> unique = new LinkedHashSet<>(input);
+
+        for (String code : unique) {
+            System.out.println(code);
+        }
+        // REQ-3
+        // REQ-1
+        // REQ-2
+    }
+}
+```
+
+Nếu nghiệp vụ thay đổi thành **xuất theo thứ tự tăng dần mã yêu cầu**, có thể dùng `TreeSet` hoặc sắp xếp một danh sách đã loại trùng. Đừng chỉ đổi cách viết vòng lặp: cần đổi **cách biểu diễn hoặc xử lý dữ liệu** để đáp ứng hợp đồng mới.
+
+## 14. Các lỗi tư duy thường gặp
+
+| Nhận định | Cách hiểu đúng |
+| --- | --- |
+| “For-each tự duyệt theo thứ tự tăng dần.” | Sai: nó theo thứ tự chỉ số mảng hoặc iterator của đối tượng. |
+| “Vì `HashSet` in theo A, B, C nên nó sắp xếp.” | Không được dựa vào trật tự quan sát; API không cam kết. |
+| “`Set` luôn không có thứ tự.” | Sai: `LinkedHashSet` giữ thứ tự chèn, `TreeSet` sắp xếp và `EnumSet` theo khai báo enum. |
+| “`LinkedHashMap` luôn giữ thứ tự chèn.” | Cần kiểm tra cấu hình; access-order có thể đổi thứ tự khi truy cập. |
+| “Dùng `Map.entrySet()` bảo đảm thứ tự map.” | Không; view tuân hợp đồng của map gốc. |
+| “Duyệt `PriorityQueue` sẽ ra thứ tự `poll()`.” | Sai: iterator không cam kết theo ưu tiên; `poll()` mới dùng quy tắc ưu tiên. |
+| “`Set.of` giữ thứ tự đối số giống `List.of`.” | Không có bảo đảm; khác với `List.of`. |
+| “Thứ tự duyệt ổn định một lần nghĩa là bảo đảm mọi lần.” | Sai: cần dựa vào hợp đồng API, không dựa trên một kết quả chạy thử. |
+| “`parallelStream().forEach(...)` tương đương thứ tự với for-each.” | Sai: `forEach` của parallel stream không bảo đảm encounter order. |
+| “Iterator fail-fast luôn phát hiện mọi thay đổi đồng thời.” | Sai: fail-fast là cơ chế cố gắng phát hiện lỗi, không phải bảo đảm an toàn luồng. |
+
+## 15. Bài tập thực hành
+
+### Bài 1 — Dự đoán thứ tự
+
+```java
+List<String> list = new ArrayList<>(List.of("B", "A", "C"));
+Set<String> hash = new HashSet<>(list);
+Set<String> linked = new LinkedHashSet<>(list);
+Set<String> tree = new TreeSet<>(list);
+```
+
+**Yêu cầu:** Cho biết cấu trúc nào có thể khẳng định thứ tự khi duyệt bằng for-each; giải thích kết quả, không nêu một thứ tự cố định cho `hash`.
+
+**Gợi ý đáp án:** `list` → B, A, C; `linked` → B, A, C; `tree` → A, B, C; `hash` không có hợp đồng thứ tự.
+
+### Bài 2 — Loại trùng theo thứ tự xuất hiện
+
+Đầu vào là `List.of("API", "Java", "API", "Enum", "Java")`. Viết mã loại các mục trùng nhau nhưng giữ thứ tự xuất hiện lần đầu. Sau đó giải thích vì sao `HashSet` không phải lựa chọn thể hiện rõ yêu cầu.
+
+**Gợi ý:**
+
+```java
+List<String> input = List.of("API", "Java", "API", "Enum", "Java");
+Set<String> uniqueInOrder = new LinkedHashSet<>(input);
+System.out.println(uniqueInOrder); // [API, Java, Enum]
+```
+
+### Bài 3 — Duyệt `Map` theo khóa
+
+Bạn nhận một `Map<Integer, String>` với các khóa `30`, `10`, `20`. Hãy tạo một view/cấu trúc thích hợp để in mỗi cặp khóa–giá trị theo thứ tự khóa tăng dần, dù map nguồn không cam kết thứ tự.
+
+**Gợi ý:**
+
+```java
+Map<Integer, String> source = new HashMap<>();
+source.put(30, "C");
+source.put(10, "A");
+source.put(20, "B");
+
+Map<Integer, String> sortedByKey = new TreeMap<>(source);
+for (Map.Entry<Integer, String> entry : sortedByKey.entrySet()) {
+    System.out.println(entry.getKey() + "=" + entry.getValue());
+}
+// 10=A, 20=B, 30=C (mỗi mục một dòng)
+```
+
+### Bài 4 — Mức ưu tiên có giống thứ tự duyệt?
+
+Tạo một `PriorityQueue<Integer>` và thêm `9`, `1`, `5`. So sánh thứ tự for-each với chuỗi kết quả `poll()`. Kết luận nào là hợp đồng ổn định?
+
+**Gợi ý đáp án:** Không được khẳng định thứ tự từ for-each. Với bộ so sánh tự nhiên, các lần `poll()` lần lượt trả 1, 5, 9.
+
+### Bài 5 — Vì sao access-order đổi thứ tự?
+
+Khởi tạo `new LinkedHashMap<String, Integer>(16, 0.75f, true)`, thêm A, B, C, rồi `get("A")`. Dự đoán `keySet()`. Giải thích vì sao việc đọc lại một khóa ngay trong vòng lặp có thể không an toàn.
+
+**Gợi ý đáp án:** Thứ tự sau truy cập là B, C, A. Lệnh truy cập có thể thay đổi cấu trúc thứ tự, làm iterator đang hoạt động bị vô hiệu và gây `ConcurrentModificationException`.
+
+### Bài 6 — Kiểm thử đúng một yêu cầu thứ tự
+
+Viết kiểm thử cho hàm trả danh sách mã theo thứ tự xuất hiện đầu tiên, đồng thời viết một kiểm thử cho hàm chỉ trả **tập** mã không trùng và **không có yêu cầu thứ tự**. Hai kiểm thử nên so sánh dữ liệu như thế nào?
+
+**Gợi ý đáp án:** Với API cam kết thứ tự, kiểm tra cả thứ tự và phần tử, chẳng hạn so sánh `List` mong đợi. Với API không cam kết thứ tự, so sánh tập phần tử hoặc số lượng và tính thuộc tập; không viết assertion dựa vào thứ tự in của `HashSet`.
+
+## 16. Checklist trước khi đi tiếp
+
+- [ ] Tôi biết for-each đi theo thứ tự chỉ số đối với mảng và theo iterator đối với `Iterable`.
+- [ ] Tôi phân biệt thứ tự vị trí, thứ tự chèn, thứ tự truy cập và thứ tự sắp xếp.
+- [ ] Tôi không suy ra thứ tự ổn định từ `HashSet`, `HashMap`, `Set.of` hoặc `Map.of`.
+- [ ] Tôi biết `LinkedHashSet` và `LinkedHashMap` mặc định giữ thứ tự chèn, còn `TreeSet` và `TreeMap` duyệt theo comparator.
+- [ ] Tôi biết `EnumSet` và `EnumMap` duyệt theo thứ tự khai báo hằng enum.
+- [ ] Tôi hiểu `Map` phải duyệt qua collection view và thứ tự của view đến từ map gốc.
+- [ ] Tôi không nhầm thứ tự iterator của `PriorityQueue` với thứ tự `poll()`.
+- [ ] Tôi kiểm tra cấu hình access-order của `LinkedHashMap` trước khi cho rằng thao tác đọc không ảnh hưởng thứ tự.
+- [ ] Tôi phân biệt lỗi sửa collection khi lặp với vấn đề thứ tự duyệt, và nhận diện iterator có snapshot/weakly consistent trong môi trường đồng thời.
+- [ ] Tôi chọn cấu trúc dựa trên **yêu cầu thứ tự của API** trước khi viết vòng for-each hoặc phép kiểm thử.
+
+## Tài liệu tham khảo
+
+- [Java Language Specification — §14.14.2 Enhanced for Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2): cách ngôn ngữ định nghĩa enhanced for với mảng và `Iterable`.
+- [Java SE API — `Iterable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Iterable.html): hợp đồng iterator.
+- [Java SE API — `List`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html): collection có thứ tự theo vị trí.
+- [Java SE API — `HashSet`, `LinkedHashSet` và `TreeSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashSet.html): các hợp đồng thứ tự khác nhau của set; xem thêm tài liệu từng lớp.
+- [Java SE API — `HashMap`, `LinkedHashMap` và `TreeMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/LinkedHashMap.html): thứ tự chèn và thứ tự truy cập; xem thêm tài liệu từng lớp.
+- [Java SE API — `EnumSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumSet.html) và [`EnumMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumMap.html): thứ tự enum khai báo.
+- [Java SE API — `PriorityQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/PriorityQueue.html): phân biệt iterator và `poll()`.
+- [Java SE API — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html) và [`CopyOnWriteArrayList`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CopyOnWriteArrayList.html): tính nhất quán iterator khi có truy cập đồng thời.
+- [Java SE API — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): encounter order, `forEach`, `forEachOrdered` và `sorted`.
+
+> **Ghi nhớ:** **For-each chỉ duyệt; cấu trúc dữ liệu mới quyết định thứ tự mà chương trình có quyền dựa vào.** Nếu yêu cầu nghiệp vụ cần thứ tự xác định, hãy chọn collection có hợp đồng tương ứng hoặc sắp xếp tường minh trước khi xuất kết quả.

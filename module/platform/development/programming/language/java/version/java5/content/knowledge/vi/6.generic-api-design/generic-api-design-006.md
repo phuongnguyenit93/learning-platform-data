@@ -1,366 +1,449 @@
-# Thiết kế vùng lưu trữ phân biệt dữ liệu bằng Class<T>
+# Thiết kế vùng lưu trữ phân biệt dữ liệu bằng `Class<T>`
 
-## 1. Bài toán: nhiều loại giá trị trong cùng một vùng lưu trữ
+Khi một ứng dụng cần lưu nhiều đối tượng thuộc **các kiểu khác nhau**, đôi khi ta muốn lấy chúng ra bằng chính kiểu dữ liệu thay vì bằng một khóa chuỗi. Chẳng hạn, một vùng lưu trữ chứa một đối tượng cấu hình, một bộ đếm và một tên hiển thị: người gọi chỉ cần yêu cầu `Configuration.class`, `Integer.class` hoặc `String.class` là nhận lại giá trị có kiểu phù hợp.
 
-Một `Map<String, Object>` có thể chứa nhiều loại dữ liệu, nhưng nơi đọc thường phải tự ghi nhớ kiểu của từng khóa:
+Trong Java, có thể xây dựng API như vậy bằng **`Class<T>` làm khóa kiểu** (*type token*) và phương thức generic. Kỹ thuật thường được gọi là **typesafe heterogeneous container** — vùng chứa nhiều kiểu, với quan hệ giữa kiểu khóa và kiểu giá trị được kiểm tra khi sử dụng. Đây là ứng dụng thực tế của generics và reflection đã có từ Java 5, vẫn hữu ích trong Java hiện đại cho registry, context, dependency lookup đơn giản và kho dữ liệu gắn với loại đối tượng.
 
-```java
-String title = (String) values.get("title");
-Integer version = (Integer) values.get("version");
-```
+Bài học thuộc phần **Thiết kế API generic**: mục tiêu là hiểu hợp đồng kiểu, cách triển khai một vùng lưu trữ có thể kiểm tra lúc chạy, những giới hạn của `Class<T>` và cách chọn thiết kế phù hợp. Các ví dụ chính dùng cú pháp Java 5; cú pháp mới hơn được ghi chú riêng khi cần.
 
-Đây là đoạn minh họa, giả sử `values` là một map đã có dữ liệu. Chữ ký của map không nối khóa chuỗi với kiểu kết quả; một phép ghi sai có thể làm cast thất bại lúc chạy.
+## 1. Vấn đề: một vùng lưu trữ chứa nhiều kiểu
 
-Nếu bài toán cần **mỗi kiểu lớp có một giá trị**, có thể dùng chính đối tượng `Class<T>` làm khóa:
+Giả sử ứng dụng có ba giá trị:
 
 ```java
-TypeStore store = new TypeStore();
-store.put(String.class, "Java");
-store.put(Integer.class, 21);
-
-String title = store.find(String.class).orElseThrow();
-Integer version = store.find(Integer.class).orElseThrow();
+String displayName = "Cua hang A";
+Integer retryCount = Integer.valueOf(3);
+Configuration configuration = new Configuration("production");
 ```
 
-Khóa `String.class` vừa nhận diện ô lưu trữ vừa giữ quan hệ với kết quả `String`. Nơi gọi không cần viết cast.
-
-Mẫu này thường được gọi là vùng chứa nhiều kiểu có kiểm tra kiểu (typesafe heterogeneous container). Lớp chứa không có một tham số kiểu cố định cho toàn bộ dữ liệu; mỗi lời gọi `put` hoặc `find` có tham số kiểu riêng.
-
-Các quy tắc và API trong bài vẫn áp dụng trên Java hiện đại. Chương trình đầy đủ chạy bằng Java 17+.
-
-## 2. Class<T> mang thông tin gì?
-
-`Class<T>` là một đối tượng mô tả một lớp hoặc interface lúc chạy, có tham số kiểu nối với kiểu được mô tả:
-
-| Biểu thức | Kiểu tại thời điểm biên dịch |
-| --- | --- |
-| `String.class` | `Class<String>` |
-| `Integer.class` | `Class<Integer>` |
-| `Number.class` | `Class<Number>` |
-| `CharSequence.class` | `Class<CharSequence>` |
-| `String[].class` | `Class<String[]>` |
-
-Một đối tượng mô tả kiểu được truyền tường minh như vậy thường được gọi là thẻ kiểu (type token).
-
-Chữ ký:
-
-```java
-<T> void put(Class<T> type, T value)
-```
-
-nói rằng giá trị phải dùng được như kiểu mà khóa lớp mô tả. Chữ ký:
-
-```java
-<T> Optional<T> find(Class<T> type)
-```
-
-nối kiểu khóa được yêu cầu với kiểu phần tử của kết quả.
-
-Hai dòng trên là chữ ký để thảo luận; phần cài đặt đầy đủ ở mục 5.
-
-### 2.1. T được chọn theo từng lời gọi
-
-```java
-store.put(String.class, "Java"); // T = String.
-store.put(Integer.class, 21);    // T = Integer, giá trị được boxing.
-```
-
-Đây không phải một `TypeStore<Object>` mà nơi đọc phải cast thủ công. Cũng không phải một `TypeStore<T>` chỉ chứa một kiểu cho mọi khóa.
-
-Nếu khai báo lớp `class TypeStore<T>` rồi dùng `Map<Class<T>, T>`, ta đã cố định một `T` cho một thể hiện, làm mất mục tiêu chứa nhiều loại dữ liệu trong cùng vùng lưu trữ.
-
-## 3. Biểu diễn nội bộ và bất biến cần bảo vệ
-
-Có thể dùng:
-
-```java
-private final Map<Class<?>, Object> entries = new HashMap<>();
-```
-
-- `Class<?>` cho phép các khóa lớp khác nhau.
-- `Object` cho phép các giá trị thuộc các kiểu tham chiếu khác nhau.
-- Nhưng bản thân kiểu map chưa diễn đạt rằng mỗi giá trị phải phù hợp với lớp tại chính khóa của nó.
-
-Bất biến của vùng lưu trữ là:
-
-> Với mỗi cặp khóa–giá trị được giữ trong map, đối tượng giá trị phải là một thể hiện hợp lệ của kiểu mà khóa lớp mô tả.
-
-Cần giữ map private và cho mọi đường ghi đi qua API bảo vệ bất biến đó. Nếu trả map có thể sửa cho bên ngoài, toàn bộ hợp đồng của `find` có thể bị phá vỡ.
-
-### 3.1. Class.cast khôi phục quan hệ tại ranh giới đọc
-
-```java
-Object value = entries.get(type);
-T result = type.cast(value);
-```
-
-Đoạn minh họa giả sử đang ở trong phương thức có tham số `Class<T> type`.
-
-`type.cast` kiểm tra lớp thực tế của đối tượng theo thẻ kiểu rồi trả về `T`. Nếu đối tượng không phù hợp, nó ném `ClassCastException`. Nó không tạo hoặc chuyển đổi dữ liệu thành một đối tượng mới.
-
-Đây khác với viết `(T) value`: một cast sang biến kiểu không được kiểm tra không mang đầy đủ lớp thực thi của `T`. `Class<T>` là đối số bổ sung cung cấp thông tin lớp thật để kiểm tra.
-
-`Class.cast(null)` trả `null`. Bài này chọn cấm lưu giá trị `null`, để `Optional.empty()` khi đọc chỉ có nghĩa không có ánh xạ.
-
-### 3.2. Kiểm tra cả khi ghi
-
-Dù chữ ký `put(Class<T>, T)` đã giúp mã nguồn có kiểm tra kiểu truyền đúng dữ liệu, ta vẫn có thể gọi `type.cast(value)` trước khi lưu. Như vậy mọi đường ghi của phần cài đặt này đều thể hiện rõ cùng một kiểm tra runtime.
-
-Không cần `@SuppressWarnings("unchecked")` và không cần để cast ở nơi sử dụng.
-
-Nếu cố tình đi vòng qua kiểm tra generics bằng raw type, trình biên dịch có thể phát cảnh báo; kiểm tra `Class.cast` tại đường ghi vẫn giúp phát hiện đối tượng sai lớp ở ranh giới. Đó là lý do giữ kiểm tra này, không phải lý do sử dụng raw type.
-
-## 4. Chọn hợp đồng rõ ràng trước khi cài đặt
-
-Vùng lưu trữ trong bài có các quy tắc:
-
-1. Mỗi khóa lớp lưu tối đa một giá trị.
-2. Ghi lại cùng khóa sẽ thay thế giá trị trước đó.
-3. Khóa và giá trị phải khác `null`.
-4. Chỉ chấp nhận thẻ kiểu tham chiếu; từ chối thẻ kiểu nguyên thủy và `void.class`.
-5. Tìm theo **đúng khóa lớp**, không tự tìm qua các lớp con.
-6. Không tạo bản sao sâu của giá trị.
-7. Không cung cấp bảo đảm truy cập đồng thời.
-
-Những quyết định này không phải do generics tự áp đặt. Chúng là hợp đồng cụ thể của API đang thiết kế.
-
-### 4.1. Một đối tượng lớp không nhất thiết là một lớp có thể new
-
-Vùng lưu trữ chỉ nhận đối tượng đã tồn tại; không gọi hàm tạo của lớp. Vì vậy, khóa có thể là một interface hoặc một lớp trừu tượng:
-
-```java
-store.put(CharSequence.class, new StringBuilder("draft"));
-store.put(Number.class, 3.5);
-```
-
-Giá trị lần lượt dùng được như `CharSequence` và `Number`. Không cần tạo trực tiếp một `CharSequence` hoặc gọi `new Number()`.
-
-### 4.2. Khóa là kiểu yêu cầu, không tự động là lớp thực tế
-
-Một `Integer` có thể được lưu dưới khóa `Number.class` nếu đó là hợp đồng mà nơi gọi chọn:
-
-```java
-store.put(Number.class, 21);
-Number number = store.find(Number.class).orElseThrow();
-```
-
-Ở đây `T = Number`; kiểu thực tế của giá trị có thể là `Integer`. “Phù hợp với kiểu khóa” không có nghĩa “lớp thực tế phải bằng chính khóa”.
-
-## 5. Chương trình hoàn chỉnh
-
-Lưu thành `ClassStoreDemo.java`:
+`Configuration` ở đây chỉ là lớp ứng dụng giả định, đại diện cho một đối tượng cấu hình. Nếu muốn gom các giá trị vào một kho chung, ta có thể bắt đầu bằng `Map<String, Object>`:
 
 ```java
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
 
-public class ClassStoreDemo {
-    static final class TypeStore {
-        private final Map<Class<?>, Object> entries = new HashMap<>();
+Map<String, Object> data = new HashMap<String, Object>();
+data.put("displayName", "Cua hang A");
+data.put("retryCount", Integer.valueOf(3));
 
-        private static <T> Class<T> referenceType(Class<T> type) {
-            Objects.requireNonNull(type, "type");
-            if (type.isPrimitive()) {
-                throw new IllegalArgumentException(
-                        "Use reference type tokens");
-            }
-            return type;
+String name = (String) data.get("displayName");
+```
+
+Thiết kế này linh hoạt nhưng có một nhược điểm: **khóa chuỗi không mang theo quan hệ kiểu**. Trình biên dịch không thể phát hiện trường hợp đọc nhầm:
+
+```java
+// Biên dịch được, nhưng ném ClassCastException khi chạy:
+// Integer count = (Integer) data.get("displayName");
+```
+
+Nếu trường hợp sử dụng thực sự là **mỗi kiểu có một giá trị được đăng ký**, ta có thể dùng đối tượng `Class<T>` làm khóa:
+
+```java
+registry.put(String.class, "Cua hang A");
+registry.put(Integer.class, Integer.valueOf(3));
+
+String name = registry.get(String.class);
+Integer count = registry.get(Integer.class);
+```
+
+Hai lời gọi `get` có **kiểu trả về khác nhau** vì tham số `Class<T>` xác định `T`. Đoạn mã giả định đã có lớp `TypeRegistry` sẽ được triển khai đầy đủ ở phần sau.
+
+## 2. `Class<T>` là một khóa mang thông tin kiểu
+
+Mỗi đối tượng `Class` đại diện cho một lớp, interface, mảng hoặc kiểu nguyên thủy tại runtime. Với lớp tham chiếu thông thường, `String.class` có kiểu tĩnh `Class<String>`, còn `Integer.class` có kiểu tĩnh `Class<Integer>`.
+
+```java
+Class<String> stringType = String.class;
+Class<Integer> integerType = Integer.class;
+Class<?> someType = Number.class;
+```
+
+Trong `Class<T>`, `T` kết nối **kiểu được mô tả bởi khóa** với **kiểu giá trị mà API nhận hoặc trả về**. `Class<?>` phù hợp khi chỉ cần lưu một đối tượng `Class` bất kỳ mà không cần biết ngay kiểu cụ thể.
+
+`Class<T>` còn cung cấp những phép kiểm tra runtime hữu ích:
+
+| API | Ý nghĩa | Ví dụ |
+| --- | --- | --- |
+| `type.isInstance(value)` | Hỏi đối tượng có phải thể hiện của kiểu được mô tả hay không | `String.class.isInstance("A")` là `true` |
+| `type.cast(value)` | Kiểm tra và trả giá trị với kiểu `T`; sai kiểu thì ném `ClassCastException` | `String.class.cast("A")` trả về `String` |
+| `type.isAssignableFrom(other)` | Kiểm tra khả năng gán theo quan hệ lớp/interface runtime | `Number.class.isAssignableFrom(Integer.class)` là `true` |
+
+`Class.cast(null)` trả về `null`. `Class.isInstance(null)` trả về `false`. Do đó, **chính API vùng lưu trữ phải quyết định có chấp nhận `null` hay không**.
+
+## 3. Vì sao bản đồ bên trong có kiểu `Map<Class<?>, Object>`?
+
+Một `Map<K, V>` thông thường quy định **một kiểu giá trị `V` chung cho mọi khóa**. Nhưng ở vùng lưu trữ theo kiểu, mỗi khóa lại gắn với một kiểu giá trị khác:
+
+| Khóa | Kiểu giá trị tương ứng |
+| --- | --- |
+| `String.class` | `String` |
+| `Integer.class` | `Integer` |
+| `Configuration.class` | `Configuration` |
+
+Java không biểu diễn trực tiếp được quy tắc “với từng khóa `Class<T>`, giá trị của khóa ấy luôn là `T`” trong tham số kiểu `V` của `Map<K, V>`. Vì vậy, **phần triển khai nội bộ** có thể dùng:
+
+```java
+private final Map<Class<?>, Object> values =
+        new HashMap<Class<?>, Object>();
+```
+
+Vùng chứa này không tự bảo đảm quan hệ khóa–giá trị ở cấp độ `Map`. Sự an toàn kiểu đến từ **lớp bao đóng**: giữ bản đồ `private`, chỉ cung cấp các phương thức generic có kiểm tra nhất quán, và không cho người gọi sửa trực tiếp bản đồ.
+
+Chữ ký quan trọng là:
+
+```java
+public <T> void put(Class<T> type, T value);
+public <T> T get(Class<T> type);
+```
+
+Ở `put`, cùng tham số `T` xuất hiện trong `Class<T>` và `T value`: kiểu giá trị phải tương thích với kiểu được truyền làm khóa. Ở `get`, `T` xuất hiện trong `Class<T>` và kiểu trả về `T`: kiểu của khóa điều khiển kiểu tĩnh của kết quả.
+
+Một chữ ký như `Object get(Class<?> type)` sẽ bỏ lỡ lợi ích này vì người gọi phải ép kiểu. Ngược lại, viết `<T> T get(Class<T> type)` giúp trình biên dịch gắn chặt đầu vào và đầu ra trong từng lời gọi.
+
+## 4. Triển khai `TypeRegistry` an toàn kiểu
+
+Đây là một triển khai hoàn chỉnh cho **một giá trị trên mỗi khóa `Class`**:
+
+```java
+import java.util.HashMap;
+import java.util.Map;
+
+public final class TypeRegistry {
+    private final Map<Class<?>, Object> values =
+            new HashMap<Class<?>, Object>();
+
+    public <T> void put(Class<T> type, T value) {
+        checkType(type);
+        if (value == null) {
+            throw new NullPointerException("value");
         }
 
-        <T> void put(Class<T> type, T value) {
-            Class<T> checkedType = referenceType(type);
-            Objects.requireNonNull(value, "value");
-            entries.put(checkedType, checkedType.cast(value));
-        }
-
-        <T> Optional<T> find(Class<T> type) {
-            Class<T> checkedType = referenceType(type);
-            Object value = entries.get(checkedType);
-            return Optional.ofNullable(checkedType.cast(value));
-        }
+        // Kiểm tra runtime trước khi ghi vào vùng lưu trữ.
+        values.put(type, type.cast(value));
     }
 
-    public static void main(String[] args) {
-        TypeStore store = new TypeStore();
-        store.put(String.class, "Java");
-        store.put(Integer.class, 21);
+    public <T> T get(Class<T> type) {
+        checkType(type);
+        return type.cast(values.get(type));
+    }
 
-        String title = store.find(String.class).orElseThrow();
-        Integer version = store.find(Integer.class).orElseThrow();
+    public boolean contains(Class<?> type) {
+        checkType(type);
+        return values.containsKey(type);
+    }
 
-        System.out.println("title = " + title);
-        System.out.println("version = " + version);
-        System.out.println("number before = "
-                + store.find(Number.class).isPresent());
+    public <T> T remove(Class<T> type) {
+        checkType(type);
+        return type.cast(values.remove(type));
+    }
 
-        store.put(Number.class, 3.5);
-        Number number = store.find(Number.class).orElseThrow();
-        System.out.println("number after = " + number);
-
-        store.put(String.class, "Java Learning");
-        System.out.println("updated title = "
-                + store.find(String.class).orElseThrow());
-        System.out.println("missing boolean = "
-                + store.find(Boolean.class).isEmpty());
-
-        try {
-            store.put(int.class, 7);
-        } catch (IllegalArgumentException failure) {
-            System.out.println("primitive token = rejected");
+    private static void checkType(Class<?> type) {
+        if (type == null) {
+            throw new NullPointerException("type");
         }
-
-        // Không biên dịch nếu bật các dòng sau:
-        // store.put(Integer.class, "twenty-one");
-        // String wrong = store.find(Integer.class).orElseThrow();
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Thiết kế có các quy ước rõ ràng:
 
-```shell
-javac --release 17 -Xlint:all ClassStoreDemo.java
-java ClassStoreDemo
-```
+1. **Khóa không được `null`**: `put`, `get`, `contains` và `remove` đều kiểm tra trước khi sử dụng.
+2. **Giá trị đăng ký không được `null`**: `put` từ chối `null`; nhờ đó `get(type) == null` có nghĩa là chưa có giá trị cho khóa ấy trong điều kiện không có can thiệp ngoài API.
+3. **Mỗi `Class` có tối đa một giá trị**: gọi `put` lần nữa với cùng khóa sẽ thay thế giá trị trước.
+4. **Bản đồ không lộ ra ngoài**: người dùng không thể gán trực tiếp một `Object` tùy ý cho khóa `String.class` qua tham chiếu `Map`.
+5. **Kiểm tra ở biên API**: `Class.cast` được dùng cả lúc lưu lẫn lúc đọc để tăng khả năng phát hiện sai kiểu nếu người gọi cố ý đi vòng qua kiểm tra generic.
 
-Stdout chính xác:
+Không cần dùng `@SuppressWarnings("unchecked")` hay viết phép ép kiểu `(T)` trong hai phương thức trên.
 
-```text
-title = Java
-version = 21
-number before = false
-number after = 3.5
-updated title = Java Learning
-missing boolean = true
-primitive token = rejected
-```
-
-Các dòng output kiểm chứng những khía cạnh khác nhau:
-
-- Hai loại giá trị được đọc ra bằng đúng kiểu mà khóa yêu cầu.
-- Có khóa `Integer.class` không làm khóa `Number.class` tự tồn tại.
-- Ghi `Number.class` tạo ánh xạ riêng.
-- Ghi lần hai vào `String.class` thay thế giá trị.
-- Không có khóa `Boolean.class` thì kết quả rỗng.
-- Thẻ kiểu nguyên thủy bị chặn theo hợp đồng đã công bố.
-
-Hai dòng sai kiểu ở cuối bị đánh dấu rõ. Dòng đầu không thỏa cùng một `T` cho `Class<Integer>` và chuỗi; dòng sau cố nhận một `Integer` bằng biến `String`.
-
-## 6. Các trường hợp biên cần hiểu đúng
-
-### 6.1. Tra cứu chính xác khác với tìm theo quan hệ kế thừa
+### 4.1. Dùng nhiều loại dữ liệu trong cùng một registry
 
 ```java
-store.put(Integer.class, 21);
-Optional<Number> result = store.find(Number.class);
+TypeRegistry registry = new TypeRegistry();
+
+registry.put(String.class, "Cua hang A");
+registry.put(Integer.class, Integer.valueOf(3));
+registry.put(Boolean.class, Boolean.TRUE);
+
+String name = registry.get(String.class);
+Integer retries = registry.get(Integer.class);
+Boolean enabled = registry.get(Boolean.class);
+
+System.out.println(name);    // Cua hang A
+System.out.println(retries); // 3
+System.out.println(enabled); // true
 ```
 
-Với một store mới chỉ có ánh xạ đó, `result` rỗng. Map tra đúng khóa, không duyệt toàn bộ để tìm một giá trị có thể dùng như `Number`.
+Mỗi lời gọi `get` có kiểu trả về được suy ra từ khóa `Class<T>`. Nếu chỉ cần một giá trị cụ thể, người gọi không phải kiểm tra hoặc ép kiểu bằng tay.
 
-Nếu muốn hỗ trợ tra theo kiểu cha, cần một API khác và quy tắc giải quyết xung đột. Ví dụ có cả giá trị `Integer` và `Double` thì yêu cầu `Number` chọn cái nào? Không nên tự thêm kiểu tra cứu đa hình khi hợp đồng chỉ định khóa chính xác.
-
-### 6.2. int.class không phải Integer.class
-
-Điểm dễ bất ngờ là kiểu của biểu thức `int.class` trong mã nguồn là `Class<Integer>`, nhưng đối tượng lớp đó vẫn mô tả **kiểu nguyên thủy int**. Nó khác `Integer.class`.
-
-`Class.cast` của thẻ kiểu nguyên thủy không thực hiện unboxing để nhận một đối tượng wrapper như `Integer`. Vì thế, chữ ký `Class<T>` một mình chưa đủ để tránh trường hợp này.
-
-Hàm `referenceType` dùng `isPrimitive()` để từ chối các thẻ kiểu nguyên thủy, bao gồm `void.class`. Nơi gọi muốn lưu số nguyên hãy dùng `Integer.class`.
-
-Một API khác có thể chọn chuẩn hóa thẻ kiểu nguyên thủy thành wrapper, nhưng phải định nghĩa cách chuẩn hóa nhất quán cho cả đọc lẫn ghi. Bài này chọn quy tắc từ chối để giữ hợp đồng đơn giản.
-
-### 6.3. Giá trị mutable vẫn được chia sẻ
+### 4.2. Trình biên dịch ngăn lưu sai kiểu
 
 ```java
-StringBuilder draft = new StringBuilder("a");
-store.put(CharSequence.class, draft);
-draft.append("b");
+TypeRegistry registry = new TypeRegistry();
 
-CharSequence value = store.find(CharSequence.class).orElseThrow();
-System.out.println(value); // ab
+registry.put(Integer.class, Integer.valueOf(8)); // Hợp lệ
+
+// Không biên dịch: String không phải Integer.
+// registry.put(Integer.class, "eight");
+
+// Không biên dịch: không thể nhận Integer từ khóa String.class.
+// Integer invalid = registry.get(String.class);
 ```
 
-Vùng lưu trữ giữ tham chiếu đến đối tượng. Nó không sao chép sâu hoặc biến `StringBuilder` thành bất biến. Nếu cần cách ly trạng thái, phải bổ sung hợp đồng sao chép hoặc dùng giá trị bất biến phù hợp.
+Phép kiểm tra diễn ra ngay khi biên dịch vì kiểu `T` trong hai vị trí của chữ ký phải nhất quán.
 
-### 6.4. Class<?> làm khóa vẫn phân biệt danh tính lớp
+## 5. Vì sao vẫn gọi `type.cast(value)` lúc lưu?
 
-Không nên thay khóa bằng `type.getName()` rồi giả định tương đương. Hai lớp có cùng tên nhị phân nhưng được định nghĩa bởi các class loader khác nhau có thể là các kiểu khác nhau lúc chạy.
+Với mã generic được sử dụng đúng cách, `put(Class<T>, T)` đã cung cấp an toàn kiểu tại thời điểm biên dịch. Tuy nhiên, Java vẫn cho phép tồn tại **raw type**, ép kiểu không kiểm tra và mã được biên dịch riêng. Chúng có thể phá vỡ các giả định của generics.
 
-Giữ chính đối tượng `Class` làm khóa bảo toàn cách Java nhận diện kiểu thực thi. Với môi trường nạp plugin hoặc lớp động, cũng cần cân nhắc vòng đời vùng lưu trữ vì các khóa và giá trị có thể giữ tham chiếu đến lớp và class loader.
-
-## 7. Giới hạn quan trọng: không mô tả được mọi kiểu có tham số
-
-Không có class literal:
+Ví dụ sau chỉ nhằm minh họa lỗi cần phòng tránh:
 
 ```java
-// Không hợp lệ:
-// List<String>.class
+TypeRegistry registry = new TypeRegistry();
+Class rawType = Integer.class; // Raw type: nên tránh.
+
+// Có cảnh báo unchecked tại lời gọi; type.cast sẽ ném
+// ClassCastException thay vì đưa String vào khóa Integer.class.
+// registry.put(rawType, "sai kieu");
 ```
 
-`List.class` chỉ mô tả lớp/interface `List`; nó không mang riêng đối số kiểu `String` hay `Integer`. Do đó, mẫu dùng một `Class` làm khóa không phân biệt trực tiếp hai ô:
+Nếu triển khai chỉ viết `values.put(type, value)`, đối số sai kiểu đi qua raw type có thể được lưu vào `Map`; người đọc hợp lệ sau đó mới gặp lỗi. Kiểm tra `type.cast(value)` **trước khi đưa vào bản đồ** giúp từ chối giá trị không tương thích ngay tại biên ghi.
 
-```text
-List<String>
-List<Integer>
-```
+`Class.cast` dùng thông tin lớp runtime thực sự, không phục hồi được đối số generic đã bị xóa. Nó chỉ bảo đảm giá trị là thể hiện của lớp hoặc interface được dùng làm khóa (hoặc lớp con/kiểu triển khai tương ứng).
 
-`Class.cast` cũng không duyệt toàn bộ danh sách để kiểm tra kiểu từng phần tử. Nó kiểm tra sự phù hợp với lớp hoặc interface mà thẻ kiểu mô tả.
+## 6. Lấy dữ liệu theo **đúng khóa kiểu**, không phải tự tìm kiểu cha
 
-Nếu cần nhận diện kiểu có tham số đầy đủ, phải có mô hình mô tả kiểu phong phú hơn và quy tắc xác thực dữ liệu tương ứng. Việc giữ một `java.lang.reflect.Type` hoặc một đối tượng mô tả kiểu không tự động bảo đảm mọi phần tử bên trong dữ liệu động đúng kiểu; cần kiểm soát cách dữ liệu được tạo, ghi và giải mã.
-
-Đừng chuyển `List.class` thành một `Class<List<String>>` bằng cast không được kiểm tra để giả lập thông tin không tồn tại.
-
-## 8. Khi một lớp cần nhiều giá trị khác nhau
-
-Mẫu trong bài phù hợp với một giá trị trên mỗi kiểu. Nó không đủ để phân biệt hai chuỗi như `host` và `username`:
+Một registry dựa trên `Map<Class<?>, Object>` thực hiện **tra cứu theo chính đối tượng `Class` làm khóa**:
 
 ```java
-store.put(String.class, "example.test");
-store.put(String.class, "alice");
+TypeRegistry registry = new TypeRegistry();
+registry.put(Integer.class, Integer.valueOf(12));
+
+Integer i = registry.get(Integer.class); // 12
+Number n = registry.get(Number.class);   // null: chưa đăng ký Number.class
 ```
 
-Lời gọi thứ hai thay thế lời gọi thứ nhất. Đây là hành vi theo thiết kế.
+`Integer` là lớp con của `Number`, nhưng `Integer.class` và `Number.class` là **hai khóa khác nhau**. `Map.get(Number.class)` không tự tìm giá trị đã đăng ký dưới `Integer.class`.
 
-Các hướng phù hợp tùy bài toán:
+Nếu người gọi muốn đăng ký giá trị như một `Number`, có thể chọn khóa `Number.class` một cách tường minh:
 
-- Dùng kiểu nghiệp vụ khác nhau, chẳng hạn cấu hình kết nối và thông tin người dùng.
-- Dùng khóa có định danh riêng kèm kiểu, ví dụ một mô hình `Key<T>`.
-- Dùng một cấu trúc có tên trường rõ ràng nếu tập dữ liệu ổn định và đã biết trước.
+```java
+registry.put(Number.class, Integer.valueOf(24));
+Number asNumber = registry.get(Number.class); // 24
 
-Không cần tạo một vùng lưu trữ tổng quát cho mọi nhóm trường dữ liệu. Một lớp cấu hình hoặc record có tên thành phần rõ ràng thường dễ hiểu hơn khi cấu trúc không thay đổi.
+Integer original = registry.get(Integer.class); // Vẫn là 12
+```
 
-Nếu chọn `Key<T>`, cần thiết kế lại bất biến và cách xác thực của nó; không thể coi việc bỏ `Class<T>` là vẫn tự giữ nguyên khả năng kiểm tra của `Class.cast`.
+Điều này không mâu thuẫn với `Class.cast`: `Number.class.cast(Integer.valueOf(24))` hợp lệ, vì một `Integer` là một `Number`.
 
-## 9. Ownership, mở rộng và truy cập đồng thời
+Nếu sản phẩm yêu cầu tra cứu **theo lớp cha/interface** (*assignable lookup*), cần thiết kế thuật toán riêng dùng `isAssignableFrom`, xác định thứ tự ưu tiên khi có nhiều ứng viên và xử lý trường hợp mơ hồ. Không nên âm thầm trộn tra cứu theo khóa chính xác với tra cứu theo quan hệ kế thừa: hai hợp đồng có kết quả khác nhau.
 
-Phần cài đặt dùng `HashMap`, nên không tự an toàn khi nhiều luồng cùng đọc/ghi. Generics và `Class.cast` kiểm soát quan hệ kiểu, không cung cấp đồng bộ hóa.
+## 7. Giới hạn quan trọng: `Class<T>` không đại diện đầy đủ cho kiểu generic lồng nhau
 
-Nếu cần mở rộng, hãy giữ các nguyên tắc:
+Trong Java 5, các đối số kiểu của phần lớn kiểu generic bị **xóa kiểu** (*type erasure*) ở runtime. Chẳng hạn, `List<String>` và `List<Integer>` đều có cùng lớp runtime `ArrayList` khi được tạo bằng `new ArrayList<...>()`.
 
-1. Mọi đường thêm hoặc thay thế dữ liệu phải bảo vệ cùng bất biến khóa–giá trị.
-2. Không để bên ngoài sửa map nội bộ.
-3. Thao tác xóa nên giữ quan hệ với khóa, chẳng hạn `<T> Optional<T> remove(Class<T> type)`.
-4. Thao tác “tìm hoặc tạo” cần hợp đồng về cạnh tranh, số lần gọi factory và khả năng tạo trùng; đổi sang map đồng thời không tự giải quyết mọi chuỗi thao tác.
-5. Chính sách vòng đời của dịch vụ hoặc tài nguyên được lưu phải tách khỏi việc kiểm tra kiểu.
+```java
+import java.util.ArrayList;
+import java.util.List;
 
-Nếu mục đích là ghi nhận một vài đối tượng dịch vụ đã tạo, mẫu nhỏ này có thể đủ. Nếu cần khởi tạo phụ thuộc, quản lý tài nguyên, phạm vi sống và xử lý vòng phụ thuộc, đó là trách nhiệm bổ sung của một hệ thống quản lý thành phần.
+List<String> names = new ArrayList<String>();
+List<Integer> scores = new ArrayList<Integer>();
 
-## 10. Cách tự đánh giá một thiết kế Class<T>
+System.out.println(names.getClass() == scores.getClass()); // true
+```
 
-Một thiết kế có thể giải thích rõ:
+`List.class` là khóa cho kiểu raw `List`; không có cú pháp `List<String>.class`:
 
-- `Class<T>` ở đầu vào nối với `T` ở giá trị hoặc kết quả.
-- Cấu trúc nội bộ chưa tự chứng minh quan hệ từng cặp; phần cài đặt đóng kín bảo vệ nó.
-- `Class.cast` kiểm tra kiểu thật tại ranh giới, không chỉ che cảnh báo.
-- Khóa chính xác, ghi đè, vắng mặt, `null` và thẻ kiểu nguyên thủy đều có quy tắc.
-- Kiểu có tham số lồng nhau, nhiều giá trị cùng lớp và truy cập đồng thời có giới hạn rõ ràng.
+```java
+Class<?> listType = List.class; // Hợp lệ
 
-Khi các điều đó được xác định, nơi gọi có thể đọc đúng kiểu bằng khóa lớp và để vùng lưu trữ chịu trách nhiệm duy trì quan hệ kiểu.
+// Không biên dịch:
+// Class<List<String>> typedList = List<String>.class;
+```
 
-## Tài liệu đối chiếu
+Vì vậy, `Class.cast` có thể xác nhận một đối tượng là `List`, nhưng **không kiểm tra mọi phần tử trong đó có kiểu `String` hay `Integer`**. Với registry dùng `Class<T>`, `List.class` cũng chỉ là **một khóa**: không thể dùng nó để phân biệt độc lập “danh sách chuỗi” và “danh sách số nguyên” theo đối số kiểu.
 
-- [Java Class API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `Class<T>`, `cast`, `isPrimitive` và thông tin lớp lúc chạy.
-- [JLS §15.8.2 — Class Literals](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.8.2): kiểu của các biểu thức như `String.class` và `int.class`.
-- [Java Map API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): ánh xạ theo khóa và hành vi ghi đè.
+Nếu cần lưu nhiều giá trị có cùng lớp runtime nhưng khác kiểu generic, hãy cân nhắc một **khóa có danh tính riêng và tham số kiểu** (`Key<T>`), hoặc dùng biểu diễn kiểu đầy đủ hơn cùng cơ chế kiểm tra dữ liệu phù hợp. Không nên ép `Class<T>` làm việc vượt quá khả năng biểu đạt của nó.
+
+### 7.1. Phân biệt `Class<?>` và `Class<T>`
+
+`Class<?>` thích hợp cho **nơi lưu nhiều khóa thuộc các lớp khác nhau**, như kiểu `Map<Class<?>, Object>`. `Class<T>` thích hợp cho **chữ ký method** khi cần ràng buộc kiểu đầu vào và đầu ra:
+
+```java
+public <T> T get(Class<T> type) {
+    return type.cast(values.get(type));
+}
+```
+
+Nếu thay bằng `Object get(Class<?> type)`, người gọi sẽ mất thông tin kiểu tĩnh và phải ép kiểu:
+
+```java
+// Chữ ký kém hữu ích cho use case này:
+// public Object get(Class<?> type);
+```
+
+Hai vai trò này bổ sung nhau: **wildcard trong lưu trữ nội bộ**, **tham số kiểu có tên ở biên API**.
+
+## 8. Những lựa chọn thiết kế cần quyết định rõ
+
+### 8.1. Một hay nhiều giá trị cho mỗi kiểu?
+
+Ví dụ `TypeRegistry` giữ **một giá trị theo mỗi `Class`**. Điều đó phù hợp khi đăng ký một instance cấu hình, một service hoặc một đối tượng context của từng kiểu. Nhưng một hệ thống có nhiều `String` khác nhau (tên người dùng, mã phiên, địa chỉ...) không nên cố phân biệt bằng cùng khóa `String.class`.
+
+Khi cần nhiều giá trị của cùng kiểu, hãy dùng khóa phân biệt danh tính (ví dụ `Key<T>` có tên/ID), hoặc cấu trúc rõ nghĩa hơn như một đối tượng context có các trường được định nghĩa cụ thể. Nếu cần nhiều phần tử **cùng loại**, một `List<T>` thông thường có thể phù hợp hơn.
+
+### 8.2. Vắng mặt và `null`
+
+Triển khai trong bài từ chối `null` lúc `put`. Vì vậy `get(type) == null` có nghĩa là không có đăng ký; `contains(type)` cho biết sự tồn tại rõ hơn khi cần.
+
+Nếu yêu cầu nghiệp vụ cho phép lưu `null`, phải thiết kế rõ cách phân biệt “không có khóa” với “có khóa nhưng giá trị `null`”, ví dụ dùng `containsKey` hoặc một kiểu kết quả chuyên biệt. Không thể dùng `Class.cast` để giải quyết sự vắng mặt: `type.cast(null)` cũng trả `null`.
+
+### 8.3. Khả năng thay đổi và vòng đời dữ liệu
+
+`put` hiện ghi đè giá trị khi trùng khóa; `remove` xóa giá trị; `get` trả lại **cùng tham chiếu** đang lưu. Nếu đối tượng được lưu có thể thay đổi trạng thái, bên nhận vẫn có thể sửa nội dung của nó. An toàn kiểu **không đồng nghĩa** với bất biến hay độc lập dữ liệu.
+
+Ứng dụng nên tự xác định quy định về ghi đè, quyền sửa đối tượng được lưu và thời điểm giải phóng dữ liệu. Với registry có vòng đời dài, các đối tượng vẫn được giữ tham chiếu cho tới khi bị thay/xóa hoặc registry không còn được giữ nữa.
+
+### 8.4. An toàn khi nhiều luồng truy cập
+
+`HashMap` **không an toàn** cho các luồng đồng thời đọc và sửa mà không phối hợp. Nếu registry là trạng thái dùng chung cho nhiều luồng, cần cơ chế đồng bộ phù hợp; một lựa chọn trong thư viện Java từ Java 5 là `ConcurrentHashMap<Class<?>, Object>`.
+
+```java
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+
+private final ConcurrentMap<Class<?>, Object> values =
+        new ConcurrentHashMap<Class<?>, Object>();
+```
+
+Đây là ví dụ về **kiểu trường thay thế bên trong lớp** khi có yêu cầu truy cập đồng thời. Các phép `get`, `put`, `remove` riêng lẻ có đặc tính đồng thời của `ConcurrentHashMap`; những chuỗi thao tác phức hợp như “nếu chưa có thì tạo rồi ghi” cần thêm thiết kế đúng về tính nguyên tử. Không nên tự kết luận rằng thay `HashMap` là đủ cho mọi bất biến nghiệp vụ.
+
+### 8.5. Kiểu nguyên thủy và class loader
+
+Khi lưu số nguyên, hãy dùng `Integer.class` và đối tượng `Integer`, không dùng `int.class` làm khóa cho một đối tượng kiểu `Integer`. `int.class` là một đối tượng `Class` đại diện cho **kiểu nguyên thủy**; không có thể hiện đối tượng của kiểu `int` để `Class.cast` kiểm tra như với lớp bao.
+
+Đối tượng `Class` còn gắn với **lớp được nạp bởi class loader cụ thể**. Hai lớp có cùng tên đầy đủ nhưng do các class loader khác nhau nạp có thể tạo ra **hai khóa `Class` khác nhau**. Trong ứng dụng có plugin hoặc cơ chế nạp lớp động, sự khác biệt này có thể ảnh hưởng trực tiếp đến kết quả tra cứu.
+
+## 9. Chương trình Java 5 hoàn chỉnh
+
+Đặt mã sau vào `TypeRegistryDemo.java` để chạy ví dụ tự chứa. Lớp `TypeRegistry` được viết lồng bên trong để toàn bộ chương trình nằm trong một tệp. Các API và cú pháp sử dụng đều có trong Java 5.
+
+```java
+import java.util.HashMap;
+import java.util.Map;
+
+public class TypeRegistryDemo {
+    public static final class TypeRegistry {
+        private final Map<Class<?>, Object> values =
+                new HashMap<Class<?>, Object>();
+
+        public <T> void put(Class<T> type, T value) {
+            if (type == null || value == null) {
+                throw new NullPointerException("type/value");
+            }
+            values.put(type, type.cast(value));
+        }
+
+        public <T> T get(Class<T> type) {
+            requireType(type);
+            return type.cast(values.get(type));
+        }
+
+        public boolean contains(Class<?> type) {
+            requireType(type);
+            return values.containsKey(type);
+        }
+
+        public <T> T remove(Class<T> type) {
+            requireType(type);
+            return type.cast(values.remove(type));
+        }
+
+        private static void requireType(Class<?> type) {
+            if (type == null) {
+                throw new NullPointerException("type");
+            }
+        }
+    }
+
+    public static final class Configuration {
+        private final String environment;
+
+        public Configuration(String environment) {
+            this.environment = environment;
+        }
+
+        public String getEnvironment() {
+            return environment;
+        }
+    }
+
+    public static void main(String[] args) {
+        TypeRegistry registry = new TypeRegistry();
+
+        registry.put(String.class, "Ung dung A");
+        registry.put(Integer.class, Integer.valueOf(3));
+        registry.put(Configuration.class,
+                new Configuration("production"));
+
+        String title = registry.get(String.class);
+        Integer retries = registry.get(Integer.class);
+        Configuration config = registry.get(Configuration.class);
+
+        System.out.println(title);                   // Ung dung A
+        System.out.println(retries);                 // 3
+        System.out.println(config.getEnvironment()); // production
+        System.out.println(registry.contains(Long.class)); // false
+
+        // Khóa Number.class độc lập với khóa Integer.class.
+        registry.put(Number.class, Integer.valueOf(8));
+        Number number = registry.get(Number.class);
+        System.out.println(number);                  // 8
+        System.out.println(registry.get(Integer.class));   // 3
+
+        registry.remove(String.class);
+        System.out.println(registry.get(String.class) == null); // true
+
+        // Không biên dịch nếu bỏ dấu //:
+        // registry.put(Integer.class, "khong phai so");
+        // Integer invalid = registry.get(String.class);
+    }
+}
+```
+
+Kết quả minh họa hai điều: người gọi sử dụng đúng kiểu trả về mà không ép kiểu, và các lớp có quan hệ kế thừa vẫn có **khóa độc lập** trừ khi người lập trình chủ động đăng ký thêm theo kiểu cha.
+
+## 10. So sánh với các lựa chọn API khác
+
+| Nhu cầu | Thiết kế phù hợp | Lý do |
+| --- | --- | --- |
+| Mỗi lớp/interface đăng ký tối đa một giá trị | `TypeRegistry` với `Class<T>` | Khóa kiểu xác định kiểu giá trị khi lấy ra |
+| Có nhiều giá trị cùng một kiểu, cần tên/ID riêng | `Key<T>` có danh tính hoặc cấu trúc miền nghiệp vụ | `Class<T>` một mình không phân biệt được các vai trò cùng kiểu |
+| Toàn bộ phần tử đều thuộc một kiểu | `List<T>` hoặc `Map<K, T>` | Không cần vùng chứa nhiều kiểu |
+| Cần kiểm tra dữ liệu kiểu `List<String>` nhận từ nguồn ngoài | Kiểm tra từng phần tử và tạo bản sao kiểu rõ ràng | `Class<List<String>>` không có class literal phù hợp |
+| Cần registry dùng chung giữa nhiều luồng | API generic với cơ chế đồng bộ/concurrent map | An toàn kiểu và an toàn luồng là hai yêu cầu độc lập |
+
+Một API tốt chỉ nên dùng registry theo kiểu khi **kiểu của đối tượng thực sự là danh tính tra cứu**. Nếu nghiệp vụ vốn có trường rõ ràng như `orderId`, `customerName`, `amount`, một lớp dữ liệu có thuộc tính cụ thể thường giúp người đọc hiểu hợp đồng tốt hơn và dễ kiểm tra quy tắc miền nghiệp vụ.
+
+## 11. Những lỗi thiết kế thường gặp
+
+**Dùng `Object get(Class<?> type)` rồi ép kiểu ở khắp nơi:** Cách này không thể hiện mối liên hệ giữa đầu vào `Class<T>` và kết quả `T`. Hãy để generic method giữ quan hệ đó ngay trong chữ ký.
+
+**Công khai `Map<Class<?>, Object>` cho mã bên ngoài sửa:** Người dùng có thể đặt `String` dưới khóa `Integer.class` mà trình biên dịch không phát hiện. Giữ bản đồ ở phạm vi `private`, đi qua API có kiểm tra.
+
+**Chỉ ép kiểu `(T) value` trong phương thức generic:** Vì *type erasure*, ép kiểu về `T` có thể không kiểm tra đúng lớp cụ thể ngay lúc ghi. `type.cast(value)` thực hiện kiểm tra bằng đối tượng `Class` được cung cấp.
+
+**Nghĩ rằng `get(Number.class)` sẽ lấy được bản ghi của `Integer.class`:** Đây là hai khóa khác nhau. Tra cứu theo kiểu cha cần chính sách riêng, kể cả khi có nhiều lớp con phù hợp.
+
+**Dùng `List.class` để phân biệt `List<String>` và `List<Integer>`:** Đối số generic không được `Class` giữ đủ để kiểm tra; cả hai cùng có khóa `List.class`.
+
+**Đồng nhất an toàn kiểu với an toàn luồng hoặc bất biến:** Registry có thể trả đúng lớp nhưng vẫn gặp cập nhật đồng thời không an toàn hoặc đối tượng bên trong bị sửa từ nơi khác.
+
+## 12. Bài tập thực hành
+
+1. Viết lại `TypeRegistry` với phương thức `<T> T getOrDefault(Class<T> type, T fallback)`. Giữ kiểm tra kiểu runtime đối với `fallback` theo khóa đã nhận, và chỉ trả giá trị dự phòng khi chưa có đăng ký.
+2. Thêm `<T> boolean has(Class<T> type)` và phân tích lý do phương thức này không nhất thiết cần tham số kiểu `T` ở chữ ký nếu chỉ quan tâm sự tồn tại của khóa.
+3. Đăng ký `Integer.class` và `Number.class` với hai giá trị khác nhau; dự đoán kết quả mỗi lời gọi `get`. Sau đó thay thế giá trị cho `Integer.class` và kiểm tra rằng `Number.class` không bị thay đổi.
+4. Giải thích vì sao `registry.put(List.class, ...)` không xác minh được các phần tử thuộc `String`. Đề xuất cách lưu hai danh sách có vai trò khác nhau mà không ép kiểu unchecked.
+5. Nếu nhiều luồng cùng gọi `put`/`get`, hãy thay bản đồ nội bộ bằng `ConcurrentHashMap` rồi xác định tình huống nào vẫn cần thao tác nguyên tử ở mức nghiệp vụ.
+
+**Ghi nhớ:** `Class<T>` giúp biểu diễn **mối quan hệ giữa khóa kiểu và giá trị** trong chữ ký phương thức. Vùng chứa nội bộ thường là `Map<Class<?>, Object>`, còn an toàn kiểu được bảo đảm bằng việc **đóng gói, dùng generic method và kiểm tra `Class.cast` ở ranh giới API**. Thiết kế này thích hợp cho một giá trị trên mỗi lớp/interface; nếu cần phân biệt nhiều vai trò cùng lớp, kiểu generic lồng nhau hoặc tìm kiếm theo quan hệ kế thừa, phải mở rộng hợp đồng và mô hình khóa một cách tường minh.

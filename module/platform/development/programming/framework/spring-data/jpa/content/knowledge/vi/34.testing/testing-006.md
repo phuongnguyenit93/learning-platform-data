@@ -180,21 +180,17 @@ dependencies {
 
 Nếu dùng version catalog hoặc dependency management plugin, khai báo phiên bản tại một nơi duy nhất. Không để module `junit-jupiter`, `postgresql` và `mysql` dùng các phiên bản Testcontainers khác nhau.
 
-### 4.3. Lưu ý Testcontainers 2.x và Spring Boot 4.x
+### 4.3. Đồng bộ phiên bản Testcontainers 1.x trong Spring Boot 3.x
 
-Testcontainers 2.0 đổi artifact name và package của các container class. Không trộn dependency hoặc import của hai major version.
+Trong hệ sinh thái **Spring Boot 3.x** và **Testcontainers 1.x**, các module chuẩn sử dụng artifact và package thuộc nhánh 1.x:
 
-| Thành phần | Testcontainers 1.x | Testcontainers 2.x |
+| Thành phần | Artifact Maven | Package / Class chính |
 |---|---|---|
-| JUnit Jupiter | `org.testcontainers:junit-jupiter` | `org.testcontainers:testcontainers-junit-jupiter` |
-| PostgreSQL | `org.testcontainers:postgresql` | `org.testcontainers:testcontainers-postgresql` |
-| MySQL | `org.testcontainers:mysql` | `org.testcontainers:testcontainers-mysql` |
-| PostgreSQL class | `org.testcontainers.containers.PostgreSQLContainer` | `org.testcontainers.postgresql.PostgreSQLContainer` |
-| MySQL class | `org.testcontainers.containers.MySQLContainer` | `org.testcontainers.mysql.MySQLContainer` |
+| JUnit Jupiter | `org.testcontainers:junit-jupiter` | `org.testcontainers.junit.jupiter.Testcontainers`, `Container` |
+| PostgreSQL | `org.testcontainers:postgresql` | `org.testcontainers.containers.PostgreSQLContainer` |
+| MySQL | `org.testcontainers:mysql` | `org.testcontainers.containers.MySQLContainer` |
 
-Testcontainers 2.x dùng package module riêng, ví dụ `org.testcontainers.postgresql` và `org.testcontainers.mysql`. Spring Boot 4.x chuyển một số package test slice, chẳng hạn `DataJpaTest` sang `org.springframework.boot.data.jpa.test.autoconfigure`. Hãy dùng dependency và import phù hợp major version của Spring Boot/Testcontainers trong dự án; không sao chép import 1.x vào dự án 2.x.
-
-Các ví dụ code tiếp theo dùng package Testcontainers 1.x để phù hợp với Spring Boot 3.x. Nếu dự án đã dùng Testcontainers 2.x, giữ nguyên logic và đổi dependency/import theo bảng trên.
+Các ví dụ code tiếp theo dùng `org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest` của Spring Boot 3.x và package `org.testcontainers.containers.*` của Testcontainers 1.x. Không trộn các phiên bản Testcontainers khác nhau giữa `junit-jupiter`, `postgresql` và `mysql` trong cùng một build; luôn để Spring Boot BOM hoặc `org.testcontainers:testcontainers-bom` quản lý đồng bộ phiên bản.
 
 ## 5. Cách khuyến nghị: Spring Boot @ServiceConnection
 
@@ -702,7 +698,7 @@ Không tắt kiểm tra Docker để làm test “pass giả”. Nếu môi trư
 | Không tìm thấy Docker environment | Docker daemon chưa chạy hoặc CI không cấp socket | Kiểm tra `docker info`, Docker context và quyền truy cập |
 | Container khởi động nhưng Spring không kết nối được | DataSource vẫn trỏ tới localhost/port cố định | Dùng `@ServiceConnection` hoặc dynamic properties từ container |
 | Test vẫn chạy trên H2 | `@DataJpaTest` thay DataSource bằng embedded DB | Đặt `@AutoConfigureTestDatabase(replace = NONE)` |
-| Không tìm thấy PostgreSQLContainer | Thiếu module PostgreSQL hoặc import sai major version | Kiểm tra dependency và package 1.x/2.x |
+| Không tìm thấy PostgreSQLContainer | Thiếu module PostgreSQL hoặc sai dependency/package | Kiểm tra dependency `org.testcontainers:postgresql` và package `org.testcontainers.containers.PostgreSQLContainer` |
 | No suitable driver | Thiếu PostgreSQL/MySQL JDBC driver | Thêm đúng driver vào runtime/test classpath |
 | Connection refused | Container chưa ready hoặc bị dừng quá sớm | Dùng lifecycle được quản lý và kiểm tra startup logs |
 | Test class đầu pass, class sau lỗi connection | Spring context cache giữ DataSource nhưng JUnit đã dừng container | Quản lý container bằng Spring bean hoặc đồng bộ lifecycle |
@@ -711,7 +707,7 @@ Không tắt kiểm tra Docker để làm test “pass giả”. Nếu môi trư
 | Dữ liệu rò giữa test | Test không rollback hoặc chạy ngoài transaction | Dùng rollback, cleanup hoặc schema/database riêng |
 | Test parallel flaky | Nhiều test chia sẻ cùng bảng/database | Cô lập dữ liệu, schema hoặc tắt parallel cho nhóm đó |
 | Image pull chậm/thất bại | Registry unavailable, rate limit hoặc tag sai | Kiểm tra pull image độc lập và cấu hình mirror/cache |
-| Không tương thích constructor/import | Đổi Testcontainers 1.x sang 2.x | Đồng bộ artifact name và package class |
+| Lệch phiên bản Testcontainers giữa các module | Trộn version `junit-jupiter` và database module khác nhau | Dùng BOM của Spring Boot 3.x hoặc `testcontainers-bom` đồng bộ cùng version 1.x |
 | Container hết dung lượng hoặc chạy chậm | Nhiều container/volume/log còn tồn tại | Dọn tài nguyên, giới hạn số test song song và xem Docker disk usage |
 
 ## 16. Checklist thiết lập Testcontainers cho Spring Data JPA

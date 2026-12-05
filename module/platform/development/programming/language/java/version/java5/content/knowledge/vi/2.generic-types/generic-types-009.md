@@ -1,258 +1,500 @@
 # Kế thừa lớp generic với đối số kiểu cố định hoặc được truyền tiếp
 
-## 1. Kế thừa cần quyết định hợp đồng kiểu của lớp cha
+> **Chương:** Kiểu generic · **Module:** `JAVA_VERSION_JAVA5`  
+> **Trọng tâm:** Hiểu cách một lớp con kế thừa lớp generic bằng cách **cố định đối số kiểu** hoặc **khai báo tham số kiểu mới và truyền tiếp cho lớp cha**. Đây là cơ chế generics được đưa vào từ Java 5, vẫn được dùng thường xuyên trong Java hiện đại. Bài chỉ sử dụng những nguyên tắc và API còn phù hợp hiện nay; các tiện ích cú pháp/API xuất hiện sau Java 5 được ghi rõ phiên bản khi cần.
 
-Một lớp generic như `Box<T>` mô tả hộp giữ giá trị kiểu `T`. Khi viết lớp con, ta cần xác định lớp con là **hộp của kiểu nào**: một hộp chỉ dành cho chuỗi, hay một họ hộp tiếp tục cho người sử dụng chọn kiểu phần tử?
+## 1. Mục tiêu học tập
 
-Hai khai báo sau thể hiện hai quyết định khác nhau:
+Sau bài này, bạn có thể:
 
-- `class TextBox extends Box<String>`: lớp con dành riêng cho chuỗi.
-- `class ForwardBox<U> extends Box<U>`: lớp con truyền tiếp kiểu được chọn.
+1. Phân biệt **tham số kiểu** (`T`, `E`, `K`, `V`) với **đối số kiểu** (`String`, `Integer`, `List<String>`).
+2. Tự viết lớp con `extends Parent<String>` khi muốn cố định kiểu dữ liệu mà lớp cha xử lý.
+3. Tự viết lớp con `class Child<T> extends Parent<T>` khi muốn giữ khả năng tái sử dụng với nhiều kiểu dữ liệu.
+4. Truyền tiếp kiểu có **giới hạn** hoặc **biến đổi thành một kiểu phức hợp**, chẳng hạn `Parent<List<E>>`.
+5. Hiểu kiểu phương thức được kế thừa, tính bất biến (*invariance*), wildcard, ghi đè phương thức và ảnh hưởng của *type erasure*.
+6. Chọn cách tổ chức API dễ đọc, an toàn kiểu và có ý nghĩa về quan hệ kế thừa.
 
-`TextBox` cố định đối số kiểu của lớp cha thành `String`. `ForwardBox<U>` tự khai báo tham số kiểu `U` rồi truyền nó vào vị trí `T` của `Box`. Việc dùng tên `U` thay vì `T` làm rõ rằng tham số của lớp con và tham số trong khai báo lớp cha là hai khai báo khác nhau, được nối với nhau bằng `extends Box<U>`.
+**Ý chính:** Khi kế thừa một lớp generic, bạn phải xác định lớp cha sẽ nhận **kiểu nào**. Kiểu đó có thể được xác định ngay trong khai báo lớp con hoặc phụ thuộc vào đối số kiểu mà người dùng truyền cho lớp con.
 
-Đây là những quy tắc vẫn dùng trong Java hiện hành. Ví dụ đầy đủ trong bài chạy bằng JDK 17 trở lên.
+## 2. Khung kiến thức: lớp cha generic và hai nhánh kế thừa
 
-| Kiểu lớp con | Lớp cha tương ứng | Ai chọn kiểu giá trị? |
-| --- | --- | --- |
-| `TextBox` | `Box<String>` | Người thiết kế `TextBox` cố định là `String` |
-| `ForwardBox<Integer>` | `Box<Integer>` | Người sử dụng chọn `Integer` cho `U` |
-| `ForwardBox<String>` | `Box<String>` | Người sử dụng chọn `String` cho `U` |
-| `ListBox<Integer>` với `extends Box<List<E>>` | `Box<List<Integer>>` | Người sử dụng chọn `E`; lớp con quy định cách ghép thành `List<E>` |
-
-Không phải cứ lớp cha generic thì lớp con bắt buộc generic. Lớp con chỉ generic khi chính khai báo của nó có tham số kiểu.
-
-## 2. Lớp cha dùng chung
-
-Đoạn sau là lớp cha được dùng trong các ví dụ. Khi đặt bên trong lớp chạy mẫu ở mục 7, thêm `static` như chương trình đầy đủ.
+Xét một lớp cơ sở lưu một giá trị kiểu `T`:
 
 ```java
-class Box<T> {
+public class Box<T> {
     private T value;
 
-    Box(T initial) {
-        this.value = initial;
+    protected Box(T value) {
+        this.value = value;
     }
 
     public T get() {
         return value;
     }
 
-    public void set(T next) {
-        value = next;
+    public void set(T value) {
+        this.value = value;
     }
 }
 ```
 
-Trường `value` thuộc phần trạng thái do `Box` quản lý. Nó là `private`, nên lớp con không tự truy cập trực tiếp bằng tên trường; lớp con sử dụng các phương thức được phép truy cập như `get()` và `set(...)`.
+`T` là **tham số kiểu** (*type parameter*) của `Box`. Khi dùng `Box<String>`, `String` là **đối số kiểu** (*type argument*) được thay cho `T` trong các thành viên liên quan.
 
-Lớp cha không đánh dấu `final` vì bài này cần cho phép kế thừa. Trong mã thực tế, việc được phép mở rộng còn chịu những quy tắc thông thường về quyền truy cập, `final` hoặc `sealed`; có generic không bỏ qua các quy tắc ấy.
+Có hai hướng kế thừa cơ bản:
 
-## 3. Cố định đối số kiểu: lớp con dành riêng cho chuỗi
+```text
+                     Box<T>
+                    /      \
+                   /        \
+     StringBox extends       TaggedBox<E> extends
+          Box<String>                 Box<E>
+       [cố định T]               [truyền tiếp T]
+```
+
+| Cách khai báo | Kiểu mà lớp cha nhận | Lớp con còn generic không? |
+| --- | --- | --- |
+| `class StringBox extends Box<String>` | Cố định thành `String` | Không, nếu lớp con không tự khai báo tham số kiểu |
+| `class TaggedBox<E> extends Box<E>` | Chính `E` mà người dùng cung cấp | Có |
+| `class Batch<E> extends Box<List<E>>` | Kiểu được tạo từ `E`: `List<E>` | Có |
+| `class IntegerBox extends NumericBox<Integer>` | Cố định `Integer` cho lớp cha có ràng buộc | Không |
+
+Đây là cơ chế **kiểm tra tại thời điểm biên dịch**. Nó giúp tránh ép kiểu thủ công và giảm các lỗi dùng sai loại dữ liệu.
+
+## 3. Cố định đối số kiểu: `extends Box<String>`
+
+Lớp con sau luôn xử lý chuỗi:
 
 ```java
-class TextBox extends Box<String> {
-    TextBox(String initial) {
-        super(initial.strip());
+public final class StringBox extends Box<String> {
+    public StringBox(String value) {
+        super(value);
     }
 
-    @Override
-    public void set(String next) {
-        super.set(next.strip());
-    }
-
-    int length() {
+    public int length() {
         return get().length();
     }
 }
 ```
 
-Trong `extends Box<String>`, đối số `String` thay vào các vị trí dùng `T` của lớp cha khi kiểm tra kiểu thành viên cho lớp con này. Vì vậy `get()` được dùng như phương thức trả về `String`, còn `set(...)` nhận `String`.
+Khi viết `extends Box<String>`, về mặt kiểm tra kiểu, mọi vị trí `T` trong các phương thức kế thừa của `Box<T>` được **thế bằng `String`** đối với `StringBox`:
 
-`TextBox` bổ sung quy tắc bỏ khoảng trắng đầu/cuối khi tạo hoặc cập nhật dữ liệu. Hàm tạo chuẩn hóa trực tiếp trước khi gọi `super`; hàm tạo `Box` chỉ gán trường và không gọi phương thức có thể bị ghi đè. Với ví dụ này, truyền `null` vào hàm tạo hoặc `set` sẽ gây `NullPointerException` tại `strip()`; nếu cần chấp nhận `null`, phải thiết kế quy tắc xử lý riêng.
+| Trong `Box<T>` | Nhìn từ `StringBox` |
+| --- | --- |
+| `protected Box(T value)` | Lời gọi `super(...)` cần một `String` |
+| `public T get()` | `get()` cho giá trị `String` |
+| `public void set(T value)` | `set(...)` nhận `String` |
 
-Có thể dùng đối tượng lớp con thông qua lớp cha:
+Ví dụ sử dụng:
 
 ```java
-TextBox text = new TextBox(" Java ");
-Box<String> view = text;
-view.set(" Generics ");
-String result = view.get();
+StringBox box = new StringBox("Java");
+String text = box.get();       // Không cần ép kiểu
+box.set("Generics");           // Hợp lệ
+System.out.println(box.length());
+
+// box.set(123);               // LỖI BIÊN DỊCH: cần String
+Box<String> parentView = box;  // Hợp lệ: StringBox là một Box<String>
 ```
 
-`text` và `view` cùng tham chiếu tới một đối tượng `TextBox`. Khi gọi `view.set(...)`, cơ chế chọn phương thức của đối tượng vẫn chạy bản ghi đè của `TextBox`, nên chuỗi được chuẩn hóa. Generic quyết định hợp đồng kiểu; đa hình quyết định phần triển khai phương thức được chạy.
+**Điểm cần nhớ:** `StringBox` kế thừa `Box<String>`, chứ không kế thừa một “`Box` chung chung”. Lớp con cũng **không tự có tham số kiểu tên `T`**: `T` được khai báo trong phạm vi lớp cha, còn trong lớp con, kiểu tương ứng đã được chốt là `String`.
 
-`TextBox` không khai báo tham số kiểu riêng, do đó không viết `TextBox<String>` và không dùng `new TextBox<>(...)`. Chỉ viết `new TextBox(...)`; đối số `String` của lớp cha đã được cố định trong khai báo lớp con.
+**Khi nào nên cố định kiểu?**
 
-Nếu cần kiểu `T` xuất hiện trong mã của lớp con, phải có một khai báo `T` thuộc phạm vi hợp lệ. Không thể dùng tên `T` của `Box<T>` như thể nó tự được đưa vào phạm vi tên của `TextBox`; ở đây kiểu cụ thể cần dùng là `String`.
+- Lớp con có hành vi đặc thù cho một kiểu cụ thể, ví dụ `StringBox.length()`.
+- API muốn thể hiện rõ một loại giá trị hoặc một hợp đồng chuyên biệt.
+- Người dùng lớp con không cần chọn thêm kiểu dữ liệu khi khởi tạo.
 
-## 4. Truyền tiếp đối số kiểu: lớp con vẫn generic
+Đừng tạo hàng loạt lớp con chỉ để đổi `String` thành `Integer`, `Long`, v.v. nếu không có hành vi hoặc ý nghĩa miền nghiệp vụ khác biệt. Khi đó dùng trực tiếp `Box<T>` hoặc một lớp con generic thường đơn giản hơn.
+
+## 4. Truyền tiếp tham số kiểu: `class TaggedBox<E> extends Box<E>`
+
+Lớp con cũng có thể khai báo tham số kiểu riêng rồi truyền cho lớp cha:
 
 ```java
-class ForwardBox<U> extends Box<U> {
-    ForwardBox(U initial) {
-        super(initial);
+public class TaggedBox<E> extends Box<E> {
+    private final String tag;
+
+    public TaggedBox(String tag, E value) {
+        super(value);
+        this.tag = tag;
+    }
+
+    public String tag() {
+        return tag;
     }
 }
 ```
 
-`U` được khai báo bởi `ForwardBox<U>`. Cụm `extends Box<U>` nói rằng bất cứ kiểu nào được chọn cho `U` cũng được dùng làm đối số kiểu của lớp cha.
+Ở đây:
 
-Với `ForwardBox<Integer>`, đường truyền là:
-
-```text
-ForwardBox<U> extends Box<U>
-          U = Integer
-             ↓
-ForwardBox<Integer> → Box<Integer>
-```
-
-Người sử dụng không chọn hai kiểu độc lập cho lớp con và lớp cha trong khai báo này. Một khi chọn `ForwardBox<Integer>`, quan hệ với `Box<Integer>` được xác định bởi chính `extends`.
+- `<E>` sau `TaggedBox` **khai báo** tham số kiểu mới trong phạm vi lớp con.
+- `Box<E>` **sử dụng** tham số `E` đó làm đối số kiểu cho lớp cha.
+- Với `TaggedBox<Integer>`, cả giá trị của lớp con lẫn giá trị quản lý bởi lớp cha đều là `Integer`.
+- Tên `E` không bắt buộc phải trùng `T` của lớp cha. Điều quan trọng là quan hệ truyền kiểu, không phải tên chữ cái.
 
 ```java
-ForwardBox<Integer> count = new ForwardBox<>(3);
-Box<Integer> view = count;
-view.set(5);
-Integer result = count.get();
+TaggedBox<Integer> count = new TaggedBox<>("requests", 42);
+Integer value = count.get();
+count.set(43);
+
+TaggedBox<String> title = new TaggedBox<>("page-title", "Home");
+String text = title.get();
+
+Box<Integer> parentView = count; // Đúng: E được thế bằng Integer
+// count.set("wrong");           // LỖI BIÊN DỊCH
 ```
 
-Nếu đổi tham số lớp con từ `U` sang `T` ở mọi vị trí liên quan thì ý nghĩa không đổi. Tên tham số không tự tạo quan hệ kế thừa; biểu thức kiểu được ghi sau `extends` mới quy định quan hệ đó.
+Cả hai thể hiện của `TaggedBox` đều chia sẻ phần cài đặt `tag`, `get()` và `set()`, trong khi trình biên dịch vẫn kiểm tra kiểu của giá trị.
 
-Nếu viết `class Child<U> extends Box<String>`, thì `U` không được truyền vào `Box`; lớp cha vẫn là `Box<String>`. Một lớp con có thể có tham số kiểu riêng phục vụ việc khác, nên cần đọc toàn bộ khai báo thay vì đoán từ việc thấy `<U>`.
-
-## 5. Lớp con có thể biến đổi hoặc cố định một phần đối số
-
-### 5.1. Ghép tham số thành một kiểu khác
-
-Không bắt buộc truyền nguyên một tham số vào lớp cha. Có thể dùng nó để tạo một kiểu tham số hóa lồng nhau:
+**Quy tắc cú pháp quan trọng:** Nếu muốn sử dụng `U` ở vị trí `extends Box<U>`, bạn phải khai báo `U` tại lớp con (hoặc dùng một tên tham số kiểu hợp lệ đã nằm trong phạm vi):
 
 ```java
-class ListBox<E> extends Box<List<E>> {
-    ListBox(List<E> initial) {
-        super(initial);
+class Correct<U> extends Box<U> {
+    Correct(U value) {
+        super(value);
+    }
+}
+
+// class Incorrect extends Box<U> { }
+// LỖI: U chưa được khai báo trong phạm vi lớp Incorrect.
+```
+
+Không nên viết `extends Box` thiếu đối số kiểu. Đó là cách sử dụng **raw type**, làm giảm an toàn kiểu và có thể tạo cảnh báo `unchecked`; mã Java hiện đại nên sử dụng đối số kiểu tường minh hoặc tham số generic có ý nghĩa.
+
+## 5. Truyền tiếp kiểu kết hợp: `extends Box<List<E>>`
+
+Không bắt buộc chuyển nguyên một tham số kiểu cho lớp cha. Có thể xây dựng đối số kiểu của lớp cha từ tham số kiểu lớp con.
+
+Ví dụ, một `Batch<E>` lưu **danh sách phần tử `E`** trong `Box`:
+
+```java
+import java.util.List;
+
+public class Batch<E> extends Box<List<E>> {
+    public Batch(List<E> items) {
+        super(List.copyOf(items));
     }
 
-    int size() {
+    public int size() {
         return get().size();
     }
 }
 ```
 
-Đoạn này cần `import java.util.List;`. Với `ListBox<Integer>`, giá trị mà hộp giữ là **một danh sách số nguyên**, nên kiểu cha là `Box<List<Integer>>`, không phải `Box<Integer>`.
+`List.copyOf` (Java 10+) tạo bản sao danh sách không thể sửa qua chính danh sách đó; ví dụ dùng để tránh phụ thuộc vào những thay đổi sau này của danh sách đầu vào. Lưu ý `Box` ở ví dụ vẫn có phương thức `set`, vì vậy toàn bộ đối tượng `Batch` **không phải bất biến** chỉ nhờ lời gọi `List.copyOf`.
 
-Có hai tầng ý nghĩa khác nhau: `E` là kiểu từng phần tử trong danh sách; đối số kiểu của `Box` là cả `List<E>`. Do đó `get()` trả về danh sách, `size()` đếm phần tử, còn `set(...)` thay cả danh sách. Nó không trở thành một phương thức thêm một số vào danh sách.
-
-Trong ví dụ này, `ListBox` giữ tham chiếu danh sách được truyền vào, không tự sao chép hoặc bảo đảm danh sách bất biến. Nếu đối tượng danh sách cho phép sửa và còn có nơi khác giữ tham chiếu tới nó, thay đổi ở nơi đó có thể được quan sát qua hộp. Generic không thay thế chính sách sở hữu dữ liệu.
-
-### 5.2. Cố định một phần khi lớp cha có nhiều tham số
-
-Với lớp cha có kiểu khóa và kiểu giá trị riêng, lớp con có thể cố định khóa thành `String` rồi tiếp tục cho chọn kiểu giá trị:
+Cách trình biên dịch suy kiểu:
 
 ```java
-class Entry<K, V> {
-    private final K key;
-    private final V value;
+Batch<String> names = new Batch<>(List.of("An", "Bình"));
+List<String> values = names.get();
+Box<List<String>> parentView = names;
 
-    Entry(K key, V value) {
-        this.key = key;
-        this.value = value;
-    }
+// Box<String> wrong = names; // LỖI: kiểu cha thực tế là Box<List<String>>
+```
 
-    K key() {
-        return key;
-    }
+`List.of` được giới thiệu từ Java 9; toán tử diamond `<>` khi tạo đối tượng có từ Java 7. **Quan hệ generic `Batch<E> extends Box<List<E>>` tự nó vẫn dựa trên ngữ nghĩa đã có từ Java 5.**
 
-    V value() {
-        return value;
+Bạn có thể tổ chức chuỗi kế thừa nhiều tầng; trình biên dịch thế kiểu lần lượt:
+
+```java
+class NamedBatch<E> extends Batch<E> {
+    NamedBatch(List<E> items) {
+        super(items);
     }
 }
 
-class StringKeyEntry<V> extends Entry<String, V> {
-    StringKeyEntry(String key, V value) {
-        super(key, value);
+final class UserNames extends NamedBatch<String> {
+    UserNames(List<String> names) {
+        super(names);
     }
 }
 ```
 
-`StringKeyEntry<Integer>` có kiểu cha `Entry<String, Integer>`. Phần khóa đã được cố định trong thiết kế lớp con; phần giá trị được truyền tiếp từ người sử dụng. Số lượng và thứ tự đối số sau tên lớp cha phải khớp khai báo của lớp cha.
+Suy ra:
 
-### 5.3. Truyền tiếp phải đáp ứng giới hạn
+```text
+UserNames
+  -> NamedBatch<String>
+  -> Batch<String>
+  -> Box<List<String>>
+```
 
-Nếu lớp cha yêu cầu `T extends Number`, tham số được truyền tiếp phải có giới hạn đủ để bảo đảm điều đó:
+Mỗi tầng phải cung cấp **đủ** đối số kiểu mà lớp cha yêu cầu; các tham số truyền ở nhiều tầng có thể khác tên nhưng phải nhất quán với kiểu đã khai báo.
+
+## 6. Truyền tiếp kiểu có giới hạn: `<N extends Number>`
+
+Giả sử lớp con chỉ dành cho các kiểu số:
 
 ```java
-class NumberBox<T extends Number> {
-    private final T value;
-
-    NumberBox(T value) {
-        this.value = value;
+public class NumericBox<N extends Number> extends Box<N> {
+    public NumericBox(N value) {
+        super(value);
     }
 
-    T get() {
-        return value;
+    public double asDouble() {
+        return get().doubleValue();
     }
 }
 
-class MeasuredBox<N extends Number> extends NumberBox<N> {
-    MeasuredBox(N value) {
+public final class IntegerBox extends NumericBox<Integer> {
+    public IntegerBox(Integer value) {
         super(value);
     }
 }
 ```
 
-Nếu bỏ `extends Number` khỏi khai báo `N` của `MeasuredBox`, mã không biên dịch: khi ấy `N` có thể là `String`, trong khi `NumberBox` không chấp nhận đối số kiểu như vậy. Cần chứng minh quan hệ giới hạn ngay tại khai báo, không đợi đến khi một nơi sử dụng chọn `Integer`.
+Trong `NumericBox<N extends Number>`:
 
-## 6. Kiểu con và ghi đè sau khi thay đối số kiểu
-
-`TextBox` là kiểu con của `Box<String>`. `ForwardBox<Integer>` là kiểu con của `Box<Integer>`. Đây là các quan hệ xuất phát từ khai báo kế thừa.
-
-Tuy nhiên, từ việc `String` là kiểu con của `Object` không suy ra `Box<String>` là kiểu con của `Box<Object>`. Vì vậy đoạn sau cố ý không hợp lệ:
+- `N` được truyền tiếp cho `Box<N>`.
+- Ràng buộc `extends Number` cho phép gọi các phương thức của `Number`, như `doubleValue()`, trên giá trị nhận được.
+- `NumericBox<Integer>` và `NumericBox<Double>` hợp lệ; `NumericBox<String>` bị chặn ngay khi biên dịch.
+- `IntegerBox` chọn cố định `Integer` và kế thừa `asDouble()`.
 
 ```java
-Box<String> strings = new TextBox("Java");
-// Box<Object> objects = strings; // Lỗi biên dịch nếu bỏ dấu chú thích
+NumericBox<Double> price = new NumericBox<>(12.5);
+double amount = price.asDouble();
+
+IntegerBox quantity = new IntegerBox(8);
+double count = quantity.asDouble();
 ```
 
-Nếu phép gán bị cấm này được chấp nhận, có thể gọi `objects.set(42)` để đưa một số vào hộp vốn được hứa chỉ nhận chuỗi. Các lần tham số hóa với đối số cụ thể như vậy có tính bất biến (invariance). Đừng nhầm tính bất biến giữa hai lần tham số hóa với quan hệ lớp con đã được khai báo rõ bằng `extends`.
+Nếu **chính lớp cha** yêu cầu một giới hạn kiểu, lớp con truyền tiếp cũng phải thỏa mãn giới hạn đó:
 
-Khi ghi đè phương thức, hãy xét chữ ký sau khi áp dụng đối số kiểu cho lớp cha. Trong `TextBox extends Box<String>`, ghi đè phương thức cập nhật bằng `public void set(String next)`, không thêm một tham số kiểu phương thức mới như `<T> void set(T next)` để giả vờ thay thế nó.
+```java
+class NumberParent<N extends Number> {
+    N value;
+}
 
-Dùng `@Override` giúp trình biên dịch xác nhận ý định ghi đè. Các quy tắc thông thường vẫn áp dụng: không giảm quyền truy cập của phương thức được ghi đè, và giá trị trả về phải tương thích theo quy tắc ghi đè. Đặc biệt, thay `set(String)` bằng `set(Integer)` không làm nó nhận được vai trò của phương thức cha.
+class ValidChild<N extends Number> extends NumberParent<N> { }
 
-Đối chiếu khai báo lớp cha tại [JLS §8.1.4](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.4), quan hệ kiểu con tại [JLS §4.10.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.10.2), và quy tắc ghi đè tại [JLS §8.4.8.1](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.1).
+// class InvalidChild<T> extends NumberParent<T> { }
+// LỖI: T chưa được bảo đảm là subtype của Number.
+```
 
-## 7. Chương trình chạy đầy đủ
+Giới hạn `extends` trong khai báo generic chỉ quan hệ subtype; nó **không** có nghĩa lớp con phải sử dụng kiểu dữ liệu “được tạo bằng kế thừa class” (một interface phù hợp cũng có thể làm bound). Các kiểu nguyên thủy như `int` không phải đối số kiểu generic; dùng wrapper như `Integer`.
 
-Lưu thành `GenericInheritanceDemo.java`:
+## 7. Lớp con nhiều tham số kiểu: chỉ một số được đưa vào lớp cha
+
+Một lớp con có thể khai báo nhiều tham số kiểu, đồng thời chỉ chuyển một trong số đó cho lớp cha:
+
+```java
+public class KeyedBox<K, V> extends Box<V> {
+    private final K key;
+
+    public KeyedBox(K key, V value) {
+        super(value);
+        this.key = key;
+    }
+
+    public K key() {
+        return key;
+    }
+}
+```
+
+`K` phục vụ thành viên `key` của lớp con, còn `V` là kiểu giá trị do `Box` lưu:
+
+```java
+KeyedBox<Long, String> record = new KeyedBox<>(1001L, "active");
+
+Long id = record.key();
+String state = record.get();
+
+Box<String> asBox = record; // Hợp lệ
+// Box<Long> wrong = record; // LỖI: Box nhận V, không phải K
+```
+
+Lớp con **vẫn có thể generic dù đối số kiểu của lớp cha đã cố định**:
+
+```java
+class DescribedStringBox<M> extends Box<String> {
+    private final M metadata;
+
+    DescribedStringBox(String value, M metadata) {
+        super(value);
+        this.metadata = metadata;
+    }
+
+    M metadata() {
+        return metadata;
+    }
+}
+```
+
+`DescribedStringBox<Integer>` và `DescribedStringBox<Boolean>` đều có kiểu lớp cha là `Box<String>`. Tham số `M` chỉ điều khiển loại metadata của chính lớp con.
+
+## 8. Đa hình, tính bất biến và wildcard khi kế thừa generic
+
+Đừng nhầm **kế thừa lớp** với **quan hệ giữa các đối số kiểu**.
+
+Ví dụ:
+
+```java
+StringBox text = new StringBox("Hello");
+
+Box<String> a = text;  // ĐÚNG: StringBox extends Box<String>
+// Box<Object> b = text; // SAI: Box<String> không phải Box<Object>
+```
+
+Dù `String` kế thừa `Object`, `Box<String>` **không** kế thừa `Box<Object>`. Đây là **tính bất biến (invariance)** của các tham số kiểu Java. Nếu cho phép chuyển `Box<String>` thành `Box<Object>`, một bên có thể chèn một `Object` không phải `String` vào cùng hộp, phá vỡ bảo đảm kiểu.
+
+Khi cần một API làm việc với nhiều loại `Box`, dùng wildcard theo **cách sử dụng**:
+
+```java
+Box<String> strings = new StringBox("hello");
+
+// Đọc giá trị là một CharSequence:
+Box<? extends CharSequence> reader = strings;
+CharSequence result = reader.get();
+// reader.set("new"); // Không hợp lệ: không biết kiểu cụ thể bên trong
+
+// Cho phép ghi String:
+Box<? super String> writer = strings;
+writer.set("updated");
+Object received = writer.get(); // Chỉ bảo đảm kiểu Object khi đọc
+```
+
+| Khai báo | Cách nhìn dữ liệu | Thao tác an toàn tiêu biểu |
+| --- | --- | --- |
+| `Box<String>` | Biết chính xác kiểu `String` | Đọc và ghi `String` |
+| `Box<? extends CharSequence>` | Chỉ biết kiểu bên trong là một subtype chưa xác định của `CharSequence` | Đọc như `CharSequence`; không ghi giá trị khác `null` |
+| `Box<? super String>` | Chỉ biết kiểu bên trong là `String` hoặc một supertype của `String` | Ghi `String`; đọc như `Object` |
+| `Box<?>` | Không biết kiểu đối số | Đọc như `Object`; không ghi giá trị khác `null` |
+
+Đây là ứng dụng thực tế của nguyên tắc **PECS** (*Producer Extends, Consumer Super*): nếu đối tượng cung cấp dữ liệu để ta đọc, ưu tiên `? extends T`; nếu nhận dữ liệu để ta ghi, ưu tiên `? super T`. Đó là hướng dẫn cho API theo hành vi, không thay đổi quan hệ kế thừa được khai báo của lớp.
+
+**Cẩn thận với wildcard:** `Box<? extends Number>` không nhất thiết là `Box<Number>`; nó có thể đại diện cho `Box<Integer>`, `Box<Double>`, v.v. Vì vậy thao tác ghi bị giới hạn để bảo vệ kiểu thực sự.
+
+## 9. Ghi đè phương thức sau khi lớp cha được chuyên biệt hóa
+
+Khi lớp con cố định `T = String`, chữ ký phương thức inherited được nhìn nhận theo kiểu đã thế; bạn có thể ghi đè bằng kiểu `String`:
+
+```java
+public class TrimmedTextBox extends Box<String> {
+    public TrimmedTextBox(String text) {
+        super(text);
+    }
+
+    @Override
+    public String get() {
+        return super.get().strip();
+    }
+
+    @Override
+    public void set(String text) {
+        super.set(text.strip());
+    }
+}
+```
+
+`String.strip()` xuất hiện từ Java 11. Với lớp này, trình biên dịch xác nhận `get(): String` và `set(String)` là ghi đè hợp lệ cho phương thức tương ứng của `Box<String>`. `@Override` giúp phát hiện lỗi nếu chữ ký không thực sự ghi đè.
+
+**Vì sao chạy đúng dù Java dùng type erasure?** Sau khi biên dịch, phần lớn tham số generic được xóa về *erasure* (`Object` với `T` không có bound). Để giữ đa hình cho các phương thức đã chuyên biệt hóa, trình biên dịch có thể sinh **bridge methods** ở bytecode. Lập trình viên không cần tự viết bridge methods; việc cần làm là khai báo đúng generic và ghi đè đúng chữ ký.
+
+Tránh tự thêm một phương thức nhận `Object` để “bắt” mọi giá trị trong lớp con của `Box<String>`; cách đó có thể gây xung đột chữ ký sau erasure và làm suy yếu hợp đồng kiểu.
+
+## 10. Kế thừa generic và triển khai generic interface
+
+Quy tắc truyền đối số kiểu áp dụng tương tự với `implements`. Lớp có thể kế thừa một lớp và triển khai một hay nhiều interface:
+
+```java
+import java.util.function.Supplier;
+
+public class SuppliedBox<T> extends Box<T> implements Supplier<T> {
+    public SuppliedBox(T value) {
+        super(value);
+    }
+}
+```
+
+`Supplier<T>` là interface từ Java 8 có phương thức `T get()`. Phương thức `public T get()` kế thừa từ `Box<T>` đã đáp ứng hợp đồng đó, nên `SuppliedBox<T>` không cần viết lại `get()`:
+
+```java
+Supplier<String> supplier = new SuppliedBox<>("ready");
+String value = supplier.get();
+
+Box<String> asBox = new SuppliedBox<>("ready");
+```
+
+Một lưu ý về Java generics: **một lớp không thể trở thành subtype của cùng một generic interface với hai đối số kiểu khác nhau**, chẳng hạn vừa `Comparable<String>` vừa `Comparable<Integer>`. Ràng buộc này liên quan đến erasure và tính nhất quán của hệ kiểu.
+
+## 11. Type erasure và những giới hạn cần hiểu
+
+Generics Java cung cấp an toàn kiểu mạnh ở thời điểm biên dịch, nhưng đối số kiểu của một thể hiện generic thông thường không trở thành một lớp runtime riêng:
+
+```java
+TaggedBox<String> first = new TaggedBox<>("name", "Mai");
+TaggedBox<Integer> second = new TaggedBox<>("age", 25);
+
+boolean sameClass = first.getClass() == second.getClass(); // true
+```
+
+Điều này giải thích một số quy tắc:
+
+| Điều muốn viết | Kết luận | Hướng thay thế |
+| --- | --- | --- |
+| `new Box<String>(...)` | Hợp lệ nếu constructor truy cập được, nhưng runtime không tạo một bản `Box` riêng cho `String` | Dùng API generic thông thường |
+| `new T()` trong `class Child<T>` | Không hợp lệ: không biết constructor của `T` | Truyền factory, `Supplier<T>` hoặc `Class<T>` khi phù hợp |
+| `value instanceof Box<String>` | Không hợp lệ: không kiểm tra được đối số kiểu cụ thể theo cách này | Kiểm tra `instanceof Box<?>` và xác thực dữ liệu theo hợp đồng |
+| `static T cached;` trong `class Child<T>` | Không hợp lệ: trường static thuộc lớp, không gắn với một thể hiện tham số kiểu | Dùng trường instance hoặc thiết kế static với kiểu độc lập |
+| `Box<int>` | Không hợp lệ: generic không nhận primitive | Dùng `Box<Integer>` |
+
+Sự xóa kiểu **không** có nghĩa mọi khai báo generic biến mất hoàn toàn khỏi class file: các chữ ký generic khai báo trên lớp/phương thức có thể được giữ để reflection đọc. Tuy nhiên, `getClass()` của hai đối tượng `TaggedBox<String>` và `TaggedBox<Integer>` không cho biết tham số kiểu của từng thể hiện.
+
+**Tránh raw type** (`Box box = ...`). Raw type có thể cho phép gọi `set` với giá trị sai loại rồi phát nổ ở điểm đọc hoặc ép kiểu về sau. Nếu không biết đối số kiểu, `Box<?>` thể hiện sự không chắc chắn một cách an toàn hơn.
+
+## 12. Cách chọn thiết kế trong dự án thực tế
+
+| Nhu cầu | Thiết kế nên cân nhắc | Lý do |
+| --- | --- | --- |
+| Cần tên và hành vi riêng cho hộp chuỗi | `class StringBox extends Box<String>` | Kiểu đã được cố định, có thể bổ sung hành vi đặc thù |
+| Cần bổ sung metadata nhưng giữ mọi kiểu giá trị | `class TaggedBox<T> extends Box<T>` | Truyền tiếp loại dữ liệu cho lớp cha |
+| Cần biểu diễn nhóm phần tử và giữ loại từng phần tử | `class Batch<E> extends Box<List<E>>` | Đối số kiểu lớp cha là một kiểu tổng hợp từ `E` |
+| Chỉ cho phép kiểu số | `class NumericBox<N extends Number> extends Box<N>` | Giới hạn ở thời điểm biên dịch và dùng được phương thức của `Number` |
+| Cần thêm một key có kiểu khác value | `class KeyedBox<K,V> extends Box<V>` | Chỉ truyền `V` lên lớp cha; `K` dùng tại lớp con |
+| Muốn thêm một năng lực không thật sự là “một loại Box” | Dùng **composition**: giữ `Box<T>` làm trường | Tránh buộc quan hệ kế thừa khi hợp đồng “is-a” không phù hợp |
+
+**Cách suy luận trước khi viết `extends`:**
+
+1. Lớp cha là `Parent<P>`. `P` cần đại diện cho loại dữ liệu gì ở lớp con?
+2. Nếu luôn là một kiểu: viết `extends Parent<ConcreteType>`.
+3. Nếu phụ thuộc người sử dụng: khai báo `class Child<T> extends Parent<T>`.
+4. Nếu cần biến đổi: viết `extends Parent<Container<T>>` hoặc một biểu thức kiểu hợp lệ khác.
+5. Nếu lớp cha có bound, kiểm tra mọi tham số truyền vào đều thỏa bound.
+6. Kiểm tra hợp đồng kế thừa có đúng hay không: liệu lớp con có thể được dùng như một `Parent<...>` mà không gây bất ngờ về hành vi?
+
+**Không nên kế thừa chỉ để tái sử dụng vài dòng mã** khi mô hình quan hệ giữa hai lớp không rõ. Generic cho phép tái sử dụng kiểu; việc đặt quan hệ `extends` vẫn phải hợp lý theo thiết kế hướng đối tượng.
+
+## 13. Ví dụ hoàn chỉnh có thể biên dịch và chạy
+
+Lưu đoạn sau vào tệp `GenericInheritanceDemo.java` và chạy trên **Java 11+**. Tất cả lớp trong ví dụ dùng chung một bộ định nghĩa, nên không gặp xung đột tên với các đoạn minh họa bên trên.
 
 ```java
 import java.util.List;
 
 public class GenericInheritanceDemo {
+
     static class Box<T> {
         private T value;
 
-        Box(T initial) {
-            this.value = initial;
+        protected Box(T value) {
+            this.value = value;
         }
 
         public T get() {
             return value;
         }
 
-        public void set(T next) {
-            value = next;
+        public void set(T value) {
+            this.value = value;
         }
     }
 
-    static final class TextBox extends Box<String> {
-        TextBox(String initial) {
-            super(initial.strip());
-        }
-
-        @Override
-        public void set(String next) {
-            super.set(next.strip());
+    // Cố định T của Box thành String.
+    static final class StringBox extends Box<String> {
+        StringBox(String value) {
+            super(value);
         }
 
         int length() {
@@ -260,108 +502,152 @@ public class GenericInheritanceDemo {
         }
     }
 
-    static final class ForwardBox<U> extends Box<U> {
-        ForwardBox(U initial) {
-            super(initial);
+    // Truyền tiếp E.
+    static class TaggedBox<E> extends Box<E> {
+        private final String tag;
+
+        TaggedBox(String tag, E value) {
+            super(value);
+            this.tag = tag;
+        }
+
+        String tag() {
+            return tag;
         }
     }
 
-    static final class ListBox<E> extends Box<List<E>> {
-        ListBox(List<E> initial) {
-            super(initial);
+    // Biến đổi E thành List<E> khi truyền cho Box.
+    static class Batch<E> extends Box<List<E>> {
+        Batch(List<E> items) {
+            super(List.copyOf(items));
+        }
+    }
+
+    // Truyền tiếp kiểu có bound.
+    static class NumericBox<N extends Number> extends Box<N> {
+        NumericBox(N value) {
+            super(value);
         }
 
-        int size() {
-            return get().size();
+        double asDouble() {
+            return get().doubleValue();
         }
     }
 
     public static void main(String[] args) {
-        TextBox text = new TextBox(" Java ");
-        Box<String> textView = text;
-        textView.set(" Generics ");
-        System.out.println("text=" + text.get());
-        System.out.println("length=" + text.length());
+        StringBox title = new StringBox("Generics");
+        Box<String> titleAsBox = title;
+        System.out.println(titleAsBox.get());      // Generics
+        System.out.println(title.length());         // 8
 
-        ForwardBox<Integer> count = new ForwardBox<>(3);
-        Box<Integer> countView = count;
-        countView.set(5);
-        System.out.println("count=" + count.get());
+        TaggedBox<Integer> retries = new TaggedBox<>("retries", 3);
+        retries.set(4);
+        System.out.println(retries.tag() + "=" + retries.get()); // retries=4
 
-        ListBox<Integer> scores = new ListBox<>(List.of(8, 9));
-        Box<List<Integer>> scoresView = scores;
-        scoresView.set(List.of(10, 7, 9));
-        System.out.println("scores=" + scores.get());
-        System.out.println("size=" + scores.size());
+        Batch<String> names = new Batch<>(List.of("An", "Bình"));
+        Box<List<String>> asListBox = names;
+        System.out.println(asListBox.get().size()); // 2
+
+        NumericBox<Double> amount = new NumericBox<>(12.5);
+        System.out.println(amount.asDouble());      // 12.5
+
+        Box<? extends CharSequence> readable = title;
+        CharSequence text = readable.get();
+        System.out.println(text.length());          // 8
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Lệnh biên dịch/chạy từ thư mục chứa tệp:
 
-```shell
-javac --release 17 -Xlint:all GenericInheritanceDemo.java
+```bash
+javac GenericInheritanceDemo.java
 java GenericInheritanceDemo
 ```
 
-Stdout:
+Kết quả dự kiến:
 
 ```text
-text=Generics
-length=8
-count=5
-scores=[10, 7, 9]
-size=3
+Generics
+8
+retries=4
+2
+12.5
+8
 ```
 
-Ba phép gán sang biến lớp cha giữ nguyên tham chiếu tới các đối tượng lớp con. Việc cập nhật qua `textView`, `countView` và `scoresView` được quan sát qua các biến lớp con tương ứng. Với `textView`, phương thức ghi đè vẫn chuẩn hóa chuỗi; với `scoresView`, giá trị cập nhật là cả `List<Integer>`.
+Ví dụ sử dụng `List.of` (Java 9) và `List.copyOf` (Java 10), nhưng toàn bộ **quy tắc kế thừa generic** được minh họa có từ Java 5 và vẫn hoạt động trong các JDK hiện đại.
 
-`textView` có kiểu tĩnh `Box<String>`, nên không thể trực tiếp gọi `textView.length()` dù đối tượng thật là `TextBox`. Kiểu tĩnh quyết định tập thao tác có thể gọi từ biến; kiểu đối tượng lúc chạy quyết định bản ghi đè của các phương thức đa hình.
+## 14. Lỗi thường gặp và cách sửa
 
-## 8. Hàm tạo, chuỗi kế thừa và lỗi khai báo
+| Lỗi | Ví dụ | Cách sửa |
+| --- | --- | --- |
+| Dùng tham số kiểu chưa khai báo | `class Child extends Box<T>` | `class Child<T> extends Box<T>` hoặc cố định `Box<String>` |
+| Quên truyền đối số kiểu | `class Child extends Box` | Chỉ định `Box<String>`, `Box<T>`, `Box<?>` tùy hợp đồng; không dựa vào raw type |
+| Nhầm quan hệ kiểu | Gán `Box<String>` cho `Box<Object>` | Giữ cùng đối số kiểu hoặc dùng wildcard theo thao tác |
+| Vi phạm bound | `class Child<T> extends NumericBox<T>` khi `T` không bị giới hạn | Viết `class Child<T extends Number> extends NumericBox<T>` |
+| Cho rằng lớp con cố định vẫn còn `T` của lớp cha | Viết trường `T value` bên trong `StringBox` | Dùng `String` hoặc khai báo tham số kiểu mới nếu thật sự cần |
+| Ghi đè theo kiểu đã erasure | Viết `set(Object)` nhằm thay `set(String)` | Ghi đè với `set(String)` và dùng `@Override` |
+| Tin rằng runtime nhớ `T` của mỗi object generic | Kiểm tra `instanceof TaggedBox<String>` | Thiết kế kiểm tra dữ liệu dựa trên contract/factory/type token rõ ràng |
+| Tạo lớp con không có ý nghĩa | `IntBox`, `LongBox` chỉ để gọi `get()` | Sử dụng `Box<Integer>`, `Box<Long>` trực tiếp nếu không có hành vi riêng |
 
-### 8.1. Hàm tạo không được kế thừa
+## 15. Bài tập tự kiểm tra
 
-`Box(T initial)` không tự trở thành một hàm tạo của `TextBox` hoặc `ForwardBox<U>`. Lớp con tự khai báo hàm tạo của mình rồi gọi hàm tạo lớp cha phù hợp bằng `super(...)`.
+**Bài 1 — Nhận diện kiểu thực sự.** Cho:
 
-Vì `Box` trong bài chỉ có hàm tạo nhận một đối số, nếu lớp con không có lời gọi hàm tạo cha phù hợp thì không thể trông chờ một hàm tạo không đối số của `Box` tự xuất hiện. Các ví dụ gọi `super(...)` rõ ràng; cách viết này chạy được với JDK 17 trở lên.
+```java
+class A<T> extends Box<List<T>> {
+    A(List<T> value) {
+        super(value);
+    }
+}
 
-Hàm tạo `TextBox(String initial)` dùng `String` vì lớp cha đã cố định kiểu đó. Hàm tạo `ForwardBox(U initial)` dùng `U` của lớp con và truyền giá trị tương thích vào `Box<U>`.
+class B extends A<String> {
+    B(List<String> value) {
+        super(value);
+    }
+}
+```
 
-### 8.2. Đọc lần lượt qua nhiều tầng
+Hỏi: `B` có quan hệ kế thừa với `Box<String>` hay `Box<List<String>>`? `B.get()` trả về kiểu gì?
 
-Giả sử có chuỗi khai báo `Middle<U> extends Box<U>` và `FinalText extends Middle<String>`. Khi đọc quan hệ, thay `U` bằng `String` ở tầng `Middle` rồi tiếp tục đi lên: `FinalText` có quan hệ kiểu con với `Middle<String>` và `Box<String>`.
+**Đáp án:** `B extends A<String> extends Box<List<String>>`; `get()` trả về `List<String>`, không phải `String`.
 
-Tương tự, nếu lớp trung gian khai báo `Middle<U> extends Box<List<U>>`, chọn `Middle<Integer>` sẽ dẫn tới `Box<List<Integer>>`. Cần giữ nguyên toàn bộ biểu thức kiểu, không bỏ mất tầng `List` khi đi qua chuỗi kế thừa.
+**Bài 2 — Sửa khai báo generic.** Hãy sửa lớp con này để chấp nhận mọi loại `Number` và vẫn truy cập được `doubleValue()`:
 
-### 8.3. Không bỏ qua khai báo tham số hoặc dùng wildcard làm lớp cha
+```java
+// Sai:
+class Metric<T> extends NumericBox<T> {
+    Metric(T value) {
+        super(value);
+    }
+}
+```
 
-Trong một khai báo lớp bình thường, `class Child extends Box<T>` không hợp lệ nếu `T` chưa được khai báo trong phạm vi phù hợp. Muốn truyền tiếp, cần khai báo `class Child<T> extends Box<T>`; muốn cố định, cần ghi một kiểu như `Box<String>`.
+**Đáp án:**
 
-Không viết `class Child extends Box<?>`. Lớp cha trực tiếp trong khai báo `extends` không được dùng wildcard làm đối số kiểu ở vị trí đó. Nếu cần để kiểu mở cho người sử dụng, khai báo một tham số kiểu của lớp con rồi truyền tiếp nó.
+```java
+class Metric<T extends Number> extends NumericBox<T> {
+    Metric(T value) {
+        super(value);
+    }
+}
+```
 
-Cũng không viết `extends Box<>`: dấu diamond dùng trong những biểu thức tạo đối tượng phù hợp, không thay thế danh sách đối số kiểu của lớp cha trong khai báo lớp.
+**Bài 3 — Thiết kế API.** Bạn muốn một `Result<T>` generic và một lớp `TextResult` chuyên dụng; người dùng `TextResult` luôn nhận `String` khi gọi `get()`. Nên viết `class TextResult extends Result<String>` hay `class TextResult<T> extends Result<T>`?
 
-### 8.4. Chỉ kế thừa khi quan hệ thay thế có ý nghĩa
+**Đáp án:** Nếu chuyên dụng cho chuỗi, dùng `class TextResult extends Result<String>`. Chỉ dùng `<T>` và truyền tiếp khi lớp con cần cho phép người sử dụng chọn kiểu.
 
-Quan hệ `TextBox` là một `Box<String>` có ý nghĩa vì nó giữ hợp đồng nhận/trả chuỗi và thêm hành vi phù hợp. Đừng tạo lớp con chỉ để tiết kiệm vài dòng khởi tạo nếu nó không có vai trò hoặc hành vi riêng. Khi một đối tượng chỉ cần **có một** `Box<T>` bên trong, thiết kế chứa một trường `Box<T>` có thể rõ hơn.
+**Bài 4 — Wildcard.** Tại sao `Box<? extends Number> x` cho phép đọc một `Number` nhưng không cho `x.set(1)`?
 
-Generic không cho phép một lớp mở rộng hai lớp cha. Quy tắc một lớp cha trực tiếp của Java vẫn giữ nguyên; lựa chọn đối số kiểu không tạo ra cơ chế đa kế thừa lớp.
+**Đáp án:** `x` có thể đang trỏ tới `Box<Double>`, `Box<Long>`, v.v. Không biết kiểu cụ thể, nên việc thêm `Integer` không an toàn; đọc như `Number` thì an toàn do tất cả kiểu hợp lệ đều kế thừa `Number`.
 
-## 9. Tự kiểm tra
+## Tài liệu tham khảo chuẩn
 
-1. `class Names extends Box<String>` có khiến `Names` trở thành lớp generic không?
-2. Với `class Child<X> extends Box<X>`, kiểu cha của `Child<Integer>` là gì?
-3. Với `class Groups<E> extends Box<List<E>>`, `get()` từ `Groups<String>` được dùng với kiểu trả về nào?
-4. Vì sao `TextBox` có thể gán cho `Box<String>` nhưng không thể gán trực tiếp cho `Box<Object>`?
-5. Nếu cha khai báo `Parent<T extends Number>`, lớp con truyền tiếp `U` cần điều kiện nào?
+- [Oracle Java Tutorials — Generics: Inheritance and Subtypes](https://docs.oracle.com/javase/tutorial/java/generics/inheritance.html): quan hệ giữa các thể hiện của lớp generic và lớp con.
+- [Oracle Java Tutorials — Bounded Type Parameters](https://docs.oracle.com/javase/tutorial/java/generics/bounded.html): khai báo và áp dụng giới hạn kiểu.
+- [Java Language Specification — Parameterized Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5): hợp đồng ngôn ngữ của kiểu có đối số generic.
+- [Java Language Specification — Type Parameters](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4): cách khai báo tham số kiểu và bound.
+- [Java Language Specification — Erasure of a Type](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): ý nghĩa của type erasure.
 
-Đáp án:
-
-1. Không. `Names` không tự khai báo tham số kiểu; lớp cha của nó đã được tham số hóa bằng `String`.
-2. `Box<Integer>`.
-3. `List<String>`.
-4. Quan hệ thứ nhất được khai báo bởi `extends Box<String>`; quan hệ thứ hai không tồn tại vì `Box<String>` không là kiểu con của `Box<Object>`.
-5. `U` phải thỏa mãn giới hạn của cha, chẳng hạn khai báo `Child<U extends Number> extends Parent<U>`.
-
-Khi gặp `extends` với generic, hãy xác định tham số nào thuộc lớp con, đối số nào đã cố định, rồi thay đối số theo từng tầng để đọc đúng hợp đồng lớp cha. Từ đó mới quyết định hàm tạo, kiểu đầu vào/đầu ra và phương thức có thể ghi đè.
+**Ghi nhớ:** `extends Parent<ConcreteType>` **cố định** đối số kiểu; `class Child<T> extends Parent<T>` **truyền tiếp** đối số kiểu; `extends Parent<List<T>>` **biến đổi** tham số kiểu trước khi truyền cho lớp cha. Ba cách đều được kiểm tra kiểu tại thời điểm biên dịch và là công cụ nền tảng để xây dựng API generic trong Java hiện đại.

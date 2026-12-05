@@ -1,658 +1,469 @@
 # Cấp số cộng và tổng cấp số cộng
 
-Một công việc có thể xử lý thêm đúng ba phần tử ở mỗi bước; một dãy chỉ số có thể tăng đều theo bước bốn; số lần chạy của vòng lặp bên trong có thể lần lượt là 0,1,2,... Những tình huống này cùng được mô hình hóa bằng cấp số cộng.
+Trong nhiều bài toán, một đại lượng thay đổi đều qua từng bước: mỗi ngày tăng thêm cùng một số sản phẩm, mỗi hàng ghế có nhiều hơn hàng trước một số ghế cố định, hoặc một vòng lặp tăng chỉ số theo bước không đổi. Những dãy như vậy được mô hình hóa bằng **cấp số cộng**. Khi cần tính tổng các giá trị trong dãy, ta dùng công thức **tổng cấp số cộng**.
 
-Điểm nhận diện là **hiệu giữa hai số hạng liên tiếp không đổi**. Từ đó, ta có công thức số hạng và công thức tổng, đồng thời có thể chuyển các vòng lặp đếm từng bước thành biểu thức toán học. Bài học dùng chỉ số bắt đầu từ 0 làm quy ước chính và đối chiếu rõ với chỉ số bắt đầu từ 1.
+Chủ đề này kết nối dãy số, ký hiệu tổng, quy nạp và phân tích thuật toán. Nắm được công thức không chỉ giúp tính nhanh tổng, mà còn giúp xác định số hạng ở một vị trí, suy ra công sai và phân tích số phép lặp có bước tăng đều.
 
 ## 1. Định nghĩa cấp số cộng
 
-Một dãy số thực \((a_i)\) là **cấp số cộng** nếu tồn tại hằng số \(d\) sao cho:
+Một dãy \((a_1,a_2,\ldots)\) là **cấp số cộng** nếu hiệu giữa hai số hạng liên tiếp luôn bằng một hằng số. Hằng số đó được gọi là **công sai**, ký hiệu \(d\):
 
 \[
-\boxed{a_{i+1}-a_i=d}
+a_{k+1}-a_k=d
 \]
 
-với mọi cặp chỉ số liên tiếp thuộc miền của dãy. Số \(d\) gọi là **công sai**.
-
-Tương đương:
+hay tương đương:
 
 \[
-a_{i+1}=a_i+d.
+a_{k+1}=a_k+d.
+\]
+
+Với số hạng đầu tiên \(a_1\), ta có:
+
+\[
+a_1,\quad a_1+d,\quad a_1+2d,\quad a_1+3d,\ldots
 \]
 
 Ví dụ:
 
-| Dãy | Công sai |
-|---|---:|
-| \(2,5,8,11,\ldots\) | 3 |
-| \(20,16,12,8,\ldots\) | \(-4\) |
-| \(7,7,7,7,\ldots\) | 0 |
-| \(1,1.5,2,2.5,\ldots\) | \(1/2\) |
+- \(3,7,11,15,\ldots\) có công sai \(d=4\).
+- \(20,17,14,11,\ldots\) có công sai \(d=-3\).
+- \(5,5,5,5,\ldots\) có công sai \(d=0\).
 
-Công sai có thể dương, âm hoặc bằng 0. Nếu \(d>0\), dãy tăng nghiêm ngặt; nếu \(d<0\), dãy giảm nghiêm ngặt; nếu \(d=0\), dãy hằng.
+Công sai có thể dương, âm hoặc bằng 0. Cấp số cộng không nhất thiết phải tăng.
 
-Dãy \(1,2,4,8,\ldots\) không là cấp số cộng: các hiệu 1,2,4 không bằng nhau. Tăng đều theo **tỉ lệ** là một ý tưởng khác với tăng đều theo **hiệu**.
+## 2. Công thức số hạng tổng quát
 
-## 2. Công thức số hạng với chỉ số từ 0
-
-Giả sử số hạng đầu là \(a_0\) và công sai là \(d\). Sau \(i\) lần cộng thêm \(d\):
+Mỗi lần tăng chỉ số thêm 1, giá trị tăng thêm \(d\). Từ số hạng đầu đến số hạng thứ \(n\), ta cộng công sai đúng \(n-1\) lần:
 
 \[
-\boxed{a_i=a_0+id,\qquad i\ge0.}
+\boxed{a_n=a_1+(n-1)d}
 \]
 
-Ví dụ \(a_0=5,d=3\):
+Đây là công thức số hạng tổng quát của cấp số cộng bắt đầu từ chỉ số 1.
+
+**Ví dụ 1.** Cho cấp số cộng có \(a_1=6\), \(d=3\). Số hạng thứ 8 là:
 
 \[
-a_i=5+3i,
+a_8=6+(8-1)\cdot3=27.
+\]
+
+**Ví dụ 2.** Cho \(a_1=25\), \(d=-4\). Khi đó:
+
+\[
+a_6=25+5(-4)=5.
+\]
+
+Dãy giảm dần nhưng vẫn là cấp số cộng.
+
+### 2.1. Dạng truy hồi và dạng tường minh
+
+Có hai cách mô tả cùng một dãy:
+
+- **Dạng truy hồi:** cho số hạng đầu và quy tắc tạo số hạng kế tiếp, \(a_{k+1}=a_k+d\).
+- **Dạng tường minh:** tính trực tiếp số hạng bất kỳ bằng \(a_n=a_1+(n-1)d\).
+
+Dạng truy hồi mô tả quá trình sinh dãy; dạng tường minh thuận tiện khi cần tính một số hạng xa mà không phải tạo tất cả số hạng trước đó.
+
+### 2.2. Cấp số cộng bắt đầu từ chỉ số 0
+
+Trong lập trình, chỉ số thường bắt đầu từ 0. Nếu số hạng đầu là \(a_0\), công thức tương ứng là:
+
+\[
+a_k=a_0+kd.
+\]
+
+Không được dùng lẫn \(a_1+(n-1)d\) với \(a_0+nd\) nếu chưa xác định rõ quy ước chỉ số.
+
+## 3. Xác định công sai và số hạng đầu
+
+Nếu biết hai số hạng ở các vị trí khác nhau, có thể tìm công sai:
+
+\[
+a_j-a_i=(j-i)d
 \]
 
 nên:
 
 \[
-a_0=5,\quad a_1=8,\quad a_2=11,\quad a_5=20.
+\boxed{d=\frac{a_j-a_i}{j-i}}\qquad(i\ne j).
 \]
 
-Chỉ số 5 ứng với số hạng thứ sáu khi đếm vị trí từ 1.
+Sau khi tìm được \(d\), thay vào công thức số hạng tổng quát để tìm \(a_1\) hoặc số hạng đầu theo chỉ số đang dùng.
 
-### Chứng minh bằng quy nạp
-
-- Tại \(i=0\), công thức cho \(a_0=a_0+0d\).
-- Giả sử \(a_i=a_0+id\). Khi đó:
+**Ví dụ.** Một cấp số cộng có \(a_3=12\) và \(a_8=32\). Khi đó:
 
 \[
-a_{i+1}=a_i+d=a_0+id+d=a_0+(i+1)d.
+d=\frac{32-12}{8-3}=4.
 \]
 
-Vì vậy công thức đúng với mọi chỉ số hợp lệ.
-
-### Hai chỉ số bất kỳ
-
-Từ công thức số hạng:
+Suy ra:
 
 \[
-\boxed{a_j-a_i=(j-i)d}.
+a_1=a_3-2d=12-8=4.
 \]
 
-Nếu biết hai số hạng ở hai chỉ số khác nhau:
+Vậy \(a_n=4+4(n-1)\).
+
+## 4. Tổng hữu hạn của cấp số cộng
+
+Tổng \(n\) số hạng đầu tiên được ký hiệu:
 
 \[
-\boxed{d=\frac{a_j-a_i}{j-i}}.
+S_n=a_1+a_2+\cdots+a_n.
 \]
 
-Sau đó tìm lại \(a_0=a_i-id\).
-
-Ví dụ \(a_3=14,a_8=34\):
+Vì \(a_n=a_1+(n-1)d\), công thức tổng là:
 
 \[
-d=\frac{34-14}{8-3}=4,
-\qquad a_0=14-3\cdot4=2.
+\boxed{S_n=\frac n2(a_1+a_n)}
 \]
 
-## 3. Đối chiếu với chỉ số bắt đầu từ 1
-
-Nếu ký hiệu số hạng đầu là \(b_1\), công thức là:
+Thay số hạng cuối bằng công thức tường minh:
 
 \[
-\boxed{b_k=b_1+(k-1)d,\qquad k\ge1.}
+\boxed{S_n=\frac n2\left(2a_1+(n-1)d\right)}
 \]
 
-Hai quy ước mô tả cùng danh sách giá trị khi:
+Hai công thức tương đương. Công thức thứ nhất tiện khi biết số hạng đầu và cuối; công thức thứ hai tiện khi biết số hạng đầu, công sai và số lượng số hạng.
+
+### 4.1. Vì sao công thức tổng đúng?
+
+Viết tổng theo thứ tự xuôi:
 
 \[
-b_k=a_{k-1},\qquad b_1=a_0.
+S_n=a_1+a_2+\cdots+a_{n-1}+a_n.
 \]
 
-| Đại lượng | Chỉ số từ 0 | Chỉ số từ 1 |
-|---|---|---|
-| Số hạng đầu | \(a_0\) | \(b_1\) |
-| Số hạng thứ \(n\), nếu \(n>0\) | \(a_{n-1}\) | \(b_n\) |
-| Công thức số hạng | \(a_i=a_0+id\) | \(b_k=b_1+(k-1)d\) |
-| Các chỉ số của \(n\) số hạng đầu | \(0,\ldots,n-1\) | \(1,\ldots,n\) |
-
-Một lỗi thường gặp là dùng \(a_n=a_0+nd\) làm số hạng cuối của **\(n\) số hạng đầu**. Đó thực ra là số hạng thứ \(n+1\). Số hạng cuối đúng là:
+Viết lại theo thứ tự ngược:
 
 \[
-\boxed{a_{n-1}=a_0+(n-1)d}.
+S_n=a_n+a_{n-1}+\cdots+a_2+a_1.
 \]
 
-## 4. Kiểm tra một dãy hữu hạn có công sai không đổi
-
-Với dãy \((a_0,\ldots,a_{n-1})\), nếu \(n\ge2\), lấy:
+Cộng hai dòng theo từng vị trí, mỗi cặp đều có tổng \(a_1+a_n\):
 
 \[
-d=a_1-a_0.
+2S_n=(a_1+a_n)+(a_2+a_{n-1})+\cdots.
 \]
 
-Sau đó kiểm tra mọi hiệu còn lại:
+Có \(n\) cặp vị trí nếu tính theo hai dòng, nên:
 
 \[
-a_i-a_{i-1}=d,\qquad2\le i<n.
+2S_n=n(a_1+a_n).
 \]
 
-Ví dụ \((3,6,9,13)\) không có công sai không đổi vì các hiệu là 3,3,4. Việc một vài số đầu theo quy luật chưa đủ bảo đảm cả dãy theo quy luật đó.
-
-Một cách nhận diện tương đương ở các vị trí bên trong:
+Suy ra:
 
 \[
-\boxed{2a_i=a_{i-1}+a_{i+1}}.
+S_n=\frac n2(a_1+a_n).
 \]
 
-Nghĩa là mỗi số hạng bên trong bằng trung bình cộng của hai số kề. Nếu đẳng thức đúng cho mọi vị trí bên trong, các hiệu liên tiếp bằng nhau.
+Cách ghép cặp vẫn đúng khi \(n\) lẻ: số hạng ở giữa được ghép với chính nó trong hai dòng, tạo thành hai lần số hạng giữa.
 
-Dãy một phần tử không xác định duy nhất một công sai: có thể xem nó là tiền tố của nhiều cấp số cộng khác nhau. Dãy rỗng cũng không cung cấp số hạng đầu hoặc công sai. Khi viết thuật toán kiểm tra, cần nêu rõ đang kiểm tra “có thể là tiền tố của một cấp số cộng” hay yêu cầu đủ dữ liệu để tìm duy nhất công sai.
+### 4.2. Ví dụ tính tổng
 
-## 5. Tổng \(n\) số hạng đầu
-
-Với \(n\ge0\), đặt:
+Tính tổng 10 số hạng đầu của cấp số cộng:
 
 \[
-S_n=\sum_{i=0}^{n-1}a_i.
+2,5,8,11,\ldots
 \]
 
-Tổng rỗng được quy ước:
+Ta có \(a_1=2\), \(d=3\), \(n=10\). Số hạng thứ 10:
 
 \[
-S_0=0.
-\]
-
-Với \(n>0\), công thức tổng là:
-
-\[
-\boxed{S_n=\frac{n(a_0+a_{n-1})}{2}}.
-\]
-
-Thay \(a_{n-1}=a_0+(n-1)d\):
-
-\[
-\boxed{S_n=\frac n2\big(2a_0+(n-1)d\big)}.
-\]
-
-Dạng thứ hai cũng có thể dùng tại \(n=0\) khi \(a_0,d\) được xem là tham số của cấp số cộng mà ta đang lấy tiền tố. Dạng dùng số hạng cuối cần tách riêng \(n=0\), vì tiền tố rỗng không có số hạng cuối.
-
-Với chỉ số từ 1, công thức tương ứng là:
-
-\[
-\boxed{S_n=\frac{n(b_1+b_n)}2
-=\frac n2\big(2b_1+(n-1)d\big)}.
-\]
-
-## 6. Chứng minh công thức tổng bằng ghép hai đầu
-
-Với \(n>0\), viết tổng theo hai chiều:
-
-\[
-S_n=a_0+a_1+\cdots+a_{n-1},
-\]
-
-\[
-S_n=a_{n-1}+a_{n-2}+\cdots+a_0.
-\]
-
-Cộng theo từng vị trí. Mỗi cặp có tổng:
-
-\[
-\begin{aligned}
-a_i+a_{n-1-i}
-&=(a_0+id)+(a_0+(n-1-i)d)\\
-&=2a_0+(n-1)d\\
-&=a_0+a_{n-1}.
-\end{aligned}
-\]
-
-Có \(n\) cặp, nên:
-
-\[
-2S_n=n(a_0+a_{n-1}).
-\]
-
-Chia cho 2 cho công thức cần tìm.
-
-Lập luận đúng cả khi \(n\) lẻ. Khi đó số hạng giữa được ghép với chính nó trong tổng của hai bản sao; không cần tách riêng một công thức khác.
-
-### Ví dụ
-
-Với \(a_0=5,d=3,n=6\), dãy cần cộng là:
-
-\[
-5,8,11,14,17,20.
-\]
-
-Các cặp đối xứng đều có tổng 25:
-
-\[
-5+20=8+17=11+14=25.
+a_{10}=2+9\cdot3=29.
 \]
 
 Do đó:
 
 \[
-S_6=\frac{6(5+20)}2=75.
+S_{10}=\frac{10}{2}(2+29)=5\cdot31=155.
 \]
 
-## 7. Một chứng minh khác từ tổng các chỉ số
+## 5. Tổng theo chỉ số bất kỳ
 
-Thay công thức số hạng vào tổng:
+Không phải lúc nào bài toán cũng yêu cầu tổng từ số hạng đầu. Với cấp số cộng \((a_k)\), tổng từ vị trí \(m\) đến \(n\), trong đó \(m\le n\), là:
+
+\[
+S_{m,n}=a_m+a_{m+1}+\cdots+a_n.
+\]
+
+Số lượng số hạng là \(n-m+1\), nên:
+
+\[
+\boxed{S_{m,n}=\frac{n-m+1}{2}(a_m+a_n)}
+\]
+
+Nếu dãy có dạng \(a_k=a_0+kd\), ta thay trực tiếp:
+
+\[
+S_{m,n}
+=\frac{n-m+1}{2}\left((a_0+md)+(a_0+nd)\right).
+\]
+
+**Ví dụ.** Cho \(a_k=5+2k\), tính tổng từ \(k=3\) đến \(k=8\). Ta có:
+
+\[
+a_3=11,\qquad a_8=21.
+\]
+
+Có \(8-3+1=6\) số hạng, vì vậy:
+
+\[
+S_{3,8}=\frac62(11+21)=96.
+\]
+
+## 6. Liên hệ với trung bình cộng
+
+Tổng cấp số cộng bằng số lượng số hạng nhân với trung bình cộng của số hạng đầu và cuối:
+
+\[
+S_n=n\cdot\frac{a_1+a_n}{2}.
+\]
+
+Điều này đúng vì các số hạng cách đều nhau. Giá trị trung bình của dãy bằng trung bình cộng của hai đầu mút.
+
+Ví dụ, trung bình cộng của các số:
+
+\[
+4,7,10,13,16
+\]
+
+là:
+
+\[
+\frac{4+16}{2}=10.
+\]
+
+Vì có 5 số hạng, tổng bằng \(5\cdot10=50\).
+
+## 7. Chứng minh công thức tổng bằng quy nạp
+
+Ta có thể chứng minh:
+
+\[
+S_n=\frac n2\left(2a_1+(n-1)d\right)
+\]
+
+bằng quy nạp theo \(n\).
+
+**Cơ sở:** Với \(n=1\):
+
+\[
+S_1=a_1
+=\frac12(2a_1+0).
+\]
+
+Mệnh đề đúng.
+
+**Bước quy nạp:** Giả sử công thức đúng với \(n\), tức:
+
+\[
+S_n=\frac n2(2a_1+(n-1)d).
+\]
+
+Ta có:
 
 \[
 \begin{aligned}
-S_n
-&=\sum_{i=0}^{n-1}(a_0+id)\\
-&=na_0+d\sum_{i=0}^{n-1}i.
+S_{n+1}
+&=S_n+a_{n+1}\\
+&=\frac n2(2a_1+(n-1)d)+(a_1+nd)\\
+&=\frac{n+1}{2}(2a_1+nd).
 \end{aligned}
 \]
 
-Vì:
+Đây chính là công thức tại \(n+1\). Theo nguyên lý quy nạp, công thức đúng với mọi \(n\ge1\).
+
+## 8. Một số tổng quen thuộc là cấp số cộng
+
+### 8.1. Tổng các số tự nhiên đầu tiên
+
+Dãy:
 
 \[
-\sum_{i=0}^{n-1}i=\frac{n(n-1)}2,
+1,2,3,\ldots,n
 \]
 
-nên:
-
-\[
-S_n=na_0+d\frac{n(n-1)}2
-=\frac n2\big(2a_0+(n-1)d\big).
-\]
-
-Cách viết này tách hai phần: \(n\) lần giá trị ban đầu và tổng phần tăng theo chỉ số. Nó rất phù hợp khi phân tích số lần thực hiện công việc có dạng \(\alpha+\beta i\) ở bước \(i\).
-
-Có thể kiểm tra nhất quán bằng:
-
-\[
-\boxed{S_{n+1}-S_n=a_n}.
-\]
-
-Thêm một số hạng vào tiền tố phải làm tổng tăng đúng giá trị số hạng mới. Công thức tổng thỏa đẳng thức này cùng điều kiện \(S_0=0\), nên cũng có thể được chứng minh bằng quy nạp theo \(n\).
-
-## 8. Các ví dụ với công sai âm và bằng 0
-
-### 8.1. Công sai âm
-
-Cho \(a_0=20,d=-4\). Sáu số hạng đầu:
-
-\[
-20,16,12,8,4,0.
-\]
-
-Tổng:
-
-\[
-S_6=\frac{6(20+0)}2=60.
-\]
-
-Công thức không yêu cầu dãy tăng hoặc mọi số hạng dương. Nếu lấy thêm số hạng tiếp theo \(-4\), tổng giảm từ 60 xuống 56.
-
-### 8.2. Công sai bằng 0
-
-Với \(a_i=c\), có:
-
-\[
-S_n=nc.
-\]
-
-Công thức chung cho:
-
-\[
-\frac n2(2c+(n-1)\cdot0)=nc.
-\]
-
-Ví dụ năm số hạng đều bằng 7 có tổng 35.
-
-### 8.3. Tổng tiền tố không nhất thiết là cấp số cộng
-
-Nếu \(a_i\) có công sai \(d\), thì:
-
-\[
-S_{n+1}-S_n=a_n.
-\]
-
-Các hiệu của dãy tổng chính là các số hạng ban đầu. Khi \(d\ne0\), các hiệu này thay đổi, nên \((S_n)\) không là cấp số cộng.
-
-Công thức \(S_n\) khi đó là biểu thức bậc hai theo \(n\), với sai phân bậc hai không đổi:
-
-\[
-S_{n+2}-2S_{n+1}+S_n=d.
-\]
-
-Điều này phân biệt tăng tuyến tính của số hạng với tăng bậc hai của tổng khi công sai khác 0.
-
-## 9. Những tổng thường dùng
-
-### 9.1. Từ 1 đến \(n\)
-
-Có \(n\) số hạng, đầu 1, cuối \(n\):
+là cấp số cộng với \(a_1=1\), \(d=1\). Do đó:
 
 \[
 \boxed{1+2+\cdots+n=\frac{n(n+1)}2}.
 \]
 
-### 9.2. Từ 0 đến \(n-1\)
+### 8.2. Tổng các số lẻ đầu tiên
+
+Dãy số lẻ dương:
 
 \[
-\boxed{0+1+\cdots+(n-1)=\frac{n(n-1)}2}.
+1,3,5,\ldots,2n-1
 \]
 
-Hai tổng khác nhau ở cận, không thể thay công thức cho nhau mà giữ nguyên ý nghĩa của \(n\).
-
-### 9.3. Tổng \(n\) số lẻ dương đầu
-
-Số hạng đầu 1, công sai 2, số hạng cuối \(2n-1\):
+có \(a_1=1\), \(d=2\), số hạng cuối \(2n-1\). Tổng là:
 
 \[
 \boxed{1+3+\cdots+(2n-1)=n^2}.
 \]
 
-### 9.4. Tổng \(n\) số chẵn dương đầu
+### 8.3. Tổng các số chẵn đầu tiên
+
+Dãy:
+
+\[
+2,4,6,\ldots,2n
+\]
+
+có số hạng đầu 2, công sai 2 và số hạng cuối \(2n\). Tổng là:
 
 \[
 \boxed{2+4+\cdots+2n=n(n+1)}.
 \]
 
-### 9.5. Từ một số nguyên \(L\) đến \(U\)
+### 8.4. Tổng vô hạn của một cấp số cộng
 
-Nếu \(L\le U\), có \(N=U-L+1\) số nguyên liên tiếp, nên:
+Với dãy vô hạn, tổng được xét thông qua giới hạn của các tổng riêng phần \(S_n\). Muốn chuỗi \(\sum_{k=1}^{\infty}a_k\) hội tụ, điều kiện cần là \(a_n\rightarrow0\).
 
-\[
-\boxed{\sum_{k=L}^{U}k=\frac{(U-L+1)(L+U)}2}.
-\]
+Một cấp số cộng có \(a_n=a_1+(n-1)d\). Dãy này tiến về 0 chỉ trong trường hợp \(d=0\) và \(a_1=0\). Vì vậy, chuỗi cấp số cộng vô hạn chỉ hội tụ khi mọi số hạng đều bằng 0; khi đó tổng bằng 0. Mọi cấp số cộng vô hạn khác đều không có tổng hữu hạn.
 
-Công thức áp dụng cả khi hai cận âm hoặc khác dấu. Nếu phạm vi được hiểu là rỗng khi \(L>U\), tổng bằng 0; không dùng một “số lượng” âm trong công thức đếm.
+## 9. Phân biệt cấp số cộng với cấp số nhân
 
-## 10. Tổng một đoạn của cấp số cộng
-
-Với \(a_i=a_0+id\), xét đoạn nửa mở \([l,r)\), \(0\le l\le r\).
-
-Nếu \(l<r\), đoạn có \(N=r-l\) số hạng, đầu \(a_l\), cuối \(a_{r-1}\):
+Trong cấp số cộng, hiệu hai số hạng liên tiếp không đổi:
 
 \[
-\boxed{\sum_{i=l}^{r-1}a_i
-=\frac{(r-l)(a_l+a_{r-1})}{2}}.
+a_{k+1}-a_k=d.
 \]
 
-Thay công thức số hạng:
+Trong cấp số nhân, tỷ số hai số hạng liên tiếp không đổi (khi mẫu khác 0):
 
 \[
-\boxed{\sum_{i=l}^{r-1}a_i
-=\frac{r-l}{2}\big(2a_0+(l+r-1)d\big)}.
+\frac{a_{k+1}}{a_k}=r.
 \]
 
-Nếu \(l=r\), đoạn rỗng và tổng bằng 0. Dạng theo tham số ở công thức thứ hai cũng cho 0.
+Ví dụ:
 
-Ví dụ \(a_i=2+3i\), lấy \([2,6)\):
+| Dãy | Loại | Quy luật |
+|---|---|---|
+| \(2,5,8,11,\ldots\) | Cấp số cộng | Cộng 3 |
+| \(2,6,18,54,\ldots\) | Cấp số nhân | Nhân 3 |
+| \(10,7,4,1,\ldots\) | Cấp số cộng | Cộng \(-3\) |
+| \(64,32,16,8,\ldots\) | Cấp số nhân | Nhân \(1/2\) |
+
+Không nên suy ra một dãy là cấp số cộng chỉ vì vài số hạng đầu có vẻ tăng đều; cần kiểm tra hiệu liên tiếp trên toàn bộ quy luật được mô tả.
+
+## 10. Ứng dụng trong khoa học máy tính
+
+### 10.1. Phân tích vòng lặp có bước tăng cố định
+
+Xét vòng lặp:
+
+~~~text
+for (i = 2; i <= 20; i += 3):
+    process(i)
+~~~
+
+Các giá trị của \(i\) là:
 
 \[
-a_2,a_3,a_4,a_5=8,11,14,17.
+2,5,8,11,14,17,20.
 \]
 
-Có bốn số hạng và tổng:
+Đây là cấp số cộng có \(a_1=2\), \(d=3\). Số lần lặp \(n\) thỏa:
 
 \[
-\frac{4(8+17)}2=50.
+2+3(n-1)\le20.
 \]
 
-Cũng có thể dùng hai tổng tiền tố:
+Suy ra \(n\le7\), nên vòng lặp thực hiện 7 lần. Tổng các giá trị chỉ số được xử lý là:
 
 \[
-\sum_{i=l}^{r-1}a_i=S_r-S_l.
+S_7=\frac72(2+20)=77.
 \]
 
-Cả hai cách phải dùng cùng quy ước rằng \(S_k\) là tổng của đúng \(k\) số hạng đầu.
-
-## 11. Đếm các giá trị tăng theo một bước cố định
-
-Xét các giá trị:
+Với vòng lặp tổng quát bắt đầu tại \(a\), tăng bước \(d>0\), và dừng khi giá trị vượt \(b\), số lần lặp nếu \(a\le b\) là:
 
 \[
-L,L+h,L+2h,\ldots
+n=\left\lfloor\frac{b-a}{d}\right\rfloor+1.
 \]
 
-không vượt quá \(U\), với \(h>0\).
+### 10.2. Tổng chi phí tăng đều
 
-Nếu \(L>U\), không có giá trị nào. Nếu \(L\le U\), chỉ số lớn nhất thỏa:
+Giả sử chi phí của tác vụ ở bước \(k\) là:
 
 \[
-L+kh\le U
-\quad\Longleftrightarrow\quad
-k\le\frac{U-L}{h}.
+c_k=c_1+(k-1)d.
 \]
 
-Do đó số giá trị là:
+Tổng chi phí của \(n\) bước là:
 
 \[
-\boxed{N=\left\lfloor\frac{U-L}{h}\right\rfloor+1}.
+C_n=\frac n2(2c_1+(n-1)d).
 \]
 
-Giá trị cuối thực sự là:
+Nếu \(d>0\), tổng tăng theo bậc hai theo \(n\), tức \(C_n=\Theta(n^2)\) khi \(c_1,d\) là hằng số và chi phí dương. Điều này hữu ích khi phân tích chương trình mà mỗi vòng lặp sau thực hiện nhiều thao tác hơn vòng trước một lượng cố định.
+
+### 10.3. Mô hình bố trí tuần tự
+
+Nếu các hàng dữ liệu có số phần tử tăng đều, tổng số phần tử qua nhiều hàng có thể tính bằng công thức cấp số cộng. Chẳng hạn hàng đầu có 10 phần tử, mỗi hàng sau thêm 2 phần tử, và có 20 hàng:
 
 \[
-L+(N-1)h,
+S_{20}=\frac{20}{2}(10+48)=580.
 \]
 
-có thể nhỏ hơn \(U\). Tổng bằng:
+Ta đã dùng \(a_{20}=10+19\cdot2=48\).
 
-\[
-\boxed{\frac N2\big(2L+(N-1)h\big)}.
-\]
+## 11. Quy trình giải bài toán cấp số cộng
 
-Ví dụ \(L=3,U=20,h=4\):
+Khi gặp một bài toán về cấp số cộng và tổng, có thể thực hiện:
 
-\[
-3,7,11,15,19.
-\]
+1. Xác định số hạng đầu và quy ước chỉ số.
+2. Tìm công sai bằng hiệu hai số hạng liên tiếp hoặc từ hai số hạng đã biết.
+3. Xác định số lượng số hạng cần tính.
+4. Tìm số hạng cuối bằng công thức tường minh nếu cần.
+5. Áp dụng \(S_n=\frac n2(a_1+a_n)\) hoặc \(S_n=\frac n2(2a_1+(n-1)d)\).
+6. Kiểm tra dấu của công sai, số lượng số hạng và kết quả bằng cách ước lượng.
 
-Có \(N=5\) giá trị, tổng \(5(3+19)/2=55\). Không dùng 20 làm số hạng cuối, vì 20 không nằm trong dãy tăng bước 4 này.
+Với tổng từ chỉ số \(m\) đến \(n\), hãy dùng số lượng \(n-m+1\), tránh nhầm thành \(n-m\).
 
-Mô hình này giúp phân tích những vòng lặp tăng chỉ số theo một bước lớn hơn 1, miễn việc triển khai giữ đúng số học và điều kiện biên.
+## 12. Những lỗi thường gặp
 
-## 12. Ứng dụng: đếm số lần chạy của vòng lặp lồng nhau
+| Lỗi | Vì sao sai | Cách khắc phục |
+|---|---|---|
+| Dùng \(a_n=a_1+nd\) khi chỉ số bắt đầu từ 1 | Đã cộng công sai thừa một lần | Dùng \(a_n=a_1+(n-1)d\) |
+| Nhầm công sai với tỷ số | Cấp số cộng dùng hiệu không đổi | Tính hiệu hai số hạng liên tiếp |
+| Dùng số lượng số hạng bằng \(n-m\) | Khoảng chỉ số hai đầu đều được tính | Dùng \(n-m+1\) |
+| Quên tính số hạng cuối | Công thức tổng cần đúng hai đầu mút | Tìm \(a_n\) trước khi thay số |
+| Cho rằng công sai phải dương | Công sai có thể âm hoặc bằng 0 | Kiểm tra hiệu, không giả định chiều tăng |
+| Nhầm tổng cấp số cộng với tổng cấp số nhân | Hai loại dãy có công thức khác nhau | Kiểm tra hiệu hoặc tỷ số liên tiếp |
+| Bỏ qua tràn số trong chương trình | Giá trị trung gian có thể vượt miền kiểu dữ liệu | Dùng kiểu đủ rộng hoặc kiểm tra giới hạn |
+| Áp dụng công thức tổng vô hạn cho cấp số cộng | Tổng riêng phần thường không hội tụ khi dãy không tiến về 0 | Xét điều kiện hội tụ trước khi nói đến tổng vô hạn |
 
-Xét mã giả với \(n\ge0\):
+## 13. Bài tập tự kiểm tra
 
-```text
-for i from 0 to n - 1:
-    for j from 0 to i - 1:
-        perform one operation
-```
+**Câu 1.** Một cấp số cộng có \(a_1=7\), \(d=5\). Tìm \(a_{12}\).
 
-Với mỗi \(i\), vòng trong chạy đúng \(i\) lần. Tổng số lần thực hiện phép toán:
+**Câu 2.** Một cấp số cộng có \(a_4=14\) và \(a_9=34\). Tìm công sai và số hạng đầu.
 
-\[
-T(n)=\sum_{i=0}^{n-1}i
-=\boxed{\frac{n(n-1)}2}.
-\]
+**Câu 3.** Tính tổng 25 số hạng đầu của dãy \(3,7,11,\ldots\).
 
-Nếu phép toán bên trong có chi phí hằng số, phần công việc đó tăng theo \(\Theta(n^2)\) khi \(n\) lớn. Việc phần đầu các vòng lặp ngắn không làm tổng giảm xuống bậc tuyến tính.
+**Câu 4.** Tính tổng các số hạng từ \(a_5\) đến \(a_{12}\) của cấp số cộng \(a_k=2+3(k-1)\).
 
-Nếu đổi vòng trong thành các chỉ số từ 0 đến \(i\), tính cả hai đầu, số lần ở mỗi hàng trở thành \(i+1\). Tổng mới là:
+**Câu 5.** Một vòng lặp bắt đầu tại \(i=1\), tăng mỗi lần 4 và chạy khi \(i\le30\). Vòng lặp thực hiện bao nhiêu lần? Tổng các giá trị \(i\) được xử lý là bao nhiêu?
 
-\[
-\sum_{i=0}^{n-1}(i+1)=\frac{n(n+1)}2.
-\]
+**Câu 6.** Vì sao công thức tổng cấp số cộng vẫn đúng khi số lượng số hạng là số lẻ?
 
-Hai phiên bản có cùng bậc tăng trưởng nhưng số lần chính xác khác nhau. Phân tích bậc lớn không thay thế việc xác định đúng cận chỉ số.
+**Câu 7.** Nêu điểm khác nhau giữa cấp số cộng và cấp số nhân.
 
-### Chi phí tuyến tính theo số vòng ngoài
+### Gợi ý đáp án
 
-Nếu ở bước \(i\) có \(\alpha+\beta i\) đơn vị công việc, với các giá trị này hợp lệ cho mô hình đang xét, tổng là:
+1. \(a_{12}=7+11\cdot5=62\).
+2. \(d=(34-14)/(9-4)=4\); \(a_1=a_4-3d=14-12=2\).
+3. \(a_{25}=3+24\cdot4=99\); \(S_{25}=25(3+99)/2=1275\).
+4. \(a_5=14\), \(a_{12}=35\), có 8 số hạng; tổng là \(8(14+35)/2=196\).
+5. Các giá trị là \(1,5,9,13,17,21,25,29\), có 8 lần; tổng là \(8(1+29)/2=120\).
+6. Khi ghép tổng xuôi và ngược, số hạng giữa được cộng với chính nó; hai dòng vẫn tạo đúng \(n\) cặp có tổng \(a_1+a_n\).
+7. Cấp số cộng có hiệu liên tiếp không đổi; cấp số nhân có tỷ số liên tiếp không đổi.
 
-\[
-\boxed{\alpha n+\beta\frac{n(n-1)}2}.
-\]
+## Kết luận
 
-Đây chính là công thức tổng cấp số cộng dưới ngôn ngữ phân tích thuật toán.
-
-## 13. Tìm số lượng số hạng từ tổng
-
-Nếu biết \(a_0,d\) và tổng \(S\), phương trình cho số lượng \(n\) là:
-
-\[
-S=\frac n2\big(2a_0+(n-1)d\big).
-\]
-
-Tương đương:
-
-\[
-\boxed{dn^2+(2a_0-d)n-2S=0}.
-\]
-
-Nếu \(d\ne0\), giải phương trình bậc hai rồi kiểm tra:
-
-- \(n\) có nguyên không?
-- \(n\ge0\) không?
-- Có đáp ứng các ràng buộc độ dài hoặc dấu của bài toán không?
-- Thế lại có đúng tổng yêu cầu không?
-
-Một nghiệm thực của phương trình chưa tự là số lượng phần tử hợp lệ.
-
-### Số lượng có thể không duy nhất
-
-Cho \(a_0=3,d=-2\). Dãy bắt đầu:
-
-\[
-3,1,-1,-3,\ldots
-\]
-
-Tổng \(S=3\) xảy ra với \(n=1\), nhưng cũng xảy ra với \(n=3\), vì \(3+1-1=3\).
-
-Khi số hạng có thể âm, tổng tiền tố không nhất thiết tăng, nên không mặc định một tổng xác định duy nhất độ dài.
-
-Nếu \(a_0>0,d\ge0\), mọi số hạng dương và tổng tiền tố tăng nghiêm ngặt, nên có nhiều nhất một số lượng hợp lệ cho một tổng đã cho.
-
-### Trường hợp \(d=0\)
-
-Khi đó \(S=na_0\). Nếu \(a_0\ne0\), kiểm tra \(n=S/a_0\) có là số nguyên không âm. Nếu \(a_0=0\), mọi tổng tiền tố đều bằng 0: tổng khác 0 là không thể, còn tổng 0 không xác định duy nhất độ dài.
-
-## 14. Tính tổng số nguyên chính xác trong Java
-
-Nếu \(a_0,d,n\) đều là số nguyên và \(n\ge0\), có thể dùng `BigInteger`:
-
-```java
-import java.math.BigInteger;
-
-static BigInteger arithmeticSum(
-        BigInteger first,
-        BigInteger difference,
-        BigInteger count) {
-    if (count.signum() < 0) {
-        throw new IllegalArgumentException("count must be nonnegative");
-    }
-    if (count.signum() == 0) {
-        return BigInteger.ZERO;
-    }
-
-    BigInteger last = first.add(
-            count.subtract(BigInteger.ONE).multiply(difference));
-    return count.multiply(first.add(last)).divide(BigInteger.valueOf(2));
-}
-```
-
-Phương thức được đặt trong một lớp Java và giả sử các đối số khác `null`. Nó xử lý công sai âm, bằng 0 và số lượng 0.
-
-### Vì sao phép chia cho 2 là chia hết?
-
-Tử số là:
-
-\[
-n\big(2a_0+(n-1)d\big).
-\]
-
-Nếu \(n\) chẵn, tích chia hết cho 2. Nếu \(n\) lẻ, \(n-1\) chẵn, nên biểu thức trong ngoặc chẵn. Vì vậy tổng luôn nguyên khi các số hạng nguyên.
-
-Không nên tùy ý tính `count / 2` trước bằng phép chia số nguyên: nếu `count` lẻ, việc làm tròn sẽ làm sai kết quả. Ví dụ \(1+2+3\) có \(n=3\); lấy \(3/2=1\) rồi nhân \(1+3=4\) sẽ cho 4 thay vì 6.
-
-Với kiểu cố định, cả số hạng cuối, tổng hai đầu và tích với số lượng đều có thể tràn. `BigInteger` trong ví dụ giữ đúng phép tính nguyên thay vì dựa vào một miền giá trị nhỏ.
-
-Công thức cần một số lượng cố định phép toán số học cấp cao, nhưng chi phí theo số bit vẫn phụ thuộc độ lớn của các đối số. Không nên đồng nhất “không có vòng lặp theo \(n\)” với thời gian hằng số bất kể kích thước số.
-
-## 15. Cách tổ chức một lời giải
-
-Một trình tự có thể áp dụng cho bài toán số học hoặc đếm công việc:
-
-1. Xác định dãy số lượng nào đang được cộng.
-2. Kiểm tra các hiệu liên tiếp có thật sự không đổi.
-3. Chọn và ghi rõ quy ước chỉ số.
-4. Xác định **số lượng**, **số hạng đầu**, **số hạng cuối**; không nhầm cận trên với phần tử cuối thực sự.
-5. Áp dụng công thức tổng phù hợp.
-6. Kiểm tra trường hợp rỗng, một phần tử và một ví dụ nhỏ.
-7. Khi chuyển thành mã, xét kiểu số và thứ tự các phép tính trung gian.
-
-Đối với một cấp số cộng nguyên, kết quả tổng nguyên là một kiểm tra nhất quán hữu ích. Nếu phép tính trung gian tạo kết quả nửa đơn vị không mong đợi, nên kiểm tra lại số lượng hoặc số hạng cuối trước khi làm tròn.
-
-## 16. Những lỗi thường gặp
-
-| Lỗi | Cách kiểm tra |
-|---|---|
-| Dùng \(a_n\) làm cuối của \(n\) số hạng khi bắt đầu từ 0 | Cuối đúng là \(a_{n-1}\). |
-| Lấy hiệu không đúng khoảng chỉ số | Dùng \(d=(a_j-a_i)/(j-i)\), không chỉ lấy hiệu hai giá trị. |
-| Gọi dãy có tỉ số không đổi là cấp số cộng | Cấp số cộng yêu cầu hiệu không đổi. |
-| Tính trung bình hai đầu mà quên nhân số lượng | Tổng bằng số lượng nhân trung bình hai đầu. |
-| Chỉ dùng công thức cho \(n\) chẵn | Chứng minh ghép hai bản sao áp dụng cả \(n\) lẻ. |
-| Mặc định công sai phải dương | Công thức vẫn đúng với công sai âm hoặc bằng 0. |
-| Dùng cận \(U\) làm cuối của dãy bước \(h\) dù chưa chạm đến \(U\) | Tính số lượng và cuối thực sự \(L+(N-1)h\). |
-| Chia số lượng cho 2 trước bằng chia nguyên | Chỉ chia trước một thừa số đã biết chẵn, hoặc giữ phép tính chính xác. |
-| Công thức đúng nên bỏ qua tràn số | Xét cả các giá trị trung gian và kết quả cuối. |
-| Một tổng luôn xác định một độ dài | Khi có số hạng âm hoặc 0, tổng tiền tố có thể lặp. |
-
-## 17. Bài tập tự luyện có hướng dẫn
-
-### Bài 1: Số hạng và quy ước chỉ số
-
-Cho \(a_0=4,d=5\). Tìm \(a_7\) và số hạng thứ bảy khi đếm vị trí từ 1.
-
-**Hướng dẫn:** \(a_7=4+7\cdot5=39\). Số hạng thứ bảy là \(a_6=34\). Hai yêu cầu khác nhau một chỉ số.
-
-### Bài 2: Khôi phục công sai
-
-Cho \(a_2=7,a_6=19\). Tìm \(d,a_0\).
-
-**Hướng dẫn:** \(d=(19-7)/(6-2)=3\), \(a_0=7-2\cdot3=1\).
-
-### Bài 3: Tổng tiền tố
-
-Với \(a_0=1,d=3\), tính tổng bảy số hạng đầu.
-
-**Hướng dẫn:** Số hạng cuối là \(a_6=19\); tổng \(7(1+19)/2=70\).
-
-### Bài 4: Công sai âm
-
-Tính tổng năm số hạng đầu của dãy có \(a_0=18,d=-3\).
-
-**Hướng dẫn:** Dãy \(18,15,12,9,6\); tổng \(5(18+6)/2=60\).
-
-### Bài 5: Tổng đoạn
-
-Với \(a_i=2+3i\), tính tổng các số hạng có chỉ số thuộc \([2,6)\).
-
-**Hướng dẫn:** Có bốn số hạng, đầu 8, cuối 17; tổng bằng 50.
-
-### Bài 6: Bước nhảy cố định
-
-Liệt kê và tính tổng các giá trị bắt đầu ở 2, tăng bước 5, không vượt quá 24.
-
-**Hướng dẫn:** Các giá trị \(2,7,12,17,22\), số lượng \(\lfloor(24-2)/5\rfloor+1=5\), tổng \(5(2+22)/2=60\).
-
-### Bài 7: Đếm vòng lặp
-
-Vòng ngoài có \(i=0,\ldots,n-1\); tại bước \(i\), vòng trong chạy \(2i+1\) lần. Tổng số lần chạy là bao nhiêu?
-
-**Hướng dẫn:**
-
-\[
-\sum_{i=0}^{n-1}(2i+1)
-=2\frac{n(n-1)}2+n=n^2.
-\]
-
-### Bài 8: Tìm số lượng
-
-Một cấp số cộng có \(a_0=2,d=2\). Tổng tiền tố bằng 30. Tìm số lượng số hạng.
-
-**Hướng dẫn:** \(S_n=n(n+1)=30\), nên \(n=5\) hoặc nghiệm đại số âm \(-6\). Chỉ \(n=5\) là số lượng hợp lệ; các số hạng là \(2,4,6,8,10\).
-
-### Bài 9: Kiểm tra một công thức sai
-
-Một lời giải tính tổng \(n\) số hạng đầu của \(a_i=3+2i\), bắt đầu từ 0, bằng \(n(3+(3+2n))/2\). Lỗi ở đâu?
-
-**Hướng dẫn:** Dùng nhầm \(a_n\) làm số hạng cuối. Cuối đúng là \(3+2(n-1)\), nên tổng là \(n(3+3+2(n-1))/2=n(n+2)\).
-
-Công thức cấp số cộng trở nên đáng tin cậy khi số lượng và chỉ số được xác định trước. Hiểu cách suy ra công thức giúp nhận diện những tổng tương tự trong thuật toán, đồng thời tránh việc áp dụng một biểu thức quen thuộc cho sai miền chỉ số hoặc sai số hạng cuối.
+Cấp số cộng là dãy có hiệu giữa hai số hạng liên tiếp không đổi \(d\). Với chỉ số bắt đầu từ 1, số hạng tổng quát là \(a_n=a_1+(n-1)d\), còn tổng \(n\) số hạng đầu là \(S_n=\frac n2(a_1+a_n)=\frac n2(2a_1+(n-1)d)\). Công thức tổng có thể được giải thích bằng cách ghép các số hạng từ hai đầu hoặc chứng minh bằng quy nạp. Trong khoa học máy tính, cấp số cộng giúp mô hình hóa chỉ số vòng lặp, số lượng dữ liệu tăng đều và tổng chi phí qua nhiều bước.

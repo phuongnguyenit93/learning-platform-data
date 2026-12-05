@@ -1,460 +1,479 @@
 # Phản ví dụ bằng phép gán giá trị chân lý
 
-## 1. Một trường hợp sai có thể bác bỏ một khẳng định tổng quát
+Trong logic mệnh đề, một kết luận tổng quát phải được kiểm tra trên mọi cách gán giá trị đúng hoặc sai cho các mệnh đề thành phần. Để bác bỏ một khẳng định như “công thức này luôn đúng” hoặc “lập luận này hợp lệ”, ta không cần liệt kê mọi trường hợp nếu đã tìm được một trường hợp trái với khẳng định. Trường hợp đó được gọi là **phản ví dụ**.
 
-Giả sử có người khẳng định:
+Một phản ví dụ trong logic mệnh đề thường là một **phép gán giá trị chân lý** làm cho công thức cần kiểm tra nhận giá trị sai, hoặc làm cho tất cả tiền đề của một lập luận đều đúng trong khi kết luận sai. Chỉ một phép gán như vậy đã đủ chứng minh công thức không phải hằng đúng hoặc lập luận không hợp lệ.
 
-\[
-(P\lor Q)\Rightarrow(P\land Q)
-\]
+Bài học thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, nơi người học xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Sau bài học, người học có thể:
 
-luôn đúng. Ta không cần liệt kê mọi phép gán để bác bỏ khẳng định đó. Chỉ cần chọn:
+- Giải thích phép gán giá trị chân lý và cách đánh giá công thức theo phép gán.
+- Dùng một phép gán để bác bỏ khẳng định rằng công thức là hằng đúng.
+- Tìm phản ví dụ cho một lập luận bằng cách làm tiền đề đúng và kết luận sai.
+- Phân biệt phản ví dụ với ví dụ minh họa thông thường.
+- Trình bày quy trình tìm kiếm và kiểm tra phản ví dụ trong bài toán logic và đặc tả phần mềm.
 
-\[
-P=T,\qquad Q=F.
-\]
+## 1. Phép gán giá trị chân lý
 
-Khi ấy \(P\lor Q=T\), còn \(P\land Q=F\). Công thức trở thành \(T\Rightarrow F\), nên sai.
-
-Phép gán này là một **phản ví dụ** cho khẳng định công thức hằng đúng. Trong ngôn ngữ ngữ nghĩa logic, nó cũng được gọi là một **phản mô hình**.
-
-Trong chương **Logic mệnh đề** của module `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`, kỹ năng tìm phản ví dụ giúp kiểm tra một bước suy luận, phát hiện điều kiện bị thiếu và phân biệt hai công thức tưởng như tương đương.
-
-Sau bài học, bạn nên có thể tìm đúng loại phép gán cần thiết cho từng câu hỏi và trình bày rõ vì sao phép gán đó thật sự bác bỏ khẳng định đang xét.
-
-## 2. Phép gán và phản ví dụ có nghĩa gì?
-
-### 2.1. Phép gán phải nhất quán
-
-Trong logic mệnh đề hai giá trị, một phép gán \(v\) xác định mỗi biến là đúng hoặc sai. Ví dụ:
+Trong logic mệnh đề, các chữ \(p,q,r,\ldots\) đại diện cho những mệnh đề đơn. **Phép gán giá trị chân lý** (truth assignment, hay valuation) là cách gán cho mỗi mệnh đề đơn một trong hai giá trị:
 
 \[
-v(P)=T,\quad v(Q)=F,\quad v(R)=T.
+T=\text{đúng},\qquad F=\text{sai}.
 \]
 
-Giá trị của mọi công thức ghép được tính từ phép gán này theo các phép nối logic.
-
-Nếu \(P\) xuất hiện nhiều lần, tất cả các lần xuất hiện phải dùng cùng giá trị trong phép gán. Không thể làm \(P\) đúng ở giả thiết nhưng sai ở kết luận chỉ để tạo phản ví dụ.
-
-### 2.2. Phản ví dụ luôn nhắm tới một khẳng định cụ thể
-
-Một phép gán không tự mang nhãn “phản ví dụ” nếu chưa biết nó bác bỏ điều gì.
-
-Cần phân biệt ba mục tiêu thường gặp:
-
-| Khẳng định cần kiểm tra | Phép gán bác bỏ phải làm gì? |
-| --- | --- |
-| Công thức \(F\) hằng đúng | Làm \(F\) sai |
-| Các giả thiết \(A_1,\ldots,A_k\) suy ra \(B\) | Làm mọi \(A_i\) đúng và \(B\) sai |
-| Hai công thức \(F,G\) tương đương | Làm \(F,G\) khác giá trị |
-
-Tìm một dòng làm kết luận sai chưa chắc đã bác bỏ suy luận: các giả thiết ở dòng đó có thể cũng sai.
-
-Tìm một dòng làm cả hai công thức đúng chưa bác bỏ cũng chưa chứng minh được tương đương: cần so sánh tất cả phép gán để xác nhận tương đương, hoặc tìm một phép gán khác nhau để bác bỏ nó.
-
-## 3. Bác bỏ khẳng định hằng đúng
-
-### 3.1. Điều kiện cần tìm
-
-Một công thức \(F\) là hằng đúng nếu:
+Ví dụ, với hai mệnh đề đơn \(p\) và \(q\), một phép gán có thể là:
 
 \[
-\forall v,\quad v(F)=T.
+v(p)=T,\qquad v(q)=F.
 \]
 
-Để bác bỏ, cần:
+Ký hiệu \(v\) biểu thị phép gán đang xét. Khi đã biết giá trị của các mệnh đề đơn, ta tính giá trị của công thức phức hợp bằng quy tắc của các phép nối logic.
+
+Một phép gán phải nhất quán: trong cùng một phép gán, \(p\) không thể vừa đúng vừa sai. Nếu một công thức chứa \(p\) ở nhiều vị trí, mọi lần xuất hiện của \(p\) đều dùng cùng giá trị \(v(p)\).
+
+### 1.1. Đánh giá công thức theo phép gán
+
+Các phép nối logic thường dùng có quy tắc giá trị chân lý như sau:
+
+| \(p\) | \(q\) | \(\neg p\) | \(p\land q\) | \(p\lor q\) | \(p\to q\) | \(p\leftrightarrow q\) |
+|---|---|---|---|---|---|---|
+| T | T | F | T | T | T | T |
+| T | F | F | F | T | F | F |
+| F | T | T | F | T | T | F |
+| F | F | T | F | F | T | T |
+
+Trong đó:
+
+- \(\neg p\) là phủ định của \(p\).
+- \(p\land q\) đúng khi cả \(p\) và \(q\) đều đúng.
+- \(p\lor q\) đúng khi ít nhất một trong hai mệnh đề đúng.
+- \(p\to q\) sai duy nhất khi \(p\) đúng và \(q\) sai.
+- \(p\leftrightarrow q\) đúng khi \(p\) và \(q\) có cùng giá trị chân lý.
+
+Ví dụ, với phép gán \(v(p)=F\), \(v(q)=T\):
 
 \[
-\exists v:\quad v(F)=F.
+\begin{aligned}
+v(p\to q)&=T,\\
+v(p\lor q)&=T,\\
+v(p\land q)&=F,\\
+v(\neg p)&=T.
+\end{aligned}
 \]
 
-Chỉ một phép gán như vậy là đủ vì khẳng định ban đầu yêu cầu đúng dưới mọi phép gán.
+Ta đánh giá từng công thức theo cùng một phép gán. Không được tự ý thay đổi giá trị của \(p\) hoặc \(q\) giữa các bước.
 
-### 3.2. Ví dụ: điều kiện của kéo theo bị đảo
+### 1.2. Phép gán và bảng chân trị
+
+Nếu một công thức có \(n\) mệnh đề đơn khác nhau, số phép gán giá trị chân lý có thể có là:
+
+\[
+2^n.
+\]
+
+Ví dụ:
+
+- Một mệnh đề đơn có \(2\) phép gán.
+- Hai mệnh đề đơn có \(2^2=4\) phép gán.
+- Ba mệnh đề đơn có \(2^3=8\) phép gán.
+- Bốn mệnh đề đơn có \(2^4=16\) phép gán.
+
+Bảng chân trị liệt kê toàn bộ phép gán. Tuy nhiên, khi chỉ cần bác bỏ một khẳng định phổ quát, ta có thể dừng ngay khi tìm được một phép gán thỏa điều kiện phản ví dụ.
+
+## 2. Phản ví dụ cho khẳng định công thức luôn đúng
+
+Một công thức là **hằng đúng** (tautology) nếu nó nhận giá trị đúng với mọi phép gán cho các mệnh đề đơn xuất hiện trong công thức.
+
+Do đó, để bác bỏ khẳng định “công thức \(A\) là hằng đúng”, chỉ cần tìm một phép gán \(v\) sao cho:
+
+\[
+v(A)=F.
+\]
+
+Phép gán này là phản ví dụ cho tính hằng đúng của \(A\).
+
+### 2.1. Ví dụ: phủ định một khẳng định hằng đúng
+
+Xét công thức:
+
+\[
+p\to q.
+\]
+
+Giả sử có người khẳng định công thức này luôn đúng. Ta thử phép gán:
+
+\[
+v(p)=T,\qquad v(q)=F.
+\]
+
+Theo bảng chân trị của phép kéo theo:
+
+\[
+v(p\to q)=F.
+\]
+
+Vậy \(p\to q\) không phải hằng đúng. Một hàng trong bảng chân trị đã đủ bác bỏ khẳng định “luôn đúng”.
+
+Lưu ý rằng công thức \(p\to q\) vẫn đúng trong ba phép gán còn lại. Điều đó không cứu được khẳng định hằng đúng, bởi khẳng định này yêu cầu công thức phải đúng ở **tất cả** phép gán.
+
+### 2.2. Ví dụ: công thức có thể đúng trong một số trường hợp nhưng không hằng đúng
 
 Xét:
 
 \[
-F=(P\Rightarrow Q)\Rightarrow(Q\Rightarrow P).
+p\lor q.
 \]
 
-Muốn \(F\) sai, phép kéo theo ngoài cùng phải có tiền đề đúng và kết luận sai:
+Nếu \(v(p)=T\), \(v(q)=F\), công thức đúng. Đây chỉ là một trường hợp công thức đúng, chưa chứng minh công thức hằng đúng.
+
+Ta tìm phép gán khác:
 
 \[
-P\Rightarrow Q=T,
-\qquad Q\Rightarrow P=F.
-\]
-
-Muốn \(Q\Rightarrow P\) sai, bắt buộc:
-
-\[
-Q=T,\qquad P=F.
-\]
-
-Kiểm tra lại:
-
-| \(P\) | \(Q\) | \(P\Rightarrow Q\) | \(Q\Rightarrow P\) | \(F\) |
-| --- | --- | --- | --- | --- |
-| F | T | T | F | F |
-
-Vậy \(F\) không hằng đúng.
-
-Điều này không nói \(F\) luôn sai. Chẳng hạn \(P=T,Q=T\) làm \(F\) đúng. “Không hằng đúng” và “hằng sai” là hai kết luận khác nhau.
-
-## 4. Bác bỏ tính hợp lệ của một suy luận
-
-### 4.1. Phải giữ mọi giả thiết đúng
-
-Suy luận:
-
-\[
-A_1,\ldots,A_k\quad\therefore\quad B
-\]
-
-hợp lệ nếu không có phép gán nào làm tất cả giả thiết đúng mà kết luận sai.
-
-Một phản mô hình phải đồng thời thỏa:
-
-\[
-v(A_1)=\cdots=v(A_k)=T,
-\qquad v(B)=F.
-\]
-
-Đây là tiêu chuẩn kiểm tra, không phải tùy chọn trình bày.
-
-### 4.2. Ví dụ: khẳng định hậu kiện
-
-Xét suy luận không hợp lệ:
-
-\[
-P\Rightarrow Q,\qquad Q
-\quad\therefore\quad P.
-\]
-
-Muốn kết luận \(P\) sai, chọn \(P=F\). Muốn giả thiết thứ hai đúng, chọn \(Q=T\). Khi đó giả thiết thứ nhất cũng đúng vì \(F\Rightarrow T=T\).
-
-| \(P\) | \(Q\) | Giả thiết \(P\Rightarrow Q\) | Giả thiết \(Q\) | Kết luận \(P\) |
-| --- | --- | --- | --- | --- |
-| F | T | T | T | F |
-
-Dòng này là một phản mô hình hoàn chỉnh.
-
-Có thể diễn giải: “Là quản trị viên thì có quyền sửa; người này có quyền sửa; vậy người này là quản trị viên.” Người đó có thể là chủ tài liệu được cấp quyền mà không phải quản trị viên. Muốn dùng cách diễn giải này làm phản ví dụ thực tế, mô hình quyền phải thực sự cho phép trường hợp ấy.
-
-### 4.3. Một dòng không đạt yêu cầu
-
-Chọn \(P=F,Q=F\) cũng làm kết luận \(P\) sai. Nhưng giả thiết \(Q\) lúc này sai, nên dòng đó không bác bỏ suy luận.
-
-Một suy luận hợp lệ chỉ bảo đảm kết luận khi các giả thiết cùng đúng. Nó không cam kết kết luận trên các dòng không thỏa giả thiết.
-
-### 4.4. Gộp việc tìm phản mô hình thành một công thức
-
-Các điều kiện cần tìm có thể viết thành:
-
-\[
-A_1\land\cdots\land A_k\land\neg B.
-\]
-
-Nếu công thức này thỏa được, một phép gán làm nó đúng chính là phản mô hình. Nếu chứng minh nó không thỏa được, suy luận hợp lệ.
-
-Do đó:
-
-\[
-A_1,\ldots,A_k\models B
-\]
-
-khi và chỉ khi:
-
-\[
-A_1\land\cdots\land A_k\land\neg B
-\]
-
-không thỏa được. Ký hiệu \(\models\) ở đây nói về việc kết luận được bảo đảm về ngữ nghĩa bởi các giả thiết.
-
-## 5. Bác bỏ tương đương logic
-
-### 5.1. Hai hướng khác nhau đều có thể tạo phản ví dụ
-
-Hai công thức \(F,G\) tương đương nếu nhận cùng giá trị dưới mọi phép gán.
-
-Để bác bỏ, tìm một trong hai kiểu:
-
-\[
-v(F)=T,\quad v(G)=F,
-\]
-
-hoặc:
-
-\[
-v(F)=F,\quad v(G)=T.
-\]
-
-Tương đương với việc tìm phép gán làm công thức sau đúng:
-
-\[
-(F\land\neg G)\lor(\neg F\land G).
-\]
-
-Đây là điều kiện “hai giá trị khác nhau”.
-
-### 5.2. Ví dụ lỗi dấu ngoặc trong quy tắc quyền
-
-So sánh:
-
-\[
-F=(L\land O)\lor A
-\]
-
-và:
-
-\[
-G=L\land(O\lor A),
-\]
-
-trong đó \(L\) là đã đăng nhập, \(O\) là chủ tài liệu và \(A\) là quản trị viên.
-
-Chọn:
-
-\[
-L=F,\quad O=F,\quad A=T.
+v(p)=F,\qquad v(q)=F.
 \]
 
 Khi đó:
 
 \[
-F=(F\land F)\lor T=T,
+v(p\lor q)=F.
 \]
+
+Vì vậy, \(p\lor q\) không phải hằng đúng. Phép gán thứ hai là phản ví dụ cho khẳng định công thức luôn đúng.
+
+Ví dụ này cho thấy một trường hợp công thức đúng chỉ là ví dụ minh họa; nó không đủ chứng minh một mệnh đề tổng quát về mọi phép gán.
+
+## 3. Phản ví dụ cho một lập luận không hợp lệ
+
+Một lập luận có dạng:
 
 \[
-G=F\land(F\lor T)=F.
+P_1,\ P_2,\ \ldots,\ P_n\ \therefore C
 \]
 
-Hai công thức không tương đương. Công thức đầu chấp nhận một quản trị viên chưa đăng nhập; công thức sau không chấp nhận phép gán đó.
+trong đó \(P_1,\ldots,P_n\) là các tiền đề và \(C\) là kết luận.
 
-Phản ví dụ chỉ ra chính xác hành vi khác nhau, giúp người đọc đánh giá dấu ngoặc nào phù hợp yêu cầu. Nó không tự quyết định yêu cầu nghiệp vụ phải là gì.
+Lập luận **hợp lệ** nếu không tồn tại phép gán nào làm cho tất cả tiền đề đều đúng và kết luận sai. Nói cách khác, mọi phép gán làm tất cả tiền đề đúng đều phải làm kết luận đúng.
 
-## 6. Tìm ngược từ giá trị muốn đạt
-
-Thử ngẫu nhiên có thể tìm được phản ví dụ nhỏ, nhưng với công thức dài sẽ dễ bỏ sót. Một cách có hệ thống là bắt đầu từ giá trị muốn công thức nhận, rồi suy ra các yêu cầu cho công thức con.
-
-### 6.1. Quy tắc ép giá trị
-
-| Công thức | Muốn đúng | Muốn sai |
-| --- | --- | --- |
-| \(\neg A\) | \(A=F\) | \(A=T\) |
-| \(A\land B\) | Cả \(A,B\) đều T | Ít nhất một phía F |
-| \(A\lor B\) | Ít nhất một phía T | Cả \(A,B\) đều F |
-| \(A\Rightarrow B\) | \(A=F\) hoặc \(B=T\) | \(A=T,B=F\) |
-| \(A\Leftrightarrow B\) | Hai phía cùng giá trị | Hai phía khác giá trị |
-
-Một số yêu cầu ép được ngay giá trị của cả hai phía. Một số khác tạo nhiều lựa chọn; khi ấy cần chia nhánh và giữ nhất quán với các điều kiện đã có.
-
-### 6.2. Không gán lại một biến trái với quyết định trước
-
-Nếu một nhánh đòi \(P=T\) nhưng một điều kiện khác đòi \(P=F\), nhánh đó không thể cho phép gán hợp lệ. Cần quay lại lựa chọn trước hoặc kết luận nhánh không khả thi.
-
-Không được giải quyết xung đột bằng cách cho hai lần xuất hiện của \(P\) mang hai giá trị khác nhau.
-
-### 6.3. Ví dụ có giả thiết bị thiếu
-
-Xét suy luận:
+Vì vậy, phản ví dụ cho một lập luận là phép gán \(v\) thỏa mãn đồng thời:
 
 \[
-P\Rightarrow(Q\lor R),\qquad\neg Q
-\quad\therefore\quad R.
+v(P_1)=T,\quad \ldots,\quad v(P_n)=T
 \]
 
-Tìm phản mô hình:
-
-1. Muốn kết luận sai, đặt \(R=F\).
-2. Muốn \(\neg Q\) đúng, đặt \(Q=F\).
-3. Khi đó \(Q\lor R=F\).
-4. Muốn \(P\Rightarrow(Q\lor R)\) vẫn đúng với hậu kiện F, đặt \(P=F\).
-
-Thu được:
+và:
 
 \[
-P=F,\quad Q=F,\quad R=F.
+v(C)=F.
 \]
 
-Kiểm tra:
+Chỉ cần tìm được một phép gán như vậy là đủ kết luận lập luận không hợp lệ.
 
-| \(P\) | \(Q\) | \(R\) | \(P\Rightarrow(Q\lor R)\) | \(\neg Q\) | \(R\) |
-| --- | --- | --- | --- | --- | --- |
-| F | F | F | T | T | F |
+### 3.1. Ví dụ: lỗi khẳng định hệ quả
 
-Suy luận không hợp lệ. Sai sót là từ một quy tắc có điều kiện, người viết đã dùng hậu kiện như thể tiền đề \(P\) đã được xác nhận.
-
-## 7. Khi không thể tạo phản ví dụ
-
-### 7.1. Thêm đúng giả thiết có thể loại phản mô hình
-
-Thêm \(P\) vào suy luận vừa xét:
+Xét lập luận:
 
 \[
-P\Rightarrow(Q\lor R),\qquad\neg Q,\qquad P
-\quad\therefore\quad R.
+p\to q,\quad q\quad \therefore p.
 \]
 
-Giả sử có phản mô hình. Khi đó:
+Có thể diễn đạt bằng lời:
 
-- Kết luận sai cho \(R=F\).
-- Giả thiết \(\neg Q\) đúng cho \(Q=F\).
-- Giả thiết \(P\) đúng cho \(P=T\).
+- Nếu thông tin đăng nhập hợp lệ thì hệ thống cho phép tiếp tục.
+- Hệ thống cho phép tiếp tục.
+- Vậy thông tin đăng nhập hợp lệ.
 
-Nhưng \(P=T\), \(Q\lor R=F\) làm giả thiết \(P\Rightarrow(Q\lor R)\) sai. Điều này trái với yêu cầu mọi giả thiết cùng đúng.
-
-Các yêu cầu bắt buộc dẫn tới xung đột, nên không có phản mô hình. Suy luận có thêm \(P\) là hợp lệ.
-
-### 7.2. “Tôi chưa tìm ra” khác với “không tồn tại”
-
-Nếu chỉ thử vài phép gán mà chưa thấy phản ví dụ, chưa thể kết luận suy luận hợp lệ.
-
-Có thể xác nhận không tồn tại phản mô hình bằng cách:
-
-- Liệt kê toàn bộ các phép gán liên quan.
-- Lập luận cho thấy mọi nhánh khả dĩ đều mâu thuẫn.
-- Dùng một phương pháp suy luận đúng và đầy đủ cho bài toán đang xét.
-
-Trong ví dụ trên, mỗi giá trị \(P,Q,R\) đều bị ép bởi điều kiện phản mô hình, nên việc phát hiện xung đột đã bao phủ toàn bộ khả năng.
-
-### 7.3. Không có phản mô hình vì các giả thiết mâu thuẫn
-
-Giả sử các giả thiết là \(P\) và \(\neg P\). Không phép gán nào làm cả hai đúng. Vì thế, không thể có phép gán làm mọi giả thiết đúng và một kết luận \(Q\) sai.
-
-Theo tiêu chuẩn ngữ nghĩa cổ điển, suy luận từ các giả thiết ấy tới \(Q\) hợp lệ. Điều này không chứng minh các giả thiết có thể xảy ra trong thực tế.
-
-Khi kiểm tra đặc tả, cần tách hai câu hỏi:
-
-1. Các giả thiết có đồng thời thỏa được không?
-2. Trên các trường hợp thỏa giả thiết, kết luận có được bảo đảm không?
-
-Một đặc tả không có trạng thái hợp lệ có thể vượt qua câu hỏi thứ hai theo cách rỗng, trong khi câu hỏi thứ nhất bộc lộ vấn đề cần sửa.
-
-## 8. Một phép gán trừu tượng có hiện thực được trong miền bài toán không?
-
-Bảng chân trị coi các ký hiệu mệnh đề là các biến Boolean được gán giá trị. Nhưng khi gắn chúng với các tính chất cụ thể, có thể có ràng buộc bổ sung.
-
-Ví dụ trên số thực:
+Kết luận không nhất thiết đúng: hệ thống có thể cho phép tiếp tục vì một nguyên nhân khác. Ta tìm phép gán:
 
 \[
-P(x):x>5,
-\qquad Q(x):x>0.
+v(p)=F,\qquad v(q)=T.
 \]
 
-Ở mức công thức mệnh đề, phép gán \(P=T,Q=F\) làm \(P\Rightarrow Q\) sai. Nhưng không có số thực \(x\) nào thỏa \(x>5\) và \(x\le0\).
+Đánh giá từng thành phần:
 
-Vì vậy:
+| Công thức | Giá trị | Lý do |
+|---|---|---|
+| \(p\to q\) | T | Tiền đề kéo theo đúng khi \(p\) sai |
+| \(q\) | T | Theo phép gán |
+| \(p\) | F | Theo phép gán |
 
-- \(P\Rightarrow Q\) không phải hằng đúng chỉ dựa vào cấu trúc mệnh đề.
-- Phát biểu cụ thể “với mọi số thực \(x\), \(x>5\Rightarrow x>0\)” vẫn đúng nhờ quan hệ giữa các điều kiện số học.
+Hai tiền đề đều đúng, nhưng kết luận sai. Do đó, phép gán \(p=F,q=T\) là phản ví dụ và lập luận không hợp lệ.
 
-Muốn bác bỏ một phát biểu trong miền cụ thể, phản ví dụ phải thỏa cả các ràng buộc của miền. Nếu dùng một phép gán không thể hiện thực hóa, ta mới chỉ chỉ ra rằng công thức không hằng đúng trong logic mệnh đề độc lập, chưa bác bỏ phát biểu số học.
+Đây là lỗi suy luận thường được gọi là **khẳng định hệ quả** (affirming the consequent). Từ việc \(p\to q\) và \(q\) đúng, không thể suy ra \(p\) đúng.
 
-Tương tự, khi phân tích trạng thái phần mềm, cần nêu rõ những tổ hợp trạng thái nào bị bất biến hệ thống loại trừ. Không nên âm thầm thêm hoặc bỏ các ràng buộc để làm cho một phản ví dụ có vẻ hợp lệ.
+### 3.2. Bảng chân trị để tìm phản ví dụ
 
-## 9. Liệt kê phản mô hình bằng một đoạn mã nhỏ
+Với lập luận trên, bảng chân trị cho thấy tất cả trường hợp:
 
-Với hai biến, có thể kiểm tra toàn bộ bốn phép gán. Ví dụ tìm phản mô hình cho:
+| \(p\) | \(q\) | \(p\to q\) | Tiền đề \(q\) | Kết luận \(p\) |
+|---|---|---|---|---|
+| T | T | T | T | T |
+| T | F | F | F | T |
+| F | T | T | T | F |
+| F | F | T | F | F |
+
+Hàng thứ ba là hàng duy nhất làm cả hai tiền đề đúng và kết luận sai. Chỉ hàng này đã đủ chứng minh lập luận không hợp lệ.
+
+Không cần yêu cầu mọi hàng đều làm kết luận sai. Điều kiện của phản ví dụ là **tất cả tiền đề đúng cùng lúc và kết luận sai trong cùng một hàng**.
+
+## 4. Khi không thể tìm được phản ví dụ
+
+Nếu đã kiểm tra toàn bộ phép gán mà không có phép gán nào làm tiền đề đúng và kết luận sai, lập luận là hợp lệ theo ngữ nghĩa logic mệnh đề cổ điển.
+
+Xét lập luận:
 
 \[
-P\Rightarrow Q,\quad Q\quad\therefore\quad P.
+p\lor q,\quad \neg p\quad \therefore q.
 \]
 
-```java
-for (int mask = 0; mask < 4; mask++) {
-    boolean p = (mask & 2) != 0;
-    boolean q = (mask & 1) != 0;
+Ta kiểm tra trực tiếp:
 
-    boolean premise1 = !p || q;
-    boolean premise2 = q;
-    boolean conclusion = p;
+1. Tiền đề \(\neg p\) đúng nên \(p=F\).
+2. Tiền đề \(p\lor q\) phải đúng.
+3. Vì \(p=F\), để \(p\lor q\) đúng thì \(q=T\).
+4. Kết luận \(q\) do đó phải đúng.
 
-    if (premise1 && premise2 && !conclusion) {
-        System.out.printf("Counterexample: p=%b, q=%b%n", p, q);
-        break;
-    }
+Không có phép gán nào làm cả hai tiền đề đúng mà kết luận sai. Vì vậy, lập luận hợp lệ.
+
+Có thể xác nhận bằng bảng chân trị:
+
+| \(p\) | \(q\) | \(p\lor q\) | \(\neg p\) | Kết luận \(q\) |
+|---|---|---|---|---|
+| T | T | T | F | T |
+| T | F | T | F | F |
+| F | T | T | T | T |
+| F | F | F | T | F |
+
+Không có hàng nào có cả hai tiền đề bằng T và kết luận bằng F.
+
+Điểm cần phân biệt:
+
+- Tìm được một phản ví dụ là đủ chứng minh lập luận không hợp lệ.
+- Không tìm thấy phản ví dụ trong một vài phép gán đã thử chưa đủ chứng minh lập luận hợp lệ.
+- Muốn kết luận hợp lệ bằng phương pháp bảng chân trị, cần kiểm tra hết các phép gán hoặc đưa ra lập luận tương đương chứng minh không thể có phản ví dụ.
+
+## 5. Cách tìm phản ví dụ có hệ thống
+
+Thay vì thử giá trị ngẫu nhiên, hãy chuyển yêu cầu phản ví dụ thành các điều kiện cần thỏa mãn.
+
+### 5.1. Với khẳng định công thức là hằng đúng
+
+Nếu cần bác bỏ “\(A\) là hằng đúng”:
+
+1. Liệt kê các mệnh đề đơn xuất hiện trong \(A\).
+2. Tìm phép gán làm \(A\) sai.
+3. Tính lại giá trị của các công thức con theo phép gán đó.
+4. Nếu \(A=F\), ghi phép gán cùng kết quả để làm phản ví dụ.
+
+Với công thức \(p\to q\), muốn công thức sai thì bắt buộc:
+
+\[
+p=T,\qquad q=F.
+\]
+
+Ta có ngay phản ví dụ mà không cần thử cả bốn hàng.
+
+### 5.2. Với lập luận cần kiểm tra tính hợp lệ
+
+Nếu lập luận có các tiền đề \(P_1,\ldots,P_n\) và kết luận \(C\), hãy tìm phép gán thỏa mãn:
+
+\[
+P_1\land P_2\land\cdots\land P_n\land\neg C.
+\]
+
+Biểu thức trên đúng chính xác khi tất cả tiền đề đều đúng và kết luận sai. Vì vậy:
+
+- Nếu tìm được phép gán làm biểu thức đúng, đó là phản ví dụ cho lập luận.
+- Nếu không có phép gán nào làm biểu thức đúng, lập luận hợp lệ.
+
+Ví dụ, với lập luận \(p\to q,\ q\therefore p\), điều kiện cần tìm là:
+
+\[
+(p\to q)\land q\land\neg p.
+\]
+
+Ta chọn \(q=T\) và \(p=F\), khi đó cả ba thành phần đều đúng. Phép gán này xác nhận lập luận không hợp lệ.
+
+### 5.3. Thu hẹp lựa chọn bằng cách ép giá trị
+
+Có thể tận dụng cấu trúc của công thức để suy ra giá trị bắt buộc:
+
+- Muốn \(\neg p\) sai thì \(p\) phải đúng.
+- Muốn \(p\land q\) sai thì ít nhất một trong hai mệnh đề phải sai.
+- Muốn \(p\lor q\) sai thì cả \(p\) và \(q\) đều sai.
+- Muốn \(p\to q\) sai thì \(p\) đúng và \(q\) sai.
+- Muốn \(p\leftrightarrow q\) sai thì hai mệnh đề có giá trị khác nhau.
+
+Bắt đầu từ điều kiện kết luận phải sai, sau đó xét điều kiện để các tiền đề đúng. Cách làm này thường giảm đáng kể số trường hợp phải thử.
+
+## 6. Phản ví dụ cho khẳng định hai công thức tương đương
+
+Hai công thức \(A\) và \(B\) tương đương logic nếu chúng có cùng giá trị chân lý trong mọi phép gán:
+
+\[
+A\equiv B.
+\]
+
+Để bác bỏ khẳng định tương đương, chỉ cần tìm một phép gán sao cho:
+
+\[
+v(A)\ne v(B).
+\]
+
+Ví dụ, có người cho rằng:
+
+\[
+p\to q\equiv q\to p.
+\]
+
+Chọn phép gán:
+
+\[
+v(p)=F,\qquad v(q)=T.
+\]
+
+Khi đó:
+
+\[
+v(p\to q)=T,\qquad v(q\to p)=F.
+\]
+
+Hai công thức nhận giá trị khác nhau nên không tương đương logic. Đây cũng là cách dùng phản ví dụ để bác bỏ một khẳng định về hai biểu thức logic.
+
+## 7. Liên hệ với khoa học máy tính
+
+Phép gán giá trị chân lý có thể được dùng để kiểm tra điều kiện phần mềm, tìm lỗi trong đặc tả và phát hiện trường hợp mà một quy tắc không bảo đảm kết quả mong muốn.
+
+### 7.1. Kiểm tra quy tắc truy cập
+
+Giả sử một hệ thống có hai điều kiện:
+
+- \(p\): “Người dùng có vai trò quản trị.”
+- \(q\): “Người dùng được phép truy cập chức năng quản trị.”
+
+Một đặc tả nêu quy tắc \(p\to q\): nếu người dùng là quản trị viên thì họ được phép truy cập.
+
+Nếu người kiểm tra muốn bác bỏ khẳng định “chỉ cần được phép truy cập thì chắc chắn là quản trị viên”, phép gán:
+
+\[
+p=F,\qquad q=T
+\]
+
+là phản ví dụ. Nó mô tả trường hợp người dùng không có vai trò quản trị nhưng vẫn được phép truy cập, có thể do một vai trò khác hoặc một quyền được cấp riêng.
+
+Phản ví dụ giúp xác định chính xác giả định nào không đủ để suy ra kết luận. Nó không tự khẳng định hệ thống đang có lỗi; cần đối chiếu với chính sách quyền thực tế.
+
+### 7.2. Kiểm tra điều kiện bảo vệ dữ liệu
+
+Giả sử chương trình chỉ được phép ghi dữ liệu khi người dùng đã xác thực và yêu cầu có quyền:
+
+- \(a\): “Người dùng đã xác thực.”
+- \(b\): “Yêu cầu có quyền ghi.”
+- \(w\): “Thao tác ghi được thực hiện.”
+
+Một yêu cầu an toàn có thể được mô hình hóa:
+
+\[
+w\to(a\land b).
+\]
+
+Để bác bỏ khẳng định rằng thao tác ghi luôn tuân thủ điều kiện, cần tìm một trạng thái trong đó \(w\) đúng nhưng \(a\land b\) sai. Chẳng hạn:
+
+\[
+w=T,\qquad a=T,\qquad b=F.
+\]
+
+Khi đó thao tác ghi diễn ra dù yêu cầu không có quyền ghi. Phép gán này là một phản ví dụ cho thuộc tính an toàn đang xét.
+
+Khi dùng mô hình logic cho hệ thống thật, phải định nghĩa chính xác các trạng thái và thời điểm quan sát. Một phép gán chỉ có ý nghĩa khi các mệnh đề đơn phản ánh được điều kiện thực tế.
+
+### 7.3. Kiểm tra điều kiện trong chương trình
+
+Ví dụ, một hàm yêu cầu chỉ chấp nhận người dùng đã xác thực và có quyền ghi:
+
+~~~java
+boolean canWrite = authenticated && hasWritePermission;
+if (canWrite) {
+    saveData();
 }
-```
+~~~
 
-Điều kiện trong `if` chính là “mọi giả thiết đúng và kết luận sai”. Mã không chỉ tìm một dòng làm kết luận sai.
+Ta có thể lập phép gán:
 
-Đối với \(n\) biến, có \(2^n\) phép gán, nên việc liệt kê toàn bộ tăng nhanh. Tìm ngược theo cấu trúc giúp giảm thử nghiệm không cần thiết trong các ví dụ nhỏ; với bài toán lớn hơn, cần các phương pháp tổ chức tìm kiếm phù hợp.
+| authenticated | hasWritePermission | canWrite |
+|---|---|---|
+| true | true | true |
+| true | false | false |
+| false | true | false |
+| false | false | false |
 
-Đoạn mã này đánh giá những giá trị Boolean thuần túy. Nếu thay biến bằng các lời gọi hàm có tác dụng phụ hoặc trạng thái thay đổi giữa các lần gọi, phải mô hình hóa lại hành vi thay vì mặc định đó vẫn là cùng một phép gán.
+Nếu yêu cầu là “thao tác ghi chỉ xảy ra khi cả hai điều kiện đều đúng”, thì bất kỳ đường thực thi nào gọi saveData() khi canWrite sai sẽ là phản ví dụ cho thuộc tính đó.
 
-## 10. Trình bày một phản ví dụ để người khác kiểm tra được
+Bảng giá trị chỉ mô tả logic của biểu thức điều kiện. Để chứng minh toàn bộ chương trình an toàn, còn phải xem các đường gọi khác, trạng thái dùng chung, luồng đồng thời và các điều kiện có thể thay đổi giữa lúc kiểm tra và lúc ghi.
 
-Một báo cáo phản ví dụ tốt có bốn phần:
+### 7.4. Kiểm thử theo hướng tìm phản ví dụ
 
-1. **Khẳng định bị bác bỏ.** Ví dụ: “suy luận từ \(P\Rightarrow Q\) và \(Q\) tới \(P\) hợp lệ”.
-2. **Phép gán cụ thể.** Ví dụ: \(P=F,Q=T\).
-3. **Đánh giá các phần liên quan.** Hai giả thiết T, kết luận F.
-4. **Kết luận đúng phạm vi.** Suy luận không hợp lệ; không phải “mọi trường hợp áp dụng suy luận đều cho kết quả sai”.
+Trong kiểm thử dựa trên thuộc tính (property-based testing), người kiểm thử phát biểu một thuộc tính cần đúng rồi tạo nhiều đầu vào để tìm trường hợp vi phạm. Một đầu vào làm thuộc tính thất bại đóng vai trò phản ví dụ ở mức thực nghiệm.
 
-Có thể trình bày bằng một dòng bảng, một chuỗi tính toán hoặc câu chữ ngắn gọn. Chỉ đưa ra các giá trị T/F mà không giải thích chúng làm gì sẽ khiến người đọc phải tự dựng lại mục tiêu kiểm tra.
+Ví dụ, thuộc tính của hàm sắp xếp có thể là:
 
-### Phép gán từng phần
+- Kết quả có cùng số phần tử với đầu vào.
+- Kết quả chứa đúng các phần tử của đầu vào.
+- Kết quả được sắp xếp không giảm.
 
-Đôi khi chỉ cần cố định một vài biến để bảo đảm công thức sai. Ví dụ \(P=F\) đã đủ làm \(P\land Q\) sai, bất kể \(Q\).
+Một mảng cụ thể khiến một trong các thuộc tính thất bại là phản ví dụ cho tuyên bố hàm luôn thỏa mãn thuộc tính đó trên miền đầu vào đã xét. Kiểm thử có thể tìm thấy phản ví dụ, nhưng không tìm thấy lỗi sau một số lần chạy không tự động chứng minh thuộc tính đúng với mọi đầu vào.
 
-Đó là một mô tả gọn của nhiều phản ví dụ. Khi cần một phép gán đầy đủ, có thể chọn thêm \(Q=T\) hoặc \(Q=F\) và ghi rõ lựa chọn. Với suy luận có nhiều giả thiết, những biến chưa gán vẫn phải có khả năng hoàn thiện sao cho mọi giả thiết đúng.
+## 8. Những lỗi thường gặp khi dùng phản ví dụ
 
-## 11. Những lỗi thường gặp
+**Chỉ làm kết luận sai mà quên tiền đề.** Với lập luận, phép gán có kết luận sai nhưng một tiền đề cũng sai không phải phản ví dụ. Phải làm tất cả tiền đề đúng đồng thời.
 
-| Lỗi | Vì sao không đủ hoặc không đúng? |
-| --- | --- |
-| Chỉ làm kết luận sai | Có thể một giả thiết cũng sai, nên chưa phải phản mô hình của suy luận |
-| Làm tất cả giả thiết sai | Suy luận chỉ bảo đảm kết luận khi giả thiết cùng đúng |
-| Cho cùng biến hai giá trị ở hai chỗ | Không tồn tại phép gán nhất quán như vậy |
-| Một dòng làm công thức sai rồi kết luận công thức hằng sai | Chỉ chứng minh được không hằng đúng; hằng sai đòi mọi dòng đều sai |
-| Một dòng làm hai công thức cùng đúng rồi kết luận tương đương | Tương đương đòi cùng giá trị trên mọi phép gán |
-| Không tìm thấy sau vài lần thử rồi kết luận hợp lệ | Cần tìm kiếm đầy đủ hoặc chứng minh không tồn tại phản mô hình |
-| Dùng phép gán trái ràng buộc miền làm phản ví dụ thực tế | Phản ví dụ cụ thể phải thuộc miền và thỏa các giả thiết liên quan |
-| Phản ví dụ bác bỏ bản cũ rồi tự coi bản sửa đã đúng | Khẳng định sau khi sửa vẫn cần kiểm tra hoặc chứng minh riêng |
+**Thay đổi giá trị giữa các công thức.** Một phản ví dụ là một phép gán duy nhất. Không được dùng \(p=T\) khi đánh giá tiền đề rồi đổi thành \(p=F\) khi đánh giá kết luận.
 
-## 12. Tự kiểm tra
+**Cho rằng một trường hợp đúng chứng minh công thức luôn đúng.** Một công thức có thể đúng ở nhiều phép gán nhưng vẫn không phải hằng đúng nếu có một phép gán làm nó sai.
 
-### Câu 1
+**Dừng quá sớm khi chưa tìm thấy phản ví dụ.** Không tìm được trong vài trường hợp thử chưa chứng minh lập luận hợp lệ. Cần xét hết các phép gán hoặc chứng minh điều kiện phản ví dụ là bất khả thi.
 
-Tìm phép gán bác bỏ khẳng định \(P\lor Q\) hằng đúng.
+**Nhầm phản ví dụ logic với một tình huống đời thực đầy đủ.** Phép gán là mô hình trừu tượng. Khi áp dụng vào hệ thống, phải kiểm tra các giá trị đó có thể xảy ra theo đặc tả và môi trường thực tế hay không.
 
-**Gợi ý trả lời:** \(P=F,Q=F\), khi đó công thức F.
+**Không nêu rõ công thức hoặc kết luận cần bác bỏ.** Một phép gán chỉ là phản ví dụ khi chỉ rõ nó bác bỏ khẳng định nào: tính hằng đúng, tính tương đương hay tính hợp lệ của một lập luận.
 
-### Câu 2
+## 9. Bài tập tự kiểm tra
 
-Tìm phản mô hình cho suy luận \(P\Rightarrow Q,\neg P\therefore\neg Q\).
+Với mỗi bài, hãy tìm phép gán phù hợp hoặc giải thích vì sao không tồn tại phản ví dụ.
 
-**Gợi ý trả lời:** \(P=F,Q=T\). Kéo theo đúng, \(\neg P\) đúng, nhưng \(\neg Q\) sai.
+**Bài 1 — Bác bỏ tính hằng đúng.** Có người cho rằng \(p\lor q\) luôn đúng. Hãy tìm một phép gán làm công thức sai.
 
-### Câu 3
+**Bài 2 — Bác bỏ tính hằng đúng.** Xét công thức \(p\to(q\to p)\). Hãy xác định có phản ví dụ hay không.
 
-Phép gán \(P=F,Q=F\) có bác bỏ suy luận \(P\Rightarrow Q,P\therefore Q\) không?
+**Bài 3 — Kiểm tra lập luận.** Xét lập luận:
 
-**Gợi ý trả lời:** Không. Giả thiết \(P\) sai. Thực tế suy luận này hợp lệ và không có phản mô hình.
+\[
+p\to q,\quad p\quad\therefore q.
+\]
 
-### Câu 4
+Có phép gán nào làm cả hai tiền đề đúng nhưng kết luận sai không?
 
-Tìm một phép gán làm \(P\land Q\) và \(P\lor Q\) khác giá trị.
+**Bài 4 — Tìm phản ví dụ.** Xét lập luận:
 
-**Gợi ý trả lời:** \(P=T,Q=F\): phép hội F, phép tuyển T. Đảo hai giá trị cũng được.
+\[
+p\lor q,\quad q\quad\therefore p.
+\]
 
-### Câu 5
+Hãy tìm một phép gán làm hai tiền đề đúng và kết luận sai.
 
-Với suy luận \(P\lor Q,\neg P\therefore Q\), thử ép kết luận sai. Điều gì xảy ra?
+**Bài 5 — So sánh tương đương.** Có người cho rằng \(p\to q\) tương đương với \(q\to p\). Hãy tìm phép gán làm hai công thức khác giá trị.
 
-**Gợi ý trả lời:** \(Q=F\); giả thiết \(\neg P\) buộc \(P=F\); khi đó \(P\lor Q=F\), trái yêu cầu giả thiết phải đúng. Không có phản mô hình; suy luận hợp lệ.
+**Bài 6 — Ứng dụng.** Một hệ thống có hai mệnh đề \(a\): “người dùng đã xác thực”, \(b\): “người dùng có quyền ghi”. Thuộc tính an toàn là \(w\to(a\land b)\), trong đó \(w\) biểu thị “hệ thống thực hiện ghi”. Hãy tìm một phép gán vi phạm thuộc tính.
 
-### Câu 6
+**Đáp án gợi ý:**
 
-Một phép gán làm \((P\Rightarrow Q)\land P\land\neg Q\) đúng sẽ có ý nghĩa gì?
+1. Chọn \(p=F,q=F\). Khi đó \(p\lor q=F\), nên công thức không hằng đúng.
+2. Không có phản ví dụ. Nếu \(p=T\), mệnh đề \(q\to p\) đúng và \(p\to(q\to p)\) đúng. Nếu \(p=F\), toàn bộ phép kéo theo bên ngoài cũng đúng. Công thức là hằng đúng.
+3. Không có phản ví dụ. Hai tiền đề \(p\to q\) và \(p\) cùng đúng buộc \(q\) phải đúng. Đây là quy tắc suy luận khẳng định tiền đề (modus ponens).
+4. Chọn \(p=F,q=T\). Khi đó \(p\lor q=T\), \(q=T\), nhưng kết luận \(p=F\). Lập luận không hợp lệ.
+5. Chọn \(p=F,q=T\). Khi đó \(p\to q=T\), còn \(q\to p=F\). Hai công thức không tương đương.
+6. Chọn \(w=T,a=T,b=F\). Khi đó \(a\land b=F\) và \(w\to(a\land b)=F\), nên thuộc tính bị vi phạm.
 
-**Gợi ý trả lời:** Nó sẽ là phản mô hình cho suy luận \(P\Rightarrow Q,P\therefore Q\). Nhưng công thức này không thỏa được: \(P\) đúng và \(Q\) sai làm kéo theo sai.
+## 10. Kết luận học tập
 
-### Câu 7
+Phản ví dụ bằng phép gán giá trị chân lý là cách ngắn gọn và chặt chẽ để bác bỏ những khẳng định phổ quát trong logic mệnh đề. Một công thức không phải hằng đúng nếu có ít nhất một phép gán làm nó sai. Một lập luận không hợp lệ nếu có ít nhất một phép gán làm mọi tiền đề đúng và kết luận sai.
 
-Đặt \(P(x):x\ge10\), \(Q(x):x\ge0\) trên số nguyên. Phép gán \(P=T,Q=F\) có tạo được phản ví dụ số nguyên cho \(P(x)\Rightarrow Q(x)\) không?
-
-**Gợi ý trả lời:** Không. Không có số nguyên đồng thời ít nhất 10 và nhỏ hơn 0. Phải kiểm tra khả năng hiện thực hóa phép gán trong miền.
-
-Tìm phản ví dụ là tìm một nhân chứng làm khẳng định tổng quát thất bại. Hãy xác định đúng khẳng định, ép đúng các giá trị cần thiết rồi kiểm tra lại toàn bộ điều kiện; khi đó phản ví dụ vừa ngắn gọn vừa đủ sức thuyết phục.
+Khi tìm phản ví dụ, hãy giữ một phép gán nhất quán cho toàn bộ công thức, xác định chính xác điều kiện cần thỏa mãn và kiểm tra từng thành phần. Trong khoa học máy tính, cách làm này hỗ trợ phân tích đặc tả, điều kiện truy cập, thuộc tính an toàn và kết quả kiểm thử. Nó giúp chỉ ra trường hợp cụ thể làm một khẳng định thất bại, từ đó làm rõ giới hạn của lập luận hoặc mô hình đang dùng.

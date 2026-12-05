@@ -1,569 +1,539 @@
 # Biến tự do, biến bị ràng buộc và phạm vi lượng từ
 
-## 1. Cùng một tên biến có thể giữ những vai trò khác nhau
+Logic vị từ mở rộng logic mệnh đề bằng cách nói về đối tượng trong một miền xác định, thuộc tính của đối tượng và quan hệ giữa chúng. Để đọc một công thức vị từ chính xác, cần biết mỗi biến đang đại diện cho đối tượng nào, biến đó có được lượng từ ràng buộc hay không, và lượng từ tác động đến phần công thức nào. Ba khái niệm **biến tự do**, **biến bị ràng buộc** và **phạm vi lượng từ** quyết định ý nghĩa của công thức.
 
-Xét hai công thức trên số nguyên:
+Đây là nền tảng để mô hình hóa các điều kiện như “mọi người dùng đang hoạt động đều có mã định danh”, “tồn tại một đường đi giữa hai đỉnh” hoặc “mỗi tác vụ phụ thuộc vào một tác vụ đã hoàn tất”. Trong module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, việc đọc đúng phạm vi biến giúp người học viết đặc tả rõ ràng và lập luận chính xác về dữ liệu, quan hệ và thuật toán.
+
+## 1. Biến, vị từ và lượng từ
+
+Trong logic vị từ, biến như \(x,y,z\) đại diện cho các phần tử của một **miền xác định** (domain of discourse). Miền xác định cho biết ta đang xét những đối tượng nào: số nguyên, người dùng, nút của đồ thị, tác vụ hoặc một tập đối tượng khác.
+
+Một **vị từ** biểu diễn thuộc tính hoặc quan hệ có thể đúng hoặc sai tùy đối tượng được đưa vào. Ví dụ:
+
+- \(Even(x)\): \(x\) là số chẵn.
+- \(Active(u)\): người dùng \(u\) đang hoạt động.
+- \(Connected(u,v)\): hai đỉnh \(u\) và \(v\) có kết nối.
+- \(Owns(u,r)\): người dùng \(u\) sở hữu tài nguyên \(r\).
+
+Biểu thức \(Even(x)\) chưa xác định đúng hay sai nếu chưa biết \(x\) là gì hoặc chưa có lượng từ ràng buộc \(x\). Nó là một công thức có biến tự do.
+
+Hai lượng từ cơ bản là:
+
+- **Lượng từ phổ quát** \(\forall x\): “với mọi \(x\)” trong miền xác định.
+- **Lượng từ tồn tại** \(\exists x\): “tồn tại ít nhất một \(x\)” trong miền xác định.
+
+Ví dụ:
 
 \[
-x>0
+\forall x\; Even(x)
+\]
+
+nói rằng mọi phần tử trong miền đều chẵn; còn:
+
+\[
+\exists x\; Even(x)
+\]
+
+nói rằng có ít nhất một phần tử trong miền là số chẵn.
+
+Lượng từ luôn đi cùng một biến và một công thức mà nó tác động lên. Vì vậy, khi đọc biểu thức có nhiều lượng từ hoặc nhiều cặp ngoặc, ta phải xác định phạm vi của từng lượng từ trước khi diễn giải nội dung.
+
+## 2. Phạm vi của lượng từ
+
+**Phạm vi** (scope) của một lượng từ là công thức mà lượng từ đó áp dụng. Trong ký hiệu \(\forall x\,\varphi\) hoặc \(\exists x\,\varphi\), lượng từ ràng buộc các lần xuất hiện tự do của biến \(x\) bên trong công thức \(\varphi\), trừ những lần xuất hiện đã được một lượng từ lồng bên trong cùng biến ràng buộc.
+
+Thông thường, dấu ngoặc được dùng để làm rõ phạm vi:
+
+\[
+\forall x\;(P(x)\rightarrow Q(x))
+\]
+
+Ở đây, phạm vi của \(\forall x\) là toàn bộ công thức trong ngoặc:
+
+\[
+P(x)\rightarrow Q(x)
+\]
+
+Do đó, cả hai lần xuất hiện của \(x\) trong \(P(x)\) và \(Q(x)\) đều bị ràng buộc bởi \(\forall x\).
+
+Nếu viết:
+
+\[
+(\forall x\;P(x))\rightarrow Q(x)
+\]
+
+thì phạm vi của \(\forall x\) chỉ là \(P(x)\). Lần xuất hiện của \(x\) trong \(Q(x)\) nằm ngoài phạm vi lượng từ, nên vẫn là biến tự do. Hai biểu thức có thể trông gần giống nhau nhưng cấu trúc và ý nghĩa khác nhau.
+
+### 2.1. Phạm vi trong công thức có nhiều phép nối
+
+Xét công thức:
+
+\[
+\forall x\;(P(x)\land R(x,y))
+\]
+
+Phạm vi của \(\forall x\) là toàn bộ phần \(P(x)\land R(x,y)\). Lượng từ ràng buộc các lần xuất hiện của \(x\), nhưng không ràng buộc \(y\). Vì vậy:
+
+- \(x\) là biến bị ràng buộc.
+- \(y\) là biến tự do.
+
+Nếu chuyển lượng từ vào chỉ một vế:
+
+\[
+(\forall x\;P(x))\land R(x,y)
+\]
+
+thì \(x\) chỉ xuất hiện trong phạm vi lượng từ ở \(P(x)\); còn \(y\) vẫn tự do trong \(R(x,y)\). Nếu vế phải chứa \(x\), lần xuất hiện đó cũng tự do vì nó nằm ngoài phạm vi của \(\forall x\).
+
+Để tránh hiểu nhầm, nên đặt ngoặc rõ ràng thay vì dựa vào xuống dòng hoặc khoảng trắng.
+
+### 2.2. Phạm vi của lượng từ lồng nhau
+
+Một công thức có thể chứa nhiều lượng từ:
+
+\[
+\forall x\;\exists y\;R(x,y)
+\]
+
+Theo cấu trúc thông thường, \(\forall x\) có phạm vi là toàn bộ công thức \(\exists y\,R(x,y)\), còn \(\exists y\) có phạm vi là \(R(x,y)\). Cả \(x\) và \(y\) đều bị ràng buộc.
+
+Ví dụ, nếu \(R(x,y)\) có nghĩa là “người dùng \(x\) có quyền truy cập tài nguyên \(y\)”, công thức:
+
+\[
+\forall x\;\exists y\;R(x,y)
+\]
+
+nói rằng mỗi người dùng đều có ít nhất một tài nguyên mà họ có quyền truy cập. Tài nguyên được chọn có thể khác nhau tùy người dùng.
+
+Để đọc công thức lồng nhau, hãy đi từ lượng từ ngoài vào trong:
+
+1. Chọn một phần tử bất kỳ cho \(x\).
+2. Với phần tử \(x\) đó, cần tìm ít nhất một phần tử \(y\).
+3. Kiểm tra quan hệ \(R(x,y)\) với cặp phần tử đã chọn.
+
+Thứ tự này là một phần quan trọng của ý nghĩa logic.
+
+## 3. Biến tự do và biến bị ràng buộc
+
+Một **lần xuất hiện của biến** là tự do nếu nó không nằm trong phạm vi của lượng từ ràng buộc biến đó. Một lần xuất hiện là bị ràng buộc nếu nó được một lượng từ tương ứng ràng buộc.
+
+Cần phân biệt hai cách nói:
+
+- **Tên biến** có thể xuất hiện ở cả vị trí tự do và vị trí bị ràng buộc trong cùng một công thức.
+- **Lần xuất hiện của biến** mới là đối tượng được phân loại chính xác là tự do hay bị ràng buộc.
+
+Ví dụ:
+
+\[
+P(x)\land\exists x\;Q(x)
+\]
+
+Trong công thức này:
+
+- Lần xuất hiện của \(x\) trong \(P(x)\) là tự do.
+- Lần xuất hiện của \(x\) trong \(Q(x)\) bị ràng buộc bởi \(\exists x\).
+- Tên \(x\) vừa xuất hiện tự do vừa xuất hiện bị ràng buộc.
+
+Vì vậy, nói “biến \(x\) là biến bị ràng buộc” đôi khi chưa đủ chính xác nếu cùng tên biến có nhiều lần xuất hiện. Cách diễn đạt rõ hơn là chỉ ra lần xuất hiện nào được lượng từ nào ràng buộc.
+
+### 3.1. Ví dụ phân tích biến
+
+Xét:
+
+\[
+\varphi(x)=P(x)\land\exists y\;R(x,y)
+\]
+
+Ta phân tích từng lần xuất hiện:
+
+| Vị trí | Biến | Trạng thái | Lý do |
+|---|---|---|---|
+| \(P(x)\) | \(x\) | Tự do | Không có lượng từ \(\forall x\) hoặc \(\exists x\) bao quanh |
+| \(R(x,y)\) | \(x\) | Tự do | Lượng từ trong công thức là \(\exists y\), không ràng buộc \(x\) |
+| \(R(x,y)\) | \(y\) | Bị ràng buộc | Nằm trong phạm vi của \(\exists y\) |
+
+Do đó, tập biến tự do của công thức là:
+
+\[
+FV(\varphi)=\{x\}
+\]
+
+Ký hiệu \(FV(\varphi)\) (free variables) là tập các biến có ít nhất một lần xuất hiện tự do trong công thức \(\varphi\).
+
+### 3.2. Ví dụ có cả hai loại lần xuất hiện của cùng tên biến
+
+Xét công thức đã đặt ngoặc rõ ràng:
+
+\[
+\psi=(\forall x\;P(x))\land Q(x)
+\]
+
+Ở đây, \(x\) trong \(P(x)\) bị ràng buộc, còn \(x\) trong \(Q(x)\) tự do. Việc đặt ngoặc làm rõ rằng phạm vi của lượng từ chỉ là \(P(x)\).
+
+Nếu muốn cả hai lần xuất hiện bị ràng buộc, phải viết:
+
+\[
+\forall x\;(P(x)\land Q(x))
+\]
+
+Hai công thức không tương đương nói chung. Trong công thức thứ nhất, \(Q(x)\) phụ thuộc vào một giá trị \(x\) được cung cấp từ bên ngoài; trong công thức thứ hai, cả \(P\) và \(Q\) đều phải đúng với mọi phần tử của miền.
+
+## 4. Xác định tập biến tự do bằng quy tắc đệ quy
+
+Có thể xác định tập biến tự do của một công thức theo cấu trúc cú pháp. Với \(FV(\varphi)\) là tập biến tự do của \(\varphi\), các quy tắc cơ bản là:
+
+### 4.1. Công thức nguyên tử
+
+Với vị từ nguyên tử \(P(t_1,\ldots,t_n)\), các biến tự do là tất cả biến xuất hiện trong các hạng tử \(t_1,\ldots,t_n\).
+
+Ví dụ:
+
+\[
+P(x,f(y),a)
+\]
+
+có tập biến tự do là \(\{x,y\}\), giả sử \(a\) là hằng và \(f\) là ký hiệu hàm. Hằng không phải biến.
+
+### 4.2. Phủ định
+
+Phủ định không tạo hoặc loại bỏ ràng buộc biến:
+
+\[
+FV(\neg\varphi)=FV(\varphi)
+\]
+
+Ví dụ, nếu \(FV(\varphi)=\{x,y\}\), thì \(FV(\neg\varphi)\) cũng bằng \(\{x,y\}\).
+
+### 4.3. Các phép nối logic
+
+Với hai công thức \(\varphi\) và \(\theta\):
+
+\[
+FV(\varphi\land\theta)=FV(\varphi)\cup FV(\theta)
+\]
+
+Tương tự:
+
+\[
+FV(\varphi\lor\theta)=FV(\varphi)\cup FV(\theta)
+\]
+
+\[
+FV(\varphi\rightarrow\theta)=FV(\varphi)\cup FV(\theta)
+\]
+
+\[
+FV(\varphi\leftrightarrow\theta)=FV(\varphi)\cup FV(\theta)
+\]
+
+Các phép nối chỉ kết hợp công thức; chúng không tự ràng buộc biến.
+
+### 4.4. Lượng từ
+
+Khi thêm lượng từ cho biến \(x\), ta loại \(x\) khỏi tập biến tự do của công thức nằm trong phạm vi:
+
+\[
+FV(\forall x\;\varphi)=FV(\varphi)\setminus\{x\}
+\]
+
+\[
+FV(\exists x\;\varphi)=FV(\varphi)\setminus\{x\}
+\]
+
+Ví dụ, nếu:
+
+\[
+FV(P(x,y)\land Q(z))=\{x,y,z\}
+\]
+
+thì:
+
+\[
+FV(\forall x\;(P(x,y)\land Q(z)))=\{y,z\}
 \]
 
 và:
 
 \[
-\forall x\in\mathbb{Z},\quad x>0.
+FV(\exists z\;(P(x,y)\land Q(z)))=\{x,y\}
 \]
 
-Công thức đầu chưa có giá trị chân lý nếu chưa biết \(x\). Công thức sau đã khẳng định điều gì đó về mọi số nguyên; nó sai vì có số nguyên không dương.
+Quy tắc đệ quy giúp phân tích công thức dài mà không cần đoán theo ý nghĩa câu văn. Chỉ cần xác định cấu trúc và lần lượt áp dụng từng quy tắc.
 
-Sự khác nhau nằm ở việc biến \(x\) có được một lượng từ ràng buộc hay không. Trong các công thức dài, còn phải xác định lượng từ nào ràng buộc lần xuất hiện nào của biến.
+## 5. Công thức mở và công thức đóng
 
-Trong chương **Logic vị từ** của module `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`, kỹ năng này giúp đọc đúng các định nghĩa, phát biểu về hàm và quan hệ, cũng như các điều kiện dùng trong chứng minh và đặc tả chương trình.
-
-Sau bài học, bạn nên có thể:
-
-1. Xác định phạm vi của một lượng từ bằng cấu trúc công thức.
-2. Phân loại từng lần xuất hiện của biến là tự do hay bị ràng buộc.
-3. Tìm tập biến tự do của một công thức.
-4. Đổi tên biến bị ràng buộc và thay thế biến tự do mà không làm thay đổi ý nghĩa ngoài dự định.
-
-## 2. Vị từ và lượng từ: ngữ cảnh tối thiểu
-
-Một vị từ như \(P(x)\) biểu diễn một tính chất phụ thuộc vào đối tượng \(x\). Ví dụ trên số nguyên:
+Một công thức được gọi là **đóng** (closed formula, hay câu trong logic vị từ) nếu không có biến tự do:
 
 \[
-P(x):x\text{ chẵn}.
+FV(\varphi)=\varnothing
 \]
 
-Vị từ hai biến \(R(x,y)\) có thể biểu diễn một quan hệ, chẳng hạn \(x<y\).
-
-Hai lượng từ cơ bản:
-
-- \(\forall x\): với mọi đối tượng \(x\) trong miền xét.
-- \(\exists x\): tồn tại ít nhất một đối tượng \(x\) trong miền xét.
+Một công thức có ít nhất một biến tự do được gọi là **mở** (open formula).
 
 Ví dụ:
 
+- \(P(x)\) là công thức mở, vì \(FV(P(x))=\{x\}\).
+- \(\forall x\;P(x)\) là công thức đóng, vì \(FV(\forall x\,P(x))=\varnothing\).
+- \(\exists y\;R(x,y)\) là công thức mở, vì \(FV(\exists y\,R(x,y))=\{x\}\).
+- \(\forall x\;\exists y\;R(x,y)\) là công thức đóng, vì cả \(x\) và \(y\) đều bị ràng buộc.
+
+Công thức mở có thể được hiểu là một điều kiện phụ thuộc vào giá trị được gán cho các biến tự do. Công thức đóng có giá trị chân lý xác định theo miền và cách diễn giải các ký hiệu, không phụ thuộc vào cách gán giá trị cho biến tự do vì nó không có biến tự do.
+
+Trong ngữ nghĩa hình thức, một phép gán biến ánh xạ mỗi biến vào một phần tử của miền xác định. Với công thức mở \(P(x)\), kết quả đúng hay sai có thể thay đổi khi thay giá trị được gán cho \(x\). Với công thức đóng, thay đổi phép gán biến không làm thay đổi giá trị chân lý của công thức.
+
+### 5.1. Từ công thức mở thành công thức đóng
+
+Có thể ràng buộc các biến tự do bằng lượng từ để tạo câu đóng. Ví dụ:
+
 \[
-\exists x\in\mathbb{Z},\quad x^2=4
+P(x,y)
 \]
 
-là một phát biểu đúng, vì có thể chọn \(x=2\) hoặc \(x=-2\).
-
-Trong các ví dụ dùng ký hiệu \(\forall x\in D\) hoặc \(\exists x\in D\), miền \(D\) được xem là đã cố định trong ngữ cảnh. Nếu chính miền được viết bằng một biến tham số, biến tham số đó cũng cần được xét riêng; lượng từ theo \(x\) không tự ràng buộc mọi tên xuất hiện trong ký hiệu miền.
-
-## 3. Phạm vi lượng từ là phần nào của công thức?
-
-### 3.1. Lượng từ gắn với một công thức con
-
-Trong:
+có hai biến tự do. Ta có thể tạo các công thức đóng khác nhau:
 
 \[
-\forall x\,(P(x)\land Q(x,y)),
-\]
-
-phạm vi của \(\forall x\) là toàn bộ:
-
-\[
-P(x)\land Q(x,y).
-\]
-
-Hai lần xuất hiện của \(x\) trong phạm vi này đều chịu sự ràng buộc của lượng từ. Lượng từ theo \(x\) không ràng buộc biến \(y\).
-
-Có thể hình dung cấu trúc:
-
-```text
-         ∀x
-          |
-          ∧
-        /   \
-      P(x)  Q(x,y)
-```
-
-Phạm vi được xác định bởi cấu trúc công thức, không phải chỉ bởi khoảng cách giữa các ký hiệu khi chúng nằm trên cùng một dòng.
-
-### 3.2. Ngoặc có thể làm thay đổi phạm vi
-
-So sánh:
-
-\[
-(\forall x\,P(x))\land Q(x)
-\tag{1}
-\]
-
-và:
-
-\[
-\forall x\,(P(x)\land Q(x)).
-\tag{2}
-\]
-
-Trong (1), lượng từ chỉ bao phủ \(P(x)\). Biến \(x\) trong \(Q(x)\) không thuộc phạm vi lượng từ đó.
-
-Trong (2), lượng từ bao phủ cả hai vế của phép hội. Cả hai lần xuất hiện của \(x\) đều bị ràng buộc.
-
-Hai công thức vì thế có ý nghĩa khác nhau. Việc bỏ hoặc thêm ngoặc quanh phạm vi lượng từ có thể biến một tham số bên ngoài thành một đối tượng đang được xét qua toàn bộ miền.
-
-### 3.3. Lượng từ không ràng buộc các biến khác tên
-
-Trong:
-
-\[
-\forall x\,R(x,y),
-\]
-
-\(x\) bị ràng buộc, còn \(y\) vẫn tự do. Để ràng buộc cả hai, có thể viết:
-
-\[
-\forall y\,\forall x\,R(x,y),
-\]
-
-hoặc một tổ hợp lượng từ khác, tùy nội dung cần diễn đạt. Việc thêm \(\forall y\) hay \(\exists y\) là một thay đổi nội dung, không chỉ là hoàn thiện hình thức.
-
-## 4. Biến tự do và biến bị ràng buộc
-
-### 4.1. Phải xét từng lần xuất hiện
-
-Một lần xuất hiện của biến trong thân công thức là **bị ràng buộc** nếu có lượng từ cùng tên bao quanh nó theo cấu trúc công thức. Nếu không có, lần xuất hiện đó là **tự do**.
-
-Vì vậy, phân loại chính xác trước hết là phân loại **lần xuất hiện**, không chỉ phân loại một tên biến trên toàn công thức.
-
-Ví dụ:
-
-\[
-P(x)\land(\exists x\,Q(x)).
-\]
-
-- \(x\) trong \(P(x)\) tự do.
-- \(x\) trong \(Q(x)\) bị ràng buộc bởi \(\exists x\).
-
-Tên \(x\) có cả lần xuất hiện tự do lẫn lần xuất hiện bị ràng buộc trong cùng một công thức.
-
-### 4.2. Một ví dụ phân tích đầy đủ
-
-Xét:
-
-\[
-F=(P(x)\land\forall y\,R(x,y))\lor\exists x\,S(x,z).
-\]
-
-| Lần xuất hiện trong thân công thức | Vai trò | Lý do |
-| --- | --- | --- |
-| \(x\) trong \(P(x)\) | Tự do | Không có lượng từ theo \(x\) bao quanh |
-| \(x\) trong \(R(x,y)\) | Tự do | Lượng từ bao quanh là \(\forall y\), không phải theo \(x\) |
-| \(y\) trong \(R(x,y)\) | Bị ràng buộc | Thuộc phạm vi \(\forall y\) |
-| \(x\) trong \(S(x,z)\) | Bị ràng buộc | Thuộc phạm vi \(\exists x\) |
-| \(z\) trong \(S(x,z)\) | Tự do | Không có lượng từ theo \(z\) bao quanh |
-
-Công thức vẫn phụ thuộc vào các giá trị bên ngoài của \(x\) và \(z\), dù có một lượng từ theo \(x\) trong nhánh bên phải.
-
-Lượng từ trong một nhánh không ràng buộc biến ở nhánh khác nằm ngoài phạm vi của nó.
-
-## 5. Tập biến tự do và công thức đóng
-
-### 5.1. Ký hiệu tập biến tự do
-
-Gọi \(FV(F)\) là tập các biến có ít nhất một lần xuất hiện tự do trong công thức \(F\).
-
-Ví dụ:
-
-\[
-FV(P(x,y))=\{x,y\},
-\]
-
-\[
-FV(\forall x\,P(x,y))=\{y\},
-\]
-
-\[
-FV(P(x)\land\exists x\,Q(x))=\{x\}.
-\]
-
-Với ví dụ đầy đủ ở phần trước:
-
-\[
-FV(F)=\{x,z\}.
-\]
-
-Tên biến xuất hiện trong một lượng từ là phần khai báo ràng buộc; nó không làm biến đó trở thành tự do.
-
-### 5.2. Quy tắc tính theo cấu trúc
-
-Với các công thức \(A,B\):
-
-\[
-FV(\neg A)=FV(A),
-\]
-
-\[
-FV(A\land B)=FV(A)\cup FV(B).
-\]
-
-Công thức tương tự áp dụng cho \(\lor,\Rightarrow,\Leftrightarrow\): lấy hợp các tập biến tự do của hai vế.
-
-Với lượng từ:
-
-\[
-FV(\forall x\,A)=FV(A)\setminus\{x\},
-\]
-
-\[
-FV(\exists x\,A)=FV(A)\setminus\{x\}.
-\]
-
-Các quy tắc này áp dụng theo đúng cấu trúc ngoặc. Không thể thấy một lượng từ theo \(x\) ở đâu đó rồi xóa \(x\) khỏi tập biến tự do của toàn công thức.
-
-### 5.3. Công thức đóng
-
-Một công thức **đóng** nếu không có biến tự do:
-
-\[
-FV(F)=\varnothing.
-\]
-
-Công thức đóng cũng thường được gọi là một câu trong logic vị từ. Khi miền và cách diễn giải các ký hiệu đã cố định, nó có giá trị chân lý mà không cần gán thêm giá trị cho biến tự do.
-
-Ví dụ trên số nguyên:
-
-- \(\exists x\,(x^2=4)\) là công thức đóng và đúng.
-- \(\forall x\,(x>0)\) là công thức đóng và sai.
-- \(\forall x\,(x<y)\) còn tự do \(y\), nên chưa đóng.
-
-“Đóng” không có nghĩa “đúng”. Nó chỉ nói về việc công thức có còn tham số biến tự do hay không. Giá trị chân lý còn phụ thuộc vào miền và cách hiểu các vị từ, hàm, hằng số.
-
-## 6. Ý nghĩa ngữ nghĩa: biến tự do là tham số bên ngoài
-
-### 6.1. Đánh giá khi còn biến tự do
-
-Cố định miền:
-
-\[
-D=\{1,2,3\}.
-\]
-
-Xét:
-
-\[
-F(y):\forall x\in D,\quad x\le y.
-\]
-
-Ở đây \(x\) bị ràng buộc, còn \(y\) là tham số tự do.
-
-- Nếu gán \(y=3\), công thức đúng.
-- Nếu gán \(y=2\), công thức sai vì \(x=3\) vi phạm.
-
-Lượng từ thay giá trị đang xét của \(x\) qua các phần tử của \(D\). Nó không tự thay giá trị bên ngoài của \(y\).
-
-### 6.2. “Tự do” không có nghĩa là chưa biết
-
-Một biến tự do có thể đã được gán một giá trị cụ thể trong ngữ cảnh. Từ “tự do” chỉ nói rằng lần xuất hiện ấy không được lượng từ trong công thức ràng buộc.
-
-Tương tự, một biến bị ràng buộc không phải hằng số cố định. Nó là vị trí mà lượng từ điều khiển việc xét các phần tử của miền.
-
-### 6.3. Đóng công thức bằng các lượng từ khác nhau tạo nội dung khác nhau
-
-Từ \(F(y)\), có thể tạo:
-
-\[
-\forall y\in D,\quad\forall x\in D,\quad x\le y,
+\forall x\;\forall y\;P(x,y)
 \]
 
 hoặc:
 
 \[
-\exists y\in D,\quad\forall x\in D,\quad x\le y.
+\exists x\;\exists y\;P(x,y)
 \]
 
-Với \(D=\{1,2,3\}\), công thức đầu sai, công thức sau đúng với \(y=3\).
-
-Vì vậy, không có một cách duy nhất để biến mọi công thức mở thành công thức đóng mà vẫn giữ nguyên mọi ý nghĩa có thể có. Phải chọn lượng từ theo điều muốn khẳng định.
-
-## 7. Lượng từ lồng nhau và việc che tên biến
-
-### 7.1. Lượng từ gần nhất cùng tên quyết định ràng buộc
-
-Xét:
+hoặc:
 
 \[
-\forall x\,(P(x)\lor\exists x\,Q(x)).
+\forall x\;\exists y\;P(x,y)
 \]
 
-- \(x\) trong \(P(x)\) thuộc lượng từ \(\forall x\) bên ngoài.
-- \(x\) trong \(Q(x)\) thuộc lượng từ \(\exists x\) bên trong.
+Các công thức này đều không còn biến tự do, nhưng ý nghĩa khác nhau vì cách lượng hóa khác nhau. Việc thêm lượng từ không chỉ là thao tác hình thức; nó thay đổi điều kiện mà ta đang khẳng định.
 
-Trong phạm vi của lượng từ bên trong, tên \(x\) bên ngoài bị che đối với các lần xuất hiện tương ứng. Không được đọc công thức này như thể hai lượng từ cùng điều khiển một lần xuất hiện của \(x\).
+## 6. Lượng từ lồng nhau và sự khác biệt về phạm vi
 
-Cách viết rõ hơn là:
-
-\[
-\forall x\,(P(x)\lor\exists z\,Q(z)).
-\]
-
-Đổi tên biến bên trong làm lộ rõ rằng đối tượng được tìm cho \(Q\) không nhất thiết là đối tượng đang xét cho \(P\).
-
-### 7.2. Cách xác định khi có nhiều lớp ngoặc
-
-Với một lần xuất hiện của biến:
-
-1. Đi từ vị trí đó ra ngoài theo cây cấu trúc.
-2. Tìm lượng từ đầu tiên có cùng tên biến.
-3. Nếu tìm thấy, đó là lượng từ ràng buộc lần xuất hiện.
-4. Nếu đi hết công thức mà không tìm thấy, lần xuất hiện tự do.
-
-Lượng từ khác tên không chặn việc tìm lượng từ cùng tên ở lớp ngoài.
-
-Ví dụ trong:
+Thứ tự lượng từ có thể làm thay đổi ý nghĩa đáng kể. Xét hai công thức:
 
 \[
-\forall x\,\exists y\,R(x,y),
-\]
-
-\(x\) vẫn được \(\forall x\) ràng buộc dù giữa nó và \(R(x,y)\) có lượng từ \(\exists y\).
-
-## 8. Đổi tên biến bị ràng buộc một cách an toàn
-
-### 8.1. Tên biến ràng buộc không phải nội dung cốt lõi
-
-Hai công thức:
-
-\[
-\forall x\,P(x)
+\forall x\;\exists y\;R(x,y)
 \]
 
 và:
 
 \[
-\forall z\,P(z)
+\exists y\;\forall x\;R(x,y)
 \]
 
-có cùng ý nghĩa nếu việc đổi tên không gây xung đột. Cả hai đều xét mọi đối tượng trong cùng miền và kiểm tra cùng tính chất.
+Cả hai đều có tập biến tự do rỗng, nhưng chúng không tương đương nói chung.
 
-Việc đổi tên nhất quán biến ràng buộc như vậy thường được gọi là đổi tên alpha.
+Giả sử biến \(x\) chạy trên miền người học, biến \(y\) chạy trên miền khóa học, và \(R(x,y)\) nghĩa là “người học \(x\) hoàn thành khóa học \(y\)”:
 
-### 8.2. Chỉ đổi những lần xuất hiện thuộc lượng từ đang xét
+- \(\forall x\exists y\,R(x,y)\): mỗi người học hoàn thành ít nhất một khóa học; khóa học có thể khác nhau theo từng người.
+- \(\exists y\forall x\,R(x,y)\): có một khóa học mà tất cả người học đều hoàn thành.
 
-Với:
+Công thức thứ hai mạnh hơn công thức thứ nhất. Nếu tồn tại một khóa học mà mọi người đều hoàn thành, thì mỗi người chắc chắn hoàn thành ít nhất một khóa học. Chiều ngược lại không nhất thiết đúng.
+
+Có thể minh họa bằng một miền gồm hai người học \(A,B\) và hai khóa học \(C_1,C_2\):
+
+| Người học | Khóa học đã hoàn thành |
+|---|---|
+| \(A\) | \(C_1\) |
+| \(B\) | \(C_2\) |
+
+Trong ví dụ này, mỗi người có một khóa học đã hoàn thành, nên \(\forall x\exists y\,R(x,y)\) đúng. Nhưng không có khóa học nào được cả hai người hoàn thành, nên \(\exists y\forall x\,R(x,y)\) sai.
+
+### 6.1. Lượng từ cùng loại
+
+Với cùng miền xác định, hai lượng từ phổ quát có thể đổi thứ tự:
 
 \[
-(\forall x\,P(x))\land Q(x),
+\forall x\forall y\;R(x,y)
+\equiv
+\forall y\forall x\;R(x,y)
 \]
 
-đổi tên biến của \(\forall x\) thành \(z\) cho:
+Tương tự, hai lượng từ tồn tại có thể đổi thứ tự:
 
 \[
-(\forall z\,P(z))\land Q(x).
+\exists x\exists y\;R(x,y)
+\equiv
+\exists y\exists x\;R(x,y)
 \]
 
-Không được đổi cả \(Q(x)\) thành \(Q(z)\), vì \(x\) ở đó tự do và không thuộc lượng từ đang đổi tên.
-
-Tương tự, khi có lượng từ bên trong cùng tên, phải giữ rõ những lần xuất hiện nào thuộc lượng từ ngoài và những lần nào thuộc lượng từ trong. Tìm và thay toàn bộ ký tự tên biến không phải phép đổi tên logic an toàn.
-
-### 8.3. Tránh bắt biến tự do
-
-Xét trên số thực:
+Nhưng không được suy ra rằng có thể tùy ý đổi thứ tự giữa \(\forall\) và \(\exists\). Ví dụ vừa xét cho thấy:
 
 \[
-\exists x\,(x>y).
+\forall x\exists y\;R(x,y)
+\not\equiv
+\exists y\forall x\;R(x,y)
 \]
 
-Ở đây \(y\) tự do. Với mỗi giá trị thực đã gán cho \(y\), công thức đúng vì có thể chọn \(x=y+1\).
+Việc đổi thứ tự chỉ an toàn khi có cơ sở logic phù hợp, không phải vì tên biến có thể đổi cho đẹp.
 
-Nếu đổi tên \(x\) thành \(y\) một cách ngây thơ, ta nhận:
+## 7. Đổi tên biến bị ràng buộc và tránh bắt giữ biến
+
+Tên của biến bị ràng buộc thường không quyết định ý nghĩa của công thức. Ta có thể đổi tên biến bị ràng buộc nếu thay đổi nhất quán tất cả lần xuất hiện do lượng từ đó ràng buộc và không làm một biến tự do bị bắt giữ.
+
+Ví dụ:
 
 \[
-\exists y\,(y>y).
+\forall x\;P(x)
 \]
 
-Công thức mới sai. Biến \(y\) vốn tự do đã bị lượng từ mới bắt vào phạm vi ràng buộc; quan hệ giữa hai đối tượng trở thành so sánh một đối tượng với chính nó.
-
-Một cách đổi tên an toàn là chọn tên mới chưa xuất hiện trong công thức:
+có thể đổi thành:
 
 \[
-\exists z\,(z>y).
+\forall z\;P(z)
 \]
 
-Chọn tên hoàn toàn mới là điều kiện đơn giản và đủ an toàn khi thực hiện thủ công. Trong các phép đổi tên tổng quát, còn phải bảo đảm không tạo xung đột với những lượng từ khác trong phạm vi liên quan.
+Hai công thức tương đương vì \(x\) và \(z\) chỉ là tên biến dùng để duyệt qua cùng miền. Việc đổi tên này gọi là đổi tên biến bị ràng buộc (alpha-renaming).
 
-## 9. Thay thế biến tự do và nguy cơ bắt biến
-
-### 9.1. Chỉ thay các lần xuất hiện tự do được chỉ định
-
-Xét:
+Tuy nhiên, đổi tên không cẩn thận có thể làm thay đổi ý nghĩa. Xét:
 
 \[
-F(x)=P(x)\land\exists x\,Q(x).
+\forall x\;\exists y\;R(x,y)
 \]
 
-Nếu thay biến tự do \(x\) bằng một hằng số \(a\), kết quả là:
+Nếu đổi tên biến \(x\) thành \(y\) mà không đổi tên biến \(y\) bên trong, ta có thể tạo ra:
 
 \[
-P(a)\land\exists x\,Q(x).
+\forall y\;\exists y\;R(y,y)
 \]
 
-Không thay \(x\) trong \(Q(x)\) vì nó bị ràng buộc. Phép thay thế tham số khác với việc đổi tên biến lượng từ.
-
-### 9.2. Biểu thức thay vào có thể chứa biến
-
-Xét:
+Công thức mới đã dùng cùng tên \(y\) cho hai lượng từ lồng nhau; lượng từ bên trong che khuất lượng từ bên ngoài trong phạm vi của nó. Đây không phải là phép đổi tên đúng để giữ nguyên cấu trúc ban đầu. Có thể đổi \(x\) thành \(z\) để được:
 
 \[
-F(y)=\exists x\,(x>y).
+\forall z\;\exists y\;R(z,y)
 \]
 
-Muốn thay tham số tự do \(y\) bằng biến tự do \(x\), không được viết ngay:
+### 7.1. Bắt giữ biến tự do
+
+**Bắt giữ biến** (variable capture) xảy ra khi một thao tác đổi tên hoặc thay thế khiến một lần xuất hiện vốn tự do trở thành bị ràng buộc ngoài ý muốn.
+
+Xét công thức:
 
 \[
-\exists x\,(x>x).
+\varphi(x)=\exists y\;R(x,y)
 \]
 
-Biến \(x\) được đưa vào đã bị bắt bởi lượng từ có sẵn.
-
-Cần đổi tên biến ràng buộc trước:
+Trong công thức này, \(x\) tự do còn \(y\) bị ràng buộc. Nếu ta thay \(x\) bằng biến \(y\) một cách máy móc, ta nhận được:
 
 \[
-F(y)\equiv\exists z\,(z>y),
+\exists y\;R(y,y)
 \]
 
-rồi thay \(y\) bằng \(x\):
+Lần xuất hiện \(y\) được đưa vào từ phép thay thế đã bị lượng từ \(\exists y\) bắt giữ. Kết quả không còn giữ ý nghĩa “có một \(y\) sao cho \(R(x,y)\)” với \(x\) được cung cấp từ bên ngoài.
+
+Cách đúng là đổi tên biến bị ràng buộc trước, rồi mới thay thế:
 
 \[
-\exists z\,(z>x).
+\exists z\;R(x,z)
 \]
 
-Ở kết quả đúng, \(x\) vẫn là tham số tự do, còn \(z\) là biến đang được tìm. Trên số thực, công thức đúng với mọi giá trị của tham số \(x\), phù hợp với ý nghĩa ban đầu.
-
-Quy tắc này có vai trò khi biến đổi công thức, áp dụng các kết quả tổng quát cho một đối tượng hoặc xử lý cú pháp trong một bộ phân tích biểu thức.
-
-## 10. Phạm vi lượng từ thể hiện sự phụ thuộc
-
-Xét trên số nguyên:
+Thay \(x\) bằng \(y\):
 
 \[
-\forall x\,\exists y\,(y>x).
+\exists z\;R(y,z)
 \]
 
-Cả hai biến đều bị ràng buộc. Khi xét từng \(x\), ta được phép chọn một \(y\) phù hợp, chẳng hạn \(y=x+1\). Đối tượng chọn cho \(y\) có thể thay đổi theo \(x\).
+Lần xuất hiện \(y\) vẫn tự do, còn \(z\) bị ràng buộc. Đây là thay thế tránh bắt giữ (capture-avoiding substitution).
 
-Còn:
+Khi thao tác với công thức hình thức, luôn kiểm tra xem biến được thay vào có trùng tên với biến bị ràng buộc trong phạm vi hay không. Nếu có, hãy đổi tên biến bị ràng buộc trước bằng một tên mới chưa xuất hiện trong công thức.
+
+## 8. Ví dụ trong mô hình hóa khoa học máy tính
+
+### 8.1. Mỗi người dùng đang hoạt động có ít nhất một vai trò
+
+Gọi:
+
+- \(User(u)\): \(u\) là người dùng.
+- \(Active(u)\): \(u\) đang hoạt động.
+- \(Role(r)\): \(r\) là một vai trò.
+- \(HasRole(u,r)\): người dùng \(u\) có vai trò \(r\).
+
+Có thể mô tả yêu cầu:
 
 \[
-\exists y\,\forall x\,(y>x)
+\forall u\;((User(u)\land Active(u))
+\rightarrow
+\exists r\;(Role(r)\land HasRole(u,r)))
 \]
 
-đòi chọn một \(y\) duy nhất rồi kiểm tra nó lớn hơn mọi \(x\). Điều này sai trên số nguyên.
+Phạm vi của \(\forall u\) là toàn bộ công thức phía sau. Phạm vi của \(\exists r\) là phần \(Role(r)\land HasRole(u,r)\). Vì vậy, cả \(u\) và \(r\) đều bị ràng buộc, và tập biến tự do của công thức là rỗng.
 
-Hai công thức đều đóng nhưng có ý nghĩa khác nhau do thứ tự và phạm vi lượng từ. “Không còn biến tự do” chưa cho biết các lựa chọn phụ thuộc vào nhau như thế nào; cần đọc cả cấu trúc lồng nhau.
+Diễn giải theo thứ tự:
 
-## 11. Liên hệ với tham số và biến cục bộ trong chương trình
+1. Xét mọi đối tượng \(u\).
+2. Nếu \(u\) là người dùng đang hoạt động, phải tồn tại một đối tượng \(r\).
+3. Đối tượng \(r\) phải là vai trò và phải được gán cho \(u\).
 
-Giả sử một mảng \(a\) và tập chỉ số hợp lệ \(I\) đã cố định. Điều kiện:
+Nếu đặt \(\exists r\) ra ngoài \(\forall u\), ý nghĩa sẽ chuyển thành “có một vai trò tồn tại để mọi người dùng đang hoạt động đều có vai trò đó”, một yêu cầu khác.
+
+### 8.2. Mọi đỉnh có thể đi đến chính nó
+
+Trong một đồ thị có hướng, gọi \(Reachable(u,v)\) là quan hệ “có đường đi từ \(u\) đến \(v\)”. Tính chất mọi đỉnh đi đến chính nó có thể viết:
 
 \[
-\forall i\in I,\quad a_i<limit
+\forall v\;(Vertex(v)\rightarrow Reachable(v,v))
 \]
 
-có \(i\) bị lượng từ ràng buộc, còn `limit` là tham số bên ngoài. Khi đổi `limit`, kết quả có thể thay đổi mà không cần thay cấu trúc công thức.
-
-Một phương thức Java tương ứng:
-
-```java
-static boolean allLessThan(int[] values, int limit) {
-    for (int value : values) {
-        if (!(value < limit)) {
-            return false;
-        }
-    }
-    return true;
-}
-```
-
-Có thể liên tưởng:
-
-- `limit` cung cấp dữ liệu đầu vào cho điều kiện đang kiểm tra.
-- `value` lần lượt nhận từng phần tử trong quá trình kiểm tra.
-- Kết quả phụ thuộc vào các tham số của phương thức.
-
-Đây là sự tương tự giúp hiểu, không phải đồng nhất lượng từ với vòng lặp. Lượng từ có thể xét một miền vô hạn, trong khi vòng lặp thực tế phải tuân theo điều kiện kết thúc và giới hạn tài nguyên. Ngôn ngữ lập trình còn có các quy tắc khai báo, phạm vi và thay đổi trạng thái riêng.
-
-Nếu chưa cố định mảng hoặc tập chỉ số trong mô hình, chúng cũng là dữ liệu tham số cần được thể hiện trong đặc tả. Không nên chỉ theo dõi tên biến lượng từ mà bỏ quên các đầu vào khác.
-
-## 12. Những lỗi thường gặp
-
-| Lỗi | Cách hiểu đúng |
-| --- | --- |
-| Thấy một \(\forall x\) nên coi mọi \(x\) trong công thức đều bị ràng buộc | Chỉ các lần xuất hiện thuộc phạm vi và không bị lượng từ trong cùng tên che mới thuộc ràng buộc đó |
-| Một tên biến chỉ có thể tự do hoặc bị ràng buộc trong toàn công thức | Một tên có thể có cả hai loại lần xuất hiện |
-| Lượng từ theo \(x\) ràng buộc luôn \(y\) trong cùng vị từ | Lượng từ chỉ ràng buộc biến đúng tên được khai báo |
-| Công thức đóng thì chắc chắn đúng | Đóng chỉ nghĩa không có biến tự do |
-| Tự do nghĩa là chưa được gán giá trị trong ngữ cảnh | Tự do là thuộc tính cú pháp; giá trị có thể đã được gán từ bên ngoài |
-| Đổi tên biến bằng thao tác thay toàn bộ tên trong văn bản | Phải chỉ đổi các lần xuất hiện thuộc đúng lượng từ |
-| Đổi tên sang một tên đang tự do là vô hại | Có thể bắt biến và thay đổi ý nghĩa |
-| Thêm bất kỳ lượng từ nào để đóng công thức cũng giữ nguyên ý | \(\forall\) và \(\exists\), cũng như thứ tự của chúng, đưa ra các khẳng định khác nhau |
-
-## 13. Cách phân tích một công thức khi học hoặc làm bài
-
-Bạn có thể dùng quy trình sau:
-
-1. Thêm ngoặc đủ rõ để thấy công thức con gắn với từng lượng từ.
-2. Ghi miền xét và những ký hiệu nào là biến, hằng số, hàm hoặc vị từ.
-3. Với mỗi lần xuất hiện của biến trong thân công thức, tìm lượng từ gần nhất cùng tên bao quanh nó.
-4. Đánh dấu những lần không có lượng từ phù hợp là tự do.
-5. Gom tên của các lần tự do thành tập \(FV\).
-6. Nếu đổi tên, chọn một tên mới và chỉ đổi các lần thuộc đúng ràng buộc.
-7. Nếu thay thế, kiểm tra biểu thức được đưa vào có bị lượng từ nào bắt biến không.
-
-Cách phân tích theo cấu trúc này có thể thực hiện bằng tay hoặc trong một công cụ xử lý công thức. Nó cũng giải thích vì sao biểu diễn công thức bằng cây cú pháp phù hợp hơn việc chỉ thao tác trên chuỗi ký tự.
-
-## 14. Tự kiểm tra
-
-### Câu 1
-
-Tìm các biến tự do trong:
+Biến \(v\) bị ràng buộc trong toàn bộ công thức. Đây là một mệnh đề đóng. Ở đây, ta giả sử định nghĩa đường đi cho phép đường đi độ dài 0 từ một đỉnh đến chính nó; nếu quy ước của bài toán không cho phép đường đi độ dài 0, cần đặc tả tính chất phản xạ này riêng. Nếu muốn diễn tả tính chất cho một đỉnh cụ thể \(s\), ta có thể viết:
 
 \[
-\forall x\,(P(x,y)\Rightarrow\exists z\,R(x,z)).
+Vertex(s)\rightarrow Reachable(s,s)
 \]
 
-**Gợi ý trả lời:** Chỉ \(y\) tự do. Các lần xuất hiện của \(x\) thuộc \(\forall x\); \(z\) thuộc \(\exists z\).
+Ở biểu thức thứ hai, \(s\) là biến tự do nếu chưa được một lượng từ bên ngoài ràng buộc; công thức đúng hay sai phụ thuộc vào phần tử được gán cho \(s\).
 
-### Câu 2
+### 8.3. Một tác vụ chỉ bắt đầu khi mọi phụ thuộc đã hoàn tất
 
-Trong \((\exists x\,P(x))\lor Q(x)\), có phải mọi \(x\) đều bị ràng buộc không?
-
-**Gợi ý trả lời:** Không. \(x\) trong \(P(x)\) bị ràng buộc, còn \(x\) trong \(Q(x)\) tự do. Tập biến tự do là \(\{x\}\).
-
-### Câu 3
-
-Đổi tên biến của lượng từ trong \((\forall x\,P(x,y))\land Q(x)\) thành \(t\).
-
-**Gợi ý trả lời:** \((\forall t\,P(t,y))\land Q(x)\). Giữ nguyên \(x\) tự do trong \(Q(x)\).
-
-### Câu 4
-
-Vì sao đổi \(\forall x\,R(x,y)\) thành \(\forall y\,R(y,y)\) không phải một phép đổi tên an toàn?
-
-**Gợi ý trả lời:** \(y\) vốn tự do đã bị bắt bởi lượng từ mới. Cần chọn một tên không gây xung đột, chẳng hạn \(\forall z\,R(z,y)\).
-
-### Câu 5
-
-Tìm \(FV\) của:
+Gọi \(DependsOn(t,d)\) nghĩa là tác vụ \(t\) phụ thuộc vào tác vụ \(d\), và \(Done(d)\) nghĩa là \(d\) đã hoàn tất. Điều kiện cho một tác vụ \(t\) là:
 
 \[
-(\forall x\,P(x,z))\land(\exists z\,Q(y,z)).
+\forall d\;(DependsOn(t,d)\rightarrow Done(d))
 \]
 
-**Gợi ý trả lời:** \(\{y,z\}\). \(z\) trong nhánh trái tự do; lượng từ \(\exists z\) ở nhánh phải không bao phủ nhánh trái.
+Trong biểu thức này, \(d\) bị ràng buộc bởi \(\forall d\), còn \(t\) tự do. Công thức mở mô tả một điều kiện áp dụng cho tác vụ \(t\) đang được xét. Để phát biểu điều kiện này đúng với mọi tác vụ, có thể thêm lượng từ ngoài:
 
-### Câu 6
+\[
+\forall t\;\forall d\;(DependsOn(t,d)\rightarrow Done(d))
+\]
 
-Công thức \(\forall x\,\exists y\,R(x,y)\) có biến tự do không? Có thể kết luận nó đúng chỉ từ hình thức đó không?
+Khi đó, cả \(t\) và \(d\) đều bị ràng buộc và công thức trở thành đóng.
 
-**Gợi ý trả lời:** Không có biến tự do. Chưa thể kết luận đúng; còn cần miền và cách diễn giải quan hệ \(R\).
+## 9. Quy trình đọc và kiểm tra biến trong công thức
 
-### Câu 7
+Khi gặp công thức vị từ, hãy thực hiện theo thứ tự sau:
 
-Trong \(\forall x\,(P(x)\land\exists x\,Q(x,y))\), lần xuất hiện của \(x\) trong \(Q\) thuộc lượng từ nào?
+1. **Xác định miền xác định:** biến đang chạy qua tập số, người dùng, đỉnh đồ thị hay đối tượng nào?
+2. **Tìm từng lượng từ:** ghi lại \(\forall x\) và \(\exists x\), cùng vị trí bắt đầu và kết thúc phạm vi.
+3. **Đánh dấu ngoặc:** xác định chính xác công thức con mà mỗi lượng từ tác động lên.
+4. **Theo dõi từng lần xuất hiện:** lần xuất hiện nào được lượng từ gần nhất cùng tên ràng buộc, lần xuất hiện nào còn tự do?
+5. **Tính tập biến tự do:** áp dụng quy tắc đệ quy cho phủ định, phép nối và lượng từ.
+6. **Phân loại công thức:** nếu tập biến tự do rỗng thì công thức đóng; nếu không thì công thức mở.
+7. **Kiểm tra thứ tự lượng từ:** đặc biệt khi \(\forall\) và \(\exists\) lồng nhau, hãy diễn giải bằng lời để xem đối tượng được chọn có phụ thuộc vào biến bên ngoài hay không.
+8. **Kiểm tra đổi tên hoặc thay thế:** bảo đảm không làm thay đổi phạm vi và không bắt giữ biến tự do.
 
-**Gợi ý trả lời:** Thuộc \(\exists x\) bên trong. Có thể đổi lượng từ trong thành \(\exists z\,Q(z,y)\) để làm rõ. \(y\) vẫn tự do.
+Một cách hữu ích là viết lại công thức với ngoặc đầy đủ và ghi chú cạnh từng lượng từ. Ví dụ:
 
-Khi đọc một công thức vị từ, hãy nhìn vào từng lần xuất hiện của biến và phạm vi bao quanh nó. Cách đọc này cho biết đâu là tham số bên ngoài, đâu là đối tượng do lượng từ điều khiển và những phép biến đổi nào giữ được đúng ý nghĩa.
+\[
+\forall x\;(\,P(x)\rightarrow
+\exists y\;(\,Q(x,y)\land R(y,z)\,)\,)
+\]
+
+- \(\forall x\) bao trùm toàn bộ mệnh đề kéo theo.
+- \(\exists y\) bao trùm \(Q(x,y)\land R(y,z)\).
+- \(x\) bị ràng buộc bởi \(\forall x\).
+- \(y\) bị ràng buộc bởi \(\exists y\).
+- \(z\) tự do vì không có lượng từ \(\forall z\) hoặc \(\exists z\) bao quanh.
+
+Do đó:
+
+\[
+FV(\varphi)=\{z\}
+\]
+
+## Kết luận
+
+Phạm vi lượng từ xác định phần công thức mà một lượng từ tác động lên. Một lần xuất hiện của biến là bị ràng buộc nếu nằm trong phạm vi của lượng từ cùng tên và không bị một lượng từ lồng bên trong che khuất; nếu không, lần xuất hiện đó là tự do. Tập biến tự do cho biết công thức còn phụ thuộc vào những giá trị nào được gán từ bên ngoài.
+
+Công thức đóng không có biến tự do, còn công thức mở có ít nhất một biến tự do. Thứ tự và phạm vi của các lượng từ ảnh hưởng trực tiếp đến ý nghĩa, đặc biệt khi \(\forall\) và \(\exists\) lồng nhau. Đổi tên biến bị ràng buộc và thay thế biến cần được thực hiện cẩn thận để tránh bắt giữ biến tự do. Nắm vững các quy tắc này giúp diễn đạt chính xác ràng buộc dữ liệu, quan hệ và điều kiện đúng đắn trong khoa học máy tính.

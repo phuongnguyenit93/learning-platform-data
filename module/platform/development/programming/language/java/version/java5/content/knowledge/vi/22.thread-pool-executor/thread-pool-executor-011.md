@@ -1,397 +1,501 @@
 # Ngoại lệ của tác vụ qua execute và submit
 
-## 1. Cùng một công việc thất bại, nơi quan sát có thể khác
+`ThreadPoolExecutor` có hai cách phổ biến để nhận một tác vụ: `execute(Runnable)` và `submit(...)`. Cả hai đều đưa công việc tới executor, nhưng **ngoại lệ phát sinh trong lúc chạy tác vụ được chuyển tới caller theo hai cách khác nhau**.
 
-Một `Runnable` ném `IllegalStateException` không tự động báo lỗi trên luồng đã gửi nó. Nếu công việc chạy trên một worker khác, lỗi phát sinh ở luồng ấy.
+- Với `execute`, tác vụ `Runnable` chạy trực tiếp trong worker. Nếu `run()` ném `RuntimeException` hoặc `Error` không được bắt, lỗi thoát khỏi worker thread và có thể được chuyển tới `Thread.UncaughtExceptionHandler`.
+- Với `submit`, executor trả về `Future`. Lỗi phát sinh trong tác vụ được giữ trong kết quả bất đồng bộ; caller nhận lỗi khi gọi `Future.get()` dưới dạng `ExecutionException` (trừ trường hợp task bị hủy).
+- Nếu executor không thể nhận tác vụ, `RejectedExecutionException` là lỗi **ngay tại thao tác gửi**, khác với lỗi xảy ra sau khi tác vụ đã được nhận và chạy.
 
-Hai cách gửi thông dụng của `ThreadPoolExecutor` có đường báo lỗi khác nhau:
+Hiểu đúng các kênh này giúp ứng dụng không làm mất lỗi nền, không nhầm rejection với task failure và chọn đúng nơi để ghi log, retry hoặc phản hồi caller. Đây là hành vi của các API đồng thời từ Java 5 và vẫn áp dụng trong Java hiện đại.
 
-- `execute(Runnable)` không trả đối tượng kết quả. Nếu Runnable thông thường để lỗi thoát ra trên worker, lỗi đi theo đường ngoại lệ không được bắt của luồng.
-- `submit(...)` trả Future. Trong triển khai tiêu chuẩn, công việc được bọc để ghi nhận kết quả hoặc lỗi; nơi gọi quan sát bằng `Future.get()`.
+## 1. Hai cách gửi task, hai cách quan sát lỗi
 
-Không có nghĩa execute “có lỗi” còn submit “không có lỗi”. Cả hai đều có thể thực hiện công việc thất bại; chúng khác cách tổ chức việc công bố thất bại.
-
-Trong bài, các mô tả worker áp dụng cho ThreadPoolExecutor thông thường khi tác vụ được thực thi trên luồng của nhóm, không phải mọi Executor tùy biến đều có cùng cơ chế.
-
-## 2. Tách lỗi tiếp nhận khỏi lỗi thực hiện
-
-| Thời điểm | Ví dụ | Nơi cần xử lý |
-|---|---|---|
-| Khi gửi công việc | `RejectedExecutionException` vì không thể tiếp nhận theo chính sách | Luồng gọi execute hoặc submit |
-| Khi kiểm tra đầu vào API | Gửi tác vụ null | Luồng gọi API |
-| Trong thân công việc | Lỗi phân tích dữ liệu, `IOException`, `IllegalStateException` | Đường quan sát tác vụ trên worker hoặc Future |
-| Khi chờ kết quả | Luồng gọi get bị ngắt hoặc hết thời gian chờ | Nơi gọi get |
-
-Một khối try-catch quanh lời gọi gửi có thể xử lý lỗi tại thời điểm gửi. Nó không bao quanh thời gian chạy sau này trên một luồng khác.
-
-Mã minh họa:
+`execute` nhận một `Runnable` và không trả về `Future`:
 
 ```java
-try {
-    executor.execute(() -> {
-        throw new IllegalStateException("task failed");
-    });
-} catch (RejectedExecutionException e) {
-    handleNotAccepted();
-}
-```
-
-`executor` và `handleNotAccepted` thuộc ứng dụng. Khối catch này dành cho việc không được tiếp nhận, không phải bắt `IllegalStateException` từ thân tác vụ bất đồng bộ.
-
-Tương tự, chỉ bao submit bằng catch không thay cho việc lấy Future và kiểm tra kết quả của công việc.
-
-## 3. execute với Runnable thông thường
-
-Với một Runnable không tự bắt lỗi và không có lớp bọc giữ lỗi:
-
-```java
-executor.execute(() -> {
-    throw new IllegalArgumentException("invalid record");
+executor.execute(new Runnable() {
+    public void run() {
+        processOrder();
+    }
 });
 ```
 
-Trong ThreadPoolExecutor tiêu chuẩn, khi lỗi không được kiểm tra thoát khỏi `run()` trên worker:
-
-1. Công việc kết thúc đột ngột.
-2. Hook `afterExecute` có thể nhận Throwable tương ứng.
-3. Worker đó kết thúc theo đường lỗi.
-4. Cơ chế ngoại lệ không được bắt của Thread nhận lỗi.
-5. Executor có thể tạo worker thay thế khi cần theo trạng thái và cấu hình.
-
-Việc một worker chết không tự có nghĩa toàn bộ pool đã shutdown. Công việc thất bại cũng không tự được chạy lại chỉ vì có worker thay thế.
-
-### UncaughtExceptionHandler để quan sát
-
-Có thể gắn `Thread.UncaughtExceptionHandler` qua ThreadFactory để ghi nhận lỗi không được bắt trên worker.
-
-Handler nhận luồng và Throwable đã làm luồng kết thúc đột ngột. Nó là điểm quan sát cấp luồng, không phải một cơ chế sửa lại tác vụ hoặc biến nó thành thành công.
-
-Không đặt giả định mọi lỗi của mọi tác vụ đều sẽ tới handler: Runnable có thể tự bắt, một lớp bọc có thể giữ lỗi, hoặc công việc có thể chạy trên luồng khác theo chính sách từ chối.
-
-Hợp đồng của handler được mô tả trong [Thread.UncaughtExceptionHandler API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.UncaughtExceptionHandler.html).
-
-## 4. submit bọc công việc thành đối tượng có kết quả
-
-`ThreadPoolExecutor` kế thừa cách triển khai submit từ `AbstractExecutorService`. Cách mặc định tạo một `RunnableFuture`, thường là FutureTask, rồi đưa nó đi thực hiện.
-
-Mô hình:
-
-```text
-Callable hoặc Runnable do ứng dụng gửi
-        |
-        v
-RunnableFuture / FutureTask
-        |
-        v
-ThreadPoolExecutor.execute
-        |
-        v
-worker gọi run của đối tượng bọc
-        |
-        +--> thành công: lưu giá trị
-        |
-        +--> thất bại: lưu Throwable cho Future
-```
-
-Vì đối tượng bọc đã ghi nhận lỗi của công việc, lỗi ấy thường không thoát ra khỏi `FutureTask.run()` theo đường Runnable thông thường. UncaughtExceptionHandler của worker không được gọi chỉ vì công việc bọc trong FutureTask thất bại.
-
-Worker thường tiếp tục xử lý việc khác sau thất bại đã được FutureTask ghi nhận. Điều này không có nghĩa lỗi được xử lý về mặt nghiệp vụ; nó chỉ đã được giữ để nơi gọi quan sát.
-
-Lớp con có thể thay `newTaskFor` để dùng RunnableFuture khác. Cơ chế mặc định và khả năng mở rộng nằm tại [AbstractExecutorService API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/AbstractExecutorService.html).
-
-### Submit không đồng nghĩa Callable
-
-Submit nhận cả Runnable và Callable:
+`submit` nhận `Runnable` hoặc `Callable` và trả về `Future`:
 
 ```java
-Future<?> action = executor.submit((Runnable) () -> {
-    throw new IllegalStateException("action failed");
+Future<?> future = executor.submit(new Runnable() {
+    public void run() {
+        processOrder();
+    }
 });
 
-Future<String> calculation = executor.submit(() -> {
-    throw new java.io.IOException("read failed");
+Future<Integer> result = executor.submit(new Callable<Integer>() {
+    public Integer call() {
+        return calculateTotal();
+    }
 });
 ```
 
-Đây là mã minh họa; cần các import tương ứng.
+So sánh:
 
-Runnable vẫn không được để checked exception thoát trực tiếp khỏi `run()`. Nhưng RuntimeException của nó cũng có thể được FutureTask giữ lại khi gửi bằng submit.
+| Đặc điểm | `execute(Runnable)` | `submit(Runnable/Callable)` |
+| --- | --- | --- |
+| Giá trị trả về | Không có | Một `Future` |
+| Task chạy bình thường | Không có kết quả task để lấy | `get()` trả kết quả; với `submit(Runnable)` thường là `null` nếu hoàn tất bình thường |
+| Task ném unchecked exception hoặc `Error` | Lỗi thoát khỏi `run()` nếu không được bắt | Lỗi được lưu trong `Future`; `get()` ném `ExecutionException` |
+| Checked exception từ task | `Runnable.run()` không khai báo checked exception | `Callable.call()` có thể khai báo và ném checked exception |
+| Quan sát lỗi | Uncaught exception handler, hook của executor hoặc cơ chế logging riêng | Caller kiểm tra `Future.get()`; hook có thể kiểm tra Future đã hoàn tất |
+| Hủy task | Không có Future trực tiếp từ lời gọi | Có thể gọi `Future.cancel(...)` |
+| Rejection khi gửi | Có thể ném `RejectedExecutionException` tại lời gọi | Cũng có thể ném `RejectedExecutionException` tại lời gọi |
 
-Callable cho phép checked exception thoát khỏi `call()`. Điểm khác nhau về checked exception thuộc hợp đồng tác vụ, không phải khẳng định rằng chỉ Callable mới có thể thất bại.
+Không có cách nào “tốt hơn trong mọi trường hợp”. Dùng `execute` khi chỉ cần gửi một tác vụ và có chính sách quan sát lỗi ở tầng worker/executor. Dùng `submit` khi caller cần kết quả, trạng thái hoàn tất, khả năng hủy hoặc cần thu exception của từng tác vụ.
 
-## 5. Future.get báo ExecutionException và giữ nguyên nhân
+## 2. Ngoại lệ qua execute: lỗi thoát khỏi worker thread
 
-Ví dụ:
+Với `execute`, một `Runnable` được đưa vào executor mà không được bọc trong Future do `submit` tạo ra. Nếu `run()` ném lỗi không được bắt, lỗi thoát khỏi vòng chạy task của worker.
 
 ```java
-try {
-    String value = calculation.get();
-    useValue(value);
-} catch (ExecutionException e) {
-    Throwable original = e.getCause();
-    reportTaskFailure(original);
-}
+ExecutorService executor = Executors.newSingleThreadExecutor();
+
+executor.execute(new Runnable() {
+    public void run() {
+        throw new IllegalStateException("order data is invalid");
+    }
+});
 ```
 
-Đây là đoạn minh họa chưa bao gồm các nhánh ngắt hoặc hủy; các phương thức xử lý do ứng dụng định nghĩa.
+Lỗi này không được ném ngược về thread gọi `execute`. Thao tác gửi có thể đã hoàn tất thành công trước khi worker bắt đầu chạy task. Khi task chạy và ném lỗi:
 
-`ExecutionException` là lớp bọc báo công việc kết thúc do lỗi. `getCause()` cho phép xem lỗi gốc như IOException hoặc IllegalStateException.
+1. Exception thoát khỏi `Runnable.run()`.
+2. Worker thread kết thúc bất thường nếu không có tầng nào bắt lỗi.
+3. `Thread.UncaughtExceptionHandler` của worker được gọi với thread và throwable.
+4. Với `ThreadPoolExecutor`, worker kết thúc bất thường có thể được thay thế theo chính sách duy trì số worker của pool, nếu executor vẫn hoạt động và cần worker.
 
-Cần giữ bối cảnh công việc cùng lỗi gốc: mã yêu cầu, loại thao tác, dữ liệu nhận diện phù hợp và stack trace. Chỉ in tên ExecutionException thường chưa đủ để biết lỗi thực sự ở đâu.
+**Không dựa vào việc exception sẽ xuất hiện trong thread gọi `execute`.** Caller không có Future để lấy exception bằng `get()`.
 
-Hợp đồng lớp bọc được mô tả tại [ExecutionException API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutionException.html).
+### 2.1. Cấu hình UncaughtExceptionHandler qua ThreadFactory
 
-### Ba ngoại lệ chờ không được gộp vào lỗi nghiệp vụ
-
-- `InterruptedException`: luồng đang gọi get bị ngắt; không tự chứng minh công việc đã bị hủy.
-- `TimeoutException`: hết thời gian của lời gọi get có thời hạn; không tự dừng công việc.
-- `CancellationException`: Future đã bị hủy; không có kết quả thành công để lấy.
-
-Một Callable có thể tự ném InterruptedException trên worker; nếu Future không bị hủy, nơi get có thể nhận ExecutionException với nguyên nhân ấy. Nó khác việc luồng đang gọi get bị ngắt trực tiếp.
-
-Nếu bắt InterruptedException mà không truyền lên trên, thường cần phục hồi cờ ngắt rồi thoát hoặc xử lý dừng theo quyền sở hữu của thành phần. Không bắt mọi Exception rồi coi tất cả là “tác vụ tính sai”.
-
-## 6. Chương trình Java 17+: so sánh hai đường báo lỗi
-
-Lưu thành **`TaskFailureDemo.java`**:
+Có thể gắn handler cho các worker được tạo bởi thread factory:
 
 ```java
-import java.io.IOException;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
-public class TaskFailureDemo {
-    public static void main(String[] args) throws Exception {
-        CountDownLatch uncaughtObserved = new CountDownLatch(1);
-        AtomicReference<Throwable> uncaught = new AtomicReference<>();
-        AtomicInteger handlerCalls = new AtomicInteger();
-
-        ThreadFactory factory = worker -> {
-            Thread thread = new Thread(worker, "failure-worker");
-            thread.setUncaughtExceptionHandler((failedThread, error) -> {
-                uncaught.set(error);
-                handlerCalls.incrementAndGet();
-                uncaughtObserved.countDown();
-            });
-            return thread;
-        };
-
-        ThreadPoolExecutor executor = new ThreadPoolExecutor(
-                1,
-                1,
-                0, TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(),
-                factory);
-
-        try {
-            executor.execute(() -> {
-                throw new IllegalStateException("execute failed");
-            });
-
-            if (!uncaughtObserved.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException(
-                        "Uncaught failure was not observed");
-            }
-
-            Throwable executeError = uncaught.get();
-            System.out.println(
-                    "execute: "
-                    + executeError.getClass().getSimpleName()
-                    + ": " + executeError.getMessage());
-
-            Future<String> submitted = executor.submit(() -> {
-                throw new IOException("submit failed");
-            });
-
-            try {
-                submitted.get(5, TimeUnit.SECONDS);
-                throw new AssertionError("Expected task failure");
-            } catch (ExecutionException e) {
-                Throwable submitError = e.getCause();
-                System.out.println(
-                        "submit: "
-                        + submitError.getClass().getSimpleName()
-                        + ": " + submitError.getMessage());
-            }
-
-            Future<String> next = executor.submit(() -> "still usable");
-            System.out.println(
-                    "next task: " + next.get(5, TimeUnit.SECONDS));
-            System.out.println(
-                    "uncaught handler calls: " + handlerCalls.get());
-        } finally {
-            executor.shutdown();
-            try {
-                if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                    executor.shutdownNow();
-                    if (!executor.awaitTermination(
-                            5, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException(
-                                "Executor did not terminate");
+ThreadFactory factory = new ThreadFactory() {
+    public Thread newThread(Runnable task) {
+        Thread thread = new Thread(task, "order-worker");
+        thread.setUncaughtExceptionHandler(
+                new Thread.UncaughtExceptionHandler() {
+                    public void uncaughtException(
+                            Thread thread,
+                            Throwable error) {
+                        System.err.println(
+                                "Uncaught in " + thread.getName()
+                                + ": " + error);
                     }
+                });
+        return thread;
+    }
+};
+
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        2, 2, 0L, TimeUnit.MILLISECONDS,
+        new LinkedBlockingQueue<Runnable>(),
+        factory);
+
+executor.execute(new Runnable() {
+    public void run() {
+        throw new IllegalStateException("processing failed");
+    }
+});
+```
+
+Handler trên nhận lỗi không được bắt thoát khỏi worker thread. Nó hữu ích cho logging, metrics hoặc cảnh báo vận hành. Handler không thay thế xử lý lỗi nghiệp vụ và không tự khôi phục trạng thái dữ liệu đã xử lý dở.
+
+Lưu ý:
+
+- Handler chạy trên đường kết thúc của worker; không thực hiện công việc blocking lâu hoặc ném thêm exception.
+- Nếu cần gửi cảnh báo qua mạng, nên chuyển thông tin sang một kênh quan sát có kiểm soát để handler không làm chậm việc kết thúc thread.
+- Thread factory phải áp dụng handler cho **mọi worker được tạo**, kể cả worker thay thế sau khi một worker kết thúc bất thường.
+- Handler mặc định của JVM/ThreadGroup có thể in lỗi ra standard error, nhưng ứng dụng không nên dựa vào định dạng hoặc đích ghi mặc định như một hợp đồng logging.
+
+### 2.2. Worker kết thúc không có nghĩa cả pool đã dừng
+
+Một task ném exception qua `execute` có thể làm worker thread hiện tại kết thúc. `ThreadPoolExecutor` có thể tạo worker khác để tiếp tục xử lý queue hoặc duy trì pool theo cấu hình.
+
+Do đó, cần phân biệt:
+
+- **Task thất bại:** một lần chạy task kết thúc bằng exception.
+- **Worker thất bại:** thread đang thực thi task kết thúc bất thường.
+- **Executor kết thúc:** executor đã shutdown và mọi task/worker đã hoàn tất.
+
+Một task lỗi không tự động shutdown toàn bộ pool. Nếu nghiệp vụ yêu cầu một lỗi phải dừng dịch vụ, chính sách đó cần được triển khai rõ ràng ở tầng quản lý ứng dụng.
+
+## 3. Ngoại lệ qua submit: được lưu trong Future
+
+`submit` trả về `Future` đại diện cho kết quả. Khi `Runnable` hoặc `Callable` ném exception trong lúc chạy, Future chuyển sang trạng thái hoàn tất bất thường; lỗi không thoát khỏi worker theo cách thông thường của task gửi bằng `execute`.
+
+```java
+Future<Integer> future = executor.submit(new Callable<Integer>() {
+    public Integer call() {
+        throw new IllegalArgumentException("invalid quantity");
+    }
+});
+
+try {
+    Integer value = future.get();
+} catch (java.util.concurrent.ExecutionException ex) {
+    Throwable cause = ex.getCause();
+    System.err.println("Task failed: " + cause);
+}
+```
+
+Caller chỉ nhận exception của task khi gọi `get()`. `ExecutionException.getCause()` trả về nguyên nhân gốc mà task ném ra.
+
+### 3.1. Callable có thể ném checked exception
+
+`Callable.call()` khai báo `throws Exception`, vì vậy task có thể ném checked exception:
+
+```java
+Future<String> future = executor.submit(new Callable<String>() {
+    public String call() throws Exception {
+        if (!configurationExists()) {
+            throw new java.io.IOException("configuration not found");
+        }
+        return loadConfiguration();
+    }
+});
+
+try {
+    String config = future.get();
+} catch (java.util.concurrent.ExecutionException ex) {
+    Throwable cause = ex.getCause();
+    if (cause instanceof java.io.IOException) {
+        // Xử lý lỗi đọc cấu hình.
+    } else {
+        // Xử lý lỗi task khác.
+    }
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+}
+```
+
+Checked exception do `call()` ném cũng được chuyển qua `ExecutionException` khi caller gọi `get()`. Caller không bắt trực tiếp `IOException` từ `get()`.
+
+### 3.2. submit(Runnable) không có giá trị nghiệp vụ
+
+`submit(Runnable)` trả về `Future<?>` để theo dõi hoàn tất, exception và cancellation. Nếu task chạy bình thường, `get()` trả `null`:
+
+```java
+Future<?> future = executor.submit(new Runnable() {
+    public void run() {
+        sendNotification();
+    }
+});
+
+try {
+    future.get(); // null nếu hoàn tất bình thường.
+} catch (java.util.concurrent.ExecutionException ex) {
+    report(ex.getCause());
+}
+```
+
+Nếu cần một kết quả có giá trị, dùng `Callable<V>` hoặc overload `submit(Runnable, result)` với giá trị kết quả được quy định rõ.
+
+## 4. submit không làm lỗi biến mất
+
+Một nhầm lẫn phổ biến là nghĩ `submit` “nuốt” exception. Thực tế, exception được giữ trong Future để caller có thể lấy sau:
+
+```java
+Future<?> future = executor.submit(new Runnable() {
+    public void run() {
+        throw new IllegalStateException("failed");
+    }
+});
+
+// Nếu không bao giờ gọi get() hoặc có cơ chế quan sát khác,
+// lỗi có thể không được báo tới log nghiệp vụ.
+```
+
+Task vẫn thất bại. Chỉ là worker không nhất thiết chuyển exception đó tới uncaught exception handler, vì wrapper Future đã bắt và lưu lỗi. Nếu ứng dụng bỏ Future và không có hook quan sát task, lỗi có thể bị bỏ sót trong vận hành.
+
+### 4.1. Bắt lỗi bên trong task làm thay đổi kết quả Future
+
+Nếu task tự bắt exception và không ném lại, Future coi task hoàn tất bình thường:
+
+```java
+Future<?> future = executor.submit(new Runnable() {
+    public void run() {
+        try {
+            processPayment();
+        } catch (RuntimeException ex) {
+            logFailure(ex);
+            // Không ném lại: Future sẽ hoàn tất bình thường.
+        }
+    }
+});
+```
+
+Khi đó `future.get()` không ném `ExecutionException` chỉ vì exception đã được bắt. Nếu nghiệp vụ cần caller biết thanh toán thất bại, hãy ném lại exception hoặc trả một kết quả có trạng thái rõ ràng thay vì bắt rồi bỏ qua.
+
+## 5. Phân biệt task failure và task rejection
+
+Hai tình huống xảy ra ở hai thời điểm khác nhau:
+
+| Tình huống | Thời điểm | Biểu hiện thường gặp | Ý nghĩa |
+| --- | --- | --- | --- |
+| **Rejection** | Lúc gọi `execute`/`submit` | `RejectedExecutionException` nếu rejection handler ném lỗi | Executor không nhận tác vụ theo chính sách hiện tại |
+| **Task failure qua execute** | Sau khi tác vụ đã được nhận và chạy | Uncaught exception từ worker; hook có thể nhận `Throwable` | Mã trong `Runnable.run()` thất bại |
+| **Task failure qua submit** | Sau khi tác vụ đã được nhận và chạy | `Future.get()` ném `ExecutionException` | Mã trong `Runnable`/`Callable` thất bại |
+| **Cancellation** | Trong vòng đời Future | `Future.get()` ném `CancellationException` | Kết quả bị hủy; không phải task exception thông thường |
+
+Ví dụ rejection do executor đã shutdown:
+
+```java
+ExecutorService executor = Executors.newSingleThreadExecutor();
+executor.shutdown();
+
+try {
+    executor.submit(new Runnable() {
+        public void run() {
+            process();
+        }
+    });
+} catch (java.util.concurrent.RejectedExecutionException ex) {
+    // Task chưa được executor nhận theo chính sách rejection.
+}
+```
+
+Ở đây không có Future được trả về thành công để gọi `get()`. Caller phải xử lý rejection ngay tại nơi gửi tác vụ.
+
+### 5.1. Rejection policy có thể thay đổi cách quan sát
+
+Với `ThreadPoolExecutor`, rejection handler quyết định việc xử lý task không thể được nhận:
+
+| Policy | Hành vi | Điểm cần chú ý |
+| --- | --- | --- |
+| `AbortPolicy` | Ném `RejectedExecutionException` | Mặc định; caller nhận tín hiệu từ chối ngay |
+| `CallerRunsPolicy` | Chạy task trên thread gọi nếu executor chưa shutdown | Task có thể chạy đồng bộ trong caller; nếu executor đã shutdown, handler không chạy task |
+| `DiscardPolicy` | Bỏ task bị từ chối | Không có exception; caller có thể tưởng task đã được nhận |
+| `DiscardOldestPolicy` | Bỏ task đầu queue rồi thử submit task mới | Task cũ có thể mất; cần đánh giá tác động với Future đã trả trước đó |
+
+Đặc biệt, dùng `DiscardPolicy` hoặc một rejection handler âm thầm bỏ task với `submit` có thể khiến Future của task bị bỏ **không bao giờ hoàn tất**. Tương tự, `CallerRunsPolicy` khi executor đã shutdown không chạy task; Future có thể không có kết quả nếu chính sách chỉ lặng lẽ bỏ tác vụ. Chỉ chọn các policy bỏ task khi ứng dụng có một cơ chế theo dõi và hoàn tất/hủy Future rõ ràng.
+
+Rejection handler tùy chỉnh cũng có thể ghi nhận, lưu bền vững hoặc chuyển task sang một executor khác. Khi đó phải định nghĩa rõ task đã được nhận ở đâu và ai sở hữu vòng đời của nó.
+
+## 6. ThreadPoolExecutor.afterExecute: hook quan sát lỗi của cả execute và submit
+
+`ThreadPoolExecutor` có protected hook:
+
+```java
+protected void afterExecute(Runnable task, Throwable error)
+```
+
+Hook này được gọi sau khi một task kết thúc thực thi. Tham số `error` có thể chứa lỗi thoát khỏi task được chạy bằng `execute`. Nhưng với task gửi qua `submit`, task thường được bọc trong `FutureTask`, vốn bắt lỗi và lưu vào Future; vì vậy `error` truyền vào hook thường là `null` ngay cả khi task thất bại.
+
+Để quan sát cả hai kiểu, hook có thể kiểm tra Future đã hoàn tất:
+
+```java
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+
+class ObservedExecutor extends ThreadPoolExecutor {
+    ObservedExecutor(
+            int corePoolSize,
+            int maximumPoolSize,
+            long keepAliveTime,
+            java.util.concurrent.TimeUnit unit,
+            java.util.concurrent.BlockingQueue<Runnable> queue) {
+        super(corePoolSize, maximumPoolSize, keepAliveTime, unit, queue);
+    }
+
+    @Override
+    protected void afterExecute(Runnable task, Throwable error) {
+        super.afterExecute(task, error);
+
+        Throwable failure = error;
+        if (failure == null && task instanceof Future<?>) {
+            Future<?> future = (Future<?>) task;
+            if (future.isDone()) {
+                try {
+                    future.get();
+                } catch (CancellationException ex) {
+                    // Ghi nhận cancellation riêng, không coi là task failure.
+                    return;
+                } catch (ExecutionException ex) {
+                    failure = ex.getCause();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    return;
                 }
-            } catch (InterruptedException e) {
-                executor.shutdownNow();
-                Thread.currentThread().interrupt();
-                throw e;
             }
         }
+
+        if (failure != null) {
+            reportTaskFailure(failure);
+        }
+    }
+
+    private void reportTaskFailure(Throwable failure) {
+        System.err.println("Task failed: " + failure);
     }
 }
 ```
 
-Biên dịch và chạy:
+Điểm quan trọng:
 
-```shell
-javac --release 17 TaskFailureDemo.java
-java TaskFailureDemo
-```
+- Với task qua `execute`, `error` có thể khác `null` khi exception thoát khỏi `run()`.
+- Với task qua `submit`, `error` thường là `null`; hook cần kiểm tra Future và gọi `get()` khi Future đã hoàn tất để lấy `ExecutionException`.
+- Chỉ gọi `get()` sau khi xác nhận Future đã done để hook không chờ vô hạn.
+- `CancellationException` là trạng thái hủy, có thể ghi metric riêng thay vì báo như exception nghiệp vụ.
+- Nếu thread đang chạy hook bị interrupt khi đọc Future, khôi phục interrupt và không nuốt tín hiệu.
+- Mã trong `afterExecute` phải nhẹ và không ném exception ngoài dự kiến; hook lỗi có thể ảnh hưởng tới worker.
 
-Stdout chính xác:
+Hook là điểm mở rộng của `ThreadPoolExecutor`, không phải phương thức của interface `ExecutorService`. Nếu ứng dụng dùng executor implementation khác, cần cơ chế quan sát tương ứng.
 
-```text
-execute: IllegalStateException: execute failed
-submit: IOException: submit failed
-next task: still usable
-uncaught handler calls: 1
-```
+## 7. Quan sát exception từ Future ở phía caller
 
-### Những gì ví dụ chứng minh
-
-Lỗi của Runnable gửi bằng execute thoát khỏi worker và được handler ghi lại. Main chờ chốt thông báo rồi mới in, nên không phụ thuộc vào một khoảng sleep phỏng đoán.
-
-Callable gửi bằng submit ném IOException. FutureTask giữ lỗi ấy; main thấy nguyên nhân qua ExecutionException khi get. Không có lần gọi uncaught handler thứ hai chỉ vì Callable thất bại.
-
-Tác vụ kế tiếp vẫn chạy được. Điều này cho thấy lỗi của một công việc không tự đóng toàn bộ bộ thực thi.
-
-Handler riêng không in stack trace mặc định trong thí nghiệm; main in thông tin đã ghi nhận để stdout có thứ tự xác định. Trong ứng dụng thực, nên ghi stack trace và bối cảnh cần thiết theo chính sách quan sát lỗi.
-
-Các timeout năm giây là giới hạn để phát hiện thiếu tiến triển. Main khai báo throws Exception để giữ ví dụ tập trung, không phải đề xuất bỏ qua xử lý ngắt hoặc lỗi tiếp nhận trong ứng dụng thật.
-
-## 7. Vì sao afterExecute có thể nhận Throwable là null?
-
-ThreadPoolExecutor cho phép override:
+Nếu caller cần quyết định nghiệp vụ dựa trên kết quả, xử lý trực tiếp tại nơi gọi `get()` thường rõ ràng:
 
 ```java
-protected void afterExecute(Runnable task, Throwable escaped)
-```
-
-`escaped` phản ánh Throwable thoát ra từ quá trình chạy Runnable theo đường worker, không phải “mọi lỗi nghiệp vụ của tác vụ”.
-
-Với Runnable thông thường ném lỗi trực tiếp, hook có thể thấy lỗi ở tham số này.
-
-Với FutureTask, công việc đã ném lỗi nhưng lớp bọc ghi nhận nó; lời chạy đối tượng bọc có thể trở về bình thường. Khi đó `escaped` có thể là null dù Future kết thúc thất bại.
-
-Vì vậy, mẫu kiểm tra “escaped khác null thì log, bằng null thì chắc chắn thành công” là không đầy đủ.
-
-### Nếu muốn quan sát Future trong hook
-
-Một thiết kế hook cần:
-
-1. Xử lý Throwable đã thoát trực tiếp nếu có.
-2. Nếu Runnable là một Future đã hoàn tất, đọc kết quả để phát hiện lỗi được bọc.
-3. Phân biệt thất bại với hủy.
-4. Giữ tín hiệu ngắt nếu việc đọc bị ngắt.
-5. Không chặn vô hạn trong hook.
-
-Kiểm tra `isDone()` trước khi get giúp tránh chờ một Future chưa kết thúc. Điều này cũng quan trọng với các kiểu tác vụ có vòng đời đặc biệt; không mặc định mọi Runnable có kiểu Future đều đã có kết quả cuối cùng tại mọi lần gọi hook.
-
-API và lưu ý dành cho hook nằm tại [ThreadPoolExecutor.afterExecute](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html#afterExecute(java.lang.Runnable,java.lang.Throwable)).
-
-Hook chạy trên đường worker. Nếu bản thân hook ném lỗi, nó có thể làm worker kết thúc; cơ chế giám sát phải đủ gọn và không biến một lỗi ghi log thành nguồn mất luồng.
-
-### Tránh báo trùng mà không có trách nhiệm rõ
-
-Nếu hook ghi lỗi và nơi gọi Future cũng ghi cùng stack trace, log có thể lặp. Cần xác định đâu là ghi nhận kỹ thuật, đâu là xử lý hoặc phản hồi nghiệp vụ, và liên kết chúng bằng mã công việc.
-
-Không vì sợ log trùng mà bỏ toàn bộ quan sát ở một phía không có nơi thay thế.
-
-## 8. execute không luôn có nghĩa ngoại lệ sẽ tới uncaught handler
-
-Tên phương thức chưa mô tả hết đối tượng được chạy.
-
-Ví dụ:
-
-```java
-FutureTask<String> wrapped = new FutureTask<>(() -> {
-    throw new IllegalStateException("wrapped failure");
+Future<Integer> future = executor.submit(new Callable<Integer>() {
+    public Integer call() throws Exception {
+        return calculateInvoice();
+    }
 });
-executor.execute(wrapped);
+
+try {
+    Integer total = future.get();
+    persistTotal(total);
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+    stopWaiting();
+} catch (java.util.concurrent.ExecutionException ex) {
+    Throwable cause = ex.getCause();
+    if (cause instanceof java.io.IOException) {
+        scheduleRetry();
+    } else {
+        reportFailure(cause);
+    }
+}
 ```
 
-Dù gọi execute, Runnable thực tế là FutureTask. Nó vẫn có thể giữ lỗi và báo qua `wrapped.get()`, giống đường bọc đã giải thích.
+Không nên chỉ log exception rồi tiếp tục như thể tác vụ đã thành công. Caller cần phân biệt:
 
-Ngược lại, Runnable có thể tự bắt lỗi:
+- Lỗi có thể retry, ví dụ lỗi I/O tạm thời.
+- Lỗi dữ liệu hoặc nghiệp vụ không nên retry tự động.
+- Thread chờ bị interrupt, thường là tín hiệu điều phối dừng.
+- Future bị cancel, tức kết quả không còn được yêu cầu hoặc đã bị hủy.
+
+Chính sách retry phải xem xét tính idempotent của task. Nếu task đã thực hiện một phần side effect trước khi ném exception, gửi lại toàn bộ task có thể gây xử lý trùng.
+
+## 8. Nhiều task: thu exception mà không bỏ sót
+
+Khi gửi nhiều tác vụ bằng `submit`, lưu lại Future nếu cần kiểm tra tất cả kết quả:
 
 ```java
-executor.execute(() -> {
+List<Future<Integer>> futures =
+        new ArrayList<Future<Integer>>();
+
+for (final Integer input : inputs) {
+    futures.add(executor.submit(new Callable<Integer>() {
+        public Integer call() {
+            return calculate(input);
+        }
+    }));
+}
+
+for (Future<Integer> future : futures) {
     try {
-        runOperation();
-    } catch (IllegalStateException e) {
-        recordFailure(e);
+        Integer result = future.get();
+        collect(result);
+    } catch (InterruptedException ex) {
+        Thread.currentThread().interrupt();
+        break;
+    } catch (ExecutionException ex) {
+        reportFailure(ex.getCause());
+    }
+}
+```
+
+Nếu không lưu Future và không có hook giám sát, các exception của task submit có thể không được caller quan sát. Với số lượng lớn tác vụ, có thể dùng `ExecutorCompletionService` để nhận Future theo thứ tự hoàn tất thay vì thứ tự submit; nhưng vẫn phải gọi `get()` để lấy kết quả hoặc exception.
+
+Nếu dừng vòng lặp ngay khi bị interrupt, cần quyết định chính sách đối với các Future còn lại: tiếp tục thu thập, cancel, hoặc để một owner khác quản lý. Không bỏ mặc task đang chạy mà không có chủ sở hữu lifecycle.
+
+## 9. Lỗi thường gặp
+
+| Nhầm lẫn | Điều thực sự xảy ra | Cách xử lý |
+| --- | --- | --- |
+| `execute()` ném exception task về caller | Task thường chạy trên worker khác; exception thoát khỏi worker | Cấu hình uncaught handler hoặc hook executor |
+| `submit()` làm task không thể thất bại | Exception được lưu trong Future | Gọi `get()` hoặc giám sát Future |
+| `afterExecute` luôn nhận Throwable khi submit task lỗi | FutureTask đã bắt lỗi nên hook thường nhận `null` | Kiểm tra Future và gọi `get()` khi done |
+| `RejectedExecutionException` là lỗi trong task | Đây là lỗi tiếp nhận tại thời điểm submit/execute | Xử lý tại ranh giới gửi task |
+| `isDone()` nghĩa là task thành công | Done gồm hoàn tất bình thường, exceptional hoặc cancelled | Gọi `get()` và xử lý các trạng thái |
+| `Future.get()` ném exception gốc trực tiếp | Task failure được bọc trong `ExecutionException` | Dùng `getCause()` |
+| Bắt exception trong task rồi bỏ qua nhưng vẫn mong Future báo lỗi | Task đã kết thúc bình thường theo góc nhìn Future | Ném lại hoặc trả trạng thái lỗi |
+| `shutdown()` làm task đang chạy lỗi thành rejection | Shutdown chỉ từ chối task mới; task đã nhận vẫn chạy theo quy trình shutdown | Phân biệt task đã nhận với task gửi sau shutdown |
+| Rejection handler luôn ném exception | Một số policy chạy task trong caller hoặc âm thầm bỏ task | Đọc và chọn policy theo hợp đồng |
+| `DiscardPolicy` an toàn với submit | Future của task bị bỏ có thể không hoàn tất | Không dùng nếu không có cơ chế hoàn tất/cancel Future |
+| Worker chết đồng nghĩa cả pool dừng | Pool có thể tạo worker thay thế | Theo dõi task và executor riêng biệt |
+
+## 10. Bài tập thực hành
+
+### Bài 1 — Exception xuất hiện ở đâu?
+
+```java
+executor.execute(new Runnable() {
+    public void run() {
+        throw new IllegalArgumentException("bad input");
     }
 });
 ```
 
-Đây là đoạn minh họa; các hàm thuộc ứng dụng. Nếu đã bắt và không ném tiếp, uncaught handler không được gọi chỉ vì nhánh xử lý lỗi ấy đã chạy.
+**Câu hỏi:** thread gọi `execute()` có bắt trực tiếp `IllegalArgumentException` từ `run()` không?
 
-Vì vậy, phải đọc cả **cách gửi** và **đối tượng/lớp bọc đang được thực thi**. Vai trò của FutureTask được mô tả trong [FutureTask API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/FutureTask.html).
+**Đáp án:** thông thường không. Task chạy trên worker; exception không được bắt sẽ thoát khỏi worker và đi tới uncaught exception handler. Rejection tại thời điểm gửi là một trường hợp khác.
 
-### Chính sách từ chối có thể đổi luồng chạy
+### Bài 2 — submit giữ lỗi ở đâu?
 
-Với CallerRunsPolicy, một công việc bị từ chối khi executor còn mở có thể chạy ngay trên luồng gửi. Khi đó không áp dụng nguyên xi mô tả “lỗi đi trên worker” cho Runnable được chạy trực tiếp.
+```java
+Future<Integer> future = executor.submit(new Callable<Integer>() {
+    public Integer call() {
+        throw new IllegalStateException("failed");
+    }
+});
+```
 
-Đối với submit tiêu chuẩn, lớp bọc FutureTask vẫn có vai trò giữ lỗi dù chính sách cho nó chạy trên bên gửi. Đây là lý do thiết kế quan sát lỗi phải xét handler và cấu hình executor.
+**Câu hỏi:** khi nào caller nhận được lỗi và loại exception nào được ném?
 
-## 9. Chọn nơi chịu trách nhiệm về thất bại
+**Đáp án:** caller nhận lỗi khi gọi `future.get()`, dưới dạng `ExecutionException`; nguyên nhân gốc nằm trong `getCause()`.
 
-Có hai nhu cầu khác nhau:
+### Bài 3 — Phân biệt rejection và failure
 
-- **Phát hiện và ghi nhận** công việc thất bại.
-- **Quyết định nghiệp vụ** sau thất bại: phản hồi, thử lại, bỏ qua có chủ đích hoặc đánh dấu trạng thái.
+Executor đã shutdown. Caller gọi `submit()` và nhận `RejectedExecutionException`. Task có chạy không?
 
-Uncaught handler hay afterExecute có thể phục vụ quan sát kỹ thuật nhưng thường không đủ thông tin để tự quyết định nghiệp vụ của mọi loại công việc.
+**Đáp án:** theo rejection policy ném exception, tác vụ không được executor nhận và không có Future thành công để lấy kết quả. Đây không phải exception phát sinh trong `Callable.call()`.
 
-Future giúp nơi sở hữu công việc nhận kết quả và quyết định phản hồi. Nếu dùng submit rồi bỏ Future, lỗi có thể được giữ mà không có ai đọc nó.
+### Bài 4 — Vì sao afterExecute nhận null?
 
-Một hệ thống nên xác định rõ ai thu kết quả cho mỗi nhóm công việc, thay vì để mỗi nơi gửi tự giả định sẽ có một handler toàn cục lo mọi chuyện.
+Một task gửi bằng `submit()` ném `RuntimeException`, nhưng `afterExecute(Runnable, Throwable)` nhận `Throwable == null`.
 
-### Thử lại cần hiểu tác động trước lỗi
+**Đáp án:** task được bọc trong FutureTask; FutureTask lưu exception thay vì để nó thoát khỏi `run()`. Hook cần kiểm tra `Runnable` có phải Future đã done và gọi `get()` để lấy `ExecutionException`.
 
-Một tác vụ có thể đã cập nhật dữ liệu hoặc gọi dịch vụ ngoài trước khi ném ngoại lệ. Không nhận được giá trị thành công không có nghĩa chưa xảy ra tác động.
+### Bài 5 — DiscardPolicy và Future
 
-Retry cần quy tắc chống lặp hoặc đối soát thích hợp. Việc worker được thay thế cũng không tự cung cấp khả năng thử lại an toàn.
+Một ThreadPoolExecutor dùng `DiscardPolicy`. Caller gọi `submit()` khi queue đầy và nhận về một Future. Có thể đợi Future đó bằng `get()` vô hạn không?
 
-## 10. Những lỗi xử lý thường gặp
+**Đáp án:** không nên. Rejection handler có thể âm thầm bỏ task, nên Future tương ứng có thể không bao giờ hoàn tất. Dùng rejection policy báo rõ, hoặc tự thiết kế cơ chế từ chối/cancel và thông báo trạng thái cho caller.
 
-| Cách làm | Vấn đề |
-|---|---|
-| Chỉ catch quanh submit rồi bỏ Future | Không quan sát lỗi phát sinh sau khi đã nhận |
-| Chỉ cài uncaught handler và nghĩ đã bao phủ submit | FutureTask có thể giữ lỗi trước khi tới handler |
-| Xem afterExecute có Throwable null là thành công | Lỗi có thể nằm trong Future |
-| Bắt mọi Exception rồi không phản hồi | Mất ngữ nghĩa thất bại, ngắt hoặc timeout |
-| Tự chuyển mọi lỗi thành giá trị mặc định | Bên gọi không phân biệt dữ liệu thật với thất bại |
-| Giả định worker chết thì tác vụ tự chạy lại | ThreadPoolExecutor không cung cấp cam kết đó |
-| Chỉ đếm submit không ném ngoại lệ như số thành công | Mới biết tiếp nhận, chưa biết kết quả |
+## Ghi nhớ
 
-Không cần bắt Throwable ở mọi tác vụ chỉ để che tất cả lỗi nghiêm trọng. Error và các vấn đề tài nguyên có thể đòi hỏi phản ứng khác với lỗi dữ liệu thông thường. Cơ chế bọc có thể lưu Throwable, nhưng quyết định phục hồi phải dựa trên loại lỗi và trạng thái thực của ứng dụng.
-
-## 11. Tự kiểm tra
-
-1. Catch trên luồng gửi có tự bắt RuntimeException phát sinh sau đó trên worker không?
-2. Runnable gửi bằng submit có thể báo ExecutionException qua Future.get không?
-3. Vì sao uncaught handler không được gọi khi một Callable thông thường thất bại trong FutureTask?
-4. afterExecute có Throwable null có đủ để khẳng định kết quả thành công không?
-5. Gọi execute với một FutureTask có giống execute với Runnable không bọc về đường báo lỗi không?
-6. Nếu worker bị thay thế, công việc đã thất bại có tự được thử lại không?
-
-**Gợi ý:** (1) Không. (2) Có. (3) Lớp bọc ghi nhận lỗi để Future công bố. (4) Không. (5) Không; lớp bọc vẫn giữ lỗi. (6) Không.
-
-Muốn quan sát thất bại đúng, cần xác định **lỗi phát sinh lúc gửi hay lúc chạy, có lớp bọc giữ lỗi hay không, và ai sẽ nhận kết quả cuối cùng của công việc**.
+- `execute(Runnable)` không trả Future; exception không được bắt trong task có thể thoát khỏi worker và tới `UncaughtExceptionHandler`.
+- `submit(Runnable/Callable)` trả Future; exception của task được giữ lại và caller nhận qua `Future.get()` dưới dạng `ExecutionException`.
+- `RejectedExecutionException` xảy ra khi executor từ chối tiếp nhận task; nó khác lỗi phát sinh sau khi task đã chạy.
+- `isDone()` không có nghĩa task thành công; phân biệt hoàn tất bình thường, exceptional và cancelled.
+- `ThreadPoolExecutor.afterExecute` có thể nhận Throwable cho task execute, nhưng với task submit lỗi thường cần đọc Future đã done để lấy cause.
+- Rejection policy có thể chạy trong caller hoặc âm thầm bỏ task; policy bỏ task có thể khiến Future không bao giờ hoàn tất.
+- Lưu Future khi cần kết quả hoặc exception; xử lý `InterruptedException`, cancellation và retry theo hợp đồng nghiệp vụ.

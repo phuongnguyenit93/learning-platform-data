@@ -4,16 +4,16 @@
 
 Spring Data Repository được ghép từ nhiều interface nhỏ. Mỗi interface đóng góp một nhóm hợp đồng:
 
-- \`Repository<T, ID>\`: interface đánh dấu, xác định domain type và kiểu khóa.
-- \`CrudRepository<T, ID>\`: thao tác tạo, đọc, cập nhật và xóa.
-- \`PagingAndSortingRepository<T, ID>\`: truy vấn có phân trang hoặc sắp xếp.
-- \`ListCrudRepository<T, ID>\`: CRUD với các phương thức nhiều kết quả trả về \`List\`.
-- \`ListPagingAndSortingRepository<T, ID>\`: sắp xếp và phân trang, với \`List\` cho truy vấn sắp xếp không phân trang.
-- \`JpaRepository<T, ID>\`: kết hợp các hợp đồng trên và bổ sung thao tác riêng của JPA.
+- `Repository<T, ID>`: interface đánh dấu, xác định domain type và kiểu khóa.
+- `CrudRepository<T, ID>`: thao tác tạo, đọc, cập nhật và xóa.
+- `PagingAndSortingRepository<T, ID>`: truy vấn có phân trang hoặc sắp xếp.
+- `ListCrudRepository<T, ID>`: CRUD với các phương thức nhiều kết quả trả về `List`.
+- `ListPagingAndSortingRepository<T, ID>`: sắp xếp và phân trang, với `List` cho truy vấn sắp xếp không phân trang.
+- `JpaRepository<T, ID>`: kết hợp các hợp đồng trên và bổ sung thao tác riêng của JPA.
 
 Một thay đổi trong quan hệ kế thừa có thể làm repository cũ mất một nhóm method dù tên interface vẫn tồn tại. Khi nâng cấp, cần kiểm tra cả interface repository kế thừa và kiểu trả về mà caller đang sử dụng.
 
-Thay đổi quan trọng nhất giữa Spring Data 2.x và 3.x là \`PagingAndSortingRepository\` không còn kế thừa \`CrudRepository\`. Spring Data 3.0 cũng bổ sung các interface trả về \`List\`. Spring Data 4.x giữ mô hình tách này.
+Thay đổi quan trọng nhất giữa Spring Data 2.x và 3.x là `PagingAndSortingRepository` không còn kế thừa `CrudRepository`. Spring Data 3.0 cũng bổ sung các interface trả về `List`. Spring Data 4.x giữ mô hình tách này.
 
 ## 2. Phân cấp Repository trong Spring Data 2.x
 
@@ -31,7 +31,7 @@ CrudRepository<T, ID>
 PagingAndSortingRepository<T, ID>
 ```
 
-Do \`PagingAndSortingRepository\` kế thừa \`CrudRepository\`, repository chỉ cần khai báo:
+Do `PagingAndSortingRepository` kế thừa `CrudRepository`, repository chỉ cần khai báo:
 
 ```java
 public interface CustomerRepository
@@ -41,8 +41,8 @@ public interface CustomerRepository
 
 Repository này có cả hai nhóm phương thức:
 
-- CRUD: \`save\`, \`saveAll\`, \`findById\`, \`findAll\`, \`deleteById\`, \`delete\`, \`count\`...
-- Paging/sorting: \`findAll(Pageable)\`, \`findAll(Sort)\`.
+- CRUD: `save`, `saveAll`, `findById`, `findAll`, `deleteById`, `delete`, `count`...
+- Paging/sorting: `findAll(Pageable)`, `findAll(Sort)`.
 
 Ví dụ caller:
 
@@ -63,7 +63,7 @@ Mã nguồn dựa trên quan hệ kế thừa này biên dịch với Spring Dat
 
 ### 2.2. Hợp đồng trả về của CrudRepository
 
-Các phương thức có nhiều kết quả trong \`CrudRepository\` sử dụng \`Iterable\`:
+Các phương thức có nhiều kết quả trong `CrudRepository` sử dụng `Iterable`:
 
 ```java
 public interface CrudRepository<T, ID> {
@@ -84,7 +84,7 @@ public interface CrudRepository<T, ID> {
 }
 ```
 
-Các phương thức đơn lẻ như \`findById\`, \`save\`, \`count\` và \`deleteById\` không thay đổi ý nghĩa chỉ vì repository có thêm paging/sorting.
+Các phương thức đơn lẻ như `findById`, `save`, `count` và `deleteById` không thay đổi ý nghĩa chỉ vì repository có thêm paging/sorting.
 
 ### 2.3. Hợp đồng của PagingAndSortingRepository
 
@@ -96,15 +96,15 @@ Page<T> findAll(Pageable pageable);
 Iterable<T> findAll(Sort sort);
 ```
 
-- \`Page<T>\` chứa nội dung trang cùng metadata như tổng số phần tử và tổng số trang.
-- \`Iterable<T>\` chứa các entity đã được sắp xếp.
-- \`findAll(Sort)\` không phân trang; nếu dữ liệu lớn, phương thức này có thể tải toàn bộ kết quả.
+- `Page<T>` chứa nội dung trang cùng metadata như tổng số phần tử và tổng số trang.
+- `Iterable<T>` chứa các entity đã được sắp xếp.
+- `findAll(Sort)` không phân trang; nếu dữ liệu lớn, phương thức này có thể tải toàn bộ kết quả.
 
 ## 3. Thay đổi quan trọng từ Spring Data 3.0
 
 ### 3.1. PagingAndSortingRepository không còn kế thừa CrudRepository
 
-Từ Spring Data 3.0, \`PagingAndSortingRepository\` là một repository fragment độc lập, trực tiếp mở rộng \`Repository\`:
+Từ Spring Data 3.0, `PagingAndSortingRepository` là một repository fragment độc lập, trực tiếp mở rộng `Repository`:
 
 ```text
                  Repository<T, ID>
@@ -129,20 +129,20 @@ public interface CustomerRepository
 }
 ```
 
-không còn cung cấp \`save()\`, \`findById()\`, \`deleteById()\` hoặc các CRUD method khác trong Spring Data 3.x và 4.x. Interface này chỉ cung cấp hợp đồng paging/sorting.
+không còn cung cấp `save()`, `findById()`, `deleteById()` hoặc các CRUD method khác trong Spring Data 3.x và 4.x. Interface này chỉ cung cấp hợp đồng paging/sorting.
 
-Đây là thay đổi có thể làm mã nguồn cũ không biên dịch dù tên \`PagingAndSortingRepository\` vẫn tồn tại. Các dòng như:
+Đây là thay đổi có thể làm mã nguồn cũ không biên dịch dù tên `PagingAndSortingRepository` vẫn tồn tại. Các dòng như:
 
 ```java
 customerRepository.save(customer);
 customerRepository.findById(10L);
 ```
 
-sẽ báo lỗi nếu biến hoặc bean được khai báo chỉ bằng kiểu \`PagingAndSortingRepository<Customer, Long>\`.
+sẽ báo lỗi nếu biến hoặc bean được khai báo chỉ bằng kiểu `PagingAndSortingRepository<Customer, Long>`.
 
 ### 3.2. Kết hợp hai nhánh sau khi nâng cấp
 
-Nếu cần kiểu trả về CRUD truyền thống là \`Iterable\`, hãy kế thừa cả hai interface:
+Nếu cần kiểu trả về CRUD truyền thống là `Iterable`, hãy kế thừa cả hai interface:
 
 ```java
 public interface CustomerRepository
@@ -151,7 +151,7 @@ public interface CustomerRepository
 }
 ```
 
-Nếu muốn các phương thức nhiều kết quả trả về \`List\`, dùng hai interface List:
+Nếu muốn các phương thức nhiều kết quả trả về `List`, dùng hai interface List:
 
 ```java
 public interface CustomerRepository
@@ -160,7 +160,7 @@ public interface CustomerRepository
 }
 ```
 
-Không cần thêm cả \`CrudRepository\` lẫn \`ListCrudRepository\` vào cùng một khai báo. \`ListCrudRepository\` đã kế thừa \`CrudRepository\` và ghi đè các phương thức nhiều kết quả bằng kiểu trả về \`List\`.
+Không cần thêm cả `CrudRepository` lẫn `ListCrudRepository` vào cùng một khai báo. `ListCrudRepository` đã kế thừa `CrudRepository` và ghi đè các phương thức nhiều kết quả bằng kiểu trả về `List`.
 
 ### 3.3. Các interface List được bổ sung
 
@@ -168,12 +168,12 @@ Spring Data 3.0 giới thiệu các interface List tương ứng:
 
 | Interface | Phương thức nhiều kết quả |
 |---|---|
-| \`CrudRepository\` | \`Iterable\` |
-| \`ListCrudRepository\` | \`List\` |
-| \`PagingAndSortingRepository\` | \`Iterable\` cho \`findAll(Sort)\`, \`Page\` cho \`findAll(Pageable)\` |
-| \`ListPagingAndSortingRepository\` | \`List\` cho \`findAll(Sort)\`, \`Page\` cho \`findAll(Pageable)\` |
+| `CrudRepository` | `Iterable` |
+| `ListCrudRepository` | `List` |
+| `PagingAndSortingRepository` | `Iterable` cho `findAll(Sort)`, `Page` cho `findAll(Pageable)` |
+| `ListPagingAndSortingRepository` | `List` cho `findAll(Sort)`, `Page` cho `findAll(Pageable)` |
 
-Ví dụ \`ListCrudRepository\`:
+Ví dụ `ListCrudRepository`:
 
 ```java
 public interface ListCrudRepository<T, ID>
@@ -187,9 +187,9 @@ public interface ListCrudRepository<T, ID>
 }
 ```
 
-Các phương thức đơn lẻ như \`findById()\`, \`save()\`, \`count()\` và \`deleteById()\` tiếp tục được kế thừa từ \`CrudRepository\`.
+Các phương thức đơn lẻ như `findById()`, `save()`, `count()` và `deleteById()` tiếp tục được kế thừa từ `CrudRepository`.
 
-Ví dụ \`ListPagingAndSortingRepository\`:
+Ví dụ `ListPagingAndSortingRepository`:
 
 ```java
 public interface ListPagingAndSortingRepository<T, ID>
@@ -199,26 +199,26 @@ public interface ListPagingAndSortingRepository<T, ID>
 }
 ```
 
-Phương thức phân trang vẫn trả về \`Page<T>\`; interface List không biến \`Page<T>\` thành \`List<T>\`.
+Phương thức phân trang vẫn trả về `Page<T>`; interface List không biến `Page<T>` thành `List<T>`.
 
 ## 4. Phân cấp JpaRepository qua các dòng phiên bản
 
 ### 4.1. JpaRepository trong Spring Data JPA 2.x
 
-Trong Spring Data JPA 2.x, \`JpaRepository\` kế thừa \`PagingAndSortingRepository\` và \`QueryByExampleExecutor\`. Vì \`PagingAndSortingRepository\` lúc đó kế thừa \`CrudRepository\`, \`JpaRepository\` có đầy đủ CRUD và paging/sorting.
+Trong Spring Data JPA 2.x, `JpaRepository` kế thừa `PagingAndSortingRepository` và `QueryByExampleExecutor`. Vì `PagingAndSortingRepository` lúc đó kế thừa `CrudRepository`, `JpaRepository` có đầy đủ CRUD và paging/sorting.
 
-Ngoài ra, \`JpaRepository\` khai báo lại một số phương thức với kiểu trả về \`List\`, chẳng hạn:
+Ngoài ra, `JpaRepository` khai báo lại một số phương thức với kiểu trả về `List`, chẳng hạn:
 
-- \`List<T> findAll()\`
-- \`List<T> findAll(Sort sort)\`
-- \`List<T> findAllById(Iterable<ID> ids)\`
-- \`List<S> saveAll(Iterable<S> entities)\`
+- `List<T> findAll()`
+- `List<T> findAll(Sort sort)`
+- `List<T> findAllById(Iterable<ID> ids)`
+- `List<S> saveAll(Iterable<S> entities)`
 
-Vì vậy, caller dùng trực tiếp \`JpaRepository\` trong 2.x thường đã nhận được \`List\` ở các phương thức này, dù \`CrudRepository\` tổng quát trả về \`Iterable\`.
+Vì vậy, caller dùng trực tiếp `JpaRepository` trong 2.x thường đã nhận được `List` ở các phương thức này, dù `CrudRepository` tổng quát trả về `Iterable`.
 
 ### 4.2. JpaRepository từ Spring Data JPA 3.x
 
-Từ 3.0, \`JpaRepository\` kết hợp trực tiếp các interface List:
+Từ 3.0, `JpaRepository` kết hợp trực tiếp các interface List:
 
 ```java
 @NoRepositoryBean
@@ -232,12 +232,12 @@ public interface JpaRepository<T, ID>
 
 Các nhóm phương thức mà repository JPA cung cấp gồm:
 
-- CRUD cơ bản thông qua \`ListCrudRepository\` và \`CrudRepository\`.
-- Paging/sorting thông qua \`ListPagingAndSortingRepository\` và \`PagingAndSortingRepository\`.
-- Query by Example thông qua \`QueryByExampleExecutor\`.
-- JPA-specific operations như \`flush()\`, \`saveAndFlush()\`, \`saveAllAndFlush()\`, batch delete và \`getReferenceById()\`.
+- CRUD cơ bản thông qua `ListCrudRepository` và `CrudRepository`.
+- Paging/sorting thông qua `ListPagingAndSortingRepository` và `PagingAndSortingRepository`.
+- Query by Example thông qua `QueryByExampleExecutor`.
+- JPA-specific operations như `flush()`, `saveAndFlush()`, `saveAllAndFlush()`, batch delete và `getReferenceById()`.
 
-Vì \`JpaRepository\` đã ghép cả hai nhánh, khai báo thông thường vẫn đơn giản:
+Vì `JpaRepository` đã ghép cả hai nhánh, khai báo thông thường vẫn đơn giản:
 
 ```java
 public interface CustomerRepository
@@ -249,14 +249,14 @@ public interface CustomerRepository
 
 ### 4.3. JpaRepository trong Spring Data JPA 4.x
 
-Spring Data JPA 4.x tiếp tục giữ mô hình phân tách từ 3.0. API hiện hành vẫn khai báo \`JpaRepository\` trên \`ListCrudRepository\`, \`ListPagingAndSortingRepository\` và \`QueryByExampleExecutor\`.
+Spring Data JPA 4.x tiếp tục giữ mô hình phân tách từ 3.0. API hiện hành vẫn khai báo `JpaRepository` trên `ListCrudRepository`, `ListPagingAndSortingRepository` và `QueryByExampleExecutor`.
 
 Do đó, quy tắc migration của 3.x vẫn áp dụng ở 4.x:
 
-- \`PagingAndSortingRepository\` độc lập với CRUD.
-- \`ListCrudRepository\` kế thừa \`CrudRepository\`.
-- \`ListPagingAndSortingRepository\` kế thừa \`PagingAndSortingRepository\`.
-- \`JpaRepository\` kết hợp các hợp đồng cần thiết cho JPA.
+- `PagingAndSortingRepository` độc lập với CRUD.
+- `ListCrudRepository` kế thừa `CrudRepository`.
+- `ListPagingAndSortingRepository` kế thừa `PagingAndSortingRepository`.
+- `JpaRepository` kết hợp các hợp đồng cần thiết cho JPA.
 
 Không nên hiểu Spring Data 4.x đã khôi phục quan hệ kế thừa cũ của 2.x.
 
@@ -264,14 +264,14 @@ Không nên hiểu Spring Data 4.x đã khôi phục quan hệ kế thừa cũ c
 
 | Hợp đồng | Spring Data 2.x | Spring Data 3.x | Spring Data 4.x |
 |---|---|---|---|
-| \`PagingAndSortingRepository\` kế thừa CRUD | Có | Không | Không |
-| \`ListCrudRepository\` | Chưa có | Có | Có |
-| \`ListPagingAndSortingRepository\` | Chưa có | Có | Có |
-| \`JpaRepository\` có CRUD và paging | Có | Có | Có |
-| \`JpaRepository.findAll()\` | \`List<T>\` | \`List<T>\` | \`List<T>\` |
-| \`JpaRepository.findAll(Sort)\` | \`List<T>\` | \`List<T>\` | \`List<T>\` |
-| \`JpaRepository.findAll(Pageable)\` | \`Page<T>\` | \`Page<T>\` | \`Page<T>\` |
-| \`JpaRepository.saveAll(...)\` | \`List<S>\` | \`List<S>\` | \`List<S>\` |
+| `PagingAndSortingRepository` kế thừa CRUD | Có | Không | Không |
+| `ListCrudRepository` | Chưa có | Có | Có |
+| `ListPagingAndSortingRepository` | Chưa có | Có | Có |
+| `JpaRepository` có CRUD và paging | Có | Có | Có |
+| `JpaRepository.findAll()` | `List<T>` | `List<T>` | `List<T>` |
+| `JpaRepository.findAll(Sort)` | `List<T>` | `List<T>` | `List<T>` |
+| `JpaRepository.findAll(Pageable)` | `Page<T>` | `Page<T>` | `Page<T>` |
+| `JpaRepository.saveAll(...)` | `List<S>` | `List<S>` | `List<S>` |
 
 Bảng mô tả các interface đồng bộ trong Spring Data Commons/JPA. Các module reactive và coroutine có những interface tương ứng riêng.
 
@@ -279,7 +279,7 @@ Bảng mô tả các interface đồng bộ trong Spring Data Commons/JPA. Các 
 
 ### 5.1. Iterable và List
 
-\`Iterable<T>\` là hợp đồng tổng quát, cho phép duyệt kết quả mà không yêu cầu cấu trúc danh sách. \`List<T>\` cung cấp thêm truy cập theo chỉ số và các thao tác của Collection/List.
+`Iterable<T>` là hợp đồng tổng quát, cho phép duyệt kết quả mà không yêu cầu cấu trúc danh sách. `List<T>` cung cấp thêm truy cập theo chỉ số và các thao tác của Collection/List.
 
 ```java
 CrudRepository<Customer, Long> crudRepository = ...;
@@ -291,7 +291,7 @@ ListCrudRepository<Customer, Long> listRepository = ...;
 List<Customer> list = listRepository.findAll();
 ```
 
-Nếu caller chỉ cần duyệt, \`Iterable\` thường đủ. Nếu caller cần index hoặc truyền thẳng vào API nhận \`List\`, dùng hợp đồng List phù hợp.
+Nếu caller chỉ cần duyệt, `Iterable` thường đủ. Nếu caller cần index hoặc truyền thẳng vào API nhận `List`, dùng hợp đồng List phù hợp.
 
 Không ép kiểu tùy tiện:
 
@@ -300,13 +300,13 @@ List<Customer> customers =
     (List<Customer>) crudRepository.findAll();
 ```
 
-\`CrudRepository.findAll()\` chỉ cam kết trả về \`Iterable\`; implementation không bắt buộc phải trả một đối tượng \`List\`. Hãy dùng \`ListCrudRepository\` hoặc khai báo kiểu nhận là \`Iterable\`.
+`CrudRepository.findAll()` chỉ cam kết trả về `Iterable`; implementation không bắt buộc phải trả một đối tượng `List`. Hãy dùng `ListCrudRepository` hoặc khai báo kiểu nhận là `Iterable`.
 
 ### 5.2. Page và Slice
 
-\`Page<T>\` chứa nội dung trang cùng metadata như tổng phần tử và tổng trang. Việc tạo \`Page\` thường cần thêm count query để xác định tổng số kết quả, tùy cách Spring Data tối ưu và nội dung trang.
+`Page<T>` chứa nội dung trang cùng metadata như tổng phần tử và tổng trang. Việc tạo `Page` thường cần thêm count query để xác định tổng số kết quả, tùy cách Spring Data tối ưu và nội dung trang.
 
-\`Slice<T>\` tập trung vào nội dung và thông tin còn trang tiếp theo hay không; nó không yêu cầu tổng số phần tử toàn bộ tập kết quả.
+`Slice<T>` tập trung vào nội dung và thông tin còn trang tiếp theo hay không; nó không yêu cầu tổng số phần tử toàn bộ tập kết quả.
 
 ```java
 Page<Customer> page =
@@ -320,11 +320,11 @@ boolean hasNext = page.hasNext();
 long total = page.getTotalElements();
 ```
 
-Nếu API cần hiển thị tổng số trang, dùng \`Page<T>\`. Nếu chỉ cần nút “Tải thêm”, cân nhắc \`Slice<T>\` để tránh chi phí count không cần thiết.
+Nếu API cần hiển thị tổng số trang, dùng `Page<T>`. Nếu chỉ cần nút “Tải thêm”, cân nhắc `Slice<T>` để tránh chi phí count không cần thiết.
 
 ### 5.3. Optional và kết quả đơn
 
-Các phương thức như \`findById(ID)\` tiếp tục trả về \`Optional<T>\` trong các dòng phiên bản. Optional thể hiện rõ trường hợp không tìm thấy entity:
+Các phương thức như `findById(ID)` tiếp tục trả về `Optional<T>` trong các dòng phiên bản. Optional thể hiện rõ trường hợp không tìm thấy entity:
 
 ```java
 Optional<Customer> customer = repository.findById(id);
@@ -336,13 +336,13 @@ Với query method trả về entity đơn, Spring Data kỳ vọng tối đa m�
 
 ### 5.4. save và saveAll
 
-Hợp đồng \`save\` vẫn là:
+Hợp đồng `save` vẫn là:
 
 ```java
 <S extends T> S save(S entity);
 ```
 
-Dùng đối tượng trả về từ \`save\` cho các thao tác tiếp theo:
+Dùng đối tượng trả về từ `save` cho các thao tác tiếp theo:
 
 ```java
 Customer saved = repository.save(customer);
@@ -350,21 +350,21 @@ Customer saved = repository.save(customer);
 Long id = saved.getId();
 ```
 
-Với JPA, khi entity đã tồn tại, thao tác có thể dùng \`EntityManager.merge()\`. Kết quả merge là managed instance; nó có thể khác object truyền vào. Vì vậy, không giả định \`save(entity)\` luôn trả lại cùng reference.
+Với JPA, khi entity đã tồn tại, thao tác có thể dùng `EntityManager.merge()`. Kết quả merge là managed instance; nó có thể khác object truyền vào. Vì vậy, không giả định `save(entity)` luôn trả lại cùng reference.
 
-\`saveAll\` trong \`CrudRepository\` trả về \`Iterable<S>\`; \`ListCrudRepository\` và \`JpaRepository\` cung cấp hợp đồng \`List<S>\`.
+`saveAll` trong `CrudRepository` trả về `Iterable<S>`; `ListCrudRepository` và `JpaRepository` cung cấp hợp đồng `List<S>`.
 
 ### 5.5. findAllById không bảo đảm thứ tự đầu vào
 
-\`findAllById(ids)\` trả về các entity tìm thấy. Nếu một số ID không tồn tại, kết quả có thể ít phần tử hơn số ID đầu vào. Thứ tự kết quả không được bảo đảm trùng với thứ tự ID truyền vào.
+`findAllById(ids)` trả về các entity tìm thấy. Nếu một số ID không tồn tại, kết quả có thể ít phần tử hơn số ID đầu vào. Thứ tự kết quả không được bảo đảm trùng với thứ tự ID truyền vào.
 
-Nếu API cần đúng thứ tự đầu vào, hãy tự lập bản đồ theo ID sau khi truy vấn hoặc dùng query có \`ORDER BY\` rõ ràng.
+Nếu API cần đúng thứ tự đầu vào, hãy tự lập bản đồ theo ID sau khi truy vấn hoặc dùng query có `ORDER BY` rõ ràng.
 
 ## 6. Các phương thức JpaRepository cần chú ý khi nâng cấp
 
 ### 6.1. getOne và getById chuyển sang getReferenceById
 
-Các phương thức \`getOne(ID)\` và \`getById(ID)\` đã deprecated; API khuyến nghị dùng \`getReferenceById(ID)\`.
+Các phương thức `getOne(ID)` và `getById(ID)` đã deprecated; API khuyến nghị dùng `getReferenceById(ID)`.
 
 ```java
 Customer reference = repository.getReferenceById(customerId);
@@ -379,11 +379,11 @@ Customer customer = repository.findById(customerId)
     .orElseThrow(() -> new CustomerNotFoundException(customerId));
 ```
 
-Không thay \`findById\` bằng \`getReferenceById\` nếu nghiệp vụ cần xử lý trường hợp không tồn tại ngay tại điểm gọi.
+Không thay `findById` bằng `getReferenceById` nếu nghiệp vụ cần xử lý trường hợp không tồn tại ngay tại điểm gọi.
 
 ### 6.2. deleteInBatch chuyển sang deleteAllInBatch
 
-\`deleteInBatch(Iterable<T>)\` đã deprecated; dùng \`deleteAllInBatch(Iterable<T>)\`:
+`deleteInBatch(Iterable<T>)` đã deprecated; dùng `deleteAllInBatch(Iterable<T>)`:
 
 ```java
 repository.deleteAllInBatch(customers);
@@ -395,7 +395,7 @@ repository.deleteAllInBatch(customers);
 - Persistence context cấp một có thể không đồng bộ với database sau câu lệnh bulk.
 - Nên flush thay đổi đang chờ trước thao tác và clear/refresh entity bị ảnh hưởng sau đó khi cần.
 
-Nếu cần cascade, callback hoặc lifecycle event, dùng \`deleteAll(entities)\` phù hợp thay vì batch delete.
+Nếu cần cascade, callback hoặc lifecycle event, dùng `deleteAll(entities)` phù hợp thay vì batch delete.
 
 ### 6.3. saveAndFlush và saveAllAndFlush
 
@@ -408,9 +408,9 @@ List<Customer> savedCustomers =
     repository.saveAllAndFlush(customers);
 ```
 
-\`flush()\` đẩy thay đổi đang chờ trong persistence context xuống database. Nó không đồng nghĩa với commit transaction. Transaction vẫn có thể rollback sau khi flush.
+`flush()` đẩy thay đổi đang chờ trong persistence context xuống database. Nó không đồng nghĩa với commit transaction. Transaction vẫn có thể rollback sau khi flush.
 
-Không gọi \`saveAndFlush\` sau mọi \`save\` chỉ vì muốn chắc chắn dữ liệu được lưu. Flush thường xuyên có thể làm giảm khả năng batching và tăng round-trip.
+Không gọi `saveAndFlush` sau mọi `save` chỉ vì muốn chắc chắn dữ liệu được lưu. Flush thường xuyên có thể làm giảm khả năng batching và tăng round-trip.
 
 ## 7. Tác động của thay đổi phân cấp tới repository tùy biến
 
@@ -440,7 +440,7 @@ public interface CustomerBrowseRepository
 }
 ```
 
-Trong 3.x/4.x, interface này không có \`save\` hoặc \`delete\`. Đây có thể là lựa chọn tốt nếu muốn giới hạn API của thành phần chỉ đọc.
+Trong 3.x/4.x, interface này không có `save` hoặc `delete`. Đây có thể là lựa chọn tốt nếu muốn giới hạn API của thành phần chỉ đọc.
 
 ### 7.3. Repository cần CRUD và paging/sorting
 
@@ -468,7 +468,7 @@ public interface CustomerRepository
 }
 ```
 
-Không cần khai báo thêm \`CrudRepository\`, \`PagingAndSortingRepository\` hoặc các List variant vì \`JpaRepository\` đã kết hợp chúng.
+Không cần khai báo thêm `CrudRepository`, `PagingAndSortingRepository` hoặc các List variant vì `JpaRepository` đã kết hợp chúng.
 
 ### 7.5. Generic base repository
 
@@ -490,9 +490,9 @@ public interface CustomerRepository
 }
 ```
 
-\`@NoRepositoryBean\` ngăn Spring Data cố tạo bean cho interface generic trung gian khi chưa có domain type cụ thể.
+`@NoRepositoryBean` ngăn Spring Data cố tạo bean cho interface generic trung gian khi chưa có domain type cụ thể.
 
-Nếu base repository chỉ dùng cho JPA và cần các method như \`flush()\`, có thể kế thừa \`JpaRepository<T, ID>\` thay cho hai interface List ở trên.
+Nếu base repository chỉ dùng cho JPA và cần các method như `flush()`, có thể kế thừa `JpaRepository<T, ID>` thay cho hai interface List ở trên.
 
 ## 8. Ảnh hưởng của Java và Jakarta khi chuyển từ 2.x sang 3.x
 
@@ -502,7 +502,7 @@ Thay đổi phân cấp Repository không phải thay đổi duy nhất ở Spri
 |---|---|---|
 | Spring Framework | 5.3.x | 6.x |
 | Java baseline | Java 8+ tùy bản | Java 17+ |
-| JPA namespace | \`javax.persistence\` | \`jakarta.persistence\` |
+| JPA namespace | `javax.persistence` | `jakarta.persistence` |
 | Jakarta EE | Java EE/Jakarta EE 8 era | Jakarta EE 9+ |
 | Hibernate thường đi cùng Spring Boot | Hibernate 5.x | Hibernate 6.x |
 
@@ -549,31 +549,31 @@ interface XRepository
 
 Phân loại:
 - Chỉ đọc và paging/sorting: có thể giữ nguyên.
-- Cần CRUD: thêm \`CrudRepository\` hoặc \`ListCrudRepository\`.
-- Repository JPA cần đầy đủ JPA API: cân nhắc \`JpaRepository\`.
+- Cần CRUD: thêm `CrudRepository` hoặc `ListCrudRepository`.
+- Repository JPA cần đầy đủ JPA API: cân nhắc `JpaRepository`.
 
 ### 9.2. Kiểm tra caller đang phụ thuộc CRUD kế thừa
 
 Tìm các call site:
-- \`save()\`, \`saveAll()\`
-- \`findById()\`, \`findAll()\`, \`findAllById()\`
-- \`existsById()\`, \`count()\`
-- \`delete()\`, \`deleteById()\`, \`deleteAll()\`
+- `save()`, `saveAll()`
+- `findById()`, `findAll()`, `findAllById()`
+- `existsById()`, `count()`
+- `delete()`, `deleteById()`, `deleteAll()`
 
-Nếu biến được khai báo bằng \`PagingAndSortingRepository\`, các CRUD method sẽ không còn khả dụng từ 3.x trở lên. Thay kiểu khai báo hoặc thay interface repository theo đúng hợp đồng cần thiết.
+Nếu biến được khai báo bằng `PagingAndSortingRepository`, các CRUD method sẽ không còn khả dụng từ 3.x trở lên. Thay kiểu khai báo hoặc thay interface repository theo đúng hợp đồng cần thiết.
 
 ### 9.3. Chọn Iterable hay List có chủ đích
 
-Nếu caller chỉ cần duyệt, \`Iterable\` vẫn là hợp đồng phù hợp. Nếu caller cần index, dùng List variant hoặc \`JpaRepository\`.
+Nếu caller chỉ cần duyệt, `Iterable` vẫn là hợp đồng phù hợp. Nếu caller cần index, dùng List variant hoặc `JpaRepository`.
 
-Không đổi mọi interface sang List chỉ vì muốn tránh vòng lặp. Một truy vấn không phân trang trả hàng trăm nghìn dòng vẫn có thể tiêu tốn nhiều bộ nhớ dù kiểu trả về là \`List\`.
+Không đổi mọi interface sang List chỉ vì muốn tránh vòng lặp. Một truy vấn không phân trang trả hàng trăm nghìn dòng vẫn có thể tiêu tốn nhiều bộ nhớ dù kiểu trả về là `List`.
 
 ### 9.4. Thay deprecated methods
 
 Tìm và xử lý:
-- \`getOne(id)\` → \`getReferenceById(id)\`.
-- \`getById(id)\` → \`getReferenceById(id)\`.
-- \`deleteInBatch(entities)\` → \`deleteAllInBatch(entities)\`.
+- `getOne(id)` → `getReferenceById(id)`.
+- `getById(id)` → `getReferenceById(id)`.
+- `deleteInBatch(entities)` → `deleteAllInBatch(entities)`.
 
 Sau khi thay, kiểm tra lại semantics:
 - Reference có thể chưa được khởi tạo.
@@ -582,7 +582,7 @@ Sau khi thay, kiểm tra lại semantics:
 
 ### 9.5. Căn chỉnh dependency
 
-Không nâng cấp riêng \`spring-data-jpa\` mà để \`spring-data-commons\` ở một dòng phiên bản khác. Hai module có quan hệ phụ thuộc chặt chẽ.
+Không nâng cấp riêng `spring-data-jpa` mà để `spring-data-commons` ở một dòng phiên bản khác. Hai module có quan hệ phụ thuộc chặt chẽ.
 
 Với ứng dụng Spring Boot:
 - Ưu tiên Spring Boot dependency management/BOM.
@@ -808,9 +808,9 @@ Page<Customer> page =
     customerRepository.findAll(PageRequest.of(0, 20));
 ```
 
-Ví dụ này phù hợp khi \`customerRepository\` khai báo bằng \`JpaRepository\`, \`ListCrudRepository\` kết hợp \`ListPagingAndSortingRepository\`, hoặc một interface cung cấp các return type tương ứng.
+Ví dụ này phù hợp khi `customerRepository` khai báo bằng `JpaRepository`, `ListCrudRepository` kết hợp `ListPagingAndSortingRepository`, hoặc một interface cung cấp các return type tương ứng.
 
-Nếu repository chỉ khai báo bằng \`CrudRepository\`, các biến List đầu tiên không thể nhận trực tiếp method trả \`Iterable\` mà không chuyển đổi.
+Nếu repository chỉ khai báo bằng `CrudRepository`, các biến List đầu tiên không thể nhận trực tiếp method trả `Iterable` mà không chuyển đổi.
 
 ### 10.2. Kiểm thử repository với @DataJpaTest
 
@@ -838,13 +838,13 @@ class CustomerRepositoryTest {
 }
 ```
 
-Test giả định entity \`Customer\` có constructor nhận email và repository extends \`JpaRepository<Customer, Long>\`. Cần cấu hình test database phù hợp dự án; nếu query hoặc migration phụ thuộc vendor-specific SQL, hãy chạy thêm integration test trên PostgreSQL/MySQL thực.
+Test giả định entity `Customer` có constructor nhận email và repository extends `JpaRepository<Customer, Long>`. Cần cấu hình test database phù hợp dự án; nếu query hoặc migration phụ thuộc vendor-specific SQL, hãy chạy thêm integration test trên PostgreSQL/MySQL thực.
 
 ### 10.3. Kiểm tra batch method và reference semantics
 
-Nếu code dùng \`getReferenceById\`, kiểm thử cả trường hợp ID tồn tại và không tồn tại. Không chỉ assert proxy khác null; truy cập field có thể mới kích hoạt việc kiểm tra row.
+Nếu code dùng `getReferenceById`, kiểm thử cả trường hợp ID tồn tại và không tồn tại. Không chỉ assert proxy khác null; truy cập field có thể mới kích hoạt việc kiểm tra row.
 
-Nếu code dùng \`deleteAllInBatch\`, kiểm tra:
+Nếu code dùng `deleteAllInBatch`, kiểm tra:
 - Database đã xóa đúng row.
 - Persistence context được clear/refresh khi cần.
 - Business rule không phụ thuộc cascade hoặc lifecycle callback bị bỏ qua.
@@ -857,37 +857,37 @@ Nếu code dùng \`deleteAllInBatch\`, kiểm tra:
 private final PagingAndSortingRepository<Customer, Long> repository;
 ```
 
-Trong Spring Data 3.x/4.x, field trên không cung cấp CRUD. Nếu service cần \`save()\`, hãy inject một interface phản ánh đầy đủ hợp đồng, ví dụ \`JpaRepository<Customer, Long>\` hoặc custom interface kế thừa cả CRUD và paging.
+Trong Spring Data 3.x/4.x, field trên không cung cấp CRUD. Nếu service cần `save()`, hãy inject một interface phản ánh đầy đủ hợp đồng, ví dụ `JpaRepository<Customer, Long>` hoặc custom interface kế thừa cả CRUD và paging.
 
 ## 11. Các lỗi thường gặp khi nâng cấp
 
 | Triệu chứng | Nguyên nhân | Cách xử lý |
 |---|---|---|
-| \`save()\` không tìm thấy sau khi lên 3.x | Chỉ kế thừa \`PagingAndSortingRepository\` | Thêm CRUD interface hoặc chuyển sang \`JpaRepository\` |
-| \`findById()\` không còn trên biến repository | Kiểu khai báo chỉ là paging/sorting | Khai báo kiểu bao gồm CRUD |
-| Không gán được kết quả vào List | Method chỉ cam kết \`Iterable\` | Dùng List interface hoặc chuyển đổi có chủ đích |
-| Caller mong \`findAll(Sort)\` trả List nhưng nhận Iterable | Dùng \`PagingAndSortingRepository\` tổng quát | Dùng \`ListPagingAndSortingRepository\` hoặc \`JpaRepository\` |
-| Code vẫn gọi \`getOne()\` hoặc \`getById()\` | API đã deprecated | Dùng \`getReferenceById()\` và kiểm tra semantics |
+| `save()` không tìm thấy sau khi lên 3.x | Chỉ kế thừa `PagingAndSortingRepository` | Thêm CRUD interface hoặc chuyển sang `JpaRepository` |
+| `findById()` không còn trên biến repository | Kiểu khai báo chỉ là paging/sorting | Khai báo kiểu bao gồm CRUD |
+| Không gán được kết quả vào List | Method chỉ cam kết `Iterable` | Dùng List interface hoặc chuyển đổi có chủ đích |
+| Caller mong `findAll(Sort)` trả List nhưng nhận Iterable | Dùng `PagingAndSortingRepository` tổng quát | Dùng `ListPagingAndSortingRepository` hoặc `JpaRepository` |
+| Code vẫn gọi `getOne()` hoặc `getById()` | API đã deprecated | Dùng `getReferenceById()` và kiểm tra semantics |
 | Batch delete làm entity trong memory không khớp DB | Bulk delete không đồng bộ persistence context | Flush trước, clear/refresh sau |
-| Không nhận diện được entity sau khi nâng Boot 3 | Import còn \`javax.persistence\` | Chuyển sang \`jakarta.persistence\` |
+| Không nhận diện được entity sau khi nâng Boot 3 | Import còn `javax.persistence` | Chuyển sang `jakarta.persistence` |
 | Lỗi method/class không tồn tại giữa các module | Spring Data JPA và Commons lệch version | Đồng bộ release train/BOM |
-| Repository generic bị Spring tạo bean trực tiếp | Thiếu \`@NoRepositoryBean\` | Đánh dấu interface trung gian |
+| Repository generic bị Spring tạo bean trực tiếp | Thiếu `@NoRepositoryBean` | Đánh dấu interface trung gian |
 | Test compile nhưng paging metadata sai | Chỉ kiểm tra danh sách content | Assert Page total, sort và page boundary |
 
 ## 12. Checklist trước khi hoàn tất nâng cấp
 
 - [ ] Đã xác định chính xác Spring Data 2.x, 3.x hay 4.x đang dùng.
-- [ ] Đã kiểm tra quan hệ kế thừa của \`PagingAndSortingRepository\`.
+- [ ] Đã kiểm tra quan hệ kế thừa của `PagingAndSortingRepository`.
 - [ ] Repository cần CRUD đã khai báo CRUD interface rõ ràng trên 3.x/4.x.
-- [ ] Đã chọn \`Iterable\` hay \`List\` theo hợp đồng caller cần.
-- [ ] Đã xác nhận \`JpaRepository\` vẫn cung cấp CRUD và paging/sorting.
-- [ ] Đã kiểm tra return type của \`findAll\`, \`findAllById\`, \`saveAll\`, \`findAll(Sort)\` và \`findAll(Pageable)\`.
-- [ ] Đã thay \`getOne\`/\`getById\` bằng \`getReferenceById\` nếu phù hợp.
-- [ ] Đã thay \`deleteInBatch\` bằng \`deleteAllInBatch\` và xem lại semantics.
-- [ ] Đã cập nhật namespace \`javax.persistence\` sang \`jakarta.persistence\` khi chuyển sang Spring Data 3.x+.
+- [ ] Đã chọn `Iterable` hay `List` theo hợp đồng caller cần.
+- [ ] Đã xác nhận `JpaRepository` vẫn cung cấp CRUD và paging/sorting.
+- [ ] Đã kiểm tra return type của `findAll`, `findAllById`, `saveAll`, `findAll(Sort)` và `findAll(Pageable)`.
+- [ ] Đã thay `getOne`/`getById` bằng `getReferenceById` nếu phù hợp.
+- [ ] Đã thay `deleteInBatch` bằng `deleteAllInBatch` và xem lại semantics.
+- [ ] Đã cập nhật namespace `javax.persistence` sang `jakarta.persistence` khi chuyển sang Spring Data 3.x+.
 - [ ] Java/Spring Framework/Jakarta Persistence versions tương thích.
 - [ ] Spring Data JPA và Spring Data Commons được quản lý cùng release train.
-- [ ] Generic repository trung gian có \`@NoRepositoryBean\`.
+- [ ] Generic repository trung gian có `@NoRepositoryBean`.
 - [ ] Compile và integration tests chạy qua trên database mục tiêu.
 - [ ] Đã kiểm tra paging metadata, List contract, transaction và persistence context sau bulk operation.
 
@@ -899,14 +899,14 @@ Trong Spring Data 3.x/4.x, field trên không cung cấp CRUD. Nếu service c�
 - [Spring Data Commons — ListPagingAndSortingRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/ListPagingAndSortingRepository.html): hợp đồng List cho phương thức sắp xếp.
 - [Spring Data JPA — JpaRepository 2.7 API](https://docs.spring.io/spring-data/jpa/docs/2.7.6/api/org/springframework/data/jpa/repository/JpaRepository.html): các phương thức List được khai báo trong dòng 2.x và các JPA-specific methods.
 - [Spring Data JPA — JpaRepository 3.0 API](https://www.springframework.org/spring-data/jpa/docs/3.0.12/api/org/springframework/data/jpa/repository/JpaRepository.html): composition từ ListCrudRepository và ListPagingAndSortingRepository.
-- [Spring Data JPA — JpaRepository 4.1 API](https://docs.spring.io/spring-data/jpa/reference/api/java/org/springframework/data/jpa/repository/JpaRepository.html): phân cấp hiện hành và deprecated methods.
+- [Spring Data JPA — JpaRepository current API](https://docs.spring.io/spring-data/jpa/reference/api/java/org/springframework/data/jpa/repository/JpaRepository.html): phân cấp hiện hành và deprecated methods.
 - [Announcing ListCrudRepository and Friends for Spring Data 3.0](https://spring.io/blog/2022/02/22/announcing-listcrudrepository-friends-for-spring-data-3-0/): giải thích lý do tách sorting khỏi CRUD.
 - [Spring Data 2025.1 Goes GA](https://spring.io/blog/2025/11/14/spring-data-2025-1-goes-ga/): nền tảng Spring Framework 7 và Jakarta EE 11 của dòng 4.0.
 
 ## 14. Kết luận
 
-Trong Spring Data 2.x, \`PagingAndSortingRepository\` kế thừa \`CrudRepository\`, vì vậy chỉ cần kế thừa paging/sorting là repository có cả CRUD. Từ Spring Data 3.0, hai nhóm này tách nhau để có thể kết hợp linh hoạt với các interface List mới. Repository cần cả hai phải khai báo cả CRUD và paging/sorting; \`ListCrudRepository\` và \`ListPagingAndSortingRepository\` là lựa chọn khi muốn return type List.
+Trong Spring Data 2.x, `PagingAndSortingRepository` kế thừa `CrudRepository`, vì vậy chỉ cần kế thừa paging/sorting là repository có cả CRUD. Từ Spring Data 3.0, hai nhóm này tách nhau để có thể kết hợp linh hoạt với các interface List mới. Repository cần cả hai phải khai báo cả CRUD và paging/sorting; `ListCrudRepository` và `ListPagingAndSortingRepository` là lựa chọn khi muốn return type List.
 
-\`JpaRepository\` vẫn là lựa chọn đầy đủ cho JPA. Trong 2.x, nó kế thừa \`PagingAndSortingRepository\` và khai báo lại một số phương thức trả về List. Từ 3.x và trong 4.x, nó kết hợp trực tiếp \`ListCrudRepository\` và \`ListPagingAndSortingRepository\`. Vì vậy, repository JPA thông thường đang extends \`JpaRepository\` không cần thêm các interface CRUD/paging một cách dư thừa.
+`JpaRepository` vẫn là lựa chọn đầy đủ cho JPA. Trong 2.x, nó kế thừa `PagingAndSortingRepository` và khai báo lại một số phương thức trả về List. Từ 3.x và trong 4.x, nó kết hợp trực tiếp `ListCrudRepository` và `ListPagingAndSortingRepository`. Vì vậy, repository JPA thông thường đang extends `JpaRepository` không cần thêm các interface CRUD/paging một cách dư thừa.
 
-Khi nâng cấp, hãy kiểm tra kiểu repository mà service đang nhận, các phương thức caller sử dụng và kiểu trả về thực tế. Thay các API deprecated như \`getOne\`, \`getById\` và \`deleteInBatch\` sau khi xác minh semantics. Khi chuyển từ 2.x sang 3.x, cập nhật Java baseline và namespace \`javax.persistence\` sang \`jakarta.persistence\`; khi chuyển sang 4.x, căn chỉnh Spring Framework 7/Jakarta EE 11 và kiểm tra thêm AOT/null-safety changes. Cuối cùng, để Spring Boot BOM hoặc Spring Data release train quản lý các module đồng bộ và xác nhận bằng compile test cùng integration test trên database mục tiêu.
+Khi nâng cấp, hãy kiểm tra kiểu repository mà service đang nhận, các phương thức caller sử dụng và kiểu trả về thực tế. Thay các API deprecated như `getOne`, `getById` và `deleteInBatch` sau khi xác minh semantics. Khi chuyển từ 2.x sang 3.x, cập nhật Java baseline và namespace `javax.persistence` sang `jakarta.persistence`; khi chuyển sang 4.x, căn chỉnh Spring Framework 7/Jakarta EE 11 và kiểm tra thêm AOT/null-safety changes. Cuối cùng, để Spring Boot BOM hoặc Spring Data release train quản lý các module đồng bộ và xác nhận bằng compile test cùng integration test trên database mục tiêu.

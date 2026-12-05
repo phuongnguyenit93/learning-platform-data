@@ -1,399 +1,579 @@
 # Chi phí tra cứu bộ nhớ đệm bằng mảng, bảng băm hoặc cây
 
-Quy hoạch động thường gặp lại cùng một trạng thái con nếu ta không lưu kết quả đã tính. Kỹ thuật ghi nhớ (*memoization*) lưu kết quả của mỗi trạng thái vào một bộ nhớ đệm để những lần gặp lại chỉ cần tra cứu và trả về. Trong bài này, “cache” là bảng lưu kết quả trạng thái của thuật toán; ta phân tích chi phí cấu trúc dữ liệu dùng để quản lý bảng đó. Chi phí tra cứu vì vậy trở thành một phần của độ phức tạp thuật toán. Ta có thể lưu cache bằng mảng, bảng băm hoặc cây tìm kiếm; mỗi cấu trúc có thời gian truy cập, bộ nhớ và điều kiện sử dụng khác nhau.
+Quy hoạch động tránh tính lại cùng một trạng thái bằng cách lưu kết quả đã tính. Trong cách ghi nhớ kết quả đệ quy (memoization), mỗi lời gọi trước hết tra cứu khóa trạng thái trong bộ nhớ đệm; nếu đã có kết quả thì trả về ngay, còn nếu chưa có thì giải các trạng thái con, tính kết quả rồi lưu lại. Trong cách lập bảng từ dưới lên (tabulation), thuật toán cũng đọc và ghi các ô trạng thái, chỉ khác ở thứ tự tính toán.
 
-Trong module `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, việc đánh giá thuật toán cần tính cả số trạng thái, số lần chuyển giữa các trạng thái và chi phí quản lý dữ liệu. Bài học này phân tích cách chọn cấu trúc lưu cache, cách tính chi phí tra cứu và ghi kết quả, cùng tác động của lựa chọn đó đến thời gian và bộ nhớ của chương trình quy hoạch động.
+Chi phí tra cứu vì vậy là một phần của thời gian chạy. Một trạng thái có thể chỉ được tính một lần nhưng được tra cứu nhiều lần từ các trạng thái khác. Nếu tra cứu bằng chỉ số mảng, thao tác thường có chi phí hằng số. Nếu dùng bảng băm, chi phí kỳ vọng thường là hằng số theo các giả định về hàm băm và tải bảng. Nếu dùng cây tìm kiếm cân bằng, mỗi lần tra cứu thường tốn thời gian logarit theo số khóa đang lưu. Lựa chọn cấu trúc dữ liệu có thể làm thay đổi cận thời gian, bộ nhớ và cả tính đơn giản của việc biểu diễn trạng thái.
 
-## 1. Cache trong quy hoạch động dùng để làm gì?
+Bài học thuộc chương **Quy hoạch động** của học phần phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán. Học phần đánh giá thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, khấu hao và xác suất, đồng thời xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Trong bài này, ta tập trung vào chi phí tra cứu bộ nhớ đệm bằng mảng, bảng băm và cây. Sau bài học, người học có thể:
 
-Một bài toán quy hoạch động được mô tả bằng các **trạng thái**. Mỗi trạng thái biểu diễn một bài toán con, chẳng hạn:
+- Giải thích vì sao chi phí tra cứu trạng thái ảnh hưởng đến độ phức tạp của quy hoạch động.
+- Phân tích chi phí truy cập trực tiếp bằng mảng.
+- Phân biệt chi phí kỳ vọng và trường hợp xấu nhất của bảng băm.
+- Xác định cận tra cứu bằng cây tìm kiếm cân bằng và cây không cân bằng.
+- Chọn cấu trúc lưu cache theo miền trạng thái dày, thưa và yêu cầu thứ tự.
+- Tính tổng thời gian từ số trạng thái, số lần chuyển trạng thái và chi phí mỗi lần tra cứu.
+- Phân tích bộ nhớ lưu trạng thái, khóa, kết quả và chi phí khởi tạo.
 
-- `F(i)`: giá trị Fibonacci tại chỉ số `i`.
-- `D(i,j)`: chi phí biến đổi hai tiền tố có độ dài `i` và `j`.
-- `DP(mask, v)`: chi phí tốt nhất khi đã thăm tập đỉnh `mask` và đang ở đỉnh `v`.
-- `best(i, capacity)`: giá trị tối ưu khi xét `i` vật phẩm với sức chứa còn lại `capacity`.
+## 1. Bộ nhớ đệm trong quy hoạch động
 
-Khi dùng memoization, thuật toán thực hiện các bước:
+Một bài toán quy hoạch động thường có thể biểu diễn bằng:
 
-1. Tạo khóa đại diện cho trạng thái cần giải.
-2. Tra cứu khóa trong cache.
-3. Nếu đã có kết quả, trả về ngay.
-4. Nếu chưa có, tính kết quả từ các trạng thái con.
-5. Lưu kết quả vào cache rồi trả về.
+- **Trạng thái:** mô tả phần bài toán cần giải, chẳng hạn vị trí, số tài nguyên còn lại hoặc một tập tham số.
+- **Chuyển trạng thái:** cách tính kết quả của trạng thái hiện tại từ một số trạng thái nhỏ hơn.
+- **Giá trị trạng thái:** kết quả đã tính, như chi phí nhỏ nhất, số cách hoặc giá trị lớn nhất.
+- **Điều kiện cơ sở:** giá trị của các trạng thái nhỏ nhất.
 
-Mỗi thao tác tra cứu và ghi có chi phí. Nếu một thuật toán có nhiều trạng thái nhưng mỗi lần truy cập cache lại tốn `O(log K)` thay vì `O(1)`, chi phí quản lý có thể làm tăng bậc thời gian tổng thể. Trong đó `K` là số trạng thái khác nhau được lưu.
+Trong memoization, bộ nhớ đệm ánh xạ khóa trạng thái sang giá trị đã tính. Mã giả tổng quát:
 
-## 2. Mô hình chi phí của một lần tra cứu
+~~~text
+DP(state):
+    if state is a base state:
+        return base_value(state)
 
-Với một trạng thái `s`, thao tác cache thường gồm hai trường hợp:
+    if cache contains state:
+        return cached value
 
-- **Cache hit:** Khóa đã tồn tại; lấy kết quả đã lưu.
-- **Cache miss:** Khóa chưa tồn tại; tính trạng thái rồi chèn kết quả vào cache.
+    answer = combine(DP(next_state) for each transition)
+    store answer under state
+    return answer
+~~~
 
-Mã giả tổng quát:
+Mỗi lần kiểm tra xem cache có chứa trạng thái hoặc lấy giá trị theo khóa là một thao tác tra cứu. Phép gán kết quả là thao tác ghi hoặc cập nhật. Nếu cùng một trạng thái được yêu cầu từ nhiều nhánh, tra cứu giúp phát hiện kết quả đã có và tránh giải lại trạng thái đó.
 
-```text
-SOLVE(state):
-    key = MAKE_KEY(state)
+Tabulation thường dùng mảng hoặc bảng có chỉ số xác định:
 
-    if cache contains key:
-        return cache[key]
+~~~text
+dp[0] = base_value
+for state in increasing_order:
+    dp[state] = combine(dp[predecessor] for each predecessor)
+~~~
 
-    value = COMPUTE_FROM_CHILD_STATES(state)
-    cache[key] = value
-    return value
-```
+Mặc dù không có bước kiểm tra cache như trong đệ quy, mỗi lần đọc một ô trạng thái vẫn là một lần truy cập cấu trúc lưu trữ. Vì vậy, phân tích chi phí tra cứu áp dụng cho cả hai cách triển khai.
 
-Khi phân tích, cần tính riêng:
+## 2. Mô hình chi phí và số lần truy cập
 
-- `C_key`: chi phí tạo khóa hoặc chuẩn hóa trạng thái.
-- `C_lookup(K)`: chi phí tra cứu trong cache có `K` phần tử.
-- `C_compute(s)`: chi phí tính trạng thái khi cache miss, chưa kể các lời gọi con.
-- `C_insert(K)`: chi phí chèn hoặc cập nhật kết quả.
+Gọi:
 
-Không phải mọi trạng thái đều được tính lại khi gặp cache hit. Tuy nhiên, mỗi lần gọi hàm vẫn có thể phải tạo khóa và tra cứu. Vì vậy, tổng số lần tra cứu có thể lớn hơn số trạng thái phân biệt.
+- \(S\): số trạng thái phân biệt thực sự được tính hoặc lưu.
+- \(Q\): tổng số lần tra cứu khóa, bao gồm cả lần tìm thấy và không tìm thấy.
+- \(U\): số lần ghi hoặc cập nhật kết quả.
+- \(L(S)\): cận chi phí của một lần tra cứu khi cấu trúc đang lưu tối đa \(S\) khóa.
+- \(W(S)\): cận chi phí của một lần ghi hoặc cập nhật.
 
-## 3. Lưu cache bằng mảng
-
-Mảng phù hợp khi mỗi trạng thái có thể ánh xạ trực tiếp sang một chỉ số nguyên trong một miền giới hạn. Nếu khóa là số nguyên từ `0` đến `U-1`, ta có thể lưu kết quả ở `cache[key]`.
-
-### 3.1. Tra cứu theo chỉ số trực tiếp
-
-```text
-cache = array of U entries, initially UNCOMPUTED
-
-SOLVE(i):
-    if cache[i] is not UNCOMPUTED:
-        return cache[i]
-
-    value = COMPUTE(i)
-    cache[i] = value
-    return value
-```
-
-Giá trị đánh dấu `UNCOMPUTED` phải phân biệt được với mọi kết quả hợp lệ. Nếu mọi giá trị đều có thể xuất hiện, dùng thêm một mảng Boolean `computed` hoặc một cách biểu diễn trạng thái chưa tính riêng.
-
-Trong mô hình mảng truy cập ngẫu nhiên, đọc hoặc ghi một phần tử theo chỉ số có chi phí `Θ(1)` ở trường hợp xấu nhất. Do đó:
+Một mô hình tổng quát cho phần chi phí quản lý cache là:
 
 \[
-C_{lookup}(U)=\Theta(1),\qquad C_{insert}(U)=\Theta(1).
+T_{\text{cache}}=O(Q\,L(S)+U\,W(S))
 \]
 
-Đổi lại, mảng cần `Θ(U)` ô nhớ, kể cả khi chỉ một phần nhỏ các trạng thái được dùng. Nếu `U` là cận trên của miền khóa và mọi trạng thái đều có thể xuất hiện, đây là lựa chọn đơn giản và hiệu quả.
+Ngoài ra còn có chi phí tính toán tại mỗi trạng thái và chi phí duyệt các chuyển trạng thái. Nếu mỗi trạng thái có tối đa \(d\) chuyển, tổng số lần yêu cầu trạng thái con thường không vượt quá \(dS\), cộng các lần gọi ban đầu hoặc truy cập khác. Khi đó \(Q=O(dS)\).
 
-### 3.2. Trạng thái nhiều chiều
+Nếu \(d\) là hằng số, số lần tra cứu là \(O(S)\). Nhưng kết luận tổng thời gian là \(O(S)\) chỉ đúng khi chi phí mỗi lần tra cứu và ghi cũng là \(O(1)\) theo mô hình đang dùng. Nếu mỗi lần tra cứu tốn \(O(\log S)\), tổng phần tra cứu có thể là \(O(S\log S)\).
 
-Với trạng thái `D(i,j)` có `0≤i≤n` và `0≤j≤m`, có thể dùng mảng hai chiều:
+Trong phần tiếp theo, ta giả sử các giá trị trạng thái và kết quả có kích thước cố định để tập trung vào chi phí cấu trúc dữ liệu. Nếu khóa hoặc kết quả có độ dài biến đổi, cần tính thêm chi phí xử lý chúng.
 
-```text
-cache = array[(n + 1)][(m + 1)]
-value = cache[i][j]
-```
+## 3. Tra cứu trực tiếp bằng mảng
 
-Tra cứu một ô vẫn là `Θ(1)`. Mảng cần `Θ(nm)` ô. Với `d` tham số có miền kích thước lần lượt `U₁,...,U_d`, mảng nhiều chiều có thể cần:
+Nếu trạng thái có thể ánh xạ trực tiếp sang một chỉ số nguyên trong một miền liên tục, mảng là lựa chọn tự nhiên:
+
+~~~text
+if known[state]:
+    return dp[state]
+
+answer = solve_subproblems(state)
+dp[state] = answer
+known[state] = true
+return answer
+~~~
+
+Trong mô hình RAM với chỉ số nằm trong giới hạn hợp lệ, đọc hoặc ghi một ô mảng có chi phí \(O(1)\). Do đó:
 
 \[
-\Theta\left(\prod_{i=1}^{d}U_i\right)
+L_{\text{array}}(S)=O(1),\qquad
+W_{\text{array}}(S)=O(1)
 \]
 
-ô nhớ. Số chiều tăng hoặc miền giá trị rộng có thể làm lượng bộ nhớ tăng rất nhanh.
+Đây là truy cập trực tiếp: địa chỉ ô được tính từ địa chỉ đầu mảng và độ lệch của chỉ số.
 
-### 3.3. Mảng đặc và miền khóa thưa
+### 3.1. Ví dụ: dãy Fibonacci
 
-Giả sử khóa có thể nhận giá trị từ `0` đến `10^9`, nhưng thuật toán chỉ gặp `K=1000` trạng thái. Mảng trực tiếp theo khóa sẽ cần tới `10^9+1` ô, trong khi chỉ có 1000 ô thực sự chứa kết quả. Phần lớn bộ nhớ bị bỏ trống.
-
-Mảng phù hợp nhất khi miền khóa nhỏ và tương đối đặc (*dense*). Nếu miền khóa rất rộng hoặc thưa (*sparse*), bảng băm hoặc cây thường tiết kiệm bộ nhớ hơn vì chỉ lưu những trạng thái đã xuất hiện.
-
-### 3.4. Mảng đã sắp xếp không giống mảng chỉ số trực tiếp
-
-Nếu khóa không ánh xạ trực tiếp được vào chỉ số nhưng ta lưu các cặp `(key, value)` trong một mảng đã sắp xếp, có thể dùng tìm kiếm nhị phân:
+Xét:
 
 \[
-C_{lookup}(K)=O(\log K).
+F(0)=0,\quad F(1)=1,\quad
+F(n)=F(n-1)+F(n-2)
 \]
 
-Tuy nhiên, chèn một phần tử vào giữa mảng liên tục có thể phải dịch chuyển `Θ(K)` phần tử, nên chi phí chèn là `O(K)` trong trường hợp xấu nhất. Nếu chỉ tra cứu sau khi xây dựng và không cần chèn thường xuyên, mảng đã sắp xếp có thể là lựa chọn phù hợp. Với memoization trực tuyến, chi phí chèn cần được tính.
+Memoization dùng mảng:
 
-## 4. Lưu cache bằng bảng băm
+~~~text
+Fib(n):
+    if n <= 1:
+        return n
+    if known[n]:
+        return dp[n]
+    dp[n] = Fib(n - 1) + Fib(n - 2)
+    known[n] = true
+    return dp[n]
+~~~
 
-Bảng băm (*hash table*) ánh xạ khóa sang một vị trí trong bảng thông qua hàm băm. Khóa có thể là số nguyên, chuỗi hoặc bộ nhiều thành phần, miễn là có cách băm và so sánh bằng nhất quán.
-
-### 4.1. Chi phí trung bình kỳ vọng
-
-Trong điều kiện hàm băm phân bố khóa đủ đều và hệ số tải (*load factor*) được kiểm soát, tra cứu, chèn và cập nhật bảng băm thường có chi phí kỳ vọng:
+Các trạng thái cần tính là \(0,1,\ldots,n\), nên có \(S=n+1\) trạng thái. Mỗi trạng thái không phải cơ sở thực hiện hai lần tra cứu trạng thái con, một lần ghi kết quả và một số phép toán hằng số. Vì vậy:
 
 \[
-C_{lookup}(K)=O(1)\text{ kỳ vọng},\qquad
-C_{insert}(K)=O(1)\text{ kỳ vọng khấu hao}.
+Q=O(n),\quad U=O(n)
 \]
 
-Đây là chi phí kỳ vọng hoặc trung bình theo giả định về phân bố khóa và hành vi hàm băm; nó không phải bảo đảm `O(1)` cho mọi đầu vào. Khi có va chạm (*collision*), nhiều khóa cùng ánh xạ vào một vùng hoặc một chuỗi xử lý. Nếu các khóa va chạm tập trung, thời gian tra cứu có thể tăng.
+Với truy cập mảng \(O(1)\), tổng thời gian là:
 
-### 4.2. Cận xấu nhất
+\[
+T(n)=O(n)
+\]
 
-Với cách xử lý va chạm bằng chaining, nếu toàn bộ `K` khóa rơi vào cùng một bucket, tra cứu một khóa có thể phải duyệt `Θ(K)` phần tử. Một số cách triển khai có cơ chế cây hóa bucket hoặc giới hạn khác, nhưng không thể mặc định mọi bảng băm đều có cận xấu nhất `O(1)`.
+Bộ nhớ cache là \(O(n)\), ngoài ra còn có ngăn xếp đệ quy \(O(n)\) trong cách cài đặt đệ quy trực tiếp. Nếu dùng vòng lặp từ dưới lên, có thể chỉ giữ hai giá trị gần nhất và giảm bộ nhớ phụ xuống \(O(1)\).
 
-Vì vậy, khi dùng bảng băm cho phân tích thuật toán, cần ghi rõ kết luận là kỳ vọng hay xấu nhất. Nếu bài toán yêu cầu bảo đảm xấu nhất và không có giả định về hàm băm, cây tìm kiếm cân bằng có thể cho cận chắc chắn hơn.
+### 3.2. Ánh xạ trạng thái nhiều chiều
 
-### 4.3. Hệ số tải và mở rộng bảng
+Một trạng thái có thể gồm nhiều tham số, chẳng hạn \(dp[i][j]\). Nếu:
+
+\[
+0\leq i\leq n,\qquad 0\leq j\leq W
+\]
+
+ta có thể dùng mảng hai chiều kích thước \((n+1)\times(W+1)\). Truy cập một ô có chi phí \(O(1)\) khi số chiều cố định.
+
+Nếu cần biểu diễn bằng mảng một chiều, có thể ánh xạ:
+
+\[
+\operatorname{index}(i,j)=i(W+1)+j
+\]
+
+Mỗi cặp \((i,j)\) có một chỉ số riêng trong đoạn từ 0 đến \((n+1)(W+1)-1\). Phép nhân và cộng số nguyên có chi phí hằng số trong mô hình RAM với từ máy đủ rộng.
+
+Với \(k\) chiều có giới hạn \(N_1,\ldots,N_k\), số ô tối đa là:
+
+\[
+N_{\text{cells}}=\prod_{i=1}^{k}N_i
+\]
+
+Truy cập vẫn \(O(1)\) nếu \(k\) cố định, nhưng bộ nhớ có thể rất lớn. Mảng nhanh khi miền trạng thái đủ nhỏ và đủ dày; tốc độ truy cập không làm biến mất chi phí cấp phát toàn bộ miền.
+
+### 3.3. Chi phí khởi tạo mảng
+
+Truy cập một ô là \(O(1)\), nhưng khởi tạo cả mảng \(N\) ô thường tốn \(O(N)\) thời gian và \(O(N)\) bộ nhớ. Nếu thuật toán chỉ chạm vào một phần nhỏ các ô, việc khởi tạo toàn bộ miền có thể chiếm phần lớn công việc.
+
+Một số kỹ thuật như mảng đánh dấu thế hệ (generation array) cho phép phân biệt ô đã được tính trong lần chạy hiện tại mà không phải xóa toàn bộ mảng ở mỗi truy vấn. Tuy nhiên, chúng cần thêm bộ nhớ cho dấu và cần xử lý đúng trường hợp bộ đếm thế hệ tràn.
+
+## 4. Tra cứu bằng bảng băm
+
+Khi khóa trạng thái không phải một chỉ số liên tục, bảng băm (hash table) cho phép lưu ánh xạ khóa–giá trị. Hàm băm chuyển khóa thành một giá trị dùng để xác định vị trí hoặc nhóm chứa mục dữ liệu.
+
+~~~text
+if cache.contains(key):
+    return cache.lookup(key)
+
+answer = solve_subproblems(key)
+cache.insert(key, answer)
+return answer
+~~~
+
+Với hàm băm phân bố tốt, tải bảng được kiểm soát và các khóa được xử lý theo giả định thông thường, chi phí tra cứu kỳ vọng là:
+
+\[
+L_{\text{hash, expected}}(S)=O(1)
+\]
+
+Chi phí chèn hoặc cập nhật cũng thường là \(O(1)\) kỳ vọng hoặc khấu hao, tùy cách triển khai. Vì thế, nếu \(Q,U=O(S)\), phần quản lý cache có kỳ vọng \(O(S)\).
+
+### 4.1. Va chạm và trường hợp xấu nhất
+
+Hai khóa khác nhau có thể cho cùng giá trị băm. Đây gọi là va chạm (collision). Cấu trúc bảng phải xử lý va chạm, chẳng hạn bằng danh sách liên kết trong từng ô (chaining) hoặc dò tìm các vị trí khác (open addressing).
+
+Nếu nhiều khóa tập trung vào cùng một vùng, một lần tra cứu có thể phải kiểm tra nhiều mục. Với bảng băm không có bảo đảm chống trường hợp xấu nhất, chi phí tra cứu có thể lên đến:
+
+\[
+L_{\text{hash, worst}}(S)=O(S)
+\]
+
+Do đó, kết luận \(O(1)\) của bảng băm là cận kỳ vọng dưới giả định về phân bố khóa và tải bảng, không phải bảo đảm trường hợp xấu nhất cho mọi đầu vào.
+
+Một số hệ thống dùng hàm băm ngẫu nhiên hóa hoặc chiến lược chống đầu vào đối kháng để cải thiện bảo đảm. Khi phân tích, phải nêu rõ mô hình: hàm băm cố định, hàm băm ngẫu nhiên, giả định phân bố đều hay giả định đầu vào không đối kháng.
+
+### 4.2. Hệ số tải và mở rộng bảng
 
 Hệ số tải thường được định nghĩa:
 
 \[
-\alpha=\frac{K}{M},
+\alpha=\frac{\text{số khóa đang lưu}}{\text{số ô hoặc bucket}}
 \]
 
-trong đó `K` là số khóa đang lưu và `M` là số bucket hoặc vị trí của bảng. Khi `α` quá lớn, va chạm tăng và thao tác có thể chậm hơn. Bảng thường mở rộng khi số phần tử vượt một ngưỡng, rồi băm lại (*rehash*) các khóa vào vùng mới.
+Khi hệ số tải quá cao, va chạm thường tăng và hiệu năng tra cứu giảm. Bảng băm động có thể cấp phát bảng lớn hơn và phân phối lại các khóa khi vượt ngưỡng tải.
 
-Một lần rehash có thể tốn `Θ(K)` thời gian, nhưng nếu dung lượng tăng theo cấp số nhân và việc mở rộng xảy ra không thường xuyên, chi phí chèn được phân bổ trên nhiều lần thao tác có thể là `O(1)` khấu hao, bên cạnh giả định kỳ vọng về va chạm. Vì vậy, cận `O(1)` kỳ vọng cho chèn thường được hiểu là cận kỳ vọng khấu hao khi bảng có thể tự mở rộng. Cần phân biệt:
+Một lần mở rộng có thể tốn \(O(S)\) để chuyển các khóa. Nếu dung lượng tăng theo cấp số nhân, chi phí chuyển dữ liệu qua nhiều lần chèn thường có thể được phân tích khấu hao thành \(O(1)\) cho mỗi lần chèn. Tuy nhiên, điều này không có nghĩa mọi lần chèn đều có thời gian hằng số: lần gây mở rộng vẫn có thể tốn tuyến tính.
 
-- **Kỳ vọng:** Phụ thuộc mô hình phân bố khóa hoặc hàm băm.
-- **Khấu hao:** Phân bổ chi phí của những lần mở rộng đắt đỏ qua một chuỗi thao tác.
+Với bài toán chỉ tra cứu sau khi cache đã được xây dựng, chi phí mở rộng có thể không xuất hiện trong giai đoạn đọc. Nếu các lần tính trạng thái vừa tra cứu vừa chèn, cần tính cả chi phí xây dựng và mở rộng bảng.
 
-Hai loại phân tích này trả lời hai câu hỏi khác nhau.
+### 4.3. Khóa trạng thái phải có quy tắc băm và so sánh nhất quán
 
-### 4.4. Chi phí tạo khóa và băm khóa
+Nếu trạng thái là bộ \((i,j)\), hàm băm cần kết hợp cả hai thành phần. Nếu hai trạng thái khác nhau nhưng bị xem là bằng nhau do hàm so sánh sai, cache có thể trả nhầm kết quả và làm thuật toán sai tính đúng đắn.
 
-Nếu khóa là một số nguyên hoặc bộ có số thành phần cố định, chi phí tạo và băm khóa thường được xem là `Θ(1)` trong mô hình word-RAM. Nếu khóa là chuỗi dài `L`, tính mã băm từ đầu có thể cần `Θ(L)` thời gian; so sánh hai chuỗi cũng có thể tốn tới `Θ(L)`.
+Một khóa dùng trong bảng băm cần thỏa các nguyên tắc:
 
-Với trạng thái như `(i,j,mask)`, chi phí tạo khóa phụ thuộc số thành phần và biểu diễn `mask`. Nếu số chiều cố định và mỗi thành phần vừa trong một từ, có thể xem chi phí hằng. Nếu khóa chứa một bitset dài hoặc một chuỗi dài theo đầu vào, cần cộng chi phí xử lý khóa vào mô hình.
+- Hai khóa bằng nhau phải có cùng giá trị băm.
+- So sánh bằng nhau phải phản ánh đúng việc hai trạng thái có cùng ý nghĩa hay không.
+- Các thành phần của khóa không nên bị thay đổi sau khi đã đưa vào bảng.
+- Cách mã hóa không được làm mất thông tin trạng thái.
 
-## 5. Lưu cache bằng cây tìm kiếm
+Ví dụ, ghép hai số nguyên thành chuỗi bằng cách nối trực tiếp có thể gây nhập nhằng: cặp \((1,23)\) và \((12,3)\) đều thành chuỗi 123. Cần có dấu phân cách không nhập nhằng, mã hóa độ dài hoặc một phép ghép số học có miền giá trị được kiểm soát.
 
-Cây tìm kiếm lưu các cặp khóa-kết quả theo thứ tự. Khi cây được cân bằng, chiều cao tỷ lệ với `log K`, vì vậy tìm kiếm, chèn và cập nhật có cận xấu nhất:
+## 5. Tra cứu bằng cây tìm kiếm
+
+Một cây tìm kiếm lưu các khóa theo thứ tự. Khi tra cứu khóa \(k\), thuật toán so sánh \(k\) với khóa tại nút hiện tại rồi đi sang cây con trái hoặc phải. Số phép so sánh phụ thuộc chiều cao cây.
+
+Với cây tìm kiếm cân bằng, chiều cao là \(O(\log S)\), nên:
 
 \[
-C_{lookup}(K)=O(\log K),\qquad
-C_{insert}(K)=O(\log K).
+L_{\text{balanced tree}}(S)=O(\log S)
 \]
 
-Các cây cân bằng như AVL hoặc red-black tree duy trì chiều cao logarithmic bằng các phép quay và tái cân bằng. Bộ nhớ lưu `K` nút là `Θ(K)`, kèm con trỏ và metadata cho từng nút.
+Chèn, xóa và cập nhật cũng thường có cận \(O(\log S)\) trong các cây cân bằng có hỗ trợ các thao tác đó.
 
-### 5.1. Cây không cân bằng
-
-Một cây tìm kiếm nhị phân thông thường có thể bị lệch thành một chuỗi nếu khóa được chèn theo thứ tự tăng dần. Khi đó chiều cao `h` có thể bằng `K-1`, và chi phí tra cứu trở thành:
+Các cấu trúc như cây đỏ–đen hoặc AVL duy trì chiều cao cân bằng sau khi cập nhật. Một cây tìm kiếm nhị phân thông thường không tự cân bằng có thể bị lệch thành một đường:
 
 \[
-O(h)=O(K).
+L_{\text{unbalanced tree, worst}}(S)=O(S)
 \]
 
-Do đó, muốn bảo đảm `O(log K)` trong trường hợp xấu nhất, phải dùng cấu trúc tự cân bằng hoặc có một chứng minh khác về chiều cao cây. Không nên gọi chung mọi cây tìm kiếm là `O(log K)`.
+Vì vậy, khi nói tra cứu bằng cây có chi phí logarit, cần nói rõ đó là cây tìm kiếm được cân bằng hoặc có bảo đảm chiều cao tương ứng.
 
-### 5.2. Khi cần thứ tự khóa
+### 5.1. Vì sao dùng cây nếu bảng băm thường nhanh hơn?
 
-Ưu điểm quan trọng của cây là giữ được thứ tự khóa. Ngoài tra cứu chính xác, cây có thể hỗ trợ:
+Cây tìm kiếm có một số ưu điểm:
 
-- Tìm khóa nhỏ nhất hoặc lớn nhất.
-- Tìm phần tử kế tiếp hoặc trước đó.
-- Duyệt các khóa trong một khoảng.
-- Truy vấn tiền tố hoặc phạm vi khi kiểu khóa và cấu trúc cây hỗ trợ.
+- Khóa được duy trì theo thứ tự.
+- Có thể tìm khóa nhỏ nhất, lớn nhất hoặc phần tử kế tiếp.
+- Hỗ trợ truy vấn khoảng và duyệt khóa theo thứ tự.
+- Cận \(O(\log S)\) có thể được bảo đảm trong trường hợp xấu nhất với cây cân bằng.
+- Không phụ thuộc vào chất lượng phân bố của hàm băm theo cùng cách như bảng băm thông thường.
 
-Với cây cân bằng, tìm điểm bắt đầu của khoảng và duyệt `r` kết quả có thể thực hiện trong `O(log K+r)` thời gian.
+Nếu quy hoạch động cần truy vấn các trạng thái trong một khoảng, tìm trạng thái gần nhất hoặc duyệt các khóa có thứ tự, cây có thể phù hợp hơn bảng băm dù một lần tìm kiếm thường có hệ số chi phí lớn hơn.
 
-Bảng băm thường không cung cấp thứ tự này một cách tự nhiên. Nếu thuật toán quy hoạch động cần xử lý hoặc truy vấn các trạng thái theo thứ tự, chi phí `O(log K)` của cây có thể đáng đổi lấy khả năng đó.
+### 5.2. Chi phí so sánh khóa
+
+Phân tích \(O(\log S)\) thường giả sử một phép so sánh hai khóa có chi phí \(O(1)\). Nếu khóa là chuỗi dài \(L\), một phép so sánh có thể tốn \(O(L)\) trong trường hợp phải đọc nhiều ký tự. Khi đó tra cứu cây cân bằng có cận:
+
+\[
+O(L\log S)
+\]
+
+Tương tự, tính giá trị băm của chuỗi dài \(L\) thường tốn \(O(L)\). Vì vậy bảng băm không nhất thiết có chi phí thực tế \(O(1)\) theo độ dài khóa; cận kỳ vọng \(O(1)\) thường được hiểu sau khi đã tính hoặc có sẵn giá trị băm và giả định chi phí so sánh khóa hằng số.
 
 ## 6. So sánh ba cách lưu cache
 
-Gọi `U` là số khóa có thể biểu diễn trong miền chỉ số trực tiếp và `K` là số khóa thực tế được lưu.
+Giả sử có \(S\) trạng thái phân biệt, khóa và giá trị có kích thước cố định, số lần tra cứu là \(Q\), số lần ghi là \(U\).
 
-| Cấu trúc | Tra cứu | Chèn/cập nhật | Bộ nhớ | Đặc điểm |
+| Cấu trúc | Tra cứu | Ghi/cập nhật | Bảo đảm chính | Bộ nhớ điển hình |
 |---|---|---|---|---|
-| Mảng chỉ số trực tiếp | `Θ(1)` worst-case | `Θ(1)` nếu ô đã cấp phát | `Θ(U)` | Rất phù hợp với miền khóa nhỏ, đặc |
-| Bảng băm | `O(1)` kỳ vọng; `O(K)` worst-case trong mô hình va chạm thông thường | `O(1)` kỳ vọng khấu hao; có rehash | `Θ(K)` theo số khóa và bucket | Phù hợp khóa thưa hoặc tổng quát; không giữ thứ tự |
-| Cây cân bằng | `O(log K)` worst-case | `O(log K)` worst-case | `Θ(K)` | Giữ thứ tự và hỗ trợ truy vấn theo khoảng |
-| Mảng đã sắp xếp | `O(log K)` | `O(K)` worst-case khi chèn | `Θ(K)` | Hợp với dữ liệu ít thay đổi, tra cứu nhiều |
+| Mảng trực tiếp | \(O(1)\) | \(O(1)\) | Trường hợp xấu nhất trong mô hình RAM | \(O(N)\) ô của miền chỉ số |
+| Bảng băm | \(O(1)\) kỳ vọng | \(O(1)\) kỳ vọng/khấu hao | Phụ thuộc hàm băm, va chạm và tải bảng | \(O(S)\) theo số khóa, có thêm dung lượng dự phòng |
+| Cây tìm kiếm cân bằng | \(O(\log S)\) | \(O(\log S)\) | Cận xấu nhất logarit | \(O(S)\) nút |
+| Cây tìm kiếm không cân bằng | \(O(h)\), xấu nhất \(O(S)\) | \(O(h)\), xấu nhất \(O(S)\) | Phụ thuộc chiều cao thực tế | \(O(S)\) nút |
 
-Các cận trong bảng giả định thao tác phần tử hoặc khóa có chi phí hằng số. Nếu khóa dài, cần cộng chi phí tạo, băm hoặc so sánh khóa. Với bảng băm, `O(1)` là kỳ vọng theo giả định đã nêu; với cây cân bằng, `O(log K)` là cận xấu nhất theo số nút.
-
-## 7. Tác động đến tổng thời gian của quy hoạch động
-
-Chỉ biết chi phí một lần tra cứu chưa đủ để tính thời gian toàn thuật toán. Ta cần đếm số lần truy cập cache và số trạng thái phân biệt.
-
-Đặt:
-
-- `K`: số trạng thái phân biệt thực sự được tính và lưu.
-- `Q`: tổng số lần gọi cần kiểm tra cache, gồm cả hit và miss.
-- `E`: số cạnh chuyển trạng thái hoặc số yêu cầu gọi trạng thái con.
-- `C(s)`: chi phí tính trạng thái `s` ngoài tra cứu cache và lời gọi con.
-- `L(K)`: chi phí tra cứu một khóa.
-- `I(K)`: chi phí chèn kết quả cho một trạng thái mới.
-
-Một mô hình tổng quát là:
+Từ đó, phần thời gian quản lý cache có thể ước lượng:
 
 \[
-T=O\left(Q\,L(K)+\sum_{s\in S}C(s)+K\,I(K)\right),
+T_{\text{array}}=O(Q+U)
 \]
 
-trong đó `S` là tập `K` trạng thái được tính. Chi phí tạo khóa và xử lý kết quả cần được cộng thêm nếu không phải hằng số. Công thức này tính các lần tra cứu trên đường đi thực thi; chi phí khởi tạo toàn bộ mảng hoặc cấp phát cấu trúc ban đầu cần cộng riêng nếu có.
-
-Nếu mỗi trạng thái có số trạng thái con bị chặn bởi một hằng số, thường `Q=O(K)`. Nếu mỗi trạng thái có nhiều chuyển tiếp, `Q` có thể tỷ lệ với tổng số cạnh `E` trong đồ thị trạng thái. Khi đó:
-
-- Mảng trực tiếp: chi phí quản lý cache `O(Q+K)` sau khi cấp phát bảng.
-- Bảng băm: chi phí quản lý kỳ vọng `O(Q+K)` theo giả định băm và tải.
-- Cây cân bằng: chi phí quản lý `O((Q+K)log K)` trong trường hợp xấu nhất.
-
-Phần tính toán `C(s)` có thể lớn hơn chi phí tra cứu. Tuy nhiên, nếu mỗi trạng thái chỉ làm một lượng công việc nhỏ, chênh lệch giữa `O(1)` và `O(log K)` có thể quyết định bậc thời gian tổng thể.
-
-## 8. Ví dụ: memoization cho Fibonacci
-
-Xét định nghĩa:
-
 \[
-F(0)=0,\qquad F(1)=1,
+T_{\text{hash}}=O(Q+U)\quad\text{kỳ vọng}
 \]
 
-và:
-
 \[
-F(n)=F(n-1)+F(n-2),\qquad n\ge2.
+T_{\text{tree}}=O((Q+U)\log S)
 \]
 
-Phiên bản memoization:
+Các biểu thức trên chưa tính chi phí khởi tạo mảng, tính hàm băm, so sánh khóa có độ dài biến đổi, cấp phát nút hoặc công việc chuyển trạng thái.
 
-```text
-FIB(n):
-    if cache contains n:
-        return cache[n]
+## 7. Miền trạng thái dày: mảng thường là lựa chọn phù hợp
 
-    if n <= 1:
-        value = n
-    else:
-        value = FIB(n - 1) + FIB(n - 2)
-
-    cache[n] = value
-    return value
-```
-
-Giả sử `cache` ban đầu rỗng và mọi giá trị tính được, kể cả hai trường hợp cơ sở, đều được lưu.
-
-Có `K=n+1` trạng thái từ `0` đến `n`. Mỗi trạng thái, kể cả hai trạng thái cơ sở, được lưu sau lần tính đầu tiên. Mỗi trạng thái được tính tối đa một lần, và số lần gọi/tra cứu có bậc `O(n)`.
-
-- Với mảng `cache[0..n]`, mỗi tra cứu và ghi là `Θ(1)`; tổng thời gian là `Θ(n)` trong mô hình phép cộng số nguyên có chi phí hằng.
-- Với bảng băm, tổng thời gian kỳ vọng là `Θ(n)` nếu khóa nguyên có băm và so sánh hằng số, hệ số tải được kiểm soát.
-- Với cây cân bằng, mỗi tra cứu và chèn là `O(log n)`; tổng chi phí quản lý là `O(n log n)`.
-
-Các cận trên giả định phép cộng và lưu giá trị Fibonacci có chi phí `Θ(1)` theo mô hình số nguyên một từ. Nếu số nguyên có độ dài tùy ý, `F(i)` có `Θ(i)` bit. Phép cộng ở trạng thái `i` có thể cần `Θ(i)` thao tác bit, nên tổng chi phí cộng cho `i=1,...,n` là `Θ(n²)` bit operations. Nếu cache lưu mọi giá trị `F(0),...,F(n)`, tổng dung lượng các giá trị cũng là `Θ(n²)` bit. Đệ quy top-down còn dùng ngăn xếp sâu `Θ(n)` khung; nếu mỗi khung có kích thước hằng số từ, phần ngăn xếp là `Θ(n)` từ, ngoài bộ nhớ dành cho các số nguyên lớn.
-
-## 9. Ví dụ: quy hoạch động trên hai chuỗi
-
-Khoảng cách chỉnh sửa giữa hai chuỗi độ dài `n` và `m` có thể dùng trạng thái `D(i,j)`, biểu diễn chi phí biến đổi `i` ký tự đầu của chuỗi thứ nhất thành `j` ký tự đầu của chuỗi thứ hai. Mỗi trạng thái phụ thuộc tối đa ba trạng thái:
+Một miền trạng thái được gọi là dày khi phần lớn các trạng thái có thể được truy cập đều có khả năng xuất hiện trong quá trình tính toán. Ví dụ, bài toán đường đi trên lưới \(n\times m\) có trạng thái:
 
 \[
-D(i,j)=\min\begin{cases}
-D(i-1,j)+1,\\
-D(i,j-1)+1,\\
-D(i-1,j-1)+cost(i,j).
+dp[i][j]=\text{số đường đi đến ô }(i,j)
+\]
+
+với \(0\leq i<n\), \(0\leq j<m\). Nếu mỗi ô đều được xét, ta có \(S=nm\) trạng thái và có thể dùng mảng hai chiều:
+
+~~~text
+for i = 0 to n - 1:
+    for j = 0 to m - 1:
+        if i == 0 and j == 0:
+            dp[i][j] = 1
+        else:
+            from_top = dp[i - 1][j] if i > 0 else 0
+            from_left = dp[i][j - 1] if j > 0 else 0
+            dp[i][j] = from_top + from_left
+~~~
+
+Mỗi ô đọc tối đa hai ô trước đó và ghi một lần. Truy cập mảng là \(O(1)\), nên:
+
+\[
+T(n,m)=O(nm),\qquad M(n,m)=O(nm)
+\]
+
+Nếu chỉ cần giữ hàng hiện tại và hàng trước, có thể giảm bộ nhớ xuống \(O(m)\) khi thứ tự duyệt cho phép. Dù vậy, mảng toàn phần thường đơn giản, có tính cục bộ bộ nhớ tốt và dễ kiểm tra.
+
+## 8. Miền trạng thái thưa: bảng băm có thể tiết kiệm bộ nhớ
+
+Một miền trạng thái có thể rất lớn nhưng chỉ một phần nhỏ trạng thái thực sự đạt được. Ví dụ, trong một bài toán tìm đường trên đồ thị lớn, chỉ một tập nhỏ các đỉnh có thể được đi tới từ nguồn. Nếu cấp phát mảng cho toàn bộ đỉnh và toàn bộ tổ hợp tham số, phần lớn ô có thể không bao giờ được dùng.
+
+Gọi \(N\) là số trạng thái có thể mã hóa trong toàn miền và \(S\) là số trạng thái thực sự được thăm, với \(S\ll N\). So sánh:
+
+- Mảng trực tiếp thường cần \(O(N)\) ô, kể cả khi chỉ dùng \(S\) ô.
+- Bảng băm thường cần \(O(S)\) mục dữ liệu, cộng dung lượng dự phòng.
+- Cây cân bằng cũng cần \(O(S)\) nút và cho phép duyệt trạng thái theo thứ tự.
+
+Với bảng băm có tra cứu kỳ vọng \(O(1)\), tổng chi phí cache có thể là \(O(Q+U)\) kỳ vọng. Cây cân bằng cho cận \(O((Q+U)\log S)\), đổi lại có thứ tự và cận xấu nhất rõ ràng.
+
+Tuy nhiên, “thưa” không tự động có nghĩa bảng băm tốt hơn. Nếu khóa phức tạp, chi phí băm lớn hoặc số trạng thái thực tế gần bằng toàn miền, mảng có thể nhanh và gọn hơn. Cần so sánh cả số trạng thái dự kiến, chi phí khởi tạo và hành vi truy cập.
+
+## 9. Ví dụ: bài toán tổng con với miền tổng lớn
+
+Cho các số nguyên dương \(a_1,\ldots,a_n\). Ta muốn biết có thể chọn một tập con có tổng bằng \(s\) hay không. Một trạng thái thường dùng là:
+
+\[
+DP(i,s)=
+\begin{cases}
+\text{true},&\text{có thể đạt tổng }s\text{ từ }i\text{ phần tử đầu}\\
+\text{false},&\text{ngược lại}
 \end{cases}
 \]
 
-Các điều kiện biên là `D(i,0)=i` và `D(0,j)=j`, tương ứng với việc xóa hoặc chèn khi một tiền tố rỗng. Với khoảng cách chỉnh sửa chuẩn, `cost(i,j)=0` nếu hai ký tự đang xét giống nhau và bằng `1` nếu chúng khác nhau.
-
-Có tối đa `(n+1)(m+1)=Θ(nm)` trạng thái và mỗi trạng thái có số chuyển tiếp hằng số. Vì vậy, `Q=Θ(nm)`.
-
-- **Mảng hai chiều:** Tra cứu `D(i,j)` trong `Θ(1)`, thời gian `Θ(nm)` và bộ nhớ `Θ(nm)`.
-- **Bảng băm:** Nếu chỉ một phần nhỏ trạng thái được chạm tới, có thể chỉ lưu `K` trạng thái thực sự cần; thời gian quản lý kỳ vọng `O(Q+K)`, bộ nhớ `Θ(K)`.
-- **Cây cân bằng:** Lưu `K` trạng thái thưa với tra cứu `O(log K)`, nên chi phí quản lý có thể là `O(Q log K)`.
-
-Với phiên bản tính đầy đủ mọi trạng thái, mảng thường có lợi thế nhờ truy cập trực tiếp và bố trí liên tục. Nếu không gian trạng thái rất lớn nhưng chỉ một phần nhỏ có thể đạt tới, cache thưa bằng bảng băm hoặc cây có thể tiết kiệm bộ nhớ.
-
-## 10. Chọn cấu trúc theo đặc điểm trạng thái
-
-### 10.1. Chọn mảng khi miền trạng thái nhỏ và đặc
-
-Mảng thường là lựa chọn tốt khi:
-
-- Khóa là chỉ số nguyên hoặc có thể ánh xạ sang chỉ số nguyên.
-- Cận trên miền trạng thái đã biết và không quá lớn.
-- Phần lớn ô có khả năng được dùng.
-- Cần truy cập nhanh, đơn giản và có bố trí bộ nhớ liên tục.
-
-Ví dụ: Fibonacci, bài toán ba lô với sức chứa vừa phải, bảng khoảng cách chỉnh sửa hoặc DP trên lưới kích thước đã biết.
-
-### 10.2. Chọn bảng băm khi trạng thái thưa hoặc khóa phức tạp
-
-Bảng băm phù hợp khi:
-
-- Không gian trạng thái tiềm năng rất lớn.
-- Chỉ một phần nhỏ trạng thái thực sự được truy cập.
-- Khóa là bộ nhiều thành phần, chuỗi hoặc đối tượng có thể băm.
-- Không cần duyệt trạng thái theo thứ tự.
-
-Ví dụ: tìm kiếm trạng thái trong bài toán trò chơi, DP trên mặt nạ bit với tập trạng thái đạt được thưa, hoặc trạng thái có tham số không nằm trong miền chỉ số nhỏ.
-
-### 10.3. Chọn cây khi cần thứ tự hoặc cận xấu nhất ổn định
-
-Cây cân bằng phù hợp khi:
-
-- Cần tra cứu theo khoảng hoặc tìm khóa gần nhất.
-- Cần duyệt các trạng thái theo thứ tự.
-- Muốn có cận `O(log K)` cho tra cứu và chèn trong trường hợp xấu nhất.
-- Số trạng thái không quá lớn đến mức chi phí con trỏ và nút trở thành vấn đề đáng kể.
-
-Nếu chỉ cần kiểm tra một khóa có tồn tại hay không và không cần thứ tự, bảng băm thường có chi phí kỳ vọng thấp hơn.
-
-### 10.4. Nén tọa độ để dùng mảng cho khóa thưa
-
-Nếu biết trước danh sách `K` khóa khác nhau nhưng giá trị khóa rất lớn, có thể sắp xếp và nén tọa độ (*coordinate compression*):
-
-1. Thu thập các khóa có thể xuất hiện.
-2. Sắp xếp và loại trùng.
-3. Gán mỗi khóa một chỉ số từ `0` đến `K-1`.
-4. Dùng mảng `cache[0..K-1]` để lưu kết quả.
-
-Chi phí tiền xử lý thường là `O(K log K)`. Sau khi có danh sách khóa đã sắp xếp, tìm hạng bằng tìm kiếm nhị phân tốn `O(log K)`; nếu xây thêm bảng băm ánh xạ khóa sang hạng, tra cứu có thể là `O(1)` kỳ vọng. Nén tọa độ tiết kiệm vùng nhớ mảng nhưng không tự động làm chi phí tìm khóa bằng hằng số; phải tính chi phí ánh xạ.
-
-## 11. Bộ nhớ và chi phí khởi tạo cache
-
-Tra cứu `O(1)` không có nghĩa toàn bộ cấu trúc mảng miễn phí. Nếu tạo và khởi tạo `U` ô trước khi tính, chi phí khởi tạo là `Θ(U)` thời gian và bộ nhớ `Θ(U)`. Với một miền trạng thái rất lớn nhưng chỉ có `K` trạng thái thực sự cần, khoản khởi tạo này có thể lấn át công việc tính toán.
-
-Với bảng băm hoặc cây, bộ nhớ thường tỷ lệ với số khóa đã lưu `K`, cộng phần dung lượng dự phòng hoặc metadata. Bảng băm có thể giữ nhiều bucket rỗng để kiểm soát hệ số tải; cây có thêm con trỏ, màu hoặc thông tin cân bằng. Vì thế, dù cả hai có bộ nhớ `Θ(K)`, hệ số bộ nhớ thực tế có thể khác đáng kể.
-
-Nếu kết quả cache có kích thước thay đổi theo trạng thái, chẳng hạn mỗi khóa lưu một chuỗi hoặc một tập con, không gian không chỉ là `Θ(K)` khóa. Cần cộng kích thước toàn bộ giá trị:
+Chuyển trạng thái:
 
 \[
-S_{cache}=\Theta\left(\sum_{s\in S}(size(key_s)+size(value_s))\right)
+DP(i,s)=DP(i-1,s)\lor DP(i-1,s-a_i)
 \]
 
-và phần cấu trúc quản lý tương ứng.
+với nhánh thứ hai chỉ hợp lệ khi \(s\geq a_i\).
 
-## 12. Cache có giới hạn dung lượng và việc loại bỏ kết quả
+Điều kiện cơ sở là \(DP(0,0)=\text{true}\) và \(DP(0,s)=\text{false}\) với \(s>0\): không chọn phần tử nào thì chỉ đạt được tổng 0.
 
-Một số hệ thống chỉ giữ tối đa `M` kết quả gần đây. Khi cache đầy, một chính sách như LRU (*Least Recently Used*) có thể loại bỏ trạng thái ít được dùng gần đây nhất. Điều này làm giảm bộ nhớ xuống `O(M)`, nhưng có thể khiến thuật toán phải tính lại trạng thái đã bị loại.
+Nếu tổng mục tiêu \(W\) vừa phải, mảng Boolean kích thước \((n+1)(W+1)\) cho truy cập \(O(1)\) và bộ nhớ \(O(nW)\). Mỗi trạng thái có tối đa hai chuyển, nên thời gian là \(O(nW)\).
 
-Nếu thuật toán quy hoạch động dựa vào giả định mỗi trạng thái chỉ được tính một lần, việc loại bỏ tùy tiện có thể làm mất bảo đảm thời gian đã phân tích. Kết quả vẫn có thể đúng nếu tính lại trạng thái luôn cho cùng kết quả, nhưng tổng thời gian có thể tăng mạnh do tính lặp lại. Khi cần bảo đảm mỗi trạng thái chỉ tính một lần, phải giữ cache đủ lâu hoặc dùng lịch tính toán bottom-up để giải phóng những trạng thái không còn cần thiết một cách có chứng minh.
+Nếu \(W\) rất lớn nhưng chỉ có ít tổng trung gian thực sự xuất hiện, có thể dùng bảng băm với khóa là cặp \((i,s)\), hoặc một ánh xạ từ \(s\) đến giá trị cho từng lớp \(i\). Khi đó bộ nhớ phụ thuộc số trạng thái đạt được \(S\), không phải toàn bộ \(nW\). Tra cứu kỳ vọng \(O(1)\), nhưng có thêm chi phí tạo khóa và băm.
 
-## 13. Những lỗi thường gặp
+Ví dụ này minh họa một quyết định thiết kế:
 
-- **Cho rằng mọi cache đều tra cứu `O(1)`:** Chỉ mảng trực tiếp có cận hằng theo mô hình phù hợp; bảng băm thường là kỳ vọng; cây cân bằng là `O(log K)`.
-- **Bỏ qua miền khóa:** Mảng có thể lãng phí `Θ(U)` ô khi chỉ có `K` trạng thái thưa.
-- **Không tính khởi tạo mảng:** Khởi tạo toàn bộ bảng có thể tốn `Θ(U)` thời gian.
-- **Bỏ qua va chạm bảng băm:** Cận xấu nhất có thể lớn hơn nhiều so với kỳ vọng.
-- **Nhầm chi phí kỳ vọng với khấu hao:** Rehash là chi phí đắt theo từng lần nhưng có thể được phân bổ; va chạm là vấn đề khác.
-- **Gọi cây bất kỳ là cây cân bằng:** Cây lệch có thể có tra cứu `O(K)`.
-- **Không tính chi phí tạo và so sánh khóa:** Khóa chuỗi hoặc bitset dài không nhất thiết có thao tác hằng số.
-- **Chỉ đếm số trạng thái mà quên số lần tra cứu:** Một trạng thái có thể được yêu cầu từ nhiều trạng thái cha.
-- **Không cộng chi phí chèn:** Cache miss thường dẫn đến một thao tác ghi kết quả.
-- **Quên chi phí bộ nhớ của giá trị:** Một khóa có thể lưu kết quả lớn hơn một ô vô hướng.
-- **Dùng cache có loại bỏ nhưng vẫn khẳng định mỗi trạng thái tính một lần:** Trạng thái bị loại có thể phải tính lại.
-- **So sánh cấu trúc khác giả định:** Cần thống nhất miền khóa, số trạng thái, số lần truy cập và yêu cầu thứ tự.
+- Miền nhỏ và dày: mảng thường có lợi.
+- Miền lớn và thưa: bảng băm có thể tiết kiệm nhiều ô.
+- Cần duyệt các tổng theo thứ tự hoặc truy vấn khoảng: cây cân bằng có thể thuận tiện.
 
-## 14. Quy trình phân tích và lựa chọn
+Kết quả đúng của quy hoạch động không đổi theo cấu trúc lưu cache, miễn là mỗi khóa đại diện đúng một trạng thái và các thao tác đọc/ghi tuân thủ cùng quy tắc chuyển trạng thái.
 
-Khi thiết kế cache cho một thuật toán quy hoạch động, hãy làm theo các bước:
+## 10. Chi phí tổng thể của memoization
 
-1. Xác định đầy đủ các tham số tạo nên một trạng thái và cách chuẩn hóa khóa.
-2. Ước lượng số trạng thái tiềm năng `U` và số trạng thái thực sự đạt tới `K`.
-3. Đếm tổng số yêu cầu tra cứu `Q` hoặc số chuyển tiếp `E`.
-4. Kiểm tra khóa có thể ánh xạ trực tiếp vào mảng hay không.
-5. Nếu dùng bảng băm, nêu giả định về hàm băm, va chạm và hệ số tải; ghi rõ cận kỳ vọng và cận xấu nhất.
-6. Nếu dùng cây, xác nhận cây có tự cân bằng và có cần thứ tự khóa hay truy vấn khoảng không.
-7. Tính chi phí khởi tạo, tra cứu, chèn, tạo khóa và tính trạng thái.
-8. Tính bộ nhớ cho khóa, giá trị, bucket/nút, bảng và ngăn xếp đệ quy.
-9. Cộng chi phí cache vào tổng chi phí của các chuyển trạng thái.
-10. Nếu dùng cache giới hạn, đánh giá số lần tính lại do loại bỏ kết quả.
+Giả sử thuật toán có \(S\) trạng thái phân biệt. Mỗi trạng thái khi được tính lần đầu:
 
-## 15. Kết luận
+1. Tra cứu để xem kết quả đã có chưa.
+2. Duyệt tối đa \(d\) chuyển trạng thái.
+3. Tra cứu các trạng thái con.
+4. Kết hợp các giá trị.
+5. Ghi kết quả vào cache.
 
-Chi phí tra cứu cache là một phần của thời gian chạy quy hoạch động. Mảng chỉ số trực tiếp cho truy cập `Θ(1)` và phù hợp với miền trạng thái nhỏ, đặc, nhưng cần bộ nhớ theo toàn bộ miền. Bảng băm thường cho tra cứu `O(1)` kỳ vọng và chèn `O(1)` kỳ vọng khấu hao, phù hợp khóa tổng quát hoặc trạng thái thưa, nhưng phải xét va chạm, hệ số tải và chi phí rehash. Cây tìm kiếm cân bằng cho cận `O(log K)` trong trường hợp xấu nhất và giữ thứ tự khóa, đổi lại có thêm chi phí quản lý nút.
+Nếu chi phí kết hợp và xử lý mỗi chuyển là \(O(1)\), số lần tra cứu là \(O(dS)\), số lần ghi là \(O(S)\). Với cấu trúc có chi phí tra cứu \(L(S)\) và ghi \(W(S)\):
 
-Khi chọn cấu trúc, hãy nhìn vào số trạng thái phân biệt, số lần tra cứu, kích thước miền khóa và yêu cầu truy vấn. Để phân tích tổng thời gian, cần cộng chi phí tạo khóa, tra cứu, tính trạng thái và chèn kết quả; để phân tích bộ nhớ, cần tính cả khóa, giá trị và phần cấu trúc phụ. Một lựa chọn cache phù hợp giúp quy hoạch động tránh tính lặp mà vẫn giữ chi phí thời gian và bộ nhớ trong giới hạn dự kiến.
+\[
+T(S)=O(Sd\,L(S)+S\,W(S)+Sd)
+\]
+
+Nếu \(d=O(1)\), ta có:
+
+- Mảng: \(O(S)\) sau khi đã tính chi phí cấp phát hoặc khởi tạo miền.
+- Bảng băm: \(O(S)\) kỳ vọng, với giả định băm phù hợp.
+- Cây cân bằng: \(O(S\log S)\).
+
+Nếu mỗi trạng thái có \(d(S)\) chuyển, phải giữ tham số này:
+
+\[
+T(S)=O(Sd(S)L(S)+S W(S))
+\]
+
+Không nên chỉ đếm số trạng thái mà bỏ qua số cạnh chuyển trạng thái. Một đồ thị trạng thái có \(S\) nút nhưng rất nhiều chuyển có thể tốn nhiều thời gian để duyệt các chuyển, ngay cả khi tra cứu cache là hằng số.
+
+## 11. Memoization không loại bỏ mọi chi phí lặp
+
+Cache ngăn việc tính lại kết quả của một trạng thái đã hoàn thành, nhưng không có nghĩa mọi công việc liên quan đến trạng thái chỉ xảy ra một lần.
+
+Ví dụ, một trạng thái có thể được yêu cầu từ hàng nghìn trạng thái cha. Mỗi lần yêu cầu vẫn cần tra cứu khóa. Nếu dùng cây cân bằng, tất cả những lần tra cứu này đều có thể tốn \(O(\log S)\). Cache tránh tính lại phép kết hợp đắt tiền nhưng không xóa chi phí truy cập.
+
+Ngoài ra:
+
+- Tạo khóa mới cho mỗi lần gọi có thể tốn thời gian và cấp phát bộ nhớ.
+- Băm một bộ khóa hoặc chuỗi dài có thể tốn thời gian theo độ dài khóa.
+- So sánh hai khóa trong cây có thể tốn thời gian theo số thành phần.
+- Sao chép giá trị kết quả lớn có thể chi phối chi phí dù tra cứu khóa là \(O(1)\).
+
+Do đó, mô hình đầy đủ có thể cần thêm \(C_{\text{key}}\), \(C_{\text{combine}}\) và \(C_{\text{copy}}\):
+
+\[
+T=O\left(
+Q(L(S)+C_{\text{key}})+
+U(W(S)+C_{\text{copy}})+
+\sum_{\text{state}}C_{\text{combine}}
+\right)
+\]
+
+Đây là lý do cùng một cấu trúc cache có thể hoạt động rất khác nhau khi khóa là số nguyên nhỏ so với khóa là chuỗi dài hoặc cấu trúc phức tạp.
+
+## 12. Bảo đảm đúng đắn của khóa cache
+
+Một cache chỉ đúng nếu khóa phân biệt chính xác các trạng thái có ý nghĩa khác nhau. Nếu hai trạng thái khác nhau bị ánh xạ thành cùng khóa, kết quả của trạng thái này có thể được trả cho trạng thái kia.
+
+Ví dụ, một bài toán có trạng thái \((i,\text{remaining},\text{mode})\). Nếu chỉ dùng \(i\) làm khóa mà bỏ remaining và mode, hai trạng thái có cùng vị trí nhưng khác tài nguyên còn lại hoặc khác chế độ có thể bị gộp nhầm.
+
+Một thiết kế khóa cần bảo đảm:
+
+- **Đầy đủ:** chứa mọi thành phần ảnh hưởng đến kết quả trạng thái.
+- **Ổn định:** cùng một trạng thái luôn tạo cùng khóa trong suốt thời gian lưu.
+- **Không nhập nhằng:** hai trạng thái khác nhau không bị mã hóa thành cùng một khóa.
+- **Có thể so sánh:** cấu trúc dữ liệu có thể xác định khóa bằng nhau hoặc thứ tự giữa chúng.
+
+Va chạm băm không làm sai kết quả nếu bảng băm vẫn kiểm tra khóa thực sự bằng nhau trước khi trả giá trị. Va chạm chỉ làm tăng chi phí. Ngược lại, một phép mã hóa khóa mất thông tin có thể gây lỗi đúng đắn, dù bảng băm hoạt động hoàn hảo.
+
+## 13. Trạng thái chưa tính, đang tính và đã tính
+
+Trong đệ quy có chu trình hoặc đồ thị trạng thái tổng quát, chỉ lưu giá trị sau khi tính xong có thể chưa đủ để phát hiện lời gọi quay lại chính trạng thái đang được xử lý.
+
+Một cache có thể cần ba trạng thái:
+
+| Trạng thái đánh dấu | Ý nghĩa | Hành động khi tra cứu |
+|---|---|---|
+| Chưa thăm | Chưa bắt đầu tính | Bắt đầu giải trạng thái |
+| Đang tính | Lời gọi hiện tại chưa hoàn tất | Phát hiện phụ thuộc vòng hoặc xử lý theo quy tắc bài toán |
+| Đã tính | Có kết quả hoàn chỉnh | Trả về kết quả đã lưu |
+
+Với quy hoạch động trên một thứ tự phụ thuộc không chu trình, chẳng hạn mỗi trạng thái con có chỉ số nhỏ hơn, trạng thái đang tính thường không được gặp lại qua một đường phụ thuộc hợp lệ. Với đồ thị có chu trình, cần phân tích riêng tính dừng và ngữ nghĩa của chu trình; memoization đơn giản không tự giải quyết được nó.
+
+Giá trị Boolean false cũng có thể là kết quả hợp lệ. Không nên dùng riêng false để biểu thị “chưa tính”, vì như vậy không phân biệt được trạng thái đã tính cho kết quả sai với trạng thái chưa được xử lý. Có thể dùng mảng known riêng, giá trị đặc biệt không nằm trong miền kết quả, hoặc một kiểu dữ liệu biểu diễn rõ ba trạng thái.
+
+## 14. Cây cân bằng, thứ tự trạng thái và truy vấn khoảng
+
+Một số bài quy hoạch động cần tìm trạng thái tốt nhất trong một khoảng khóa, thay vì chỉ tìm đúng một khóa. Ví dụ, thuật toán có thể cần giá trị lớn nhất trong các trạng thái có tham số \(x\) nằm trong đoạn \([l,r]\).
+
+Mảng có thể hỗ trợ truy cập trực tiếp nếu miền chỉ số nhỏ; nếu cần truy vấn khoảng, có thể kết hợp với cấu trúc chuyên dụng như cây phân đoạn. Cây tìm kiếm cân bằng hỗ trợ tìm phần tử kế cận, duyệt khóa theo thứ tự và một số truy vấn có cận logarit, nhưng truy vấn tổng hợp có thể cần thông tin bổ sung ở mỗi nút.
+
+Không nên nhầm một cây tìm kiếm cân bằng đơn giản với cây phân đoạn hoặc cây Fenwick. Cây tìm kiếm cung cấp thứ tự khóa; cây phân đoạn và Fenwick lưu thông tin tổng hợp trên đoạn hoặc tiền tố. Nếu bài toán cần truy vấn tổng, cực trị hoặc phép gộp trên khoảng, cấu trúc phải được chọn theo phép toán cần hỗ trợ.
+
+Trong trường hợp chỉ cần tra cứu chính xác một trạng thái và không cần thứ tự, bảng băm thường là lựa chọn tự nhiên cho miền thưa. Nếu cần cận xấu nhất và truy vấn có thứ tự, cây cân bằng phù hợp hơn.
+
+## 15. Ảnh hưởng của tính cục bộ bộ nhớ và chi phí thực tế
+
+Hai cấu trúc có cùng bậc thời gian lý thuyết vẫn có thể có thời gian thực tế khác nhau:
+
+- Mảng lưu các phần tử liên tiếp hoặc gần nhau, thường có tính cục bộ bộ nhớ tốt.
+- Bảng băm có thể truy cập vị trí phân tán và cần xử lý va chạm.
+- Cây tìm kiếm thường đi qua nhiều nút được cấp phát riêng, có thể gây nhiều lần truy cập bộ nhớ không liên tiếp.
+
+Các yếu tố này ảnh hưởng đến cache CPU, số lần nạp dữ liệu và chi phí cấp phát. Ký pháp \(O(1)\) hoặc \(O(\log S)\) không mô tả đầy đủ độ trễ bộ nhớ hay hệ số hằng.
+
+Khi đo thực nghiệm, nên ghi lại:
+
+- Số trạng thái được tính và số lần tra cứu.
+- Tỉ lệ cache hit và cache miss.
+- Kích thước bảng, số khóa và hệ số tải.
+- Độ dài hoặc kích thước khóa.
+- Thời gian khởi tạo, cấp phát và mở rộng cấu trúc.
+- Bộ nhớ đỉnh và số byte lưu cho mỗi trạng thái.
+- Phiên bản cấu trúc dữ liệu, môi trường chạy và kích thước đầu vào.
+
+Để so sánh công bằng, dùng cùng tập trạng thái, cùng quy tắc chuyển và cùng cách tính kết quả. Đo riêng thời gian khởi tạo và thời gian truy cập có thể giúp xác định phần chi phí nào chi phối.
+
+## 16. Cách lựa chọn cấu trúc cache
+
+Có thể dùng các câu hỏi sau để lựa chọn:
+
+**Miền trạng thái có chỉ số nguyên nhỏ và liên tục không?** Nếu có, mảng thường cho truy cập nhanh và đơn giản. Cần kiểm tra tổng số ô có vừa bộ nhớ không.
+
+**Chỉ một phần nhỏ miền trạng thái có thể đạt được?** Bảng băm hoặc cây có thể tránh cấp phát các ô không dùng. Ước lượng số trạng thái thực sự \(S\), không chỉ kích thước toàn miền \(N\).
+
+**Có cần thứ tự khóa hoặc truy vấn khoảng không?** Cây cân bằng hoặc cấu trúc truy vấn đoạn có thể phù hợp hơn bảng băm.
+
+**Có yêu cầu cận trường hợp xấu nhất không?** Mảng trực tiếp và cây cân bằng có cận tra cứu rõ ràng trong mô hình tương ứng. Bảng băm thông thường chủ yếu cho cận kỳ vọng.
+
+**Khóa có đắt để băm hoặc so sánh không?** Cân nhắc mã hóa khóa một lần, dùng chỉ số nguyên gọn hoặc lưu giá trị băm đã tính nếu tính đúng đắn và vòng đời khóa cho phép.
+
+**Có cần duyệt hoặc xóa trạng thái theo thứ tự không?** Cây có thể hỗ trợ thao tác này thuận tiện hơn. Nếu chỉ tra cứu chính xác và cập nhật, bảng băm thường đơn giản hơn.
+
+Không có cấu trúc tốt nhất trong mọi bài toán. Quyết định phụ thuộc mật độ trạng thái, số lần truy cập, chi phí khóa, yêu cầu bảo đảm và giới hạn bộ nhớ.
+
+## 17. Ví dụ so sánh ba cấu trúc trên cùng một tập trạng thái
+
+Giả sử một bài toán có \(S=100\,000\) trạng thái phân biệt. Mỗi trạng thái có tối đa 3 chuyển, và mỗi chuyển cần tra cứu một trạng thái con. Khi đó số lần tra cứu có cận \(Q=O(3S)=O(S)\), số lần ghi là \(U=O(S)\).
+
+- **Mảng:** nếu miền trạng thái có đúng khoảng 100.000 chỉ số hợp lệ, phần truy cập và ghi là \(O(S)\), nhưng cần cấp phát và có thể khởi tạo toàn bộ miền.
+- **Bảng băm:** nếu chỉ lưu trạng thái được thăm, bộ nhớ theo \(S\) khóa và thời gian truy cập kỳ vọng \(O(S)\) cho toàn bộ lần chạy. Cần tính chi phí băm, va chạm và mở rộng.
+- **Cây cân bằng:** mỗi lần tra cứu hoặc ghi có cận \(O(\log S)\), nên phần quản lý cache có cận \(O(S\log S)\). Đổi lại, khóa được duy trì theo thứ tự và cận không phụ thuộc phân bố băm.
+
+Với \(S=100\,000\), \(\log_2 S\) xấp xỉ 17. Con số này gợi ý số mức so sánh của cây cân bằng, nhưng không phải dự đoán thời gian thực chính xác: mỗi mức còn có chi phí nạp nút, so sánh khóa và nhánh điều khiển. Bảng băm có thể cần ít bước trung bình hơn, nhưng hiệu năng phụ thuộc tải và chất lượng hàm băm.
+
+Ví dụ này không kết luận cấu trúc nào luôn nhanh hơn. Nó cho thấy cận tiệm cận và các chi phí phụ phải được xem cùng nhau.
+
+## 18. Quy trình phân tích chi phí tra cứu cache
+
+Khi phân tích một thuật toán quy hoạch động, hãy thực hiện:
+
+1. Xác định đầy đủ các thành phần tạo nên một trạng thái.
+2. Đếm hoặc chặn số trạng thái phân biệt \(S\).
+3. Đếm số lần một trạng thái được yêu cầu, tức số lần tra cứu \(Q\).
+4. Đếm số lần ghi hoặc cập nhật \(U\).
+5. Xác định cấu trúc lưu cache và cận tra cứu, ghi tương ứng.
+6. Tính chi phí khởi tạo, mở rộng, tạo khóa, băm và so sánh nếu đáng kể.
+7. Tính bộ nhớ cho số khóa, giá trị, dấu đã tính và dung lượng dự phòng.
+8. Cộng chi phí duyệt chuyển trạng thái và tính toán giá trị.
+9. Phân biệt cận kỳ vọng với cận trường hợp xấu nhất.
+10. Kiểm tra bằng đo thực nghiệm khi cần so sánh các lựa chọn triển khai.
+
+Một biểu thức tổng quát hữu ích là:
+
+\[
+T=O(Q\,L(S)+U\,W(S)+C_{\text{transitions}}+C_{\text{init}})
+\]
+
+Trong đó \(C_{\text{transitions}}\) là chi phí duyệt và xử lý các chuyển trạng thái, còn \(C_{\text{init}}\) là chi phí khởi tạo cấu trúc lưu trữ. Biểu thức này giúp tránh việc kết luận độ phức tạp chỉ từ số trạng thái.
+
+## 19. Những lỗi thường gặp
+
+- **Cho rằng memoization làm mọi thao tác thành \(O(1)\).** Cache chỉ tránh tính lại trạng thái; tra cứu vẫn có chi phí.
+- **Đồng nhất số trạng thái với số lần tra cứu.** Một trạng thái có thể được yêu cầu từ nhiều trạng thái cha.
+- **Gọi bảng băm là \(O(1)\) trong mọi trường hợp.** Cận thông thường là kỳ vọng và phụ thuộc giả định về va chạm, hàm băm và hệ số tải.
+- **Gọi mọi cây tìm kiếm là \(O(\log S)\).** Cây không cân bằng có thể cao đến \(S\).
+- **Bỏ qua chi phí khởi tạo mảng.** Truy cập từng ô \(O(1)\) không có nghĩa cấp phát và khởi tạo toàn bảng là \(O(1)\).
+- **Cấp phát mảng cho miền rất thưa.** Bộ nhớ có thể tỷ lệ với toàn bộ miền \(N\) thay vì số trạng thái thực \(S\).
+- **Dùng khóa thiếu thành phần.** Hai trạng thái khác nhau có thể bị gộp và trả về kết quả sai.
+- **Bỏ qua chi phí băm hoặc so sánh khóa dài.** \(O(1)\) thường giả định khóa có kích thước cố định.
+- **Dùng giá trị kết quả làm dấu chưa tính.** Một kết quả hợp lệ có thể trùng giá trị đánh dấu.
+- **Quên chi phí mở rộng bảng băm.** Một lần chèn có thể tốn \(O(S)\), dù chi phí chèn khấu hao có thể là \(O(1)\).
+- **Chỉ đo thời gian mà không đo bộ nhớ.** Một cấu trúc có thể nhanh hơn nhưng tốn nhiều dung lượng hoặc cấp phát nhiều đối tượng.
+
+## 20. Bài tập tự luyện
+
+**Bài 1.** Một thuật toán quy hoạch động có \(S\) trạng thái. Mỗi trạng thái thực hiện tối đa 4 lần tra cứu trạng thái con và ghi kết quả một lần. Nếu dùng mảng với truy cập \(O(1)\), hãy cho cận thời gian của phần quản lý cache, bỏ qua chi phí tính giá trị.
+
+**Gợi ý đáp án:** Có \(Q=O(4S)=O(S)\) lần tra cứu và \(U=O(S)\) lần ghi. Mỗi thao tác \(O(1)\), nên phần quản lý cache là \(O(S)\), chưa tính khởi tạo mảng nếu miền có nhiều ô chưa dùng.
+
+**Bài 2.** Cùng bài toán trên dùng cây tìm kiếm cân bằng. Cận phần quản lý cache thay đổi thế nào?
+
+**Gợi ý đáp án:** Mỗi lần tra cứu và ghi có cận \(O(\log S)\). Với \(O(S)\) thao tác, tổng là \(O(S\log S)\). Cây cung cấp cận trường hợp xấu nhất logarit và duy trì thứ tự khóa.
+
+**Bài 3.** Một miền có \(N=10^8\) trạng thái có thể có, nhưng chỉ \(S=10^4\) trạng thái được thăm. Vì sao bảng băm có thể tiết kiệm bộ nhớ so với mảng trực tiếp? Nêu một hạn chế của lựa chọn đó.
+
+**Gợi ý đáp án:** Mảng cần không gian tỷ lệ với \(N\), còn bảng băm chỉ lưu các khóa đã thăm nên bộ nhớ theo \(S\) cộng dung lượng dự phòng. Hạn chế là tra cứu chỉ có cận kỳ vọng \(O(1)\) trong mô hình thông thường; va chạm hoặc khóa đắt để băm có thể làm tăng chi phí.
+
+**Bài 4.** Trạng thái DP là bộ \((i,j,\text{mode})\). Một lập trình viên chỉ dùng \(i\) làm khóa cache. Hãy giải thích lỗi có thể xảy ra.
+
+**Gợi ý đáp án:** Hai trạng thái có cùng \(i\) nhưng khác \(j\) hoặc mode có thể có kết quả khác nhau. Dùng riêng \(i\) làm khóa khiến cache gộp các trạng thái không tương đương và có thể trả kết quả sai. Khóa phải chứa mọi thành phần ảnh hưởng đến giá trị trạng thái.
+
+## Kết luận
+
+Chi phí tra cứu bộ nhớ đệm là một thành phần thực sự của độ phức tạp quy hoạch động. Mảng cho truy cập trực tiếp \(O(1)\) khi trạng thái ánh xạ được vào miền chỉ số nhỏ; bảng băm cho tra cứu \(O(1)\) kỳ vọng khi hàm băm và tải bảng phù hợp; cây tìm kiếm cân bằng cho cận \(O(\log S)\) và hỗ trợ thứ tự khóa. Để chọn đúng cấu trúc, cần đếm cả số trạng thái lẫn số lần tra cứu, xét mật độ miền, kích thước khóa, chi phí khởi tạo và bộ nhớ. Một cache chỉ bảo đảm tính đúng đắn khi khóa mã hóa đầy đủ trạng thái và phân biệt chính xác các trường hợp có kết quả khác nhau.

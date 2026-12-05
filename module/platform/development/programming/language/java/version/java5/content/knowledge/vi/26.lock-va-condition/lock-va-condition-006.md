@@ -1,240 +1,447 @@
 # Chính sách công bằng và giới hạn bảo đảm lập lịch
 
-Khi nhiều luồng cùng cần một khóa, không chỉ có câu hỏi “ai được vào vùng bảo vệ?”, mà còn có câu hỏi “luồng chờ lâu có tiếp tục bị luồng khác vượt qua không?”. Chính sách công bằng (fairness) của khóa giải quyết cách lựa chọn trong tình huống cạnh tranh.
+Trong chương trình nhiều luồng, nhiều thread có thể cùng chờ một lock hoặc một điều kiện để tiếp tục công việc. **Fairness (công bằng)** là chính sách quyết định luồng đang chờ nào được ưu tiên tiếp cận tài nguyên đồng bộ. Java cung cấp lựa chọn fair/non-fair cho một số cơ chế như `ReentrantLock`, `ReentrantReadWriteLock` và `Semaphore`.
 
-Tuy nhiên, khóa không điều khiển toàn bộ bộ lập lịch, tốc độ chạy, I/O hoặc thời gian xử lý nghiệp vụ. Bật công bằng không tạo ra cam kết mọi luồng chạy theo vòng cố định hay hoàn tất trong một số mili giây.
+Fair lock có thể giảm việc một thread liên tục chen lên trước các thread đã chờ lâu. Đổi lại, chi phí điều phối thường cao hơn và throughput có thể giảm. Quan trọng hơn, fairness của lock chỉ điều chỉnh thứ tự cạnh tranh tại cơ chế đồng bộ; nó không biến JVM hay hệ điều hành thành scheduler thời gian thực, không bảo đảm một thread được chạy đúng thời điểm và không đặt ra giới hạn thời gian chờ tuyệt đối.
 
-Bài tập trung vào `ReentrantLock`, có liên hệ với `Condition` và khóa đọc/ghi khi cần phân biệt phạm vi bảo đảm. Các API và ngữ nghĩa được dùng vẫn áp dụng trong Java hiện đại.
+Bài thuộc chương **Lock và Condition** của module `JAVA_VERSION_JAVA5`. Các API được trình bày vẫn áp dụng trong Java hiện đại. Trọng tâm là cách chọn chính sách công bằng, hiểu hàng đợi `Condition`, xử lý `tryLock` và thiết kế đồng bộ mà không dựa vào những bảo đảm lập lịch mà API không cung cấp.
 
-## 1. Bật và kiểm tra chính sách
+## 1. Fairness trong đồng bộ có nghĩa gì?
 
-```java
-ReentrantLock defaultLock = new ReentrantLock();
-ReentrantLock nonFairLock = new ReentrantLock(false);
-ReentrantLock fairLock = new ReentrantLock(true);
-```
-
-Đây là đoạn khai báo minh họa cần import `ReentrantLock`. Constructor không tham số chọn chế độ không công bằng. `isFair()` trả cấu hình chính sách, không đo xem mọi lượt cấp khóa trước đó có tình cờ đúng thứ tự hay không.
-
-| Chế độ | Khi có cạnh tranh | Điều không được suy ra |
-|---|---|---|
-| Không công bằng, mặc định | Không cam kết thứ tự truy cập cụ thể | Không có nghĩa mọi lượt đều đảo thứ tự hoặc một luồng chắc chắn bị bỏ đói |
-| Công bằng | Ưu tiên luồng đã chờ khóa lâu hơn theo chính sách của lớp | Không bảo đảm chia đều CPU, thời hạn hay thứ tự hoàn tất nghiệp vụ |
-
-Tài liệu mô tả khóa công bằng giúp tránh bỏ đói trong việc cấp khóa và giảm dao động thời gian lấy khóa, đồng thời có thể làm giảm thông lượng. Những đặc tính này phải được hiểu cùng các giới hạn về lập lịch và cách gọi API. [ReentrantLock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html).
-
-## 2. “Chờ trước” khác với “start trước”
-
-Không dùng thứ tự gọi `thread.start()` làm bằng chứng thứ tự vào hàng chờ của khóa. Sau `start`, JVM mới cho luồng cơ hội được bộ lập lịch chạy; luồng được khởi chạy sau có thể tới lời gọi lấy khóa trước.
+Giả sử một lock đang được thread A giữ. Các thread B, C và D lần lượt đến và chờ lấy lock. Khi A nhả lock, cơ chế fair thường ưu tiên thread đã chờ lâu nhất trong hàng đợi tranh quyền.
 
 ```text
-main gọi A.start()
-main gọi B.start()
-B được chạy trước và tới lock.lock()
-A mới tới lock.lock() sau đó
+Lock đang do A giữ
+
+B đến trước ----\
+C đến sau -------+----> hàng đợi chờ lock
+D đến cuối -----/
+
+A unlock
+   |
+   v
+Fair policy: ưu tiên thread đã chờ lâu nhất
+Non-fair policy: thread mới có thể chen lên trước
 ```
 
-Khóa công bằng không biết một thứ tự yêu cầu nghiệp vụ được tưởng tượng từ tên luồng hoặc thời điểm tạo đối tượng. Nó xử lý những yêu cầu lấy khóa thực sự đến cạnh tranh.
+Fairness thường được hiểu là **công bằng tại điểm cấp quyền lock**, không phải cam kết toàn bộ chương trình chạy theo FIFO. Sau khi một thread được cấp lock, nó vẫn có thể bị scheduler tạm dừng, bị block vì I/O hoặc nhường CPU cho thread khác.
 
-Cũng không dùng thứ tự dòng log nằm trước hoặc sau vùng khóa để suy ra chắc chắn thứ tự được cấp khóa. Bản thân việc in ra màn hình có thêm chi phí và sự xen kẽ.
+## 2. Fair và non-fair ReentrantLock
 
-## 3. Hai giới hạn quan trọng: tryLock và tái nhập
-
-### 3.1. tryLock() không tham số có thể chen trước
-
-`ReentrantLock.tryLock()` không tuân theo chính sách công bằng. Nếu khóa đang khả dụng tại lần thử, một luồng có thể lấy được nó dù đã có luồng khác đang chờ.
-
-Đây là hành vi chen trước (barging) được API công bố, không phải lỗi tình cờ. Vì vậy, một vòng thử liên tục `tryLock()` trên một khóa công bằng có thể phá mục tiêu phân xử công bằng của ứng dụng.
-
-Nếu muốn một phép thử không chờ mà vẫn tôn trọng chính sách fair của `ReentrantLock`, API chỉ ra dạng có thời gian bằng 0:
+ReentrantLock mặc định dùng chính sách non-fair. Có thể chọn fair khi khởi tạo:
 
 ```java
-// Đoạn minh họa trong hàm có chính sách xử lý InterruptedException.
-if (fairLock.tryLock(0, TimeUnit.NANOSECONDS)) {
+Lock unfairLock = new ReentrantLock();
+Lock fairLock = new ReentrantLock(true);
+```
+
+Với fair lock, khi có nhiều thread đang tranh chấp, lock có xu hướng ưu tiên thread chờ lâu nhất. Với non-fair lock, thread mới có thể lấy lock trước một thread đang chờ nếu nó đến đúng lúc lock vừa được nhả.
+
+| Tiêu chí | Non-fair lock | Fair lock |
+| --- | --- | --- |
+| Cách cấp lock khi tranh chấp | Có thể cho thread mới chen lên trước | Ưu tiên thread chờ lâu hơn |
+| Throughput | Thường cao hơn do giảm chi phí xếp hàng nghiêm ngặt | Có thể thấp hơn do phải tôn trọng thứ tự chờ |
+| Độ biến thiên thời gian chờ | Có thể lớn; một thread có thể bị trì hoãn lâu | Thường dễ dự đoán hơn ở mức tranh chấp lock |
+| Starvation tại lock | Có khả năng xảy ra trong tải tranh chấp kéo dài | Giảm nguy cơ một thread liên tục bị vượt mặt |
+| Thứ tự hoàn tất công việc | Không được bảo đảm | Không được bảo đảm |
+
+Ví dụ chọn fair lock:
+
+```java
+private final ReentrantLock lock = new ReentrantLock(true);
+
+public void update() {
+    lock.lock();
     try {
-        useSharedState();
+        updateSharedState();
     } finally {
-        fairLock.unlock();
+        lock.unlock();
     }
 }
 ```
 
-Khác với dạng không tham số, dạng có thời gian còn phát hiện ngắt. Không xem hai dạng là hoàn toàn tương đương. Nếu gọi `tryLock()` trước rồi mới gọi dạng có thời gian khi thất bại, bước thử đầu vẫn cho phép chen trước. [ReentrantLock.tryLock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html#tryLock()).
+Luôn đặt `unlock()` trong `finally`. Fairness không thay thế quy tắc giải phóng lock đúng cách.
 
-### 3.2. Luồng đang sở hữu vẫn có thể tái nhập
+## 3. Fairness không phải bảo đảm thời gian thực
 
-Fairness không buộc chủ khóa phải đứng sau các luồng khác mỗi khi gọi lại `lock()`. Tính tái nhập cho phép chủ khóa lấy lại, tăng số lần giữ; các bên khác tiếp tục chờ tới khi số lần giữ giảm về 0.
+Fair lock không bảo đảm:
 
-Vì vậy, một chuỗi hàm gọi lồng nhau dùng cùng khóa vẫn hoạt động trong chế độ công bằng. Nó không biến thành một giao thức luân phiên bắt buộc giữa các luồng.
+- Thread sẽ được cấp CPU ngay sau khi được cấp lock.
+- Thread sẽ lấy lock trong một số mili giây cụ thể.
+- Các thread hoàn tất công việc theo thứ tự đã lấy lock.
+- Một thread không bao giờ bị trì hoãn bởi GC, I/O, page fault hoặc scheduler.
+- Toàn bộ tài nguyên khác trong hệ thống cũng được phân phối công bằng.
 
-## 4. Chương trình chạy đầy đủ
+Ví dụ, B được cấp lock trước C. Ngay sau khi B lấy lock, scheduler có thể tạm dừng B. C chưa thể vào vùng critical section vì B vẫn giữ lock. Thời điểm B tiếp tục chạy phụ thuộc scheduler và các yếu tố runtime.
 
-Ví dụ dưới cố ý giữ khóa tại `main`, quan sát A đã xếp chờ rồi mới khởi chạy và quan sát B. Sau đó `main` minh họa tái nhập và cuối cùng trả khóa cho hai bên đang chờ.
+Do đó, fair lock có thể cải thiện tính công bằng của **quyền truy cập lock**, nhưng không phải cơ chế deadline hay real-time scheduling. Nếu nghiệp vụ có deadline, cần thiết kế timeout, giới hạn thời gian critical section, xử lý quá hạn và giám sát latency riêng.
 
-Lưu thành `FairLockDemo.java`:
+## 4. tryLock có thể bỏ qua fairness
+
+Đây là ngoại lệ dễ bị bỏ sót. Với ReentrantLock được cấu hình fair, lời gọi `tryLock()` không tham gia chính sách xếp hàng công bằng: nếu lock đang rảnh, nó có thể lấy lock ngay cả khi thread khác đã chờ lâu hơn.
 
 ```java
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.ReentrantLock;
+ReentrantLock lock = new ReentrantLock(true);
 
-public class FairLockDemo {
-    static void awaitQueued(ReentrantLock lock, Thread thread)
-            throws InterruptedException {
-        long started = System.nanoTime();
-        long budget = TimeUnit.SECONDS.toNanos(5);
-        while (!lock.hasQueuedThread(thread)) {
-            if (System.nanoTime() - started >= budget) {
-                throw new IllegalStateException("Worker was not observed queued");
-            }
-            Thread.sleep(1);
-        }
+if (lock.tryLock()) {
+    try {
+        updateSharedState();
+    } finally {
+        lock.unlock();
     }
+}
+```
 
-    static Thread worker(
-            ReentrantLock lock, List<String> order, String name) {
-        return new Thread(() -> {
-            lock.lock();
-            try {
-                order.add(name);
-            } finally {
-                lock.unlock();
-            }
-        }, name);
-    }
+Nếu cần tôn trọng fairness, dùng overload có timeout:
 
-    public static void main(String[] args) throws InterruptedException {
-        ReentrantLock lock = new ReentrantLock(true);
-        List<String> order = new ArrayList<>();
-        Thread first = worker(lock, order, "A");
-        Thread second = worker(lock, order, "B");
-
-        System.out.println("default fair: " + new ReentrantLock().isFair());
-        System.out.println("configured fair: " + lock.isFair());
-
-        lock.lock();
+```java
+try {
+    if (lock.tryLock(0, TimeUnit.SECONDS)) {
         try {
-            first.start();
-            awaitQueued(lock, first);
-            second.start();
-            awaitQueued(lock, second);
-
-            // Reentrancy is allowed even when other threads are waiting.
-            lock.lock();
-            try {
-                System.out.println("owner hold count: " + lock.getHoldCount());
-            } finally {
-                lock.unlock();
-            }
+            updateSharedState();
         } finally {
             lock.unlock();
         }
+    }
+} catch (InterruptedException e) {
+    Thread.currentThread().interrupt();
+}
+```
 
-        first.join();
-        second.join();
-        System.out.println("acquisition order: " + order);
+`tryLock(0, unit)` gần giống thử ngay nhưng vẫn đi qua đường xử lý có xét chính sách fairness và có thể phát hiện interrupt. Nếu muốn chờ trong một khoảng thời gian hữu hạn, truyền timeout dương.
+
+| API | Có chờ? | Tôn trọng fair policy? |
+| --- | --- | --- |
+| `lock()` | Có thể chờ đến khi lấy được lock | Có |
+| `lockInterruptibly()` | Có thể chờ; có thể bị interrupt | Có |
+| `tryLock()` | Không chờ | Không; có thể chen lên trước |
+| `tryLock(timeout, unit)` | Chờ tối đa timeout | Có |
+| `tryLock(0, unit)` | Không chờ theo thời gian nhưng dùng overload timed | Có |
+
+Khi thiết kế một abstraction yêu cầu fairness, không nên vô tình dùng `tryLock()` ở một nhánh code rồi kỳ vọng toàn bộ đường truy cập đều theo thứ tự fair.
+
+## 5. Fairness trong ReentrantReadWriteLock
+
+ReentrantReadWriteLock có thể được tạo ở chế độ fair hoặc non-fair:
+
+```java
+ReentrantReadWriteLock fairRw =
+    new ReentrantReadWriteLock(true);
+
+Lock readLock = fairRw.readLock();
+Lock writeLock = fairRw.writeLock();
+```
+
+Ở chế độ fair, lock cố gắng tuân theo thứ tự đến của các thread chờ:
+
+- Một writer đang chờ lâu có thể ngăn reader mới đến tiếp tục chen vào.
+- Khi lock được nhả, writer chờ lâu nhất hoặc nhóm reader đã chờ lâu hơn các writer có thể được cấp quyền theo chính sách của lock.
+- Reader và writer vẫn phải tuân thủ quy tắc tương thích: nhiều reader có thể cùng giữ read lock, nhưng writer cần quyền độc quyền.
+
+Ở chế độ non-fair, thứ tự cấp read/write lock không được xác định chặt chẽ. Throughput thường cao hơn, nhưng reader hoặc writer có thể bị trì hoãn lâu trong tải cạnh tranh kéo dài.
+
+Chọn fair read-write lock khi việc tránh writer bị đói hoặc cần độ công bằng tương đối giữa reader và writer quan trọng hơn throughput tối đa. Chọn non-fair khi tải đọc/ghi cần throughput cao và hệ thống chấp nhận biến thiên thời gian chờ.
+
+## 6. Fairness của lock không đồng nghĩa FIFO của dữ liệu
+
+Ba khái niệm cần tách biệt:
+
+| Khái niệm | Điều được sắp thứ tự |
+| --- | --- |
+| Fair lock | Thread nào được ưu tiên lấy lock |
+| FIFO queue | Phần tử nào được lấy khỏi hàng đợi trước |
+| Scheduler của JVM/hệ điều hành | Thread nào được cấp CPU và chạy tại thời điểm nào |
+
+Một fair lock không tự làm queue nghiệp vụ thành FIFO. Ngược lại, FIFO queue cũng không bảo đảm consumer được cấp CPU công bằng. Nếu hệ thống cần cả hai thuộc tính, phải chọn cấu trúc queue và cơ chế đồng bộ tương ứng.
+
+## 7. Condition: thread chờ điều kiện và phải lấy lại lock
+
+Condition cho phép một lock có nhiều hàng đợi chờ theo các điều kiện logic khác nhau. Nó thường được tạo từ `Lock.newCondition()`:
+
+```java
+ReentrantLock lock = new ReentrantLock(true);
+Condition notEmpty = lock.newCondition();
+Condition notFull = lock.newCondition();
+```
+
+Các thao tác quan trọng:
+
+- `await()` giải phóng lock hiện tại và chờ tín hiệu hoặc interrupt.
+- `signal()` đánh thức một thread đang chờ trên condition.
+- `signalAll()` đánh thức tất cả thread đang chờ trên condition.
+
+Khi một thread được signal, nó **chưa được tiếp tục ngay**. Nó phải cạnh tranh để lấy lại lock trước khi `await()` trở về. Vì vậy, fairness của lock có ảnh hưởng đến thứ tự reacquire, nhưng không biến `signal()` thành việc chuyển quyền lock tức thì.
+
+## 8. Quan hệ giữa signal và fairness
+
+Luồng xử lý khái quát:
+
+```text
+Thread B                         Thread A
+   |                                |
+   | lock.lock()                    | lock.lock()
+   | condition.await()              |
+   | giải phóng lock                 | cập nhật trạng thái
+   | chuyển sang condition queue    | condition.signal()
+   |                                | unlock()
+   |                                |
+   | được chuyển sang hàng đợi lock |
+   | chờ reacquire lock             |
+   | lock được cấp lại              |
+   | await() trở về                 |
+```
+
+`signal()` chỉ thông báo rằng một waiter có thể tiếp tục cạnh tranh. Thread được đánh thức phải reacquire lock trước khi tiếp tục vùng code sau `await()`.
+
+Với ReentrantLock fair, thứ tự reacquire lock ưu tiên thread chờ lâu hơn theo chính sách fair. Tuy nhiên, không nên suy ra mọi Condition hoặc mọi implementation lock đều bảo đảm cùng một thứ tự FIFO cho waiter. Hãy dựa vào hợp đồng của implementation đang dùng, và luôn viết code đúng ngay cả khi thứ tự signal không như mong đợi.
+
+## 9. Dùng while quanh await, không dùng if
+
+Thread chờ condition phải kiểm tra lại predicate sau khi thức dậy:
+
+```java
+lock.lock();
+try {
+    while (!conditionIsSatisfied()) {
+        condition.await();
+    }
+    performOperation();
+} finally {
+    lock.unlock();
+}
+```
+
+Không nên viết:
+
+```java
+if (!conditionIsSatisfied()) {
+    condition.await();
+}
+performOperation();
+```
+
+Lý do:
+
+- `await()` có thể trở về do spurious wakeup.
+- `signal()` không bảo đảm predicate vẫn đúng khi waiter reacquire lock.
+- Một thread khác có thể lấy tài nguyên trước thread vừa thức dậy.
+- `signalAll()` có thể đánh thức nhiều thread nhưng chỉ một số thread có thể thỏa predicate.
+
+Vòng `while` đảm bảo mỗi thread kiểm tra lại điều kiện trong khi đang giữ lock.
+
+## 10. Ví dụ bounded buffer với hai Condition
+
+Ví dụ sau dùng một fair ReentrantLock, một condition cho producer chờ queue có chỗ và một condition cho consumer chờ queue có phần tử:
+
+```java
+import java.util.ArrayDeque;
+import java.util.Queue;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
+
+final class BoundedBuffer<E> {
+    private final Queue<E> queue = new ArrayDeque<>();
+    private final int capacity;
+    private final ReentrantLock lock = new ReentrantLock(true);
+    private final Condition notEmpty = lock.newCondition();
+    private final Condition notFull = lock.newCondition();
+
+    BoundedBuffer(int capacity) {
+        if (capacity <= 0) {
+            throw new IllegalArgumentException("capacity phải > 0");
+        }
+        this.capacity = capacity;
+    }
+
+    public void put(E item) throws InterruptedException {
+        if (item == null) {
+            throw new NullPointerException("item");
+        }
+
+        lock.lockInterruptibly();
+        try {
+            while (queue.size() == capacity) {
+                notFull.await();
+            }
+            queue.add(item);
+            notEmpty.signal();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public E take() throws InterruptedException {
+        lock.lockInterruptibly();
+        try {
+            while (queue.isEmpty()) {
+                notEmpty.await();
+            }
+            E item = queue.remove();
+            notFull.signal();
+            return item;
+        } finally {
+            lock.unlock();
+        }
     }
 }
 ```
 
-Biên dịch và chạy với Java 17 trở lên:
+Trong ví dụ:
 
-```shell
-javac -encoding UTF-8 --release 17 FairLockDemo.java
-java FairLockDemo
+- Producer chờ trên `notFull` khi buffer đầy.
+- Consumer chờ trên `notEmpty` khi buffer rỗng.
+- Sau khi thêm phần tử, producer signal một consumer.
+- Sau khi lấy phần tử, consumer signal một producer.
+- `while` kiểm tra lại điều kiện sau mỗi lần thức dậy.
+- `lockInterruptibly()` cho phép thread đang chờ lock phản ứng với interrupt.
+
+Fair lock điều chỉnh cạnh tranh lấy lock. Nó không bảo đảm producer và consumer thay phiên nhau tuyệt đối, cũng không bảo đảm một item được xử lý trong thời gian cố định.
+
+## 11. signal hay signalAll?
+
+| Phương thức | Hành vi | Khi phù hợp |
+| --- | --- | --- |
+| `signal()` | Đánh thức một waiter | Một thay đổi trạng thái thường chỉ cho phép một waiter tiến hành |
+| `signalAll()` | Đánh thức tất cả waiter | Trạng thái thay đổi có thể làm nhiều waiter đủ điều kiện hoặc cần phát lại predicate |
+
+`signalAll()` không có nghĩa tất cả thread cùng chạy qua critical section. Chúng vẫn phải reacquire lock, lần lượt kiểm tra predicate và có thể quay lại chờ.
+
+Gọi `signalAll()` quá thường xuyên có thể tạo hiệu ứng thundering herd: nhiều thread thức dậy, tranh lock, kiểm tra điều kiện rồi phần lớn lại ngủ. Ngược lại, dùng `signal()` khi một thay đổi có thể giải phóng nhiều công việc đôi khi làm giảm throughput nếu không có lần signal tiếp theo.
+
+Chọn theo predicate và số waiter có thể tiến triển, không chọn chỉ theo thói quen.
+
+## 12. Fairness trong Semaphore
+
+Semaphore cũng hỗ trợ constructor có tham số fairness:
+
+```java
+Semaphore fairSlots = new Semaphore(10, true);
+Semaphore nonFairSlots = new Semaphore(10);
 ```
 
-Stdout khi các bước quan sát xếp chờ hoàn tất trong ngân sách thí nghiệm:
+Fair semaphore ưu tiên các thread chờ lâu hơn tại điểm cấp permit khi có tranh chấp. Nó hữu ích khi giới hạn số request đồng thời và muốn tránh một số thread liên tục lấy permit trước những thread đã chờ.
 
-```text
-default fair: false
-configured fair: true
-owner hold count: 2
-acquisition order: [A, B]
-```
+Giống ReentrantLock, lời gọi `tryAcquire()` không chờ và không tôn trọng fairness setting; nó có thể lấy permit ngay khi permit sẵn sàng. Các overload acquire có timeout đi qua chính sách xếp hàng công bằng.
 
-Nếu môi trường không cho một bên tiến triển để được quan sát trong năm giây, hàm kiểm tra ném ngoại lệ thay vì hứa kết quả trên. Đây là giới hạn phục vụ thí nghiệm, không phải một cam kết thời gian chờ của khóa công bằng.
+Semaphore kiểm soát số permit, không phải quyền sở hữu vùng critical section như lock. Chọn semaphore khi cần giới hạn số hoạt động đồng thời; chọn lock khi cần bảo vệ trạng thái dùng chung theo vùng loại trừ tương hỗ.
 
-### Điều ví dụ thật sự kiểm chứng
+## 13. Đánh đổi hiệu năng và hiện tượng convoy
 
-- A đã ở hàng chờ trước khi B được khởi chạy; cả hai không có chính sách tự hủy hoặc thời hạn lấy khóa.
-- Khi `main` còn giữ khóa, không bên nào được thêm tên vào `order`.
-- `main` lấy tái nhập làm số lần giữ là 2 dù A/B đang chờ, rồi mở đủ hai lần qua hai phạm vi `finally`.
-- A và B cùng dùng `lock()`, không có lời gọi `tryLock()` không tham số chen trước.
-- Mọi lần thêm vào `ArrayList` đều xảy ra trong cùng khóa; sau `join` cả hai bên, `main` mới đọc danh sách kết quả.
+Fairness có chi phí:
 
-`hasQueuedThread` là API quan sát, thường phục vụ kiểm tra/giám sát. Ví dụ chỉ dùng nó dựng một tình huống nhỏ có kiểm soát, khi `main` đang giữ khóa và các bên không tự hủy. Không dùng kết quả quan sát đó như một quyết định cấp tài nguyên trong mã nghiệp vụ: trạng thái hàng chờ nói chung có thể đổi ngay sau khi đọc.
+- Thread phải được quản lý theo thứ tự chờ chặt hơn.
+- Một thread chậm hoặc bị scheduler tạm dừng ở đầu hàng đợi có thể làm thread sau phải chờ, tạo hiệu ứng convoy.
+- Throughput tổng thể có thể giảm so với non-fair lock.
+- Độ biến thiên thời gian chờ giữa các thread có thể giảm trong workload tranh chấp.
 
-Nếu đổi `true` thành `false`, kết quả vẫn **có thể** là `[A, B]`. Một lượt chạy theo đúng thứ tự không chứng minh chế độ không công bằng có cam kết FIFO; không được viết một stdout cố định kiểu “non-fair luôn cho B trước”.
+Non-fair lock thường tận dụng tốt tình huống thread đang chạy tiếp tục lấy lock khi lock vừa được nhả, giảm chuyển đổi và chi phí xếp hàng. Nhưng dưới tải liên tục, một số thread có thể bị vượt mặt nhiều lần.
 
-## 5. Công bằng của khóa khác với công bằng của lập lịch
+Không nên chọn fair lock chỉ vì tên gọi nghe an toàn hơn. Cần xác định vấn đề thực tế là starvation, latency tail hay throughput, rồi đo bằng workload đại diện.
 
-Một luồng có thể phải trải qua nhiều giai đoạn:
+## 14. Quan sát fairness và contention
 
-```text
-Đủ điều kiện được chạy
-  → được bộ lập lịch cho chạy
-  → gọi lấy khóa
-  → chờ theo chính sách khóa
-  → sở hữu khóa
-  → thực hiện vùng bảo vệ
-  → trả khóa
-  → hoàn tất các bước ngoài khóa
-```
+ReentrantLock cung cấp một số phương thức quan sát:
 
-Fairness chỉ là một phần của chuỗi. Nó không bảo đảm:
+| API | Ý nghĩa |
+| --- | --- |
+| `isFair()` | Kiểm tra lock được cấu hình fair hay không |
+| `isLocked()` | Kiểm tra lock đang được giữ tại thời điểm gọi |
+| `isHeldByCurrentThread()` | Kiểm tra thread hiện tại có giữ lock không |
+| `getQueueLength()` | Ước lượng số thread đang chờ lấy lock |
+| `hasQueuedThreads()` | Kiểm tra có thread đang chờ trong hàng đợi lock hay không |
+| `hasWaiters(condition)` | Ước lượng có thread đang chờ trên condition hay không; phải giữ lock tương ứng |
+| `getWaitQueueLength(condition)` | Ước lượng số waiter trên condition; phải giữ lock tương ứng |
 
-- Một luồng sẵn sàng luôn được cấp CPU trong khoảng thời gian giới hạn.
-- Các luồng nhận cùng số lượt lấy khóa trong mọi khoảng thời gian.
-- Mỗi vùng bảo vệ có cùng chi phí hoặc cùng độ dài.
-- Tác vụ đã lấy khóa trước sẽ hoàn tất toàn bộ công việc trước.
-- Loại bỏ bế tắc do thứ tự lấy nhiều khóa sai.
-- Một luồng giữ khóa quá lâu hoặc chờ I/O trong vùng khóa sẽ tự bị thay thế.
+Các giá trị queue length là ước lượng và có thể thay đổi ngay sau khi đọc. Không dùng chúng để viết logic đồng bộ kiểu “nếu không có waiter thì bỏ qua signal” hoặc để quyết định đúng/sai của nghiệp vụ.
 
-Một luồng có thể lấy khóa nhiều lần liên tiếp nếu những luồng khác chưa được chạy tới bước cạnh tranh. Điều đó không tự chứng minh vi phạm fairness.
+Nên quan sát:
 
-Nếu một bên không bao giờ được lập lịch hoặc chủ khóa không bao giờ trả khóa, chính sách công bằng không cung cấp tiến triển thần kỳ. Tránh nhầm bảo đảm chống bị vượt qua trong cấp khóa với một mức thời gian đáp ứng toàn hệ thống.
+- Thời gian chờ lock ở percentile cao (p95/p99).
+- Thời gian giữ lock và độ dài critical section.
+- Số thread chờ và tần suất contention.
+- Throughput trước/sau khi đổi fair policy.
+- Thời gian chờ theo nhóm request để tìm starvation.
 
-## 6. Condition có thêm một hàng chờ
+Nếu thời gian giữ lock quá dài, đổi fair policy thường không giải quyết được nguyên nhân gốc. Hãy rút ngắn critical section hoặc giảm chia sẻ trạng thái trước.
 
-Với `Condition` của `ReentrantLock`, một luồng gọi `await()` nhả khóa khi chờ và phải lấy lại khóa trước khi tiếp tục. Cần phân biệt:
+## 15. Khi nào nên chọn fair lock?
 
-1. Thứ tự chờ và được báo hiệu ở condition.
-2. Thứ tự cạnh tranh để lấy lại khóa.
-3. Thời điểm luồng thực sự được bộ lập lịch cho chạy.
+Fair policy đáng cân nhắc khi:
 
-Condition do `ReentrantLock.newCondition()` tạo báo hiệu các bên chờ theo FIFO; việc lấy lại khóa tuân chính sách lấy khóa của lớp. Chi tiết nằm tại [ReentrantLock.newCondition](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html#newCondition()).
+- Nhiều thread cạnh tranh lâu dài và có dấu hiệu một số thread bị đói.
+- Mỗi thread cần cơ hội truy cập tương đối công bằng.
+- Độ ổn định của thời gian chờ quan trọng hơn throughput tối đa.
+- Critical section ngắn và chi phí fairness đã được đo.
+- Có yêu cầu vận hành cần giảm biến thiên giữa các caller.
 
-`signal()` không chuyển ngay quyền sở hữu khóa sang luồng được báo hiệu. Bên báo hiệu còn giữ khóa cho tới khi nó mở; sau đó bên chờ mới có thể tiếp tục khi lấy lại được. Điều kiện nghiệp vụ cũng có thể đổi trong thời gian đó, nên phải kiểm tra trong vòng `while`, không dùng fairness để bỏ việc kiểm tra điều kiện.
+Non-fair thường phù hợp khi:
 
-Không suy rộng thứ tự FIFO của condition triển khai này thành quy tắc chung cho mọi `Condition` tùy biến. Hợp đồng của lớp cụ thể là căn cứ quyết định.
+- Throughput là ưu tiên chính.
+- Lock contention thấp hoặc thời gian giữ lock ngắn.
+- Không có bằng chứng về starvation.
+- Scheduler và workload đã có cơ chế giới hạn tải khác.
 
-## 7. Đánh đổi giữa thông lượng và thời gian chờ
+Fairness không thay thế rate limiting, admission control, timeout, cancellation hoặc thiết kế lock granularity. Các cơ chế này giải quyết những vấn đề khác nhau.
 
-Khóa không công bằng có thể cho một luồng đang chạy tiếp tục lấy khóa đang rảnh mà không chờ bàn giao theo thứ tự. Điều đó có thể giảm chi phí chuyển giao và cải thiện thông lượng, nhưng làm thời gian chờ của các bên dao động hơn.
+## 16. Lỗi thường gặp
 
-Khóa công bằng hướng tới thứ tự chờ ổn định hơn trong cạnh tranh. Đổi lại, nó có thể phải chờ cơ hội chạy của bên đứng trước và có thêm chi phí phân xử. Mức chênh lệch phụ thuộc tải; không có một tỷ lệ chậm cố định cho mọi chương trình.
+| Lỗi | Vì sao sai | Cách xử lý |
+| --- | --- | --- |
+| Nghĩ fair lock bảo đảm thread được chạy đúng hạn | Fairness chỉ điều chỉnh cấp lock, không điều khiển CPU scheduler | Đo latency và thiết kế deadline/timeout riêng |
+| Dùng `tryLock()` rồi kỳ vọng fair ordering | Untimed `tryLock()` có thể chen lên trước | Dùng `tryLock(timeout, unit)` nếu cần tôn trọng fairness |
+| Nghĩ `signal()` trao lock ngay cho waiter | Waiter phải reacquire lock trước khi `await()` trở về | Giữ predicate trong `while` và hiểu bước reacquire |
+| Dùng `if` quanh `await()` | Có thể thức dậy giả hoặc predicate đã thay đổi | Luôn kiểm tra lại bằng `while` |
+| Gọi `signalAll()` cho mọi thay đổi nhỏ | Có thể tạo thundering herd | Chọn signal hay signalAll theo số waiter có thể tiến triển |
+| Dùng fair lock để chữa critical section quá dài | Thread vẫn phải chờ lâu khi lock bị giữ | Rút ngắn vùng khóa và tránh I/O trong lock |
+| Coi queue length là số liệu chính xác | Các API chỉ trả ước lượng tại thời điểm gọi | Dùng metrics để quan sát, không dùng làm điều kiện đồng bộ |
+| Nghĩ fair lock bảo đảm thứ tự hoàn tất | Thread được cấp lock trước vẫn có thể bị scheduler tạm dừng | Tách thứ tự cấp lock khỏi thứ tự hoàn tất công việc |
+| Bật fairness cho mọi lock | Có thể giảm throughput mà không giải quyết vấn đề thật | Chỉ bật ở điểm contention có yêu cầu công bằng |
 
-Khi đánh giá, cần đo cả:
+## 17. Bài thực hành
 
-- Thông lượng hoàn tất công việc.
-- Phân bố thời gian chờ lấy khóa, đặc biệt các trường hợp chờ lâu.
-- Thời gian giữ khóa và công việc thực hiện trong vùng khóa.
-- Số luồng cạnh tranh, độ lệch tải giữa chúng và các lần hủy/hết thời gian chờ.
+### Bài 1: Fair lock có bảo đảm thứ tự hoàn tất?
 
-Đừng chỉ đếm số lần mỗi luồng lấy khóa trong một thí nghiệm quá ngắn rồi gọi đó là bằng chứng về công bằng hoặc bỏ đói. Dữ liệu quan sát cần được giải thích cùng hợp đồng API và thiết kế thí nghiệm.
+Thread B chờ lock trước thread C. B được cấp lock trước, nhưng scheduler tạm dừng B ngay sau khi lấy lock.
 
-## 8. Khóa đọc/ghi có chính sách riêng
+**Câu hỏi:** Có thể khẳng định B hoàn tất critical section trước C không?
 
-`ReentrantReadWriteLock(true)` cũng có chế độ công bằng, nhưng không thể mô tả đơn giản là từng luồng lấy độc quyền theo FIFO: nhiều bên đọc có thể cùng được cấp quyền theo nhóm, trong khi bên ghi cần độc quyền. Dạng `tryLock()` không tham số của read lock/write lock cũng có ngoại lệ đối với fairness. [ReentrantReadWriteLock — Acquisition order](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html).
+**Đáp án:** Không thể kết luận về thời điểm hoàn tất chỉ từ fairness. B được ưu tiên cấp lock, nhưng scheduler có thể tạm dừng B; fairness không bảo đảm lịch CPU hoặc thứ tự hoàn tất.
 
-Điều cần học là đọc đúng hợp đồng của loại khóa đang dùng. Không lấy một khẩu hiệu “fair = FIFO tuyệt đối” áp lên mọi khóa và mọi phương thức lấy khóa.
+### Bài 2: Vì sao tryLock vượt hàng đợi?
 
-## 9. Tự kiểm tra
+Một `ReentrantLock(true)` đang được thread A giữ; B đã chờ. A unlock và C gọi `tryLock()` đúng lúc lock rảnh.
 
-1. A được gọi `start()` trước B thì fair lock bắt buộc A lấy trước không? — Không; cần phân biệt thứ tự khởi chạy với thứ tự thực sự cạnh tranh.
-2. `tryLock()` không tham số có giữ chính sách fair không? — Không.
-3. Chủ khóa công bằng có tái nhập được khi bên khác đang chờ không? — Có.
-4. Bật fair có bảo đảm mỗi yêu cầu được phục vụ trong 100 ms không? — Không.
-5. `signal()` có đồng nghĩa bên chờ lập tức sở hữu khóa không? — Không; nó phải lấy lại khóa theo giao thức.
+**Đáp án:** Untimed `tryLock()` không tôn trọng fairness setting và có thể cho C lấy lock trước B. Dùng overload timed nếu cần áp dụng fair policy.
+
+### Bài 3: Vì sao phải dùng while?
+
+Một consumer chờ `notEmpty`. Sau khi được signal và reacquire lock, một consumer khác đã lấy phần tử cuối cùng.
+
+**Đáp án:** Consumer đầu tiên phải kiểm tra lại queue. Nếu dùng `if`, nó có thể tiếp tục như thể queue còn phần tử và gây lỗi. Dùng `while (queue.isEmpty()) await()`.
+
+### Bài 4: Chọn signal hay signalAll
+
+Một producer thêm đúng một phần tử vào buffer đang có nhiều consumer chờ.
+
+**Gợi ý:** `signal()` thường phù hợp vì chỉ một consumer có thể lấy phần tử mới thêm. Nếu thay đổi trạng thái làm nhiều waiter đủ điều kiện hoặc có nhiều loại predicate cùng bị ảnh hưởng, cân nhắc `signalAll()` hoặc signal theo từng đơn vị tài nguyên.
+
+### Bài 5: Chọn fair hay non-fair
+
+Một service có throughput cao, lock contention thấp và không ghi nhận thread bị đói. Có cần bật fair cho mọi lock không?
+
+**Đáp án:** Không có lý do mặc định để bật. Giữ non-fair thường hợp lý hơn; chỉ đổi khi có yêu cầu hoặc số liệu chứng minh fairness cải thiện hành vi cần thiết.
+
+## 18. Quy tắc áp dụng trong Java hiện đại
+
+1. Dùng fair `ReentrantLock` hoặc `ReentrantReadWriteLock` khi cần ưu tiên thread chờ lâu và chấp nhận chi phí throughput.
+2. Nhớ fairness của lock không bảo đảm CPU scheduling, deadline hay thứ tự hoàn tất.
+3. Không dùng untimed `tryLock()` nếu đường code đó bắt buộc tôn trọng fair policy; dùng overload timed phù hợp.
+4. Với `Condition`, `signal()` chỉ đánh thức waiter; waiter phải reacquire lock trước khi tiếp tục.
+5. Luôn đặt predicate của `await()` trong vòng `while` để xử lý spurious wakeup và cạnh tranh sau signal.
+6. Chọn `signal()` hay `signalAll()` theo số waiter có thể tiến triển và tránh thundering herd.
+7. Dùng fairness của `Semaphore` khi cần công bằng trong cấp permit; không nhầm permit với quyền sở hữu lock.
+8. Đo contention, thời gian chờ và thời gian giữ lock trước khi bật fairness rộng rãi.
+9. Giữ critical section ngắn, tránh I/O hoặc callback không kiểm soát khi đang giữ lock.
+10. Dùng timeout, interrupt và cancellation cho giới hạn thời gian; fairness không thay thế các cơ chế này.
+
+Fairness là một chính sách điều phối quyền truy cập, không phải lời hứa về lịch chạy của toàn bộ hệ thống. Khi hiểu rõ giới hạn đó, có thể chọn fair hay non-fair lock dựa trên yêu cầu starvation, latency và throughput, đồng thời sử dụng `Condition` đúng cách để các thread chờ và tiếp tục theo predicate an toàn.

@@ -550,7 +550,7 @@ Cập nhật annotation processor là một phần của nâng cấp persistence
 ## Tài liệu tham khảo
 
 - [Hibernate ORM – Hibernate Processor](https://hibernate.org/orm/processor/)
-- [Hibernate ORM 7 – Project setup and hibernate-processor](https://docs.hibernate.org/orm/7.4/repositories/html_single/)
+- [Hibernate ORM 7 – Project setup and hibernate-processor](https://docs.hibernate.org/orm/current/repositories/html_single/)
 - [Hibernate ORM 6.6 – hibernate-jpamodelgen module](https://docs.hibernate.org/orm/6.6/quickstart/html_single/)
 - [Spring Data JPA – Querydsl extension and annotation processing](https://docs.spring.io/spring-data/jpa/reference/repositories/core-extensions.html)
 - [OpenFeign Querydsl – JPA tutorial](https://openfeign.github.io/querydsl/tutorials/jpa/)

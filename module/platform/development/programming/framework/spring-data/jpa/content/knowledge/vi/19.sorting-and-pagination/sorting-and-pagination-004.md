@@ -52,9 +52,9 @@ Với `size = 10`, các trang có vị trí như sau:
 
 Công thức:
 
-\[
-\text{offset} = \text{page index} \times \text{page size}
-\]
+```text
+offset = page index × page size
+```
 
 Ví dụ, `PageRequest.of(2, 10)` yêu cầu trang có index 2, tức trang thứ ba theo cách đếm của người dùng; offset là 20.
 

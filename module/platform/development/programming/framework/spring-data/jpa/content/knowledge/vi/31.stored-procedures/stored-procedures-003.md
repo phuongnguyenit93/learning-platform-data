@@ -249,7 +249,7 @@ Không nhầm name trong @Procedure với procedureName. Một bên là tên c�
 
 ## 6. Procedure có nhiều tham số OUT
 
-Một procedure có thể có nhiều tham số OUT, ví dụ trả về mã trạng thái và số dòng bị ảnh hưởng. Trong Spring Data JPA, khi cần nhận nhiều giá trị đầu ra, phương thức repository có thể trả về Map<String, Object> nếu named procedure mapping và provider hỗ trợ cách ánh xạ đó.
+Một procedure có thể có nhiều tham số OUT, ví dụ trả về mã trạng thái và số dòng bị ảnh hưởng. Trong Spring Data JPA, khi cần nhận nhiều giá trị đầu ra, phương thức repository có thể trả về `Map<String, Object>` nếu named procedure mapping và provider hỗ trợ cách ánh xạ đó.
 
 Ví dụ khai báo:
 

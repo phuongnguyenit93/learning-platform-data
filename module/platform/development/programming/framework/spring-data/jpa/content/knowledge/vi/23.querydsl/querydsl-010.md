@@ -1,18 +1,18 @@
 # Đánh giá phiên bản, nguồn phát hành và chi phí phụ thuộc Querydsl
 
-Querydsl là thư viện Java giúp xây dựng truy vấn kiểu SQL bằng API fluent và các kiểu Java được sinh từ model domain. Với Spring Data JPA, Querydsl hữu ích khi điều kiện tìm kiếm được ghép động, có nhiều nhánh AND/OR, join, sắp xếp hoặc phân trang mà vẫn muốn kiểm tra tên thuộc tính ở compile time.
+Querydsl là thư viện Java giúp xây dựng truy vấn kiểu SQL bằng API fluent và các lớp metamodel sinh từ domain model. Với Spring Data JPA, Querydsl hữu ích khi điều kiện tìm kiếm được ghép động, có nhiều nhánh AND/OR, join, sắp xếp hoặc phân trang mà vẫn muốn kiểm tra tên thuộc tính ở compile time.
 
-Khi đưa Querydsl vào dự án, cần đánh giá ba vấn đề riêng:
+Khi đưa Querydsl vào dự án Spring Boot 3.x / Spring Data JPA 3.x, cần đánh giá ba vấn đề cốt lõi:
 
-1. **Phiên bản và tương thích**: chọn đúng nhánh Querydsl cho Java, Jakarta Persistence, Hibernate/EclipseLink và Spring Data đang dùng.
-2. **Nguồn phát hành**: phân biệt dự án Querydsl gốc với fork cộng đồng OpenFeign, xác minh GitHub release và artifact trên Maven Central.
-3. **Chi phí phụ thuộc**: tính cả dependency runtime, annotation processor lúc build, mã Q được sinh, cấu hình IDE/CI, bảo trì và giấy phép.
+1. **Phiên bản và tương thích**: chọn đúng dòng Querydsl `5.1.x` với classifier `jakarta` cho Java 17–21, Jakarta Persistence 3.1 (`jakarta.persistence.*`), Hibernate 6.x và Spring Data JPA 3.x.
+2. **Nguồn phát hành và mức độ duy trì**: xác minh repository chính thức `github.com/querydsl/querydsl`, tag release và tọa độ chuẩn trên Maven Central (`com.querydsl`), đồng thời cân nhắc thực tế nhịp bảo trì upstream đã chậm lại.
+3. **Chi phí phụ thuộc**: tính đủ chi phí runtime dependency, annotation processor lúc biên dịch, mã `Q...` được sinh, cấu hình IDE/CI, cây phụ thuộc bắc cầu, chi phí bảo trì dài hạn và giấy phép.
 
-Tại thời điểm **09-11-2026**, danh sách phát hành và Maven Central cho thấy nhánh OpenFeign đã có phiên bản **7.7**, xuất bản ngày 23-09-2026. Dự án Querydsl gốc hiện vẫn liệt kê **5.1.0** là release mới nhất của repository đó. Spring Data ghi rõ việc bảo trì Querydsl đã chậm lại, cộng đồng đã fork dự án dưới OpenFeign và Spring Data hỗ trợ fork này theo cơ chế best-effort. Vì vậy, chỉ nhìn tên thư viện Querydsl là chưa đủ để quyết định dependency.
+Vì vậy, chỉ nhìn tên thư viện Querydsl là chưa đủ để quyết định thêm dependency vào hệ thống sản xuất.
 
 ## 1. Querydsl mang lại điều gì cho Spring Data JPA?
 
-Querydsl cung cấp DSL có kiểu dữ liệu cho truy vấn. Annotation processor đọc entity và sinh các lớp query type thường có tiền tố **Q**, ví dụ **QPerson**, **QBook**. Các lớp này phản ánh thuộc tính của domain model bằng kiểu Java.
+Querydsl cung cấp DSL có kiểm tra kiểu dữ liệu cho truy vấn. Annotation processor đọc entity và sinh các lớp query type thường có tiền tố `Q`, ví dụ `QPerson`, `QBook`. Các lớp này phản ánh thuộc tính của domain model bằng kiểu Java.
 
 Ví dụ, với entity:
 
@@ -31,7 +31,7 @@ public class Person {
 }
 ~~~
 
-Sau khi annotation processing chạy, Querydsl tạo kiểu Q tương ứng. Code truy vấn có thể viết:
+Sau khi annotation processing chạy, Querydsl tạo kiểu `QPerson` tương ứng. Code truy vấn có thể viết:
 
 ~~~java
 QPerson person = QPerson.person;
@@ -46,186 +46,135 @@ List<Person> people = queryFactory
     .fetch();
 ~~~
 
-Các biểu thức như **person.firstName**, **containsIgnoreCase**, **and** và **orderBy** được kiểm tra theo kiểu Java. Nếu đổi tên thuộc tính trong entity và build lại, compiler giúp phát hiện những query còn tham chiếu tên cũ.
+Các biểu thức như `person.firstName`, `containsIgnoreCase`, `and` và `orderBy` được kiểm tra theo kiểu Java. Nếu đổi tên thuộc tính trong entity và biên dịch lại, compiler giúp phát hiện ngay những truy vấn còn tham chiếu tên cũ.
 
-Querydsl không tự thay thế JPA provider. Với Querydsl JPA, thư viện xây dựng biểu thức truy vấn và chuyển chúng qua JPA; Hibernate hoặc EclipseLink vẫn chịu trách nhiệm tạo SQL và thực thi trên database. Do đó, Querydsl không tự làm truy vấn nhanh hơn. Hiệu năng vẫn phụ thuộc SQL sinh ra, index, số lượng dữ liệu, fetch plan và execution plan của database.
+Querydsl không tự thay thế JPA provider. Với Querydsl JPA, thư viện chỉ xây dựng cây biểu thức truy vấn và chuyển qua JPA; Hibernate 6.x (hoặc EclipseLink tương thích Jakarta Persistence 3.1) vẫn chịu trách nhiệm sinh SQL và thực thi trên database. Do đó, Querydsl không tự làm truy vấn nhanh hơn. Hiệu năng vẫn phụ thuộc SQL sinh ra, index, số lượng dữ liệu, fetch plan và execution plan của database.
 
-## 2. Phân biệt dự án gốc và fork OpenFeign
+## 2. Đánh giá dòng phát hành và trạng thái bảo trì
 
-Có hai dòng artifact cần nhận diện:
+Trên nền tảng Spring Boot 3.x GA / Spring Data JPA 3.x / Jakarta Persistence 3.1, cần phân biệt rõ các biến thể artifact theo namespace JPA:
 
-| Dòng phát hành | Repository nguồn | Maven groupId | Ghi chú |
+| Dòng artifact | Maven groupId | Classifier JPA | Nền tảng phù hợp |
 |---|---|---|---|
-| Querydsl gốc | github.com/querydsl/querydsl | com.querydsl | Repository gốc hiện liệt kê release 5.1.0 |
-| Fork cộng đồng OpenFeign | github.com/OpenFeign/querydsl | io.github.openfeign.querydsl | Dòng phát triển tiếp tục với các release 6.x và 7.x |
+| Querydsl 5.1.x Jakarta | `com.querydsl` | `jakarta` | Spring Boot 3.x, Spring Data JPA 3.x, Jakarta Persistence 3.1 (`jakarta.persistence.*`), Hibernate 6.x |
+| Querydsl legacy Java EE | `com.querydsl` | Không dùng `jakarta` | Hệ thống cũ Spring Boot 2.x dùng `javax.persistence.*` |
 
-Spring Data JPA mô tả Querydsl là thư viện truy vấn fluent có kiểu dữ liệu. Tài liệu Spring cũng nói rõ maintenance của dự án gốc đã chậm lại và cộng đồng đã fork dưới OpenFeign. Spring Data hỗ trợ fork theo best-effort, nghĩa là có tích hợp nhưng không cam kết mức hỗ trợ như một thành phần do Spring trực tiếp phát hành.
+### Lưu ý về nhịp bảo trì upstream
 
-Cần phân biệt ba tên sau:
+Tài liệu Spring Data JPA ghi nhận hoạt động bảo trì của dự án Querydsl gốc (`com.querydsl`, dòng `5.1.0`) đã chậm lại theo thời gian, trong khi các thành phần nội bộ như Derived Query, `@Query` JPQL và `Specification` được đội ngũ Spring Data duy trì trực tiếp theo từng chu kỳ phát hành.
 
-- **OpenFeign** là cộng đồng duy trì fork và repository nguồn.
-- **io.github.openfeign.querydsl** là Maven groupId dùng để tải artifact fork.
-- **com.querydsl** vẫn là package Java của API và các lớp Q được sinh trong fork.
+Điều này dẫn tới hai hệ quả kiến trúc thực tế:
 
-Đổi groupId không có nghĩa toàn bộ import Java đổi sang package io.github.openfeign. Các import như **com.querydsl.core.types.Predicate**, **com.querydsl.jpa.impl.JPAQueryFactory** vẫn được giữ trong dòng fork theo hướng dẫn migration.
+1. Nếu chọn Querydsl làm thư viện DSL chính, đội ngũ cần chấp nhận rủi ro phụ thuộc vào một thư viện ngoài Spring Data và tự kiểm chứng khả năng tương thích mỗi khi nâng cấp Spring Boot 3.x, Hibernate 6.x hoặc JDK.
+2. Tránh tự ý dùng các bản fork bên thứ ba hoặc tọa độ không chuẩn trên các blog chưa kiểm chứng nếu chưa đánh giá kỹ người duy trì, mức độ hỗ trợ của Spring Data và chính sách bảo mật chuỗi cung ứng phần mềm của tổ chức. Đặc biệt không trộn artifact từ hai groupId hoặc hai namespace (`javax` và `jakarta`) trong cùng một classpath vì chúng trùng package Java (`com.querydsl.*`), dễ gây duplicate class và lỗi runtime khó truy tìm.
 
-## 3. Đánh giá phiên bản hiện hành
+## 3. Đánh giá phiên bản và tọa độ Maven
 
-Các nguồn phát hành cần đối chiếu:
+Khi sử dụng Querydsl trong hệ sinh thái Jakarta Persistence 3.1, phải đối chiếu chính xác cả `groupId`, `artifactId`, `version` và `classifier`:
 
-| Nguồn | Phiên bản được liệt kê | Ý nghĩa |
-|---|---:|---|
-| GitHub Querydsl gốc | 5.1.0 | Release mới nhất được liệt kê trong repository gốc |
-| GitHub OpenFeign/querydsl | 7.7 | Release mới nhất của fork tại ngày 09-11-2026 |
-| Maven Central, OpenFeign querydsl-jpa/querydsl-apt | 7.7 | Artifact 7.7 được xuất bản ngày 23-09-2026 |
-| Tài liệu Spring Data JPA | Có ví dụ cho cả hai groupId | Hướng dẫn setup, đồng thời ghi chú fork được hỗ trợ best-effort |
+| Thành phần | Tọa độ Maven | Vai trò |
+|---|---|---|
+| Querydsl JPA Runtime/API | `com.querydsl:querydsl-jpa:5.1.0:jakarta` | Cung cấp `JPAQueryFactory`, `BooleanExpression`, tích hợp Jakarta Persistence |
+| Querydsl Annotation Processor | `com.querydsl:querydsl-apt:5.1.0:jakarta` | Sinh các lớp `Q...` lúc biên dịch từ entity `@Entity` |
+| Jakarta Persistence API | `jakarta.persistence:jakarta.persistence-api:3.1.0` | Cung cấp annotation chuẩn để APT nhận diện entity |
 
-Một số trang hướng dẫn tĩnh có thể hiển thị phiên bản cũ hơn release mới nhất. Ví dụ trang quick start của OpenFeign từng hiển thị 7.1 trong khi danh sách phát hành và artifact Maven Central đã có 7.7. Khi chọn version, hãy kiểm tra release tag và artifact đang được publish, không sao chép một con số từ snippet cũ mà không xác minh.
+### Khác biệt bắt buộc ở classifier `:jakarta`
+
+Ví dụ khai báo artifact runtime cho Spring Boot 3.x / Jakarta Persistence 3.1:
+
+~~~xml
+<dependency>
+    <groupId>com.querydsl</groupId>
+    <artifactId>querydsl-jpa</artifactId>
+    <version>5.1.0</version>
+    <classifier>jakarta</classifier>
+</dependency>
+~~~
+
+Và annotation processor tương ứng trong `maven-compiler-plugin`:
+
+~~~xml
+<path>
+    <groupId>com.querydsl</groupId>
+    <artifactId>querydsl-apt</artifactId>
+    <version>5.1.0</version>
+    <classifier>jakarta</classifier>
+</path>
+~~~
+
+Nếu bỏ quên `<classifier>jakarta</classifier>` ở `querydsl-jpa` hoặc `querydsl-apt`, Maven sẽ tải biến thể mặc định dựa trên `javax.persistence.*`. Hậu quả thường gặp là APT không sinh `Q...` cho entity dùng `jakarta.persistence.Entity`, hoặc ứng dụng gặp `ClassNotFoundException` / `NoSuchMethodError` liên quan tới `javax.persistence.EntityManager`.
 
 ### Chọn version theo nền tảng
 
 | Nền tảng ứng dụng | Hướng lựa chọn |
 |---|---|
-| Ứng dụng cũ dùng Java EE với namespace javax.persistence | Giữ dòng artifact tương thích javax của Querydsl gốc; không chuyển thẳng sang fork 6+ |
-| Ứng dụng đã dùng Jakarta Persistence nhưng còn phụ thuộc dòng Querydsl gốc 5.x | Dòng gốc có artifact classifier jakarta; cần kiểm tra compatibility và kế hoạch nâng cấp |
-| Ứng dụng mới dùng JDK 17+, Spring Boot 3+ và Jakarta Persistence | Có thể đánh giá fork OpenFeign 6+; 7.7 là release mới nhất được tìm thấy tại ngày 09-11-2026 |
-| Ứng dụng dùng Hibernate/EclipseLink phiên bản mới | Đối chiếu yêu cầu tối thiểu của fork với phiên bản provider do Spring Boot BOM quản lý và chạy integration test |
-
-Theo migration guide của fork, từ Querydsl 6 trở đi, fork dùng namespace **jakarta.\*** thay cho **javax.\*** và yêu cầu Java 17 trở lên. Hướng dẫn migration nêu Hibernate 6+, EclipseLink 4+ và Spring Boot 3+ là các nền tảng tương ứng cho dòng Jakarta này. Với một dự án cụ thể, vẫn phải kiểm tra JPA API và provider version thực tế thay vì chỉ nhìn số phiên bản Spring Boot.
-
-### Khác biệt quan trọng ở tọa độ Maven
-
-Ví dụ artifact Querydsl gốc cho JPA Jakarta:
-
-~~~xml
-<dependency>
-    <groupId>com.querydsl</groupId>
-    <artifactId>querydsl-jpa</artifactId>
-    <version>5.1.0</version>
-    <classifier>jakarta</classifier>
-</dependency>
-~~~
-
-Ví dụ artifact JPA của fork OpenFeign:
-
-~~~xml
-<dependency>
-    <groupId>io.github.openfeign.querydsl</groupId>
-    <artifactId>querydsl-jpa</artifactId>
-    <version>7.7</version>
-</dependency>
-~~~
-
-Annotation processor cũng khác classifier:
-
-~~~xml
-<!-- Querydsl gốc, JPA Jakarta -->
-<dependency>
-    <groupId>com.querydsl</groupId>
-    <artifactId>querydsl-apt</artifactId>
-    <version>5.1.0</version>
-    <classifier>jakarta</classifier>
-</dependency>
-
-<!-- Fork OpenFeign, JPA -->
-<dependency>
-    <groupId>io.github.openfeign.querydsl</groupId>
-    <artifactId>querydsl-apt</artifactId>
-    <version>7.7</version>
-    <classifier>jpa</classifier>
-</dependency>
-~~~
-
-Artifact ID vẫn là **querydsl-jpa** và **querydsl-apt**, nhưng groupId và classifier không giống nhau. Không trộn hai dòng trong cùng classpath: chúng dùng các package Java trùng nhau, nên có thể tạo duplicate class, thứ tự classpath khó đoán và lỗi runtime khó truy tìm.
+| Hệ thống legacy Spring Boot 2.x (`javax.persistence.*`) | Giữ dòng artifact `com.querydsl` không có classifier `jakarta`; không trộn sang Jakarta |
+| Hệ thống Spring Boot 3.x GA / Jakarta Persistence 3.1 / Hibernate 6.x | Dùng `com.querydsl:querydsl-jpa:5.1.0:jakarta` và `com.querydsl:querydsl-apt:5.1.0:jakarta` đồng bộ phiên bản |
+| Yêu cầu truy vấn động đơn giản, muốn giảm phụ thuộc ngoài | Cân nhắc dùng Spring Data JPA `Specification` (Criteria API) hoặc JPQL `@Query` sẵn có trong Spring Data |
 
 ## 4. Kiểm tra nguồn phát hành và độ tin cậy
 
-Một dependency nên được kiểm tra theo nhiều lớp, không chỉ dựa vào việc Maven tải được artifact.
+Một dependency nên được kiểm tra theo nhiều lớp trước khi đưa vào codebase, không chỉ dựa vào việc Maven tải được file JAR.
 
-### Repository và người duy trì
+### Repository và kênh phát hành chính thức
 
-Xác định repository chính xác:
+- Repository nguồn: `https://github.com/querydsl/querydsl`
+- Kho artifact công khai: Maven Central với groupId `com.querydsl`
 
-- Querydsl gốc: https://github.com/querydsl/querydsl
-- Fork OpenFeign: https://github.com/OpenFeign/querydsl
+Khi đánh giá phiên bản, cần rà soát release notes, tag phát hành, lịch sử issue, CVE đã công bố và mức độ tương thích với Hibernate 6.x / Jakarta Persistence 3.1.
 
-Kiểm tra release notes, tag, contributor activity, issue, pull request và cách dự án xử lý lỗi bảo mật. Với fork cộng đồng, cần hiểu rõ ai đang duy trì và mức hỗ trợ mà tổ chức của bạn cần.
+### Xác minh tọa độ trên Maven Central
 
-### Artifact trên Maven Central
+Kiểm tra đầy đủ:
 
-Kiểm tra tọa độ đầy đủ:
+- `groupId` (`com.querydsl`)
+- `artifactId` (`querydsl-jpa`, `querydsl-apt`, `querydsl-core`)
+- `version` cố định (ví dụ `5.1.0`)
+- `classifier` (`jakarta`)
+- POM và danh sách dependency bắc cầu đi kèm
+- Checksum, chữ ký PGP (nếu tổ chức bắt buộc xác minh) và giấy phép trong POM
 
-- groupId.
-- artifactId.
-- version.
-- classifier nếu có.
-- POM và dependency được khai báo.
-- ngày publish và metadata của artifact.
+Không tải JAR rời tên tương tự từ repository không rõ nguồn gốc, không dùng phiên bản `SNAPSHOT` hoặc version range động cho build production. Ghim version tường minh giúp máy lập trình viên và CI giải quyết cùng một cây phụ thuộc.
 
-Không tải một JAR có tên giống Querydsl từ repository không rõ nguồn. Tên file giống nhau không chứng minh artifact có cùng publisher hoặc nội dung.
+## 5. Tương thích Jakarta Persistence 3.1, Java và annotation processor
 
-### Release tag và tính nhất quán
+Querydsl sinh các lớp `Q...` ở giai đoạn compile thông qua annotation processor, không phải lúc ứng dụng xử lý request.
 
-Đối chiếu version trong GitHub release với version trên Maven Central. Với môi trường yêu cầu kiểm soát chuỗi cung ứng phần mềm, nên xác minh tag/chữ ký khi có, checksum artifact, license, SBOM và kết quả quét dependency theo quy trình của tổ chức.
-
-Không dùng SNAPSHOT hoặc version động cho build production. Ghim một version cụ thể giúp mọi máy developer và CI giải quyết cùng dependency graph.
-
-### Mức hỗ trợ của Spring Data
-
-Spring Data cung cấp tích hợp Querydsl, ví dụ **QuerydslPredicateExecutor**, nhưng tài liệu ghi rõ fork OpenFeign được hỗ trợ best-effort. Nếu hệ thống phụ thuộc sâu vào integration này, cần có integration test của dự án để kiểm tra hành vi sau mỗi lần nâng Spring Data hoặc Querydsl.
-
-## 5. Tương thích Jakarta, Java và annotation processor
-
-Querydsl cần sinh các lớp Q từ entity. Quá trình này diễn ra lúc compile thông qua annotation processor, không phải lúc ứng dụng xử lý request.
-
-Fork OpenFeign 6+ sử dụng Jakarta Persistence:
+Entity trên Spring Boot 3.x phải import namespace Jakarta:
 
 ~~~java
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 ~~~
 
-Nếu entity còn dùng:
+Nếu entity vẫn còn import `javax.persistence.Entity`, annotation processor cấu hình với classifier `jakarta` sẽ không xử lý đúng thực thể đó. Toàn bộ persistence stack phải thống nhất theo `jakarta.persistence.*`.
 
-~~~java
-import javax.persistence.Entity;
-import javax.persistence.Id;
-~~~
+Các điểm tương thích cần rà soát trước khi chốt cấu hình:
 
-thì không thể chỉ đổi Maven groupId sang fork 6+ rồi mong annotation processor nhận diện đúng entity. Phải kiểm tra namespace của toàn bộ persistence stack.
+- Phiên bản JDK (Java 17 hoặc Java 21 LTS trên Spring Boot 3.x).
+- Phiên bản Jakarta Persistence API (`3.1.0` do Spring Boot 3.x BOM quản lý).
+- Phiên bản Hibernate 6.x và Spring Data JPA 3.x.
+- Classifier `jakarta` đồng bộ giữa `querydsl-jpa` và `querydsl-apt`.
+- Thứ tự và cấu hình `maven-compiler-plugin` (đặc biệt khi dùng chung với Lombok hoặc MapStruct).
+- Cấu hình IDE để nhận thư mục generated sources (`target/generated-sources/annotations`).
 
-Các điểm tương thích cần rà soát:
+## 6. Cấu hình Maven và Gradle chuẩn cho Jakarta Persistence 3.1
 
-- JDK dùng để compile và chạy ứng dụng.
-- Jakarta Persistence API version.
-- Hibernate hoặc EclipseLink version.
-- Spring Boot/Spring Data version.
-- Annotation processor classifier.
-- Compiler plugin và cấu hình annotation processing.
-- IDE có nhận thư mục generated source hay không.
-
-### Java 17+ và JDK 23+
-
-Fork OpenFeign 6+ yêu cầu Java 17 trở lên theo migration guide. Tài liệu Querydsl JPA cũng lưu ý rằng trên JDK 23+, annotation processing cần được bật rõ ràng; không nên dựa vào việc javac tự dò processor trên compile classpath.
-
-Với Maven, dùng **maven-compiler-plugin** và khai báo processor trong **annotationProcessorPaths**. Tách processor khỏi runtime classpath giúp giảm dependency không cần thiết khi chạy ứng dụng.
-
-## 6. Cấu hình Maven cho OpenFeign Querydsl
-
-Ví dụ sau dùng JDK 17+ và version 7.7. Version của Jakarta Persistence API trong annotation processor path cần khớp với stack mà dự án sử dụng; ví dụ dưới dùng Jakarta Persistence 3.2.0.
+Với Maven trên Java 17–21 và Spring Boot 3.x, khai báo `querydsl-jpa:jakarta` ở dependencies và tách riêng `querydsl-apt:jakarta` cùng `jakarta.persistence-api` vào `annotationProcessorPaths`:
 
 ~~~xml
 <properties>
-    <maven.compiler.release>17</maven.compiler.release>
-    <querydsl.version>7.7</querydsl.version>
+    <java.version>17</java.version>
+    <querydsl.version>5.1.0</querydsl.version>
 </properties>
 
 <dependencies>
     <!-- API Querydsl JPA dùng trong source code ứng dụng -->
     <dependency>
-        <groupId>io.github.openfeign.querydsl</groupId>
+        <groupId>com.querydsl</groupId>
         <artifactId>querydsl-jpa</artifactId>
-        <version>7.7</version>
+        <version>${querydsl.version}</version>
+        <classifier>jakarta</classifier>
     </dependency>
 </dependencies>
 
@@ -234,23 +183,19 @@ Ví dụ sau dùng JDK 17+ và version 7.7. Version của Jakarta Persistence AP
         <plugin>
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-compiler-plugin</artifactId>
-            <version>3.15.0</version>
+            <version>3.13.0</version>
             <configuration>
-                <release>17</release>
-                <generatedSourcesDirectory>
-                    target/generated-sources/java
-                </generatedSourcesDirectory>
                 <annotationProcessorPaths>
                     <path>
-                        <groupId>io.github.openfeign.querydsl</groupId>
+                        <groupId>com.querydsl</groupId>
                         <artifactId>querydsl-apt</artifactId>
-                        <version>7.7</version>
-                        <classifier>jpa</classifier>
+                        <version>${querydsl.version}</version>
+                        <classifier>jakarta</classifier>
                     </path>
                     <path>
                         <groupId>jakarta.persistence</groupId>
                         <artifactId>jakarta.persistence-api</artifactId>
-                        <version>3.2.0</version>
+                        <version>3.1.0</version>
                     </path>
                 </annotationProcessorPaths>
             </configuration>
@@ -259,101 +204,85 @@ Ví dụ sau dùng JDK 17+ và version 7.7. Version của Jakarta Persistence AP
 </build>
 ~~~
 
-Với JDK 23+, bật annotation processing theo hướng dẫn compiler hiện hành, ví dụ cấu hình **proc = full** trong Maven Compiler Plugin:
-
-~~~xml
-<configuration>
-    <proc>full</proc>
-</configuration>
-~~~
-
-Không sao chép version Jakarta Persistence 3.2.0 vào dự án Spring Boot 3.x nếu BOM của ứng dụng đang quản lý version khác. Hãy dùng version do nền tảng đang chọn quản lý và xác nhận compile/integration test.
+Không tự ý nâng lẻ `jakarta.persistence-api` lên phiên bản không thuộc BOM của Spring Boot 3.x đang dùng. Luôn giữ phiên bản API khớp với Hibernate 6.x trong project.
 
 ### Gradle
 
-Với Gradle, dependency runtime và annotation processor được khai báo riêng:
+Với Gradle, tách rõ dependency runtime và annotation processor:
 
 ~~~groovy
-def querydslVersion = "7.7"
+def querydslVersion = "5.1.0"
 
 dependencies {
-    implementation "io.github.openfeign.querydsl:querydsl-jpa:$querydslVersion"
+    implementation "com.querydsl:querydsl-jpa:${querydslVersion}:jakarta"
 
-    annotationProcessor "io.github.openfeign.querydsl:querydsl-apt:$querydslVersion:jpa"
-    annotationProcessor "jakarta.persistence:jakarta.persistence-api"
+    annotationProcessor "com.querydsl:querydsl-apt:${querydslVersion}:jakarta"
+    annotationProcessor "jakarta.persistence:jakarta.persistence-api:3.1.0"
 
-    testAnnotationProcessor "io.github.openfeign.querydsl:querydsl-apt:$querydslVersion:jpa"
-    testAnnotationProcessor "jakarta.persistence:jakarta.persistence-api"
+    testAnnotationProcessor "com.querydsl:querydsl-apt:${querydslVersion}:jakarta"
+    testAnnotationProcessor "jakarta.persistence:jakarta.persistence-api:3.1.0"
 }
 ~~~
 
-Cấu hình version Jakarta Persistence API theo BOM của dự án nếu Gradle cần chỉ định version tường minh. Nếu entity nằm trong module riêng, annotation processor phải được cấu hình ở module compile các entity đó.
+Nếu dự án có multi-module và entity nằm ở module domain riêng, annotation processor phải được cấu hình ở đúng module biên dịch các entity đó để sinh `Q...` vào artifact tương ứng.
 
 ## 7. Chi phí phụ thuộc: runtime, build và bảo trì
 
-Querydsl không cần một server riêng hoặc một dịch vụ bên ngoài để thực thi query. Với JPA, Querydsl xây dựng biểu thức truy vấn trong ứng dụng và giao việc thực thi cho JPA provider. Tuy vậy, thư viện vẫn tạo ra chi phí ở nhiều lớp.
+Querydsl không cần tiến trình server riêng hay dịch vụ ngoài để thực thi truy vấn. Tuy nhiên, việc đưa Querydsl vào hệ thống vẫn phát sinh chi phí kỹ thuật ở nhiều tầng:
 
-| Loại chi phí | Thành phần | Tác động |
+| Loại chi phí | Thành phần | Tác động thực tế |
 |---|---|---|
-| Runtime dependency | querydsl-jpa và querydsl-core cùng dependency cần thiết | Tăng artifact và classpath ứng dụng |
-| Build-time dependency | querydsl-apt và Jakarta Persistence API cho processor | Tăng cấu hình compiler và thời gian compile |
-| Generated source | Các lớp Q tương ứng entity | Tăng số source được compile và yêu cầu IDE/CI nhận diện generated source |
-| Compatibility | JDK, Jakarta API, provider và Spring Data | Cần kiểm thử mỗi khi nâng nền tảng |
-| Security/compliance | Dependency graph, license và vulnerability scan | Tăng công việc kiểm kê và cập nhật |
-| Maintenance | Release cadence, issue và best-effort integration | Cần đội ngũ theo dõi fork và xử lý migration |
+| Runtime dependency | `querydsl-jpa`, `querydsl-core` và các dependency bắc cầu | Tăng kích thước artifact đóng gói và bề mặt dependency cần theo dõi CVE |
+| Build-time dependency | `querydsl-apt` và `jakarta.persistence-api` trong processor path | Tăng cấu hình build plugin và thời gian biên dịch |
+| Generated source | Các lớp `Q...` tương ứng từng entity | Tăng số lượng file Java phải compile; đòi hỏi IDE và CI đồng bộ generated-source root |
+| Tương thích nền tảng | JDK, Jakarta Persistence 3.1, Hibernate 6.x, Spring Data JPA 3.x | Cần integration test kiểm chứng mỗi khi nâng cấp Spring Boot hoặc Hibernate |
+| Security & compliance | Dependency tree, license, lỗ hổng bảo mật | Tăng chi phí rà soát SBOM và xử lý dependency bắc cầu |
+| Bảo trì dài hạn | Nhịp phát triển chậm của `com.querydsl` | Rủi ro phải tự xử lý workaround hoặc refactor sang Criteria/`Specification` nếu gặp giới hạn về sau |
 
-### Runtime cost
+### Chi phí runtime
 
-Ứng dụng cần thư viện Querydsl JPA để tạo và chạy truy vấn. Các lớp Q đã sinh là mã Java thông thường được compile vào ứng dụng. Không có dịch vụ Querydsl độc lập cần triển khai.
+Ứng dụng mang theo `querydsl-jpa` và `querydsl-core` tại runtime để dựng cây biểu thức và thực thi qua `EntityManager`. Các lớp `Q...` được biên dịch thành bytecode thông thường cùng với entity.
 
-Không nên suy ra hiệu năng query chỉ từ việc dùng Querydsl. Hai câu truy vấn JPQL và Querydsl có thể tạo SQL tương tự nhau; tốc độ phụ thuộc SQL cuối cùng, index, join, số lượng hàng và cách fetch association.
+Không nên suy luận hiệu năng query chỉ dựa trên việc viết bằng Querydsl hay JPQL. Cả hai đều đi qua parser/translator của JPA provider; tốc độ thực tế phụ thuộc câu SQL cuối cùng, index, chiến lược join, số cột SELECT (projection hay full entity) và fetch plan.
 
-### Build-time cost
+### Chi phí lúc build (Compile & APT)
 
-Annotation processor chạy trong quá trình compile và sinh source. Khi model entity thay đổi, các lớp Q cần được tạo lại. Build sạch trên CI phải chạy annotation processing trước khi compile source sử dụng Q types.
+Annotation processor chạy trong bước `compile`. Mỗi khi thêm, xóa hoặc đổi tên thuộc tính trên entity, developer và CI phải compile lại để cập nhật lớp `Q...`. Trên các dự án có hàng trăm entity hoặc dùng thêm Lombok/MapStruct, thời gian compile tăng lên và cấu hình `annotationProcessorPaths` phải được quản lý chặt để không bị xung đột processor.
 
-Nếu processor bị đặt nhầm vào dependency runtime, ứng dụng mang thêm thư viện chỉ cần cho build. Dùng **annotationProcessorPaths** trong Maven hoặc configuration **annotationProcessor** trong Gradle để giữ ranh giới rõ ràng.
+Tuyệt đối không đưa `querydsl-apt` vào scope `compile`/`implementation` runtime; giữ đúng ranh giới `annotationProcessorPaths` (Maven) hoặc `annotationProcessor` (Gradle).
 
-### Transitive dependency cost
+### Chi phí dependency bắc cầu (Transitive dependency)
 
-Không chỉ đếm hai dependency trực tiếp. Hãy xem dependency graph thực tế của version đã pin, vì transitive dependencies có thể thay đổi giữa các release.
+Không chỉ đếm hai dependency trực tiếp. Hãy kiểm tra toàn bộ cây phụ thuộc sau khi thêm Querydsl để phát hiện xung đột phiên bản với Guava hoặc các thư viện tiện ích khác mà `querydsl-core` kéo theo.
 
 Maven:
 
 ~~~bash
-mvn dependency:tree -Dincludes=io.github.openfeign.querydsl
+mvn dependency:tree -Dincludes=com.querydsl
 ~~~
 
-Gradle runtime:
+Gradle runtime và processor:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
-~~~
-
-Gradle annotation processor:
-
-~~~bash
 ./gradlew dependencies --configuration annotationProcessor
 ~~~
 
-Khi dependency graph có nhiều version cùng một thư viện, kiểm tra dependency convergence và version được Spring Boot BOM quản lý. Tránh nâng riêng JPA API hoặc Hibernate mà không xét tương thích toàn bộ stack.
+Nếu phát hiện conflict phiên bản thư viện bắc cầu (như `com.google.guava:guava` hoặc `jakarta.inject`), kiểm tra lại dependency convergence và ưu tiên version do Spring Boot BOM hoặc chính sách bảo mật của dự án quy định.
 
 ## 8. Chi phí giấy phép và hỗ trợ
 
-Tài liệu dự án OpenFeign Querydsl công bố giấy phép **Apache License 2.0**. Đây là giấy phép open source, không có phí license theo số request hoặc số instance như một dịch vụ thương mại.
+Querydsl (`com.querydsl`) phát hành theo giấy phép **Apache License 2.0**. Đây là giấy phép mã nguồn mở phổ biến, không thu phí theo số lượng request, CPU hay môi trường triển khai.
 
-Tuy vậy, “không có phí license” không đồng nghĩa tổng chi phí bằng 0:
+Tuy nhiên, miễn phí bản quyền không đồng nghĩa tổng chi phí sở hữu bằng 0:
 
-- Tổ chức vẫn cần kiểm tra nghĩa vụ license, thông báo bản quyền và danh sách license của dependency bắc cầu.
-- Không mặc định có SLA hoặc hỗ trợ thương mại chỉ vì artifact được publish trên Maven Central.
-- Spring Data ghi rõ tích hợp fork là best-effort.
-- Đội ngũ cần thời gian theo dõi release, CVE, tương thích và xử lý migration.
-
-Nếu tổ chức yêu cầu support contract, thời gian phản hồi sự cố hoặc bảo đảm dài hạn, hãy đánh giá năng lực duy trì và phương án hỗ trợ riêng thay vì suy luận từ giấy phép Apache 2.0.
+- Tổ chức vẫn phải tuân thủ nghĩa vụ ghi nhận bản quyền (NOTICE/LICENSE) theo Apache 2.0 và kiểm tra license của các dependency bắc cầu.
+- Không có SLA thương mại hay cam kết vá lỗi khẩn cấp mặc định.
+- Đội ngũ kỹ thuật phải tự dành thời gian theo dõi CVE, kiểm thử tương thích khi nâng cấp Spring Boot / Hibernate và dự phòng phương án thay thế nếu thư viện bắc cầu phát sinh lỗ hổng.
 
 ## 9. Tích hợp Querydsl với Spring Data JPA
 
-Spring Data cung cấp **QuerydslPredicateExecutor** cho repository. Ví dụ:
+Spring Data JPA cung cấp `QuerydslPredicateExecutor` cho các truy vấn động đơn giản trên một root entity:
 
 ~~~java
 public interface PersonRepository
@@ -362,7 +291,7 @@ public interface PersonRepository
 }
 ~~~
 
-Sau khi lớp QPerson được sinh, tạo predicate:
+Sau khi `QPerson` được sinh, tạo `Predicate` và gọi repository:
 
 ~~~java
 QPerson person = QPerson.person;
@@ -374,9 +303,7 @@ Predicate predicate = person.firstName
 Iterable<Person> result = personRepository.findAll(predicate);
 ~~~
 
-API executor hỗ trợ các thao tác như findAll, findOne, count và exists theo Predicate. Đây là cách nhanh để đưa điều kiện Querydsl vào repository chuẩn.
-
-Khi cần projection tùy chỉnh, fetch join, group by hoặc truy vấn chuyên biệt, có thể dùng **JPAQueryFactory** trong custom repository:
+`QuerydslPredicateExecutor` hỗ trợ `findAll`, `findOne`, `count`, `exists` kèm `Sort` hoặc `Pageable`. Khi cần JOIN phức tạp, DTO projection (`Projections.constructor`), `GROUP BY` hoặc kiểm soát tách riêng count query, nên khai báo `JPAQueryFactory` trong custom repository fragment:
 
 ~~~java
 @Configuration
@@ -414,61 +341,55 @@ public class PersonQueryRepository {
 }
 ~~~
 
-Các ví dụ trên là các phần của ứng dụng Spring Boot có entity Person, repository và persistence context được cấu hình. Chúng không phải chương trình Java độc lập có thể chạy chỉ bằng javac.
+Các đoạn code trên là các thành phần Spring-managed trong ứng dụng Spring Boot có `EntityManager` và transaction context hợp lệ, không chạy độc lập ngoài container/test context.
 
 ## 10. Querydsl có đáng thêm vào dự án không?
 
-Đánh giá lợi ích dựa trên loại truy vấn thực tế:
+Đánh giá lợi ích dựa trên đặc thù truy vấn thực tế thay vì thói quen:
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Nhu cầu truy vấn | Lựa chọn tối ưu |
 |---|---|
-| CRUD và tìm kiếm theo một vài field cố định | Derived query của Spring Data |
-| Truy vấn cố định, tương đối phức tạp | JPQL với @Query |
-| Điều kiện JPA động có thể ghép AND/OR | Spring Data Specification hoặc Criteria API |
-| Điều kiện động nhiều nhánh, join và sắp xếp cần type-safe DSL | Querydsl |
-| SQL đặc thù database hoặc báo cáo dùng SQL trực tiếp | Native SQL/JdbcTemplate hoặc công cụ phù hợp |
+| CRUD và tìm kiếm theo vài field cố định | Derived query method của Spring Data JPA |
+| Truy vấn cố định, cần tối ưu projection rõ ràng | JPQL với `@Query` |
+| Lọc động mức vừa, muốn dùng chuẩn JPA không thêm dependency ngoài | Spring Data `Specification` (Criteria API) |
+| Nhiều màn hình lọc động phức tạp, nhiều join/sort, ưu tiên DSL đọc gọn và type-safe | Querydsl 5.x `:jakarta` |
+| SQL đặc thù database, window function, báo cáo lớn | Native SQL / JdbcTemplate / jOOQ |
 
 Querydsl đáng cân nhắc khi:
 
-- Form tìm kiếm có nhiều tiêu chí tùy chọn.
-- Điều kiện AND/OR được ghép theo request.
-- Có nhiều join và sort động.
-- Muốn compiler phát hiện tham chiếu property không còn tồn tại.
-- Có nhiều query phức tạp được tái sử dụng và cần chuẩn hóa cách viết.
+- Hệ thống có nhiều màn hình tìm kiếm đa tiêu chí, ghép AND/OR phức tạp.
+- Có nhiều truy vấn động cần tái sử dụng `BooleanExpression` theo domain.
+- Đội ngũ ưu tiên khả năng đọc DSL gọn hơn Criteria API thuần và muốn compiler bắt lỗi đổi tên field ngay lúc build.
 
-Chi phí setup có thể không đáng nếu ứng dụng chỉ có vài derived query và một số JPQL đơn giản. Trong trường hợp đó, Spring Data Specification hoặc JPQL có thể đáp ứng nhu cầu mà không cần thêm thư viện và annotation processor.
+Ngược lại, nếu dự án chỉ có vài bộ lọc động đơn giản hoặc đội ngũ ưu tiên tối thiểu hóa dependency bên ngoài (zero APT setup), `Specification` kết hợp `@Query` thường có chi phí dài hạn thấp hơn.
 
-## 11. Lộ trình nâng cấp từ Querydsl gốc sang OpenFeign
+## 11. Lộ trình nâng cấp từ Spring Boot 2 (javax) sang Spring Boot 3 (Jakarta)
 
-Migration guide của fork cho biết package Java vẫn giữ **com.querydsl.\*** và artifact ID như querydsl-jpa/querydsl-apt được giữ nguyên. Thay đổi chính là groupId, version, Jakarta namespace ở dòng 6+, và cách cấu hình annotation processor.
+Khi nâng cấp hệ thống cũ đang dùng Querydsl trên `javax.persistence` lên Spring Boot 3.x / Jakarta Persistence 3.1:
 
-Checklist migration:
+1. Kiểm kê toàn bộ artifact `com.querydsl` trong Maven/Gradle (cả compile lẫn plugin/processor).
+2. Chuyển toàn bộ import entity sang `jakarta.persistence.*`.
+3. Cập nhật `querydsl-jpa` lên `5.1.0` và bổ sung `<classifier>jakarta</classifier>`.
+4. Cập nhật `querydsl-apt` lên `5.1.0` với `<classifier>jakarta</classifier>` trong `annotationProcessorPaths` (Maven) hoặc `annotationProcessor` (Gradle).
+5. Thay cấu hình `apt-maven-plugin` cũ (nếu có) về `maven-compiler-plugin` thống nhất.
+6. Đặt `jakarta.persistence:jakarta.persistence-api:3.1.0` (theo BOM Spring Boot 3.x) trong processor path, loại bỏ hoàn toàn `javax.persistence-api`.
+7. Xóa thư mục `target` / `build` cũ và chạy clean build để sinh lại toàn bộ lớp `Q...`.
+8. Chạy bộ integration test (`@DataJpaTest`) xác nhận `QuerydslPredicateExecutor`, `JPAQueryFactory`, projection, pagination và count query hoạt động đúng với Hibernate 6.x.
 
-1. Kiểm kê tất cả artifact Querydsl trong Maven/Gradle, kể cả module SQL hoặc module backend khác.
-2. Xác định dự án đang dùng javax.persistence hay jakarta.persistence.
-3. Xác định JDK, Spring Boot, Spring Data và Hibernate/EclipseLink version.
-4. Nếu chuyển sang fork 6+, bảo đảm stack dùng Jakarta và JDK 17+.
-5. Đổi groupId từ com.querydsl sang io.github.openfeign.querydsl cho các artifact cần chuyển.
-6. Đồng bộ version của querydsl-jpa và querydsl-apt.
-7. Đổi classifier annotation processor từ jakarta của dòng gốc sang jpa của fork.
-8. Thay cấu hình apt plugin cũ bằng maven-compiler-plugin hoặc annotationProcessor của Gradle.
-9. Xóa dependency cũ để tránh hai artifact cung cấp cùng package com.querydsl.
-10. Chạy clean build để xác nhận Q types được sinh lại.
-11. Chạy integration test trên database/provider thực tế.
-12. Kiểm tra query SQL, pagination, join, count và QuerydslPredicateExecutor sau khi nâng Spring Data.
+Không sửa tay các lớp `Q...` được sinh. Nếu build không tạo lớp `Q...`, kiểm tra `annotationProcessorPaths`, classifier `:jakarta` và compiler logs trước khi chỉnh code query.
 
-Không sửa tay các lớp Q được sinh. Nếu build không tạo Q classes, kiểm tra annotation processor path, classifier, JDK, IDE generated-source folder và log compiler trước khi thay đổi query code.
+## 12. Kiểm tra CI, cây phụ thuộc và phát hành
 
-## 12. Kiểm tra CI, dependency graph và phát hành
+Một quy trình kiểm soát dependency tối thiểu trong CI nên gồm:
 
-Một quy trình kiểm soát dependency có thể gồm:
+Maven:
 
 ~~~bash
 mvn clean verify
-mvn dependency:tree -Dincludes=io.github.openfeign.querydsl
+mvn dependency:tree -Dincludes=com.querydsl
 ~~~
 
-Với Gradle:
+Gradle:
 
 ~~~bash
 ./gradlew clean test
@@ -476,66 +397,48 @@ Với Gradle:
 ./gradlew dependencies --configuration annotationProcessor
 ~~~
 
-Trong CI, xác nhận:
+Trong CI, cần đảm bảo:
 
-- Build sạch vẫn sinh đủ Q types.
-- Không phụ thuộc vào generated source còn sót từ lần compile trước.
-- Runtime classpath chỉ có một dòng Querydsl.
-- querydsl-jpa và querydsl-apt cùng version.
-- Không có version JPA/Hibernate bị override ngoài ý muốn.
-- Integration test chạy với database/provider giống môi trường mục tiêu.
-- Dependency scan và license scan được thực hiện theo chính sách dự án.
-
-Nếu IDE báo không tìm thấy QPerson nhưng Maven/Gradle build thành công, kiểm tra IDE có nhận generated source directory hay chưa. Không tự tạo QPerson bằng tay để che lỗi annotation processing.
+- Clean build sinh mới toàn bộ lớp `Q...` từ đầu, không dựa vào file cache cục bộ.
+- Runtime classpath chỉ chứa duy nhất một dòng Querydsl (`com.querydsl` bản `:jakarta`).
+- `querydsl-jpa` và `querydsl-apt` khớp tuyệt đối cả version lẫn classifier `jakarta`.
+- Không có dependency bắc cầu nào bị override sai so với Spring Boot BOM.
+- Quy trình dependency scan và license scan (SBOM) chạy tự động trên mỗi bản phát hành.
 
 ## 13. Những lỗi thường gặp
 
 | Triệu chứng | Nguyên nhân | Cách xử lý |
 |---|---|---|
-| Không sinh QPerson | Annotation processor chưa được kích hoạt | Kiểm tra compiler plugin, processor path và classifier |
-| Build được nhưng IDE báo Q type không tồn tại | IDE chưa nhận generated source | Đăng ký generated source directory và đồng bộ build |
-| Lỗi javax/jakarta khi compile | Entity và Querydsl processor dùng namespace khác nhau | Chọn artifact tương thích với JPA namespace |
-| ClassNotFoundException hoặc NoSuchMethodError | Trộn version hoặc trộn artifact gốc/fork | Kiểm tra dependency tree, chỉ dùng một dòng và đồng bộ version |
-| Duplicate class trong classpath | Cả com.querydsl và io.github.openfeign.querydsl cùng được kéo vào | Loại artifact cũ hoặc dependency bắc cầu không mong muốn |
-| Build CI khác máy developer | Q classes có sẵn cục bộ nhưng processor không chạy trong CI | Chạy clean build và cấu hình processor rõ ràng |
-| Querydsl query không nhanh hơn JPQL | SQL cuối cùng và execution plan không tốt | Bật SQL log, kiểm tra index và execution plan |
-| Spring Data executor thiếu khả năng cần dùng | QuerydslPredicateExecutor không bao phủ use case tùy chỉnh | Viết custom repository với JPAQueryFactory |
-| Nâng Querydsl làm lỗi provider | Jakarta API hoặc Hibernate/EclipseLink không tương thích | Đối chiếu version platform và chạy integration test |
-| Chọn version theo snippet cũ | Tài liệu tĩnh chưa cập nhật release | Kiểm tra GitHub release và Maven Central trước khi pin |
+| Không sinh `QPerson` | Thiếu `querydsl-apt:jakarta` hoặc thiếu `jakarta.persistence-api` trong processor path | Kiểm tra `annotationProcessorPaths` / `annotationProcessor` và classifier `jakarta` |
+| Build CI qua nhưng IDE báo đỏ | IDE chưa nhận thư mục generated sources | Bật annotation processing và cấu hình sync từ Maven/Gradle |
+| Lỗi `javax.persistence` khi compile hoặc runtime | Quên `<classifier>jakarta</classifier>` trên `querydsl-jpa` hoặc `querydsl-apt` | Đồng bộ classifier `jakarta` cho cả runtime dependency và processor |
+| Xung đột thư viện bắc cầu | `querydsl-core` kéo version thư viện tiện ích lệch với project | Soi `mvn dependency:tree` và dùng `dependencyManagement` / BOM thống nhất |
+| Querydsl viết gọn nhưng chạy chậm | N+1 query, fetch thừa entity hoặc thiếu index SQL | Bật SQL log, dùng DTO projection và kiểm tra `EXPLAIN` trên DB |
+| `QuerydslPredicateExecutor` thiếu tính năng | Cần `JOIN` sâu, `GROUP BY`, custom projection hoặc count tối ưu | Chuyển sang custom repository fragment dùng `JPAQueryFactory` |
 
-## 14. Checklist quyết định trước khi thêm dependency
+## 14. Checklist quyết định trước khi thêm Querydsl
 
-- [ ] Truy vấn động có đủ phức tạp để cần DSL type-safe không?
-- [ ] Specification hoặc JPQL có đáp ứng với ít dependency hơn không?
-- [ ] Dự án đang dùng javax.persistence hay jakarta.persistence?
-- [ ] JDK và JPA provider đáp ứng yêu cầu của dòng Querydsl được chọn không?
-- [ ] Đã phân biệt repository gốc và fork OpenFeign chưa?
-- [ ] Đã xác minh release tag và artifact Maven Central chưa?
-- [ ] Version querydsl-jpa và querydsl-apt đã được đồng bộ chưa?
-- [ ] Annotation processor có được tách khỏi runtime classpath không?
-- [ ] IDE và CI có sinh/nhận Q classes ổn định không?
-- [ ] Dependency tree, license và vulnerability scan đã được kiểm tra chưa?
-- [ ] Có integration test bảo vệ các query quan trọng không?
-- [ ] Đã tính đến best-effort support của Spring Data với fork chưa?
+- [ ] Truy vấn động trong dự án có đủ phức tạp để cần DSL type-safe thay cho `Specification` / `@Query` không?
+- [ ] Stack có đang dùng thống nhất Java 17–21, Spring Boot 3.x, Spring Data JPA 3.x, Jakarta Persistence 3.1 và Hibernate 6.x không?
+- [ ] Đã kiểm tra trạng thái bảo trì chậm của upstream `com.querydsl` và chấp nhận rủi ro nâng cấp về sau chưa?
+- [ ] Đã dùng đúng `com.querydsl:querydsl-jpa:5.1.0:jakarta` và `com.querydsl:querydsl-apt:5.1.0:jakarta` chưa?
+- [ ] `querydsl-apt` đã được tách khỏi runtime classpath (`annotationProcessorPaths` / `annotationProcessor`) chưa?
+- [ ] IDE và CI clean build có sinh và nhận diện thư mục generated sources ổn định không?
+- [ ] Đã rà soát `dependency:tree`, CVE và nghĩa vụ Apache License 2.0 chưa?
+- [ ] Đã có integration test bảo vệ các truy vấn phức tạp, phân trang và count query chưa?
 
 ## 15. Kết luận
 
-Khi đánh giá Querydsl, hãy bắt đầu từ nguồn phát hành và nền tảng tương thích. Dòng Querydsl gốc hiện liệt kê 5.1.0; fork cộng đồng OpenFeign tiếp tục phát triển và đã phát hành 7.7 tại ngày 09-11-2026. Spring Data hỗ trợ fork theo best-effort. Với dòng OpenFeign 6+, cần JDK 17+ và Jakarta Persistence.
+Đánh giá Querydsl không dừng ở cú pháp fluent đẹp mắt mà cần nhìn toàn diện cả phiên bản, nguồn phát hành và chi phí phụ thuộc. Trên nền tảng Spring Boot 3.x / Jakarta Persistence 3.1, cấu hình chuẩn là `com.querydsl` phiên bản `5.1.x` (`5.1.0`) kèm classifier `jakarta` cho cả `querydsl-jpa` và `querydsl-apt`, tách biệt annotation processor khỏi runtime classpath và đồng bộ `jakarta.persistence-api:3.1.0`.
 
-Chi phí của Querydsl gồm dependency runtime, annotation processor, generated Q source, cấu hình IDE/CI, kiểm soát version, license và công bảo trì. Không có phí license theo request cho Apache 2.0, nhưng vẫn cần quản lý dependency và hỗ trợ vận hành.
-
-Nếu dự án có nhiều truy vấn động phức tạp, Querydsl có thể mang lại giá trị nhờ DSL type-safe và khả năng ghép predicate. Nếu nhu cầu chỉ là CRUD hoặc vài truy vấn cố định, derived query, Specification hay JPQL có thể đơn giản hơn. Quyết định cuối cùng nên dựa trên truy vấn thực tế, compatibility matrix và chi phí bảo trì của đội ngũ.
+Chi phí thực tế của Querydsl gồm cấu hình annotation processing, đồng bộ IDE/CI cho mã sinh `Q...`, kiểm soát dependency bắc cầu, tuân thủ Apache License 2.0 và trách nhiệm tự kiểm thử tương thích khi nâng cấp nền tảng do nhịp bảo trì upstream đã chậm. Nếu hệ thống có nhiều truy vấn động nhiều nhánh và join phức tạp, Querydsl mang lại độ an toàn kiểu rõ rệt; ngược lại, với nhu cầu lọc vừa phải, Spring Data `Specification` và JPQL `@Query` giúp giữ dependency gọn nhẹ và chi phí bảo trì dài hạn thấp hơn.
 
 ## 16. Nguồn tham khảo và cách xác minh
 
-Các thông tin về version và tọa độ dependency thay đổi theo thời gian. Những nguồn dưới đây được đối chiếu tại ngày 09-11-2026:
+1. [Spring Data JPA – Querydsl Extension](https://docs.spring.io/spring-data/jpa/reference/repositories/core-extensions.html#core.extensions.querydsl) — mô tả tích hợp `QuerydslPredicateExecutor`, lưu ý về nhịp bảo trì Querydsl và cấu hình cho Jakarta Persistence.
+2. [Querydsl Reference Guide](https://querydsl.com/static/querydsl/latest/reference/html_single/) — tài liệu chuẩn về Q-type, `JPAQueryFactory` và annotation processor.
+3. [Querydsl – GitHub Releases](https://github.com/querydsl/querydsl/releases) — danh sách tag phát hành chính thức của `com.querydsl` (`5.1.0`).
+4. [Maven Central – com.querydsl:querydsl-jpa](https://central.sonatype.com/artifact/com.querydsl/querydsl-jpa) — xác minh tọa độ artifact, classifier `jakarta`, POM và dependency bắc cầu.
+5. [Jakarta Persistence 3.1 Specification](https://jakarta.ee/specifications/persistence/3.1/) — chuẩn `jakarta.persistence.*` trên Spring Boot 3.x / Hibernate 6.x.
 
-1. [Spring Data JPA – Querydsl Extension](https://docs.spring.io/spring-data/jpa/reference/repositories/core-extensions.html): mô tả Querydsl, trạng thái bảo trì, hỗ trợ best-effort cho OpenFeign, QuerydslPredicateExecutor và cấu hình Maven/Gradle.
-2. [OpenFeign Querydsl – GitHub Releases](https://github.com/OpenFeign/querydsl/releases): danh sách tag và release của fork.
-3. [Maven Central – OpenFeign querydsl-jpa](https://central.sonatype.com/artifact/io.github.openfeign.querydsl/querydsl-jpa): tọa độ và version artifact đã publish.
-4. [Maven Central – OpenFeign querydsl-apt](https://central.sonatype.com/artifact/io.github.openfeign.querydsl/querydsl-apt): artifact annotation processor và version đã publish.
-5. [OpenFeign Querydsl – Migration Guide](https://github.com/OpenFeign/querydsl/blob/master/docs/migration.md): thay đổi groupId, Jakarta namespace, yêu cầu Java và processor classifier.
-6. [OpenFeign Querydsl – JPA Tutorial](https://openfeign.github.io/querydsl/tutorials/jpa/): cấu hình annotation processor, generated Q types và cách viết query.
-7. [Querydsl gốc – GitHub Releases](https://github.com/querydsl/querydsl/releases): lịch sử release của repository gốc.
-
-Khi áp dụng vào một dự án mới, kiểm tra lại version đang publish, release note và dependency graph tại thời điểm khóa version.
+Khi khóa phiên bản trong một dự án thực tế, luôn kiểm tra lại POM, checksum, vulnerability scan và chạy trọn bộ `@DataJpaTest` trên đúng JDK và database mục tiêu.

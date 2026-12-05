@@ -1,389 +1,607 @@
 # Phân biệt đợi hoàn tất, giới hạn truy cập và hội tụ theo chặng
 
-## 1. Ba câu hỏi khác nhau trong phối hợp tác vụ
+## 1. Các cơ chế phối hợp thread giải quyết những bài toán khác nhau
 
-Khi nhiều tác vụ chạy đồng thời, “đợi nhau” có thể mang ba ý nghĩa:
+Trong ứng dụng nhiều thread, có lúc một thread cần chờ một nhóm công việc kết thúc, có lúc hệ thống phải giới hạn số tác vụ được truy cập tài nguyên cùng lúc, và có lúc nhiều worker phải cùng hoàn thành một chặng trước khi bước sang chặng tiếp theo. Các tình huống này đều có thao tác chờ, nhưng ý nghĩa đồng bộ khác nhau.
 
-1. **Đợi hoàn tất:** chỉ tổng hợp báo cáo sau khi mọi phần việc đã phát tín hiệu kết thúc.
-2. **Giới hạn truy cập:** có nhiều việc đang chờ, nhưng chỉ tối đa K việc được dùng một tài nguyên cùng lúc.
-3. **Hội tụ theo chặng:** mọi bên phải xong chặng hiện tại trước khi cùng bước sang chặng tiếp theo.
+Java cung cấp các công cụ riêng trong `java.util.concurrent`:
 
-Ba nhu cầu này có mô hình trạng thái khác nhau. Chọn nhầm công cụ thường gây chờ vô hạn, vượt giới hạn tài nguyên hoặc xử lý dữ liệu của chặng chưa hoàn chỉnh.
+- `CountDownLatch`: chờ một sự kiện hoặc một nhóm công việc hoàn thành một lần.
+- `Semaphore`: quản lý số permit để giới hạn số thread được vào một vùng hoặc sử dụng một tài nguyên cùng lúc.
+- `CyclicBarrier`: buộc một nhóm có số party cố định hội tụ tại một điểm rồi cùng đi tiếp; có thể tái sử dụng qua nhiều vòng.
+- `Phaser`: đồng bộ theo phase với số party có thể đăng ký hoặc rời nhóm trong quá trình chạy; được bổ sung từ Java 7.
 
-Ví dụ một hệ thống xử lý ảnh:
+Các API này vẫn được hỗ trợ và hữu ích trong Java hiện đại. Bài học tập trung vào cách chọn đúng cơ chế theo hợp đồng phối hợp, vòng đời, timeout, interruption và memory visibility. Ví dụ chính dùng các API có từ Java 5; phần Phaser được đánh dấu rõ là API Java 7 trở lên.
 
-- Chờ 20 ảnh xử lý xong để tạo báo cáo: đợi hoàn tất.
-- Chỉ cho 3 tác vụ cùng dùng bộ mã hóa: giới hạn truy cập.
-- Mỗi vòng xử lý gồm tính phần cục bộ, chờ các phần còn lại, rồi tổng hợp trước vòng sau: hội tụ theo chặng.
+Sau bài học, bạn có thể:
 
-Trong Java, ba công cụ tiêu biểu là `CountDownLatch`, `Semaphore` và `CyclicBarrier`. Chúng xuất hiện từ Java 5 và vẫn phù hợp trên Java hiện đại. Các ví dụ dưới đây chạy với Java 17+.
+- Phân biệt chờ hoàn tất, giới hạn concurrency và hội tụ theo phase.
+- Chọn CountDownLatch, Semaphore, CyclicBarrier hoặc Phaser theo tình huống.
+- Hiểu số lần countDown, số permit và số party có ý nghĩa khác nhau.
+- Xử lý interruption, timeout, cancellation và failure.
+- Thiết kế vòng đời đồng bộ để không có thread chờ mãi.
+- Giải thích memory consistency effects của các cơ chế phối hợp.
+- Nhận diện deadlock do party thiếu hoặc semaphore permit không được trả.
+- Kết hợp các công cụ với ExecutorService mà không tạo thread dư thừa.
 
 ## 2. Bảng phân biệt nhanh
 
-| Tiêu chí | CountDownLatch | Semaphore | CyclicBarrier |
+| Nhu cầu | Công cụ | Câu hỏi cốt lõi | Có tái sử dụng? |
 | --- | --- | --- | --- |
-| Câu hỏi chính | Đủ N tín hiệu chưa? | Còn giấy phép truy cập không? | Đủ P bên đến điểm gặp của chặng này chưa? |
-| Trạng thái cốt lõi | Bộ đếm giảm về 0 | Số giấy phép khả dụng | Số bên còn thiếu trong một thế hệ |
-| Thao tác tác vụ | `countDown()` | `acquire()` rồi `release()` | `await()` |
-| Ai chờ? | Luồng điều phối hoặc bất kỳ luồng gọi await | Bên cần giấy phép nhưng chưa có | Các bên đến sớm tại điểm gặp |
-| Thao tác báo đến có chặn không? | countDown không chờ các bên khác | release không chờ bên khác | await vừa báo đến vừa chờ |
-| Dùng lại cùng đối tượng | Không đặt lại bộ đếm | Có, giấy phép được trả rồi lấy tiếp | Có, tự chuyển sang thế hệ kế tiếp khi đủ bên |
-| Hành động gộp tại mỗi chặng | Tự thực hiện sau await | Không phải vai trò chính | Có barrier action tùy chọn |
-| Tự mang kết quả hoặc lỗi tác vụ | Không | Không | Không |
+| Chờ nhiều việc hoàn tất hoặc chờ tín hiệu một lần | `CountDownLatch` | Còn bao nhiêu sự kiện phải xảy ra trước khi được tiếp tục? | Không; count chỉ giảm về 0 |
+| Giới hạn số truy cập đồng thời | `Semaphore` | Còn bao nhiêu permit để bắt đầu công việc? | Có; permit được acquire/release nhiều lần |
+| Nhiều worker phải cùng đến một điểm trong mỗi vòng | `CyclicBarrier` | Tất cả party của vòng này đã đến chưa? | Có; barrier chuyển sang generation tiếp theo sau khi đủ party |
+| Nhiều phase với party đăng ký/rời nhóm linh hoạt | `Phaser` | Phase hiện tại đã có đủ party tham gia hoàn tất chưa? | Có; hỗ trợ đăng ký và deregister |
 
-Số 3 trong ba constructor có ý nghĩa khác nhau:
+Ví dụ:
 
-```java
-new CountDownLatch(3); // Cần 3 lần giảm đếm để mở cổng.
-new Semaphore(3);      // Ban đầu có 3 giấy phép.
-new CyclicBarrier(3);  // Cần 3 lần đến trong mỗi thế hệ.
-```
+- 5 task phải chạy xong trước khi tổng hợp kết quả: dùng CountDownLatch hoặc chờ Future tương ứng.
+- Chỉ cho tối đa 8 request cùng truy cập dịch vụ đối tác: dùng Semaphore với 8 permit.
+- 4 worker cùng tính các phần của một mô phỏng, phải chờ nhau sau mỗi vòng: dùng CyclicBarrier.
+- Một pipeline nhiều phase có worker tham gia hoặc kết thúc theo dữ liệu: cân nhắc Phaser.
 
-Đây là đoạn minh họa; cần import các lớp tương ứng từ `java.util.concurrent` khi sử dụng.
+Không chọn công cụ chỉ vì tên phương thức có chữ await. Hãy xác định ai chờ ai, điều kiện nào mở khóa chờ, và điều gì xảy ra khi một thành viên thất bại hoặc không bao giờ đến.
 
-## 3. Đợi hoàn tất bằng CountDownLatch
+## 3. CountDownLatch: chờ một sự kiện hoàn tất
 
-### Mô hình
+`CountDownLatch` được khởi tạo với một count không âm. Thread gọi `await()` sẽ chờ cho đến khi count về 0. Những thread khác gọi `countDown()` để giảm count; khi count đạt 0, các thread đang chờ được đánh thức và các lời gọi await sau đó trả về ngay.
 
-Khởi tạo latch bằng số tín hiệu dự kiến. Mỗi phần việc gọi `countDown()` đúng lúc theo giao thức đã thiết kế. Luồng cần đợi gọi `await()`.
+~~~java
+CountDownLatch completed = new CountDownLatch(3);
 
-```text
-Tác vụ A: làm việc -> countDown
-Tác vụ B: làm việc -> countDown
-Tác vụ C: làm việc -> countDown
-Điều phối: await -----------------> tổng hợp
-                         bộ đếm = 0
-```
+// Mỗi task gọi completed.countDown() đúng một lần khi hoàn tất.
+completed.await();
+~~~
 
-Luồng gọi `countDown()` không phải dừng lại chờ tất cả. Nó có thể kết thúc hoặc làm việc khác ngay. Bên phát tín hiệu và bên chờ cũng không bắt buộc là cùng một nhóm luồng.
+Đặc điểm:
 
-Latch là cổng mở **một lần**: khi về 0, các lần `await()` về sau đi qua ngay. Không tăng lại để dùng cho vòng tiếp theo.
+- Count chỉ giảm, không tăng trở lại.
+- Một latch chỉ mở một lần; không có reset.
+- Nhiều thread có thể cùng chờ trên một latch.
+- countDown() không chờ và không cần thread giữ lock.
+- countDown() khi count đã bằng 0 không làm count âm.
+- await() có thể bị interrupt; overload timeout trả về boolean cho biết latch đã mở hay chưa.
 
-### Ví dụ tính ba kết quả rồi tổng hợp
+CountDownLatch không lưu kết quả task. Nếu cần lấy kết quả hoặc exception của từng công việc, giữ Future và gọi get(), hoặc dùng một cấu trúc kết quả riêng. Latch chỉ trả lời câu hỏi “tất cả tín hiệu hoàn tất đã đến chưa?”.
 
-Lưu thành `CompletionDemo.java`:
+## 4. Ví dụ: đợi nhóm task hoàn thành rồi tổng hợp
 
-```java
-import java.util.Arrays;
+Một dịch vụ cần tải dữ liệu từ ba nguồn độc lập. Thread điều phối chỉ tổng hợp sau khi cả ba task báo hoàn tất. Dùng CountDownLatch để chờ, còn kết quả và lỗi được lưu riêng.
+
+~~~java
 import java.util.concurrent.CountDownLatch;
-
-public class CompletionDemo {
-    public static void main(String[] args) throws InterruptedException {
-        int[] results = new int[3];
-        CountDownLatch done = new CountDownLatch(results.length);
-
-        for (int i = 0; i < results.length; i++) {
-            final int index = i;
-            Thread worker = new Thread(() -> {
-                try {
-                    int value = index + 1;
-                    results[index] = value * value;
-                } finally {
-                    done.countDown();
-                }
-            });
-            worker.start();
-        }
-
-        done.await();
-        System.out.println(Arrays.toString(results));
-        System.out.println("Sum: " + Arrays.stream(results).sum());
-    }
-}
-```
-
-Chạy:
-
-```shell
-javac CompletionDemo.java
-java CompletionDemo
-```
-
-Stdout khi chạy bình thường:
-
-```text
-[1, 4, 9]
-Sum: 14
-```
-
-Mỗi tác vụ ghi một ô riêng của mảng. Việc đọc diễn ra sau khi `await()` trả về thành công. [Hợp đồng CountDownLatch](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CountDownLatch.html) bảo đảm quan hệ happens-before từ công việc trước tín hiệu giảm đếm đến công việc sau lần đợi tương ứng.
-
-### Hoàn tất không đồng nghĩa thành công
-
-Trong ví dụ, `countDown()` đặt ở `finally` để mỗi tác vụ đã bắt đầu đều phát tín hiệu khi rời vùng xử lý. Nếu xử lý thực tế có lỗi, bộ đếm vẫn có thể về 0.
-
-Do đó, cần xác định “done” nghĩa là:
-
-- Đã kết thúc lần thử, dù thành công hay thất bại: phát tín hiệu ở `finally`, đồng thời thu kết quả/lỗi riêng.
-- Đã hoàn thành thành công một mốc nghiệp vụ: chỉ phát tín hiệu khi mốc đó xảy ra; phải có cách kết thúc chờ khi lỗi xảy ra.
-
-Không đơn giản bỏ `countDown()` khi lỗi mà vẫn dùng `await()` vô hạn. Latch cũng không tự nhận biết tác vụ bị từ chối khi gửi vào executor hoặc bị hủy trước khi chạy; bên điều phối phải xử lý những đường đó.
-
-Nếu chỉ cần nhận kết quả và ngoại lệ của một số tác vụ đã gửi, `Future.get()` hoặc một cơ chế hoàn tất tương ứng có thể trực tiếp hơn. Latch phù hợp khi muốn biểu diễn một tập tín hiệu/mốc chung, không phải thay thế mọi cách quản lý tác vụ.
-
-## 4. Giới hạn truy cập bằng Semaphore
-
-### Mô hình
-
-Semaphore quản lý **giấy phép (permit)**. Một tác vụ lấy giấy phép trước khi vào vùng bị giới hạn và trả giấy phép khi rời vùng đó.
-
-```text
-Nhiều tác vụ chờ
-       |
-    acquire
-       |
-Tối đa K tác vụ trong vùng giới hạn
-       |
-    release
-       |
-Giấy phép quay lại cho tác vụ khác
-```
-
-Với `new Semaphore(2)`, nếu mọi tác vụ đều tuân thủ đúng giao thức, tối đa hai tác vụ giữ giấy phép cùng lúc. Không có yêu cầu đợi đủ hai tác vụ mới chạy, cũng không có bước tự tổng hợp khi mọi việc đã xong.
-
-### Ví dụ sáu việc, tối đa hai việc trong vùng giới hạn
-
-Lưu thành `AccessLimitDemo.java`:
-
-```java
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
-public class AccessLimitDemo {
+public final class LoadCoordinator {
     public static void main(String[] args) throws Exception {
-        Semaphore slots = new Semaphore(2);
-        ExecutorService pool = Executors.newFixedThreadPool(4);
-        List<Future<Integer>> futures = new ArrayList<>();
+        final CountDownLatch done = new CountDownLatch(3);
+        final AtomicReference<Throwable> failure =
+                new AtomicReference<Throwable>();
+
+        ExecutorService executor = Executors.newFixedThreadPool(3);
 
         try {
-            for (int i = 1; i <= 6; i++) {
-                final int value = i;
-                futures.add(pool.submit(() -> {
-                    slots.acquire();
-                    try {
-                        return value * value;
-                    } finally {
-                        slots.release();
+            for (int i = 0; i < 3; i++) {
+                final int source = i;
+
+                executor.execute(new Runnable() {
+                    public void run() {
+                        try {
+                            loadSource(source);
+                        } catch (RuntimeException error) {
+                            failure.compareAndSet(null, error);
+                        } finally {
+                            done.countDown();
+                        }
                     }
-                }));
+                });
             }
 
-            int sum = 0;
-            for (Future<Integer> future : futures) {
-                sum += future.get();
+            boolean completed = done.await(10, TimeUnit.SECONDS);
+            if (!completed) {
+                throw new IllegalStateException("Loading timed out");
             }
-            System.out.println("Sum: " + sum);
-            System.out.println("Permits after completion: "
-                    + slots.availablePermits());
+
+            Throwable error = failure.get();
+            if (error != null) {
+                throw new IllegalStateException("A source failed", error);
+            }
+
+            mergeResults();
         } finally {
-            pool.shutdownNow();
+            executor.shutdownNow();
+            executor.awaitTermination(5, TimeUnit.SECONDS);
         }
     }
+
+    private static void loadSource(int source) {
+        System.out.println("load source " + source);
+    }
+
+    private static void mergeResults() {
+        System.out.println("merge results");
+    }
 }
-```
+~~~
 
-Chạy:
+Điểm quan trọng:
 
-```shell
-javac AccessLimitDemo.java
-java AccessLimitDemo
-```
+- Latch được tạo với count 3 vì có đúng ba task phải báo hoàn tất.
+- Mỗi task gọi countDown trong finally để cả thành công lẫn thất bại đều được tính là đã kết thúc.
+- Nếu chỉ gọi countDown khi thành công, một task lỗi có thể khiến thread điều phối chờ mãi.
+- Timeout giúp thread điều phối có đường thoát khi task bị treo.
+- Latch không tự hủy các task khi timeout; finally chủ động shutdown executor.
+- Trong ứng dụng thật, cần xác định việc shutdownNow có phù hợp và các task có hợp tác với interrupt hay không.
 
-Stdout trong lần chạy thành công:
+Ví dụ lưu RuntimeException để minh họa việc latch chỉ đếm hoàn tất. Lỗi nghiêm trọng cần được báo cáo theo chính sách riêng; không nên bắt rồi bỏ qua mọi Throwable để tiếp tục xử lý như không có sự cố.
 
-```text
-Sum: 91
-Permits after completion: 2
-```
+## 5. CountDownLatch cũng dùng làm start gate
 
-Executor có bốn luồng chạy nhưng vùng nằm giữa `acquire()` và `release()` chỉ có hai giấy phép. Phần tính bình phương rất ngắn để ví dụ gọn; trong ứng dụng, vùng đó có thể là sử dụng tài nguyên giới hạn.
+Một cách dùng khác là tạo latch count 1 để giữ nhiều worker ở vạch xuất phát. Điều phối viên chỉ mở gate sau khi đã chuẩn bị xong trạng thái chung.
 
-Chính các `Future.get()` giúp chương trình đợi kết quả sáu việc. Semaphore chỉ giới hạn vùng truy cập. Hai vai trò được phối hợp nhưng không thay thế nhau.
+~~~java
+final CountDownLatch startGate = new CountDownLatch(1);
 
-### Quy tắc cấp và trả giấy phép
+Runnable worker = new Runnable() {
+    public void run() {
+        try {
+            startGate.await();
+            performWork();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+};
 
-Đặt `acquire()` **trước** khối `try/finally` dùng để trả giấy phép như ví dụ. Nếu đang đợi mà bị ngắt, `acquire()` ném `InterruptedException` và chưa cấp giấy phép; lúc ấy không được tự ý `release()`.
+// Submit các worker trước.
+// Khi dữ liệu, cấu hình và tài nguyên đã sẵn sàng:
+startGate.countDown();
+~~~
 
-Các lỗi phổ biến:
+Start gate giúp tránh worker bắt đầu quá sớm trong khi coordinator còn khởi tạo tài nguyên. Đây vẫn là latch một lần; khi count về 0, mọi worker chờ đều được phép tiếp tục.
 
-- Quên trả giấy phép: giảm sức chứa thực tế, cuối cùng mọi bên có thể chờ.
-- Trả hai lần: tăng số giấy phép sai và làm hỏng giới hạn.
-- Trả khi chưa lấy thành công: cũng làm tăng sức chứa sai.
-- Gọi `availablePermits()`, thấy còn rồi tự đi vào: kiểm tra và lấy không phải một thao tác; phải dùng `acquire` hoặc `tryAcquire`.
-- Lấy giấy phép nhưng giữ nó trong lúc chờ một tác vụ khác cũng cần giấy phép ấy: có thể tạo vòng chờ.
+Nếu cần mở và đóng nhiều vòng, CountDownLatch không phù hợp vì không thể reset. Chọn CyclicBarrier, Phaser hoặc một giao thức điều phối khác tùy yêu cầu.
 
-Semaphore không gắn quyền sở hữu giấy phép với một luồng như một khóa thông thường. Cơ chế không tự ngăn luồng khác trả sai giấy phép; giao thức ứng dụng phải bảo đảm cân bằng cấp–trả.
+## 6. Semaphore: giới hạn số quyền truy cập đồng thời
 
-Semaphore cũng không tự chọn đối tượng tài nguyên trong một pool, không bảo vệ mọi trường của pool và không giới hạn số yêu cầu **theo giây**. “Tối đa 3 yêu cầu đang xử lý” khác với “tối đa 3 yêu cầu trong một giây”.
+`Semaphore` quản lý một số permit. Thread gọi `acquire()` để lấy permit; nếu không còn permit, thread phải chờ cho đến khi một thread khác gọi `release()`. Constructor nhận số permit ban đầu và tùy chọn fairness.
 
-Nếu cần công bằng, có thể cân nhắc constructor `new Semaphore(K, true)`. Không diễn giải công bằng thành thứ tự hoàn tất tác vụ hoặc thời gian chờ cố định; `tryAcquire()` không thời hạn còn có quy tắc riêng về vượt hàng. Xem [hợp đồng Semaphore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html).
+~~~java
+Semaphore permits = new Semaphore(4);
 
-## 5. Hội tụ theo chặng bằng CyclicBarrier
+permits.acquire();
+try {
+    accessLimitedResource();
+} finally {
+    permits.release();
+}
+~~~
 
-### Mô hình
+Nếu có 4 permit, tối đa 4 thread có thể giữ permit cùng lúc. Semaphore không đếm số task cần hoàn tất; nó quản lý quyền truy cập đang được cấp.
 
-Barrier dùng cho một nhóm bên tham gia. Mỗi bên thực hiện phần việc của mình rồi gọi `await()`. Bên đến sớm bị chặn; khi đủ số bên, barrier cho nhóm đi tiếp.
+Các API thường dùng:
 
-```text
-A: chặng 1 -> await ----+-> chặng 2 -> await ----+
-B: chặng 1 -> await ----+-> chặng 2 -> await ----+
-C: chặng 1 -> await ----+-> chặng 2 -> await ----+
-                       |                       |
-                đủ 3 bên, gộp dữ liệu   đủ 3 bên, gộp dữ liệu
-```
+- `acquire()` lấy một permit, chờ nếu chưa có và có thể bị interrupt.
+- `acquire(int n)` lấy nhiều permit.
+- `tryAcquire()` thử lấy ngay, không chờ.
+- `tryAcquire(timeout, unit)` chờ có giới hạn.
+- `release()` trả permit.
+- `availablePermits()` xem số permit hiện có; đây là quan sát tức thời, không nên dùng như kiểm tra rồi quyết định thay cho acquire.
+- `drainPermits()` lấy toàn bộ permit hiện có về caller; cần dùng thận trọng vì có thể làm thay đổi quyền truy cập của các thread khác.
 
-Một `barrier action` tùy chọn chạy khi đủ bên, trước khi các bên được thả sang chặng sau. Đối tượng tự dùng tiếp cho các thế hệ tiếp theo sau một lần hội tụ thành công.
+Semaphore có thể dùng như giới hạn concurrency cho pool kết nối, API đối tác, bộ giải mã nặng hoặc một vùng tiêu thụ tài nguyên. Nó không tự tạo pool, không quản lý vòng đời tài nguyên và không tự bảo đảm request được thực thi trong thời hạn.
 
-### Ví dụ hai vòng tính toán có bước tổng hợp
+## 7. Ví dụ: giới hạn tối đa số request đang gọi dịch vụ ngoài
 
-Lưu thành `StageBarrierDemo.java`:
+~~~java
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
-```java
-import java.util.Arrays;
-import java.util.ArrayList;
-import java.util.List;
+public final class PartnerClient {
+    private final Semaphore permits = new Semaphore(8, true);
+
+    public String call(String request) throws InterruptedException {
+        boolean acquired = permits.tryAcquire(200, TimeUnit.MILLISECONDS);
+
+        if (!acquired) {
+            throw new IllegalStateException("Partner capacity is busy");
+        }
+
+        try {
+            return invokePartner(request);
+        } finally {
+            permits.release();
+        }
+    }
+
+    private String invokePartner(String request) {
+        return "response for " + request;
+    }
+}
+~~~
+
+Với 8 permit, tối đa 8 lời gọi đang giữ permit cùng lúc. Lời gọi thứ 9 phải chờ tối đa 200 ms; nếu không lấy được permit, ứng dụng trả lỗi quá tải hoặc áp dụng fallback.
+
+Dùng boolean acquired giúp chỉ release khi acquire thành công. Nếu gọi release trong finally dù chưa acquire, số permit có thể tăng vượt cấu hình ban đầu, khiến giới hạn concurrency bị phá vỡ.
+
+Trong code production, lời gọi mạng cần timeout riêng. Semaphore giới hạn số lời gọi đồng thời, nhưng không tự giới hạn thời gian một lời gọi giữ permit. Nếu request treo vô hạn, permit có thể bị giữ mãi và các request mới bị chặn.
+
+## 8. Semaphore không phải rate limiter
+
+Semaphore giới hạn số thao tác đồng thời, không giới hạn số thao tác trong một giây.
+
+Ví dụ, 5 permit cho phép tối đa 5 request đang chạy cùng lúc. Nếu mỗi request hoàn tất trong 1 ms, hệ thống vẫn có thể thực hiện hàng nghìn request mỗi giây. Điều này khác với yêu cầu “không quá 100 request mỗi giây”.
+
+| Yêu cầu | Cơ chế |
+| --- | --- |
+| Tối đa 5 request đồng thời | Semaphore(5) |
+| Tối đa 100 request trong một giây | Rate limiter/token bucket hoặc bộ điều tiết theo thời gian |
+| Tối đa 20 kết nối database đang được mượn | Semaphore hoặc connection pool chuyên dụng |
+| Chờ đến khi 4 tác vụ hoàn tất | CountDownLatch(4) |
+| 4 worker phải cùng đến cuối mỗi vòng | CyclicBarrier(4) |
+
+Không cố dùng Semaphore bằng cách acquire rồi sleep một khoảng cố định để mô phỏng rate limit. Cách đó khó kiểm soát burst, fairness và thời điểm phát permit. Hãy chọn thuật toán rate limiting chuyên biệt nếu yêu cầu là giới hạn tốc độ theo thời gian.
+
+## 9. Permit cần được trả đúng một lần
+
+Semaphore không gắn permit với thread đã acquire. Một thread có thể acquire rồi một thread khác release; điều này khác Lock/ReentrantLock, vốn yêu cầu thread sở hữu lock mới unlock.
+
+Tính linh hoạt đó hữu ích khi quyền truy cập được chuyển giao, nhưng cũng dễ gây lỗi:
+
+- Quên release làm rò permit và giảm capacity lâu dài.
+- Release hai lần làm tăng permit vượt số ban đầu.
+- Release dù acquire thất bại làm sai giới hạn.
+- Exception trước khi vào try/finally có thể làm permit không được trả.
+- Không biết rõ ai sở hữu permit khiến lifecycle khó review.
+
+Mẫu an toàn:
+
+~~~java
+permits.acquire();
+try {
+    useResource();
+} finally {
+    permits.release();
+}
+~~~
+
+Với tryAcquire:
+
+~~~java
+boolean acquired = permits.tryAcquire();
+if (!acquired) {
+    return;
+}
+
+try {
+    useResource();
+} finally {
+    permits.release();
+}
+~~~
+
+Nếu permit đại diện cho một tài nguyên cụ thể như connection, ưu tiên dùng connection pool có quản lý acquire/release và lifecycle chuyên biệt. Semaphore chỉ cung cấp bộ đếm permit, không xác thực tài nguyên nào đang được giữ.
+
+## 10. CyclicBarrier: nhiều party hội tụ tại mỗi chặng
+
+`CyclicBarrier` đồng bộ một nhóm có số party cố định. Mỗi party gọi `await()` khi hoàn thành phần việc của mình. Khi đủ số party đến barrier, barrier mở, mọi party được tiếp tục và barrier chuyển sang generation tiếp theo.
+
+~~~java
+CyclicBarrier barrier = new CyclicBarrier(4);
+
+// Mỗi worker gọi:
+barrier.await();
+~~~
+
+Khác CountDownLatch:
+
+- CyclicBarrier được thiết kế để tái sử dụng qua nhiều vòng.
+- Mỗi vòng cần đủ số party đã cấu hình.
+- Các party thường là những worker chạy song song qua cùng các phase.
+- Có thể cung cấp barrier action chạy một lần khi party cuối cùng đến.
+- Nếu một party bị interrupt, timeout hoặc lỗi khi chờ, barrier có thể chuyển sang trạng thái broken và các waiter khác nhận BrokenBarrierException.
+
+CyclicBarrier phù hợp cho mô phỏng chia bước, xử lý ma trận theo vòng, tính toán song song có điểm hội tụ, hoặc pipeline mà mọi worker phải hoàn tất phase N trước khi bắt đầu phase N+1.
+
+Nó không phải công cụ chờ một nhóm task hoàn tất vĩnh viễn. Nếu chỉ cần đợi một lần rồi tổng hợp, CountDownLatch đơn giản hơn.
+
+## 11. Ví dụ: mô phỏng nhiều worker qua các vòng
+
+~~~java
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
-public class StageBarrierDemo {
+public final class Simulation {
+    private static final int WORKERS = 3;
+    private static final int PHASES = 4;
+
     public static void main(String[] args) throws Exception {
-        int parties = 3;
-        int[] partials = new int[parties];
-        AtomicInteger completedRound = new AtomicInteger();
+        final CyclicBarrier barrier = new CyclicBarrier(WORKERS,
+                new Runnable() {
+                    public void run() {
+                        System.out.println("all workers reached barrier");
+                    }
+                });
 
-        CyclicBarrier barrier = new CyclicBarrier(parties, () -> {
-            int round = completedRound.incrementAndGet();
-            int total = Arrays.stream(partials).sum();
-            System.out.println("Round " + round + " total: " + total);
-        });
-
-        ExecutorService pool = Executors.newFixedThreadPool(parties);
-        List<Future<Void>> futures = new ArrayList<>();
+        ExecutorService executor = Executors.newFixedThreadPool(WORKERS);
+        Future<?>[] futures = new Future<?>[WORKERS];
 
         try {
-            for (int i = 0; i < parties; i++) {
-                final int index = i;
-                futures.add(pool.submit(() -> {
-                    for (int round = 1; round <= 2; round++) {
-                        partials[index] = (index + 1) * round;
-                        barrier.await(10, TimeUnit.SECONDS);
+            for (int i = 0; i < WORKERS; i++) {
+                final int workerId = i;
+
+                futures[i] = executor.submit(new Runnable() {
+                    public void run() {
+                        try {
+                            for (int phase = 0; phase < PHASES; phase++) {
+                                calculate(workerId, phase);
+                                barrier.await(2, TimeUnit.SECONDS);
+                            }
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new RuntimeException(e);
+                        } catch (Exception e) {
+                            throw new RuntimeException(e);
+                        }
                     }
-                    return (Void) null;
-                }));
+                });
             }
 
-            for (Future<Void> future : futures) {
-                future.get();
+            for (int i = 0; i < WORKERS; i++) {
+                futures[i].get();
             }
-            System.out.println("All stages completed");
         } finally {
-            pool.shutdownNow();
+            executor.shutdown();
+            if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+                executor.awaitTermination(5, TimeUnit.SECONDS);
+            }
         }
     }
+
+    private static void calculate(int workerId, int phase) {
+        System.out.println("worker " + workerId + ", phase " + phase);
+    }
 }
-```
+~~~
 
-Chạy:
+Mỗi worker thực hiện phần tính toán của phase rồi chờ. Barrier action chạy một lần khi đủ ba worker đến. Sau đó cả ba có thể bước sang phase kế tiếp.
 
-```shell
-javac StageBarrierDemo.java
-java StageBarrierDemo
-```
+Trong ví dụ minh họa, exception được bọc thành RuntimeException để làm rõ luồng điều khiển; trong ứng dụng thật cần quan sát lỗi từ Future hoặc dùng cơ chế ghi nhận lỗi và hủy các worker còn lại. Nếu một worker chết trước khi đến barrier mà không phá barrier theo giao thức phù hợp, các worker còn lại có thể chờ mãi. Dùng timeout cho await và có chính sách xử lý broken barrier.
 
-Stdout khi không có lỗi, ngắt luồng hoặc hết thời gian đợi:
+## 12. Barrier action và dữ liệu được tổng hợp
 
-```text
-Round 1 total: 6
-Round 2 total: 12
-All stages completed
-```
+CyclicBarrier có thể nhận một Runnable làm barrier action. Action này được thực thi khi party cuối cùng đến barrier, trước khi các waiter được giải phóng.
 
-Trong vòng đầu, các phần là 1, 2, 3. Trong vòng sau, các phần là 2, 4, 6. Barrier action đọc dữ liệu khi mọi bên đã đến, và hoàn tất trước khi họ sửa dữ liệu cho vòng tiếp theo.
+Barrier action phù hợp cho thao tác tổng hợp ở ranh giới phase, ví dụ:
 
-Giới hạn 10 giây trong ví dụ giúp tránh một lần chờ barrier vô hạn khi một bên không tới đúng hạn; đó là tham số thí nghiệm, không phải thời hạn phù hợp cho mọi ứng dụng.
+- Gộp kết quả cục bộ của các worker.
+- Kiểm tra điều kiện kết thúc mô phỏng.
+- Chuẩn bị dữ liệu đầu vào cho vòng tiếp theo.
+- Cập nhật trạng thái phase dùng chung.
 
-### Hội tụ khác với kết thúc
+Barrier action chạy trong một thread đến barrier và giữ vai trò trên đường giải phóng barrier. Vì vậy, không nên đặt công việc quá lâu hoặc blocking không cần thiết trong action; các party khác sẽ phải chờ.
 
-Một bên rời `barrier.await()` không có nghĩa tác vụ của nó đã kết thúc: nó thường còn chặng tiếp theo. Trong ví dụ, các `Future.get()` mới là nơi main đợi toàn bộ vòng đời các tác vụ.
+Nếu barrier action ném exception, barrier chuyển sang broken state và các party chờ nhận BrokenBarrierException. Hãy xác định rõ action có thể thất bại thế nào, dữ liệu partial có được giữ không và hệ thống có thể khởi tạo generation mới bằng reset hay phải kết thúc cả workflow.
 
-Barrier không giữ cho các luồng chạy cùng từng nhịp sau khi được thả. Nó chỉ ràng buộc thứ tự giữa các chặng tại điểm gặp đã thiết kế.
+## 13. CyclicBarrier broken, reset và timeout
 
-Nếu một bên bị ngắt hoặc hết thời gian trong lúc chờ, thế hệ barrier có thể bị phá vỡ. Các bên đang chờ khác nhận `BrokenBarrierException` theo hợp đồng. Nếu một tác vụ lỗi **trước khi đến barrier**, công cụ không tự biết rằng bên ấy sẽ không tới: cần thời hạn, hủy nhóm và xử lý lỗi ở tầng điều phối.
+CyclicBarrier có trạng thái broken khi một party rời quá trình chờ theo cách làm barrier không thể hoàn thành bình thường, ví dụ bị interrupt hoặc timeout. Các thread còn lại đang chờ được thông báo bằng BrokenBarrierException.
 
-Không dùng `reset()` như cách sửa tự động mọi lỗi. Reset khi các bên chưa được phối hợp lại có thể khiến họ thuộc các thế hệ không như dự kiến. Trước hết cần quyết định cả nhóm dừng, thử lại hay khởi tạo một đợt xử lý mới.
+Các phương thức quan trọng:
 
-Các quy tắc tái sử dụng, barrier action, phá vỡ barrier và happens-before được quy định trong [CyclicBarrier](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CyclicBarrier.html).
+- `await()` chờ vô hạn cho đến khi đủ party hoặc barrier bị phá.
+- `await(timeout, unit)` chờ có giới hạn; hết thời gian sẽ ném TimeoutException và phá generation.
+- `isBroken()` kiểm tra barrier hiện đang broken.
+- `reset()` đưa barrier về trạng thái ban đầu cho generation mới.
+- `getNumberWaiting()` quan sát số party đang chờ; đây là thông tin giám sát tức thời.
 
-## 6. Cùng chặn luồng, nhưng không cùng ý nghĩa
+Không gọi reset tùy tiện trong khi worker cũ còn có thể tiếp tục đến barrier. Reset tạo generation mới và có thể làm waiter của generation cũ nhận BrokenBarrierException. Phải có một quy trình điều phối rõ ràng để mọi worker biết generation nào đang chạy.
 
-### Latch không phải barrier lặp
+Một lỗi thiết kế phổ biến là cấu hình 4 party nhưng chỉ submit 3 worker. Không có timeout thì ba worker có thể chờ vô hạn. Số party phải khớp với số worker thực sự tham gia mỗi generation; nếu một worker có thể bỏ phase, cần xử lý nó như một sự kiện phá vỡ hoặc dùng Phaser với đăng ký linh hoạt.
 
-`countDown()` không giữ bên báo hiệu lại. Bên đó có thể đi tiếp trong khi bên khác chưa đến. Còn `await()` của barrier vừa báo đến vừa chờ nhóm trong cùng một thế hệ.
+## 14. Phaser: hội tụ theo phase với party linh hoạt
 
-Muốn mô hình nhiều vòng bằng latch phải thiết kế latch riêng cho từng vòng và bảo đảm các bên cùng giữ đúng đối tượng. Không được dùng lại một latch đã về 0 rồi tưởng nó tự trở lại N.
+`Phaser` được bổ sung từ Java 7. Nó mở rộng ý tưởng barrier nhưng cho phép party đăng ký và deregister trong vòng đời điều phối.
 
-### Semaphore không phải bộ đếm việc xong
+Khả năng chính:
 
-Nếu một luồng lấy rồi trả giấy phép, semaphore có thể quay lại trạng thái ban đầu dù còn hàng trăm tác vụ chưa chạy. “Có đủ K giấy phép khả dụng” không phải bằng chứng “mọi tác vụ đã hoàn tất”.
+- `register()` thêm một party.
+- `bulkRegister(n)` đăng ký nhiều party.
+- `arrive()` báo party hiện tại đã đến phase, nhưng không nhất thiết chờ phase chuyển.
+- `arriveAndAwaitAdvance()` báo đến và chờ phase tiếp theo.
+- `arriveAndDeregister()` báo đến rồi rời khỏi các phase sau.
+- `awaitAdvance(phase)` chờ phase đã cho chuyển tiếp.
+- Có thể override `onAdvance(phase, registeredParties)` để thực hiện action khi phase kết thúc và quyết định phaser có tiếp tục hay terminate.
 
-Một semaphore khởi tạo 0 có thể được dùng cho tín hiệu trong một giao thức chuyên biệt. Tuy nhiên, tín hiệu semaphore có thể được tiêu thụ bởi lần lấy; nó khác cổng latch đã mở cho mọi bên chờ. Không nên thay latch bằng semaphore chỉ vì cả hai đều có số đếm.
+Phaser hữu ích khi số worker thay đổi theo dữ liệu hoặc phase. Ví dụ, một workflow có thể tạo thêm worker ở phase đầu, một số worker kết thúc sau khi xử lý partition, và các worker còn lại tiếp tục các phase sau.
 
-### Barrier không phải giới hạn người vào tài nguyên
+Nếu số party cố định và chỉ cần barrier lặp lại, CyclicBarrier đơn giản hơn. Nếu chỉ chờ hoàn tất một lần, CountDownLatch dễ hiểu hơn. Chỉ dùng Phaser khi thật sự cần quản lý phase và thành viên linh hoạt.
 
-Barrier đợi đủ nhóm cùng tới; nó không tạo mô hình “ai có giấy phép thì vào, xong thì nhường người khác”. Dùng barrier để giới hạn số kết nối có thể khiến các bên cố chờ nhau ở nơi vốn chỉ cần sử dụng tài nguyên độc lập.
+## 15. Ví dụ Phaser với party đăng ký và rời nhóm
 
-## 7. Đừng để cách bố trí luồng làm giao thức không thể tiến triển
+Ví dụ dưới đây dùng API Java 7 trở lên. Hai worker đăng ký với phaser; mỗi worker hoàn thành hai phase rồi deregister.
 
-Giả sử `CyclicBarrier(3)` nhưng executor chỉ có hai luồng chạy. Hai tác vụ đầu tới barrier rồi chiếm cả hai luồng. Tác vụ thứ ba nằm trong hàng đợi, không có luồng để chạy và tới điểm gặp. Nhóm không thể hội tụ nếu không có timeout/hủy.
+~~~java
+import java.util.concurrent.Phaser;
 
-Lỗi tương tự xảy ra khi đặt tác vụ điều phối đợi latch vào cùng một pool đã bị các tác vụ chờ khác chiếm hết, trong khi tác vụ phát tín hiệu chưa được chạy.
+public final class PhaserExample {
+    public static void main(String[] args) throws Exception {
+        final Phaser phaser = new Phaser(1); // coordinator là một party
 
-Trước mỗi điểm chờ, kiểm tra:
+        for (int i = 0; i < 2; i++) {
+            final int workerId = i;
+            phaser.register();
 
-1. Ai sẽ phát tín hiệu, trả giấy phép hoặc trở thành bên đến cuối?
-2. Bên đó có khả năng được lên lịch chạy không?
-3. Nó có cần tài nguyên đang bị bên chờ giữ không?
-4. Nếu nó lỗi hoặc bị hủy, ai giải phóng nhóm chờ?
-5. Sau timeout, các tác vụ còn lại có tiếp tục sửa dữ liệu không?
+            Thread worker = new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        for (int phase = 0; phase < 2; phase++) {
+                            doPhase(workerId, phase);
+                            phaser.arriveAndAwaitAdvance();
+                        }
+                    } finally {
+                        phaser.arriveAndDeregister();
+                    }
+                }
+            });
 
-Timeout chỉ giới hạn lần đợi hiện tại; nó không tự hủy tất cả công việc nền. `shutdownNow()` cũng chỉ yêu cầu ngắt các tác vụ đang chạy; chúng phải hợp tác xử lý ngắt để dừng.
+            worker.start();
+        }
 
-Không dùng `Thread.sleep` để thay cho tín hiệu hoàn tất hoặc rào chặng. Ngủ một khoảng thời gian không chứng minh tác vụ khác đã tới mốc mong muốn.
+        // Coordinator hoàn tất phase đăng ký ban đầu.
+        phaser.arriveAndDeregister();
+    }
 
-## 8. Ngắt luồng, thời hạn và dữ liệu chia sẻ
+    private static void doPhase(int workerId, int phase) {
+        System.out.println("worker " + workerId + ", phase " + phase);
+    }
+}
+~~~
 
-| Công cụ | Biến thể có thời hạn | Khi không đạt điều kiện |
+Trong ví dụ, coordinator đăng ký ban đầu để tránh phaser chuyển phase trước khi tất cả worker được đăng ký. Sau khi tạo worker, coordinator deregister. Mỗi worker tiếp tục phối hợp theo phase rồi deregister khi kết thúc.
+
+Phaser có nhiều biến thể và dễ dùng sai nếu party không arrive hoặc deregister đúng số lần. Phải xác định rõ mỗi party tham gia bao nhiêu phase, điều gì xảy ra khi worker lỗi, và ai chịu trách nhiệm terminate phaser. Không để một party bị mất mà các party còn lại vẫn chờ phase không thể hoàn tất.
+
+## 16. Chọn giữa CountDownLatch, Semaphore, CyclicBarrier và Phaser
+
+| Tiêu chí | CountDownLatch | Semaphore | CyclicBarrier | Phaser |
+| --- | --- | --- | --- | --- |
+| Mục đích | Chờ count về 0 | Giới hạn quyền truy cập | Hội tụ nhóm tại barrier | Hội tụ nhóm qua phase |
+| Đối tượng đếm | Sự kiện còn phải báo | Permit còn khả dụng | Party chưa đến trong generation | Party đăng ký và trạng thái phase |
+| Thread gọi chờ | await | acquire | await | arriveAndAwaitAdvance hoặc awaitAdvance |
+| Mở khóa chờ | countDown | release | Đủ party arrive | Tất cả party của phase arrive/deregister |
+| Tái sử dụng | Không | Có | Có | Có |
+| Thành viên thay đổi | Không áp dụng sau khi tạo count | Permit có thể cấp/thu hồi | Số party cố định | Có register/deregister |
+| Timeout | await(timeout) trả boolean | tryAcquire(timeout) trả boolean | await(timeout) ném TimeoutException | awaitAdvanceInterruptibly có timeout |
+| Failure cần chú ý | Count không về 0 | Permit bị rò hoặc release thừa | BrokenBarrierException | Party không arrive hoặc phaser không terminate |
+
+Hãy chọn theo câu hỏi nghiệp vụ:
+
+- “Tất cả task đã xong chưa?” → CountDownLatch hoặc Future.
+- “Có còn slot để chạy thêm task không?” → Semaphore.
+- “Mọi worker đã đến cuối vòng này chưa?” → CyclicBarrier.
+- “Các worker có thể tham gia/rời qua từng phase không?” → Phaser.
+
+Không dùng Semaphore để chờ một nhóm hoàn tất nếu bạn đang phải tự viết bộ đếm và signal. Không dùng CountDownLatch để giới hạn số request đồng thời. Không dùng CyclicBarrier cho nhóm task có thành viên thay đổi tùy ý qua từng vòng nếu Phaser phù hợp hơn.
+
+## 17. Interruption, timeout và cancellation
+
+Các cơ chế phối hợp đều cần chính sách khi thread không thể tiếp tục chờ.
+
+| Công cụ | Thao tác chờ | Khi bị interrupt/timeout |
 | --- | --- | --- |
-| CountDownLatch | `await(timeout, unit)` | Trả false nếu hết hạn |
-| Semaphore | `tryAcquire(timeout, unit)` | Trả false nếu không lấy được giấy phép đúng hạn |
-| CyclicBarrier | `await(timeout, unit)` | Có thể ném TimeoutException; các bên khác có thể gặp barrier bị phá vỡ |
+| CountDownLatch | `await()` hoặc `await(timeout, unit)` | await ném InterruptedException; timeout trả false |
+| Semaphore | `acquire()` hoặc `tryAcquire(timeout, unit)` | Có thể ném InterruptedException; tryAcquire timeout trả false |
+| CyclicBarrier | `await()` hoặc `await(timeout, unit)` | Interrupt/timeout có thể làm generation broken; timeout ném TimeoutException |
+| Phaser | `arriveAndAwaitAdvance()` hoặc `awaitAdvanceInterruptibly(...)` | Biến thể interruptible ném InterruptedException; timeout ném TimeoutException |
 
-Các thao tác chờ có thể ngắt dùng `InterruptedException`. Khi bắt ngoại lệ ở nơi không thể truyền tiếp, thông thường cần khôi phục cờ ngắt bằng `Thread.currentThread().interrupt()` rồi kết thúc hoặc chuyển sang nhánh hủy phù hợp; không bắt rồi âm thầm tiếp tục như đã được cấp phép hoặc đã hoàn tất.
+Không nuốt InterruptedException. Nếu method không thể truyền exception lên, khôi phục interrupt status bằng `Thread.currentThread().interrupt()` rồi kết thúc hoặc chuyển sang đường cleanup phù hợp.
 
-Các công cụ phối hợp có quy tắc công bố bộ nhớ, nhưng không biến mọi cấu trúc dữ liệu thành an toàn đồng thời. Ví dụ, nhiều tác vụ cùng `ArrayList.add` vẫn cần cơ chế bảo vệ riêng; việc cuối cùng có latch về 0 không sửa lại các lần cập nhật đã đua nhau trước đó.
+Timeout không tự hủy các task đang chạy. Ví dụ CountDownLatch.await(10, SECONDS) trả false chỉ nói latch chưa mở sau 10 giây. Coordinator phải quyết định cancel Future, shutdown executor, ghi nhận lỗi hoặc tiếp tục chờ theo chính sách.
 
-Tương tự, semaphore với K > 1 cho phép nhiều người cùng vào; nó không tạo loại trừ lẫn nhau cho toàn bộ trạng thái bên trong vùng đó.
+Với Semaphore, nếu caller timeout trước khi acquire thành công thì không được release permit. Với CyclicBarrier, timeout có thể phá generation và các party khác cần xử lý BrokenBarrierException. Với Phaser, cần cân nhắc deregister party nếu worker không còn tham gia phase sau.
 
-## 9. Khi số bên tham gia thay đổi theo chặng
+## 18. Memory visibility và phối hợp dữ liệu
 
-`CyclicBarrier` phù hợp khi số bên cần đến mỗi lần là cố định. Nếu có nhu cầu thêm bên, rút bên hoặc chia tách báo đến với đợi sang chặng mới, Java hiện đại có `Phaser`.
+Các cơ chế này không chỉ đánh thức thread; chúng còn có memory consistency effects theo hợp đồng API.
 
-`Phaser` được bổ sung sau Java 5, nên đây chỉ là hướng mở rộng để chọn công cụ khi yêu cầu thực tế vượt mô hình nhóm cố định. Việc tồn tại `Phaser` không làm latch, semaphore hay barrier trở thành API lỗi thời. Xem [Phaser](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Phaser.html) khi cần đăng ký/rút bên động và hiểu kỹ quy tắc kết thúc của nó.
+- **CountDownLatch:** các hành động trước countDown() của một thread xảy ra-before các hành động sau một await() trả về thành công trên thread khác.
+- **Semaphore:** các hành động trước release() xảy ra-before các hành động sau acquire() thành công tương ứng.
+- **CyclicBarrier:** hành động của một thread trước await() xảy ra-before barrier action; barrier action xảy ra-before hành động sau await() thành công của các thread khác trong generation đó.
+- **Phaser:** hành động trước arrival của party xảy ra-before phase-advance action, và phase-advance action xảy ra-before hành động sau khi phase advance tương ứng được quan sát.
 
-## 10. Chọn theo câu hỏi của bài toán
+Các bảo đảm này giúp công bố kết quả giữa các thread theo đúng giao thức. Nhưng chúng không biến nhiều thao tác tùy ý thành transaction và không làm object mutable thread-safe nếu có đường đọc/ghi ngoài giao thức phối hợp.
 
-- “Tôi cần đợi đủ N mốc trong một đợt rồi đi tiếp”: bắt đầu với `CountDownLatch`.
-- “Tôi cần tối đa K bên sử dụng tài nguyên cùng lúc”: bắt đầu với `Semaphore`.
-- “Một nhóm cố định phải gặp nhau sau từng vòng rồi làm vòng tiếp”: bắt đầu với `CyclicBarrier`.
-- “Tôi cần kết quả, ngoại lệ và hủy từng tác vụ”: xét thêm `Future` và cơ chế điều phối vòng đời tác vụ.
-- “Số bên thay đổi trong quá trình nhiều chặng”: xét `Phaser`.
+Ví dụ, worker ghi kết quả vào vùng dữ liệu riêng rồi countDown; coordinator await thành công trước khi đọc kết quả là một mẫu publication rõ ràng. Nếu worker vẫn tiếp tục sửa kết quả sau countDown, latch không bảo vệ các cập nhật sau thời điểm đó.
 
-Một luồng xử lý có thể cần cả ba vai trò, chẳng hạn semaphore giới hạn dùng tài nguyên, barrier phối hợp các vòng, rồi cơ chế hoàn tất báo toàn bộ công việc đã kết thúc. Mỗi điểm chờ phải có người hoặc sự kiện làm nó tiến triển; đó là câu hỏi quan trọng hơn việc tên API có chữ “đồng bộ” hay không.
+## 19. Kết hợp với ExecutorService và Future
+
+Các primitive phối hợp thường đi cùng executor:
+
+- ExecutorService quản lý việc chạy và vòng đời task.
+- Future biểu diễn trạng thái, kết quả và cancellation của một task.
+- CountDownLatch chờ nhiều task hoặc một sự kiện tổng hợp.
+- Semaphore giới hạn số task được phép vào vùng tiêu thụ tài nguyên.
+- CyclicBarrier/Phaser phối hợp các worker chạy qua nhiều phase.
+
+Không cần tạo một Thread mới cho mỗi thao tác acquire/await. Dùng executor có số worker phù hợp và đảm bảo số worker thực sự có thể đạt barrier.
+
+Một nguy cơ deadlock phổ biến: submit nhiều task cần cùng chờ một CyclicBarrier vào pool nhỏ hơn số party. Ví dụ barrier cần 4 party nhưng executor chỉ có 3 worker; ba task chiếm hết worker và chờ party thứ tư, trong khi task thứ tư không có worker để bắt đầu. Hãy bảo đảm executor có đủ worker cho các party đồng thời hoặc thiết kế coordinator khác.
+
+Với CountDownLatch, task cần gọi countDown trong finally để coordinator không chờ vô hạn do exception. Với Semaphore, permit cần được trả trong finally. Với barrier/phaser, worker lỗi phải thông báo hoặc phá vỡ workflow để các party khác không chờ mãi.
+
+## 20. Những lỗi thường gặp
+
+| Lỗi | Hệ quả | Cách khắc phục |
+| --- | --- | --- |
+| Dùng CountDownLatch cho vòng lặp nhiều phase | Latch không reset được | Dùng CyclicBarrier hoặc Phaser |
+| Quên countDown khi task lỗi | Coordinator có thể chờ mãi | Đặt countDown trong finally |
+| Khởi tạo latch sai count | Chờ quá lâu hoặc mở quá sớm | Count đúng số sự kiện phải báo |
+| Release Semaphore dù acquire thất bại | Permit tăng vượt cấu hình | Chỉ release khi acquired thành công |
+| Quên release permit | Capacity giảm dần đến 0 | Dùng try/finally |
+| Dùng Semaphore như rate limiter | Không giới hạn request theo thời gian | Dùng rate limiter/token bucket |
+| Cấu hình barrier nhiều party hơn worker | Tất cả worker có thể chờ deadlock | Đảm bảo đủ worker hoặc đổi thiết kế |
+| Một party không đến barrier | Các party khác chờ hoặc barrier broken | Timeout và failure protocol |
+| Nghĩ barrier action tự lưu kết quả | Đọc dữ liệu sai thời điểm | Dùng memory consistency đúng hợp đồng |
+| Reset barrier khi generation cũ còn chạy | Waiter cũ nhận BrokenBarrierException | Điều phối reset giữa các generation |
+| Dùng Phaser mà không deregister | Phase không thể kết thúc | Quản lý vòng đời party rõ ràng |
+| Nuốt InterruptedException | Shutdown/cancellation khó hoạt động | Khôi phục interrupt hoặc truyền tiếp |
+| Nghĩ timeout tự cancel task | Task có thể tiếp tục chạy | Cancel Future/shutdown theo chính sách |
+
+## 21. Bài tập tình huống
+
+Một hệ thống xử lý ảnh chia ảnh thành 4 vùng. Bốn worker cùng xử lý từng vùng. Sau mỗi vòng lọc, mọi worker phải đợi kết quả của nhau trước khi bắt đầu vòng kế tiếp. Ở một số ảnh lớn, hệ thống có thể tạo thêm worker ở phase tiếp theo.
+
+**Câu hỏi:**
+
+1. Nếu luôn có đúng 4 worker qua mọi vòng, cơ chế nào phù hợp?
+2. Nếu số worker thay đổi theo phase, cơ chế nào phù hợp hơn?
+3. Nếu coordinator chỉ cần chờ 4 worker hoàn tất một lần trước khi ghép ảnh, nên dùng gì?
+4. Nếu chỉ cho phép tối đa 2 worker cùng dùng GPU, nên dùng gì?
+5. Vì sao CountDownLatch không thay CyclicBarrier trong vòng lặp nhiều phase?
+6. Nếu executor có 3 thread nhưng barrier cần 4 party, điều gì có thể xảy ra?
+7. Nếu worker bị lỗi trước khi đến barrier, các worker còn lại cần xử lý gì?
+8. Nếu coordinator await latch hết timeout, các worker có tự dừng không?
+9. Nếu Semaphore.tryAcquire trả false, có được gọi release không?
+10. Nếu cần đọc kết quả worker sau khi latch mở, cần bảo đảm worker ghi kết quả trước hay sau countDown?
+
+### Đáp án định hướng
+
+1. CyclicBarrier với 4 party.
+2. Phaser vì hỗ trợ register và arriveAndDeregister.
+3. CountDownLatch khởi tạo 4.
+4. Semaphore với 2 permit.
+5. CountDownLatch chỉ mở một lần khi count về 0 và không thể reset.
+6. Ba task có thể chiếm hết worker và cùng chờ party thứ tư không được chạy.
+7. Báo lỗi, phá vỡ hoặc kết thúc workflow; dùng timeout và xử lý BrokenBarrierException.
+8. Không. Coordinator phải cancel task hoặc shutdown executor theo chính sách.
+9. Không. Chỉ release permit nếu acquire/tryAcquire thành công.
+10. Ghi kết quả trước countDown để quan hệ happens-before qua latch công bố dữ liệu đó cho coordinator.
+
+## 22. Checklist chọn primitive phối hợp
+
+Trước khi chọn API, hãy trả lời:
+
+1. **Mục tiêu:** chờ hoàn tất, giới hạn concurrency hay hội tụ nhiều worker?
+2. **Số lần:** sự kiện xảy ra một lần hay lặp qua nhiều phase?
+3. **Party:** số worker cố định hay có thể đăng ký/rời nhóm?
+4. **Permit:** ai acquire, ai release, và release đúng một lần ở đâu?
+5. **Completion count:** mỗi task có báo hoàn tất đúng một lần trong mọi đường thành công/lỗi không?
+6. **Failure:** nếu một worker chết hoặc ném exception, các thread khác thoát chờ bằng cách nào?
+7. **Timeout:** deadline áp dụng cho await, acquire hay toàn bộ công việc?
+8. **Interrupt:** InterruptedException được truyền tiếp hay khôi phục interrupt status?
+9. **Executor sizing:** pool có đủ worker để tất cả party có thể chạy đồng thời không?
+10. **Memory visibility:** dữ liệu được publish trước countDown/release/arrival hay chưa?
+11. **Lifecycle:** ai đóng executor, terminate phaser hoặc reset barrier?
+12. **Observability:** có metrics cho thời gian chờ, permit khả dụng, phase và lỗi barrier không?
+13. **API baseline:** Phaser yêu cầu Java 7+; runtime mục tiêu có hỗ trợ không?
+14. **Testing:** test task lỗi, timeout, interrupt, party thiếu, permit rò và shutdown.
+
+CountDownLatch chờ một số sự kiện hoàn tất một lần; Semaphore giới hạn số permit đang được sử dụng; CyclicBarrier buộc nhóm cố định hội tụ tại mỗi generation; Phaser mở rộng mô hình phase cho nhóm party thay đổi. Chọn theo hợp đồng phối hợp, quản lý rõ timeout/interruption/failure và dùng đúng memory consistency effects. Khi kết hợp với ExecutorService, bảo đảm pool đủ worker cho các điểm hội tụ và mọi đường kết thúc đều giải phóng latch, permit hoặc party đúng cách. Những nguyên tắc này vẫn thiết thực khi xây dựng ứng dụng đồng thời bằng Java hiện đại.

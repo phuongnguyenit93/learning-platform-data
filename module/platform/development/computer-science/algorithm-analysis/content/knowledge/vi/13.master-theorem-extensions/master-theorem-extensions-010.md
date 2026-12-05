@@ -1,576 +1,578 @@
-# Vì sao Master không áp dụng trực tiếp cho T(n−1) hoặc các nhánh không đều?
+# Vì sao Master không áp dụng trực tiếp cho T(n−1) hoặc các nhánh không đều
 
-Định lý Master là công cụ mạnh để giải một nhóm hệ thức truy hồi chia để trị. Tuy nhiên, nó chỉ áp dụng trực tiếp khi cấu trúc lời gọi con có dạng phù hợp: mỗi bài toán kích thước \(n\) tạo ra một số cố định các bài toán con có cùng kích thước xấp xỉ \(n/b\), với \(b>1\) là hằng số.
+Trong mô-đun COMPUTER_SCIENCE_ALGORITHM_ANALYSIS, ta phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Ta cũng xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào.
 
-Nhiều thuật toán không có cấu trúc đó. Một thuật toán có thể giảm kích thước đi một đơn vị, như \(T(n-1)\), hoặc chia thành các nhánh có kích thước khác nhau, như \(T(n/3)+T(2n/3)\). Nếu cố gắng ép những truy hồi này vào dạng Master chuẩn, ta có thể chọn sai tham số và suy ra độ phức tạp không đúng.
+Bài học này thuộc chương **Master và mở rộng**. Định lý Master là công cụ mạnh để giải nhiều truy hồi chia để trị, nhưng nó có một dạng cấu trúc cụ thể: mỗi lời gọi tạo ra một số cố định các bài toán con có kích thước gần bằng nhau, thường là n/b với b lớn hơn 1. Khi kích thước con là n−1, hoặc các nhánh có kích thước khác nhau, ta không thể thay chúng vào công thức Master một cách máy móc.
 
-Bài học này giúp nhận diện điều kiện áp dụng, hiểu vì sao các cấu trúc trên nằm ngoài dạng chuẩn, và chọn phương pháp thay thế như khai triển truy hồi, tính tổng, cây đệ quy, chứng minh thay thế hoặc định lý Akra–Bazzi.
+Điều quan trọng là nhận diện cách kích thước giảm qua mỗi lời gọi. Nếu kích thước giảm theo một tỷ lệ cố định, có thể dùng định lý tổng quát như Akra–Bazzi trong các điều kiện thích hợp. Nếu kích thước giảm từng đơn vị hoặc phụ thuộc mạnh vào dữ liệu, cây đệ quy, khai triển truy hồi, phép thế và các cận trên/dưới thường là lựa chọn phù hợp hơn.
 
-## 1. Định lý Master giải dạng truy hồi nào?
+## 1. Dạng chuẩn và giả định của định lý Master
 
-Dạng cơ bản của định lý Master là:
+Dạng truy hồi chuẩn thường được viết:
 
 \[
 T(n)=aT(n/b)+f(n)
 \]
 
-với các điều kiện chính:
+với:
 
-- \(a\geq1\) là số nguyên lời gọi con cố định.
-- \(b>1\) là hệ số thu nhỏ cố định.
-- Mỗi lời gọi con xử lý một bài toán có kích thước xấp xỉ \(n/b\).
-- \(f(n)\) là công việc ngoài các lời gọi con tại một nút, chẳng hạn chia dữ liệu, kết hợp kết quả hoặc xử lý cục bộ.
-- Điều kiện cơ sở có chi phí bị chặn bởi hằng số.
+- a là số lời gọi con, một hằng số nguyên dương.
+- b là hệ số thu nhỏ, một hằng số lớn hơn 1.
+- Mỗi bài toán con có kích thước xấp xỉ n/b.
+- f(n) là chi phí tại lời gọi hiện tại, không bao gồm chi phí của các lời gọi con.
+- Có một điều kiện cơ sở tại kích thước đủ nhỏ.
 
-Đặt:
-
-\[
-d=\log_b a
-\]
-
-Với cây chia đều đến kích thước cơ sở, số lá có bậc \(\Theta(n^d)\). Đại lượng này là mốc để so sánh công việc cục bộ \(f(n)\) trong ba trường hợp của định lý; tổng công việc ở mức \(i\) thực tế có dạng \(a^i f(n/b^i)\).
-
-Một phiên bản thường dùng của định lý có ba trường hợp:
-
-| Trường hợp | Điều kiện điển hình | Kết quả |
-|---|---|---|
-| 1. Công việc cục bộ nhỏ hơn | \(f(n)=O(n^{d-\varepsilon})\), với \(\varepsilon>0\) | \(T(n)=\Theta(n^d)\) |
-| 2. Công việc cục bộ cân bằng | \(f(n)=\Theta(n^d\log^k n)\), với \(k\geq0\) cố định | \(T(n)=\Theta(n^d\log^{k+1}n)\) |
-| 3. Công việc cục bộ lớn hơn | \(f(n)=\Omega(n^{d+\varepsilon})\), cùng điều kiện đều đặn | \(T(n)=\Theta(f(n))\) |
-
-Ở trường hợp 3, điều kiện đều đặn thường yêu cầu tồn tại \(c<1\) sao cho:
+Định lý Master so sánh f(n) với:
 
 \[
-a f(n/b)\leq c f(n)
+n^{\log_b a}
 \]
 
-khi \(n\) đủ lớn. Điều kiện này bảo đảm tổng công việc ở các mức sâu không vượt quá một bội hằng số của công việc ở gốc.
+Đại lượng này biểu diễn tổng công việc ở lá của cây đệ quy trong trường hợp chia đều.
 
-Ba trường hợp trên mô tả các dạng phổ biến, không phải mọi truy hồi đều được phân loại trực tiếp bằng Master. Khi kích thước nhánh không đều hoặc giảm theo cách khác, ta cần mô hình phù hợp hơn.
+Ba trường hợp quen thuộc:
 
-## 2. Kiểm tra điều kiện trước khi dùng Master
+1. Nếu \(f(n)=O(n^{\log_b a-\varepsilon})\) với \(\varepsilon>0\), thì:
+   \[
+   T(n)=\Theta(n^{\log_b a})
+   \]
 
-Trước khi thay \(a\), \(b\) và \(f(n)\) vào định lý, hãy trả lời các câu hỏi:
+2. Nếu \(f(n)=\Theta(n^{\log_b a}\log^k n)\) với \(k\geq 0\), thì:
+   \[
+   T(n)=\Theta(n^{\log_b a}\log^{k+1}n)
+   \]
 
-1. Mỗi lời gọi có tạo đúng một số cố định các lời gọi con không?
-2. Các lời gọi con có cùng kích thước, hoặc cùng xấp xỉ một tỷ lệ cố định \(n/b\), không?
-3. Hệ số thu nhỏ \(b\) có phải hằng số lớn hơn 1 không?
-4. Kích thước bài toán con có giảm theo tỷ lệ nhân, thay vì chỉ giảm một lượng cộng cố định, không?
-5. Công việc còn lại tại mỗi nút có thể mô tả bằng một hàm \(f(n)\) không?
-6. Các điều kiện về dấu, miền xác định, làm tròn và điều kiện đều đặn có được thỏa mãn không?
+3. Nếu \(f(n)=\Omega(n^{\log_b a+\varepsilon})\) với \(\varepsilon>0\), đồng thời thỏa điều kiện đều đặn thích hợp, chẳng hạn \(a f(n/b)\leq c f(n)\) với một hằng số \(c<1\) khi n đủ lớn, thì:
+   \[
+   T(n)=\Theta(f(n))
+   \]
 
-Nếu một điều kiện cấu trúc quan trọng không đúng, không nên áp dụng định lý Master trực tiếp.
+Các phiên bản chuẩn có thể cho phép floor hoặc ceiling trong kích thước con, với những điều kiện kỹ thuật thích hợp. Nhưng chúng không bao quát mọi truy hồi có lời gọi đệ quy.
 
-Cần phân biệt sai khác do làm tròn với sai khác thực sự về tỷ lệ. Các truy hồi như:
+### 1.1. Ý nghĩa của việc chia theo tỷ lệ
+
+Khi một bài toán kích thước n tạo ra a bài toán con kích thước n/b, sau một mức, mỗi bài toán con lại giảm theo cùng một tỷ lệ. Sau j mức, kích thước mỗi nút xấp xỉ:
 
 \[
-T(n)=2T(\lfloor n/2\rfloor)+n
+\frac{n}{b^j}
 \]
 
-hoặc:
+Độ sâu cây là khoảng:
 
 \[
-T(n)=T(\lfloor n/2\rfloor)+T(\lceil n/2\rceil)+n
+\log_b n
 \]
 
-vẫn có hai nhánh gần bằng nhau, mỗi nhánh có kích thước xấp xỉ \(n/2\). Nhiều phiên bản Master cho phép sàn và trần kiểu này. Sai khác một phần tử do làm tròn không giống việc một nhánh có kích thước \(n/3\), còn nhánh kia có kích thước \(2n/3\).
+Đây là cấu trúc hình học giúp định lý Master hoạt động. Nếu mỗi bước chỉ giảm kích thước từ n xuống n−1, độ sâu không còn là logarit mà có thể tuyến tính theo n.
 
-## 3. Vì sao T(n−1) không thuộc dạng Master chuẩn?
+### 1.2. Vì sao phải tách chi phí cục bộ khỏi chi phí đệ quy?
+
+Trong truy hồi, f(n) phải bao gồm mọi công việc ở lời gọi hiện tại ngoài các lời gọi con: phân hoạch, sao chép, cấp phát và kết hợp dữ liệu. Nếu bỏ sót việc sao chép dữ liệu con, ta có thể viết sai truy hồi rồi áp dụng đúng định lý cho một mô hình không phản ánh chương trình.
+
+Định lý Master không tự xác định truy hồi cho ta. Ta phải mô hình hóa đúng thuật toán trước.
+
+## 2. Vì sao T(n−1) không có dạng n/b?
 
 Xét truy hồi:
 
 \[
-T(n)=T(n-1)+f(n)
+T(n)=T(n-1)+1,\qquad T(1)=\Theta(1)
 \]
 
-Lời gọi con xử lý bài toán có kích thước \(n-1\). Kích thước này giảm đi một đơn vị, không giảm theo một tỷ lệ cố định nhỏ hơn 1.
-
-Nếu cố viết \(n-1=n/b\), ta phải chọn:
+Mỗi lời gọi chỉ tạo một lời gọi con có kích thước n−1. Muốn viết thành dạng chuẩn \(T(n)=aT(n/b)+f(n)\), ta phải có:
 
 \[
-b=\frac{n}{n-1}
-\]
-
-Nhưng \(b\) phụ thuộc vào \(n\), không phải hằng số. Hơn nữa:
-
-\[
-\lim_{n\to\infty}\frac{n}{n-1}=1
-\]
-
-trong khi Master yêu cầu \(b>1\) cố định. Vì vậy, không thể lấy \(b=n/(n-1)\) rồi áp dụng công thức \(d=\log_b a\).
-
-Một dấu hiệu khác là độ sâu đệ quy. Với \(T(n-1)\), cần khoảng \(n\) bước để giảm từ \(n\) về trường hợp cơ sở. Với truy hồi chia đôi \(T(n/2)\), số bước chỉ khoảng \(\log_2 n\). Hai cấu trúc cây đệ quy khác nhau căn bản.
-
-### Ví dụ 1: T(n)=T(n−1)+1
-
-Xét:
-
-\[
-T(n)=T(n-1)+1,\qquad T(0)=1
-\]
-
-Khai triển liên tiếp:
-
-\[
-\begin{aligned}
-T(n)
-&=T(n-1)+1\\
-&=T(n-2)+2\\
-&=T(n-3)+3\\
-&\ \vdots\\
-&=T(0)+n
-\end{aligned}
-\]
-
-Do \(T(0)=1\):
-
-\[
-T(n)=n+1=\Theta(n)
-\]
-
-Có \(n\) bước đệ quy, mỗi bước làm công việc hằng số.
-
-### Ví dụ 2: T(n)=T(n−1)+n
-
-Xét:
-
-\[
-T(n)=T(n-1)+n,\qquad T(0)=0
-\]
-
-Khai triển:
-
-\[
-T(n)=T(0)+1+2+\cdots+n
-\]
-
-Dùng công thức tổng:
-
-\[
-T(n)=\frac{n(n+1)}2=\Theta(n^2)
-\]
-
-Nếu nhầm truy hồi này với dạng chia để trị và cố áp dụng Master, ta sẽ bỏ qua việc thuật toán thực hiện một chuỗi \(n\) bước với công việc tăng dần.
-
-### Ví dụ 3: T(n)=T(n−1)+n²
-
-Tương tự:
-
-\[
-T(n)=T(0)+\sum_{i=1}^{n}i^2
-\]
-
-Vì:
-
-\[
-\sum_{i=1}^{n}i^2
-=\frac{n(n+1)(2n+1)}6
-\]
-
-nên:
-
-\[
-T(n)=\Theta(n^3)
-\]
-
-Những ví dụ này cho thấy truy hồi giảm một đơn vị thường được giải bằng khai triển thành tổng, sau đó dùng công thức tổng hoặc ước lượng tích phân.
-
-## 4. Phương pháp phù hợp cho truy hồi giảm một đơn vị
-
-Với:
-
-\[
-T(n)=T(n-1)+f(n)
-\]
-
-và điều kiện cơ sở \(T(0)=c\), khai triển cho ta:
-
-\[
-\boxed{T(n)=c+\sum_{i=1}^{n}f(i)}
-\]
-
-Bài toán trở thành ước lượng tổng.
-
-Một số kết quả thường dùng:
-
-| Công việc mỗi bước \(f(i)\) | Tổng tích lũy | Bậc thời gian |
-|---|---|---|
-| \(1\) | \(n\) | \(\Theta(n)\) |
-| \(i\) | \(\frac{n(n+1)}2\) | \(\Theta(n^2)\) |
-| \(i^2\) | \(\frac{n(n+1)(2n+1)}6\) | \(\Theta(n^3)\) |
-| \(\log i\) | \(\log(n!)\) | \(\Theta(n\log n)\) |
-| \(1/i\) | Số điều hòa \(H_n\) | \(\Theta(\log n)\) |
-
-Với \(f(i)=\log i\), có thể dùng công thức Stirling hoặc so sánh tổng với tích phân để thấy:
-
-\[
-\sum_{i=1}^{n}\log i
-=\log(n!)
-=\Theta(n\log n)
-\]
-
-Với \(f(i)=1/i\):
-
-\[
-\sum_{i=1}^{n}\frac1i=\Theta(\log n)
-\]
-
-Nếu truy hồi giảm theo một số nguyên cố định \(c\), như \(T(n)=T(n-c)+f(n)\), ta cộng các giá trị theo cấp số cách \(c\). Bậc tăng trưởng thường có thể ước lượng bằng tổng tương ứng, nhưng cần xử lý riêng các lớp dư modulo \(c\) và điều kiện cơ sở.
-
-## 5. Truy hồi có nhiều bước giảm khác nhau
-
-Không phải mọi truy hồi giảm kích thước đều là chia để trị. Ví dụ:
-
-\[
-T(n)=T(n-1)+T(n-2)+1
-\]
-
-có hai lời gọi con, nhưng kích thước giảm theo lượng cộng 1 và 2, không theo cùng một tỷ lệ \(n/b\). Đặt \(U(n)=T(n)+1\), ta có \(U(n)=U(n-1)+U(n-2)\). Vì vậy, phần đồng nhất có phương trình đặc trưng:
-
-\[
-r^2-r-1=0
-\]
-
-Hai nghiệm là:
-
-\[
-r_1=\frac{1+\sqrt5}{2}=\varphi,
-\qquad
-r_2=\frac{1-\sqrt5}{2}
-\]
-
-Với các điều kiện cơ sở dương cố định, nghiệm có độ lớn lớn nhất là \(\varphi\), nên truy hồi tăng theo cấp số mũ:
-
-\[
-T(n)=\Theta(\varphi^n)
-\]
-
-Đây là kiểu truy hồi tuyến tính với các bước lùi cố định, thường được giải bằng phương trình đặc trưng, khai triển hoặc các kỹ thuật dành cho dãy truy hồi tuyến tính. Master không mô tả trực tiếp cấu trúc này.
-
-## 6. Vì sao các nhánh không đều không thuộc dạng Master chuẩn?
-
-Xét:
-
-\[
-T(n)=T(n/3)+T(2n/3)+f(n)
-\]
-
-Có hai lời gọi con, nhưng một lời gọi xử lý khoảng \(n/3\), lời gọi kia xử lý khoảng \(2n/3\). Không tồn tại một hệ số \(b\) duy nhất sao cho cả hai nhánh đều có kích thước \(n/b\).
-
-Nếu đặt \(a=2\), ta cũng không thể tùy ý chọn \(b=2\), \(b=3\) hoặc một giá trị trung bình. Công thức \(\log_b a\) trong Master dựa trên cây có cùng tỷ lệ chia ở mọi nhánh. Dùng một tỷ lệ giả định sẽ làm sai mô hình tổng công việc.
-
-Một số truy hồi có nhánh gần bằng nhau do làm tròn vẫn thuộc các biến thể Master. Nhưng nếu tỷ lệ nhánh khác nhau thật sự, như \(1/3\) và \(2/3\), ta cần phương pháp khác.
-
-## 7. Ví dụ: T(n)=T(n/3)+T(2n/3)+n
-
-Xét truy hồi:
-
-\[
-T(n)=T(\lfloor n/3\rfloor)
-+T(\lceil 2n/3\rceil)+n
-\]
-
-với truy hồi áp dụng khi \(n\) đủ lớn (chẳng hạn \(n\geq3\)) và điều kiện cơ sở có chi phí hằng số cho các kích thước nhỏ hơn. Hai kích thước con có thể khác nhau, nhưng tổng kích thước của chúng bằng \(n\) theo cách làm tròn này.
-
-Ta dùng cây đệ quy để phân tích.
-
-### Chi phí tại một mức
-
-Ở mỗi nút có kích thước \(m\), công việc cục bộ là \(\Theta(m)\). Hai bài toán con có kích thước xấp xỉ \(m/3\) và \(2m/3\), nên tổng kích thước của chúng bằng khoảng \(m\).
-
-Vì vậy, ở một mức mà các nút chưa dừng, tổng kích thước các bài toán con được bảo toàn xấp xỉ tổng kích thước của mức trước. Tổng công việc ở mức đó là \(O(n)\).
-
-### Chiều cao cây
-
-Nhánh lớn nhất có kích thước khoảng \(2m/3\). Sau \(h\) bước, kích thước lớn nhất không vượt quá:
-
-\[
-n(2/3)^h
-\]
-
-Để kích thước giảm xuống hằng số, cần:
-
-\[
-n(2/3)^h=O(1)
+\frac{n}{b}=n-1
 \]
 
 suy ra:
 
 \[
-h=O(\log n)
+b=\frac{n}{n-1}
 \]
 
-### Cận trên
+Giá trị này phụ thuộc n và tiến đến 1 khi n tăng. Nó không phải một hằng số b lớn hơn 1. Vì vậy, truy hồi không thỏa dạng chuẩn của định lý Master.
 
-Mỗi mức có tổng công việc không vượt quá \(O(n)\), và có \(O(\log n)\) mức. Do đó:
+Cũng không thể đặt b = 1, vì định lý yêu cầu b > 1 để kích thước bài toán giảm theo một tỷ lệ thực sự ở mỗi mức.
+
+### 2.1. Giải bằng khai triển trực tiếp
+
+Ta mở rộng truy hồi:
 
 \[
-T(n)=O(n\log n)
+\begin{aligned}
+T(n)&=T(n-1)+1\\
+&=T(n-2)+2\\
+&=T(n-3)+3\\
+&\ \vdots\\
+&=T(1)+(n-1)
+\end{aligned}
 \]
 
-Các lá tương ứng với những đoạn dữ liệu không rỗng, rời nhau và có tổng kích thước không vượt quá \(n\), nên số lá là \(O(n)\). Chi phí cơ sở ở các lá vì thế là \(O(n)\), đã được hấp thụ trong cận \(O(n\log n)\).
-
-### Cận dưới
-
-Trong một số \(\Theta(\log n)\) mức đầu, ngay cả nhánh nhỏ nhất cũng còn kích thước lớn hơn ngưỡng cơ sở. Chẳng hạn, chọn \(h=\frac12\log_3 n\). Sau \(h\) lần chọn nhánh nhỏ nhất, kích thước xấp xỉ \(n/3^h=\sqrt n\), vẫn tăng không giới hạn khi \(n\) tăng. Vì vậy, ở các mức đầu này, mọi nút vẫn còn hoạt động.
-
-Ở mỗi mức đầy đủ như vậy, tổng kích thước các nút là \(\Theta(n)\), nên công việc của mức là \(\Theta(n)\). Có \(\Theta(\log n)\) mức, do đó:
+Do \(T(1)=\Theta(1)\), ta có:
 
 \[
-T(n)=\Omega(n\log n)
+T(n)=\Theta(n)
 \]
 
-Kết hợp hai phía:
+Cây đệ quy ở đây chỉ là một đường dài n−1 cạnh. Mỗi nút có một lời gọi con, và mỗi mức đóng góp một đơn vị chi phí. Tổng có n mức nên thời gian tuyến tính.
 
-\[
-\boxed{T(n)=\Theta(n\log n)}
-\]
-
-Đây là kết quả có thể chứng minh bằng cây đệ quy dù Master chuẩn không áp dụng trực tiếp.
-
-## 8. Dùng định lý Akra–Bazzi cho các nhánh có tỷ lệ cố định khác nhau
-
-Với một số truy hồi chia để trị có kích thước nhánh không đều nhưng tỷ lệ thu nhỏ là hằng số, định lý Akra–Bazzi là một công cụ tổng quát hơn.
-
-Một dạng thường gặp là:
-
-\[
-T(x)=\sum_{i=1}^{k}a_iT(b_i x+h_i(x))+g(x)
-\]
-
-Trong đó:
-
-- \(a_i>0\) là các hệ số cố định.
-- \(0<b_i<1\) là các tỷ lệ thu nhỏ cố định.
-- \(h_i(x)\) là sai số làm tròn hoặc nhiễu có độ lớn đủ nhỏ theo điều kiện của định lý; một điều kiện thường dùng là \(h_i(x)=O(x/\log^2 x)\). Sai số sàn/trần bị chặn bởi hằng số thỏa điều kiện này.
-- \(g(x)\) là công việc cục bộ không âm và đáp ứng các điều kiện tăng trưởng, đều đặn của phiên bản định lý đang sử dụng.
-
-Ta tìm số \(p\) thỏa:
-
-\[
-\boxed{\sum_{i=1}^{k}a_i b_i^p=1}
-\]
-
-Sau đó, trong phiên bản chuẩn với các giả định phù hợp:
-
-\[
-T(x)=\Theta\left(
-x^p\left(
-1+\int_1^x\frac{g(u)}{u^{p+1}}\,du
-\right)
-\right)
-\]
-
-Điểm khác biệt là các nhánh có thể có những tỷ lệ \(b_i\) khác nhau. Không cần ép chúng về một \(b\) duy nhất.
-
-Akra–Bazzi vẫn có điều kiện áp dụng. Nó không tự động giải được mọi truy hồi có nhánh bất kỳ, đặc biệt khi kích thước nhánh phụ thuộc dữ liệu hoặc thay đổi không đều theo \(n\). Cần kiểm tra đúng phiên bản định lý và các giả định về \(h_i\), \(g\), miền xác định trước khi dùng.
-
-### Áp dụng cho ví dụ chia 1/3 và 2/3
+### 2.2. Nếu chi phí mỗi lời gọi là n
 
 Xét:
+
+\[
+T(n)=T(n-1)+n,\qquad T(1)=\Theta(1)
+\]
+
+Khai triển:
+
+\[
+T(n)=T(1)+2+3+\cdots+n
+\]
+
+Dùng công thức tổng:
+
+\[
+2+3+\cdots+n
+=\frac{n(n+1)}2-1
+\]
+
+suy ra:
+
+\[
+T(n)=\Theta(n^2)
+\]
+
+Hai truy hồi chỉ khác chi phí cục bộ nhưng đều không thuộc dạng Master chuẩn. Chi phí hằng số ở mỗi mức tạo tổng tuyến tính; chi phí tỷ lệ với kích thước hiện tại tạo tổng bậc hai.
+
+### 2.3. Nhìn qua độ sâu đệ quy
+
+Với T(n−1), kích thước giảm một đơn vị sau mỗi lời gọi. Từ n về 1 cần n−1 bước. Vì vậy độ sâu đệ quy là \(\Theta(n)\).
+
+Ngược lại, với T(n/2), kích thước giảm một nửa sau mỗi lời gọi và cần khoảng \(\log_2 n\) bước để về 1.
+
+Đây là dấu hiệu thực tế dễ nhận biết:
+
+- Giảm theo tỷ lệ cố định: độ sâu thường là logarithm.
+- Giảm theo một lượng cố định: độ sâu thường là tuyến tính.
+- Giảm theo quy tắc phụ thuộc dữ liệu: phải phân tích giới hạn giảm ở từng bước.
+
+## 3. Truy hồi giảm một đơn vị với chi phí tổng quát
+
+Xét dạng:
+
+\[
+T(n)=T(n-1)+f(n)
+\]
+
+với điều kiện cơ sở T(1). Khai triển lặp cho ta:
+
+\[
+T(n)=T(1)+\sum_{i=2}^{n}f(i)
+\]
+
+Vì thế, bài toán trở thành phân tích tổng của f(i), không phải so sánh với \(n^{\log_b a}\).
+
+Một vài ví dụ:
+
+| Truy hồi | Tổng sau khai triển | Bậc thời gian |
+|---|---|---|
+| \(T(n)=T(n-1)+1\) | \(\Theta(n)\) | \(\Theta(n)\) |
+| \(T(n)=T(n-1)+\log n\) | \(\sum_{i=2}^n\log i\) | \(\Theta(n\log n)\) |
+| \(T(n)=T(n-1)+n\) | \(\sum_{i=2}^n i\) | \(\Theta(n^2)\) |
+| \(T(n)=T(n-1)+n^2\) | \(\sum_{i=2}^n i^2\) | \(\Theta(n^3)\) |
+
+Ví dụ thứ hai có:
+
+\[
+\sum_{i=2}^{n}\log i=\log(n!)
+\]
+
+Theo xấp xỉ Stirling, \(\log(n!)=\Theta(n\log n)\).
+
+Ví dụ cuối dùng công thức tổng bình phương:
+
+\[
+\sum_{i=1}^{n}i^2
+=\frac{n(n+1)(2n+1)}6
+=\Theta(n^3)
+\]
+
+### 3.1. Ứng dụng: xử lý lần lượt một phần tử
+
+Một thuật toán có thể loại bỏ một phần tử sau mỗi lần gọi đệ quy:
+
+~~~text
+PROCESS-ONE-AT-A-TIME(data, n):
+    if n == 0:
+        return
+
+    process(data[n - 1])
+    PROCESS-ONE-AT-A-TIME(data, n - 1)
+~~~
+
+Nếu process tốn O(1), thời gian là \(\Theta(n)\), nhưng độ sâu ngăn xếp cũng là \(\Theta(n)\). Nếu mỗi lần xử lý tốn \(\Theta(n)\) theo kích thước hiện tại, tổng thời gian có thể là \(\Theta(n^2)\).
+
+Đây là ví dụ cho thấy thời gian và bộ nhớ ngăn xếp cần được phân tích riêng. Cùng một số lời gọi, độ sâu có thể tuyến tính và mỗi khung có thể giữ thêm dữ liệu.
+
+## 4. Vì sao các nhánh không đều không khớp trực tiếp Master?
+
+Xét truy hồi:
 
 \[
 T(n)=T(n/3)+T(2n/3)+n
 \]
 
-Ta có \(a_1=a_2=1\), \(b_1=1/3\), \(b_2=2/3\), \(g(n)=n\).
+Lời gọi hiện tại tạo hai bài toán con, nhưng kích thước của chúng không bằng nhau. Ta không thể chọn một cặp hằng số a, b để biểu diễn đồng thời cả n/3 và 2n/3 dưới dạng a lời gọi cùng kích thước n/b.
 
-Phương trình xác định \(p\) là:
+Định lý Master chuẩn giả định các bài toán con có cùng kích thước, hoặc những sai khác floor/ceiling nhỏ quanh cùng một tỷ lệ. Hai nhánh n/3 và 2n/3 có tỷ lệ khác nhau cố định nên cần một công cụ tổng quát hơn.
+
+### 4.1. Phân tích cây đệ quy
+
+Ở mỗi nút kích thước m, hai con có kích thước m/3 và 2m/3. Tổng kích thước hai con bằng m:
+
+\[
+\frac m3+\frac{2m}3=m
+\]
+
+Chi phí tại một nút kích thước m là m. Vì vậy, tổng chi phí của một mức mà tất cả các nút còn được mở rộng có thể được chặn bởi tổng kích thước các nút ở mức đó, không vượt quá n.
+
+Ta cũng cần chặn số mức:
+
+- Nhánh lớn nhất có kích thước không quá 2m/3, nên mọi đường đi kết thúc sau nhiều nhất \(O(\log n)\) mức.
+- Trước khoảng \(\log_3 n\) mức, ngay cả nhánh nhỏ nhất cũng chưa giảm xuống kích thước cơ sở (bỏ qua sai số làm tròn hằng số), nên có \(\Omega(\log n)\) mức còn đóng góp tổng chi phí tỷ lệ với n.
+
+Do đó mỗi mức đóng góp \(O(n)\), và có \(O(\log n)\) mức. Cũng có \(\Omega(\log n)\) mức đóng góp \(\Omega(n)\). Suy ra:
+
+\[
+T(n)=\Theta(n\log n)
+\]
+
+### 4.2. Giải bằng định lý Akra–Bazzi
+
+Một công cụ tổng quát cho nhiều truy hồi chia để trị với kích thước con khác nhau là định lý Akra–Bazzi.
+
+Dạng điển hình:
+
+\[
+T(x)=\sum_{i=1}^{k}a_iT(b_ix+h_i(x))+g(x)
+\]
+
+trong đó các hệ số \(a_i>0\), các tỷ lệ \(0<b_i<1\) là hằng số, các hàm nhiễu h_i bị chặn phù hợp và g thỏa các điều kiện chính quy của định lý.
+
+Ta tìm số p thỏa:
+
+\[
+\sum_{i=1}^{k}a_i b_i^p=1
+\]
+
+Khi các giả định của định lý được đáp ứng, nghiệm có dạng:
+
+\[
+T(x)=\Theta\left(
+x^p\left(1+\int_1^x\frac{g(u)}{u^{p+1}}\,du\right)
+\right)
+\]
+
+Đối với truy hồi:
+
+\[
+T(n)=T(n/3)+T(2n/3)+n
+\]
+
+ta có \(a_1=a_2=1\), \(b_1=1/3\), \(b_2=2/3\). Phương trình xác định p là:
 
 \[
 (1/3)^p+(2/3)^p=1
 \]
 
-Chọn \(p=1\), ta thấy:
+Chọn p = 1 thỏa mãn:
 
 \[
-1/3+2/3=1
+\frac13+\frac23=1
 \]
 
-nên \(p=1\).
-
-Thay \(g(u)=u\) và \(p=1\) vào tích phân:
+Với \(g(u)=u\), tích phân là:
 
 \[
 \int_1^n\frac{u}{u^2}\,du
-=
-\int_1^n\frac1u\,du
-=
-\ln n
-\]
-
-Vì vậy:
-
-\[
-T(n)=\Theta(n(1+\ln n))
-=\boxed{\Theta(n\log n)}
-\]
-
-Kết quả trùng với phân tích cây đệ quy ở phần trước.
-
-## 9. Ví dụ nhánh không đều với công việc hằng số
-
-Xét:
-
-\[
-T(n)=T(n/2)+T(n/4)+1
-\]
-
-Đây cũng không phải dạng Master chuẩn vì hai nhánh có tỷ lệ thu nhỏ khác nhau.
-
-Theo Akra–Bazzi, \(p\) thỏa:
-
-\[
-(1/2)^p+(1/4)^p=1
-\]
-
-Đặt \(x=(1/2)^p\), ta có \(x+x^2=1\). Nghiệm dương là:
-
-\[
-x=\frac{\sqrt5-1}{2}
+=\int_1^n\frac1u\,du
+=\ln n
 \]
 
 Do đó:
 
 \[
-p=-\log_2\left(\frac{\sqrt5-1}{2}\right)
+T(n)=\Theta(n(1+\ln n))
+=\Theta(n\log n)
 \]
 
-Với \(g(n)=1\), tích phân:
+Kết quả khớp với phân tích cây đệ quy.
+
+### 4.3. Akra–Bazzi không phải giấy phép cho mọi truy hồi
+
+Định lý tổng quát vẫn có điều kiện. Các tỷ lệ b_i phải là hằng số nằm nghiêm ngặt giữa 0 và 1; số nhánh phải hữu hạn; hàm nhiễu và chi phí cục bộ phải đáp ứng các giả định chính quy.
+
+Không thể đưa trực tiếp nhánh n−1 vào dạng trên bằng cách chọn \(b_i=1\), vì điều kiện yêu cầu \(b_i<1\). Cũng không thể tự động áp dụng khi tỷ lệ phân hoạch thay đổi tùy ý theo dữ liệu hoặc có thể tiến sát 0 hay 1 mà không có cận thống nhất.
+
+Nếu truy hồi không thỏa điều kiện của Akra–Bazzi, hãy quay lại cây đệ quy, khai triển, phép thế hoặc chứng minh cận bằng cách chặn kích thước các nhánh.
+
+## 5. Nhánh không đều nhưng tỷ lệ cố định
+
+Không phải mọi truy hồi có nhánh không đều đều khó giải. Nếu các nhánh có tỷ lệ cố định và giảm theo một hệ số nhỏ hơn 1, ta có thể phân tích chúng khá hệ thống.
+
+Ví dụ:
 
 \[
-\int_1^n\frac{1}{u^{p+1}}\,du
+T(n)=T(n/4)+T(3n/4)+1
 \]
 
-bị chặn trên bởi một hằng số vì \(p>0\). Suy ra:
+Ở đây p vẫn thỏa:
 
 \[
-\boxed{T(n)=\Theta(n^p)}
+(1/4)^p+(3/4)^p=1
 \]
 
-Ví dụ này cho thấy số mũ tăng trưởng không nhất thiết là \(\log_b a\) với một \(b\) duy nhất. Nó được xác định bởi phương trình tổng các tỷ lệ nhánh.
+p = 1 là nghiệm vì \(1/4+3/4=1\). Với chi phí cục bộ hằng số \(g(n)=1\), công thức Akra–Bazzi cho:
 
-## 10. Khi kích thước nhánh phụ thuộc dữ liệu
+\[
+T(n)=\Theta(n)
+\]
 
-Một số thuật toán không chia đầu vào theo tỷ lệ cố định. Kích thước các nhánh phụ thuộc giá trị dữ liệu, pivot, cấu trúc cây hoặc kết quả của một phép phân hoạch.
+Điều này phù hợp với trực giác: cây có tổng số lá tỷ lệ với n trong trường hợp chia các phần theo tỷ lệ cố định và mỗi nút chỉ tốn hằng số.
 
-Ví dụ, Quicksort có dạng:
+Nếu thay chi phí cục bộ bằng n:
+
+\[
+T(n)=T(n/4)+T(3n/4)+n
+\]
+
+thì p vẫn bằng 1, nhưng tích phân trở thành \(\ln n\), nên:
+
+\[
+T(n)=\Theta(n\log n)
+\]
+
+Cùng cấu trúc nhánh, thay đổi chi phí tại mỗi nút có thể làm bậc thời gian thay đổi.
+
+## 6. Phân hoạch phụ thuộc dữ liệu: cùng truy hồi khái quát, kết quả khác nhau
+
+Một tình huống thường gặp trong thuật toán là chia dãy quanh một pivot. Gọi k là số phần tử rơi vào nhánh trái. Truy hồi có thể viết:
 
 \[
 T(n)=T(k)+T(n-k-1)+\Theta(n)
 \]
 
-Trong đó \(k\) là số phần tử nhỏ hơn pivot. Giá trị \(k\) phụ thuộc pivot và dữ liệu đầu vào.
+Kích thước k phụ thuộc dữ liệu và cách chọn pivot. Nếu không có bảo đảm về k, không thể giả định hai nhánh có tỷ lệ cố định.
 
-- Nếu pivot chia gần giữa, hai nhánh có kích thước gần \(n/2\), thời gian theo nhánh đó là \(\Theta(n\log n)\).
-- Nếu pivot luôn là phần tử nhỏ nhất hoặc lớn nhất, một nhánh có kích thước gần \(n-1\), nhánh kia rỗng; thời gian là \(\Theta(n^2)\).
-- Nếu pivot được chọn đều ngẫu nhiên trong Quicksort chuẩn, cần lập truy hồi cho kỳ vọng và phân tích phân bố của \(k\), thường thu được thời gian kỳ vọng \(\Theta(n\log n)\).
+### 6.1. Phân hoạch cân bằng
 
-Không thể chọn một \(b\) cố định cho mọi lần chạy mà không nêu giả định về phân bố dữ liệu hoặc cách chọn pivot. Với trường hợp phụ thuộc dữ liệu, cần xác định đang phân tích trường hợp tốt nhất, xấu nhất hay trung bình/kỳ vọng.
-
-## 11. Các phương pháp thay thế nên chọn khi nào?
-
-| Cấu trúc truy hồi | Phương pháp phù hợp |
-|---|---|
-| \(T(n)=T(n-1)+f(n)\) | Khai triển thành tổng, công thức tổng, so sánh tích phân |
-| \(T(n)=T(n-c)+f(n)\), \(c\) cố định | Cộng theo cấp số cách \(c\), xét lớp dư và điều kiện cơ sở |
-| Truy hồi tuyến tính như \(T(n)=T(n-1)+T(n-2)+f(n)\) | Phương trình đặc trưng, khai triển hoặc hàm sinh |
-| \(T(n)=T(n/b)+f(n)\) với \(b>1\) cố định | Cây đệ quy, khai triển hoặc Master nếu đúng điều kiện |
-| \(T(n)=T(n/3)+T(2n/3)+f(n)\) | Cây đệ quy hoặc Akra–Bazzi khi đủ điều kiện |
-| \(T(n)=\sum_i a_iT(b_i n)+g(n)\) với \(b_i\) cố định khác nhau | Akra–Bazzi hoặc cây đệ quy |
-| Nhánh phụ thuộc dữ liệu | Cận trên/dưới, cây đệ quy, phân tích worst-case hoặc kỳ vọng |
-| Không đoán được nghiệm | Thử nghiệm công thức, chứng minh thay thế và so sánh với các truy hồi chặn |
-
-### Khai triển truy hồi
-
-Khai triển phù hợp khi truy hồi giảm một lượng cộng cố định hoặc có thể lần theo chuỗi trạng thái. Ta thay liên tiếp \(T(n-1)\), \(T(n-2)\), rồi gom thành tổng.
-
-### Cây đệ quy
-
-Cây đệ quy phù hợp khi có nhiều nhánh. Ta tính công việc ở từng mức, chiều cao cây, số lá và tổng công việc của toàn cây. Với nhánh không đều, cần theo dõi kích thước thực tế của các nút thay vì giả sử mọi nút ở một mức bằng nhau.
-
-### Chứng minh thay thế
-
-Phương pháp thay thế bắt đầu bằng một dự đoán như \(T(n)=O(n\log n)\). Sau đó, dùng quy nạp để chứng minh cận trên hoặc cận dưới từ truy hồi. Cần chọn hằng số và ngưỡng đủ phù hợp với trường hợp cơ sở.
-
-### Akra–Bazzi
-
-Dùng khi số lượng nhánh và các tỷ lệ thu nhỏ là hằng số nhưng kích thước nhánh khác nhau, đồng thời các điều kiện kỹ thuật của định lý được đáp ứng.
-
-### Phân tích xác suất
-
-Nếu kích thước nhánh phụ thuộc vào lựa chọn ngẫu nhiên, ta có thể lập truy hồi cho kỳ vọng:
+Nếu mỗi lần phân hoạch tạo hai nhánh có kích thước gần n/2:
 
 \[
-\mathbb{E}[T(n)]
+T(n)=2T(n/2)+\Theta(n)
 \]
 
-và phân tích theo phân bố các kích thước nhánh. Cần phân biệt kỳ vọng với cận xấu nhất; một thời gian kỳ vọng tốt không bảo đảm mọi đầu vào đều có cùng thời gian.
+Định lý Master áp dụng và cho:
 
-## 12. Cách nhận diện lỗi khi áp dụng Master sai
+\[
+T(n)=\Theta(n\log n)
+\]
 
-Một số dấu hiệu cảnh báo:
+### 6.2. Phân hoạch lệch
 
-**Chọn \(b\) phụ thuộc vào \(n\).** Nếu để biến \(n-1\) thành \(n/b\), ta nhận được \(b=n/(n-1)\), không phải hằng số.
+Nếu một nhánh chỉ có một phần tử còn nhánh kia có gần n phần tử:
 
-**Dùng một \(b\) cho các nhánh có tỷ lệ khác nhau.** Với \(n/3\) và \(2n/3\), không có một hệ số thu nhỏ duy nhất cho cả hai nhánh.
+\[
+T(n)=T(n-1)+\Theta(n)
+\]
 
-**Lấy trung bình kích thước nhánh mà không chứng minh.** Trung bình của \(n/3\) và \(2n/3\) là \(n/2\), nhưng cây đệ quy không có hai nhánh đều cỡ \(n/2\). Thay bằng kích thước trung bình có thể làm sai số nút và chiều cao cây.
+Khai triển tổng chi phí:
 
-**Bỏ qua độ sâu cây.** Truy hồi giảm một đơn vị có độ sâu \(\Theta(n)\), không phải \(\Theta(\log n)\).
+\[
+n+(n-1)+\cdots+1=\Theta(n^2)
+\]
 
-**Không phân biệt worst-case và expected-case.** Nhánh Quicksort có thể cân bằng hoặc lệch tùy pivot; cần nêu rõ loại phân tích.
+Do đó:
 
-**Dùng Akra–Bazzi mà không kiểm tra giả định.** Các tỷ lệ nhánh phải cố định và các hàm nhiễu/công việc cục bộ phải đáp ứng điều kiện của phiên bản định lý đang dùng.
+\[
+T(n)=\Theta(n^2)
+\]
 
-**Nhầm số nhánh với kích thước nhánh.** Biết có hai lời gọi con chưa đủ để suy ra \(a=2,b=2\). Cần biết kích thước từng lời gọi.
+### 6.3. Cần nêu loại bảo đảm
 
-## 13. Quy trình chọn phương pháp giải truy hồi
+Với quicksort, kết quả có thể được phân tích theo:
 
-Khi gặp một hệ thức mới, hãy thực hiện:
+- Trường hợp xấu nhất: các phân hoạch liên tục lệch, thời gian \(\Theta(n^2)\).
+- Trường hợp tốt nhất: các phân hoạch cân bằng, thời gian \(\Theta(n\log n)\).
+- Kỳ vọng: phụ thuộc quy tắc chọn pivot và mô hình đầu vào hoặc ngẫu nhiên nội bộ.
 
-1. Xác định kích thước đầu vào \(n\) và điều kiện cơ sở.
-2. Đếm số lời gọi con ở mỗi bước.
-3. Viết kích thước từng bài toán con, không gộp chúng quá sớm.
-4. Kiểm tra các kích thước có cùng tỷ lệ \(n/b\) với \(b>1\) cố định hay không.
-5. Nếu đúng dạng Master, xác định \(a\), \(b\), \(f(n)\), rồi kiểm tra điều kiện của trường hợp định lý.
-6. Nếu giảm một lượng cộng cố định, khai triển truy hồi thành tổng.
-7. Nếu có các tỷ lệ nhánh khác nhau nhưng cố định, cân nhắc cây đệ quy hoặc Akra–Bazzi.
-8. Nếu nhánh phụ thuộc dữ liệu, nêu rõ worst-case, best-case hoặc kỳ vọng rồi lập mô hình tương ứng.
-9. Dự đoán nghiệm, thay ngược và chứng minh bằng quy nạp hoặc cận.
-10. Kiểm tra các giá trị nhỏ, sàn/trần và trường hợp đặc biệt để phát hiện sai sót.
+Không nên áp dụng Master cho một truy hồi có k phụ thuộc dữ liệu rồi mặc định k = n/2. Cần chứng minh giả định cân bằng, hoặc phân tích cận xấu nhất và kỳ vọng riêng.
 
-## 14. Tự kiểm tra
+## 7. Khi nào có thể chặn nhánh không đều bằng truy hồi cân bằng?
 
-**Câu 1.** Vì sao không thể áp dụng trực tiếp Master cho \(T(n)=T(n-1)+1\)?
+Đôi khi ta không cần giải chính xác từng nhánh. Nếu có thể chứng minh mỗi bài toán con nhỏ hơn một tỷ lệ cố định của bài toán cha, ta có thể dùng cận.
 
-**Gợi ý:** Kích thước con giảm một đơn vị, không phải \(n/b\) với \(b>1\) cố định. Độ sâu là \(\Theta(n)\).
+Giả sử một nút tạo tối đa a bài toán con, mỗi bài toán con có kích thước không vượt \(\rho n\), với \(0<\rho<1\). Độ sâu cây không vượt:
 
-**Câu 2.** Giải \(T(n)=T(n-1)+n\), với \(T(0)=0\).
+\[
+O(\log_{1/\rho}n)
+\]
 
-**Gợi ý:** Khai triển thành \(T(n)=\sum_{i=1}^{n}i=n(n+1)/2=\Theta(n^2)\).
+Nếu tổng chi phí cục bộ ở mỗi mức không vượt O(n), tổng thời gian có cận:
 
-**Câu 3.** Vì sao không thể đặt \(a=2,b=2\) cho \(T(n)=T(n/3)+T(2n/3)+n\)?
+\[
+O(n\log n)
+\]
 
-**Gợi ý:** Hai nhánh không cùng kích thước \(n/2\). Master chuẩn yêu cầu cùng một tỷ lệ thu nhỏ.
+Đây là một lập luận cận trên dựa trên độ sâu và tổng chi phí từng mức. Nó không tự động cho cận dưới \(\Omega(n\log n)\). Muốn kết luận Θ, cần chứng minh đủ mức thực sự đóng góp chi phí tương ứng.
 
-**Câu 4.** Dùng cây đệ quy, giải thích vì sao \(T(n)=T(n/3)+T(2n/3)+n\) có bậc \(\Theta(n\log n)\).
+### 7.1. Tổng kích thước các nhánh có thể lớn hơn n
 
-**Gợi ý:** Tổng kích thước các nút ở mỗi mức là bậc \(n\), và cây có chiều cao bậc \(\log n\).
+Không phải lúc nào tổng kích thước bài toán con cũng bằng n. Ví dụ, một thuật toán có thể tạo các bài toán con chồng lấn hoặc sao chép cùng dữ liệu vào nhiều nhánh.
 
-**Câu 5.** Phương trình nào xác định số mũ \(p\) trong Akra–Bazzi?
+Nếu tổng kích thước các con là \(cn\) với c > 1, tổng chi phí mỗi mức có thể tăng theo hệ số c, thay vì được bảo toàn. Cần tính tổng kích thước hoặc tổng chi phí con theo đúng truy hồi.
 
-**Gợi ý:** \(\sum_i a_i b_i^p=1\), với \(a_i\) và \(b_i\) là các hệ số cố định của các nhánh.
+Với các thuật toán có bài toán con chồng lấn như quy hoạch động dạng đệ quy thuần, cùng một trạng thái có thể được giải nhiều lần. Khi đó, cây lời gọi có thể tăng rất nhanh dù số trạng thái khác nhau nhỏ hơn nhiều. Memoization hoặc quy hoạch động có thể loại bỏ việc tính lặp.
 
-**Câu 6.** Vì sao Quicksort không có một truy hồi Master duy nhất cho mọi đầu vào?
+### 7.2. Chặn dưới cho độ sâu
 
-**Gợi ý:** Kích thước hai nhánh phụ thuộc vị trí pivot và dữ liệu. Cần phân tích worst-case hoặc kỳ vọng theo cách chọn pivot.
+Nếu mọi nhánh con có kích thước ít nhất \(\lambda n\) với một hằng số \(\lambda>0\) khi còn lớn hơn cơ sở, ta có thể suy ra cây có ít nhất một số mức logarithm trước khi tất cả nhánh kết thúc. Nhưng để suy ra tổng thời gian, còn cần biết số nút và chi phí ở các mức đó.
 
-**Câu 7.** Hai nhánh có kích thước \(\lfloor n/2\rfloor\) và \(\lceil n/2\rceil\) có nhất thiết loại Master không?
+Chỉ nói “độ sâu là logarithm” chưa đủ để kết luận thời gian là \(n\log n\). Một cây có độ sâu log n nhưng chỉ có một nhánh mỗi mức có thể có tổng chi phí khác hoàn toàn cây có nhiều nút ở mỗi mức.
 
-**Gợi ý:** Không. Đây là sai khác do làm tròn quanh cùng tỷ lệ \(n/2\), thường được xử lý bằng biến thể Master thích hợp.
+## 8. Một ví dụ tổng hợp: ba cách chia cùng một bài toán
 
-**Câu 8.** Nếu truy hồi không khớp dạng Master, có thể chọn phương pháp nào?
+Giả sử ở mỗi lời gọi, ta cần xử lý dữ liệu với chi phí cục bộ tỷ lệ n.
 
-**Gợi ý:** Khai triển thành tổng, cây đệ quy, chứng minh thay thế, phương trình đặc trưng, Akra–Bazzi hoặc phân tích kỳ vọng tùy cấu trúc.
+| Cách chia | Truy hồi | Cây đệ quy | Thời gian |
+|---|---|---|---|
+| Chia đều thành hai nửa | \(2T(n/2)+n\) | Hai nhánh cân bằng, log n mức | \(\Theta(n\log n)\) |
+| Chia lệch theo tỷ lệ 1/3 và 2/3 | \(T(n/3)+T(2n/3)+n\) | Hai nhánh có độ sâu khác nhau nhưng logarithm | \(\Theta(n\log n)\) |
+| Mỗi lần giảm một phần tử | \(T(n-1)+n\) | Một đường dài n mức | \(\Theta(n^2)\) |
 
+Hai cách chia đầu có số mức logarithm và tổng chi phí tuyến tính ở nhiều mức. Cách thứ ba có n mức, với chi phí giảm dần từ n về 1, nên tổng là bậc hai.
+
+Đây là lý do hình dạng cây đệ quy quan trọng hơn việc chỉ đếm số lời gọi ở cấp đầu tiên.
+
+## 9. Các công cụ thay thế Master
+
+Khi truy hồi không thuộc dạng chuẩn, chọn công cụ theo cấu trúc thực tế.
+
+### 9.1. Khai triển truy hồi
+
+Phù hợp với truy hồi giảm một đơn vị hoặc một số hạng đơn giản:
+
+\[
+T(n)=T(n-1)+f(n)
+\]
+
+Khai triển thành tổng:
+
+\[
+T(n)=T(1)+\sum_{i=2}^{n}f(i)
+\]
+
+Sau đó dùng công thức tổng, so sánh tích phân hoặc cận tiệm cận.
+
+### 9.2. Cây đệ quy
+
+Phù hợp khi có nhiều nhánh với kích thước khác nhau. Tính chi phí tại mỗi nút, tổng chi phí mỗi mức và số mức. Phải xét cả nhánh sâu nhất, nhánh nông nhất và phần cây thực sự được mở rộng.
+
+### 9.3. Phương pháp thế
+
+Đoán một cận rồi chứng minh bằng quy nạp. Với truy hồi không đều, giả thuyết cần bao quát các kích thước con khác nhau. Có thể cần thêm số hạng hiệu chỉnh để bất đẳng thức khép kín.
+
+### 9.4. Akra–Bazzi
+
+Dùng cho nhiều truy hồi chia để trị có số nhánh hữu hạn và các tỷ lệ thu nhỏ cố định khác nhau, với những điều kiện chính quy của định lý. Tìm p từ phương trình tổng trọng số các tỷ lệ lũy thừa bằng 1, sau đó tính tích phân tương ứng.
+
+### 9.5. Chặn bằng truy hồi đơn giản hơn
+
+Nếu không giải được truy hồi chính xác, hãy tìm một truy hồi trên và dưới dễ giải hơn. Ví dụ, nếu mọi nhánh đều không lớn hơn \(\rho n\), có thể xây dựng cận trên theo cây có a nhánh cỡ \(\rho n\). Nếu có một nhánh luôn ít nhất \(\lambda n\), có thể dùng nhánh đó để xây dựng cận dưới khi chi phí cục bộ đủ lớn.
+
+Cần chứng minh quan hệ chặn cho mọi kích thước trong miền xét; không chỉ dựa vào vài trường hợp thử nghiệm.
+
+## 10. Những lỗi thường gặp
+
+**Đặt b = 1 cho truy hồi T(n−1).** Master yêu cầu b > 1 và b là hằng số. Giảm một đơn vị không phải giảm theo tỷ lệ cố định.
+
+**Xem n−1 là xấp xỉ n/b với một b cố định.** Tỷ lệ n/(n−1) phụ thuộc n và tiến về 1, không thỏa giả định chuẩn.
+
+**Gộp hai nhánh khác kích thước thành hai nhánh n/2.** Làm vậy thay đổi cây đệ quy và có thể thay đổi kết quả, nhất là khi phân hoạch phụ thuộc dữ liệu.
+
+**Cho rằng mọi truy hồi có nhánh không đều đều không giải được.** Nếu các tỷ lệ con cố định và thỏa điều kiện, Akra–Bazzi có thể áp dụng.
+
+**Áp dụng Akra–Bazzi cho nhánh có tỷ lệ bằng 1.** Điều kiện \(0<b_i<1\) bị vi phạm với nhánh n−1.
+
+**Chỉ xét độ sâu cây.** Thời gian còn phụ thuộc số nút và chi phí cục bộ ở mỗi mức.
+
+**Chỉ xét tổng kích thước các con.** Cần kiểm tra các nhánh có chồng lấn, có tạo bản sao hay không và tổng chi phí thực sự ở mỗi nút.
+
+**Bỏ qua điều kiện cơ sở và làm tròn.** Floor, ceiling và các kích thước nhỏ cần được xử lý trong chứng minh hoặc được chặn bằng hằng số phù hợp.
+
+**Kết luận Θ từ một cận trên.** Cây đệ quy cho cận trên chưa chắc đã cho cận dưới; cần chứng minh cả hai phía.
+
+**Áp dụng kết quả trung bình cho mọi đầu vào.** Nếu phân hoạch phụ thuộc pivot hoặc dữ liệu, phải phân biệt trường hợp xấu nhất, tốt nhất và kỳ vọng theo mô hình xác suất.
+
+## 11. Quy trình chọn phương pháp giải truy hồi
+
+Khi gặp một truy hồi mới, hãy làm theo thứ tự:
+
+1. **Viết chính xác kích thước từng lời gọi con.** Không rút gọn n−1 thành n/2 hoặc các nhánh khác nhau thành một kích thước chung.
+2. **Xác định số nhánh.** Số lời gọi có cố định không, hay phụ thuộc n và dữ liệu?
+3. **Kiểm tra tỷ lệ giảm.** Mỗi nhánh có dạng \(b_i n\) với \(0<b_i<1\) cố định không?
+4. **Tách chi phí cục bộ.** Tính phân hoạch, sao chép, cấp phát, kết hợp và các thao tác khác.
+5. **Nếu giảm một lượng cố định:** khai triển thành tổng hoặc dùng phép thế.
+6. **Nếu có tỷ lệ cố định không đều:** cân nhắc Akra–Bazzi hoặc cây đệ quy.
+7. **Nếu kích thước phụ thuộc dữ liệu:** xác định cận cho cách chia ở từng trường hợp, rồi phân tích tốt nhất, xấu nhất hoặc kỳ vọng.
+8. **Tính độ sâu và tổng chi phí các mức.** Không suy ra thời gian chỉ từ độ sâu.
+9. **Chứng minh cả cận trên và cận dưới** nếu muốn kết luận Θ.
+10. **Kiểm tra điều kiện cơ sở và làm tròn.** Nêu rõ miền n và quy ước kích thước bài toán con.
+
+Một bảng quyết định nhanh:
+
+| Dạng truy hồi | Công cụ nên thử trước |
+|---|---|
+| \(aT(n/b)+f(n)\), b > 1 cố định | Master |
+| \(T(n-1)+f(n)\) | Khai triển thành tổng |
+| \(\sum_i T(b_i n)+f(n)\), các b_i cố định trong (0,1) | Akra–Bazzi hoặc cây đệ quy |
+| \(T(k(n))+T(n-k(n))+f(n)\) với k phụ thuộc dữ liệu | Cận phân hoạch, cây đệ quy, phép thế |
+| Nhiều nhánh chồng lấn trạng thái | Truy hồi, cây lời gọi và phân tích memoization |
+| Kích thước con không có cận giảm rõ ràng | Xây dựng hàm đo tiến triển hoặc cận trên/dưới mới |
+
+## 12. Bài tập tự kiểm tra
+
+**Bài 1.** Vì sao truy hồi \(T(n)=T(n-1)+1\) không thuộc dạng chuẩn của định lý Master?
+
+**Bài 2.** Khai triển truy hồi \(T(n)=T(n-1)+n\), với \(T(1)=1\), và xác định bậc tăng trưởng.
+
+**Bài 3.** Với \(T(n)=T(n/3)+T(2n/3)+n\), hãy tìm p trong phương trình Akra–Bazzi và xác định nghiệm tiệm cận.
+
+**Bài 4.** Một thuật toán phân hoạch dãy thành hai phần có kích thước k và n−k−1. Vì sao không thể kết luận ngay thời gian là \(\Theta(n\log n)\)?
+
+**Bài 5.** Nếu mọi nhánh con có kích thước không vượt quá \(2n/3\), ta có thể kết luận điều gì về độ sâu cây đệ quy?
+
+**Bài 6.** Một cây đệ quy có độ sâu \(\Theta(\log n)\). Vì sao điều đó chưa đủ để kết luận thời gian \(\Theta(n\log n)\)?
+
+**Bài 7.** Khi nào có thể dùng Akra–Bazzi cho truy hồi có các nhánh không đều? Nêu một điều kiện quan trọng khiến truy hồi T(n−1) không phù hợp.
+
+**Bài 8.** So sánh truy hồi \(2T(n/2)+n\) và \(T(n/3)+T(2n/3)+n\). Vì sao cả hai có thể có nghiệm \(\Theta(n\log n)\) dù chỉ truy hồi thứ nhất thuộc dạng Master chuẩn?
+
+### Gợi ý đáp án
+
+1. Chỉ có một nhánh kích thước n−1. Không tồn tại hằng số b > 1 sao cho n−1 = n/b với mọi n; tỷ lệ n/(n−1) phụ thuộc n và tiến về 1.
+2. \(T(n)=T(1)+\sum_{i=2}^{n}i\), nên \(T(n)=\Theta(n^2)\).
+3. p = 1 vì \(1/3+2/3=1\). Với g(n)=n, tích phân là \(\ln n\), nên \(T(n)=\Theta(n\log n)\).
+4. k có thể thay đổi theo dữ liệu. Nếu k gần n/2 thì cây cân bằng; nếu k gần 1 thì truy hồi gần \(T(n-1)+\Theta(n)\), có thể là \(\Theta(n^2)\).
+5. Độ sâu không vượt \(O(\log_{3/2}n)=O(\log n)\), vì kích thước lớn nhất trên mỗi đường giảm ít nhất theo tỷ lệ 2/3.
+6. Tổng thời gian còn phụ thuộc số nút và chi phí tại mỗi nút. Một cây chỉ có một nhánh ở mỗi mức vẫn có thể sâu log n nhưng tổng công việc chỉ là O(log n) nếu mỗi nút tốn hằng số.
+7. Các tỷ lệ con phải là hằng số trong khoảng (0,1), số nhánh hữu hạn và các điều kiện chính quy khác phải được thỏa. T(n−1) tương ứng với tỷ lệ tiến đến 1, không phải một hệ số thu nhỏ cố định nhỏ hơn 1.
+8. Cả hai đều có chi phí tuyến tính mỗi mức và số mức logarithm. Truy hồi thứ nhất chia đều nên dùng Master; truy hồi thứ hai có hai tỷ lệ cố định không đều, có thể giải bằng Akra–Bazzi hoặc cây đệ quy.
+
+## Kết luận
+
+Định lý Master áp dụng trực tiếp cho truy hồi chia để trị có số nhánh cố định và các bài toán con cùng giảm theo một tỷ lệ cố định lớn hơn 1. Truy hồi T(n−1) có độ sâu tuyến tính, còn các nhánh không đều có thể cần cây đệ quy, khai triển, phép thế hoặc định lý Akra–Bazzi.
+
+Hãy giữ nguyên kích thước thật của từng bài toán con, xác định cách chúng giảm qua các mức và tính chi phí cục bộ đầy đủ. Nếu các tỷ lệ con cố định nhưng khác nhau, công cụ tổng quát có thể cho kết quả gọn. Nếu phân hoạch phụ thuộc dữ liệu, cần chứng minh giới hạn của phân hoạch trước khi kết luận thời gian tốt nhất, xấu nhất hoặc trung bình.

@@ -1,720 +1,415 @@
 # Cận dưới tiệm cận với ký hiệu Ω
 
-Khi phân tích một thuật toán, ta thường cần biết lượng công việc của nó có thể giảm đến mức nào khi kích thước đầu vào tăng. Ví dụ, một đoạn mã có thực hiện ít nhất một lượng công việc tỷ lệ với \(n^2\) hay chỉ biết nó thực hiện ít nhất một lượng tỷ lệ với \(n\)? Ký hiệu \(\Omega\), đọc là “Omega lớn”, diễn đạt một cận dưới như vậy.
+Trong module **Computer Science Mathematical Foundations**, phân tích tăng trưởng hàm giúp mô tả tài nguyên mà thuật toán cần khi kích thước đầu vào tăng. Ký hiệu **Ω (Big-Omega)** diễn đạt một cận dưới tiệm cận: từ một kích thước đủ lớn trở đi, hàm được xét không nhỏ hơn một bội số dương cố định của hàm mốc. Ký hiệu này giúp trả lời các câu hỏi như “thời gian chạy ít nhất tăng theo mức nào?” hoặc “một bài toán có thể buộc mọi thuật toán phải thực hiện ít nhất bao nhiêu thao tác trong mô hình đã chọn?”.
 
-Trong nền tảng toán học cho khoa học máy tính, \(\Omega\) giúp biến nhận xét “hàm này tăng ít nhất nhanh như hàm kia” thành một mệnh đề có lượng từ, hằng số và điều kiện rõ ràng. Nó cũng giúp phân biệt cận dưới của một hàm thời gian cụ thể với giới hạn mà mọi thuật toán giải một bài toán phải đối mặt.
+## 1. Ý nghĩa của cận dưới tiệm cận
 
-Sau bài học này, bạn có thể:
+Giả sử `f(n)` mô tả số phép toán, thời gian chạy hoặc dung lượng bộ nhớ theo kích thước đầu vào `n`. Ta muốn so sánh `f(n)` với một hàm mốc `g(n)` khi `n` lớn dần.
 
-- Phát biểu chính xác định nghĩa \(\Omega\) và phủ định của nó.
-- Tìm các hằng số chứng minh một cận dưới tiệm cận.
-- Bác bỏ một cận dưới sai bằng bất đẳng thức hoặc tỷ số.
-- Phân biệt \(\Omega\), trường hợp tốt nhất, trường hợp xấu nhất và cận dưới của bài toán.
-- Dùng phép đếm công việc bắt buộc để lập luận về thuật toán.
+Viết:
 
-## 1. Từ cận dưới cụ thể đến cận dưới tiệm cận
+```text
+f(n) ∈ Ω(g(n))
+```
 
-Giả sử số phép toán của một quá trình được mô tả bởi:
+có nghĩa là `f` có cận dưới tiệm cận theo `g`: tồn tại một hằng số dương sao cho từ một ngưỡng đủ lớn, `f(n)` luôn ít nhất bằng hằng số đó nhân với `g(n)`.
 
-$$
-f(n)=3n^2-5n+7.
-$$
+Điểm quan trọng:
 
-Ta muốn so sánh \(f(n)\) với \(n^2\), nhưng không cần biết chính xác từng giá trị của \(f\). Điều cần chứng minh là có một hằng số dương \(c\) sao cho:
+- Chỉ xét hành vi khi `n` đủ lớn; các giá trị đầu nhỏ có thể không tuân theo bất đẳng thức.
+- Hệ số nhân phải là một hằng số dương, không phụ thuộc vào `n`.
+- `Ω(g(n))` mô tả một lớp hàm có mức tăng trưởng không thấp hơn `g(n)` theo nghĩa tiệm cận.
+- Cận dưới không nhất thiết là cận chặt; hàm thực tế có thể tăng nhanh hơn nhiều.
 
-$$
-f(n)\ge c n^2
-$$
+Ví dụ, `5n² + 3n + 7 ∈ Ω(n²)` vì với mọi `n ≥ 1`, ta có `5n² + 3n + 7 ≥ 5n²`. Hàm này cũng thuộc `Ω(n)`, nhưng `n²` mô tả cận dưới mạnh hơn.
 
-với mọi \(n\) đủ lớn.
+## 2. Định nghĩa hình thức
 
-Khi \(n\ge5\), ta có \(5n\le n^2\). Do đó:
+Cho `f` và `g` là các hàm thực xác định trên các số nguyên đủ lớn, thường là `n ∈ ℕ`. Giả sử `g(n) > 0` từ một ngưỡng trở đi. Ta định nghĩa:
 
-$$
-f(n)=3n^2-5n+7
-\ge3n^2-n^2+7
-\ge2n^2.
-$$
+```text
+f(n) ∈ Ω(g(n))
+```
 
-Hàm \(f\) luôn nằm trên \(2n^2\) từ ngưỡng 5 trở đi. Ta viết:
+nếu tồn tại các hằng số `c > 0` và `n₀ ≥ 0` sao cho:
 
-$$
-f(n)=\Omega(n^2).
-$$
+```text
+f(n) ≥ c · g(n), với mọi n ≥ n₀
+```
 
-Phát biểu này không nói rằng \(f(n)=n^2\), cũng không yêu cầu bất đẳng thức phải đúng cho mọi kích thước nhỏ. Nó khẳng định sự tồn tại của một đường cận dưới có dạng hằng số dương nhân với \(n^2\), áp dụng từ một ngưỡng trở đi.
+Trong phân tích thuật toán, `f` thường là hàm không âm như số phép toán hoặc bộ nhớ, nên ta thường giả sử cả `f` và `g` không âm từ một ngưỡng đủ lớn.
 
-## 2. Định nghĩa chính thức
+Ba thành phần trong định nghĩa có vai trò riêng:
 
-Xét các hàm trên kích thước đầu vào nguyên dương. Trong bài này, ta dùng phiên bản thông dụng trong phân tích thuật toán: các hàm chi phí không âm khi \(n\) đủ lớn và hàm so sánh \(g(n)\) dương khi \(n\) đủ lớn.
+- `c > 0`: hệ số tỉ lệ cố định.
+- `n₀`: ngưỡng bắt đầu mà từ đó bất đẳng thức phải đúng.
+- `∀n ≥ n₀`: bất đẳng thức phải đúng với mọi kích thước đầu vào đủ lớn, không chỉ với một vài giá trị.
 
-Ta nói:
+`c` và `n₀` có thể phụ thuộc vào hai hàm `f`, `g`, nhưng không được thay đổi theo từng `n`.
 
-$$
-f(n)=\Omega(g(n))
-$$
+## 3. Cách chứng minh một hàm thuộc Ω
 
-nếu tồn tại hai hằng số \(c>0\) và \(n_0\in\mathbb N^+\) sao cho:
+Để chứng minh `f(n) ∈ Ω(g(n))`, hãy tìm hai hằng số `c > 0`, `n₀` và chứng minh bất đẳng thức:
 
-$$
-\forall n\ge n_0,\qquad 0\le c g(n)\le f(n).
-$$
+```text
+f(n) ≥ c · g(n)  với mọi n ≥ n₀
+```
 
-Ở đây, \(n\) chạy trên miền kích thước đầu vào đang xét. Nếu bài toán chỉ định nghĩa trên một số kích thước, chẳng hạn các lũy thừa của 2, miền đó phải được nói rõ.
+Một cách làm thường dùng:
 
-### 2.1. Vai trò của từng thành phần
+1. Viết rõ `f(n)` và `g(n)`.
+2. Giữ lại các thành phần giúp tạo cận dưới; với hàm không âm, có thể bỏ các số hạng không âm để có bất đẳng thức đơn giản hơn.
+3. Chọn một hằng số `c > 0` phù hợp.
+4. Xác định ngưỡng `n₀` để mọi điều kiện phụ đều đúng.
+5. Kết luận bằng cách đối chiếu đúng định nghĩa.
 
-| Thành phần | Vai trò |
-| --- | --- |
-| \(g(n)\) | Dạng tăng trưởng dùng làm cận dưới |
-| \(c>0\) | Hệ số co giãn cố định của cận dưới |
-| \(n_0\) | Ngưỡng từ đó bất đẳng thức luôn đúng |
-| “Mọi \(n\ge n_0\)” | Yêu cầu cận đúng trên toàn bộ phần đuôi của miền xét |
+Không cần tìm `c` lớn nhất hoặc `n₀` nhỏ nhất. Chỉ cần một cặp hằng số hợp lệ.
 
-Các hằng số \(c\) và \(n_0\) có thể phụ thuộc vào những hàm đang so sánh, nhưng không được phụ thuộc vào giá trị \(n\) đang thay đổi.
+## 4. Ví dụ chứng minh cận dưới
 
-Ví dụ, chọn \(c=1/n\) để chứng minh \(n=\Omega(n^2)\) là không hợp lệ: \(c\) khi đó là một hàm của đầu vào, không phải một hằng số.
-
-### 2.2. Thứ tự lượng từ là điều cốt lõi
-
-Định nghĩa có cấu trúc:
-
-$$
-\exists c>0\;\exists n_0\;\forall n\ge n_0.
-$$
-
-Ta phải chọn được một cặp \((c,n_0)\) dùng chung cho mọi \(n\) từ ngưỡng trở đi. Không được mỗi khi \(n\) thay đổi lại chọn một \(c\) mới.
-
-Một cận đúng tại một triệu điểm riêng lẻ vẫn chưa đủ nếu sau đó nó thất bại. Ngay cả việc đúng tại vô hạn giá trị của \(n\) cũng chưa đủ: định nghĩa yêu cầu đúng tại mọi giá trị đủ lớn trong miền đang xét.
-
-### 2.3. Ký hiệu này biểu diễn quan hệ thuộc một lớp hàm
-
-Ta thường viết:
-
-$$
-f(n)=\Omega(g(n)).
-$$
-
-Theo nghĩa tập hợp, cách viết chặt chẽ hơn là \(f\in\Omega(g)\): hàm \(f\) thuộc lớp các hàm có cận dưới tiệm cận theo \(g\). Dấu bằng ở cách viết quen thuộc không phải dấu bằng giữa hai hàm số.
-
-Vì vậy, từ \(f(n)=\Omega(g(n))\), không được tự đổi vị trí và kết luận \(g(n)=\Omega(f(n))\).
-
-## 3. Chứng minh một cận dưới bằng định nghĩa
-
-Một chứng minh thường gồm ba việc:
-
-1. Chọn hàm so sánh \(g(n)\).
-2. Tìm \(c>0\), \(n_0\) sao cho \(f(n)\ge c g(n)\) với mọi \(n\ge n_0\).
-3. Nêu rõ cặp hằng số đó và kết luận.
-
-Không cần tìm hệ số \(c\) lớn nhất hoặc ngưỡng \(n_0\) nhỏ nhất. Một cặp hợp lệ là đủ.
-
-### 3.1. Đa thức có các hệ số không âm
-
-Cho:
-
-$$
-f(n)=4n^3+2n+9.
-$$
-
-Với mọi \(n\ge1\):
-
-$$
-f(n)\ge4n^3.
-$$
-
-Chọn \(c=4\), \(n_0=1\), ta được:
-
-$$
-f(n)=\Omega(n^3).
-$$
-
-Ta được phép bỏ các số hạng dương khi tìm cận dưới, vì việc bỏ chúng làm biểu thức nhỏ đi.
-
-### 3.2. Đa thức có số hạng âm
-
-Cho:
-
-$$
-f(n)=3n^2-5n+7.
-$$
-
-Không được viết ngay \(f(n)\ge3n^2\), vì số hạng \(-5n\) có thể kéo giá trị xuống. Thay vào đó, với \(n\ge5\):
-
-$$
-5n\le n^2,
-$$
-
-nên:
-
-$$
-f(n)\ge2n^2.
-$$
-
-Chọn \(c=2\), \(n_0=5\). Cận dưới đã được chứng minh mà không cần giải chính xác điểm giao giữa hai hàm.
-
-### 3.3. Biểu thức có logarit
+### 4.1. Đa thức bậc hai
 
 Xét:
 
-$$
-f(n)=4n\log_2 n-7n.
-$$
-
-Ta muốn chứng minh \(f(n)=\Omega(n\log_2 n)\). Với \(n\ge8\), \(\log_2 n\ge3\), do đó:
-
-$$
-3\log_2 n\ge9\ge7.
-$$
-
-Suy ra:
-
-$$
-4\log_2 n-7\ge\log_2 n.
-$$
-
-Nhân với \(n>0\):
-
-$$
-f(n)\ge n\log_2 n.
-$$
-
-Chọn \(c=1\), \(n_0=8\).
-
-Biểu thức có thể âm tại một vài kích thước nhỏ; điều đó không cản trở việc so sánh tiệm cận ở phần đuôi, nơi nó không âm. Nếu đây là công thức mô hình hóa thời gian thực tế, miền hợp lệ của mô hình cũng phải được nêu rõ.
-
-### 3.4. Chỉ cần đếm một phần công việc
-
-Xét mã giả với \(n\ge1\):
-
 ```text
-for i = 1 to n:
-    for j = i + 1 to n:
-        processPair(i, j)
+f(n) = 7n² + 4n + 9
+g(n) = n²
 ```
 
-Quy ước vòng lặp không chạy nếu cận đầu lớn hơn cận cuối. Số lần gọi `processPair` là:
+Với mọi `n ≥ 1`, ta có `4n ≥ 0` và `9 ≥ 0`, do đó:
 
-$$
-C(n)=(n-1)+(n-2)+\cdots+1
-=\frac{n(n-1)}2.
-$$
+```text
+f(n) = 7n² + 4n + 9 ≥ 7n²
+```
 
-Với \(n\ge2\), \(n-1\ge n/2\), nên:
+Chọn `c = 7`, `n₀ = 1`. Theo định nghĩa:
 
-$$
-C(n)\ge\frac{n^2}{4}.
-$$
+```text
+7n² + 4n + 9 ∈ Ω(n²)
+```
 
-Do đó \(C(n)=\Omega(n^2)\), với \(c=1/4\), \(n_0=2\).
+### 4.2. Hàm tuyến tính
 
-Nếu mỗi lần gọi bắt buộc tốn ít nhất một đơn vị thời gian trong mô hình đang dùng, tổng thời gian cũng là \(\Omega(n^2)\). Không cần tính chính xác mọi phép tăng chỉ số và kiểm tra điều kiện để chứng minh cận dưới này.
+Xét `f(n) = 5n + 3`. Với `n ≥ 1`:
 
-Tuy nhiên, chỉ từ số lần gọi chưa thể kết luận thời gian là \(O(n^2)\): còn phải biết mỗi lần gọi có cận trên hằng số hay không.
+```text
+5n + 3 ≥ 5n
+```
 
-## 4. Quan hệ giữa Ω, O và Θ
+Chọn `c = 5`, `n₀ = 1`, suy ra:
 
-Trong cùng quy ước về các hàm không âm khi đầu vào đủ lớn:
+```text
+5n + 3 ∈ Ω(n)
+```
 
-| Ký hiệu | Ý nghĩa | Dạng bất đẳng thức khi \(n\) đủ lớn |
-| --- | --- | --- |
-| \(f(n)=O(g(n))\) | Cận trên | \(f(n)\le Cg(n)\), \(C>0\) |
-| \(f(n)=\Omega(g(n))\) | Cận dưới | \(f(n)\ge cg(n)\), \(c>0\) |
-| \(f(n)=\Theta(g(n))\) | Cận hai phía cùng bậc | \(c_1g(n)\le f(n)\le c_2g(n)\) |
+### 4.3. Một hàm bậc hai cũng có cận dưới tuyến tính
 
-### 4.1. Đảo chiều để chuyển cận dưới thành cận trên
+Với `f(n) = n² + 100n`, ta có `n² ≥ n` khi `n ≥ 1`. Vì thế:
+
+```text
+n² + 100n ≥ n
+```
+
+Chọn `c = 1`, `n₀ = 1`, suy ra `f(n) ∈ Ω(n)`. Tuy nhiên, `Ω(n²)` là cận dưới mạnh hơn và cũng đúng vì `f(n) ≥ n²` với mọi `n ≥ 1`.
+
+Ví dụ này nhắc rằng một hàm có thể thuộc nhiều lớp Ω khác nhau. Khi phân tích thuật toán, ta thường muốn tìm cận dưới có cấp tăng trưởng cao nhất có thể chứng minh.
+
+### 4.4. Hàm có logarit
+
+Xét:
+
+```text
+f(n) = n log₂ n + 4n
+g(n) = n log₂ n
+```
+
+Với `n ≥ 2`, `log₂ n > 0`, nên `4n ≥ 0` và:
+
+```text
+f(n) ≥ n log₂ n
+```
+
+Chọn `c = 1`, `n₀ = 2`. Do đó `f(n) ∈ Ω(n log n)`. Cơ số của logarit không ảnh hưởng cấp tăng trưởng vì đổi cơ số chỉ nhân thêm một hằng số dương.
+
+## 5. Chứng minh bằng tỉ số
+
+Khi `g(n) > 0` từ một ngưỡng trở đi, có thể xét tỉ số:
+
+```text
+f(n) / g(n)
+```
+
+Nếu tồn tại một hằng số `c > 0` sao cho tỉ số luôn không nhỏ hơn `c` từ một ngưỡng trở đi, thì `f(n) ∈ Ω(g(n))`.
+
+Một tiêu chuẩn thuận tiện:
+
+- Nếu `lim inf_{n→∞} f(n)/g(n) > 0`, thì `f ∈ Ω(g)`.
+- Nếu `f(n)/g(n) → L` với `0 < L < ∞`, thì `f ∈ Θ(g)` và do đó cũng thuộc `Ω(g)`.
+- Nếu `f(n)/g(n) → ∞`, thì `f` tăng nhanh hơn `g` theo nghĩa `f ∈ ω(g)`, nên cũng thuộc `Ω(g)`.
+
+Ví dụ:
+
+```text
+f(n) = 3n² + 2n
+g(n) = n²
+
+f(n)/g(n) = 3 + 2/n → 3
+```
+
+Giới hạn bằng `3`, nên `f(n) ∈ Θ(n²)` và đặc biệt `f(n) ∈ Ω(n²)`.
+
+Không nhất thiết phải dùng giới hạn để chứng minh. Bất đẳng thức trực tiếp thường ngắn và rõ hơn, nhất là với các hàm đa thức.
+
+## 6. Phân biệt Ω, O, Θ và ω
+
+Ba ký hiệu thường được dùng cùng nhau:
+
+| Ký hiệu | Ý nghĩa | Định nghĩa trực quan |
+|---|---|---|
+| `O(g(n))` | Cận trên tiệm cận | `f(n)` không vượt quá một bội số cố định của `g(n)` khi `n` đủ lớn |
+| `Ω(g(n))` | Cận dưới tiệm cận | `f(n)` không nhỏ hơn một bội số dương cố định của `g(n)` khi `n` đủ lớn |
+| `Θ(g(n))` | Cận chặt tiệm cận | Vừa có cận trên `O(g)` vừa có cận dưới `Ω(g)` |
+| `ω(g(n))` | Cận dưới chặt | `f(n)` lớn hơn mọi bội số cố định của `g(n)` khi `n` đủ lớn |
+
+Với các hàm không âm từ một ngưỡng trở đi:
+
+```text
+f ∈ Θ(g)  ⇔  f ∈ O(g) và f ∈ Ω(g)
+```
+
+`Ω` không có nghĩa là “tăng nhanh hơn hẳn”. Nó chỉ nói rằng hàm không thấp hơn một cận theo cấp đã nêu. Ký hiệu `ω` mới diễn tả mức tăng trưởng nghiêm ngặt hơn theo nghĩa tỉ số tiến tới vô hạn.
+
+Ví dụ:
+
+- `3n² + 2n ∈ Ω(n²)` và cũng thuộc `O(n²)`, nên thuộc `Θ(n²)`.
+- `n² ∈ Ω(n)`, nhưng không thuộc `Θ(n)`.
+- `n ∈ Ω(n)` và `n ∈ O(n)`, nên `n ∈ Θ(n)`.
+- `n log n ∈ ω(n)` vì `(n log n)/n = log n → ∞`.
+
+## 7. So sánh các cấp tăng trưởng
+
+Với `n` đủ lớn và các số mũ cố định `0 < a < b`, ta có:
+
+```text
+n^b ∈ Ω(n^a)
+```
+
+Vì `n^b / n^a = n^(b-a) ≥ 1` khi `n ≥ 1`.
+
+Một thứ tự tăng trưởng thường gặp:
+
+```text
+1  ≺  log n  ≺  n^a  ≺  n^b  ≺  c^n  ≺  n!  ≺  n^n
+```
+
+với `0 < a < b` và `c > 1` cố định; ký hiệu `≺` ở đây chỉ mức tăng trưởng nhỏ hơn nghiêm ngặt theo tiệm cận.
+
+Ví dụ, `2^n ∈ Ω(n^k)` với mọi số nguyên cố định `k ≥ 0`. Điều này không có nghĩa `2^n` là vô hạn tại một đầu vào cụ thể; với mỗi `n` hữu hạn, giá trị `2^n` vẫn hữu hạn.
+
+Đối với các hàm mốc dương, nếu `g ∈ O(f)` thì tương đương `f ∈ Ω(g)`. Có thể dùng quan hệ này để chuyển một chứng minh cận trên đã biết thành cách phát biểu cận dưới theo chiều ngược lại.
+
+## 8. Một số quy tắc biến đổi Ω
+
+Các quy tắc sau áp dụng thuận tiện khi các hàm liên quan không âm từ một ngưỡng đủ lớn và các hàm mốc dương:
+
+### 8.1. Nhân với hằng số dương
+
+Nếu `f ∈ Ω(g)` và `a > 0` là hằng số, thì:
+
+```text
+a f ∈ Ω(g)  và  f ∈ Ω(a g)
+```
+
+Nhân một hàm với hằng số dương không làm thay đổi cấp tăng trưởng.
+
+### 8.2. Cộng thêm một hàm không âm
+
+Nếu `f ∈ Ω(g)` và `h(n) ≥ 0` từ một ngưỡng trở đi, thì:
+
+```text
+f + h ∈ Ω(g)
+```
+
+Vì `f+h ≥ f ≥ c g` khi `n` đủ lớn.
+
+### 8.3. Tổng của hai cận dưới
+
+Nếu `f ∈ Ω(g)` và `h ∈ Ω(k)`, với `f,h,g,k` không âm cuối cùng, thì:
+
+```text
+f + h ∈ Ω(g + k)
+```
+
+Thật vậy, tồn tại `c₁,c₂ > 0` sao cho `f ≥ c₁g`, `h ≥ c₂k`. Chọn `c = min(c₁,c₂)`, ta có:
+
+```text
+f + h ≥ c₁g + c₂k ≥ c(g + k)
+```
+
+### 8.4. Tích của hai cận dưới
+
+Nếu `f ∈ Ω(g)` và `h ∈ Ω(k)`, đồng thời các hàm không âm cuối cùng, thì:
+
+```text
+f · h ∈ Ω(g · k)
+```
+
+Vì từ một ngưỡng đủ lớn, `f ≥ c₁g` và `h ≥ c₂k`; nhân hai bất đẳng thức không âm cho ta `fh ≥ c₁c₂gk`.
+
+### 8.5. Hàm lớn nhất
+
+Với hai hàm không âm cuối cùng:
+
+```text
+max(f, g) ∈ Ω(f)
+max(f, g) ∈ Ω(g)
+```
+
+Do `max(f,g)` luôn không nhỏ hơn từng hàm thành phần.
+
+Không được áp dụng các quy tắc này khi bỏ qua điều kiện dấu. Nhân bất đẳng thức với một đại lượng âm có thể đảo chiều; vì vậy giả thiết không âm cuối cùng rất quan trọng.
+
+## 9. Chứng minh một mệnh đề không thuộc Ω
+
+Để bác bỏ `f ∈ Ω(g)`, cần chỉ ra rằng không tồn tại cặp hằng số `c > 0`, `n₀` thỏa định nghĩa.
+
+Một cách thường dùng là chứng minh:
+
+```text
+f(n) / g(n) → 0
+```
+
+nếu `g(n) > 0` cuối cùng. Khi tỉ số tiến về `0`, với mọi `c > 0`, sẽ có những `n` đủ lớn mà `f(n) < c g(n)`, nên không thể có một cận dưới dương cố định.
+
+Ví dụ, `n ∉ Ω(n²)` vì:
+
+```text
+n / n² = 1/n → 0
+```
+
+Ta cũng có thể chứng minh trực tiếp bằng phản chứng. Giả sử tồn tại `c > 0`, `n₀` sao cho `n ≥ c n²` với mọi `n ≥ n₀`. Với `n > 1/c`, bất đẳng thức này tương đương `1 ≥ cn`, điều không thể đúng khi `n` tăng tùy ý.
+
+Ví dụ khác: `log n ∉ Ω(n)` vì `(log n)/n → 0`.
+
+## 10. Cận dưới của thuật toán
+
+Giả sử `T_A(n)` là số phép toán của thuật toán `A` trên đầu vào kích thước `n`. Nếu:
+
+```text
+T_A(n) ∈ Ω(g(n))
+```
+
+thì chi phí của thuật toán đó có cận dưới tiệm cận theo `g(n)` trong trường hợp đang đo (tốt nhất, xấu nhất hoặc trung bình). Cần ghi rõ loại trường hợp và mô hình chi phí.
+
+Ví dụ, nếu thuật toán duyệt toàn bộ `n` phần tử và thực hiện ít nhất một thao tác kiểm tra cho mỗi phần tử, thì số thao tác là ít nhất `n`. Vì vậy thời gian chạy thuộc `Ω(n)` trong mô hình đếm thao tác đó.
+
+### 10.1. Cận dưới cho một thuật toán và cận dưới cho bài toán
+
+Đây là hai phát biểu khác nhau:
+
+- **Cận dưới của một thuật toán:** chứng minh thuật toán cụ thể cần ít nhất `Ω(g(n))` thao tác theo cách phân tích đã chọn.
+- **Cận dưới của bài toán:** chứng minh mọi thuật toán giải bài toán trong một mô hình tính toán xác định đều cần ít nhất `Ω(g(n))` thao tác.
+
+Chứng minh một thuật toán đang có cần `Ω(n²)` không có nghĩa bài toán đó bắt buộc cần `Ω(n²)`; có thể tồn tại thuật toán khác nhanh hơn. Để chứng minh cận dưới cho bài toán, phải lập luận về mọi thuật toán trong mô hình đã nêu.
+
+### 10.2. Cận dưới cho tìm phần tử lớn nhất
+
+Trong mô hình so sánh, muốn tìm phần tử lớn nhất của một mảng gồm `n` phần tử phân biệt, thuật toán phải xác định phần tử nào lớn hơn mọi phần tử còn lại.
+
+Mỗi phần tử trừ phần tử lớn nhất phải thua ít nhất một phép so sánh. Một phép so sánh chỉ có thể chứng minh một phần tử không phải lớn nhất, nên cần ít nhất `n−1` phép so sánh.
+
+Do đó số phép so sánh trong trường hợp xấu nhất có cận dưới:
+
+```text
+T(n) ≥ n - 1
+```
+
+Với `n ≥ 2`, `n−1 ≥ n/2`, nên `T(n) ∈ Ω(n)`. Cận này là cận dưới cho bài toán tìm cực đại trong mô hình so sánh.
+
+### 10.3. Cận dưới cho sắp xếp bằng so sánh
+
+Xét bài toán sắp xếp `n` khóa phân biệt chỉ bằng các phép so sánh. Có `n!` thứ tự đầu vào có thể xảy ra. Một thuật toán đúng phải phân biệt được tất cả các thứ tự này, nên cây quyết định so sánh phải có ít nhất `n!` lá.
+
+Vì mỗi phép so sánh giữa hai khóa phân biệt có hai kết quả (`<` hoặc `>`), cây quyết định nhị phân có chiều cao `h` nhiều nhất `2^h` lá. Do đó:
+
+```text
+2^h ≥ n!
+h ≥ log₂(n!)
+```
 
 Ta có:
 
-$$
-f(n)=\Omega(g(n))
-\quad\Longleftrightarrow\quad
-g(n)=O(f(n)).
-$$
-
-Thật vậy, \(f(n)\ge c g(n)\) tương đương:
-
-$$
-g(n)\le\frac1c f(n).
-$$
-
-Ví dụ:
-
-$$
-n^2=\Omega(n)
-\quad\Longleftrightarrow\quad
-n=O(n^2).
-$$
-
-Không được giữ nguyên thứ tự rồi thay ký hiệu: từ \(n=O(n^2)\) không suy ra \(n=\Omega(n^2)\).
-
-### 4.2. Một cận dưới có thể đúng nhưng chưa chặt
-
-Hàm \(f(n)=n^2\) thỏa cả ba phát biểu:
-
-$$
-f(n)=\Omega(1),\qquad
-f(n)=\Omega(n),\qquad
-f(n)=\Omega(n^2).
-$$
-
-Chẳng hạn, với \(n\ge1\), ta có \(n^2\ge n\ge1\).
-
-Cả ba cận đều đúng, nhưng \(\Omega(n^2)\) mô tả mức tăng trưởng của hàm rõ hơn. Để kết luận \(\Theta(n^2)\), cần thêm cận trên \(O(n^2)\).
-
-Việc một hàm có cận dưới \(\Omega(n)\) không loại trừ khả năng nó thực sự tăng như \(n^2\), \(n^3\) hoặc nhanh hơn.
-
-### 4.3. Có cả hai phía thì được cận chặt
-
-Nếu đã chứng minh:
-
-$$
-f(n)=\Omega(g(n))
-\quad\text{và}\quad
-f(n)=O(g(n)),
-$$
-
-thì:
-
-$$
-f(n)=\Theta(g(n)).
-$$
-
-Hai chứng minh có thể dùng hai ngưỡng khác nhau. Chọn ngưỡng lớn hơn trong hai ngưỡng là đủ để cả cận trên lẫn cận dưới cùng đúng.
-
-## 5. Cách chứng minh một cận Ω là sai
-
-Phủ định định nghĩa cho ta:
-
-$$
-f(n)\notin\Omega(g(n))
-$$
-
-khi với mọi \(c>0\) và mọi \(n_0\), đều tồn tại một \(n\ge n_0\) sao cho:
-
-$$
-f(n)<c g(n).
-$$
-
-Nói cách khác, bất kỳ hệ số dương cố định nào cũng sẽ bị phá vỡ tại một kích thước đủ xa.
-
-### 5.1. Ví dụ: \(n\) không phải \(\Omega(n^2)\)
-
-Giả sử ngược lại tồn tại \(c>0\), \(n_0\) sao cho:
-
-$$
-n\ge c n^2
-\qquad\text{với mọi }n\ge n_0.
-$$
-
-Chia cho \(n>0\):
-
-$$
-1\ge cn
-\quad\Longrightarrow\quad
-n\le\frac1c.
-$$
-
-Nhưng ta luôn chọn được một số nguyên \(n\) lớn hơn cả \(n_0\) và \(1/c\). Khi đó bất đẳng thức thất bại. Vậy:
-
-$$
-n\notin\Omega(n^2).
-$$
-
-Một hệ số rất nhỏ có thể làm bất đẳng thức đúng trên một đoạn đầu rất dài; nó không thể khiến bất đẳng thức đúng mãi mãi.
-
-### 5.2. Tỷ số là một công cụ so sánh hữu ích
-
-Khi \(g(n)>0\), điều kiện \(f(n)\ge c g(n)\) tương đương:
-
-$$
-\frac{f(n)}{g(n)}\ge c.
-$$
-
-Nếu giới hạn tỷ số tồn tại, ta có các tiêu chuẩn sau:
-
-| Giới hạn khi \(n\to\infty\) | Kết luận |
-| --- | --- |
-| \(f(n)/g(n)\to L\), với \(0<L<+\infty\) | \(f(n)=\Theta(g(n))\), nên cũng là \(\Omega(g(n))\) |
-| \(f(n)/g(n)\to+\infty\) | \(f(n)=\Omega(g(n))\) |
-| \(f(n)/g(n)\to0\) | \(f(n)\notin\Omega(g(n))\) |
-
-Ví dụ:
-
-$$
-\frac{3n^2-5n+7}{n^2}
-=3-\frac5n+\frac7{n^2}\longrightarrow3.
-$$
-
-Vì tỷ số tiến tới một số dương, \(f(n)=\Theta(n^2)\).
-
-Trong khi đó:
-
-$$
-\frac{n}{n\log_2 n}=\frac1{\log_2 n}\longrightarrow0,
-$$
-
-nên \(n\notin\Omega(n\log n)\).
-
-Những tiêu chuẩn này không đòi hỏi tính đạo hàm. Nhiều trường hợp chỉ cần chia từng số hạng cho hàm so sánh và nhận ra các phân số tiến về 0.
-
-### 5.3. Tỷ số không có giới hạn chưa nói lên kết quả
-
-Xét:
-
-$$
-f(n)=
-\begin{cases}
-n, & n\text{ chẵn},\\
-n^3, & n\text{ lẻ}.
-\end{cases}
-\qquad g(n)=n^2.
-$$
-
-Tỷ số bằng \(1/n\) trên các số chẵn và bằng \(n\) trên các số lẻ.
-
-- Không có cận dưới dương cố định cho tỷ số vì trên các số chẵn nó tiến về 0. Vậy \(f\notin\Omega(n^2)\).
-- Không có cận trên cố định cho tỷ số vì trên các số lẻ nó tăng không giới hạn. Vậy \(f\notin O(n^2)\).
-
-Ví dụ này cho thấy:
-
-$$
-f\notin O(g)\quad\text{không tự động suy ra}\quad f\in\Omega(g).
-$$
-
-Nếu tỷ số không có giới hạn, hãy quay về định nghĩa và kiểm tra toàn bộ phần đuôi hoặc các dãy con thích hợp. Không được kết luận chỉ từ vài giá trị lớn của hàm.
-
-## 6. Ω không đồng nghĩa với trường hợp tốt nhất
-
-Đây là một nhầm lẫn thường gặp. **Trường hợp tốt nhất, xấu nhất, trung bình** cho biết ta chọn hoặc tổng hợp chi phí trên các đầu vào như thế nào. **\(O\), \(\Omega\), \(\Theta\)** cho biết ta đặt loại cận nào lên hàm chi phí đã chọn.
-
-Giả sử thuật toán \(A\) chạy trên đầu vào \(x\), có kích thước \(|x|=n\). Ký hiệu chi phí là \(T_A(x)\). Ta có thể định nghĩa:
-
-$$
-B_A(n)=\min_{|x|=n}T_A(x),
-$$
-
-$$
-W_A(n)=\max_{|x|=n}T_A(x).
-$$
-
-Ở đây \(B_A\) là hàm trường hợp tốt nhất, còn \(W_A\) là hàm trường hợp xấu nhất. Cả hai đều có thể được đặt cận bằng \(O\), \(\Omega\) hoặc \(\Theta\).
-
-### Ví dụ: tìm kiếm tuyến tính có dừng sớm
-
 ```text
-function contains(array, target):
-    for i = 0 to length(array) - 1:
-        if array[i] == target:
-            return true
-    return false
+log₂(n!) = Σ_{k=1}^{n} log₂ k
 ```
 
-Đếm số lần so sánh phần tử với `target`, với \(n\ge1\):
-
-- Trường hợp tốt nhất: phần tử đầu tiên bằng `target`, nên \(B(n)=1=\Theta(1)\).
-- Trường hợp xấu nhất: không có `target`, hoặc lần xuất hiện đầu tiên ở cuối, nên \(W(n)=n=\Theta(n)\).
-
-Vì vậy:
-
-$$
-W(n)=\Omega(n)
-$$
-
-là một cận dưới của **thời gian trong trường hợp xấu nhất**. Nó hoàn toàn không nói rằng trường hợp tốt nhất cần thời gian tuyến tính.
-
-Đối với hàm trung bình, phải nêu phân phối xác suất trên đầu vào trước khi tính kỳ vọng và đặt cận. Không thể lấy cận tốt nhất và xấu nhất rồi mặc nhiên suy ra cận trung bình.
-
-## 7. Cận dưới của thuật toán và cận dưới của bài toán
-
-Hai phát biểu sau khác nhau về phạm vi:
-
-1. “Thuật toán \(A\) cần \(\Omega(n^2)\) phép toán trong trường hợp xấu nhất.”
-2. “Bất kỳ thuật toán nào giải bài toán \(P\) trong mô hình đang xét đều cần \(\Omega(n^2)\) phép toán trong trường hợp xấu nhất.”
-
-Phát biểu thứ nhất phân tích một cách giải cụ thể. Có thể tồn tại cách giải khác nhanh hơn.
-
-Phát biểu thứ hai là cận dưới của bài toán. Để chứng minh, ta phải đưa ra lý do áp dụng cho mọi thuật toán được phép trong mô hình, chẳng hạn số thông tin cần thu thập, lượng dữ liệu đầu ra bắt buộc ghi hoặc cấu trúc cây quyết định.
-
-### 7.1. Luôn nêu mô hình tính toán
-
-Một kết luận cận dưới cần trả lời được:
-
-- Đầu vào gồm những đối tượng nào và kích thước \(n\) được đo ra sao?
-- Thuật toán được phép sử dụng những phép toán gì?
-- Một phép toán được tính bao nhiêu đơn vị chi phí?
-- Đang xét chi phí tốt nhất, xấu nhất hay kỳ vọng?
-- Thuật toán phải trả lại loại kết quả nào?
-
-Ví dụ, “sắp xếp cần \(\Omega(n\log n)\)” cần gắn với mô hình sắp xếp chỉ dựa trên so sánh. Nó không phải một kết luận vô điều kiện cho mọi dạng dữ liệu và mọi phép toán được phép.
-
-### 7.2. Đọc một mảng chưa có cấu trúc: lập luận bằng đầu vào không phân biệt được
-
-Xét bài toán xác định xem mảng \(n\) phần tử có chứa một giá trị `target` hay không. Giả sử mảng không có thứ tự hay thông tin phụ, và thuật toán tất định chỉ biết một phần tử thông qua việc đọc vị trí đó.
-
-Xét một đầu vào không chứa `target`. Nếu thuật toán kết luận sau khi đọc ít hơn \(n\) vị trí, sẽ còn ít nhất một vị trí chưa đọc.
-
-Ta tạo đầu vào thứ hai bằng cách thay phần tử tại vị trí chưa đọc bằng `target`, giữ nguyên mọi vị trí khác. Trên hai đầu vào, thuật toán đã quan sát cùng thông tin nên sẽ đưa ra cùng kết luận. Nhưng hai đáp án đúng phải khác nhau.
-
-Do đó, để luôn đúng, thuật toán phải đọc đủ \(n\) vị trí trên đầu vào không chứa `target`. Nếu mỗi lần đọc có chi phí đơn vị, trường hợp xấu nhất là \(\Omega(n)\).
-
-Tìm kiếm tuyến tính đạt \(O(n)\), nên nó đạt cận \(\Theta(n)\) trong trường hợp xấu nhất của mô hình này.
-
-## 8. Hai mẫu chứng minh cận dưới phổ biến
-
-### 8.1. Công việc bắt buộc: tìm phần tử lớn nhất
-
-Giả sử có \(n\) phần tử phân biệt và thuật toán chỉ xác định thứ tự bằng các phép so sánh từng cặp.
-
-Mỗi phần tử không phải lớn nhất phải có bằng chứng rằng nó nhỏ hơn một phần tử khác. Trong mô hình so sánh, bằng chứng đó có thể thu được khi phần tử ấy thua một lần so sánh.
-
-Có \(n-1\) phần tử không phải lớn nhất. Mỗi phép so sánh chỉ tạo ra một phần tử thua, nên để loại đủ \(n-1\) ứng viên cần ít nhất \(n-1\) phép so sánh.
-
-Với \(n\ge2\):
-
-$$
-n-1\ge\frac n2.
-$$
-
-Vì vậy bài toán tìm phần tử lớn nhất có cận dưới \(\Omega(n)\) trong mô hình so sánh. Một lượt duyệt dùng đúng \(n-1\) phép so sánh, nên cận này đạt được.
-
-Lập luận mạnh hơn việc nói “đoạn mã của tôi có một vòng lặp”: nó giải thích vì sao mọi cách giải bằng so sánh đều phải thu thập đủ bằng chứng.
-
-### 8.2. Đếm số kết quả cần phân biệt: sắp xếp bằng so sánh
-
-Xét thuật toán sắp xếp tất định bằng so sánh trên \(n\) khóa phân biệt. Có \(n!\) thứ tự có thể có của các khóa đầu vào.
-
-Một lần so sánh hai khóa phân biệt có hai kết quả. Một cây quyết định nhị phân có chiều cao \(h\) có nhiều nhất \(2^h\) lá. Để phân biệt đủ \(n!\) khả năng, cần:
-
-$$
-2^h\ge n!.
-$$
-
-Lấy logarit cơ số 2:
-
-$$
-h\ge\log_2(n!).
-$$
-
-Để thấy cận này là \(\Omega(n\log n)\), chú ý rằng trong tích \(n!\) có ít nhất \(n/2\) thừa số lớn hơn hoặc bằng \(n/2\). Với \(n\ge4\):
-
-$$
-n!\ge\left(\frac n2\right)^{n/2},
-$$
-
-nên:
-
-$$
-\log_2(n!)
-\ge\frac n2\log_2\frac n2
-=\frac n2(\log_2 n-1)
-\ge\frac n4\log_2 n.
-$$
-
-Vì thế, trên ít nhất một đầu vào kích thước \(n\), thuật toán phải thực hiện \(\Omega(n\log n)\) phép so sánh.
-
-Đây là cận dưới cho trường hợp xấu nhất trong mô hình vừa nêu. Nếu dữ liệu là các số nguyên có miền giá trị bị hạn chế và thuật toán được khai thác phép toán khác ngoài so sánh, cần phân tích lại các giả thiết trước khi áp dụng kết luận.
-
-### 8.3. Kích thước đầu ra cũng tạo ra cận dưới
-
-Nếu một bài toán yêu cầu xuất tường minh \(m\) mục kết quả và mỗi thao tác chỉ ghi được một số mục bị chặn bởi hằng số, riêng việc ghi đầu ra đã cần \(\Omega(m)\) thao tác.
-
-Ví dụ, xuất tất cả các cặp chỉ số \((i,j)\) với \(1\le i<j\le n\) tạo ra:
-
-$$
-m=\frac{n(n-1)}2=\Theta(n^2)
-$$
-
-cặp. Do đó thời gian xuất tường minh là \(\Omega(n^2)\) trong mô hình ghi một cặp với chi phí hằng số.
-
-Nếu yêu cầu chỉ trả về số lượng cặp hoặc một mô tả nén, đầu ra đã thay đổi, và lập luận phải thay đổi theo. Không thể áp cận của bài toán liệt kê cho bài toán chỉ tính số lượng.
-
-## 9. Một số quy tắc suy luận an toàn
-
-Các quy tắc dưới đây giả sử những hàm liên quan không âm khi \(n\) đủ lớn.
-
-### 9.1. Tính bắc cầu
-
-Nếu:
-
-$$
-f(n)=\Omega(g(n)),\qquad g(n)=\Omega(h(n)),
-$$
-
-thì:
-
-$$
-f(n)=\Omega(h(n)).
-$$
-
-Thật vậy, từ \(f\ge c_1g\) và \(g\ge c_2h\), ta có \(f\ge c_1c_2h\) sau ngưỡng lớn hơn trong hai ngưỡng.
-
-### 9.2. Nhân với hằng số dương
-
-Với \(k>0\) cố định:
-
-$$
-f(n)=\Omega(g(n))
-\quad\Longleftrightarrow\quad
-k f(n)=\Omega(g(n)).
-$$
-
-Hệ số chứng minh được điều chỉnh tương ứng. Điều này không áp dụng theo cách tương tự nếu \(k\) là một hàm có thể tiến về 0, chẳng hạn \(k(n)=1/n\).
-
-### 9.3. Cộng một phần không âm
-
-Nếu \(f(n)=\Omega(g(n))\) và \(h(n)\ge0\) khi \(n\) đủ lớn, thì:
-
-$$
-f(n)+h(n)=\Omega(g(n)).
-$$
-
-Không được tự thay phép cộng bằng phép trừ. Ví dụ:
-
-$$
-f(n)=n^2+n=\Omega(n^2),
-$$
-
-nhưng:
-
-$$
-f(n)-n^2=n\notin\Omega(n^2).
-$$
-
-Các số hạng có cùng bậc có thể triệt tiêu nhau, nên cần biến đổi biểu thức trước khi xác định cận.
-
-## 10. Những lỗi cần tránh khi trình bày cận dưới
-
-| Lập luận chưa đúng | Vấn đề | Cách sửa |
-| --- | --- | --- |
-| “Chọn \(c=1/n\)” | Hằng số chứng minh phụ thuộc đầu vào | Tìm một số dương cố định |
-| “Thử nhiều giá trị đều thấy đúng” | Chưa chứng minh cho mọi \(n\) đủ lớn | Dùng bất đẳng thức hoặc giới hạn có điều kiện phù hợp |
-| “\(\Omega\) là trường hợp tốt nhất” | Nhầm loại cận với cách chọn đầu vào | Đặt tên hàm tốt nhất hoặc xấu nhất rồi mới đặt cận |
-| “Không thuộc \(O(g)\) nên thuộc \(\Omega(g)\)” | Bỏ qua các hàm dao động | Kiểm tra định nghĩa trên toàn bộ phần đuôi |
-| “Thuật toán này chậm nên bài toán phải chậm” | Chưa xét các thuật toán khác | Tìm công việc bắt buộc trong mô hình chung |
-| “Có cận \(\Omega(n)\) nên tăng trưởng tuyến tính” | Cận dưới có thể chưa chặt | Tìm thêm cận trên tương ứng |
-| “Mọi cách sắp xếp đều cần \(n\log n\)” | Thiếu giả thiết mô hình so sánh | Ghi rõ dữ liệu và phép toán được phép |
-
-Một phát biểu tốt có thể viết: “Trong mô hình mỗi lần đọc mảng có chi phí đơn vị, thời gian trường hợp xấu nhất của thuật toán tìm kiếm tuyến tính trên mảng \(n\) phần tử là \(\Theta(n)\); cận dưới \(\Omega(n)\) đạt trên đầu vào không có phần tử cần tìm.”
-
-## 11. Bài tập tự kiểm tra
-
-### Bài 1 — Tìm hằng số chứng minh
-
-Chứng minh:
-
-$$
-5n^2-8n+3=\Omega(n^2).
-$$
-
-Hãy nêu cụ thể \(c\) và \(n_0\).
-
-### Bài 2 — Cận dưới đúng nhưng có thể chưa chặt
-
-Với \(f(n)=n^2+10\), hãy xác định các phát biểu nào đúng:
-
-1. \(f(n)=\Omega(1)\).
-2. \(f(n)=\Omega(n)\).
-3. \(f(n)=\Omega(n^2)\).
-4. \(f(n)=\Omega(n^3)\).
-
-### Bài 3 — Phủ định cận dưới
-
-Dùng định nghĩa hoặc tỷ số để chứng minh:
-
-$$
-\log_2 n\notin\Omega(n).
-$$
-
-### Bài 4 — Đếm vòng lặp
-
-Đếm số lần gọi `work` và tìm một cận dưới theo \(n\):
+Và vì `log₂ x` tăng trên `x ≥ 1`:
 
 ```text
-for i = 1 to n:
-    for j = 1 to i:
-        work()
+Σ_{k=1}^{n} log₂ k ≥ ∫₁ⁿ log₂ x dx
 ```
 
-Giả sử mỗi lần gọi `work` tốn ít nhất một đơn vị thời gian.
+Tích phân ở vế phải có cấp tăng trưởng `n log n`, nên `log₂(n!) ∈ Ω(n log n)`. Suy ra mọi thuật toán sắp xếp dựa trên so sánh có trường hợp xấu nhất cần:
 
-### Bài 5 — Tốt nhất và xấu nhất
+```text
+Ω(n log n)
+```
 
-Một hàm kiểm tra mảng dừng ngay khi gặp số âm, trả về `true`; nếu duyệt hết mà không gặp thì trả về `false`. Với \(n\ge1\), hãy nêu cận chặt cho số lần kiểm tra phần tử trong trường hợp tốt nhất và xấu nhất.
+Đây là cận dưới trong mô hình so sánh; nó không khẳng định mọi thuật toán sắp xếp ở mọi mô hình đều phải có cận đó. Chẳng hạn, thuật toán khai thác miền khóa nguyên bị giới hạn có thể dùng thông tin ngoài phép so sánh để đạt thời gian khác.
 
-### Bài 6 — Hàm dao động
+## 11. Cận dưới không nhất thiết là cận chặt
 
-Cho:
+Giả sử một thuật toán có thời gian `T(n) = 4n² + 2n + 1`. Ta có:
 
-$$
-f(n)=
-\begin{cases}
-n^2, & n\text{ chẵn},\\
-n, & n\text{ lẻ}.
-\end{cases}
-$$
+```text
+T(n) ∈ Ω(n)
+T(n) ∈ Ω(n²)
+T(n) ∈ Ω(1)
+```
 
-Hàm này có thuộc \(\Omega(n^2)\) không? Có thuộc \(\Omega(n)\) không?
+Trong các cận trên, `Ω(n²)` mạnh hơn vì mô tả mức tăng trưởng cao hơn. Nhưng để mô tả chính xác cấp tăng trưởng của `T`, ta cần cả cận trên:
 
-### Bài 7 — Phạm vi của kết luận
+```text
+T(n) ∈ Θ(n²)
+```
 
-Một chương trình liệt kê mọi tập con của một tập \(n\) phần tử có \(2^n\) kết quả. Từ yêu cầu xuất tường minh mỗi tập con thành ít nhất một mục kết quả, có thể suy ra cận dưới nào cho số thao tác ghi mục? Có áp dụng cùng lập luận cho bài toán chỉ trả về số lượng tập con không?
+Vì vậy, khi báo cáo kết quả phân tích, cần phân biệt phát biểu “ít nhất Ω” với phát biểu “chính xác Θ”.
 
-### Gợi ý và đáp án
+## 12. Những lỗi thường gặp
 
-**Bài 1.** Khi \(n\ge4\), \(8n\le2n^2\). Vì vậy:
+1. **Đọc Ω như một cận trên:** `O` là cận trên, còn `Ω` là cận dưới.
+2. **Cho rằng Ω luôn là cận chặt:** một hàm có thể thuộc `Ω(n)` dù thực tế tăng theo `n²`.
+3. **Chọn hằng số phụ thuộc `n`:** `c` phải là một hằng số dương cố định.
+4. **Chỉ kiểm tra một số giá trị đầu:** định nghĩa yêu cầu bất đẳng thức đúng với mọi `n ≥ n₀`.
+5. **Bỏ qua ngưỡng `n₀`:** cận tiệm cận không cần đúng với mọi đầu vào nhỏ.
+6. **Quên điều kiện dương của hàm mốc:** định nghĩa so sánh thông thường giả sử `g(n)>0` từ một ngưỡng trở đi.
+7. **Dùng quy tắc nhân khi hàm có thể âm:** nhân bất đẳng thức chỉ giữ chiều khi các thừa số có dấu phù hợp.
+8. **Nhầm cận dưới thuật toán với cận dưới bài toán:** phân tích một thuật toán không chứng minh mọi thuật toán đều có cùng giới hạn.
+9. **Không nêu mô hình tính toán:** cận dưới cho sắp xếp bằng so sánh không tự động áp dụng cho thuật toán có thể khai thác cấu trúc khóa.
+10. **Nhầm Ω với ω:** `Ω` cho phép cùng cấp tăng trưởng; `ω` yêu cầu tỉ số tăng vô hạn.
 
-$$
-5n^2-8n+3\ge3n^2.
-$$
+## 13. Quy trình giải bài tập về Ω
 
-Có thể chọn \(c=3\), \(n_0=4\). Không cần tối ưu hai hằng số.
+Khi cần chứng minh hoặc sử dụng cận dưới tiệm cận, hãy:
 
-**Bài 2.** Ba phát biểu đầu đúng vì, với \(n\ge1\):
+1. Xác định hàm `f(n)` cần phân tích và hàm mốc `g(n)`.
+2. Kiểm tra `g(n)` dương từ một ngưỡng đủ lớn; nếu dùng quy tắc đại số, kiểm tra cả dấu của các hàm liên quan.
+3. Tìm cách so sánh trực tiếp `f(n)` với `c g(n)` hoặc xét tỉ số `f(n)/g(n)`.
+4. Chọn `c > 0` và `n₀` cụ thể.
+5. Chứng minh bất đẳng thức cho mọi `n ≥ n₀`.
+6. Nếu chứng minh không thuộc Ω, dùng phản chứng hoặc chỉ ra tỉ số tiến về `0`.
+7. Nếu bài toán nói về thuật toán, ghi rõ trường hợp phân tích và mô hình chi phí.
+8. Nếu kết luận về độ phức tạp của bài toán, bảo đảm lập luận áp dụng cho mọi thuật toán trong mô hình đó.
 
-$$
-n^2+10\ge n^2\ge n\ge1.
-$$
+## 14. Tự kiểm tra
 
-Phát biểu thứ tư sai do:
+1. Định nghĩa `f(n) ∈ Ω(g(n))` cần những hằng số nào? Đáp án: tồn tại `c>0`, `n₀` sao cho `f(n) ≥ c g(n)` với mọi `n ≥ n₀`.
+2. `4n² + 3n + 1` có thuộc `Ω(n²)` không? Có; với `n≥1`, hàm không nhỏ hơn `4n²`.
+3. `n` có thuộc `Ω(n²)` không? Không; tỉ số `n/n²` tiến về `0`.
+4. Nếu `f ∈ Ω(g)` và `f ∈ O(g)`, ta kết luận gì? `f ∈ Θ(g)`.
+5. `Ω(g)` có yêu cầu hàm phải tăng nhanh hơn `g` không? Không; cùng cấp cũng đủ, và cận dưới có thể không chặt.
+6. Vì sao cận dưới sắp xếp bằng so sánh là `Ω(n log n)`? Cây quyết định cần ít nhất `n!` lá, nên chiều cao ít nhất `log₂(n!) = Ω(n log n)`.
+7. Chứng minh một thuật toán cụ thể là `Ω(n²)` có chứng minh bài toán bắt buộc `Ω(n²)` không? Không; cần cận dưới áp dụng cho mọi thuật toán trong mô hình.
+8. Điều gì phân biệt `Ω(g)` và `ω(g)`? `Ω` cho phép tỉ số bị chặn dưới bởi một hằng số dương; `ω` yêu cầu tỉ số tiến tới vô hạn.
 
-$$
-\frac{n^2+10}{n^3}=\frac1n+\frac{10}{n^3}\longrightarrow0.
-$$
-
-**Bài 3.** Một cách phản chứng không cần dùng giới hạn đã biết là chỉ xét dãy con \(n=2^k\). Khi đó:
-
-$$
-\frac{\log_2 n}{n}=\frac{k}{2^k}.
-$$
-
-Với \(k\ge2\), khai triển nhị thức cho \(2^k=(1+1)^k\ge\binom{k}{2}=k(k-1)/2\), nên:
-
-$$
-\frac{k}{2^k}\le\frac2{k-1}\longrightarrow0.
-$$
-
-Nếu tồn tại một cận dưới dương cố định cho tỷ số trên mọi \(n\) đủ lớn, cận ấy cũng phải đúng trên dãy \(n=2^k\), mâu thuẫn. Do đó không có cận \(\Omega(n)\).
-
-**Bài 4.** Số lần gọi là:
-
-$$
-C(n)=1+2+\cdots+n=\frac{n(n+1)}2\ge\frac12n^2.
-$$
-
-Vậy số lần gọi là \(\Omega(n^2)\), với \(c=1/2\), \(n_0=1\). Tổng thời gian có cùng cận dưới. Để kết luận tổng thời gian là \(\Theta(n^2)\), cần thêm giả thiết mỗi lần gọi có chi phí \(O(1)\), cùng chi phí điều khiển vòng lặp hằng số mỗi bước.
-
-**Bài 5.** Tốt nhất có số âm ngay đầu mảng: 1 lần, tức \(\Theta(1)\). Xấu nhất không có số âm hoặc số âm đầu tiên nằm cuối: \(n\) lần, tức \(\Theta(n)\). Phát biểu \(W(n)=\Omega(n)\) vẫn là cận của hàm trường hợp xấu nhất.
-
-**Bài 6.** Không thuộc \(\Omega(n^2)\), vì ở các số lẻ, tỷ số \(f(n)/n^2=1/n\) tiến về 0. Có thuộc \(\Omega(n)\), vì \(f(n)\ge n\) với mọi \(n\ge1\); chọn \(c=1\), \(n_0=1\).
-
-**Bài 7.** Nếu một thao tác chỉ ghi được một số mục bị chặn bởi hằng số, số thao tác ghi là \(\Omega(2^n)\). Đây chỉ là cận dưới từ số mục; biểu diễn từng tập con có thể còn đòi hỏi thêm công việc. Bài toán chỉ trả về số lượng \(2^n\) không xuất từng tập con, nên không áp dụng cận từ việc liệt kê. Chi phí tính và biểu diễn con số còn phụ thuộc mô hình số học.
-
-## 12. Những ý chính cần nhớ
-
-- \(f(n)=\Omega(g(n))\) nghĩa là tồn tại \(c>0\), \(n_0\) sao cho \(f(n)\ge c g(n)\) với mọi \(n\ge n_0\).
-- Hệ số \(c\) phải cố định; một cận đúng ở nhiều điểm riêng lẻ chưa đủ.
-- \(\Omega\) là cận dưới của một hàm, còn tốt nhất, xấu nhất và trung bình là những cách xác định hàm chi phí đó.
-- Một cận dưới có thể chưa chặt. Cần cả \(O(g)\) và \(\Omega(g)\) để kết luận \(\Theta(g)\).
-- Chứng minh cận dưới của bài toán cần lý do áp dụng cho mọi thuật toán trong mô hình, thay vì chỉ phân tích một đoạn mã cụ thể.
-- Các phép đếm công việc bắt buộc, lập luận về thông tin chưa đọc, cây quyết định và kích thước đầu ra là những cách xây dựng cận dưới có cơ sở.
+Ký hiệu Ω cung cấp ngôn ngữ chính xác để nói về mức chi phí tối thiểu theo tiệm cận. Khi dùng nó, hãy chỉ rõ hàm được đo, hàm mốc, hằng số và ngưỡng; trong phân tích thuật toán, hãy nêu cả trường hợp đo lẫn mô hình tính toán. Nhờ vậy, một cận dưới trở thành lập luận có thể kiểm chứng thay vì chỉ là nhận xét rằng thuật toán “ít nhất phải tốn nhiều thời gian”.

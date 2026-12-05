@@ -1,575 +1,260 @@
 # Mệnh đề đảo, phản và phản đảo
 
-## 1. Đổi chiều hoặc phủ định có thể làm thay đổi một định lý
+Từ một mệnh đề kéo theo `P → Q`, ta có thể tạo ra ba mệnh đề liên quan bằng cách đổi vị trí hai vế hoặc phủ định một hay cả hai vế. Ba dạng đó thường được gọi là **mệnh đề đảo**, **mệnh đề phản** và **mệnh đề phản đảo**. Chúng có công thức gần giống nhau nhưng quan hệ logic khác nhau: mệnh đề phản đảo tương đương với mệnh đề ban đầu, còn mệnh đề đảo tương đương với mệnh đề phản.
 
-Xét phát biểu:
+Phân biệt chính xác các dạng này rất quan trọng khi chứng minh định lý, kiểm tra một phát biểu điều kiện, đọc đặc tả và lập luận về tính đúng đắn của chương trình. Nếu chỉ đổi chiều hoặc thêm dấu phủ định mà không xét quan hệ tương đương, ta có thể đưa ra kết luận không được bảo đảm.
 
-> Nếu một số nguyên chia hết cho 4 thì nó chẵn.
+## 1. Mệnh đề kéo theo làm điểm xuất phát
 
-Phát biểu này đúng. Nhưng câu “nếu một số nguyên chẵn thì nó chia hết cho 4” sai, vì số 6 là phản ví dụ. Việc đổi vị trí giả thiết và kết luận không tự bảo toàn tính đúng.
-
-Ngược lại, câu:
-
-> Nếu một số nguyên không chẵn thì nó không chia hết cho 4.
-
-vẫn đúng và tương đương logic với phát biểu ban đầu.
-
-Bài này phân biệt ba cách biến đổi một mệnh đề kéo theo: **đảo**, **phản** và **phản đảo**. Trong chương **Logic mệnh đề** của module `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`, phân biệt này giúp tránh suy luận sai, lựa chọn cách chứng minh và đọc chính xác các quy tắc điều kiện trong phần mềm.
-
-Sau bài học, bạn nên có thể viết đủ bốn dạng của một kéo theo, nhận ra các cặp tương đương và tìm đúng phản ví dụ khi một chiều không đúng.
-
-## 2. Bốn dạng cần ghi nhớ
-
-Cho mệnh đề gốc:
+Cho hai mệnh đề `P` và `Q`. Mệnh đề kéo theo:
 
 \[
-P\Rightarrow Q.
+P\rightarrow Q
 \]
 
-Trong bài này, các tên gọi được dùng theo bảng sau:
+được đọc là “nếu `P` thì `Q`”. `P` là tiền đề (điều kiện), `Q` là kết luận. Theo bảng chân trị của phép kéo theo, mệnh đề chỉ sai khi `P` đúng và `Q` sai.
 
-| Dạng | Công thức | Thao tác từ mệnh đề gốc |
-| --- | --- | --- |
-| Gốc | \(P\Rightarrow Q\) | Giữ nguyên |
-| Đảo | \(Q\Rightarrow P\) | Đổi vị trí hai vế |
-| Phản | \(\neg P\Rightarrow\neg Q\) | Phủ định cả hai vế, giữ thứ tự |
-| Phản đảo | \(\neg Q\Rightarrow\neg P\) | Phủ định cả hai vế và đổi vị trí |
+Ví dụ, xét các số nguyên `n` và đặt:
 
-Tên tiếng Anh tương ứng thường gặp là “converse”, “inverse” và “contrapositive”. Khi đọc tài liệu dùng tên gọi khác, hãy đối chiếu công thức thay vì chỉ dựa vào tên.
+- `P`: `n` chia hết cho 4.
+- `Q`: `n` chia hết cho 2.
 
-Hai cặp tương đương quan trọng:
+Mệnh đề `P → Q` phát biểu: “Nếu một số nguyên chia hết cho 4 thì số đó chia hết cho 2”. Đây là mệnh đề đúng với mọi số nguyên, vì mọi bội của 4 đều là bội của 2.
+
+Từ mệnh đề gốc này, ta tạo ba dạng mới. Cần giữ nguyên ý nghĩa của `P` và `Q` trong suốt quá trình biến đổi; không tự thay đổi miền đối tượng hoặc giả thiết.
+
+## 2. Ba dạng mệnh đề được tạo ra
+
+Với mệnh đề gốc `P → Q`, các dạng tương ứng là:
+
+| Dạng | Công thức | Cách tạo |
+|---|---|---|
+| Mệnh đề đảo | `Q → P` | Đổi vị trí tiền đề và kết luận |
+| Mệnh đề phản | `¬P → ¬Q` | Phủ định cả tiền đề và kết luận, giữ nguyên thứ tự |
+| Mệnh đề phản đảo | `¬Q → ¬P` | Đổi vị trí hai vế rồi phủ định cả hai |
+
+Trong một số tài liệu, mệnh đề phản còn được gọi là mệnh đề nghịch hoặc mệnh đề phủ định của hai vế. Bài học này dùng thuật ngữ **mệnh đề phản** cho công thức `¬P → ¬Q` để phân biệt rõ với **mệnh đề phản đảo** `¬Q → ¬P`.
+
+Áp dụng vào ví dụ chia hết:
+
+- **Gốc:** Nếu `n` chia hết cho 4 thì `n` chia hết cho 2.
+- **Đảo:** Nếu `n` chia hết cho 2 thì `n` chia hết cho 4.
+- **Phản:** Nếu `n` không chia hết cho 4 thì `n` không chia hết cho 2.
+- **Phản đảo:** Nếu `n` không chia hết cho 2 thì `n` không chia hết cho 4.
+
+Mệnh đề đảo và mệnh đề phản đều sai trong ví dụ này. Lấy `n = 6`: số 6 chia hết cho 2 nhưng không chia hết cho 4. Vì vậy, mệnh đề đảo sai. Đồng thời, 6 không chia hết cho 4 nhưng lại chia hết cho 2, nên mệnh đề phản cũng sai. Mệnh đề phản đảo đúng: nếu một số không chia hết cho 2 thì nó chắc chắn không chia hết cho 4.
+
+## 3. Bảng chân trị của bốn mệnh đề
+
+Ta có thể xác định quan hệ giữa các dạng bằng cách lập bảng chân trị. Bảng dưới đây xét mọi cách gán giá trị cho `P` và `Q`.
+
+| `P` | `Q` | `P → Q` (gốc) | `Q → P` (đảo) | `¬P → ¬Q` (phản) | `¬Q → ¬P` (phản đảo) |
+|---|---|---|---|---|---|
+| Đúng | Đúng | Đúng | Đúng | Đúng | Đúng |
+| Đúng | Sai | Sai | Đúng | Đúng | Sai |
+| Sai | Đúng | Đúng | Sai | Sai | Đúng |
+| Sai | Sai | Đúng | Đúng | Đúng | Đúng |
+
+Hai cột `P → Q` và `¬Q → ¬P` giống nhau ở mọi dòng. Hai cột `Q → P` và `¬P → ¬Q` cũng giống nhau ở mọi dòng. Do đó:
 
 \[
-\boxed{P\Rightarrow Q\equiv\neg Q\Rightarrow\neg P}
+\boxed{P\rightarrow Q\ \equiv\ \neg Q\rightarrow\neg P}
 \]
-
-và:
 
 \[
-\boxed{Q\Rightarrow P\equiv\neg P\Rightarrow\neg Q}.
+\boxed{Q\rightarrow P\ \equiv\ \neg P\rightarrow\neg Q}
 \]
 
-Mệnh đề gốc tương đương với phản đảo. Mệnh đề đảo tương đương với phản. Không có quy tắc chung cho phép kết luận cả bốn tương đương.
+Ký hiệu `≡` biểu thị tương đương logic: hai công thức có cùng giá trị chân lý trong mọi cách gán giá trị cho các mệnh đề thành phần.
 
-## 3. Xây dựng từng dạng trên cùng một ví dụ
+Điểm cần nhớ là phép đảo chiều và phép phủ định không phải thao tác tùy ý. Mệnh đề gốc ghép cặp tương đương với mệnh đề phản đảo; mệnh đề đảo ghép cặp tương đương với mệnh đề phản.
 
-Miền xét là \(n\in\mathbb{Z}\). Đặt:
+## 4. Quan hệ tương đương và không tương đương
+
+### Mệnh đề gốc và phản đảo tương đương
+
+Ta có:
 
 \[
-P(n):4\mid n,
-\qquad
-Q(n):2\mid n.
+P\rightarrow Q\ \equiv\ \neg Q\rightarrow\neg P.
 \]
 
-### 3.1. Mệnh đề gốc
+Điều này có nghĩa là chứng minh được một mệnh đề kéo theo thì cũng chứng minh được mệnh đề phản đảo của nó, và ngược lại. Hai mệnh đề chỉ khác cách diễn đạt.
+
+Ví dụ, hai phát biểu sau tương đương:
+
+- Nếu một số nguyên chia hết cho 4 thì nó chia hết cho 2.
+- Nếu một số nguyên không chia hết cho 2 thì nó không chia hết cho 4.
+
+Vì thế, nếu cách chứng minh trực tiếp khó thực hiện, ta có thể thử chứng minh phản đảo. Cách làm này thường được gọi là **chứng minh phản đảo** (*proof by contraposition*).
+
+### Mệnh đề đảo và phản tương đương với nhau
+
+Ta cũng có:
 
 \[
-4\mid n\Rightarrow2\mid n.
+Q\rightarrow P\ \equiv\ \neg P\rightarrow\neg Q.
 \]
 
-Đọc: nếu \(n\) chia hết cho 4 thì \(n\) chia hết cho 2.
+Vì vậy, mệnh đề đảo và mệnh đề phản luôn có cùng giá trị chân lý. Nếu một mệnh đề đúng thì mệnh đề kia đúng; nếu một mệnh đề sai thì mệnh đề kia sai.
 
-Phát biểu đúng vì từ \(n=4k\), \(k\in\mathbb{Z}\), suy ra \(n=2(2k)\), nên \(n\) chẵn.
+### Mệnh đề đảo không tương đương với mệnh đề gốc
 
-### 3.2. Mệnh đề đảo
+Nói chung:
 
 \[
-2\mid n\Rightarrow4\mid n.
+P\rightarrow Q\ \not\equiv\ Q\rightarrow P.
 \]
 
-Đọc: nếu \(n\) chẵn thì \(n\) chia hết cho 4.
+Mệnh đề gốc nói `P` là điều kiện đủ để có `Q`, còn mệnh đề đảo nói `Q` là điều kiện đủ để có `P`. Hai yêu cầu này khác nhau. Một kết luận có thể đúng vì nhiều điều kiện khác nhau, nên biết `Q` đúng chưa đủ để khẳng định `P` đúng.
 
-Phát biểu sai. Chọn \(n=6\): giả thiết đúng nhưng kết luận sai.
+Ví dụ, chia hết cho 4 bảo đảm chia hết cho 2, nhưng chia hết cho 2 không bảo đảm chia hết cho 4. Số 6 là phản ví dụ cho mệnh đề đảo.
 
-Một định lý đúng không tự cung cấp định lý đảo. Muốn sử dụng chiều đảo, phải chứng minh riêng.
+## 5. Phản ví dụ và cách đánh giá một mệnh đề
 
-### 3.3. Mệnh đề phản
+Để chứng minh một mệnh đề kéo theo sai, chỉ cần tìm một trường hợp trong đó tiền đề đúng và kết luận sai. Trường hợp đó được gọi là phản ví dụ.
 
-\[
-4\nmid n\Rightarrow2\nmid n.
-\]
+Đối với từng dạng, điều kiện tạo phản ví dụ là:
 
-Đọc: nếu \(n\) không chia hết cho 4 thì \(n\) không chẵn.
+| Dạng | Trường hợp làm mệnh đề sai |
+|---|---|
+| Gốc `P → Q` | `P` đúng, `Q` sai |
+| Đảo `Q → P` | `Q` đúng, `P` sai |
+| Phản `¬P → ¬Q` | `P` sai, `Q` đúng |
+| Phản đảo `¬Q → ¬P` | `Q` sai, `P` đúng |
 
-Phát biểu cũng sai với \(n=6\): số 6 không chia hết cho 4 nhưng vẫn chẵn.
+Các trường hợp sai của mệnh đề gốc và phản đảo trùng nhau. Các trường hợp sai của mệnh đề đảo và phản cũng trùng nhau. Đây là một cách khác để kiểm tra hai cặp tương đương.
 
-Phủ định cả hai vế mà không đổi chiều không bảo toàn mệnh đề gốc.
+Khi tìm phản ví dụ, phải giữ đúng miền xác định của phát biểu. Nếu mệnh đề nói về mọi số nguyên, phản ví dụ phải là một số nguyên. Nếu mệnh đề nói về người dùng trong một hệ thống, dữ liệu được đưa ra phải thỏa các điều kiện đầu vào của hệ thống đó.
 
-### 3.4. Mệnh đề phản đảo
+Một ví dụ đơn lẻ có thể bác bỏ mệnh đề tổng quát, nhưng không thể tự chứng minh mệnh đề tổng quát đúng. Muốn chứng minh đúng, cần lập luận cho mọi trường hợp thuộc phạm vi đã xác định.
 
-\[
-2\nmid n\Rightarrow4\nmid n.
-\]
+## 6. Chứng minh phản đảo
 
-Đọc: nếu \(n\) không chẵn thì \(n\) không chia hết cho 4.
+Chứng minh phản đảo là phương pháp chứng minh `P → Q` bằng cách chứng minh mệnh đề tương đương `¬Q → ¬P`.
 
-Phát biểu đúng. Nếu một số không chẵn mà lại chia hết cho 4, mệnh đề gốc buộc nó phải chẵn, tạo mâu thuẫn.
+Quy trình gồm các bước:
 
-Kết quả của ví dụ:
+1. Xác định tiền đề `P` và kết luận `Q` của mệnh đề cần chứng minh.
+2. Phủ định kết luận để có `¬Q`.
+3. Từ giả thiết `¬Q`, suy luận để chứng minh `¬P`.
+4. Kết luận `¬Q → ¬P` đúng, do đó `P → Q` đúng vì hai mệnh đề tương đương.
 
-| Dạng | Đúng với mọi số nguyên không? |
-| --- | --- |
-| Gốc | Có |
-| Đảo | Không, phản ví dụ 6 |
-| Phản | Không, phản ví dụ 6 |
-| Phản đảo | Có |
-
-Phải giữ cùng miền xét khi so sánh các dạng. Không được chứng minh một dạng trên số nguyên rồi âm thầm chuyển dạng khác sang một miền khác.
-
-## 4. Vì sao gốc và phản đảo tương đương?
-
-### 4.1. Kiểm tra bằng bảng chân trị
-
-Một kéo theo chỉ sai khi tiền đề đúng và kết luận sai.
-
-| \(P\) | \(Q\) | Gốc \(P\Rightarrow Q\) | Đảo \(Q\Rightarrow P\) | Phản \(\neg P\Rightarrow\neg Q\) | Phản đảo \(\neg Q\Rightarrow\neg P\) |
-| --- | --- | --- | --- | --- | --- |
-| T | T | T | T | T | T |
-| T | F | F | T | T | F |
-| F | T | T | F | F | T |
-| F | F | T | T | T | T |
-
-Trong bảng:
-
-- Cột gốc và cột phản đảo giống nhau ở mọi dòng.
-- Cột đảo và cột phản giống nhau ở mọi dòng.
-- Hai cặp có thể khác nhau ở dòng TF và FT.
-
-Đó là bằng chứng cho các tương đương logic, độc lập với ý nghĩa cụ thể của \(P,Q\).
-
-### 4.2. Kiểm tra bằng biến đổi công thức
-
-Dùng quy tắc:
-
-\[
-A\Rightarrow B\equiv\neg A\lor B.
-\]
-
-Với phản đảo:
-
-\[
-\neg Q\Rightarrow\neg P
-\equiv\neg(\neg Q)\lor\neg P
-\equiv Q\lor\neg P
-\equiv\neg P\lor Q
-\equiv P\Rightarrow Q.
-\]
-
-Ta đã dùng phủ định kép và tính giao hoán của phép hoặc. Không có bước nào phụ thuộc vào một phép gán riêng lẻ.
-
-### 4.3. Cùng loại trường hợp làm sai
-
-Mệnh đề gốc sai khi:
-
-\[
-P=T,\quad Q=F.
-\]
-
-Khi đó, trong phản đảo:
-
-\[
-\neg Q=T,\quad\neg P=F,
-\]
-
-nên phản đảo cũng sai. Ngược lại, nếu phản đảo sai, ta lại nhận đúng tổ hợp \(P=T,Q=F\). Hai dạng vì vậy có cùng các phản ví dụ.
-
-Tương tự, đảo và phản cùng sai khi \(P=F,Q=T\).
-
-## 5. Mệnh đề phản không phải phủ định của mệnh đề gốc
-
-Đây là một phân biệt quan trọng về thuật ngữ.
-
-Mệnh đề phản của \(P\Rightarrow Q\) là:
-
-\[
-\neg P\Rightarrow\neg Q.
-\]
-
-Nhưng **phủ định của toàn bộ mệnh đề gốc** là:
-
-\[
-\neg(P\Rightarrow Q)
-\equiv P\land\neg Q.
-\]
-
-Hai công thức khác nhau.
-
-Ví dụ, phủ định của câu “nếu số nguyên này chia hết cho 4 thì nó chẵn” là:
-
-> Số nguyên này chia hết cho 4 và không chẵn.
-
-Không phải:
-
-> Nếu số nguyên này không chia hết cho 4 thì nó không chẵn.
-
-Với một định lý có lượng từ:
-
-\[
-\forall n\in\mathbb{Z},\quad P(n)\Rightarrow Q(n),
-\]
-
-phủ định đầy đủ là:
-
-\[
-\exists n\in\mathbb{Z}:P(n)\land\neg Q(n).
-\]
-
-Phản đảo của định lý vẫn giữ lượng từ phổ quát:
-
-\[
-\forall n\in\mathbb{Z},\quad\neg Q(n)\Rightarrow\neg P(n).
-\]
-
-Vì thế, “viết phản đảo” và “bác bỏ định lý” là hai công việc khác nhau. Phản đảo giữ nội dung logic; phủ định nói rằng nội dung đó không đúng.
-
-## 6. Phủ định đúng toàn bộ từng vế
-
-Nếu \(P\) hoặc \(Q\) là công thức ghép, cần xem toàn bộ vế như một khối trước khi phủ định.
-
-### 6.1. Giả thiết là một phép hội
-
-Xét:
-
-\[
-(A\land B)\Rightarrow C.
-\]
-
-Phản đảo là:
-
-\[
-\neg C\Rightarrow\neg(A\land B).
-\]
-
-Theo De Morgan:
-
-\[
-\neg C\Rightarrow(\neg A\lor\neg B).
-\]
-
-Không được đổi thành:
-
-\[
-\neg C\Rightarrow(\neg A\land\neg B).
-\]
-
-Không có \(C\) chỉ buộc ít nhất một trong hai điều kiện \(A,B\) không thỏa, chứ không buộc cả hai cùng không thỏa.
-
-### 6.2. Kết luận là một phép tuyển
-
-Xét:
-
-\[
-A\Rightarrow(B\lor C).
-\]
-
-Phản đảo là:
-
-\[
-\neg(B\lor C)\Rightarrow\neg A,
-\]
-
-hay:
-
-\[
-(\neg B\land\neg C)\Rightarrow\neg A.
-\]
-
-Muốn phủ định “ít nhất một trong hai đúng”, phải có cả hai đều sai.
-
-### 6.3. Bất đẳng thức cần giữ cả trường hợp bằng
-
-Trên số thực:
-
-\[
-\neg(x>1)\equiv x\le1,
-\]
-
-không phải \(x<1\).
-
-Với mệnh đề:
-
-\[
-x>1\Rightarrow x^2>1,
-\]
-
-phản đảo đúng là:
-
-\[
-x^2\le1\Rightarrow x\le1.
-\]
-
-Còn đảo là \(x^2>1\Rightarrow x>1\), sai với \(x=-2\). Phản là \(x\le1\Rightarrow x^2\le1\), cũng sai với \(x=-2\).
-
-Thiếu dấu bằng trong phủ định làm mất trường hợp biên và tạo ra một phát biểu khác.
-
-## 7. Dùng phản đảo để chứng minh
-
-### 7.1. Khi nào hướng chứng minh mới dễ hơn?
-
-Để chứng minh \(P\Rightarrow Q\), có thể chuyển sang chứng minh:
-
-\[
-\neg Q\Rightarrow\neg P.
-\]
-
-Cách này có ích khi phủ định của kết luận cho một dạng biểu diễn cụ thể, dễ khai triển hơn giả thiết ban đầu.
-
-Ví dụ cần chứng minh:
-
-> Với mọi số nguyên \(n\), nếu \(n^2\) chẵn thì \(n\) chẵn.
-
-Ở đây:
-
-- \(P\): \(n^2\) chẵn.
-- \(Q\): \(n\) chẵn.
-
-Phản đảo là:
-
-> Nếu \(n\) không chẵn thì \(n^2\) không chẵn.
-
-Trên số nguyên, mỗi số hoặc chẵn hoặc lẻ, nên có thể viết:
-
-> Nếu \(n\) lẻ thì \(n^2\) lẻ.
-
-### 7.2. Chứng minh đầy đủ
-
-Giả sử \(n\) lẻ. Theo định nghĩa, tồn tại \(k\in\mathbb{Z}\) sao cho:
-
-\[
-n=2k+1.
-\]
-
-Khi đó:
-
-\[
-n^2=(2k+1)^2
-=4k^2+4k+1
-=2(2k^2+2k)+1.
-\]
-
-Vì \(2k^2+2k\) là số nguyên, \(n^2\) lẻ. Phản đảo được chứng minh, nên mệnh đề ban đầu đúng.
-
-Chứng minh này không tự giả sử \(n^2\) chẵn rồi lại kết luận điều đã giả sử. Nó bắt đầu từ \(\neg Q\) và đi đến \(\neg P\), đúng theo một mệnh đề tương đương đã được xác nhận bằng logic.
-
-### 7.3. Phản đảo và phản chứng có liên hệ nhưng khác cách tổ chức
-
-Để chứng minh \(P\Rightarrow Q\):
-
-- Theo phản đảo: giả sử \(\neg Q\), suy ra \(\neg P\).
-- Theo phản chứng: giả sử \(P\land\neg Q\), rồi suy ra mâu thuẫn.
-
-Hai phương pháp có thể dùng cùng một ý tưởng toán học, nhưng giả thiết mở đầu và mục tiêu trực tiếp khác nhau. Khi trình bày, nên nói rõ mình đang dùng cách nào.
-
-## 8. Khi nào cả bốn dạng cùng đúng?
-
-Nếu cả mệnh đề gốc và mệnh đề đảo đều đúng trên miền xét, ta có:
-
-\[
-P\Leftrightarrow Q.
-\]
-
-Lúc đó phản đảo tương đương gốc và phản tương đương đảo, nên cả bốn đều đúng.
-
-Ví dụ với \(n\in\mathbb{Z}\):
-
-\[
-n\text{ chẵn}\Leftrightarrow n^2\text{ chẵn}.
-\]
-
-Chiều từ trái sang phải được chứng minh bằng \(n=2k\), suy ra \(n^2=2(2k^2)\). Chiều ngược lại đã được chứng minh ở phần trước.
-
-Ngược lại, gốc đúng chưa đủ để cả bốn đúng. Ví dụ chia hết cho 4 cho thấy gốc và phản đảo đúng, nhưng đảo và phản sai.
-
-Nếu gốc sai, cũng không được kết luận đảo chắc chắn đúng. Xét trên số nguyên:
-
-\[
-P(n):n>0,\qquad Q(n):n\text{ chẵn}.
-\]
-
-- Gốc “dương thì chẵn” sai với \(n=1\).
-- Đảo “chẵn thì dương” sai với \(n=0\).
-
-Ở mức phát biểu cho mọi \(n\), cả hai đều có thể sai vì chúng thất bại ở những giá trị khác nhau. Do hai cặp tương đương, phản đảo và phản cũng lần lượt sai.
-
-## 9. Liên hệ với điều kiện cần và đủ
-
-Nếu có:
-
-\[
-P\Rightarrow Q,
-\]
-
-thì \(P\) là điều kiện đủ của \(Q\), còn \(Q\) là điều kiện cần của \(P\).
-
-Phản đảo:
-
-\[
-\neg Q\Rightarrow\neg P
-\]
-
-cho cách đọc “thiếu điều kiện cần thì mục tiêu ban đầu không thể xảy ra”.
-
-Ví dụ, nếu quy tắc của một hệ thống là:
-
-> Một thao tác được chấp nhận chỉ khi yêu cầu đã được xác thực.
+**Ví dụ:** Chứng minh nếu `n²` là số lẻ thì `n` là số lẻ, với `n` là số nguyên.
 
 Đặt:
 
-- \(A\): thao tác được chấp nhận.
-- \(V\): yêu cầu đã được xác thực.
+- `P`: `n²` là số lẻ.
+- `Q`: `n` là số lẻ.
 
-Ta có \(A\Rightarrow V\). Phản đảo là:
-
-\[
-\neg V\Rightarrow\neg A.
-\]
-
-Yêu cầu chưa xác thực thì không được chấp nhận. Nhưng từ \(V\) chưa thể suy ra \(A\): có thể còn điều kiện về quyền truy cập hoặc tính hợp lệ của dữ liệu.
-
-Đi từ \(V\) đến \(A\) là sử dụng mệnh đề đảo, cần một bảo đảm bổ sung.
-
-## 10. Đọc quy tắc chương trình mà không đảo nhầm
-
-### 10.1. Một điều kiện cho phép không nhất thiết mô tả mọi trường hợp được phép
-
-Xét mô hình đơn giản với quy tắc:
+Ta chứng minh phản đảo: nếu `n` không lẻ thì `n²` không lẻ. Với số nguyên, `n` không lẻ nghĩa là `n` chẵn. Khi đó tồn tại số nguyên `k` sao cho `n = 2k`. Suy ra:
 
 \[
-Admin\Rightarrow CanEdit.
+n^2=(2k)^2=4k^2=2(2k^2).
 \]
 
-Quy tắc này nói mọi quản trị viên trong miền xét đều có quyền sửa. Nó không nói chỉ quản trị viên mới có quyền sửa.
+Vì `2k²` là số nguyên nên `n²` chẵn. Ta đã chứng minh `¬Q → ¬P`, do đó mệnh đề ban đầu `P → Q` đúng.
 
-Các dạng tương ứng:
+Phương pháp này không phải chứng minh bằng cách giả sử điều ngược lại rồi tìm mâu thuẫn theo cách tùy ý. Ta đang chứng minh một mệnh đề kéo theo tương đương, với tiền đề là phủ định kết luận và kết luận là phủ định tiền đề.
 
-| Dạng | Diễn giải |
-| --- | --- |
-| Gốc | Là quản trị viên thì có quyền sửa |
-| Đảo | Có quyền sửa thì là quản trị viên |
-| Phản | Không là quản trị viên thì không có quyền sửa |
-| Phản đảo | Không có quyền sửa thì không là quản trị viên |
+## 7. Phân biệt chứng minh phản đảo với chứng minh phản chứng
 
-Nếu chủ tài liệu cũng có quyền sửa, một người không phải quản trị viên vẫn có thể sửa tài liệu của họ. Trường hợp này bác bỏ đảo và phản nhưng không vi phạm gốc.
+Hai phương pháp có liên hệ nhưng không đồng nhất.
 
-Nếu yêu cầu thực sự là “có quyền sửa khi và chỉ khi là quản trị viên”, phải đặc tả cả hai chiều. Không được tự thêm chữ “chỉ” vào một quy tắc một chiều.
+**Chứng minh phản đảo** chuyển mục tiêu `P → Q` thành mục tiêu tương đương `¬Q → ¬P`. Ta giả sử `¬Q` và suy ra `¬P`.
 
-### 10.2. Biểu thức logic và câu lệnh điều khiển khác vai trò
+**Chứng minh phản chứng** muốn chứng minh một mệnh đề `R`, ta giả sử `¬R` rồi suy ra một mâu thuẫn. Từ mâu thuẫn đó kết luận `R` đúng.
 
-Có thể biểu diễn giá trị của kéo theo giữa hai giá trị Boolean trong Java bằng:
+Trong chứng minh phản đảo, ta không nhất thiết phải tạo ra mâu thuẫn; ta chỉ cần suy ra phủ định của tiền đề. Trong chứng minh phản chứng, mâu thuẫn là bước cốt lõi. Một chứng minh phản đảo đôi khi có thể được trình bày theo hình thức phản chứng, nhưng mục tiêu logic của hai cách lập luận khác nhau.
+
+## 8. Ứng dụng trong đặc tả và lập trình
+
+Ba dạng mệnh đề thường xuất hiện khi viết điều kiện, kiểm tra dữ liệu và chứng minh tính đúng đắn của chương trình.
+
+### Điều kiện và kiểm tra đầu vào
+
+Giả sử hệ thống yêu cầu: “Nếu người dùng được cấp quyền quản trị thì tài khoản phải đã xác thực”. Đặt:
+
+- `P`: người dùng được cấp quyền quản trị.
+- `Q`: tài khoản đã xác thực.
+
+Quy tắc là `P → Q`. Ba dạng liên quan là:
+
+- Đảo: nếu tài khoản đã xác thực thì người dùng được cấp quyền quản trị (`Q → P`).
+- Phản: nếu người dùng không được cấp quyền quản trị thì tài khoản chưa xác thực (`¬P → ¬Q`).
+- Phản đảo: nếu tài khoản chưa xác thực thì người dùng không được cấp quyền quản trị (`¬Q → ¬P`).
+
+Trong một hệ thống thực tế, người dùng có thể đã xác thực nhưng không phải quản trị viên. Vì vậy mệnh đề đảo không được suy ra từ quy tắc ban đầu. Người dùng chưa xác thực thì không được cấp quyền quản trị là nội dung phản đảo và tương đương logic với quy tắc gốc.
+
+### Biểu thức Boolean
+
+Phép kéo theo `P → Q` tương đương `!p || q`. Mệnh đề đảo và phản có thể kiểm tra tương ứng bằng `!q || p` và `p || !q`; mệnh đề phản đảo có thể viết `q || !p`.
 
 ```java
 static boolean implies(boolean p, boolean q) {
     return !p || q;
 }
-```
 
-Khi `p` và `q` đã là các giá trị Boolean cố định, lời gọi `implies(p, q)` có cùng giá trị với `implies(!q, !p)`.
+static boolean converse(boolean p, boolean q) {
+    return !q || p;
+}
 
-Nhưng câu lệnh:
+static boolean inverse(boolean p, boolean q) {
+    return p || !q;
+}
 
-```java
-if (p) {
-    performAction();
+static boolean contrapositive(boolean p, boolean q) {
+    return q || !p;
 }
 ```
 
-là mô tả hành vi thực thi, không đơn thuần là một công thức \(P\Rightarrow Q\) với `performAction()` đóng vai trò biến Boolean. Phản đảo không phải quy tắc tự động đổi một câu lệnh `if` thành câu lệnh đảo chiều.
+Trong đó:
 
-Khi biểu thức đọc trạng thái thay đổi, gọi hàm có tác dụng phụ hoặc có thể phát sinh lỗi, còn phải xét thứ tự và điều kiện thực thi. Tương đương mệnh đề áp dụng cho các giá trị chân lý đã được xác định trong mô hình của nó.
+- `implies(p, q)` tính `P → Q`.
+- `converse(p, q)` tính `Q → P`.
+- `inverse(p, q)` tính `¬P → ¬Q`.
+- `contrapositive(p, q)` tính `¬Q → ¬P`.
 
-## 11. Quy trình tạo và kiểm tra các dạng
+Với mọi giá trị Boolean, `implies(p, q)` phải cho cùng kết quả với `contrapositive(p, q)`, và `converse(p, q)` phải cho cùng kết quả với `inverse(p, q)`. Đây là hai quan hệ có thể kiểm tra bằng bảng chân trị hoặc bằng kiểm thử vét cạn bốn trường hợp.
 
-### Bước 1: Cố định miền và hai vế
+### Đặc tả và chứng minh thuật toán
 
-Viết rõ \(P\) là gì, \(Q\) là gì. Nếu vế chứa nhiều điều kiện, thêm ngoặc để đánh dấu toàn bộ khối.
+Một đặc tả chương trình thường có dạng: “Nếu tiền điều kiện `P` đúng và chương trình kết thúc thì hậu điều kiện `Q` phải đúng”. Khi cần chứng minh mối kéo theo giữa hai điều kiện, ta có thể thử chứng minh phản đảo. Chẳng hạn, thay vì chứng minh trực tiếp rằng một kết quả có tính chất `Q` khi đầu vào thỏa `P`, đôi khi dễ hơn khi giả sử kết quả không có `Q` rồi chỉ ra đầu vào không thể thỏa `P`.
 
-### Bước 2: Viết dạng gốc bằng ký hiệu
+Tuy nhiên, phải xác định đúng miền đầu vào, trạng thái chương trình và giả định về kiểu dữ liệu. Một chứng minh trên số nguyên toán học không tự động bao phủ mọi giá trị của kiểu `int` hữu hạn. Phần cài đặt cần bảo đảm các phép toán không tràn số và các điều kiện được đánh giá trên đúng trạng thái.
 
-Đừng chỉ dựa vào thứ tự từ trong câu. Chẳng hạn “\(P\) chỉ khi \(Q\)” là \(P\Rightarrow Q\).
+## 9. Những lỗi thường gặp
 
-### Bước 3: Tạo ba dạng theo đúng thao tác
+**Cho rằng mệnh đề đảo luôn đúng khi mệnh đề gốc đúng.** Đây là lỗi đổi chiều kéo theo. Cần chứng minh `Q → P` độc lập hoặc tìm phản ví dụ.
 
-- Đảo: đổi hai vế.
-- Phản: phủ định hai vế, giữ thứ tự.
-- Phản đảo: phủ định hai vế, đổi thứ tự.
+**Nhầm mệnh đề phản với phản đảo.** `¬P → ¬Q` là mệnh đề phản; `¬Q → ¬P` là mệnh đề phản đảo. Thứ tự phủ định và đổi chỗ rất quan trọng.
 
-### Bước 4: Đơn giản hóa phủ định một cách hợp lệ
+**Cho rằng mệnh đề phản tương đương với mệnh đề gốc.** Mệnh đề phản tương đương với mệnh đề đảo. Cặp tương đương với mệnh đề gốc là phản đảo.
 
-Dùng De Morgan cho công thức ghép, đổi đúng dấu của bất đẳng thức và giữ lượng từ phù hợp nếu các vế có lượng từ.
+**Dùng một vài ví dụ để chứng minh phát biểu tổng quát.** Ví dụ đúng chỉ minh họa; muốn bác bỏ mệnh đề tổng quát, một phản ví dụ hợp lệ là đủ; muốn chứng minh đúng, cần lập luận cho toàn bộ miền xác định.
 
-### Bước 5: Phân biệt biến đổi với đánh giá đúng sai
+**Bỏ qua miền xác định.** Phát biểu có thể đúng trên số nguyên nhưng sai trên một miền khác hoặc khi thay đổi giả thiết. Mỗi lần biến đổi phải giữ nguyên miền và điều kiện áp dụng.
 
-Viết được mệnh đề đảo không có nghĩa đã chứng minh nó. Chỉ phản đảo tự động có cùng giá trị logic với gốc; đảo và phản cần được xét riêng.
+**Đồng nhất chứng minh phản đảo với phản chứng.** Hãy xác định mục tiêu của lập luận: suy ra `¬P` từ `¬Q`, hay tạo mâu thuẫn từ giả thiết phủ định toàn bộ kết luận.
 
-### Bước 6: Tìm phản ví dụ theo đúng kiểu
+## 10. Tự kiểm tra
 
-| Dạng cần bác bỏ | Tổ hợp cần tìm |
-| --- | --- |
-| Gốc \(P\Rightarrow Q\) | \(P\) đúng, \(Q\) sai |
-| Đảo \(Q\Rightarrow P\) | \(Q\) đúng, \(P\) sai |
-| Phản \(\neg P\Rightarrow\neg Q\) | \(P\) sai, \(Q\) đúng |
-| Phản đảo \(\neg Q\Rightarrow\neg P\) | \(Q\) sai, \(P\) đúng |
-
-Bảng này cũng cho thấy gốc và phản đảo có chung phản ví dụ, còn đảo và phản có chung phản ví dụ.
-
-## 12. Những lỗi thường gặp
-
-- **Định lý đúng nên định lý đảo đúng.** Chiều đảo cần chứng minh riêng hoặc có phản ví dụ bác bỏ.
-- **Gọi mệnh đề phản là phủ định của toàn bộ kéo theo.** Phủ định của \(P\Rightarrow Q\) là \(P\land\neg Q\).
-- **Chỉ phủ định một vế khi viết phản đảo.** Phản đảo phải phủ định cả hai vế và đổi vị trí.
-- **Phủ định phép hội vẫn giữ phép hội.** \(\neg(A\land B)\) tương đương \(\neg A\lor\neg B\).
-- **Phủ định \(x>0\) thành \(x<0\).** Trên số thực, phủ định đúng là \(x\le0\).
-- **Dùng một trường hợp có tiền đề sai làm phản ví dụ.** Để bác bỏ kéo theo, tiền đề phải đúng và kết luận sai.
-- **Thay đổi miền giữa các dạng.** Tương đương yêu cầu cùng cách hiểu các biến và cùng miền xét.
-
-## 13. Tự kiểm tra
-
-### Câu 1
-
-Viết đảo, phản và phản đảo của: “Nếu một số nguyên chia hết cho 10 thì nó chia hết cho 5”.
+1. Với mệnh đề `P → Q`, hãy viết công thức của mệnh đề đảo, phản và phản đảo.
+2. Cặp mệnh đề nào tương đương với nhau? Giải thích bằng bảng chân trị.
+3. Cho `P`: “`n` chia hết cho 6” và `Q`: “`n` chia hết cho 3”. Hãy viết bốn dạng mệnh đề và tìm phản ví dụ cho mệnh đề đảo.
+4. Vì sao có thể dùng phản đảo để chứng minh mệnh đề kéo theo ban đầu?
+5. Phân biệt chứng minh phản đảo và chứng minh phản chứng.
+6. Trong Java, vì sao `implies(p, q)` và `contrapositive(p, q)` phải trả cùng kết quả cho mọi cặp Boolean?
 
 **Gợi ý trả lời:**
 
-- Đảo: nếu chia hết cho 5 thì chia hết cho 10.
-- Phản: nếu không chia hết cho 10 thì không chia hết cho 5.
-- Phản đảo: nếu không chia hết cho 5 thì không chia hết cho 10.
+1. Đảo: `Q → P`; phản: `¬P → ¬Q`; phản đảo: `¬Q → ¬P`.
+2. `P → Q` tương đương `¬Q → ¬P`; `Q → P` tương đương `¬P → ¬Q`. Các cặp có cùng cột giá trị trong bảng chân trị.
+3. Đảo: nếu `n` chia hết cho 3 thì `n` chia hết cho 6. Lấy `n = 3`: tiền đề đúng nhưng kết luận sai, nên đây là phản ví dụ.
+4. Vì `P → Q` và `¬Q → ¬P` tương đương logic, chứng minh một mệnh đề cũng chứng minh mệnh đề còn lại.
+5. Phản đảo chứng minh `¬Q → ¬P`; phản chứng giả sử phủ định điều cần chứng minh rồi suy ra mâu thuẫn.
+6. Vì hai công thức biểu diễn hai mệnh đề tương đương, chúng có cùng giá trị chân lý trong mọi cách gán Boolean.
 
-Gốc và phản đảo đúng. Đảo và phản sai với số 5.
+## Kết luận
 
-### Câu 2
-
-Mệnh đề \(\neg P\Rightarrow\neg Q\) có tương đương với \(P\Rightarrow Q\) không?
-
-**Gợi ý trả lời:** Không nói chung. Nó tương đương với \(Q\Rightarrow P\). Phép gán \(P=F,Q=T\) làm phản sai nhưng gốc đúng.
-
-### Câu 3
-
-Viết phủ định và phản đảo của \((A\lor B)\Rightarrow C\).
-
-**Gợi ý trả lời:** Phủ định là \((A\lor B)\land\neg C\). Phản đảo là \(\neg C\Rightarrow\neg(A\lor B)\), tương đương \(\neg C\Rightarrow(\neg A\land\neg B)\).
-
-### Câu 4
-
-Với \(x\in\mathbb{R}\), viết phản đảo của \(x>3\Rightarrow x>1\).
-
-**Gợi ý trả lời:** \(x\le1\Rightarrow x\le3\). Phản đảo cùng đúng với gốc.
-
-### Câu 5
-
-Một người lập luận: “Nếu thao tác thành công thì đã có kết nối. Hiện đã có kết nối, vậy thao tác thành công.” Người đó đã dùng dạng nào chưa được bảo đảm?
-
-**Gợi ý trả lời:** Đã dùng mệnh đề đảo. Có kết nối có thể còn chưa đủ để thao tác thành công.
-
-### Câu 6
-
-Nếu đã tìm được một phản ví dụ cho mệnh đề gốc, có cần tìm một phản ví dụ khác để chứng minh phản đảo sai không?
-
-**Gợi ý trả lời:** Không. Cùng phép gán hoặc cùng đối tượng làm gốc sai cũng làm phản đảo sai, vì hai công thức tương đương.
-
-### Câu 7
-
-Muốn chứng minh một mệnh đề “khi và chỉ khi”, chỉ chứng minh mệnh đề gốc và phản đảo có đủ không?
-
-**Gợi ý trả lời:** Không. Gốc và phản đảo là cùng một chiều về nội dung logic. Cần chứng minh cả gốc lẫn đảo; khi đó mới có hai chiều của tương đương.
-
-Hãy bắt đầu từ công thức \(P\Rightarrow Q\), thực hiện đúng thao tác rồi mới dịch lại thành câu chữ. Cách làm này giúp giữ rõ sự khác nhau giữa một phát biểu tương đương, một phát biểu cần kiểm tra thêm và phủ định dùng để tìm phản ví dụ.
+Với mệnh đề kéo theo `P → Q`, mệnh đề đảo là `Q → P`, mệnh đề phản là `¬P → ¬Q`, còn mệnh đề phản đảo là `¬Q → ¬P`. Mệnh đề gốc tương đương với phản đảo; mệnh đề đảo tương đương với mệnh đề phản. Nắm chắc hai cặp tương đương này giúp tránh lỗi suy luận khi đổi chiều điều kiện, đồng thời cung cấp một cách chứng minh hữu ích trong toán học và khoa học máy tính. Khi áp dụng, luôn xác định rõ tiền đề, kết luận và miền xác định trước khi biến đổi công thức.

@@ -1,451 +1,398 @@
 # Biểu diễn quan hệ bằng bảng, ma trận và đồ thị
 
-Một quan hệ nhị phân cho biết những cặp đối tượng nào có liên hệ theo một ý nghĩa đã định nghĩa. Cùng một quan hệ có thể được viết thành danh sách cặp, bảng thành viên, ma trận 0–1 hoặc đồ thị có hướng.
+Trong khoa học máy tính, nhiều dữ liệu mô tả mối liên hệ giữa các đối tượng: người dùng theo dõi người dùng khác, môn học có điều kiện tiên quyết, thành phố được nối với nhau bằng tuyến đường, hoặc một trạng thái có thể chuyển sang trạng thái khác. Những mối liên hệ này có thể được mô hình hóa bằng **quan hệ**. Khi tập đối tượng hữu hạn, ta có thể biểu diễn cùng một quan hệ bằng danh sách các cặp, bảng, ma trận Boolean hoặc đồ thị. Mỗi cách biểu diễn làm nổi bật một khía cạnh khác nhau và hỗ trợ những phép kiểm tra, thuật toán khác nhau.
 
-Mỗi cách làm nổi bật một loại thông tin: bảng dễ đối chiếu bản ghi, ma trận làm rõ mọi cặp có thể có, còn đồ thị giúp nhìn hướng liên hệ và các mẫu kết nối. Muốn chuyển đổi đúng, phải giữ nguyên miền, thứ tự hai vị trí của cặp và ý nghĩa của từng hàng, cột hoặc cạnh.
+Bài học này thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây dựng nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh và toán rời rạc. Biết chuyển đổi giữa các cách biểu diễn giúp mô hình hóa cấu trúc dữ liệu, phân tích tính chất quan hệ và lựa chọn cách lưu trữ phù hợp cho thuật toán.
 
-Bài học thuộc chương **Quan hệ**, kết nối mô hình tập hợp với các cách biểu diễn dữ liệu thường gặp trong khoa học máy tính.
+## 1. Quan hệ là tập hợp các cặp có thứ tự
 
-## 1. Nhắc lại quan hệ nhị phân
+Cho hai tập hợp \(A\) và \(B\). Tích Descartes của chúng là:
 
-Cho hai tập \(A,B\). Một quan hệ từ \(A\) đến \(B\) là một tập con:
+\[
+A\times B=\{(a,b)\mid a\in A,\ b\in B\}.
+\]
+
+Một **quan hệ hai ngôi từ \(A\) đến \(B\)** là một tập con của tích Descartes:
 
 \[
 R\subseteq A\times B.
 \]
 
-Viết \(aRb\) hoặc \((a,b)\in R\) để nói đối tượng \(a\) có quan hệ với đối tượng \(b\).
+Nếu \((a,b)\in R\), ta nói \(a\) có quan hệ \(R\) với \(b\), và có thể viết \(aRb\). Vì cặp có thứ tự nên nói chung \((a,b)\neq(b,a)\). Quan hệ \(R\) có thể chứa một số cặp, tất cả các cặp hoặc không có cặp nào.
 
-Cặp có thứ tự nên \((a,b)\) và \((b,a)\) có thể mang ý nghĩa khác nhau. Nếu \(R\) là “theo dõi”, việc An theo dõi Bình không tự bảo đảm Bình theo dõi An.
-
-Khi hai miền giống nhau, \(R\subseteq A\times A\) được gọi là quan hệ trên \(A\). Trường hợp này thuận tiện để dùng một đồ thị có cùng tập đỉnh ở cả hai vai trò.
-
-### Dữ kiện cần giữ trong mọi biểu diễn
-
-- Tập đối tượng ở vị trí thứ nhất.
-- Tập đối tượng ở vị trí thứ hai.
-- Ý nghĩa của quan hệ.
-- Những cặp thực sự thuộc quan hệ.
-
-Chỉ có danh sách cặp có thể không cho biết toàn bộ đối tượng của miền, vì một đối tượng không tham gia cặp nào sẽ không xuất hiện trong danh sách.
-
-## 2. Ví dụ xuyên suốt
-
-Cho:
+Ví dụ, \(A=\{1,2,3\}\), \(B=\{a,b,c\}\), và:
 
 \[
-X=\{a,b,c\},
+R=\{(1,a),(1,c),(2,b),(3,a)\}.
 \]
 
-và quan hệ trên \(X\):
+Ta có \(1Ra\), \(1Rc\), \(2Rb\), \(3Ra\), nhưng \(2Ra\) không đúng vì \((2,a)\notin R\).
 
-\[
-R=\{(a,a),(a,b),(b,c),(c,b)\}.
-\]
+Khi \(A=B\), \(R\subseteq A\times A\) được gọi là quan hệ trên \(A\). Những khái niệm như phản xạ, đối xứng, phản đối xứng và bắc cầu thường được dùng để mô tả loại quan hệ này.
 
-Quan hệ có bốn cặp. Không có quy tắc ngầm thêm các cặp khác. Chẳng hạn, từ \((a,b)\in R\) và \((b,c)\in R\), chưa được tự thêm \((a,c)\).
+## 2. Biểu diễn bằng danh sách cặp và bảng
 
-Trong các phần tiếp theo, thứ tự hàng và cột của \(X\) được chọn là \(a,b,c\). Tập hợp không có thứ tự nội tại; đây là thứ tự ta chọn để xây một biểu diễn cụ thể.
+Cách trực tiếp nhất là liệt kê tất cả các cặp thuộc quan hệ. Với ví dụ trên:
 
-## 3. Bảng các cặp thuộc quan hệ
-
-Một bảng có thể liệt kê một dòng cho mỗi cặp thuộc \(R\):
-
-| Vị trí thứ nhất | Vị trí thứ hai |
+| Phần tử thuộc \(A\) | Phần tử liên hệ thuộc \(B\) |
 |---|---|
-| a | a |
-| a | b |
-| b | c |
-| c | b |
+| \(1\) | \(a\) |
+| \(1\) | \(c\) |
+| \(2\) | \(b\) |
+| \(3\) | \(a\) |
 
-Bảng này chỉ ghi những cặp có mặt. Một dòng tương ứng với một phần tử của \(R\).
+Mỗi dòng biểu diễn một cặp có thứ tự. Một phần tử ở cột thứ nhất có thể xuất hiện nhiều lần nếu nó liên hệ với nhiều phần tử ở tập thứ hai. Tương tự, một phần tử ở cột thứ hai có thể được nhiều phần tử khác liên hệ đến.
 
-Đổi thứ tự các dòng không làm đổi quan hệ. Viết lặp cùng một dòng cũng không tạo phần tử mới trong mô hình tập hợp, dù một hệ thống lưu bản ghi có thể cần xử lý sự lặp ở mức dữ liệu.
+Một cách trình bày khác là bảng hai chiều, trong đó hàng đại diện cho phần tử của \(A\), cột đại diện cho phần tử của \(B\), và ô giao nhau đánh dấu quan hệ có tồn tại hay không:
 
-### Thông tin miền phải được cung cấp riêng
+| \(A\backslash B\) | \(a\) | \(b\) | \(c\) |
+|---|---:|---:|---:|
+| \(1\) | Có | Không | Có |
+| \(2\) | Không | Có | Không |
+| \(3\) | Có | Không | Không |
 
-Nếu miền được mở rộng thành \(X'=\{a,b,c,d\}\) nhưng vẫn dùng đúng bốn cặp trên, bảng cặp không xuất hiện ký hiệu \(d\). Tuy vậy, \(d\) vẫn là một đối tượng cần được giữ nếu đang mô tả quan hệ trên \(X'\).
+Bảng này thuận tiện khi muốn tra cứu một cặp cụ thể hoặc giải thích dữ liệu cho người đọc. Tuy nhiên, nếu số phần tử của hai tập lớn, bảng có thể có rất nhiều ô trống. Khi đó, danh sách các cặp hoặc cấu trúc lưu trữ thưa có thể tiết kiệm hơn.
 
-Các cặp cho biết nội dung của quan hệ; khai báo miền cho biết những đối tượng nào đang được xét và quan hệ có kiểu từ đâu đến đâu.
+## 3. Biểu diễn bằng ma trận Boolean
 
-## 4. Bảng thành viên và ma trận 0–1
-
-Bảng thành viên bố trí một miền theo hàng và miền còn lại theo cột. Ô tương ứng với \((a,b)\) ghi có hoặc không tùy cặp đó thuộc \(R\) hay không.
-
-Với ví dụ xuyên suốt:
-
-| R | a | b | c |
-|---|---|---|---|
-| a | Có | Có | Không |
-| b | Không | Không | Có |
-| c | Không | Có | Không |
-
-Thay “Có” bằng 1, “Không” bằng 0, ta có ma trận quan hệ:
+Giả sử hai tập hữu hạn được liệt kê theo thứ tự:
 
 \[
-M_R=
-\begin{pmatrix}
-1&1&0\\
-0&0&1\\
-0&1&0
-\end{pmatrix}.
+A=\{a_1,a_2,\ldots,a_m\},\qquad
+B=\{b_1,b_2,\ldots,b_n\}.
 \]
 
-### Quy ước hàng–cột
-
-Cho:
-
-\[
-A=\{a_1,\ldots,a_m\},
-\qquad
-B=\{b_1,\ldots,b_n\}.
-\]
-
-Theo thứ tự đã chọn:
+**Ma trận quan hệ** \(M_R\) là ma trận Boolean kích thước \(m\times n\), được định nghĩa:
 
 \[
 (M_R)_{ij}=
 \begin{cases}
-1 & \text{nếu }(a_i,b_j)\in R,\\
-0 & \text{nếu }(a_i,b_j)\notin R.
+1,&(a_i,b_j)\in R,\\
+0,&(a_i,b_j)\notin R.
 \end{cases}
 \]
 
-Hàng chọn phần tử ở vị trí thứ nhất, cột chọn phần tử ở vị trí thứ hai. Ma trận có kích thước \(m\times n\), không bắt buộc vuông.
+Quy ước hàng ứng với phần tử của \(A\), cột ứng với phần tử của \(B\). Giá trị \(1\) cho biết quan hệ tồn tại; giá trị \(0\) cho biết quan hệ không tồn tại.
 
-Trong mô hình đầy đủ này, ô 0 có nghĩa cặp không thuộc quan hệ, không phải “chưa biết”. Nếu dữ liệu có trạng thái chưa biết, phải mô hình hóa thông tin đó riêng.
-
-## 5. Đọc ma trận đúng hướng
-
-Trong \(M_R\) của ví dụ:
-
-- Ô hàng \(a\), cột \(b\) bằng 1 nên \((a,b)\in R\).
-- Ô hàng \(b\), cột \(a\) bằng 0 nên \((b,a)\notin R\).
-- Ô hàng \(c\), cột \(b\) bằng 1 nên \((c,b)\in R\).
-
-Đọc một cột như một hàng có thể biến quan hệ thành chiều ngược lại.
-
-Ma trận chuyển vị \(M_R^{\mathsf T}\) đổi hàng thành cột. Nếu quan hệ ngược được định nghĩa bởi:
+Với:
 
 \[
-R^{-1}=\{(b,a):(a,b)\in R\},
+A=\{1,2,3\},\quad B=\{a,b,c\},
 \]
 
-thì, với thứ tự miền tương ứng:
-
 \[
-M_{R^{-1}}=M_R^{\mathsf T}.
+R=\{(1,a),(1,c),(2,b),(3,a)\},
 \]
 
-Đây là một phép đổi quan hệ, khác với việc chỉ đổi vị trí hiển thị của các đối tượng.
-
-### Đổi thứ tự nhãn
-
-Nếu dùng thứ tự \(c,a,b\) thay cho \(a,b,c\), các ô phải được sắp lại theo nhãn mới. Bảng số có thể thay đổi nhưng quan hệ vẫn giữ nguyên.
-
-Vì vậy, một ma trận số không kèm thứ tự hàng và cột chưa mô tả đủ quan hệ trên các đối tượng có tên. Các nhãn là một phần của quy ước giải mã.
-
-## 6. Đồ thị có hướng của quan hệ trên một tập
-
-Với \(R\subseteq X\times X\):
-
-- Mỗi phần tử của \(X\) là một đỉnh.
-- Mỗi cặp \((x,y)\in R\) là một cạnh có hướng từ \(x\) đến \(y\).
-- Cặp \((x,x)\) tạo một khuyên tại đỉnh \(x\).
-
-Đồ thị của ví dụ có các cạnh:
-
-```text
-a → a
-a → b
-b → c
-c → b
-```
-
-Có thể vẽ:
-
-```mermaid
-flowchart LR
-    a((a)) --> a
-    a --> b((b))
-    b --> c((c))
-    c --> b
-```
-
-Các đỉnh có thể được đặt ở nhiều vị trí trên hình mà không làm thay đổi quan hệ. Ý nghĩa nằm ở nhãn đỉnh, chiều cạnh và việc có khuyên hay không, không nằm ở vị trí trái–phải của đỉnh trên trang.
-
-Mô hình ở đây có nhiều nhất một cạnh cho mỗi cặp có thứ tự, vì quan hệ là một tập. Nếu cần số lần tương tác hoặc trọng số, phải lưu thêm thông tin ngoài việc cặp có thuộc quan hệ hay không.
-
-## 7. Đọc hàng, cột và cạnh theo cùng một ý nghĩa
-
-Với ma trận có hàng là nguồn và cột là đích:
-
-- Các ô 1 trên hàng \(x\) chỉ những đỉnh có cạnh đi từ \(x\) đến.
-- Các ô 1 trên cột \(y\) chỉ những đỉnh có cạnh đi vào \(y\).
-
-Trong ví dụ:
-
-| Đỉnh | Đỉnh nhận cạnh từ nó | Đỉnh có cạnh đi vào nó |
-|---|---|---|
-| a | a, b | a |
-| b | c | a, c |
-| c | b | b |
-
-Số ô 1 trên một hàng là bậc ra, số ô 1 trên một cột là bậc vào của đỉnh tương ứng trong đồ thị này. Một khuyên đóng góp một vào bậc ra và một vào bậc vào.
-
-Một hàng toàn 0 chỉ cho biết không có cạnh đi ra. Đỉnh vẫn có thể có cạnh đi vào. Để một đỉnh cô lập, cả hàng và cột tương ứng phải toàn 0.
-
-### Cạnh trực tiếp khác đường đi
-
-Trong ví dụ có đường đi hai cạnh \(a\rightarrow b\rightarrow c\), nhưng không có cạnh \(a\rightarrow c\). Do đó \((a,c)\notin R\).
-
-Quan hệ “đi đến được qua một đường đi” là một quan hệ khác được xây từ đồ thị. Không nên đọc mọi đường đi như thể nó đã là một cặp của quan hệ ban đầu.
-
-## 8. Quan hệ giữa hai miền khác nhau
-
-Cho:
+ma trận quan hệ là:
 
 \[
-U=\{An,Bình\},
-\qquad
-P=\{read,write,admin\},
-\]
-
-và quan hệ cấp quyền:
-
-\[
-G=\{(An,read),(An,write),(Bình,read)\}
-\subseteq U\times P.
-\]
-
-Bảng thành viên:
-
-| Người dùng / Quyền | read | write | admin |
-|---|---|---|---|
-| An | 1 | 1 | 0 |
-| Bình | 1 | 0 | 0 |
-
-Ma trận có kích thước \(2\times3\):
-
-\[
-M_G=
-\begin{pmatrix}
-1&1&0\\
+M_R=
+\begin{bmatrix}
+1&0&1\\
+0&1&0\\
 1&0&0
-\end{pmatrix}.
+\end{bmatrix}.
 \]
 
-Một đồ thị hai phía giữ một nhóm đỉnh cho người dùng và một nhóm cho quyền:
+Ví dụ, phần tử ở hàng thứ nhất, cột thứ ba là \(1\), vì \((1,c)\in R\). Phần tử ở hàng thứ hai, cột thứ nhất là \(0\), vì \((2,a)\notin R\).
 
-```mermaid
-flowchart LR
-    subgraph Users[Người dùng]
-        u1[An]
-        u2[Bình]
-    end
-    subgraph Permissions[Quyền]
-        p1[read]
-        p2[write]
-        p3[admin]
-    end
-    u1 --> p1
-    u1 --> p2
-    u2 --> p1
-```
+### Quan hệ trên cùng một tập
 
-Đỉnh `admin` vẫn được vẽ dù không có cạnh đi vào, vì nó thuộc miền quyền đang xét.
-
-### Khi hai miền có phần tử cùng nhãn
-
-Giả sử \(A=\{1,2\}\), \(B=\{1,3\}\). Nếu dùng biểu diễn hai phía, cần phân biệt đỉnh “1 ở phía A” với đỉnh “1 ở phía B”. Cặp \((1,1)\in A\times B\) nối hai vai trò đó, không phải khuyên trong đồ thị hai phía.
-
-Nếu bài toán thực sự là một quan hệ trên cùng một tập, có thể dùng một tập đỉnh chung và biểu diễn \((1,1)\) bằng khuyên. Cách vẽ phụ thuộc vào kiểu quan hệ đã chọn, nên không được nhập hai vai trò chỉ vì nhãn giống nhau.
-
-## 9. Chuyển đổi giữa các biểu diễn
-
-### 9.1. Từ bảng cặp sang ma trận
-
-1. Ghi đầy đủ hai miền và chọn thứ tự hàng, cột.
-2. Khởi tạo mọi ô bằng 0.
-3. Với mỗi \((a_i,b_j)\in R\), đặt ô \((i,j)\) bằng 1.
-
-Mỗi cặp được đặt đúng một vị trí, kể cả khi nó xuất hiện lặp trong một nguồn dữ liệu thô.
-
-### 9.2. Từ ma trận sang bảng cặp
-
-Với từng ô 1 ở hàng \(i\), cột \(j\), đưa \((a_i,b_j)\) vào quan hệ. Các ô 0 không tạo cặp.
-
-Nếu chuyển sang đồ thị trên cùng miền, mỗi ô 1 tạo một mũi tên từ nhãn hàng đến nhãn cột. Ô 1 trên đường chéo tạo khuyên.
-
-### 9.3. Từ đồ thị sang ma trận
-
-Giữ thứ tự đỉnh đã chọn. Nếu có cạnh từ \(x_i\) đến \(x_j\), đặt \(M_{ij}=1\); nếu không có, đặt 0.
-
-Phải giữ cả đỉnh không có cạnh. Nếu bỏ một đỉnh cô lập trước khi tạo ma trận, ta đã thay đổi miền đang mô tả.
-
-### Vì sao chuyển đổi không làm mất cặp?
-
-Theo quy tắc, một ô bằng 1 khi và chỉ khi cặp tương ứng thuộc quan hệ. Một cạnh xuất hiện cũng theo đúng điều kiện ấy. Vì vậy ba biểu diễn mã hóa cùng các phát biểu thành viên, với điều kiện miền và các nhãn được giữ nhất quán.
-
-## 10. Đọc một số tính chất quan hệ từ biểu diễn
-
-Phần này xét \(R\subseteq X\times X\), với ma trận dùng cùng thứ tự \(X\) cho hàng và cột.
-
-| Tính chất | Điều kiện trên ma trận | Dấu hiệu trên đồ thị |
-|---|---|---|
-| Phản xạ | Mọi ô đường chéo bằng 1 | Mọi đỉnh có khuyên |
-| Phi phản xạ | Mọi ô đường chéo bằng 0 | Không đỉnh nào có khuyên |
-| Đối xứng | \(M_{ij}=M_{ji}\) với mọi \(i,j\) | Mỗi cạnh có cạnh ngược tương ứng |
-| Phản đối xứng | Nếu \(M_{ij}=M_{ji}=1\) thì \(i=j\) | Không có hai đỉnh khác nhau nối hai chiều |
-| Bắc cầu | \(M_{ij}=M_{jk}=1\Rightarrow M_{ik}=1\) | Mỗi đường đi hai cạnh có cạnh trực tiếp nối đầu đến cuối |
-
-Phản đối xứng không có nghĩa mọi cạnh đều phải một chiều theo cách cấm khuyên. Khuyên vẫn được phép; điều bị cấm là hai cạnh ngược nhau giữa hai đỉnh khác nhau.
-
-Với ví dụ xuyên suốt:
-
-- Không phản xạ vì thiếu \((b,b)\), \((c,c)\).
-- Không phi phản xạ vì có \((a,a)\).
-- Không đối xứng vì có \((a,b)\) nhưng không có \((b,a)\).
-- Không phản đối xứng vì \((b,c)\) và \((c,b)\) cùng có, trong khi \(b\ne c\).
-- Không bắc cầu vì có \((a,b),(b,c)\) nhưng thiếu \((a,c)\).
-
-Một phản ví dụ đủ bác bỏ một tính chất phổ quát. Muốn khẳng định tính chất đúng bằng biểu diễn hữu hạn, phải kiểm tra toàn bộ những vị trí hoặc tổ hợp liên quan.
-
-Không nên dùng các dấu hiệu đường chéo của quan hệ trên một tập cho ma trận chữ nhật giữa hai miền khác nhau mà chưa xác định một cách đồng nhất hai vai trò.
-
-## 11. Quan hệ rỗng và miền rỗng
-
-Nếu \(R=\varnothing\) nhưng \(X\ne\varnothing\), ma trận quan hệ trên \(X\) có toàn ô 0. Đồ thị vẫn có toàn bộ đỉnh trong \(X\), nhưng không có cạnh nào.
-
-Điều này khác với đồ thị không có đỉnh. Một bảng cặp rỗng không đủ để phân biệt hai tình huống nếu thiếu khai báo miền.
-
-Với quan hệ từ \(A\) đến \(B\), nếu một miền rỗng thì \(A\times B=\varnothing\), nên chỉ có quan hệ rỗng. Ma trận có thể được xem là có kích thước \(0\times|B|\) hoặc \(|A|\times0\), tùy miền nào rỗng. Các khai báo kích thước vẫn giữ thông tin kiểu của quan hệ.
-
-Một hệ quả của cách nhìn ma trận: với \(|A|=m,|B|=n\), có \(mn\) ô, mỗi ô chọn độc lập 0 hoặc 1. Vì vậy có:
+Nếu \(R\) là quan hệ trên tập \(A=\{1,2,3\}\), ma trận quan hệ là ma trận vuông \(3\times3\). Xét quan hệ “nhỏ hơn hoặc bằng”:
 
 \[
-2^{mn}
+R=\{(1,1),(1,2),(1,3),(2,2),(2,3),(3,3)\}.
 \]
 
-quan hệ khác nhau từ \(A\) đến \(B\). Khi một miền rỗng, công thức cho đúng một quan hệ.
-
-## 12. Biểu diễn một quan hệ vô hạn
-
-Một bảng hoặc hình hữu hạn thường chỉ trình bày được một phần của quan hệ vô hạn. Khi đó nên kết hợp với quy tắc xác định cặp.
-
-Ví dụ, trên \(\mathbb N=\{0,1,2,\ldots\}\), đặt:
+Ma trận tương ứng:
 
 \[
-xRy\quad\Longleftrightarrow\quad x\le y.
-\]
-
-Bảng con trên miền \(\{0,1,2\}\) là:
-
-\[
-\begin{pmatrix}
+M_R=
+\begin{bmatrix}
 1&1&1\\
 0&1&1\\
 0&0&1
-\end{pmatrix}.
+\end{bmatrix}.
 \]
 
-Đây là biểu diễn của phần hạn chế của quan hệ lên ba đối tượng, không phải toàn bộ quan hệ trên \(\mathbb N\).
+Ma trận vuông giúp quan sát một số tính chất quan hệ. Chẳng hạn, các phần tử trên đường chéo chính đều bằng \(1\), cho biết mỗi phần tử liên hệ với chính nó.
 
-Để chứng minh một tính chất trên toàn miền vô hạn, cần lập luận từ điều kiện \(x\le y\) hoặc một mô tả tổng quát khác. Kiểm tra một góc hữu hạn của ma trận chưa bao phủ mọi cặp.
+### Ưu điểm và giới hạn
 
-## 13. Chọn biểu diễn cho một mục đích tính toán
+- Tra cứu một cặp \((a_i,b_j)\) rất nhanh nếu ma trận đã được lưu theo chỉ số: chỉ cần đọc một ô.
+- Ma trận có dạng cố định, thuận tiện cho phép toán đại số Boolean và xử lý song song.
+- Nếu quan hệ thưa, phần lớn ô bằng \(0\), lưu toàn bộ ma trận có thể lãng phí bộ nhớ.
+- Muốn diễn giải hàng và cột, phải giữ đúng thứ tự liệt kê phần tử của hai tập. Đổi thứ tự tập mà không đổi chỉ số sẽ làm sai ý nghĩa ma trận.
 
-Với các miền hữu hạn, một số lựa chọn thường gặp là:
+## 4. Biểu diễn bằng đồ thị
 
-| Biểu diễn | Thông tin được lưu trực tiếp | Điểm thuận lợi |
+Đồ thị mô tả quan hệ bằng các đỉnh và cạnh. Cách vẽ phụ thuộc quan hệ được xác định trên một tập hay giữa hai tập.
+
+### Quan hệ trên một tập: đồ thị có hướng
+
+Với quan hệ \(R\subseteq A\times A\), ta tạo đồ thị có hướng:
+
+- Mỗi phần tử của \(A\) là một đỉnh.
+- Có cung từ \(a\) đến \(b\) khi và chỉ khi \((a,b)\in R\).
+- Nếu \((a,a)\in R\), đỉnh \(a\) có một khuyên (cạnh đi từ đỉnh về chính nó).
+
+Với quan hệ \(\leq\) trên \(A=\{1,2,3\}\), các cung gồm:
+
+\[
+1\to1,\ 1\to2,\ 1\to3,\ 2\to2,\ 2\to3,\ 3\to3.
+\]
+
+Các cung này cho thấy chiều của quan hệ: \(1\leq2\) không đồng nghĩa \(2\leq1\). Đồ thị có hướng giữ được thông tin thứ tự của cặp.
+
+### Quan hệ giữa hai tập: đồ thị hai phía
+
+Với \(R\subseteq A\times B\), có thể dùng **đồ thị hai phía**:
+
+- Chia đỉnh thành hai nhóm rời nhau: một nhóm cho \(A\), một nhóm cho \(B\).
+- Mỗi cặp \((a,b)\in R\) tạo một cạnh nối đỉnh \(a\) ở nhóm \(A\) với đỉnh \(b\) ở nhóm \(B\).
+
+Với quan hệ sinh viên đăng ký môn học, các đỉnh phía trái là sinh viên, phía phải là môn học. Cạnh nối một sinh viên với môn học khi sinh viên đã đăng ký môn đó. Đồ thị này không cần hướng nếu chỉ mô tả việc đăng ký; nếu muốn phân biệt vai trò nguồn và đích, có thể dùng cung từ sinh viên đến môn học.
+
+## 5. Một quan hệ qua cả ba cách biểu diễn
+
+Xét tập:
+
+\[
+A=\{1,2,3\}
+\]
+
+và quan hệ \(R\) được định nghĩa bởi \(xRy\) khi \(x\leq y\). Ta có thể biểu diễn cùng một quan hệ theo ba cách.
+
+**Danh sách cặp:**
+
+\[
+R=\{(1,1),(1,2),(1,3),(2,2),(2,3),(3,3)\}.
+\]
+
+**Ma trận quan hệ:**
+
+\[
+M_R=
+\begin{bmatrix}
+1&1&1\\
+0&1&1\\
+0&0&1
+\end{bmatrix}.
+\]
+
+**Đồ thị có hướng:** ba đỉnh \(1,2,3\), mỗi đỉnh có khuyên; ngoài ra có cung \(1\to2\), \(1\to3\), \(2\to3\).
+
+Từ danh sách cặp, ta điền ma trận bằng cách đặt \(1\) tại ô ứng với từng cặp và \(0\) ở những ô còn lại. Từ ma trận, ta vẽ cung cho từng ô có giá trị \(1\). Ngược lại, mỗi cung trong đồ thị cho ta một cặp của quan hệ. Ba cách biểu diễn chứa cùng thông tin; chúng chỉ khác cách tổ chức và hiển thị.
+
+## 6. Nhận biết tính chất quan hệ từ ma trận và đồ thị
+
+Với quan hệ \(R\) trên một tập \(A\), một số tính chất có thể quan sát trực tiếp trên ma trận vuông hoặc đồ thị có hướng.
+
+### Phản xạ
+
+Quan hệ \(R\) **phản xạ** nếu:
+
+\[
+\forall a\in A,\ (a,a)\in R.
+\]
+
+- Trong ma trận: mọi phần tử trên đường chéo chính đều bằng \(1\).
+- Trong đồ thị: mỗi đỉnh đều có khuyên.
+
+### Phi phản xạ
+
+Quan hệ \(R\) **phi phản xạ** nếu:
+
+\[
+\forall a\in A,\ (a,a)\notin R.
+\]
+
+- Trong ma trận: mọi phần tử trên đường chéo chính đều bằng \(0\).
+- Trong đồ thị: không có đỉnh nào có khuyên.
+
+### Đối xứng
+
+Quan hệ \(R\) **đối xứng** nếu:
+
+\[
+\forall a,b\in A,\ aRb\Rightarrow bRa.
+\]
+
+- Trong ma trận: \(M_R=M_R^T\), tức ma trận bằng ma trận chuyển vị.
+- Trong đồ thị: mỗi cung \(a\to b\) phải có cung ngược \(b\to a\).
+
+### Phản đối xứng
+
+Quan hệ \(R\) **phản đối xứng** nếu:
+
+\[
+\forall a,b\in A,\ (aRb\land bRa)\Rightarrow a=b.
+\]
+
+- Trong ma trận: với hai chỉ số khác nhau \(i\neq j\), không thể đồng thời có \(M_{ij}=1\) và \(M_{ji}=1\).
+- Trong đồ thị: giữa hai đỉnh khác nhau không có đồng thời hai cung ngược chiều.
+
+Phản đối xứng không có nghĩa là không có cung ngược chiều trong mọi trường hợp; điều kiện cho phép cặp \((a,a)\) vì hai phần tử khi đó bằng nhau.
+
+### Bắc cầu
+
+Quan hệ \(R\) **bắc cầu** nếu:
+
+\[
+\forall a,b,c\in A,\ (aRb\land bRc)\Rightarrow aRc.
+\]
+
+- Trong đồ thị: nếu có cung \(a\to b\) và \(b\to c\), phải có cung \(a\to c\).
+- Trong ma trận: nếu \(M_{ij}=1\) và \(M_{jk}=1\), thì \(M_{ik}\) phải bằng \(1\), với mọi \(i,j,k\).
+
+Với quan hệ \(\leq\) ở ví dụ trước, ta thấy nếu \(1\to2\) và \(2\to3\) thì cũng có \(1\to3\). Ma trận và đồ thị đều thể hiện tính bắc cầu này.
+
+### Quan hệ tương đương và quan hệ thứ tự bộ phận
+
+Một quan hệ tương đương là quan hệ phản xạ, đối xứng và bắc cầu. Một quan hệ thứ tự bộ phận là quan hệ phản xạ, phản đối xứng và bắc cầu. Khi cần phân loại quan hệ, hãy kiểm tra đúng các tính chất trên; không thể suy ra một tính chất chỉ từ hình dạng tổng quát của đồ thị.
+
+## 7. Các phép toán ma trận liên quan đến quan hệ
+
+Ma trận Boolean cho phép chuyển một số phép toán quan hệ thành phép toán trên ma trận.
+
+### Quan hệ ngược
+
+Quan hệ ngược của \(R\subseteq A\times B\) là:
+
+\[
+R^{-1}=\{(b,a)\mid(a,b)\in R\}\subseteq B\times A.
+\]
+
+Ma trận của quan hệ ngược là ma trận chuyển vị:
+
+\[
+M_{R^{-1}}=M_R^T.
+\]
+
+Việc chuyển vị đổi vai trò hàng và cột, tương ứng với việc đảo chiều mỗi cặp.
+
+### Hợp và giao
+
+Nếu hai quan hệ \(R,S\) cùng có tập nguồn, tập đích và cùng thứ tự liệt kê phần tử, ma trận của hợp và giao được tính theo từng ô:
+
+\[
+\begin{aligned}
+M_{R\cup S}&=M_R\lor M_S,\\
+M_{R\cap S}&=M_R\land M_S.
+\end{aligned}
+\]
+
+Ở đây \(\lor\) và \(\land\) là phép OR và AND Boolean trên từng cặp ô tương ứng.
+
+### Hợp thành quan hệ
+
+Cho \(R\subseteq A\times B\) và \(S\subseteq B\times C\). Hợp thành \(S\circ R\) được định nghĩa:
+
+\[
+S\circ R=
+\{(a,c)\mid \exists b\in B:\ aRb\land bSc\}.
+\]
+
+Nếu \(M_R\) có kích thước \(m\times n\) và \(M_S\) có kích thước \(n\times p\), ma trận của hợp thành được tính bằng **tích Boolean**:
+
+\[
+(M_{S\circ R})_{ik}
+=\bigvee_{j=1}^{n}
+\big((M_R)_{ij}\land(M_S)_{jk}\big).
+\]
+
+Nói cách khác, ô \((i,k)\) bằng \(1\) nếu tồn tại ít nhất một chỉ số trung gian \(j\) sao cho cả hai quan hệ nối được qua \(b_j\). Phép OR thay cho phép cộng và phép AND thay cho phép nhân số học thông thường.
+
+Với quan hệ \(R\) trên một tập, hợp thành \(R\circ R\) mô tả các cặp có một đường đi gồm hai cung. Điều này hữu ích khi nghiên cứu đường đi, khả năng đạt tới và bao đóng bắc cầu.
+
+## 8. Ma trận kề và khả năng đạt tới
+
+Khi quan hệ được biểu diễn bằng đồ thị có hướng trên tập \(A\), ma trận quan hệ cũng chính là **ma trận kề** của đồ thị theo quy ước hàng là đỉnh xuất phát, cột là đỉnh đích:
+
+\[
+M_{ij}=1\iff \text{có cung }a_i\to a_j.
+\]
+
+Ma trận kề hỗ trợ kiểm tra trực tiếp cung giữa hai đỉnh. Tích Boolean của ma trận với chính nó cho biết có đường đi độ dài hai giữa các cặp đỉnh hay không. Để xác định khả năng đạt tới, ta có thể lấy hợp Boolean của ma trận kề, các lũy thừa Boolean tiếp theo và tiếp tục cho đến khi không còn ô nào thay đổi. Kết quả đánh dấu các cặp đỉnh có đường đi độ dài dương nối chúng.
+
+Trong bài toán mạng xã hội, một cung \(u\to v\) có thể biểu diễn việc \(u\) theo dõi \(v\). Quan hệ theo dõi thường không đối xứng: \(u\) theo dõi \(v\) không bắt buộc \(v\) theo dõi lại \(u\). Ma trận kề hoặc danh sách kề giúp tìm người mà một tài khoản đang theo dõi, và các thuật toán trên đồ thị có thể tìm những tài khoản có thể tiếp cận qua nhiều bước.
+
+Với đồ thị thưa, **danh sách kề** thường tiết kiệm bộ nhớ hơn ma trận kề. Nếu có \(n\) đỉnh và \(m\) cung, danh sách kề thường cần không gian tỷ lệ \(O(n+m)\), trong khi ma trận kề cần \(O(n^2)\). Ma trận có lợi khi đồ thị dày hoặc cần kiểm tra cung rất thường xuyên.
+
+## 9. Chọn cách biểu diễn phù hợp
+
+| Cách biểu diễn | Phù hợp khi | Điểm cần lưu ý |
 |---|---|---|
-| Bảng cặp | Những cặp thuộc quan hệ | Dễ nhập, trao đổi và liệt kê cặp có mặt |
-| Ma trận | Một ô cho mỗi cặp có thể có | Dễ kiểm tra một cặp bằng chỉ số hàng, cột |
-| Danh sách kề | Với mỗi nguồn, các đích liên quan | Dễ duyệt những liên hệ đi ra từ một đối tượng |
-| Hình đồ thị | Đỉnh và cạnh theo bố trí trực quan | Dễ nhận ra mẫu kết nối trong ví dụ nhỏ |
+| Danh sách cặp | Quan hệ thưa, cần liệt kê chính xác các cặp tồn tại | Tra cứu một cặp có thể phải tìm kiếm nếu không có chỉ mục |
+| Bảng hai chiều | Muốn trình bày, đối chiếu hoặc tra cứu trực quan với tập nhỏ | Bảng lớn có nhiều ô trống |
+| Ma trận Boolean | Tập hữu hạn có thứ tự rõ, cần kiểm tra cặp nhanh hoặc thực hiện phép toán Boolean | Cần \(m\times n\) ô; phải giữ đúng thứ tự hàng và cột |
+| Đồ thị có hướng | Quan hệ trên một tập, cần nhìn luồng liên kết hoặc đường đi | Đồ thị lớn có thể khó quan sát trực tiếp |
+| Đồ thị hai phía | Quan hệ giữa hai loại đối tượng khác nhau | Cần phân biệt hai nhóm đỉnh |
 
-Nếu có \(m\) đối tượng hàng và \(n\) đối tượng cột, ma trận dùng \(mn\) ô. Một bảng cặp chỉ cần ghi các cặp có mặt, cùng thông tin miền. Với quan hệ có ít cặp so với \(mn\), lựa chọn này có thể tránh việc ghi nhiều ô 0.
+Không có một cách biểu diễn tốt nhất cho mọi bài toán. Việc lựa chọn phụ thuộc vào số lượng phần tử, mật độ quan hệ, thao tác cần thực hiện và nhu cầu trình bày.
 
-Trong mô hình mảng với ánh xạ nhãn sang chỉ số đã có, kiểm tra một ô ma trận là truy cập trực tiếp. Trong bảng cặp chưa có chỉ mục, có thể phải tìm qua nhiều dòng. Danh sách kề giúp lấy các đích của một nguồn mà không quét mọi cột; cách kiểm tra riêng một cặp còn phụ thuộc cấu trúc lưu danh sách đó.
+## 10. Quy trình chuyển đổi giữa các biểu diễn
 
-Hình vẽ phù hợp cho hiểu và trao đổi ý tưởng. Để máy tính xử lý, vẫn cần một biểu diễn dữ liệu có quy tắc mã hóa rõ ràng.
+Khi được giao một quan hệ hữu hạn, có thể thực hiện theo trình tự:
 
-## 14. Những lỗi thường gặp
+1. Xác định tập nguồn \(A\), tập đích \(B\), và thứ tự liệt kê phần tử của mỗi tập.
+2. Viết quan hệ dưới dạng tập các cặp có thứ tự.
+3. Lập bảng hai chiều; đánh dấu ô tương ứng với từng cặp thuộc quan hệ.
+4. Chuyển bảng thành ma trận bằng cách thay “có” bằng \(1\), “không” bằng \(0\).
+5. Nếu \(A=B\), vẽ một đỉnh cho mỗi phần tử và một cung cho mỗi cặp. Nếu \(A\neq B\), cân nhắc đồ thị hai phía.
+6. Kiểm tra lại một số cặp có và không thuộc quan hệ để chắc chắn chiều hàng/cột và chiều cung không bị đảo.
+7. Dựa trên ma trận hoặc đồ thị để kiểm tra các tính chất cần quan tâm.
 
-### Đảo hàng và cột
+## 11. Những lỗi thường gặp
 
-Nếu hàng là nguồn, cột là đích, ô hàng \(a\), cột \(b\) biểu diễn \(aRb\). Đọc ngược sẽ thay quan hệ bằng chiều đảo trong những trường hợp không đối xứng.
+- **Đảo cặp có thứ tự:** từ \((a,b)\in R\) không thể tự suy ra \((b,a)\in R\).
+- **Đổi quy ước hàng và cột giữa chừng:** nếu hàng là phần tử nguồn, cột phải là phần tử đích trong toàn bộ ma trận.
+- **Quên cặp trên đường chéo:** với quan hệ trên một tập, \((a,a)\) có thể thuộc quan hệ và phải được biểu diễn bằng phần tử đường chéo hoặc khuyên.
+- **Nhầm ma trận đối xứng với phản đối xứng:** ma trận đối xứng thể hiện quan hệ đối xứng; phản đối xứng yêu cầu không có hai chiều giữa hai phần tử khác nhau.
+- **Coi một đường đi là một cung:** trong quan hệ bắc cầu, nếu có đường đi dài hai thì phải có cung trực tiếp giữa hai đầu; chỉ có đường đi chưa đủ để khẳng định cặp đầu cuối thuộc quan hệ.
+- **Bỏ qua tập đích khi lấy phần bù hoặc lập ma trận:** với quan hệ giữa hai tập khác nhau, số hàng và cột có thể khác nhau.
 
-### Bỏ đỉnh không có cạnh
+## 12. Bài tập tự kiểm tra
 
-Một đối tượng thuộc miền vẫn cần được giữ dù nó không xuất hiện trong cặp nào. Miền không được suy hoàn toàn từ các cặp đã ghi.
-
-### Vẽ cạnh không hướng cho quan hệ bất kỳ
-
-Một đường không hướng thường gợi hai chiều được đối xử như nhau. Với quan hệ không đối xứng, cần mũi tên để giữ đúng thông tin. Nếu dùng cạnh không hướng cho quan hệ đối xứng, phải nói rõ quy ước đó.
-
-### Nhầm đường đi với cặp thuộc quan hệ
-
-Có đường đi \(a\rightarrow b\rightarrow c\) chưa bảo đảm cạnh \(a\rightarrow c\). Tính bắc cầu, nếu cần, là một điều kiện phải kiểm tra hoặc chứng minh.
-
-### Quên khuyên
-
-Một cặp \((a,a)\) không xuất hiện như một đường nối hai đỉnh khác nhau, nhưng vẫn là cạnh có ý nghĩa và ô 1 trên đường chéo.
-
-### Đọc ma trận mà không giữ nhãn
-
-Hai ma trận số khác nhau có thể biểu diễn cùng quan hệ dưới hai thứ tự nhãn. Hai ma trận số giống nhau cũng có thể biểu diễn các quan hệ trên những đối tượng khác nhau. Cần đọc cả dữ liệu nhãn lẫn ô số.
-
-## 15. Bài tập có lời giải
-
-### Bài 1: Từ cặp sang ma trận
-
-Cho \(X=\{1,2\}\), theo thứ tự 1, 2, và \(R=\{(1,2),(2,2)\}\). Viết ma trận và mô tả đồ thị.
-
-**Lời giải:**
+Cho \(A=\{1,2,3\}\) và quan hệ:
 
 \[
-M_R=\begin{pmatrix}0&1\\0&1\end{pmatrix}.
+R=\{(1,1),(1,2),(2,1),(2,2),(3,3)\}.
 \]
 
-Đồ thị có cạnh \(1\rightarrow2\) và một khuyên tại 2.
+**Bài 1.** Viết ma trận quan hệ \(M_R\) theo thứ tự phần tử \(1,2,3\) cho cả hàng và cột.
 
-### Bài 2: Từ ma trận chữ nhật sang cặp
+**Bài 2.** Mô tả đồ thị có hướng của \(R\), bao gồm các khuyên và cung giữa những đỉnh khác nhau.
 
-Cho hàng là \(a,b\), cột là \(x,y,z\), với:
+**Bài 3.** Quan hệ \(R\) có phản xạ không? Có đối xứng không? Có phản đối xứng không?
 
-\[
-M=\begin{pmatrix}1&0&1\\0&1&0\end{pmatrix}.
+**Bài 4.** Quan hệ \(R\) có bắc cầu không? Kiểm tra các cặp cung nối tiếp và đối chiếu với cung trực tiếp.
+
+**Bài 5.** Cho \(B=\{a,b\}\) và \(S=\{(1,a),(2,a),(2,b),(3,b)\}\subseteq A\times B\). Viết ma trận của \(S\) theo thứ tự hàng \(1,2,3\) và cột \(a,b\).
+
+### Đáp án gợi ý
+
+1. \[
+M_R=
+\begin{bmatrix}
+1&1&0\\
+1&1&0\\
+0&0&1
+\end{bmatrix}.
+\]
+2. Có khuyên tại cả ba đỉnh; giữa hai đỉnh \(1\) và \(2\) có hai cung \(1\to2\) và \(2\to1\); không có cung nối đỉnh \(3\) với hai đỉnh còn lại.
+3. Phản xạ: có, vì cả ba cặp \((1,1),(2,2),(3,3)\) đều thuộc \(R\). Đối xứng: có, vì \((1,2)\) đi kèm \((2,1)\), các cặp trên đường chéo tự đảo. Phản đối xứng: không, vì \(1\neq2\) nhưng cả \(1R2\) và \(2R1\) đều đúng.
+4. Có. Các cung nối tiếp khác nhau chỉ xuất hiện trong nhóm đỉnh \(1,2\); mọi cặp đầu cuối cần thiết đều có cung tương ứng, còn các khuyên không tạo ra cặp thiếu. Do đó \(R\) bắc cầu.
+5. \[
+M_S=
+\begin{bmatrix}
+1&0\\
+1&1\\
+0&1
+\end{bmatrix}.
 \]
 
-**Lời giải:** Quan hệ là \(\{(a,x),(a,z),(b,y)\}\). Ma trận \(2\times3\) mô tả quan hệ từ miền hai phần tử đến miền ba phần tử.
+## Kết luận
 
-### Bài 3: Hàng toàn 0
-
-Một đỉnh có hàng ma trận toàn 0. Có thể kết luận đỉnh cô lập không?
-
-**Lời giải:** Chưa. Hàng toàn 0 chỉ nói không có cạnh đi ra. Phải kiểm tra cả cột để biết có cạnh đi vào hay không. Đỉnh cô lập cần cả hàng và cột toàn 0.
-
-### Bài 4: Đường đi hai cạnh
-
-Cho \(R=\{(a,b),(b,c)\}\). Việc có đường đi từ \(a\) đến \(c\) có làm \((a,c)\in R\) không?
-
-**Lời giải:** Không. Quan hệ được cho chỉ có hai cặp. Nếu muốn biểu diễn sự đi đến được qua đường đi, cần định nghĩa quan hệ tương ứng riêng. Quan hệ ban đầu này cũng không bắc cầu.
-
-### Bài 5: Trùng nhãn ở hai phía
-
-Với \(A=\{1,2\}\), \(B=\{1,3\}\), tại sao trong đồ thị hai phía cặp \((1,1)\) không được vẽ thành khuyên?
-
-**Lời giải:** Hai vị trí giữ hai vai trò: phần tử 1 của miền nguồn và phần tử 1 của miền đích. Đồ thị hai phía biểu diễn chúng bằng hai đỉnh theo vai trò, nên cạnh nối từ phía A sang phía B. Khuyên chỉ phù hợp nếu đã chọn biểu diễn trên một tập đỉnh chung theo mô hình khác.
-
-### Bài 6: Đếm quan hệ
-
-Có bao nhiêu quan hệ từ một tập 2 phần tử đến một tập 3 phần tử?
-
-**Lời giải:** Có 6 cặp có thể có. Mỗi cặp độc lập được chọn có hoặc không trong quan hệ, nên có \(2^6=64\) quan hệ.
-
-## 16. Kiểm tra tính nhất quán khi chuyển biểu diễn
-
-Hãy chọn một vài cặp cụ thể và đối chiếu: cặp thuộc bảng phải có ô 1 và cạnh đúng hướng; cặp không thuộc phải có ô 0 và không có cạnh tương ứng. Sau đó kiểm tra các khuyên, đối tượng không có cạnh và đầy đủ nhãn của hai miền.
-
-Quy tắc cốt lõi là giữ nguyên điều kiện \((a,b)\in R\). Khi hàng, cột, cặp và hướng cạnh cùng mã hóa đúng điều kiện đó, các biểu diễn trở thành những cách nhìn bổ sung của cùng một quan hệ.
+Một quan hệ là tập các cặp có thứ tự và có thể được biểu diễn bằng danh sách cặp, bảng hai chiều, ma trận Boolean hoặc đồ thị. Danh sách và bảng làm rõ từng liên kết; ma trận hỗ trợ tra cứu và phép toán Boolean; đồ thị cho thấy cấu trúc liên kết, chiều và đường đi. Với quan hệ trên một tập, đường chéo ma trận và các cung trong đồ thị giúp nhận biết phản xạ, đối xứng, phản đối xứng và bắc cầu. Chọn đúng biểu diễn giúp mô hình hóa quan hệ chính xác và triển khai thuật toán phù hợp với dữ liệu.

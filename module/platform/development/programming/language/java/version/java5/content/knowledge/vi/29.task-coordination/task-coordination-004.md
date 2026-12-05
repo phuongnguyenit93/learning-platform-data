@@ -1,377 +1,448 @@
 # CyclicBarrier và điểm hội tụ có thể tái sử dụng
 
-## 1. Bài toán: một nhóm phải cùng xong mỗi chặng
+## 1. CyclicBarrier dùng để làm gì?
 
-Giả sử hai tác vụ xử lý hai phần dữ liệu độc lập. Mỗi vòng gồm:
+Trong một số thuật toán song song, nhiều worker thực hiện phần công việc độc lập rồi cần dừng tại cùng một điểm để chờ các worker còn lại. Chỉ khi tất cả đã hoàn thành pha hiện tại, chúng mới được tiếp tục pha kế tiếp. Điểm đồng bộ đó thường được gọi là *barrier* (điểm hội tụ).
 
-1. Mỗi tác vụ tính kết quả cục bộ của vòng hiện tại.
-2. Chờ đủ cả hai kết quả.
-3. Tổng hợp kết quả vòng.
-4. Bắt đầu vòng sau.
+`CyclicBarrier` trong package `java.util.concurrent` cung cấp cơ chế này. Một số lượng party cố định cùng gọi `await()`. Mỗi party được giữ lại cho tới khi đủ số lần đến điểm hội tụ. Khi party cuối cùng đến, barrier được mở và các party tiếp tục. Sau khi một generation hoàn tất, barrier tự chuyển sang generation tiếp theo và có thể được sử dụng lại.
 
-Nếu tác vụ nhanh tự chuyển sang vòng sau, nó có thể ghi đè kết quả trước khi bên tổng hợp kịp đọc. Nếu chỉ đợi mọi tác vụ kết thúc ở cuối chương trình, ta lại không có điểm phối hợp giữa các vòng.
+`CyclicBarrier` có từ Java 5 và vẫn là API chuẩn hiện nay. Nó phù hợp với thuật toán lặp theo pha, mô phỏng, xử lý ma trận, tính toán song song và các tác vụ cần mọi worker hoàn thành một bước trước khi bắt đầu bước kế tiếp.
 
-`CyclicBarrier` tạo **điểm hội tụ (barrier)** cho một số lượng bên tham gia cố định. Tác vụ đến sớm dừng tại `await()`; khi đủ bên đến, cả nhóm được phép tiếp tục. Điểm hội tụ được dùng lại cho vòng kế tiếp sau một lần hội tụ thành công.
+Sau bài học, bạn có thể:
 
-Đây là API được giới thiệu từ Java 5 và vẫn còn phù hợp trên Java hiện đại. Các ví dụ trong bài chạy với Java 17+, không cần API thử nghiệm.
+- Tạo barrier với số party cố định và dùng lại qua nhiều generation.
+- Phân biệt `CyclicBarrier` với `CountDownLatch`.
+- Dùng barrier action để tổng hợp kết quả tại điểm hội tụ.
+- Hiểu arrival index và memory consistency effect.
+- Xử lý timeout, interrupt và trạng thái broken.
+- Thiết kế vòng lặp nhiều pha mà không để một worker bỏ qua barrier.
 
-## 2. Ba khái niệm: bên tham gia, lần đến và thế hệ
+## 2. Cách barrier hoạt động
 
-### Bên tham gia — party
-
-Constructor xác định số lần đến cần có cho mỗi đợt:
-
-```java
-CyclicBarrier barrier = new CyclicBarrier(3);
-```
-
-Đoạn minh họa cần import `java.util.concurrent.CyclicBarrier`.
-
-Số 3 nghĩa là mỗi thế hệ cần ba lời gọi `await()` đến điểm hội tụ. Barrier không tự tạo ba luồng, không gửi tác vụ vào executor và không lưu danh sách định danh những bên được phép đến. Ứng dụng phải bảo đảm đúng nhóm cùng tham gia theo giao thức.
-
-### Lần đến — arrival
-
-Gọi `await()` có hai vai trò cùng lúc: báo rằng bên này đã đến và đợi nếu vẫn còn thiếu bên khác.
+Giả sử có ba worker A, B và C. Mỗi worker thực hiện một phần việc rồi gọi `await()`:
 
 ```text
-A: làm phần A -> await -----+
-B: làm phần B -> await -----+--> đủ nhóm --> cùng được đi tiếp
-C: làm phần C -> await -----+
+Pha 1:
+Worker A: làm việc ---- await() ------------------- tiếp tục
+Worker B: làm việc ----------- await() ------------ tiếp tục
+Worker C: làm việc ---------------- await() ------- tiếp tục
+                                      |
+                         party cuối cùng đến
+                                      |
+                         barrier mở generation 1
+
+Pha 2:
+Worker A: làm việc ---- await() ------------------- tiếp tục
+Worker B: làm việc ----------- await() ------------ tiếp tục
+Worker C: làm việc ---------------- await() ------- tiếp tục
+                                      |
+                         barrier mở generation 2
 ```
 
-Bên đến cuối kích hoạt việc hoàn tất điểm hội tụ. Không có yêu cầu các luồng phải được bộ lập lịch cho chạy ngay cùng một thời điểm sau đó.
+Mỗi lần tất cả party đến barrier được gọi là một *generation*. Khi generation hiện tại mở thành công, barrier tự chuẩn bị cho generation tiếp theo. Vì vậy, trong vòng lặp, mỗi worker thường gọi `await()` đúng một lần cho mỗi pha.
 
-### Thế hệ — generation
+Barrier không thực hiện công việc thay cho worker và cũng không phân phối task. Nó chỉ đồng bộ các party tại điểm hội tụ. Các worker vẫn phải được khởi chạy và quản lý bởi `Thread`, `ExecutorService` hoặc cơ chế thực thi khác.
 
-Mỗi đợt hội tụ thuộc một thế hệ. Sau khi thế hệ hiện tại hoàn tất bình thường, barrier chuyển sang thế hệ mới và lại đợi đủ số bên.
+### 2.1. Số party phải phù hợp với số worker tham gia
 
-```text
-Thế hệ 1: đủ P bên -> hoàn tất
-Thế hệ 2: đủ P bên -> hoàn tất
-Thế hệ 3: đủ P bên -> hoàn tất
-```
-
-Không cần gọi `reset()` sau mỗi vòng thành công. Chữ “cyclic” thể hiện chính khả năng tự lặp lại này.
-
-## 3. Barrier action nằm giữa hai chặng
-
-Có thể cung cấp một hành động tổng hợp khi tạo barrier:
+Khởi tạo barrier với số party là số lần đến cần thiết để mở một generation:
 
 ```java
-CyclicBarrier barrier = new CyclicBarrier(3, () -> {
-    System.out.println("All parties reached this stage");
-});
-```
-
-Đây là đoạn minh họa, không phải chương trình độc lập. Barrier action:
-
-- Chạy một lần khi đủ bên của thế hệ hiện tại.
-- Do luồng đến cuối thực hiện.
-- Hoàn tất trước khi các bên được thả khỏi lần `await()` thành công ấy.
-
-Nhờ vị trí này, action phù hợp với việc gộp các kết quả cục bộ, đổi vai trò hai bộ đệm hoặc cập nhật một điều kiện dừng chung.
-
-Nên giữ action ngắn, có thời gian hoàn thành dự đoán được. Nếu action chờ một công việc chỉ được các bên thực hiện **sau** barrier, cả nhóm có thể mắc kẹt: họ đang đợi action kết thúc để đi tiếp.
-
-Các bảo đảm về điểm hội tụ và hành động tùy chọn được mô tả trong [CyclicBarrier](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CyclicBarrier.html).
-
-## 4. Ví dụ chạy đủ ba vòng với cùng một barrier
-
-Hai tác vụ đọc hai hàng dữ liệu. Ở vòng thứ k, mỗi tác vụ đưa giá trị cột k vào ô kết quả riêng. Barrier action cộng hai ô rồi ghi kết quả của vòng đó.
-
-Lưu thành `ReusableBarrierDemo.java`:
-
-```java
-import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
-public class ReusableBarrierDemo {
-    public static void main(String[] args) throws Exception {
-        int[][] input = {
-                {2, 4, 6},
-                {3, 6, 9}
-        };
-        int parties = input.length;
-        int rounds = input[0].length;
-        int[] partials = new int[parties];
-        int[] totals = new int[rounds];
-        AtomicInteger nextRound = new AtomicInteger();
-
-        CyclicBarrier barrier = new CyclicBarrier(parties, () -> {
-            int round = nextRound.getAndIncrement();
-            int total = 0;
-            for (int value : partials) {
-                total += value;
-            }
-            totals[round] = total;
-            System.out.println("Stage " + (round + 1)
-                    + " total: " + total);
-        });
-
-        ExecutorService pool = Executors.newFixedThreadPool(parties);
-        List<Future<Void>> futures = new ArrayList<>();
-
-        try {
-            for (int i = 0; i < parties; i++) {
-                final int worker = i;
-                futures.add(pool.submit(() -> {
-                    for (int round = 0; round < rounds; round++) {
-                        partials[worker] = input[worker][round];
-                        barrier.await(10, TimeUnit.SECONDS);
-                    }
-                    return (Void) null;
-                }));
-            }
-
-            for (Future<Void> future : futures) {
-                future.get();
-            }
-            System.out.println("Stages stored: " + totals.length);
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-}
+int workerCount = 3;
+CyclicBarrier barrier = new CyclicBarrier(workerCount);
 ```
 
-Chạy:
+Trong thiết kế thông thường, mỗi worker là một party và gọi `await()` một lần trong mỗi generation. `CyclicBarrier` không đăng ký danh tính thread; nó đếm số party đến. Ứng dụng phải bảo đảm đúng số worker tham gia giao thức.
 
-```shell
-javac ReusableBarrierDemo.java
-java ReusableBarrierDemo
-```
+Nếu một party không bao giờ đến, các party còn lại sẽ chờ. Không cấu hình barrier với số party lớn hơn số task có thể thực thi đồng thời trong pool: nếu mọi worker đang chạy đều chờ ở barrier trong khi các task còn lại chưa được scheduler chạy, hệ thống có thể deadlock. Với mô hình một task cho mỗi party, kích thước pool phải đủ để các party cùng có cơ hội chạy.
 
-Stdout khi các tác vụ chạy thành công trong thời hạn:
+## 3. Tạo và sử dụng CyclicBarrier
 
-```text
-Stage 1 total: 5
-Stage 2 total: 10
-Stage 3 total: 15
-Stages stored: 3
-```
-
-Phân tích vòng đầu:
-
-1. Tác vụ 0 ghi 2 vào `partials[0]`.
-2. Tác vụ 1 ghi 3 vào `partials[1]`.
-3. Ai đến trước chờ; người đến cuối thực hiện action.
-4. Action đọc hai ô, tính 5 và lưu vào `totals[0]`.
-5. Sau khi action xong, hai tác vụ mới tiếp tục ghi dữ liệu vòng hai.
-
-Không có thứ tự cố định giữa hai lần ghi cục bộ. Điều cố định là action chỉ đọc sau khi đủ hai bên đến, và không bên nào bước qua điểm hội tụ trước khi action xong.
-
-Cùng đối tượng `barrier` được gọi ba lần từ mỗi tác vụ. Không có lệnh `reset()` giữa các vòng.
-
-Các `Future.get()` cuối chương trình đợi vòng đời tác vụ và nhận lỗi nếu tác vụ thất bại. Chúng phục vụ mục đích khác với barrier: barrier phối hợp **bên trong** quá trình nhiều vòng.
-
-## 5. Vì sao action đọc được kết quả cục bộ?
-
-Không chỉ đếm số bên, barrier còn có hợp đồng về thứ tự bộ nhớ. Các hành động trước khi một bên gọi `await()` xảy ra-trước (happens-before) hành động trong barrier action; action lại xảy ra-trước công việc sau lần `await()` thành công tương ứng của các bên.
-
-Với ví dụ trên, giao thức là:
-
-```text
-Ghi partials cho vòng hiện tại
-               |
-             await
-               |
-      action đọc và tổng hợp
-               |
-        await trả về thành công
-               |
-        ghi dữ liệu vòng sau
-```
-
-Điều này không cho phép tùy ý chia sẻ mọi dữ liệu:
-
-- Mỗi tác vụ ghi một phần tử riêng của `partials`.
-- Không có người ngoài giao thức sửa `partials`.
-- Đọc tổng hợp nằm trong action.
-- Tác vụ không sửa phần tử của vòng sau trước khi được thả.
-
-Nếu hai tác vụ cùng sửa một `ArrayList` không có bảo vệ, việc cuối vòng có barrier không sửa lại những lần cập nhật đã đua nhau. Cần đồng bộ đúng cả những truy cập xảy ra trong cùng một chặng.
-
-Nếu thuật toán cần đọc dữ liệu cũ đồng thời ghi dữ liệu mới, có thể cần hai bộ đệm riêng. Barrier không tự biến đọc–ghi trên cùng bộ đệm thành an toàn chỉ vì có một điểm chờ ở cuối vòng.
-
-## 6. await trả về chỉ số đến, không phải kết quả tính toán
-
-`await()` trả về một `int` là **chỉ số đến (arrival index)**:
-
-- Bên đến đầu nhận `parties - 1`.
-- Bên đến cuối nhận 0.
-
-Có thể dùng để chọn một bên thực hiện công việc sau khi được thả:
+Hai constructor chính:
 
 ```java
-int arrivalIndex = barrier.await();
-if (arrivalIndex == 0) {
-    // Công việc chỉ dành cho một bên, sau điểm hội tụ.
-}
+new CyclicBarrier(int parties)
+new CyclicBarrier(int parties, Runnable barrierAction)
 ```
 
-Đoạn này cần xử lý hoặc khai báo các ngoại lệ của `await()` khi đưa vào phương thức.
+- `parties`: số party phải gọi `await()` để mở barrier.
+- `barrierAction`: hành động tùy chọn được chạy một lần khi party cuối cùng đến, trước khi các party được giải phóng.
 
-Điểm cần lưu ý: các bên khác cũng đã được thả và có thể chạy tiếp trong lúc khối `if` còn đang chạy. Nếu kết quả khối này phải sẵn sàng **trước khi bất kỳ bên nào làm chặng tiếp**, hãy đặt nó trong barrier action hoặc thiết kế thêm một điểm hội tụ.
+`parties` phải lớn hơn 0; giá trị không hợp lệ sẽ gây `IllegalArgumentException`.
 
-Chỉ số đến không phải mã định danh luồng ổn định. Luồng đến cuối vòng này có thể đến đầu vòng sau; không dùng chỉ số để gắn cố định quyền sở hữu dữ liệu qua các vòng.
-
-## 7. Khi một thế hệ bị phá vỡ
-
-Một điểm hội tụ chỉ có ý nghĩa khi đủ nhóm và mọi bên đồng ý tiếp tục theo cùng giao thức. Nếu một bên không thể tiếp tục chờ bình thường, barrier có cơ chế **phá vỡ (broken)** thế hệ.
-
-| Sự kiện | Phản ứng điển hình |
-| --- | --- |
-| Một bên bị ngắt khi chờ | Bên đó nhận InterruptedException; nhóm chờ bị ảnh hưởng |
-| Một bên hết thời gian chờ | Bên đó nhận TimeoutException; các bên khác có thể nhận BrokenBarrierException |
-| Barrier action ném ngoại lệ | Luồng chạy action nhận ngoại lệ đó; các bên chờ khác thấy barrier bị phá vỡ |
-| Có lời gọi reset khi người khác đang chờ | Những bên đang chờ không được coi là qua chặng thành công |
-| Gọi await khi barrier vẫn broken | Nhận BrokenBarrierException |
-
-Các tình huống ngắt xảy ra sát lúc thế hệ chuyển tiếp có thể có thứ tự khác nhau theo hợp đồng; đừng suy luận rằng mọi bên luôn nhận cùng một loại ngoại lệ.
-
-Một lỗi nghiệp vụ xảy ra **trước khi tác vụ gọi await** không tự báo cho barrier. Tác vụ đó có thể đã rời khỏi nhóm, trong khi những người còn lại vẫn đợi đủ số bên. Cần kế hoạch xử lý ở tầng điều phối: thời hạn, thu lỗi, yêu cầu hủy các tác vụ còn lại và dừng đợt xử lý.
-
-Trong ví dụ trước, thời hạn 10 giây giới hạn mỗi lần đợi barrier, và `finally` yêu cầu ngắt các tác vụ còn lại khi rời khối xử lý. Đây là lựa chọn cho thí nghiệm; ứng dụng thực tế phải chọn thời hạn theo khối lượng việc và có cách dừng tác vụ hợp tác với ngắt.
-
-Không bắt `BrokenBarrierException` rồi giả vờ rằng nhóm đã hội tụ thành công. Dữ liệu của thế hệ lỗi có thể chưa đầy đủ.
-
-## 8. Thí nghiệm timeout và tái sử dụng sau reset có kiểm soát
-
-Đầu tiên chỉ main đến một barrier cần hai bên. Hết thời gian đợi làm nó broken. Sau khi xác nhận không có ai đang dùng thế hệ cũ, chương trình reset rồi tạo một nhóm đủ hai bên.
-
-Lưu thành `BarrierRecoveryDemo.java`:
+Ví dụ tối giản với ba thread:
 
 ```java
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 
-public class BarrierRecoveryDemo {
-    public static void main(String[] args) throws Exception {
-        CyclicBarrier barrier = new CyclicBarrier(2);
+public class BasicBarrierDemo {
+    public static void main(String[] args) {
+        final CyclicBarrier barrier = new CyclicBarrier(3);
 
-        try {
-            barrier.await(0, TimeUnit.NANOSECONDS);
-        } catch (TimeoutException e) {
-            System.out.println("Timed out: true");
+        for (int i = 0; i < 3; i++) {
+            final int workerId = i;
+            new Thread(new Runnable() {
+                public void run() {
+                    doWork(workerId);
+                    try {
+                        int arrivalIndex = barrier.await();
+                        System.out.println("Worker " + workerId
+                                + " passed barrier, index=" + arrivalIndex);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    } catch (BrokenBarrierException ex) {
+                        System.err.println("Barrier was broken");
+                    }
+                }
+            }).start();
         }
+    }
 
-        System.out.println("Broken: " + barrier.isBroken());
-
-        try {
-            barrier.await();
-        } catch (BrokenBarrierException e) {
-            System.out.println("Old generation rejected: true");
-        }
-
-        barrier.reset();
-        AtomicReference<Throwable> failure = new AtomicReference<>();
-
-        Thread partner = new Thread(() -> {
-            try {
-                barrier.await(10, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                failure.set(e);
-            } catch (BrokenBarrierException | TimeoutException e) {
-                failure.set(e);
-            }
-        });
-
-        partner.start();
-        barrier.await(10, TimeUnit.SECONDS);
-        partner.join();
-
-        if (failure.get() != null) {
-            throw new IllegalStateException(failure.get());
-        }
-        System.out.println("Recovered: " + !barrier.isBroken());
+    private static void doWork(int workerId) {
+        System.out.println("Worker " + workerId + " finished its phase");
     }
 }
 ```
 
-Chạy:
+Mỗi worker in thông báo hoàn tất phần việc rồi chờ tại barrier. Chỉ khi đủ ba party đến, các lời gọi `await()` mới có thể trả về thành công.
 
-```shell
-javac BarrierRecoveryDemo.java
-java BarrierRecoveryDemo
+`await()` có thể ném `InterruptedException` hoặc `BrokenBarrierException`. Code phải xác định chính sách dừng khi một party bị interrupt hoặc generation bị phá vỡ; không nên bỏ qua exception rồi tiếp tục vòng lặp như thể barrier vẫn bình thường.
+
+## 4. Barrier có thể tái sử dụng qua nhiều generation
+
+Điểm khác biệt quan trọng của `CyclicBarrier` là sau khi một generation hoàn tất, barrier tự động trở về trạng thái sẵn sàng cho lần hội tụ tiếp theo. Không cần gọi `reset()` sau mỗi pha bình thường.
+
+Ví dụ, mỗi worker thực hiện bốn vòng:
+
+```java
+for (int round = 1; round <= 4; round++) {
+    calculateRound(round);
+    barrier.await();
+    continueNextRound(round);
+}
 ```
 
-Stdout nếu nhóm sau reset hội tụ trong thời hạn:
+Ở mỗi vòng, tất cả party phải đi tới cùng một barrier. Khi generation mở, mỗi worker tiếp tục và có thể bắt đầu vòng kế tiếp. Nếu một worker thoát vòng lặp sớm hoặc bỏ qua `await()` ở một nhánh điều kiện, các worker khác có thể bị kẹt tại generation đó.
 
-```text
-Timed out: true
-Broken: true
-Old generation rejected: true
-Recovered: true
+### 4.1. Mỗi generation phải có cùng giao thức tham gia
+
+Một barrier được tạo với số party cố định. Với mỗi generation, cần bảo đảm:
+
+- Tất cả party dự kiến đều đến barrier.
+- Mỗi party chỉ đến một lần trong generation đó.
+- Các party cùng hiểu generation hiện tại đại diện cho pha công việc nào.
+- Không có nhánh lỗi âm thầm bỏ qua barrier trong khi các party khác vẫn chờ.
+
+Nếu số participant thay đổi theo từng pha, `CyclicBarrier` có thể không phải lựa chọn phù hợp; API `Phaser` được giới thiệu ở phiên bản Java sau cung cấp đăng ký/hủy đăng ký party linh hoạt hơn.
+
+## 5. Barrier action: công việc chạy khi party cuối cùng đến
+
+Constructor thứ hai cho phép cung cấp một `Runnable` làm barrier action. Action được thực thi bởi party cuối cùng đến barrier, trước khi các party đang chờ được giải phóng.
+
+Ứng dụng có thể dùng action để:
+
+- Tổng hợp kết quả do các worker tạo ra trong pha vừa kết thúc.
+- Tính dữ liệu chung cho pha tiếp theo.
+- Ghi nhận trạng thái hoàn tất của một vòng mô phỏng.
+- Cập nhật một snapshot kết quả trước khi tất cả worker tiếp tục.
+
+Ví dụ:
+
+```java
+import java.util.concurrent.CyclicBarrier;
+
+public class BarrierActionDemo {
+    public static void main(String[] args) {
+        final int[] partialResults = new int[3];
+
+        Runnable combine = new Runnable() {
+            public void run() {
+                int total = 0;
+                for (int value : partialResults) {
+                    total += value;
+                }
+                System.out.println("Combined result: " + total);
+            }
+        };
+
+        final CyclicBarrier barrier = new CyclicBarrier(3, combine);
+
+        // Mỗi worker ghi vào một ô riêng trước khi gọi await().
+        // Barrier action đọc các ô sau khi cả ba worker đã đến.
+    }
+}
 ```
 
-Timeout bằng 0 được chọn để tạo trạng thái lỗi ngay, khi chắc chắn chỉ có một bên và còn thiếu bên thứ hai; không phải mẫu thời hạn cho tác vụ thực tế.
+Barrier action được chạy đúng một lần cho mỗi generation mở thành công. Không có bảo đảm party cụ thể nào luôn là party cuối cùng; thread thực thi action phụ thuộc thứ tự đến.
 
-Reset trong thí nghiệm là an toàn để hiểu vì chương trình biết rõ không có tác vụ nào còn sử dụng thế hệ cũ. Trong một ứng dụng có nhiều bên đang chạy, cần thống nhất cách dừng/thử lại cả nhóm trước. Tạo một barrier mới cho đợt công việc mới thường dễ quản lý hơn việc cho các bên tự gọi reset độc lập.
+Giữ barrier action ngắn và không chặn. Không gọi `await()` trên chính barrier từ barrier action: action đang chạy như một phần của việc mở generation, việc chờ lại cùng barrier có thể làm các party không bao giờ được giải phóng. Cũng nên tránh gọi code bên ngoài có thể chờ ngược vào một worker đang cần barrier.
 
-Reset không giảm số bên cấu hình, không hồi sinh tác vụ đã chết và không hoàn tác dữ liệu nghiệp vụ mà tác vụ đã ghi.
+Nếu barrier action ném unchecked exception, generation bị đánh dấu broken. Party cuối cùng nhận exception từ action; các party khác đang chờ nhận `BrokenBarrierException`.
 
-## 9. Những nguyên nhân chờ vô hạn thường gặp
+## 6. Arrival index
 
-### Số bên lớn hơn khả năng chạy đồng thời
+`await()` trả về một số nguyên biểu diễn thứ tự đến của party trong generation:
 
-Barrier cần ba bên nhưng executor chỉ có hai luồng. Hai tác vụ đầu đều dừng tại barrier và giữ hai luồng; tác vụ thứ ba nằm trong hàng đợi, không thể chạy để đến.
+- Party đến đầu tiên nhận chỉ số `parties - 1`.
+- Party đến cuối cùng nhận chỉ số `0`.
 
-Đối với các tác vụ chặn như mô hình này, phải bảo đảm đủ khả năng chạy những bên cần hội tụ. Không suy ra điều đó chỉ từ số tác vụ đã submit.
+Chỉ số này có thể dùng để chọn một party làm việc phụ sau khi barrier mở:
 
-### Một nhánh bỏ qua await
+```java
+int arrivalIndex = barrier.await();
+if (arrivalIndex == 0) {
+    // Party cuối cùng đến có thể thực hiện một công việc tiếp theo.
+}
+```
 
-Nếu một bên `return`, ném lỗi hoặc có điều kiện bỏ qua vòng mà các bên khác vẫn chờ, số lần đến không đủ. Những bên tham gia phải thống nhất số vòng hoặc có giao thức dừng chung.
+Nếu công việc phải xảy ra trước khi các party khác tiếp tục, hãy đặt nó trong barrier action. Nếu thực hiện sau khi `await()` trả về, party khác cũng có thể đã bắt đầu chạy tiếp; không được coi arrival index là một cơ chế giữ các party còn lại lại.
 
-### Mỗi tác vụ có một barrier riêng
+## 7. Ví dụ tổng hợp: nhiều worker tính toán theo pha
 
-Ba đối tượng `new CyclicBarrier(3)` không tạo thành một nhóm ba bên. Tất cả bên của một điểm gặp phải dùng đúng đối tượng chung.
+Ví dụ sau dùng một pool có đúng số worker bằng số party. Mỗi worker tính một phần kết quả cho từng vòng, sau đó hội tụ. Barrier action tổng hợp các phần kết quả đã được ghi. Barrier được dùng lại qua nhiều vòng.
 
-### Người điều phối vô tình trở thành bên tham gia
+```java
+import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
-Nếu barrier cần ba tác vụ mà main cũng gọi `await()`, main có thể lấp một chỗ của thế hệ hiện tại. Một tác vụ thật đến sau có thể bị đẩy sang thế hệ tiếp theo, làm sai nhóm và chặng.
+public final class ParallelPhasesDemo {
+    public static void main(String[] args) {
+        final int workerCount = 3;
+        final int rounds = 4;
+        final int[] partialResults = new int[workerCount];
 
-Nếu main cũng cần tham gia hội tụ, phải tính nó vào mô hình từ đầu. Nếu chỉ muốn chờ kết thúc tác vụ, dùng cơ chế quản lý hoàn tất phù hợp.
+        Runnable combine = new Runnable() {
+            public void run() {
+                int total = 0;
+                for (int value : partialResults) {
+                    total += value;
+                }
+                System.out.println("Phase completed; total=" + total);
+            }
+        };
 
-### Giữ tài nguyên cần thiết cho bên chưa đến
+        final CyclicBarrier barrier =
+                new CyclicBarrier(workerCount, combine);
+        ExecutorService pool = Executors.newFixedThreadPool(workerCount);
 
-Một tác vụ giữ khóa rồi gọi `await()`; bên còn lại cần khóa đó để xong phần việc trước khi đến barrier. Hai yêu cầu tạo vòng chờ. Tương tự, đừng giữ giấy phép tài nguyên trong lúc chờ nếu bên còn thiếu cần chính giấy phép ấy để tiến triển.
+        for (int i = 0; i < workerCount; i++) {
+            final int workerId = i;
+            pool.execute(new Runnable() {
+                public void run() {
+                    for (int round = 1; round <= rounds; round++) {
+                        partialResults[workerId] =
+                                calculate(workerId, round);
 
-### Dùng số người chờ làm điều kiện chính xác
+                        try {
+                            int arrivalIndex =
+                                    barrier.await(30, TimeUnit.SECONDS);
+                            System.out.println("Worker " + workerId
+                                    + " passed round " + round
+                                    + ", arrivalIndex=" + arrivalIndex);
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        } catch (BrokenBarrierException ex) {
+                            System.err.println("Barrier broken for worker "
+                                    + workerId);
+                            return;
+                        } catch (TimeoutException ex) {
+                            System.err.println("Worker " + workerId
+                                    + " timed out at round " + round);
+                            return;
+                        }
+                    }
+                }
+            });
+        }
 
-`getNumberWaiting()` và `isBroken()` hữu ích để quan sát/chẩn đoán. Giá trị có thể thay đổi ngay sau khi đọc; chúng không thay thế giao thức hội tụ hay xử lý ngoại lệ.
+        pool.shutdown();
+        try {
+            if (!pool.awaitTermination(2, TimeUnit.MINUTES)) {
+                pool.shutdownNow();
+                if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
+                    System.err.println("Worker pool did not terminate");
+                }
+            }
+        } catch (InterruptedException ex) {
+            pool.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
 
-## 10. So với các lựa chọn gần nhau
+    private static int calculate(int workerId, int round) {
+        return (workerId + 1) * round;
+    }
+}
+```
 
-| Nhu cầu | Công cụ phù hợp để bắt đầu |
+Trong ví dụ:
+
+1. Mỗi worker ghi kết quả vào một phần tử riêng của `partialResults`.
+2. Mỗi worker gọi timed `await()` và chờ các worker khác.
+3. Khi party cuối cùng đến, `combine` đọc các phần tử và tính tổng.
+4. Barrier mở, các worker tiếp tục vòng kế tiếp.
+5. Quá trình lặp lại cho đến khi đủ bốn generation.
+
+Mảng `partialResults` được dùng chung nhưng mỗi worker chỉ ghi vào ô riêng trong một pha. Các thao tác ghi trước `await()` xảy ra trước barrier action theo memory consistency effect của `CyclicBarrier`. Barrier action chạy trước khi các worker tiếp tục sau `await()`. Vì thế action có thể đọc kết quả của tất cả worker trong pha tương ứng mà không cần thêm một lock chỉ để công bố các phần tử mảng trong ví dụ này.
+
+Thứ tự các dòng log sau `await()` không cố định. Barrier chỉ bảo đảm các party đã hội tụ và barrier action đã hoàn tất trước khi chúng tiếp tục; nó không sắp xếp thứ tự thực thi sau barrier.
+
+Timeout 30 giây ở ví dụ là giới hạn minh họa. Ứng dụng thực tế cần chọn timeout theo thời gian xử lý dự kiến và chính sách phục hồi. Nếu một worker lỗi trước khi đến barrier, timeout giúp các worker còn lại không phải chờ vô hạn.
+
+## 8. Timeout và trạng thái broken
+
+`await()` không có timeout có thể chờ vô hạn nếu thiếu party. Overload có timeout:
+
+```java
+int arrivalIndex = barrier.await(5, TimeUnit.SECONDS);
+```
+
+Nếu thời hạn hết trước khi đủ party đến:
+
+- Party hết hạn nhận `TimeoutException`.
+- Generation hiện tại bị đánh dấu broken.
+- Các party khác đang chờ ở generation đó nhận `BrokenBarrierException`.
+- Các lời gọi `await()` tiếp theo cũng nhận `BrokenBarrierException` cho đến khi barrier được reset.
+
+Timeout không tự tạo lại worker đã chết và cũng không tự xử lý công việc dang dở. Nó chỉ giúp phát hiện generation không thể hội tụ trong thời hạn.
+
+### 8.1. Một party thất bại trước khi gọi await
+
+Nếu một worker ném exception hoặc return trước khi gọi `await()`, bản thân việc worker kết thúc không tự động phá barrier. Các party khác có thể vẫn chờ cho tới khi:
+
+- Một party khác bị interrupt khi chờ.
+- Một party hết timeout.
+- Ứng dụng gọi `reset()`.
+
+Vì vậy, nếu worker có thể thất bại trước barrier, cần có timeout hoặc cơ chế giám sát và hủy các party liên quan. Không để exception bị nuốt rồi tiếp tục chờ vô hạn.
+
+## 9. Interrupt và BrokenBarrierException
+
+`await()` là thao tác interruptible. Nếu một party bị interrupt khi đang chờ:
+
+- Party đó nhận `InterruptedException`.
+- Generation hiện tại bị phá vỡ.
+- Các party khác đang chờ nhận `BrokenBarrierException`.
+
+Điều này ngăn các worker khác tiếp tục như thể mọi party đã hoàn thành pha. Khi bắt `InterruptedException` trong worker, thường cần khôi phục cờ interrupt rồi thoát:
+
+```java
+try {
+    barrier.await();
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+    return;
+} catch (BrokenBarrierException ex) {
+    return;
+}
+```
+
+Không nên chỉ bắt `BrokenBarrierException` rồi gọi `await()` lại trên cùng barrier đang broken. Trước khi dùng lại, ứng dụng cần phối hợp phục hồi generation hoặc tạo barrier mới theo trạng thái của các worker.
+
+## 10. reset(), isBroken() và thông tin chẩn đoán
+
+Một số phương thức quản lý trạng thái:
+
+| Phương thức | Ý nghĩa |
 | --- | --- |
-| Một nhóm cố định phải gặp nhau sau mỗi chặng | CyclicBarrier |
-| Đợi đủ một số tín hiệu trong một đợt, bên báo không cần chờ nhau | CountDownLatch |
-| Giới hạn số bên cùng sử dụng tài nguyên | Semaphore |
-| Nhận kết quả và lỗi của tác vụ đã gửi | Future và cơ chế điều phối tác vụ |
-| Số bên đăng ký/rút ra thay đổi theo chặng | Phaser |
+| `reset()` | Phá generation hiện tại nếu cần và đưa barrier về trạng thái sẵn sàng cho generation mới |
+| `isBroken()` | Cho biết generation hiện tại đang ở trạng thái broken |
+| `getParties()` | Trả số party cấu hình ban đầu |
+| `getNumberWaiting()` | Trả số party hiện đang chờ tại barrier |
 
-[CountDownLatch](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CountDownLatch.html) mở một lần khi bộ đếm về 0 và không đặt lại được. Barrier tự tạo thế hệ mới sau khi đủ nhóm, nhưng các bên gọi await phải chờ nhau trong từng thế hệ.
+`reset()` không phải cách khôi phục an toàn cho mọi thuật toán. Nếu party vẫn đang chờ, chúng sẽ được giải phóng bằng `BrokenBarrierException`; các worker cần biết generation cũ đã bị hủy và cùng bắt đầu giao thức mới. Nếu chỉ một thread tự ý reset trong khi các thread khác vẫn đang làm việc, ứng dụng có thể tạo ra các pha không đồng bộ về mặt nghiệp vụ.
 
-[Phaser](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Phaser.html) là lựa chọn hiện đại hơn cho đăng ký/rút bên động và quản lý chặng linh hoạt; nó được bổ sung sau Java 5. Không vì có Phaser mà CyclicBarrier trở thành lỗi thời: nhóm cố định, giao thức đơn giản vẫn là tình huống phù hợp với barrier.
+`isBroken()` và `getNumberWaiting()` hữu ích cho log, metric hoặc chẩn đoán. Không dùng kết quả `getNumberWaiting()` để quyết định correctness vì số waiter có thể thay đổi ngay sau khi đọc.
 
-## 11. Tự kiểm tra trước khi dùng
+## 11. Memory consistency của CyclicBarrier
 
-1. Có thật sự cần mọi bên xong chặng trước khi bất kỳ bên nào bắt đầu chặng sau không?
-2. Số bên có cố định và tất cả có thể được chạy để đến điểm gặp không?
-3. Mỗi bên có gọi đúng một lần await cho mỗi chặng không?
-4. Dữ liệu nào thuộc vòng hiện tại, ai được ghi và ai được đọc?
-5. Việc tổng hợp phải xong trước khi thả nhóm hay chỉ là việc phụ sau hội tụ?
-6. Nếu một bên lỗi trước await, các bên khác dừng bằng cách nào?
-7. Ai có quyền quyết định thử lại, reset hoặc tạo nhóm mới?
+`CyclicBarrier` quy định quan hệ bộ nhớ giữa các party trong cùng generation:
 
-Điểm cốt lõi của CyclicBarrier là một giao thức chặng chung: mọi bên chuẩn bị phần việc, hội tụ, hoàn tất bước chung cần thiết rồi mới đi tiếp. Tái sử dụng bình thường là tự chuyển thế hệ; khôi phục sau lỗi là một quyết định phối hợp của cả nhóm.
+1. Các hành động của một thread trước khi gọi `await()` xảy ra trước barrier action.
+2. Các hành động trong barrier action xảy ra trước các hành động sau khi `await()` trả về thành công ở các thread khác.
+
+Quan hệ này giúp barrier vừa là điểm đồng bộ điều khiển vừa là điểm công bố dữ liệu giữa các pha. Worker có thể ghi phần kết quả của mình trước `await()`, barrier action tổng hợp chúng, rồi mọi worker đọc kết quả tổng hợp sau khi barrier mở.
+
+Bảo đảm này chỉ áp dụng cho các thao tác nằm đúng trước/sau điểm đồng bộ. Nếu một thread tiếp tục sửa dữ liệu sau khi đã qua barrier trong lúc thread khác đọc, cần đồng bộ bổ sung. Barrier cũng không làm object mutable trở thành immutable.
+
+## 12. So sánh CyclicBarrier với CountDownLatch
+
+Hai API đều hỗ trợ phối hợp giữa các thread nhưng mô hình sử dụng khác nhau:
+
+| Tiêu chí | `CyclicBarrier` | `CountDownLatch` |
+| --- | --- | --- |
+| Mục đích | Nhiều party hội tụ trước khi cùng tiếp tục | Một hoặc nhiều thread chờ một bộ đếm về 0 |
+| Tái sử dụng | Có, qua nhiều generation | Không; sau khi về 0 không thể tăng lại |
+| Ai làm giảm bộ đếm? | Party đến bằng cách gọi `await()` | Thread bất kỳ gọi `countDown()` |
+| Thread báo hiệu có phải chờ không? | Có; party gọi `await()` chờ barrier mở | Không; `countDown()` trả về ngay |
+| Số participant | Cố định khi tạo barrier | Count khởi tạo cố định, nhưng các thread gọi countDown có thể khác nhau |
+| Hành động khi đủ điều kiện | Có thể chạy barrier action | Không có barrier action tích hợp |
+| Tình huống điển hình | Nhiều worker lặp theo các pha | Main thread chờ các tác vụ hoàn tất một lần |
+
+Ví dụ, dùng `CountDownLatch` khi main thread chờ năm tác vụ độc lập hoàn tất một lần. Dùng `CyclicBarrier` khi năm worker cần hoàn thành pha 1, cùng hội tụ, rồi tiếp tục pha 2 và lặp lại.
+
+## 13. Những lỗi thường gặp
+
+| Lỗi | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Cấu hình nhiều party hơn số worker có thể chạy đồng thời | Các worker chiếm hết pool rồi chờ, party còn lại không được chạy | Bảo đảm pool có đủ worker cho các party hoặc tổ chức lịch chạy khác |
+| Một worker bỏ qua `await()` trong một pha | Các worker khác chờ mãi hoặc timeout | Bảo đảm mọi party đi qua cùng barrier trong mỗi generation |
+| Dùng `await()` không timeout khi worker có thể lỗi | Các worker khác có thể chờ vô hạn | Chọn timeout và chính sách hủy/khôi phục |
+| Nghĩ worker ném exception trước `await()` tự phá barrier | Các party khác vẫn có thể chờ | Báo lỗi, interrupt party liên quan hoặc dùng timeout |
+| Dùng `reset()` như thao tác thông thường sau mỗi pha | Có thể phá generation đang hoạt động | Để barrier tự chuyển generation khi hội tụ thành công |
+| Gọi `await()` từ barrier action | Có thể chờ chính generation chưa được mở | Không chờ lại trên cùng barrier trong action |
+| Barrier action chạy quá lâu | Tất cả party bị giữ lại lâu hơn | Giữ action ngắn hoặc chuyển xử lý nặng sang pha khác |
+| Cho rằng arrival index 0 chạy trước mọi worker khác | Các party khác cũng được giải phóng sau action | Dùng barrier action nếu công việc phải xong trước khi mở barrier |
+| Bắt exception rồi tiếp tục như barrier bình thường | Các worker có thể lệch generation | Dừng hoặc phối hợp reset/tạo barrier mới |
+| Dùng `getNumberWaiting()` làm điều kiện đồng bộ | Kết quả có thể lỗi thời ngay sau khi đọc | Dùng chính `await()` để đồng bộ |
+
+## 14. Khi nào nên dùng CyclicBarrier?
+
+`CyclicBarrier` phù hợp khi số worker ổn định và công việc có các pha lặp lại:
+
+- Mô phỏng nhiều tác nhân qua từng bước thời gian.
+- Tính toán song song, mỗi worker xử lý một vùng dữ liệu rồi hội tụ để tổng hợp.
+- Pipeline theo vòng, trong đó mỗi giai đoạn cần kết quả của tất cả worker ở giai đoạn trước.
+- Kiểm thử đồng thời, cần cho nhiều thread bắt đầu một bước sau khi tất cả đã sẵn sàng.
+
+Không dùng barrier chỉ để chờ một task hoàn tất một lần; `Future.get()` hoặc `CountDownLatch` thường diễn đạt mục đích rõ hơn. Nếu số party cần đăng ký hoặc rời đi động qua từng pha, cân nhắc `Phaser` (API được bổ sung sau Java 5) thay vì cố điều chỉnh số party của `CyclicBarrier`.
+
+## 15. Bài tập tự kiểm tra
+
+1. Tạo `CyclicBarrier(4)` và bốn worker. Mô tả điều gì xảy ra khi ba worker đã gọi `await()` nhưng worker cuối chưa đến.
+2. Cho mỗi worker chạy ba vòng và gọi `await()` ở cuối mỗi vòng. Có cần gọi `reset()` giữa các vòng không? Giải thích generation.
+3. Viết barrier action tính tổng kết quả của bốn worker. Dữ liệu được ghi trước `await()` có thể được action nhìn thấy nhờ quan hệ nào?
+4. `await()` trả về arrival index. Party cuối cùng nhận giá trị nào và vì sao không nên dùng nó thay barrier action cho công việc phải hoàn tất trước khi các party khác tiếp tục?
+5. Một party hết timeout. Party đó và các party còn lại nhận exception nào?
+6. Một worker bị interrupt khi đang chờ. Mô tả trạng thái barrier và phản ứng của các waiter khác.
+7. Một worker ném exception trước khi gọi `await()`. Vì sao các worker còn lại có thể vẫn chờ?
+8. Giải thích vì sao pool có hai thread không phù hợp với ba task cùng phải chờ ở `CyclicBarrier(3)` nếu hai task đầu đã chiếm hết worker.
+9. So sánh `CyclicBarrier` với `CountDownLatch` trong bài toán chờ các task khởi tạo service hoàn tất một lần.
+10. Khi participant thay đổi theo từng generation, vì sao `Phaser` có thể phù hợp hơn?
+
+## 16. Nguyên tắc áp dụng trong Java hiện đại
+
+- Dùng `CyclicBarrier` khi một nhóm party cố định cần hội tụ ở cuối mỗi pha và tiếp tục qua nhiều pha.
+- Bảo đảm tất cả party đi qua barrier đúng một lần trong mỗi generation.
+- Cấu hình executor đủ khả năng chạy đồng thời các party cần hội tụ.
+- Dùng barrier action cho công việc ngắn cần hoàn tất trước khi các party tiếp tục.
+- Chọn timeout nếu worker có thể thất bại hoặc không đến barrier.
+- Xử lý `InterruptedException`, `TimeoutException` và `BrokenBarrierException` như các nhánh điều khiển thực sự.
+- Chỉ gọi `reset()` khi các party đã phối hợp chuyển sang generation mới.
+- Dùng memory consistency effect để công bố kết quả giữa các pha, nhưng vẫn đồng bộ các thay đổi diễn ra ngoài điểm barrier.
+- Chọn `CountDownLatch` cho sự kiện chờ một lần; cân nhắc `Phaser` khi số party thay đổi động.
+
+## Tài liệu tham khảo
+
+- [Java SE 25 API – CyclicBarrier](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CyclicBarrier.html) — constructor, await, barrier action, generation, reset và memory consistency effect.
+- [Java SE 25 API – CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html) — phối hợp chờ một lần giữa các thread.
+- [Java SE 25 API – ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html) — quản lý thực thi và vòng đời worker pool.
+- [Java SE 25 API – Phaser](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Phaser.html) — đồng bộ nhiều pha với khả năng đăng ký/hủy đăng ký party động.

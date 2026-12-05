@@ -1,25 +1,44 @@
 # Chờ kết quả bằng get và get có thời hạn
 
-## 1. Future là lời hẹn về kết quả, get là điểm chờ và nhận kết quả
+## 1. Vì sao phải chờ Future?
 
-Sau khi giao một `Callable<V>` cho `ExecutorService`, nơi gọi thường nhận một `Future<V>`. Future không phải chính giá trị `V`: nó đại diện cho trạng thái của một lần thực thi, có thể chưa bắt đầu, đang chạy hoặc đã kết thúc.
+Khi gửi một tác vụ bất đồng bộ bằng `ExecutorService.submit(...)`, chương trình nhận về một đối tượng `Future<V>`. Future đại diện cho kết quả có thể chưa sẵn sàng tại thời điểm gửi. Luồng gọi có thể tiếp tục làm công việc khác, kiểm tra trạng thái hoặc **chờ kết quả** khi thật sự cần.
 
-`get()` giúp nơi gọi đợi đến khi có thể xác định kết quả. `get(timeout, unit)` cũng thực hiện việc đó nhưng giới hạn khoảng thời gian chờ của lời gọi hiện tại. Hai phương thức đều có thể trả kết quả hoặc báo trạng thái không thành công.
+Hai phương thức chờ quan trọng nhất:
 
-```text
-Giao tác vụ → nhận Future → có thể làm việc khác
-                                ↓
-                             gọi get
-                  ├─ đã xong bình thường → trả kết quả
-                  ├─ đã thất bại/hủy → báo ngoại lệ tương ứng
-                  └─ chưa xong → chờ theo hợp đồng của dạng get
+- `get()`: chờ đến khi tác vụ hoàn tất, không đặt giới hạn thời gian chờ.
+- `get(timeout, unit)`: chờ tối đa khoảng thời gian chỉ định; nếu chưa có kết quả khi hết hạn, ném `TimeoutException`.
+
+Cả hai đều có thể trả về kết quả kiểu `V`, nhưng cũng có thể báo lỗi hoặc trạng thái hủy. Hiểu rõ sự khác nhau giữa **tác vụ hoàn tất**, **luồng gọi hết thời gian chờ** và **tác vụ bị hủy** là điều cần thiết để xây dựng ứng dụng đồng thời ổn định.
+
+Ví dụ:
+
+```java
+ExecutorService executor = Executors.newSingleThreadExecutor();
+
+try {
+    Future<Integer> future = executor.submit(new Callable<Integer>() {
+        @Override
+        public Integer call() throws Exception {
+            Thread.sleep(300);
+            return 42;
+        }
+    });
+
+    Integer result = future.get();
+    System.out.println(result); // 42
+} finally {
+    executor.shutdown();
+}
 ```
 
-Điểm cần nắm ngay: **`get` không phải lệnh bắt đầu tác vụ, và hết thời gian chờ không phải lệnh hủy tác vụ.** Khi dùng executor thông thường, công việc có thể đã chạy trước khi nơi gọi gọi `get`.
+Luồng gọi dừng tại `get()` cho đến khi Callable trả về, ném lỗi hoặc Future bị hủy. Việc chờ này chỉ chặn **luồng đang gọi get**, không có nghĩa toàn bộ chương trình bị dừng.
 
-Các API trong bài vẫn áp dụng trong Java hiện nay. Ví dụ hoàn chỉnh dùng Java 17 trở lên.
+`Future` và các API liên quan được giới thiệu từ Java 5, vẫn hữu ích trong Java hiện đại khi cần chờ một kết quả tính toán có kiểm soát.
 
-## 2. Hợp đồng của hai dạng get
+## 2. Hợp đồng của get() và get(timeout, unit)
+
+Hai chữ ký chính:
 
 ```java
 V get() throws InterruptedException, ExecutionException;
@@ -28,261 +47,476 @@ V get(long timeout, TimeUnit unit)
         throws InterruptedException, ExecutionException, TimeoutException;
 ```
 
-Đây là các chữ ký để đối chiếu, cần các kiểu trong `java.util.concurrent` khi dùng trong mã.
+| Phương thức | Hành vi chờ | Khi thành công | Khi chưa có kết quả |
+| --- | --- | --- | --- |
+| `get()` | Chờ không giới hạn cho đến khi Future hoàn tất | Trả kết quả `V` | Tiếp tục chờ |
+| `get(timeout, unit)` | Chờ tối đa thời lượng được chỉ định | Trả kết quả `V` | Ném `TimeoutException` |
 
-| Thuộc tính | `get()` | `get(timeout, unit)` |
-|---|---|---|
-| Khi kết quả đã sẵn sàng | Nhận kết quả, không phải chờ tác vụ chạy lại | Nhận kết quả, không phải dùng hết thời gian đã cấp |
-| Khi tác vụ chưa hoàn thành | Có thể chờ không có giới hạn thời gian do nơi gọi đặt | Chờ tối đa theo khoảng thời gian được yêu cầu |
-| Khi tác vụ thất bại | `ExecutionException` | `ExecutionException` |
-| Khi luồng chờ bị ngắt | `InterruptedException` | `InterruptedException` |
-| Khi Future bị hủy | `CancellationException` | `CancellationException` |
-| Khi chờ quá hạn | Không có cơ chế hết hạn riêng | `TimeoutException` |
+Các điểm cần hiểu:
 
-`CancellationException` là ngoại lệ không được kiểm tra nên không nhất thiết xuất hiện trong phần `throws` của chữ ký, nhưng vẫn là một kết quả phải xét khi thiết kế xử lý. [Hợp đồng Future.get](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html#get()).
+1. `get()` không tự đặt timeout. Nếu task bị kẹt và không hoàn tất, luồng gọi có thể chờ rất lâu.
+2. `get(timeout, unit)` giới hạn **thời gian chờ của lần gọi đó**, không tự giới hạn tổng thời gian chạy của task.
+3. `TimeoutException` không đồng nghĩa task thất bại hoặc bị hủy.
+4. Nếu Future đã hoàn tất trước khi gọi, `get` có thể trả kết quả ngay mà không phải chờ hết thời lượng.
+5. Nếu task hoàn tất do lỗi, cả hai dạng `get` đều báo `ExecutionException`; nếu Future đã bị hủy, `get` báo `CancellationException`.
 
-Kết quả `V` có thể là `null` nếu tác vụ thành công với `null`, hoặc nếu dùng `submit(Runnable)` và tác vụ hoàn thành bình thường. Không dùng việc “nhận null” để mặc định kết luận hết thời gian chờ; khi chờ quá hạn, dạng get có thời hạn báo bằng ngoại lệ.
+Tham số `unit` là một hằng của `TimeUnit`, ví dụ `MILLISECONDS`, `SECONDS` hoặc `MINUTES`. Không truyền số thời gian mà thiếu đơn vị.
 
-## 3. Giới hạn thời gian chờ được tính cho việc gì?
+## 3. get() chặn luồng gọi cho đến khi có kết quả
 
-Xét đoạn minh họa trong một phương thức đã có `ExecutorService pool` và `Callable<Integer> task`:
-
-```java
-Future<Integer> future = pool.submit(task);
-Integer result = future.get(2, TimeUnit.SECONDS);
-```
-
-Hai giây là giới hạn chờ của **lời gọi get đó**. Nó không tự là:
-
-- thời hạn tồn tại của Future kể từ khi tạo;
-- thời gian CPU tối đa tác vụ được dùng;
-- thời hạn của lời gọi HTTP hoặc truy vấn cơ sở dữ liệu bên trong tác vụ;
-- thời điểm tác vụ chắc chắn bị dừng hoặc bị xóa khỏi hàng đợi.
-
-Nếu tác vụ còn nằm trong hàng đợi, khoảng chờ này vẫn trôi trong lúc chờ tác vụ được chạy. Nếu đã gửi việc từ lâu rồi mới gọi `get(2, SECONDS)`, lời gọi get không tự biết một “ngân sách hai giây kể từ lúc submit” mà ứng dụng mong muốn.
-
-Sau `TimeoutException`, tác vụ có thể tiếp tục chạy và Future có thể thành công về sau. Một lời gọi `get(2, SECONDS)` khác lại đặt một khoảng chờ mới; không nên lặp vô hạn rồi cho rằng toàn bộ thao tác đã có giới hạn hai giây.
-
-Cũng không nên kiểm thử rằng phương thức chắc chắn trả về đúng tại mốc hai giây trên đồng hồ thực. Lập lịch luồng và xử lý sau khi được đánh thức ảnh hưởng thời điểm nơi gọi tiếp tục chạy. Hợp đồng cung cấp thời hạn chờ, không phải bảo đảm thời gian phản hồi cứng của toàn hệ điều hành.
-
-## 4. TimeoutException nói gì và không nói gì?
-
-`TimeoutException` báo rằng thao tác chờ có thời hạn chưa thu được kết quả trong khoảng được cấp. [TimeoutException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/TimeoutException.html).
-
-Đây là một kết quả tại phía **đợi**, không đủ để kết luận trạng thái nghiệp vụ của công việc. Ví dụ một yêu cầu thanh toán có thể đã đến dịch vụ phía sau nhưng nơi gọi không chờ được phản hồi. Tự gửi lại ngay có thể tạo giao dịch lặp nếu không có cơ chế nhận dạng và xử lý lặp an toàn.
-
-Sau timeout, ứng dụng phải chọn chính sách phù hợp:
-
-- Cho công việc tiếp tục và thu nhận kết quả về sau bằng một thành phần có trách nhiệm rõ ràng.
-- Yêu cầu hủy bằng Future nếu công việc còn giá trị ít và tác vụ hỗ trợ hủy hợp tác.
-- Trả trạng thái “chưa xác định/đang xử lý” theo hợp đồng ứng dụng, đồng thời lưu nhận dạng để tra cứu.
-
-`future.cancel(true)` là thao tác riêng. Nó cố yêu cầu ngắt công việc đang chạy khi triển khai hỗ trợ; không bảo đảm mọi tác dụng phụ đã ngừng. Kết quả của timeout và kết quả của yêu cầu hủy không nên gộp thành một trạng thái chung mơ hồ.
-
-## 5. Ví dụ đầy đủ: hết hạn rồi vẫn nhận được kết quả
-
-Chương trình dùng một tác vụ bị giữ ở latch. Nó không thể tự hoàn thành trước khi luồng `main` cho phép. Vì vậy, lời get 50 mili giây chắc chắn đi theo đường timeout trong điều kiện chạy bình thường; không phải chỉ hy vọng rằng tác vụ đủ chậm.
-
-Lưu thành `FutureGetDemo.java`:
+`get()` phù hợp khi kết quả là bắt buộc để thực hiện bước tiếp theo và việc chờ không gây vấn đề cho luồng hiện tại.
 
 ```java
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
 
-public class FutureGetDemo {
+public class BlockingGetDemo {
     public static void main(String[] args) throws Exception {
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        CountDownLatch started = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        AtomicInteger executions = new AtomicInteger();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
 
         try {
-            Future<Integer> future = pool.submit(() -> {
-                started.countDown();
-                release.await();
-                executions.incrementAndGet();
-                return 42;
+            Future<String> future = executor.submit(new Callable<String>() {
+                @Override
+                public String call() throws Exception {
+                    Thread.sleep(500);
+                    return "report-ready";
+                }
             });
 
-            if (!started.await(10, TimeUnit.SECONDS)) {
-                throw new AssertionError("Task did not start");
-            }
+            System.out.println("Đã gửi yêu cầu");
+
+            // Luồng main chờ tại đây đến khi task hoàn tất.
+            String report = future.get();
+
+            System.out.println("Nhận kết quả: " + report);
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+Luồng thực thi có thể hình dung:
+
+```text
+Luồng main                         Worker
+----------                         ------
+submit(task) --------------------> bắt đầu call()
+in "Đã gửi yêu cầu"                xử lý
+get() -- chờ --------------------> hoàn tất, trả "report-ready"
+nhận kết quả
+in kết quả
+```
+
+Trong lúc `main` chờ, worker vẫn có thể tiếp tục thực thi task. Nếu executor có nhiều worker, các task khác vẫn có thể chạy.
+
+**Không nên gọi `get()` chỉ để kiểm tra task đã xong hay chưa.** Dùng `isDone()` nếu chỉ cần quan sát trạng thái mà không muốn chặn luồng.
+
+## 4. get(timeout, unit): giới hạn thời gian chờ
+
+Khi kết quả chỉ có giá trị nếu đến trong một thời hạn, dùng `get(timeout, unit)`:
+
+```java
+import java.util.concurrent.*;
+
+public class TimedGetDemo {
+    public static void main(String[] args) {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+
+        try {
+            Future<String> future = executor.submit(() -> {
+                Thread.sleep(200);
+                return "completed";
+            });
 
             try {
-                future.get(50, TimeUnit.MILLISECONDS);
-                throw new AssertionError("Expected TimeoutException");
+                String result = future.get(1, TimeUnit.SECONDS);
+                System.out.println(result);
             } catch (TimeoutException ex) {
-                System.out.println("timed get: timeout");
+                System.out.println("Hết thời gian chờ");
+            } catch (ExecutionException ex) {
+                System.out.println("Task lỗi: " + ex.getCause());
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                System.out.println("Luồng chờ bị interrupt");
             }
-
-            System.out.println("done after timeout: " + future.isDone());
-            System.out.println("cancelled after timeout: "
-                    + future.isCancelled());
-
-            release.countDown();
-            System.out.println("plain get result: " + future.get());
-            System.out.println("completed timed get: "
-                    + future.get(0, TimeUnit.MILLISECONDS));
-            System.out.println("executions: " + executions.get());
         } finally {
-            release.countDown();
-            shutdown(pool);
+            executor.shutdown();
         }
     }
+}
+```
 
-    private static void shutdown(ExecutorService pool) {
-        pool.shutdown();
+Lambda trong ví dụ cần Java 8+. Cách viết tương thích Java 5 là tạo một lớp ẩn danh `Callable<String>`; hợp đồng timed get không thay đổi.
+
+Nếu task trả kết quả sau 200 ms, lời gọi chờ tối đa một giây sẽ nhận được kết quả. Nếu task chưa hoàn tất khi thời hạn chờ hết, lời gọi ném `TimeoutException`.
+
+Timeout là giới hạn cho **luồng đang chờ**. Nó không nói rằng task chỉ được phép chạy trong một giây, cũng không có nghĩa executor đã dừng task.
+
+## 5. TimeoutException không tự hủy tác vụ
+
+Đây là điểm rất dễ nhầm:
+
+```java
+try {
+    String value = future.get(100, TimeUnit.MILLISECONDS);
+} catch (TimeoutException ex) {
+    // Chỉ biết lần chờ này đã hết hạn.
+}
+```
+
+Sau khi bắt `TimeoutException`:
+
+- Future thường vẫn đại diện cho cùng một computation.
+- Task có thể vẫn đang chạy, đang chờ worker hoặc có thể hoàn tất ngay sau đó.
+- Task cũng có thể hoàn tất ngay sát thời điểm timeout được phát hiện; kết quả phụ thuộc thời điểm trạng thái Future được quan sát. Không suy ra rằng task chắc chắn còn đang chạy chỉ từ ngoại lệ timeout.
+- Caller có thể tiếp tục chờ bằng một lần `get` khác, kiểm tra `isDone()`, hoặc chủ động gọi `cancel(...)` theo chính sách.
+- Nếu không hủy, task vẫn có thể hoàn tất và kết quả có thể lấy được sau này.
+
+Ví dụ minh họa:
+
+```java
+ExecutorService executor = Executors.newSingleThreadExecutor();
+
+try {
+    Future<String> future = executor.submit(() -> {
+        Thread.sleep(500);
+        return "ready";
+    });
+
+    try {
+        System.out.println(future.get(50, TimeUnit.MILLISECONDS));
+    } catch (TimeoutException ex) {
+        System.out.println("Chưa có kết quả trong 50 ms");
+    }
+
+    // Task chưa bị hủy; lần get tiếp theo có thể nhận kết quả.
+    System.out.println(future.get()); // ready
+} finally {
+    executor.shutdown();
+}
+```
+
+Lần `get(50, ...)` hết hạn không thay đổi trạng thái task thành cancelled. Lần `get()` thứ hai tiếp tục chờ cùng Future và có thể nhận kết quả khi task hoàn tất.
+
+Nếu ứng dụng muốn dừng công việc khi không còn cần kết quả, hãy thể hiện rõ bằng `future.cancel(true)` hoặc một cơ chế hủy nghiệp vụ khác. Không gắn hành vi hủy ngầm vào việc bắt `TimeoutException`.
+
+## 6. Những ngoại lệ cần xử lý khi chờ
+
+Các phương thức `get` có thể kết thúc theo nhiều cách:
+
+| Ngoại lệ | Nguyên nhân | Ý nghĩa |
+| --- | --- | --- |
+| `InterruptedException` | Luồng gọi đang chờ bị interrupt | Lời gọi chờ bị ngắt; không khẳng định task thất bại |
+| `ExecutionException` | Task kết thúc do ném ngoại lệ | Lấy nguyên nhân gốc qua `getCause()` |
+| `TimeoutException` | Timed get hết thời hạn mà chưa có kết quả | Chỉ lần chờ hiện tại hết hạn |
+| `CancellationException` | Future đã bị hủy | Không còn kết quả bình thường để lấy |
+
+`CancellationException` là unchecked exception nên không xuất hiện trong khai báo `throws` của `get`, nhưng vẫn cần xử lý nếu ứng dụng cho phép hủy task.
+
+Ví dụ xử lý tách biệt:
+
+```java
+try {
+    Result result = future.get(2, TimeUnit.SECONDS);
+    use(result);
+} catch (TimeoutException ex) {
+    handleTimeout();
+} catch (ExecutionException ex) {
+    Throwable cause = ex.getCause();
+    handleTaskFailure(cause);
+} catch (CancellationException ex) {
+    handleCancellation();
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+    return;
+}
+```
+
+Các phương thức `use`, `handleTimeout`, `handleTaskFailure` và `handleCancellation` là các hàm nghiệp vụ giả định. Mục tiêu của ví dụ là phân biệt bốn tình huống, không phải gom tất cả thành một lỗi chung.
+
+## 7. Xử lý InterruptedException đúng cách
+
+Khi luồng đang gọi `get()` bị interrupt, phương thức ném `InterruptedException`. Việc này thường có nghĩa một thành phần khác đang yêu cầu luồng chờ dừng công việc hoặc phản hồi tín hiệu hủy.
+
+Một số lựa chọn hợp lệ:
+
+- **Truyền tiếp ngoại lệ** nếu chữ ký phương thức hiện tại cho phép và tầng trên chịu trách nhiệm xử lý.
+- **Khôi phục cờ interrupt** bằng `Thread.currentThread().interrupt()` nếu bắt ngoại lệ nhưng không truyền tiếp.
+- **Chuyển thành kết quả hoặc lỗi nghiệp vụ** chỉ khi hợp đồng ứng dụng quy định rõ, đồng thời không nuốt mất tín hiệu interrupt.
+
+Ví dụ:
+
+```java
+String awaitResult(Future<String> future)
+        throws InterruptedException, ExecutionException {
+    return future.get();
+}
+```
+
+Nếu tầng gọi có trách nhiệm xử lý interrupt, có thể để ngoại lệ truyền lên. Nếu không thể truyền:
+
+```java
+String awaitResultSafely(Future<String> future) {
+    try {
+        return future.get();
+    } catch (InterruptedException ex) {
+        Thread.currentThread().interrupt();
+        return null;
+    } catch (ExecutionException ex) {
+        throw new IllegalStateException("Task failed", ex.getCause());
+    }
+}
+```
+
+Giá trị `null` trong ví dụ chỉ là lựa chọn minh họa và có thể không phù hợp nếu `null` cũng là kết quả hợp lệ. API thực tế nên dùng một kiểu kết quả hoặc ngoại lệ riêng để phân biệt rõ bị interrupt với không có dữ liệu.
+
+Không bắt `InterruptedException` rồi bỏ qua mà vẫn tiếp tục chờ như chưa có gì xảy ra. Làm như vậy có thể khiến quá trình shutdown hoặc hủy tác vụ không hoạt động như thiết kế.
+
+## 8. Kiểm tra trạng thái trước khi chờ: isDone và isCancelled
+
+`Future` cung cấp hai phép kiểm tra không chặn:
+
+- `isDone()`: trả `true` nếu task đã hoàn tất, thất bại hoặc bị hủy.
+- `isCancelled()`: trả `true` nếu task đã bị hủy.
+
+Ví dụ:
+
+```java
+if (future.isDone()) {
+    try {
+        Object result = future.get();
+        System.out.println("Task hoàn tất: " + result);
+    } catch (ExecutionException ex) {
+        System.out.println("Task lỗi: " + ex.getCause());
+    } catch (CancellationException ex) {
+        System.out.println("Task đã bị hủy");
+    } catch (InterruptedException ex) {
+        Thread.currentThread().interrupt();
+    }
+} else {
+    System.out.println("Task chưa hoàn tất");
+}
+```
+
+Khi `isDone()` trả `true`, gọi `get()` không còn phải chờ task chạy xong, nhưng vẫn có thể ném `ExecutionException` hoặc `CancellationException`.
+
+Không nên viết logic cần tính nguyên tử theo dạng:
+
+```java
+if (!future.isDone()) {
+    // Giả định task chắc chắn chưa hoàn tất ở các dòng tiếp theo
+}
+```
+
+Trạng thái có thể thay đổi ngay sau khi kiểm tra. `isDone()` là một quan sát tại thời điểm gọi, không phải khóa bảo vệ trạng thái tương lai.
+
+## 9. Nhiều lần get và thời hạn tổng thể
+
+Mỗi lần gọi `get(timeout, unit)` có thời lượng chờ riêng. Nếu lặp lại nhiều lần với cùng timeout, tổng thời gian chờ có thể lớn hơn timeout mà ứng dụng mong muốn.
+
+Ví dụ, gọi ba lần `get(2, SECONDS)` sau ba lần timeout có thể chờ tổng cộng gần sáu giây. Nếu yêu cầu nghiệp vụ là **toàn bộ quy trình chỉ được chờ tối đa hai giây**, cần tính một deadline chung và truyền thời gian còn lại vào từng lần chờ.
+
+```java
+import java.util.concurrent.*;
+
+static <T> T getBeforeDeadline(
+        Future<T> future,
+        long timeout,
+        TimeUnit unit
+) throws InterruptedException, ExecutionException, TimeoutException {
+    long timeoutNanos = unit.toNanos(timeout);
+    long deadline = System.nanoTime() + timeoutNanos;
+
+    long remaining = deadline - System.nanoTime();
+    if (remaining <= 0L) {
+        // get(0, unit) vẫn có thể trả ngay nếu Future đã hoàn tất.
+        return future.get(0, TimeUnit.NANOSECONDS);
+    }
+
+    return future.get(remaining, TimeUnit.NANOSECONDS);
+}
+```
+
+Đoạn mã dùng `System.nanoTime()` để đo khoảng thời gian trôi qua, không dùng `System.currentTimeMillis()` vốn phản ánh đồng hồ lịch có thể bị điều chỉnh. Cách tính deadline theo hiệu giữa hai giá trị nanoTime phù hợp cho timeout có thời lượng thực tế thông thường, nhỏ hơn khoảng cách tràn số của `long`.
+
+Trong một quy trình gồm nhiều bước chờ, cần tính lại `remaining` từ cùng deadline trước mỗi lần `get`, thay vì đặt lại toàn bộ timeout ở từng bước.
+
+## 10. Chờ nhiều Future mà không kéo dài thời hạn ngoài ý muốn
+
+Giả sử có nhiều tác vụ và ứng dụng muốn thu kết quả của từng Future trong một tổng thời hạn chung. Không nên cấp lại toàn bộ ngân sách thời gian cho mỗi Future.
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.*;
+
+public class SharedDeadlineDemo {
+    public static void main(String[] args) throws InterruptedException {
+        ExecutorService executor = Executors.newFixedThreadPool(3);
+        List<Future<Integer>> futures = new ArrayList<>();
+
         try {
-            if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                pool.shutdownNow();
-                if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("Executor did not terminate");
+            for (int i = 1; i <= 3; i++) {
+                final int value = i;
+                futures.add(executor.submit(() -> {
+                    Thread.sleep(value * 300L);
+                    return value * 10;
+                }));
+            }
+
+            long deadline = System.nanoTime()
+                    + TimeUnit.SECONDS.toNanos(1);
+
+            for (Future<Integer> future : futures) {
+                long remaining = deadline - System.nanoTime();
+
+                if (remaining <= 0L) {
+                    System.out.println("Đã hết ngân sách chờ chung");
+                    break;
+                }
+
+                try {
+                    Integer result = future.get(
+                            remaining, TimeUnit.NANOSECONDS
+                    );
+                    System.out.println(result);
+                } catch (TimeoutException ex) {
+                    System.out.println("Một kết quả chưa kịp hoàn tất");
+                    break;
+                } catch (ExecutionException ex) {
+                    System.out.println("Task lỗi: " + ex.getCause());
                 }
             }
-        } catch (InterruptedException ex) {
-            pool.shutdownNow();
-            Thread.currentThread().interrupt();
+        } finally {
+            executor.shutdown();
         }
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Ví dụ minh họa deadline chung một giây cho vòng thu kết quả. Các task đã gửi có thể vẫn tiếp tục chạy sau khi vòng lặp dừng vì timeout; `break` chỉ dừng việc chờ các Future trong luồng main.
 
-```shell
-javac --release 17 FutureGetDemo.java
-java FutureGetDemo
-```
+Nếu chính sách yêu cầu hủy những task còn lại khi deadline hết, cần chủ động duyệt Future chưa hoàn tất và gọi `cancel(true)`. Nếu không, để chúng hoàn tất trong nền hoặc tiếp tục thu kết quả sau đó theo yêu cầu nghiệp vụ.
 
-Stdout khi thí nghiệm hoàn thành bình thường:
+## 11. get có thể gây deadlock hoặc cạn worker
 
-```text
-timed get: timeout
-done after timeout: false
-cancelled after timeout: false
-plain get result: 42
-completed timed get: 42
-executions: 1
-```
+Vì `get()` là thao tác chặn, cần thận trọng khi gọi nó **bên trong một worker thuộc cùng executor**.
 
-Giải thích:
-
-1. `get(50, MILLISECONDS)` hết hạn vì tác vụ còn bị giữ ở latch.
-2. Future chưa done và chưa cancelled: timeout không tự hủy hay hoàn thành nó.
-3. `release.countDown()` cho phép tác vụ tiếp tục; `get()` không thời hạn chờ và nhận `42`.
-4. Lần `get(0, MILLISECONDS)` vẫn nhận được `42` vì Future đã thành công, không cần chờ thêm.
-5. Biến đếm bằng 1 cho thấy lấy kết quả lần nữa không chạy lại tác vụ.
-
-Lời get không thời hạn được dùng có chủ đích sau khi chương trình đã mở latch và tác vụ chỉ còn phần tính toán rất ngắn. Trong ứng dụng có công việc hoặc dịch vụ phụ thuộc không chắc chắn, phải cân nhắc hạn chót thay vì sao chép lời get không thời hạn theo thói quen.
-
-## 6. Phân biệt bốn đường không thành công
-
-### Tác vụ ném lỗi: ExecutionException
-
-`get()` báo `ExecutionException` nếu lần thực thi đã kết thúc bằng lỗi. Dùng `getCause()` để hiểu nguyên nhân, thay vì nhầm rằng bản thân việc chờ gặp lỗi I/O chẳng hạn. [ExecutionException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutionException.html).
-
-Ví dụ một Callable ném `IOException`: `get()` không trực tiếp khai báo ném IOException của tác vụ. Nơi gọi bắt lớp bọc rồi xử lý nguyên nhân theo hợp đồng ứng dụng. Giữ chuỗi nguyên nhân khi chuyển lỗi sang tầng khác để không mất khả năng chẩn đoán.
-
-### Luồng đang chờ bị ngắt: InterruptedException
-
-Đây là tín hiệu đối với luồng gọi `get()`. Nó không tự kết luận tác vụ đang chạy bị ngắt. Nơi gọi có thể truyền `InterruptedException` lên cấp cao hơn hoặc khôi phục trạng thái ngắt bằng `Thread.currentThread().interrupt()` khi đã bắt và kết thúc thích hợp.
-
-Nếu muốn ngừng cả công việc, phải quyết định việc hủy riêng. Không nuốt ngắt rồi tiếp tục lặp chờ vô hạn; điều đó làm hệ thống khó dừng.
-
-### Future bị hủy: CancellationException
-
-`get()` không cung cấp kết quả thành công của một Future đã bị hủy. Việc hủy thường làm Future chuyển trạng thái xong từ góc nhìn API, nhưng mã tác vụ có thể còn đang phản hồi tín hiệu hủy. Không dùng `isDone()` để chứng minh mọi tác dụng phụ đã dừng.
-
-### Chưa có kết quả kịp hạn: TimeoutException
-
-Lần chờ kết thúc mà chưa lấy được kết quả; công việc không nhất thiết đã kết thúc. Nếu chỉ bắt `Exception` rồi trả giá trị mặc định cho mọi trường hợp, ứng dụng sẽ mất khác biệt giữa lỗi tính toán, bị ngắt, bị hủy và còn đang chạy.
-
-Các trạng thái có thể cạnh tranh ở sát thời hạn: tác vụ có thể hoàn thành ngay sau lúc timeout. Không suy từ một lần timeout rằng `isDone()` ở câu lệnh kế tiếp chắc chắn luôn là `false`. Trong ví dụ, giá trị đó cố định vì latch vẫn chưa được mở.
-
-## 7. Hạn chót chung cho nhiều lời chờ
-
-Giả sử cần lấy ba kết quả trong một ngân sách tổng hai giây. Cấp `get(2, SECONDS)` cho từng Future có thể làm tổng thời gian chờ gần sáu giây trong trường hợp xấu. Cần phân biệt **thời gian cho mỗi lần chờ** và **hạn chót chung**.
-
-Cách khái niệm:
-
-```text
-Ghi nhận mốc bắt đầu bằng nanoTime
-    → trước mỗi lời chờ, tính thời gian đã trôi
-    → lấy ngân sách tổng trừ phần đã trôi
-    → chỉ cấp phần còn lại cho get tiếp theo
-    → hết ngân sách thì xử lý quá hạn theo chính sách
-```
-
-Ví dụ minh họa trong một phương thức đã có danh sách `futures`, `results` và khai báo/xử lý các ngoại lệ từ get:
+Ví dụ cấu trúc có nguy cơ deadlock:
 
 ```java
-long budget = TimeUnit.SECONDS.toNanos(2);
-long start = System.nanoTime();
+ExecutorService executor = Executors.newSingleThreadExecutor();
 
-for (Future<Integer> future : futures) {
-    long remaining = budget - (System.nanoTime() - start);
-    if (remaining <= 0) {
-        throw new TimeoutException("Total wait budget exhausted");
+Future<Integer> outer = executor.submit(() -> {
+    Future<Integer> inner = executor.submit(() -> 42);
+    return inner.get(); // Worker duy nhất đang chờ task inner
+});
+```
+
+Executor chỉ có một worker. Task `outer` đang chiếm worker và chờ `inner`, trong khi `inner` nằm trong hàng đợi, không có worker rảnh để chạy. `outer.get()` ở luồng khác có thể chờ vô hạn.
+
+Đây là một dạng **thread-starvation deadlock**. Với pool có nhiều worker, tình huống tương tự vẫn có thể xảy ra nếu tất cả worker đều chặn chờ những task đang nằm trong cùng hàng đợi.
+
+Cách tránh:
+
+- Không chặn worker chờ task khác được lên lịch trên chính pool đó nếu có thể làm cạn worker.
+- Tách executor hoặc phân bổ tài nguyên phù hợp khi thật sự cần mô hình chờ lồng nhau.
+- Dùng composition API như `CompletableFuture` để nối bước bất đồng bộ khi phù hợp.
+- Tránh gọi `get()` trên event loop hoặc luồng xử lý UI/request cần tiếp tục phục vụ công việc khác.
+
+Timed get không tự giải quyết deadlock; nó chỉ làm luồng chờ thoát ra sau thời hạn, còn task có thể vẫn nằm trong queue.
+
+## 12. get và bảo đảm hiển thị bộ nhớ
+
+`Future` có bảo đảm memory consistency: **các hành động được thực hiện bởi computation bất đồng bộ happen-before các hành động sau lần lấy kết quả thành công qua `Future.get()` trong một luồng khác**.
+
+Điều này giúp luồng nhận nhìn thấy kết quả và những thay đổi được thực hiện trước khi task hoàn tất theo hợp đồng JMM.
+
+```java
+final class ResultBox {
+    int value;
+}
+
+ResultBox box = new ResultBox();
+
+Future<Integer> future = executor.submit(new Callable<Integer>() {
+    @Override
+    public Integer call() {
+        box.value = 42;
+        return box.value;
     }
-    results.add(future.get(remaining, TimeUnit.NANOSECONDS));
-}
+});
+
+Integer result = future.get();
+System.out.println(result);   // 42
+System.out.println(box.value); // 42 theo bảo đảm memory consistency của Future.get()
 ```
 
-Ở đây chính sách là không bắt đầu lấy kết quả tiếp khi ngân sách đã hết. Mã này không tự hủy Future còn lại; cần quyết định cách xử lý chúng. Nếu ngân sách tính từ lúc nhận yêu cầu hoặc trước khi submit, phải ghi mốc bắt đầu tại đúng ranh giới đó, thay vì chỉ trước vòng lặp.
+Ví dụ giả định `box` không bị một luồng khác sửa đồng thời. Việc `get()` hoàn tất tạo quan hệ công bố các hành động trong task trước khi trả kết quả.
 
-Dùng `System.nanoTime()` để đo khoảng thời gian trong cùng một JVM; không xem giá trị của nó là ngày giờ, không dùng nó làm timestamp trao đổi giữa máy. Cách lấy hiệu giữa hai lần đọc tránh phụ thuộc việc đồng hồ lịch bị điều chỉnh. [System.nanoTime](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()).
+Bảo đảm này không tự bảo vệ các lần ghi mới xảy ra **sau khi task hoàn tất**, cũng không làm đối tượng mutable an toàn nếu nhiều luồng tiếp tục đọc/ghi đồng thời mà không có đồng bộ.
 
-Nhận Future theo thứ tự gửi có thể làm nơi gọi chờ một tác vụ chậm trong khi tác vụ khác đã xong. Nếu yêu cầu cần xử lý theo thứ tự hoàn thành, nên chọn cơ chế thu kết quả phù hợp thay vì quay vòng kiểm tra `isDone()` liên tục.
+Với timed get, khi phương thức **trả kết quả thành công**, bảo đảm memory consistency tương ứng vẫn áp dụng. Nếu nó ném `TimeoutException`, không có kết quả task được nhận ở lần gọi đó; không được coi timeout là một điểm đồng bộ hoàn tất task.
 
-## 8. get là điểm đồng bộ, không phải phép sao chép dữ liệu
+## 13. Chọn get hay get có thời hạn?
 
-Hợp đồng Future có quan hệ bộ nhớ: các hành động của công việc bất đồng bộ xảy ra-trước (happens-before) các hành động sau lời `get()` tương ứng ở luồng khác. Nhờ đó, nhận kết quả thành công là điểm trao đổi dữ liệu có hợp đồng, không phải chỉ “đợi đủ lâu rồi hy vọng nhìn thấy giá trị”.
+| Nhu cầu | Lựa chọn | Lý do |
+| --- | --- | --- |
+| Kết quả bắt buộc và luồng hiện tại có thể chờ | `get()` | Đơn giản, không phải tự xử lý timeout |
+| Kết quả chỉ hữu ích trong một khoảng thời gian | `get(timeout, unit)` | Cho phép chuyển sang fallback hoặc báo timeout |
+| Kiểm tra nhanh task đã hoàn tất chưa | `isDone()` | Không chặn luồng |
+| Chờ task trong tổng ngân sách của nhiều bước | Deadline chung + timed get với thời gian còn lại | Không đặt lại timeout ở từng bước |
+| Cần dừng task khi không còn cần kết quả | `cancel(true)` sau quyết định timeout/hủy | Yêu cầu task phản hồi interrupt |
+| Cần ghép nhiều bước bất đồng bộ mà không block | Cân nhắc `CompletableFuture` (Java 8+) | Nối chuỗi/kết hợp completion thay vì chờ đồng bộ |
 
-Không suy rằng điều này tự bảo vệ mọi dữ liệu chia sẻ. Nếu kết quả là một danh sách có thể thay đổi và một luồng khác tiếp tục sửa nó sau khi công việc đã hoàn thành, vẫn cần bất biến, chuyển quyền sở hữu hoặc đồng bộ phù hợp. `get()` trả kết quả, không tự tạo bản sao sâu.
+Một số tình huống nên tránh `get()` không thời hạn:
 
-Tránh thay get bằng một vòng lặp bận:
+- Luồng giao diện người dùng (UI) cần tiếp tục xử lý sự kiện.
+- Event loop hoặc luồng phục vụ nhiều request cần duy trì khả năng phản hồi.
+- Worker đang chờ một task khác trong cùng pool có nguy cơ cạn worker.
+- Kết quả phụ thuộc dịch vụ ngoài có thể treo hoặc phản hồi quá chậm.
 
-```java
-while (!future.isDone()) {
-    // Vòng lặp rỗng này có thể tiêu tốn CPU không cần thiết.
-}
-```
+Nếu chọn timed get, hãy xác định điều gì xảy ra sau timeout: trả fallback, báo lỗi, tiếp tục chờ, hủy task hay chuyển sang nguồn khác. **Timeout là một quyết định của hợp đồng ứng dụng**, không chỉ là con số đặt trong code.
 
-Đây là minh họa cách không nên dùng. `isDone()` còn bao gồm thất bại và hủy, nên ra khỏi vòng lặp vẫn không chứng minh tác vụ thành công. Gọi get theo chính sách chờ thích hợp vừa giúp chờ đúng cơ chế vừa phân biệt được kết quả.
+## 14. Những lỗi thường gặp
 
-## 9. Lựa chọn vị trí chờ và tránh tự làm nghẽn hệ thống
+| Sai lầm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Nghĩ `get(timeout, unit)` tự hủy task | Task có thể tiếp tục chạy sau timeout | Gọi `cancel` riêng nếu chính sách yêu cầu |
+| Dùng `get()` cho task có thể treo vô hạn | Luồng gọi có thể bị chặn không giới hạn | Dùng timeout hoặc cơ chế completion phù hợp |
+| Gọi timed get lặp lại với toàn bộ timeout mới | Tổng thời gian chờ vượt deadline nghiệp vụ | Dùng deadline chung và tính thời gian còn lại |
+| Xem `TimeoutException` là lỗi do `call()` | Nhầm timeout của caller với lỗi task | Phân biệt TimeoutException và ExecutionException |
+| Không xử lý `ExecutionException.getCause()` | Mất nguyên nhân thực tế của task | Phân loại cause |
+| Bắt `InterruptedException` rồi bỏ qua | Mất tín hiệu hủy/chấm dứt | Truyền tiếp hoặc khôi phục interrupt |
+| Nghĩ `isDone()` nghĩa là thành công | Task có thể đã thất bại hoặc bị hủy | Gọi get và xử lý trạng thái tương ứng |
+| Cho rằng `get() == null` nghĩa là chưa hoàn tất | Callable có thể trả null hợp lệ | Dùng isDone và hợp đồng kết quả |
+| Chặn worker bằng get chờ task trong cùng pool | Có thể gây thread-starvation deadlock | Tránh chờ lồng nhau hoặc thiết kế executor/composition phù hợp |
+| Dừng vòng thu kết quả khi timeout nhưng quên task còn lại | Task nền vẫn tiêu thụ tài nguyên | Xác định rõ tiếp tục, hủy hoặc thu kết quả sau |
 
-Một tác vụ trong executor một luồng không nên gửi tác vụ con vào chính executor đó rồi gọi `get()` không thời hạn. Luồng duy nhất đang chờ nên tác vụ con không thể chạy. Get có thời hạn giúp nơi gọi thoát chờ khi hết hạn, nhưng không tự sửa thiết kế phụ thuộc đó.
+## 15. Bài tập thực hành
 
-Tương tự, không giữ một khóa mà tác vụ cần rồi chờ Future của nó: tác vụ phải lấy được khóa mới hoàn thành, còn nơi gọi giữ khóa và chờ tác vụ. Cần tổ chức ranh giới chờ để không giữ tài nguyên mà công việc phụ thuộc phải dùng.
+**Bài tập 1 — get cơ bản.** Viết một `Callable<Integer>` trả về tổng từ 1 đến 100. Gửi qua `ExecutorService`, gọi `get()` và giải thích luồng nào chờ, luồng nào thực thi `call()`.
 
-Trong giao diện đồ họa hoặc luồng xử lý sự kiện, một lời get chặn có thể làm ngưng phản hồi. Chuyển việc chờ sang cơ chế phù hợp với mô hình ứng dụng. Chọn thời hạn không làm một lời gọi chặn dài trở thành không chặn.
+**Bài tập 2 — timed get.** Tạo task ngủ 500 ms rồi trả kết quả. Gọi `get(100, TimeUnit.MILLISECONDS)`; bắt `TimeoutException`, sau đó gọi `get()` lần nữa. Giải thích vì sao lần hai vẫn có thể nhận kết quả.
 
-Nếu có nhiều tác vụ độc lập, gửi một tác vụ rồi gọi get ngay trong từng vòng lặp thường làm việc thực thi trở thành tuần tự từ góc nhìn nơi giao việc. Có thể giao một nhóm công việc có giới hạn trước rồi thu kết quả, đồng thời kiểm soát hàng đợi và tài nguyên; không gửi vô hạn chỉ để “tận dụng song song”.
+**Bài tập 3 — timeout không phải cancellation.** Lặp lại bài tập 2 nhưng gọi `cancel(true)` sau timeout. Sửa task để bắt `InterruptedException` và dừng hợp tác. Quan sát `get()` sau hủy.
 
-## 10. Lỗi phổ biến và tự kiểm tra
+**Bài tập 4 — deadline chung.** Gửi ba Callable có thời gian chạy khác nhau. Thu kết quả trong tổng thời hạn một giây bằng `System.nanoTime()` và thời gian còn lại. Giải thích vì sao không dùng lại timeout một giây cho từng Future.
 
-| Ngộ nhận | Cách hiểu đúng |
-|---|---|
-| get bắt đầu chạy Callable | Future thường theo dõi công việc đã được giao thực thi |
-| get có thời hạn luôn chờ đủ thời gian | Nếu kết quả đã có thì không cần đợi hết hạn |
-| Timeout đồng nghĩa thất bại của tác vụ | Chỉ xác nhận lần chờ chưa lấy được kết quả kịp hạn |
-| Timeout tự hủy tác vụ | Hủy là thao tác/chính sách riêng |
-| isDone là thành công | Cũng có thể là thất bại hoặc hủy |
-| Gọi get lần hai chạy lại tác vụ | Lấy lại kết quả của cùng một lần thực thi |
-| Mỗi get hai giây nghĩa toàn bộ thao tác tối đa hai giây | Cần tính ngân sách/hạn chót chung |
-| Bắt InterruptedException rồi bỏ qua là vô hại | Có thể làm mất yêu cầu dừng của luồng điều phối |
+**Bài tập 5 — phân biệt ngoại lệ.** Tạo một task ném `IllegalArgumentException`, một task bị hủy và một task hoàn tất sau timeout. Với từng Future, dự đoán `get` sẽ trả kết quả hoặc ném ngoại lệ nào.
 
-Tự kiểm tra:
+**Bài tập 6 — deadlock.** Dùng single-thread executor, submit một task ngoài rồi submit task trong từ task ngoài và gọi `get()`. Giải thích vì sao worker không thể chạy task trong. Đề xuất cách thiết kế không chặn worker chờ chính pool của nó.
 
-1. Một tác vụ xong trong một giây; gọi `get(10, SECONDS)` có chờ đủ mười giây không? **Không**, có thể nhận kết quả ngay khi nó sẵn sàng.
-2. `get(1, SECONDS)` timeout, sau đó tác vụ thành công. Có lấy kết quả được nữa không? **Có**, nếu Future không bị hủy và vẫn được giữ để quan sát.
-3. Trong ví dụ, nếu bỏ `release.countDown()` rồi gọi get không thời hạn thì sao? **Luồng main có thể chờ mãi**, vì chỉ nó mới mở latch cho tác vụ.
-4. Future đã hoàn thành bình thường; `get(0, MILLISECONDS)` có nhất thiết timeout không? **Không**, kết quả đã sẵn sàng.
+## 16. Ghi nhớ
 
-Thực hành: sau lần timeout trong ví dụ, gọi `future.cancel(true)` thay cho việc cho phép tác vụ hoàn thành bình thường. Sửa phần quan sát để bắt `CancellationException`, rồi giải thích sự khác nhau giữa timeout, yêu cầu hủy và việc mã tác vụ phản hồi ngắt. Giữ phần giải phóng latch và dừng executor để mọi đường thử nghiệm đều được dọn dẹp.
+- **`Future.get()` chờ không giới hạn** cho đến khi computation hoàn tất; **`get(timeout, unit)` chỉ chờ tối đa thời lượng được truyền vào**.
+- `TimeoutException` báo hết thời gian chờ của caller, **không tự hủy task**. Muốn hủy cần gọi `cancel` và thiết kế task phản hồi interrupt.
+- Phân biệt `ExecutionException` (task lỗi), `InterruptedException` (luồng chờ bị interrupt), `TimeoutException` (hết thời hạn chờ) và `CancellationException` (Future đã bị hủy).
+- Nếu cần một deadline chung cho nhiều lần chờ, dùng `System.nanoTime()` và tính thời gian còn lại; không cấp lại toàn bộ timeout cho từng Future.
+- `isDone()` không đồng nghĩa thành công; task có thể hoàn tất bình thường, thất bại hoặc bị hủy.
+- `get()` là thao tác chặn, có thể gây độ trễ hoặc thread-starvation deadlock nếu dùng trong worker/event loop không phù hợp.
+- Khi `get()` trả kết quả thành công, bảo đảm memory consistency của Future công bố các hành động trong computation cho luồng nhận; các thay đổi mutable tiếp theo vẫn cần đồng bộ riêng.
+

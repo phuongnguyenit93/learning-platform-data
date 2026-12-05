@@ -1,241 +1,439 @@
 # Quy tắc null và tín hiệu kết thúc xử lý
 
-## 1. Ba tình huống cần phân biệt
+## 1. Vì sao BlockingQueue cấm null?
 
-Khi một luồng lấy công việc từ `BlockingQueue`, có ba câu hỏi khác nhau: lúc này có phần tử lấy được không, từ nay có còn công việc mới không, và những công việc đã nhận có xử lý xong chưa. Một tín hiệu duy nhất không tự trả lời cả ba câu hỏi.
+`BlockingQueue<E>` là giao diện trao đổi dữ liệu giữa các luồng trong Java Collections Framework. Một producer đưa phần tử vào queue; một consumer lấy phần tử ra. Queue có thể rỗng trong lúc consumer kiểm tra hoặc chờ, vì vậy API cần một cách biểu diễn rõ ràng cho trường hợp không có phần tử.
 
-`null` do `poll()` trả về chỉ mô tả lần lấy chưa thành công. Tín hiệu kết thúc luồng dữ liệu nói rằng theo giao thức ứng dụng sẽ không còn công việc mới phía sau. Còn việc toàn bộ xử lý đã hoàn tất cần được xác nhận bằng vòng đời consumer, kết quả tác vụ hoặc một cơ chế theo dõi hoàn tất riêng.
+Hợp đồng của `BlockingQueue` **không cho phép phần tử null**. Các thao tác chèn `null` như `add(null)`, `offer(null)` và `put(null)` đều ném `NullPointerException`. Quy tắc này giúp `poll()` và `poll(timeout, unit)` dùng `null` làm giá trị báo rằng lần lấy đó không lấy được phần tử.
 
-Phân biệt chúng giúp tránh hai lỗi phổ biến: consumer dừng quá sớm khi hàng đợi chỉ tạm rỗng, hoặc consumer chờ mãi sau khi producer đã kết thúc.
+Vì vậy, `null` không thể được dùng làm tín hiệu kết thúc (poison pill) trong một `BlockingQueue`. Muốn báo consumer dừng, ứng dụng cần một phần tử điều khiển hợp lệ hoặc một cơ chế dừng khác như interrupt và lifecycle của executor.
 
-## 2. BlockingQueue không chấp nhận phần tử null
+Đây là hợp đồng có từ Java 5 và vẫn áp dụng trong Java hiện đại. Bài học tập trung vào cách biểu diễn dữ liệu và tín hiệu dừng rõ ràng trong mô hình producer–consumer.
 
-Mọi cách thêm phần tử như `add(null)`, `offer(null)`, `put(null)` và timed `offer` với phần tử `null` đều không hợp lệ và ném `NullPointerException`. Không dùng `null` làm thông điệp kết thúc.
+Sau bài học, bạn có thể:
 
-| Phương thức lấy | Ý nghĩa khi không lấy được phần tử | Có trả `null` như tín hiệu kết thúc luồng dữ liệu không? |
+- Giải thích vì sao `BlockingQueue` cấm `null` và `poll()` vẫn có thể trả `null`.
+- Phân biệt queue rỗng, payload không hợp lệ và thông điệp kết thúc.
+- Thiết kế sentinel/poison pill có kiểu dữ liệu rõ ràng.
+- Gửi tín hiệu dừng đúng số lượng cho nhiều consumer.
+- Phối hợp nhiều producer để không gửi tín hiệu dừng quá sớm.
+- Chọn giữa poison pill, interrupt và shutdown của executor theo chính sách xử lý công việc.
+
+## 2. Hợp đồng null của BlockingQueue
+
+`BlockingQueue` cấm `null` vì các phương thức lấy phần tử cần phân biệt được hai tình huống: lấy thành công một phần tử và không lấy được phần tử.
+
+| Phương thức | Khi truyền/chèn null | Khi queue không có phần tử |
 | --- | --- | --- |
-| `poll()` | Trả `null` khi lần thử không lấy được phần tử | Không |
-| `poll(timeout, unit)` | Trả `null` nếu hết thời gian chờ mà chưa lấy được phần tử | Không |
-| `take()` | Chờ phần tử hoặc có thể ném `InterruptedException` | Không |
-| `remove()` | Ném `NoSuchElementException` khi không lấy được phần tử đầu | Không |
+| `add(e)` | Ném `NullPointerException` nếu `e == null` | Nếu đầy thì ném `IllegalStateException` |
+| `offer(e)` | Ném `NullPointerException` nếu `e == null` | Trả `false` nếu không thể nhận vì đầy |
+| `put(e)` | Ném `NullPointerException` nếu `e == null` | Chờ nếu queue đầy |
+| `remove()` | Không nhận tham số | Ném `NoSuchElementException` |
+| `poll()` | Không nhận tham số | Trả `null` ngay |
+| `take()` | Không nhận tham số | Chờ tới khi có phần tử hoặc bị interrupt |
+| `poll(timeout, unit)` | Không nhận tham số phần tử | Chờ tối đa thời hạn rồi trả `null` nếu vẫn rỗng |
 
-`BlockingQueue` dành `null` làm giá trị báo không lấy được trong các phương thức `poll`. Việc cấm lưu phần tử `null` giúp bên gọi không phải đoán kết quả `null` là dữ liệu thật hay là một lần lấy thất bại. Quy tắc này và việc hàng đợi không có thao tác đóng tích hợp được nêu trong [BlockingQueue — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
+Điểm cần nhớ:
 
-Giới hạn trên kiểm tra chính phần tử đưa vào hàng đợi. Nếu đưa một đối tượng `Job` khác `null` nhưng trường `payload` bên trong bằng `null`, hàng đợi không tự kiểm tra mọi trường của `Job`. Tính hợp lệ của dữ liệu bên trong cần được lớp dữ liệu hoặc tầng nghiệp vụ kiểm tra riêng.
+- `null` là giá trị không hợp lệ để lưu trong `BlockingQueue`.
+- `poll() == null` có nghĩa lần gọi không lấy được phần tử.
+- `take()` không dùng `null` để báo queue rỗng; nó chờ.
+- `null` không có nghĩa producer đã kết thúc hoặc sẽ không gửi thêm dữ liệu.
 
-## 3. Rỗng không có nghĩa là hết việc
+Ví dụ:
 
 ```java
-// Đoạn minh họa lỗi; queue là BlockingQueue<String>.
-String job = queue.poll();
-if (job == null) {
-    return; // Có thể dừng quá sớm nếu producer sắp tạo thêm việc.
+BlockingQueue<String> queue = new LinkedBlockingQueue<>();
+
+queue.offer(null); // Ném NullPointerException
+queue.put(null);   // Cũng ném NullPointerException
+```
+
+Không dựa vào một triển khai cụ thể để cho phép `null`: đây là điều kiện của chính hợp đồng `BlockingQueue`.
+
+## 3. Phân biệt ba ý nghĩa thường bị nhầm
+
+Trong hệ thống xử lý hàng đợi, cần tách ba trạng thái:
+
+1. **Queue đang rỗng:** hiện tại chưa có phần tử để lấy. Consumer có thể chờ hoặc thử lại sau.
+2. **Dữ liệu đầu vào không hợp lệ:** producer nhận một giá trị `null` từ nguồn bên ngoài. Đây là lỗi dữ liệu hoặc trường hợp nghiệp vụ cần xử lý rõ ràng.
+3. **Producer đã kết thúc và consumer cần dừng:** đây là một sự kiện điều khiển vòng đời, cần tín hiệu riêng.
+
+Không nên gộp cả ba thành một giá trị `null`. Ví dụ:
+
+```java
+String item = queue.poll();
+if (item == null) {
+    // Chỉ biết lần poll này không lấy được phần tử.
+    // Không thể kết luận producer đã kết thúc.
 }
 ```
 
-Một producer có thể đang đọc dữ liệu, chờ mạng hoặc chưa được lập lịch chạy. Trong lúc đó hàng đợi rỗng là trạng thái bình thường. Tăng thời hạn `poll` từ 1 giây lên 10 giây không biến kết quả `null` thành bằng chứng producer đã kết thúc.
+Producer có thể đưa phần tử mới vào ngay sau khi `poll()` trả `null`. Nếu consumer kết thúc chỉ vì thấy `null`, công việc mới có thể bị bỏ lại.
 
-Ngược lại, `queue.isEmpty()` không chứng minh công việc đã hoàn tất: consumer có thể đã lấy phần tử ra và đang xử lý. Thao tác lấy xóa phần tử khỏi hàng đợi trước khi nghiệp vụ phía sau hoàn tất.
+Nếu nguồn dữ liệu cho phép payload null, hãy xác định chính sách ngay tại biên nhận dữ liệu: từ chối, chuyển thành lỗi nghiệp vụ hoặc bọc payload trong một kiểu thông điệp có trạng thái riêng. Không đưa null trực tiếp vào queue.
 
-Do đó, cần thiết kế rõ giao thức vòng đời: ai được tạo việc, khi nào ngừng nhận việc mới, ai thông báo hết luồng dữ liệu, và ai đợi các consumer xử lý xong.
+## 4. Sentinel hoặc poison pill là gì?
 
-## 4. Dùng một thông điệp kết thúc khác null
+**Sentinel** (còn gọi là **poison pill**) là một phần tử đặc biệt nhưng hợp lệ được đặt vào queue để báo cho consumer rằng không còn công việc cần nhận theo giao thức hiện tại. Consumer nhận diện sentinel và thoát khỏi vòng lặp.
 
-Một cách phổ biến là đưa vào hàng đợi một giá trị đặc biệt mà consumer hiểu là “không còn công việc phía sau”. Giá trị này thường được gọi là dấu kết thúc (end marker) hoặc poison pill. Nó không có hành vi đặc biệt từ JVM; ứng dụng tự quy định ý nghĩa.
+Một sentinel tốt cần:
 
-Nên phân biệt dữ liệu và tín hiệu bằng kiểu dữ liệu rõ ràng. Ví dụ dùng `Work` cho việc thật và `End.INSTANCE` cho dấu kết thúc. Cả hai đều là phần tử khác `null` của cùng giao thức `Message`.
+- Có kiểu dữ liệu hợp lệ, khác `null`.
+- Phân biệt rõ với dữ liệu công việc bình thường.
+- Không thể bị nhầm với một payload hợp lệ.
+- Được đưa vào queue đúng thời điểm, sau khi producer đã ngừng gửi công việc.
+- Được gửi đủ số lượng nếu có nhiều consumer cùng chờ.
 
-Không chọn bừa chuỗi `"STOP"`, số `-1` hay một đối tượng nghiệp vụ bình thường làm dấu kết thúc nếu dữ liệu hợp lệ có thể trùng giá trị đó. Consumer có thể nhầm việc thật thành yêu cầu dừng. Kiểu tín hiệu riêng giúp tránh va chạm và giải thích mục đích ngay trong mã.
+Java không định nghĩa sẵn một giá trị sentinel cho mọi `BlockingQueue`. Ứng dụng phải chọn biểu diễn phù hợp với kiểu phần tử của mình.
 
-### Thứ tự gửi là một phần của tính đúng đắn
+## 5. Thiết kế thông điệp có kiểu dữ liệu rõ ràng
 
-Với hàng đợi FIFO và một producer, quy trình kết thúc bình thường có thể là:
-
-1. Chặn việc nhận thêm yêu cầu mới vào luồng công việc đó.
-2. Đưa toàn bộ công việc đã nhận vào hàng đợi.
-3. Đưa dấu kết thúc vào sau các công việc.
-4. Consumer xử lý từng việc và thoát khi lấy được dấu kết thúc.
-5. Bên điều phối đợi consumer kết thúc và kiểm tra kết quả.
-
-Nếu gửi dấu kết thúc rồi vẫn đưa công việc mới phía sau, consumer có thể đã thoát trước khi lấy việc mới. Nếu hàng đợi không FIFO, chẳng hạn một hàng đợi ưu tiên, không được tự áp dụng lập luận “được thêm sau thì sẽ lấy sau”; phải thiết kế lại thứ tự và giao thức phù hợp.
-
-### Nhiều consumer cần đủ tín hiệu
-
-Một phần tử được lấy bởi một consumer, không được tự phát cho tất cả. Nếu có `N` consumer và mỗi consumer dừng khi lấy một dấu kết thúc, bên điều phối cần gửi `N` dấu. Trong mô hình này consumer dừng ngay nên không có consumer nào lấy hai dấu để làm thiếu dấu cho bên khác.
-
-Số consumer cần ổn định hoặc được theo dõi đúng trong suốt quá trình kết thúc. Nếu tùy ý thêm consumer mới sau khi đã gửi đủ dấu cho nhóm cũ, consumer mới có thể chờ mãi. Đây là yêu cầu của giao thức ứng dụng, không phải thứ `BlockingQueue` tự quản lý.
-
-## 5. Ví dụ chạy đầy đủ: hai consumer và dấu kết thúc có kiểu
-
-Ví dụ dùng hàng đợi FIFO `ArrayBlockingQueue`, một producer là luồng main và hai consumer. Mỗi công việc tính bình phương một số. Một `enum` có duy nhất giá trị `End.INSTANCE` làm dấu kết thúc, tách biệt với `Work`.
-
-`sealed interface` giới hạn các kiểu thông điệp được phép; `record` chứa dữ liệu công việc; kiểm tra `instanceof Work work` đọc công việc đã nhận. Đây đều là cú pháp dùng được trên Java 17 mà không cần bật tính năng thử nghiệm.
-
-Lưu vào `QueueEndSignalDemo.java`:
+Một cách dễ bảo trì là bọc dữ liệu và tín hiệu điều khiển trong cùng một kiểu message. Dùng `enum` để phân biệt loại thông điệp; `enum` là tính năng Java 5 và vẫn phù hợp:
 
 ```java
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
-
-public class QueueEndSignalDemo {
-    sealed interface Message permits Work, End {}
-
-    record Work(int value) implements Message {}
-
-    enum End implements Message {
-        INSTANCE
+public final class QueueMessage {
+    public enum Kind {
+        DATA,
+        STOP
     }
 
-    private static void check(boolean condition) {
-        if (!condition) {
-            throw new AssertionError("Unexpected result");
+    private final Kind kind;
+    private final String payload;
+
+    private QueueMessage(Kind kind, String payload) {
+        this.kind = kind;
+        this.payload = payload;
+    }
+
+    public static QueueMessage data(String payload) {
+        if (payload == null) {
+            throw new NullPointerException("payload");
         }
+        return new QueueMessage(Kind.DATA, payload);
     }
+
+    public static QueueMessage stop() {
+        return new QueueMessage(Kind.STOP, "");
+    }
+
+    public boolean isStop() {
+        return kind == Kind.STOP;
+    }
+
+    public String payload() {
+        if (isStop()) {
+            throw new IllegalStateException("STOP message has no payload");
+        }
+        return payload;
+    }
+}
+```
+
+`QueueMessage.stop()` tạo một đối tượng khác `null`, vì vậy có thể đưa vào `BlockingQueue<QueueMessage>`. Payload của thông điệp STOP được đặt thành chuỗi rỗng để trạng thái điều khiển không cần lưu null trong field.
+
+Có thể tạo một sentinel dùng chung:
+
+```java
+private static final QueueMessage STOP = QueueMessage.stop();
+```
+
+Vì `QueueMessage` bất biến (các field `final`, không có setter), nhiều consumer có thể nhận cùng sentinel mà không phải lo một consumer sửa trạng thái của sentinel.
+
+Nếu dùng một lớp message khác, hãy đảm bảo dữ liệu và loại thông điệp được phân biệt tường minh. Tránh dùng một chuỗi ma thuật như `"STOP"` nếu chuỗi đó cũng có thể là payload hợp lệ.
+
+## 6. Một consumer: gửi một tín hiệu kết thúc
+
+Với một consumer và một FIFO queue, producer gửi tất cả công việc trước rồi gửi một sentinel:
+
+```java
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+
+public class SingleConsumerStopDemo {
+    private static final QueueMessage STOP = QueueMessage.stop();
 
     public static void main(String[] args) throws InterruptedException {
-        BlockingQueue<Message> queue = new ArrayBlockingQueue<>(2);
-        List<Integer> results =
-                Collections.synchronizedList(new ArrayList<>());
+        BlockingQueue<QueueMessage> queue = new LinkedBlockingQueue<>();
 
+        Thread consumer = new Thread(() -> consume(queue));
+        consumer.start();
+
+        queue.put(QueueMessage.data("order-101"));
+        queue.put(QueueMessage.data("order-102"));
+
+        // Producer đã gửi xong công việc.
+        queue.put(STOP);
+
+        consumer.join();
+    }
+
+    private static void consume(BlockingQueue<QueueMessage> queue) {
         try {
-            queue.offer(null);
-            throw new AssertionError("null must be rejected");
-        } catch (NullPointerException expected) {
-            System.out.println("offer(null): NullPointerException");
-        }
-
-        check(queue.poll() == null);
-        System.out.println("poll(empty): null, not an end signal");
-
-        Runnable consume = () -> {
-            try {
-                while (true) {
-                    Message message = queue.take();
-                    if (message == End.INSTANCE) {
-                        return;
-                    }
-                    if (message instanceof Work work) {
-                        results.add(work.value() * work.value());
-                    } else {
-                        throw new AssertionError("Unknown message");
-                    }
+            while (true) {
+                QueueMessage message = queue.take();
+                if (message.isStop()) {
+                    return;
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                process(message.payload());
             }
-        };
-
-        int consumerCount = 2;
-        Thread[] consumers = new Thread[consumerCount];
-        for (int i = 0; i < consumerCount; i++) {
-            consumers[i] = new Thread(consume, "consumer-" + i);
-            consumers[i].start();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
         }
+    }
 
-        for (int value = 1; value <= 5; value++) {
-            queue.put(new Work(value));
-        }
-
-        for (int i = 0; i < consumerCount; i++) {
-            queue.put(End.INSTANCE);
-        }
-
-        for (Thread consumer : consumers) {
-            consumer.join();
-        }
-
-        List<Integer> sorted = new ArrayList<>(results);
-        Collections.sort(sorted);
-        check(sorted.equals(List.of(1, 4, 9, 16, 25)));
-        System.out.println("results: " + sorted);
-        System.out.println("consumers stopped: " + consumerCount);
-        System.out.println("queue empty: " + queue.isEmpty());
+    private static void process(String payload) {
+        System.out.println("Processing " + payload);
     }
 }
 ```
 
-Biên dịch và chạy:
+Consumer gọi `take()` và chờ khi queue rỗng. Khi nhận thông điệp STOP, nó thoát khỏi vòng lặp. `join()` giúp luồng chính chờ consumer kết thúc trước khi hoàn tất ví dụ.
 
-```shell
-javac --release 17 QueueEndSignalDemo.java
-java QueueEndSignalDemo
+Trong ví dụ này, producer và luồng chính là cùng một luồng nên thứ tự gửi được xác định. Nếu producer chạy ở luồng riêng, chỉ gửi STOP sau khi đã biết producer hoàn tất.
+
+## 7. Nhiều consumer: cần một tín hiệu cho mỗi consumer
+
+Giả sử có ba consumer cùng gọi `take()` trên một queue. Nếu producer chỉ gửi một sentinel:
+
+- Một consumer lấy sentinel và thoát.
+- Hai consumer còn lại không nhận được tín hiệu đó; chúng tiếp tục chờ trong `take()`.
+
+Vì vậy, với mô hình mỗi consumer nhận một STOP rồi thoát, cần gửi **một sentinel cho mỗi consumer đang hoạt động**.
+
+Ví dụ với executor:
+
+```java
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+public class MultipleConsumerStopDemo {
+    private static final QueueMessage STOP = QueueMessage.stop();
+
+    public static void main(String[] args) throws InterruptedException {
+        int consumerCount = 3;
+        BlockingQueue<QueueMessage> queue = new LinkedBlockingQueue<>();
+        ExecutorService workers = Executors.newFixedThreadPool(consumerCount);
+
+        for (int i = 0; i < consumerCount; i++) {
+            workers.submit(() -> consume(queue));
+        }
+
+        // Producer gửi dữ liệu.
+        queue.put(QueueMessage.data("job-A"));
+        queue.put(QueueMessage.data("job-B"));
+        queue.put(QueueMessage.data("job-C"));
+        queue.put(QueueMessage.data("job-D"));
+
+        // Sau khi producer hoàn tất, gửi một STOP cho mỗi consumer.
+        for (int i = 0; i < consumerCount; i++) {
+            queue.put(STOP);
+        }
+
+        workers.shutdown();
+        if (!workers.awaitTermination(10, TimeUnit.SECONDS)) {
+            workers.shutdownNow();
+            if (!workers.awaitTermination(5, TimeUnit.SECONDS)) {
+                System.err.println("Workers did not terminate");
+            }
+        }
+    }
+
+    private static void consume(BlockingQueue<QueueMessage> queue) {
+        try {
+            while (true) {
+                QueueMessage message = queue.take();
+                if (message.isStop()) {
+                    return;
+                }
+                process(message.payload());
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void process(String payload) {
+        System.out.println(Thread.currentThread().getName()
+                + " processes " + payload);
+    }
+}
 ```
 
-Stdout:
+Các worker có thể xử lý dữ liệu song song; không bảo đảm thứ tự hoàn tất theo thứ tự queue. Vì queue là FIFO, các phần tử dữ liệu được lấy trước các sentinel đã được thêm sau chúng. Khi tất cả sentinel được tiêu thụ và các worker thoát, `awaitTermination()` chờ các task worker hoàn tất.
 
-```text
-offer(null): NullPointerException
-poll(empty): null, not an end signal
-results: [1, 4, 9, 16, 25]
-consumers stopped: 2
-queue empty: true
+Ví dụ giả định các consumer còn hoạt động và `process()` không kết thúc bất thường. Trong hệ thống thật, nếu worker có thể chết do exception, coordinator cần giám sát worker và điều chỉnh số tín hiệu dừng theo số consumer còn hoạt động.
+
+## 8. Nhiều producer: chỉ gửi STOP sau khi tất cả producer hoàn tất
+
+Một lỗi nghiêm trọng là gửi sentinel trong khi vẫn còn producer có thể đưa dữ liệu vào queue. Consumer có thể nhận STOP, thoát, rồi một producer khác mới đưa công việc vào. Công việc đó sẽ nằm lại trong queue mà không còn consumer.
+
+Với nhiều producer, thứ tự đúng là:
+
+1. Khởi động các producer.
+2. Chờ tất cả producer hoàn tất việc gửi dữ liệu.
+3. Sau đó mới gửi số sentinel tương ứng với số consumer.
+4. Chờ consumer kết thúc.
+
+Có thể dùng `CountDownLatch`, `Future.get()` hoặc cơ chế điều phối tương đương để biết producer đã hoàn tất.
+
+Ví dụ dùng latch:
+
+```java
+import java.util.concurrent.CountDownLatch;
+
+int producerCount = 2;
+CountDownLatch producersDone = new CountDownLatch(producerCount);
+
+for (int i = 0; i < producerCount; i++) {
+    producerExecutor.execute(() -> {
+        try {
+            produceAndEnqueue(queue);
+        } finally {
+            producersDone.countDown();
+        }
+    });
+}
+
+// Coordinator chờ toàn bộ producer dừng gửi dữ liệu.
+producersDone.await();
+
+// Chỉ sau điểm này mới gửi STOP cho các consumer.
+for (int i = 0; i < consumerCount; i++) {
+    queue.put(STOP);
+}
 ```
 
-Phép thử `poll()` diễn ra trước khi tạo producer/consumer khác, nên nó nhận `null` một cách xác định. Chương trình vẫn tiếp tục tạo công việc sau đó, minh họa vì sao `null` không phải “hết dữ liệu vĩnh viễn”.
+Đoạn code là phần điều phối minh họa, giả định `producerExecutor`, `queue`, `consumerCount`, `STOP` và `produceAndEnqueue` đã được định nghĩa. `countDown()` nằm trong `finally` để coordinator không chờ vô hạn chỉ vì một producer kết thúc bằng exception. Tuy nhiên, coordinator vẫn cần thu thập và xử lý lỗi producer; việc latch về 0 chỉ chứng minh các producer đã kết thúc, không chứng minh tất cả đều thành công.
 
-Main đưa cả năm `Work` vào trước, sau đó mới đưa hai dấu `End.INSTANCE`. `ArrayBlockingQueue` giữ FIFO nên không có dấu nào vượt lên trước những công việc còn xếp hàng. Một consumer có thể đang xử lý việc cuối khi consumer kia đã nhận dấu và thoát; main vẫn đợi cả hai bằng `join()`.
+Nếu producer được quản lý bằng `Future`, coordinator có thể gọi `get()` từng Future để quan sát kết quả và exception trước khi phát tín hiệu STOP.
 
-Hai consumer có thể xử lý xong các số theo thứ tự khác nhau. Danh sách kết quả được đồng bộ khi thêm, và chỉ được sao chép/sắp xếp sau khi cả hai luồng đã kết thúc. Vì vậy stdout cuối là ổn định mà không khẳng định thứ tự hoàn tất nghiệp vụ luôn FIFO.
+## 9. FIFO và thứ tự của sentinel
 
-Trong ví dụ, xử lý một việc là thao tác đồng bộ ngay trong consumer và không có lỗi ngoài giao thức được chủ động tạo ra. Nếu consumer chuyển việc sang tác vụ bất đồng bộ khác rồi thoát, chỉ `join()` consumer không đủ để chứng minh những tác vụ con ấy đã hoàn tất; phải đợi kết quả của chúng riêng.
+Chiến lược “đưa mọi công việc vào trước, sentinel vào sau” dựa trên thứ tự của queue. Với các FIFO queue như `ArrayBlockingQueue` và `LinkedBlockingQueue`, phần tử được đưa vào trước sẽ đứng trước sentinel được thêm sau.
 
-## 6. Nhiều producer: cần bên điều phối thời điểm kết thúc
+Không suy rộng giả định này cho mọi triển khai `BlockingQueue`:
 
-Nếu có nhiều producer, việc một producer đã gửi hết việc của mình không chứng minh mọi producer khác cũng đã xong. Không để mỗi producer tùy ý gửi dấu kết thúc toàn cục ngay khi nó hoàn thành.
+- `PriorityBlockingQueue` sắp xếp theo comparator hoặc thứ tự ưu tiên, không bảo đảm sentinel nằm sau mọi công việc.
+- `DelayQueue` chỉ cho phép lấy phần tử khi thời điểm delay đã tới; sentinel có thể không có cùng semantics với công việc.
+- Với queue có chính sách thứ tự khác FIFO, tín hiệu dừng có thể được lấy trước một số công việc.
 
-```text
-Producer A: Work A1 -> kết thúc
-Producer B: đang tính toán ---------> Work B1
+Nếu cần xử lý hết backlog theo đúng thứ tự rồi mới dừng, chọn một FIFO queue hoặc thiết kế giao thức điều khiển phù hợp với chính sách sắp xếp. Không dùng một sentinel có priority cao trong `PriorityBlockingQueue` nếu điều đó khiến nó vượt lên trước dữ liệu cần xử lý.
 
-Gửi End ngay sau khi A kết thúc:
-Consumer có thể đọc End rồi thoát trước khi B đưa B1 vào.
-```
+## 10. Queue có giới hạn và nguy cơ chờ khi gửi sentinel
 
-Một cách điều phối là đợi tất cả producer kết thúc thành công bằng `join`, `Future` hoặc một cơ chế đếm hoàn tất, đồng thời bảo đảm không có producer mới được phép bắt đầu. Sau đó bên điều phối mới gửi đủ dấu cho các consumer.
+Với bounded queue như `ArrayBlockingQueue`, `put(STOP)` có thể chặn nếu queue đang đầy. Đây là hành vi bình thường: consumer phải lấy bớt phần tử thì producer/coordinator mới đưa sentinel vào được.
 
-Việc “producer đã kết thúc” cũng cần phân biệt thành công với thất bại. Nếu producer lỗi giữa chừng, không nên gửi dấu kết thúc rồi báo toàn bộ công việc đã thành công. Ứng dụng phải truyền lỗi hoặc đưa ra kết quả cho biết luồng dữ liệu bị hủy/mất một phần, tùy yêu cầu.
+Điều này chỉ tiến triển nếu consumer vẫn hoạt động. Một số tình huống có thể gây deadlock hoặc chờ vô hạn:
 
-## 7. Kết thúc bình thường khác với hủy bằng ngắt luồng
+- Coordinator gửi sentinel sau khi đã dừng toàn bộ consumer.
+- Consumer bị treo trong xử lý một công việc và không quay lại `take()`.
+- Consumer đã chết do exception nhưng coordinator vẫn gửi sentinel theo số worker ban đầu.
+- Coordinator đang giữ một khóa mà consumer cần để xử lý hoặc lấy phần tử.
 
-| Cơ chế | Mục tiêu thường gặp | Điều cần hiểu rõ |
+Với bounded queue, hãy:
+
+- Đảm bảo consumer tiếp tục chạy trong lúc coordinator đưa sentinel vào.
+- Không giữ lock nghiệp vụ khi gọi `put()` nếu consumer cần lock đó.
+- Có giám sát worker và timeout ở tầng điều phối nếu cần giới hạn thời gian dừng.
+- Xác định cách xử lý backlog nếu consumer không còn hoạt động.
+
+`offer(STOP, timeout, unit)` có thể dùng khi coordinator cần giới hạn thời gian chờ đưa tín hiệu vào queue. Nếu trả `false`, tín hiệu chưa được gửi; coordinator phải có chính sách tiếp theo như retry, interrupt consumer hoặc báo shutdown chưa hoàn tất.
+
+## 11. Sentinel và interrupt là hai cơ chế khác nhau
+
+Sentinel là **tín hiệu trong queue**: nó đi theo luồng dữ liệu, được consumer lấy như một phần tử và thường cho phép xử lý hết các phần tử đứng trước nó trong FIFO queue.
+
+Interrupt là **tín hiệu điều khiển luồng**: nó yêu cầu thread đang chờ hoặc đang chạy dừng/hủy công việc theo cách hợp tác.
+
+| Tiêu chí | Sentinel / poison pill | Interrupt |
 | --- | --- | --- |
-| Dấu kết thúc trong FIFO | Ngừng sau những công việc đã xếp trước dấu | Cần đúng thứ tự producer và đủ dấu cho consumer |
-| `interrupt()` | Yêu cầu tác vụ hợp tác dừng, kể cả lúc đang chờ `take`/`put` | Có thể còn công việc chưa xử lý; tác vụ phải phản hồi đúng |
-| Timed `poll` kèm trạng thái vòng đời | Định kỳ kiểm tra yêu cầu kết thúc hoặc hủy | Một lần `null` không đủ để quyết định kết thúc |
+| Truyền qua đâu? | Qua queue như một phần tử | Qua trạng thái interrupt của thread |
+| Mục tiêu thường gặp | Kết thúc vòng lặp consumer sau khi xử lý backlog | Yêu cầu worker dừng hoặc hủy sớm |
+| Có thể giữ thứ tự sau công việc? | Có với FIFO queue và giao thức gửi đúng thời điểm | Không đại diện cho vị trí trong queue |
+| Số lượng cần thiết | Thường một marker cho mỗi consumer | Interrupt từng thread cần dừng |
+| Tác động tới công việc đang xử lý | Consumer thường chỉ dừng khi lấy sentinel sau các phần tử trước nó | Task phải phản hồi interrupt; có thể dừng giữa công việc |
+| Phù hợp | Graceful drain | Cancellation hoặc shutdown khẩn cấp |
 
-`take()` và `put()` có thể ném `InterruptedException`. Nếu tầng hiện tại cho phép, chuyển ngoại lệ lên bên gọi. Nếu bắt trong `Runnable` không chuyển được lên, khôi phục cờ ngắt bằng `Thread.currentThread().interrupt()` rồi kết thúc tác vụ là một chính sách thường dùng.
+Nếu consumer đang chờ trong `take()`, interrupt làm `take()` ném `InterruptedException`. Consumer cần khôi phục cờ interrupt hoặc truyền exception lên theo hợp đồng của phương thức.
 
-Không nuốt ngoại lệ rồi tiếp tục chờ vô hạn. Cũng không khẳng định rằng ngắt một consumer đã tự đưa lại công việc nó đang xử lý vào hàng đợi: hàng đợi không tự biết công việc đó đã xử lý được bao nhiêu. Thử lại, bù trừ hoặc ghi nhận thất bại cần được thiết kế riêng.
+Không nên gửi sentinel rồi đồng thời interrupt tất cả consumer nếu mục tiêu là xử lý hết backlog; interrupt có thể khiến worker thoát trước khi lấy các phần tử còn lại.
 
-Một cờ `volatile boolean stopped` có thể công bố yêu cầu dừng, nhưng không tự đánh thức luồng đang chờ trong `take()`. Nếu chọn giao thức bằng cờ, cần ghép nó với cơ chế chờ/hủy phù hợp; không chỉ đổi cờ rồi mong consumer đang bị chặn sẽ kiểm tra ngay.
+## 12. Kết hợp sentinel với ExecutorService
 
-## 8. Các lỗi trong quá trình dừng thường bị bỏ sót
+`ExecutorService.shutdown()` ngừng nhận task mới và cho task đã submit tiếp tục. Nhưng nếu một task worker đang chạy vòng lặp `queue.take()`, lời gọi `shutdown()` không tự gửi sentinel vào queue và cũng không tự làm vòng lặp đó kết thúc.
 
-- **Gửi dấu bằng `offer` rồi bỏ qua kết quả:** hàng đợi hữu hạn có thể đang đầy, `offer` trả `false`, consumer không bao giờ nhận được dấu. Dùng chính sách gửi có xác nhận và xử lý thất bại.
-- **Chờ gửi dấu khi consumer đã lỗi và thoát:** `put` có thể kẹt khi hàng đợi đầy mà không còn ai lấy. Bên điều phối cần biết lỗi consumer và có chính sách hủy có giới hạn.
-- **Chỉ gửi một dấu cho nhiều consumer:** một bên thoát, các bên còn lại có thể chờ mãi ở `take`.
-- **Dùng `clear()` để dừng:** thao tác này xóa việc đang chờ nhưng không đánh thức consumer đang đợi dữ liệu và không biểu thị kết thúc hợp lệ.
-- **Dùng `isEmpty()` để báo thành công:** dữ liệu có thể đã được lấy ra nhưng đang xử lý hoặc đã thất bại.
-- **Kết thúc tiến trình để thay cho giao thức dừng:** việc tiến trình thoát không bảo đảm đã lưu kết quả hay hoàn tất công việc.
+Một trình tự graceful shutdown phổ biến cho worker loop:
 
-Dấu kết thúc cũng cần được vận chuyển theo cơ chế thực của từng loại hàng đợi. Với `SynchronousQueue`, không có vùng đệm để đặt dấu rồi rời đi; chính lần gửi dấu phải ghép với một consumer đang nhận. Với hàng đợi ưu tiên hoặc trì hoãn, phải xem quy tắc lấy dữ liệu trước khi dùng một dấu như điểm kết thúc.
+1. Ngừng nhận công việc mới ở tầng producer.
+2. Chờ tất cả producer kết thúc gửi dữ liệu.
+3. Đưa một sentinel cho mỗi consumer vào queue.
+4. Gọi `shutdown()` trên executor chứa các worker loop.
+5. Chờ `awaitTermination()` để xác nhận worker đã thoát.
 
-## 9. Dừng executor không tự đóng hàng đợi do ứng dụng sở hữu
+Nếu cần dừng khẩn cấp, có thể dùng `shutdownNow()` để yêu cầu interrupt worker. Khi đó phải chấp nhận rằng backlog có thể chưa được xử lý và thiết kế cách lưu lại hoặc retry công việc chưa hoàn tất.
 
-Nếu consumer là một vòng lặp dài bên trong tác vụ của `ExecutorService`, gọi `shutdown()` không tự đóng `BlockingQueue` mà consumer đang đọc. `shutdown()` ngừng nhận thêm tác vụ mới của executor và cho các tác vụ đã nộp tiếp tục; vòng lặp consumer chưa có điều kiện thoát vẫn có thể chạy/chờ mãi.
+Không gọi `shutdown()` trên executor do thành phần khác sở hữu. Thành phần tạo và quản lý executor chịu trách nhiệm quyết định vòng đời.
 
-`shutdownNow()` cố gắng ngắt các tác vụ đang chạy, nên consumer phải xử lý ngắt đúng; đây không phải lệnh cưỡng chế bảo đảm mọi nghiệp vụ đã dừng ngay. `awaitTermination` có thể dùng để đợi executor kết thúc và phải kiểm tra kết quả của lần đợi. Chi tiết vòng đời được mô tả trong [ExecutorService — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html).
+## 13. Memory visibility khi chuyển thông điệp
 
-Trong kết thúc bình thường, hãy làm cho vòng consumer kết thúc bằng giao thức đã chọn, đợi kết quả xử lý, rồi giải phóng tài nguyên tương ứng. Trong hủy do lỗi, phải thể hiện rõ công việc nào chưa hoàn tất thay vì báo thành công chỉ vì các luồng đã dừng.
+`BlockingQueue` có memory consistency effect: các hành động trong một luồng trước khi đưa một đối tượng vào queue xảy ra trước các hành động sau khi một luồng khác truy cập hoặc lấy chính đối tượng đó ra khỏi queue.
 
-## 10. Tự kiểm tra
+Điều này có nghĩa nếu producer thiết lập payload trước `put(message)`, consumer lấy message qua `take()` được bảo đảm nhìn thấy các thao tác trước khi đưa vào queue theo hợp đồng bộ nhớ.
 
-1. Vì sao không dùng `queue.put(null)` để báo hết việc? Vì `BlockingQueue` cấm phần tử `null` và ném `NullPointerException`.
-2. Một lần timed `poll` trả `null` có chứng minh không còn producer không? Không; nó chỉ cho biết lần chờ đó chưa lấy được dữ liệu.
-3. Có ba consumer, mỗi bên dừng khi lấy một dấu. Theo giao thức trong bài cần bao nhiêu dấu? Ba, sau khi tất cả producer đã hoàn thành việc gửi.
-4. Producer A đã xong nhưng producer B còn chạy. Có nên gửi dấu kết thúc toàn cục ngay không? Không; cần đợi hoặc điều phối đầy đủ các producer.
-5. Hàng đợi rỗng có nghĩa mọi việc đã xử lý thành công không? Không; có thể có việc đang xử lý hoặc đã lỗi sau khi lấy ra.
-6. Đổi một cờ dừng có tự đánh thức `take()` không? Không; cần cơ chế đánh thức/hủy hoặc cách chờ có thời hạn thích hợp.
+Tuy nhiên, queue không tự làm mọi thay đổi sau khi công bố trở nên an toàn. Nếu producer tiếp tục sửa một đối tượng mutable sau `put()` trong lúc consumer đọc hoặc sửa cùng đối tượng, cần đồng bộ riêng. Một cách tốt là dùng message bất biến và coi mỗi lần gửi là một snapshot.
+
+Ví dụ `QueueMessage` ở trên dùng các field `final` và không có setter, nên trạng thái của message không đổi sau khi được tạo. Điều đó làm giao thức truyền dữ liệu dễ suy luận hơn.
+
+## 14. Những lỗi thường gặp
+
+| Lỗi | Hậu quả | Cách làm đúng |
+| --- | --- | --- |
+| Gọi `queue.put(null)` để báo dừng | Ném `NullPointerException` | Dùng sentinel khác null hoặc interrupt |
+| Dùng `poll() == null` làm tín hiệu kết thúc | Consumer có thể thoát dù producer còn gửi dữ liệu | Dùng một thông điệp điều khiển riêng |
+| Chỉ gửi một sentinel cho nhiều consumer | Chỉ một consumer nhận marker; consumer khác có thể chờ mãi | Gửi một marker cho mỗi consumer đang hoạt động |
+| Gửi sentinel khi producer khác còn chạy | Dữ liệu có thể được đưa vào sau marker và không được xử lý | Chờ tất cả producer hoàn tất rồi mới gửi marker |
+| Dùng sentinel với queue ưu tiên mà không xét comparator | Marker có thể được lấy trước công việc | Chọn FIFO hoặc thiết kế thứ tự điều khiển rõ ràng |
+| Dừng consumer trước khi gửi sentinel vào bounded queue | `put(STOP)` có thể chặn mãi vì queue không được lấy bớt | Giữ consumer hoạt động trong lúc drain và gửi marker |
+| Nhầm `shutdown()` sẽ đánh thức `take()` | Worker loop vẫn chờ trong queue | Gửi sentinel hoặc interrupt theo chính sách |
+| Interrupt worker trong graceful drain | Công việc đang xử lý có thể bị bỏ dở | Dùng sentinel nếu cần xử lý backlog |
+| Sửa message mutable sau khi đưa vào queue | Có thể tạo data race | Dùng message bất biến hoặc đồng bộ riêng |
+
+## 15. Bài tập tự kiểm tra
+
+1. Gọi `offer(null)` và `put(null)` trên `ArrayBlockingQueue`. Giải thích vì sao cả hai đều bị từ chối.
+2. So sánh `poll()` trả `null` với một thông điệp STOP. Vì sao hai kết quả biểu diễn hai trạng thái khác nhau?
+3. Viết `QueueMessage` có `enum Kind` gồm DATA và STOP. Bảo đảm payload DATA không null.
+4. Có bốn consumer cùng chờ trên một queue. Nếu chỉ gửi một sentinel, điều gì xảy ra với ba consumer còn lại?
+5. Có ba producer. Thiết kế một `CountDownLatch` để coordinator chỉ gửi STOP sau khi cả ba producer hoàn tất.
+6. Queue có giới hạn đang đầy. Điều gì xảy ra khi coordinator gọi `put(STOP)`? Những điều kiện nào giúp thao tác tiếp tục?
+7. Vì sao chiến lược sentinel FIFO không thể được áp dụng nguyên xi cho `PriorityBlockingQueue`?
+8. So sánh graceful drain bằng sentinel với dừng khẩn cấp bằng interrupt. Trường hợp nào chấp nhận bỏ backlog?
+9. Một worker loop đang chạy trong executor và chờ ở `take()`. Vì sao `executor.shutdown()` không tự kết thúc worker?
+10. Producer sửa payload sau khi `put(message)`. Phân tích vì sao memory consistency effect của queue không bao phủ lần sửa diễn ra sau đó.
+
+## 16. Nguyên tắc áp dụng trong Java hiện đại
+
+- Không đưa `null` vào bất kỳ `BlockingQueue` nào.
+- Dùng `null` từ `poll()` chỉ để biểu diễn lần lấy không có phần tử, không dùng làm trạng thái kết thúc producer.
+- Dùng kiểu message có loại dữ liệu/điều khiển rõ ràng hoặc sentinel singleton không null.
+- Với nhiều consumer, gửi đủ sentinel cho các consumer còn hoạt động.
+- Với nhiều producer, chờ tất cả producer hoàn tất gửi dữ liệu trước khi phát tín hiệu dừng.
+- Chỉ dựa vào thứ tự sentinel khi queue có semantics FIFO phù hợp.
+- Giữ consumer hoạt động khi đưa sentinel vào bounded queue; tránh giữ khóa mà consumer cần.
+- Dùng sentinel cho graceful drain; dùng interrupt cho cancellation hoặc dừng khẩn cấp.
+- Quản lý riêng vòng đời queue worker và executor; `shutdown()` không tự tạo tín hiệu kết thúc cho vòng lặp `take()`.
+- Ưu tiên message bất biến để dữ liệu đã công bố không bị sửa cạnh tranh sau khi enqueue.
+
+## Tài liệu tham khảo
+
+- [Java SE 25 API – BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html) — cấm null, thao tác chèn/lấy và memory consistency effect.
+- [Java SE 25 API – ArrayBlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html) — FIFO bounded blocking queue.
+- [Java SE 25 API – LinkedBlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingQueue.html) — FIFO blocking queue dạng liên kết.
+- [Java SE 25 API – PriorityBlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/PriorityBlockingQueue.html) — hàng đợi đồng thời có thứ tự ưu tiên.
+- [Java SE 25 API – CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html) — phối hợp chờ nhiều producer hoàn tất.
+- [Java SE 25 API – ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html) — shutdown, shutdownNow và quản lý vòng đời executor.
+- [Java Language Specification, Java SE 25 – §17.4 Memory Model](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4) — happens-before và quy tắc bộ nhớ nền tảng.

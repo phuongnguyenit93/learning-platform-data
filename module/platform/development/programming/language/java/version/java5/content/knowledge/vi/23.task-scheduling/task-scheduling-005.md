@@ -1,342 +1,485 @@
 # Tác vụ chạy lâu hơn chu kỳ và giới hạn chồng lặp
 
-## 1. Đến mốc tiếp theo nhưng lần trước chưa xong
+Khi lập lịch một công việc định kỳ, thời gian thực thi có thể dài hơn khoảng chu kỳ. Ví dụ, một tác vụ đồng bộ dữ liệu được lên lịch mỗi 30 giây nhưng có lúc cần 50 giây để hoàn tất. Nếu không hiểu rõ chính sách lập lịch, ứng dụng có thể tạo ra các lần chạy chồng lặp, xử lý cùng dữ liệu đồng thời, tranh chấp tài nguyên hoặc tích tụ công việc.
 
-Giả sử một công việc cần khoảng 8 giây để thực hiện, nhưng được lập lịch mỗi 5 giây.
+Trong Java hiện đại, `ScheduledExecutorService` cung cấp hai chính sách định kỳ quan trọng:
 
-Câu hỏi cần trả lời không chỉ là “lịch chạy nhanh hay chậm”, mà gồm:
+- **Fixed rate** qua `scheduleAtFixedRate`: xác định nhịp chạy theo lịch bắt đầu dự kiến.
+- **Fixed delay** qua `scheduleWithFixedDelay`: tính khoảng nghỉ sau khi lần chạy trước kết thúc.
 
-- Lần tiếp theo bắt đầu theo mốc ban đầu hay sau khi lần trước kết thúc?
-- Hai lần của cùng lịch có chạy đồng thời không?
-- Tăng số worker có làm một lịch tự chồng lặp không?
-- Nếu Runnable chỉ chuyển việc sang executor khác, phần xử lý bên kia có còn được bảo vệ không?
+Với một periodic task được đăng ký đúng một lần, executor bảo đảm các lần thực thi của chính task đó **không chồng lặp**. Nếu một lần chạy kéo dài quá chu kỳ, lần tiếp theo có thể bắt đầu trễ hoặc chạy ngay sau khi lần trước kết thúc. Tuy nhiên, nếu cùng một công việc được đăng ký nhiều lần hoặc được kích hoạt từ nhiều nguồn, các bản đăng ký riêng biệt vẫn có thể chạy đồng thời.
 
-Với các phương thức định kỳ của ScheduledExecutorService, một lần chạy lâu có thể làm các lần sau bắt đầu trễ. Nó không tự buộc hai lần của cùng lịch chạy cùng lúc.
+## 1. Chu kỳ lập lịch và thời gian thực thi là hai đại lượng khác nhau
 
-Bài tập trung vào hành vi khi thời gian thực hiện vượt chu kỳ; ví dụ hoàn chỉnh dùng Java 17+ và vẫn phù hợp hợp đồng Java hiện hành.
+Gọi:
 
-## 2. Fixed rate và fixed delay đo khoảng cách khác nhau
+- `P`: khoảng chu kỳ mong muốn giữa các thời điểm bắt đầu theo lịch.
+- `T`: thời gian thực tế một lần chạy.
+- `D`: khoảng delay tính từ lúc lần chạy trước hoàn tất đến lúc lần kế tiếp bắt đầu.
 
-| API | Cách xác định thời điểm dự kiến |
-|---|---|
-| `scheduleAtFixedRate` | Theo dãy mốc từ lúc bắt đầu: initialDelay, initialDelay + period, ... |
-| `scheduleWithFixedDelay` | Đợi delay tính từ khi một lần kết thúc tới khi lần tiếp theo được bắt đầu |
+Với fixed rate, lịch được neo theo nhịp ban đầu. Các thời điểm bắt đầu dự kiến là `t0`, `t0 + P`, `t0 + 2P`, ... Nếu `T` lớn hơn `P`, một lần chạy kết thúc sau thời điểm bắt đầu dự kiến tiếp theo. Executor không chạy chồng lặp cùng periodic task; lần kế tiếp có thể bắt đầu trễ, ngay sau lần trước, rồi tiếp tục theo lịch đã neo.
 
-Ví dụ khai báo minh họa:
-
-```java
-scheduler.scheduleAtFixedRate(
-        task, 0, 5, TimeUnit.SECONDS);
-
-scheduler.scheduleWithFixedDelay(
-        task, 0, 5, TimeUnit.SECONDS);
-```
-
-Đây là hai lựa chọn để so sánh, không phải đề xuất đăng ký cả hai cho cùng công việc trong ứng dụng. `task` là Runnable và `scheduler` là ScheduledExecutorService đã được chuẩn bị.
-
-### Khi công việc mất 8 giây
-
-Bỏ qua chi phí phụ và giả sử worker được cấp thời gian chạy ngay khi có thể:
-
-| Kiểu lịch | Các mốc dự kiến hoặc sớm nhất trong ví dụ |
-|---|---|
-| Fixed rate 5 giây | Mốc ban đầu là 0, 5, 10, 15, ... nhưng lần 2 không bắt đầu trước khi lần 1 xong ở khoảng giây 8 |
-| Fixed delay 5 giây | Lần 1 từ 0 tới 8; lần 2 sớm nhất khoảng 13; lần 3 sớm nhất khoảng 26 |
-
-Với fixed rate, lần sau có thể bắt đầu gần như ngay sau khi lần trước kết thúc nếu nó đã trễ mốc. Với fixed delay, luôn có khoảng delay giữa kết thúc lần trước và thời điểm được phép bắt đầu lần sau.
-
-Đó là khác biệt về cách lập lịch, không phải bảo đảm thời gian thực. Tải hệ thống hoặc worker đang bận còn có thể làm thời điểm thực tế muộn hơn.
-
-Hợp đồng nằm trong [ScheduledExecutorService API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html).
-
-## 3. Một lịch định kỳ không chồng các lần chạy của chính nó
-
-Với các lịch định kỳ này, lần chạy tiếp theo của **cùng tác vụ được đăng ký định kỳ** không thực hiện đồng thời với lần trước.
-
-Điều đó vẫn đúng khi ScheduledThreadPoolExecutor có nhiều worker. Một worker khác có thể chạy lần tiếp theo sau khi lần trước xong, nhưng không được dùng để mở đồng thời hai lần của cùng lịch.
+Với fixed delay, lần chạy tiếp theo chỉ được lên lịch sau khi lần trước kết thúc và đã qua thêm `D`. Vì vậy khoảng cách giữa hai lần bắt đầu xấp xỉ `T + D`.
 
 ```text
-Cùng một lịch:
-lần 1 [----------]
-                  lần 2 [----------]
-                                    lần 3 [----------]
+FIXED RATE (P = 30s, task duration T = 50s)
 
-Không tự biến thành:
-lần 1 [----------]
-        lần 2 [----------]
-                lần 3 [----------]
+Lịch bắt đầu dự kiến:
+0s          30s          60s          90s
+|------------|------------|------------|
+[------ run 1: 50s ------]
+                         [------ run 2: 50s ------]
+                                                      [run 3 ...]
+
+Các lần chạy của cùng periodic task không chồng lặp.
+Lần kế tiếp có thể bắt đầu trễ và có thể nối sát lần trước.
+
+FIXED DELAY (D = 30s, task duration T = 50s)
+
+0s                         50s                         130s
+|--------------------------|---------------------------|
+[------ run 1: 50s ------]  <--- wait 30s ---> [run 2 ...]
+
+Khoảng nghỉ D bắt đầu sau khi lần chạy trước hoàn tất.
 ```
 
-Tài liệu ScheduledThreadPoolExecutor còn quy định tác động của lần trước xảy ra trước tác động của lần sau trong cùng chuỗi, dù chúng có thể chạy trên các Thread khác nhau. Không nên dựa vào tên hoặc danh tính một Thread cụ thể để lưu trạng thái nghiệp vụ của lịch.
+Không được nhầm chu kỳ `P` với thời gian thực thi `T`. Một lịch “mỗi 30 giây” không có nghĩa mọi lần chạy chắc chắn bắt đầu đúng mỗi 30 giây trong điều kiện hệ thống tải cao.
 
-Chi tiết tại [ScheduledThreadPoolExecutor API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledThreadPoolExecutor.html).
+## 2. Fixed rate: giữ nhịp theo lịch bắt đầu dự kiến
 
-### Tăng worker giúp gì?
-
-Nhiều worker có thể giúp các lịch **khác nhau** hoặc tác vụ chạy một lần không phải chờ một công việc dài giữ worker duy nhất.
-
-Nó không làm một chuỗi định kỳ có hai bản thực thi đồng thời để bắt kịp. Nếu công việc luôn cần 8 giây, muốn xong mỗi 5 giây phải xem lại công việc hoặc yêu cầu, thay vì chỉ tăng kích thước scheduler và kỳ vọng chuỗi ấy tự song song hóa.
-
-## 4. Fixed rate trễ có thể chạy sát nhau để đuổi mốc
-
-Một chu kỳ ngắn không có nghĩa mỗi chu kỳ tạo ra một worker mới.
-
-Nếu một lần chạy đột nhiên mất lâu rồi các lần sau ngắn lại, fixed rate có thể thực hiện các lần tiếp theo với khoảng cách nhỏ để tiến gần dãy mốc ban đầu. Không được giả định luôn có một khoảng nghỉ bằng period sau mỗi lần kết thúc.
-
-Nếu mọi lần đều dài hơn period, độ trễ so với dãy mốc có thể tiếp tục tăng; không có cách tăng tốc tự động chỉ từ chữ “rate”.
-
-Ứng dụng phải quyết định liệu các lần xử lý trễ còn hữu ích không. Chẳng hạn cập nhật trạng thái hiện tại có thể không cần xử lý riêng mọi mốc cũ, còn một nghiệp vụ cần từng kỳ xử lý lại có yêu cầu khác.
-
-Không tự suy luận chính sách bỏ các mốc trễ chỉ từ API này. Nếu cần bỏ, gộp hoặc chỉ giữ lần gần nhất, phải thiết kế quy tắc ở cấp ứng dụng.
-
-## 5. Thí nghiệm Java 17+: giữ lần đầu lâu hơn chu kỳ
-
-Ví dụ đặt fixed rate một mili giây nhưng giữ lần đầu tại chốt trong khoảng quan sát 50 ms. Scheduler có hai worker để chứng minh không chồng lặp không phải chỉ do thiếu worker thứ hai.
-
-Lưu thành **`PeriodicOverlapDemo.java`**:
+`scheduleAtFixedRate` nhận thời gian chờ ban đầu, chu kỳ và đơn vị thời gian:
 
 ```java
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(2);
 
-public class PeriodicOverlapDemo {
-    public static void main(String[] args) throws Exception {
-        ScheduledThreadPoolExecutor scheduler =
-                new ScheduledThreadPoolExecutor(2);
-
-        CountDownLatch firstStarted = new CountDownLatch(1);
-        CountDownLatch releaseFirst = new CountDownLatch(1);
-        CountDownLatch secondStarted = new CountDownLatch(1);
-
-        AtomicInteger calls = new AtomicInteger();
-        AtomicInteger active = new AtomicInteger();
-        AtomicInteger maxActive = new AtomicInteger();
-
-        Runnable job = () -> {
-            int currentActive = active.incrementAndGet();
-            maxActive.accumulateAndGet(currentActive, Math::max);
-            int number = calls.incrementAndGet();
-
-            try {
-                if (number == 1) {
-                    firstStarted.countDown();
-                    releaseFirst.await();
-                } else if (number == 2) {
-                    secondStarted.countDown();
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } finally {
-                active.decrementAndGet();
+ScheduledFuture<?> future = scheduler.scheduleAtFixedRate(
+        new Runnable() {
+            public void run() {
+                refreshMetrics();
             }
-        };
+        },
+        0,
+        30,
+        TimeUnit.SECONDS
+);
+```
 
-        ScheduledFuture<?> periodic = null;
-        try {
-            periodic = scheduler.scheduleAtFixedRate(
-                    job, 0, 1, TimeUnit.MILLISECONDS);
+Các lần thực thi được lên lịch theo fixed rate, dựa trên thời điểm bắt đầu dự kiến của lần đầu và chu kỳ. Nếu một lần chạy mất nhiều thời gian hơn chu kỳ:
 
-            if (!firstStarted.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException(
-                        "First execution did not start");
+- Executor không thực thi đồng thời hai lần của cùng periodic task.
+- Lần chạy kế tiếp có thể bắt đầu trễ.
+- Nếu lịch đã bị trễ, lần tiếp theo có thể bắt đầu ngay sau khi lần trước kết thúc, không có khoảng nghỉ bổ sung.
+- API không tạo một thread riêng cho từng tick và không chạy song song các lần của cùng periodic task để “bắt kịp”.
+
+Fixed rate phù hợp khi nhịp theo lịch có ý nghĩa, chẳng hạn phát số liệu định kỳ hoặc kiểm tra trạng thái theo cadence. Tuy nhiên, nếu tác vụ thường xuyên chạy lâu hơn chu kỳ, các lần chạy có thể nối tiếp sát nhau và làm worker gần như luôn bận.
+
+### 2.1. Fixed rate không phải cam kết thời gian thực
+
+`scheduleAtFixedRate` không bảo đảm tác vụ bắt đầu chính xác tại từng mốc đồng hồ. Lịch có thể bị trễ bởi:
+
+- Thread scheduler đang bận chạy tác vụ khác.
+- Hệ điều hành chưa cấp CPU cho worker.
+- Tác vụ trước kéo dài hơn dự kiến.
+- JVM đang thực hiện garbage collection hoặc có tải hệ thống cao.
+- Tài nguyên bên ngoài như database hoặc network phản hồi chậm.
+
+Nếu yêu cầu là “chạy lúc 08:00 theo múi giờ địa phương mỗi ngày”, `scheduleAtFixedRate` không tự giải quyết lịch theo lịch dân sự, thay đổi DST hoặc việc đồng hồ hệ thống được chỉnh. Cần tính thời điểm kế tiếp theo `java.time` (Java 8+) hoặc dùng scheduler có hỗ trợ calendar/cron phù hợp.
+
+## 3. Fixed delay: chờ sau khi công việc hoàn tất
+
+`scheduleWithFixedDelay` xác định khoảng nghỉ giữa lúc một lần chạy kết thúc và lúc lần kế tiếp bắt đầu:
+
+```java
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(2);
+
+ScheduledFuture<?> future = scheduler.scheduleWithFixedDelay(
+        new Runnable() {
+            public void run() {
+                synchronizeRemoteData();
             }
+        },
+        0,
+        30,
+        TimeUnit.SECONDS
+);
+```
 
-            boolean secondWhileFirstHeld =
-                    secondStarted.await(50, TimeUnit.MILLISECONDS);
+Nếu `synchronizeRemoteData()` mất 50 giây, executor chờ thêm 30 giây rồi mới bắt đầu lần tiếp theo. Nhịp bắt đầu vì thế tự giãn theo thời gian xử lý thực tế.
 
-            System.out.println(
-                    "second while first held: "
-                    + secondWhileFirstHeld);
-            System.out.println(
-                    "calls while first held: " + calls.get());
+Fixed delay phù hợp với công việc:
 
-            releaseFirst.countDown();
+- Cần một khoảng nghỉ sau mỗi lần xử lý.
+- Có thời gian chạy thay đổi theo lượng dữ liệu hoặc độ trễ hệ thống ngoài.
+- Không nên chạy dồn dập ngay sau một lần thực thi quá dài.
+- Cần giảm áp lực lên dịch vụ phụ thuộc sau mỗi đợt đồng bộ.
 
-            if (!secondStarted.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException(
-                        "Second execution did not start");
-            }
+Ví dụ, nếu một tác vụ kiểm tra endpoint đôi khi mất 8 giây, dùng fixed delay 20 giây sẽ bảo đảm có khoảng nghỉ 20 giây sau khi mỗi lần kiểm tra kết thúc.
 
-            periodic.cancel(false);
+## 4. So sánh fixed rate và fixed delay
 
-            System.out.println(
-                    "max concurrent: " + maxActive.get());
-            System.out.println(
-                    "at least two calls: " + (calls.get() >= 2));
-        } finally {
-            releaseFirst.countDown();
-            if (periodic != null && !periodic.isDone()) {
-                periodic.cancel(true);
-            }
+| Tiêu chí | `scheduleAtFixedRate` | `scheduleWithFixedDelay` |
+| --- | --- | --- |
+| Mốc tính lịch | Các thời điểm bắt đầu dự kiến theo chu kỳ | Thời điểm kết thúc lần trước cộng delay |
+| Khi task chạy lâu hơn khoảng cấu hình | Lần kế tiếp trễ; có thể bắt đầu ngay sau lần trước | Vẫn chờ đủ delay sau khi lần trước kết thúc |
+| Chồng lặp cùng periodic task | Không | Không |
+| Khoảng cách start-to-start | Thường gần chu kỳ khi task nhanh; có thể ngắn sát nhau khi lịch bị trễ | Thời gian chạy thực tế cộng delay |
+| Phù hợp | Cadence theo lịch | Nghỉ một khoảng sau mỗi lần hoàn tất |
+| Nguy cơ khi tác vụ thường xuyên quá lâu | Các lần chạy có thể nối tiếp, ít thời gian nghỉ | Chu kỳ tổng tự kéo dài |
 
-            scheduler.shutdown();
-            try {
-                if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) {
-                    scheduler.shutdownNow();
-                    if (!scheduler.awaitTermination(
-                            5, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException(
-                                "Scheduler did not terminate");
-                    }
-                }
-            } catch (InterruptedException e) {
-                scheduler.shutdownNow();
-                Thread.currentThread().interrupt();
-                throw e;
-            }
+### Chọn theo ý nghĩa nghiệp vụ
+
+- Chọn **fixed rate** nếu thời điểm dự kiến có ý nghĩa và tác vụ cần duy trì nhịp lịch, đồng thời chấp nhận các lần chạy trễ khi hệ thống bận.
+- Chọn **fixed delay** nếu cần khoảng nghỉ ổn định sau mỗi lần hoàn tất và không muốn lần chạy sau bắt đầu ngay khi lần trước bị trễ.
+- Nếu yêu cầu là **bỏ qua tick đã lỡ**, chỉ giữ một lần chạy đang hoạt động hoặc gộp nhiều tick thành một lần xử lý, hãy mô hình hóa chính sách đó rõ ràng. Không suy ra rằng fixed rate tự động bỏ hết tick bị lỡ.
+
+## 5. Bảo đảm không chồng lặp áp dụng cho một periodic registration
+
+Hợp đồng của `ScheduledExecutorService` bảo đảm các lần thực thi liên tiếp của cùng một periodic task không chồng lặp. Ngay cả khi scheduler có nhiều worker, lần thực thi tiếp theo của cùng periodic registration chỉ được bắt đầu sau khi lần trước kết thúc.
+
+Ví dụ:
+
+```java
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(4);
+
+Runnable onePeriodicTask = new Runnable() {
+    public void run() {
+        rebuildIndex();
+    }
+};
+
+// Chỉ đăng ký một periodic task.
+scheduler.scheduleAtFixedRate(
+        onePeriodicTask, 0, 1, TimeUnit.MINUTES);
+```
+
+Với một lần đăng ký như trên, `rebuildIndex()` không bị gọi đồng thời bởi hai lần chạy của chính periodic task đó. Tính chất này được giữ ngay cả khi `rebuildIndex()` mất hơn một phút.
+
+### 5.1. Nhiều bản đăng ký vẫn có thể chồng lặp
+
+Đoạn mã sau tạo **hai periodic registration độc lập**:
+
+```java
+Runnable job = new Runnable() {
+    public void run() {
+        rebuildIndex();
+    }
+};
+
+scheduler.scheduleAtFixedRate(job, 0, 1, TimeUnit.MINUTES);
+scheduler.scheduleAtFixedRate(job, 0, 1, TimeUnit.MINUTES);
+```
+
+Executor chỉ bảo đảm không chồng lặp các lần chạy trong từng registration. Hai registration khác nhau có thể chạy đồng thời trên hai worker. Tương tự, một lần chạy được gọi trực tiếp từ request handler hoặc một executor khác không thuộc chuỗi periodic registration đó.
+
+Các tình huống dễ tạo nhiều nguồn kích hoạt:
+
+- Ứng dụng tạo nhiều instance service và mỗi instance tự đăng ký cùng một job.
+- Nhiều node trong cluster cùng chạy lịch mà không có cơ chế leader election hoặc distributed lock.
+- Job vừa được scheduler gọi, vừa được endpoint quản trị kích hoạt thủ công.
+- Một lần chạy retry được submit sang worker pool trong khi lần periodic tiếp theo tiếp tục được kích hoạt.
+
+Nếu nghiệp vụ yêu cầu chỉ một lần xử lý trên toàn hệ thống, bảo đảm không chồng lặp của một `ScheduledFuture` trong một JVM là chưa đủ. Cần một cơ chế phối hợp liên tiến trình, ví dụ database lease, distributed lock hoặc phân công một node làm scheduler leader.
+
+## 6. Dùng AtomicBoolean để bỏ qua kích hoạt trùng từ nhiều nguồn
+
+Khi cùng một job có thể được kích hoạt bởi periodic scheduler và một nguồn khác, có thể dùng `AtomicBoolean` để chỉ cho phép một lần xử lý chạy tại một thời điểm trong cùng JVM:
+
+```java
+import java.util.concurrent.atomic.AtomicBoolean;
+
+final class NonOverlappingJob implements Runnable {
+    private final AtomicBoolean running = new AtomicBoolean(false);
+
+    public void run() {
+        if (!running.compareAndSet(false, true)) {
+            // Đã có một lần chạy; bỏ qua trigger này.
+            return;
         }
+
+        try {
+            performWork();
+        } finally {
+            running.set(false);
+        }
+    }
+
+    private void performWork() {
+        // Xử lý công việc.
     }
 }
 ```
 
-Biên dịch và chạy:
+`compareAndSet(false, true)` là thao tác nguyên tử: chỉ một caller chuyển trạng thái từ rảnh sang đang chạy thành công. Các trigger đến trong lúc job đang chạy bị bỏ qua.
 
-```shell
-javac --release 17 PeriodicOverlapDemo.java
-java PeriodicOverlapDemo
-```
+Đây là chính sách **skip while running**. Nó phù hợp khi một lần chạy mới chỉ cần xử lý trạng thái mới nhất và các trigger trùng không cần xếp hàng. Nếu mỗi trigger đại diện cho một công việc riêng không được mất, không được bỏ qua như ví dụ; cần queue hoặc cơ chế lưu công việc bền vững.
 
-Stdout chính xác:
+`AtomicBoolean` chỉ bảo vệ các trigger trong cùng một process. Hai instance ứng dụng trên hai máy có hai `AtomicBoolean` riêng, nên vẫn có thể chạy đồng thời.
 
-```text
-second while first held: false
-calls while first held: 1
-max concurrent: 1
-at least two calls: true
-```
+### 6.1. Tránh reset cờ không nằm trong finally
 
-### Đọc kết quả đúng phạm vi
-
-Chốt giữ lần đầu chưa thể thoát, còn lần chờ 50 ms quan sát rằng lần hai chưa bắt đầu dù period chỉ là 1 ms. Khi mở chốt, các lần tiếp theo mới có thể tiếp tục.
-
-Bộ đếm maxActive chỉ đạt 1. Có thể nhiều hơn hai lần đã chạy trước lúc main hủy lịch, nên ví dụ không khẳng định số lần cuối cùng chính xác bằng 2.
-
-Mục tiêu là xác minh không chồng lặp, không đo độ chính xác của period một mili giây. Chu kỳ rất ngắn trong ví dụ không phải giá trị khuyến nghị cho tác vụ thật.
-
-Các chốt thiết lập quan hệ rõ ràng; không dùng một sleep để đoán lần đầu đã bắt đầu hay chưa. Main chỉ in sau các điều kiện cần quan sát. Các khoảng chờ năm giây giúp báo lỗi khi không có tiến triển.
-
-Main khai báo throws Exception để giữ ví dụ tập trung; trong ứng dụng thật, cần phản hồi ngắt, lỗi lập lịch và lỗi thực thi theo chính sách.
-
-## 6. Bảo đảm áp dụng cho một lần đăng ký, không khóa cả đối tượng Runnable
-
-Nếu dùng cùng một đối tượng Runnable để đăng ký hai lịch khác nhau:
+Nếu `performWork()` ném exception mà cờ không được reset, mọi lần kích hoạt sau đều bị bỏ qua:
 
 ```java
-scheduler.scheduleAtFixedRate(job, 0, 5, TimeUnit.SECONDS);
-scheduler.scheduleAtFixedRate(job, 0, 5, TimeUnit.SECONDS);
+if (running.compareAndSet(false, true)) {
+    performWork();      // Nếu ném lỗi...
+    running.set(false); // ...dòng này không chạy.
+}
 ```
 
-thì hai chuỗi độc lập có thể chạy đồng thời khi có worker. Scheduler không khóa toàn cục đối tượng job để ngăn mọi cách gọi vào nó.
+Luôn đặt thao tác giải phóng trạng thái trong `finally`. Nếu cần phân biệt job thất bại với job đang chạy, hãy lưu trạng thái và metrics riêng; đừng dùng một boolean duy nhất để biểu diễn toàn bộ lifecycle nghiệp vụ.
 
-Tương tự, một thành phần khác có thể gọi trực tiếp `job.run()` hoặc submit chính job sang executor khác.
+## 7. Tác vụ định kỳ ném exception sẽ ngừng các lần chạy sau
 
-Vì vậy, với trạng thái dùng chung, vẫn cần xác định mọi đường truy cập. Bảo đảm giữa các lần của một lịch không tự bảo vệ dữ liệu trước các luồng bên ngoài.
-
-## 7. Chuyển việc sang executor khác có thể tạo chồng lặp nghiệp vụ
-
-Đoạn mã minh họa:
+Một khác biệt quan trọng của periodic task: nếu một lần thực thi ném exception không được xử lý, các lần thực thi tiếp theo bị suppressed (không tiếp tục chạy).
 
 ```java
-scheduler.scheduleAtFixedRate(
-        () -> workers.submit(this::rebuildIndex),
+ScheduledFuture<?> future = scheduler.scheduleWithFixedDelay(
+        new Runnable() {
+            public void run() {
+                refreshCache(); // Nếu ném RuntimeException...
+            }
+        },
         0,
-        5,
-        TimeUnit.SECONDS);
+        30,
+        TimeUnit.SECONDS
+);
 ```
 
-`workers` là executor khác và `rebuildIndex` là công việc nặng của ứng dụng.
+Nếu `refreshCache()` ném exception ra khỏi `run()`:
 
-Runnable được lập lịch ở đây chỉ làm thao tác submit. Nó có thể kết thúc rất nhanh, dù `rebuildIndex` mất 20 giây.
+- Lần thực thi hiện tại kết thúc bất thường.
+- Periodic task không được lên lịch thực thi tiếp.
+- `ScheduledFuture` chuyển sang trạng thái hoàn tất bất thường.
+- Gọi `future.get()` sẽ ném `ExecutionException` với nguyên nhân gốc; với một periodic task vẫn chạy bình thường, `get()` không trả về sau từng chu kỳ mà tiếp tục chờ cho đến khi task bị hủy hoặc kết thúc bất thường.
 
-Năm giây sau, lần Runnable kế tiếp có thể lại submit thêm một rebuild. Kết quả:
+### 7.1. Nếu lỗi tạm thời và muốn tiếp tục chu kỳ
 
-```text
-Runnable định kỳ:  submit -> submit -> submit -> ...
-Việc bên workers: [----------------]
-                           [----------------]
-                                    [----------------]
+Hãy bắt những exception dự kiến bên trong task, ghi nhận lỗi và áp dụng chính sách retry/backoff phù hợp:
+
+```java
+Runnable periodicJob = new Runnable() {
+    public void run() {
+        try {
+            refreshCache();
+            recordSuccess();
+        } catch (RuntimeException ex) {
+            recordFailure(ex);
+            // Không ném lại nếu chính sách yêu cầu chu kỳ sau tiếp tục.
+        }
+    }
+};
+
+ScheduledFuture<?> future = scheduler.scheduleWithFixedDelay(
+        periodicJob, 0, 30, TimeUnit.SECONDS);
 ```
 
-Không có mâu thuẫn với bảo đảm của scheduler: các Runnable chuyên submit không chồng lặp; chính những công việc tách ra phía sau mới chồng lặp.
+Không bắt mọi `Throwable` rồi bỏ qua. Các lỗi nghiêm trọng như `OutOfMemoryError` không nên bị coi như lỗi nghiệp vụ thông thường. Nếu lỗi cho thấy trạng thái không còn an toàn, để task kết thúc bất thường và để tầng giám sát xử lý.
 
-Nếu cần chỉ một rebuild hoạt động, phải quản lý trạng thái của **toàn bộ công việc nặng**, không chỉ thời gian callback trên scheduler.
+Nếu task tiếp tục sau lỗi, phải xác định trạng thái dữ liệu dở dang có thể được phục hồi ở lần sau hay không. Chỉ log rồi tiếp tục không đủ nếu thao tác trước đó đã tạo side effect một phần.
 
-### Chọn chính sách khi công việc trước còn chạy
+### 7.2. Theo dõi Future của periodic task
 
-| Chính sách nghiệp vụ | Ý nghĩa |
-|---|---|
-| Bỏ lần kích hoạt mới | Không nhận thêm nếu công việc trước còn hoạt động |
-| Gộp yêu cầu | Ghi nhận cần làm thêm một lần sau khi lần hiện tại xong |
-| Xếp hàng có giới hạn | Chấp nhận một số lần chờ, từ chối hoặc bỏ theo quy tắc khi đầy |
-| Cho phép song song có giới hạn | Cho nhiều lần chạy cùng lúc khi công việc và tài nguyên cho phép |
+```java
+if (future.isDone()) {
+    try {
+        future.get();
+    } catch (java.util.concurrent.ExecutionException ex) {
+        reportFailure(ex.getCause());
+    } catch (java.util.concurrent.CancellationException ex) {
+        recordCancelled();
+    } catch (InterruptedException ex) {
+        Thread.currentThread().interrupt();
+    }
+}
+```
 
-Nếu dùng cờ AtomicBoolean hoặc permit để ngăn chồng lặp, phải xử lý cả thất bại submit, việc bị hủy trước khi bắt đầu và việc bị handler âm thầm bỏ. Không chỉ đặt cờ true rồi chờ finally của thân việc để xóa: thân việc có thể không bao giờ được thực thi.
+`isDone()` của periodic future thường vẫn là `false` khi lịch đang hoạt động. Nó trở thành `true` khi periodic task bị hủy hoặc kết thúc bất thường. Có thể giám sát trạng thái bằng metrics hoặc một thành phần theo dõi riêng thay vì polling bận.
 
-## 8. Tác vụ dài cũng ảnh hưởng các lịch khác
+## 8. Tác vụ lâu không nên chiếm worker scheduler của các job khác
 
-Scheduler một luồng có thể bị một việc dài giữ worker khiến mọi lịch khác trễ. Đây là vấn đề giữa những công việc khác nhau, tách khỏi việc không chồng lặp của một chuỗi.
+`ScheduledThreadPoolExecutor` dùng một pool worker để chạy các task đã đến hạn. Với pool có một worker, một tác vụ định kỳ chạy lâu có thể làm các tác vụ độc lập khác bắt đầu trễ.
 
-Tăng số core worker có thể giúp các lịch độc lập có năng lực chạy, nhưng vẫn cần xét CPU, kết nối và queue.
+Ví dụ:
 
-ScheduledThreadPoolExecutor dùng corePoolSize như số worker hữu ích cho mô hình của nó; chỉ tăng maximumPoolSize không phải cách mở rộng hữu ích như nhiều người suy luận từ ThreadPoolExecutor thường.
+```java
+ScheduledExecutorService scheduler =
+        Executors.newSingleThreadScheduledExecutor();
 
-Nếu nhiều công việc đều tốn CPU quá mức hoặc cùng chờ tài nguyên hữu hạn, thêm worker có thể chỉ tăng tranh chấp. Cần đo cả thời gian chạy, độ trễ bắt đầu và số công việc còn hoạt động.
+scheduler.scheduleWithFixedDelay(
+        new Runnable() {
+            public void run() {
+                generateLargeReport(); // Có thể mất vài phút.
+            }
+        },
+        0, 1, TimeUnit.MINUTES);
 
-## 9. Ngoại lệ hoặc hủy làm chuỗi định kỳ kết thúc
+scheduler.scheduleAtFixedRate(
+        new Runnable() {
+            public void run() {
+                publishHealthMetric();
+            }
+        },
+        0, 10, TimeUnit.SECONDS);
+```
 
-Nếu một lần chạy ném ngoại lệ ra ngoài, các lần sau của lịch đó bị dừng. ScheduledFuture chuyển sang trạng thái hoàn tất do lỗi; get có thể báo ExecutionException chứa nguyên nhân.
+Nếu `generateLargeReport()` chiếm worker lâu, `publishHealthMetric()` có thể bị trễ dù chu kỳ của nó ngắn. Cần chọn một trong các cách:
 
-Vì vậy, một lịch “không chạy lần sau” không nhất thiết do việc trước còn kéo dài. Nó có thể đã kết thúc vì lỗi.
+- Dùng scheduler có nhiều worker nếu các job độc lập có thể chạy đồng thời.
+- Tách lịch kích hoạt khỏi worker xử lý nặng: scheduler phát tín hiệu, worker pool xử lý.
+- Tách executor theo nhóm công việc để một job dài không làm trễ job quan trọng khác.
+- Giới hạn thời gian I/O và thời gian xử lý của từng lần chạy.
 
-Nếu muốn tiếp tục sau một loại lỗi tạm thời, mã cần bắt và xử lý có chủ đích. Không bắt mọi lỗi rồi bỏ qua chỉ để giữ lịch sống; điều đó có thể khiến hệ thống tiếp tục trong trạng thái không đúng.
+Tăng số worker không làm cùng một periodic registration chồng lặp, nhưng cho phép **các task khác nhau** chạy song song. Cần kiểm tra thread safety của tài nguyên dùng chung.
 
-Khi không còn cần lịch, giữ ScheduledFuture để hủy. `cancel(false)` không yêu cầu ngắt lần đang chạy; `cancel(true)` có thể cố ngắt theo khả năng triển khai. Tác vụ vẫn cần hợp tác dừng và dọn dẹp.
+### 8.1. Scheduler chỉ phát trigger, worker pool làm việc nặng
 
-Future của lịch định kỳ đại diện cho **cả chuỗi**, không phải “kết quả của lần thứ ba”. Khi chuỗi vẫn hoạt động bình thường, get không trả về sau từng lần lặp. Vai trò đối tượng được mô tả tại [ScheduledFuture API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledFuture.html).
+Một mẫu tách vai trò:
 
-## 10. Độ trễ thời gian và tính đúng của nghiệp vụ
+```java
+ScheduledExecutorService scheduler =
+        Executors.newScheduledThreadPool(1);
+ExecutorService workers = Executors.newFixedThreadPool(4);
 
-Khi một công việc chạy lâu hơn chu kỳ, phải xem lại ý nghĩa của “mỗi 5 giây”:
+Runnable trigger = new Runnable() {
+    public void run() {
+        workers.execute(new Runnable() {
+            public void run() {
+                performHeavyWork();
+            }
+        });
+    }
+};
 
-- Muốn lấy ảnh chụp trạng thái mới nhất khi có thể?
-- Muốn thực hiện đủ từng kỳ với mã kỳ riêng?
-- Muốn khoảng nghỉ tối thiểu sau mỗi lần?
-- Hay muốn cho phép nhiều công việc độc lập thực hiện song song?
+scheduler.scheduleWithFixedDelay(
+        trigger, 0, 30, TimeUnit.SECONDS);
+```
 
-Fixed delay thường diễn đạt rõ nhu cầu “xong rồi nghỉ một khoảng”. Fixed rate phù hợp khi cần bám các mốc tương đối, nhưng ứng dụng phải chấp nhận và xử lý việc chạy trễ.
+Mẫu này tránh để scheduler trực tiếp làm việc nặng, nhưng **có thể tạo overlap**: worker pool nhận một task mới mỗi chu kỳ ngay cả khi task trước vẫn chạy. Nếu yêu cầu không chồng lặp, cần guard như `AtomicBoolean` ở phần 6 hoặc một cơ chế queue/coalescing có giới hạn.
 
-Không dùng scheduler trong bộ nhớ để tự suy ra cam kết xử lý đúng một lần cho từng mốc nghiệp vụ. Nếu tiến trình khởi động lại hoặc việc bị lỗi giữa chừng, cần cơ chế lưu trạng thái và đối soát phù hợp.
+Nếu dùng `AtomicBoolean`, hãy đặt guard quanh phần submit và thực thi sao cho cờ chỉ được reset sau khi worker hoàn tất, không phải ngay khi trigger vừa submit xong. Ví dụ:
 
-Một tác vụ cũng có thể tạo tác động bên ngoài trước khi bị ngắt; hủy không tự hoàn tác phần ấy. Việc chống xử lý trùng và việc ngăn chồng lặp là hai yêu cầu liên quan nhưng khác nhau.
+```java
+final AtomicBoolean running = new AtomicBoolean(false);
 
-## 11. Cách kiểm tra và giám sát
+Runnable trigger = new Runnable() {
+    public void run() {
+        if (!running.compareAndSet(false, true)) {
+            return; // Bỏ tick khi worker trước vẫn chạy.
+        }
 
-Để phát hiện công việc vượt chu kỳ, theo dõi:
+        try {
+            workers.execute(new Runnable() {
+                public void run() {
+                    try {
+                        performHeavyWork();
+                    } finally {
+                        running.set(false);
+                    }
+                }
+            });
+        } catch (RejectedExecutionException ex) {
+            running.set(false);
+            recordRejected(ex);
+        }
+    }
+};
+```
 
-- Thời gian bắt đầu và kết thúc của từng lần.
-- Thời gian chạy.
-- Độ trễ so với mốc dự kiến nếu có ý nghĩa.
-- Số lần đang thực hiện của công việc nghiệp vụ.
-- Số lần bị bỏ, gộp, từ chối hoặc kết thúc do lỗi theo chính sách.
+Trong ví dụ, cờ được reset trong worker sau khi công việc kết thúc; nếu submit bị từ chối thì reset ngay trong catch. Nếu worker pool có rejection handler âm thầm bỏ task, guard có thể bị giữ mãi vì worker không chạy để reset cờ. Do đó, dùng rejection policy báo rõ hoặc thiết kế completion callback bảo đảm giải phóng trạng thái.
 
-Đo thời gian trôi qua nên dùng đồng hồ thích hợp như System.nanoTime, còn dấu thời gian lịch phục vụ liên kết log và nhu cầu nghiệp vụ.
+## 9. Chọn chính sách khi một chu kỳ bị lỡ
 
-Khi kiểm thử không chồng lặp, dùng bộ đếm số lần đang hoạt động và chốt giữ một lần chạy như ví dụ. Đừng chỉ xem hai dòng log có vẻ không gần nhau rồi kết luận mọi đường gọi đều an toàn.
+Khi task lâu hơn chu kỳ, câu hỏi nghiệp vụ không chỉ là fixed rate hay fixed delay; còn phải quyết định **các tick bị lỡ có ý nghĩa gì**.
 
-Nếu công việc được chuyển sang executor khác, phải đặt phép đo quanh phần nghiệp vụ thực sự, không chỉ quanh callback submit trên scheduler.
+| Chính sách | Hành vi mong muốn | Cách triển khai gợi ý |
+| --- | --- | --- |
+| Chạy ngay khi có thể | Giữ cadence gần lịch, chấp nhận các lần chạy sát nhau | `scheduleAtFixedRate` với một periodic registration |
+| Nghỉ sau khi hoàn tất | Không chạy dồn; luôn có khoảng nghỉ sau xử lý | `scheduleWithFixedDelay` |
+| Bỏ qua trigger khi đang chạy | Chỉ xử lý một lần; trigger trùng không cần giữ | `AtomicBoolean` guard với skip |
+| Gộp nhiều trigger | Nhiều lần kích hoạt khi bận chỉ cần một lần xử lý tiếp theo | Cờ pending/coalescing hoặc queue dung lượng 1 |
+| Không được mất công việc | Mỗi yêu cầu là một đơn vị cần xử lý | Durable queue hoặc queue có giới hạn và backpressure |
+| Chỉ một node được chạy | Lịch chạy phân tán trong cluster | Leader election, lease hoặc distributed lock |
 
-## 12. Tự kiểm tra
+Không chọn chính sách chỉ vì API dễ gọi. Ví dụ, báo cáo tổng hợp trạng thái mới nhất thường có thể gộp tick; xử lý từng hóa đơn hoặc sự kiện thì không được bỏ trigger nếu mỗi sự kiện là một công việc riêng.
 
-1. Công việc fixed rate mất 8 giây với period 5 giây có tự chồng hai lần của cùng lịch không?
-2. Scheduler có bốn worker có thay đổi bảo đảm ấy không?
-3. Fixed delay 5 giây với công việc mất 8 giây có lần sau sớm nhất khoảng bao lâu tính từ lúc bắt đầu lần trước, nếu bỏ chi phí phụ?
-4. Đăng ký cùng Runnable hai lần có được bảo vệ như một lịch duy nhất không?
-5. Callback định kỳ chỉ submit việc nặng sang nơi khác: phần việc nặng có thể chồng lặp không?
-6. Vì sao không nên dùng get của ScheduledFuture định kỳ để chờ “một lần chạy vừa xong”?
+## 10. Hủy periodic task và dừng scheduler
 
-**Gợi ý:** (1) Không. (2) Không, bảo đảm vẫn áp dụng trong cùng chuỗi. (3) Khoảng 13 giây. (4) Không. (5) Có. (6) Future đại diện cho cả chuỗi, không hoàn tất bình thường sau từng lần.
+`scheduleAtFixedRate` và `scheduleWithFixedDelay` trả về `ScheduledFuture<?>`. Có thể hủy registration:
 
-Giới hạn cần nhớ là: **các lần thực hiện của cùng một lịch định kỳ không chồng lặp, nhưng công việc khác, lần đăng ký khác hoặc xử lý tách ra phía sau vẫn có thể chạy đồng thời**.
+```java
+ScheduledFuture<?> future = scheduler.scheduleWithFixedDelay(
+        periodicJob, 0, 30, TimeUnit.SECONDS);
+
+// Ngăn các lần thực thi tiếp theo.
+future.cancel(false);
+```
+
+- `cancel(false)` ngăn lần chạy tiếp theo và không yêu cầu interrupt lần đang chạy.
+- `cancel(true)` có thể yêu cầu interrupt thread đang chạy task.
+- Hủy Future không thay thế việc shutdown scheduler nếu ứng dụng sở hữu scheduler.
+- Nếu task đang chạy, cancellation không bảo đảm code đã thoát ngay; task cần hợp tác với interruption.
+
+Khi ứng dụng dừng, owner cần ngừng producer, hủy các lịch không còn cần thiết và shutdown executor theo chính sách lifecycle. Không để các service mượn scheduler tự ý đóng scheduler dùng chung.
+
+## 11. Những lỗi thường gặp
+
+| Nhầm lẫn | Điều thực sự xảy ra | Cách xử lý |
+| --- | --- | --- |
+| Fixed rate tạo một thread mới cho mỗi tick | Các lần của cùng registration không chồng lặp | Hiểu lịch trễ và thời điểm lần tiếp theo |
+| Task dài hơn period sẽ chạy song song với chính nó | Executor tuần tự hóa các lần của cùng periodic task | Không cần guard bổ sung nếu chỉ có một registration |
+| Fixed rate tự bỏ mọi tick bị lỡ | Lần kế tiếp có thể bắt đầu sát sau lần trước để tiếp tục lịch | Xác định chính sách skip/coalesce riêng nếu cần |
+| Fixed delay tính từ lúc bắt đầu lần trước | Delay bắt đầu sau khi lần trước kết thúc | Chọn theo thời gian nghỉ mong muốn |
+| Hai lần đăng ký cùng Runnable vẫn không overlap | Hai periodic registration độc lập có thể chạy đồng thời | Chỉ đăng ký một lần hoặc dùng guard |
+| Tăng pool size làm một task định kỳ chạy song song | Một periodic registration vẫn không overlap | Pool size chỉ giúp task khác chạy đồng thời |
+| Task ném exception rồi lịch vẫn tiếp tục | Exception thoát khỏi periodic run sẽ suppress các lần sau | Bắt lỗi dự kiến và ghi nhận hoặc để task kết thúc có chủ đích |
+| `get()` của periodic Future trả sau mỗi chu kỳ | Future chỉ hoàn tất khi bị cancel hoặc task kết thúc bất thường | Dùng metrics/trạng thái để quan sát hoạt động |
+| `get(timeout)` timeout nghĩa task đã dừng | Task có thể vẫn đang chạy | Xử lý timeout và cancellation riêng |
+| Scheduler một worker phù hợp cho mọi loại job | Job lâu có thể làm trễ các job khác | Tách pool hoặc tăng worker theo mức cô lập cần thiết |
+| AtomicBoolean bảo vệ toàn cluster | Nó chỉ bảo vệ trong một JVM | Dùng distributed coordination nếu cần |
+| Scheduler bảo đảm đúng giờ tuyệt đối | Thread scheduling và tải hệ thống có thể gây trễ | Dùng scheduler calendar phù hợp và theo dõi độ trễ |
+
+## 12. Bài tập thực hành
+
+### Bài 1 — Chọn fixed rate hay fixed delay
+
+Một tác vụ đồng bộ dữ liệu mất từ 5 đến 40 giây. Nghiệp vụ yêu cầu luôn nghỉ ít nhất 15 giây sau khi mỗi lần đồng bộ kết thúc.
+
+**Đáp án:** dùng `scheduleWithFixedDelay` với delay 15 giây. Fixed rate không bảo đảm khoảng nghỉ sau khi lần chạy kết thúc; nếu lịch bị trễ, lần sau có thể bắt đầu ngay.
+
+### Bài 2 — Task chạy lâu hơn period
+
+Một periodic task được đăng ký một lần với `scheduleAtFixedRate`, period 10 giây, nhưng một lần chạy mất 25 giây. Hai lần thực thi của cùng registration có chạy đồng thời không?
+
+**Đáp án:** không. Lần kế tiếp bắt đầu trễ; nếu lịch đã bị trễ, nó có thể bắt đầu ngay sau khi lần trước kết thúc. Không có overlap giữa các lần của cùng periodic registration.
+
+### Bài 3 — Cùng Runnable đăng ký hai lần
+
+Một object `Runnable` được gửi vào `scheduleAtFixedRate` hai lần trên scheduler có hai worker. Có thể có hai lần `run()` đồng thời không?
+
+**Đáp án:** có. Đây là hai periodic registration khác nhau. Bảo đảm không overlap chỉ áp dụng cho các lần thực thi trong cùng registration. Dùng một registration hoặc guard nguyên tử nếu nghiệp vụ cần skip khi đang chạy.
+
+### Bài 4 — Vì sao lịch ngừng sau một lần lỗi?
+
+Một periodic task ném `RuntimeException` ở lần chạy thứ ba. Vì sao các lần tiếp theo không chạy?
+
+**Đáp án:** exception không được bắt làm periodic computation kết thúc bất thường; executor suppress các lần thực thi tiếp theo và Future hoàn tất exceptional. Nếu lỗi có thể phục hồi và cần tiếp tục, bắt exception dự kiến trong `run()`, ghi nhận và áp dụng chính sách retry rõ ràng.
+
+### Bài 5 — Scheduler trigger và worker pool
+
+Scheduler gửi một tác vụ nặng sang worker pool mỗi 20 giây. Tác vụ mất 45 giây. Vì sao có thể có overlap dù periodic trigger chỉ có một registration?
+
+**Đáp án:** periodic `run()` chỉ submit task rồi kết thúc nhanh; lần trigger tiếp theo có thể submit task mới trong khi worker trước vẫn chạy. Muốn không overlap, guard phải được giữ đến khi worker hoàn tất hoặc dùng queue/coalescing phù hợp.
+
+## Ghi nhớ
+
+- `scheduleAtFixedRate` giữ nhịp theo các thời điểm bắt đầu dự kiến; khi task chạy lâu, lần tiếp theo bị trễ và có thể nối sát sau lần trước.
+- `scheduleWithFixedDelay` bắt đầu đếm delay sau khi lần chạy trước kết thúc; phù hợp khi cần khoảng nghỉ sau công việc.
+- Các lần thực thi của **cùng một periodic registration** không chồng lặp, kể cả khi task lâu hơn period.
+- Đăng ký cùng Runnable nhiều lần, kích hoạt thủ công hoặc submit sang worker pool có thể tạo các lần xử lý độc lập chạy đồng thời.
+- Nếu cần skip hoặc coalesce trigger, thiết kế chính sách rõ ràng; `AtomicBoolean` chỉ bảo vệ trong một JVM.
+- Exception thoát khỏi periodic task sẽ suppress các lần chạy tiếp theo; bắt lỗi dự kiến và quan sát Future/metrics theo chính sách.
+- Tách scheduler khỏi worker pool khi công việc nặng có thể làm trễ job khác; nếu tách, phải kiểm soát overlap ở tầng worker.
+- Lập lịch không bảo đảm thời gian thực tuyệt đối. Chọn chính sách theo yêu cầu nghiệp vụ, theo dõi độ trễ và quản lý cancellation/lifecycle rõ ràng.

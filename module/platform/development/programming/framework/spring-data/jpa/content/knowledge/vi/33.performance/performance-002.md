@@ -564,7 +564,7 @@ Quan sát query count, SQL time và returned rows giúp chuyển việc tối ư
 ## Tài liệu tham khảo
 
 - [Hibernate ORM 6.6 — Logging the Generated SQL, Statistics and Slow Queries](https://docs.hibernate.org/orm/6.6/introduction/html_single/)
-- [Hibernate 7.4 Javadoc — Statistics](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/stat/Statistics.html)
-- [Hibernate 7.4 Javadoc — QueryStatistics](https://docs.hibernate.org/orm/7.4/javadocs/org/hibernate/stat/QueryStatistics.html)
+- [Hibernate 6.6 Javadoc — Statistics](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/Statistics.html)
+- [Hibernate 6.6 Javadoc — QueryStatistics](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/stat/QueryStatistics.html)
 - [Datasource Micrometer — Reference Documentation](https://jdbc-observations.github.io/datasource-micrometer/docs/current/docs/html/)
 - [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html)

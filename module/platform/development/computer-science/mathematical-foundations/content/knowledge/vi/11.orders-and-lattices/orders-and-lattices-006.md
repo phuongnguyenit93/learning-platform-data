@@ -1,670 +1,413 @@
 # Cận trên, cận dưới, cận trên đúng và cận dưới đúng
 
-Khi mô hình hóa một bài toán bằng quan hệ thứ tự, ta thường cần tìm một đối tượng nằm trên hoặc nằm dưới **tất cả** các đối tượng đang xét. Chẳng hạn, một tập quyền phải bao gồm quyền của nhiều nhóm; một số phải chia hết cho nhiều kích thước khối dữ liệu; hoặc một kết quả phân tích chương trình phải bao quát mọi trạng thái có thể đến từ các nhánh điều khiển.
+Khi so sánh các phần tử trong một tập có quan hệ thứ tự, ta thường muốn tìm những phần tử nằm phía trên hoặc phía dưới một nhóm phần tử đã cho. Một **cận trên** là phần tử lớn hơn hoặc bằng mọi phần tử trong nhóm; một **cận dưới** là phần tử nhỏ hơn hoặc bằng mọi phần tử trong nhóm. Trong các cận đó, **cận trên đúng** (*supremum*, hay cận trên bé nhất) là cận trên nhỏ nhất, còn **cận dưới đúng** (*infimum*, hay cận dưới lớn nhất) là cận dưới lớn nhất.
 
-Cận trên và cận dưới diễn tả những yêu cầu đó. Cận trên đúng và cận dưới đúng bổ sung yêu cầu tối ưu theo quan hệ thứ tự: chọn cận trên nhỏ nhất hoặc cận dưới lớn nhất. Các khái niệm này nối trực tiếp tập hợp, quan hệ, lập luận chứng minh và cấu trúc dàn trong nền tảng toán học cho khoa học máy tính.
+Các khái niệm này mở rộng cách tìm giá trị lớn nhất và nhỏ nhất. Cận trên đúng có thể không thuộc tập đang xét, và một tập có thể có cận trên nhưng không có cận trên đúng trong tập nền. Chúng xuất hiện trong phân tích giới hạn, quan hệ bao hàm, phép hợp/giao, hệ kiểu, phân tích luồng dữ liệu và các cấu trúc lattice trong khoa học máy tính.
 
-## 1. Bối cảnh: tập có thứ tự và tập con cần xét
+## 1. Quan hệ thứ tự và tập con đang xét
 
-Cho một tập có thứ tự bộ phận \((P,\preceq)\). Quan hệ \(\preceq\) có ba tính chất:
+Một tập có thứ tự bộ phận là cặp `(P, ≤)`, trong đó `P` là tập phần tử và `≤` là quan hệ thứ tự bộ phận. Quan hệ này có ba tính chất:
 
-- Phản xạ: \(x\preceq x\) với mọi \(x\in P\).
-- Phản đối xứng: nếu \(x\preceq y\) và \(y\preceq x\) thì \(x=y\).
-- Bắc cầu: nếu \(x\preceq y\) và \(y\preceq z\) thì \(x\preceq z\).
+- **Phản xạ:** `a ≤ a` với mọi `a ∈ P`.
+- **Phản đối xứng:** nếu `a ≤ b` và `b ≤ a` thì `a = b`.
+- **Bắc cầu:** nếu `a ≤ b` và `b ≤ c` thì `a ≤ c`.
 
-Ta xét một tập con \(A\subseteq P\). Cần phân biệt hai vai trò:
+Ký hiệu `≤` chỉ là tên chung cho quan hệ thứ tự; nó không nhất thiết là thứ tự số học thông thường. Ví dụ:
 
-- \(A\) là tập các phần tử cần được chặn.
-- \(P\) là không gian cho phép chọn các cận.
+- Trên các số nguyên, `≤` là thứ tự theo giá trị.
+- Trên tập các tập con của `U`, quan hệ `⊆` là thứ tự theo bao hàm.
+- Trên số nguyên dương, quan hệ “chia hết” là một thứ tự bộ phận nếu định nghĩa `a ⪯ b` khi `a | b`.
 
-Một cận của \(A\) phải thuộc \(P\), nhưng **không bắt buộc thuộc \(A\)**. Vì vậy, muốn phát biểu đầy đủ một bài toán về cận, phải biết cả tập \(A\), không gian \(P\) và quan hệ thứ tự đang dùng.
+Ta xét một tập con `S ⊆ P`. Các cận của `S` luôn được hiểu tương đối với tập nền và quan hệ thứ tự đang dùng. Cùng một tập phần tử có thể có cận khác nhau khi đặt trong các tập nền khác nhau.
 
-Ví dụ, quan hệ \(\subseteq\) trên các tập hợp và quan hệ chia hết \(\mid\) trên các số nguyên dương đều là thứ tự bộ phận. Trong các ví dụ này, “ở trên” không nhất thiết có nghĩa là “lớn hơn về giá trị số”.
+## 2. Cận trên (upper bound)
 
-## 2. Cận trên và cận dưới
-
-### 2.1. Cận trên
-
-Một phần tử \(u\in P\) là **cận trên** của \(A\) nếu:
+Phần tử `u ∈ P` là **cận trên** của `S` nếu mọi phần tử của `S` đều nhỏ hơn hoặc bằng `u`:
 
 \[
-\forall a\in A,\quad a\preceq u.
+\boxed{\forall s\in S,\quad s\le u.}
 \]
 
-Ký hiệu tập tất cả các cận trên của \(A\) trong \(P\) là:
+Tập tất cả cận trên của `S` có thể ký hiệu:
 
 \[
-U_P(A)=\{u\in P\mid \forall a\in A,\ a\preceq u\}.
+UB(S)=\{u\in P\mid \forall s\in S,\ s\le u\}.
 \]
 
-Nếu \(U_P(A)\ne\varnothing\), ta nói \(A\) **bị chặn trên** trong \(P\).
+Một tập có thể có nhiều cận trên. Ví dụ, với `S={1,2,3}` trong thứ tự thông thường trên `ℤ`, các số `3,4,5,...` đều là cận trên. Cận trên không nhất thiết phải thuộc `S`.
 
-Với \(A=\{2,5\}\subseteq\mathbb R\) và thứ tự thông thường:
+Trong một thứ tự bộ phận, “nằm phía trên” có thể không so sánh được với mọi phần tử khác. Điều kiện cận trên vẫn yêu cầu `s ≤ u` cho từng `s`; không chỉ cần `u` có vẻ lớn theo một cách diễn giải trực quan.
+
+## 3. Cận dưới (lower bound)
+
+Phần tử `l ∈ P` là **cận dưới** của `S` nếu nó nhỏ hơn hoặc bằng mọi phần tử của `S`:
 
 \[
-U_{\mathbb R}(A)=[5,+\infty).
+\boxed{\forall s\in S,\quad l\le s.}
 \]
 
-Các số \(5\), \(6\), \(100\) đều là cận trên. Cận trên không phải là một giá trị duy nhất.
-
-### 2.2. Cận dưới
-
-Một phần tử \(\ell\in P\) là **cận dưới** của \(A\) nếu:
+Tập tất cả cận dưới là:
 
 \[
-\forall a\in A,\quad \ell\preceq a.
+LB(S)=\{l\in P\mid \forall s\in S,\ l\le s\}.
 \]
 
-Tập tất cả các cận dưới là:
+Ví dụ, với `S={1,2,3}` trong `ℤ`, mọi số nguyên không lớn hơn 1 đều là cận dưới. Số `1` cũng là cận dưới dù nó thuộc `S`.
+
+Một tập có thể có nhiều cận dưới. Cũng như cận trên, cận dưới không nhất thiết thuộc tập đang xét.
+
+## 4. Cận trên đúng: supremum
+
+Cận trên đúng của `S`, ký hiệu `sup S`, là cận trên nhỏ nhất theo quan hệ thứ tự. Cụ thể, `u*` là cận trên đúng nếu:
+
+1. `u*` là cận trên của `S`.
+2. `u*` nhỏ hơn hoặc bằng mọi cận trên khác của `S`.
+
+Viết bằng ký hiệu:
 
 \[
-L_P(A)=\{\ell\in P\mid \forall a\in A,\ \ell\preceq a\}.
+\boxed{
+u^*=\sup S
+\iff
+u^*\in UB(S)\ \land\ \forall u\in UB(S),\ u^*\le u.
+}
 \]
 
-Nếu \(L_P(A)\ne\varnothing\), ta nói \(A\) **bị chặn dưới** trong \(P\).
-
-Với ví dụ \(A=\{2,5\}\subseteq\mathbb R\):
+Trong thứ tự thông thường của số thực, đây chính là cận trên bé nhất. Nếu `S={1,2,3}`, tập cận trên là `{3,4,5,...}` trong `ℤ`, và:
 
 \[
-L_{\mathbb R}(A)=(-\infty,2].
+\sup S=3.
 \]
 
-Một tập được gọi là **bị chặn** nếu đồng thời bị chặn trên và bị chặn dưới.
-
-### 2.3. Cận phải so sánh được với mọi phần tử của tập
-
-Trong thứ tự bộ phận, có thể có hai phần tử không so sánh được. Một phần tử chỉ nằm trên một phần của \(A\) thì chưa phải cận trên của \(A\).
-
-Xét \(P=\mathcal P(\{a,b,c\})\), thứ tự là bao hàm, và:
+Điểm quan trọng: `sup S` không bắt buộc thuộc `S`. Với `S=(0,1)` trong `ℝ`, mọi số `u≥1` là cận trên và cận trên nhỏ nhất là 1:
 
 \[
-A=\{\{a\},\{b\}\}.
+\sup(0,1)=1,
 \]
 
-Tập \(\{a,c\}\) chứa \(\{a\}\), nhưng không chứa \(\{b\}\), nên không là cận trên của \(A\). Trong khi đó, \(\{a,b\}\) và \(\{a,b,c\}\) đều là cận trên.
+nhưng `1∉(0,1)`.
 
-Để bác bỏ một ứng viên cận trên, chỉ cần tìm **một** phần tử \(a\in A\) sao cho \(a\npreceq u\). Phủ định này không nhất thiết có nghĩa là \(u\prec a\); hai phần tử có thể không so sánh được.
+## 5. Cận dưới đúng: infimum
 
-## 3. Cận trên đúng: cận trên nhỏ nhất
+Cận dưới đúng của `S`, ký hiệu `inf S`, là cận dưới lớn nhất. Một phần tử `l*` là cận dưới đúng nếu:
 
-Một phần tử \(s\in P\) là **cận trên đúng** của \(A\), hay **supremum**, nếu thỏa mãn đồng thời:
+1. `l*` là cận dưới của `S`.
+2. Mọi cận dưới khác của `S` đều nhỏ hơn hoặc bằng `l*`.
 
-1. \(s\) là cận trên của \(A\): \(\forall a\in A,\ a\preceq s\).
-2. \(s\) nằm dưới mọi cận trên của \(A\): \(\forall u\in U_P(A),\ s\preceq u\).
-
-Ký hiệu:
+Viết bằng ký hiệu:
 
 \[
-s=\sup_P A.
+\boxed{
+l^*=\inf S
+\iff
+l^*\in LB(S)\ \land\ \forall l\in LB(S),\ l\le l^*.
+}
 \]
 
-Nếu không gian đã rõ, có thể viết \(\sup A\).
+Với `S={1,2,3}` trong `ℤ`, cận dưới lớn nhất là 1, nên `inf S=1`.
 
-Như vậy:
+Với khoảng mở `S=(0,1)` trong `ℝ`, mọi số `l≤0` là cận dưới. Cận dưới lớn nhất là 0:
 
 \[
-\boxed{\sup_P A=\text{phần tử nhỏ nhất của }U_P(A)}.
+\inf(0,1)=0,
 \]
 
-Từ “đúng” trong thuật ngữ này nói đến tính nhỏ nhất trong các cận trên. Nó không yêu cầu \(a\prec s\) với mọi \(a\in A\); dấu bằng vẫn được phép.
+nhưng `0∉(0,1)`.
+
+## 6. Bảng phân biệt bốn khái niệm
+
+| Khái niệm | Điều kiện | Cách chọn trong các ứng viên |
+|---|---|---|
+| Cận trên | `s ≤ u` với mọi `s ∈ S` | Bất kỳ phần tử nào thỏa điều kiện |
+| Cận dưới | `l ≤ s` với mọi `s ∈ S` | Bất kỳ phần tử nào thỏa điều kiện |
+| Cận trên đúng `sup S` | Là cận trên và `sup S ≤ u` với mọi cận trên `u` | Cận trên nhỏ nhất |
+| Cận dưới đúng `inf S` | Là cận dưới và `l ≤ inf S` với mọi cận dưới `l` | Cận dưới lớn nhất |
+
+Hãy nhớ thứ tự so sánh:
+
+- Trong các cận trên, ta tìm phần tử **nhỏ nhất**.
+- Trong các cận dưới, ta tìm phần tử **lớn nhất**.
+
+“Cận trên đúng” không có nghĩa là một cận trên chính xác theo số học hoặc một cận trên duy nhất được chọn tùy ý. Nó là cận trên nhỏ nhất theo quan hệ thứ tự. Tương tự, cận dưới đúng là cận dưới lớn nhất.
+
+## 7. Quan hệ giữa supremum, infimum, maximum và minimum
+
+**Giá trị lớn nhất** (*maximum*) của `S` là phần tử `m ∈ S` sao cho `s ≤ m` với mọi `s ∈ S`. **Giá trị nhỏ nhất** (*minimum*) là phần tử `n ∈ S` sao cho `n ≤ s` với mọi `s ∈ S`.
+
+Nếu maximum tồn tại, nó cũng là supremum:
+
+\[
+\max S\text{ tồn tại}\quad\Rightarrow\quad\sup S=\max S.
+\]
+
+Nếu minimum tồn tại, nó cũng là infimum:
+
+\[
+\min S\text{ tồn tại}\quad\Rightarrow\quad\inf S=\min S.
+\]
+
+Chiều ngược lại không nhất thiết đúng vì supremum hoặc infimum có thể không thuộc `S`.
+
+Ví dụ với `S=(0,1)`:
+
+- `sup S=1`, nhưng không có maximum vì `1∉S`.
+- `inf S=0`, nhưng không có minimum vì `0∉S`.
+
+Với `T=[0,1]`:
+
+- `sup T=max T=1`.
+- `inf T=min T=0`.
+
+Vì vậy, không được đồng nhất “cận trên đúng” với “phần tử lớn nhất”, hoặc “cận dưới đúng” với “phần tử nhỏ nhất”.
+
+## 8. Ví dụ trên tập số thực
+
+Xét một số tập con của `ℝ` theo thứ tự thông thường:
+
+| Tập `S` | `UB(S)` | `LB(S)` | `sup S` | `inf S` | Có max/min? |
+|---|---|---|---:|---:|---|
+| `{1,2,3}` | `[3,+∞)` | `(-∞,1]` | 3 | 1 | Có max 3, min 1 |
+| `(0,1)` | `[1,+∞)` | `(-∞,0]` | 1 | 0 | Không có max/min |
+| `[0,1)` | `[1,+∞)` | `(-∞,0]` | 1 | 0 | Có min 0, không max |
+| `(0,1]` | `[1,+∞)` | `(-∞,0]` | 1 | 0 | Có max 1, không min |
+| `{x∈ℝ | x<5}` | `[5,+∞)` | Không có cận dưới trong `ℝ` | 5 | Không tồn tại trong `ℝ` | Không có max/min |
+
+Ví dụ `S=(0,1)` minh họa trường hợp supremum và infimum tồn tại nhưng không đạt được. Ví dụ tập `{x∈ℝ | x<5}` có cận trên đúng là 5, nhưng không bị chặn dưới trong `ℝ`, nên không có infimum hữu hạn trong `ℝ`.
+
+Với tập không rỗng và bị chặn trên trong `ℝ`, tính đầy đủ của hệ số thực bảo đảm supremum tồn tại trong `ℝ`. Tương tự, tập không rỗng và bị chặn dưới có infimum trong `ℝ`. Tính chất này không đúng với mọi tập có thứ tự.
+
+## 9. Một tập bị chặn trong `ℚ` nhưng không có supremum trong `ℚ`
+
+Xét tập số hữu tỉ:
+
+\[
+S=\{q\in\mathbb{Q}\mid q>0,\ q^2<2\}.
+\]
+
+Tập `S` không rỗng và bị chặn trên trong `ℚ`, chẳng hạn 2 là một cận trên. Trong `ℝ`, cận trên đúng của `S` là `√2`.
+
+Tuy nhiên, `√2` không thuộc `ℚ`. Không có số hữu tỉ nào là cận trên nhỏ nhất của `S`: nếu một số hữu tỉ `r` lớn hơn `√2`, ta có thể tìm một số hữu tỉ nhỏ hơn `r` nhưng vẫn lớn hơn `√2`; nếu `r` nhỏ hơn `√2`, nó không phải cận trên. Do đó `S` không có supremum trong tập nền `ℚ`.
+
+Ví dụ này cho thấy sự tồn tại của cận trên đúng phụ thuộc vào tập nền. Cùng một tập số hữu tỉ có supremum khi xem nó như tập con của `ℝ`, nhưng không có supremum khi chỉ cho phép cận nằm trong `ℚ`.
+
+## 10. Cận trên và cận dưới trong thứ tự bao hàm
+
+Cho tập nền `U` và xét tập tất cả tập con `P(U)`, với quan hệ thứ tự là bao hàm `⊆`. Lấy một họ không rỗng `F ⊆ P(U)`.
+
+Một tập `C ⊆ U` là cận trên của `F` nếu:
+
+\[
+\forall X\in F,\quad X\subseteq C.
+\]
+
+Nghĩa là `C` chứa tất cả các tập trong họ `F`. Cận trên nhỏ nhất chính là hợp:
+
+\[
+\boxed{\sup F=\bigcup_{X\in F}X.}
+\]
+
+Tương tự, `D ⊆ U` là cận dưới nếu:
+
+\[
+\forall X\in F,\quad D\subseteq X.
+\]
+
+Nó phải nằm trong mọi tập của họ. Cận dưới lớn nhất chính là giao:
+
+\[
+\boxed{\inf F=\bigcap_{X\in F}X.}
+\]
+
+Ví dụ, cho `U={1,2,3,4}` và:
+
+\[
+F=\{\{1,2\},\{2,3\}\}.
+\]
+
+Khi đó:
+
+\[
+\sup F=\{1,2,3\},\qquad \inf F=\{2\}.
+\]
+
+Mọi cận trên phải chứa `{1,2,3}`; hợp là tập nhỏ nhất làm được điều đó. Mọi cận dưới phải là tập con của `{2}`; giao là tập lớn nhất có thể nằm trong cả hai tập.
+
+## 11. Cận trong quan hệ chia hết
+
+Trên tập số nguyên dương, định nghĩa thứ tự bộ phận `a ⪯ b` khi `a` chia hết `b`, tức `a | b`.
+
+Với `S={2,3}`:
+
+- Cận trên là các bội chung dương của 2 và 3: `6,12,18,...`.
+- Cận trên đúng là bội chung nhỏ nhất: `lcm(2,3)=6`.
+- Cận dưới là các ước chung dương: chỉ có `1`.
+- Cận dưới đúng là ước chung lớn nhất: `gcd(2,3)=1`.
+
+Do đó, trong thứ tự chia hết:
+
+\[
+\sup\{2,3\}=\operatorname{lcm}(2,3)=6,
+\]
+
+\[
+\inf\{2,3\}=\operatorname{gcd}(2,3)=1.
+\]
+
+Ví dụ này cho thấy supremum không nhất thiết là số nhỏ nhất theo thứ tự số học trong mọi cách so sánh. Ở đây thứ tự là quan hệ chia hết; cận trên đúng là bội chung nhỏ nhất theo giá trị số, còn cận dưới đúng là ước chung lớn nhất.
+
+## 12. Tính duy nhất của cận trên đúng và cận dưới đúng
+
+Nếu supremum tồn tại trong một tập có thứ tự bộ phận, nó là duy nhất. Giả sử `u` và `v` đều là cận trên đúng của `S`.
+
+- Vì `u` là cận trên đúng và `v` cũng là cận trên, `u ≤ v`.
+- Vì `v` là cận trên đúng và `u` cũng là cận trên, `v ≤ u`.
+- Do quan hệ thứ tự có tính phản đối xứng, `u = v`.
+
+Lập luận tương tự chứng minh infimum nếu tồn tại cũng là duy nhất.
+
+Lưu ý rằng tập cận trên hoặc tập cận dưới có thể chứa nhiều phần tử, nhưng phần tử nhỏ nhất của tập cận trên hoặc phần tử lớn nhất của tập cận dưới chỉ có thể có một.
+
+## 13. Cận trong tập có thứ tự bộ phận
+
+Trong thứ tự toàn phần, mọi cặp phần tử đều so sánh được. Trong thứ tự bộ phận, có thể có hai phần tử không so sánh được. Vì vậy, không thể chỉ sắp các phần tử thành một dãy tăng dần rồi chọn phần tử đứng đầu/cuối.
+
+Ví dụ, xét `P({a,b})` với quan hệ bao hàm. Hai tập `{a}` và `{b}` không so sánh được:
+
+\[
+\{a\}\nsubseteq\{b\},\qquad
+\{b\}\nsubseteq\{a\}.
+\]
+
+Tuy vậy, chúng vẫn có cận trên đúng là `{a,b}` và cận dưới đúng là `∅`:
+
+\[
+\sup\{\{a\},\{b\}\}=\{a,b\},
+\]
+
+\[
+\inf\{\{a\},\{b\}\}=\emptyset.
+\]
+
+Điều này minh họa vì sao định nghĩa supremum/infimum phải dùng quan hệ thứ tự, không chỉ dựa vào trực giác “số lớn nhất” hoặc “số nhỏ nhất”.
+
+## 14. Liên hệ với lattice
+
+Một **lattice** là tập có thứ tự bộ phận trong đó mọi cặp phần tử đều có cận trên đúng và cận dưới đúng. Với hai phần tử `a,b`, thường ký hiệu:
+
+\[
+a\vee b=\sup\{a,b\},\qquad
+a\wedge b=\inf\{a,b\}.
+\]
+
+`a ∨ b` được gọi là join, còn `a ∧ b` là meet.
 
 Ví dụ:
 
-\[
-\sup_{\mathbb R}\{2,5\}=5.
-\]
+- Trong lattice các tập con `P(U)`, join là hợp `A ∪ B`, meet là giao `A ∩ B`.
+- Trong thứ tự chia hết trên số nguyên dương, join là `lcm(a,b)`, meet là `gcd(a,b)`.
+- Trong thứ tự số thông thường trên `ℝ`, với mọi cặp `a,b`, join là `max(a,b)` và meet là `min(a,b)`.
 
-Ở đây \(5\) vừa thuộc tập đang xét, vừa là cận trên đúng. Ngược lại:
+Một lattice không nhất thiết có supremum và infimum cho mọi tập con tùy ý, mà định nghĩa cơ bản chỉ yêu cầu chúng tồn tại cho mọi cặp phần tử. **Complete lattice** là lattice mà mọi tập con đều có supremum và infimum, kể cả tập rỗng và các tập con vô hạn. Với tập rỗng, supremum là phần tử nhỏ nhất `⊥` (nếu có) và infimum là phần tử lớn nhất `⊤` (nếu có). Trong `P(U)`, hai phần tử này lần lượt là `∅` và `U`.
 
-\[
-\sup_{\mathbb R}(0,1)=1,
-\]
+Sự phân biệt này quan trọng: từ việc mọi cặp có join/meet không thể tự động kết luận mọi tập con vô hạn cũng có cận trên đúng và cận dưới đúng.
 
-nhưng \(1\notin(0,1)\).
+## 15. Ứng dụng trong khoa học máy tính
 
-Để chứng minh phát biểu thứ hai:
+### Hệ kiểu và kiểu chung
 
-- Mọi \(x\in(0,1)\) đều thỏa \(x\le 1\), nên \(1\) là cận trên.
-- Nếu \(u<1\), tồn tại \(x\in(0,1)\) với \(x>u\). Nếu \(u\le 0\), chọn \(x=1/2\); nếu \(0<u<1\), chọn \(x=(u+1)/2\). Do đó không số nào nhỏ hơn \(1\) là cận trên.
+Trong một hệ thống kiểu có quan hệ thứ tự biểu thị quan hệ subtype, một kiểu có thể là cận trên của nhiều kiểu nếu nó là kiểu cha hoặc kiểu tổng quát có thể chứa giá trị của các kiểu đó. Cận trên đúng có thể được dùng để tìm kiểu chung ít tổng quát nhất. Tùy hệ kiểu, join có thể không tồn tại hoặc có nhiều cách biểu diễn tương đương; khi đó ngôn ngữ phải quy định cách chọn hoặc cách biểu diễn kiểu hợp.
 
-Hai bước này cùng xác nhận tính chất cận trên nhỏ nhất.
+### Phân tích luồng dữ liệu
 
-## 4. Cận dưới đúng: cận dưới lớn nhất
+Trong phân tích tĩnh, trạng thái dữ liệu tại một điểm chương trình có thể được mô hình hóa bằng một phần tử của lattice. Khi nhiều nhánh điều khiển nhập lại, phép join kết hợp thông tin từ các nhánh thành một trạng thái bao quát. Chẳng hạn, nếu miền trừu tượng là tập các thuộc tính đã biết, join có thể là hợp hoặc giao tùy cách định nghĩa thứ tự và ý nghĩa của thông tin.
 
-Một phần tử \(i\in P\) là **cận dưới đúng** của \(A\), hay **infimum**, nếu:
+Việc dùng lattice giúp xác định phép kết hợp có tính chất cần thiết như giao hoán, kết hợp và lũy đẳng, từ đó hỗ trợ thuật toán phân tích lặp đến điểm cố định.
 
-1. \(i\) là cận dưới của \(A\): \(\forall a\in A,\ i\preceq a\).
-2. \(i\) nằm trên mọi cận dưới của \(A\): \(\forall \ell\in L_P(A),\ \ell\preceq i\).
+### Quyền và tập tính năng
 
-Ký hiệu:
+Nếu các trạng thái quyền được sắp theo quan hệ bao hàm, cận trên đúng của hai tập quyền là hợp của chúng, tức tập quyền chứa mọi quyền có ở một trong hai trạng thái. Cận dưới đúng là giao, tức những quyền chung của cả hai trạng thái. Đây là cách mô hình hóa toán học; chính sách hệ thống phải quyết định dùng phép hợp hay giao trong từng tình huống để tránh cấp quyền ngoài ý muốn.
 
-\[
-i=\inf_P A.
-\]
+## 16. Tìm cận trong một poset hữu hạn
 
-Tương đương:
+Với tập nền hữu hạn `P`, quan hệ thứ tự có thể được lưu bằng ma trận hoặc hàm kiểm tra `leq(a,b)`. Để tìm supremum của tập con `S`:
 
-\[
-\boxed{\inf_P A=\text{phần tử lớn nhất của }L_P(A)}.
-\]
+1. Liệt kê mọi `u ∈ P` và giữ lại các phần tử thỏa `s ≤ u` với mọi `s ∈ S`. Đây là danh sách cận trên.
+2. Trong các cận trên, tìm phần tử `u*` thỏa `u* ≤ v` với mọi cận trên `v`.
+3. Nếu không có phần tử như vậy, supremum không tồn tại trong `P`.
 
-Với \(A=(0,1)\subseteq\mathbb R\):
+Để tìm infimum, làm đối xứng:
 
-\[
-\inf A=0.
-\]
+1. Giữ lại `l ∈ P` thỏa `l ≤ s` với mọi `s ∈ S`.
+2. Trong các cận dưới, tìm `l*` thỏa `v ≤ l*` với mọi cận dưới `v`.
+3. Nếu không có phần tử như vậy, infimum không tồn tại trong `P`.
 
-Mọi phần tử của \(A\) đều lớn hơn \(0\), và không số dương nào là cận dưới của cả khoảng. Dù vậy, \(0\notin A\).
-
-Tất cả lập luận về cận trên có một phiên bản đối ngẫu cho cận dưới: đảo chiều quan hệ thứ tự và đổi vai trò “trên/dưới”, “nhỏ nhất/lớn nhất”.
-
-## 5. Tính duy nhất và cách viết một chứng minh
-
-### 5.1. Supremum và infimum là duy nhất nếu tồn tại
-
-Giả sử \(s\) và \(t\) đều là cận trên đúng của \(A\).
-
-Vì \(t\) là cận trên và \(s\) là cận trên nhỏ nhất nên \(s\preceq t\). Đổi vai trò, ta có \(t\preceq s\). Tính phản đối xứng suy ra \(s=t\).
-
-Chứng minh cho infimum tương tự.
-
-Có thể có nhiều cận trên, nhiều cận dưới, nhưng chỉ có nhiều nhất một supremum và nhiều nhất một infimum trong một tập có thứ tự đã xác định.
-
-### 5.2. Mẫu chứng minh cần nhớ
-
-Muốn chứng minh \(s=\sup_P A\), hãy viết rõ:
-
-\[
-\begin{aligned}
-&\text{Bước 1: }s\in P\text{ và }\forall a\in A,\ a\preceq s.\\
-&\text{Bước 2: Cho }u\in P\text{ tùy ý thỏa }\forall a\in A,\ a\preceq u;\text{ chứng minh }s\preceq u.
-\end{aligned}
-\]
-
-Muốn chứng minh \(i=\inf_P A\), hãy viết:
-
-\[
-\begin{aligned}
-&\text{Bước 1: }i\in P\text{ và }\forall a\in A,\ i\preceq a.\\
-&\text{Bước 2: Cho }\ell\in P\text{ tùy ý thỏa }\forall a\in A,\ \ell\preceq a;\text{ chứng minh }\ell\preceq i.
-\end{aligned}
-\]
-
-Chỉ chứng minh ứng viên là một cận chưa đủ để kết luận đó là cận đúng.
-
-## 6. Phân biệt với phần tử lớn nhất, nhỏ nhất, cực đại và cực tiểu
-
-### 6.1. Phần tử lớn nhất và nhỏ nhất phải thuộc tập
-
-Một phần tử \(m\) là **phần tử lớn nhất** của \(A\) khi:
-
-\[
-m\in A\quad\text{và}\quad\forall a\in A,\ a\preceq m.
-\]
-
-Một phần tử \(n\) là **phần tử nhỏ nhất** của \(A\) khi:
-
-\[
-n\in A\quad\text{và}\quad\forall a\in A,\ n\preceq a.
-\]
-
-Do đó:
-
-\[
-\max A\text{ tồn tại}\ \Longrightarrow\ \sup A=\max A,
-\]
-
-\[
-\min A\text{ tồn tại}\ \Longrightarrow\ \inf A=\min A.
-\]
-
-Chiều ngược lại cần thêm điều kiện thuộc tập:
-
-\[
-\sup A\in A\ \Longrightarrow\ \max A=\sup A,
-\]
-
-và tương tự cho infimum.
-
-| Tập trong \(\mathbb R\) | Infimum | Minimum | Supremum | Maximum |
-|---|---:|---:|---:|---:|
-| \(\{2,5\}\) | \(2\) | \(2\) | \(5\) | \(5\) |
-| \((0,1)\) | \(0\) | Không có | \(1\) | Không có |
-| \([0,1)\) | \(0\) | \(0\) | \(1\) | Không có |
-| \((0,1]\) | \(0\) | Không có | \(1\) | \(1\) |
-
-### 6.2. “Cực tiểu” không thay thế được “nhỏ nhất”
-
-Một phần tử cực tiểu của một tập có thứ tự là phần tử không có phần tử nào khác trong tập nằm dưới nó. Điều này yếu hơn việc nằm dưới **mọi** phần tử trong tập.
-
-Vì vậy, một cận trên cực tiểu chưa chắc là cận trên đúng. Supremum phải là phần tử nhỏ nhất của toàn bộ tập cận trên.
-
-Xét tập có thứ tự gồm bốn phần tử:
-
-\[
-P=\{a,b,u,v\},
-\]
-
-trong đó \(a\preceq u\), \(a\preceq v\), \(b\preceq u\), \(b\preceq v\), cùng các quan hệ phản xạ. Không có quan hệ so sánh giữa \(a,b\), cũng không có giữa \(u,v\).
-
-Sơ đồ Hasse được hiểu theo chiều đi lên:
+Mã giả tìm supremum:
 
 ```text
-u       v
-|\     /|
-| \   / |
-|  \ /  |
-|  / \  |
-| /   \ |
-|/     \|
-a       b
+upperBounds = []
+for u in P:
+    if every s in S satisfies leq(s, u):
+        upperBounds.add(u)
+
+for u in upperBounds:
+    if every v in upperBounds satisfies leq(u, v):
+        return u
+
+return NO_SUPREMUM
 ```
 
-Giao điểm của các nét vẽ không biểu diễn một phần tử mới. Bốn cạnh nối mỗi phần tử dưới với mỗi phần tử trên.
+Nếu có `|P|=N` phần tử, `|S|=m`, và mỗi phép kiểm tra thứ tự tốn `O(1)`, bước tìm cận trên tốn `O(Nm)`. Bước tìm phần tử nhỏ nhất trong tập cận trên tốn tối đa `O(N²)`. Đây là cách vét cạn đơn giản; các biểu diễn chuyên biệt như lattice, cây hoặc thứ tự chia hết có thể cho phép tính join/meet hiệu quả hơn.
 
-Với \(A=\{a,b\}\):
+## 17. Những lỗi thường gặp
 
-\[
-U_P(A)=\{u,v\}.
-\]
+**Nhầm cận trên với cận trên đúng.** Một tập có thể có nhiều cận trên; supremum là cận trên nhỏ nhất trong số đó.
 
-Cả \(u\) và \(v\) đều là cận trên cực tiểu, nhưng không phần tử nào nằm dưới phần tử còn lại. Do đó \(\sup_P A\) **không tồn tại**, dù \(A\) bị chặn trên.
+**Nhầm supremum với maximum.** Supremum không cần thuộc tập. Với `(0,1)`, supremum là 1 nhưng tập không có phần tử lớn nhất.
 
-Đây là tình huống thường làm sai các thuật toán chọn “một ứng viên không còn cải thiện được”: ứng viên đó có thể chỉ cực tiểu, chưa nhỏ nhất.
+**Nhầm infimum với minimum.** Infimum có thể nằm ngoài tập. Với `(0,1)`, infimum là 0 nhưng tập không có phần tử nhỏ nhất.
 
-## 7. Sự tồn tại phụ thuộc vào không gian và quan hệ thứ tự
+**Không nêu tập nền.** Một tập con của `ℚ` có thể có supremum trong `ℝ` nhưng không có trong `ℚ`. Cận chỉ được phép thuộc tập nền đã chọn.
 
-### 7.1. Không có cận thì không có cận đúng
+**Dùng trực giác số học trong thứ tự bộ phận.** Trong thứ tự bao hàm hoặc chia hết, “lớn hơn” có nghĩa theo quan hệ đang xét, không nhất thiết theo giá trị số hoặc kích thước thông thường.
 
-Trong \((\mathbb R,\le)\), tập \(\mathbb N\) không bị chặn trên. Vì thế nó không có supremum là một số thực.
+**Cho rằng mọi tập con đều có supremum và infimum.** Điều đó đúng trong complete lattice và với tập con không rỗng, bị chặn phù hợp trong `ℝ`, nhưng không đúng trong mọi poset.
 
-Trong thứ tự rời rạc, nơi \(x\preceq y\) chỉ khi \(x=y\), hai phần tử phân biệt không có cận trên chung, cũng không có cận dưới chung.
+**Nhầm lattice với complete lattice.** Lattice yêu cầu join và meet cho mọi cặp; complete lattice yêu cầu supremum và infimum cho mọi tập con.
 
-### 7.2. Có cận chưa bảo đảm có cận đúng
+## 18. Quy trình giải bài toán về cận
 
-Ví dụ bốn phần tử ở trên cho thấy điều này ngay trong một thứ tự hữu hạn. Ngoài ra, trong \((\mathbb Q,\le)\), xét:
+Khi cần tìm cận trên, cận dưới, supremum hoặc infimum, hãy làm theo trình tự:
 
-\[
-A=\{q\in\mathbb Q\mid q\ge 0\text{ và }q^2<2\}.
-\]
+1. **Nêu tập nền và thứ tự:** xác định phần tử được phép làm cận và quan hệ `≤` đang dùng.
+2. **Viết điều kiện cận:** cận trên phải thỏa `s ≤ u` với mọi `s`; cận dưới phải thỏa `l ≤ s` với mọi `s`.
+3. **Liệt kê các cận:** tìm tất cả hoặc mô tả tập cận trên/cận dưới.
+4. **Chọn cận đúng:** tìm cận trên nhỏ nhất hoặc cận dưới lớn nhất theo chính quan hệ thứ tự.
+5. **Kiểm tra có thuộc tập không:** nếu supremum thuộc `S`, nó là maximum; nếu infimum thuộc `S`, nó là minimum.
+6. **Kiểm tra tồn tại:** nếu không có ứng viên thỏa định nghĩa trong tập nền, hãy kết luận không tồn tại trong tập nền đó.
+7. **Đối chiếu cấu trúc:** nếu thứ tự là bao hàm, thử hợp/giao; nếu là chia hết, thử lcm/gcd; nếu là thứ tự số, xét giới hạn và tính đầy đủ của miền.
 
-Tập này không rỗng, có cận dưới \(0\), có cận trên \(2\), nhưng không có supremum trong \(\mathbb Q\).
+## 19. Tự kiểm tra
 
-Để thấy điều đó, dùng \(\sqrt2\) như một số trong không gian \(\mathbb R\) lớn hơn:
+1. Với `S={2,4,6}` trong `ℤ` theo thứ tự thông thường, hãy nêu một số cận trên, một số cận dưới, supremum và infimum.
+2. Với `S=(2,5)` trong `ℝ`, supremum và infimum là gì? Tập có maximum hoặc minimum không?
+3. Nếu `sup S` tồn tại, nó có bắt buộc thuộc `S` không? Cho ví dụ.
+4. Trong `P(U)` với thứ tự bao hàm, join và meet của hai tập `A,B` là gì?
+5. Trong thứ tự chia hết trên số nguyên dương, supremum và infimum của `{4,6}` là gì?
+6. Vì sao một tập con của `ℚ` có thể bị chặn trên nhưng không có supremum trong `ℚ`?
+7. Lattice khác complete lattice ở yêu cầu tồn tại nào?
+8. Với poset hữu hạn, mô tả cách kiểm tra một phần tử có phải supremum của `S` không.
 
-- Một ứng viên hữu tỉ \(s<\sqrt2\) không thể là cận trên: nhờ tính trù mật của \(\mathbb Q\), chọn được số hữu tỉ \(q\) giữa \(\max(s,0)\) và \(\sqrt2\). Khi đó \(q\in A\) và \(q>s\).
-- Một ứng viên hữu tỉ \(s>\sqrt2\) không thể là cận trên nhỏ nhất: có số hữu tỉ \(t\) giữa \(\sqrt2\) và \(s\), và \(t\) vẫn là cận trên của \(A\).
-- Không có trường hợp \(s=\sqrt2\) trong \(\mathbb Q\), vì \(\sqrt2\) vô tỉ.
+**Gợi ý trả lời:**
 
-Nếu xét chính tập \(A\) đó như một tập con của \(\mathbb R\), ta có:
+1. Cận trên: 6, 7, 8, ...; cận dưới: ..., 0, 1, 2; `sup S=6`, `inf S=2`.
+2. `sup S=5`, `inf S=2`; không có maximum hoặc minimum vì hai đầu mút không thuộc khoảng mở.
+3. Không. Với `S=(0,1)`, `sup S=1` nhưng `1∉S`.
+4. Join là `A∪B`; meet là `A∩B`.
+5. Cận trên là bội chung; supremum là `lcm(4,6)=12`. Cận dưới là ước chung; infimum là `gcd(4,6)=2`.
+6. Ví dụ `S={q∈ℚ | q>0, q²<2}` có cận trên đúng trong `ℝ` là `√2`, nhưng `√2∉ℚ`; không có số hữu tỉ nào là supremum của tập này.
+7. Lattice yêu cầu join và meet cho mọi cặp phần tử; complete lattice yêu cầu supremum và infimum cho mọi tập con.
+8. Kiểm tra phần tử đó là cận trên của mọi phần tử `S`, rồi kiểm tra nó nhỏ hơn hoặc bằng mọi cận trên khác trong poset.
 
-\[
-\sup_{\mathbb R}A=\sqrt2.
-\]
+## Kết luận
 
-Sự khác biệt đến từ không gian được phép chứa cận đúng.
-
-### 7.3. Tính đầy đủ của số thực
-
-Một tính chất quan trọng của \(\mathbb R\) là:
-
-> Mọi tập con không rỗng của \(\mathbb R\) bị chặn trên đều có supremum trong \(\mathbb R\).
-
-Phát biểu đối ngẫu áp dụng cho infimum của tập không rỗng bị chặn dưới. Đây là tính đầy đủ của thứ tự số thực. Không được áp dụng nguyên xi cho \(\mathbb Q\) hoặc một thứ tự bộ phận bất kỳ.
-
-### 7.4. Tập hữu hạn cũng cần phân biệt thứ tự toàn phần và bộ phận
-
-Mọi tập con hữu hạn, không rỗng của một tập có thứ tự **toàn phần** đều có maximum và minimum, nên cũng có supremum và infimum.
-
-Điều này không đúng cho thứ tự bộ phận: \(\{a,b\}\) trong ví dụ bốn phần tử là một phản ví dụ. Hữu hạn giúp việc tìm kiếm kết thúc; nó không tự tạo ra một cận chung hay một cận nhỏ nhất.
-
-## 8. Ví dụ nền tảng: thứ tự bao hàm giữa các tập hợp
-
-Cho \(E=\{r,w,x\}\) và \(P=\mathcal P(E)\), thứ tự là \(\subseteq\). Xét họ gồm hai tập:
-
-\[
-\mathcal A=\{\{r,w\},\{r,x\}\}.
-\]
-
-Một cận trên \(U\) phải chứa cả hai tập, do đó phải chứa mọi phần tử xuất hiện trong hợp của chúng. Một cận dưới \(L\) phải nằm trong cả hai tập, do đó chỉ có thể chứa các phần tử thuộc giao.
-
-Ta có:
-
-\[
-\sup_{\mathcal P(E)}\mathcal A=\{r,w,x\},
-\]
-
-\[
-\inf_{\mathcal P(E)}\mathcal A=\{r\}.
-\]
-
-Tổng quát, với một họ \(\mathcal A\subseteq\mathcal P(E)\):
-
-\[
-\boxed{\sup\mathcal A=\bigcup_{S\in\mathcal A}S},
-\qquad
-\boxed{\inf\mathcal A=\bigcap_{S\in\mathcal A}S}.
-\]
-
-Chứng minh công thức supremum:
-
-1. Mỗi \(S\in\mathcal A\) đều là tập con của \(\bigcup\mathcal A\), nên hợp là cận trên.
-2. Nếu \(U\) là cận trên, thì \(S\subseteq U\) với mọi \(S\in\mathcal A\). Bất kỳ phần tử nào của \(\bigcup\mathcal A\) thuộc một \(S\) nào đó, nên thuộc \(U\). Vì thế \(\bigcup\mathcal A\subseteq U\).
-
-Chứng minh công thức infimum dùng lập luận đối ngẫu.
-
-Trong mô hình quyền truy cập, nếu \(r,w,x\) lần lượt là các quyền đọc, ghi, thực thi, thì hợp là tập quyền nhỏ nhất bao gồm quyền của cả hai nhóm; giao là tập quyền lớn nhất được cả hai nhóm cùng có. Việc chọn hợp hay giao phụ thuộc yêu cầu nghiệp vụ đang mô hình hóa.
-
-Nếu đổi quan hệ thành **bao hàm ngược** \(S\preceq T\iff S\supseteq T\), vai trò cũng đổi: supremum là giao, infimum là hợp. Các công thức phải đi cùng quan hệ thứ tự cụ thể.
-
-## 9. Ví dụ nền tảng: thứ tự chia hết
-
-Xét tập các số nguyên dương \(\mathbb Z_{>0}\), đặt:
-
-\[
-a\preceq b\iff a\mid b.
-\]
-
-Với \(A=\{6,10\}\):
-
-- Cận trên là các số chia hết cho cả \(6\) và \(10\): các bội chung.
-- Cận dưới là các số chia hết được cả \(6\) và \(10\): các ước chung.
-
-Do đó:
-
-\[
-U(A)=\{30,60,90,\ldots\},\qquad L(A)=\{1,2\}.
-\]
-
-Cận trên đúng và cận dưới đúng là:
-
-\[
-\sup A=\operatorname{lcm}(6,10)=30,
-\]
-
-\[
-\inf A=\operatorname{gcd}(6,10)=2.
-\]
-
-Lập luận ở đây là lập luận theo chia hết:
-
-- \(30\) là bội chung và \(30\mid u\) với mọi bội chung \(u\).
-- \(2\) là ước chung và \(\ell\mid 2\) với mọi ước chung \(\ell\).
-
-Maximum của hai số theo thứ tự số học là \(10\), nhưng \(10\) không là cận trên theo chia hết, vì \(6\nmid10\).
-
-Không gian cũng quan trọng trong ví dụ này. Nếu chỉ cho phép:
-
-\[
-P'=\{2,3,12,18\}
-\]
-
-với quan hệ chia hết, thì \(\{2,3\}\) có hai cận trên \(12,18\), nhưng không có cận trên đúng trong \(P'\). Số \(6\) là bội chung nhỏ nhất trong \(\mathbb Z_{>0}\), song \(6\notin P'\); còn \(12\nmid18\) và \(18\nmid12\).
-
-## 10. Các trường hợp biên: một phần tử và tập rỗng
-
-### 10.1. Tập một phần tử
-
-Với mọi \(a\in P\):
-
-\[
-\sup\{a\}=a=\inf\{a\}.
-\]
-
-Tính phản xạ bảo đảm \(a\) là cận trên và cận dưới của chính nó. Định nghĩa của các cận khác bảo đảm \(a\) nhỏ nhất trong các cận trên và lớn nhất trong các cận dưới.
-
-### 10.2. Tập rỗng
-
-Vì một mệnh đề “với mọi \(a\in\varnothing\)” luôn đúng, mọi phần tử của \(P\) vừa là cận trên vừa là cận dưới của tập rỗng:
-
-\[
-U_P(\varnothing)=P=L_P(\varnothing).
-\]
-
-Vì thế:
-
-- \(\sup_P\varnothing\) tồn tại khi và chỉ khi \(P\) có phần tử nhỏ nhất \(\bot\); khi đó \(\sup_P\varnothing=\bot\).
-- \(\inf_P\varnothing\) tồn tại khi và chỉ khi \(P\) có phần tử lớn nhất \(\top\); khi đó \(\inf_P\varnothing=\top\).
-
-Ví dụ trong \(\mathcal P(E)\) với thứ tự bao hàm:
-
-\[
-\sup\varnothing=\varnothing,\qquad \inf\varnothing=E.
-\]
-
-Ở đây tập rỗng bên trái là **họ không có tập thành viên nào**; kết quả supremum ở bên phải là tập con rỗng của \(E\). Quy ước giao của họ rỗng được hiểu tương đối với không gian \(E\).
-
-Trong \((\mathbb R,\le)\), không có số thực nhỏ nhất hay lớn nhất, nên \(\sup\varnothing\) và \(\inf\varnothing\) không tồn tại trong \(\mathbb R\). Nếu chuyển sang hệ số thực mở rộng \(\overline{\mathbb R}=\mathbb R\cup\{-\infty,+\infty\}\), ta có:
-
-\[
-\sup\varnothing=-\infty,\qquad \inf\varnothing=+\infty.
-\]
-
-Không nên dùng \(\pm\infty\) như một phần tử của \(\mathbb R\) khi chưa thay đổi không gian.
-
-## 11. Một số tính chất hữu ích
-
-Các phát biểu dưới đây giả sử các cận đúng được nhắc đến đều tồn tại trong cùng một tập có thứ tự \(P\).
-
-### 11.1. Mở rộng tập làm điều kiện cận chặt hơn
-
-Nếu \(A\subseteq B\subseteq P\), thì:
-
-\[
-U_P(B)\subseteq U_P(A),\qquad L_P(B)\subseteq L_P(A).
-\]
-
-Lý do: cận của toàn bộ \(B\) tự động là cận của tập con \(A\). Từ đó:
-
-\[
-\sup A\preceq\sup B,
-\qquad
-\inf B\preceq\inf A.
-\]
-
-Thêm phần tử vào tập không thể làm supremum đi xuống hoặc infimum đi lên theo quan hệ đang xét.
-
-### 11.2. Với tập không rỗng, infimum nằm dưới supremum
-
-Nếu \(A\ne\varnothing\), chọn \(a\in A\). Khi đó:
-
-\[
-\inf A\preceq a\preceq\sup A,
-\]
-
-nên \(\inf A\preceq\sup A\).
-
-Điều kiện không rỗng là cần thiết. Trong \(\mathcal P(E)\) với \(E\ne\varnothing\), ta có \(\inf\varnothing=E\) và \(\sup\varnothing=\varnothing\), nhưng \(E\nsubseteq\varnothing\).
-
-### 11.3. Đặc trưng bằng các cận
-
-Nếu \(s=\sup A\), thì với mọi \(u\in P\):
-
-\[
-s\preceq u
-\quad\Longleftrightarrow\quad
-\forall a\in A,\ a\preceq u.
-\]
-
-Chiều thuận dùng tính bắc cầu từ \(a\preceq s\preceq u\). Chiều ngược là tính nhỏ nhất của supremum.
-
-Tương tự, nếu \(i=\inf A\):
-
-\[
-\ell\preceq i
-\quad\Longleftrightarrow\quad
-\forall a\in A,\ \ell\preceq a.
-\]
-
-Các tương đương này giúp biến một yêu cầu liên quan đến toàn bộ tập thành một so sánh với đúng một phần tử đại diện.
-
-## 12. Tìm cận trong một thứ tự hữu hạn
-
-Giả sử \(P\) hữu hạn và có thể kiểm tra quan hệ \(x\preceq y\).
-
-Để tìm supremum của \(A\subseteq P\):
-
-1. Liệt kê mọi \(u\in P\) thỏa \(a\preceq u\) với mọi \(a\in A\). Đây là \(U_P(A)\).
-2. Nếu tập cận trên rỗng, kết luận không có supremum.
-3. Trong \(U_P(A)\), tìm \(s\) sao cho \(s\preceq u\) với mọi \(u\in U_P(A)\).
-4. Nếu tìm được, đó là supremum duy nhất. Nếu không tìm được, supremum không tồn tại trong \(P\).
-
-Mã giả thể hiện trực tiếp định nghĩa:
-
-```text
-function supremum(P, A, leq):
-    require A is a subset of P
-    require leq is a partial order on P
-
-    upper = []
-    for u in P:
-        if every a in A satisfies leq(a, u):
-            upper.append(u)
-
-    for s in upper:
-        if every u in upper satisfies leq(s, u):
-            return FOUND(s)
-
-    return DOES_NOT_EXIST
-```
-
-Phiên bản infimum đảo chiều hai phép so sánh:
-
-```text
-function infimum(P, A, leq):
-    require A is a subset of P
-    require leq is a partial order on P
-
-    lower = []
-    for l in P:
-        if every a in A satisfies leq(l, a):
-            lower.append(l)
-
-    for i in lower:
-        if every l in lower satisfies leq(l, i):
-            return FOUND(i)
-
-    return DOES_NOT_EXIST
-```
-
-Với \(n=|P|\), \(k=|A|\), mỗi thuật toán cần tối đa \(O(nk+n^2)\) phép kiểm tra quan hệ và \(O(n)\) bộ nhớ phụ. Đánh giá thời gian này giả sử mỗi phép kiểm tra \(\preceq\) tốn \(O(1)\).
-
-Nếu đầu vào là sơ đồ Hasse, một cạnh chỉ biểu diễn quan hệ phủ. Hai phần tử không có cạnh trực tiếp vẫn có thể so sánh được qua một đường đi. Vì vậy, cần tính hoặc truy vấn khả năng đi tới, đồng thời tính cả quan hệ phản xạ, trước khi dùng mã giả trên. Chi phí xử lý khả năng đi tới là phần bổ sung cho đánh giá vừa nêu.
-
-Với tập rỗng, điều kiện `every a in A` đúng cho mọi ứng viên; thuật toán sẽ tìm phần tử nhỏ nhất hoặc lớn nhất của \(P\), đúng với định nghĩa.
-
-## 13. Vai trò trong khoa học máy tính và liên hệ với dàn
-
-### 13.1. Gộp kết quả phân tích chương trình
-
-Giả sử mỗi điểm trong chương trình được gán một tập trạng thái có thể xảy ra. Quan hệ thứ tự là bao hàm: tập lớn hơn biểu diễn nhiều khả năng hơn.
-
-Hai nhánh điều khiển cho kết quả:
-
-\[
-S_1=\{\texttt{null},\texttt{objectA}\},\qquad
-S_2=\{\texttt{objectB}\}.
-\]
-
-Một kết quả gộp phải chứa mọi trạng thái từ cả hai nhánh. Kết quả nhỏ nhất đáp ứng yêu cầu là:
-
-\[
-\sup\{S_1,S_2\}=S_1\cup S_2.
-\]
-
-Chọn một tập lớn hơn vẫn bao quát các khả năng nhưng giữ ít thông tin chính xác hơn. Chọn một tập không chứa hết hai nhánh có thể bỏ sót hành vi thực tế. Supremum vì thế diễn tả phép gộp chính xác nhất trong mô hình tập hợp này.
-
-Trong các miền trừu tượng khác, phép gộp có thể chỉ là một cận trên phù hợp thay vì supremum. Muốn khẳng định nó là phép gộp nhỏ nhất, cần chứng minh đủ hai điều kiện của định nghĩa trong miền đang dùng.
-
-### 13.2. Cặp phần tử và ký hiệu join, meet
-
-Với hai phần tử \(x,y\in P\), thường viết:
-
-\[
-x\vee y=\sup\{x,y\},
-\qquad
-x\wedge y=\inf\{x,y\}.
-\]
-
-Hai phép toán này lần lượt gọi là **join** và **meet** khi chúng tồn tại.
-
-Một **dàn** là tập có thứ tự bộ phận mà mọi cặp phần tử đều có cả supremum và infimum. Chẳng hạn:
-
-- Với các tập con của \(E\) theo bao hàm, join là hợp và meet là giao.
-- Với các số nguyên dương theo chia hết, join của hai số là bội chung nhỏ nhất và meet là ước chung lớn nhất.
-
-Một **dàn đầy đủ** yêu cầu mọi tập con, kể cả tập rỗng, đều có supremum và infimum. Hệ \(\mathcal P(E)\) là một ví dụ. Việc mọi cặp có cận đúng chưa tự bảo đảm điều đó cho mọi tập con vô hạn.
-
-Các định nghĩa về cận là cơ sở để chứng minh một phép toán trong chương trình thực sự là join hay meet, thay vì chỉ dựa vào tên gọi của nó.
-
-## 14. Sai lầm thường gặp và cách tự kiểm tra
-
-| Sai lầm | Cách kiểm tra đúng |
-|---|---|
-| Tìm cận trong chính \(A\) | Tìm trong không gian \(P\); cận có thể nằm ngoài \(A\). |
-| Chọn phần tử có giá trị số lớn nhất | Dùng đúng quan hệ thứ tự, chẳng hạn bao hàm hoặc chia hết. |
-| Chứng minh ứng viên chặn được tập rồi kết luận là supremum | Chứng minh thêm ứng viên nằm dưới mọi cận trên. |
-| Đồng nhất supremum với maximum | Kiểm tra supremum có thuộc \(A\) không. |
-| Chọn một cận trên cực tiểu làm supremum | Kiểm tra nó nằm dưới mọi cận trên, kể cả các cận không so sánh được với nhau. |
-| Thấy tập bị chặn rồi khẳng định có cận đúng | Kiểm tra cấu trúc không gian; ví dụ \(\mathbb Q\) và thứ tự bộ phận có thể thiếu cận đúng. |
-| Dùng công thức hợp/giao sau khi đảo quan hệ bao hàm | Xác định lại “nằm trên” và “nằm dưới” theo quan hệ mới. |
-| Dùng cạnh trực tiếp của Hasse làm toàn bộ quan hệ | Tính cả các đường đi bắc cầu và quan hệ phản xạ. |
-| Gán \(\sup\varnothing=-\infty\) trong \(\mathbb R\) | Kiểm tra không gian có thực sự chứa phần tử \(-\infty\) hay không. |
-
-Khi giải một bài toán, có thể dùng trình tự ngắn: xác định \(P\), xác định \(\preceq\), xác định \(A\), tìm các cận, rồi kiểm tra phần tử nhỏ nhất hoặc lớn nhất trong tập cận tương ứng.
-
-## 15. Bài tập tự luyện có hướng dẫn
-
-### Bài 1: Khoảng nửa mở
-
-Trong \((\mathbb R,\le)\), xét \(A=[-2,3)\). Hãy tìm các cận, supremum, infimum, maximum và minimum.
-
-**Hướng dẫn:**
-
-\[
-U(A)=[3,+\infty),\qquad L(A)=(-\infty,-2].
-\]
-
-Vì vậy \(\sup A=3\), \(\inf A=-2\). Không có maximum vì \(3\notin A\) và mọi \(x<3\) trong \(A\) đều có phần tử lớn hơn trong \(A\); minimum là \(-2\).
-
-### Bài 2: Một họ tập con
-
-Cho \(E=\{1,2,3,4\}\), \(P=\mathcal P(E)\), và:
-
-\[
-\mathcal A=\{\{1,2\},\{2,3\}\}.
-\]
-
-**Hướng dẫn:** Các cận trên là \(\{1,2,3\}\) và \(E\); các cận dưới là \(\varnothing\) và \(\{2\}\). Do đó:
-
-\[
-\sup\mathcal A=\{1,2,3\},\qquad\inf\mathcal A=\{2\}.
-\]
-
-Cả hai kết quả đều không thuộc họ \(\mathcal A\), nên họ này không có phần tử lớn nhất hay nhỏ nhất.
-
-### Bài 3: Thứ tự chia hết trên các ước của một số
-
-Cho \(P=\{1,2,3,4,6,12\}\), thứ tự chia hết và \(A=\{4,6\}\).
-
-**Hướng dẫn:**
-
-\[
-U_P(A)=\{12\},\qquad L_P(A)=\{1,2\}.
-\]
-
-Vì vậy \(\sup_P A=12\), \(\inf_P A=2\). Tập \(A\) không có maximum hay minimum theo chia hết vì \(4\nmid6\) và \(6\nmid4\).
-
-### Bài 4: Phát hiện thiếu cận đúng
-
-Trong thứ tự bốn phần tử \(a,b,u,v\) ở mục 6, tại sao việc chọn \(u\) làm kết quả của một thuật toán gộp chưa thể được gọi là chọn supremum của \(\{a,b\}\)?
-
-**Hướng dẫn:** \(u\) là một cận trên, nhưng cận trên \(v\) không thỏa \(u\preceq v\). Điều kiện nhỏ nhất thất bại. Chọn \(v\) cũng thất bại đối xứng.
-
-### Bài 5: Quan hệ giữa tập và tập cận
-
-Chứng minh rằng nếu \(A\subseteq B\), thì \(U_P(B)\subseteq U_P(A)\).
-
-**Hướng dẫn:** Lấy \(u\in U_P(B)\) bất kỳ. Với mọi \(a\in A\), do \(a\in B\), ta có \(a\preceq u\). Vì vậy \(u\in U_P(A)\). Lập luận này chỉ dùng định nghĩa và quan hệ bao hàm, nên đúng cả khi một trong các tập là rỗng.
-
-Sau các ví dụ trên, kỹ năng cốt lõi cần nắm là chuyển đúng qua lại giữa ngôn ngữ mô hình và hai tầng điều kiện: trước hết là một cận của toàn bộ tập, sau đó là cận tối ưu theo chính quan hệ thứ tự đã chọn.
+Cận trên và cận dưới mô tả các phần tử nằm phía trên hoặc phía dưới toàn bộ một tập con theo quan hệ thứ tự. Cận trên đúng là cận trên nhỏ nhất; cận dưới đúng là cận dưới lớn nhất. Chúng không nhất thiết thuộc tập đang xét, nên cần phân biệt supremum/infimum với maximum/minimum. Trong thứ tự bao hàm, hai phép toán tương ứng là hợp và giao; trong thứ tự chia hết, chúng tương ứng với bội chung nhỏ nhất và ước chung lớn nhất. Các khái niệm này là nền tảng của lattice và hỗ trợ mô hình hóa, phân tích luồng dữ liệu, hệ kiểu cùng nhiều cấu trúc trong khoa học máy tính.

@@ -1,590 +1,290 @@
 # Lựa chọn kiểu nguyên thủy hoặc lớp bao theo hợp đồng dữ liệu
 
-## 1. Chọn ý nghĩa dữ liệu trước khi chọn int hay Integer
+## 1. Vấn đề cần giải quyết
 
-Câu hỏi quan trọng không chỉ là “hai kiểu này có tự chuyển đổi được không?”, mà là:
+Trong Java, một giá trị số lượng có thể được biểu diễn bằng `int` hoặc `Integer`; một cờ trạng thái có thể là `boolean` hoặc `Boolean`. Hai cách viết này có cùng miền **giá trị thông thường** nhưng khác nhau ở **hợp đồng dữ liệu**: kiểu nguyên thủy luôn có một giá trị, còn lớp bao là tham chiếu có thể mang giá trị `null`. Java 5 đưa vào *autoboxing* và *unboxing* để chuyển đổi thuận tiện giữa hai nhóm kiểu, nhưng việc chuyển đổi tự động không xóa đi khác biệt đó.
 
-> Giá trị này luôn tồn tại, có thể thiếu, chưa biết, hay đang yêu cầu thay đổi một trạng thái khác?
+Trong module `JAVA_VERSION_JAVA5`, kiến thức này kết nối trực tiếp với generics, collections, API chuẩn và xử lý dữ liệu trong ứng dụng Java hiện đại. Quyết định đúng phải bắt đầu từ ý nghĩa của dữ liệu ở từng ranh giới: một trường bắt buộc hay tùy chọn, giá trị nào hợp lệ, khi nào thiếu dữ liệu là lỗi, và đối tượng nhận dữ liệu sẽ xử lý `null` ra sao.
 
-Ví dụ với số lượng hàng:
+Sau bài học, bạn có thể:
 
-- `0` có thể nghĩa là đã xác nhận không còn hàng.
-- `null` có thể nghĩa là chưa biết số lượng.
-- Một trường không được gửi trong yêu cầu cập nhật có thể nghĩa là giữ nguyên dữ liệu cũ.
-- Một số âm có thể là dữ liệu không hợp lệ.
+- Chọn primitive hay wrapper dựa trên tính bắt buộc, khả năng `null`, cách sử dụng và chi phí chuyển đổi.
+- Phân biệt **chưa cung cấp**, **có giá trị**, **giá trị bằng 0/false** và **được gửi `null`**, khi hợp đồng yêu cầu.
+- Xác định những vị trí Java tự boxing/unboxing và tránh lỗi `NullPointerException`, so sánh sai hoặc chi phí cấp phát không cần thiết.
+- Thiết kế lớp nhận dữ liệu, lớp miền nghiệp vụ và API collections theo một quy tắc nhất quán.
 
-Các trạng thái đó không tự đồng nghĩa với nhau.
+## 2. Primitive và wrapper biểu diễn điều gì?
 
-`int` phù hợp khi hợp đồng yêu cầu luôn có một giá trị số trong miền của nó. `Integer` cần được cân nhắc khi API phải dùng kiểu tham chiếu hoặc cần biểu diễn thêm một trạng thái như `null`.
-
-Tuy nhiên, lớp bao cho phép `null` về mặt kiểu không có nghĩa ứng dụng phải chấp nhận `null` về mặt hợp đồng. Có thể dùng `Integer` trong một collection và vẫn cấm mọi phần tử `null`.
-
-Bài dùng ví dụ chạy trên Java 17 trở lên, tập trung vào lựa chọn kiểu theo dữ liệu và kiểm soát boxing/unboxing tại các ranh giới.
-
-## 2. Primitive và wrapper khác nhau ở điều gì liên quan tới hợp đồng?
-
-| Khía cạnh | Kiểu nguyên thủy, ví dụ int | Lớp bao, ví dụ Integer |
+| Kiểu nguyên thủy | Lớp bao tương ứng | Ví dụ ý nghĩa trong hợp đồng |
 | --- | --- | --- |
-| Giá trị số | Có | Có khi tham chiếu khác `null` |
-| Trạng thái `null` | Không biểu diễn trực tiếp | Có thể biểu diễn |
-| Dùng làm đối số kiểu generic | Không dùng `List<int>` | Dùng được `List<Integer>` |
-| Tham gia API nhận Object | Cần boxing | Đã là tham chiếu |
-| Dùng trong tính toán | Trực tiếp với giá trị | Thường cần unboxing |
-| Tự bảo đảm quy tắc miền như không âm | Không | Không |
-| Tự biểu diễn “không gửi” khác “gửi null” | Không | Một tham chiếu nullable thông thường cũng chưa đủ |
+| `byte` | `Byte` | Giá trị nguyên nhỏ; wrapper có thể biểu thị chưa có giá trị |
+| `short` | `Short` | Giá trị nguyên trong miền hẹp; wrapper có thể `null` |
+| `int` | `Integer` | Số lượng, thứ tự, bộ đếm |
+| `long` | `Long` | Mã số dạng số nguyên, thời điểm epoch, bộ đếm lớn |
+| `float` | `Float` | Số thực xấp xỉ; cân nhắc yêu cầu độ chính xác |
+| `double` | `Double` | Số thực xấp xỉ dùng trong tính toán |
+| `char` | `Character` | Một đơn vị mã UTF-16; không tương đương một ký tự Unicode bất kỳ |
+| `boolean` | `Boolean` | Cờ đúng/sai; wrapper có thể biểu diễn trạng thái chưa biết |
 
-Cùng một miền số không có nghĩa cùng một hợp đồng hiện diện dữ liệu. `Integer` chứa `0` và `Integer` có giá trị `null` là hai trạng thái khác nhau.
+**Kiểu nguyên thủy** lưu trực tiếp giá trị thuộc miền của kiểu. Biến trường primitive có giá trị mặc định như `0` hoặc `false` khi được khởi tạo mặc định trong đối tượng; biến cục bộ thì phải được gán trước khi đọc. Primitive không bao giờ chứa `null`.
 
-### Primitive không tự hợp lệ về nghiệp vụ
+**Lớp bao** như `Integer` và `Boolean` là các đối tượng bất biến. Biến mang kiểu lớp bao là một tham chiếu, vì vậy có thể bằng `null`. `null` biểu thị sự thiếu vắng tham chiếu; còn nó có nghĩa nghiệp vụ là “chưa biết”, “chưa nhập”, “không áp dụng” hay “không hợp lệ” thì phải do hợp đồng xác định.
 
-Một `int quantity` vẫn có thể là `-5`. Nếu số lượng phải không âm, phải kiểm tra.
+~~~java
+int quantity = 0;          // Có giá trị hợp lệ về mặt kiểu: 0
+Integer supplied = null;   // Chưa có giá trị Integer
+boolean enabled = false;   // Một giá trị boolean xác định
+Boolean approved = null;   // Chưa có kết luận true/false
+~~~
 
-Một `boolean enabled` luôn là `true` hoặc `false`, nhưng điều đó không chứng minh người dùng đã thực sự cung cấp lựa chọn. Nếu bộ đọc dữ liệu tự đặt giá trị mặc định khi trường bị thiếu, thông tin “đã cung cấp hay chưa” có thể đã mất trước khi logic miền nhận được nó.
+**Điểm mấu chốt:** `0` không đồng nghĩa `null`; `false` không đồng nghĩa `null`. Ví dụ, số sản phẩm trong kho bằng `0` là một sự thật, còn số lượng chưa được đồng bộ từ nguồn ngoài là dữ liệu chưa biết. Gộp cả hai vào `0` sẽ làm sai báo cáo và các quyết định kinh doanh.
 
-Kiểu dữ liệu và xác thực nghiệp vụ cần phối hợp; không bên nào thay thế hoàn toàn bên kia.
+## 3. Quy tắc lựa chọn theo hợp đồng dữ liệu
 
-## 3. Khi dữ liệu bắt buộc tồn tại, chuẩn hóa về primitive
+Không có quy tắc “luôn dùng primitive” hoặc “luôn dùng wrapper”. Hãy xác định ràng buộc dữ liệu trước rồi mới chọn kiểu.
 
-Giả sử trạng thái tồn kho đã được xác nhận luôn phải có:
+| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| --- | --- | --- |
+| Giá trị luôn tồn tại sau khi đối tượng hợp lệ, chẳng hạn số lượng đơn hàng đã kiểm tra | `int`, `long`, `boolean` | Trạng thái đối tượng gọn và không phải kiểm tra `null` mỗi lần sử dụng |
+| Dữ liệu đầu vào có thể thiếu hoặc nguồn dữ liệu cho phép `NULL` | `Integer`, `Long`, `Boolean` | Giữ được sự khác biệt giữa giá trị thật và không có giá trị |
+| Trường bắt buộc ở API, nhưng cần **phát hiện trường chưa gửi** trong giai đoạn nhận yêu cầu | Wrapper kèm kiểm tra bắt buộc | `int` có thể nhận mặc định `0` tùy bộ giải mã, làm mất dấu hiệu vắng mặt |
+| Phần tử của `List`, giá trị của `Map` hoặc tham số kiểu generics | Lớp bao, ví dụ `List<Integer>` | Generics thông thường yêu cầu kiểu tham chiếu, không dùng `List<int>` |
+| Vòng lặp tính toán, mảng số lớn, xử lý nhiều phần tử | Primitive, `int[]`, `long[]`, `IntStream`/`LongStream` khi phù hợp | Giảm số đối tượng và thao tác boxing |
+| Một kết quả số có thể không tồn tại | `OptionalInt`/`OptionalLong`/`OptionalDouble` cho kiểu trả về phù hợp, hoặc quy ước API rõ ràng | Biểu diễn sự vắng mặt tường minh mà không cần bọc mỗi giá trị vào wrapper |
+| Bộ đếm được cập nhật từ nhiều luồng | `AtomicInteger`/`AtomicLong` hoặc giải pháp đồng bộ thích hợp | Wrapper bất biến và boxing không làm phép tăng trở thành an toàn luồng |
+| Tiền tệ hoặc đại lượng thập phân cần chính xác | `BigDecimal` với quy định precision/scale/rounding | `double` và `Double` đều có sai số biểu diễn nhị phân |
 
-- Số lượng không âm.
-- Trạng thái bật hoặc tắt rõ ràng.
+Các lựa chọn trong bảng là định hướng thiết kế, không thay thế yêu cầu của thư viện/framework cụ thể. Chẳng hạn, một ORM có thể quy định kiểu ánh xạ khác nhau; hợp đồng cơ sở dữ liệu (`NULL`/`NOT NULL`) và cách ORM xử lý phải thống nhất với kiểu Java.
 
-Một kiểu miền có thể là:
+### 3.1. Trường bắt buộc
 
-```java
-record Inventory(int quantity, boolean enabled) {
-    Inventory {
-        if (quantity < 0) {
-            throw new IllegalArgumentException(
-                    "quantity must be non-negative");
-        }
-    }
-}
-```
+Khi yêu cầu nghiệp vụ nói “đơn hàng hợp lệ luôn có số lượng từ 1 trở lên”, một đối tượng miền nghiệp vụ nên lưu `int quantity` **sau khi đã xác thực**. Điều này biến quy tắc bắt buộc thành bất biến của đối tượng, giúp mã xử lý bên trong không lan truyền `null`.
 
-Đây là khai báo kiểu minh họa, có mặt trong chương trình đầy đủ phía sau.
+Tuy nhiên, ở biên nhận dữ liệu (JSON, biểu mẫu, cơ sở dữ liệu, thông điệp), dùng `Integer` có thể cần thiết để biết trường đầu vào chưa có. Sau bước kiểm tra, chuyển sang `int`. Dùng `int` ngay ở DTO có nguy cơ bỏ qua một trường bị thiếu nếu bộ giải mã gán mặc định `0`; hành vi cụ thể phụ thuộc bộ giải mã và cấu hình.
 
-Sau khi một `Inventory` được tạo thành công:
+### 3.2. Trường tùy chọn hoặc chưa biết
 
-- `quantity` không thể là `null`.
-- `enabled` không có trạng thái “chưa biết”.
-- Quy tắc không âm được constructor bảo vệ.
-- Các phép tính nội bộ không phải kiểm tra nullable wrapper ở mọi bước.
+`Boolean newsletterConsent` có thể có ba trạng thái: `true` (đồng ý), `false` (từ chối), `null` (chưa trả lời). Nếu dùng `boolean`, trạng thái chưa trả lời dễ bị biến thành `false`. Chỉ chọn `Boolean` khi trạng thái thứ ba thực sự có ý nghĩa và mọi nơi sử dụng đều xử lý nó.
 
-Điều này phù hợp khi sự thiếu dữ liệu là một lỗi cần xử lý **trước khi tạo đối tượng miền**, không phải một trạng thái hợp lệ của chính Inventory.
+Trong thực tế, ba trạng thái có thể vẫn chưa đủ. Với một API cập nhật từng phần (PATCH), **trường không xuất hiện**, **trường xuất hiện với `null`** và **trường xuất hiện với một giá trị** có thể là ba thao tác khác nhau. Một thuộc tính `Integer` đơn lẻ thường không phân biệt được “vắng mặt” với “đã gửi `null`” sau khi giải mã. Cần thêm thông tin về sự hiện diện của trường, một kiểu trạng thái riêng hoặc cơ chế patch của framework.
 
-### Nullable ở đầu vào không bắt buộc nullable ở khắp hệ thống
+### 3.3. Kiểu và ràng buộc nghiệp vụ là hai lớp khác nhau
 
-Một ranh giới có thể nhận `Integer` rồi xác thực và chuyển thành `int`:
+`int` bảo đảm có một số nguyên 32 bit, **không** bảo đảm đó là số dương. `Integer` bảo đảm dữ liệu nếu khác `null` thì nằm trong miền `int`, **không** bảo đảm trường có mặt. Cả hai đều không tự kiểm tra các ràng buộc như “lớn hơn 0”, “không vượt tồn kho” hoặc “mã khách hàng phải tồn tại”.
 
-```java
-static int requireQuantity(Integer value) {
-    if (value == null) {
-        throw new IllegalArgumentException("quantity is required");
-    }
-    if (value < 0) {
-        throw new IllegalArgumentException(
-                "quantity must be non-negative");
-    }
-    return value;
-}
-```
+Trước khi thiết kế DTO hoặc entity, hãy viết hợp đồng theo dạng: **có bắt buộc không**, **có cho phép `null` không**, **miền giá trị nào hợp lệ**, **thiếu trường có khác gửi `null` không**, và **giá trị được xác thực ở đâu**.
 
-Sau kiểm tra `null`, các thao tác unboxing là có chủ đích.
+## 4. Thiết kế rõ ranh giới: wrapper ở đầu vào, primitive trong miền nghiệp vụ
 
-Dòng `return value` cung cấp một `int` cho phần còn lại của chương trình. Thay vì lan truyền `Integer` nullable vào mọi phép tính, ta thiết lập một ranh giới rõ ràng:
+Ví dụ, API tạo dòng đơn hàng nhận một số lượng bắt buộc và lớn hơn 0. Mã sau nhận giá trị lớp bao ở ranh giới đầu vào, sau đó chuyển thành đối tượng miền nghiệp vụ với bất biến `quantity > 0`.
 
-```text
-Integer dau vao
-        |
-        v
-Xu ly thieu du lieu theo hop dong
-        |
-        v
-Kiem tra mien gia tri
-        |
-        v
-int trong du lieu mien da hop le
-```
+~~~java
+public final class OrderQuantity {
+    private final int value;
 
-Không phải mọi hệ thống đều cần cách này, nhưng nó hữu ích khi trạng thái nullable chỉ thuộc đầu vào, không thuộc dữ liệu đã được chấp nhận.
-
-## 4. Khi thiếu giá trị là một trạng thái hợp lệ, phải giữ được nó
-
-Nếu số lượng chưa được kiểm kê là một trạng thái hợp lệ, thay `null` bằng `0` có thể làm sai dữ liệu: “chưa biết” bị biến thành “đã xác nhận bằng không”.
-
-Một trường `Integer quantity` có thể biểu diễn hai trường hợp:
-
-- Có số lượng, kể cả `0`.
-- Không có giá trị số tại thời điểm này.
-
-Hợp đồng cần nói rõ `null` nghĩa là gì. Những nghĩa như “chưa biết”, “không áp dụng”, “chưa tải” và “không được gửi” có thể đòi cách xử lý khác nhau. Không dùng một `null` duy nhất nếu các nghĩa đó cần được phân biệt trong cùng API.
-
-### Khi ba trạng thái có tên riêng, có thể dùng enum
-
-Nếu một cấu hình bật/tắt còn có trạng thái kế thừa, một enum có thể rõ hơn `Boolean` nullable:
-
-```java
-enum SwitchSetting {
-    ON,
-    OFF,
-    INHERIT
-}
-```
-
-`INHERIT` nói rõ ý nghĩa hơn một giá trị `null` không được giải thích.
-
-Một mô hình cần phân biệt “đang tải”, “lỗi tải” và “đã có giá trị” cũng thường cần cấu trúc trạng thái rõ ràng hơn việc để một wrapper nullable gánh mọi trường hợp.
-
-Chọn wrapper là một lựa chọn biểu diễn, không phải lời giải mặc định cho mọi loại thiếu dữ liệu.
-
-## 5. Cập nhật một phần: null, 0 và false cần được phân biệt
-
-Trong một lệnh cập nhật một phần, có thể quy định:
-
-- `quantity == null`: không thay đổi số lượng hiện tại.
-- `quantity == 0`: chủ động đặt số lượng thành `0`.
-- `enabled == null`: không thay đổi trạng thái hiện tại.
-- `enabled == false`: chủ động tắt.
-
-Vì vậy, một kiểu lệnh có thể dùng wrapper:
-
-```java
-record InventoryPatch(Integer quantity, Boolean enabled)
-```
-
-Đây là hình dạng khai báo; bản có kiểm tra dữ liệu nằm trong chương trình đầy đủ.
-
-Nếu dùng ngay `int` và `boolean` mà không có thông tin hiện diện bổ sung, các giá trị `0` và `false` không đủ nói lên trường nào được yêu cầu cập nhật.
-
-Không được viết logic “chỉ cập nhật nếu số lớn hơn `0`” khi `0` là một giá trị cập nhật hợp lệ. Tương tự, chỉ kiểm tra `Boolean.TRUE` sẽ bỏ qua yêu cầu tắt nếu hợp đồng cần xử lý cả hai giá trị rõ ràng.
-
-### Khi cần “không gửi”, “xóa” và “đặt giá trị”, hai trạng thái chưa đủ
-
-Ví dụ Patch trong bài gộp `null` vào nghĩa “không thay đổi” và không hỗ trợ lệnh xóa giá trị.
-
-Nếu một API phải phân biệt:
-
-1. Không gửi trường.
-2. Gửi yêu cầu xóa giá trị.
-3. Gửi một giá trị mới.
-
-thì một thuộc tính `Integer` nullable đơn thuần không đủ chứa cả ba thông tin. Cần metadata hiện diện hoặc một kiểu lệnh có các trạng thái tường minh.
-
-Điều này đặc biệt cần kiểm tra ở ranh giới đọc JSON, biểu mẫu, cấu hình hoặc dữ liệu từ thư viện. Cách phân biệt trường vắng mặt với trường có `null` phụ thuộc hợp đồng của bộ đọc; đừng giả định chỉ thay primitive bằng wrapper là toàn bộ thông tin hiện diện đã được giữ.
-
-## 6. Chương trình đầy đủ: nullable ở lệnh, primitive ở trạng thái đã hợp lệ
-
-Lưu thành `PrimitiveWrapperContractDemo.java`:
-
-```java
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.OptionalInt;
-
-public class PrimitiveWrapperContractDemo {
-    record Inventory(int quantity, boolean enabled) {
-        Inventory {
-            if (quantity < 0) {
-                throw new IllegalArgumentException(
-                        "quantity must be non-negative");
-            }
-        }
+    private OrderQuantity(int value) {
+        this.value = value;
     }
 
-    record InventoryPatch(Integer quantity, Boolean enabled) {
-        InventoryPatch {
-            if (quantity != null && quantity < 0) {
-                throw new IllegalArgumentException(
-                        "patch quantity must be non-negative");
-            }
-        }
-    }
-
-    static Inventory applyPatch(
-            Inventory current, InventoryPatch patch) {
-        Objects.requireNonNull(current, "current");
-        Objects.requireNonNull(patch, "patch");
-
-        int quantity = patch.quantity() == null
-                ? current.quantity()
-                : patch.quantity();
-        boolean enabled = patch.enabled() == null
-                ? current.enabled()
-                : patch.enabled();
-        return new Inventory(quantity, enabled);
-    }
-
-    static int requireQuantity(Integer value) {
-        if (value == null) {
+    public static OrderQuantity fromInput(Integer rawQuantity) {
+        if (rawQuantity == null) {
             throw new IllegalArgumentException("quantity is required");
         }
-        if (value < 0) {
-            throw new IllegalArgumentException(
-                    "quantity must be non-negative");
+
+        int quantity = rawQuantity.intValue(); // Unboxing có chủ đích sau kiểm tra
+        if (quantity <= 0) {
+            throw new IllegalArgumentException("quantity must be positive");
         }
+        return new OrderQuantity(quantity);
+    }
+
+    public int getValue() {
         return value;
     }
+}
 
-    static OptionalInt findIndex(List<String> values, String target) {
-        Objects.requireNonNull(values, "values");
-        Objects.requireNonNull(target, "target");
-        for (int index = 0; index < values.size(); index++) {
-            if (target.equals(values.get(index))) {
-                return OptionalInt.of(index);
-            }
-        }
-        return OptionalInt.empty();
-    }
-
+class OrderQuantityDemo {
     public static void main(String[] args) {
-        Inventory current = new Inventory(12, true);
-        System.out.println("unchanged = "
-                + applyPatch(current, new InventoryPatch(null, null)));
-        System.out.println("explicit zero and false = "
-                + applyPatch(current, new InventoryPatch(0, false)));
-        System.out.println("quantity only = "
-                + applyPatch(current, new InventoryPatch(5, null)));
-
-        System.out.println("validated zero = " + requireQuantity(0));
-        try {
-            requireQuantity(null);
-        } catch (IllegalArgumentException exception) {
-            System.out.println(exception.getMessage());
-        }
-
-        Boolean unknown = null;
-        try {
-            if (unknown) {
-                System.out.println("enabled");
-            }
-        } catch (NullPointerException exception) {
-            System.out.println("nullable Boolean requires a policy");
-        }
-        System.out.println("only explicit true enables = "
-                + Boolean.TRUE.equals(unknown));
-
-        List<String> names = List.of("An", "Binh");
-        OptionalInt first = findIndex(names, "An");
-        OptionalInt absent = findIndex(names, "Chi");
-        System.out.println("first index present = " + first.isPresent());
-        System.out.println("first index value = " + first.orElseThrow());
-        System.out.println("missing index present = " + absent.isPresent());
-
-        Map<String, Integer> observed = new HashMap<>();
-        observed.put("zero", 0);
-        observed.put("unknown", null);
-        System.out.println("zero value = " + observed.get("zero"));
-        System.out.println("unknown value = " + observed.get("unknown"));
-        System.out.println("unknown key present = "
-                + observed.containsKey("unknown"));
-        System.out.println("missing key present = "
-                + observed.containsKey("missing"));
-
-        System.out.println("new int array = "
-                + Arrays.toString(new int[2]));
-        System.out.println("new Integer array = "
-                + Arrays.toString(new Integer[2]));
-
-        List<Integer> counts = List.of(1, 2, 3);
-        int total = 0;
-        for (int count : counts) {
-            total += count;
-        }
-        System.out.println("generic counts sum = " + total);
+        Integer quantityFromRequest = null; // Dữ liệu bên ngoài chưa cung cấp
+        // OrderQuantity.fromInput(quantityFromRequest) sẽ từ chối rõ ràng.
+        OrderQuantity valid = OrderQuantity.fromInput(Integer.valueOf(3));
+        int quantityForCalculation = valid.getValue();
+        System.out.println(quantityForCalculation);
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+Trong ứng dụng thực, DTO có thể là một class với trường `Integer quantity` và ánh xạ JSON; kiểm tra ở biên có thể dùng Bean Validation như `@NotNull` và `@Min(1)` (khi thư viện validation thực sự được kích hoạt). Những annotation này không thay thế việc bảo vệ bất biến khi khởi tạo đối tượng miền nghiệp vụ từ các đường đi khác.
 
-```shell
-javac --release 17 -Xlint:all -Werror PrimitiveWrapperContractDemo.java
-java PrimitiveWrapperContractDemo
-```
+Lợi ích của cách thiết kế này:
 
-Stdout:
+1. Ở biên hệ thống, có thể phân biệt dữ liệu thiếu với `0` để trả lỗi đầu vào thích hợp.
+2. Sau bước xác thực, những phép tính dùng `int` và không còn cần kiểm tra `null`.
+3. Một quy tắc “số lượng phải dương” có một nơi thực thi, thay vì được chép lại rải rác.
 
-```text
-unchanged = Inventory[quantity=12, enabled=true]
-explicit zero and false = Inventory[quantity=0, enabled=false]
-quantity only = Inventory[quantity=5, enabled=true]
-validated zero = 0
-quantity is required
-nullable Boolean requires a policy
-only explicit true enables = false
-first index present = true
-first index value = 0
-missing index present = false
-zero value = 0
-unknown value = null
-unknown key present = true
-missing key present = false
-new int array = [0, 0]
-new Integer array = [null, null]
-generic counts sum = 6
-```
+Đừng lạm dụng primitive cho mọi ID hay trường số. Ví dụ, một ID do cơ sở dữ liệu tạo có thể chưa tồn tại **trước khi lưu**: `Long id = null` có ý nghĩa ở đối tượng nhận/lưu dữ liệu. Sau khi ID bắt buộc phải tồn tại, API trả về `long` hoặc một kiểu giá trị riêng có thể rõ hơn. Đó là hai giai đoạn hợp đồng khác nhau.
 
-### 6.1. Giá trị 0 và false được giữ đúng ý nghĩa
+## 5. Boxing và unboxing diễn ra ở đâu?
 
-`new InventoryPatch(0, false)` tạo một yêu cầu cập nhật rõ ràng. Kết quả là `quantity=0` và `enabled=false`.
+*Autoboxing* chuyển primitive sang wrapper; *unboxing* lấy giá trị primitive từ wrapper. Trình biên dịch có thể chèn chuyển đổi trong phép gán, truyền tham số, trả kết quả, phép toán, so sánh và biểu thức điều kiện.
 
-Hai giá trị đó không bị coi là “thiếu”. Đây là điểm phân biệt quan trọng nhất giữa kiểm tra hiện diện và kiểm tra giá trị.
+~~~java
+int base = 7;
+Integer boxed = base;       // Autoboxing: về bản chất tương tự Integer.valueOf(base)
+int restored = boxed;       // Unboxing: tương tự boxed.intValue()
 
-### 6.2. null được giải quyết trước khi unbox
+Integer extra = 2;
+int total = base + extra;   // extra được unbox để cộng
+boolean enough = extra > 1; // extra được unbox để so sánh với int
+~~~
 
-Trong `applyPatch`:
+Khi wrapper bằng `null`, bất kỳ unboxing nào cần giá trị primitive đều ném `NullPointerException`.
 
-```java
-int quantity = patch.quantity() == null
-        ? current.quantity()
-        : patch.quantity();
-```
+~~~java
+Integer missing = null;
 
-Nhánh lấy giá trị wrapper chỉ được dùng khi đã biết nó khác `null`. Nếu thiếu, chọn giá trị primitive hiện tại.
+// int a = missing;             // NullPointerException
+// int b = missing + 1;         // NullPointerException
+// boolean c = missing > 0;     // NullPointerException
+// boolean d = missing == 0;    // NullPointerException
 
-Cùng một chính sách được dùng cho `Boolean enabled`. Không có một bước unboxing nullable không được giải thích.
+int safe = (missing != null) ? missing.intValue() : 0;
+~~~
 
-Constructor của Patch từ chối số lượng âm nếu có giá trị. Constructor Inventory tiếp tục giữ quy tắc của trạng thái miền.
+Dòng cuối **chỉ phù hợp** nếu hợp đồng quy định rằng “không có giá trị” phải được thay bằng `0`. Nếu thiếu giá trị là lỗi hoặc là trạng thái riêng, dùng giá trị mặc định sẽ che mất lỗi. Khi đầu vào bắt buộc, tốt hơn nên báo lỗi rõ ràng trước khi unbox.
 
-### 6.3. Một đối tượng mới biểu diễn trạng thái sau cập nhật
+Một trường hợp dễ bỏ sót là toán tử ba ngôi: kết hợp một nhánh primitive `int` với một nhánh `Integer` có thể khiến biểu thức phải unbox nhánh wrapper.
 
-`applyPatch` trả một Inventory mới. Nó không đặt `null` vào trạng thái hiện tại hoặc để việc cập nhật một trường làm trường khác trở nên chưa xác định.
+~~~java
+boolean chooseDefault = false;
+Integer maybe = null;
+// int result = chooseDefault ? 1 : maybe; // NPE khi chọn nhánh maybe
+~~~
 
-Đó là quyết định của ví dụ để hợp đồng dễ kiểm tra, không phải yêu cầu rằng mọi ứng dụng phải dùng record hoặc cập nhật bất biến.
+Để giữ ý nghĩa “có thể không có giá trị”, xác định kiểu đầu ra và rẽ nhánh tường minh, thay vì để cơ chế tự ép kiểu quyết định hợp đồng.
 
-## 7. Boolean nullable cần chính sách, không chỉ một phép if
+## 6. So sánh giá trị: đừng nhầm bằng nhau với cùng đối tượng
 
-Với:
+Với hai primitive như `int a` và `int b`, toán tử `==` so sánh giá trị. Với hai wrapper như `Integer a` và `Integer b`, `==` so sánh **tham chiếu** khi hai toán hạng đều là kiểu tham chiếu. Giá trị được cache ở một số trường hợp boxing có thể làm phép so sánh tham chiếu trông như đúng, nhưng không phải hợp đồng so sánh giá trị mà ứng dụng nên dựa vào.
 
-```java
-Boolean enabled = null;
-// if (enabled) { } // Neu thuc hien: NullPointerException
-```
+~~~java
+Integer left = Integer.valueOf(1000);
+Integer right = Integer.valueOf(1000);
 
-điều kiện `if` cần `boolean`, nên Java phải unbox `Boolean`. `null` không có giá trị primitive để lấy ra.
+boolean sameObject = (left == right);     // So sánh tham chiếu; không dùng kiểm tra giá trị
+boolean sameValue = left.equals(right);   // true
+~~~
 
-Quy tắc unboxing `null` gây `NullPointerException` nằm ở [JLS: Unboxing Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.8).
+Nếu có khả năng `null`, `left.equals(right)` vẫn có thể ném `NullPointerException` khi `left == null`. Dùng `Objects.equals(left, right)` (Java hiện đại) để so sánh giá trị có xử lý `null`:
 
-Có thể dùng:
+~~~java
+import java.util.Objects;
 
-```java
-boolean shouldEnable = Boolean.TRUE.equals(enabled);
-```
+Integer a = null;
+Integer b = null;
+boolean bothMissing = Objects.equals(a, b); // true
+~~~
 
-Câu lệnh này an toàn với `null`, nhưng nó áp dụng một chính sách cụ thể: **chỉ giá trị true tường minh mới bật**. Cả `false` và `null` cho kết quả `false`.
+`Objects.equals(null, null)` trả về `true`, nhưng không có nghĩa hai bản ghi thiếu dữ liệu phải được xem là tương đương về nghiệp vụ. Quy tắc so sánh vẫn phải do hợp đồng định nghĩa.
 
-Nếu `null` nghĩa là dữ liệu bắt buộc đang thiếu, cách đó che mất lỗi. Nếu `null` nghĩa là kế thừa cấu hình khác, cách đó cũng chưa thực hiện chính sách kế thừa.
+## 7. Collections và generics: lớp bao là cần thiết
 
-Những lựa chọn hợp lệ tùy hợp đồng:
+Generics thông thường trong Java sử dụng kiểu tham chiếu làm đối số kiểu. Vì vậy:
 
-- Từ chối `null` vì giá trị bắt buộc.
-- Giữ nguyên giá trị cũ trong cập nhật một phần.
-- Lấy từ cấu hình cha.
-- Dùng một giá trị mặc định được công bố.
-- Biểu diễn trạng thái thiếu bằng một kiểu miền riêng.
+~~~java
+import java.util.ArrayList;
+import java.util.List;
 
-Một câu lệnh không ném ngoại lệ chưa chắc là câu lệnh giữ đúng ý nghĩa dữ liệu.
+List<Integer> quantities = new ArrayList<>();
+quantities.add(3);            // Boxing int thành Integer
+int first = quantities.get(0); // Unboxing Integer thành int
+// List<int> invalid;          // Không hợp lệ
+~~~
 
-## 8. Kết quả có thể không tồn tại: OptionalInt giữ được cả giá trị 0
+Một `List<Integer>` có thể mang phần tử `null` nếu implementation cho phép. Không được mặc định rằng mọi collection đều chấp nhận `null`: một số collection hoặc factory của Java hiện đại từ chối giá trị này. Ví dụ, `List.of(null)` ném `NullPointerException`.
 
-Khi một phương thức có thể tìm thấy chỉ số hoặc không tìm thấy, `0` không thích hợp làm giá trị đánh dấu “không có” vì nó là chỉ số hợp lệ.
+Với `Map<K, Integer>`, kết quả `map.get(key)` có thể bằng `null` khi không tìm thấy khóa hoặc khi implementation cho phép ánh xạ khóa sang `null`. Nếu hợp đồng phải phân biệt hai trường hợp, kiểm tra thêm `containsKey(key)` hoặc dùng cấu trúc dữ liệu phù hợp.
 
-Ví dụ dùng:
+~~~java
+import java.util.HashMap;
+import java.util.Map;
 
-```java
-static OptionalInt findIndex(List<String> values, String target)
-```
+Map<String, Integer> stock = new HashMap<>();
+stock.put("A", 0);
 
-Đây là chữ ký của phương thức trong chương trình.
+Integer known = stock.get("A");   // 0: mặt hàng A có tồn kho bằng 0
+Integer unknown = stock.get("B"); // null: chưa có ánh xạ cho B
 
-Kết quả:
+if (unknown == null) {
+    // Xử lý tình huống chưa có dữ liệu, không tự suy diễn là hết hàng.
+}
+~~~
 
-- Tìm `"An"` ở vị trí đầu: `OptionalInt` có giá trị `0`.
-- Không tìm thấy `"Chi"`: `OptionalInt.empty()`.
+Nếu xử lý tập dữ liệu số lớn mà không cần đối tượng, mảng primitive như `int[]` thường thích hợp hơn `Integer[]` hoặc `List<Integer>`. Những thao tác luồng hỗ trợ primitive như `IntStream`, `LongStream` và `DoubleStream` (các API được bổ sung sau Java 5, còn áp dụng hiện nay) cũng giúp tránh boxing khi không cần thiết.
 
-`OptionalInt` biểu diễn “có một giá trị int” hoặc “không có kết quả int” mà không mượn một số trong miền làm dấu hiệu ngầm. Chính biến `OptionalInt` không nên là `null`.
+## 8. Chi phí thực thi và các hiểu nhầm thường gặp
 
-API này chủ yếu được thiết kế cho kết quả phương thức có thể vắng mặt; xem [OptionalInt](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/OptionalInt.html).
-
-Không cần thay mọi tham số hoặc trường wrapper bằng OptionalInt theo máy móc. Hãy chọn theo vai trò: một kết quả tìm kiếm có thể vắng mặt khác một trường bắt buộc trong trạng thái miền hoặc một trường tùy chọn ở lệnh cập nhật.
-
-### Giá trị mặc định vẫn là một quyết định nghiệp vụ
-
-Gọi `orElse(0)` sẽ biến “không có kết quả” thành `0`. Điều đó chỉ đúng nếu hợp đồng cho phép việc gộp hai trạng thái.
-
-Trong bài, ta đọc `isPresent()` và chỉ lấy giá trị của kết quả đã có để chứng minh rằng chỉ số `0` vẫn được phân biệt với không tìm thấy.
-
-Một giá trị đánh dấu như `-1` cũng có thể là hợp đồng hợp lệ của một API chỉ số đã được công bố. Điểm cần tránh là tự chọn một giá trị đánh dấu mơ hồ hoặc làm mất nghĩa khi đổi sang wrapper hoặc primitive.
-
-## 9. Generic cần wrapper nhưng không tự quyết định nullability
-
-Java không cho dùng kiểu nguyên thủy làm đối số kiểu:
-
-```java
-// List<int> counts; // Khong bien dich
-List<Integer> counts = List.of(1, 2, 3);
-```
-
-Trong ví dụ này, wrapper là lựa chọn bắt buộc để đi qua API generic. Nó không có nghĩa “mỗi phần tử có thể thiếu”.
-
-`List.of` không chấp nhận phần tử `null`. Vì vậy, vòng lặp lấy `int` để cộng tổng trong chương trình phù hợp với dữ liệu đã tạo.
-
-Ngược lại, một `ArrayList<Integer>` có thể chứa `null` nếu ứng dụng thêm vào. Vòng lặp unbox các phần tử đó cần một chính sách dữ liệu rõ ràng.
-
-Các câu hỏi cần tách biệt:
-
-1. API kỹ thuật có đòi kiểu tham chiếu không?
-2. Hợp đồng phần tử có cho phép `null` không?
-3. Khi đi vào tính toán primitive, thiếu dữ liệu được giải quyết ở đâu?
-
-Chỉ nhìn thấy `Integer` không trả lời được cả ba câu hỏi.
-
-### Mảng primitive và mảng wrapper cũng khác hợp đồng
-
-`int[]` mới chứa các giá trị khởi tạo `0`. `Integer[]` mới chứa các tham chiếu `null`.
-
-Do đó, chọn `Integer[]` cho một nhóm dữ liệu có thể thêm các trạng thái thiếu vào mỗi ô. Chọn `int[]` làm mất khả năng dùng `null` ở từng ô nhưng không tự nói rằng các giá trị `0` đã được nhập hoặc đã được xác nhận.
-
-Nếu cần theo dõi “ô đã được cung cấp hay chưa” và vẫn dùng mảng primitive, phải lưu thông tin hiện diện bằng một cơ chế riêng.
-
-## 10. Map.get có thể cần phân biệt không có khóa với có giá trị null
-
-Chương trình dùng một `HashMap<String, Integer>`:
-
-- Khóa `"zero"` ánh xạ tới `0`.
-- Khóa `"unknown"` tồn tại nhưng có giá trị `null`.
-- Khóa `"missing"` không tồn tại.
-
-`get("unknown")` và `get("missing")` đều có thể trả `null` trong loại Map này. Khi ý nghĩa khác nhau, `containsKey` giúp phân biệt.
-
-Điều này nằm trong hợp đồng của [Map.get](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#get(java.lang.Object)).
-
-Không unbox kết quả `Map.get` ngay chỉ vì kiểu khai báo là `Integer`:
-
-```java
-// int count = observed.get("missing"); // Unboxing null se gay loi
-```
-
-Phải xác định “không có khóa” là lỗi, giá trị mặc định hay một kết quả vắng mặt hợp lệ.
-
-Cũng không mặc định mọi Map cho phép giá trị `null`. Chính sách phụ thuộc cách cài đặt và API tạo Map; lựa chọn kiểu generic không tự công bố toàn bộ hành vi đó.
-
-## 11. Giá trị khởi tạo mặc định không chứng minh dữ liệu đã được cung cấp
-
-Đối với trường đối tượng và phần tử mảng, Java cung cấp giá trị khởi tạo mặc định:
-
-- `int`: `0`.
-- `boolean`: `false`.
-- Tham chiếu như `Integer` hoặc `Boolean`: `null`.
-
-Quy tắc này khác với biến cục bộ chưa được gán trong phương thức; biến cục bộ cần được gán chắc chắn trước khi đọc.
-
-Các quy tắc nằm ở [JLS: Initial Values of Variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.5).
-
-Từ đó cần tránh suy luận:
-
-- “Có `quantity=0` nên người dùng đã nhập số lượng bằng không.”
-- “Có `enabled=false` nên người dùng đã chủ động tắt.”
-- “Đổi trường sang Integer là bộ đọc tự phân biệt mọi dạng thiếu dữ liệu.”
-
-Khi đi qua bộ ánh xạ dữ liệu, cần kiểm tra hợp đồng thực tế của nó: thiếu trường, `null` tường minh, giá trị không đúng kiểu và mặc định được xử lý thế nào. Không tự suy ra quy tắc của một framework chỉ từ kiểu Java.
-
-## 12. Cân nhắc hiệu năng sau khi giữ đúng ý nghĩa dữ liệu
-
-Trong tính toán thường xuyên hoặc một nhóm số lớn, primitive có thể tránh các đường boxing/unboxing không cần thiết. Một bộ đếm nội bộ luôn có giá trị thường nên được mô tả trực tiếp bằng primitive.
-
-Tuy nhiên:
-
-- Không tuyên bố mỗi lần boxing chắc chắn tạo một đối tượng mới trong mọi cách chạy.
-- Không đổi `null` thành `0` chỉ để loại wrapper nếu việc đó làm sai ý nghĩa.
-- Không kết luận một biến đổi nhanh hơn chỉ từ cú pháp; khi hiệu năng là yêu cầu thực sự, cần đo trên tác vụ và JVM phù hợp.
-- Không chọn wrapper chỉ vì muốn dùng một cú pháp API nếu có lựa chọn primitive phù hợp với cùng hợp đồng.
-
-Giữ ranh giới rõ ràng thường giúp cả hai phía: wrapper hoặc kiểu trạng thái ở nơi cần mô tả hiện diện dữ liệu, primitive trong phần tính toán đã được xác thực.
-
-## 13. Bảng quyết định theo tình huống
-
-| Tình huống | Hướng chọn kiểu |
+| Hiểu nhầm | Cách hiểu đúng |
 | --- | --- |
-| Bộ đếm nội bộ luôn có giá trị | Primitive, ví dụ `int` hoặc `long` theo miền |
-| Trạng thái miền bắt buộc có số lượng | Primitive cùng kiểm tra quy tắc miền |
-| Đầu vào có thể thiếu và thiếu là lỗi | Có thể nhận wrapper ở biên, từ chối thiếu rồi chuẩn hóa |
-| Số đo chưa biết là trạng thái hợp lệ | Wrapper nullable có tài liệu hoặc kiểu trạng thái riêng |
-| Cập nhật một phần cần phân biệt giữ nguyên với đặt 0/false | Wrapper hoặc biểu diễn hiện diện tường minh |
-| Cần phân biệt không gửi, xóa và đặt giá trị | Kiểu lệnh hoặc metadata hiện diện, không chỉ một wrapper |
-| Kết quả phương thức có thể không có một số int | Cân nhắc `OptionalInt` |
-| `List`, `Map` generic cần giữ số nguyên | Wrapper; quyết định thêm chính sách `null` |
-| Ba trạng thái cấu hình có nghĩa miền riêng | Cân nhắc enum có tên rõ ràng |
+| “`Integer` luôn tốt hơn vì là object.” | Wrapper cần khi hợp đồng cho phép `null` hoặc API yêu cầu kiểu tham chiếu; primitive thường thích hợp cho dữ liệu bắt buộc và tính toán số lượng lớn. |
+| “Autoboxing khiến primitive và wrapper hoàn toàn tương đương.” | Cơ chế chuyển đổi chỉ làm cú pháp tiện hơn; `null`, so sánh tham chiếu và chi phí boxing vẫn tồn tại. |
+| “Trường `int` luôn bảo đảm phía client đã gửi số.” | Bộ giải mã có thể gán `0` cho trường thiếu; phải xác thực sự hiện diện nếu hợp đồng yêu cầu. |
+| “`Integer` tự bảo vệ khỏi lỗi null.” | Wrapper có thể `null` và ném NPE khi unbox, thực hiện phép toán hoặc gọi phương thức trên tham chiếu null. |
+| “Đổi `int` sang `Integer` sẽ sửa lỗi tràn số.” | Cả hai có cùng miền giá trị 32 bit; muốn kiểm tra tràn số phải dùng phép toán có kiểm tra hoặc kiểu dữ liệu rộng hơn phù hợp. |
+| “Chuyển `int` thành `Integer` giúp phép tăng `++` an toàn luồng.” | `Integer` bất biến; thao tác đọc, tăng và ghi lại vẫn không nguyên tử. Với bộ đếm chia sẻ, cân nhắc `AtomicInteger`, `LongAdder` hoặc đồng bộ. |
 
-Không có một quy tắc “luôn primitive” hoặc “luôn wrapper” đáp ứng mọi hàng trong bảng. Quyết định phụ thuộc vào các trạng thái mà dữ liệu phải giữ được qua API.
+Boxing có thể tạo hoặc tái sử dụng đối tượng tùy giá trị và cách thực thi. Trong vòng lặp lớn, tập dữ liệu nhiều phần tử hoặc đường xử lý nóng, các wrapper có thể gây tốn bộ nhớ, thêm dereference và tăng công việc cho garbage collector. Vì vậy:
 
-## 14. Những lỗi thiết kế thường gặp
+- Dùng primitive cho biến tính toán và mảng số khi không cần `null`.
+- Giữ wrapper tại ranh giới collection/generic, API nullable hoặc cơ sở dữ liệu khi hợp đồng yêu cầu.
+- Đánh giá bằng profiler/benchmark đáng tin cậy trước khi tối ưu hóa chi tiết; compiler/JIT có thể tối ưu một số boxing.
+- Không tạo wrapper bằng constructor cũ như `new Integer(...)`; dùng autoboxing hoặc `Integer.valueOf(...)` khi cần một wrapper một cách tường minh.
 
-### Thay null bằng 0 ở mọi nơi
+Ngoài ra, nếu nhận `Long` rồi cần thu hẹp thành `int`, ép kiểu không có kiểm tra có thể mất dữ liệu:
 
-Làm mất phân biệt giữa “không có dữ liệu” và “giá trị đã biết bằng không”. Chỉ áp dụng nếu hợp đồng thật sự công bố một giá trị mặc định như vậy.
+~~~java
+Long externalCount = Long.valueOf(3_000_000_000L);
+// int truncated = externalCount.intValue(); // Mất phần giá trị cao
+// int checked = Math.toIntExact(externalCount.longValue());
+// Dòng trên ném ArithmeticException, tránh âm thầm cắt số.
+~~~
 
-### Dùng wrapper cho mọi trường để linh hoạt
+`Math.toIntExact` có từ Java 8 và phù hợp trong Java hiện đại. Việc chọn `Integer` hay `int` không thay thế bước kiểm tra miền số, độ chính xác hoặc ràng buộc nghiệp vụ.
 
-Làm lan truyền trạng thái `null` vào những nơi không có ý nghĩa nghiệp vụ cho nó. Mã tính toán phải kiểm tra thiếu dữ liệu lặp lại và dễ gặp unboxing ngoài ý muốn.
+## 9. Quy trình quyết định khi thiết kế trường dữ liệu
 
-### Coi primitive là xác thực bắt buộc
+Khi thêm một trường mới vào DTO, entity, phương thức public hoặc mô hình miền nghiệp vụ, có thể đi theo các bước sau:
 
-Một giá trị primitive có thể đến từ mặc định của bộ đọc. Nếu bắt buộc người gọi phải cung cấp, xác thực hiện diện trước khi thông tin bị gộp vào một giá trị mặc định.
+1. **Viết ý nghĩa của trạng thái vắng mặt.** Giá trị có luôn tồn tại không? Nếu thiếu, là lỗi, trạng thái “chưa biết”, hay một yêu cầu không cập nhật?
+2. **Xác định biên dữ liệu.** Dữ liệu có đến từ HTTP/JSON, DB, message, cấu hình, thư viện hoặc tính toán trong bộ nhớ không? Biên đó phân biệt “thiếu trường” và `null` bằng cơ chế nào?
+3. **Chọn kiểu tại biên.** Dùng wrapper nếu cần giữ `null`; bổ sung cơ chế theo dõi sự hiện diện nếu còn cần phân biệt trường vắng mặt với `null` tường minh.
+4. **Xác thực trước chuyển đổi.** Kiểm tra bắt buộc, miền hợp lệ, đơn vị, giá trị mặc định được phép; báo lỗi đúng nguyên nhân.
+5. **Chọn kiểu trong phần lõi.** Nếu bất biến bảo đảm có giá trị, dùng primitive. Nếu trạng thái “chưa có” là nghiệp vụ hợp lệ, giữ một biểu diễn tùy chọn rõ ràng.
+6. **Rà soát các điểm sử dụng.** Kiểm tra phép toán, `==`, generic/collection, deserialize/serialize, DB `NULL`, chuyển đổi kiểu số và mã chạy đồng thời.
 
-### Dùng Boolean.TRUE.equals để che mọi dữ liệu thiếu
+### Ví dụ đối chiếu các hợp đồng
 
-An toàn với `null` về mặt thực thi không đồng nghĩa đúng về hợp đồng. Câu lệnh áp dụng chính sách “không true thì không bật”; chưa chắc đó là nghĩa mong muốn.
+| Trường | Hợp đồng | Thiết kế tham khảo |
+| --- | --- | --- |
+| `OrderLine.quantity` | Bắt buộc, nguyên dương sau khởi tạo | `int` và xác thực ở constructor/factory |
+| `CreateOrderRequest.quantity` | Bắt buộc nhưng dữ liệu client có thể thiếu | `Integer` tại biên, báo lỗi khi `null`, rồi chuyển sang `int` |
+| `Customer.newsletterConsent` | Có thể chưa được hỏi/chưa trả lời | `Boolean` với quy định rõ cho ba trạng thái |
+| `InventorySnapshot.lastKnownCount` | Nguồn chưa trả kết quả có nghĩa khác số 0 | `Integer` hoặc một kiểu trạng thái diễn đạt rõ nguyên nhân |
+| `Statistics.totalRequests` | Tổng số luôn tồn tại, bắt đầu ở 0 | `long`; dùng cơ chế atomic/đồng bộ khi cập nhật đồng thời |
+| `Price.amount` | Giá tiền chính xác theo đơn vị tiền tệ | `BigDecimal` với quy tắc làm tròn và scale cụ thể |
 
-### Chỉ kiểm tra quantity > 0 khi cập nhật
+## 10. Bài tập áp dụng
 
-Bỏ qua yêu cầu đặt số lượng thành `0` nếu `0` là dữ liệu hợp lệ. Phải kiểm tra hiện diện riêng với kiểm tra miền giá trị.
+Giả sử một dịch vụ nhận thông điệp tạo đơn hàng có `quantity` bắt buộc lớn hơn 0, `giftWrap` tùy chọn với mặc định là `false`, và `discountPercent` có thể “chưa được xác định”. Hãy quyết định kiểu dữ liệu ở lớp nhận yêu cầu và ở lớp xử lý nghiệp vụ.
 
-### Để unboxing ở xa ranh giới
+Một phương án có thể kiểm chứng:
 
-Một `Integer` nullable có thể đi qua nhiều lớp rồi mới gây lỗi trong phép cộng. Xử lý thiếu dữ liệu tại nơi biết rõ ý nghĩa của nó giúp lỗi và chính sách dễ hiểu hơn.
+- Ở DTO nhận dữ liệu, `Integer quantity` giúp phát hiện thiếu số lượng; ở đối tượng miền đã kiểm tra, dùng `int quantity`. Nếu `quantity == null` hoặc `quantity <= 0`, từ chối yêu cầu.
+- Với `giftWrap`, nếu hợp đồng chính thức nói thiếu trường đồng nghĩa không gói quà, có thể chuẩn hóa sang `boolean giftWrap` sau bước giải mã. Nếu cần phân biệt “chưa chọn” với “không”, giữ `Boolean` và xử lý trạng thái thứ ba.
+- Với `discountPercent`, một lớp bao như `Integer` biểu diễn “chưa có phần trăm” nếu phần trăm là số nguyên; tuy nhiên cần kiểm tra miền (ví dụ 0–100). Nếu chiết khấu cần phần trăm thập phân chính xác, dùng `BigDecimal` cùng định nghĩa scale và cách làm tròn.
 
-## 15. Thực hành tự kiểm tra
+Tự kiểm tra thêm: nếu API chuyển sang PATCH và muốn **bỏ qua trường không được gửi**, **xóa giá trị khi gửi `null`**, và **cập nhật khi gửi số**, một `Integer` đơn lẻ có đủ biểu diễn ba trạng thái sau giải mã không? Câu trả lời là **không** trong trường hợp thông tin “field có hiện diện” bị mất; cần bổ sung cơ chế biểu diễn sự hiện diện.
 
-### Bài 1: Số lượng bằng 0
+## 11. Ghi nhớ khi đưa vào dự án
 
-Nếu `0` nghĩa là xác nhận hết hàng, có nên dùng `0` cho cả “chưa kiểm kê” không?
-
-**Đáp án:** không nếu hai trạng thái cần được phân biệt. Dùng biểu diễn thiếu hoặc một trạng thái có tên rõ ràng.
-
-### Bài 2: Lệnh cập nhật tắt trạng thái
-
-Trong hợp đồng Patch của bài, `enabled=false` có giống `enabled=null` không?
-
-**Đáp án:** không. `false` là yêu cầu tắt; `null` là giữ nguyên trạng thái hiện tại.
-
-### Bài 3: Generic và null
-
-`List<Integer>` có tự nói mọi phần tử đều được phép `null` không?
-
-**Đáp án:** không. Wrapper cần cho generic, còn quyền có `null` phụ thuộc hợp đồng dữ liệu và collection.
-
-### Bài 4: Tìm chỉ số đầu tiên
-
-`OptionalInt.of(0)` và `OptionalInt.empty()` có cùng ý nghĩa không?
-
-**Đáp án:** không. Một bên có kết quả là chỉ số `0`; một bên không có kết quả.
-
-### Bài 5: Primitive bắt buộc
-
-Một trường `int age` tự có giá trị mặc định `0`. Điều đó chứng minh người dùng đã cung cấp tuổi chưa?
-
-**Đáp án:** chưa. Cần xác thực hiện diện ở ranh giới đọc dữ liệu theo hợp đồng của ứng dụng.
-
-### Bài 6: Chuẩn hóa
-
-Nếu số lượng bắt buộc tồn tại và không âm, vì sao nhận `Integer` rồi trả `int` sau xác thực có thể hợp lý?
-
-**Đáp án:** wrapper giữ được trạng thái thiếu ở đầu vào; kiểm tra giải quyết trạng thái đó; primitive trong phần miền sau đó biểu diễn rõ rằng giá trị đã tồn tại và không cần nullable.
-
-Hãy chọn kiểu theo các trạng thái cần giữ, xác định chính sách thiếu dữ liệu tại ranh giới và chỉ chuyển sang primitive khi hợp đồng đã bảo đảm có giá trị. Boxing/unboxing nên phục vụ hợp đồng đó thay vì vô tình quyết định ý nghĩa của dữ liệu.
+Chọn kiểu dữ liệu là quyết định về **hợp đồng**, không chỉ về cú pháp. Primitive phù hợp với dữ liệu luôn tồn tại và đã được xác thực; wrapper phù hợp khi cần một tham chiếu có thể `null` hoặc khi generics yêu cầu. Autoboxing/unboxing hỗ trợ kết nối hai miền nhưng có thể âm thầm tạo NPE, khác biệt so sánh và chi phí xử lý. Hãy chuyển đổi tại ranh giới sau khi xác thực, giữ rõ ý nghĩa của thiếu dữ liệu và áp dụng quy tắc nhất quán qua API, miền nghiệp vụ và lưu trữ.

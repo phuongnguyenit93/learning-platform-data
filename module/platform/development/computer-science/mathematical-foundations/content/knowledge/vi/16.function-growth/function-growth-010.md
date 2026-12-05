@@ -1,562 +1,490 @@
 # Phân biệt giá trị chính xác, xấp xỉ và cận tiệm cận
 
-## 1. Một đại lượng có thể được mô tả ở nhiều mức
+Trong toán học và khoa học máy tính, cùng một đại lượng có thể được mô tả theo nhiều mức độ chi tiết. Ta có thể nêu giá trị chính xác, đưa ra một giá trị gần đúng kèm sai số, hoặc chỉ mô tả tốc độ tăng khi đầu vào lớn. Ba cách nói này phục vụ những mục đích khác nhau.
 
-Cho \(n\) phần tử phân biệt. Số cặp không có thứ tự gồm hai phần tử khác nhau là:
+Ví dụ, số phép toán của một thuật toán có thể được mô hình hóa chính xác bởi \(T(n)=3n^2+5n+2\). Với \(n=100\), mô hình cho đúng \(30\,502\) phép toán. Khi \(n\) lớn, số hạng bậc cao nhất \(3n^2\) có thể dùng làm xấp xỉ tương đối tốt. Để phân loại tốc độ tăng, ta có thể kết luận \(T(n)\in\Theta(n^2)\). Giá trị chính xác, xấp xỉ và cận tiệm cận đều nói về \(T\), nhưng không thể thay thế lẫn nhau.
 
-\[
-T(n)=\frac{n(n-1)}2.
-\]
+Bài học này xác định từng khái niệm, trình bày cách đo sai số, giải thích các ký hiệu tiệm cận và chỉ ra cách chọn mức mô tả phù hợp khi tính toán hoặc phân tích thuật toán.
 
-Ta có thể nói về cùng đại lượng này theo những cách sau:
+## 1. Giá trị chính xác
 
-\[
-T(100)=4950,
-\]
+Một **giá trị chính xác** là giá trị được xác định đầy đủ theo định nghĩa hoặc mô hình, không có sai số làm tròn được ngầm chấp nhận.
+
+Ví dụ:
 
 \[
-T(n)\approx\frac{n^2}{2}\quad\text{khi }n\text{ lớn},
+\frac{1}{8}=0.125
 \]
+
+Đây là hai cách viết chính xác của cùng một số hữu tỉ.
+
+Một số khác:
 
 \[
-T(n)=\Theta(n^2).
+\sqrt{2}
 \]
 
-Ba dòng đều hữu ích nhưng trả lời các câu hỏi khác nhau:
+là biểu thức chính xác. Số thập phân \(1.41421356\ldots\) là khai triển vô hạn của nó; nếu chỉ viết \(1.4142\), ta đang dùng một giá trị xấp xỉ.
 
-- **Giá trị chính xác:** có đúng bao nhiêu cặp ở một đầu vào hoặc theo một công thức?
-- **Xấp xỉ:** dùng một biểu thức đơn giản hơn thì lệch bao nhiêu và có đáp ứng độ chính xác cần thiết không?
-- **Cận tiệm cận:** khi đầu vào đủ lớn, đại lượng bị chặn trên hoặc dưới bởi dạng tăng trưởng nào?
+Giá trị chính xác không nhất thiết phải được viết thành một số thập phân hữu hạn. Các biểu thức \(\pi\), \(\sqrt{2}\), \(e\), \(2^{100}\), hoặc một phân số tối giản đều có thể biểu diễn chính xác.
 
-Nhầm các mức mô tả này có thể dẫn đến dự báo sai thời gian chạy, chọn sai kích thước bộ nhớ hoặc coi một chặn trên thô là chi phí chính xác. Bài học xây dựng cách đọc và chuyển đổi giữa chúng trong các mô hình toán học của khoa học máy tính.
+### Giá trị chính xác phụ thuộc vào mô hình
 
-## 2. Giá trị và công thức chính xác
-
-### 2.1. Đẳng thức chính xác nói điều gì?
-
-Một đẳng thức chính xác khẳng định hai vế biểu diễn cùng một giá trị trong miền điều kiện đã nêu. Chẳng hạn, với số nguyên \(n\ge0\):
+Trong một mô hình toán học, công thức có thể cho kết quả chính xác theo các giả thiết đã nêu. Chẳng hạn:
 
 \[
-\binom n2=\frac{n(n-1)}2
+T(n)=3n^2+5n+2
 \]
 
-nếu quy ước số cách chọn hai phần tử bằng \(0\) khi \(n<2\). Ta cũng có đẳng thức biến đổi:
+là mô hình chính xác của số phép toán nếu ta đã quy định rõ phép toán nào được đếm và thuật toán luôn thực hiện đúng số bước đó.
+
+Đối với thời gian chạy thực tế, công thức này thường không phải giá trị chính xác vì thời gian còn phụ thuộc vào bộ xử lý, bộ nhớ, hệ điều hành, dữ liệu đầu vào và môi trường thực thi. Cần phân biệt tính chính xác bên trong mô hình với mức độ mô hình phản ánh hệ thống thực.
+
+### Biểu diễn khác nhau nhưng cùng giá trị
+
+Các biểu thức sau bằng nhau chính xác:
 
 \[
-\frac{n(n-1)}2=\frac{n^2}2-\frac n2.
+\frac{3}{4}=0.75=\frac{6}{8}
 \]
 
-Không có sai số do phép biến đổi đại số này. Việc biểu thức chứa phép chia không làm nó trở thành xấp xỉ. Với \(n\) nguyên, một trong hai số liên tiếp \(n,n-1\) là chẵn, nên kết quả luôn nguyên.
+Các cách viết có thể khác nhau nhưng cùng chỉ một giá trị. Ngược lại, hai chuỗi chữ số trông gần nhau chưa chắc biểu diễn cùng giá trị.
 
-Một giá trị chính xác cũng không nhất thiết phải được viết thành số thập phân hữu hạn. \(\sqrt2\), \(1/3\) và \(\log_2 3\) đều là những biểu thức chính xác. Các cách viết \(1.4142\), \(0.3333\), \(1.5850\) là các xấp xỉ tương ứng.
+## 2. Giá trị xấp xỉ
 
-### 2.2. Công thức chính xác phụ thuộc mô hình đếm
+Một **giá trị xấp xỉ** \(\hat{x}\) được dùng để đại diện cho giá trị chính xác \(x\) khi ta không cần hoặc không thể giữ toàn bộ biểu diễn chính xác.
 
-Xét đoạn Java với \(n\ge0\):
-
-```java
-long pairs = 0;
-for (int i = 0; i < n; i++) {
-    for (int j = i + 1; j < n; j++) {
-        pairs++;
-    }
-}
-```
-
-Với một \(i\) cố định, vòng trong thực hiện \(n-i-1\) lần tăng `pairs`. Tổng số lần tăng là:
+Ta thường viết:
 
 \[
-(n-1)+(n-2)+\cdots+1+0
-=\frac{n(n-1)}2.
+x\approx\hat{x}
 \]
 
-Đây là số lần thực hiện **câu lệnh tăng `pairs`**. Nó không phải công thức chính xác cho toàn bộ số thao tác máy, vì chương trình còn có khởi tạo, kiểm tra điều kiện, tăng biến chỉ số và những chi phí khác.
-
-Nếu muốn đếm thêm số lần kiểm tra điều kiện vòng trong, với một \(i\), có \(n-i\) lần kiểm tra, bao gồm lần cuối cho kết quả sai. Tổng số kiểm tra vòng trong là:
+Ví dụ:
 
 \[
-n+(n-1)+\cdots+1=\frac{n(n+1)}2.
+\sqrt{2}\approx1.4142
 \]
 
-Hai công thức đều đúng, nhưng đếm hai đại lượng khác nhau. Trước một khẳng định “chính xác”, luôn cần hỏi: chính xác đối với đại lượng nào, trong mô hình nào và với điều kiện đầu vào nào?
+Ký hiệu \(\approx\) cho biết hai giá trị gần nhau theo một mức sai số nào đó; nó không khẳng định chúng bằng nhau.
 
-### 2.3. Chính xác về toán học và chính xác trong máy tính
+Giá trị xấp xỉ cần được đánh giá cùng độ chính xác, sai số hoặc quy tắc làm tròn. Chỉ ghi một số thập phân mà không nêu yêu cầu chính xác có thể gây hiểu nhầm.
 
-Đẳng thức toán học không tự bảo đảm một cách cài đặt sẽ tính đúng giá trị đó. Với phép nhân trên kiểu số nguyên có giới hạn, giá trị trung gian có thể tràn trước khi phép chia được thực hiện. Với số dấu phẩy động, có thể xuất hiện sai số làm tròn.
+### Làm tròn và cắt bỏ chữ số
 
-Ví dụ, nếu `n` có kiểu `int`, biểu thức Java:
-
-```java
-long count = n * (n - 1) / 2;
-```
-
-vẫn thực hiện phép nhân hai toán hạng `int` trước khi gán sang `long`. Để phép nhân được thực hiện bằng `long`, có thể viết, với `n` là một `int` không âm:
-
-```java
-long count = (long) n * (n - 1) / 2;
-```
-
-Trong miền `int` không âm, tích sau khi chuyển sang `long` nằm trong miền biểu diễn của `long`. Nếu chuyển sang đầu vào lớn hơn hoặc một kiểu khác, phải kiểm tra lại giới hạn tương ứng.
-
-## 3. Xấp xỉ cần đi kèm thông tin sai số
-
-### 3.1. Giá trị thật và giá trị dùng thay
-
-Gọi \(x\) là giá trị chính xác, \(\widehat x\) là giá trị xấp xỉ. **Sai số tuyệt đối** là:
+**Làm tròn** chọn giá trị biểu diễn gần nhất theo số chữ số được giữ lại. Ví dụ, làm tròn \(\sqrt{2}\) đến bốn chữ số sau dấu thập phân cho:
 
 \[
-E_{\mathrm{abs}}=|\widehat x-x|.
+\sqrt{2}\approx1.4142
 \]
 
-Nếu \(x\ne0\), **sai số tương đối** là:
+**Cắt bỏ chữ số** bỏ phần phía sau vị trí quy định mà không điều chỉnh chữ số cuối. Với số dương, cắt \(\sqrt{2}\) đến bốn chữ số sau dấu thập phân cũng cho \(1.4142\), nhưng đây là kết quả của một quy tắc khác. Với các giá trị khác, làm tròn và cắt bỏ có thể cho kết quả khác nhau.
+
+Nếu làm tròn đến \(k\) chữ số sau dấu thập phân theo quy tắc gần nhất, sai số tuyệt đối không vượt quá:
 
 \[
-E_{\mathrm{rel}}=\frac{|\widehat x-x|}{|x|}.
+\frac{1}{2}\cdot10^{-k}
 \]
 
-Nhân sai số tương đối với \(100\%\) để biểu diễn theo phần trăm. Khi \(x=0\), công thức sai số tương đối này không xác định; cần dùng sai số tuyệt đối hoặc một thước đo được định nghĩa riêng.
+Giới hạn này giả định ta làm tròn một số thực đến lưới thập phân với bước \(10^{-k}\), không xét các quy tắc xử lý trường hợp đúng giữa hai mức biểu diễn.
 
-Ký hiệu \(x\approx y\) thường chỉ nói “gần bằng” mà không tự quy định mức gần. Một khẳng định xấp xỉ có thể kiểm tra được nên nêu rõ miền áp dụng hoặc sai số cho phép.
+## 3. Đo sai số của một giá trị xấp xỉ
 
-### 3.2. Xấp xỉ số cặp bằng hạng bậc cao nhất
+Giả sử \(x\) là giá trị chính xác và \(\hat{x}\) là giá trị xấp xỉ.
 
-Với:
+### Sai số tuyệt đối
+
+**Sai số tuyệt đối** là độ lớn của chênh lệch:
 
 \[
-T(n)=\frac{n(n-1)}2,
-\qquad A(n)=\frac{n^2}2,
+E_{\mathrm{abs}}=|x-\hat{x}|
 \]
 
-ta có, với \(n\ge2\):
+Ví dụ, với:
 
 \[
-A(n)-T(n)=\frac n2.
+x=\sqrt{2},\qquad \hat{x}=1.4142
 \]
 
-Sai số tuyệt đối là \(n/2\), còn sai số tương đối là:
+ta có:
 
 \[
-\frac{A(n)-T(n)}{T(n)}
-=\frac{n/2}{n(n-1)/2}
-=\frac1{n-1}.
+E_{\mathrm{abs}}=|\sqrt{2}-1.4142|
+\approx0.00001356
 \]
 
-| \(n\) | Chính xác \(T(n)\) | Xấp xỉ \(A(n)\) | Sai số tuyệt đối | Sai số tương đối, làm tròn |
-|---:|---:|---:|---:|---:|
-| 10 | 45 | 50 | 5 | 11,11% |
-| 100 | 4 950 | 5 000 | 50 | 1,01% |
-| 1 000 | 499 500 | 500 000 | 500 | 0,10% |
+Sai số tuyệt đối có cùng đơn vị với đại lượng đang đo. Nếu đo độ dài bằng mét, sai số tuyệt đối cũng tính bằng mét.
 
-Điểm đáng chú ý: sai số tuyệt đối tăng theo \(n\), nhưng sai số tương đối giảm về \(0\). Vì vậy, “xấp xỉ tốt hơn” cần gắn với thước đo nào đang được dùng.
+### Sai số tương đối
 
-### 3.3. Tìm miền để xấp xỉ đáp ứng yêu cầu
-
-Muốn sai số tương đối không quá \(1\%\), ta cần:
+Khi \(x\ne0\), **sai số tương đối** được định nghĩa:
 
 \[
-\frac1{n-1}\le0.01.
+E_{\mathrm{rel}}=\frac{|x-\hat{x}|}{|x|}
 \]
 
-Suy ra \(n-1\ge100\), tức là \(n\ge101\).
-
-Đây là kết luận cụ thể hơn câu “\(n^2/2\) gần đúng khi \(n\) lớn”. Nó cho một ngưỡng kiểm tra được theo yêu cầu chính xác đã chọn.
-
-Ngược lại, nếu yêu cầu sai số tuyệt đối không quá \(10\), điều kiện là \(n/2\le10\), tức \(n\le20\). Cùng một xấp xỉ có thể phù hợp với yêu cầu tương đối ở đầu vào lớn nhưng không phù hợp với yêu cầu tuyệt đối ở đầu vào đó.
-
-## 4. Tương đương tiệm cận: một kiểu xấp xỉ có định nghĩa rõ
-
-### 4.1. Ký hiệu ∼
-
-Với \(f,g\) dương từ một ngưỡng, ta viết:
+Sai số tương đối cho biết sai lệch chiếm bao nhiêu phần so với độ lớn của giá trị thật. Có thể biểu diễn theo phần trăm:
 
 \[
-\boxed{f(n)\sim g(n)}
+E_{\%}=100\%\cdot E_{\mathrm{rel}}
 \]
 
-nếu:
+Với ví dụ trên:
 
 \[
-\boxed{\lim_{n\to\infty}\frac{f(n)}{g(n)}=1.}
+E_{\mathrm{rel}}\approx
+\frac{0.00001356}{1.41421356}
+\approx9.58\cdot10^{-6}
 \]
 
-Đây là **tương đương tiệm cận**, một quan hệ chính xác giữa hai hàm. Nó nói rằng tỉ số tiến về \(1\), chứ không nói hai hàm bằng nhau tại một đầu vào hữu hạn.
+Tức khoảng \(0.000958\%\).
 
-Với ví dụ số cặp:
+Sai số tương đối hữu ích khi so sánh độ chính xác giữa các đại lượng có thang đo khác nhau. Nó không được định nghĩa theo công thức này khi giá trị chính xác \(x=0\); khi đó cần dùng sai số tuyệt đối hoặc một chuẩn hóa khác phù hợp với bài toán.
+
+### Sai số có dấu và sai lệch
+
+Đôi khi cần biết giá trị xấp xỉ lớn hơn hay nhỏ hơn giá trị chính xác. Khi đó dùng sai lệch có dấu:
 
 \[
-\frac{T(n)}{n^2/2}=1-\frac1n\to1,
+e=\hat{x}-x
 \]
 
-nên:
+- Nếu \(e>0\), xấp xỉ lớn hơn giá trị chính xác.
+- Nếu \(e<0\), xấp xỉ nhỏ hơn giá trị chính xác.
+- Nếu \(e=0\), hai giá trị bằng nhau.
+
+Sai số tuyệt đối chỉ đo độ lớn nên không giữ thông tin về hướng sai lệch.
+
+## 4. Cận sai số và khoảng chứa giá trị
+
+Trong nhiều trường hợp, ta không biết chính xác sai số là bao nhiêu nhưng có thể chứng minh một giới hạn:
 
 \[
-T(n)\sim\frac{n^2}2.
+|x-\hat{x}|\le\varepsilon
 \]
 
-Ta không có \(T(n)\sim n^2\), bởi:
+Trong đó \(\varepsilon\ge0\) là cận sai số tuyệt đối. Khi đó giá trị chính xác nằm trong khoảng:
 
 \[
-\frac{T(n)}{n^2}=\frac12-\frac1{2n}\to\frac12.
+\hat{x}-\varepsilon\le x\le\hat{x}+\varepsilon
 \]
 
-Hệ số \(1/2\) phải được giữ khi nói về tương đương tiệm cận.
-
-### 4.2. Liên hệ với sai số tương đối
-
-Nếu \(f,g>0\) từ một ngưỡng, thì \(f\sim g\) tương đương với việc dùng \(g\) xấp xỉ \(f\) có sai số tương đối tiến về \(0\):
+Ví dụ, nếu một phép đo cho \(\hat{x}=12.5\) cm với sai số không quá \(0.1\) cm, ta ghi:
 
 \[
-\frac{|g-f|}{f}
-=\left|\frac gf-1\right|\to0.
+12.4\le x\le12.6\quad\text{(cm)}
 \]
 
-Tuy nhiên, quan hệ \(\sim\) không tự cung cấp tốc độ giảm sai số hay một ngưỡng cho sai số dưới \(1\%\). Để có thông tin đó, cần một công thức sai số hoặc một chặn định lượng như \(1/(n-1)\) ở trên.
+Khoảng này biểu diễn điều ta biết về giá trị thật. Nó hữu ích hơn việc ghi \(12.5\) cm mà không nói độ chính xác.
 
-### 4.3. Tương đương tiệm cận không bảo toàn mọi phép biến đổi
-
-Giả sử:
-
-\[
-f(n)=n+1,\qquad g(n)=n.
-\]
-
-Ta có \(f\sim g\). Nhưng sau khi lấy lũy thừa cơ số \(2\):
-
-\[
-\frac{2^{f(n)}}{2^{g(n)}}=2,
-\]
-
-nên \(2^{f(n)}\not\sim2^{g(n)}\).
-
-Tương tự, phép trừ có thể làm các hạng dẫn đầu triệt tiêu. Từ \(n+1\sim n\), không thể thay \(n+1\) bằng \(n\) trong biểu thức \((n+1)-n\) rồi kết luận kết quả gần \(0\): kết quả chính xác luôn là \(1\).
-
-Khi dùng xấp xỉ bên trong một biểu thức lớn hơn, cần xem phép biến đổi có khuếch đại sai số hoặc làm mất hạng quyết định hay không.
-
-## 5. Cận tiệm cận mô tả độ lớn, không cho giá trị chính xác
-
-### 5.1. Chặn trên, chặn dưới và chặn hai phía
-
-Với các hàm không âm khi \(n\) đủ lớn, và \(g(n)>0\) từ một ngưỡng:
-
-\[
-f(n)=O(g(n))
-\]
-
-nếu tồn tại \(C>0\), \(n_0\) sao cho:
-
-\[
-f(n)\le Cg(n)\quad\text{với mọi }n\ge n_0.
-\]
-
-Tương tự:
-
-\[
-f(n)=\Omega(g(n))
-\]
-
-nếu tồn tại \(c>0\), \(n_0\) sao cho \(f(n)\ge cg(n)\) với mọi \(n\ge n_0\).
+### Khoảng kẹp cho căn bậc hai
 
 Ta có:
 
 \[
-f(n)=\Theta(g(n))
+1.4142^2=1.99996164<2
 \]
 
-nếu đồng thời có cả hai phía:
+và:
 
 \[
-cg(n)\le f(n)\le Cg(n)
-\quad\text{với mọi }n\ge n_0,
+1.4143^2=2.00024449>2
 \]
 
-với \(c,C>0\) cố định. Những ký hiệu này bỏ qua các hệ số hằng và đoạn đầu hữu hạn của miền đầu vào.
-
-### 5.2. Chứng minh cận cho số cặp
-
-Với \(n\ge2\), ta có \(n-1\ge n/2\), nên:
+Vì hàm bình phương tăng trên các số không âm:
 
 \[
-\frac{n^2}4\le\frac{n(n-1)}2\le\frac{n^2}2.
+1.4142<\sqrt{2}<1.4143
 \]
 
-Chọn \(c=1/4\), \(C=1/2\), \(n_0=2\), ta thu được:
+Đây là một khoảng kẹp có căn cứ toán học cho \(\sqrt2\). Từ đó, nếu dùng \(1.4142\) làm xấp xỉ, ta biết sai số tuyệt đối nhỏ hơn \(0.0001\), dù khoảng cách thực tế còn nhỏ hơn.
+
+### Độ chính xác không giống số chữ số được hiển thị
+
+Một số được hiển thị với nhiều chữ số không tự động có nghĩa là nó chính xác đến từng chữ số đó. Nếu dữ liệu đo ban đầu chỉ chính xác đến 0.1 đơn vị, việc in ra sáu chữ số thập phân không tạo thêm thông tin.
+
+Khi báo cáo kết quả, cần nêu rõ một trong các dạng sau:
+
+- Giá trị chính xác, chẳng hạn \(\sqrt2\).
+- Giá trị xấp xỉ, chẳng hạn \(1.4142\).
+- Giá trị xấp xỉ kèm sai số, chẳng hạn \(1.4142\pm0.0001\).
+- Khoảng chứa giá trị, chẳng hạn \(1.4142<x<1.4143\).
+
+## 5. Cận tiệm cận mô tả tốc độ tăng
+
+Giá trị chính xác và giá trị xấp xỉ thường tập trung vào một giá trị cụ thể. **Cận tiệm cận** mô tả cách một hàm tăng hoặc giảm khi đầu vào tiến đến rất lớn.
+
+Trong phân tích thuật toán, ta thường xét hàm:
 
 \[
-T(n)=\Theta(n^2).
+T:\mathbb{N}\to\mathbb{R}_{\ge0}
 \]
 
-Khẳng định này không phân biệt \(T(n)\) với \(100n^2\): cả hai đều thuộc cùng lớp \(\Theta(n^2)\). Nó cũng không cho biết chính xác \(T(100)\), vì các hệ số và sai lệch đã bị lược bỏ khỏi mô tả.
+trong đó \(T(n)\) là chi phí, chẳng hạn số phép toán, theo kích thước đầu vào \(n\).
 
-### 5.3. Một chặn trên có thể rất thô
+Cận tiệm cận bỏ qua các khác biệt không làm thay đổi lớp tăng trưởng, như hệ số hằng và các số hạng bậc thấp hơn. Các ký hiệu phổ biến gồm \(O\), \(\Omega\), \(\Theta\), \(o\) và \(\omega\).
 
-Vì \(T(n)\le n^2/2\) với \(n\ge1\), ta có \(T(n)=O(n^2)\). Đồng thời, do \(n^2\le n^3\) khi \(n\ge1\), cũng có \(T(n)=O(n^3)\).
+Trong các định nghĩa dưới đây, xét các hàm không âm từ một chỉ số đủ lớn trở đi và \(g(n)>0\) từ một chỉ số đủ lớn trở đi. Điều kiện này bảo đảm các so sánh theo tỉ lệ có ý nghĩa.
 
-Mệnh đề \(O(n^3)\) không sai, nhưng ít thông tin hơn trong trường hợp này. Ký hiệu \(O\) là một chặn trên, không tự tuyên bố đó là chặn chặt nhất có thể tìm được.
+### Big O: cận trên tiệm cận
 
-Vì thế, từ “thuật toán có chi phí \(O(n^2)\)” không thể suy ra “thuật toán thực hiện đúng \(n^2\) thao tác” hay “chi phí nhất thiết có cùng lớp \(\Theta(n^2)\)”.
+Với các hàm không âm từ một chỉ số đủ lớn, ta viết:
 
-## 6. Đặt các mức mô tả cạnh nhau
+\[
+f(n)\in O(g(n))
+\]
 
-| Cách viết | Thông tin được khẳng định | Thông tin chưa được bảo đảm |
+nếu tồn tại các hằng số \(c>0\) và \(n_0\) sao cho:
+
+\[
+0\le f(n)\le c\,g(n)
+\quad\text{với mọi }n\ge n_0
+\]
+
+Điều này nói rằng từ một ngưỡng trở đi, \(f\) không tăng nhanh hơn \(g\) quá một hệ số hằng.
+
+Big O là cận trên; nó không nhất thiết là cận chặt. Ví dụ, \(n^2\in O(n^3)\) cũng đúng, dù \(n^3\) tăng nhanh hơn nhiều.
+
+### Big Omega: cận dưới tiệm cận
+
+Ta viết:
+
+\[
+f(n)\in\Omega(g(n))
+\]
+
+nếu tồn tại \(c>0,n_0\) sao cho:
+
+\[
+0\le c\,g(n)\le f(n)
+\quad\text{với mọi }n\ge n_0
+\]
+
+Đây là cận dưới: từ một ngưỡng trở đi, \(f\) ít nhất lớn bằng \(g\) nhân một hằng số dương.
+
+### Big Theta: cận chặt tiệm cận
+
+Ta viết:
+
+\[
+f(n)\in\Theta(g(n))
+\]
+
+nếu tồn tại \(c_1,c_2>0,n_0\) sao cho:
+
+\[
+0\le c_1g(n)\le f(n)\le c_2g(n)
+\quad\text{với mọi }n\ge n_0
+\]
+
+Điều này tương đương với việc \(f\) vừa thuộc \(O(g)\), vừa thuộc \(\Omega(g)\). Hai hàm có cùng tốc độ tăng đến các hệ số hằng.
+
+### Little-o và little-omega
+
+Ký hiệu \(o(g(n))\) mô tả cận trên chặt hơn:
+
+\[
+f(n)\in o(g(n))
+\]
+
+nếu với mọi \(c>0\), tồn tại \(n_0\) sao cho:
+
+\[
+0\le f(n)<c\,g(n)\quad(n\ge n_0)
+\]
+
+Khi các hàm dương và giới hạn tồn tại, điều này thường được kiểm tra qua:
+
+\[
+\lim_{n\to\infty}\frac{f(n)}{g(n)}=0
+\]
+
+Tương tự, \(f(n)\in\omega(g(n))\) nghĩa là \(f\) tăng nhanh hơn \(g\) theo nghĩa chặt; nếu giới hạn tồn tại thì:
+
+\[
+\lim_{n\to\infty}\frac{f(n)}{g(n)}=+\infty
+\]
+
+## 6. Ví dụ chứng minh cận tiệm cận
+
+Xét:
+
+\[
+f(n)=3n^2+5n+2,\qquad n\ge1
+\]
+
+Ta chứng minh \(f(n)\in\Theta(n^2)\).
+
+Vì \(n\ge1\), ta có \(5n\le5n^2\) và \(2\le2n^2\). Do đó:
+
+\[
+f(n)=3n^2+5n+2
+\le3n^2+5n^2+2n^2=10n^2
+\]
+
+Mặt khác:
+
+\[
+f(n)=3n^2+5n+2\ge3n^2
+\]
+
+Vậy với mọi \(n\ge1\):
+
+\[
+3n^2\le f(n)\le10n^2
+\]
+
+Chọn \(c_1=3,c_2=10,n_0=1\), ta kết luận:
+
+\[
+f(n)\in\Theta(n^2)
+\]
+
+Đây là một chứng minh cận tiệm cận. Nó không cho biết giá trị chính xác của \(f(n)\) tại một đầu vào cụ thể; công thức ban đầu mới làm được việc đó.
+
+## 7. Số hạng trội và xấp xỉ tiệm cận
+
+Với đa thức:
+
+\[
+f(n)=3n^2+5n+2
+\]
+
+số hạng \(3n^2\) chi phối tốc độ tăng khi \(n\) lớn. Ta có thể viết:
+
+\[
+f(n)\sim3n^2
+\]
+
+Ký hiệu \(\sim\) ở đây có nghĩa là tỉ số tiến đến 1:
+
+\[
+\lim_{n\to\infty}\frac{f(n)}{3n^2}=1
+\]
+
+Thật vậy:
+
+\[
+\frac{3n^2+5n+2}{3n^2}
+=1+\frac{5}{3n}+\frac{2}{3n^2}
+\longrightarrow1
+\]
+
+Đây là **tương đương tiệm cận** (asymptotic equivalence), mạnh hơn việc chỉ nói \(f(n)\in\Theta(n^2)\). Nó cho biết \(3n^2\) là xấp xỉ tương đối ngày càng tốt khi \(n\) tiến đến vô hạn.
+
+Tuy nhiên, \(f(n)\sim3n^2\) không có nghĩa hai hàm bằng nhau tại mọi \(n\). Với \(n=100\):
+
+\[
+f(100)=30\,502,\qquad3\cdot100^2=30\,000
+\]
+
+Hai giá trị khác nhau 502. Xấp xỉ tiệm cận có ý nghĩa khi xét xu hướng tương đối ở đầu vào lớn, không thay thế phép tính chính xác tại một đầu vào hữu hạn.
+
+## 8. Ba mức mô tả trên cùng một ví dụ
+
+Vẫn xét mô hình:
+
+\[
+T(n)=3n^2+5n+2
+\]
+
+Với \(n=100\), ta có thể diễn đạt theo ba cách:
+
+| Mức mô tả | Phát biểu | Ý nghĩa |
 |---|---|---|
-| \(T(n)=n(n-1)/2\) | Công thức chính xác trong mô hình đã nêu | Thời gian thực trên mọi máy |
-| \(T(100)=4950\) | Giá trị chính xác tại một đầu vào | Quy luật ở mọi kích thước khác |
-| \(T(n)\approx n^2/2\) | Một biểu thức được dùng để ước lượng | Sai số hoặc miền phù hợp, nếu không được nêu thêm |
-| \(T(n)\sim n^2/2\) | Tỉ số với \(n^2/2\) tiến về \(1\) | Ngưỡng cho một mức sai số cụ thể |
-| \(T(n)=\Theta(n^2)\) | Chặn trên và dưới tới các hệ số hằng | Hệ số dẫn đầu và giá trị cụ thể |
-| \(T(n)=O(n^2)\) | Một chặn trên tới hệ số hằng | Chặn dưới tương ứng |
-| \(T(n)=\Omega(n^2)\) | Một chặn dưới tới hệ số hằng | Chặn trên tương ứng |
+| Chính xác | \(T(100)=30\,502\) | Giá trị theo công thức tại đầu vào 100 |
+| Xấp xỉ | \(T(100)\approx30\,000\) | Dùng số hạng \(3n^2\) để ước lượng |
+| Tiệm cận | \(T(n)\in\Theta(n^2)\) | Tốc độ tăng của hàm khi \(n\) đủ lớn |
 
-Trong các điều kiện dương thích hợp:
+Phát biểu xấp xỉ trong bảng có sai khác 502 phép toán, tương đương khoảng \(1.64\%\) so với giá trị chính xác. Phát biểu tiệm cận không nhằm đo sai số tại \(n=100\); nó phân loại tốc độ tăng khi \(n\) tăng không giới hạn.
 
-\[
-f\sim g\quad\Longrightarrow\quad f=\Theta(g).
-\]
+Một cận \(O(n^2)\) cũng không phải ước lượng gần đúng của \(T(100)\). Nó chỉ khẳng định có một hằng số và ngưỡng sao cho hàm được chặn trên bởi bội của \(n^2\) sau ngưỡng đó.
 
-Chiều ngược lại sai. Ví dụ, \(2n=\Theta(n)\), nhưng \(2n\not\sim n\) vì tỉ số bằng \(2\).
+## 9. Cận tiệm cận không phải thời gian chạy thực tế
 
-Đẳng thức chính xác có thể được dùng để suy ra các mô tả ít chi tiết hơn. Còn chỉ từ một lớp tăng trưởng, nhìn chung không thể khôi phục hệ số, hạng bậc thấp hoặc giá trị chính xác.
+Phân tích độ phức tạp thường đếm số phép toán hoặc lượng bộ nhớ theo kích thước đầu vào. Thời gian thực tế lại được đo bằng giây, mili giây hoặc một đơn vị thời gian khác.
 
-## 7. Ký hiệu O trong phần sai số
+Hai thuật toán có cùng độ phức tạp \(\Theta(n\log n)\) vẫn có thể có thời gian chạy rất khác nhau do:
 
-### 7.1. Khác biệt giữa mô tả cả hàm và mô tả phần dư
+- Hệ số hằng ẩn trong mô hình.
+- Chi phí truy cập bộ nhớ và bộ nhớ đệm.
+- Đặc điểm dữ liệu đầu vào.
+- Ngôn ngữ, trình biên dịch và cách cài đặt.
+- Phần cứng và tải của hệ thống.
 
-Hai phát biểu sau không cùng ý nghĩa:
+Vì vậy:
 
-\[
-f(n)=O(n^2),
-\]
+- Phân tích tiệm cận giúp dự đoán xu hướng khi kích thước đầu vào tăng.
+- Đo thực nghiệm giúp biết thời gian trên một môi trường cụ thể.
+- Công thức chính xác của số phép toán có thể giúp so sánh mô hình nếu đã xác định rõ cách đếm.
+- Ước lượng số học có thể hỗ trợ dự báo, nhưng cần kèm giả thiết và sai số.
 
-\[
-f(n)=\frac12n^2+O(n).
-\]
+Không thể suy ra thời gian thực tế chính xác chỉ từ ký hiệu \(O\), \(\Omega\) hoặc \(\Theta\).
 
-Dòng đầu chỉ chặn độ lớn của cả hàm. Dòng thứ hai nói rằng sau khi trừ hạng \(n^2/2\), phần dư có độ lớn bị chặn bởi một bội của \(n\).
+## 10. Chọn cách mô tả phù hợp
 
-Cụ thể, cách viết:
+Khi trình bày kết quả, hãy tự hỏi câu hỏi đang cần trả lời:
 
-\[
-f(n)=a(n)+O(r(n))
-\]
+1. **Cần giá trị tại một đầu vào cụ thể?** Dùng công thức hoặc phép tính chính xác nếu có thể.
+2. **Cần giá trị gần đúng?** Nêu số xấp xỉ và sai số tuyệt đối, sai số tương đối hoặc khoảng chứa giá trị.
+3. **Cần so sánh tốc độ tăng?** Dùng cận tiệm cận \(O\), \(\Omega\), \(\Theta\), \(o\) hoặc \(\omega\).
+4. **Cần dự báo thời gian trên máy thật?** Dùng đo đạc hoặc mô hình thực nghiệm, nêu môi trường và giới hạn áp dụng.
 
-có nghĩa tồn tại một hàm sai số \(e(n)\) sao cho:
+Một báo cáo tốt có thể kết hợp cả ba mức. Ví dụ, báo cáo một thuật toán có thể nêu công thức số phép toán, đưa ra số đo trung bình trên bộ dữ liệu thử và chứng minh cận \(\Theta(n\log n)\).
 
-\[
-f(n)=a(n)+e(n),\qquad |e(n)|\le Cr(n)
-\]
+## 11. Những lỗi thường gặp
 
-từ một ngưỡng, với \(C>0\) cố định và \(r(n)>0\). Trị tuyệt đối cần thiết vì sai số có thể âm.
+- **Dùng dấu bằng cho giá trị gần đúng:** \(1.4142\ne\sqrt2\); nên dùng \(\approx\).
+- **Ghi xấp xỉ mà không nói sai số:** số chữ số hiển thị không tự xác định độ chính xác của phép đo.
+- **Nhầm sai số tuyệt đối với sai số tương đối:** sai số tuyệt đối đo độ chênh theo đơn vị gốc; sai số tương đối chuẩn hóa theo độ lớn giá trị thật.
+- **Dùng sai số tương đối khi giá trị thật bằng 0:** công thức chia cho \(|x|\) không áp dụng tại \(x=0\).
+- **Nhầm \(O(g)\) với \(\Theta(g)\):** \(O(g)\) chỉ là cận trên; \(\Theta(g)\) yêu cầu cả cận trên và cận dưới cùng bậc.
+- **Xem Big O là giá trị xấp xỉ:** \(O(n^2)\) không cho một con số gần đúng tại đầu vào cụ thể.
+- **Cho rằng Big O luôn là cận chặt:** \(n^2\in O(n^3)\) vẫn đúng nhưng không chặt.
+- **Bỏ qua ngưỡng \(n_0\):** định nghĩa tiệm cận chỉ yêu cầu bất đẳng thức đúng từ một ngưỡng đủ lớn trở đi.
+- **Bỏ qua hệ số và số hạng thấp trong tính toán hữu hạn:** chúng có thể ảnh hưởng đáng kể với đầu vào vừa và nhỏ.
+- **Suy ra thời gian chạy từ lớp tiệm cận:** cần thêm hệ số, môi trường và đo đạc để ước lượng thời gian thực.
+- **Nhầm tương đương tiệm cận với bằng nhau:** \(f(n)\sim g(n)\) nói tỉ số tiến đến 1, không nói \(f(n)=g(n)\) với mọi \(n\).
 
-### 7.2. Áp dụng vào ví dụ
+## 12. Tự kiểm tra
 
-Ta có đẳng thức:
+**Bài 1.** Trong hai biểu thức \(3/8\) và \(0.375\), biểu thức nào là chính xác?
 
-\[
-T(n)=\frac12n^2-\frac12n.
-\]
+Cả hai đều chính xác và bằng nhau vì \(3/8=0.375\).
 
-Do \(|-n/2|\le n/2\), suy ra:
-
-\[
-T(n)=\frac12n^2+O(n).
-\]
-
-Đây là thông tin mạnh hơn chỉ nói \(T(n)=\Theta(n^2)\), vì nó giữ lại hệ số dẫn đầu và kiểm soát độ lớn phần dư.
-
-Ta còn có thể viết:
+**Bài 2.** Nếu dùng \(1.4142\) để xấp xỉ \(\sqrt2\), sai số tuyệt đối được tính như thế nào?
 
 \[
-T(n)=\frac12n^2+o(n^2),
+E_{\mathrm{abs}}=|\sqrt2-1.4142|
+\approx0.00001356
 \]
 
-vì phần dư chia cho \(n^2\) tiến về \(0\). Ký hiệu \(o(n^2)\) ở đây mô tả sai số nhỏ tương đối so với \(n^2\); nó không khẳng định sai số tuyệt đối tiến về \(0\).
+**Bài 3.** Phát biểu \(f(n)\in O(n^3)\) có chứng minh \(f(n)\in\Theta(n^3)\) không?
 
-Một hạng \(O(n)\) không phải “một hằng số chưa biết” và cũng không phải “sai số bằng \(n\)”. Nó là một lớp các hàm sai số được chặn về độ lớn theo \(n\).
+Không. Nó chỉ cho cận trên. Cần thêm một cận dưới \(\Omega(n^3)\) để kết luận \(\Theta(n^3)\).
 
-## 8. Làm tròn và đếm số bước nguyên
+**Bài 4.** Cho \(f(n)=4n^2+7n+1\). Tốc độ tăng tiệm cận là gì?
 
-### 8.1. Một bất đẳng thức chính xác tạo ra xấp xỉ có sai số bị chặn
-
-Với số thực \(x\), ta có:
+Với \(n\ge1\), ta có \(4n^2\le f(n)\le12n^2\), nên:
 
 \[
-x-1<\lfloor x\rfloor\le x,
+f(n)\in\Theta(n^2)
 \]
+
+**Bài 5.** Nếu một phép đo báo \(20.0\) ms với sai số không quá \(0.2\) ms, khoảng giá trị được bảo đảm là gì?
 
 \[
-x\le\lceil x\rceil<x+1.
+19.8\le t\le20.2\quad\text{ms}
 \]
 
-Vì vậy, thay \(\lfloor x\rfloor\) hoặc \(\lceil x\rceil\) bằng \(x\) tạo sai số tuyệt đối nhỏ hơn \(1\).
+**Bài 6.** \(f(n)\sim3n^2\) có nghĩa là \(f(n)=3n^2\) không?
 
-Ví dụ, nếu một quy trình bắt đầu từ \(1\), mỗi bước nhân \(2\), thì số bước nhỏ nhất để đạt hoặc vượt số nguyên \(n\ge1\) là:
+Không. Nó có nghĩa:
 
 \[
-K(n)=\lceil\log_2 n\rceil.
+\lim_{n\to\infty}\frac{f(n)}{3n^2}=1
 \]
 
-Công thức chính xác chứa dấu trần vì số bước phải là số nguyên. Ta có:
+Hai hàm có tỉ số tiến đến 1, nhưng có thể khác nhau tại mọi đầu vào hữu hạn.
 
-\[
-K(n)=\log_2 n+O(1),
-\]
-
-và khi \(n\to\infty\):
-
-\[
-K(n)\sim\log_2 n,
-\qquad K(n)=\Theta(\log n).
-\]
-
-Các cách viết này giữ lại lượng thông tin khác nhau. Với \(n=20\), số bước chính xác là \(5\), trong khi \(\log_2 20\) chỉ là một giá trị thực nằm giữa \(4\) và \(5\).
-
-### 8.2. Không bỏ làm tròn khi quyết định có đủ tài nguyên hay không
-
-Nếu phải cấp đủ số khối để chứa \(N\) byte, mỗi khối chứa \(B>0\) byte, thì số khối cần là:
-
-\[
-\left\lceil\frac NB\right\rceil.
-\]
-
-Xấp xỉ bằng \(N/B\) có thể đủ để dự báo xu hướng dung lượng. Nhưng khi cấp phát thực tế, làm tròn xuống có thể thiếu khối. Sự khác biệt nhỏ về sai số tuyệt đối vẫn có thể thay đổi tính đúng đắn của quyết định.
-
-Điều này giải thích vì sao một mô tả tiệm cận phù hợp cho phân tích khả năng mở rộng nhưng chưa đủ để làm công thức cấp phát hay điều kiện dừng chính xác.
-
-## 9. Từ số thao tác đến thời gian thực
-
-### 9.1. Một mô hình có thể chính xác nhưng chưa đầy đủ cho mục tiêu khác
-
-Giả sử ta đếm chính xác \(T(n)=n(n-1)/2\) lần so sánh. Nếu mỗi so sánh có cùng chi phí \(c\), và bỏ qua các chi phí khác, thời gian mô hình là:
-
-\[
-R(n)=cT(n).
-\]
-
-Trong chương trình thực, thời gian có thể còn phụ thuộc kiểu dữ liệu, bộ nhớ đệm, phân bổ bộ nhớ, kích thước đối tượng và dữ liệu cụ thể. Chỉ biết số phép so sánh không bảo đảm mỗi phép so sánh đều tốn cùng thời gian.
-
-Nếu so sánh hai chuỗi, chi phí một phép so sánh còn có thể phụ thuộc độ dài chuỗi và vị trí ký tự khác nhau đầu tiên. Khi đó, công thức chính xác cho **số lần gọi phép so sánh** vẫn đúng nhưng chưa phải công thức chính xác cho **tổng công việc xử lý ký tự**.
-
-### 9.2. Dự báo bằng tỉ số tăng trưởng
-
-Nếu mô hình thời gian bậc hai là phù hợp trong miền đang xét, tăng kích thước từ \(n\) lên \(2n\) thường gợi ý thời gian tăng gần \(4\) lần. Với công thức số cặp chính xác, khi \(n\ge2\):
-
-\[
-\frac{T(2n)}{T(n)}
-=\frac{2n(2n-1)}{n(n-1)}
-=4+\frac2{n-1}.
-\]
-
-Tỉ số tiến về \(4\), nhưng không bằng đúng \(4\) ở mọi \(n\). Nếu \(n=10\), tỉ số là \(190/45\), xấp xỉ \(4.22\).
-
-Từ kết luận trừu tượng \(T(n)=\Theta(n^2)\) đơn thuần, thậm chí không luôn suy ra \(T(2n)/T(n)\to4\): hệ số của một hàm thuộc lớp này có thể dao động theo \(n\). Muốn dự báo tỉ số cụ thể, cần mô hình mạnh hơn, chẳng hạn \(T(n)\sim cn^2\) với \(c>0\) cố định.
-
-### 9.3. Phân biệt chặn lý thuyết và số đo
-
-Một số đo như “chạy hết 12 ms với \(n=1000\)” là một quan sát trên điều kiện cụ thể. Nó không tự chứng minh \(\Theta(n)\), \(\Theta(n\log n)\) hay \(\Theta(n^2)\).
-
-Ngược lại, một chứng minh \(\Theta(n^2)\) không tự cho con số mili giây. Để liên hệ hai loại thông tin, cần mô hình chi phí, các phép đo đủ phù hợp và kiểm tra phạm vi mà mô hình dự báo có ích.
-
-## 10. Cách chọn mức mô tả theo câu hỏi
-
-| Câu hỏi cần trả lời | Mức mô tả thường cần |
-|---|---|
-| Cần duyệt đúng bao nhiêu cặp cho \(n=100\)? | Giá trị chính xác |
-| Phải cấp bao nhiêu khối nhớ để chắc chắn chứa đủ dữ liệu? | Công thức nguyên chính xác hoặc chặn bảo đảm đủ |
-| Dùng \(n^2/2\) thay số cặp có sai dưới \(1\%\) không? | Xấp xỉ kèm sai số tương đối |
-| Hệ số dẫn đầu của chi phí là gì? | Công thức chính xác, khai triển hoặc tương đương tiệm cận |
-| Dữ liệu tăng lớn thì công việc thuộc lớp nào? | Cận tiệm cận, ưu tiên \(\Theta\) nếu đã chứng minh được |
-| Có thể chứng minh chương trình không vượt một lớp chi phí nào? | Chặn trên \(O\) với giả thiết rõ ràng |
-
-Không có một mức mô tả luôn tốt nhất. Công thức chính xác có thể khó suy ra và quá chi tiết cho việc so sánh khả năng mở rộng. Cận tiệm cận gọn và hữu ích nhưng có thể quá thô cho việc tính tài nguyên cụ thể. Mục tiêu quyết định cần giữ bao nhiêu thông tin.
-
-## 11. Những nhầm lẫn thường gặp
-
-### “Bỏ hệ số và hạng thấp là một phép biến đổi bằng nhau”
-
-Sai. Từ \(3n^2+5n+7\), bỏ các hạng thấp và hệ số cho \(n^2\) là chuyển sang một mô tả lớp tăng trưởng, không phải giữ nguyên giá trị. Cách viết đúng có thể là:
-
-\[
-3n^2+5n+7=\Theta(n^2)
-\]
-
-hoặc, nếu giữ hệ số dẫn đầu:
-
-\[
-3n^2+5n+7\sim3n^2.
-\]
-
-### “Cùng Θ nghĩa là xấp xỉ với sai số tương đối nhỏ”
-
-Sai. \(100n=\Theta(n)\), nhưng dùng \(n\) xấp xỉ \(100n\) có sai số tương đối bằng \(99\%\), không giảm khi \(n\) tăng.
-
-### “Sai số tương đối tiến về 0 thì sai số tuyệt đối cũng vậy”
-
-Sai. Trong ví dụ số cặp, sai số tương đối là \(1/(n-1)\to0\), còn sai số tuyệt đối là \(n/2\to\infty\).
-
-### “O mô tả trường hợp xấu nhất theo định nghĩa”
-
-Sai. \(O\) là quan hệ chặn trên giữa các hàm. Ta có thể dùng nó cho hàm chi phí trường hợp tốt nhất, trung bình hoặc xấu nhất. Phải xác định đang xét hàm nào trước khi viết cận.
-
-### “Đúng ở vài giá trị lớn là đủ để chứng minh tiệm cận”
-
-Sai. Cận tiệm cận yêu cầu một mệnh đề đúng với mọi đầu vào từ một ngưỡng trở đi. Bảng số hoặc đồ thị hữu hạn chỉ hỗ trợ quan sát; cần lập luận để bảo đảm phát biểu tổng quát.
-
-## 12. Bài tập tự kiểm tra có lời giải
-
-### Bài 1: Phân loại các phát biểu
-
-Với \(S(n)=1+2+\cdots+n\), phân loại:
-
-1. \(S(n)=n(n+1)/2\).
-2. \(S(n)\sim n^2/2\).
-3. \(S(n)=\Theta(n^2)\).
-
-**Lời giải:** Dòng 1 là công thức chính xác với số nguyên \(n\ge1\). Dòng 2 là tương đương tiệm cận vì tỉ số với \(n^2/2\) bằng \(1+1/n\to1\). Dòng 3 mô tả lớp tăng trưởng tới các hệ số hằng.
-
-### Bài 2: Tính sai số
-
-Dùng \(A(n)=n^2/2\) để xấp xỉ \(S(n)=n(n+1)/2\). Tìm sai số tuyệt đối và tương đối.
-
-**Lời giải:** Sai số tuyệt đối là \(n/2\). Với \(n\ge1\), sai số tương đối là:
-
-\[
-\frac{n/2}{n(n+1)/2}=\frac1{n+1}.
-\]
-
-Xấp xỉ này thấp hơn giá trị chính xác.
-
-### Bài 3: Kiểm tra hệ số trong ký hiệu ∼
-
-Có đúng \(7n+3\sim n\) không?
-
-**Lời giải:** Không, vì tỉ số tiến về \(7\). Các phát biểu đúng là \(7n+3\sim7n\) và \(7n+3=\Theta(n)\).
-
-### Bài 4: Đọc O trong phần dư
-
-Phát biểu \(f(n)=5n^2+O(n)\) có nói rằng \(f(n)=5n^2+n\) không?
-
-**Lời giải:** Không. Nó nói phần dư \(f(n)-5n^2\) có độ lớn không vượt một bội hằng của \(n\) từ một ngưỡng. Chẳng hạn, cả \(5n^2+2n\) và \(5n^2-n+3\) đều phù hợp.
-
-### Bài 5: Làm tròn chính xác
-
-Một bộ đệm cần chứa \(1000\) byte, mỗi khối chứa \(256\) byte. Cần bao nhiêu khối?
-
-**Lời giải:** Cần \(\lceil1000/256\rceil=4\) khối. Giá trị thực \(1000/256\) có thể dùng để ước lượng nhưng không phải số khối nguyên đủ dùng.
-
-### Bài 6: Kiểm tra một kết luận từ O
-
-Biết \(T(n)=O(n^2)\), có thể suy ra \(T(100)=10\,000\) không?
-
-**Lời giải:** Không. Cận không nêu hệ số, ngưỡng áp dụng hay chi phí chính xác. Các hàm \(n\), \(3n^2\) và \(n^2+n\) đều thỏa \(O(n^2)\) nhưng cho các giá trị khác nhau.
-
-### Bài 7: Chuyển từ công thức sang ba mức mô tả
-
-Cho \(G(n)=2^{k+1}-1\) với \(n=2^k\), \(k\) là số nguyên không âm. Viết công thức chính xác theo \(n\), một tương đương tiệm cận và lớp \(\Theta\).
-
-**Lời giải:** Công thức chính xác là \(G(n)=2n-1\) trên miền các lũy thừa của \(2\). Khi \(n\) tăng trên miền này, \(G(n)\sim2n\), và \(G(n)=\Theta(n)\). Dùng \(2n\) xấp xỉ có sai số tuyệt đối bằng \(1\).
-
-## 13. Cách diễn đạt để người đọc hiểu đúng kết luận
-
-Một phân tích rõ ràng nên nêu đại lượng đang đếm, điều kiện đầu vào và mức thông tin thu được. Chẳng hạn: “Số lần xử lý cặp là chính xác \(n(n-1)/2\). Dùng \(n^2/2\) để ước lượng có sai số tương đối \(1/(n-1)\) khi \(n\ge2\). Vì thế, số lần xử lý cặp thuộc \(\Theta(n^2)\).”
-
-Mỗi câu trên có vai trò riêng: công thức cho giá trị, sai số cho chất lượng ước lượng, còn cận tiệm cận cho quy luật tăng trưởng. Giữ rõ ba vai trò này giúp các lập luận toán học và các quyết định triển khai dựa trên cùng một ý nghĩa chính xác.
+Giá trị chính xác trả lời “đại lượng bằng bao nhiêu theo mô hình?”, xấp xỉ trả lời “có thể biểu diễn gần đúng đến mức nào?”, còn cận tiệm cận trả lời “đại lượng tăng theo tốc độ nào khi đầu vào lớn?”. Phân biệt ba câu hỏi này giúp báo cáo kết quả trung thực, chọn đúng công cụ toán học và tránh nhầm lẫn giữa sai số số học với độ phức tạp thuật toán.

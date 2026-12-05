@@ -1,432 +1,659 @@
 # Lỗi kết luận bậc hai chỉ vì nhìn thấy hai vòng lặp lồng nhau
 
-Khi đọc mã nguồn, ta thường thấy hai vòng lặp lồng nhau và lập tức kết luận thời gian chạy là `O(n²)`. Kết luận đó chỉ đúng khi tổng số lần thực hiện thân vòng lặp trong thực sự có bậc hai theo kích thước đầu vào. Hình thức lồng nhau cho biết vòng trong được kiểm tra hoặc thực thi trong ngữ cảnh của vòng ngoài; nó chưa cho biết vòng trong chạy bao nhiêu lần ở mỗi lượt, biến điều khiển có được đặt lại hay không, hoặc các lần lặp có phụ thuộc vào dữ liệu như thế nào.
+Khi đọc một đoạn chương trình có hai vòng lặp lồng nhau, nhiều người lập tức kết luận thời gian chạy là \(O(n^2)\). Kết luận đó chỉ đúng khi số lượt của hai vòng lặp thực sự tạo ra tích có bậc \(n^2\), và chi phí mỗi lần thực hiện thân vòng lặp được kiểm soát phù hợp. Số tầng lặp trong mã nguồn không tự quyết định số phép toán.
 
-Trong module `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, ta đánh giá thời gian bằng cách đếm thao tác theo kích thước đầu vào, xác định rõ trường hợp tốt nhất, xấu nhất hoặc trung bình. Bài học này chỉ ra vì sao không thể suy ra bậc hai chỉ từ hai mức thụt lề; hướng dẫn lập tổng số lần lặp thực tế; và phân tích những mẫu vòng lặp lồng nhau có chi phí `Θ(n)`, `Θ(n log n)`, `Θ(n²)` hoặc bậc khác.
+Một vòng lặp trong có thể chạy một số lượt cố định, chạy \(\log n\) lượt, chạy \(i\) lượt tùy chỉ số ngoài, hoặc chỉ chạy tổng cộng \(n\) lượt trong toàn bộ chương trình vì biến điều khiển không được đặt lại. Ngược lại, một vòng lặp trong có thể chạy đến \(n^2\) lượt ở mỗi lượt ngoài, khiến hai tầng lặp tạo ra tổng chi phí \(O(n^3)\). Nếu thân vòng lặp gọi một thủ tục tốn \(O(n)\), chi phí còn tăng thêm dù số lượt không đổi.
 
-## 1. Hình thức lồng nhau không quyết định số lần lặp
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ta đánh giá thời gian, bộ nhớ và các tài nguyên theo quy mô đầu vào bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, xác suất và phân tích khấu hao. Bài học này thuộc chương **Vòng lặp** và tập trung vào lỗi suy luận bậc hai chỉ từ hình thức lồng nhau. Ta sẽ xây dựng cách đếm dựa trên số lượt thực tế, cận của từng vòng và chi phí của thân.
 
-Xét hai đoạn mã:
+Sau bài học, bạn có thể:
 
-```text
-// Đoạn A
-for i = 1 to n:
-    for j = 1 to n:
-        process(i, j)
+- Giải thích vì sao hai vòng lặp lồng nhau không mặc nhiên có độ phức tạp \(\Theta(n^2)\).
+- Xác định số lượt vòng trong tại từng lượt của vòng ngoài.
+- Phân biệt tích số lượt với tổng số lượt khi các vòng dùng chung biến điều khiển.
+- Phân tích các trường hợp có độ phức tạp \(\Theta(n)\), \(\Theta(n\log n)\), \(\Theta(n^2)\) và \(\Theta(n^3)\).
+- Đưa ra cận trên, cận dưới và cận chặt từ tổng chi phí.
+- Tính đến điều kiện dừng sớm, bước nhảy và chi phí không hằng số của thân vòng lặp.
+- Trình bày một chứng minh độ phức tạp có căn cứ thay vì suy đoán theo số tầng cú pháp.
 
-// Đoạn B
-for i = 1 to n:
-    for j = 1 to 3:
-        process(i, j)
-```
+## 1. Số tầng lặp không phải là số mũ của n
 
-Đoạn A có `n` lượt của vòng ngoài và `n` lượt vòng trong ở mỗi lượt ngoài. Thân trong chạy `n×n=n²` lần, nên thời gian là `Θ(n²)` nếu mỗi lần xử lý có chi phí hằng.
+Xét đoạn giả mã:
 
-Đoạn B cũng có hai vòng lặp lồng nhau, nhưng vòng trong chỉ chạy ba lần ở mỗi lượt ngoài. Tổng số lần xử lý là `3n`, nên thời gian là `Θ(n)`. Số `3` là hằng số, không tăng theo `n`.
+    for i = 1 to n:
+        for j = 1 to n:
+            work()
 
-Vì vậy, câu hỏi cần trả lời không phải “có bao nhiêu vòng lặp được viết lồng nhau?”, mà là “thân vòng lặp thực hiện tổng cộng bao nhiêu lần, với mỗi kích thước đầu vào hợp lệ?”.
-
-## 2. Mô hình đếm tổng số lần thực hiện
-
-Với hai vòng lặp lồng nhau, giả sử vòng ngoài chạy `n` lần. Gọi `L(i)` là số lần vòng trong chạy ở lượt ngoài thứ `i`. Nếu thân vòng trong có chi phí `Θ(1)`, tổng số lần thực hiện phần thân là:
+Vòng ngoài có \(n\) lượt. Với mỗi lượt ngoài, vòng trong được khởi tạo và chạy \(n\) lượt. Nếu work có chi phí \(\Theta(1)\), tổng số lần gọi work là:
 
 \[
-N(n)=\sum_{i=1}^{n}L(i).
+T(n)=\sum_{i=1}^{n}n=n\cdot n=n^2
 \]
 
-Nếu mỗi lần thân có chi phí `c(i,j)`, mô hình tổng quát hơn là:
+Trong trường hợp này, kết luận \(\Theta(n^2)\) là đúng vì hai điều kiện đều được đáp ứng:
+
+1. Vòng ngoài thực hiện \(\Theta(n)\) lượt.
+2. Trong mỗi lượt ngoài, vòng trong thực hiện \(\Theta(n)\) lượt.
+
+Tuy nhiên, nếu một trong hai điều kiện thay đổi, kết quả cũng thay đổi. Vòng trong có thể chỉ chạy một lần, chạy \(\log n\) lần, chạy theo chỉ số \(i\), hoặc không được chạy lại từ đầu ở mỗi lượt ngoài.
+
+### 1.1. Khi nào phép nhân là hợp lệ?
+
+Nếu vòng ngoài có \(A(n)\) lượt và trong mỗi lượt ngoài, vòng trong có đúng \(B(n)\) lượt, đồng thời mỗi lượt vòng trong có chi phí hằng số, thì số lượt thân vòng lặp là:
 
 \[
-T(n)=\sum_{i=1}^{n}\sum_{j=1}^{L(i)}c(i,j)
-+T_{overhead}(n).
+T(n)=A(n)B(n)
 \]
 
-Ta cần xác định `L(i)` từ điều kiện khởi tạo, điều kiện tiếp tục, bước cập nhật và mọi thay đổi trạng thái trong vòng lặp. Chỉ sau khi lập được tổng này mới rút gọn về ký hiệu tiệm cận.
-
-Một số mẫu thường gặp:
-
-| Số lượt vòng trong ở lượt ngoài thứ `i` | Tổng số lần thân | Bậc |
-|---|---|---|
-| `3` | `3n` | `Θ(n)` |
-| `√n` | `n√n` | `Θ(n^{3/2})` |
-| `log n` | `n log n` | `Θ(n log n)` |
-| `i` | `1+2+...+n` | `Θ(n²)` |
-| `n-i+1` | `n+(n-1)+...+1` | `Θ(n²)` |
-
-## 3. Hai vòng lặp lồng nhau thật sự cho `Θ(n²)` khi nào?
-
-Một mẫu phổ biến là cả hai vòng đều chạy `n` lần cho mỗi đầu vào:
-
-```text
-for i = 1 to n:
-    for j = 1 to n:
-        compare(A[i], B[j])
-```
-
-Vòng trong được khởi tạo lại từ `1` mỗi khi vòng ngoài chuyển sang giá trị `i` mới. Vì vậy:
+Nếu chỉ biết vòng ngoài có nhiều nhất \(A(n)\) lượt và mỗi lần vòng trong có nhiều nhất \(B(n)\) lượt, ta chỉ suy ra cận trên:
 
 \[
-N(n)=\sum_{i=1}^{n}n=n^2.
+T(n)=O(A(n)B(n))
 \]
 
-Nếu mỗi lần so sánh có chi phí `Θ(1)`, tổng thời gian là `Θ(n²)`.
+Để kết luận \(\Theta(A(n)B(n))\), cần có thêm cận dưới tương ứng: vòng ngoài phải thực hiện đủ nhiều lượt và vòng trong phải thực hiện đủ nhiều lượt trên đủ nhiều lượt ngoài.
 
-Một dạng tương đương là:
+Ví dụ, nếu vòng ngoài chạy \(n\) lần nhưng vòng trong chỉ chạy một lần, số lượt là \(\Theta(n)\), không phải \(\Theta(n^2)\). Nếu vòng trong chạy tối đa \(n\) lần nhưng thực tế luôn thoát ngay ở lượt đầu, cận \(O(n^2)\) có thể đúng nhưng không chặt.
 
-```text
-for i = 1 to n:
-    for j = i + 1 to n:
-        compare(A[i], A[j])
-```
+### 1.2. Hai vòng lặp có thể có kích thước khác nhau
 
-Lượt ngoài thứ `i` có `n-i` lần ở vòng trong. Tổng số lần so sánh:
+Không phải mọi bài toán đều có một tham số \(n\) duy nhất. Nếu vòng ngoài chạy \(n\) lần và vòng trong chạy \(m\) lần ở mỗi lượt, số thao tác là:
 
 \[
-\begin{aligned}
-N(n)&=\sum_{i=1}^{n}(n-i)\\
-&=(n-1)+(n-2)+\cdots+1+0\\
-&=\frac{n(n-1)}2\\
-&=\Theta(n^2).
-\end{aligned}
+T(n,m)=\Theta(nm)
 \]
 
-Giới hạn vòng trong thay đổi theo `i`, nhưng tổng vẫn là bậc hai vì có một lượng công việc tỷ lệ với `n²`.
+Chỉ khi \(m\) có cùng bậc với \(n\) mới có thể viết thành \(\Theta(n^2)\). Nếu \(m\) là hằng số, kết quả là \(\Theta(n)\). Nếu \(m=\log n\), kết quả là \(\Theta(n\log n)\).
 
-## 4. Vòng lặp lồng nhau có thể chỉ tốn `Θ(n)`
+Khi đầu vào có nhiều kích thước độc lập, hãy giữ chúng trong biểu thức cho đến khi có quan hệ cụ thể giữa chúng. Việc tự thay \(m=n\) có thể làm sai mô hình bài toán.
 
-### 4.1. Vòng trong chạy số lần cố định
+## 2. Công thức tổng quát: cộng số lượt theo từng lượt ngoài
 
-```text
-for i = 1 to n:
-    for j = 1 to 5:
-        process(i, j)
-```
+Xét cấu trúc:
 
-Vòng trong chạy năm lần ở mỗi lượt ngoài:
+    for i = 1 to n:
+        for j = L(i) to U(i):
+            work(i, j)
+
+Giả sử các cận là số nguyên và bước nhảy bằng 1. Với mỗi giá trị \(i\), số lượt vòng trong là:
 
 \[
-N(n)=\sum_{i=1}^{n}5=5n=\Theta(n).
+K_i=\max(0,U(i)-L(i)+1)
 \]
 
-Có hai vòng lặp nhưng chỉ có một yếu tố tăng theo `n`.
-
-### 4.2. Vòng trong dùng chung biến điều khiển và không được đặt lại
-
-```text
-j = n
-for i = 1 to n:
-    while j > 1:
-        j = floor(j / 2)
-        process(i, j)
-```
-
-Ở lượt ngoài đầu tiên, vòng `while` giảm `j` từ `n` xuống `1`, mất `Θ(log n)` bước. Sau đó `j` đã bằng `1`, nên ở các lượt ngoài còn lại điều kiện `j>1` sai ngay. Tổng thời gian gồm `n` lần kiểm tra vòng ngoài và `Θ(log n)` bước của vòng trong:
+Nếu work có chi phí hằng số, số lượt thân vòng lặp là:
 
 \[
-T(n)=\Theta(n)+\Theta(\log n)=\Theta(n).
+T(n)=\sum_{i=1}^{n}K_i
 \]
 
-Điểm quyết định là `j` được khởi tạo một lần trước vòng ngoài. Nếu chuyển dòng `j=n` vào bên trong vòng `for`, vòng `while` sẽ chạy lại ở mọi lượt và tổng thời gian trở thành `Θ(n log n)`.
-
-### 4.3. Vòng trong chỉ chạy khi còn một điều kiện toàn cục
-
-```text
-remaining = 1
-for i = 1 to n:
-    while remaining > 0:
-        process(i)
-        remaining = remaining - 1
-```
-
-Vòng `while` chỉ chạy một lần trong toàn bộ chương trình. Tổng số lần thực hiện thân là `1`, còn vòng ngoài vẫn chạy `n` lần. Do đó thời gian là `Θ(n)`, không phải `Θ(n²)`.
-
-Các ví dụ này cho thấy việc đặt một vòng `while` bên trong vòng `for` không bảo đảm vòng `while` chạy lại từ đầu ở mọi lượt. Phải kiểm tra trạng thái của biến điều khiển và nơi biến đó được khởi tạo.
-
-## 5. Vòng lặp lồng nhau thường cho `Θ(n log n)`
-
-### 5.1. Vòng trong giảm một nửa và được đặt lại ở mỗi lượt ngoài
-
-```text
-for i = 1 to n:
-    j = n
-    while j > 1:
-        process(i, j)
-        j = floor(j / 2)
-```
-
-Ở mỗi lượt `i`, biến `j` được đặt lại thành `n`. Sau mỗi bước, `j` giảm một nửa, nên vòng trong chạy `Θ(log n)` lần. Có `n` lượt ngoài:
+Nếu tính cả khởi tạo, kiểm tra và cập nhật vòng lặp, ta có thể dùng cận:
 
 \[
-N(n)=\sum_{i=1}^{n}\Theta(\log n)
-=\Theta(n\log n).
+T(n)=\Theta\left(
+n+\sum_{i=1}^{n}(K_i+1)
+\right)
 \]
 
-Đây là trường hợp hai vòng lặp lồng nhau nhưng không phải `Θ(n²)`.
+Trong các ví dụ thông thường, phần điều khiển thường bị hấp thụ bởi tổng số lượt thân hoặc bởi \(n\). Công thức cho thấy điểm quan trọng: số lượt vòng trong có thể là một hàm của \(i\), không nhất thiết bằng một giá trị cố định.
 
-### 5.2. Vòng trong nhân đôi biến điều khiển
-
-```text
-for i = 1 to n:
-    j = 1
-    while j <= n:
-        process(i, j)
-        j = 2 * j
-```
-
-Các giá trị của `j` là `1, 2, 4, 8, ...` cho đến khi vượt `n`. Số lần lặp trong là `⌊log₂ n⌋+1=Θ(log n)`. Do đó tổng là `Θ(n log n)`.
-
-### 5.3. Cơ số thay đổi nhưng vẫn là hằng số
-
-Nếu vòng trong cập nhật `j = 3*j` hoặc `j = floor(j/3)`, số bước vẫn là `Θ(log n)`, vì mỗi bước thay đổi kích thước theo một tỷ lệ cố định lớn hơn `1` hoặc nhỏ hơn `1`. Cơ số logarit chỉ làm thay đổi hệ số hằng.
-
-## 6. Trường hợp dễ bỏ sót: tổng có vẻ là `n log n` nhưng thực ra `Θ(n)`
-
-Xét đoạn mã:
-
-```text
-for i = 1 to n:
-    j = i
-    while j <= n:
-        process(i, j)
-        j = 2 * j
-```
-
-Một cách ước lượng thô là cho rằng vòng trong luôn chạy tối đa `log₂ n` lần, rồi nhân với `n` lượt ngoài để được `O(n log n)`. Đây là một cận trên đúng, nhưng lỏng. Vòng trong không chạy `log n` lần ở mọi lượt: khi `i` lớn, số lần nhân đôi còn lại ít hơn.
-
-Ở lượt `i`, số lần lặp là:
+Nếu chi phí của thân tại cặp \((i,j)\) là \(c(i,j)\), tổng chi phí cần xét là:
 
 \[
-L(i)=\left\lfloor\log_2\frac ni\right\rfloor+1.
+T(n)=\Theta\left(
+n+\sum_{i=1}^{n}(K_i+1)
++\sum_{i=1}^{n}\sum_{j=L(i)}^{U(i)}c(i,j)
+\right)
 \]
 
-Tổng số lần thực hiện:
+Ở đây \(c(i,j)\) là chi phí bổ sung của công việc trong thân; phần \(K_i+1\) tính các thao tác điều khiển và kiểm tra. Nếu định nghĩa \(c(i,j)\) đã bao gồm cả chi phí điều khiển của một lượt, có thể gộp các thành phần tương ứng để tránh đếm hai lần.
+
+### 2.1. Câu hỏi cần đặt ra
+
+Thay vì đếm số cặp vòng lặp, hãy trả lời lần lượt:
+
+- Vòng ngoài chạy bao nhiêu lượt?
+- Tại lượt ngoài thứ \(i\), vòng trong bắt đầu và kết thúc ở đâu?
+- Vòng trong có được khởi tạo lại ở mỗi lượt ngoài không?
+- Có lệnh break, return hoặc điều kiện dữ liệu làm vòng trong dừng sớm không?
+- Mỗi lượt thân thực hiện bao nhiêu thao tác?
+- Cần phân tích trường hợp xấu nhất, trung bình hay kỳ vọng?
+
+Khi trả lời được các câu hỏi này, ta mới có cơ sở để lập tổng và rút ra độ phức tạp.
+
+## 3. Ví dụ 1: Hai vòng lặp nhưng thời gian tuyến tính
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to 3:
+            work(i, j)
+
+Vòng ngoài chạy \(n\) lượt. Vòng trong luôn chạy đúng 3 lượt, không phụ thuộc \(n\). Tổng số lần gọi work:
 
 \[
-N(n)=\sum_{i=1}^{n}\left(\left\lfloor\log_2\frac ni\right\rfloor+1\right).
+T(n)=\sum_{i=1}^{n}3=3n
 \]
 
-Để đánh giá tổng, đếm theo số lần nhân đôi `k`. Một cặp `(i,k)` được tính khi `i·2^k≤n`. Với mỗi `k`, có `⌊n/2^k⌋` giá trị `i` thỏa mãn. Do đó:
+Vì vậy:
 
 \[
-\begin{aligned}
-N(n)&=\sum_{k=0}^{\lfloor\log_2 n\rfloor}\left\lfloor\frac n{2^k}\right\rfloor\\
-&\le n+\frac n2+\frac n4+\cdots+1\\
-&<2n.
-\end{aligned}
+T(n)=\Theta(n)
 \]
 
-Mặt khác, mỗi `i` có ít nhất một lần lặp vì `j=i≤n`, nên `N(n)≥n`. Kết hợp hai cận:
+Đây vẫn là hai vòng lặp lồng nhau về mặt cú pháp. Nhưng độ phức tạp là tuyến tính vì số lượt vòng trong là hằng số.
+
+### 3.1. Vòng trong chạy theo một hằng số khác
+
+Nếu vòng trong chạy từ 0 đến 99, số lượt vẫn là 100. Nếu chạy từ 1 đến một hằng số \(c\), số lượt là \(c\). Với \(c\) không phụ thuộc \(n\), ta có:
 
 \[
-\boxed{N(n)=\Theta(n)}.
+T(n)=cn=\Theta(n)
 \]
 
-Đây là ví dụ quan trọng: hai vòng lặp lồng nhau có thể có một cận trên thô `O(n log n)`, nhưng tổng thực tế chỉ là `Θ(n)`.
+Không nên xem một vòng lặp là tăng theo \(n\) chỉ vì nó nằm bên trong một vòng lặp khác. Hãy đọc cận thực tế của nó.
 
-## 7. Vòng trong có giới hạn phụ thuộc chỉ số vòng ngoài
+## 4. Ví dụ 2: Vòng trong chạy logarit
 
-Khi số lần lặp trong phụ thuộc vào `i`, hãy viết tổng theo `i` thay vì lấy ngay giới hạn lớn nhất rồi nhân với `n`.
+Xét:
 
-### 7.1. Giới hạn tăng theo `i`
+    for i = 1 to n:
+        j = 1
+        while j < n:
+            work(i, j)
+            j = 2 * j
 
-```text
-for i = 1 to n:
-    for j = 1 to i:
-        process(i, j)
-```
-
-Ta có:
+Ở mỗi lượt ngoài, \(j\) bắt đầu lại từ 1 và tăng gấp đôi. Sau \(k\) lượt, \(j=2^k\). Điều kiện dừng xảy ra khi:
 
 \[
-N(n)=\sum_{i=1}^{n}i=\frac{n(n+1)}2=\Theta(n^2).
+2^k\geq n
 \]
 
-### 7.2. Giới hạn giảm theo `i`
-
-```text
-for i = 1 to n:
-    for j = 1 to n - i + 1:
-        process(i, j)
-```
-
-Tổng số lần lặp là:
+Do đó số lượt vòng trong là \(\lceil\log_2 n\rceil\), với \(n>1\). Tổng số lần gọi work:
 
 \[
-N(n)=\sum_{i=1}^{n}(n-i+1)
+T(n)=n\lceil\log_2 n\rceil
+\]
+
+Suy ra:
+
+\[
+T(n)=\Theta(n\log n)
+\]
+
+Có hai vòng lặp lồng nhau nhưng kết quả không phải \(\Theta(n^2)\). Vòng trong chỉ chạy theo logarit của kích thước đầu vào.
+
+### 4.1. Vòng trong chia đôi thay vì nhân đôi
+
+Một dạng tương tự:
+
+    for i = 1 to n:
+        j = n
+        while j > 1:
+            work(i, j)
+            j = floor(j / 2)
+
+Mỗi lượt ngoài, \(j\) bắt đầu ở \(n\) và giảm một nửa. Số lượt vòng trong là \(\Theta(\log n)\), nên tổng là:
+
+\[
+T(n)=\Theta(n\log n)
+\]
+
+Điều quan trọng là biến \(j\) được đặt lại về \(n\) mỗi khi vòng ngoài bắt đầu lượt mới. Vì thế, chi phí \(\Theta(\log n)\) được trả ở mỗi trong \(n\) lượt ngoài.
+
+## 5. Ví dụ 3: Vòng trong phụ thuộc chỉ số ngoài
+
+Xét vòng lặp tam giác:
+
+    for i = 1 to n:
+        for j = 1 to i:
+            work(i, j)
+
+Ở lượt ngoài \(i\), vòng trong chạy \(i\) lần. Tổng:
+
+\[
+T(n)=\sum_{i=1}^{n}i
 =\frac{n(n+1)}2
-=\Theta(n^2).
+=\Theta(n^2)
 \]
 
-### 7.3. Số lần lặp theo thương `n/i`
+Ví dụ này có kết quả bậc hai, nhưng lý do là tổng các cận phụ thuộc \(i\), không phải đơn thuần vì mã có hai dòng lặp lồng nhau.
 
-```text
-for i = 1 to n:
-    for j = 1 to floor(n / i):
-        process(i, j)
-```
+Một biến thể:
 
-Số lần lặp là tổng điều hòa:
+    for i = 1 to n:
+        for j = i to n:
+            work(i, j)
+
+Số lượt tại \(i\) là \(n-i+1\). Tổng:
 
 \[
-N(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor.
+T(n)=\sum_{i=1}^{n}(n-i+1)
+=\frac{n(n+1)}2
+=\Theta(n^2)
 \]
 
-Ta có cận trên:
+Cả hai đều có bậc hai nhưng phân bố số lượt theo từng lượt ngoài ngược nhau: một dạng tăng dần, dạng còn lại giảm dần.
+
+### 5.1. Cận vòng trong tăng theo bình phương
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to i * i:
+            work()
+
+Ở lượt ngoài \(i\), vòng trong chạy \(i^2\) lần. Do đó:
 
 \[
-N(n)\le n\sum_{i=1}^{n}\frac1i=O(n\log n).
+T(n)=\sum_{i=1}^{n}i^2
+=\frac{n(n+1)(2n+1)}6
+=\Theta(n^3)
 \]
 
-Và vì `⌊n/i⌋≥n/i-1`, tổng cũng có cận dưới cùng bậc `Ω(n log n)` sau khi bỏ số hạng tuyến tính. Do đó:
+Ở đây chỉ có hai tầng lặp, nhưng số lượt thân có bậc ba. Vì cận vòng trong ở lượt ngoài \(i\) là \(i^2\), tổng qua \(n\) lượt ngoài có bậc \(n^3\).
+
+Điều này cho thấy số tầng lặp không xác định số mũ. Cần phân tích cận của từng vòng.
+
+## 6. Ví dụ 4: Vòng trong có cận n/i
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to floor(n / i):
+            work(i, j)
+
+Tại lượt ngoài \(i\), vòng trong chạy \(\lfloor n/i\rfloor\) lần. Tổng:
 
 \[
-N(n)=\Theta(n\log n).
+T(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor
 \]
 
-Mặc dù giới hạn vòng trong không cố định, tổng vẫn có thể được giải bằng một tổng quen thuộc.
-
-## 8. Vòng lặp lồng nhau có ba mức hoặc nhiều hơn
-
-Không thể suy ra `Θ(n³)` chỉ vì nhìn thấy ba vòng lặp. Cần đếm số lần lặp ở từng mức.
-
-```text
-for i = 1 to n:
-    for j = 1 to 4:
-        for k = 1 to n:
-            process(i, j, k)
-```
-
-Vòng `j` chỉ chạy bốn lần, còn `i` và `k` chạy `n` lần. Tổng là:
+Tổng này có cùng bậc với \(n\) nhân số điều hòa:
 
 \[
-N(n)=n\cdot4\cdot n=\Theta(n^2).
+T(n)=\Theta(nH_n)=\Theta(n\log n)
 \]
 
-Một ví dụ khác:
+Vì vậy, hai vòng lặp tạo ra thời gian \(\Theta(n\log n)\), không phải \(\Theta(n^2)\).
 
-```text
-for i = 1 to n:
-    for j = 1 to n:
-        for k = 1 to n:
-            process(i, j, k)
-```
+Nếu chỉ lấy cận lớn nhất của vòng trong là \(n\), rồi nhân với \(n\) lượt ngoài, ta nhận được \(O(n^2)\). Cận đó đúng nhưng quá lỏng. Muốn có cận chặt, cần cộng theo từng giá trị \(i\).
 
-Ở đây cả ba vòng đều chạy `n` lần cho mỗi tổ hợp chỉ số trước, nên:
+## 7. Ví dụ 5: Vòng trong không được đặt lại
+
+Một lỗi đếm thường gặp là mặc định vòng trong chạy lại toàn bộ từ đầu ở mỗi lượt ngoài. Điều đó không đúng nếu biến điều khiển của vòng trong nằm ngoài và được giữ nguyên.
+
+Xét:
+
+    j = 0
+    for i = 1 to n:
+        while j < n:
+            work(i, j)
+            j = j + 1
+
+Vòng ngoài chạy \(n\) lượt. Nhưng \(j\) chỉ được khởi tạo một lần trước vòng ngoài. Trong lượt ngoài đầu tiên, vòng while chạy \(n\) lần và đưa \(j\) đến \(n\). Ở các lượt ngoài còn lại, điều kiện \(j<n\) sai ngay từ đầu.
+
+Tổng số lần gọi work là \(n\), không phải \(n\cdot n\). Các kiểm tra điều kiện của vòng while vẫn chỉ tạo thêm một số thao tác tuyến tính theo \(n\). Vì vậy:
 
 \[
-N(n)=n^3=\Theta(n^3).
+T(n)=\Theta(n)
 \]
 
-Số mức lồng nhau không đủ để xác định số mũ; số lần lặp thực tế ở mỗi mức mới quyết định tổng.
+### 7.1. So sánh với phiên bản đặt lại biến
 
-## 9. Điều kiện `break`, `continue` và nhánh điều kiện
+Nếu chuyển lệnh khởi tạo \(j=0\) vào bên trong vòng ngoài:
 
-Các lệnh điều khiển luồng có thể làm thay đổi số lần thực hiện thân vòng trong. Phải xác định đang phân tích trường hợp nào.
+    for i = 1 to n:
+        j = 0
+        while j < n:
+            work(i, j)
+            j = j + 1
 
-### 9.1. `break` thoát vòng trong
+thì vòng while chạy \(n\) lần ở mỗi lượt ngoài. Tổng:
 
-```text
-for i = 1 to n:
-    for j = 1 to n:
-        if found(A[i], B[j]):
-            break
-```
+\[
+T(n)=n\cdot n=\Theta(n^2)
+\]
 
-Trong trường hợp tốt nhất, điều kiện đúng ngay ở `j=1` cho mọi `i`, nên mỗi lượt ngoài chỉ kiểm tra một lần và thời gian là `Θ(n)`. Trong trường hợp xấu nhất, không tìm thấy phần tử phù hợp và vòng trong chạy đủ `n` lần ở mỗi lượt ngoài, nên thời gian là `Θ(n²)`.
+Hai đoạn mã chỉ khác vị trí khởi tạo biến, nhưng số lần thực hiện thân khác nhau một bậc. Vì vậy, khi đếm vòng lặp lồng nhau, hãy kiểm tra vòng trong có được khởi tạo lại hay không.
 
-Nếu cần cận xấu nhất, không được lấy số lần lặp tốt nhất để đại diện cho mọi đầu vào. Nếu cần thời gian trung bình, phải nêu phân phối dữ liệu và xác suất dừng ở từng vị trí.
+## 8. Vòng lặp có điều kiện dừng sớm
 
-### 9.2. Điều kiện bên trong không tự làm giảm số lần lặp
-
-```text
-for i = 1 to n:
-    for j = 1 to n:
-        if A[i] == B[j]:
-            record_match(i, j)
-```
-
-Ngay cả khi rất ít cặp thỏa điều kiện, chương trình vẫn kiểm tra `A[i] == B[j]` cho mọi cặp `(i,j)`. Số phép kiểm tra vẫn là `n²`, nên thời gian là `Θ(n²)` nếu mỗi phép so sánh có chi phí hằng.
-
-Chỉ khi điều kiện làm vòng lặp dừng sớm, bỏ qua một phần miền lặp hoặc thay đổi trạng thái điều khiển thì số lần lặp mới giảm. Việc thân `if` hiếm khi chạy không có nghĩa vòng trong hiếm khi được thực hiện.
-
-### 9.3. `continue` thường không giảm số lần kiểm tra điều kiện vòng
-
-`continue` bỏ qua phần còn lại của thân ở lượt hiện tại và chuyển sang lượt tiếp theo. Nếu vòng trong vẫn đi hết miền chỉ số, số lần kiểm tra và số lượt lặp không đổi. Nó có thể giảm số thao tác trong thân, nhưng không tự động làm số lần lặp giảm từ `n` xuống một bậc thấp hơn.
-
-## 10. Chi phí thân vòng lặp cũng phải được tính
-
-Đếm số lần lặp là chưa đủ nếu thân vòng lặp có chi phí phụ thuộc chỉ số hoặc kích thước dữ liệu.
+Một vòng lặp có thể có cận tối đa \(n\) nhưng thường kết thúc sớm do break, return hoặc điều kiện tìm thấy kết quả.
 
 Ví dụ:
 
-```text
-for i = 1 to n:
-    for j = 1 to n:
-        search_in_list(L[i], j)  // chi phí O(j)
-```
+    for i = 1 to n:
+        for j = 1 to n:
+            if A[i, j] == target:
+                break
 
-Số lần gọi `search_in_list` là `n²`, nhưng mỗi lần gọi có chi phí tối đa `O(j)`. Tổng cận trên là:
+Trong mỗi lượt ngoài, vòng trong thực hiện từ 1 đến tối đa \(n\) lần. Nếu không tìm thấy target ở hàng nào, tổng số lần kiểm tra là \(n^2\). Đây là trường hợp xấu nhất.
+
+Nếu target nằm ở vị trí đầu tiên của mỗi hàng, vòng trong chỉ thực hiện một lần mỗi lượt ngoài, tổng là \(\Theta(n)\). Nếu vị trí xuất hiện phân bố ngẫu nhiên, có thể cần phân tích kỳ vọng theo phân phối đó.
+
+Do vậy, cần xác định loại phân tích:
+
+- **Trường hợp xấu nhất:** tìm đầu vào và đường thực thi làm số lượt lớn nhất.
+- **Trường hợp tốt nhất:** tìm đầu vào và đường thực thi làm số lượt nhỏ nhất.
+- **Trung bình:** lấy trung bình theo một phân phối đầu vào được nêu rõ.
+- **Kỳ vọng của thuật toán ngẫu nhiên:** cố định đầu vào rồi lấy trung bình theo lựa chọn ngẫu nhiên nội tại.
+
+Không được dùng số lượt của trường hợp tốt nhất để kết luận cận xấu nhất.
+
+### 8.1. Break chỉ thoát vòng trong
+
+Trong cấu trúc trên, break thoát vòng trong nhưng vòng ngoài vẫn tiếp tục. Vì vậy, ngay cả khi mỗi lượt ngoài chỉ chạy một lần vòng trong, tổng vẫn có \(n\) lượt ngoài.
+
+Nếu dùng return để thoát khỏi toàn bộ hàm, đường thực thi có thể dừng cả hai vòng. Phải đọc đúng phạm vi tác động của lệnh điều khiển.
+
+## 9. Hai vòng lặp không bảo đảm bậc hai nếu thân có chi phí khác nhau
+
+Giả sử hai vòng lặp đều chạy \(n\) lượt:
+
+    for i = 1 to n:
+        for j = 1 to n:
+            process(i, j)
+
+Nếu process có chi phí \(\Theta(1)\), tổng thời gian là \(\Theta(n^2)\).
+
+Nếu process có chi phí \(\Theta(\log n)\), tổng thời gian là:
 
 \[
-\begin{aligned}
-T(n)&=\sum_{i=1}^{n}\sum_{j=1}^{n}O(j)\\
-&=n\cdot O\left(\sum_{j=1}^{n}j\right)\\
-&=O(n^3).
-\end{aligned}
+T(n)=\Theta(n^2\log n)
 \]
 
-Nếu mỗi lần tìm kiếm thực sự phải duyệt đủ `j` phần tử, ta có cận chặt `Θ(n³)`. Nếu có thể dừng sớm, cần phân tích theo trường hợp.
+Nếu process có chi phí \(\Theta(n)\), tổng thời gian là:
 
-Ngược lại, nếu một thao tác bên trong có chi phí `Θ(1)` nhưng chỉ chạy sau điều kiện hiếm gặp, vẫn phải tính riêng chi phí kiểm tra điều kiện và chi phí nhánh. Tổng thời gian không chỉ bằng số lần thân `if` chạy.
+\[
+T(n)=\Theta(n^3)
+\]
 
-## 11. Bảng nhận diện nhanh các mẫu lồng nhau
+Số lần gọi process vẫn là \(n^2\), nhưng tổng chi phí thay đổi theo công việc trong mỗi lần gọi.
 
-Giả sử mọi thao tác trong thân có chi phí `Θ(1)` và vòng ngoài chạy `n` lần:
+### 9.1. Gọi một thuật toán khác trong thân
 
-| Mẫu vòng trong | Số lần ở lượt ngoài thứ `i` | Tổng thời gian |
-|---|---:|---:|
-| `j=1..5` | `5` | `Θ(n)` |
-| `j=1..√n` | `Θ(√n)` | `Θ(n^{3/2})` |
-| `j=1..log n` | `Θ(log n)` | `Θ(n log n)` |
-| `j=1..n` | `n` | `Θ(n²)` |
-| `j=1..i` | `i` | `Θ(n²)` |
-| `j=i..n` | `n-i+1` | `Θ(n²)` |
-| `j=i; j<=n; j*=2` | `Θ(log(n/i)+1)` | `Θ(n)` |
-| `j=n; j>1; j/=2`, nhưng không đặt lại `j` | Tổng chỉ `Θ(log n)` bước | `Θ(n)` |
-| `j=1; j<=n; j*=2`, đặt lại mỗi lượt | `Θ(log n)` | `Θ(n log n)` |
-| `j=1..⌊n/i⌋` | `⌊n/i⌋` | `Θ(n log n)` |
+Xét:
 
-Bảng này là gợi ý nhận dạng, không thay thế việc kiểm tra cách khởi tạo và cập nhật biến trong mã thực tế.
+    for i = 1 to n:
+        for j = 1 to n:
+            binary_search(A, target)
 
-## 12. Quy trình phân tích để tránh kết luận vội
+Nếu mảng đã sắp xếp và mỗi lần tìm kiếm nhị phân có chi phí \(\Theta(\log n)\), tổng thời gian là:
 
-Khi gặp các vòng lặp lồng nhau, hãy làm theo trình tự:
+\[
+T(n)=\Theta(n^2\log n)
+\]
 
-1. **Xác định kích thước đầu vào:** `n` biểu diễn số phần tử, số đỉnh, số ký tự hay một đại lượng khác?
-2. **Đọc từng biến điều khiển:** Biến được khởi tạo ở đâu, cập nhật thế nào và có bị thay đổi bởi vòng ngoài không?
-3. **Xác định số lần vòng trong chạy ở mỗi lượt ngoài:** Viết thành `L(i)` thay vì lấy ngay cận tối đa.
-4. **Kiểm tra biến có được đặt lại không:** Một vòng `while` có thể chỉ chạy ở lượt đầu nếu trạng thái được giữ lại.
-5. **Xem điều kiện dừng và nhánh:** `break`, `continue`, `return` và điều kiện dữ liệu ảnh hưởng số thao tác ra sao?
-6. **Tính chi phí thân:** Một lần gọi hàm hoặc thao tác dữ liệu có thực sự là `Θ(1)` không?
-7. **Lập tổng:** Dùng `Σ L(i)` hoặc tổng hai lớp khi chi phí thân phụ thuộc cả `i` và `j`.
-8. **Giải tổng:** Nhận diện tổng số học, hình học, điều hòa hoặc dùng cách đếm cặp.
-9. **Nêu trường hợp phân tích:** Phân biệt best-case, worst-case và average-case khi dữ liệu quyết định thời điểm dừng.
-10. **Chọn ký hiệu đúng:** Chỉ kết luận `Θ` khi có cả cận trên và cận dưới; nếu mới chứng minh được một phía, dùng `O` hoặc `Ω` tương ứng.
+Không thể dừng phân tích ở việc đếm \(n^2\) lần gọi. Cần nhân hoặc cộng chi phí của lời gọi được thực hiện trong thân.
 
-## 13. Những sai lầm thường gặp
+Nếu lời gọi thay đổi kích thước dữ liệu theo \(i,j\), chi phí có thể khác nhau ở mỗi lần. Khi ấy cần dùng tổng chi phí:
 
-- **Thấy hai vòng lặp là kết luận `O(n²)`:** Vòng trong có thể chỉ chạy số lần cố định, `log n` lần hoặc tổng cộng chỉ chạy một lần.
-- **Lấy số lần lặp lớn nhất của vòng trong rồi nhân với `n`:** Đây có thể là cận trên lỏng khi số lượt thực tế giảm theo `i`.
-- **Không kiểm tra nơi khởi tạo biến:** Đặt `j=n` bên trong hay bên ngoài vòng ngoài có thể làm thay đổi tổng từ `Θ(n log n)` sang `Θ(n)`.
-- **Nhầm điều kiện trong thân với điều kiện vòng lặp:** Một `if` hiếm khi đúng không làm giảm số lần kiểm tra cặp chỉ số.
-- **Bỏ qua `break` hoặc `return`:** Cần phân tích thời điểm dừng theo trường hợp.
-- **Chỉ đếm số lần gọi mà không tính chi phí mỗi lần:** Thân có thể chứa tìm kiếm hoặc thao tác không hằng.
-- **Dùng cận trên làm kết luận chặt:** `O(n log n)` không chứng minh thời gian là `Θ(n log n)`.
-- **Bỏ qua tham số khác `n`:** Nếu hai vòng phụ thuộc vào `n` và `m`, giữ biểu thức theo cả hai cho đến khi biết quan hệ.
-- **Coi số mức thụt lề là số mũ:** Số mũ đến từ tích hoặc tổng số lần thực thi thực tế, không đến từ định dạng mã.
+\[
+T(n)=\sum_{i=1}^{n}\sum_{j=1}^{n}c(i,j)
+\]
 
-## 14. Kết luận
+với \(c(i,j)\) là chi phí của lần gọi tại cặp chỉ số đó.
 
-Hai vòng lặp lồng nhau không tự động tạo ra thời gian `Θ(n²)`. Bậc thời gian phụ thuộc số lần vòng trong thực sự chạy ở mỗi lượt vòng ngoài, vị trí khởi tạo và cập nhật biến, điều kiện dừng, cùng chi phí của phần thân. Có thể gặp `Θ(n)` khi vòng trong có giới hạn cố định hoặc dùng chung trạng thái; `Θ(n log n)` khi vòng trong giảm theo tỷ lệ và được đặt lại ở mỗi lượt; `Θ(n²)` khi tổng số cặp chỉ số có bậc hai; và những bậc khác khi giới hạn phụ thuộc vào chỉ số.
+## 10. Bảng so sánh các trường hợp thường gặp
 
-Muốn phân tích chắc chắn, hãy mô tả số lần lặp bằng một tổng, giải tổng đó và phân biệt rõ trường hợp tốt nhất, xấu nhất hoặc trung bình. Cấu trúc lồng nhau là manh mối để lập mô hình; phép đếm thao tác mới là cơ sở cho kết luận độ phức tạp.
+Giả sử vòng ngoài chạy từ 1 đến \(n\), thân có chi phí hằng số và biến vòng trong được đặt lại đúng như thể hiện:
+
+| Dạng vòng trong | Số lượt mỗi lần ngoài | Tổng số lượt | Độ phức tạp |
+|---|---:|---:|---|
+| \(j=1,\ldots,3\) | 3 | \(3n\) | \(\Theta(n)\) |
+| \(j=1,\ldots,\log n\) | \(\Theta(\log n)\) | \(\Theta(n\log n)\) | \(\Theta(n\log n)\) |
+| \(j=1,\ldots,i\) | \(i\) | \(n(n+1)/2\) | \(\Theta(n^2)\) |
+| \(j=1,\ldots,n\) | \(n\) | \(n^2\) | \(\Theta(n^2)\) |
+| \(j=1,\ldots,i^2\) | \(i^2\) | \(\sum i^2\) | \(\Theta(n^3)\) |
+| \(j=1,\ldots,\lfloor n/i\rfloor\) | \(\lfloor n/i\rfloor\) | \(\Theta(n\log n)\) | \(\Theta(n\log n)\) |
+| Một biến \(j\) dùng chung, không đặt lại | Tổng cộng tối đa \(n\) lượt | \(\Theta(n)\) | \(\Theta(n)\) |
+
+Bảng chỉ áp dụng với giả định cận và chi phí đã nêu. Nếu thân không có chi phí hằng số hoặc có dừng sớm, cần điều chỉnh tổng.
+
+## 11. Cận trên và cận chặt là hai kết luận khác nhau
+
+Giả sử vòng ngoài chạy không quá \(n\) lần và vòng trong chạy không quá \(n\) lần ở mỗi lượt ngoài. Với thân chi phí hằng số, ta có thể kết luận:
+
+\[
+T(n)=O(n^2)
+\]
+
+Nhưng không thể tự động kết luận:
+
+\[
+T(n)=\Theta(n^2)
+\]
+
+Để có \(\Theta(n^2)\), cần chứng minh có ít nhất một hằng số nhân với \(n^2\) lượt thực hiện khi \(n\) đủ lớn. Chẳng hạn, nếu mỗi lượt ngoài có ít nhất \(n/2\) lượt trong ở ít nhất \(n/2\) lượt ngoài, thì tổng có cận dưới \(\Omega(n^2)\).
+
+Ngược lại, nếu vòng trong chỉ chạy tối đa một số hằng số lượt, tổng chỉ có bậc tuyến tính dù cận trên thô \(O(n^2)\) vẫn đúng.
+
+### 11.1. Ví dụ cận trên đúng nhưng không chặt
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to floor(log2(n)):
+            work()
+
+Vì \(\log n\leq n\) với \(n\) đủ lớn, có thể nói \(T(n)=O(n^2)\). Nhưng đếm chính xác hơn:
+
+\[
+T(n)=n\lfloor\log_2 n\rfloor
+=\Theta(n\log n)
+\]
+
+Cận \(O(n^2)\) không sai, nhưng không mô tả đúng tốc độ tăng trưởng chặt của thuật toán.
+
+### 11.2. Ví dụ cần cận dưới
+
+Với vòng lặp tam giác \(j=1,\ldots,i\), cận trên:
+
+\[
+T(n)\leq n\cdot n=n^2
+\]
+
+Cận dưới có thể lấy nửa cuối lượt ngoài. Với \(i\geq n/2\), vòng trong chạy ít nhất \(n/2\) lượt; có khoảng \(n/2\) lượt ngoài như vậy. Do đó:
+
+\[
+T(n)\geq \frac n2\cdot\frac n2
+=\frac{n^2}{4}
+\]
+
+Vì có cả cận trên \(O(n^2)\) và cận dưới \(\Omega(n^2)\), ta kết luận \(\Theta(n^2)\).
+
+## 12. Phân tích vòng lặp while và vòng lặp lồng hỗn hợp
+
+Không phải vòng lặp nào cũng có cận dạng for rõ ràng. Với while, cần phân tích số lần cập nhật trạng thái cho đến khi điều kiện sai.
+
+### 12.1. Vòng trong nhân đôi
+
+    for i = 1 to n:
+        j = 1
+        while j <= n:
+            work()
+            j = 2 * j
+
+Mỗi lần ngoài có \(\lfloor\log_2 n\rfloor+1\) lượt trong. Tổng là \(\Theta(n\log n)\).
+
+### 12.2. Vòng trong tăng cộng nhưng cận là căn bậc hai
+
+    for i = 1 to n:
+        j = 0
+        while j * j < n:
+            work()
+            j = j + 1
+
+Vòng while chạy khoảng \(\sqrt n\) lượt ở mỗi lần ngoài. Tổng:
+
+\[
+T(n)=\Theta(n\sqrt n)
+\]
+
+Hai tầng lặp không tạo ra \(n^2\) vì vòng trong chỉ chạy \(\Theta(\sqrt n)\) lượt.
+
+### 12.3. Vòng trong giảm theo số còn lại
+
+    for i = 1 to n:
+        j = n
+        while j > 0:
+            work()
+            j = j - i
+
+Với một \(i\) cố định, vòng trong chạy khoảng \(\lceil n/i\rceil\) lượt. Tổng:
+
+\[
+T(n)=\sum_{i=1}^{n}\left\lceil\frac ni\right\rceil
+=\Theta(n\log n)
+\]
+
+Cần tính số lượt thực tế theo bước nhảy \(i\), không thể xem vòng while luôn chạy \(n\) lần.
+
+## 13. Cách đọc mã để tránh suy luận sai
+
+Khi đọc một đoạn mã có hai vòng lặp lồng nhau, hãy chú ý những chi tiết sau:
+
+**Vị trí khởi tạo biến trong.** Nếu biến được đặt lại ở đầu mỗi lượt ngoài, vòng trong có thể chạy lại từ đầu. Nếu biến được khởi tạo bên ngoài, tổng số lượt có thể chỉ bị giới hạn một lần.
+
+**Cận trên và cận dưới.** Cận có thể là \(n\), \(i\), \(n-i\), \(n/i\), \(\log n\), \(i^2\) hoặc một biểu thức theo dữ liệu.
+
+**Bước nhảy.** Tăng 1, tăng gấp đôi, giảm một nửa hoặc tăng theo \(i\) tạo ra số lượt rất khác nhau.
+
+**Điều kiện dừng sớm.** break, return và điều kiện phụ thuộc dữ liệu có thể làm số lượt thực tế nhỏ hơn cận tối đa.
+
+**Phạm vi của lệnh điều khiển.** break thường chỉ thoát vòng gần nhất; return có thể kết thúc cả hàm. continue bỏ phần còn lại của lượt hiện tại nhưng vẫn quay lại kiểm tra vòng lặp.
+
+**Chi phí thân.** Một lần gọi hàm, tìm kiếm hoặc thao tác trên cấu trúc dữ liệu có thể không phải \(O(1)\).
+
+**Loại bảo đảm.** Cần biết đang đếm trường hợp xấu nhất, tốt nhất, trung bình hay kỳ vọng. Một đường chạy nhanh không chứng minh trường hợp xấu nhất cũng nhanh.
+
+## 14. Quy trình phân tích có thể áp dụng cho mọi đoạn mã
+
+Có thể dùng quy trình sau khi cần xác định độ phức tạp của hai vòng lặp lồng nhau:
+
+1. **Xác định biến kích thước đầu vào.** Ghi rõ \(n\) là số phần tử, số đỉnh, độ dài chuỗi hay một đại lượng khác.
+2. **Đếm lượt vòng ngoài.** Tìm số lượt chính xác hoặc cận theo \(n\).
+3. **Theo dõi biến vòng trong.** Kiểm tra biến được khởi tạo ở đâu, có đặt lại không và được cập nhật thế nào.
+4. **Tính số lượt vòng trong cho từng lượt ngoài.** Viết \(K_i\), không mặc định \(K_i=n\).
+5. **Lập tổng.** Nếu thân có chi phí hằng số, dùng \(\sum_i K_i\). Nếu không, dùng tổng chi phí theo từng lần thực hiện.
+6. **Xử lý nhánh và dừng sớm.** Chọn đường thực thi phù hợp với loại phân tích cần làm.
+7. **Tìm cận trên.** Dùng bất đẳng thức hoặc tổng đã biết để chặn số thao tác.
+8. **Tìm cận dưới nếu cần \(\Theta\).** Chứng minh một tập đủ lớn các lượt thực sự xảy ra.
+9. **Kiểm tra chi phí điều khiển và trường hợp biên.** Tính lần kiểm tra điều kiện, vòng rỗng, bước nhảy và kích thước nhỏ.
+10. **Viết kết luận đúng mức.** Nếu chỉ có cận trên, ghi O; chỉ ghi \(\Theta\) khi có cả cận trên và cận dưới cùng bậc.
+
+Quy trình này thay thế cách đếm bằng số tầng cú pháp bằng một phép phân tích có thể kiểm tra từng bước.
+
+## 15. Bài tập tự kiểm tra
+
+### Bài 1: Vòng trong hằng số
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to 5:
+            work()
+
+Hãy xác định số lần gọi work và độ phức tạp.
+
+**Đáp án tham khảo:**
+
+\[
+T(n)=5n=\Theta(n)
+\]
+
+### Bài 2: Vòng trong logarit
+
+Xét:
+
+    for i = 1 to n:
+        j = 1
+        while j < n:
+            work()
+            j = 2 * j
+
+Hãy xác định tổng số lượt.
+
+**Đáp án tham khảo:** Mỗi lượt ngoài, j nhân đôi cho đến khi đạt ít nhất n, nên vòng trong có \(\Theta(\log n)\) lượt. Tổng là \(\Theta(n\log n)\).
+
+### Bài 3: Vòng trong tam giác
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to i:
+            work()
+
+Hãy lập tổng và chứng minh cận chặt.
+
+**Đáp án tham khảo:**
+
+\[
+T(n)=\sum_{i=1}^{n}i
+=\frac{n(n+1)}2
+=\Theta(n^2)
+\]
+
+### Bài 4: Vòng trong có cận bình phương
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to i * i:
+            work()
+
+Vì sao kết quả là bậc ba dù chỉ có hai vòng lặp?
+
+**Đáp án tham khảo:** Vòng trong chạy \(i^2\) lần tại lượt ngoài i. Tổng là \(\sum_{i=1}^{n}i^2=\Theta(n^3)\).
+
+### Bài 5: Biến điều khiển dùng chung
+
+Xét:
+
+    j = 0
+    for i = 1 to n:
+        while j < n:
+            work()
+            j = j + 1
+
+Vòng trong có được thực hiện n lần ở mỗi lượt ngoài không?
+
+**Đáp án tham khảo:** Không. j chỉ được khởi tạo một lần trước vòng ngoài. Vòng while chạy tổng cộng n lần ở lượt ngoài đầu tiên, sau đó điều kiện sai. Tổng thời gian là \(\Theta(n)\).
+
+### Bài 6: Cận nghịch đảo
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to floor(n / i):
+            work()
+
+Hãy xác định độ phức tạp và giải thích vì sao cận \(O(n^2)\) chưa chặt.
+
+**Đáp án tham khảo:**
+
+\[
+T(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor
+=\Theta(n\log n)
+\]
+
+Cận \(O(n^2)\) lấy số lượt tối đa n nhân n lượt ngoài, nhưng không tính việc cận trong giảm theo \(1/i\).
+
+### Bài 7: Chi phí thân không hằng số
+
+Hai vòng lặp đều chạy n lượt. Mỗi lần gọi thân thực hiện một thao tác có chi phí \(\Theta(n)\). Hãy xác định tổng thời gian.
+
+**Đáp án tham khảo:** Có \(n^2\) lần gọi thân, mỗi lần tốn \(\Theta(n)\). Tổng là \(\Theta(n^3)\).
+
+### Bài 8: Điều kiện dừng sớm
+
+Một vòng lặp ngoài chạy n lượt. Ở mỗi lượt, vòng trong có thể chạy tối đa n lần nhưng luôn gặp điều kiện break ngay ở lượt đầu. Với thân chi phí hằng số, thời gian là bao nhiêu?
+
+**Đáp án tham khảo:** Mỗi lượt ngoài chỉ có một lượt thân vòng trong, nên tổng là \(\Theta(n)\). Cận \(O(n^2)\) vẫn là cận trên nhưng không chặt. Nếu điều kiện break không luôn đúng mà phụ thuộc dữ liệu, phải phân tích theo loại bảo đảm yêu cầu.
+
+## 16. Ghi nhớ
+
+Hai vòng lặp lồng nhau không mặc nhiên có độ phức tạp bậc hai. Kết quả phụ thuộc số lượt thực tế của vòng ngoài, số lượt vòng trong ở từng lượt ngoài, việc biến điều khiển có được đặt lại hay không, các điều kiện dừng sớm và chi phí của thân vòng lặp.
+
+Nếu mỗi lượt ngoài thực hiện \(\Theta(n)\) lượt trong và thân có chi phí hằng số, tổng là \(\Theta(n^2)\). Nếu vòng trong chạy hằng số lượt, tổng có thể là \(\Theta(n)\); nếu chạy \(\Theta(\log n)\) lượt, tổng có thể là \(\Theta(n\log n)\); nếu cận trong là \(i^2\), tổng có thể là \(\Theta(n^3)\). Hãy lập tổng theo từng lượt ngoài, tính đúng chi phí thân và chứng minh cận trên, cận dưới cần thiết trước khi kết luận độ phức tạp.

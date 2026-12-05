@@ -1,410 +1,492 @@
 # Đo chi phí khóa trước khi chọn ReadWriteLock
 
-## 1. Nhiều lần đọc không tự bảo đảm nhanh hơn
+## 1. ReadWriteLock không tự động nhanh hơn khóa độc quyền
 
-ReadWriteLock cho phép các reader cùng giữ khóa đọc, còn writer phải độc quyền. Khả năng đồng thời này có thể hữu ích, nhưng bản thân việc quản lý khóa đọc-ghi cũng có chi phí.
+`ReadWriteLock` cho phép nhiều thread cùng giữ read lock, trong khi write lock cần quyền truy cập độc quyền. Mô hình này có vẻ hấp dẫn với dữ liệu được đọc thường xuyên và cập nhật ít. Tuy nhiên, thêm một loại khóa cũng thêm chi phí quản lý trạng thái, tranh chấp bộ nhớ và phối hợp giữa reader với writer.
 
-Nếu mỗi lần đọc chỉ lấy một trường trong vài thao tác, phần tiết kiệm nhờ reader chạy cùng nhau có thể nhỏ hơn chi phí xin và nhả khóa. Nếu vùng đọc dài hơn, nhiều reader thực sự có thể chồng lấp công việc và tạo lợi ích rõ hơn.
+Vì vậy, không nên chọn `ReadWriteLock` chỉ vì tỷ lệ đọc cao. Cần đo trên workload gần với ứng dụng thật, so sánh với các lựa chọn có cùng ngữ nghĩa và đánh giá cả throughput lẫn latency.
 
-Do đó, câu hỏi cần kiểm tra là:
+Một read lock có thể đắt hơn synchronized hoặc ReentrantLock trong các tình huống ít tranh chấp, vì mỗi lần đọc vẫn phải tham gia giao thức quản lý reader. Khi nhiều reader cùng cập nhật trạng thái khóa, cache line chứa trạng thái đồng bộ có thể trở thành điểm tranh chấp. Nếu critical section rất ngắn, chi phí khóa có thể lớn hơn thời gian bảo vệ dữ liệu.
 
-> Với công việc, phần cứng và mức tranh chấp của ứng dụng này, khóa đọc-ghi có giúp đạt mục tiêu tốt hơn phương án đơn giản hơn không?
+Ngược lại, khi nhiều thread đọc cùng một cấu trúc dữ liệu trong thời gian đủ dài, khả năng đọc song song có thể bù lại overhead. Writer vẫn cần độc quyền và có thể phải chờ các reader hiện tại hoàn tất.
 
-Không có quy tắc “đọc chiếm 90% thì luôn dùng ReentrantReadWriteLock”.
+Bài thuộc chương **ReadWriteLock** của module `JAVA_VERSION_JAVA5`. Module hệ thống hóa các nền tảng Java 5 còn được dùng trong Java hiện đại, bao gồm collections, concurrency, lock và Java Memory Model. Nội dung tập trung vào phương pháp đo chi phí và chọn khóa dựa trên bằng chứng.
 
-Tài liệu [ReadWriteLock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReadWriteLock.html) cũng chỉ ra sự phụ thuộc vào tần suất đọc/ghi, độ dài thao tác và tranh chấp, cùng nhu cầu đo đạc thực tế.
+## 2. Hiểu workload trước khi đo
 
-## 2. Đo chi phí nào?
+Một benchmark chỉ có ý nghĩa khi mô tả đúng công việc ứng dụng thực hiện. Trước khi viết benchmark, hãy xác định ít nhất các yếu tố sau.
 
-Một lần truy cập có thể gồm nhiều phần:
+| Yếu tố | Câu hỏi cần trả lời | Ảnh hưởng tới lựa chọn |
+| --- | --- | --- |
+| Tỷ lệ đọc/ghi | Bao nhiêu phần trăm thao tác đọc và ghi? | ReadWriteLock có lợi thế tiềm năng khi đọc chiếm ưu thế |
+| Số thread đồng thời | Có bao nhiêu reader và writer cùng hoạt động? | Tranh chấp tăng theo mức đồng thời |
+| Thời gian critical section | Mỗi thao tác giữ khóa trong bao lâu? | Section quá ngắn có thể khiến overhead khóa chiếm phần lớn thời gian |
+| Chi phí công việc bên trong | Có tính toán, truy cập bộ nhớ hay I/O? | I/O trong khóa thường kéo dài thời gian chặn các thread khác |
+| Kích thước dữ liệu | Dữ liệu nhỏ hay lớn, có locality tốt không? | Cache, cấp phát và chi phí truy cập có thể chi phối kết quả |
+| Mẫu truy cập | Mọi thread cùng một key hay phân tán nhiều key? | Một khóa toàn cục có thể tạo contention không cần thiết |
+| Yêu cầu latency | Chỉ cần throughput hay phải giữ p95/p99 thấp? | Throughput cao vẫn có thể đi kèm thời gian chờ đuôi lớn |
+| Công bằng | Writer có được phép chờ lâu khi reader liên tục tới không? | Fairness ảnh hưởng thứ tự chờ và throughput |
 
-```text
-Chờ được chạy trên CPU
-    -> xin khóa
-    -> có thể chờ khóa
-    -> thực hiện công việc trong vùng bảo vệ
-    -> nhả khóa
-    -> xử lý ngoài khóa
-```
+### 2.1. Tỷ lệ đọc/ghi không phải yếu tố duy nhất
 
-Ba đại lượng không nên gộp lại:
+Có thể bắt đầu với một số kịch bản:
 
-| Đại lượng | Ý nghĩa |
-|---|---|
-| Chi phí xin/nhả khi ít tranh chấp | Phần quản lý khóa trong điều kiện đơn giản |
-| Thời gian đợi có quyền vào | Hậu quả tranh chấp và cách điều phối |
-| Thời gian xử lý toàn thao tác | Điều ứng dụng thường cần đáp ứng |
+- 99% đọc, 1% ghi.
+- 90% đọc, 10% ghi.
+- 70% đọc, 30% ghi.
+- 50% đọc, 50% ghi.
+- 10% đọc, 90% ghi.
 
-Một phép đo “nhiều thao tác mỗi giây” có thể cho thấy thông lượng tốt nhưng che việc writer chờ rất lâu. Ngược lại, đo một vòng lock/unlock không có công việc bên trong không thể dự đoán đầy đủ hiệu năng tra cứu dữ liệu thật.
+Các tỷ lệ này là điểm bắt đầu để khảo sát, không phải ngưỡng quyết định phổ quát. Một workload 99% đọc nhưng mỗi lần đọc chỉ lấy một trường rất nhanh có thể không hưởng lợi từ ReadWriteLock. Một workload 70% đọc với mỗi lượt đọc duyệt cấu trúc dữ liệu lớn có thể có kết quả khác.
 
-Mục tiêu cần được xác định trước: tăng thông lượng, giảm độ trễ đọc, giữ độ trễ cập nhật hay hạn chế tài nguyên.
+Cũng cần kiểm tra phân bố truy cập. Nếu mọi thread tập trung vào cùng một đối tượng hoặc key, contention khác với trường hợp mỗi thread truy cập một vùng dữ liệu độc lập.
 
-## 3. Đặt các phương án cạnh nhau với cùng yêu cầu đúng
+### 2.2. Đo thời gian giữ khóa, không chỉ thời gian của phương thức
 
-Ít nhất cần có một phương án đối chiếu rõ:
+Một phương thức có thể mất 10 ms nhưng chỉ giữ lock 100 µs; phần còn lại là xử lý bên ngoài critical section. Ngược lại, một phương thức mất 200 µs và giữ lock trong toàn bộ thời gian đó có thể chặn writer hoặc reader khác đáng kể.
 
-- Khóa loại trừ như ReentrantLock hoặc synchronized.
-- ReentrantReadWriteLock với read lock cho đọc và write lock cho cập nhật.
-- Nếu phù hợp yêu cầu: bản chụp bất biến hoặc cấu trúc đồng thời có API thích hợp.
+Hãy phân biệt:
 
-Không so một phương án bảo vệ đầy đủ dữ liệu với phương án bỏ khóa rồi gọi phần chênh lệch là “chi phí không cần thiết”. Phương án nhanh nhưng có data race không thay thế hợp lệ.
+- **Wait time:** thời gian thread chờ lấy lock.
+- **Hold time:** thời gian thread giữ lock.
+- **Operation latency:** tổng thời gian từ lúc bắt đầu thao tác đến khi hoàn tất.
+- **Throughput:** số thao tác hoàn tất trên một đơn vị thời gian.
 
-Hai phương án phải làm công việc tương đương:
+Nếu chỉ đo tổng latency, bạn chưa biết độ trễ đến từ chờ khóa, công việc bên trong critical section hay phần xử lý còn lại.
 
-- Cùng dữ liệu và kích thước.
-- Cùng phạm vi nhất quán.
-- Cùng thao tác đọc và ghi.
-- Cùng điều kiện thực thi, trừ đặc tính đang chủ động khảo sát.
+Không đặt log hoặc `System.out.println` trong vùng benchmark. I/O console có thể lấn át chi phí khóa và làm sai kết luận.
 
-Nếu một phương án trả bản sao còn phương án kia trả tham chiếu nội bộ, cần xét cả sự khác nhau về cam kết dữ liệu trước khi đọc số đo.
+## 3. Các lựa chọn cần đưa vào phép so sánh
 
-## 4. Những yếu tố phải thay đổi trong phép đo
+Không nên chỉ so ReadWriteLock với một cách triển khai duy nhất. Tùy semantics của dữ liệu, các lựa chọn hiện hành có thể gồm:
 
-| Yếu tố | Vì sao ảnh hưởng kết quả? |
-|---|---|
-| Độ dài vùng đọc | Reader cùng vào có hữu ích hơn khi có đủ công việc |
-| Độ dài vùng ghi | Writer giữ độc quyền lâu làm reader chờ |
-| Số reader và writer | Quyết định mức tranh chấp, không chỉ tỷ lệ phần trăm dự kiến |
-| Kích thước dữ liệu | Ảnh hưởng bộ nhớ đệm CPU, thời gian quét hoặc tra cứu |
-| Fairness | Đánh đổi thứ tự chờ và thông lượng |
-| Số lõi, giới hạn CPU của môi trường | Giới hạn khả năng chạy thực sự đồng thời |
-| Tải nền và cơ chế tiết kiệm điện | Có thể làm phép đo dao động |
-| Mô hình truy cập | Đợt ghi dồn, reader liên tục, điểm dữ liệu nóng |
+| Cách đồng bộ | Đặc điểm | Khi nên đưa vào benchmark |
+| --- | --- | --- |
+| `synchronized` | Khóa độc quyền tích hợp trong ngôn ngữ | Baseline đơn giản cho critical section ngắn |
+| `ReentrantLock` | Khóa độc quyền với API `Lock`, hỗ trợ tryLock, interruptible acquisition và Condition | Khi ứng dụng cần các khả năng điều khiển của Lock |
+| `ReentrantReadWriteLock` | Nhiều reader hoặc một writer | Khi workload có nhiều đọc đồng thời và ghi tương đối ít |
+| `ConcurrentHashMap` | Cấu trúc map hỗ trợ truy cập đồng thời theo hợp đồng riêng | Khi bài toán thực sự là thao tác map và không cần một invariant nhiều bước được bảo vệ bởi khóa toàn cục |
+| `StampedLock` | Read/write lock có optimistic read và lock stamp | Khi có thể xác thực optimistic read và chấp nhận mô hình API phức tạp hơn |
 
-Tỷ lệ **số luồng** không phải tỷ lệ **số thao tác đã hoàn tất**. Bảy reader và một writer không bảo đảm chính xác 87,5% thao tác là đọc: một loại thao tác có thể nhanh hơn nhiều loại còn lại.
+Các lựa chọn này không luôn thay thế trực tiếp cho nhau. Ví dụ, `ConcurrentHashMap` không tự bảo vệ một invariant trải qua nhiều key hoặc nhiều đối tượng. Benchmark phải giữ nguyên tính đúng đắn của thao tác, không được bỏ đồng bộ chỉ để tạo một con số nhanh hơn.
 
-Cần đọc các số đo thành phần và xem tải ấy có đại diện cho ứng dụng không.
+### 3.1. Baseline phải có cùng ngữ nghĩa
 
-## 5. Vì sao không chỉ tự viết một vòng lặp nanoTime?
+Giả sử dữ liệu là một map được chia sẻ. Khi so sánh `synchronized`, `ReentrantLock` và `ReentrantReadWriteLock`, cả ba phiên bản phải:
 
-Các lỗi phổ biến của phép đo nhỏ tự viết:
+- Bảo vệ cùng dữ liệu.
+- Thực hiện cùng thao tác đọc và ghi.
+- Dùng cùng số reader/writer.
+- Có cùng cách khởi tạo và trạng thái dữ liệu.
+- Trả về hoặc tiêu thụ kết quả để JIT không thể loại bỏ công việc.
+- Không thêm logging, cấp phát hoặc I/O khác nhau giữa các biến thể.
 
-- Chưa có giai đoạn làm nóng nên trộn thời gian khởi động và tối ưu JIT.
-- Không dùng kết quả, khiến một phần công việc có thể bị tối ưu bỏ.
-- Dữ liệu không được chia sẻ giữa các luồng nên không có tranh chấp cần đo.
-- Mọi reader và writer chạy lần lượt thay vì đồng thời.
-- Print log trong mỗi lần truy cập nên chủ yếu đo I/O.
-- Tạo Thread, pool hoặc dữ liệu trong vùng tính thời gian dù đó không phải thao tác cần khảo sát.
-- Tự thêm vòng lặp khổng lồ rồi chia thời gian mà không xét tối ưu giữa các vòng.
-- Chỉ chạy một lần và coi khác biệt nhỏ là kết luận.
+Nếu một phiên bản dùng khóa độc quyền để bảo vệ `HashMap` còn phiên bản khác đọc `HashMap` không khóa, phép so sánh không hợp lệ vì semantics đã khác.
 
-System.nanoTime hữu ích cho đo khoảng thời gian, nhưng không tự tạo một thiết kế benchmark đúng. Đo trực tiếp cũng có chi phí riêng, đặc biệt với thao tác rất ngắn.
+### 3.2. Không mặc định ReadWriteLock phù hợp với mọi cấu trúc
 
-Có thể dùng **JMH** cho phép đo nhỏ trên JVM. JMH cung cấp cơ chế tổ chức lượt chạy, warmup, đo và tiến trình fork; người viết vẫn phải xây workload đúng.
+Nếu dữ liệu có thể được biểu diễn bằng object bất biến và thay thế bằng snapshot mới, mô hình công bố snapshot có thể giảm nhu cầu khóa đọc. Nếu bài toán là map đồng thời theo key, `ConcurrentHashMap` có thể phù hợp hơn. Nếu critical section ngắn và contention thấp, khóa độc quyền đơn giản thường dễ suy luận và có thể nhanh hơn.
 
-Các ví dụ chính thức của OpenJDK giải thích [nhóm luồng bất đối xứng](https://raw.githubusercontent.com/openjdk/jmh/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_15_Asymmetric.java) và [bẫy vòng lặp trong benchmark](https://raw.githubusercontent.com/openjdk/jmh/master/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_11_Loops.java).
+Hãy đo lựa chọn thực sự phù hợp với mô hình dữ liệu, thay vì biến benchmark thành cuộc đua giữa các API có semantics khác nhau.
 
-## 6. Ví dụ JMH: cùng một phép đọc dưới hai loại khóa
+## 4. Những chi phí riêng của ReadWriteLock
 
-Ví dụ so sánh:
+### 4.1. Quản lý reader vẫn là công việc đồng bộ
 
-- Một ReentrantLock bảo vệ cả đọc lẫn ghi.
-- Một ReentrantReadWriteLock cho đọc đồng thời và ghi độc quyền.
+Nhiều reader có thể cùng giữ read lock, nhưng mỗi lần acquire/release vẫn cần cập nhật hoặc kiểm tra trạng thái khóa. Khi có rất nhiều reader trên nhiều core, thao tác cập nhật trạng thái chung có thể gây cache-coherence traffic.
 
-Mỗi lần đọc quét toàn bộ mảng và trả tổng. Mỗi lần ghi tăng phần tử đầu tiên. Cả hai phương án có cùng công việc và giá trị khởi tạo.
+Do đó, "nhiều reader cùng chạy" không đồng nghĩa "read lock miễn phí". Nếu thao tác đọc chỉ là một phép lấy trường đơn giản, chi phí quản lý lock có thể lớn hơn công việc được bảo vệ.
 
-Tham số size thay đổi lượng công việc đọc. Tham số fair áp dụng cùng lựa chọn công bằng cho hai loại khóa.
+### 4.2. Writer phải chờ reader và reader phải chờ writer
 
-### Cấu trúc dự án riêng
+Write lock là độc quyền. Khi writer cần cập nhật, nó phải đợi các reader đang giữ read lock kết thúc. Trong thời gian writer giữ write lock, reader mới cũng không thể tiến hành đọc qua read lock.
 
-Đây là ví dụ độc lập, không thêm vào mã nghiệp vụ đang chạy:
+Nếu critical section của reader kéo dài, writer latency có thể tăng. Nếu writer thường xuyên tới, reader throughput và latency cũng có thể suy giảm.
 
-```text
-read-write-lock-measurement/
-├── pom.xml
-└── src/main/java/demo/LockCostBenchmark.java
-```
+### 4.3. Fairness có thể đổi throughput và thời gian chờ
 
-Cần JDK 17+ và Maven. Lần build đầu cần truy cập kho Maven công khai để tải phụ thuộc. Các phiên bản trong pom được ghim để tái lập cấu hình ví dụ, không phải khẳng định đó là mọi phiên bản mới nhất.
-
-Nội dung **pom.xml**:
-
-```xml
-<project xmlns="http://maven.apache.org/POM/4.0.0"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
-  <modelVersion>4.0.0</modelVersion>
-  <groupId>demo</groupId>
-  <artifactId>read-write-lock-measurement</artifactId>
-  <version>1.0</version>
-  <properties>
-    <maven.compiler.release>17</maven.compiler.release>
-    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <jmh.version>1.37</jmh.version>
-  </properties>
-  <dependencies>
-    <dependency>
-      <groupId>org.openjdk.jmh</groupId>
-      <artifactId>jmh-core</artifactId>
-      <version>${jmh.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>org.openjdk.jmh</groupId>
-      <artifactId>jmh-generator-annprocess</artifactId>
-      <version>${jmh.version}</version>
-      <scope>provided</scope>
-    </dependency>
-  </dependencies>
-  <build>
-    <finalName>benchmarks</finalName>
-    <plugins>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-compiler-plugin</artifactId>
-        <version>3.13.0</version>
-        <configuration>
-          <annotationProcessorPaths>
-            <path>
-              <groupId>org.openjdk.jmh</groupId>
-              <artifactId>jmh-generator-annprocess</artifactId>
-              <version>${jmh.version}</version>
-            </path>
-          </annotationProcessorPaths>
-        </configuration>
-      </plugin>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-shade-plugin</artifactId>
-        <version>3.5.3</version>
-        <executions>
-          <execution>
-            <phase>package</phase>
-            <goals><goal>shade</goal></goals>
-            <configuration>
-              <createDependencyReducedPom>false</createDependencyReducedPom>
-              <transformers>
-                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                  <mainClass>org.openjdk.jmh.Main</mainClass>
-                </transformer>
-              </transformers>
-            </configuration>
-          </execution>
-        </executions>
-      </plugin>
-    </plugins>
-  </build>
-</project>
-```
-
-Nội dung **src/main/java/demo/LockCostBenchmark.java**:
+`ReentrantReadWriteLock` có chế độ không công bằng mặc định và có thể tạo với chế độ công bằng:
 
 ```java
-package demo;
+ReadWriteLock nonFair =
+        new ReentrantReadWriteLock();
 
+ReadWriteLock fair =
+        new ReentrantReadWriteLock(true);
+```
+
+- Chế độ không công bằng thường có throughput tốt hơn, nhưng một reader hoặc writer có thể bị trì hoãn rất lâu trong tình huống cạnh tranh kéo dài.
+- Chế độ công bằng dùng chính sách gần theo thứ tự thread chờ lấy khóa. Nó có thể giảm nguy cơ một nhóm thread bị bỏ đói, nhưng thường làm giảm throughput.
+- Công bằng không phải bảo đảm thời gian chờ tối đa hoặc deadline cứng.
+- `tryLock()` không chờ vẫn có thể lấy lock ngay cả khi lock được cấu hình công bằng, nếu lock đang sẵn sàng.
+
+Nếu hệ thống có yêu cầu writer không được chờ quá lâu, hãy đo riêng writer wait time và tail latency. Đừng suy ra fairness chỉ từ throughput tổng.
+
+### 4.4. Read-to-write upgrade không phải thao tác chuyển đổi an toàn mặc định
+
+`ReentrantReadWriteLock` cho phép writer lấy read lock để downgrade: writer lấy write lock, sau đó lấy read lock rồi mới nhả write lock. Nhờ vậy, thread vẫn giữ quyền đọc khi writer khác chưa thể chen vào.
+
+Chiều ngược lại, đang giữ read lock rồi gọi `writeLock().lock()` để nâng cấp có thể deadlock vì thread đang giữ read lock ngăn writer lấy write lock, trong khi chính thread đó chờ write lock.
+
+Nếu cần cập nhật dựa trên dữ liệu đã đọc, có thể nhả read lock, lấy write lock rồi kiểm tra lại predicate/trạng thái trước khi ghi. Không giả định dữ liệu vẫn giữ nguyên trong khoảng giữa hai lần khóa.
+
+`StampedLock` có các thao tác chuyển đổi stamp riêng, nhưng đây là API khác với `ReadWriteLock`, không reentrant và cần dùng đúng hợp đồng của nó.
+
+## 5. Chọn công cụ benchmark phù hợp
+
+Microbenchmark JVM rất dễ đo sai do JIT compilation, dead-code elimination, warmup, garbage collection, CPU frequency scaling và tương tác giữa các thread.
+
+Với benchmark Java hiện đại, `Java Microbenchmark Harness (JMH)` là công cụ chuyên dụng nên cân nhắc. JMH không thuộc JDK và không phải API Java 5; nó là công cụ benchmark được dùng trong hệ sinh thái Java hiện đại. Có thể dùng JMH để đo các API concurrency từ Java 5 trên một JDK còn được hỗ trợ.
+
+JMH giúp tổ chức warmup, measurement, fork và đồng bộ benchmark thread. Nó không tự biến workload tổng hợp thành đại diện hoàn hảo cho production.
+
+### 5.1. Những khái niệm cần cấu hình
+
+| Thành phần | Mục đích |
+| --- | --- |
+| Warmup iterations | Cho JVM có thời gian biên dịch và ổn định hành vi |
+| Measurement iterations | Thu kết quả sau warmup |
+| Forks | Chạy benchmark trong JVM process riêng để giảm ảnh hưởng trạng thái JVM trước đó |
+| Thread groups | Mô phỏng số reader và writer trong một nhóm workload |
+| Benchmark mode | Đo throughput hoặc thời gian mỗi thao tác |
+| State scope | Xác định dữ liệu được chia sẻ giữa benchmark thread ở phạm vi nào |
+| Profiler | Quan sát allocation, GC, CPU hoặc các chỉ số phù hợp khác |
+
+Không lấy kết quả một lần chạy ngắn làm kết luận. Chạy nhiều fork, warmup và measurement đủ dài, giữ môi trường tương đương giữa các phiên bản.
+
+## 6. Ví dụ JMH: nhóm reader và writer dùng ReadWriteLock
+
+Ví dụ sau mô phỏng bảy reader và một writer cùng truy cập map. `Scope.Group` làm cho các thread trong cùng benchmark group dùng chung trạng thái.
+
+Tạo benchmark trong dự án JMH hiện đại:
+
+```java
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
-import org.openjdk.jmh.annotations.*;
+
+import org.openjdk.jmh.annotations.Benchmark;
+import org.openjdk.jmh.annotations.BenchmarkMode;
+import org.openjdk.jmh.annotations.Fork;
+import org.openjdk.jmh.annotations.Group;
+import org.openjdk.jmh.annotations.GroupThreads;
+import org.openjdk.jmh.annotations.Measurement;
+import org.openjdk.jmh.annotations.Mode;
+import org.openjdk.jmh.annotations.OutputTimeUnit;
+import org.openjdk.jmh.annotations.Scope;
+import org.openjdk.jmh.annotations.Setup;
+import org.openjdk.jmh.annotations.State;
+import org.openjdk.jmh.annotations.Warmup;
 
 @State(Scope.Group)
 @BenchmarkMode(Mode.Throughput)
-@OutputTimeUnit(TimeUnit.SECONDS)
-@Warmup(iterations = 3, time = 1)
-@Measurement(iterations = 5, time = 1)
-@Fork(2)
-public class LockCostBenchmark {
-    @Param({"16", "1024"})
-    public int size;
+@OutputTimeUnit(TimeUnit.MICROSECONDS)
+@Warmup(iterations = 5)
+@Measurement(iterations = 8)
+@Fork(3)
+public class ReadWriteLockBenchmark {
 
-    @Param({"false", "true"})
-    public boolean fair;
+    private final Map<Integer, Integer> data =
+            new HashMap<Integer, Integer>();
 
-    private long[] values;
-    private ReentrantLock mutex;
-    private ReentrantReadWriteLock readWrite;
+    private final ReadWriteLock rwLock =
+            new ReentrantReadWriteLock();
 
-    @Setup(Level.Trial)
-    public void initialize() {
-        values = new long[size];
-        for (int i = 0; i < size; i++) {
-            values[i] = i;
-        }
-        mutex = new ReentrantLock(fair);
-        readWrite = new ReentrantReadWriteLock(fair);
-    }
+    private final Lock readLock = rwLock.readLock();
+    private final Lock writeLock = rwLock.writeLock();
 
-    private long scan() {
-        long sum = 0;
-        for (long value : values) {
-            sum += value;
-        }
-        return sum;
+    @Setup
+    public void setup() {
+        data.put(Integer.valueOf(1), Integer.valueOf(0));
     }
 
     @Benchmark
-    @Group("mutex")
+    @Group("mixed")
     @GroupThreads(7)
-    public long mutexRead() {
-        mutex.lock();
+    public int read() {
+        readLock.lock();
         try {
-            return scan();
+            return data.get(Integer.valueOf(1)).intValue();
         } finally {
-            mutex.unlock();
+            readLock.unlock();
         }
     }
 
     @Benchmark
-    @Group("mutex")
+    @Group("mixed")
     @GroupThreads(1)
-    public long mutexWrite() {
-        mutex.lock();
+    public void write() {
+        writeLock.lock();
         try {
-            return ++values[0];
+            int current = data.get(Integer.valueOf(1)).intValue();
+            data.put(Integer.valueOf(1), Integer.valueOf(current + 1));
         } finally {
-            mutex.unlock();
-        }
-    }
-
-    @Benchmark
-    @Group("readWrite")
-    @GroupThreads(7)
-    public long sharedRead() {
-        readWrite.readLock().lock();
-        try {
-            return scan();
-        } finally {
-            readWrite.readLock().unlock();
-        }
-    }
-
-    @Benchmark
-    @Group("readWrite")
-    @GroupThreads(1)
-    public long exclusiveWrite() {
-        readWrite.writeLock().lock();
-        try {
-            return ++values[0];
-        } finally {
-            readWrite.writeLock().unlock();
+            writeLock.unlock();
         }
     }
 }
 ```
 
-### Những lựa chọn trong mã có ý nghĩa gì?
+Cách đọc ví dụ:
 
-- Scope.Group làm trạng thái được chia sẻ trong cùng nhóm reader/writer. Mỗi nhóm có trạng thái riêng, tránh vô tình đo các luồng không tranh chấp.
-- Group liên kết phương thức đọc và ghi thành một workload.
-- GroupThreads đặt bảy luồng đọc và một luồng ghi cho mỗi nhóm.
-- Mảng được tạo trong Setup, không tạo lại ở mỗi lần đo.
-- Giá trị đọc/ghi được trả về để JMH tiêu thụ kết quả.
-- Vòng lặp scan là công việc ứng dụng đang mô hình hóa, không phải vòng lặp thêm vào chỉ để lặp lock/unlock rồi tự chia thời gian.
-- Hai phương án được khảo sát ở các nhóm benchmark tương ứng, không dùng hai khóa khác nhau cùng bảo vệ một mảng được truy cập đồng thời ngoài giao thức.
+- Có bảy thread gọi benchmark `read` và một thread gọi benchmark `write` trong group `mixed`.
+- Reader cùng giữ read lock nên có thể chạy đồng thời.
+- Writer lấy write lock nên loại trừ reader và writer khác trong critical section.
+- `HashMap` chỉ được truy cập bên trong lock tương ứng.
+- Kết quả đọc được trả về để JMH sử dụng, tránh biến phép đọc thành công việc không có observable result.
 
-Đây là mô hình quét mảng, không phải bản sao của mọi kho cấu hình hoặc map. Phải thay bằng công việc đại diện trước khi dùng kết quả chọn kiến trúc thật.
+Tỷ lệ bảy reader trên một writer là tỷ lệ thread được cấu hình, **không phải cam kết chính xác rằng 87,5% số operation hoàn tất là đọc**. Tốc độ hoàn tất của từng phương thức phụ thuộc thời gian chờ và thời gian thực thi. Hãy ghi lại cấu hình thread group cùng kết quả benchmark để người đọc hiểu workload đã đo.
 
-## 7. Build và chạy
+### 6.1. So sánh với synchronized và ReentrantLock
 
-Từ thư mục chứa pom:
+Tạo các biến thể benchmark tương đương, chỉ thay cơ chế đồng bộ:
 
-```shell
-mvn clean package
-java -jar target/benchmarks.jar "demo.LockCostBenchmark.*" -t 8 -rf json -rff results.json
+- `synchronized`: cùng map và cùng critical section; cả reader lẫn writer vào cùng monitor.
+- `ReentrantLock`: cùng map; cả reader lẫn writer lấy cùng exclusive lock.
+- `ReentrantReadWriteLock`: reader lấy read lock, writer lấy write lock.
+
+Không thay đổi kích thước dữ liệu, logic đọc/ghi, số thread, warmup, fork hoặc benchmark mode giữa các biến thể. Nên đặt tên kết quả theo implementation và workload để tránh nhầm lẫn.
+
+Nếu muốn đánh giá fairness, so sánh `new ReentrantReadWriteLock(false)` và `new ReentrantReadWriteLock(true)` bằng cùng cấu hình thread group.
+
+### 6.2. Thay đổi workload thay vì chỉ thay lock
+
+Chạy nhiều cấu hình riêng:
+
+| Cấu hình | Reader | Writer | Mục tiêu |
+| --- | ---: | ---: | --- |
+| Read-heavy | 15 | 1 | Kiểm tra khả năng mở rộng khi đọc chiếm ưu thế |
+| Mixed | 7 | 1 | Quan sát nhóm đọc/ghi hỗn hợp |
+| Balanced | 4 | 4 | Đo cạnh tranh hai phía |
+| Write-heavy | 1 | 7 | Xác định overhead khi write lock được dùng thường xuyên |
+
+Đây là tỷ lệ thread, không phải tỷ lệ operation. Có thể thay đổi số thread, độ dài critical section và lượng công việc đọc/ghi để tạo các workload sát thực tế hơn.
+
+## 7. Đo throughput và latency cùng lúc
+
+Throughput cao cho biết hệ thống hoàn tất được nhiều thao tác hơn trong một đơn vị thời gian. Nhưng nó không nói đầy đủ một request riêng lẻ phải chờ bao lâu.
+
+Nên đo ít nhất:
+
+- **Throughput:** số thao tác hoàn tất mỗi giây hoặc mỗi đơn vị thời gian.
+- **Average latency:** thời gian trung bình mỗi thao tác; dễ bị các trường hợp chậm che khuất.
+- **Percentile latency:** p50, p95, p99 hoặc percentile phù hợp SLA.
+- **Writer wait time:** thời gian writer chờ lấy write lock.
+- **Reader wait time:** thời gian reader chờ read lock, đặc biệt khi writer cạnh tranh.
+- **Hold time:** thời gian giữ read/write lock.
+- **CPU utilization:** mức sử dụng CPU và khả năng có contention làm thread quay/chờ.
+- **Allocation và GC:** benchmark có tạo object không cần thiết hoặc gây áp lực bộ nhớ không.
+
+Trong JMH, chạy throughput mode và sample-time mode như các lần benchmark riêng để hiểu cả số operation lẫn phân bố thời gian. Với latency production, dùng telemetry hoặc profiler phù hợp và đo ở đúng ranh giới request; chi phí đo cũng phải được tính đến.
+
+### 7.1. Vì sao p99 quan trọng?
+
+Giả sử hai lựa chọn có kết quả:
+
+| Metric | Exclusive lock | ReadWriteLock |
+| --- | ---: | ---: |
+| Throughput | 100.000 op/s | 125.000 op/s |
+| p50 | 20 µs | 18 µs |
+| p99 | 2 ms | 15 ms |
+
+Các con số trên chỉ minh họa cách diễn giải, không phải kết quả benchmark thực tế. ReadWriteLock có throughput cao hơn nhưng p99 xấu hơn đáng kể. Nếu ứng dụng có deadline nghiêm ngặt, sự đánh đổi này có thể không chấp nhận được.
+
+Một benchmark chỉ báo cáo throughput có thể che giấu writer starvation hoặc tail latency tăng.
+
+### 7.2. Đo riêng reader và writer
+
+Kết quả tổng hợp có thể che khuất việc writer phải chờ lâu trong khi reader vẫn có throughput tốt. Nếu nghiệp vụ có cập nhật định kỳ quan trọng, hãy ghi riêng latency của writer.
+
+Tương tự, khi write lock xuất hiện thường xuyên, reader latency có thể tăng dù số reader lớn. Hãy xem xét phân bố thời gian chờ của cả hai nhóm.
+
+## 8. Critical section dài hay ngắn làm thay đổi kết quả
+
+ReadWriteLock có cơ hội phát huy tác dụng khi nhiều reader có đủ công việc để chạy song song. Nhưng critical section càng dài, writer càng có thể phải chờ các reader hoàn tất.
+
+Cần khảo sát ít nhất hai trường hợp:
+
+1. **Critical section ngắn:** đọc một trường hoặc tra cứu một entry. Overhead acquire/release có thể chiếm phần lớn chi phí.
+2. **Critical section dài:** duyệt một cấu trúc hoặc tính toán trên snapshot được bảo vệ. Khả năng nhiều reader cùng chạy có thể đem lại lợi ích rõ hơn, nhưng writer latency cũng tăng.
+
+Không thêm `Thread.sleep()` tùy tiện trong critical section để giả lập workload. Sleep thay đổi lịch thread theo cách không đại diện cho chi phí CPU và có thể phóng đại thời gian giữ khóa. Nếu ứng dụng thực sự có công việc chờ I/O, hãy đo đúng tình huống đó ở cấp tích hợp và cân nhắc đưa I/O ra ngoài vùng khóa.
+
+### 8.1. Không giữ lock khi gọi dịch vụ bên ngoài
+
+Mẫu rủi ro:
+
+```java
+readLock.lock();
+try {
+    return remoteService.fetchData();
+} finally {
+    readLock.unlock();
+}
 ```
 
-Trong ví dụ, một nhóm có tám luồng. Dùng -t 8 để khảo sát một nhóm chia sẻ trạng thái cho mỗi trường hợp; tăng thành bội số của tám có thể tạo nhiều nhóm độc lập, không tương đương dồn mọi luồng vào cùng một đối tượng khóa.
+Nếu lời gọi mạng chậm, reader giữ read lock lâu. Writer có thể phải chờ toàn bộ các lời gọi bên ngoài kết thúc. Nhiều reader cùng chờ I/O cũng không đảm bảo writer có thể tiến triển.
 
-Các annotation đặt:
+Một thiết kế thường tốt hơn là:
 
-- Ba lượt warmup, mỗi lượt một giây.
-- Năm lượt đo, mỗi lượt một giây.
-- Hai fork, chạy bằng các JVM riêng.
+1. Lấy lock để đọc hoặc sao chép dữ liệu cần thiết.
+2. Nhả lock.
+3. Thực hiện I/O bên ngoài.
+4. Nếu cần cập nhật trạng thái, lấy write lock và kiểm tra lại dữ liệu/predicate trước khi ghi.
 
-Đây là cấu hình khởi đầu. Thời gian đủ hay chưa phải được đánh giá qua độ ổn định và workload, không chỉ vì đã có annotation.
+Chỉ giữ khóa quanh phần truy cập trạng thái thực sự cần được bảo vệ.
 
-### Chạy kiểm tra nhanh khác phép đo dùng để kết luận
+## 9. Fair và non-fair: đo cả nguy cơ starvation
 
-Để kiểm tra dự án build và chạy được:
+Với `ReentrantReadWriteLock`, constructor cho phép chọn fairness:
 
-```shell
-java -jar target/benchmarks.jar "demo.LockCostBenchmark.*" -t 8 -wi 0 -i 1 -r 100ms -f 1 -p size=16 -p fair=false
+```java
+ReadWriteLock nonFair =
+        new ReentrantReadWriteLock(false);
+
+ReadWriteLock fair =
+        new ReentrantReadWriteLock(true);
 ```
 
-Lệnh này bỏ warmup và đo rất ngắn. Nó chỉ thích hợp kiểm tra đường chạy, **không dùng số của nó để kết luận loại khóa nào nhanh hơn**.
+Trong chế độ non-fair, throughput thường cao hơn vì scheduler khóa có thể cho thread mới lấy lock mà không phải tuân thủ gần theo thứ tự đến. Đổi lại, một số reader hoặc writer có thể bị trì hoãn rất lâu trong tình huống cạnh tranh.
 
-Đầu ra JMH có thông tin JDK, tham số, lượt chạy, điểm đo và đơn vị; kết quả số phụ thuộc máy và điều kiện thực thi nên không có một stdout số cố định áp dụng cho mọi người.
+Chế độ fair cố gắng xử lý theo thứ tự chờ gần FIFO hơn. Nó có thể giảm nguy cơ một nhóm thread bị bỏ đói, nhưng làm giảm cơ hội gom nhiều reader mới vào cùng đợt và thường giảm throughput.
 
-Không đưa một bảng số tưởng tượng làm kết quả kỳ vọng. Hãy giữ file JSON cùng thông tin môi trường thực tế của lần đo.
+Fairness không bảo đảm deadline và không loại bỏ mọi nguyên nhân starvation từ scheduler hoặc hệ điều hành. Đặc biệt, thao tác `tryLock()` không chờ có thể lấy lock ngay khi lock sẵn sàng, kể cả khi chế độ fair có thread đang đợi.
 
-## 8. Đọc kết quả mà không chọn nhầm
+## 10. Các lỗi làm benchmark khóa mất giá trị
 
-Ví dụ dùng Throughput với đơn vị thao tác/giây. Điểm lớn hơn nghĩa hoàn tất nhiều lần gọi benchmark hơn trong khoảng thời gian tương ứng.
+| Sai lầm | Vì sao kết quả sai lệch | Cách sửa |
+| --- | --- | --- |
+| Chỉ chạy một lần | JIT, GC và trạng thái máy có thể làm kết quả dao động | Dùng warmup, nhiều measurement và fork |
+| Đo bằng một vòng lặp `nanoTime()` đơn giản | Dễ bị dead-code elimination, warmup và scheduling ảnh hưởng | Dùng JMH hoặc harness có kiểm soát |
+| In log trong critical section | I/O lấn át chi phí khóa | Loại logging khỏi vùng đo |
+| Dùng workload khác nhau giữa các lock | Không còn so sánh cùng semantics | Giữ nguyên dữ liệu và logic |
+| Chỉ đo một thread | Không thể hiện lợi ích đọc song song hoặc contention | Tăng thread theo các kịch bản thực tế |
+| Chỉ đo một tỷ lệ đọc/ghi | Kết luận phụ thuộc một workload duy nhất | Thử nhiều tỷ lệ và phân bố truy cập |
+| Chỉ báo throughput | Bỏ qua writer latency và tail latency | Đo latency theo nhóm và percentile |
+| Dùng dữ liệu không được bảo vệ ở một biến thể | Benchmark không còn tương đương về tính đúng đắn | Bảo vệ mọi truy cập theo cùng invariant |
+| Tạo object ngẫu nhiên trong mỗi operation | Allocation/GC có thể chi phối kết quả | Tách chi phí tạo dữ liệu khỏi chi phí khóa nếu không thuộc workload |
+| Chỉ dùng critical section rỗng | Đo chủ yếu overhead khóa, không đại diện công việc thật | Đo cả thao tác thực tế và một micro-case đơn giản |
+| Dùng sleep để tạo critical section dài | Thay đổi scheduling và thời gian chờ không giống workload CPU/I/O | Dùng thao tác có chi phí đại diện |
+| Chỉ nhìn average | Các request chậm bị che khuất | Xem p95/p99 và writer wait time |
 
-Nhưng không chỉ nhìn điểm tổng của nhóm. Cần xem các kết quả thành phần cho reader và writer:
+## 11. Quy trình benchmark có thể lặp lại
 
-- Reader nhanh hơn nhưng writer gần như không tiến triển có đáp ứng yêu cầu cập nhật không?
-- Fairness làm writer đều hơn nhưng tổng throughput giảm có phù hợp mục tiêu không?
-- Mảng nhỏ có kết quả khác mảng lớn không?
-- Khác biệt có lặp lại qua fork và các lần chạy không?
-- Mức dao động hoặc khoảng sai số có khiến kết luận còn chưa chắc không?
+Một quy trình thực tế:
 
-Không lấy điểm tổng rồi gọi nghịch đảo là thời gian chờ của writer. Tổng thông lượng của nhóm hỗn hợp không trực tiếp cho biết phân vị độ trễ của từng thao tác.
+1. **Ghi workload hiện tại:** tỷ lệ đọc/ghi, số thread, kích thước dữ liệu, critical section và latency mục tiêu.
+2. **Chọn baseline:** thường bắt đầu với `synchronized` hoặc `ReentrantLock` nếu cần exclusive access.
+3. **Tạo biến thể ReadWriteLock:** chỉ thay cơ chế khóa, giữ nguyên semantics.
+4. **Chạy ma trận tải:** thay đổi tỷ lệ reader/writer, số thread và thời gian critical section.
+5. **Warmup và fork:** để giảm ảnh hưởng trạng thái JVM trước đó.
+6. **Thu metric:** throughput, latency percentile, reader/writer wait, CPU và GC.
+7. **Lặp lại trên môi trường tương đương:** cùng JDK, cấu hình JVM, CPU, container quota và dữ liệu.
+8. **Kiểm tra correctness:** xác nhận kết quả dữ liệu đúng khi có đọc/ghi đồng thời.
+9. **Thử ở staging/production có kiểm soát:** xác minh benchmark phản ánh workload thật.
+10. **Ghi lại quyết định:** nêu workload, số liệu, trade-off và điều kiện khiến quyết định cần xem xét lại.
 
-### Đây là so sánh thao tác, không tách được một hằng số chi phí khóa
+### 11.1. Cấu hình môi trường phải được ghi lại
 
-Thời gian khóa và công việc bên trong tương tác với bộ nhớ đệm, tranh chấp và lịch luồng. Không thể đơn giản trừ hai điểm throughput để nói “read lock tốn đúng X nano giây”.
+Một kết quả benchmark không có bối cảnh khó tái sử dụng. Ghi tối thiểu:
 
-Nếu cần khảo sát thành phần rất nhỏ, phải thiết kế phép đo riêng và kiểm soát các yếu tố tương ứng. Kết quả vẫn chỉ có ý nghĩa trong bối cảnh đã đo.
+- Phiên bản JDK và JVM flags liên quan.
+- CPU, số core/processor được JVM nhìn thấy và container CPU quota.
+- Hệ điều hành, kiến trúc và môi trường chạy.
+- Phiên bản JMH và benchmark source revision.
+- Số fork, warmup iteration, measurement iteration.
+- Số reader/writer, loại lock và fairness mode.
+- Kích thước dữ liệu, tỷ lệ đọc/ghi và cách tạo tải.
+- Metric và đơn vị được báo cáo.
 
-## 9. Đo độ trễ và tải thực bên cạnh throughput
+Khi nâng JDK hoặc chuyển môi trường chạy, hãy benchmark lại nếu hiệu năng khóa là yếu tố quan trọng. Không suy rộng một con số từ một máy sang mọi máy.
 
-Ứng dụng thường cần biết một cập nhật chờ lâu nhất ở mức nào hoặc reader có bị trễ khi đợt ghi tới không.
+## 12. Cách quyết định sau khi có số liệu
 
-Có thể mở rộng kế hoạch đo:
+Có thể dùng các nguyên tắc sau để đọc kết quả:
 
-1. Khảo sát chế độ thời gian của JMH phù hợp, hoặc một bài tải ứng dụng có thu nhận độ trễ.
-2. Tách reader và writer trong báo cáo.
-3. Đo cả lúc tải vừa phải lẫn gần bão hòa.
-4. Có trường hợp ghi dồn theo đợt, không chỉ một writer chạy đều.
-5. Theo dõi bộ nhớ, CPU và ảnh hưởng tới toàn bộ luồng xử lý.
+| Kết quả quan sát | Hướng quyết định |
+| --- | --- |
+| Exclusive lock nhanh tương đương và latency ổn định | Giữ giải pháp đơn giản hơn |
+| ReadWriteLock tăng throughput rõ rệt, reader/writer latency vẫn đạt yêu cầu | Có cơ sở cân nhắc ReadWriteLock |
+| ReadWriteLock tăng throughput nhưng writer p99 vượt SLA | Không chấp nhận nếu writer latency là yêu cầu bắt buộc; thử fairness hoặc thay thiết kế |
+| ReadWriteLock chậm hơn ở mọi workload thực tế | Không dùng nó cho đường xử lý đó |
+| Fair mode giảm starvation nhưng throughput giảm vừa phải | Cân nhắc theo yêu cầu tiến triển của writer/reader |
+| `ConcurrentHashMap` tốt hơn và thao tác chỉ theo key | Cân nhắc dùng collection đồng thời thay cho khóa ngoài |
+| Lock giữ quá lâu do I/O hoặc xử lý không liên quan | Rút ngắn critical section trước khi đổi loại lock |
 
-Benchmark vòng kín, nơi mỗi luồng làm xong rồi mới gửi thao tác tiếp theo, không tự mô phỏng dòng yêu cầu từ người dùng vẫn tới trong lúc hệ thống chậm. Độ trễ dưới tải đầu vào thực có thể khác.
+Đừng đặt một ngưỡng phần trăm cố định để quyết định. Mức cải thiện cần đủ lớn so với độ dao động benchmark và có ý nghĩa với SLA, chi phí vận hành, độ phức tạp code.
 
-Nếu thêm đo thời gian vào mọi lần lock rất ngắn, bản thân việc đo có thể làm thay đổi kết quả. Dùng cách thu mẫu và công cụ phù hợp thay vì mặc định đặt hai lần nanoTime quanh mọi lệnh là không có chi phí.
+### 12.1. Ví dụ cách diễn giải
 
-## 10. Phải kiểm tra tính đúng trước và trong khi đo
+Giả sử phép đo trên workload thực tế cho thấy:
 
-Một phương án đọc-ghi chỉ hợp lệ khi:
+- `ReentrantLock` đạt throughput tốt nhất khi chỉ có ít thread.
+- `ReentrantReadWriteLock` cải thiện throughput ở kịch bản nhiều reader và ít writer.
+- Khi writer tăng, thời gian chờ write lock tăng mạnh.
+- Fair mode giảm độ lệch thời gian chờ giữa reader và writer nhưng throughput giảm.
 
-- Reader không làm thay đổi dữ liệu được khóa bảo vệ.
-- Writer dùng đúng write lock của cùng đối tượng.
-- Không có đường truy cập ngoài giao thức.
-- Không trả tham chiếu thay đổi được rồi sửa ngoài khóa.
-- Nhả khóa đầy đủ dù có ngoại lệ.
+Kết luận hợp lý không phải "ReadWriteLock nhanh hơn" hoặc "ReentrantLock nhanh hơn". Kết luận phải gắn với workload: ReadWriteLock có lợi ở đường đọc nhiều, còn đường cập nhật thường xuyên có thể phù hợp hơn với exclusive lock hoặc một thiết kế dữ liệu khác.
 
-Ví dụ benchmark chỉ thay đổi phần tử dưới khóa phù hợp. Nếu bỏ read lock để điểm tăng lên, đó là một workload khác với khả năng data race, không phải tối ưu tương đương.
+Các số liệu phải đến từ benchmark của chính hệ thống. Ví dụ này chỉ mô tả cách lập luận, không phải kết quả đo sẵn.
 
-JMH đo hiệu năng, không phải bằng chứng đầy đủ rằng chương trình đồng thời luôn đúng. Cần kiểm tra bất biến và các tình huống tương tác của thiết kế riêng.
+## 13. Những câu hỏi cần trả lời trước khi chọn ReadWriteLock
 
-Không để một “bài kiểm tra nhanh hơn” làm mất điều kiện nhất quán mà người dùng cần.
+- Đọc có thực sự chiếm ưu thế trong workload production không?
+- Nhiều reader có cùng truy cập một trạng thái cần khóa không?
+- Critical section đủ dài để lợi ích đọc song song bù overhead không?
+- Writer latency có đạt yêu cầu khi reader hoạt động liên tục không?
+- Có thể rút ngắn critical section hoặc đưa I/O ra ngoài không?
+- Có thể dùng immutable snapshot hoặc collection đồng thời phù hợp hơn không?
+- Có cần fairness để giảm nguy cơ writer bị trì hoãn không?
+- Benchmark đã đo p95/p99, wait time và hold time chưa?
+- Các biến thể có cùng semantics và được kiểm tra correctness chưa?
+- Kết quả có lặp lại trên JDK và môi trường mục tiêu không?
 
-## 11. Những giới hạn cần ghi trong báo cáo lựa chọn
+Nếu chưa trả lời được những câu hỏi này, chưa có đủ bằng chứng để thay exclusive lock bằng ReadWriteLock.
 
-Một kết luận có ích nên gồm:
+## 14. Bài tập tự kiểm tra
 
-| Nội dung | Ví dụ loại thông tin cần ghi |
-|---|---|
-| Môi trường | Phiên bản JDK/JVM, CPU, số lõi được cấp, giới hạn container |
-| Workload | Dữ liệu, vùng đọc/ghi, số luồng, fairness |
-| Cấu hình đo | Warmup, measurement, fork và tham số |
-| Kết quả | Throughput và độ trễ phù hợp, dao động, writer/reader riêng |
-| Tính đúng | Phạm vi bảo vệ và bất biến được giữ |
-| Giới hạn | Chưa mô phỏng I/O, tải đầu vào, đợt ghi hoặc phần ứng dụng nào |
+1. Vì sao tỷ lệ đọc 99% chưa đủ để kết luận ReadWriteLock sẽ nhanh hơn?
+2. Phân biệt wait time, hold time và operation latency.
+3. Vì sao read lock vẫn có overhead dù nhiều reader được phép chạy đồng thời?
+4. Khi writer giữ write lock, reader mới có thể tiếp tục đọc qua read lock không?
+5. Vì sao critical section ngắn có thể khiến exclusive lock nhanh hơn ReadWriteLock?
+6. Một benchmark chỉ báo throughput có thể bỏ sót vấn đề gì?
+7. Fair mode của ReentrantReadWriteLock nhằm giải quyết vấn đề nào và có trade-off gì?
+8. `tryLock()` có luôn tuân thủ thứ tự chờ của fair lock không?
+9. Vì sao không nên giữ read lock trong lúc gọi dịch vụ mạng?
+10. JMH giúp kiểm soát những yếu tố benchmark JVM nào?
+11. Vì sao benchmark không khóa không phải baseline hợp lệ nếu dữ liệu mutable được chia sẻ?
+12. Khi nào ConcurrentHashMap có thể phù hợp hơn khóa ngoài?
+13. ReadWriteLock có hỗ trợ nâng cấp trực tiếp từ read lock lên write lock an toàn không?
+14. Cần ghi lại thông tin môi trường nào để kết quả benchmark có thể tái lập?
 
-Không ghi “ReadWriteLock nhanh hơn” như một tính chất tuyệt đối. Kết luận nên gắn với workload và mục tiêu: chẳng hạn phương án nào đáp ứng độ trễ writer trong khi đạt thông lượng cần thiết trên dữ liệu đã kiểm tra.
+**Gợi ý đáp án:**
 
-Nếu chênh lệch không có ý nghĩa thực tế, một phương án đơn giản hơn và dễ bảo trì có thể phù hợp. Nếu lợi ích rõ, vẫn cần đánh giá độ phức tạp của nâng/hạ chế độ, fairness và việc dọn khóa.
+1. Vì còn phụ thuộc số thread, thời gian critical section, chi phí đọc, contention, cache và tần suất writer.
+2. Wait time là thời gian chờ lấy lock; hold time là thời gian giữ lock; operation latency là tổng thời gian của thao tác.
+3. Reader vẫn phải tham gia giao thức acquire/release và có thể tranh chấp trạng thái khóa dùng chung.
+4. Không. Write lock loại trừ reader và writer khác.
+5. Vì overhead quản lý read/write state có thể lớn hơn phần công việc được bảo vệ.
+6. Writer starvation, tail latency, reader latency và thời gian chờ theo nhóm.
+7. Fair mode giảm nguy cơ một nhóm thread bị trì hoãn lâu theo chính sách gần FIFO, nhưng thường giảm throughput và không bảo đảm deadline.
+8. Không. `tryLock()` không chờ có thể lấy lock ngay nếu lock sẵn sàng.
+9. I/O chậm làm kéo dài thời gian giữ lock và chặn writer.
+10. Warmup, measurement, fork, thread group và benchmark mode.
+11. Vì kết quả không còn bảo đảm tính đúng đắn khi nhiều thread cùng sửa dữ liệu.
+12. Khi thao tác là các cập nhật/truy cập map theo key và không cần một invariant rộng hơn được bảo vệ chung.
+13. Không. Giữ read lock rồi chờ write lock có thể deadlock; cần nhả read, lấy write và kiểm tra lại trạng thái.
+14. JDK/JVM, CPU và quota, OS, JMH version, fork/warmup/measurement, workload, lock mode và metric.
 
-## 12. Tự kiểm tra
+## 15. Tài liệu tham khảo
 
-1. Vì sao nhiều lời gọi đọc không tự bảo đảm khóa đọc-ghi có lợi?
-2. Bảy reader và một writer có nghĩa chính xác 87,5% thao tác đã hoàn tất là đọc không?
-3. Scope.Thread cho mọi dữ liệu có đo được tranh chấp trên cùng trạng thái không?
-4. Vì sao không nên print trong từng lần truy cập đang đo?
-5. Điểm throughput tổng có cho trực tiếp p99 thời gian chờ của writer không?
-6. Benchmark chạy nhanh có chứng minh dữ liệu được bảo vệ đúng không?
-7. Lệnh chạy 100 ms không warmup có dùng để kết luận hiệu năng không?
+- [Java SE API — ReadWriteLock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReadWriteLock.html): hợp đồng read lock và write lock.
+- [Java SE API — ReentrantReadWriteLock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantReadWriteLock.html): fairness, reentrancy, lock downgrading và hành vi khóa.
+- [Java SE API — ReentrantLock](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): khóa độc quyền và chính sách fairness.
+- [Java SE API — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): lựa chọn collection đồng thời cho thao tác map.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): công cụ benchmark JVM với warmup, fork và các chế độ đo.
+- [Java Language Specification — Java Memory Model](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html): quy tắc đồng bộ hóa và quan hệ bộ nhớ.
 
-**Gợi ý:** (1) Chi phí khóa có thể lấn lợi ích nếu đọc ngắn hoặc tranh chấp không phù hợp. (2) Không. (3) Không theo mô hình dữ liệu riêng từng luồng. (4) Có thể chủ yếu đo I/O và làm thay đổi lịch thực thi. (5) Không. (6) Không. (7) Không, đó chỉ là kiểm tra đường chạy.
-
-Chọn ReadWriteLock sau khi đã xác định **điều kiện đúng, workload đại diện, mục tiêu hiệu năng và số đo có thể tái lập**, thay vì suy luận chỉ từ tỷ lệ đọc.
+**Ghi nhớ:** ReadWriteLock chỉ đáng chọn khi khả năng nhiều reader chạy song song tạo lợi ích đo được trên workload thật. Đo tỷ lệ đọc/ghi, số thread, critical-section duration, throughput, reader/writer latency và tail latency; so sánh với exclusive lock hoặc concurrent collection có cùng semantics. Fairness có thể giảm nguy cơ starvation nhưng đổi lại throughput. Benchmark có warmup, fork, workload đại diện và kiểm tra correctness mới cung cấp bằng chứng đủ tốt cho quyết định.

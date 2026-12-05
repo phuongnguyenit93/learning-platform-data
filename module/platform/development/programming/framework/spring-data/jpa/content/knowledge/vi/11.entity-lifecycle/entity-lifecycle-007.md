@@ -45,43 +45,17 @@ Bốn trạng thái thường gặp:
 
 ### 1.1. Sơ đồ chuyển trạng thái
 
-<box border radius="lg" padding={3} gap={2}>
-  <box background="surface-secondary" radius="md" padding={3} align="center">
-    **New / transient**
-    <caption color="secondary">new Employee(...)</caption>
-  </box>
-  <row justify="center">
-    <icon name="arrow-down" color="secondary" size="lg"/>
-    <caption color="secondary">persist() hoặc save() khi được nhận diện là mới</caption>
-  </row>
-  <box background="rgba(22,163,74,0.10)" radius="md" padding={3} align="center">
-    **Managed**
-    <caption color="secondary">Được theo dõi trong persistence context</caption>
-  </box>
-  <grid columns={2} gap={2}>
-    <grid-item>
-      <box align="center" gap={1}>
-        <icon name="arrow-down" color="secondary"/>
-        <caption color="secondary">detach() / clear()</caption>
-        <box background="surface-secondary" radius="md" padding={2} width="100%" align="center">
-          **Detached**
-          <caption color="secondary">Không còn dirty checking</caption>
-        </box>
-      </box>
-    </grid-item>
-    <grid-item>
-      <box align="center" gap={1}>
-        <icon name="arrow-down" color="secondary"/>
-        <caption color="secondary">remove()</caption>
-        <box background="surface-secondary" radius="md" padding={2} width="100%" align="center">
-          **Removed**
-          <caption color="secondary">Sẽ bị xóa khi flush</caption>
-        </box>
-      </box>
-    </grid-item>
-  </grid>
-  <caption color="secondary">Entity detached có thể được merge để tạo một managed instance mới. Entity removed có thể được persist lại theo quy tắc JPA trước khi xóa thực sự xảy ra.</caption>
-</box>
+```mermaid
+stateDiagram-v2
+    [*] --> Transient: new Employee(...)
+    Transient --> Managed: persist() / save() khi mới
+    Managed --> Detached: detach() / clear() / đóng context
+    Detached --> Managed: merge() trả về managed copy
+    Managed --> Removed: remove()
+    Removed --> [*]: flush() và commit()
+```
+
+Entity detached có thể được `merge()` để sao chép trạng thái vào một managed instance mới. Entity `refresh()` nạp lại trạng thái từ database cho entity đang managed.
 
 ### 1.2. Ví dụ entity
 

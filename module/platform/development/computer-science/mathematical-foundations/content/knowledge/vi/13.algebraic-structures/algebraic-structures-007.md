@@ -1,660 +1,534 @@
 # Trường hữu hạn và số học trên trường
 
-Một trường hữu hạn là một hệ số học có hữu hạn phần tử, trong đó vẫn có thể cộng, trừ, nhân và chia cho mọi phần tử khác $0$. Các phép toán khép kín trong tập này, nên chúng phù hợp để mô hình hóa những tính toán chính xác trên một tập trạng thái hữu hạn.
+Trong chương **Cấu trúc đại số**, bài học này giới thiệu trường hữu hạn, cách xây dựng các trường có số phần tử là lũy thừa của một số nguyên tố và cách thực hiện phép cộng, trừ, nhân, chia trong những trường đó. Khác với số học modulo một hợp số, số học trên trường bảo đảm mọi phần tử khác không đều có nghịch đảo nhân. Tính chất này làm cho trường hữu hạn trở thành môi trường phù hợp để giải hệ phương trình tuyến tính, mã hóa và thực hiện nhiều thuật toán đại số.
 
-Điểm cần phân biệt ngay từ đầu là: trường có $q$ phần tử không phải lúc nào cũng là phép tính số nguyên lấy dư theo $q$. Điều đó đúng khi $q$ là số nguyên tố. Khi $q$ là một lũy thừa nguyên tố với số mũ lớn hơn $1$, cần một cấu trúc trường mở rộng.
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc; đồng thời rèn khả năng lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. Trường hữu hạn cung cấp một tập giá trị hữu hạn cùng các phép toán có quy tắc chặt chẽ, được dùng trong đại số tuyến tính, mã sửa lỗi, biểu diễn dữ liệu, mật mã và tính toán chính xác trên máy tính.
 
-## 1. Những luật làm nên một trường
+Sau bài học, người học có thể:
 
-Một trường $F$ có hai phép toán $+$ và $\cdot$, với hai phần tử phân biệt $0$ và $1$, thỏa các yêu cầu:
+- Phát biểu các tiên đề cơ bản của một trường và giải thích vai trò của nghịch đảo.
+- Xây dựng trường nguyên tố `Fₚ` từ các lớp đồng dư modulo số nguyên tố `p`.
+- Giải thích vì sao `ℤ/nℤ` là trường khi và chỉ khi `n` là số nguyên tố.
+- Nhận diện đặc trưng của trường hữu hạn và dạng lực lượng `pⁿ`.
+- Xây dựng trường mở rộng bằng cách lấy thương vành đa thức theo một đa thức bất khả quy.
+- Thực hiện phép cộng, nhân và tìm nghịch đảo trong trường hữu hạn.
+- Dùng thuật toán Euclid mở rộng cho đa thức để tìm nghịch đảo nhân.
+- Liên hệ trường hữu hạn với mã sửa lỗi, mật mã và tính toán trên dữ liệu nhị phân.
 
-- Phép cộng đóng, kết hợp, giao hoán, có đơn vị $0$ và mọi phần tử có đối cộng.
-- Phép nhân đóng, kết hợp, giao hoán và có đơn vị $1$.
-- Mọi phần tử khác $0$ có nghịch đảo nhân.
-- Phép nhân phân phối đối với phép cộng.
+## 1. Trường là gì?
 
-Nói gọn bằng ngôn ngữ cấu trúc đại số: $(F,+)$ là nhóm giao hoán và $(F\setminus\{0\},\cdot)$ cũng là nhóm giao hoán, đồng thời có luật phân phối.
+Một **trường** là một tập `F` có hai phép toán cộng `+` và nhân `·`, thỏa mãn các tính chất quen thuộc của số học. Cụ thể:
 
-Một **trường hữu hạn** là trường mà tập $F$ có hữu hạn phần tử. Trường có $q$ phần tử thường được ký hiệu
+- `(F,+)` là một nhóm giao hoán: phép cộng kết hợp và giao hoán, có phần tử không `0`, và mỗi `a∈F` có số đối `−a` sao cho `a+(−a)=0`.
+- Các phần tử khác không tạo thành một nhóm giao hoán dưới phép nhân: phép nhân kết hợp và giao hoán, có phần tử đơn vị `1≠0`, và mỗi `a≠0` có nghịch đảo `a⁻¹` sao cho `a·a⁻¹=1`.
+- Phép nhân phân phối đối với phép cộng:
 
-$$
-\mathbb F_q\quad\text{hoặc}\quad\operatorname{GF}(q).
-$$
+\[
+a(b+c)=ab+ac.
+\]
 
-### 1.1. Vì sao không được chia cho $0$?
+Phép trừ được định nghĩa thông qua số đối; phép chia `a/b` chỉ được định nghĩa khi `b≠0`, bằng `a·b⁻¹`.
 
-Từ luật phân phối có thể suy ra $0\cdot a=0$ với mọi $a$. Nếu $0$ có nghịch đảo $u$, ta sẽ có $0u=1$, trái với $0\ne1$.
+Điểm phân biệt quan trọng giữa trường và nhiều cấu trúc đại số khác là **mọi phần tử khác không đều có nghịch đảo nhân**. Trong một vành, điều này không nhất thiết đúng.
 
-Phép chia trong trường được định nghĩa bởi
+Ví dụ quen thuộc là `ℚ`, `ℝ` và `ℂ`. Các tập này đều là trường. Tuy nhiên, chúng có vô hạn phần tử. Bài học tập trung vào trường hữu hạn, tức trường chỉ có hữu hạn phần tử.
 
-$$
-\frac ab=a\cdot b^{-1},\qquad b\ne0.
-$$
+## 2. Trường nguyên tố `Fₚ`
 
-Nghịch đảo của một phần tử khác $0$ là duy nhất. Các phép toán không phải phép xấp xỉ: chúng là những luật chính xác trên các phần tử của trường.
+Cho `p` là số nguyên tố. Tập các lớp đồng dư modulo `p` được ký hiệu:
 
-### 1.2. Không có ước của $0$ khác $0$
+\[
+\mathbb F_p=\mathbb Z/p\mathbb Z
+=\{[0],[1],\ldots,[p-1]\}.
+\]
 
-Nếu $ab=0$ và $a\ne0$, nhân với $a^{-1}$ cho $b=0$. Vì thế
+Ta thường viết gọn lớp `[a]` thành `a` khi không gây nhầm lẫn. Các phép toán được thực hiện bằng cách cộng hoặc nhân số nguyên rồi lấy phần dư modulo `p`:
 
-$$
-ab=0\quad\Longrightarrow\quad a=0\text{ hoặc }b=0.
-$$
+\[
+a+b\pmod p,\qquad ab\pmod p.
+\]
 
-Tính chất này là một khác biệt quan trọng giữa trường và nhiều vành lấy dư theo hợp số.
+Vì `p` là số nguyên tố, mọi số `a` với `1≤a≤p−1` đều nguyên tố cùng nhau với `p`. Theo định lý Bézout, tồn tại `u,v∈ℤ` sao cho:
 
-## 2. Trường đơn giản nhất: lấy dư theo số nguyên tố
+\[
+au+pv=1.
+\]
 
-Cho $p$ là số nguyên tố. Tập các lớp đồng dư theo môđun $p$ tạo thành trường
+Lấy modulo `p`, ta được `au≡1 (mod p)`. Vì vậy mọi lớp khác không đều có nghịch đảo nhân, và `Fₚ` là một trường.
 
-$$
-\mathbb F_p=\mathbb Z/p\mathbb Z.
-$$
+### Ví dụ: số học trong `F₅`
 
-Có thể dùng các đại diện chuẩn
+Các phần tử là `{0,1,2,3,4}`. Mọi kết quả được rút gọn modulo 5:
 
-$$
-0,1,\ldots,p-1.
-$$
+| Phép tính | Kết quả trong `F₅` |
+|---|---:|
+| `3+4` | `2` vì `7 mod 5 = 2` |
+| `2−4` | `3` vì `−2 ≡ 3 (mod 5)` |
+| `3·4` | `2` vì `12 mod 5 = 2` |
+| `2⁻¹` | `3` vì `2·3 ≡ 1 (mod 5)` |
+| `4⁻¹` | `4` vì `4·4 ≡ 1 (mod 5)` |
 
-Phép cộng và nhân được thực hiện bằng số nguyên, sau đó lấy số dư chuẩn theo $p$.
+Trong `F₅`, phép chia cho 2 tương đương với nhân 3. Chẳng hạn:
 
-Vì mọi $a$ với $1\le a<p$ đều nguyên tố cùng nhau với $p$, đẳng thức Bézout cho một nghịch đảo của $a$ theo môđun $p$. Đây là lý do mọi phần tử khác $0$ đều chia được.
+\[
+\frac{4}{2}=4\cdot2^{-1}=4\cdot3=12\equiv2\pmod5.
+\]
 
-### Ví dụ trên $\mathbb F_7$
+Không thực hiện phép chia bằng cách lấy phần nguyên của thương như trong số nguyên. Phép chia trong trường luôn dùng nghịch đảo nhân của mẫu số.
 
-$$
-5+6=11\equiv4\pmod7,
-$$
+## 3. Vì sao môđun phải là số nguyên tố?
 
-$$
-3-5=-2\equiv5\pmod7,
-$$
+Với mọi số nguyên dương `n`, ta có thể thực hiện phép cộng và nhân modulo `n`, tạo thành vành `ℤ/nℤ`. Nhưng cấu trúc này là trường khi và chỉ khi `n` là số nguyên tố.
 
-$$
-4\cdot6=24\equiv3\pmod7.
-$$
+**Nếu `n=p` là số nguyên tố:** mọi lớp khác không đều có nghịch đảo theo lập luận Bézout ở phần trước, nên `ℤ/pℤ` là trường.
 
-Vì $5\cdot3=15\equiv1\pmod7$, nghịch đảo của $5$ là $3$. Do đó trong trường này:
+**Nếu `n` là hợp số:** tồn tại hai số nguyên `a,b` sao cho:
 
-$$
-\frac35=3\cdot5^{-1}=3\cdot3=9\equiv2\pmod7.
-$$
+\[
+1<a<n,\qquad 1<b<n,\qquad ab=n.
+\]
 
-Khi viết các đẳng thức như $5+6=4$ trong $\mathbb F_7$, hai vế được hiểu là phần tử của trường, không phải đẳng thức số nguyên thông thường.
+Trong `ℤ/nℤ`, cả `[a]` và `[b]` đều khác `[0]`, nhưng:
 
-## 3. Vì sao lấy dư theo hợp số không tạo thành trường?
+\[
+[a][b]=[n]=[0].
+\]
 
-Nếu $m=rs$ với $1<r,s<m$, các lớp của $r$ và $s$ đều khác $0$ nhưng
+Vành có hai phần tử khác không nhân với nhau bằng không nên chứa ước của không và không thể là trường. Cụ thể, nếu `[a]` có nghịch đảo `[c]`, từ `[a][b]=[0]` nhân hai vế với `[c]` sẽ suy ra `[b]=[0]`, mâu thuẫn.
 
-$$
-rs\equiv0\pmod m.
-$$
+### Ví dụ: `ℤ/8ℤ` không phải trường
 
-Chúng là các ước của $0$ khác $0$, nên $\mathbb Z/m\mathbb Z$ không thể là trường.
+Trong modulo 8:
 
-Ví dụ trong $\mathbb Z/4\mathbb Z$:
+\[
+2\cdot4=8\equiv0\pmod8.
+\]
 
-$$
-2\cdot2=0.
-$$
+Hai lớp 2 và 4 đều khác 0 nhưng tích bằng 0. Vì thế 2 không có nghịch đảo modulo 8. Không thể chia cho 2 trong `ℤ/8ℤ` theo quy tắc của trường.
 
-Phần tử $2$ không có nghịch đảo. Vì vậy
+Lưu ý: một số phần tử khác không trong modulo hợp số vẫn có nghịch đảo. Chẳng hạn 3 có nghịch đảo 3 modulo 8 vì `3·3=9≡1 (mod 8)`. Điều kiện đúng là một lớp `[a]` có nghịch đảo modulo `n` khi và chỉ khi `gcd(a,n)=1`.
 
-$$
-\mathbb Z/4\mathbb Z\quad\text{không phải}\quad\mathbb F_4.
-$$
+## 4. Đặc trưng của trường hữu hạn
 
-Tương tự, trường $\mathbb F_9$ có tồn tại, nhưng không phải là $\mathbb Z/9\mathbb Z$, nơi $3\cdot3=0$.
+Trong một trường `F`, đặc trưng là số nguyên dương nhỏ nhất `m` sao cho:
 
-Số phần tử giống nhau chưa đủ để hai cấu trúc có cùng luật số học. Muốn xác định một trường, cần biết các phép toán và cách biểu diễn phần tử.
+\[
+\underbrace{1+1+\cdots+1}_{m\text{ lần}}=0,
+\]
 
-## 4. Số phần tử của trường hữu hạn phải là lũy thừa nguyên tố
+nếu tồn tại số như vậy. Nếu không tồn tại, trường có đặc trưng 0. Với trường hữu hạn, một dãy các bội `0,1,1+1,...` không thể tiếp tục tạo ra các phần tử khác nhau mãi mãi; do đó có hai bội trùng nhau và hiệu của chúng cho một số nguyên dương `m` sao cho `m·1=0`. Vì vậy đặc trưng của trường hữu hạn là dương.
 
-Một kết quả nền tảng là:
+Với trường hữu hạn, đặc trưng luôn là một số nguyên tố `p`. Lý do: nếu đặc trưng là hợp số `m=rs` với `1<r,s<m`, ta có:
 
-$$
-\boxed{|F|=p^n}
-$$
+\[
+(r\cdot1)(s\cdot1)=m\cdot1=0.
+\]
 
-với $p$ nguyên tố và $n\ge1$.
+Nhưng cả `r·1` và `s·1` đều khác 0 theo tính tối tiểu của đặc trưng, tạo ra ước của không trong trường. Điều đó không thể xảy ra.
 
-Vì thế có trường với $2,3,4,5,7,8,9,11,16$ phần tử, nhưng không có trường với $6,10$ hoặc $12$ phần tử.
+Trường có đặc trưng `p` chứa một bản sao của trường nguyên tố `Fₚ`, được tạo bởi các phần tử:
 
-### 4.1. Đặc số của trường
+\[
+0,\;1,\;1+1,\;\ldots,\;(p-1)\cdot1.
+\]
 
-Vì $F$ hữu hạn, dãy các tổng
+Do đó mọi trường hữu hạn đều có số phần tử là lũy thừa của một số nguyên tố.
 
-$$
-0,\ 1,\ 1+1,\ 1+1+1,\ldots
-$$
+## 5. Định lý về lực lượng của trường hữu hạn
 
-phải lặp. Do có phép trừ, tồn tại một số nguyên dương $p$ sao cho
+**Định lý:** nếu `F` là một trường hữu hạn thì tồn tại số nguyên tố `p` và số nguyên dương `n` sao cho:
 
-$$
-\underbrace{1+\cdots+1}_{p\text{ lần}}=0.
-$$
+\[
+\boxed{|F|=p^n.}
+\]
 
-Chọn $p$ nhỏ nhất có tính chất này. Nó được gọi là **đặc số** của trường.
+Ngược lại, với mọi số nguyên tố `p` và số nguyên dương `n`, tồn tại một trường có đúng `pⁿ` phần tử. Trường này thường được ký hiệu `F_{p^n}` hoặc `GF(p^n)`.
 
-Số $p$ phải nguyên tố. Nếu $p=rs$ với $1<r,s<p$, ta có
+### Vì sao số phần tử phải là lũy thừa nguyên tố?
 
-$$
-(r\cdot1)(s\cdot1)=p\cdot1=0,
-$$
+Trường hữu hạn `F` có đặc trưng là một số nguyên tố `p`, nên chứa trường con nguyên tố `Fₚ`. Xem `F` như một không gian vectơ trên `Fₚ`.
 
-trong khi cả $r\cdot1$ và $s\cdot1$ khác $0$ do tính nhỏ nhất của $p$. Điều đó trái với việc trường không có ước của $0$ khác $0$.
+Vì `F` hữu hạn, không gian vectơ này có một cơ sở hữu hạn gồm `n` vectơ. Mỗi phần tử của `F` có biểu diễn duy nhất:
 
-### 4.2. Trường hữu hạn là không gian vectơ trên $\mathbb F_p$
+\[
+a_1v_1+a_2v_2+\cdots+a_nv_n,
+\qquad a_i\in\mathbb F_p.
+\]
 
-Các phần tử
+Mỗi hệ số có `p` lựa chọn và có `n` hệ số độc lập, nên tổng số vectơ là:
 
-$$
-0,1,2\cdot1,\ldots,(p-1)\cdot1
-$$
+\[
+|F|=\underbrace{p\cdot p\cdots p}_{n\text{ lần}}=p^n.
+\]
 
-tạo thành một bản sao của $\mathbb F_p$ bên trong $F$. Ta có thể dùng các phần tử này làm hệ số để xem $F$ là một không gian vectơ trên $\mathbb F_p$.
+### Tính duy nhất đến đẳng cấu
 
-Vì $F$ hữu hạn, không gian ấy có một số chiều hữu hạn $n$. Với một cơ sở đã chọn, mỗi phần tử được biểu diễn duy nhất bởi $n$ hệ số, mỗi hệ số có $p$ khả năng. Vì vậy có đúng $p^n$ phần tử.
+Với mỗi lũy thừa nguyên tố `pⁿ`, trường hữu hạn có `pⁿ` phần tử là duy nhất đến đẳng cấu. Điều này có nghĩa hai cách xây dựng có thể dùng ký hiệu hoặc biểu diễn khác nhau, nhưng có một phép song ánh bảo toàn phép cộng và phép nhân giữa chúng.
 
-Đặc số là $p$, còn số phần tử là $p^n$. Trong $\mathbb F_9$, đặc số là $3$, nên $1+1+1=0$, dù trường có $9$ phần tử.
+Không tồn tại trường hữu hạn có số phần tử là 6, 10, 12 hoặc 15 vì các số này không phải lũy thừa của một số nguyên tố. Có trường 4, 8, 9, 16 và 25 phần tử vì chúng lần lượt là `2²`, `2³`, `3²`, `2⁴` và `5²`.
 
-### 4.3. Tồn tại và duy nhất theo nghĩa cấu trúc
+## 6. Xây dựng trường mở rộng bằng đa thức
 
-Với mỗi lũy thừa nguyên tố $q=p^n$, tồn tại một trường có $q$ phần tử. Hai trường hữu hạn có cùng số phần tử là đẳng cấu: có thể đổi tên phần tử sao cho các phép cộng và nhân tương ứng với nhau.
+Để tạo trường có `pⁿ` phần tử với `n>1`, một phương pháp tiêu chuẩn là dùng đa thức trên `Fₚ`.
 
-Điều đó không có nghĩa mọi cách gán mã cho phần tử đều cho cùng một bảng phép toán trên các mã. Cách chọn cơ sở hoặc đa thức xây dựng trường vẫn ảnh hưởng đến biểu diễn cụ thể.
+Xét vành đa thức `Fₚ[x]`. Chọn một đa thức `f(x)` có bậc `n` và **bất khả quy** trên `Fₚ`, nghĩa là không thể phân tích thành tích của hai đa thức có bậc dương nhỏ hơn trong `Fₚ[x]`.
 
-## 5. Xây dựng trường mở rộng bằng đa thức
+Khi đó thương vành:
 
-Để xây dựng $\mathbb F_{p^n}$, bắt đầu với đa thức trên $\mathbb F_p$ và chọn một đa thức bậc $n$ có hệ số dẫn đầu bằng $1$:
+\[
+\mathbb F_p[x]/(f(x))
+\]
 
-$$
-f(t)=t^n+c_{n-1}t^{n-1}+\cdots+c_0.
-$$
+là một trường có đúng `pⁿ` phần tử.
 
-Điều kiện quyết định là $f$ phải **bất khả quy** trên $\mathbb F_p$: không thể phân tích thành tích hai đa thức có bậc dương nhỏ hơn bậc của $f$.
+Mỗi phần tử của trường mở rộng có thể biểu diễn duy nhất bằng một đa thức có bậc nhỏ hơn `n`:
 
-Ta xét các đa thức theo quan hệ “khác nhau một bội của $f$”. Mỗi lớp có một đại diện duy nhất bậc nhỏ hơn $n$:
+\[
+a_0+a_1x+\cdots+a_{n-1}x^{n-1},
+\qquad a_i\in\mathbb F_p.
+\]
 
-$$
-a_0+a_1t+\cdots+a_{n-1}t^{n-1},\qquad a_i\in\mathbb F_p.
-$$
+Có `p` lựa chọn cho mỗi hệ số và `n` hệ số, nên có `pⁿ` đa thức đại diện. Hai đa thức được xem là cùng một phần tử nếu hiệu của chúng chia hết cho `f(x)`.
 
-Cấu trúc nhận được ký hiệu là
+Trong phép nhân, ta nhân đa thức như bình thường rồi lấy phần dư khi chia cho `f(x)`. Việc chọn `f` bất khả quy bảo đảm mọi lớp đa thức khác không đều có nghịch đảo, nên thương vành là trường.
 
-$$
-\mathbb F_p[t]/(f(t)).
-$$
+## 7. Ví dụ xây dựng trường `F₄`
 
-Nó có $p^n$ phần tử vì có $p$ lựa chọn cho mỗi hệ số trong $n$ vị trí.
+Ta xây trường có 4 phần tử từ `F₂={0,1}`. Chọn đa thức:
 
-### Hai tầng lấy dư
+\[
+f(x)=x^2+x+1.
+\]
 
-Các phép toán cần xử lý hai loại dư:
+Đa thức này bất khả quy trên `F₂`: một đa thức bậc hai khả quy trên trường phải có nghiệm trong trường; nhưng:
 
-1. Hệ số được cộng và nhân trong $\mathbb F_p$, tức lấy dư theo số nguyên tố $p$.
-2. Đa thức kết quả được chia lấy dư theo $f(t)$ để hạ bậc xuống dưới $n$.
+\[
+f(0)=1,\qquad f(1)=1+1+1=1
+\]
 
-Không thay hai tầng này bằng phép lấy dư số nguyên theo $p^n$.
+trong `F₂`, nên nó không có nghiệm.
 
-### Vì sao cần bất khả quy?
+Đặt `α` là lớp của `x` trong thương vành. Vì:
 
-Nếu $f=gh$ với $0<\deg g,\deg h<n$, các lớp của $g,h$ đều khác $0$, nhưng tích của chúng bằng lớp của $f$, tức $0$. Cấu trúc khi ấy có ước của $0$ và không phải trường.
+\[
+\alpha^2+\alpha+1=0,
+\]
 
-Ngược lại, nếu $f$ bất khả quy và $g$ là một đa thức khác $0$ có bậc nhỏ hơn $n$, thì
+và trong đặc trưng 2, số đối của một phần tử bằng chính nó, ta có:
 
-$$
-\gcd(g,f)=1.
-$$
+\[
+\alpha^2=\alpha+1.
+\]
 
-Euclid mở rộng cho đa thức tạo ra $u,v$ sao cho
+Các phần tử của trường là:
 
-$$
-u(t)g(t)+v(t)f(t)=1.
-$$
+\[
+\mathbb F_4=\{0,1,\alpha,\alpha+1\}.
+\]
 
-Lấy dư theo $f$ cho $ug\equiv1$, nên lớp của $u$ là nghịch đảo của lớp $g$. Đây là cơ chế bảo đảm phép chia cho mọi phần tử khác $0$.
+### Phép cộng trong `F₄`
 
-## 6. Xây dựng đầy đủ $\mathbb F_4$
+Các hệ số được cộng modulo 2. Vì `1+1=0`:
 
-Chọn $p=2,n=2$ và
-
-$$
-f(t)=t^2+t+1.
-$$
-
-Đa thức bậc $2$ này không có nghiệm trong $\mathbb F_2$:
-
-$$
-f(0)=1,\qquad f(1)=1+1+1=1.
-$$
-
-Với đa thức bậc $2$, không có nghiệm tương đương bất khả quy. Do đó ta nhận được một trường có $4$ phần tử.
-
-Gọi $\alpha$ là lớp của $t$. Bốn phần tử là
-
-$$
-0,\quad1,\quad\alpha,\quad\alpha+1.
-$$
-
-Do $f(\alpha)=0$,
-
-$$
-\alpha^2+\alpha+1=0.
-$$
-
-Trong đặc số $2$, mọi phần tử bằng đối cộng của chính nó, nên
-
-$$
-\boxed{\alpha^2=\alpha+1.}
-$$
-
-Đây là quy tắc rút gọn chính.
-
-### 6.1. Phép cộng
-
-Cộng hệ số theo môđun $2$. Ví dụ:
-
-$$
+\[
 \alpha+\alpha=0,
-$$
+\]
 
-$$
-(\alpha+1)+1=\alpha,
-$$
+\[
+(\alpha+1)+(\alpha+1)=0,
+\]
 
-$$
-(\alpha+1)+\alpha=1.
-$$
+\[
+\alpha+(\alpha+1)=1.
+\]
 
-Bảng cộng:
+### Phép nhân trong `F₄`
 
-| $+$ | $0$ | $1$ | $\alpha$ | $\alpha+1$ |
-|---|---|---|---|---|
-| $0$ | $0$ | $1$ | $\alpha$ | $\alpha+1$ |
-| $1$ | $1$ | $0$ | $\alpha+1$ | $\alpha$ |
-| $\alpha$ | $\alpha$ | $\alpha+1$ | $0$ | $1$ |
-| $\alpha+1$ | $\alpha+1$ | $\alpha$ | $1$ | $0$ |
+Ta dùng quan hệ `α²=α+1` và rút gọn mọi tích về dạng bậc nhỏ hơn 2:
 
-### 6.2. Phép nhân
-
-Dùng phân phối và thay $\alpha^2$ bằng $\alpha+1$:
-
-$$
+\[
 \alpha(\alpha+1)=\alpha^2+\alpha
 =(\alpha+1)+\alpha=1.
-$$
+\]
 
-Ngoài ra,
+Ngoài ra:
 
-$$
-(\alpha+1)^2=\alpha^2+2\alpha+1
-=\alpha^2+1=\alpha.
-$$
+\[
+(\alpha+1)^2
+=\alpha^2+2\alpha+1
+=\alpha^2+1
+=(\alpha+1)+1=\alpha.
+\]
 
-Ở bước trên, $2\alpha=0$ vì đặc số bằng $2$.
+Ở đây `2α=0` vì trường có đặc trưng 2.
 
-Bảng nhân:
+### Nghịch đảo trong `F₄`
 
-| $\cdot$ | $0$ | $1$ | $\alpha$ | $\alpha+1$ |
-|---|---|---|---|---|
-| $0$ | $0$ | $0$ | $0$ | $0$ |
-| $1$ | $0$ | $1$ | $\alpha$ | $\alpha+1$ |
-| $\alpha$ | $0$ | $\alpha$ | $\alpha+1$ | $1$ |
-| $\alpha+1$ | $0$ | $\alpha+1$ | $1$ | $\alpha$ |
+Ba phần tử khác không có nghịch đảo:
 
-### 6.3. Nghịch đảo và phép chia
+| Phần tử | Nghịch đảo |
+|---|---|
+| `1` | `1` |
+| `α` | `α+1` |
+| `α+1` | `α` |
 
-Từ bảng nhân:
+Thật vậy, `α(α+1)=1`, nên hai phần tử này là nghịch đảo của nhau. Ví dụ cho thấy trường mở rộng có thể dùng các biểu thức đa thức làm phần tử, chứ không chỉ là các số nguyên modulo một số nguyên tố.
 
-$$
-1^{-1}=1,\qquad
-\alpha^{-1}=\alpha+1,\qquad
-(\alpha+1)^{-1}=\alpha.
-$$
+## 8. Số học đa thức trong trường mở rộng
 
-Ví dụ:
-
-$$
-\frac{\alpha}{\alpha+1}
-=\alpha(\alpha+1)^{-1}
-=\alpha^2=\alpha+1.
-$$
-
-Không có quy tắc “chia hệ số bằng cách chia số nguyên” ở đây. Phép chia là nhân với nghịch đảo trong chính trường đã xây dựng.
-
-## 7. Biểu diễn bằng bit trong đặc số $2$
-
-Trong $\mathbb F_{2^n}$ với cơ sở
-
-$$
-1,\alpha,\ldots,\alpha^{n-1},
-$$
-
-mỗi hệ số chỉ là $0$ hoặc $1$. Ta có thể lưu một phần tử bằng $n$ bit.
-
-Với $\mathbb F_4$ ở trên:
-
-| Phần tử | Cặp hệ số của $\alpha,1$ | Mã bit |
-|---|---|---|
-| $0$ | $(0,0)$ | `00` |
-| $1$ | $(0,1)$ | `01` |
-| $\alpha$ | $(1,0)$ | `10` |
-| $\alpha+1$ | $(1,1)$ | `11` |
-
-### 7.1. Cộng là XOR theo bit
-
-Vì hệ số cộng theo môđun $2$:
-
-```text
-10 XOR 11 = 01
-```
-
-đúng với $\alpha+(\alpha+1)=1$.
-
-Không có nhớ sang vị trí bên cạnh như phép cộng số nguyên nhị phân. Chẳng hạn, trong trường này:
-
-```text
-01 + 01 = 00
-```
-
-vì $1+1=0$.
-
-### 7.2. Nhân đa thức rồi rút gọn
-
-Để tính `10` nhân `10`, ta đang tính $t\cdot t=t^2$, có biểu diễn đa thức `100`. Dùng môđun đa thức `111`, tức $t^2+t+1$:
-
-```text
-100 XOR 111 = 011
-```
-
-Kết quả là `11`, tương ứng $\alpha+1$.
-
-Trong khi đó, nếu coi `10` là số nguyên $2$, rồi tính $2\cdot2\bmod4$, kết quả là $0$. Đây là phép toán trong $\mathbb Z/4\mathbb Z$, không phải phép nhân trong trường $\mathbb F_4$.
-
-Mã bit là cách lưu hệ số. Nó không biến phép nhân trường thành phép nhân số nguyên lấy dư theo số phần tử của trường.
-
-## 8. Một ví dụ ở đặc số khác: $\mathbb F_9$
-
-Trên $\mathbb F_3$, chọn
-
-$$
-f(t)=t^2+1.
-$$
-
-Các giá trị tại $0,1,2$ lần lượt là $1,2,2$, đều khác $0$. Vì bậc bằng $2$, đa thức bất khả quy.
-
-Đặt $\beta$ là lớp của $t$. Khi đó
-
-$$
-\beta^2=-1=2
-$$
-
-trong $\mathbb F_3$. Mỗi phần tử có dạng
-
-$$
-a+b\beta,\qquad a,b\in\{0,1,2\}.
-$$
-
-Ví dụ:
-
-$$
-(1+2\beta)+(2+2\beta)=0+\beta=\beta,
-$$
-
-vì $1+2=0$ và $2+2=1$ theo môđun $3$.
-
-Phép nhân:
-
-$$
-(1+\beta)(2+\beta)
-=2+3\beta+\beta^2
-=2+0+2=1.
-$$
-
-Vậy $1+\beta$ và $2+\beta$ là nghịch đảo của nhau.
-
-Trường có $9$ phần tử nhưng vẫn có
-
-$$
-1+1+1=0.
-$$
-
-Đặc số $3$ quyết định cách cộng hệ số; số phần tử $9$ quyết định kích thước toàn trường. Hai đại lượng có vai trò khác nhau.
-
-## 9. Quy trình thực hiện số học tổng quát
-
-Với trường
-
-$$
-F=\mathbb F_p[t]/(f),\qquad\deg f=n,
-$$
-
-hãy lưu mỗi phần tử bằng vectơ hệ số dài $n$.
+Với trường `F_{p^n}=Fₚ[x]/(f(x))`, mỗi phần tử được biểu diễn bởi đa thức bậc nhỏ hơn `n`. Các phép toán được thực hiện theo quy tắc:
 
 ### Cộng và trừ
 
-Thực hiện theo từng vị trí:
+Cộng hoặc trừ các hệ số theo modulo `p`. Trong đặc trưng 2, cộng và trừ trùng nhau vì `−a=a`.
 
-$$
-(a_0,\ldots,a_{n-1})+(b_0,\ldots,b_{n-1})
-=(a_0+b_0,\ldots,a_{n-1}+b_{n-1}),
-$$
+Ví dụ trong `F₄`:
 
-với mỗi hệ số tính trong $\mathbb F_p$. Phép trừ tương tự. Với $p=2$, trừ bằng cộng; với $p$ lẻ, không được dùng quy tắc này.
+\[
+(\alpha+1)+\alpha=1.
+\]
 
 ### Nhân
 
-1. Nhân hai đa thức bằng phân phối.
-2. Cộng các hệ số cùng bậc theo môđun $p$.
-3. Chia lấy dư đa thức theo $f$.
-4. Trả vectơ hệ số của đa thức dư bậc nhỏ hơn $n$.
+Nhân hai đa thức, sau đó lấy phần dư modulo đa thức bất khả quy `f(x)`.
 
-Với phép nhân đa thức trực tiếp và phép rút gọn thông thường, chi phí là $O(n^2)$ phép toán trên hệ số. Phép cộng cần $O(n)$ phép toán trên hệ số. Nếu $p$ lớn, chi phí tính các hệ số cũng phải được tính riêng.
+Ví dụ trong `F₄`:
 
-### Nghịch đảo
+\[
+\alpha\cdot\alpha=\alpha^2=\alpha+1.
+\]
 
-Với phần tử khác $0$ có đại diện $g(t)$, dùng Euclid mở rộng đa thức để tìm
+### Chia
 
-$$
-u(t)g(t)+v(t)f(t)=1.
-$$
+Để tính `a/b`, cần `b≠0`. Tìm phần tử `b⁻¹` sao cho `bb⁻¹=1`, rồi tính:
 
-Đa thức dư của $u$ theo $f$ biểu diễn nghịch đảo. Không có nghịch đảo cho phần tử $0$.
+\[
+\frac ab=a\cdot b^{-1}.
+\]
 
-### Phép chia
+Không chia hệ số riêng lẻ theo cách chia phân số thông thường; nghịch đảo cần được tính trong trường thương.
 
-Tính nghịch đảo của mẫu khác $0$, rồi nhân với tử trong trường. Cả hai bước phải dùng cùng một đa thức xây dựng trường và cùng cách biểu diễn hệ số.
+## 9. Tìm nghịch đảo bằng thuật toán Euclid mở rộng cho đa thức
 
-## 10. Nghịch đảo bằng lũy thừa
+Trong trường nguyên tố, có thể tìm nghịch đảo modulo bằng thuật toán Euclid mở rộng trên số nguyên. Trong trường mở rộng, ta dùng phiên bản trên đa thức.
 
-Trong trường có $q$ phần tử, với mọi $a\ne0$:
+Cho phần tử khác không được biểu diễn bởi đa thức `g(x)` có bậc nhỏ hơn `n`, và đa thức bất khả quy `f(x)`. Vì `f` bất khả quy và `g` không phải đa thức 0 modulo `f`, ta có:
 
-$$
+\[
+\gcd(g(x),f(x))=1.
+\]
+
+Thuật toán Euclid mở rộng tìm các đa thức `u(x),v(x)` sao cho:
+
+\[
+u(x)g(x)+v(x)f(x)=1.
+\]
+
+Lấy modulo `f(x)`:
+
+\[
+u(x)g(x)\equiv1\pmod{f(x)}.
+\]
+
+Vì vậy lớp của `u(x)` là nghịch đảo của lớp `g(x)`.
+
+Quy trình:
+
+1. Biểu diễn phần tử cần đảo bằng đa thức `g(x)`.
+2. Chạy Euclid mở rộng với `g(x)` và `f(x)` trên `Fₚ[x]`.
+3. Lấy hệ số Bézout ứng với `g(x)`.
+4. Rút gọn hệ số đó modulo `f(x)` để thu được nghịch đảo.
+5. Nhân lại với `g(x)` và kiểm tra phần dư bằng 1.
+
+Nếu phần tử đầu vào bằng 0 thì nghịch đảo không tồn tại. Đây là lý do phép chia cho 0 luôn bị loại khỏi định nghĩa trường.
+
+## 10. Nhóm nhân của trường hữu hạn
+
+Nếu `F` có `q` phần tử, tập các phần tử khác không:
+
+\[
+F^\times=F\setminus\{0\}
+\]
+
+cùng phép nhân tạo thành một nhóm có `q−1` phần tử.
+
+Một định lý quan trọng cho biết nhóm nhân của mọi trường hữu hạn là **nhóm cyclic**: tồn tại phần tử `g` sao cho mọi phần tử khác không đều có dạng:
+
+\[
+g^0,g^1,\ldots,g^{q-2}.
+\]
+
+Phần tử `g` như vậy được gọi là phần tử sinh hoặc phần tử nguyên thủy. Cấp của nó là `q−1`.
+
+Theo định lý Lagrange, với mọi `a≠0` trong trường hữu hạn `F_q`:
+
+\[
 a^{q-1}=1.
-$$
+\]
 
-Có thể thấy điều này mà không cần tìm trước từng nghịch đảo. Nhân tất cả phần tử khác $0$ với $a$ tạo một hoán vị của chính tập đó. Vì vậy:
+Do đó:
 
-$$
-\prod_{x\ne0}(ax)=\prod_{x\ne0}x.
-$$
+\[
+a^{-1}=a^{q-2}\qquad(a\ne0).
+\]
 
-Có $q-1$ thừa số ở vế trái, nên
+Đây là một cách tìm nghịch đảo khác, thường được thực hiện bằng lũy thừa nhanh. Thuật toán Euclid mở rộng thường hiệu quả khi biểu diễn phần tử bằng đa thức; lựa chọn cách nào phụ thuộc vào kích thước trường và cách cài đặt.
 
-$$
-a^{q-1}\prod_{x\ne0}x=\prod_{x\ne0}x.
-$$
+## 11. Giải phương trình tuyến tính trên trường hữu hạn
 
-Tích các phần tử khác $0$ cũng khác $0$, nên khử được và nhận $a^{q-1}=1$.
+Vì mọi phần tử khác không có nghịch đảo, các phép biến đổi sơ cấp trên hàng của ma trận vẫn thực hiện được trong trường hữu hạn. Do đó có thể dùng khử Gauss để giải hệ phương trình tuyến tính trên `F_q`.
 
-Do đó
+Ví dụ trong `F₅`, xét:
 
-$$
-\boxed{a^{-1}=a^{q-2}\qquad(a\ne0).}
-$$
-
-Lũy thừa có thể tính bằng bình phương và nhân, dùng $O(\log q)$ phép nhân trường.
-
-### Cần dùng đúng phép nhân trường
-
-Trong $\mathbb F_4$, nghịch đảo của $\alpha$ là
-
-$$
-\alpha^{4-2}=\alpha^2=\alpha+1.
-$$
-
-Nếu $\alpha$ được lưu bằng mã số nguyên $2$, không được thay phép tính này bằng $2^2\bmod4$. Mỗi phép nhân trong lũy thừa phải là phép nhân đa thức rồi rút gọn theo $t^2+t+1$.
-
-Từ công thức trên còn có
-
-$$
-x^q=x
-$$
-
-với mọi $x$ trong trường, bao gồm $x=0$. Đây là đẳng thức về giá trị của phần tử trường. Đa thức hình thức $t^q-t$ vẫn là một đa thức khác $0$, dù nó nhận giá trị $0$ tại mọi phần tử của $\mathbb F_q$.
-
-## 11. Giải phương trình và hệ tuyến tính trên trường
-
-Vì mọi hệ số khác $0$ đều có nghịch đảo, ta có thể thực hiện khử Gauss trên trường hữu hạn. Các phép biến đổi hàng gồm:
-
-- Đổi chỗ hai hàng.
-- Cộng một bội của hàng này vào hàng khác.
-- Nhân một hàng với một phần tử khác $0$.
-
-Các phép biến đổi có thể đảo ngược và giữ nguyên tập nghiệm.
-
-### Ví dụ trên $\mathbb F_5$
-
-Giải hệ:
-
-$$
+\[
 \begin{cases}
-2x+3y=1,\\
-x+y=4.
+2x+y=1,\\
+x+3y=4.
 \end{cases}
-$$
+\]
 
-Từ phương trình thứ hai, $x=4-y$. Thế vào phương trình đầu:
+Từ phương trình thứ nhất:
 
-$$
-2(4-y)+3y=1.
-$$
+\[
+y=1-2x.
+\]
 
-Rút gọn trong trường:
+Thay vào phương trình thứ hai:
 
-$$
-8+y=1\quad\Longrightarrow\quad y=1-8=-7=3.
-$$
+\[
+x+3(1-2x)=4\pmod5,
+\]
 
-Suy ra $x=4-3=1$. Kiểm tra:
+\[
+x+3-6x=4\pmod5,
+\]
 
-$$
-2\cdot1+3\cdot3=11=1\text{ trong }\mathbb F_5,
-$$
+\[
+-5x=1\pmod5.
+\]
 
-và $1+3=4$.
+Vì `−5x≡0 (mod 5)`, ta thu được `0≡1 (mod 5)`, mâu thuẫn. Vậy hệ vô nghiệm.
 
-Trong trường hữu hạn, chọn phần tử trụ cho khử Gauss chỉ cần xác nhận nó khác $0$ để có nghịch đảo. Thứ tự lớn nhỏ của các mã số không mang ý nghĩa về độ lớn sai số như trong tính toán số thực xấp xỉ.
+Ví dụ này nhắc rằng trường bảo đảm phép chia cho hệ số khác không, nhưng không bảo đảm mọi hệ phương trình đều có nghiệm duy nhất. Sự tồn tại và số nghiệm còn phụ thuộc vào hạng ma trận và tính nhất quán của hệ.
 
-## 12. Ý nghĩa trong khoa học máy tính
+## 12. Ứng dụng trong mã sửa lỗi
 
-### Tính toán chính xác trên dữ liệu hữu hạn
+Mã sửa lỗi thường biểu diễn thông tin thành các phần tử của một trường hữu hạn, sau đó thêm các ký hiệu kiểm tra được tính bằng phép toán trong trường.
 
-Các trường $\mathbb F_{2^n}$ có thể biểu diễn bằng các khối $n$ bit. Phép cộng là XOR theo hệ số; phép nhân và nghịch đảo được xác định chính xác bởi đa thức đã chọn.
+Một ví dụ quan trọng là mã Reed–Solomon. Dữ liệu được xem như các hệ số hoặc giá trị của đa thức trên một trường hữu hạn. Các ký hiệu mã có thể được tạo bằng cách đánh giá đa thức tại những phần tử khác nhau của trường.
 
-Dùng trường hữu hạn cho phép thuật toán hoạt động trên tập hữu hạn mà vẫn có những phép biến đổi đại số hợp lệ như khử một thừa số khác $0$, giải hệ tuyến tính và xử lý đa thức.
+Nếu hai đa thức khác nhau có bậc nhỏ hơn `k`, hiệu của chúng là đa thức khác không có bậc nhỏ hơn `k`; đa thức đó có nhiều nhất `k−1` nghiệm trong một trường. Vì vậy hai đa thức ban đầu không thể có nhiều hơn `k−1` điểm đánh giá trùng nhau. Tính chất này giúp chứng minh khả năng phát hiện và sửa một số lỗi khi dữ liệu được mã hóa thành các giá trị đánh giá.
 
-### Nội suy và mã sửa lỗi
+Trường hữu hạn phù hợp cho mã hóa vì:
 
-Nếu biết giá trị của một đa thức bậc nhỏ hơn $k$ tại $k$ điểm phân biệt trong trường, ta có thể khôi phục duy nhất đa thức ấy. Trong công thức nội suy, xuất hiện các mẫu $x_i-x_j$; chúng khác $0$ khi các điểm phân biệt, nên có nghịch đảo.
+- Số phần tử hữu hạn, dễ biểu diễn bằng chuỗi bit có độ dài cố định.
+- Các phép toán đóng trong trường: kết quả luôn là phần tử của trường.
+- Mọi phần tử khác không có nghịch đảo, hỗ trợ giải hệ tuyến tính và khôi phục dữ liệu.
+- Có thể chọn kích thước trường `pⁿ` phù hợp với bảng ký hiệu cần mã hóa.
 
-Tính chất này là một nền tảng cho các phương pháp mã hóa và khôi phục dữ liệu bằng đa thức. Điều kiện số điểm phân biệt và giới hạn bậc là thiết yếu. Trường có $q$ phần tử chỉ có tối đa $q$ điểm khác nhau để chọn; nếu bỏ giới hạn bậc, các giá trị tại mọi điểm cũng chưa xác định duy nhất đa thức, như ví dụ $t^q-t$.
+## 13. Ứng dụng trong mật mã và xử lý dữ liệu
 
-### Thỏa thuận biểu diễn
+### 13.1. Mật mã trên trường hữu hạn
 
-Hai chương trình trao đổi phần tử trường mở rộng cần thống nhất đặc số, số chiều, đa thức xây dựng trường, thứ tự hệ số và cách mã hóa.
+Một số hệ mật mã dùng phép toán trong trường hữu hạn để tạo phép biến đổi có cấu trúc đại số rõ ràng. Trong AES, mỗi byte được xem như một đa thức bậc nhỏ hơn 8 với hệ số thuộc `F₂`; phép nhân được thực hiện modulo một đa thức bất khả quy bậc 8.
 
-Hai trường có cùng số phần tử có thể đẳng cấu, nhưng đổi cách gán mã mà không áp dụng phép chuyển đổi phù hợp có thể làm kết quả nhân trên cùng chuỗi bit khác nhau. Tên `GF(256)` chẳng hạn chỉ cho biết số phần tử, chưa mô tả đầy đủ quy ước biểu diễn dùng trong một định dạng cụ thể.
+Vì vậy, phép toán trên byte trong một số bước của AES không phải phép nhân số nguyên thông thường modulo 256. Nó là phép toán trong trường `GF(2⁸)`. Sự phân biệt này quan trọng khi đọc đặc tả hoặc tự triển khai thuật toán.
 
-## 13. Những nhầm lẫn thường gặp
+### 13.2. Tính toán nhị phân
 
-| Nhầm lẫn | Cách hiểu đúng |
-|---|---|
-| “Trường có $q$ phần tử là số nguyên lấy dư theo $q$.” | Đúng với $q$ nguyên tố; với $q=p^n,n>1$ cần cấu trúc mở rộng. |
-| “Mọi số nguyên dương đều là kích thước của một trường hữu hạn.” | Kích thước phải là lũy thừa nguyên tố. |
-| “Đặc số bằng số phần tử.” | Trường $p^n$ phần tử có đặc số $p$. |
-| “Chọn một đa thức bất kỳ bậc $n$ là được.” | Đa thức môđun phải bất khả quy để thương là trường. |
-| “Đa thức không có nghiệm luôn bất khả quy.” | Tiêu chuẩn này đủ cho bậc $2$ hoặc $3$, không đủ cho bậc cao hơn. |
-| “Phép nhân các mã bit rồi lấy dư theo $2^n$ là phép nhân trường.” | Phải nhân đa thức hệ số nhị phân rồi lấy dư theo đa thức môđun. |
-| “Đặc số $2$ nghĩa là mọi phép toán đều là XOR.” | Phép cộng là XOR; phép nhân cần phép nhân đa thức và rút gọn. |
-| “Số học trường hữu hạn là xấp xỉ số thực bằng ít trạng thái.” | Đây là một hệ số học khác, với luật chính xác riêng. |
+Trong trường đặc trưng 2:
 
-Ví dụ cho bẫy bất khả quy: trên $\mathbb F_2$, đa thức $(t^2+t+1)^2$ không có nghiệm trong $\mathbb F_2$ nhưng vẫn khả quy, vì nó đã được viết thành tích hai đa thức bậc $2$.
+\[
+1+1=0.
+\]
 
-## 14. Bài tập tự kiểm tra
+Do đó cộng và trừ giống nhau. Khi biểu diễn phần tử bằng các bit, phép cộng hệ số tương ứng chính là XOR. Phép nhân cần quy tắc nhân đa thức và rút gọn theo đa thức bất khả quy.
 
-### Bài 1: Kiểm tra kích thước có thể có
+Đây là lý do trường `GF(2ⁿ)` hữu ích trong phần cứng và phần mềm xử lý dữ liệu nhị phân.
 
-Trong các số $6,8,9,12,25$, những số nào là kích thước của một trường hữu hạn?
+## 14. Cài đặt số học trường hữu hạn
 
-**Lời giải:** $8=2^3$, $9=3^2$ và $25=5^2$ phù hợp. Các số $6,12$ không là lũy thừa của một số nguyên tố nên không phù hợp.
+Khi cài đặt `Fₚ`, có thể biểu diễn mỗi phần tử bằng số nguyên trong khoảng `0,...,p−1`:
 
-### Bài 2: Phân biệt trường và vành lấy dư
+```text
+add(a, b, p):
+    return (a + b) mod p
 
-Vì sao $\mathbb Z/9\mathbb Z$ không phải trường, mặc dù $\mathbb F_9$ có tồn tại?
+subtract(a, b, p):
+    return (a - b) mod p
 
-**Lời giải:** Trong $\mathbb Z/9\mathbb Z$, lớp $3$ khác $0$ nhưng $3\cdot3=0$, nên không có nghịch đảo. Trường $\mathbb F_9$ được xây dựng với các luật khác, chẳng hạn bằng đa thức bất khả quy bậc $2$ trên $\mathbb F_3$.
+multiply(a, b, p):
+    return (a * b) mod p
 
-### Bài 3: Tính trong $\mathbb F_4$
+inverse(a, p):
+    require a != 0
+    require gcd(a, p) == 1
+    return extended_gcd_inverse(a, p)
 
-Dùng $\alpha^2=\alpha+1$, tính:
+divide(a, b, p):
+    require b != 0
+    return multiply(a, inverse(b, p), p)
+```
 
-1. $(\alpha+1)+\alpha$.
-2. $(\alpha+1)^2$.
-3. $1/\alpha$.
+Với `F_{pⁿ}`, biểu diễn mỗi phần tử bằng mảng `n` hệ số trong `Fₚ`. Nếu:
 
-**Lời giải:** Các kết quả lần lượt là $1$, $\alpha$, $\alpha+1$.
+\[
+a(x)=a_0+a_1x+\cdots+a_{n-1}x^{n-1},
+\]
 
-### Bài 4: Tính trong $\mathbb F_9$
+thì mảng hệ số có `n` phần tử, mỗi phần tử được lưu bằng một giá trị trong `[0,p−1]`.
 
-Với $\beta^2=2$ trên $\mathbb F_3$, tìm nghịch đảo của $\beta$.
+Phép cộng thực hiện theo từng hệ số modulo `p`. Phép nhân dùng tích chập đa thức, sau đó chia lấy dư cho đa thức bất khả quy `f(x)`. Có thể tối ưu bằng cách dùng biểu diễn bit khi `p=2`.
 
-**Lời giải:**
+Các kiểm tra triển khai quan trọng:
 
-$$
-\beta(2\beta)=2\beta^2=2\cdot2=4=1.
-$$
+- Đa thức dùng để xây trường phải bất khả quy trên `Fₚ`.
+- Phần tử được chuẩn hóa về đại diện bậc nhỏ hơn `n`.
+- Mọi hệ số được chuẩn hóa modulo `p`.
+- Không tính nghịch đảo của phần tử 0.
+- Sau khi tìm nghịch đảo, nhân lại để xác nhận kết quả là phần tử đơn vị.
+- Khi xử lý dữ liệu nhị phân, phân biệt XOR với phép nhân đa thức.
 
-Vậy $\beta^{-1}=2\beta$.
+## 15. Những lỗi thường gặp
 
-### Bài 5: Chọn sai đa thức môđun
+| Lỗi | Vì sao sai hoặc chưa đủ? | Cách khắc phục |
+|---|---|---|
+| Cho rằng `ℤ/nℤ` luôn là trường | Với `n` hợp số có thể tồn tại ước của không và phần tử khác không không có nghịch đảo | Kiểm tra `n` là số nguyên tố |
+| Cho rằng mọi phần tử khác không trong modulo hợp số đều không có nghịch đảo | Một số lớp vẫn khả nghịch nếu nguyên tố cùng nhau với môđun | Dùng điều kiện `gcd(a,n)=1` |
+| Nghĩ trường hữu hạn có số phần tử bất kỳ | Lực lượng của trường hữu hạn phải là lũy thừa nguyên tố | Kiểm tra dạng `pⁿ` |
+| Dùng đa thức khả quy để xây trường mở rộng | Thương vành có thể còn ước của không | Chọn đa thức bất khả quy |
+| Nhân đa thức nhưng không rút gọn modulo `f(x)` | Kết quả không còn ở dạng đại diện chuẩn của trường mở rộng | Chia lấy dư theo đa thức bất khả quy |
+| Chia cho 0 | Phần tử 0 không có nghịch đảo | Kiểm tra mẫu số khác 0 |
+| Dùng phép nhân số nguyên modulo `2ⁿ` thay cho phép nhân trường `GF(2ⁿ)` | Hai phép toán có cấu trúc khác nhau | Nhân đa thức nhị phân rồi rút gọn theo đa thức xác định trường |
+| Cho rằng mọi hệ tuyến tính trên trường đều có nghiệm duy nhất | Hệ có thể vô nghiệm hoặc có nhiều nghiệm | Xét hạng ma trận và tính nhất quán |
 
-Trên $\mathbb F_2$, nếu chọn $f(t)=t^2+1$, cấu trúc thương có là trường không?
+## 16. Quy trình làm việc với một trường hữu hạn
 
-**Lời giải:** Không, vì
+Khi cần xác định hoặc thực hiện phép toán trên một trường hữu hạn, hãy làm theo:
 
-$$
-t^2+1=(t+1)^2
-$$
+1. **Xác định kích thước:** kiểm tra số phần tử có dạng `q=pⁿ` với `p` nguyên tố.
+2. **Xác định biểu diễn:** nếu `n=1`, dùng lớp đồng dư modulo `p`; nếu `n>1`, xác định đa thức bất khả quy dùng để xây trường mở rộng.
+3. **Chuẩn hóa phần tử:** đưa số nguyên về phần dư chuẩn hoặc đa thức về bậc nhỏ hơn `n`.
+4. **Thực hiện phép toán:** cộng hệ số modulo `p`, nhân rồi rút gọn theo đa thức, hoặc dùng nghịch đảo để chia.
+5. **Kiểm tra điều kiện:** không chia cho 0 và chỉ dùng đa thức bất khả quy.
+6. **Kiểm chứng kết quả:** thay lại vào phép toán, đặc biệt kiểm tra `a·a⁻¹=1` với `a≠0`.
+7. **Xác định mục tiêu ứng dụng:** giải hệ tuyến tính, mã hóa, sửa lỗi hay thực hiện phép biến đổi dữ liệu.
 
-trong đặc số $2$. Lớp của $t+1$ khác $0$ nhưng bình phương bằng $0$, nên không có nghịch đảo.
+Trước khi kết luận, hãy tự hỏi:
 
-### Bài 6: Giải đồng dư trong trường nguyên tố
+- Tập đang xét có thật sự là trường hay chỉ là vành?
+- Mọi phần tử khác không có nghịch đảo không?
+- Đặc trưng và số phần tử của trường là bao nhiêu?
+- Đa thức dùng để tạo trường mở rộng đã được chứng minh bất khả quy chưa?
+- Phép nhân đã được rút gọn theo đa thức môđun chưa?
+- Kết quả có được chuẩn hóa về biểu diễn hợp lệ không?
 
-Giải $3x=2$ trong $\mathbb F_7$.
+## 17. Ghi nhớ
 
-**Lời giải:** Nghịch đảo của $3$ là $5$, nên $x=5\cdot2=10=3$ trong trường. Kiểm tra $3\cdot3=9=2$.
-
-### Bài 7: Kiểm tra một quy tắc mã hóa
-
-Một người mã hóa $\alpha$ trong $\mathbb F_4$ bằng số nguyên $2$, rồi tính $\alpha^2$ bằng $2^2\bmod4=0$. Hãy sửa phép tính.
-
-**Lời giải:** Mã $2$ là vectơ hệ số `10`, tức đa thức $t$. Bình phương cho $t^2$, rồi lấy dư theo $t^2+t+1$ được $t+1$, tức mã `11`. Kết quả đúng là $\alpha+1$.
-
-## 15. Những điểm cần giữ khi thực hiện số học trên trường
-
-Trước khi tính, phải xác định rõ đang làm việc trên $\mathbb F_p$ bằng phép lấy dư số nguyên, hay trên một trường mở rộng $\mathbb F_{p^n}$ bằng hệ số và đa thức bất khả quy. Sau đó mọi phép cộng, nhân, nghịch đảo và lũy thừa phải dùng cùng các luật ấy.
-
-Số phần tử là $p^n$, đặc số là $p$, và mọi phần tử khác $0$ đều có nghịch đảo. Ba dữ kiện này giải thích cấu trúc của trường hữu hạn, đồng thời chỉ ra vì sao cách biểu diễn phần tử và quy tắc rút gọn là thông tin bắt buộc khi xây dựng một thuật toán số học chính xác.
+- Trường có phép cộng và nhân, cùng nghịch đảo cộng cho mọi phần tử và nghịch đảo nhân cho mọi phần tử khác không.
+- `Fₚ=ℤ/pℤ` là trường khi `p` là số nguyên tố; `ℤ/nℤ` là trường khi và chỉ khi `n` nguyên tố.
+- Mọi trường hữu hạn có `pⁿ` phần tử với `p` nguyên tố và `n≥1`; với mỗi lũy thừa nguyên tố như vậy tồn tại một trường hữu hạn duy nhất đến đẳng cấu.
+- Có thể xây `F_{pⁿ}` bằng thương vành đa thức `Fₚ[x]/(f(x))` khi `f` bất khả quy bậc `n`.
+- Phần tử khác không có nghịch đảo; trong trường mở rộng, có thể tìm nghịch đảo bằng Euclid mở rộng trên đa thức.
+- Nhóm nhân của trường hữu hạn có `q−1` phần tử và là nhóm cyclic; vì vậy `a^{q−1}=1` với mọi `a≠0`.
+- Trường hữu hạn là nền tảng cho khử Gauss, mã Reed–Solomon, AES và nhiều phép tính trên dữ liệu nhị phân.

@@ -1,275 +1,426 @@
-# Kiểm tra lỗi kiểu tại thời điểm biên dịch
+# Kiểm tra lỗi kiểu tại thời điểm biên dịch với Generics
 
-## 1. Generic giúp phát hiện nhầm kiểu trước khi chạy
+Generics được đưa vào Java 5 và vẫn là cơ chế chủ chốt để **phát hiện lỗi kiểu dữ liệu ngay khi biên dịch** trong Java hiện đại. Thay vì đợi chương trình chạy rồi mới gặp `ClassCastException`, lập trình viên khai báo trước kiểu phần tử, kiểu khóa/giá trị hoặc kiểu dữ liệu mà một lớp và phương thức xử lý. Trình biên dịch dựa vào các khai báo này để kiểm tra phép gán, lời gọi phương thức và giá trị trả về.
 
-Giả sử một danh sách tên chỉ được phép chứa chuỗi. Khi khai báo `List<String>`, ta cung cấp cho trình biên dịch một hợp đồng: thao tác thêm phải nhận giá trị tương thích với `String`, còn thao tác đọc phần tử được kiểm tra với kiểu trả về `String`.
+Bài học thuộc phần **Kiểu generic** của Java 5, chỉ tập trung vào các quy tắc còn áp dụng hiện nay: kiểm tra kiểu tĩnh, lỗi biên dịch, cảnh báo `unchecked`, tính bất biến của kiểu generic, wildcard và giới hạn của cơ chế *type erasure*.
 
-Nhờ đó, những nhầm lẫn như thêm một số vào danh sách tên hoặc gán tên đọc ra cho một biến `Integer` có thể bị chặn khi biên dịch. Lỗi xuất hiện gần vị trí vi phạm hợp đồng, trước khi chương trình xử lý dữ liệu thật.
+## 1. Kiểm tra kiểu ở thời điểm biên dịch là gì?
 
-Đây là **kiểm tra kiểu tĩnh** (static type checking): trình biên dịch dùng kiểu của biến, biểu thức, tham số và kết quả trả về để kiểm tra mã nguồn. Nó không cần chạy chương trình rồi quan sát các đối tượng trong danh sách.
+*Thời điểm biên dịch* (*compile time*) là lúc trình biên dịch `javac` phân tích mã nguồn trước khi tạo bytecode. *Kiểm tra kiểu tĩnh* (*static type checking*) nghĩa là trình biên dịch quyết định một thao tác có phù hợp với **kiểu đã khai báo và có thể suy ra** của biểu thức hay không, trước khi thực thi chương trình.
 
-```java
-List<String> names = new ArrayList<>();
-names.add("An");
-String first = names.get(0);
-```
-
-Đoạn trên cần các import `java.util.List` và `java.util.ArrayList`, cùng một thân phương thức chứa các câu lệnh. Chương trình độc lập đầy đủ nằm ở mục 4.
-
-Với biến `names`, `names.add(42)` bị từ chối vì số nguyên không tương thích với hợp đồng thêm chuỗi. Ngược lại, `names.get(0)` có kiểu tĩnh `String`, nên gán kết quả vào một biến `Integer` cũng bị từ chối.
-
-Generic bảo vệ **quan hệ kiểu dữ liệu**, còn khả năng danh sách rỗng, phần tử bằng `null`, tên trùng nhau hoặc tên không hợp lệ vẫn cần xử lý theo quy tắc của ứng dụng.
-
-## 2. Trình biên dịch kiểm tra những điểm nào?
-
-| Điểm kiểm tra | Ví dụ hợp lệ | Điều cần khớp |
-| --- | --- | --- |
-| Tạo đối tượng generic | `new Box<String>("Java")` | Đối số hàm tạo phù hợp với kiểu đã chọn |
-| Truyền dữ liệu vào | `box.set("Generics")` với `Box<String>` | Giá trị đầu vào tương thích với tham số |
-| Đọc dữ liệu ra | `String text = box.get()` | Kiểu kết quả tương thích với biến nhận |
-| Gọi phương thức | `first(names)` nhận `List<String>` | Kiểu đối số tương thích với chữ ký phương thức |
-| Đối số kiểu có giới hạn | `asDouble(7)` với `<N extends Number>` | Kiểu suy luận thỏa mãn giới hạn |
-| Gán tham chiếu | `List<String> x = new ArrayList<String>()` | Có quan hệ kiểu cho phép phép gán |
-| Thân lớp/phương thức generic | `value.doubleValue()` với `N extends Number` | Thao tác được cho phép bởi giới hạn của biến kiểu |
-
-Kiểm tra diễn ra cả ở nơi **định nghĩa** API lẫn nơi **sử dụng** API. Nếu khai báo `class Box<T>` không đặt giới hạn đặc biệt, thân lớp không được tự gọi `length()` trên một biến `T` chỉ vì một nơi sử dụng sẽ chọn `Box<String>`. `T` có thể là kiểu khác; trình biên dịch chỉ cho phép những thao tác được hợp đồng khai báo bảo đảm.
-
-Tương tự, một phương thức `<N extends Number>` có thể gọi `doubleValue()` trên `N` vì giới hạn `Number` bảo đảm có phương thức ấy. Không thể truyền một chuỗi `"7"` vào rồi kỳ vọng trình biên dịch tự đổi nội dung chuỗi thành số.
-
-Đối chiếu cơ sở kiểu tĩnh và thành viên của kiểu tham số hóa tại [JLS §4 và §4.5.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5.2).
-
-## 3. Kiểu tĩnh quyết định hợp đồng, không phải dự đoán ý định
-
-### 3.1. Một lớp con của kiểu phần tử không làm đổi kiểu hộp
-
-`String` là kiểu con của `Object`, nhưng `List<String>` không là kiểu con của `List<Object>`. Phép gán từ biến `List<String>` sang biến `List<Object>` bị từ chối.
-
-Nếu cho phép phép gán ấy, biến thứ hai sẽ có quyền thêm một `Integer` vào cùng danh sách mà biến đầu tiên hứa chỉ chứa chuỗi. Việc từ chối bảo vệ hợp đồng của danh sách. Đây là tính bất biến (invariance) giữa các lần tham số hóa dùng những đối số kiểu cụ thể khác nhau.
-
-Muốn danh sách chứa nhiều kiểu tham chiếu, có thể chọn `List<Object>` ngay từ đầu. Lúc ấy thêm chuỗi và số đều phù hợp, nhưng đọc phần tử chỉ được bảo đảm là `Object`; không thể mặc định gán trực tiếp kết quả đọc vào một biến `String`.
-
-### 3.2. Suy luận kiểu không thay thế việc chọn đúng hợp đồng
-
-```java
-List<String> names = new ArrayList<>();
-var mixed = new ArrayList<>();
-```
-
-Dòng đầu cung cấp kiểu đích để suy luận đối số của `ArrayList` là `String`. Dòng thứ hai không có ngữ cảnh chọn `String`; trong trường hợp này biến `mixed` có kiểu `ArrayList<Object>`. Vì vậy `mixed.add(42)` có thể biên dịch, dù người viết thầm muốn danh sách chỉ chứa tên.
-
-Trình biên dịch kiểm tra hợp đồng thực sự được khai báo hoặc suy luận. Nó không đọc tên biến hay ý định trong đầu người viết. Khi kiểu phần tử là yêu cầu quan trọng, hãy thể hiện rõ yêu cầu ấy trong khai báo.
-
-### 3.3. Một đối tượng có kiểu cụ thể không tự làm biến tham chiếu cụ thể hơn
-
-```java
-Object text = "Java";
-// int length = text.length(); // Lỗi biên dịch nếu bỏ dấu chú thích
-```
-
-Đối tượng lúc chạy là một chuỗi, nhưng biểu thức `text` có kiểu tĩnh `Object`. Không thể gọi `length()` qua kiểu đó. Với generic cũng vậy: tập thao tác được phép phải suy ra từ kiểu tĩnh, không phải từ điều ta biết riêng về một giá trị trong lần chạy dự kiến.
-
-## 4. Chương trình hợp lệ chạy đầy đủ
-
-Lưu thành `CompileTimeSafetyDemo.java`:
+Xét một danh sách tên người dùng:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
-public class CompileTimeSafetyDemo {
-    static final class Box<T> {
-        private T value;
-
-        Box(T value) {
-            this.value = value;
-        }
-
-        T get() {
-            return value;
-        }
-
-        void set(T value) {
-            this.value = value;
-        }
-    }
-
-    static String first(List<String> values) {
-        return values.get(0);
-    }
-
-    static <N extends Number> double asDouble(N value) {
-        return value.doubleValue();
-    }
-
+public class TypeCheckDemo {
     public static void main(String[] args) {
-        List<String> names = new ArrayList<>();
+        List<String> names = new ArrayList<String>();
         names.add("An");
         names.add("Binh");
-        System.out.println("first=" + first(names));
 
-        Box<String> title = new Box<>("Java");
-        title.set("Generics");
-        String text = title.get();
-        System.out.println("title=" + text);
+        String first = names.get(0);
 
-        System.out.println("number=" + asDouble(7));
-
-        List<Object> mixed = new ArrayList<>();
-        mixed.add("book");
-        mixed.add(2);
-        Object item = mixed.get(1);
-        System.out.println("mixed=" + mixed);
-        System.out.println("item=" + item);
+        // Lỗi biên dịch nếu bỏ dấu //:
+        // names.add(123);
+        // Integer number = names.get(0);
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Với `List<String>`, trình biên dịch biết:
 
-```shell
-javac --release 17 -Xlint:all -Werror CompileTimeSafetyDemo.java
-java CompileTimeSafetyDemo
+- `add(E)` của `List<E>` phải nhận một `String` trong trường hợp này.
+- `get(int)` trả về một `String`, vì vậy có thể gán trực tiếp kết quả cho biến `String`.
+- `names.add(123)` không hợp lệ: `123` là `int`, được boxing thành `Integer`, nhưng `Integer` không tương thích với `String`.
+- `Integer number = names.get(0)` không hợp lệ vì kết quả có kiểu `String`, không phải `Integer`.
+
+Những dòng sai đã được chú thích để chương trình ví dụ vẫn biên dịch được. Khi bỏ chú thích, `javac` thông báo lỗi và không tạo thành công chương trình từ nguồn sai đó.
+
+**Điểm cốt lõi:** kiểu generic ràng buộc cách sử dụng dữ liệu **ngay tại nơi viết mã**. Giá trị cụ thể bên trong danh sách không cần được đọc lúc biên dịch để trình biên dịch phát hiện lời gọi sai kiểu.
+
+## 2. Generics giúp phát hiện những lỗi nào?
+
+### 2.1. Truyền sai kiểu phần tử
+
+```java
+List<Integer> scores = new ArrayList<Integer>();
+
+scores.add(90);      // Hợp lệ: int được boxing thành Integer
+scores.add(100);     // Hợp lệ
+
+// Lỗi biên dịch:
+// scores.add("95");
 ```
 
-Stdout:
+`List<Integer>` chỉ chấp nhận phần tử tương thích với `Integer`. Việc Java 5 hỗ trợ *autoboxing* giúp truyền `int` thuận tiện, nhưng không biến `String` thành `Integer`.
 
-```text
-first=An
-title=Generics
-number=7.0
-mixed=[book, 2]
-item=2
+### 2.2. Nhận giá trị bằng biến không tương thích
+
+```java
+List<String> codes = new ArrayList<String>();
+codes.add("P-001");
+
+String code = codes.get(0); // Hợp lệ
+
+// Lỗi biên dịch:
+// Long id = codes.get(0);
 ```
 
-Các kiểu được giữ xuyên suốt đường dữ liệu: `first` nhận danh sách chuỗi và trả chuỗi; `Box<String>` nhận/lưu/trả chuỗi; `asDouble` nhận một giá trị có kiểu thỏa mãn `Number` sau đóng hộp. Với `List<Object>`, việc có nhiều kiểu phần tử là hợp đồng được chọn có chủ ý.
+Kiểu trả về của `get` phụ thuộc đối số kiểu `String` đã được khai báo. Trình biên dịch từ chối phép gán không tương thích mà không cần chạy `get(0)`.
 
-`-Xlint:all` bật các nhóm cảnh báo của `javac`; `-Werror` khiến bước biên dịch thất bại nếu có cảnh báo. Đây là lựa chọn kiểm tra của bài thực hành, giúp tránh bỏ qua các cảnh báo an toàn kiểu. Nó không biến mọi lỗi chỉ xảy ra lúc chạy thành lỗi biên dịch.
+### 2.3. Gán hai kiểu generic không tương thích
 
-## 5. Thực hành các lỗi bị từ chối khi biên dịch
+```java
+List<String> titles = new ArrayList<String>();
+List<Integer> quantities = new ArrayList<Integer>();
 
-Tạo tệp **riêng** `TypeErrorsDemo.java`. Đây là ví dụ cố ý sai, không ghép vào chương trình hợp lệ ở mục 4:
+// Lỗi biên dịch:
+// titles = quantities;
+```
+
+Cả hai biến đều có kiểu `List<...>`, nhưng đối số kiểu khác nhau. Java không cho phép xem danh sách số nguyên như danh sách chuỗi.
+
+### 2.4. Gọi phương thức với tham số kiểu bị ràng buộc
+
+Nếu khai báo một tham số kiểu có cận trên, trình biên dịch cũng kiểm tra đối số kiểu lúc tạo đối tượng:
+
+```java
+public final class NumberBox<T extends Number> {
+    private final T value;
+
+    public NumberBox(T value) {
+        this.value = value;
+    }
+
+    public double asDouble() {
+        return value.doubleValue();
+    }
+}
+```
+
+Sử dụng:
+
+```java
+NumberBox<Integer> a = new NumberBox<Integer>(10);
+NumberBox<Double> b = new NumberBox<Double>(2.5);
+
+// Lỗi biên dịch vì String không kế thừa Number:
+// NumberBox<String> c = new NumberBox<String>("10");
+```
+
+Cận `T extends Number` vừa cho phép thân lớp gọi `doubleValue()`, vừa giới hạn những kiểu mà người dùng được phép truyền vào `NumberBox`.
+
+## 3. Trình biên dịch kiểm tra cả lớp generic do chúng ta tự viết
+
+Generics không chỉ có trong `List` và `Map`. Với lớp do chính ứng dụng khai báo, ràng buộc kiểu cũng được kiểm tra khi **viết phương thức bên trong lớp** và khi **gọi từ bên ngoài**.
+
+```java
+public final class Holder<T> {
+    private T value;
+
+    public Holder(T value) {
+        this.value = value;
+    }
+
+    public void set(T value) {
+        this.value = value;
+    }
+
+    public T get() {
+        return value;
+    }
+}
+```
+
+```java
+Holder<Long> orderId = new Holder<Long>(1001L);
+
+orderId.set(1002L);       // Hợp lệ
+Long id = orderId.get();  // Hợp lệ
+
+// Lỗi biên dịch:
+// orderId.set("1003");
+// String text = orderId.get();
+```
+
+Trong `Holder<T>`, chữ `T` liên kết kiểu của constructor, tham số `set` và giá trị trả về của `get`. Khi sử dụng `Holder<Long>`, trình biên dịch kiểm tra tất cả các vị trí đó theo `Long`; cùng một lớp có thể được dùng với `Holder<String>` ở nơi khác.
+
+Khi tự viết mã bên trong `Holder<T>`, trình biên dịch **không** giả định `T` là `String`, `Number` hay bất kỳ lớp cụ thể nào. Ví dụ, gọi `value.length()` sẽ không hợp lệ vì một `T` không ràng buộc không bảo đảm có phương thức `length()`.
+
+## 4. Kiểm tra kiểu qua nhiều tham số `K`, `V`
+
+Một lớp lưu trữ dữ liệu theo khóa có thể khai báo `K` cho kiểu khóa và `V` cho kiểu giá trị:
+
+```java
+import java.util.HashMap;
+import java.util.Map;
+
+public final class TypedStore<K, V> {
+    private final Map<K, V> values = new HashMap<K, V>();
+
+    public void save(K key, V value) {
+        values.put(key, value);
+    }
+
+    public V find(K key) {
+        return values.get(key);
+    }
+}
+```
+
+Sử dụng trong nghiệp vụ:
+
+```java
+TypedStore<String, Integer> inventory =
+        new TypedStore<String, Integer>();
+
+inventory.save("BOOK-001", 25);
+Integer remaining = inventory.find("BOOK-001");
+
+// Lỗi biên dịch nếu bỏ chú thích:
+// inventory.save("BOOK-001", "25");
+// inventory.save(1001L, 25);
+// String wrongType = inventory.find("BOOK-001");
+```
+
+Các lỗi này được phát hiện từ chữ ký `save(K, V)` và `find(K)` sau khi thay `K` bằng `String`, `V` bằng `Integer`.
+
+**Một chi tiết cần phân biệt:** `java.util.Map.get` trong thư viện chuẩn có chữ ký nhận `Object` làm khóa, nên `map.get(123)` vẫn có thể biên dịch dù `map` là `Map<String, Integer>`; truy vấn thường không tìm thấy phần tử tương ứng. Phương thức `TypedStore.find(K)` ở ví dụ trên chủ động yêu cầu khóa kiểu `K`, vì vậy cho phép kiểm tra chặt hơn tại điểm gọi. Không nên mặc định rằng mọi thao tác của một API generic đều ràng buộc kiểu theo cách giống nhau: phải xem **chữ ký thực tế của phương thức**.
+
+## 5. Kiểu generic bất biến: không suy ra quan hệ kế thừa
+
+Mặc dù `Integer` là một lớp con của `Number`, điều đó **không có nghĩa** `List<Integer>` là lớp con của `List<Number>`:
+
+```java
+List<Integer> integers = new ArrayList<Integer>();
+
+// Lỗi biên dịch:
+// List<Number> numbers = integers;
+```
+
+Nếu phép gán trên được cho phép, có thể thêm một `Double` qua `numbers` vào danh sách vốn được khai báo chỉ chứa `Integer`. Vì thế, các kiểu như `List<T>` và `Holder<T>` thường **bất biến** (*invariant*) theo tham số kiểu.
+
+Khi muốn tiếp nhận nhiều kiểu danh sách có quan hệ kế thừa, Java cung cấp *wildcard*:
+
+```java
+List<Integer> integers = new ArrayList<Integer>();
+integers.add(10);
+integers.add(20);
+
+List<? extends Number> numbers = integers;
+Number first = numbers.get(0); // Đọc được như Number
+
+// Lỗi biên dịch:
+// numbers.add(30);
+```
+
+Với `? extends Number`, trình biên dịch biết mọi phần tử đọc ra đều là `Number`, nhưng không biết chính xác danh sách nắm giữ kiểu con nào. Do đó không thể thêm tùy ý một `Integer` hay `Double` (ngoại trừ `null`).
+
+Ở chiều ghi dữ liệu, `? super Integer` cho phép thêm `Integer` vào danh sách có kiểu phần tử là `Integer` hoặc một kiểu cha của nó:
+
+```java
+List<Number> numbers = new ArrayList<Number>();
+List<? super Integer> destination = numbers;
+
+destination.add(10);     // Hợp lệ
+Object value = destination.get(0); // Chỉ biết chắc là Object
+```
+
+Điểm cần nhớ là trình biên dịch kiểm tra quyền **đọc/ghi theo kiểu khai báo**, không dựa vào việc ta tình cờ biết danh sách đang chứa phần tử gì.
+
+## 6. Phương thức generic cũng được kiểm tra theo kiểu suy ra
+
+Một phương thức generic khai báo tham số kiểu ngay trước kiểu trả về:
+
+```java
+import java.util.List;
+
+public final class ListUtil {
+    private ListUtil() {
+    }
+
+    public static <T> T first(List<T> values) {
+        return values.get(0);
+    }
+}
+```
+
+```java
+List<String> names = new ArrayList<String>();
+names.add("An");
+
+String firstName = ListUtil.first(names); // Suy ra T = String
+
+// Lỗi biên dịch:
+// Integer firstNumber = ListUtil.first(names);
+```
+
+Trong lời gọi `first(names)`, trình biên dịch suy ra `T` dựa trên kiểu `List<String>` của đối số và kiểm tra kiểu kết quả. Không cần viết `ListUtil.<String>first(names)`, dù cách truyền tham số kiểu tường minh đó cũng hợp lệ.
+
+Lưu ý rằng suy luận kiểu giúp giảm phần phải viết, **không loại bỏ** các quy tắc kiểm tra kiểu.
+
+## 7. Phân biệt **lỗi biên dịch** với **cảnh báo unchecked**
+
+Generics bảo vệ tốt nhất khi thông tin kiểu được giữ xuyên suốt mã nguồn. Các API dùng *raw type* (kiểu generic nhưng bỏ phần `<...>`) hoặc phép ép kiểu không được xác minh có thể làm suy yếu bảo đảm này.
+
+| Tình huống | Phản hồi thường gặp từ trình biên dịch | Hệ quả |
+| --- | --- | --- |
+| `List<String>.add(123)` | Lỗi biên dịch | Không cho phép gọi sai kiểu |
+| Gán `List<Integer>` cho `List<String>` | Lỗi biên dịch | Ngăn trộn các kiểu không tương thích |
+| Gán `List` raw cho `List<String>` | Cảnh báo `unchecked conversion` | Trình biên dịch không thể xác minh các phần tử |
+| Ép `Object` thành `List<String>` | Thường có cảnh báo `unchecked cast` | Kiểu phần tử thực tế chưa được bảo đảm |
+| Đọc phần tử sai kiểu sau khi dữ liệu bị trộn bởi raw type | Có thể phát sinh `ClassCastException` khi chạy | Kiểm tra kiểu tĩnh đã bị vượt qua |
+
+Ví dụ cho thấy vì sao cần chú ý cảnh báo:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
 
-public class TypeErrorsDemo {
-    static String first(List<String> values) {
-        return values.get(0);
-    }
-
-    static <N extends Number> double asDouble(N value) {
-        return value.doubleValue();
-    }
-
+public class UncheckedExample {
     public static void main(String[] args) {
-        List<String> names = new ArrayList<>();
-        names.add(42);                       // A: sai kieu phan tu
-        Integer firstName = names.get(0);    // B: sai kieu bien nhan
-        String result = first(List.of(1, 2));// C: sai doi so phuong thuc
-        double number = asDouble("7");       // D: khong thoa gioi han
+        List raw = new ArrayList();    // Raw type
+        raw.add("An");                 // Có thể có cảnh báo unchecked
+        raw.add(Integer.valueOf(42));  // Có thể có cảnh báo unchecked
+
+        List<String> names = raw;      // Cảnh báo unchecked conversion
+
+        String first = names.get(0);  // Chạy được
+        String second = names.get(1); // ClassCastException lúc chạy
     }
 }
 ```
 
-Chạy lệnh sau để quan sát chẩn đoán:
+Đoạn mã có thể biên dịch với cảnh báo, nhưng phần tử thứ hai thực tế là `Integer`. Khi lấy ra dưới dạng `String`, phép chuyển kiểu do mã biên dịch tạo ra không thành công.
 
-```shell
-javac --release 17 -Xlint:all -Xdiags:verbose TypeErrorsDemo.java
-```
+**Cảnh báo không đồng nghĩa lỗi biên dịch.** Theo thiết lập thông thường của `javac`, các cảnh báo `unchecked` không ngăn tạo bytecode; tùy cấu hình dự án, có thể coi cảnh báo là lỗi khi xây dựng. Với mã mới, nên loại bỏ nguyên nhân gây cảnh báo thay vì bỏ qua chúng.
 
-Lệnh thất bại vì các vi phạm kiểu sau. Không chạy `java TypeErrorsDemo` sau bước biên dịch thất bại.
+### Cách tránh làm mất thông tin kiểu
 
-- **A — Đầu vào không tương thích:** `List<String>.add` cần một `String` tương thích; giá trị `42` không đáp ứng điều đó. Tự đóng hộp tạo `Integer`, không tạo `String`.
-- **B — Biến nhận không tương thích:** `names.get(0)` có kiểu tĩnh `String`, không thể gán cho `Integer`.
-- **C — Hợp đồng đối số không khớp:** `first` yêu cầu `List<String>`, còn các số `1`, `2` trong `List.of` không tạo thành danh sách chuỗi tương thích với yêu cầu này.
-- **D — Không thỏa mãn giới hạn:** kiểu của `"7"` là `String`, không thỏa mãn điều kiện `N extends Number`.
-
-Thông báo cụ thể có thể khác theo phiên bản JDK hoặc ngôn ngữ hiển thị. Các từ như `required`, `found`, `incompatible types`, `inference variable` hoặc `bounds` giúp lần về hợp đồng bị vi phạm. Chẩn đoán phức tạp không có nghĩa lỗi nằm ở bộ suy luận; thường cần nhìn lại kiểu mong muốn và kiểu thực tế.
-
-Cách sửa phải xuất phát từ ý nghĩa dữ liệu: nếu danh sách thật sự chứa tên thì cung cấp chuỗi; nếu dữ liệu thật sự là số thì chọn một mô hình số phù hợp. Không đổi toàn bộ thành `Object` hoặc thêm ép kiểu chỉ để làm thông báo biến mất.
-
-## 6. Phân biệt lỗi biên dịch, cảnh báo và lỗi lúc chạy
-
-| Tình huống | Kết quả mặc định | Ý nghĩa |
-| --- | --- | --- |
-| Thêm số vào `List<String>` | Lỗi biên dịch | Vi phạm hợp đồng kiểu có thể chứng minh từ mã nguồn |
-| Ép `Object` thành `List<String>` mà không chứng minh được kiểu phần tử | Cảnh báo ép kiểu không được kiểm tra đầy đủ | Trình biên dịch không có đủ bảo đảm cho toàn bộ kiểu tham số hóa |
-| Lấy phần tử ở vị trí không tồn tại | Có thể lỗi lúc chạy | Chỉ số phụ thuộc dữ liệu/trạng thái danh sách |
-| Mở hộp `Integer` bằng `null` sang `int` | Có thể lỗi lúc chạy | Đúng kiểu tham chiếu không có nghĩa giá trị khác `null` |
-| Truyền chuỗi sai định dạng vào `Integer.valueOf` | Có thể lỗi lúc chạy | Kiểu đầu vào là `String` hợp lệ nhưng nội dung không biểu diễn số |
-
-### 6.1. Cảnh báo `unchecked` cần được xử lý
-
-Ví dụ sau cố ý dùng ép kiểu không an toàn để thấy giới hạn bảo đảm. Lưu riêng thành `UncheckedCastDemo.java`:
+Ưu tiên:
 
 ```java
-import java.util.List;
-
-public class UncheckedCastDemo {
-    public static void main(String[] args) {
-        Object source = List.of(42);
-        List<String> names = (List<String>) source;
-        String first = names.get(0);
-        System.out.println(first);
-    }
-}
+List<String> names = new ArrayList<String>();
+names.add("An");
+String name = names.get(0);
 ```
 
-Với lệnh:
+Tránh:
+
+```java
+List names = new ArrayList();
+names.add("An");
+String name = (String) names.get(0);
+```
+
+Nếu chỉ cần đọc một danh sách mà **không biết** kiểu phần tử, `List<?>` an toàn hơn `List` raw:
+
+```java
+List<?> unknown = names;
+Object element = unknown.get(0);
+
+// Không thể thêm một String tùy ý qua tham chiếu này:
+// unknown.add("Binh");
+```
+
+`List<?>` giữ nguyên việc kiểm tra kiểu đối với các thao tác bị hạn chế: trình biên dịch không cho thêm phần tử không phải `null` khi chưa biết kiểu phần tử thực tế. Đây là lý do `List<?>` và `List<Object>` **không tương đương**.
+
+Chỉ sử dụng `@SuppressWarnings("unchecked")` ở phạm vi nhỏ nhất khi có cơ sở xác minh tính an toàn mà trình biên dịch không thể tự chứng minh; annotation này **không thực hiện kiểm tra dữ liệu** và không sửa một phép ép kiểu không an toàn.
+
+## 8. Vì sao đã có generics vẫn có thể xảy ra lỗi lúc chạy?
+
+Generics của Java sử dụng cơ chế *type erasure* (xóa kiểu). Trình biên dịch kiểm tra các ràng buộc generic rồi tạo bytecode tương thích; phần lớn thông tin về đối số kiểu cụ thể không tồn tại dưới dạng một lớp runtime riêng.
+
+Ví dụ:
+
+```java
+List<String> strings = new ArrayList<String>();
+List<Integer> integers = new ArrayList<Integer>();
+
+boolean sameClass = strings.getClass() == integers.getClass();
+// true: cả hai đều là đối tượng ArrayList lúc chạy
+```
+
+Do đó:
+
+```java
+Object value = strings;
+
+// Không hợp lệ: runtime không kiểm tra được List<String>
+// boolean typed = value instanceof List<String>;
+
+// Hợp lệ: kiểm tra có phải một List thuộc kiểu phần tử bất kỳ
+boolean isList = value instanceof List<?>;
+```
+
+Thông tin về tham số kiểu trong **một số khai báo** vẫn có thể truy xuất qua reflection, nhưng không thể dựa vào `instanceof List<String>` để xác minh các phần tử của một đối tượng danh sách tại runtime.
+
+Kiểm tra kiểu tĩnh cũng không thay thế bước xác thực dữ liệu bên ngoài: dữ liệu JSON, cấu hình, giá trị nhập từ người dùng hay dữ liệu từ thư viện dùng raw type vẫn cần được chuyển đổi và kiểm tra trước khi coi là đúng kiểu. Với ép kiểu không được bảo đảm, `ClassCastException` vẫn có thể xảy ra.
+
+## 9. Kiểm tra bằng `javac` trong thực tế
+
+Lưu chương trình ví dụ ở mục 1 vào `TypeCheckDemo.java` rồi biên dịch:
 
 ```shell
-javac --release 17 -Xlint:unchecked UncheckedCastDemo.java
-java UncheckedCastDemo
+javac TypeCheckDemo.java
 ```
 
-Trình biên dịch báo cảnh báo `unchecked cast` ở phép ép từ `Object` sang `List<String>`, nhưng nếu không dùng `-Werror` thì vẫn cho phép tạo mã chạy. Khi chạy ví dụ này, chương trình không có stdout thành công; nó ném `ClassCastException` khi lấy phần tử đầu tiên làm `String`, vì phần tử thực tế là `Integer`.
-
-Phép ép kiểu không đi qua từng phần tử để biến danh sách số thành danh sách chuỗi hoặc chứng minh toàn bộ phần tử là chuỗi. Một số thông tin đối số kiểu không sẵn có để JVM kiểm tra trực tiếp theo cách đó; cơ chế xóa kiểu (type erasure) là lý do cần phân biệt kiểm tra kiểu tĩnh với kiểm tra lúc chạy.
-
-Có thể kiểm tra lại với chế độ chặn cảnh báo:
+Để hiện rõ các cảnh báo liên quan đến thao tác kiểu không an toàn, có thể dùng:
 
 ```shell
-javac --release 17 -Xlint:unchecked -Werror UncheckedCastDemo.java
+javac -Xlint:unchecked UncheckedExample.java
 ```
 
-Lần này bước biên dịch thất bại vì có cảnh báo. Thêm `@SuppressWarnings("unchecked")` chỉ tắt chẩn đoán được chọn; nó không kiểm tra dữ liệu và không làm phép ép trở nên an toàn.
+Với ví dụ trong mục 7, lệnh này sẽ giúp thấy cảnh báo từ việc gọi phương thức trên raw type và phép gán `List` raw sang `List<String>`. Khi giải quyết cảnh báo, ưu tiên khai báo kiểu đầy đủ và kiểm tra dữ liệu ở ranh giới API.
 
-Cách xử lý khi nhận dữ liệu kiểu `Object` là kiểm tra cấu trúc thực tế và chuyển từng phần tử sang một danh sách mới đúng kiểu, hoặc thiết kế API đầu vào trả về kiểu cụ thể ngay từ đầu. Không dùng phép ép cả danh sách làm công cụ chuyển đổi dữ liệu.
+Nếu dự án muốn coi mọi cảnh báo do trình biên dịch phát ra là lỗi, `javac` có tùy chọn `-Werror`. Thiết lập này cần được lựa chọn phù hợp với chính sách chất lượng mã của dự án, vì `-Werror` áp dụng cho **mọi** cảnh báo được báo ra, không chỉ riêng generics.
 
-Đối chiếu phép chuyển kiểu không được kiểm tra đầy đủ tại [JLS §5.1.6.2](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.6.2), và các tùy chọn cảnh báo tại [tài liệu lệnh javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
+### Cú pháp Java 5 và Java mới
 
-### 6.2. Biên dịch thành công không bảo đảm chương trình đúng mọi mặt
+Các ví dụ chính dùng cú pháp hoạt động từ Java 5:
 
-Generic không chứng minh rằng danh sách có phần tử trước khi gọi `get(0)`, số tiền dương, người dùng có quyền xem dữ liệu hay một hàm chuyển đổi không ném ngoại lệ. Kiểu là một lớp hợp đồng quan trọng, nhưng chỉ là một phần của tính đúng đắn.
+```java
+List<String> names = new ArrayList<String>();
+```
 
-Vì vậy cần kết hợp khai báo kiểu chính xác với kiểm tra điều kiện đầu vào, xử lý trường hợp rỗng/`null` phù hợp và kiểm thử hành vi. Một kiểm thử chạy qua vài dữ liệu cũng không thay thế kiểm tra kiểu cho mọi nơi sử dụng API.
+Từ **Java 7**, có thể thay đối số kiểu ở phía khởi tạo bằng toán tử kim cương:
 
-## 7. Cách đọc và sửa một chẩn đoán generic
+```java
+List<String> names = new ArrayList<>();
+```
 
-1. **Xác định biểu thức bị chỉ ra.** Đó là giá trị đang truyền vào, kết quả đang gán hay một đối số kiểu không thỏa mãn giới hạn?
-2. **Đọc kiểu yêu cầu từ khai báo.** Ví dụ phương thức nhận `List<String>` hoặc tham số kiểu yêu cầu `N extends Number`.
-3. **Tìm kiểu tĩnh của biểu thức thực tế.** Theo dõi cả kiểu được suy luận từ `<>`, `var`, hàm generic và đối số truyền vào.
-4. **Kiểm tra quan hệ cần có.** Đừng tự suy ra `List<String>` là kiểu con của `List<Object>`, hoặc tự coi hai tham số `T`, `U` độc lập là cùng kiểu.
-5. **Sửa hợp đồng hoặc dữ liệu theo ý nghĩa.** Giữ kiểu hẹp khi nghiệp vụ yêu cầu kiểu hẹp; chỉ mở rộng kiểu khi mô hình dữ liệu thực sự cho phép.
-6. **Biên dịch lại và đọc cảnh báo còn lại.** Dùng thử nghiệm tối giản nếu chẩn đoán lan qua nhiều lời gọi; không dựa vào lớp `.class` cũ từ lần biên dịch trước.
+Toán tử `<>` làm mã ngắn hơn nhờ suy luận kiểu tại thời điểm biên dịch; nó không thay đổi nguyên tắc kiểm tra kiểu, và **không có trong Java 5**.
 
-Việc biên dịch thất bại không phải một bước chạy thử thất bại. Không cần chờ người dùng mở màn hình hoặc chương trình đọc tệp rồi mới phát hiện các lỗi kiểu mà `javac` đã xác định được.
+## 10. Những hiểu lầm thường gặp
 
-## 8. Tự kiểm tra
+| Hiểu lầm | Cách hiểu chính xác |
+| --- | --- |
+| “Có `List<String>` thì không bao giờ có `ClassCastException`.” | Raw type, phép ép kiểu `unchecked` hoặc dữ liệu không được xác minh vẫn có thể gây lỗi lúc chạy. |
+| “`List<Integer>` gán được cho `List<Number>`.” | Không; tham số kiểu generic thường bất biến. Dùng wildcard nếu cần một API linh hoạt hơn. |
+| “Trình biên dịch kiểm tra kiểu bằng cách xem các giá trị trong danh sách.” | Trình biên dịch kiểm tra dựa trên kiểu tĩnh và chữ ký phương thức, trước khi có dữ liệu runtime. |
+| “Không khai báo `<String>` thì Java sẽ tự kiểm tra đúng kiểu.” | Raw type làm mất thông tin kiểu; thường chỉ có cảnh báo ở những thao tác không an toàn. |
+| “`List<?>` và `List<Object>` có thể dùng thay nhau.” | `List<?>` nhận danh sách có kiểu phần tử bất kỳ nhưng hạn chế thêm dữ liệu; `List<Object>` cho phép thêm các tham chiếu `Object` vào chính danh sách đó. |
+| “Mọi phương thức của `Map<K, V>` đều bắt buộc truyền `K`.” | Cần xem chữ ký: ví dụ `Map.get(Object)` nhận `Object`, dù `Map.put(K, V)` ràng buộc kiểu của khóa và giá trị. |
 
-1. Vì sao `List<String>` có thể ngăn việc thêm `42` mà chưa cần chạy chương trình?
-2. Với `Box<String>`, gán `box.get()` cho `Integer` lỗi ở thời điểm nào?
-3. `var items = new ArrayList<>(); items.add(42);` biên dịch được có phải generic bị bỏ qua không?
-4. `@SuppressWarnings("unchecked")` có làm một phép ép kiểu kiểm tra từng phần tử không?
-5. Một chương trình dùng generic và không có cảnh báo còn có thể ném `IndexOutOfBoundsException` không?
+## 11. Checklist và bài tập tự luyện
 
-Đáp án:
+Khi sử dụng hoặc xây dựng API generic, hãy tự kiểm tra:
 
-1. Kiểu tham số của thao tác thêm đã được xác định theo đối số `String`; giá trị số không tương thích với hợp đồng đó.
-2. Khi biên dịch, vì kết quả được kiểm tra theo kiểu `String`.
-3. Không. Kiểu được suy luận trong trường hợp này là `ArrayList<Object>`, nên thêm số phù hợp với hợp đồng thực tế.
-4. Không. Nó chỉ tắt nhóm cảnh báo được chọn, không thêm kiểm tra dữ liệu hay chuyển đổi phần tử.
-5. Có. Chỉ số nằm ngoài giới hạn là vấn đề dữ liệu/trạng thái lúc chạy, không bị loại bỏ chỉ bởi kiểu phần tử.
+1. Đã khai báo đối số kiểu rõ ràng, như `List<Order>`, `Map<String, Integer>` hay `Holder<Long>`, hay chưa?
+2. Kiểu tham số phương thức, kiểu trả về và phép gán có tương thích với đối số kiểu không?
+3. Nếu sử dụng quan hệ kế thừa, đã phân biệt `List<Number>` với `List<? extends Number>` chưa?
+4. Có xuất hiện raw type hoặc cảnh báo `unchecked` không? Nếu có, dữ liệu được xác minh ở đâu?
+5. Có kỳ vọng trình biên dịch hoặc `instanceof` phát hiện nội dung runtime mà generics không thể bảo đảm không?
 
-Khi thiết kế một API generic, hãy làm cho kiểu đầu vào, kiểu lưu trữ và kiểu đầu ra thể hiện đúng quan hệ dữ liệu. Hợp đồng càng chính xác thì trình biên dịch càng có cơ sở chặn nhầm lẫn trước khi mã được chạy.
+**Bài tập 1:** Tạo `List<Long>` lưu các mã đơn hàng và thử lần lượt `add(1001L)`, `add("1002")`, `Long id = get(0)`, `String s = get(0)`. Dự đoán dòng nào không biên dịch trước khi chạy `javac`.
+
+**Bài tập 2:** Viết lớp `Pair<K, V>` có constructor và hai phương thức `getKey()`, `getValue()`. Tạo `Pair<String, Integer>` và chủ động thử gán kết quả `getValue()` cho một biến `String` để quan sát lỗi từ trình biên dịch.
+
+**Bài tập 3:** Tạo `List<Integer>`, truyền nó cho một phương thức nhận `List<? extends Number>` để đọc các giá trị; thử thêm một số qua tham chiếu wildcard và giải thích vì sao trình biên dịch từ chối.
+
+**Bài tập 4:** Biên dịch ví dụ raw type trong mục 7 bằng `-Xlint:unchecked`, giải thích từng cảnh báo rồi sửa bằng khai báo kiểu đầy đủ.
+
+**Kết luận:** Lợi ích trực tiếp của generics là đưa nhiều lỗi kiểu từ giai đoạn chạy về **giai đoạn biên dịch**. Điều này mạnh nhất khi thông tin kiểu được giữ xuyên suốt mã nguồn; các vị trí dùng raw type, ép kiểu `unchecked` hoặc xử lý dữ liệu bên ngoài vẫn phải được kiểm soát riêng.
+

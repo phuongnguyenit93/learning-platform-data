@@ -1,307 +1,798 @@
 # Vòng lặp tam giác và các cận phụ thuộc chỉ số ngoài
 
-Trong vòng lặp lồng nhau, số lần chạy của vòng trong có thể phụ thuộc vào giá trị hiện tại của biến vòng ngoài. Khi cận trong tăng hoặc giảm theo chỉ số ngoài, số lần thực hiện ở mỗi lượt không bằng nhau. Cấu trúc này thường được gọi là **vòng lặp tam giác** vì các cặp chỉ số được duyệt tạo thành một nửa ma trận vuông.
+Khi phân tích hai vòng lặp lồng nhau, ta thường gặp trường hợp số lượt của vòng trong phụ thuộc vào giá trị hiện tại của vòng ngoài. Ví dụ, vòng ngoài chạy từ 1 đến n, còn vòng trong chạy từ 1 đến i. Ở lượt ngoài thứ nhất, vòng trong chỉ chạy một lần; ở lượt tiếp theo, nó chạy hai lần; số lượt tiếp tục tăng dần. Miền các cặp (i,j) tạo thành một vùng tam giác, vì vậy dạng vòng lặp này thường được gọi là **vòng lặp tam giác**.
 
-Ví dụ, vòng ngoài chạy n lần, nhưng vòng trong ở lượt thứ i chỉ chạy i lần. Tổng số lần thực hiện thân trong là:
+Đếm số lượt của vòng lặp tam giác đòi hỏi lập tổng theo chỉ số ngoài. Không thể luôn lấy số lượt tối đa của vòng trong rồi nhân với số lượt vòng ngoài, vì cách đó có thể tạo ra một cận trên quá lỏng. Ta cần biểu diễn chính xác số lượt theo từng giá trị i, sau đó tính hoặc chặn tổng.
 
-    0 + 1 + 2 + ... + (n - 1) = n(n - 1) / 2
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ta phân tích thời gian và bộ nhớ bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, xác suất và phân tích khấu hao. Bài học này thuộc chương **Vòng lặp** và tập trung vào vòng lặp tam giác, các cận dưới và cận trên phụ thuộc chỉ số ngoài, cùng cách chuyển miền lặp thành tổng để xác định độ phức tạp.
 
-Do đó thời gian là Θ(n²). Để phân tích đúng, ta phải đếm số lần lặp của vòng trong tại từng giá trị của biến ngoài, viết tổng tương ứng rồi rút gọn theo n. Cách làm này áp dụng cho cận tuyến tính, cận bình phương, bước nhảy theo cấp số nhân, tổng điều hòa và vòng lặp dừng theo dữ liệu.
+Sau bài học, bạn có thể:
 
-## 1. Cận vòng lặp trong phụ thuộc chỉ số ngoài
+- Nhận diện miền lặp hình chữ nhật và miền lặp tam giác.
+- Viết tổng số lượt thực hiện của vòng trong theo chỉ số vòng ngoài.
+- Phân tích các cận dạng j ≤ i, j ≤ n-i, j ≤ i², j ≤ n/i và j ≤ log i.
+- Tính tổng chính xác hoặc ước lượng bậc tiệm cận của số lượt lặp.
+- Phân tích vòng lặp nhiều tầng có cận phụ thuộc lẫn nhau.
+- Tránh các lỗi thường gặp khi thay cận biến thiên bằng cận lớn nhất hoặc bỏ qua chi phí của thân vòng lặp.
+
+## 1. Từ vòng lặp hình chữ nhật đến vòng lặp tam giác
+
+Xét hai đoạn giả mã:
+
+**Vòng lặp hình chữ nhật**
+
+    for i = 1 to n:
+        for j = 1 to n:
+            work(i, j)
+
+**Vòng lặp tam giác**
+
+    for i = 1 to n:
+        for j = 1 to i:
+            work(i, j)
+
+Ở vòng lặp hình chữ nhật, mỗi giá trị i đều đi kèm n giá trị j. Tổng số lần gọi work là:
+
+\[
+T(n)=\sum_{i=1}^{n}n=n^2
+\]
+
+Ở vòng lặp tam giác, số lượt vòng trong bằng i, nên:
+
+\[
+T(n)=\sum_{i=1}^{n}i
+\]
+
+Dùng công thức tổng các số nguyên liên tiếp:
+
+\[
+T(n)=\frac{n(n+1)}{2}
+\]
+
+Cả hai đều có độ phức tạp \(\Theta(n^2)\), dù số lượt chính xác khác nhau. Vòng lặp tam giác thực hiện gần một nửa số lượt của vòng lặp hình chữ nhật, nhưng hệ số 1/2 không làm thay đổi bậc tiệm cận.
+
+### 1.1. Hình dung miền các cặp chỉ số
+
+Với vòng lặp 1 ≤ i ≤ n, 1 ≤ j ≤ i, các cặp được thực hiện là:
+
+| i | Các giá trị j |
+|---:|---|
+| 1 | 1 |
+| 2 | 1, 2 |
+| 3 | 1, 2, 3 |
+| 4 | 1, 2, 3, 4 |
+| ... | ... |
+| n | 1, 2, ..., n |
+
+Có thể xem mỗi cặp (i,j) là một điểm trong mặt phẳng nguyên. Điều kiện j ≤ i chỉ lấy các điểm nằm dưới đường chéo j = i trong hình vuông 1 ≤ i,j ≤ n. Vì vậy, số điểm tăng theo tổng tam giác.
+
+Một cách nhìn khác là đếm theo cột thay vì theo hàng. Với mỗi j, chỉ số i chạy từ j đến n. Do đó:
+
+\[
+\sum_{i=1}^{n}\sum_{j=1}^{i}1
+=
+\sum_{j=1}^{n}\sum_{i=j}^{n}1
+\]
+
+Hai cách cộng đều đếm cùng một tập cặp chỉ số và cho cùng kết quả.
+
+## 2. Công thức tổng quát cho hai vòng lặp phụ thuộc
 
 Xét cấu trúc:
 
-    for i = 0; i < n; i++:
-        for j = L(i); j < U(i); j++:
-            process(i, j)
+    for i = a to b:
+        for j = L(i) to U(i):
+            work(i, j)
 
-Vòng ngoài nhận các giá trị i = 0, 1, ..., n - 1. Với mỗi i, vòng trong bắt đầu ở L(i), kết thúc trước U(i). Nếu hai cận là số nguyên và U(i) > L(i), số lần lặp là:
+Giả sử các cận là số nguyên và bước nhảy của hai vòng lặp bằng 1. Với một giá trị i, số lượt của vòng trong là:
 
-    C_i = U(i) - L(i)
+\[
+N_i=\max(0,U(i)-L(i)+1)
+\]
 
-Nếu cận trên không lớn hơn cận dưới, vòng trong không chạy. Vì vậy:
+Hàm max xử lý trường hợp cận dưới lớn hơn cận trên, khi đó vòng trong không chạy lượt nào.
 
-    C_i = max(0, U(i) - L(i))
+Nếu mỗi lần thực hiện thân vòng lặp có chi phí \(\Theta(1)\), tổng số lần thực hiện thân là:
 
-Tổng số lần gọi process là:
+\[
+T(n)=\sum_{i=a}^{b}N_i
+=
+\sum_{i=a}^{b}\max(0,U(i)-L(i)+1)
+\]
 
-    C(n) = sum từ i=0 đến n-1 của max(0, U(i) - L(i))
+Cần cộng thêm chi phí kiểm tra điều kiện và cập nhật biến điều khiển. Với vòng lặp thông thường, các chi phí điều khiển này thường có cùng bậc hoặc nhỏ hơn tổng số lượt thân. Nếu vòng trong rỗng ở nhiều giá trị i, vẫn cần tính chi phí khởi tạo và kiểm tra vòng trong cho mỗi lượt ngoài.
 
-Nếu mỗi lượt thân có chi phí O(1), thời gian tổng quát là O(n + C(n)), vì mỗi lượt vòng ngoài còn có chi phí điều khiển riêng. Khi C(n) = Ω(n), có thể rút gọn thành O(C(n)).
+Nếu chi phí thân phụ thuộc cả i và j, gọi c(i,j) là số thao tác hoặc chi phí tại cặp chỉ số đó. Khi ấy:
 
-Nếu chi phí thân phụ thuộc cả hai chỉ số, gọi c(i,j) là chi phí ở cặp (i,j). Khi đó cần tính tổng chi phí của mọi cặp được duyệt, cộng thêm O(n) cho vòng ngoài. Đếm số lượt chỉ đủ khi chi phí mỗi lượt là hằng số hoặc đã có một cận thích hợp.
+\[
+T(n)=\Theta\left(
+(b-a+1)+\sum_{i=a}^{b}\sum_{j=L(i)}^{U(i)}c(i,j)
+\right)
+\]
 
-## 2. Vòng lặp tam giác tăng
+Công thức này giả sử việc khởi tạo, kiểm tra và cập nhật vòng lặp có chi phí hằng số mỗi lần. Khi có truy cập dữ liệu, I/O hoặc lời gọi thủ tục với chi phí không hằng số, cần đưa chi phí thực tế vào c(i,j).
+
+### 2.1. Quy trình đếm
+
+Với một vòng lặp lồng nhau có cận phụ thuộc, hãy làm theo thứ tự:
+
+1. Xác định miền giá trị của chỉ số ngoài.
+2. Với mỗi giá trị chỉ số ngoài i, xác định cận dưới và cận trên của chỉ số trong.
+3. Tính số lượt của vòng trong bằng cận trên trừ cận dưới cộng 1, nếu miền không rỗng.
+4. Cộng số lượt trên mọi giá trị i.
+5. Nếu thân vòng lặp không có chi phí hằng số, thay số lượt bằng tổng chi phí theo từng cặp chỉ số.
+6. Rút gọn tổng và xác định bậc tiệm cận.
+
+Cách làm này giúp tránh việc đoán độ phức tạp chỉ bằng cách nhìn thấy hai vòng lặp.
+
+## 3. Dạng cơ bản: cận trong bằng chỉ số ngoài
+
+Xét thuật toán:
+
+    for i = 1 to n:
+        for j = 1 to i:
+            work()
+
+Số lượt vòng trong ở lượt ngoài i là i. Do đó:
+
+\[
+T(n)=\sum_{i=1}^{n}i
+=\frac{n(n+1)}{2}
+\]
+
+Với n ≥ 1:
+
+\[
+\frac{n^2}{2}
+\leq
+\frac{n(n+1)}{2}
+\leq n^2
+\]
+
+Vì vậy:
+
+\[
+T(n)=\Theta(n^2)
+\]
+
+Đây là chứng minh có cả cận dưới và cận trên. Số lượt chính xác là n(n+1)/2, nhưng khi phân tích tiệm cận, ta chỉ cần biết nó tăng theo bình phương của n.
+
+### 3.1. Cận dưới bắt đầu từ 0
+
+Nếu vòng trong chạy từ 0 đến i:
+
+    for i = 1 to n:
+        for j = 0 to i:
+            work()
+
+Số lượt tại i là i+1. Tổng:
+
+\[
+T(n)=\sum_{i=1}^{n}(i+1)
+=\frac{n(n+1)}{2}+n
+=\frac{n(n+3)}{2}
+\]
+
+Vẫn có:
+
+\[
+T(n)=\Theta(n^2)
+\]
+
+Thay đổi cận dưới hoặc tính cả hai đầu mút làm thay đổi số hạng bậc thấp hay hệ số, nhưng không nhất thiết thay đổi bậc tiệm cận.
+
+### 3.2. Cận trên bằng một bội của chỉ số ngoài
+
+Nếu vòng trong chạy từ 1 đến 3i, số lượt ở lượt ngoài i là 3i:
+
+\[
+T(n)=\sum_{i=1}^{n}3i
+=3\frac{n(n+1)}{2}
+=\Theta(n^2)
+\]
+
+Với mọi hằng số c > 0, tổng \(\sum_{i=1}^{n}ci\) vẫn có bậc \(\Theta(n^2)\). Hệ số hằng số không làm thay đổi tốc độ tăng trưởng tiệm cận.
+
+## 4. Dạng tam giác ngược: cận trong bằng n trừ chỉ số ngoài
 
 Xét:
 
-    for i = 0; i < n; i++:
-        for j = 0; j < i; j++:
-            process(i, j)
+    for i = 1 to n:
+        for j = i to n:
+            work()
 
-Ở lượt ngoài có chỉ số i, vòng trong chạy i lần. Số lượt theo từng dòng là:
+Với mỗi i, vòng trong chạy qua i,i+1,...,n, nên có:
 
-    0, 1, 2, ..., n - 1
+\[
+N_i=n-i+1
+\]
 
-Tổng số lần gọi process:
+Tổng số lượt:
 
-    C(n) = 0 + 1 + ... + (n - 1)
-         = n(n - 1) / 2
+\[
+T(n)=\sum_{i=1}^{n}(n-i+1)
+\]
 
-Do đó C(n) = Θ(n²).
+Đổi biến k = n-i+1, ta có:
 
-Vòng ngoài chạy n lần, nhưng vòng trong không chạy đủ n lần ở mỗi lượt. Phép nhân n × n cho một cận trên O(n²), còn tổng cho số phép xử lý chính xác hơn.
+\[
+T(n)=\sum_{k=1}^{n}k
+=\frac{n(n+1)}{2}
+=\Theta(n^2)
+\]
 
-### 2.1. Liệt kê các cặp chỉ số
+Ở lượt ngoài đầu tiên, vòng trong chạy n lần. Ở lượt cuối, vòng trong chỉ chạy một lần. Số lượt giảm dần thay vì tăng dần, nhưng tổng vẫn là số tam giác.
 
-Cấu trúc này sinh các cặp:
+Một biến thể:
 
-    (1,0), (2,0), (2,1), (3,0), (3,1), (3,2), ...
+    for i = 0 to n - 1:
+        for j = 0 to n - i - 1:
+            work()
 
-Mỗi cặp thỏa 0 ≤ j < i < n. Đây là cách liệt kê mọi cặp chỉ số phân biệt theo thứ tự tăng, không lặp lại cặp đảo ngược.
+Số lượt tại i là n-i, nên:
 
-Số cặp bằng số cách chọn hai chỉ số từ n chỉ số:
+\[
+T(n)=\sum_{i=0}^{n-1}(n-i)
+=\sum_{k=1}^{n}k
+=\Theta(n^2)
+\]
 
-    C(n, 2) = n(n - 1) / 2
+### 4.1. Đếm cùng một miền theo thứ tự khác
 
-Góc nhìn tổ hợp hữu ích khi vòng lặp liệt kê cặp, bộ ba hoặc tập con có kích thước cố định.
+Với điều kiện 1 ≤ j ≤ i ≤ n, ta có thể đổi thứ tự cộng:
 
-## 3. Vòng lặp tam giác giảm
+\[
+\sum_{i=1}^{n}\sum_{j=1}^{i}1
+=
+\sum_{j=1}^{n}\sum_{i=j}^{n}1
+\]
 
-Xét:
+Vế trái tương ứng với vòng ngoài i, vòng trong j. Vế phải tương ứng với việc cố định j rồi đếm i từ j đến n.
 
-    for i = 0; i < n; i++:
-        for j = i; j < n; j++:
-            process(i, j)
+Điều này giải thích vì sao hai đoạn giả mã sau thực hiện cùng số lần gọi thân:
 
-Ở lượt ngoài có chỉ số i, vòng trong nhận i, i+1, ..., n-1, nên có n-i lần lặp.
+    for i = 1 to n:
+        for j = 1 to i:
+            work(i, j)
 
-Tổng số lần gọi process:
+    for j = 1 to n:
+        for i = j to n:
+            work(i, j)
 
-    C(n) = n + (n - 1) + ... + 1
-         = n(n + 1) / 2
+Nếu work chỉ đếm hoặc xử lý độc lập từng cặp, hai thứ tự duyệt có cùng miền chỉ số. Tuy nhiên, nếu thân vòng lặp có phụ thuộc dữ liệu hoặc cập nhật trạng thái mà thứ tự thực hiện ảnh hưởng kết quả, không được đổi thứ tự vòng lặp mà chưa chứng minh tính tương đương.
 
-Vì vậy C(n) = Θ(n²).
+## 5. Cận phụ thuộc theo lũy thừa của chỉ số ngoài
 
-Vòng lặp sinh các cặp 0 ≤ i ≤ j < n, bao gồm đường chéo i = j. Nếu chỉ muốn cặp có hai chỉ số khác nhau, bắt đầu vòng trong từ i+1:
+Không phải mọi vòng lặp tam giác đều có số lượt tăng tuyến tính theo i. Xét:
 
-    C(n) = (n - 1) + (n - 2) + ... + 1
-         = n(n - 1) / 2
+    for i = 1 to n:
+        for j = 1 to i * i:
+            work()
 
-Hai cách có cùng bậc tiệm cận nhưng xử lý các tập cặp khác nhau.
+Số lượt vòng trong ở lượt i là i². Tổng:
 
-## 4. Cận mở, cận đóng và lỗi lệch một đơn vị
+\[
+T(n)=\sum_{i=1}^{n}i^2
+\]
 
-Điều kiện < và <= làm số lượt lệch một đơn vị ở mỗi lượt ngoài. Khi có n lượt ngoài, tổng sai khác có thể là O(n). Sai khác này thường không đổi bậc tiệm cận, nhưng ảnh hưởng đến chỉ số và tính đúng đắn.
+Dùng công thức tổng bình phương:
 
-| Vòng lặp trong | Số lượt tại i | Tổng khi i từ 0 đến n-1 |
-|---|---:|---:|
-| j = 0; j < i | i | n(n-1)/2 |
-| j = 0; j <= i | i+1 | n(n+1)/2 |
-| j = i; j < n | n-i | n(n+1)/2 |
-| j = i+1; j < n | n-i-1 | n(n-1)/2 |
-| j = 0; j < n-i | n-i | n(n+1)/2 |
+\[
+T(n)=\frac{n(n+1)(2n+1)}{6}
+\]
 
-Ví dụ, khi vòng trong có điều kiện j <= i, nó chạy i+1 lần. Tổng là:
+Với n ≥ 1, ta có:
 
-    1 + 2 + ... + n = n(n + 1) / 2
+\[
+\frac{n^3}{3}
+\leq
+\frac{n(n+1)(2n+1)}{6}
+\leq n^3
+\]
 
-Cần xác định rõ điểm bắt đầu, điều kiện dừng và bước tăng trước khi viết tổng.
+Suy ra:
 
-## 5. Vòng lặp tam giác có ba cấp
+\[
+T(n)=\Theta(n^3)
+\]
 
-Xét:
+### 5.1. Quy tắc tổng quát
 
-    for i = 1; i <= n; i++:
-        for j = 1; j <= i; j++:
-            for k = 1; k <= j; k++:
-                process(i, j, k)
+Với hằng số p ≥ 0, xét:
 
-Với một giá trị i, vòng j chạy từ 1 đến i. Ở mỗi giá trị j, vòng k chạy j lần. Số lần thực hiện thân trong cùng một lượt i là:
+    for i = 1 to n:
+        for j = 1 to floor(i^p):
+            work()
 
-    1 + 2 + ... + i = i(i + 1) / 2
+Số lượt vòng trong ở lượt i xấp xỉ i^p. Tổng có dạng:
 
-Tổng số lần thực hiện:
+\[
+T(n)=\sum_{i=1}^{n}\lfloor i^p\rfloor
+\]
 
-    C(n) = sum từ i=1 đến n của i(i+1)/2
-         = n(n + 1)(n + 2) / 6
+Với p > 0, tổng có bậc:
 
-Do đó C(n) = Θ(n³). Đây cũng là số bộ ba chỉ số 1 ≤ k ≤ j ≤ i ≤ n. Có ba vòng lặp không tự động có nghĩa là O(n³); phải tính cận của từng vòng.
+\[
+T(n)=\Theta(n^{p+1})
+\]
 
-## 6. Cận trong là hàm của chỉ số ngoài
+Nếu p = 0, mỗi lượt ngoài có số lượt trong bằng 1 và tổng là \(\Theta(n)\), cũng phù hợp với biểu thức \(n^{p+1}\).
 
-### 6.1. Cận tuyến tính
+Lý do trực quan: có n số hạng, mỗi số hạng không vượt quá n^p, nên tổng là \(O(n^{p+1})\). Để có cận dưới, xét nửa cuối các chỉ số, từ khoảng n/2 đến n. Có \(\Theta(n)\) số hạng và mỗi số hạng có bậc \(\Theta(n^p)\), nên tổng ít nhất là \(\Omega(n^{p+1})\).
 
-    for i = 1; i <= n; i++:
-        for j = 1; j <= 3*i; j++:
-            process(i, j)
+Vì vậy, khi cận vòng trong tăng theo i^p, số lượt tổng thể thường tăng theo một lũy thừa có số mũ lớn hơn p một đơn vị.
 
-Ở lượt i, vòng trong chạy 3i lần. Tổng:
-
-    C(n) = 3(1 + 2 + ... + n)
-         = 3n(n + 1) / 2
-         = Θ(n²)
-
-Hệ số 3 không ảnh hưởng bậc tiệm cận.
-
-### 6.2. Cận bình phương
-
-    for i = 1; i <= n; i++:
-        for j = 1; j <= i*i; j++:
-            process(i, j)
-
-Số lượt tại i là i². Tổng:
-
-    C(n) = 1² + 2² + ... + n²
-         = n(n + 1)(2n + 1) / 6
-         = Θ(n³)
-
-Vòng ngoài chỉ chạy n lần, nhưng cận trong tăng theo bình phương của i, nên tổng thời gian có bậc ba.
-
-### 6.3. Cận căn bậc hai
-
-    for i = 1; i <= n; i++:
-        for j = 1; j*j <= i; j++:
-            process(i, j)
-
-Vòng trong chạy floor(sqrt(i)) lần. Tổng:
-
-    C(n) = sum từ i=1 đến n của floor(sqrt(i))
-         = Θ(n^(3/2))
-
-Tổng của các cận phụ thuộc chỉ số có thể tạo ra số mũ phân số.
-
-## 7. Vòng lặp trong tăng theo cấp số nhân
-
-Nếu biến trong được nhân hoặc chia theo một hệ số cố định, số lượt thường là logarithmic thay vì tuyến tính.
+## 6. Cận phụ thuộc theo logarit
 
 Xét:
 
-    for i = 1; i <= n; i++:
-        for j = 1; j < i; j *= 2:
-            process(i, j)
+    for i = 1 to n:
+        for j = 1 to floor(log2(i)):
+            work()
 
-Với i > 1, các giá trị của j là 1, 2, 4, 8, ... nhỏ hơn i. Số lượt là ceil(log₂(i)). Với i = 1, vòng trong không chạy. Tổng:
+Số lượt vòng trong ở lượt i là \(\lfloor\log_2 i\rfloor\). Tổng:
 
-    C(n) = sum từ i=2 đến n của ceil(log₂(i))
-         = Θ(n log n)
+\[
+T(n)=\sum_{i=1}^{n}\lfloor\log_2 i\rfloor
+\]
 
-Một biến thể chia đôi:
+Mỗi số hạng không vượt quá \(\log_2 n\), nên:
 
-    for i = 1; i <= n; i++:
-        for j = i; j > 0; j /= 2:
-            process(i, j)
+\[
+T(n)\leq n\log_2 n
+\]
 
-Vòng trong có floor(log₂(i)) + 1 lần lặp với i ≥ 1. Tổng vẫn là:
+Do đó T(n) = O(n log n).
 
-    sum từ i=1 đến n của Θ(log i) = Θ(n log n)
+Để có cận dưới, xét các chỉ số i từ \(\lceil\sqrt n\rceil\) đến n. Có \(\Theta(n)\) chỉ số trong đoạn này. Với mỗi chỉ số:
 
-Hãy giải bất đẳng thức điều kiện dừng để tìm số lần cập nhật biến, thay vì coi bước nhảy nhân đôi là bước cộng hằng số.
+\[
+\log_2 i\geq \log_2\sqrt n
+=\frac12\log_2 n
+\]
 
-## 8. Tổng điều hòa từ cận phụ thuộc i
+Bỏ qua ảnh hưởng làm tròn ở các kích thước đủ lớn, mỗi lượt ngoài trong đoạn này có ít nhất một hằng số nhân với log n lượt trong. Vì vậy:
 
-Tổng điều hòa là:
+\[
+T(n)=\Omega(n\log n)
+\]
 
-    H_n = 1 + 1/2 + ... + 1/n = Θ(log n)
+Kết hợp hai phía:
 
-Xét vòng lặp:
+\[
+T(n)=\Theta(n\log n)
+\]
 
-    for i = 1; i <= n; i++:
-        for j = i; j <= n; j += i:
-            process(i, j)
+Ví dụ này cho thấy một vòng lặp trong có cận tăng chậm vẫn có thể tạo ra tổng lớn hơn tuyến tính khi được thực hiện ở mỗi lượt của vòng ngoài.
 
-Ở lượt i, biến j nhận i, 2i, 3i, ... không vượt quá n. Số lần lặp là floor(n/i).
+## 7. Cận phụ thuộc theo nghịch đảo: tổng điều hòa
 
-Tổng số lần thực hiện:
+Một dạng đáng chú ý là:
 
-    C(n) = sum từ i=1 đến n của floor(n/i)
+    for i = 1 to n:
+        for j = 1 to floor(n / i):
+            work()
 
-Vì n/i - 1 < floor(n/i) ≤ n/i, tổng có bậc:
+Số lượt vòng trong ở lượt i là \(\lfloor n/i\rfloor\). Tổng:
 
-    C(n) = Θ(n × H_n) = Θ(n log n)
+\[
+T(n)=\sum_{i=1}^{n}\left\lfloor\frac{n}{i}\right\rfloor
+\]
 
-Cấu trúc này thường xuất hiện khi liệt kê các bội số của từng số i, hoặc khi vòng trong tăng theo bước bằng chỉ số ngoài.
+Dùng bất đẳng thức:
 
-## 9. Khi số lần lặp phụ thuộc dữ liệu
+\[
+\frac{n}{2i}\leq
+\left\lfloor\frac{n}{i}\right\rfloor
+\leq\frac{n}{i}
+\]
 
-Không phải mọi cận vòng lặp đều cố định theo i. Vòng lặp có thể kết thúc khi tìm thấy phần tử, đạt một điều kiện hoặc gặp dữ liệu đặc biệt.
+với 1 ≤ i ≤ n. Bất đẳng thức dưới đúng vì n/i ≥ 1 và \(\lfloor x\rfloor\geq x/2\) với mọi x ≥ 1.
+
+Cộng theo i:
+
+\[
+\frac n2\sum_{i=1}^{n}\frac1i
+\leq T(n)\leq
+n\sum_{i=1}^{n}\frac1i
+\]
+
+Tổng điều hòa \(H_n=\sum_{i=1}^{n}1/i\) có bậc \(\Theta(\log n)\). Do đó:
+
+\[
+T(n)=\Theta(n\log n)
+\]
+
+Đây là ví dụ quan trọng: số lượt vòng trong giảm theo 1/i, nhưng tổng của các cận đó vẫn tạo ra một hệ số logarit.
+
+### 7.1. Vì sao không thể lấy cận lớn nhất nhân n?
+
+Cận lớn nhất của vòng trong là n, tại i=1. Nếu lấy n nhân với n lượt ngoài, ta nhận được O(n²). Cận này đúng nhưng không chặt.
+
+Tổng thực tế là:
+
+\[
+n+\frac n2+\frac n3+\cdots+\frac nn
+\]
+
+và có bậc \(\Theta(n\log n)\), nhỏ hơn n² về tốc độ tăng trưởng.
+
+Bài học: nhân số lượt vòng ngoài với số lượt tối đa của vòng trong có thể cho một cận trên hợp lệ, nhưng thường bỏ qua cấu trúc thay đổi của cận. Muốn có kết quả chặt, hãy cộng số lượt theo từng giá trị của chỉ số ngoài.
+
+## 8. Khi chi phí trong thân phụ thuộc chỉ số trong
+
+Đếm số lượt chưa đủ nếu mỗi lượt thực hiện lượng công việc khác nhau.
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to i:
+            work(j)
+
+Giả sử work(j) có chi phí \(\Theta(j)\). Chi phí của lượt ngoài i là:
+
+\[
+\sum_{j=1}^{i}\Theta(j)=\Theta(i^2)
+\]
+
+Tổng toàn bộ:
+
+\[
+T(n)=\sum_{i=1}^{n}\Theta(i^2)
+=\Theta(n^3)
+\]
+
+Nếu chỉ đếm số lần gọi work, ta sẽ nhận \(\Theta(n^2)\), nhưng đó không phải tổng số thao tác bên trong work.
+
+### 8.1. Chi phí là tổng của i và j
+
+Giả sử mỗi cặp (i,j) tốn \(\Theta(i+j)\):
+
+    for i = 1 to n:
+        for j = 1 to i:
+            work_in_proportion_to(i + j)
+
+Tổng chi phí:
+
+\[
+T(n)=\sum_{i=1}^{n}\sum_{j=1}^{i}(i+j)
+\]
+
+Tách tổng:
+
+\[
+T(n)=
+\sum_{i=1}^{n}\left(
+\sum_{j=1}^{i}i+
+\sum_{j=1}^{i}j
+\right)
+\]
+
+Với mỗi i:
+
+\[
+\sum_{j=1}^{i}i=i^2
+\]
+
+và:
+
+\[
+\sum_{j=1}^{i}j=\frac{i(i+1)}2
+\]
+
+Do đó tổng có bậc \(\sum_i i^2=\Theta(n^3)\). Vậy T(n) = \(\Theta(n^3)\).
+
+### 8.2. Mô hình tổng chi phí tổng quát
+
+Nếu vòng ngoài chạy i = 1,...,n, vòng trong chạy j = L(i),...,U(i), và chi phí mỗi lần là c(i,j), hãy dùng:
+
+\[
+T(n)=
+\sum_{i=1}^{n}
+\sum_{j=L(i)}^{U(i)}c(i,j)
+\]
+
+Nếu có các nhánh điều kiện, có thể phân tích riêng từng miền chỉ số hoặc dùng cận trên và cận dưới cho c(i,j). Sau đó cộng các phần theo đúng miền mà chúng được thực hiện.
+
+## 9. Vòng lặp ba tầng với cận phụ thuộc lẫn nhau
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to i:
+            for k = 1 to j:
+                work()
+
+Với một i cố định, vòng j chạy từ 1 đến i. Với mỗi j, vòng k chạy j lần. Số lượt ở lớp ngoài tương ứng là:
+
+\[
+\sum_{j=1}^{i}j=\frac{i(i+1)}2
+\]
+
+Tổng số lượt toàn bộ:
+
+\[
+T(n)=\sum_{i=1}^{n}\frac{i(i+1)}2
+\]
+
+Tách tổng:
+
+\[
+T(n)=\frac12\left(
+\sum_{i=1}^{n}i^2+
+\sum_{i=1}^{n}i
+\right)
+\]
+
+Dùng công thức tổng bình phương và tổng số nguyên liên tiếp:
+
+\[
+T(n)=\frac{n(n+1)(n+2)}6
+\]
+
+Vì vậy:
+
+\[
+T(n)=\Theta(n^3)
+\]
+
+### 9.1. Cách nhìn bằng số bộ ba chỉ số
+
+Vòng lặp thực hiện các bộ ba:
+
+\[
+1\leq k\leq j\leq i\leq n
+\]
+
+Đây là một miền ba chiều có số điểm nguyên bằng \(n(n+1)(n+2)/6\). Cách đếm theo tổng lồng nhau và cách đếm số bộ ba cho cùng kết quả.
+
+Với các vòng lặp nhiều tầng, cận của mỗi chỉ số có thể phụ thuộc vào một hoặc nhiều chỉ số phía ngoài. Cần giữ đúng quan hệ phụ thuộc khi lập tổng. Không thể tự động thay mọi cận bằng n, vì điều đó có thể biến miền tam giác hoặc miền đơn điệu thành một hình hộp lớn hơn và làm cận bị lỏng.
+
+## 10. Đổi thứ tự tổng để đơn giản hóa
+
+Một tổng lồng nhau có thể được tính theo nhiều thứ tự nếu ta vẫn đếm đúng cùng một tập điểm và tổng hữu hạn. Với miền hữu hạn, việc đổi thứ tự cộng là hợp lệ về mặt đại số.
 
 Ví dụ:
 
-    for i = 0; i < n; i++:
-        j = 0
-        while j < n and A[j] != key:
-            j++
-        process(i)
+\[
+T(n)=\sum_{i=1}^{n}\sum_{j=1}^{i}1
+\]
 
-Số lần chạy vòng while phụ thuộc vị trí của key trong mảng. Nếu key ở đầu, vòng lặp dừng sớm; nếu key ở cuối hoặc không tồn tại, nó có thể chạy n lần.
+Đổi thứ tự:
 
-Cần nêu rõ loại bảo đảm:
+\[
+T(n)=\sum_{j=1}^{n}\sum_{i=j}^{n}1
+\]
 
-- **Trường hợp tốt nhất:** dữ liệu làm vòng lặp dừng sớm nhất.
-- **Trường hợp xấu nhất:** dữ liệu khiến vòng lặp chạy nhiều nhất.
-- **Trường hợp trung bình:** cần phân bố xác suất cụ thể cho dữ liệu hoặc vị trí tìm thấy.
+Tính theo j, số giá trị i là n-j+1, nên:
 
-Không được đưa ra số lần lặp trung bình nếu chưa có giả định về phân bố đầu vào.
+\[
+T(n)=\sum_{j=1}^{n}(n-j+1)
+=\frac{n(n+1)}2
+\]
 
-## 10. Quy trình phân tích vòng lặp tam giác
+Đôi khi một thứ tự tổng làm số hạng đơn giản hơn hoặc giúp nhận ra tổng quen thuộc. Với các miền phức tạp, có thể vẽ miền chỉ số hoặc mô tả nó bằng các bất đẳng thức trước khi đổi thứ tự.
 
-1. **Liệt kê giá trị biến ngoài.** Xác định chính xác miền của i.
-2. **Cố định một giá trị i.** Xem vòng lặp trong như vòng lặp riêng và tính số lượt.
-3. **Giải điều kiện dừng.** Tìm số nguyên lớn nhất hoặc nhỏ nhất mà biến trong có thể nhận.
-4. **Viết số lượt thành hàm của i.** Dùng C_i, có xét trường hợp vòng trong không chạy.
-5. **Cộng theo mọi lượt ngoài.** Viết C(n) = sum C_i.
-6. **Tính chi phí thân.** Nếu thân không phải O(1), cộng chi phí của từng lần thực hiện.
-7. **Rút gọn tổng.** Dùng tổng số học, tổng bình phương, tổng logarit hoặc tổng điều hòa.
-8. **Xác định bậc tiệm cận.** Giữ số hạng tăng nhanh nhất và chứng minh cận phù hợp.
-9. **Kiểm tra cận mở/đóng.** Xác nhận điểm bắt đầu, < hay <=, và bước nhảy.
-10. **Kiểm tra đầu vào biên.** Xét n=0, n=1, giá trị nhỏ nhất và trường hợp vòng trong rỗng.
+**Lưu ý về chương trình:** đổi thứ tự cộng trong phép phân tích không tự động có nghĩa được phép đổi thứ tự thực thi hai vòng lặp trong mã. Nếu các lần lặp có phụ thuộc dữ liệu, cập nhật chung hoặc tác dụng phụ, đổi thứ tự chạy có thể thay đổi kết quả. Ta chỉ đang đổi cách đếm cùng một tập thao tác.
 
-## 11. Bảng nhận diện nhanh
+## 11. Cận trên nhanh và khi nào nó quá lỏng
 
-Giả sử i chạy từ 1 đến n, thân vòng lặp có chi phí hằng số:
+Một cách ước lượng đơn giản là lấy số lượt vòng ngoài nhân với số lượt tối đa của vòng trong. Nếu vòng ngoài chạy n lần và vòng trong chạy không quá n lần, tổng không vượt quá n². Đây là cận trên đúng cho nhiều vòng lặp tam giác.
 
-| Số lần lặp trong tại i | Tổng công việc | Bậc |
+Tuy nhiên, cận này không phải lúc nào cũng chặt:
+
+| Cận vòng trong | Tổng chính xác hoặc tương đương | Cận chặt |
 |---|---|---|
-| i | sum i | Θ(n²) |
-| i+1 | sum(i+1) | Θ(n²) |
-| n-i+1 | sum(n-i+1) | Θ(n²) |
-| 3i | 3 sum i | Θ(n²) |
-| i² | sum i² | Θ(n³) |
-| sqrt(i) | sum sqrt(i) | Θ(n^(3/2)) |
-| log(i) | sum log(i) | Θ(n log n) |
-| n/i | n sum(1/i) | Θ(n log n) |
+| j = 1,...,i | \(\sum i\) | \(\Theta(n^2)\) |
+| j = 1,...,i² | \(\sum i^2\) | \(\Theta(n^3)\) |
+| j = 1,...,\(\lfloor n/i\rfloor\) | n lần tổng điều hòa theo bậc | \(\Theta(n\log n)\) |
+| j = 1,...,\(\lfloor\log i\rfloor\) | tổng log i theo bậc | \(\Theta(n\log n)\) |
 
-Bảng chỉ là gợi ý nhận dạng. Khi vòng lặp có phép chia nguyên, điều kiện dừng phức tạp hoặc chi phí thân thay đổi, cần quay lại đếm chính xác trước khi dùng bậc tiệm cận.
+Nếu chỉ dùng cận tối đa n cho vòng trong ở cả bốn trường hợp, ta có thể kết luận O(n²) cho cả bốn. Kết quả đó sai với trường hợp i², vì tổng thực tế có bậc n³; và quá lỏng với hai trường hợp có tổng n log n.
 
-## 12. Những lỗi thường gặp
+Vì vậy, cận tối đa hữu ích để có ước lượng nhanh hoặc cận an toàn ban đầu. Để xác định bậc tiệm cận chính xác, cần giữ lại sự phụ thuộc vào chỉ số ngoài.
 
-**Nhân số lượt tối đa của vòng ngoài và vòng trong.** Điều này có thể cho một cận trên đúng nhưng lỏng. Với vòng lặp tam giác, viết tổng theo i cho kết quả chính xác hơn.
+## 12. Các trường hợp biên và chi tiết triển khai
 
-**Quên rằng vòng trong bắt đầu tại i.** Với cận j=i và j<n, số lượt là n-i, không phải n.
+Khi chuyển mã thành tổng, hãy kiểm tra cách ngôn ngữ lập trình xử lý cận vòng lặp.
 
-**Nhầm < với <=.** Vòng j=0; j<i có i lượt; vòng j=0; j<=i có i+1 lượt.
+### 12.1. Cận bao gồm và cận không bao gồm
 
-**Coi vòng lặp có bước nhân là tuyến tính.** Khi biến tăng theo cấp số nhân, số lượt thường là logarithmic.
+Trong giả mã for j = 1 to i, cả 1 và i đều được thực hiện, nên số lượt là i.
 
-**Bỏ qua phần dư khi bước nhảy không chia hết cận.** Số lượt cần hàm sàn hoặc hàm trần tùy điều kiện dừng.
+Trong cú pháp nửa mở như for j in range(0, i), các giá trị là 0 đến i-1, nên số lượt cũng là i.
 
-**Cho rằng có ba vòng lặp thì luôn là O(n³).** Nếu một vòng chỉ chạy logarit hoặc cận phụ thuộc theo cách khác, phải tính tổng lồng nhau.
+Nhưng for j in range(1, i) chỉ chạy i-1 lượt. Khi phân tích, hãy đọc chính xác quy ước cận của ngôn ngữ.
 
-**Dùng trung bình mà không có phân bố.** Khi số lượt phụ thuộc dữ liệu, cần phân biệt tốt nhất, xấu nhất và trung bình.
+### 12.2. Vòng trong có thể rỗng
 
-**Không tính chi phí thân vòng lặp.** Nếu thân gọi một hàm O(n), tổng số lượt không phải toàn bộ thời gian.
+Xét:
 
-## 13. Bài tập tự luyện
+    for i = 1 to n:
+        for j = i + 1 to n:
+            work()
 
-1. Tính chính xác số lần gọi process trong hai vòng lặp i=0,...,n-1 và j=0,...,i-1. Cho biết bậc tiệm cận.
-2. Thay điều kiện vòng trong thành j<=i. Tổng số lần thực hiện thay đổi bao nhiêu?
-3. Một vòng ngoài chạy i=1,...,n, vòng trong chạy j=i,...,n. Hãy viết tổng và tính số lần lặp chính xác.
-4. Xét ba vòng lặp i=1,...,n, j=1,...,i, k=1,...,j. Hãy tính tổng số lần thực hiện thân trong.
-5. Vòng ngoài chạy i=1,...,n, vòng trong chạy j=1,2,4,... khi j<i. Hãy tính tổng số lần lặp theo bậc tiệm cận.
-6. Với mỗi i, vòng trong xét j=i,2i,3i,... không vượt quá n. Hãy giải thích vì sao tổng thời gian là Θ(n log n).
-7. Một vòng lặp trong chạy floor(sqrt(i)) lần ở lượt ngoài thứ i. Hãy xác định bậc của tổng.
-8. Một vòng while dừng khi tìm thấy khóa trong mảng. Nêu trường hợp tốt nhất, xấu nhất và thông tin cần có để tính trường hợp trung bình.
+Với i=n, vòng trong không chạy. Số lượt tại i là n-i, không phải n-i+1. Tổng:
 
-Vòng lặp tam giác được phân tích bằng cách đếm số lượt của vòng trong tại từng giá trị biến ngoài rồi cộng các lượt đó. Cận phụ thuộc tuyến tính thường tạo tổng bậc hai; cận bình phương có thể tạo bậc ba; cận logarithmic hoặc tổng điều hòa thường tạo n log n. Khi viết đúng miền chỉ số, điều kiện dừng, bước nhảy và chi phí thân, ta có thể xác định tổng công việc thay vì dựa vào số lượng vòng lặp một cách máy móc.
+\[
+T(n)=\sum_{i=1}^{n}(n-i)
+=\frac{n(n-1)}2
+=\Theta(n^2)
+\]
+
+Ở kích thước n=1, tổng bằng 0. Điều đó không mâu thuẫn với kết luận tiệm cận, vốn mô tả hành vi khi n đủ lớn.
+
+### 12.3. Bước nhảy khác 1
+
+Nếu vòng trong chạy:
+
+    for j = 1 to i step 2:
+        work()
+
+thì số lượt là \(\lceil i/2\rceil\), có bậc \(\Theta(i)\). Tổng qua i=1,...,n vẫn là \(\Theta(n^2)\).
+
+Nếu bước nhảy là một hằng số dương s, số lượt xấp xỉ (U(i)-L(i))/s. Vì s là hằng số, nó không làm thay đổi bậc tiệm cận.
+
+Nếu bước nhảy phụ thuộc vào i hoặc trạng thái dữ liệu, cần phân tích lại số lượt thực tế.
+
+### 12.4. Cận phụ thuộc vào dữ liệu
+
+Một vòng lặp có thể chạy đến một giá trị được tính từ dữ liệu, chẳng hạn số phần tử thỏa điều kiện. Khi đó, cận có thể phụ thuộc cả i và đầu vào. Để có cận xấu nhất theo kích thước n, ta cần tìm cấu hình đầu vào làm tổng số lượt lớn nhất.
+
+Nếu phân tích trung bình hoặc kỳ vọng, cần mô hình xác suất cho cận dữ liệu đó. Không nên dùng cận trung bình như một bảo đảm xấu nhất.
+
+## 13. Quy trình phân tích vòng lặp tam giác
+
+Khi gặp vòng lặp lồng nhau có cận biến thiên, hãy ghi lại các thông tin sau:
+
+1. **Miền của chỉ số ngoài:** xác định giá trị đầu, cuối và bước nhảy.
+2. **Cận vòng trong:** viết rõ cận dưới L(i) và cận trên U(i).
+3. **Số lượt tại mỗi lượt ngoài:** tính U(i)-L(i)+1, xử lý trường hợp miền rỗng.
+4. **Chi phí thân:** xác định mỗi lượt có chi phí hằng số hay phụ thuộc vào chỉ số.
+5. **Tổng toàn cục:** lập tổng theo i, hoặc tổng nhiều tầng nếu có thêm vòng lặp.
+6. **Chọn công cụ:** dùng tổng số nguyên, tổng bình phương, tổng hình học, số điều hòa hoặc bất đẳng thức phù hợp.
+7. **Chứng minh cận:** nếu cần Θ, hãy đưa ra cả cận trên và cận dưới.
+8. **Kiểm tra chi phí điều khiển và biên:** tính cả lần kiểm tra điều kiện, khởi tạo, bước nhảy và các trường hợp vòng trong rỗng.
+
+Khi trình bày kết quả, hãy cho biết tổng đếm số lần thực hiện thân hay tổng chi phí của toàn bộ chương trình. Hai đại lượng chỉ trùng nhau khi mỗi lần thực hiện thân có chi phí hằng số.
+
+## 14. Bài tập tự kiểm tra
+
+### Bài 1: Vòng lặp tam giác cơ bản
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to i:
+            work()
+
+Hãy lập tổng số lượt và xác định độ phức tạp.
+
+**Đáp án tham khảo:**
+
+\[
+T(n)=\sum_{i=1}^{n}i
+=\frac{n(n+1)}2
+=\Theta(n^2)
+\]
+
+### Bài 2: Tam giác ngược
+
+Xét:
+
+    for i = 1 to n:
+        for j = i to n:
+            work()
+
+Hãy tính số lượt chính xác.
+
+**Đáp án tham khảo:**
+
+\[
+T(n)=\sum_{i=1}^{n}(n-i+1)
+=\frac{n(n+1)}2
+\]
+
+Do đó T(n) = \(\Theta(n^2)\).
+
+### Bài 3: Cận bình phương
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to i * i:
+            work()
+
+Hãy xác định bậc tiệm cận.
+
+**Đáp án tham khảo:**
+
+\[
+T(n)=\sum_{i=1}^{n}i^2
+=\frac{n(n+1)(2n+1)}6
+=\Theta(n^3)
+\]
+
+### Bài 4: Cận nghịch đảo
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to floor(n / i):
+            work()
+
+Hãy xác định bậc tiệm cận và nêu tổng quen thuộc xuất hiện.
+
+**Đáp án tham khảo:**
+
+\[
+T(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor
+=\Theta(nH_n)
+=\Theta(n\log n)
+\]
+
+Trong đó H_n là số điều hòa.
+
+### Bài 5: Cận logarit
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to floor(log2(i)):
+            work()
+
+Hãy chứng minh tổng số lượt là \(\Theta(n\log n)\).
+
+**Đáp án tham khảo:** Cận trên là n log₂ n. Để có cận dưới, xét ít nhất một nửa số giá trị i ở đoạn từ căn bậc hai của n đến n; mỗi giá trị có log₂ i ≥ (1/2)log₂ n. Do đó tổng là \(\Omega(n\log n)\). Kết hợp hai phía được \(\Theta(n\log n)\).
+
+### Bài 6: Ba vòng lặp phụ thuộc
+
+Xét:
+
+    for i = 1 to n:
+        for j = 1 to i:
+            for k = 1 to j:
+                work()
+
+Hãy viết tổng và xác định bậc tiệm cận.
+
+**Đáp án tham khảo:**
+
+\[
+T(n)=\sum_{i=1}^{n}\sum_{j=1}^{i}j
+=\sum_{i=1}^{n}\frac{i(i+1)}2
+=\frac{n(n+1)(n+2)}6
+=\Theta(n^3)
+\]
+
+### Bài 7: Chi phí thân phụ thuộc j
+
+Vòng lặp ngoài chạy i=1,...,n, vòng trong chạy j=1,...,i. Mỗi lần gọi thân có chi phí \(\Theta(j)\). Hãy xác định tổng chi phí.
+
+**Đáp án tham khảo:**
+
+\[
+T(n)=\sum_{i=1}^{n}\sum_{j=1}^{i}\Theta(j)
+=\sum_{i=1}^{n}\Theta(i^2)
+=\Theta(n^3)
+\]
+
+Không thể chỉ đếm số lần gọi thân là \(\Theta(n^2)\), vì chi phí mỗi lần gọi không hằng số.
+
+### Bài 8: Phát hiện cận lỏng
+
+Một người phân tích vòng lặp có cận trong j ≤ n/i, rồi kết luận O(n²) vì mỗi vòng trong chạy tối đa n lần và vòng ngoài chạy n lần. Cận này có sai không? Có thể làm chặt hơn như thế nào?
+
+**Đáp án tham khảo:** Cận O(n²) không sai nhưng quá lỏng. Lập tổng theo từng i:
+
+\[
+T(n)=\sum_{i=1}^{n}\left\lfloor\frac ni\right\rfloor
+\]
+
+So sánh với nH_n cho kết quả chặt \(\Theta(n\log n)\).
+
+## 15. Ghi nhớ
+
+Vòng lặp tam giác xuất hiện khi số lượt vòng trong phụ thuộc vào chỉ số vòng ngoài. Với thân có chi phí hằng số, tổng số lượt là tổng số giá trị mà chỉ số trong nhận được ở từng lượt ngoài. Ví dụ, cận j ≤ i tạo tổng \(\sum i=\Theta(n^2)\), cận j ≤ i² tạo \(\sum i^2=\Theta(n^3)\), còn cận j ≤ n/i tạo tổng điều hòa \(\Theta(n\log n)\).
+
+Hãy lập tổng từ đúng cận dưới, cận trên và bước nhảy của vòng lặp. Nếu chi phí thân phụ thuộc chỉ số, hãy cộng cả chi phí đó thay vì chỉ đếm số lần gọi. Cận lớn nhất nhân số lượt vòng ngoài có thể là một cận trên an toàn nhưng thường không chặt; giữ lại sự phụ thuộc theo chỉ số ngoài sẽ giúp xác định chính xác hơn tốc độ tăng trưởng của thuật toán.

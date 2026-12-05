@@ -23,7 +23,7 @@ Auditing của Spring Data JPA tự điền metadata trong vòng đời entity. 
 | AuditingEntityListener | Nhận callback vòng đời entity từ JPA và gọi bộ xử lý auditing |
 | @CreatedBy, @LastModifiedBy | Đánh dấu trường lưu người tạo/người sửa |
 | @CreatedDate, @LastModifiedDate | Đánh dấu trường lưu thời điểm tạo/sửa |
-| AuditorAware<T> | Cung cấp người dùng hiện tại có kiểu T |
+| `AuditorAware<T>` | Cung cấp người dùng hiện tại có kiểu T |
 | DateTimeProvider (tùy chọn) | Cung cấp thời gian hiện tại theo quy tắc của ứng dụng |
 
 Luồng tổng quát:
@@ -199,7 +199,7 @@ Các annotation auditing như CreatedDate và LastModifiedDate thuộc package *
 
 ## 5. Cung cấp người thực hiện bằng AuditorAware
 
-**AuditorAware<T>** là interface cho phép Spring Data hỏi ai đang thực hiện thao tác. Kiểu T phải tương thích với kiểu của trường được đánh dấu CreatedBy và LastModifiedBy.
+**`AuditorAware<T>`** là interface cho phép Spring Data hỏi ai đang thực hiện thao tác. Kiểu T phải tương thích với kiểu của trường được đánh dấu CreatedBy và LastModifiedBy.
 
 Ví dụ đơn giản với kiểu String:
 
@@ -264,7 +264,7 @@ Một số lưu ý:
 - **Không có Authentication**: trả về Optional.empty() nếu không có người dùng hiện tại. Các trường ngày vẫn có thể được điền; trường auditor sẽ không có giá trị mới từ AuditorAware.
 - **Anonymous user**: không nên ghi tên anonymous như một người dùng thật. Ví dụ trên loại bỏ AnonymousAuthenticationToken.
 - **Tác vụ nền**: scheduled job, message consumer hoặc batch process có thể không có SecurityContext. Có thể dùng auditor riêng như system hoặc batch-worker nếu quy ước nghiệp vụ yêu cầu.
-- **Kiểu auditor**: nếu trường CreatedBy là Long, bean cần là AuditorAware<Long> và trả mã người dùng kiểu Long. Không trả tên String vào trường Long.
+- **Kiểu auditor**: nếu trường CreatedBy là Long, bean cần là `AuditorAware<Long>` và trả mã người dùng kiểu Long. Không trả tên String vào trường Long.
 - **Ngữ cảnh bất đồng bộ**: SecurityContext không tự động có mặt trong mọi thread hoặc executor. Cần truyền/cấu hình security context phù hợp hoặc dùng auditor riêng cho tác vụ nền.
 
 AuditorAware chỉ cung cấp giá trị được dùng khi callback auditing chạy. Nó không tự xác thực người dùng và không thay thế kiểm soát truy cập.
@@ -423,7 +423,7 @@ class TestAuditingConfig {
 }
 ```
 
-Đây là ví dụ kiểm thử minh họa; cần có CustomerRepository extends JpaRepository<Customer, Long>, các import JUnit/Spring Boot Test, entity Customer kế thừa AuditableEntity và cấu hình test được nạp vào context. Các import bổ sung gồm DataJpaTest, Import, Autowired, Test, Configuration, Bean, Optional và AuditorAware. Trong dự án thực tế, có thể dùng @Import để nạp cấu hình auditing hiện có thay vì khai báo cấu hình test riêng.
+Đây là ví dụ kiểm thử minh họa; cần có `CustomerRepository extends JpaRepository<Customer, Long>`, các import JUnit/Spring Boot Test, entity Customer kế thừa AuditableEntity và cấu hình test được nạp vào context. Các import bổ sung gồm DataJpaTest, Import, Autowired, Test, Configuration, Bean, Optional và AuditorAware. Trong dự án thực tế, có thể dùng @Import để nạp cấu hình auditing hiện có thay vì khai báo cấu hình test riêng.
 
 Các assertion quan trọng:
 
@@ -456,7 +456,7 @@ Nếu yêu cầu lưu mọi phiên bản của entity, người dùng thay đổ
 | CreatedDate/LastModifiedDate luôn null | Chưa bật @EnableJpaAuditing hoặc listener chưa đăng ký | Kiểm tra config được Spring scan và @EntityListeners |
 | CreatedBy/LastModifiedBy null | Chưa có AuditorAware hoặc auditor trả Optional.empty() | Đăng ký đúng bean, kiểm tra SecurityContext và tên bean tham chiếu |
 | Không tìm thấy AuditorAware bean | auditorAwareRef sai tên hoặc bean chưa được scan | Khớp tên bean và package cấu hình |
-| Trường auditor sai kiểu | AuditorAware<T> không khớp kiểu trường entity | Dùng cùng kiểu T hoặc chuyển đổi định danh rõ ràng |
+| Trường auditor sai kiểu | `AuditorAware<T>` không khớp kiểu trường entity | Dùng cùng kiểu T hoặc chuyển đổi định danh rõ ràng |
 | Người tạo bị thay đổi khi update | Mapping cho phép ghi lại trường created | Kiểm tra annotation và đặt @Column(updatable = false) khi phù hợp |
 | LastModified không được điền khi insert | modifyOnCreate đã được đặt false | Đặt true nếu muốn điền trường LastModified ngay khi tạo |
 | Bulk update không cập nhật audit | Bulk/native SQL bỏ qua entity lifecycle callback | Cập nhật audit field trong câu lệnh hoặc đổi chiến lược ghi |
@@ -475,7 +475,7 @@ Khi debug, kiểm tra theo thứ tự:
 
 - **@EnableJpaAuditing** kích hoạt hạ tầng auditing của Spring Data JPA.
 - **@EntityListeners(AuditingEntityListener.class)** đăng ký listener để nhận callback vòng đời entity.
-- **@CreatedBy** và **@LastModifiedBy** lấy người thực hiện từ **AuditorAware<T>**.
+- **@CreatedBy** và **@LastModifiedBy** lấy người thực hiện từ **`AuditorAware<T>`**.
 - **@CreatedDate** và **@LastModifiedDate** lấy thời gian từ **DateTimeProvider**; mặc định dùng provider thời gian hiện tại.
 - Mặc định **modifyOnCreate = true**, vì vậy các trường LastModified cũng được điền lúc tạo entity.
 - Listener chỉ hoạt động khi entity đi qua lifecycle của JPA; bulk update, native SQL và JDBC trực tiếp không tự kích hoạt auditing callback.

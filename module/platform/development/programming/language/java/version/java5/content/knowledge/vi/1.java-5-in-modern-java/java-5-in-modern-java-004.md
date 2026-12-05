@@ -1,216 +1,314 @@
 # Mối liên hệ giữa enum, annotation và thông tin kiểu lúc chạy
 
-## 1. Ba vai trò khác nhau trong cùng một thiết kế
+> **Chương:** Java 5 trong Java hiện đại  
+> **Trọng tâm:** Cách `enum`, annotation và reflection phối hợp để mô tả dữ liệu, gắn quy tắc lên khai báo và đọc những thông tin đó khi ứng dụng đang chạy. Đây là các nền tảng được đưa vào từ Java 5 và vẫn xuất hiện rộng rãi trong Java hiện đại.
 
-Giả sử một lớp xử lý cần được đánh dấu là dành cho nhóm hỗ trợ hoặc nhóm quản trị. `enum` diễn tả tập lựa chọn hợp lệ; annotation gắn lựa chọn đó vào khai báo; thông tin kiểu lúc chạy cho phép một thành phần đọc metadata và thực hiện quyết định.
+## 1. Ba khái niệm liên quan với nhau như thế nào?
 
-| Thành phần | Vai trò | Ví dụ |
-| --- | --- | --- |
-| Enum | Một kiểu có tập hằng được đặt tên | `Audience.ADMIN` |
-| Annotation | Metadata gắn vào khai báo hoặc vị trí dùng kiểu theo hợp đồng | `@AudienceTag(Audience.ADMIN)` |
-| Thông tin kiểu lúc chạy | Biết kiểu nào đang được xử lý và đọc metadata được giữ lại | `SomeTask.class.getAnnotation(...)` |
+Java 5 bổ sung cả **kiểu liệt kê (`enum`)** và **annotation**. Cùng với API reflection của Java, chúng cho phép chương trình làm việc với hai loại thông tin khác nhau:
 
-Annotation không thay enum, và reflection không tự tạo quy tắc nghiệp vụ. Mối liên hệ hữu ích là **lựa chọn có kiểu → metadata có cấu trúc → mã đọc metadata**.
+- **Kiểu và giá trị:** `enum` khai báo một kiểu riêng có tập hằng hữu hạn. Mỗi hằng là một đối tượng của kiểu liệt kê, có thể kiểm tra và xử lý an toàn về kiểu.
+- **Siêu dữ liệu của khai báo:** annotation gắn thông tin lên lớp, phương thức, trường, tham số hoặc các vị trí khai báo được hỗ trợ. Annotation có thể mang giá trị `enum` để tránh dùng các chuỗi dễ gõ sai.
+- **Thông tin đọc lúc chạy:** reflection cung cấp `Class`, `Field`, `Method` và các API liên quan để khám phá kiểu, hằng `enum` và annotation được lưu giữ tới thời điểm chạy.
 
-## 2. Enum tạo miền giá trị có tên
+Có thể hình dung luồng sử dụng:
 
-Với `enum Audience { SUPPORT, ADMIN }`, mã chỉ dùng các hằng của đúng kiểu `Audience` khi truyền cho phần tử annotation tương ứng. Không cần dựa vào chuỗi như `"admim"` rồi đợi đến lúc chạy mới phát hiện gõ sai.
+```text
+enum Stage { NEW, RUNNING, DONE }
+           │
+           ├── Xác định tập giá trị Stage hợp lệ
+           │
+           └── Làm giá trị phần tử annotation:
+                 @AllowedStages({Stage.NEW, Stage.RUNNING})
+                                  │
+                            Gắn lên phương thức
+                                  │
+                  Reflection đọc Method + annotation
+                                  │
+                     Mã ứng dụng kiểm tra quy tắc
+```
 
-Enum là một kiểu lớp đặc biệt; các hằng của nó là các đối tượng được đặt tên. Có thể dùng enum trong biến, tham số, `switch`, `EnumSet` hoặc `EnumMap`. Khi ý nghĩa chỉ là một lựa chọn trong một tập đã biết, enum giúp giữ hợp đồng rõ ràng.
+**Phân biệt cốt lõi:** `enum` tạo ra một kiểu và các đối tượng có thật lúc chạy; annotation mô tả *khai báo*; reflection là cơ chế quan sát thông tin được JVM/phần tử khai báo cung cấp. Bản thân annotation không tự chạy logic kiểm tra hay cấp quyền.
 
-Đừng dùng `ordinal()` làm mã dữ liệu ổn định: đó là vị trí khai báo, có thể đổi khi sửa thứ tự. Nếu cần mã trao đổi ổn định, thiết kế mã riêng và phép ánh xạ có kiểm tra.
+## 2. Enum là một kiểu thực sự tại runtime
 
-Enum cũng không tự biến thành một hệ thống plugin có tập lựa chọn mở ở lúc chạy. Nếu cần thêm loại hành vi mà không sửa tập enum đã biên dịch, cần mô hình mở rộng khác.
-
-## 3. Annotation có thể dùng enum và Class làm phần tử
-
-Khai báo annotation dùng cú pháp `@interface`. Các phần tử có những kiểu được ngôn ngữ cho phép: kiểu nguyên thủy, `String`, `Class`, enum, một annotation khác hoặc mảng một chiều của các kiểu đó.
-
-Đoạn minh họa khai báo:
+Ví dụ:
 
 ```java
-enum Audience { SUPPORT, ADMIN }
+enum Stage {
+    NEW,
+    RUNNING,
+    DONE
+}
 
-@interface AudienceTag {
-    Audience value();
-    Class<?> payloadType() default Void.class;
-    String description() default "";
+Stage stage = Stage.RUNNING;
+
+System.out.println(stage == Stage.RUNNING);         // true
+System.out.println(stage.name());                   // RUNNING
+System.out.println(stage.getDeclaringClass());      // class Stage
+System.out.println(Stage.class.isEnum());           // true
+```
+
+Mỗi hằng `enum` là một thể hiện duy nhất trong kiểu của nó. So sánh hai hằng cùng kiểu bằng `==` là phù hợp. `Stage.class` là đối tượng `Class<Stage>` đại diện cho kiểu; `Class.isEnum()` cho biết lớp đó có phải kiểu liệt kê hay không.
+
+Các API liên quan vẫn hữu ích:
+
+| API | Ý nghĩa | Khi nên dùng |
+|---|---|---|
+| `Stage.values()` | Trả về mảng các hằng theo thứ tự khai báo | Duyệt các trạng thái; tạo lựa chọn trong giao diện |
+| `Stage.valueOf("RUNNING")` | Tìm hằng theo tên chính xác; ném `IllegalArgumentException` nếu không tồn tại | Chuyển chuỗi đã kiểm soát thành giá trị có kiểu |
+| `stage.name()` | Tên hằng như khai báo trong mã nguồn | Định danh kỹ thuật; cần cân nhắc tính tương thích nếu lưu bền vững |
+| `stage.getDeclaringClass()` | Lớp `enum` đã khai báo hằng | Xác định kiểu gốc, kể cả khi hằng có phần thân lớp riêng |
+| `Stage.class.getEnumConstants()` | Trả về mảng các hằng qua reflection | Công cụ/framework xử lý `Class<?>` động |
+| `Field.isEnumConstant()` | Cho biết một `Field` biểu diễn hằng `enum` | Phân biệt hằng liệt kê với trường thông thường |
+
+`getEnumConstants()` trả về `null` với một `Class` không đại diện cho kiểu `enum`. Khi cần thao tác với một kiểu động, hãy kiểm tra `isEnum()` trước.
+
+**Lưu ý khi lưu trữ:** `name()` là tên định danh trong mã. Nếu tên hằng được dùng trong JSON, cấu hình, cơ sở dữ liệu hay giao tiếp giữa dịch vụ, việc đổi tên có thể làm hỏng dữ liệu hoặc tương thích. Khi định danh phải ổn định lâu dài, cân nhắc mã riêng và quy tắc chuyển đổi rõ ràng.
+
+## 3. Annotation mô tả khai báo; retention quyết định khả năng đọc lúc chạy
+
+Một annotation được định nghĩa bằng `@interface`. Hai meta-annotation đặc biệt quan trọng là:
+
+- `@Target`: chỉ ra loại phần tử có thể gắn annotation, chẳng hạn `ElementType.TYPE` cho lớp/`enum` hoặc `ElementType.FIELD` cho trường và **hằng `enum`**.
+- `@Retention`: quyết định annotation được lưu đến giai đoạn nào.
+
+| Retention | Phạm vi lưu giữ | Đọc bằng reflection lúc chạy? |
+|---|---|---|
+| `RetentionPolicy.SOURCE` | Chỉ ở mã nguồn, thường phục vụ kiểm tra của trình biên dịch | Không |
+| `RetentionPolicy.CLASS` | Được ghi vào tệp `.class`, không yêu cầu JVM cung cấp qua reflection | Không |
+| `RetentionPolicy.RUNTIME` | Được giữ lại để JVM cung cấp qua reflection | Có |
+
+Nếu bỏ `@Retention`, mặc định là `CLASS`. Vì vậy một annotation có thể xuất hiện trong mã nguồn nhưng `getAnnotation(...)` vẫn trả về `null` khi chạy.
+
+Ví dụ annotation chứa một giá trị `enum`:
+
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface AllowedStages {
+    Stage[] value();
+}
+
+// Ví dụ sử dụng trên một phương thức:
+// @AllowedStages({Stage.NEW, Stage.RUNNING})
+```
+
+Trong khai báo annotation, kiểu phần tử có thể là kiểu nguyên thủy, `String`, `Class`, `enum`, kiểu annotation hoặc mảng một chiều của các kiểu đó. Không thể khai báo phần tử annotation kiểu `List<Stage>` hoặc truyền `null`. Để hỗ trợ tập nhiều trạng thái, dùng `Stage[]`.
+
+Annotation có thể gắn lên **lớp `enum`** hoặc lên **từng hằng `enum`**, nhưng đó là hai vị trí khác nhau:
+
+```java
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.TYPE)
+@interface Domain {
+    String value();
+}
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.FIELD)
+@interface Label {
+    String value();
+}
+
+@Domain("workflow")
+enum Stage {
+    @Label("Mới tạo") NEW,
+    @Label("Đang chạy") RUNNING,
+    @Label("Hoàn thành") DONE
 }
 ```
 
-`Audience` tạo miền giá trị của `value`; `Class<?>` cho phép metadata chỉ đến một kiểu như `String.class`. Không dùng một đối tượng tùy ý, `List<String>` hoặc kết quả gọi hàm làm giá trị phần tử annotation. Giá trị phần tử cũng không thể là `null`.
+Ở đây `@Domain` thuộc khai báo kiểu `Stage`; `@Label` thuộc trường biểu diễn từng hằng `NEW`, `RUNNING`, `DONE`. Muốn đọc `@Label`, phải tìm đúng `Field` tương ứng, không tìm annotation trên đối tượng `Stage.NEW`.
 
-Với phần tử kiểu enum, tại nơi dùng annotation phải chỉ định hằng enum hợp lệ. Với phần tử kiểu `Class`, dùng class literal. Đây là quy tắc của ngôn ngữ, không phải cách serialize một đối tượng bất kỳ vào annotation. [JLS: phần tử annotation](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.6.1)
+## 4. Ví dụ hoàn chỉnh: enum làm dữ liệu, annotation làm quy tắc, reflection làm bộ đọc
 
-## 4. Retention quyết định metadata có đọc được lúc chạy không
-
-`@Retention` là metadata của chính annotation, xác định nó được giữ đến giai đoạn nào:
-
-| Chính sách | Hệ quả chính |
-| --- | --- |
-| `SOURCE` | Chỉ ở mã nguồn; công cụ biên dịch có thể dùng |
-| `CLASS` | Ghi vào tệp class, không phải dạng được reflection chuẩn đọc lúc chạy |
-| `RUNTIME` | Giữ để reflection đọc được khi chạy |
-
-Nếu không khai báo `@Retention`, mặc định là `CLASS`. Vì vậy, viết annotation lên lớp chưa bảo đảm `getAnnotation` sẽ tìm thấy nó.
-
-`@Target` xác định vị trí được phép đặt, ví dụ `TYPE`, `METHOD`, `FIELD` hoặc `TYPE_USE`. Nó không chọn nơi framework sẽ quét và không tự kích hoạt xử lý. Một annotation dành cho lớp có thể không được phép gắn vào phương thức.
-
-Chỉ chọn `RUNTIME` khi có thành phần thực sự cần đọc ở lúc chạy. Annotation dùng cho kiểm tra hoặc sinh mã khi biên dịch không tự trở nên lỗi thời chỉ vì không tồn tại qua reflection. [Retention](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/annotation/Retention.html)
-
-## 5. Class là cầu nối đến thông tin kiểu
-
-`SomeTask.class` là một đối tượng `Class<SomeTask>`, đại diện kiểu trong chương trình đang chạy. `value.getClass()` cho kiểu thực tế của một đối tượng; kiểu đó có thể khác kiểu biến được khai báo ở mã nguồn.
-
-Qua `Class`, có thể hỏi tên, loại kiểu, annotation được giữ lại hoặc các thành viên qua reflection. Đối với enum có `isEnum()` và `getEnumConstants()`; đối với annotation interface có `isAnnotation()`.
-
-Phân biệt ba đối tượng:
-
-- `AudienceTag.class`: đối tượng `Class` đại diện kiểu annotation.
-- Một giá trị trả từ `getAnnotation(AudienceTag.class)`: biểu diễn annotation gắn trên một phần tử.
-- `Audience.ADMIN`: một hằng enum có thể được trả từ phần tử của annotation.
-
-Không cần đọc tên lớp triển khai nội bộ của annotation để suy ra kiểu annotation; dùng `annotation.annotationType()`. Cách JVM hoặc thư viện tạo biểu diễn đó không phải hợp đồng nghiệp vụ. [Class](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Class.html)
-
-## 6. Chương trình đầy đủ: đọc metadata có enum và kiểu dữ liệu
-
-Ví dụ chọn tag trực tiếp trên lớp, không quét classpath và không tự nạp tên lớp từ chuỗi. Chương trình chỉ minh họa cách đọc mô tả và kiểm tra một đối tượng có thuộc kiểu payload được công bố hay không.
-
-Lưu thành `EnumAnnotationTypeDemo.java`:
+Ví dụ sau dùng cú pháp và API có từ Java 5, đồng thời có thể chạy trên JDK hiện đại. Tạo tệp `EnumAnnotationReflectionDemo.java`:
 
 ```java
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.EnumSet;
 
-public class EnumAnnotationTypeDemo {
-    enum Audience { SUPPORT, ADMIN }
+public final class EnumAnnotationReflectionDemo {
 
     @Retention(RetentionPolicy.RUNTIME)
-    @Target(ElementType.TYPE)
-    @interface AudienceTag {
-        Audience value();
-        Class<?> payloadType() default Void.class;
+    @Target(ElementType.FIELD)
+    public @interface Label {
+        String value();
     }
 
-    @Retention(RetentionPolicy.CLASS)
-    @Target(ElementType.TYPE)
-    @interface BuildTag {}
-
-    @AudienceTag(value = Audience.SUPPORT, payloadType = String.class)
-    @BuildTag
-    static class ReportTask {}
-
-    @AudienceTag(Audience.ADMIN)
-    static class MaintenanceTask {}
-
-    static class UntaggedTask {}
-
-    static boolean acceptsPayload(Class<?> taskType, Object payload) {
-        AudienceTag tag = taskType.getDeclaredAnnotation(AudienceTag.class);
-        return tag != null && tag.payloadType().isInstance(payload);
+    public enum Stage {
+        @Label("Mới tạo") NEW,
+        @Label("Đang chạy") RUNNING,
+        @Label("Hoàn thành") DONE
     }
 
-    static void describe(Class<?> taskType) {
-        AudienceTag tag = taskType.getDeclaredAnnotation(AudienceTag.class);
-        if (tag == null) {
-            System.out.println(taskType.getSimpleName() + ": no tag");
-            return;
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.METHOD)
+    public @interface AllowedStages {
+        Stage[] value();
+    }
+
+    public static final class Workflow {
+        @AllowedStages({Stage.NEW, Stage.RUNNING})
+        public void execute() {
+            System.out.println("Thực hiện công việc");
         }
-        String route = switch (tag.value()) {
-            case SUPPORT -> "support";
-            case ADMIN -> "admin";
-        };
-        System.out.println(taskType.getSimpleName() + ": " + route
-                + ", payload=" + tag.payloadType().getSimpleName());
     }
 
-    public static void main(String[] args) {
-        describe(ReportTask.class);
-        describe(MaintenanceTask.class);
-        describe(UntaggedTask.class);
+    public static void main(String[] args) throws Exception {
+        Class<Stage> type = Stage.class;
+        System.out.println("isEnum: " + type.isEnum());
 
-        System.out.println("audienceIsEnum=" + Audience.class.isEnum());
-        System.out.println("tagIsAnnotation=" + AudienceTag.class.isAnnotation());
-        System.out.println("acceptsText="
-                + acceptsPayload(ReportTask.class, "daily report"));
-        System.out.println("acceptsNumber=" + acceptsPayload(ReportTask.class, 42));
-        System.out.println("buildTagVisible="
-                + (ReportTask.class.getDeclaredAnnotation(BuildTag.class) != null));
+        // Enum constant là một Field; annotation @Label nằm trên Field.
+        for (Stage stage : type.getEnumConstants()) {
+            Field constantField = type.getField(stage.name());
+            Label label = constantField.getAnnotation(Label.class);
+            String display = label == null ? stage.name() : label.value();
+            System.out.println(stage.name() + " -> " + display);
+        }
 
-        AudienceTag tag = ReportTask.class.getDeclaredAnnotation(AudienceTag.class);
-        System.out.println("annotationType=" + tag.annotationType().getSimpleName());
+        // Annotation @AllowedStages nằm trên phương thức execute().
+        Method method = Workflow.class.getMethod("execute");
+        AllowedStages rule = method.getAnnotation(AllowedStages.class);
+
+        EnumSet<Stage> allowed = EnumSet.noneOf(Stage.class);
+        if (rule != null) {
+            for (Stage value : rule.value()) {
+                allowed.add(value);
+            }
+        }
+
+        System.out.println(
+                "RUNNING được phép: " + allowed.contains(Stage.RUNNING));
+        System.out.println(
+                "DONE được phép: " + allowed.contains(Stage.DONE));
     }
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
-
-```shell
-javac --release 17 EnumAnnotationTypeDemo.java
-java EnumAnnotationTypeDemo
-```
-
-Stdout chính xác:
+Kết quả:
 
 ```text
-ReportTask: support, payload=String
-MaintenanceTask: admin, payload=Void
-UntaggedTask: no tag
-audienceIsEnum=true
-tagIsAnnotation=true
-acceptsText=true
-acceptsNumber=false
-buildTagVisible=false
-annotationType=AudienceTag
+isEnum: true
+NEW -> Mới tạo
+RUNNING -> Đang chạy
+DONE -> Hoàn thành
+RUNNING được phép: true
+DONE được phép: false
 ```
 
-`SUPPORT`/`ADMIN` quyết định nhánh của `switch` vì có mã đọc và dùng giá trị đó. Chỉ thêm annotation lên một lớp không làm chương trình tự định tuyến hoặc cấp quyền.
+Giải thích từng bước:
 
-`Void.class` trong ví dụ là một dấu mốc mô tả mặc định, không phải một đối tượng payload thật. Cách xử lý tác vụ không cần payload phải được thiết kế riêng; hàm `acceptsPayload` chỉ kiểm tra đúng khả năng `isInstance` được nêu.
+1. `Stage.class` cung cấp `Class<Stage>`; `isEnum()` và `getEnumConstants()` giúp khám phá các hằng tại runtime.
+2. Mỗi hằng được khai báo thành trường `public static final` của kiểu `enum`. `getField(stage.name())` tìm trường đó; `getAnnotation(Label.class)` đọc siêu dữ liệu gắn trên trường.
+3. `Workflow.class.getMethod("execute")` lấy thông tin khai báo phương thức, sau đó `getAnnotation(AllowedStages.class)` đọc danh sách trạng thái.
+4. Mảng `Stage[]` trong annotation được chuyển vào `EnumSet<Stage>` để kiểm tra `contains` theo kiểu an toàn. `EnumSet` được tối ưu cho tập hợp các giá trị của một kiểu `enum`.
+5. Ví dụ chỉ **đọc và đánh giá** quy tắc. Nếu cần thực sự chặn một thao tác, mã ứng dụng hoặc framework phải kiểm tra kết quả **trước khi** gọi thao tác đó; chỉ gắn `@AllowedStages` không tự động ngăn lời gọi.
 
-`buildTagVisible=false` không có nghĩa tag không tồn tại trong tệp class. Nó có retention `CLASS`, nên không được API reflection này trả về ở lúc chạy.
+Không cần tạo đối tượng `Workflow` để đọc annotation của khai báo phương thức. Tương tự, việc đọc annotation của hằng `enum` là thao tác trên metadata của trường, không phải gọi phương thức trên hằng.
 
-## 7. Đọc annotation theo phần tử và kế thừa
+## 5. Những loại thông tin kiểu runtime có thể và không thể cung cấp
 
-`Class`, `Method` và `Field` đều có thể cung cấp annotation qua hợp đồng `AnnotatedElement`, nhưng metadata gắn vào phần tử nào phải đọc ở phần tử đó. Một tag trên phương thức không tự trở thành tag của lớp.
+Một số đối tượng reflection và công dụng tương ứng:
 
-`getDeclaredAnnotation` tìm annotation được khai báo trực tiếp trên phần tử. `getAnnotation` còn xét các quy tắc hiện diện được API định nghĩa; với annotation trên lớp, `@Inherited` có thể cho phép tìm từ lớp cha.
+| Đối tượng/API | Thông tin quan sát được |
+|---|---|
+| `Class<?>` | Kiểu runtime, tên, `isEnum()`, các hằng `enum`, annotation gắn trên kiểu |
+| `Field` | Tên trường, kiểu trường, hằng `enum`, annotation của trường |
+| `Method` | Tên phương thức, kiểu trả về, tham số, annotation của phương thức |
+| `AnnotatedElement` | Giao diện chung của các phần tử hỗ trợ `getAnnotation(...)`, `getAnnotations()`, `isAnnotationPresent(...)` |
+| `Type` / `ParameterizedType` | Thông tin kiểu tổng quát được lưu trên *khai báo* khi có sẵn |
 
-`@Inherited` không khiến annotation tự truyền qua interface hoặc tự kế thừa trên các phương thức ghi đè. Nếu framework có quy tắc tìm metadata rộng hơn, đó là quy tắc riêng của framework, phải đọc đúng tài liệu thay vì gán cho reflection chuẩn.
+Đặc biệt cần phân biệt **kiểu runtime của đối tượng** và **kiểu generic trên khai báo**. Generics cũng là nền tảng Java 5, nhưng phần lớn thông tin tham số kiểu bị xóa khi chương trình chạy (*type erasure*):
 
-Với annotation lặp, `getAnnotationsByType` hoặc `getDeclaredAnnotationsByType` có thể đọc qua container theo hợp đồng. Không mặc định một lần `getAnnotation` sẽ đại diện mọi tag cùng loại. [AnnotatedElement](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/reflect/AnnotatedElement.html)
+```java
+List<String> names = new ArrayList<String>();
+List<Integer> numbers = new ArrayList<Integer>();
 
-## 8. Những giới hạn quan trọng của thông tin kiểu lúc chạy
+// Cả hai đối tượng đều là ArrayList tại runtime.
+System.out.println(names.getClass() == numbers.getClass()); // true
+```
 
-### Metadata không tự kiểm tra nghiệp vụ
+Nhờ metadata của khai báo, reflection đôi khi vẫn đọc được tham số generic được ghi trong định nghĩa trường/phương thức:
 
-`@AudienceTag(Audience.ADMIN)` chỉ nói lớp mang metadata đó. Nếu dùng vào phân quyền thực tế, hệ thống còn cần kiểm tra danh tính và quyền của người gọi ở đúng ranh giới; không coi một tag trên lớp là chứng cứ người dùng được phép truy cập.
+```java
+class Data {
+    List<String> names;
+}
 
-### Class token không giữ mọi đối số generic
+Field field = Data.class.getDeclaredField("names");
+System.out.println(field.getGenericType());
+// java.util.List<java.lang.String>
+```
 
-`String.class` giữ thông tin kiểu `String`, nhưng không có class literal `List<String>.class`. Hai đối tượng `ArrayList<String>` và `ArrayList<Integer>` thường có cùng đối tượng `Class` cho `ArrayList`.
+Điều này **không** có nghĩa runtime phân biệt được kiểu `List<String>` với `List<Integer>` bằng cách gọi `getClass()` trên từng danh sách. Thông tin `List<String>` ở ví dụ thứ hai gắn với *khai báo trường `names`*; nó không chứng minh kiểu phần tử thực tế của một đối tượng `List` bất kỳ.
 
-Reflection có thể đọc một số chữ ký generic được khai báo, nhưng `payloadType = List.class` không tự kiểm tra từng phần tử có phải `String`. Nếu cần ràng buộc dữ liệu phức tạp, phải có hợp đồng/kiểm tra thêm thay vì suy quá nhiều từ `Class<?>`.
+Với `enum`, thông tin tập hằng không bị xóa theo cách đó: `Stage.class.getEnumConstants()` vẫn lấy được các giá trị `Stage` tại runtime. Còn annotation chỉ có thể đọc bằng reflection khi retention và vị trí gắn đáp ứng yêu cầu.
 
-### Đọc metadata khác với thực thi phản chiếu
+## 6. Các nhầm lẫn quan trọng cần tránh
 
-Đọc annotation công khai không có nghĩa có thể gọi mọi thành viên riêng tư. Những hạn chế truy cập và module của Java hiện đại vẫn áp dụng khi thực hiện reflection sâu. Không cần mở truy cập riêng tư chỉ để giải thích mối liên hệ enum/annotation ở ví dụ này.
+| Nhầm lẫn | Cách hiểu đúng |
+|---|---|
+| “Annotation trên hằng enum nằm trên đối tượng enum.” | Hằng `enum` là một trường; annotation khai báo trên hằng được đọc qua `Field`. |
+| “Annotation nào cũng đọc được qua reflection.” | Chỉ annotation có `RetentionPolicy.RUNTIME` mới được API reflection thông thường cung cấp lúc chạy. |
+| “`@Target(ElementType.TYPE)` cũng áp dụng cho từng hằng.” | `TYPE` áp dụng cho khai báo kiểu `enum`; từng hằng cần `FIELD`. |
+| “Gắn annotation là quy tắc tự động có hiệu lực.” | Phải có mã hoặc framework xử lý annotation để áp dụng quy tắc. |
+| “Reflection luôn biết `T` thực tế của mọi đối tượng generic.” | Phần lớn thông tin tham số kiểu của *đối tượng* không tồn tại do type erasure; metadata generic của *khai báo* là chuyện khác. |
+| “`getClass()` và `getDeclaringClass()` của hằng enum luôn như nhau.” | Hằng có phần thân lớp riêng có thể có lớp runtime riêng; `getDeclaringClass()` trả về kiểu `enum` gốc. |
 
-## 9. Dùng kết hợp khi nào?
+Có thêm một điểm tinh tế về kế thừa annotation: `@Inherited` chỉ tác động đến việc tìm annotation trên *lớp* theo chuỗi lớp cha trong những API phù hợp. Nó không tự làm annotation trên trường/phương thức được kế thừa, cũng không áp dụng cho việc kế thừa từ interface. Với annotation trên hằng `enum`, hãy đọc đúng trường được khai báo.
 
-Dùng enum làm phần tử annotation khi tập lựa chọn nhỏ, có tên và thay đổi cùng mã nguồn. Dùng annotation khi metadata gắn tự nhiên vào khai báo và có thành phần tiêu thụ rõ ràng, chẳng hạn công cụ biên dịch hoặc bộ đọc metadata lúc chạy.
+Khi xử lý annotation có thể không tồn tại, luôn xét trường hợp `getAnnotation(...) == null`. Với dữ liệu được nhận từ bên ngoài, `Enum.valueOf(...)` cần xử lý tên không hợp lệ thay vì giả định chuỗi nào cũng chuyển được thành hằng.
 
-Nếu cấu hình cần đổi theo người dùng, môi trường hoặc từng yêu cầu mà không biên dịch lại, một đối tượng cấu hình thường phù hợp hơn annotation. Nếu chỉ cần gọi hành vi đa hình, một interface trực tiếp có thể rõ hơn việc đọc tag rồi suy ra mọi hành vi.
+## 7. Lựa chọn thiết kế trong Java hiện đại
 
-Khi thiết kế bộ đọc, chọn rõ tag bắt buộc hay tùy chọn, quy tắc tìm metadata và cách xử lý kiểu không có tag. Không giả định `getAnnotation` luôn khác `null`.
+**Dùng `enum` trực tiếp** khi tập giá trị hữu hạn, có ý nghĩa nghiệp vụ và cần được compiler kiểm tra: trạng thái đơn hàng, loại công việc, mức ưu tiên. Nếu mỗi trạng thái có thuộc tính cố định, thường có thể đặt thuộc tính vào constructor của chính `enum`:
 
-## 10. Tự thực hành
+```java
+enum Priority {
+    LOW("Thấp"),
+    HIGH("Cao");
 
-1. Đổi retention của `AudienceTag` thành `CLASS` trong một thí nghiệm riêng và quan sát bộ đọc.
-2. Thêm một giá trị enum và cập nhật `switch` để thấy trình biên dịch hỗ trợ kiểm tra tập lựa chọn.
-3. Chuyển tag sang phương thức với `@Target(METHOD)` rồi đọc đúng đối tượng `Method`.
-4. Giải thích vì sao `payloadType = List.class` không đủ xác nhận một danh sách chỉ chứa chuỗi.
+    private final String label;
 
-Đối chiếu: enum cung cấp lựa chọn có kiểu, annotation gắn metadata, retention quyết định khả năng đọc lúc chạy, và mã tiêu thụ thông tin kiểu mới tạo ra hành vi cụ thể.
+    Priority(String label) {
+        this.label = label;
+    }
+
+    public String getLabel() {
+        return label;
+    }
+}
+```
+
+Với một nhãn hiển thị đơn giản, cách này thường dễ đọc và dễ bảo trì hơn việc viết reflection để truy xuất `@Label`. Khi cần ánh xạ trạng thái sang dữ liệu biến đổi, `EnumMap<Priority, V>` là một lựa chọn tự nhiên; với tập con trạng thái, dùng `EnumSet<Priority>`.
+
+**Dùng annotation có giá trị `enum`** khi muốn khai báo metadata cho thành phần khác, ví dụ trạng thái mà một thao tác hỗ trợ, nhóm xử lý, cấu hình hoặc chính sách của framework. Những giá trị được ràng buộc bằng kiểu `enum` giúp phát hiện lỗi ngay khi biên dịch và hỗ trợ công cụ tái cấu trúc.
+
+**Dùng reflection** khi viết công cụ/framework hoặc cần khám phá khai báo một cách động. Nếu metadata được tra cứu lặp lại nhiều lần, có thể đọc và kiểm tra một lần khi khởi tạo rồi lưu kết quả trong cấu trúc có kiểu, thay vì lặp việc tra cứu reflection trên đường xử lý thường xuyên. Khi annotation dùng cho phân quyền hay xác thực, cơ chế thực thi vẫn phải kiểm tra theo ngữ cảnh runtime thích hợp.
+
+Các nền tảng Java 5 này tiếp tục hữu ích trên các JDK hiện đại. Một số khả năng annotation bổ sung xuất hiện ở các phiên bản sau, chẳng hạn type-use annotation (`ElementType.TYPE_USE`) từ Java 8; không nên nhầm đó là phần đã có trong Java 5.
+
+## 8. Tự thực hành
+
+Hãy mở rộng ví dụ ở mục 4 bằng cách thêm hằng `CANCELLED` cho `Stage`, gắn nhãn tiếng Việt bằng `@Label`, nhưng không thêm nó vào `@AllowedStages` của `Workflow.execute()`. Sau đó xác minh:
+
+- `Stage.class.getEnumConstants()` có thêm hằng mới và reflection đọc đúng nhãn của nó.
+- `EnumSet` tạo từ annotation không chứa `CANCELLED`.
+- Khi thử gọi `getAnnotation(Label.class)` trực tiếp trên `Stage.class`, kết quả không phải nhãn của hằng: cần dùng `Field` tương ứng.
+- Nếu đổi `@Retention(RetentionPolicy.RUNTIME)` của `Label` thành `CLASS`, đoạn đọc nhãn phải xử lý kết quả `null`.
+
+Qua bài này, mối quan hệ thực tế là: **`enum` giúp biểu diễn tập giá trị có kiểu; annotation dùng những giá trị đó để mô tả khai báo; reflection đọc khai báo và metadata còn tồn tại ở runtime để mã ứng dụng diễn giải.**
+
+### Tài liệu API nên tra cứu
+
+- [`java.lang.Enum`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Enum.html) và [`java.lang.Class`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html).
+- [`java.lang.annotation.Retention`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Retention.html), [`RetentionPolicy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/RetentionPolicy.html) và [`Target`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/annotation/Target.html).
+- [`java.lang.reflect.AnnotatedElement`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AnnotatedElement.html), [`Field`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Field.html) và [`Method`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html).
+- [`java.util.EnumSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumSet.html) và [`EnumMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumMap.html).

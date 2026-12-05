@@ -1,278 +1,596 @@
-# Tranh chấp dữ liệu và điều kiện tranh chấp
+# Tranh chấp dữ liệu và điều kiện tranh chấp trong Java Memory Model
 
-## 1. Hai thuật ngữ gần nhau nhưng không đồng nghĩa
+Khi nhiều luồng cùng truy cập một trạng thái dùng chung, kết quả chương trình có thể phụ thuộc vào **thứ tự các thao tác được thực thi**. Có hai khái niệm cần phân biệt: **data race (tranh chấp dữ liệu)** và **race condition (điều kiện tranh chấp)**. Chúng liên quan đến đồng thời nhưng không đồng nghĩa. Data race là vấn đề truy cập bộ nhớ không được sắp thứ tự bằng quan hệ đồng bộ phù hợp; race condition là lỗi logic khi kết quả đúng phụ thuộc vào cách các thao tác đan xen.
 
-Trong chương trình nhiều luồng, một kết quả sai có thể đến từ việc đọc/ghi dữ liệu không có quan hệ đồng bộ phù hợp, hoặc từ việc một chuỗi thao tác bị luồng khác chen vào giữa.
+Bài thuộc chương **Mô hình bộ nhớ** của module `JAVA_VERSION_JAVA5`. Nội dung dùng các quy tắc Java Memory Model (JMM) còn áp dụng trong Java hiện đại để phân tích nguyên nhân, nhận diện và khắc phục hai loại vấn đề. Các công cụ chính gồm `synchronized`, `volatile`, lớp atomic, cấu trúc dữ liệu concurrent, bất biến và giới hạn trạng thái dùng chung.
 
-- **Tranh chấp dữ liệu (data race):** hai truy cập xung đột tới cùng biến dùng chung, ít nhất một truy cập ghi, mà không được sắp thứ tự bởi quan hệ happens-before theo mô hình bộ nhớ Java.
-- **Điều kiện tranh chấp (race condition):** tính đúng của chương trình phụ thuộc vào thứ tự xen kẽ giữa các hoạt động, và một thứ tự hợp lệ có thể làm vi phạm quy tắc mong muốn.
+## 1. Phân biệt data race và race condition
 
-Định nghĩa data race gắn trực tiếp với các truy cập bộ nhớ và happens-before. Race condition nói rộng hơn về tính đúng của một thuật toán hoặc quy trình. [JLS §17.4.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.4.5)
+Hai thuật ngữ thường được dùng lẫn nhau trong trao đổi hằng ngày, nhưng khi phân tích lỗi cần tách chúng ra:
 
-Ví dụ, bán hai vé khi chỉ còn một vé là lỗi quy trình, dù từng lần đọc hay cập nhật bộ đếm đều dùng một lớp atomic.
+| Khái niệm | Bản chất | Câu hỏi cần đặt ra |
+| --- | --- | --- |
+| **Data race** | Hai luồng có các truy cập xung đột đến cùng một biến, ít nhất một truy cập là ghi, và các truy cập đó không được sắp thứ tự bởi quan hệ happens-before | Các lần đọc/ghi có được đồng bộ và công bố đúng theo JMM không? |
+| **Race condition** | Kết quả hoặc tính đúng đắn phụ thuộc vào thứ tự/thời điểm các thao tác đan xen | Có một chuỗi thao tác liên quan nào cần được thực hiện như một đơn vị logic không? |
 
-## 2. Truy cập xung đột và happens-before
+Data race là một khái niệm kỹ thuật của JMM. Race condition là khái niệm rộng hơn về tính đúng đắn của chương trình đồng thời. Một chương trình có thể tránh data race nhưng vẫn có race condition nếu mỗi thao tác riêng lẻ an toàn nhưng **chuỗi thao tác nghiệp vụ** không nguyên tử.
 
-Hai luồng chỉ đọc cùng một biến không tạo xung đột đọc–ghi. Nếu một luồng ghi trong khi luồng khác đọc hoặc ghi cùng biến, cần xét cơ chế đồng bộ của chương trình.
+Ví dụ:
 
-Happens-before là quan hệ của mô hình bộ nhớ, không đơn giản là “tôi thấy lệnh này chạy trước trên đồng hồ”. Một số nguồn quan hệ thường dùng:
+- Hai luồng cùng thực hiện `counter++` trên biến dùng chung mà không đồng bộ: có data race và có thể mất lần tăng.
+- Hai luồng gọi `containsKey` rồi `put` riêng rẽ trên `ConcurrentHashMap`: từng phương thức an toàn, không nhất thiết có data race trong cấu trúc map, nhưng chuỗi kiểm tra-rồi-thêm có thể có race condition.
 
-| Cơ chế | Ý nghĩa cần nhớ |
+Vì vậy, chỉ tìm và loại bỏ data race chưa đủ để chứng minh logic đa luồng đúng.
+
+## 2. Data race theo Java Memory Model
+
+JMM mô tả cách các luồng quan sát việc đọc và ghi bộ nhớ. Hai truy cập được xem là **xung đột (conflicting accesses)** khi chúng truy cập cùng một biến và ít nhất một truy cập là ghi. Một data race xảy ra khi có hai truy cập xung đột không được sắp thứ tự bởi quan hệ **happens-before**.
+
+Ví dụ:
+
+```java
+public class DataRaceExample {
+    private int value = 0;
+
+    public void write() {
+        value = 42;
+    }
+
+    public int read() {
+        return value;
+    }
+}
+```
+
+Nếu một luồng gọi `write()` trong khi luồng khác gọi `read()`, và không có cơ chế đồng bộ tạo quan hệ happens-before giữa hai thao tác, chương trình có data race trên `value`.
+
+Một số điểm cần hiểu đúng:
+
+1. Chỉ có **nhiều luồng** chưa đủ để kết luận có data race; phải có truy cập xung đột không được sắp thứ tự.
+2. Hai luồng cùng đọc một biến mà không có ghi thì không tạo data race trên biến đó.
+3. Nếu mọi truy cập xung đột đều được sắp thứ tự bằng cùng một khóa hoặc cơ chế đồng bộ phù hợp, data race được loại bỏ cho các truy cập đó.
+4. Việc một kết quả “thường thấy khi chạy thử” không chứng minh chương trình an toàn theo JMM.
+
+Java không định nghĩa data race theo cách “mọi hành vi đều tùy ý” như cách diễn giải thường gặp ở một số mô hình ngôn ngữ khác. JMM vẫn quy định các giới hạn quan sát của chương trình, nhưng khi có data race, lập trình viên không thể dựa vào thứ tự đọc/ghi mong muốn nếu không có quan hệ đồng bộ.
+
+## 3. Race condition: lỗi phụ thuộc vào thứ tự thực thi
+
+Một race condition xuất hiện khi kết quả nghiệp vụ phụ thuộc vào cách các thao tác từ nhiều luồng xen kẽ. Nó có thể tồn tại ngay cả khi từng phương thức được gọi đều thread-safe.
+
+### Ví dụ: kiểm tra rồi mới ghi vào concurrent map
+
+```java
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+
+public class CheckThenActExample {
+    private final ConcurrentMap<String, String> owners =
+        new ConcurrentHashMap<>();
+
+    public void register(String key, String owner) {
+        if (!owners.containsKey(key)) {
+            owners.put(key, owner);
+        }
+    }
+}
+```
+
+Giả sử hai luồng cùng đăng ký một key:
+
+```text
+Luồng A                         Luồng B
+-------                         -------
+containsKey("job") -> false
+                                containsKey("job") -> false
+put("job", "A")
+                                put("job", "B")
+```
+
+Kết quả cuối cùng có thể là owner B, dù luồng A đã kiểm tra và quyết định đăng ký trước. Các phương thức riêng lẻ của `ConcurrentHashMap` là thread-safe, nhưng **cặp containsKey + put không phải một thao tác nguyên tử**.
+
+Sửa bằng thao tác có chủ đích (thay phương thức đăng ký ở trên bằng phiên bản này):
+
+```java
+public boolean registerIfAbsent(String key, String owner) {
+    return owners.putIfAbsent(key, owner) == null;
+}
+```
+
+`putIfAbsent` kết hợp kiểm tra và thêm trong một thao tác nguyên tử theo hợp đồng của map. Chỉ một luồng có thể nhận kết quả “chưa có giá trị và đã thêm thành công” cho cùng key.
+
+Ví dụ này chủ yếu minh họa **race condition ở mức logic**. Cấu trúc `ConcurrentHashMap` tự bảo vệ các thao tác nội bộ; người gọi vẫn phải chọn đúng API nguyên tử thay vì ghép nhiều lời gọi độc lập.
+
+## 4. Ví dụ data race kinh điển: phép tăng không nguyên tử
+
+Biểu thức `counter++` trông như một thao tác đơn, nhưng về logic bao gồm:
+
+1. Đọc giá trị hiện tại.
+2. Tính giá trị mới.
+3. Ghi giá trị mới.
+
+```java
+public class Counter {
+    private int value;
+
+    public void increment() {
+        value++;
+    }
+
+    public int get() {
+        return value;
+    }
+}
+```
+
+Giả sử `value` ban đầu là 0:
+
+```text
+Luồng A                         Luồng B
+-------                         -------
+đọc value -> 0
+                                đọc value -> 0
+tính 1
+                                tính 1
+ghi value = 1
+                                ghi value = 1
+
+Kết quả: 1, trong khi mong đợi 2.
+```
+
+Đây là **lost update** (mất cập nhật), đồng thời có data race trên `value`. Một lần tăng không được bảo vệ không bảo đảm kết quả khi nhiều luồng thực hiện đồng thời.
+
+Không nên nhầm tính nguyên tử của một số phép đọc/ghi đơn lẻ với tính nguyên tử của cả biểu thức. JMM có quy định về tính nguyên tử của các thao tác đọc/ghi biến, nhưng `value++` vẫn là chuỗi read-modify-write.
+
+## 5. Data race về visibility: luồng đọc không thấy thay đổi như mong đợi
+
+Data race không chỉ gây mất cập nhật. Nó còn có thể làm luồng đọc không quan sát được lần ghi theo thời điểm mà lập trình viên kỳ vọng.
+
+```java
+public class StopFlag {
+    private boolean stopped = false;
+
+    public void runWorker() {
+        while (!stopped) {
+            // Thực hiện công việc.
+        }
+    }
+
+    public void requestStop() {
+        stopped = true;
+    }
+}
+```
+
+Nếu một luồng chạy `runWorker()` và luồng khác gọi `requestStop()` mà không có đồng bộ, chương trình có data race trên `stopped`. Không có bảo đảm rằng worker sẽ nhìn thấy lần ghi `true` theo cách chương trình mong muốn; tối ưu hóa của trình biên dịch/JIT cũng được phép dựa trên các quy tắc JMM.
+
+Đây là lý do không nên dùng một biến boolean thường làm tín hiệu dừng giữa các luồng. Cần một cơ chế công bố trạng thái phù hợp, chẳng hạn `volatile` hoặc `AtomicBoolean`.
+
+## 6. Happens-before: nền tảng để loại bỏ data race
+
+**Happens-before** là quan hệ thứ tự trong JMM. Nếu hành động A happens-before hành động B, các hiệu ứng của A được bảo đảm nhìn thấy theo quy tắc bộ nhớ khi B thực thi. Quan hệ này được hình thành từ các quy tắc đồng bộ và tính bắc cầu.
+
+Các cạnh quan trọng trong ứng dụng Java:
+
+| Quy tắc | Quan hệ được tạo |
 | --- | --- |
-| Cùng một luồng | Có thứ tự hành động theo quy tắc chương trình |
-| Cùng monitor | Mở khóa trước có quan hệ với lần khóa tiếp theo theo quy tắc Java |
-| Ghi/đọc volatile | Có quy tắc công bố giá trị giữa các luồng |
-| `Thread.start()` | Chuẩn bị trước khi start được công bố cho luồng được khởi động |
-| `Thread.join()` hoàn tất | Bên join có thể quan sát các hành động đã hoàn tất của luồng kia |
-| Công cụ concurrent | Có hợp đồng hiệu ứng bộ nhớ riêng, như latch và Future |
+| **Program order** | Trong một luồng, hành động đứng trước theo thứ tự chương trình happens-before hành động đứng sau |
+| **Monitor unlock/lock** | Mở khóa một monitor happens-before lần khóa tiếp theo trên cùng monitor |
+| **Volatile write/read** | Ghi một trường volatile happens-before lần đọc tiếp theo trường đó trong thứ tự đồng bộ |
+| **Thread start** | Các hành động trước khi gọi `Thread.start()` happens-before các hành động trong luồng mới |
+| **Thread join** | Mọi hành động của một luồng happens-before luồng khác kết thúc thành công `join()` trên luồng đó |
+| **Transitivity** | Nếu A happens-before B và B happens-before C, thì A happens-before C |
 
-Các công cụ trong `java.util.concurrent` mở rộng những cơ chế này thành hợp đồng tiện dùng. [Hiệu ứng nhất quán bộ nhớ của concurrent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html)
-
-Không phải hai truy cập phải xảy ra cùng một nanosecond mới có vấn đề. Xen kẽ trên một bộ xử lý cũng có thể làm thuật toán sai.
-
-## 3. Ví dụ data race trên bộ đếm thường
-
-Đây là khai báo minh họa, không phải một chương trình có `main`:
+Ví dụ công bố dữ liệu bằng monitor:
 
 ```java
-final class UnsafeCounter {
-    private int count;
+class SharedState {
+    private int data;
 
-    void increment() {
-        count++;
+    public synchronized void publish(int newData) {
+        data = newData;
     }
 
-    int value() {
-        return count;
+    public synchronized int read() {
+        return data;
     }
 }
 ```
 
-Nếu hai luồng cùng gọi increment trên cùng một đối tượng mà không có đồng bộ bên ngoài phù hợp, các truy cập count không có thứ tự happens-before cần thiết. `count++` không phải một phép tăng nguyên tử; có thể hình dung nó gồm đọc giá trị, tính giá trị mới và ghi lại.
+Hai phương thức khóa cùng monitor của đối tượng `SharedState`. Khi luồng ghi thoát khỏi phương thức synchronized, nó nhả khóa; lần khóa tiếp theo trên cùng monitor tạo quan hệ happens-before. Điều này vừa bảo vệ thao tác, vừa bảo đảm visibility cho các lần truy cập qua cùng khóa.
 
-Một thứ tự gây mất cập nhật:
+**Điều kiện:** tất cả truy cập cần phối hợp tới trạng thái dùng chung phải tuân thủ cùng quy tắc khóa. Nếu có một phương thức đọc/ghi trực tiếp không khóa, bất biến đồng bộ có thể bị phá vỡ.
 
-| Bước | Luồng A | Luồng B | Giá trị count |
-| --- | --- | --- | --- |
-| 1 | Đọc 0 | | 0 |
-| 2 | | Đọc 0 | 0 |
-| 3 | Ghi 1 | | 1 |
-| 4 | | Ghi 1 | 1 |
+## 7. Dùng `synchronized` khi cần bảo vệ thao tác hoặc bất biến nhiều biến
 
-Hai lời gọi tăng nhưng kết quả là 1 thay vì 2. Đây là mô hình giải thích một hành vi có thể xảy ra, không phải khẳng định mọi JVM đều thực thi bằng đúng bốn bước máy như bảng.
+`synchronized` cung cấp hai điều quan trọng:
 
-Một chương trình thử nhiều lần có thể in đúng tổng trong một số lần. Điều đó không chứng minh nó an toàn. Ngược lại, không nên ghi một stdout cố định cho phiên bản không đồng bộ vì kết quả phụ thuộc thực thi.
+- **Mutual exclusion:** tại một thời điểm chỉ một luồng nắm monitor tương ứng để thực thi vùng synchronized đó.
+- **Visibility/order:** nhả monitor và khóa lại cùng monitor tạo quan hệ happens-before.
 
-Mô hình bộ nhớ Java vẫn quy định các hành vi được phép; không diễn giải “có data race” thành “JVM được làm bất kỳ điều gì không giới hạn”.
-
-## 4. Race condition vẫn có thể tồn tại khi từng thao tác là atomic
-
-Giả sử chỉ còn một vé:
+Sửa counter bằng một khóa:
 
 ```java
-if (remaining.get() > 0) {
-    remaining.decrementAndGet();
-    reserved.incrementAndGet();
+public class SynchronizedCounter {
+    private int value;
+
+    public synchronized void increment() {
+        value++;
+    }
+
+    public synchronized int get() {
+        return value;
+    }
 }
 ```
 
-Đây là đoạn minh họa với các biến AtomicInteger.
+Các lần tăng và đọc được bảo vệ bằng cùng monitor của đối tượng. Hai luồng không thể đồng thời thực hiện phần thân hai phương thức synchronized trên cùng instance.
 
-Mỗi lời gọi get hay decrementAndGet đều có hợp đồng atomic tương ứng. Nhưng **kiểm tra còn vé rồi trừ vé** là hai bước riêng. Cả hai luồng có thể đọc “còn một vé” trước khi bất kỳ luồng nào trừ. AtomicInteger không tự ghép khối if thành một giao dịch. [API AtomicInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html)
+### Bảo vệ bất biến gồm nhiều trường
 
-Đây là lý do cần phân biệt an toàn của thao tác đơn với tính đúng của thao tác ghép.
+Giả sử một ví tiền có số dư và số giao dịch. Nếu hai trường phải luôn được cập nhật như một đơn vị, nên dùng cùng một khóa:
 
-## 5. Chương trình tái hiện điều kiện tranh chấp có kiểm soát
+```java
+public class Wallet {
+    private final Object lock = new Object();
+    private long balance;
+    private long transactionCount;
 
-Để bài không dựa vào “hy vọng máy chạy trúng thời điểm”, chương trình dùng CountDownLatch buộc hai luồng cùng kiểm tra xong trước khi cập nhật. Phiên bản sửa dùng một phép compare-and-set để giành đúng một vé.
+    public void deposit(long amount) {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("amount must be positive");
+        }
+        synchronized (lock) {
+            balance += amount;
+            transactionCount++;
+        }
+    }
 
-Lưu toàn bộ thành **ReservationRaceDemo.java**:
+    public Snapshot snapshot() {
+        synchronized (lock) {
+            return new Snapshot(balance, transactionCount);
+        }
+    }
+
+    public record Snapshot(long balance, long transactionCount) {
+    }
+}
+```
+
+Ở đây `Snapshot` là record (Java 16+), mang bản sao giá trị tại một thời điểm giữ khóa. Với phiên bản Java trước đó, có thể thay record bằng một lớp bất biến có constructor và getter tương ứng.
+
+Nếu dùng hai khóa độc lập cho `balance` và `transactionCount`, một luồng đọc có thể quan sát hai giá trị thuộc hai trạng thái giao dịch khác nhau. Một khóa chung thể hiện rõ rằng hai trường là **một bất biến nghiệp vụ**.
+
+## 8. Dùng `volatile` cho trạng thái đơn giản cần visibility
+
+`volatile` phù hợp khi nhiều luồng đọc/ghi một biến trạng thái độc lập, và mỗi lần cập nhật không cần ghép với thao tác khác để tạo một giao dịch nguyên tử.
+
+```java
+public class VolatileStopFlag {
+    private volatile boolean stopped;
+
+    public void runWorker() {
+        while (!stopped) {
+            doOneUnitOfWork();
+        }
+    }
+
+    public void requestStop() {
+        stopped = true;
+    }
+
+    private void doOneUnitOfWork() {
+        // Một bước công việc hữu hạn.
+    }
+}
+```
+
+Ghi `stopped = true` là volatile write; các lần đọc volatile tương ứng có quy tắc visibility và ordering của JMM. Đây là mẫu phù hợp cho cờ dừng đơn giản.
+
+### `volatile` không làm phép tăng trở thành nguyên tử
+
+```java
+private volatile int count;
+
+public void increment() {
+    count++; // Vẫn là read-modify-write, có thể mất cập nhật.
+}
+```
+
+`volatile` bảo đảm các lần đọc/ghi biến có ngữ nghĩa visibility và thứ tự đồng bộ, nhưng không biến chuỗi đọc–tính–ghi thành một thao tác nguyên tử. Nếu nhiều luồng cùng tăng counter, dùng `synchronized` hoặc `AtomicInteger`.
+
+**Quy tắc:** dùng `volatile` cho trạng thái đơn giản, không phụ thuộc vào việc đọc rồi ghi nhiều bước; dùng khóa hoặc atomic khi cần read-modify-write hoặc duy trì bất biến liên quan nhiều biến.
+
+## 9. Dùng lớp atomic cho thao tác read-modify-write
+
+Các lớp trong `java.util.concurrent.atomic` cung cấp thao tác nguyên tử dựa trên cơ chế như compare-and-set (CAS). Với bộ đếm đơn, `AtomicInteger` hoặc `AtomicLong` thường phù hợp hơn tự viết phép tăng không đồng bộ.
+
+```java
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class AtomicCounter {
+    private final AtomicInteger value = new AtomicInteger();
+
+    public int increment() {
+        return value.incrementAndGet();
+    }
+
+    public int get() {
+        return value.get();
+    }
+}
+```
+
+`incrementAndGet()` thực hiện phép tăng nguyên tử và trả về giá trị sau khi tăng. Nhiều luồng gọi phương thức này sẽ không làm mất lần tăng như ví dụ `int++` không đồng bộ.
+
+Khi cần cập nhật theo điều kiện:
+
+```java
+AtomicInteger stock = new AtomicInteger(10);
+
+int remaining = stock.updateAndGet(
+    current -> current > 0 ? current - 1 : current
+);
+```
+
+Đoạn này cập nhật số lượng nguyên tử, nhưng chỉ từ giá trị cuối không thể luôn suy ra chính xác **luồng hiện tại có lấy được một đơn vị hay không** khi nhiều luồng cùng thao tác. Nếu cần kết quả thành công/thất bại cho chính lần đặt chỗ hiện tại, dùng vòng lặp CAS:
+
+```java
+static boolean tryReserve(AtomicInteger stock) {
+    while (true) {
+        int current = stock.get();
+        if (current <= 0) {
+            return false;
+        }
+        if (stock.compareAndSet(current, current - 1)) {
+            return true;
+        }
+    }
+}
+```
+
+CAS thử thay giá trị chỉ khi nó vẫn bằng giá trị vừa đọc. Nếu luồng khác cập nhật trước, phép thử thất bại và vòng lặp đọc lại. Cách này giữ phép kiểm tra và giảm số lượng trong một thao tác nguyên tử.
+
+### Atomic không tự bảo vệ một nhóm biến
+
+Nếu cần cập nhật đồng thời nhiều trường có liên hệ, một `AtomicInteger` cho từng trường không tạo ra giao dịch chung. Có thể dùng một khóa, hoặc đóng gói trạng thái liên quan vào một đối tượng bất biến rồi thay thế tham chiếu bằng `AtomicReference<State>`. Cần xác định rõ bất biến cần bảo vệ trước khi chọn primitive đồng thời.
+
+## 10. Khi nào race condition vẫn tồn tại dù không có data race?
+
+Một cấu trúc dữ liệu thread-safe bảo vệ các thao tác của nó, nhưng không tự biết chuỗi nghiệp vụ mà ứng dụng muốn thực hiện.
+
+Ví dụ `ConcurrentHashMap`:
+
+```java
+if (map.get(key) == null) {
+    map.put(key, createValue());
+}
+```
+
+Mỗi lời gọi map có thể an toàn, nhưng hai luồng vẫn có thể cùng thấy chưa có giá trị và cùng tạo đối tượng. Nếu chỉ muốn cài đặt giá trị khi key chưa tồn tại, dùng `putIfAbsent`. Nếu cần tạo giá trị một cách phối hợp theo key, cân nhắc `computeIfAbsent` và bảo đảm hàm mapping không có tác dụng phụ nguy hiểm khi được gọi theo hợp đồng của API.
+
+Một ví dụ khác là **check-then-act trên tài nguyên bên ngoài**:
+
+```java
+// Không an toàn về logic khi nhiều tiến trình/luồng cùng tạo file:
+if (!Files.exists(path)) {
+    Files.createFile(path);
+}
+```
+
+Hai bên có thể cùng kiểm tra file chưa tồn tại, sau đó một bên tạo thành công và bên kia nhận lỗi. Nếu mục tiêu là tạo file mới khi chưa tồn tại, gọi trực tiếp `Files.createFile(path)` rồi xử lý `FileAlreadyExistsException` phù hợp hơn. Phép tạo file là thao tác có điều kiện do hệ thống file thực hiện, không cần tách thành hai bước kiểm tra và hành động.
+
+**Bài học:** tìm API nguyên tử phù hợp với chính thao tác nghiệp vụ, thay vì ghép nhiều thao tác thread-safe thành một chuỗi rồi giả định chuỗi đó cũng thread-safe.
+
+## 11. Thread confinement và immutable: giảm nhu cầu đồng bộ
+
+Không phải mọi trạng thái đều cần khóa. Một cách giảm data race là **không chia sẻ dữ liệu có thể thay đổi**:
+
+- **Thread confinement:** mỗi luồng sở hữu dữ liệu riêng; luồng khác không truy cập hoặc sửa dữ liệu đó.
+- **Immutable object:** trạng thái sau khi tạo không thay đổi, nên nhiều luồng có thể đọc mà không phải phối hợp việc ghi.
+- **Message passing:** các luồng trao đổi thông điệp qua hàng đợi hoặc cơ chế concurrent thay vì cùng sửa một object.
+
+Ví dụ mỗi lần xử lý tạo một accumulator cục bộ:
+
+```java
+public int sum(int[] values) {
+    int total = 0;
+    for (int value : values) {
+        total += value;
+    }
+    return total;
+}
+```
+
+Biến `total` thuộc stack của lần gọi và không được chia sẻ giữa các luồng nếu mỗi luồng gọi phương thức độc lập. Bản thân mảng đầu vào vẫn phải được bảo vệ nếu một luồng khác có thể sửa nó trong lúc tính tổng.
+
+Với message passing, `BlockingQueue` hoặc các cấu trúc concurrent phù hợp có thể làm ranh giới trao đổi dữ liệu. Cần nhớ rằng việc đưa tham chiếu vào queue không tự biến đối tượng mutable thành immutable; sau khi gửi, bên gửi nên ngừng sửa hoặc dùng hợp đồng sở hữu rõ ràng.
+
+## 12. Công bố an toàn cũng là một phần của bài toán
+
+Ngay cả khi object đã được khởi tạo đúng trong một luồng, luồng khác vẫn cần **nhìn thấy tham chiếu và trạng thái khởi tạo** thông qua một cơ chế công bố hợp lệ. Một số cách phổ biến:
+
+| Cách công bố | Ý nghĩa |
+| --- | --- |
+| Trường `static final` khởi tạo trong quá trình khởi tạo lớp | Cơ chế khởi tạo lớp bảo đảm công bố các giá trị đã thiết lập |
+| Trường `final` trong object được xây dựng đúng, không để `this` thoát ra sớm | JMM cung cấp bảo đảm đặc biệt cho final fields sau khi constructor hoàn tất |
+| Ghi/đọc qua cùng monitor `synchronized` | Unlock happens-before lần lock tiếp theo trên cùng monitor |
+| Ghi/đọc trường `volatile` | Volatile write happens-before volatile read tương ứng theo thứ tự đồng bộ |
+| Đưa/nhận qua concurrent collection theo hợp đồng của collection | Các thao tác có quan hệ memory consistency được tài liệu API quy định |
+
+Ví dụ không nên để `this` thoát ra trong constructor trước khi khởi tạo xong:
+
+```java
+public class UnsafeRegistration {
+    private int value;
+
+    public UnsafeRegistration(Registry registry) {
+        registry.register(this); // this thoát ra trước khi constructor hoàn tất
+        value = 42;
+    }
+}
+```
+
+Nếu registry công bố tham chiếu cho luồng khác ngay trong lúc constructor chạy, luồng đó có thể quan sát object trước khi quá trình khởi tạo hoàn tất. Hãy khởi tạo đầy đủ rồi mới công bố qua một cơ chế an toàn.
+
+## 13. Những cách xử lý không thay thế được đồng bộ hóa
+
+| Cách làm | Vì sao không giải quyết data race/race condition |
+| --- | --- |
+| Gọi `Thread.sleep(...)` để “cho luồng kia chạy xong” | Sleep không tạo quan hệ happens-before và không bảo đảm thứ tự cần thiết |
+| Chạy thử nhiều lần không thấy lỗi | Lịch thực thi có thể không tái hiện interleaving gây lỗi |
+| Dùng `volatile` cho `counter++` | Visibility không biến read-modify-write thành nguyên tử |
+| Dùng `ConcurrentHashMap` nhưng ghép nhiều lệnh độc lập | Từng method an toàn không có nghĩa chuỗi nghiệp vụ nguyên tử |
+| Khóa một object khi luồng khác khóa object khác | Hai monitor khác nhau không tạo cùng ranh giới đồng bộ |
+| Chỉ đánh dấu field là `final` nhưng vẫn để object mutable bên trong | `final` cố định tham chiếu, không tự làm trạng thái object được tham chiếu bất biến |
+| Dựa vào thứ tự log hoặc `println` | Logging có thể ảnh hưởng lịch thực thi nhưng không thay thế hợp đồng đồng bộ |
+
+Data race và race condition cũng cần phân biệt với **deadlock**, **livelock** và **starvation**. Deadlock là các luồng chờ nhau theo vòng; livelock là các luồng vẫn hoạt động nhưng không tiến triển; starvation là một luồng không được cấp đủ cơ hội thực thi. Một hệ thống có thể không có data race nhưng vẫn mắc các lỗi tiến triển này.
+
+## 14. Cách kiểm tra và kiểm thử lỗi đồng thời
+
+Lỗi đồng thời thường khó tái hiện vì phụ thuộc lịch thực thi. Quy trình kiểm tra nên kết hợp:
+
+1. **Xác định trạng thái dùng chung:** liệt kê biến, object, collection và tài nguyên mà nhiều luồng có thể truy cập.
+2. **Lập bản đồ truy cập:** mỗi biến được đọc/ghi ở đâu, luồng nào thực hiện, cơ chế khóa hoặc volatile nào bảo vệ.
+3. **Xác định bất biến nghiệp vụ:** ví dụ số dư không âm, chỉ một owner cho một key, hoặc mỗi công việc chỉ được giao cho một consumer.
+4. **Kiểm tra happens-before:** chỉ ra cơ chế cụ thể tạo thứ tự; không dựa vào suy đoán rằng một luồng “chắc đã chạy trước”.
+5. **Stress test với nhiều interleaving:** chạy nhiều luồng, nhiều vòng và kiểm tra bất biến cuối cùng; kết quả không lỗi trong một lần chạy không phải chứng minh đầy đủ.
+6. **Dùng công cụ phù hợp:** với các đoạn mã concurrency nhỏ và nhạy với JMM, công cụ kiểm thử chuyên biệt như OpenJDK JCStress có thể giúp khám phá kết quả thực thi; cần xem xét các outcome hợp lệ theo JMM thay vì chỉ tìm một output mong đợi.
+
+JMH chủ yếu dùng để đo hiệu năng, không phải công cụ chứng minh tính đúng đắn đồng thời. Kiểm thử và benchmark có mục đích khác nhau.
+
+### Ví dụ kiểm tra bất biến của bộ đếm
 
 ```java
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
-public class ReservationRaceDemo {
-    public static void main(String[] args) throws Exception {
-        demonstrateCheckThenAct();
-        demonstrateCompareAndSet();
+public class CounterStressShape {
+    private int count;
+
+    private void increment() {
+        synchronized (this) {
+            count++;
+        }
     }
 
-    private static void demonstrateCheckThenAct()
-            throws Exception {
-        AtomicInteger remaining = new AtomicInteger(1);
-        AtomicInteger reserved = new AtomicInteger();
-        AtomicReference<Throwable> failure =
-                new AtomicReference<>();
-        CountDownLatch bothChecked = new CountDownLatch(2);
+    public static void main(String[] args) throws InterruptedException {
+        CounterStressShape counter = new CounterStressShape();
+        int threadCount = 8;
+        int iterations = 100_000;
+        CountDownLatch ready = new CountDownLatch(threadCount);
+        CountDownLatch start = new CountDownLatch(1);
+        Thread[] workers = new Thread[threadCount];
 
-        Runnable reserve = () -> {
-            try {
-                boolean available = remaining.get() > 0;
-                bothChecked.countDown();
-                bothChecked.await();
-
-                if (available) {
-                    remaining.decrementAndGet();
-                    reserved.incrementAndGet();
+        for (int i = 0; i < threadCount; i++) {
+            workers[i] = new Thread(() -> {
+                ready.countDown();
+                try {
+                    start.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
                 }
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                failure.compareAndSet(null, ex);
-            }
-        };
-
-        runTwice(reserve);
-        if (failure.get() != null) {
-            throw new IllegalStateException(
-                    "worker failed", failure.get());
+                for (int j = 0; j < iterations; j++) {
+                    counter.increment();
+                }
+            });
+            workers[i].start();
         }
 
-        System.out.println("unsafeRemaining=" + remaining.get());
-        System.out.println("unsafeReserved=" + reserved.get());
-    }
+        ready.await();
+        start.countDown();
+        for (Thread worker : workers) {
+            worker.join();
+        }
 
-    private static void demonstrateCompareAndSet()
-            throws InterruptedException {
-        AtomicInteger remaining = new AtomicInteger(1);
-        AtomicInteger reserved = new AtomicInteger();
-
-        Runnable reserve = () -> {
-            if (remaining.compareAndSet(1, 0)) {
-                reserved.incrementAndGet();
-            }
-        };
-
-        runTwice(reserve);
-        System.out.println("casRemaining=" + remaining.get());
-        System.out.println("casReserved=" + reserved.get());
-    }
-
-    private static void runTwice(Runnable action)
-            throws InterruptedException {
-        Thread first = new Thread(action, "first");
-        Thread second = new Thread(action, "second");
-        first.start();
-        second.start();
-        first.join();
-        second.join();
+        System.out.println(counter.count); // 800000
     }
 }
 ```
 
-Biên dịch và chạy với Java 17 trở lên:
+`CountDownLatch` đồng bộ thời điểm bắt đầu để tăng khả năng các luồng cạnh tranh cùng lúc; các hành động trước `countDown()` happens-before các hành động sau lần `await()` thành công tương ứng. `join` đợi các worker kết thúc trước khi đọc kết quả. Việc dùng `synchronized` bảo vệ phép tăng. Đây là ví dụ kiểm tra cơ bản, không thay thế stress test chuyên sâu hoặc phân tích JMM.
 
-```shell
-javac --release 17 -encoding UTF-8 ReservationRaceDemo.java
-java ReservationRaceDemo
-```
+## 15. Bảng chọn giải pháp theo loại vấn đề
 
-Kết quả chuẩn khi chương trình hoàn tất bình thường:
+| Vấn đề | Giải pháp thường phù hợp | Lý do |
+| --- | --- | --- |
+| Một cờ trạng thái độc lập cần visibility | `volatile boolean` hoặc `AtomicBoolean` | Công bố thay đổi giữa các luồng |
+| Bộ đếm tăng/giảm đồng thời | `AtomicInteger`, `AtomicLong` hoặc `LongAdder` tùy yêu cầu | Thao tác atomic hoặc thống kê dưới cạnh tranh |
+| Nhiều trường phải thay đổi cùng nhau | `synchronized`/`Lock` bảo vệ chung | Duy trì bất biến nhiều biến |
+| Kiểm tra rồi thêm vào concurrent map | `putIfAbsent`/`computeIfAbsent` | Gộp logic thành thao tác nguyên tử theo key |
+| Nhiều luồng trao đổi công việc | `BlockingQueue` hoặc concurrent queue | Cơ chế phối hợp và memory consistency theo API |
+| Trạng thái không cần chia sẻ | Thread confinement | Loại bỏ tranh chấp từ thiết kế |
+| Cấu hình đọc nhiều, ghi ít | Snapshot bất biến và công bố an toàn | Người đọc không cần khóa từng lần |
+| Thao tác tài nguyên bên ngoài có tính điều kiện | API nguyên tử của tài nguyên, xử lý lỗi xung đột | Tránh check-then-act nhiều bước |
 
-```text
-unsafeRemaining=-1
-unsafeReserved=2
-casRemaining=0
-casReserved=1
-```
+Không có một primitive đồng thời giải quyết mọi bài toán. Hãy bắt đầu từ **bất biến cần bảo vệ**, sau đó chọn cơ chế có hợp đồng phù hợp.
 
-### Vì sao phiên bản sai có kết quả ổn định?
+## 16. Bài thực hành: phân loại và sửa lỗi
 
-Cả hai luồng ghi vào biến cục bộ available trước khi cùng đi qua latch. Trước thời điểm đó không luồng nào được trừ remaining, nên cả hai đều thấy một vé còn lại. Sau khi latch mở, cả hai cùng thực hiện quyết định đã trở nên lỗi thời.
-
-Latch là công cụ tổ chức thứ tự thực nghiệm, không phải cách sửa khối kiểm tra–cập nhật. Hợp đồng CountDownLatch bảo đảm hành động trước countDown có hiệu ứng happens-before với hành động sau lần await thành công tương ứng. [API CountDownLatch](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CountDownLatch.html)
-
-Ví dụ này cố ý dùng AtomicInteger cho trạng thái chia sẻ để tập trung vào race condition của quy trình. Nó không dùng trường int thường không đồng bộ để minh họa data race như UnsafeCounter.
-
-### Vì sao compareAndSet sửa được bài toán này?
-
-Với đúng bài toán một vé và không nạp lại vé, `compareAndSet(1, 0)` thực hiện kiểm tra trạng thái kỳ vọng và cập nhật trong một thao tác atomic. Chỉ một luồng chuyển 1 thành 0 thành công. Luồng còn lại nhận false, nên không ghi nhận đặt vé.
-
-Đây không phải thuật toán kho tổng quát có thể lấy nhiều vé, trả vé và thay đổi nhiều trường. Nếu bài toán mở rộng, phải thiết kế lại thao tác atomic hoặc phạm vi khóa; không kéo nguyên điều kiện 1 → 0 sang mọi tình huống.
-
-reserved được tăng sau khi giành vé; chương trình chỉ kiểm tra hai bộ đếm sau khi join cả hai luồng. Nếu cần một ảnh chụp nhất quán giữa remaining và reserved **ngay giữa thực thi**, hai AtomicInteger độc lập chưa tự tạo một bản cập nhật chung.
-
-## 6. Sửa thao tác ghép bằng một khóa chung
-
-Một cách khác là bảo vệ toàn bộ điều kiện và cập nhật bằng cùng monitor:
+### Bài 1 — Data race hay không?
 
 ```java
-final class LockedInventory {
-    private int remaining = 1;
+class Example {
+    private int value;
 
-    synchronized boolean reserve() {
-        if (remaining <= 0) {
-            return false;
-        }
-        remaining--;
-        return true;
+    void write() {
+        value = 10;
     }
 
-    synchronized int remaining() {
-        return remaining;
+    int read() {
+        return value;
     }
 }
 ```
 
-Đây là một lớp đầy đủ có thể biên dịch, không có hàm main. Mọi luồng phải dùng cùng đối tượng LockedInventory và tuân thủ chính sách truy cập này.
+Hai luồng có thể gọi `write` và `read` đồng thời trên cùng instance, không có đồng bộ.
 
-Khóa bao trọn việc kiểm tra và trừ. Nếu tách thành hai phương thức synchronized `hasStock()` và `take()`, bên gọi vẫn có thể bị chen giữa hai lần gọi. Từng phương thức có khóa không tự làm chuỗi lời gọi bên ngoài nguyên tử.
+**Đáp án:** Có data race trên `value` vì có truy cập xung đột, ít nhất một lần ghi, và không có happens-before giữa hai thao tác.
 
-Cũng không được để một đường truy cập khác đọc/ghi remaining trực tiếp bên ngoài chính sách khóa. Dùng hai khóa khác nhau cho cùng trạng thái không tạo cơ chế loại trừ mà thuật toán cần.
+### Bài 2 — Volatile có đủ không?
 
-## 7. volatile giải quyết một phần, không giải quyết mọi phần
+```java
+private volatile int count;
 
-Một cờ dừng dùng chung có thể cần ngữ nghĩa volatile để một luồng công bố thay đổi cho luồng khác. Nhưng đổi `int count` thành `volatile int count` không tự biến `count++` thành phép tăng nguyên tử.
+void increment() {
+    count++;
+}
+```
 
-Cần phân biệt ba yêu cầu:
+**Đáp án:** Không đủ nếu nhiều luồng cùng tăng. `volatile` bảo đảm visibility và ordering, nhưng phép tăng vẫn là read-modify-write. Dùng `AtomicInteger.incrementAndGet()` hoặc khóa.
 
-| Yêu cầu | Câu hỏi |
-| --- | --- |
-| Khả năng nhìn thấy | Luồng đọc có được bảo đảm quan sát việc công bố dữ liệu không? |
-| Tính nguyên tử | Thao tác có bị luồng khác chen vào giữa các bước cần đi cùng nhau không? |
-| Bất biến nghiệp vụ | Toàn bộ trạng thái có còn thỏa quy tắc, như số vé không âm không? |
+### Bài 3 — Race condition dù dùng concurrent collection
 
-Khả năng nhìn thấy không thay thế tính nguyên tử; tính nguyên tử của một biến không tự bảo vệ quan hệ giữa nhiều biến.
+```java
+if (!map.containsKey(key)) {
+    map.put(key, value);
+}
+```
 
-`Thread.sleep` và `yield` không phải cơ chế thiết lập đồng bộ bộ nhớ. Chèn sleep có thể đổi xác suất tái hiện lỗi, nhưng không tạo bằng chứng chương trình đúng. [JLS §17.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html#jls-17.3)
+**Đáp án:** Có race condition ở chuỗi check-then-act. Dùng `putIfAbsent` nếu chỉ muốn cài đặt khi chưa có key; dùng `computeIfAbsent` khi cần tạo giá trị theo key với hàm mapping phù hợp.
 
-## 8. Cách tìm lỗi và chọn biện pháp
+### Bài 4 — Bảo vệ bất biến hai trường
 
-Khi kiểm tra một đoạn mã đồng thời, đi từ quy tắc cần giữ:
+Một lớp giữ `balance` và `transactionCount`. Mỗi lần nạp tiền phải tăng cả hai; phương thức đọc snapshot phải thấy một cặp giá trị nhất quán.
 
-1. Xác định trạng thái dùng chung và mọi đường đọc/ghi.
-2. Viết bất biến: số vé không âm, chỉ khởi tạo một lần, mỗi mã chỉ có một bản ghi.
-3. Xác định thao tác nào phải được coi là một đơn vị.
-4. Xem quan hệ happens-before giữa các truy cập bộ nhớ.
-5. Chọn một giao thức nhất quán: khóa chung, thao tác atomic phù hợp, thông điệp qua queue hoặc sở hữu dữ liệu bởi một luồng.
-6. Kiểm tra các thứ tự xen kẽ có thể phá điều kiện rồi viết thử nghiệm nhắm đúng thứ tự đó.
+**Gợi ý:** bảo vệ cả cập nhật và đọc snapshot bằng cùng một monitor; trả về một object snapshot bất biến thay vì để caller đọc hai getter riêng rẽ trong hai thời điểm.
 
-Với collection concurrent, quy tắc tương tự vẫn đúng: `containsKey` rồi `put` là hai lời gọi. Nếu cần thêm chỉ khi chưa có, phải xem thao tác ghép phù hợp của collection thay vì giả định tên “concurrent” làm mọi chuỗi lời gọi an toàn. [Tổng quan concurrent collections](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html)
+### Bài 5 — Công bố an toàn
 
-Đối với dữ liệu trong cơ sở dữ liệu hoặc nhiều tiến trình, khóa Java của một instance không tự bảo vệ tất cả bên ghi. Cần cơ chế nhất quán ở phạm vi mà trạng thái thực sự được chia sẻ.
+Một constructor đăng ký `this` vào registry trước khi gán các trường còn lại.
 
-### Đọc kết quả kiểm thử đúng mức
+**Đáp án:** Có nguy cơ công bố object chưa khởi tạo đầy đủ. Hoàn tất constructor trước rồi công bố qua cơ chế có quan hệ happens-before, hoặc dùng thiết kế bất biến và quy trình khởi tạo an toàn.
 
-Một stress test không phát hiện lỗi không chứng minh đã loại mọi data race hay race condition. Thay lịch chạy bằng latch/barrier có thể giúp tái hiện một tình huống cụ thể, nhưng còn cần lập luận về giao thức đồng bộ và bất biến.
+## 17. Quy tắc áp dụng trong Java hiện đại
 
-Ngược lại, đừng “sửa” kiểm thử bằng cách thêm đồng bộ khiến nó không còn kiểm tra đúng tình huống cần quan sát. Chương trình trong bài nói rõ đang tái hiện check-then-act bằng thao tác atomic, không dùng nó để kết luận hành vi bộ nhớ của một trường thường.
+1. Phân biệt **data race** (truy cập xung đột không có happens-before) với **race condition** (logic phụ thuộc interleaving); kiểm tra cả hai.
+2. Xác định biến dùng chung, các lần đọc/ghi và bất biến nghiệp vụ trước khi chọn primitive đồng thời.
+3. Dùng `synchronized` hoặc `Lock` khi cần bảo vệ chuỗi thao tác hoặc nhiều trường như một đơn vị.
+4. Dùng `volatile` cho trạng thái đơn giản cần visibility; không dùng nó thay cho atomic read-modify-write.
+5. Dùng `AtomicInteger`/`AtomicReference` cho cập nhật nguyên tử phù hợp; nhớ một atomic variable không tự bảo vệ nhiều biến liên quan.
+6. Ưu tiên immutable, thread confinement và message passing để giảm trạng thái mutable dùng chung.
+7. Dùng API nguyên tử như `putIfAbsent`, `computeIfAbsent` hoặc thao tác tài nguyên chuyên biệt thay cho check-then-act.
+8. Chứng minh đường đồng bộ bằng quan hệ happens-before; không dựa vào `sleep`, log hoặc kết quả chạy thử.
+9. Kiểm thử bất biến dưới tải đồng thời và cân nhắc công cụ stress test chuyên biệt khi cần phân tích các outcome của JMM.
 
-### Những nhầm lẫn thường gặp
-
-- Coi data race và race condition là hai tên luôn thay thế được.
-- Nghĩ chỉ đa lõi mới tạo lỗi xen kẽ.
-- Nghĩ đọc/ghi int đơn lẻ làm cả phép tăng trở nên nguyên tử.
-- Đổi sang volatile rồi giữ nguyên thao tác ghép sai.
-- Dùng lớp atomic nhưng vẫn kiểm tra và cập nhật bằng hai lời gọi độc lập.
-- Đọc kết quả cuối sau join rồi tưởng join đã bảo vệ mọi cập nhật trước đó giữa hai luồng.
-- Chọn khóa theo từng phương thức mà không xét đơn vị nghiệp vụ.
-
-### Tự thực hành
-
-1. Với UnsafeCounter, giải thích vì sao hai luồng join xong vẫn có thể đã mất cập nhật.
-2. Bỏ latch khỏi phiên bản check-then-act: vì sao không còn được hứa stdout cố định?
-3. Tách LockedInventory thành `hasStock` và `take` có khóa riêng từng lời gọi. Viết một thứ tự xen kẽ làm sai.
-4. Mở bài toán thành ba vé và mỗi yêu cầu lấy một vé. Thiết kế phép cập nhật sao cho không âm; đừng dùng nguyên điều kiện chỉ kiểm tra 1.
-5. Nếu một bên quan sát remaining và reserved trong lúc chạy, hãy nêu cơ chế cần thêm để thấy một trạng thái nhất quán của cả hai.
-6. Nêu một trường hợp chỉ có một biến dùng chung nhưng nhiều bước nghiệp vụ, và một trường hợp cần bảo vệ quan hệ giữa hai biến.
+**Điểm cốt lõi:** data race là vấn đề về quan hệ đọc/ghi bộ nhớ; race condition là vấn đề về tính đúng đắn của chuỗi hành động. Một thiết kế Java đồng thời tốt cần vừa bảo đảm các truy cập được công bố và sắp thứ tự đúng theo JMM, vừa bảo vệ các bất biến nghiệp vụ trước mọi cách đan xen thao tác.

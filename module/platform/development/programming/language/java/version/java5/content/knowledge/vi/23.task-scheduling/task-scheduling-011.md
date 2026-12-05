@@ -1,347 +1,446 @@
 # Phân biệt lịch theo khoảng thời gian với lịch theo ngày giờ nghiệp vụ
 
-## 1. Hai yêu cầu trông giống nhau nhưng có ý nghĩa khác
+## 1. Hai loại thời gian phục vụ hai mục đích khác nhau
 
-So sánh:
+Một hệ thống Java có thể cần chạy tác vụ sau 15 phút kể từ lúc nhận yêu cầu, hoặc chạy lúc 09:00 mỗi ngày theo múi giờ của khách hàng. Hai yêu cầu nghe gần giống nhau nhưng biểu diễn **hai loại thời gian khác nhau**:
 
-- “Đợi 10 phút rồi kiểm tra lại.”
-- “Mỗi ngày lúc 09:00 theo múi giờ của chi nhánh.”
-- “Sau khi xử lý xong, nghỉ 30 giây rồi làm tiếp.”
-- “Ngày làm việc đầu tiên của tháng chạy báo cáo.”
+- **Khoảng thời gian (elapsed time / duration):** đo thời gian trôi qua từ một mốc tương đối, ví dụ sau 15 phút, sau 3 giây hoặc cứ mỗi 10 giây.
+- **Ngày giờ nghiệp vụ (wall-clock / calendar time):** xác định một thời điểm trên lịch, gắn với ngày, giờ và thường cả múi giờ, ví dụ 09:00 ngày làm việc tiếp theo tại `Asia/Ho_Chi_Minh`.
 
-Các yêu cầu thứ nhất và thứ ba chủ yếu nói về **khoảng thời gian trôi qua**. Các yêu cầu còn lại nói về **ngày giờ trên lịch và quy tắc nghiệp vụ**.
+Java cung cấp `ScheduledExecutorService` từ Java 5 để lập lịch theo **độ trễ tương đối** và chạy tác vụ định kỳ theo chu kỳ. API này không phải bộ lập lịch lịch nghiệp vụ có khả năng tự hiểu ngày lễ, múi giờ hay quy tắc giờ mùa hè.
 
-Không nên chuyển tất cả thành một số giây rồi nghĩ ý nghĩa vẫn giữ nguyên. Một ngày lịch không luôn tương đương 24 giờ trôi qua ở mọi múi giờ; ngày làm việc lại còn phụ thuộc quy tắc riêng.
+Với lịch theo ngày giờ nghiệp vụ, ứng dụng cần chuyển thời điểm lịch thành một `Instant` cụ thể, tính độ trễ đến thời điểm đó rồi lập lịch một lần; hoặc sử dụng một hệ thống scheduler có hỗ trợ lịch và lưu trạng thái bền vững.
 
-Bài này giải thích cách chọn mô hình và ranh giới của ScheduledExecutorService. Ví dụ dùng API hiện hành tương thích Java 17+.
+| Câu hỏi | Khoảng thời gian | Ngày giờ nghiệp vụ |
+| --- | --- | --- |
+| Ví dụ | Chạy sau 15 phút | Chạy lúc 09:00 ngày mai |
+| Cách biểu diễn | `Duration`, số delay + `TimeUnit` | `LocalDateTime`, `ZonedDateTime`, `Instant`, `ZoneId` |
+| Mốc tham chiếu | Thời điểm bắt đầu đo | Ngày, giờ và múi giờ trên lịch |
+| API thường dùng | `schedule`, `scheduleAtFixedRate`, `scheduleWithFixedDelay` | Tính thời điểm đích rồi gọi `schedule`, hoặc calendar scheduler |
+| Vấn đề cần chú ý | Thời gian xử lý, độ trễ, deadline | Múi giờ, DST, ngày lễ, đổi giờ hệ thống, lịch qua restart |
 
-## 2. Lịch theo khoảng thời gian
+## 2. Khoảng thời gian: chạy sau một độ trễ
 
-Một số ví dụ:
+Khi yêu cầu là “chạy sau 30 giây kể từ lúc sự kiện xảy ra”, ứng dụng không cần biết hiện tại là mấy giờ theo lịch. Nó chỉ cần đo thời gian đã trôi qua.
 
-| Nhu cầu | Cách diễn đạt thường phù hợp |
-|---|---|
-| Kiểm tra lại sau 10 giây | Một lần `schedule` với delay tương đối |
-| Thực hiện theo các mốc cách nhau 5 giây | `scheduleAtFixedRate`, với chính sách chạy trễ đã hiểu |
-| Làm xong rồi nghỉ ít nhất 30 giây | `scheduleWithFixedDelay` |
-
-Các phương thức của ScheduledExecutorService nhận delay và period **tương đối**, không nhận một biểu thức lịch theo múi giờ.
-
-Ví dụ minh họa:
+`ScheduledExecutorService.schedule` nhận độ trễ và đơn vị thời gian:
 
 ```java
-scheduler.schedule(task, 10, TimeUnit.MINUTES);
+ScheduledFuture<?> future = scheduler.schedule(
+        task,
+        30,
+        TimeUnit.SECONDS
+);
 ```
 
-Nơi gọi yêu cầu công việc được phép chạy sau khoảng trễ. Nó không nói “lúc đồng hồ lịch chỉ 10:00”.
+Các đơn vị thường dùng là `NANOSECONDS`, `MICROSECONDS`, `MILLISECONDS`, `SECONDS`, `MINUTES`, `HOURS` và `DAYS`.
 
-Tương tự, `scheduleAtFixedRate(task, initialDelay, 24, TimeUnit.HOURS)` dùng một khoảng cố định 24 giờ giữa các mốc dự kiến. Nó không tự đánh giá lại quy tắc “09:00 mỗi ngày tại Europe/Berlin”.
+Độ trễ bằng 0 hoặc số âm được xem như yêu cầu thực thi ngay khi có thể. Độ trễ dương xác định thời điểm task **đủ điều kiện** chạy sau khoảng chờ đó.
 
-Hợp đồng và lưu ý về đồng hồ được mô tả trong [ScheduledExecutorService API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html).
+Ví dụ nghiệp vụ phù hợp:
 
-## 3. Lịch theo ngày giờ nghiệp vụ cần những dữ liệu nào?
+- Thử lại một thao tác sau 5 giây.
+- Xóa một bản ghi tạm sau 30 phút.
+- Gửi thông báo sau 10 phút kể từ khi người dùng bắt đầu quy trình.
+- Thực hiện cleanup sau một khoảng idle.
 
-Yêu cầu “chạy hàng ngày lúc 09:00” chưa hoàn chỉnh nếu không biết:
+Trong các trường hợp này, điều quan trọng là khoảng thời gian từ một sự kiện, không phải giờ trên đồng hồ lịch.
 
-1. Múi giờ nào?
-2. Những ngày nào được chạy?
-3. Nếu thời điểm đó không tồn tại hoặc xuất hiện hai lần thì làm gì?
-4. Nếu hệ thống ngừng hoạt động khi tới hạn thì có chạy bù không?
-5. Nếu lần trước chưa xong thì bỏ, đợi, gộp hay chạy đồng thời?
-6. Nếu đã chạy nhưng chưa kịp ghi nhận thành công thì xử lý lặp thế nào?
+## 3. Đo thời gian trôi qua bằng đồng hồ monotonic
 
-Lịch nghiệp vụ không chỉ là một định dạng chuỗi. Nó là tập quy tắc xác định **lần tới cần xử lý cho kỳ nào** và cách ứng dụng phản hồi những trường hợp đặc biệt.
+Khi cần đo thời lượng hoặc deadline tương đối, Java cung cấp `System.nanoTime()`. Đây là đồng hồ đơn điệu phù hợp để đo **khoảng thời gian đã trôi qua**; giá trị của nó không phải ngày giờ lịch và không dùng để hiển thị cho người dùng.
 
-Với lịch của một địa điểm, dùng ZoneId tường minh thay vì tự lấy múi giờ mặc định của máy chủ. Việc chuyển nơi triển khai không nên âm thầm đổi giờ nghiệp vụ.
+Ví dụ:
 
-### ZoneId khác ZoneOffset
+```java
+long startedAt = System.nanoTime();
 
-ZoneOffset là độ lệch cụ thể so với UTC, như +07:00. ZoneId như Asia/Ho_Chi_Minh hoặc Europe/Berlin liên kết với bộ quy tắc múi giờ.
+performOperation();
 
-Đối với lịch tương lai theo địa phương, không nên thay một ZoneId bằng offset đang quan sát tại hôm nay rồi giả định offset ấy áp dụng mãi.
+long elapsedNanos = System.nanoTime() - startedAt;
+long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(elapsedNanos);
 
-## 4. Các kiểu java.time giúp tách ý nghĩa
-
-| Kiểu | Diễn đạt |
-|---|---|
-| `Instant` | Một thời điểm trên dòng thời gian |
-| `LocalDate` | Một ngày lịch, chưa có múi giờ |
-| `LocalTime` | Một giờ trong ngày, chưa có múi giờ |
-| `LocalDateTime` | Ngày và giờ địa phương, chưa tự xác định một instant duy nhất |
-| `ZoneId` | Múi giờ với các quy tắc liên quan |
-| `ZonedDateTime` | Ngày giờ gắn với múi giờ và offset đã xác định |
-| `Duration` | Một lượng thời gian theo giây và nano giây |
-| `Period` | Một lượng theo năm, tháng và ngày lịch |
-
-Duration một ngày là 24 giờ theo mô hình thời lượng. Period một ngày thể hiện bước dịch chuyển theo lịch, cố giữ giờ địa phương khi áp dụng phù hợp.
-
-Chẳng hạn với ZonedDateTime, thêm một ngày lịch và thêm 24 giờ có thể cho hai giờ địa phương khác nhau qua thời điểm đổi offset.
-
-Xem [Duration API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html) và [Period API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Period.html).
-
-## 5. Vì sao “09:00 ngày mai” có thể chỉ cách 23 giờ?
-
-Ở một múi giờ chuyển sang giờ mùa hè, offset có thể tăng một giờ. Lúc 09:00 hôm sau theo giờ địa phương khi đó tới sớm hơn một giờ so với việc cộng 24 giờ trên dòng thời gian.
-
-Ví dụ lịch sử tại Europe/Berlin:
-
-```text
-2024-03-30 09:00, offset +01:00
-       |
-       +-- thêm 1 ngày lịch --> 2024-03-31 09:00, offset +02:00
-       |                      thời gian trôi qua: 23 giờ
-       |
-       +-- thêm 24 giờ -----> 2024-03-31 10:00, offset +02:00
+System.out.println("Thời gian xử lý: " + elapsedMillis + " ms");
 ```
 
-Điều này không phải scheduler chạy sai. Nó là hai yêu cầu khác nhau.
+Nên tính hiệu giữa hai lần đọc `nanoTime()`, không diễn giải giá trị tuyệt đối thành ngày giờ. Cách này tránh phụ thuộc vào đồng hồ lịch có thể được điều chỉnh bởi hệ điều hành hoặc đồng bộ thời gian.
 
-Một vùng không đang dùng đổi giờ mùa hè vẫn cần ZoneId rõ cho lịch địa phương. Ứng dụng có thể phục vụ nhiều vùng hoặc quy tắc địa phương có thể thay đổi; không nên xây mô hình bằng giả định mọi ngày ở mọi nơi đều có cùng độ dài.
+Nếu một quy trình có deadline tổng thể, hãy tạo một mốc monotonic rồi tính thời gian còn lại ở mỗi bước:
 
-Đặc điểm ánh xạ giữa ngày giờ địa phương và Instant được mô tả trong [ZonedDateTime API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html).
+```java
+long deadline = System.nanoTime()
+        + TimeUnit.SECONDS.toNanos(5);
 
-## 6. Giờ không tồn tại và giờ có hai cách hiểu
+// Trước mỗi lần chờ:
+long remaining = deadline - System.nanoTime();
 
-Khi offset thay đổi, một LocalDateTime có thể có:
+if (remaining <= 0L) {
+    throw new TimeoutException("Đã hết ngân sách thời gian");
+}
 
-| Số offset hợp lệ | Tình huống |
-|---:|---|
-| 1 | Ngày giờ địa phương ánh xạ bình thường |
-| 0 | Khoảng trống: giờ đó không tồn tại |
-| 2 | Khoảng lặp: giờ đó xuất hiện với hai offset |
+future.get(remaining, TimeUnit.NANOSECONDS);
+```
 
-Ví dụ tại Europe/Berlin trong năm 2024:
+Đây là deadline theo **thời lượng**, không phải lịch như “đến 17:00 ngày hôm nay”. Không dùng `System.currentTimeMillis()` để thay thế `nanoTime()` khi đo thời gian trôi qua.
 
-- 02:30 ngày 31/03 nằm trong khoảng giờ bị nhảy qua.
-- 02:30 ngày 27/10 xuất hiện với hai offset hợp lệ.
+## 4. Ngày giờ nghiệp vụ: cần biết thời điểm và múi giờ
 
-Một quy tắc “chạy lúc 02:30 hàng ngày” cần nói rõ làm gì ở những ngày ấy. Có thể bỏ ngày, dời tới thời điểm hợp lệ, chọn lần đầu, chọn lần sau hoặc từ chối cấu hình. Không có một lựa chọn đúng mặc định cho mọi nghiệp vụ.
+Một yêu cầu như “chạy lúc 09:00 ngày 12 tháng 6 tại Việt Nam” không thể chỉ biểu diễn bằng `LocalTime` hoặc `LocalDateTime` nếu chưa xác định múi giờ.
 
-Các phương thức tiện ích như atZone có cách giải quyết mặc định. Nếu nghiệp vụ cần chính sách khác, không dùng mặc định mà không nhận biết.
+Các kiểu thời gian trong `java.time` (Java 8+) có vai trò khác nhau:
 
-Có thể kiểm tra bằng `zone.getRules().getValidOffsets(localDateTime)`. Xem [ZoneRules API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html).
+| Kiểu | Ý nghĩa | Dùng khi |
+| --- | --- | --- |
+| `LocalDate` | Ngày lịch, không có giờ/múi giờ | Ngày sinh, ngày làm việc, ngày đến hạn |
+| `LocalTime` | Giờ trong ngày, không có ngày/múi giờ | Giờ mở cửa, giờ gửi báo cáo |
+| `LocalDateTime` | Ngày và giờ địa phương, chưa có múi giờ | Thời gian nhập từ biểu mẫu nghiệp vụ |
+| `ZoneId` | Múi giờ có quy tắc lịch sử và DST | Khu vực áp dụng lịch |
+| `ZonedDateTime` | Ngày giờ địa phương cùng múi giờ/offset | Một thời điểm lịch cụ thể tại khu vực |
+| `Instant` | Một điểm trên timeline UTC | Lưu trữ, so sánh và lập lịch thời điểm tuyệt đối |
+| `Duration` | Khoảng thời gian theo giây/nano giây | Đo khoảng cách giữa hai thời điểm |
 
-### Hai lần chạy trong giờ lặp chưa chắc là lỗi trùng
+Ví dụ:
 
-Nếu nghiệp vụ yêu cầu một lần cho mỗi **ngày địa phương**, cần có định danh kỳ theo ngày đó để hai instant trong giờ lặp không tự thành hai lần xử lý nghiệp vụ.
+```java
+import java.time.*;
 
-Nếu nghiệp vụ thật sự muốn cả hai lần, phải định danh bằng thông tin đủ phân biệt, chẳng hạn instant hoặc offset. Yêu cầu này cần được xác định trước khi chọn khóa chống lặp.
+LocalDate businessDate = LocalDate.of(2026, 6, 12);
+LocalTime businessTime = LocalTime.of(9, 0);
+ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
 
-## 7. Chương trình Java 17+: so sánh 24 giờ và ngày lịch
+ZonedDateTime appointment =
+        ZonedDateTime.of(businessDate, businessTime, zone);
 
-Ví dụ sử dụng một mốc cố định để không phụ thuộc ngày đang chạy trên máy. Hàm tính 09:00 kế tiếp dùng chính sách **chỉ chấp nhận ngày giờ có đúng một offset**, và chọn mốc nằm sau now một cách nghiêm ngặt.
+Instant targetInstant = appointment.toInstant();
+```
 
-Lưu thành **`CalendarScheduleDemo.java`**:
+`targetInstant` xác định thời điểm tuyệt đối trên timeline. `ZonedDateTime` giữ ngữ nghĩa ngày giờ tại khu vực nghiệp vụ. Khi lưu lịch, thường cần giữ cả thông tin thời điểm và múi giờ/ý định lịch tùy yêu cầu hiển thị, chỉnh sửa và tái lập lịch.
+
+Không dùng `LocalDateTime` một mình để so sánh thời điểm giữa các khu vực: 09:00 tại hai múi giờ khác nhau là hai thời điểm khác nhau.
+
+## 5. Chuyển thời điểm lịch thành delay cho ScheduledExecutorService
+
+`ScheduledExecutorService.schedule` nhận delay tương đối, trong khi lịch nghiệp vụ thường xác định một `Instant`. Có thể tính khoảng cách từ hiện tại đến thời điểm đích rồi truyền số nano giây cho scheduler.
+
+Ví dụ Java 8+:
 
 ```java
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
-import java.util.List;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
-public class CalendarScheduleDemo {
-    public static void main(String[] args) {
-        ZoneId zone = ZoneId.of("Europe/Berlin");
+static ScheduledFuture<?> scheduleAt(
+        ScheduledExecutorService scheduler,
+        Instant target,
+        Clock clock,
+        Runnable task
+) {
+    Duration remaining = Duration.between(clock.instant(), target);
 
-        ZonedDateTime start = ZonedDateTime.of(
-                2024, 3, 30, 9, 0, 0, 0, zone);
-
-        ZonedDateTime nextCalendarDay = start.plusDays(1);
-        ZonedDateTime after24Hours =
-                start.plus(Duration.ofHours(24));
-
-        System.out.println("start: " + start);
-        System.out.println(
-                "next calendar day: " + nextCalendarDay);
-        System.out.println(
-                "elapsed calendar hours: "
-                + Duration.between(
-                        start.toInstant(),
-                        nextCalendarDay.toInstant()).toHours());
-        System.out.println("after 24 hours: " + after24Hours);
-
-        Clock clock = Clock.fixed(
-                Instant.parse("2024-03-30T12:00:00Z"),
-                ZoneOffset.UTC);
-
-        Instant nextRun = nextDailyStrict(
-                clock, zone, LocalTime.of(9, 0));
-        System.out.println("next 09:00 instant: " + nextRun);
-
-        LocalDateTime gap =
-                LocalDateTime.of(2024, 3, 31, 2, 30);
-        LocalDateTime overlap =
-                LocalDateTime.of(2024, 10, 27, 2, 30);
-
-        System.out.println(
-                "gap valid offsets: "
-                + zone.getRules().getValidOffsets(gap).size());
-        System.out.println(
-                "overlap valid offsets: "
-                + zone.getRules().getValidOffsets(overlap).size());
+    long delayNanos;
+    try {
+        delayNanos = Math.max(0L, remaining.toNanos());
+    } catch (ArithmeticException ex) {
+        throw new IllegalArgumentException(
+                "Thời điểm đích quá xa để biểu diễn bằng nano giây",
+                ex
+        );
     }
 
-    private static Instant nextDailyStrict(
-            Clock clock, ZoneId zone, LocalTime time) {
-        Instant now = clock.instant();
-        LocalDate today = now.atZone(zone).toLocalDate();
-
-        ZonedDateTime candidate =
-                resolveUnique(today.atTime(time), zone);
-
-        if (!candidate.toInstant().isAfter(now)) {
-            candidate = resolveUnique(
-                    today.plusDays(1).atTime(time), zone);
-        }
-        return candidate.toInstant();
-    }
-
-    private static ZonedDateTime resolveUnique(
-            LocalDateTime local, ZoneId zone) {
-        List<ZoneOffset> offsets =
-                zone.getRules().getValidOffsets(local);
-
-        if (offsets.size() != 1) {
-            throw new IllegalArgumentException(
-                    "Business time needs an explicit gap/overlap policy");
-        }
-
-        return ZonedDateTime.ofLocal(local, zone, offsets.get(0));
-    }
+    return scheduler.schedule(task, delayNanos, TimeUnit.NANOSECONDS);
 }
 ```
 
-Biên dịch và chạy:
-
-```shell
-javac --release 17 CalendarScheduleDemo.java
-java CalendarScheduleDemo
-```
-
-Stdout chính xác với bộ quy tắc múi giờ chứa các chuyển đổi lịch sử nêu trên:
-
-```text
-start: 2024-03-30T09:00+01:00[Europe/Berlin]
-next calendar day: 2024-03-31T09:00+02:00[Europe/Berlin]
-elapsed calendar hours: 23
-after 24 hours: 2024-03-31T10:00+02:00[Europe/Berlin]
-next 09:00 instant: 2024-03-31T07:00:00Z
-gap valid offsets: 0
-overlap valid offsets: 2
-```
-
-### Phạm vi của hàm ví dụ
-
-Hàm minh họa việc tính một instant tiếp theo từ ngày, giờ và zone; nó chưa thực hiện lịch bền vững, ngày nghỉ, chạy bù hoặc điều phối nhiều tiến trình.
-
-Chính sách từ chối ở gap/overlap được chọn để không âm thầm đoán nghiệp vụ. Hàm kiểm tra mốc ứng viên theo chính sách ấy; nó không tự bỏ qua ngày đặc biệt hoặc tự chọn một offset.
-
-Nếu now đúng bằng mốc ứng viên, hàm chọn ngày sau. Trong ứng dụng thật, cần quyết định liệu “đúng hạn ngay lúc này” phải được xử lý hôm nay hay chuyển sang lần sau, và kiểm thử chính sách ấy.
-
-Clock.fixed giúp mọi lần kiểm thử có cùng now. Có thể thay bằng Clock được ứng dụng cung cấp khi vận hành. Vai trò nguồn đồng hồ có thể thay thế được mô tả tại [Clock API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html).
-
-## 8. Nối thời điểm nghiệp vụ với scheduler tương đối
-
-Sau khi tính một Instant mục tiêu, có thể tính khoảng cách từ now để lập lịch một lần:
+Cách sử dụng:
 
 ```java
-Instant now = clock.instant();
-Duration remaining = Duration.between(now, target);
-long delayMillis = Math.max(0, remaining.toMillis());
+ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
+ZonedDateTime target = ZonedDateTime.of(
+        LocalDate.of(2026, 6, 12),
+        LocalTime.of(9, 0),
+        zone
+);
 
-scheduler.schedule(task, delayMillis, TimeUnit.MILLISECONDS);
+ScheduledFuture<?> future = scheduleAt(
+        scheduler,
+        target.toInstant(),
+        Clock.systemUTC(),
+        () -> sendBusinessReminder()
+);
 ```
 
-Đây là đoạn mã minh họa ở ranh giới hai mô hình. Target, task, clock và scheduler do ứng dụng quản lý.
+Trong ví dụ, `Clock`, `Instant`, `Duration` và lambda cần Java 8+. API `ScheduledExecutorService` và `schedule` có từ Java 5; có thể thay lambda bằng lớp ẩn danh `Runnable` nếu cần cú pháp cũ.
 
-Cần lưu ý:
+Hàm trên xử lý thời điểm đã qua bằng delay 0 để task chạy ngay khi có thể. Nó cũng kiểm tra trường hợp khoảng thời gian quá lớn không thể chuyển sang nano giây bằng `Duration.toNanos()`.
 
-- Chuyển sang mili giây có thể cắt phần lẻ nhỏ hơn một mili giây.
-- Target đã quá hạn được ví dụ đưa về delay 0; đó là một chính sách cần được xác nhận theo nghiệp vụ.
-- Khoảng thời gian quá lớn có thể vượt khả năng chuyển của Duration; phải giới hạn đầu vào phù hợp.
-- Từ lúc tính delay tới lúc scheduler thực thi, đồng hồ lịch hoặc dữ liệu quy tắc có thể thay đổi.
+**Giới hạn quan trọng:** hàm tính delay tại thời điểm đăng ký. Sau khi đã gọi `schedule`, scheduler đếm độ trễ tương đối đã nhận; nó không tự đọc lại đồng hồ lịch để điều chỉnh task nếu giờ hệ thống thay đổi. Vì vậy đây là cách chuyển một thời điểm lịch thành một lần hẹn tương đối, không phải một calendar scheduler có khả năng tự hiệu chỉnh liên tục.
 
-Vì thế, một lần chuyển từ Instant sang delay không tự tạo bảo đảm “luôn chạy đúng ngày giờ nghiệp vụ dù hoàn cảnh thay đổi”.
+## 6. Vì sao thay đổi đồng hồ hệ thống có thể ảnh hưởng lịch nghiệp vụ?
 
-Khi tác vụ được kích hoạt, có thể cần kiểm tra lại kỳ cần xử lý và trạng thái đã thực hiện, thay vì chỉ tin rằng callback tới đồng nghĩa mọi điều kiện nghiệp vụ đều còn đúng.
+Giả sử ứng dụng tính rằng còn 60 phút đến 09:00 rồi gọi `schedule(task, 60, MINUTES)`. Sau đó đồng hồ hệ thống được điều chỉnh:
 
-## 9. Lịch hàng ngày nên tính lần tới theo quy tắc, không chỉ cộng 24 giờ
+- Nếu đồng hồ lịch nhảy **lùi**, thời điểm 09:00 theo đồng hồ mới có thể đến muộn hơn dự kiến; delay đã đăng ký không tự tăng theo.
+- Nếu đồng hồ lịch nhảy **tiến**, thời điểm 09:00 mới có thể đến sớm hơn thời điểm scheduler dự kiến chạy; task có thể chạy muộn so với lịch mới.
+- Nếu múi giờ hoặc quy tắc DST thay đổi, cách chuyển đổi từ giờ địa phương sang Instant trong tương lai có thể thay đổi.
 
-Với yêu cầu ngày giờ địa phương, một hướng tổ chức là:
+Đối với tác vụ chỉ cần “sau 60 phút trôi qua”, đây không phải vấn đề: khoảng thời gian vẫn là 60 phút.
 
-```text
-Đọc quy tắc lịch và trạng thái kỳ
-    -> tính ngày giờ nghiệp vụ tiếp theo
-    -> giải quyết zone/gap/overlap
-    -> chuyển thành Instant
-    -> lập lịch một lần hoặc giao cho hệ thống lập lịch phù hợp
-    -> khi được kích hoạt, kiểm tra kỳ và thực hiện
-    -> ghi nhận kết quả rồi tính lần tiếp theo theo chính sách
+Đối với lịch nghiệp vụ, hãy xác định mức chính xác cần đạt:
+
+- Lịch một lần, chấp nhận sai lệch nhỏ: tính delay rồi schedule có thể đủ.
+- Lịch nhạy với thay đổi giờ hệ thống: cần cơ chế kiểm tra lại thời điểm đích và lập lịch lại khi cần.
+- Lịch dài hạn, nhiều múi giờ, yêu cầu không mất khi restart: lưu lịch bền vững và dùng scheduler có khả năng phục hồi.
+
+Không thể dùng một lần gọi `schedule` để bảo đảm một sự kiện luôn xảy ra đúng tuyệt đối tại giờ lịch trong mọi tình huống thay đổi đồng hồ hoặc hệ thống ngừng hoạt động.
+
+## 7. Lịch theo ngày giờ địa phương và quy tắc DST
+
+Một ngày theo lịch không luôn dài đúng 24 giờ ở mọi khu vực. Tại các vùng áp dụng daylight saving time (DST), đồng hồ địa phương có thể chuyển tiến hoặc lùi:
+
+- Có ngày chỉ có 23 giờ địa phương.
+- Có ngày có 25 giờ địa phương.
+- Một số giờ địa phương có thể không tồn tại khi đồng hồ nhảy tiến.
+- Một số giờ địa phương có thể xuất hiện hai lần khi đồng hồ lùi.
+
+Vì vậy, yêu cầu “chạy lúc 09:00 mỗi ngày tại múi giờ X” phải được hiểu là **mỗi ngày lịch ở múi giờ X**, không phải cứ 24 giờ trôi qua kể từ lần chạy trước.
+
+`ZoneId` mang theo quy tắc múi giờ để chuyển đổi ngày giờ địa phương thành thời điểm. Ví dụ:
+
+```java
+ZoneId zone = ZoneId.of("Europe/Paris");
+LocalDate date = LocalDate.of(2026, 10, 25);
+LocalTime time = LocalTime.of(2, 30);
+
+ZonedDateTime resolved =
+        ZonedDateTime.of(date, time, zone);
+
+Instant target = resolved.toInstant();
 ```
 
-Không chỉ lấy giờ bắt đầu thực tế của lần trước rồi cộng 24 giờ nếu mục tiêu là bám 09:00 địa phương.
+Khi giờ địa phương nằm trong khoảng DST bị bỏ qua (gap), `ZonedDateTime.of` điều chỉnh thời gian tiến lên theo độ dài khoảng gap. Khi giờ địa phương xuất hiện hai lần (overlap), API mặc định chọn offset sớm hơn. Nếu nghiệp vụ yêu cầu cách xử lý khác, cần quy định rõ: bỏ lần chạy, chạy ở thời điểm hợp lệ gần nhất, chọn offset sớm hay offset muộn.
 
-Cũng không nhất thiết luôn tính từ “thời điểm hoàn tất gần nhất”: nếu công việc chậm một ngày, ứng dụng cần biết phải chạy bù hay bỏ kỳ. Quy tắc lần tới phải dựa trên ý nghĩa nghiệp vụ, không chỉ một phép cộng thời gian.
+Có thể kiểm tra quy tắc bằng `ZoneRules.getValidOffsets(LocalDateTime)`:
 
-Nếu dùng callback tự đăng ký lại, cần bảo đảm lỗi không làm mất toàn bộ lịch tương lai và không đăng ký trùng sau retry. Đây là trách nhiệm vòng đời bổ sung, không có sẵn chỉ từ việc gọi schedule lần nữa.
+- Danh sách rỗng: local date-time nằm trong DST gap.
+- Một offset: thời điểm địa phương không mơ hồ.
+- Hai offset: local date-time nằm trong DST overlap.
 
-## 10. Khởi động lại, quá hạn và nhiều phiên bản ứng dụng
+Đừng tự cộng/trừ offset cố định như `UTC+1` để tính lịch dài hạn. Dùng `ZoneId` theo tên khu vực để áp dụng quy tắc múi giờ.
 
-### Lịch trong bộ nhớ không sống qua lần khởi động
+## 8. “Mỗi 24 giờ” khác “mỗi ngày lúc 09:00”
 
-ScheduledExecutorService không tự lưu lịch vào cơ sở dữ liệu. Nếu tiến trình dừng khi tới hạn, lúc khởi động lại phải có cách xác định những kỳ cần xử lý.
+Đây là một khác biệt nghiệp vụ quan trọng:
 
-Các lựa chọn nghiệp vụ có thể là:
+- **Mỗi 24 giờ:** chạy lại sau 24 giờ trôi qua kể từ mốc trước.
+- **Mỗi ngày lúc 09:00:** chạy theo giờ địa phương 09:00 của từng ngày lịch.
 
-- Bỏ những kỳ đã qua và bắt đầu từ kỳ tiếp theo.
-- Chạy một lần bù cho kỳ gần nhất.
-- Xử lý đủ các kỳ chưa hoàn tất.
-- Chỉ chạy nếu chưa vượt một thời hạn hữu ích.
+Ở khu vực có DST, lịch 09:00 mỗi ngày có thể cách nhau 23 hoặc 25 giờ thực tế tại lần chuyển đổi DST. Ngược lại, một chu kỳ 24 giờ có thể khiến giờ địa phương lệch một giờ sau khi DST thay đổi.
 
-Không tự mặc định chạy tất cả kỳ quá hạn, vì có thể tạo một đợt tải lớn hoặc các tác động không còn cần thiết.
+Ví dụ về yêu cầu:
 
-### Hai tiến trình có thể cùng tính ra một mốc
+| Yêu cầu | Cách biểu diễn phù hợp |
+| --- | --- |
+| Retry sau 24 giờ kể từ lần thất bại | Duration 24 giờ |
+| Đồng bộ dữ liệu sau mỗi 10 phút | Chu kỳ theo khoảng thời gian |
+| Gửi báo cáo lúc 09:00 mỗi ngày tại Việt Nam | LocalTime + ZoneId, tính lần chạy kế tiếp |
+| Đối soát lúc 00:30 ngày làm việc đầu tháng | Quy tắc lịch nghiệp vụ + lịch ngày làm việc |
+| Hết hạn token sau 30 phút kể từ lúc cấp | Instant hết hạn hoặc duration 30 phút |
+| Nhắc lịch họp lúc 14:00 theo múi giờ người tham dự | ZonedDateTime hoặc Instant cùng ZoneId hiển thị |
 
-Nếu hai bản ứng dụng đều dùng cùng quy tắc, cả hai có thể lập lịch và xử lý cùng kỳ.
+Khi thiết kế API, hãy đặt tên và kiểu dữ liệu thể hiện đúng ngữ nghĩa: `retryAfter`, `expiresAt`, `businessTimeZone`, `nextRunAt`. Tránh dùng một biến `delay` cho cả “sau 24 giờ” và “lúc 09:00 ngày mai”.
 
-Cần cơ chế điều phối hoặc nhận việc có tính nguyên tử phù hợp, cùng định danh kỳ và khả năng xử lý lặp an toàn. Một cờ trong bộ nhớ chỉ bảo vệ trong phạm vi tiến trình đó.
+## 9. scheduleAtFixedRate và scheduleWithFixedDelay là lịch theo chu kỳ
 
-Không tuyên bố “chính xác một lần” chỉ vì scheduler có một worker hoặc mỗi lịch có một ScheduledFuture.
+`ScheduledExecutorService` còn có hai phương thức định kỳ:
 
-## 11. Bộ quy tắc múi giờ và kiểm thử
+- `scheduleAtFixedRate`: các lần chạy được lập kế hoạch theo chu kỳ cố định tính từ thời điểm bắt đầu dự kiến của lần đầu.
+- `scheduleWithFixedDelay`: khoảng delay được tính từ lúc một lần chạy kết thúc đến lúc lần tiếp theo bắt đầu.
 
-Quy tắc múi giờ được cung cấp bởi dữ liệu của runtime; thông tin cho tương lai có thể được cập nhật. Khi nâng JDK hoặc dữ liệu zone, những lịch xa trong tương lai có thể cần tính lại theo yêu cầu.
+Ví dụ:
 
-Kiểm thử nên bao gồm:
+```java
+scheduler.scheduleAtFixedRate(
+        task,
+        0,
+        10,
+        TimeUnit.MINUTES
+);
 
-| Trường hợp | Điều cần xác nhận |
-|---|---|
-| Trước và sau giờ chạy trong ngày bình thường | Chọn đúng ngày ứng viên |
-| Đúng bằng mốc chạy | Chính sách có bao gồm hiện tại hay không |
-| Ngày có giờ bị nhảy qua | Bỏ, dời hoặc từ chối đúng quy tắc |
-| Giờ xuất hiện hai lần | Chọn offset hoặc số lần chạy theo nghiệp vụ |
-| Đổi múi giờ mặc định của máy | Lịch dùng ZoneId tường minh vẫn đúng |
-| Hệ thống ngừng qua nhiều kỳ | Chạy bù hoặc bỏ kỳ đúng chính sách |
-| Hai phiên bản cùng khởi động | Không xử lý trùng ngoài cam kết |
-| Công việc kéo dài qua kỳ sau | Không tạo chồng lặp không kiểm soát |
+scheduler.scheduleWithFixedDelay(
+        anotherTask,
+        0,
+        10,
+        TimeUnit.MINUTES
+);
+```
 
-Dùng Clock cố định hoặc nguồn now được tiêm vào thay vì viết kiểm thử phụ thuộc “ngày hôm nay”. Những kiểm thử này xác minh quy tắc lịch; chúng không thay cho kiểm tra vòng đời executor hoặc cơ chế lưu bền.
+Cả hai đều là lịch theo **khoảng thời gian**, không phải lịch theo ngày giờ nghiệp vụ.
 
-## 12. Tự kiểm tra
+| Tiêu chí | Fixed rate | Fixed delay |
+| --- | --- | --- |
+| Mốc tính chu kỳ | Mốc bắt đầu dự kiến của lần trước | Thời điểm lần trước kết thúc |
+| Nếu task chạy lâu | Lần tiếp theo có thể bắt đầu muộn sau khi lần trước kết thúc | Luôn chờ đủ delay sau khi lần trước kết thúc |
+| Chồng lấn cùng một periodic task | Không chạy đồng thời hai lần của cùng periodic task | Không chồng lấn |
+| Dùng phù hợp | Nhịp lấy mẫu hoặc đồng bộ theo chu kỳ | Cleanup hoặc polling cần nghỉ sau mỗi lần chạy |
+| Giữ nguyên giờ địa phương qua DST | Không | Không |
 
-1. “Mỗi 24 giờ” có luôn giữ cùng giờ địa phương mỗi ngày không?
-2. LocalDateTime tự nó có luôn xác định một instant duy nhất không?
-3. Vì sao một giờ địa phương có thể có 0 hoặc 2 offset hợp lệ?
-4. Schedule nhận một thời điểm epoch hay khoảng trễ tương đối?
-5. Tính đúng mốc 09:00 có tự giải quyết việc ứng dụng ngừng lúc tới hạn không?
-6. Vì sao lịch của chi nhánh nên dùng ZoneId rõ thay vì múi giờ mặc định của máy?
+Nếu một lần fixed-rate chạy lâu hơn chu kỳ, lần tiếp theo có thể bắt đầu muộn; các lần thực thi của cùng periodic task không chạy đồng thời. Nếu task ném exception, các lần chạy định kỳ tiếp theo của task đó bị ngăn thực thi và Future hoàn tất bất thường.
 
-**Gợi ý:** (1) Không, offset có thể đổi. (2) Không. (3) Do khoảng trống hoặc lặp khi quy tắc zone chuyển offset. (4) Khoảng trễ tương đối. (5) Không, cần trạng thái kỳ và chính sách quá hạn. (6) Để ý nghĩa nghiệp vụ không phụ thuộc môi trường triển khai.
+Không dùng `scheduleAtFixedRate(task, 0, 1, DAYS)` để thay thế “mỗi ngày lúc 09:00 tại múi giờ khách hàng”. Nó biểu diễn chu kỳ 24 giờ, không phải quy tắc giờ địa phương.
 
-Chọn mô hình theo yêu cầu: **khoảng thời gian** mô tả lượng chờ hoặc nhịp thực thi; **lịch nghiệp vụ** mô tả ngày giờ, múi giờ, kỳ xử lý và cách phản hồi những trường hợp đặc biệt.
+## 10. Tính lần chạy kế tiếp theo giờ địa phương
+
+Với lịch kiểu “mỗi ngày lúc 09:00 theo múi giờ”, cách tiếp cận dễ hiểu là tính **lần xuất hiện tiếp theo trên lịch**, chuyển thành Instant rồi schedule one-shot. Sau khi task hoàn tất, tính lại lần tiếp theo thay vì cộng cố định 24 giờ.
+
+Ví dụ Java 8+:
+
+```java
+import java.time.*;
+
+static Instant nextDailyOccurrence(
+        Clock clock,
+        ZoneId zone,
+        LocalTime businessTime
+) {
+    Instant nowInstant = clock.instant();
+    ZonedDateTime now = nowInstant.atZone(zone);
+
+    ZonedDateTime candidate = now.toLocalDate()
+            .atTime(businessTime)
+            .atZone(zone);
+
+    if (!candidate.toInstant().isAfter(nowInstant)) {
+        candidate = now.toLocalDate()
+                .plusDays(1)
+                .atTime(businessTime)
+                .atZone(zone);
+    }
+
+    return candidate.toInstant();
+}
+```
+
+Hàm này chọn lần xuất hiện gần nhất **sau thời điểm hiện tại**. Nó dùng quy tắc mặc định của `ZonedDateTime.atZone` cho DST gap/overlap. Nếu nghiệp vụ yêu cầu bỏ qua giờ không tồn tại hoặc chọn offset muộn trong overlap, hãy thay phần phân giải bằng chính sách rõ ràng dựa trên `ZoneRules`.
+
+Sau đó có thể gọi `scheduleAt` ở phần trước với Instant được tính. Khi lần chạy hoàn tất, gọi lại `nextDailyOccurrence` để lập lịch cho ngày tiếp theo. Như vậy, mỗi lần chạy được neo vào giờ địa phương theo quy tắc múi giờ hiện hành.
+
+Trong ứng dụng thực tế, cần bổ sung:
+
+- Cơ chế ghi nhận lỗi và quyết định có tiếp tục lập lịch lần sau hay không.
+- Trạng thái hủy và quản lý `ScheduledFuture` hiện tại.
+- Xử lý việc ứng dụng shutdown hoặc restart.
+- Chính sách nếu task trước chưa hoàn tất khi lịch kế tiếp đến hạn.
+- Bảo đảm idempotency nếu task có thể được chạy lại sau lỗi hoặc phục hồi.
+
+## 11. Clock giúp kiểm thử lịch nghiệp vụ
+
+Mã lịch nghiệp vụ thường khó kiểm thử nếu gọi trực tiếp `Instant.now()` hoặc `ZonedDateTime.now()` ở nhiều nơi. Java 8+ cung cấp `java.time.Clock` để tách nguồn thời gian khỏi logic.
+
+Ví dụ:
+
+```java
+Clock fixedClock = Clock.fixed(
+        Instant.parse("2026-06-12T01:00:00Z"),
+        ZoneOffset.UTC
+);
+
+Instant now = fixedClock.instant();
+ZonedDateTime vietnamTime =
+        now.atZone(ZoneId.of("Asia/Ho_Chi_Minh"));
+
+System.out.println(vietnamTime);
+```
+
+Với `Clock.fixed`, test có thể kiểm tra kết quả tính lịch tại một thời điểm cố định, không phụ thuộc giờ chạy test. Có thể dùng `Clock.offset` để mô phỏng đồng hồ dịch chuyển một khoảng thời gian.
+
+Cần phân biệt:
+
+- `Clock` giúp kiểm soát **thời gian lịch** trong logic tính thời điểm.
+- `ScheduledExecutorService` vẫn chờ theo cơ chế delay thực của executor.
+- Thay Clock trong test không tự làm thời gian chờ của scheduler trôi nhanh hơn hoặc chậm hơn.
+
+Vì vậy, unit test nên tách hàm tính `Instant` kế tiếp khỏi phần thực thi scheduler. Nếu cần kiểm thử end-to-end thời gian ảo, phải có abstraction cho cả clock lẫn scheduler; không giả định `Clock.fixed` điều khiển được thread pool.
+
+## 12. Lịch trong bộ nhớ và lịch bền vững qua restart
+
+`ScheduledExecutorService` giữ các task đã lập lịch trong bộ nhớ của tiến trình. Nếu JVM dừng hoặc ứng dụng bị restart, các task đang chờ không tự được khôi phục.
+
+Điều này có thể chấp nhận với tác vụ tạm thời, ví dụ debounce một thao tác giao diện hoặc cleanup cache có thể tính lại. Nhưng lịch nghiệp vụ như nhắc thanh toán, hạn nộp hồ sơ hoặc gửi báo cáo đã cam kết cần có khả năng phục hồi.
+
+Một thiết kế bền vững thường lưu:
+
+- ID công việc và trạng thái (pending, running, completed, cancelled).
+- Thời điểm chạy tiếp theo dưới dạng Instant.
+- Múi giờ nghiệp vụ nếu cần tái tạo lịch theo giờ địa phương.
+- Quy tắc lặp hoặc quy tắc ngày làm việc nếu lịch có tính định kỳ.
+- Số lần thử, thời điểm thử lại và thông tin lỗi.
+- Khóa/lease hoặc cơ chế claim để nhiều instance không xử lý cùng một job ngoài ý muốn.
+
+Khi ứng dụng khởi động, hệ thống đọc các job còn pending, tính thời điểm còn lại rồi đăng ký lại. Khi nhiều instance chạy song song, cần cơ chế phân phối/claim job ở tầng lưu trữ hoặc scheduler; một `ScheduledExecutorService` cục bộ không tự phối hợp giữa các JVM.
+
+Đối với lịch cần độ tin cậy cao, cân nhắc một durable scheduler hoặc job queue được vận hành riêng. Không coi một task đã đăng ký trong bộ nhớ là cam kết sẽ chạy dù tiến trình bị dừng.
+
+## 13. Lựa chọn cách lập lịch theo yêu cầu
+
+| Yêu cầu nghiệp vụ | Thiết kế nên cân nhắc | Lý do |
+| --- | --- | --- |
+| Chạy sau một khoảng kể từ sự kiện | `schedule(task, delay, unit)` | Đúng ngữ nghĩa duration |
+| Chạy sau 5 phút rồi kết thúc | One-shot `schedule` | Không cần periodic task |
+| Lặp mỗi 10 phút kể từ mốc bắt đầu | `scheduleAtFixedRate` | Chu kỳ theo mốc dự kiến |
+| Chờ 10 phút sau khi mỗi lần chạy xong | `scheduleWithFixedDelay` | Khoảng nghỉ tính từ khi kết thúc |
+| Chạy 09:00 mỗi ngày theo múi giờ | Tính lần `ZonedDateTime` kế tiếp rồi schedule one-shot | Giữ giờ địa phương qua DST |
+| Chạy ngày làm việc cuối tháng | Calendar/business-day rule + durable scheduler | Cần hiểu lịch nghỉ và lưu trạng thái |
+| Chạy tại một Instant tuyệt đối | Tính delay từ `Clock.instant()` đến Instant đích | Instant biểu diễn mốc trên timeline |
+| Lịch phải sống qua restart hoặc chạy trên nhiều node | Durable scheduler/job store | Có lưu trữ, phục hồi và phối hợp |
+
+Hãy hỏi ba điều trước khi chọn API:
+
+1. **Mốc nào quyết định thời điểm?** Sự kiện vừa xảy ra, thời lượng trôi qua hay giờ trên lịch?
+2. **Múi giờ có ý nghĩa không?** Nếu có, múi giờ nào và DST gap/overlap được xử lý ra sao?
+3. **Lịch có phải tồn tại qua restart không?** Nếu có, cần lưu trạng thái bền vững thay vì chỉ giữ task trong executor.
+
+## 14. Những lỗi thường gặp
+
+| Sai lầm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Dùng delay 24 giờ để diễn đạt 09:00 mỗi ngày | Giờ địa phương có thể lệch khi DST thay đổi | Tính lần chạy kế tiếp từ LocalDate, LocalTime và ZoneId |
+| Dùng LocalDateTime mà không có ZoneId | Không xác định được Instant duy nhất | Gắn múi giờ nghiệp vụ trước khi chuyển thành Instant |
+| Coi delay là thời điểm chạy chính xác | Worker bận hoặc JVM chịu tải làm task chạy muộn | Xem delay là thời điểm đủ điều kiện chạy |
+| Nghĩ scheduler tự điều chỉnh khi đồng hồ hệ thống đổi | Delay đã đăng ký không tự tái tính theo wall clock | Kiểm tra lại và lập lịch lại hoặc dùng calendar scheduler |
+| Dùng fixed rate cho ngày làm việc hoặc ngày đầu tháng | Không xử lý ngày lễ, tháng có độ dài khác nhau và DST | Tính lịch nghiệp vụ ở tầng calendar |
+| Cộng 24 giờ để tìm ngày kế tiếp theo giờ địa phương | Có thể lệch giờ tại ngày chuyển DST | Tăng LocalDate một ngày rồi phân giải lại bằng ZoneId |
+| Lưu offset cố định thay cho ZoneId | Không áp dụng đầy đủ quy tắc múi giờ tương lai | Lưu ZoneId theo khu vực |
+| Bỏ qua giờ DST gap hoặc overlap | Có thể chạy sai, chạy hai lần hoặc không chạy theo ý muốn | Định nghĩa chính sách rõ và dùng ZoneRules |
+| Chỉ giữ lịch trong ScheduledExecutorService cho job quan trọng | Lịch mất khi JVM restart | Lưu trạng thái bền vững và khôi phục |
+| Nghĩ Clock.fixed làm scheduler chạy nhanh theo thời gian ảo | Scheduler vẫn chờ delay thực | Tách test tính lịch và test cơ chế thực thi |
+
+## 15. Bài tập thực hành
+
+**Bài tập 1 — Duration hay wall-clock?** Phân loại các yêu cầu: retry sau 10 phút, gửi báo cáo lúc 09:00 mỗi ngày, token hết hạn sau 30 phút, đối soát ngày làm việc cuối tháng. Giải thích mốc thời gian nào quyết định từng yêu cầu.
+
+**Bài tập 2 — Đo thời lượng.** Dùng `System.nanoTime()` đo thời gian một phép tính. So sánh với cách dùng `System.currentTimeMillis()` và giải thích vì sao nanoTime phù hợp cho elapsed time.
+
+**Bài tập 3 — Chuyển giờ lịch thành Instant.** Tạo `LocalDate`, `LocalTime`, `ZoneId` rồi chuyển thành `ZonedDateTime` và `Instant`. Thử hai múi giờ cho cùng local date-time và so sánh kết quả.
+
+**Bài tập 4 — DST gap và overlap.** Dùng `ZoneRules.getValidOffsets` để kiểm tra một local date-time nằm trong gap, một thời điểm bình thường và một thời điểm overlap ở khu vực có DST. Đề xuất chính sách nghiệp vụ cho mỗi trường hợp.
+
+**Bài tập 5 — Fixed rate và fixed delay.** Tạo hai periodic task có thời gian xử lý dài hơn chu kỳ. Quan sát sự khác nhau về thời điểm bắt đầu giữa `scheduleAtFixedRate` và `scheduleWithFixedDelay`. Giải thích vì sao cả hai không thay thế lịch 09:00 hằng ngày.
+
+**Bài tập 6 — Kiểm thử Clock.** Viết hàm tính lần chạy tiếp theo nhận `Clock`, `ZoneId` và `LocalTime`. Dùng `Clock.fixed` để kiểm tra trước giờ, đúng giờ và sau giờ chạy mà không phụ thuộc đồng hồ máy.
+
+**Bài tập 7 — Phục hồi lịch.** Thiết kế bản ghi job lưu `Instant`, `ZoneId`, trạng thái và số lần thử. Mô tả cách nạp job pending sau restart và ngăn hai instance xử lý trùng.
+
+## 16. Ghi nhớ
+
+- **Duration** trả lời câu hỏi “sau bao lâu”; **wall-clock/calendar time** trả lời câu hỏi “vào ngày giờ nào tại múi giờ nào”.
+- `ScheduledExecutorService.schedule` nhận delay tương đối; delay là lúc task đủ điều kiện chạy, không bảo đảm thời điểm bắt đầu chính xác.
+- Dùng `System.nanoTime()` để đo elapsed time/deadline tương đối; dùng `Instant`, `ZonedDateTime` và `ZoneId` để biểu diễn lịch nghiệp vụ.
+- `scheduleAtFixedRate` và `scheduleWithFixedDelay` là chu kỳ theo khoảng thời gian; chúng không giữ một giờ địa phương cố định qua DST.
+- Khi lập lịch theo ngày giờ địa phương, phải xác định chính sách cho DST gap/overlap và tính lần chạy tiếp theo từ quy tắc lịch.
+- Chuyển một Instant thành delay chỉ tính đúng tại thời điểm đăng ký; thay đổi đồng hồ sau đó không tự điều chỉnh task đã schedule.
+- `ScheduledExecutorService` lưu lịch trong bộ nhớ; công việc quan trọng cần trạng thái bền vững, phục hồi sau restart và phối hợp giữa nhiều instance.
+- Dùng `Clock` để kiểm thử logic tính thời điểm lịch; nó không tự điều khiển thời gian chờ thực của scheduler.
+

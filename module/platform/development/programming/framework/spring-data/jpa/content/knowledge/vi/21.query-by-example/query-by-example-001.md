@@ -436,7 +436,7 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Person> example = Example.of(probe, matcher);
 ~~~
 
-Transformer nhận Optional<Object>:
+Transformer nhận `Optional<Object>`:
 
 - Optional có giá trị khi probe property có giá trị.
 - Có thể trả Optional.empty() để bỏ giá trị sau biến đổi.
@@ -863,7 +863,7 @@ Nên bổ sung test cho includeNullValues, ignorePaths, primitive default, prope
 | Tìm "An" không khớp "Anna" | StringMatcher mặc định là exact | Dùng STARTING hoặc CONTAINING |
 | IgnoreCase không bỏ dấu | IgnoreCase chỉ xử lý hoa/thường | Thiết kế chuẩn hóa dấu riêng nếu cần |
 | withIgnoreCase không có tác dụng | Bỏ qua matcher mới được trả về | Gán lại hoặc nối chuỗi matcher |
-| Transformer không được áp dụng | Sai property path hoặc trả Optional không phù hợp | Kiểm tra path và kiểu Optional<Object> |
+| Transformer không được áp dụng | Sai property path hoặc trả Optional không phù hợp | Kiểm tra path và kiểu `Optional<Object>` |
 | QBE không lọc collection | Collection/map không được hỗ trợ như probe criterion tổng quát | Dùng Specification/Querydsl |
 | Không biểu diễn được nhóm điều kiện | QBE chỉ hỗ trợ matchingAll/Any đơn giản | Dùng Specification hoặc Querydsl |
 | findOne báo lỗi nhiều kết quả | Probe không xác định duy nhất một entity | Dùng findAll hoặc thêm điều kiện duy nhất |

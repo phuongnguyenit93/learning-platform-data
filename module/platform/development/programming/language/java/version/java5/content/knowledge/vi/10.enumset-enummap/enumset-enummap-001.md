@@ -1,384 +1,483 @@
 # Mục đích và đặc điểm biểu diễn của EnumSet
 
-## 1. Khái niệm: tập hợp các hằng của cùng một kiểu enum
+## 1. Vì sao Java có `EnumSet`?
 
-`EnumSet` là một triển khai `Set` chuyên dụng cho các phần tử thuộc cùng một kiểu enum.
+Trong Java, một **enum** mô tả tập các hằng xác định trước, chẳng hạn quyền thao tác, trạng thái công việc hoặc các tùy chọn bật/tắt. Khi cần lưu **một tập con** của các hằng đó, ta cần một cấu trúc có thể trả lời nhanh câu hỏi “hằng này có nằm trong tập hay không?”, đồng thời hỗ trợ thêm, xóa, hợp và giao các tập.
+
+`EnumSet<E extends Enum<E>>`, được giới thiệu cùng enum ở **Java 5**, là một triển khai `Set` chuyên biệt cho đúng nhu cầu này. Nó vẫn được sử dụng trong Java hiện đại vì thiết kế gọn, biểu đạt rõ kiểu dữ liệu và thao tác hiệu quả trên tập hữu hạn các hằng enum.
+
+Giả sử hệ thống phân quyền có năm quyền:
+
+```java
+enum Permission {
+    READ,
+    WRITE,
+    DELETE,
+    EXPORT,
+    AUDIT
+}
+```
+
+Thay vì lưu `"READ"`, `"EXPORT"` dưới dạng chuỗi hoặc tự quản lý những cờ số, ta biểu diễn tập quyền:
+
+```java
+EnumSet<Permission> granted = EnumSet.of(
+        Permission.READ,
+        Permission.EXPORT
+);
+
+System.out.println(granted.contains(Permission.READ));   // true
+System.out.println(granted.contains(Permission.DELETE)); // false
+```
+
+Ở đây, `EnumSet<Permission>` mang ý nghĩa “một tập các quyền thuộc enum `Permission`”. Trình biên dịch có thể từ chối giá trị sai kiểu; tập cũng không chứa các phần tử trùng lặp như mọi `Set` khác.
+
+### Mục tiêu học tập
+
+Sau bài này, bạn có thể:
+
+- Giải thích vì sao `EnumSet` phù hợp để biểu diễn một tập con của các hằng enum.
+- Hình dung cách các vị trí bit đại diện cho từng hằng, kể cả trường hợp enum có hơn 64 hằng.
+- Khởi tạo và thao tác với `EnumSet` bằng các API chuẩn đang được dùng.
+- Hiểu thứ tự duyệt, giới hạn về `null`, tính thay đổi được và an toàn luồng.
+- Chọn `EnumSet` đúng chỗ và tránh phụ thuộc vào chi tiết triển khai hoặc `ordinal()` trong dữ liệu lưu trữ.
+
+## 2. `EnumSet` biểu diễn tập hằng như thế nào?
+
+Điểm đặc biệt của `EnumSet` là **một phần tử có mặt hay vắng mặt** có thể được biểu diễn bằng **một bit**. Mỗi hằng của enum có một vị trí theo thứ tự khai báo, tương ứng với `ordinal()` bắt đầu từ `0`.
+
+Với enum `Permission` ở trên:
+
+| Hằng | `ordinal()` | Vị trí bit tương ứng |
+| --- | ---: | --- |
+| `READ` | 0 | Bit 0 |
+| `WRITE` | 1 | Bit 1 |
+| `DELETE` | 2 | Bit 2 |
+| `EXPORT` | 3 | Bit 3 |
+| `AUDIT` | 4 | Bit 4 |
+
+Nếu tập gồm `READ` và `EXPORT`, ta có thể **hình dung** mẫu bit như sau:
+
+```text
+                  AUDIT EXPORT DELETE WRITE READ
+Vị trí bit:          4      3      2     1     0
+Có trong tập?        0      1      0     0     1
+
+Mẫu bit minh họa:            0b01001
+Tập enum:              {READ, EXPORT}
+```
+
+Cách diễn giải:
+
+- Bit 0 bằng `1`: hằng `READ` có mặt.
+- Bit 3 bằng `1`: hằng `EXPORT` có mặt.
+- Các bit 1, 2, 4 bằng `0`: `WRITE`, `DELETE`, `AUDIT` không có trong tập.
+- Thêm `AUDIT` tương đương với việc đánh dấu bit 4 thành `1`, tạo mẫu `0b11001` trong mô hình này.
+
+`EnumSet` không yêu cầu người dùng tự tính số nguyên từ các bit. Các thao tác `add`, `remove`, `contains` đã che giấu hoàn toàn cơ chế bên dưới.
+
+**Điểm cần phân biệt:** Mẫu `0b01001` chỉ dùng để giải thích nguyên lý. Đây **không phải định dạng giao tiếp hay lưu trữ được API `EnumSet` cam kết**. Không tự xây dựng mã phân quyền lâu dài bằng `1 << permission.ordinal()`; việc đổi thứ tự hằng có thể làm thay đổi ý nghĩa của các bit đó.
+
+### 2.1. Enum có tối đa 64 hằng
+
+Trong các triển khai OpenJDK thường gặp, `EnumSet` sử dụng một trường kiểu `long` chứa 64 bit để biểu diễn tập hằng khi enum có **không quá 64 hằng**. Kiểu triển khai nội bộ thường được gọi là `RegularEnumSet`.
+
+Với năm hằng `Permission`, chỉ cần năm bit có ý nghĩa; các bit còn lại không tương ứng với hằng nào.
+
+Từ mô hình này có thể hiểu:
+
+- `contains(x)`: kiểm tra bit ở vị trí tương ứng với `x`.
+- `add(x)`: bật bit tương ứng.
+- `remove(x)`: tắt bit tương ứng.
+- `addAll`, `retainAll`, `removeAll` giữa các tập có cùng kiểu enum: có thể tận dụng những phép toán bit để thực hiện hiệu quả.
+
+Không nên đồng nhất việc `EnumSet` dùng bit với việc biến `EnumSet` chính là một số `long`: đối tượng còn có thông tin kiểu enum và các đặc điểm của một collection Java.
+
+### 2.2. Enum có hơn 64 hằng
+
+Một enum có thể có **hơn 64 hằng**. `EnumSet` vẫn hoạt động với cùng API (ví dụ dưới đây giả định `BigEnum` đã được khai báo với hơn 64 hằng):
+
+```java
+EnumSet<BigEnum> selected = EnumSet.noneOf(BigEnum.class);
+// selected.add(BigEnum.SOME_CONSTANT);
+```
+
+Trong OpenJDK, trường hợp này thường được xử lý bằng **mảng `long[]`** có đủ nhóm 64 bit để bao phủ các hằng; lớp triển khai nội bộ thường được gọi là `JumboEnumSet`.
+
+Ví dụ về nhu cầu số nhóm bit:
+
+| Số hằng của enum | Số nhóm 64 bit cần thiết trong mô hình |
+| ---: | ---: |
+| 5 | 1 |
+| 64 | 1 |
+| 65 | 2 |
+| 130 | 3 |
+
+Đây là **chi tiết triển khai thường gặp**, hữu ích để hiểu vì sao `EnumSet` tiết kiệm bộ nhớ. Hợp đồng sử dụng `EnumSet` là giao diện `Set` chuyên cho enum; không nên viết ứng dụng phụ thuộc vào tên lớp nội bộ, dạng trường `long`/`long[]` hoặc cách cài đặt của một JDK cụ thể.
+
+## 3. Các đặc điểm thuộc hợp đồng API
+
+Các đặc điểm sau mới là những điều nên dựa vào khi thiết kế mã nguồn:
+
+| Đặc điểm | Ý nghĩa khi sử dụng |
+| --- | --- |
+| **Chỉ dành cho enum** | Kiểu phần tử là một enum cụ thể; không tạo `EnumSet<String>` hoặc trộn hằng của hai enum. |
+| **Không trùng lặp** | Thêm lại một hằng đã có không tạo phần tử mới. |
+| **Thứ tự tự nhiên của enum** | Khi duyệt, các hằng xuất hiện theo **thứ tự khai báo** trong enum, không theo thứ tự thêm vào tập. |
+| **Không cho phần tử `null`** | `add(null)` ném `NullPointerException`; `contains(null)` trả về `false`. |
+| **Có thể thay đổi** | Các thao tác `add`, `remove`, `clear` làm thay đổi tập, trừ khi bạn dùng thêm một lớp bọc chỉ đọc. |
+| **Không tự đồng bộ** | Các luồng cùng thay đổi một `EnumSet` phải có chiến lược đồng bộ hoặc tránh chia sẻ tập có thể sửa. |
+| **Chuyên biệt và gọn** | Mục đích thiết kế là thao tác tập hợp enum hiệu quả, thường tiết kiệm chi phí so với cấu trúc tập tổng quát. |
+
+Một lưu ý nhỏ: `contains(null)` an toàn vì trả về `false`, nhưng điều đó **không** có nghĩa `EnumSet` lưu được `null`. Nếu nghiệp vụ cần thể hiện “chưa xác định”, hãy mô hình hóa trạng thái thiếu thông tin bên ngoài tập hoặc dùng một hằng enum có tên rõ ràng khi thật sự phù hợp.
+
+```java
+EnumSet<Permission> allowed = EnumSet.noneOf(Permission.class);
+
+System.out.println(allowed.contains(null)); // false
+// allowed.add(null); // Ném NullPointerException
+```
+
+## 4. Khởi tạo `EnumSet` theo từng nhu cầu
+
+`EnumSet` là lớp trừu tượng; ta không dùng `new EnumSet<>()`. Thay vào đó, dùng các **phương thức factory tĩnh**:
+
+| Phương thức | Mục đích | Ví dụ |
+| --- | --- | --- |
+| `EnumSet.noneOf(Permission.class)` | Tạo tập rỗng nhưng biết rõ kiểu enum | Không có quyền |
+| `EnumSet.of(Permission.READ)` | Tạo tập gồm một hoặc một số hằng cụ thể | Quyền đọc |
+| `EnumSet.allOf(Permission.class)` | Tạo tập chứa toàn bộ hằng của enum | Toàn bộ quyền |
+| `EnumSet.range(WRITE, EXPORT)` | Tạo tập chứa các hằng trong khoảng **bao gồm hai đầu**, theo thứ tự khai báo | `WRITE`, `DELETE`, `EXPORT` |
+| `EnumSet.complementOf(set)` | Lấy mọi hằng của cùng enum **không có trong** tập truyền vào | Các quyền còn lại |
+| `EnumSet.copyOf(set)` | Tạo bản sao độc lập của tập được truyền vào | Sao chép tập quyền |
 
 Ví dụ:
 
 ```java
-// Khai báo minh họa.
-enum Capability {
-    READ,
-    WRITE,
-    DELETE,
-    EXECUTE
+import java.util.EnumSet;
+
+class EnumSetFactories {
+    enum Permission {
+        READ, WRITE, DELETE, EXPORT, AUDIT
+    }
+
+    public static void main(String[] args) {
+        EnumSet<Permission> empty =
+                EnumSet.noneOf(Permission.class);
+        EnumSet<Permission> some =
+                EnumSet.of(Permission.READ, Permission.EXPORT);
+        EnumSet<Permission> all =
+                EnumSet.allOf(Permission.class);
+        EnumSet<Permission> interval =
+                EnumSet.range(Permission.WRITE, Permission.EXPORT);
+        EnumSet<Permission> others =
+                EnumSet.complementOf(some);
+        EnumSet<Permission> copy =
+                EnumSet.copyOf(some);
+
+        System.out.println(empty);    // []
+        System.out.println(some);     // [READ, EXPORT]
+        System.out.println(all);      // [READ, WRITE, DELETE, EXPORT, AUDIT]
+        System.out.println(interval); // [WRITE, DELETE, EXPORT]
+        System.out.println(others);   // [WRITE, DELETE, AUDIT]
+
+        copy.add(Permission.AUDIT);
+        System.out.println(some); // [READ, EXPORT]: tập gốc không đổi
+    }
 }
 ```
 
-Một đối tượng có thể hỗ trợ một nhóm khả năng như đọc và xóa:
+`range` phụ thuộc vào **thứ tự khai báo enum**, không phải mức độ quyền hạn. Chỉ dùng cách này khi các hằng liên tiếp thực sự tạo thành một nhóm có nghĩa nghiệp vụ; nếu không, `of(...)` dễ hiểu hơn.
+
+### Tập rỗng và bẫy `copyOf`
+
+Phương thức `EnumSet.copyOf(Collection)` cần biết loại enum của phần tử. Nếu nguồn là một collection **rỗng không phải `EnumSet`**, Java không suy ra được kiểu enum từ nội dung và sẽ ném `IllegalArgumentException`, mặc dù biến generic ở thời điểm biên dịch có kiểu phù hợp.
 
 ```java
-// Minh họa trong một phương thức; cần import java.util.EnumSet.
-EnumSet<Capability> selected =
-        EnumSet.of(Capability.READ, Capability.DELETE);
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Set;
+
+class EmptyCopyExample {
+    enum Flag { A, B }
+
+    static EnumSet<Flag> copyFlags(Set<Flag> source) {
+        EnumSet<Flag> result = EnumSet.noneOf(Flag.class);
+        result.addAll(source);
+        return result;
+    }
+
+    public static void main(String[] args) {
+        Set<Flag> source = Collections.emptySet();
+
+        // EnumSet.copyOf(source); // IllegalArgumentException
+        System.out.println(copyFlags(source)); // []
+    }
+}
 ```
 
-Ý nghĩa là một **tập con** của tập các hằng `Capability`, không phải một danh sách theo số lần xuất hiện.
+Nếu đầu vào là một `EnumSet` rỗng, `copyOf` vẫn có thể sao chép vì bản thân `EnumSet` đã lưu kiểu enum cần thiết.
 
-Các tính chất của `Set` vẫn áp dụng:
+Quy tắc thực hành: khi muốn hỗ trợ đầu vào rỗng của kiểu `Collection` bất kỳ, hãy bắt đầu với `noneOf(EnumType.class)` rồi `addAll`; nhờ đó kiểu enum được cung cấp rõ ràng ngay từ đầu.
 
-- Một hằng chỉ có thể hiện diện hoặc không hiện diện; không có bản sao trùng.
-- Thêm lại phần tử đã có không tăng kích thước tập.
-- Thành viên được nhận diện theo hằng enum tương ứng.
+## 5. Những phép toán tập hợp tiêu biểu
 
-`EnumSet` phù hợp với các nhóm chế độ, lựa chọn, trạng thái được phép hoặc khả năng mà toàn bộ miền giá trị đã được mô hình hóa bằng một enum.
-
-Các nguyên tắc và API trong bài vẫn được dùng trên Java hiện đại. Chương trình thực hành chạy trên Java 17 trở lên.
-
-## 2. Vì sao dùng một collection chuyên dụng?
-
-Một tập tổng quát như `HashSet` có thể chứa hằng enum. Tuy nhiên, với enum, thư viện biết trước một tập hữu hạn các hằng thuộc cùng một kiểu.
-
-Điều đó cho phép `EnumSet` dùng biểu diễn chuyên biệt: **vector bit** (bit vector). Thay vì lưu một bản ghi băm riêng theo cách của tập tổng quát, nó theo dõi sự có mặt của các hằng bằng các vị trí bit tương ứng.
-
-Người viết mã vẫn làm việc qua API collection có kiểu:
+`EnumSet` thực hiện các thao tác quen thuộc của `Set`. Với tập quyền `Permission`:
 
 ```java
-// Minh họa trong một phương thức.
-selected.add(Capability.WRITE);
-boolean canRead = selected.contains(Capability.READ);
-selected.remove(Capability.DELETE);
+EnumSet<Permission> editors =
+        EnumSet.of(Permission.READ, Permission.WRITE);
+EnumSet<Permission> auditors =
+        EnumSet.of(Permission.READ, Permission.AUDIT);
+
+// Hợp tập (union): READ, WRITE, AUDIT
+EnumSet<Permission> union = EnumSet.copyOf(editors);
+union.addAll(auditors);
+
+// Giao tập (intersection): READ
+EnumSet<Permission> intersection = EnumSet.copyOf(editors);
+intersection.retainAll(auditors);
+
+// Hiệu tập (difference): WRITE
+EnumSet<Permission> difference = EnumSet.copyOf(editors);
+difference.removeAll(auditors);
+
+// Phần bù so với toàn bộ hằng Permission
+EnumSet<Permission> complement =
+        EnumSet.complementOf(editors);
+
+System.out.println(union);        // [READ, WRITE, AUDIT]
+System.out.println(intersection); // [READ]
+System.out.println(difference);   // [WRITE]
+System.out.println(complement);   // [DELETE, EXPORT, AUDIT]
 ```
 
-Không cần tự đặt các con số cho từng hằng hoặc tự thao tác mặt nạ bit ở mã sử dụng. Quan hệ giữa hằng enum và bit được collection quản lý.
+Ở đây `Permission` là kiểu enum đã được khai báo ở phần trước. Có thể đọc mỗi thao tác theo góc nhìn bit:
 
-Lợi ích chính là kết hợp:
+| Toán tập hợp | Ý nghĩa trong mô hình bit |
+| --- | --- |
+| Hợp `A ∪ B` | Bật một bit nếu bit đó có trong `A` **hoặc** `B`. |
+| Giao `A ∩ B` | Giữ bit nếu bit đó có trong **cả hai** tập. |
+| Hiệu (A trừ B) | Giữ bit của `A` khi bit tương ứng không có trong `B`. |
+| Phần bù của `A` | Lấy các hằng của **cùng kiểu enum** không nằm trong `A`; loại trừ những vị trí không tương ứng với hằng nào. |
 
-- Ý nghĩa phần tử rõ ràng qua enum.
-- Kiểm tra kiểu khi biên dịch.
-- Biểu diễn nhỏ gọn phù hợp với miền giá trị hữu hạn.
-- Các thao tác tập hợp như hợp, giao và phần bù.
+Vì mô hình hóa theo bit, các phép toán này có thể thực hiện rất gọn và nhanh trong triển khai chuyên biệt của `EnumSet`. Khi chỉ muốn kiểm tra một phần tử, dùng `contains`; khi muốn kiểm tra một tập con, dùng `containsAll`.
 
-Không chọn `EnumSet` cho một tập các chuỗi tùy ý hoặc các giá trị được bổ sung động ngoài enum; đó là một bài toán miền dữ liệu khác.
+**Chú ý về tính thay đổi:** `addAll`, `retainAll` và `removeAll` sửa chính tập nhận lời gọi. Trong ví dụ, `copyOf` được dùng trước mỗi phép toán để giữ nguyên dữ liệu gốc.
 
-## 3. Mô hình biểu diễn: mỗi hằng tương ứng một vị trí
+## 6. Vì sao `EnumSet` thường phù hợp hơn `HashSet`?
 
-Với `Capability` ở đầu bài, có thể hình dung:
+Cả hai đều thực hiện giao diện `Set`, nhưng cách biểu diễn có mục tiêu khác nhau:
 
-| Hằng | Vị trí khai báo bắt đầu từ 0 | Bit có bật khi tập chứa hằng? |
+| Tiêu chí | `EnumSet<Permission>` | `HashSet<Permission>` |
 | --- | --- | --- |
-| `READ` | 0 | Có nếu chứa `READ` |
-| `WRITE` | 1 | Có nếu chứa `WRITE` |
-| `DELETE` | 2 | Có nếu chứa `DELETE` |
-| `EXECUTE` | 3 | Có nếu chứa `EXECUTE` |
+| Miền phần tử | Hằng của một kiểu enum | Nhiều kiểu đối tượng khác nhau tùy generic |
+| Cấu trúc điển hình | Các bit gắn với vị trí hằng | Bảng băm |
+| Thứ tự duyệt | Thứ tự khai báo enum | Không cam kết thứ tự |
+| `null` | Không chứa được | Cho phép một phần tử `null` |
+| Trùng lặp | Không | Không |
+| Tập con của enum nhỏ, hữu hạn | Rất phù hợp | Có thể dùng, thường không cần thiết |
 
-Một cách vẽ theo bit cao đến bit thấp:
+**Về hiệu năng:** Do không phải quản lý một cấu trúc băm cho mỗi phần tử, `EnumSet` thường có ưu thế về độ gọn và thao tác trên miền enum nhỏ. Phép kiểm tra/thêm/xóa một hằng thường có chi phí gần như hằng số trong triển khai điển hình. Tuy nhiên, đừng khẳng định thời gian cụ thể hoặc mức tăng tốc cố định khi chưa đo với workload thực tế; hiệu năng phụ thuộc JVM và cách sử dụng.
 
-```text
-Hằng:       EXECUTE DELETE WRITE READ
-Tập rỗng:      0      0     0     0
-READ,DELETE:   0      1     0     1
-Tất cả:        1      1     1     1
-```
+Không cần chuyển mọi `Set` sang `EnumSet`. Nếu tập chứa giá trị sinh động trong lúc chạy như chuỗi mã người dùng, `EnumSet` không áp dụng được. Nếu bài toán cần ánh xạ **từ hằng enum sang một giá trị khác**, đó là vai trò của `EnumMap`, không phải `EnumSet`.
 
-Hình vẽ minh họa ý tưởng thành viên, không phải một API để lấy số nguyên nội bộ hoặc một định dạng lưu trữ được ứng dụng nên phụ thuộc.
+## 7. Thứ tự duyệt và hệ quả của việc thay đổi enum
 
-Từ mô hình này:
-
-- Thêm phần tử tương ứng với đánh dấu có mặt.
-- Xóa phần tử tương ứng với bỏ đánh dấu.
-- Kiểm tra `contains` tương ứng với kiểm tra vị trí.
-- Hợp hai tập tương ứng với kết hợp các vị trí có mặt.
-- Giao giữ các vị trí cùng có mặt.
-- Phần bù xét các hằng còn thiếu **trong đúng miền enum**, không bao gồm những giá trị bên ngoài.
-
-Một bit không thể đếm hai lần xuất hiện, nên biểu diễn này cũng khớp tự nhiên với ngữ nghĩa không trùng lặp của `Set`.
-
-## 4. Một long hay nhiều long: chi tiết triển khai, không phải giới hạn API
-
-Trong mã nguồn OpenJDK 21 được đối chiếu:
-
-- Với kiểu enum có tối đa 64 hằng, triển khai nội bộ `RegularEnumSet` dùng một trường `long` để theo dõi thành viên.
-- Với kiểu enum có hơn 64 hằng, `JumboEnumSet` dùng một mảng `long`.
-
-Điều cần nhìn là **tổng số hằng của kiểu enum**, không chỉ số phần tử đang có trong tập. Một tập hiện chỉ chứa một hằng của enum có hơn 64 hằng vẫn cần biểu diễn phù hợp với miền enum lớn ấy.
-
-Các tên lớp nội bộ trên giúp giải thích cách làm của phiên bản triển khai đã nêu. Mã ứng dụng không nên:
-
-- Tự khởi tạo các lớp nội bộ ấy.
-- Ép kiểu theo tên lớp triển khai.
-- Dựa vào `getClass().getSimpleName()` để quyết định logic.
-- Cho rằng mọi `EnumSet` luôn có đúng một từ máy.
-- Cho rằng `EnumSet` chỉ hỗ trợ tối đa 64 giá trị.
-
-Hợp đồng sử dụng nằm ở `EnumSet`; thư viện tự chọn biểu diễn phù hợp.
-
-Một trường `long` cũng không có nghĩa toàn bộ đối tượng tập chỉ chiếm 8 byte. Còn có cấu trúc đối tượng, thông tin kiểu và các thành phần liên quan; kích thước thực tế phụ thuộc JVM và triển khai.
-
-## 5. Hiệu quả và giới hạn của việc suy luận từ vector bit
-
-Biểu diễn vector bit làm các thao tác thành viên có thể được triển khai trực tiếp trên vị trí của hằng. Trong triển khai đã nêu, các thao tác cơ bản như thêm, xóa hoặc kiểm tra một hằng không cần tìm một phần tử bằng cách quét toàn bộ tập.
-
-Các thao tác hàng loạt giữa hai `EnumSet` cùng kiểu có thể tận dụng phép toán trên các nhóm bit. Với miền lớn dùng nhiều từ `long`, một thao tác hàng loạt có thể cần xử lý nhiều từ; không nên nói mọi phép toán đều luôn chỉ là một lệnh hoặc luôn có chi phí không phụ thuộc kích thước miền.
-
-So sánh định tính:
-
-| Tiêu chí | EnumSet | Một tập tổng quát như HashSet |
-| --- | --- | --- |
-| Miền phần tử | Một kiểu enum | Các đối tượng phù hợp với kiểu khai báo |
-| Biểu diễn chuyên dụng | Vector bit | Cấu trúc băm theo triển khai |
-| Phần tử trùng | Không | Không |
-| Thứ tự duyệt được bảo đảm ở đây | Thứ tự khai báo hằng enum | HashSet không bảo đảm thứ tự |
-| Trường hợp phù hợp | Tập con của một miền enum hữu hạn | Tập phần tử tổng quát |
-
-Không suy ra một hệ số nhanh hơn hoặc một số byte tiết kiệm cố định cho mọi ứng dụng. `EnumSet` có lợi thế cấu trúc rõ ràng cho bài toán này; nếu hiệu năng là yêu cầu chính, đo trên dữ liệu và môi trường cụ thể.
-
-## 6. Thứ tự duyệt: theo khai báo, không theo lần thêm
+`EnumSet` có thứ tự duyệt cố định theo **thứ tự khai báo hằng**, dù bạn thêm vào theo trình tự nào:
 
 ```java
-// Minh họa trong một phương thức.
-EnumSet<Capability> selected =
-        EnumSet.of(Capability.DELETE, Capability.READ);
+EnumSet<Permission> set = EnumSet.noneOf(Permission.class);
 
-System.out.println(selected);
+set.add(Permission.AUDIT);
+set.add(Permission.READ);
+set.add(Permission.EXPORT);
+
+for (Permission permission : set) {
+    System.out.println(permission);
+}
 ```
 
 Kết quả:
 
 ```text
-[READ, DELETE]
+READ
+EXPORT
+AUDIT
 ```
 
-Dù `DELETE` được truyền trước, tập duyệt theo thứ tự tự nhiên của enum, tức thứ tự các hằng được khai báo.
+Điều này hữu ích để log hoặc hiển thị theo cùng một trật tự trong mã nguồn, nhưng cũng đặt ra một rủi ro: **thay đổi thứ tự các hằng sẽ thay đổi thứ tự duyệt**. Không dùng vị trí trong `EnumSet` hay `ordinal()` làm thứ tự nghiệp vụ ổn định nếu yêu cầu có thể thay đổi.
 
-Đó không phải thứ tự chữ cái và cũng không phải thứ tự chèn. Thay đổi thứ tự khai báo enum có thể thay đổi thứ tự duyệt của tập.
+Nếu cần thứ tự hiển thị độc lập với khai báo enum, hãy quy định thứ tự tường minh ở tầng trình bày. Nếu phải ghi quyền vào cơ sở dữ liệu hoặc giao tiếp với dịch vụ khác, dùng mã ổn định như `permission.name()` theo hợp đồng được kiểm soát, hoặc trường `code` tự định nghĩa khi cần khả năng đổi tên hằng mà không đổi mã giao tiếp.
 
-Ngữ nghĩa bằng nhau của tập vẫn dựa trên các thành viên, không phải một lịch sử thêm/xóa. Thứ tự duyệt là một bảo đảm bổ sung hữu ích để in hoặc trình bày ổn định theo miền enum.
+**Không nên lưu trực tiếp mẫu bit nội bộ của EnumSet** và kỳ vọng có thể diễn giải nó giống nhau qua mọi phiên bản của mô hình enum. Vị trí bit phục vụ biểu diễn nội bộ hiện tại, không phải khóa định danh nghiệp vụ.
 
-## 7. Kiểu enum được giữ cả khi tập rỗng
+## 8. Thiết kế API an toàn với tập quyền
 
-`EnumSet` cần biết kiểu enum để xác định miền các hằng và cách biểu diễn thành viên.
+`EnumSet` là một cấu trúc **mutable** (có thể thay đổi). Nếu một đối tượng nhận `EnumSet` từ bên ngoài rồi lưu trực tiếp tham chiếu đó, mã gọi có thể sửa tập quyền sau khi đối tượng đã được tạo. Điều này không phù hợp khi tập quyền phải được kiểm soát bởi chính đối tượng.
 
-Vì vậy, tạo tập rỗng thường dùng:
-
-```java
-// Minh họa trong một phương thức.
-EnumSet<Capability> empty = EnumSet.noneOf(Capability.class);
-```
-
-`empty` có kích thước `0` nhưng vẫn là tập của `Capability`. Biết miền không có nghĩa đang chứa toàn bộ miền.
-
-Những lựa chọn thường dùng khác:
+Cách đơn giản là **sao chép đầu vào** và **trả về bản sao chỉ đọc** khi công khai tập.
 
 ```java
-// Minh họa trong một phương thức.
-EnumSet<Capability> all = EnumSet.allOf(Capability.class);
-EnumSet<Capability> chosen = EnumSet.of(Capability.READ);
-EnumSet<Capability> copied = EnumSet.copyOf(chosen);
-```
-
-`EnumSet` là lớp trừu tượng được sử dụng qua các factory; không tạo bằng `new EnumSet<>()`.
-
-### Vì sao copyOf một collection rỗng có thể thất bại?
-
-```java
-// Minh họa lỗi runtime; cần import java.util.List.
-EnumSet<Capability> result =
-        EnumSet.copyOf(List.<Capability>of());
-```
-
-Collection đầu vào rỗng và không phải một `EnumSet`, nên factory không có phần tử hoặc metadata enum-set để xác định kiểu enum ở runtime. Kết quả là `IllegalArgumentException`.
-
-Kiểu generic `Capability` được ghi ở mã nguồn không tự truyền một `Class<Capability>` cho phương thức này.
-
-Ngược lại, sao chép một `EnumSet` rỗng có thể giữ được thông tin kiểu đã có:
-
-```java
-// Minh họa hợp lệ.
-EnumSet<Capability> empty = EnumSet.noneOf(Capability.class);
-EnumSet<Capability> copiedEmpty = EnumSet.copyOf(empty);
-```
-
-Sự khác nhau này phản ánh yêu cầu biểu diễn: một tập không có phần tử vẫn cần biết miền enum của nó.
-
-## 8. Không trộn kiểu enum và không thêm null
-
-Một `EnumSet<Capability>` nhận các hằng `Capability`. Truyền một hằng của enum khác vào `add` sẽ không phù hợp với hợp đồng generic.
-
-`null` không phải một hằng của enum:
-
-```java
-// Minh họa lỗi runtime.
-selected.add(null);
-```
-
-Thao tác thêm `null` ném `NullPointerException`.
-
-Tuy nhiên, các thao tác kiểm tra hoặc loại bỏ `null` được xử lý như không có phần tử đó: `contains(null)` và `remove(null)` trả về `false`. Không suy ra rằng vì kiểm tra `null` hợp lệ thì thêm nó cũng hợp lệ.
-
-Một ứng dụng cần trạng thái “không có lựa chọn” thường có thể dùng tập rỗng. Nếu cần một trạng thái nghiệp vụ riêng, hãy mô hình hóa tường minh; không đưa `null` vào tập để giả làm một hằng enum.
-
-## 9. Khả năng sửa đổi, sao chép và chia sẻ
-
-Các `EnumSet` thông thường được tạo bởi factory hỗ trợ thêm/xóa theo hợp đồng của tập.
-
-`EnumSet.copyOf(existingEnumSet)` tạo một tập thành viên riêng. Thêm hoặc xóa ở bản sao không tự sửa tập gốc:
-
-```java
-// Minh họa trong một phương thức.
-EnumSet<Capability> original = EnumSet.of(Capability.READ);
-EnumSet<Capability> copy = EnumSet.copyOf(original);
-copy.add(Capability.WRITE);
-```
-
-Sau đó, tập gốc vẫn chỉ chứa `READ`. Các thành viên là các hằng enum đã có, không có chuyện tạo các hằng enum mới cho bản sao.
-
-Nếu chỉ cần công khai giao diện tập hợp, có thể dùng kiểu `Set<Capability>` ở ranh giới API mà đối tượng bên dưới vẫn là `EnumSet`. Cách khai báo biến không thay đổi biểu diễn runtime.
-
-`EnumSet` không tự đồng bộ cho truy cập nhiều luồng. Iterator của nó có tính nhất quán yếu (weakly consistent), không ném `ConcurrentModificationException` và có thể thấy hoặc không thấy thay đổi xảy ra trong lúc duyệt. Điều đó không biến việc đọc/ghi đồng thời tùy ý thành một giao thức an toàn; nếu cần chia sẻ có sửa đổi, phải thiết kế cơ chế phối hợp phù hợp.
-
-## 10. Đừng dùng vị trí bit nội bộ làm định dạng dữ liệu bên ngoài
-
-Vị trí khai báo của một hằng có thể lấy qua `ordinal()`, nhưng mục đích của vị trí trong cấu trúc chuyên dụng không làm nó thành định danh ổn định cho dữ liệu ứng dụng.
-
-Khi thêm hoặc đổi thứ tự hằng enum:
-
-- Cách hình dung vị trí bit có thể thay đổi.
-- Thứ tự duyệt có thể thay đổi.
-- `allOf` và phần bù trên phiên bản enum mới có thể có thành viên mới.
-
-Không tự ghi số bit nội bộ hoặc `ordinal` ra cơ sở dữ liệu/giao thức rồi coi nó là hợp đồng bền vững. Nếu cần trao đổi lâu dài, thiết kế các định danh và quy tắc tương thích rõ ràng, độc lập với biểu diễn riêng của collection.
-
-Cũng không dùng `allOf` hoặc phần bù trong một quy tắc cần cố định danh sách thành viên mà không xét tác động khi enum được mở rộng.
-
-## 11. Chương trình đầy đủ
-
-Lưu vào `EnumSetRepresentationDemo.java`:
-
-```java
+import java.util.Collections;
 import java.util.EnumSet;
-import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
-public class EnumSetRepresentationDemo {
-    enum Capability {
-        READ,
-        WRITE,
-        DELETE,
-        EXECUTE
+public final class Role {
+    public enum Permission {
+        READ, WRITE, DELETE, EXPORT, AUDIT
+    }
+
+    private final EnumSet<Permission> permissions;
+
+    public Role(Set<Permission> requestedPermissions) {
+        Objects.requireNonNull(requestedPermissions, "requestedPermissions");
+
+        this.permissions = EnumSet.noneOf(Permission.class);
+        this.permissions.addAll(requestedPermissions);
+    }
+
+    public boolean can(Permission permission) {
+        return permissions.contains(permission);
+    }
+
+    public Set<Permission> getPermissions() {
+        return Collections.unmodifiableSet(EnumSet.copyOf(permissions));
     }
 
     public static void main(String[] args) {
-        EnumSet<Capability> selected =
-                EnumSet.of(Capability.DELETE, Capability.READ);
-        System.out.println(selected);
-        System.out.println("duplicateAdded="
-                + selected.add(Capability.READ));
+        EnumSet<Permission> requested =
+                EnumSet.of(Permission.READ, Permission.EXPORT);
+        Role role = new Role(requested);
 
-        EnumSet<Capability> empty =
-                EnumSet.noneOf(Capability.class);
-        System.out.println(empty);
+        requested.add(Permission.DELETE);
+        System.out.println(role.can(Permission.DELETE)); // false
 
-        EnumSet<Capability> all =
-                EnumSet.allOf(Capability.class);
-        System.out.println(all);
-
-        EnumSet<Capability> copy = EnumSet.copyOf(selected);
-        copy.add(Capability.WRITE);
-        System.out.println(copy);
-        System.out.println(selected);
-
-        EnumSet<Capability> intersection = EnumSet.copyOf(copy);
-        intersection.retainAll(
-                EnumSet.of(Capability.READ, Capability.EXECUTE));
-        System.out.println(intersection);
-
-        EnumSet<Capability> missing = EnumSet.complementOf(selected);
-        System.out.println(missing);
-
-        System.out.println("containsNull=" + selected.contains(null));
-        try {
-            selected.add(null);
-        } catch (NullPointerException ex) {
-            System.out.println("null rejected");
-        }
-
-        try {
-            EnumSet.copyOf(List.<Capability>of());
-        } catch (IllegalArgumentException ex) {
-            System.out.println("empty collection needs enum type");
-        }
-
-        for (Capability capability : selected) {
-            System.out.println("seen=" + capability);
-        }
+        Set<Permission> view = role.getPermissions();
+        System.out.println(view); // [READ, EXPORT]
+        // view.add(Permission.DELETE); // UnsupportedOperationException
     }
 }
 ```
 
-Biên dịch và chạy:
+Vì `Role` sao chép tập đầu vào, hành động sửa `requested` về sau không tác động tới `role`. Vì getter trả về một bản sao được bọc chỉ đọc, mã gọi không sửa được quyền thông qua tập trả về.
 
-```shell
-javac --release 17 -encoding UTF-8 EnumSetRepresentationDemo.java
-java EnumSetRepresentationDemo
+`private final` **chỉ khóa tham chiếu** của trường `permissions`; bản thân đối tượng `EnumSet` vẫn là mutable. Trong thiết kế này, lớp không cung cấp phương thức thay đổi quyền sau khi khởi tạo, vì vậy sử dụng đối tượng như một cấu hình không đổi.
+
+Cần phân biệt hai hướng triển khai:
+
+- Khi cần **cấu hình tập quyền thay đổi được**, giữ `EnumSet` riêng bên trong lớp và cung cấp phương thức thay đổi có kiểm soát.
+- Khi cần **ảnh chụp tập quyền không đổi**, sao chép rồi công khai qua `Set` chỉ đọc; nếu dùng `Set.copyOf` (Java 10+), lưu ý `Set` đó không cam kết thứ tự duyệt giống `EnumSet`.
+
+## 9. `EnumSet` và truy cập đồng thời
+
+`EnumSet` không tự bảo đảm an toàn khi nhiều luồng cùng thay đổi một đối tượng. Không nên giả định cơ chế lưu bằng bit khiến các phép cập nhật tập trở thành nguyên tử hoặc tự động đồng bộ.
+
+Ví dụ, cùng một `EnumSet` được chia sẻ giữa nhiều luồng, phép `add` của luồng này có thể xen kẽ với `remove` của luồng khác. Để giữ đúng trạng thái, cần chọn chiến lược phù hợp:
+
+1. Không chia sẻ tập mutable giữa các luồng nếu mỗi luồng có thể xử lý bản sao độc lập.
+2. Nếu chỉ đọc một cấu hình cố định, tạo tập ở giai đoạn khởi tạo và công bố an toàn một bản sao chỉ đọc.
+3. Nếu nhiều luồng cùng thay đổi một tập, sử dụng đồng bộ bên ngoài hoặc một cấu trúc đồng thời khác phù hợp với thiết kế.
+
+Ví dụ sử dụng lớp bọc đồng bộ của thư viện chuẩn:
+
+```java
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Set;
+
+Set<Permission> shared = Collections.synchronizedSet(
+        EnumSet.noneOf(Permission.class)
+);
+
+shared.add(Permission.READ); // Thao tác riêng lẻ được wrapper đồng bộ
+
+synchronized (shared) {     // Cần khóa khi duyệt toàn bộ tập
+    for (Permission permission : shared) {
+        System.out.println(permission);
+    }
+}
 ```
 
-Stdout chính xác:
+Đối với chuỗi hành động như “kiểm tra rồi thêm”, cần đồng bộ trên toàn chuỗi để tránh điều kiện tranh chấp, kể cả khi các thao tác riêng lẻ được bọc bởi `synchronizedSet`.
 
-```text
-[READ, DELETE]
-duplicateAdded=false
-[]
-[READ, WRITE, DELETE, EXECUTE]
-[READ, WRITE, DELETE]
-[READ, DELETE]
-[READ]
-[WRITE, EXECUTE]
-containsNull=false
-null rejected
-empty collection needs enum type
-seen=READ
-seen=DELETE
+Iterator của `EnumSet` được mô tả là **weakly consistent**: nó không ném `ConcurrentModificationException` và có thể có hoặc không phản ánh việc thay đổi tập trong lúc duyệt. Tính chất đó **không phải lời bảo đảm an toàn luồng**; nếu kết quả phải nhất quán, hãy sử dụng đồng bộ hoặc duyệt trên một bản sao ổn định.
+
+## 10. Phân biệt nhanh `EnumSet` với `EnumMap`
+
+Hai cấu trúc được giới thiệu từ Java 5, nhưng giải quyết hai câu hỏi khác nhau:
+
+| Nhu cầu | Kiểu phù hợp | Ví dụ |
+| --- | --- | --- |
+| “Người dùng **có** quyền nào?” | `EnumSet<Permission>` | `READ`, `EXPORT` |
+| “Mỗi quyền có **giá trị/thuộc tính** nào?” | `EnumMap<Permission, Integer>` | `READ -> 30`, `EXPORT -> 5` |
+
+```java
+import java.util.EnumMap;
+import java.util.EnumSet;
+
+EnumSet<Permission> granted =
+        EnumSet.of(Permission.READ, Permission.EXPORT);
+
+EnumMap<Permission, Integer> accessCounts =
+        new EnumMap<>(Permission.class);
+
+accessCounts.put(Permission.READ, 30);
+accessCounts.put(Permission.EXPORT, 5);
 ```
 
-Các điểm cần quan sát:
+`EnumSet` chỉ ghi nhận **tư cách thành viên** của từng hằng trong tập. `EnumMap` ghi nhận **giá trị gắn với từng khóa enum**. Khi hệ thống chỉ cần một cờ có/không, chọn `EnumSet` giúp mô hình đơn giản hơn.
 
-1. Thứ tự truyền vào factory không thay thứ tự duyệt theo khai báo.
-2. Thêm lại `READ` không tạo phần tử thứ hai.
-3. Tập rỗng và toàn bộ miền có cùng kiểu enum nhưng các thành viên khác nhau.
-4. Bản sao có thể được sửa độc lập về thành viên.
-5. Giao và phần bù làm việc trên tập hằng, không cần thao tác số bit ở mã sử dụng.
-6. Kiểm tra `null` khác với thêm `null`.
-7. Collection rỗng thông thường không cung cấp đủ kiểu enum cho `copyOf`.
-8. For-each quan sát cùng thứ tự tự nhiên đã nêu.
+## 11. Các lỗi thường gặp và cách xử lý
 
-Chương trình không in tên lớp triển khai nội bộ và không truy cập các bit bằng reflection. Những chi tiết đó không cần cho việc sử dụng API đúng.
+| Sai lầm | Hậu quả | Giải pháp |
+| --- | --- | --- |
+| Dùng `EnumSet` để lưu `String` | Không đúng ràng buộc generic, không biên dịch | Định nghĩa enum cho tập giá trị đóng hoặc chọn loại `Set` khác |
+| Gọi `new EnumSet<>()` | Không thể tạo trực tiếp lớp trừu tượng | Dùng `noneOf`, `of`, `allOf`, `copyOf` |
+| `add(null)` | `NullPointerException` | Phân biệt dữ liệu thiếu và quyền cụ thể trước khi thêm |
+| `EnumSet.copyOf(emptyHashSet)` | `IllegalArgumentException` vì không suy ra kiểu enum | Dùng `noneOf(EnumType.class)` rồi `addAll` |
+| Dùng `range` khi các hằng không mang ý nghĩa liên tiếp | Tập có thể chứa quyền không mong muốn | Dùng `of` để liệt kê rõ các hằng |
+| Chia sẻ `EnumSet` mutable không kiểm soát | Mã bên ngoài thay đổi quyền ngoài dự kiến | Sao chép đầu vào và trả bản sao chỉ đọc |
+| Dựa vào `ordinal()` để lưu bitmask trong DB | Đổi thứ tự enum có thể làm dữ liệu cũ được giải mã sai | Lưu định danh ổn định hoặc định nghĩa một giao thức mã hóa độc lập |
+| Dùng chung `EnumSet` mutable trong nhiều luồng | Có thể xảy ra tranh chấp dữ liệu | Dùng bản sao, đồng bộ hoặc thiết kế bất biến |
 
-## 12. Quan hệ với EnumMap và cách chọn
+Đặc biệt với phân quyền, tránh nhầm lẫn giữa `EnumSet.complementOf(granted)` với “quyền mặc định của người dùng”: phần bù trả về **toàn bộ hằng không có trong tập**, không tự hiểu các quy tắc nghiệp vụ. Nếu enum được thêm một quyền mới, tập phần bù có thể thay đổi sau khi ứng dụng được cập nhật.
 
-Trong nhóm collection chuyên dụng cho enum:
+## 12. Bài tập vận dụng
 
-- `EnumSet<E>` mô tả một tập các hằng `E`: có hay không có từng thành viên.
-- `EnumMap<E, V>` ánh xạ mỗi khóa enum sang một giá trị `V`.
+**Bài tập 1 — Đọc mô hình bit.** Cho enum:
 
-Nếu cần một nhóm khả năng đang bật, `EnumSet` diễn đạt đúng hơn một map tự lưu `true/false` cho từng khóa. Nếu cần mỗi chế độ gắn với một cấu hình hoặc kết quả riêng, đó là nhu cầu của map, không phải chỉ một bit thành viên.
+```java
+enum Feature {
+    SEARCH, EXPORT, PRINT, SHARE, ARCHIVE
+}
+```
 
-Không chọn chỉ vì tên hai lớp cùng có chữ “Enum”. Trước hết xác định mô hình cần lưu là tập thành viên hay ánh xạ khóa–giá trị.
+Tập `EnumSet.of(Feature.SEARCH, Feature.SHARE)` sẽ tương ứng với những bit nào trong sơ đồ từ bit 4 đến bit 0? Đáp án gợi ý: `0b01001`; đây chỉ là mô hình bit, không phải cách lưu dữ liệu công khai.
 
-Bài tập:
+**Bài tập 2 — Tập trạng thái.** Tạo `EnumSet<Feature>` chứa `SEARCH` và `PRINT`. Thêm `SHARE`, bỏ `PRINT`, rồi in tập. Sau đó lấy phần bù bằng `complementOf`. Giải thích vì sao các phần tử được in theo thứ tự enum dù đã được thêm theo thứ tự khác.
 
-1. Tạo enum gồm bốn chế độ và vẽ vector bit khái niệm cho một tập chứa hai chế độ.
-2. Thêm các hằng theo thứ tự ngược khai báo rồi quan sát thứ tự for-each.
-3. Phân biệt số phần tử đang chứa với tổng số hằng của kiểu enum khi chọn biểu diễn.
-4. Vì sao enum có hơn 64 hằng vẫn sử dụng được `EnumSet`?
-5. Giải thích khác biệt giữa `noneOf(MyEnum.class)`, `copyOf` một `EnumSet` rỗng và `copyOf` một danh sách rỗng.
-6. Vì sao một trường bit `long` không có nghĩa toàn bộ tập chỉ chiếm 8 byte?
-7. Nếu thêm một hằng enum mới, các thao tác `allOf` và phần bù có thể thay đổi thành viên như thế nào?
-8. Cho một yêu cầu cần số lần xuất hiện của từng hằng. Vì sao một `EnumSet` đơn lẻ không đủ biểu diễn yêu cầu đó?
+**Bài tập 3 — Thiết kế API.** Viết hàm:
 
-## Tài liệu đối chiếu
+```java
+static EnumSet<Feature> copyFeatures(Set<Feature> input) {
+    EnumSet<Feature> result = EnumSet.noneOf(Feature.class);
+    result.addAll(input);
+    return result;
+}
+```
 
-- [Java API — EnumSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/EnumSet.html): tập enum chuyên dụng, vector bit, thứ tự duyệt và hợp đồng phần tử.
-- [OpenJDK 21 — RegularEnumSet](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/util/RegularEnumSet.java): triển khai nội bộ cho miền enum tối đa 64 hằng.
-- [OpenJDK 21 — JumboEnumSet](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/util/JumboEnumSet.java): biểu diễn nhiều từ bit cho miền enum lớn hơn.
-- [Java API — Enum.ordinal](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Enum.html#ordinal()): vị trí hằng trong khai báo enum.
+Hãy giải thích vì sao hàm xử lý được tập đầu vào rỗng, và vì sao chỉnh sửa tập trả về không làm thay đổi tập đầu vào.
+
+**Bài tập 4 — Tìm rủi ro.** Một hệ thống lưu giá trị `1 << feature.ordinal()` vào cơ sở dữ liệu. Sau khi nhà phát triển chèn một hằng mới ở đầu enum, những giá trị lưu trước đó sẽ được hiểu ra sao? Hãy đề xuất một định dạng có mã định danh ổn định.
+
+## 13. Ghi nhớ
+
+- **`EnumSet` là `Set` chuyên cho các hằng của một enum**, phù hợp để biểu diễn quyền, cờ tính năng và tập con trạng thái hữu hạn.
+- **Mô hình biểu diễn theo bit** giải thích tính gọn và tốc độ thao tác: mỗi vị trí gắn với một hằng; OpenJDK thường dùng `long` cho tối đa 64 hằng và `long[]` cho nhiều hơn. Đây là chi tiết triển khai, không phải hợp đồng dữ liệu.
+- `noneOf`, `of`, `allOf`, `range`, `complementOf` và `copyOf` đáp ứng các cách tạo tập phổ biến. Cần cẩn thận với `copyOf` khi đầu vào là collection rỗng không phải `EnumSet`.
+- `EnumSet` không chứa `null`, không chứa phần tử trùng, duyệt theo thứ tự khai báo hằng và có thể thay đổi sau khi tạo.
+- **Sao chép tập** khi cần kiểm soát quyền sở hữu dữ liệu; đồng bộ hoặc dùng ảnh chụp bất biến khi có truy cập từ nhiều luồng.
+- Không dùng `ordinal()` hoặc bitmask nội bộ của `EnumSet` như mã nghiệp vụ lâu dài. Chọn `EnumMap` khi yêu cầu là ánh xạ hằng enum sang một giá trị, không chỉ có/không trong tập.
+

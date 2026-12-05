@@ -856,7 +856,7 @@ Tuy nhiên, chỉ thay count thành distinct là chưa đủ nếu content query
 
 ### 12.3. Phân trang hai bước cho collection
 
-Khi cần Page<Order> và dữ liệu collection:
+Khi cần `Page<Order>` và dữ liệu collection:
 
 1. Query ID của các order duy nhất theo filter, order và pageable.
 2. Query DTO/entity cùng collection cho danh sách ID vừa lấy.

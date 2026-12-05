@@ -1,579 +1,536 @@
 # Hàm toàn phần và hàm bộ phận
 
-Phép nghịch đảo \(x\mapsto1/x\) có một giá trị xác định với mọi số thực khác \(0\), nhưng không có giá trị thực tại \(0\). Một bảng tra cứu có thể chứa tên của một số người dùng và không chứa tên của những người khác. Để mô tả những trường hợp này, cần phân biệt hàm toàn phần với hàm bộ phận.
+Trong toán học và khoa học máy tính, một hàm mô tả cách gán đầu ra cho đầu vào. Khi mô hình hóa một phép tính hoặc một thao tác trong chương trình, cần xác định rõ đầu vào nào được chấp nhận, đầu ra thuộc miền nào và trường hợp nào không tạo ra giá trị. Từ đó xuất hiện hai khái niệm quan trọng: **hàm toàn phần** và **hàm bộ phận**.
 
-Bài học thuộc chương **Hàm số**, trong nền tảng toán học cho khoa học máy tính. Mục tiêu là xác định chính xác miền đầu vào, phần miền thực sự có giá trị và kiểu kết quả. Ta sẽ dùng mô hình tập cặp, xét hợp thành và liên hệ với hợp đồng chương trình, tiền điều kiện và kết quả có thể không có giá trị.
+Hàm toàn phần có một đầu ra xác định cho mọi phần tử trong miền xác định đã công bố. Hàm bộ phận chỉ được định nghĩa trên một phần của tập đầu vào; với các phần tử còn lại, giá trị của hàm không được xác định. Phân biệt hai loại hàm giúp đặc tả chính xác phép toán, kiểm tra điều kiện đầu vào và lập luận về tính đúng đắn của chương trình.
 
-## 1. Hàm luôn có yêu cầu về tính duy nhất
+Bài học thuộc module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, nơi người học dùng ký hiệu và cấu trúc toán học để mô hình hóa dữ liệu, quan hệ và thuật toán. Ta sẽ xem hàm như một quan hệ đặc biệt, xác định điều kiện toàn phần và bộ phận, rồi liên hệ với phép tính và chương trình.
 
-Một hàm gán cho mỗi đầu vào được xác định **đúng một** đầu ra. Điều này khác với quan hệ bất kỳ, nơi một đầu vào có thể liên hệ với nhiều đầu ra.
+## 1. Hàm là một quan hệ có tính duy nhất
 
-Cho hai tập \(A,B\). Đồ thị của một hàm được biểu diễn bằng tập cặp:
-
-\[
-G\subseteq A\times B.
-\]
-
-Điều kiện duy nhất là:
+Cho hai tập hợp \(A\) và \(B\). Một hàm từ \(A\) đến \(B\), ký hiệu:
 
 \[
-\forall a\in A\;\forall b_1,b_2\in B,
-\quad
-((a,b_1)\in G\land(a,b_2)\in G)
-\to b_1=b_2.
+f:A\to B
 \]
 
-Với điều kiện này, mỗi \(a\) có nhiều nhất một đầu ra. Sự khác biệt giữa toàn phần và bộ phận nằm ở việc có bắt buộc **mọi** \(a\in A\) đều có đầu ra hay không.
+là một quy tắc gán cho mỗi phần tử \(a\in A\) đúng một phần tử \(b\in B\). Ta viết \(b=f(a)\).
+
+Có hai yêu cầu độc lập:
+
+1. **Tồn tại đầu ra:** với mỗi \(a\in A\), phải có ít nhất một \(b\in B\) sao cho \(f(a)=b\).
+2. **Đầu ra duy nhất:** với mỗi \(a\in A\), không thể có hai đầu ra khác nhau cùng được gán cho \(a\).
+
+Có thể biểu diễn hàm bằng tập các cặp có thứ tự:
+
+\[
+G_f=\{(a,f(a))\mid a\in A\}\subseteq A\times B
+\]
+
+Tập \(G_f\) được gọi là đồ thị của hàm. Trong ngữ cảnh này, “đồ thị của hàm” là tập cặp đầu vào-đầu ra, không nhất thiết là đường cong vẽ trên mặt phẳng tọa độ.
+
+Nhìn dưới dạng quan hệ, một tập \(G\subseteq A\times B\) là đồ thị của một hàm toàn phần từ \(A\) đến \(B\) khi:
+
+- Mỗi phần tử \(a\in A\) xuất hiện ở vị trí thứ nhất trong ít nhất một cặp.
+- Nếu \((a,b_1)\in G\) và \((a,b_2)\in G\), thì \(b_1=b_2\).
+
+Điều kiện thứ nhất bảo đảm mọi đầu vào đều có kết quả; điều kiện thứ hai bảo đảm kết quả không mơ hồ.
+
+Ví dụ, với \(A=\{1,2,3\}\), \(B=\{a,b,c\}\), tập:
+
+\[
+G=\{(1,a),(2,b),(3,b)\}
+\]
+
+là đồ thị của một hàm toàn phần từ \(A\) đến \(B\). Hai đầu vào 2 và 3 cùng cho đầu ra \(b\) vẫn hợp lệ; hàm yêu cầu mỗi đầu vào có đúng một đầu ra, chứ không yêu cầu các đầu ra phải khác nhau.
+
+Ngược lại:
+
+\[
+G'=\{(1,a),(1,b),(2,c)\}
+\]
+
+không phải đồ thị của một hàm vì đầu vào 1 có hai đầu ra khác nhau và đầu vào 3 không có đầu ra.
 
 ## 2. Hàm toàn phần
 
-Một **hàm toàn phần** từ \(A\) đến \(B\), thường viết:
+Một hàm \(f:A\to B\) là **toàn phần** (total function) khi nó được xác định với mọi phần tử của \(A\). Nói cách khác, miền xác định của hàm bằng toàn bộ tập nguồn:
 
 \[
-f:A\to B,
+\operatorname{dom}(f)=A
 \]
 
-đáp ứng:
+Mỗi đầu vào trong \(A\) có đúng một giá trị đầu ra trong \(B\).
+
+Ví dụ, hàm:
 
 \[
-\boxed{\forall a\in A\;\exists!b\in B,\quad f(a)=b.}
+f:\mathbb{Z}\to\mathbb{Z},\qquad f(n)=2n+1
 \]
 
-Dấu \(\exists!\) nghĩa là tồn tại duy nhất.
+là toàn phần vì với mọi số nguyên \(n\), biểu thức \(2n+1\) đều xác định và là một số nguyên.
 
-Có hai phần:
-
-1. Tồn tại đầu ra cho mọi đầu vào thuộc \(A\).
-2. Đầu ra ấy là duy nhất.
-
-Trong toán học cơ bản, từ “hàm” viết với ký hiệu \(A\to B\) thường đã mang nghĩa toàn phần trên miền \(A\) được khai báo.
-
-### Ví dụ
+Một ví dụ khác:
 
 \[
-f:\mathbb Z\to\mathbb Z,
-\qquad f(n)=n+1
+g:\mathbb{R}\to\mathbb{R},\qquad g(x)=x^2
 \]
 
-là toàn phần: mọi số nguyên \(n\) có đúng một số nguyên \(n+1\).
+cũng là toàn phần. Mọi số thực đều có bình phương là một số thực.
+
+### 2.1. Tập nguồn và tập đích phải được công bố rõ
+
+Ký hiệu \(f:A\to B\) không chỉ cho biết công thức tính. Nó còn khẳng định mọi phần tử của \(A\) đều được nhận làm đầu vào và mọi giá trị trả về đều thuộc \(B\).
+
+Chẳng hạn:
 
 \[
-s:\mathbb R\to\mathbb R,
-\qquad s(x)=x^2
+f:\mathbb{Z}\to\mathbb{Z},\qquad f(n)=n^2
 \]
 
-cũng toàn phần trên \(\mathbb R\), dù không nhận giá trị âm.
+là toàn phần. Nếu đổi tập đích thành tập số nguyên âm:
 
-Tính toàn phần nói về **đầu vào**, không yêu cầu mọi giá trị của tập đích đều được sử dụng.
+\[
+f:\mathbb{Z}\to\mathbb{Z}_{<0},\qquad f(n)=n^2
+\]
+
+thì cách khai báo này không xác định một hàm từ \(\mathbb{Z}\) đến \(\mathbb{Z}_{<0}\), vì bình phương không thuộc tập số nguyên âm.
+
+Vì vậy, khi kiểm tra một hàm toàn phần, phải xác minh cả hai điều:
+
+- Công thức có xác định với mọi đầu vào thuộc \(A\) hay không?
+- Giá trị thu được có luôn thuộc tập đích \(B\) hay không?
+
+Một công thức có thể tính được nhưng không phải là hàm từ tập nguồn đến tập đích đã khai báo nếu kết quả nằm ngoài tập đích.
+
+### 2.2. Toàn phần không có nghĩa là phủ hết tập đích
+
+Hàm toàn phần yêu cầu mọi đầu vào đều có đầu ra. Nó không yêu cầu mọi phần tử của tập đích đều được đạt tới.
+
+Với:
+
+\[
+f:\mathbb{Z}\to\mathbb{Z},\qquad f(n)=n^2
+\]
+
+hàm được xác định cho mọi số nguyên, nhưng không có đầu ra âm. Ảnh của hàm là:
+
+\[
+\operatorname{Im}(f)=\{0,1,4,9,16,\ldots\}
+\]
+
+Đây chỉ là một tập con của \(\mathbb{Z}\). Hàm toàn phần có thể không toàn ánh; tính toàn phần và tính toàn ánh là hai thuộc tính khác nhau.
+
+Cũng cần phân biệt toàn phần với đơn ánh. Hàm \(f(n)=n^2\) trên \(\mathbb{Z}\) không đơn ánh vì \(f(2)=f(-2)=4\), nhưng vẫn là hàm toàn phần.
 
 ## 3. Hàm bộ phận
 
-Một **hàm bộ phận** từ \(A\) đến \(B\), ký hiệu trong bài:
+Một **hàm bộ phận** (partial function) từ \(A\) đến \(B\) chỉ được định nghĩa trên một tập con \(D\subseteq A\). Ta thường ký hiệu:
 
 \[
-f:A\rightharpoonup B,
+f:A\rightharpoonup B
 \]
 
-chỉ cần mỗi \(a\in A\) có nhiều nhất một đầu ra. Hàm có thể chưa được xác định tại một số phần tử của \(A\).
-
-Tập các đầu vào thực sự có giá trị được gọi là miền xác định thực sự:
+Tập \(D\) được gọi là miền xác định thực sự (domain of definition) của hàm bộ phận và được ký hiệu là \(D_f\). Cụ thể:
 
 \[
-\boxed{dom(f)=\{a\in A\mid f(a)\text{ được xác định}\}.}
+D_f=\{a\in A\mid \exists b\in B,\ (a,b)\in G_f\}\subseteq A
 \]
 
-Ta có:
+Với mọi \(a\in D_f\), hàm gán đúng một giá trị \(f(a)\in B\). Với \(a\in A\setminus D_f\), giá trị \(f(a)\) không được định nghĩa.
+
+Đồ thị của hàm bộ phận vẫn là một tập cặp:
 
 \[
-dom(f)\subseteq A.
+G_f=\{(a,b)\in A\times B\mid b=f(a)\text{ được xác định}\}
 \]
 
-Có thể xem một hàm bộ phận là một cặp dữ liệu:
+Điều kiện duy nhất vẫn phải được giữ: một đầu vào không thể có hai đầu ra khác nhau. Khác biệt so với hàm toàn phần là có thể có đầu vào trong \(A\) không xuất hiện trong bất kỳ cặp nào của đồ thị.
 
-- Một tập \(D\subseteq A\).
-- Một hàm toàn phần \(D\to B\).
-
-Ở đây \(D=dom(f)\). Ngoài \(D\), hàm không có giá trị trong mô hình đang xét.
-
-### 3.1. Hàm toàn phần là trường hợp đặc biệt
-
-Theo quy ước này, khái niệm hàm bộ phận cho phép cả trường hợp \(dom(f)=A\). Khi đó hàm là toàn phần.
-
-Nếu muốn nói hàm thực sự thiếu giá trị tại ít nhất một đầu vào, cần nêu:
+Ví dụ, xét quy tắc:
 
 \[
-dom(f)\subsetneq A.
+f:\mathbb{R}\rightharpoonup\mathbb{R},\qquad f(x)=\frac{1}{x}
 \]
 
-Vì vậy, không nên mặc nhiên đọc “hàm bộ phận” là “chắc chắn không toàn phần” nếu tài liệu không nói rõ quy ước.
-
-### 3.2. Ký hiệu giá trị có hoặc không được xác định
-
-Có thể viết bằng lời:
-
-- \(f(a)\) được xác định khi \(a\in dom(f)\).
-- \(f(a)\) không được xác định khi \(a\notin dom(f)\).
-
-Giá trị không xác định không phải một phần tử bí mật của \(B\). Muốn dùng một ký hiệu như `None` làm kết quả, phải đưa nó vào mô hình đầu ra một cách rõ ràng.
-
-## 4. Các ví dụ cơ bản
-
-### 4.1. Nghịch đảo trên số thực
+Quy tắc này không xác định tại \(x=0\), nên miền xác định thực sự là:
 
 \[
-f:\mathbb R\rightharpoonup\mathbb R,
-\qquad f(x)=\frac1x.
+D_f=\mathbb{R}\setminus\{0\}
 \]
 
-Miền xác định thực sự:
+Với mọi \(x\ne0\), có đúng một giá trị \(1/x\). Do đó đây là hàm bộ phận từ \(\mathbb{R}\) đến \(\mathbb{R}\).
+
+Nếu khai báo miền nguồn ngay từ đầu là \(\mathbb{R}\setminus\{0\}\), ta có thể viết:
 
 \[
-dom(f)=\mathbb R\setminus\{0\}.
+f:\mathbb{R}\setminus\{0\}\to\mathbb{R},\qquad f(x)=\frac{1}{x}
 \]
 
-Tại \(x=0\), không có giá trị thực nào là kết quả của \(1/0\).
+Khi đó cùng quy tắc tính trở thành hàm toàn phần trên miền nguồn đã thu hẹp. Việc một hàm là toàn phần hay bộ phận phụ thuộc vào tập nguồn được công bố, không chỉ phụ thuộc vào hình thức công thức.
 
-Nếu thay miền xuất phát bằng tập những số thực khác \(0\), ta có hàm toàn phần:
+### 3.1. Ví dụ căn bậc hai
+
+Quy tắc lấy căn bậc hai thực trong miền số thực:
 
 \[
-f:\mathbb R\setminus\{0\}\to\mathbb R.
+s:\mathbb{R}\rightharpoonup\mathbb{R},\qquad s(x)=\sqrt{x}
 \]
 
-Cùng quy tắc tính nhưng hai cách khai báo miền dẫn đến cách phân loại khác nhau.
-
-### 4.2. Căn bậc hai thực không âm
-
-Xét:
+chỉ xác định với \(x\ge0\). Vì vậy:
 
 \[
-g:\mathbb R\rightharpoonup\mathbb R,
-\qquad g(x)=\sqrt{x},
+D_s=[0,+\infty)
 \]
 
-với \(\sqrt{x}\) là căn bậc hai không âm. Khi ấy:
+Nếu chọn tập nguồn là \([0,+\infty)\) và tập đích cũng là \([0,+\infty)\), ta có thể viết:
 
 \[
-dom(g)=[0,\infty).
+s:[0,+\infty)\to[0,+\infty)
 \]
 
-Việc chọn căn không âm bảo đảm tính duy nhất. Nếu chỉ dùng điều kiện \(y^2=x\) để tạo tập cặp, một \(x>0\) có hai giá trị \(y\), nên quan hệ đó chưa là một hàm nếu không có thêm quy tắc chọn.
+và \(s(x)=\sqrt{x}\) là hàm toàn phần theo khai báo mới.
 
-### 4.3. Tra cứu trong bảng hữu hạn
+Cùng một quy tắc tính có thể được mô tả là hàm bộ phận trên một tập nguồn rộng hoặc hàm toàn phần trên một tập nguồn đã giới hạn phù hợp.
 
-Giả sử tập mã người dùng là \(A=\{u_1,u_2,u_3\}\), nhưng bảng chỉ chứa:
+### 3.2. Ví dụ phép chia số nguyên
+
+Cho hai đầu vào là các số nguyên \(a,b\). Quy tắc:
 
 \[
-f=\{(u_1,\text{An}),(u_3,\text{Chi})\}.
+q(a,b)=\frac{a}{b}
 \]
 
-Đây là hàm bộ phận từ \(A\) đến tập tên, với:
+không xác định trong số học thông thường khi \(b=0\). Nếu muốn mô hình hóa phép chia, có thể chọn miền:
 
 \[
-dom(f)=\{u_1,u_3\}.
+D_q=\{(a,b)\in\mathbb{Z}\times\mathbb{Z}\mid b\ne0\}
 \]
 
-Tại \(u_2\), chưa có tên được gán trong hàm này.
-
-### 4.4. Truy cập phần tử theo chỉ số
-
-Với một mảng cố định \(A\) có độ dài \(n\), phép lấy phần tử theo chỉ số nguyên có miền thực sự:
+Nếu tập đích là \(\mathbb{Q}\), phép chia:
 
 \[
-\{0,1,\ldots,n-1\}.
+q:D_q\to\mathbb{Q},\qquad q(a,b)=\frac{a}{b}
 \]
 
-Nếu miền khai báo là toàn \(\mathbb Z\), đây là hàm bộ phận. Nếu miền khai báo chỉ gồm các chỉ số hợp lệ, phép lấy phần tử là toàn phần trên miền ấy.
+là toàn phần trên \(D_q\). Nếu xem tập nguồn là toàn bộ \(\mathbb{Z}\times\mathbb{Z}\), quy tắc chia cho 0 sẽ tạo ra một hàm bộ phận.
 
-## 5. Miền khai báo, miền xác định và tập giá trị
+Ví dụ này cho thấy cần tách rõ miền nguồn của phép toán và điều kiện mà công thức có nghĩa.
 
-Với \(f:A\rightharpoonup B\), cần phân biệt:
+## 4. So sánh hàm toàn phần và hàm bộ phận
 
-| Thành phần | Ý nghĩa |
-|---|---|
-| \(A\) | Miền đầu vào được khai báo hoặc đang xét |
-| \(dom(f)\) | Các đầu vào thực sự có giá trị |
-| \(B\) | Tập đích |
-| \(ran(f)\) | Các giá trị đầu ra thực sự được nhận |
+| Tiêu chí | Hàm toàn phần \(f:A\to B\) | Hàm bộ phận \(f:A\rightharpoonup B\) |
+|---|---|---|
+| Miền xác định | Bằng toàn bộ \(A\) | Là một tập con \(D_f\subseteq A\) |
+| Đầu ra với mỗi phần tử trong miền xác định | Có đúng một đầu ra | Có đúng một đầu ra |
+| Đầu vào ngoài miền xác định | Không có vì miền bằng \(A\) | Hàm không được định nghĩa tại đó |
+| Đồ thị quan hệ | Mỗi \(a\in A\) xuất hiện đúng một lần ở vị trí đầu | Mỗi \(a\in D_f\) xuất hiện đúng một lần; phần tử ngoài \(D_f\) không xuất hiện |
+| Ví dụ | \(f(n)=2n+1\) trên \(\mathbb{Z}\) | \(g(x)=1/x\) trên \(\mathbb{R}\) |
 
-Định nghĩa:
+Điểm chung quan trọng: cả hai đều có tính duy nhất của đầu ra. Một quan hệ cho phép cùng đầu vào liên hệ với nhiều đầu ra khác nhau không phải hàm, dù nó có thể được gọi là quan hệ hai ngôi.
+
+## 5. Miền xác định, tập đích và ảnh của hàm
+
+Ba khái niệm này cần được phân biệt:
+
+- **Tập nguồn** \(A\): tập đầu vào được công bố trong kiểu của hàm.
+- **Tập đích** \(B\): tập mà mọi giá trị đầu ra phải thuộc.
+- **Ảnh** \(\operatorname{Im}(f)\): tập các giá trị thực sự được hàm tạo ra.
+
+Với hàm toàn phần \(f:A\to B\):
 
 \[
-ran(f)=\{b\in B\mid\exists a\in dom(f),\ f(a)=b\}.
+\operatorname{Im}(f)=\{f(a)\mid a\in A\}\subseteq B
 \]
 
-Luôn có:
+Với hàm bộ phận có miền xác định \(D_f\subseteq A\):
 
 \[
-dom(f)\subseteq A,
-\qquad
-ran(f)\subseteq B.
+\operatorname{Im}(f)=\{f(a)\mid a\in D_f\}\subseteq B
 \]
 
-Hàm toàn phần khi \(dom(f)=A\). Điều đó không ép \(ran(f)=B\).
+Ví dụ, hàm toàn phần \(f:\mathbb{Z}\to\mathbb{Z}\), \(f(n)=2n\) có ảnh là tập các số nguyên chẵn. Tập đích là toàn bộ \(\mathbb{Z}\), nhưng ảnh không bao gồm số nguyên lẻ.
 
-### 5.1. Toàn phần không phải toàn ánh
+Với hàm bộ phận \(g:\mathbb{R}\rightharpoonup\mathbb{R}\), \(g(x)=1/x\), miền xác định là \(\mathbb{R}\setminus\{0\}\). Ảnh của hàm cũng là \(\mathbb{R}\setminus\{0\}\), vì mọi số thực khác 0 đều có thể viết thành \(1/x\) với một \(x\ne0\).
 
-Hàm \(s:\mathbb Z\to\mathbb Z\), \(s(n)=n^2\), toàn phần nhưng không toàn ánh vì không có đầu vào nào cho giá trị \(-1\).
+Không nên dùng từ “miền giá trị” mà không xác định đang nói đến tập đích hay ảnh, vì hai tập này có thể khác nhau.
 
-Ngược lại, hàm bộ phận từ \(\{a,b\}\) đến \(\{0\}\) chỉ có cặp \((a,0)\) đã nhận mọi giá trị của tập đích, nhưng vẫn thiếu giá trị tại \(b\).
+## 6. Kiểm tra một quan hệ có phải hàm hay không
 
-Hai tính chất trả lời hai câu hỏi khác nhau: có giá trị cho mọi đầu vào không, và có đạt mọi đầu ra trong tập đích không?
-
-### 5.2. Nhiều đầu vào có thể có cùng đầu ra
-
-Tính duy nhất của hàm nói rằng một đầu vào không có hai đầu ra khác nhau. Nó không cấm hai đầu vào khác nhau cùng cho một giá trị.
-
-Tập cặp \(\{(1,a),(2,a)\}\) có thể biểu diễn hàm toàn phần từ \(\{1,2\}\) đến \(\{a,b\}\). Tập \(\{(1,a),(1,b)\}\), với \(a\ne b\), không biểu diễn ngay cả một hàm bộ phận.
-
-## 6. Thu hẹp miền và mở rộng hàm
-
-### 6.1. Thu hẹp miền để được hàm toàn phần
-
-Nếu \(f:A\rightharpoonup B\), xét chính quy tắc ấy với miền \(dom(f)\). Khi đó ta có hàm toàn phần:
+Cho \(R\subseteq A\times B\). Để xác định \(R\) là đồ thị của hàm toàn phần từ \(A\) đến \(B\), cần kiểm tra:
 
 \[
-f:dom(f)\to B.
+\forall a\in A,\ \exists!b\in B:\ (a,b)\in R
 \]
 
-Ví dụ, phép nghịch đảo là toàn phần trên \(\mathbb R\setminus\{0\}\).
+Ký hiệu \(\exists!b\) nghĩa là tồn tại duy nhất một \(b\) thỏa mãn điều kiện.
 
-Đây là cách diễn đạt bằng tiền điều kiện: chỉ nhận những đầu vào bảo đảm phép tính có nghĩa.
-
-### 6.2. Mở rộng hàm là một quyết định mới
-
-Có thể thử bổ sung giá trị ở những điểm còn thiếu, nhưng đó là một hàm mở rộng, cần quy tắc mới.
-
-Ví dụ, định nghĩa:
+Để \(R\) là đồ thị của hàm bộ phận từ \(A\) đến \(B\), cần kiểm tra:
 
 \[
-\tilde f(x)=
-\begin{cases}
-1/x,&x\ne0,\\
-0,&x=0
-\end{cases}
+\forall a\in A,\quad
+\text{có nhiều nhất một }b\in B\text{ sao cho }(a,b)\in R
 \]
 
-tạo một hàm toàn phần \(\mathbb R\to\mathbb R\). Nhưng \(\tilde f(0)=0\) không làm đẳng thức \(1/0=0\) trở nên đúng. Ta đã thêm một nhánh định nghĩa mới.
+Miền xác định thực sự là tập các \(a\in A\) có ít nhất một cặp trong \(R\).
 
-Nói chung, việc có thể mở rộng vào cùng tập đích còn phụ thuộc tập đích có phần tử để gán hay không. Không nên xem việc điền giá trị là một phép biến đổi tự động không thay đổi đặc tả.
-
-## 7. Rút gọn biểu thức không được làm mất miền xác định
-
-Xét hàm bộ phận:
+Ví dụ, cho:
 
 \[
-f:\mathbb R\rightharpoonup\mathbb R,
-\qquad
-f(x)=\frac{x^2-1}{x-1}.
+A=\{1,2,3\},\qquad B=\{a,b,c\}
 \]
 
-Ta có:
+và:
 
 \[
-dom(f)=\mathbb R\setminus\{1\}.
+R=\{(1,a),(2,b)\}
 \]
 
-Với \(x\ne1\):
+Đây là đồ thị của một hàm bộ phận với miền xác định \(\{1,2\}\). Nó không phải hàm toàn phần từ \(A\) đến \(B\), vì đầu vào 3 chưa có đầu ra.
+
+Nếu thêm \((3,c)\), ta được một hàm toàn phần. Nếu thay bằng:
 
 \[
-\frac{x^2-1}{x-1}
-=\frac{(x-1)(x+1)}{x-1}
-=x+1.
+R'=\{(1,a),(1,b),(2,c)\}
 \]
 
-Nhưng hàm toàn phần \(g(x)=x+1\) trên \(\mathbb R\) không phải đúng cùng một hàm bộ phận: \(g(1)=2\), còn \(f(1)\) không xác định.
+thì \(R'\) không phải đồ thị của hàm bộ phận, vì đầu vào 1 có hai đầu ra khác nhau.
 
-Ta có:
+Quy trình kiểm tra nên tách hai câu hỏi: có đầu ra hay không và có nhiều hơn một đầu ra hay không. Hàm toàn phần phải đạt cả hai với mọi đầu vào; hàm bộ phận chỉ yêu cầu tính duy nhất ở những đầu vào thuộc miền xác định.
+
+## 7. Biến một hàm bộ phận thành hàm toàn phần
+
+Có hai cách thường gặp, tùy mục tiêu mô hình hóa.
+
+### 7.1. Thu hẹp tập nguồn
+
+Nếu một quy tắc chỉ có nghĩa trên tập con \(D\subseteq A\), ta có thể khai báo hàm với tập nguồn chính là \(D\):
 
 \[
-f(x)=g(x)\quad\text{với mọi }x\in dom(f),
+f:D\to B
 \]
 
-và \(g\) là một mở rộng của \(f\).
+Nếu quy tắc được xác định tại mọi phần tử của \(D\), nó là hàm toàn phần trên miền đã thu hẹp.
 
-Khi so sánh hai hàm bộ phận có cùng miền khai báo và tập đích, cần cả hai điều kiện:
+Ví dụ, \(f(x)=1/x\) là hàm toàn phần:
 
 \[
-dom(f)=dom(g),
+f:\mathbb{R}\setminus\{0\}\to\mathbb{R}
 \]
+
+Cách này thích hợp khi đầu vào không hợp lệ nằm ngoài phạm vi mà ứng dụng cho phép.
+
+### 7.2. Mở rộng tập đích để biểu diễn trường hợp không có kết quả
+
+Trong lập trình, đôi khi ta muốn một thao tác luôn trả về một giá trị, kể cả khi phép tính không cho kết quả. Có thể mở rộng tập đích bằng một kiểu biểu diễn trường hợp thiếu kết quả.
+
+Ví dụ, thay vì mô tả phép tra cứu bộ phận:
 
 \[
-\forall x\in dom(f),\quad f(x)=g(x).
+lookup:Key\rightharpoonup Value
 \]
 
-Chỉ bằng nhau tại nơi cả hai có nghĩa chưa bảo đảm chúng là cùng hàm bộ phận.
-
-## 8. Hợp thành hàm bộ phận
-
-Cho:
+ta có thể định nghĩa hàm toàn phần:
 
 \[
-f:A\rightharpoonup B,
-\qquad
- g:B\rightharpoonup C.
+lookupOption:Key\to Option(Value)
 \]
 
-Định nghĩa:
+Trong đó:
+
+- \(Some(v)\) biểu thị tìm thấy giá trị \(v\).
+- \(None\) biểu thị không có kết quả.
+
+Minh họa:
+
+~~~text
+function lookup(key):
+    if key exists:
+        return Some(value)
+    else:
+        return None
+~~~
+
+Với cách thiết kế này, mọi khóa đều nhận một kết quả thuộc kiểu Option, nhưng kết quả đó có thể là Some hoặc None. Việc không tìm thấy được biểu diễn thành một giá trị rõ ràng thay vì để hàm không xác định.
+
+Cách làm tương tự xuất hiện với các kiểu Optional, Maybe, Option, kiểu kết quả Result hoặc các kiểu dữ liệu đại diện cho thành công và thất bại. Một hàm trả về Result<Value, Error> vẫn có thể là hàm toàn phần nếu mọi đầu vào đều tạo ra đúng một giá trị Result, kể cả khi giá trị đó mô tả lỗi.
+
+Cần phân biệt hàm toán học bộ phận với một hàm chương trình có thể ném ngoại lệ hoặc không kết thúc. Ngoại lệ, lỗi và không kết thúc là hành vi thực thi; để mô hình hóa chúng chính xác, cần xác định rõ kiểu kết quả và ngữ nghĩa của chương trình.
+
+## 8. Hạn chế miền và mở rộng hàm
+
+Cho hàm \(f:A\to B\) và một tập con \(C\subseteq A\). **Hạn chế** của \(f\) trên \(C\), ký hiệu \(f|_C\), là hàm chỉ giữ lại đầu vào thuộc \(C\):
 
 \[
-(g\circ f)(a)=g(f(a))
+f|_C:C\to B,\qquad f|_C(x)=f(x)
 \]
 
-chỉ khi cả hai bước đều có nghĩa. Vì vậy:
+Nếu \(f\) là hàm toàn phần trên \(A\), thì \(f|_C\) là hàm toàn phần trên \(C\). Nếu \(f\) là hàm bộ phận trên \(A\) với miền xác định \(D_f\), thì miền xác định của hạn chế là \(C\cap D_f\).
+
+Ví dụ, hàm \(f:\mathbb{Z}\to\mathbb{Z}\), \(f(n)=n^2\) có thể được hạn chế trên tập số nguyên dương:
 
 \[
-\boxed{
-dom(g\circ f)
-=\{a\in dom(f)\mid f(a)\in dom(g)\}.
-}
+f|_{\mathbb{Z}_{>0}}:\mathbb{Z}_{>0}\to\mathbb{Z}_{\ge0}
 \]
 
-Có hai điều kiện:
+Một hàm \(g:C\to B\) được gọi là mở rộng của \(f:D\to B\) khi \(D\subseteq C\) và \(g(x)=f(x)\) với mọi \(x\in D\). Hàm mở rộng phải giữ nguyên giá trị trên miền cũ; các giá trị mới chỉ được bổ sung cho đầu vào ngoài miền cũ.
 
-1. \(f(a)\) được xác định.
-2. Giá trị ấy nằm trong miền thực sự xác định của \(g\).
+Ví dụ, quy tắc \(1/x\) trên \(\mathbb{R}\setminus\{0\}\) không thể được mở rộng thành hàm \(\mathbb{R}\to\mathbb{R}\) bằng cách chỉ chọn một giá trị tùy ý tại 0 mà vẫn giữ nguyên ý nghĩa phép chia nghịch đảo thông thường. Nếu cần một hàm toàn phần, phải thay đổi mô hình hoặc tập đích, chẳng hạn dùng kiểu kết quả có biểu diễn trường hợp không xác định.
 
-### Ví dụ
+## 9. Hợp thành của các hàm bộ phận
 
-Lấy:
+Với hai hàm toàn phần:
 
 \[
-f(x)=1/x,
-\qquad g(y)=\sqrt y,
+f:A\to B,\qquad g:B\to C
 \]
 
-đều được xét như hàm bộ phận từ \(\mathbb R\) đến \(\mathbb R\). Khi đó:
+hợp thành \(g\circ f:A\to C\) được xác định bởi:
 
 \[
-(g\circ f)(x)=\sqrt{1/x}.
+(g\circ f)(x)=g(f(x))
 \]
 
-Cần \(x\ne0\) và \(1/x\ge0\), tương đương \(x>0\). Vậy:
+Vì \(f\) luôn trả về phần tử của \(B\), và \(g\) được định nghĩa trên toàn bộ \(B\), hợp thành cũng toàn phần trên \(A\).
+
+Với hàm bộ phận, cần kiểm tra thêm miền xác định. Giả sử:
 
 \[
-dom(g\circ f)=(0,\infty).
+f:A\rightharpoonup B,\qquad
+g:B\rightharpoonup C
 \]
 
-Chỉ kiểm tra miền của \(f\) sẽ bỏ sót các đầu vào âm mà bước căn bậc hai không xử lý được trong số thực.
+có các miền xác định \(D_f\subseteq A\) và \(D_g\subseteq B\). Hợp thành chỉ xác định tại những \(x\) mà:
 
-### 8.1. Hai hàm toàn phần hợp thành thành hàm toàn phần
+1. \(f(x)\) được xác định, tức \(x\in D_f\).
+2. Giá trị \(f(x)\) thuộc miền xác định của \(g\), tức \(f(x)\in D_g\).
 
-Nếu \(f:A\to B\), \(g:B\to C\) đều toàn phần, thì với mọi \(a\in A\), \(f(a)\in B\) và \(g\) xác định tại giá trị đó. Do đó \(g\circ f:A\to C\) toàn phần.
-
-Chiều ngược lại không buộc \(g\) toàn phần trên toàn \(B\). Hàm \(g\) có thể chưa xác định tại những phần tử mà \(f\) không bao giờ nhận làm giá trị.
-
-## 9. Biểu diễn việc không có giá trị bằng một kiểu kết quả
-
-Có thể mô hình hóa một hàm bộ phận bằng hàm toàn phần trả kết quả có gắn nhãn:
+Do đó:
 
 \[
-Option(B)=\{None\}\cup\{Some(b)\mid b\in B\}.
+D_{g\circ f}=
+\{x\in D_f\mid f(x)\in D_g\}
 \]
 
-Các nhãn được hiểu là phân biệt: `None` khác mọi `Some(b)`.
-
-Từ \(f:A\rightharpoonup B\), định nghĩa:
+Ví dụ, đặt:
 
 \[
-\widehat f:A\to Option(B),
+f:\mathbb{R}\to\mathbb{R},\quad f(x)=x-2
 \]
+
+và:
 
 \[
-\widehat f(a)=
-\begin{cases}
-Some(f(a)),&a\in dom(f),\\
-None,&a\notin dom(f).
-\end{cases}
+g:\mathbb{R}\rightharpoonup\mathbb{R},\quad g(y)=\frac{1}{y}
 \]
 
-Đây là hàm toàn phần theo định nghĩa tập hợp, vì mỗi đầu vào được gán một kết quả trong tập đích mới.
-
-### Ví dụ tra cứu
-
-```text
-function lookup_name(user_id):
-    if user_id is in stored_names:
-        return Some(stored_names[user_id])
-    return None
-```
-
-Hàm trả một kết quả cho mọi mã người dùng trong miền đã khai báo, nhưng kết quả không luôn là một tên. Tập đích là kiểu có thể không có tên.
-
-### 9.1. Tránh nhầm một giá trị hợp lệ với dấu hiệu không có kết quả
-
-Nếu \(0\) là kết quả hợp lệ, dùng \(0\) để biểu thị cả thất bại sẽ mất phân biệt. Một kiểu kết quả có nhãn giữ rõ hai tình huống:
+Hàm \(f\) toàn phần trên \(\mathbb{R}\), còn \(g\) không xác định tại 0. Vì vậy:
 
 \[
-Some(0)\ne None.
+(g\circ f)(x)=\frac{1}{x-2}
 \]
 
-Tương tự, `Some(empty_set)` khác `None`: một trường hợp có kết quả là tập rỗng, trường hợp kia không có giá trị theo hợp đồng.
+chỉ xác định khi \(x\ne2\). Miền xác định của hợp thành là \(\mathbb{R}\setminus\{2\}\).
 
-### 9.2. Mô tả toán học không tự cung cấp thuật toán kết thúc
+Một lỗi thường gặp là chỉ kiểm tra \(f(x)\) có xác định hay không mà quên kiểm tra đầu ra đó có nằm trong miền xác định của \(g\) hay không.
 
-Công thức của \(\widehat f\) mô tả một hàm toàn phần về mặt tập hợp. Muốn có chương trình thực thi công thức này, còn phải có cách xác định nhánh phù hợp và tính kết quả trong thời gian hữu hạn với mọi đầu vào.
+## 10. Hàm toàn phần và bộ phận trong chương trình
 
-Với tra cứu hữu hạn hoặc kiểm tra mẫu số khác \(0\), các điều kiện có thể được quyết định trực tiếp. Với một chương trình có thể chạy mãi, không thể chỉ viết thêm nhánh `None` bằng lời rồi coi như đã chứng minh chương trình mới kết thúc.
+Một hàm chương trình có thể được xem như một mô hình toán học, nhưng cần phân biệt hợp đồng đầu vào, kết quả và hành vi thực thi.
 
-## 10. Không xác định, lỗi và không kết thúc cần được mô hình hóa rõ
+### 10.1. Phép tính có điều kiện đầu vào
 
-Trong toán học, “\(f(a)\) không xác định” nghĩa là hàm bộ phận không gán phần tử nào của tập đích tại \(a\). Trong chương trình, việc không có kết quả bình thường có thể xuất hiện dưới nhiều hình thức:
-
-- Đầu vào vi phạm tiền điều kiện.
-- Phép tính phát sinh lỗi.
-- Chương trình không kết thúc.
-
-Những hành vi này không giống nhau về thực thi. Một mô hình chỉ ghi quan hệ đầu vào–đầu ra bình thường có thể bỏ qua các khác biệt ấy; nếu bài toán cần phân biệt, phải đưa chúng vào đặc tả.
-
-Có thể dùng kiểu kết quả phân nhánh:
+Xét hàm tính trung bình:
 
 \[
-Result(B,E)=\{Success(b)\mid b\in B\}
-\cup\{Error(e)\mid e\in E\}.
+avg(S)=\frac{\sum_{x\in S}x}{|S|}
 \]
 
-Một chương trình kết thúc và trả đúng một nhánh `Success` hoặc `Error` cho mọi đầu vào có thể được mô hình hóa bằng hàm toàn phần vào tập đích mới. Điều đó không có nghĩa mọi đầu vào đều thành công.
+Nếu \(S\) là tập số thực hữu hạn, công thức không xác định khi \(S=\varnothing\) vì mẫu số bằng 0. Có thể mô hình hóa theo hai cách:
 
-Tính toàn phần là sự xác định trên miền được khai báo, không phải lời khẳng định mọi kết quả đều thuộc nhánh thành công của nghiệp vụ.
+- Chỉ cho phép đầu vào là tập hữu hạn không rỗng. Khi đó hàm trung bình là toàn phần trên miền đầu vào đã giới hạn.
+- Cho phép mọi tập hữu hạn, nhưng định nghĩa hàm bộ phận với miền xác định là các tập không rỗng.
 
-## 11. Tiền điều kiện và tính toàn phần tương đối với miền
+Trong chương trình, một lựa chọn khác là trả về None khi tập rỗng. Khi đó thao tác có thể được mô hình hóa thành hàm toàn phần trả về kiểu tùy chọn.
 
-Xét phép chia hai số thực:
+### 10.2. Tra cứu phần tử trong mảng
+
+Một thao tác truy cập phần tử mảng theo chỉ số thường có điều kiện:
 
 \[
-div(a,b)=a/b.
+0\le i<n
 \]
 
-Nếu miền đầu vào là \(\mathbb R\times\mathbb R\), đây là hàm bộ phận với miền thực sự:
+nếu mảng có \(n\) phần tử và chỉ số bắt đầu từ 0. Nếu mô hình hóa thao tác đọc phần tử là:
 
 \[
-D=\{(a,b)\in\mathbb R^2\mid b\ne0\}.
+read:Array\times\mathbb{Z}\rightharpoonup Element
 \]
 
-Có hai hợp đồng tự nhiên:
+thì hàm bộ phận chỉ xác định trên các cặp mảng-chỉ số hợp lệ.
 
-1. Hàm toàn phần \(D\to\mathbb R\), với tiền điều kiện mẫu khác \(0\).
-2. Hàm toàn phần \(\mathbb R^2\to Result(\mathbb R,E)\), trả kết quả thành công hoặc lỗi có nhãn.
+Một API có thể thay bằng kết quả tường minh:
 
-Hai hợp đồng có miền hoặc tập đích khác nhau. Không nên chỉ ghi một công thức chia rồi để người đọc tự đoán cách xử lý \(b=0\).
+~~~text
+read(array, index) -> Option<Element>
+~~~
 
-Tương tự, một hàm được gọi là “toàn phần trên đầu vào hợp lệ” phải nêu rõ tập đầu vào hợp lệ. Nếu không, khẳng định dễ che mất chính điều kiện giới hạn miền.
+Khi đó mọi cặp đầu vào đều nhận một giá trị Option: Some(element) nếu chỉ số hợp lệ, None nếu chỉ số không hợp lệ.
 
-## 12. Liên hệ với đệ quy và chứng minh kết thúc
+### 10.3. Tính kết thúc và hàm bộ phận trong lý thuyết tính toán
 
-Xét mã giả trên số nguyên toán học:
+Trong lý thuyết tính toán, một chương trình có thể được xem là tính một hàm bộ phận nếu nó trả về giá trị trên một số đầu vào và không trả về giá trị trên những đầu vào khác. Trường hợp không trả về có thể do chương trình không kết thúc.
 
-```text
-function factorial(n):
-    if n == 0:
-        return 1
-    return n * factorial(n - 1)
-```
+Điều này khác với một hàm bộ phận trong mô hình toán học trừu tượng, nơi ta chỉ xác định rõ tập đầu vào mà hàm có giá trị. Khi thiết kế phần mềm, cần mô tả rõ đầu vào ngoài miền sẽ bị từ chối, tạo lỗi, trả về giá trị thiếu hay có thể không kết thúc. Những hành vi này không nên bị gộp thành một khái niệm mơ hồ.
 
-Trên miền \(\mathbb N=\{0,1,2,\ldots\}\), mỗi lời gọi giảm \(n\) một đơn vị và đến cơ sở \(0\). Kết hợp chứng minh theo quy nạp, có thể chứng minh thuật toán kết thúc và trả \(n!\) cho mọi đầu vào trong miền đó.
+## 11. Các nghĩa vụ khi đặc tả và chứng minh một hàm
 
-Nếu miền đầu vào được đổi thành toàn \(\mathbb Z\) mà giữ nguyên mã, một đầu vào âm tiếp tục giảm và không chạm cơ sở \(0\). Trong mô hình đệ quy lý tưởng này, nó không cho kết quả tại những đầu vào âm.
+Khi xác định một quy tắc có phải hàm từ \(A\) đến \(B\) hay không, có thể tách các nghĩa vụ sau:
 
-Điều đó cho thấy chứng minh toàn phần của một chương trình cần gắn với miền và một lập luận kết thúc. Việc công thức đúng khi chương trình trả về chỉ là tính đúng từng phần, chưa tự bảo đảm mọi đầu vào trong miền đều được gán kết quả bởi chương trình.
+**Nghĩa vụ 1 — Đầu ra thuộc tập đích.** Với mọi đầu vào hợp lệ, giá trị trả về phải thuộc \(B\).
 
-Hàm bộ phận và tính đúng từng phần là hai khái niệm liên quan nhưng khác nhau: một khái niệm mô tả nơi hàm có giá trị, khái niệm kia mô tả điều được bảo đảm nếu chương trình kết thúc.
+**Nghĩa vụ 2 — Tính duy nhất.** Với cùng một đầu vào, không thể có hai đầu ra khác nhau.
 
-## 13. Các trường hợp tập rỗng
+**Nghĩa vụ 3 — Tính toàn phần (nếu yêu cầu).** Với mọi \(a\in A\), phải tồn tại một đầu ra. Nếu chỉ chứng minh được điều này trên \(D\subseteq A\), ta có một hàm bộ phận trên \(A\), hoặc một hàm toàn phần khi chọn \(D\) làm tập nguồn.
 
-### 13.1. Miền đầu vào rỗng
+**Nghĩa vụ 4 — Miền xác định rõ ràng.** Nếu hàm bộ phận, phải nêu điều kiện chính xác để \(f(a)\) có nghĩa.
 
-Có đúng một hàm từ \(\varnothing\) đến \(B\): đồ thị rỗng. Nó toàn phần, vì không có đầu vào nào thiếu giá trị.
+Ví dụ, với quy tắc \(f(x)=\sqrt{x}\):
 
-Kết luận vẫn đúng khi \(B=\varnothing\). Hàm rỗng từ tập rỗng đến tập rỗng là toàn phần.
+- Nếu tập nguồn là \(\mathbb{R}\), cần chỉ ra miền xác định là \(x\ge0\); quy tắc là bộ phận trên \(\mathbb{R}\).
+- Nếu tập nguồn là \([0,+\infty)\) và tập đích là \([0,+\infty)\), quy tắc là hàm toàn phần.
+- Nếu tập đích được khai báo là \(\mathbb{Z}\) nhưng đầu vào là số thực không âm bất kỳ, kết quả không luôn thuộc tập đích; khai báo đó không hợp lệ.
 
-### 13.2. Miền không rỗng, tập đích rỗng
+Việc tách các nghĩa vụ giúp phát hiện lỗi đặc tả trước khi triển khai.
 
-Nếu \(A\ne\varnothing\), không có hàm toàn phần \(A\to\varnothing\), vì mỗi đầu vào cần một đầu ra nhưng tập đích không có phần tử.
+## 12. Những nhầm lẫn thường gặp
 
-Vẫn có hàm bộ phận \(A\rightharpoonup\varnothing\): đồ thị rỗng, không xác định tại mọi đầu vào.
+1. **Nhầm toàn phần với toàn ánh:** toàn phần nói mọi đầu vào có kết quả; toàn ánh nói mọi phần tử tập đích được đạt tới.
+2. **Nhầm toàn phần với đơn ánh:** đầu ra của các đầu vào khác nhau có thể trùng nhau mà hàm vẫn toàn phần.
+3. **Chỉ nhìn công thức mà quên tập nguồn:** \(1/x\) là bộ phận trên \(\mathbb{R}\), nhưng toàn phần trên \(\mathbb{R}\setminus\{0\}\).
+4. **Quên tập đích:** một công thức có thể xác định với mọi đầu vào nhưng trả về giá trị nằm ngoài tập đích đã khai báo.
+5. **Cho rằng hàm bộ phận có thể có nhiều đầu ra:** hàm bộ phận vẫn phải có tính duy nhất tại mọi đầu vào thuộc miền xác định.
+6. **Nhầm tập đích với ảnh:** ảnh chỉ gồm các giá trị thực sự được tạo ra, có thể nhỏ hơn tập đích.
+7. **Coi lỗi chương trình và giá trị không xác định là một:** ngoại lệ, kết quả lỗi, không kết thúc và miền toán học không xác định cần được mô hình hóa riêng.
+8. **Hợp thành mà không kiểm tra miền:** đầu ra của hàm thứ nhất phải thuộc miền xác định của hàm thứ hai.
+9. **Không nói rõ điều kiện đầu vào:** người dùng API không biết khi nào phép toán hợp lệ và phải xử lý trường hợp nào.
 
-### 13.3. Đồ thị rỗng chưa cho biết có toàn phần không
+## 13. Quy trình mô hình hóa một phép tính bằng hàm
 
-Đồ thị \(\varnothing\) là toàn phần nếu miền khai báo rỗng, nhưng không toàn phần nếu miền khai báo không rỗng. Vì vậy, cần giữ thông tin miền bên cạnh tập cặp.
+Khi thiết kế hoặc phân tích một phép tính, hãy làm theo trình tự:
 
-## 14. Những nhầm lẫn thường gặp
+1. **Xác định tập nguồn:** đầu vào có thể thuộc miền nào?
+2. **Xác định tập đích:** kết quả phải thuộc kiểu hoặc tập nào?
+3. **Viết quy tắc ánh xạ:** đầu vào nào được gán với đầu ra nào?
+4. **Kiểm tra tính duy nhất:** một đầu vào có thể tạo ra hai kết quả hợp lệ khác nhau không?
+5. **Kiểm tra tính toàn phần:** mọi đầu vào trong tập nguồn có tạo ra kết quả không?
+6. **Nếu bộ phận, mô tả miền xác định:** viết điều kiện đầu vào làm cho phép tính có nghĩa.
+7. **Phân biệt tập đích và ảnh:** xác định những giá trị nào thực sự có thể được tạo ra.
+8. **Xác định cách biểu diễn trường hợp ngoài miền:** loại đầu vào, trả về giá trị tùy chọn, báo lỗi hay hành vi khác.
+9. **Với hợp thành, kiểm tra miền của từng bước:** đầu ra của bước trước phải nằm trong miền xác định của bước sau.
 
-### 14.1. Chỉ nhìn công thức mà bỏ qua miền
+## Kết luận
 
-\(1/x\) toàn phần trên miền số thực khác \(0\), nhưng bộ phận nếu miền đang xét là toàn số thực.
+Hàm toàn phần từ \(A\) đến \(B\) gán đúng một đầu ra trong \(B\) cho mọi phần tử của \(A\). Hàm bộ phận vẫn bảo đảm tính duy nhất, nhưng chỉ được định nghĩa trên một tập con của \(A\). Vì vậy, tính toàn phần phụ thuộc vào tập nguồn được công bố và điều kiện xác định của quy tắc, không chỉ phụ thuộc vào biểu thức tính.
 
-### 14.2. Coi không xác định là một giá trị thông thường
-
-Muốn trả `None`, lỗi có nhãn hoặc giá trị mặc định, cần đưa chúng vào hợp đồng và tập đích thích hợp.
-
-### 14.3. Nhầm thiếu đầu ra với nhiều đầu ra
-
-Hàm bộ phận cho phép không có đầu ra tại một số điểm, nhưng không cho hai đầu ra khác nhau tại cùng một điểm.
-
-### 14.4. Nhầm toàn phần với toàn ánh
-
-Toàn phần nói về việc bao phủ đầu vào. Toàn ánh nói về việc nhận mọi giá trị của tập đích.
-
-### 14.5. Rút gọn rồi âm thầm mở rộng miền
-
-Khử một thừa số có thể tạo công thức đơn giản hơn trên miền ban đầu, nhưng không tự bổ sung giá trị tại những điểm bị loại.
-
-### 14.6. Quên miền của bước sau khi hợp thành
-
-Muốn tính \(g(f(a))\), việc \(f(a)\) tồn tại chưa đủ. Giá trị đó còn phải thuộc \(dom(g)\).
-
-## 15. Bài tập có lời giải
-
-### Bài 1: Phân loại theo miền
-
-Hàm \(f(x)=1/x\) là toàn phần hay bộ phận nếu miền khai báo là \(\mathbb R\)? Nếu miền là \(\mathbb R\setminus\{0\}\)?
-
-**Lời giải:** bộ phận ở cách khai báo thứ nhất, vì thiếu giá trị tại \(0\); toàn phần ở cách khai báo thứ hai.
-
-### Bài 2: Kiểm tra tính duy nhất
-
-Tập cặp \(\{(1,a),(1,b)\}\), với \(a\ne b\), có biểu diễn hàm bộ phận từ \(\{1,2\}\) đến \(\{a,b\}\) không?
-
-**Lời giải:** không. Đầu vào \(1\) có hai đầu ra khác nhau. Hàm bộ phận chỉ cho phép thiếu giá trị, không cho phép mất tính duy nhất.
-
-### Bài 3: Tính tập giá trị
-
-Cho \(f:\{1,2,3\}\rightharpoonup\{a,b,c\}\), đồ thị \(\{(1,a),(3,a)\}\). Tìm \(dom(f)\), \(ran(f)\), và cho biết có toàn phần không.
-
-**Lời giải:** \(dom(f)=\{1,3\}\), \(ran(f)=\{a\}\). Hàm không toàn phần trên miền đã khai báo vì thiếu giá trị tại \(2\).
-
-### Bài 4: Miền của hợp thành
-
-Cho \(f(x)=1/x\), \(g(y)=\sqrt y\), xét trên số thực. Tại \(x=-1\), vì sao \(g(f(x))\) không xác định?
-
-**Lời giải:** \(f(-1)=-1\) có nghĩa, nhưng \(-1\notin dom(g)=[0,\infty)\). Bước thứ hai không cho giá trị thực.
-
-### Bài 5: Hai công thức có cùng hàm không?
-
-So sánh \((x^2-1)/(x-1)\) với \(x+1\), đều có miền khai báo \(\mathbb R\).
-
-**Lời giải:** chúng bằng nhau với \(x\ne1\), nhưng hàm bộ phận thứ nhất không xác định tại \(1\), còn hàm thứ hai có giá trị \(2\). Hai miền xác định khác nhau, nên không là cùng hàm bộ phận.
-
-### Bài 6: Some của tập rỗng
-
-`Some(empty_set)` có đồng nghĩa `None` không?
-
-**Lời giải:** không. Trường hợp đầu có kết quả hợp lệ là tập rỗng; trường hợp sau biểu thị không có giá trị theo kiểu kết quả. Nhãn phân biệt hai tình huống.
-
-### Bài 7: Hàm rỗng
-
-Đồ thị rỗng từ \(A=\{1\}\) đến \(B=\varnothing\) có toàn phần không? Nếu đổi \(A=\varnothing\) thì sao?
-
-**Lời giải:** với \(A=\{1\}\), không toàn phần vì \(1\) thiếu đầu ra. Với \(A=\varnothing\), hàm rỗng toàn phần vì không có đầu vào nào cần gán.
-
-### Bài 8: Toàn phần hay toàn ánh?
-
-Hàm \(f:\mathbb Z\to\mathbb Z\), \(f(n)=0\), có toàn phần không? Có toàn ánh không?
-
-**Lời giải:** toàn phần, vì mọi đầu vào có đúng một đầu ra là \(0\). Không toàn ánh, vì những số nguyên khác \(0\) không được nhận làm giá trị.
-
-## 16. Điều cần giữ khi đặc tả hàm
-
-Tính duy nhất là yêu cầu chung của cả hàm toàn phần lẫn hàm bộ phận. Tính toàn phần bổ sung việc có đầu ra cho mọi phần tử của miền đã khai báo. Vì vậy, mỗi phát biểu về toàn phần phải gắn với một miền cụ thể.
-
-Khi xây hợp đồng, hãy nêu rõ đầu vào hợp lệ, miền thực sự xác định và cách biểu diễn tình huống không có giá trị. Khi rút gọn hoặc hợp thành, giữ nguyên các điều kiện miền. Với chương trình, chứng minh kết quả đúng cần đi cùng chứng minh kết thúc nếu muốn bảo đảm toàn bộ đầu vào trong miền đều được xử lý.
+Trong khoa học máy tính, phân biệt hai loại hàm giúp mô tả phép chia, căn bậc hai, tra cứu mảng, API và các phép tính có điều kiện đầu vào. Khi đặc tả một hàm, cần nêu rõ tập nguồn, tập đích, miền xác định và ảnh; khi hợp thành các hàm bộ phận, phải kiểm tra miền của từng bước. Những điều này tạo cơ sở để xây dựng chương trình có hợp đồng đầu vào-đầu ra rõ ràng và lập luận đúng đắn về hành vi của nó.

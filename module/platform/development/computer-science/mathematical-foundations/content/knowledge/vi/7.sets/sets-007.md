@@ -1,628 +1,362 @@
 # Tích Descartes và bộ có thứ tự
 
-Một tài khoản có thể được mô tả bằng vai trò và trạng thái. Một ô trong bảng được xác định bằng hàng và cột. Một quyền truy cập gắn một người dùng với một tài liệu. Trong các mô hình này, chỉ biết các giá trị xuất hiện là chưa đủ: cần biết mỗi giá trị nằm ở vị trí nào.
+Khi mô hình hóa dữ liệu, ta thường cần ghép một phần tử từ tập này với một phần tử từ tập khác. Chẳng hạn, một điểm trên mặt phẳng được xác định bởi tọa độ ngang và tọa độ dọc; một bản ghi có thể gồm mã người dùng và mã vai trò; một cạnh có hướng được xác định bởi đỉnh đầu và đỉnh cuối. Những cấu trúc này đều có thể mô tả bằng **tích Descartes** và **bộ có thứ tự**.
 
-Bài học thuộc chương **Tập hợp**, trong nền tảng toán học cho khoa học máy tính. Ta sẽ xây dựng cặp có thứ tự, bộ nhiều thành phần và tích Descartes, sau đó dùng chúng để mô hình hóa quan hệ, dữ liệu và không gian trạng thái. Các định nghĩa cũng giúp đếm số trường hợp và hiểu quy mô đầu ra của thuật toán liệt kê tổ hợp.
+Tích Descartes cho biết tất cả các cách chọn một phần tử từ mỗi tập theo đúng thứ tự. Bộ có thứ tự lưu lại vị trí của từng thành phần, nên đổi chỗ hai thành phần thường tạo ra một đối tượng khác. Đây là nền tảng để định nghĩa quan hệ, hàm nhiều đối số, tọa độ, bảng dữ liệu và nhiều cấu trúc rời rạc trong khoa học máy tính.
 
-## 1. Cặp có thứ tự khác với tập hai phần tử
+## 1. Cặp có thứ tự
 
-Một **cặp có thứ tự** gồm hai thành phần, viết:
+Một **cặp có thứ tự** (ordered pair) là cấu trúc gồm hai thành phần được đặt ở hai vị trí xác định, thường viết \((a,b)\). Thành phần thứ nhất là \(a\), thành phần thứ hai là \(b\).
+
+Hai cặp có thứ tự bằng nhau khi và chỉ khi các thành phần tương ứng bằng nhau:
 
 \[
-(a,b).
+(a,b)=(c,d)\iff (a=c)\land(b=d).
 \]
 
-Ở đây \(a\) là thành phần thứ nhất, \(b\) là thành phần thứ hai. Quy tắc bằng nhau là:
+Thứ tự thành phần có ý nghĩa. Nói chung:
 
 \[
-(a,b)=(c,d)
-\iff
-(a=c\land b=d).
+(a,b)\ne(b,a)\quad\text{khi }a\ne b.
 \]
 
-Vị trí là một phần của cấu trúc.
+Ví dụ, tọa độ \((2,5)\) biểu thị điểm có hoành độ 2 và tung độ 5. Cặp \((5,2)\) biểu thị một điểm khác. Tương tự, cặp (người gửi, người nhận) trong một thông điệp không thể đổi chỗ tùy ý vì vai trò của hai vị trí khác nhau.
 
-Ví dụ:
+Một cặp có thứ tự cho phép hai thành phần trùng nhau. Chẳng hạn \((3,3)\) là một cặp hợp lệ; không có yêu cầu hai thành phần phải khác nhau.
+
+## 2. Định nghĩa tích Descartes
+
+Cho hai tập hợp \(A\) và \(B\). **Tích Descartes** của \(A\) và \(B\), ký hiệu \(A\times B\), là tập hợp tất cả các cặp có thứ tự mà thành phần thứ nhất thuộc \(A\), thành phần thứ hai thuộc \(B\):
 
 \[
-(1,2)\ne(2,1),
+A\times B=\{(a,b)\mid a\in A\land b\in B\}.
 \]
 
-vì thành phần thứ nhất của hai cặp khác nhau. Trong khi đó:
+Nói cách khác, để tạo một phần tử của \(A\times B\):
+
+1. Chọn một phần tử \(a\) từ \(A\).
+2. Chọn một phần tử \(b\) từ \(B\).
+3. Ghép chúng theo thứ tự thành cặp \((a,b)\).
+
+**Ví dụ.** Cho:
 
 \[
-\{1,2\}=\{2,1\},
-\]
-
-vì tập hợp không phụ thuộc thứ tự liệt kê.
-
-### 1.1. Thành phần có thể lặp
-
-Cặp \((a,a)\) hoàn toàn hợp lệ. Nó có hai vị trí, dù hai vị trí chứa cùng một giá trị.
-
-Ngược lại:
-
-\[
-\{a,a\}=\{a\}.
-\]
-
-Tập không đếm số lần xuất hiện, còn cặp ghi nhận các vị trí. Không nên dùng tập \(\{a,b\}\) để thay cho cặp \((a,b)\) khi vai trò hai thành phần khác nhau.
-
-### 1.2. Vai trò thành phần trong mô hình dữ liệu
-
-Cặp:
-
-\[
-(\text{người gửi},\text{người nhận})
-\]
-
-có ý nghĩa khác cặp đảo lại. Một giao dịch từ An đến Bình không tự là giao dịch từ Bình đến An.
-
-Tương tự, tọa độ \((hàng,cột)\) cần được giữ đúng thứ tự. Đổi vị trí thường chỉ một đối tượng khác.
-
-## 2. Tích Descartes của hai tập
-
-Cho hai tập \(A\) và \(B\). **Tích Descartes** của \(A\) với \(B\), ký hiệu \(A\times B\), là tập tất cả các cặp có thứ tự có thành phần thứ nhất thuộc \(A\) và thành phần thứ hai thuộc \(B\):
-
-\[
-\boxed{A\times B=\{(a,b)\mid a\in A\land b\in B\}.}
-\]
-
-Do đó:
-
-\[
-(a,b)\in A\times B
-\iff
-(a\in A\land b\in B).
-\]
-
-Tích Descartes chứa **mọi** cách chọn một phần tử từ tập thứ nhất và một phần tử từ tập thứ hai. Chưa có ràng buộc bổ sung giữa hai lựa chọn.
-
-### Ví dụ liệt kê
-
-Cho:
-
-\[
-A=\{1,2\},
-\qquad
-B=\{x,y\}.
+A=\{1,2\},\qquad B=\{x,y,z\}.
 \]
 
 Khi đó:
 
 \[
 A\times B=
-\{(1,x),(1,y),(2,x),(2,y)\}.
+\{(1,x),(1,y),(1,z),(2,x),(2,y),(2,z)\}.
 \]
 
-Có thể nhìn bằng bảng:
+Có 2 cách chọn thành phần thứ nhất và 3 cách chọn thành phần thứ hai, nên có 6 cặp.
 
-| Thành phần từ \(A\) | Ghép với \(x\) | Ghép với \(y\) |
-|---|---|---|
-| \(1\) | \((1,x)\) | \((1,y)\) |
-| \(2\) | \((2,x)\) | \((2,y)\) |
+Ta có thể biểu diễn quá trình tạo cặp bằng bảng:
 
-Mỗi ô cho một cặp. Thứ tự viết các cặp trong tập kết quả không quan trọng; thứ tự hai thành phần bên trong mỗi cặp lại quan trọng.
+| \(A\backslash B\) | \(x\) | \(y\) | \(z\) |
+|---|---|---|---|
+| \(1\) | \((1,x)\) | \((1,y)\) | \((1,z)\) |
+| \(2\) | \((2,x)\) | \((2,y)\) | \((2,z)\) |
 
-## 3. Kiểm tra phần tử và phân biệt với các phép toán khác
+Mỗi ô trong bảng tương ứng với đúng một cặp có thứ tự. Tích Descartes là tập hợp các ô được tạo ra, không phải phép nhân các giá trị trong hai tập.
 
-Vẫn với \(A=\{1,2\}\), \(B=\{x,y\}\):
+## 3. Vì sao thứ tự của hai tập quan trọng?
 
-- \((1,x)\in A\times B\).
-- \((x,1)\notin A\times B\), vì \(x\notin A\) và \(1\notin B\).
-- \((1,1)\notin A\times B\), vì thành phần thứ hai không thuộc \(B\).
-- \(1\notin A\times B\), vì phần tử của tích là các cặp, không phải các thành phần đơn lẻ trong ví dụ này.
-
-Tích không phải hợp hoặc giao:
+Đổi thứ tự hai tập sẽ đổi vị trí của các thành phần:
 
 \[
-A\cup B=\{1,2,x,y\},
+A\times B=\{(a,b)\mid a\in A,b\in B\},
 \]
 
 \[
-A\cap B=\varnothing,
+B\times A=\{(b,a)\mid b\in B,a\in A\}.
 \]
 
-nhưng:
+Với \(A=\{1,2\}\) và \(B=\{x,y\}\):
 
 \[
-A\times B=\{(1,x),(1,y),(2,x),(2,y)\}\ne\varnothing.
-\]
-
-Hai tập không có phần tử chung vẫn có thể tạo một tích không rỗng. Tích ghép các lựa chọn, không tìm các giá trị chung.
-
-## 4. Thứ tự các thừa số và phép đổi tọa độ
-
-Nói chung:
-
-\[
-A\times B\ne B\times A.
-\]
-
-Trong ví dụ trên:
-
-\[
-B\times A=\{(x,1),(x,2),(y,1),(y,2)\},
-\]
-
-khác với \(A\times B\).
-
-Tuy nhiên, không được hiểu rằng hai tích luôn khác nhau. Nếu \(A=B\), hiển nhiên chúng bằng nhau. Nếu một thừa số rỗng, cả hai tích cũng rỗng.
-
-Có một phép ghép tự nhiên:
-
-\[
-\tau:A\times B\to B\times A,
-\qquad
-\tau(a,b)=(b,a).
-\]
-
-Áp dụng phép đổi tọa độ hai lần trả về cặp ban đầu. Vì vậy, hai tích có một tương ứng một–một, dù không nhất thiết là cùng một tập.
-
-Đây là sự khác biệt giữa **bằng nhau** và **có thể chuyển đổi tương ứng**. Trong mô hình dữ liệu, việc có thể đổi thứ tự trường không có nghĩa thứ tự trường ban đầu không mang ý nghĩa.
-
-## 5. Tích với tập rỗng và tập một phần tử
-
-### 5.1. Một thừa số rỗng làm tích rỗng
-
-Với mọi tập \(A\):
-
-\[
-A\times\varnothing=\varnothing,
+A\times B=\{(1,x),(1,y),(2,x),(2,y)\},
 \]
 
 \[
+B\times A=\{(x,1),(x,2),(y,1),(y,2)\}.
+\]
+
+Hai tập này nói chung không bằng nhau vì các cặp có thứ tự khác nhau. Tuy nhiên, có một phép tương ứng một-một tự nhiên giữa chúng:
+
+\[
+f:A\times B\rightarrow B\times A,\qquad f(a,b)=(b,a).
+\]
+
+Phép đổi chỗ này là song ánh, nên hai tích có cùng số phần tử khi \(A,B\) hữu hạn, dù các phần tử của hai tập không nhất thiết giống nhau.
+
+Trường hợp đặc biệt, nếu \(A=B\), ta có \(A\times A\). Khi đó:
+
+\[
+A\times A=\{(a,b)\mid a,b\in A\}.
+\]
+
+Ngay cả khi hai tập thành phần giống nhau, cặp \((a,b)\) vẫn có thứ tự. Nếu \(a\ne b\), cặp \((a,b)\) và \((b,a)\) là hai phần tử khác nhau của \(A\times A\).
+
+## 4. Tính chất cơ bản của tích Descartes
+
+### 4.1. Tích với tập rỗng
+
+Nếu một trong hai tập rỗng thì không thể chọn đủ hai thành phần để tạo cặp:
+
+\[
+A\times\varnothing=\varnothing,\qquad
 \varnothing\times A=\varnothing.
 \]
 
-Một cặp thuộc \(A\times\varnothing\) phải có thành phần thứ hai thuộc tập rỗng, điều không thể xảy ra.
+Điều này đúng kể cả khi tập còn lại không rỗng.
 
-Ngược lại, nếu \(A\) và \(B\) đều không rỗng, chọn \(a\in A\), \(b\in B\). Khi ấy \((a,b)\in A\times B\). Do đó:
+### 4.2. Tính chất phân phối với hợp và giao
 
-\[
-A\times B=\varnothing
-\iff
-A=\varnothing\lor B=\varnothing.
-\]
-
-### 5.2. Tích hai tập một phần tử
+Với các tập \(A,B,C\):
 
 \[
-\{a\}\times\{b\}=\{(a,b)\}.
-\]
-
-Tập kết quả có **một phần tử**, và phần tử ấy là một cặp có hai thành phần. Không được kết luận nó có hai phần tử chỉ vì cặp bên trong có hai vị trí.
-
-### 5.3. Tập rỗng và tập chứa tập rỗng
-
-\[
-\{\varnothing\}\times\{0\}
-=\{(\varnothing,0)\},
-\]
-
-không rỗng, vì \(\{\varnothing\}\) có một phần tử.
-
-Trong khi đó:
-
-\[
-\varnothing\times\{0\}=\varnothing.
-\]
-
-Một lần nữa, phải phân biệt một tập không có phần tử với một tập có phần tử là tập rỗng.
-
-## 6. Số phần tử của tích hữu hạn
-
-Nếu \(A,B\) hữu hạn, \(|A|=m\), \(|B|=n\), thì:
-
-\[
-\boxed{|A\times B|=mn.}
-\]
-
-Với mỗi trong \(m\) lựa chọn thành phần đầu, có đúng \(n\) lựa chọn thành phần sau. Các cặp ứng với hai thành phần đầu khác nhau không trùng nhau theo quy tắc bằng nhau của cặp.
-
-Ví dụ, một hệ thống có:
-
-- \(3\) vai trò.
-- \(4\) trạng thái tài khoản.
-
-Không gian tất cả cặp vai trò–trạng thái có:
-
-\[
-3\cdot4=12
-\]
-
-phần tử, trước khi áp dụng các ràng buộc nghiệp vụ.
-
-Công thức cũng đúng khi một tập rỗng: một trong \(m,n\) bằng \(0\), nên tích bằng \(0\).
-
-### 6.1. Bình phương Descartes
-
-Ký hiệu:
-
-\[
-A^2=A\times A.
-\]
-
-Nếu \(|A|=n\), thì \(|A^2|=n^2\). Ký hiệu ở đây chỉ tập các cặp, không phải tập chứa bình phương số học của từng phần tử.
-
-Tích \(A^2\) có các cặp đường chéo:
-
-\[
-(a,a)\qquad(a\in A).
-\]
-
-Nếu chỉ muốn hai thành phần khác nhau, phải thêm điều kiện:
-
-\[
-D=\{(a,b)\in A^2\mid a\ne b\}.
-\]
-
-Với \(A\) hữu hạn có \(n\) phần tử:
-
-\[
-|D|=n(n-1).
-\]
-
-Cặp \((a,b)\) và \((b,a)\) vẫn là hai lựa chọn khác nhau khi \(a\ne b\). Bài toán chọn một nhóm hai người không phân vai khác với bài toán chọn hai người cho hai vị trí có thứ tự.
-
-## 7. Bộ có thứ tự nhiều thành phần
-
-Một **bộ \(k\) thành phần có thứ tự** được viết:
-
-\[
-(a_1,a_2,\ldots,a_k).
-\]
-
-Hai bộ bằng nhau khi có cùng số vị trí và các thành phần tương ứng bằng nhau:
-
-\[
-(a_1,\ldots,a_k)=(b_1,\ldots,b_k)
-\iff
-\forall i\in\{1,\ldots,k\},\ a_i=b_i.
-\]
-
-Với các tập \(A_1,\ldots,A_k\), tích nhiều tập là:
-
-\[
-A_1\times\cdots\times A_k
-=\{(a_1,\ldots,a_k)\mid a_i\in A_i\text{ với mọi }i\}.
-\]
-
-Ví dụ, một cấu hình có thể là:
-
-\[
-(\text{môi trường},\text{khu vực},\text{vai trò}).
-\]
-
-Nếu ba miền lựa chọn lần lượt có \(2,3,4\) phần tử, không gian đầy đủ có:
-
-\[
-2\cdot3\cdot4=24
-\]
-
-bộ.
-
-Với \(k\ge1\), nếu một tập thành phần rỗng thì không có bộ hoàn chỉnh nào, nên toàn bộ tích rỗng.
-
-### 7.1. Các thành phần có thể thuộc các loại khác nhau
-
-Bộ:
-
-\[
-(\text{An},25,\text{Đang hoạt động})
-\]
-
-có thể lấy thành phần từ tập tên, tập tuổi hợp lệ và tập trạng thái. Một bộ có thứ tự không yêu cầu mọi vị trí có cùng loại giá trị.
-
-Thứ tự vị trí cần được thống nhất. Nếu đổi thứ tự, phải cập nhật cách đọc và miền tương ứng của từng trường.
-
-## 8. Bộ phẳng và các cặp lồng nhau
-
-Hai biểu thức:
-
-\[
-(A\times B)\times C
-\]
-
-và:
-
-\[
-A\times(B\times C)
-\]
-
-có cấu trúc phần tử khác nhau:
-
-\[
-((a,b),c)
-\qquad\text{và}\qquad
-(a,(b,c)).
-\]
-
-Chúng không được tự đồng nhất theo quy tắc bằng nhau của các bộ. Trong biểu thức đầu, thành phần thứ nhất là một cặp; trong biểu thức sau, thành phần thứ hai là một cặp.
-
-Ví dụ:
-
-\[
-(\{1\}\times\{2\})\times\{3\}
-=\{((1,2),3)\},
+(A\cup B)\times C
+=(A\times C)\cup(B\times C),
 \]
 
 \[
-\{1\}\times(\{2\}\times\{3\})
-=\{(1,(2,3))\}.
+(A\cap B)\times C
+=(A\times C)\cap(B\times C).
 \]
 
-Có một tương ứng tự nhiên:
-
-\[
-((a,b),c)\longleftrightarrow(a,(b,c)),
-\]
-
-và cả hai dạng có thể được chuyển thành bộ ba phẳng \((a,b,c)\).
-
-Khi viết \(A\times B\times C\) trong bài này, ta dùng quy ước đó là tập các bộ ba phẳng. Quy ước giúp viết gọn nhưng không xóa sự khác biệt cấu trúc giữa các kiểu dữ liệu lồng nhau.
-
-## 9. Một số đẳng thức với tích Descartes
-
-### 9.1. Phân phối qua hợp
+Tương tự, có thể áp dụng các đẳng thức theo thành phần thứ hai:
 
 \[
 A\times(B\cup C)
 =(A\times B)\cup(A\times C).
 \]
 
-Để kiểm tra, xét điều kiện thành viên của một cặp \((a,b)\):
+Ví dụ, nếu một người dùng có thể thuộc nhóm nhân viên \(E\) hoặc nhóm quản trị \(M\), thì các cặp (người dùng, quyền) tạo từ \(E\cup M\) chính là hợp của các cặp tạo từ từng nhóm.
+
+### 4.3. Tích không giao hoán
+
+Phép hợp và giao có tính giao hoán, nhưng tích Descartes nói chung không có:
 
 \[
-\begin{aligned}
-(a,b)\in A\times(B\cup C)
-&\iff a\in A\land(b\in B\lor b\in C)\\
-&\iff (a\in A\land b\in B)\lor(a\in A\land b\in C)\\
-&\iff (a,b)\in(A\times B)\cup(A\times C).
-\end{aligned}
+A\times B\ne B\times A.
 \]
 
-Tương tự:
+Đừng nhầm việc hai tập có cùng lực lượng với việc chúng bằng nhau. Với hai tập hữu hạn, \(|A\times B|=|B\times A|\), nhưng điều đó chỉ nói số lượng phần tử bằng nhau.
+
+### 4.4. Tích của ba tập
+
+Với ba tập \(A,B,C\), ta có thể ghép lần lượt để tạo các bộ ba:
 
 \[
-(A\cup B)\times C
-=(A\times C)\cup(B\times C).
+A\times B\times C
+=\{(a,b,c)\mid a\in A,b\in B,c\in C\}.
 \]
 
-### 9.2. Tích với giao và hiệu
+Trong cách viết thông dụng, \((a,b,c)\) là bộ ba có thứ tự. Nếu định nghĩa tích nhị phân theo cặp lồng nhau, \((A\times B)\times C\) chứa các phần tử dạng \(((a,b),c)\), còn \(A\times(B\times C)\) chứa các phần tử dạng \((a,(b,c))\). Hai cách nhóm này có một song ánh tự nhiên, nhưng không nhất thiết là cùng một tập theo cách mã hóa cặp có thứ tự đã chọn.
 
-Với cùng thừa số đầu:
+## 5. Bộ có thứ tự nhiều thành phần
+
+Một **bộ \(n\) thành phần có thứ tự** (ordered \(n\)-tuple) là dãy hữu hạn:
 
 \[
-A\times(B\cap C)
-=(A\times B)\cap(A\times C),
+(a_1,a_2,\ldots,a_n),
 \]
+
+trong đó mỗi thành phần có một vị trí xác định. Hai bộ \(n\) thành phần bằng nhau khi tất cả các thành phần tương ứng bằng nhau:
 
 \[
-A\times(B\setminus C)
-=(A\times B)\setminus(A\times C).
+(a_1,\ldots,a_n)=(b_1,\ldots,b_n)
+\iff
+\forall i\in\{1,\ldots,n\},\ a_i=b_i.
 \]
 
-Các công thức được chứng minh bằng cách chuyển điều kiện thuộc mỗi vế thành một công thức logic cho hai tọa độ.
+Ví dụ, bộ \((2026,\text{vi},\text{active})\) có thể biểu diễn ba trường (năm, ngôn ngữ, trạng thái) của một cấu hình. Đổi thành \((\text{vi},2026,\text{active})\) làm thay đổi ý nghĩa của các vị trí.
 
-### 9.3. Bao hàm theo từng thành phần
-
-Nếu:
+Nếu các thành phần lần lượt thuộc \(A_1,A_2,\ldots,A_n\), tích Descartes tổng quát là:
 
 \[
-A\subseteq C,
-\qquad B\subseteq D,
+A_1\times A_2\times\cdots\times A_n
+=\{(a_1,\ldots,a_n)\mid a_i\in A_i\text{ với mọi }i\}.
 \]
 
-thì:
+Mỗi bộ có đúng \(n\) vị trí. Các tập thành phần không bắt buộc phải khác nhau; một tập có thể xuất hiện ở nhiều vị trí.
+
+## 6. Lũy thừa Descartes
+
+Khi mọi thành phần đều lấy từ cùng một tập \(A\), ta dùng **lũy thừa Descartes**:
 
 \[
-A\times B\subseteq C\times D.
+A^n=\underbrace{A\times A\times\cdots\times A}_{n\text{ lần}}
+=\{(a_1,\ldots,a_n)\mid a_i\in A\}.
 \]
 
-Thật vậy, một cặp có tọa độ thuộc \(A,B\) cũng có tọa độ thuộc \(C,D\).
-
-Không được đảo chiều kết luận mà bỏ qua trường hợp rỗng. Nếu \(B=\varnothing\), tích \(A\times B\) rỗng bất kể \(A\) là gì; quan hệ bao hàm của tích lúc ấy không cho thông tin về mọi phần tử của \(A\).
-
-## 10. Tích là không gian khả năng, quan hệ là tập các cặp được chọn
-
-Cho \(U\) là tập người dùng và \(F\) là tập tệp. Tích:
+Ví dụ, nếu \(A=\{0,1\}\), thì:
 
 \[
-U\times F
+A^2=\{(0,0),(0,1),(1,0),(1,1)\}.
 \]
 
-chứa mọi cặp người dùng–tệp có thể xét.
+Các bộ hai thành phần này cũng có thể xem là các chuỗi nhị phân độ dài 2. Tương tự, \(A^3\) chứa các bộ ba và nếu \(A=\{0,1\}\), có 8 chuỗi nhị phân độ dài 3.
 
-Một quan hệ quyền đọc có thể là:
+Theo quy ước thường dùng, \(A^0\) là tập chỉ chứa bộ rỗng:
 
 \[
-R=\{(u,f)\in U\times F\mid u\text{ được phép đọc }f\}.
+A^0=\{()\}.
 \]
 
-Khi đó:
+Quy ước này giúp công thức đếm và định nghĩa đệ quy nhất quán. Nếu \(A=\varnothing\) và \(n>0\), thì \(A^n=\varnothing\); còn \(A^0\) vẫn chứa bộ rỗng.
+
+## 7. Lực lượng của tích Descartes
+
+Với hai tập hữu hạn \(A,B\), số phần tử của tích Descartes bằng tích số phần tử của từng tập:
 
 \[
-R\subseteq U\times F.
+|A\times B|=|A|\cdot|B|.
 \]
 
-Không phải mọi người dùng đều được đọc mọi tệp, nên thông thường cần lọc tích bằng một điều kiện.
+Lý do: với mỗi phần tử \(a\in A\), có đúng \(|B|\) cách chọn thành phần thứ hai. Có \(|A|\) lựa chọn cho thành phần đầu, nên tổng số cặp là \(|A|\cdot|B|\).
 
-Ví dụ:
+Với \(n\) tập hữu hạn:
 
 \[
-U=\{\text{An},\text{Bình}\},
-\qquad
-F=\{f_1,f_2\},
+|A_1\times\cdots\times A_n|
+=\prod_{i=1}^{n}|A_i|.
 \]
 
-nhưng:
+Nếu mọi thành phần cùng thuộc \(A\), ta có:
 
 \[
-R=\{(\text{An},f_1),(\text{An},f_2),(\text{Bình},f_2)\}.
+|A^n|=|A|^n.
 \]
 
-Tích có bốn cặp, quan hệ chỉ chọn ba cặp.
-
-Một hàm \(f:A\to B\) cũng có thể được mô tả bằng đồ thị:
+**Ví dụ.** Một mã gồm 4 ký tự, mỗi ký tự được chọn từ 10 chữ số và các vị trí được phép lặp. Số mã có thể có là:
 
 \[
-G_f=\{(a,f(a))\mid a\in A\}\subseteq A\times B.
+10^4=10000.
 \]
 
-Đặc điểm riêng là mỗi \(a\in A\) xuất hiện với đúng một giá trị đầu ra trong đồ thị. Một tập cặp bất kỳ chưa chắc đáp ứng điều kiện của hàm.
+Nếu không cho phép lặp, không còn là toàn bộ \(A^4\); số cách chọn phụ thuộc vào việc các vị trí phải nhận giá trị khác nhau. Với 4 vị trí phân biệt lấy từ 10 chữ số, số bộ là \(10\cdot9\cdot8\cdot7\).
 
-## 11. Ứng dụng vào không gian trạng thái và kiểm tra dữ liệu
+## 8. Tích Descartes và quan hệ
 
-Giả sử một tài khoản được mô tả bởi:
+Một quan hệ hai ngôi từ tập \(A\) đến tập \(B\) là một tập con của tích Descartes:
 
 \[
-Roles=\{\text{Guest},\text{Member},\text{Admin}\},
+R\subseteq A\times B.
 \]
+
+Mỗi cặp \((a,b)\in R\) cho biết đối tượng \(a\) có quan hệ \(R\) với đối tượng \(b\).
+
+**Ví dụ.** Cho \(A=\{1,2,3\}\), \(B=\{a,b\}\), và:
 
 \[
-States=\{\text{Active},\text{Disabled}\}.
+R=\{(1,a),(2,a),(2,b)\}.
 \]
 
-Không gian cấu hình đầy đủ:
+Ta có \(R\subseteq A\times B\). Không phải mọi cặp trong tích đều thuộc quan hệ; tích Descartes cung cấp tất cả cặp có thể, còn quan hệ chọn ra những cặp thỏa mãn điều kiện.
+
+Nếu \(A=B\), quan hệ \(R\subseteq A\times A\) được gọi là quan hệ trên \(A\). Các tính chất như phản xạ, đối xứng, phản đối xứng và bắc cầu được định nghĩa bằng cách xét các cặp hoặc bộ phần tử trong tích này.
+
+Một hàm \(f:A\rightarrow B\) cũng có thể biểu diễn bằng tập các cặp:
 
 \[
-Roles\times States
+\{(a,f(a))\mid a\in A\}\subseteq A\times B.
 \]
 
-có \(3\cdot2=6\) phần tử.
+Khác với một quan hệ bất kỳ, mỗi phần tử \(a\in A\) phải xuất hiện với đúng một giá trị đầu ra trong \(B\). Vì vậy, tích Descartes là không gian chứa các cặp đầu vào–đầu ra có thể có; điều kiện hàm chọn đúng một đầu ra cho mỗi đầu vào.
 
-Nếu cần thêm lựa chọn vùng từ tập \(Regions\) có \(4\) phần tử, không gian đầy đủ trở thành:
+## 9. Ứng dụng trong khoa học máy tính
+
+### 9.1. Tọa độ và không gian trạng thái
+
+Mặt phẳng tọa độ có thể mô hình hóa bằng \(\mathbb R\times\mathbb R=\mathbb R^2\). Mỗi điểm là một cặp \((x,y)\) với hai tọa độ thực. Không gian ba chiều tương ứng với \(\mathbb R^3\).
+
+Trong một hệ thống, trạng thái có thể gồm nhiều thành phần, ví dụ:
 
 \[
-Roles\times States\times Regions,
+State=UserId\times SessionId\times Status.
 \]
 
-có \(3\cdot2\cdot4=24\) bộ.
+Mỗi trạng thái là một bộ có thứ tự; vị trí thứ nhất luôn là mã người dùng, vị trí thứ hai là mã phiên, vị trí thứ ba là trạng thái.
 
-Các ràng buộc nghiệp vụ tạo một tập con của không gian này. Ví dụ, một số vai trò có thể không được sử dụng ở một vùng nhất định. Khi đếm cấu hình hợp lệ, không thể tiếp tục dùng tích số lượng mà bỏ qua sự phụ thuộc giữa các lựa chọn.
+### 9.2. Bảng dữ liệu và khóa ghép
 
-Tích Descartes do đó thường là điểm xuất phát của mô hình, rồi điều kiện hợp lệ xác định những bộ thực sự được phép.
-
-## 12. Liệt kê tích bằng hai vòng lặp
-
-Với các tập hữu hạn:
-
-```text
-function enumerate_product(A, B):
-    for each a in A:
-        for each b in B:
-            output (a, b)
-```
-
-Mỗi phần tử của \(A\) được ghép với từng phần tử của \(B\), đúng theo định nghĩa tích.
-
-Nếu \(|A|=100\), \(|B|=200\), thuật toán tạo:
+Một bảng dữ liệu có thể được xem là tập con của tích các miền giá trị của từng cột:
 
 \[
-100\cdot200=20000
+Rows\subseteq UserId\times ProductId\times Quantity.
 \]
 
-cặp. Kích thước đầu ra đã bằng tích số lượng hai tập. Với hai tập không rỗng và chi phí xuất mỗi cặp là hằng số, số lượt tạo cặp tăng theo \(|A||B|\).
+Mỗi hàng là một bộ ba (người dùng, sản phẩm, số lượng). Nếu khóa chính là cặp (người dùng, sản phẩm), điều kiện duy nhất có thể diễn đạt rằng hai hàng có cùng hai thành phần khóa thì phải là cùng một hàng.
 
-Một thứ tự liệt kê có thể xuất hiện do cách duyệt hai vòng lặp, nhưng tập tích toán học không có thứ tự giữa các cặp. Điều quan trọng là mọi cặp được tạo với đúng thứ tự tọa độ.
+### 9.3. Đồ thị có hướng
 
-Nếu dùng danh sách có giá trị lặp để thay cho các tập, việc duyệt có thể xuất cùng một cặp nhiều lần. Khi đó kết quả liệt kê có số lần xuất hiện, còn tập Descartes chỉ giữ các cặp phân biệt. Cần xác định rõ kiểu dữ liệu đang được mô hình hóa.
-
-## 13. Những nhầm lẫn thường gặp
-
-### 13.1. Nhầm cặp với tập
-
-\((a,b)\) giữ vị trí; \(\{a,b\}\) không giữ vị trí. Quy tắc bằng nhau khác nhau.
-
-### 13.2. Cho rằng mọi cặp phải có hai thành phần khác nhau
-
-\((a,a)\) được phép trong \(A\times A\). Muốn loại nó phải thêm điều kiện \(a\ne b\).
-
-### 13.3. Cho rằng A × B và B × A luôn bằng nhau vì có cùng số phần tử
-
-Cùng số phần tử không có nghĩa cùng phần tử. Phép đổi tọa độ cho một tương ứng, nhưng các cặp có thứ tự có thể khác nhau.
-
-### 13.4. Quên thừa số rỗng
-
-Một bộ đầy đủ cần một lựa chọn cho mỗi vị trí. Nếu có vị trí không có giá trị nào để chọn, tích với ít nhất một thừa số sẽ rỗng.
-
-### 13.5. Nhầm tích đầy đủ với các cấu hình hợp lệ
-
-Tích chứa mọi cách ghép độc lập. Điều kiện giữa các trường phải được biểu diễn bằng một tập con.
-
-### 13.6. Bỏ cấu trúc lồng nhau
-
-\(((a,b),c)\), \((a,(b,c))\) và \((a,b,c)\) có thể chuyển đổi tự nhiên, nhưng không nên đồng nhất các kiểu cấu trúc mà không nêu quy ước.
-
-## 14. Bài tập có lời giải
-
-### Bài 1: Liệt kê tích
-
-Cho \(A=\{0,1\}\), \(B=\{a\}\). Tính \(A\times B\) và \(B\times A\).
-
-**Lời giải:**
+Với tập đỉnh \(V\), tập cạnh có hướng là một quan hệ:
 
 \[
-A\times B=\{(0,a),(1,a)\},
+E\subseteq V\times V.
 \]
+
+Cạnh \((u,v)\) biểu thị một cung từ \(u\) đến \(v\). Nói chung, \((u,v)\) và \((v,u)\) là hai cung khác nhau. Đồ thị vô hướng có thể được mô hình hóa bằng quan hệ đối xứng hoặc bằng các cạnh không thứ tự tùy cách biểu diễn.
+
+### 9.4. Vòng lặp lồng nhau
+
+Khi duyệt mọi cặp chỉ số trong hai khoảng, chương trình đang duyệt một tích Descartes:
+
+~~~text
+for i in 0 .. m-1:
+    for j in 0 .. n-1:
+        process(i, j)
+~~~
+
+Các cặp được xử lý chính là:
 
 \[
-B\times A=\{(a,0),(a,1)\}.
+\{(i,j)\mid 0\le i<m,\ 0\le j<n\}.
 \]
 
-Hai tập có cùng hai phần tử theo số lượng nhưng chứa các cặp khác nhau.
+Nếu mỗi lần xử lý tốn thời gian hằng số, số lần gọi process là \(mn\), nên phần công việc này có độ phức tạp \(\Theta(mn)\) khi \(m,n\) cùng tăng và cả hai đều dương.
 
-### Bài 2: Trường hợp rỗng
+Nếu chỉ xử lý các cặp có \(i<j\), ta không duyệt toàn bộ tích \(A\times A\), mà chỉ duyệt một tập con của nó. Với \(n\) chỉ số, số cặp như vậy là \(n(n-1)/2\).
 
-Tính \(\{1,2\}\times\varnothing\) và \(\{\varnothing\}\times\{1\}\).
+## 10. Những lỗi thường gặp
 
-**Lời giải:** tích thứ nhất là \(\varnothing\); tích thứ hai là \(\{(\varnothing,1)\}\), có đúng một phần tử.
+| Lỗi | Vì sao sai | Cách kiểm tra |
+|---|---|---|
+| Cho rằng \(A\times B=B\times A\) | Cặp có thứ tự nên đổi vị trí thành phần làm đổi đối tượng | Viết ra một cặp ở mỗi tích và so sánh |
+| Nhầm tích Descartes với phép nhân số | Tích Descartes tạo tập các cặp hoặc bộ | Dùng định nghĩa \(\{(a,b)\mid a\in A,b\in B\}\) |
+| Nghĩ các thành phần phải khác nhau | Cặp \((a,a)\) hoàn toàn hợp lệ nếu \(a\) thuộc cả hai tập | Kiểm tra định nghĩa, không tự thêm điều kiện khác nhau |
+| Nghĩ mọi cặp trong tích là quan hệ | Quan hệ chỉ là một tập con của tích | Kiểm tra điều kiện để một cặp thuộc quan hệ |
+| Nhầm số phần tử với các phần tử của tích | Công thức lực lượng chỉ đếm số cặp | Liệt kê các cặp trước khi tính số lượng |
+| Bỏ qua trường hợp tập rỗng | Không có cách chọn đủ thành phần | Dùng \(A\times\varnothing=\varnothing\) |
+| Xem các cách nhóm bộ ba là cùng một tập một cách máy móc | Cặp lồng nhau có cấu trúc khác nhau | Viết rõ \(((a,b),c)\) và \((a,(b,c))\) |
 
-### Bài 3: Bình phương Descartes
+## 11. Bài tập tự kiểm tra
 
-Cho \(A=\{1,2\}\). Liệt kê \(A^2\), rồi chọn các cặp có hai thành phần khác nhau.
+**Câu 1.** Cho \(A=\{1,2\}\), \(B=\{a,b,c\}\). Hãy liệt kê \(A\times B\) và \(B\times A\). Hai tập có bằng nhau không?
 
-**Lời giải:**
+**Câu 2.** Nếu \(|A|=4\) và \(|B|=7\), có bao nhiêu phần tử trong \(A\times B\)?
 
-\[
-A^2=\{(1,1),(1,2),(2,1),(2,2)\}.
-\]
+**Câu 3.** Với \(A=\{0,1\}\), hãy liệt kê \(A^3\) và cho biết số phần tử.
 
-Các cặp có hai thành phần khác nhau là \((1,2)\), \((2,1)\). Hai cặp đường chéo bị loại bởi điều kiện bổ sung.
+**Câu 4.** Cho \(A=\{1,2,3\}\), \(B=\{x,y\}\) và \(R=\{(1,x),(3,y)\}\). Vì sao \(R\) là quan hệ từ \(A\) đến \(B\)?
 
-### Bài 4: Đếm bộ cấu hình
+**Câu 5.** Một đồ thị có 5 đỉnh. Có bao nhiêu cặp có thứ tự có thể có trong \(V\times V\), kể cả các cặp dạng \((v,v)\)?
 
-Có \(2\) môi trường, \(3\) vùng và \(5\) mức dịch vụ. Nếu mọi cách kết hợp đều được phép, có bao nhiêu bộ cấu hình?
+**Câu 6.** Phân biệt \((A\times B)\times C\) với \(A\times(B\times C)\) và nêu phép tương ứng tự nhiên giữa chúng.
 
-**Lời giải:** \(2\cdot3\cdot5=30\). Nếu có ràng buộc cấm một số tổ hợp, cần đếm tập con hợp lệ thay vì dùng ngay toàn bộ tích.
+### Gợi ý đáp án
 
-### Bài 5: Điều kiện thành viên
+1. \(A\times B=\{(1,a),(1,b),(1,c),(2,a),(2,b),(2,c)\}\); \(B\times A=\{(a,1),(a,2),(b,1),(b,2),(c,1),(c,2)\}\). Hai tập nói chung không bằng nhau.
+2. \(4\cdot7=28\).
+3. \(A^3=\{(0,0,0),(0,0,1),(0,1,0),(0,1,1),(1,0,0),(1,0,1),(1,1,0),(1,1,1)\}\), có \(2^3=8\) phần tử.
+4. Vì mọi cặp của \(R\) đều có thành phần thứ nhất thuộc \(A\) và thành phần thứ hai thuộc \(B\), nên \(R\subseteq A\times B\).
+5. \(5^2=25\) cặp.
+6. Phần tử của tích thứ nhất có dạng \(((a,b),c)\), phần tử của tích thứ hai có dạng \((a,(b,c))\). Song ánh tự nhiên gửi \(((a,b),c)\) thành \((a,(b,c))\).
 
-Với \(R\subseteq Users\times Files\), cặp \((u,f)\) thuộc tích có đủ để kết luận \((u,f)\in R\) không?
+## Kết luận
 
-**Lời giải:** không. Thuộc tích chỉ bảo đảm \(u\) là người dùng và \(f\) là tệp trong miền. Quan hệ \(R\) còn có điều kiện lựa chọn riêng, chẳng hạn quyền truy cập.
-
-### Bài 6: Cặp lồng nhau
-
-Viết phần tử duy nhất của \((\{a\}\times\{b\})\times\{c\}\) và của \(\{a\}\times(\{b\}\times\{c\})\).
-
-**Lời giải:** lần lượt là \(((a,b),c)\) và \((a,(b,c))\). Cả hai là cặp ở cấp ngoài, nhưng cặp con nằm ở vị trí khác nhau.
-
-### Bài 7: Bác bỏ phép đảo bao hàm
-
-Nếu \(A\times B\subseteq C\times D\), có luôn suy ra \(A\subseteq C\) không?
-
-**Lời giải:** không. Chọn \(A=\{1\}\), \(B=\varnothing\), \(C=\varnothing\), \(D=\{0\}\). Hai tích đều rỗng nên bao hàm đúng, nhưng \(\{1\}\nsubseteq\varnothing\).
-
-### Bài 8: Chứng minh phân phối
-
-Chứng minh \((A\cup B)\times C=(A\times C)\cup(B\times C)\).
-
-**Lời giải:** một cặp \((x,y)\) thuộc vế trái khi và chỉ khi \((x\in A\lor x\in B)\land y\in C\). Phân phối trong logic cho \((x\in A\land y\in C)\lor(x\in B\land y\in C)\), chính là điều kiện thuộc vế phải. Hai tập có cùng các cặp nên bằng nhau.
-
-## 15. Điều cần giữ khi mô hình hóa
-
-Bộ có thứ tự ghi nhận vị trí, còn tích Descartes tập hợp mọi bộ có các thành phần thuộc những miền tương ứng. Đừng nhầm số vị trí trong một bộ với số phần tử của tập chứa bộ ấy, hoặc nhầm toàn bộ không gian khả năng với tập cấu hình hợp lệ.
-
-Khi xây mô hình, hãy ghi rõ ý nghĩa từng tọa độ, miền của nó và các ràng buộc giữa các thành phần. Với tập hữu hạn, tích số lượng cho biết quy mô của không gian đầy đủ và giúp dự đoán số trường hợp một thuật toán liệt kê sẽ phải tạo ra.
+Tích Descartes \(A\times B\) là tập các cặp có thứ tự với thành phần đầu thuộc \(A\) và thành phần sau thuộc \(B\). Bộ có thứ tự tổng quát hóa ý tưởng này cho nhiều thành phần, còn lũy thừa Descartes mô tả các bộ mà mọi vị trí đều lấy từ cùng một tập. Các cấu trúc đó giúp biểu diễn quan hệ, hàm, tọa độ, bản ghi, cạnh đồ thị và không gian trạng thái. Khi sử dụng, cần giữ đúng thứ tự thành phần, phân biệt tích với quan hệ là tập con của tích, và áp dụng công thức lực lượng đúng theo số cách chọn từng thành phần.

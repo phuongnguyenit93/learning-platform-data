@@ -1,635 +1,933 @@
 # Nhóm con, nhóm sinh bởi một phần tử và cấp của phần tử
 
-Một nhóm mô tả các thao tác có thể kết hợp và đảo ngược. Trong nhiều bài toán, ta chỉ sử dụng một phần các thao tác đó, hoặc chỉ lặp đi lặp lại một thao tác cố định. Khi nào phần đang dùng vẫn là một nhóm? Sau bao nhiêu lần lặp, thao tác trở về trạng thái không thay đổi gì?
+Trong một nhóm, mỗi phần tử có thể sinh ra một nhóm con bằng cách lặp lại phép toán nhóm và sử dụng phần tử nghịch đảo. Nhóm con đó có thể trùng với toàn bộ nhóm và được gọi là **nhóm con sinh bởi phần tử**. Số phần tử của nhóm con này, nếu hữu hạn, chính là **cấp của phần tử**.
 
-Nhóm con, nhóm cyclic và cấp của phần tử trả lời những câu hỏi này. Chúng giúp phân tích các bước dịch vòng, chu kỳ hoán vị và tập trạng thái có thể đạt được bằng một phép biến đổi lặp.
+Ba khái niệm nhóm con, nhóm cyclic và cấp phần tử liên hệ chặt chẽ với nhau. Chúng giúp xác định cấu trúc bên trong một nhóm, tìm các phần tử có khả năng sinh ra toàn bộ nhóm, phân loại nhóm cyclic hữu hạn và kiểm tra những khả năng có thể xảy ra trong một nhóm hữu hạn.
 
-## 1. Ký hiệu và kiến thức nền
+Trong khoa học máy tính, các ý tưởng này xuất hiện trong phép toán modulo, chu kỳ của phép biến đổi, cấu trúc đại số dùng trong mật mã, các phép quay và đối xứng, cũng như việc phân tích trạng thái lặp của một phép toán.
 
-Cho một nhóm \((G,\cdot)\), với phần tử đơn vị \(e\). Ta viết tích \(ab\) thay cho \(a\cdot b\), và \(a^{-1}\) là nghịch đảo của \(a\).
+Bài học thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Sau bài học, người học có thể:
 
-Nhóm có phép toán đóng, kết hợp, có đơn vị và mọi phần tử có nghịch đảo. Không giả sử nhóm giao hoán nếu chưa nêu rõ.
+- Nhận biết một tập con có phải là nhóm con hay không.
+- Sử dụng tiêu chuẩn nhóm con để chứng minh một cấu trúc là nhóm con.
+- Xây dựng nhóm con sinh bởi một phần tử và hiểu khái niệm nhóm cyclic.
+- Xác định cấp hữu hạn hoặc vô hạn của một phần tử.
+- Tính cấp của phần tử trong nhóm cộng modulo và nhóm nhân modulo.
+- Vận dụng định lý Lagrange và công thức cấp của lũy thừa.
+- Xác định phần tử sinh của nhóm cyclic và các nhóm con của nhóm cyclic.
+- Liên hệ cấp phần tử với chu kỳ trong thuật toán và cấu trúc đại số trong khoa học máy tính.
 
-Lũy thừa của một phần tử được định nghĩa:
+## 1. Ôn lại khái niệm nhóm
 
-\[
-g^0=e,\qquad g^n=\underbrace{g\cdots g}_{n\text{ lần}}\quad(n>0),
-\]
+Một **nhóm** là một tập \(G\) cùng phép toán hai ngôi, thường ký hiệu bằng phép nhân \(\cdot\), thỏa mãn bốn tiên đề:
 
-\[
-g^{-n}=(g^{-1})^n\quad(n>0).
-\]
+1. **Đóng:** nếu \(a,b\in G\), thì \(a\cdot b\in G\).
+2. **Kết hợp:** với mọi \(a,b,c\in G\),
+   \[
+   (a\cdot b)\cdot c=a\cdot(b\cdot c).
+   \]
+3. **Phần tử đơn vị:** tồn tại \(e\in G\) sao cho:
+   \[
+   e\cdot a=a\cdot e=a
+   \]
+   với mọi \(a\in G\).
+4. **Phần tử nghịch đảo:** với mỗi \(a\in G\), tồn tại \(a^{-1}\in G\) sao cho:
+   \[
+   a\cdot a^{-1}=a^{-1}\cdot a=e.
+   \]
 
-Với mọi \(m,n\in\mathbb Z\):
-
-\[
-g^mg^n=g^{m+n},\qquad(g^m)^{-1}=g^{-m},
-\qquad(g^m)^n=g^{mn}.
-\]
-
-Các quy tắc này đúng với các lũy thừa của **cùng một phần tử**, kể cả khi toàn bộ nhóm không giao hoán. Chúng không cho phép tùy ý đổi thứ tự những phần tử khác nhau.
-
-Trong nhóm viết theo phép cộng, đổi ký hiệu tương ứng:
-
-| Ký hiệu nhân | Ký hiệu cộng |
-|---|---|
-| \(e\) | \(0_G\) |
-| \(g^{-1}\) | \(-g\) |
-| \(g^n\) | \(ng\) |
-| \(g^n=e\) | \(ng=0_G\) |
-
-## 2. Nhóm con là gì?
-
-Một tập con không rỗng \(H\subseteq G\) là **nhóm con** của \(G\) nếu với chính phép toán thừa hưởng từ \(G\), tập \(H\) tạo thành một nhóm. Ký hiệu:
+Nếu phép toán còn có tính giao hoán:
 
 \[
-H\le G.
+a\cdot b=b\cdot a,
 \]
 
-Điều này yêu cầu:
+thì \(G\) là **nhóm Abel** (nhóm giao hoán).
 
-- Kết hợp hai phần tử của \(H\) vẫn ở trong \(H\).
-- \(H\) chứa đơn vị của \(G\).
-- Nghịch đảo của mỗi phần tử của \(H\) vẫn thuộc \(H\).
+Trong một nhóm, phần tử đơn vị là duy nhất và nghịch đảo của mỗi phần tử cũng là duy nhất. Các kết quả này cho phép dùng ký hiệu \(e\) và \(a^{-1}\) mà không gây nhập nhằng.
 
-Tính kết hợp đã đúng trong \(G\), nên tự đúng khi giới hạn trên \(H\). Không cần chứng minh lại một phép toán mới.
+### 1.1. Ký hiệu nhân và ký hiệu cộng
 
-Một nhóm con dùng **cùng phép toán**, không phải một phép toán được thay riêng cho tập con. Chỉ việc một tập có thể mang một cấu trúc nhóm nào đó chưa đủ để kết luận nó là nhóm con của nhóm đang xét.
+Không phải nhóm nào cũng dùng phép nhân. Với nhóm số nguyên theo phép cộng, ta thường viết:
 
-Hai nhóm con luôn có là:
+- Phép toán là \(a+b\).
+- Phần tử đơn vị là \(0\).
+- Nghịch đảo của \(a\) là \(-a\).
+- Lũy thừa \(a^k\) được thay bằng bội \(ka\).
+
+Vì vậy, khi đọc công thức cấp phần tử, cần xác định đang dùng ký hiệu nhân hay ký hiệu cộng.
+
+### 1.2. Ví dụ về nhóm
+
+- \((\mathbb{Z},+)\) là nhóm Abel, có đơn vị 0 và nghịch đảo của \(a\) là \(-a\).
+- \((\mathbb{Z}_n,+_n)\) là nhóm cộng các lớp dư modulo \(n\).
+- \((\mathbb{R}\setminus\{0\},\cdot)\) là nhóm nhân các số thực khác 0.
+- Tập các hoán vị của \(n\) phần tử, với phép hợp thành, tạo thành nhóm đối xứng \(S_n\). Với \(n\geq3\), nhóm này không giao hoán.
+
+Nhóm con và nhóm sinh luôn được xét tương đối với một nhóm lớn đã xác định.
+
+## 2. Nhóm con
+
+Cho \(G\) là một nhóm. Một tập con \(H\subseteq G\) là **nhóm con** của \(G\) nếu \(H\), với phép toán kế thừa từ \(G\), cũng là một nhóm.
+
+Ký hiệu:
 
 \[
-\{e\}\le G,\qquad G\le G.
+H\leq G.
 \]
 
-## 3. Tiêu chuẩn kiểm tra nhóm con
+Điều này có nghĩa \(H\) phải thỏa mãn các tiên đề nhóm với cùng phép toán và cùng phần tử đơn vị của \(G\).
 
-### 3.1. Tiêu chuẩn đóng và nghịch đảo
+### 2.1. Tiêu chuẩn kiểm tra nhóm con
 
-Một tập \(H\subseteq G\) là nhóm con khi và chỉ khi:
+Thay vì kiểm tra lại toàn bộ bốn tiên đề, ta thường dùng tiêu chuẩn sau.
+
+Một tập con \(H\subseteq G\) là nhóm con khi và chỉ khi:
+
+1. \(H\ne\varnothing\).
+2. Với mọi \(a,b\in H\), ta có:
+   \[
+   ab^{-1}\in H.
+   \]
+
+Đây là **tiêu chuẩn nhóm con một bước**.
+
+Vì sao tiêu chuẩn này đủ?
+
+- Chọn \(a\in H\). Khi lấy \(a=b\), ta được:
+  \[
+  aa^{-1}=e\in H.
+  \]
+  Do đó \(H\) chứa phần tử đơn vị.
+- Vì \(e,a\in H\), áp dụng tiêu chuẩn cho \(e\) và \(a\):
+  \[
+  ea^{-1}=a^{-1}\in H.
+  \]
+  Do đó \(H\) chứa nghịch đảo của mọi phần tử.
+- Nếu \(a,b\in H\), ta đã biết \(b^{-1}\in H\). Áp dụng tiêu chuẩn cho \(a\) và \(b^{-1}\):
+  \[
+  a(b^{-1})^{-1}=ab\in H.
+  \]
+  Do đó \(H\) đóng với phép toán nhóm.
+- Tính kết hợp được kế thừa từ \(G\).
+
+Vậy \(H\) là nhóm con.
+
+Một cách phát biểu tương đương thường dùng là: \(H\) không rỗng, đóng với phép toán và đóng với phép nghịch đảo.
+
+### 2.2. Tiêu chuẩn trong ký hiệu cộng
+
+Nếu nhóm \(G\) dùng phép cộng, tiêu chuẩn nhóm con trở thành:
 
 \[
-H\ne\varnothing,
+H\ne\varnothing
+\quad\text{và}\quad
+a-b\in H\quad\forall a,b\in H.
 \]
+
+Ví dụ, \(2\mathbb{Z}\), tập các số nguyên chẵn, là nhóm con của \((\mathbb{Z},+)\), vì hiệu của hai số chẵn vẫn là số chẵn.
+
+### 2.3. Ví dụ: các bội của một số nguyên
+
+Xét:
 
 \[
-\forall a,b\in H,\quad ab\in H,
+H=3\mathbb{Z}=\{\ldots,-6,-3,0,3,6,\ldots\}.
 \]
+
+Ta kiểm tra \(H\leq(\mathbb{Z},+)\):
+
+- \(H\) không rỗng vì \(0\in H\).
+- Nếu \(a=3m\), \(b=3n\), thì:
+  \[
+  a-b=3(m-n)\in H.
+  \]
+
+Do đó \(H\) là nhóm con của \((\mathbb{Z},+)\).
+
+Tương tự, \(n\mathbb{Z}\) là nhóm con của \(\mathbb{Z}\) với mọi \(n\in\mathbb{Z}\). Nếu \(n=0\), ta có nhóm con \(\{0\}\).
+
+### 2.4. Ví dụ: tập không phải nhóm con
+
+Xét tập các số nguyên dương:
 
 \[
-\forall a\in H,\quad a^{-1}\in H.
+H=\mathbb{Z}_{>0}
 \]
 
-Không phải thêm một điều kiện riêng về đơn vị: chọn \(a\in H\), rồi \(aa^{-1}=e\in H\).
+trong nhóm \((\mathbb{Z},+)\).
 
-### 3.2. Tiêu chuẩn một phép kiểm tra
+Tập này không phải nhóm con vì không chứa phần tử đơn vị 0 và không chứa nghịch đảo cộng của số nguyên dương. Chẳng hạn \(2\in H\) nhưng \(-2\notin H\).
 
-Một dạng thường tiện hơn:
+Tập con không tự động là nhóm con. Nó phải giữ được đơn vị, nghịch đảo và phép toán của nhóm lớn.
+
+## 3. Các nhóm con đặc biệt và phép giao nhóm con
+
+Hai nhóm con luôn có thể được kết hợp bằng phép giao.
+
+Nếu \(H,K\leq G\), thì:
 
 \[
-\boxed{H\le G
-\iff H\ne\varnothing\text{ và }\forall a,b\in H,\ ab^{-1}\in H.}
+\boxed{H\cap K\leq G.}
 \]
 
-**Chứng minh chiều đủ:**
-
-1. Chọn \(a\in H\). Khi đó \(aa^{-1}=e\in H\).
-2. Với mọi \(b\in H\), từ \(e,b\in H\) suy ra \(eb^{-1}=b^{-1}\in H\).
-3. Với \(a,b\in H\), vì \(b^{-1}\in H\), tiêu chuẩn cho \(a(b^{-1})^{-1}=ab\in H\).
-
-Vậy \(H\) đóng theo tích, chứa đơn vị và đóng theo nghịch đảo. Tính kết hợp được thừa hưởng, nên \(H\) là nhóm.
-
-Chiều cần là hệ quả trực tiếp của tính đóng và sự tồn tại nghịch đảo trong nhóm con.
-
-Trong ký hiệu cộng, tiêu chuẩn trở thành:
+Thật vậy, giao không rỗng vì cả hai nhóm con đều chứa đơn vị \(e\). Nếu \(a,b\in H\cap K\), thì \(a,b\) thuộc cả \(H\) và \(K\). Do cả hai là nhóm con:
 
 \[
-\boxed{H\le G
-\iff H\ne\varnothing\text{ và }\forall a,b\in H,\ a-b\in H.}
+ab^{-1}\in H
+\quad\text{và}\quad
+ab^{-1}\in K.
 \]
 
-Điều kiện không rỗng rất quan trọng. Mệnh đề về mọi cặp trong tập rỗng đúng một cách hiển nhiên, nhưng tập rỗng không chứa phần tử đơn vị nên không phải nhóm.
+Suy ra \(ab^{-1}\in H\cap K\), nên giao là nhóm con.
 
-## 4. Ví dụ và phản ví dụ nhóm con
+### 3.1. Nhóm con tầm thường
 
-### 4.1. Các bội của một số nguyên
-
-Với \(d\in\mathbb Z\), đặt:
+Hai nhóm con luôn tồn tại trong mọi nhóm \(G\):
 
 \[
-d\mathbb Z=\{dk\mid k\in\mathbb Z\}.
+\{e\}\leq G,\qquad G\leq G.
 \]
 
-Đây là nhóm con của \((\mathbb Z,+)\), vì nó chứa 0, và:
+- \(\{e\}\) là nhóm con chỉ có phần tử đơn vị.
+- \(G\) là nhóm con của chính nó.
+
+### 3.2. Hợp của hai nhóm con
+
+Khác với giao, hợp của hai nhóm con không nhất thiết là nhóm con:
 
 \[
-du-dv=d(u-v)\in d\mathbb Z.
+H\cup K
 \]
 
-Ví dụ \(2\mathbb Z\) là nhóm các số nguyên chẵn. Với \(d=0\), ta được nhóm con \(\{0\}\).
+có thể không đóng với phép toán.
 
-### 4.2. Các số không âm
-
-Tập \(\mathbb N_0\) không phải nhóm con của \((\mathbb Z,+)\). Nó chứa 0 và đóng theo cộng, nhưng không chứa \(-1\), là đối của 1.
-
-Tập đóng dưới phép toán chưa chắc là nhóm con nếu thiếu nghịch đảo.
-
-### 4.3. Một tập hữu hạn trong nhóm nhân
-
-Trong nhóm \((\mathbb R\setminus\{0\},\cdot)\):
+Ví dụ trong \((\mathbb{Z},+)\), lấy:
 
 \[
-H=\{1,-1\}
+H=2\mathbb{Z},\qquad K=3\mathbb{Z}.
 \]
 
-là nhóm con. Đơn vị là 1; cả hai phần tử đều là nghịch đảo của chính nó; tích của chúng vẫn ở trong tập.
+Ta có \(2\in H\), \(3\in K\), nhưng \(2+3=5\notin H\cup K\). Vì vậy \(H\cup K\) không phải nhóm con.
 
-### 4.4. Một đoạn số nguyên
+Một kết quả hữu ích: hợp của hai nhóm con \(H,K\) là nhóm con khi và chỉ khi \(H\subseteq K\) hoặc \(K\subseteq H\).
 
-Tập \(\{-2,-1,0,1,2\}\) không phải nhóm con của \((\mathbb Z,+)\), vì \(2+2=4\) nằm ngoài tập. Có chứa 0 và các phần tử đối vẫn chưa đủ nếu không đóng theo phép toán.
+## 4. Nhóm con sinh bởi một phần tử
 
-## 5. Điều đặc biệt khi tập con hữu hạn
-
-Nếu \(H\subseteq G\) **hữu hạn và không rỗng**, chỉ cần \(H\) đóng theo tích để kết luận \(H\) là nhóm con.
-
-Để thấy điều đó, lấy \(h\in H\). Do đóng, các phần tử:
+Cho \(G\) là nhóm và \(a\in G\). **Nhóm con sinh bởi \(a\)** là nhóm con nhỏ nhất của \(G\) chứa \(a\), ký hiệu:
 
 \[
-h,h^2,h^3,\ldots
+\boxed{\langle a\rangle.}
 \]
 
-đều thuộc \(H\). Vì \(H\) hữu hạn, có hai lũy thừa bằng nhau:
+Với ký hiệu nhân:
 
 \[
-h^i=h^j,\qquad1\le i<j.
-\]
-
-Khử \(h^i\) trong nhóm \(G\), được:
-
-\[
-h^{j-i}=e.
-\]
-
-Vì \(j-i\ge1\), suy ra \(e\in H\). Đồng thời:
-
-\[
-h^{-1}=h^{j-i-1}\in H.
-\]
-
-Nếu số mũ ở đây bằng 0, kết quả là \(e\), mà ta vừa chứng minh thuộc \(H\). Như vậy mọi phần tử đều có nghịch đảo trong \(H\).
-
-Không được bỏ giả thiết hữu hạn: \(\mathbb N_0\) trong nhóm cộng số nguyên là một tập không rỗng, đóng theo cộng nhưng không là nhóm con.
-
-## 6. Giao và hợp của các nhóm con
-
-Giao của mọi họ nhóm con của \(G\) vẫn là nhóm con. Với họ không rỗng, mọi nhóm con đều chứa \(e\), nên giao không rỗng. Nếu \(a,b\) thuộc giao thì \(ab^{-1}\) thuộc từng nhóm con, nên thuộc giao.
-
-Với họ rỗng, quy ước giao tương đối trong \(G\) là \(G\), cũng là nhóm con.
-
-Ngược lại, hợp của hai nhóm con không nhất thiết là nhóm con. Trong \((\mathbb Z,+)\), xét:
-
-\[
-2\mathbb Z\cup3\mathbb Z.
-\]
-
-Nó chứa 2 và 3 nhưng không chứa \(2+3=5\), nên không đóng.
-
-Đây là một ví dụ về sự khác biệt giữa “lấy toàn bộ các phần tử đã có” và “bổ sung đủ các hệ quả để đóng thành nhóm”. Khái niệm nhóm sinh thực hiện việc bổ sung thứ hai.
-
-## 7. Nhóm con sinh bởi một phần tử
-
-Với \(g\in G\), định nghĩa:
-
-\[
-\boxed{\langle g\rangle=\{g^n\mid n\in\mathbb Z\}.}
-\]
-
-Đây là **nhóm con sinh bởi \(g\)**.
-
-Nó là nhóm con vì chứa \(g^0=e\), và:
-
-\[
-g^m(g^n)^{-1}=g^{m-n}\in\langle g\rangle.
-\]
-
-Hơn nữa, đây là nhóm con nhỏ nhất chứa \(g\): nếu \(H\le G\) và \(g\in H\), thì tính đóng và nghịch đảo buộc mọi \(g^n\) thuộc \(H\). Vì vậy:
-
-\[
-\langle g\rangle\subseteq H.
-\]
-
-Từ “sinh” bao gồm cả phép lặp thuận và nghịch, không chỉ các lũy thừa dương.
-
-Trong nhóm cộng:
-
-\[
-\boxed{\langle g\rangle=\{ng\mid n\in\mathbb Z\}.}
-\]
-
-Ví dụ trong \((\mathbb Z,+)\):
-
-\[
-\langle4\rangle=4\mathbb Z
-=\{\ldots,-8,-4,0,4,8,\ldots\}.
-\]
-
-## 8. Nhóm cyclic
-
-Một nhóm \(G\) gọi là **cyclic** nếu có \(g\in G\) sao cho:
-
-\[
-G=\langle g\rangle.
-\]
-
-Phần tử \(g\) được gọi là phần tử sinh của nhóm.
-
-Ví dụ:
-
-- \((\mathbb Z,+)=\langle1\rangle=\langle-1\rangle\) là nhóm cyclic vô hạn.
-- \((\mathbb Z_n,+)=\langle1\rangle\) là nhóm cyclic hữu hạn.
-- \(\{1,-1\}\) theo phép nhân được sinh bởi \(-1\).
-
-Mọi nhóm cyclic giao hoán. Thật vậy, mọi cặp phần tử có dạng \(g^m,g^n\), và:
-
-\[
-g^mg^n=g^{m+n}=g^{n+m}=g^ng^m.
-\]
-
-Điều này đúng ngay cả khi \(\langle g\rangle\) nằm trong một nhóm lớn hơn không giao hoán. Một phần tử duy nhất luôn sinh ra nhóm con giao hoán, nhưng cả nhóm lớn chưa chắc giao hoán.
-
-Chiều đảo sai: một nhóm giao hoán chưa chắc cyclic. Chẳng hạn \(\mathbb Z_2\times\mathbb Z_2\) có bốn phần tử, nhưng mọi phần tử khác 0 đều cộng hai lần thành 0, nên không phần tử nào sinh đủ bốn phần tử.
-
-## 9. Cấp của phần tử
-
-**Cấp của phần tử** \(g\in G\), ký hiệu \(\operatorname{ord}(g)\), là số nguyên dương nhỏ nhất \(d\) sao cho:
-
-\[
-\boxed{g^d=e}.
-\]
-
-Nếu không tồn tại số nguyên dương như vậy, \(g\) có **cấp vô hạn**.
-
-Trong ký hiệu cộng, ta tìm số nguyên dương nhỏ nhất \(d\) thỏa:
-
-\[
-dg=0_G.
-\]
-
-Một số ví dụ:
-
-- \(\operatorname{ord}(e)=1\).
-- Trong nhóm nhân \(\{1,-1\}\), \(-1\) có cấp 2.
-- Trong \((\mathbb Z,+)\), mọi số nguyên khác 0 có cấp vô hạn.
-- Trong \((\mathbb Z_6,+)\), lớp 2 có cấp 3 vì \(2,4,0\) là ba trạng thái liên tiếp.
-
-Không nhầm cấp phần tử với **cấp của nhóm** \(|G|\), là số phần tử của nhóm khi nhóm hữu hạn. Một nhóm có thể chứa nhiều phần tử với các cấp khác nhau.
-
-Một nhóm vô hạn vẫn có thể chứa phần tử cấp hữu hạn. Ví dụ trong \(\mathbb Z\times\mathbb Z_2\), phần tử \((0,1)\) có cấp 2 dù cả nhóm vô hạn.
-
-## 10. Cấp chính là kích thước của nhóm con sinh
-
-Nếu \(g\) có cấp hữu hạn \(d\), thì:
-
-\[
-\boxed{\langle g\rangle=\{e,g,g^2,\ldots,g^{d-1}\}},
-\]
-
-và các phần tử trong danh sách đôi một khác nhau. Do đó:
-
-\[
-\boxed{|\langle g\rangle|=d}.
-\]
-
-### 10.1. Vì sao không có phần tử mới sau đó?
-
-Với mọi \(n\in\mathbb Z\), chia có dư:
-
-\[
-n=qd+r,\qquad0\le r<d.
-\]
-
-Khi đó:
-
-\[
-g^n=(g^d)^qg^r=g^r.
-\]
-
-Lập luận áp dụng cả số mũ âm, vì phép lũy thừa trong nhóm đã được định nghĩa cho mọi số nguyên.
-
-### 10.2. Vì sao các phần tử đầu khác nhau?
-
-Nếu \(g^i=g^j\) với \(0\le i<j<d\), khử được \(g^{j-i}=e\), trong đó \(0<j-i<d\). Điều này trái với tính nhỏ nhất của \(d\).
-
-Suy ra hai quy tắc quan trọng:
-
-\[
-\boxed{g^k=e\iff d\mid k},
-\]
-
-\[
-\boxed{g^m=g^n\iff d\mid(m-n)}.
-\]
-
-Nếu \(g\) có cấp vô hạn, các lũy thừa \(g^n\) đôi một khác nhau: một đẳng thức giữa hai số mũ khác nhau sẽ tạo ra một lũy thừa dương bằng \(e\), mâu thuẫn.
-
-## 11. Công thức cấp của một lũy thừa
-
-Nếu \(g\) có cấp hữu hạn \(d\), thì với mọi \(k\in\mathbb Z\):
-
-\[
-\boxed{\operatorname{ord}(g^k)=\frac{d}{\gcd(d,k)}}.
-\]
-
-Ở đây \(\gcd(d,k)\) lấy không âm; \(\gcd(d,0)=d\), nên công thức cho cấp của \(g^0=e\) bằng 1.
-
-**Chứng minh:** Gọi \(\delta=\gcd(d,k)\), viết:
-
-\[
-d=\delta d',\qquad k=\delta k',\qquad\gcd(d',k')=1.
-\]
-
-Ta cần số nguyên dương nhỏ nhất \(t\) sao cho:
-
-\[
-(g^k)^t=e
-\iff g^{kt}=e
-\iff d\mid kt.
-\]
-
-Điều này tương đương \(d'\mid k't\), rồi tương đương \(d'\mid t\) vì \(d',k'\) nguyên tố cùng nhau. Giá trị dương nhỏ nhất là \(d'=d/\delta\).
-
-Một hệ quả:
-
-\[
-\operatorname{ord}(g^{-1})=\operatorname{ord}(g).
-\]
-
-Nếu \(g\) cấp vô hạn và \(k\ne0\), thì \(g^k\) cũng cấp vô hạn; nếu nó có cấp hữu hạn, ta sẽ có một lũy thừa khác 0 của \(g\) bằng \(e\).
-
-## 12. Khi nào một lũy thừa vẫn sinh cả nhóm cyclic?
-
-Giả sử \(G=\langle g\rangle\) và \(|G|=d\). Khi đó:
-
-\[
-\boxed{\langle g^k\rangle=G\iff\gcd(d,k)=1}.
-\]
-
-Thật vậy, nhóm con \(\langle g^k\rangle\) có \(d/\gcd(d,k)\) phần tử. Nó bằng \(G\) khi và chỉ khi kích thước bằng \(d\).
-
-Vì vậy một nhóm cyclic hữu hạn có đúng \(\varphi(d)\) phần tử sinh, trong đó \(\varphi\) là hàm Euler đếm các lớp nguyên tố cùng nhau với \(d\).
-
-### Ví dụ trong nhóm cộng modulo 12
-
-Với lớp \(k\in\mathbb Z_{12}\):
-
-\[
-\operatorname{ord}(k)=\frac{12}{\gcd(12,k)}.
-\]
-
-| Phần tử | Cấp | Nhóm con sinh |
-|---:|---:|---|
-| 0 | 1 | \(\{0\}\) |
-| 4 | 3 | \(\{0,4,8\}\) |
-| 6 | 2 | \(\{0,6\}\) |
-| 8 | 3 | \(\{0,8,4\}\) |
-| 5 | 12 | Toàn bộ \(\mathbb Z_{12}\) |
-
-Các phần tử sinh toàn bộ nhóm là:
-
-\[
-1,5,7,11.
-\]
-
-Chúng chính là các lớp nguyên tố cùng nhau với 12. Nhóm con sinh bởi 4 và bởi 8 trùng nhau, dù thứ tự duyệt qua các phần tử có thể khác nhau.
-
-## 13. Nhóm con của nhóm cộng số nguyên
-
-Mọi nhóm con của \((\mathbb Z,+)\) đều có dạng:
-
-\[
-\boxed{d\mathbb Z\quad\text{với một }d\ge0.}
-\]
-
-Nếu nhóm con \(H=\{0\}\), chọn \(d=0\). Nếu \(H\ne\{0\}\), do có phần tử đối, \(H\) chứa ít nhất một số nguyên dương. Chọn \(d\) là số dương nhỏ nhất của \(H\).
-
-Với mọi \(h\in H\), chia:
-
-\[
-h=qd+r,\qquad0\le r<d.
-\]
-
-Vì \(h,qd\in H\), suy ra:
-
-\[
-r=h-qd\in H.
-\]
-
-Tính nhỏ nhất của \(d\) buộc \(r=0\), nên \(d\mid h\). Vậy \(H\subseteq d\mathbb Z\). Chiều ngược đúng vì \(d\in H\), nên mọi bội nguyên của \(d\) thuộc \(H\).
-
-Chứng minh này kết hợp ba công cụ: tiêu chuẩn nhóm con, nguyên lý số nguyên dương nhỏ nhất và phép chia có dư. Nó cũng cho thấy mọi nhóm con của nhóm cyclic vô hạn \((\mathbb Z,+)\) vẫn cyclic.
-
-## 14. Cấp phần tử trong nhóm hữu hạn và định lý Lagrange
-
-Nếu \(G\) hữu hạn, mọi phần tử đều có cấp hữu hạn. Dãy các lũy thừa phải lặp, từ đó có một lũy thừa dương bằng \(e\).
-
-Một kết quả mạnh hơn là:
-
-\[
-\boxed{\operatorname{ord}(g)\mid|G|}.
-\]
-
-Đây là hệ quả của định lý Lagrange: cấp của một nhóm con hữu hạn chia hết cấp của nhóm chứa nó.
-
-Ý tưởng chứng minh Lagrange là chia \(G\) thành các lớp kề trái:
-
-\[
-aH=\{ah\mid h\in H\}.
-\]
-
-Các lớp này hoặc trùng nhau hoặc rời nhau, và mỗi lớp có cùng số phần tử với \(H\), do ánh xạ \(h\mapsto ah\) là song ánh. Vì chúng phân hoạch \(G\), số phần tử của \(G\) là một bội của \(|H|\). Áp dụng cho \(H=\langle g\rangle\) được công thức trên.
-
-Hệ quả:
-
-\[
-g^{|G|}=e
-\]
-
-với mọi \(g\in G\) hữu hạn.
-
-Không được đảo kết luận thành “mọi ước của \(|G|\) đều là cấp của một phần tử”. Ví dụ \(\mathbb Z_2\times\mathbb Z_2\) có cấp nhóm 4 nhưng không có phần tử cấp 4.
-
-Nếu nhóm hữu hạn có cấp nguyên tố \(p\), thì mọi phần tử khác \(e\) có cấp \(p\), nên sinh toàn bộ nhóm. Đó là một trường hợp mà cấp nhóm đủ quyết định tính cyclic.
-
-## 15. Ví dụ hoán vị: cấp bằng BCNN các độ dài chu trình
-
-Mọi hoán vị của một tập hữu hạn phân tích thành các chu trình rời nhau. Một chu trình độ dài \(r\) trở về đồng nhất sau đúng các số lần lặp là bội của \(r\).
-
-Nếu các chu trình có độ dài \(r_1,\ldots,r_k\), toàn bộ hoán vị trở về đồng nhất khi và chỉ khi số lần lặp chia hết cho mọi \(r_i\). Vì vậy:
-
-\[
-\boxed{\operatorname{ord}(\sigma)=\operatorname{lcm}(r_1,\ldots,r_k)}.
-\]
-
-Ví dụ:
-
-\[
-\sigma=(1\ 2\ 3)(4\ 5).
-\]
-
-Một chu trình cần bội của 3 lần lặp, chu trình kia cần bội của 2. Cấp của \(\sigma\) là 6.
-
-Theo công thức cấp lũy thừa:
-
-\[
-\operatorname{ord}(\sigma^2)=6/\gcd(6,2)=3,
-\]
-
-\[
-\operatorname{ord}(\sigma^3)=6/\gcd(6,3)=2.
-\]
-
-Các điểm cố định là chu trình độ dài 1 và không làm thay đổi BCNN.
-
-### Ví dụ Java tính cấp của hoán vị
-
-Biểu diễn hoán vị bằng mảng `permutation`, trong đó `permutation[i]` là ảnh của vị trí `i`:
-
-```java
-import java.math.BigInteger;
-
-static BigInteger permutationOrder(int[] permutation) {
-    int n = permutation.length;
-    boolean[] usedAsImage = new boolean[n];
-    for (int image : permutation) {
-        if (image < 0 || image >= n || usedAsImage[image]) {
-            throw new IllegalArgumentException("not a permutation");
-        }
-        usedAsImage[image] = true;
-    }
-
-    boolean[] visited = new boolean[n];
-    BigInteger order = BigInteger.ONE;
-
-    for (int start = 0; start < n; start++) {
-        if (visited[start]) {
-            continue;
-        }
-
-        int current = start;
-        int length = 0;
-        do {
-            visited[current] = true;
-            length++;
-            current = permutation[current];
-        } while (current != start);
-
-        BigInteger cycleLength = BigInteger.valueOf(length);
-        order = order.divide(order.gcd(cycleLength)).multiply(cycleLength);
-    }
-    return order;
+\boxed{
+\langle a\rangle=\{a^k\mid k\in\mathbb{Z}\}.
 }
-```
-
-Phương thức được đặt trong một lớp Java và giả sử mảng khác `null`. Kiểm tra đầu vào bảo đảm mỗi vị trí xuất hiện đúng một lần làm ảnh; nếu chỉ là một hàm tùy ý, cấu trúc có thể có đuôi đi vào chu trình và lập luận trên không còn phù hợp.
-
-Mỗi vị trí được duyệt một lần trong phần tách chu trình, nên có \(O(n)\) thao tác duyệt và \(O(n)\) bộ nhớ đánh dấu. Chi phí tính các BCNN còn phụ thuộc độ dài các số nguyên lớn. Dùng `BigInteger` vì cấp hoán vị có thể vượt miền giá trị của kiểu số nguyên cố định.
-
-## 16. Ứng dụng: bước dịch vòng có đi qua mọi vị trí không?
-
-Xét \(n>0\) vị trí đánh số modulo \(n\). Mỗi bước cộng một số cố định \(k\):
-
-\[
-x\longmapsto x+k\pmod n.
 \]
 
-Sau \(t\) bước, độ dịch là \(tk\). Trở lại vị trí ban đầu khi:
+Với ký hiệu cộng:
 
 \[
-tk\equiv0\pmod n.
+\boxed{
+\langle a\rangle=\{ka\mid k\in\mathbb{Z}\}.
+}
 \]
 
-Số bước dương nhỏ nhất là cấp của lớp \(k\) trong nhóm cộng \(\mathbb Z_n\):
+Ta sử dụng số mũ nguyên, bao gồm số mũ 0 và số mũ âm:
+
+- \(a^0=e\).
+- \(a^{-k}=(a^{-1})^k\) khi \(k>0\).
+
+Nhờ vậy nhóm con sinh bởi \(a\) tự động chứa đơn vị, nghịch đảo và mọi tích lũy thừa của \(a\).
+
+### 4.1. Vì sao \(\langle a\rangle\) là nhóm con nhỏ nhất chứa \(a\)?
+
+Trước hết, \(a=a^1\in\langle a\rangle\).
+
+- \(e=a^0\in\langle a\rangle\).
+- Nếu \(a^r,a^s\in\langle a\rangle\), thì:
+  \[
+  a^r(a^s)^{-1}=a^{r-s}\in\langle a\rangle.
+  \]
+
+Theo tiêu chuẩn nhóm con, \(\langle a\rangle\leq G\).
+
+Bây giờ, giả sử \(H\leq G\) và \(a\in H\). Vì \(H\) chứa đơn vị, nghịch đảo và đóng với phép toán, nên nó chứa mọi lũy thừa nguyên của \(a\). Do đó:
 
 \[
-\boxed{\frac{n}{\gcd(n,k)}}.
+\langle a\rangle\subseteq H.
 \]
 
-Do đó:
+Vậy \(\langle a\rangle\) là nhóm con nhỏ nhất của \(G\) chứa \(a\).
 
-- Nếu \(\gcd(n,k)=1\), một vòng đi qua đủ \(n\) vị trí.
-- Nếu ƯCLN lớn hơn 1, chỉ đi qua một phần các vị trí trước khi quay lại.
+### 4.2. Nhóm con sinh bởi một tập phần tử
 
-Ví dụ \(n=12,k=8\), bắt đầu từ 0:
+Khái niệm có thể mở rộng cho một tập con \(S\subseteq G\). Nhóm con sinh bởi \(S\), ký hiệu \(\langle S\rangle\), là nhóm con nhỏ nhất chứa mọi phần tử của \(S\).
+
+Trong nhóm nhân, nó gồm mọi tích hữu hạn của các phần tử thuộc \(S\) và nghịch đảo của chúng. Trong nhóm cộng, nó gồm mọi tổ hợp tuyến tính nguyên hữu hạn của các phần tử thuộc \(S\).
+
+Nếu \(S=\{a\}\), ta thu được \(\langle S\rangle=\langle a\rangle\).
+
+## 5. Nhóm cyclic
+
+Một nhóm \(G\) được gọi là **nhóm cyclic** (nhóm cyclic, hay nhóm sinh bởi một phần tử) nếu tồn tại \(a\in G\) sao cho:
 
 \[
-0\to8\to4\to0.
+\boxed{G=\langle a\rangle.}
 \]
 
-Chỉ có 3 vị trí được thăm. Với \(k=5\), ƯCLN bằng 1, nên chu kỳ có 12 vị trí.
+Phần tử \(a\) được gọi là **phần tử sinh** (generator) của \(G\).
 
-Đây là điều kiện toán học cần xét trong một quy tắc dò vị trí dùng bước nhảy cố định theo modulo. Chọn một bước khác 0 chưa đủ bảo đảm đi qua toàn bộ miền nếu kích thước miền là hợp số.
+Một nhóm cyclic có thể có hữu hạn hoặc vô hạn phần tử.
 
-## 17. Cách tổ chức một lời giải
+### 5.1. Nhóm cyclic vô hạn
 
-Khi cần nhận diện nhóm con hoặc phân tích một phần tử lặp, có thể đi theo trình tự:
+Xét nhóm cộng số nguyên:
 
-1. Nêu nhóm lớn, phép toán và đơn vị.
-2. Với nhóm con, kiểm tra không rỗng và tiêu chuẩn \(ab^{-1}\), hoặc \(a-b\) trong ký hiệu cộng.
-3. Với một phần tử \(g\), viết rõ \(\langle g\rangle\) bao gồm mọi số mũ nguyên.
-4. Nếu có \(g^d=e\), kiểm tra đó có phải số mũ dương nhỏ nhất không.
-5. Dùng công thức cấp lũy thừa hoặc công thức modulo nếu đã đủ giả thiết.
-6. Phân biệt “quay về đơn vị” với “sinh toàn bộ nhóm”: điều thứ hai còn yêu cầu nhóm con sinh bằng cả nhóm.
+\[
+(\mathbb{Z},+).
+\]
 
-Trong một nhóm hữu hạn, có thể nhân lặp đến khi gặp đơn vị để tìm cấp, vì đã biết quá trình phải kết thúc. Trong nhóm vô hạn, không gặp đơn vị sau một số bước hữu hạn không chứng minh cấp vô hạn; cần lập luận toán học hoặc thông tin cấu trúc khác.
+Ta có:
 
-## 18. Bài tập tự luyện có hướng dẫn
+\[
+\langle1\rangle
+=\{k\cdot1\mid k\in\mathbb{Z}\}
+=\mathbb{Z}.
+\]
 
-### Bài 1: Tiêu chuẩn nhóm con
+Vì vậy \(\mathbb{Z}\) là nhóm cyclic vô hạn, được sinh bởi 1. Phần tử \(-1\) cũng sinh toàn bộ nhóm:
 
-Tập \(5\mathbb Z\) có là nhóm con của \((\mathbb Z,+)\) không?
+\[
+\langle-1\rangle=\mathbb{Z}.
+\]
 
-**Hướng dẫn:** Có. Nó chứa 0 và hiệu của hai bội của 5 vẫn là bội của 5.
+Ngược lại, với \(m\in\mathbb{Z}\):
 
-### Bài 2: Hợp hai nhóm con
+\[
+\langle m\rangle=m\mathbb{Z}.
+\]
 
-Vì sao \(4\mathbb Z\cup6\mathbb Z\) không là nhóm con của \((\mathbb Z,+)\)?
+Nếu \(|m|>1\), nhóm con này chỉ gồm các bội của \(m\), nên không bằng \(\mathbb{Z}\).
 
-**Hướng dẫn:** Nó chứa 4 và 6 nhưng không chứa 10, vì 10 không chia hết cho 4 hoặc 6.
+### 5.2. Nhóm cyclic hữu hạn
 
-### Bài 3: Tìm nhóm con sinh và cấp
+Xét nhóm cộng modulo 8:
 
-Trong \(\mathbb Z_{15}\) theo cộng, tìm \(\langle6\rangle\) và cấp của 6.
+\[
+\mathbb{Z}_8=\{[0],[1],\ldots,[7]\}.
+\]
 
-**Hướng dẫn:** \(15/\gcd(15,6)=5\). Các phần tử lần lượt là \(0,6,12,3,9\), rồi quay về 0.
+Phần tử \([1]\) sinh toàn bộ nhóm:
 
-### Bài 4: Phần tử sinh toàn bộ nhóm
+\[
+\langle[1]\rangle
+=\{[0],[1],[2],[3],[4],[5],[6],[7]\}.
+\]
 
-Các lớp nào sinh nhóm cộng \(\mathbb Z_{10}\)?
+Do đó \(\mathbb{Z}_8\) là nhóm cyclic cấp 8.
 
-**Hướng dẫn:** Các lớp nguyên tố cùng nhau với 10: \(1,3,7,9\). Có \(\varphi(10)=4\) phần tử sinh.
+Phần tử \([2]\) chỉ sinh:
 
-### Bài 5: Cấp của lũy thừa
+\[
+\langle[2]\rangle
+=\{[0],[2],[4],[6]\}.
+\]
 
-Nếu \(g\) có cấp 18, tính cấp của \(g^6\), \(g^5\), \(g^{-1}\).
+Đây là nhóm con có 4 phần tử, không phải toàn bộ \(\mathbb{Z}_8\).
 
-**Hướng dẫn:** Các cấp lần lượt là \(18/6=3\), \(18/1=18\), và 18.
+### 5.3. Mọi nhóm cyclic đều giao hoán
 
-### Bài 6: Cấp một hoán vị
+Giả sử \(G=\langle a\rangle\). Mọi phần tử của \(G\) có dạng \(a^m\), \(a^n\). Khi đó:
 
-Cho \(\sigma=(1\ 2\ 3\ 4)(5\ 6\ 7)\). Tính cấp của \(\sigma\) và \(\sigma^3\).
+\[
+a^ma^n=a^{m+n}=a^{n+m}=a^na^m.
+\]
 
-**Hướng dẫn:** Cấp của \(\sigma\) là \(\operatorname{lcm}(4,3)=12\). Cấp của \(\sigma^3\) là \(12/\gcd(12,3)=4\).
+Vì vậy mọi nhóm cyclic đều là nhóm Abel.
 
-### Bài 7: Bước dịch vòng
+Chiều ngược lại không đúng: không phải mọi nhóm Abel đều cyclic. Chẳng hạn nhóm cộng \(\mathbb{Z}_2\times\mathbb{Z}_2\) có 4 phần tử nhưng không có phần tử nào sinh toàn bộ nhóm.
 
-Có 18 vị trí và bước dịch 12. Một chu kỳ từ một vị trí bất kỳ có bao nhiêu vị trí? Nếu muốn đi qua đủ 18 vị trí, bước 5 có phù hợp không?
+## 6. Cấp của một phần tử
 
-**Hướng dẫn:** Bước 12 có chu kỳ \(18/\gcd(18,12)=3\). Bước 5 phù hợp vì \(\gcd(18,5)=1\), nên chu kỳ dài 18.
+**Cấp của phần tử** \(a\in G\), ký hiệu \(\operatorname{ord}(a)\), là số phần tử của nhóm con sinh bởi \(a\):
 
-### Bài 8: Phân biệt cấp nhóm và cấp phần tử
+\[
+\operatorname{ord}(a)=|\langle a\rangle|.
+\]
 
-Một nhóm có 8 phần tử. Có chắc tồn tại một phần tử cấp 8 không?
+Nếu có một số nguyên dương nhỏ nhất \(n\) sao cho:
 
-**Hướng dẫn:** Không. Trong \(\mathbb Z_2\times\mathbb Z_2\times\mathbb Z_2\), mọi phần tử khác đơn vị có cấp 2, dù nhóm có 8 phần tử.
+\[
+a^n=e,
+\]
 
-Các khái niệm trong bài nối tập con với hành vi lặp: nhóm con xác định một miền vẫn ổn định dưới kết hợp và đảo ngược; nhóm sinh mô tả mọi thao tác đạt được từ một phần tử; cấp đo chu kỳ quay lại đơn vị. Từ đó, nhiều câu hỏi về chu kỳ và khả năng đi tới có thể được chuyển thành bài toán ƯCLN, BCNN và chia hết.
+thì cấp của \(a\) là \(n\). Nếu không tồn tại số nguyên dương như vậy, cấp của \(a\) là vô hạn.
+
+Với ký hiệu cộng, ta tìm số nguyên dương nhỏ nhất \(n\) sao cho \(na=0\).
+
+### 6.1. Cấp của phần tử đơn vị
+
+Vì:
+
+\[
+e^1=e,
+\]
+
+nên:
+
+\[
+\boxed{\operatorname{ord}(e)=1.}
+\]
+
+Phần tử đơn vị chỉ sinh nhóm con \(\{e\}\).
+
+### 6.2. Cấp hữu hạn
+
+Nếu \(\operatorname{ord}(a)=n\), thì:
+
+\[
+\langle a\rangle=\{e,a,a^2,\ldots,a^{n-1}\}.
+\]
+
+Các phần tử trong danh sách này đôi một khác nhau. Nếu \(a^i=a^j\) với \(0\leq i<j<n\), nhân hai vế với \(a^{-i}\) sẽ được \(a^{j-i}=e\), mâu thuẫn với tính nhỏ nhất của \(n\).
+
+Mọi lũy thừa tiếp theo lặp lại theo chu kỳ:
+
+\[
+a^{k+n}=a^k.
+\]
+
+Do đó nhóm con sinh bởi \(a\) có đúng \(n\) phần tử.
+
+### 6.3. Cấp vô hạn
+
+Trong nhóm cộng \((\mathbb{Z},+)\), xét phần tử 5. Ta có:
+
+\[
+\langle5\rangle=\{\ldots,-10,-5,0,5,10,\ldots\}.
+\]
+
+Không có số nguyên dương \(n\) nào thỏa \(n\cdot5=0\). Vì vậy:
+
+\[
+\operatorname{ord}(5)=\infty.
+\]
+
+Nhóm con \(\langle5\rangle=5\mathbb{Z}\) có vô hạn phần tử.
+
+### 6.4. Cấp của nghịch đảo
+
+Nếu \(a\) có cấp hữu hạn \(n\), thì \(a^{-1}\) cũng có cấp \(n\), vì:
+
+\[
+(a^{-1})^n=(a^n)^{-1}=e.
+\]
+
+Nếu có \(k>0\) nhỏ hơn \(n\) sao cho \((a^{-1})^k=e\), lấy nghịch đảo hai vế sẽ được \(a^k=e\), trái với tính nhỏ nhất của \(n\).
+
+## 7. Cấp phần tử trong nhóm cộng modulo
+
+Trong nhóm cộng \(\mathbb{Z}_m\), các phần tử là các lớp dư:
+
+\[
+[0],[1],\ldots,[m-1].
+\]
+
+Phép toán là cộng modulo \(m\). Cấp của \([k]\) là số nguyên dương nhỏ nhất \(t\) sao cho:
+
+\[
+t[k]=[0].
+\]
+
+Điều này tương đương:
+
+\[
+tk\equiv0\pmod m
+\]
+
+hay:
+
+\[
+m\mid tk.
+\]
+
+Công thức cấp phần tử là:
+
+\[
+\boxed{
+\operatorname{ord}([k])
+=\frac{m}{\gcd(m,k)}.
+}
+\]
+
+Trong công thức, \(\gcd(m,0)=m\), nên cấp của \([0]\) là 1.
+
+### 7.1. Ví dụ trong \(\mathbb{Z}_{12}\)
+
+Xét phần tử \([8]\). Ta có:
+
+\[
+\operatorname{ord}([8])
+=\frac{12}{\gcd(12,8)}
+=\frac{12}{4}=3.
+\]
+
+Thật vậy:
+
+\[
+[8],\quad 2[8]=[16]=[4],\quad
+3[8]=[24]=[0].
+\]
+
+Vậy:
+
+\[
+\langle[8]\rangle=\{[0],[8],[4]\}.
+\]
+
+Nhóm con có 3 phần tử.
+
+### 7.2. Khi nào một phần tử sinh toàn bộ \(\mathbb{Z}_m\)?
+
+Phần tử \([k]\) sinh toàn bộ nhóm cộng \(\mathbb{Z}_m\) khi và chỉ khi cấp của nó bằng \(m\):
+
+\[
+\frac{m}{\gcd(m,k)}=m.
+\]
+
+Điều này tương đương:
+
+\[
+\boxed{\gcd(m,k)=1.}
+\]
+
+Ví dụ, \([5]\) sinh \(\mathbb{Z}_{12}\) vì \(\gcd(12,5)=1\). Các phần tử \([1]\), \([5]\), \([7]\) và \([11]\) đều là phần tử sinh của \(\mathbb{Z}_{12}\).
+
+## 8. Cấp của lũy thừa và phần tử sinh
+
+Cho \(a\) là phần tử có cấp hữu hạn \(n\). Với mọi số nguyên \(k\):
+
+\[
+\boxed{
+\operatorname{ord}(a^k)
+=\frac{n}{\gcd(n,k)}.
+}
+\]
+
+Công thức này cho phép xác định cấp của một lũy thừa mà không cần liệt kê tất cả các lũy thừa.
+
+### 8.1. Chứng minh công thức
+
+Đặt:
+
+\[
+d=\gcd(n,k),\qquad
+n=dn',\qquad k=dk'
+\]
+
+với \(\gcd(n',k')=1\).
+
+Ta có:
+
+\[
+(a^k)^t=e
+\iff a^{kt}=e.
+\]
+
+Vì \(a\) có cấp \(n\), điều này tương đương \(n\mid kt\):
+
+\[
+dn'\mid dk't
+\iff n'\mid k't.
+\]
+
+Do \(\gcd(n',k')=1\), suy ra \(n'\mid t\). Số nguyên dương nhỏ nhất thỏa điều kiện là \(t=n'\), tức:
+
+\[
+\operatorname{ord}(a^k)=n'
+=\frac{n}{d}
+=\frac{n}{\gcd(n,k)}.
+\]
+
+### 8.2. Điều kiện để lũy thừa sinh toàn bộ nhóm cyclic
+
+Nếu \(G=\langle a\rangle\) có cấp \(n\), thì:
+
+\[
+\langle a^k\rangle=G
+\]
+
+khi và chỉ khi:
+
+\[
+\boxed{\gcd(k,n)=1.}
+\]
+
+Ví dụ, nếu \(a\) có cấp 12:
+
+- \(a^1\) có cấp 12.
+- \(a^5\) có cấp \(12/\gcd(12,5)=12\).
+- \(a^8\) có cấp \(12/\gcd(12,8)=3\).
+- \(a^6\) có cấp \(12/\gcd(12,6)=2\).
+
+Do đó \(a^5\) cũng là phần tử sinh, nhưng \(a^8\) và \(a^6\) không sinh toàn bộ nhóm.
+
+### 8.3. Số lượng phần tử sinh
+
+Một nhóm cyclic hữu hạn cấp \(n\) có đúng:
+
+\[
+\varphi(n)
+\]
+
+phần tử sinh, trong đó \(\varphi\) là hàm phi Euler, đếm số nguyên dương không vượt quá \(n\) và nguyên tố cùng nhau với \(n\).
+
+Lý do: các phần tử sinh có dạng \(a^k\) với \(0\leq k<n\) và \(\gcd(k,n)=1\). Số mũ 0 không thỏa điều kiện nếu \(n>1\); số lượng số mũ phù hợp chính là \(\varphi(n)\).
+
+Ví dụ, nhóm cyclic cấp 8 có \(\varphi(8)=4\) phần tử sinh:
+
+\[
+a,\quad a^3,\quad a^5,\quad a^7.
+\]
+
+## 9. Định lý Lagrange và cấp phần tử
+
+Định lý Lagrange là kết quả quan trọng liên hệ kích thước nhóm con với kích thước nhóm hữu hạn.
+
+**Định lý Lagrange:** Nếu \(G\) là nhóm hữu hạn và \(H\leq G\), thì:
+
+\[
+\boxed{|H|\mid|G|.}
+\]
+
+Nghĩa là cấp của nhóm con chia hết cấp của nhóm lớn.
+
+### 9.1. Ý tưởng chứng minh
+
+Xét các lớp kề trái của \(H\) trong \(G\):
+
+\[
+gH=\{gh\mid h\in H\}.
+\]
+
+Mỗi lớp kề có cùng số phần tử với \(H\), vì ánh xạ \(h\mapsto gh\) là song ánh.
+
+Các lớp kề trái hoặc trùng nhau hoặc rời nhau, và chúng phân hoạch toàn bộ \(G\). Vì \(G\) hữu hạn, số phần tử của \(G\) bằng số lớp kề nhân với \(|H|\):
+
+\[
+|G|=[G:H]\cdot|H|.
+\]
+
+Do đó \(|H|\) chia hết \(|G|\).
+
+### 9.2. Hệ quả về cấp phần tử
+
+Với \(a\in G\), nhóm con \(\langle a\rangle\) là nhóm con của \(G\). Theo định lý Lagrange:
+
+\[
+|\langle a\rangle|\mid|G|.
+\]
+
+Vì \(\operatorname{ord}(a)=|\langle a\rangle|\), ta có:
+
+\[
+\boxed{
+\operatorname{ord}(a)\mid|G|.
+}
+\]
+
+Do đó, cấp của mọi phần tử trong một nhóm hữu hạn phải là ước dương của cấp nhóm.
+
+### 9.3. Ví dụ
+
+Nếu nhóm \(G\) có 12 phần tử, cấp của mỗi phần tử chỉ có thể là một trong các số:
+
+\[
+1,2,3,4,6,12.
+\]
+
+Đây là điều kiện cần. Không thể kết luận nhóm nhất thiết có phần tử ở mọi cấp này.
+
+Trong nhóm đối xứng \(S_3\), có 6 phần tử. Các hoán vị có cấp 1, 2 hoặc 3; không có phần tử cấp 6. Vì vậy \(S_3\) không cyclic, dù có 6 phần tử.
+
+### 9.4. Điều kiện cần không phải điều kiện đủ
+
+Nếu \(d\mid|G|\), không nhất thiết tồn tại phần tử có cấp \(d\). Định lý Lagrange chỉ khẳng định cấp của nhóm con và cấp phần tử phải chia cấp nhóm.
+
+Ví dụ với \(S_3\), số 6 chia cấp nhóm, nhưng không có phần tử cấp 6. Vì thế không thể đảo ngược hệ quả của Lagrange một cách tùy tiện.
+
+## 10. Các nhóm con của nhóm cyclic hữu hạn
+
+Một tính chất mạnh của nhóm cyclic là mọi nhóm con của nó đều cyclic.
+
+Nếu \(G=\langle a\rangle\) có cấp \(n\), thì:
+
+1. Mọi nhóm con \(H\leq G\) đều có dạng \(\langle a^d\rangle\) với \(d\mid n\).
+2. Cấp của \(H\) chia \(n\).
+3. Với mỗi ước dương \(r\) của \(n\), có đúng một nhóm con cấp \(r\).
+
+### 10.1. Ý tưởng chứng minh mọi nhóm con đều cyclic
+
+Giả sử \(H\leq G=\langle a\rangle\). Nếu \(H=\{e\}\), nhóm con đã cyclic.
+
+Nếu \(H\ne\{e\}\), chọn số nguyên dương nhỏ nhất \(m\) sao cho \(a^m\in H\). Số này tồn tại vì \(a^n=e\in H\).
+
+Ta chứng minh \(H=\langle a^m\rangle\). Mọi lũy thừa của \(a^m\) đều thuộc \(H\), nên:
+
+\[
+\langle a^m\rangle\subseteq H.
+\]
+
+Ngược lại, lấy \(a^k\in H\). Theo phép chia có dư, viết:
+
+\[
+k=qm+r,\qquad0\leq r<m.
+\]
+
+Vì \(a^k\in H\) và \(a^m\in H\), ta có:
+
+\[
+a^r=a^k(a^m)^{-q}\in H.
+\]
+
+Do \(m\) là số mũ dương nhỏ nhất tạo phần tử thuộc \(H\), phải có \(r=0\). Vì vậy \(m\mid k\), và \(a^k\in\langle a^m\rangle\).
+
+Suy ra \(H\subseteq\langle a^m\rangle\), nên hai nhóm bằng nhau.
+
+Vì \(a^n=e\in H\), viết \(n=qm+r\) với \(0\leq r<m\). Khi đó:
+
+\[
+a^r=a^n(a^m)^{-q}\in H.
+\]
+
+Theo tính nhỏ nhất của \(m\), phải có \(r=0\). Do đó \(m\mid n\). Cấp của \(\langle a^m\rangle\) là:
+
+\[
+\operatorname{ord}(a^m)=\frac{n}{\gcd(n,m)}=\frac{n}{m}.
+\]
+
+Vì thế, với mỗi ước \(r\mid n\), nhóm \(\langle a^{n/r}\rangle\) có cấp \(r\). Đây cũng là nhóm con duy nhất có cấp \(r\): nếu \(H\) có cấp \(r\), biểu diễn \(H=\langle a^m\rangle\) ở trên buộc \(m=n/r\).
+
+### 10.2. Ví dụ các nhóm con của \(\mathbb{Z}_{12}\)
+
+Xét nhóm cộng cyclic \(\mathbb{Z}_{12}\). Các ước dương của 12 là:
+
+\[
+1,2,3,4,6,12.
+\]
+
+Vì mỗi ước tương ứng với đúng một nhóm con, ta có:
+
+| Cấp nhóm con | Nhóm con | Phần tử |
+|---:|---|---|
+| 1 | \(\langle[0]\rangle\) | \(\{[0]\}\) |
+| 2 | \(\langle[6]\rangle\) | \(\{[0],[6]\}\) |
+| 3 | \(\langle[4]\rangle\) | \(\{[0],[4],[8]\}\) |
+| 4 | \(\langle[3]\rangle\) | \(\{[0],[3],[6],[9]\}\) |
+| 6 | \(\langle[2]\rangle\) | \(\{[0],[2],[4],[6],[8],[10]\}\) |
+| 12 | \(\langle[1]\rangle\) | Toàn bộ \(\mathbb{Z}_{12}\) |
+
+Như vậy, số nhóm con của một nhóm cyclic hữu hạn cấp \(n\) bằng số ước dương của \(n\).
+
+## 11. Ví dụ nhóm nhân modulo
+
+Xét các lớp dư khả nghịch modulo 10:
+
+\[
+U(10)=\{[1],[3],[7],[9]\}.
+\]
+
+Với phép nhân modulo 10, đây là một nhóm có 4 phần tử.
+
+Xét phần tử \([3]\):
+
+\[
+\begin{aligned}
+[3]^1&=[3],\\
+[3]^2&=[9],\\
+[3]^3&=[27]=[7],\\
+[3]^4&=[21]=[1].
+\end{aligned}
+\]
+
+Số mũ dương nhỏ nhất đưa kết quả về đơn vị \([1]\) là 4. Vì vậy:
+
+\[
+\operatorname{ord}([3])=4
+\]
+
+và:
+
+\[
+\langle[3]\rangle=U(10).
+\]
+
+Do đó \(U(10)\) là nhóm cyclic.
+
+Phần tử \([7]\) cũng sinh toàn bộ nhóm vì \([7]=[3]^{-1}\), còn \([9]\) có cấp 2 vì \([9]^2=[1]\).
+
+Ví dụ này minh họa rằng phép toán nhóm không nhất thiết là phép cộng. Cấp phần tử luôn được xác định bằng số lần áp dụng phép toán để trở về đơn vị.
+
+## 12. Ứng dụng trong khoa học máy tính
+
+### 12.1. Chu kỳ của phép biến đổi
+
+Giả sử một phép biến đổi khả nghịch \(T\) có thể được hợp thành với chính nó. Các lần áp dụng:
+
+\[
+T,T^2,T^3,\ldots
+\]
+
+có thể tạo thành một chu kỳ. Nếu tồn tại \(n>0\) nhỏ nhất sao cho:
+
+\[
+T^n=I,
+\]
+
+trong đó \(I\) là phép biến đổi đồng nhất, thì cấp của \(T\) là \(n\).
+
+Ví dụ, phép quay mặt phẳng quanh một tâm một góc \(90^\circ\) có cấp 4, vì sau bốn lần quay ta trở lại vị trí ban đầu.
+
+Cấp phần tử giúp xác định chu kỳ của phép biến đổi mà không cần mô phỏng vô hạn lần.
+
+### 12.2. Phép cộng modulo và bộ đếm vòng
+
+Một bộ đếm có \(m\) trạng thái, tăng một đơn vị rồi quay về 0 sau trạng thái cuối, được mô hình hóa bằng nhóm cộng \(\mathbb{Z}_m\).
+
+Bắt đầu ở 0 và lặp phép cộng \([k]\), các trạng thái đạt được tạo thành nhóm con:
+
+\[
+\langle[k]\rangle.
+\]
+
+Số trạng thái khác nhau được đi qua trước khi lặp lại là:
+
+\[
+\frac{m}{\gcd(m,k)}.
+\]
+
+Ví dụ, bộ đếm modulo 12 tăng mỗi lần 8 đơn vị sẽ đi qua ba trạng thái:
+
+\[
+[0]\to[8]\to[4]\to[0].
+\]
+
+Nó không đi qua toàn bộ 12 trạng thái vì \(\gcd(12,8)=4\).
+
+### 12.3. Mật mã và nhóm cyclic
+
+Nhiều hệ mật mã làm việc với nhóm cyclic hữu hạn hoặc các nhóm con cyclic. Cấp của phần tử ảnh hưởng đến độ dài chu kỳ của phép lũy thừa và kích thước miền giá trị có thể sinh ra.
+
+Trong mật mã dựa trên bài toán logarit rời rạc, các phép tính thường được thực hiện trong một nhóm cyclic có cấp được lựa chọn cẩn thận. Cấu trúc nhóm, cấp nhóm con và cách chọn phần tử sinh đều quan trọng đối với tính đúng đắn và mức an toàn.
+
+Việc hiểu nhóm con giúp phân biệt phép toán trong toàn nhóm với phép toán chỉ nằm trong một nhóm con nhỏ hơn. Các triển khai mật mã thực tế cần dùng tham số và thư viện đã được kiểm chứng; kiến thức nhóm ở đây là nền tảng toán học để hiểu cấu trúc.
+
+### 12.4. Phép hoán vị và trạng thái lặp
+
+Một hoán vị là phép biến đổi khả nghịch trên một tập hữu hạn. Vì có hữu hạn hoán vị, lặp hợp thành một hoán vị sẽ quay lại hoán vị đồng nhất sau một số bước dương.
+
+Cấp của hoán vị là bội chung nhỏ nhất của độ dài các chu trình rời nhau trong phân tích chu trình của nó.
+
+Ví dụ, hoán vị gồm một chu trình độ dài 3 và một chu trình độ dài 2 có cấp:
+
+\[
+\operatorname{lcm}(3,2)=6.
+\]
+
+Sau 6 lần áp dụng, mọi phần tử đều trở lại vị trí ban đầu.
+
+### 12.5. Kiểm tra chu kỳ trong thuật toán
+
+Nếu một thuật toán lặp một phép biến đổi trạng thái xác định và phép biến đổi đó là song ánh trên không gian trạng thái hữu hạn, trạng thái sẽ nằm trong các chu kỳ. Cấp của phần tử trong nhóm các phép biến đổi có thể mô tả chu kỳ khi phép biến đổi thuộc một nhóm.
+
+Không phải mọi hàm chuyển trạng thái đều là phần tử của nhóm: hàm không khả nghịch không có nghịch đảo, nên không thể áp dụng trực tiếp lý thuyết nhóm cho nó. Khi trạng thái chuyển theo một hàm tùy ý, cần phân tích đồ thị trạng thái tổng quát.
+
+## 13. Quy trình giải bài toán nhóm con và cấp phần tử
+
+Khi gặp một bài toán, có thể thực hiện theo các bước:
+
+1. **Xác định nhóm nền:** ghi rõ tập \(G\), phép toán và phần tử đơn vị \(e\).
+2. **Kiểm tra tập con:** nếu được cho \(H\subseteq G\), xác nhận \(H\ne\varnothing\) và dùng tiêu chuẩn \(ab^{-1}\in H\).
+3. **Tìm nhóm con sinh:** liệt kê các lũy thừa nguyên \(a^k\), hoặc các bội \(ka\) trong ký hiệu cộng.
+4. **Tìm cấp phần tử:** tìm số nguyên dương nhỏ nhất \(n\) sao cho \(a^n=e\); nếu không có, cấp là vô hạn.
+5. **Dùng công thức nếu có:** trong \(\mathbb{Z}_m\), dùng \(m/\gcd(m,k)\); với \(a\) cấp \(n\), dùng \(n/\gcd(n,k)\) để tính cấp \(a^k\).
+6. **Áp dụng Lagrange:** nếu \(G\) hữu hạn, kiểm tra cấp nhóm con và cấp phần tử phải chia \(|G|\).
+7. **Xác định phần tử sinh:** \(a\) sinh nhóm cyclic hữu hạn \(G\) khi \(\operatorname{ord}(a)=|G|\).
+8. **Kiểm tra điều kiện:** không suy ra phần tử cấp \(d\) tồn tại chỉ vì \(d\mid|G|\).
+
+Nếu dùng ký hiệu cộng, hãy thay đơn vị \(e\) bằng 0, nghịch đảo bằng số đối và lũy thừa bằng phép nhân số nguyên với phần tử.
+
+## 14. Những nhầm lẫn thường gặp
+
+**Nhầm nhóm con với tập con bất kỳ.** Tập con phải chứa đơn vị, chứa nghịch đảo và đóng với phép toán.
+
+**Chỉ kiểm tra đóng với phép toán.** Một tập không rỗng đóng với phép toán chưa đủ trong mọi trường hợp vô hạn; hãy dùng tiêu chuẩn \(ab^{-1}\in H\) để tránh thiếu điều kiện.
+
+**Quên rằng nhóm con dùng cùng đơn vị với nhóm lớn.** Mọi nhóm con của \(G\) phải chứa phần tử đơn vị \(e\) của \(G\).
+
+**Nhầm nhóm con sinh bởi \(a\) với tập chỉ gồm các lũy thừa dương.** Phải bao gồm \(a^0=e\) và các lũy thừa âm để chứa nghịch đảo.
+
+**Nhầm cấp phần tử với giá trị số của phần tử.** Cấp là số phần tử trong nhóm con sinh ra, hoặc số nguyên dương nhỏ nhất đưa lũy thừa về đơn vị.
+
+**Cho rằng mọi phần tử trong nhóm hữu hạn đều sinh toàn bộ nhóm.** Một phần tử có thể chỉ sinh một nhóm con thực sự.
+
+**Cho rằng mọi ước của cấp nhóm đều là cấp của một phần tử.** Định lý Lagrange chỉ cho điều kiện cần; ví dụ \(S_3\) có cấp 6 nhưng không có phần tử cấp 6.
+
+**Áp dụng công thức modulo sai nhóm.** Công thức \(m/\gcd(m,k)\) áp dụng cho phần tử \([k]\) trong nhóm cộng \(\mathbb{Z}_m\), không tự động áp dụng cho nhóm nhân modulo.
+
+**Nhầm nhóm cyclic với nhóm Abel.** Mọi nhóm cyclic đều Abel, nhưng một nhóm Abel có thể không cyclic.
+
+**Áp dụng lý thuyết nhóm cho phép biến đổi không khả nghịch.** Một phần tử của nhóm phải có nghịch đảo; hàm chuyển trạng thái tùy ý có thể không thỏa điều kiện này.
+
+## 15. Bài tập tự kiểm tra
+
+**Bài 1 — Kiểm tra nhóm con.** Trong nhóm cộng \((\mathbb{Z},+)\), hãy chứng minh \(4\mathbb{Z}\) là nhóm con.
+
+**Bài 2 — Phản ví dụ.** Giải thích vì sao tập số nguyên dương \(\mathbb{Z}_{>0}\) không phải nhóm con của \((\mathbb{Z},+)\).
+
+**Bài 3 — Nhóm con sinh.** Tìm \(\langle6\rangle\) trong \((\mathbb{Z},+)\). Nhóm con này hữu hạn hay vô hạn?
+
+**Bài 4 — Cấp trong nhóm cộng modulo.** Tính cấp của \([6]\), \([8]\) và \([5]\) trong \(\mathbb{Z}_{12}\). Phần tử nào sinh toàn bộ nhóm?
+
+**Bài 5 — Liệt kê nhóm con.** Liệt kê các phần tử của \(\langle[4]\rangle\) trong \(\mathbb{Z}_{12}\).
+
+**Bài 6 — Cấp lũy thừa.** Nếu \(a\) có cấp 18, hãy tính cấp của \(a^6\) và \(a^5\).
+
+**Bài 7 — Định lý Lagrange.** Một nhóm hữu hạn có 20 phần tử. Những giá trị nào có thể là cấp của một phần tử? Đây có phải danh sách chắc chắn tồn tại không?
+
+**Bài 8 — Nhóm cyclic.** Chứng minh nhóm cyclic luôn giao hoán.
+
+**Bài 9 — Nhóm nhân modulo.** Trong \(U(10)=\{[1],[3],[7],[9]\}\), hãy tìm cấp của \([3]\) và \([9]\).
+
+**Bài 10 — Nhóm con của nhóm cyclic.** Nhóm cyclic cấp 10 có bao nhiêu nhóm con? Các cấp của chúng là bao nhiêu?
+
+**Bài 11 — Phần tử sinh.** Nếu \(G=\langle a\rangle\) có cấp 12, trong các phần tử \(a^2,a^5,a^6,a^9\), phần tử nào sinh toàn bộ \(G\)?
+
+**Bài 12 — Chu kỳ phép biến đổi.** Một phép quay \(60^\circ\) quanh một tâm cố định được thực hiện lặp lại. Cần bao nhiêu lần quay để trở lại vị trí ban đầu? Cấp của phép quay là bao nhiêu?
+
+**Đáp án gợi ý:**
+
+1. \(4\mathbb{Z}\ne\varnothing\). Nếu \(a=4m,b=4n\), thì \(a-b=4(m-n)\in4\mathbb{Z}\). Theo tiêu chuẩn nhóm con, đây là nhóm con.
+2. Tập không chứa 0 và không chứa nghịch đảo cộng của phần tử dương, ví dụ \(2\) có nghịch đảo \(-2\) không thuộc tập.
+3. \(\langle6\rangle=6\mathbb{Z}=\{\ldots,-12,-6,0,6,12,\ldots\}\), là nhóm con vô hạn.
+4. \(\operatorname{ord}([6])=12/\gcd(12,6)=2\); \(\operatorname{ord}([8])=3\); \(\operatorname{ord}([5])=12\). Chỉ \([5]\) sinh toàn bộ \(\mathbb{Z}_{12}\).
+5. \(\langle[4]\rangle=\{[0],[4],[8]\}\).
+6. \(\operatorname{ord}(a^6)=18/\gcd(18,6)=3\); \(\operatorname{ord}(a^5)=18/\gcd(18,5)=18\).
+7. Các cấp có thể có theo Lagrange là \(1,2,4,5,10,20\). Đây chỉ là các giá trị được phép, không bảo đảm tất cả đều xuất hiện.
+8. Mọi phần tử có dạng \(a^m,a^n\), và \(a^ma^n=a^{m+n}=a^{n+m}=a^na^m\).
+9. \([3]^1=[3]\), \([3]^2=[9]\), \([3]^3=[7]\), \([3]^4=[1]\), nên cấp của \([3]\) là 4. \([9]^2=[1]\) và \([9]\ne[1]\), nên cấp của \([9]\) là 2.
+10. Có 4 nhóm con, tương ứng các ước \(1,2,5,10\) của 10.
+11. Cấp của \(a^k\) là \(12/\gcd(12,k)\). \(a^5\) sinh toàn bộ nhóm vì \(\gcd(12,5)=1\); ba phần tử còn lại không sinh toàn bộ.
+12. Sau 6 lần quay \(60^\circ\), tổng góc là \(360^\circ\). Cấp của phép quay là 6.
+
+## 16. Kết luận học tập
+
+Nhóm con là một tập con giữ nguyên cấu trúc nhóm của nhóm lớn. Tiêu chuẩn \(H\ne\varnothing\) và \(ab^{-1}\in H\) giúp kiểm tra nhóm con nhanh chóng. Với một phần tử \(a\), nhóm con sinh \(\langle a\rangle\) gồm mọi lũy thừa nguyên của \(a\), và là nhóm con nhỏ nhất chứa \(a\).
+
+Cấp của phần tử là số phần tử trong nhóm con sinh bởi nó. Nếu cấp hữu hạn là \(n\), các lũy thừa \(e,a,\ldots,a^{n-1}\) tạo thành một chu kỳ. Nhóm cyclic là nhóm được sinh bởi một phần tử; mọi nhóm cyclic đều giao hoán và mọi nhóm con của nhóm cyclic hữu hạn đều cyclic.
+
+Định lý Lagrange cho biết cấp nhóm con và cấp phần tử phải chia cấp của nhóm hữu hạn. Trong nhóm cộng modulo, cấp của \([k]\) là \(m/\gcd(m,k)\); trong nhóm cyclic cấp \(n\), cấp của \(a^k\) là \(n/\gcd(n,k)\). Các công thức này giúp tìm phần tử sinh, mô tả chu kỳ và hiểu cấu trúc đại số được sử dụng trong khoa học máy tính.

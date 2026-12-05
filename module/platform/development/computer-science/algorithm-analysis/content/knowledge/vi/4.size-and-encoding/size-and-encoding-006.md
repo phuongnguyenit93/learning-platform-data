@@ -1,252 +1,379 @@
 # Miền giá trị, bảng chữ cái và miền khóa của bài toán
 
-Khi phân tích một thuật toán, ta cần biết đầu vào có thể chứa những giá trị nào, các giá trị đó được biểu diễn bằng những ký hiệu nào và thuật toán dùng thành phần nào của dữ liệu để so sánh hoặc tra cứu. Những thông tin này quyết định kích thước đầu vào, điều kiện áp dụng của thuật toán và đôi khi cả độ phức tạp của lời giải.
+Khi phân tích một thuật toán, ta không chỉ cần biết có bao nhiêu phần tử đầu vào. Ta còn cần biết các phần tử có thể nhận những giá trị nào, chuỗi được tạo từ những ký hiệu nào và thuật toán đang dùng thuộc tính nào của dữ liệu để so sánh, tìm kiếm hoặc lập chỉ mục. Những thông tin đó quyết định kích thước biểu diễn, lựa chọn cấu trúc dữ liệu và cả độ phức tạp của lời giải.
 
-Ba khái niệm cần phân biệt là **miền giá trị**, **bảng chữ cái** và **miền khóa**. Miền giá trị mô tả các giá trị hợp lệ của dữ liệu theo nghĩa bài toán. Bảng chữ cái mô tả các ký hiệu có thể xuất hiện trong một chuỗi hoặc biểu diễn. Miền khóa mô tả các giá trị được dùng làm căn cứ nhận diện, so sánh, sắp xếp hoặc tra cứu phần tử. Chúng có liên hệ với nhau qua cách mã hóa và cách thuật toán khai thác dữ liệu, nhưng không đồng nghĩa.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, việc đánh giá tính đúng đắn, thời gian, bộ nhớ, truyền dữ liệu và số phép toán cần gắn với mô hình biểu diễn cụ thể. Bài học này phân biệt miền giá trị, bảng chữ cái và miền khóa; giải thích quan hệ giữa số lượng giá trị có thể có với độ dài mã hóa; rồi chỉ ra cách các miền đó ảnh hưởng đến sắp xếp, tìm kiếm, băm, trie và thuật toán trên dữ liệu số.
 
-Trong học phần phân tích thuật toán, việc xác định rõ các miền này giúp ta chọn đúng tham số kích thước như số phần tử, số bit, độ dài chuỗi hoặc độ rộng miền khóa. Nó cũng giải thích vì sao hai bài toán cùng có `n` phần tử vẫn có thể dùng các thuật toán và mô hình chi phí khác nhau.
+## 1. Ba khái niệm nền tảng
 
-## 1. Miền giá trị của bài toán
+### 1.1. Miền giá trị
 
-**Miền giá trị** (value domain) là tập hợp các giá trị mà một biến hoặc một trường dữ liệu được phép nhận theo đặc tả. Ký hiệu thường dùng là `D`. Miền này có thể hữu hạn hoặc vô hạn, có thứ tự hoặc không có thứ tự, và có thể chứa các giá trị có cấu trúc.
-
-Ví dụ:
-
-- Tuổi của một người trong một hệ thống có thể thuộc tập số nguyên từ `0` đến `130`.
-- Một mã trạng thái có thể chỉ nhận một trong các giá trị `{NEW, ACTIVE, CLOSED}`.
-- Một số nguyên độ chính xác tùy ý có miền giá trị rất lớn, về mặt toán học có thể là toàn bộ số nguyên.
-- Một đồ thị có tập đỉnh `V` và tập cạnh `E`; miền các nhãn đỉnh có thể là số nguyên, chuỗi hoặc các đối tượng khác.
-- Một bản ghi sinh viên có thể gồm mã, họ tên, ngày sinh, điểm và trạng thái; mỗi trường có miền giá trị riêng.
-
-Miền giá trị được xác định bởi yêu cầu bài toán và các ràng buộc đầu vào. Nó không nhất thiết trùng với mọi giá trị mà kiểu dữ liệu của ngôn ngữ lập trình có thể biểu diễn. Chẳng hạn, kiểu số nguyên 32 bit có thể biểu diễn một khoảng giá trị rộng, nhưng trường `tuổi` trong ứng dụng vẫn chỉ hợp lệ trong một miền nhỏ hơn nhiều.
-
-### Miền hợp lệ và miền biểu diễn được
-
-Ta nên phân biệt:
-
-- **Miền hợp lệ:** các giá trị được đặc tả cho phép.
-- **Miền biểu diễn được:** các giá trị mà định dạng hoặc kiểu dữ liệu đang dùng có thể mã hóa.
-
-Một thuật toán có thể giả định đầu vào thuộc miền hợp lệ nếu hợp đồng của nó nêu rõ điều kiện đó và nơi gọi bảo đảm điều kiện được thỏa mãn. Nếu dữ liệu đến từ người dùng hoặc nguồn không tin cậy, chương trình có thể cần kiểm tra và từ chối giá trị ngoài miền trước khi chạy thuật toán.
-
-Ví dụ, nếu bài toán yêu cầu sắp xếp các số nguyên trong đoạn `[0, 999]`, ta có thể khai thác giới hạn này. Nếu đầu vào thực tế có thể chứa số âm hoặc số lớn hơn `999`, thuật toán dựa trên giả định đó sẽ không còn đúng nếu không có bước kiểm tra hoặc xử lý bổ sung.
-
-## 2. Bảng chữ cái và chuỗi biểu diễn
-
-**Bảng chữ cái** (alphabet), thường ký hiệu là `Σ`, là một tập hữu hạn các ký hiệu có thể dùng để tạo chuỗi. Một chuỗi là một dãy hữu hạn các ký hiệu thuộc bảng chữ cái; tập mọi chuỗi trên `Σ` được ký hiệu là `Σ*`.
+**Miền giá trị** là tập hợp những giá trị mà một biến, trường dữ liệu hoặc đối tượng trong bài toán được phép nhận. Ta thường ký hiệu miền này là \(\mathcal{V}\).
 
 Ví dụ:
 
-- Bảng chữ cái nhị phân `Σ = {0, 1}` dùng để biểu diễn số và dữ liệu ở mức bit.
-- Bảng chữ cái thập phân `Σ = {0, 1, ..., 9}` dùng trong cách viết số quen thuộc.
-- Bảng chữ cái DNA có thể là `{A, C, G, T}`.
-- Một tập ký tự tiếng Việt hoặc Unicode có thể được dùng để tạo văn bản, nhưng cần nêu rõ đơn vị ký tự đang xét.
+- Điểm thi nguyên từ 0 đến 100 có miền \(\mathcal{V}=\{0,1,\ldots,100\}\).
+- Số nguyên không âm có miền \(\mathbb{N}\).
+- Một giá trị Boolean có miền \(\{\text{false},\text{true}\}\).
+- Tọa độ địa lý có thể được mô hình hóa bằng một miền số thực với các ràng buộc về khoảng giá trị và độ chính xác.
 
-Nếu bảng chữ cái có `|Σ|` ký hiệu, một chuỗi dài `m` ký hiệu có tối đa `|Σ|^m` khả năng khác nhau. Với mã hóa cố định độ dài, cần ít nhất `⌈log₂ |Σ|⌉` bit cho mỗi ký hiệu nếu số bit được cấp theo từng ký hiệu. Vì vậy, một chuỗi gồm `m` ký hiệu cần khoảng `m ⌈log₂ |Σ|⌉` bit theo cách mã hóa cố định đơn giản này.
+Miền giá trị mô tả những gì hợp lệ theo đặc tả. Nó không nhất thiết bằng tập giá trị thực sự xuất hiện trong một lần chạy. Nếu một mảng có 1.000 điểm thi, miền hợp lệ vẫn có 101 giá trị, trong khi tập các điểm thực tế có thể chỉ gồm 12 giá trị khác nhau.
 
-Trong thực tế, cách mã hóa có thể dùng số bit biến đổi cho mỗi ký hiệu. Ví dụ, UTF-8 mã hóa các điểm mã Unicode bằng số byte khác nhau. Khi đo kích thước văn bản cho thuật toán xử lý tệp hoặc mạng, số byte thường là thước đo phù hợp; khi thuật toán thao tác theo điểm mã hoặc cụm tự vị, số đơn vị đó cũng có thể quan trọng. Không nên mặc định “một ký tự” luôn bằng một byte hoặc một đơn vị duy nhất trong mọi môi trường.
+Ta cần phân biệt:
 
-### Mã hóa giá trị thành chuỗi
+- **Miền hợp lệ**: toàn bộ giá trị được bài toán cho phép.
+- **Tập giá trị xuất hiện**: những giá trị thực sự có trong một đầu vào cụ thể.
+- **Số giá trị phân biệt**: số phần tử của tập giá trị xuất hiện.
 
-Một cách mã hóa có thể được mô tả bằng hàm:
+Gọi \(n\) là số phần tử đầu vào, \(U=|\mathcal{V}|\) là số giá trị trong miền hữu hạn và \(d\) là số giá trị phân biệt xuất hiện trong một trường hợp. Ta có \(d\le\min(n,U)\), nhưng không thể mặc định \(d=U\).
+
+### 1.2. Bảng chữ cái
+
+**Bảng chữ cái** là tập ký hiệu được phép dùng để tạo chuỗi. Ta thường ký hiệu bảng chữ cái là \(\Sigma\), còn \(\sigma=|\Sigma|\) là số ký hiệu trong bảng chữ cái.
+
+Ví dụ:
+
+- Chuỗi nhị phân dùng \(\Sigma=\{0,1\}\), nên \(\sigma=2\).
+- Chuỗi chữ số thập phân dùng \(\Sigma=\{0,1,\ldots,9\}\), nên \(\sigma=10\).
+- Một hệ thống mã định danh có thể dùng chữ cái Latin viết hoa, chữ số và dấu gạch nối.
+- Văn bản Unicode có tập ký tự rất lớn; trong một tệp UTF-8, các ký tự được mã hóa thành các chuỗi byte có độ dài thay đổi.
+
+Một chuỗi độ dài \(L\) trên bảng chữ cái \(\Sigma\) có \(\sigma^L\) khả năng nếu mọi ký hiệu đều có thể xuất hiện ở mọi vị trí. Nếu cho phép độ dài từ 0 đến \(L\), số chuỗi có thể có là:
 
 \[
-enc: D \rightarrow \Sigma^*.
+1+\sigma+\sigma^2+\cdots+\sigma^L
+=\frac{\sigma^{L+1}-1}{\sigma-1},\qquad \sigma>1.
 \]
 
-Hàm giải mã tương ứng chuyển chuỗi hợp lệ về giá trị ban đầu. Để mã hóa phân biệt được các giá trị khác nhau, nó phải đơn ánh trên miền đang xét: nếu `x ≠ y` thì `enc(x) ≠ enc(y)`. Nếu hai giá trị khác nhau cùng tạo ra một chuỗi mã, ta không thể khôi phục duy nhất giá trị ban đầu chỉ từ chuỗi đó.
+Đây là số lượng chuỗi có thể có, không phải độ dài của một chuỗi cụ thể. Một chuỗi dài \(L\) có đúng \(L\) ký hiệu; còn số chuỗi khác nhau mà ta có thể tạo ra tăng theo hàm mũ của \(L\) khi bảng chữ cái có ít nhất hai ký hiệu.
 
-Với mã có độ dài biến đổi, định dạng còn cần cách xác định ranh giới giữa các trường hoặc ký hiệu. Có thể dùng dấu phân cách, tiền tố độ dài, mã tiền tố hoặc cấu trúc dữ liệu có quy tắc phân tích rõ ràng. Nếu không xác định được ranh giới, việc nối nhiều giá trị có thể gây nhập nhằng.
+### 1.3. Miền khóa
 
-## 3. Kích thước miền và lượng thông tin
+Trong nhiều bài toán, mỗi đối tượng có nhiều thuộc tính nhưng thuật toán chỉ dùng một thuộc tính để so sánh, tìm kiếm, phân nhóm hoặc lập chỉ mục. Thuộc tính đó được gọi là **khóa**.
 
-Nếu một miền hữu hạn `D` có `M` giá trị khác nhau, cần ít nhất `⌈log₂ M⌉` bit để gán một mã nhị phân cố định và phân biệt tất cả các giá trị đó. Đây là cận thông tin cơ bản: với `b` bit chỉ có `2^b` chuỗi khác nhau, nên không thể mã hóa đơn ánh hơn `2^b` giá trị bằng các chuỗi dài đúng `b` bit.
+Gọi \(R\) là tập bản ghi và \(\kappa:R\rightarrow K\) là hàm trích khóa. Tập \(K\) là **miền khóa** của bài toán. Ví dụ, một bản ghi sinh viên có thể gồm mã sinh viên, họ tên, lớp và điểm; nếu sắp xếp theo điểm thì điểm là khóa, còn nếu tra cứu hồ sơ thì mã sinh viên có thể là khóa.
 
-Ví dụ:
+Miền khóa không nhất thiết trùng với miền toàn bộ bản ghi:
 
-- Một trường chỉ có 4 trạng thái cần tối thiểu 2 bit để mã hóa cố định.
-- Một miền có 1.000 mã khác nhau cần tối thiểu 10 bit, vì `2^9 < 1.000 ≤ 2^10`.
-- Một số nguyên không âm có giá trị tối đa `U` cần khoảng `⌈log₂(U+1)⌉` bit để mã hóa cố định, với trường hợp `U = 0` cần ít nhất 1 bit theo quy ước biểu diễn thông dụng.
+- Một bản ghi có thể chứa nhiều trường dữ liệu, nhưng khóa chỉ là một trường hoặc một bộ trường.
+- Nhiều bản ghi có thể có cùng khóa, chẳng hạn nhiều sinh viên cùng điểm.
+- Khóa có thể là số nguyên, chuỗi, ngày tháng, cặp tọa độ hoặc một cấu trúc ghép.
 
-Nếu miền giá trị vô hạn, không thể gán mã có cùng độ dài hữu hạn cho mọi giá trị. Ta cần biểu diễn có độ dài thay đổi hoặc đặt một giới hạn miền trong đặc tả. Với số nguyên không âm `x > 0`, độ dài biểu diễn nhị phân chuẩn là `⌊log₂ x⌋ + 1` bit; số `0` có thể được quy ước dùng một bit.
+Miền khóa xác định những phép toán có ý nghĩa. Sắp xếp cần một quan hệ thứ tự trên khóa; bảng băm cần hàm băm và phép kiểm tra bằng nhau; cây tìm kiếm cần quy tắc định vị khóa nhỏ hơn hoặc lớn hơn khóa hiện tại.
 
-Khi phân tích thuật toán, độ dài mã hóa là một phần của kích thước đầu vào. Một thuật toán `O(N)` theo giá trị số học `N` có thể là `O(2^b)` theo độ dài nhị phân `b = Θ(log N)`. Do đó, cần nêu rõ tham số đang đo là giá trị, số lượng phần tử hay số bit của biểu diễn.
+## 2. Miền giá trị và độ dài biểu diễn
 
-## 4. Miền khóa của bài toán
-
-**Khóa** (key) là giá trị hoặc tổ hợp giá trị được thuật toán dùng để nhận diện, so sánh, sắp xếp hoặc tra cứu một phần tử. **Miền khóa** `K` là tập các giá trị khóa có thể xuất hiện.
-
-Với dữ liệu dạng bản ghi, ta thường có hàm trích khóa:
+Số lượng giá trị có thể có thường liên hệ trực tiếp với số bit cần thiết để mã hóa chúng. Nếu một miền hữu hạn có \(U\) giá trị và mọi giá trị đều cần được phân biệt, một mã nhị phân cố định phải dùng ít nhất:
 
 \[
-keyOf: D \rightarrow K.
+w=\lceil\log_2 U\rceil
 \]
 
-Ví dụ, một bản ghi nhân viên có thể chứa mã nhân viên, họ tên, phòng ban và mức lương. Tùy yêu cầu, thuật toán có thể dùng:
+bit cho mỗi giá trị. Nếu \(U=1\), về mặt thông tin không cần bit để phân biệt, nhưng định dạng lưu trữ thực tế vẫn có thể dùng ít nhất một bit hoặc một trường có độ rộng cố định.
 
-- Mã nhân viên làm khóa tra cứu một nhân viên.
-- Mức lương làm khóa sắp xếp theo lương.
-- Cặp `(phòng ban, họ tên)` làm khóa sắp xếp theo phòng ban rồi đến tên.
-- Cặp `(năm, tháng, ngày)` làm khóa thứ tự thời gian.
+Ví dụ, miền điểm thi từ 0 đến 100 có \(U=101\) giá trị. Ta cần ít nhất \(\lceil\log_2 101\rceil=7\) bit để mã hóa một điểm nếu dùng mã nhị phân cố định. Một trường 8 bit cũng đủ, dù có một số mã 8 bit không đại diện cho điểm hợp lệ.
 
-Miền khóa có thể nhỏ hơn, lớn hơn hoặc khác hoàn toàn miền của toàn bộ bản ghi. Nhiều bản ghi có thể có cùng khóa, chẳng hạn nhiều nhân viên cùng mức lương. Khóa chỉ duy nhất nếu đặc tả hoặc ràng buộc dữ liệu bảo đảm điều đó.
+Với miền gồm các số nguyên từ 0 đến \(U-1\), số bit cho một giá trị thường là \(\lceil\log_2 U\rceil\). Nếu giá trị là số nguyên không bị chặn, độ dài biểu diễn phụ thuộc vào chính giá trị đó. Một số nguyên không âm \(x>0\) cần \(\lfloor\log_2 x\rfloor+1\) bit trong biểu diễn nhị phân thông thường.
 
-### Khóa duy nhất và khóa không duy nhất
+### 2.1. Miền hữu hạn và miền vô hạn
 
-Một **khóa duy nhất** xác định tối đa một bản ghi trong tập dữ liệu. Mã nhân viên thường được thiết kế theo yêu cầu này. Một **khóa không duy nhất** có thể xuất hiện ở nhiều bản ghi, như điểm thi, tên thành phố hoặc mức lương.
+Miền hữu hạn có số phần tử xác định. Ví dụ, byte có 256 giá trị, Boolean có 2 giá trị, điểm thi nguyên 0–100 có 101 giá trị. Với miền này, ta có thể dùng bảng trực tiếp nếu số giá trị đủ nhỏ.
 
-Sự khác biệt này ảnh hưởng đến yêu cầu thuật toán:
+Miền vô hạn như \(\mathbb{N}\), \(\mathbb{Z}\), chuỗi hữu hạn trên một bảng chữ cái hoặc tập số hữu tỉ không thể được lưu bằng một bảng có một ô cho mọi giá trị. Ta cần biểu diễn từng giá trị bằng mã hóa hữu hạn và chọn cấu trúc dữ liệu phù hợp.
 
-- Tra cứu theo khóa duy nhất thường cần tìm một bản ghi tương ứng.
-- Tra cứu theo khóa không duy nhất có thể cần trả về mọi bản ghi có khóa bằng giá trị truy vấn.
-- Sắp xếp theo khóa không duy nhất có thể cần giữ thứ tự tương đối của các bản ghi có cùng khóa nếu bài toán yêu cầu tính ổn định.
+Trong máy tính, một kiểu số nguyên có độ rộng cố định thực tế có miền hữu hạn. Chẳng hạn, số nguyên không dấu \(w\) bit có \(2^w\) mẫu bit. Tuy nhiên, một bài toán toán học có thể mô tả số nguyên không giới hạn độ lớn; khi phân tích theo bit, độ dài của số là một phần kích thước đầu vào.
 
-Không nên suy ra tính duy nhất chỉ từ tên trường. Tính chất đó phải được bảo đảm bởi đặc tả, cơ sở dữ liệu hoặc quy tắc tạo dữ liệu.
+### 2.2. Miền hợp lệ có thể thưa
 
-## 5. Miền khóa quyết định lựa chọn thuật toán
+Một miền có khoảng giá trị lớn không có nghĩa mọi giá trị đều xuất hiện. Ví dụ, mã định danh có thể nằm trong khoảng từ 0 đến một tỷ, nhưng một tệp chỉ chứa vài nghìn mã. Cấp phát một mảng một tỷ ô chỉ để lưu vài nghìn bản ghi có thể lãng phí bộ nhớ.
 
-Khi biết miền khóa, ta có thể chọn thuật toán khai thác cấu trúc của miền thay vì xem khóa là giá trị bất kỳ.
+Trong trường hợp này, ta thường dùng bảng băm, cây tìm kiếm, sắp xếp các khóa đã xuất hiện hoặc nén tọa độ. Nén tọa độ ánh xạ các giá trị phân biệt xuất hiện thành các chỉ số liên tiếp \(0,1,\ldots,d-1\), trong đó \(d\) là số khóa phân biệt. Phép ánh xạ giữ thứ tự nếu ta sắp xếp các giá trị trước khi gán chỉ số.
 
-### Miền khóa nguyên nhỏ và sắp xếp đếm
+Ví dụ, tập khóa \(\{100, 9000, 10^9\}\) có thể được ánh xạ thành \(\{0,1,2\}\). Sau khi nén, thuật toán có thể dùng mảng kích thước 3 để lưu thông tin theo thứ tự khóa. Việc tạo ánh xạ cũng có chi phí: sắp xếp các khóa phân biệt hoặc dùng cấu trúc dữ liệu để xác định hạng của từng khóa.
 
-Giả sử có `n` số nguyên khóa trong đoạn `[0, R-1]`. Sắp xếp đếm (counting sort) dùng một mảng đếm có `R` vị trí, mỗi vị trí lưu số lần một khóa xuất hiện:
+## 3. Bảng chữ cái quyết định số lượng chuỗi và chi phí xử lý
 
-```text
-countingSort(A, R):
-    count = array of R zeros
-    for each value x in A:
-        count[x] = count[x] + 1
+Giả sử mỗi ký hiệu được chọn từ bảng chữ cái có \(\sigma\) phần tử. Một chuỗi gồm \(L\) ký hiệu có số khả năng là \(\sigma^L\). Nếu mã hóa mỗi ký hiệu bằng một mã cố định, số bit cho mỗi ký hiệu cần ít nhất \(\lceil\log_2\sigma\rceil\), nên chuỗi có độ dài biểu diễn xấp xỉ:
 
-    output = empty sequence
-    for key from 0 to R - 1:
+\[
+m=\Theta(L\log\sigma)
+\]
+
+bit khi \(\sigma\) cố định hoặc mã hóa cố định cho từng ký hiệu.
+
+Nếu bảng chữ cái thay đổi theo đầu vào, cần tính cả chi phí mô tả bảng chữ cái hoặc quy tắc mã hóa. Với mã hóa biến độ dài như UTF-8, số byte không nhất thiết bằng số ký hiệu nhân với một hằng số duy nhất cho từng chuỗi cụ thể; cần đo theo số byte thực tế hoặc nêu cận phù hợp.
+
+### 3.1. Chuỗi có độ dài cố định và biến đổi
+
+Với \(n\) chuỗi, mỗi chuỗi dài đúng \(L\) ký hiệu, tổng số ký hiệu là \(nL\). Nếu bảng chữ cái cố định và mỗi ký hiệu dùng số bit cố định, tổng kích thước là \(\Theta(nL)\).
+
+Nếu độ dài chuỗi thứ \(i\) là \(L_i\), tổng số ký hiệu là:
+
+\[
+M=\sum_{i=1}^{n}L_i.
+\]
+
+Khi xử lý tuần tự toàn bộ các ký hiệu, chi phí thường được biểu diễn theo \(M\), có thể cộng thêm chi phí khởi tạo theo số chuỗi \(n\).
+
+### 3.2. Thứ tự từ điển
+
+Với chuỗi, thứ tự từ điển (lexicographic order) so sánh ký hiệu từ trái sang phải. Tại vị trí đầu tiên khác nhau, chuỗi có ký hiệu nhỏ hơn được xếp trước. Nếu một chuỗi là tiền tố của chuỗi kia, chuỗi ngắn hơn đứng trước theo quy ước từ điển thông dụng.
+
+Ví dụ với bảng chữ cái \(a<b<c\):
+
+\[
+\text{an}<\text{ana}<\text{ba}<\text{cab}.
+\]
+
+Để so sánh hai chuỗi, trong trường hợp xấu nhất có thể phải kiểm tra đến hết phần tiền tố chung. Nếu hai chuỗi có độ dài tối đa \(L\), một phép so sánh có thể tốn \(O(L)\) thời gian. Do đó, sắp xếp \(n\) chuỗi bằng thuật toán so sánh có \(O(n\log n)\) lần so sánh có thể tốn đến \(O(nL\log n)\) thời gian khi mọi so sánh đều phải xem \(O(L)\) ký hiệu.
+
+Với chuỗi độ dài biến đổi, dùng tổng độ dài \(M\) có thể mô tả chi phí đọc và duyệt ký hiệu chính xác hơn so với chỉ dùng số chuỗi \(n\).
+
+### 3.3. Ký tự, byte và ký tự hiển thị
+
+Trong dữ liệu văn bản, các khái niệm sau khác nhau:
+
+- Byte là đơn vị lưu trữ 8 bit.
+- Điểm mã Unicode (code point) là một giá trị trong không gian mã Unicode.
+- Cụm tự vị (grapheme cluster) gần với một ký tự mà người dùng cảm nhận khi đọc.
+
+Một ký tự hiển thị có thể gồm nhiều điểm mã, và một điểm mã có thể được mã hóa bằng nhiều byte trong UTF-8. Vì vậy, thuật toán xử lý tệp theo byte nên dùng số byte làm kích thước; thuật toán xử lý điểm mã hoặc cụm tự vị cần nêu rõ bước giải mã và cách xác định ranh giới.
+
+So sánh chuỗi cũng cần xác định quy tắc chuẩn hóa và thứ tự. Hai chuỗi có thể hiển thị giống nhau nhưng có biểu diễn Unicode khác nhau. Nếu bài toán xem chúng là tương đương, cần chuẩn hóa hoặc định nghĩa phép so sánh tương đương trước khi băm, tìm kiếm hay sắp xếp.
+
+## 4. Miền khóa và quan hệ so sánh
+
+Một khóa chỉ hữu ích cho thuật toán khi ta biết cách so sánh hoặc nhận diện nó. Với bài toán sắp xếp, ta cần một quy tắc thứ tự nhất quán. Với bài toán tra cứu, ta cần xác định khi nào hai khóa được xem là bằng nhau.
+
+### 4.1. Khóa đơn và khóa ghép
+
+Khóa đơn là một giá trị như mã số, tuổi hoặc điểm. Khóa ghép gồm nhiều trường, ví dụ:
+
+\[
+\kappa(r)=(\text{điểm},\text{họ tên},\text{mã sinh viên}).
+\]
+
+Ta có thể so sánh khóa ghép theo thứ tự từ điển: so sánh điểm trước; nếu bằng nhau thì so sánh họ tên; nếu vẫn bằng nhau thì so sánh mã sinh viên. Quy tắc này tạo ra một thứ tự xác định giữa các bản ghi nếu thành phần cuối cùng là duy nhất.
+
+Kích thước biểu diễn của khóa ghép phụ thuộc vào tất cả thành phần. Nếu thành phần thứ \(j\) cần \(b_j\) bit, độ dài mã hóa khóa xấp xỉ tổng các độ dài thành phần cộng chi phí phân tách hoặc tiêu đề:
+
+\[
+|\operatorname{enc}(\kappa)|=
+\Theta\left(\sum_j b_j+\text{chi phí định dạng}\right).
+\]
+
+### 4.2. Khóa có thể trùng nhau
+
+Miền khóa thường có nhiều giá trị, nhưng một đầu vào có thể chứa nhiều bản ghi cùng khóa. Ví dụ, nhiều giao dịch có cùng ngày hoặc nhiều học sinh có cùng điểm.
+
+Nếu thuật toán cần giữ thứ tự tương đối ban đầu giữa các bản ghi có khóa bằng nhau, ta cần thuật toán sắp xếp ổn định hoặc bổ sung chỉ số thứ tự ban đầu vào khóa ghép. Nếu chỉ cần nhóm các bản ghi theo khóa, có thể dùng bảng băm hoặc sắp xếp rồi quét các nhóm bằng nhau.
+
+Phép so sánh khóa cần phân biệt ba kết quả: nhỏ hơn, bằng nhau và lớn hơn. Với dữ liệu có quy tắc chuẩn hóa, hai biểu diễn khác nhau có thể được xem là cùng khóa. Ví dụ, mã định danh không phân biệt chữ hoa và chữ thường có thể cần chuẩn hóa trước khi so sánh và băm.
+
+### 4.3. Thứ tự toàn phần và thứ tự một phần
+
+Một số miền khóa có thứ tự toàn phần: với hai khóa bất kỳ \(a,b\), ta có thể xác định \(a<b\), \(a=b\) hoặc \(a>b\). Số nguyên và chuỗi với một quy tắc từ điển xác định là các ví dụ.
+
+Một số quan hệ chỉ là thứ tự một phần. Chẳng hạn, tập hợp có quan hệ bao hàm: hai tập \(A,B\) có thể không chứa nhau, nên không thể nói tập nào nhỏ hơn tập nào theo quan hệ này. Thuật toán sắp xếp thông thường cần một quy tắc thứ tự toàn phần hoặc một quy tắc so sánh tương thích với yêu cầu đầu ra. Không thể áp dụng trực tiếp thuật toán sắp xếp dựa trên so sánh nếu quan hệ được cung cấp không đáp ứng các tính chất cần thiết.
+
+## 5. Miền khóa ảnh hưởng đến lựa chọn thuật toán
+
+Biết số lượng và cấu trúc của miền khóa có thể cho phép dùng thuật toán chuyên biệt nhanh hơn thuật toán tổng quát.
+
+### 5.1. Bảng trực tiếp và sắp xếp đếm
+
+Nếu khóa là số nguyên trong miền nhỏ \(\{0,1,\ldots,U-1\}\), ta có thể dùng mảng đếm \(count[0\ldots U-1]\). Mỗi phần tử đầu vào tăng bộ đếm tại khóa tương ứng. Sau đó, duyệt các khóa theo thứ tự để tạo kết quả.
+
+~~~text
+countingSort(A, U):
+    count = array of U zeros
+    for value in A:
+        count[value] += 1
+
+    output = empty list
+    for key = 0 to U - 1:
         repeat count[key] times:
             append key to output
     return output
-```
+~~~
 
-Với giả định mọi khóa là số nguyên trong miền đã nêu, thời gian là `O(n + R)` và bộ nhớ phụ là `O(R + n)` nếu tạo mảng đầu ra riêng. Nếu chỉ cần đếm hoặc có thể ghi đè theo một biến thể phù hợp, lượng bộ nhớ có thể khác. Khi `R` nhỏ so với `n`, cách này có thể rất hiệu quả. Khi `R` cực lớn, mảng đếm có thể tốn quá nhiều bộ nhớ dù số phần tử `n` không lớn.
+Nếu có \(n\) phần tử, việc khởi tạo và duyệt mảng đếm tốn \(O(U)\), còn việc đếm và xuất phần tử tốn \(O(n+U)\). Tổng thời gian là:
 
-Vì vậy, cận `O(n + R)` phụ thuộc trực tiếp vào độ rộng miền khóa. Chỉ biết có `n` phần tử là chưa đủ để kết luận thuật toán phù hợp.
+\[
+T(n,U)=O(n+U).
+\]
 
-### Miền khóa lớn hoặc không giới hạn rõ
+Bộ nhớ cho mảng đếm là \(O(U)\); nếu tạo danh sách kết quả riêng, cần thêm \(O(n)\). Khi \(U\) nhỏ so với \(n\), cách này có thể nhanh hơn sắp xếp dựa trên so sánh \(O(n\log n)\). Khi \(U\) rất lớn so với \(n\), việc khởi tạo mảng đếm có thể lãng phí thời gian và bộ nhớ.
 
-Nếu khóa là số nguyên lớn, chuỗi tùy ý hoặc đối tượng phức tạp, không thể tự động dùng mảng trực tiếp theo mọi giá trị khóa. Ta có thể cân nhắc:
+Ví dụ, sắp xếp điểm thi nguyên từ 0 đến 100 có \(U=101\). Với hàng triệu bản ghi, mảng đếm 101 ô là nhỏ. Nhưng nếu khóa là mã số trong miền 0 đến \(10^9\), còn đầu vào chỉ có vài nghìn mã, bảng trực tiếp có thể quá lớn; nén tọa độ hoặc bảng băm thường phù hợp hơn.
 
-- Sắp xếp dựa trên so sánh, khi khóa có quan hệ thứ tự phù hợp.
-- Bảng băm, khi cần tra cứu theo phép băm và quan hệ bằng nhau.
-- Cây tìm kiếm, khi cần tra cứu có thứ tự hoặc truy vấn theo khoảng.
-- Trie hoặc thuật toán theo chữ số/ký hiệu, khi khóa là chuỗi và cấu trúc tiền tố hữu ích.
-- Nén tọa độ, khi chỉ có một tập hữu hạn khóa xuất hiện và có thể ánh xạ chúng về các chỉ số liên tiếp.
+### 5.2. Sắp xếp theo cơ số (radix sort)
 
-Mỗi lựa chọn dựa trên những giả định khác nhau về miền khóa, phép so sánh, hàm băm, số lượng khóa phân biệt và các truy vấn cần hỗ trợ.
+Nếu khóa là số nguyên có độ rộng \(w\) bit, ta có thể chia khóa thành các chữ số theo cơ số \(b\). Số chữ số cần xử lý xấp xỉ:
 
-## 6. Thứ tự khóa và thứ tự mã hóa
+\[
+d=\left\lceil\log_b(2^w)\right\rceil.
+\]
 
-Một miền khóa có thứ tự cho phép xác định khóa nào đứng trước khóa nào. Tuy nhiên, thứ tự của giá trị không nhất thiết trùng với thứ tự từ điển của chuỗi mã hóa.
+Nếu mỗi lượt dùng một thuật toán ổn định có chi phí \(O(n+b)\), chẳng hạn sắp xếp đếm theo chữ số, tổng thời gian là:
 
-Ví dụ, khi so sánh chuỗi thập phân theo thứ tự từ điển:
+\[
+T(n,w,b)=O\big(d(n+b)\big).
+\]
 
-```text
-"10" < "2"
-```
+Một cách cài đặt dùng thêm bộ đệm đầu ra cho mỗi lượt thường cần \(O(n+b)\) bộ nhớ phụ; con số cụ thể phụ thuộc cách tổ chức bộ đếm và vùng đệm.
 
-vì ký tự đầu tiên `'1'` đứng trước `'2'`. Nhưng về giá trị số học, `2 < 10`. Nếu thuật toán cần sắp xếp theo giá trị số, so sánh trực tiếp chuỗi thập phân sẽ cho kết quả sai.
+Với \(b\) cố định, \(d\) tỷ lệ với \(w\). Nếu khóa có độ rộng cố định theo định dạng máy, số lượt có thể được xem là hằng số trong một phân tích word-RAM; nếu độ rộng tăng theo đầu vào, phải giữ tham số \(w\) hoặc \(d\) trong công thức.
 
-Một số cách xử lý gồm:
+Radix sort khai thác cấu trúc biểu diễn của khóa, nên không bị ràng buộc bởi cận dưới của mô hình chỉ so sánh như các thuật toán sắp xếp tổng quát. Đổi lại, thuật toán cần một cách tách chữ số và một phép sắp xếp ổn định cho mỗi lượt.
 
-- Giải mã chuỗi thành số rồi so sánh theo giá trị.
-- Chuẩn hóa độ rộng bằng cách thêm số 0 ở đầu nếu miền và định dạng cho phép, chẳng hạn `"02"` và `"10"`.
-- Dùng một mã hóa nhị phân được thiết kế để thứ tự từ điển bảo toàn thứ tự số học, nếu thuật toán cần tính chất đó.
+### 5.3. Cận dưới cho sắp xếp dựa trên so sánh
 
-Với số âm, số nguyên độ dài thay đổi hoặc số có dấu, việc bảo toàn thứ tự phức tạp hơn và phải xét quy tắc mã hóa cụ thể. Không thể giả định rằng mọi biểu diễn nhị phân hoặc văn bản đều sắp xếp đúng theo giá trị khi so sánh từ điển.
+Nếu có \(n\) khóa phân biệt và thuật toán chỉ được phép học quan hệ giữa các khóa thông qua phép so sánh, mỗi kết quả sắp xếp tương ứng với một thứ tự có thể có của \(n\) khóa. Có \(n!\) thứ tự, nên cây quyết định so sánh phải có ít nhất \(n!\) lá. Một cây nhị phân có chiều cao \(h\) có nhiều nhất \(2^h\) lá, do đó:
 
-## 7. Miền khóa trong tìm kiếm và bảng băm
+\[
+2^h\ge n!
+\quad\Rightarrow\quad
+h\ge\log_2(n!)=\Omega(n\log n).
+\]
 
-Tìm kiếm chính xác thường nhận một khóa truy vấn `q` và tìm phần tử có `keyOf(record) = q`. Để phép tìm kiếm có nghĩa, cần xác định:
+Vì vậy, trong mô hình so sánh, sắp xếp \(n\) khóa phân biệt có cận dưới \(\Omega(n\log n)\) phép so sánh ở trường hợp xấu nhất.
 
-- Khóa thuộc kiểu và miền nào?
-- Hai khóa được xem là bằng nhau theo quy tắc nào?
-- Khóa có duy nhất không?
-- Có cần trả về một kết quả hay tất cả kết quả trùng khóa?
-- Truy vấn có thể chứa khóa ngoài miền hiện tại không?
+Kết luận này dựa trên giả định mô hình: thuật toán chỉ sử dụng kết quả so sánh. Nếu khóa là số nguyên thuộc miền nhỏ đã biết, thuật toán có thể truy cập trực tiếp theo giá trị hoặc xử lý từng chữ số, nên cận dưới so sánh không áp dụng. Đây là lý do miền khóa có thể thay đổi lựa chọn thuật toán.
 
-Với bảng băm, hàm băm chuyển khóa thành một giá trị dùng để chọn vị trí lưu trữ. Hàm băm phải nhất quán với quan hệ bằng nhau: nếu hai khóa được xem là bằng nhau thì chúng phải có cùng giá trị băm. Hai khóa khác nhau vẫn có thể cho cùng giá trị băm; hiện tượng đó gọi là va chạm và cần được xử lý.
+## 6. Miền khóa ảnh hưởng đến tìm kiếm và băm
 
-Miền khóa cũng ảnh hưởng đến thiết kế hàm băm. Khóa số nguyên có thể được trộn bit; khóa chuỗi thường cần kết hợp các ký hiệu; khóa tổ hợp cần băm các thành phần theo thứ tự và quy tắc rõ ràng. Hiệu năng trung bình của bảng băm phụ thuộc vào phân bố khóa, hàm băm và chiến lược xử lý va chạm, không chỉ phụ thuộc số phần tử.
+### 6.1. Tìm kiếm theo thứ tự
 
-## 8. Miền khóa của chuỗi và cấu trúc tiền tố
+Tìm kiếm nhị phân cần miền khóa có quy tắc thứ tự nhất quán và dữ liệu đã được sắp xếp theo quy tắc đó. Mỗi lần so sánh loại bỏ một phần vùng tìm kiếm, nên số lần so sánh là \(O(\log n)\). Tuy nhiên, nếu so sánh hai khóa có chi phí \(C_{\text{cmp}}\), thời gian thực hiện là \(O(C_{\text{cmp}}\log n)\), chưa tính chi phí truy cập dữ liệu.
 
-Khi khóa là chuỗi trên bảng chữ cái `Σ`, có thể phân tích theo:
+Với chuỗi dài tối đa \(L\), so sánh có thể tốn \(O(L)\), nên tìm kiếm nhị phân có thể tốn \(O(L\log n)\) thời gian trong trường hợp xấu nhất. Nếu các khóa có cấu trúc cho phép so sánh nhanh hơn, chi phí có thể thấp hơn.
 
-- `n`: số chuỗi hoặc số bản ghi.
-- `m`: độ dài tối đa của một chuỗi theo đơn vị đang xét.
-- `L`: tổng độ dài của tất cả chuỗi, `L = Σ |sᵢ|`.
-- `|Σ|`: số ký hiệu trong bảng chữ cái.
+### 6.2. Bảng băm
 
-Nếu so sánh hai chuỗi, chi phí có thể tỷ lệ với số ký hiệu cần kiểm tra cho đến vị trí khác nhau đầu tiên hoặc đến hết chuỗi ngắn hơn. Vì vậy, so sánh chuỗi không nhất thiết là `O(1)`. Với dữ liệu văn bản lớn, `L` thường mô tả lượng dữ liệu tốt hơn chỉ số lượng chuỗi `n`.
+Bảng băm ánh xạ miền khóa \(K\) vào một tập chỉ số hữu hạn:
 
-Trie khai thác các tiền tố chung của khóa chuỗi. Với một khóa dài `m`, thao tác tìm kiếm thường cần thời gian `O(m)` nếu mỗi bước truy cập con có chi phí hằng số theo mô hình cấu trúc đã chọn. Bộ nhớ phụ thuộc số nút được tạo và cách biểu diễn các nhánh; nếu dùng mảng con có `|Σ|` vị trí tại mỗi nút, miền chữ cái lớn có thể làm cấu trúc tốn nhiều bộ nhớ. Bảng con thưa hoặc cấu trúc từ điển có thể phù hợp hơn.
+\[
+h:K\rightarrow\{0,1,\ldots,m-1\},
+\]
 
-## 9. Chọn tham số kích thước phù hợp
+trong đó \(m\) là số ô của bảng. Nếu miền khóa lớn hơn số ô, nhiều khóa có thể ánh xạ vào cùng một chỉ số. Hiện tượng đó gọi là va chạm.
 
-Một bài toán có thể cần nhiều tham số cùng lúc. Chẳng hạn, với `n` bản ghi có khóa chuỗi, ta có thể cần cả số bản ghi `n`, tổng độ dài ký hiệu `L`, độ dài tối đa `m` và kích thước bảng chữ cái `|Σ|`. Với khóa số nguyên, có thể cần số phần tử `n`, số bit tối đa `b` và độ rộng miền khóa `R`.
+Hàm băm không cần là ánh xạ một-một. Bảng băm phải có cơ chế xử lý va chạm, chẳng hạn chaining hoặc open addressing, và vẫn cần phép kiểm tra bằng nhau để xác nhận khóa cần tìm. Thời gian tra cứu kỳ vọng thường được mô tả là \(O(1)\) khi các giả định về hàm băm, phân phối khóa và hệ số tải được đáp ứng; trường hợp xấu nhất có thể là \(O(n)\).
 
-| Loại dữ liệu | Tham số nên xem xét | Ví dụ chi phí có thể phụ thuộc |
-| --- | --- | --- |
-| Mảng số nguyên bị chặn | `n`, miền khóa `R` | Sắp xếp đếm `O(n + R)` |
-| Số nguyên độ dài tùy ý | `n`, tổng số bit `L` hoặc độ dài tối đa `b` | Cộng số lớn, so sánh và nhân số nguyên |
-| Tập chuỗi | `n`, `m`, tổng độ dài `L`, `|Σ|` | So sánh chuỗi, trie, xử lý văn bản |
-| Đồ thị | `|V|`, `|E|`, miền nhãn đỉnh | Duyệt đồ thị, lưu trữ và tra cứu đỉnh |
-| Bản ghi có khóa | `n`, số khóa phân biệt, độ dài khóa | Sắp xếp, tìm kiếm, bảng băm |
+Nếu khóa là chuỗi, chi phí tính hàm băm thường phụ thuộc vào độ dài chuỗi. Một lần tra cứu được gọi là \(O(1)\) theo số thao tác trên bảng khi coi tính hash và so sánh khóa là hằng số; trong mô hình tính theo ký tự hoặc byte, chi phí đọc khóa có thể là \(O(L)\).
 
-Kích thước đầu vào cần phản ánh lượng thông tin mà thuật toán phải đọc và xử lý. Nếu một thuật toán chỉ nhận `n` làm tham số nhưng chi phí mỗi phép so sánh phụ thuộc độ dài khóa, phân tích theo `n` riêng lẻ sẽ thiếu thông tin.
+### 6.3. Nén tọa độ và ánh xạ khóa thưa
 
-## 10. Quy trình xác định miền trước khi phân tích
+Khi khóa là số nguyên lớn nhưng chỉ có ít giá trị phân biệt, nén tọa độ biến các khóa xuất hiện thành các hạng liên tiếp. Quy trình thường gồm:
 
-Khi nhận một bài toán mới, hãy thực hiện các bước sau:
+1. Sao chép hoặc thu thập các khóa cần nén.
+2. Sắp xếp và loại bỏ khóa trùng.
+3. Gán hạng 0 đến \(d-1\) cho các khóa phân biệt theo thứ tự tăng.
+4. Thay mỗi khóa bằng hạng tương ứng.
 
-1. Liệt kê từng trường đầu vào và miền giá trị hợp lệ của nó.
-2. Ghi rõ ràng buộc như miền số, giới hạn độ dài, tính duy nhất hoặc khả năng trùng lặp.
-3. Xác định bảng chữ cái và đơn vị đo chuỗi: bit, byte, điểm mã, ký hiệu hay phần tử.
-4. Mô tả cách mã hóa và giải mã; kiểm tra mã hóa có phân biệt được các giá trị và có xác định ranh giới hay không.
-5. Xác định khóa mà thuật toán dùng, hàm trích khóa, quan hệ bằng nhau và thứ tự khóa.
-6. Chọn tham số kích thước phản ánh số phần tử, độ dài biểu diễn và độ rộng miền khóa.
-7. Kiểm tra thuật toán có dựa vào giả định miền hẹp, khóa duy nhất, thứ tự đã sắp xếp hoặc phân bố dữ liệu nào không.
+Nếu có \(n\) khóa, bước sắp xếp tốn \(O(n\log n)\) trong mô hình so sánh; bước gán hạng và ánh xạ có thể được thực hiện bằng tìm kiếm nhị phân \(O(\log d)\) mỗi khóa hoặc bảng ánh xạ thích hợp. Sau khi nén, các cấu trúc dựa trên mảng có thể dùng không gian \(O(d)\) thay vì phụ thuộc vào giá trị lớn nhất của khóa.
 
-Quy trình có thể biểu diễn như sau:
+Nén tọa độ giữ thứ tự giữa các khóa, nhưng không giữ khoảng cách số học. Ví dụ, các khóa 10, 1000 và 1.000.000 có thể được ánh xạ thành 0, 1 và 2. So sánh thứ tự vẫn đúng, nhưng phép tính hiệu hoặc khoảng cách trên các hạng không còn biểu diễn hiệu số ban đầu.
 
-```mermaid
-flowchart TD
-    A[Đọc đặc tả bài toán] --> B[Xác định miền giá trị hợp lệ]
-    B --> C[Xác định bảng chữ cái và cách mã hóa]
-    C --> D[Xác định miền khóa và phép so sánh]
-    D --> E[Chọn tham số kích thước đầu vào]
-    E --> F[Kiểm tra giả định của thuật toán]
-    F --> G[Phân tích thời gian và bộ nhớ]
-```
+## 7. Bảng chữ cái ảnh hưởng đến trie và xử lý chuỗi
 
-## 11. Những ngộ nhận cần tránh
+Trie lưu trữ chuỗi theo từng ký hiệu. Mỗi nút tương ứng với một tiền tố; cạnh đi ra từ nút được gắn với ký hiệu tiếp theo. Với bảng chữ cái có \(\sigma\) ký hiệu, một cách cài đặt có thể dùng mảng \(\sigma\) con trỏ ở mỗi nút, hoặc dùng bảng băm/danh sách cạnh để chỉ lưu các ký hiệu thực sự xuất hiện.
 
-- **“Miền giá trị là kiểu dữ liệu.”** Kiểu dữ liệu chỉ cho biết khả năng biểu diễn; miền hợp lệ còn phụ thuộc đặc tả và ràng buộc nghiệp vụ.
-- **“Bảng chữ cái chỉ dùng cho ngôn ngữ tự nhiên.”** Bất kỳ chuỗi mã hóa nào cũng được tạo từ một bảng ký hiệu, kể cả bit, chữ số, ký tự DNA hoặc điểm mã Unicode.
-- **“Khóa luôn duy nhất.”** Nhiều bản ghi có thể có cùng khóa; thuật toán phải đáp ứng đúng yêu cầu trả về một hay nhiều kết quả.
-- **“So sánh hai khóa luôn tốn thời gian hằng số.”** Với số nguyên lớn hoặc chuỗi dài, chi phí so sánh có thể tăng theo độ dài biểu diễn.
-- **“Thứ tự từ điển luôn giống thứ tự giá trị.”** Chuỗi thập phân `"10"` đứng trước `"2"` theo thứ tự từ điển nhưng giá trị số học thì ngược lại.
-- **“Miền khóa càng nhỏ thì mọi thuật toán càng nhanh.”** Miền hẹp có thể cho phép thuật toán chuyên biệt, nhưng còn phải tính chi phí khởi tạo cấu trúc theo kích thước miền và bộ nhớ cần dùng.
-- **“Chỉ cần biết số phần tử `n` là đủ.”** Độ dài chuỗi, số bit, số khóa phân biệt và độ rộng miền khóa có thể ảnh hưởng trực tiếp đến chi phí.
+Nếu có \(n\) chuỗi với tổng độ dài \(M\), số nút trie không vượt quá \(1+M\). Việc chèn hoặc tìm một chuỗi dài \(L\) cần \(O(L)\) bước duyệt ký hiệu, giả sử truy cập cạnh theo ký hiệu có chi phí hằng số. Nhưng bộ nhớ mỗi nút phụ thuộc cách biểu diễn cạnh:
 
-## 12. Danh sách kiểm tra
+- Mảng con trỏ có thể cần \(O(\sigma)\) ô cho mỗi nút, nhanh khi \(\sigma\) nhỏ nhưng tốn bộ nhớ khi bảng chữ cái lớn.
+- Danh sách cạnh chỉ lưu nhánh có xuất hiện, tiết kiệm hơn khi trie thưa nhưng tìm cạnh có thể chậm nếu danh sách dài.
+- Bảng băm cạnh có thể cho truy cập kỳ vọng nhanh, nhưng cần thêm bộ nhớ và xử lý va chạm.
 
-Trước khi chọn hoặc phân tích thuật toán, hãy tự hỏi:
+Do đó, không chỉ độ dài chuỗi \(M\), mà cả kích thước bảng chữ cái \(\sigma\) và mật độ nhánh đều ảnh hưởng đến lựa chọn cấu trúc.
 
-- Miền giá trị hợp lệ của từng trường đầu vào là gì?
-- Miền hợp lệ có nhỏ hơn miền mà kiểu dữ liệu biểu diễn được không?
-- Dữ liệu được mã hóa bằng bảng chữ cái nào và mỗi đơn vị được đo ra sao?
-- Mã hóa có đơn ánh, giải mã được và phân định ranh giới rõ ràng không?
-- Thuật toán dùng khóa nào; khóa có duy nhất hay có thể trùng?
-- Quan hệ bằng nhau và thứ tự khóa được định nghĩa như thế nào?
-- Chi phí so sánh, băm hoặc xử lý một khóa phụ thuộc độ dài của nó ra sao?
-- Miền khóa có đủ hẹp để dùng mảng trực tiếp hoặc sắp xếp đếm không?
-- Các tham số `n`, `R`, `b`, `m` hoặc `L` nào cần xuất hiện trong phân tích?
+## 8. Chọn tham số đúng trong phân tích độ phức tạp
 
-Xác định đúng miền giá trị, bảng chữ cái và miền khóa giúp chuyển đặc tả bài toán thành mô hình đầu vào rõ ràng. Từ mô hình đó, ta mới chọn được cách biểu diễn, thuật toán và thước đo độ phức tạp phù hợp với quy mô dữ liệu thực tế.
+Một công thức độ phức tạp chỉ có ý nghĩa khi các tham số được định nghĩa rõ. Với bài toán có khóa hoặc chuỗi, các tham số thường gặp gồm:
+
+| Ký hiệu | Ý nghĩa |
+|---|---|
+| \(n\) | Số bản ghi hoặc số khóa đầu vào |
+| \(U\) | Số giá trị trong miền hữu hạn |
+| \(d\) | Số khóa phân biệt thực sự xuất hiện |
+| \(\sigma\) | Số ký hiệu trong bảng chữ cái |
+| \(L\) | Độ dài tối đa của một khóa hoặc chuỗi |
+| \(M\) | Tổng độ dài các chuỗi hoặc khóa biến độ dài |
+| \(w\) | Số bit biểu diễn khóa cố định |
+
+Ví dụ:
+
+- Sắp xếp đếm có thời gian \(O(n+U)\) và bộ nhớ \(O(U)\) cho mảng đếm, có thể thêm \(O(n)\) cho đầu ra.
+- Sắp xếp so sánh có \(O(n\log n)\) phép so sánh, nhưng nếu một phép so sánh khóa tốn \(O(L)\), thời gian có thể là \(O(nL\log n)\).
+- Trie trên tập chuỗi có tổng độ dài \(M\) có số nút \(O(M)\); chi phí bộ nhớ còn phụ thuộc số nhánh có thể có trên mỗi nút và cách lưu cạnh.
+- Radix sort khóa \(w\) bit theo cơ số \(b\) có số lượt \(d=\lceil w/\log_2 b\rceil\), với thời gian \(O(d(n+b))\) khi mỗi lượt dùng sắp xếp đếm ổn định.
+
+Không nên thay tất cả các tham số bằng một biến \(n\) nếu điều đó che khuất sự khác biệt giữa số phần tử và miền khóa. Chẳng hạn, hai đầu vào cùng có một triệu phần tử nhưng một đầu vào chỉ có 101 khóa có thể phù hợp với thuật toán rất khác đầu vào có khóa là số nguyên 64 bit phân bố thưa.
+
+## 9. Quy trình phân tích miền giá trị và miền khóa
+
+Khi đọc đề bài, hãy thực hiện các bước sau:
+
+1. **Xác định đối tượng và bản ghi.** Mỗi phần tử chứa những trường nào?
+2. **Xác định miền hợp lệ.** Mỗi trường có kiểu, giới hạn, quy tắc chuẩn hóa và giá trị đặc biệt nào?
+3. **Xác định khóa.** Thuộc tính nào được dùng để sắp xếp, tìm kiếm, nhóm hoặc lập chỉ mục?
+4. **Xác định số lượng miền.** Miền khóa có \(U\) giá trị hữu hạn, là miền vô hạn được mã hóa, hay là tập giá trị thưa?
+5. **Xác định bảng chữ cái và độ dài.** Với khóa chuỗi, cần biết \(\sigma\), độ dài tối đa \(L\), tổng độ dài \(M\) và quy tắc so sánh.
+6. **Chọn cách biểu diễn.** Bảng trực tiếp, mảng nén, trie, bảng băm, cây tìm kiếm hay cấu trúc khác?
+7. **Đếm tài nguyên theo đúng tham số.** Tách chi phí theo \(n,U,d,\sigma,L,M,w\) khi chúng có vai trò độc lập.
+8. **Kiểm tra giả định của thuật toán.** Cận dưới so sánh, thời gian kỳ vọng của băm hoặc chi phí truy cập mảng đều phụ thuộc mô hình và điều kiện cụ thể.
+
+## 10. Những lỗi thường gặp
+
+- **Đồng nhất miền hợp lệ với giá trị xuất hiện.** Miền có thể rất lớn dù một đầu vào chỉ dùng vài khóa.
+- **Đồng nhất số phần tử với số khóa phân biệt.** Nhiều bản ghi có thể trùng khóa; số phần tử \(n\) và số khóa phân biệt \(d\) là hai tham số khác nhau.
+- **Chọn bảng trực tiếp cho miền quá lớn.** Mảng kích thước \(U\) có thể lãng phí khi \(U\gg n\).
+- **Áp dụng cận dưới so sánh ngoài mô hình so sánh.** Thuật toán đếm hoặc radix khai thác cấu trúc miền khóa nên không bị ràng buộc bởi lập luận cây quyết định so sánh.
+- **Bỏ qua chi phí so sánh chuỗi.** Một lần so sánh không nhất thiết có thời gian hằng số nếu phải đọc nhiều ký hiệu.
+- **Nhầm byte với ký tự.** UTF-8 và các dạng mã hóa biến độ dài làm số byte khác số điểm mã.
+- **Dùng khóa ghép mà không định nghĩa thứ tự.** Cần nêu thứ tự ưu tiên các trường và cách xử lý trường hợp bằng nhau.
+- **Giả định hàm băm không va chạm.** Miền khóa lớn được ánh xạ vào bảng hữu hạn nên va chạm có thể xảy ra và phải được xử lý.
+- **Nén tọa độ rồi dùng hạng như giá trị gốc.** Nén giữ thứ tự nhưng không giữ khoảng cách số học.
+
+## 11. Ví dụ tổng hợp: chọn thuật toán cho ba miền khóa
+
+Giả sử cần sắp xếp \(n\) bản ghi theo khóa tăng dần. Xét ba tình huống:
+
+| Tình huống | Miền khóa | Hướng tiếp cận | Điều cần cân nhắc |
+|---|---|---|---|
+| Điểm thi | Số nguyên 0–100, \(U=101\) | Sắp xếp đếm | Bộ nhớ \(O(U)\) nhỏ; có thể cần giữ bản ghi và bảo đảm ổn định |
+| Mã định danh 64 bit | Miền rất lớn, giá trị xuất hiện thưa | Radix sort hoặc sắp xếp so sánh | Radix khai thác độ rộng bit; so sánh có thể đơn giản hơn khi khóa đã có kiểu máy |
+| Tên người dùng | Chuỗi, bảng chữ cái và độ dài biến đổi | Sắp xếp theo thứ tự từ điển, trie hoặc cấu trúc chỉ mục chuỗi | Chi phí so sánh phụ thuộc tiền tố chung và tổng độ dài |
+
+Không có thuật toán nào luôn tốt nhất cho cả ba tình huống. Với điểm thi, bảng đếm nhỏ và đơn giản. Với mã định danh, bảng trực tiếp có thể quá lớn. Với tên người dùng, cần xác định quy tắc chuẩn hóa, phân biệt chữ hoa/thường và thứ tự chuỗi trước khi chọn cấu trúc.
+
+## 12. Tự kiểm tra
+
+**Câu 1.** Một trường điểm nhận số nguyên từ 0 đến 100. Miền giá trị có bao nhiêu phần tử và cần ít nhất bao nhiêu bit cho mã nhị phân cố định?
+
+**Đáp án:** Có \(U=101\) giá trị. Cần \(\lceil\log_2 101\rceil=7\) bit cho mỗi giá trị.
+
+**Câu 2.** Có \(n\) bản ghi nhưng chỉ có \(d\) khóa phân biệt. Quan hệ nào luôn đúng giữa \(d,n\)?
+
+**Đáp án:** \(d\le n\). Nếu miền khóa hữu hạn có \(U\) giá trị thì còn có \(d\le U\).
+
+**Câu 3.** Vì sao sắp xếp đếm phù hợp với điểm thi 0–100 nhưng có thể không phù hợp với mã định danh từ 0 đến một tỷ?
+
+**Đáp án:** Sắp xếp đếm cần thời gian và bộ nhớ phụ thuộc vào \(U\). Với \(U=101\), mảng đếm nhỏ; với \(U\) rất lớn và \(n\) nhỏ, khởi tạo bảng trực tiếp gây lãng phí.
+
+**Câu 4.** Một phép so sánh hai chuỗi có độ dài tối đa \(L\) có thể tốn bao nhiêu thời gian trong trường hợp xấu nhất?
+
+**Đáp án:** \(O(L)\), vì cần xem đến vị trí khác nhau đầu tiên hoặc hết chuỗi.
+
+**Câu 5.** Vì sao hàm băm từ miền khóa lớn vào một bảng hữu hạn phải xử lý va chạm?
+
+**Đáp án:** Có thể có nhiều khóa khác nhau được ánh xạ vào cùng một ô. Ánh xạ từ miền lớn vào tập chỉ số hữu hạn không được bảo đảm là một-một.
+
+**Câu 6.** Nén tọa độ có giữ khoảng cách số học giữa các khóa không?
+
+**Đáp án:** Không. Nén tọa độ giữ thứ tự giữa các giá trị phân biệt nhưng thay khoảng cách bằng chênh lệch hạng.
+
+---
+
+Miền giá trị cho biết những giá trị nào hợp lệ; bảng chữ cái cho biết chuỗi được tạo từ những ký hiệu nào; miền khóa cho biết thuật toán thao tác trên thuộc tính nào của bản ghi. Hãy xác định cả ba trước khi chọn cấu trúc dữ liệu và viết hàm độ phức tạp. Khi giữ riêng số phần tử, kích thước miền, số khóa phân biệt và độ dài mã hóa, ta có thể giải thích chính xác vì sao một thuật toán phù hợp với dạng dữ liệu này nhưng không phù hợp với dạng dữ liệu khác.

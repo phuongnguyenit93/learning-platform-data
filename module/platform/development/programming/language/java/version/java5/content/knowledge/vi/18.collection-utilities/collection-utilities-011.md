@@ -1,290 +1,518 @@
 # Giới hạn của lớp bọc khi collection gốc vẫn có thể bị sửa trực tiếp
 
-## 1. Lớp bọc thường là một view, không phải bản sao
+## 1. Lớp bọc không làm collection gốc trở nên bất biến
 
-Các tiện ích như `Collections.unmodifiableList`, `synchronizedList` và `checkedList` tạo một lớp bọc quanh collection khác. Collection bên trong thường được gọi là collection nền hoặc backing collection.
+Java cung cấp các phương thức như `Collections.unmodifiableList`, `unmodifiableSet` và `unmodifiableMap` để tạo **view chỉ đọc** (unmodifiable view) trên một collection có sẵn. Những API này vẫn được dùng trong Java hiện đại để giới hạn quyền sửa dữ liệu khi công khai API hoặc chia sẻ cấu trúc dữ liệu giữa các thành phần.
 
-Có thể hình dung:
-
-```text
-tham chiếu gốc ────────────────┐
-                             ▼
-                       collection nền
-                             ▲
-tham chiếu lớp bọc ── quy tắc của lớp bọc
-```
-
-Hai tham chiếu có thể đi tới cùng dữ liệu. Lớp bọc áp dụng quy tắc cho các thao tác đi qua nó; nó không tự thu hồi những tham chiếu khác đã được chia sẻ.
-
-Vì vậy, cần phân biệt:
-
-- Quyền thao tác qua một tham chiếu.
-- Khả năng thay đổi dữ liệu qua mọi tham chiếu đang tồn tại.
-- Việc collection có sao chép cấu trúc hay không.
-- Việc các đối tượng phần tử có thể thay đổi hay không.
-
-Những cơ chế này vẫn được sử dụng trong Java hiện đại. Bài dùng ví dụ Java 17+.
-
-## 2. Ba loại lớp bọc và đường truy cập có thể đi vòng
-
-| Lớp bọc | Quy tắc khi đi qua lớp bọc | Điều không tự được bảo đảm |
-| --- | --- | --- |
-| `unmodifiable...` | Chặn thao tác sửa qua view | Collection nền không bị bên khác sửa |
-| `synchronized...` | Đồng bộ các thao tác theo giao thức của wrapper | Truy cập trực tiếp nền cũng tuân theo cùng khóa |
-| `checked...` | Kiểm tra kiểu động ở các điểm thêm/thay thế phù hợp | Nội dung không bị chèn sai qua tham chiếu nền khác |
-
-Không nên coi một wrapper là “rào chắn toàn cục” bao quanh đối tượng gốc. Nó là một đường truy cập có thêm hành vi.
-
-Chất lượng bảo vệ phụ thuộc vào việc ứng dụng còn để lộ những đường truy cập nào khác.
-
-## 3. Unmodifiable view vẫn thấy thay đổi ở collection nền
+Điểm cần hiểu chính xác: lớp bọc chặn thao tác sửa **thông qua tham chiếu lớp bọc**, nhưng không tự loại bỏ các tham chiếu khác đang trỏ đến collection gốc. Nếu mã khác vẫn giữ tham chiếu mutable đến collection nền, mã đó có thể sửa collection; lớp bọc sẽ nhìn thấy thay đổi này.
 
 Ví dụ:
-
-```java
-List<String> source = new ArrayList<>();
-source.add("A");
-
-List<String> view = Collections.unmodifiableList(source);
-source.add("B");
-```
-
-Lúc này view nhìn thấy `[A, B]`. View không phải snapshot của source tại thời điểm tạo.
-
-Lời gọi `view.add("C")` bị chặn bằng UnsupportedOperationException, nhưng `source.add("B")` vẫn hợp lệ vì đi qua tham chiếu gốc.
-
-Đây có thể là thiết kế có chủ ý: bên đọc nhận một view chỉ đọc của dữ liệu được chủ sở hữu cập nhật. Nhưng nếu hợp đồng nói “danh sách cố định tại thời điểm trả về”, unmodifiable view của một nguồn còn thay đổi không đáp ứng hợp đồng đó.
-
-Thay đổi nền trong khi duyệt view cũng có thể làm iterator mất tính hợp lệ. Iterator của view không tạo một bản chụp độc lập; không dựa vào ConcurrentModificationException như một cam kết phát hiện mọi thay đổi đồng thời.
-
-## 4. Snapshot cấu trúc khác với bất biến sâu
-
-Nếu cần một danh sách tách khỏi các thay đổi cấu trúc về sau của source, có thể dùng:
-
-```java
-List<String> snapshot = List.copyOf(source);
-```
-
-Snapshot không phản chiếu việc source thêm, xóa hoặc thay một vị trí về sau. List.copyOf có thể tái sử dụng một đối tượng list phù hợp trong một số trường hợp; điều quan trọng là hợp đồng kết quả, không phải bảo đảm tạo một instance mới ở mọi lời gọi.
-
-Tuy vậy, đó vẫn là sao chép nông đối với phần tử. Nếu phần tử là một StringBuilder hoặc đối tượng nghiệp vụ có thể sửa, list snapshot có thể giữ cùng tham chiếu phần tử với source.
-
-Muốn dữ liệu trả ra bất biến sâu phải có chính sách riêng, chẳng hạn dùng phần tử bất biến hoặc sao chép đúng các đối tượng có thể thay đổi. Chỉ bọc hoặc sao chép cấu trúc list chưa đủ.
-
-Ngoài ra, List.copyOf không cho phép phần tử null. Nếu cần giữ null và vẫn muốn bản sao cấu trúc có view không sửa được, có thể cân nhắc:
-
-```java
-List<String> snapshot =
-        Collections.unmodifiableList(new ArrayList<>(source));
-```
-
-Bản sao ArrayList bên trong phải không bị lộ ra ngoài. Các phần tử vẫn là sao chép nông.
-
-## 5. Chương trình đầy đủ: view, snapshot và phần tử dùng chung
-
-Lưu thành `CollectionWrapperLimitsDemo.java`:
 
 ```java
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-public class CollectionWrapperLimitsDemo {
+public class UnmodifiableViewDemo {
+    public static void main(String[] args) {
+        List<String> source = new ArrayList<>();
+        source.add("Java");
+        source.add("Collections");
+
+        List<String> view = Collections.unmodifiableList(source);
+
+        System.out.println(view); // [Java, Collections]
+
+        source.add("Concurrency"); // Sửa qua tham chiếu gốc
+        System.out.println(view);  // [Java, Collections, Concurrency]
+
+        // view.add("Reflection");
+        // UnsupportedOperationException
+    }
+}
+```
+
+Ở đây, `view` không phải bản sao độc lập. Nó là một **lớp bọc nhìn xuyên qua collection gốc**:
+
+- `view.add(...)` bị chặn.
+- `source.add(...)` vẫn thành công.
+- Sau khi `source` thay đổi, truy vấn `view` phản ánh trạng thái mới của `source`.
+
+Vì vậy, câu “trả về một `unmodifiableList` là đã bảo vệ dữ liệu” chỉ đúng nếu yêu cầu là **người nhận tham chiếu này không thể sửa qua API đó**. Nó không đủ nếu yêu cầu là “không thành phần nào có thể làm thay đổi nội dung mà người nhận đang quan sát”.
+
+## 2. Phân biệt view chỉ đọc và bản sao không cho sửa
+
+Hai nhu cầu thường bị nhầm:
+
+1. **View chỉ đọc trên dữ liệu đang được quản lý ở nơi khác:** người nhận không được sửa, nhưng cần nhìn thấy thay đổi hợp lệ từ chủ sở hữu dữ liệu.
+2. **Snapshot chỉ đọc tại thời điểm tạo:** người nhận không được sửa và cũng không bị ảnh hưởng bởi các thay đổi cấu trúc về sau trên collection nguồn.
+
+`Collections.unmodifiableList(source)` đáp ứng nhu cầu thứ nhất. Muốn nhu cầu thứ hai, cần **sao chép dữ liệu trước khi bọc**, hoặc dùng API tạo collection không cho sửa có sẵn trong Java hiện đại.
+
+| Cách tạo | Người nhận sửa qua kết quả? | Thay đổi cấu trúc ở nguồn có phản ánh vào kết quả? | Mục đích |
+| --- | --- | --- | --- |
+| `Collections.unmodifiableList(source)` | Không | **Có** | View chỉ đọc, vẫn quan sát nguồn |
+| `Collections.unmodifiableList(new ArrayList<>(source))` | Không | **Không** | Bản sao cấu trúc rồi bọc |
+| `List.copyOf(source)` (Java 10+) | Không | **Không** | Bản sao không cho sửa theo hợp đồng API |
+| `new ArrayList<>(source)` | Có | Không | Bản sao mutable để người nhận tự quản lý |
+
+Ví dụ cùng một nguồn:
+
+```java
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+public class ViewAndSnapshotDemo {
     public static void main(String[] args) {
         List<String> source = new ArrayList<>();
         source.add("A");
 
         List<String> view = Collections.unmodifiableList(source);
+        List<String> copiedView = Collections.unmodifiableList(
+                new ArrayList<>(source)
+        );
         List<String> snapshot = List.copyOf(source);
 
         source.add("B");
 
-        System.out.println("source=" + source);
-        System.out.println("view=" + view);
-        System.out.println("snapshot=" + snapshot);
+        System.out.println(view);       // [A, B]
+        System.out.println(copiedView); // [A]
+        System.out.println(snapshot);   // [A]
+    }
+}
+```
+
+`List.copyOf`, `Set.copyOf` và `Map.copyOf` được bổ sung từ **Java 10**. Chúng là lựa chọn hiện đại khi cần một collection không cho sửa và không muốn kết quả phản ánh thay đổi cấu trúc về sau của nguồn.
+
+Không nên chọn snapshot hay view theo tên gọi chung chung “read-only”. Hãy quyết định rõ người nhận có cần nhìn thấy cập nhật mới hay cần một trạng thái cố định.
+
+## 3. Tham chiếu alias: nguồn gốc của giới hạn
+
+Một đối tượng collection có thể được nhiều biến cùng tham chiếu. Trong ví dụ:
+
+```java
+List<String> source = new ArrayList<>();
+List<String> view = Collections.unmodifiableList(source);
+```
+
+cả hai biến trỏ tới **cùng một đối tượng dữ liệu nền**, nhưng `view` trỏ qua lớp bọc.
+
+```text
+source ───────────────────────┐
+                              v
+                       +-------------+
+                       | ArrayList   |
+                       | ["A", "B"]  |
+                       +-------------+
+                              ^
+                              |
+view ──> UnmodifiableList ────┘
+          (chặn thao tác sửa
+           qua view)
+```
+
+Lớp bọc không thể thu hồi các tham chiếu `source` đã được cấp trước đó. Nó cũng không thể ngăn một thành phần khác sửa dữ liệu qua một alias khác.
+
+Đây là vấn đề **aliasing** (nhiều tham chiếu cùng truy cập một đối tượng). Khi thiết kế API, cần quản lý quyền sở hữu dữ liệu và các tham chiếu có khả năng sửa, chứ không chỉ đổi kiểu trả về thành `List` hay bọc collection.
+
+### 3.1. View được tạo từ view khác vẫn phụ thuộc nguồn
+
+Nếu tạo một view con, ví dụ `subList`, từ một unmodifiable view, thao tác sửa qua view con cũng bị chặn. Tuy nhiên, view con vẫn liên hệ với cấu trúc nền và có thể phản ánh thay đổi từ nguồn theo quy tắc của collection.
+
+```java
+List<String> source = new ArrayList<>(
+        List.of("A", "B", "C", "D")
+);
+
+List<String> readOnly = Collections.unmodifiableList(source);
+List<String> section = readOnly.subList(1, 3);
+
+System.out.println(section); // [B, C]
+
+source.set(1, "B2");
+System.out.println(section); // [B2, C]
+```
+
+Ví dụ dùng `List.of` (Java 9+) để khởi tạo dữ liệu đầu vào cho `ArrayList`; bản thân `source` vẫn là mutable. Nếu nguồn bị thay đổi cấu trúc như thêm hoặc xóa phần tử, các view dựa trên `subList` có thể trở nên không còn hợp lệ theo hợp đồng `List.subList`, và các thao tác tiếp theo có thể ném `ConcurrentModificationException` hoặc hành vi không xác định theo tài liệu của view. Không dùng một view con lâu dài khi cấu trúc nguồn có thể bị sửa ngoài dự kiến.
+
+## 4. Lớp bọc chặn những thao tác nào?
+
+Các lớp bọc `Collections.unmodifiable...` được thiết kế để từ chối thao tác sửa thông qua API lớp bọc. Điều này không chỉ áp dụng cho `add` hoặc `remove`, mà còn bao gồm các đường sửa thông qua iterator, list iterator, map entry và các phương thức mặc định của collection.
+
+Ví dụ với `List`:
+
+```java
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.ListIterator;
+
+public class UnmodifiableMutationDemo {
+    public static void main(String[] args) {
+        List<String> source = new ArrayList<>();
+        source.add("A");
+        source.add("B");
+
+        List<String> view = Collections.unmodifiableList(source);
 
         try {
             view.add("C");
-        } catch (UnsupportedOperationException exception) {
-            System.out.println("view write=blocked");
+        } catch (UnsupportedOperationException ex) {
+            System.out.println("add bị chặn");
         }
-
-        StringBuilder shared = new StringBuilder("item");
-        List<StringBuilder> items = new ArrayList<>();
-        items.add(shared);
-
-        List<StringBuilder> itemView =
-                Collections.unmodifiableList(items);
-        List<StringBuilder> itemSnapshot = List.copyOf(items);
-
-        shared.append("-changed");
-
-        System.out.println("element view=" + itemView);
-        System.out.println("element snapshot=" + itemSnapshot);
-
-        demonstrateCheckedBypass();
-    }
-
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    static void demonstrateCheckedBypass() {
-        List<String> original = new ArrayList<>();
-        List<String> checked =
-                Collections.checkedList(original, String.class);
-
-        checked.add("ok");
-
-        List rawChecked = checked;
-        try {
-            rawChecked.add(Integer.valueOf(42));
-        } catch (ClassCastException exception) {
-            System.out.println("checked path=blocked");
-        }
-
-        List rawOriginal = original;
-        rawOriginal.add(Integer.valueOf(42));
-        System.out.println("checked size=" + checked.size());
 
         try {
-            String value = checked.get(1);
-            System.out.println("unexpected value=" + value);
-        } catch (ClassCastException exception) {
-            System.out.println("typed read=ClassCastException");
+            view.remove("A");
+        } catch (UnsupportedOperationException ex) {
+            System.out.println("remove bị chặn");
         }
+
+        try {
+            ListIterator<String> iterator = view.listIterator();
+            iterator.next();
+            iterator.set("A2");
+        } catch (UnsupportedOperationException ex) {
+            System.out.println("listIterator.set bị chặn");
+        }
+
+        System.out.println(source); // [A, B]
     }
 }
 ```
 
-Biên dịch và chạy:
+Các thao tác sửa thường gặp bị chặn:
 
-```shell
-javac -encoding UTF-8 CollectionWrapperLimitsDemo.java
-java CollectionWrapperLimitsDemo
-```
+| Nhóm | Ví dụ | Hành vi qua view |
+| --- | --- | --- |
+| Thêm | `add`, `addAll` | Ném `UnsupportedOperationException` |
+| Xóa | `remove`, `removeAll`, `retainAll`, `clear`, `removeIf` | Ném `UnsupportedOperationException` |
+| Sửa phần tử của List | `set`, `replaceAll`, `sort` | Ném `UnsupportedOperationException` |
+| Sửa qua iterator | `Iterator.remove`, `ListIterator.add/set` | Ném `UnsupportedOperationException` |
+| Sửa giá trị Map | `put`, `putAll`, `replace`, `compute`, `merge` | Ném `UnsupportedOperationException` |
+| Sửa qua view Map | `entry.setValue`, sửa qua `keySet`, `values`, `entrySet` | Không cho sửa qua view |
 
-Kết quả:
+Lưu ý: các phương thức sửa có thể ném `UnsupportedOperationException` ngay cả khi lời gọi không làm thay đổi dữ liệu, tùy hợp đồng của phương thức và cách triển khai. Không dựa vào việc “danh sách đang rỗng nên `addAll(empty)` chắc chắn thành công”.
 
-```text
-source=[A, B]
-view=[A, B]
-snapshot=[A]
-view write=blocked
-element view=[item-changed]
-element snapshot=[item-changed]
-checked path=blocked
-checked size=2
-typed read=ClassCastException
-```
+Một số thao tác đọc như `get`, `contains`, `size`, `iterator` và duyệt phần tử vẫn hoạt động bình thường. Lớp bọc không biến collection thành một kiểu khác với các khả năng đọc bị mất.
 
-Phần dùng raw type cố ý tái hiện một đường truy cập không an toàn để thấy giới hạn của checked wrapper. Cảnh báo chỉ được tắt trong phương thức minh họa đó; đây không phải hướng dẫn dùng raw type trong mã mới.
+## 5. Với Map: entry cũng phải được bảo vệ
 
-Kết quả cho thấy checked wrapper chặn phần tử sai kiểu khi thêm qua chính wrapper, nhưng không thể chặn lệnh ghi trực tiếp vào original. Lỗi bộc lộ khi bên đọc tin rằng phần tử là String.
-
-## 6. Checked wrapper không tự làm sạch dữ liệu đã có
-
-Checked wrapper hữu ích khi muốn phát hiện lỗi kiểu gần nơi ghi, nhất là tại ranh giới với mã không bảo đảm generic. Nhưng có hai giới hạn:
-
-1. Collection nền đã phải đáp ứng giả định về kiểu khi tạo wrapper.
-2. Từ thời điểm đó, mọi thay đổi cần đi qua đường có kiểm tra.
-
-Không dùng checkedList để kết luận một collection đã có nội dung tùy ý sẽ tự được quét, chuyển đổi hoặc làm sạch.
-
-Nó cũng không xác thực mọi điều kiện nghiệp vụ. Một String rỗng vẫn là String; kiểm tra Class không thay thế quy tắc tên hợp lệ, phạm vi số hoặc tính duy nhất của mã.
-
-Với generic lồng nhau, Class ở runtime còn không mô tả đầy đủ các tham số kiểu đã bị xóa. Không coi checked wrapper là bộ kiểm tra sâu tự động cho mọi List<List<String>> hoặc đồ thị dữ liệu.
-
-## 7. Synchronized wrapper cần mọi bên dùng cùng giao thức
-
-Ví dụ:
+Một `Map` có các view như `keySet()`, `values()` và `entrySet()`. Nếu trả về một map không cho sửa, các đường sửa qua những view này cũng cần bị chặn.
 
 ```java
-List<String> original = new ArrayList<>();
-List<String> shared = Collections.synchronizedList(original);
-```
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
-Nếu mọi bên chỉ sử dụng shared theo hợp đồng của lớp bọc, các thao tác được đồng bộ hóa theo giao thức đó.
+public class UnmodifiableMapDemo {
+    public static void main(String[] args) {
+        Map<String, Integer> source = new HashMap<>();
+        source.put("A", 1);
 
-Nhưng nếu một luồng gọi `shared.add(...)` trong khi luồng khác gọi `original.add(...)` không cùng khóa, lớp bọc không ngăn được race condition. Cấu trúc nền vẫn bị sửa từ bên ngoài cơ chế bảo vệ.
+        Map<String, Integer> view = Collections.unmodifiableMap(source);
 
-Duyệt bằng iterator, spliterator hoặc stream cần tuân theo hướng dẫn khóa của synchronized wrapper. Ví dụ với iterator:
+        try {
+            view.put("B", 2);
+        } catch (UnsupportedOperationException ex) {
+            System.out.println("put bị chặn");
+        }
 
-```java
-synchronized (shared) {
-    for (String value : shared) {
-        System.out.println(value);
+        try {
+            Map.Entry<String, Integer> entry =
+                    view.entrySet().iterator().next();
+            entry.setValue(100);
+        } catch (UnsupportedOperationException ex) {
+            System.out.println("entry.setValue bị chặn");
+        }
+
+        source.put("B", 2);
+        System.out.println(view); // {A=1, B=2}
     }
 }
 ```
 
-Đoạn này minh họa giao thức đúng cho việc duyệt. Nó không biến các truy cập original không tuân khóa ở nơi khác thành an toàn.
+Có hai điều cần phân biệt:
 
-Cũng không tạo hai wrapper độc lập rồi giả định chúng dùng chung khóa chỉ vì cùng bọc một collection:
+- `entry.setValue(...)` qua entry lấy từ **unmodifiable map view** bị chặn.
+- `source.put(...)` qua tham chiếu gốc vẫn thay đổi map nền, và view đọc được kết quả.
 
-```java
-List<String> first = Collections.synchronizedList(original);
-List<String> second = Collections.synchronizedList(original);
-```
+Nếu API trả về `Map` chỉ đọc, không được để lộ `source` hoặc một entry mutable khác của map nền. Với dữ liệu cần snapshot, hãy sao chép map trước khi bọc hoặc dùng `Map.copyOf` (Java 10+).
 
-Hai đường truy cập có monitor khác nhau theo cách sử dụng thông thường. Khóa first không tự loại trừ thao tác qua second. Tốt hơn là chỉ tạo và chia sẻ một wrapper chính thức, đồng thời giữ nền không bị lộ.
+## 6. Lớp bọc không tạo deep immutability
 
-## 8. Nhiều lớp bọc không tự loại bỏ tham chiếu cùng nguồn cũ
-
-Ví dụ:
+Ngay cả khi collection không cho thêm, xóa hoặc thay thế phần tử, **đối tượng nằm bên trong vẫn có thể mutable**. Lớp bọc bảo vệ cấu trúc collection, không tự biến từng phần tử thành bất biến.
 
 ```java
-List<String> checked =
-        Collections.checkedList(original, String.class);
-List<String> readOnly =
-        Collections.unmodifiableList(checked);
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+final class User {
+    private String displayName;
+
+    User(String displayName) {
+        this.displayName = displayName;
+    }
+
+    void rename(String newName) {
+        this.displayName = newName;
+    }
+
+    @Override
+    public String toString() {
+        return displayName;
+    }
+}
+
+public class ShallowUnmodifiableDemo {
+    public static void main(String[] args) {
+        User user = new User("An");
+
+        List<User> source = new ArrayList<>();
+        source.add(user);
+
+        List<User> view = Collections.unmodifiableList(source);
+
+        user.rename("An Nguyen");
+
+        System.out.println(view); // [An Nguyen]
+        // view.add(new User("Binh")); // UnsupportedOperationException
+    }
+}
 ```
 
-Qua readOnly, thao tác thêm bị chặn. Qua checked, thao tác ghi hợp lệ vẫn có thể sửa nền. Qua original, các quy tắc của cả hai wrapper có thể bị đi vòng.
+Mặc dù `view` không cho sửa cấu trúc, nó vẫn chứa **cùng đối tượng `User`** mà biến `user` tham chiếu. Khi đối tượng đó thay đổi, trạng thái nhìn thấy qua view cũng thay đổi.
 
-Thứ tự ghép wrapper có thể ảnh hưởng hành vi mà bên gọi quan sát và giao thức khóa cần dùng. Khi một wrapper đồng bộ bị đặt bên trong wrapper khác, không nên tùy tiện khóa đối tượng ngoài rồi coi đó là monitor mà wrapper trong dùng.
+Ngay cả `List.copyOf(source)` cũng chỉ tạo bản sao **nông** (shallow copy): danh sách kết quả không phản ánh thay đổi cấu trúc của nguồn, nhưng các tham chiếu phần tử vẫn là những đối tượng cũ.
 
-Thay vì ghép nhiều lớp rồi trông chờ một sự bảo vệ không được công bố, hãy thiết kế rõ:
+Nếu cần dữ liệu bất biến sâu, cần thiết kế cả phần tử bất biến hoặc tạo bản sao/biểu diễn bất biến cho từng phần tử theo mô hình miền. Không có một lớp bọc collection tổng quát nào tự động đóng băng toàn bộ đồ thị đối tượng.
 
-- Ai giữ collection nền?
-- Ai được cập nhật?
-- Ai chỉ được quan sát?
-- Tham chiếu nào được chia sẻ?
-- Thao tác nhiều bước nào cần nguyên tử?
-- Bản sao được tạo ở thời điểm nào và dưới giao thức nào?
+## 7. Chọn giữa unmodifiable view, defensive copy và collection factory
 
-## 9. Bảo vệ biên giới API bằng quyền sở hữu dữ liệu rõ ràng
+Ba cách phổ biến có hợp đồng khác nhau:
 
-Một cách thực tế:
+### 7.1. Trả về view chỉ đọc
 
-1. Giữ collection nội bộ private.
-2. Không trả tham chiếu nền cho bên ngoài.
-3. Nếu cho phép cập nhật, cung cấp các phương thức miền có kiểm tra và giao thức đồng bộ phù hợp.
-4. Nếu trả live view, công bố rằng view phản chiếu cập nhật.
-5. Nếu trả snapshot, sao chép cấu trúc và xem xét tính thay đổi của phần tử.
-6. Nếu nhận collection từ bên gọi, cân nhắc sao chép phòng vệ thay vì giữ trực tiếp một đối tượng mà bên gọi vẫn sửa được.
+```java
+private final List<String> internalItems = new ArrayList<>();
 
-Ví dụ constructor giữ `Collections.unmodifiableList(input)` vẫn cho bên gọi sửa input và làm thay đổi dữ liệu bên trong lớp. Nếu hợp đồng yêu cầu trạng thái tách biệt, cần sao chép phù hợp lúc nhận dữ liệu.
+public List<String> itemsView() {
+    return Collections.unmodifiableList(internalItems);
+}
+```
 
-Ngay cả bước sao chép cũng không tự là snapshot nguyên tử nếu một luồng khác đang sửa nguồn. Với dữ liệu chia sẻ, việc chụp bản sao phải diễn ra theo cơ chế đồng bộ hoặc hợp đồng snapshot của nguồn.
+Phù hợp khi lớp sở hữu `internalItems` và muốn người gọi **quan sát trạng thái hiện tại** mà không sửa trực tiếp. Chủ sở hữu có thể tiếp tục cập nhật qua phương thức riêng; view sẽ nhìn thấy thay đổi.
 
-## 10. Những hiểu nhầm thường gặp
+Tuy nhiên, nếu `internalItems` được chia sẻ cho mã khác, hoặc một phương thức khác trả về chính danh sách mutable, giới hạn của view bị vô hiệu hóa đối với những alias đó.
 
-| Hiểu nhầm | Điều thực tế |
-| --- | --- |
-| Unmodifiable có nghĩa không ai sửa được dữ liệu | Chỉ chặn thao tác sửa qua view đó |
-| Có snapshot list là mọi phần tử bất biến | Phần tử có thể vẫn được dùng chung |
-| Synchronized wrapper bảo vệ mọi tham chiếu cùng nguồn của nền | Các tham chiếu cùng nguồn khác phải tuân cùng giao thức |
-| Checked wrapper bảo đảm không bao giờ có sai kiểu | Đường ghi vào nền có thể phá giả định |
-| Bọc thêm một lớp sẽ thu hồi quyền của tham chiếu cùng nguồn cũ | Tham chiếu cũ vẫn tồn tại và vẫn có khả năng thao tác |
-| Copy collection là tự động an toàn khi có luồng sửa nguồn | Cần cơ chế chụp nhất quán phù hợp |
+### 7.2. Sao chép rồi bọc để trả snapshot
 
-## 11. Thực hành
+```java
+private final List<String> internalItems = new ArrayList<>();
 
-1. Trong chương trình, thêm lời gọi source.set(0, ...) sau khi tạo view và snapshot. Dự đoán bên nào nhìn thấy thay đổi vị trí.
-2. Thay StringBuilder bằng một lớp bất biến, rồi giải thích tại sao sao chép nông có thể đủ cho hợp đồng đó.
-3. Loại bỏ rawOriginal khỏi ví dụ checked wrapper. Giải thích điều kiện nào giúp kiểm tra kiểu động giữ được giả định.
-4. Vẽ các tham chiếu cùng nguồn của một collection trong API của mình; đánh dấu đường nào đi qua kiểm tra/khóa và đường nào đi vòng.
-5. Với mỗi phương thức trả collection, ghi rõ nó trả live view hay snapshot và phần tử có được chia sẻ hay không.
+public List<String> itemsSnapshot() {
+    return Collections.unmodifiableList(
+            new ArrayList<>(internalItems)
+    );
+}
+```
 
-## Tài liệu đối chiếu
+Cách này tạo bản sao cấu trúc tại thời điểm gọi rồi bọc bản sao. Thay đổi cấu trúc của `internalItems` về sau không làm thay đổi snapshot đã trả.
 
-- [Collections — Unmodifiable, synchronized và checked wrappers](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html).
-- [List.copyOf — Danh sách không sửa được và quan hệ với nguồn](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
+Đây là mẫu tương thích với các Java phiên bản cũ hơn và vẫn có ích khi muốn tự quyết định kiểu bản sao hoặc xử lý dữ liệu trước khi công khai.
+
+### 7.3. Dùng `copyOf` trên Java hiện đại
+
+```java
+private final List<String> internalItems = new ArrayList<>();
+
+public List<String> itemsSnapshot() {
+    return List.copyOf(internalItems);
+}
+```
+
+`List.copyOf` có từ Java 10; tương tự có `Set.copyOf` và `Map.copyOf`. Kết quả không cho sửa và không phản ánh các thay đổi cấu trúc về sau của collection nguồn.
+
+| Tiêu chí | Unmodifiable view | Defensive copy + unmodifiable wrapper | `copyOf` |
+| --- | --- | --- | --- |
+| Ngăn sửa qua kết quả | Có | Có | Có |
+| Phản ánh thay đổi cấu trúc nguồn | Có | Không | Không |
+| Tạo bản sao cấu trúc | Không | Có | Có theo hợp đồng |
+| Cho phép phần tử/giá trị `null` | Phụ thuộc collection nền | Phụ thuộc collection bản sao và wrapper | Không |
+| Có từ | Java 2 Collections Framework | Java 2 Collections Framework | Java 10 |
+
+**Chọn theo hợp đồng API**, không chỉ theo độ ngắn của cú pháp. Nếu cần view luôn cập nhật, dùng unmodifiable view; nếu cần snapshot không cho sửa, dùng defensive copy hoặc `copyOf`.
+
+## 8. Những giới hạn của snapshot và `copyOf`
+
+`List.copyOf`, `Set.copyOf`, `Map.copyOf` không có nghĩa mọi đối tượng bên trong đều được sao chép sâu. Ngoài ra, chúng từ chối `null`:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class CopyOfDemo {
+    public static void main(String[] args) {
+        List<String> source = new ArrayList<>();
+        source.add("A");
+
+        List<String> snapshot = List.copyOf(source);
+        source.add("B");
+
+        System.out.println(snapshot); // [A]
+        System.out.println(source);   // [A, B]
+
+        // List.copyOf(List.of("A", null));
+        // Ném NullPointerException vì copyOf không chấp nhận null.
+    }
+}
+```
+
+Các điểm cần nhớ:
+
+- `List.copyOf` tạo kết quả không cho sửa và không phản ánh thay đổi cấu trúc sau đó của nguồn.
+- Nếu nguồn đã là một collection không cho sửa thích hợp, triển khai có thể tái sử dụng kết quả thay vì tạo bản sao mới; **không dựa vào danh tính đối tượng** hoặc giả định luôn có một allocation.
+- `Set.copyOf` tạo một tập không cho sửa; nếu đầu vào có phần tử trùng, kết quả vẫn là set nên chỉ còn một lần xuất hiện.
+- `Map.copyOf` không chấp nhận khóa hoặc giá trị `null`.
+- Các phần tử mutable vẫn có thể thay đổi nội dung qua alias bên ngoài.
+
+Nếu nghiệp vụ cho phép `null`, không thể thay thế máy móc mọi `Collections.unmodifiable... ` bằng `copyOf`. Hãy xác định rõ hợp đồng dữ liệu rồi chọn cách sao chép phù hợp.
+
+## 9. Lớp bọc không tự bảo đảm an toàn luồng
+
+Unmodifiable view chỉ ngăn các thao tác sửa qua chính view; nó **không đồng bộ hóa** collection nền. Nếu một luồng đọc view trong khi luồng khác sửa nguồn, chương trình vẫn có thể gặp race condition, dữ liệu không nhất quán hoặc `ConcurrentModificationException` tùy collection và cách truy cập.
+
+```java
+List<String> source = new ArrayList<>();
+List<String> view = Collections.unmodifiableList(source);
+
+// Luồng A đọc view
+// Luồng B thêm/xóa qua source
+// Việc đọc và sửa không tự động được đồng bộ chỉ vì view là unmodifiable.
+```
+
+Nếu cần chia sẻ cấu trúc dữ liệu giữa nhiều luồng, hãy thiết kế cơ chế đồng bộ hoặc dùng cấu trúc dữ liệu đồng thời phù hợp. Một snapshot được tạo an toàn sau khi nguồn đã ổn định có thể giúp người đọc có dữ liệu riêng để quan sát, nhưng thao tác tạo snapshot cũng cần đồng bộ nếu nguồn đang bị sửa đồng thời.
+
+### 9.1. Kết hợp với synchronized wrapper không giải quyết alias cũ
+
+`Collections.synchronizedList(source)` cung cấp wrapper đồng bộ cho các thao tác thông qua wrapper. Tuy nhiên, nếu vẫn giữ và sử dụng `source` trực tiếp, thao tác qua alias đó không đi qua khóa của wrapper.
+
+```java
+List<String> source = new ArrayList<>();
+List<String> synchronizedView = Collections.synchronizedList(source);
+
+synchronizedView.add("A"); // Đi qua wrapper đồng bộ
+source.add("B");           // Bỏ qua cơ chế khóa của wrapper
+```
+
+Nếu mọi luồng đều truy cập thông qua cùng synchronized wrapper, các thao tác được wrapper đồng bộ theo hợp đồng. Khi duyệt, tài liệu Java yêu cầu **tự đồng bộ trên wrapper**:
+
+```java
+synchronized (synchronizedView) {
+    for (String item : synchronizedView) {
+        System.out.println(item);
+    }
+}
+```
+
+Bài học chung cho cả unmodifiable và synchronized wrapper: **wrapper chỉ kiểm soát các đường truy cập đi qua nó**. Các tham chiếu trực tiếp đến đối tượng nền có thể làm mất bảo đảm mà người thiết kế API mong muốn.
+
+## 10. Ví dụ hoàn chỉnh: đóng gói collection trong API
+
+Một lớp quản lý danh sách thành viên có thể giữ quyền sở hữu collection và chỉ cung cấp các thao tác có kiểm soát:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+public final class Team {
+    private final List<String> members = new ArrayList<>();
+
+    public void addMember(String name) {
+        members.add(Objects.requireNonNull(name, "name"));
+    }
+
+    public boolean removeMember(String name) {
+        return members.remove(name);
+    }
+
+    // View cập nhật theo trạng thái hiện tại, nhưng không cho caller sửa.
+    public List<String> membersView() {
+        return java.util.Collections.unmodifiableList(members);
+    }
+
+    // Snapshot độc lập về cấu trúc tại thời điểm gọi.
+    public List<String> membersSnapshot() {
+        return List.copyOf(members);
+    }
+
+    public static void main(String[] args) {
+        Team team = new Team();
+        team.addMember("An");
+        team.addMember("Binh");
+
+        List<String> view = team.membersView();
+        List<String> snapshot = team.membersSnapshot();
+
+        team.addMember("Chi");
+
+        System.out.println(view);     // [An, Binh, Chi]
+        System.out.println(snapshot); // [An, Binh]
+
+        // view.add("Dung"); // UnsupportedOperationException
+        // snapshot.add("Dung"); // UnsupportedOperationException
+    }
+}
+```
+
+Lớp `Team` không trả trực tiếp `members`, do đó caller không có alias mutable để sửa danh sách nội bộ. `membersView()` cho phép quan sát cập nhật mới; `membersSnapshot()` cung cấp trạng thái cấu trúc tại thời điểm gọi.
+
+Nếu dùng `List.copyOf` trong ví dụ, dự án cần chạy Java 10 trở lên. Khi cần tương thích Java 8, có thể viết:
+
+```java
+public List<String> membersSnapshot() {
+    return java.util.Collections.unmodifiableList(
+            new ArrayList<>(members)
+    );
+}
+```
+
+Mẫu này tạo defensive copy trước khi bọc. Nếu nhiều luồng có thể gọi `addMember` và `membersSnapshot` đồng thời, cần bổ sung đồng bộ hoặc lựa chọn cấu trúc phù hợp; việc trả snapshot không tự làm thao tác sao chép an toàn khi nguồn đang biến đổi.
+
+## 11. Những lỗi thường gặp
+
+| Sai lầm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Nghĩ `unmodifiableList(source)` tạo bản sao | Thay đổi từ nguồn vẫn xuất hiện trong view | Sao chép trước khi bọc nếu cần snapshot |
+| Trả view chỉ đọc nhưng vẫn công khai alias mutable khác | Caller có thể sửa dữ liệu nền qua alias | Giữ quyền sở hữu collection trong lớp |
+| Nghĩ phần tử bên trong cũng bất biến | Đối tượng mutable vẫn có thể đổi trạng thái | Dùng phần tử bất biến hoặc sao chép sâu theo mô hình |
+| Dùng `copyOf` khi nguồn có `null` | `NullPointerException` | Làm rõ hợp đồng null; chọn defensive copy phù hợp nếu cần |
+| Nghĩ unmodifiable view là thread-safe | Race condition vẫn xảy ra khi nguồn bị sửa đồng thời | Đồng bộ hoặc dùng cấu trúc concurrent |
+| Dùng synchronized wrapper nhưng sửa qua collection gốc | Thao tác gốc bỏ qua khóa wrapper | Chỉ công khai và sử dụng cùng wrapper |
+| Cho rằng snapshot bảo vệ được đối tượng phần tử | Chỉ cấu trúc collection được tách, object vẫn chia sẻ | Dùng object bất biến hoặc bản sao phần tử |
+| Giữ view `subList` lâu dài khi nguồn thay đổi cấu trúc | View có thể mất tính hợp lệ hoặc phát sinh lỗi khi truy cập | Tạo snapshot khi cần vùng dữ liệu ổn định |
+| Bắt `UnsupportedOperationException` để đoán collection có mutable không | Không xác định được hợp đồng một cách tin cậy và có thể che lỗi | Thiết kế API công khai rõ loại collection và quyền sửa |
+
+## 12. Bài tập thực hành
+
+**Bài tập 1 — Quan sát backed view.** Tạo một `ArrayList<String>`, bọc bằng `Collections.unmodifiableList`, rồi thêm một phần tử qua danh sách gốc. Ghi lại vì sao view nhìn thấy phần tử mới dù không cho gọi `add`.
+
+**Bài tập 2 — Tạo snapshot.** Tạo ba kết quả từ cùng nguồn: view chỉ đọc, `Collections.unmodifiableList(new ArrayList<>(source))` và `List.copyOf(source)`. Sửa nguồn sau đó, so sánh nội dung từng kết quả.
+
+**Bài tập 3 — Thử với Map.** Bọc một `HashMap` bằng `Collections.unmodifiableMap`. Thử `put`, `entry.setValue`, rồi sửa map gốc. Giải thích đường nào bị chặn và đường nào vẫn làm thay đổi view.
+
+**Bài tập 4 — Phần tử mutable.** Tạo `List<User>`, bọc bằng unmodifiable view, rồi đổi trường tên của một `User` thông qua tham chiếu riêng. Vì sao danh sách không thay đổi kích thước nhưng nội dung hiển thị lại đổi?
+
+**Bài tập 5 — Thiết kế API.** Viết lớp `Configuration` sở hữu một `Map<String, String>`. Cung cấp một phương thức trả view chỉ đọc và một phương thức trả snapshot. Quyết định rõ khi nào caller cần thấy cập nhật và khi nào cần trạng thái ổn định.
+
+## 13. Ghi nhớ
+
+- `Collections.unmodifiable...` tạo **view chỉ đọc**, không mặc nhiên tạo bản sao và không biến collection gốc thành bất biến.
+- Nếu còn alias mutable đến collection nền, thay đổi qua alias đó vẫn thành công và được phản ánh trong unmodifiable view.
+- Muốn snapshot cấu trúc, hãy tạo **defensive copy rồi bọc**, hoặc dùng `List.copyOf`, `Set.copyOf`, `Map.copyOf` trên Java 10+.
+- Snapshot bằng `copyOf` vẫn là **sao chép nông**: đối tượng phần tử mutable có thể thay đổi qua tham chiếu khác; các API `copyOf` cũng không chấp nhận `null`.
+- Các đường sửa qua wrapper, iterator và view của Map bị chặn; điều đó không bảo vệ các tham chiếu gốc hoặc các object nằm bên trong.
+- Unmodifiable wrapper không tự thread-safe. Muốn bảo vệ dữ liệu phải kiểm soát quyền sở hữu, alias, khả năng thay đổi phần tử và đồng bộ hóa theo đúng hợp đồng API.
+

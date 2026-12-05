@@ -1,684 +1,679 @@
 # Dàn, phép hợp và phép giao theo thứ tự
 
-Trong lập trình, hai trạng thái hoặc hai nhóm thông tin thường cần được kết hợp. Ta có thể muốn lấy tất cả quyền xuất hiện trong hai tập quyền, tìm phần dữ liệu cùng đúng trong hai kết quả phân tích, hoặc xác định một trạng thái đủ lớn để bao quát hai trạng thái đầu vào. Muốn mô tả chính xác các thao tác này, trước hết phải biết “lớn hơn” có nghĩa là gì.
+Một tập hợp có thể được tổ chức bằng một quan hệ thứ tự để mô tả mức độ bao hàm, ưu tiên, phụ thuộc hoặc khả năng so sánh giữa các phần tử. Trong một tập có thứ tự bộ phận, hai phần tử không nhất thiết so sánh được với nhau. Vì vậy, khi xét hai phần tử \(x,y\), ta cần tìm những phần tử nằm phía trên cả hai và những phần tử nằm phía dưới cả hai.
 
-Lý thuyết thứ tự trả lời bằng hai phép toán: **phép hợp theo thứ tự** lấy cận trên bé nhất, còn **phép giao theo thứ tự** lấy cận dưới lớn nhất. Khi mọi cặp phần tử đều có cả hai kết quả, tập có thứ tự đó được gọi là **dàn** (*lattice*).
+**Cận trên bé nhất** của \(x,y\) được gọi là phép hợp theo thứ tự (join), ký hiệu \(x\vee y\). **Cận dưới lớn nhất** được gọi là phép giao theo thứ tự (meet), ký hiệu \(x\wedge y\). Một tập có thứ tự bộ phận là **dàn** (lattice) nếu mọi cặp phần tử đều có cả join và meet.
 
-Bài học này xây dựng khái niệm dàn từ thứ tự bộ phận, giải thích cách tìm hai phép toán trên, và liên hệ chúng với tập hợp, số nguyên, không gian vectơ và trạng thái chương trình.
+Khái niệm dàn mở rộng ý tưởng hợp và giao của tập hợp. Với thứ tự bao hàm, join chính là hợp hai tập và meet chính là giao hai tập. Nhưng trong một dàn tổng quát, hai phép toán này được xác định bởi quan hệ thứ tự, không nhất thiết là phép hợp hoặc giao theo nghĩa tập hợp thông thường.
 
-## 1. Kiến thức cần dùng
+Trong module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, dàn cung cấp cách mô hình hóa cấu trúc phân cấp, tập quyền, thông tin và trạng thái trong thuật toán. Bài học trình bày thứ tự bộ phận, cận trên/cận dưới, join/meet, các tính chất đại số và những ví dụ tiêu biểu.
 
-Một **tập có thứ tự bộ phận** là cặp \((P,\leq)\), trong đó quan hệ \(\leq\) có ba tính chất:
+## 1. Ôn lại tập có thứ tự bộ phận
 
-- Phản xạ: \(x\leq x\).
-- Phản đối xứng: nếu \(x\leq y\) và \(y\leq x\), thì \(x=y\).
-- Bắc cầu: nếu \(x\leq y\) và \(y\leq z\), thì \(x\leq z\).
+Một **quan hệ thứ tự bộ phận** trên tập \(P\), ký hiệu \(\le\), phải thỏa mãn ba tính chất với mọi \(x,y,z\in P\):
 
-Hai phần tử có thể **không so sánh được**: cả \(x\leq y\) và \(y\leq x\) đều sai. Điều này xảy ra tự nhiên khi \(\leq\) biểu diễn “là tập con”, “chia hết” hoặc “chứa không nhiều thông tin hơn”.
+1. **Phản xạ:** \(x\le x\).
+2. **Phản đối xứng:** nếu \(x\le y\) và \(y\le x\), thì \(x=y\).
+3. **Bắc cầu:** nếu \(x\le y\) và \(y\le z\), thì \(x\le z\).
 
-Ví dụ, với thứ tự bao hàm trên tập hợp, \(\{a\}\) và \(\{b\}\) không so sánh được khi \(a\ne b\). Dàn không đòi hỏi mọi cặp phải so sánh được.
+Cặp \((P,\le)\) được gọi là một tập có thứ tự bộ phận (partially ordered set, viết tắt là poset).
 
-Trong bài, ký hiệu \(\leq\) biểu diễn thứ tự đang xét, không nhất thiết là thứ tự số học quen thuộc.
+Ví dụ:
 
-## 2. Cận trên, cận dưới và hai yêu cầu về tính tối ưu
+- Các tập con của một tập nền, với quan hệ bao hàm \(\subseteq\).
+- Các số nguyên dương, với quan hệ chia hết.
+- Các số thực, với thứ tự thông thường \(\le\).
+- Các trạng thái quyền truy cập, được sắp theo mức độ bao gồm quyền.
 
-Cho \(x,y\in P\).
+### 1.1. So sánh được và không so sánh được
 
-Một phần tử \(u\in P\) là **cận trên** của \(x,y\) nếu:
+Trong một poset, hai phần tử \(x,y\) **so sánh được** nếu \(x\le y\) hoặc \(y\le x\). Nếu cả hai điều kiện đều sai, chúng không so sánh được.
+
+Ví dụ, xét các tập con của \(\{1,2,3\}\) theo quan hệ bao hàm:
 
 \[
-x\leq u\quad\text{và}\quad y\leq u.
+A=\{1\},\qquad B=\{2\}
 \]
 
-Một phần tử \(l\in P\) là **cận dưới** của \(x,y\) nếu:
+Ta không có \(A\subseteq B\) và cũng không có \(B\subseteq A\), nên \(A,B\) không so sánh được.
+
+Điều này khác với thứ tự toàn phần, nơi mọi cặp phần tử đều so sánh được. Thứ tự bộ phận cho phép biểu diễn các đối tượng độc lập hoặc không có quan hệ lớn hơn/nhỏ hơn trực tiếp.
+
+### 1.2. Sơ đồ Hasse
+
+Với một poset hữu hạn, sơ đồ Hasse giúp biểu diễn thứ tự mà không cần vẽ mọi cạnh bắc cầu:
+
+- Mỗi phần tử được biểu diễn bằng một nút.
+- Nếu \(x<y\) và không có phần tử \(z\) nằm giữa \(x\) và \(y\), vẽ một cạnh từ \(x\) lên \(y\).
+- Các cạnh được hiểu theo hướng từ dưới lên trên.
+- Không vẽ vòng phản xạ và không vẽ cạnh đã được suy ra bởi tính bắc cầu.
+
+Ví dụ, sơ đồ sau có một phần tử nhỏ nhất \(0\), hai phần tử \(a,b\) không so sánh được và một phần tử lớn nhất \(1\):
+
+~~~text
+       1
+      / \
+     a   b
+      \ /
+       0
+~~~
+
+Ta có \(0\le a\le1\) và \(0\le b\le1\), nhưng không có \(a\le b\) hoặc \(b\le a\).
+
+## 2. Cận trên và cận dưới
+
+Cho một poset \((P,\le)\) và một tập con \(S\subseteq P\).
+
+Phần tử \(u\in P\) là **cận trên** (upper bound) của \(S\) nếu:
 
 \[
-l\leq x\quad\text{và}\quad l\leq y.
+\forall s\in S,\quad s\le u
 \]
 
-Gọi hai tập cận tương ứng là:
+Nói cách khác, \(u\) nằm phía trên mọi phần tử của \(S\).
+
+Phần tử \(l\in P\) là **cận dưới** (lower bound) của \(S\) nếu:
 
 \[
-U(x,y)=\{u\in P\mid x\leq u\text{ và }y\leq u\},
+\forall s\in S,\quad l\le s
+\]
+
+Một tập có thể có nhiều cận trên và nhiều cận dưới. Các cận này cũng có thể không tồn tại trong poset đang xét.
+
+### 2.1. Ví dụ trên sơ đồ Hasse
+
+Xét poset có các phần tử \(0,a,b,1\) như sơ đồ trên. Với tập \(S=\{a,b\}\):
+
+- \(1\) là cận trên của \(S\), vì \(a\le1\) và \(b\le1\).
+- \(0\) là cận dưới của \(S\), vì \(0\le a\) và \(0\le b\).
+- \(a\) không phải cận trên của \(S\), vì không có \(b\le a\).
+- \(b\) không phải cận trên của \(S\), vì không có \(a\le b\).
+
+Trong poset này, \(1\) là cận trên duy nhất của \(\{a,b\}\), còn \(0\) là cận dưới duy nhất. Ở những poset khác, có thể có nhiều cận trên hoặc cận dưới.
+
+### 2.2. Tập tất cả cận trên và cận dưới
+
+Với \(S\subseteq P\), ta có thể định nghĩa:
+
+\[
+UB(S)=\{u\in P\mid \forall s\in S,\ s\le u\}
 \]
 
 \[
-L(x,y)=\{l\in P\mid l\leq x\text{ và }l\leq y\}.
+LB(S)=\{l\in P\mid \forall s\in S,\ l\le s\}
 \]
 
-Chỉ có cận trên và cận dưới chưa đủ để định nghĩa phép hợp, phép giao. Ta cần một phần tử tối ưu theo nghĩa mạnh hơn:
+Trong đó \(UB(S)\) là tập các cận trên và \(LB(S)\) là tập các cận dưới.
 
-| Khái niệm | Điều kiện cần kiểm tra |
-|---|---|
-| Cận trên bé nhất \(j\) | \(j\in U(x,y)\), và \(j\leq u\) với mọi \(u\in U(x,y)\) |
-| Cận dưới lớn nhất \(m\) | \(m\in L(x,y)\), và \(l\leq m\) với mọi \(l\in L(x,y)\) |
-
-“Bé nhất” nghĩa là đứng dưới **mọi** cận trên khác. “Lớn nhất” nghĩa là đứng trên **mọi** cận dưới khác.
-
-### 2.1. Phân biệt bé nhất với tối tiểu
-
-Một cận trên **tối tiểu** là cận trên mà ta không thể hạ xuống một cận trên khác nhỏ hơn nó. Có thể tồn tại nhiều cận trên tối tiểu không so sánh được với nhau.
-
-Cận trên **bé nhất** phải nhỏ hơn hoặc bằng tất cả các cận trên. Vì thế, nếu có hai cận trên tối tiểu khác nhau, chúng không thể cùng là cận trên bé nhất.
-
-Tương tự, “cận dưới tối đại” chưa đủ để kết luận đó là cận dưới lớn nhất.
-
-### 2.2. Cận tối ưu nếu tồn tại thì duy nhất
-
-Giả sử \(j\) và \(j'\) đều là cận trên bé nhất của cùng cặp \(x,y\). Theo định nghĩa:
+Cận trên bé nhất là một phần tử \(j\in UB(S)\) sao cho:
 
 \[
-j\leq j'\quad\text{và}\quad j'\leq j.
+\forall u\in UB(S),\quad j\le u
 \]
 
-Tính phản đối xứng cho \(j=j'\). Chứng minh cho cận dưới lớn nhất hoàn toàn tương tự.
-
-Tính duy nhất này cho phép ta xem mỗi phép toán là một hàm: một cặp đầu vào có đúng một kết quả khi cận tối ưu tồn tại.
-
-## 3. Định nghĩa phép hợp và phép giao theo thứ tự
-
-### 3.1. Phép hợp — join
-
-Nếu \(x,y\) có cận trên bé nhất, ta ký hiệu:
+Cận dưới lớn nhất là một phần tử \(m\in LB(S)\) sao cho:
 
 \[
-x\vee y=\sup\{x,y\}.
+\forall l\in LB(S),\quad l\le m
 \]
 
-Đọc là “hợp của \(x\) và \(y\) theo thứ tự”, hoặc *join*.
+Từ “bé nhất” và “lớn nhất” ở đây được hiểu theo chính quan hệ thứ tự \(\le\), không phải theo một thứ tự số học bên ngoài.
 
-Định nghĩa tương đương với hai nhóm điều kiện:
+## 3. Join: cận trên bé nhất
+
+Với hai phần tử \(x,y\in P\), một phần tử \(j\in P\) là **join** của \(x,y\) nếu:
+
+1. \(x\le j\) và \(y\le j\), tức \(j\) là cận trên của cả hai.
+2. Với mọi cận trên \(u\) của \(x,y\), ta có \(j\le u\).
+
+Ký hiệu:
 
 \[
-x\leq x\vee y,\qquad y\leq x\vee y,
+j=x\vee y
+\]
+
+Đọc là “x join y” hoặc “cận trên bé nhất của x và y”.
+
+Join là cận trên nhỏ nhất theo quan hệ thứ tự. Nếu có nhiều cận trên, ta chọn cận nằm dưới tất cả các cận trên còn lại.
+
+### 3.1. Join trong sơ đồ Hasse hình kim cương
+
+Với poset:
+
+~~~text
+       1
+      / \
+     a   b
+      \ /
+       0
+~~~
+
+cả \(a\) và \(b\) đều nằm dưới \(1\). Không có phần tử nào khác là cận trên chung của chúng. Vì vậy:
+
+\[
+a\vee b=1
+\]
+
+Với cặp \(0,a\), vì \(a\) là phần tử nhỏ nhất trong các cận trên chung của hai phần tử, ta có:
+
+\[
+0\vee a=a
+\]
+
+### 3.2. Join không phải là một cận trên bất kỳ
+
+Nếu \(u\) là cận trên của \(x,y\), điều đó chưa đủ để kết luận \(u=x\vee y\). Cần kiểm tra \(u\) là cận trên bé nhất.
+
+Ví dụ, nếu có hai cận trên chung \(u,v\) và \(u\le v\), thì \(u\) có thể là join; \(v\) chỉ là một cận trên lớn hơn. Nếu hai cận trên không so sánh được và không có cận trên chung nhỏ hơn cả hai, join có thể không tồn tại.
+
+Do tính phản đối xứng, nếu join tồn tại thì nó là duy nhất. Thật vậy, nếu \(j_1,j_2\) đều là cận trên bé nhất, thì \(j_1\le j_2\) và \(j_2\le j_1\), nên \(j_1=j_2\).
+
+## 4. Meet: cận dưới lớn nhất
+
+Với hai phần tử \(x,y\in P\), một phần tử \(m\in P\) là **meet** của \(x,y\) nếu:
+
+1. \(m\le x\) và \(m\le y\), tức \(m\) là cận dưới của cả hai.
+2. Với mọi cận dưới \(l\) của \(x,y\), ta có \(l\le m\).
+
+Ký hiệu:
+
+\[
+m=x\wedge y
+\]
+
+Đọc là “x meet y” hoặc “cận dưới lớn nhất của x và y”.
+
+Meet là cận dưới lớn nhất theo quan hệ thứ tự. Nếu có nhiều cận dưới, ta chọn cận nằm trên tất cả các cận dưới còn lại.
+
+### 4.1. Meet trong sơ đồ Hasse hình kim cương
+
+Với poset:
+
+~~~text
+       1
+      / \
+     a   b
+      \ /
+       0
+~~~
+
+phần tử \(0\) nằm dưới cả \(a\) và \(b\), nên:
+
+\[
+a\wedge b=0
+\]
+
+Với cặp \(a,1\), meet là \(a\):
+
+\[
+a\wedge1=a
+\]
+
+### 4.2. Meet cũng phải là cận dưới lớn nhất
+
+Một phần tử \(l\) chỉ là cận dưới nếu nó nằm dưới cả hai phần tử. Để là meet, nó còn phải lớn hơn hoặc bằng mọi cận dưới chung khác.
+
+Nếu có hai cận dưới chung không so sánh được và không có cận dưới chung nào nằm trên cả hai, meet không tồn tại. Khi đó poset chưa phải dàn.
+
+Tương tự join, meet nếu tồn tại thì duy nhất do tính phản đối xứng của quan hệ thứ tự.
+
+## 5. Định nghĩa dàn
+
+Một poset \((L,\le)\) là **dàn** (lattice) nếu với mọi cặp \(x,y\in L\):
+
+- Tồn tại join \(x\vee y\), tức cận trên bé nhất của cặp.
+- Tồn tại meet \(x\wedge y\), tức cận dưới lớn nhất của cặp.
+
+Có thể diễn đạt điều kiện tồn tại một cách tường minh: với mọi \(x,y\in L\), tồn tại \(j,m\in L\) sao cho:
+
+\[
+\begin{aligned}
+&x\le j,\quad y\le j,\\
+&\forall u\in L,\ (x\le u\land y\le u)\Rightarrow j\le u,\\
+&m\le x,\quad m\le y,\\
+&\forall l\in L,\ (l\le x\land l\le y)\Rightarrow l\le m.
+\end{aligned}
+\]
+
+Ở đây \(j\) là join và \(m\) là meet của cặp; cả hai kết quả phải tồn tại và thuộc chính tập \(L\).
+
+Dàn có thể là hữu hạn hoặc vô hạn. Quan hệ thứ tự có thể là thứ tự toàn phần hoặc bộ phận. Điều quan trọng là mọi cặp phần tử phải có đủ hai phép toán join và meet.
+
+### 5.1. Ví dụ là dàn
+
+Poset hình kim cương gồm \(0,a,b,1\) là một dàn:
+
+- Với hai phần tử so sánh được, meet là phần tử nhỏ hơn và join là phần tử lớn hơn.
+- Với cặp không so sánh được \(a,b\), meet là \(0\), join là \(1\).
+
+Vì mọi cặp đều có meet và join nên đây là một dàn.
+
+### 5.2. Ví dụ không phải dàn
+
+Xét poset gồm ba phần tử \(0,a,b\), trong đó \(0\le a\), \(0\le b\), còn \(a,b\) không so sánh được:
+
+~~~text
+     a   b
+      \ /
+       0
+~~~
+
+Đối với cặp \(a,b\):
+
+- \(0\) là cận dưới chung và là meet.
+- Không có cận trên chung nào trong poset.
+
+Vì \(a\vee b\) không tồn tại, poset này không phải dàn.
+
+Một poset cũng có thể không phải dàn vì một cặp không có meet. Chỉ cần một cặp thiếu một trong hai phép toán là đủ để vi phạm định nghĩa.
+
+## 6. Dàn trên tập các tập con: hợp và giao
+
+Một ví dụ nền tảng là tập lũy thừa \(\mathcal{P}(U)\), gồm mọi tập con của tập nền \(U\), được sắp theo quan hệ bao hàm \(\subseteq\).
+
+Với hai tập con \(A,B\subseteq U\):
+
+\[
+A\vee B=A\cup B
 \]
 
 và:
 
 \[
-\bigl(x\leq u\text{ và }y\leq u\bigr)
-\Longrightarrow x\vee y\leq u.
+A\wedge B=A\cap B
 \]
 
-Nói cách khác, \(x\vee y\) là một cách bao quát cả hai đầu vào, với mức tăng nhỏ nhất mà thứ tự cho phép.
+Ta chứng minh điều này từ định nghĩa cận.
 
-### 3.2. Phép giao — meet
+**Hợp là join.** Ta có \(A\subseteq A\cup B\) và \(B\subseteq A\cup B\), nên hợp là một cận trên. Nếu \(X\) là cận trên bất kỳ, tức \(A\subseteq X\) và \(B\subseteq X\), thì mọi phần tử của \(A\cup B\) đều thuộc \(X\). Do đó \(A\cup B\subseteq X\). Vậy \(A\cup B\) là cận trên bé nhất.
 
-Nếu \(x,y\) có cận dưới lớn nhất, ta ký hiệu:
+**Giao là meet.** Ta có \(A\cap B\subseteq A\) và \(A\cap B\subseteq B\), nên giao là một cận dưới. Nếu \(Y\) là cận dưới bất kỳ, tức \(Y\subseteq A\) và \(Y\subseteq B\), thì mọi phần tử của \(Y\) thuộc cả hai tập. Do đó \(Y\subseteq A\cap B\). Vậy \(A\cap B\) là cận dưới lớn nhất.
+
+Ví dụ, với:
 
 \[
-x\wedge y=\inf\{x,y\}.
+A=\{1,2\},\qquad B=\{2,3\}
 \]
 
-Đọc là “giao của \(x\) và \(y\) theo thứ tự”, hoặc *meet*.
-
-Hai nhóm điều kiện định nghĩa là:
+ta có:
 
 \[
-x\wedge y\leq x,\qquad x\wedge y\leq y,
+A\vee B=A\cup B=\{1,2,3\}
 \]
-
-và:
 
 \[
-\bigl(l\leq x\text{ và }l\leq y\bigr)
-\Longrightarrow l\leq x\wedge y.
+A\wedge B=A\cap B=\{2\}
 \]
 
-Kết quả là phần tử lớn nhất vẫn nằm dưới cả hai đầu vào.
+Do mọi cặp tập con đều có hợp và giao, \((\mathcal{P}(U),\subseteq)\) là một dàn.
 
-### 3.3. Cách trình bày một chứng minh đúng
+### 6.1. Vai trò của tập rỗng và tập nền
 
-Để chứng minh \(c=x\vee y\), phải chứng minh đủ hai bước:
+Trong dàn \((\mathcal{P}(U),\subseteq)\):
 
-1. \(c\) là cận trên: \(x\leq c\) và \(y\leq c\).
-2. \(c\) là cận trên bé nhất: với mọi cận trên \(u\), ta có \(c\leq u\).
+- \(\varnothing\) là phần tử nhỏ nhất vì \(\varnothing\subseteq A\) với mọi \(A\subseteq U\).
+- \(U\) là phần tử lớn nhất vì \(A\subseteq U\) với mọi \(A\subseteq U\).
 
-Với \(c=x\wedge y\), đảo chiều các bất đẳng thức. Một phép tính cho ra phần tử “có vẻ hợp lý” chỉ mới là phỏng đoán nếu chưa kiểm tra tính tối ưu.
-
-## 4. Khi nào một tập có thứ tự là dàn?
-
-Một **dàn** là một tập có thứ tự bộ phận không rỗng \((P,\leq)\), sao cho mọi cặp \(x,y\in P\) đều có cả \(x\vee y\) lẫn \(x\wedge y\).
-
-Nếu chỉ bảo đảm mọi cặp có phép hợp, ta có **nửa dàn hợp**. Nếu chỉ bảo đảm mọi cặp có phép giao, ta có **nửa dàn giao**.
-
-Điểm cần nhớ là điều kiện “mọi cặp”. Một số cặp tính được hợp và giao không đủ để kết luận toàn bộ cấu trúc là dàn.
-
-Nếu \(x\leq y\), hai phép toán được xác định ngay:
+Vì vậy:
 
 \[
-x\vee y=y,\qquad x\wedge y=x.
+A\vee\varnothing=A,\qquad A\wedge U=A
 \]
-
-Vì vậy, mọi tập có thứ tự toàn phần không rỗng đều là dàn: phép hợp chọn phần tử lớn hơn, phép giao chọn phần tử nhỏ hơn.
-
-Tuy nhiên, những ví dụ quan trọng của dàn thường có nhiều phần tử không so sánh được.
-
-## 5. Ví dụ nền tảng: dàn tập con
-
-Cho một tập nền \(S\). Xét tập lũy thừa \(\mathcal P(S)\), với thứ tự \(\subseteq\).
-
-Với mọi \(A,B\subseteq S\):
 
 \[
-A\vee B=A\cup B,\qquad A\wedge B=A\cap B.
+A\vee U=U,\qquad A\wedge\varnothing=\varnothing
 \]
 
-Ở đây, phép hợp và phép giao theo thứ tự trùng với phép hợp, phép giao tập hợp quen thuộc.
+Các kết quả này phù hợp với luật đồng nhất và thống trị của đại số tập hợp.
 
-### 5.1. Vì sao hợp tập hợp là join?
+## 7. Dàn trên các số nguyên dương theo quan hệ chia hết
 
-Trước hết:
+Xét tập số nguyên dương \(\mathbb{Z}_{>0}\) với quan hệ:
 
 \[
-A\subseteq A\cup B,\qquad B\subseteq A\cup B.
+a\le_d b\iff a\mid b
 \]
 
-Vậy \(A\cup B\) là một cận trên.
+Ký hiệu \(a\mid b\) nghĩa là \(a\) là ước của \(b\) (hay \(b\) chia hết cho \(a\)), tức tồn tại số nguyên \(k\) sao cho \(b=ak\).
 
-Nếu \(U\) là cận trên bất kỳ, tức \(A\subseteq U\) và \(B\subseteq U\), thì mọi phần tử của \(A\cup B\) đều thuộc \(U\). Suy ra:
+Đây là một thứ tự bộ phận:
+
+- \(a\mid a\), nên phản xạ.
+- Nếu \(a\mid b\) và \(b\mid a\), với \(a,b>0\), thì \(a=b\), nên phản đối xứng.
+- Nếu \(a\mid b\) và \(b\mid c\), thì \(a\mid c\), nên bắc cầu.
+
+Trong thứ tự chia hết:
 
 \[
-A\cup B\subseteq U.
+a\vee b=\operatorname{lcm}(a,b)
 \]
-
-Đó chính là điều kiện cận trên bé nhất.
-
-Với giao, ta dùng \(A\cap B\subseteq A,B\), cùng tính chất: nếu \(L\subseteq A\) và \(L\subseteq B\) thì \(L\subseteq A\cap B\).
-
-### 5.2. Tính trực tiếp trên một tập nhỏ
-
-Cho \(S=\{a,b,c\}\), \(A=\{a,b\}\), \(B=\{b,c\}\). Khi đó:
 
 \[
-A\vee B=\{a,b,c\},\qquad A\wedge B=\{b\}.
+a\wedge b=\gcd(a,b)
 \]
 
-Ta có chuỗi so sánh:
+Trong đó:
+
+- Bội chung của \(a,b\) là cận trên theo quan hệ chia hết.
+- Bội chung nhỏ nhất theo quan hệ chia hết là bội chung nhỏ nhất theo nghĩa số học, tức BCNN.
+- Ước chung của \(a,b\) là cận dưới.
+- Ước chung lớn nhất theo quan hệ chia hết là ƯCLN.
+
+Ví dụ, với \(a=12\) và \(b=18\):
 
 \[
-A\wedge B\subseteq A\subseteq A\vee B,
-\qquad
-A\wedge B\subseteq B\subseteq A\vee B.
+12\vee_d18=\operatorname{lcm}(12,18)=36
 \]
-
-Hai đầu vào không so sánh được, nhưng vẫn có kết quả hợp và giao duy nhất.
-
-### 5.3. Thứ tự quyết định ý nghĩa của phép toán
-
-Trên cùng tập \(\mathcal P(S)\), nếu thay thứ tự bằng **bao hàm ngược**:
 
 \[
-A\preceq B\iff A\supseteq B,
+12\wedge_d18=\gcd(12,18)=6
 \]
 
-thì:
+Vì mọi cặp số nguyên dương đều có ƯCLN và BCNN, tập số nguyên dương theo quan hệ chia hết là một dàn.
+
+Lưu ý: thứ tự ở đây không phải thứ tự số học thông thường. Chẳng hạn \(12\le_d36\) vì 12 chia hết 36, nhưng \(12\le_d18\) sai dù \(12<18\) theo số học.
+
+## 8. Dàn trên thứ tự toàn phần
+
+Nếu \((L,\le)\) là một tập có thứ tự toàn phần, mọi cặp \(x,y\) đều so sánh được. Khi đó:
 
 \[
-A\vee_{\preceq}B=A\cap B,
-\qquad
-A\wedge_{\preceq}B=A\cup B.
+x\vee y=\max(x,y)
 \]
-
-Tên “hợp theo thứ tự” không tự động có nghĩa là hợp tập hợp. Phải xác định thứ tự trước khi xác định phép toán.
-
-## 6. Ví dụ số học: dàn chia hết
-
-Xét tập các số nguyên dương \(\mathbb N_{>0}\), với thứ tự:
 
 \[
-a\preceq b\iff a\mid b.
+x\wedge y=\min(x,y)
 \]
 
-Quan hệ này là thứ tự bộ phận. Ví dụ \(2\preceq 6\), nhưng \(2\) và \(3\) không so sánh được theo quan hệ chia hết.
-
-Trong thứ tự này:
+Ví dụ, trên \(\mathbb{R}\) với thứ tự thông thường:
 
 \[
-a\wedge b=\gcd(a,b),
-\qquad
-a\vee b=\operatorname{lcm}(a,b).
+3\vee5=5,\qquad 3\wedge5=3
 \]
 
-Lý do:
+Trên đoạn \([0,1]\), phép join là giá trị lớn hơn và meet là giá trị nhỏ hơn. Do mọi cặp số thực đều có min và max, các tập số thực với thứ tự thông thường là dàn.
 
-- Cận dưới của \(a,b\) là các ước chung. Ước chung lớn nhất theo thứ tự chia hết là \(\gcd(a,b)\): \(\gcd(a,b)\) chia hết cho mọi ước chung.
-- Cận trên là các bội chung. Bội chung nhỏ nhất theo thứ tự chia hết là \(\operatorname{lcm}(a,b)\): mọi bội chung đều chia hết cho nó.
+Một thứ tự toàn phần luôn tạo thành dàn vì min và max tồn tại cho mọi cặp. Chiều ngược lại không đúng: dàn có thể chứa những phần tử không so sánh được, như cặp \(a,b\) trong sơ đồ hình kim cương.
 
-Với \(a=12\), \(b=18\):
+## 9. Các luật đại số của join và meet
+
+Trong mọi dàn, join và meet thỏa mãn những đẳng thức cơ bản. Các luật này có thể được dùng để biến đổi biểu thức mà không cần quay lại tìm cận cho từng cặp.
+
+### 9.1. Giao hoán
 
 \[
-12\wedge18=6,\qquad12\vee18=36.
+x\vee y=y\vee x
 \]
-
-Chú ý rằng phép giao không chọn \(\min(12,18)=12\), còn phép hợp không chọn \(\max(12,18)=18\). Thứ tự đang dùng là chia hết, nên phải kiểm tra bằng quan hệ chia hết.
-
-Nếu phân tích thừa số nguyên tố:
 
 \[
-a=\prod_p p^{\alpha_p},\qquad b=\prod_p p^{\beta_p},
+x\wedge y=y\wedge x
 \]
 
-thì:
+Thứ tự hai phần tử đầu vào không làm thay đổi join hoặc meet.
+
+### 9.2. Kết hợp
 
 \[
-a\wedge b=\prod_p p^{\min(\alpha_p,\beta_p)},
-\qquad
-a\vee b=\prod_p p^{\max(\alpha_p,\beta_p)}.
+(x\vee y)\vee z=x\vee(y\vee z)
 \]
-
-Nhìn theo các số mũ, meet và join trở thành phép lấy min và max trên từng tọa độ. Đây là một ví dụ về cách đổi biểu diễn để làm rõ cấu trúc toán học.
-
-## 7. Đọc phép hợp và phép giao từ sơ đồ Hasse
-
-Trong sơ đồ Hasse, phần tử lớn hơn được đặt cao hơn. Một cạnh thể hiện quan hệ phủ; các quan hệ suy ra bằng bắc cầu được lược bỏ.
-
-Ví dụ sau biểu diễn \(\mathcal P(\{a,b\})\) theo bao hàm:
-
-```text
-            {a,b}
-            /   \
-          {a}   {b}
-            \   /
-              ∅
-```
-
-Để tìm \(\{a\}\vee\{b\}\), xét tất cả phần tử nằm phía trên cả hai, kể cả các đường đi nhiều cạnh. Phần tử bé nhất trong số đó là \(\{a,b\}\).
-
-Để tìm \(\{a\}\wedge\{b\}\), xét các phần tử phía dưới cả hai. Phần tử lớn nhất trong số đó là \(\varnothing\).
-
-Chiều cao trong hình chỉ giúp trực quan hóa. Không được dùng khoảng cách hình học, độ dài cạnh hoặc cách đặt ngang để kết luận thứ tự.
-
-### 7.1. Một cấu trúc có cận trên và cận dưới nhưng vẫn không là dàn
-
-Xét sáu phần tử \(0,a,b,u,v,1\), với các quan hệ phủ:
-
-```text
-              1
-             / \
-            u   v
-            |\ /|
-            | X |
-            |/ \|
-            a   b
-             \ /
-              0
-```
-
-Các cạnh ở giữa có nghĩa là cả \(a\) lẫn \(b\) đều nằm dưới cả \(u\) lẫn \(v\). Điểm giao nét vẽ không phải là một phần tử. Ngoài các quan hệ suy ra bằng bắc cầu, \(a,b\) không so sánh được và \(u,v\) không so sánh được.
-
-Với cặp \(a,b\):
 
 \[
-U(a,b)=\{u,v,1\}.
+(x\wedge y)\wedge z=x\wedge(y\wedge z)
 \]
 
-Hai phần tử \(u,v\) đều là cận trên tối tiểu. Không phần tử nào trong chúng nằm dưới phần tử còn lại. Vì thế, tập các cận trên không có phần tử bé nhất và \(a\vee b\) không tồn tại.
+Nhờ luật kết hợp, ta có thể viết \(x\vee y\vee z\) hoặc \(x\wedge y\wedge z\) mà không cần đặt ngoặc cho từng cặp.
 
-Phần tử \(1\) cũng không phải join: nó là cận trên, nhưng không nhỏ hơn hoặc bằng \(u\) và \(v\).
-
-Đối ngẫu lại, \(u,v\) có các cận dưới \(0,a,b\), nhưng không có cận dưới lớn nhất. Do đó \(u\wedge v\) không tồn tại.
-
-Cấu trúc này có cả phần tử nhỏ nhất lẫn lớn nhất, nhưng vẫn không là dàn.
-
-## 8. Các quy luật cơ bản của dàn
-
-Khi join và meet tồn tại với mọi cặp, chúng tuân theo các quy luật sau.
-
-| Quy luật | Phép hợp | Phép giao |
-|---|---|---|
-| Giao hoán | \(x\vee y=y\vee x\) | \(x\wedge y=y\wedge x\) |
-| Kết hợp | \((x\vee y)\vee z=x\vee(y\vee z)\) | \((x\wedge y)\wedge z=x\wedge(y\wedge z)\) |
-| Lũy đẳng | \(x\vee x=x\) | \(x\wedge x=x\) |
-| Hấp thụ | \(x\vee(x\wedge y)=x\) | \(x\wedge(x\vee y)=x\) |
-
-### 8.1. Vì sao phép hợp có tính kết hợp?
-
-Cả \((x\vee y)\vee z\) lẫn \(x\vee(y\vee z)\) đều là cận trên bé nhất của bộ ba \(x,y,z\).
-
-Thật vậy, đặt \(j=(x\vee y)\vee z\). Ta có \(x,y\leq x\vee y\leq j\) và \(z\leq j\), nên \(j\) là cận trên của cả ba.
-
-Nếu \(u\) là cận trên của \(x,y,z\), từ \(x,y\leq u\) suy ra \(x\vee y\leq u\). Kết hợp \(z\leq u\), ta được \(j\leq u\).
-
-Chứng minh cho cách đặt ngoặc còn lại tương tự. Tính duy nhất của cận trên bé nhất cho hai kết quả bằng nhau.
-
-Nhờ tính kết hợp, ta có thể viết \(x\vee y\vee z\) mà không cần chỉ rõ dấu ngoặc. Điều này áp dụng cho một số hữu hạn phần tử, chưa tự động áp dụng cho một họ vô hạn.
-
-### 8.2. Tại sao có luật hấp thụ?
-
-Vì \(x\wedge y\leq x\), hợp của \(x\) với phần tử nhỏ hơn hoặc bằng nó chính là \(x\):
+### 9.3. Lũy đẳng
 
 \[
-x\vee(x\wedge y)=x.
+x\vee x=x
 \]
-
-Tương tự, \(x\leq x\vee y\), nên:
 
 \[
-x\wedge(x\vee y)=x.
+x\wedge x=x
 \]
 
-Hai luật hấp thụ gắn hai phép toán lại với nhau. Chỉ có hai phép toán giao hoán, kết hợp và lũy đẳng chưa đủ để kết luận chúng cùng tạo nên một dàn.
+Kết hợp một phần tử với chính nó không tạo ra phần tử mới.
 
-### 8.3. Khôi phục quan hệ thứ tự từ phép toán
-
-Trong một dàn:
+### 9.4. Hấp thụ
 
 \[
-x\leq y
-\iff x\wedge y=x
-\iff x\vee y=y.
+x\vee(x\wedge y)=x
 \]
-
-Công thức này rất hữu ích để đổi một mệnh đề về thứ tự thành một đẳng thức đại số, hoặc kiểm tra xem phép toán được cài đặt có phù hợp với thứ tự dự định hay không.
-
-### 8.4. Tính đơn điệu
-
-Nếu \(x\leq y\), thì với mọi \(z\):
 
 \[
-x\vee z\leq y\vee z,
-\qquad
-x\wedge z\leq y\wedge z.
+x\wedge(x\vee y)=x
 \]
 
-Ví dụ, \(y\vee z\) nằm trên \(y\), nên cũng nằm trên \(x\), đồng thời nằm trên \(z\). Vì \(x\vee z\) là cận trên bé nhất của \(x,z\), ta có \(x\vee z\leq y\vee z\).
+Vì \(x\wedge y\le x\), join của \(x\) với một phần tử nằm dưới \(x\) vẫn là \(x\). Tương tự, \(x\vee y\ge x\), nên meet của \(x\) với một phần tử nằm trên \(x\) vẫn là \(x\).
 
-Suy ra, nếu \(x\leq x'\) và \(y\leq y'\), thì:
+### 9.5. Tương thích với thứ tự
+
+Quan hệ thứ tự có thể được khôi phục từ join hoặc meet:
 
 \[
-x\vee y\leq x'\vee y',
-\qquad
-x\wedge y\leq x'\wedge y'.
+x\le y\iff x\vee y=y
 \]
-
-Tăng các đầu vào theo thứ tự không làm kết quả giảm.
-
-## 9. Dàn không tự động có tính phân phối
-
-Trong dàn tập con, ta quen với:
 
 \[
-A\cap(B\cup C)=(A\cap B)\cup(A\cap C).
+x\le y\iff x\wedge y=x
 \]
 
-Nhưng một dàn bất kỳ không nhất thiết thỏa mãn:
+Điều này cho thấy hai phép toán không phải là những thao tác được thêm tùy ý; chúng mã hóa chính cấu trúc thứ tự của dàn.
+
+### 9.6. Tính đơn điệu
+
+Nếu \(x\le y\), thì với mọi \(z\):
 
 \[
-x\wedge(y\vee z)=(x\wedge y)\vee(x\wedge z).
+x\vee z\le y\vee z
 \]
 
-Ví dụ, xét dàn có đáy \(0\), đỉnh \(1\), và ba phần tử \(a,b,c\) nằm giữa, đôi một không so sánh được. Mỗi phần tử ở giữa phủ \(0\) và được \(1\) phủ. Với hai phần tử giữa khác nhau, join là \(1\) và meet là \(0\).
+\[
+x\wedge z\le y\wedge z
+\]
+
+Join và meet bảo toàn thứ tự theo từng đối số. Tính chất này hữu ích khi biến đổi các giới hạn, trạng thái hoặc tập quyền.
+
+## 10. Nguyên lý đối ngẫu trong dàn
+
+Các định luật của dàn có tính đối ngẫu. Nếu một đẳng thức chỉ dùng \(\vee,\wedge\) và các biến mà đúng trong mọi dàn, thì đẳng thức thu được bằng cách đổi:
+
+\[
+\vee\longleftrightarrow\wedge
+\]
+
+cũng đúng trong mọi dàn.
+
+Ví dụ, luật hấp thụ:
+
+\[
+x\vee(x\wedge y)=x
+\]
+
+có luật đối ngẫu:
+
+\[
+x\wedge(x\vee y)=x
+\]
+
+Tính chất này tương tự nguyên lý đối ngẫu của đại số tập hợp, trong đó hợp và giao đổi chỗ.
+
+Đối ngẫu giúp kiểm tra và ghi nhớ các luật theo cặp. Tuy nhiên, cần đổi phép toán đồng bộ trong toàn bộ biểu thức; không chỉ thay một ký hiệu riêng lẻ.
+
+## 11. Dàn bị chặn
+
+Một dàn \(L\) được gọi là **dàn bị chặn** (bounded lattice) nếu có:
+
+- Phần tử nhỏ nhất \(0_L\), thỏa \(0_L\le x\) với mọi \(x\in L\).
+- Phần tử lớn nhất \(1_L\), thỏa \(x\le1_L\) với mọi \(x\in L\).
 
 Khi đó:
 
 \[
-a\wedge(b\vee c)=a\wedge1=a,
+x\vee0_L=x,\qquad x\wedge1_L=x
+\]
+
+\[
+x\vee1_L=1_L,\qquad x\wedge0_L=0_L
+\]
+
+Ký hiệu \(0_L,1_L\) là tên gọi trừu tượng cho phần tử nhỏ nhất và lớn nhất, không nhất thiết là số 0 và số 1 theo phép cộng, nhân thông thường.
+
+Ví dụ, dàn tập lũy thừa \((\mathcal{P}(U),\subseteq)\) là dàn bị chặn với:
+
+\[
+0_L=\varnothing,\qquad 1_L=U
+\]
+
+Dàn hình kim cương cũng là dàn bị chặn với phần tử nhỏ nhất \(0\) và lớn nhất \(1\).
+
+Không phải mọi dàn đều bị chặn. Chẳng hạn, \((\mathbb{Z},\le)\) là dàn vì min và max tồn tại cho mọi cặp số nguyên, nhưng không có phần tử nhỏ nhất và cũng không có phần tử lớn nhất.
+
+## 12. Dàn phân phối
+
+Một dàn \(L\) là **dàn phân phối** (distributive lattice) nếu hai luật phân phối đều đúng:
+
+\[
+x\wedge(y\vee z)
+=(x\wedge y)\vee(x\wedge z)
+\]
+
+và:
+
+\[
+x\vee(y\wedge z)
+=(x\vee y)\wedge(x\vee z)
+\]
+
+Dàn tập lũy thừa với join là hợp và meet là giao là dàn phân phối, vì hợp và giao của tập hợp thỏa hai luật phân phối.
+
+Không phải mọi dàn đều phân phối. Ví dụ, dàn hình kim cương \(M_3\) với ba phần tử \(a,b,c\) nằm giữa \(0\) và \(1\), trong đó mọi cặp phần tử giữa khác nhau có meet bằng \(0\) và join bằng \(1\), không phân phối. Với ba phần tử giữa khác nhau \(a,b,c\):
+
+\[
+a\wedge(b\vee c)=a\wedge1=a
 \]
 
 nhưng:
 
 \[
-(a\wedge b)\vee(a\wedge c)=0\vee0=0.
+(a\wedge b)\vee(a\wedge c)=0\vee0=0
 \]
 
-Do \(a\ne0\), luật phân phối sai trong dàn này.
+Vì \(a\ne0\), hai vế khác nhau.
 
-Một dàn thỏa hai luật phân phối được gọi là **dàn phân phối**. Khi biến đổi biểu thức, chỉ dùng quy luật đã được bảo đảm cho cấu trúc đang xét. Các luật giao hoán, kết hợp, lũy đẳng và hấp thụ luôn đúng trong dàn; phân phối là điều kiện bổ sung.
+Do đó, khi một bài toán yêu cầu dùng luật phân phối, cần xác nhận dàn đang xét có tính phân phối; không thể suy ra tính chất đó chỉ từ định nghĩa dàn.
 
-## 10. Phần tử đáy, phần tử đỉnh và hợp/giao của nhiều phần tử
+## 13. Dàn đầy đủ
 
-Nếu tồn tại phần tử nhỏ hơn hoặc bằng mọi phần tử, ta gọi đó là **đáy**, ký hiệu \(\bot\). Nếu tồn tại phần tử lớn hơn hoặc bằng mọi phần tử, ta gọi đó là **đỉnh**, ký hiệu \(\top\).
+Một dàn \(L\) được gọi là **dàn đầy đủ** (complete lattice) nếu mọi tập con \(S\subseteq L\), kể cả tập rỗng, đều có:
 
-Dàn có cả đáy và đỉnh được gọi là **dàn bị chặn**. Khi đó:
+- Join của toàn bộ \(S\), tức cận trên bé nhất.
+- Meet của toàn bộ \(S\), tức cận dưới lớn nhất.
+
+Dàn đầy đủ mạnh hơn dàn thông thường. Dàn thông thường chỉ yêu cầu join và meet cho mọi cặp phần tử; dàn đầy đủ yêu cầu chúng tồn tại cho mọi tập con.
+
+Ví dụ, tập lũy thừa \(\mathcal{P}(U)\) với quan hệ bao hàm là dàn đầy đủ:
 
 \[
-x\vee\bot=x,\qquad x\wedge\top=x,
+\bigvee_{A\in\mathcal{S}}A
+=\bigcup_{A\in\mathcal{S}}A
 \]
 
 \[
-x\wedge\bot=\bot,\qquad x\vee\top=\top.
+\bigwedge_{A\in\mathcal{S}}A
+=\bigcap_{A\in\mathcal{S}}A
 \]
 
-Ví dụ, trong \(\mathcal P(S)\) theo bao hàm:
+Với tập chỉ số rỗng, hợp của họ rỗng là \(\varnothing\), còn giao của họ rỗng được quy ước là tập nền \(U\). Chúng lần lượt là phần tử nhỏ nhất và lớn nhất của dàn.
+
+Một ví dụ khác là tập \([0,1]\) với thứ tự thông thường. Mọi tập con của \([0,1]\) đều có supremum và infimum trong \([0,1]\). Với tập rỗng, join và meet lần lượt là phần tử nhỏ nhất 0 và phần tử lớn nhất 1. Vì vậy đây là dàn đầy đủ.
+
+## 14. Ứng dụng của dàn trong khoa học máy tính
+
+### 14.1. Hợp nhất tập quyền
+
+Giả sử các quyền truy cập được biểu diễn bằng tập con của tập quyền nền \(U\). Thứ tự bao hàm mô tả quan hệ “có không nhiều quyền hơn”:
 
 \[
-\bot=\varnothing,\qquad \top=S.
+A\le B\iff A\subseteq B
 \]
 
-Không phải mọi dàn đều có đáy hoặc đỉnh. Tập số nguyên \(\mathbb Z\) theo thứ tự thông thường là dàn với meet là min, join là max, nhưng không có số nguyên nhỏ nhất hay lớn nhất.
-
-### 10.1. Trường hợp hữu hạn
-
-Mọi dàn hữu hạn không rỗng đều có đáy và đỉnh. Nếu các phần tử là \(x_1,\ldots,x_n\), ta có:
+Join là hợp:
 
 \[
-\bot=x_1\wedge\cdots\wedge x_n,
-\qquad
-\top=x_1\vee\cdots\vee x_n.
+A\vee B=A\cup B
 \]
 
-Tính kết hợp giúp các biểu thức xác định rõ. Mỗi phần tử trong dàn nằm trên \(\bot\) và dưới \(\top\).
-
-### 10.2. Từ từng cặp đến một họ bất kỳ
-
-Với tập con \(A\subseteq P\), nếu cận trên bé nhất tồn tại, ta viết \(\bigvee A\). Nếu cận dưới lớn nhất tồn tại, ta viết \(\bigwedge A\).
-
-Một **dàn đầy đủ** là tập có thứ tự mà mọi tập con, kể cả tập rỗng, đều có cả hai cận này.
-
-Trong dàn đầy đủ:
+Nó biểu diễn tập quyền kết hợp khi gộp hai vai trò. Meet là giao:
 
 \[
-\bigvee\varnothing=\bot,
-\qquad
-\bigwedge\varnothing=\top.
+A\wedge B=A\cap B
 \]
 
-Để hiểu trường hợp rỗng, hãy dùng định nghĩa: mọi phần tử đều là cận trên của tập rỗng, nên cận trên bé nhất của nó chính là phần tử nhỏ nhất toàn bộ dàn. Lập luận đối ngẫu cho meet.
+Nó biểu diễn các quyền chung giữa hai vai trò. Cách mô hình hóa này giúp phân tích quyền được thừa kế, quyền chung và nguyên tắc cấp quyền tối thiểu.
 
-Mọi dàn hữu hạn không rỗng đều đầy đủ. Với dàn vô hạn, có join và meet cho từng cặp chưa đủ. Chẳng hạn \(\mathbb Z\) là dàn nhưng \(\{0,1,2,\ldots\}\) không có cận trên trong \(\mathbb Z\), nên không có join ở đó.
-
-## 11. Khi phần tử là tập hợp nhưng join không phải phép hợp thông thường
-
-Giả sử \(V\) là một không gian vectơ. Xét tất cả không gian con của \(V\), sắp theo bao hàm.
-
-Với hai không gian con \(U,W\):
+Ví dụ, vai trò biên tập có quyền \(\{read,write\}\), vai trò kiểm duyệt có quyền \(\{read,approve\}\). Khi kết hợp quyền theo join, tập quyền là:
 
 \[
-U\wedge W=U\cap W,
+\{read,write,approve\}
 \]
 
-nhưng:
+Các quyền chung theo meet là:
 
 \[
-U\vee W=U+W
-=\operatorname{span}(U\cup W).
+\{read\}
 \]
 
-Nguyên nhân là hợp tập hợp \(U\cup W\) có thể không còn là không gian con, trong khi kết quả join bắt buộc phải thuộc tập các phần tử đang xét.
+### 14.2. Phân tích trạng thái và luồng dữ liệu
 
-Ví dụ, trong \(\mathbb R^2\), đặt:
+Trong phân tích tĩnh, một chương trình có thể được mô hình hóa bằng các trạng thái thông tin trừu tượng. Một trạng thái biểu diễn tập thuộc tính đã biết, miền giá trị có thể có hoặc thông tin về biến.
 
-\[
-U=\{(t,0)\mid t\in\mathbb R\},
-\qquad
-W=\{(0,t)\mid t\in\mathbb R\}.
-\]
+Quan hệ thứ tự cho biết trạng thái này chứa ít hoặc nhiều thông tin hơn trạng thái khác. Join có thể hợp nhất thông tin đến từ hai nhánh điều khiển; meet có thể biểu diễn phần thông tin chung theo cách sắp thứ tự đã chọn.
 
-Hợp \(U\cup W\) gồm hai trục tọa độ. Nó chứa \((1,0)\) và \((0,1)\) nhưng không chứa tổng \((1,1)\), nên không là không gian con.
+Ví dụ, khi hai nhánh chương trình cùng đi đến một điểm hợp nhất, bộ phân tích cần kết hợp kết quả của hai nhánh để tiếp tục phân tích. Nếu miền trừu tượng được tổ chức thành dàn, join cung cấp một phép hợp nhất có ý nghĩa và được xác định duy nhất.
 
-Không gian con nhỏ nhất chứa cả hai trục là toàn bộ \(\mathbb R^2\). Vì thế:
+### 14.3. Phân cấp kiểu và đặc quyền
 
-\[
-U\vee W=\mathbb R^2,
-\qquad
-U\wedge W=\{(0,0)\}.
-\]
+Trong hệ thống kiểu hoặc mô hình vai trò, thứ tự có thể mô tả quan hệ bao hàm giữa các tập giá trị hoặc đặc quyền. Join tìm kiểu tổng quát nhỏ nhất có thể chứa hai kiểu; meet tìm kiểu cụ thể lớn nhất nằm trong cả hai, nếu các kết quả tồn tại trong miền kiểu đang xét.
 
-Bài học chung: cần kiểm tra kết quả có nằm trong miền đang xét hay không. Nếu miền gồm các đối tượng có điều kiện đóng, join thường phải bổ sung những phần tử cần thiết để giữ điều kiện đó.
+Cách nhìn này giúp giải thích một số thao tác trong hệ thống kiểu, hợp nhất kiểu ở nhánh điều kiện và kết hợp quyền theo vai trò. Cần xác định rõ quan hệ thứ tự của mô hình cụ thể trước khi gán ý nghĩa cho join và meet.
 
-## 12. Ứng dụng: kết hợp kết quả phân tích chương trình
+## 15. Quy trình tìm join và meet của hai phần tử
 
-Giả sử một công cụ phân tích theo dõi tập giá trị mà biến `x` **có thể** nhận. Với tập giá trị hữu hạn \(S\), miền trạng thái là \(\mathcal P(S)\), theo bao hàm.
+Khi làm việc với một poset hữu hạn, có thể tìm join và meet bằng cách:
 
-Một nhánh cho kết quả \(A\), nhánh còn lại cho kết quả \(B\). Sau khi hai nhánh nhập lại, tập các giá trị có thể xảy ra là:
+1. **Xác định quan hệ thứ tự:** ghi rõ \(x\le y\) có nghĩa gì.
+2. **Liệt kê cận trên chung:** tìm các \(u\) sao cho \(x\le u\) và \(y\le u\).
+3. **Chọn cận trên bé nhất:** tìm phần tử nằm dưới mọi cận trên chung. Nếu không có phần tử như vậy, join không tồn tại.
+4. **Liệt kê cận dưới chung:** tìm các \(l\) sao cho \(l\le x\) và \(l\le y\).
+5. **Chọn cận dưới lớn nhất:** tìm phần tử nằm trên mọi cận dưới chung. Nếu không có phần tử như vậy, meet không tồn tại.
+6. **Kiểm tra tính duy nhất:** nếu kết quả tồn tại trong poset, nó duy nhất do phản đối xứng.
+7. **Kiểm tra mọi cặp:** chỉ khi mọi cặp đều có cả join và meet thì poset mới là dàn.
 
-\[
-A\vee B=A\cup B.
-\]
+Một bảng kiểm ngắn:
 
-Nếu dùng giao ở bước này, công cụ có thể bỏ sót giá trị chỉ xuất hiện trên một nhánh.
+| Câu hỏi | Join | Meet |
+|---|---|---|
+| Điều kiện đầu tiên | \(x\le j,\ y\le j\) | \(m\le x,\ m\le y\) |
+| Điều kiện cực trị | \(j\le u\) với mọi cận trên \(u\) | \(l\le m\) với mọi cận dưới \(l\) |
+| Ý nghĩa | Cận trên bé nhất | Cận dưới lớn nhất |
+| Ký hiệu | \(x\vee y\) | \(x\wedge y\) |
 
-Ví dụ:
+## 16. Những lỗi thường gặp
 
-```java
-int x;
-if (condition) {
-    x = 1;
-} else {
-    x = 2;
-}
-// x có thể là 1 hoặc 2: {1} ∨ {2} = {1, 2}.
-```
+1. **Nhầm cận trên với join:** một cận trên bất kỳ chưa chắc là cận trên bé nhất.
+2. **Nhầm cận dưới với meet:** một cận dưới bất kỳ chưa chắc là cận dưới lớn nhất.
+3. **Dùng thứ tự số học thay cho thứ tự đang xét:** trong quan hệ chia hết, \(a\le_d b\) có nghĩa \(a\mid b\), không phải \(a\le b\) theo số học.
+4. **Cho rằng mọi poset đều là dàn:** có thể có cặp không có cận trên chung hoặc không có cận dưới chung.
+5. **Cho rằng mọi dàn là thứ tự toàn phần:** dàn có thể có các phần tử không so sánh được.
+6. **Nhầm join/meet với hợp/giao thông thường:** chúng trùng nhau trong dàn tập con theo bao hàm, nhưng ở dàn tổng quát phải được xác định từ quan hệ thứ tự.
+7. **Nhầm dàn với dàn phân phối:** tính phân phối là điều kiện bổ sung, không có trong định nghĩa dàn.
+8. **Nhầm dàn bị chặn với dàn đầy đủ:** có phần tử nhỏ nhất và lớn nhất chưa bảo đảm mọi tập con đều có join và meet.
+9. **Bỏ qua tập rỗng khi nói về dàn đầy đủ:** cần dùng quy ước join rỗng là phần tử nhỏ nhất và meet rỗng là phần tử lớn nhất.
 
-Meet xuất hiện khi ta kết hợp hai ràng buộc đồng thời trên cùng giá trị. Nếu một ràng buộc cho phép tập \(A\), ràng buộc khác cho phép tập \(B\), thì các giá trị đáp ứng cả hai nằm trong:
+## Kết luận
 
-\[
-A\wedge B=A\cap B.
-\]
+Trong một poset, join của hai phần tử là cận trên bé nhất và meet là cận dưới lớn nhất. Một poset là dàn khi mọi cặp phần tử đều có đủ hai kết quả này. Các phép toán join và meet là duy nhất, giao hoán, kết hợp, lũy đẳng và thỏa mãn hai luật hấp thụ.
 
-Chẳng hạn \(A=\{1,2,3\}\), \(B=\{2,3,4\}\), nên kết hợp hai ràng buộc cho \(\{2,3\}\).
-
-Ý nghĩa của “trạng thái lớn hơn” cần được phát biểu rõ: ở mô hình này, tập lớn hơn chứa nhiều khả năng hơn và cho thông tin kém chính xác hơn về giá trị thực. Nếu một hệ thống dùng thứ tự biểu diễn độ chính xác theo chiều ngược lại, tên join và meet cũng đổi tương ứng.
-
-### 12.1. Dùng bitmask để biểu diễn dàn tập con hữu hạn
-
-Khi tập nền có ba phần tử, mỗi tập con có thể biểu diễn bằng ba bit. Bit 0 ứng với phần tử thứ nhất, bit 1 ứng với phần tử thứ hai, bit 2 ứng với phần tử thứ ba.
-
-```java
-public class PermissionLattice {
-    private static final int READ = 1;       // 001
-    private static final int WRITE = 1 << 1; // 010
-    private static final int EXECUTE = 1 << 2; // 100
-
-    static boolean lessOrEqual(int a, int b) {
-        return (a & b) == a; // a là tập con của b
-    }
-
-    static int join(int a, int b) {
-        return a | b;
-    }
-
-    static int meet(int a, int b) {
-        return a & b;
-    }
-
-    public static void main(String[] args) {
-        int a = READ | WRITE;    // 011
-        int b = WRITE | EXECUTE; // 110
-
-        System.out.println(join(a, b)); // 7: 111
-        System.out.println(meet(a, b)); // 2: 010
-        System.out.println(lessOrEqual(a, join(a, b))); // true
-        System.out.println(lessOrEqual(meet(a, b), b)); // true
-    }
-}
-```
-
-Miền hợp lệ trong ví dụ là các mask từ `0` đến `7`; các hàm giả định đầu vào thuộc miền này. Số nguyên được dùng làm biểu diễn, còn thứ tự toán học vẫn là bao hàm tập bit. Chẳng hạn mask `3` và mask `4` không so sánh được theo `lessOrEqual`, mặc dù `3 < 4` đúng theo số học.
-
-Khi tập nền lớn hơn khả năng biểu diễn của một số nguyên, có thể dùng `BitSet` hoặc cấu trúc tập hợp. Ý tưởng toán học không đổi: xác định miền, xác định thứ tự, rồi chứng minh thao tác cài đặt đúng cận tối ưu.
-
-## 13. Cách kiểm tra một cấu trúc hữu hạn có phải dàn
-
-Với một tập hữu hạn \(P\) gồm \(n\) phần tử và quan hệ thứ tự đã xác định, có thể kiểm tra trực tiếp cho mỗi cặp \(x,y\):
-
-1. Liệt kê \(U(x,y)\).
-2. Tìm phần tử \(j\in U(x,y)\) sao cho \(j\leq u\) với mọi \(u\in U(x,y)\).
-3. Liệt kê \(L(x,y)\).
-4. Tìm phần tử \(m\in L(x,y)\) sao cho \(l\leq m\) với mọi \(l\in L(x,y)\).
-5. Nếu có cặp thiếu một trong hai phần tử, cấu trúc không là dàn. Nếu mọi cặp đều đạt, cấu trúc là dàn.
-
-Mã giả cho phép hợp:
-
-```text
-findJoin(P, leq, x, y):
-    upperBounds = []
-    for u in P:
-        if leq(x, u) and leq(y, u):
-            upperBounds.add(u)
-
-    for candidate in upperBounds:
-        if for every u in upperBounds: leq(candidate, u):
-            return candidate
-
-    return DOES_NOT_EXIST
-```
-
-Trong mã giả, `leq` phải là quan hệ thứ tự đầy đủ. Nếu đầu vào là sơ đồ Hasse, cần suy ra khả năng đi tới để lấy quan hệ bắc cầu, đồng thời thêm quan hệ phản xạ; chỉ kiểm tra cạnh trực tiếp sẽ cho kết quả sai.
-
-Với bảng tra quan hệ mất \(O(1)\) cho mỗi lần gọi `leq`, cách duyệt trên tốn \(O(n^2)\) cho một cặp và \(O(n^4)\) khi kiểm tra mọi cặp. Đây là cách trực tiếp, dễ đối chiếu với định nghĩa; một miền cụ thể như tập bit hoặc chia hết thường có công thức hiệu quả hơn nhiều.
-
-## 14. Những nhầm lẫn cần tránh
-
-| Nhầm lẫn | Cách sửa |
-|---|---|
-| Hai phần tử không so sánh được thì không có join hoặc meet | Dàn tập con cho rất nhiều cặp không so sánh được nhưng vẫn có cả hai phép toán |
-| Tìm được cận trên là tìm được join | Cần chứng minh nó nhỏ hơn hoặc bằng mọi cận trên khác |
-| Cận trên tối tiểu luôn là cận trên bé nhất | Có thể có nhiều cận trên tối tiểu không so sánh được |
-| Có đáy và đỉnh thì chắc chắn là dàn | Các cặp ở giữa vẫn có thể thiếu cận tối ưu |
-| Join luôn là hợp tập hợp | Phép toán phụ thuộc vào thứ tự và miền; không gian con dùng tổng không gian |
-| Meet luôn là min số học | Với thứ tự chia hết, meet là gcd |
-| Có join và meet từng cặp thì có cho mọi tập con | Điều này đúng với dàn hữu hạn không rỗng, nhưng cần thêm điều kiện trong trường hợp vô hạn |
-| Mọi dàn đều phân phối | Dàn năm phần tử với ba phần tử giữa đôi một không so sánh được là phản ví dụ |
-
-## 15. Bài tập tự kiểm tra
-
-### Bài 1. Tập con
-
-Trong \(\mathcal P(\{1,2,3,4\})\) theo bao hàm, cho:
-
-\[
-A=\{1,3\},\qquad B=\{2,3\}.
-\]
-
-Tìm \(A\vee B\), \(A\wedge B\), và xác định \(A,B\) có so sánh được không.
-
-**Đáp án:** \(A\vee B=\{1,2,3\}\), \(A\wedge B=\{3\}\). Hai tập không so sánh được vì \(1\in A\setminus B\) và \(2\in B\setminus A\).
-
-### Bài 2. Chia hết
-
-Trong các số nguyên dương theo quan hệ chia hết, tìm \(8\vee12\) và \(8\wedge12\).
-
-**Đáp án:** \(8\vee12=24\), \(8\wedge12=4\). Mọi bội chung của \(8,12\) đều chia hết cho \(24\); số \(4\) chia hết cho mọi ước chung của chúng.
-
-### Bài 3. Thiếu cận trên
-
-Xét \(P=\{\varnothing,\{a\},\{b\}\}\), sắp theo bao hàm. Cấu trúc này có phải dàn không?
-
-**Đáp án:** Không. Cặp \(\{a\},\{b\}\) có meet là \(\varnothing\), nhưng không có cận trên trong \(P\), nên không có join. Tập \(\{a,b\}\) không thuộc miền nên không được chọn làm kết quả.
-
-### Bài 4. Đổi chiều thứ tự
-
-Trên \(\mathcal P(S)\) theo bao hàm ngược, đáy và đỉnh là gì?
-
-**Đáp án:** \(\bot=S\), \(\top=\varnothing\). Theo thứ tự này, \(S\) nhỏ hơn hoặc bằng mọi tập con, còn \(\varnothing\) lớn hơn hoặc bằng mọi tập con.
-
-### Bài 5. Chứng minh một bất đẳng thức
-
-Trong một dàn bất kỳ, chứng minh:
-
-\[
-(x\wedge y)\vee(x\wedge z)
-\leq x\wedge(y\vee z).
-\]
-
-**Gợi ý và lời giải:** Ta có \(x\wedge y\leq x\) và \(x\wedge y\leq y\leq y\vee z\). Vì vậy \(x\wedge y\) là cận dưới của \(x\) và \(y\vee z\), nên nó nhỏ hơn hoặc bằng \(x\wedge(y\vee z)\). Lập luận tương tự cho \(x\wedge z\). Vế phải là một cận trên của hai phần tử ở vế trái, nên join của chúng không vượt quá vế phải.
-
-Dấu bằng chưa được bảo đảm: đó chính là một trong những điểm cần thêm tính phân phối.
-
-## 16. Các mốc cần nắm
-
-Một dàn được quyết định bởi miền phần tử và thứ tự trên miền đó. Join \(x\vee y\) là cận trên bé nhất; meet \(x\wedge y\) là cận dưới lớn nhất. Cả hai cần tồn tại cho mọi cặp.
-
-Để giải một bài toán, hãy bắt đầu bằng việc phát biểu rõ thứ tự, xác định các cận, rồi chứng minh tính bé nhất hoặc lớn nhất. Cách làm này dùng được cho tập hợp, chia hết, không gian con và các miền trạng thái chương trình, đồng thời giúp phát hiện các phép kết hợp có vẻ tự nhiên nhưng không phù hợp với cấu trúc đang xét.
+Với thứ tự bao hàm trên tập lũy thừa, join chính là hợp và meet chính là giao. Với thứ tự chia hết trên số nguyên dương, join là BCNN và meet là ƯCLN; với thứ tự toàn phần, chúng lần lượt là max và min. Các khái niệm dàn bị chặn, dàn phân phối và dàn đầy đủ bổ sung những điều kiện mạnh hơn, tạo nền tảng cho mô hình hóa tập quyền, phân cấp kiểu và hợp nhất trạng thái trong khoa học máy tính.

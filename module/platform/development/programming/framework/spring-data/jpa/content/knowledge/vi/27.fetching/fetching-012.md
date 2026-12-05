@@ -300,7 +300,7 @@ Các hướng xử lý thường dùng:
 
 ### 8.1. Phân trang bằng DTO projection
 
-Nếu màn hình danh sách chỉ cần trường tóm tắt, dùng Page<OrderSummary> như ví dụ ở phần DTO. Đây thường là cách đơn giản và hiệu quả nhất.
+Nếu màn hình danh sách chỉ cần trường tóm tắt, dùng `Page<OrderSummary>` như ví dụ ở phần DTO. Đây thường là cách đơn giản và hiệu quả nhất.
 
 ### 8.2. Phân trang ID trước, tải chi tiết sau
 

@@ -1,500 +1,444 @@
 # Hạn chế miền, mở rộng hàm và đổi miền giá trị
 
-Một quy tắc gán có thể được dùng trên một phần đầu vào ban đầu, được bổ sung cho các đầu vào mới hoặc được khai báo với một tập đầu ra khác. Ba thao tác này có điều kiện và hệ quả khác nhau.
+Trong chương **Hàm số**, bài học này trình bày ba thao tác thường gặp với một hàm: hạn chế miền xác định, mở rộng hàm sang miền lớn hơn và thay đổi miền giá trị (codomain). Các thao tác này có thể giữ nguyên quy tắc gán giá trị nhưng làm thay đổi tập đầu vào được phép, tập đầu ra được công bố hoặc những tính chất như đơn ánh, toàn ánh và song ánh.
 
-Ví dụ, bình phương trên số thực gán cùng giá trị cho 2 và \(-2\). Nếu chỉ xét đầu vào không âm, sự trùng đó biến mất. Nếu đồng thời khai báo đối miền là các số không âm, hàm mới có một hàm ngược là căn bậc hai không âm.
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc; đồng thời rèn khả năng lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. Hiểu rõ miền xác định và miền giá trị giúp mô tả API, kiểu dữ liệu, phép biến đổi và các hàm trong chương trình một cách chính xác, đồng thời tránh kết luận sai về khả năng đảo ngược hoặc phạm vi kết quả.
 
-Bài học thuộc chương **Hàm số**, tập trung vào cách thay đổi miền một cách chính xác và những tính chất được giữ hoặc thay đổi trong quá trình đó.
+Sau bài học, người học có thể:
 
-## 1. Giữ rõ miền xác định, đối miền và tập ảnh
+- Phân biệt miền xác định, miền giá trị (codomain) và ảnh của hàm (range/image).
+- Định nghĩa phép hạn chế hàm lên một tập con của miền xác định.
+- Giải thích khi nào một hàm có thể được mở rộng sang miền xác định lớn hơn.
+- Phân biệt mở rộng miền xác định với việc mở rộng hoặc thu hẹp miền giá trị.
+- Xác định tác động của các thao tác này đến tính đơn ánh, toàn ánh và song ánh.
+- Nhận biết điều kiện để hàm ngược tồn tại và cách thay đổi miền để có thể tạo ra hàm ngược.
+- Áp dụng các khái niệm vào đặc tả hàm, API và phép biến đổi dữ liệu.
+
+## 1. Miền xác định, miền giá trị và ảnh của hàm
+
+Một hàm `f:A→B` gán cho mỗi phần tử `x` thuộc tập `A` đúng một phần tử `f(x)` thuộc tập `B`.
+
+Ba tập hợp cần phân biệt:
+
+- **Miền xác định** (*domain*) `A`: tập các đầu vào được phép đưa vào hàm.
+- **Miền giá trị** (*codomain*) `B`: tập đích được công bố trong định nghĩa hàm; mọi giá trị đầu ra phải thuộc tập này.
+- **Ảnh của hàm** (*image* hoặc *range*) `f(A)`: tập các giá trị thực sự được hàm tạo ra.
+
+Ảnh được định nghĩa:
+
+\[
+f(A)=\{f(x)\mid x\in A\}\subseteq B.
+\]
+
+Ảnh luôn là tập con của miền giá trị, nhưng không nhất thiết bằng miền giá trị. Hàm được gọi là **toàn ánh** nếu `f(A)=B`.
+
+Ví dụ, xét:
+
+\[
+f:\mathbb R\to\mathbb R,\qquad f(x)=x^2.
+\]
+
+Miền xác định là `ℝ`, miền giá trị được công bố là `ℝ`, nhưng ảnh chỉ là:
+
+\[
+f(\mathbb R)=[0,+\infty).
+\]
+
+Do đó hàm này không toàn ánh từ `ℝ` đến `ℝ`, vì không có số thực âm nào là bình phương của một số thực.
+
+Nếu định nghĩa cùng quy tắc bằng:
+
+\[
+g:\mathbb R\to[0,+\infty),\qquad g(x)=x^2,
+\]
+
+thì ảnh vẫn là `[0,+∞)`, nhưng lúc này ảnh bằng miền giá trị. Vì vậy `g` là toàn ánh. Hai định nghĩa có cùng miền xác định và quy tắc gán, nhưng khác miền giá trị nên khác nhau về tính toàn ánh.
+
+## 2. Hạn chế hàm trên một tập con của miền xác định
+
+Cho hàm `f:A→B` và tập con `S⊆A`. **Hạn chế của `f` lên `S`** là hàm có cùng quy tắc gán nhưng chỉ nhận đầu vào trong `S`:
+
+\[
+f|_S:S\to B,
+\qquad
+f|_S(x)=f(x)\quad(x\in S).
+\]
+
+Ký hiệu `f|S` được đọc là “f hạn chế trên S”. Đồ thị của hàm hạn chế là phần đồ thị ban đầu chỉ gồm những cặp có thành phần đầu thuộc `S`:
+
+\[
+Graph(f|_S)=\{(x,f(x))\in Graph(f)\mid x\in S\}.
+\]
+
+Ảnh của hàm hạn chế là:
+
+\[
+(f|_S)(S)=f(S)=\{f(x)\mid x\in S\}.
+\]
+
+Vì `S⊆A`, ta có `f(S)⊆f(A)⊆B`. Khi thu hẹp miền xác định, số đầu vào được phép giảm hoặc giữ nguyên; ảnh có thể giảm hoặc giữ nguyên, nhưng không thể chứa giá trị nằm ngoài ảnh ban đầu.
+
+### Ví dụ: hạn chế hàm bình phương
+
+Với `f:ℝ→ℝ`, `f(x)=x²`, xét tập con `S=[0,+∞)`. Hàm hạn chế là:
+
+\[
+f|_S:[0,+\infty)\to\mathbb R,
+\qquad f|_S(x)=x^2.
+\]
+
+Quy tắc gán không thay đổi; chỉ miền đầu vào được thu hẹp. Trên miền mới, hàm trở thành đơn ánh: nếu `x,y≥0` và `x²=y²`, thì `(x-y)(x+y)=0`. Vì `x+y≥0`, từ đẳng thức suy ra `x=y` (nếu `x+y=0` thì `x=y=0`; nếu không thì `x-y=0`).
+
+Nếu đổi cả miền giá trị thành `[0,+∞)`, ta được:
+
+\[
+h:[0,+\infty)\to[0,+\infty),\qquad h(x)=x^2.
+\]
+
+Hàm `h` vừa đơn ánh vừa toàn ánh, nên là song ánh. Phần thay đổi miền giá trị sẽ được phân tích riêng ở các mục sau.
+
+## 3. Ảnh hưởng của hạn chế miền đến các tính chất của hàm
+
+Giả sử `f:A→B` và `S⊆A`.
+
+### 3.1. Tính đơn ánh
+
+Nếu `f` đơn ánh trên `A`, thì hàm hạn chế `f|S` cũng đơn ánh trên `S`. Thật vậy, nếu `x,y∈S` và `f|S(x)=f|S(y)`, thì `f(x)=f(y)`. Vì `f` đơn ánh trên `A`, suy ra `x=y`.
+
+Chiều ngược lại không luôn đúng: một hàm không đơn ánh trên toàn miền có thể trở thành đơn ánh khi hạn chế miền để loại bỏ các đầu vào gây trùng đầu ra.
+
+Ví dụ `x²` trên `ℝ` không đơn ánh vì `f(1)=f(-1)=1`. Khi hạn chế miền thành `[0,+∞)`, hàm trở thành đơn ánh.
+
+### 3.2. Tính toàn ánh
+
+Nếu `f:A→B` toàn ánh, hàm hạn chế `f|S:S→B` không nhất thiết còn toàn ánh. Nó chỉ toàn ánh khi:
+
+\[
+f(S)=B.
+\]
+
+Ví dụ, hàm `f:ℝ→[0,+∞)`, `f(x)=x²` là toàn ánh. Nếu hạn chế miền thành `S=[1,+∞)`, ảnh mới là `[1,+∞)`, nên hàm hạn chế không còn toàn ánh lên `[0,+∞)` vì các giá trị trong `[0,1)` không được tạo ra.
+
+Nếu đồng thời thay miền giá trị thành ảnh `f(S)`, hàm hạn chế:
+
+\[
+f|_S:S\to f(S)
+\]
+
+luôn toàn ánh theo định nghĩa của ảnh. Hàm này vẫn có thể không đơn ánh.
+
+### 3.3. Tính song ánh
+
+Hạn chế miền bảo toàn tính đơn ánh nếu hàm ban đầu đơn ánh, nhưng có thể làm mất tính toàn ánh lên miền giá trị cũ. Vì vậy, hàm song ánh sau khi hạn chế miền không tự động còn song ánh nếu vẫn giữ nguyên codomain.
+
+Tuy nhiên, nếu chọn miền giá trị mới bằng ảnh `f(S)`, thì `f|S:S→f(S)` toàn ánh. Khi hàm ban đầu đơn ánh, hàm hạn chế cũng đơn ánh; do đó:
+
+\[
+f\text{ đơn ánh trên }A
+\quad\Rightarrow\quad
+f|_S:S\to f(S)\text{ là song ánh}.
+\]
+
+Đây là cách thường dùng để biến một hàm đơn ánh thành song ánh giữa miền con và ảnh tương ứng.
+
+## 4. Mở rộng hàm sang miền xác định lớn hơn
+
+Cho `f:A→B` và một tập `C` chứa `A`, tức `A⊆C`. Một hàm `F:C→B` được gọi là **mở rộng** của `f` nếu nó giữ nguyên mọi giá trị của `f` trên miền ban đầu:
+
+\[
+F|_A=f,
+\]
+
+tương đương:
+
+\[
+\forall x\in A,\quad F(x)=f(x).
+\]
+
+Nói cách khác, `F` được định nghĩa trên tất cả đầu vào cũ và thêm các đầu vào mới thuộc `C\A`. Với các đầu vào cũ, kết quả không được thay đổi.
+
+Một cách nhìn qua đồ thị:
+
+\[
+Graph(f)\subseteq Graph(F).
+\]
+
+Mở rộng hàm khác với hạn chế hàm:
+
+- Hạn chế: giảm miền xác định và giữ các giá trị cũ trên miền còn lại.
+- Mở rộng: tăng miền xác định và giữ các giá trị cũ trên miền ban đầu.
+
+### Ví dụ: nhiều cách mở rộng cùng một hàm
+
+Cho:
+
+\[
+f:[0,1]\to\mathbb R,\qquad f(x)=x.
+\]
+
+Ta có thể mở rộng `f` lên toàn bộ `ℝ` bằng:
+
+\[
+F_1:\mathbb R\to\mathbb R,\qquad F_1(x)=x.
+\]
+
+Một mở rộng khác là:
+
+\[
+F_2(x)=
+\begin{cases}
+0,&x<0,\\
+x,&0\le x\le1,\\
+1,&x>1.
+\end{cases}
+\]
+
+Cả `F₁` và `F₂` đều trùng với `f` trên `[0,1]`, nên đều là mở rộng của `f`. Chúng khác nhau ở các đầu vào ngoài miền ban đầu. Cả hai còn liên tục trên `ℝ`, nhưng nói chung không có lý do để một hàm chỉ có một mở rộng duy nhất.
+
+Nếu không đặt thêm điều kiện nào, ta có thể chọn giá trị tùy ý trong `B` cho từng phần tử mới của `C\A`. Khi `B` không rỗng, ít nhất một mở rộng luôn có thể được tạo bằng cách chọn một giá trị cố định `b₀∈B` cho mọi đầu vào mới. Nếu yêu cầu mở rộng phải liên tục, khả vi, tuyến tính hoặc bảo toàn một cấu trúc nào đó, sự tồn tại và tính duy nhất sẽ phụ thuộc vào điều kiện bổ sung.
+
+## 5. Mở rộng có thể không duy nhất
+
+Một hàm ban đầu không nhất thiết xác định các giá trị ngoài miền của nó. Vì vậy, có thể có nhiều hàm khác nhau cùng mở rộng một hàm đã cho.
+
+Ví dụ ở phần trước cho thấy `F₁` và `F₂` là hai mở rộng liên tục khác nhau của cùng hàm trên `[0,1]`. Điều này cho thấy ngay cả điều kiện liên tục cũng chưa đủ để bảo đảm tính duy nhất trong ví dụ đó.
+
+Khi đề bài yêu cầu chứng minh mở rộng duy nhất, cần chứng minh hai phần:
+
+1. Có ít nhất một hàm `F` trên miền lớn hơn thỏa điều kiện mở rộng.
+2. Nếu `F` và `G` đều là các mở rộng thỏa điều kiện bổ sung, thì `F=G` trên toàn miền mới.
+
+Điều kiện bổ sung có thể là một phương trình hàm, tính tuyến tính, tính liên tục cùng các giá trị biên, hoặc một quy tắc đệ quy. Không được suy ra tính duy nhất chỉ từ điều kiện `F|A=f`, vì điều kiện này chỉ cố định giá trị trên `A`.
+
+## 6. Ghép các hàm thành một mở rộng chung
+
+Có thể kết hợp hai hàm được định nghĩa trên các miền khác nhau. Cho `f:A→B` và `g:C→B`. Nếu chúng đồng ý trên phần giao:
+
+\[
+\forall x\in A\cap C,\quad f(x)=g(x),
+\]
+
+thì có thể định nghĩa hàm `h:A∪C→B` bằng:
+
+\[
+h(x)=
+\begin{cases}
+f(x),&x\in A,\\
+g(x),&x\in C.
+\end{cases}
+\]
+
+Điều kiện đồng ý trên `A∩C` bảo đảm một đầu vào thuộc cả hai miền không bị gán hai kết quả khác nhau. Hàm `h` khi đó mở rộng cả `f` lẫn `g`.
+
+Nếu tồn tại `x∈A∩C` sao cho `f(x)≠g(x)`, công thức ghép trên không xác định một hàm vì cùng đầu vào có hai giá trị được yêu cầu. Đây là phép kiểm tra quan trọng khi hợp nhất các bảng ánh xạ, cấu hình hoặc các hàm từng phần.
+
+## 7. Thay đổi miền giá trị mà không đổi quy tắc gán
+
+Giả sử `f:A→B` và đặt:
+
+\[
+I=f(A)=\{f(x)\mid x\in A\}.
+\]
+
+Vì `I⊆B`, ta có thể xem cùng quy tắc gán như một hàm:
+
+\[
+f':A\to I,\qquad f'(x)=f(x).
+\]
+
+Hàm mới có cùng miền xác định và cùng giá trị cho từng đầu vào, nhưng miền giá trị được thu hẹp từ `B` xuống đúng ảnh `I`. Theo định nghĩa, `f'` luôn toàn ánh lên `I`.
+
+Thao tác này thường được gọi là **thu hẹp miền giá trị** (*corestriction*). Nó khác với hạn chế miền xác định: corestriction giữ nguyên đầu vào và giá trị thực tế, chỉ thay tập đích được công bố.
+
+### Ví dụ: bình phương với codomain là ảnh
 
 Với:
 
 \[
-f:A\rightarrow B,
+f:\mathbb R\to\mathbb R,\qquad f(x)=x^2,
 \]
 
-\(A\) là miền xác định, \(B\) là đối miền, còn:
+ảnh là `[0,+∞)`. Ta có thể corestrict thành:
 
 \[
-f(A)=\{f(a):a\in A\}
+f':\mathbb R\to[0,+\infty),\qquad f'(x)=x^2.
 \]
 
-là tập ảnh thực sự. Luôn có \(f(A)\subseteq B\).
+Quy tắc và mọi kết quả số đều giống nhau. Khác biệt là miền giá trị mới chỉ gồm những giá trị có thể xuất hiện; vì vậy hàm mới toàn ánh.
 
-Thuật ngữ “miền giá trị” đôi khi được dùng cho đối miền hoặc tập ảnh tùy tài liệu. Trong bài này:
+## 8. Mở rộng miền giá trị
 
-- Thay tập bên phải trong khai báo mũi tên được gọi rõ là **đổi đối miền**.
-- Tập ảnh luôn được xác định từ miền đầu vào và các giá trị mà hàm gán.
-
-Nếu giữ nguyên miền và mọi giá trị đầu ra, không thể tùy ý tuyên bố một tập ảnh mới. Ta có thể chọn đối miền khác phù hợp, nhưng tập ảnh thật sự không đổi.
-
-## 2. Hạn chế miền của hàm
-
-Cho \(D\subseteq A\). **Hạn chế của \(f\) trên \(D\)**, ký hiệu \(f|_D\), là hàm:
+Nếu `f:A→B` và `C` là tập chứa `B`, ta có thể xem `f` như một hàm:
 
 \[
-\boxed{f|_D:D\rightarrow B,
-\qquad (f|_D)(x)=f(x)\text{ với mọi }x\in D.}
+\widetilde f:A\to C,\qquad \widetilde f(x)=f(x).
 \]
 
-Thao tác này giữ nguyên cách gán trên các đầu vào còn lại và loại những đầu vào ngoài \(D\) khỏi miền đang xét.
+Vì `f(A)⊆B⊆C`, mọi giá trị đầu ra vẫn thuộc miền giá trị mới. Đây là **mở rộng miền giá trị** (*enlargement of codomain*). Quy tắc gán và ảnh không thay đổi, nhưng miền giá trị mới có thể chứa thêm những giá trị không bao giờ được hàm tạo ra.
 
-Tập ảnh mới là:
+Ví dụ, hàm đồng nhất:
 
 \[
-(f|_D)(D)=f(D)\subseteq f(A).
+id:\{1,2\}\to\{1,2\},\qquad id(x)=x
 \]
 
-Tập ảnh có thể nhỏ đi hoặc giữ nguyên, tùy việc các giá trị bị loại còn được tạo bởi đầu vào khác hay không.
-
-### Ví dụ
-
-Cho \(f:\mathbb R\rightarrow\mathbb R\), \(f(x)=x^2\).
-
-Nếu hạn chế trên \(D=[0,+\infty)\), quy tắc vẫn là \(x^2\), và tập ảnh vẫn là \([0,+\infty)\). Các đầu vào âm bị loại nhưng mọi bình phương không âm vẫn có đầu vào không âm tạo ra.
-
-Nếu hạn chế trên \(E=[0,2]\), tập ảnh trở thành \([0,4]\).
-
-Đối miền ở cả hai hạn chế vẫn là \(\mathbb R\), trừ khi ta thực hiện thêm thao tác đổi đối miền.
-
-## 3. Một số tính chất của hạn chế miền
-
-Ta có:
+là song ánh. Nếu xem cùng quy tắc đó như hàm:
 
 \[
-f|_A=f.
+g:\{1,2\}\to\{1,2,3\},\qquad g(x)=x,
 \]
 
-Nếu \(D\subseteq E\subseteq A\), thì:
+thì `g` vẫn đơn ánh nhưng không toàn ánh vì `3` không thuộc ảnh. Do đó `g` không song ánh.
+
+Nói tổng quát, nếu chỉ mở rộng codomain và giữ nguyên miền xác định cùng quy tắc gán:
+
+- Tính đơn ánh không thay đổi.
+- Ảnh không thay đổi.
+- Tính toàn ánh có thể mất đi vì codomain mới có thêm phần tử ngoài ảnh.
+- Tính song ánh có thể mất đi nếu tính toàn ánh không còn đúng.
+
+## 9. Thu hẹp codomain: điều kiện hợp lệ và tác động
+
+Không thể tùy ý thay `B` bằng một tập nhỏ hơn. Để cùng quy tắc gán xác định một hàm `f':A→C`, điều kiện bắt buộc là:
 
 \[
-(f|_E)|_D=f|_D.
+f(A)\subseteq C.
 \]
 
-Hạn chế nhiều lần về cùng tập đầu vào cho cùng kết quả, vì mọi giá trị được giữ đều bằng giá trị ban đầu của \(f\).
+Nếu có một đầu vào `x∈A` sao cho `f(x)∉C`, thì đầu ra của đầu vào đó không thuộc tập đích mới; định nghĩa `A→C` không hợp lệ.
 
-Nếu \(D=\varnothing\), hạn chế là hàm rỗng từ \(\varnothing\) đến \(B\), có tập ảnh rỗng.
+Khi điều kiện được thỏa:
 
-### Hạn chế có thể loại các đầu vào gây trùng kết quả
+- Tính đơn ánh không thay đổi vì miền đầu vào và giá trị của từng đầu vào không đổi.
+- Tính toàn ánh đúng khi và chỉ khi `f(A)=C`.
+- Nếu `C=f(A)`, hàm mới toàn ánh theo định nghĩa.
 
-Hàm đơn ánh thỏa:
+Ví dụ, với `f:ℝ→ℝ`, `f(x)=x²`, ta không thể đổi codomain thành `(-∞,0]` vì `f(1)=1` không thuộc tập đích mới. Nhưng có thể đổi thành `[0,+∞)` vì mọi bình phương thực đều thuộc tập đó.
 
-\[
-f(x)=f(y)\rightarrow x=y.
-\]
+Lưu ý rằng `C` không nhất thiết phải là tập con của `B` theo nghĩa tập hợp trong mọi tình huống; điều kiện cốt lõi là `f(A)⊆C` và các giá trị đầu ra được xem là phần tử của tập `C`. Trong cách trình bày thường gặp, ta chọn `C⊆B` để thu hẹp codomain bên trong tập đích ban đầu.
 
-Nếu \(f\) đã đơn ánh trên \(A\), nó vẫn đơn ánh khi hạn chế trên bất kỳ \(D\subseteq A\), vì điều kiện cũ áp dụng cho mọi cặp còn lại.
+## 10. Tác động tổng hợp đến đơn ánh, toàn ánh và song ánh
 
-Một hàm không đơn ánh có thể trở nên đơn ánh sau hạn chế. Bình phương trên \(\mathbb R\) không đơn ánh, nhưng trên \([0,+\infty)\) thì đơn ánh.
+Bảng sau tóm tắt tác động của từng thao tác. “Có thể thay đổi” nghĩa là tính chất không được bảo đảm giữ nguyên trong mọi trường hợp.
 
-### Hạn chế có thể làm mất toàn ánh
+| Thao tác | Đơn ánh | Toàn ánh | Ảnh |
+|---|---|---|---|
+| Hạn chế miền `A` xuống `S⊆A`, giữ codomain `B` | Nếu ban đầu đơn ánh thì vẫn đơn ánh; có thể trở thành đơn ánh | Có thể mất; đúng khi `f(S)=B` | Thành `f(S)`, là tập con của `f(A)` |
+| Mở rộng miền xác định từ `A` lên `C⊇A` | Nếu ban đầu đơn ánh thì có thể mất nếu đầu vào mới tạo va chạm | Nếu ban đầu toàn ánh thì vẫn toàn ánh; nếu chưa, có thể trở thành toàn ánh | Chứa ảnh cũ và có thể lớn hơn |
+| Thu hẹp codomain thành `C` với `f(A)⊆C` | Không đổi | Đúng khi `f(A)=C` | Không đổi |
+| Mở rộng codomain thành `C` chứa codomain cũ | Không đổi | Có thể mất nếu `C` lớn hơn ảnh | Không đổi |
 
-Hàm toàn ánh đến \(B\) khi \(f(A)=B\). Sau hạn chế, ảnh \(f(D)\) có thể không còn phủ hết \(B\).
+Mở rộng miền xác định có thể làm mất tính đơn ánh. Ví dụ, hàm `f:[0,+∞)→[0,+∞)`, `f(x)=x²` là đơn ánh. Nếu mở rộng miền thành `ℝ` mà vẫn dùng codomain `[0,+∞)`, hai đầu vào `1` và `-1` cùng cho kết quả `1`, nên hàm mới không còn đơn ánh.
 
-Ví dụ, hàm đồng nhất trên \(\mathbb R\) toàn ánh đến \(\mathbb R\). Hạn chế nó trên \([0,1]\), vẫn giữ đối miền \(\mathbb R\), thì ảnh chỉ là \([0,1]\), nên không còn toàn ánh.
+Mở rộng miền xác định có thể làm tăng ảnh và có thể khiến hàm trở thành toàn ánh lên codomain đã chọn, nhưng không được giả định điều đó luôn xảy ra. Cần tính ảnh mới hoặc chứng minh trực tiếp.
 
-Nếu một hàm chưa toàn ánh đến \(B\), việc chỉ thu hẹp miền không thể tạo thêm đầu ra để trở thành toàn ánh đến cùng \(B\).
+## 11. Hàm ngược và việc lựa chọn miền phù hợp
 
-## 4. Đổi đối miền mà giữ nguyên đầu vào và giá trị
+Hàm `f:A→B` có hàm ngược hai phía `f⁻¹:B→A` khi và chỉ khi `f` là song ánh. Nếu hàm không đơn ánh, một đầu ra có thể ứng với nhiều đầu vào nên không thể xác định một giá trị ngược duy nhất. Nếu hàm không toàn ánh, có phần tử trong codomain không phải đầu ra của bất kỳ đầu vào nào, nên hàm ngược không thể được định nghĩa trên toàn bộ `B`.
 
-Cho \(f:A\rightarrow B\). Muốn khai báo cùng quy tắc thành:
-
-\[
-f_C:A\rightarrow C,
-\qquad f_C(a)=f(a),
-\]
-
-điều kiện cần và đủ là:
-
-\[
-\boxed{f(A)\subseteq C.}
-\]
-
-Mỗi giá trị thực sự được tạo ra phải thuộc đối miền mới.
-
-Tập \(C\) không nhất thiết phải chứa toàn bộ đối miền cũ \(B\). Nó chỉ cần chứa tập ảnh. Tuy nhiên, chọn \(B\subseteq C\) là một cách tự động bảo đảm điều kiện.
-
-### 4.1. Mở rộng đối miền
-
-Nếu \(B\subseteq C\), có thể xem mọi giá trị của \(f\) là phần tử của \(C\). Miền đầu vào và ảnh không đổi.
+Đôi khi ta có thể hạn chế miền xác định và thay đổi codomain để tạo một hàm song ánh.
 
 Ví dụ:
 
 \[
-f:[0,+\infty)\rightarrow[0,+\infty),
-\qquad f(x)=x^2
+f:\mathbb R\to[0,+\infty),\qquad f(x)=x^2
 \]
 
-có thể được khai báo với đối miền \(\mathbb R\). Mọi bình phương vẫn là giá trị hợp lệ, nhưng các số âm mới có trong đối miền không được đạt tới.
-
-### 4.2. Thu hẹp đối miền
-
-Nếu \(C\subseteq B\), cần kiểm tra không loại bất kỳ giá trị đầu ra thật nào.
-
-Với bình phương trên \(\mathbb R\), có thể thu đối miền từ \(\mathbb R\) xuống \([0,+\infty)\), vì đó là toàn bộ tập ảnh.
-
-Không thể thu xuống \([1,+\infty)\) trong khi vẫn giữ mọi đầu vào thực, vì \(f(0)=0\notin[1,+\infty)\).
-
-### 4.3. Chọn chính tập ảnh làm đối miền
-
-Luôn có khai báo phù hợp:
+không đơn ánh. Hạn chế miền về `[0,+∞)`:
 
 \[
-\widehat f:A\rightarrow f(A),
-\qquad \widehat f(a)=f(a).
+h:[0,+\infty)\to[0,+\infty),\qquad h(x)=x^2.
 \]
 
-Hàm này toàn ánh theo định nghĩa tập ảnh. Thao tác không thay đổi sự bằng nhau của các giá trị \(f(x),f(y)\), nên tính đơn ánh giữ nguyên.
-
-Nói chung, khi chỉ đổi đối miền và giữ nguyên miền đầu vào, toàn ánh được quyết định bởi việc đối miền mới có đúng bằng tập ảnh hay không.
-
-## 5. Ví dụ tổng hợp: Bốn khai báo của hàm bình phương
-
-Xét cùng quy tắc \(x\mapsto x^2\):
-
-| Khai báo | Tập ảnh | Đơn ánh? | Toàn ánh đến đối miền đã ghi? |
-|---|---|---|---|
-| \(f:\mathbb R\rightarrow\mathbb R\) | \([0,+\infty)\) | Không | Không |
-| \(g:[0,+\infty)\rightarrow\mathbb R\) | \([0,+\infty)\) | Có | Không |
-| \(h:\mathbb R\rightarrow[0,+\infty)\) | \([0,+\infty)\) | Không | Có |
-| \(k:[0,+\infty)\rightarrow[0,+\infty)\) | \([0,+\infty)\) | Có | Có |
-
-Các lý do:
-
-- Trên toàn \(\mathbb R\), 1 và \(-1\) cùng cho 1, nên không đơn ánh.
-- Không giá trị âm nào là một bình phương thực.
-- Trên miền không âm, mỗi \(y\ge0\) có đúng một đầu vào \(x=\sqrt y\ge0\) tạo ra nó.
-
-Hàm \(k\) là song ánh, nên có hàm ngược:
+Hàm `h` song ánh. Hàm ngược là căn bậc hai chính:
 
 \[
-k^{-1}:[0,+\infty)\rightarrow[0,+\infty),
-\qquad k^{-1}(y)=\sqrt y.
+h^{-1}(y)=\sqrt y,\qquad y\ge0.
 \]
 
-Để đạt cấu trúc này từ \(f\), ta đã làm hai việc riêng: hạn chế miền và thu hẹp đối miền. Chỉ một trong hai thao tác chưa đủ để biến bình phương trên số thực thành song ánh.
+Việc lựa chọn miền mới phản ánh quyết định rằng ta chỉ xét nghiệm không âm. Nếu bài toán cần cả nghiệm âm và dương, không thể dùng hàm ngược đơn trị này để đại diện cho tất cả nghiệm của phép bình phương.
 
-Có thể chọn miền \((-\infty,0]\) thay cho \([0,+\infty)\), cùng đối miền không âm. Khi đó hàm ngược dùng \(-\sqrt y\). Việc chọn một nhánh cần được nêu rõ, không có một lựa chọn mặc nhiên cho mọi mục đích.
+## 12. Ví dụ trong khoa học máy tính
 
-## 6. Mở rộng miền của hàm
+### 12.1. Hạn chế miền của hàm xử lý dữ liệu
 
-Cho \(A\subseteq A'\). Hàm:
+Giả sử một hàm `parse` được mô tả trên tập tất cả chuỗi:
+
+```text
+parse : String -> Result
+```
+
+Nhưng một thành phần chỉ chấp nhận chuỗi đã được kiểm tra theo một định dạng cụ thể. Gọi `ValidInput ⊆ String` là tập chuỗi hợp lệ. Khi đó có thể hạn chế hàm lên `ValidInput`:
+
+```text
+parseValid : ValidInput -> Result
+parseValid(x) = parse(x)
+```
+
+Hạn chế miền làm rõ hợp đồng rằng thành phần chỉ nhận đầu vào hợp lệ. Điều này không tự chứng minh hàm xử lý đúng; nó chỉ thay đổi miền được phép gọi và có thể loại bỏ các trường hợp đầu vào không cần xử lý trong thành phần đó.
+
+### 12.2. Thay đổi codomain trong API
+
+Một API có thể khai báo:
+
+```text
+getStatus : Request -> Status
+```
+
+Nếu tập `Status` chứa nhiều trạng thái lý thuyết nhưng hàm chỉ trả về ba trạng thái cụ thể, có thể mô hình hóa ảnh thực tế là `ReturnedStatus ⊆ Status`. Khi thu hẹp codomain thành `ReturnedStatus`, hàm trở thành toàn ánh theo định nghĩa nếu cả ba trạng thái đều thực sự có thể được trả về.
+
+Ngược lại, nếu mở rộng codomain để thêm một trạng thái mới nhưng hàm chưa bao giờ trả về trạng thái đó, hàm sẽ không toàn ánh. Điều này có thể quan trọng khi một client giả định mọi giá trị trong codomain đều có thể xuất hiện.
+
+### 12.3. Mở rộng hàm theo phiên bản
+
+Một phiên bản đầu của bộ chuyển đổi có thể nhận một tập định dạng đầu vào `A`. Phiên bản sau hỗ trợ thêm định dạng mới, tạo miền `C` với `A⊆C`. Để phiên bản sau là mở rộng tương thích của phiên bản cũ, nó phải giữ nguyên kết quả trên mọi đầu vào cũ:
 
 \[
-F:A'\rightarrow B
+\forall x\in A,\quad F_{new}(x)=F_{old}(x).
 \]
 
-là một **mở rộng của \(f:A\rightarrow B\)** nếu:
-
-\[
-\boxed{F|_A=f.}
-\]
-
-Tức là:
-
-\[
-\forall a\in A,\ F(a)=f(a).
-\]
-
-Các đầu vào cũ phải giữ nguyên giá trị. Trên những đầu vào mới \(A'\setminus A\), phải gán thêm giá trị thuộc \(B\).
-
-Nếu dùng đồ thị hàm:
-
-\[
-\Gamma_f=\{(a,f(a)):a\in A\},
-\]
-
-thì mở rộng giữ mọi cặp cũ và bổ sung cặp cho đầu vào mới. Với cùng đối miền, ta có \(\Gamma_f\subseteq\Gamma_F\).
-
-Hạn chế và mở rộng là hai cách nhìn của cùng quan hệ: \(F\) mở rộng \(f\) khi \(f\) là hạn chế của \(F\) trên miền cũ.
-
-## 7. Mở rộng thường không duy nhất
-
-Giả sử \(B\ne\varnothing\) và chọn một \(b_0\in B\). Có thể định nghĩa:
-
-\[
-F(x)=
-\begin{cases}
-f(x) & \text{nếu }x\in A,\\
-b_0 & \text{nếu }x\in A'\setminus A.
-\end{cases}
-\]
-
-Hai miền không chồng nhau và phủ hết \(A'\), nên đây là một mở rộng hợp lệ.
-
-Tuy nhiên, nếu \(B\) có nhiều phần tử, có thể có nhiều cách gán trên miền mới. Các yêu cầu bổ sung như giữ một phương trình, đơn ánh hoặc một quy luật cấu trúc có thể giới hạn hoặc loại bỏ những lựa chọn đó.
-
-### Ví dụ hữu hạn
-
-Cho:
-
-\[
-f:\{a\}\rightarrow\{1,2,3\},
-\qquad f(a)=1.
-\]
-
-Mở rộng sang miền \(\{a,b\}\), ta có thể gán \(F(b)=1,2\) hoặc 3. Cả ba cách đều là mở rộng, vì vẫn giữ \(F(a)=1\).
-
-Nếu thêm điều kiện đơn ánh, chỉ còn hai lựa chọn \(F(b)=2\) hoặc 3.
-
-Với đối miền hữu hạn có \(k\ge1\) phần tử và có \(r\) đầu vào mới, nếu không có ràng buộc thêm thì có \(k^r\) cách mở rộng: mỗi đầu vào mới chọn độc lập một trong \(k\) đầu ra.
-
-## 8. Ví dụ: Bổ sung giá trị tại một điểm khuyết
-
-Cho:
-
-\[
-f:\mathbb R\setminus\{1\}\rightarrow\mathbb R,
-\qquad f(x)=\frac{x^2-1}{x-1}.
-\]
-
-Trên miền ban đầu:
-
-\[
-f(x)=x+1.
-\]
-
-Muốn mở rộng sang toàn \(\mathbb R\), với mỗi \(c\in\mathbb R\), có thể định nghĩa:
-
-\[
-F_c(x)=
-\begin{cases}
-x+1 & \text{nếu }x\ne1,\\
-c & \text{nếu }x=1.
-\end{cases}
-\]
-
-Mọi \(F_c\) đều giữ giá trị cũ, nên đều là mở rộng xét thuần túy theo định nghĩa hàm.
-
-Nếu thêm yêu cầu tiếp tục công thức \(x+1\) tại mọi đầu vào thực, phải chọn \(c=2\). Khi đó có thể viết gọn \(F_2(x)=x+1\) trên toàn \(\mathbb R\).
-
-Phép rút gọn phân thức không tự gán thêm giá trị ở 1. Để có hàm trên miền lớn hơn, ta đã thực hiện một bước định nghĩa mở rộng.
-
-Một hàm như \(G(x)=x+2\) trên \(\mathbb R\) không phải mở rộng của \(f\), vì nó thay cả các giá trị cũ; chẳng hạn \(G(0)=2\) nhưng \(f(0)=1\).
-
-## 9. Mở rộng hàm và giữ một yêu cầu bổ sung
-
-Xét hàm căn không âm:
-
-\[
-f:[0,+\infty)\rightarrow\mathbb R,
-\qquad f(x)=\sqrt x.
-\]
-
-Có thể mở rộng thành một hàm thực trên toàn \(\mathbb R\) bằng quy tắc:
-
-\[
-F(x)=
-\begin{cases}
-\sqrt x & \text{nếu }x\ge0,\\
-0 & \text{nếu }x<0.
-\end{cases}
-\]
-
-Đây là mở rộng hợp lệ vì giữ nguyên mọi giá trị của \(f\).
-
-Nhưng không có mở rộng \(H:\mathbb R\rightarrow\mathbb R\) vừa giữ hàm cũ vừa thỏa:
-
-\[
-H(x)^2=x\quad\text{với mọi }x\in\mathbb R.
-\]
-
-Thật vậy, tại \(x=-1\), bình phương một số thực không thể bằng \(-1\).
-
-Vì thế cần phân biệt:
-
-- Tồn tại một hàm mở rộng theo nghĩa giữ giá trị cũ.
-- Tồn tại một hàm mở rộng còn thỏa toàn bộ tính chất bổ sung được yêu cầu.
-
-Câu hỏi thứ hai có thể có câu trả lời khác câu hỏi thứ nhất.
-
-## 10. Ảnh hưởng của mở rộng miền đến tính chất hàm
-
-Với \(F:A'\rightarrow B\) mở rộng \(f:A\rightarrow B\):
-
-\[
-f(A)\subseteq F(A').
-\]
-
-Đầu ra cũ vẫn được đạt tới; đầu vào mới có thể thêm giá trị ảnh hoặc chỉ lặp lại giá trị đã có.
-
-### Toàn ánh được giữ nếu đối miền không đổi
-
-Nếu \(f(A)=B\), thì \(F(A')=B\), vì các đầu vào cũ vẫn cung cấp mọi giá trị trong \(B\). Hàm mở rộng không mất toàn ánh đến cùng đối miền.
-
-Một hàm chưa toàn ánh có thể trở nên toàn ánh khi các đầu vào mới lấp đầy giá trị còn thiếu.
-
-### Đơn ánh có thể bị mất
-
-Một đầu vào mới nhận giá trị đã có ở một đầu vào cũ sẽ tạo trùng kết quả, nên có thể phá đơn ánh.
-
-Ngược lại, nếu \(f\) đã không đơn ánh, một mở rộng giữ nguyên các giá trị cũ không thể sửa sự trùng đó.
-
-### Mở rộng đơn ánh có thể cần thêm đầu ra
-
-Cho hàm song ánh:
-
-\[
-f:\{a,b\}\rightarrow\{1,2\},
-\qquad f(a)=1,\quad f(b)=2.
-\]
-
-Muốn thêm đầu vào \(c\) mà vẫn giữ đối miền \(\{1,2\}\), \(F(c)\) phải bằng 1 hoặc 2 và sẽ trùng một giá trị cũ. Vì vậy không có mở rộng đơn ánh như yêu cầu.
-
-Nếu đồng thời mở rộng đối miền thành \(\{1,2,3\}\), có thể chọn \(F(c)=3\). Đây là sự phối hợp giữa hai thao tác, với hai miền được thay đổi rõ ràng.
-
-## 11. Ghép các hàm trên những miền khác nhau
-
-Cho:
-
-\[
-f:A\rightarrow B,
-\qquad g:C\rightarrow B.
-\]
-
-Muốn có một hàm \(H:A\cup C\rightarrow B\) đồng thời mở rộng cả hai, cần và đủ:
-
-\[
-\boxed{\forall x\in A\cap C,\ f(x)=g(x).}
-\]
-
-Điều kiện cần vì trên phần giao, cùng một đầu vào không thể nhận hai giá trị khác nhau. Điều kiện đủ vì ta có thể dùng giá trị của \(f\) trên \(A\) và của \(g\) trên \(C\); nếu một đầu vào thuộc cả hai thì các giá trị đã thống nhất.
-
-### Ví dụ ghép thành giá trị tuyệt đối
-
-Cho:
-
-\[
-f:[0,+\infty)\rightarrow\mathbb R,
-\qquad f(x)=x,
-\]
-
-\[
-g:(-\infty,0]\rightarrow\mathbb R,
-\qquad g(x)=-x.
-\]
-
-Hai miền giao nhau tại 0, và \(f(0)=g(0)=0\). Có thể ghép thành:
-
-\[
-H:\mathbb R\rightarrow\mathbb R,
-\qquad H(x)=|x|.
-\]
-
-Nếu hai hàm cho giá trị khác nhau tại 0, không có hàm nào giữ nguyên cả hai trên toàn miền của chúng. Một quy tắc ưu tiên nhánh sẽ phải thay đổi ít nhất một phần yêu cầu gốc tại điểm xung đột.
-
-## 12. Mô hình hóa trường hợp lỗi bằng đổi đối miền
-
-Một phép xử lý có thể chỉ có kết quả thông thường trên miền \(D\subseteq A\). Có hai cách mô tả yêu cầu thường gặp:
-
-- Giữ hàm trên miền \(D\), với tiền điều kiện đầu vào phải thuộc \(D\).
-- Xây hàm trên toàn \(A\), đồng thời cho phép một kết quả lỗi được định nghĩa rõ.
-
-Ví dụ, thêm một ký hiệu \(invalid\) khác mọi số thực, đặt:
-
-\[
-C=\mathbb R\cup\{invalid\}.
-\]
-
-Có thể định nghĩa:
-
-\[
-F:\mathbb R\rightarrow C,
-\qquad
-F(x)=
-\begin{cases}
-\sqrt x & \text{nếu }x\ge0,\\
-invalid & \text{nếu }x<0.
-\end{cases}
-\]
-
-So với hàm căn thực trên \([0,+\infty)\), mô hình này vừa mở rộng miền đầu vào vừa đổi đối miền. Các giá trị cũ vẫn được giữ, còn đầu vào mới có một kết quả được chỉ định.
-
-Không nên gọi ký hiệu lỗi là một số thực hoặc coi nó thỏa phương trình của kết quả căn. Bước xử lý tiếp theo phải có miền phù hợp với kiểu kết quả mới.
-
-Nếu chỉ thu hẹp miền để phép xử lý có nghĩa, cần kiểm tra điều đó có khớp yêu cầu ban đầu của chương trình không. Một hợp đồng yêu cầu xử lý toàn \(A\) còn cần hành vi cho các đầu vào ngoài \(D\).
-
-## 13. Các trường hợp rỗng
-
-Hạn chế bất kỳ hàm nào trên miền rỗng cho hàm có ảnh rỗng.
-
-Một hàm từ miền rỗng đến đối miền \(B\) có thể được mở rộng sang miền không rỗng nếu \(B\ne\varnothing\): chọn giá trị trong \(B\) cho các đầu vào mới.
-
-Nếu \(B=\varnothing\), hàm chỉ tồn tại khi miền ban đầu rỗng. Không thể mở rộng miền thành một tập không rỗng mà vẫn giữ đối miền rỗng, vì không có đầu ra nào để gán.
-
-Khi đổi đối miền cho hàm có miền rỗng, điều kiện tập ảnh nằm trong đối miền mới luôn đúng, vì tập ảnh rỗng. Nếu chọn đối miền mới rỗng, ta có hàm \(\varnothing\rightarrow\varnothing\).
-
-## 14. Những lỗi thường gặp
-
-### Thu hẹp đối miền nhưng bỏ mất đầu ra đang có
-
-Điều kiện đúng là \(f(A)\subseteq C\). Chỉ thấy \(C\subseteq B\) không đủ. Bình phương tại 0 bác bỏ việc chọn đối miền mới \([1,+\infty)\) trên toàn miền thực.
-
-### Hạn chế miền nhưng tự thay giá trị
-
-\(f|_D\) phải giữ \(f(x)\) trên mọi \(x\in D\). Nếu đổi công thức và cho giá trị khác ở một đầu vào còn giữ, đó không phải hạn chế theo định nghĩa.
-
-### Mở rộng mà sửa các đầu vào cũ
-
-Mở rộng chỉ bổ sung đầu vào. Mọi giá trị trên miền cũ phải được giữ nguyên.
-
-### Cho rằng mở rộng luôn duy nhất
-
-Nếu không có yêu cầu bổ sung, thường có nhiều cách gán cho các đầu vào mới. Một công thức có vẻ tự nhiên chưa tự tạo sự duy nhất.
-
-### Nhầm đổi đối miền với đổi tập ảnh
-
-Giữ miền và quy tắc gán thì tập ảnh không đổi. Đối miền mới chỉ là một tập chứa các giá trị ấy.
-
-### Cho rằng đơn ánh và toàn ánh chỉ phụ thuộc công thức
-
-Đơn ánh phụ thuộc các đầu vào đang được xét; toàn ánh còn phụ thuộc đối miền. Bảng bốn khai báo bình phương cho thấy cùng một công thức có thể có các tính chất khác nhau.
-
-### Ghép các miền chồng nhau mà không kiểm tra giá trị
-
-Một hàm phải có đầu ra duy nhất. Nếu hai quy tắc không thống nhất ở phần giao, chưa có hàm chung giữ nguyên cả hai.
-
-## 15. Bài tập có lời giải
-
-### Bài 1: Ảnh của hạn chế
-
-Cho \(f:\mathbb Z\rightarrow\mathbb Z\), \(f(n)=n^2\), và \(D=\{-2,-1,0,1,2\}\). Tìm miền, đối miền và ảnh của \(f|_D\).
-
-**Lời giải:** Miền là \(D\), đối miền vẫn là \(\mathbb Z\), tập ảnh là \(\{0,1,4\}\). Việc hạn chế đầu vào không tự đổi đối miền.
-
-### Bài 2: Đổi đối miền bình phương
-
-Với bình phương trên toàn \(\mathbb R\), có thể chọn đối miền mới \([-1,+\infty)\), \([0,+\infty)\), \([1,+\infty)\) không?
-
-**Lời giải:** Hai tập đầu chứa toàn bộ ảnh \([0,+\infty)\), nên đều hợp lệ. Tập thứ ba không chứa 0 nên không hợp lệ. Chọn \([0,+\infty)\) làm hàm toàn ánh; chọn \([-1,+\infty)\) thì giá trị âm trong đối miền không được đạt tới.
-
-### Bài 3: Đếm mở rộng
-
-Một hàm đã cho trên \(A\) có đối miền ba phần tử. Thêm hai đầu vào mới, không có ràng buộc bổ sung. Có bao nhiêu mở rộng?
-
-**Lời giải:** Có \(3^2=9\) cách. Giá trị trên miền cũ đã cố định; mỗi đầu vào mới độc lập chọn một trong ba đầu ra.
-
-### Bài 4: Ghép không thống nhất
-
-Hàm \(f\) trên \([0,+\infty)\) cho \(f(x)=1\); hàm \(g\) trên \((-\infty,0]\) cho \(g(x)=0\). Có một hàm trên \(\mathbb R\) mở rộng cả hai không?
-
-**Lời giải:** Không, vì tại 0 hàm chung phải vừa bằng 1 vừa bằng 0. Hai hàm không thống nhất trên phần giao miền.
-
-### Bài 5: Mở rộng có phương trình
-
-Có thể mở rộng căn thực sang toàn \(\mathbb R\), vẫn lấy đầu ra thực và yêu cầu bình phương đầu ra bằng đầu vào ở mọi điểm không?
-
-**Lời giải:** Không. Tại bất kỳ đầu vào âm, không có số thực nào có bình phương bằng giá trị đó. Có thể tạo một hàm mở rộng tùy quy tắc khác, nhưng nó không giữ được phương trình yêu cầu trên phần miền mới.
-
-### Bài 6: Đơn ánh sau mở rộng
-
-Cho \(f:\{a,b\}\rightarrow\{1,2\}\), \(f(a)=1,f(b)=2\). Mở rộng sang \(\{a,b,c\}\) và giữ đối miền cũ có thể còn đơn ánh không?
-
-**Lời giải:** Không. Đầu vào mới \(c\) phải nhận 1 hoặc 2 và trùng kết quả của \(a\) hoặc \(b\). Muốn có một mở rộng đơn ánh, cần một đối miền có thêm giá trị phù hợp, chẳng hạn 3.
-
-## 16. Kiểm tra thao tác đang thực hiện
-
-Khi thay một khai báo hàm, hãy xác định phần nào được giữ và phần nào được bổ sung: đầu vào, đầu ra được phép hay chính giá trị gán. Với hạn chế, kiểm tra miền mới là tập con và các giá trị được giữ. Với mở rộng, kiểm tra mọi giá trị cũ không đổi. Với đổi đối miền, kiểm tra toàn bộ tập ảnh vẫn nằm trong tập mới.
-
-Cách phân biệt này làm rõ vì sao một thao tác có thể tạo đơn ánh, toàn ánh hoặc một hàm ngược, đồng thời giúp viết hợp đồng chương trình chính xác khi phải giới hạn đầu vào hoặc bổ sung kết quả cho các trường hợp mới.
+Nếu đầu ra cũ bị thay đổi, phiên bản mới không còn là mở rộng theo định nghĩa này, dù có thể vẫn đáp ứng một đặc tả mới. Điều kiện giữ nguyên hành vi trên miền cũ là một cách hình thức để diễn đạt tương thích ngược.
+
+## 13. Các lỗi thường gặp
+
+| Lỗi | Vì sao sai hoặc chưa đủ? | Cách khắc phục |
+|---|---|---|
+| Nhầm codomain với ảnh | Codomain có thể chứa giá trị không bao giờ xuất hiện | Viết riêng `B` và `f(A)` |
+| Hạn chế miền nhưng quên cập nhật miền trong ký hiệu hàm | Có thể làm người đọc hiểu sai tập đầu vào được phép | Viết `f|S:S→B` |
+| Mở rộng miền nhưng thay đổi giá trị trên miền cũ | Không còn thỏa định nghĩa mở rộng | Kiểm tra `F|A=f` |
+| Cho rằng mở rộng hàm luôn duy nhất | Các giá trị ngoài miền cũ có thể được chọn theo nhiều cách | Nêu điều kiện bổ sung và chứng minh duy nhất nếu cần |
+| Thu hẹp codomain mà không kiểm tra ảnh | Có thể có đầu ra nằm ngoài tập đích mới | Chứng minh `f(A)⊆C` trước |
+| Cho rằng đổi codomain không ảnh hưởng tính toàn ánh | Toàn ánh phụ thuộc vào codomain | Kiểm tra `f(A)=B` với codomain mới |
+| Cho rằng hạn chế miền luôn bảo toàn toàn ánh | Ảnh có thể mất một số giá trị | Tính ảnh `f(S)` |
+| Tạo hàm ngược khi hàm chưa song ánh | Có thể không có đầu vào duy nhất hoặc không phủ hết codomain | Kiểm tra đơn ánh và toàn ánh, hoặc điều chỉnh miền hợp lý |
+
+## 14. Quy trình phân tích một thao tác trên hàm
+
+Khi đề bài yêu cầu hạn chế, mở rộng hoặc đổi miền giá trị, hãy thực hiện:
+
+1. **Viết định nghĩa ban đầu:** ghi đầy đủ `f:A→B` và quy tắc `f(x)`.
+2. **Xác định thao tác:** tập đầu vào thay đổi, miền giá trị thay đổi hay cả hai?
+3. **Kiểm tra điều kiện hợp lệ:** với codomain mới `C`, phải có `f(A)⊆C`; với mở rộng miền `A⊆D`, phải gán đúng một giá trị thuộc codomain cho mọi phần tử mới.
+4. **Viết hàm mới:** ghi miền, codomain và quy tắc gán rõ ràng.
+5. **Tính ảnh:** xác định tập kết quả thực tế của hàm mới.
+6. **Kiểm tra tính chất:** đánh giá lại đơn ánh, toàn ánh, song ánh và khả năng có hàm ngược.
+7. **Kiểm tra hành vi trên miền cũ:** nếu gọi là mở rộng, xác nhận mọi giá trị cũ được giữ nguyên.
+
+Trước khi kết luận, tự hỏi:
+
+- Đầu vào nào được phép đưa vào hàm sau thao tác?
+- Mọi giá trị đầu ra có thuộc codomain mới không?
+- Ảnh có thay đổi không, và nếu không thì vì sao?
+- Tính chất đơn ánh phụ thuộc vào miền nào?
+- Tính toàn ánh đang được xét đối với codomain nào?
+- Nếu có yêu cầu mở rộng duy nhất, điều kiện nào xác định các giá trị mới?
+
+## 15. Ghi nhớ
+
+- Miền xác định là tập đầu vào; codomain là tập đích được khai báo; ảnh là tập các giá trị thực sự được tạo ra.
+- Hạn chế hàm `f:A→B` lên `S⊆A` tạo hàm `f|S:S→B` với cùng giá trị trên các đầu vào còn lại.
+- Mở rộng hàm sang miền lớn hơn phải giữ nguyên giá trị trên miền cũ; phần giá trị mới có thể không duy nhất.
+- Đổi codomain thành `C` hợp lệ khi ảnh nằm trong `C`; chọn `C=f(A)` làm hàm toàn ánh.
+- Mở rộng codomain không đổi ảnh hoặc tính đơn ánh, nhưng có thể làm mất tính toàn ánh.
+- Hạn chế miền có thể biến hàm không đơn ánh thành đơn ánh, nhưng có thể làm mất tính toàn ánh lên codomain cũ.
+- Hàm có nghịch đảo hai phía khi và chỉ khi song ánh; đôi khi có thể tạo song ánh bằng cách chọn miền và codomain phù hợp.

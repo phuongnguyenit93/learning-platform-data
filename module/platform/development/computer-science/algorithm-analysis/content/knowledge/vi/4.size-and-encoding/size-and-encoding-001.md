@@ -1,257 +1,248 @@
 # Xác định kích thước đầu vào từ cách biểu diễn
 
-Khi phân tích thuật toán, ký hiệu \(n\) thường được dùng để chỉ kích thước đầu vào. Tuy nhiên, \(n\) không phải lúc nào cũng là giá trị số xuất hiện trong dữ liệu, cũng không phải lúc nào cũng là số phần tử. Kích thước phải được xác định từ **cách đối tượng được biểu diễn và mã hóa**. Một số nguyên rất lớn có thể chỉ cần vài chục bit để lưu trữ; một danh sách có ít phần tử nhưng mỗi phần tử là số nguyên hàng triệu bit có thể tạo ra đầu vào rất lớn.
+Khi phân tích một thuật toán, ta thường viết thời gian chạy là \(O(n)\), \(O(n\log n)\) hoặc \(O(n^2)\). Những ký hiệu đó chỉ có ý nghĩa khi ta nói rõ \(n\) đo đại lượng nào. Với một mảng, \(n\) có thể là số phần tử. Với một đồ thị, ta thường cần cả số đỉnh \(V\) và số cạnh \(E\). Với một số nguyên rất lớn, số chữ số hoặc số bit dùng để biểu diễn nó mới là đại lượng phản ánh trực tiếp lượng dữ liệu mà thuật toán nhận được.
 
-Việc chọn sai thước đo có thể làm sai lệch kết luận về hiệu quả thuật toán. Một vòng lặp chạy \(N\) lần có thể là tuyến tính theo giá trị \(N\), nhưng tăng theo hàm mũ theo số bit dùng để mã hóa \(N\) trong hệ nhị phân. Tương tự, một đồ thị có thể được lưu bằng ma trận kề hoặc danh sách kề, khiến kích thước dữ liệu và chi phí duyệt cạnh khác nhau. Vì vậy, trước khi viết \(O(n)\), \(O(n\log n)\) hay \(O(2^n)\), cần nói rõ \(n\) đo đại lượng nào.
+Vì vậy, kích thước đầu vào phải được xác định từ **cách đầu vào được mã hóa và cung cấp cho thuật toán**. Một đối tượng có giá trị rất lớn vẫn có thể có biểu diễn ngắn; ngược lại, một đối tượng có cấu trúc đơn giản có thể cần nhiều dữ liệu để mô tả. Chọn đúng kích thước đầu vào giúp ta đánh giá chính xác thời gian, bộ nhớ, cận dưới và khả năng mở rộng của thuật toán.
 
 ## 1. Kích thước đầu vào là độ dài của biểu diễn
 
-Một đối tượng toán học có thể có nhiều cách biểu diễn. Máy tính nhận và xử lý một chuỗi ký hiệu hữu hạn, chẳng hạn các bit, byte hoặc ký tự. Ta gọi chuỗi đó là **mã hóa** của đầu vào.
-
-Nếu \(\operatorname{enc}(x)\) là mã hóa của đối tượng \(x\), kích thước theo bit có thể được định nghĩa là:
+Gọi \(x\) là đối tượng đầu vào và \(\operatorname{enc}(x)\) là chuỗi ký hiệu dùng để biểu diễn đối tượng đó. Trong mô hình tính toán trên bit, kích thước đầu vào là:
 
 \[
-L(x)=|\operatorname{enc}(x)|
+m(x)=|\operatorname{enc}(x)| \quad \text{(tính theo bit).}
 \]
 
-Trong đó \(|\cdot|\) là số bit của chuỗi mã hóa. Với văn bản, ta có thể đếm ký tự hoặc byte nếu quy ước mã hóa được nêu rõ. Với dữ liệu có cấu trúc, kích thước có thể được biểu diễn bằng một hoặc nhiều tham số như số phần tử, số đỉnh, số cạnh, số bit của mỗi giá trị hoặc tổng độ dài mã hóa.
+Nếu dữ liệu được đo theo byte, ta có thể dùng số byte \(b\). Vì một byte có 8 bit nên \(m=8b\). Hệ số 8 không làm thay đổi bậc tiệm cận, nhưng đơn vị đo vẫn cần được ghi rõ khi so sánh số liệu thực nghiệm hoặc chi phí I/O.
 
-Trong một số mô hình phân tích thuật toán, người ta dùng số phần tử \(n\) làm kích thước. Cách làm này hợp lý khi mỗi phần tử có kích thước cố định hoặc khi chi phí xử lý một phần tử được giả định là hằng số. Nếu các phần tử có độ dài thay đổi đáng kể, chỉ số lượng phần tử có thể không mô tả đủ khối lượng dữ liệu.
+Với bảng chữ cái có số ký hiệu cố định, mỗi ký hiệu cần một số bit hằng số để mã hóa. Do đó, độ dài chuỗi theo số ký hiệu và theo số bit chỉ khác nhau một hệ số hằng. Với định dạng thực tế như UTF-8, một ký tự Unicode có thể chiếm nhiều byte; khi thuật toán đọc tệp, số byte thường là đại lượng phù hợp để mô tả lượng dữ liệu truyền vào.
 
-Ví dụ, hai mảng đều có 100 phần tử:
+Ta cần phân biệt các đại lượng sau:
 
-- Mảng thứ nhất chứa 100 số nguyên 32 bit.
-- Mảng thứ hai chứa 100 số nguyên có độ dài từ vài bit đến hàng triệu bit.
+- **Giá trị của dữ liệu**: chẳng hạn số nguyên \(x=10^9\).
+- **Số lượng đối tượng**: chẳng hạn một mảng có \(n\) phần tử.
+- **Độ dài biểu diễn**: số bit, byte hoặc ký hiệu thực sự cần để mã hóa dữ liệu.
 
-Hai mảng có cùng số phần tử nhưng tổng số bit rất khác nhau. Nếu thuật toán chỉ so sánh các số máy 32 bit, mô hình RAM đơn giản có thể xem mỗi phép so sánh là \(O(1)\). Nếu thuật toán phải so sánh các số nguyên độ dài tùy ý, chi phí so sánh phụ thuộc vào số bit của chúng.
+Ba đại lượng này có thể liên hệ với nhau, nhưng không thể mặc nhiên xem chúng là một. Trong một bài toán, \(n\) có thể chỉ số phần tử, còn \(m\) chỉ tổng số bit đầu vào. Hãy định nghĩa từng ký hiệu trước khi viết hàm độ phức tạp.
 
-Một phân tích tốt cần ghi rõ thước đo đang dùng và điều kiện khiến thước đo đó phù hợp.
+## 2. Cùng một giá trị, cách mã hóa khác nhau tạo ra kích thước khác nhau
 
-## 2. Giá trị số và số bit dùng để biểu diễn
+Xét số nguyên không âm \(x\).
 
-Một trong những nhầm lẫn phổ biến là đồng nhất giá trị của một số nguyên với kích thước biểu diễn của nó.
+- Trong hệ nhị phân, số bit cần để biểu diễn \(x>0\) là \(\lfloor\log_2 x\rfloor+1\). Số 0 cần ít nhất một bit theo quy ước thông thường. Vì vậy, độ dài biểu diễn nhị phân là \(\Theta(\log(x+1))\), với cách xử lý riêng cho \(x=0\).
+- Trong hệ thập phân, số chữ số của \(x>0\) là \(\lfloor\log_{10}x\rfloor+1\), cũng thuộc \(\Theta(\log(x+1))\).
+- Trong hệ unary (mã hóa đơn), ta dùng một ký hiệu lặp lại \(x\) lần, có thể kèm ký hiệu kết thúc. Độ dài là \(\Theta(x)\).
 
-### 2.1. Số nguyên trong hệ nhị phân
+Ví dụ, số \(1\,000\,000\,000\) cần khoảng 30 bit ở hệ nhị phân, nhưng cần một tỷ ký hiệu nếu mã hóa unary. Hai biểu diễn mô tả cùng một giá trị số học nhưng có độ dài chênh lệch rất lớn.
 
-Một số nguyên dương \(N\) được biểu diễn trong hệ nhị phân bằng một chuỗi bit. Số bit cần để biểu diễn \(N\) là:
+Giả sử thuật toán thực hiện một vòng lặp \(x\) lần. Thời gian chạy của nó là \(O(x)\) phép lặp. Nếu đầu vào mã hóa \(x\) bằng nhị phân và \(m=\Theta(\log x)\), thì \(x\) có thể lớn đến mức \(2^{\Theta(m)}\). Khi đó, \(O(x)\) là thời gian mũ theo độ dài đầu vào \(m\). Nếu đầu vào mã hóa unary, ta có \(m=\Theta(x)\), nên cùng thuật toán có thời gian \(O(m)\).
+
+Đây là lý do không thể kết luận một thuật toán là đa thức chỉ bằng cách nhìn vào công thức theo giá trị số học. Ta phải đổi công thức về độ dài mã hóa của đầu vào.
+
+### Liên hệ với thuật toán giả đa thức
+
+Một thuật toán quy hoạch động cho bài toán tổng tập con có thể chạy trong \(O(nS)\), trong đó \(n\) là số số nguyên và \(S\) là giá trị mục tiêu. Nếu \(S\) được nhập dưới dạng nhị phân, riêng phần biểu diễn \(S\) chỉ cần \(\Theta(\log S)\) bit. Vì thế, thời gian \(O(nS)\) có thể tăng theo hàm mũ của số bit dùng để ghi \(S\), dù công thức trông có vẻ đa thức theo \(n\) và \(S\).
+
+Ta gọi đây là thời gian **giả đa thức**: đa thức theo giá trị số học của một hay nhiều tham số, nhưng chưa chắc là đa thức theo tổng độ dài mã hóa. Thuật toán đó có thể rất hữu ích khi các giá trị số nhỏ, nhưng khi đánh giá độ phức tạp lý thuyết phải tính đến cách chúng được biểu diễn.
+
+## 3. Cách xác định kích thước cho một định dạng đầu vào
+
+Khi gặp một bài toán mới, hãy thực hiện lần lượt các bước sau:
+
+1. **Xác định đối tượng được mô tả.** Đầu vào là chuỗi, mảng, tập số, đồ thị, ma trận, số hữu tỉ hay một cấu trúc khác?
+2. **Đọc quy tắc mã hóa.** Các trường được ghi bằng nhị phân, thập phân, ký tự, số có độ dài cố định, hay mã hóa biến độ dài? Có nén dữ liệu không?
+3. **Đặt tên cho các tham số cấu trúc.** Ví dụ: số phần tử \(n\), số đỉnh \(V\), số cạnh \(E\), số chiều \(r,c\), số hệ số khác 0 \(k\).
+4. **Đếm phần dữ liệu và phần mô tả.** Tính độ dài giá trị, chỉ số, số lượng phần tử, dấu phân cách, tiêu đề và thông tin độ dài khi chúng có ảnh hưởng.
+5. **Viết kích thước bằng các tham số.** Nếu có nhiều đại lượng độc lập, giữ chúng riêng trong biểu thức thay vì gộp tùy tiện thành một biến.
+6. **Nêu mô hình tính toán.** Phân tích theo bit, theo từ máy, theo phép so sánh hay theo số lần truyền khối dữ liệu có thể cho các kết quả khác nhau.
+
+Trong phân tích tiệm cận, một số phần định dạng có kích thước hằng số có thể được bỏ qua. Tuy nhiên, số lượng dấu phân cách tăng theo \(n\), hoặc độ dài chỉ số tăng theo \(\log n\), có thể tạo thành một thành phần đáng kể và cần được tính.
+
+## 4. Các kiểu dữ liệu thường gặp
+
+### 4.1. Chuỗi và mảng
+
+Một chuỗi gồm \(n\) ký hiệu từ bảng chữ cái cố định có độ dài \(\Theta(n)\) ký hiệu. Nếu mỗi ký hiệu dùng số bit cố định, kích thước theo bit cũng là \(\Theta(n)\).
+
+Với mảng gồm \(n\) số có độ rộng cố định \(w\) bit, phần dữ liệu chiếm:
 
 \[
-b(N)=\lfloor \log_2 N \rfloor+1,\qquad N\geq 1
+m=\Theta(nw)\text{ bit}.
 \]
 
-Số 0 cần ít nhất một bit theo quy ước thông dụng. Dấu của số nguyên có thể cần thêm một bit hoặc được xử lý bằng một quy tắc mã hóa khác; phần bổ sung này không làm thay đổi bậc tăng tiệm cận.
+Nếu \(w\) là hằng số của định dạng, ta thường rút gọn thành \(\Theta(n)\). Chẳng hạn, mảng 1.000 số nguyên 32 bit có 32.000 bit dữ liệu, tương đương 4.000 byte, chưa tính tiêu đề tệp và phần định dạng.
 
-Từ công thức trên, ta có:
+Nếu các số có độ dài biến đổi, gọi \(b_i\) là số bit biểu diễn phần tử thứ \(i\). Khi đó:
 
 \[
-b(N)=\Theta(\log N)
+m=\Theta\left(\sum_{i=1}^{n} b_i + h + d\right),
 \]
 
-Điều đó có nghĩa là khi giá trị \(N\) tăng gấp đôi, số bit chỉ tăng thêm xấp xỉ một bit. Chẳng hạn, số 1.000.000 có giá trị một triệu nhưng chỉ cần 20 bit để biểu diễn ở dạng nhị phân không dấu.
+trong đó \(h\) là số bit dùng cho tiêu đề hoặc thông tin đếm phần tử, còn \(d\) là chi phí phân tách và nhận diện ranh giới giữa các phần tử. Nếu mỗi phần tử có tối đa \(L\) bit và chi phí phân tách là hằng số cho mỗi phần tử, ta có cận trên \(O(nL+n+\log n)\).
 
-Vì vậy, nếu một thuật toán thực hiện \(N\) bước, chi phí \(O(N)\) là tuyến tính theo giá trị \(N\). Khi đầu vào là biểu diễn nhị phân của \(N\), ta có \(N\) tăng theo cấp số mũ của độ dài bit \(b\), nên chi phí đó có thể là \(O(2^b)\).
+Với chuỗi Unicode, cần phân biệt số điểm mã (code point), số ký tự người dùng nhìn thấy và số byte trong tệp. Một ký tự có dấu hoặc một biểu tượng có thể được tạo từ nhiều điểm mã; UTF-8 cũng dùng số byte biến đổi. Nếu thuật toán đọc tệp theo byte, hãy dùng số byte. Nếu thuật toán xử lý điểm mã sau khi giải mã, hãy nêu rõ số điểm mã và chi phí giải mã.
 
-### 2.2. Biểu diễn unary và binary
+### 4.2. Số nguyên lớn và số có dấu
 
-Một số nguyên dương có thể được mã hóa bằng hai cách khác nhau:
+Với số nguyên \(x\), độ dài biểu diễn nhị phân tăng theo \(\log(|x|+1)\), không tăng tuyến tính theo giá trị \(|x|\). Với số có dấu, dấu hoặc bit dấu chỉ thêm một lượng thông tin hằng số; do đó bậc tiệm cận vẫn là \(\Theta(\log(|x|+1))\).
 
-- **Unary:** biểu diễn \(N\) bằng \(N\) ký hiệu, chẳng hạn \(N=5\) được viết thành chuỗi gồm năm ký hiệu 1.
-- **Binary:** biểu diễn \(N\) bằng các bit, chẳng hạn \(N=5\) được viết thành chuỗi 101.
-
-| Giá trị \(N\) | Độ dài unary | Độ dài binary |
-|---:|---:|---:|
-| 5 | 5 ký hiệu | 3 bit |
-| 16 | 16 ký hiệu | 5 bit |
-| 1.000 | 1.000 ký hiệu | 10 bit |
-| 1.000.000 | 1.000.000 ký hiệu | 20 bit |
-
-Bảng cho thấy cùng một giá trị có thể có độ dài biểu diễn khác nhau rất lớn. Thuật toán chạy \(O(N)\) là đa thức theo độ dài unary, vì độ dài mã hóa tỷ lệ với \(N\). Với đầu vào binary, \(N\) có thể xấp xỉ \(2^b\), nên \(O(N)\) là hàm mũ theo độ dài bit.
-
-### 2.3. Độ phức tạp giả đa thức
-
-Một thuật toán có thời gian đa thức theo giá trị số của tham số nhưng không đa thức theo độ dài mã hóa nhị phân của tham số thường được gọi là có **độ phức tạp giả đa thức** (*pseudo-polynomial time*).
-
-Ví dụ, một thuật toán quy hoạch động cho bài toán ba lô có thể chạy trong \(O(nW)\), với \(n\) là số vật và \(W\) là sức chứa nguyên. Nếu \(W\) được mã hóa bằng \(b=\Theta(\log W)\) bit, thì thời gian phụ thuộc vào giá trị \(W\), có thể tăng theo cấp số mũ của \(b\). Vì vậy, \(O(nW)\) là đa thức theo \(n\) và \(W\), nhưng chưa chắc là đa thức theo tổng độ dài bit của đầu vào.
-
-Điều này rất quan trọng khi đánh giá độ khó của bài toán. Chỉ nhìn thấy công thức có dạng đa thức theo một con số chưa đủ để kết luận thuật toán chạy trong thời gian đa thức theo kích thước đầu vào thực sự.
-
-## 3. Xác định kích thước theo từng kiểu dữ liệu
-
-Mỗi kiểu dữ liệu có cách mô tả kích thước phù hợp. Cần phân biệt số lượng thành phần với độ dài biểu diễn của từng thành phần.
-
-### 3.1. Chuỗi ký tự
-
-Với chuỗi có \(m\) ký tự thuộc một bảng chữ cái cố định, có thể dùng \(m\) làm kích thước nếu mỗi ký tự được mã hóa bằng số bit cố định hoặc bị chặn bởi một hằng số.
-
-Nếu mã hóa có độ dài biến đổi, số ký tự và số byte có thể khác nhau. Ví dụ, một ký tự Unicode trong UTF-8 có thể dùng số byte khác nhau tùy mã điểm. Khi thuật toán xử lý byte, cần quan tâm đến số byte; khi thuật toán xử lý ký tự theo ngữ nghĩa Unicode, cần phân biệt số ký tự với số byte và tính chi phí giải mã nếu có.
-
-Với hai chuỗi có độ dài lần lượt \(m\) và \(n\), nhiều thuật toán so sánh, ghép hoặc tìm mẫu có chi phí phụ thuộc vào cả hai tham số. Không nên gộp chúng thành một \(n\) duy nhất nếu điều đó làm mất thông tin về kích thước tương đối.
-
-### 3.2. Mảng và danh sách
-
-Với mảng có \(n\) phần tử, nếu mỗi phần tử có độ dài cố định \(w\) bit, kích thước dữ liệu là:
+Nếu đầu vào gồm \(n\) số nguyên \(a_1,\ldots,a_n\), đặt \(b_i\) là số bit cần cho \(a_i\). Kích thước phần số liệu xấp xỉ:
 
 \[
-L=\Theta(nw)
+m=\Theta\left(\sum_{i=1}^{n} b_i\right),
 \]
 
-Nếu \(w\) là hằng số, ta thường viết \(L=\Theta(n)\). Nếu mỗi phần tử \(a_i\) có độ dài thay đổi \(b_i\), tổng độ dài biểu diễn gần với:
+chưa kể tiêu đề và dấu phân cách. Nếu mọi số có nhiều nhất \(L\) bit, có thể dùng \(O(nL+n)\) làm cận trên đơn giản.
 
-\[
-L=\Theta\left(n+\sum_{i=1}^{n}b_i\right)
-\]
+Điều này cũng ảnh hưởng đến phép toán. Cộng hai số nguyên \(L\) bit cần thời gian tỷ lệ với \(L\) trong mô hình bit cơ bản. So sánh hai số nguyên lớn cũng có thể phải xem đến \(L\) bit. Nếu phân tích một thuật toán sắp xếp \(n\) số, phép sắp xếp trộn thực hiện \(O(n\log n)\) phép so sánh; khi mỗi phép so sánh có chi phí tối đa \(O(L)\) bit, ta có cận trên \(O(nL\log n)\) phép toán bit. Nếu mỗi số vừa trong một từ máy và mô hình cho phép so sánh một từ trong thời gian hằng số, chi phí thường được ghi là \(O(n\log n)\) phép toán từ máy.
 
-Số hạng \(n\) đại diện cho thông tin phân cách hoặc cấu trúc lưu trữ cần thiết; chi tiết chính xác phụ thuộc định dạng mã hóa.
+### 4.3. Đồ thị
 
-Với danh sách liên kết, ngoài nội dung phần tử còn có các con trỏ hoặc tham chiếu liên kết nút. Trong mô hình máy tính cố định, mỗi con trỏ có độ rộng bị chặn nên phần chi phí này thường tỷ lệ với số nút. Nếu phân tích trên một mô hình khác hoặc mã hóa để truyền qua mạng, cần tính phần thông tin liên kết theo định dạng thực tế.
+Một đồ thị có \(V\) đỉnh và \(E\) cạnh có thể được lưu bằng nhiều cấu trúc khác nhau.
 
-### 3.3. Ma trận
-
-Một ma trận có \(r\) hàng và \(c\) cột chứa \(rc\) ô. Nếu mỗi ô có độ dài cố định \(w\) bit, kích thước dữ liệu là:
-
-\[
-L=\Theta(rcw)
-\]
-
-Khi \(w\) là hằng số, kích thước thường được viết là \(\Theta(rc)\). Với ma trận vuông \(n\times n\), số ô là \(n^2\), do đó chỉ riêng dữ liệu ma trận đã có kích thước \(\Theta(n^2)\) trong mô hình ô cố định.
-
-Nếu ma trận thưa, phần lớn ô bằng 0, lưu toàn bộ ma trận có thể lãng phí. Một biểu diễn thưa chỉ lưu các ô khác 0 cùng tọa độ của chúng; khi đó kích thước phụ thuộc số ô khác 0 và độ dài tọa độ. Hai cách biểu diễn cùng một ma trận có thể có kích thước rất khác nhau.
-
-### 3.4. Đồ thị
-
-Đồ thị thường được mô tả bằng hai tham số:
-
-- \(V\): số đỉnh.
-- \(E\): số cạnh.
-
-Khi phân tích thuật toán đồ thị, viết \(O(V+E)\) thường hữu ích hơn việc gộp mọi thứ vào một \(n\), vì số cạnh có thể biến đổi độc lập với số đỉnh.
-
-Cách biểu diễn đồ thị ảnh hưởng trực tiếp đến kích thước đầu vào:
-
-**Ma trận kề.** Với đồ thị có \(V\) đỉnh, ma trận kề có \(V^2\) ô. Với đồ thị vô hướng, ma trận có tính đối xứng nhưng cách lưu trữ trực tiếp vẫn thường cần không gian \(\Theta(V^2)\). Nếu mỗi ô là một bit biểu thị có cạnh hay không, số bit chính tỷ lệ với \(V^2\).
-
-**Danh sách kề.** Mỗi đỉnh lưu danh sách các đỉnh kề. Cấu trúc có số mục tỷ lệ với \(V+E\) đối với đồ thị vô hướng nếu mỗi cạnh được lưu ở hai đầu mút, bỏ qua hệ số hằng. Trong biểu diễn bit thực tế, mỗi mã định danh đỉnh có thể cần \(\Theta(\log V)\) bit; do đó tổng độ dài còn phụ thuộc cách mã hóa chỉ số và các dấu phân cách.
-
-**Danh sách cạnh.** Lưu từng cặp đỉnh tạo thành một cạnh. Số bản ghi tỷ lệ với \(E\), cộng thông tin về \(V\) và định dạng. Mỗi đầu mút cần được mã hóa, thường bằng một chỉ số có độ dài phụ thuộc \(V\).
-
-Với đồ thị thưa, danh sách kề hoặc danh sách cạnh thường tiết kiệm hơn ma trận kề. Với đồ thị dày, chênh lệch không gian có thể nhỏ hơn. Khi phân tích BFS hoặc DFS, \(O(V+E)\) thường gắn với biểu diễn danh sách kề; nếu dùng ma trận kề và quét toàn bộ hàng để tìm láng giềng, thời gian có thể là \(O(V^2)\).
-
-## 4. Dùng nhiều tham số để mô tả đầu vào
-
-Một tham số duy nhất đôi khi không đủ. Cách mô hình hóa tốt là chọn các tham số thể hiện những thành phần có ảnh hưởng độc lập đến chi phí.
-
-| Loại đầu vào | Tham số thường dùng | Ý nghĩa |
+| Cách biểu diễn | Dữ liệu chính | Kích thước điển hình |
 |---|---|---|
-| Mảng số nguyên | \(n,b\) hoặc \(n,L\) | Số phần tử, số bit mỗi phần tử hoặc tổng độ dài bit |
-| Hai chuỗi | \(m,n\) | Độ dài của từng chuỗi |
-| Ma trận | \(r,c\) | Số hàng và số cột |
-| Đồ thị | \(V,E\) | Số đỉnh và số cạnh |
-| Cây | \(V\), chiều cao \(h\) | Số nút và chiều cao cây |
-| Số nguyên lớn | \(b\) | Số bit dùng để biểu diễn giá trị |
-| Tập các số lớn | \(n,b_{\max}\) hoặc \(L\) | Số phần tử, độ dài lớn nhất hoặc tổng độ dài biểu diễn |
+| Ma trận kề | Một ô cho mỗi cặp đỉnh | \(\Theta(V^2)\) bit với đồ thị không trọng số |
+| Danh sách kề | Danh sách các đỉnh kề của từng đỉnh | \(\Theta(V+E\log V)\) bit với mã hóa chỉ số nhị phân và dấu phân cách đơn giản |
+| Danh sách cạnh | Hai chỉ số đỉnh cho mỗi cạnh | \(\Theta(E\log V)\) bit, cộng phần tiêu đề và thông tin cần để mô tả các đỉnh cô lập |
 
-Khi dùng nhiều tham số, biểu thức chi phí có thể là \(O(V+E)\), \(O(mn)\), \(O(n b)\) hoặc một hàm của nhiều đại lượng. Không nên tự thay \(E\) bằng \(V^2\) trừ khi đang xét đồ thị dày hoặc có giả định cụ thể về quan hệ giữa hai tham số.
+Trong danh sách kề, mỗi đỉnh cần một ranh giới danh sách và mỗi đầu mút cạnh cần một chỉ số có \(\Theta(\log V)\) bit. Với đồ thị vô hướng, mỗi cạnh thường xuất hiện hai lần trong danh sách kề; hệ số 2 không đổi bậc tiệm cận. Công thức cụ thể còn phụ thuộc định dạng có ghi tường minh các đỉnh cô lập, trọng số và nhãn hay không.
 
-Cũng cần phân biệt **kích thước cấu trúc** và **kích thước mã hóa**. Trong mô hình thuật toán đồ thị, ta thường đếm \(V\) và \(E\). Trong mô hình bit, nếu nhãn đỉnh là các số nguyên lớn hoặc cạnh mang trọng số có độ dài tùy ý, tổng số bit còn bao gồm phần biểu diễn nhãn và trọng số.
+Ma trận kề dùng \(\Theta(V^2)\) ô, kể cả khi đồ thị rất thưa. Danh sách kề dùng lượng dữ liệu tỷ lệ với số đỉnh và số cạnh, nên thường tiết kiệm hơn cho đồ thị thưa.
 
-## 5. Cách biểu diễn làm thay đổi chi phí xử lý
+Khi phân tích BFS hoặc DFS trên danh sách kề, ta thường ghi \(O(V+E)\) phép toán trên các từ máy: mỗi đỉnh và mỗi danh sách cạnh được duyệt một số lần hằng. Nếu đo theo bit, chỉ số đỉnh có \(\Theta(\log V)\) bit và việc đọc dữ liệu có thể mang thêm hệ số liên quan đến độ dài chỉ số. Hai cách viết không mâu thuẫn; chúng đang dùng đơn vị chi phí khác nhau.
 
-Cùng một đối tượng có thể có nhiều cách biểu diễn. Cách biểu diễn ảnh hưởng đến lượng dữ liệu phải đọc, cấu trúc truy cập và thao tác mà thuật toán thực hiện.
+### 4.4. Ma trận số và dữ liệu thưa
 
-Xét một đồ thị có \(V\) đỉnh và \(E\) cạnh:
+Ma trận có \(r\) hàng, \(c\) cột, mỗi phần tử dùng \(w\) bit có kích thước dữ liệu \(\Theta(rcw)\) bit. Nếu \(w\) cố định, kích thước là \(\Theta(rc)\).
 
-- Với ma trận kề, kiểm tra hai đỉnh có kề nhau hay không có thể thực hiện trong \(O(1)\), nhưng duyệt tất cả láng giềng của một đỉnh thường phải quét \(V\) ô.
-- Với danh sách kề, duyệt láng giềng chỉ đi qua các cạnh được lưu ở đỉnh đó, nhưng kiểm tra một cặp đỉnh có kề nhau hay không có thể cần tìm trong danh sách.
-- Chuyển từ danh sách cạnh sang ma trận kề cần khởi tạo và điền ma trận, có chi phí liên quan đến \(V^2+E\).
-
-Vì thế, khi so sánh hai thuật toán, phải xét chúng đang nhận đầu vào ở dạng nào. Nếu một thuật toán cần chuyển đổi biểu diễn trước khi chạy, chi phí chuyển đổi cũng thuộc tổng chi phí của giải pháp, trừ khi dữ liệu đã có sẵn ở dạng cần thiết và việc chuẩn bị nằm ngoài phạm vi đo đã công bố.
-
-Một ví dụ khác là số nguyên lớn. Nếu số được lưu dưới dạng chuỗi thập phân, thuật toán có thể cần chuyển chuỗi thành dạng nhị phân hoặc cấu trúc số nguyên trước khi tính toán. Chi phí phân tích cần tính đến bước chuyển đổi nếu đó là một phần của quy trình xử lý đầu vào.
-
-## 6. Kích thước bit và chi phí phép toán số học
-
-Trong mô hình RAM đơn giản, phép cộng hoặc nhân hai số thường được giả định có chi phí \(O(1)\). Giả định này phù hợp với số nguyên máy có độ rộng cố định. Với số nguyên độ dài tùy ý, chi phí phụ thuộc số bit.
-
-Gọi \(b\) là số bit của mỗi toán hạng:
-
-- So sánh hai số có thể cần xem đến \(O(b)\) bit trong trường hợp xấu nhất.
-- Cộng hai số có độ dài \(b\) bit cần xử lý các bit và nhớ, nên có chi phí \(O(b)\).
-- Nhân theo thuật toán phổ thông cần khoảng \(O(b^2)\) phép toán bit.
-- Các thuật toán nhân nhanh có thể giảm chi phí tiệm cận, nhưng vẫn phụ thuộc độ dài bit.
-
-Nếu một thuật toán thực hiện \(n\) phép cộng trên các số có tối đa \(b\) bit, chi phí bit có thể là \(O(nb)\), trong khi mô hình RAM coi mỗi phép cộng là \(O(1)\) sẽ ghi nhận \(O(n)\). Cả hai biểu thức có thể đúng trong mô hình tương ứng; chúng trả lời hai câu hỏi khác nhau.
-
-Đây là lý do cần nêu rõ đang phân tích theo số phép toán trên số máy hay theo số thao tác bit. Với bài toán số học trên số lớn, độ dài bit thường là tham số thiết yếu.
-
-## 7. Chi phí đọc đầu vào và tạo đầu ra
-
-Một thuật toán không thể xử lý thông tin mà nó chưa đọc. Nếu đầu vào là một chuỗi \(L\) bit và kết quả phụ thuộc vào mọi bit, trong trường hợp tổng quát thuật toán phải xem xét lượng thông tin tỷ lệ với \(L\). Điều này tạo ra cận dưới \(\Omega(L)\) cho những bài toán cần đọc toàn bộ đầu vào trong mô hình thích hợp.
-
-Ví dụ, tính chẵn lẻ của một chuỗi bit phụ thuộc vào mọi bit: nếu thuật toán bỏ qua một vị trí, có thể thay đổi riêng bit đó để đảo kết quả mà thuật toán không nhận ra sự khác biệt. Do đó, trong mô hình truy cập tuần tự hoặc truy vấn bit, cần đọc đủ các vị trí liên quan.
-
-Đầu ra cũng có thể lớn. Nếu thuật toán phải in tất cả các hoán vị của \(n\) phần tử, số kết quả là \(n!\). Chỉ riêng việc xuất các kết quả đã cần thời gian ít nhất tỷ lệ với độ dài đầu ra. Khi phân tích thuật toán sinh kết quả, nên phân biệt thời gian tính toán với thời gian bắt buộc để ghi đầu ra.
-
-Một thuật toán có thời gian \(O(n)\) theo số phần tử nhưng đầu ra có kích thước lớn hơn nhiều có thể không khả thi nếu không tính chi phí xuất dữ liệu. Cần xác định rõ đầu ra được lưu, in, truyền hay chỉ đếm.
-
-## 8. Ví dụ xác định kích thước đầu vào
-
-### 8.1. Đếm từ 1 đến một số nguyên được mã hóa nhị phân
-
-Đầu vào là số nguyên dương \(N\), được mã hóa bằng \(b=\lfloor\log_2 N\rfloor+1\) bit. Thuật toán thực hiện một phép lặp cho mỗi giá trị từ 1 đến \(N\).
-
-Số vòng lặp là \(N\), nên thời gian theo giá trị là \(O(N)\). Vì \(N\) có thể xấp xỉ \(2^b\), thời gian theo độ dài bit có thể là \(O(2^b)\). Nếu chỉ nhìn vào biểu thức \(O(N)\) mà quên cách mã hóa nhị phân, ta có thể đánh giá sai khả năng mở rộng của thuật toán.
-
-### 8.2. Duyệt đồ thị bằng BFS
-
-Với đồ thị được lưu bằng danh sách kề, BFS đưa mỗi đỉnh vào hàng đợi tối đa một lần và xét các mục trong danh sách kề. Thời gian là:
+Nếu ma trận thưa chỉ có \(k\) phần tử khác 0, ta có thể lưu các bộ ba gồm chỉ số hàng, chỉ số cột và giá trị. Với chỉ số nhị phân, phần chỉ số cần khoảng \(\Theta(\log r+\log c)\) bit cho mỗi phần tử khác 0. Nếu giá trị cần \(w\) bit, kích thước biểu diễn thưa có dạng:
 
 \[
-O(V+E)
+\Theta\big(k(\log r+\log c+w)\big)
 \]
 
-Nếu đồ thị được lưu bằng ma trận kề, khi xử lý một đỉnh, thuật toán phải quét một hàng gồm \(V\) ô để tìm láng giềng. Lặp lại cho \(V\) đỉnh dẫn đến thời gian \(O(V^2)\). Khác biệt xuất phát từ cấu trúc biểu diễn và cách thuật toán truy cập dữ liệu.
+cộng chi phí tiêu đề. Khi \(k\) nhỏ hơn nhiều so với \(rc\), biểu diễn thưa có thể tiết kiệm đáng kể bộ nhớ và I/O. Nếu thuật toán chuyển dữ liệu thưa thành ma trận đầy đủ trước khi xử lý, chi phí bộ nhớ sau chuyển đổi lại phụ thuộc vào \(rc\).
 
-### 8.3. Sắp xếp số nguyên có độ dài cố định
+### 4.5. Số hữu tỉ và đa thức
 
-Giả sử có \(n\) số nguyên, mỗi số dùng \(b\) bit. Các thuật toán như mergesort bảo đảm \(O(n\log n)\) phép so sánh trong trường hợp xấu nhất. Nếu so sánh hai số có chi phí \(O(b)\), tổng chi phí bit tương ứng có thể là:
+Một số hữu tỉ được biểu diễn bằng tử số \(p\) và mẫu số \(q\) (với \(q\ne0\)). Độ dài mã hóa phụ thuộc vào số bit của cả hai số:
 
 \[
-O(nb\log n)
+m=\Theta\big(\log(|p|+1)+\log(|q|+1)\big),
 \]
 
-Nếu \(b\) là hằng số, biểu thức rút gọn thành \(O(n\log n)\). Nếu độ dài số tăng cùng quy mô đầu vào, bỏ qua \(b\) có thể đánh giá thấp chi phí.
+với quy ước xử lý số 0 và dấu như trên. Hai phân số có cùng giá trị toán học có thể có độ dài biểu diễn khác nhau; ví dụ, \(1/2\) và \(1000/2000\) biểu diễn cùng giá trị nhưng dùng lượng bit khác nhau. Nếu chuẩn hóa phân số bằng cách rút gọn, độ dài có thể giảm, nhưng chi phí tìm ước chung lớn nhất cũng phải được tính trong phân tích thuật toán.
 
-## 9. Quy trình xác định kích thước đầu vào
+Với đa thức bậc \(d\), biểu diễn **dày** ghi tất cả hệ số từ bậc 0 đến bậc \(d\), kể cả hệ số 0. Nếu mỗi hệ số dùng tối đa \(L\) bit, kích thước phần hệ số là \(O((d+1)L)\). Biểu diễn **thưa** chỉ ghi \(k\) cặp số mũ và hệ số khác 0. Khi đó, ngoài độ dài hệ số, mỗi số mũ cần khoảng \(\Theta(\log(d+1))\) bit. Vì vậy, kích thước của đa thức phụ thuộc vào cách lưu và số hệ số khác 0, không chỉ phụ thuộc vào bậc.
 
-Trước khi phân tích độ phức tạp, hãy thực hiện các bước sau:
+## 5. Ví dụ tính kích thước cụ thể
 
-1. **Xác định đối tượng đầu vào.** Đó là số nguyên, chuỗi, mảng, ma trận, đồ thị, cây, tập hợp hay cấu trúc kết hợp?
-2. **Mô tả cách mã hóa.** Dữ liệu dùng bit cố định, số nguyên nhị phân, văn bản, ma trận kề, danh sách kề hay một định dạng khác?
-3. **Đếm thành phần và độ dài biểu diễn.** Ghi số phần tử, số đỉnh/cạnh, số byte hoặc tổng số bit cần thiết.
-4. **Chọn tham số kích thước.** Dùng \(n\), \(V,E\), \(m,n\), \(b\), \(L\) hoặc nhiều tham số khi cần.
-5. **Nêu mô hình chi phí.** Phép toán trên số máy có được tính \(O(1)\) không? Có cần tính chi phí bit, I/O, truy cập bộ nhớ hoặc chuyển đổi biểu diễn không?
-6. **Đếm thao tác theo các tham số đã chọn.** Chỉ sau khi định nghĩa tham số mới viết cận thời gian và bộ nhớ.
-7. **Kiểm tra cách diễn giải.** Xác nhận kết luận là đa thức theo độ dài mã hóa hay chỉ theo giá trị số, số phần tử hoặc một tham số cấu trúc.
+### Ví dụ 1: Một mảng số nguyên có độ dài biến đổi
 
-Khi trình bày kết quả, hãy viết rõ một câu như: “Gọi \(b\) là số bit của số nguyên \(N\); thuật toán thực hiện \(O(N)\) vòng lặp, tương ứng có thể là thời gian mũ theo \(b\) khi \(N\) được mã hóa nhị phân.” Câu này cho biết cả đại lượng được đếm lẫn ý nghĩa của kết quả.
+Giả sử đầu vào gồm bốn số nguyên không âm: \(3,7,1024,5\), được ghi ở dạng nhị phân, có dấu phân cách giữa các số.
 
-## 10. Những nhầm lẫn thường gặp
+- \(3\) cần 2 bit.
+- \(7\) cần 3 bit.
+- \(1024\) cần 11 bit.
+- \(5\) cần 3 bit.
 
-- **Dùng giá trị số làm kích thước mã hóa.** Số nguyên \(N\) có độ dài nhị phân \(\Theta(\log N)\), không phải \(\Theta(N)\).
-- **Mặc định mỗi phần tử có kích thước cố định.** Điều này chỉ phù hợp khi định dạng hoặc mô hình cho phép giả định như vậy.
-- **Chỉ đếm số đỉnh mà bỏ qua số cạnh.** Với đồ thị, \(V\) và \(E\) có thể ảnh hưởng độc lập đến chi phí.
-- **Coi mọi biểu diễn của cùng một cấu trúc có chi phí như nhau.** Ma trận kề, danh sách kề và danh sách cạnh có kích thước và thao tác truy cập khác nhau.
-- **Dùng mô hình RAM cho số nguyên tùy ý mà không nêu giới hạn.** Phép toán trên số lớn có chi phí phụ thuộc độ dài bit.
-- **Bỏ qua chi phí chuyển đổi và đọc dữ liệu.** Chuyển định dạng, giải mã hoặc tải dữ liệu có thể là phần đáng kể của tổng thời gian.
-- **Kết luận thuật toán đa thức chỉ từ một tham số giá trị.** Cần so sánh với tổng độ dài mã hóa của đầu vào.
+Phần dữ liệu số có tổng cộng \(2+3+11+3=19\) bit. Tệp thực tế còn có thể chứa dấu phân cách, số lượng phần tử hoặc tiêu đề. Nếu định dạng dùng một dấu phân cách với chi phí hằng số cho mỗi phần tử, phần phụ này là \(O(n)\), ở ví dụ này với \(n=4\).
 
-## 11. Bài tập tự luyện
+Nếu ta chỉ nói “mảng có 4 phần tử”, ta đã mô tả đúng số phần tử nhưng chưa mô tả hết kích thước bit của dữ liệu.
 
-1. Một số nguyên dương \(N\) được mã hóa bằng hệ nhị phân. Hãy biểu diễn số bit cần thiết theo \(N\), rồi giải thích vì sao thuật toán chạy \(O(N)\) có thể là hàm mũ theo kích thước đầu vào.
-2. Một đồ thị có \(V\) đỉnh và \(E\) cạnh được lưu bằng ma trận kề. Hãy xác định kích thước ma trận và so sánh với danh sách kề khi đồ thị thưa.
-3. Một mảng chứa \(n\) số nguyên, mỗi số có tối đa \(b\) bit. Hãy ước lượng tổng số bit đầu vào và chi phí bit của \(n\) phép cộng.
-4. Một chuỗi Unicode có \(m\) ký tự. Vì sao số ký tự có thể khác số byte? Khi thuật toán duyệt byte, cần chọn tham số nào?
-5. Một thuật toán quy hoạch động chạy \(O(nW)\), trong đó \(W\) là một số nguyên được mã hóa nhị phân. Hãy giải thích khi nào đây là thời gian giả đa thức.
-6. Hai chương trình xử lý cùng một đồ thị, một chương trình dùng ma trận kề và chương trình kia dùng danh sách kề. Hãy nêu những chi phí cần tính khi so sánh công bằng.
+### Ví dụ 2: Đồ thị thưa và đồ thị dày
 
-Xác định đúng kích thước đầu vào là bước đầu tiên của mọi phân tích hiệu quả. Khi gắn tham số với cách biểu diễn thực tế, ta mới có thể diễn giải chính xác cận tiệm cận, phân biệt thời gian đa thức với giả đa thức, và nhận ra chi phí do số lượng phần tử, độ dài bit, cấu trúc dữ liệu hoặc I/O gây ra.
+Xét hai đồ thị cùng có \(V=10\,000\) đỉnh:
+
+- Đồ thị thứ nhất có \(E=12\,000\) cạnh. Danh sách kề cần khoảng \(V\) ranh giới danh sách và \(2E\) chỉ số đỉnh. Mỗi chỉ số cần khoảng \(\lceil\log_2 V\rceil\) bit, nên phần dữ liệu chính có bậc \(\Theta(V+E\log V)\).
+- Đồ thị thứ hai có số cạnh gần \(V(V-1)/2\). Ma trận kề vẫn cần \(\Theta(V^2)\) bit; danh sách kề cũng có lượng mục kề tỷ lệ với \(E\), nên lợi thế về kích thước của danh sách kề giảm đi.
+
+Khi chọn thuật toán, ta cần biết cả \(V,E\) và cấu trúc lưu trữ. Một thuật toán \(O(V+E)\) trên danh sách kề có thể phù hợp với đồ thị thưa; thuật toán quét toàn bộ ma trận có chi phí \(O(V^2)\), phù hợp hơn khi dữ liệu vốn đã được lưu dưới dạng ma trận hoặc đồ thị dày.
+
+### Ví dụ 3: Dữ liệu nén
+
+Giả sử một tệp mô tả chuỗi gồm \(N\) ký tự giống nhau bằng một cặp “ký tự, số lần lặp”. Nếu \(N\) được ghi ở dạng nhị phân, phần biểu diễn số lần lặp chỉ cần \(\Theta(\log N)\) bit. Chuỗi sau giải nén lại có độ dài \(\Theta(N)\).
+
+Nếu thuật toán xử lý trực tiếp biểu diễn nén, kích thước đầu vào là độ dài tệp nén. Nếu thuật toán giải nén trước rồi mới xử lý, cần tính cả chi phí giải nén và bộ nhớ cho dữ liệu mở rộng. Một thuật toán phải xuất toàn bộ \(N\) ký tự cũng cần ít nhất \(\Omega(N)\) thời gian trong mô hình mỗi ký tự đầu ra tốn thời gian hằng số, dù tệp đầu vào chỉ có \(O(\log N)\) bit.
+
+Vì thế, với dữ liệu nén, hãy phân biệt **kích thước biểu diễn**, **kích thước sau giải nén** và **kích thước đầu ra**. Không được dùng lẫn ba đại lượng này.
+
+## 6. Chọn mô hình tính toán phù hợp
+
+Kích thước đầu vào cho biết lượng thông tin cần xử lý, còn mô hình tính toán cho biết ta tính chi phí của thao tác ở mức nào.
+
+### Mô hình bit
+
+Trong mô hình bit, thao tác được tính theo số phép toán trên bit. Đây là mô hình phù hợp khi xử lý số nguyên lớn, số hữu tỉ, chuỗi dài hoặc khi chi phí đọc và ghi dữ liệu quan trọng. Một phép cộng hai số \(L\) bit không được mặc định là thời gian hằng số; thuật toán phải xử lý các bit của chúng.
+
+### Mô hình từ máy (word-RAM)
+
+Trong mô hình word-RAM, bộ nhớ được chia thành các từ có \(w\) bit và một số thao tác trên một từ được tính là thời gian hằng số. Mô hình này thuận tiện cho mảng, bảng băm và đồ thị khi chỉ số hoặc giá trị cần xử lý vừa trong một từ.
+
+Khi dùng mô hình này, cần nêu giả định về \(w\). Thông thường, \(w\) phải đủ lớn để chứa địa chỉ và các giá trị mà thuật toán thao tác; trong nhiều phân tích, ta giả định các giá trị nằm trong miền có thể biểu diễn bằng một từ với \(w=\Theta(\log m)\) hoặc một quan hệ tương ứng theo miền giá trị. Nếu một số nguyên dài nhiều từ, phép toán trên nó không còn tự động có chi phí hằng số.
+
+### Mô hình I/O
+
+Khi dữ liệu nằm trên đĩa hoặc thiết bị lưu trữ, chi phí đọc và ghi theo khối có thể quan trọng hơn số phép toán CPU. Nếu mỗi khối chứa \(B\) byte và đầu vào có \(b\) byte, chỉ riêng việc đọc tuần tự toàn bộ đầu vào cần khoảng \(\lceil b/B\rceil\) lần truyền khối, chưa kể các lần đọc ghi trung gian. Do đó, cùng một thuật toán có thể có thời gian CPU thấp nhưng I/O lớn nếu truy cập dữ liệu rời rạc.
+
+### Thuật toán song song và lượng dữ liệu
+
+Trong phân tích song song, ta thường quan tâm đến tổng công việc (work), độ sâu hoặc đường găng (span), số bộ xử lý và băng thông bộ nhớ. Cách mã hóa vẫn quyết định lượng dữ liệu phải phân phối cho các bộ xử lý. Chẳng hạn, một ma trận dày có thể cần truyền \(\Theta(V^2)\) phần tử, trong khi danh sách cạnh của đồ thị thưa chỉ cần truyền dữ liệu tỷ lệ với \(V+E\) mục. Phân tích thời gian song song cần tính cả giới hạn do đọc, ghi và truyền dữ liệu, không chỉ số phép tính độc lập.
+
+## 7. Kích thước đầu vào và cận dưới
+
+Trong mô hình xử lý tuần tự, nếu thuật toán cần phân biệt các đầu vào có thể khác nhau ở một bit bất kỳ, trường hợp xấu nhất có thể buộc nó phải đọc \(\Omega(m)\) bit. Tương tự, nếu yêu cầu xuất một kết quả gồm \(L\) bit và mỗi bit đầu ra cần ít nhất một thao tác ghi, thời gian xuất kết quả có cận dưới \(\Omega(L)\).
+
+Đây là các lập luận cận dưới theo lượng thông tin phải đọc hoặc ghi. Không phải thuật toán nào cũng phải đọc mọi bit của đầu vào trong mọi trường hợp: một thuật toán có thể dừng sớm khi đã tìm thấy câu trả lời, hoặc chỉ truy cập một phần cấu trúc. Vì vậy, khi dùng cận dưới đọc dữ liệu, cần nêu rõ bài toán và lý do tại sao thông tin chưa đọc vẫn có thể làm thay đổi kết quả.
+
+Kích thước biểu diễn cũng giúp giải thích vì sao một thuật toán không thể nhanh hơn kích thước đầu ra trong một số bài toán. Nếu đầu ra có kích thước lớn hơn nhiều đầu vào, thời gian tạo đầu ra có thể chi phối toàn bộ thời gian chạy.
+
+## 8. Những lỗi thường gặp
+
+- **Dùng giá trị số học thay cho độ dài mã hóa.** Một vòng lặp \(O(x)\) không tự động là tuyến tính theo đầu vào nếu \(x\) được nhập bằng nhị phân.
+- **Chỉ đếm số phần tử.** Với số nguyên độ dài biến đổi, cần tính số bit của từng phần tử hoặc dùng cận trên theo độ dài lớn nhất.
+- **Quên cấu trúc biểu diễn.** Ma trận kề và danh sách kề của cùng một đồ thị có kích thước khác nhau.
+- **Bỏ qua chỉ số và tiêu đề.** Trong dữ liệu lớn, các trường đếm, chỉ số và dấu phân cách có thể tạo ra chi phí tăng theo số phần tử.
+- **Đồng nhất ký tự với byte.** Định dạng mã hóa biến độ dài có thể dùng nhiều byte cho một ký tự.
+- **Nhầm kích thước nén với kích thước mở rộng.** Một biểu diễn ngắn có thể mô tả một đối tượng rất lớn.
+- **Không nêu mô hình tính toán.** \(O(n)\) phép toán từ máy và \(O(n)\) phép toán bit không nhất thiết có cùng chi phí thực tế.
+- **Gộp các tham số độc lập quá sớm.** Với đồ thị, ma trận hoặc dữ liệu thưa, giữ riêng \(V,E\), \(r,c\) hoặc \(k\) thường cho phân tích chính xác hơn.
+
+## 9. Quy trình trình bày trong một bài phân tích thuật toán
+
+Một phần phân tích rõ ràng nên nêu:
+
+1. Định dạng và cách mã hóa đầu vào.
+2. Các tham số cấu trúc, chẳng hạn \(n\), \(V,E\), \(r,c\) hoặc \(k\).
+3. Độ dài biểu diễn theo bit hoặc byte, cùng các giả định đã dùng để rút gọn.
+4. Mô hình chi phí: bit, từ máy, phép so sánh hay I/O.
+5. Hàm thời gian và bộ nhớ theo các tham số đó.
+6. Nếu cần, mối quan hệ giữa các tham số cấu trúc và tổng độ dài mã hóa.
+
+Ví dụ, thay vì viết “BFS chạy tuyến tính”, hãy viết: “Với đồ thị được lưu bằng danh sách kề, BFS thực hiện \(O(V+E)\) phép toán từ máy. Mỗi chỉ số đỉnh cần \(O(\log V)\) bit; kích thước biểu diễn theo bit phụ thuộc vào cách mã hóa danh sách và các trường tiêu đề.” Cách viết này cho biết rõ đại lượng nào đang được đếm và giả định nào làm cho phép phân tích đúng.
+
+## 10. Tự kiểm tra
+
+**Câu 1.** Một số nguyên dương \(x\) được nhập ở dạng nhị phân. Độ dài biểu diễn của nó tăng theo đại lượng nào?
+
+**Đáp án:** \(\Theta(\log x)\) bit. Vì vậy, một thuật toán chạy \(O(x)\) có thể là thời gian mũ theo độ dài biểu diễn.
+
+**Câu 2.** Một mảng có \(n\) số nguyên, mỗi số dùng đúng 64 bit. Kích thước phần dữ liệu là bao nhiêu?
+
+**Đáp án:** \(64n\) bit, tương đương \(8n\) byte, chưa tính tiêu đề và định dạng.
+
+**Câu 3.** Vì sao không thể chỉ dùng \(V\) để mô tả đầy đủ kích thước của một đồ thị?
+
+**Đáp án:** Số cạnh \(E\) và cách biểu diễn ảnh hưởng đáng kể đến lượng dữ liệu. Ma trận kề cần \(\Theta(V^2)\) ô, còn danh sách kề phụ thuộc vào \(V\) và \(E\).
+
+**Câu 4.** Một chuỗi nén có độ dài 100 byte nhưng giải nén thành một tỷ ký tự. Khi phân tích thuật toán, cần ghi nhận những kích thước nào?
+
+**Đáp án:** Cần phân biệt 100 byte của biểu diễn nén, một tỷ ký tự của dữ liệu sau giải nén và kích thước đầu ra nếu thuật toán tạo ra chuỗi đó. Chi phí giải nén, lưu trữ và xuất dữ liệu phụ thuộc vào từng kích thước.
+
+**Câu 5.** Khi nào có thể coi phép so sánh hai số nguyên là thời gian hằng số?
+
+**Đáp án:** Khi đã chọn mô hình như word-RAM và giả định mỗi số vừa trong một từ máy, đồng thời phép so sánh một từ được tính là hằng số. Trong mô hình bit hoặc với số nguyên nhiều từ, chi phí có thể tăng theo độ dài biểu diễn.
+
+---
+
+Kích thước đầu vào là nền tảng của mọi phân tích độ phức tạp. Luôn bắt đầu từ biểu diễn thực tế, đếm lượng thông tin cần lưu hoặc truyền, rồi mới chọn tham số và mô hình chi phí. Khi làm được điều đó, các kết luận về thời gian, bộ nhớ, cận dưới và khả năng mở rộng sẽ có cơ sở rõ ràng.

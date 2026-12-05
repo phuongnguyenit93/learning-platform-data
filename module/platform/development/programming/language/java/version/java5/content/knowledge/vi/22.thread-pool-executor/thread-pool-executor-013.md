@@ -1,407 +1,635 @@
 # Chỉ số số luồng, số tác vụ hoạt động và hàng đợi
 
-## 1. Ba con số mô tả ba phần khác nhau
+## 1. Vì sao cần quan sát ThreadPoolExecutor?
 
-Một bộ luồng có 8 luồng, 8 tác vụ hoạt động và hàng đợi rỗng. Hệ thống có đang rảnh không? Không thể kết luận chỉ từ hàng đợi rỗng: cả 8 tác vụ có thể đang chờ phản hồi cơ sở dữ liệu.
+Một `ThreadPoolExecutor` có thể vẫn đang nhận request nhưng đã gần bão hòa: tất cả worker đều bận, queue tăng liên tục và task mới bắt đầu chờ lâu. Nếu chỉ nhìn số thread hoặc CPU, đội vận hành có thể không biết tác vụ đang bị nghẽn ở pool, ở database hay ở dịch vụ phụ thuộc.
 
-Một bộ khác có 8 luồng nhưng chỉ 1 tác vụ hoạt động. Điều đó cũng chưa chứng minh cấu hình sai; có thể nguồn công việc hiện ít.
+`ThreadPoolExecutor` cung cấp các phương thức quan sát như:
 
-Khi quan sát `ThreadPoolExecutor`, cần phân biệt:
+- `getPoolSize()`: số worker hiện có trong pool.
+- `getActiveCount()`: ước lượng số worker đang thực thi task.
+- `getLargestPoolSize()`: số worker lớn nhất từng tồn tại đồng thời.
+- `getTaskCount()`: ước lượng tổng số task đã được lập lịch thực thi.
+- `getCompletedTaskCount()`: ước lượng tổng số task đã hoàn tất.
+- `getQueue().size()`: số task đang chờ trong hàng đợi.
 
-- **Số luồng hiện có:** tài nguyên luồng đang tồn tại trong bộ.
-- **Số luồng đang thực hiện tác vụ:** luồng được bộ thực thi coi là bận xử lý công việc.
-- **Số phần tử trong hàng đợi:** công việc chưa được luồng lấy ra theo cơ chế queue.
+Các giá trị này hữu ích để giám sát và chẩn đoán, nhưng phần lớn là **ước lượng tại thời điểm đọc**, không phải một snapshot atomic của toàn bộ pool. Cần kết hợp nhiều chỉ số và metric do ứng dụng tự ghi để hiểu đúng trạng thái.
 
-Các chỉ số giúp chẩn đoán khi đặt cùng cấu hình, vòng đời, tốc độ công việc và độ trễ. Chúng không phải các điều kiện nguyên tử để tự quyết định một lần gửi chắc chắn được tiếp nhận.
+Bài này giải thích cách đọc số worker, task đang hoạt động, backlog và rejection; cách xây dựng metric; các cảnh báo phù hợp; và những sai lầm thường gặp khi diễn giải số liệu. Đây là API chuẩn có từ Java 5 và vẫn áp dụng trong Java hiện đại.
 
-Các ví dụ trong bài dùng Java 17+ và các API vẫn áp dụng trên Java hiện đại.
+## 2. Phân biệt worker, task đang chạy và task đang chờ
 
-## 2. Bảng đọc chỉ số
+Trước khi đọc metric, cần phân biệt ba đại lượng:
 
-| API | Loại số liệu | Ý nghĩa |
-| --- | --- | --- |
-| `getCorePoolSize()` | Cấu hình | Ngưỡng luồng core |
-| `getMaximumPoolSize()` | Cấu hình | Giới hạn trên số luồng của bộ |
-| `getPoolSize()` | Giá trị hiện tại | Số luồng hiện có |
-| `getActiveCount()` | Ước lượng hiện tại | Số luồng đang thực hiện tác vụ |
-| `getQueue().size()` | Giá trị queue quan sát | Số phần tử đang được lưu trong queue |
-| `getLargestPoolSize()` | Đỉnh lịch sử | Số luồng lớn nhất từng đồng thời có trong bộ |
-| `getCompletedTaskCount()` | Bộ đếm ước lượng tích lũy | Số tác vụ được các luồng của bộ thực thi hoàn tất |
-| `getTaskCount()` | Tổng ước lượng | Số tác vụ đã được lập lịch theo cách thống kê của bộ |
+| Khái niệm | Ý nghĩa | Ví dụ |
+|---|---|---|
+| Worker thread | Thread do pool quản lý | Pool có 8 worker |
+| Active worker | Worker đang thực thi task tại thời điểm quan sát | 6 worker đang bận |
+| Queued task | Task đã được nhận nhưng đang chờ worker lấy ra | 120 task đang chờ |
 
-Số liệu như active, completed và task count có hợp đồng **ước lượng**. Một lần gọi phương thức không tạo ảnh chụp đồng thời với tất cả phương thức còn lại. [Tài liệu chỉ số ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html#getActiveCount())
+`corePoolSize` và `maximumPoolSize` giới hạn worker; `workQueue` giữ task chờ. Chúng không phải cùng một loại số liệu.
 
-Nên đặt tên metric kèm đơn vị và phạm vi, chẳng hạn số luồng, số tác vụ, số phần tử chờ. Một nhãn chung “pool usage” dễ làm người đọc nhầm tỷ lệ luồng bận với CPU hoặc mức đầy bộ nhớ.
+Ví dụ pool có 8 worker và queue chứa 120 task:
 
-## 3. poolSize khác core/max
+- Có thể cả 8 worker đang chạy task, 120 task khác đang chờ.
+- Có thể chỉ 2 worker đang chạy và 6 worker đang idle, trong khi queue còn task nếu trạng thái đang thay đổi hoặc worker chưa lấy task.
+- `getPoolSize()` không phải số task đã nhận.
+- `getActiveCount()` không phải số task đang chờ.
+- `getQueue().size()` không bao gồm task đang chạy.
 
-Nếu core bằng 4, max bằng 16 nhưng chưa gửi công việc, poolSize có thể bằng 0 vì mặc định luồng được tạo khi cần. Có thể dùng prestart để khởi tạo sớm khi đó là yêu cầu của ứng dụng.
-
-Nếu đã đạt core và hàng đợi tiếp tục nhận được công việc, bộ thực thi có thể không tạo thêm luồng tới max. Vì vậy:
+Sơ đồ:
 
 ```text
-poolSize thấp hơn max
-không tự chứng minh
-bộ luồng còn khả năng xử lý ngay mọi tác vụ mới
+Task đã được submit
+        |
+        v
+  +-------------------+
+  | ThreadPoolExecutor|
+  +-------------------+
+       |         |
+       v         v
+   Workers     Work queue
+   8 threads   120 tasks
+       |
+       +-- active workers: 6 (ước lượng)
+       +-- idle workers:   2 (ước lượng)
 ```
 
-Phải xét loại queue, số phần tử chờ và quan hệ core/max. Với hàng đợi không đặt giới hạn nhỏ theo cấu hình, việc chờ có thể tích tụ mà poolSize vẫn ở core.
+Nếu chỉ theo dõi một metric, rất dễ nhầm pool còn worker rảnh với pool có backlog, hoặc nhầm queue rỗng với hệ thống không có task đang chạy.
 
-Sau khi bộ thực thi kết thúc, poolSize về 0 nhưng largestPoolSize có thể vẫn giữ đỉnh trước đó. Hai chỉ số có mục đích khác nhau: một mô tả hiện tại, một lưu lịch sử.
+## 3. getPoolSize(): số worker hiện có
 
-Không dùng largestPoolSize làm số luồng đang bận; nó không giảm mỗi khi tải giảm.
-
-## 4. Active không phải CPU đang chạy
-
-Một luồng làm việc đang thực hiện tác vụ có thể:
-
-- Tính toán trên CPU.
-- Chờ một khóa.
-- Chờ dữ liệu mạng hoặc cơ sở dữ liệu.
-- Chờ một chốt đồng bộ do tác vụ gọi.
-- Chạy mã dọn dẹp hoặc ngữ cảnh thực thi liên quan.
-
-Từ góc nhìn bộ thực thi, luồng vẫn chưa sẵn sàng nhận tác vụ tiếp theo. Do đó, active có thể cao trong lúc CPU thấp.
-
-Ngược lại, số luồng hoạt động ít không chứng minh CPU thấp: một số tác vụ tính toán có thể đã dùng hết phần CPU khả dụng cho tiến trình.
-
-`getActiveCount()` cũng không đếm toàn bộ tác vụ trên mọi luồng của ứng dụng. Nếu CallerRunsPolicy chạy công việc trên luồng gửi, công việc đó không trở thành một luồng làm việc mới của bộ. Cần số đo nghiệp vụ riêng để biết đầy đủ công việc đang thực hiện.
-
-Không dùng tỷ lệ `active / max` như một chỉ số CPU. Nếu muốn dùng nó để quan sát mức chiếm vị trí trong bộ, hãy đặt tên và giải thích đúng phạm vi.
-
-## 5. Thí nghiệm ba mốc: chưa dùng, đang bận và đã kết thúc
-
-Chương trình tạo bộ hai luồng và queue hai phần tử:
-
-1. Chưa gửi công việc: chưa có luồng được tạo.
-2. Hai công việc bị giữ ở chốt, hai việc khác chờ.
-3. Mở chốt, đọc kết quả của cả bốn việc, shutdown và chờ kết thúc.
-
-Một công việc được nhận sẽ ném lỗi để thấy “completed” không chỉ đếm thành công.
-
-Tệp **PoolMetricsDemo.java**:
+`getPoolSize()` trả về số worker thread hiện có trong pool. Giá trị này bao gồm worker đang bận và worker đang idle; nó không bằng `getActiveCount()`.
 
 ```java
-import java.util.ArrayList;
-import java.util.List;
+int poolSize = executor.getPoolSize();
+System.out.println("workers = " + poolSize);
+```
+
+Cần đọc cùng cấu hình:
+
+- `corePoolSize` là ngưỡng worker cốt lõi.
+- `maximumPoolSize` là giới hạn trên worker.
+- `keepAliveTime` quyết định thời gian worker vượt core có thể idle trước khi bị thu hồi; nếu bật `allowCoreThreadTimeOut`, core worker cũng có thể bị thu hồi.
+- Worker thường được tạo theo nhu cầu, trừ khi pool prestart core thread.
+
+Ví dụ `core = 4`, `max = 12` không có nghĩa `getPoolSize()` luôn trả 4 hoặc 12. Giá trị có thể là 0 khi pool chưa tạo worker, tăng dần khi có task và giảm khi worker idle bị thu hồi.
+
+**Không dùng getPoolSize() làm chỉ số concurrency thực tế.** Muốn biết mức sử dụng worker, xem thêm `getActiveCount()`.
+
+## 4. getActiveCount(): ước lượng worker đang thực thi task
+
+`getActiveCount()` trả về **ước lượng** số thread đang chủ động thực thi task. Nó hữu ích để theo dõi mức độ bận của pool:
+
+```java
+int active = executor.getActiveCount();
+int poolSize = executor.getPoolSize();
+
+System.out.println("active=" + active + ", pool=" + poolSize);
+```
+
+Một chỉ số tham khảo là tỷ lệ active:
+
+```text
+activeRatio = activeCount / poolSize
+```
+
+Chỉ tính khi `poolSize > 0`. Tỷ lệ gần 1 trong thời gian dài có thể cho thấy worker luôn bận; nhưng chưa đủ để kết luận pool thiếu worker. Task có thể đang chờ I/O, hoặc downstream đang chậm. Tăng worker khi database đã quá tải có thể làm tình trạng xấu hơn.
+
+`getActiveCount()` không phải bộ đếm chính xác để điều khiển logic nghiệp vụ. Khi task bắt đầu/kết thúc đồng thời với lúc đọc, giá trị có thể thay đổi ngay; hãy xem nó như một gauge quan sát.
+
+## 5. getLargestPoolSize(): đỉnh worker đã sử dụng
+
+`getLargestPoolSize()` trả về số worker lớn nhất từng tồn tại đồng thời kể từ khi pool được tạo (hoặc từ lần reset thống kê nếu implementation cung cấp thao tác tương ứng; ThreadPoolExecutor chuẩn không có reset metric này).
+
+```java
+int current = executor.getPoolSize();
+int peak = executor.getLargestPoolSize();
+
+System.out.println("current workers = " + current);
+System.out.println("peak workers = " + peak);
+```
+
+Ví dụ:
+
+- `maximumPoolSize = 16`.
+- Tải burst từng làm pool tăng tới 14 worker.
+- Tải giảm, worker vượt core bị thu hồi và hiện chỉ còn 4.
+- `getPoolSize()` có thể trả 4; `getLargestPoolSize()` vẫn cho biết đỉnh 14.
+
+Metric này hữu ích để biết cấu hình maximum đã từng được sử dụng đến mức nào. Nếu peak luôn bằng core, có thể queue đủ lớn để pool chưa cần mở rộng; hoặc tải chưa từng vượt core. Không nên tự động tăng/giảm maximum chỉ dựa trên một con số peak mà thiếu latency, queue và rejection.
+
+## 6. getTaskCount() và getCompletedTaskCount()
+
+`getTaskCount()` trả về ước lượng tổng số task đã được lập lịch thực thi; `getCompletedTaskCount()` trả về ước lượng tổng số task đã hoàn tất thực thi.
+
+```java
+long scheduled = executor.getTaskCount();
+long completed = executor.getCompletedTaskCount();
+
+System.out.println("scheduled estimate = " + scheduled);
+System.out.println("completed estimate = " + completed);
+```
+
+Hai số này có thể dùng để quan sát xu hướng:
+
+- `getTaskCount()` tăng nhanh cho thấy pool nhận nhiều task.
+- `getCompletedTaskCount()` tăng chậm hơn trong cùng khoảng thời gian có thể báo hiệu task xử lý chậm hoặc pool bị nghẽn.
+- Hiệu số `taskCount - completedTaskCount` chỉ là **ước lượng số task chưa hoàn tất**, không phải số queue chính xác hay snapshot số task đang chạy.
+
+Hiệu số có thể bao gồm cả task đang chạy và task đang chờ; nó còn chịu ảnh hưởng của cách executor đếm task được submit, bị hủy hoặc hoàn tất. Dùng `getQueue().size()` để quan sát backlog chờ, và `getActiveCount()` để quan sát worker bận.
+
+Để đo throughput, nên lấy delta giữa hai lần đọc `completedTaskCount` cách nhau một khoảng thời gian:
+
+```text
+completedPerSecond ≈
+    (completedCountNow - completedCountBefore) / elapsedSeconds
+```
+
+Đây là throughput hoàn tất task của pool trong khoảng đo, không phải throughput nghiệp vụ thành công. Task kết thúc bằng exception hoặc bị hủy cũng có thể được tính vào số task hoàn tất theo semantics executor; nếu cần số thành công, phải tự ghi metric kết quả.
+
+## 7. Queue size và remaining capacity
+
+`ThreadPoolExecutor` cung cấp queue qua `getQueue()`:
+
+```java
+int queued = executor.getQueue().size();
+int remaining = executor.getQueue().remainingCapacity();
+
+System.out.println("queued = " + queued);
+System.out.println("remaining = " + remaining);
+```
+
+Hai giá trị này hữu ích với queue bounded như `ArrayBlockingQueue` hoặc `LinkedBlockingQueue(capacity)`.
+
+Với queue có capacity hữu hạn `Q`, có thể ước lượng mức sử dụng:
+
+```text
+queueUtilization = queued / (queued + remainingCapacity)
+```
+
+Ví dụ queue capacity 200, đang có 150 task và còn 50 chỗ:
+
+```text
+queueUtilization = 150 / (150 + 50) = 75%
+```
+
+Cần phân biệt:
+
+- `size()` là số task đang chờ, không bao gồm task active.
+- `remainingCapacity()` là sức chứa còn lại theo hợp đồng queue.
+- Với `LinkedBlockingQueue` không truyền capacity, remaining capacity rất lớn theo cấu hình; tỷ lệ có thể không hữu ích cho vận hành.
+- Với `SynchronousQueue`, size và remaining capacity thường đều bằng 0 vì queue không lưu phần tử; không tính tỷ lệ utilization bằng phép chia này.
+- Các giá trị được đọc riêng rẽ nên có thể không cùng phản ánh một thời điểm chính xác nếu producer/consumer đang hoạt động.
+
+Với queue unbounded, theo dõi queue depth tuyệt đối và tốc độ tăng backlog thường hữu ích hơn một tỷ lệ phần trăm capacity không có ý nghĩa.
+
+## 8. Đọc các chỉ số cùng nhau
+
+Một metric riêng lẻ thường không đủ. Hãy đọc các chỉ số theo tổ hợp:
+
+| Quan sát | Khả năng cần kiểm tra |
+|---|---|
+| Active gần pool size, queue tăng liên tục | Worker bận và tốc độ đến lớn hơn tốc độ xử lý |
+| Active thấp, queue vẫn cao | Task có thể đang chờ worker được tạo, executor bị pause/shutdown, hoặc metric đang được đọc trong giai đoạn chuyển trạng thái |
+| Pool size gần maximum, queue đầy | Pool bão hòa; cần xem rejection và thời gian chờ |
+| Queue tăng nhưng completed/second ổn định | Tải vào có thể đang vượt throughput |
+| Queue thấp, active thấp, latency cao | Nghẽn có thể nằm ở request trước submit, downstream hoặc phần khác của ứng dụng |
+| Peak lớn nhưng current thấp | Pool từng mở rộng khi burst và đã thu hồi worker idle |
+| Rejection tăng | Hệ thống đang vượt khả năng nhận task hoặc đã shutdown |
+
+Sơ đồ chẩn đoán:
+
+```mermaid
+flowchart TD
+    A["Quan sát pool metrics"] --> B{"Queue tăng liên tục?"}
+    B -->|"Có"| C{"Active gần pool size?"}
+    C -->|"Có"| D["Kiểm tra throughput, task duration và downstream"]
+    C -->|"Không"| E["Kiểm tra lifecycle, worker creation và task blocking"]
+    B -->|"Không"| F{"Rejection tăng?"}
+    F -->|"Có"| G["Kiểm tra maximum, queue capacity và shutdown"]
+    F -->|"Không"| H["Đối chiếu latency và tải ở các tầng khác"]
+```
+
+Đây là hướng điều tra, không phải quy tắc kết luận tự động. Cần đối chiếu metric theo cùng khoảng thời gian và theo từng executor riêng biệt.
+
+## 9. Rejection count không có sẵn trong ThreadPoolExecutor
+
+`ThreadPoolExecutor` không cung cấp một getter chuẩn như `getRejectedTaskCount()`. Nếu muốn đo số lần rejection, ứng dụng cần bọc `RejectedExecutionHandler` hoặc ghi nhận tại tầng gọi submit.
+
+Ví dụ với `AbortPolicy`:
+
+```java
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+final AtomicLong rejectedCount = new AtomicLong();
+
+RejectedExecutionHandler countingAbort = new RejectedExecutionHandler() {
+    @Override
+    public void rejectedExecution(
+            Runnable task, ThreadPoolExecutor executor) {
+        rejectedCount.incrementAndGet();
+        throw new RejectedExecutionException(
+                "Executor saturated or shut down");
+    }
+};
+
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        4, 8, 30, TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(100),
+        countingAbort
+);
+```
+
+`rejectedCount` là bộ đếm số lần handler này được gọi. Với handler tự viết, cần phân biệt:
+
+- **Rejection event:** executor gọi handler.
+- **Task bị bỏ:** handler không chạy task và cũng không chuyển nó đi nơi khác.
+- **Caller-runs:** handler chạy task ngay trên thread gọi; task không bị mất nhưng có thể làm chậm producer.
+- **Task được retry:** tầng ứng dụng có thể gửi lại task, làm tổng số submission khác số công việc nghiệp vụ.
+
+Nếu dùng `CallerRunsPolicy` hoặc handler discard, đừng đặt tên counter là “lost tasks” khi chưa đo đúng số task thực sự bị mất. Đặt tên theo semantics như `rejectionHandlerCalls` hoặc `callerRunsCount` để tránh hiểu nhầm.
+
+## 10. Đo task duration bằng beforeExecute và afterExecute
+
+`ThreadPoolExecutor` có các hook protected:
+
+- `beforeExecute(Thread, Runnable)` chạy ngay trước khi worker gọi task.
+- `afterExecute(Runnable, Throwable)` chạy sau khi task kết thúc.
+- `terminated()` chạy khi executor đã kết thúc hoàn toàn.
+
+Có thể subclass để đo thời gian thực thi:
+
+```java
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+class MeasuredThreadPool extends ThreadPoolExecutor {
+    private final ThreadLocal<Long> startedAt = new ThreadLocal<Long>();
+    private final AtomicLong completedRuntimeNanos = new AtomicLong();
+    private final AtomicLong measuredTasks = new AtomicLong();
+
+    MeasuredThreadPool() {
+        super(4, 8, 30, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<Runnable>(100));
+    }
+
+    @Override
+    protected void beforeExecute(Thread thread, Runnable task) {
+        super.beforeExecute(thread, task);
+        startedAt.set(System.nanoTime());
+    }
+
+    @Override
+    protected void afterExecute(Runnable task, Throwable failure) {
+        try {
+            Long start = startedAt.get();
+            if (start != null) {
+                long elapsed = System.nanoTime() - start;
+                completedRuntimeNanos.addAndGet(elapsed);
+                measuredTasks.incrementAndGet();
+            }
+        } finally {
+            startedAt.remove();
+            super.afterExecute(task, failure);
+        }
+    }
+
+    long getMeasuredTasks() {
+        return measuredTasks.get();
+    }
+
+    long getCompletedRuntimeNanos() {
+        return completedRuntimeNanos.get();
+    }
+}
+```
+
+Từ hai counter có thể tính runtime trung bình gần đúng:
+
+```java
+long count = pool.getMeasuredTasks();
+long totalNanos = pool.getCompletedRuntimeNanos();
+
+long averageNanos = count == 0 ? 0 : totalNanos / count;
+```
+
+Đây là ví dụ metric đơn giản. Trong hệ thống thật, nên ghi histogram để quan sát percentile như p50, p95, p99; average có thể che giấu một nhóm task rất chậm.
+
+Hook chạy trên đường thực thi worker. Không thực hiện thao tác chậm như gọi HTTP, ghi log đồng bộ nặng hoặc truy vấn database trong `beforeExecute`/`afterExecute` vì chính instrumentation có thể làm giảm throughput.
+
+## 11. Vì sao afterExecute có thể nhận failure = null dù task thất bại?
+
+Một điểm dễ bỏ sót: `submit(task)` thường bọc task vào `FutureTask`. `FutureTask.run()` bắt exception và lưu vào Future; vì thế `afterExecute(r, t)` có thể nhận `t == null` dù computation thất bại.
+
+Nếu muốn quan sát lỗi của task submit, có thể kiểm tra Future đã hoàn tất rồi lấy kết quả để phát hiện `ExecutionException`:
+
+```java
+@Override
+protected void afterExecute(Runnable task, Throwable failure) {
+    super.afterExecute(task, failure);
+
+    Throwable actualFailure = failure;
+
+    if (actualFailure == null
+            && task instanceof java.util.concurrent.Future<?>) {
+        java.util.concurrent.Future<?> future =
+                (java.util.concurrent.Future<?>) task;
+
+        if (future.isDone()) {
+            try {
+                future.get();
+            } catch (java.util.concurrent.CancellationException ex) {
+                // Ghi nhận cancellation riêng nếu cần.
+            } catch (java.util.concurrent.ExecutionException ex) {
+                actualFailure = ex.getCause();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    if (actualFailure != null) {
+        System.err.println("Task failed: " + actualFailure);
+    }
+}
+```
+
+Vì `isDone()` được kiểm tra trước, `get()` không phải chờ task hoàn tất trong trường hợp này. Tuy nhiên, hook vẫn cần xử lý cancellation và interruption; không được nuốt tín hiệu interrupt.
+
+Trong ứng dụng sản xuất, nên chuyển lỗi vào hệ thống metric/log có cấu trúc và tránh ghi thông tin nhạy cảm. Không nên giả định `Throwable failure` luôn chứa exception của mọi task được submit.
+
+## 12. Đo thời gian chờ trong queue khác thời gian thực thi
+
+`beforeExecute` bắt đầu khi worker sắp chạy task, vì vậy thời gian đo từ `beforeExecute` đến `afterExecute` là **execution duration**. Nó không bao gồm thời gian task đã nằm trong queue.
+
+Hai chỉ số cần tách:
+
+| Chỉ số | Định nghĩa | Điều nó phản ánh |
+|---|---|---|
+| Queue wait time | Từ lúc submit/accept đến lúc worker bắt đầu chạy | Mức backlog và độ trễ chờ worker |
+| Execution time | Từ lúc worker bắt đầu chạy đến khi task kết thúc | Thời gian xử lý task |
+| End-to-end latency | Từ lúc request bắt đầu đến khi kết quả trả về | Trải nghiệm tổng thể của caller |
+
+Muốn đo queue wait, cần gắn timestamp khi submit và đọc timestamp khi task bắt đầu. Có thể dùng wrapper task hoặc instrumentation tại tầng submit. Nếu bọc task, phải bảo toàn semantics của `Future`, cancellation, identity, exception và rejection; đừng làm mất khả năng hủy hoặc quản lý task chỉ để ghi metric.
+
+Dùng `System.nanoTime()` để đo khoảng thời gian, không dùng đồng hồ lịch `currentTimeMillis()` cho phép đo elapsed time cần ổn định.
+
+## 13. Queue depth không phải tổng số công việc chưa hoàn tất
+
+`getQueue().size()` chỉ đếm task đang chờ trong queue. Task đang chạy không nằm trong queue.
+
+Ví dụ:
+
+```text
+Pool:
+  8 worker
+  6 active tasks
+  2 idle workers
+  queue size = 120
+
+Tổng công việc được pool giữ có thể xấp xỉ:
+  active + queued = 6 + 120 = 126
+```
+
+Không nên dùng riêng queue size để kết luận tổng số công việc. Ngược lại, hiệu số `getTaskCount() - getCompletedTaskCount()` chỉ là ước lượng và có thể bao gồm cả active lẫn queued; nó không thay thế queue depth.
+
+Với bounded queue capacity `Q`, tỷ lệ sử dụng:
+
+```text
+queue utilization = queue size / Q
+```
+
+chỉ có ý nghĩa khi queue thực sự có capacity hữu hạn và các giá trị được đọc đủ gần nhau. Với `SynchronousQueue`, queue không lưu task nên queue size luôn bằng 0; metric này không phản ánh số task đang chờ ở tầng submit.
+
+## 14. Chỉ số nào nên đưa vào dashboard?
+
+Một dashboard tối thiểu cho mỗi executor nên có các nhóm sau:
+
+| Nhóm | Metric | Loại |
+|---|---|---|
+| Worker | pool size, active count, largest pool size | Gauge |
+| Queue | queue depth, remaining capacity, utilization nếu bounded | Gauge |
+| Throughput | completed task delta mỗi giây | Rate/counter |
+| Task latency | queue wait p50/p95/p99, execution p50/p95/p99 | Histogram |
+| Quá tải | rejection handler calls, caller-runs, discard nếu có | Counter |
+| Lỗi | task failures, cancellations, timeouts | Counter |
+| Lifecycle | shutdown, terminating, terminated | State/gauge |
+
+Nên gắn nhãn theo tên executor có cardinality hữu hạn như `reportExecutor`, `ioExecutor`, `cpuExecutor`. Tránh dùng request ID, user ID hoặc task ID làm metric label vì có thể tạo cardinality quá lớn.
+
+Các metric của pool cần được đối chiếu với:
+
+- CPU utilization và load.
+- GC pause và heap usage.
+- Connection pool của database.
+- HTTP client connection pool.
+- Latency và error rate của downstream.
+- Request rate ở đầu vào.
+
+Nếu active cao và queue tăng, nhưng database connection pool cũng cạn và query latency tăng, nguyên nhân có thể nằm ở database; tăng thread pool có thể chỉ làm thêm request chờ connection.
+
+## 15. Cảnh báo theo xu hướng, không chỉ theo ngưỡng tức thời
+
+Một số quy tắc cảnh báo có thể dùng làm điểm khởi đầu:
+
+- Queue depth tăng liên tục trong vài phút.
+- Queue utilization của bounded queue vượt ngưỡng cao trong thời gian đủ dài.
+- Active count gần pool size và execution latency tăng.
+- Rejection rate lớn hơn 0 trong khi dịch vụ kỳ vọng không từ chối.
+- Queue wait p95 vượt SLA.
+- Completed throughput giảm trong khi incoming request rate không giảm.
+- Pool size thường xuyên chạm maximum.
+
+Không đặt cảnh báo chỉ vì `activeCount == poolSize` tại một thời điểm ngắn; pool có thể bận hoàn toàn trong burst bình thường. Hãy dùng cửa sổ thời gian, tỷ lệ và xu hướng để giảm cảnh báo giả.
+
+Ví dụ metric:
+
+```text
+queue_utilization > 0.85 for 2 minutes
+AND active_ratio > 0.90
+AND queue_wait_p95 > target
+```
+
+Đây chỉ là điều kiện minh họa. Ngưỡng thật phải dựa trên SLO, đặc điểm workload và năng lực downstream.
+
+## 16. Instrumentation bằng ThreadPoolExecutor: một mẫu cấu hình
+
+Có thể tạo executor có tên và rejection counter riêng:
+
+```java
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
-public class PoolMetricsDemo {
-    private static void printMetrics(String label, ThreadPoolExecutor pool) {
-        System.out.println(label
-                + ": pool=" + pool.getPoolSize()
-                + ", active=" + pool.getActiveCount()
-                + ", queued=" + pool.getQueue().size()
-                + ", completed=" + pool.getCompletedTaskCount()
-                + ", total=" + pool.getTaskCount()
-                + ", largest=" + pool.getLargestPoolSize());
+public final class ReportPoolFactory {
+    private final AtomicInteger threadNumber = new AtomicInteger();
+    private final AtomicLong rejected = new AtomicLong();
+
+    public ThreadPoolExecutor create() {
+        ThreadFactory namedFactory = new ThreadFactory() {
+            @Override
+            public Thread newThread(Runnable task) {
+                return new Thread(
+                        task,
+                        "report-worker-" + threadNumber.incrementAndGet());
+            }
+        };
+
+        RejectedExecutionHandler countingAbort =
+                new RejectedExecutionHandler() {
+                    @Override
+                    public void rejectedExecution(
+                            Runnable task, ThreadPoolExecutor pool) {
+                        rejected.incrementAndGet();
+                        throw new RejectedExecutionException(
+                                "Report pool overloaded");
+                    }
+                };
+
+        return new ThreadPoolExecutor(
+                4,
+                8,
+                30,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<Runnable>(200),
+                namedFactory,
+                countingAbort
+        );
     }
 
-    public static void main(String[] args) throws Exception {
-        AtomicInteger rejected = new AtomicInteger();
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(
-                2, 2, 0, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<Runnable>(2),
-                (task, executor) -> {
-                    rejected.incrementAndGet();
-                    throw new RejectedExecutionException("No capacity");
-                });
-
-        CountDownLatch started = new CountDownLatch(2);
-        CountDownLatch release = new CountDownLatch(1);
-        List<Future<Integer>> futures = new ArrayList<>();
-
-        try {
-            printMetrics("new", pool);
-
-            for (int i = 0; i < 2; i++) {
-                futures.add(pool.submit(() -> {
-                    started.countDown();
-                    release.await();
-                    return 1;
-                }));
-            }
-            if (!started.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Workers did not start");
-            }
-
-            futures.add(pool.submit(() -> 3));
-            futures.add(pool.submit(() -> {
-                throw new IllegalArgumentException("Bad report input");
-            }));
-
-            try {
-                pool.submit(() -> 5);
-            } catch (RejectedExecutionException ex) {
-                System.out.println("fifth=rejected");
-            }
-
-            printMetrics("held", pool);
-            System.out.println("rejected=" + rejected.get());
-
-            release.countDown();
-
-            int success = 0;
-            int failure = 0;
-            for (Future<Integer> future : futures) {
-                try {
-                    future.get();
-                    success++;
-                } catch (ExecutionException ex) {
-                    failure++;
-                }
-            }
-
-            pool.shutdown();
-            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Executor did not terminate");
-            }
-
-            printMetrics("terminated", pool);
-            System.out.println("businessSuccess=" + success);
-            System.out.println("businessFailure=" + failure);
-        } finally {
-            release.countDown();
-            pool.shutdownNow();
-        }
+    public long getRejectedCount() {
+        return rejected.get();
     }
 }
 ```
 
-Chạy:
-
-```shell
-javac --release 17 PoolMetricsDemo.java
-java PoolMetricsDemo
-```
-
-Stdout với bộ thực thi chuẩn ở những mốc được giữ ổn định của thí nghiệm:
-
-```text
-new: pool=0, active=0, queued=0, completed=0, total=0, largest=0
-fifth=rejected
-held: pool=2, active=2, queued=2, completed=0, total=4, largest=2
-rejected=1
-terminated: pool=0, active=0, queued=0, completed=4, total=4, largest=2
-businessSuccess=3
-businessFailure=1
-```
-
-Các chốt làm hai tác vụ đầu chưa thể hoàn tất trước mốc held. Chúng đang chờ chốt nhưng vẫn được tính active: đây là bằng chứng active không đồng nghĩa dùng CPU liên tục.
-
-Mốc cuối được chụp sau khi `awaitTermination` xác nhận kết thúc. Nếu chỉ gọi get trên Future cuối rồi lập tức đọc completed count, luồng làm việc có thể chưa đi hết phần cập nhật thống kê của bộ thực thi. Vì vậy chương trình dùng một mốc kết thúc rõ hơn.
-
-Thí nghiệm tạo các khoảng không có tác vụ đến/đi để dễ quan sát. Nó không thay đổi hợp đồng ước lượng của API thành một bảo đảm ảnh chụp nguyên tử trong môi trường có tải liên tục.
-
-## 6. Completed không phải số tác vụ thành công
-
-Trong ví dụ, completed bằng 4 nhưng businessSuccess bằng 3. Công việc lỗi cũng đã đi qua phần thực thi và kết thúc.
-
-Để biết kết quả nghiệp vụ, cần theo dõi riêng:
-
-- Thành công.
-- Thất bại.
-- Bị hủy.
-- Chưa được tiếp nhận.
-- Kết quả một phần nếu hợp đồng có trạng thái đó.
-
-Không suy ra số lỗi bằng `total - completed - active - queued`. Các số đọc ở thời điểm khác nhau, có tính ước lượng và chịu ảnh hưởng của cơ chế bao/hủy/dọn tác vụ. Đây không phải phương trình kế toán nghiệp vụ.
-
-Tác vụ bị từ chối và chưa được chạy bởi bộ luồng không trở thành một thành công hay thất bại thực thi trong completed count của ví dụ. Vì vậy chương trình có bộ đếm rejected riêng.
-
-Nếu dùng CallerRunsPolicy hoặc handler tùy chỉnh chạy tác vụ ngoài các luồng của bộ, đừng giả định completed count của bộ sẽ bao phủ những công việc đó.
-
-Nếu dùng hook `afterExecute` để ghi lỗi, tác vụ submit thường đã giữ ngoại lệ trong Future; tham số Throwable của hook không tự thể hiện mọi lỗi nghiệp vụ. Cần quan sát đúng kênh kết quả. [Tài liệu ThreadPoolExecutor.afterExecute](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html#afterExecute(java.lang.Runnable,java.lang.Throwable))
-
-## 7. Queue size chỉ có ý nghĩa khi biết loại queue
-
-Với ArrayBlockingQueue, size mô tả số phần tử đang lưu chờ. Với SynchronousQueue, size luôn bằng 0 vì nó là điểm chuyển giao trực tiếp, không có vùng đệm nội bộ.
-
-Do đó:
-
-```text
-queued = 0
-không suy ra
-có khả năng nhận thêm công việc
-```
-
-### Thí nghiệm hàng đợi rỗng nhưng vẫn từ chối
-
-Tệp **EmptyQueueBusyDemo.java**:
+Một hàm lấy snapshot để export metric:
 
 ```java
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
+final class PoolSnapshot {
+    final int poolSize;
+    final int activeCount;
+    final int largestPoolSize;
+    final int queueSize;
+    final int remainingCapacity;
+    final long taskCount;
+    final long completedTaskCount;
+    final long rejectedCount;
 
-public class EmptyQueueBusyDemo {
-    public static void main(String[] args) throws Exception {
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(
-                1, 1, 0, TimeUnit.SECONDS,
-                new SynchronousQueue<Runnable>(),
-                new ThreadPoolExecutor.AbortPolicy());
-
-        CountDownLatch started = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-
-        try {
-            Future<?> first = pool.submit(() -> {
-                started.countDown();
-                release.await();
-                return null;
-            });
-
-            if (!started.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Task did not start");
-            }
-
-            System.out.println("queued=" + pool.getQueue().size());
-            System.out.println("active=" + pool.getActiveCount());
-            System.out.println("pool=" + pool.getPoolSize());
-
-            try {
-                pool.submit(() -> 2);
-            } catch (RejectedExecutionException ex) {
-                System.out.println("nextTask=rejected");
-            }
-
-            release.countDown();
-            first.get();
-        } finally {
-            release.countDown();
-            pool.shutdownNow();
-            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Executor did not terminate");
-            }
-        }
+    PoolSnapshot(ThreadPoolExecutor pool, long rejected) {
+        this.poolSize = pool.getPoolSize();
+        this.activeCount = pool.getActiveCount();
+        this.largestPoolSize = pool.getLargestPoolSize();
+        this.queueSize = pool.getQueue().size();
+        this.remainingCapacity = pool.getQueue().remainingCapacity();
+        this.taskCount = pool.getTaskCount();
+        this.completedTaskCount = pool.getCompletedTaskCount();
+        this.rejectedCount = rejected;
     }
 }
 ```
 
-Chạy:
+Snapshot này thuận tiện để log/debug, nhưng các field được đọc lần lượt nên **không phải trạng thái đồng nhất tại cùng một thời điểm**. Dashboard nên export từng metric độc lập và hiểu chúng là giá trị quan sát gần thời điểm lấy mẫu.
 
-```shell
-javac --release 17 EmptyQueueBusyDemo.java
-java EmptyQueueBusyDemo
+## 17. Các trạng thái lifecycle cần theo dõi
+
+Ngoài worker và queue, cần biết executor còn nhận task hay không:
+
+```java
+boolean shutdown = executor.isShutdown();
+boolean terminating = executor.isTerminating();
+boolean terminated = executor.isTerminated();
 ```
 
-Stdout:
+- `isShutdown()` trả true sau khi `shutdown()` hoặc `shutdownNow()` đã được gọi.
+- `isTerminating()` cho biết executor đã shutdown nhưng chưa hoàn tất termination.
+- `isTerminated()` trả true khi mọi task đã hoàn tất sau shutdown.
 
-```text
-queued=0
-active=1
-pool=1
-nextTask=rejected
-```
+Nếu queue còn task nhưng `isShutdown()` là true, task mới sẽ bị từ chối. Nếu hệ thống có metric queue depth cao trong lúc executor đang shutdown, cần kiểm tra quy trình drain task và thời hạn shutdown.
 
-Luồng duy nhất đang bận và không còn khả năng tạo thêm. SynchronousQueue không giữ tác vụ chờ, nên lần gửi tiếp bị từ chối dù size bằng 0. [Tài liệu SynchronousQueue.size](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/SynchronousQueue.html#size())
+Không dùng `getPoolSize() == 0` để kết luận executor đã shutdown; một executor chưa từng nhận task cũng có thể có pool size bằng 0 nhưng vẫn nhận task mới.
 
-Với hàng đợi lớn không có giới hạn nhỏ theo cấu hình, size tăng có thể che giấu việc poolSize không mở rộng vượt core. Với các phần tử bao đã hủy nhưng còn ở queue, size cũng chưa chắc bằng số công việc còn giá trị nghiệp vụ.
+## 18. Pitfalls khi dùng getQueue() và các getter
 
-## 8. Một tập số đọc không phải một ảnh chụp nguyên tử
+`getQueue()` được cung cấp chủ yếu để quan sát và gỡ lỗi. Tránh dùng queue nội bộ như API quản lý nghiệp vụ:
 
-Hàm printMetrics gọi nhiều phương thức lần lượt:
+- Không tự thêm task vào queue để “bỏ qua” `execute`; việc đó có thể phá quy tắc tạo worker và kiểm tra trạng thái.
+- Không xóa task tùy tiện nếu không phối hợp với lifecycle/Future.
+- Không dùng queue size làm điều kiện check-then-act để quyết định chắc chắn còn chỗ; queue có thể thay đổi ngay sau khi đọc.
+- Không giả định snapshot gồm pool size, active count và queue size là atomic.
+- Không gọi getter trong vòng lặp quá dày tới mức metric collection tự tạo overhead đáng kể.
 
-```text
-đọc poolSize
-    -> tác vụ có thể kết thúc
-đọc active
-    -> nguồn khác có thể gửi thêm
-đọc queue size
-    -> một luồng có thể lấy việc khỏi queue
-```
+Nếu cần giới hạn số task được nhận, hãy cấu hình bounded queue và rejection policy; nếu cần hủy task, dùng Future/cancellation hoặc API quản lý task được thiết kế rõ.
 
-Ngay cả khi gói các giá trị vào một record, những lần đọc bên trong vẫn không tự xảy ra cùng thời điểm.
+## 19. Bài thực hành
 
-Hệ quả:
+**Bối cảnh:** Một dịch vụ tạo báo cáo dùng pool có core 4, maximum 8 và queue capacity 100. Cần xây dashboard để biết khi nào pool bão hòa.
 
-- Không báo lỗi dữ liệu chỉ vì một đẳng thức tự suy đoán không khớp.
-- Không dùng kiểm tra queue còn chỗ làm khóa tiếp nhận.
-- Không tự điều phối công việc bằng cách đếm active rồi chèn trực tiếp vào queue.
-- Nếu cần quyết định tiếp nhận, dùng API gửi việc và xử lý chính sách từ chối.
+### Bài A — Đọc worker và queue
 
-Khóa riêng của ứng dụng quanh hàm đọc cũng không đóng băng các luồng làm việc, trừ khi mọi đường thay đổi đều thực sự tuân theo cùng giao thức đó. Chỉ thêm synchronized vào phương thức đo không tạo ảnh chụp nguyên tử của bộ thực thi.
+1. Tạo `ThreadPoolExecutor` với cấu hình trên.
+2. Dùng `CountDownLatch` giữ task đang chạy.
+3. Gửi lần lượt 4, 20 rồi 120 task.
+4. Quan sát `getPoolSize`, `getActiveCount`, `getLargestPoolSize` và `getQueue().size()`.
+5. Giải thích vì sao pool size và active count không phải cùng một số.
 
-## 9. Bộ đếm tích lũy khác tốc độ
+### Bài B — Tính throughput và backlog
 
-Completed count là số tích lũy trong vòng đời instance, không phải “tác vụ/giây”.
+1. Lấy `getCompletedTaskCount()` ở hai thời điểm cách nhau 10 giây.
+2. Tính delta/10 để ước lượng completed task mỗi giây.
+3. So sánh với tốc độ submit và queue depth.
+4. Giải thích vì sao completed count không đồng nghĩa số task thành công nghiệp vụ.
 
-Một cách ước lượng thông lượng quan sát:
+### Bài C — Đếm rejection
 
-```text
-số hoàn tất tăng trong khoảng đo
---------------------------------
-thời gian đã trôi qua trong khoảng đo
-```
+1. Dùng custom `RejectedExecutionHandler` đếm lần bị gọi.
+2. Bão hòa queue và maximum worker.
+3. Xác minh counter tăng.
+4. Thử `CallerRunsPolicy` và giải thích vì sao handler invocation không đồng nghĩa task bị mất.
 
-Ví dụ số đếm tăng từ 100 lên 160 trong hai giây thì mức tăng trung bình là 30 tác vụ/giây. Đây chỉ là ví dụ số học, không phải kết quả đo hiệu năng của hai chương trình.
+### Bài D — Đo execution duration
 
-Khi thay instance bộ thực thi hoặc khởi động lại ứng dụng, bộ đếm có vòng đời mới. Hệ thống quan sát phải xử lý việc reset, không diễn giải một mức giảm bộ đếm thành thông lượng âm.
+Subclass `ThreadPoolExecutor`, ghi timestamp trong `beforeExecute` và tính elapsed trong `afterExecute`. Xuất tổng duration và số task đo được. Nêu giới hạn của average và đề xuất histogram percentile.
 
-Cần đo riêng tốc độ thành công nếu đó là thứ nghiệp vụ quan tâm. Thông lượng kết thúc cao có thể đi cùng tỷ lệ lỗi cao.
+### Bài E — Phân biệt queue wait và execution time
 
-## 10. Đọc theo tổ hợp và theo thời gian
+Thiết kế wrapper task ghi `submittedAt` lúc submit và `startedAt` lúc worker chạy. Tính queue wait và execution time. Giải thích vì sao `beforeExecute` đơn lẻ không thể biết chính xác thời điểm task được submit nếu không có instrumentation bổ sung.
 
-| Quan sát lặp lại | Hướng điều tra |
-| --- | --- |
-| Active gần số luồng, queue tăng | Công việc đến nhanh hơn khả năng xử lý hoặc tác vụ bị giữ lâu |
-| Active cao, CPU thấp | I/O, khóa, kết nối hoặc chờ công việc khác |
-| Queue tăng nhưng pool không tăng tới max | Chính sách ưu tiên queue sau core và loại queue |
-| Queue thấp, rejection cao | SynchronousQueue, shutdown hoặc giới hạn tiếp nhận khác |
-| Completed vẫn tăng, lỗi nghiệp vụ tăng | Khả năng kết thúc vẫn có nhưng kết quả không đạt yêu cầu |
-| Largest lớn nhưng hiện tại pool nhỏ | Đỉnh tải trước đó, thu hồi luồng hoặc vòng đời |
-| Active không giảm khi đang dừng | Tác vụ chưa kết thúc, không đáp ứng ngắt hoặc tài nguyên chặn |
+**Tiêu chí hoàn thành:** phân biệt đúng worker/active/queued, biết metric nào là estimate, tính throughput bằng delta, đo rejection bằng handler riêng, và không sử dụng snapshot metric như trạng thái atomic.
 
-Đây là các hướng kiểm tra, không phải chẩn đoán chắc chắn chỉ từ vài con số. Cần bổ sung độ trễ, log có mã tác vụ, thread dump và sức khỏe tài nguyên phụ thuộc khi có bằng chứng.
+## 20. Ghi nhớ trọng tâm
 
-Một lần lấy mẫu có thể bỏ lỡ đợt tải rất ngắn. Lấy mẫu liên tục quá dày cũng tạo chi phí. Chọn chu kỳ phù hợp với nhu cầu quan sát; giữ lịch sử thay vì chỉ nhìn giá trị hiện tại.
+- `getPoolSize()` là số worker hiện có; bao gồm worker idle và worker active.
+- `getActiveCount()` là ước lượng số worker đang thực thi task, không phải queue depth.
+- `getLargestPoolSize()` cho biết đỉnh worker từng sử dụng; không phải số worker hiện tại.
+- `getTaskCount()` và `getCompletedTaskCount()` là các ước lượng tổng task; hiệu số chỉ gần đúng số task chưa hoàn tất.
+- `getQueue().size()` chỉ đếm task chờ; không bao gồm task đang chạy. `remainingCapacity()` hữu ích với bounded queue.
+- ThreadPoolExecutor không có rejection counter chuẩn; muốn đo cần custom handler hoặc instrumentation ở tầng submit.
+- `beforeExecute`/`afterExecute` giúp đo execution time; queue wait cần timestamp từ lúc submit.
+- Task submit được bọc trong FutureTask nên `afterExecute` có thể nhận `Throwable == null` dù task thất bại; cần kiểm tra Future đã hoàn tất nếu muốn phát hiện lỗi.
+- Getter trả về giá trị quan sát trong lúc pool có thể thay đổi; đừng coi nhiều getter liên tiếp là một snapshot atomic.
+- Theo dõi queue depth, active workers, throughput, latency, rejection và downstream cùng nhau; cảnh báo theo xu hướng và SLO.
+- Dùng `getQueue()` để quan sát, không tự thêm/xóa task để điều khiển nghiệp vụ.
 
-## 11. Thiết kế số đo đủ dùng
+### Tài liệu tham khảo chuẩn
 
-Một bộ số đo thực dụng thường gồm:
-
-- Cấu hình core/max, loại queue và dung lượng có giới hạn nếu có.
-- Pool/active/queue hiện tại và largest.
-- Mức tăng completed theo thời gian.
-- Số lần từ chối phân biệt với lỗi tác vụ.
-- Độ trễ chờ queue và độ trễ thực thi.
-- Kết quả nghiệp vụ thành công/lỗi/hủy.
-
-ThreadPoolExecutor không tự cung cấp mọi phân phối thời gian chờ queue và thực thi. Nếu cần đo, có thể gắn mốc thời gian ở ranh giới gửi/bắt đầu/kết thúc hoặc tích hợp công cụ quan sát phù hợp.
-
-Phải xác định rõ phạm vi đo, đặc biệt khi tác vụ bị từ chối, chạy trên bên gửi, bị hủy trước khi chạy hoặc thực hiện công việc con. Không tạo số liệu chính xác giả bằng cách suy ra mọi trạng thái chỉ từ các getter.
-
-Đừng gắn một nhãn metric riêng cho từng mã yêu cầu nếu hệ thống đo không được thiết kế cho số lượng nhãn lớn. Tên vai trò bộ luồng ổn định giúp so sánh, còn định danh từng công việc thường phù hợp hơn trong log/truy vết.
-
-## 12. Tự đọc một bảng quan sát
-
-Bạn thấy:
-
-```text
-core=4, max=20
-pool=4, active=4
-queue tăng theo thời gian
-CPU ở mức thấp
-completed vẫn tăng chậm
-```
-
-Hãy đặt câu hỏi:
-
-1. Hàng đợi có đang tiếp tục nhận nên bộ luồng chưa mở rộng không?
-2. Tác vụ đang dùng CPU hay đang chờ I/O/khóa?
-3. Công việc chờ đã vượt thời hạn hữu ích chưa?
-4. Tài nguyên ngoài có cho phép tăng đồng thời không?
-5. Số lỗi và số từ chối biến động thế nào?
-6. Có thể giảm tải hoặc sửa tác vụ chậm trước khi tăng luồng không?
-
-Cách đọc này giữ đúng ý nghĩa của từng chỉ số: số luồng mô tả tài nguyên, active mô tả vị trí đang bận và queue mô tả phần việc được lưu chờ. Cần kết hợp chúng với kết quả và độ trễ để đánh giá sức khỏe xử lý.
+- [Java SE API — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
+- [Java SE API — ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html)
+- [Java SE API — BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html)
+- [Java SE API — RejectedExecutionHandler](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/RejectedExecutionHandler.html)
+- [Java SE API — ThreadFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadFactory.html)
+- [Java SE API — Future](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html)
+- [Java SE API — AtomicLong](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html)

@@ -1,254 +1,470 @@
 # Vai trò của phản ví dụ khi kiểm tra một lập luận
 
-Khi phân tích thuật toán, ta thường gặp những phát biểu có dạng “với mọi đầu vào hợp lệ, thuật toán luôn trả về kết quả đúng” hoặc “chi phí của thuật toán không vượt quá một cận đã cho”. Một vài ví dụ chạy đúng có thể giúp ta hiểu cách thuật toán hoạt động, nhưng chưa đủ để xác nhận những phát biểu tổng quát đó. **Phản ví dụ** là một trường hợp cụ thể cho thấy một phát biểu hoặc một bước lập luận không đúng trong phạm vi mà nó tuyên bố.
+## Mục tiêu học tập
 
-Phản ví dụ có vai trò đặc biệt trong việc kiểm tra tính đúng đắn. Nó giúp phát hiện tiền điều kiện bị bỏ sót, trường hợp biên chưa được xử lý, bất biến vòng lặp sai, hoặc kết luận được suy ra mà không có đủ căn cứ. Trong phân tích độ phức tạp, ta còn phải xây dựng cả một họ đầu vào hoặc một dãy thao tác để kiểm tra các khẳng định tiệm cận và khấu hao. Biết cách tìm, đánh giá và thu hẹp phản ví dụ giúp ta biến một nghi ngờ thành một vấn đề có thể kiểm tra và sửa chữa.
+Sau bài học này, bạn có thể:
+
+- Giải thích vì sao một phản ví dụ hợp lệ đủ để bác bỏ một mệnh đề phổ quát.
+- Phân biệt phản ví dụ cho tính đúng đắn của thuật toán với ví dụ kiểm tra thông thường.
+- Kiểm tra phản ví dụ dựa trên miền đầu vào, tiền điều kiện và hậu điều kiện của đặc tả.
+- Dùng các trường hợp biên và đầu vào nhỏ để phát hiện lỗi trong vòng lặp, chỉ số và lập luận quy nạp.
+- Thu nhỏ một đầu vào gây lỗi để tìm nguyên nhân cốt lõi.
+- Nhận biết khi nào một trường hợp riêng lẻ chưa đủ bác bỏ bảo đảm tiệm cận, trung bình hoặc xác suất.
+- Kết hợp phản ví dụ với chứng minh và kiểm thử để đánh giá thuật toán có hệ thống.
 
 ## 1. Phản ví dụ là gì?
 
-Một mệnh đề phổ quát thường có dạng:
+Một lập luận thuật toán thường chứa các khẳng định như:
+
+- Thuật toán trả về kết quả đúng với mọi đầu vào hợp lệ.
+- Vòng lặp luôn kết thúc sau không quá \(n\) bước.
+- Hai biểu thức luôn có cùng giá trị.
+- Một thao tác luôn cần thời gian hằng số.
+- Một thuật toán có thời gian chạy \(O(n\log n)\) trên mọi đầu vào có kích thước \(n\).
+
+Một **phản ví dụ** là một trường hợp cụ thể thỏa mãn các giả định của khẳng định nhưng làm cho kết luận của khẳng định sai. Chỉ cần một trường hợp như vậy là đủ bác bỏ một mệnh đề có dạng “với mọi trường hợp”.
+
+Ví dụ, mệnh đề “mọi số nguyên lẻ đều là số nguyên tố” bị bác bỏ bởi số 9: 9 là số lẻ nhưng không phải số nguyên tố. Không cần liệt kê tất cả số lẻ để chứng minh mệnh đề sai.
+
+Trong phân tích thuật toán, phản ví dụ có vai trò tương tự. Nếu ta tuyên bố một thuật toán sắp xếp đúng với mọi dãy số nguyên, chỉ cần tìm một dãy hợp lệ mà thuật toán trả về kết quả không tăng dần hoặc làm mất một phần tử là đủ bác bỏ tuyên bố đó.
+
+Phản ví dụ giúp ta:
+
+1. Phát hiện giả định bị bỏ sót.
+2. Tìm lỗi trong thuật toán hoặc trong chứng minh.
+3. Phân biệt điều luôn đúng với điều chỉ đúng trong một số trường hợp.
+4. Xác định phạm vi áp dụng thực sự của một phương pháp.
+5. Xây dựng bộ kiểm thử tập trung vào những tình huống dễ thất bại.
+
+Phản ví dụ không tự động cho biết cách sửa lỗi. Nó chỉ ra rằng lập luận hiện tại chưa đủ hoặc kết luận đang sai. Sau khi tìm được phản ví dụ, ta vẫn cần phân tích nguyên nhân và sửa thuật toán hoặc thu hẹp phát biểu.
+
+## 2. Vì sao một trường hợp đủ bác bỏ mệnh đề phổ quát?
+
+Xét một mệnh đề có dạng
 
 \[
-\forall x \in D,\quad P(x) \Rightarrow Q(x)
+\forall x\in D,\quad P(x),
 \]
 
-Trong đó \(D\) là miền đang xét, \(P(x)\) là điều kiện áp dụng và \(Q(x)\) là kết luận cần chứng minh. Một phản ví dụ là một giá trị \(x^\*\) thỏa mãn:
+nghĩa là tính chất \(P\) được cho là đúng với mọi phần tử trong miền \(D\).
+
+Để bác bỏ mệnh đề này, ta chỉ cần tìm được \(x_0\) sao cho
 
 \[
-x^\* \in D,\qquad P(x^\*)=\text{đúng},\qquad Q(x^\*)=\text{sai}
+x_0\in D
+\qquad\text{và}\qquad
+P(x_0)=\text{sai}.
 \]
 
-Chỉ cần một trường hợp như vậy là đủ bác bỏ mệnh đề phổ quát. Tuy nhiên, trường hợp đó phải thuộc đúng phạm vi của phát biểu. Nếu một thuật toán chỉ cam kết xử lý mảng đã sắp xếp, việc đưa mảng chưa sắp xếp vào rồi quan sát kết quả sai không bác bỏ cam kết có điều kiện ấy. Nó có thể cho thấy người viết chưa nêu rõ tiền điều kiện, hoặc người sử dụng đang gọi thuật toán ngoài phạm vi hỗ trợ.
+Khi đó, \(x_0\) là phản ví dụ.
 
-Ví dụ minh họa giúp người đọc thấy một phát biểu có thể đúng trong một số trường hợp. Phản ví dụ có mục tiêu khác: tìm một trường hợp mà phát biểu thất bại. Hai vai trò này không đối xứng. Một nghìn ví dụ đúng vẫn không chứng minh được một mệnh đề “đúng với mọi đầu vào”, trong khi một phản ví dụ hợp lệ có thể bác bỏ nó ngay lập tức.
+Điều kiện \(x_0\in D\) rất quan trọng. Một trường hợp nằm ngoài miền đầu vào được quy định không thể bác bỏ một bảo đảm chỉ áp dụng trong miền đó.
 
-Phản ví dụ trong phân tích thuật toán có thể là:
+### Ví dụ về tiền điều kiện
 
-- Một **đầu vào** khiến thuật toán trả về kết quả sai.
-- Một **trạng thái** có thể đạt tới trong quá trình chạy nhưng vi phạm bất biến mà lời giải khẳng định.
-- Một **đường đi thực thi** làm vòng lặp không kết thúc hoặc làm điều kiện dừng bị xử lý sai.
-- Một **họ đầu vào theo kích thước** cho thấy chi phí tăng nhanh hơn cận đã tuyên bố.
-- Một **dãy thao tác** làm tổng chi phí vượt quá mức được khẳng định trong phân tích khấu hao.
+Giả sử đặc tả của tìm kiếm nhị phân yêu cầu mảng được sắp xếp tăng dần. Mệnh đề đúng cần kiểm tra là:
 
-Cần phân biệt phản ví dụ với trường hợp đầu vào không hợp lệ. Một phản ví dụ cho tính đúng đắn phải đáp ứng tiền điều kiện của đặc tả, trừ khi chính phát biểu đang kiểm tra tuyên bố xử lý mọi đầu vào mà không có tiền điều kiện.
+> Với mọi mảng tăng dần và mọi giá trị cần tìm, thuật toán trả về một vị trí hợp lệ nếu giá trị xuất hiện, và báo không tìm thấy nếu giá trị không xuất hiện.
 
-## 2. Phản ví dụ và đặc tả thuật toán
+Mảng chưa sắp xếp không thỏa tiền điều kiện. Vì thế, đưa một mảng chưa sắp xếp vào rồi quan sát thuật toán thất bại chỉ chứng minh rằng thuật toán không phù hợp với miền đầu vào rộng hơn. Nó không bác bỏ đặc tả vốn chỉ yêu cầu xử lý mảng đã sắp xếp.
 
-Đặc tả xác định thuật toán phải làm gì và trong điều kiện nào. Một cách biểu diễn quen thuộc là bộ ba Hoare:
+Ngược lại, nếu một cài đặt tìm kiếm nhị phân thất bại trên mảng tăng dần hợp lệ, ta đã có phản ví dụ thực sự cho tuyên bố đúng đắn.
+
+### Phản ví dụ và mệnh đề tồn tại
+
+Không phải mọi phát biểu đều có thể bị bác bỏ bằng một trường hợp đơn lẻ.
+
+- Mệnh đề phổ quát: “Mọi đầu vào hợp lệ đều được xử lý đúng.” Một phản ví dụ bác bỏ được mệnh đề.
+- Mệnh đề tồn tại: “Có ít nhất một đầu vào khiến thuật toán trả về 0.” Một đầu vào khác trả về 1 không bác bỏ được mệnh đề này.
+- Mệnh đề phủ định phổ quát: “Không có đầu vào nào thỏa tính chất \(P\).” Muốn bác bỏ, ta chỉ cần tìm một đầu vào thỏa \(P\).
+
+Trước khi tìm phản ví dụ, hãy xác định chính xác lượng từ của phát biểu: “mọi”, “một số”, “tồn tại”, “luôn”, “có thể” hay “với xác suất ít nhất”.
+
+## 3. Phản ví dụ trong đặc tả và tính đúng đắn
+
+Một thuật toán được xem là đúng khi nó đáp ứng đặc tả trên toàn bộ miền đầu vào được quy định. Có thể mô tả đặc tả bằng:
+
+- **Tiền điều kiện** \(Pre(x)\): điều kiện mà đầu vào phải thỏa.
+- **Thuật toán** \(A\): quy trình xử lý đầu vào.
+- **Hậu điều kiện** \(Post(x,A(x))\): điều kiện kết quả phải thỏa.
+
+Một tuyên bố về tính đúng đắn có dạng
 
 \[
-\{P\}\ C\ \{Q\}
+\forall x,\quad
+Pre(x)\Rightarrow Post(x,A(x)).
 \]
 
-Trong đó \(P\) là tiền điều kiện, \(C\) là chương trình hoặc thuật toán, và \(Q\) là hậu điều kiện. Với tính đúng đắn từng phần, phát biểu có nghĩa: nếu trạng thái ban đầu thỏa \(P\) và chương trình \(C\) kết thúc, trạng thái cuối phải thỏa \(Q\). Muốn chứng minh tính đúng đắn toàn phần, ta còn phải chứng minh chương trình kết thúc.
-
-Khi kiểm tra một lập luận bằng phản ví dụ, hãy xác định rõ ba yếu tố:
-
-1. Đầu vào có thỏa tiền điều kiện \(P\) không?
-2. Chương trình thực sự tạo ra trạng thái hoặc kết quả nào?
-3. Kết quả đó có vi phạm hậu điều kiện \(Q\) không?
-
-Nếu đầu vào không thỏa \(P\), nó không bác bỏ bộ ba Hoare. Nếu chương trình không kết thúc, đó là vấn đề đối với tính đúng đắn toàn phần; riêng phát biểu đúng đắn từng phần vẫn có thể đúng một cách rỗng đối với lần chạy không kết thúc.
-
-### 2.1. Ví dụ: tìm kiếm nhị phân trên dữ liệu chưa sắp xếp
-
-Xét phát biểu: “Tìm kiếm nhị phân luôn tìm thấy khóa nếu khóa có trong mảng”. Phát biểu này thiếu một điều kiện quan trọng: mảng phải được sắp xếp theo thứ tự tương ứng với phép so sánh.
-
-Giả sử thuật toán tìm khóa 2 trong mảng:
+Phản ví dụ cho tính đúng đắn là một đầu vào \(x_0\) sao cho:
 
 \[
-A=[1,3,2]
+Pre(x_0)=\text{đúng}
+\quad\text{nhưng}\quad
+Post(x_0,A(x_0))=\text{sai}.
 \]
 
-Với cách tìm kiếm nhị phân trên khoảng nửa mở \([lo,hi)\), ban đầu \(lo=0\), \(hi=3\). Vị trí giữa là \(mid=1\), có giá trị 3. Vì 2 nhỏ hơn 3, thuật toán chỉ tiếp tục tìm ở nửa trái, tức khoảng chứa chỉ số 0. Tại đó giá trị là 1; thuật toán loại bỏ phần tử này và kết thúc với kết quả không tìm thấy. Trong khi đó, khóa 2 vẫn tồn tại ở chỉ số 2.
+Kết quả sai là một dạng thất bại. Thuật toán cũng có thể thất bại nếu không kết thúc trong trường hợp đặc tả yêu cầu phải kết thúc, hoặc vi phạm một điều kiện an toàn khác đã được quy định.
 
-Đầu vào này bác bỏ phát biểu không điều kiện “luôn tìm thấy nếu khóa tồn tại”. Nó không bác bỏ phát biểu chính xác hơn:
+### Ví dụ: vòng lặp tính tổng bị thiếu phần tử cuối
 
-> Nếu mảng được sắp xếp theo thứ tự tăng dần, phép so sánh nhất quán với thứ tự đó và việc truy cập phần tử giữa có chi phí phù hợp, tìm kiếm nhị phân sẽ tìm được khóa nếu khóa xuất hiện trong mảng.
-
-Phản ví dụ giúp phát hiện tiền điều kiện còn thiếu và buộc ta viết lại phát biểu với phạm vi chính xác.
-
-### 2.2. Ví dụ: tìm giá trị lớn nhất
-
-Xét thuật toán giả định sau:
-
-    maxValue = 0
-    for each x in A:
-        if x > maxValue:
-            maxValue = x
-    return maxValue
-
-Lập luận có thể nói rằng maxValue luôn là phần tử lớn nhất đã duyệt. Nhưng với đầu vào hợp lệ không rỗng:
+Ta muốn tính tổng các số nguyên từ 1 đến \(n\):
 
 \[
-A=[-5,-2]
+S(n)=1+2+\cdots+n=\frac{n(n+1)}{2},
+\qquad n\geq 1.
 \]
 
-Biến maxValue khởi đầu bằng 0 và không được cập nhật. Thuật toán trả về 0, dù 0 không xuất hiện trong mảng và giá trị lớn nhất đúng là -2. Đây là phản ví dụ vì đầu vào thỏa điều kiện mảng không rỗng nhưng hậu điều kiện “trả về phần tử lớn nhất của mảng” bị vi phạm.
+Một cài đặt sai có thể viết:
 
-Một cách sửa là khởi tạo maxValue bằng \(A[0]\), sau đó duyệt các phần tử còn lại. Cách sửa này đòi hỏi tiền điều kiện mảng không rỗng. Nếu bài toán cho phép mảng rỗng, đặc tả phải quy định rõ kết quả cho trường hợp đó, chẳng hạn trả về một giá trị biểu thị không có phần tử hoặc báo lỗi đầu vào.
+~~~text
+SUM-INCORRECT(n):
+    total = 0
+    for i = 1 to n - 1:
+        total = total + i
+    return total
+~~~
 
-## 3. Dùng phản ví dụ để kiểm tra một chứng minh
-
-Một chứng minh thường gồm nhiều mệnh đề trung gian. Ta không chỉ kiểm tra kết luận cuối cùng mà còn cần kiểm tra từng giả định và phép suy luận. Một phản ví dụ có thể cho thấy:
-
-- Mệnh đề khởi đầu không đúng.
-- Một bước biến đổi không bảo toàn tính chất.
-- Điều kiện dừng không đủ để suy ra hậu điều kiện.
-- Một trường hợp biên bị bỏ qua.
-- Một giả định được sử dụng nhưng chưa được nêu trong đề bài.
-
-### 3.1. Kiểm tra bất biến vòng lặp
-
-Bất biến vòng lặp là mệnh đề được khẳng định đúng tại một điểm xác định của mỗi lần lặp. Để chứng minh một bất biến, ta cần kiểm tra khởi tạo, duy trì và kết thúc.
-
-Phản ví dụ có thể nhắm vào từng phần:
-
-- **Khởi tạo:** tìm một trạng thái ban đầu hợp lệ mà mệnh đề bất biến đã sai trước lần lặp đầu tiên.
-- **Duy trì:** tìm một trạng thái có thể đạt tới, thỏa bất biến ở đầu vòng lặp, nhưng sau khi thực hiện thân vòng lặp thì bất biến sai.
-- **Kết thúc:** tìm một trạng thái thỏa bất biến và điều kiện dừng nhưng không thỏa hậu điều kiện cần chứng minh.
-
-Trở lại thuật toán tìm giá trị lớn nhất khởi tạo maxValue bằng 0, một bất biến cần có là: sau khi đã xử lý \(i\) phần tử đầu tiên, maxValue bằng giá trị lớn nhất trong \(i\) phần tử đó. Với \(A=[-5,-2]\), sau khi xử lý phần tử đầu tiên -5, maxValue vẫn bằng 0 trong khi giá trị lớn nhất của đoạn đã xử lý là -5. Bất biến không được duy trì qua bước này. Vì vậy, không thể dùng nó làm nền tảng cho chứng minh.
-
-Khi tìm phản ví dụ cho bước duy trì, cần dùng trạng thái có thể xuất hiện theo luồng thực thi và thỏa điều kiện của bước đang xét. Một trạng thái bất kỳ trong không gian trạng thái, nhưng không thể đạt tới từ đầu vào hợp lệ, chưa đủ để bác bỏ một bất biến chỉ được yêu cầu trên các trạng thái có thể đạt tới.
-
-### 3.2. Kiểm tra lập luận về tính dừng
-
-Để chứng minh vòng lặp kết thúc, ta thường chọn một đại lượng biến thiên có giá trị trong một tập có thứ tự tốt, chẳng hạn số nguyên không âm, và chứng minh đại lượng đó giảm nghiêm ngặt sau mỗi lần lặp.
-
-Nếu lập luận cho rằng biến \(n-i\) luôn giảm, hãy kiểm tra xem mọi nhánh của vòng lặp có thực sự làm \(i\) tăng không. Nếu có nhánh không thay đổi \(i\), hãy kiểm tra liệu nhánh đó có thể lặp lại mà không làm thay đổi trạng thái quyết định điều kiện vòng lặp hay không; một trạng thái như vậy có thể dẫn đến vòng lặp vô hạn. Nếu \(i\) có thể giảm hoặc đại lượng biến thiên có thể âm, điều kiện giảm trong tập số nguyên không âm cũng chưa được thiết lập.
-
-Cần phân biệt phản ví dụ cho chứng minh với một lần chạy dài. Một chương trình chạy lâu chưa chứng minh nó không kết thúc. Muốn bác bỏ một tuyên bố kết thúc tổng quát, ta cần chỉ ra một đầu vào hợp lệ mà chương trình không kết thúc, hoặc một chuỗi trạng thái có thể tiếp tục vô hạn theo quy tắc của chương trình.
-
-## 4. Phản ví dụ trong phân tích độ phức tạp
-
-Các phát biểu về độ phức tạp thường nói về một hàm chi phí theo kích thước đầu vào. Chẳng hạn, khẳng định \(T(n)=O(n)\) có nghĩa là tồn tại các hằng số \(c>0\) và \(n_0\) sao cho:
+Vòng lặp dừng ở \(n-1\), nên kết quả thực tế là
 
 \[
-T(n)\leq c n \quad \text{với mọi } n\geq n_0
+0+1+\cdots+(n-1)
+=\frac{n(n-1)}{2},
 \]
 
-Một phép đo chậm tại một kích thước nhỏ chưa đủ bác bỏ cận \(O(n)\), vì hằng số \(c\) và ngưỡng \(n_0\) có thể lớn. Để bác bỏ một cận tiệm cận, ta cần lập luận cho thấy không thể chọn được các hằng số thỏa định nghĩa khi kích thước tăng.
+không phải \(\frac{n(n+1)}{2}\).
 
-Ví dụ, một thuật toán có hai vòng lặp lồng nhau, mỗi vòng duyệt qua \(n\) phần tử, thực hiện số phép toán tỷ lệ với:
+Chọn \(n=1\):
+
+- Tiền điều kiện \(n\geq 1\) được thỏa.
+- Vòng lặp không chạy.
+- Thuật toán trả về 0.
+- Đặc tả yêu cầu trả về 1.
+
+Do đó, \(n=1\) là một phản ví dụ hợp lệ. Ta không cần thử những giá trị rất lớn để phát hiện lỗi lệch một đơn vị ở giới hạn vòng lặp.
+
+Nếu sửa điều kiện vòng lặp thành chạy từ 1 đến \(n\), kết quả sẽ phù hợp với công thức. Tuy nhiên, sau khi sửa vẫn cần chứng minh hoặc kiểm thử các trường hợp biên khác, chẳng hạn kiểu dữ liệu có đủ lớn để chứa tổng hay không.
+
+## 4. Dùng phản ví dụ để kiểm tra lập luận quy nạp
+
+Chứng minh quy nạp thường có hai phần:
+
+1. **Cơ sở quy nạp:** chứng minh mệnh đề đúng tại giá trị bắt đầu.
+2. **Bước quy nạp:** giả sử mệnh đề đúng tại \(n\), rồi chứng minh nó đúng tại \(n+1\).
+
+Nếu bỏ sót cơ sở, chọn sai miền bắt đầu hoặc bước quy nạp không thực sự suy ra trường hợp kế tiếp, kết luận có thể không đúng.
+
+### Một lập luận có vẻ hợp lý nhưng thiếu cơ sở
+
+Xét mệnh đề
 
 \[
-T(n)=n^2
+P(n):\quad
+1+2+\cdots+n=\frac{n(n+1)}{2}.
 \]
 
-Nếu ai đó khẳng định \(T(n)=O(n)\), ta xét tỷ số:
+Ta có thể chứng minh bước quy nạp:
+
+Giả sử
 
 \[
-\frac{T(n)}{n}=n
+1+2+\cdots+n=\frac{n(n+1)}{2}.
 \]
 
-Tỷ số này tăng không bị chặn khi \(n\) tăng. Do đó không tồn tại một hằng số \(c\) cố định để \(n^2\leq cn\) với mọi \(n\) đủ lớn. Họ đầu vào có kích thước tăng dần đóng vai trò phản ví dụ cho cận tuyến tính.
+Khi đó,
 
-Với các dạng phân tích khác, cách xây dựng phản ví dụ cũng phải phù hợp với chính phát biểu:
+\[
+\begin{aligned}
+1+2+\cdots+n+(n+1)
+&=\frac{n(n+1)}{2}+(n+1)\\
+&=\frac{(n+1)(n+2)}{2}.
+\end{aligned}
+\]
 
-- **Cận xấu nhất:** cần chỉ ra đầu vào hoặc họ đầu vào làm chi phí vượt cận được tuyên bố.
-- **Cận tốt nhất:** cần xét đúng lượng từ của phát biểu. Chẳng hạn, để bác bỏ một cận dưới cho chi phí tốt nhất, hãy tìm các kích thước tùy ý lớn có đầu vào rẻ hơn mức cận cho phép; để xác nhận cận trên, cần chỉ ra đầu vào tương ứng cho mọi kích thước đủ lớn.
-- **Cận trung bình:** phải biết phân phối đầu vào; một trường hợp hiếm có thể không làm thay đổi trung bình.
-- **Chi phí kỳ vọng của thuật toán ngẫu nhiên:** cần xét xác suất theo các lựa chọn ngẫu nhiên và, nếu có, phân phối đầu vào.
-- **Phân tích khấu hao:** cần xem cả dãy thao tác. Một thao tác riêng lẻ có thể rất tốn kém mà chi phí khấu hao trung bình vẫn là hằng số; để bác bỏ cận khấu hao, cần một họ dãy thao tác có tổng chi phí tăng nhanh hơn cận được nêu.
+Đây là công thức đúng cho \(P(n+1)\). Nhưng riêng bước quy nạp chưa chứng minh mệnh đề đúng với mọi \(n\). Ta vẫn cần một cơ sở, chẳng hạn \(P(1)\):
 
-Do đó, không phải lúc nào một đầu vào đơn lẻ cũng đủ để bác bỏ một tuyên bố về hiệu năng. Với mệnh đề tiệm cận, phản ví dụ thường phải là một họ trường hợp theo \(n\), hoặc một lập luận cho thấy tỷ số chi phí không bị chặn như yêu cầu.
+\[
+1=\frac{1(1+1)}{2}=1.
+\]
 
-## 5. Cách tìm một phản ví dụ có sức thuyết phục
+Nếu ai đó chỉ chứng minh bước chuyển từ \(P(n)\) sang \(P(n+1)\) mà không chỉ ra một trường hợp đầu tiên đúng, lập luận vẫn thiếu một phần thiết yếu.
 
-Tìm phản ví dụ hiệu quả là một kỹ năng có thể rèn luyện. Thay vì thử dữ liệu ngẫu nhiên một cách không định hướng, hãy đi từ cấu trúc của phát biểu đến những trường hợp có khả năng làm lộ điểm yếu.
+Phản ví dụ có thể giúp kiểm tra cơ sở. Nếu công thức được tuyên bố đúng với mọi số nguyên \(n\), hãy thử các giá trị nhỏ nhất trong miền. Nếu mệnh đề chỉ được tuyên bố với \(n\geq 1\), kiểm tra \(n=1\); nếu với \(n\geq 0\), kiểm tra \(n=0\).
 
-### 5.1. Xác định chính xác điều cần bác bỏ
+### Không nhầm phản ví dụ với chứng minh quy nạp
 
-Viết lại lập luận dưới dạng mệnh đề rõ ràng. Xác định các lượng từ như “mọi”, “tồn tại”, “luôn”, “không bao giờ”, “trung bình” và “trong trường hợp xấu nhất”. Các từ này quyết định loại phản ví dụ cần tìm.
+Một vài giá trị nhỏ cho kết quả đúng không chứng minh công thức đúng với mọi số nguyên. Kiểm tra \(n=1,2,3,4\) chỉ xác nhận bốn trường hợp. Chứng minh quy nạp mới thiết lập được mệnh đề cho toàn bộ miền mà bước quy nạp và cơ sở bao phủ.
 
-Nếu phát biểu là “với mọi mảng không rỗng, thuật toán trả về phần tử lớn nhất”, ta cần một mảng không rỗng làm thuật toán trả sai. Với một khẳng định tiệm cận có lượng từ như “ở mọi kích thước đủ lớn, tồn tại đầu vào khiến chi phí vượt một mức nào đó”, ta phải xây dựng một họ đầu vào theo kích thước. Một trường hợp đơn lẻ chỉ cho biết điều xảy ra ở kích thước đó, chưa xác lập hay bác bỏ một cận tiệm cận.
+Ngược lại, một phản ví dụ hợp lệ có thể bác bỏ kết luận phổ quát ngay lập tức. Bất đối xứng này là lý do phản ví dụ rất hữu ích khi kiểm tra các lập luận toán học và thuật toán.
 
-### 5.2. Giữ nguyên tiền điều kiện
+## 5. Phản ví dụ cho bất biến vòng lặp và điều kiện biên
 
-Đọc kỹ miền đầu vào và giả định. Nếu phát biểu nói về đồ thị vô hướng liên thông, hãy tìm phản ví dụ trong các đồ thị vô hướng liên thông. Một đồ thị có hướng hoặc không liên thông không phải phản ví dụ hợp lệ cho phát biểu đó.
+Một chứng minh tính đúng đắn của vòng lặp thường dựa trên **bất biến vòng lặp**: một tính chất đúng trước vòng lặp và được duy trì sau mỗi lần lặp. Khi vòng lặp kết thúc, bất biến kết hợp với điều kiện dừng phải dẫn đến hậu điều kiện.
 
-Khi phát hiện thuật toán chỉ chạy đúng nếu có một điều kiện chưa được nêu, hãy phân biệt hai việc: bác bỏ phát biểu hiện tại và đề xuất một phát biểu sửa đổi có điều kiện. Điều này giúp tránh kết luận quá rộng từ một trường hợp không phù hợp.
+Có ba câu hỏi cần kiểm tra:
 
-### 5.3. Ưu tiên trường hợp biên và cấu trúc đặc biệt
+- Bất biến có đúng trước lần lặp đầu tiên không?
+- Nếu bất biến đúng trước một lần lặp, nó có còn đúng sau lần lặp đó không?
+- Khi vòng lặp dừng, bất biến và điều kiện dừng có đủ để suy ra kết quả cần có không?
 
-Các lỗi thường tập trung ở những trường hợp ít được chú ý:
+Phản ví dụ có thể chỉ ra lỗi trong từng bước.
 
-- Kích thước nhỏ nhất được phép, đặc biệt là 0 hoặc 1.
-- Dãy chỉ có số âm, số dương, số 0 hoặc các phần tử bằng nhau.
-- Giá trị trùng lặp ở đầu, giữa hoặc cuối dãy.
-- Khóa tìm kiếm nằm ngoài miền giá trị hoặc không xuất hiện.
-- Dữ liệu đã tăng dần, giảm dần, gần có thứ tự hoặc đảo ngược.
-- Đồ thị có một đỉnh, không có cạnh, là đường đi, chu trình, cây hoặc đồ thị dày.
-- Giá trị gần giới hạn kiểu dữ liệu, có thể gây tràn số.
-- Đầu vào khiến đệ quy đạt độ sâu lớn hoặc chạm trường hợp cơ sở.
+### Ví dụ: tìm kiếm nhị phân bỏ qua phần tử cuối cùng
 
-Không phải mọi bài toán đều cần thử tất cả các trường hợp trên. Hãy chọn trường hợp liên quan trực tiếp đến giả định và bước lập luận đang kiểm tra.
+Giả sử mảng được sắp xếp tăng dần. Một cài đặt dùng hai biên đóng \(lo\) và \(hi\), nhưng lại viết điều kiện vòng lặp sai:
 
-### 5.4. Thu nhỏ phản ví dụ
+~~~text
+BINARY-SEARCH-INCORRECT(A, target):
+    lo = 0
+    hi = length(A) - 1
 
-Một phản ví dụ nhỏ thường dễ hiểu và dễ dùng để sửa lỗi hơn một đầu vào lớn. Nếu một bộ dữ liệu dài làm chương trình sai, hãy thử bỏ bớt phần tử, giảm giá trị, loại bỏ cạnh hoặc rút ngắn dãy thao tác trong khi vẫn giữ lỗi.
+    while lo < hi:
+        mid = floor((lo + hi) / 2)
 
-Quá trình này thường được gọi là thu nhỏ phản ví dụ. Mục tiêu là tìm một trường hợp đơn giản mà:
+        if A[mid] < target:
+            lo = mid + 1
+        else if A[mid] > target:
+            hi = mid - 1
+        else:
+            return mid
 
-1. Vẫn thỏa tiền điều kiện.
-2. Vẫn làm phát biểu hoặc chương trình thất bại.
-3. Loại bỏ được các chi tiết không cần thiết để giải thích nguyên nhân.
+    return NOT_FOUND
+~~~
 
-Ví dụ, nếu một thuật toán xử lý sai trên một mảng 1.000 phần tử, việc thu nhỏ có thể cho thấy lỗi xuất hiện ngay với mảng hai phần tử có giá trị âm. Khi đó, nguyên nhân khởi tạo biến sẽ dễ nhận ra hơn.
+Khi \(lo=hi\), vẫn còn đúng một vị trí chưa được kiểm tra. Nhưng điều kiện \(lo<hi\) khiến vòng lặp kết thúc ngay lúc đó.
 
-## 6. Phản ví dụ, kiểm thử và chứng minh hình thức
+Xét đầu vào:
 
-Phản ví dụ có thể xuất hiện từ nhiều hoạt động khác nhau:
+~~~text
+A = [1]
+target = 1
+~~~
 
-- **Kiểm thử thủ công:** người kiểm thử chủ động chọn trường hợp biên dựa trên hiểu biết về thuật toán.
-- **Kiểm thử dựa trên thuộc tính:** tạo nhiều đầu vào và kiểm tra các tính chất tổng quát, chẳng hạn kết quả sắp xếp phải có thứ tự và bảo toàn số lần xuất hiện của từng phần tử.
-- **Fuzz testing:** sinh đầu vào tự động để tìm trường hợp làm chương trình lỗi, treo hoặc vi phạm điều kiện.
-- **Kiểm chứng hình thức:** dùng lập luận logic hoặc công cụ để tìm trạng thái vi phạm đặc tả hay chứng minh rằng không tồn tại trạng thái như vậy trong mô hình đã xác định.
+Đầu vào hợp lệ vì mảng tăng dần. Ban đầu \(lo=0\), \(hi=0\), nên vòng lặp không chạy và thuật toán trả về NOT_FOUND, dù giá trị cần tìm có trong mảng.
 
-Các kỹ thuật này hỗ trợ nhau nhưng không thay thế lẫn nhau. Một phản ví dụ do kiểm thử tìm được có thể bác bỏ một tuyên bố phổ quát. Ngược lại, việc chạy hàng triệu ca kiểm thử mà không thấy lỗi không tự động chứng minh thuật toán đúng với mọi đầu vào. Nếu miền đầu vào hữu hạn và đã kiểm tra đầy đủ mọi trường hợp bằng một bộ kiểm tra đáng tin cậy, ta có thể có bảo đảm cho miền hữu hạn đó; kết luận vẫn không tự mở rộng sang miền lớn hơn hoặc không giới hạn.
+Đây là phản ví dụ nhỏ và hợp lệ. Nó chỉ ra rằng điều kiện dừng không xử lý ứng viên cuối cùng. Với cách dùng biên đóng, điều kiện thường phải là \(lo\leq hi\), kèm cập nhật biên phù hợp. Một cách khác là dùng khoảng nửa mở \([lo,hi)\), nhưng khi đó khởi tạo, điều kiện vòng lặp và phép cập nhật đều phải tuân theo cùng quy ước.
 
-Trong chứng minh hình thức, việc không tìm thấy phản ví dụ trong một mô hình hữu hạn cũng cần được diễn giải đúng phạm vi. Kết quả phụ thuộc vào mô hình, giả định, giới hạn trạng thái và tính đầy đủ của công cụ. Một mô hình bỏ sót tràn số, đồng thời hoặc hành vi I/O có thể không phản ánh đầy đủ chương trình thực tế.
+Ví dụ này cũng cho thấy một lỗi chỉ số có thể không xuất hiện trên mọi dữ liệu. Các trường hợp mảng một phần tử, phần tử đầu tiên, phần tử cuối cùng và giá trị không tồn tại thường là những ứng viên tốt để tìm phản ví dụ.
 
-## 7. Những sai lầm khi sử dụng phản ví dụ
+## 6. Cách tìm phản ví dụ một cách có hệ thống
 
-**Dùng đầu vào vi phạm tiền điều kiện.** Trường hợp đó có thể chỉ ra tài liệu đặc tả chưa rõ, nhưng không bác bỏ kết luận có điều kiện.
+Không nên chỉ thử dữ liệu ngẫu nhiên và hy vọng gặp lỗi. Một quy trình có chủ đích sẽ hiệu quả hơn.
 
-**Cho rằng một ví dụ đúng chứng minh được mệnh đề phổ quát.** Ví dụ chỉ minh họa; muốn chứng minh “với mọi đầu vào” phải có lập luận bao quát toàn bộ miền.
+### Bước 1: viết lại khẳng định thật chính xác
 
-**Cho rằng không tìm được phản ví dụ nghĩa là không có phản ví dụ.** Việc tìm kiếm hữu hạn chỉ khảo sát những trường hợp đã thử, trừ khi miền được xét đã được duyệt đầy đủ.
+Tách rõ:
 
-**Dùng một phép đo để bác bỏ cận tiệm cận.** Thời gian thực tế còn phụ thuộc hằng số, môi trường và dữ liệu. Cận tiệm cận cần được kiểm tra theo định nghĩa khi kích thước tăng.
+- Miền đầu vào.
+- Tiền điều kiện.
+- Kết quả hoặc tính chất được khẳng định.
+- Điều kiện dừng.
+- Bảo đảm về tài nguyên nếu có.
 
-**Nhầm một thao tác đắt với cận khấu hao sai.** Phân tích khấu hao xét tổng chi phí của dãy thao tác. Cần đánh giá toàn bộ dãy và cách chi phí được phân bổ.
+Ví dụ, thay vì viết “tìm kiếm nhị phân luôn đúng”, hãy viết: “Với mọi mảng tăng dần gồm \(n\) phần tử và mọi giá trị \(k\), thuật toán trả về chỉ số của một phần tử bằng \(k\) nếu tồn tại, nếu không thì trả về trạng thái không tìm thấy.”
 
-**Sửa thuật toán nhưng không sửa chứng minh.** Khi phản ví dụ làm thay đổi cách khởi tạo, điều kiện vòng lặp hoặc miền đầu vào, bất biến và các bước chứng minh liên quan cũng phải được kiểm tra lại.
+Khẳng định càng rõ thì điều kiện để một trường hợp trở thành phản ví dụ càng rõ.
 
-**Thu nhỏ dữ liệu đến mức làm mất lỗi.** Một phản ví dụ tối giản vẫn phải giữ nguyên nguyên nhân thất bại và thỏa tiền điều kiện.
+### Bước 2: xác định điểm dễ sai
 
-## 8. Quy trình kiểm tra một lập luận bằng phản ví dụ
+Tập trung vào những chỗ lập luận thường dựa trên giả định ngầm:
 
-Có thể áp dụng quy trình sau khi đọc một lời giải hoặc một chứng minh:
+- Giá trị nhỏ nhất và lớn nhất của miền.
+- Mảng rỗng hoặc chỉ có một phần tử.
+- Giá trị trùng lặp.
+- Dữ liệu đã tăng, giảm hoặc gần có thứ tự.
+- Phần tử ở đầu, giữa hoặc cuối.
+- Nhánh điều kiện không thường xuyên được chạy.
+- Lần lặp đầu tiên và lần lặp cuối cùng.
+- Trường hợp thuật toán không tìm thấy kết quả.
+- Giá trị lớn có nguy cơ tràn số hoặc vượt giới hạn kiểu dữ liệu.
 
-1. **Ghi lại kết luận.** Xác định chính xác điều đang được khẳng định: tính đúng đắn, tính dừng, cận thời gian, cận bộ nhớ hay chi phí của một dãy thao tác.
-2. **Liệt kê giả định.** Nêu miền đầu vào, tiền điều kiện, mô hình tính toán và loại phân tích đang dùng.
-3. **Tách các bước suy luận.** Đánh dấu mệnh đề khởi tạo, bất biến, bước duy trì, điều kiện dừng và kết luận cuối.
-4. **Tạo trường hợp có khả năng phá vỡ từng bước.** Ưu tiên kích thước nhỏ, giá trị biên, dữ liệu trùng lặp, cấu trúc đặc biệt và nhánh ít được kiểm tra.
-5. **Mô phỏng chính xác.** Theo dõi trạng thái, biến, chỉ số và kết quả sau mỗi bước; không suy đoán chỉ từ tên thuật toán.
-6. **Đối chiếu với đặc tả.** Kiểm tra đầu vào có hợp lệ không và hậu điều kiện nào bị vi phạm.
-7. **Thu nhỏ và giải thích.** Tìm trường hợp đơn giản nhất có thể và xác định nguyên nhân gốc.
-8. **Sửa phát biểu hoặc thuật toán.** Bổ sung tiền điều kiện còn thiếu, sửa mã, điều chỉnh bất biến hoặc thay đổi kết luận độ phức tạp.
-9. **Kiểm tra lại toàn bộ lập luận.** Một thay đổi nhỏ có thể ảnh hưởng đến tính dừng, tính đúng đắn hoặc chi phí.
+Đây là các lớp đầu vào có khả năng làm lộ lỗi biên, lỗi nhánh và giả định sai.
 
-Phản ví dụ hoàn thành vai trò khi nó làm rõ chính xác mệnh đề nào sai, vì sao sai và điều kiện nào cần thay đổi để có một phát biểu đúng.
+### Bước 3: thử đầu vào nhỏ trước
 
-## 9. Bài tập tự luyện
+Đầu vào nhỏ giúp ta tính kết quả mong đợi bằng tay và quan sát từng bước thực hiện.
 
-1. Một thuật toán tìm kiếm nhị phân được tuyên bố “tìm thấy mọi khóa có trong mảng”. Hãy tạo một phản ví dụ nhỏ, mô phỏng các bước chạy và nêu tiền điều kiện còn thiếu.
-2. Một thuật toán tìm giá trị lớn nhất khởi tạo biến kết quả bằng 0. Hãy tìm đầu vào hợp lệ làm thuật toán sai và đề xuất cách sửa cùng tiền điều kiện phù hợp.
-3. Một chứng minh vòng lặp nói rằng chỉ số \(i\) luôn tăng sau mỗi lần lặp. Hãy nêu loại nhánh hoặc trạng thái nào có thể bác bỏ bước duy trì hoặc chứng minh tính dừng.
-4. Một người đo thuật toán ở ba kích thước và thấy thời gian tăng gần tuyến tính, sau đó kết luận thuật toán có cận \(O(n)\). Vì sao dữ liệu này chưa đủ chứng minh cận? Muốn bác bỏ cận \(O(n)\), cần xây dựng lập luận theo kích thước như thế nào?
-5. Một cấu trúc dữ liệu có thao tác đôi khi tốn \(O(n)\), nhưng được tuyên bố có chi phí khấu hao \(O(1)\). Vì sao một lần gọi tốn \(O(n)\) chưa đủ bác bỏ tuyên bố? Cần xem xét đối tượng nào?
-6. Hãy chọn một thuật toán đã học, viết một phát biểu phổ quát về tính đúng đắn của nó, liệt kê tiền điều kiện và tự tìm một phản ví dụ cho một phiên bản cố ý bị sửa sai.
+Ví dụ, khi kiểm tra thuật toán sắp xếp, có thể thử:
 
-Phản ví dụ là công cụ sắc bén để kiểm tra giới hạn của một lập luận. Nó giúp ta nhận ra một chứng minh đang dựa vào giả định nào, một thuật toán thất bại ở trường hợp nào và một kết luận về chi phí cần được kiểm tra ra sao. Khi dùng phản ví dụ đúng phạm vi và kết hợp với chứng minh tổng quát, ta có thể xây dựng đặc tả rõ ràng hơn, sửa thuật toán có căn cứ và đánh giá độ phức tạp chặt chẽ hơn.
+~~~text
+[]
+[7]
+[2, 1]
+[1, 2]
+[2, 2]
+[3, 1, 2]
+~~~
+
+Các trường hợp này lần lượt kiểm tra dãy rỗng, một phần tử, thứ tự giảm, thứ tự tăng, phần tử trùng và thứ tự hỗn hợp. Nếu đặc tả không cho phép dãy rỗng thì không dùng trường hợp đó làm phản ví dụ; tuy nhiên, nó vẫn có thể hữu ích nếu đang kiểm tra hành vi ngoài miền được hỗ trợ.
+
+### Bước 4: mô phỏng từng bước
+
+Khi một trường hợp thất bại, ghi lại trạng thái quan trọng sau mỗi bước:
+
+- Chỉ số đang xét.
+- Giá trị các biến.
+- Điều kiện vòng lặp.
+- Các phần tử đã được xử lý.
+- Vùng dữ liệu còn có thể chứa đáp án.
+- Kết quả trung gian và kết quả cuối cùng.
+
+Việc ghi trạng thái giúp phân biệt lỗi trong thuật toán với lỗi trong cách tính kết quả mong đợi.
+
+### Bước 5: kiểm tra phản ví dụ có hợp lệ không
+
+Một phản ví dụ chỉ có giá trị khi thỏa mọi giả định của tuyên bố đang kiểm tra. Hãy xác nhận:
+
+1. Đầu vào thuộc đúng miền.
+2. Tiền điều kiện được thỏa.
+3. Kết quả mong đợi được tính theo đặc tả.
+4. Kết quả thực tế thật sự vi phạm hậu điều kiện.
+5. Sai lệch không phải do bộ kiểm thử, cách nhập dữ liệu hoặc cách diễn giải kết quả.
+
+Nếu đầu vào không hợp lệ, hãy dùng nó để kiểm tra khả năng xử lý dữ liệu sai định dạng nếu đó là yêu cầu riêng. Không dùng nó để bác bỏ một bảo đảm chỉ dành cho đầu vào hợp lệ.
+
+### Bước 6: thu nhỏ phản ví dụ
+
+Sau khi tìm được một đầu vào lớn gây lỗi, hãy thử loại bỏ phần tử, giảm giá trị hoặc đơn giản hóa cấu trúc mà vẫn giữ được lỗi. Quá trình này thường được gọi là rút gọn (minimization) hoặc thu nhỏ phản ví dụ.
+
+Ví dụ, một lỗi sắp xếp được phát hiện trên dãy 1.000 phần tử có thể vẫn xảy ra trên dãy chỉ gồm hai phần tử. Dãy nhỏ giúp nhận ra thuật toán đổi chỗ sai chiều hoặc bỏ qua một cặp kề nhau.
+
+Phản ví dụ nhỏ thường có giá trị giải thích cao hơn vì ít yếu tố gây nhiễu. Tuy nhiên, thu nhỏ cần giữ nguyên các điều kiện của miền đầu vào. Không được loại bỏ một phần tử quan trọng đến mức đầu vào không còn đại diện cho tình huống lỗi ban đầu.
+
+## 7. Phản ví dụ cho lập luận về độ phức tạp
+
+Phản ví dụ không chỉ dùng để kiểm tra kết quả đầu ra. Nó còn giúp kiểm tra các tuyên bố về thời gian và bộ nhớ. Tuy nhiên, cần phân biệt cận xấu nhất, cận trung bình và cận tiệm cận.
+
+### Bác bỏ tuyên bố về cận xấu nhất
+
+Giả sử có người tuyên bố tìm kiếm tuyến tính có thời gian xấu nhất \(O(1)\) trên mảng có \(n\) phần tử.
+
+Xét họ đầu vào gồm các mảng dài \(n\) không chứa giá trị cần tìm. Thuật toán phải kiểm tra tất cả \(n\) phần tử, nên thực hiện \(n\) phép so sánh.
+
+Khi \(n\) tăng tùy ý, chi phí tăng tuyến tính. Vì vậy, họ đầu vào này bác bỏ tuyên bố cận xấu nhất \(O(1)\). Một dãy dài cụ thể chỉ cho thấy một trường hợp chạy nhiều bước; họ dãy theo \(n\) mới cho thấy hành vi tăng không phù hợp với cận tiệm cận được tuyên bố.
+
+### Một trường hợp chậm chưa đủ bác bỏ cận trung bình
+
+Giả sử một thuật toán tốn \(n^2\) phép toán trên đúng một đầu vào đặc biệt, nhưng tốn \(n\) phép toán trên mọi đầu vào còn lại. Nếu phân phối đầu vào đều trên một tập có \(2^n\) trường hợp, kỳ vọng có thể được chặn bởi
+
+\[
+\mathbb{E}[T(n)]
+\leq n+\frac{n^2}{2^n}
+=O(n).
+\]
+
+Do đó, sự tồn tại của một trường hợp chậm không tự động bác bỏ bảo đảm trung bình \(O(n)\). Ta cần xét xác suất của trường hợp đó và tính kỳ vọng theo phân phối đã nêu.
+
+Nếu phân phối thực tế đặt xác suất lớn lên trường hợp đặc biệt, kết luận có thể khác. Một phân tích trung bình luôn gắn với mô hình đầu vào cụ thể.
+
+### Bác bỏ cận tiệm cận cần xét quy mô tăng
+
+Ký pháp \(O(g(n))\) cho phép bỏ qua một số trường hợp kích thước hữu hạn nhỏ. Vì thế, một đầu vào nhỏ chạy chậm hơn một ngưỡng tùy ý chưa đủ bác bỏ một cận tiệm cận.
+
+Muốn bác bỏ tuyên bố \(T(n)=O(g(n))\), ta cần chỉ ra rằng không tồn tại các hằng số \(c>0\) và \(n_0\) sao cho
+
+\[
+T(n)\leq c\,g(n)
+\qquad\text{với mọi }n\geq n_0.
+\]
+
+Một cách thường dùng là xây dựng một họ đầu vào \(x_n\) có chi phí tăng nhanh hơn \(g(n)\), nghĩa là tỷ số
+
+\[
+\frac{T_A(x_n)}{g(n)}
+\]
+
+không bị chặn trên khi \(n\) tăng.
+
+### Phản ví dụ và thuật toán ngẫu nhiên
+
+Nếu thuật toán được tuyên bố luôn đúng, một đầu vào cùng một kết quả ngẫu nhiên có thể làm nó trả về kết quả sai sẽ bác bỏ bảo đảm đúng tuyệt đối đó.
+
+Nhưng với thuật toán Monte Carlo, đặc tả có thể cho phép xác suất sai nhỏ hơn một ngưỡng \(\delta\). Một lần chạy sai không tự động bác bỏ tuyên bố xác suất này; cần phân tích xác suất lỗi trên các lần chạy và trên miền đầu vào tương ứng.
+
+Tương tự, một lần chạy vượt thời gian ngưỡng không bác bỏ bảo đảm xác suất cao nếu tuyên bố cho phép một tỷ lệ nhỏ lần chạy vượt ngưỡng. Cần kiểm tra đúng lượng từ xác suất trong phát biểu.
+
+## 8. Phản ví dụ, kiểm thử và chứng minh bổ sung cho nhau
+
+Ba hoạt động này có vai trò khác nhau:
+
+| Hoạt động | Mục tiêu | Kết luận có thể rút ra |
+|---|---|---|
+| Kiểm thử | Chạy chương trình trên một tập đầu vào | Có thể phát hiện lỗi trên các trường hợp đã chạy |
+| Tìm phản ví dụ | Tìm một trường hợp làm khẳng định sai | Bác bỏ được khẳng định phổ quát nếu phản ví dụ hợp lệ |
+| Chứng minh | Lập luận cho toàn bộ miền được quy định | Xác lập tính đúng đắn hoặc bảo đảm theo giả định |
+
+Kiểm thử có thể tìm thấy phản ví dụ, nhưng không bảo đảm rằng sẽ tìm thấy mọi lỗi. Một chương trình vượt qua hàng triệu trường hợp vẫn có thể sai trên một đầu vào hiếm.
+
+Chứng minh cũng cần được kiểm tra cẩn thận. Một chứng minh có thể chứa giả định ngầm, bước suy luận không hợp lệ hoặc chỉ chứng minh cho một miền nhỏ hơn miền được tuyên bố. Phản ví dụ là cách kiểm tra hữu ích để tìm ra những điểm như vậy.
+
+Một quy trình thực tế thường lặp lại:
+
+1. Phát biểu đặc tả và lập luận cần kiểm tra.
+2. Tìm các trường hợp biên hoặc đầu vào có cấu trúc đặc biệt.
+3. Dùng phản ví dụ để bác bỏ hoặc điều chỉnh khẳng định sai.
+4. Sửa thuật toán hoặc sửa phạm vi áp dụng của khẳng định.
+5. Xây dựng chứng minh cho phiên bản đã sửa.
+6. Chuyển phản ví dụ thành ca kiểm thử hồi quy để ngăn lỗi xuất hiện lại.
+
+Phản ví dụ nên được lưu cùng mô tả ngắn về điều kiện gây lỗi. Nhờ vậy, người sửa mã và người đánh giá sau này hiểu được lỗi đã xảy ra trong tình huống nào.
+
+## 9. Những lỗi thường gặp khi dùng phản ví dụ
+
+- **Dùng đầu vào ngoài miền:** trường hợp không thỏa tiền điều kiện không bác bỏ được bảo đảm trong miền hợp lệ.
+- **Nhầm một trường hợp đúng với chứng minh:** nhiều ví dụ chạy đúng không chứng minh mệnh đề đúng với mọi đầu vào.
+- **Bỏ qua lượng từ:** một trường hợp riêng lẻ có thể bác bỏ mệnh đề phổ quát nhưng không bác bỏ mệnh đề tồn tại.
+- **Nhầm phản ví dụ xấu nhất với phản ví dụ trung bình:** một đầu vào rất chậm chưa đủ xác định kỳ vọng dưới phân phối.
+- **Dùng đầu vào hữu hạn để kết luận sai về tiệm cận:** cận \(O\), \(\Omega\), \(\Theta\) mô tả hành vi khi kích thước đủ lớn.
+- **Không kiểm tra kết quả mong đợi:** đôi khi bộ kiểm thử hoặc người viết kiểm thử mới là thành phần sai.
+- **Không thu nhỏ trường hợp lỗi:** đầu vào quá lớn có thể che khuất nguyên nhân thực sự.
+- **Sửa theo đúng một trường hợp:** bản sửa có thể làm ví dụ vừa gặp chạy đúng nhưng vẫn vi phạm đặc tả ở một trường hợp biên khác.
+
+## 10. Quy trình ngắn để đánh giá một lập luận
+
+Khi được yêu cầu xem xét một phát biểu về tính đúng đắn hoặc chi phí thuật toán, hãy tự hỏi:
+
+1. Chính xác phát biểu đang khẳng định điều gì?
+2. Miền đầu vào và các tiền điều kiện là gì?
+3. Kết luận là phổ quát, tồn tại, trung bình hay xác suất?
+4. Trường hợp nhỏ nhất nào có thể làm lộ lỗi?
+5. Nếu có phản ví dụ, nó có thực sự thuộc miền được xét không?
+6. Với tuyên bố tiệm cận, có thể xây dựng một họ đầu vào theo kích thước không?
+7. Với tuyên bố trung bình hoặc xác suất, phân phối và ngưỡng xác suất là gì?
+8. Sau khi sửa, cần chứng minh điều gì và lưu ca kiểm thử nào?
+
+Câu trả lời cho các câu hỏi này giúp tránh việc bác bỏ sai một lập luận hợp lệ hoặc chấp nhận một lập luận chưa được chứng minh.
+
+## 11. Tự kiểm tra
+
+### Câu 1
+
+Một thuật toán được tuyên bố đúng với mọi mảng tăng dần. Bạn tìm thấy một mảng giảm dần khiến thuật toán trả về kết quả sai. Đây có phải phản ví dụ hợp lệ không?
+
+**Đáp án:** Không, nếu tiền điều kiện yêu cầu mảng tăng dần. Mảng giảm dần nằm ngoài miền đầu vào được bảo đảm. Nó chỉ bác bỏ tuyên bố rộng hơn rằng thuật toán xử lý được mọi mảng.
+
+### Câu 2
+
+Một vòng lặp được cho là tính tổng từ 1 đến \(n\), nhưng thực tế bỏ qua phần tử \(n\). Hãy nêu một phản ví dụ nhỏ.
+
+**Đáp án:** Chọn \(n=1\). Đặc tả yêu cầu kết quả 1, nhưng vòng lặp từ 1 đến \(n-1\) không chạy và trả về 0.
+
+### Câu 3
+
+Một thuật toán có một đầu vào kích thước \(n\) khiến nó chạy \(n^2\) bước. Điều đó có đủ bác bỏ tuyên bố thời gian trung bình \(O(n)\) không?
+
+**Đáp án:** Không. Cần biết xác suất đầu vào đó theo phân phối đang xét và chi phí của các đầu vào còn lại. Một trường hợp rất chậm có thể có xác suất rất nhỏ nên kỳ vọng vẫn là \(O(n)\).
+
+### Câu 4
+
+Vì sao kiểm tra một công thức đúng với 100 giá trị đầu tiên không chứng minh công thức đúng với mọi số nguyên dương?
+
+**Đáp án:** 100 trường hợp chỉ là một tập hữu hạn. Một phản ví dụ có thể xuất hiện ở giá trị lớn hơn. Muốn kết luận phổ quát cần một chứng minh bao phủ toàn bộ miền, chẳng hạn chứng minh quy nạp nếu phù hợp.
+
+### Câu 5
+
+Sau khi tìm được phản ví dụ trên một mảng dài 500 phần tử, vì sao nên thử thu nhỏ mảng?
+
+**Đáp án:** Thu nhỏ giúp loại bỏ yếu tố không liên quan và làm rõ điều kiện tối thiểu gây lỗi. Đầu vào nhỏ thường dễ mô phỏng, giải thích và lưu thành ca kiểm thử hồi quy.
+
+## Kết luận
+
+Phản ví dụ là công cụ ngắn gọn và mạnh để kiểm tra lập luận: một trường hợp hợp lệ làm kết luận sai đủ bác bỏ mệnh đề phổ quát. Để sử dụng đúng, cần xác định miền đầu vào, tiền điều kiện, hậu điều kiện và lượng từ của phát biểu. Với bảo đảm tiệm cận, trung bình hoặc xác suất, phải kiểm tra đúng quy mô và phân phối được giả định; một trường hợp riêng lẻ không phải lúc nào cũng đủ. Kết hợp tìm phản ví dụ, thu nhỏ đầu vào, kiểm thử và chứng minh giúp đánh giá tính đúng đắn cũng như chi phí của thuật toán một cách chặt chẽ hơn.

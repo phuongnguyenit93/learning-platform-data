@@ -353,7 +353,7 @@ L2 cache có thể giảm số lần đọc database khi nhiều request cùng t
 
 ## Tài liệu tham khảo
 
-- [Hibernate ORM 7 – Caching và cấu hình JCache/Ehcache](https://docs.hibernate.org/orm/7.2/introduction/html_single/)
-- [Hibernate ORM User Guide – Caching](https://docs.hibernate.org/orm/7.0/userguide/html_single/)
+- [Hibernate ORM 6.6 – Caching và cấu hình JCache/Ehcache](https://docs.hibernate.org/orm/6.6/introduction/html_single/#caching)
+- [Hibernate ORM 6.6 User Guide – Caching](https://docs.hibernate.org/orm/6.6/userguide/html_single/#caching)
 - [EclipseLink 4 – JPA Extensions Reference, @Cache](https://eclipse.dev/eclipselink/documentation/4.0/jpa/extensions/jpa-extensions.html)
 - [Ehcache 3 – XML configuration](https://www.ehcache.org/documentation/3.10/xml.html)

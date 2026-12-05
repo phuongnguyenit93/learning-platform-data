@@ -1,534 +1,709 @@
 # So sánh lũy thừa logarit với lũy thừa của n
 
-Khi phân tích thuật toán, ta thường gặp các hàm như \((\log n)^3\), \(n^{0.1}\), \(n\log n\) hoặc \(n^{1.5}\). Những biểu thức này có thể trông gần nhau ở kích thước đầu vào nhỏ, nhưng tốc độ tăng trưởng của chúng khác nhau khi \(n\) tiến đến vô hạn.
+Trong phân tích thuật toán, ta thường gặp những hàm như \((\log n)^3\), \(n^{1/4}\), \(n^2\log n\) hoặc \(n^2(\log n)^5\). Nhìn vào biểu thức, số mũ của logarit và số mũ của \(n\) có thể khiến ta khó đoán hàm nào tăng nhanh hơn. Quy tắc quan trọng là: với mọi số mũ cố định dương, lũy thừa của \(n\) cuối cùng tăng nhanh hơn mọi lũy thừa cố định của \(\log n\).
 
-Một kết quả quan trọng là: **với mọi hằng số cố định \(a>0\) và \(b>0\), lũy thừa của logarit \((\log n)^a\) tăng chậm hơn lũy thừa dương của \(n\), tức là \(n^b\)**. Kết quả này giúp so sánh nhiều độ phức tạp thuật toán và giải thích vì sao một số số hạng logarit có thể được xem là nhỏ hơn mọi lũy thừa dương cố định của kích thước đầu vào.
+Quy tắc này là nền tảng để so sánh các cận thời gian và bộ nhớ. Nó giúp ta xác định khi nào một hệ số logarit có thể được hấp thụ vào một lũy thừa nhỏ của \(n\), khi nào một thuật toán có thêm chi phí polylogarithmic, và vì sao một số thuật toán quy hoạch động hoặc chia để trị có thể có những thành phần tăng trưởng rất khác nhau.
 
-Trong toàn bài, \(\log n\) dùng một cơ số cố định lớn hơn 1. Đổi giữa các cơ số cố định chỉ tạo ra một hệ số hằng số dương.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ta học cách đánh giá tính đúng đắn, thời gian và bộ nhớ theo quy mô đầu vào bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Bài học này thuộc chương **Tốc độ tăng trưởng** và tập trung vào việc so sánh trực tiếp lũy thừa logarit với lũy thừa của \(n\), đồng thời mở rộng sang các hàm có cả hai thành phần.
 
-Điều kiện “hằng số cố định” rất quan trọng. Nếu số mũ cũng thay đổi theo \(n\), kết luận có thể khác hoàn toàn.
+Sau bài học, bạn có thể:
 
-## 1. Phân biệt các cách viết dễ nhầm
+- Giải thích vì sao \((\log n)^k\) tăng chậm hơn \(n^\varepsilon\) với mọi \(k,\varepsilon>0\) cố định.
+- Chứng minh quan hệ \( (\log n)^k = o(n^\varepsilon) \) bằng phép đổi biến và bất đẳng thức mũ.
+- So sánh hai hàm có dạng \(n^a(\log n)^b\) và \(n^c\).
+- Phân biệt ảnh hưởng của số mũ của \(n\), số mũ của logarit và cơ số logarit.
+- Áp dụng thứ bậc tăng trưởng để đơn giản hóa cận thời gian và bộ nhớ.
+- Nhận biết các lỗi thường gặp khi bỏ qua hệ số logarit hoặc áp dụng kết luận tiệm cận cho kích thước nhỏ.
 
-Trước khi so sánh tốc độ tăng trưởng, cần phân biệt ba biểu thức:
+## 1. Ý nghĩa của việc so sánh tốc độ tăng trưởng
+
+Hai hàm có thể cùng tăng khi \(n\) tăng nhưng tốc độ tăng khác nhau. Ví dụ, \(\log n\) tăng không giới hạn, nhưng tăng rất chậm so với \(n\). Tương tự, \((\log n)^{20}\) vẫn tăng chậm hơn \(n^{0.01}\) khi \(n\) đủ lớn, dù trong một khoảng kích thước hữu hạn, lũy thừa logarit có thể có giá trị lớn hơn.
+
+Ta dùng ký hiệu tiệm cận để mô tả quan hệ này:
+
+- \(f(n)=O(g(n))\): \(g\) là cận trên tiệm cận của \(f\).
+- \(f(n)=\Omega(g(n))\): \(g\) là cận dưới tiệm cận của \(f\).
+- \(f(n)=\Theta(g(n))\): hai hàm cùng bậc tăng trưởng.
+- \(f(n)=o(g(n))\): \(f\) nhỏ hơn \(g\) theo nghĩa tỷ số \(f(n)/g(n)\) tiến về 0.
+
+Trong bài học này, quan hệ quan trọng nhất là:
 
 \[
-(\log n)^a,\qquad \log(n^a),\qquad n^a
+(\log n)^k=o(n^\varepsilon)
 \]
 
-Chúng không có cùng ý nghĩa.
+với mọi \(k>0\) và \(\varepsilon>0\) cố định.
 
-- \((\log n)^a\) là **lũy thừa của logarit**: tính logarit của \(n\), sau đó nâng kết quả lên lũy thừa \(a\).
-- \(\log(n^a)\) là **logarit của lũy thừa**: nâng \(n\) lên \(a\), sau đó lấy logarit.
-- \(n^a\) là **lũy thừa của kích thước đầu vào**.
+Nói cách khác, khi \(n\) đủ lớn, tỷ số giữa lũy thừa logarit và lũy thừa dương của \(n\) nhỏ tùy ý. Vì vậy, \(n^\varepsilon\) cuối cùng lớn hơn \((\log n)^k\) theo một hệ số không bị chặn.
 
-Với \(a\) là hằng số và \(n>0\):
+### 1.1. Cố định số mũ là điều kiện quan trọng
+
+Kết luận trên áp dụng khi \(k\) và \(\varepsilon\) là các hằng số độc lập với \(n\). Nếu số mũ cũng thay đổi theo \(n\), chẳng hạn \(k=k(n)\), thì không thể áp dụng máy móc định lý này.
+
+Trong phân tích độ phức tạp thông thường, số mũ trong \(n^a\) hoặc \((\log n)^b\) thường là hằng số. Đây là giả định cần nêu rõ khi so sánh các hàm.
+
+### 1.2. Cơ số logarit không làm thay đổi thứ bậc
+
+Với hai cơ số cố định \(a,b>1\):
 
 \[
-\log(n^a)=a\log n
+\log_a n=\frac{\log_b n}{\log_b a}
 \]
 
-Vì vậy, \(\log(n^a)\) chỉ khác \(\log n\) một hệ số hằng số và có cùng bậc \(\Theta(\log n)\).
+Hệ số \(1/\log_b a\) là hằng số dương. Do đó, thay đổi cơ số logarit chỉ nhân hàm với một hằng số, không làm thay đổi bậc tiệm cận.
 
-Trong khi đó, \((\log n)^a\) có thể lớn hơn hoặc nhỏ hơn \(\log n\), tùy \(a\). Nếu \(a>1\), nó lớn hơn \(\log n\) khi \(n\) đủ lớn; nếu \(0<a<1\), nó nhỏ hơn \(\log n\). Dù vậy, với mọi \(a>0\) cố định, nó vẫn nhỏ hơn \(n^b\) với mọi \(b>0\) cố định khi \(n\) đủ lớn.
+Vì vậy, khi so sánh tốc độ tăng trưởng, ta thường dùng \(\ln n\), \(\log_2 n\) hoặc \(\log_{10}n\) tùy sự thuận tiện. Điều quan trọng là cơ số phải là hằng số lớn hơn 1.
 
-Một quy ước ký hiệu thường gặp là:
+## 2. Định lý: lũy thừa logarit nhỏ hơn mọi lũy thừa dương của n
+
+**Định lý.** Với mọi hằng số \(k>0\) và \(\varepsilon>0\):
 
 \[
-\log^a n \equiv (\log n)^a
+(\log n)^k=o(n^\varepsilon)
 \]
 
-Còn \(\log_a n\) thường dùng chỉ logarit cơ số \(a\). Số mũ viết phía trên và cơ số viết phía dưới có ý nghĩa khác nhau.
-
-## 2. Kết quả chính: mọi lũy thừa logarit đều nhỏ hơn mọi lũy thừa dương của n
-
-Cho \(a>0\), \(b>0\) là các hằng số không phụ thuộc vào \(n\). Khi \(n\to\infty\):
+Kết luận tương đương:
 
 \[
-\boxed{(\log n)^a=o(n^b)}
+\lim_{n\to\infty}\frac{(\log n)^k}{n^\varepsilon}=0
+\]
+
+Ta có thể chứng minh bằng cách đổi biến để chuyển logarit thành biến tuyến tính và lũy thừa của \(n\) thành hàm mũ.
+
+### 2.1. Chứng minh bằng phép đổi biến
+
+Chọn logarit tự nhiên để đơn giản. Đặt:
+
+\[
+x=\ln n
+\]
+
+Khi \(n\to\infty\), ta cũng có \(x\to\infty\), và:
+
+\[
+n^\varepsilon=e^{\varepsilon\ln n}=e^{\varepsilon x}
+\]
+
+Tỷ số cần xét trở thành:
+
+\[
+\frac{(\ln n)^k}{n^\varepsilon}
+=
+\frac{x^k}{e^{\varepsilon x}}
+\]
+
+Ta cần chứng minh biểu thức này tiến về 0.
+
+Chọn một số nguyên \(m>k\). Từ khai triển chuỗi của hàm mũ, với \(x>0\):
+
+\[
+e^{\varepsilon x}
+=
+1+\varepsilon x+\frac{(\varepsilon x)^2}{2!}+\cdots
++\frac{(\varepsilon x)^m}{m!}+\cdots
+\]
+
+Mọi số hạng đều không âm, nên:
+
+\[
+e^{\varepsilon x}\geq \frac{(\varepsilon x)^m}{m!}
+\]
+
+Suy ra:
+
+\[
+0\leq \frac{x^k}{e^{\varepsilon x}}
+\leq
+\frac{m!}{\varepsilon^m x^{m-k}}
+\]
+
+Vì \(m-k>0\), khi \(x\to\infty\), mẫu số \(x^{m-k}\) tăng không giới hạn. Do đó:
+
+\[
+\lim_{x\to\infty}\frac{m!}{\varepsilon^m x^{m-k}}=0
+\]
+
+Theo định lý kẹp:
+
+\[
+\lim_{n\to\infty}\frac{(\ln n)^k}{n^\varepsilon}=0
+\]
+
+Logarit với cơ số bất kỳ lớn hơn 1 chỉ khác \(\ln n\) bởi một hệ số hằng số. Vì vậy, kết luận đúng với mọi cơ số logarit cố định lớn hơn 1.
+
+### 2.2. Ý nghĩa của chứng minh
+
+Chứng minh không dựa vào việc thử một số giá trị lớn của \(n\). Nó cho thấy tỷ số tiến về 0 theo định nghĩa giới hạn.
+
+Ta có thể diễn đạt kết quả như sau: với bất kỳ hằng số \(M>0\), tồn tại một ngưỡng \(n_0\) sao cho:
+
+\[
+(\log n)^k \leq M n^\varepsilon
+\]
+
+với mọi \(n\geq n_0\). Thậm chí, vì tỷ số tiến về 0, ta có thể chọn hệ số ở vế phải nhỏ tùy ý bằng cách tăng ngưỡng đủ lớn.
+
+Đây là lý do một lũy thừa dương dù nhỏ của \(n\) vẫn cuối cùng vượt mọi lũy thừa logarit cố định.
+
+## 3. Hệ quả: lũy thừa của n lớn hơn lũy thừa logarit
+
+Từ định lý trên, với \(a>0\) và \(k>0\):
+
+\[
+(\log n)^k=o(n^a)
 \]
 
 Tương đương:
 
 \[
-\boxed{\lim_{n\to\infty}\frac{(\log n)^a}{n^b}=0}
+n^a=\omega((\log n)^k)
 \]
 
-Nghĩa là với mọi hệ số dương \(c\), khi \(n\) đủ lớn thì:
-
-\[
-(\log n)^a<c\,n^b
-\]
-
-Đây là một kết quả mạnh: dù số mũ của logarit lớn đến đâu, nếu nó là hằng số cố định, vẫn có thể tìm được một lũy thừa \(n^b\) với \(b>0\) cố định tăng nhanh hơn.
+Trong đó \(\omega\) là quan hệ đối ngẫu với \(o\): \(n^a\) lớn hơn \((\log n)^k\) theo tỷ số tiến đến vô hạn.
 
 Ví dụ:
+
+\[
+\log^5 n=o(n^{1/3})
+\]
 
 \[
 (\log n)^{100}=o(n^{0.01})
 \]
 
-và:
-
 \[
-(\log n)^{3}=o(\sqrt n)
+(\log n)^2=o(\sqrt n)
 \]
 
-Các kết quả này đúng về mặt tiệm cận dù điểm mà bất đẳng thức trở nên rõ ràng có thể rất lớn.
+Các số mũ logarit có thể lớn, còn số mũ của \(n\) có thể rất nhỏ; nếu tất cả đều là hằng số dương, lũy thừa của \(n\) vẫn thắng về lâu dài.
 
-## 3. Chứng minh bằng phép đổi biến
+### 3.1. So sánh trực tiếp bằng tỷ số
 
-Ta có thể chứng minh kết quả bằng cách đổi biến từ \(n\) sang logarit của \(n\).
-
-Chọn logarit tự nhiên để thuận tiện. Đặt:
+Để so sánh \((\log n)^k\) với \(n^a\), ta xét:
 
 \[
-t=\ln n
+R(n)=\frac{(\log n)^k}{n^a}
 \]
 
-Khi \(n\to\infty\), ta có \(t\to\infty\), đồng thời \(n=e^t\). Khi đó:
+Nếu \(R(n)\to 0\), thì \((\log n)^k=o(n^a)\). Nếu tỷ số tiến đến vô hạn, chiều so sánh ngược lại. Nếu tỷ số tiến đến một hằng số dương hữu hạn, hai hàm có cùng bậc.
+
+Ví dụ:
 
 \[
-\frac{(\ln n)^a}{n^b}
+\frac{(\log n)^4}{n^{1/2}}\to 0
+\]
+
+nên \((\log n)^4=o(n^{1/2})\).
+
+Ngược lại:
+
+\[
+\frac{n^{1/2}}{(\log n)^4}\to\infty
+\]
+
+nên \(n^{1/2}\) tăng nhanh hơn \((\log n)^4\).
+
+### 3.2. Trường hợp số mũ bằng 0
+
+Nếu \(k=0\), ta có \((\log n)^0=1\) với \(n>1\). Khi đó:
+
+\[
+1=o(n^\varepsilon)
+\]
+
+với mọi \(\varepsilon>0\). Kết luận vẫn đúng.
+
+Nếu \(\varepsilon=0\), định lý không còn đúng với \(k>0\), vì \((\log n)^k\) tăng không giới hạn và không phải \(o(1)\). Do đó điều kiện \(\varepsilon>0\) là thiết yếu.
+
+## 4. So sánh n^a(log n)^b với n^c
+
+Trong phân tích thuật toán, ta thường gặp hàm kết hợp một lũy thừa của \(n\) với một hệ số logarit:
+
+\[
+f(n)=n^a(\log n)^b
+\]
+
+Giả sử \(a,c\) là các hằng số thực và \(b\geq 0\) là hằng số. Ta muốn so sánh \(f(n)\) với \(n^c\).
+
+Chia hai hàm:
+
+\[
+\frac{n^a(\log n)^b}{n^c}
 =
-\frac{t^a}{e^{bt}}
+\frac{(\log n)^b}{n^{c-a}}
 \]
 
-Ta cần chứng minh:
+Có ba trường hợp chính.
+
+### 4.1. Trường hợp a nhỏ hơn c
+
+Nếu \(a<c\), đặt \(\varepsilon=c-a>0\). Theo định lý ở trên:
 
 \[
-\lim_{t\to\infty}\frac{t^a}{e^{bt}}=0
-\]
-
-Chọn một số nguyên \(m>a\). Từ khai triển chuỗi của hàm mũ, với \(t>0\):
-
-\[
-e^{bt}
-=1+bt+\frac{(bt)^2}{2!}+\cdots
-\geq\frac{(bt)^m}{m!}
+(\log n)^b=o(n^{c-a})
 \]
 
 Do đó:
 
 \[
-0\leq\frac{t^a}{e^{bt}}
-\leq
-\frac{t^a m!}{b^m t^m}
-=
-\frac{m!}{b^m t^{m-a}}
-\]
-
-Vì \(m-a>0\), vế phải tiến về 0 khi \(t\to\infty\). Theo định lý kẹp:
-
-\[
-\lim_{t\to\infty}\frac{t^a}{e^{bt}}=0
+\frac{n^a(\log n)^b}{n^c}\to 0
 \]
 
 Suy ra:
 
 \[
-\boxed{(\ln n)^a=o(n^b)}
+n^a(\log n)^b=o(n^c)
 \]
 
-Nếu dùng logarit cơ số \(c>1\), ta có:
+Vậy chênh lệch dương giữa hai số mũ của \(n\) đủ để lũy thừa \(n^c\) thắng mọi hệ số logarit có số mũ cố định.
+
+**Ví dụ:**
 
 \[
-\log_c n=\frac{\ln n}{\ln c}
+n^{1/3}(\log n)^7=o(n^{1/2})
 \]
 
-Do \(\ln c\) là hằng số dương, thay đổi cơ số chỉ nhân lũy thừa logarit với một hệ số hằng số. Kết quả vẫn đúng:
+Vì \(1/2-1/3=1/6>0\), và:
 
 \[
-(\log_c n)^a=o(n^b)
+(\log n)^7=o(n^{1/6})
 \]
 
-## 4. So sánh hai lũy thừa của n
-
-Với \(a,b>0\) cố định, ta có thể so sánh trực tiếp:
+Tương tự:
 
 \[
-\frac{n^a}{n^b}=n^{a-b}
+n^2(\log n)^{100}=o(n^3)
 \]
 
-Có ba trường hợp:
+Dù số mũ logarit là 100, khoảng cách một đơn vị giữa số mũ của \(n\) vẫn đủ để \(n^3\) tăng nhanh hơn.
 
-| Quan hệ giữa số mũ | Kết luận |
-|---|---|
-| \(a<b\) | \(n^a=o(n^b)\) |
-| \(a=b\) | \(n^a=\Theta(n^b)\), thực tế hai hàm bằng nhau |
-| \(a>b\) | \(n^a=\omega(n^b)\) |
+### 4.2. Trường hợp a bằng c
+
+Nếu \(a=c\), tỷ số là:
+
+\[
+\frac{n^a(\log n)^b}{n^a}=(\log n)^b
+\]
+
+- Nếu \(b=0\), hai hàm bằng nhau theo biểu thức và có cùng bậc.
+- Nếu \(b>0\), tỷ số tăng không giới hạn; hàm \(n^a(\log n)^b\) lớn hơn \(n^a\) theo nghĩa tiệm cận.
+- Nếu chỉ xét \(b\geq0\), không có trường hợp hệ số logarit làm hàm nhỏ đi.
 
 Ví dụ:
 
 \[
-n^{0.5}=o(n^{0.8})
-\]
-
-\[
-n^{1.2}=\omega(n)
-\]
-
-Đây là quy tắc so sánh các hàm đa thức với số mũ thực dương cố định. Một số mũ nhỏ như \(0.01\) vẫn tạo ra tăng trưởng nhanh hơn mọi lũy thừa logarit cố định khi \(n\) đủ lớn.
-
-## 5. So sánh hai lũy thừa logarit
-
-Ta cũng có thể so sánh \((\log n)^a\) và \((\log n)^b\) bằng cách lấy tỷ số:
-
-\[
-\frac{(\log n)^a}{(\log n)^b}
-=(\log n)^{a-b}
-\]
-
-Với \(a,b\) cố định và \(n\) đủ lớn để \(\log n>1\):
-
-- Nếu \(a<b\), tỷ số tiến về 0, nên \((\log n)^a=o((\log n)^b)\).
-- Nếu \(a=b\), hai hàm bằng nhau.
-- Nếu \(a>b\), tỷ số tiến về vô hạn, nên \((\log n)^a=\omega((\log n)^b)\).
-
-Ví dụ:
-
-\[
-\log n=o((\log n)^2)
+n^2\log n=\omega(n^2)
 \]
 
 nhưng:
 
 \[
-(\log n)^2=o(n^{0.01})
+n^2\log n=o(n^{2.1})
 \]
 
-Kết hợp hai quan hệ bằng tính bắc cầu:
+Do đó, thêm một hệ số logarit làm hàm lớn hơn \(n^2\), nhưng vẫn nhỏ hơn mọi lũy thừa \(n^{2+\varepsilon}\) với \(\varepsilon>0\) cố định.
+
+### 4.3. Trường hợp a lớn hơn c
+
+Nếu \(a>c\), tỷ số có dạng:
 
 \[
-\log n=o((\log n)^2)
-\quad\text{và}\quad
-(\log n)^2=o(n^{0.01})
+n^{a-c}(\log n)^b
 \]
 
-nên \(\log n=o(n^{0.01})\).
-
-## 6. Thứ tự tăng trưởng tổng quát
-
-Với các hằng số \(a,b,c>0\) và \(c>1\), ta có thứ tự điển hình:
+Với \(a-c>0\), thành phần \(n^{a-c}\) tăng không giới hạn. Khi \(b\geq0\), hệ số logarit không làm tỷ số nhỏ đi. Vì vậy:
 
 \[
-1
-\prec
-(\log n)^a
-\prec
-n^b
-\prec
-c^n
-\]
-
-Trong đó \(\prec\) biểu thị hàm bên trái là little-o của hàm bên phải.
-
-Có thể mở rộng thành một số lớp thường gặp:
-
-\[
-\log n
-\prec
-(\log n)^2
-\prec
-(\log n)^k
-\prec
-n^\varepsilon
-\prec
-n
-\prec
-n\log n
-\prec
-n^2
-\]
-
-với \(k>2\) và \(\varepsilon>0\) cố định. Thứ tự giữa \((\log n)^k\) và \(n^\varepsilon\) vẫn đúng dù \(k\) rất lớn hoặc \(\varepsilon\) rất nhỏ, miễn là cả hai là hằng số không đổi theo \(n\).
-
-Không nên diễn giải thứ tự này như một bảng thời gian thực tế cho mọi \(n\). Ký pháp tiệm cận mô tả hành vi khi đầu vào đủ lớn; hằng số và ngưỡng bắt đầu áp dụng có thể khiến thứ tự thời gian thực tế khác ở kích thước nhỏ.
-
-## 7. Kết hợp với các số hạng khác trong hàm chi phí
-
-Kết quả về lũy thừa logarit rất hữu ích khi hàm chi phí có nhiều thừa số.
-
-Với \(a,b>0\) cố định:
-
-\[
-n^r(\log n)^a=o(n^{r+b})
-\]
-
-vì chia hai vế cho \(n^{r+b}\) cho ta:
-
-\[
-\frac{n^r(\log n)^a}{n^{r+b}}
-=
-\frac{(\log n)^a}{n^b}
-\to0
+n^a(\log n)^b=\omega(n^c)
 \]
 
 Ví dụ:
 
 \[
-n(\log n)^3=o(n^{1.1})
+n^3\log n=\omega(n^2)
 \]
 
-vì \((\log n)^3=o(n^{0.1})\).
+vì tỷ số bằng \(n\log n\), tiến đến vô hạn.
 
-Tương tự:
+### 4.4. Bảng quyết định
+
+| Quan hệ giữa a và c | Kết luận với \(b\geq0\) |
+|---|---|
+| \(a<c\) | \(n^a(\log n)^b=o(n^c)\) |
+| \(a=c,\ b=0\) | \(n^a(\log n)^b=\Theta(n^c)\) |
+| \(a=c,\ b>0\) | \(n^a(\log n)^b=\omega(n^c)\) |
+| \(a>c\) | \(n^a(\log n)^b=\omega(n^c)\) |
+
+Bảng này là một quy tắc hữu ích khi so sánh các biểu thức thời gian. Trước hết so sánh số mũ của \(n\); chỉ khi các số mũ bằng nhau mới cần xét số mũ logarit.
+
+## 5. So sánh các lũy thừa logarit với nhau
+
+Nếu hai hàm đều là lũy thừa của logarit:
 
 \[
-n^2(\log n)^5=o(n^{2.01})
+f(n)=(\log n)^p,\qquad g(n)=(\log n)^q
+\]
+
+thì:
+
+\[
+\frac{f(n)}{g(n)}=(\log n)^{p-q}
+\]
+
+Với \(p,q\) là hằng số không âm:
+
+- Nếu \(p<q\), thì \(f(n)=o(g(n))\).
+- Nếu \(p=q\), hai hàm có cùng bậc.
+- Nếu \(p>q\), thì \(f(n)=\omega(g(n))\).
+
+Ví dụ:
+
+\[
+\log^2 n=o(\log^5 n)
 \]
 
 và:
 
 \[
-n^{0.5}(\log n)^{20}=o(n^{0.6})
+\log^5 n=o(n^{0.01})
 \]
 
-Quy tắc này cho phép so sánh các thuật toán có độ phức tạp gần nhau về số mũ đa thức. Một chênh lệch dương cố định ở số mũ của \(n\) cuối cùng sẽ lấn át mọi lũy thừa logarit cố định.
-
-Nếu hàm chi phí có nhiều số hạng, ta vẫn phải xét số hạng chi phối. Ví dụ:
+Kết hợp hai quan hệ:
 
 \[
-T(n)=n(\log n)^2+n^{1.2}+100n
+\log^2 n=o(\log^5 n)=o(n^{0.01})
 \]
 
-Do \(n(\log n)^2=o(n^{1.2})\) và \(n=o(n^{1.2})\), ta có:
+Cách viết chính xác hơn là cả hai tỷ số \(\log^2 n/\log^5 n\) và \(\log^5 n/n^{0.01}\) đều tiến về 0; từ đó suy ra \(\log^2 n=o(n^{0.01})\).
+
+## 6. Thứ bậc tăng trưởng thường gặp
+
+Các kết quả trên tạo thành một thứ bậc hữu ích. Chọn các hằng số \(k>1\), \(b>0\), \(0<\varepsilon<a<c\) và \(d>1\). Khi đó, một chuỗi thứ bậc điển hình là:
 
 \[
-T(n)=\Theta(n^{1.2})
+1 \prec \log n \prec (\log n)^k \prec n^\varepsilon
+\prec n^a \prec n^a(\log n)^b \prec n^c \prec d^n
 \]
 
-## 8. Ví dụ trong phân tích thuật toán
+Các điều kiện đã nêu bảo đảm từng quan hệ trong chuỗi: \(k>1\) cho \(\log n\prec(\log n)^k\), \(0<\varepsilon<a\) cho \(n^\varepsilon\prec n^a\), \(b>0\) cho \(n^a\prec n^a(\log n)^b\), và \(a<c\) cho \(n^a(\log n)^b\prec n^c\). Cuối cùng, hàm mũ \(d^n\) với \(d>1\) tăng nhanh hơn mọi lũy thừa cố định của \(n\). Ký hiệu \(\prec\) ở đây biểu thị quan hệ \(o\), không phải một so sánh giá trị tại mọi kích thước nhỏ.
 
-### So sánh hai thuật toán sắp xếp
+Một dạng tóm tắt thường dùng:
 
-Giả sử hai thuật toán có thời gian:
+- Lũy thừa logarit: \((\log n)^k\).
+- Lũy thừa dương của \(n\): \(n^\varepsilon\).
+- Đa thức có hệ số logarit: \(n^a(\log n)^b\).
+- Hàm mũ: \(c^n\), với \(c>1\) cố định.
+
+Trong nhóm hàm này, mọi lũy thừa logarit cố định đều nhỏ hơn mọi lũy thừa dương cố định của \(n\). Các lũy thừa của \(n\) được so sánh bằng số mũ; nếu cùng số mũ thì hệ số logarit mới quyết định thứ tự.
+
+### 6.1. Lũy thừa của n cũng nhỏ hơn hàm mũ
+
+Mặc dù chủ đề chính là so sánh logarit với lũy thừa của \(n\), ta có thể mở rộng thứ bậc:
 
 \[
-T_A(n)=5n(\log n)^2+20n
+n^a(\log n)^b=o(c^n)
 \]
+
+với \(a,b\) cố định và \(c>1\). Ý tưởng chứng minh tương tự: hàm mũ tăng nhanh hơn mọi đa thức. Điều này giải thích vì sao thuật toán có thời gian \(2^n\) cuối cùng tăng nhanh hơn thuật toán đa thức, dù với một số kích thước nhỏ, hằng số thực tế có thể khiến kết quả đo khác trực giác.
+
+## 7. Ví dụ phân tích độ phức tạp
+
+### 7.1. So sánh hai thuật toán có thêm hệ số logarit
+
+Giả sử thuật toán A có thời gian:
 
 \[
-T_B(n)=3n^{1.1}
+T_A(n)=n^2\log n
 \]
 
-Ta có:
+và thuật toán B có thời gian:
 
 \[
-T_A(n)=\Theta(n(\log n)^2)
+T_B(n)=n^{2.1}
 \]
 
-và:
+Ta xét tỷ số:
 
 \[
-T_B(n)=\Theta(n^{1.1})
+\frac{T_A(n)}{T_B(n)}
+=
+\frac{\log n}{n^{0.1}}
 \]
 
-Vì:
-
-\[
-(\log n)^2=o(n^{0.1})
-\]
-
-nên:
-
-\[
-n(\log n)^2=o(n^{1.1})
-\]
-
-Suy ra \(T_A(n)=o(T_B(n))\). Theo mô hình này, thuật toán A có tốc độ tăng trưởng tốt hơn khi \(n\) đủ lớn.
-
-### Chi phí tiền xử lý và truy vấn
-
-Giả sử một cấu trúc dữ liệu cần \(O(n(\log n)^4)\) thời gian để xây dựng, sau đó mỗi truy vấn mất \(O(\log n)\). Với \(k\) truy vấn, tổng chi phí là:
-
-\[
-T(n,k)=O(n(\log n)^4+k\log n)
-\]
-
-Nếu số truy vấn tăng theo \(k=n\), ta được:
-
-\[
-T(n,n)=O(n(\log n)^4+n\log n)
-=O(n(\log n)^4)
-\]
-
-Nếu \(k=n^2\), thành phần truy vấn có thể chi phối:
-
-\[
-T(n,n^2)=O(n(\log n)^4+n^2\log n)
-=O(n^2\log n)
-\]
-
-Việc so sánh các số hạng phải tính cả quan hệ giữa các tham số. Không thể chỉ nhìn vào chi phí của một truy vấn rồi bỏ qua số lượng truy vấn.
-
-### Một thuật toán gần tuyến tính và một thuật toán đa thức cao hơn
-
-Giả sử:
-
-\[
-T_A(n)=n(\log n)^{10}
-\]
-
-và:
-
-\[
-T_B(n)=n^{1.01}
-\]
-
-Vì \((\log n)^{10}=o(n^{0.01})\), nên:
+Theo định lý lũy thừa logarit nhỏ hơn lũy thừa dương của \(n\), tỷ số tiến về 0. Vì vậy:
 
 \[
 T_A(n)=o(T_B(n))
 \]
 
-Dù số mũ \(1.01\) chỉ lớn hơn 1 một chút, thuật toán B có tốc độ tăng trưởng cao hơn về tiệm cận. Tuy nhiên, số mũ logarit 10 và hệ số thực tế có thể khiến điểm giao giữa hai đường chi phí nằm ở kích thước rất lớn.
+Dù A có thêm hệ số logarit, nó tăng chậm hơn \(n^{2.1}\) về lâu dài.
 
-## 9. Khi số mũ phụ thuộc vào n
+### 7.2. So sánh n log n với n mũ 1.01
 
-Định lý \((\log n)^a=o(n^b)\) yêu cầu \(a\) và \(b\) là các hằng số cố định. Nếu số mũ thay đổi theo \(n\), không thể áp dụng kết luận một cách tự động.
-
-Ví dụ:
+Xét:
 
 \[
-(\log n)^{\log n}
+T_1(n)=n\log n,\qquad T_2(n)=n^{1.01}
 \]
 
-không còn là lũy thừa logarit với số mũ cố định. Nếu dùng cùng cơ số logarit \(c>1\), ta có:
+Tỷ số:
 
 \[
-(\log_c n)^{\log_c n}
+\frac{T_1(n)}{T_2(n)}
 =
-n^{\log_c(\log_c n)}
+\frac{\log n}{n^{0.01}}
+\to0
 \]
 
-Số mũ \(\log_c(\log_c n)\) tăng không giới hạn. Vì vậy, biểu thức này lớn hơn \(n^d\) với mọi hằng số \(d>0\) khi \(n\) đủ lớn.
+Suy ra \(n\log n=o(n^{1.01})\). Khoảng cách số mũ chỉ 0.01 nhưng vẫn thắng hệ số logarit khi \(n\) đủ lớn.
 
-Một ví dụ khác:
+### 7.3. So sánh n² với n² log³ n
+
+Xét:
 
 \[
-n^{1/\log_c n}=c
+T_1(n)=n^2,\qquad T_2(n)=n^2\log^3 n
 \]
 
-với \(c>1\) và \(n>1\). Khi số mũ giảm theo \(1/\log_c n\), lũy thừa của \(n\) trở thành một hằng số.
-
-Hai ví dụ cho thấy chỉ nhìn cơ số \(n\) hay cơ số \(\log n\) là chưa đủ. Cần xác định số mũ có cố định hay phụ thuộc đầu vào.
-
-## 10. Cơ số logarit và hệ số hằng số
-
-Với hai cơ số cố định \(c,d>1\):
+Tỷ số \(T_2/T_1=\log^3 n\) tiến đến vô hạn. Do đó:
 
 \[
-\log_c n=\frac{\ln n}{\ln c}
+n^2=o(n^2\log^3 n)
 \]
 
-và:
+Hai thuật toán cùng có phần \(n^2\), nhưng hệ số logarit tạo ra khác biệt tiệm cận.
+
+### 7.4. So sánh n⁵ với n² log¹⁰⁰ n
+
+Tỷ số:
 
 \[
-\log_d n=\frac{\ln n}{\ln d}
+\frac{n^2\log^{100}n}{n^5}
+=
+\frac{\log^{100}n}{n^3}
+\to0
 \]
 
 Suy ra:
 
 \[
-\log_c n=
-\frac{\ln d}{\ln c}\log_d n
+n^2\log^{100}n=o(n^5)
 \]
 
-Hệ số \(\frac{\ln d}{\ln c}\) là hằng số dương. Vì vậy, với \(a>0\) cố định:
+Đây là ví dụ cho thấy không nên nhìn số mũ 100 của logarit rồi kết luận hàm lớn hơn \(n^5\). Cần so sánh phần mũ của \(n\) trước.
+
+### 7.5. So sánh bộ nhớ
+
+Giả sử thuật toán A dùng bộ nhớ phụ trợ \(S_A(n)=O((\log n)^2)\), còn thuật toán B dùng \(S_B(n)=O(n^{0.1})\). Khi \(n\) đủ lớn, \((\log n)^2=o(n^{0.1})\). Vì vậy, cận bộ nhớ của A tăng chậm hơn cận bộ nhớ của B.
+
+Điều này không tự động có nghĩa A luôn dùng ít byte hơn trên mọi đầu vào thực tế. Hằng số, cách cài đặt và dữ liệu phụ trợ có thể ảnh hưởng ở kích thước hữu hạn. Kết luận chỉ mô tả xu hướng tiệm cận.
+
+## 8. Hệ số logarit trong thuật toán và ký pháp tiệm cận
+
+Một hệ số logarit thường xuất hiện khi thuật toán thực hiện một thao tác trên mỗi mức của cây cân bằng, chia đôi dữ liệu hoặc tìm kiếm trên cấu trúc có chiều cao logarit.
+
+Ví dụ:
+
+- Duyệt \(n\) phần tử, mỗi phần tử cần tìm kiếm nhị phân: \(O(n\log n)\).
+- Một thuật toán xử lý \(n\) phần tử qua \(O(\log n)\) vòng: \(O(n\log n)\), nếu mỗi vòng có chi phí \(O(n)\).
+- Cấu trúc cây cân bằng có chiều cao \(O(\log n)\), nên thao tác đi từ gốc đến lá có thể có chi phí \(O(\log n)\).
+
+Khi so sánh \(n\log n\) với \(n^{1+\varepsilon}\), ta biết \(n\log n=o(n^{1+\varepsilon})\) với mọi \(\varepsilon>0\) cố định. Kết luận này giúp so sánh một thuật toán gần tuyến tính với các thuật toán có số mũ lớn hơn 1 một chút.
+
+### 8.1. Không được bỏ hệ số logarit một cách tùy tiện
+
+Từ \(n\log n\), không thể kết luận \(\Theta(n)\). Ta có:
 
 \[
-(\log_c n)^a=\Theta((\log_d n)^a)
+n=o(n\log n)
 \]
 
-Cơ số logarit cố định không làm thay đổi bậc tăng trưởng tiệm cận.
+vì tỷ số \((n\log n)/n=\log n\) tăng không bị chặn.
 
-Tuy nhiên, nếu cơ số cũng phụ thuộc vào \(n\), nó không còn là một thay đổi cơ số hằng số. Khi đó phải phân tích lại biểu thức theo định nghĩa.
-
-## 11. Tốc độ tăng trưởng tiệm cận và điểm giao thực tế
-
-Kết luận \(f(n)=o(g(n))\) chỉ nói rằng tỷ số \(f(n)/g(n)\) tiến về 0. Nó không nói tại một kích thước cụ thể nào thì \(g(n)\) bắt đầu lớn hơn \(f(n)\), cũng không bảo đảm thuật toán có tốc độ tăng trưởng tốt hơn sẽ chạy nhanh hơn trên mọi đầu vào thực tế.
-
-Ví dụ, xét:
+Tuy nhiên, ta có thể nói:
 
 \[
-f(n)=1000(\log n)^{20}
+n\log n=O(n^{1+\varepsilon})
+\]
+
+với mọi \(\varepsilon>0\) cố định. Điều này cho thấy hệ số logarit có thể được hấp thụ vào một lũy thừa dương nhỏ của \(n\), nhưng không thể bỏ đi khi muốn có cận chặt.
+
+### 8.2. Polylogarithmic và polynomial
+
+Một hàm được gọi là polylogarithmic nếu có dạng \((\log n)^k\) hoặc bị chặn bởi một lũy thừa logarit cố định. Một hàm polynomial thường có dạng \(n^a\) với số mũ cố định.
+
+Các thuật toán có thời gian polylogarithmic thường có tốc độ tăng rất chậm theo kích thước đầu vào. Tuy nhiên, cần xem xét công việc mà thuật toán thực sự phải làm. Một thuật toán đọc toàn bộ mảng n phần tử không thể có thời gian nhỏ hơn \(\Omega(n)\) trong mô hình phải đọc từng phần tử, dù một bước tính toán trên chỉ số có thể là \(O(\log n)\).
+
+Do đó, phân loại tăng trưởng phải đi cùng mô hình đầu vào và yêu cầu đầu ra.
+
+## 9. Kích thước hữu hạn và crossover
+
+Định lý tiệm cận mô tả điều xảy ra khi \(n\) đủ lớn. Nó không đảm bảo hàm có tốc độ tăng chậm hơn sẽ có giá trị nhỏ hơn ở mọi kích thước thực tế.
+
+Ví dụ, \((\log n)^{100}\) cuối cùng nhỏ hơn \(n^{0.01}\), nhưng ngưỡng mà điều đó bắt đầu đúng có thể rất lớn. Trước ngưỡng ấy, lũy thừa logarit có thể có giá trị lớn hơn.
+
+Khi so sánh hai thuật toán triển khai thực tế, cần cân nhắc:
+
+- Kích thước đầu vào thường gặp.
+- Hằng số ẩn trong ký hiệu O.
+- Chi phí khởi tạo và cấp phát bộ nhớ.
+- Hiệu ứng bộ nhớ đệm và truy cập dữ liệu.
+- Chi phí I/O và giao tiếp.
+- Phân phối đầu vào và trường hợp xấu nhất cần bảo đảm.
+
+Phân tích tiệm cận cho biết xu hướng dài hạn; đo thực nghiệm cho biết điểm giao nhau và hành vi trên phần cứng cụ thể. Hai cách đánh giá bổ sung cho nhau.
+
+### 9.1. Ví dụ về crossover
+
+Giả sử:
+
+\[
+T_A(n)=100n\log n,\qquad T_B(n)=n^{1.2}
+\]
+
+Về tiệm cận, \(n\log n=o(n^{1.2})\), nên nếu bỏ qua các hằng số, A tăng chậm hơn B. Nhưng hệ số 100 có thể khiến A chậm hơn B trong một khoảng đầu vào. Chỉ từ ký hiệu tiệm cận không thể xác định chính xác kích thước mà hai thời gian bằng nhau.
+
+Muốn tìm điểm giao nhau, ta cần giải hoặc ước lượng:
+
+\[
+100n\log n=n^{1.2}
+\]
+
+và tốt hơn nữa là đo trên môi trường thực tế nếu đây là quyết định triển khai.
+
+## 10. Các lỗi thường gặp khi so sánh
+
+**Nhìn số mũ logarit mà bỏ qua số mũ của n.** \(n^2\log^{100}n\) vẫn nhỏ hơn \(n^3\) về lâu dài. Số mũ của \(n\) cần được so sánh trước.
+
+**Cho rằng logarit là hằng số.** \(\log n\) tăng không giới hạn. Nó tăng chậm, nhưng không phải \(O(1)\).
+
+**Cho rằng mọi lũy thừa logarit đều nhỏ hơn mọi hàm tăng.** Kết luận chỉ đúng với mọi lũy thừa dương cố định của \(n\), không đúng với hàm tùy ý. Ví dụ \(\log n\) không nhỏ hơn \(\log\log n\) theo mọi cách so sánh, và một hàm có thể tăng chậm hơn logarit.
+
+**Quên điều kiện số mũ cố định.** Nếu số mũ phụ thuộc vào \(n\), cần phân tích lại thay vì dùng định lý trực tiếp.
+
+**Bỏ hệ số logarit khi cần cận chặt.** \(n\log n\) không phải \(\Theta(n)\), dù nó là \(O(n^{1+\varepsilon})\) với mọi \(\varepsilon>0\).
+
+**Nhầm cơ số logarit.** Đổi cơ số logarit cố định chỉ tạo ra hệ số hằng số; không làm thay đổi thứ bậc.
+
+**Dùng kết luận tiệm cận để khẳng định tốc độ thực tế ở mọi kích thước.** Hằng số và crossover có thể làm thứ tự thực nghiệm khác nhau trong miền đầu vào hữu hạn.
+
+**Bỏ qua mô hình tính toán.** Nếu thuật toán phải đọc toàn bộ đầu vào hoặc xuất nhiều dữ liệu, chi phí đọc và ghi có thể đặt ra cận dưới lớn hơn một biểu thức polylogarithmic.
+
+## 11. Quy trình so sánh hai hàm tăng trưởng
+
+Khi cần so sánh hai biểu thức có logarit và lũy thừa của \(n\), có thể làm theo các bước:
+
+1. **Viết rõ dạng hàm.** Tách phần lũy thừa của \(n\) và phần logarit.
+2. **Xác nhận các số mũ là hằng số.** Nếu chúng phụ thuộc \(n\), cần phân tích riêng.
+3. **So sánh số mũ của \(n\).** Nếu khác nhau, lấy hiệu hai số mũ để tạo một lũy thừa dương.
+4. **Dùng định lý logarit nhỏ hơn lũy thừa.** Với mọi \(\varepsilon>0\), \((\log n)^k=o(n^\varepsilon)\).
+5. **Nếu số mũ của n bằng nhau, so sánh số mũ logarit.**
+6. **Dùng tỷ số để xác nhận chiều quan hệ.** Xét \(f(n)/g(n)\) và giới hạn của nó.
+7. **Viết kết luận đúng mức.** Phân biệt O, Ω, Θ, o và \(\omega\).
+8. **Nếu mục tiêu là triển khai, xem xét crossover và đo thực nghiệm.** Cận tiệm cận không thay thế số đo trên dữ liệu thực tế.
+
+## 12. Bài tập tự kiểm tra
+
+### Bài 1: So sánh logarit với lũy thừa
+
+Chứng minh:
+
+\[
+(\log n)^4=o(n^{1/5})
+\]
+
+**Gợi ý:** Áp dụng định lý với \(k=4\) và \(\varepsilon=1/5\). Có thể đổi biến \(x=\ln n\) rồi dùng một số hạng bậc \(m>4\) trong khai triển hàm mũ.
+
+### Bài 2: So sánh hai hàm có số mũ n khác nhau
+
+So sánh:
+
+\[
+n^{2/3}(\log n)^8
+\quad\text{và}\quad
+n^{3/4}
+\]
+
+**Đáp án tham khảo:** Hiệu số mũ của \(n\) là \(3/4-2/3=1/12\). Vì \((\log n)^8=o(n^{1/12})\), nên:
+
+\[
+n^{2/3}(\log n)^8=o(n^{3/4})
+\]
+
+### Bài 3: So sánh khi số mũ n bằng nhau
+
+So sánh \(n^3\log^2 n\) và \(n^3\log^5 n\).
+
+**Đáp án tham khảo:** Tỷ số của hàm thứ nhất trên hàm thứ hai là \(1/\log^3 n\), tiến về 0. Do đó \(n^3\log^2 n=o(n^3\log^5 n)\).
+
+### Bài 4: Hấp thụ hệ số logarit
+
+Chứng minh:
+
+\[
+n^4(\log n)^{12}=O(n^{4.1})
+\]
+
+**Đáp án tham khảo:** Chia hai vế cần so sánh cho \(n^4\), ta cần chứng minh \((\log n)^{12}=O(n^{0.1})\). Định lý cho biết tỷ số \((\log n)^{12}/n^{0.1}\) tiến về 0, nên cận trên được thỏa mãn từ một ngưỡng đủ lớn.
+
+### Bài 5: Bác bỏ một kết luận sai
+
+Một người nói \(n\log n=\Theta(n)\) vì logarit tăng rất chậm. Hãy chỉ ra lỗi.
+
+**Đáp án tham khảo:** Tỷ số \((n\log n)/n=\log n\) tiến đến vô hạn, nên không tồn tại cận trên hằng số của \(n\log n\) theo \(n\). Vì vậy \(n\log n\) không thuộc \(O(n)\), và càng không thể thuộc \(\Theta(n)\).
+
+### Bài 6: So sánh với một số mũ nhỏ
+
+So sánh \((\log n)^{50}\) với \(n^{0.001}\) khi \(n\) tiến đến vô hạn.
+
+**Đáp án tham khảo:** Cả 50 và 0.001 đều là hằng số dương. Theo định lý, \((\log n)^{50}=o(n^{0.001})\). Ngưỡng để quan hệ thể hiện rõ có thể rất lớn, nhưng kết luận tiệm cận vẫn đúng.
+
+### Bài 7: So sánh hai cận thời gian
+
+Thuật toán A có \(T_A(n)=n\log^4 n\), thuật toán B có \(T_B(n)=n^{1.05}\). Thuật toán nào có tốc độ tăng tiệm cận nhỏ hơn?
+
+**Đáp án tham khảo:** Tỷ số \(T_A/T_B=\log^4 n/n^{0.05}\) tiến về 0. Do đó \(T_A=o(T_B)\), nên A có tốc độ tăng tiệm cận nhỏ hơn.
+
+## 13. Kết nối với phân tích thuật toán
+
+Trong một bài phân tích thuật toán, ta thường thu được biểu thức thời gian hoặc bộ nhớ gồm nhiều thành phần. Chẳng hạn:
+
+\[
+T(n)=4n^2+3n\log^5 n+20(\log n)^8
+\]
+
+Số hạng \(n^2\) chi phối vì:
+
+\[
+n\log^5 n=o(n^2)
 \]
 
 và:
 
 \[
-g(n)=n^{0.01}
+(\log n)^8=o(n^2)
 \]
 
-Ta vẫn có \(f(n)=o(g(n))\), vì số mũ 20 và 0.01 đều là hằng số dương. Nhưng hệ số 1000 và chênh lệch số mũ có thể làm điểm giao nằm rất xa. Ở các kích thước đầu vào thường gặp, \(f(n)\) vẫn có thể lớn hơn \(g(n)\).
+Do đó:
 
-Khi lựa chọn thuật toán thực tế, cần kết hợp:
+\[
+T(n)=\Theta(n^2)
+\]
 
-- Phân tích tiệm cận để hiểu xu hướng khi quy mô tăng.
-- Hệ số hằng số và chi phí khởi tạo của cài đặt.
-- Bộ nhớ, cache, I/O và lượng dữ liệu truyền.
-- Kích thước đầu vào thực tế và phân bố workload.
-- Đo thực nghiệm trên môi trường đại diện.
+Lập luận này giúp đơn giản hóa biểu thức sau khi đã đếm hoặc ước lượng chi phí. Tuy nhiên, cần giữ lại các thành phần logarit khi chúng ảnh hưởng đến cận chặt hoặc khi so sánh hai thuật toán có cùng số mũ của \(n\).
 
-Độ phức tạp cho biết xu hướng tăng trưởng; benchmark giúp xác định hiệu năng ở vùng đầu vào cần phục vụ.
+Ví dụ, \(n\log n\) và \(n\log^2 n\) đều nhỏ hơn \(n^{1+\varepsilon}\) với mọi \(\varepsilon>0\), nhưng chúng không cùng bậc với nhau. Hệ số logarit vẫn có ý nghĩa khi hai phần đa thức trùng nhau.
 
-## 12. Quy trình so sánh hai hàm
+Khi đánh giá giải pháp theo quy mô đầu vào, hãy kết hợp chứng minh tiệm cận với mô hình tài nguyên và đo thực nghiệm. Một cận \(O(n\log n)\) không nói trực tiếp thời gian chạy theo giây; chi phí truy cập bộ nhớ, I/O, hằng số và kích thước dữ liệu thực tế vẫn có thể quyết định lựa chọn.
 
-Khi gặp hai biểu thức chứa logarit và lũy thừa của \(n\), có thể làm theo các bước:
+## 14. Ghi nhớ
 
-1. Xác định \(n\) là kích thước đầu vào và miền \(n\) đủ lớn.
-2. Kiểm tra các số mũ là hằng số hay phụ thuộc vào \(n\).
-3. Viết rõ biểu thức: \((\log n)^a\), \(\log(n^a)\) hay \(n^a\).
-4. Nếu so sánh \((\log n)^a\) với \(n^b\), dùng tỷ số \((\log n)^a/n^b\).
-5. Nếu cần chứng minh giới hạn bằng 0, đổi biến \(t=\ln n\) hoặc dùng bất đẳng thức tăng trưởng của hàm mũ.
-6. Kết hợp với các thừa số chung như \(n^r\) bằng cách chia hai hàm cho nhau.
-7. Khi có nhiều số hạng, xác định số hạng chi phối bằng các quan hệ little-o hoặc \(\Theta\).
-8. Tách kết luận tiệm cận khỏi kết luận về thời gian chạy tại kích thước cụ thể.
+Với mọi \(k>0\) và \(\varepsilon>0\) cố định:
 
-## 13. Những lỗi thường gặp
+\[
+(\log n)^k=o(n^\varepsilon)
+\]
 
-**Nhầm \((\log n)^a\) với \(\log(n^a)\).** Biểu thức thứ nhất là lũy thừa của logarit; biểu thức thứ hai bằng \(a\log n\).
+Đây là quy tắc cốt lõi để so sánh lũy thừa logarit với lũy thừa của \(n\). Khi so sánh \(n^a(\log n)^b\) với \(n^c\), hãy xét số mũ của \(n\) trước. Nếu \(a<c\), lũy thừa \(n^c\) thắng hệ số logarit; nếu \(a=c\), số mũ logarit quyết định; nếu \(a>c\), hàm có số mũ \(a\) lớn hơn về lâu dài.
 
-**Cho rằng logarit luôn nhỏ hơn mọi hàm khác.** Logarit chỉ nhỏ hơn các lũy thừa dương cố định của \(n\) trong kết quả đang xét. Nó vẫn tăng và có thể lớn hơn hằng số hoặc một số hàm tăng rất chậm khác.
-
-**Quên điều kiện số mũ cố định.** Kết quả không tự áp dụng nếu \(a=a(n)\) hoặc \(b=b(n)\).
-
-**Cho rằng số mũ nhỏ hơn 1 không làm thay đổi bản chất đa thức.** \(n^{0.01}\) vẫn là lũy thừa dương của \(n\) và cuối cùng tăng nhanh hơn \((\log n)^a\) với mọi \(a\) cố định.
-
-**Kết luận thuật toán nhanh hơn ở mọi kích thước.** Quan hệ little-o mô tả xu hướng tiệm cận, không xác định điểm giao hay hằng số thực tế.
-
-**Bỏ qua cơ số logarit thay đổi theo đầu vào.** Chỉ có thể bỏ qua khác biệt cơ số khi các cơ số là hằng số lớn hơn 1.
-
-**Chỉ so sánh một thành phần của hàm chi phí.** Nếu thuật toán còn tiền xử lý, nhiều truy vấn, cập nhật hoặc truyền dữ liệu, phải tính toàn bộ workload.
-
-## 14. Tự kiểm tra
-
-**Câu 1.** Với \(a,b>0\) cố định, quan hệ giữa \((\log n)^a\) và \(n^b\) là gì?
-
-**Gợi ý:** \((\log n)^a=o(n^b)\). Có thể chứng minh bằng cách đặt \(t=\ln n\), rồi so sánh \(t^a\) với \(e^{bt}\).
-
-**Câu 2.** Biểu thức \(\log(n^3)\) có cùng bậc với \((\log n)^3\) không?
-
-**Gợi ý:** Không. \(\log(n^3)=3\log n=\Theta(\log n)\), còn \((\log n)^3\) lớn hơn \(\log n\) nhưng vẫn nhỏ hơn mọi \(n^b\) với \(b>0\) cố định.
-
-**Câu 3.** So sánh \(n^{0.4}\) và \(n^{0.7}\).
-
-**Gợi ý:** \(n^{0.4}=o(n^{0.7})\), vì tỷ số là \(n^{-0.3}\to0\).
-
-**Câu 4.** So sánh \((\log n)^{50}\) và \(n^{0.001}\).
-
-**Gợi ý:** Lũy thừa logarit vẫn là little-o của lũy thừa \(n\), vì cả hai số mũ đều cố định và dương.
-
-**Câu 5.** Có thể áp dụng kết quả \((\log n)^a=o(n^b)\) khi \(a=\log n\) không?
-
-**Gợi ý:** Không trực tiếp. Khi đó số mũ không còn là hằng số; cần phân tích lại biểu thức.
-
-**Câu 6.** Vì sao thuật toán \(O(n(\log n)^{10})\) có thể có tốc độ tăng trưởng thấp hơn thuật toán \(O(n^{1.01})\)?
-
-**Gợi ý:** Vì \((\log n)^{10}=o(n^{0.01})\), nên \(n(\log n)^{10}=o(n^{1.01})\).
-
-**Câu 7.** Nếu hai hàm có quan hệ \(f(n)=o(g(n))\), có thể kết luận \(f(n)\) nhỏ hơn \(g(n)\) ở mọi kích thước đầu vào không?
-
-**Gợi ý:** Không. Quan hệ chỉ bảo đảm điều đó từ một ngưỡng đủ lớn; hệ số và các giá trị nhỏ có thể làm thứ tự khác trước ngưỡng đó.
-
+Hãy nhớ rằng đây là kết luận tiệm cận với các số mũ cố định. Ở kích thước hữu hạn, hằng số và điểm crossover có thể làm kết quả đo khác trực giác. Dùng định lý để chứng minh thứ bậc tăng trưởng, rồi dùng phân tích mô hình và đo thực nghiệm để đánh giá hiệu quả trong môi trường cụ thể.

@@ -1,219 +1,591 @@
 # Phân biệt trung bình theo đầu vào với kỳ vọng theo lựa chọn ngẫu nhiên
 
-Khi phân tích thuật toán, ta thường gặp những phát biểu như “thời gian trung bình là \(O(n\log n)\)” hoặc “thời gian kỳ vọng là \(O(n\log n)\)”. Hai cách nói này đều dùng phép lấy trung bình, nhưng có thể đang lấy trung bình trên hai nguồn ngẫu nhiên khác nhau. Một cách lấy trung bình trên **các đầu vào có thể xuất hiện**; cách còn lại lấy trung bình trên **các lựa chọn ngẫu nhiên mà thuật toán tự thực hiện**.
+Khi phân tích một thuật toán, cụm từ “thời gian trung bình” có thể chỉ hai cách lấy trung bình rất khác nhau. Ta có thể lấy trung bình trên **các đầu vào** theo một phân phối đã chọn, hoặc lấy kỳ vọng trên **các lựa chọn ngẫu nhiên mà thuật toán tự thực hiện**. Hai cách này trả lời hai câu hỏi khác nhau và dẫn đến những bảo đảm khác nhau.
 
-Phân biệt hai nguồn này giúp ta hiểu đúng điều kiện của một bảo đảm hiệu năng. Một thuật toán xác định có thể nhanh trung bình vì các đầu vào thường gặp có cấu trúc thuận lợi. Một thuật toán ngẫu nhiên có thể có thời gian kỳ vọng thấp ngay cả khi đầu vào được cố định trước, vì các lần chạy khác nhau chọn những quyết định ngẫu nhiên khác nhau.
+Ví dụ, tìm kiếm tuyến tính trên một mảng có thể cần ít phép so sánh nếu giá trị cần tìm thường nằm gần đầu mảng. Đây là phân tích theo phân phối đầu vào. Ngược lại, quicksort ngẫu nhiên có thể chọn chốt ngẫu nhiên ngay cả khi mảng đầu vào đã cố định. Đây là kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán.
 
-Sau bài học, người học có thể:
+Bài học thuộc môn **Computer Science Algorithm Analysis**, tập trung vào tính đúng đắn, thời gian và bộ nhớ của thuật toán theo quy mô đầu vào. Ta sẽ mô hình hóa riêng hai nguồn ngẫu nhiên, xây dựng công thức kỳ vọng có điều kiện, phân tích ví dụ, và học cách đọc chính xác các phát biểu như “trung bình”, “kỳ vọng” và “trường hợp xấu nhất”.
 
-- Xác định đại lượng nào được lấy trung bình trong phân tích trường hợp trung bình và phân tích thời gian kỳ vọng.
-- Viết mô hình xác suất cho đầu vào ngẫu nhiên và cho lựa chọn ngẫu nhiên nội bộ của thuật toán.
-- Giải thích vì sao một thuật toán có thời gian kỳ vọng tốt vẫn có thể có lần chạy rất chậm.
-- Đọc và trình bày một bảo đảm hiệu năng cùng với giả định phân phối hoặc giả định ngẫu nhiên tương ứng.
+Sau bài học, bạn có thể:
+
+- Xác định biến ngẫu nhiên đến từ đầu vào hay từ chính thuật toán.
+- Viết kỳ vọng chi phí theo phân phối đầu vào cho thuật toán tất định.
+- Viết kỳ vọng theo các lựa chọn ngẫu nhiên khi giữ cố định đầu vào.
+- Phân biệt kỳ vọng trên đầu vào, kỳ vọng trên lựa chọn ngẫu nhiên và kỳ vọng trên cả hai.
+- Nhận biết khác biệt giữa thời gian kỳ vọng, thời gian xấu nhất và bảo đảm xác suất cao.
+- Trình bày kết quả phân tích kèm giả thiết phân phối và mô hình ngẫu nhiên rõ ràng.
 
 ## 1. Hai nguồn ngẫu nhiên khác nhau
 
-Để phân tích thời gian chạy, trước hết xác định kích thước đầu vào \(n\). Gọi \(x\) là một đầu vào cụ thể và \(T(x)\) là thời gian chạy của thuật toán trên đầu vào đó.
+Để phân tích một thuật toán, trước tiên hãy xác định điều gì thay đổi giữa các lần chạy.
 
-Với **thuật toán xác định**, cùng một đầu vào luôn dẫn đến cùng một quá trình thực thi (bỏ qua các yếu tố hệ thống bên ngoài). Vì vậy, thời gian chạy là hàm của đầu vào: \(T(x)\). Nếu đầu vào được chọn từ một phân phối xác suất \(D_n\), thời gian chạy trở thành một biến ngẫu nhiên do chính việc chọn đầu vào tạo ra. Giá trị trung bình là:
+**Nguồn thứ nhất là đầu vào.** Với các đầu vào có cùng kích thước \(n\), thuật toán có thể chạy nhanh hoặc chậm tùy nội dung đầu vào. Ta có thể mô tả cách các đầu vào xuất hiện bằng một phân phối xác suất \(D_n\). Kỳ vọng theo phân phối này thường được gọi là phân tích trung bình theo đầu vào (average-case analysis).
 
-\[
-\mathbb{E}_{X\sim D_n}[T(X)]
-=\sum_{x} \Pr[X=x]\,T(x).
-\]
+**Nguồn thứ hai là lựa chọn ngẫu nhiên của thuật toán.** Thuật toán có thể tung đồng xu, chọn một chỉ số ngẫu nhiên, lấy mẫu hoặc dùng một hạt giống ngẫu nhiên. Khi giữ đầu vào cố định, các lần chạy vẫn có thể có chi phí khác nhau. Kỳ vọng theo các lựa chọn nội bộ này là expected running time của thuật toán ngẫu nhiên trên đầu vào đó.
 
-Đây là **thời gian trường hợp trung bình theo đầu vào** (*average-case running time*). Phép lấy trung bình nằm trên không gian các đầu vào, với phân phối \(D_n\) đã chọn.
+Hai nguồn có thể cùng xuất hiện. Một thuật toán ngẫu nhiên có thể được chạy trên dữ liệu lấy từ một phân phối. Khi ấy, ta có thể lấy kỳ vọng theo cả phân phối đầu vào và các lựa chọn ngẫu nhiên của thuật toán.
 
-Với **thuật toán ngẫu nhiên**, cùng một đầu vào \(x\) có thể dẫn đến các lần chạy khác nhau vì thuật toán tung đồng xu, chọn pivot, lấy mẫu hoặc dùng hàm băm được chọn ngẫu nhiên. Gọi \(R\) là toàn bộ lựa chọn ngẫu nhiên nội bộ và \(T(x,R)\) là thời gian chạy. Khi cố định đầu vào \(x\), thời gian kỳ vọng là:
+### Bảng phân biệt nhanh
 
-\[
-\mathbb{E}_{R}[T(x,R)].
-\]
-
-Đây là **thời gian chạy kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán** (*expected running time*). Phép lấy trung bình nằm trên các kết quả ngẫu nhiên nội bộ, trong khi đầu vào \(x\) được giữ cố định.
-
-Hai biểu thức có dạng kỳ vọng giống nhau, nhưng biến ngẫu nhiên khác nhau:
-
-| Khía cạnh | Trung bình theo đầu vào | Kỳ vọng theo lựa chọn ngẫu nhiên |
+| Câu hỏi | Đại lượng được lấy trung bình | Điều được giữ cố định |
 |---|---|---|
-| Điều được lấy ngẫu nhiên | Đầu vào \(X\) | Lựa chọn nội bộ \(R\) |
-| Điều kiện được giữ cố định | Thuật toán xác định và mô hình phân phối đầu vào | Một đầu vào cụ thể \(x\) |
-| Ký hiệu điển hình | \(\mathbb{E}_{X\sim D_n}[T(X)]\) | \(\mathbb{E}_{R}[T(x,R)]\) |
-| Câu hỏi | Với phân phối đầu vào đã nêu, thuật toán chạy trung bình bao lâu? | Trên đầu vào này, qua các lựa chọn ngẫu nhiên, thuật toán chạy trung bình bao lâu? |
+| Trung bình theo đầu vào | Các đầu vào cùng kích thước theo phân phối \(D_n\) | Thuật toán và quy tắc chạy |
+| Kỳ vọng theo lựa chọn ngẫu nhiên | Các kết quả ngẫu nhiên nội bộ của thuật toán | Đầu vào cụ thể |
+| Kỳ vọng kết hợp | Cả đầu vào và lựa chọn ngẫu nhiên | Mô hình thuật toán và phân phối đã nêu |
+| Trường hợp xấu nhất | Không lấy trung bình; chọn đầu vào có chi phí lớn nhất | Tập đầu vào được xét |
 
-Vì vậy, từ “trung bình” hoặc “kỳ vọng” đứng riêng chưa đủ để mô tả một bảo đảm. Ta cần nói rõ trung bình trên đối tượng nào và theo phân phối nào.
+Điểm mấu chốt: một thuật toán tất định không có lựa chọn ngẫu nhiên nội bộ, nhưng vẫn có thể có thời gian trung bình theo đầu vào. Ngược lại, một thuật toán ngẫu nhiên có thể có kỳ vọng thời gian trên từng đầu vào cố định, kể cả khi không giả định đầu vào được chọn ngẫu nhiên.
 
-## 2. Trung bình theo đầu vào: thuật toán xác định và phân phối dữ liệu
+## 2. Mô hình toán học cho hai loại kỳ vọng
 
-Phân tích trường hợp trung bình thường dùng khi thuật toán xác định nhưng ta có một mô hình về cách dữ liệu xuất hiện. Mô hình đó có thể là phân phối đều, phân phối theo tần suất quan sát, hoặc một phân phối được xây dựng để đại diện cho môi trường sử dụng.
+Gọi \(x\) là một đầu vào có kích thước \(n\). Ký hiệu \(T(x)\) là chi phí chạy thuật toán trên đầu vào đó.
 
-### Ví dụ: tìm kiếm tuyến tính
+### 2.1. Trung bình theo phân phối đầu vào
 
-Giả sử một mảng có \(n\) phần tử và thuật toán tìm kiếm tuyến tính kiểm tra lần lượt từ đầu mảng. Nếu khóa cần tìm chắc chắn có trong mảng và vị trí của nó phân bố đều trên \(n\) vị trí, số phép so sánh \(C\) có thể nhận các giá trị \(1,2,\ldots,n\), mỗi giá trị có xác suất \(1/n\). Khi đó:
-
-\[
-\mathbb{E}[C]
-=\frac{1}{n}\sum_{i=1}^{n}i
-=\frac{n+1}{2}
-=\Theta(n).
-\]
-
-Đây là kết quả trung bình **do giả định vị trí khóa được phân bố đều**. Nếu khóa luôn nằm ở cuối mảng, thuật toán thực hiện \(n\) phép so sánh. Nếu khóa không có trong mảng, thuật toán cũng phải kiểm tra đủ \(n\) phần tử.
-
-Phân phối khác có thể tạo ra kết quả khác. Nếu vị trí khóa là \(i\) với xác suất \(p_i\), trong đó \(\sum_{i=1}^{n}p_i=1\), thì:
+Với thuật toán tất định, chi phí \(T(x)\) được xác định khi biết \(x\). Nếu đầu vào được lấy theo phân phối \(D_n\), thời gian trung bình là:
 
 \[
-\mathbb{E}[C]=\sum_{i=1}^{n}i\,p_i.
+\boxed{
+\mathbb{E}_{x\sim D_n}[T(x)]
+=
+\sum_{x\in\mathcal{I}_n}D_n(x)\,T(x)
+}
 \]
 
-Chẳng hạn, nếu các phần tử ở đầu mảng được truy vấn thường xuyên hơn, số phép so sánh trung bình có thể nhỏ hơn đáng kể so với trường hợp phân phối đều. Một cấu trúc dữ liệu hoặc thuật toán được tối ưu cho phân phối truy vấn đó có thể đem lại lợi ích thực tế, nhưng lợi ích phụ thuộc vào việc phân phối đã mô tả có đại diện cho tải sử dụng hay không.
+Trong đó:
 
-### Ví dụ: Quicksort với pivot cố định
+- \(\mathcal{I}_n\) là tập các đầu vào hợp lệ có kích thước \(n\).
+- \(D_n(x)\) là xác suất đầu vào bằng \(x\).
+- Tổng xác suất trên mọi đầu vào bằng \(1\).
 
-Xét Quicksort luôn chọn phần tử đầu tiên làm pivot. Với một đầu vào đã sắp xếp, nếu pivot liên tục là phần tử nhỏ nhất hoặc lớn nhất, hai nhánh phân hoạch có kích thước gần \(0\) và \(n-1\). Tổng số phép so sánh khi đó có bậc \(\Theta(n^2)\).
+Nếu tập đầu vào liên tục, tổng được thay bằng tích phân theo phân phối tương ứng.
 
-Tuy nhiên, nếu đầu vào là một hoán vị được chọn đều trong tất cả \(n!\) hoán vị của cùng một tập khóa phân biệt, vị trí tương đối của phần tử đầu tiên là ngẫu nhiên. Thời gian trung bình trên phân phối hoán vị này có bậc \(\Theta(n\log n)\). Thuật toán vẫn là thuật toán xác định; sự ngẫu nhiên nằm trong giả định về đầu vào.
+Kết quả phụ thuộc vào \(D_n\). Cùng một thuật toán có thể có thời gian trung bình khác nhau dưới hai phân phối đầu vào khác nhau. Vì vậy, không có một giá trị “trung bình” duy nhất nếu chưa nêu cách chọn đầu vào.
 
-Kết quả trên không có nghĩa Quicksort pivot cố định chạy trong \(\Theta(n\log n)\) trên mọi đầu vào. Nếu dữ liệu thực tế thường đã gần được sắp xếp theo thứ tự bất lợi, phân phối đều trên các hoán vị có thể là mô hình không phù hợp.
+### 2.2. Kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán
 
-## 3. Thời gian kỳ vọng: đầu vào cố định và quyết định ngẫu nhiên
+Với thuật toán ngẫu nhiên, ký hiệu \(\omega\) biểu diễn toàn bộ các lựa chọn ngẫu nhiên trong một lần chạy, chẳng hạn dãy kết quả tung đồng xu hoặc các chỉ số được chọn.
 
-Thuật toán ngẫu nhiên chủ động sử dụng ngẫu nhiên trong quá trình chạy. Khi phân tích thời gian kỳ vọng, ta có thể xem đầu vào \(x\) đã được đối thủ hoặc người dùng cố định; sau đó chỉ lấy trung bình trên các kết quả của bộ sinh số ngẫu nhiên.
-
-Một bảo đảm thường được quan tâm có dạng:
+Chi phí được viết thành \(T(x,\omega)\). Khi đầu vào \(x\) đã cố định, kỳ vọng thời gian là:
 
 \[
-\forall x,\qquad \mathbb{E}_{R}[T(x,R)]\leq c\,f(n),
+\boxed{
+\mathbb{E}_{\omega}[T(x,\omega)\mid x]
+}
 \]
 
-trong đó \(c\) là hằng số và \(n\) là kích thước của \(x\). Lượng từ “với mọi \(x\)” cho biết đầu vào không cần tuân theo một phân phối thuận lợi nào. Kỳ vọng được tính riêng cho từng đầu vào cố định.
-
-### Ví dụ: Quicksort chọn pivot ngẫu nhiên
-
-Xét Quicksort chọn đều một phần tử trong đoạn hiện tại làm pivot ở mỗi bước. Với một mảng gồm \(n\) khóa phân biệt, thứ tự đầu vào có thể được cố định tùy ý. Các lựa chọn pivot ngẫu nhiên làm thay đổi cây đệ quy và số phép so sánh giữa những lần chạy.
-
-Ta có thể tính kỳ vọng số phép so sánh bằng cách xét từng cặp khóa. Sau khi sắp xếp các khóa theo thứ tự tăng dần, gọi cặp đang xét là khóa ở hạng \(i\) và \(j\), với \(i<j\). Hai khóa này được so sánh khi và chỉ khi một trong hai trở thành pivot đầu tiên được chọn trong đoạn khóa có hạng từ \(i\) đến \(j\). Có \(j-i+1\) khóa trong đoạn đó và mỗi khóa có cơ hội như nhau được chọn đầu tiên, nên:
+Ta có thể bỏ phần điều kiện khi đã nói rõ rằng đầu vào đang được giữ cố định:
 
 \[
-\Pr[\text{cặp }(i,j)\text{ được so sánh}]
-=\frac{2}{j-i+1}.
+\mathbb{E}_{\omega}[T(x,\omega)].
 \]
 
-Theo tính tuyến tính của kỳ vọng, tổng số phép so sánh kỳ vọng bằng tổng xác suất trên mọi cặp:
+Kỳ vọng này chỉ lấy trung bình trên các lần chạy có thể xảy ra do thuật toán chọn ngẫu nhiên. Nó không cần giả định rằng đầu vào là ngẫu nhiên.
+
+### 2.3. Kỳ vọng trên cả hai nguồn
+
+Nếu đầu vào cũng được lấy theo phân phối \(D_n\), đồng thời thuật toán có lựa chọn ngẫu nhiên, ta có:
+
+\[
+\boxed{
+\mathbb{E}_{x\sim D_n}
+\left[
+\mathbb{E}_{\omega}[T(x,\omega)\mid x]
+\right]
+}
+\]
+
+Theo quy tắc kỳ vọng lặp, biểu thức này cũng chính là kỳ vọng chung trên cả đầu vào và các lựa chọn ngẫu nhiên, khi mô hình xác suất được xác định đầy đủ.
+
+Cần phân biệt rõ thứ tự điều kiện: trước hết cố định một đầu vào \(x\) để lấy kỳ vọng theo \(\omega\), sau đó mới lấy trung bình kết quả theo \(D_n\). Cách viết này làm rõ hai nguồn biến thiên.
+
+## 3. Ví dụ 1: Tìm kiếm tuyến tính và phân phối vị trí đầu vào
+
+Giả sử mảng có \(n\) phần tử phân biệt và ta tìm một giá trị chắc chắn có trong mảng bằng tìm kiếm tuyến tính từ trái sang phải.
+
+Thuật toán kiểm tra lần lượt cho đến khi gặp giá trị cần tìm. Nếu giá trị ở vị trí \(i\), số phép so sánh là:
+
+\[
+T(i)=i.
+\]
+
+Trường hợp xấu nhất cần \(n\) phép so sánh. Trường hợp tốt nhất cần một phép so sánh.
+
+### Giả sử vị trí xuất hiện phân bố đều
+
+Nếu vị trí của giá trị cần tìm có xác suất bằng nhau ở mọi vị trí, thì:
+
+\[
+P(i)=\frac1n,\qquad i=1,\ldots,n.
+\]
+
+Số phép so sánh trung bình là:
 
 \[
 \begin{aligned}
-\mathbb{E}[C_n]
-&=\sum_{1\leq i<j\leq n}\frac{2}{j-i+1}\\
-&=2(n+1)H_n-4n\\
-&=\Theta(n\log n),
+\mathbb{E}[T]
+&=\sum_{i=1}^{n}P(i)T(i)\\
+&=\frac1n\sum_{i=1}^{n}i\\
+&=\frac1n\cdot\frac{n(n+1)}2\\
+&=\frac{n+1}{2}.
 \end{aligned}
 \]
 
-trong đó \(H_n=1+\frac12+\cdots+\frac1n\) là số điều hòa thứ \(n\), có giá trị xấp xỉ \(\ln n+\gamma\). Kết quả này đúng với từng đầu vào cố định gồm các khóa phân biệt; kỳ vọng đến từ việc chọn pivot.
-
-Một lần chạy cụ thể vẫn có thể chọn pivot rất bất lợi và thực hiện \(\Theta(n^2)\) phép so sánh. Kết quả \(\Theta(n\log n)\) mô tả giá trị kỳ vọng qua các lần chạy, không khẳng định mọi lần chạy đều có thời gian đó.
-
-## 4. Đặt hai cách phân tích cạnh nhau
-
-Hai phiên bản Quicksort sau đây minh họa rõ sự khác nhau:
-
-| Phiên bản | Thuật toán | Nguồn tạo ra phép lấy trung bình | Kết quả thường được nêu |
-|---|---|---|---|
-| Pivot đầu tiên | Xác định | Phân phối đầu vào, ví dụ hoán vị đều | Thời gian trung bình theo đầu vào là \(\Theta(n\log n)\) dưới giả định hoán vị đều |
-| Pivot ngẫu nhiên | Ngẫu nhiên | Các lựa chọn pivot trong lúc chạy | Thời gian kỳ vọng là \(\Theta(n\log n)\) với mỗi đầu vào cố định |
-
-Ở phiên bản pivot đầu tiên, nếu thay đổi thứ tự dữ liệu đầu vào thì thời gian chạy thay đổi; nhưng khi đã cố định đầu vào, thuật toán không còn quyết định ngẫu nhiên nào. Ở phiên bản pivot ngẫu nhiên, ngay cả khi giữ nguyên mảng, các lần chạy có thể chọn pivot khác nhau và có thời gian khác nhau.
-
-Hai kết quả có cùng bậc tiệm cận nhưng mang ý nghĩa bảo đảm khác nhau. Bảo đảm trung bình theo đầu vào phụ thuộc vào phân phối dữ liệu. Bảo đảm kỳ vọng của thuật toán ngẫu nhiên phụ thuộc vào cách thuật toán chọn ngẫu nhiên và thường có thể phát biểu cho mọi đầu vào cố định.
-
-## 5. Khi cả đầu vào và thuật toán đều ngẫu nhiên
-
-Trong thực tế, cả hai nguồn ngẫu nhiên có thể cùng tồn tại. Đầu vào \(X\) được lấy từ phân phối \(D_n\), đồng thời thuật toán sử dụng lựa chọn ngẫu nhiên \(R\). Khi đó thời gian chạy là \(T(X,R)\).
-
-Ta có thể phân tích theo hai bước:
+Do đó:
 
 \[
-\mathbb{E}_{X\sim D_n}\left[\mathbb{E}_{R}[T(X,R)\mid X]\right]
-=\mathbb{E}_{X,R}[T(X,R)].
+\boxed{\mathbb{E}[T]=\Theta(n).}
 \]
 
-Vế trong lấy kỳ vọng trên các lựa chọn ngẫu nhiên của thuật toán khi đã biết đầu vào. Vế ngoài tiếp tục lấy trung bình trên phân phối đầu vào. Theo quy tắc kỳ vọng có điều kiện, biểu thức này bằng kỳ vọng chung trên cả hai nguồn ngẫu nhiên.
+Đây là trung bình theo phân phối vị trí đầu vào. Thuật toán không dùng bất kỳ lựa chọn ngẫu nhiên nào; cùng một vị trí luôn dẫn đến cùng số phép so sánh.
 
-Không nên bỏ mất điều kiện khi viết kết quả. Hai phát biểu dưới đây khác nhau:
+### Nếu xác suất các vị trí không đều
 
-- \(\mathbb{E}_{X,R}[T(X,R)]=O(f(n))\): thời gian trung bình theo mô hình kết hợp của đầu vào và lựa chọn ngẫu nhiên.
-- \(\max_x\mathbb{E}_{R}[T(x,R)]=O(f(n))\): với từng đầu vào cố định, thời gian kỳ vọng bị chặn bởi cùng một cận; đây là bảo đảm mạnh hơn về phạm vi đầu vào.
-
-Nếu chỉ chứng minh được kỳ vọng theo một phân phối đầu vào, ta không thể tự động kết luận rằng cận đó đúng cho đầu vào xấu nhất. Ngược lại, nếu đã chứng minh được cận kỳ vọng cho mọi đầu vào cố định, lấy trung bình thêm theo bất kỳ phân phối đầu vào hợp lệ nào cũng vẫn giữ được cận đó.
-
-## 6. Thời gian kỳ vọng không đồng nghĩa với thời gian của mọi lần chạy
-
-Kỳ vọng là một đại lượng tổng hợp. Nó không cho biết trực tiếp xác suất một lần chạy vượt quá một ngưỡng cụ thể. Ví dụ, một thuật toán có thời gian kỳ vọng \(O(n\log n)\) vẫn có thể có một số lần chạy mất \(\Theta(n^2)\) thời gian.
-
-Khi ứng dụng cần giới hạn rủi ro của lần chạy riêng lẻ, có thể cần thêm một bảo đảm xác suất cao. Một phát biểu xác suất cao có dạng:
+Giả sử các phần tử ở đầu mảng có khả năng được tìm nhiều hơn. Gọi \(p_i\) là xác suất giá trị cần tìm ở vị trí \(i\), với:
 
 \[
-\Pr_R[T(x,R)\leq c f(n)]\geq 1-\delta,
+\sum_{i=1}^{n}p_i=1.
 \]
 
-trong đó \(\delta\) là xác suất thất bại hoặc vượt ngưỡng được chấp nhận. Phát biểu này cho biết ít nhất một tỷ lệ xác suất cụ thể của các lần chạy nằm dưới ngưỡng. Nó khác với phát biểu chỉ về kỳ vọng.
+Khi đó:
 
-Ngoài ra, với thuật toán ngẫu nhiên cần phân biệt thời gian chạy kỳ vọng với xác suất đúng của kết quả. Chẳng hạn, thuật toán Monte Carlo có thể chạy trong thời gian được kiểm soát nhưng trả lời sai với một xác suất nhỏ. Ngược lại, thuật toán Las Vegas luôn trả về kết quả đúng, còn thời gian chạy có thể là biến ngẫu nhiên. Hai thuộc tính “đúng đến mức nào” và “chạy nhanh đến mức nào” cần được phân tích riêng.
+\[
+\mathbb{E}[T]=\sum_{i=1}^{n}p_i\,i.
+\]
 
-## 7. Quy trình đọc và xây dựng một bảo đảm
+Nếu phân phối tập trung mạnh vào những vị trí nhỏ, kỳ vọng có thể thấp hơn đáng kể so với \((n+1)/2\). Nếu xác suất tập trung ở cuối mảng, kỳ vọng tiến gần \(n\).
 
-Khi gặp một phát biểu về thời gian trung bình hoặc thời gian kỳ vọng, hãy lần lượt trả lời các câu hỏi sau:
+Vì vậy, câu “tìm kiếm tuyến tính có thời gian trung bình \(\Theta(n)\)” chỉ đầy đủ khi ta đã nêu phân phối hoặc một giả thiết tương đương về vị trí tìm thấy.
 
-1. **Đối tượng nào thay đổi giữa các lần quan sát?** Đó là dữ liệu đầu vào, lựa chọn ngẫu nhiên của thuật toán, hay cả hai?
-2. **Không gian mẫu là gì?** Liệt kê các đầu vào có thể có hoặc các kết quả ngẫu nhiên mà thuật toán có thể chọn.
-3. **Phân phối nào được giả định?** Ví dụ, đầu vào có phân phối đều trên các hoán vị hay pivot được chọn đều từ đoạn hiện tại.
-4. **Đầu vào có được cố định trước không?** Nếu bảo đảm được chứng minh cho mọi đầu vào cố định, cần ghi rõ lượng từ “với mọi đầu vào”.
-5. **Đại lượng nào được đo?** Có thể là số phép so sánh, số bước, thời gian CPU, số lần truy cập bộ nhớ hoặc chi phí I/O. Không nên thay thế các đại lượng này cho nhau nếu chưa có mô hình phù hợp.
-6. **Kết quả là loại bảo đảm nào?** Trường hợp trung bình, kỳ vọng, trường hợp xấu nhất hay xác suất cao?
+### Nếu giá trị có thể không tồn tại
 
-Một cách trình bày rõ ràng nên có đủ bốn thành phần: thuật toán, đại lượng chi phí, nguồn ngẫu nhiên cùng phân phối của nó, và phạm vi đầu vào mà kết luận áp dụng.
+Gọi \(p_0\) là xác suất giá trị không xuất hiện, và \(p_i\) là xác suất nó xuất hiện ở vị trí \(i\). Khi không tìm thấy, thuật toán phải kiểm tra cả \(n\) phần tử. Khi ấy:
 
-## 8. Những nhầm lẫn thường gặp
+\[
+\mathbb{E}[T]
+=
+p_0n+\sum_{i=1}^{n}p_i i,
+\]
 
-**Coi đầu vào ngẫu nhiên như thuật toán ngẫu nhiên.** Một chương trình xác định chạy trên dữ liệu được lấy ngẫu nhiên vẫn là thuật toán xác định. Phép lấy trung bình khi đó mô tả phân phối dữ liệu.
+với:
 
-**Tự giả định mọi đầu vào có xác suất như nhau.** Phân phối đều là một giả định cần được nêu và biện minh. Với miền đầu vào lớn hoặc vô hạn, việc chọn phân phối còn cần xác định rõ không gian mẫu và cách đo xác suất.
+\[
+p_0+\sum_{i=1}^{n}p_i=1.
+\]
 
-**Cho rằng thời gian kỳ vọng thấp loại bỏ trường hợp chạy chậm.** Kỳ vọng có thể thấp dù vẫn tồn tại các kết quả ngẫu nhiên rất tốn kém. Muốn kiểm soát xác suất vượt ngưỡng, cần một phân tích xác suất bổ sung.
+Đây là công thức đầy đủ hơn khi tập dữ liệu có thể không chứa giá trị truy vấn.
 
-**Bỏ qua điều kiện “đầu vào cố định”.** Một cận kỳ vọng theo lựa chọn ngẫu nhiên cho mọi đầu vào cố định có ý nghĩa khác với cận chỉ đúng sau khi lấy trung bình theo một phân phối dữ liệu.
+## 4. Ví dụ 2: Kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán
 
-**Dùng một kết quả tiệm cận mà không nêu mô hình.** Viết “Quicksort là \(O(n\log n)\)” mà không nói về pivot, đầu vào hoặc loại bảo đảm có thể che giấu trường hợp xấu nhất bậc \(\Theta(n^2)\).
+Xét một thủ tục không phụ thuộc vào nội dung đầu vào. Nó liên tục tung một đồng xu công bằng cho đến khi xuất hiện mặt ngửa; mỗi lần tung tốn một đơn vị thời gian.
 
-## 9. Bài tập tự kiểm tra
+Đặt \(X\) là số lần tung. Khi đó:
 
-### Bài 1. Tìm kiếm tuyến tính
+\[
+P(X=k)=\left(\frac12\right)^k,
+\qquad k=1,2,\ldots
+\]
 
-Một mảng có \(n\) phần tử. Khóa cần tìm luôn tồn tại và vị trí của khóa được chọn đều. Hãy tính số phép so sánh kỳ vọng. Nếu khóa luôn ở vị trí cuối cùng, kết quả thay đổi thế nào?
+Vì phải có \(k-1\) lần sấp trước lần ngửa thứ \(k\), xác suất đúng bằng \(2^{-k}\).
 
-**Gợi ý:** Gọi \(C\) là số phép so sánh. Trong mô hình phân phối đều, \(C\) nhận các giá trị từ \(1\) đến \(n\) với xác suất bằng nhau.
+Kỳ vọng là:
 
-### Bài 2. Nhận diện nguồn ngẫu nhiên
+\[
+\begin{aligned}
+\mathbb{E}[X]
+&=\sum_{k=1}^{\infty}kP(X=k)\\
+&=\sum_{k=1}^{\infty}\frac{k}{2^k}\\
+&=2.
+\end{aligned}
+\]
 
-Một chương trình luôn chọn phần tử đầu tiên làm pivot. Người phân tích lấy trung bình thời gian chạy trên mọi hoán vị đầu vào của cùng một tập khóa. Đây là phân tích trường hợp trung bình hay thời gian kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán? Giải thích.
+Vậy số lần tung kỳ vọng là \(2\), mặc dù không có giới hạn cố định cho số lần tung trong mọi lần chạy. Một lần chạy riêng lẻ vẫn có thể cần nhiều hơn \(2\) lần.
 
-**Gợi ý:** Xác định xem pivot có được chọn ngẫu nhiên trong chương trình hay không, rồi xác định biến ngẫu nhiên nằm ở đâu.
+Đây là kỳ vọng theo lựa chọn ngẫu nhiên nội bộ. Không có phân phối đầu vào nào được dùng trong phép tính. Nếu đầu vào được giữ cố định và thủ tục không đọc nó, kết quả kỳ vọng vẫn bằng \(2\) trên mọi đầu vào.
 
-### Bài 3. Đầu vào cố định, pivot ngẫu nhiên
+Ví dụ này cho thấy một bảo đảm kỳ vọng không đồng nghĩa với việc mọi lần chạy đều có chi phí bằng kỳ vọng hoặc bị chặn bởi một hằng số cố định.
 
-Một Quicksort chọn pivot đều ở mỗi bước. Mảng đầu vào được cố định trước khi thuật toán chạy. Vì sao thời gian chạy vẫn là biến ngẫu nhiên? Phát biểu “thời gian kỳ vọng là \(O(n\log n)\)” đang lấy trung bình trên điều gì?
+## 5. Ví dụ 3: Quicksort ngẫu nhiên trên đầu vào cố định
 
-**Gợi ý:** So sánh các lần chạy trên cùng mảng nhưng có chuỗi lựa chọn pivot khác nhau.
+Quicksort chọn một phần tử làm chốt, phân hoạch các phần tử nhỏ hơn và lớn hơn chốt, rồi sắp xếp đệ quy hai phần.
 
-### Bài 4. Đọc đúng một bảo đảm
+Trong quicksort thông thường, nếu cách chọn chốt luôn cố định và đầu vào có thứ tự đặc biệt, phân hoạch có thể rất mất cân bằng. Khi đó, thời gian xấu nhất có thể là:
 
-Một báo cáo nêu: “Số phép so sánh kỳ vọng không vượt quá \(5n\log_2 n\)”. Hãy liệt kê thông tin còn thiếu để xác định đây là một bảo đảm có ý nghĩa rõ ràng.
+\[
+\Theta(n^2).
+\]
 
-**Gợi ý:** Cần biết thuật toán, nguồn ngẫu nhiên, phân phối, phạm vi đầu vào và đại lượng chi phí được đếm.
+Quicksort ngẫu nhiên chọn chốt bằng một lựa chọn ngẫu nhiên trong đoạn đang xét. Ta có thể giữ nguyên một mảng đầu vào cụ thể rồi chạy thuật toán nhiều lần với các lựa chọn chốt khác nhau. Thời gian giữa các lần chạy có thể khác nhau.
 
-## 10. Kết luận
+Với một đầu vào cố định gồm các khóa phân biệt, thứ hạng tương đối của các khóa đã được xác định. Khi chọn chốt ngẫu nhiên đều trong đoạn, mọi phần tử có xác suất như nhau được chọn làm chốt ở mỗi lời gọi. Kỳ vọng số phép so sánh của quicksort ngẫu nhiên là:
 
-Trung bình theo đầu vào và kỳ vọng theo lựa chọn ngẫu nhiên đều dùng xác suất để mô tả hiệu năng, nhưng trả lời hai câu hỏi khác nhau. Trường hợp trung bình đo hiệu năng của thuật toán trên một phân phối đầu vào. Thời gian kỳ vọng đo hiệu năng của thuật toán ngẫu nhiên trên các quyết định ngẫu nhiên của chính nó, thường khi đầu vào đã cố định.
+\[
+\mathbb{E}_{\omega}[C(n,\omega)]
+=
+2(n+1)H_n-4n,
+\]
 
-Khi trình bày hoặc sử dụng một kết quả phân tích, hãy ghi rõ nguồn ngẫu nhiên, phân phối, điều kiện đầu vào và loại bảo đảm. Những thông tin đó quyết định kết quả có áp dụng cho dữ liệu thực tế và yêu cầu hiệu năng của hệ thống hay không.
+với \(H_n=1+\frac12+\cdots+\frac1n\) là số điều hòa.
+
+Vì \(H_n=\Theta(\log n)\), ta có:
+
+\[
+\boxed{
+\mathbb{E}_{\omega}[C(n,\omega)]
+=
+\Theta(n\log n).
+}
+\]
+
+Đây là kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán trên một đầu vào cố định. Kết quả không đòi hỏi các hoán vị đầu vào được chọn đều.
+
+### Vì sao đầu vào cố định vẫn có kỳ vọng?
+
+Từ “ngẫu nhiên” trong quicksort ngẫu nhiên mô tả cách thuật toán chọn chốt. Dù mảng đầu vào không thay đổi, dãy chốt có thể khác nhau giữa các lần chạy. Do đó, số phép so sánh là một biến ngẫu nhiên theo \(\omega\).
+
+Nếu thay vào đó ta dùng quicksort tất định với một quy tắc chốt cố định, rồi lấy trung bình trên mọi hoán vị đầu vào, đó là phân tích trung bình theo đầu vào. Hai phép phân tích có thể dẫn đến biểu thức cùng bậc, nhưng lý do và giả thiết khác nhau.
+
+## 6. Phân biệt các loại bảo đảm của thuật toán ngẫu nhiên
+
+Với thuật toán ngẫu nhiên, cần nói rõ đang đo loại bảo đảm nào.
+
+### 6.1. Thời gian kỳ vọng trên từng đầu vào
+
+Đây là:
+
+\[
+\mathbb{E}_{\omega}[T(x,\omega)]
+\]
+
+với \(x\) cố định.
+
+Nếu ta chứng minh được:
+
+\[
+\mathbb{E}_{\omega}[T(x,\omega)]
+\leq c\,g(n)
+\]
+
+cho mọi đầu vào \(x\) có kích thước \(n\), thì thuật toán có cận thời gian kỳ vọng trong trường hợp xấu nhất:
+
+\[
+\max_{|x|=n}
+\mathbb{E}_{\omega}[T(x,\omega)]
+=O(g(n)).
+\]
+
+Đây là bảo đảm mạnh hơn việc chỉ chứng minh kỳ vọng dưới một phân phối đầu vào cụ thể, vì nó áp dụng cho mọi đầu vào có cùng kích thước.
+
+### 6.2. Thời gian kỳ vọng dưới một phân phối đầu vào
+
+Nếu chỉ xét:
+
+\[
+\mathbb{E}_{x\sim D_n}
+\left[
+\mathbb{E}_{\omega}[T(x,\omega)\mid x]
+\right],
+\]
+
+thì kết quả phụ thuộc vào \(D_n\). Một số đầu vào có thể có kỳ vọng cao hơn, miễn là các đầu vào đó đủ ít xuất hiện theo phân phối.
+
+Đây là kết hợp cả hai nguồn ngẫu nhiên. Nếu thuật toán tất định, phần kỳ vọng theo \(\omega\) biến mất.
+
+### 6.3. Cận xác suất cao
+
+Một phát biểu khác có dạng:
+
+\[
+P_{\omega}(T(x,\omega)\leq c\,g(n))
+\geq 1-\delta.
+\]
+
+Nó nói rằng với xác suất ít nhất \(1-\delta\), thời gian chạy không vượt quá cận đã nêu. Đây là bảo đảm xác suất cao (high-probability guarantee).
+
+Cận xác suất cao khác với cận kỳ vọng. Kỳ vọng có thể nhỏ dù vẫn tồn tại những lần chạy rất lâu, miễn là các lần chạy đó đủ hiếm. Ngược lại, một cận xác suất cao kiểm soát trực tiếp xác suất vượt ngưỡng.
+
+### 6.4. Trường hợp xấu nhất theo mọi lựa chọn ngẫu nhiên
+
+Ta cũng có thể hỏi chi phí lớn nhất có thể xảy ra trên một đầu vào và mọi kết quả ngẫu nhiên:
+
+\[
+\max_{\omega}T(x,\omega).
+\]
+
+Đây là bảo đảm nghiêm ngặt theo mọi lần chạy. Nó có thể lớn hơn nhiều so với kỳ vọng. Một thuật toán có kỳ vọng tốt không nhất thiết có cận xấu nhất tốt.
+
+### Bảng tổng hợp
+
+| Loại phân tích | Biểu thức khái quát | Điều được bảo đảm |
+|---|---|---|
+| Trung bình theo đầu vào | \(\mathbb{E}_{x\sim D_n}[T(x)]\) | Chi phí trung bình dưới phân phối đầu vào đã nêu |
+| Kỳ vọng theo thuật toán ngẫu nhiên | \(\mathbb{E}_{\omega}[T(x,\omega)]\) | Chi phí kỳ vọng trên một đầu vào cố định |
+| Kỳ vọng xấu nhất của thuật toán ngẫu nhiên | \(\max_{|x|=n}\mathbb{E}_{\omega}[T(x,\omega)]\) | Cận kỳ vọng áp dụng cho mọi đầu vào kích thước \(n\) |
+| Kỳ vọng kết hợp | \(\mathbb{E}_{x,\omega}[T(x,\omega)]\) | Chi phí trung bình theo cả phân phối đầu vào và lựa chọn ngẫu nhiên |
+| Xác suất cao | \(P(T\leq c g(n))\geq 1-\delta\) | Xác suất vượt ngưỡng nhỏ |
+| Xấu nhất theo mọi lần chạy | \(\max_{x,\omega}T(x,\omega)\) | Cận cho mọi đầu vào và mọi lựa chọn ngẫu nhiên |
+
+Không được bỏ cụm điều kiện khi báo cáo kết quả. Ví dụ, “quicksort có thời gian \(\Theta(n\log n)\)” cần làm rõ đó là thời gian kỳ vọng dưới chọn chốt ngẫu nhiên hay một loại phân tích khác.
+
+## 7. Kỳ vọng không đồng nghĩa với bảo đảm cho từng lần chạy
+
+Giả sử một thuật toán có thời gian:
+
+\[
+T=
+\begin{cases}
+1, & \text{với xác suất } 1-\frac1n,\\
+n^2, & \text{với xác suất } \frac1n.
+\end{cases}
+\]
+
+Kỳ vọng là:
+
+\[
+\begin{aligned}
+\mathbb{E}[T]
+&=\left(1-\frac1n\right)\cdot1
++\frac1n\cdot n^2\\
+&=1-\frac1n+n\\
+&=\Theta(n).
+\end{aligned}
+\]
+
+Trong phần lớn lần chạy, chi phí chỉ là \(1\), nhưng có xác suất \(1/n\) để chi phí là \(n^2\). Kỳ vọng vẫn tăng tuyến tính vì các lần chạy hiếm nhưng đắt có ảnh hưởng đáng kể.
+
+Ví dụ này cho thấy:
+
+- Kỳ vọng không phải chi phí của lần chạy điển hình trong mọi cách hiểu.
+- Kỳ vọng không bảo đảm mọi lần chạy đều gần giá trị trung bình.
+- Muốn biết độ phân tán hoặc rủi ro vượt ngưỡng, cần xét phân phối, phương sai hoặc xác suất đuôi.
+
+### Dùng bất đẳng thức Markov để suy ra cận xác suất
+
+Nếu \(T\) là biến ngẫu nhiên không âm và \(a>0\), bất đẳng thức Markov cho:
+
+\[
+P(T\geq a)\leq \frac{\mathbb{E}[T]}{a}.
+\]
+
+Ví dụ, nếu \(\mathbb{E}[T]\leq 10n\), thì:
+
+\[
+P(T\geq 100n)\leq \frac{10n}{100n}=0.1.
+\]
+
+Như vậy, kỳ vọng tuyến tính cho ta một cận xác suất đơn giản, nhưng cận này có thể chưa chặt. Các bất đẳng thức tập trung khác như Chebyshev hoặc Chernoff có thể cho bảo đảm mạnh hơn khi có thêm thông tin về phương sai, tính độc lập hoặc cấu trúc của biến ngẫu nhiên.
+
+## 8. Phân biệt Las Vegas và Monte Carlo
+
+Hai nhóm thuật toán ngẫu nhiên thường được phân biệt theo cách chúng bảo đảm tính đúng đắn.
+
+**Thuật toán Las Vegas** luôn trả về kết quả đúng, nhưng thời gian chạy có thể là biến ngẫu nhiên. Quicksort ngẫu nhiên là ví dụ: lựa chọn chốt ảnh hưởng thời gian, nhưng thuật toán vẫn sắp xếp đúng.
+
+**Thuật toán Monte Carlo** có thời gian chạy được giới hạn theo thiết kế, nhưng có thể trả về kết quả sai với xác suất nhỏ. Một số thuật toán kiểm tra tính nguyên tố hoặc kiểm tra cấu trúc có thể thuộc nhóm này, tùy phiên bản và mức bảo đảm.
+
+| Đặc điểm | Las Vegas | Monte Carlo |
+|---|---|---|
+| Tính đúng đắn | Kết quả luôn đúng | Có xác suất sai được kiểm soát |
+| Thời gian chạy | Có thể ngẫu nhiên | Thường có cận theo thiết kế |
+| Đại lượng thường phân tích | Thời gian kỳ vọng và xác suất thời gian lớn | Xác suất lỗi và thời gian chạy |
+| Ví dụ minh họa | Quicksort chọn chốt ngẫu nhiên | Kiểm tra nguyên tố xác suất với số vòng lặp cố định |
+
+Khi đọc một kết quả về thuật toán ngẫu nhiên, hãy kiểm tra xem xác suất đang mô tả thời gian chạy, tính đúng đắn hay cả hai. Một cận kỳ vọng về thời gian không nói gì trực tiếp về xác suất trả lời sai nếu thuật toán có thể sai.
+
+## 9. Chọn đúng phân phối đầu vào
+
+Phân tích trung bình theo đầu vào chỉ có ý nghĩa khi phân phối được mô tả đủ rõ. Một số cách chọn phân phối thường gặp:
+
+- Chọn đều mọi hoán vị của một tập khóa phân biệt.
+- Chọn mỗi bit đầu vào độc lập với xác suất \(1/2\).
+- Chọn một vị trí truy vấn theo tần suất quan sát trong hệ thống thực tế.
+- Dùng phân phối sinh dữ liệu của một ứng dụng cụ thể.
+- Dùng phân phối có điều kiện, chẳng hạn chỉ xét các đồ thị thỏa một ràng buộc nhất định.
+
+Không nên tự giả định “mọi đầu vào có cùng kích thước đều có khả năng như nhau”. Tập đầu vào có thể rất lớn, và phân phối thực tế có thể tập trung vào một phần nhỏ của tập đó.
+
+### Ví dụ: tìm kiếm tuyến tính dưới hai phân phối
+
+Vẫn xét mảng có \(n\) phần tử, giá trị truy vấn chắc chắn có mặt.
+
+**Phân phối A — vị trí đều.**
+
+\[
+P(i)=\frac1n.
+\]
+
+Khi đó:
+
+\[
+\mathbb{E}[T]=\frac{n+1}{2}=\Theta(n).
+\]
+
+**Phân phối B — truy vấn luôn ở vị trí đầu.**
+
+\[
+P(1)=1.
+\]
+
+Khi đó:
+
+\[
+\mathbb{E}[T]=1=\Theta(1).
+\]
+
+Cùng thuật toán, cùng kích thước mảng, nhưng thời gian trung bình khác bậc vì phân phối đầu vào khác nhau.
+
+Nếu hệ thống thực tế thường truy vấn một vài phần tử có tần suất cao, ta có thể sắp xếp dữ liệu hoặc dùng cấu trúc dữ liệu hỗ trợ truy cập theo tần suất. Tuy nhiên, quyết định đó phải dựa trên phân phối đã đo hoặc giả thiết ứng dụng được nêu rõ.
+
+## 10. Cách báo cáo một kết quả trung bình hoặc kỳ vọng
+
+Một báo cáo phân tích nên trả lời ít nhất năm câu hỏi:
+
+1. **Biến ngẫu nhiên là gì?** Đầu vào, lựa chọn ngẫu nhiên của thuật toán hay cả hai?
+2. **Phân phối nào được dùng?** Nếu lấy trung bình theo đầu vào, phân phối phải được nêu.
+3. **Điều gì được giữ cố định?** Đầu vào cụ thể, kích thước \(n\), cấu trúc dữ liệu hoặc hạt giống ngẫu nhiên?
+4. **Đại lượng chi phí nào được đo?** Số phép so sánh, số phép toán, thời gian, bộ nhớ hay số lần I/O?
+5. **Loại bảo đảm nào được chứng minh?** Kỳ vọng, cận xấu nhất, xác suất cao hay xác suất lỗi?
+
+Ví dụ, một phát biểu rõ ràng là:
+
+“Với mọi mảng gồm \(n\) khóa phân biệt được giữ cố định, quicksort chọn chốt đều ngẫu nhiên có số phép so sánh kỳ vọng \(\Theta(n\log n)\), trong đó kỳ vọng lấy theo các lựa chọn chốt của thuật toán.”
+
+Một phát biểu khác là:
+
+“Với mảng có \(n\) phần tử và vị trí truy vấn phân bố đều trong \(n\) vị trí, tìm kiếm tuyến tính có số phép so sánh trung bình \((n+1)/2\).”
+
+Hai câu đều nói về trung bình hoặc kỳ vọng, nhưng nguồn xác suất được nêu rõ nên không gây nhầm lẫn.
+
+## 11. Những lỗi thường gặp
+
+**Gọi mọi kỳ vọng là thời gian trung bình theo đầu vào.** Kỳ vọng có thể được lấy theo lựa chọn ngẫu nhiên nội bộ, theo phân phối đầu vào hoặc theo cả hai. Phải xác định biến ngẫu nhiên trước khi viết công thức.
+
+**Nói trung bình mà không nêu phân phối.** Kết quả trung bình theo đầu vào phụ thuộc vào cách chọn đầu vào. Nếu không có phân phối hoặc mô hình đầu vào, phát biểu chưa đủ cơ sở.
+
+**Giả định đầu vào ngẫu nhiên khi thuật toán đã tự ngẫu nhiên hóa.** Một thuật toán ngẫu nhiên vẫn có thể được phân tích trên một đầu vào cố định. Không cần giả định dữ liệu được xáo trộn ngẫu nhiên để lấy kỳ vọng theo lựa chọn của thuật toán.
+
+**Đồng nhất kỳ vọng với trường hợp xấu nhất.** Kỳ vọng nhỏ không loại trừ những lần chạy rất đắt. Cận xấu nhất xét chi phí lớn nhất, còn kỳ vọng xét trung bình có trọng số xác suất.
+
+**Đồng nhất kỳ vọng với bảo đảm xác suất cao.** Một cận kỳ vọng có thể cho cận xác suất qua Markov, nhưng thường không cung cấp trực tiếp mức xác suất rất cao nếu thiếu giả thiết bổ sung.
+
+**Quên điều kiện đúng đắn của thuật toán ngẫu nhiên.** Las Vegas luôn đúng nhưng thời gian ngẫu nhiên; Monte Carlo có thể sai với xác suất nhỏ. Phải tách phân tích thời gian và phân tích lỗi.
+
+**Không tính chi phí mỗi cấu hình.** Nếu thuật toán lấy mẫu hoặc liệt kê nhiều cấu hình, số lần lấy mẫu chưa phải tổng thời gian. Cần nhân với chi phí tạo, kiểm tra và cập nhật mỗi cấu hình.
+
+**Dùng kết quả thực nghiệm để thay thế phân phối lý thuyết.** Đo nhiều lần có thể ước lượng kỳ vọng trong môi trường cụ thể, nhưng không tự chứng minh một bảo đảm cho mọi đầu vào hoặc mọi hạt giống ngẫu nhiên.
+
+## 12. Quy trình phân tích thực hành
+
+Khi gặp một thuật toán có yếu tố trung bình hoặc ngẫu nhiên, hãy làm theo quy trình sau:
+
+1. **Mô tả thuật toán:** xác định phần nào tất định, phần nào dùng lựa chọn ngẫu nhiên.
+2. **Xác định đầu vào:** nêu kích thước và tập đầu vào hợp lệ.
+3. **Chọn nguồn xác suất:** phân phối đầu vào \(D_n\), không gian lựa chọn ngẫu nhiên \(\omega\), hoặc cả hai.
+4. **Định nghĩa biến chi phí:** số phép so sánh, số vòng lặp, thời gian hoặc bộ nhớ.
+5. **Viết kỳ vọng có điều kiện:** giữ đầu vào cố định nếu đang phân tích randomization.
+6. **Tính kỳ vọng theo phân phối:** nếu đang phân tích average-case, gán xác suất cho từng trường hợp.
+7. **Tìm bảo đảm bổ sung:** cận xấu nhất, cận xác suất cao hoặc xác suất lỗi nếu bài toán cần.
+8. **Ghi rõ kết luận:** nêu phân phối, giả thiết và loại bảo đảm đi kèm ký hiệu độ phức tạp.
+
+### Mẫu công thức
+
+Với thuật toán tất định và đầu vào ngẫu nhiên:
+
+\[
+\mathbb{E}_{x\sim D_n}[T(x)].
+\]
+
+Với thuật toán ngẫu nhiên và đầu vào cố định:
+
+\[
+\mathbb{E}_{\omega}[T(x,\omega)\mid x].
+\]
+
+Với thuật toán ngẫu nhiên trên đầu vào lấy từ phân phối:
+
+\[
+\mathbb{E}_{x\sim D_n}
+\left[
+\mathbb{E}_{\omega}[T(x,\omega)\mid x]
+\right].
+\]
+
+Ba công thức này giúp tránh nhầm lẫn ngay từ bước mô hình hóa.
+
+## 13. Bài tập tự kiểm tra
+
+### Bài 1 — Phân loại nguồn ngẫu nhiên
+
+Một thuật toán tất định tìm kiếm tuyến tính trên mảng. Các truy vấn được lấy từ một phân phối vị trí đã biết. Đây là trung bình theo đầu vào hay kỳ vọng theo lựa chọn ngẫu nhiên của thuật toán?
+
+**Đáp án:** Trung bình theo đầu vào. Thuật toán không có lựa chọn ngẫu nhiên nội bộ.
+
+### Bài 2 — Tính kỳ vọng vị trí
+
+Mảng có \(n\) phần tử phân biệt. Giá trị truy vấn chắc chắn có mặt và vị trí phân bố đều. Tính số phép so sánh kỳ vọng của tìm kiếm tuyến tính.
+
+**Gợi ý:** Dùng \(\frac1n\sum_{i=1}^{n}i\).
+
+### Bài 3 — Phân phối không đều
+
+Với tìm kiếm tuyến tính, xác suất tìm thấy ở vị trí \(i\) là \(p_i\). Viết công thức số phép so sánh trung bình và nêu điều kiện của các \(p_i\).
+
+**Đáp án:**
+
+\[
+\mathbb{E}[T]=\sum_{i=1}^{n}p_i i,
+\qquad p_i\geq 0,\quad \sum_{i=1}^{n}p_i=1.
+\]
+
+### Bài 4 — Kỳ vọng trên đầu vào cố định
+
+Quicksort chọn chốt đều ngẫu nhiên. Nếu giữ nguyên mảng đầu vào nhưng chạy nhiều lần với các lựa chọn chốt khác nhau, biến ngẫu nhiên nào tạo ra sự khác biệt về số phép so sánh?
+
+**Đáp án:** Dãy lựa chọn chốt của thuật toán, ký hiệu \(\omega\). Kỳ vọng được lấy theo các lựa chọn ngẫu nhiên nội bộ.
+
+### Bài 5 — Kỳ vọng và cận xác suất
+
+Một biến ngẫu nhiên không âm \(T\) có \(\mathbb{E}[T]\leq 20n\). Dùng Markov để chặn xác suất \(T\geq 200n\).
+
+**Đáp án:**
+
+\[
+P(T\geq 200n)\leq \frac{20n}{200n}=0.1.
+\]
+
+### Bài 6 — Hai nguồn ngẫu nhiên
+
+Một thuật toán ngẫu nhiên được chạy trên dữ liệu lấy từ phân phối \(D_n\). Hãy viết biểu thức kỳ vọng thời gian lấy cả hai nguồn ngẫu nhiên và giải thích thứ tự điều kiện.
+
+**Đáp án:**
+
+\[
+\mathbb{E}_{x\sim D_n}
+\left[
+\mathbb{E}_{\omega}[T(x,\omega)\mid x]
+\right].
+\]
+
+Trước hết lấy kỳ vọng theo lựa chọn của thuật toán trên đầu vào đã cố định, sau đó lấy trung bình kết quả theo phân phối đầu vào.
+
+### Bài 7 — Las Vegas hay Monte Carlo?
+
+Một thuật toán luôn trả lời đúng nhưng số vòng lặp phụ thuộc vào các lần tung đồng xu. Thuật toán thuộc loại nào? Đại lượng nào cần phân tích?
+
+**Đáp án:** Las Vegas. Cần phân tích thời gian kỳ vọng và có thể cả xác suất thời gian vượt ngưỡng.
+
+## 14. Tiêu chí hoàn thành bài học
+
+Bạn đã nắm được sự khác biệt giữa trung bình theo đầu vào và kỳ vọng theo lựa chọn ngẫu nhiên khi có thể:
+
+- Xác định nguồn xác suất trong mô hình thuật toán.
+- Viết công thức kỳ vọng theo phân phối đầu vào cho thuật toán tất định.
+- Viết kỳ vọng theo lựa chọn ngẫu nhiên khi giữ cố định đầu vào.
+- Kết hợp hai nguồn xác suất bằng kỳ vọng có điều kiện.
+- Tính được thời gian trung bình của tìm kiếm tuyến tính dưới một phân phối vị trí.
+- Giải thích vì sao quicksort ngẫu nhiên có kỳ vọng trên đầu vào cố định.
+- Phân biệt kỳ vọng, cận xấu nhất và cận xác suất cao.
+- Phân biệt bảo đảm thời gian của Las Vegas với xác suất đúng của Monte Carlo.
+- Báo cáo đầy đủ phân phối, biến chi phí và giả thiết đi kèm kết quả.
+
+Trung bình theo đầu vào mô tả cách một thuật toán hoạt động trên một tập dữ liệu có phân phối xác định. Kỳ vọng theo lựa chọn ngẫu nhiên mô tả sự biến thiên giữa các lần chạy của một thuật toán ngẫu nhiên trên đầu vào đã cố định. Khi cả hai nguồn cùng tồn tại, ta có thể lấy kỳ vọng có điều kiện rồi lấy trung bình theo phân phối đầu vào. Nêu rõ nguồn xác suất và loại bảo đảm là điều kiện cần để kết quả phân tích thuật toán có ý nghĩa và có thể kiểm tra được.

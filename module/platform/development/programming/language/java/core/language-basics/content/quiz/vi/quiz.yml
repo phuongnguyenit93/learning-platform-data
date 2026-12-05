@@ -1,0 +1,875 @@
+quiz:
+- groupID: 1
+  groupName: JDK, cấu trúc chương trình, kiểu dữ liệu và toán tử
+  questions:
+  - index: 0
+    question: Với tệp `App.java` chứa `public class App`, lệnh JDK nào biên dịch mã nguồn thành bytecode?
+    readmeRelated:
+      anchorList:
+      - language-overview-002
+      - language-overview-003
+      - tools-and-execution-002
+      - tools-and-execution-003
+      - tools-and-execution-005
+      - program-structure-001
+    answers:
+    - id: A
+      answer: Dùng `java App.java` để xuất class file bằng compiler.
+      explanation: Sai vì `java App.java` dùng chế độ chạy trực tiếp file nguồn đơn lẻ (JEP 330 từ JDK 11) trong
+        bộ nhớ chứ không xuất tệp `App.class` ra thư mục.
+    - id: B
+      answer: Dùng `javadoc App.java` để sinh bytecode thực thi.
+      explanation: Sai vì `javadoc` là công cụ đọc comment tài liệu (`/** ... */`) để tạo tài liệu HTML API, không
+        sinh bytecode `.class`.
+    - id: C
+      answer: Dùng `javac App.java` để tạo class file từ mã nguồn.
+      explanation: Đúng vì `javac` là trình biên dịch chuẩn của JDK, dịch mã nguồn `.java` thành bytecode JVM lưu
+        trong tệp `App.class`.
+    - id: D
+      answer: Dùng `jar App.java` để sinh bytecode cho class App.
+      explanation: Sai vì `jar` là công cụ đóng gói các file `.class` và tài nguyên đã có thành tệp nén lưu trữ
+        `.jar`, không phải trình biên dịch.
+    correctAnswerId: C
+  - index: 1
+    question: Khi đã biên dịch `App.java` ra `App.class`, lệnh thông thường nào chạy lớp chứa `main`?
+    readmeRelated:
+      anchorList:
+      - language-overview-002
+      - language-overview-003
+      - tools-and-execution-002
+      - tools-and-execution-003
+      - program-structure-001
+      - program-structure-003
+    answers:
+    - id: A
+      answer: Dùng `jar App.class` để JVM gọi phương thức main.
+      explanation: Sai vì `jar` dùng để tạo hoặc giải nén tệp lưu trữ JAR, không khởi chạy JVM để thực thi phương
+        thức `main`.
+    - id: B
+      answer: Dùng `java App.class` để JVM chạy từ tên tệp class.
+      explanation: Sai vì trình khởi chạy `java` nhận tên lớp đầy đủ (ví dụ `App` hoặc `com.demo.App`), không truyền
+        kèm đuôi `.class` (nếu truyền `App.class` sẽ tìm lớp tên `class` trong package `App`).
+    - id: C
+      answer: Dùng `javac App` để trình biên dịch gọi entry point.
+      explanation: Sai vì `javac` chỉ là trình biên dịch mã nguồn `.java` sang `.class`, không thực thi chương trình.
+    - id: D
+      answer: Dùng `java App` để JVM tìm và thực thi entry point.
+      explanation: Đúng vì lệnh `java <ClassName>` khởi chạy JVM, nạp lớp `App` từ classpath và gọi điểm bắt đầu
+        `main` của lớp đó.
+    correctAnswerId: D
+  - index: 2
+    question: Với chương trình class Java thông thường trên JDK 17, khai báo entry point nào phù hợp?
+    readmeRelated:
+      anchorList:
+      - language-overview-002
+      - language-overview-003
+      - tools-and-execution-003
+      - tools-and-execution-008
+      - program-structure-001
+      - program-structure-002
+      - methods-004
+    answers:
+    - id: A
+      answer: '`private static void main(String[] args)` là entry point chuẩn.'
+      explanation: Sai vì phương thức `main` phải có phạm vi truy cập `public` trên JDK 17 để trình khởi chạy JVM
+        gọi được từ bên ngoài lớp.
+    - id: B
+      answer: '`public static void main(String[] args)` là entry point hợp lệ.'
+      explanation: Đúng vì đây là chữ ký điểm vào chuẩn của Java (`public`, `static`, trả về `void`, nhận `String[]`
+        hoặc `String...` đối số dòng lệnh).
+    - id: C
+      answer: '`public void main(String[] args)` là entry point tiêu chuẩn.'
+      explanation: Sai vì trên JDK 17 thiếu từ khóa `static` khiến JVM không thể gọi `main` trực tiếp qua lớp mà
+        chưa tạo instance.
+    - id: D
+      answer: '`protected static int main(String[] args)` là entry point chuẩn.'
+      explanation: Sai vì `main` chuẩn phải là `public` (không phải `protected`) và có kiểu trả về `void` (không
+        phải `int`).
+    correctAnswerId: B
+  - index: 3
+    question: Trong các kiểu sau, kiểu nào là primitive type của Java?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - language-overview-005
+      - variables-and-constants-002
+      - primitive-types-001
+      - primitive-types-007
+      - primitive-wrappers-001
+      - one-dimensional-arrays-001
+    answers:
+    - id: A
+      answer: '`int` là primitive vì lưu số nguyên 32-bit có dấu.'
+      explanation: 'Đúng vì Java có 8 kiểu dữ liệu nguyên thủy (primitive): `byte`, `short`, `int`, `long`, `float`,
+        `double`, `boolean`, `char`; trong đó `int` là số nguyên có dấu 32-bit.'
+    - id: B
+      answer: '`int[]` là primitive vì chứa các giá trị int.'
+      explanation: Sai vì mọi mảng trong Java (kể cả mảng phần tử primitive như `int[]`) đều là đối tượng tham chiếu
+        (reference type).
+    - id: C
+      answer: '`Integer` là primitive vì bao bọc số nguyên.'
+      explanation: Sai vì `java.lang.Integer` là lớp bao bọc (wrapper class), tức reference type có thể mang giá
+        trị `null`.
+    - id: D
+      answer: '`String` là primitive vì hỗ trợ chuỗi ký tự.'
+      explanation: Sai vì `java.lang.String` là một `class` (reference type), không thuộc 8 kiểu nguyên thủy của
+        Java.
+    correctAnswerId: A
+  - index: 4
+    question: Khi viết `int n; System.out.println(n);` trong cùng một method, điều gì xảy ra?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - language-overview-005
+      - program-structure-004
+      - program-structure-005
+      - variables-and-constants-004
+      - variables-and-constants-005
+      - primitive-types-001
+      - primitive-types-007
+      - scope-and-initialization-006
+    answers:
+    - id: A
+      answer: Lỗi biên dịch do biến local `n` chưa được gán.
+      explanation: Đúng vì Java không tự động gán giá trị mặc định cho biến cục bộ (local variable); trình biên
+        dịch áp dụng kiểm tra definite assignment và báo lỗi `variable n might not have been initialized`.
+    - id: B
+      answer: Chạy in `null` vì n chưa được khởi tạo.
+      explanation: Sai vì `int` là kiểu nguyên thủy không thể mang `null` và chương trình thậm chí không biên dịch
+        được.
+    - id: C
+      answer: JVM cấp giá trị ngẫu nhiên lúc chạy rồi in ra.
+      explanation: Sai vì Java không cho phép đọc giá trị rác từ bộ nhớ chưa khởi tạo như C/C++; lỗi bị chặn ngay
+        từ bước biên dịch.
+    - id: D
+      answer: Chạy in `0` do mặc định của biến local kiểu int.
+      explanation: Sai vì giá trị mặc định `0` chỉ áp dụng cho trường của lớp (`static` hoặc instance field) và
+        phần tử mảng, không áp dụng cho biến local trong method.
+    correctAnswerId: A
+  - index: 5
+    question: Khi tạo `new Customer()` và class có instance field `boolean active;`, giá trị ban đầu của field là
+      gì?
+    readmeRelated:
+      anchorList:
+      - program-structure-001
+      - literals-005
+      - variables-and-constants-003
+      - variables-and-constants-005
+      - primitive-types-001
+      - primitive-types-006
+      - primitive-types-007
+      - classes-and-objects-002
+      - classes-and-objects-004
+    answers:
+    - id: A
+      answer: Giá trị `null` vì boolean chưa được gán tường minh.
+      explanation: Sai vì `boolean` là kiểu nguyên thủy nên không mang giá trị `null` (chỉ lớp bao `Boolean` mới
+        có thể là `null`).
+    - id: B
+      answer: Giá trị `true` vì object đã khởi tạo thành công.
+      explanation: Sai vì giá trị mặc định của `boolean` khi khởi tạo đối tượng là `false`, không phải `true`.
+    - id: C
+      answer: Compiler lỗi vì instance field bắt buộc có initializer.
+      explanation: Sai vì khác với local variable, các instance field và static field đều được JVM tự động gán giá
+        trị mặc định nếu không khởi tạo tường minh.
+    - id: D
+      answer: Giá trị `false` được gán mặc định cho boolean field.
+      explanation: Đúng vì theo đặc tả Java, mọi instance field của đối tượng mới tạo đều nhận giá trị mặc định
+        theo kiểu dữ liệu của nó, trong đó `boolean` mặc định là `false`.
+    correctAnswerId: D
+  - index: 6
+    question: Biểu thức Java `7 / 2` cho kết quả nào khi cả hai operand đều là `int`?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - language-overview-005
+      - primitive-types-001
+      - primitive-types-008
+      - primitive-types-010
+      - expressions-001
+      - arithmetic-001
+      - arithmetic-002
+      - arithmetic-003
+      - practice-and-quality-002
+      - practice-and-quality-008
+      - practice-and-quality-010
+    answers:
+    - id: A
+      answer: Giá trị `3` vì phép chia số nguyên loại phần dư.
+      explanation: Đúng vì khi cả hai toán hạng của `/` đều thuộc kiểu nguyên (`int`), Java thực hiện phép chia
+        nguyên (integer division) và cắt bỏ phần thập phân (truncate về phía 0), cho ra `3`.
+    - id: B
+      answer: Giá trị `4` vì kết quả được làm tròn tới số gần.
+      explanation: Sai vì phép chia nguyên trong Java không làm tròn (round) lên `4` mà cắt bỏ phần dư.
+    - id: C
+      answer: Giá trị `3.5` vì compiler tự chuyển sang double.
+      explanation: Sai vì compiler chỉ trả về `3.5` kiểu `double` nếu ít nhất một toán hạng là số thực (như `7.0
+        / 2` hoặc `7 / 2.0`).
+    - id: D
+      answer: Giá trị `2` vì phép chia trả phần dư của 7 cho 2.
+      explanation: Sai vì phép lấy phần dư dùng toán tử `%` (`7 % 2` bằng `1`), còn `7 / 2` trả về thương nguyên
+        là `3`.
+    correctAnswerId: A
+  - index: 7
+    question: Lệnh gán nào hợp lệ mà không cần explicit cast trong Java?
+    readmeRelated:
+      anchorList:
+      - language-overview-005
+      - literals-002
+      - variables-and-constants-002
+      - primitive-types-001
+      - primitive-types-002
+      - primitive-types-006
+      - type-conversion-001
+      - type-conversion-002
+      - type-conversion-008
+    answers:
+    - id: A
+      answer: '`int x = true;` là phép chuyển boolean sang int.'
+      explanation: Sai vì kiểu `boolean` trong Java hoàn toàn tách biệt với các kiểu số, không thể chuyển sang `int`
+        kể cả khi ép kiểu tường minh.
+    - id: B
+      answer: '`long x = 12;` là phép mở rộng int sang long.'
+      explanation: Đúng vì `12` là literal kiểu `int` (32-bit) có thể chuyển đổi mở rộng ngầm định (widening primitive
+        conversion) sang `long` (64-bit) mà không mất dữ liệu.
+    - id: C
+      answer: '`long x = 2.5;` là phép chuyển hẹp double sang long.'
+      explanation: Sai vì `2.5` là `double` và chuyển sang `long` là thu hẹp (narrowing) làm mất phần thập phân,
+        bắt buộc phải ép kiểu tường minh `(long) 2.5`.
+    - id: D
+      answer: '`int x = 12L;` là phép chuyển hẹp long sang int.'
+      explanation: Sai vì `12L` mang kiểu `long` (64-bit) gán vào `int` (32-bit) là phép thu hẹp, trình biên dịch
+        yêu cầu ép kiểu tường minh `(int) 12L`.
+    correctAnswerId: B
+  - index: 8
+    question: Với `int x = 0;`, biểu thức `x != 0 && 10 / x > 1` được đánh giá thế nào?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - language-overview-007
+      - primitive-types-006
+      - expressions-003
+      - expressions-007
+      - arithmetic-005
+      - comparisons-007
+      - comparisons-008
+      - logic-and-conditions-001
+      - logic-and-conditions-002
+      - logic-and-conditions-005
+      - bitwise-operators-008
+      - if-statements-002
+      - if-statements-006
+    answers:
+    - id: A
+      answer: Cho `true` vì nhánh phải bị bỏ qua khi nhánh trái sai.
+      explanation: Sai vì với toán tử AND (`&&`), chỉ cần một vế sai là toàn biểu thức trả về `false`, không thể
+        trả về `true`.
+    - id: B
+      answer: Ném `ArithmeticException` vì phép chia luôn được tính.
+      explanation: Sai vì tính cả hai vế dù vế trái đã quyết định kết quả là hành vi của toán tử `&`, không phải
+        `&&`.
+    - id: C
+      answer: Cho `false` mà không chia cho zero nhờ short-circuit.
+      explanation: 'Đúng vì `&&` thực hiện đánh giá ngắn mạch (short-circuit): khi `x != 0` cho `false`, JVM kết
+        luận ngay cả biểu thức là `false` và không tính vế phải `10 / x > 1`, tránh lỗi chia cho 0.'
+    - id: D
+      answer: Không compile vì toán tử `&&` không nhận biểu thức chia.
+      explanation: Sai vì `10 / x > 1` trả về giá trị `boolean` hợp lệ cho toán tử logic `&&`.
+    correctAnswerId: C
+  - index: 9
+    question: Sau hai lệnh `int n = 4; int r = n++;`, cặp giá trị `r` và `n` là gì?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - expressions-007
+      - assignment-and-unary-operators-005
+      - assignment-and-unary-operators-006
+    answers:
+    - id: A
+      answer: '`r = 4`, `n = 4` vì tăng sau khi in.'
+      explanation: Sai vì toán tử `n++` vẫn tăng giá trị của biến `n` lên `5` ngay trong biểu thức gán, không giữ
+        `n = 4`.
+    - id: B
+      answer: '`r = 5`, `n = 5` vì tăng trước khi gán.'
+      explanation: Sai vì tăng trước khi trả giá trị gán cho `r` là hành vi của toán tử tiền tố `++n`, không phải
+        hậu tố `n++`.
+    - id: C
+      answer: '`r = 4`, `n = 5` vì dùng hậu tố `n++`.'
+      explanation: Đúng vì toán tử tăng hậu tố `n++` trả về giá trị cũ của `n` (`4`) để gán cho `r`, rồi mới tăng
+        biến `n` lên `5`.
+    - id: D
+      answer: '`r = 5`, `n = 4` do giữ nguyên biến.'
+      explanation: Sai vì `r` nhận giá trị trước khi tăng (`4`) còn `n` lưu giá trị đã tăng (`5`), hoàn toàn ngược
+        lại.
+    correctAnswerId: C
+- groupID: 2
+  groupName: Điều kiện, vòng lặp và mảng
+  questions:
+  - index: 0
+    question: Một chương trình dùng `if (x > 0)` với `x` là `int`; yêu cầu nào đúng cho điều kiện `if`?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - java-vocabulary-004
+      - literals-005
+      - primitive-types-006
+      - expressions-001
+      - if-statements-001
+      - if-statements-002
+    answers:
+    - id: A
+      answer: Điều kiện phải là biểu thức boolean, như `x > 0`.
+      explanation: 'Đúng vì Java kiểm kiểu chặt chẽ: biểu thức điều kiện trong `if (...)`, `while (...)`, `for (...;
+        ...; ...)` bắt buộc có kiểu `boolean` (hoặc `Boolean` unboxed).'
+    - id: B
+      answer: Điều kiện cần là `String` chứa `true` hoặc `false`.
+      explanation: Sai vì `String` không phải kiểu `boolean` và Java không tự động ép chuỗi sang `boolean` trong
+        câu lệnh `if`.
+    - id: C
+      answer: Điều kiện có thể là số nguyên với `0` là false.
+      explanation: Sai vì đó là quy ước của C/C++ hoặc Python/JS, còn trong Java viết `if (x)` với `x` kiểu `int`
+        sẽ báo lỗi biên dịch ngay.
+    - id: D
+      answer: Điều kiện cần là biểu thức trả về `int` khác zero.
+      explanation: Sai vì Java không dùng số nguyên `int` làm điều kiện rẽ nhánh của câu lệnh `if`.
+    correctAnswerId: A
+  - index: 1
+    question: Trong `switch` statement kiểu truyền thống, lệnh `break` ở cuối `case` có tác dụng gì?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - switch-statements-003
+      - switch-statements-004
+      - iteration-and-control-flow-005
+      - iteration-and-control-flow-008
+    answers:
+    - id: A
+      answer: Thoát phương thức đang chứa switch này.
+      explanation: Sai vì lệnh thoát trực tiếp khỏi toàn bộ phương thức là `return`, còn `break` chỉ thoát khỏi
+        khối `switch` (hoặc vòng lặp bao quanh gần nhất).
+    - id: B
+      answer: Ngăn fall-through và thoát khỏi `switch`.
+      explanation: Đúng vì trong `switch` cổ điển (dùng dấu `:`), nếu thiếu `break` thì luồng thực thi sẽ trôi tiếp
+        xuống các `case` bên dưới (fall-through); `break` dừng nhánh hiện tại và nhảy ra sau khối `switch`.
+    - id: C
+      answer: Buộc switch phải trả ra giá trị từ nhánh hiện tại.
+      explanation: Sai vì `switch` statement truyền thống không trả về giá trị (cơ chế trả giá trị dùng `switch`
+        expression với `->` hoặc `yield`).
+    - id: D
+      answer: Chuyển điều khiển tới nhánh `default` ngay sau đó.
+      explanation: Sai vì `break` nhảy thẳng ra khỏi toàn bộ khối `switch`, bỏ qua mọi nhánh `case` còn lại kể cả
+        `default`.
+    correctAnswerId: B
+  - index: 2
+    question: Vòng `for (int i=0; i<3; i++)` thực thi phần thân bao nhiêu lần nếu không bị ngắt?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - loops-003
+      - loops-004
+      - loops-007
+    answers:
+    - id: A
+      answer: Ba lần ứng với `i` nhận các giá trị `0, 1, 2`.
+      explanation: Đúng vì `i` khởi tạo bằng `0`, lặp khi `i < 3` (tức `0, 1, 2`), sau đó `i` tăng lên `3` làm điều
+        kiện `3 < 3` sai và vòng lặp kết thúc sau đúng 3 lượt.
+    - id: B
+      answer: Một lần vì điều kiện vòng lặp chỉ được kiểm tra đầu.
+      explanation: Sai vì điều kiện `i < 3` được kiểm tra lại trước mỗi lượt lặp và biến `i` tăng dần đến khi điều
+        kiện sai.
+    - id: C
+      answer: Bốn lần ứng với `i` nhận các giá trị `0, 1, 2, 3`.
+      explanation: Sai vì khi `i == 3`, biểu thức `i < 3` trả về `false` nên thân vòng lặp không chạy với `i = 3`.
+    - id: D
+      answer: Hai lần ứng với `i` nhận các giá trị `1, 2`.
+      explanation: Sai vì `i` được khởi tạo bằng `0`, nên lượt đầu tiên chạy với `i = 0` chứ không bắt đầu từ `1`.
+    correctAnswerId: A
+  - index: 3
+    question: Trong một vòng lặp Java, `continue` không có nhãn thường thực hiện điều gì?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - loops-001
+      - loops-002
+      - loops-003
+      - loops-004
+      - iteration-and-control-flow-005
+      - iteration-and-control-flow-008
+    answers:
+    - id: A
+      answer: Thoát khỏi vòng lặp và chạy câu lệnh phía sau.
+      explanation: Sai vì thoát hẳn khỏi vòng lặp là tác dụng của lệnh `break`, không phải `continue`.
+    - id: B
+      answer: Thoát khỏi method hiện tại và trả giá trị mặc định.
+      explanation: Sai vì thoát khỏi method là tác dụng của `return`, còn `continue` chỉ tác động trong phạm vi
+        vòng lặp.
+    - id: C
+      answer: Bỏ qua phần còn lại của lượt lặp hiện tại.
+      explanation: Đúng vì `continue` ngắt phần thân còn lại của lượt lặp hiện tại và chuyển ngay sang bước cập
+        nhật/kiểm tra điều kiện cho lượt lặp kế tiếp.
+    - id: D
+      answer: Chạy lại method từ đầu cho lượt kế tiếp.
+      explanation: Sai vì `continue` không khởi động lại cả method mà chỉ tiếp tục bước lặp tiếp theo của vòng lặp.
+    correctAnswerId: C
+  - index: 4
+    question: Điểm khác biệt cơ bản của `do { ... } while (condition);` so với `while` là gì?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - loops-002
+      - loops-001
+      - loops-010
+    answers:
+    - id: A
+      answer: Thân chạy hai lần trước khi kiểm tra điều kiện đầu.
+      explanation: Sai vì `do-while` chỉ chạy phần thân đúng 1 lần trước khi kiểm tra điều kiện lần đầu tiên.
+    - id: B
+      answer: Thân chạy trước khi `do-while` kiểm tra điều kiện lần đầu.
+      explanation: Đúng vì `do-while` là vòng lặp kiểm tra điều kiện ở cuối (post-test loop), bảo đảm khối lệnh
+        bên trong được thực thi ít nhất một lần dù `condition` sai ngay từ đầu.
+    - id: C
+      answer: Thân phải chứa `break` để dừng vòng lặp.
+      explanation: Sai vì `do-while` dừng tự nhiên khi `condition` trong `while (condition);` trở thành `false`,
+        không bắt buộc phải có `break`.
+    - id: D
+      answer: Thân chỉ chạy khi điều kiện ban đầu đúng.
+      explanation: Sai vì chỉ chạy khi điều kiện ban đầu đúng là đặc trưng của `while` và `for`, ngược với `do-while`.
+    correctAnswerId: B
+  - index: 5
+    question: Với `int[] a = new int[3];`, biểu thức `a.length` có giá trị nào?
+    readmeRelated:
+      anchorList:
+      - one-dimensional-arrays-002
+      - one-dimensional-arrays-004
+    answers:
+    - id: A
+      answer: '`3` vì mảng vừa cấp phát có ba phần tử.'
+      explanation: Đúng vì thuộc tính `length` của mảng phản ánh dung lượng cố định đã cấp phát của mảng (`3` phần
+        tử tại các chỉ số `0, 1, 2`), bất kể đã gán giá trị tường minh hay chưa.
+    - id: B
+      answer: '`0` vì mảng chưa được gán các phần tử.'
+      explanation: Sai vì `a.length` cho biết kích thước tổng của mảng chứ không đếm số phần tử khác mặc định.
+    - id: C
+      answer: '`4` vì Java dự trữ thêm phần tử đầu.'
+      explanation: Sai vì kích thước `new int[3]` tạo mảng có chính xác `3` phần tử, không có phần tử dự trữ ẩn.
+    - id: D
+      answer: '`2` vì index cuối cùng hợp lệ là số hai.'
+      explanation: Sai vì `2` là chỉ số lớn nhất (`a.length - 1`), còn giá trị của `a.length` là tổng số phần tử
+        (`3`).
+    correctAnswerId: A
+  - index: 6
+    question: Với `String[] names = new String[2];`, giá trị của `names[0]` ban đầu là gì?
+    readmeRelated:
+      anchorList:
+      - literals-009
+      - variables-and-constants-005
+      - references-and-null-002
+      - references-and-null-003
+      - references-and-null-007
+      - one-dimensional-arrays-002
+      - one-dimensional-arrays-005
+    answers:
+    - id: A
+      answer: Compiler lỗi vì mảng String cần hai giá trị khởi tạo.
+      explanation: Sai vì `new String[2]` là cú pháp hợp lệ để cấp phát mảng 2 phần tử kiểu tham chiếu `String`.
+    - id: B
+      answer: '`""` vì String trong mảng được tự tạo chuỗi rỗng.'
+      explanation: Sai vì Java không tự tạo đối tượng chuỗi rỗng `""` cho các phần tử mảng `String`.
+    - id: C
+      answer: '`null` là giá trị mặc định của phần tử tham chiếu.'
+      explanation: Đúng vì khi cấp phát mảng kiểu tham chiếu (`String[]`) bằng `new`, mọi phần tử đều nhận giá trị
+        mặc định là `null`.
+    - id: D
+      answer: '`"null"` vì Java tạo chuỗi chứa chữ null.'
+      explanation: Sai vì giá trị mặc định là tham chiếu rỗng `null`, không phải chuỗi văn bản `"null"`.
+    correctAnswerId: C
+  - index: 7
+    question: Với `int[] a = {5, 6};`, truy cập `a[2]` khi chạy dẫn đến điều gì?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - language-overview-005
+      - one-dimensional-arrays-004
+      - one-dimensional-arrays-008
+    answers:
+    - id: A
+      answer: Ném `NullPointerException` vì a thiếu phần tử thứ ba.
+      explanation: Sai vì bản thân mảng `a` khác `null` và phần tử kiểu `int` không thể `null`; lỗi truy cập ngoài
+        biên mảng thuộc loại chỉ số vượt giới hạn.
+    - id: B
+      answer: Trả về `6` vì Java tự giới hạn index lớn nhất.
+      explanation: Sai vì Java không kẹp chỉ số về phần tử cuối mà thực hiện kiểm tra biên mảng nghiêm ngặt lúc
+        chạy.
+    - id: C
+      answer: Trả về `0` do phần tử chưa có được mặc định int.
+      explanation: Sai vì mảng `a` chỉ có độ dài `2` (chỉ số hợp lệ là `0` và `1`), không có phần tử tại chỉ số
+        `2` để trả về `0`.
+    - id: D
+      answer: Ném `ArrayIndexOutOfBoundsException` vì index 2 ngoài mảng.
+      explanation: Đúng vì mảng độ dài 2 chỉ có các chỉ số hợp lệ `0` và `1`; truy cập `a[2]` vượt quá biên mảng
+        và JVM ném `ArrayIndexOutOfBoundsException`.
+    correctAnswerId: D
+  - index: 8
+    question: 'Với `int[] a={1,2}; for (int x : a) { x++; }`, giá trị `a[0]` sau vòng lặp là gì?'
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - iteration-and-control-flow-002
+      - iteration-and-control-flow-003
+      - one-dimensional-arrays-007
+    answers:
+    - id: A
+      answer: Thành `3` vì cả hai lượt đều thay đổi a[0].
+      explanation: Sai vì biến vòng lặp `x` chỉ là biến cục bộ tạm thời, không tham chiếu trực tiếp vào ô nhớ `a[0]`.
+    - id: B
+      answer: Thành `0` do vòng for-each gán lại biến đầu.
+      explanation: Sai vì vòng lặp for-each chỉ đọc các phần tử của mảng `a`, không gán lại giá trị `0` vào `a[0]`.
+    - id: C
+      answer: Vẫn là `1` vì `x` nhận bản sao của mỗi int.
+      explanation: Đúng vì ở mỗi lượt lặp, `x` nhận bản sao giá trị kiểu `int` từ phần tử mảng; tăng `x++` chỉ thay
+        đổi biến cục bộ `x` chứ không ghi ngược vào mảng `a`.
+    - id: D
+      answer: Thành `2` vì x tăng trực tiếp phần tử mảng.
+      explanation: Sai vì muốn sửa trực tiếp phần tử trong mảng `int[]`, cần dùng vòng `for` theo chỉ số và gán
+        `a[i]++`.
+    correctAnswerId: C
+- groupID: 3
+  groupName: Phương thức và xử lý chuỗi
+  questions:
+  - index: 0
+    question: Cặp khai báo nào là method overload hợp lệ trong cùng một class?
+    readmeRelated:
+      anchorList:
+      - methods-008
+    answers:
+    - id: A
+      answer: '`void log(int x)` và `static void log(int x)` khác static.'
+      explanation: Sai vì từ khóa `static` không thuộc chữ ký phân biệt overload (parameter list); hai phương thức
+        có cùng tên và cùng danh sách kiểu tham số sẽ gây lỗi trùng khai báo.
+    - id: B
+      answer: '`void log(int)` và `void log(String)` khác kiểu tham số.'
+      explanation: Đúng vì nạp chồng phương thức (overloading) yêu cầu cùng tên phương thức nhưng khác nhau về số
+        lượng, kiểu dữ liệu hoặc thứ tự kiểu của danh sách tham số.
+    - id: C
+      answer: '`int log(int x)` và `long log(int x)` khác kiểu trả về.'
+      explanation: Sai vì kiểu trả về không đủ để phân biệt hai phương thức overload khi danh sách tham số giống
+        hệt nhau.
+    - id: D
+      answer: '`void log(int x)` và `void log(int y)` khác tên tham số.'
+      explanation: Sai vì tên tham số (`x` và `y`) không tham gia vào chữ ký phương thức trong Java nên hai khai
+        báo này bị coi là trùng nhau.
+    correctAnswerId: B
+  - index: 1
+    question: Với `void update(StringBuilder b) { b.append("!"); b = new StringBuilder("X"); }` và `StringBuilder
+      s=new StringBuilder("A"); update(s);`, giá trị s là gì?
+    readmeRelated:
+      anchorList:
+      - program-structure-007
+      - variables-and-constants-003
+      - primitive-types-007
+      - characters-and-strings-003
+      - characters-and-strings-009
+      - references-and-null-001
+      - references-and-null-004
+      - references-and-null-005
+      - methods-006
+    answers:
+    - id: A
+      answer: '`"A"` vì tham số Java là pass-by-reference cách ly object.'
+      explanation: Sai vì Java truyền tham trị (pass-by-value) đối với bản thân biến tham chiếu, nên `b` và `s`
+        trỏ tới cùng đối tượng `StringBuilder("A")` lúc đầu và `b.append("!")` sửa trực tiếp đối tượng đó.
+    - id: B
+      answer: '`"A!"` vì append sửa object, gán lại b không đổi s.'
+      explanation: 'Đúng vì trong Java tham số truyền giá trị của tham chiếu: `b.append("!")` thay đổi trạng thái
+        đối tượng mà cả `s` và `b` cùng trỏ tới thành `"A!"`, còn phép gán `b = new StringBuilder("X")` chỉ đổi
+        biến tham số cục bộ `b` chứ không làm `s` đổi hướng.'
+    - id: C
+      answer: '`"A!X"` vì hai object được tự nối khi method trả về.'
+      explanation: Sai vì đối tượng mới `new StringBuilder("X")` độc lập hoàn toàn, không tự nối vào đối tượng ban
+        đầu của `s`.
+    - id: D
+      answer: '`"X"` vì phép gán lại tham số thay reference của caller.'
+      explanation: Sai vì Java không hỗ trợ pass-by-reference theo kiểu thay đổi biến gốc của caller bằng phép gán
+        lại biến tham số.
+    correctAnswerId: B
+  - index: 2
+    question: Trong Java, muốn gọi phương thức static `abs` của `Math` để lấy trị tuyệt đối của -5, cú pháp nào
+      phù hợp?
+    readmeRelated:
+      anchorList:
+      - methods-004
+    answers:
+    - id: A
+      answer: '`Math->abs(-5)` trả về giá trị `5`.'
+      explanation: Sai vì Java không dùng toán tử `->` để truy cập thành viên static (`->` dùng cho biểu thức lambda).
+    - id: B
+      answer: '`new Math().abs(-5)` trả về giá trị `5`.'
+      explanation: Sai vì lớp `java.lang.Math` có constructor `private`, không thể tạo đối tượng bằng `new Math()`.
+    - id: C
+      answer: '`Math.abs(-5)` trả về giá trị `5` kiểu int.'
+      explanation: Đúng vì phương thức `static` được gọi qua tên lớp bằng dấu chấm `<ClassName>.<method>(...)`,
+        và `Math.abs(int)` trả về `5` kiểu `int`.
+    - id: D
+      answer: '`Math::abs(-5)` trực tiếp gọi và trả về `5`.'
+      explanation: Sai vì `Math::abs` là cú pháp method reference gán cho functional interface, không dùng để gọi
+        trực tiếp kèm đối số `(-5)`.
+    correctAnswerId: C
+  - index: 3
+    question: Với `String s = "Hi"; s.concat("!");`, nội dung của s sau lời gọi là gì?
+    readmeRelated:
+      anchorList:
+      - program-structure-006
+      - literals-006
+      - characters-and-strings-003
+      - references-and-null-004
+      - references-and-null-005
+      - practice-and-quality-010
+    answers:
+    - id: A
+      answer: Thành `"!"` vì concat thay nội dung cũ.
+      explanation: Sai vì `concat` ghép chuỗi mới vào sau chuỗi cũ và không làm thay đổi nội dung của đối tượng
+        `String` ban đầu.
+    - id: B
+      answer: Thành `null` vì kết quả String không được dùng.
+      explanation: Sai vì bỏ qua giá trị trả về của một phương thức không khiến biến `s` chuyển thành `null`.
+    - id: C
+      answer: Vẫn là `"Hi"` vì kết quả concat không được gán lại.
+      explanation: Đúng vì `String` trong Java là bất biến (immutable); `s.concat("!")` trả về một đối tượng `String`
+        mới `"Hi!"`, nhưng vì không gán lại vào `s` nên `s` vẫn trỏ tới `"Hi"`.
+    - id: D
+      answer: Thành `"Hi!"` vì concat sửa object hiện tại.
+      explanation: Sai vì mọi đối tượng `String` không thể bị chỉnh sửa tại chỗ sau khi khởi tạo.
+    correctAnswerId: C
+  - index: 4
+    question: Với `String a = new String("cat"); String b = "cat";`, kết quả nào đúng?
+    readmeRelated:
+      anchorList:
+      - language-overview-004
+      - language-overview-007
+      - primitive-types-007
+      - characters-and-strings-007
+      - references-and-null-006
+      - comparisons-004
+      - practice-and-quality-010
+    answers:
+    - id: A
+      answer: '`a.equals(b)` true và `a == b` true vì JVM gộp object.'
+      explanation: Sai vì `new String("cat")` luôn cấp phát một đối tượng mới tách biệt trên heap thay vì tái sử
+        dụng trực tiếp tham chiếu trong String Pool.
+    - id: B
+      answer: '`a.equals(b)` false và `a == b` false vì khác cách tạo.'
+      explanation: Sai vì `equals()` của `String` so sánh nội dung ký tự (`"cat"` và `"cat"`) nên vẫn trả về `true`
+        bất kể cách tạo đối tượng.
+    - id: C
+      answer: '`a.equals(b)` false còn `a == b` true vì intern.'
+      explanation: 'Sai vì hoàn toàn ngược với hành vi thực tế: nội dung hai chuỗi giống nhau (`equals` là `true`),
+        còn tham chiếu đối tượng khác nhau (`==` là `false`).'
+    - id: D
+      answer: '`a.equals(b)` true còn `a == b` false vì khác object.'
+      explanation: Đúng vì `b` trỏ tới chuỗi literal trong String Pool còn `a` trỏ tới đối tượng mới tạo qua `new`,
+        nên `a == b` so sánh tham chiếu cho `false`, còn `a.equals(b)` so sánh nội dung cho `true`.
+    correctAnswerId: D
+  - index: 5
+    question: Vì sao `StringBuilder` hữu ích khi ghép nhiều đoạn chuỗi trong một vòng lặp?
+    readmeRelated:
+      anchorList:
+      - characters-and-strings-009
+    answers:
+    - id: A
+      answer: Builder chuyển chuỗi thành char array trên native stack.
+      explanation: Sai vì bộ đệm ký tự nội bộ của `StringBuilder` là một mảng nằm trong heap cùng đối tượng builder
+        chứ không nằm trên native stack.
+    - id: B
+      answer: Builder là String immutable nên append được cache.
+      explanation: Sai vì điểm mạnh của `StringBuilder` chính là tính khả biến (mutable), ngược lại với sự bất biến
+        của `String`.
+    - id: C
+      answer: Builder tự đồng bộ thread và bỏ qua nối trong vòng.
+      explanation: Sai vì `StringBuilder` không đồng bộ hóa thread (lớp đồng bộ hóa là `StringBuffer`) và vẫn thực
+        hiện nối đầy đủ từng lượt lặp.
+    - id: D
+      answer: Builder cập nhật nội dung tại chỗ thay vì tạo String mới mỗi lượt.
+      explanation: Đúng vì `StringBuilder` quản lý bộ đệm ký tự có thể thay đổi và tự mở rộng khi cần, giúp nối
+        chuỗi lặp lại hiệu quả hơn nhiều so với tạo liên tiếp các `String` trung gian ở mỗi bước.
+    correctAnswerId: D
+  - index: 6
+    question: Với `String s = "Java"`, biểu thức `s.charAt(0)` trả về giá trị nào?
+    readmeRelated:
+      anchorList:
+      - characters-and-strings-006
+    answers:
+    - id: A
+      answer: Chuỗi `"J"` vì `charAt` trả về đối tượng String.
+      explanation: Sai vì `String.charAt(int)` có kiểu trả về là kiểu nguyên thủy `char`, không phải `String`.
+    - id: B
+      answer: Ký tự `'J'` vì index đầu tiên bằng `0`.
+      explanation: Đúng vì chỉ số ký tự trong `String` đánh số từ `0` (`0 -> 'J'`, `1 -> 'a'`, `2 -> 'v'`, `3 ->
+        'a'`), nên `s.charAt(0)` trả về `'J'` kiểu `char`.
+    - id: C
+      answer: Giá trị `0` vì charAt trả về vị trí đầu chuỗi.
+      explanation: Sai vì `charAt(index)` trả về ký tự tại vị trí `index`, không trả về vị trí (hàm tìm vị trí là
+        `indexOf`).
+    - id: D
+      answer: Ký tự `'a'` vì index đầu tiên bằng `1`.
+      explanation: Sai vì Java đánh chỉ số chuỗi bắt đầu từ `0`, chỉ số `1` mới ứng với `'a'`.
+    correctAnswerId: B
+- groupID: 4
+  groupName: Lớp, Package, ngoại lệ và nhập xuất cơ bản
+  questions:
+  - index: 0
+    question: Trong tệp Java khai báo `package demo.app;`, vị trí của package declaration thường ở đâu?
+    readmeRelated:
+      anchorList:
+      - packages-and-imports-002
+    answers:
+    - id: A
+      answer: Đặt sau các import để compiler xác định classpath trước.
+      explanation: Sai vì theo cú pháp Java, câu lệnh `package` bắt buộc phải đứng trước tất cả các câu lệnh `import`.
+    - id: B
+      answer: Đặt trong method `main` trước khi sử dụng class khác.
+      explanation: Sai vì `package` áp dụng cho toàn bộ đơn vị biên dịch (tệp `.java`), không thể viết bên trong
+        thân phương thức.
+    - id: C
+      answer: Đặt bên trong thân `public class App` để chọn package.
+      explanation: Sai vì khai báo `package` phải nằm ở cấp cao nhất của tệp, bên ngoài mọi khai báo `class`/`interface`/`record`.
+    - id: D
+      answer: Đặt trước các import và khai báo type, sau comment nếu có.
+      explanation: Đúng vì theo đặc tả JLS, câu lệnh `package` (nếu có) phải là thành phần mã lệnh đầu tiên trong
+        file `.java`, đứng trước mọi `import` và khai báo kiểu.
+    correctAnswerId: D
+  - index: 1
+    question: Với `public class Account` là top-level class, tên tệp nguồn Java cần là gì?
+    readmeRelated:
+      anchorList:
+      - language-overview-002
+      - language-overview-003
+      - tools-and-execution-002
+      - tools-and-execution-003
+      - program-structure-001
+      - program-structure-003
+      - java-vocabulary-002
+    answers:
+    - id: A
+      answer: '`Account.class` vì khai báo class là file bytecode.'
+      explanation: Sai vì `.class` là đuôi của tệp bytecode sau biên dịch, còn tệp mã nguồn Java phải có đuôi `.java`.
+    - id: B
+      answer: '`PublicAccount.java` vì public class cần tiền tố public.'
+      explanation: Sai vì tên tệp phải trùng khớp chính xác với tên của lớp `public`, không thêm tiền tố `Public`.
+    - id: C
+      answer: '`account.java` vì tên tệp không phân biệt hoa thường.'
+      explanation: Sai vì Java phân biệt chữ hoa chữ thường; `javac` yêu cầu tên file nguồn phải khớp đúng chữ hoa
+        chữ thường với tên `public` class (`Account.java`).
+    - id: D
+      answer: '`Account.java` để khớp tên public top-level class.'
+      explanation: Đúng vì quy tắc của trình biên dịch `javac` yêu cầu một tệp nguồn `.java` chứa top-level type
+        `public` phải có tên tệp trùng khớp chính xác với tên type đó (`Account.java`).
+    correctAnswerId: D
+  - index: 2
+    question: Trong class `Counter`, constructor `Counter(int n) { count = n; }` chủ yếu phục vụ việc gì?
+    readmeRelated:
+      anchorList:
+      - references-and-null-003
+      - classes-and-objects-001
+      - classes-and-objects-004
+    answers:
+    - id: A
+      answer: Khởi tạo state của object Counter khi tạo instance.
+      explanation: Đúng vì constructor được gọi tự động khi thực hiện `new Counter(n)` để thiết lập trạng thái ban
+        đầu hợp lệ (ví dụ gán `count = n`) cho instance mới.
+    - id: B
+      answer: Khởi tạo code static của JVM trước khi nạp class.
+      explanation: Sai vì khởi tạo dữ liệu tĩnh lúc nạp lớp thuộc về khối `static {}` (`<clinit>`), không phải constructor.
+    - id: C
+      answer: Trả ra một int cho biểu thức gọi constructor.
+      explanation: Sai vì constructor không có kiểu trả về (kể cả `void`); biểu thức `new Counter(n)` trả về tham
+        chiếu tới đối tượng `Counter` vừa tạo.
+    - id: D
+      answer: Ghi đè phương thức `main` cho các instance Counter.
+      explanation: Sai vì constructor có tên trùng tên lớp và không phải cơ chế ghi đè phương thức `main`.
+    correctAnswerId: A
+  - index: 3
+    question: Với `Integer.parseInt("abc")`, ngoại lệ cụ thể nào được ném khi chạy?
+    readmeRelated:
+      anchorList:
+      - language-overview-005
+      - language-overview-006
+      - language-overview-008
+      - program-structure-002
+      - program-structure-007
+      - primitive-wrappers-006
+      - primitive-wrappers-007
+      - errors-and-exceptions-001
+      - errors-and-exceptions-004
+      - errors-and-exceptions-006
+      - basic-io-004
+      - basic-io-008
+      - practice-and-quality-006
+      - practice-and-quality-009
+    answers:
+    - id: A
+      answer: '`NumberFormatException` vì `"abc"` không parse được thành int.'
+      explanation: Đúng vì `Integer.parseInt(String)` ném `NumberFormatException` (lớp con của `IllegalArgumentException`)
+        khi chuỗi đầu vào không biểu diễn một số nguyên hợp lệ.
+    - id: B
+      answer: '`ArrayIndexOutOfBoundsException` vì chuỗi không có số.'
+      explanation: Sai vì `ArrayIndexOutOfBoundsException` chỉ xảy ra khi truy cập chỉ số nằm ngoài giới hạn của
+        mảng.
+    - id: C
+      answer: '`IOException` vì chuỗi chưa được đọc từ file văn bản.'
+      explanation: Sai vì `Integer.parseInt` xử lý trực tiếp trên chuỗi `String` trong bộ nhớ, không thực hiện thao
+        tác nhập xuất I/O.
+    - id: D
+      answer: '`ClassCastException` vì String không phải là Integer.'
+      explanation: Sai vì `parseInt` phân tích ký tự của chuỗi thành số nguyên chứ không dùng phép ép kiểu trực
+        tiếp từ `String` sang `Integer`.
+    correctAnswerId: A
+  - index: 4
+    question: Khi dùng `try (BufferedReader r = Files.newBufferedReader(path)) { ... }`, lợi ích chính là gì?
+    readmeRelated:
+      anchorList:
+      - errors-and-exceptions-004
+      - errors-and-exceptions-007
+    answers:
+    - id: A
+      answer: Resource được mở lại sau khi khối try kết thúc bình thường.
+      explanation: Sai vì `try-with-resources` đóng tài nguyên khi rời khỏi khối `try`, không mở lại tài nguyên.
+    - id: B
+      answer: Resource được đóng sau khối try theo quy tắc AutoCloseable.
+      explanation: Đúng vì `BufferedReader` triển khai `AutoCloseable`/`Closeable`; cú pháp `try-with-resources`
+        bảo đảm `r.close()` luôn được tự động gọi khi thoát khối `try` dù chạy xong bình thường hay phát sinh ngoại
+        lệ.
+    - id: C
+      answer: Resource chỉ đóng khi có lỗi trong khối try đang chạy.
+      explanation: Sai vì tài nguyên luôn được đóng trong mọi trường hợp kết thúc khối `try`, cả khi thành công
+        lẫn khi có ngoại lệ.
+    - id: D
+      answer: Resource không cần xử lý IOException trong thao tác đọc file.
+      explanation: Sai vì `Files.newBufferedReader` và các thao tác đọc hoặc đóng `BufferedReader` vẫn ném `IOException`
+        (checked exception), nên vẫn phải `catch` hoặc khai báo `throws IOException`.
+    correctAnswerId: B
+  - index: 5
+    question: Khi gọi `Files.readString(Path.of("note.txt"))`, checked exception nào cần xử lý hoặc khai báo?
+    readmeRelated:
+      anchorList:
+      - language-overview-005
+      - errors-and-exceptions-001
+      - errors-and-exceptions-004
+      - errors-and-exceptions-006
+    answers:
+    - id: A
+      answer: '`ClassCastException` khi Path không chuyển thành String.'
+      explanation: Sai vì `ClassCastException` là unchecked exception do ép kiểu sai, không phải checked exception
+        của thao tác đọc file `Files.readString`.
+    - id: B
+      answer: '`ArithmeticException` khi file không chia hết kích thước.'
+      explanation: Sai vì `ArithmeticException` là unchecked exception phát sinh từ lỗi số học (như chia số nguyên
+        cho 0), không liên quan tới đọc tệp.
+    - id: C
+      answer: '`NumberFormatException` cho đường dẫn không chứa số.'
+      explanation: Sai vì `NumberFormatException` là unchecked exception dùng khi chuyển đổi chuỗi sang số bị lỗi,
+        không liên quan tới `Files.readString`.
+    - id: D
+      answer: '`IOException` cho những lỗi liên quan việc đọc file.'
+      explanation: Đúng vì `Files.readString(Path)` khai báo `throws IOException` (một checked exception) để xử
+        lý các sự cố đọc tệp như không tồn tại tệp, thiếu quyền truy cập hoặc lỗi giải mã ký tự.
+    correctAnswerId: D

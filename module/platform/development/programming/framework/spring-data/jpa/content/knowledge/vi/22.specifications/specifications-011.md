@@ -4,7 +4,7 @@ Spring Data JPA cho phép dùng Specification để xây dựng điều kiện x
 
 Bulk delete rất hiệu quả khi cần xóa nhiều hàng theo cùng một điều kiện, nhưng nó có ngữ nghĩa khác với việc gọi `EntityManager.remove(entity)` cho từng entity. Nó không đồng bộ persistence context, không chạy lifecycle callback của từng entity và không thực hiện cascade REMOVE/orphan removal theo quan hệ JPA. Vì vậy, chọn API xóa phải dựa trên cả hiệu năng lẫn những hành vi nghiệp vụ cần được giữ lại.
 
-Bài này trình bày cách dùng Specification để giới hạn tập dữ liệu được xóa, khác biệt API giữa Spring Data JPA 3.5 và 4.x, giới hạn của CriteriaDelete, tác động của bulk delete và cách kiểm thử một thao tác xóa an toàn.
+Bài này trình bày cách dùng `Specification` để giới hạn tập dữ liệu được xóa trong Spring Data JPA 3.x (với `JpaSpecificationExecutor.delete(Specification<T>)`), lưu ý tham số `CriteriaQuery` bị `null` trong đường xóa và cách chuyển sang custom `CriteriaDelete` khi cần, giới hạn của `CriteriaDelete`, tác động của bulk delete và cách kiểm thử một thao tác xóa an toàn.
 
 ## 1. Specification trong thao tác xóa
 
@@ -42,13 +42,9 @@ WHERE tenant_id = ?
 
 Đây là SQL minh họa ngữ nghĩa. SQL thực tế do JPA provider và database dialect sinh ra.
 
-## 2. Khác biệt API giữa Spring Data JPA 3.5 và 4.x
+## 2. Cơ chế `delete(Specification<T>)` trong Spring Data JPA 3.x
 
-Cần đối chiếu phiên bản Spring Data JPA mà dự án đang dùng. Tên và kiểu Specification cho thao tác xóa thay đổi ở dòng 4.x.
-
-### 2.1. Spring Data JPA 3.5: delete(Specification<T>)
-
-Trong Spring Data JPA 3.5, `JpaSpecificationExecutor` có phương thức:
+Trong Spring Data JPA 3.x (từ 3.0 trở lên, bao gồm 3.5), `JpaSpecificationExecutor<T>` cung cấp phương thức xóa hàng loạt theo điều kiện động:
 
 ~~~java
 long delete(Specification<T> spec);
@@ -86,71 +82,19 @@ Specification<PurchaseOrder> target =
 long deleted = repository.delete(target);
 ~~~
 
-Điểm đặc biệt của API 3.5 là `Specification.toPredicate` nhận tham số `CriteriaQuery<?> query`, nhưng khi được gọi từ `delete(spec)`, tham số query là null. Spring Data tạo CriteriaDelete; CriteriaDelete không phải CriteriaQuery.
+Lưu ý về phiên bản: từ Spring Data JPA 3.5, `Specification.where(...)` (kể cả `Specification.where(null)`) đã bị deprecate; thay vào đó hãy dùng `Specification.allOf(...)`, `Specification.anyOf(...)` hoặc `Specification.unrestricted()`.
 
-Do đó, Specification dùng cho xóa chỉ nên tạo predicate từ `root` và `CriteriaBuilder`. Không gọi các thao tác dành riêng cho truy vấn SELECT như:
+Điểm đặc biệt cần nắm khi triển khai `delete(Specification<T>)` là `Specification.toPredicate` nhận tham số `CriteriaQuery<?> query`, nhưng khi được gọi từ `delete(spec)`, **tham số `query` là `null`** vì Spring Data tạo `CriteriaDelete<T>` chứ không phải `CriteriaQuery<?>`.
+
+Do đó, `Specification` dùng cho xóa chỉ được tạo predicate từ `root` và `CriteriaBuilder`. Tuyệt đối không gọi các thao tác dành riêng cho truy vấn `SELECT` như:
 
 - `query.distinct(true)`.
 - `query.orderBy(...)`.
 - `query.groupBy(...)` hoặc `query.having(...)`.
 - `root.fetch(...)` để tải quan hệ.
-- `query.subquery(...)`, vì đối số query ở đây là null.
+- `query.subquery(...)`, vì đối số `query` là `null` trong ngữ cảnh xóa.
 
-Một Specification vốn được viết cho `findAll` có thể hoạt động với `delete` nếu nó chỉ tạo predicate đơn giản. Nếu nó sửa cấu trúc CriteriaQuery hoặc tạo fetch join, dùng lại cho delete có thể gây NullPointerException hoặc lỗi Criteria API.
-
-### 2.2. Spring Data JPA 4.x: PredicateSpecification và DeleteSpecification
-
-Spring Data JPA 4.0 bổ sung các kiểu Specification gắn với loại query:
-
-- `PredicateSpecification<T>`: predicate không phụ thuộc loại query.
-- `Specification<T>`: predicate cho truy vấn đọc.
-- `UpdateSpecification<T>`: điều kiện và nội dung cho CriteriaUpdate.
-- `DeleteSpecification<T>`: predicate cho CriteriaDelete.
-
-Với điều kiện đơn giản, `PredicateSpecification` có thể dùng trực tiếp:
-
-~~~java
-PredicateSpecification<PurchaseOrder> belongsToTenant =
-        (from, cb) ->
-                cb.equal(from.get("tenantId"), tenantId);
-
-PredicateSpecification<PurchaseOrder> isCancelled =
-        (from, cb) ->
-                cb.equal(from.get("status"), OrderStatus.CANCELLED);
-
-PredicateSpecification<PurchaseOrder> createdBefore =
-        (from, cb) ->
-                cb.lessThan(from.get("createdAt"), cutoff);
-
-long deleted = repository.delete(
-        belongsToTenant.and(isCancelled).and(createdBefore)
-);
-~~~
-
-Nếu muốn biểu đạt rõ đây là điều kiện xóa, chuyển PredicateSpecification thành DeleteSpecification:
-
-~~~java
-DeleteSpecification<PurchaseOrder> deleteSpec =
-        DeleteSpecification.where(belongsToTenant)
-                .and(isCancelled)
-                .and(createdBefore);
-
-long deleted = repository.delete(deleteSpec);
-~~~
-
-`DeleteSpecification.toPredicate` nhận trực tiếp `Root<T>`, `CriteriaDelete<T>` và `CriteriaBuilder`. Nhờ đó, code không phải giả định rằng tham số CriteriaQuery có tồn tại.
-
-`PredicateSpecification` phù hợp với predicate chỉ đọc thuộc tính từ root và tạo biểu thức. `DeleteSpecification` phù hợp khi cần làm việc với API CriteriaDelete, chẳng hạn tạo subquery cho một điều kiện liên quan. Cả hai đều thực hiện bulk delete khi truyền vào `JpaSpecificationExecutor.delete`.
-
-### 2.3. Bảng đối chiếu
-
-| Phiên bản | API xóa | Tham số predicate | Ghi chú |
-|---|---|---|---|
-| Spring Data JPA 3.5 | `delete(Specification<T>)` | `Root`, `CriteriaQuery` (null trong đường xóa), `CriteriaBuilder` | Chỉ dùng phần tạo predicate; không truy cập CriteriaQuery |
-| Spring Data JPA 4.x | `delete(PredicateSpecification<T>)` | `From`, `CriteriaBuilder` | Predicate độc lập loại query |
-| Spring Data JPA 4.x | `delete(DeleteSpecification<T>)` | `Root`, `CriteriaDelete`, `CriteriaBuilder` | API dành riêng cho CriteriaDelete |
-
-Đừng copy code DeleteSpecification vào dự án còn dùng Spring Data JPA 3.5. Hãy kiểm tra dependency thực tế trong Maven/Gradle trước khi chọn ví dụ.
+Một `Specification` vốn được viết cho `findAll` có thể dùng lại cho `delete` nếu nó chỉ tạo predicate đơn giản từ `root` và `cb`. Nếu nó sửa cấu trúc `CriteriaQuery` hoặc tạo subquery/fetch join, dùng lại cho `delete` sẽ gây `NullPointerException` hoặc lỗi Criteria API; khi đó hãy tách sang custom repository method dùng trực tiếp `CriteriaDelete` (xem mục 4).
 
 ## 3. Thiết kế Specification xóa có điều kiện bắt buộc
 
@@ -294,9 +238,7 @@ public class PurchaseOrderCleanupService {
 
 Ví dụ trên dùng API Spring Data JPA 3.5. `EntityManager.flush()` đẩy các thay đổi đang chờ xuống database trước khi chạy bulk delete. `clear()` detach toàn bộ entity khỏi persistence context sau khi xóa để caller không tiếp tục dùng các object có thể đã lỗi thời.
 
-`clear()` tác động đến tất cả entity đang managed trong persistence context, không chỉ PurchaseOrder. Vì vậy, nên đặt thao tác xóa hàng loạt trong một service/transaction chuyên biệt. Nếu transaction đang giữ các entity khác còn cần cập nhật, đừng clear tùy tiện; hãy cân nhắc persistence context mới hoặc tải lại các entity cần dùng.
-
-Nếu dự án dùng Spring Data JPA 4.x, thay phần khai báo Specification bằng PredicateSpecification/DeleteSpecification như phần trước; các nguyên tắc transaction và persistence context vẫn giữ nguyên.
+`clear()` tác động đến tất cả entity đang managed trong persistence context, không chỉ `PurchaseOrder`. Vì vậy, nên đặt thao tác xóa hàng loạt trong một service/transaction chuyên biệt. Nếu transaction đang giữ các entity khác còn cần cập nhật, đừng clear tùy tiện; hãy cân nhắc persistence context mới hoặc tải lại các entity cần dùng.
 
 ## 4. Giới hạn của CriteriaDelete
 
@@ -312,7 +254,7 @@ Các giới hạn quan trọng:
 6. Kết quả là số hàng bị ảnh hưởng, không phải danh sách entity đã bị xóa.
 7. Persistence context không được tự đồng bộ với kết quả xóa.
 
-Điều kiện thường dựa trên thuộc tính của root, ví dụ tenant, trạng thái, ngày tạo hoặc khóa chính. Khi điều kiện liên quan đến entity khác phức tạp, có thể cần biểu thức đường dẫn hoặc subquery. Với Spring Data JPA 4.x, DeleteSpecification cung cấp đối tượng CriteriaDelete để xây dựng subquery. Với API 3.5, tham số CriteriaQuery trong Specification bị null ở đường delete; nếu cần CriteriaDelete phức tạp, hãy viết custom repository method nhận CriteriaDelete trực tiếp thay vì cố dùng lại logic SELECT.
+Điều kiện thường dựa trên thuộc tính của root, ví dụ tenant, trạng thái, ngày tạo hoặc khóa chính. Khi điều kiện liên quan đến entity khác phức tạp (như subquery), lưu ý tham số `CriteriaQuery` trong `Specification` bị `null` ở đường `delete(spec)`; vì vậy hãy viết custom repository method tạo `CriteriaDelete` trực tiếp từ `EntityManager.getCriteriaBuilder()` (qua `delete.subquery(...)`) thay vì cố dùng lại `Specification` của câu `SELECT`.
 
 Ví dụ khung custom repository cho một thao tác CriteriaDelete:
 
@@ -344,9 +286,9 @@ public long deleteByCustomCriteria(
 
 Đây là lỗi nguy hiểm nhất khi xây dựng bộ lọc động.
 
-Trong Spring Data JPA 3.5, `delete(null)` có thể được hiểu là xóa mọi entity thuộc loại repository. Trong các phiên bản mới, `Specification.unrestricted()`, `PredicateSpecification.unrestricted()` hoặc `DeleteSpecification.unrestricted()` là điều kiện không tham gia vào WHERE. Khi không còn predicate nào, thao tác xóa có thể áp dụng cho toàn bộ bảng entity đích.
+Trong Spring Data JPA 3.x, `delete(null)` có thể được hiểu là xóa mọi entity thuộc loại repository. Từ Spring Data JPA 3.5, `Specification.unrestricted()` (thay cho `Specification.where(null)` đã deprecate) là điều kiện không tham gia vào `WHERE`. Khi không còn predicate nào, thao tác xóa có thể áp dụng cho toàn bộ bảng entity đích.
 
-Đặc biệt, API `DeleteSpecification.allOf(...)` và `anyOf(...)` trả về unrestricted khi danh sách đầu vào rỗng. Một danh sách filter rỗng không có nghĩa là “không xóa gì”; trong ngữ cảnh này, nó có thể có nghĩa là “không giới hạn”.
+Đặc biệt, `Specification.allOf(...)` và `Specification.anyOf(...)` khi nhận tập rỗng hoặc toàn điều kiện unrestricted có thể tạo ra điều kiện không giới hạn phạm vi `WHERE`. Một danh sách filter rỗng không có nghĩa là “không xóa gì”; trong ngữ cảnh này, nó có thể có nghĩa là “xóa không giới hạn”.
 
 Các quy tắc an toàn:
 
@@ -670,7 +612,7 @@ Tạo dữ liệu cha/con có quan hệ FK và chạy bulk delete:
 | Hiện tượng | Nguyên nhân | Cách xử lý |
 |---|---|---|
 | Xóa toàn bộ bảng | Specification null hoặc unrestricted | Bắt buộc tenant/filter và fail closed |
-| NullPointerException trong toPredicate | Code truy cập CriteriaQuery trong đường delete 3.5 | Không dùng query param; chuyển sang DeleteSpecification/custom CriteriaDelete nếu cần |
+| NullPointerException trong toPredicate | Code truy cập `CriteriaQuery` (đang `null`) trong đường `delete(spec)` | Không dùng `query` param trong Specification dùng cho xóa; tách sang custom `CriteriaDelete` nếu cần subquery |
 | Entity vẫn đọc được sau khi xóa | Persistence context không được đồng bộ | Clear hoặc tải trong context mới |
 | @PreRemove không chạy | Bulk delete bỏ qua entity lifecycle | Xóa từng entity nếu callback là bắt buộc |
 | Entity con còn lại hoặc FK violation | Bulk delete không chạy JPA cascade | Xóa con rõ ràng hoặc dùng FK cascade đã thiết kế |
@@ -700,12 +642,11 @@ Tạo dữ liệu cha/con có quan hệ FK và chạy bulk delete:
 
 ## 14. Tài liệu tham khảo
 
-- [Spring Data JPA 3.5 — JpaSpecificationExecutor Javadoc](https://docs.spring.io/spring-data/jpa/reference/3.5/api/java/org/springframework/data/jpa/repository/JpaSpecificationExecutor.html) — delete(Specification), kết quả số hàng, CriteriaDelete và việc persistence context không được đồng bộ.
-- [Spring Data JPA 3.5 — Specification Javadoc](https://docs.spring.io/spring-data/jpa/reference/3.5/api/java/org/springframework/data/jpa/domain/Specification.html) — toPredicate, unrestricted và khả năng query argument null.
-- [Spring Data JPA — Specifications](https://docs.spring.io/spring-data/jpa/reference/jpa/specifications.html) — PredicateSpecification, UpdateSpecification và DeleteSpecification trong Spring Data JPA 4.x.
-- [Spring Data JPA 4.1 — DeleteSpecification Javadoc](https://docs.spring.io/spring-data/jpa/reference/api/java/org/springframework/data/jpa/domain/DeleteSpecification.html) — CriteriaDelete predicate, composition, unrestricted và hành vi allOf/anyOf rỗng.
-- [Spring Data JPA 4.0 — Derived Delete Queries](https://docs.spring.io/spring-data/data-jpa/reference/4.0/jpa/query-methods.html) — khác biệt giữa derived delete và bulk DELETE.
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html) — bulk update/delete, cascade, lifecycle và persistence context.
-- [Hibernate ORM User Guide — Persistence Context](https://docs.hibernate.org/orm/current/userguide/html_single/Hibernate_User_Guide.html) — remove, cascade và quản lý persistence context.
+- [Spring Data JPA 3.5 — JpaSpecificationExecutor Javadoc](https://docs.spring.io/spring-data/jpa/reference/3.5/api/java/org/springframework/data/jpa/repository/JpaSpecificationExecutor.html) — `delete(Specification)`, kết quả số hàng, `CriteriaDelete` và việc persistence context không được đồng bộ.
+- [Spring Data JPA 3.5 — Specification Javadoc](https://docs.spring.io/spring-data/jpa/reference/3.5/api/java/org/springframework/data/jpa/domain/Specification.html) — `toPredicate`, `unrestricted`, `allOf`/`anyOf` và khả năng `query` argument `null`.
+- [Spring Data JPA 3.5 — Specifications Reference](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/specifications.html) — xây dựng và kết hợp `Specification` trong Spring Data JPA 3.x.
+- [Spring Data JPA 3.5 — Derived Delete Queries](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html) — khác biệt giữa derived delete và bulk DELETE.
+- [Jakarta Persistence 3.1 Specification](https://jakarta.ee/specifications/persistence/3.1/) — bulk update/delete, cascade, lifecycle và persistence context.
+- [Hibernate ORM 6 User Guide — Persistence Context](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — remove, cascade và quản lý persistence context.
 
 Specification giúp tái sử dụng điều kiện xóa, còn CriteriaDelete giúp database xử lý nhiều hàng trong một thao tác. Đổi lại, bulk delete bỏ qua vòng đời remove của từng entity và không tự đồng bộ persistence context. Hãy luôn giữ điều kiện phạm vi bắt buộc, kiểm tra phiên bản API, quyết định rõ cascade/audit/soft-delete và kiểm thử dữ liệu còn lại sau khi xóa.

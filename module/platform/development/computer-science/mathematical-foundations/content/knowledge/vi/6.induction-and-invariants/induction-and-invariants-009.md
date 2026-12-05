@@ -1,557 +1,292 @@
 # Bất biến vòng lặp và chứng minh tính đúng
 
-Một vòng lặp có thể chạy qua hàng triệu trạng thái. Để chứng minh nó đúng, ta không cần kiểm tra từng trạng thái riêng lẻ. Thay vào đó, ta tìm một mệnh đề mô tả điều luôn được bảo đảm tại một vị trí cố định của vòng lặp. Mệnh đề đó được gọi là **bất biến vòng lặp**.
+Trong module **Computer Science Mathematical Foundations**, bất biến vòng lặp là công cụ dùng để chứng minh một thuật toán lặp duy trì được những tính chất cần thiết trong suốt quá trình chạy. Thay vì chỉ thử một số đầu vào, ta mô tả một mệnh đề luôn đúng ở mỗi lần kiểm tra điều kiện vòng lặp, rồi chứng minh mệnh đề đó được thiết lập ban đầu, được bảo toàn sau mỗi lần lặp và đủ để suy ra kết quả khi vòng lặp kết thúc.
 
-Bài học thuộc chương **Quy nạp và bất biến**, trong nền tảng toán học cho khoa học máy tính. Ta sẽ dùng logic, lượng từ và quy nạp để chứng minh ba ví dụ: cộng các phần tử của mảng, tìm phần tử lớn nhất và tìm kiếm nhị phân. Đồng thời, ta phân biệt việc chứng minh kết quả đúng khi chương trình kết thúc với việc chứng minh chương trình thực sự kết thúc.
+## 1. Bất biến vòng lặp là gì?
 
-## 1. Bất biến là một khẳng định về trạng thái
+**Bất biến vòng lặp** (loop invariant) là một mệnh đề về trạng thái chương trình, được yêu cầu đúng tại một vị trí xác định trong vòng lặp, thường là ngay trước khi kiểm tra điều kiện hoặc ngay đầu thân vòng lặp.
 
-Trạng thái chương trình gồm giá trị hiện tại của các biến và dữ liệu đang xét. Một bất biến vòng lặp là mệnh đề \(I\) đúng tại **điểm kiểm tra điều kiện lặp**, trước lần lặp đầu tiên và trước mỗi lần lặp tiếp theo nếu chương trình đi đến điểm đó.
+Một bất biến tốt phải diễn đạt được mối quan hệ giữa:
 
-Xét dạng chương trình:
+- Dữ liệu đã được xử lý.
+- Dữ liệu còn chưa được xử lý.
+- Các biến trạng thái mà vòng lặp cập nhật.
+- Kết quả cuối cùng mà thuật toán cần đạt.
+
+Bất biến không có nghĩa mọi biến đều giữ nguyên giá trị. Các biến có thể thay đổi qua từng lần lặp; điều được giữ nguyên là **mệnh đề mô tả mối quan hệ giữa chúng**.
+
+Ví dụ, khi tính tổng các số từ `1` đến `n`, biến `i` tăng dần và biến `sum` cũng thay đổi. Mệnh đề `sum = i(i + 1)/2` vẫn đúng ở đầu mỗi vòng lặp nếu ta cập nhật hai biến đúng cách.
+
+## 2. Ba nghĩa vụ khi chứng minh bất biến
+
+Với vòng lặp `while (B) { C }`, trong đó `B` là điều kiện lặp, `C` là thân vòng lặp và `I` là bất biến, ta thường chứng minh ba điều:
+
+1. **Khởi tạo (initialization):** bất biến đúng trước lần kiểm tra đầu tiên.
+2. **Duy trì (maintenance):** nếu bất biến đúng và điều kiện lặp đúng, sau khi thực hiện thân vòng lặp thì bất biến vẫn đúng.
+3. **Suy ra hậu điều kiện khi thoát (exit condition):** khi vòng lặp dừng, bất biến kết hợp với điều kiện dừng đủ để suy ra hậu điều kiện mong muốn.
+
+Có thể biểu diễn hai nghĩa vụ đầu bằng:
 
 ```text
-khởi tạo
-while điều_kiện:
-    thân_vòng_lặp
+P ⇒ I
+(I ∧ B) ⇒ I_sau
 ```
 
-Một vị trí thường dùng để đặt bất biến là ngay trước khi đánh giá `điều_kiện`. Khi đó, ta phải chứng minh:
-
-1. Sau khởi tạo, \(I\) đúng.
-2. Nếu \(I\) và điều kiện lặp đúng, thực hiện thân vòng lặp sẽ đưa chương trình trở lại trạng thái thỏa \(I\).
-3. Nếu \(I\) đúng và điều kiện lặp sai, kết quả cần chứng minh được suy ra.
-
-Bất biến không nhất thiết đúng sau mọi câu lệnh riêng lẻ bên trong thân vòng lặp. Nó gắn với một vị trí chương trình đã chọn.
-
-### 1.1. Giá trị biến có thể đổi nhưng quan hệ vẫn giữ
-
-Nếu biến `i` tăng dần còn `sum` thay đổi theo dữ liệu, hai giá trị đó không bất biến. Nhưng quan hệ:
-
-> `sum` bằng tổng của `i` phần tử đầu tiên
-
-có thể đúng sau mỗi vòng. Chính quan hệ này là bất biến.
-
-## 2. Tiền điều kiện, bất biến và hậu điều kiện
-
-Ta dùng ký hiệu:
-
-- \(P\): tiền điều kiện, phải đúng trước khi chương trình bắt đầu.
-- \(I\): bất biến ở đầu vòng lặp.
-- \(B\): điều kiện tiếp tục lặp.
-- \(C\): thân vòng lặp.
-- \(Q\): hậu điều kiện cần đúng khi chương trình kết thúc bình thường.
-
-Ký hiệu Hoare:
-
-\[
-\{P\}\;S\;\{Q\}
-\]
-
-được đọc theo nghĩa tính đúng từng phần: nếu \(P\) đúng và đoạn chương trình \(S\) kết thúc bình thường, thì \(Q\) đúng sau đó.
-
-Với chương trình gồm khởi tạo rồi lặp, các nghĩa vụ cơ bản là:
-
-| Nghĩa vụ | Điều cần chứng minh |
-|---|---|
-| Khởi tạo | \(\{P\}\;Init\;\{I\}\) |
-| Duy trì | \(\{I\land B\}\;C\;\{I\}\) |
-| Suy ra hậu điều kiện | \(I\land\neg B\Rightarrow Q\) |
-
-Nếu có lệnh `return` hoặc `break` bên trong thân, các nhánh thoát ấy phải được phân tích riêng. Không thể chỉ dùng \(I\land\neg B\) cho một đường đi không kết thúc bằng việc điều kiện `while` trở thành sai.
-
-Trong các ví dụ, ta dùng mảng hữu hạn, chỉ số nguyên và số học chính xác theo mô hình toán học. Mảng đầu vào không bị thay đổi trong quá trình chứng minh.
-
-## 3. Vì sao bất biến liên quan đến quy nạp?
-
-Gọi \(S_k\) là trạng thái tại đầu vòng lặp sau \(k\) lần thực hiện thân, nếu trạng thái đó xuất hiện.
-
-- Khởi tạo chứng minh \(I(S_0)\).
-- Duy trì chứng minh rằng từ \(I(S_k)\), nếu còn lặp và thân kết thúc, ta có \(I(S_{k+1})\).
-
-Đó là một lập luận quy nạp theo số lần lặp. Nó cho biết mọi trạng thái đạt được tại điểm đang xét đều thỏa \(I\).
-
-Bước kết thúc dùng thêm điều kiện thoát để chuyển một tính chất về “phần đã xử lý” thành tính chất của toàn bộ bài toán.
-
-Vì vậy, chỉ khẳng định “bất biến được duy trì” chưa hoàn thành chứng minh: còn phải kiểm tra nó được thiết lập lúc đầu và đủ mạnh để cho hậu điều kiện lúc cuối.
-
-## 4. Ví dụ 1: tính tổng mảng
-
-Cho mảng \(A\) có độ dài \(n\ge0\). Cần trả:
-
-\[
-\sum_{j=0}^{n-1}A[j].
-\]
-
-Quy ước tổng trên đoạn chỉ số rỗng bằng \(0\).
+Ở đây `P` là tiền điều kiện ban đầu và `I_sau` là cùng mệnh đề bất biến được đánh giá trên trạng thái sau khi chạy thân vòng lặp. Nghĩa vụ cuối là:
 
 ```text
-function sum_array(A):
-    n = length(A)
-    i = 0
-    s = 0
-
-    while i < n:
-        s = s + A[i]
-        i = i + 1
-
-    return s
+I ∧ ¬B ⇒ Q
 ```
 
-### 4.1. Chọn bất biến
+Trong đó `Q` là hậu điều kiện cần chứng minh. Ba phần này trả lời ba câu hỏi khác nhau: bất biến bắt đầu đúng chưa, có tiếp tục đúng không, và khi dừng thì nó cho ta kết luận gì.
 
-Ở đầu vòng lặp:
+### 2.1. Khởi tạo
 
-\[
-I:\quad
-0\le i\le n
-\quad\land\quad
-s=\sum_{j=0}^{i-1}A[j].
-\]
+Ta kiểm tra trạng thái ngay trước lần lặp đầu tiên. Nếu bất biến không đúng ở đó, nó không thể dùng làm cơ sở cho lập luận về các vòng tiếp theo.
 
-Nội dung: `i` là số phần tử đã xử lý, còn `s` là tổng đúng của tiền tố đã xử lý.
+Ví dụ, nếu khởi tạo `i = 0` và `sum = 0`, bất biến `sum = i(i + 1)/2` đúng vì cả hai vế đều bằng `0`.
 
-Phần cận \(0\le i\le n\) không chỉ là trang trí. Nó giúp bảo đảm truy cập mảng hợp lệ và suy ra \(i=n\) khi thoát.
+### 2.2. Duy trì
 
-### 4.2. Khởi tạo
+Ta giả sử bất biến đúng ở đầu một vòng lặp và giả sử điều kiện `B` cho phép thân vòng lặp chạy. Từ các cập nhật trong thân vòng lặp, ta phải suy ra bất biến đúng ở đầu lần kiểm tra tiếp theo.
 
-Sau khởi tạo, \(i=0\), \(s=0\). Vì \(n\ge0\):
+Đây là bước quan trọng nhất để phát hiện cập nhật sai. Nếu một nhánh của thân vòng lặp có thể phá vỡ bất biến, chứng minh duy trì chưa hoàn tất.
 
-\[
-0\le i\le n.
-\]
+### 2.3. Suy ra hậu điều kiện khi thoát
 
-Tổng của \(0\) phần tử đầu bằng \(0\), nên:
+Khi vòng lặp kết thúc bình thường, điều kiện lặp `B` sai. Ta kết hợp `I` với `¬B` để suy ra `Q`. Bất biến quá yếu có thể không đủ để chứng minh hậu điều kiện, dù nó được duy trì đúng.
 
-\[
-s=0=\sum_{j=0}^{-1}A[j].
-\]
+Ví dụ, chỉ biết `0 ≤ i ≤ n` và vòng lặp kết thúc với `i = n` chưa đủ để kết luận tổng được tính đúng. Ta cần thêm phần quan hệ `sum = i(i + 1)/2` trong bất biến.
 
-Ở đây ký hiệu tổng có cận trên nhỏ hơn cận dưới được hiểu là tổng rỗng, không phải truy cập phần tử chỉ số \(-1\). Vậy bất biến đúng.
+## 3. Liên hệ với bộ ba Hoare
 
-### 4.3. Duy trì
-
-Giả sử bất biến đúng và \(i<n\). Từ \(0\le i<n\), truy cập \(A[i]\) hợp lệ.
-
-Để tránh lẫn giá trị trước và sau, gọi \(i,s\) là giá trị cũ và \(i',s'\) là giá trị sau thân vòng lặp:
-
-\[
-s'=s+A[i],
-\qquad i'=i+1.
-\]
-
-Dùng bất biến cũ:
-
-\[
-\begin{aligned}
-s'
-&=\sum_{j=0}^{i-1}A[j]+A[i]\\
-&=\sum_{j=0}^{i}A[j]\\
-&=\sum_{j=0}^{i'-1}A[j].
-\end{aligned}
-\]
-
-Vì \(i\) nguyên và \(i<n\), suy ra \(i+1\le n\). Do đó \(0\le i'\le n\). Cả hai thành phần của bất biến được bảo toàn.
-
-### 4.4. Kết thúc
-
-Khi thoát bằng điều kiện `while`, ta có \(i\ge n\). Kết hợp với \(i\le n\) trong bất biến:
-
-\[
-i=n.
-\]
-
-Vậy:
-
-\[
-s=\sum_{j=0}^{n-1}A[j],
-\]
-
-đúng hậu điều kiện.
-
-### 4.5. Một lần chạy minh họa
-
-Với \(A=[4,-1,6]\):
-
-| Số vòng đã chạy | \(i\) | \(s\) | Tiền tố đã xử lý |
-|---|---|---|---|
-| 0 | 0 | 0 | Rỗng |
-| 1 | 1 | 4 | `[4]` |
-| 2 | 2 | 3 | `[4, -1]` |
-| 3 | 3 | 9 | `[4, -1, 6]` |
-
-Bảng giúp hình dung bất biến. Chứng minh tổng quát nằm ở các bước khởi tạo, duy trì và kết thúc, không chỉ ở một lần chạy này.
-
-## 5. Tính đúng từng phần và tính đúng toàn phần
-
-Các nghĩa vụ bất biến cho kết quả **đúng từng phần**:
-
-> Nếu vòng lặp kết thúc, kết quả thỏa hậu điều kiện.
-
-Để có **đúng toàn phần**, cần thêm:
-
-> Vòng lặp thực sự kết thúc với mọi đầu vào thỏa tiền điều kiện.
-
-Một bất biến có thể đúng ở một vòng lặp vô hạn. Ví dụ:
+Trong logic chương trình, một đoạn lệnh thường được mô tả bằng **bộ ba Hoare**:
 
 ```text
-while true:
-    không thay đổi trạng thái
+{P} C {Q}
 ```
 
-Mệnh đề Đúng được duy trì sau mọi vòng, nhưng không cho tính kết thúc.
+Ý nghĩa: nếu tiền điều kiện `P` đúng trước khi chạy đoạn lệnh `C`, và `C` kết thúc, thì hậu điều kiện `Q` đúng sau khi chạy.
 
-### 5.1. Đại lượng giảm để chứng minh kết thúc
-
-Một cách thường dùng là tìm biến thể \(V\) sao cho:
-
-1. \(V\) là số nguyên không âm tại đầu vòng lặp.
-2. Mỗi lần thực hiện thân khi còn lặp làm \(V\) giảm nghiêm ngặt.
-3. Thân vòng lặp và phép kiểm tra điều kiện đều kết thúc.
-
-Không có dãy số nguyên không âm giảm nghiêm ngặt vô hạn, nên vòng lặp phải dừng.
-
-Trong thuật toán tính tổng, chọn:
-
-\[
-V=n-i.
-\]
-
-Bất biến cho \(V\ge0\). Khi còn lặp, \(i<n\), nên \(V\ge1\). Sau thân:
-
-\[
-V'=n-(i+1)=V-1.
-\]
-
-Thân gồm một số hữu hạn phép toán hợp lệ, nên kết thúc. Vòng lặp do đó kết thúc và kết quả đúng: thuật toán đúng toàn phần trong mô hình đã nêu.
-
-### 5.2. Giảm nhưng không có cận dưới phù hợp chưa đủ
-
-Chỉ biết một đại lượng thực giảm không bảo đảm kết thúc. Dãy \(1,1/2,1/4,\ldots\) giảm mãi mà vẫn dương.
-
-Điều kiện số nguyên không âm là một cách cụ thể để dùng một thứ tự không có chuỗi giảm vô hạn. Có thể dùng các thứ tự khác, nhưng phải chứng minh tính chất tương ứng.
-
-## 6. Vị trí bất biến và thứ tự cập nhật
-
-Trong ví dụ tổng, sau lệnh:
+Với vòng lặp, quy tắc bất biến có thể viết ở dạng:
 
 ```text
-s = s + A[i]
+{I ∧ B} C {I}
+-------------------------
+{I} while B do C {I ∧ ¬B}
 ```
 
-mà trước lệnh:
+Đường kẻ biểu thị suy luận từ nghĩa vụ duy trì ở phía trên. Quy tắc này chứng minh tính đúng từng phần (partial correctness): nếu vòng lặp kết thúc thì hậu điều kiện được bảo đảm. Để chứng minh chương trình đúng hoàn toàn, ta còn phải chứng minh vòng lặp chắc chắn kết thúc.
+
+Nếu chương trình có tiền điều kiện `P` thay vì bắt đầu trực tiếp với `I`, ta cần chứng minh `P ⇒ I` trước khi áp dụng quy tắc vòng lặp.
+
+## 4. Ví dụ đầy đủ: tính tổng từ 1 đến n
+
+Xét thuật toán tính:
 
 ```text
-i = i + 1
+sum = 1 + 2 + ... + n
 ```
 
-thì `s` đã tính thêm một phần tử, còn `i` chưa tăng. Công thức:
-
-\[
-s=\sum_{j=0}^{i-1}A[j]
-\]
-
-không nhất thiết còn đúng ở vị trí giữa hai lệnh.
-
-Điều này không làm bất biến sai, vì nó được đặt ở đầu vòng lặp, sau khi toàn bộ thân đã hoàn tất ở vòng trước.
-
-Nếu đổi thứ tự thành:
+Giả sử `n` là số nguyên và `n ≥ 0`. Ta dùng vòng lặp:
 
 ```text
-i = i + 1
-s = s + A[i]
+i = 0
+sum = 0
+
+while i < n:
+    i = i + 1
+    sum = sum + i
 ```
 
-thì thuật toán đã thay đổi: nó có thể bỏ qua phần tử đầu và truy cập ngoài mảng ở cuối. Không thể giữ nguyên chứng minh cho một thứ tự cập nhật khác.
-
-Khi chứng minh thân vòng lặp, hãy dùng ký hiệu giá trị cũ và mới hoặc viết các khẳng định trung gian rõ ràng.
-
-## 7. Ví dụ 2: tìm phần tử lớn nhất
-
-Tiền điều kiện: mảng \(A\) có độ dài \(n\ge1\), các phần tử thuộc một miền có thứ tự toàn phần.
+Ta muốn chứng minh sau khi vòng lặp kết thúc:
 
 ```text
-function maximum(A):
-    require length(A) >= 1
-    n = length(A)
-    best = A[0]
-    i = 1
-
-    while i < n:
-        if A[i] > best:
-            best = A[i]
-        i = i + 1
-
-    return best
+sum = n(n + 1) / 2
 ```
 
-### 7.1. Bất biến phải mô tả đúng “lớn nhất”
+### Chọn bất biến
 
-Một bất biến phù hợp là:
-
-\[
-1\le i\le n,
-\]
-
-\[
-\forall j,\ 0\le j<i\to A[j]\le best,
-\]
-
-\[
-\exists j,\ 0\le j<i\land A[j]=best.
-\]
-
-Hai dòng cuối nói `best` vừa là cận trên của tiền tố vừa là một phần tử của tiền tố. Chỉ có điều kiện cận trên chưa bảo đảm đó là giá trị lớn nhất thực sự nằm trong mảng.
-
-Có thể viết gọn:
-
-\[
-best=\max(A[0],\ldots,A[i-1]),
-\]
-
-nhưng khi đó phải hiểu đầy đủ nội dung của phép \(\max\).
-
-### 7.2. Khởi tạo
-
-Với \(i=1\), tiền tố chỉ có \(A[0]\). Giá trị `best = A[0]` là cận trên của tiền tố và có nhân chứng chỉ số \(0\). Vì \(n\ge1\), cận \(1\le i\le n\) đúng.
-
-### 7.3. Duy trì
-
-Giả sử bất biến và \(i<n\).
-
-- Nếu \(A[i]>best\), giá trị mới là \(A[i]\). Nó không nhỏ hơn mọi phần tử cũ của tiền tố và bằng phần tử mới được thêm.
-- Nếu \(A[i]\le best\), giữ `best`. Nó tiếp tục là cận trên cho các phần tử cũ và phần tử mới; nhân chứng cũ vẫn nằm trong tiền tố mở rộng.
-
-Sau khi tăng \(i\), bất biến đúng với tiền tố có thêm một phần tử.
-
-### 7.4. Kết thúc và biến thể
-
-Khi thoát, từ \(i\le n\) và \(i\ge n\), có \(i=n\). Bất biến trở thành:
-
-\[
-\forall j\in\{0,\ldots,n-1\},\quad A[j]\le best,
-\]
-
-và `best` bằng một phần tử của toàn bộ mảng. Đó chính là hậu điều kiện giá trị lớn nhất.
-
-Biến thể \(n-i\) không âm và giảm một sau mỗi vòng, nên thuật toán kết thúc.
-
-Điều kiện \(n\ge1\) cần cho phép khởi tạo \(A[0]\) và cho sự tồn tại của phần tử lớn nhất. Với mảng rỗng, cần một hợp đồng đầu ra khác hoặc tiền điều kiện loại trường hợp ấy.
-
-## 8. Ví dụ 3: tìm kiếm nhị phân với đoạn nửa mở
-
-Cho mảng \(A\) đã sắp xếp không giảm, độ dài \(n\ge0\), và giá trị cần tìm \(x\). Cần trả Đúng khi và chỉ khi \(x\) xuất hiện trong mảng.
-
-Ta dùng đoạn chỉ số nửa mở:
-
-\[
-[left,right)=\{i\in\mathbb Z\mid left\le i<right\}.
-\]
+Ở đầu mỗi lần kiểm tra điều kiện, chọn bất biến:
 
 ```text
-function contains(A, x):
-    require A is sorted in nondecreasing order
-    n = length(A)
-    left = 0
-    right = n
+I: 0 ≤ i ≤ n  và  sum = i(i + 1) / 2
+```
 
-    while left < right:
-        mid = left + floor((right - left) / 2)
+Ý nghĩa: `sum` chính là tổng các số từ `1` đến `i`; các số từ `i + 1` đến `n` vẫn chưa được cộng.
 
-        if A[mid] == x:
-            return true
-        else if A[mid] < x:
-            left = mid + 1
+### Khởi tạo
+
+Ban đầu `i = 0` và `sum = 0`. Vì `n ≥ 0`, ta có `0 ≤ i ≤ n`. Đồng thời:
+
+```text
+i(i + 1) / 2 = 0(0 + 1) / 2 = 0 = sum
+```
+
+Vậy bất biến đúng trước lần lặp đầu tiên.
+
+### Duy trì
+
+Giả sử bất biến đúng ở đầu một lần lặp và điều kiện `i < n` đúng. Sau hai lệnh trong thân vòng lặp, đặt trạng thái mới là `i'` và `sum'`:
+
+```text
+i' = i + 1
+sum' = sum + i'
+```
+
+Theo giả thiết bất biến:
+
+```text
+sum' = i(i + 1) / 2 + (i + 1)
+     = (i + 1)(i + 2) / 2
+     = i'(i' + 1) / 2
+```
+
+Do `i < n`, nên `i' = i + 1 ≤ n`; đồng thời `i' ≥ 0`. Vì vậy `0 ≤ i' ≤ n` và quan hệ về `sum'` vẫn đúng. Bất biến được duy trì.
+
+### Kết thúc và suy ra kết quả
+
+Khi vòng lặp kết thúc, điều kiện `i < n` sai, nên `i ≥ n`. Bất biến cho ta `i ≤ n`. Kết hợp hai điều kiện:
+
+```text
+i = n
+```
+
+Thay vào phần còn lại của bất biến:
+
+```text
+sum = i(i + 1) / 2
+    = n(n + 1) / 2
+```
+
+Đây chính là hậu điều kiện cần chứng minh.
+
+### Chứng minh vòng lặp kết thúc
+
+Đặt biến giảm (loop variant):
+
+```text
+V = n - i
+```
+
+Khi vòng lặp còn chạy, `i < n` nên `V` là số nguyên không âm. Mỗi lần lặp, `i` tăng thêm `1`, vì vậy `V` giảm đi đúng `1`. Không thể giảm một số nguyên không âm mãi mãi; do đó vòng lặp phải kết thúc.
+
+Ta đã chứng minh cả tính đúng từng phần lẫn việc kết thúc, nên thuật toán tính tổng đúng với mọi số nguyên `n ≥ 0` trong mô hình số học không tràn.
+
+## 5. Ví dụ tìm kiếm nhị phân
+
+Tìm kiếm nhị phân dùng trên mảng đã được sắp xếp tăng không giảm. Thuật toán duy trì một đoạn nửa mở `[low, high)` có thể chứa giá trị cần tìm `x`.
+
+```text
+binarySearch(A, x):
+    low = 0
+    high = length(A)
+
+    while low < high:
+        mid = low + (high - low) // 2
+
+        if A[mid] < x:
+            low = mid + 1
+        else if A[mid] > x:
+            high = mid
         else:
-            right = mid
+            return mid
 
-    return false
+    return -1
 ```
 
-### 8.1. Bất biến về phạm vi ứng viên
+Giả sử `A` được sắp xếp tăng không giảm. Bất biến tại đầu mỗi lần kiểm tra là:
 
-Đặt \(Exists_A(x)\) là “có chỉ số \(j\) với \(0\le j<n\) và \(A[j]=x\)”.
+```text
+0 ≤ low ≤ high ≤ length(A)
+Nếu x xuất hiện trong A tại chỉ số j, thì low ≤ j < high.
+```
 
-Bất biến:
+**Khởi tạo:** `low = 0` và `high = length(A)`, nên đoạn `[low, high)` chứa mọi chỉ số hợp lệ. Bất biến đúng.
 
-\[
-0\le left\le right\le n,
-\]
+**Duy trì:** đặt `mid` nằm trong đoạn đang xét.
 
-\[
-Exists_A(x)
-\iff
-\exists j,\ left\le j<right\land A[j]=x.
-\]
+- Nếu `A[mid] < x`, do mảng đã sắp xếp, mọi phần tử tại chỉ số `j ≤ mid` đều nhỏ hơn `x`. Nếu có vị trí chứa `x`, vị trí đó phải lớn hơn `mid`; cập nhật `low = mid + 1` vẫn giữ vị trí đó trong đoạn mới.
+- Nếu `A[mid] > x`, mọi phần tử tại chỉ số `j ≥ mid` đều lớn hơn `x`. Nếu có vị trí chứa `x`, vị trí đó phải nhỏ hơn `mid`; cập nhật `high = mid` vẫn giữ vị trí đó trong đoạn mới.
+- Nếu `A[mid] = x`, thuật toán trả về `mid`, đây là một chỉ số chứa giá trị cần tìm.
 
-Nội dung: nếu giá trị cần tìm có trong mảng thì vẫn còn ít nhất một vị trí của nó trong đoạn ứng viên hiện tại. Chiều ngược lại đúng vì đoạn ứng viên nằm trong mảng.
+Vì vậy, mỗi nhánh không trả về đều duy trì bất biến.
 
-Bất biến này cho phép có phần tử lặp; thuật toán chỉ cần tìm một lần xuất hiện bất kỳ.
+**Kết thúc:** vòng lặp dừng khi `low < high` sai, tức `low = high`. Đoạn `[low, high)` rỗng. Theo bất biến, nếu `x` xuất hiện thì phải có một chỉ số nằm trong đoạn rỗng này, điều không thể xảy ra. Do đó `x` không có trong mảng và trả về `-1` là đúng.
 
-### 8.2. Khởi tạo
+**Biến giảm:** chọn `V = high - low`. Khi vòng lặp chạy, `V` là số nguyên dương. Nếu nhánh thứ nhất chạy, `low` tăng; nếu nhánh thứ hai chạy, `high` giảm. Trong cả hai trường hợp, độ dài đoạn giảm nghiêm ngặt và vẫn không âm. Vì vậy vòng lặp kết thúc.
 
-Ban đầu \([left,right)=[0,n)\), là toàn bộ mảng. Cận chỉ số đúng và hai vế của tương đương cùng nói về cùng miền tìm kiếm.
+Ví dụ này cho thấy bất biến không nhất thiết là một công thức số học. Nó có thể mô tả một vùng tìm kiếm còn chứa mọi ứng viên có thể là đáp án.
 
-### 8.3. Chỉ số giữa hợp lệ
+## 6. Thiết kế một bất biến tốt
 
-Khi \(left<right\):
+Chọn bất biến thường là phần khó nhất. Một cách tiếp cận thực tế là nhìn vào hậu điều kiện và hỏi: “Sau `k` lần lặp, thông tin nào cần đúng để khi xử lý xong phần còn lại, ta có thể suy ra kết quả?”
 
-\[
-left\le mid<right.
-\]
+Một bất biến hữu ích thường có các đặc điểm:
 
-Kết hợp với bất biến:
+- **Đúng từ đầu:** phù hợp với cách khởi tạo biến.
+- **Đủ mạnh:** kết hợp với điều kiện dừng suy ra được hậu điều kiện.
+- **Được duy trì:** mọi nhánh cập nhật đều giữ được mệnh đề.
+- **Đủ tổng quát:** đúng ở mọi lần kiểm tra, không chỉ ở trạng thái cuối.
+- **Có thể diễn đạt rõ:** dùng các biến trạng thái và dữ liệu đầu vào đã xác định.
 
-\[
-0\le mid<n.
-\]
+Ví dụ, với vòng lặp tính tổng, chỉ dùng `0 ≤ i ≤ n` là chưa đủ mạnh để chứng minh giá trị `sum`. Thêm quan hệ `sum = i(i + 1)/2` làm bất biến đủ để suy ra kết quả.
 
-Do đó truy cập \(A[mid]\) hợp lệ.
+Với thuật toán xử lý mảng, một khuôn mẫu thường gặp là chia mảng thành phần đã xử lý và phần chưa xử lý. Bất biến mô tả tính chất của phần đã xử lý, chẳng hạn “mọi phần tử bên trái chỉ số `i` đã được duyệt và `maxSoFar` là giá trị lớn nhất trong phần đó”.
 
-### 8.4. Duy trì khi bỏ một nửa đoạn
+## 7. Tính đúng từng phần và tính đúng hoàn toàn
 
-**Nếu \(A[mid]<x\):** với mọi chỉ số \(j\le mid\) trong đoạn cũ, tính sắp xếp cho:
+Cần phân biệt hai khái niệm:
 
-\[
-A[j]\le A[mid]<x.
-\]
-
-Không vị trí nào từ `left` đến `mid` chứa \(x\). Đổi `left = mid + 1` chỉ loại bỏ những vị trí chắc chắn không phải nghiệm, nên giữ tương đương trong bất biến.
-
-**Nếu \(A[mid]>x\):** với mọi \(j\ge mid\) trong đoạn cũ:
-
-\[
-A[j]\ge A[mid]>x.
-\]
-
-Không vị trí nào từ `mid` đến trước `right` chứa \(x\). Đổi `right = mid` giữ nguyên mọi ứng viên có thể chứa \(x\).
-
-Trong cả hai nhánh, cận \(0\le left\le right\le n\) tiếp tục đúng.
-
-### 8.5. Hai đường trả kết quả
-
-**Trả Đúng bên trong vòng:** đã có chỉ số hợp lệ `mid` với \(A[mid]=x\), nên \(Exists_A(x)\) đúng. Nhánh này được chứng minh trực tiếp, không cần chờ điều kiện `while` sai.
-
-**Trả Sai sau vòng:** điều kiện thoát là \(left\ge right\). Kết hợp với \(left\le right\), suy ra \(left=right\). Đoạn ứng viên rỗng, nên vế tồn tại trong bất biến sai. Do đó \(Exists_A(x)\) sai, phù hợp kết quả trả về.
-
-### 8.6. Chứng minh kết thúc
-
-Chọn:
-
-\[
-V=right-left.
-\]
-
-Đây là số nguyên không âm. Khi còn lặp, \(V>0\).
-
-- Nhánh tăng `left` có \(left'=mid+1>left\), giữ `right`, nên \(V'<V\).
-- Nhánh giảm `right` có \(right'=mid<right\), giữ `left`, nên \(V'<V\).
-- Nhánh tìm thấy trả ngay.
-
-Thân và các phép so sánh kết thúc trong mô hình đang xét. Vậy hàm kết thúc và trả đúng kết quả.
-
-Với \(n=0\), đoạn ban đầu rỗng, vòng lặp không chạy và hàm trả Sai. Đây là đúng đặc tả vì mảng không có phần tử nào.
-
-## 9. Cách tìm một bất biến hữu ích
-
-### 9.1. Bắt đầu từ hậu điều kiện
-
-Nếu cần tổng toàn bộ mảng, thử thay “toàn bộ” bằng “phần đã duyệt”. Nếu cần phần tử lớn nhất, thử dùng “lớn nhất trong tiền tố đã xử lý”. Nếu cần tìm kiếm, thử mô tả nơi còn có thể chứa nghiệm.
-
-| Mục tiêu cuối | Ý tưởng bất biến |
+| Khái niệm | Điều được bảo đảm |
 |---|---|
-| Tổng toàn mảng | Tổng của tiền tố đã xử lý |
-| Giá trị lớn nhất | Lớn nhất trong tiền tố không rỗng |
-| Quyết định có phần tử hay không | Giữ mọi khả năng tìm thấy trong đoạn ứng viên |
+| Đúng từng phần (partial correctness) | Nếu chương trình kết thúc thì kết quả thỏa hậu điều kiện |
+| Đúng hoàn toàn (total correctness) | Chương trình kết thúc và kết quả thỏa hậu điều kiện |
 
-### 9.2. Bổ sung cận và điều kiện an toàn
+Bất biến vòng lặp cùng ba nghĩa vụ khởi tạo, duy trì và suy ra hậu điều kiện khi thoát chứng minh tính đúng từng phần. Chúng không tự chứng minh vòng lặp sẽ dừng.
 
-Một đẳng thức về kết quả thường chưa đủ. Cần thêm cận chỉ số, quan hệ giữa các biến và điều kiện thuộc miền để chứng minh các thao tác trong thân hợp lệ.
+Để chứng minh kết thúc, thường dùng **biến giảm** (variant): một đại lượng thỏa mãn:
 
-Trong bài tính tổng, \(s=\sum_{j<i}A[j]\) cần đi kèm \(0\le i\le n\). Trong bài tìm kiếm, quan hệ ứng viên cần đi kèm \(0\le left\le right\le n\).
+1. Có giá trị trong một tập có thứ tự tốt, thường là số nguyên không âm.
+2. Mỗi lần lặp đều giảm nghiêm ngặt.
+3. Không thể giảm vô hạn trong tập đó.
 
-### 9.3. Thử ba nghĩa vụ ngay sau khi đề xuất
+Ví dụ ở vòng lặp tính tổng, `n - i` là biến giảm. Ở tìm kiếm nhị phân, `high - low` là biến giảm. Nếu không chứng minh được đại lượng giảm và bị chặn dưới, ta chưa chứng minh được vòng lặp kết thúc.
 
-Một bất biến có thể:
+## 8. Những lỗi thường gặp
 
-- Đủ mạnh cho kết luận nhưng sai lúc khởi tạo.
-- Đúng lúc khởi tạo nhưng không được duy trì.
-- Được duy trì nhưng quá yếu để cho hậu điều kiện.
+1. **Nhầm bất biến với biến không đổi:** biến có thể thay đổi; quan hệ được mô tả mới là thứ phải giữ đúng.
+2. **Chỉ kiểm tra trạng thái cuối:** bất biến cần đúng ở đầu mọi lần lặp, không chỉ ngay trước khi thoát.
+3. **Bỏ qua khởi tạo:** nếu bất biến sai trước lần lặp đầu, lập luận duy trì không thể bắt đầu.
+4. **Chứng minh duy trì thiếu một nhánh:** mọi nhánh có thể thực thi của thân vòng lặp đều phải giữ bất biến.
+5. **Bất biến quá yếu:** nó được duy trì nhưng không kết hợp với điều kiện dừng để suy ra hậu điều kiện.
+6. **Bất biến quá mạnh:** mệnh đề không đúng ngay từ trạng thái ban đầu hoặc bị phá vỡ bởi cập nhật hợp lệ.
+7. **Cho rằng vòng lặp chắc chắn dừng:** đúng từng phần không đồng nghĩa đúng hoàn toàn; cần biến giảm hoặc lập luận kết thúc riêng.
+8. **Dùng điều kiện dừng một mình:** phải kết hợp `¬B` với bất biến để suy ra kết quả.
+9. **Bỏ qua giả thiết đầu vào:** ví dụ tìm kiếm nhị phân cần mảng đã sắp xếp; nếu thiếu giả thiết đó, bước loại bỏ nửa đoạn không hợp lệ.
 
-Ví dụ, mệnh đề Đúng luôn được khởi tạo và duy trì, nhưng thường không cho thông tin nào về kết quả. Ngược lại, đặt ngay “`s` bằng tổng toàn mảng” làm bất biến sẽ sai ở đầu thuật toán tính tổng khi `s = 0` và tổng thực tế khác \(0\).
+## 9. Quy trình chứng minh một vòng lặp
 
-## 10. Những lỗi thường gặp
+Với một vòng lặp cụ thể, có thể dùng trình tự sau:
 
-### 10.1. Chỉ kiểm tra một lần chạy
+1. Viết tiền điều kiện `P` và hậu điều kiện `Q`.
+2. Xác định vị trí bất biến được đánh giá, thường là đầu mỗi lần kiểm tra điều kiện.
+3. Đề xuất mệnh đề `I` mô tả phần đã xử lý và phần chưa xử lý.
+4. Chứng minh `P ⇒ I` để xác nhận khởi tạo.
+5. Giả sử `I ∧ B`, phân tích từng nhánh của thân vòng lặp và chứng minh `I` vẫn đúng sau cập nhật.
+6. Chứng minh `I ∧ ¬B ⇒ Q`.
+7. Nếu cần tính đúng hoàn toàn, chọn biến giảm và chứng minh nó giảm nghiêm ngặt, luôn nằm trong miền không thể giảm vô hạn.
 
-Một bảng trạng thái minh họa cách hoạt động nhưng không thay cho chứng minh với dữ liệu tùy ý.
+Trong bài làm, nên ghi rõ trạng thái trước vòng lặp, trạng thái sau một lần lặp và cách mỗi biến thay đổi. Điều này giúp tránh nhầm lẫn giữa giá trị cũ và giá trị mới.
 
-### 10.2. Kết luận i = n chỉ từ điều kiện thoát
+## 10. Tự kiểm tra
 
-Phủ định của \(i<n\) là \(i\ge n\), không phải \(i=n\). Cần cận \(i\le n\) trong bất biến để có đẳng thức.
+1. Bất biến vòng lặp cần đúng tại thời điểm nào? Đáp án: tại vị trí đã chọn, thường là đầu mỗi lần kiểm tra điều kiện vòng lặp.
+2. Ba nghĩa vụ cơ bản khi chứng minh bất biến là gì? Đáp án: khởi tạo, duy trì và dùng bất biến cùng điều kiện dừng để suy ra hậu điều kiện.
+3. Vì sao bất biến `0 ≤ i ≤ n` chưa đủ để chứng minh vòng lặp tính tổng đúng? Vì nó không mô tả quan hệ giữa `sum` và các số đã cộng.
+4. Trong vòng lặp tính tổng ở trên, bất biến nào mô tả kết quả tạm thời? Đáp án: `sum = i(i + 1)/2` cùng điều kiện `0 ≤ i ≤ n`.
+5. Tính đúng từng phần khác tính đúng hoàn toàn ở điểm nào? Tính đúng hoàn toàn còn yêu cầu chứng minh chương trình kết thúc.
+6. Với tìm kiếm nhị phân, vì sao cần giả thiết mảng đã sắp xếp? Vì chỉ nhờ thứ tự đó ta mới loại bỏ được một nửa đoạn mà vẫn giữ mọi vị trí có thể chứa `x`.
+7. Biến giảm `high - low` cho biết điều gì? Đáp án: độ dài đoạn tìm kiếm giảm nghiêm ngặt sau mỗi vòng lặp chưa trả về.
 
-### 10.3. Không chứng minh thân vòng lặp an toàn
-
-Bất biến và điều kiện lặp phải đủ để bảo đảm các chỉ số hợp lệ, phép chia có mẫu khác \(0\) và các thao tác đáp ứng tiền điều kiện tương ứng.
-
-### 10.4. Nhầm bất biến với biến thể
-
-Bất biến \(I\) là mệnh đề được giữ đúng. Biến thể \(V\) là một đại lượng giảm để chứng minh kết thúc. Chúng phục vụ hai vai trò khác nhau và thường được dùng cùng nhau.
-
-### 10.5. Bỏ qua nhánh thoát sớm
-
-Một lệnh `return` trong thân cần được chứng minh thỏa hậu điều kiện tại chính vị trí đó. Không thể áp dụng điều kiện thoát bình thường cho mọi đường đi.
-
-### 10.6. Dùng chứng minh trên số nguyên toán học cho phép tính tràn
-
-Trong một triển khai dùng kiểu số hữu hạn, cần bảo đảm các phép toán và chỉ số thực hiện đúng mô hình đang chứng minh, hoặc đưa điều kiện phạm vi vào hợp đồng. Nếu hành vi số học khác đi, bước biến đổi toán học có thể không còn mô tả trạng thái thực tế.
-
-## 11. Bài tập có lời giải
-
-### Bài 1: Tổng của mảng rỗng
-
-Trong thuật toán tính tổng, nếu \(n=0\), bất biến có được thiết lập không và hàm trả gì?
-
-**Lời giải:** có. Ban đầu \(i=0=n\), \(s=0\), bằng tổng rỗng. Vòng lặp không chạy; hàm trả \(0\), đúng đặc tả.
-
-### Bài 2: Một bất biến quá yếu
-
-Một người chọn bất biến “\(i\ge0\)” cho vòng tính tổng. Nó có đủ để kết luận kết quả đúng không?
-
-**Lời giải:** không. Nó không liên hệ `s` với dữ liệu, không cho cận trên \(i\le n\) và không đủ suy ra tổng cần trả. Cần thông tin về tiền tố đã xử lý và cận chỉ số.
-
-### Bài 3: Tính đúng từng phần có bảo đảm kết thúc không?
-
-Nếu đã chứng minh \(I\land\neg B\Rightarrow Q\), có thể kết luận vòng lặp chắc chắn kết thúc không?
-
-**Lời giải:** không. Điều đó chỉ cho kết quả đúng khi đến trạng thái thoát bình thường. Cần thêm lập luận kết thúc, chẳng hạn một biến thể nguyên không âm giảm nghiêm ngặt và thân vòng lặp kết thúc.
-
-### Bài 4: Vì sao giá trị lớn nhất cần nhân chứng?
-
-Trong bài tìm lớn nhất, tại sao chỉ có \(\forall j<i, A[j]\le best\) chưa đủ?
-
-**Lời giải:** một giá trị lớn hơn mọi phần tử nhưng không xuất hiện trong mảng cũng thỏa điều kiện này. Muốn là phần tử lớn nhất, `best` còn phải bằng một phần tử của tiền tố. Điều kiện tồn tại chỉ số cung cấp nhân chứng ấy.
-
-### Bài 5: Tìm kiếm nhị phân và mảng chưa sắp xếp
-
-Bước loại bỏ nửa trái khi \(A[mid]<x\) có còn được bảo đảm trên mảng bất kỳ không?
-
-**Lời giải:** không. Nó dùng giả thiết sắp xếp để suy ra \(A[j]\le A[mid]\) cho mọi \(j\le mid\). Nếu thiếu tiền điều kiện đó, nửa bị loại có thể vẫn chứa \(x\), nên bất biến ứng viên có thể bị phá vỡ.
-
-### Bài 6: Biến thể thực giảm
-
-Một vòng lặp giữ \(v>0\) và mỗi lần thay \(v\) bằng \(v/2\) trên số thực chính xác. Chỉ dựa vào việc \(v\) giảm có đủ chứng minh nó đến \(0\) sau hữu hạn bước không?
-
-**Lời giải:** không. Với \(v=1\), các giá trị \(1/2,1/4,1/8,\ldots\) luôn dương. Cần một điều kiện dừng hoặc một thứ tự giảm phù hợp; không được dùng nguyên lý giảm của số nguyên không âm cho một dãy số thực như vậy.
-
-### Bài 7: Bất biến có phải đúng giữa mọi câu lệnh không?
-
-Trong vòng tính tổng, sau khi cộng \(A[i]\) nhưng trước khi tăng `i`, công thức tổng của tiền tố độ dài `i` có thể sai. Điều đó có bác bỏ chứng minh không?
-
-**Lời giải:** không, vì bất biến được đặt tại đầu vòng lặp. Cần chứng minh toàn bộ thân đưa trạng thái về bất biến. Nếu muốn khẳng định ở vị trí giữa hai câu lệnh, phải dùng một công thức trung gian phù hợp với thứ tự cập nhật.
-
-## 12. Điều cần giữ khi chứng minh một vòng lặp
-
-Bất biến nối trạng thái hiện tại với phần công việc đã hoàn thành hoặc còn có thể chứa nghiệm. Một chứng minh đầy đủ phải thiết lập bất biến, duy trì nó và kết hợp nó với điều kiện thoát để suy ra hậu điều kiện.
-
-Để có tính đúng toàn phần, hãy chứng minh thêm kết thúc bằng một đại lượng giảm trong một thứ tự phù hợp. Luôn nêu rõ vị trí đặt bất biến, miền của dữ liệu và mọi đường thoát khỏi vòng lặp. Khi các phần này rõ ràng, vòng lặp trở thành một lập luận quy nạp có thể kiểm tra từng bước.
+Bất biến vòng lặp giúp biến trực giác “thuật toán vẫn đang làm đúng” thành một mệnh đề có thể chứng minh. Khi chọn được bất biến phù hợp và hoàn thành các nghĩa vụ khởi tạo, duy trì, suy ra hậu điều kiện khi thoát, cùng lập luận dừng khi cần, ta có cơ sở chặt chẽ để xác nhận tính đúng của vòng lặp.

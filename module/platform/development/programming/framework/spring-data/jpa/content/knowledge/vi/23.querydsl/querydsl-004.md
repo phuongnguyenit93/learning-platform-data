@@ -138,7 +138,7 @@ Sau khi cấu hình annotation processor, chạy build:
 Trên Windows:
 
 ```powershell
-.mvnw.cmd clean compile
+.\mvnw.cmd clean compile
 ```
 
 Q-class được tạo trong thư mục generated sources của build, thường là:

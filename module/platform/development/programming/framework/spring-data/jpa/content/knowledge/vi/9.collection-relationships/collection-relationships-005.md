@@ -1,176 +1,282 @@
-# Ánh xạ nhiều-một bằng @ManyToOne và @JoinColumn
+# Chọn List, Set và Map cho quan hệ tập hợp
 
-## Mục tiêu
+## 1. Vì sao kiểu collection trong Java ảnh hưởng đến database và Hibernate?
 
-Trong mô hình quan hệ, một bản ghi ở bảng này có thể tham chiếu tới một bản ghi ở bảng khác. Quan hệ nhiều-một (many-to-one) mô tả trường hợp nhiều entity nguồn cùng tham chiếu tới một entity đích. Ví dụ, nhiều nhân viên thuộc cùng một phòng ban, nhiều đơn hàng thuộc cùng một khách hàng hoặc nhiều bình luận thuộc cùng một bài viết.
+Khi ánh xạ quan hệ `@OneToMany`, `@ManyToMany` hoặc `@ElementCollection`, việc chọn `List`, `Set` hay `Map` không chỉ quyết định cách gọi API trong Java (`get(i)`, `contains(x)`, `get(key)`). Ở tầng ORM, Hibernate bọc thuộc tính collection bằng các triển khai quản lý trạng thái riêng (`PersistentBag`, `PersistentList`, `PersistentSet`, `PersistentMap`) và tạo ra các câu lệnh SQL khác nhau đáng kể khi tải, thêm, xóa phần tử hoặc `JOIN FETCH`.
 
-Trong JPA, ta dùng `@ManyToOne` để khai báo quan hệ và `@JoinColumn` để mô tả cột khóa ngoại ở bảng chứa entity sở hữu quan hệ.
+Chọn sai kiểu collection thường dẫn tới bốn vấn đề thực tế:
 
-Sau bài này, bạn có thể:
+- **Xóa rồi chèn lại toàn bộ bảng nối:** dùng `List` không có `@OrderColumn` trên `@ManyToMany` khiến việc gỡ một phần tử phát sinh lệnh `DELETE` toàn bộ liên kết của entity cha rồi `INSERT` lại các phần tử còn lại.
+- **Mất phần tử trong `HashSet`:** dùng `Set` nhưng viết `equals()`/`hashCode()` dựa vào `@Id` sinh sau khi persist hoặc bỏ sót kiểm tra `id != null`.
+- **`MultipleBagFetchException`:** dùng `JOIN FETCH` đồng thời hai quan hệ `List` (bag) trong cùng một câu JPQL hoặc `@EntityGraph`.
+- **Trùng hoặc sai thứ tự ngoài dự kiến:** tưởng `List` tự lưu vị trí xuống database, hoặc tưởng `Set` trong Java thay thế được `UNIQUE` constraint ở database.
 
-- Hiểu ý nghĩa của many-to-one và vị trí khóa ngoại.
-- Ánh xạ quan hệ bằng `@ManyToOne` và `@JoinColumn`.
-- Phân biệt quan hệ một chiều và hai chiều, owning side và inverse side.
-- Chọn giá trị phù hợp cho `fetch`, `optional`, `nullable` và cascade.
-- Tải quan hệ hiệu quả, tránh N+1 và lỗi lazy loading.
-- Kiểm thử mapping và xử lý các lỗi thường gặp.
+Bài học sử dụng baseline Java 17+, Spring Boot 3.x, Spring Data JPA 3.x, Jakarta Persistence 3.1 (`jakarta.persistence.*`) và Hibernate 6.x.
 
-Ví dụ sử dụng Java 17+, Spring Boot 3.x, Jakarta Persistence và Spring Data JPA.
+## 2. Bảng so sánh nhanh `List`, `Set` và `Map`
 
-## 1. Quan hệ nhiều-một là gì?
+| Tiêu chí | `List` (Bag, không `@OrderColumn`) | `List` (Indexed, có `@OrderColumn`) | `Set` | `Map<K, V>` |
+| --- | --- | --- | --- | --- |
+| Triển khai Hibernate | `PersistentBag` | `PersistentList` | `PersistentSet` | `PersistentMap` |
+| Thứ tự phần tử | Không bảo đảm trừ khi có `@OrderBy` | Có, lưu chỉ số `0..n-1` vào DB | Không bảo đảm (dùng `@OrderBy` hoặc `LinkedHashSet` tùy nhu cầu) | Tra cứu theo khóa `K` (có thể kèm `@OrderBy`) |
+| Trùng lặp trong Java | Có thể chứa phần tử trùng | Có thể chứa phần tử trùng | Không trùng theo `equals()`/`hashCode()` | Khóa `K` duy nhất |
+| Xóa 1 phần tử ở `@OneToMany(mappedBy=...)` | Xóa/cập nhật đúng phần tử đó | Xóa phần tử + cập nhật chỉ số các phần tử sau | Xóa/cập nhật đúng phần tử đó | Xóa/cập nhật đúng phần tử đó |
+| Xóa 1 phần tử ở `@ManyToMany` | Xóa hết hàng của cha trong bảng nối rồi `INSERT` lại | Cập nhật hàng/chỉ số theo index | Chỉ `DELETE` đúng 1 dòng trong bảng nối | Chỉ `DELETE` đúng 1 dòng theo key |
+| `JOIN FETCH` 2 collection cùng lúc | Lỗi `MultipleBagFetchException` | Hợp lệ (nhưng vẫn tạo tích Đề-các) | Hợp lệ (nhưng vẫn tạo tích Đề-các) | Hợp lệ (nhưng vẫn tạo tích Đề-các) |
+| Độ nhạy với `equals()`/`hashCode()` | Thấp (trừ khi gọi `contains`/`remove` với detached object) | Thấp | **Rất cao** (bắt buộc ổn định trước và sau persist) | **Rất cao** cho kiểu khóa `K` |
 
-Giả sử một phòng ban có nhiều nhân viên, nhưng mỗi nhân viên thuộc về một phòng ban:
+## 3. `List` trong quan hệ tập hợp: PersistentBag và Indexed List
 
-- Một `Department` có thể liên kết với nhiều `Employee`.
-- Mỗi `Employee` tham chiếu tới một `Department`.
+Trong JPA, một thuộc tính `List<T>` có hai cách hành xử hoàn toàn khác nhau tùy việc có gắn `@OrderColumn` hay không.
 
-Trong database, khóa ngoại thường được đặt ở bảng phía nhiều:
+### 3.1. `List` không có `@OrderColumn` (`PersistentBag`)
 
-| departments | |
-|---|---|
-| id (PK) | name |
-| 10 | Engineering |
-| 20 | Finance |
-
-| employees | | |
-|---|---|---:|
-| id (PK) | full_name | department_id (FK) |
-| 101 | An | 10 |
-| 102 | Bình | 10 |
-| 103 | Chi | 20 |
-| 104 | Dũng | 10 |
-
-Ba nhân viên An, Bình và Dũng cùng tham chiếu phòng ban có ID 10. Đây là quan hệ nhiều-một nhìn từ phía Employee.
-
-Trong JPA, quan hệ được khai báo ở entity phía nhiều. Mỗi Employee có một thuộc tính Department; database lưu ID của Department trong cột khóa ngoại thuộc bảng employees.
-
-### 1.1. Vì sao khóa ngoại nằm ở phía nhiều?
-
-Một cột của bảng employees có thể lưu một department ID cho mỗi hàng. Nhiều hàng employees có thể cùng lưu giá trị 10, nhưng mỗi hàng chỉ có một giá trị department_id.
-
-Ngược lại, nếu đặt danh sách employee ID trong một cột của departments thì sẽ khó bảo đảm tính nguyên tử và toàn vẹn tham chiếu của quan hệ. Mô hình quan hệ chuẩn lưu khóa ngoại ở phía nhiều.
-
-Quan hệ many-to-one không tự tạo ra một collection ở phía Department. Nếu nghiệp vụ cần truy cập danh sách nhân viên từ phòng ban, có thể bổ sung chiều ngược lại bằng `@OneToMany`.
-
-## 2. @ManyToOne và @JoinColumn
-
-Hai annotation có trách nhiệm khác nhau:
-
-- `@ManyToOne`: khai báo thuộc tính entity tham chiếu tới một entity khác theo quan hệ nhiều-một.
-- `@JoinColumn`: mô tả cột join, thường là cột khóa ngoại trên bảng của entity sở hữu quan hệ.
-
-Ví dụ:
+Khi khai báo:
 
 ```java
-@ManyToOne
-@JoinColumn(name = "department_id")
-private Department department;
+@OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
+private List<OrderItem> items = new ArrayList<>();
 ```
 
-Ở đây:
+Hibernate ánh xạ `items` thành một **Bag** (`PersistentBag`) — tập hợp không có cột chỉ số và cho phép phần tử lặp về mặt mô hình quan hệ.
 
-- `Employee` là entity nguồn, phía nhiều.
-- `Department` là entity được tham chiếu, phía một.
-- `department` là thuộc tính quan hệ trong Java.
-- `department_id` là tên cột khóa ngoại trong bảng employees.
+**Khi nào `List` (Bag) phù hợp?**
 
-Tên thuộc tính Java và tên cột database có thể khác nhau. Trong code Java, ta dùng `employee.getDepartment()`; trong SQL, database lưu khóa ngoại ở `employees.department_id`.
+- Quan hệ `@OneToMany` hai chiều có `mappedBy` (khóa ngoại nằm trực tiếp trên bảng con `order_item`), mỗi dòng con có khóa chính riêng. Khi gọi `items.remove(item)`, Hibernate biết chính xác ID của `OrderItem` bị gỡ để phát `DELETE FROM order_item WHERE id = ?` (nếu có `orphanRemoval = true`) hoặc `UPDATE order_item SET order_id = NULL WHERE id = ?`.
+- Khi thêm phần tử mới bằng `items.add(item)`, bag không cần kiểm tra `equals()`/`hashCode()` trên các phần tử hiện có, nên trong một số tình huống append thuần túy thậm chí tránh được chi phí băm hoặc ép nạp collection nếu cấu hình phù hợp (dù thao tác `items.add` trên proxy vẫn thường khởi tạo collection nếu không dùng `@LazyCollection` đặc thù hoặc truy vấn trực tiếp).
+- Nếu cần hiển thị theo thứ tự nghiệp vụ ổn định (như theo `lineNumber` hay `createdAt`), kết hợp `@OrderBy("lineNumber ASC")` mà không cần tạo thêm cột vị trí.
 
-### 2.1. Các thuộc tính của @ManyToOne
+**Hai bẫy lớn của `List` (Bag):**
 
-| Thuộc tính | Mặc định | Ý nghĩa |
-|---|---|---|
-| `targetEntity` | Suy ra từ kiểu thuộc tính | Chỉ định entity đích khi kiểu không thể được suy ra |
-| `cascade` | Không cascade | Các thao tác nào được truyền tới entity đích |
-| `fetch` | `EAGER` | Chiến lược tải quan hệ |
-| `optional` | `true` | Quan hệ có được phép không có entity đích hay không |
+1. **Xóa sạch rồi chèn lại ở `@ManyToMany` và `@ElementCollection`:**
+   Xét mapping `@ManyToMany` dùng `List<Tag>`:
 
-`@ManyToOne` mặc định fetch `EAGER`. Điều này có nghĩa provider phải bảo đảm quan hệ được tải khi entity nguồn được truy cập theo hợp đồng JPA; provider có thể thực hiện join hoặc truy vấn bổ sung.
+   ```java
+   @ManyToMany
+   @JoinTable(
+       name = "article_tags",
+       joinColumns = @JoinColumn(name = "article_id"),
+       inverseJoinColumns = @JoinColumn(name = "tag_id")
+   )
+   private List<Tag> tags = new ArrayList<>(); // Rủi ro trên ManyToMany!
+   ```
 
-Với ứng dụng thường cần kiểm soát việc tải quan hệ, nhiều trường hợp nên khai báo rõ:
+   Vì bảng nối `article_tags` trong mô hình bag không có cột chỉ số (và về lý thuyết bag cho phép cùng cặp `(article_id, tag_id)` xuất hiện nhiều lần), khi bạn xóa 1 tag khỏi `tags` và flush, Hibernate không dám chắc chỉ có 1 dòng hay nhiều dòng hoặc dòng nào tương ứng với phần tử vừa xóa. Kết quả là Hibernate phát:
+
+   ```sql
+   DELETE FROM article_tags WHERE article_id = ?;
+   INSERT INTO article_tags (article_id, tag_id) VALUES (?, ?);
+   INSERT INTO article_tags (article_id, tag_id) VALUES (?, ?);
+   -- chèn lại toàn bộ các tag còn lại!
+   ```
+
+   Với bài viết có 100 tag hoặc nhóm người dùng có 1.000 thành viên, chỉ gỡ 1 phần tử cũng gây xóa và chèn lại hàng loạt dòng, tạo khóa và I/O dư thừa. Đổi sang `Set<Tag>` (kèm `PRIMARY KEY (article_id, tag_id)`) giải quyết triệt để lỗi này.
+
+2. **`MultipleBagFetchException` khi `JOIN FETCH` nhiều `List`:**
+   Giả sử `Customer` có hai quan hệ `List`:
+
+   ```java
+   @OneToMany(mappedBy = "customer")
+   private List<Order> orders = new ArrayList<>();
+
+   @OneToMany(mappedBy = "customer")
+   private List<SupportTicket> tickets = new ArrayList<>();
+   ```
+
+   Nếu viết một câu JPQL `SELECT c FROM Customer c LEFT JOIN FETCH c.orders LEFT JOIN FETCH c.tickets WHERE c.id = :id` (hoặc `@EntityGraph(attributePaths = {"orders", "tickets"})`), Hibernate 6 sẽ ném **`MultipleBagFetchException: cannot simultaneously fetch multiple bags`**.
+
+   Lý do: hai collection join tạo ra tích Đề-các (`M × K` dòng trong `ResultSet`). Với cấu trúc bag cho phép trùng và không có khóa phân biệt theo `Set`/chỉ số, Hibernate không thể khôi phục chính xác đâu là phần tử thật bị lặp và đâu là bản sao do phép `JOIN` nhân lên.
+
+   **Cách khắc phục chuẩn (không cần vội đổi toàn bộ mô hình sang `Set`):**
+   Tách thành hai câu truy vấn tuần tự trong cùng một `@Transactional(readOnly = true)`:
+
+   ```java
+   @Transactional(readOnly = true)
+   public CustomerDetailView getCustomerDetail(Long customerId) {
+       Customer customer = customerRepository.findWithOrdersById(customerId)
+           .orElseThrow();
+       customerRepository.findWithTicketsById(customerId);
+       // Vì cùng nằm trong một Persistence Context (L1 Cache),
+       // Hibernate tự gán tickets đã tải vào chính instance customer đang managed!
+       return CustomerDetailView.from(customer);
+   }
+   ```
+
+   Cách tách hai truy vấn này còn tránh hoàn toàn tích Đề-các (`M + K` dòng thay vì `M × K` dòng qua mạng).
+
+### 3.2. `List` có `@OrderColumn` (Indexed List)
+
+Khi thứ tự là dữ liệu do người dùng sắp đặt (như danh sách phát nhạc, bước quy trình kéo thả), ta gắn `@OrderColumn(name = "position")` lên `List`. Khi đó Hibernate ánh xạ thành `PersistentList` có chỉ số `0..n-1`.
+
+- Khác với Bag, `PersistentList` xác định được từng dòng theo chỉ số nên không xóa sạch rồi chèn lại toàn bộ bảng nối khi xóa một phần tử.
+- Tuy nhiên, nếu xóa hoặc chèn phần tử ở đầu/giữa danh sách lớn, Hibernate phải phát nhiều câu `UPDATE` để dịch lại chỉ số của tất cả các phần tử đứng sau. Chi tiết lựa chọn giữa `@OrderBy` và `@OrderColumn` được trình bày sâu ở bài *Duy trì thứ tự bằng @OrderBy và @OrderColumn*.
+
+## 4. `Set` trong quan hệ tập hợp
+
+`Set<T>` biểu diễn tập hợp không cho phép phần tử trùng lặp trong mô hình Java.
+
+### 4.1. Khi nào nên chọn `Set`?
+
+- **Quan hệ `@ManyToMany` (`Post.tags`, `User.roles`):** hầu như luôn ưu tiên `Set` thay vì `List` (trừ khi thực sự cần thứ tự kéo thả với `@OrderColumn`). Khi gỡ một phần tử khỏi `Set`, Hibernate chỉ phát duy nhất lệnh `DELETE FROM post_tags WHERE post_id = ? AND tag_id = ?`.
+- **Quan hệ `@OneToMany` có ngữ nghĩa tập hợp không trùng:** ví dụ danh sách quyền hoặc danh mục gắn với một đối tượng mà mỗi phần tử chỉ xuất hiện một lần.
+- **Bảo đảm ngữ nghĩa tập hợp khi tương tác nhiều nguồn:** dù `Set` chống trùng trong Java, vẫn **bắt buộc** khai báo `PRIMARY KEY` ghép hoặc `UNIQUE` constraint trong database vì hai transaction song song không chia sẻ cùng một `HashSet` trong bộ nhớ.
+
+### 4.2. Thiết kế `equals()` và `hashCode()` an toàn cho JPA Entity
+
+Đây là phần dễ sai nhất khi dùng `Set` (hoặc `Map` có key là entity). Hãy xem ba lỗi kinh điển:
+
+**Lỗi 1: `hashCode()` phụ thuộc vào `@Id` được database sinh sau khi `persist()`**
 
 ```java
-@ManyToOne(fetch = FetchType.LAZY)
-@JoinColumn(name = "department_id")
-private Department department;
+// NGUY HIỂM: Không làm theo mẫu này!
+@Override
+public int hashCode() {
+    return Objects.hashCode(id);
+}
 ```
 
-`LAZY` yêu cầu provider trì hoãn tải entity đích cho đến khi cần. Tuy nhiên, với `@ManyToOne`, `LAZY` là một gợi ý fetch của JPA; provider có thể không thực hiện được trì hoãn trong mọi trường hợp. Hibernate thường hỗ trợ proxy/lazy loading khi mapping và class phù hợp.
+Khi entity mới được tạo (`new Tag("jpa")`), `id` là `null`, nên `hashCode()` trả về `0`. Bạn gọi `article.addTag(tag)` đưa `tag` vào `HashSet` (nằm ở bucket `0`). Sau đó `entityManager.persist(article)` và `flush()` chạy, database gán `tag.id = 42L`, làm `hashCode()` đổi thành `42`. Lúc này `article.getTags().contains(tag)` và `article.getTags().remove(tag)` sẽ tìm ở bucket `42` và trả về **`false`** dù đối tượng vẫn nằm sờ sờ trong `HashSet`!
 
-### 2.2. Các thuộc tính của @JoinColumn
-
-| Thuộc tính | Ý nghĩa |
-|---|---|
-| `name` | Tên cột join/foreign key ở bảng entity sở hữu quan hệ |
-| `referencedColumnName` | Tên cột ở bảng entity được tham chiếu; mặc định là cột primary key |
-| `nullable` | Cho biết cột có cho phép null trong schema được sinh hay không |
-| `unique` | Yêu cầu cột có unique constraint khi tạo schema |
-| `insertable` | Cột có tham gia câu INSERT do provider tạo hay không |
-| `updatable` | Cột có tham gia câu UPDATE do provider tạo hay không |
-| `foreignKey` | Cho phép chỉ định tên và thuộc tính của foreign key constraint |
-
-Ví dụ:
+**Lỗi 2: `equals()` dùng `Objects.equals(id, other.id)` nhưng quên `id != null`**
 
 ```java
-@ManyToOne(fetch = FetchType.LAZY, optional = false)
-@JoinColumn(
-    name = "department_id",
-    referencedColumnName = "id",
-    nullable = false,
-    foreignKey = @ForeignKey(name = "fk_employee_department")
-)
-private Department department;
+// NGUY HIỂM: Hai entity mới đều có id == null bị coi là bằng nhau!
+@Override
+public boolean equals(Object o) {
+    if (this == o) return true;
+    if (!(o instanceof Tag other)) return false;
+    return Objects.equals(id, other.id); // THIẾU id != null!
+}
 ```
 
-Trong ví dụ:
+Nếu bạn tạo hai tag mới `new Tag("spring")` và `new Tag("jpa")` (cả hai chưa persist nên `id == null`) rồi thêm cả hai vào `Set<Tag>`, `HashSet` gọi `equals()` thấy `null == null` trả về `true` và âm thầm bỏ qua tag thứ hai!
 
-- `name = "department_id"`: cột khóa ngoại trong bảng employees.
-- `referencedColumnName = "id"`: tham chiếu cột ID của departments.
-- `nullable = false`: cột không được null trong schema được sinh.
-- `optional = false`: về mặt object model, Employee bắt buộc có Department.
-- `foreignKey`: đặt tên constraint để schema dễ đọc và quản lý.
+**Lỗi 3: So sánh `getClass() != o.getClass()` hoặc đọc trực tiếp `other.id` trên Hibernate Proxy**
 
-`referencedColumnName` thường được bỏ qua vì mặc định tham chiếu primary key. Nếu tham chiếu một cột khác, cột đó cần có tính duy nhất phù hợp để làm đích foreign key và phải được database hỗ trợ. Ưu tiên tham chiếu primary key nếu không có yêu cầu cụ thể.
+Với quan hệ `FetchType.LAZY`, Hibernate trả về subclass proxy động (ví dụ `Tag$HibernateProxy$...`).
+- Nếu viết `if (getClass() != o.getClass()) return false;`, phép so sánh giữa entity thật `Tag` và proxy `Tag$HibernateProxy` sẽ trả `false` dù cùng `id`!
+- Nếu viết `Objects.equals(id, other.id)` truy cập thẳng field `other.id` thay vì `other.getId()`, giá trị field trên đối tượng proxy chưa khởi tạo có thể là `null`, khiến `equals()` trả `false` sai lệch.
 
-Không khai báo `@Column` trên cùng thuộc tính đã ánh xạ bằng `@ManyToOne`; các thuộc tính của join column được cấu hình bằng `@JoinColumn`.
+**Hai mẫu triển khai `equals()` và `hashCode()` chuẩn công nghiệp:**
 
-### 2.3. Tên cột và schema
-
-Nếu không chỉ định `@JoinColumn(name = ...)`, JPA provider áp dụng quy tắc đặt tên mặc định dựa trên tên thuộc tính và khóa được tham chiếu. Quy tắc naming strategy của Hibernate/Spring Boot cũng có thể chuyển camelCase thành snake_case.
-
-Để tránh bất ngờ khi làm việc với schema có sẵn hoặc migration, nên khai báo tên cột rõ ràng:
+**Mẫu A — Dùng constant `hashCode()` + `id != null` + effective class (phù hợp với `@GeneratedValue` `IDENTITY`/`SEQUENCE`):**
 
 ```java
-@JoinColumn(name = "department_id")
+@Override
+public final boolean equals(Object o) {
+    if (this == o) return true;
+    if (o == null) return false;
+    Class<?> oEffectiveClass = o instanceof HibernateProxy proxy
+            ? proxy.getHibernateLazyInitializer().getPersistentClass()
+            : o.getClass();
+    Class<?> thisEffectiveClass = this instanceof HibernateProxy proxy
+            ? proxy.getHibernateLazyInitializer().getPersistentClass()
+            : this.getClass();
+    if (thisEffectiveClass != oEffectiveClass) return false;
+    Tag other = (Tag) o;
+    return getId() != null && Objects.equals(getId(), other.getId());
+}
+
+@Override
+public final int hashCode() {
+    return this instanceof HibernateProxy proxy
+            ? proxy.getHibernateLazyInitializer().getPersistentClass().hashCode()
+            : getClass().hashCode();
+}
 ```
 
-Nếu schema được quản lý bằng Flyway hoặc Liquibase, tên cột, nullability và foreign key trong migration phải khớp với mapping JPA.
+*Đánh đổi của Mẫu A:* mọi entity cùng lớp rơi vào cùng một bucket trong `HashSet`. Với collection quan hệ thông thường (vài chục đến vài trăm phần tử trên một aggregate), chi phí duyệt một bucket là không đáng kể và đổi lại an toàn tuyệt đối qua mọi trạng thái `transient -> managed -> detached` cũng như qua `HibernateProxy`. (Nếu một collection lớn đến mức cần `O(1)` tra cứu trên hàng vạn phần tử, đó là dấu hiệu không nên tải toàn bộ collection vào bộ nhớ ngay từ đầu).
 
-## 3. Ví dụ hoàn chỉnh: Employee và Department
-
-### 3.1. Entity Department
+**Mẫu B — Dùng Natural / Business Key bất biến (phù hợp khi entity có mã nghiệp vụ duy nhất, không đổi từ lúc khởi tạo):**
 
 ```java
-package com.example.demo.department;
+@Override
+public final boolean equals(Object o) {
+    if (this == o) return true;
+    if (o == null) return false;
+    Class<?> oEffectiveClass = o instanceof HibernateProxy proxy
+            ? proxy.getHibernateLazyInitializer().getPersistentClass()
+            : o.getClass();
+    Class<?> thisEffectiveClass = this instanceof HibernateProxy proxy
+            ? proxy.getHibernateLazyInitializer().getPersistentClass()
+            : this.getClass();
+    if (thisEffectiveClass != oEffectiveClass) return false;
+    Tag other = (Tag) o;
+    return getSlug() != null && Objects.equals(getSlug(), other.getSlug());
+}
 
-import jakarta.persistence.*;
+@Override
+public final int hashCode() {
+    return Objects.hashCode(slug);
+}
+```
+
+*Điều kiện bắt buộc của Mẫu B:* khóa `slug` phải được gán non-null ngay trong constructor, có `UNIQUE` constraint và **không bao giờ thay đổi** sau khi gắn vào `Set`.
+
+**Cảnh báo về Lombok:** tuyệt đối **không** dùng `@Data` hoặc `@EqualsAndHashCode` mặc định của Lombok trên JPA `@Entity`. Lombok mặc định đưa tất cả các field (bao gồm `@Id` sinh sau và các collection/association `LAZY`) vào `equals()`, `hashCode()` và `toString()`, dễ gây mất phần tử trong `Set`, `LazyInitializationException`, N+1 khi log hoặc `StackOverflowError` do vòng lặp hai chiều. Nếu dùng Lombok, chỉ nên dùng `@Getter`, `@Setter` có chọn lọc và tự viết `equals`/`hashCode` theo Mẫu A hoặc B.
+
+## 5. `Map<K, V>` trong quan hệ tập hợp
+
+`Map<K, V>` hữu ích khi mỗi phần tử trong quan hệ được nhận diện và tra cứu trực tiếp theo một khóa nghiệp vụ duy nhất trong phạm vi entity cha.
+
+### 5.1. Khi nào nên chọn `Map`?
+
+- **Tra cứu theo khóa nghiệp vụ trong aggregate nhỏ/vừa:** ví dụ `Department` giữ `Map<String, Course>` theo mã môn (`@MapKey(name = "code")`), `Product` giữ `Map<String, ProductTranslation>` theo mã ngôn ngữ (`vi`, `en`), hoặc `TenantConfig` giữ `@ElementCollection Map<String, String>` cho các khóa cấu hình.
+- **Khóa Map thực sự đại diện cho một bất biến duy nhất:** mỗi key chỉ ánh xạ tới tối đa một value trong phạm vi cha.
+
+### 5.2. Ràng buộc và đánh đổi khi chọn `Map`
+
+- **Phải có `UNIQUE` constraint ở DB trên `(owner_id, key_column)`:** nếu dữ liệu DB chứa hai dòng con có cùng giá trị khóa trong cùng một cha, khi nạp vào `Map` một phần tử sẽ âm thầm ghi đè phần tử kia trong bộ nhớ.
+- **Thuộc tính dùng làm `@MapKey` nên bất biến trong Map:** nếu đổi giá trị thuộc tính làm key (ví dụ đổi `course.code`) mà không gỡ ra khỏi Map trước rồi đưa lại vào theo key mới, Map trong bộ nhớ sẽ giữ key cũ lệch với database.
+- **Không dùng `Map` để tải hàng chục nghìn dòng chỉ để gọi `.get(key)`:** nếu cha có rất nhiều con và màn hình chỉ cần 1 phần tử theo khóa, đừng nạp cả `Map` qua `@OneToMany` — hãy viết truy vấn repository trực tiếp như `courseRepository.findByDepartmentIdAndCode(deptId, code)`.
+- Chi tiết các annotation `@MapKey`, `@MapKeyColumn`, `@MapKeyEnumerated`, `@MapKeyJoinColumn` được trình bày chuyên sâu ở bài *Ánh xạ khóa Map bằng @MapKey và các biến thể phù hợp*.
+
+## 6. Tác động đến Fetch Strategy, Tích Đề-các và Phân trang
+
+1. **Đổi từ `List` sang `Set` không làm mất tích Đề-các:**
+   Dùng hai `Set` giúp tránh `MultipleBagFetchException` khi `JOIN FETCH` cả hai trong một câu JPQL, nhưng SQL vẫn tạo tích Đề-các `M × K` dòng (ví dụ 100 item × 20 tag = 2.000 dòng trả về cho 1 entity cha). Vì vậy, dù dùng `Set` hay `List`, vẫn nên tách thành nhiều truy vấn theo từng collection trong cùng transaction hoặc dùng `@BatchSize`.
+2. **Phân trang kèm `JOIN FETCH` trên `List`/`Set`/`Map`:**
+   Bất kể collection là `List`, `Set` hay `Map`, kết hợp `JOIN FETCH` to-many với `Pageable` đều làm SQL nhân dòng và buộc Hibernate phải phân trang trong bộ nhớ (`HHH90003004: firstResult/maxResults specified with collection fetch; applying in memory`). Khi cần phân trang cha kèm collection, hãy dùng phân trang 2 bước (bước 1 lấy trang ID cha bằng `Pageable`, bước 2 `JOIN FETCH` cho `WHERE p.id IN :ids`) hoặc dùng DTO projection.
+3. **Thứ tự khi dùng `Set` hoặc `Map`:**
+   Mặc định `HashSet` và `HashMap` không giữ thứ tự ổn định. Nếu cần thứ tự đọc ổn định trong `Set` hoặc `Map`, có thể khai báo `@OrderBy(...)` (Hibernate thường dùng `LinkedHashSet`/`LinkedHashMap` nội bộ để giữ thứ tự trả về từ SQL `ORDER BY`), nhưng không dựa vào thứ tự chèn của `HashSet` thuần túy.
+
+## 7. Ví dụ hoàn chỉnh và kiểm thử `@DataJpaTest`
+
+Ví dụ dưới đây minh họa quan hệ `@ManyToMany` giữa `Article` và `Tag` sử dụng `Set` (tránh xóa sạch rồi chèn lại toàn bộ bảng nối `article_tags`), kết hợp cài đặt `equals()`/`hashCode()` theo Mẫu A an toàn cả trước khi `persist` và qua `HibernateProxy`.
+
+### 7.1. Entities và Repositories
+
+**`src/main/java/com/example/blog/Tag.java`:**
+
+```java
+package com.example.blog;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import org.hibernate.proxy.HibernateProxy;
+
+import java.util.Objects;
 
 @Entity
-@Table(name = "departments")
-public class Department {
+@Table(name = "tags")
+public class Tag {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true, length = 100)
+    @Column(nullable = false, unique = true, length = 60)
     private String name;
 
-    protected Department() {
+    protected Tag() {
     }
 
-    public Department(String name) {
-        this.name = name;
+    public Tag(String name) {
+        this.name = Objects.requireNonNull(name, "name must not be null").trim();
     }
 
     public Long getId() {
@@ -181,504 +287,205 @@ public class Department {
         return name;
     }
 
-    public void setName(String name) {
-        this.name = name;
+    @Override
+    public final boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null) return false;
+        Class<?> oEffectiveClass = o instanceof HibernateProxy proxy
+                ? proxy.getHibernateLazyInitializer().getPersistentClass()
+                : o.getClass();
+        Class<?> thisEffectiveClass = this instanceof HibernateProxy proxy
+                ? proxy.getHibernateLazyInitializer().getPersistentClass()
+                : this.getClass();
+        if (thisEffectiveClass != oEffectiveClass) return false;
+        Tag other = (Tag) o;
+        return getId() != null && Objects.equals(getId(), other.getId());
+    }
+
+    @Override
+    public final int hashCode() {
+        return this instanceof HibernateProxy proxy
+                ? proxy.getHibernateLazyInitializer().getPersistentClass().hashCode()
+                : getClass().hashCode();
     }
 }
 ```
 
-### 3.2. Entity Employee có quan hệ many-to-one
+**`src/main/java/com/example/blog/Article.java`:**
 
 ```java
-package com.example.demo.employee;
+package com.example.blog;
 
-import com.example.demo.department.Department;
-import jakarta.persistence.*;
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.JoinTable;
+import jakarta.persistence.ManyToMany;
+import jakarta.persistence.Table;
+
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Objects;
+import java.util.Set;
 
 @Entity
-@Table(name = "employees")
-public class Employee {
+@Table(name = "articles")
+public class Article {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "full_name", nullable = false, length = 120)
-    private String fullName;
+    @Column(nullable = false, length = 200)
+    private String title;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(
-        name = "department_id",
-        nullable = false,
-        foreignKey = @ForeignKey(name = "fk_employee_department")
+    @ManyToMany(
+        fetch = FetchType.LAZY,
+        cascade = {CascadeType.PERSIST, CascadeType.MERGE}
     )
-    private Department department;
+    @JoinTable(
+        name = "article_tags",
+        joinColumns = @JoinColumn(name = "article_id"),
+        inverseJoinColumns = @JoinColumn(name = "tag_id")
+    )
+    private Set<Tag> tags = new HashSet<>();
 
-    protected Employee() {
+    protected Article() {
     }
 
-    public Employee(String fullName, Department department) {
-        this.fullName = fullName;
-        this.department = department;
+    public Article(String title) {
+        this.title = Objects.requireNonNull(title, "title must not be null").trim();
     }
 
-    public Long getId() {
-        return id;
+    public void addTag(Tag tag) {
+        tags.add(Objects.requireNonNull(tag, "tag must not be null"));
     }
 
-    public String getFullName() {
-        return fullName;
-    }
-
-    public Department getDepartment() {
-        return department;
-    }
-
-    public void setDepartment(Department department) {
-        this.department = department;
-    }
-}
-```
-
-Entity Employee sở hữu quan hệ. Hibernate ánh xạ giá trị ID của `department` vào cột `department_id` của bảng employees.
-
-### 3.3. Repository
-
-```java
-package com.example.demo.department;
-
-import org.springframework.data.jpa.repository.JpaRepository;
-
-public interface DepartmentRepository
-        extends JpaRepository<Department, Long> {
-}
-```
-
-```java
-package com.example.demo.employee;
-
-import java.util.List;
-
-import org.springframework.data.jpa.repository.JpaRepository;
-
-public interface EmployeeRepository
-        extends JpaRepository<Employee, Long> {
-
-    List<Employee> findByDepartmentId(Long departmentId);
-}
-```
-
-Spring Data phân tích `findByDepartmentId` thành đường dẫn thuộc tính `department.id`. Tên cột database không tham gia vào tên derived query; method dùng tên thuộc tính Java của entity.
-
-### 3.4. Lưu dữ liệu trong service
-
-```java
-package com.example.demo.employee;
-
-import com.example.demo.department.Department;
-import com.example.demo.department.DepartmentRepository;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
-@Service
-public class EmployeeService {
-
-    private final DepartmentRepository departmentRepository;
-    private final EmployeeRepository employeeRepository;
-
-    public EmployeeService(
-            DepartmentRepository departmentRepository,
-            EmployeeRepository employeeRepository
-    ) {
-        this.departmentRepository = departmentRepository;
-        this.employeeRepository = employeeRepository;
-    }
-
-    @Transactional
-    public Employee addEmployee(Long departmentId, String fullName) {
-        Department department = departmentRepository.findById(departmentId)
-                .orElseThrow(() ->
-                        new IllegalArgumentException("Department not found")
-                );
-
-        Employee employee = new Employee(fullName, department);
-        return employeeRepository.save(employee);
-    }
-}
-```
-
-Service tải Department hiện có rồi gán vào Employee. Đây là cách rõ ràng khi Department đã tồn tại. Trong transaction, entity Department được quản lý bởi persistence context; Hibernate có thể dùng khóa ngoại của nó khi insert Employee.
-
-Không cần cascade persist từ Employee sang Department trong trường hợp này. Department đã tồn tại và được tải từ repository.
-
-## 4. Quan hệ một chiều và hai chiều
-
-### 4.1. Many-to-one một chiều
-
-Ở ví dụ trước, chỉ Employee có thuộc tính Department. Từ Employee có thể truy cập phòng ban:
-
-```java
-Employee employee = employeeRepository.findById(101L).orElseThrow();
-String departmentName = employee.getDepartment().getName();
-```
-
-Từ Department không có danh sách Employee. Đây là quan hệ một chiều.
-
-Ưu điểm:
-
-- Mapping đơn giản.
-- Ít rủi ro vòng lặp khi tuần tự hóa JSON.
-- Không cần duy trì collection hai chiều.
-- Phù hợp khi nghiệp vụ chủ yếu đi từ entity phía nhiều tới entity phía một.
-
-Nếu không cần truy cập nhân viên từ Department, một chiều thường là đủ.
-
-### 4.2. Many-to-one hai chiều
-
-Nếu cần lấy danh sách nhân viên từ Department, có thể thêm `@OneToMany` ở phía Department:
-
-```java
-@Entity
-@Table(name = "departments")
-public class Department {
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long id;
-
-    @Column(nullable = false, unique = true)
-    private String name;
-
-    @OneToMany(mappedBy = "department")
-    private List<Employee> employees = new ArrayList<>();
-
-    protected Department() {
-    }
-
-    public Department(String name) {
-        this.name = name;
+    public boolean removeTag(Tag tag) {
+        return tags.remove(Objects.requireNonNull(tag, "tag must not be null"));
     }
 
     public Long getId() {
         return id;
     }
 
-    public List<Employee> getEmployees() {
-        return employees;
+    public String getTitle() {
+        return title;
     }
 
-    public void addEmployee(Employee employee) {
-        employees.add(employee);
-        employee.setDepartment(this);
-    }
-
-    public void removeEmployee(Employee employee) {
-        employees.remove(employee);
-        employee.setDepartment(null);
+    public Set<Tag> getTags() {
+        return Collections.unmodifiableSet(tags);
     }
 }
 ```
 
-Trong quan hệ hai chiều:
-
-- `Employee.department` là owning side, vì nó chứa `@JoinColumn` và điều khiển giá trị khóa ngoại.
-- `Department.employees` là inverse side, được khai báo bằng `mappedBy = "department"`.
-- `mappedBy` phải trỏ tới tên thuộc tính Java ở entity sở hữu quan hệ, không phải tên cột database.
-
-Khi thêm nhân viên, phải cập nhật owning side:
+**`src/main/java/com/example/blog/ArticleRepository.java`:**
 
 ```java
-department.addEmployee(employee);
-```
+package com.example.blog;
 
-Chỉ thêm vào collection `department.getEmployees()` mà không cập nhật `employee.setDepartment(department)` sẽ không đảm bảo khóa ngoại được ghi đúng. JPA dựa vào owning side để đồng bộ quan hệ xuống database.
+import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.JpaRepository;
 
-### 4.3. Helper methods duy trì hai phía
+import java.util.Optional;
 
-Với quan hệ hai chiều, nên đóng gói thao tác thêm/xóa trong helper method để giữ object graph nhất quán.
+public interface ArticleRepository extends JpaRepository<Article, Long> {
 
-Nếu một Employee được chuyển từ phòng ban cũ sang phòng ban mới, helper có thể cập nhật cả hai collection:
-
-```java
-public void addEmployee(Employee employee) {
-    if (employee.getDepartment() != null) {
-        employee.getDepartment().getEmployees().remove(employee);
-    }
-
-    employees.add(employee);
-    employee.setDepartment(this);
+    @EntityGraph(attributePaths = "tags")
+    Optional<Article> findWithTagsById(Long id);
 }
 ```
 
-Đoạn mã này minh họa ý tưởng đồng bộ hai phía; trong ứng dụng thực tế nên bảo đảm collection không chứa trùng lặp, xử lý null và thống nhất cách so sánh entity (ID, equals/hashCode). Không triển khai equals/hashCode dựa trên field mutable hoặc quan hệ hai chiều vì có thể gây vòng lặp và làm hỏng collection.
+### 7.2. Kiểm thử `Set` và `equals()`/`hashCode()` qua `flush()` + `clear()`
 
-Nếu Department cũ không được tải hoặc collection chưa được khởi tạo, hãy thiết kế phương thức chuyển quan hệ phù hợp với trạng thái entity và persistence context. Có thể dùng service để tải hai phía và thực hiện thao tác trong transaction.
-
-## 5. optional, nullable và ràng buộc database
-
-Hai thuộc tính thường được dùng cùng nhau:
+**`src/test/java/com/example/blog/ArticleTagSetMappingTest.java`:**
 
 ```java
-@ManyToOne(fetch = FetchType.LAZY, optional = false)
-@JoinColumn(name = "department_id", nullable = false)
-private Department department;
-```
+package com.example.blog;
 
-Chúng liên quan nhưng không hoàn toàn đồng nghĩa:
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 
-- `optional = false` mô tả quan hệ trong mô hình JPA: Employee bắt buộc có Department.
-- `nullable = false` mô tả nullability của cột join khi provider tạo schema.
+import static org.assertj.core.api.Assertions.assertThat;
 
-Nếu quan hệ là bắt buộc, nên thể hiện nhất quán ở cả mapping và database. Database cần NOT NULL và foreign key để bảo vệ dữ liệu trước cả các thao tác ngoài ứng dụng.
-
-Nếu quan hệ được phép bỏ trống:
-
-```java
-@ManyToOne(fetch = FetchType.LAZY, optional = true)
-@JoinColumn(name = "department_id", nullable = true)
-private Department department;
-```
-
-Có thể bỏ các thuộc tính vì đây là mặc định, nhưng khai báo rõ giúp người đọc hiểu quy tắc. Nếu department null, cột `department_id` trong employee có thể null.
-
-`optional = false` không tự tạo ra một đối tượng Department. Khi tạo Employee, ứng dụng phải gán một Department hợp lệ. Database foreign key vẫn cần được cấu hình để ngăn ID không tồn tại.
-
-## 6. Cascade: có nên cascade từ Employee sang Department?
-
-Mặc định, `@ManyToOne` không cascade thao tác nào. Điều đó có nghĩa lưu Employee không tự động persist Department mới nếu không khai báo cascade.
-
-Có thể khai báo:
-
-```java
-@ManyToOne(cascade = CascadeType.PERSIST)
-@JoinColumn(name = "department_id")
-private Department department;
-```
-
-Nhưng cần cân nhắc kỹ. Một Department có thể được nhiều Employee dùng chung. Cascade từ Employee sang Department có thể khiến một thao tác lưu Employee kéo theo việc lưu Department, dù Department thuộc vòng đời riêng.
-
-Đặc biệt, tránh `CascadeType.REMOVE` hoặc `CascadeType.ALL` một cách máy móc trên `@ManyToOne`. Xóa một Employee không nên vô tình xóa Department vẫn đang được nhân viên khác tham chiếu.
-
-Quy tắc thực hành:
-
-- Department đã tồn tại: tải Department và gán vào Employee; không cần cascade persist.
-- Department được tạo riêng: lưu Department trước, sau đó gán cho Employee.
-- Chỉ cascade khi entity đích thực sự thuộc vòng đời của entity nguồn và hành vi đó phù hợp nghiệp vụ.
-- Cascade không thay thế foreign key, transaction hoặc kiểm tra quyền nghiệp vụ.
-
-Ở mô hình Department có nhiều Employee, nếu cần xóa Employee khi gỡ khỏi collection, `orphanRemoval` có thể được cân nhắc trên quan hệ `@OneToMany` phía Department. Đây là quy tắc vòng đời child; không phải thuộc tính của `@ManyToOne` và chỉ nên dùng khi Employee thực sự thuộc sở hữu vòng đời của Department.
-
-## 7. Fetch strategy và vấn đề N+1
-
-`@ManyToOne` mặc định có `FetchType.EAGER`. Quan hệ EAGER phải được tải khi entity nguồn được truy cập theo hợp đồng JPA; provider có thể dùng JOIN hoặc truy vấn riêng. Vì vậy, EAGER không đảm bảo chỉ có một SQL query.
-
-`FetchType.LAZY` cho phép trì hoãn tải quan hệ:
-
-```java
-@ManyToOne(fetch = FetchType.LAZY)
-@JoinColumn(name = "department_id")
-private Department department;
-```
-
-Trong Hibernate, LAZY thường được thực hiện bằng proxy. Khi code truy cập `employee.getDepartment().getName()`, Hibernate có thể phát sinh query để tải Department.
-
-### 7.1. N+1 query
-
-Ví dụ:
-
-```java
-List<Employee> employees = employeeRepository.findAll();
-
-for (Employee employee : employees) {
-    System.out.println(employee.getDepartment().getName());
-}
-```
-
-Nếu danh sách có N nhân viên và mỗi Department chưa được tải, việc truy cập quan hệ có thể tạo thêm nhiều query. Kết quả có thể là một query tải employees cộng với các query tải departments. Số query thực tế phụ thuộc cache, provider, batching và cách dữ liệu được truy cập.
-
-### 7.2. Dùng JOIN FETCH
-
-Khi biết một use case cần Department, có thể tải quan hệ trong cùng truy vấn:
-
-```java
-@Query("""
-       select e
-       from Employee e
-       join fetch e.department
-       where e.id = :id
-       """)
-Optional<Employee> findByIdWithDepartment(@Param("id") Long id);
-```
-
-Đây là JPQL; `Employee` và `department` là tên entity/property Java. `join fetch` tải association trong cùng query.
-
-### 7.3. Dùng EntityGraph
-
-Có thể chỉ định association cần tải bằng `@EntityGraph`:
-
-```java
-@EntityGraph(attributePaths = "department")
-Optional<Employee> findByFullName(String fullName);
-```
-
-EntityGraph cho phép chọn fetch plan theo từng phương thức truy vấn mà không phải đổi fetch type mặc định của mapping.
-
-Không nên chuyển mọi quan hệ sang EAGER để né lazy loading. Điều đó có thể khiến các query không cần association vẫn tải dữ liệu thừa. Hãy xác định dữ liệu cần cho từng use case và dùng fetch join/entity graph/DTO phù hợp.
-
-## 8. Lazy loading, transaction và DTO
-
-Khi quan hệ LAZY chưa được tải, việc truy cập nó sau khi persistence context đã đóng có thể gây `LazyInitializationException` trong Hibernate.
-
-Ví dụ rủi ro:
-
-```java
-public Employee getEmployee(Long id) {
-    return employeeRepository.findById(id).orElseThrow();
-}
-
-// Ở nơi khác, session đã đóng:
-String name = employee.getDepartment().getName();
-```
-
-Cách xử lý tốt hơn là tải dữ liệu cần thiết trong transaction và ánh xạ sang DTO trước khi trả khỏi service:
-
-```java
-public record EmployeeResponse(
-        Long id,
-        String fullName,
-        String departmentName
-) {
-}
-```
-
-```java
-@Transactional(readOnly = true)
-public EmployeeResponse getEmployee(Long id) {
-    Employee employee = employeeRepository.findByIdWithDepartment(id)
-            .orElseThrow();
-
-    return new EmployeeResponse(
-            employee.getId(),
-            employee.getFullName(),
-            employee.getDepartment().getName()
-    );
-}
-```
-
-DTO chứa đúng dữ liệu mà use case cần và không phụ thuộc proxy Hibernate. Cách này cũng tránh vô tình serialize toàn bộ entity graph.
-
-Nếu trả entity trực tiếp qua REST, quan hệ hai chiều có thể tạo vòng lặp JSON: Employee chứa Department, Department lại chứa Employees, mỗi Employee lại tham chiếu Department. DTO là cách rõ ràng để kiểm soát payload.
-
-## 9. Truy vấn theo quan hệ
-
-Spring Data JPA có thể tạo derived query từ đường dẫn thuộc tính:
-
-```java
-List<Employee> findByDepartmentId(Long departmentId);
-
-List<Employee> findByDepartmentNameIgnoreCase(String name);
-```
-
-Các tên method dùng thuộc tính Java `department.id` và `department.name`, không dùng tên cột SQL `department_id`.
-
-Khi query phức tạp hoặc cần chọn rõ dữ liệu liên quan, có thể dùng `@Query`:
-
-```java
-@Query("""
-       select e
-       from Employee e
-       join fetch e.department
-       where e.department.id = :departmentId
-       order by e.fullName
-       """)
-List<Employee> findAllByDepartmentWithDepartment(
-        @Param("departmentId") Long departmentId
-);
-```
-
-Với query phân trang có collection fetch join, cần cẩn thận vì join collection có thể nhân bản hàng và làm sai phân trang. Quan hệ many-to-one thường không nhân bản một employee theo nhiều department, nhưng vẫn cần xem xét query và dữ liệu thực tế.
-
-## 10. Kiểm thử quan hệ Many-to-One
-
-Nên kiểm thử cả mapping và hành vi database:
-
-- Lưu Department.
-- Lưu Employee với Department đã tồn tại.
-- Flush và clear persistence context để chắc chắn dữ liệu được đọc lại từ database.
-- Tải Employee và xác nhận Department đúng.
-- Kiểm tra trường hợp Department null nếu quan hệ optional.
-- Kiểm tra NOT NULL/foreign key nếu quan hệ bắt buộc.
-- Kiểm tra query fetch join/entity graph khi use case cần Department.
-
-Ví dụ với `@DataJpaTest`:
-
-```java
 @DataJpaTest
-class EmployeeRepositoryTest {
+class ArticleTagSetMappingTest {
 
     @Autowired
-    private EmployeeRepository employeeRepository;
-
-    @Autowired
-    private DepartmentRepository departmentRepository;
+    private ArticleRepository articleRepository;
 
     @Autowired
     private TestEntityManager entityManager;
 
     @Test
-    void storesManyToOneForeignKey() {
-        Department department =
-                departmentRepository.save(new Department("Engineering"));
+    void transientTagsStayDistinctInSetAndRemainAccessibleAfterPersist() {
+        Article article = new Article("Chọn List, Set và Map trong JPA");
+        Tag spring = new Tag("spring-data-jpa");
+        Tag hibernate = new Tag("hibernate");
 
-        Employee employee =
-                employeeRepository.save(new Employee("An", department));
+        // Cả hai Tag đều đang transient (id == null) nhưng vẫn được giữ đủ trong Set
+        article.addTag(spring);
+        article.addTag(hibernate);
+        assertThat(article.getTags()).hasSize(2);
 
+        articleRepository.save(article);
+        entityManager.flush();
+
+        // Sau flush, ID đã được DB gán; contains() và remove() vẫn phải hoạt động đúng
+        assertThat(spring.getId()).isNotNull();
+        assertThat(article.getTags()).contains(spring, hibernate);
+
+        assertThat(article.removeTag(spring)).isTrue();
         entityManager.flush();
         entityManager.clear();
 
-        Employee loaded =
-                employeeRepository.findByIdWithDepartment(employee.getId())
-                        .orElseThrow();
-
-        assertThat(loaded.getDepartment().getName())
-                .isEqualTo("Engineering");
+        Article reloaded = articleRepository.findWithTagsById(article.getId())
+                .orElseThrow();
+        assertThat(reloaded.getTags())
+                .extracting(Tag::getName)
+                .containsExactly("hibernate");
     }
 }
 ```
 
-Test giả định có các import JUnit 5, AssertJ, Spring Boot Test và các entity/repository tương ứng. `TestEntityManager` có sẵn trong test slice JPA của Spring Boot. `flush()` đẩy thay đổi xuống database; `clear()` làm rỗng persistence context để lần đọc tiếp theo không chỉ lấy entity đang managed trong bộ nhớ.
+Lưu ý: ở đây `Tag` dùng `cascade = {PERSIST, MERGE}` chỉ để minh họa lưu gọn tag mới trong test; trong hệ thống có tag dùng chung được tạo trước, thường tra cứu hoặc tạo `Tag` qua `TagRepository` riêng để tránh trùng tên `unique` và tuyệt đối không gắn `CascadeType.REMOVE`.
 
-Nếu dùng PostgreSQL-specific behavior hoặc cần xác nhận constraint đúng database production, hãy chạy integration test với PostgreSQL/Testcontainers. Embedded database có thể khác về kiểu dữ liệu và hành vi constraint.
+## 8. Quy tắc chọn nhanh theo tình huống thực tế
 
-## 11. Lỗi thường gặp
+1. **`@OneToMany(mappedBy = ...)` không yêu cầu vị trí do người dùng tự sắp đặt:**
+   Dùng `List` (kèm `@OrderBy` nếu cần thứ tự đọc) hoặc `Set` (nếu cần ngữ nghĩa không trùng ở Java và đã cài `equals`/`hashCode` chuẩn).
+2. **`@OneToMany` / `@ManyToMany` / `@ElementCollection` cần lưu thứ tự kéo thả do người dùng định nghĩa:**
+   Dùng `List` kèm `@OrderColumn`, chấp nhận chi phí `UPDATE` vị trí khi thay đổi giữa danh sách.
+3. **`@ManyToMany` (bảng nối thuần hai khóa ngoại):**
+   Luôn ưu tiên `Set` (và khóa chính ghép `(a_id, b_id)` ở DB) để tránh Hibernate xóa sạch rồi chèn lại toàn bộ bảng nối khi xóa một liên kết.
+4. **Cần tra cứu nhanh theo khóa nghiệp vụ duy nhất trong phạm vi cha (cấu hình, từ điển, bản dịch, mã môn học):**
+   Dùng `Map<K, V>` khi số lượng phần tử thuộc cha ở mức vừa phải và khóa `K` ổn định, có `UNIQUE` constraint ở DB.
+5. **Collection có thể phình lên hàng nghìn/hàng triệu phần tử:**
+   Không tải cả `List`/`Set`/`Map` vào entity chỉ để thêm, đếm hoặc tìm 1 phần tử; giữ quan hệ `@ManyToOne` ở phía con (hoặc association entity) và dùng truy vấn repository có phân trang/lọc trực tiếp.
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
-|---|---|---|
-| Entity bắt buộc Department nhưng department null | Không gán association trước khi lưu | Tải Department và gán vào Employee |
-| Foreign key constraint violation | department_id tham chiếu ID không tồn tại | Kiểm tra ID, transaction và thứ tự lưu |
-| Cột department_id không được tạo đúng tên | @JoinColumn thiếu/sai name hoặc naming strategy khác dự kiến | Khai báo name rõ và kiểm tra migration/schema |
-| LazyInitializationException | Truy cập quan hệ lazy ngoài persistence context | Tải trong transaction, dùng fetch join/entity graph và DTO |
-| N+1 query | Truy cập quan hệ lazy trong vòng lặp | Chọn fetch plan phù hợp với use case |
-| Xóa Employee làm mất Department | Cascade REMOVE/ALL đặt không phù hợp | Bỏ cascade remove từ phía many-to-one |
-| Collection Department không phản ánh Employee mới | Chỉ cập nhật inverse side | Cập nhật owning side Employee.department |
-| JSON lặp vô hạn | Serialize quan hệ hai chiều trực tiếp | Trả DTO với cấu trúc rõ ràng |
-| Không thể tạo schema do FK | Entity/table/column mapping hoặc migration chưa đồng bộ | Kiểm tra tên bảng, join column và thứ tự migration |
+## 9. Lỗi thường gặp và checklist kiểm tra
 
-## 12. Checklist thiết kế @ManyToOne
+| Hiện tượng | Nguyên nhân gốc rễ | Cách xử lý |
+| --- | --- | --- |
+| Gỡ 1 tag trong `@ManyToMany` phát sinh `DELETE` toàn bộ bảng nối rồi `INSERT` lại | Dùng `List` (Bag) không có `@OrderColumn` | Đổi sang `Set` kèm `equals`/`hashCode` chuẩn và PK ghép ở DB |
+| `MultipleBagFetchException` lúc khởi động hoặc chạy query | `JOIN FETCH` từ 2 `List` (Bag) trở lên trong cùng query | Tách thành 2 query tuần tự trong cùng `@Transactional` hoặc dùng `@BatchSize` |
+| Hai entity mới (`id == null`) thêm vào `Set` bị mất một | `equals()` quên kiểm tra `id != null` | Thêm `getId() != null && Objects.equals(getId(), other.getId())` |
+| Entity biến mất khỏi `HashSet` sau `persist()`/`flush()` | `hashCode()` tính theo `@Id` tự sinh thay đổi sau insert | Dùng constant `hashCode()` theo effective class hoặc business key bất biến |
+| `equals()` giữa entity đã load và proxy `LAZY` trả `false` | Dùng `getClass() != o.getClass()` hoặc đọc trực tiếp `other.id` | Dùng effective class của `HibernateProxy` và gọi `getId()` |
+| Đổi tên enum/thuộc tính làm `@MapKey` khiến `.get(key)` không thấy | Key trong `Map` đang nạp ở RAM không tự di chuyển sang key mới | Giữ key bất biến hoặc gỡ entry cũ và put lại với key mới trong transaction |
 
-- [ ] Xác định entity phía nhiều và entity phía một.
-- [ ] Đặt `@ManyToOne` trên entity phía nhiều.
-- [ ] Đặt `@JoinColumn` để mô tả khóa ngoại ở bảng phía nhiều.
-- [ ] Chọn `optional` và `nullable` nhất quán với nghiệp vụ và schema.
-- [ ] Cân nhắc khai báo `fetch = FetchType.LAZY` và tải association theo use case.
-- [ ] Không cascade REMOVE từ child sang parent dùng chung.
-- [ ] Nếu quan hệ hai chiều, cập nhật owning side và đồng bộ hai phía bằng helper method.
-- [ ] Kiểm tra N+1, lazy loading và serialize entity.
-- [ ] Dùng DTO để kiểm soát dữ liệu trả về API.
-- [ ] Kiểm thử foreign key, nullability, fetch query và transaction.
+**Checklist trước khi chốt kiểu collection:**
 
-## Kết luận
-
-`@ManyToOne` mô tả quan hệ từ entity phía nhiều tới entity phía một; `@JoinColumn` chỉ ra cột khóa ngoại trong bảng entity sở hữu quan hệ. Trong mô hình hai chiều, thuộc tính `@ManyToOne` là owning side và quyết định giá trị foreign key được ghi xuống database.
-
-Thiết kế tốt bắt đầu từ việc đặt đúng khóa ngoại, chọn fetch strategy phù hợp, kiểm soát cascade và duy trì owning side. Hãy tải dữ liệu theo nhu cầu từng use case, dùng transaction và DTO hợp lý, đồng thời kiểm thử mapping với database phù hợp. Những nguyên tắc này giúp quan hệ entity rõ ràng, hiệu quả và ít lỗi khi ứng dụng phát triển.
+- [ ] Quan hệ có thực sự cần giữ trùng lặp hay chỉ là tập hợp duy nhất?
+- [ ] Nếu dùng `@ManyToMany`, đã ưu tiên `Set` và định nghĩa `PRIMARY KEY`/`UNIQUE` trên bảng nối chưa?
+- [ ] Nếu dùng `Set`, `equals()` và `hashCode()` đã an toàn với `id == null`, sau `flush()` và với `HibernateProxy` chưa?
+- [ ] Nếu dùng `List`, có `JOIN FETCH` nhiều bag cùng lúc gây `MultipleBagFetchException` không?
+- [ ] Nếu cần thứ tự, đã phân biệt rõ sắp theo thuộc tính (`@OrderBy`) với lưu vị trí người dùng (`@OrderColumn`) chưa?
+- [ ] Với collection lớn, đã tránh tải toàn bộ `List`/`Set`/`Map` cho thao tác đếm, tìm kiếm đơn lẻ hoặc phân trang chưa?

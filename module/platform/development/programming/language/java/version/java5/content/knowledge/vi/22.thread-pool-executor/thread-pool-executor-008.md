@@ -1,370 +1,531 @@
 # AbortPolicy, CallerRunsPolicy và các chính sách loại bỏ
 
-## 1. Khi không thể nhận thêm công việc
+## 1. Rejection xảy ra khi nào?
 
-Một `ThreadPoolExecutor` có thể không nhận được tác vụ mới khi:
+`ThreadPoolExecutor` quản lý số worker, hàng đợi công việc và vòng đời của thread pool. Khi một task được gửi qua `execute` hoặc `submit` nhưng executor không thể tiếp nhận task đó, nó gọi cơ chế **rejection** (từ chối tác vụ).
 
-- Các luồng đã đạt giới hạn và hàng đợi không còn chỗ theo cấu hình.
-- Executor đã bước vào quá trình shutdown nên không còn tiếp nhận việc mới.
+Hai nhóm tình huống thường dẫn đến rejection:
 
-Lúc đó executor gọi một `RejectedExecutionHandler`. Handler quyết định phản ứng: báo lỗi, chạy ngay ở nơi gửi hoặc loại bỏ công việc.
+- **Executor đã shutdown:** pool không nhận task mới sau khi bắt đầu đóng, kể cả khi queue còn chỗ hoặc worker đã rảnh.
+- **Pool đạt giới hạn tiếp nhận:** worker đã đến `maximumPoolSize`, work queue không thể nhận thêm task và executor không thể tạo thêm worker.
 
-Đây là **chính sách tiếp nhận khi không còn khả năng nhận bình thường**, không phải bộ xử lý lỗi trong thân tác vụ. Một phép tính đã được nhận rồi sau đó ném `IOException` là tình huống khác.
+Ví dụ, pool có hai worker và queue sức chứa hai task. Khi cả hai worker đều bận và queue đã đầy, task tiếp theo không có nơi để chạy hoặc chờ. Executor gọi `RejectedExecutionHandler` để áp dụng chính sách đã cấu hình.
 
-Lựa chọn handler ảnh hưởng đến hợp đồng mà bên gửi nhìn thấy. Không nên chọn chỉ vì muốn “không còn ngoại lệ” trên log.
+Rejection không nhất thiết có nghĩa task bị mất. Kết quả phụ thuộc handler:
 
-## 2. So sánh bốn chính sách dựng sẵn
+- Báo lỗi để caller quyết định.
+- Chạy task trên chính luồng gửi.
+- Bỏ task mới.
+- Loại một task đang chờ rồi thử tiếp nhận task mới.
+- Chuyển task sang một cơ chế lưu trữ hoặc điều phối khác do ứng dụng tự triển khai.
 
-| Chính sách | Khi bão hòa và executor vẫn mở | Khi executor đã shutdown |
-|---|---|---|
-| `AbortPolicy` | Ném `RejectedExecutionException` | Cũng ném ngoại lệ |
-| `CallerRunsPolicy` | Chạy tác vụ ngay trên luồng gọi execute | Bỏ tác vụ |
-| `DiscardPolicy` | Bỏ tác vụ mới âm thầm | Bỏ tác vụ |
-| `DiscardOldestPolicy` | Lấy bỏ phần tử đầu queue rồi thử nhận tác vụ mới lại | Bỏ tác vụ mới |
+**Chính sách từ chối là một phần của hợp đồng xử lý tải.** Chọn sai có thể gây mất công việc, tăng độ trễ, treo Future hoặc làm hệ thống tiếp tục nhận tải vượt khả năng.
 
-“Bỏ” không tự có nghĩa Future được đánh dấu hủy, và “chạy ở bên gửi” không tự có nghĩa mọi tài nguyên đã được giới hạn.
+## 2. RejectedExecutionHandler và bốn policy có sẵn
 
-Các handler cùng triển khai giao diện [RejectedExecutionHandler](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/RejectedExecutionHandler.html).
-
-## 3. AbortPolicy: báo thất bại tiếp nhận trực tiếp
-
-Ví dụ cấu hình:
+`ThreadPoolExecutor` nhận một đối tượng triển khai interface `RejectedExecutionHandler`:
 
 ```java
-ThreadPoolExecutor executor = new ThreadPoolExecutor(
-        2,
-        2,
-        0, TimeUnit.SECONDS,
-        new ArrayBlockingQueue<>(20),
-        new ThreadPoolExecutor.AbortPolicy());
-```
-
-Đây là đoạn khai báo minh họa; các lớp thuộc `java.util.concurrent`.
-
-Nếu không nhận thêm được:
-
-```java
-try {
-    executor.execute(task);
-} catch (RejectedExecutionException e) {
-    reportNotAccepted(task);
+public interface RejectedExecutionHandler {
+    void rejectedExecution(
+            Runnable task,
+            ThreadPoolExecutor executor
+    );
 }
 ```
 
-`task` và `reportNotAccepted` thuộc ứng dụng.
+Handler nhận hai thông tin:
 
-Chính sách này làm việc không tiếp nhận trở nên rõ ràng với bên gửi. Nó là handler mặc định của ThreadPoolExecutor nếu constructor không chỉ định handler khác.
+- `task` là công việc không được executor tiếp nhận theo đường xử lý bình thường.
+- `executor` là thread pool đang từ chối task, cho phép handler kiểm tra trạng thái hoặc queue nếu cần.
 
-### Abort không có nghĩa hủy mọi việc đang chạy
+Java cung cấp bốn policy chuẩn:
 
-Ngoại lệ ở lần gửi này không tự dừng các tác vụ đã được nhận trước đó. Nó chỉ báo về công việc đang bị từ chối.
+| Policy | Hành vi khi bị từ chối | Kết quả chính |
+| --- | --- | --- |
+| `AbortPolicy` | Ném `RejectedExecutionException` | Caller nhận lỗi ngay |
+| `CallerRunsPolicy` | Chạy task trên luồng gọi nếu pool chưa shutdown | Caller tự thực thi task, tạo backpressure |
+| `DiscardPolicy` | Bỏ task mới, không báo lỗi | Task có thể mất âm thầm |
+| `DiscardOldestPolicy` | Bỏ task ở đầu queue rồi thử gửi lại task mới nếu pool chưa shutdown | Thay task đang chờ bằng task mới |
 
-Cũng không nên bắt ngoại lệ rồi gửi lại vô hạn ngay lập tức. Nếu hệ thống đang bão hòa, retry không có giới hạn có thể làm tăng tải và tranh chấp.
+Nếu không truyền handler khác, `ThreadPoolExecutor` sử dụng `AbortPolicy` làm mặc định.
 
-Ứng dụng cần quyết định phản hồi phù hợp: từ chối yêu cầu, giảm tốc độ gửi, lưu công việc vào cơ chế bền vững đã thiết kế hoặc thử lại có giới hạn.
+Không có policy nào luôn đúng. Quyết định phụ thuộc task có được phép mất hay không, caller có thể chịu tải xử lý trực tiếp không, và ứng dụng cần phản hồi lỗi theo cách nào.
 
-Với `submit`, nếu đường thực thi gọi handler và handler ném ngoại lệ, lời gọi submit ném ngay; nó không trả về một Future thành công để bên gửi tiếp tục chờ.
+## 3. Khi nào ThreadPoolExecutor gọi handler?
 
-Hợp đồng nằm tại [AbortPolicy API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.AbortPolicy.html).
+Thuật toán `execute(command)` phối hợp core size, queue và maximum size. Mô hình khái quát:
 
-## 4. CallerRunsPolicy: chuyển công việc sang bên gửi
+```text
+Task mới đến
+    |
+    v
+Số worker < corePoolSize?
+    | Có
+    +------> Tạo worker chạy task
+    |
+    Không
+    v
+Thử đưa task vào work queue
+    |
+    +-- Thành công --> Task chờ worker xử lý
+    |
+    +-- Thất bại
+          |
+          v
+      Số worker < maximumPoolSize?
+          | Có
+          +------> Tạo worker chạy task
+          |
+          Không
+          v
+      RejectedExecutionHandler
+```
 
-Khi executor chưa shutdown, handler gọi `run()` của tác vụ ngay trên luồng đang gửi.
+Executor còn phải kiểm tra trạng thái shutdown và xử lý race condition giữa việc đưa task vào queue với việc đóng pool. Vì vậy, task có thể bị từ chối dù vừa có vẻ như queue đã nhận nó, nếu pool chuyển sang trạng thái shutdown trong lúc đó.
 
-Lợi ích có thể có: bên gửi phải bỏ thời gian tự làm việc nên khó tiếp tục đẩy công việc tới nhanh như trước. Cách phản hồi này có thể tạo áp lực ngược (backpressure) trong một số mô hình.
+Ba cấu hình queue dẫn đến thời điểm rejection khác nhau:
 
-Nhưng nó thay đổi điều mà nhiều nơi gọi ngầm giả định: tác vụ không còn chắc chắn chạy trên một luồng trong nhóm.
+| Work queue | Hành vi khi core worker bận | Điều kiện thường dẫn đến rejection |
+| --- | --- | --- |
+| `LinkedBlockingQueue` không giới hạn | Queue tiếp tục nhận task | Khó đạt ngưỡng queue đầy; có thể backlog tăng rất lớn |
+| `ArrayBlockingQueue(capacity)` | Queue nhận đến capacity | Queue đầy và worker đã đạt maximum |
+| `SynchronousQueue` | Không lưu task chờ; cần worker nhận trực tiếp hoặc tạo worker | Không thể chuyển giao và đã đạt maximum |
 
-### Lời gọi gửi có thể trở thành lời gọi chặn lâu
+Ngoài quá tải, task gửi sau khi `shutdown()` hoặc `shutdownNow()` cũng bị từ chối. Handler vì thế phải cân nhắc cả tình trạng đóng pool, không chỉ số lượng worker và queue.
 
-Giả sử luồng xử lý giao diện gọi `submit` một công việc nặng, tin rằng nó sẽ rời khỏi luồng giao diện. Khi pool đầy, CallerRunsPolicy có thể chạy công việc ngay ở đó, làm giao diện đứng.
+## 4. AbortPolicy: báo lỗi ngay cho caller
 
-Tình huống tương tự xảy ra nếu bên gửi là luồng xử lý sự kiện, luồng cần phản hồi nhanh hoặc đang giữ một khóa mà tác vụ cũng phụ thuộc.
-
-Nếu tác vụ đợi một tín hiệu chỉ có thể được gửi **sau khi submit trả về**, việc chuyển sang chạy đồng bộ có thể gây bế tắc. Phải kiểm tra phụ thuộc trước khi dùng chính sách này.
-
-### Maximum chỉ giới hạn luồng trong pool
-
-Nhiều bên gửi có thể đồng thời tự thực hiện các tác vụ bị từ chối. Những luồng ấy nằm ngoài số lượng worker của executor.
-
-Vì vậy, maximum bằng 8 không bảo đảm toàn ứng dụng chỉ có 8 lời gọi cùng chạm tới cơ sở dữ liệu nếu CallerRunsPolicy cho các bên gửi chạy thêm. Nếu cần giới hạn tài nguyên tuyệt đối, phải có cơ chế quản lý số truy cập phù hợp tại tài nguyên đó.
-
-### Sau shutdown thì không chạy ở bên gửi
-
-CallerRunsPolicy bỏ công việc khi executor đã shutdown. Không chọn nó với niềm tin “bằng cách nào cũng chắc chắn chạy”.
-
-Đây là khác biệt quan trọng giữa quá tải và đóng vòng đời. Xem [CallerRunsPolicy API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.CallerRunsPolicy.html).
-
-### execute và submit khác đường báo lỗi tác vụ
-
-Nếu một Runnable gửi qua `execute` được handler chạy trực tiếp và ném RuntimeException, ngoại lệ có thể đi ra trên luồng gửi.
-
-Nếu dùng `submit` tiêu chuẩn, Runnable mà handler nhận thường là một FutureTask bọc công việc. FutureTask ghi nhận lỗi để `get()` báo bằng ExecutionException; việc tự chạy trên bên gửi không làm mất cơ chế kết quả ấy.
-
-Không gộp lỗi thân công việc với ngoại lệ do chính sách từ chối.
-
-## 5. DiscardPolicy: bỏ tác vụ mới mà không báo trực tiếp
-
-DiscardPolicy không làm gì khi handler được gọi; kết quả là công việc bị từ chối không được chạy bởi đường này.
-
-Nó có thể phù hợp với những công việc mà việc mất một lần xử lý đã được cho phép rõ trong thiết kế, chẳng hạn một tín hiệu không thiết yếu có thể bỏ. Nhưng “không thiết yếu” phải là hợp đồng nghiệp vụ, không phải suy đoán vì muốn tránh lỗi.
-
-### Vấn đề với Future
-
-Nếu submit tạo FutureTask, handler âm thầm bỏ nó rồi trở về, submit vẫn có thể trả Future cho nơi gọi. Future đó chưa được chạy và cũng chưa được hủy.
-
-Bên gọi dùng `future.get()` có thể chờ mãi. Không thể kết luận “submit không ném ngoại lệ nên tác vụ chắc chắn sẽ thực hiện”.
-
-Nếu thiết kế thật sự cho phép bỏ việc, cần quy định cách báo trạng thái, số liệu quan sát hoặc hủy đối tượng kết quả phù hợp. DiscardPolicy dựng sẵn không cung cấp những phần ấy.
-
-Hợp đồng hành vi tối thiểu tại [DiscardPolicy API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.DiscardPolicy.html).
-
-## 6. DiscardOldestPolicy: bỏ đầu hàng đợi, thử lại việc mới
-
-Khi executor vẫn mở, chính sách này:
-
-1. Lấy bỏ phần tử ở đầu work queue nếu có.
-2. Thử gọi lại execute cho công việc mới.
-
-Với queue FIFO thông thường, phần tử đầu thường là việc chờ lâu nhất. Nhưng tên “oldest” không có nghĩa nó chọn công việc đang chạy lâu nhất hoặc dùng dấu thời gian để tìm trên toàn hệ thống.
-
-Nó không ngắt tác vụ đang chạy để nhường chỗ.
-
-### Công việc đã được nhận có thể bị loại bỏ
-
-Bên gửi của một công việc trước đó có thể đã nhận Future và tin rằng đang đợi kết quả. Khi một công việc mới tới, handler có thể lấy FutureTask của công việc trước ra khỏi queue mà không tự hủy nó.
-
-Future cũ có thể tiếp tục chưa hoàn tất, dù công việc không còn chờ trong executor.
-
-### Phải đọc thứ tự của queue
-
-Nếu queue có thứ tự ưu tiên thay vì FIFO, đầu queue có thể là việc ưu tiên cao nhất, không phải việc gửi lâu nhất. Ghép chính sách theo tên gọi mà không xem queue có thể loại bỏ sai công việc quan trọng.
-
-Không xem việc “bỏ đầu rồi retry” như bảo đảm tác vụ mới luôn được nhận: trạng thái có thể đổi đồng thời và lần thử lại cũng có thể thất bại.
-
-Với queue không có phần tử chờ để bỏ, như SynchronousQueue, không được giả định thao tác bỏ sẽ tạo ra chỗ cho lần thử lại. Chính sách này phải được đánh giá cùng loại queue.
-
-Các lưu ý được mô tả tại [DiscardOldestPolicy API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.DiscardOldestPolicy.html).
-
-## 7. Thí nghiệm Java 17+: quan sát cả bốn chính sách
-
-Mỗi lần thử có:
-
-- Một worker duy nhất bị giữ ở chốt.
-- Một Future nằm trong queue một chỗ.
-- Một lời gọi submit tiếp theo buộc phải đi qua handler.
-
-Chương trình cố ý quan sát Future của việc bị bỏ, rồi hủy các Future còn dang dở khi kết thúc để không để bên chờ mắc kẹt.
-
-Lưu thành **`RejectionPoliciesDemo.java`**:
+`AbortPolicy` là handler mặc định. Khi bị từ chối, nó ném `RejectedExecutionException`:
 
 ```java
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.RejectedExecutionHandler;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 
-public class RejectionPoliciesDemo {
-    public static void main(String[] args) throws Exception {
-        demonstrate("AbortPolicy",
-                new ThreadPoolExecutor.AbortPolicy());
-        demonstrate("CallerRunsPolicy",
-                new ThreadPoolExecutor.CallerRunsPolicy());
-        demonstrate("DiscardPolicy",
-                new ThreadPoolExecutor.DiscardPolicy());
-        demonstrate("DiscardOldestPolicy",
-                new ThreadPoolExecutor.DiscardOldestPolicy());
-    }
-
-    private static void demonstrate(
-            String name, RejectedExecutionHandler handler)
-            throws Exception {
-        CountDownLatch release = new CountDownLatch(1);
+public class AbortPolicyDemo {
+    public static void main(String[] args) {
         ThreadPoolExecutor executor = new ThreadPoolExecutor(
                 1,
                 1,
-                0, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(1),
-                handler);
-
-        Future<?> queued = null;
-        Future<Boolean> newest = null;
-        Thread caller = Thread.currentThread();
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(1),
+                new ThreadPoolExecutor.AbortPolicy()
+        );
 
         try {
-            executor.execute(() -> {
-                try {
-                    release.await();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            });
-
-            queued = executor.submit(() -> {
-                // Occupies the only queue slot.
-            });
-
-            try {
-                newest = executor.submit(
-                        () -> Thread.currentThread() == caller);
-
-                if (handler instanceof
-                        ThreadPoolExecutor.CallerRunsPolicy) {
-                    System.out.println(
-                            name + ": ran on caller="
-                            + newest.get(5, TimeUnit.SECONDS));
-                } else if (handler instanceof
-                        ThreadPoolExecutor.DiscardPolicy) {
-                    System.out.println(
-                            name + ": dropped future done="
-                            + newest.isDone());
-                } else if (handler instanceof
-                        ThreadPoolExecutor.DiscardOldestPolicy) {
-                    System.out.println(
-                            name + ": removed future done="
-                            + queued.isDone());
-
-                    release.countDown();
-                    boolean ranOnCaller =
-                            newest.get(5, TimeUnit.SECONDS);
-                    System.out.println(
-                            name + ": replacement ran="
-                            + !ranOnCaller);
-                }
-            } catch (RejectedExecutionException e) {
-                System.out.println(name + ": submit rejected");
-            }
-        } finally {
-            if (queued != null && !queued.isDone()) {
-                queued.cancel(false);
-            }
-            if (newest != null && !newest.isDone()) {
-                newest.cancel(false);
-            }
-
-            release.countDown();
-            executor.shutdown();
-            try {
-                if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                    executor.shutdownNow();
-                    if (!executor.awaitTermination(
-                            5, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException(
-                                "Executor did not terminate");
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Thread.sleep(1000);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
                     }
                 }
-            } catch (InterruptedException e) {
-                executor.shutdownNow();
-                Thread.currentThread().interrupt();
-                throw e;
-            }
+            });
+
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    System.out.println("Task đang chờ");
+                }
+            });
+
+            // Worker bận và queue đã đầy; task tiếp theo bị từ chối.
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    System.out.println("Task bị từ chối");
+                }
+            });
+        } catch (RejectedExecutionException ex) {
+            System.out.println("Không thể nhận task: " + ex.getMessage());
+        } finally {
+            executor.shutdownNow();
         }
     }
 }
 ```
 
-Biên dịch và chạy:
+Ví dụ dùng một worker và queue chứa một task. Trong điều kiện task đầu vẫn đang chạy, task thứ hai nằm trong queue, task thứ ba bị từ chối. Thời gian sleep chỉ giúp minh họa trạng thái bận; khi kiểm thử thực tế nên điều phối bằng latch thay vì phụ thuộc timing.
 
-```shell
-javac --release 17 RejectionPoliciesDemo.java
-java RejectionPoliciesDemo
+Ưu điểm:
+
+- Caller biết rõ task không được nhận.
+- Không âm thầm mất công việc.
+- Caller có thể trả lỗi, retry có giới hạn, ghi nhận sự kiện hoặc chuyển sang một hàng đợi bền vững.
+- Dễ phát hiện quá tải qua exception và metric.
+
+Nhược điểm là caller phải xử lý `RejectedExecutionException`. Nếu không bắt hoặc chuyển đổi lỗi đúng tầng, quá tải có thể lan thành lỗi request. Tuy nhiên, với task quan trọng, báo lỗi rõ ràng thường an toàn hơn việc âm thầm bỏ công việc.
+
+### 4.1. Phân biệt rejection với lỗi bên trong task
+
+`RejectedExecutionException` xảy ra tại thời điểm executor không nhận task. Nó khác với exception do `Runnable.run()` hoặc `Callable.call()` ném ra sau khi task đã được tiếp nhận.
+
+Với `submit(Callable)`, exception bên trong task thường được lưu trong `Future` và xuất hiện dưới dạng `ExecutionException` khi gọi `get()`. Còn khi `AbortPolicy` từ chối task, `submit` ném `RejectedExecutionException` ngay tại caller và không trả về Future hợp lệ cho lần gửi đó.
+
+## 5. CallerRunsPolicy: caller tự chạy task
+
+`CallerRunsPolicy` chạy task bị từ chối trực tiếp trên luồng đã gọi `execute` hoặc `submit`, miễn là executor chưa shutdown.
+
+```java
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<Runnable>(1),
+        new ThreadPoolExecutor.CallerRunsPolicy()
+);
+
+executor.execute(new Runnable() {
+    @Override
+    public void run() {
+        System.out.println(
+                "Task chạy trên: " + Thread.currentThread().getName()
+        );
+    }
+});
 ```
 
-Stdout chính xác:
+Đoạn trên chỉ thể hiện cách cấu hình; để quan sát rejection, cần làm worker bận và queue đầy trước khi gửi task tiếp theo.
 
-```text
-AbortPolicy: submit rejected
-CallerRunsPolicy: ran on caller=true
-DiscardPolicy: dropped future done=false
-DiscardOldestPolicy: removed future done=false
-DiscardOldestPolicy: replacement ran=true
+Khi xảy ra rejection do quá tải, caller phải tự thực hiện task thay vì tiếp tục gửi thật nhanh. Đây là một dạng **backpressure** (áp lực ngược): tốc độ gửi có thể tự giảm vì luồng gửi phải tiêu tốn thời gian xử lý công việc.
+
+Ưu điểm:
+
+- Không bỏ task chỉ vì pool đang đầy.
+- Không tạo thêm worker vượt maximum.
+- Có thể làm chậm producer, giúp hệ thống điều tiết tải.
+- Với task ngắn và caller có thể thực thi an toàn, đây là cách đơn giản để xử lý quá tải.
+
+Nhược điểm:
+
+- Luồng gửi có thể bị block lâu, làm tăng latency của request.
+- Task chạy trong ngữ cảnh caller, không còn bảo đảm chỉ chạy trên worker của pool.
+- Nếu caller là event loop, UI thread hoặc luồng phục vụ request nhạy độ trễ, chạy task nặng có thể làm nghẽn toàn bộ luồng.
+- Task có thể chạy khi caller đang giữ lock hoặc transaction; điều đó có thể gây reentrancy, lock contention hoặc deadlock tùy thiết kế.
+- Khi executor đã shutdown, `CallerRunsPolicy` không chạy task; nó bỏ qua task.
+
+### 5.1. CallerRunsPolicy không phải cam kết task luôn chạy
+
+Hành vi của policy có điều kiện: nếu executor chưa shutdown thì gọi `task.run()` trên caller; nếu executor đã shutdown thì không thực hiện task.
+
+Do đó, nếu task được gửi đúng lúc ứng dụng đóng pool, policy này vẫn có thể bỏ task. Không dùng CallerRuns như một bảo đảm bền vững cho công việc quan trọng trong giai đoạn shutdown.
+
+## 6. DiscardPolicy: bỏ task mới
+
+`DiscardPolicy` bỏ task bị từ chối mà không ném exception và không chạy task:
+
+```java
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        2,
+        2,
+        0L,
+        TimeUnit.SECONDS,
+        new ArrayBlockingQueue<Runnable>(10),
+        new ThreadPoolExecutor.DiscardPolicy()
+);
 ```
 
-### Giải thích đầu ra
+Khi queue đầy và worker đã đạt maximum, task mới bị bỏ. Khi executor đã shutdown, task gửi thêm cũng bị bỏ.
 
-Vì worker chưa được mở chốt nên nó không thể lấy phần tử đã xếp hàng. Lần submit thứ ba chắc chắn không còn chỗ và không thể thêm worker.
+Chính sách này chỉ phù hợp nếu nghiệp vụ **chấp nhận mất task**. Ví dụ có thể là một số phép đo telemetry tần suất cao mà dữ liệu mới hơn có giá trị hơn và hệ thống đã có metric đếm số bản ghi bỏ.
 
-- AbortPolicy báo lỗi ngay tại submit.
-- CallerRunsPolicy thực thi ngay trên luồng gửi, nên phép so sánh danh tính luồng là true.
-- DiscardPolicy bỏ FutureTask mới; Future trả về chưa hoàn tất.
-- DiscardOldestPolicy bỏ FutureTask cũ trong queue, nhận FutureTask mới; Future cũ vẫn chưa hoàn tất.
-- Sau khi mở chốt, worker thực hiện công việc mới của DiscardOldestPolicy, nên nó chạy ngoài luồng gửi.
+Không phù hợp với:
 
-Không có dòng nào cần sleep để đoán executor đã đầy. Các timeout dùng để báo lỗi nếu việc chờ không tiến triển. `main` khai báo `throws Exception` để tập trung vào hành vi chính sách; ứng dụng thực cần phản hồi các lỗi không mong đợi theo ngữ cảnh.
+- Thanh toán hoặc ghi nhận giao dịch.
+- Gửi email/notification bắt buộc.
+- Ghi dữ liệu cần kiểm toán.
+- Tác vụ cập nhật trạng thái mà bỏ sót sẽ làm sai kết quả nghiệp vụ.
+- Công việc mà caller cần xác nhận đã được tiếp nhận.
 
-Đây là chương trình so sánh hành vi, không phải mẫu chọn discard cho công việc cần kết quả.
+### 6.1. Rủi ro lớn khi kết hợp DiscardPolicy với submit
 
-## 8. Thông báo mất công việc là một phần của hợp đồng
+`submit` thường bọc task trong một `FutureTask` rồi gửi wrapper đó qua `execute`. Nếu `DiscardPolicy` âm thầm bỏ wrapper, caller có thể đã nhận được một `Future` nhưng Future đó **không bao giờ hoàn tất**.
 
-Nếu mọi công việc đều phải có trạng thái cuối cùng, cần trả lời được:
+```java
+Future<Integer> future = executor.submit(new Callable<Integer>() {
+    @Override
+    public Integer call() {
+        return 42;
+    }
+});
 
-- Bên gửi biết yêu cầu không được nhận bằng cách nào?
-- Công việc đã xếp hàng nhưng sau đó bị bỏ được thông báo ra sao?
-- Future phải kết thúc bằng lỗi, hủy hay một kiểu kết quả nghiệp vụ?
-- Có cần lưu lại công việc trước khi xác nhận đã tiếp nhận không?
-- Công việc bỏ được đếm và giám sát ở đâu?
+// Nếu FutureTask bị DiscardPolicy bỏ đi,
+// future.get() có thể chờ mãi vì task chưa chạy và Future chưa được complete.
+```
 
-Chỉ thêm log trong handler chưa chắc giải quyết yêu cầu của nơi đang đợi Future. Nó có thể cần một trạng thái kết thúc lập trình được, không chỉ một dòng log mà không ai đọc.
+Điều này nguy hiểm hơn việc chỉ mất kết quả: mã gọi có thể block vô hạn ở `get()` vì Future vẫn ở trạng thái chưa hoàn tất. Nếu dùng chính sách bỏ task với `submit`, cần một cơ chế bổ sung để hoàn tất Future, báo lỗi hoặc ghi nhận trạng thái bị loại bỏ.
 
-Ngược lại, hủy một Future không tự gửi phản hồi nghiệp vụ cho mọi bên quan tâm. Cần thiết kế đường phản hồi từ lúc tiếp nhận.
+## 7. DiscardOldestPolicy: bỏ phần tử đầu queue rồi thử lại
 
-## 9. Khi cần handler tùy biến
+`DiscardOldestPolicy` khi executor chưa shutdown sẽ lấy phần tử ở đầu work queue bằng `poll()`, sau đó thử gửi lại task mới:
 
-Có thể cài `RejectedExecutionHandler` riêng, nhưng phải giữ tính đúng của vòng đời và đối tượng tác vụ.
+```java
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<Runnable>(1),
+        new ThreadPoolExecutor.DiscardOldestPolicy()
+);
+```
 
-Các trách nhiệm thường cần xem xét:
+Giả sử:
 
-1. Phân biệt executor đã đóng với bão hòa tạm thời.
-2. Ghi nhận hoặc báo việc không được nhận.
-3. Giải quyết Future nếu chính sách bỏ công việc và đối tượng phù hợp.
-4. Không retry đệ quy hoặc chờ vô hạn thiếu kiểm soát.
-5. Không giả định mọi Runnable chính là lớp nghiệp vụ ban đầu.
+1. Worker đang chạy task A.
+2. Queue chứa task B.
+3. Task C đến khi queue đã đầy.
+4. Policy loại B khỏi đầu queue.
+5. Policy thử gửi lại C; C có thể được đưa vào queue.
 
-Ví dụ CompletionService hoặc một executor tùy biến có thể bọc công việc; `Runnable` tới handler không nhất thiết là đối tượng Future mà người dùng đang giữ. Không ép kiểu hoặc hủy máy móc nếu chưa hiểu đường bọc.
+Kết quả: task mới C được giữ lại, task cũ B đang chờ bị bỏ. Task A vẫn tiếp tục chạy.
 
-Không tự dùng `executor.getQueue().put(task)` như một cách “không bao giờ mất việc” mà chưa phân tích shutdown, công việc phụ thuộc nhau và nguy cơ luồng trong nhóm cùng chờ một queue đầy. Việc này có thể bỏ qua quy trình tiếp nhận hoặc gây bế tắc.
+Điểm cần phân biệt: policy này **không dừng task đang chạy lâu nhất**. Nó loại phần tử ở đầu work queue, tức một task chưa bắt đầu trong queue theo cách queue định nghĩa head.
 
-Nếu yêu cầu là lưu công việc sống qua lần khởi động lại, một queue trong bộ nhớ của ThreadPoolExecutor không đủ để cung cấp cam kết lưu bền.
+### 7.1. “Oldest” phụ thuộc thứ tự của queue
 
-## 10. Chọn chính sách theo công việc, không chỉ theo lỗi trên log
+Với queue FIFO như `ArrayBlockingQueue`, head thường là task chờ lâu nhất. Nhưng `ThreadPoolExecutor` chấp nhận nhiều loại `BlockingQueue`; `poll()` luôn lấy **head theo quy tắc của queue**, không có khái niệm timestamp chung do executor quản lý.
 
-| Nhu cầu | Hướng cân nhắc |
-|---|---|
-| Bên gửi cần biết ngay việc chưa được nhận | AbortPolicy và đường xử lý từ chối rõ |
-| Bên gửi có thể tự chạy việc, chấp nhận bị chậm và không có phụ thuộc nguy hiểm | Xem xét CallerRunsPolicy |
-| Cho phép mất tác vụ mới một cách có chủ đích | DiscardPolicy chỉ khi hợp đồng cho phép và có quan sát phù hợp |
-| Muốn ưu tiên việc mới, chấp nhận bỏ việc đang chờ theo thứ tự queue | Đánh giá kỹ DiscardOldestPolicy và trạng thái của công việc bị bỏ |
-| Cần mọi việc có kết quả hoặc lưu bền | Thiết kế thêm hợp đồng tiếp nhận, trạng thái và lưu trữ phù hợp |
+Ví dụ nếu dùng queue ưu tiên như `PriorityBlockingQueue`, head có thể là task có độ ưu tiên cao nhất theo comparator, chứ không phải task được gửi sớm nhất. Vì vậy, tên `DiscardOldestPolicy` không bảo đảm loại đúng task cũ nhất theo thời gian trong mọi loại queue.
 
-Không có handler nào tự tăng năng lực của cơ sở dữ liệu hoặc dịch vụ bên ngoài. Nếu đầu vào cao hơn khả năng xử lý trong thời gian dài, phải giảm tải, giới hạn tiếp nhận, thay đổi công việc hoặc tăng năng lực thực.
+### 7.2. Rủi ro với queue không có phần tử chờ
 
-Retry là công việc mới đối với hệ thống; phải có ngân sách và tính tới khả năng tạo tác động lặp. Không khôi phục tải bằng cách gửi lại vô hạn từ mọi bên gọi.
+Với `SynchronousQueue`, queue không lưu task chờ; `poll()` thường không lấy được phần tử. Nếu pool vẫn từ chối task và policy tiếp tục gọi lại `execute`, có thể xảy ra chuỗi rejection lặp hoặc đệ quy sâu. Không dùng `DiscardOldestPolicy` một cách máy móc với direct-handoff queue; hãy chọn handler phù hợp hoặc tự thiết kế policy có giới hạn thử lại.
 
-## 11. Các lỗi thường gặp
+### 7.3. Future của task cũ bị bỏ cũng có thể treo
 
-- Cho rằng handler chỉ được gọi khi queue đầy, quên trường hợp shutdown.
-- Chọn CallerRunsPolicy rồi giả định submit luôn trở về nhanh.
-- Xem maximumPoolSize như giới hạn tổng xử lý của cả ứng dụng khi bên gửi cũng chạy việc.
-- Gọi get không thời hạn trên Future có thể đã bị discard.
-- Hiểu DiscardOldestPolicy là hủy tác vụ đang chạy lâu nhất.
-- Ghép chính sách bỏ đầu queue với queue ưu tiên mà không xét thứ tự.
-- Đo tỷ lệ thành công chỉ bằng số lần submit không ném lỗi.
-- Bắt RejectedExecutionException rồi bỏ qua yêu cầu mà không phản hồi.
+Nếu task B được gửi bằng `submit`, queue có thể đang giữ `FutureTask` của B. Khi `DiscardOldestPolicy` gọi `poll()` và loại wrapper đó, Future của B có thể không được complete hoặc cancel. Caller giữ Future B và gọi `get()` có thể chờ vô hạn.
 
-Số liệu nên phân biệt **đã tiếp nhận, bị từ chối, bị loại khỏi queue, bắt đầu chạy, hoàn tất thành công và thất bại**. Một con số “submitted” duy nhất không đủ để biết hệ thống có mất công việc hay không.
+Vì thế, policy này cần được dùng rất thận trọng nếu task có Future mà caller mong đợi kết quả hoặc trạng thái kết thúc rõ ràng.
 
-## 12. Tự kiểm tra
+## 8. So sánh bốn policy theo ngữ nghĩa ứng dụng
 
-1. AbortPolicy có hủy các tác vụ đang chạy trước đó không?
-2. Sau shutdown, CallerRunsPolicy có còn chạy mọi công việc mới trên bên gửi không?
-3. Vì sao DiscardPolicy có thể làm Future.get chờ vô hạn?
-4. DiscardOldestPolicy có tự đánh dấu Future của phần tử bị lấy khỏi queue là cancelled không?
-5. Nếu queue sắp xếp theo ưu tiên, “đầu queue” có chắc là việc gửi lâu nhất không?
-6. Khi dùng CallerRunsPolicy, pool maximum bằng 4 có giới hạn cả bốn bên gửi cùng tự chạy thêm việc không?
+| Tiêu chí | AbortPolicy | CallerRunsPolicy | DiscardPolicy | DiscardOldestPolicy |
+| --- | --- | --- | --- | --- |
+| Task mới bị từ chối | Báo exception | Caller chạy task | Bỏ task mới | Bỏ head queue rồi thử task mới |
+| Caller nhận tín hiệu lỗi rõ ràng | Có | Không khi pool còn hoạt động | Không | Không |
+| Tạo backpressure | Qua exception nếu caller điều tiết | Có, bằng việc caller chạy task | Không | Không trực tiếp |
+| Có thể làm mất task | Không tự bỏ task | Có thể bỏ khi shutdown | Có | Có, task ở queue bị loại |
+| Nguy cơ Future không hoàn tất | Không nếu rejection được báo ra caller | Có thể khi shutdown | Có | Có với task bị loại khỏi queue |
+| Phù hợp task quan trọng | Có, nếu caller xử lý rejection | Có điều kiện, cần kiểm soát caller | Không | Thường không |
+| Phù hợp task có thể bỏ | Có thể nhưng tạo exception | Có thể nếu caller chạy được | Có | Có điều kiện và hiểu thứ tự queue |
 
-**Gợi ý:** (1) Không. (2) Không, nó bỏ việc. (3) FutureTask không được chạy hoặc hủy. (4) Không. (5) Không. (6) Không; các bên gửi nằm ngoài số worker của nhóm.
+Không nên đánh giá policy chỉ dựa trên việc có ném exception hay không. Cần hỏi thêm:
 
-Chính sách từ chối phải làm rõ **ai chạy hoặc bỏ công việc, bên gửi biết gì, và đối tượng kết quả có được giải quyết hay không**.
+- Task có được phép mất không?
+- Caller có thể chạy task mà không vi phạm latency hoặc thread-affinity không?
+- Future có phải luôn đi đến trạng thái hoàn tất không?
+- Khi shutdown, task mới và task đang chờ được xử lý ra sao?
+- Có cần lưu task bền vững để retry sau khi process khởi động lại không?
+
+## 9. Viết RejectedExecutionHandler tùy chỉnh
+
+Khi bốn policy chuẩn không đáp ứng hợp đồng nghiệp vụ, có thể triển khai `RejectedExecutionHandler` riêng. Ví dụ handler ghi metric rồi báo lỗi:
+
+```java
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicLong;
+
+final class CountingAbortPolicy implements RejectedExecutionHandler {
+    private final AtomicLong rejectedCount = new AtomicLong();
+
+    @Override
+    public void rejectedExecution(
+            Runnable task,
+            ThreadPoolExecutor executor) {
+        rejectedCount.incrementAndGet();
+
+        throw new RejectedExecutionException(
+                "Task rejected; poolShutdown=" + executor.isShutdown()
+                + ", queueSize=" + executor.getQueue().size()
+        );
+    }
+
+    public long getRejectedCount() {
+        return rejectedCount.get();
+    }
+}
+```
+
+Ví dụ này giữ ngữ nghĩa fail-fast của `AbortPolicy` và bổ sung bộ đếm. Trong production, nên đưa metric vào hệ thống giám sát và tránh tạo log quá nhiều khi pool bị quá tải liên tục.
+
+Một handler tùy chỉnh có thể:
+
+- Tăng counter và phát metric.
+- Ghi task vào một hàng đợi bền vững hoặc broker ngoài.
+- Trả lỗi nghiệp vụ rõ ràng cho caller.
+- Áp dụng retry có giới hạn và backoff.
+- Chuyển task sang một executor khác đã được thiết kế để nhận tải dự phòng.
+
+Cần tránh:
+
+- **Retry vô hạn** bằng cách gọi lại `executor.execute(task)` trong handler mà không thay đổi điều kiện tiếp nhận.
+- Chặn vô thời hạn bên trong handler, làm luồng submit bị treo.
+- Ném exception không phù hợp hoặc nuốt lỗi khiến caller hiểu nhầm task đã được nhận.
+- Ghi dữ liệu vào một nơi không bền vững rồi tuyên bố task đã được bảo đảm.
+- Gọi handler trên luồng đang giữ lock mà handler lại chờ tài nguyên do luồng khác cần lock đó.
+
+Handler phải có hợp đồng rõ: task đã được chạy, được lưu bền vững, được chuyển giao, hay bị từ chối để caller xử lý.
+
+## 10. submit, Future và chính sách từ chối
+
+Sự khác nhau giữa `execute` và `submit` trở nên đặc biệt quan trọng với policy âm thầm bỏ task.
+
+| Cách gửi | Đối tượng executor nhận | Khi AbortPolicy từ chối | Khi DiscardPolicy bỏ task |
+| --- | --- | --- | --- |
+| `execute(runnable)` | Runnable gốc | Caller nhận `RejectedExecutionException` | Không có tín hiệu nếu handler không tự báo |
+| `submit(runnable)` | FutureTask bọc Runnable | Caller nhận `RejectedExecutionException` ngay khi gửi | Future có thể không hoàn tất |
+| `submit(callable)` | FutureTask bọc Callable | Caller nhận `RejectedExecutionException` ngay khi gửi | Future có thể không hoàn tất |
+
+Khi `submit` thành công, Future cho phép quan sát kết quả và lỗi của task. Nhưng một handler trả về bình thường sau khi bỏ task khiến caller không thể suy ra task đã chạy chỉ từ việc `submit` không ném exception.
+
+Điều này tạo ra một nguyên tắc thiết kế quan trọng:
+
+**Nếu dùng Future, mọi đường đi của task phải có trạng thái kết thúc rõ ràng** — thành công, thất bại hoặc bị hủy. Handler không nên âm thầm loại FutureTask mà không complete/cancel nó hoặc thông báo cho caller.
+
+Với `DiscardOldestPolicy`, không chỉ task mới mà Future của task cũ bị loại khỏi queue cũng có thể bị treo. Hãy tránh policy loại bỏ nếu hệ thống cần theo dõi kết quả riêng cho từng lần submit.
+
+## 11. Rejection trong quá trình shutdown
+
+Rejection không chỉ xuất hiện khi pool đầy. Sau khi gọi `shutdown()`, executor không nhận task mới nữa. Các task đã nhận trước đó vẫn được xử lý theo chính sách shutdown thông thường.
+
+Hành vi của policy khi pool shutdown:
+
+| Policy | Hành vi khi executor đã shutdown |
+| --- | --- |
+| AbortPolicy | Ném `RejectedExecutionException` |
+| CallerRunsPolicy | Không chạy task |
+| DiscardPolicy | Bỏ task |
+| DiscardOldestPolicy | Không loại queue và không gửi lại task |
+
+Vì vậy, CallerRuns không phải fallback cho mọi tình huống. Nếu pool đã đóng, nó không thực hiện task trên caller.
+
+Ngoài ra, `shutdownNow()` yêu cầu dừng và trả về danh sách task đang chờ chưa bắt đầu. Các task được trả về không tự động có kết quả thành công; nếu chúng là FutureTask, bên quản lý có thể cần hủy hoặc đánh dấu trạng thái theo hợp đồng ứng dụng.
+
+Nên xác định rõ trình tự shutdown:
+
+1. Ngừng nhận request hoặc công việc mới ở tầng ứng dụng.
+2. Gọi `shutdown()` để executor ngừng nhận task mới.
+3. Chờ các task đã nhận hoàn tất trong thời hạn.
+4. Nếu quá hạn, gọi `shutdownNow()` theo chính sách dừng.
+5. Xử lý task bị từ chối trong giai đoạn đóng và task bị trả về từ queue.
+
+## 12. Chọn policy theo mức độ quan trọng của task
+
+Một hướng dẫn thực tế:
+
+| Loại task | Hướng lựa chọn | Lý do |
+| --- | --- | --- |
+| Giao dịch hoặc cập nhật dữ liệu không được mất | AbortPolicy + xử lý lỗi/retry bền vững | Caller biết không được tiếp nhận |
+| Request có thể chịu thêm latency và task an toàn khi chạy trên caller | CallerRunsPolicy | Tạo backpressure tự nhiên |
+| Telemetry có thể mất theo chính sách đã công bố | DiscardPolicy + metric dropped | Tránh làm nghẽn luồng chính |
+| Task mới thay thế task cũ đang chờ và có quy tắc ưu tiên rõ | Cân nhắc DiscardOldestPolicy hoặc handler chuyên biệt | Giữ task mới, nhưng cần hiểu head queue |
+| Công việc phải được bảo đảm xử lý sau khi process restart | Durable queue/broker hoặc lưu trạng thái trước khi submit | In-memory rejection handler không bảo đảm bền vững |
+
+Một số tình huống cụ thể:
+
+- **Gửi email xác nhận đơn hàng:** không âm thầm bỏ; nên báo lỗi hoặc chuyển vào hàng đợi bền vững có retry.
+- **Làm mới cache theo khóa:** có thể bỏ một lần cập nhật cũ nếu task mới hơn thay thế hoàn toàn, nhưng cần coalesce theo khóa thay vì loại tùy ý head queue.
+- **Thu thập metric tần suất cao:** có thể chấp nhận drop một phần dữ liệu nếu có counter đo số lần bỏ và không dùng metric đó làm nguồn dữ liệu nghiệp vụ.
+- **API server nhận request:** CallerRuns có thể khiến request thread thực hiện công việc nặng, làm tăng latency và giảm khả năng nhận request khác. Phải đo tải và cân nhắc trả lỗi quá tải thay vì chạy task trên caller.
+
+## 13. Backpressure không chỉ là CallerRunsPolicy
+
+Backpressure là cách điều tiết producer khi consumer hoặc worker không xử lý kịp. CallerRuns là một cách đơn giản nhưng không phải cách duy nhất.
+
+Các lựa chọn khác:
+
+- **Bounded queue:** giới hạn số task chờ, làm quá tải lộ ra sớm.
+- **Semaphore:** giới hạn số thao tác đồng thời trước khi gửi vào executor.
+- **Admission control:** từ chối request ở tầng API trước khi tạo task.
+- **Rate limiting:** giới hạn tốc độ gửi theo thời gian.
+- **Durable broker:** lưu task để xử lý sau, kết hợp retry và dead-letter policy.
+- **Load shedding:** chủ động bỏ loại công việc ít quan trọng khi hệ thống quá tải.
+
+Ví dụ dùng Semaphore để giới hạn số công việc đang được chấp nhận:
+
+```java
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+
+final class LimitedSubmitter {
+    private final Executor executor;
+    private final Semaphore permits;
+
+    LimitedSubmitter(Executor executor, int maxInFlight) {
+        this.executor = executor;
+        this.permits = new Semaphore(maxInFlight);
+    }
+
+    public void submit(final Runnable task) {
+        if (!permits.tryAcquire()) {
+            throw new RejectedExecutionException("Too many in-flight tasks");
+        }
+
+        try {
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        task.run();
+                    } finally {
+                        permits.release();
+                    }
+                }
+            });
+        } catch (RuntimeException ex) {
+            permits.release();
+            throw ex;
+        }
+    }
+}
+```
+
+Đây là ví dụ tối giản cho task gửi bằng `execute`. Nó nhả permit khi task kết thúc hoặc khi executor ném lỗi đồng bộ lúc gửi. Nếu mở rộng sang `submit`, phải thiết kế cả trạng thái Future, hủy task và các đường task bị loại bỏ để không giữ permit hoặc Future mãi mãi.
+
+## 14. Những lỗi thường gặp
+
+| Sai lầm | Hậu quả | Cách khắc phục |
+| --- | --- | --- |
+| Dùng DiscardPolicy cho task quan trọng | Task mất mà caller không biết | Dùng AbortPolicy hoặc cơ chế lưu bền vững |
+| Dùng CallerRuns trên event loop | Event loop bị block bởi task nặng | Từ chối request hoặc điều tiết ở tầng admission |
+| Nghĩ CallerRuns luôn chạy task | Khi executor shutdown, task không chạy | Xử lý shutdown/rejection riêng |
+| Nghĩ DiscardOldest bỏ task chạy lâu nhất | Nó bỏ head queue, không can thiệp worker đang chạy | Hiểu thứ tự của BlockingQueue |
+| Dùng DiscardOldest với priority queue và nghĩ loại task cũ nhất | Head có thể là phần tử ưu tiên cao nhất | Dùng queue FIFO hoặc handler theo đúng nghiệp vụ |
+| Dùng DiscardOldest với SynchronousQueue | Có thể retry rejection lặp/đệ quy | Chọn policy khác hoặc handler có giới hạn |
+| Bỏ FutureTask nhưng vẫn chờ Future.get | Future có thể không bao giờ hoàn tất | Không dùng silent discard với Future nếu không hoàn tất/cancel rõ |
+| Chỉ đo số exception mà không đo task bị bỏ | Không thấy mất dữ liệu khi dùng DiscardPolicy | Metric riêng cho dropped task và rejection |
+| Retry ngay vô hạn trong handler | Tạo vòng lặp rejection, tăng tải và có thể đệ quy | Retry có giới hạn, backoff và thay đổi điều kiện |
+| Không phân biệt rejection do quá tải và shutdown | Xử lý sai vòng đời task | Kiểm tra trạng thái executor và chính sách đóng |
+| Dùng CallerRuns để thay cho capacity planning | Caller có thể bị quá tải, latency tăng đột biến | Kết hợp queue giới hạn, metrics và admission control |
+
+## 15. Bài tập thực hành
+
+**Bài tập 1 — Quan sát AbortPolicy.** Tạo pool một worker, queue capacity một. Dùng latch để giữ worker bận, gửi thêm một task vào queue rồi gửi task thứ ba. Bắt `RejectedExecutionException` và ghi nhận task nào chạy, task nào chờ, task nào bị từ chối.
+
+**Bài tập 2 — CallerRuns.** Giữ pool ở trạng thái đầy và gửi task tiếp theo bằng `CallerRunsPolicy`. In tên thread trong task để xác nhận nó chạy trên luồng caller. Sau đó shutdown pool rồi gửi task mới; quan sát task không được chạy.
+
+**Bài tập 3 — Future bị bỏ.** Gửi Callable bằng `submit` vào executor dùng `DiscardPolicy` trong trạng thái đầy. Quan sát Future không hoàn tất. Giải thích vì sao `get()` có thể chờ vô hạn và đề xuất cách tránh.
+
+**Bài tập 4 — DiscardOldest.** Dùng queue FIFO capacity nhỏ. Giữ worker bận, đưa hai task vào queue, sau đó gửi task thứ ba. Đánh dấu thứ tự task để xác định task ở head queue bị bỏ. Lặp lại với queue ưu tiên và giải thích khác biệt.
+
+**Bài tập 5 — Custom handler.** Viết handler tăng `AtomicLong` counter, ghi metric và ném `RejectedExecutionException`. Kiểm tra counter tăng đúng khi pool đầy và khi executor đã shutdown.
+
+**Bài tập 6 — Chọn policy.** Với ba công việc: ghi nhận giao dịch, gửi metric không quan trọng và làm mới cache có thể thay thế, chọn policy hoặc kiến trúc admission phù hợp. Giải thích cách bảo đảm không mất dữ liệu ở tác vụ quan trọng.
+
+## 16. Ghi nhớ
+
+- `RejectedExecutionHandler` được gọi khi `ThreadPoolExecutor` không thể nhận task, thường do pool shutdown hoặc đạt giới hạn worker và queue.
+- `AbortPolicy` báo lỗi bằng `RejectedExecutionException`; đây là policy mặc định và giúp caller biết task chưa được tiếp nhận.
+- `CallerRunsPolicy` chạy task trên caller khi pool chưa shutdown, tạo backpressure nhưng có thể làm tăng latency hoặc block event loop; khi shutdown, nó bỏ qua task.
+- `DiscardPolicy` âm thầm bỏ task mới; `DiscardOldestPolicy` bỏ head queue rồi thử gửi task mới, không nhất thiết là task cũ nhất theo thời gian với mọi loại queue.
+- Silent discard có thể khiến FutureTask bị bỏ không bao giờ hoàn tất; `Future.get()` có thể chờ vô hạn nếu không có cơ chế complete/cancel riêng.
+- Chọn policy theo mức độ quan trọng của task, khả năng chạy trên caller, queue ordering, shutdown behavior và yêu cầu quan sát lỗi.
+- Backpressure cần được thiết kế ở cả queue, admission control, semaphore, rate limit và durable queue; rejection handler không thay thế capacity planning.
+

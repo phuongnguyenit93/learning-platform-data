@@ -1,310 +1,213 @@
-# Phân biệt remove(int) và remove(Object) của List<Integer>
+# Phân biệt `remove(int)` và `remove(Object)` của `List<Integer>`
 
-## 1. Một tên phương thức, hai yêu cầu xóa khác nhau
+Trong Java, `List<Integer>` có **hai phương thức cùng tên `remove` nhưng mang ý nghĩa khác nhau**: một phương thức xóa phần tử theo **vị trí**, phương thức còn lại xóa theo **giá trị**. Khi làm việc với `Integer`, việc tự động boxing/unboxing khiến hai cách gọi nhìn rất giống nhau, dễ tạo ra lỗi logic hoặc ngoại lệ lúc chạy.
 
-`List` cung cấp hai overload cùng tên `remove`:
+Đây là một tình huống quan trọng của chủ đề **Boxing và unboxing** trong module `JAVA_VERSION_JAVA5`. Dù autoboxing và generics được giới thiệu từ Java 5, quy tắc chọn overload này vẫn áp dụng trong Java hiện đại và xuất hiện thường xuyên khi sử dụng Collections.
 
-```java
-// Chữ ký API, không phải phần thân phương thức để chép vào lớp:
-// E remove(int index)
-// boolean remove(Object value)
-```
+## 1. Hai overload khác nhau ở tham số, giá trị trả về và tác dụng
 
-Khi tham chiếu có kiểu `List<Integer>`, `E` là `Integer`:
-
-| Overload | Ý nghĩa | Giá trị trả về |
-| --- | --- | --- |
-| `Integer remove(int index)` | Xóa phần tử tại chỉ số, tính từ 0 | Phần tử vừa bị xóa |
-| `boolean remove(Object value)` | Xóa lần xuất hiện đầu tiên bằng giá trị cần tìm | `true` nếu danh sách thay đổi do xóa được phần tử |
-
-Hai thao tác khác nhau dù đối số nhìn giống một con số. Với danh sách số nguyên, phải phân biệt **số dùng làm vị trí** với **số dùng làm giá trị cần xóa**.
-
-Các ví dụ trong bài dùng API hiện hành và chạy bằng Java 17 trở lên. Những danh sách cần sửa đều được tạo bằng `ArrayList`, không dùng danh sách không cho thay đổi làm nguồn thí nghiệm xóa.
-
-## 2. Truyền int: xóa theo chỉ số
-
-Đặt các câu lệnh sau trong một phương thức, với import `java.util.List` và `java.util.ArrayList`:
+Với `List<E>`, hai khai báo có dạng:
 
 ```java
-List<Integer> numbers = new ArrayList<>(List.of(10, 20, 10, 30));
-Integer removed = numbers.remove(1);
-System.out.println(removed); // 20
-System.out.println(numbers); // [10, 10, 30]
+E remove(int index);       // Xóa phần tử ở vị trí index (đếm từ 0)
+boolean remove(Object o);  // Xóa lần xuất hiện đầu tiên của phần tử bằng o
 ```
 
-Literal `1` có kiểu `int`. Overload `remove(int)` phù hợp trực tiếp, nên phần tử ở chỉ số 1 — phần tử thứ hai — bị xóa. Java không tự hiểu `1` là “hãy tìm giá trị số 1” chỉ vì danh sách chứa `Integer`.
+Khi `E` là `Integer`, có thể hiểu như sau:
 
-Các phần tử đứng sau vị trí bị xóa dịch về chỉ số nhỏ hơn. Chỉ số dùng cho lời gọi tiếp theo phải được đọc theo trạng thái danh sách mới, không phải theo vị trí trước khi xóa.
+| Cách gọi trên `List<Integer>` | Overload được chọn | Ý nghĩa | Giá trị trả về |
+| --- | --- | --- | --- |
+| `list.remove(2)` | `remove(int index)` | Xóa phần tử **ở chỉ số 2** | `Integer` vừa bị xóa |
+| `list.remove(Integer.valueOf(2))` | `remove(Object o)` | Xóa **giá trị 2** đầu tiên, nếu có | `boolean`: có xóa được hay không |
+| `list.remove((Object) 2)` | `remove(Object o)` | Boxing `2` thành `Integer` rồi tìm theo giá trị | `boolean` |
+| `list.remove(null)` | `remove(Object o)` | Xóa phần tử `null` đầu tiên, nếu có | `boolean` |
 
-Nếu chỉ số âm hoặc không nhỏ hơn kích thước hiện tại, `remove(int)` ném `IndexOutOfBoundsException`. Nó không trả về `false` khi chỉ số không hợp lệ.
+**Lưu ý:** `remove(Object)` vẫn nhận tham số kiểu `Object`, kể cả khi danh sách có kiểu `List<Integer>`. Generics giới hạn kiểu phần tử được thêm và giúp kiểm tra kiểu lúc biên dịch; chúng không biến phương thức này thành `remove(Integer)`.
 
-## 3. Truyền Integer: xóa theo giá trị
-
-```java
-List<Integer> numbers = new ArrayList<>(List.of(10, 20, 10, 30));
-boolean changed = numbers.remove(Integer.valueOf(10));
-System.out.println(changed); // true
-System.out.println(numbers); // [20, 10, 30]
-```
-
-Đối số có kiểu `Integer`. Nó có thể được mở rộng thành `Object` mà không cần unboxing, nên overload `remove(Object)` được chọn. Overload `remove(int)` sẽ cần unbox, nhưng không thắng phương thức đã áp dụng được ở giai đoạn phù hợp trước đó của quá trình chọn overload.
-
-`remove(Object)` chỉ xóa **lần xuất hiện đầu tiên** bằng giá trị cần tìm. Vì thế, số `10` thứ hai vẫn còn trong danh sách.
-
-Phép tìm dựa trên quan hệ bằng nhau theo hợp đồng của API, không dựa vào việc hai wrapper có dùng chung đối tượng cache hay không. Với `Integer`, `equals` so sánh giá trị giữa các đối tượng cùng lớp `Integer`.
-
-Nếu không tìm được giá trị, phương thức trả về `false` và không xóa phần tử nào, giả sử đối tượng hỗ trợ thao tác đó và không có điều kiện từ chối riêng của implementation.
-
-## 4. Kiểu của biến đối số thay đổi ý nghĩa lời gọi
-
-```java
-List<Integer> numbers = new ArrayList<>(List.of(10, 20, 10, 30));
-Integer selection = 1;
-boolean changed = numbers.remove(selection);
-```
-
-Dòng cuối xóa **giá trị 1**, không xóa phần tử ở chỉ số 1. Vì nguồn không có số 1, kết quả là `false` và danh sách giữ nguyên.
-
-Nếu `selection` thực sự mang ý nghĩa chỉ số, hãy chuyển sang primitive có chủ đích sau khi kiểm tra điều kiện dữ liệu:
-
-```java
-int index = selection.intValue();
-Integer removed = numbers.remove(index);
-```
-
-Nếu biến có ý nghĩa giá trị cần xóa và đang là primitive, tạo đối số wrapper rõ ràng:
-
-```java
-int valueToRemove = 10;
-boolean changed = numbers.remove(Integer.valueOf(valueToRemove));
-```
-
-Cast sang `Object` cũng chọn được overload giá trị, nhưng `Integer.valueOf` thường diễn đạt rõ rằng ta muốn tìm một phần tử số nguyên. Không dùng constructor wrapper deprecated để phân biệt hai overload.
-
-### Bảng chọn overload thường gặp
-
-Giả sử biến nhận phương thức có kiểu `List<Integer>`:
-
-| Đối số | Overload được chọn | Ý nghĩa |
-| --- | --- | --- |
-| `1` hoặc biến `int` | `remove(int)` | Xóa vị trí 1 |
-| `Integer.valueOf(1)` hoặc biến `Integer` | `remove(Object)` | Tìm và xóa giá trị 1 |
-| `(Object) 1` | `remove(Object)` | Boxing số 1 rồi tìm giá trị `Integer` 1 |
-| `null` | `remove(Object)` | Tìm phần tử null, nếu được implementation hỗ trợ |
-| `1L` hoặc biến `long` | `remove(Object)` | Boxing thành `Long`; không phải xóa vị trí 1 |
-
-Dòng `long` dễ gây ngạc nhiên: Java không tự thu hẹp `long` thành `int` để dùng làm chỉ số. Nó có thể boxing thành `Long` rồi dùng overload nhận `Object`.
-
-## 5. Giá trị tìm sai lớp wrapper vẫn có thể biên dịch
-
-```java
-List<Integer> numbers = new ArrayList<>(List.of(10, 20));
-boolean changed = numbers.remove(10L);
-System.out.println(changed); // false
-```
-
-`10L` trở thành đối tượng `Long` cho lời gọi `remove(Object)`. Một `Long` mang giá trị 10 không bằng một `Integer` mang giá trị 10 theo hợp đồng `equals` của các wrapper này.
-
-Tương tự, `numbers.remove("10")` có thể biên dịch vì tham số của overload là `Object`, nhưng một chuỗi không bằng phần tử `Integer` 10.
-
-Điều đó không phải generic mất hiệu lực. API đang nhận một đối tượng để **truy vấn và xóa nếu khớp**, không nhận một giá trị mới để thêm vào danh sách. Chính chữ ký `remove(Object)` cho phép các truy vấn ấy.
-
-Nếu chương trình có quy tắc đầu vào chặt hơn, hãy xác minh kiểu/miền giá trị tại nơi nhận dữ liệu. Đừng coi việc phương thức trả `false` là bằng chứng chắc chắn rằng người dùng chỉ gõ một giá trị không tồn tại; có thể mã đã truyền sai kiểu đối số.
-
-## 6. Kiểu trả về không dùng để ép chọn overload
-
-```java
-List<Integer> numbers = new ArrayList<>(List.of(10, 20));
-// boolean changed = numbers.remove(1); // Lỗi biên dịch.
-```
-
-Đối số `1` đã dẫn tới `remove(int)`, trả `Integer`. Việc bên trái muốn `boolean` không làm compiler quay lại đổi lời gọi thành `remove(Object)` để tìm giá trị 1.
-
-Cách viết đúng cho mục đích xóa theo giá trị:
-
-```java
-boolean changed = numbers.remove(Integer.valueOf(1));
-```
-
-Nếu dùng `var`, kiểu kết quả cũng phụ thuộc overload đã chọn:
-
-```java
-var removedItem = numbers.remove(0); // Kiểu Integer.
-var removedValue = numbers.remove(Integer.valueOf(20)); // Kiểu boolean.
-```
-
-Cần xem trạng thái danh sách ở thời điểm mỗi lời gọi diễn ra. Ví dụ hai dòng dùng `var` ở trên minh họa kiểu kết quả, không đảm bảo rằng số 20 vẫn còn trong mọi trạng thái nguồn khác.
-
-## 7. Kiểu tham chiếu nhận phương thức cũng quan trọng
-
-Xét cùng một đối tượng được nhìn qua `Collection<Integer>`:
-
-```java
-List<Integer> numbers = new ArrayList<>(List.of(10, 20, 10, 30));
-java.util.Collection<Integer> collection = numbers;
-boolean changed = collection.remove(10);
-```
-
-`Collection` có `remove(Object)` nhưng không có overload `remove(int index)` của `List`. Vì vậy, số nguyên primitive được boxing cho lời gọi xóa theo giá trị. Phần tử `Integer` 10 đầu tiên bị xóa.
-
-Đối tượng thực tế vẫn là `ArrayList`, nhưng tập overload để chọn ở nơi gọi dựa trên kiểu tĩnh của biểu thức nhận phương thức. Không suy ra ý nghĩa của `remove(10)` chỉ bằng tên lớp của đối tượng lúc chạy.
-
-Trong API của riêng mình, tên thao tác rõ như `removeAt(index)` và `removeValue(value)` có thể giúp giảm nhầm lẫn nếu hai khái niệm thường bị trộn lẫn. Với `List` chuẩn, chọn kiểu đối số rõ ràng ở nơi gọi là cách trực tiếp nhất.
-
-## 8. null có hai vị trí gây hành vi khác nhau
-
-### null làm đối số xóa theo giá trị
-
-```java
-List<Integer> numbers = new ArrayList<>(java.util.Arrays.asList(1, null, 2));
-Integer value = null;
-boolean changed = numbers.remove(value);
-```
-
-Vì `value` có kiểu `Integer`, overload nhận `Object` được chọn; không cần unbox đối số. Với `ArrayList` có chứa null như trên, thao tác xóa phần tử null và trả về `true`.
-
-Nếu viết `numbers.remove(value.intValue())`, việc gọi `intValue()` trên null gây `NullPointerException` trước khi phương thức xóa được gọi. Hai cách viết không tương đương.
-
-### Phần tử được xóa là null rồi kết quả bị unbox
-
-```java
-List<Integer> numbers = new ArrayList<>(java.util.Arrays.asList(null, 2));
-// int removed = numbers.remove(0);
-```
-
-Nếu chạy dòng đang chú thích, `remove(int)` xóa thành công phần tử null ở vị trí 0 và trả về `Integer null`. Sau đó phép gán sang primitive `int` cần unbox kết quả và gây `NullPointerException`.
-
-Lúc lỗi xuất hiện, danh sách **đã thay đổi**. Không coi một ngoại lệ ở toàn biểu thức là bảo đảm rằng phương thức xóa chưa thực hiện tác động phụ.
-
-Nếu cần giữ khả năng null của phần tử trả về, nhận kết quả bằng `Integer` và xử lý theo hợp đồng dữ liệu. Nếu ứng dụng cấm phần tử null, xác minh điều kiện ấy trước khi dùng primitive như một bảo đảm có sẵn.
-
-## 9. Chương trình chạy đầy đủ
-
-Lưu thành **`IntegerListRemoveDemo.java`**:
+## 2. Ví dụ chạy được: xóa theo chỉ số khác với xóa theo giá trị
 
 ```java
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collection;
 import java.util.List;
 
-public class IntegerListRemoveDemo {
-    static List<Integer> sample() {
-        return new ArrayList<>(List.of(10, 20, 10, 30));
-    }
-
+public class RemoveIntegerDemo {
     public static void main(String[] args) {
-        List<Integer> byIndex = sample();
-        Integer removed = byIndex.remove(1);
-        System.out.println("index removed=" + removed + ", list=" + byIndex);
+        List<Integer> byIndex = new ArrayList<>(List.of(10, 20, 30, 20));
+        Integer removedElement = byIndex.remove(2);
 
-        List<Integer> byValue = sample();
-        boolean changed = byValue.remove(Integer.valueOf(10));
-        System.out.println("value removed=" + changed + ", list=" + byValue);
+        System.out.println(removedElement); // 30
+        System.out.println(byIndex);         // [10, 20, 20]
 
-        List<Integer> byBoxed = sample();
-        Integer selection = 1;
-        boolean boxedChanged = byBoxed.remove(selection);
-        System.out.println("boxed 1 removed=" + boxedChanged + ", list=" + byBoxed);
+        List<Integer> byValue = new ArrayList<>(List.of(10, 20, 30, 20));
+        boolean removed = byValue.remove(Integer.valueOf(20));
 
-        List<Integer> byCollection = sample();
-        Collection<Integer> collection = byCollection;
-        boolean collectionChanged = collection.remove(10);
-        System.out.println("collection removed=" + collectionChanged
-                + ", list=" + byCollection);
-
-        List<Integer> byLong = sample();
-        boolean longChanged = byLong.remove(10L);
-        System.out.println("long removed=" + longChanged + ", list=" + byLong);
-
-        List<Integer> nullable = new ArrayList<>(Arrays.asList(1, null, 2, null));
-        Integer nullValue = null;
-        boolean nullChanged = nullable.remove(nullValue);
-        System.out.println("null removed=" + nullChanged + ", list=" + nullable);
-
-        try {
-            nullable.remove(nullValue.intValue());
-        } catch (NullPointerException ex) {
-            System.out.println("null index rejected");
-        }
-
-        List<Integer> nullResult = new ArrayList<>(Arrays.asList(null, 2));
-        try {
-            int value = nullResult.remove(0);
-            System.out.println(value);
-        } catch (NullPointerException ex) {
-            System.out.println("return unboxing failed, list=" + nullResult);
-        }
-
-        try {
-            byIndex.remove(99);
-        } catch (IndexOutOfBoundsException ex) {
-            System.out.println("invalid index rejected");
-        }
+        System.out.println(removed);         // true
+        System.out.println(byValue);         // [10, 30, 20]
     }
 }
 ```
 
-Biên dịch và chạy:
+Ở ví dụ đầu, đối số `2` là `int`, nên Java gọi `remove(int)` để xóa **phần tử thứ ba** (`30`). Ở ví dụ sau, `Integer.valueOf(20)` có kiểu `Integer`, nên Java gọi `remove(Object)` để xóa **lần xuất hiện đầu tiên** của giá trị `20`; giá trị `20` còn lại vẫn được giữ.
 
-```shell
-javac --release 17 -Xlint:all IntegerListRemoveDemo.java
-java IntegerListRemoveDemo
-```
+`List.of(...)` được dùng để tạo dữ liệu ban đầu, sau đó bọc bằng `new ArrayList<>(...)` để có một danh sách cho phép xóa. Gọi trực tiếp `remove` trên danh sách không cho phép sửa đổi, chẳng hạn danh sách do `List.of(...)` tạo, sẽ ném `UnsupportedOperationException`.
 
-Stdout chính xác:
+## 3. Vì sao autoboxing/unboxing không tự chuyển `remove(2)` thành xóa giá trị?
 
-```text
-index removed=20, list=[10, 10, 30]
-value removed=true, list=[20, 10, 30]
-boxed 1 removed=false, list=[10, 20, 10, 30]
-collection removed=true, list=[20, 10, 30]
-long removed=false, list=[10, 20, 10, 30]
-null removed=true, list=[1, 2, null]
-null index rejected
-return unboxing failed, list=[2]
-invalid index rejected
-```
+Java xác định **overload tại thời điểm biên dịch**, dựa trên **kiểu của biểu thức truyền vào**. Nó không nhìn các giá trị bên trong danh sách để đoán người lập trình muốn xóa theo chỉ số hay theo giá trị.
 
-Mỗi trường hợp chính dùng một danh sách mới để kết quả không bị trộn với tác động của lần xóa trước. Trường hợp `return unboxing failed` kiểm chứng danh sách đã bỏ phần tử trước khi phép gán primitive thất bại.
-
-## 10. Xóa tất cả giá trị và thay đổi trong lúc duyệt
-
-`remove(Object)` chỉ xóa một lần xuất hiện đầu tiên. Nếu yêu cầu là xóa mọi số 10 khỏi một danh sách có thể thay đổi, diễn đạt bằng thao tác phù hợp, ví dụ:
+Khi đối số là `int`:
 
 ```java
-List<Integer> numbers = new ArrayList<>(List.of(10, 20, 10, 30));
-boolean changed = numbers.removeIf(value -> Integer.valueOf(10).equals(value));
-System.out.println(numbers); // [20, 30]
+list.remove(2); // int -> remove(int): khớp trực tiếp
 ```
 
-Predicate trên xử lý được phần tử null theo ý nghĩa “null không bằng Integer 10”. `removeIf` hiện hành giải quyết một yêu cầu khác với hai overload đã phân tích; nó không đổi nghĩa của `remove(10)`.
+`remove(int)` áp dụng ngay mà không cần chuyển kiểu. Muốn gọi `remove(Object)`, Java phải boxing `int` thành `Integer` trước. Vì thế `remove(int)` được chọn.
 
-Không xóa trực tiếp bằng `numbers.remove(...)` trong một vòng for-each thông thường rồi mong `continue` sẽ làm việc đó an toàn. Nếu vừa duyệt vừa xóa, dùng `Iterator.remove`, `removeIf` hoặc một chiến lược phù hợp với collection và yêu cầu cụ thể.
+Khi đối số là `Integer`:
 
-Ngoài ra, overload đúng không bảo đảm đối tượng hỗ trợ xóa. Các danh sách không cho thay đổi như danh sách tạo bằng `List.of` có thể ném `UnsupportedOperationException` khi gọi thao tác xóa. Tách vấn đề “chọn phương thức nào” khỏi vấn đề “đối tượng có cho phép thực hiện thao tác ấy không”.
+```java
+Integer target = 2;
+list.remove(target); // Integer -> Object: mở rộng tham chiếu
+```
 
-## 11. Cách kiểm tra nhanh một lời gọi remove
+`Integer` có thể được truyền cho tham số `Object` qua chuyển đổi tham chiếu (widening reference conversion) mà không cần unboxing. Ngược lại, `remove(int)` đòi hỏi unboxing `Integer` thành `int`. Theo quy tắc phân giải overload, Java xét các phương thức áp dụng được **không cần boxing/unboxing trước**, nên `remove(Object)` được chọn.
 
-1. Xác định kiểu tĩnh của biểu thức nhận lời gọi: `List<Integer>`, `Collection<Integer>` hay một API khác.
-2. Xác định kiểu tĩnh của đối số: `int`, `Integer`, `long`, `Object` hay null literal.
-3. Nêu rõ ý định: xóa vị trí hay xóa một giá trị. Viết đối số sao cho ý định đó hiện ra trong mã.
-4. Xét giá trị trả về theo overload đã chọn; đừng dùng kiểu biến nhận để đoán ngược phương thức.
-5. Kiểm tra chỉ số, null và quyền thay đổi của danh sách trước khi kết luận về hành vi khi chạy.
+Ví dụ so sánh trực tiếp:
 
-## 12. Tự thực hành
+```java
+List<Integer> first = new ArrayList<>(List.of(10, 20, 30));
+int indexOrValue = 1;
+first.remove(indexOrValue);          // Xóa theo chỉ số 1 -> [10, 30]
 
-1. Với nguồn `[5, 1, 5, 9]`, dự đoán rồi chạy riêng `remove(1)` và `remove(Integer.valueOf(1))`. Lưu ý ở dữ liệu này hai thao tác có thể tình cờ cùng bỏ số 1; đổi nguồn để thấy khác biệt rõ hơn.
-2. Truyền một biến `Integer index = 2` vào `remove` trên `List<Integer>`. Giải thích vì sao tên biến “index” không quyết định overload.
-3. Gọi `remove(5L)` trên danh sách có `Integer 5`. Giải thích kết quả bằng kiểu wrapper và `equals`.
-4. Dùng cùng một `ArrayList<Integer>` qua biến `List<Integer>` và biến `Collection<Integer>`. So sánh `remove(1)` ở hai nơi gọi mà không bỏ thông tin generic.
-5. Tạo danh sách có null ở vị trí 0, nhận kết quả `remove(0)` bằng `Integer` rồi bằng `int` trong hai lần thí nghiệm độc lập. Phân biệt thời điểm xóa với thời điểm unboxing kết quả.
+List<Integer> second = new ArrayList<>(List.of(10, 20, 30));
+Integer indexOrValueBoxed = 1;
+second.remove(indexOrValueBoxed);   // Tìm giá trị 1 -> false, danh sách giữ nguyên
+```
 
-Với `List<Integer>`, sự khác nhau giữa chỉ số nguyên thủy và giá trị wrapper là một phần trực tiếp của hợp đồng lời gọi. Đọc đúng kiểu tham chiếu, kiểu đối số và kiểu trả về giúp tránh xóa nhầm phần tử hoặc hiểu sai một ngoại lệ sau khi dữ liệu đã thay đổi.
+Điều này cũng giải thích vì sao thay kiểu biến từ `int` sang `Integer` (hoặc ngược lại) có thể **thay đổi hành vi của chương trình**, mặc dù giá trị số vẫn giống nhau.
 
-## Tài liệu đối chiếu
+## 4. Lỗi phổ biến và cách xử lý
 
-- [List.remove(int)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#remove(int)): xóa theo chỉ số và trả phần tử bị xóa.
-- [List.remove(Object)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#remove(java.lang.Object)): xóa lần xuất hiện đầu tiên theo giá trị.
-- [JLS §15.12.2 — Determine Method Signature](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.2): các giai đoạn lựa chọn phương thức overload.
-- [Integer.equals(Object)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html#equals(java.lang.Object)): quan hệ bằng nhau của wrapper số nguyên.
+### 4.1. Muốn xóa giá trị nhưng vô tình truyền một `int`
+
+```java
+List<Integer> numbers = new ArrayList<>(List.of(5, 10, 15));
+
+numbers.remove(10); // Sai mục đích: xóa chỉ số 10, không phải giá trị 10
+                     // Ném IndexOutOfBoundsException
+```
+
+Đúng là:
+
+```java
+boolean removed = numbers.remove(Integer.valueOf(10));
+System.out.println(removed); // true
+System.out.println(numbers); // [5, 15]
+```
+
+`remove(int)` sẽ ném `IndexOutOfBoundsException` nếu chỉ số nằm ngoài phạm vi `0` đến `size() - 1`. `remove(Object)` trả về `false` khi không tìm thấy phần tử phù hợp, không ném ngoại lệ chỉ vì giá trị không tồn tại.
+
+### 4.2. Muốn xóa theo chỉ số nhưng lại truyền một `Integer`
+
+```java
+List<Integer> numbers = new ArrayList<>(List.of(10, 20, 30));
+Integer index = 1;
+
+numbers.remove(index); // Tìm giá trị 1, không xóa phần tử ở chỉ số 1
+```
+
+Nếu thực sự muốn dùng biến `Integer` làm chỉ số, hãy chuyển nó thành `int` một cách tường minh:
+
+```java
+Integer index = 1;
+Integer removed = numbers.remove(index.intValue()); // Xóa phần tử 20
+```
+
+Trong trường hợp này, `index` phải khác `null`, vì `index.intValue()` sẽ ném `NullPointerException` nếu biến không trỏ đến đối tượng nào. Với chỉ số, nên ưu tiên dùng `int` ngay từ đầu nếu không cần biểu diễn trạng thái vắng mặt.
+
+### 4.3. Nhầm kiểu trả về của hai phương thức
+
+```java
+List<Integer> numbers = new ArrayList<>(List.of(4, 8, 12));
+
+Integer removedAtIndex = numbers.remove(0);           // 4
+boolean removedByValue = numbers.remove(Integer.valueOf(8)); // true
+```
+
+Hai phương thức trả về những thứ khác nhau: phần tử đã bị xóa và trạng thái có xóa được hay không. Ví dụ, `boolean found = numbers.remove(0)` **không biên dịch** đối với `List<Integer>` vì `remove(0)` trả về `Integer`, không phải `boolean`.
+
+### 4.4. Chỉ xóa phần tử đầu tiên khi cần xóa tất cả
+
+```java
+List<Integer> numbers = new ArrayList<>(List.of(7, 9, 7, 7));
+
+numbers.remove(Integer.valueOf(7)); // [9, 7, 7]
+```
+
+Nếu yêu cầu là xóa **mọi** phần tử có giá trị `7`, dùng `removeIf`:
+
+```java
+numbers.removeIf(value -> Integer.valueOf(7).equals(value));
+System.out.println(numbers); // [9]
+```
+
+`removeIf` duyệt và loại bỏ mọi phần tử thỏa điều kiện. Biểu thức `Integer.valueOf(7).equals(value)` cũng an toàn nếu danh sách chứa `null`; trái lại, `value == 7` có thể gây `NullPointerException` do unboxing `value` khi nó là `null`. `removeIf` là API còn được dùng trong Java hiện đại, dù được bổ sung sau Java 5.
+
+## 5. Các tình huống biên đáng kiểm tra
+
+| Tình huống | Hành vi |
+| --- | --- |
+| `remove(0)` | Luôn yêu cầu xóa phần tử đầu danh sách, bất kể nó có giá trị gì. |
+| `remove(Integer.valueOf(0))` | Tìm và xóa giá trị `0` đầu tiên, có thể trả về `false`. |
+| `remove(-1)` | Gọi `remove(int)` và ném `IndexOutOfBoundsException`. |
+| `remove(Integer.valueOf(-1))` | Gọi `remove(Object)`; chỉ xóa nếu có phần tử bằng `-1`. |
+| `remove(null)` | Gọi `remove(Object)`; có thể xóa phần tử `null` trong danh sách cho phép chứa `null`. |
+| `remove((Object) Integer.valueOf(2))` | Ép kiểu tường minh để thể hiện ý định xóa giá trị `2`. |
+
+Với danh sách không cho phép thay đổi kích thước, như `Arrays.asList(...)`, thao tác xóa có thể ném `UnsupportedOperationException`; cần danh sách cho phép chỉnh sửa khi thực hành. Với `ArrayList`, xóa theo chỉ số còn phải dồn các phần tử phía sau về trước, nên thường có chi phí tuyến tính theo số phần tử phải dịch chuyển. Xóa theo giá trị thường phải tìm phần tử trước khi xóa.
+
+## 6. Bài thực hành kiểm tra cách chọn overload
+
+Hãy dự đoán kết quả trước khi chạy:
+
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public class RemoveQuiz {
+    public static void main(String[] args) {
+        List<Integer> values = new ArrayList<>(List.of(0, 1, 2, 1));
+
+        System.out.println(values.remove(1));
+        System.out.println(values);
+
+        System.out.println(values.remove(Integer.valueOf(1)));
+        System.out.println(values);
+
+        System.out.println(values.remove(Integer.valueOf(99)));
+        System.out.println(values);
+    }
+}
+```
+
+Kết quả:
+
+```text
+1
+[0, 2, 1]
+true
+[0, 2]
+false
+[0, 2]
+```
+
+Giải thích: lệnh đầu xóa **phần tử ở chỉ số 1** và trả về chính phần tử vừa xóa (`1`). Lệnh thứ hai xóa **giá trị 1** còn lại và trả về `true`. Lệnh cuối tìm giá trị `99` không tồn tại nên trả về `false`, danh sách không đổi.
+
+## 7. Quy tắc áp dụng khi viết code thực tế
+
+1. **Xóa theo vị trí:** dùng `remove(int index)` với biến chỉ số kiểu `int` và kiểm tra phạm vi chỉ số khi cần.
+2. **Xóa theo giá trị số:** dùng `remove(Integer.valueOf(value))` hoặc đối số có kiểu `Integer`/`Object` để thể hiện rõ overload mong muốn.
+3. **Xóa mọi phần tử khớp điều kiện:** dùng `removeIf(...)` với predicate an toàn cho `null` nếu danh sách có thể chứa `null`.
+4. **Khi review code:** đọc **kiểu tĩnh của đối số**, không chỉ nhìn giá trị số hoặc kiểu phần tử của `List<Integer>`. Đồng thời kiểm tra xem danh sách có hỗ trợ xóa hay không.
+
+Việc hiểu đúng `remove(int)` và `remove(Object)` giúp tránh lỗi xóa nhầm phần tử, lỗi chỉ số vượt phạm vi và những thay đổi hành vi âm thầm khi refactor giữa `int` và `Integer`. Quy tắc này vẫn có ý nghĩa đối với Java hiện đại vì nó xuất phát từ cơ chế overload, boxing/unboxing và hợp đồng của Collections.

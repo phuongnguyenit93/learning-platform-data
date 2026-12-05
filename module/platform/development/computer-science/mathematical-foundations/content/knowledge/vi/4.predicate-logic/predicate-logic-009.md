@@ -1,684 +1,483 @@
 # Phân biệt chân lý trong một mô hình với tính đúng phổ quát
 
-Một câu như “mọi sinh viên đều đã qua môn” có thể đúng với dữ liệu của lớp A nhưng sai với dữ liệu của lớp B. Ngược lại, câu “nếu mọi sinh viên đều đã qua môn và An là sinh viên thì An đã qua môn” có cấu trúc lập luận bảo đảm kết luận trong mọi cách diễn giải phù hợp.
+Một phát biểu trong logic vị từ có thể đúng trong một mô hình cụ thể nhưng sai trong một mô hình khác. Điều đó không mâu thuẫn: mỗi mô hình quy định một miền đối tượng và cách diễn giải các ký hiệu, nên cùng một công thức có thể nhận giá trị chân lý khác nhau khi miền hoặc cách diễn giải thay đổi.
 
-Logic vị từ phân biệt rõ hai mức độ đó:
+**Chân lý trong một mô hình** trả lời câu hỏi: “Công thức này có đúng theo cách diễn giải đang xét không?”. **Tính đúng phổ quát** (validity) trả lời câu hỏi mạnh hơn: “Công thức này có đúng trong mọi mô hình phù hợp với ngôn ngữ logic không?”. Phân biệt hai khái niệm này là điều kiện cần để đọc hiểu chứng minh, đánh giá đặc tả và lập luận về tính đúng đắn của chương trình.
 
-- **Đúng trong một mô hình:** đúng đối với một miền đối tượng và một cách diễn giải cụ thể.
-- **Đúng phổ quát về mặt logic:** đúng trong mọi mô hình của ngôn ngữ đang xét.
+Bài học thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc. Sau bài học, người học có thể:
 
-Phân biệt này giúp tránh nhầm lẫn giữa một lần kiểm thử thành công, một thuộc tính đúng trên dữ liệu hiện tại và một kết luận đã được bảo đảm bởi các giả thiết. Đây cũng là nền tảng để đọc đặc tả, tìm phản ví dụ và lập luận về tính đúng đắn của chương trình.
+- Giải thích mô hình trong logic vị từ gồm miền đối tượng và cách diễn giải các ký hiệu.
+- Xác định khi nào một câu là đúng trong một mô hình cụ thể.
+- Phân biệt tính đúng trong một mô hình, tính thỏa được và tính đúng phổ quát.
+- Dùng một mô hình phản ví dụ để bác bỏ tính đúng phổ quát.
+- Liên hệ ngữ nghĩa mô hình với dữ liệu, đặc tả và kiểm thử phần mềm.
 
-## 1. Công thức không tự mang một cách diễn giải duy nhất
+## 1. Mô hình trong logic vị từ
 
-Xét công thức:
+Logic vị từ diễn đạt các thuộc tính và quan hệ giữa những đối tượng. Để biết một công thức đúng hay sai, ta cần quy định các ký hiệu trong công thức đang nói đến những đối tượng nào và quan hệ nào. Một cách diễn giải đầy đủ như vậy được gọi là **mô hình**.
 
-$$
-\varphi=\forall x\,(Student(x)\rightarrow Passed(x)).
-$$
+Một mô hình \(M\) thường gồm:
 
-Ta thường đọc là “mọi sinh viên đều đã qua môn”. Nhưng bản thân chuỗi ký hiệu chưa cho biết:
+1. **Miền đối tượng** \(D_M\): tập hợp các đối tượng mà biến có thể nhận.
+2. **Diễn giải hằng**: mỗi ký hiệu hằng đại diện cho một đối tượng trong miền.
+3. **Diễn giải hàm**: mỗi ký hiệu hàm biểu diễn một hàm trên miền, với số lượng đối số xác định.
+4. **Diễn giải vị từ**: mỗi ký hiệu vị từ biểu diễn một thuộc tính hoặc quan hệ trên miền.
 
-- $x$ chạy trên những đối tượng nào;
-- ai được coi là sinh viên;
-- ai được coi là đã qua môn.
+Trong logic vị từ cổ điển bậc nhất, miền thường được giả định là không rỗng. Một vị từ một ngôi được diễn giải thành một tập con của miền; vị từ hai ngôi được diễn giải thành một tập các cặp đối tượng; tổng quát hơn, vị từ \(n\) ngôi được diễn giải thành một quan hệ con của \(D_M^n\).
 
-Để quyết định công thức đúng hay sai, cần cung cấp một **mô hình**, còn gọi là một cấu trúc diễn giải.
+### 1.1. Ví dụ về miền và cách diễn giải
 
-Một mô hình $\mathcal M$ của ngôn ngữ logic vị từ gồm:
+Xét ngôn ngữ có hai vị từ:
 
-| Thành phần | Vai trò |
-|---|---|
-| Miền $D$ | Tập đối tượng mà biến có thể nhận giá trị |
-| Diễn giải hằng | Mỗi ký hiệu hằng được gán một phần tử của $D$ |
-| Diễn giải vị từ một ngôi | Một tập con của $D$ |
-| Diễn giải vị từ $n$ ngôi | Một quan hệ trên $D^n$ |
-| Diễn giải hàm $n$ ngôi | Một hàm toàn phần từ $D^n$ đến $D$ |
+- \(Student(x)\): “\(x\) là sinh viên”.
+- \(HasID(x)\): “\(x\) có thẻ sinh viên”.
 
-Trong bài, ta dùng logic bậc nhất cổ điển với miền **không rỗng**. Nếu ngôn ngữ có dấu bằng, $=$ được hiểu là quan hệ đồng nhất thực sự giữa các phần tử của miền.
+Ta xây dựng mô hình \(M_1\):
 
-Ví dụ, với vị từ hai ngôi $Knows(x,y)$, diễn giải của nó là một tập các cặp có thứ tự. Công thức $Knows(a,b)$ đúng khi cặp đối tượng mà $a,b$ chỉ đến thuộc quan hệ đó. Quan hệ này không tự động đối xứng hay phản xạ chỉ vì ta đặt tên là “biết”. Những tính chất như vậy phải có trong mô hình hoặc được nêu thành giả thiết.
+\[
+\begin{aligned}
+D_{M_1}&=\{An,Binh\},\\
+Student^{M_1}&=\{An,Binh\},\\
+HasID^{M_1}&=\{An,Binh\}.
+\end{aligned}
+\]
 
-Tương tự, hai hằng có tên khác nhau không mặc nhiên chỉ hai đối tượng khác nhau. Nếu cần $a$ và $b$ phân biệt, ta phải biết mô hình gán chúng khác nhau hoặc có giả thiết $a\ne b$.
+Trong mô hình này, cả An và Bình đều là sinh viên và đều có thẻ.
 
-## 2. Cùng một công thức, hai mô hình khác nhau
+Ta cũng có thể xây dựng mô hình \(M_2\) với cùng miền và cùng cách diễn giải cho \(Student\), nhưng khác cách diễn giải cho \(HasID\):
 
-### 2.1. Mô hình thứ nhất
+\[
+\begin{aligned}
+D_{M_2}&=\{An,Binh\},\\
+Student^{M_2}&=\{An,Binh\},\\
+HasID^{M_2}&=\{An\}.
+\end{aligned}
+\]
 
-Cho:
+Trong \(M_2\), An có thẻ nhưng Bình không có thẻ. Hai mô hình khác nhau ở cách diễn giải vị từ \(HasID\), dù miền đối tượng giống nhau.
 
-$$
-D=\{An,Bình,Chi\},
-$$
+Một công thức chỉ có thể được đánh giá rõ ràng sau khi miền và các ký hiệu cần dùng đã được diễn giải. Cùng một ký hiệu \(Student\) có thể mang ý nghĩa khác trong hai mô hình khác nhau; không thể chỉ nhìn tên ký hiệu mà suy ra giá trị chân lý.
 
-$$
-Student^{\mathcal M_1}=\{An,Bình\},
-$$
+### 1.2. Diễn giải biến và công thức có biến tự do
 
-$$
-Passed^{\mathcal M_1}=\{An,Bình,Chi\}.
-$$
-
-Ký hiệu $Student^{\mathcal M_1}$ là tập được mô hình $\mathcal M_1$ dùng để diễn giải vị từ $Student$.
-
-Kiểm tra từng đối tượng:
-
-| Đối tượng | $Student(x)$ | $Passed(x)$ | $Student(x)\rightarrow Passed(x)$ |
-|---|:---:|:---:|:---:|
-| An | Đúng | Đúng | Đúng |
-| Bình | Đúng | Đúng | Đúng |
-| Chi | Sai | Đúng | Đúng |
-
-Mọi phần tử của miền đều làm thân công thức đúng. Vì vậy:
-
-$$
-\mathcal M_1\models\varphi.
-$$
-
-Ta đọc là “$\varphi$ đúng trong $\mathcal M_1$” hoặc “$\mathcal M_1$ là một mô hình của $\varphi$”.
-
-### 2.2. Mô hình thứ hai
-
-Giữ nguyên miền và tập sinh viên, nhưng thay tập đã qua môn:
-
-$$
-Student^{\mathcal M_2}=\{An,Bình\},
-\qquad
-Passed^{\mathcal M_2}=\{An\}.
-$$
-
-Bình là sinh viên nhưng chưa qua môn. Do đó, khi $x=Bình$:
-
-$$
-Student(x)\rightarrow Passed(x)
-$$
-
-sai. Chỉ một trường hợp như vậy cũng đủ làm lượng từ phổ quát sai:
-
-$$
-\mathcal M_2\not\models\varphi.
-$$
-
-Công thức $\varphi$ đúng trong một mô hình và sai trong mô hình khác. Vì thế nó không phải một chân lý logic đúng trong mọi mô hình.
-
-### 2.3. Trường hợp không có sinh viên
-
-Nếu:
-
-$$
-Student^{\mathcal M_3}=\varnothing,
-$$
-
-thì $\forall x(Student(x)\rightarrow Passed(x))$ đúng, bất kể tập $Passed^{\mathcal M_3}$ là gì. Không có phần tử nào làm tiền đề $Student(x)$ đúng và kết luận sai.
-
-Điều đó không có nghĩa là đã có người qua môn. Công thức không khẳng định tồn tại sinh viên. Nếu cần cả sự tồn tại, phải viết thêm:
-
-$$
-\exists x\,Student(x).
-$$
-
-Một phát biểu đúng trong mô hình có thể đúng vì điều kiện áp dụng của nó chưa xuất hiện. Khi mô hình hóa yêu cầu phần mềm, đây là lý do phải kiểm tra cả điều kiện tồn tại và điều kiện phổ quát.
-
-## 3. Công thức đóng và phép gán cho biến tự do
-
-### 3.1. Mệnh đề đóng
-
-Công thức $\varphi$ ở trên không có biến tự do: biến $x$ nằm trong phạm vi của $\forall x$. Một công thức không có biến tự do được gọi là **câu** hoặc **công thức đóng**.
-
-Đối với một công thức đóng, mô hình đã đủ để xác định giá trị chân lý:
-
-$$
-\mathcal M\models\varphi
-\quad\text{hoặc}\quad
-\mathcal M\not\models\varphi.
-$$
-
-### 3.2. Công thức có biến tự do
-
-Xét:
-
-$$
-\psi(x)=Student(x)\land Passed(x).
-$$
-
-Trong $\mathcal M_1$, công thức đúng khi $x=An$, nhưng sai khi $x=Chi$ vì Chi không là sinh viên theo diễn giải đã chọn.
-
-Ta cần một **phép gán biến** $s$, gán mỗi biến một phần tử của miền. Viết:
-
-$$
-\mathcal M,s\models\psi(x).
-$$
-
-Nếu $s(x)=An$ thì phát biểu này đúng. Nếu $s(x)=Chi$ thì sai.
-
-Mô hình và phép gán có vai trò khác nhau:
-
-- Mô hình xác định miền và ý nghĩa của các ký hiệu như $Student$, $Passed$, hằng và hàm.
-- Phép gán xác định giá trị hiện tại của các biến.
-
-Đổi giá trị của $x$ không làm thay đổi tập sinh viên trong mô hình.
-
-### 3.3. Lượng từ thay đổi phép gán như thế nào?
-
-Ký hiệu $s[x\mapsto d]$ là phép gán giống $s$ ở mọi biến, ngoại trừ $x$ được gán giá trị $d$.
-
-Ngữ nghĩa của lượng từ là:
-
-$$
-\mathcal M,s\models\forall x\,\theta
-\quad\Longleftrightarrow\quad
-\text{với mọi }d\in D,
-\ \mathcal M,s[x\mapsto d]\models\theta,
-$$
-
-và:
-
-$$
-\mathcal M,s\models\exists x\,\theta
-\quad\Longleftrightarrow\quad
-\text{có }d\in D\text{ sao cho }
-\mathcal M,s[x\mapsto d]\models\theta.
-$$
-
-Với công thức đóng, kết quả không phụ thuộc phép gán ban đầu, nên thường bỏ $s$ khỏi ký hiệu.
-
-Trong bài này, ta dùng $\mathcal M\models\theta$ trực tiếp cho công thức đóng. Với công thức có biến tự do, ta nêu rõ phép gán hoặc đóng công thức bằng lượng từ để tránh nhập nhằng.
-
-## 4. Tính đúng phổ quát về mặt logic
-
-Một công thức đóng $\theta$ là **đúng phổ quát**, hay **hằng đúng về mặt logic**, nếu:
-
-$$
-\models\theta,
-$$
-
-nghĩa là:
-
-$$
-\text{với mọi mô hình }\mathcal M
-\text{ của cùng ngôn ngữ, }
-\mathcal M\models\theta.
-$$
-
-Với công thức có biến tự do, tính đúng phổ quát yêu cầu công thức đúng trong mọi mô hình và dưới mọi phép gán biến.
-
-### 4.1. Ví dụ về một chân lý logic
-
-Xét:
-
-$$
-\theta=
-\left[
-\forall x\,(P(x)\rightarrow Q(x))
-\land\forall x\,P(x)
-\right]
-\rightarrow
-\forall x\,Q(x).
-$$
-
-Để thấy $\models\theta$, lấy một mô hình tùy ý:
-
-- Nếu tiền đề của kéo theo sai, toàn bộ kéo theo đúng.
-- Nếu tiền đề đúng, mọi phần tử thỏa $P$, và mọi phần tử thỏa $P$ đều thỏa $Q$.
-- Vì vậy mọi phần tử thỏa $Q$, tức kết luận đúng.
-
-Lập luận không dựa vào miền gồm người, số, máy chủ hay bản ghi dữ liệu. Nó chỉ dựa vào ngữ nghĩa của lượng từ và phép kéo theo.
-
-### 4.2. Đúng với mọi phần tử chưa chắc đúng trong mọi mô hình
-
-Đây là hai phát biểu ở hai cấp độ khác nhau:
-
-$$
-\mathcal M\models\forall x\,P(x)
-$$
-
-nói rằng mọi phần tử của **miền trong một mô hình cố định** đều thuộc diễn giải của $P$.
-
-Trong khi đó:
-
-$$
-\models\forall x\,P(x)
-$$
-
-đòi hỏi điều trên đúng với mọi mô hình, kể cả mô hình diễn giải $P$ là tập rỗng. Với miền không rỗng, mô hình có $P^{\mathcal M}=\varnothing$ làm công thức sai. Vì vậy $\forall xP(x)$ không phải chân lý logic.
-
-Lượng từ $\forall x$ chạy trên các phần tử của miền. Nó không phải lượng từ chạy trên mọi cách diễn giải của vị từ.
-
-## 5. Phản mô hình bác bỏ tính đúng phổ quát
-
-Muốn bác bỏ khẳng định $\models\theta$, chỉ cần chỉ ra **một phản mô hình**:
-
-$$
-\mathcal M\not\models\theta.
-$$
-
-Phản mô hình phải mô tả đủ miền và cách diễn giải các ký hiệu có liên quan. Chỉ nói “công thức có thể sai” chưa phải một phản ví dụ hoàn chỉnh.
-
-### 5.1. Ví dụ: đổi thứ tự lượng từ
-
-Xét công thức:
-
-$$
-\eta=
-\left(\forall x\exists y\,R(x,y)\right)
-\rightarrow
-\left(\exists y\forall x\,R(x,y)\right).
-$$
-
-Công thức có vẻ hợp lý nếu chỉ đọc lướt: mỗi đối tượng liên hệ với một đối tượng nào đó, nên có một đối tượng liên hệ với tất cả. Nhưng đối tượng được chọn ở vế trái có thể phụ thuộc vào $x$.
-
-Xây dựng mô hình:
-
-$$
-D=\{0,1\},
-\qquad
-R^{\mathcal M}=\{(0,0),(1,1)\}.
-$$
-
-Khi đó:
-
-- Với $x=0$, chọn $y=0$; với $x=1$, chọn $y=1$. Vì vậy $\forall x\exists yR(x,y)$ đúng.
-- Nếu chọn $y=0$, thì $R(1,0)$ sai.
-- Nếu chọn $y=1$, thì $R(0,1)$ sai.
-- Không có $y$ nào dùng chung cho mọi $x$, nên $\exists y\forall xR(x,y)$ sai.
-
-Tiền đề đúng và kết luận sai, nên $\eta$ sai trong mô hình này. Do đó:
-
-$$
-\not\models\eta.
-$$
-
-### 5.2. Quy trình tìm phản mô hình
-
-Với một công thức kéo theo $A\rightarrow B$, hãy tìm mô hình làm $A$ đúng và $B$ sai.
-
-Với một lượng từ phổ quát $\forall x\,A(x)$, hãy tìm một đối tượng làm $A$ sai.
-
-Với một lượng từ tồn tại $\exists x\,A(x)$, để nó sai phải bảo đảm mọi đối tượng trong miền đều không thỏa $A$.
-
-Mô hình một phần tử thường dễ thử đầu tiên, nhưng có thể che khuất sự khác biệt giữa các đối tượng. Phản mô hình đổi thứ tự lượng từ ở trên cần ít nhất hai phần tử vì trong miền một phần tử, một nhân chứng riêng cũng chính là nhân chứng chung.
-
-## 6. Khả thỏa, không thỏa được và đúng phổ quát
-
-Ba khái niệm liên quan nhưng không đồng nghĩa:
-
-| Khái niệm | Điều kiện | Ví dụ trong logic cổ điển |
-|---|---|---|
-| Khả thỏa | Đúng trong ít nhất một mô hình | $\forall x\,P(x)$ |
-| Đúng phổ quát | Đúng trong mọi mô hình | $\forall x\,(P(x)\lor\neg P(x))$ |
-| Không thỏa được | Sai trong mọi mô hình | $\exists x\,(P(x)\land\neg P(x))$ |
-
-Một công thức đúng phổ quát cũng khả thỏa, nhưng một công thức khả thỏa chưa chắc đúng phổ quát.
-
-Công thức $\forall xP(x)$ minh họa trường hợp **khả thỏa nhưng không đúng phổ quát**:
-
-- Có mô hình với $P^{\mathcal M}=D$, làm nó đúng.
-- Có mô hình với $P^{\mathcal N}=\varnothing$, làm nó sai, vì miền không rỗng.
-
-### 6.1. Quan hệ với phép phủ định
-
-Một công thức đóng $\theta$ đúng phổ quát khi và chỉ khi phủ định của nó không thỏa được:
-
-$$
-\models\theta
-\quad\Longleftrightarrow\quad
-\neg\theta\text{ không thỏa được}.
-$$
-
-Lý do: mô hình làm $\neg\theta$ đúng chính là phản mô hình làm $\theta$ sai.
-
-Tương tự:
-
-$$
-\theta\text{ không thỏa được}
-\quad\Longleftrightarrow\quad
-\models\neg\theta.
-$$
-
-Đây là cơ sở của cách chứng minh bằng phản chứng: giả sử phủ định của kết luận và cho thấy không thể có mô hình nào thỏa giả sử đó cùng các giả thiết đang dùng.
-
-## 7. Đúng dưới giả thiết: hệ quả logic
-
-Trong khoa học máy tính, ta hiếm khi yêu cầu một thuộc tính nghiệp vụ đúng trong mọi mô hình không có ràng buộc. Thường ta có tập giả thiết $T$ và muốn biết kết luận nào được chúng bảo đảm.
+Một mô hình cung cấp miền đối tượng, nhưng với công thức còn biến tự do, ta còn cần một **phép gán biến** \(s\). Phép gán này chỉ định mỗi biến nhận một phần tử trong miền.
 
 Ký hiệu:
 
-$$
-T\models\theta
-$$
+\[
+M,s\models \varphi
+\]
 
-có nghĩa: **mọi mô hình thỏa tất cả các công thức trong $T$ đều thỏa $\theta$**.
+được đọc là “công thức \(\varphi\) đúng trong mô hình \(M\) dưới phép gán biến \(s\)”.
 
-Đây là hệ quả logic từ $T$.
+Ví dụ, trong mô hình \(M_2\), công thức \(HasID(x)\) có kết quả tùy theo giá trị của \(x\):
 
-### 7.1. Ví dụ về chuỗi điều kiện
+- Nếu \(s(x)=An\), thì \(M_2,s\models HasID(x)\).
+- Nếu \(s(x)=Binh\), thì \(M_2,s\not\models HasID(x)\).
 
-Cho tập giả thiết:
+Do đó, công thức có biến tự do chưa có một giá trị chân lý độc lập với phép gán. Muốn đánh giá nó, phải biết cả mô hình lẫn giá trị của những biến tự do.
 
-$$
-T=\left\{
-\forall x\,(Student(x)\rightarrow Enrolled(x)),
-\quad
-\forall x\,(Enrolled(x)\rightarrow Allowed(x))
-\right\}.
-$$
+Một **câu** (sentence) là công thức không có biến tự do. Với câu \(\varphi\), giá trị chân lý trong mô hình không phụ thuộc vào phép gán biến. Khi đó có thể viết gọn:
 
-Ta có:
+\[
+M\models\varphi.
+\]
 
-$$
-T\models\forall x\,(Student(x)\rightarrow Allowed(x)).
-$$
+Ký hiệu này có nghĩa mô hình \(M\) thỏa mãn câu \(\varphi\), hay câu \(\varphi\) đúng trong \(M\).
 
-Trong bất kỳ mô hình nào thỏa $T$, một đối tượng là sinh viên thì được ghi danh, và đã ghi danh thì được phép truy cập. Do đó sinh viên được phép truy cập.
+## 2. Lượng từ được diễn giải trong mô hình
 
-Kết luận này không phải chân lý logic nếu đứng một mình. Có thể xây dựng mô hình có một sinh viên không được phép truy cập; nhưng mô hình như vậy không thỏa toàn bộ $T$.
+Lượng từ cho biết một thuộc tính được áp dụng cho bao nhiêu đối tượng trong miền.
 
-Vì vậy phải phân biệt:
+- \(\forall x\,P(x)\): \(P\) đúng với mọi đối tượng trong miền.
+- \(\exists x\,P(x)\): có ít nhất một đối tượng trong miền làm \(P\) đúng.
 
-$$
-\models\theta
-\qquad\text{và}\qquad
-T\models\theta.
-$$
+Ngữ nghĩa của lượng từ được xác định bằng cách thay đổi giá trị của biến trong miền:
 
-Trường hợp thứ nhất không cần giả thiết riêng. Trường hợp thứ hai chỉ xét các mô hình đáp ứng giả thiết.
+\[
+M,s\models\forall x\,\varphi
+\]
 
-### 7.2. Đảo chiều không được bảo đảm
+khi và chỉ khi với mọi \(d\in D_M\), công thức \(\varphi\) đúng trong mô hình \(M\) dưới phép gán \(s[x\mapsto d]\).
 
-Từ $T$ trên, không thể kết luận:
+Tương tự:
 
-$$
-\forall x\,(Allowed(x)\rightarrow Student(x)).
-$$
+\[
+M,s\models\exists x\,\varphi
+\]
 
-Phản mô hình cho suy luận này:
+khi và chỉ khi tồn tại ít nhất một \(d\in D_M\) sao cho \(\varphi\) đúng dưới phép gán \(s[x\mapsto d]\).
 
-$$
-D=\{a\},
-\quad Student^{\mathcal M}=\varnothing,
-\quad Enrolled^{\mathcal M}=\varnothing,
-\quad Allowed^{\mathcal M}=\{a\}.
-$$
+Trong đó \(s[x\mapsto d]\) là phép gán giống \(s\), ngoại trừ biến \(x\) được gán thành \(d\).
 
-Hai giả thiết trong $T$ đều đúng, nhưng $a$ được phép truy cập mà không phải sinh viên. Như vậy:
+### 2.1. Đánh giá lượng từ trong mô hình cụ thể
 
-$$
-T\not\models\forall x\,(Allowed(x)\rightarrow Student(x)).
-$$
+Trong mô hình \(M_1\) ở trên, xét câu:
 
-Muốn bác bỏ một hệ quả logic, phản mô hình phải **thỏa các giả thiết** đồng thời **làm kết luận sai**. Một mô hình làm cả giả thiết lẫn kết luận sai không đủ để bác bỏ quan hệ hệ quả.
+\[
+\forall x\,(Student(x)\to HasID(x)).
+\]
 
-### 7.3. Hai phép chuyển đổi hữu ích
+Câu này nói rằng mọi sinh viên đều có thẻ. Trong \(M_1\):
 
-Nếu $T$ hữu hạn, chẳng hạn $T=\{\alpha_1,\ldots,\alpha_n\}$, thì:
+- An là sinh viên và có thẻ.
+- Bình là sinh viên và có thẻ.
 
-$$
-T\models\theta
+Vì mọi đối tượng là sinh viên đều có thẻ, ta có:
+
+\[
+M_1\models\forall x\,(Student(x)\to HasID(x)).
+\]
+
+Trong mô hình \(M_2\), Bình là sinh viên nhưng không có thẻ. Khi chọn \(x=Binh\), phần kéo theo trở thành:
+
+\[
+Student(Binh)\to HasID(Binh)=T\to F=F.
+\]
+
+Vì tồn tại một đối tượng làm công thức bên trong sai, câu lượng từ phổ quát sai trong mô hình này:
+
+\[
+M_2\not\models\forall x\,(Student(x)\to HasID(x)).
+\]
+
+Cùng một câu đúng trong \(M_1\) nhưng sai trong \(M_2\). Giá trị chân lý thay đổi theo cách diễn giải của mô hình.
+
+### 2.2. Ví dụ với miền số
+
+Xét vị từ \(Even(x)\): “\(x\) là số chẵn”, và câu:
+
+\[
+\forall x\,Even(x).
+\]
+
+Ta xét hai mô hình:
+
+| Thành phần | Mô hình \(M_3\) | Mô hình \(M_4\) |
+|---|---|---|
+| Miền \(D\) | \(\{2,4,6\}\) | \(\{1,2,3\}\) |
+| Diễn giải \(Even\) | \(\{2,4,6\}\) | \(\{2\}\) |
+| Giá trị câu \(\forall x\,Even(x)\) | Đúng | Sai |
+
+Trong \(M_3\), mọi phần tử của miền đều thuộc tập \(Even\), nên câu đúng. Trong \(M_4\), 1 và 3 không thuộc tập \(Even\), nên câu sai.
+
+Không thể kết luận \(\forall x\,Even(x)\) đúng phổ quát chỉ vì nó đúng trong \(M_3\). Muốn kết luận đúng phổ quát, phải xét mọi mô hình hợp lệ, bao gồm cả \(M_4\).
+
+## 3. Tính đúng trong một mô hình và tính đúng phổ quát
+
+Hai khái niệm này có phạm vi kiểm tra khác nhau.
+
+### 3.1. Chân lý trong một mô hình
+
+Một câu \(\varphi\) đúng trong mô hình \(M\) khi mô hình đó thỏa mãn câu:
+
+\[
+M\models\varphi.
+\]
+
+Kết quả này phụ thuộc vào:
+
+- Miền đối tượng được chọn.
+- Cách diễn giải các ký hiệu hằng, hàm và vị từ.
+- Các giả định đã dùng để xây dựng mô hình.
+
+Khi thay đổi một trong các thành phần trên, câu có thể nhận giá trị chân lý khác.
+
+Ví dụ, trong mô hình \(M_1\), mọi sinh viên đều có thẻ; trong \(M_2\), có một sinh viên không có thẻ. Câu \(\forall x(Student(x)\to HasID(x))\) đúng trong mô hình thứ nhất và sai trong mô hình thứ hai.
+
+### 3.2. Tính đúng phổ quát
+
+Một câu \(\varphi\) là **đúng phổ quát** hay **hợp lệ logic** (logically valid) nếu nó đúng trong mọi mô hình phù hợp với ngôn ngữ:
+
+\[
+\models\varphi
 \quad\Longleftrightarrow\quad
-\models
-\left((\alpha_1\land\cdots\land\alpha_n)\rightarrow\theta\right).
-$$
+\text{với mọi mô hình }M,\ M\models\varphi.
+\]
 
-Với một tập công thức đóng $T$ bất kỳ:
+Ký hiệu \(\models\varphi\) không nêu một mô hình cụ thể. Nó khẳng định câu đúng trong tất cả mô hình theo ngữ nghĩa đã chọn.
 
-$$
-T\models\theta
+Với công thức có biến tự do, tính hợp lệ yêu cầu công thức đúng trong mọi mô hình và với mọi phép gán biến. Với câu không có biến tự do, chỉ cần nói câu đúng trong mọi mô hình.
+
+Ví dụ, xét công thức:
+
+\[
+\forall x\,P(x)\to P(c),
+\]
+
+trong đó \(c\) là ký hiệu hằng. Công thức này đúng trong mọi mô hình:
+
+- Nếu \(\forall x\,P(x)\) sai, phép kéo theo có tiền đề sai nên công thức đúng.
+- Nếu \(\forall x\,P(x)\) đúng, \(P\) đúng với mọi phần tử miền. Vì \(c\) được diễn giải thành một phần tử trong miền, \(P(c)\) đúng.
+
+Do đó:
+
+\[
+\models \forall x\,P(x)\to P(c).
+\]
+
+Đây là tính đúng phổ quát vì lập luận không phụ thuộc miền cụ thể hay cách diễn giải \(P\) và \(c\).
+
+### 3.3. Một mô hình phản ví dụ bác bỏ tính đúng phổ quát
+
+Nếu tìm được một mô hình \(M\) sao cho:
+
+\[
+M\not\models\varphi,
+\]
+
+thì có thể kết luận ngay:
+
+\[
+\not\models\varphi.
+\]
+
+Mô hình làm câu sai được gọi là **mô hình phản ví dụ** (countermodel).
+
+Chẳng hạn, câu:
+
+\[
+\forall x\,(Student(x)\to HasID(x))
+\]
+
+sai trong \(M_2\), nên \(M_2\) là mô hình phản ví dụ cho khẳng định rằng câu này đúng phổ quát.
+
+Để bác bỏ một khẳng định “đúng trong mọi mô hình”, chỉ cần một mô hình không thỏa mãn. Ngược lại, việc kiểm tra câu đúng trong một vài mô hình không đủ chứng minh nó đúng phổ quát.
+
+## 4. Tính thỏa được, bất khả thỏa và tính đúng phổ quát
+
+Ngoài chân lý trong một mô hình và tính đúng phổ quát, logic vị từ còn dùng hai khái niệm quan trọng: **thỏa được** và **bất khả thỏa**.
+
+### 4.1. Thỏa được
+
+Một câu \(\varphi\) là **thỏa được** (satisfiable) nếu tồn tại ít nhất một mô hình làm câu đúng:
+
+\[
+\exists M:\ M\models\varphi.
+\]
+
+Ví dụ:
+
+\[
+\exists x\,Student(x)
+\]
+
+là thỏa được vì có mô hình chứa ít nhất một sinh viên. Nếu miền là \(\{An,Binh\}\) và diễn giải \(Student=\{An\}\), câu đúng.
+
+Thỏa được không có nghĩa đúng trong mọi mô hình. Nó chỉ yêu cầu có ít nhất một mô hình thỏa mãn.
+
+### 4.2. Bất khả thỏa
+
+Một câu là **bất khả thỏa** (unsatisfiable) nếu không có mô hình nào làm câu đúng:
+
+\[
+\text{không tồn tại }M\text{ sao cho }M\models\varphi.
+\]
+
+Ví dụ:
+
+\[
+\exists x\,(P(x)\land\neg P(x))
+\]
+
+là bất khả thỏa trong logic cổ điển. Không có đối tượng nào vừa thỏa \(P\) vừa không thỏa \(P\) trong cùng một mô hình.
+
+### 4.3. Quan hệ giữa ba khái niệm
+
+| Khái niệm | Điều kiện ngữ nghĩa | Cách hiểu |
+|---|---|---|
+| Đúng trong mô hình \(M\) | \(M\models\varphi\) | Có đúng trong mô hình đang xét |
+| Thỏa được | Có ít nhất một \(M\) sao cho \(M\models\varphi\) | Đúng trong một hoặc nhiều mô hình |
+| Đúng phổ quát | Mọi \(M\) đều thỏa \(\varphi\) | Đúng trong tất cả mô hình |
+| Bất khả thỏa | Không có \(M\) nào thỏa \(\varphi\) | Sai trong mọi mô hình |
+
+Một câu đúng phổ quát luôn thỏa được (với ngữ nghĩa bậc nhất có miền không rỗng), nhưng một câu thỏa được chưa chắc đúng phổ quát. Một câu bất khả thỏa không thể đúng trong bất kỳ mô hình nào.
+
+Ví dụ \(\exists x\,P(x)\) thỏa được nhưng không đúng phổ quát: có mô hình diễn giải \(P\) thành tập không rỗng, và cũng có mô hình diễn giải \(P\) thành tập rỗng.
+
+Một câu thỏa được nhưng không đúng phổ quát thường được gọi là **câu ngẫu nhiên** (contingent): nó đúng trong ít nhất một mô hình và sai trong ít nhất một mô hình.
+
+## 5. Phân biệt phạm vi của các phát biểu
+
+Khi đọc một công thức, cần chú ý phát biểu đang nói về một mô hình đã cho hay toàn bộ mô hình có thể có.
+
+| Cách diễn đạt | Phạm vi | Bằng chứng cần có |
+|---|---|---|
+| “Câu \(\varphi\) đúng trong \(M\)” | Một mô hình cụ thể | Đánh giá \(\varphi\) theo diễn giải của \(M\) |
+| “Có một mô hình mà \(\varphi\) đúng” | Ít nhất một mô hình | Đưa ra một mô hình thỏa mãn |
+| “Câu \(\varphi\) đúng trong mọi mô hình” | Tất cả mô hình | Chứng minh ngữ nghĩa tổng quát |
+| “Câu \(\varphi\) sai trong mọi mô hình” | Tất cả mô hình | Chứng minh không tồn tại mô hình thỏa mãn |
+| “\(\varphi\) không đúng phổ quát” | Có ít nhất một mô hình phản ví dụ | Chỉ ra một mô hình làm \(\varphi\) sai |
+
+Cần đặc biệt tránh chuyển từ “đã quan sát thấy đúng” sang “luôn đúng”. Hai câu có phạm vi lượng hóa khác nhau:
+
+- “Thuộc tính đúng với mọi bản ghi trong cơ sở dữ liệu hiện tại” nói về một trạng thái dữ liệu cụ thể.
+- “Thuộc tính đúng với mọi cơ sở dữ liệu hợp lệ” nói về toàn bộ lớp mô hình thỏa mãn các điều kiện hợp lệ.
+
+Câu thứ hai mạnh hơn đáng kể và cần chứng minh tổng quát.
+
+## 6. Tính đúng tương đối với một tập giả thiết
+
+Trong nhiều bài toán, ta không yêu cầu một công thức đúng trong mọi mô hình có thể có. Ta chỉ quan tâm đến những mô hình thỏa mãn một tập giả thiết hoặc tiên đề \(T\).
+
+Một mô hình \(M\) là **mô hình của \(T\)** nếu mọi câu trong \(T\) đều đúng trong \(M\). Ký hiệu:
+
+\[
+M\models T.
+\]
+
+Một công thức \(\varphi\) là **hệ quả ngữ nghĩa** của \(T\) nếu mọi mô hình thỏa \(T\) cũng thỏa \(\varphi\):
+
+\[
+T\models\varphi
 \quad\Longleftrightarrow\quad
-T\cup\{\neg\theta\}\text{ không có mô hình}.
-$$
+\forall M,\ (M\models T\Rightarrow M\models\varphi).
+\]
 
-Nếu bản thân $T$ đã không có mô hình, thì theo định nghĩa ngữ nghĩa, $T\models\theta$ với mọi $\theta$: không tồn tại mô hình nào thỏa giả thiết để làm phản ví dụ. Vì vậy khi dùng hệ quả logic để đánh giá đặc tả, tính khả thỏa của tập giả thiết là một vấn đề cần xác định riêng.
+Đây là tính đúng tương đối với tập giả thiết. Nó khác với tính đúng phổ quát tuyệt đối:
 
-## 8. Đúng trong mô hình số học chuẩn không đồng nghĩa chân lý logic
+- \(\models\varphi\): \(\varphi\) đúng trong mọi mô hình.
+- \(T\models\varphi\): \(\varphi\) đúng trong mọi mô hình thỏa các giả thiết \(T\).
 
-Xét câu quen thuộc:
+Ví dụ, đặt:
 
-$$
-\forall x\;(x+0=x).
-$$
+\[
+T=\{\forall x\,(Student(x)\to HasID(x))\}.
+\]
 
-Câu này đúng trong mô hình số nguyên chuẩn, nơi:
+Nếu mô hình \(M\) thỏa \(T\), ta có thể suy ra:
 
-- miền là $\mathbb Z$;
-- $0$ được diễn giải là số không;
-- $+$ được diễn giải là phép cộng số nguyên.
+\[
+M\models\forall x\,(Student(x)\to HasID(x)).
+\]
 
-Nhưng nếu xem $0$ là một ký hiệu hằng và $+$ là một ký hiệu hàm hai ngôi chưa có tiên đề, công thức không đúng trong mọi cấu trúc.
+Tuy nhiên, câu này không đúng phổ quát nếu xét mọi mô hình không có ràng buộc. Mô hình \(M_2\) ở phần trước là phản ví dụ khi không áp đặt giả thiết \(T\).
 
-Một phản mô hình:
+Trong thực tế, tập giả thiết có thể biểu diễn quy tắc nghiệp vụ, ràng buộc dữ liệu hoặc tiền điều kiện của một thuật toán. Khi kết luận phụ thuộc vào những giả thiết đó, cần nêu rõ chúng thay vì trình bày kết luận như một chân lý không điều kiện.
 
-$$
-D=\{a,b\},\qquad a\ne b,
-$$
+## 7. Ứng dụng trong khoa học máy tính
 
-$$
-0^{\mathcal M}=a,
-$$
+Phân biệt chân lý trong một mô hình với tính đúng phổ quát giúp xác định chính xác phạm vi mà một thuộc tính phần mềm được bảo đảm.
 
-và hàm $+^{\mathcal M}$ luôn trả về $b$, với mọi cặp đầu vào.
+### 7.1. Cơ sở dữ liệu và ràng buộc toàn vẹn
 
-Khi $x=a$:
+Giả sử một hệ thống quản lý đơn hàng có vị từ:
 
-$$
-a+^{\mathcal M}0^{\mathcal M}=b\ne a.
-$$
+- \(Order(x)\): \(x\) là một đơn hàng.
+- \(HasCustomer(x)\): đơn hàng \(x\) có khách hàng hợp lệ.
 
-Vì vậy $\forall x(x+0=x)$ sai trong cấu trúc này.
+Quy tắc nghiệp vụ:
 
-Không có mâu thuẫn: cấu trúc đó không được yêu cầu là số học chuẩn. Muốn loại trừ những cách diễn giải như vậy, ta phải xác định mô hình dự định hoặc thêm các tiên đề cần thiết.
+\[
+\forall x\,(Order(x)\to HasCustomer(x)).
+\]
 
-Điểm phân biệt là:
+Trong một trạng thái cơ sở dữ liệu cụ thể, câu đúng nếu mọi bản ghi đơn hàng đều tham chiếu đến khách hàng hợp lệ.
 
-| Phát biểu | Phạm vi đang xét |
-|---|---|
-| Công thức đúng trên số nguyên chuẩn | Một cấu trúc số học cụ thể |
-| Công thức là hệ quả của các tiên đề đã chọn | Mọi cấu trúc thỏa các tiên đề ấy |
-| Công thức đúng phổ quát về mặt logic | Mọi cấu trúc của cùng ngôn ngữ |
+Nếu cơ sở dữ liệu hiện tại có 100 đơn hàng và cả 100 đều hợp lệ, ta chỉ xác nhận câu đúng trong mô hình biểu diễn trạng thái dữ liệu hiện tại. Một lần nhập dữ liệu sau đó có thể tạo ra đơn hàng thiếu khách hàng, khiến câu sai trong mô hình mới.
 
-Trong đặc tả chương trình, lựa chọn mô hình số học cũng ảnh hưởng kết luận. Số nguyên toán học không bị chặn và kiểu số nguyên có miền giá trị hữu hạn có thể có quy tắc phép toán khác nhau. Một lập luận đúng trong mô hình này cần được đối chiếu với mô hình mà chương trình thật sự sử dụng.
+Nếu hệ thống có ràng buộc bảo đảm quy tắc này ở mọi trạng thái hợp lệ, ta có thể xem nó là một giả thiết của lớp mô hình được phép. Khi đó, thuộc tính đúng trong mọi mô hình thỏa mãn ràng buộc.
 
-## 9. Kiểm tra mô hình hữu hạn và giới hạn của ví dụ
+### 7.2. Kiểm thử và xác minh thuộc tính
 
-Nếu một mô hình đã cố định và hữu hạn, ta có thể kiểm tra các lượng từ bằng cách duyệt miền:
+Một bộ kiểm thử chạy trên các đầu vào cụ thể tạo ra một số trạng thái hoặc mô hình được quan sát. Nếu thuộc tính đúng trong tất cả trường hợp đã chạy, ta có bằng chứng thực nghiệm cho những trường hợp đó.
 
-```text
-checkForAll(D, condition):
-    for element in D:
-        if condition(element) is false:
-            return false
-    return true
+Tuy nhiên, điều này khác với chứng minh thuộc tính đúng với mọi đầu vào hợp lệ:
 
-checkExists(D, condition):
-    for element in D:
-        if condition(element) is true:
-            return true
-    return false
-```
+- **Kiểm thử:** kiểm tra một tập hữu hạn trường hợp cụ thể.
+- **Phản ví dụ:** một trường hợp cụ thể làm thuộc tính sai.
+- **Chứng minh tổng quát:** lập luận cho toàn bộ miền đầu vào theo giả thiết đã xác định.
 
-Đây là cách đánh giá trong **một mô hình**. Các vị từ, hàm và hằng vẫn phải được diễn giải cụ thể.
+Ví dụ, kiểm thử một hàm sắp xếp với các mảng mẫu có thể xác nhận kết quả của các mảng đó. Để chứng minh hàm sắp xếp đúng với mọi mảng thuộc miền đầu vào, cần lập luận rằng kết quả luôn là hoán vị của đầu vào và luôn có thứ tự không giảm.
 
-Nếu muốn kiểm tra tính đúng phổ quát, việc thay các đối tượng trong một miền cố định là chưa đủ: còn phải xét những miền và cách diễn giải khác.
+### 7.3. Đặc tả thuật toán
 
-### 9.1. Nhiều ví dụ đúng không thay cho lập luận phổ quát
+Giả sử đặc tả của một thuật toán tìm kiếm là:
 
-Kiểm tra một công thức trên mười trạng thái dữ liệu chỉ xác lập kết quả của mười trạng thái đó. Một trạng thái thứ mười một có thể là phản mô hình.
+\[
+\forall A,x,\ (Sorted(A)\land x\in A)\to Found(Search(A,x)).
+\]
 
-Ngay cả kiểm tra mọi cách diễn giải trên miền có một hoặc hai phần tử cũng chỉ cho kết luận trong giới hạn kích thước ấy. Nếu không có một định lý riêng bảo đảm giới hạn đó là đủ, không thể suy ra tính đúng phổ quát trên mọi miền.
+Câu này khẳng định rằng với mọi mảng đã sắp xếp \(A\) và mọi giá trị \(x\) thuộc mảng, thuật toán tìm kiếm trả về kết quả tìm thấy.
 
-### 9.2. Có công thức đúng trong mọi mô hình hữu hạn nhưng sai trong mô hình vô hạn
+Nếu chỉ xét một mảng cụ thể, ta đang kiểm tra câu trong một mô hình hoặc trạng thái cụ thể. Để xác nhận đặc tả đúng phổ quát, cần chứng minh cho mọi mảng và giá trị thỏa điều kiện đầu vào. Nếu tìm được một mảng đã sắp xếp và một phần tử thuộc mảng nhưng thuật toán trả về “không tìm thấy”, đó là phản ví dụ cho đặc tả.
 
-Cho $f$ là ký hiệu hàm một ngôi. Xét:
+### 7.4. Mô hình hóa hệ thống và giả định
 
-$$
-\chi=
-\left[
-\forall x\forall y\,(f(x)=f(y)\rightarrow x=y)
-\right]
-\rightarrow
-\left[
-\forall y\exists x\,f(x)=y
-\right].
-$$
+Trong thiết kế hệ thống, mô hình thường giản lược thực tế. Một mô hình mạng có thể chỉ chứa một số nút và cạnh; một mô hình người dùng có thể chỉ mô tả vai trò và quyền; một mô hình thuật toán có thể bỏ qua thời gian thực thi hoặc lỗi phần cứng.
 
-Tiền đề nói $f$ đơn ánh; kết luận nói $f$ toàn ánh trên chính miền của nó.
+Một kết luận đúng trong mô hình không tự động đúng trong hệ thống thực nếu mô hình đã bỏ qua yếu tố ảnh hưởng đến kết luận. Cần ghi rõ:
 
-Trên một miền hữu hạn $D$, mọi hàm toàn phần $f:D\to D$ đơn ánh đều toàn ánh: nếu $D$ có $n$ phần tử, tính đơn ánh tạo ra $n$ ảnh phân biệt, nên các ảnh đã phủ hết $D$. Nếu $f$ không đơn ánh thì tiền đề sai và kéo theo vẫn đúng. Vì vậy $\chi$ đúng trong mọi mô hình hữu hạn.
+- Miền đối tượng gồm những gì.
+- Các vị từ và quan hệ được diễn giải ra sao.
+- Giả thiết nào được áp dụng.
+- Kết luận đúng trong một mô hình, trong mọi mô hình thỏa giả thiết, hay trong mọi mô hình nói chung.
 
-Nhưng xét:
+Cách trình bày này giúp người đọc đánh giá được phạm vi và giới hạn của kết luận.
 
-$$
-D=\mathbb N=\{0,1,2,\ldots\},
-\qquad f(n)=n+1.
-$$
+## 8. Quy trình kiểm tra một khẳng định logic
 
-Hàm này đơn ánh, nhưng không có $x\in\mathbb N$ nào thỏa $f(x)=0$. Nó không toàn ánh. Do đó $\chi$ sai trong mô hình vô hạn này.
+Khi gặp câu hỏi “công thức này đúng hay không?”, hãy xác định phạm vi trước khi đánh giá:
 
-Ví dụ cho thấy “đúng trong mọi mô hình hữu hạn” và “đúng trong mọi mô hình” là hai yêu cầu khác nhau. Nếu bài toán chỉ quan tâm trạng thái hữu hạn, phạm vi đó phải được phát biểu rõ ràng.
+1. **Xác định công thức:** công thức có biến tự do hay là một câu hoàn chỉnh?
+2. **Xác định mô hình:** miền đối tượng và cách diễn giải các ký hiệu là gì?
+3. **Đánh giá trong mô hình:** nếu chỉ hỏi về một mô hình, tính giá trị chân lý theo diễn giải đó.
+4. **Xác định phạm vi tổng quát:** câu hỏi yêu cầu tồn tại một mô hình, mọi mô hình, hay mọi mô hình thỏa một tập giả thiết?
+5. **Tìm mô hình phản ví dụ:** nếu cần bác bỏ tính đúng phổ quát, hãy xây dựng một mô hình làm câu sai.
+6. **Nêu rõ giả thiết:** nếu kết luận chỉ đúng trong lớp mô hình bị ràng buộc, hãy ghi tập giả thiết tương ứng.
+7. **Trình bày kết luận đúng phạm vi:** không suy rộng kết quả của một mô hình thành kết luận cho mọi mô hình.
 
-## 10. Hệ quả ngữ nghĩa và khả năng chứng minh
+Ví dụ, khi kiểm tra câu \(\forall x\,P(x)\), hãy hỏi:
 
-Ký hiệu $\models$ nói về mô hình và giá trị chân lý. Ký hiệu $\vdash$ thường nói về việc suy ra công thức bằng một hệ quy tắc chứng minh:
+- Miền đang xét là gì?
+- \(P\) được diễn giải thành tập con nào của miền?
+- Mọi phần tử trong miền có thuộc tập đó không?
+- Nếu muốn khẳng định đúng phổ quát, có mô hình nào khác làm câu sai không?
 
-$$
-T\models\theta
-\qquad\text{và}\qquad
-T\vdash\theta.
-$$
+## 9. Những nhầm lẫn thường gặp
 
-- $T\models\theta$: không có mô hình nào thỏa $T$ mà làm $\theta$ sai.
-- $T\vdash\theta$: có một chứng minh hình thức của $\theta$ từ $T$ trong hệ suy diễn đang dùng.
+**Đồng nhất đúng trong một mô hình với đúng phổ quát.** Một câu đúng trong một mô hình chưa chắc đúng trong các mô hình khác. Cần phân biệt \(M\models\varphi\) với \(\models\varphi\).
 
-Một hệ suy diễn **đúng đắn** bảo đảm:
+**Cho rằng mô hình phản ví dụ phải có miền khác.** Chỉ cần thay đổi cách diễn giải một vị từ hoặc hằng cũng có thể làm giá trị chân lý thay đổi. Hai mô hình có thể dùng cùng miền nhưng vẫn cho kết quả khác nhau.
 
-$$
-T\vdash\theta\quad\Longrightarrow\quad T\models\theta.
-$$
+**Bỏ qua phép gán biến với công thức mở.** Công thức có biến tự do cần được đánh giá theo một phép gán biến. Chỉ câu không có biến tự do mới có giá trị chân lý độc lập với phép gán.
 
-Nghĩa là các quy tắc chứng minh không tạo ra một kết luận sai trong mô hình thỏa giả thiết.
+**Nhầm thỏa được với đúng phổ quát.** Thỏa được chỉ yêu cầu có ít nhất một mô hình làm câu đúng. Đúng phổ quát yêu cầu mọi mô hình đều làm câu đúng.
 
-Với các hệ suy diễn chuẩn đúng đắn và đầy đủ cho logic bậc nhất cổ điển, chiều ngược lại cũng được bảo đảm về mặt lý thuyết. Tuy nhiên, chưa tìm được chứng minh trong một khoảng thời gian hoặc một phạm vi tìm kiếm không đồng nghĩa đã tìm được phản mô hình.
+**Coi một bộ kiểm thử thành công là chứng minh tổng quát.** Các trường hợp kiểm thử là những trạng thái cụ thể. Muốn kết luận về mọi đầu vào hoặc mọi trạng thái hợp lệ, cần chứng minh hoặc một phương pháp xác minh bao phủ toàn bộ miền.
 
-Khi báo cáo một kết quả, cần phân biệt bằng chứng đã có:
+**Bỏ qua giả thiết của mô hình.** Kết luận có thể đúng trong mọi mô hình thỏa tập giả thiết \(T\), nhưng không đúng trong mọi mô hình không bị ràng buộc. Hãy ghi rõ phạm vi của \(T\models\varphi\).
 
-- Đã đánh giá đúng trong một mô hình cụ thể.
-- Đã tìm được một mô hình thỏa công thức.
-- Đã tìm được phản mô hình cho một khẳng định phổ quát.
-- Đã chứng minh kết luận từ các giả thiết bằng một lập luận hợp lệ.
+## 10. Bài tập tự kiểm tra
 
-Bốn loại kết quả này trả lời những câu hỏi khác nhau.
+**Bài 1 — Chân lý trong mô hình.** Cho miền \(D=\{1,2,3,4\}\), vị từ \(Even(x)\) được diễn giải là tập \(\{2,4\}\). Câu \(\forall x\,Even(x)\) đúng hay sai trong mô hình này? Vì sao?
 
-## 11. Ứng dụng vào yêu cầu và tính đúng đắn của chương trình
+**Bài 2 — Thay đổi mô hình.** Giữ nguyên miền \(D=\{1,2,3,4\}\), nhưng diễn giải \(Even(x)\) thành tập \(\{1,2,3,4\}\). Giá trị của câu \(\forall x\,Even(x)\) thay đổi thế nào?
 
-Giả sử hệ thống có yêu cầu:
+**Bài 3 — Mô hình phản ví dụ.** Một người khẳng định \(\forall x(Student(x)\to HasID(x))\) đúng trong mọi mô hình. Hãy xây dựng một mô hình có miền hai phần tử để bác bỏ khẳng định này.
 
-> Mọi người dùng đang hoạt động đều có email đã xác minh.
+**Bài 4 — Tính đúng phổ quát.** Giải thích vì sao công thức \(\forall x\,P(x)\to P(c)\), với \(c\) là ký hiệu hằng, đúng trong mọi mô hình.
 
-Đặt:
+**Bài 5 — Thỏa được và đúng phổ quát.** Xét câu \(\exists x\,P(x)\). Hãy nêu một mô hình làm câu đúng và một mô hình làm câu sai. Từ đó xác định câu có thỏa được và có đúng phổ quát hay không.
 
-$$
-I=\forall u\,(Active(u)\rightarrow VerifiedEmail(u)).
-$$
+**Bài 6 — Hệ quả theo giả thiết.** Cho tập giả thiết \(T=\{\forall x\,(Student(x)\to HasID(x))\}\). Câu \(\forall x\,(Student(x)\to HasID(x))\) có phải hệ quả ngữ nghĩa của \(T\) không? Giải thích.
 
-### 11.1. Kiểm tra trạng thái hiện tại
+**Bài 7 — Ứng dụng phần mềm.** Một bộ kiểm thử xác nhận hàm sắp xếp đúng với 50 mảng đã chọn. Có thể kết luận hàm đúng với mọi mảng đầu vào không? Cần thêm loại bằng chứng nào để đưa ra kết luận tổng quát?
 
-Dữ liệu hiện tại xác định một mô hình $\mathcal M_{now}$. Kiểm tra:
+**Đáp án gợi ý:**
 
-$$
-\mathcal M_{now}\models I
-$$
+1. Sai. Các phần tử 1 và 3 không thuộc tập diễn giải của \(Even\), nên không phải mọi phần tử đều chẵn.
+2. Đúng. Theo cách diễn giải mới, mọi phần tử của miền đều thuộc \(Even\).
+3. Chọn miền \(D=\{An,Binh\}\), \(Student^M=\{An,Binh\}\), \(HasID^M=\{An\}\). Với \(x=Binh\), phần kéo theo sai; do đó câu phổ quát sai trong mô hình này.
+4. Nếu tiền đề \(\forall x\,P(x)\) sai thì phép kéo theo đúng. Nếu tiền đề đúng thì \(P\) đúng với mọi phần tử trong miền, bao gồm phần tử được diễn giải bởi \(c\). Vì vậy kết luận \(P(c)\) đúng.
+5. Chọn miền \(\{a,b\}\). Nếu \(P^M=\{a\}\), câu đúng; nếu \(P^M=\varnothing\), câu sai. Câu thỏa được nhưng không đúng phổ quát.
+6. Có. Theo định nghĩa hệ quả ngữ nghĩa, mọi mô hình thỏa \(T\) đều thỏa chính câu được đưa vào \(T\).
+7. Không. 50 trường hợp chỉ cung cấp bằng chứng cho các đầu vào đã kiểm tra. Muốn kết luận tổng quát cần chứng minh thuật toán đúng với mọi mảng thuộc miền đầu vào, hoặc dùng một phương pháp xác minh có bảo đảm bao phủ miền đó.
 
-chỉ cho biết dữ liệu hiện tại đáp ứng yêu cầu.
+## 11. Kết luận học tập
 
-Nếu mọi người dùng đều chưa hoạt động, công thức vẫn đúng. Điều này không cho biết thao tác kích hoạt tài khoản có duy trì yêu cầu hay không.
+Chân lý trong một mô hình và tính đúng phổ quát khác nhau ở phạm vi đánh giá. \(M\models\varphi\) cho biết câu \(\varphi\) đúng theo một miền và cách diễn giải cụ thể; \(\models\varphi\) khẳng định câu đúng trong mọi mô hình phù hợp với ngôn ngữ. Nếu chỉ cần tìm một mô hình làm câu sai, ta đã bác bỏ được tính đúng phổ quát.
 
-### 11.2. Bảo đảm qua các thao tác
+Tính thỏa được chỉ yêu cầu tồn tại một mô hình làm câu đúng, còn tính bất khả thỏa có nghĩa không có mô hình nào làm câu đúng. Khi kết luận phụ thuộc vào các giả thiết, ký hiệu \(T\models\varphi\) diễn đạt rằng mọi mô hình thỏa \(T\) đều thỏa \(\varphi\).
 
-Muốn xem $I$ là bất biến của hệ thống, cần lập luận rằng:
-
-1. Mọi trạng thái khởi tạo được phép đều thỏa $I$.
-2. Mỗi thao tác được phép biến một trạng thái thỏa $I$ thành trạng thái tiếp theo vẫn thỏa $I$.
-
-Ví dụ, thao tác kích hoạt chỉ được thực hiện khi email đã xác minh; thao tác thu hồi xác minh phải đồng thời điều chỉnh trạng thái hoạt động hoặc bị ngăn theo quy tắc của hệ thống.
-
-Kết luận khi đó áp dụng cho các trạng thái đạt được theo mô hình chuyển trạng thái đã chọn. Nó không khẳng định $I$ là một chân lý logic trên mọi cấu trúc tùy ý: ta vẫn có thể mô tả một cấu trúc có người hoạt động mà email chưa xác minh.
-
-### 11.3. Phát hiện thiếu giả thiết
-
-Nếu một người lập luận “hệ thống luôn thỏa $I$” chỉ vì tất cả ví dụ hiện tại đều thỏa $I$, hãy xét một thao tác mới tạo người dùng hoạt động mà không kiểm tra email.
-
-Trạng thái sau thao tác là một ứng viên phản ví dụ. Nếu thao tác ấy được phép bởi đặc tả hiện có, giả thiết chưa đủ để bảo đảm kết luận. Nếu đặc tả cấm thao tác ấy, nó không phải phản ví dụ hợp lệ đối với hệ thống đã được ràng buộc.
-
-Tư duy mô hình giúp đặt đúng câu hỏi: phản ví dụ có nằm trong phạm vi các trạng thái và thao tác được giả thiết cho phép hay không?
-
-## 12. Bài tập tự kiểm tra
-
-### Bài 1: Đúng trong mô hình nào?
-
-Cho:
-
-$$
-D=\{a,b\},\quad P^{\mathcal M}=\{a\},\quad Q^{\mathcal M}=\{a,b\}.
-$$
-
-Đánh giá:
-
-1. $\forall x(P(x)\rightarrow Q(x))$.
-2. $\forall x(Q(x)\rightarrow P(x))$.
-3. $\exists x(Q(x)\land\neg P(x))$.
-
-**Đáp án:** lần lượt là đúng, sai, đúng. Phần tử $b$ vừa bác bỏ công thức thứ hai vừa làm nhân chứng cho công thức thứ ba.
-
-### Bài 2: Một mô hình đủ để kết luận điều gì?
-
-Bạn tìm được mô hình làm $\forall xP(x)$ đúng. Có thể kết luận công thức đúng phổ quát không?
-
-**Đáp án:** không. Bạn mới xác lập tính khả thỏa. Một mô hình miền không rỗng với $P$ rỗng làm công thức sai.
-
-### Bài 3: Tồn tại từ lượng từ phổ quát
-
-Trong quy ước miền không rỗng của bài, công thức sau có đúng phổ quát không?
-
-$$
-\left(\forall x\,P(x)\right)\rightarrow\exists x\,P(x).
-$$
-
-**Đáp án:** có. Nếu tiền đề đúng, chọn một phần tử bất kỳ của miền không rỗng; phần tử đó thỏa $P$. Nếu cho phép miền rỗng, tiền đề có thể đúng trong khi kết luận sai. Vì vậy quy ước về miền là một phần của ngữ nghĩa, không phải chi tiết có thể bỏ qua.
-
-### Bài 4: Bác bỏ một hệ quả
-
-Cho:
-
-$$
-T=\{\forall x(P(x)\rightarrow Q(x))\}.
-$$
-
-Có phải $T\models\forall x(Q(x)\rightarrow P(x))$ không?
-
-**Đáp án:** không. Chọn miền $\{a\}$, $P$ rỗng và $Q=\{a\}$. Mô hình này thỏa $T$ nhưng làm kết luận sai.
-
-### Bài 5: Phân biệt miền của lượng từ với miền của mô hình
-
-Câu “$\forall xP(x)$ đúng vì đã thử mọi phần tử của $D$” chứng minh mức độ nào?
-
-**Đáp án:** nếu thật sự đã kiểm tra mọi phần tử trong một mô hình cố định, ta có $\mathcal M\models\forall xP(x)$. Điều đó chưa chứng minh $\models\forall xP(x)$, vì chưa xét mọi mô hình và mọi diễn giải của $P$.
-
-## 13. Cách phát biểu kết luận chính xác
-
-Khi gặp một kết luận logic, hãy xác định rõ phạm vi:
-
-1. **Ngôn ngữ:** có những hằng, hàm và vị từ nào?
-2. **Mô hình:** miền và diễn giải của từng ký hiệu là gì?
-3. **Biến tự do:** đã có phép gán hay đã được đóng bằng lượng từ?
-4. **Giả thiết:** chỉ xét một mô hình, mọi mô hình của $T$, hay mọi mô hình của ngôn ngữ?
-5. **Bằng chứng:** có mô hình thỏa, phản mô hình hay chứng minh tổng quát?
-
-Các cách viết tương ứng là:
-
-| Cần nói | Ký hiệu |
-|---|---|
-| Công thức đúng trong mô hình cụ thể | $\mathcal M\models\theta$ |
-| Công thức đúng dưới phép gán cụ thể | $\mathcal M,s\models\theta$ |
-| Công thức là hệ quả của tập giả thiết | $T\models\theta$ |
-| Công thức đúng phổ quát về mặt logic | $\models\theta$ |
-
-Một mô hình thỏa công thức chứng minh rằng công thức có thể đúng. Một phản mô hình chứng minh rằng nó không đúng trong mọi mô hình. Để bảo đảm kết luận cho mọi trường hợp được phép, cần lập luận trên toàn bộ lớp mô hình mà giả thiết xác định.
+Trong khoa học máy tính, phân biệt các phạm vi này giúp tránh suy rộng kết quả kiểm thử, phát biểu chính xác ràng buộc dữ liệu và chứng minh thuộc tính thuật toán. Một kết luận đáng tin cậy cần nêu rõ mô hình, miền đối tượng, cách diễn giải và các giả thiết làm nền cho kết luận đó.

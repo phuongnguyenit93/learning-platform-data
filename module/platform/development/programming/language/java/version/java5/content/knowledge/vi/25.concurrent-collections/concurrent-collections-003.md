@@ -1,259 +1,523 @@
 # putIfAbsent, replace và remove có điều kiện
 
-## 1. Vấn đề: kiểm tra rồi thay đổi là hai thời điểm khác nhau
+## 1. Vì sao cần các thao tác cập nhật nguyên tử?
 
-Một collection an toàn cho nhiều luồng bảo vệ từng thao tác theo hợp đồng của nó. Điều đó không tự làm cho một chuỗi thao tác của ứng dụng trở thành nguyên tử. Nếu một luồng kiểm tra map rồi quyết định thêm, thay hoặc xóa, luồng khác có thể thay đổi dữ liệu giữa hai bước.
+Khi nhiều luồng cùng truy cập một map, một thao tác đọc rồi ghi thường không đủ để bảo vệ trạng thái. Ví dụ, hai luồng cùng kiểm tra một khóa chưa tồn tại rồi cùng gọi `put`; cả hai đều có thể nghĩ mình là bên khởi tạo, và lần ghi sau có thể ghi đè kết quả của lần ghi trước.
 
-Ví dụ trong một bảng trạng thái công việc, hai luồng cùng thấy chưa có `job-1`. Nếu cả hai đều dùng `put` sau bước kiểm tra, bên đến sau có thể ghi đè trạng thái do bên trước vừa tạo. Tương tự, một luồng dọn dẹp có thể xóa nhầm phiên bản mới nếu chỉ nhớ rằng trước đó khóa tồn tại.
+Các interface và lớp trong `java.util.concurrent` cung cấp những thao tác kết hợp kiểm tra với cập nhật trong một bước nguyên tử:
 
-`ConcurrentMap<K,V>` cung cấp các thao tác kết hợp điều kiện và thay đổi: `putIfAbsent`, các dạng `replace`, và `remove(key, expectedValue)`. Chúng giúp diễn đạt quy tắc “chỉ thay đổi nếu trạng thái hiện tại vẫn thỏa điều kiện” trong một thao tác nguyên tử.
+- `putIfAbsent(key, value)`: chỉ thêm nếu khóa chưa có ánh xạ.
+- `replace(key, value)`: chỉ thay giá trị nếu khóa đang tồn tại.
+- `replace(key, oldValue, newValue)`: chỉ thay nếu giá trị hiện tại vẫn bằng giá trị mong đợi.
+- `remove(key, value)`: chỉ xóa nếu giá trị hiện tại vẫn bằng giá trị mong đợi.
 
-Bài dùng `ConcurrentHashMap` để minh họa. Đây là các API vẫn áp dụng trong Java hiện đại; ví dụ chạy được với Java 17 trở lên.
+Các phương thức này có từ Java 5 trong hợp đồng `ConcurrentMap` và vẫn là nền tảng quan trọng khi làm việc với `ConcurrentHashMap` trong Java hiện đại.
 
-## 2. Phân biệt các chữ ký và giá trị trả về
+Chúng đặc biệt hữu ích khi triển khai cache, đăng ký tài nguyên theo khóa, chuyển trạng thái công việc, chống ghi đè dữ liệu mới và dọn dẹp một mapping chỉ khi nó vẫn thuộc về thao tác hiện tại.
 
-Trong bảng dưới, `ConcurrentHashMap` không cho phép khóa hoặc giá trị `null`, nên kết quả `null` không lẫn với một giá trị `null` hợp lệ đang được lưu.
+## 2. ConcurrentMap và ConcurrentHashMap
 
-| Phương thức | Điều kiện thay đổi | Nếu thay đổi thành công | Nếu không thỏa điều kiện |
-| --- | --- | --- | --- |
-| `V putIfAbsent(K key, V value)` | Chưa có ánh xạ cho khóa | Thêm `value`, trả `null` | Giữ nguyên, trả giá trị đang có tại lần kiểm tra nguyên tử |
-| `V replace(K key, V value)` | Khóa đang có ánh xạ | Thay bằng `value`, trả giá trị trước đó | Không thêm khóa mới, trả `null` |
-| `boolean replace(K key, V expected, V update)` | Khóa đang ánh xạ tới giá trị bằng `expected` | Thay bằng `update`, trả `true` | Giữ nguyên, trả `false` |
-| `boolean remove(Object key, Object expected)` | Khóa đang ánh xạ tới giá trị bằng `expected` | Xóa ánh xạ, trả `true` | Giữ nguyên, trả `false` |
+`ConcurrentMap<K, V>` là interface mở rộng `Map<K, V>`, định nghĩa các thao tác cập nhật phù hợp với truy cập đồng thời. `ConcurrentHashMap<K, V>` là implementation phổ biến cung cấp khả năng đọc và cập nhật an toàn luồng với hiệu năng tốt khi nhiều luồng truy cập.
 
-“Có điều kiện” không đồng nghĩa mọi phương thức đều trả `boolean`. `putIfAbsent` và `replace(key, value)` trả về giá trị cũ, còn hai dạng đối chiếu giá trị mong đợi trả về cờ thành công.
-
-Thành công ở đây nói về thao tác map đó. Nó không cam kết dữ liệu vẫn y nguyên sau khi phương thức trả về: một luồng khác có thể cập nhật tiếp ngay lập tức. Hợp đồng nguyên tử của các thao tác được quy định trong [ConcurrentMap — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentMap.html).
-
-## 3. putIfAbsent: tạo ánh xạ nếu chưa có
-
-Đoạn kiểm tra rồi thêm sau đây không gộp thành một thao tác nguyên tử chỉ nhờ dùng `ConcurrentHashMap`:
-
-```java
-// Đoạn minh họa có tranh chấp; states là ConcurrentMap<String, String>.
-if (!states.containsKey("job-1")) {
-    states.put("job-1", "PENDING");
-}
-```
-
-Lịch chạy có thể là: luồng A kiểm tra và thấy chưa có; luồng B cũng thấy chưa có rồi thêm trạng thái của nó; luồng A tiếp tục `put` và ghi đè. Mỗi lời gọi riêng vẫn an toàn, nhưng quy tắc “chỉ tạo khi chưa có” của ứng dụng đã không được giữ.
-
-Viết trực tiếp bằng thao tác kết hợp:
-
-```java
-// Đoạn minh họa trong phương thức.
-String previous = states.putIfAbsent("job-1", "PENDING");
-if (previous == null) {
-    System.out.println("This call created the mapping");
-} else {
-    System.out.println("Already present: " + previous);
-}
-```
-
-Nếu nhiều luồng cùng tranh thêm một khóa đang vắng, không có luồng nào xóa khóa trong quá trình đó, chỉ một lời gọi thành công trong việc tạo ánh xạ. Các lời gọi còn lại thấy giá trị đã có. Đây là nền tảng cho một bảng nhận quyền xử lý trong cùng tiến trình, nhưng chưa phải một giao dịch bảo đảm tác động nghiệp vụ chỉ diễn ra đúng một lần.
-
-Giá trị đối số đã được tính trước khi gọi phương thức. Ví dụ `putIfAbsent(key, createValue())` vẫn gọi `createValue()` ngay cả khi khóa đã có. Nhiều luồng có thể cùng tạo ứng viên, dù chỉ một ứng viên được lưu. Nếu việc tạo tốn kém hoặc có tác động bên ngoài, không suy rằng `putIfAbsent` đã khiến việc tạo chỉ chạy một lần. `computeIfAbsent` là API khác cần đọc hợp đồng riêng khi nhu cầu là tính giá trị theo khóa.
-
-## 4. Hai dạng replace giải quyết hai quy tắc khác nhau
-
-### replace(key, update): chỉ thay khi khóa tồn tại
-
-Dạng hai đối số phù hợp khi không muốn tạo một khóa mới. Nó không kiểm tra rằng giá trị hiện tại còn bằng giá trị mà luồng đã đọc trước đó.
-
-Ví dụ `states.replace("job-1", "RUNNING")` thay giá trị nếu `job-1` đang có ánh xạ và trả về giá trị cũ. Nếu luồng khác vừa đổi từ `PENDING` sang `CANCELLED`, lời gọi này vẫn có thể thay `CANCELLED` thành `RUNNING` vì điều kiện duy nhất là khóa tồn tại. Nếu nghiệp vụ chỉ cho phép chuyển từ `PENDING`, dạng này chưa đủ.
-
-### replace(key, expected, update): chỉ thay đúng trạng thái mong đợi
-
-```java
-// Đoạn minh họa trong phương thức.
-boolean started = states.replace("job-1", "PENDING", "RUNNING");
-if (!started) {
-    System.out.println("Job is absent or no longer pending");
-}
-```
-
-Việc kiểm tra giá trị hiện tại và việc thay được gộp nguyên tử. Nếu giá trị đã khác `PENDING`, lời gọi không ghi đè. `false` không nhất thiết là lỗi hệ thống; nó thường có nghĩa dữ liệu đã thay đổi hoặc khóa không còn tồn tại, nên bên gọi cần đọc lại hoặc dừng theo quy tắc nghiệp vụ.
-
-Không thực hiện tác động bên ngoài trước rồi mới dùng `replace` để quyết định mình có quyền thực hiện hay không. Nếu hai luồng đều gọi dịch vụ thanh toán trước khi tranh chuyển trạng thái, tính nguyên tử của map không thu hồi được lần thanh toán thừa. Việc nhận quyền và tác động ngoài tiến trình cần giao thức phù hợp.
-
-## 5. remove(key, expected): không xóa nhầm dữ liệu mới
-
-Giả sử một tác vụ dọn dẹp đã đọc `session -> token-A`. Trong lúc nó xử lý, một tác vụ khác đổi ánh xạ thành `session -> token-B`.
-
-```text
-T1: đọc session -> token-A
-T2: đổi session -> token-B
-T1: remove(session)             -> có thể xóa nhầm token-B
-
-T1: remove(session, token-A)    -> false, giữ lại token-B
-```
-
-`remove(key)` chỉ dựa vào khóa và trả giá trị bị xóa. `remove(key, expected)` đối chiếu cả giá trị hiện tại và trả cờ thành công. Dạng có điều kiện hữu ích khi xóa một đăng ký, một giá trị cache hoặc một quyền xử lý mà luồng hiện tại đã quan sát, trong khi khóa đó có thể được thay bằng dữ liệu mới.
-
-Điều kiện vẫn chỉ là so sánh giá trị, không tự kiểm tra toàn bộ lịch sử của khóa. Cần lưu ý cách định nghĩa `equals` và phiên bản dữ liệu.
-
-## 6. Điều kiện dùng sự bằng nhau, không phải luôn dùng `==`
-
-`replace(key, expected, update)` và `remove(key, expected)` so sánh giá trị theo quy tắc bằng nhau của đối tượng. Hai đối tượng khác địa chỉ nhưng `equals` trả `true` vẫn có thể thỏa điều kiện. Không mặc định đó là phép so sánh cùng một tham chiếu như `==`.
-
-Điều này hữu ích với giá trị bất biến như `String` hoặc `record`: có thể mô tả trạng thái mong đợi bằng dữ liệu. Nhưng nó cũng có nghĩa một giá trị đã rời đi rồi quay lại bằng giá trị cũ vẫn có thể được xem là trùng.
-
-Ví dụ trạng thái biến đổi `PENDING -> RUNNING -> PENDING`. Một luồng đã đọc `PENDING` từ đầu dùng `replace(key, "PENDING", "RUNNING")` sau đó vẫn có thể thành công. Phương thức không biết giữa hai thời điểm đã có một vòng thay đổi. Hiện tượng giá trị A đổi sang B rồi trở lại A thường được gọi là ABA.
-
-Nếu nghiệp vụ cần nhận diện đúng phiên bản, có thể lưu trạng thái cùng một số phiên bản không tái sử dụng trong phạm vi cần phân biệt:
-
-```java
-// Đoạn mô hình dữ liệu minh họa.
-record State(String status, long version) {}
-
-// statesWithVersion là ConcurrentMap<String, State> trong phương thức hiện tại.
-State observed = statesWithVersion.get("job-1");
-if (observed != null && observed.status().equals("PENDING")) {
-    State update = new State("RUNNING", observed.version() + 1);
-    boolean changed = statesWithVersion.replace("job-1", observed, update);
-}
-```
-
-`record` so sánh cả `status` và `version`, nên cùng trạng thái nhưng phiên bản khác không bị xem như một giá trị mong đợi cũ. Cách này chỉ đúng nếu mọi đường cập nhật đều tuân theo quy tắc phiên bản và không xóa/tạo lại bằng một phiên bản cũ. Nó không tự giải quyết lỗi tràn số hay phối hợp trạng thái giữa nhiều tiến trình.
-
-Giữ giá trị bất biến cũng giúp tránh trường hợp luồng khác thay đổi trực tiếp các trường của một đối tượng đang lưu, làm điều kiện so sánh khó hiểu. Map đồng thời bảo vệ quan hệ khóa–giá trị; nó không tự biến mọi đối tượng giá trị thành đối tượng an toàn cho nhiều luồng.
-
-## 7. Chương trình chạy đầy đủ
-
-Lưu vào `ConditionalMapDemo.java`. Phần đầu kiểm tra từng giá trị trả về; phần sau cho hai luồng cùng tranh tạo một khóa. Chương trình chỉ in tổng số lời gọi tạo thành công, không khẳng định luồng có tên nào phải thắng.
+Ví dụ khai báo:
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.atomic.AtomicInteger;
 
-public class ConditionalMapDemo {
-    private static void check(boolean condition) {
-        if (!condition) {
-            throw new AssertionError("Unexpected map result");
-        }
+ConcurrentMap<String, String> statuses =
+        new ConcurrentHashMap<String, String>();
+```
+
+Nên khai báo biến theo interface `ConcurrentMap` khi chỉ cần các thao tác đồng thời được định nghĩa bởi hợp đồng này. Dùng kiểu cụ thể `ConcurrentHashMap` khi cần API riêng của implementation, ví dụ các phương thức quan sát hoặc cấu hình chuyên biệt.
+
+Các phương thức `putIfAbsent`, `replace` và `remove(key, value)` được định nghĩa trong `ConcurrentMap`, nên có thể dùng với các implementation khác đáp ứng hợp đồng. Hành vi về null và hiệu năng cụ thể phụ thuộc implementation.
+
+Trong các ví dụ của bài, dùng `ConcurrentHashMap` để có quy tắc rõ ràng: implementation này **không chấp nhận khóa null hoặc giá trị null**.
+
+## 3. putIfAbsent: chỉ thêm khi khóa chưa có
+
+Chữ ký:
+
+```java
+V putIfAbsent(K key, V value);
+```
+
+Phương thức kiểm tra và thêm mapping như một thao tác nguyên tử:
+
+- Nếu khóa chưa được ánh xạ, thêm `key -> value` và trả về `null`.
+- Nếu khóa đã có giá trị, giữ nguyên mapping hiện tại và trả về giá trị đang được ánh xạ.
+- Với `ConcurrentHashMap`, null không được phép làm khóa hoặc giá trị, nên kết quả `null` biểu thị khóa chưa có mapping trước thao tác thành công.
+
+Ví dụ:
+
+```java
+ConcurrentMap<String, String> users =
+        new ConcurrentHashMap<String, String>();
+
+String previous = users.putIfAbsent("u-100", "An");
+System.out.println(previous);          // null
+System.out.println(users.get("u-100")); // An
+
+String second = users.putIfAbsent("u-100", "Binh");
+System.out.println(second);             // An
+System.out.println(users.get("u-100")); // An
+```
+
+Lần gọi thứ nhất tạo mapping. Lần gọi thứ hai không ghi đè giá trị hiện tại.
+
+Đây là lựa chọn phù hợp cho thao tác “đăng ký nếu chưa có”, “khởi tạo mặc định nếu chưa được tạo” hoặc “chỉ một bên giành quyền tạo mapping cho khóa”.
+
+### 3.1. Không thay thế bằng containsKey rồi put
+
+Cách viết sau có race condition:
+
+```java
+if (!users.containsKey("u-100")) {
+    users.put("u-100", "An");
+}
+```
+
+Hai luồng có thể cùng thực hiện `containsKey` và đều nhận `false`. Sau đó cả hai cùng gọi `put`; mapping cuối cùng phụ thuộc thứ tự ghi. Kiểm tra và cập nhật đã bị tách thành hai thao tác độc lập.
+
+Dùng:
+
+```java
+String previous = users.putIfAbsent("u-100", "An");
+
+if (previous == null) {
+    System.out.println("Luồng này đã tạo mapping");
+} else {
+    System.out.println("Mapping đã tồn tại: " + previous);
+}
+```
+
+Với `ConcurrentHashMap`, chỉ một lời gọi có thể quan sát trạng thái absent và thực hiện việc thêm thành công cho một thời điểm cạnh tranh cụ thể. Các luồng khác nhận giá trị đã được thiết lập.
+
+## 4. Dùng putIfAbsent để khởi tạo cache theo khóa
+
+Một tình huống phổ biến là nhiều request cùng yêu cầu một cấu hình hoặc metadata. Ta muốn giữ một giá trị trong cache nếu chưa có.
+
+```java
+final class Config {
+    private final String endpoint;
+
+    Config(String endpoint) {
+        this.endpoint = endpoint;
     }
 
-    public static void main(String[] args) throws InterruptedException {
-        ConcurrentMap<String, String> states = new ConcurrentHashMap<>();
+    String getEndpoint() {
+        return endpoint;
+    }
+}
 
-        String first = states.putIfAbsent("job-1", "PENDING");
-        check(first == null);
-        System.out.println("first putIfAbsent: " + first);
+ConcurrentMap<String, Config> cache =
+        new ConcurrentHashMap<String, Config>();
 
-        String second = states.putIfAbsent("job-1", "OTHER");
-        check("PENDING".equals(second));
-        System.out.println("second putIfAbsent: " + second);
+Config candidate = new Config(loadEndpointFromSource());
 
-        check(states.replace("missing", "RUNNING") == null);
-        System.out.println("replace missing: null");
+Config existing = cache.putIfAbsent("service-A", candidate);
+Config actual = existing == null ? candidate : existing;
 
-        String previous = states.replace("job-1", "RUNNING");
-        check("PENDING".equals(previous));
-        System.out.println("replace previous: " + previous);
+System.out.println(actual.getEndpoint());
+```
 
-        boolean staleReplace =
-                states.replace("job-1", "PENDING", "DONE");
-        check(!staleReplace);
-        System.out.println("replace with stale expected: " + staleReplace);
+Nếu nhiều luồng cùng khởi tạo, chỉ một candidate được lưu vào map. Các luồng còn lại nhận giá trị đã có và nên sử dụng giá trị đó.
 
-        boolean changed = states.replace("job-1", "RUNNING", "DONE");
-        check(changed);
-        System.out.println("replace with current expected: " + changed);
+**Lưu ý về chi phí khởi tạo:** `putIfAbsent` chỉ làm thao tác đưa mapping vào map nguyên tử; biểu thức tạo `candidate` vẫn được thực hiện trước khi gọi. Vì vậy, nhiều luồng có thể cùng thực hiện `loadEndpointFromSource()` và tạo nhiều object, dù chỉ một object được giữ trong map.
 
-        boolean staleRemove = states.remove("job-1", "RUNNING");
-        check(!staleRemove);
-        System.out.println("remove with stale expected: " + staleRemove);
+Nếu cần tránh thực hiện phép tính khởi tạo dư thừa, Java 8+ có thể cân nhắc `ConcurrentHashMap.computeIfAbsent`. Phương thức này có ngữ nghĩa tính toán theo khóa trong implementation ConcurrentHashMap, nhưng hàm mapping nên ngắn, không block lâu và không cập nhật đệ quy cùng map. Với API Java 5, `putIfAbsent` vẫn hữu ích khi việc tạo candidate rẻ hoặc có thể chấp nhận nhiều luồng cùng tính toán.
 
-        boolean removed = states.remove("job-1", "DONE");
-        check(removed);
-        System.out.println("remove with current expected: " + removed);
+## 5. replace(key, value): thay giá trị nếu mapping tồn tại
 
-        CountDownLatch start = new CountDownLatch(1);
-        AtomicInteger winners = new AtomicInteger();
+Chữ ký:
 
-        Runnable claim = () -> {
-            try {
-                start.await();
-                if (states.putIfAbsent("job-2", "CLAIMED") == null) {
-                    winners.incrementAndGet();
-                }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        };
+```java
+V replace(K key, V value);
+```
 
-        Thread one = new Thread(claim, "one");
-        Thread two = new Thread(claim, "two");
-        one.start();
-        two.start();
-        start.countDown();
-        one.join();
-        two.join();
+Phương thức thay giá trị của khóa **chỉ khi khóa đang được ánh xạ**:
 
-        check(winners.get() == 1);
-        check("CLAIMED".equals(states.get("job-2")));
-        System.out.println("concurrent claim winners: " + winners.get());
+- Nếu khóa tồn tại, cập nhật sang giá trị mới và trả về giá trị cũ.
+- Nếu khóa không tồn tại, không thêm mapping mới và trả về `null`.
+
+Ví dụ:
+
+```java
+ConcurrentMap<String, String> states =
+        new ConcurrentHashMap<String, String>();
+
+states.put("job-1", "QUEUED");
+
+String old = states.replace("job-1", "RUNNING");
+System.out.println(old);                    // QUEUED
+System.out.println(states.get("job-1"));    // RUNNING
+
+String missing = states.replace("job-2", "RUNNING");
+System.out.println(missing);                // null
+System.out.println(states.containsKey("job-2")); // false
+```
+
+Khác với `put`, `replace(key, value)` không tạo mapping khi khóa vắng mặt. Điều này hữu ích khi chỉ muốn cập nhật một bản ghi đã được đăng ký, không muốn vô tình tạo mới khi có lỗi định danh hoặc trạng thái.
+
+Với `ConcurrentHashMap`, giá trị null không được phép, vì vậy kết quả null có nghĩa là khóa không tồn tại tại thời điểm thao tác. Không dùng cùng cách diễn giải này cho một implementation cho phép giá trị null nếu không xét hợp đồng cụ thể của nó.
+
+## 6. replace(key, oldValue, newValue): cập nhật có điều kiện
+
+Chữ ký:
+
+```java
+boolean replace(K key, V oldValue, V newValue);
+```
+
+Đây là thao tác so sánh rồi thay thế nguyên tử:
+
+- Nếu mapping hiện tại của `key` vẫn có giá trị bằng `oldValue`, thay bằng `newValue` và trả `true`.
+- Nếu khóa không tồn tại hoặc giá trị hiện tại không còn bằng `oldValue`, không thay đổi mapping và trả `false`.
+
+Ví dụ:
+
+```java
+ConcurrentMap<String, String> jobs =
+        new ConcurrentHashMap<String, String>();
+
+jobs.put("job-42", "QUEUED");
+
+boolean claimed = jobs.replace(
+        "job-42",
+        "QUEUED",
+        "RUNNING"
+);
+
+System.out.println(claimed); // true
+System.out.println(jobs.get("job-42")); // RUNNING
+
+boolean secondClaim = jobs.replace(
+        "job-42",
+        "QUEUED",
+        "RUNNING"
+);
+
+System.out.println(secondClaim); // false
+```
+
+Luồng đầu tiên chuyển trạng thái từ `QUEUED` sang `RUNNING`. Khi luồng khác thử chuyển cùng trạng thái cũ, thao tác thất bại vì giá trị hiện tại đã là `RUNNING`.
+
+Đây là cách đơn giản để thực hiện chuyển trạng thái kiểu compare-and-set trên một mapping: chỉ cập nhật khi trạng thái vẫn đúng như điều kiện mà caller quan sát hoặc mong đợi.
+
+### 6.1. Tránh mẫu get rồi replace vô điều kiện
+
+Mẫu sau không an toàn:
+
+```java
+String current = jobs.get("job-42");
+
+if ("QUEUED".equals(current)) {
+    jobs.replace("job-42", "RUNNING");
+}
+```
+
+Giữa `get` và `replace`, luồng khác có thể đã đổi trạng thái sang `CANCELLED`. Lời gọi `replace(key, value)` sau đó vẫn thay thế mapping hiện tại, dù nó không còn là `QUEUED`.
+
+Dùng overload có ba tham số:
+
+```java
+boolean changed = jobs.replace(
+        "job-42",
+        "QUEUED",
+        "RUNNING"
+);
+```
+
+Phần kiểm tra giá trị cũ và ghi giá trị mới được thực hiện nguyên tử đối với mapping đó.
+
+## 7. remove(key, value): chỉ xóa khi giá trị vẫn đúng
+
+Chữ ký:
+
+```java
+boolean remove(Object key, Object value);
+```
+
+Phương thức chỉ xóa mapping nếu khóa hiện đang ánh xạ tới một giá trị bằng `value`:
+
+- Nếu mapping tồn tại và giá trị hiện tại bằng giá trị mong đợi, xóa và trả `true`.
+- Nếu khóa không tồn tại hoặc giá trị đã đổi, giữ nguyên mapping và trả `false`.
+
+Ví dụ:
+
+```java
+ConcurrentMap<String, String> jobs =
+        new ConcurrentHashMap<String, String>();
+
+jobs.put("job-7", "DONE");
+
+boolean removed = jobs.remove("job-7", "DONE");
+System.out.println(removed); // true
+
+jobs.put("job-8", "RUNNING");
+
+boolean wrongState = jobs.remove("job-8", "DONE");
+System.out.println(wrongState); // false
+System.out.println(jobs.get("job-8")); // RUNNING
+```
+
+Thao tác này hữu ích khi dọn dẹp mapping chỉ khi nó vẫn mang trạng thái mà caller mong đợi. Nó tránh xóa một giá trị mới được luồng khác ghi vào sau lần đọc trước đó.
+
+### 7.1. So sánh với remove(key)
+
+`remove(key)` xóa mapping hiện tại bất kể giá trị là gì. Nếu luồng A đọc một mapping cũ, sau đó luồng B thay bằng mapping mới, rồi A gọi `remove(key)`, A có thể xóa nhầm mapping mới.
+
+`remove(key, expectedValue)` bảo vệ điều kiện đó: nếu giá trị hiện tại không còn bằng giá trị A mong đợi, việc xóa thất bại.
+
+Đây là mẫu rất hữu ích cho cache, lease, registry và bảng trạng thái khi nhiều luồng có thể thay thế mapping cùng khóa.
+
+## 8. Các thao tác có điều kiện dựa trên equals
+
+Các overload có `oldValue` hoặc `value` so sánh theo **quy tắc bằng nhau của giá trị** (`equals`), không mặc định là so sánh identity bằng toán tử `==`.
+
+Ví dụ:
+
+```java
+String first = new String("READY");
+String second = new String("READY");
+
+ConcurrentMap<String, String> map =
+        new ConcurrentHashMap<String, String>();
+
+map.put("job", first);
+
+boolean changed = map.replace("job", second, "RUNNING");
+System.out.println(changed); // true: first.equals(second) là true
+```
+
+Dù `first` và `second` là hai object khác nhau, chúng bằng nhau theo `String.equals`, nên điều kiện thay thế thỏa mãn.
+
+Vì vậy, kiểu giá trị dùng trong các thao tác compare-and-set nên có `equals` được thiết kế phù hợp với ý nghĩa trạng thái. Nếu cần so sánh đúng một phiên bản hoặc đúng một chủ sở hữu cụ thể, hãy dùng token/version duy nhất hoặc một lớp giá trị có equality thể hiện đầy đủ điều kiện đó.
+
+Không thay đổi các trường tham gia `equals` của một object mutable trong khi object đang được dùng làm điều kiện so sánh. Tốt hơn là dùng giá trị bất biến.
+
+## 9. Ví dụ chuyển trạng thái công việc nguyên tử
+
+Giả sử nhiều worker cùng tranh quyền xử lý một công việc. Trạng thái ban đầu là `QUEUED`; chỉ một worker được phép chuyển sang `RUNNING`.
+
+```java
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+
+public class JobRegistry {
+    private final ConcurrentMap<String, String> states =
+            new ConcurrentHashMap<String, String>();
+
+    public void register(String jobId) {
+        states.putIfAbsent(jobId, "QUEUED");
+    }
+
+    public boolean claim(String jobId) {
+        return states.replace(jobId, "QUEUED", "RUNNING");
+    }
+
+    public boolean complete(String jobId) {
+        return states.replace(jobId, "RUNNING", "DONE");
+    }
+
+    public boolean cancelQueued(String jobId) {
+        return states.remove(jobId, "QUEUED");
+    }
+
+    public String stateOf(String jobId) {
+        return states.get(jobId);
     }
 }
 ```
 
-Biên dịch và chạy:
+Các thao tác có ý nghĩa:
 
-```shell
-javac --release 17 ConditionalMapDemo.java
-java ConditionalMapDemo
+- `register` không ghi đè trạng thái đã tồn tại.
+- `claim` chỉ thành công với một luồng khi mapping còn là `QUEUED`.
+- `complete` chỉ chuyển từ `RUNNING` sang `DONE`.
+- `cancelQueued` chỉ xóa công việc nếu nó vẫn đang chờ; không xóa một công việc đã chạy.
+
+Các thao tác cập nhật cho một khóa được thực hiện nguyên tử. Tuy nhiên, ví dụ này chỉ lưu trạng thái đơn giản; ứng dụng thực tế cần xử lý lỗi worker, timeout, retry, quyền sở hữu job và lưu trạng thái bền vững nếu không được phép mất công việc khi JVM dừng.
+
+## 10. Bảo vệ cleanup khỏi xóa nhầm phiên bản mới
+
+Một tình huống dễ gặp trong cache là luồng A đọc một entry, thực hiện xử lý lâu, trong lúc đó luồng B thay entry bằng phiên bản mới. Khi A kết thúc, A muốn dọn entry mà mình đã đọc.
+
+Nếu A gọi `remove(key)`, nó có thể xóa luôn entry mới của B. Dùng `remove(key, expectedValue)` để chỉ xóa nếu mapping vẫn bằng entry mà A quản lý.
+
+```java
+final class CacheEntry {
+    private final String payload;
+    private final long version;
+
+    CacheEntry(String payload, long version) {
+        this.payload = payload;
+        this.version = version;
+    }
+
+    String getPayload() {
+        return payload;
+    }
+
+    long getVersion() {
+        return version;
+    }
+    // Không override equals: equality mặc định là identity.
+}
+
+ConcurrentMap<String, CacheEntry> cache =
+        new ConcurrentHashMap<String, CacheEntry>();
+
+CacheEntry mine = new CacheEntry("old-data", 1L);
+cache.put("customer-9", mine);
+
+// Một luồng khác cập nhật cache bằng object mới.
+cache.put("customer-9", new CacheEntry("new-data", 2L));
+
+// Cleanup của luồng cũ:
+boolean removed = cache.remove("customer-9", mine);
+System.out.println(removed); // false
 ```
 
-Stdout:
+Trong ví dụ, `CacheEntry` không override `equals`, nên so sánh equality mặc định tương đương identity. Entry mới khác object `mine`, vì vậy cleanup cũ không xóa dữ liệu mới.
 
-```text
-first putIfAbsent: null
-second putIfAbsent: PENDING
-replace missing: null
-replace previous: PENDING
-replace with stale expected: false
-replace with current expected: true
-remove with stale expected: false
-remove with current expected: true
-concurrent claim winners: 1
+Nếu lớp override `equals`, hãy bảo đảm equality có chứa version/token cần thiết. Nếu hai phiên bản khác nhau vẫn được xem là bằng nhau, conditional remove có thể xóa mapping mà caller không còn sở hữu.
+
+## 11. Kết quả trả về giúp phối hợp các luồng
+
+Không nên bỏ qua giá trị trả về của các thao tác có điều kiện. Nó cho biết thao tác có thực sự giành được quyền cập nhật hay không.
+
+| Phương thức | Kiểu trả về | Cách diễn giải |
+| --- | --- | --- |
+| `putIfAbsent` | Giá trị cũ hoặc null | Null trong ConcurrentHashMap nghĩa là caller đã thêm mapping |
+| `replace(key, value)` | Giá trị cũ hoặc null | Null nghĩa là không có mapping để thay |
+| `replace(key, old, new)` | boolean | True nghĩa là điều kiện khớp và thay thế thành công |
+| `remove(key, value)` | boolean | True nghĩa là điều kiện khớp và mapping đã bị xóa |
+
+Ví dụ caller chỉ xử lý khi claim thành công:
+
+```java
+if (registry.claim("job-42")) {
+    processJob("job-42");
+} else {
+    // Worker khác đã claim, job không còn ở trạng thái QUEUED,
+    // hoặc job không tồn tại.
+}
 ```
 
-`CountDownLatch` mở cho cả hai luồng bắt đầu thử; nó không bắt buộc chúng chạy đúng cùng một thời điểm. Dù thứ tự lập lịch nào, không có bên xóa `job-2` nên chỉ một lần `putIfAbsent` có thể tạo ánh xạ mới. `join()` đợi cả hai lời gọi kết thúc trước khi kiểm tra kết quả.
+Kết quả false không nhất thiết là lỗi hệ thống. Nó có thể là kết quả cạnh tranh bình thường: luồng khác đã cập nhật trước. Hãy phân biệt “điều kiện không còn đúng” với “hạ tầng gặp lỗi”.
 
-Hai luồng dùng cùng chuỗi `CLAIMED` trong ví dụ để chỉ kiểm tra cơ chế tạo một lần. Nếu xây hệ thống nhận quyền thật, giá trị cần biểu diễn đúng danh tính/lần nhận quyền để việc cập nhật hoặc giải phóng có điều kiện không nhầm giữa các lượt.
+## 12. Tính nguyên tử có phạm vi theo từng mapping
 
-## 8. Phạm vi bảo đảm và các lỗi cần tránh
+Các thao tác `putIfAbsent`, `replace` và `remove(key, value)` làm cho một lần cập nhật mapping có điều kiện được thực hiện nguyên tử. Nhưng chúng **không tạo transaction cho nhiều khóa hoặc nhiều thao tác riêng biệt**.
 
-### Chọn đúng triển khai đồng thời
+Ví dụ:
 
-Các tên phương thức này cũng xuất hiện trên `Map` trong Java hiện đại, nhưng không được suy rằng gọi chúng trên mọi `Map` đều có cùng bảo đảm nguyên tử khi nhiều luồng cùng sử dụng. Đặc biệt, đổi `ConcurrentHashMap` thành `HashMap` không giữ nguyên hợp đồng đồng thời. Cần dựa vào triển khai và hợp đồng của [Map — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html) cùng `ConcurrentMap`.
+```java
+if (map.replace("account-A", "OPEN", "TRANSFERRED")) {
+    map.replace("account-B", "OPEN", "TRANSFERRED");
+}
+```
 
-`ConcurrentHashMap` cấm cả khóa `null` lẫn giá trị `null`. Vì vậy, trong bài, `putIfAbsent` trả `null` là tín hiệu lời gọi đã tạo ánh xạ; `replace(key, value)` trả `null` nghĩa khóa không có tại lần thao tác. Không suy rộng cách diễn giải này cho một triển khai khác cho phép giá trị `null`; phải xem hợp đồng của nó. Xem [ConcurrentHashMap — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html).
+Nếu thao tác thứ hai thất bại, mapping thứ nhất đã thay đổi; map không tự rollback. Không dùng hai lần replace như một giao dịch chuyển trạng thái nhiều tài khoản.
 
-### Nguyên tử từng thao tác không phải giao dịch nhiều thao tác
+Khi invariant trải trên nhiều khóa hoặc nhiều cấu trúc dữ liệu, cần một cơ chế phối hợp phù hợp:
 
-`replace(k1, ...)` thành công rồi `replace(k2, ...)` thất bại không tự hoàn tác lần thay đầu. Nếu quy tắc nghiệp vụ ràng buộc nhiều khóa, cần mô hình dữ liệu hoặc cơ chế phối hợp phù hợp, không chỉ ghép nhiều phương thức nguyên tử.
+- Một lock chung bao quanh toàn bộ quy trình.
+- Một đối tượng aggregate duy nhất được cập nhật nguyên tử.
+- Transaction ở tầng persistence/database.
+- Thiết kế trạng thái trung gian và quy trình bù trừ nếu không thể có transaction nguyên tử.
 
-Tương tự, `replace(key, map.get(key) + 1)` không bảo đảm một phép tăng nguyên tử. Bước đọc và lần thay hai đối số tách rời; hai luồng có thể cùng tính một kết quả rồi làm mất một lần tăng. Có thể dùng một phép cập nhật theo giá trị mong đợi với chiến lược đọc lại/thử lại, hoặc một API tính toán nguyên tử phù hợp. Không thử lại tác động bên ngoài tùy ý vì có thể thực hiện trùng.
+Ngoài ra, thao tác map không làm các trường bên trong value mutable tự động an toàn luồng. Nếu map chứa một object rồi nhiều luồng cùng sửa trường của object đó, vẫn cần đồng bộ riêng hoặc dùng value bất biến.
 
-`true` hay một giá trị cũ trả về chỉ là bằng chứng của lần cập nhật map. Nó không phải xác nhận dữ liệu đã lưu bền vững, không phải khóa phân tán, và không tự bảo đảm nghiệp vụ sẽ hoàn tất nếu luồng lỗi ngay sau khi nhận quyền.
+## 13. Quan hệ với computeIfAbsent và các API hiện đại
 
-## 9. Chọn nhanh theo ý định
+Java 8 bổ sung các phương thức như `computeIfAbsent`, `computeIfPresent`, `compute` và `merge` trên Map. Với `ConcurrentHashMap`, các thao tác tính toán theo khóa có hợp đồng atomicity được tài liệu hóa và có thể hữu ích khi cần khởi tạo hoặc cập nhật giá trị dựa trên giá trị hiện tại.
 
-| Ý định | Phương thức |
+Ví dụ:
+
+```java
+ConcurrentHashMap<String, Config> cache =
+        new ConcurrentHashMap<String, Config>();
+
+Config config = cache.computeIfAbsent(
+        "service-A",
+        key -> loadConfig(key)
+);
+```
+
+Lambda cần Java 8+. Với `ConcurrentHashMap`, hàm mapping không nên cập nhật đệ quy cùng map và nên ngắn, tránh block lâu vì các cập nhật khác có thể bị ảnh hưởng trong lúc tính toán.
+
+So sánh định hướng:
+
+| Nhu cầu | API |
 | --- | --- |
-| Tạo nếu chưa có, nếu có thì lấy lại giá trị hiện hành | `putIfAbsent(key, candidate)` |
-| Chỉ thay khóa đang tồn tại, không cần đối chiếu giá trị cũ | `replace(key, update)` |
-| Chỉ chuyển từ đúng trạng thái/phiên bản đã mong đợi | `replace(key, expected, update)` |
-| Chỉ xóa nếu ánh xạ vẫn bằng giá trị mình đã quan sát | `remove(key, expected)` |
+| Chỉ thêm nếu khóa vắng mặt, candidate đã được tạo | `putIfAbsent` |
+| Chỉ thay nếu mapping đang tồn tại | `replace(key, value)` |
+| Chỉ thay nếu giá trị cũ vẫn khớp | `replace(key, oldValue, newValue)` |
+| Chỉ xóa nếu giá trị vẫn khớp | `remove(key, value)` |
+| Tạo giá trị khi thiếu bằng một hàm tính toán | `computeIfAbsent` (Java 8+) |
+| Tính lại giá trị dựa trên mapping hiện tại | `compute` hoặc `merge` (Java 8+) |
 
-## 10. Tự kiểm tra
+Các API Java 5 vẫn hữu ích khi caller đã có sẵn giá trị và muốn thao tác có điều kiện đơn giản. Không thay thế `putIfAbsent` bằng chuỗi `get` rồi `put` vì chuỗi đó không có tính nguyên tử.
 
-1. `putIfAbsent` trên `ConcurrentHashMap` trả `null` có nghĩa đã thất bại không? Không; trong trường hợp này nó cho biết chưa có ánh xạ và lời gọi đã thêm thành công.
-2. `replace(key, update)` có tạo khóa nếu khóa chưa có không? Không.
-3. `replace(key, expected, update)` trả `false` có ghi `update` vào map không? Không.
-4. Một giá trị mới đã thay thế giá trị cũ. Muốn dọn dẹp mà không xóa nhầm giá trị mới, nên dùng dạng nào? `remove(key, expectedOldValue)`.
-5. Giá trị A đổi sang B rồi trở lại A có bị phát hiện chỉ bằng đối chiếu A không? Không; cần phiên bản hoặc cơ chế khác nếu lịch sử thay đổi quan trọng.
-6. Map đồng thời có làm mọi trường bên trong một giá trị mutable tự an toàn không? Không; cần thiết kế giá trị và việc truy cập riêng.
+## 14. Lưu ý về null và kiểu giá trị
+
+`ConcurrentHashMap` không chấp nhận null key hoặc null value:
+
+```java
+ConcurrentMap<String, String> map =
+        new ConcurrentHashMap<String, String>();
+
+map.putIfAbsent("key", null); // NullPointerException
+map.put(null, "value");       // NullPointerException
+```
+
+Điều này giúp kết quả null từ `putIfAbsent` hoặc `replace(key, value)` không bị nhầm với một giá trị null đã lưu.
+
+Với các implementation `ConcurrentMap` khác, hãy đọc hợp đồng null cụ thể; không suy rộng quy tắc của ConcurrentHashMap sang mọi implementation.
+
+Nếu nghiệp vụ cần biểu diễn “không có giá trị”, hãy dùng một object trạng thái rõ ràng, chẳng hạn enum `MISSING`, `PRESENT`, `DISABLED`, hoặc một kiểu wrapper thích hợp. Đừng dùng null làm trạng thái đồng thời nếu implementation không hỗ trợ.
+
+## 15. Những lỗi thường gặp
+
+| Sai lầm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Dùng `containsKey` rồi `put` | Hai luồng có thể cùng thấy absent và ghi đè nhau | Dùng `putIfAbsent` |
+| Dùng `get` rồi `replace(key, newValue)` | Giá trị có thể đổi giữa lần đọc và lần ghi | Dùng `replace(key, oldValue, newValue)` |
+| Dùng `get` rồi `remove(key)` | Có thể xóa mapping mới của luồng khác | Dùng `remove(key, expectedValue)` |
+| Nghĩ replace thêm mapping nếu thiếu | `replace` không tạo mapping mới | Dùng `putIfAbsent` hoặc `put` theo mục tiêu |
+| Bỏ qua giá trị trả về | Không biết thao tác có thành công trong cạnh tranh hay không | Kiểm tra giá trị cũ hoặc boolean |
+| Nghĩ compare có nghĩa identity | Điều kiện dùng equality của value | Thiết kế `equals` hoặc version/token phù hợp |
+| Dùng value mutable và sửa trường không đồng bộ | Map an toàn nhưng object bên trong vẫn race | Dùng immutable value hoặc lock riêng |
+| Dùng nhiều thao tác map như transaction | Có thể chỉ một phần cập nhật thành công | Dùng lock, aggregate hoặc transaction |
+| Dùng Discard/cleanup không có điều kiện sở hữu | Có thể xóa mapping do luồng khác tạo | Dùng conditional remove với token/version |
+| Cho rằng putIfAbsent tránh mọi phép tính trùng | Candidate đã được tạo trước lời gọi vẫn có thể bị tạo nhiều lần | Dùng computeIfAbsent trên Java 8+ khi phù hợp |
+| Truyền null vào ConcurrentHashMap | Ném NullPointerException | Dùng trạng thái hoặc object sentinel có kiểu |
+
+## 16. Bài tập thực hành
+
+**Bài tập 1 — putIfAbsent cạnh tranh.** Tạo một `ConcurrentHashMap`, khởi chạy nhiều luồng cùng gọi `putIfAbsent("config", value)`. Ghi nhận chỉ một giá trị được lưu và các luồng còn lại nhận giá trị hiện tại.
+
+**Bài tập 2 — Chuyển trạng thái bằng replace.** Khởi tạo job ở trạng thái `QUEUED`. Cho nhiều worker cùng gọi `replace(jobId, "QUEUED", "RUNNING")`. Đếm số worker nhận `true` và giải thích vì sao chỉ một worker claim được.
+
+**Bài tập 3 — So sánh replace hai tham số và ba tham số.** Tạo tình huống một luồng đọc trạng thái cũ, luồng khác đổi trạng thái, rồi luồng đầu cập nhật. So sánh nguy cơ ghi đè của `replace(key, newValue)` với điều kiện của `replace(key, oldValue, newValue)`.
+
+**Bài tập 4 — Conditional remove.** Cho luồng A giữ một entry cũ, luồng B thay entry cùng khóa bằng object mới, rồi A gọi `remove(key, oldEntry)`. Kiểm tra entry mới còn tồn tại và giải thích vai trò của `equals`.
+
+**Bài tập 5 — Cache initialization.** Viết cache dùng `putIfAbsent` và đo số lần hàm tạo candidate được gọi khi nhiều luồng cùng khởi tạo. Nếu dùng Java 8+, thử `computeIfAbsent` và so sánh.
+
+**Bài tập 6 — Giới hạn nguyên tử.** Mô phỏng chuyển trạng thái trên hai khóa bằng hai lần replace. Tạo trường hợp thao tác thứ nhất thành công nhưng thao tác thứ hai thất bại. Đề xuất cách bảo vệ invariant nhiều khóa.
+
+## 17. Ghi nhớ
+
+- `putIfAbsent(key, value)` chỉ tạo mapping khi khóa chưa tồn tại; với `ConcurrentHashMap`, null trả về nghĩa là lần gọi đã thêm mapping.
+- `replace(key, value)` chỉ thay mapping đã tồn tại; nó không thêm khóa mới.
+- `replace(key, oldValue, newValue)` kiểm tra giá trị cũ và thay thế trong một thao tác nguyên tử, phù hợp để chuyển trạng thái có điều kiện.
+- `remove(key, value)` chỉ xóa khi mapping hiện tại vẫn bằng giá trị mong đợi, giúp tránh xóa nhầm phiên bản mới.
+- Các overload có giá trị điều kiện dùng equality của value; thiết kế `equals` hoặc version/token sao cho phản ánh đúng quyền sở hữu và phiên bản.
+- Tính nguyên tử áp dụng cho thao tác mapping, không tự tạo transaction nhiều khóa và không làm object mutable bên trong map trở thành thread-safe.
+- Không tách kiểm tra và cập nhật thành nhiều lời gọi `get`/`containsKey`/`put`/`remove`; dùng trực tiếp thao tác có điều kiện.
+- `computeIfAbsent` (Java 8+) hữu ích khi cần tính giá trị khi thiếu; các API Java 5 `putIfAbsent`, `replace` và `remove(key, value)` vẫn phù hợp với nhiều tình huống đồng thời hiện nay.
+

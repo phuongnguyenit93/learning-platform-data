@@ -133,7 +133,7 @@ menu:
     summary: ''
   - slug: bootstrap-007
     title: Cấu hình ghi nhật ký SQL và tham số truy vấn theo môi trường
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -283,7 +283,7 @@ menu:
     summary: ''
   - slug: repositories-005
     title: Cơ chế tạo proxy và vai trò của SimpleJpaRepository
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -358,7 +358,7 @@ menu:
     summary: ''
   - slug: entity-mapping-004
     title: '@Column, nullability, độ dài, precision và scale'
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -376,7 +376,7 @@ menu:
     summary: ''
   - slug: entity-mapping-006
     title: Loại trừ thuộc tính bằng @Transient và từ khóa transient
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -412,7 +412,7 @@ menu:
     summary: ''
   - slug: entity-mapping-010
     title: Quy tắc đặt tên vật lý, tên logic và tên trùng từ khóa SQL
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -505,7 +505,7 @@ menu:
     summary: ''
   - slug: identifiers-010
     title: Tác động của chiến lược sinh khóa đến nhập dữ liệu theo lô
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -601,7 +601,7 @@ menu:
   childs:
   - slug: singular-relationships-001
     title: Phân biệt quan hệ đơn hướng, hai hướng và phía sở hữu
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -685,7 +685,7 @@ menu:
   childs:
   - slug: collection-relationships-001
     title: Ánh xạ một-nhiều bằng @OneToMany
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -805,7 +805,7 @@ menu:
     summary: ''
   - slug: inheritance-003
     title: Chiến lược SINGLE_TABLE và cột phân biệt
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -871,7 +871,7 @@ menu:
     summary: ''
   - slug: entity-lifecycle-002
     title: Bộ nhớ đệm cấp một và định danh đối tượng trong PersistenceContext
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -973,7 +973,7 @@ menu:
     summary: ''
   - slug: crud-operations-002
     title: Nhận diện Entity mới qua thuộc tính version, id và Persistable
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1075,7 +1075,7 @@ menu:
     summary: ''
   - slug: derived-queries-002
     title: 'Query lookup strategy: CREATE, USE_DECLARED_QUERY và CREATE_IF_NOT_FOUND'
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1183,7 +1183,7 @@ menu:
     summary: ''
   - slug: derived-queries-014
     title: Nhận biết tên phương thức quá dài và thời điểm chuyển cách truy vấn
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1483,7 +1483,7 @@ menu:
   childs:
   - slug: parameters-and-results-001
     title: Ràng buộc tham số theo vị trí và theo tên với @Param
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1564,7 +1564,7 @@ menu:
     summary: ''
   - slug: parameters-and-results-010
     title: Lựa chọn kiểu trả về theo mục đích sử dụng và chi phí truy vấn
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1639,7 +1639,7 @@ menu:
     summary: ''
   - slug: projections-and-dtos-008
     title: Projection động với tham số Class<T>
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2215,7 +2215,7 @@ menu:
     summary: ''
   - slug: custom-repositories-007
     title: Tùy chỉnh lớp Repository cơ sở và repositoryBaseClass
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2224,7 +2224,7 @@ menu:
     summary: ''
   - slug: custom-repositories-008
     title: Phân biệt default method, fragment và dịch vụ nghiệp vụ
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2233,7 +2233,7 @@ menu:
     summary: ''
   - slug: custom-repositories-009
     title: Phối hợp JPA với JDBC cho thao tác đặc thù trong cùng giao dịch
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2242,7 +2242,7 @@ menu:
     summary: ''
   - slug: custom-repositories-010
     title: Kiểm thử fragment và bảo đảm cấu hình được áp dụng
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2263,7 +2263,7 @@ menu:
     summary: ''
   - slug: transactions-002
     title: Giao dịch mặc định của CRUD và phương thức truy vấn tự khai báo
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2281,7 +2281,7 @@ menu:
     summary: ''
   - slug: transactions-004
     title: Cơ chế proxy, lời gọi nội bộ và tình huống giao dịch không hoạt động
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2299,7 +2299,7 @@ menu:
     summary: ''
   - slug: transactions-006
     title: Isolation, hiện tượng đọc dữ liệu và khả năng hỗ trợ của cơ sở dữ liệu
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2308,7 +2308,7 @@ menu:
     summary: ''
   - slug: transactions-007
     title: Quy tắc rollback, checked exception và rollbackFor
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2317,7 +2317,7 @@ menu:
     summary: ''
   - slug: transactions-008
     title: readOnly là gợi ý tối ưu và giới hạn bảo vệ dữ liệu
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2374,7 +2374,7 @@ menu:
     summary: ''
   - slug: locking-and-concurrency-002
     title: Khóa lạc quan bằng @Version
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2428,7 +2428,7 @@ menu:
     summary: ''
   - slug: locking-and-concurrency-008
     title: Cập nhật nguyên tử bằng điều kiện nghiệp vụ và kiểm tra số dòng
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2587,7 +2587,7 @@ menu:
     summary: ''
   - slug: bulk-operations-003
     title: Yêu cầu giao dịch cho truy vấn thay đổi dữ liệu
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2632,7 +2632,7 @@ menu:
     summary: ''
   - slug: bulk-operations-008
     title: Cấu hình batch size, order_inserts và order_updates trong Hibernate
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2641,7 +2641,7 @@ menu:
     summary: ''
   - slug: bulk-operations-009
     title: Tác động của IDENTITY và SEQUENCE đến khả năng batching
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2698,7 +2698,7 @@ menu:
     summary: ''
   - slug: auditing-003
     title: '@CreatedBy, @LastModifiedBy và AuditorAware'
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2743,7 +2743,7 @@ menu:
     summary: ''
   - slug: auditing-008
     title: Giới hạn auditing với bulk DML và cập nhật ngoài JPA
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2800,7 +2800,7 @@ menu:
     summary: ''
   - slug: events-004
     title: Sử dụng AbstractAggregateRoot khi phù hợp với mô hình nghiệp vụ
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2836,7 +2836,7 @@ menu:
     summary: ''
   - slug: events-008
     title: Giới hạn giao nhận sự kiện trong bộ nhớ
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3043,7 +3043,7 @@ menu:
     summary: ''
   - slug: performance-003
     title: Đọc execution plan và thiết kế chỉ mục theo truy vấn thực tế
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3088,7 +3088,7 @@ menu:
     summary: ''
   - slug: performance-008
     title: Cấu hình connection pool theo tải và thời gian giữ kết nối
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3514,7 +3514,7 @@ menu:
     summary: ''
   - slug: multiple-data-sources-005
     title: Giới hạn tính nguyên tử khi cập nhật nhiều nguồn dữ liệu
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3736,7 +3736,7 @@ menu:
     summary: ''
   - slug: hibernate-extensions-009
     title: Đánh giá chi phí phụ thuộc nhà cung cấp trước khi sử dụng
-    status: TRANSLATE
+    status: ''
     difficult: ''
     focus: ''
     problemSolved: ''

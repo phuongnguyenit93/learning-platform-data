@@ -1,197 +1,342 @@
 # Thuật toán, cách cài đặt và chương trình chạy trên máy thực
 
-Khi giải một bài toán bằng máy tính, ta thường nhìn thấy mã nguồn và kết quả đầu ra. Ở giữa hai thứ đó là nhiều lớp cần được phân biệt: bài toán cần giải, thuật toán mô tả cách giải, chương trình hiện thực thuật toán bằng một ngôn ngữ lập trình, và môi trường phần cứng cùng phần mềm thực thi chương trình. Phân biệt được các lớp này giúp ta trả lời ba câu hỏi cốt lõi của phân tích thuật toán: lời giải có đúng không, cần bao nhiêu tài nguyên, và điều gì xảy ra khi kích thước đầu vào tăng lên.
+Khi giải một bài toán bằng máy tính, ta thường nói rằng mình “viết một thuật toán” hoặc “chạy một chương trình”. Hai việc này có liên quan chặt chẽ nhưng không đồng nhất. **Thuật toán** mô tả một phương pháp hữu hạn, rõ ràng để biến đầu vào thành kết quả. **Cách cài đặt** chuyển phương pháp đó thành các cấu trúc dữ liệu, câu lệnh và thao tác cụ thể trong một ngôn ngữ lập trình. **Chương trình chạy trên máy thực** là kết quả của việc hệ thống phần mềm và phần cứng thực thi bản cài đặt ấy với dữ liệu, tài nguyên và môi trường cụ thể.
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, các câu hỏi trên được nghiên cứu qua tính đúng đắn, thời gian và bộ nhớ; ký pháp tiệm cận; phân tích vòng lặp và hệ thức truy hồi; phân tích khấu hao và xác suất; cận dưới và độ khó; thuật toán song song; chi phí vào/ra (I/O); cùng phép đo thực nghiệm. Bài này giới thiệu bức tranh chung để thấy những phương pháp đó liên hệ với một chương trình đang chạy trên máy thật như thế nào.
+Phân tích thuật toán nghiên cứu tính đúng đắn và lượng tài nguyên cần thiết khi kích thước đầu vào thay đổi. Phân tích chương trình thực thi còn phải xét cách dữ liệu được biểu diễn, chi phí của thao tác trên máy, bộ nhớ, hệ điều hành, trình biên dịch hoặc trình thông dịch và đặc điểm phần cứng. Phân biệt các lớp này giúp ta chọn được phương pháp đúng, cài đặt được phương pháp đó và đánh giá hiệu năng có cơ sở.
 
-## 1. Bài toán, thuật toán, cách cài đặt và chương trình
+## 1. Ba lớp cần phân biệt
 
-Bốn khái niệm này liên quan chặt chẽ nhưng không đồng nghĩa.
+### 1.1. Thuật toán: phương pháp giải bài toán
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
-|---|---|---|
-| **Bài toán** | Ta nhận dữ liệu gì và phải tạo ra kết quả nào? | Tìm vị trí của một số trong một dãy số. |
-| **Thuật toán** | Những bước hữu hạn nào biến đầu vào thành đầu ra đúng? | Duyệt lần lượt từng phần tử và so sánh với số cần tìm. |
-| **Cách cài đặt** | Dùng ngôn ngữ, cấu trúc dữ liệu và các thao tác cụ thể nào để biểu diễn thuật toán? | Viết vòng lặp trong Python và lưu dãy trong một `list`. |
-| **Chương trình đang chạy** | Mã đã được dịch hoặc thông dịch và được hệ thống thực thi ra sao? | Tiến trình Python được hệ điều hành lập lịch trên CPU và đọc dữ liệu từ bộ nhớ. |
+Một thuật toán xác định một chuỗi bước để giải một lớp bài toán. Mô tả thuật toán cần làm rõ:
 
-Bài toán được xác định bởi miền đầu vào, yêu cầu đầu ra và các ràng buộc. Thuật toán là một mô tả có thể thực hiện được, độc lập tương đối với ngôn ngữ lập trình. Một thuật toán có thể có nhiều cách cài đặt; ngược lại, cùng một ngôn ngữ có thể biểu diễn nhiều thuật toán khác nhau cho cùng một bài toán.
+- **Đầu vào:** dữ liệu nào được cung cấp và các điều kiện hợp lệ của dữ liệu.
+- **Đầu ra:** kết quả cần tạo ra, bao gồm cả cách xử lý trường hợp không có lời giải.
+- **Các bước xử lý:** mỗi bước phải đủ rõ để có thể thực hiện mà không cần đoán ý.
+- **Tính dừng:** thuật toán phải kết thúc sau hữu hạn bước với mọi đầu vào thuộc miền đã cam kết.
+- **Tính đúng đắn:** khi kết thúc, kết quả phải thỏa mãn đặc tả bài toán.
 
-Ví dụ, bài toán tìm kiếm có thể được giải bằng tìm kiếm tuyến tính hoặc tìm kiếm nhị phân. Tìm kiếm tuyến tính kiểm tra lần lượt các phần tử và dùng được cả khi dãy chưa được sắp xếp. Tìm kiếm nhị phân loại bỏ một nửa vùng tìm kiếm sau mỗi lần so sánh, nhưng yêu cầu dãy đã được sắp xếp và cấu trúc dữ liệu hỗ trợ truy cập phần tử theo chỉ số hiệu quả. Việc chọn thuật toán vì thế phụ thuộc vào điều kiện của bài toán, không chỉ phụ thuộc vào việc ngôn ngữ nào dễ viết hơn.
+Ví dụ, bài toán tìm một giá trị `x` trong dãy `A` có thể được giải bằng tìm kiếm tuyến tính: lần lượt kiểm tra từng phần tử cho đến khi tìm thấy `x` hoặc hết dãy. Phương pháp này không yêu cầu dãy được sắp xếp.
 
-## 2. Một thuật toán tốt cần đáp ứng điều gì?
+Một thuật toán thường được mô tả bằng ngôn ngữ tự nhiên có cấu trúc, lưu đồ, mã giả hoặc ký hiệu toán học. Mô tả không nhất thiết gắn với cú pháp của một ngôn ngữ lập trình cụ thể.
 
-Một thuật toán phải mô tả đủ rõ để mỗi bước có thể được thực hiện, phải kết thúc sau hữu hạn bước và phải tạo ra kết quả thỏa mãn đặc tả đối với mọi đầu vào hợp lệ. Các yêu cầu này thường được xem xét theo những khía cạnh sau:
+### 1.2. Cách cài đặt: hiện thực hóa thuật toán
 
-- **Tính xác định:** tại mỗi bước, hành động tiếp theo được xác định rõ theo trạng thái hiện tại.
-- **Tính hữu hạn:** thuật toán kết thúc sau một số hữu hạn bước.
-- **Tính đúng đắn:** đầu ra đáp ứng yêu cầu của bài toán với mọi đầu vào thuộc miền đã quy định.
-- **Tính khả thi:** các thao tác được mô tả có thể thực hiện bằng tài nguyên và mô hình tính toán đã chọn.
-- **Hiệu quả:** lượng thời gian và bộ nhớ cần dùng phù hợp với quy mô dữ liệu và giới hạn của hệ thống.
+Cài đặt là quyết định cách biểu diễn và tổ chức các bước của thuật toán trong một môi trường lập trình. Người viết chương trình phải lựa chọn:
 
-Đặc tả đầu vào và đầu ra cần nêu rõ các trường hợp biên. Với bài toán tìm kiếm, cần quyết định kết quả khi dãy rỗng, khi giá trị cần tìm xuất hiện nhiều lần, hoặc khi giá trị đó không tồn tại. Nếu những trường hợp này không được quy định, hai cách cài đặt có thể cho kết quả khác nhau dù đều có vẻ hợp lý.
+- Kiểu dữ liệu cho đầu vào, đầu ra và biến trung gian.
+- Cấu trúc dữ liệu để lưu trữ và truy cập thông tin.
+- Cách điều khiển luồng bằng vòng lặp, lời gọi hàm, đệ quy hoặc cấu trúc điều kiện.
+- Cách quản lý bộ nhớ, xử lý lỗi và các trường hợp biên.
+- Thư viện, giao diện vào ra và những thành phần có sẵn của nền tảng.
 
-Ta có thể mô tả tìm kiếm tuyến tính bằng giả mã như sau:
+Một thuật toán có thể có nhiều cách cài đặt. Chẳng hạn, danh sách các phần tử có thể được lưu trong mảng liên tục hoặc danh sách liên kết. Cả hai đều có thể hỗ trợ việc duyệt tuần tự, nhưng chi phí truy cập phần tử theo chỉ số, cấp phát bộ nhớ và sử dụng bộ nhớ đệm của bộ xử lý có thể khác nhau.
+
+Ngược lại, cùng một đoạn mã có thể được trình biên dịch hoặc môi trường chạy chuyển thành các chỉ thị máy khác nhau tùy phiên bản công cụ, tùy chọn tối ưu hóa và kiến trúc đích. Vì vậy, mã nguồn chỉ là một phần của câu chuyện hiệu năng.
+
+### 1.3. Chương trình chạy: hành vi trong một môi trường cụ thể
+
+Khi chương trình được thực thi, các lệnh được xử lý cùng với dữ liệu thực tế trên một hệ thống cụ thể. Thời gian hoàn thành và lượng bộ nhớ sử dụng có thể phụ thuộc vào:
+
+- Bộ xử lý, số lõi, xung nhịp và tập lệnh được hỗ trợ.
+- Dung lượng và tốc độ của các cấp bộ nhớ đệm, RAM và thiết bị lưu trữ.
+- Hệ điều hành, bộ lập lịch, tải của các tiến trình khác và chính sách cấp phát tài nguyên.
+- Trình biên dịch, trình thông dịch, máy ảo, thư viện và cấu hình chạy.
+- Phân bố dữ liệu đầu vào, trạng thái ban đầu và những thao tác vào ra cần thực hiện.
+
+Do đó, cần phân biệt câu hỏi “thuật toán có bao nhiêu bước theo kích thước đầu vào?” với câu hỏi “chương trình này mất bao nhiêu giây trên máy đang thử?”. Câu hỏi thứ nhất thường được trả lời bằng mô hình phân tích; câu hỏi thứ hai cần đo hoặc ước lượng trên một môi trường xác định.
+
+## 2. Từ bài toán đến chương trình thực thi
+
+Quá trình giải quyết một bài toán thường đi qua các bước sau:
+
+1. **Đặc tả bài toán:** xác định đầu vào, đầu ra, giới hạn dữ liệu và điều kiện hợp lệ.
+2. **Thiết kế thuật toán:** chọn phương pháp giải và lập luận về tính đúng đắn.
+3. **Phân tích:** ước lượng số phép toán, bộ nhớ và những tài nguyên quan trọng theo kích thước đầu vào.
+4. **Thiết kế cài đặt:** chọn kiểu dữ liệu, cấu trúc dữ liệu, thư viện và cách tổ chức chương trình.
+5. **Biên dịch hoặc chuẩn bị thực thi:** chuyển mã nguồn thành dạng mà môi trường chạy có thể thực hiện; với ngôn ngữ thông dịch hoặc máy ảo, các bước cụ thể có thể khác nhau.
+6. **Thực thi và kiểm thử:** chạy chương trình trên dữ liệu đại diện, dữ liệu biên và dữ liệu lớn.
+7. **Đo lường và cải tiến:** xác định điểm tốn tài nguyên, thay đổi có mục tiêu rồi đo lại.
 
 ```text
-LINEAR-SEARCH(A, x)
-    for i = 0 to length(A) - 1
-        if A[i] == x
-            return i
-    return NOT_FOUND
+Bài toán và đặc tả
+        |
+        v
+Thiết kế thuật toán ----> Lập luận tính đúng đắn
+        |
+        v
+Phân tích thời gian và bộ nhớ
+        |
+        v
+Cài đặt bằng ngôn ngữ lập trình
+        |
+        v
+Biên dịch / thông dịch / môi trường chạy
+        |
+        v
+CPU, bộ nhớ, hệ điều hành và thiết bị I/O
+        |
+        v
+Kết quả thực thi và số liệu đo
+        |
+        +----> Phân tích, điều chỉnh và đo lại
 ```
 
-Để lập luận thuật toán đúng, hãy quan sát ý nghĩa của vòng lặp: trước khi kiểm tra vị trí `i`, mọi vị trí đứng trước `i` đều đã được kiểm tra và không chứa `x`. Nếu tìm thấy `x`, trả về `i` là hợp lệ. Nếu vòng lặp kết thúc, mọi phần tử đều đã được kiểm tra nên trả về `NOT_FOUND` cũng hợp lệ. Vòng lặp tăng `i` sau mỗi lượt và không vượt quá độ dài hữu hạn của dãy, vì vậy thuật toán luôn kết thúc.
+Các bước này có thể lặp lại. Kết quả đo có thể cho thấy một giả định về chi phí chưa phù hợp, một cấu trúc dữ liệu chưa thích hợp hoặc một phần của đặc tả chưa được xử lý. Khi đó cần quay lại bước thiết kế hoặc cài đặt, đồng thời giữ nguyên yêu cầu về tính đúng đắn.
 
-Lập luận này minh họa cách dùng **bất biến vòng lặp** để chứng minh tính đúng đắn. Một bất biến là mệnh đề vẫn đúng ở đầu mỗi lượt lặp. Khi chứng minh, ta thường chỉ ra ba điều: bất biến đúng trước lượt đầu tiên; nếu đúng trước một lượt thì vẫn đúng sau lượt đó; và khi vòng lặp kết thúc, bất biến kết hợp với điều kiện dừng đủ để suy ra kết quả cần thiết.
+## 3. Đặc tả và tính đúng đắn của thuật toán
 
-## 3. Từ thuật toán đến mã nguồn
+Phân tích hiệu năng chỉ có ý nghĩa khi chương trình giải đúng bài toán. Trước khi đếm phép toán, cần xác định chính xác điều gì được xem là kết quả hợp lệ.
 
-Giả mã giúp tập trung vào logic giải quyết bài toán. Khi chuyển thành mã nguồn, người viết phải quyết định cách biểu diễn dữ liệu, cấu trúc điều khiển, kiểu dữ liệu, thư viện và cách xử lý lỗi. Những quyết định này có thể ảnh hưởng đến cả tính đúng đắn lẫn hiệu năng.
+### 3.1. Đầu vào, đầu ra và tiền điều kiện
 
-Ví dụ, một cách cài đặt tìm kiếm tuyến tính trong Python là:
+Đặc tả có thể được mô tả bằng tiền điều kiện và hậu điều kiện:
 
-```python
-def linear_search(values, target):
-    for index, value in enumerate(values):
-        if value == target:
-            return index
+- **Tiền điều kiện** nêu những điều phải đúng trước khi thuật toán bắt đầu, ví dụ mảng đã được sắp xếp tăng dần.
+- **Hậu điều kiện** nêu điều phải đúng khi thuật toán kết thúc, ví dụ nếu giá trị cần tìm có trong mảng thì trả về một vị trí chứa giá trị đó; nếu không có thì trả về một giá trị báo không tìm thấy.
+
+Một thuật toán có thể đúng với một miền đầu vào nhưng sai nếu sử dụng ngoài miền đó. Tìm kiếm nhị phân là ví dụ điển hình: giả định dãy đã sắp xếp là một phần của tiền điều kiện. Nếu bỏ qua giả định này, chương trình có thể trả kết quả sai dù từng phép so sánh và cập nhật chỉ số đều đúng cú pháp.
+
+### 3.2. Bất biến vòng lặp
+
+Bất biến vòng lặp là một mệnh đề luôn đúng tại những thời điểm xác định trong mỗi lần lặp. Để dùng bất biến chứng minh tính đúng đắn, ta thường chứng minh ba điều:
+
+1. **Khởi tạo:** bất biến đúng trước lần lặp đầu tiên.
+2. **Duy trì:** nếu bất biến đúng trước một lần lặp và lần lặp thực hiện, nó vẫn đúng sau lần lặp đó.
+3. **Kết thúc:** khi vòng lặp dừng, kết hợp bất biến với điều kiện dừng sẽ suy ra hậu điều kiện.
+
+Ví dụ, trong tìm kiếm tuyến tính trên đoạn chỉ số từ `0` đến `n - 1`, sau khi đã kiểm tra `i` phần tử đầu tiên mà chưa tìm thấy `x`, bất biến là: “không phần tử nào trong đoạn từ `0` đến `i - 1` bằng `x`”. Khi hết mảng, bất biến cho phép kết luận rằng `x` không xuất hiện trong dãy.
+
+### 3.3. Tính dừng
+
+Chứng minh tính đúng đắn còn phải chứng minh thuật toán kết thúc. Với vòng lặp, có thể tìm một đại lượng nguyên không âm, gọi là hàm biến thiên, sao cho nó giảm nghiêm ngặt sau mỗi lần lặp và không thể giảm mãi. Ví dụ, trong thuật toán giảm `n` về 0, giá trị hiện tại của `n` có thể là đại lượng biến thiên nếu mỗi bước làm nó giảm ít nhất 1.
+
+Đối với đệ quy, cần chỉ ra trường hợp cơ sở và chứng minh mỗi lời gọi tiến gần hơn đến trường hợp cơ sở. Nếu kích thước bài toán không giảm hoặc điều kiện dừng không thể đạt tới, chương trình có thể gọi đệ quy vô hạn hoặc tràn ngăn xếp.
+
+## 4. Cùng một thuật toán, nhiều cách cài đặt
+
+Một lựa chọn cài đặt có thể thay đổi hằng số thời gian, lượng bộ nhớ, độ an toàn và khả năng tận dụng phần cứng. Cần đánh giá lựa chọn đó trong bối cảnh dữ liệu và thao tác thực tế.
+
+### 4.1. Mảng và danh sách liên kết
+
+Mảng lưu các phần tử liên tiếp trong một vùng nhớ theo mô hình thông thường. Truy cập phần tử theo chỉ số có thể thực hiện trong thời gian hằng số. Danh sách liên kết lưu các nút riêng biệt, mỗi nút chứa dữ liệu và liên kết đến nút tiếp theo hoặc nút lân cận.
+
+| Tiêu chí | Mảng | Danh sách liên kết đơn |
+|---|---|---|
+| Truy cập phần tử thứ `i` | \(O(1)\) theo chỉ số | \(O(n)\) nếu phải đi từ đầu danh sách |
+| Duyệt tuần tự | Tuần tự qua vùng nhớ liên tục | Theo các liên kết giữa nút |
+| Chèn đầu danh sách | Có thể cần dịch chuyển phần tử | \(O(1)\) nếu đã có con trỏ đầu |
+| Bộ nhớ phụ cho cấu trúc | Thường nhỏ trên mỗi phần tử | Cần lưu thêm liên kết và thông tin nút |
+| Tính cục bộ bộ nhớ | Thường tốt khi duyệt liên tục | Có thể kém hơn do nút phân tán |
+
+Các mức độ phức tạp trong bảng mô tả số thao tác theo kích thước dữ liệu, không phản ánh đầy đủ độ trễ truy cập bộ nhớ. Trong thực tế, một vòng duyệt mảng tuần tự thường tận dụng bộ nhớ đệm tốt hơn một vòng duyệt danh sách liên kết có cùng số nút, nhưng kết quả cụ thể còn phụ thuộc cách cấp phát và nền tảng.
+
+### 4.2. Cấu trúc dữ liệu ảnh hưởng đến chi phí thuật toán
+
+Giả sử cần kiểm tra một giá trị có nằm trong tập dữ liệu hay không:
+
+- Với mảng chưa sắp xếp, tìm kiếm tuyến tính cần tối đa \(n\) phép kiểm tra.
+- Với mảng đã sắp xếp, tìm kiếm nhị phân cần \(O(\log n)\) lần so sánh, nhưng việc duy trì mảng có thứ tự khi cập nhật có thể tốn chi phí.
+- Với bảng băm, tra cứu thường có thời gian kỳ vọng \(O(1)\) trong điều kiện hàm băm và cách xử lý va chạm phù hợp; trường hợp xấu vẫn có thể tăng lên \(O(n)\).
+
+Không thể chỉ nhìn vào tốc độ của một thao tác riêng lẻ. Cần tính cả chi phí xây dựng cấu trúc, cập nhật, lưu trữ, và số lần mỗi thao tác được gọi trong toàn bộ chương trình.
+
+## 5. Mô hình chi phí khi phân tích
+
+Máy tính thực hiện nhiều loại thao tác, nhưng phân tích thuật toán cần một mô hình đủ đơn giản để suy luận và so sánh.
+
+### 5.1. Mô hình RAM đơn giản
+
+Mô hình RAM (Random Access Machine) thường giả định rằng các phép toán cơ bản trên một từ máy và truy cập một ô nhớ có chi phí hằng số. Từ giả định đó, ta đếm số thao tác cơ bản theo kích thước đầu vào.
+
+Ví dụ, với mảng có `n` số nguyên, vòng lặp sau thực hiện một phép cộng cho mỗi phần tử:
+
+```text
+sum = 0
+for i = 0 to n - 1:
+    sum = sum + A[i]
+return sum
+```
+
+Có `n` lần đọc phần tử và `n` lần cập nhật tổng. Nếu mỗi thao tác được xem là chi phí hằng số, thời gian chạy có dạng \(T(n)=c_1n+c_2\), với các hằng số phụ thuộc mô hình và cách đếm. Vì vậy \(T(n)=\Theta(n)\).
+
+Mô hình này hữu ích để so sánh xu hướng tăng trưởng, nhưng giả định chi phí hằng số không đúng cho mọi thao tác trên máy thật. Phép nhân số nguyên có độ dài cố định thường được xem là hằng số trong mô hình từ máy; phép toán trên số nguyên có số bit tùy ý có thể tốn nhiều thời gian hơn khi số bit tăng. Truy cập RAM, truy cập bộ nhớ đệm và truy cập ổ lưu trữ cũng có độ trễ khác nhau.
+
+### 5.2. Kích thước đầu vào cần được định nghĩa
+
+Không phải bài toán nào cũng có một tham số `n` duy nhất. Cần chọn biến đo kích thước phù hợp với cấu trúc dữ liệu:
+
+| Loại bài toán | Các tham số kích thước thường dùng |
+|---|---|
+| Mảng hoặc chuỗi | Số phần tử hoặc số ký tự `n` |
+| Ma trận | Số hàng `r`, số cột `c`, hoặc tổng `r × c` |
+| Đồ thị | Số đỉnh `V` và số cạnh `E` |
+| Số nguyên lớn | Số bit biểu diễn `b` |
+| Cơ sở dữ liệu | Số bản ghi, số trường, kích thước dữ liệu và chỉ mục |
+
+Ví dụ, thuật toán duyệt danh sách kề của đồ thị thường có chi phí \(O(V+E)\), vì cần xử lý các đỉnh và các cạnh. Chỉ dùng `V` có thể che khuất trường hợp đồ thị có số cạnh rất lớn so với số đỉnh.
+
+### 5.3. Thời gian và bộ nhớ
+
+Độ phức tạp thời gian mô tả số thao tác hoặc chi phí tính toán theo kích thước đầu vào. Độ phức tạp không gian mô tả lượng bộ nhớ cần dùng theo kích thước đầu vào.
+
+Khi nói về bộ nhớ, cần phân biệt:
+
+- **Bộ nhớ đầu vào:** vùng lưu dữ liệu được cung cấp cho thuật toán.
+- **Bộ nhớ phụ:** vùng nhớ thêm được thuật toán sử dụng để xử lý, như mảng tạm, bảng đánh dấu hoặc cấu trúc chỉ mục.
+- **Bộ nhớ ngăn xếp:** vùng lưu trạng thái lời gọi hàm, biến cục bộ và thông tin quay lui; đệ quy sâu có thể làm tăng phần này.
+- **Bộ nhớ tổng của tiến trình:** còn có mã chương trình, thư viện, vùng heap, ngăn xếp, bộ đệm và dữ liệu do môi trường chạy quản lý.
+
+Trong nhiều bài phân tích, “độ phức tạp không gian phụ” không tính vùng nhớ chứa đầu vào. Khi báo cáo, cần nói rõ quy ước đang sử dụng. Chẳng hạn, thuật toán sắp xếp tại chỗ có thể dùng \(O(1)\) bộ nhớ phụ trong khi vẫn cần \(O(n)\) bộ nhớ để lưu mảng đầu vào.
+
+## 6. Từ mô hình đến độ phức tạp tiệm cận
+
+Sau khi chọn mô hình chi phí và xác định kích thước đầu vào, ta xây dựng hàm mô tả lượng tài nguyên cần thiết. Ký pháp tiệm cận giúp tập trung vào xu hướng khi đầu vào lớn.
+
+- \(O(g(n))\) là cận trên tiệm cận: từ một kích thước đủ lớn, hàm chi phí không tăng nhanh hơn một bội hằng số của \(g(n)\).
+- \(\Omega(g(n))\) là cận dưới tiệm cận: hàm chi phí ít nhất ở mức một bội hằng số của \(g(n)\) khi đầu vào đủ lớn.
+- \(\Theta(g(n))\) là cận chặt: hàm vừa có cận trên vừa có cận dưới cùng bậc \(g(n)\).
+
+Ví dụ, tìm kiếm tuyến tính trong mảng chưa sắp xếp có thời gian tốt nhất \(\Theta(1)\) nếu phần tử cần tìm ở vị trí đầu tiên; thời gian xấu nhất \(\Theta(n)\) nếu phần tử ở cuối hoặc không xuất hiện. Khi xét trung bình, cần nêu giả định về xác suất vị trí xuất hiện và phân bố đầu vào.
+
+Ký pháp tiệm cận loại bỏ các hệ số và số hạng bậc thấp để biểu diễn xu hướng tăng trưởng. Nếu \(T(n)=4n^2+3n+8\), thì \(T(n)=\Theta(n^2)\). Điều đó không có nghĩa các hệ số bị xóa khỏi thời gian thực thi; chúng chỉ không quyết định bậc tăng trưởng khi `n` đủ lớn.
+
+## 7. Vì sao thời gian chạy trên máy thật có thể khác mô hình
+
+Mô hình đơn giản giúp so sánh thuật toán, còn chương trình thực tế chịu ảnh hưởng của nhiều tầng hệ thống.
+
+### 7.1. Bộ xử lý và mức độ song song
+
+CPU thực hiện lệnh, xử lý nhánh và có thể thực hiện nhiều công việc đồng thời ở các lõi hoặc đơn vị thực thi khác nhau. Trình biên dịch có thể tối ưu mã, nhưng khả năng tối ưu phụ thuộc cấu trúc chương trình và ngữ nghĩa của ngôn ngữ. Hai chương trình có cùng số phép toán tiệm cận vẫn có thể có thời gian khác nhau do số lệnh máy, khả năng vector hóa, dự đoán nhánh và mức độ song song.
+
+Không thể mặc định rằng tăng số lõi sẽ làm chương trình nhanh lên theo cùng tỷ lệ. Công việc phải có phần có thể thực hiện đồng thời, chi phí chia việc và đồng bộ phải được tính đến; phần tuần tự vẫn giới hạn mức tăng tốc.
+
+### 7.2. Phân cấp bộ nhớ
+
+CPU thường truy cập dữ liệu qua nhiều cấp: thanh ghi, bộ nhớ đệm, RAM và thiết bị lưu trữ. Các cấp này có dung lượng và độ trễ khác nhau. Khi dữ liệu được truy cập theo vùng liên tục và lặp lại, bộ nhớ đệm có thể giữ các dữ liệu gần nhau để giảm thời gian chờ. Khi truy cập ngẫu nhiên trên vùng dữ liệu lớn, chương trình có thể thường xuyên phải lấy dữ liệu từ cấp bộ nhớ chậm hơn.
+
+Vì thế, hai cách cài đặt có cùng độ phức tạp \(\Theta(n)\) có thể khác nhau rõ rệt về thời gian. Ví dụ, duyệt ma trận theo thứ tự hàng trong một cách lưu trữ theo hàng thường tận dụng tính liên tục bộ nhớ tốt hơn duyệt theo cột. Cả hai vẫn có thể thực hiện `r × c` lần truy cập phần tử, nhưng chi phí thực tế của truy cập không nhất thiết giống nhau.
+
+### 7.3. Hệ điều hành và vào ra
+
+Chương trình có thể phải chờ đọc tệp, nhận dữ liệu từ mạng, ghi kết quả hoặc chờ tài nguyên hệ thống. Trong những trường hợp này, thời gian tổng không chỉ là thời gian CPU tính toán. Việc đọc từng byte hoặc từng bản ghi với nhiều lần gọi hệ thống có thể tốn hơn đọc theo khối lớn, dù lượng dữ liệu tổng cộng như nhau.
+
+Khi phân tích ứng dụng có nhiều thao tác vào ra, cần xác định tài nguyên chính là CPU, RAM, dung lượng lưu trữ hay băng thông. Một thuật toán tối ưu số phép toán CPU có thể không cải thiện đáng kể nếu chương trình đang bị giới hạn bởi tốc độ đọc dữ liệu.
+
+### 7.4. Biểu diễn số và giới hạn máy
+
+Một số nguyên có độ dài cố định chỉ biểu diễn được một miền giá trị. Nếu phép tính vượt miền này, ngôn ngữ có thể quy định tràn số, báo lỗi hoặc cho hành vi phụ thuộc kiểu và nền tảng. Số thực dấu phẩy động có độ chính xác hữu hạn và có thể phát sinh sai số làm tròn.
+
+Khi thiết kế thuật toán, cần kiểm tra giới hạn giá trị trung gian, kiểu dữ liệu và cách biểu diễn. Ví dụ, tích hai số nguyên có thể vượt miền của kiểu ban đầu dù từng số riêng lẻ vẫn hợp lệ. Tính đúng đắn toán học của công thức không tự động đảm bảo kết quả cài đặt trên máy là chính xác.
+
+## 8. Ví dụ: tìm kiếm tuyến tính từ đặc tả đến đo lường
+
+Xét bài toán tìm vị trí đầu tiên của giá trị `x` trong mảng `A` có `n` phần tử. Nếu không có phần tử phù hợp, trả về `-1`.
+
+### 8.1. Đặc tả và thuật toán
+
+- Đầu vào: mảng `A` và giá trị `x`.
+- Đầu ra: chỉ số nhỏ nhất `i` sao cho `A[i] = x`, hoặc `-1` nếu không có chỉ số như vậy.
+- Tiền điều kiện: `A` là một mảng có thể duyệt từ chỉ số `0` đến `n - 1`.
+
+Mã giả:
+
+```text
+LINEAR-SEARCH(A, x):
+    for i = 0 to length(A) - 1:
+        if A[i] == x:
+            return i
     return -1
 ```
 
-Hàm trên trả về chỉ số xuất hiện đầu tiên của `target`, hoặc `-1` nếu không tìm thấy. Đây là một quy ước đầu ra cần được ghi trong đặc tả. Nếu bài toán yêu cầu trả về tất cả vị trí, đếm số lần xuất hiện hoặc tìm phần tử gần nhất, thuật toán và mã nguồn phải được điều chỉnh tương ứng.
+### 8.2. Lập luận đúng đắn
 
-Khi cài đặt, cần kiểm tra xem các thao tác trong mã có giữ nguyên ý nghĩa của thuật toán hay không. Chẳng hạn, phép chia số nguyên và phép chia số thực có thể cho kết quả khác nhau; chỉ số mảng có thể bắt đầu từ 0 hoặc 1 tùy ngôn ngữ; một thao tác sao chép danh sách có thể tạo thêm vùng nhớ; và một lời gọi thư viện có thể thực hiện nhiều công việc hơn tên hàm gợi ý. Vì vậy, phân tích mã nguồn cần dựa trên ngữ nghĩa thực tế của các thao tác.
+Ở đầu mỗi lần lặp tại chỉ số `i`, mọi vị trí nhỏ hơn `i` đã được kiểm tra và không chứa `x`. Nếu `A[i] = x`, trả về `i` là đúng và là vị trí đầu tiên chứa `x`. Nếu vòng lặp kết thúc, mọi phần tử đều đã được kiểm tra và không có phần tử nào bằng `x`, nên trả về `-1` là đúng.
 
-Hai chương trình cùng giải đúng một bài toán vẫn có thể khác nhau về thời gian và bộ nhớ. Khác biệt có thể đến từ thuật toán, cấu trúc dữ liệu, cách tổ chức vòng lặp, chi phí cấp phát, hoặc thư viện được sử dụng. Ngược lại, hai đoạn mã trông khác nhau có thể được trình biên dịch tối ưu thành các thao tác máy tương tự. Không nên suy luận hiệu năng chỉ từ số dòng mã hoặc độ ngắn của cú pháp.
+Vòng lặp tăng `i` thêm 1 sau mỗi lần kiểm tra và bị giới hạn bởi `n`, vì vậy nó kết thúc sau hữu hạn lần lặp.
 
-## 4. Chương trình đi từ mã nguồn đến máy thực thi như thế nào?
+### 8.3. Phân tích tài nguyên
 
-Một chương trình thường trải qua nhiều bước trước khi tạo ra kết quả. Quy trình cụ thể phụ thuộc vào ngôn ngữ và môi trường chạy, nhưng có thể khái quát như sau:
+Trong trường hợp tốt nhất, phần tử đầu tiên bằng `x`, chỉ cần một lần so sánh: \(T(n)=\Theta(1)\). Trong trường hợp xấu nhất, thuật toán kiểm tra đủ `n` phần tử: \(T(n)=\Theta(n)\). Nếu không tạo cấu trúc dữ liệu phụ có kích thước phụ thuộc `n`, bộ nhớ phụ là \(\Theta(1)\).
 
-```mermaid
-flowchart TD
-    A[Đặc tả bài toán] --> B[Thiết kế thuật toán]
-    B --> C[Viết mã nguồn]
-    C --> D{Cơ chế thực thi}
-    D --> E[Biên dịch thành mã máy]
-    D --> F[Thông dịch hoặc chạy trên máy ảo]
-    F --> G[Có thể biên dịch JIT khi chạy]
-    E --> H[Hệ điều hành nạp và quản lý tiến trình]
-    G --> H
-    H --> I[CPU, bộ nhớ và thiết bị thực thi thao tác]
-    I --> J[Kết quả và số liệu quan sát]
-```
+### 8.4. Tác động của môi trường chạy
 
-**Biên dịch** chuyển mã nguồn hoặc một dạng biểu diễn trung gian thành mã ở mức thấp hơn trước hoặc trong quá trình chạy. **Thông dịch** thực hiện chương trình thông qua một môi trường chạy đọc và xử lý các lệnh hoặc mã trung gian. Một số hệ thống kết hợp cả hai: mã được thông dịch ban đầu, sau đó các đoạn chạy thường xuyên có thể được biên dịch tức thời (JIT). Vì vậy, không nên mặc định mọi ngôn ngữ chỉ có một cơ chế thực thi duy nhất.
+Nếu mảng nằm liên tục trong RAM và được duyệt tuần tự, bộ xử lý thường có thể tận dụng việc nạp trước và bộ nhớ đệm. Nếu dữ liệu được đọc từ tệp, chi phí đọc tệp có thể chiếm phần lớn thời gian. Nếu phần tử xuất hiện rất gần đầu mảng trong hầu hết lần chạy, thời gian trung bình quan sát được có thể thấp hơn nhiều so với trường hợp mọi lần chạy đều phải duyệt gần hết mảng.
 
-Khi khởi chạy, hệ điều hành tạo và quản lý một **tiến trình** với không gian địa chỉ, tài nguyên và trạng thái thực thi của nó. Bộ lập lịch quyết định khi nào tiến trình được cấp CPU. CPU lấy lệnh, giải mã và thực hiện lệnh; dữ liệu được đọc hoặc ghi qua hệ thống bộ nhớ. Khi chương trình cần tệp, mạng hoặc thiết bị, nó có thể phải chờ hoạt động vào/ra hoàn tất.
+Do đó, khi đo cần ghi lại kích thước mảng, vị trí hoặc tỷ lệ xuất hiện của giá trị cần tìm, cách tạo dữ liệu và nguồn lưu trữ. Chỉ báo cáo một con số thời gian mà không mô tả đầu vào sẽ khó giải thích hoặc tái lập.
 
-Quy trình này cho thấy thời gian quan sát được không chỉ là thời gian thực hiện các phép tính trong thuật toán. Nó còn có thể bao gồm thời gian khởi động môi trường chạy, cấp phát bộ nhớ, đọc dữ liệu, chờ I/O, lập lịch và trao đổi dữ liệu giữa các thành phần. Khi đo hiệu năng, cần xác định rõ đang đo phần nào.
+## 9. Đo hiệu năng chương trình một cách có ý nghĩa
 
-## 5. Phân tích thời gian và bộ nhớ
+Đo thực nghiệm bổ sung thông tin cho phân tích lý thuyết. Kết quả đo chỉ có thể so sánh khi phương pháp và môi trường được kiểm soát đủ tốt.
 
-Phân tích thuật toán tìm cách mô tả lượng tài nguyên cần dùng theo kích thước đầu vào. Ta thường ký hiệu kích thước đầu vào là `n`, thời gian thực hiện là `T(n)` và lượng bộ nhớ sử dụng là `S(n)`. Tùy bài toán, kích thước đầu vào có thể là số phần tử, số đỉnh và cạnh của đồ thị, số ký tự, số bit hoặc một đại lượng khác. Phải chọn thước đo phù hợp với dữ liệu thực tế.
+### 9.1. Xây dựng phép đo
 
-### 5.1. Mô hình chi phí
+1. **Xác định đại lượng cần đo:** thời gian CPU, thời gian thực (wall-clock), bộ nhớ đỉnh, số lần đọc ghi hoặc thông lượng.
+2. **Chọn dữ liệu đại diện:** bao gồm nhiều kích thước, trường hợp thường gặp và trường hợp biên.
+3. **Cố định môi trường:** ghi lại phần cứng, hệ điều hành, phiên bản trình biên dịch hoặc môi trường chạy và tùy chọn quan trọng.
+4. **Tách phần chuẩn bị khỏi phần đo:** nếu mục tiêu là đo thuật toán, tránh tính cả thời gian tạo dữ liệu hoặc khởi động không liên quan; nếu mục tiêu là đo toàn bộ ứng dụng, phải nói rõ các phần được tính vào.
+5. **Chạy lặp lại:** dùng nhiều lần đo, kiểm tra giá trị bất thường và báo cáo thống kê phù hợp như trung vị hoặc phân vị.
+6. **Tăng kích thước đầu vào:** quan sát xu hướng thay đổi thay vì kết luận từ một kích thước duy nhất.
 
-Để phân tích bằng tay, ta thường dùng một mô hình chi phí đơn giản. Trong mô hình RAM phổ biến, các thao tác cơ bản như phép toán số học trên giá trị có kích thước cố định, phép so sánh và truy cập một ô nhớ được xem là có chi phí hằng số. Mô hình này giúp đếm số thao tác theo `n` mà không phụ thuộc vào một bộ xử lý cụ thể.
+### 9.2. Những yếu tố gây nhiễu
 
-Đây là một phép trừu tượng hữu ích, không phải mô tả chính xác mọi phần cứng. Với số nguyên có độ dài tùy ý, phép toán có thể tốn nhiều thời gian hơn khi số bit tăng. Truy cập bộ nhớ cũng không đồng đều: dữ liệu trong cache thường được truy cập nhanh hơn dữ liệu phải lấy từ bộ nhớ chính. Khi phân tích, cần nêu rõ mô hình và các giả định đang dùng.
+Kết quả có thể thay đổi do tiến trình nền, nhiệt độ và tần số CPU, trạng thái bộ nhớ đệm, trình biên dịch tối ưu hóa, bộ thu gom rác, cấp phát bộ nhớ, dữ liệu đầu vào và tải hệ thống. Một phép đo quá ngắn dễ bị chi phối bởi chi phí khởi động và độ phân giải của đồng hồ.
 
-### 5.2. Đếm thao tác và ký pháp tiệm cận
+Để so sánh công bằng, các cách cài đặt phải giải cùng một đặc tả và nhận cùng dữ liệu. Cần kiểm tra kết quả đầu ra để bảo đảm phiên bản nhanh hơn không phải vì đã bỏ qua một phần công việc. Khi báo cáo, hãy nêu cách đo và điều kiện thử nghiệm đủ để người khác hiểu kết quả.
 
-Với tìm kiếm tuyến tính, trong trường hợp xấu nhất thuật toán phải kiểm tra `n` phần tử. Số phép so sánh tăng tỷ lệ với `n`, nên thời gian trong trường hợp xấu nhất là `Θ(n)`. Nếu phần tử cần tìm nằm ngay đầu dãy, thuật toán chỉ cần một phép so sánh, tức `Θ(1)` trong trường hợp tốt nhất.
+### 9.3. Kết hợp phân tích và thực nghiệm
 
-Ba ký pháp thường dùng để mô tả tốc độ tăng trưởng là:
+Phân tích tiệm cận dự đoán xu hướng khi đầu vào lớn và giúp đánh giá khả năng mở rộng. Đo thực nghiệm cho biết hiệu năng trên một môi trường và tập dữ liệu cụ thể. Hai cách tiếp cận bổ sung cho nhau:
 
-| Ký pháp | Ý nghĩa trực quan | Cách dùng thường gặp |
-|---|---|---|
-| `O(g(n))` | Cận trên tiệm cận | Mô tả một mức tăng trưởng không vượt quá bậc `g(n)` khi `n` đủ lớn. |
-| `Ω(g(n))` | Cận dưới tiệm cận | Mô tả một mức tăng trưởng ít nhất ở bậc `g(n)` khi `n` đủ lớn. |
-| `Θ(g(n))` | Cận chặt tiệm cận | Khi cận trên và cận dưới cùng bậc tăng trưởng `g(n)`. |
+- Nếu phân tích cho thấy \(\Theta(n^2)\) nhưng phép đo trên dữ liệu nhỏ vẫn nhanh, có thể do hằng số thấp hoặc kích thước chưa đủ lớn.
+- Nếu thuật toán có bậc tốt hơn nhưng chạy chậm trên dữ liệu hiện tại, nguyên nhân có thể là chi phí khởi tạo cấu trúc, truy cập bộ nhớ hoặc hằng số lớn.
+- Nếu thời gian tăng nhanh hơn dự kiến, cần kiểm tra lại mô hình đầu vào, thao tác lồng nhau, cấp phát, vào ra và các trường hợp dữ liệu.
 
-Khi viết `T(n) = O(n)`, ta đang mô tả tốc độ tăng trưởng theo một cận trên tiệm cận, không khẳng định chương trình luôn mất đúng `c × n` giây. Hằng số nhân, các số hạng bậc thấp và thời gian cố định có thể bị bỏ qua trong ký pháp tiệm cận. Vì thế, `O(n)` không đủ để kết luận chương trình nào chạy nhanh hơn trên mọi kích thước đầu vào.
+Không nên thay thế phân tích bằng một bảng thời gian chạy, cũng không nên dùng ký pháp tiệm cận để khẳng định chính xác số mili giây trên một máy cụ thể.
 
-### 5.3. Trường hợp tốt, xấu và trung bình
+## 10. Những sai lầm thường gặp
 
-Chi phí của thuật toán có thể phụ thuộc vào nội dung đầu vào chứ không chỉ phụ thuộc vào kích thước. Với tìm kiếm tuyến tính:
+- **Đồng nhất thuật toán với mã nguồn:** thuật toán là phương pháp; mã nguồn là một cách biểu diễn và cài đặt phương pháp đó.
+- **Cho rằng mã ngắn luôn chạy nhanh:** số dòng mã không phản ánh trực tiếp số phép toán hoặc chi phí thực thi.
+- **Chỉ xét trường hợp tốt nhất:** ứng dụng có thể thường xuyên gặp trường hợp trung bình hoặc xấu; cần chọn trường hợp phù hợp với yêu cầu.
+- **Bỏ qua cấu trúc dữ liệu:** cùng một ý tưởng nhưng cấu trúc lưu trữ khác nhau có thể làm thay đổi độ phức tạp của thao tác quan trọng.
+- **Coi mọi truy cập bộ nhớ đều như nhau:** mô hình đơn giản hữu ích cho phân tích, nhưng bộ nhớ đệm và thiết bị lưu trữ tạo ra khác biệt thực tế.
+- **Chỉ đo một lần:** một kết quả đơn lẻ có thể bị nhiễu và không đại diện cho xu hướng.
+- **So sánh các chương trình không tương đương:** hai phiên bản phải giải cùng bài toán, xử lý cùng trường hợp và tạo kết quả có cùng ý nghĩa.
+- **Bỏ qua giới hạn biểu diễn:** tràn số, sai số dấu phẩy động hoặc thiếu bộ nhớ có thể khiến một cài đặt sai dù thuật toán trừu tượng đúng.
 
-- **Trường hợp tốt nhất:** giá trị nằm ở phần tử đầu tiên; chỉ cần một phép so sánh.
-- **Trường hợp xấu nhất:** giá trị ở cuối dãy hoặc không tồn tại; cần tối đa `n` phép so sánh.
-- **Trường hợp trung bình:** phụ thuộc vào phân phối đầu vào. Nếu chắc chắn giá trị tồn tại và mọi vị trí đều có xác suất như nhau, số phép so sánh kỳ vọng là `(n + 1) / 2`. Nếu giá trị có thể không tồn tại, cần đưa xác suất của trường hợp đó vào mô hình.
+## 11. Quy trình đánh giá một giải pháp
 
-Do đó, khi nói về độ phức tạp, hãy chỉ rõ đang xét trường hợp nào và giả định xác suất nào được sử dụng. Phân tích xác suất giúp mô tả hiệu năng kỳ vọng khi đầu vào có tính ngẫu nhiên hoặc khi thuật toán tự đưa ra lựa chọn ngẫu nhiên.
+Khi đánh giá một giải pháp thuật toán, có thể dùng danh sách kiểm tra sau:
 
-### 5.4. Bộ nhớ
-
-Độ phức tạp bộ nhớ mô tả lượng bộ nhớ cần thiết theo kích thước đầu vào. Cần phân biệt:
-
-- **Bộ nhớ đầu vào:** vùng lưu trữ dữ liệu mà thuật toán nhận được.
-- **Bộ nhớ phụ trợ:** bộ nhớ bổ sung mà thuật toán cần để xử lý, chẳng hạn biến tạm, ngăn xếp lời gọi hoặc mảng phụ.
-- **Tổng bộ nhớ sử dụng:** có thể bao gồm dữ liệu đầu vào, bộ nhớ phụ trợ, đối tượng do thư viện tạo và phần chi phí của môi trường chạy.
-
-Tìm kiếm tuyến tính trên một mảng có thể dùng `O(1)` bộ nhớ phụ trợ vì chỉ cần một số biến chỉ số và biến kết quả. Một thuật toán tạo thêm mảng có kích thước tỷ lệ với `n` có thể cần `O(n)` bộ nhớ phụ trợ. Khi so sánh, phải dùng cùng một quy ước tính bộ nhớ để tránh kết luận sai lệch.
-
-## 6. Vì sao kết quả phân tích có thể khác phép đo trên máy thật?
-
-Phân tích tiệm cận cho biết xu hướng tăng trưởng khi đầu vào lớn. Thời gian đo trên máy thật còn phụ thuộc vào nhiều yếu tố:
-
-| Yếu tố | Ảnh hưởng có thể có |
+| Câu hỏi | Điều cần xác nhận |
 |---|---|
-| CPU và tập lệnh | Một số phép toán được hỗ trợ trực tiếp; tốc độ và khả năng xử lý song song khác nhau giữa các bộ xử lý. |
-| Cache và tính cục bộ dữ liệu | Truy cập dữ liệu liền kề có thể hiệu quả hơn việc nhảy qua nhiều vùng nhớ. |
-| Trình biên dịch và môi trường chạy | Tối ưu hóa, thông dịch, JIT và quản lý bộ nhớ làm thay đổi chi phí thực thi. |
-| Hệ điều hành và tải hệ thống | Tiến trình có thể phải chờ lập lịch, tranh chấp CPU hoặc chịu áp lực bộ nhớ. |
-| Thiết bị và I/O | Đọc tệp, truy cập mạng và ghi dữ liệu có thể tốn nhiều thời gian hơn phép tính trong CPU. |
-| Đặc điểm đầu vào | Phân phối dữ liệu, mức độ lặp lại và khả năng dự đoán nhánh có thể làm thay đổi thời gian thực tế. |
+| Bài toán được mô tả rõ chưa? | Đầu vào, đầu ra, miền hợp lệ và trường hợp biên |
+| Thuật toán có đúng không? | Lập luận tính đúng đắn và tính dừng |
+| Kích thước đầu vào là gì? | Tham số phù hợp với mảng, đồ thị, chuỗi hoặc số lớn |
+| Mô hình chi phí nào được dùng? | Phép toán cơ bản, từ máy, bộ nhớ hoặc I/O |
+| Thời gian tăng thế nào? | Trường hợp tốt, xấu hoặc trung bình với giả định rõ ràng |
+| Bộ nhớ cần bao nhiêu? | Bộ nhớ phụ, ngăn xếp và cấu trúc dữ liệu |
+| Cài đặt có giữ đúng thuật toán không? | Kiểu dữ liệu, cấu trúc lưu trữ và xử lý trường hợp biên |
+| Đo trên máy ra sao? | Môi trường, dữ liệu, số lần chạy và đại lượng đo |
+| Kết quả có thể tái lập không? | Mô tả cấu hình và phương pháp đủ rõ |
 
-Ví dụ, hai thuật toán đều có độ phức tạp `O(n)` nhưng một thuật toán duyệt mảng liên tục, còn thuật toán kia thường xuyên truy cập các vị trí rời rạc. Thuật toán đầu có thể tận dụng cache tốt hơn. Tương tự, một thuật toán có độ phức tạp `O(n log n)` có thể chạy nhanh hơn thuật toán `O(n²)` khi `n` còn nhỏ, do hằng số chi phí và chi phí khởi tạo khác nhau.
+Quy trình này gắn kết tính đúng đắn, phân tích tiệm cận, cài đặt và đo lường. Một giải pháp tốt phải đáp ứng đặc tả trước, sau đó mới được đánh giá về tài nguyên và hiệu năng trong môi trường sử dụng.
 
-Điều này không làm mất giá trị của phân tích tiệm cận. Phân tích cung cấp cách dự đoán khả năng mở rộng khi quy mô tăng; phép đo cho biết hành vi của một cách cài đặt trong một môi trường cụ thể. Hai phương pháp trả lời các câu hỏi khác nhau và nên được dùng bổ sung cho nhau.
+## 12. Tự kiểm tra
 
-## 7. Đo thực nghiệm có kiểm soát
+1. Hãy giải thích sự khác nhau giữa thuật toán, cách cài đặt và chương trình đang chạy trên máy.
+2. Vì sao điều kiện “mảng đã được sắp xếp” phải được nêu trong đặc tả khi dùng tìm kiếm nhị phân?
+3. Một thuật toán có thời gian \(\Theta(n)\) có nhất thiết chạy nhanh hơn mọi thuật toán \(\Theta(n\log n)\) trên mọi kích thước đầu vào không? Giải thích.
+4. Vì sao duyệt mảng liên tục và duyệt danh sách liên kết có thể có thời gian thực tế khác nhau dù đều duyệt `n` phần tử?
+5. Phân biệt bộ nhớ đầu vào, bộ nhớ phụ và bộ nhớ tổng của tiến trình.
+6. Khi đo hai cách cài đặt, cần kiểm soát những yếu tố nào để phép so sánh có ý nghĩa?
 
-Để đo một chương trình có ý nghĩa, trước hết cần xác định đại lượng muốn quan sát: thời gian chạy, bộ nhớ đỉnh, thông lượng, độ trễ hay chi phí I/O. Sau đó thiết kế dữ liệu thử nghiệm và quy trình đo phù hợp.
+**Đáp án gợi ý:**
 
-Một quy trình cơ bản gồm:
-
-1. **Xác định câu hỏi:** ví dụ, thời gian tìm kiếm tăng thế nào khi số phần tử tăng gấp đôi?
-2. **Chọn đầu vào đại diện:** gồm nhiều kích thước và các trường hợp như dữ liệu ngẫu nhiên, đã sắp xếp, dữ liệu trùng lặp hoặc không tìm thấy kết quả.
-3. **Kiểm tra tính đúng đắn:** xác nhận các cách cài đặt trả về kết quả tương đương trước khi so sánh tốc độ.
-4. **Kiểm soát môi trường:** ghi lại phần cứng, hệ điều hành, phiên bản ngôn ngữ, trình biên dịch và các thiết lập quan trọng; hạn chế tác vụ nền gây nhiễu.
-5. **Đo nhiều lần:** thực hiện khởi động làm nóng khi môi trường chạy có cơ chế tối ưu trong lúc chạy, lặp lại phép đo và báo cáo thống kê phù hợp như trung vị hoặc phân vị.
-6. **Tách các thành phần chi phí:** nếu muốn đo thuật toán, tránh gộp thời gian tạo dữ liệu, đọc tệp hoặc in kết quả vào phép đo mà không nêu rõ.
-7. **Trình bày kết quả cùng giới hạn:** nêu kích thước, loại đầu vào, đơn vị đo và điều kiện thử nghiệm để người khác có thể diễn giải hoặc tái lập.
-
-Một lần chạy đơn lẻ không đủ để đại diện cho hiệu năng. Thời gian có thể dao động do lập lịch, cache, thu gom rác, hoạt động nền hoặc tải mạng. Cũng không nên dùng một bộ dữ liệu rất nhỏ để kết luận về khả năng mở rộng. Khi cần hiểu nguyên nhân chậm, hãy dùng công cụ profiling để xác định phần chương trình tiêu tốn thời gian hoặc bộ nhớ nhiều nhất.
-
-## 8. Ví dụ lựa chọn thuật toán theo điều kiện bài toán
-
-Giả sử cần kiểm tra xem một giá trị `x` có xuất hiện trong dãy `A` hay không.
-
-| Phương pháp | Điều kiện | Chi phí tìm kiếm | Chi phí bổ sung hoặc chuẩn bị |
-|---|---|---|---|
-| Tìm kiếm tuyến tính | Dãy có thể chưa sắp xếp | `O(n)` trong trường hợp xấu nhất | Không cần cấu trúc phụ đáng kể |
-| Tìm kiếm nhị phân | Dãy đã sắp xếp và truy cập theo chỉ số hiệu quả | `O(log n)` | Nếu phải sắp xếp trước, bước chuẩn bị thường tốn `O(n log n)` |
-| Tạo tập băm rồi tra cứu | Cần nhiều lần kiểm tra thành viên | Trung bình kỳ vọng `O(1)` cho mỗi lần tra cứu trong mô hình băm phù hợp | Xây dựng tập thường tốn `O(n)` kỳ vọng và dùng thêm `O(n)` bộ nhớ |
-
-Nếu chỉ tìm một lần trên một dãy chưa sắp xếp, duyệt tuyến tính có thể là lựa chọn hợp lý vì không phải trả chi phí sắp xếp hoặc xây dựng cấu trúc phụ. Nếu dãy đã được sắp xếp và có nhiều lần tìm kiếm, tìm kiếm nhị phân có thể phù hợp hơn. Nếu cần tra cứu thành viên rất nhiều lần và chấp nhận bộ nhớ bổ sung, tập băm có thể giảm chi phí kỳ vọng cho mỗi lần tra cứu.
-
-Ví dụ này cho thấy không thể chọn thuật toán chỉ bằng cách nhìn vào một con số độ phức tạp. Cần xem xét số lần truy vấn, trạng thái dữ liệu, chi phí chuẩn bị, bộ nhớ sẵn có và yêu cầu về kết quả. Khi triển khai trên máy thật, cũng cần đo trên dữ liệu đại diện để kiểm tra xem giả định của mô hình có phản ánh môi trường sử dụng hay không.
-
-## 9. Cách tiếp cận khi phân tích một chương trình
-
-Khi gặp một bài toán hoặc đoạn mã mới, có thể đi theo trình tự sau:
-
-1. **Đọc đặc tả:** xác định đầu vào, đầu ra, ràng buộc và các trường hợp biên.
-2. **Mô tả ý tưởng thuật toán:** viết các bước hoặc giả mã trước khi tập trung vào cú pháp.
-3. **Kiểm tra tính đúng đắn:** lập luận vì sao thuật toán luôn kết thúc và tạo ra kết quả hợp lệ; dùng bất biến, quy nạp hoặc phản chứng khi phù hợp.
-4. **Xác định kích thước đầu vào và mô hình chi phí:** chọn đại lượng `n`, xác định thao tác nào được tính và giả định về cấu trúc dữ liệu.
-5. **Phân tích thời gian và bộ nhớ:** xét vòng lặp, lời gọi đệ quy, cấu trúc dữ liệu, trường hợp tốt/xấu/trung bình và các phép biến đổi cần thiết.
-6. **Đối chiếu với máy thực:** xem xét cache, cấp phát, I/O, môi trường chạy và khả năng song song nếu các yếu tố đó ảnh hưởng đáng kể.
-7. **Đo và diễn giải:** kiểm tra tính đúng đắn, thiết kế benchmark có kiểm soát, rồi giải thích kết quả trong đúng phạm vi thử nghiệm.
-
-Các phần tiếp theo của module sẽ phát triển từng công cụ phân tích sâu hơn. Phân tích vòng lặp giúp đếm số lần thực hiện thao tác; hệ thức truy hồi mô tả thuật toán chia để trị và đệ quy; phân tích khấu hao đánh giá chi phí trung bình trên một chuỗi thao tác; xác suất hỗ trợ phân tích hành vi kỳ vọng; cận dưới và độ khó giúp hiểu giới hạn của mọi lời giải; còn thuật toán song song và chi phí I/O mở rộng mô hình khi tài nguyên tính toán không chỉ là một CPU thực hiện tuần tự.
-
-Điểm khởi đầu của mọi phân tích vẫn là hiểu đúng bài toán và thuật toán. Khi đặc tả rõ ràng, lập luận đúng đắn vững chắc và mô hình chi phí được nêu minh bạch, ta có thể giải thích cả xu hướng lý thuyết lẫn kết quả đo được của chương trình trên máy thực.
+1. Thuật toán là phương pháp giải trừu tượng; cài đặt ánh xạ phương pháp vào ngôn ngữ và cấu trúc dữ liệu; chương trình chạy là quá trình thực thi cài đặt trên dữ liệu và môi trường cụ thể.
+2. Tìm kiếm nhị phân dựa vào thứ tự để loại bỏ một nửa vùng tìm kiếm sau mỗi bước. Nếu dãy không được sắp xếp, kết luận loại bỏ có thể sai.
+3. Không nhất thiết. Ký pháp tiệm cận mô tả xu hướng khi đầu vào đủ lớn; hằng số, chi phí khởi tạo và đặc điểm máy có thể khiến kết quả trên kích thước nhỏ khác dự đoán trực giác.
+4. Mảng thường lưu liên tục và tận dụng bộ nhớ đệm tốt; các nút danh sách có thể nằm rải rác và cần thêm thao tác theo liên kết.
+5. Bộ nhớ đầu vào chứa dữ liệu gốc; bộ nhớ phụ là phần thêm để xử lý; bộ nhớ tổng của tiến trình còn gồm mã, thư viện, heap, stack, bộ đệm và các vùng do môi trường quản lý.
+6. Cần dùng cùng đặc tả và dữ liệu, cố định môi trường và cấu hình quan trọng, xác định phần được tính vào thời gian, chạy lặp lại và kiểm tra kết quả đầu ra.

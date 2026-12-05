@@ -1,384 +1,318 @@
-# Bức tranh tổng thể của java.util.concurrent
+# Bức tranh tổng thể của `java.util.concurrent`
 
-## 1. Thư viện giải quyết những vấn đề nào?
+> **Phạm vi:** Bài thuộc chương **Java 5 trong Java hiện đại** của module `JAVA_VERSION_JAVA5`. Java 5 đặt nền tảng cho lập trình đồng thời cấp cao qua `java.util.concurrent`, `java.util.concurrent.atomic` và `java.util.concurrent.locks`. Bài tập trung vào những khái niệm, API và cách thực hành **vẫn hữu ích trong Java hiện nay**; các API ra đời ở phiên bản sau được ghi rõ khi xuất hiện.
 
-Một chương trình đồng thời có nhiều việc có thể tiến triển trong cùng một khoảng thời gian: xử lý nhiều yêu cầu, chờ nhiều nguồn dữ liệu, tính các phần độc lập hoặc chuyển dữ liệu giữa các bộ phận.
+## 1. Vì sao cần `java.util.concurrent`?
 
-Từ đó xuất hiện nhiều câu hỏi khác nhau:
+Ứng dụng thường phải làm nhiều việc có thể diễn ra đồng thời: nhận yêu cầu HTTP, gọi dịch vụ khác, xử lý dữ liệu, ghi log, tổng hợp kết quả. Nếu tự tạo và điều phối `Thread` cho từng công việc, lập trình viên phải tự giải quyết cả vòng đời luồng, giới hạn tài nguyên, chuyển kết quả, báo lỗi và đồng bộ dữ liệu.
 
-1. Ai nhận và thực thi tác vụ?
-2. Bên gọi nhận kết quả hoặc lỗi bằng cách nào?
-3. Các tác vụ phối hợp, chờ hoặc giới hạn số việc đang làm ra sao?
-4. Dữ liệu dùng chung được cập nhật thế nào cho đúng?
-5. Ai chịu trách nhiệm kết thúc, hủy và giải phóng tài nguyên?
+`java.util.concurrent` cung cấp các **khối xây dựng có hợp đồng rõ ràng** để giải quyết những vấn đề đó. Bốn câu hỏi trung tâm là:
 
-`java.util.concurrent` cùng các gói liên quan `java.util.concurrent.locks` và `java.util.concurrent.atomic` cung cấp những công cụ cho các nhóm vấn đề đó. Nó không phải chỉ là tập cách tạo thêm luồng.
+1. **Ai thực thi công việc?** `Executor`, `ExecutorService`, các thread pool.
+2. **Làm sao biết công việc xong, lỗi hay bị hủy?** `Callable`, `Future`, timeout và cancellation.
+3. **Các tác vụ chia sẻ hoặc trao đổi dữ liệu thế nào?** Concurrent collections, `BlockingQueue`, khóa, atomic variables.
+4. **Làm sao phối hợp và bảo đảm thấy đúng dữ liệu?** Synchronizers và quan hệ *happens-before* của Java Memory Model (JMM).
 
-Trong ngữ cảnh học Java 5 bằng Java hiện đại, cần hiểu các nền tảng vẫn được dùng và cách chúng kết nối. Bài cũng chỉ ra những mở rộng hiện đại liên quan để tránh nhầm toàn bộ thư viện hiện nay đều xuất hiện cùng một phiên bản.
+Phân biệt ba khái niệm thường bị gộp làm một:
 
-Đồng thời không tự có nghĩa chạy song song trên nhiều lõi, và cũng không bảo đảm nhanh hơn. Với một công việc nhỏ hoặc phụ thuộc tuần tự, chi phí phối hợp có thể lớn hơn lợi ích.
-
-## 2. Mô hình đầu tiên: tác vụ khác luồng thực thi
-
-**Tác vụ (task)** là đơn vị công việc, chẳng hạn xử lý một lô bản ghi. **Luồng (thread)** là ngữ cảnh thực thi mã. Một cơ chế thực thi có thể dùng luồng hiện có, tạo luồng mới hoặc thậm chí chạy ngay trong luồng gọi, tùy hợp đồng.
-
-Hai kiểu mô tả tác vụ thường gặp:
-
-| Kiểu | Hình dạng hành vi | Vai trò |
+| Khái niệm | Ý nghĩa | Điều cần nhớ |
 | --- | --- | --- |
-| `Runnable` | `void run()` | Việc không có giá trị trả về qua phương thức |
-| `Callable<V>` | `V call() throws Exception` | Việc có kết quả kiểu V và có thể báo ngoại lệ được kiểm tra |
+| **Concurrency** (đồng thời) | Nhiều công việc có tiến độ xen kẽ, có thể phải chờ nhau hoặc chờ I/O | Không nhất thiết chạy cùng một thời điểm |
+| **Parallelism** (song song) | Nhiều công việc thực sự chạy cùng lúc trên nhiều nhân CPU | Hữu ích nhất khi công việc có thể chia nhỏ và đủ CPU |
+| **Thread safety** (an toàn luồng) | Truy cập đồng thời không làm hỏng bất biến hoặc gây kết quả sai theo hợp đồng đã thiết kế | Có nhiều luồng vẫn có thể sai do *data race*, thứ tự hoặc khóa |
 
-Chỉ tạo một đối tượng tác vụ không tự làm nó chạy bất đồng bộ. Tác vụ cần được gọi trực tiếp hoặc giao cho cơ chế thực thi.
+**Nguyên tắc nền:** Hãy bắt đầu từ *tác vụ*, *quyền sở hữu dữ liệu* và *giới hạn tài nguyên*. Tạo nhiều thread hơn không tự động tạo thêm năng lực xử lý.
 
-`Executor` cung cấp điểm nhận `Runnable` qua `execute`. Nó tách yêu cầu “làm việc này” khỏi quyết định dùng luồng nào. Vì vậy, không suy ra rằng mỗi lần `execute` đều tạo một luồng mới.
+## 2. Bản đồ các nhóm API còn thiết thực
 
-`ExecutorService` mở rộng mô hình với quản lý vòng đời và các cách giao việc có kết quả. Tổng quan chính thức mô tả rõ các vai trò này tại [java.util.concurrent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html).
-
-## 3. Bản đồ các nhóm công cụ
-
-| Nhóm vấn đề | Công cụ điển hình | Câu hỏi nó trả lời |
+| Nhóm | API tiêu biểu | Vai trò thực tế |
 | --- | --- | --- |
-| Giao và quản lý tác vụ | `Executor`, `ExecutorService`, `ThreadPoolExecutor` | Ai chạy việc và quản lý tài nguyên? |
-| Nhận một kết quả | `Future<V>`, `FutureTask<V>` | Việc đã xong chưa, kết quả/lỗi là gì? |
-| Xử lý một nhóm việc | `invokeAll`, `invokeAny`, `ExecutorCompletionService` | Đợi tất cả, đợi một kết quả, hay lấy theo thứ tự hoàn thành? |
-| Trì hoãn/lặp theo thời gian | `ScheduledExecutorService` | Khi nào giao việc chạy trong tiến trình? |
-| Trao đổi dữ liệu giữa tác vụ | `BlockingQueue` và các hàng đợi đồng thời | Chuyển phần tử, chờ có dữ liệu/chỗ trống thế nào? |
-| Lưu dữ liệu dùng chung | `ConcurrentHashMap`, collection đồng thời | Đọc/cập nhật cấu trúc chung ra sao? |
-| Phối hợp các mốc | `CountDownLatch`, `CyclicBarrier` | Khi nào đủ điều kiện đi tiếp? |
-| Giới hạn số bên cùng dùng tài nguyên | `Semaphore` | Có bao nhiêu giấy phép đang được sử dụng? |
-| Bảo vệ quy tắc nhiều bước | `Lock`, `ReentrantLock`, `Condition` | Vùng mã nào cần loại trừ hoặc chờ điều kiện? |
-| Cập nhật một biến nguyên tử | `AtomicInteger`, `AtomicLong`, `AtomicReference` | Một phép đọc-sửa-ghi có được thực hiện nguyên tử không? |
-| Ghép các giai đoạn kết quả | `CompletableFuture`, `CompletionStage` | Khi kết quả có rồi thì làm bước nào tiếp? |
-| Phân chia công việc tính toán | `ForkJoinPool` | Chia nhỏ và thực thi các phần phù hợp mô hình fork/join thế nào? |
+| **Thực thi tác vụ** | `Executor`, `ExecutorService`, `Executors`, `ThreadPoolExecutor` | Tách việc gửi tác vụ khỏi cách bố trí thread; kiểm soát vòng đời và mức đồng thời |
+| **Kết quả bất đồng bộ** | `Runnable`, `Callable<V>`, `Future<V>`, `FutureTask<V>` | Theo dõi hoàn thành, lấy kết quả, nhận lỗi, hủy hoặc đặt thời hạn chờ |
+| **Lập lịch** | `ScheduledExecutorService`, `ScheduledFuture`, `TimeUnit` | Chạy sau một khoảng trễ hoặc chạy định kỳ |
+| **Bộ sưu tập dùng chung** | `ConcurrentHashMap`, `ConcurrentLinkedQueue`, `CopyOnWriteArrayList` | Chia sẻ dữ liệu với các bảo đảm đồng thời phù hợp từng cấu trúc |
+| **Trao đổi và điều tiết** | `BlockingQueue`, `ArrayBlockingQueue`, `LinkedBlockingQueue` | Kết nối producer–consumer, chờ khi cần, đặt dung lượng để tạo *backpressure* |
+| **Phối hợp tác vụ** | `CountDownLatch`, `Semaphore`, `CyclicBarrier` | Chờ một nhóm hoàn thành, giới hạn tài nguyên, hoặc gặp nhau tại một mốc |
+| **Bảo vệ trạng thái** | `Lock`, `ReentrantLock`, `ReadWriteLock`, `Condition` | Bảo vệ một chuỗi thao tác cần nhất quán, điều khiển chờ và đánh thức |
+| **Biến nguyên tử** | `AtomicInteger`, `AtomicLong`, `AtomicReference` | Cập nhật đơn biến an toàn mà không cần khóa tường minh trong trường hợp phù hợp |
 
-Đây là bản đồ chọn hướng, không phải danh sách phải dùng hết trong một chương trình. Mỗi công cụ có phạm vi đảm bảo riêng.
+Các ý tưởng chủ đạo ở trên xuất hiện từ Java 5 và vẫn là nền tảng. Java hiện đại bổ sung **`CompletableFuture` (Java 8)** để kết hợp các bước bất đồng bộ, **`LongAdder` (Java 8)** cho bộ đếm bị tranh chấp cao, **`ForkJoinPool` (Java 7)** cho bài toán chia nhỏ và **virtual threads (Java 21)** cho nhiều tác vụ chờ I/O. Chúng bổ sung lựa chọn, không làm mất giá trị của `ExecutorService`, `Future`, `BlockingQueue` và các bảo đảm bộ nhớ.
 
-`CompletableFuture` và `ForkJoinPool` là những bổ sung sau Java 5; virtual threads là khả năng của Java hiện đại. Chúng được đặt cạnh nền tảng để thấy mối liên hệ, không được gán thành tính năng cùng xuất hiện ở Java 5.
+## 3. Từ `Runnable`/`Callable` đến `ExecutorService`/`Future`
 
-## 4. ExecutorService: giao việc và quản lý vòng đời
+### Tách định nghĩa công việc khỏi nơi chạy
 
-Một luồng sử dụng thường có dạng:
+- `Runnable.run()` biểu diễn công việc không có giá trị trả về trực tiếp và không khai báo checked exception.
+- `Callable<V>.call()` biểu diễn công việc trả về `V` và có thể ném checked exception.
+- `Executor.execute(Runnable)` yêu cầu thực thi một công việc; giao diện này **không trả `Future`**.
+- `ExecutorService.submit(...)` trả về `Future` ngay sau khi tiếp nhận tác vụ, **không đợi tác vụ hoàn thành**.
+
+Quy trình thường gặp:
 
 ```text
-Bên sở hữu tạo executor
-        ↓
-Giao các tác vụ
-        ↓
-Theo dõi kết quả/lỗi/hủy
-        ↓
-Ngừng nhận việc và chờ kết thúc theo chính sách
+Ứng dụng tạo task
+        |
+        v
+ExecutorService.submit(task) -----> Future<T> trả về ngay
+        |                                  |
+        v                                  v
+Executor bố trí thực thi             get(timeout), cancel(), isDone()
+        |
+        v
+Task chạy, trả kết quả hoặc lỗi --> Future biểu diễn trạng thái hoàn thành
 ```
 
-Các thao tác quan trọng:
+`Future.get()` **chặn thread đang gọi** cho tới khi có kết quả, tác vụ bị hủy hoặc thất bại; bản có timeout có thể ném `TimeoutException`. Nếu task ném ngoại lệ, `get()` ném `ExecutionException` và nguyên nhân nằm trong `getCause()`. Tác vụ bị hủy làm `get()` ném `CancellationException` (unchecked). `Future.cancel(true)` yêu cầu ngắt nếu tác vụ đang chạy nhưng **không bảo đảm dừng được**; tác vụ cần hợp tác với interruption.
 
-- `execute(Runnable)`: giao việc, không trả `Future`.
-- `submit(Callable)` hoặc `submit(Runnable)`: giao việc và nhận `Future`.
-- `shutdown()`: ngừng nhận việc mới, cho các việc đã nhận tiếp tục theo hợp đồng.
-- `shutdownNow()`: cố gắng ngăn các việc đang chờ bắt đầu và yêu cầu dừng việc đang chạy.
-- `awaitTermination(...)`: chờ executor kết thúc trong giới hạn thời gian.
-- `isTerminated()`: kiểm tra đã thực sự kết thúc.
+### Ví dụ hoàn chỉnh: chạy tác vụ và lấy kết quả có thời hạn
 
-`shutdown` không phải lời gọi “đợi đến khi mọi việc đã xong”. `shutdownNow` cũng không bảo đảm một tác vụ không hợp tác sẽ bị ép dừng ngay. Trách nhiệm vòng đời thuộc bên tạo/sở hữu executor; một hàm chỉ được truyền executor dùng chung không nên tùy ý đóng nó.
-
-Trong mã Java 21+ có thể dùng khả năng `AutoCloseable` của `ExecutorService` cho phạm vi phù hợp. Ví dụ của bài dùng `shutdown`/`awaitTermination` để chạy được với mức Java 17 và thể hiện rõ các bước; đó vẫn là API có hợp đồng hiện hành. Xem [ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html).
-
-### Số luồng không phải giới hạn duy nhất
-
-Một nhóm hai luồng không đồng nghĩa hệ thống chỉ giữ hai tác vụ. Nó còn có thể có hàng đợi nhiều việc.
-
-Ví dụ `Executors.newFixedThreadPool(n)` có hàng đợi không được cấu hình giới hạn cố định theo số lượng tác vụ. Với đầu vào tăng liên tục, giới hạn số worker không tự giới hạn bộ nhớ giữ các việc đang chờ.
-
-Trong dịch vụ thực, cần quyết định số tác vụ đang chờ, cơ chế từ chối khi quá tải và giới hạn tài nguyên bên ngoài. `ThreadPoolExecutor` cho phép cấu hình các phần đó; không chọn kích thước pool chỉ theo một con số được sao chép từ ví dụ. Xem các lựa chọn tại [ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html).
-
-## 5. Future: có kết quả không đồng nghĩa kết quả thành công
-
-Một `Future<V>` đại diện cho kết quả tương lai của một công việc. Nó không chứa một luồng riêng và không tự thực thi mọi việc.
-
-Bên gọi cần xử lý các khả năng:
-
-| Tình huống | Ý nghĩa |
-| --- | --- |
-| `get()` trả V | Tác vụ đã hoàn thành thành công |
-| `ExecutionException` | Tác vụ thất bại; xem nguyên nhân |
-| `InterruptedException` | Luồng đang chờ bị ngắt |
-| `CancellationException` | Kết quả đã bị hủy |
-| `get(timeout, unit)` báo `TimeoutException` | Hết thời gian chờ của lời gọi |
-
-Hết thời gian chờ không tự có nghĩa tác vụ đã bị hủy. Nếu cần hủy, phải có quyết định và xử lý riêng.
-
-`cancel(true)` có thể yêu cầu ngắt tác vụ đang chạy theo cách triển khai; không xem đó là bảo đảm đã giải phóng kết nối, hoàn tác thay đổi hoặc dừng mã ngay. Tác vụ cần hợp tác với cơ chế ngắt và quản lý tài nguyên của nó.
-
-Không bỏ quên `Future` sau `submit` nếu tác vụ có thể thất bại mà lỗi cần được quan sát. Một ngoại lệ trong tác vụ thường được giữ trong kết quả, không tự xuất hiện như ngoại lệ ném trực tiếp từ lời gọi `submit` của bên giao việc.
-
-### Nhóm tác vụ và thứ tự lấy kết quả
-
-- Duyệt danh sách `Future` theo thứ tự giao giúp kết quả có thứ tự cố định, nhưng có thể phải chờ một việc chậm trước khi xử lý kết quả đã xong của việc sau.
-- `ExecutorCompletionService` giúp lấy các kết quả theo thứ tự hoàn thành.
-- `invokeAll` và `invokeAny` cung cấp các chính sách nhóm phổ biến theo hợp đồng riêng.
-
-Chọn theo nhu cầu, không cho rằng mọi cách lấy kết quả đều có cùng độ trễ và thứ tự.
-
-## 6. Dữ liệu dùng chung: an toàn của cấu trúc khác nguyên tử của nghiệp vụ
-
-### 6.1. ConcurrentHashMap
-
-`ConcurrentHashMap` cho phép truy cập/cập nhật đồng thời theo hợp đồng. Nhưng ghép nhiều lời gọi riêng lẻ chưa chắc tạo một thao tác nguyên tử.
-
-Ví dụ “đọc số đếm rồi ghi số đếm + 1” gồm nhiều bước. Hai tác vụ có thể đọc cùng số cũ rồi ghi đè kết quả nhau. Với đếm theo khóa, dùng thao tác như `merge` phù hợp hơn.
-
-Trong ví dụ của bài:
+Ví dụ sau dùng cú pháp Java hiện đại, chạy được với **JDK 19+** (`ExecutorService` hỗ trợ `AutoCloseable` từ Java 19):
 
 ```java
-// counts là ConcurrentHashMap được tham chiếu qua Map.
-counts.merge(word, 1, Integer::sum);
-```
+import java.util.concurrent.*;
 
-Phép cập nhật được thực hiện nguyên tử theo khóa bởi cách triển khai cụ thể. Điều đó không làm mọi quy tắc gồm nhiều khóa tự trở thành một giao dịch.
-
-Cũng không cho rằng `size()` hoặc một lần duyệt khi đang có cập nhật là ảnh chụp bất biến của toàn bản đồ. Muốn in kết quả cuối ổn định, ví dụ chờ mọi tác vụ liên quan xong trước. Xem phạm vi đảm bảo tại [ConcurrentHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html).
-
-### 6.2. Collection đồng thời không bảo vệ mọi phần tử bên trong
-
-Một collection an toàn luồng không tự làm một đối tượng có thể thay đổi được chứa trong nó an toàn luồng. Nếu map chứa các danh sách thông thường và nhiều tác vụ sửa cùng một danh sách, cần xử lý phần dữ liệu đó riêng.
-
-Trước khi thêm khóa hay atomic, nên hỏi có thể tránh chia sẻ trạng thái không. Dữ liệu đầu vào bất biến, kết quả riêng của mỗi tác vụ và tổng hợp sau khi hoàn tất thường dễ hiểu hơn.
-
-### 6.3. BlockingQueue
-
-Hàng đợi chặn hỗ trợ mô hình bên sản xuất đưa dữ liệu, bên tiêu thụ lấy dữ liệu. Một hàng đợi có giới hạn có thể giúp bên sản xuất chờ hoặc thất bại có chủ đích khi đầy, tùy phương thức dùng.
-
-Tuy nhiên, vẫn cần quy tắc kết thúc: không có thêm dữ liệu nữa, tác vụ bị hủy hoặc hệ thống đang dừng thì bên đang chờ được báo ra sao? Một lời gọi `take()` không tự biết toàn bộ công việc của ứng dụng đã kết thúc.
-
-## 7. Phối hợp, khóa và biến nguyên tử
-
-### Công cụ phối hợp
-
-| Công cụ | Vai trò | Điểm cần nhớ |
-| --- | --- | --- |
-| `CountDownLatch` | Chờ số sự kiện đếm xuống về 0 | Một lượt; không đặt lại để dùng như barrier lặp |
-| `CyclicBarrier` | Các bên gặp nhau tại một điểm rồi đi tiếp | Có thể dùng qua nhiều vòng; cần xử lý barrier bị hỏng |
-| `Semaphore` | Giới hạn số giấy phép đồng thời | Không tự là giới hạn số yêu cầu mỗi giây |
-| `BlockingQueue` | Chuyển dữ liệu và chờ theo trạng thái hàng đợi | Cần chính sách đóng luồng dữ liệu |
-
-Không dùng `Thread.sleep` để chứng minh tác vụ khác đã hoàn thành. Thời gian trôi qua không phải bằng chứng đồng bộ.
-
-### Khóa
-
-`synchronized` vẫn là công cụ hợp lệ của Java hiện đại. `ReentrantLock` cung cấp thêm các lựa chọn như thử lấy khóa hoặc chờ theo cách có thể ngắt. Không có quy tắc “dùng concurrent thì phải bỏ synchronized”.
-
-Nếu lấy khóa thủ công, mở khóa trong `finally` theo đúng hợp đồng. Nhiều khóa hoặc thứ tự lấy khóa không nhất quán có thể gây bế tắc. Đừng thêm khóa trước khi xác định trạng thái và quy tắc cần bảo vệ. Xem [java.util.concurrent.locks](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/package-summary.html).
-
-### Atomic
-
-`AtomicInteger.incrementAndGet()` là thao tác tăng nguyên tử trên một biến. Một biến `volatile int` với `count++` không có cùng đảm bảo, vì phép tăng gồm đọc, cộng và ghi.
-
-Hai biến atomic vẫn không tự bảo đảm một quan hệ nhiều biến. Nếu điều kiện là tổng hoặc thứ tự giữa nhiều trường phải luôn đúng, cần một thiết kế bảo vệ toàn bộ quy tắc.
-
-`LongAdder` có thể phù hợp cho bộ đếm thống kê chịu nhiều cập nhật, nhưng không coi một lần `sum()` trong lúc cập nhật là một giao dịch ảnh chụp toàn cục. Xem nhóm công cụ tại [java.util.concurrent.atomic](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/package-summary.html).
-
-## 8. Đảm bảo nhìn thấy dữ liệu là một phần của hợp đồng
-
-Vấn đề đồng thời không chỉ là hai luồng viết cùng lúc. Một bên còn cần thấy những thay đổi mà bên kia đã thực hiện theo thứ tự đúng.
-
-Các API có những quan hệ đảm bảo thứ tự/khả năng nhìn thấy dữ liệu, thường được diễn đạt bằng quan hệ xảy-ra-trước (happens-before). Ví dụ, tác động trong một tác vụ được quan sát theo đảm bảo của `Future.get` khi bên gọi lấy kết quả; hàng đợi và các công cụ phối hợp cũng có hợp đồng truyền dữ liệu tương ứng.
-
-Điều đó không cho phép tiếp tục sửa dữ liệu tùy ý sau khi giao cho tác vụ mà không phối hợp. Truyền một tham chiếu vào executor không tự đóng băng đối tượng.
-
-Ở ví dụ, các lô đầu vào là danh sách không sửa được chứa chuỗi, map được cập nhật bằng thao tác phù hợp, và tổng `processed` chỉ được thay đổi bởi luồng chính sau khi nhận kết quả. Mỗi phần có trách nhiệm rõ thay vì dựa vào “chạy vài lần không lỗi”.
-
-## 9. Mở rộng hiện đại nằm ở đâu trong bản đồ?
-
-### CompletableFuture
-
-`CompletableFuture`/`CompletionStage` hữu ích khi kết quả của một bước dẫn tới bước sau: chuyển đổi, kết hợp, xử lý lỗi. Nó là cách tổ chức các giai đoạn, không phải bảo đảm mỗi bước tự có luồng riêng.
-
-Phương thức không có hậu tố `Async` có thể chạy trong luồng hoàn thành kết quả. Phương thức async không truyền executor có chính sách executor mặc định theo API. Khi có I/O chặn hoặc yêu cầu cách ly tài nguyên, cần chọn rõ cơ chế thực thi thay vì vô tình dồn vào pool dùng chung.
-
-Quản lý timeout, lỗi và hủy vẫn cần đọc hợp đồng; `CompletableFuture.cancel` không có cùng ý nghĩa ngắt tác vụ như mọi loại `Future`. Xem [CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html).
-
-### ForkJoinPool
-
-Mô hình fork/join phù hợp với các công việc có thể chia nhỏ theo thiết kế của nó, thường gặp trong tính toán. Nó không phải lựa chọn tự động cho mọi tác vụ chặn I/O hoặc mọi bài toán cần song song.
-
-### Virtual threads
-
-Trong Java 21+, virtual threads cung cấp cách thực thi nhiều tác vụ chờ I/O với mô hình một luồng cho một tác vụ. `Executors.newVirtualThreadPerTaskExecutor()` tạo virtual thread mới cho mỗi tác vụ; không cần lập pool virtual threads để tái sử dụng chúng theo cách pool platform thread.
-
-Virtual threads không làm CPU thực hiện một phép tính nhanh hơn, không xóa race condition và không làm cơ sở dữ liệu có vô hạn kết nối. Giới hạn tài nguyên bên ngoài vẫn cần semaphore, connection pool hoặc cơ chế phù hợp.
-
-Vì thế, nền tảng tác vụ, kết quả, hủy, chia sẻ dữ liệu và vòng đời vẫn có giá trị. Xem vị trí và mục tiêu của khả năng này tại [Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html).
-
-## 10. Chương trình Java 17+ nối các khái niệm thành một luồng xử lý
-
-Lưu mã sau thành `ConcurrentOverview.java`. Chương trình không cần thư viện ngoài.
-
-Ba tác vụ đếm từ trong ba lô đầu vào. Mỗi tác vụ trả số phần tử đã xử lý; các số đếm theo từ được cập nhật vào `ConcurrentHashMap`. Sau đó chương trình cố ý giao một tác vụ lỗi để chứng minh lỗi được quan sát qua `Future`.
-
-Ví dụ chỉ có bốn tác vụ hữu hạn nên dùng fixed thread pool nhỏ để dễ thấy mô hình. Nó không phải cấu hình hàng đợi cho một dịch vụ nhận đầu vào không giới hạn. Lambda, method reference và `List.of` được dùng như cú pháp/API hiện đại; không được trình bày như các tính năng xuất hiện ở Java 5.
-
-```java
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-
-public class ConcurrentOverview {
-    private static int checks;
-
-    private static void check(boolean condition, String message) {
-        if (!condition) {
-            throw new AssertionError(message);
-        }
-        checks++;
-    }
-
-    private static void stop(ExecutorService executor) {
-        executor.shutdown();
-        try {
-            if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                executor.shutdownNow();
-                if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("Executor did not terminate");
-                }
-            }
-        } catch (InterruptedException ex) {
-            executor.shutdownNow();
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    public static void main(String[] args)
-            throws InterruptedException, ExecutionException {
-        List<List<String>> batches = List.of(
-                List.of("java", "task", "java"),
-                List.of("future", "task"),
-                List.of("java", "map", "future"));
-        Map<String, Integer> counts = new ConcurrentHashMap<>();
-        ExecutorService executor = Executors.newFixedThreadPool(2);
-        int processed = 0;
-        String failureType = "";
-
-        try {
-            List<Future<Integer>> results = new ArrayList<>();
-            for (List<String> batch : batches) {
-                results.add(executor.submit(() -> {
-                    for (String word : batch) {
-                        counts.merge(word, 1, Integer::sum);
-                    }
-                    return batch.size();
-                }));
-            }
-
-            // Only the main thread changes this accumulator.
-            for (Future<Integer> result : results) {
-                processed += result.get();
-            }
-
-            check(processed == 8, "All tokens must be processed");
-            check(counts.get("java") == 3, "java count");
-            check(counts.get("task") == 2, "task count");
-            check(counts.get("future") == 2, "future count");
-            check(counts.get("map") == 1, "map count");
-
-            Future<Integer> failed = executor.submit(() -> {
-                throw new IllegalArgumentException("invalid batch");
+public class FutureExample {
+    public static void main(String[] args) {
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<Integer> future = executor.submit(() -> {
+                TimeUnit.MILLISECONDS.sleep(150); // Giả lập chờ I/O
+                return 21 * 2;
             });
-            boolean failureObserved = false;
-            try {
-                failed.get();
-            } catch (ExecutionException ex) {
-                check(ex.getCause() instanceof IllegalArgumentException,
-                        "Original task failure must be preserved");
-                failureType = ex.getCause().getClass().getSimpleName();
-                failureObserved = true;
-            }
-            check(failureObserved, "Task failure must be observed");
-        } finally {
-            stop(executor);
-        }
 
-        check(executor.isTerminated(), "Owned executor must terminate");
-        System.out.println("processed=" + processed);
-        System.out.println("counts=" + new TreeMap<>(counts));
-        System.out.println("observedFailure=" + failureType);
-        System.out.println("terminated=" + executor.isTerminated());
-        System.out.println("PASS checks=" + checks);
+            try {
+                Integer result = future.get(1, TimeUnit.SECONDS);
+                System.out.println("Kết quả: " + result);
+            } catch (TimeoutException e) {
+                future.cancel(true);
+                System.err.println("Tác vụ vượt thời gian chờ");
+            } catch (InterruptedException e) {
+                future.cancel(true);
+                Thread.currentThread().interrupt(); // Giữ tín hiệu ngắt
+            } catch (ExecutionException e) {
+                System.err.println("Tác vụ thất bại: " + e.getCause());
+            }
+        } // close(): ngừng nhận task và chờ executor kết thúc
     }
 }
 ```
 
-Biên dịch và chạy:
+Điểm cần hiểu:
 
-```shell
-javac --release 17 -encoding UTF-8 ConcurrentOverview.java
-java ConcurrentOverview
-```
+- Lambda `() -> ...` là cú pháp từ Java 8; thiết kế `Callable`/`Future` có từ Java 5.
+- `get(1, SECONDS)` đặt **giới hạn thời gian chờ của người gọi**, không tự động hủy task khi hết hạn; vì thế ví dụ gọi `cancel(true)` riêng.
+- `close()` của `ExecutorService` có thể **chờ lâu** nếu task không chịu kết thúc. Với hệ thống dịch vụ, cần có chiến lược timeout và dừng rõ ràng.
+- Trên **Java 5–18**, không dùng try-with-resources để đóng `ExecutorService`; gọi `shutdown()` trong `finally`, và dùng `awaitTermination(...)`/`shutdownNow()` có kiểm soát khi cần chờ hoặc buộc hủy.
+- Khi gọi `submit(Runnable)` mà không giữ hoặc đọc `Future`, ngoại lệ xảy ra trong tác vụ có thể bị bỏ sót ở tầng quan sát lỗi. Hãy có chính sách xử lý kết quả và lỗi.
 
-Stdout:
+### Vòng đời executor không thể bỏ qua
 
-```text
-processed=8
-counts={future=2, java=3, map=1, task=2}
-observedFailure=IllegalArgumentException
-terminated=true
-PASS checks=8
-```
-
-Không in thứ tự bắt đầu/kết thúc tác vụ vì thứ tự đó không được bảo đảm. `TreeMap` chỉ được tạo sau khi các tác vụ đếm đã hoàn thành để trình bày khóa theo thứ tự ổn định, không dùng nó như collection cập nhật đồng thời.
-
-Hàm `check` chủ động ném `AssertionError` khi sai nên không cần cờ `-ea`. Tám kiểm tra xác nhận tổng và các số đếm, nguyên nhân tác vụ thất bại được giữ, lỗi đã được quan sát và executor kết thúc trong đường chạy bình thường.
-
-Hàm `stop` thể hiện dừng có chờ và yêu cầu dừng mạnh hơn khi quá thời gian; nếu luồng chờ bị ngắt, nó khôi phục trạng thái ngắt sau khi yêu cầu executor dừng. Nó không tuyên bố có thể ép mọi mã tác vụ dừng. Các tác vụ trong ví dụ là hữu hạn và không có I/O chặn.
-
-## 11. Tiêu chí chọn công cụ trước khi viết mã
-
-| Nếu yêu cầu là… | Điểm bắt đầu hợp lý |
+| Phương thức | Ý nghĩa |
 | --- | --- |
-| Một việc đơn giản, không cần đồng thời | Mã tuần tự |
-| Giao tác vụ độc lập và nhận kết quả | `ExecutorService` + `Callable`/`Future` |
-| Xử lý ngay kết quả nào hoàn thành trước | `ExecutorCompletionService` |
-| Chuỗi bước phụ thuộc kết quả | `CompletionStage`/`CompletableFuture` |
-| Chuyển phần tử giữa bên sản xuất/tiêu thụ | Hàng đợi có hợp đồng phù hợp |
-| Đếm theo từng khóa dùng chung | Collection đồng thời + phép cập nhật nguyên tử tương ứng |
-| Bảo vệ điều kiện nhiều trường | Thiết kế trạng thái/khóa cho toàn bộ quy tắc |
-| Hạn chế số tác vụ đang dùng dịch vụ ngoài | Giới hạn tài nguyên theo chính sách, chẳng hạn semaphore |
-| Nhiều tác vụ chờ I/O trên Java 21+ | Đánh giá virtual threads và giới hạn tài nguyên ngoài |
-| Tác vụ lặp theo khoảng thời gian | `ScheduledExecutorService`, với chính sách lỗi/hủy rõ |
+| `shutdown()` | Dừng nhận công việc mới; công việc đã nhận vẫn được xử lý; **không chờ** hoàn thành |
+| `awaitTermination(timeout, unit)` | Chờ sau khi đã yêu cầu shutdown, trả `true` nếu executor kết thúc trong hạn |
+| `shutdownNow()` | Cố gắng ngắt tác vụ đang chạy, trả về những tác vụ chưa bắt đầu; **không bảo đảm** mọi tác vụ dừng |
+| `close()` (Java 19+) | Yêu cầu shutdown theo thứ tự và chờ executor kết thúc |
 
-Lập lịch theo khoảng trong tiến trình không đồng nghĩa lịch nghiệp vụ “mỗi ngày 09:00 theo múi giờ”. Lịch theo ngày địa phương cần tính ranh giới, vùng và xử lý thay đổi offset riêng.
+Với mã quản lý executor sống lâu, quy trình phổ biến là `shutdown()` → chờ có hạn → `shutdownNow()` nếu quá hạn → giữ lại trạng thái interrupt khi người gọi bị ngắt. Tránh tạo executor mới cho mỗi yêu cầu nếu không có lý do rõ ràng; phải xác định thành phần nào sở hữu và đóng executor.
 
-## 12. Lỗi thường gặp và thực hành
+## 4. Chọn cách thực thi theo loại công việc
 
-Các lỗi cần tránh:
+| Nhu cầu | Lựa chọn hợp lý | Giới hạn cần cân nhắc |
+| --- | --- | --- |
+| Tính toán CPU, số tác vụ nhiều nhưng độ song song cần kiểm soát | Pool platform threads có kích thước xấp xỉ năng lực CPU, đo tải để điều chỉnh | Tăng thread quá mức gây tranh CPU và chuyển ngữ cảnh |
+| Công việc dùng thread nền lâu dài, cần hàng chờ và chính sách quá tải | `ThreadPoolExecutor` với queue **có giới hạn** và `RejectedExecutionHandler` rõ ràng | Phải quyết định khi queue đầy: từ chối, chờ hoặc giảm tốc đầu vào |
+| Nhiều tác vụ chờ mạng/cơ sở dữ liệu trên JDK 21+ | `Executors.newVirtualThreadPerTaskExecutor()` | Virtual threads giúp giảm chi phí thread khi chờ, **không** tăng giới hạn kết nối hay throughput của dịch vụ ngoài |
+| Lặp công việc theo lịch tương đối | `ScheduledExecutorService` | Cần xử lý lỗi tác vụ định kỳ, dừng lịch và chênh lệch thời gian |
+| Cần ghép nhiều bước phụ thuộc, biến đổi kết quả | `CompletableFuture` (Java 8+) hoặc cách điều phối phù hợp | Chọn executor rõ ràng cho bước tốn CPU/chặn; tránh chờ vòng giữa các tác vụ |
 
-- Tạo một luồng cho mỗi việc mà không đánh giá tải hoặc vòng đời.
-- Nghĩ pool ít luồng tự giới hạn hàng đợi.
-- Gọi `get` ngay sau từng `submit` trong vòng lặp rồi vô tình làm mọi việc tuần tự.
-- Bỏ Future nên không quan sát lỗi.
-- Coi timeout là đã hủy, hoặc coi hủy là đã dừng hoàn toàn.
-- Nuốt `InterruptedException` khiến cơ chế dừng không còn được tôn trọng.
-- Ghép `get` rồi `put` và nghĩ toàn bộ phép tăng là nguyên tử.
-- Dùng collection đồng thời rồi sửa đối tượng bên trong mà không có quy tắc.
-- Dùng sleep như bằng chứng đồng bộ.
-- Nghĩ virtual threads thay thế mọi cơ chế bảo vệ trạng thái.
+**Cảnh báo quan trọng về factory:** `Executors.newFixedThreadPool(n)` giới hạn số worker, nhưng dùng **hàng chờ không giới hạn**. Trong tải kéo dài, công việc chờ có thể tăng mạnh và tiêu tốn bộ nhớ. `newCachedThreadPool()` có thể tạo số thread rất lớn khi tăng tải. Vì vậy, không xem một factory method là lời giải mặc định cho hệ thống có lưu lượng không kiểm soát.
 
-Bài tập:
+Khi cần **giới hạn đồng thời lẫn số tác vụ chờ**, có thể tạo pool có queue hữu hạn:
 
-1. **Thêm một lô `["java", "java"]`.** Kết quả mong đợi: processed = 10, java = 5. Không thay thuật toán chỉ để khớp con số mới.
+```java
+ThreadPoolExecutor executor = new ThreadPoolExecutor(
+    4, 4,
+    0L, TimeUnit.MILLISECONDS,
+    new ArrayBlockingQueue<>(100),
+    new ThreadPoolExecutor.AbortPolicy()
+);
 
-2. **Mỗi tác vụ trả một map riêng rồi tổng hợp ở luồng chính.** So sánh trách nhiệm và lượng trạng thái dùng chung với cách dùng `ConcurrentHashMap`.
+// Khi 4 worker bận và 100 chỗ đợi đã đầy,
+// lời gọi execute/submit mới có thể ném RejectedExecutionException.
+// Thành phần sở hữu executor phải shutdown/close nó khi kết thúc.
+```
 
-3. **Tách thứ tự giao việc khỏi thứ tự hoàn thành.** Thiết kế cách quan sát với `ExecutorCompletionService`; đừng dùng thứ tự hoàn thành ngẫu nhiên làm stdout cố định của kiểm thử.
+Đây là **cấu hình minh họa**, không phải các con số tối ưu cố định. Cần đo độ dài queue, thời gian chờ, tỷ lệ từ chối, thời gian thực thi và khả năng chịu tải của phụ thuộc bên ngoài. `CallerRunsPolicy` có thể làm chậm bên gửi bằng cách cho nó thực thi task khi quá tải, nhưng phải xem liệu việc chặn thread gọi có phù hợp với ứng dụng không; sau khi executor shutdown, chính sách này không xử lý task mới.
 
-4. **Đổi tác vụ sang gọi một dịch vụ ngoài.** Trước khi tăng số worker hoặc dùng virtual threads, xác định giới hạn kết nối, timeout, hủy và số yêu cầu đang chờ.
+### Tác vụ định kỳ: fixed rate và fixed delay
 
-5. **Có quy tắc chuyển tiền giữa hai tài khoản.** Giải thích vì sao hai số dư atomic riêng không tự bảo vệ toàn bộ giao dịch. Chỉ rõ phạm vi quy tắc cần được bảo đảm.
+`ScheduledExecutorService` hỗ trợ `schedule(...)`, `scheduleAtFixedRate(...)` và `scheduleWithFixedDelay(...)`:
 
-Bức tranh tổng thể của thư viện là sự kết hợp của giao việc, kết quả, phối hợp, bảo vệ dữ liệu và vòng đời tài nguyên. Chọn đúng nhóm công cụ theo vấn đề sẽ giúp mã đồng thời dễ kiểm chứng hơn việc bắt đầu bằng câu hỏi “tạo bao nhiêu luồng?”.
+- **Fixed rate:** cố gắng bám theo các thời điểm cách nhau một chu kỳ; nếu lần chạy trước mất lâu hơn chu kỳ thì lần sau có thể trễ. Các lần chạy của **cùng một tác vụ định kỳ** không chồng lấn nhau trong `ScheduledThreadPoolExecutor`.
+- **Fixed delay:** đợi một khoảng cố định **sau khi lần chạy trước kết thúc** rồi mới chạy tiếp.
+- Tác vụ định kỳ ném ngoại lệ không được xử lý có thể khiến các lượt chạy kế tiếp bị dừng. Cần log, xử lý lỗi, lưu `ScheduledFuture` để hủy và đóng scheduler đúng lúc.
+
+Các API này lập lịch theo **độ trễ tương đối**, không phải công cụ cron theo múi giờ và lịch kinh doanh.
+
+## 5. Chia sẻ dữ liệu: concurrent collections và hàng đợi
+
+### `ConcurrentHashMap` và thao tác nguyên tử
+
+`ConcurrentHashMap` cho nhiều thread đọc/cập nhật map đồng thời mà không phải khóa toàn bộ map từ phía ứng dụng. Tuy nhiên, một chuỗi `get()` → tính toán → `put()` **không tự trở thành một giao dịch nguyên tử** chỉ vì từng lệnh an toàn.
+
+Ví dụ đếm số sự kiện theo loại, dùng phương thức `merge` (Java 8+):
+
+```java
+ConcurrentHashMap<String, Integer> counts = new ConcurrentHashMap<>();
+counts.merge("SUCCESS", 1, Integer::sum); // Cập nhật theo key một cách nguyên tử
+```
+
+Nếu nhiều luồng tranh chấp cùng một bộ đếm, có thể dùng `LongAdder` (Java 8+):
+
+```java
+ConcurrentHashMap<String, LongAdder> counts = new ConcurrentHashMap<>();
+counts.computeIfAbsent("SUCCESS", key -> new LongAdder()).increment();
+long approximateNow = counts.get("SUCCESS").sum();
+```
+
+`sum()` có thể quan sát kết quả trong khi các thread khác vẫn cập nhật, nên **không phải snapshot nguyên tử**. Hàm truyền vào `compute*`/`merge` nên ngắn, không tự cập nhật đệ quy cùng map, tránh I/O hoặc tác vụ chặn dài. `ConcurrentHashMap` không cho key/value `null`; việc duyệt map trong lúc cập nhật không mặc nhiên cho ảnh chụp nhất quán tại một thời điểm.
+
+### `BlockingQueue` và backpressure
+
+`BlockingQueue` giúp tách producer khỏi consumer. `put()` chờ khi queue đầy, `take()` chờ khi queue rỗng. Đặt dung lượng hữu hạn giúp phát hiện và quản trị tải đến nhanh hơn khả năng xử lý.
+
+```java
+BlockingQueue<String> queue = new ArrayBlockingQueue<>(200);
+
+// Trong producer; 'event' là dữ liệu cần đưa vào:
+boolean accepted = queue.offer(event, 200, TimeUnit.MILLISECONDS);
+if (!accepted) {
+    // Áp dụng chính sách rõ ràng: báo quá tải, retry có giới hạn, v.v.
+}
+
+// Trong consumer, ở luồng thực thi khác:
+String nextEvent = queue.take(); // Chờ tới khi có phần tử
+```
+
+Đây là **hai đoạn trong hai vai trò khác nhau**, không phải chương trình độc lập có thể copy chạy ngay. Cần thêm cơ chế dừng consumer (ví dụ cờ trạng thái kèm ngắt, hoặc tín hiệu kết thúc được thiết kế cẩn thận) và quy định điều gì xảy ra với phần tử chưa xử lý khi shutdown.
+
+Lựa chọn khác: `ConcurrentLinkedQueue` hỗ trợ hàng đợi không chặn, phù hợp khi đã có cơ chế điều phối riêng; `CopyOnWriteArrayList` hữu ích khi **đọc rất thường xuyên, ghi rất hiếm** vì mỗi lần ghi cần sao chép cấu trúc lưu trữ. Không nên xem mọi collection concurrent là thay thế cho mọi bài toán truy cập chung.
+
+## 6. Đồng bộ: lock, atomic và các bộ phối hợp
+
+### Khi nào dùng `synchronized`, `Lock`, `Atomic*`?
+
+| Bài toán | Công cụ thích hợp | Lưu ý |
+| --- | --- | --- |
+| Bảo vệ một bất biến gồm **nhiều trường/nhiều bước** | `synchronized` hoặc `ReentrantLock` | Tất cả đường đọc/ghi liên quan phải tuân cùng quy tắc khóa |
+| Cần `tryLock`, chờ khóa có hạn, hoặc nhiều điều kiện chờ | `ReentrantLock`, `Condition` | Luôn `unlock()` trong `finally` sau khi đã khóa thành công |
+| Thao tác nguyên tử trên **một biến** | `AtomicInteger`, `AtomicLong`, `AtomicReference` | Không tự bảo đảm bất biến giữa nhiều biến độc lập |
+| Đếm sự kiện với mức tranh chấp cao | `LongAdder` (Java 8+) | Giá trị đọc trong khi cập nhật không phải snapshot giao dịch |
+| Nhiều truy cập đọc, ít cập nhật, có đo hiệu quả thực tế | `ReadWriteLock` | Phức tạp hơn và không phải lúc nào nhanh hơn một lock đơn giản |
+
+Ví dụ khóa đúng vòng đời:
+
+```java
+private final ReentrantLock lock = new ReentrantLock();
+private int balance;
+
+void deposit(int amount) {
+    lock.lock();
+    try {
+        balance += amount;
+    } finally {
+        lock.unlock();
+    }
+}
+```
+
+Đây là một **đoạn thành viên lớp**, minh họa cách bảo vệ trạng thái; mã thực tế cần kiểm tra tính hợp lệ của `amount` và bảo vệ mọi thao tác khác trên `balance` bằng cùng quy tắc. Với vùng găng đơn giản, `synchronized` vẫn là lựa chọn dễ đọc và đúng đắn.
+
+### Synchronizers giải quyết các vấn đề khác nhau
+
+- **`CountDownLatch(n)`**: một hoặc nhiều thread chờ `n` sự kiện `countDown()`; thích hợp chờ nhóm tác vụ khởi động hoặc hoàn thành. Latch là **dùng một lần**, không reset.
+- **`Semaphore(k)`**: quản lý `k` permits; thường dùng giới hạn số lời gọi đồng thời tới một API hay số kết nối được sử dụng. Phải `release()` đúng số permits đã lấy thành công, thường trong `finally`.
+- **`CyclicBarrier(n)`**: `n` bên cùng đợi tại một mốc, sau đó có thể sử dụng barrier cho vòng tiếp theo. Phù hợp bài toán chia giai đoạn có số bên tham gia ổn định.
+- **`Condition`**: điều kiện chờ gắn với một `Lock`; khi kiểm tra điều kiện trạng thái, dùng vòng `while` để kiểm tra lại sau khi được đánh thức.
+
+Đừng dùng một công cụ chỉ vì nó “an toàn luồng”. Ví dụ `Semaphore` giới hạn số thao tác đang chạy, nhưng **không giới hạn số yêu cầu đã xếp hàng ở nơi khác**. Muốn khống chế bộ nhớ, còn phải giới hạn đầu vào hoặc hàng chờ.
+
+## 7. Java Memory Model: tính đúng đắn không chỉ là có khóa
+
+Các thread có thể quan sát các lần ghi bộ nhớ ở thời điểm khác nhau nếu không có quan hệ đồng bộ phù hợp. JMM xác định điều kiện để một thao tác ghi được bảo đảm nhìn thấy ở thread khác bằng quan hệ **happens-before**. Đây là quan hệ về thứ tự và khả năng nhìn thấy dữ liệu, **không** có nghĩa hai hành động nhất thiết chạy liên tiếp theo thời gian thực.
+
+Các bảo đảm quan trọng còn nguyên giá trị:
+
+1. Một lần **mở khóa** monitor (`synchronized`) happens-before lần **khóa lại sau đó** của cùng monitor; `Lock.unlock()` và `Lock.lock()` tương ứng cũng có bảo đảm đồng bộ.
+2. Ghi vào một biến **`volatile`** happens-before lần đọc `volatile` tiếp theo của chính biến đó; `volatile` cho visibility/ordering phù hợp nhưng **không** biến `count++` thành thao tác nguyên tử.
+3. Các hành động trước khi **gửi task** vào `Executor`/`ExecutorService` happens-before việc task bắt đầu thực thi; các hành động trong task happens-before phần xử lý **sau khi `Future.get()` lấy được kết quả**.
+4. Hành động trước khi producer **đưa phần tử vào concurrent collection** happens-before hành động sau khi consumer truy cập/lấy phần tử tương ứng.
+5. Các cặp phương thức như `Semaphore.release()` → `acquire()` và `CountDownLatch.countDown()` → `await()` tạo bảo đảm bộ nhớ theo hợp đồng API.
+
+Hãy so sánh hai đoạn sau:
+
+```java
+// Sai khi nhiều thread cùng chạy mà không có bảo vệ phù hợp:
+volatile int count;
+void increment() { count++; } // đọc + cộng + ghi là nhiều bước
+
+// Đúng cho một bộ đếm đơn lẻ:
+AtomicInteger safeCount = new AtomicInteger();
+void incrementSafely() { safeCount.incrementAndGet(); }
+```
+
+Không thể khai báo `volatile` cho biến cục bộ; ví dụ trên là **các field/method trong một lớp**. Từ khóa `volatile` thích hợp với một số cờ trạng thái hoặc tham chiếu cần công bố an toàn; để quản lý trạng thái gồm nhiều field cần giao thức đồng bộ nhất quán hoặc thiết kế dữ liệu bất biến.
+
+## 8. Kết nối nền tảng Java 5 với cách lập trình Java hiện đại
+
+| Nền tảng | Cách tận dụng trong Java hiện đại |
+| --- | --- |
+| `ExecutorService` + `Future` (Java 5) | Vẫn là giao diện cốt lõi cho thực thi, hủy, timeout và vòng đời; trong JDK 19+ có thể dùng `try-with-resources` |
+| Concurrent collections và synchronizers (Java 5) | Vẫn thiết yếu để tạo pipeline, điều tiết tải, chia sẻ dữ liệu và phối hợp |
+| `Atomic*` (Java 5) | Vẫn phù hợp với các cập nhật đơn biến; `LongAdder` (Java 8) mở rộng lựa chọn cho bộ đếm nhiều tranh chấp |
+| `CompletableFuture` (Java 8) | Dùng khi cần ghép chuỗi bước, fan-out/fan-in, xử lý lỗi và biến đổi kết quả theo pipeline |
+| Virtual threads (Java 21) | Dùng mô hình *thread-per-task* chi phí thấp cho tác vụ chủ yếu chờ I/O; vẫn cần timeout và giới hạn các dịch vụ/tài nguyên bên ngoài |
+
+**Ví dụ quyết định thiết kế:** Dịch vụ cần truy vấn 500 hồ sơ từ API đối tác. Trên Java 21+, mỗi yêu cầu I/O có thể chạy trên virtual thread do `newVirtualThreadPerTaskExecutor()` tạo; thêm `Semaphore(20)` để giới hạn tối đa 20 lần gọi API đang diễn ra và đặt timeout ở client HTTP. Nếu tốc độ đầu vào không giới hạn, vẫn phải hạn chế **số công việc chờ**. Với tác vụ tính toán nặng CPU, pool có mức song song phù hợp tài nguyên thường là lựa chọn khởi đầu tốt hơn. Trong cả hai trường hợp, cần xử lý lỗi từng tác vụ và giải phóng tài nguyên khi dừng.
+
+## 9. Những lỗi thiết kế cần nhận diện sớm
+
+1. **Đồng nhất thread-safe với logic an toàn:** `ConcurrentHashMap` không làm nguyên tử một chuỗi thao tác đọc–sửa–ghi; dùng `merge`, `compute`, khóa hoặc thiết kế khác đúng theo bất biến.
+2. **Không giới hạn hàng chờ hoặc số yêu cầu:** pool cố định không ngăn queue tăng vô hạn. Thiết kế backpressure và cách từ chối công việc trước khi hết bộ nhớ.
+3. **Chờ `Future.get()` không có chiến lược timeout:** một phụ thuộc bị treo có thể giữ thread đang gọi vô hạn.
+4. **Bỏ qua interrupt:** tác vụ chặn cần xử lý `InterruptedException`; nếu quyết định dừng xử lý ở tầng hiện tại, nên khôi phục cờ ngắt với `Thread.currentThread().interrupt()` khi không ném tiếp ngoại lệ.
+5. **Nghĩ `cancel(true)` hoặc `shutdownNow()` là lệnh cưỡng bức dừng:** cả hai thường chỉ yêu cầu ngắt, nên tác vụ phải hợp tác.
+6. **Task tự chờ task khác trên cùng pool đã bão hòa:** có thể dẫn tới starvation/deadlock khi không còn worker trống để chạy phần đang được chờ.
+7. **Quên đóng executor hoặc scheduler:** tài nguyên và tác vụ nền có thể tiếp tục tồn tại ngoài vòng đời dự định.
+8. **Đọc `sum()` hay duyệt concurrent map như ảnh chụp giao dịch:** trong lúc cập nhật, những quan sát đó có thể không phản ánh một mốc thời gian duy nhất.
+9. **Dùng virtual threads thay cho giới hạn tải:** rẻ hơn khi chờ I/O không có nghĩa cơ sở dữ liệu, API ngoài hoặc bộ nhớ là vô hạn.
+
+## 10. Checklist áp dụng vào một tính năng thực tế
+
+Trước khi triển khai một chức năng chạy đồng thời, tự trả lời:
+
+- Task **CPU-bound hay I/O-bound**? Điều gì thực sự đang giới hạn throughput?
+- Ai **sở hữu executor** và chịu trách nhiệm đóng nó? Chuyện gì xảy ra khi ứng dụng dừng?
+- Có **giới hạn** số task đang chạy, số task chờ, số kết nối và kích thước payload không?
+- Thành phần gọi đợi kết quả bằng cách nào? **Timeout, cancellation, lỗi và retry** có được quy định không?
+- Dữ liệu nào được chia sẻ? Dùng **immutable data, concurrent collection, atomic hay lock** để giữ bất biến nào?
+- Có cách đo **queue length, latency, failures, rejections, active tasks** để biết khi hệ thống quá tải không?
+
+### Câu hỏi tự kiểm tra
+
+1. Vì sao `Executors.newFixedThreadPool(8)` vẫn có thể gây áp lực bộ nhớ khi tải đến liên tục?
+2. `Future.get(200, MILLISECONDS)` và `future.cancel(true)` giải quyết hai vấn đề khác nhau như thế nào?
+3. Tại sao `volatile int requests; requests++;` không phải bộ đếm thread-safe?
+4. Khi nào cần `CountDownLatch`, khi nào cần `Semaphore`?
+5. Với hàng nghìn cuộc gọi HTTP trên Java 21+, lợi ích của virtual threads là gì, và vẫn phải giới hạn tài nguyên nào?
+
+## Tài liệu chuẩn để tra cứu
+
+- [Javadoc `java.util.concurrent` — tổng quan và Memory Consistency Properties](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html)
+- [Javadoc `ExecutorService` — vòng đời, `Future`, shutdown, `close()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html)
+- [Javadoc `Executors` — factory methods và virtual threads](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Executors.html)
+- [Javadoc `ThreadPoolExecutor` — hàng chờ, từ chối và giới hạn tài nguyên](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
+- [Javadoc `ConcurrentHashMap` — các cập nhật nguyên tử](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
+- [Javadoc `ScheduledExecutorService` — lập lịch tác vụ](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html)
+
+**Ghi nhớ:** `java.util.concurrent` là bộ công cụ để thiết kế **công việc, phối hợp, quyền truy cập dữ liệu và giới hạn tài nguyên**. Nắm chắc các hợp đồng này từ Java 5 giúp sử dụng chính xác cả thread pool truyền thống lẫn các khả năng mới hơn của Java hiện đại.

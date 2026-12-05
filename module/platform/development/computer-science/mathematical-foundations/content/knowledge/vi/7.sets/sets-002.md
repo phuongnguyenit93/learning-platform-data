@@ -1,635 +1,464 @@
 # Tập rỗng, tập vũ trụ, tập con và tập con thực sự
 
-Khi mô hình hóa một hệ thống, ta thường xét một tập đối tượng chung và những nhóm nằm trong đó: tất cả người dùng, người dùng đang hoạt động, người dùng có quyền quản trị. Để diễn đạt chính xác quan hệ giữa các nhóm, cần phân biệt phần tử thuộc tập, tập con của tập khác và trường hợp một nhóm không có phần tử nào.
+Khi mô hình hóa dữ liệu bằng tập hợp, ta cần diễn đạt không chỉ những phần tử đang có mà cả những phần tử có thể được xét, những nhóm dữ liệu nằm trọn trong nhóm khác và trường hợp một nhóm không chứa phần tử nào. Bốn khái niệm **tập rỗng**, **tập vũ trụ**, **tập con** và **tập con thực sự** giúp mô tả các tình huống đó một cách chính xác.
 
-Bài học thuộc chương **Tập hợp**, trong nền tảng toán học cho khoa học máy tính. Mục tiêu là hiểu tập rỗng, xác định tập vũ trụ theo ngữ cảnh, sử dụng đúng ký hiệu tập con và tập con thực sự, đồng thời lập luận bằng định nghĩa và phản ví dụ.
+Trong module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, tập hợp là cấu trúc nền tảng để mô hình hóa miền dữ liệu, điều kiện lọc, quan hệ và các tập trạng thái của thuật toán. Bài học thuộc chương **Tập hợp**, tập trung vào ý nghĩa của `∅`, `U`, `⊆` và `⊊`, cách chứng minh quan hệ bao hàm và cách dùng chúng trong bài toán máy tính.
 
-## 1. Nhắc lại: phần tử và tập hợp
+Sau bài học, bạn có thể:
 
-Một tập hợp được xác định bởi các phần tử của nó. Ký hiệu:
+- Phân biệt tập rỗng với tập chỉ chứa tập rỗng hoặc một phần tử đặc biệt.
+- Hiểu tập vũ trụ luôn gắn với miền đang xét và xác định phần bù theo miền đó.
+- Kiểm tra và chứng minh một tập là tập con của tập khác.
+- Phân biệt tập con với tập con thực sự, kể cả các trường hợp biên.
+- Dùng quan hệ bao hàm để suy luận về dữ liệu, điều kiện lọc và trạng thái thuật toán.
 
-\[
-x\in A
-\]
+## 1. Ôn lại cách hiểu tập hợp
 
-nghĩa là \(x\) là phần tử của \(A\), còn:
-
-\[
-x\notin A
-\]
-
-nghĩa là \(x\) không là phần tử của \(A\).
+**Tập hợp** là một nhóm các đối tượng được xem như một đơn vị. Các đối tượng trong tập gọi là phần tử. Ký hiệu `x ∈ A` có nghĩa x là phần tử của A; `x ∉ A` có nghĩa x không thuộc A.
 
 Ví dụ:
 
 \[
-A=\{1,2,3\}.
+A=\{1,2,3\},\qquad 2\in A,\qquad 5\notin A.
 \]
 
-Ta có \(2\in A\), \(5\notin A\).
-
-Thứ tự liệt kê và việc viết lặp lại không tạo phần tử mới:
+Trong cách hiểu thông thường, tập hợp không quan tâm thứ tự liệt kê và không đếm số lần một phần tử được viết lặp lại:
 
 \[
 \{1,2,3\}=\{3,2,1\}=\{1,1,2,3\}.
 \]
 
-Tập hợp khác với một danh sách có thứ tự hoặc một đa tập có đếm số lần xuất hiện. Khi so sánh các tập, ta quan tâm phần tử nào có mặt, không quan tâm vị trí hoặc số lần được viết.
+Hai tập hợp bằng nhau khi chúng có đúng cùng các phần tử. Để chứng minh `A=B`, có thể chứng minh hai chiều bao hàm: mọi phần tử của A thuộc B và mọi phần tử của B thuộc A.
+
+Một tập có thể được mô tả bằng cách liệt kê phần tử hoặc bằng điều kiện:
+
+\[
+B=\{x\in\mathbb{Z}\mid x\text{ là số chẵn và }0\le x<8\}
+ =\{0,2,4,6\}.
+\]
+
+Ký hiệu `|A|` biểu diễn số phần tử của A khi A hữu hạn. Với ví dụ trên, `|B|=4`.
 
 ## 2. Tập rỗng
 
-### 2.1. Định nghĩa và ký hiệu
-
-**Tập rỗng** là tập không có phần tử nào, ký hiệu:
-
-\[
-\varnothing
-\qquad\text{hoặc}\qquad
-\{\}.
-\]
-
-Đặc trưng của nó là:
+**Tập rỗng** là tập hợp không có phần tử nào. Ký hiệu là `∅` (đôi khi viết `{}`). Theo định nghĩa:
 
 \[
 \forall x,\quad x\notin\varnothing.
 \]
 
-Số phần tử của tập rỗng bằng \(0\):
+Tập rỗng là một tập hợp hợp lệ. Nó mô tả một kết quả lọc không có bản ghi nào, một tập nghiệm không có nghiệm hoặc một nhóm đối tượng chưa có thành viên.
+
+### Ví dụ
+
+Trong tập số nguyên `ℤ`, tập các số nguyên vừa lớn hơn 5 vừa nhỏ hơn 3 là tập rỗng:
 
 \[
-|\varnothing|=0.
+\{x\in\mathbb{Z}\mid x>5\land x<3\}=\varnothing.
 \]
 
-Ví dụ:
+Không có số nguyên nào thỏa đồng thời hai điều kiện. Tương tự, nếu `A={1,2}` và `B={3,4}`, thì:
 
 \[
-E=\{n\in\mathbb N\mid n<0\}=\varnothing,
+A\cap B=\varnothing,
 \]
 
-với quy ước \(\mathbb N=\{0,1,2,\ldots\}\).
+vì hai tập không có phần tử chung.
 
-Tập các bản ghi thỏa một điều kiện tìm kiếm cũng có thể rỗng khi không có bản ghi phù hợp.
+### Tập rỗng khác với tập chỉ chứa tập rỗng
 
-### 2.2. Tập rỗng là duy nhất
-
-Nếu hai tập đều không có phần tử, chúng có cùng các phần tử: không có phần tử nào thuộc riêng một trong hai tập. Theo tiêu chuẩn bằng nhau của tập hợp, chúng là cùng một tập.
-
-Những cách mô tả khác nhau có thể tạo ra cùng tập rỗng. Ví dụ:
+Hai biểu thức sau không giống nhau:
 
 \[
-\{n\in\mathbb N\mid n<0\}
-=
-\{n\in\mathbb Z\mid 0<n<1\}
-=\varnothing.
+\varnothing\qquad\text{và}\qquad\{\varnothing\}.
 \]
 
-Miền của điều kiện rất quan trọng. Nếu thay \(\mathbb Z\) bằng \(\mathbb R\) trong tập thứ hai, tập không còn rỗng vì có những số thực nằm giữa \(0\) và \(1\).
+- `∅` không có phần tử, nên `|∅|=0`.
+- `{∅}` có một phần tử là chính tập rỗng, nên `|{∅}|=1`.
 
-### 2.3. Tập không có dữ liệu khác với dữ liệu chưa biết
+Tương tự, `{0}` là tập có một phần tử mang giá trị 0, còn `∅` không có phần tử nào. Không nên nhầm “không có dữ liệu” với “có một giá trị đặc biệt biểu diễn rỗng”.
 
-Một kết quả tìm kiếm rỗng nói rằng không có phần tử đáp ứng điều kiện trong miền đã kiểm tra. Nó không tự có nghĩa phép tìm kiếm thất bại, nguồn dữ liệu không tồn tại hoặc kết quả chưa được tính.
+### Tập rỗng là tập con của mọi tập hợp
 
-Khi thiết kế kiểu dữ liệu hay hợp đồng hàm, cần diễn đạt riêng tình huống “có một tập kết quả và tập ấy rỗng” với tình huống “chưa có kết quả”. Toán học của tập rỗng mô tả trường hợp đầu tiên.
-
-## 3. Tập rỗng và tập chứa tập rỗng
-
-Hai tập sau khác nhau:
+Với mọi tập A:
 
 \[
-\varnothing
-\qquad\text{và}\qquad
-\{\varnothing\}.
+\boxed{\varnothing\subseteq A}.
 \]
 
-- \(\varnothing\) không có phần tử.
-- \(\{\varnothing\}\) có đúng một phần tử; phần tử ấy là tập rỗng.
+Theo định nghĩa tập con, điều cần chứng minh là mọi phần tử của `∅` đều thuộc A. Nhưng `∅` không có phần tử nào, nên không thể tìm thấy phần tử nào vi phạm điều kiện. Mệnh đề “mọi phần tử của tập rỗng đều thuộc A” đúng một cách rỗng (vacuously true).
 
-Vì vậy:
+Điều này không có nghĩa `∅` chứa mọi tập hợp. Nó có nghĩa tập rỗng là tập con của mọi tập hợp. Hai quan hệ “là phần tử” và “là tập con” có ý nghĩa khác nhau.
+
+Nếu A không rỗng thì `∅⊊A`, tức tập rỗng là tập con thực sự của A. Nếu A cũng rỗng thì `∅=A`, nên không phải tập con thực sự.
+
+## 3. Tập vũ trụ
+
+**Tập vũ trụ** (universal set), thường ký hiệu `U`, là tập chứa tất cả các phần tử thuộc phạm vi đang xét trong một bài toán hoặc mô hình. Mọi tập con đang được xét đều nằm trong U:
 
 \[
-|\varnothing|=0,
+A\subseteq U.
+\]
+
+Tập vũ trụ phụ thuộc vào ngữ cảnh. Nếu đang xét các sinh viên của một lớp, U có thể là tập sinh viên của lớp đó. Nếu đang xét mã trạng thái HTTP trong một mô hình cụ thể, U có thể là tập các mã trạng thái được hệ thống hỗ trợ. Không có một tập vũ trụ duy nhất phù hợp cho mọi bài toán.
+
+### Ví dụ theo miền dữ liệu
+
+Giả sử một hệ thống quản lý khóa học có tập vũ trụ:
+
+\[
+U=\{\text{tất cả người học đã đăng ký trong hệ thống}\}.
+\]
+
+Đặt:
+
+- `A`: tập người học đang hoạt động.
+- `B`: tập người học đã hoàn thành khóa học.
+- `C`: tập người học đang bị tạm khóa.
+
+Khi đó `A⊆U`, `B⊆U` và `C⊆U`. Nếu đổi phạm vi sang một khóa học cụ thể, tập vũ trụ có thể được giới hạn thành những người đăng ký khóa học đó. Mọi phép tính tập hợp sau đó phải dùng cùng miền đã chọn.
+
+### Phần bù phụ thuộc vào tập vũ trụ
+
+Với `A⊆U`, **phần bù của A trong U** là tập các phần tử thuộc U nhưng không thuộc A:
+
+\[
+A^c=U\setminus A=\{x\in U\mid x\notin A\}.
+\]
+
+Ví dụ, nếu `U={1,2,3,4,5}` và `A={1,3,5}`, thì:
+
+\[
+A^c=\{2,4\}.
+\]
+
+Nếu thay tập vũ trụ thành `V={1,2,3,4,5,6,7}`, phần bù của A trong V sẽ là `{2,4,6,7}`. Vì vậy phải nêu rõ miền vũ trụ khi nói đến phần bù.
+
+Một số đẳng thức cơ bản với `A⊆U`:
+
+\[
+A\cup A^c=U,\qquad A\cap A^c=\varnothing,
+\]
+
+\[
+\varnothing^c=U,\qquad U^c=\varnothing.
+\]
+
+Trong toán học nền tảng, không nên hiểu “tập vũ trụ” là một tập hợp chứa tuyệt đối mọi tập hợp có thể nghĩ ra. Ở đây U là miền đối tượng được quy định cho một bài toán hoặc một mô hình cụ thể.
+
+## 4. Tập con
+
+Tập A là **tập con** của tập B nếu mọi phần tử của A đều thuộc B. Ký hiệu:
+
+\[
+A\subseteq B.
+\]
+
+Định nghĩa bằng logic vị từ:
+
+\[
+\boxed{A\subseteq B\;\Longleftrightarrow\;\forall x\,(x\in A\Rightarrow x\in B)}.
+\]
+
+Ký hiệu `⊆` không yêu cầu A phải có ít phần tử hơn B. A có thể bằng B. Ví dụ:
+
+\[
+\{1,2\}\subseteq\{1,2,3\},
 \qquad
-|\{\varnothing\}|=1.
+\{1,2,3\}\subseteq\{1,2,3\}.
 \]
 
-Ta có:
+Trong trường hợp thứ hai, hai tập bằng nhau nhưng quan hệ tập con vẫn đúng.
+
+### Cách chứng minh A là tập con của B
+
+Để chứng minh `A⊆B`, ta thường dùng phương pháp lấy phần tử tùy ý:
+
+1. Lấy một phần tử tùy ý `x∈A`.
+2. Dùng định nghĩa của A và các giả thiết để suy ra `x∈B`.
+3. Vì x được chọn tùy ý, mọi phần tử của A đều thuộc B.
+4. Kết luận `A⊆B`.
+
+Ví dụ, đặt:
 
 \[
-\varnothing\in\{\varnothing\},
+A=\{n\in\mathbb{Z}\mid n\text{ chia hết cho }4\},
 \]
-
-nhưng:
 
 \[
-\varnothing\notin\varnothing.
+B=\{n\in\mathbb{Z}\mid n\text{ là số chẵn}\}.
 \]
 
-Một tập có thể chứa những tập khác làm phần tử. Dấu ngoặc nhọn bên ngoài làm thay đổi cấp độ đối tượng đang xét.
+Lấy một số nguyên tùy ý `x∈A`. Vì x chia hết cho 4 nên tồn tại `k∈ℤ` sao cho `x=4k=2(2k)`. Do `2k` là số nguyên, x chia hết cho 2 và là số chẵn. Vậy `x∈B`. Suy ra `A⊆B`.
 
-Tương tự:
+### Cách bác bỏ quan hệ tập con
+
+Muốn chứng minh `A⊄B`, chỉ cần tìm một **phản ví dụ** `x` sao cho:
 
 \[
-\{0\}\ne\varnothing.
+x\in A\qquad\text{và}\qquad x\notin B.
 \]
 
-Tập \(\{0\}\) có một phần tử là số \(0\); số \(0\) không phải “không có phần tử”.
+Ví dụ, `A={1,2,3}` và `B={1,2}`. Phần tử 3 thuộc A nhưng không thuộc B, do đó `A⊄B`.
 
-## 4. Tập vũ trụ phụ thuộc vào bài toán
+### Tính chất cơ bản của quan hệ tập con
 
-**Tập vũ trụ**, thường ký hiệu \(U\), là tập các đối tượng đang được xem xét trong một ngữ cảnh.
+Với mọi tập A, B, C trong cùng miền xét:
 
-Ví dụ:
+- **Phản xạ:** `A⊆A`.
+- **Bắc cầu:** nếu `A⊆B` và `B⊆C` thì `A⊆C`.
+- **Chống đối xứng:** nếu `A⊆B` và `B⊆A` thì `A=B`.
+- **Tập rỗng:** `∅⊆A`.
+- **Tập vũ trụ:** nếu các tập đang xét đều là tập con của U thì `A⊆U`.
 
-| Ngữ cảnh | Một lựa chọn tập vũ trụ |
-|---|---|
-| Phân quyền trong một hệ thống | Tất cả người dùng của hệ thống |
-| Phân loại số nguyên | \(\mathbb Z\) |
-| Xét chữ số thập phân | \(\{0,1,\ldots,9\}\) |
-| Xử lý một tập bản ghi | Các bản ghi thuộc nguồn dữ liệu đang xét |
+Các tính chất này giúp xây dựng chứng minh nhiều bước. Chẳng hạn, nếu biết mọi số chia hết cho 8 đều chia hết cho 4, và mọi số chia hết cho 4 đều chẵn, ta có thể kết luận tập số chia hết cho 8 là tập con của tập số chẵn nhờ tính bắc cầu.
 
-Nếu các tập \(A,B\) trong bài là các nhóm lấy từ \(U\), ta có:
+## 5. Tập con thực sự
+
+Tập A là **tập con thực sự** (proper subset) của B nếu A là tập con của B nhưng A không bằng B. Ký hiệu thường dùng:
 
 \[
-A\subseteq U,
-\qquad B\subseteq U.
+A\subsetneq B\qquad\text{hoặc}\qquad A\subset B.
 \]
 
-Tập vũ trụ ở đây không phải một tập tuyệt đối chứa mọi tập hợp có thể có. Nó là miền được chọn rõ cho bài toán.
+Để tránh nhầm lẫn, bài học này dùng `⊊` cho tập con thực sự và `⊆` cho tập con có thể bằng nhau. Trong một số tài liệu, `⊂` được dùng cho một trong hai ý nghĩa; hãy kiểm tra quy ước của tài liệu trước khi diễn giải.
 
-### 4.1. Vì sao phải nêu U?
-
-Một phát biểu như “những đối tượng không thuộc \(A\)” cần biết đang xét những đối tượng nào. Khi \(A\subseteq U\), phần bù của \(A\) trong \(U\) là:
+Định nghĩa hình thức:
 
 \[
-U\setminus A=\{x\in U\mid x\notin A\}.
+\boxed{A\subsetneq B\;\Longleftrightarrow\;(A\subseteq B)\land(A\ne B)}.
 \]
 
-Với:
-
-\[
-A=\{1,2\},
-\quad U_1=\{1,2,3\},
-\quad U_2=\{1,2,3,4,5\},
-\]
-
-ta có:
-
-\[
-U_1\setminus A=\{3\},
-\qquad
-U_2\setminus A=\{3,4,5\}.
-\]
-
-Cùng tập \(A\), khác tập vũ trụ, phần bù có thể khác. Vì vậy, không nên bỏ qua miền ngữ cảnh khi mô hình hóa điều kiện phủ định.
-
-## 5. Tập con
-
-### 5.1. Định nghĩa
-
-Tập \(A\) là **tập con** của \(B\), ký hiệu:
-
-\[
-A\subseteq B,
-\]
-
-khi mọi phần tử của \(A\) đều là phần tử của \(B\):
-
-\[
-A\subseteq B
-\iff
-\forall x,\quad x\in A\to x\in B.
-\]
-
-Cũng có thể đọc là “\(B\) chứa \(A\)” hoặc viết \(B\supseteq A\).
-
-Ví dụ:
-
-\[
-\{1,2\}\subseteq\{1,2,3\}.
-\]
-
-Điều kiện không yêu cầu mọi phần tử của \(B\) phải thuộc \(A\). Các phần tử thêm của \(B\) được phép tồn tại.
-
-### 5.2. Tập con cho phép hai tập bằng nhau
-
-Ta luôn có:
-
-\[
-A\subseteq A.
-\]
-
-Do đó, từ \(A\subseteq B\), không được tự suy ra \(A\ne B\).
-
-Chẳng hạn:
-
-\[
-\{1,2\}\subseteq\{2,1\},
-\]
-
-và hai tập này thực ra bằng nhau.
-
-### 5.3. Cách bác bỏ một quan hệ tập con
-
-Phủ định của định nghĩa là:
-
-\[
-A\nsubseteq B
-\iff
-\exists x,\quad x\in A\land x\notin B.
-\]
-
-Chỉ cần một phần tử của \(A\) thiếu trong \(B\).
-
-Ví dụ:
-
-\[
-A=\{1,4\},\qquad B=\{1,2,3\}.
-\]
-
-Vì \(4\in A\) và \(4\notin B\), suy ra \(A\nsubseteq B\).
-
-Hướng của phản ví dụ phải đúng. Một phần tử thuộc \(B\) mà không thuộc \(A\) không bác bỏ \(A\subseteq B\).
-
-## 6. Vì sao tập rỗng là tập con của mọi tập?
-
-Với mọi tập \(A\):
-
-\[
-\boxed{\varnothing\subseteq A.}
-\]
-
-Theo định nghĩa, cần chứng minh:
-
-\[
-\forall x,\quad x\in\varnothing\to x\in A.
-\]
-
-Không có \(x\) nào thuộc \(\varnothing\), nên không có phần tử của tập bên trái làm điều kiện thất bại. Đây là một trường hợp chân lý rỗng.
-
-Có thể nhìn qua phản ví dụ: muốn bác bỏ \(\varnothing\subseteq A\), phải tìm một phần tử thuộc \(\varnothing\) nhưng không thuộc \(A\), điều không thể có.
-
-Đặc biệt:
-
-\[
-\varnothing\subseteq\varnothing.
-\]
-
-### 6.1. Thuộc và là tập con là hai quan hệ khác nhau
-
-Từ \(\varnothing\subseteq A\), không được suy ra \(\varnothing\in A\).
-
-Ví dụ, với \(A=\{1,2\}\):
-
-\[
-\varnothing\subseteq A
-\]
-
-đúng, nhưng:
-
-\[
-\varnothing\in A
-\]
-
-sai, vì hai phần tử của \(A\) chỉ là \(1\) và \(2\).
-
-Tập rỗng là tập con của mọi tập; nó chỉ là phần tử của những tập thực sự liệt kê hoặc xác định nó là một phần tử.
-
-## 7. Tập con thực sự
-
-### 7.1. Định nghĩa
-
-\(A\) là **tập con thực sự** của \(B\) khi \(A\) là tập con của \(B\) và hai tập khác nhau:
+Một cách viết tương đương là:
 
 \[
 A\subsetneq B
-\iff
-A\subseteq B\land A\ne B.
+\;\Longleftrightarrow\;
+\left(\forall x\,(x\in A\Rightarrow x\in B)\right)
+\land\left(\exists y\,(y\in B\land y\notin A)\right).
 \]
 
-Một cách diễn đạt tương đương:
+Nghĩa là mọi phần tử của A đều thuộc B, đồng thời B có ít nhất một phần tử không thuộc A.
 
-\[
-A\subsetneq B
-\iff
-A\subseteq B
-\land
-\exists x,\quad x\in B\land x\notin A.
-\]
-
-Nói cách khác, \(B\) có ít nhất một phần tử thêm ngoài những phần tử của \(A\).
-
-Ví dụ:
+### Ví dụ
 
 \[
 \{1,2\}\subsetneq\{1,2,3\},
-\]
-
-vì có bao hàm và phần tử \(3\) thuộc tập bên phải nhưng không thuộc tập bên trái.
-
-### 7.2. Những quan hệ không phải tập con thực sự
-
-- \(A\subsetneq A\) luôn sai.
-- Hai tập khác nhau chưa chắc có quan hệ tập con.
-- Có ít phần tử hơn chưa đủ kết luận là tập con.
-
-Ví dụ, \(A=\{1\}\), \(B=\{2,3\}\) có \(|A|<|B|\), nhưng \(A\nsubseteq B\) vì \(1\notin B\).
-
-### 7.3. Ký hiệu cần thống nhất
-
-Một số tài liệu dùng \(\subset\) cho tập con, một số tài liệu dùng nó cho tập con thực sự. Để tránh nhập nhằng, bài học dùng:
-
-- \(\subseteq\): tập con, cho phép bằng nhau.
-- \(\subsetneq\): tập con thực sự, không cho phép bằng nhau.
-
-Khi đọc tài liệu khác, cần kiểm tra quy ước ký hiệu trước khi suy luận.
-
-## 8. Các trường hợp rỗng của tập con thực sự
-
-Với một tập \(A\):
-
-\[
-\varnothing\subsetneq A
-\iff
-A\ne\varnothing.
-\]
-
-Lý do: quan hệ \(\varnothing\subseteq A\) luôn đúng, nên chỉ còn yêu cầu hai tập khác nhau.
-
-Ví dụ:
-
-\[
-\varnothing\subsetneq\{0\}
-\]
-
-đúng, nhưng:
-
-\[
-\varnothing\subsetneq\varnothing
-\]
-
-sai.
-
-Ngoài ra:
-
-\[
-A\subseteq\varnothing
-\iff
-A=\varnothing.
-\]
-
-Nếu \(A\) có một phần tử, phần tử đó không thể thuộc tập rỗng, nên bao hàm thất bại. Vì thế, không có tập nào là tập con thực sự của \(\varnothing\).
-
-## 9. Phân biệt phần tử với tập con trong tập lồng nhau
-
-Ký hiệu \(\in\) so sánh một đối tượng với các phần tử của tập. Ký hiệu \(\subseteq\) so sánh phần tử của hai tập.
-
-Với \(A=\{1,2\}\):
-
-\[
-1\in A,
 \qquad
-\{1\}\subseteq A.
+\varnothing\subsetneq\{a\}.
 \]
 
-Đây là hai phát biểu khác nhau. Tập \(\{1\}\) không phải là phần tử được liệt kê của \(A\).
-
-Trong một ví dụ riêng cho phép phần tử là tập, xét:
+Trong ví dụ thứ hai, `{a}` có phần tử a nhưng tập rỗng không có phần tử nào. Ngược lại:
 
 \[
-B=\{\varnothing,\{1\}\}.
+\{1,2,3\}\not\subsetneq\{1,2,3\},
 \]
 
-Tập \(B\) có hai phần tử: tập rỗng và tập \(\{1\}\).
+vì hai tập bằng nhau. Một tập không bao giờ là tập con thực sự của chính nó.
 
-| Phát biểu | Giá trị | Lý do |
-|---|---|---|
-| \(\varnothing\in B\) | Đúng | Được liệt kê là một phần tử |
-| \(\varnothing\subseteq B\) | Đúng | Tập rỗng là tập con của mọi tập |
-| \(\{\varnothing\}\subseteq B\) | Đúng | Phần tử duy nhất là \(\varnothing\), thuộc \(B\) |
-| \(\{\varnothing\}\in B\) | Sai | Không phải một trong hai phần tử của \(B\) |
-| \(\{1\}\in B\) | Đúng | Được liệt kê là một phần tử |
-| \(\{1\}\subseteq B\) | Sai | \(1\notin B\) |
-| \(1\in B\) | Sai | Phần tử là \(\{1\}\), không phải \(1\) |
+### Các trường hợp biên cần nhớ
 
-Một quy tắc thực hành: khi kiểm tra \(X\subseteq B\), mở tập \(X\) để xem từng phần tử của nó có thuộc \(B\) không. Khi kiểm tra \(X\in B\), giữ nguyên toàn bộ \(X\) làm một đối tượng và so với các phần tử của \(B\).
+| Quan hệ | Kết luận |
+|---|---|
+| `∅⊆A` | Luôn đúng với mọi A |
+| `∅⊊A` | Đúng khi và chỉ khi A không rỗng |
+| `A⊆∅` | Đúng khi và chỉ khi A rỗng |
+| `A⊊∅` | Không bao giờ đúng |
+| `A⊆A` | Luôn đúng |
+| `A⊊A` | Luôn sai |
 
-## 10. Tính chất của quan hệ tập con
+Nếu `A⊊B`, A phải có ít phần tử hơn B khi cả hai đều hữu hạn. Với tập vô hạn, không thể dựa vào số phần tử theo cách trực giác này: một tập vô hạn có thể có cùng lực lượng với tập con thực sự của nó, chẳng hạn `ℕ` và tập các số chẵn không âm.
 
-### 10.1. Phản xạ
+## 6. Phân biệt phần tử, tập con và tập chứa
+
+Một nguồn lỗi phổ biến là dùng lẫn ký hiệu `∈` và `⊆`.
+
+- `x∈A`: x là một phần tử của A.
+- `A⊆B`: A là một tập con của B.
+- `A⊊B`: A là tập con thực sự của B.
+
+Ví dụ, đặt `A={1,2}` và `B={{1,2},3}`. Khi đó:
 
 \[
-A\subseteq A.
+A\in B,
 \]
 
-Mọi phần tử của \(A\) hiển nhiên thuộc \(A\).
-
-### 10.2. Phản đối xứng
+vì A (với tư cách một tập hợp) là một phần tử của B. Nhưng:
 
 \[
-A\subseteq B
-\quad\land\quad
-B\subseteq A
-\quad\Longrightarrow\quad
-A=B.
+A\not\subseteq B,
 \]
 
-Hai bao hàm bảo đảm hai tập có cùng phần tử. Chiều ngược lại cũng đúng, nên:
+vì các phần tử 1 và 2 của A không thuộc B. Một tập hợp có thể là phần tử của một tập khác mà không phải là tập con của nó.
+
+Xét thêm `C={1,2,{1,2}}`. Khi đó:
 
 \[
-A=B
-\iff
-A\subseteq B\land B\subseteq A.
+1\in C,\qquad A\subseteq C,\qquad A\in C.
 \]
 
-Đây là cách thường dùng để chứng minh đẳng thức tập hợp.
+Ở đây A vừa là phần tử của C, vừa là tập con của C; hai quan hệ đúng vì C được định nghĩa có chứa cả phần tử tập hợp A và hai phần tử 1, 2. Không nên suy ra quan hệ `∈` từ quan hệ `⊆` hoặc ngược lại nếu chưa kiểm tra định nghĩa cụ thể.
 
-### 10.3. Bắc cầu
+## 7. Quan hệ giữa các tập hợp và phép toán tập hợp
 
-\[
-A\subseteq B
-\quad\land\quad
-B\subseteq C
-\quad\Longrightarrow\quad
-A\subseteq C.
-\]
+Tập con thường được dùng cùng phép hợp, giao, hiệu và phần bù.
 
-**Chứng minh:** xét \(x\) tùy ý và giả sử \(x\in A\). Bao hàm thứ nhất cho \(x\in B\); bao hàm thứ hai cho \(x\in C\). Vì vậy mọi phần tử của \(A\) thuộc \(C\). \(\square\)
-
-### 10.4. Không phải lúc nào hai tập cũng so sánh được bằng bao hàm
-
-Với:
+Với hai tập A, B:
 
 \[
-A=\{1,2\},\qquad B=\{2,3\},
-\]
-
-cả \(A\subseteq B\) lẫn \(B\subseteq A\) đều sai. Hai tập có phần tử chung nhưng mỗi tập cũng có phần tử riêng.
-
-Vì vậy, quan hệ tập con không xếp mọi tập thành một hàng từ nhỏ đến lớn theo bao hàm.
-
-### 10.5. Tính chất của tập con thực sự
-
-Quan hệ \(\subsetneq\) không phản xạ và có tính bắc cầu:
-
-\[
-A\subsetneq B\land B\subsetneq C
-\Longrightarrow A\subsetneq C.
-\]
-
-Nếu \(A\subsetneq B\), không thể đồng thời \(B\subsetneq A\), vì hai chiều bao hàm sẽ ép \(A=B\), trái với tính thực sự.
-
-## 11. Số phần tử và giới hạn của trực giác “nhỏ hơn”
-
-Với các tập **hữu hạn**:
-
-\[
-A\subseteq B\Longrightarrow |A|\le|B|,
+A\cup B=\{x\mid x\in A\lor x\in B\},
 \]
 
 \[
-A\subsetneq B\Longrightarrow |A|<|B|.
+A\cap B=\{x\mid x\in A\land x\in B\},
 \]
-
-Nếu \(A\subseteq B\), \(A,B\) hữu hạn và \(|A|=|B|\), thì \(A=B\).
-
-Nhưng chỉ biết \(|A|\le|B|\) không cho quan hệ bao hàm: phải kiểm tra các phần tử cụ thể có thuộc tập bên phải hay không.
-
-Với tập vô hạn, không được tự chuyển “tập con thực sự” thành “có lực lượng nhỏ hơn”. Chẳng hạn:
 
 \[
-E=\{0,2,4,6,\ldots\}\subsetneq\mathbb N,
+A\setminus B=\{x\mid x\in A\land x\notin B\}.
 \]
 
-nhưng phép ghép \(n\mapsto2n\) tạo một tương ứng một–một giữa \(\mathbb N\) và \(E\). Tập con thực sự vẫn có thể có cùng lực lượng với tập vô hạn chứa nó.
-
-Ở giai đoạn này, điều cần nhớ là định nghĩa của \(\subsetneq\) dựa vào bao hàm và khác nhau, không dựa vào một phép so sánh số lượng áp dụng máy móc cho mọi tập.
-
-## 12. Ứng dụng: mô hình hóa các nhóm người dùng
-
-Gọi:
-
-- \(U\): tất cả người dùng trong hệ thống.
-- \(A\): người dùng đang hoạt động.
-- \(R\): người dùng được giao vai trò quản trị.
-
-Ta luôn có \(A\subseteq U\) và \(R\subseteq U\), theo cách định nghĩa các nhóm.
-
-Nếu yêu cầu nghiệp vụ nói “mọi quản trị viên đều đang hoạt động”, ta viết:
+Một số quan hệ bao hàm quan trọng:
 
 \[
-R\subseteq A.
+A\cap B\subseteq A\subseteq A\cup B,
 \]
-
-Điều này không nói mọi người đang hoạt động đều là quản trị viên. Muốn có đẳng thức hai nhóm, cần thêm \(A\subseteq R\).
-
-Nếu cần “quản trị viên chỉ là một phần thực sự của nhóm đang hoạt động”, phải có:
 
 \[
-R\subsetneq A.
+A\setminus B\subseteq A,
+\qquad A\cap B\subseteq B.
 \]
 
-Yêu cầu này bảo đảm có ít nhất một người đang hoạt động không phải quản trị viên.
-
-Nếu \(R=\varnothing\), quan hệ \(R\subseteq A\) vẫn đúng. Vì vậy, yêu cầu “mọi quản trị viên đang hoạt động” không tự bảo đảm hệ thống có quản trị viên. Muốn có ít nhất một người trong vai trò đó, cần thêm:
+Nếu `A⊆B`, thì:
 
 \[
-R\ne\varnothing.
+A\cup B=B,\qquad A\cap B=A.
 \]
 
-## 13. Kiểm tra tập con bằng thuật toán
+Nếu `A⊆U`, phần bù `A^c` luôn được hiểu tương đối với U. Ta có:
 
-Với các tập hữu hạn, một cách kiểm tra trực tiếp là:
+\[
+A\cap A^c=\varnothing,\qquad A\cup A^c=U.
+\]
 
-```text
-function is_subset(A, B):
-    for each x in A:
-        if x is not in B:
-            return false
-    return true
+### Ví dụ với điều kiện lọc
+
+Giả sử U là tập tất cả đơn hàng trong một cửa hàng trực tuyến, A là tập đơn hàng đã thanh toán và B là tập đơn hàng đã giao. Khi đó:
+
+- `A∩B` là đơn hàng vừa đã thanh toán vừa đã giao.
+- `A\B` là đơn hàng đã thanh toán nhưng chưa được giao.
+- `U\A` là đơn hàng chưa thanh toán.
+- `B⊆U` và `A⊆U` vì cả hai tập đều lấy phần tử từ miền đơn hàng.
+
+Nếu một bộ lọc trả về không có đơn hàng nào, kết quả của nó là `∅`. Kết quả rỗng vẫn là một tập hợp và có thể tham gia các phép toán tiếp theo.
+
+## 8. Tập con và tập lũy thừa
+
+Với tập A, **tập lũy thừa** (power set) `𝒫(A)` là tập gồm tất cả các tập con của A:
+
+\[
+\mathcal{P}(A)=\{X\mid X\subseteq A\}.
+\]
+
+Tập lũy thừa luôn chứa tập rỗng và chính A:
+
+\[
+\varnothing\in\mathcal{P}(A),\qquad A\in\mathcal{P}(A).
+\]
+
+Lưu ý ở đây dùng `∈`: các phần tử của tập lũy thừa là những tập con của A.
+
+Ví dụ, nếu `A={a,b}`, thì:
+
+\[
+\mathcal{P}(A)=\{\varnothing,\{a\},\{b\},\{a,b\}\}.
+\]
+
+Nếu A có n phần tử hữu hạn, tập lũy thừa có `2^n` phần tử:
+
+\[
+|\mathcal{P}(A)|=2^{|A|}.
+\]
+
+Mỗi phần tử của A có hai lựa chọn độc lập khi tạo một tập con: được chọn hoặc không được chọn. Do đó có `2×2×...×2=2^n` tập con. Với tập rỗng, `𝒫(∅)={∅}` có đúng một phần tử.
+
+## 9. Ứng dụng trong khoa học máy tính
+
+Các khái niệm tập rỗng, tập vũ trụ và quan hệ tập con xuất hiện trong mô hình dữ liệu, tìm kiếm, kiểm tra quyền và phân tích trạng thái thuật toán.
+
+### Kết quả truy vấn và bộ lọc
+
+Một truy vấn lọc bản ghi theo điều kiện có thể được mô hình hóa thành tập con của tập dữ liệu ban đầu. Nếu D là tập tất cả bản ghi và P là điều kiện lọc, kết quả:
+
+\[
+R=\{x\in D\mid P(x)\}
+\]
+
+luôn thỏa `R⊆D`. Nếu không có bản ghi nào thỏa P, `R=∅`. Nếu mọi bản ghi đều thỏa P, `R=D`.
+
+Ví dụ SQL:
+
+```sql
+SELECT *
+FROM orders
+WHERE status = 'SHIPPED';
 ```
 
-Thuật toán phản ánh đúng định nghĩa:
+Kết quả truy vấn là tập con của các hàng trong bảng `orders` theo điều kiện đã chọn. Khi không có hàng nào có trạng thái `SHIPPED`, kết quả có không phần tử; đó là trường hợp tương ứng với tập rỗng.
 
-- Tìm thấy một \(x\in A\) không thuộc \(B\) thì có phản ví dụ, nên trả Sai.
-- Nếu đã kiểm tra mọi phần tử của \(A\) và không có phản ví dụ, quan hệ bao hàm đúng.
-- Nếu \(A\) rỗng, vòng lặp không chạy và kết quả là Đúng.
+### Phân quyền và bao hàm
 
-Có thể kiểm tra tập con thực sự bằng:
-
-```text
-is_proper_subset(A, B) = is_subset(A, B) and not is_subset(B, A)
-```
-
-Sau khi đã biết \(A\subseteq B\), điều kiện không bao hàm ngược loại trường hợp bằng nhau. Cách viết này bám sát định nghĩa và không nhầm số phần tử với quan hệ bao hàm.
-
-Nếu dữ liệu đầu vào là danh sách có phần tử lặp, cần xác định đang xét tập các giá trị hay còn quan tâm số lần xuất hiện. Hai cách hiểu dẫn đến các quan hệ khác nhau.
-
-## 14. Bài tập có lời giải
-
-### Bài 1: Tập rỗng và tập một phần tử
-
-Tính số phần tử của:
+Giả sử U là tập tất cả hành động trong hệ thống, R là tập hành động mà vai trò đọc được phép thực hiện và E là tập hành động mà vai trò biên tập được phép thực hiện. Nếu mọi hành động của vai trò đọc cũng được phép với vai trò biên tập, ta có:
 
 \[
-A=\varnothing,
-\qquad
-B=\{\varnothing\},
-\qquad
-C=\{0\}.
+R\subseteq E\subseteq U.
 \]
 
-**Lời giải:** \(|A|=0\), \(|B|=1\), \(|C|=1\). Tập \(B\) có phần tử là tập rỗng; tập \(C\) có phần tử là số \(0\). Cả \(B\) lẫn \(C\) đều không rỗng.
+Quan hệ bao hàm biểu diễn rằng quyền biên tập bao gồm toàn bộ quyền đọc cùng một số quyền bổ sung. Nếu `R⊊E`, tồn tại ít nhất một hành động được phép với vai trò biên tập nhưng không được phép với vai trò đọc.
 
-### Bài 2: Tập con hay tập con thực sự?
+Khi so sánh hai vai trò, cần dùng cùng tập vũ trụ U và cùng cách định nghĩa “hành động”. Nếu mỗi vai trò được đánh giá trên các miền khác nhau, kết luận bao hàm có thể không còn ý nghĩa.
 
-Cho \(A=\{1,2\}\), \(B=\{1,2,3\}\), \(C=\{2,1\}\). Đánh giá \(A\subseteq B\), \(A\subsetneq B\), \(A\subseteq C\), \(A\subsetneq C\).
+### Bất biến trong thuật toán
 
-**Lời giải:** lần lượt là Đúng, Đúng, Đúng, Sai. Hai tập \(A,C\) bằng nhau vì thứ tự liệt kê không ảnh hưởng tập hợp.
+Giả sử một thuật toán duy trì tập các ứng viên C trong quá trình tìm kiếm trên miền U. Một bất biến có thể phát biểu:
 
-### Bài 3: Phần tử và tập con
+\[
+C\subseteq U.
+\]
 
-Cho \(A=\{1,2\}\). Đánh giá:
+Nghĩa là mọi ứng viên đang lưu đều thuộc miền hợp lệ. Khi thuật toán lọc ứng viên, tập mới `C'` có thể là tập con của C, nên vẫn là tập con của U theo tính bắc cầu. Nếu không còn ứng viên nào, `C'=∅`; thuật toán phải xử lý trường hợp này một cách tường minh thay vì giả định luôn tồn tại kết quả.
 
-1. \(1\in A\).
-2. \(\{1\}\subseteq A\).
-3. \(\{1\}\in A\).
-4. \(\varnothing\subseteq A\).
-5. \(\varnothing\in A\).
+### Kiểm tra miền trạng thái
 
-**Lời giải:** lần lượt là Đúng, Đúng, Sai, Đúng, Sai. Cần phân biệt một đối tượng được liệt kê làm phần tử với một tập có các phần tử nằm trong \(A\).
+Trong một hệ thống, U có thể là tập mọi trạng thái hợp lệ, còn S là tập trạng thái mà một thành phần cụ thể có thể đạt tới. Mệnh đề `S⊆U` diễn đạt rằng thành phần không tạo ra trạng thái ngoài miền đã đặc tả. Nếu tìm được một trạng thái `s∈S` nhưng `s∉U`, đó là phản ví dụ cho tính bao hàm và có thể chỉ ra lỗi trong mô hình hoặc thuật toán.
 
-### Bài 4: Bác bỏ bao hàm
+## 10. Quy trình kiểm tra một quan hệ tập hợp
 
-Cho \(A=\{2,5\}\), \(B=\{1,2,3\}\). Tìm một nhân chứng cho \(A\nsubseteq B\).
+Khi được yêu cầu xác định hoặc chứng minh quan hệ giữa hai tập A và B, hãy thực hiện:
 
-**Lời giải:** \(5\in A\) nhưng \(5\notin B\). Phần tử \(1\in B\setminus A\) không phải nhân chứng đúng hướng cho quan hệ đang cần bác bỏ.
+1. **Xác định miền:** tập vũ trụ U là gì? A và B có lấy phần tử từ cùng miền không?
+2. **Viết định nghĩa:** `A⊆B` tương đương `∀x(x∈A⇒x∈B)`.
+3. **Nếu cần chứng minh bao hàm:** lấy x tùy ý thuộc A và chứng minh x thuộc B.
+4. **Nếu cần bác bỏ bao hàm:** tìm một phần tử thuộc A nhưng không thuộc B.
+5. **Nếu cần tập con thực sự:** ngoài bao hàm, tìm ít nhất một phần tử thuộc B nhưng không thuộc A.
+6. **Kiểm tra trường hợp biên:** A hoặc B có thể rỗng không? Hai tập có thể bằng nhau không?
+7. **Đối chiếu ký hiệu:** dùng `∈` cho phần tử, `⊆` cho tập con và `⊊` cho tập con thực sự.
 
-### Bài 5: Bao hàm trong tập rỗng
+## 11. Bài tập tự kiểm tra
 
-Chứng minh nếu \(A\subseteq\varnothing\), thì \(A=\varnothing\).
+**Bài 1 – Phân biệt tập rỗng.** So sánh `∅`, `{∅}`, `{0}` và `{{0}}`. Tập nào không có phần tử? Tập nào có đúng một phần tử? Phần tử đó là gì?
 
-**Lời giải:** theo định nghĩa bao hàm, mọi phần tử của \(A\) phải thuộc tập rỗng. Vì tập rỗng không có phần tử, \(A\) cũng không có phần tử. Vậy \(A=\varnothing\).
+**Bài 2 – Tập con của tập rỗng.** Chứng minh rằng `A⊆∅` khi và chỉ khi `A=∅`. Vì sao không tồn tại tập A thỏa `A⊊∅`?
 
-### Bài 6: Có suy ra tồn tại không?
+**Bài 3 – Tập vũ trụ và phần bù.** Cho `U={1,2,3,4,5,6}` và `A={2,4,6}`. Tìm `A^c`. Nếu đổi tập vũ trụ thành `V={1,2,3,4,5,6,7,8}`, phần bù thay đổi thế nào?
 
-Từ \(R\subseteq A\), có suy ra \(R\ne\varnothing\) không?
+**Bài 4 – Chứng minh bao hàm.** Cho A là tập số nguyên chia hết cho 6 và B là tập số nguyên chia hết cho 3. Chứng minh `A⊆B` bằng phương pháp lấy phần tử tùy ý.
 
-**Lời giải:** không. Lấy \(R=\varnothing\), khi đó \(R\subseteq A\) đúng với mọi \(A\). Bao hàm không tự cung cấp nhân chứng thuộc tập bên trái.
+**Bài 5 – Phản ví dụ.** Cho `A={1,2,4}` và `B={1,2,3}`. Hãy chứng minh `A⊄B` và `B⊄A` bằng cách tìm phần tử phản ví dụ cho từng chiều.
 
-### Bài 7: Xác định tập vũ trụ
+**Bài 6 – Tập con thực sự.** Cho `A={a,b}` và `B={a,b,c}`. Chứng minh `A⊊B`. Sau đó giải thích vì sao `A⊆A` đúng nhưng `A⊊A` sai.
 
-Cho \(A=\{a,b\}\). Nếu \(U=\{a,b,c\}\), phần bù của \(A\) là gì? Nếu đổi thành \(U'=\{a,b,c,d\}\), kết quả có đổi không?
+**Bài 7 – Tập lũy thừa.** Với `A={1,2,3}`, hãy liệt kê `𝒫(A)`, đếm số phần tử và chỉ ra tập rỗng xuất hiện ở vị trí nào trong tập lũy thừa.
 
-**Lời giải:** \(U\setminus A=\{c\}\), còn \(U'\setminus A=\{c,d\}\). Phần bù phụ thuộc tập vũ trụ.
+**Bài tập tổng hợp:** Một ứng dụng có tập vũ trụ U gồm tất cả quyền thao tác. Tập R là quyền của vai trò người đọc, tập E là quyền của vai trò biên tập và tập A là quyền của vai trò quản trị. Đặc tả yêu cầu `R⊆E⊆A⊆U`, đồng thời vai trò biên tập phải có ít nhất một quyền mà người đọc không có. Hãy diễn giải từng quan hệ, viết điều kiện để `R⊊E`, và nêu cách phát hiện một quyền vi phạm đặc tả bằng phản ví dụ.
 
-### Bài 8: Tập lồng nhau
-
-Cho \(B=\{\varnothing,\{1\}\}\). Vì sao \(\{1\}\in B\) đúng nhưng \(\{1\}\subseteq B\) sai?
-
-**Lời giải:** toàn bộ tập \(\{1\}\) được liệt kê như một phần tử của \(B\), nên quan hệ thuộc đúng. Nhưng để là tập con, phần tử \(1\) của \(\{1\}\) phải thuộc \(B\); điều này sai vì các phần tử của \(B\) chỉ là \(\varnothing\) và \(\{1\}\).
-
-## 15. Điều cần giữ khi sử dụng các khái niệm
-
-Tập rỗng không có phần tử nhưng là tập con của mọi tập. Tập vũ trụ xác định miền đối tượng đang xét. Quan hệ \(A\subseteq B\) nói mọi phần tử của \(A\) có mặt trong \(B\), còn \(A\subsetneq B\) yêu cầu thêm một phần tử của \(B\) nằm ngoài \(A\).
-
-Khi gặp một phát biểu, hãy xác định nó đang nói về phần tử hay tập con, có cho phép hai tập bằng nhau không và có cần khẳng định một tập không rỗng không. Viết lại bằng định nghĩa hoặc tìm một phần tử phản ví dụ là cách kiểm tra rõ ràng nhất.
+Khi làm việc với tập hợp, hãy luôn xác định miền đang xét và đọc đúng loại quan hệ. `∅` là một tập không có phần tử; `U` là miền của bài toán; `A⊆B` nói mọi phần tử của A thuộc B; còn `A⊊B` yêu cầu thêm một phần tử của B nằm ngoài A. Những phân biệt này giúp mô hình dữ liệu và lập luận toán học nhất quán.

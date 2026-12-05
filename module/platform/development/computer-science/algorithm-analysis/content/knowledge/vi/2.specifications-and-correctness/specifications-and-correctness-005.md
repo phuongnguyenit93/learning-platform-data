@@ -1,322 +1,467 @@
 # Hàm biến thiên và chứng minh vòng lặp dừng
 
-Một vòng lặp có thể thực hiện đúng các bước xử lý nhưng vẫn không kết thúc. Chẳng hạn, nếu biến điều khiển không thay đổi hoặc điều kiện lặp luôn đúng, chương trình có thể chạy mãi. Khi chứng minh một thuật toán đúng, ta vì vậy cần trả lời hai câu hỏi riêng: nếu thuật toán kết thúc thì kết quả có đúng không, và thuật toán có chắc chắn kết thúc với mọi đầu vào hợp lệ không?
+Một vòng lặp có thể thực hiện đúng thao tác ở mỗi lượt nhưng vẫn không bao giờ hoàn thành. Chẳng hạn, chương trình liên tục giảm một biến trong khi điều kiện lặp yêu cầu biến đó nhỏ hơn một giới hạn có thể chạy mãi. Vì vậy, chứng minh một thuật toán đúng cần có hai phần: chứng minh kết quả thỏa đặc tả khi thuật toán kết thúc và chứng minh thuật toán thực sự kết thúc trên mọi đầu vào hợp lệ.
 
-**Hàm biến thiên** (còn gọi là hàm giảm hoặc hàm xếp hạng, *loop variant* hay *ranking function*) là công cụ toán học để chứng minh câu hỏi thứ hai. Hàm này gán cho trạng thái hiện tại của vòng lặp một giá trị thuộc một tập có thứ tự tốt, thường là số nguyên không âm. Ta chứng minh rằng mỗi lần lặp làm giá trị đó giảm nghiêm ngặt. Vì không thể giảm mãi trong tập số nguyên không âm, vòng lặp phải dừng sau hữu hạn bước.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ta phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng các công cụ toán học và thực nghiệm. Bất biến vòng lặp giúp lập luận về tính đúng; **hàm biến thiên** giúp lập luận về tính kết thúc. Hai công cụ thường được dùng cùng nhau để chứng minh tính đúng toàn phần của một vòng lặp.
 
-## 1. Phân biệt tính đúng đắn và tính dừng
+Sau bài học này, bạn có thể:
 
-Xét vòng lặp:
+- Giải thích vì sao việc biến điều kiện lặp cuối cùng trở thành sai cần được chứng minh.
+- Xây dựng hàm biến thiên có giá trị trong một tập hợp có thứ tự tốt.
+- Chứng minh hàm biến thiên giảm nghiêm ngặt sau mỗi lượt lặp và không thể giảm vô hạn.
+- Dùng hàm biến thiên để chứng minh các vòng lặp đếm, tìm kiếm, thuật toán Euclid và vòng lặp lồng nhau kết thúc.
+- Nhận biết các lập luận kết thúc sai do bỏ sót nhánh, dùng đại lượng không bị chặn dưới hoặc bỏ qua khả năng thân vòng lặp không kết thúc.
+- Phân biệt chứng minh kết thúc với phân tích số lượt lặp và độ phức tạp thời gian.
 
-~~~python
-while condition:
-    update_state()
-~~~
+## 1. Vì sao phải chứng minh vòng lặp dừng?
 
-Mỗi lần kiểm tra, chương trình đánh giá điều kiện. Nếu điều kiện đúng, thân vòng lặp được thực hiện rồi điều kiện được kiểm tra lại. Vòng lặp dừng khi điều kiện sai hoặc khi chương trình chủ động thoát bằng một lệnh như break hay return.
+Một vòng lặp thường có dạng:
 
-Có ba tình huống cần phân biệt:
+    while condition(state):
+        body(state)
 
-- Thân vòng lặp không làm điều kiện trở thành sai, nên vòng lặp có thể tiếp tục vô hạn.
-- Thân vòng lặp có thể làm giảm một đại lượng nào đó, nhưng đại lượng ấy không bị chặn dưới trong miền giá trị đang xét.
-- Thân vòng lặp kết thúc và trạng thái tiến gần đến điều kiện dừng theo một thước đo được kiểm soát; khi đó có thể chứng minh vòng lặp dừng.
+Trong đó state là trạng thái của chương trình tại thời điểm kiểm tra điều kiện. Nếu điều kiện sai ngay từ đầu, thân vòng lặp không chạy và vòng lặp kết thúc sau 0 lượt. Nếu điều kiện đúng, thân vòng lặp được thực hiện rồi chương trình quay lại kiểm tra điều kiện.
 
-Một **bất biến vòng lặp** (*loop invariant*) là mệnh đề phải đúng trước lần lặp đầu tiên và vẫn đúng sau mỗi lần thực hiện thân vòng lặp. Bất biến giúp lập luận về trạng thái và tính đúng của kết quả. Tuy nhiên, bất biến không tự chứng minh vòng lặp dừng. Ví dụ, mệnh đề **x >= 0** có thể luôn đúng trong vòng lặp **while x >= 0: pass**, nhưng nó không cho biết chương trình sẽ thoát.
+Để chứng minh vòng lặp kết thúc, ta phải loại trừ khả năng quá trình này lặp lại vô hạn. Việc một biến thay đổi sau mỗi lượt chưa đủ. Biến có thể tăng mãi, giảm mãi, dao động giữa hai giá trị hoặc thay đổi theo cách không làm vòng lặp tiến gần trạng thái dừng.
 
-Hàm biến thiên giải quyết phần còn thiếu: nó đo tiến triển đến lúc kết thúc. Hai công cụ thường được dùng cùng nhau:
+Ví dụ:
 
-| Công cụ | Câu hỏi chính | Điều cần chứng minh |
-|---|---|---|
-| Bất biến vòng lặp | Trạng thái có giữ được các tính chất cần thiết không? | Mệnh đề đúng ban đầu và được bảo toàn qua mỗi lần lặp |
-| Hàm biến thiên | Vì sao vòng lặp không thể tiếp tục mãi? | Giá trị thuộc một miền có thứ tự tốt và giảm nghiêm ngặt qua mỗi lần lặp tiếp diễn |
+    i = 0
+    while i < n:
+        i = i - 1
 
-Để chứng minh **tính đúng toàn phần** (*total correctness*), ta thường kết hợp chứng minh tính đúng từng phần với chứng minh tính dừng. Tính đúng từng phần cho biết nếu chương trình kết thúc thì kết quả thỏa mãn đặc tả; tính dừng bảo đảm chương trình thực sự kết thúc với mọi đầu vào thỏa tiền điều kiện.
+Nếu n lớn hơn 0, điều kiện ban đầu đúng. Sau mỗi lượt, i giảm nên i vẫn nhỏ hơn n. Vòng lặp không kết thúc. Nhận xét “i luôn thay đổi” không giúp chứng minh kết thúc; ta cần một đại lượng có hướng tiến triển được kiểm soát.
 
-## 2. Nguyên lý của hàm biến thiên
+### 1.1. Kết thúc khác với kết quả đúng
 
-Gọi \(s\) là trạng thái của chương trình tại một lần kiểm tra điều kiện lặp, và \(V(s)\) là hàm biến thiên. Với vòng lặp **while B**, một lập luận dừng điển hình cần các điều kiện sau:
+Xét hai thuộc tính:
 
-1. **Miền giá trị có thứ tự tốt:** \(V(s)\) thuộc một tập không có chuỗi giảm nghiêm ngặt vô hạn. Tập số nguyên không âm \(\mathbb{N}_0 = \{0,1,2,\ldots\}\) là lựa chọn phổ biến.
-2. **Giá trị hợp lệ khi vòng lặp tiếp tục:** tại mọi trạng thái có thể đi đến đầu vòng lặp và thỏa điều kiện \(B\), giá trị \(V(s)\) nằm trong miền đã chọn.
-3. **Có tiến triển:** nếu thân vòng lặp được thực hiện và chương trình quay lại kiểm tra điều kiện, giá trị mới nhỏ hơn giá trị trước đó:
-   \[
-   V(s_{\text{mới}}) < V(s_{\text{cũ}})
-   \]
-4. **Mỗi lần thực hiện thân vòng lặp tự kết thúc:** nếu thân vòng lặp hoặc một hàm được gọi bên trong nó có thể chạy vô hạn, chỉ chứng minh giá trị biến thiên giảm ở các điểm đầu vòng lặp là chưa đủ.
+- **Tính kết thúc:** thuật toán hoàn thành sau hữu hạn bước.
+- **Tính đúng từng phần:** nếu thuật toán kết thúc trên đầu vào thỏa điều kiện trước, kết quả khi kết thúc thỏa điều kiện sau.
 
-Với \(V\) thuộc \(\mathbb{N}_0\), mỗi lần giảm nghiêm ngặt phải giảm ít nhất một đơn vị. Không thể có chuỗi vô hạn:
+Một thuật toán có thể có tính đúng từng phần nhưng không kết thúc. Chẳng hạn, một vòng lặp không bao giờ trả về kết quả không tạo ra đầu ra sai, nhưng cũng không hoàn thành nhiệm vụ.
 
-\[
-V_0 > V_1 > V_2 > \cdots \geq 0
-\]
+**Tính đúng toàn phần** kết hợp hai thuộc tính: thuật toán kết thúc trên mọi đầu vào hợp lệ và kết quả trả về thỏa đặc tả. Khi chứng minh một chương trình có vòng lặp, ta thường cần chứng minh cả bất biến vòng lặp lẫn hàm biến thiên.
 
-Do đó, không thể có vô hạn lần quay lại đầu vòng lặp. Vòng lặp phải kết thúc.
+### 1.2. Điều kiện trước và miền đầu vào
 
-Điều quan trọng là **giảm nghiêm ngặt**. Nếu giá trị chỉ không tăng, chẳng hạn \(V_{\text{mới}} \leq V_{\text{cũ}}\), nó có thể giữ nguyên mãi. Nếu giá trị giảm nhưng miền không có thứ tự tốt, ta cũng chưa thể kết luận vòng lặp dừng.
+Một chứng minh kết thúc luôn gắn với điều kiện trước. Ví dụ, vòng lặp đếm từ 0 đến n có thể kết thúc khi n là số nguyên hữu hạn, nhưng một chương trình cài đặt bằng kiểu số nguyên hữu hạn còn phải xử lý giới hạn biểu diễn và tràn số.
 
-Trong một chứng minh thực tế, ta thường nêu rõ bất biến \(I\), điều kiện lặp \(B\), hàm \(V\) và miền giá trị của nó. Sau đó chứng minh \(I\) được bảo toàn, \(I \land B\) bảo đảm \(V\) hợp lệ, và mỗi lần lặp tiếp diễn làm \(V\) giảm.
+Hãy ghi rõ:
 
-## 3. Ví dụ cơ bản: đếm ngược về không
+- Kiểu và miền giá trị của biến điều khiển.
+- Điều kiện ban đầu.
+- Điều kiện lặp.
+- Những cập nhật có thể xảy ra trong mỗi lượt.
+- Những giả định về dữ liệu hoặc môi trường mà vòng lặp phụ thuộc.
 
-Xét chương trình:
+Nếu đầu vào nằm ngoài miền đã công bố, kết luận kết thúc có thể không còn đúng.
 
-~~~python
-def count_down(n):
-    while n > 0:
-        print(n)
-        n -= 1
-~~~
+## 2. Hàm biến thiên là gì?
 
-Giả sử tiền điều kiện là \(n \geq 0\). Chọn hàm biến thiên:
+**Hàm biến thiên** (*loop variant*, còn gọi là hàm xếp hạng trong một số tài liệu) là một hàm gán cho trạng thái vòng lặp một giá trị thuộc một tập hợp có thứ tự tốt. Ta chọn hàm sao cho mỗi lần vòng lặp tiếp tục, giá trị đó giảm nghiêm ngặt.
 
-\[
-V(n) = n
-\]
+Với các vòng lặp thông thường, tập giá trị hay dùng nhất là số tự nhiên:
 
-Ta kiểm tra các điều kiện:
+    V(state) thuộc {0, 1, 2, 3, ...}
 
-- Khi vòng lặp bắt đầu, \(n \geq 0\), nên \(V(n)\) là số nguyên không âm.
-- Điều kiện lặp là \(n > 0\).
-- Mỗi lần thân vòng lặp chạy, giá trị mới là \(n' = n - 1\).
-- Vì \(n > 0\), ta có \(n' < n\), đồng thời \(n' \geq 0\).
+Một hàm biến thiên hữu ích cần đáp ứng ba yêu cầu:
 
-Vậy \(V\) giảm ít nhất một đơn vị sau mỗi lần lặp và không thể giảm vô hạn trong \(\mathbb{N}_0\). Vòng lặp dừng khi \(n=0\).
+1. **Xác định được:** tại mỗi trạng thái có thể đến ở đầu một lượt lặp, ta tính được giá trị V.
+2. **Bị chặn dưới theo một thứ tự tốt:** giá trị không thể giảm mãi mà vẫn còn một giá trị hợp lệ. Với số tự nhiên, cận dưới thường là 0.
+3. **Giảm nghiêm ngặt khi vòng lặp tiếp tục:** nếu thân vòng lặp hoàn tất và chương trình quay lại kiểm tra điều kiện, giá trị mới phải nhỏ hơn giá trị trước đó.
 
-| Thời điểm | Giá trị \(n\) | Hàm biến thiên \(V(n)\) |
-|---|---:|---:|
-| Ban đầu | 4 | 4 |
-| Sau lần lặp 1 | 3 | 3 |
-| Sau lần lặp 2 | 2 | 2 |
-| Sau lần lặp 3 | 1 | 1 |
-| Sau lần lặp 4 | 0 | 0 |
+Nếu V là số tự nhiên và giảm ít nhất 1 sau mỗi lượt, vòng lặp không thể có vô hạn lượt. Sau không quá V ban đầu lượt giảm, không thể còn một lượt tiếp tục mà vẫn giữ V trong số tự nhiên.
 
-Trong ví dụ này, hàm biến thiên cũng cho một cận trên đơn giản: nếu giá trị ban đầu là \(n_0\), vòng lặp thực hiện đúng \(n_0\) lần. Nhưng không phải mọi hàm biến thiên đều trực tiếp cho cận thời gian chặt nhất; vai trò đầu tiên của nó là chứng minh tính dừng.
+### 2.1. Vì sao phải dùng một tập hợp có thứ tự tốt?
 
-## 4. Chọn hàm biến thiên từ cấu trúc vòng lặp
+Tập hợp có thứ tự tốt là tập hợp được sắp thứ tự sao cho mọi tập con không rỗng đều có phần tử nhỏ nhất. Tính chất quan trọng ở đây là không tồn tại một dãy vô hạn giảm nghiêm ngặt trong tập hợp đó.
 
-Ta thường tìm hàm biến thiên bằng cách nhìn vào điều kiện lặp và biến được cập nhật trong thân vòng lặp.
+Các số tự nhiên với thứ tự thông thường có tính chất này:
 
-**Đếm phần việc còn lại.** Nếu vòng lặp xử lý lần lượt \(n\) phần tử, có thể chọn số phần tử chưa xử lý. Ví dụ, với **i** bắt đầu từ 0 và tăng một đơn vị khi **i < n**, ta chọn \(V=n-i\). Khi điều kiện còn đúng, \(V>0\); sau mỗi lần lặp, \(V\) giảm một đơn vị.
+    8 > 7 > 6 > 5 > 4 > 3 > 2 > 1 > 0
 
-**Đo khoảng cách đến biên.** Nếu vòng lặp di chuyển một chỉ số đến một giới hạn, khoảng cách giữa chỉ số và giới hạn thường là ứng viên tốt. Cần chứng minh khoảng cách không âm khi vòng lặp tiếp tục và giảm sau cập nhật.
+Không thể tiếp tục tạo ra một dãy số tự nhiên giảm nghiêm ngặt vô hạn.
 
-**Đo kích thước miền tìm kiếm.** Trong tìm kiếm nhị phân, số vị trí còn có thể chứa đáp án giảm sau mỗi lần loại bỏ một nửa miền. Ta có thể dùng độ dài đoạn tìm kiếm làm hàm biến thiên.
+Ngược lại, chỉ yêu cầu một đại lượng giảm nhưng không chọn miền giá trị phù hợp có thể không đủ. Trong các số thực dương, ta có dãy:
 
-**Đếm số phần tử hoặc trạng thái chưa xử lý.** Trong thuật toán duyệt hoặc loại bỏ phần tử, số phần tử còn lại có thể giảm sau mỗi bước. Nếu mỗi bước thật sự loại bỏ ít nhất một phần tử và không thêm lại phần tử vào tập đang đếm, đây là một thước đo tự nhiên.
+    1 > 1/2 > 1/4 > 1/8 > 1/16 > ...
 
-**Kết hợp nhiều đại lượng.** Nếu một biến có thể tăng trở lại khi một biến khác giảm, một số đơn lẻ có thể không giảm ở mọi lần lặp. Khi đó có thể dùng bộ giá trị theo thứ tự từ điển, hoặc xây dựng một hàm số nguyên kết hợp các thành phần.
+Dãy này giảm nghiêm ngặt vô hạn mà không chạm 0. Vì vậy, chứng minh “mỗi lượt giá trị thực giảm” không tự nó chứng minh vòng lặp kết thúc. Ta cần miền giá trị có tính chất không có chuỗi giảm vô hạn, hoặc cần bổ sung một lập luận khác đủ mạnh.
 
-Không nên chọn một biến chỉ vì tên của nó gợi ý rằng nó đang tiến về đích. Hãy kiểm tra mọi nhánh của thân vòng lặp, các lệnh gán lại, điều kiện biên và miền đầu vào. Hàm biến thiên phải phản ánh toàn bộ hành vi có thể xảy ra.
+### 2.2. Mệnh đề kết thúc cơ bản
 
-## 5. Ví dụ: chứng minh tìm kiếm nhị phân dừng
+Xét một vòng lặp với các trạng thái tại đầu mỗi lượt. Giả sử:
 
-Giả sử mảng **values** đã được sắp xếp tăng dần. Tìm kiếm nhị phân duy trì đoạn còn có thể chứa phần tử cần tìm:
+- Hàm V được xác định trên mọi trạng thái đầu lượt có thể đạt tới.
+- V nhận giá trị trong tập số tự nhiên.
+- Mỗi lượt lặp mà thân vòng lặp hoàn tất và quay lại đầu vòng lặp đều làm V giảm nghiêm ngặt.
+- Mỗi lần thực hiện thân vòng lặp đều tự hoàn thành sau hữu hạn bước.
 
-~~~python
-def binary_search(values, target):
+Khi đó vòng lặp kết thúc.
+
+**Lập luận:** Giả sử ngược lại vòng lặp chạy vô hạn. Khi đó ta có một trạng thái đầu lượt cho mỗi lượt, và các giá trị V tạo thành một dãy số tự nhiên giảm nghiêm ngặt vô hạn. Nhưng không tồn tại dãy như vậy trong số tự nhiên. Đây là mâu thuẫn, nên vòng lặp phải kết thúc.
+
+Điều kiện về thời gian hoàn thành của thân vòng lặp rất quan trọng. Hàm biến thiên chỉ kiểm soát việc chuyển từ đầu lượt này sang đầu lượt tiếp theo. Nếu bản thân một lượt bị treo trong một lời gọi hàm hoặc một vòng lặp con không kết thúc, chương trình vẫn có thể không hoàn thành.
+
+### 2.3. Cách chọn hàm biến thiên
+
+Hãy chọn đại lượng đo phần công việc còn lại, thay vì chỉ chọn một biến đang thay đổi. Một số lựa chọn thường gặp:
+
+| Dạng bài toán | Hàm biến thiên có thể dùng |
+|---|---|
+| Đếm đến một giới hạn n | Số bước còn lại, chẳng hạn n - i |
+| Thu hẹp một đoạn tìm kiếm | Độ dài đoạn, chẳng hạn right - left |
+| Chia đôi kích thước bài toán | Kích thước hiện tại n |
+| Thuật toán Euclid | Số dư hoặc số chia hiện tại |
+| Duyệt một tập hữu hạn | Số phần tử chưa xử lý |
+| Vòng lặp có nhiều giai đoạn | Bộ các số tự nhiên theo thứ tự từ điển |
+
+Không có quy tắc bắt buộc rằng hàm biến thiên phải là biến điều khiển của vòng lặp. Nó có thể là biểu thức kết hợp nhiều biến, độ dài một đoạn, số phần tử còn lại hoặc một đại lượng toán học khác.
+
+## 3. Quy trình chứng minh vòng lặp kết thúc
+
+Một chứng minh rõ ràng có thể được xây dựng theo các bước sau.
+
+### Bước 1: Xác định điểm kiểm tra vòng lặp
+
+Xác định trạng thái tại thời điểm điều kiện lặp được kiểm tra. Hàm biến thiên phải được tính nhất quán tại các điểm này. Nếu chương trình có lệnh continue, điểm quay lại điều kiện vẫn là cuối lượt đối với chứng minh.
+
+### Bước 2: Chọn đại lượng đo tiến độ
+
+Hãy hỏi: nếu vòng lặp chạy thêm một lượt, phần công việc còn lại giảm đi theo cách nào? Ví dụ, một đoạn tìm kiếm ngắn hơn, một bộ đếm tiến gần giới hạn, hoặc một tập các phần tử chưa xử lý nhỏ đi.
+
+### Bước 3: Chứng minh miền giá trị và cận dưới
+
+Nêu rõ V thuộc tập nào. Nếu dùng số tự nhiên, chứng minh V luôn là số nguyên không âm tại mọi trạng thái đầu lượt có thể đạt tới.
+
+Không chỉ kiểm tra giá trị ban đầu. Cần chứng minh cập nhật của mọi nhánh không làm V trở thành số âm hoặc ra khỏi miền đã chọn.
+
+### Bước 4: Chứng minh giảm nghiêm ngặt trên mọi nhánh tiếp tục
+
+Phân tích từng nhánh có thể quay lại đầu vòng lặp. Với mỗi nhánh, chứng minh:
+
+    V(state_after) < V(state_before)
+
+Nếu một nhánh có thể lặp lại mà V không giảm, chứng minh chưa hoàn chỉnh. Một nhánh thoát bằng break, return hoặc kết thúc chương trình không cần quay lại đầu vòng lặp; tuy nhiên, bản thân đường thực thi đó cũng phải hoàn thành sau hữu hạn bước.
+
+### Bước 5: Xác nhận thân vòng lặp tự kết thúc
+
+Nếu thân vòng lặp gọi một thủ tục khác hoặc chứa vòng lặp lồng nhau, cần chứng minh các phần đó cũng kết thúc. Không thể suy ra thân vòng lặp hoàn thành chỉ từ việc hàm biến thiên của vòng lặp bên ngoài giảm.
+
+### Bước 6: Kết luận bằng tính thứ tự tốt
+
+Khi V là số tự nhiên và giảm nghiêm ngặt sau mỗi lượt tiếp tục, không thể có vô hạn lượt. Do đó vòng lặp kết thúc.
+
+### Bước 7: Tách riêng chứng minh tính đúng
+
+Sau khi chứng minh kết thúc, dùng bất biến vòng lặp hoặc lập luận khác để chứng minh kết quả thỏa đặc tả. Hàm biến thiên chứng minh chương trình dừng; nó không tự chứng minh chương trình trả kết quả đúng.
+
+## 4. Ví dụ 1: Vòng lặp đếm đến giới hạn
+
+Xét thuật toán:
+
+    i = 0
+    while i < n:
+        process(i)
+        i = i + 1
+
+Giả sử n là số nguyên không âm hữu hạn, process(i) kết thúc sau hữu hạn bước với mọi i hợp lệ và không làm thay đổi các biến điều khiển i, n.
+
+Chọn hàm biến thiên:
+
+    V(i) = n - i
+
+**Miền giá trị:** Khi điều kiện vòng lặp đúng, i < n nên n - i là số nguyên dương. Vì vậy V thuộc tập số tự nhiên.
+
+**Mức giảm:** Sau mỗi lượt, i mới bằng i cũ + 1:
+
+    V(i mới) = n - (i + 1)
+             = n - i - 1
+             = V(i cũ) - 1
+
+V giảm đúng 1 sau mỗi lượt. V ban đầu bằng n và không âm khi điều kiện lặp đúng. Do đó vòng lặp có tối đa n lượt và kết thúc.
+
+Nếu n bằng 0, điều kiện i < n sai ngay từ đầu. Vòng lặp kết thúc với 0 lượt; không cần thực hiện bước giảm nào.
+
+**Điểm cần phân biệt:** Chứng minh trên cho biết vòng lặp kết thúc. Để chứng minh thuật toán xử lý đúng các chỉ số, ta còn cần lập luận rằng mỗi giá trị i trong khoảng từ 0 đến n - 1 được xử lý đúng một lần và không có giá trị ngoài khoảng đó được xử lý.
+
+## 5. Ví dụ 2: Tìm kiếm nhị phân trên một đoạn thu hẹp
+
+Xét phiên bản tìm vị trí đầu tiên có giá trị lớn hơn hoặc bằng x trong mảng A đã sắp xếp không giảm. Dùng đoạn nửa kín [lo, hi):
+
     lo = 0
-    hi = len(values) - 1
+    hi = n
 
-    while lo <= hi:
+    while lo < hi:
         mid = lo + (hi - lo) // 2
-
-        if values[mid] == target:
-            return mid
-        elif values[mid] < target:
+        if A[mid] < x:
             lo = mid + 1
         else:
-            hi = mid - 1
+            hi = mid
 
-    return -1
-~~~
+Khi vòng lặp dừng, lo bằng hi. Nếu cần tìm x, ta kiểm tra thêm phần tử ở vị trí lo khi chỉ số này còn nằm trong mảng.
 
-Ta chọn độ dài đoạn tìm kiếm làm hàm biến thiên:
+Chọn hàm biến thiên:
 
-\[
-V(lo,hi) = \max(0, hi-lo+1)
-\]
+    V(lo, hi) = hi - lo
 
-Khi điều kiện **lo <= hi** đúng, đoạn tìm kiếm có ít nhất một phần tử, nên:
+**Miền giá trị:** Ban đầu 0 ≤ lo ≤ hi ≤ n. Hai cập nhật đều giữ quan hệ này, nên V luôn là số nguyên không âm.
 
-\[
-V = hi-lo+1 \geq 1
-\]
+**Mức giảm:** Khi điều kiện lo < hi đúng, độ dài đoạn ít nhất là 1. Ta có:
 
-Nếu phần tử giữa nhỏ hơn mục tiêu, ta đặt **lo = mid + 1**, loại bỏ nửa trái kể cả vị trí **mid**. Vì **mid >= lo** cũ, đoạn mới ngắn hơn đoạn cũ. Nếu phần tử giữa lớn hơn mục tiêu, ta đặt **hi = mid - 1**, loại bỏ nửa phải kể cả vị trí **mid**; đoạn mới cũng ngắn hơn. Nếu tìm thấy mục tiêu, hàm trả về ngay và vòng lặp kết thúc.
+    mid = lo + floor((hi - lo) / 2)
 
-Sau mỗi cập nhật, nếu đoạn mới còn không rỗng thì độ dài của nó là số nguyên dương nhỏ hơn độ dài cũ. Nếu đoạn rỗng, **lo > hi** và điều kiện lặp sai. Vì độ dài đoạn không thể giảm mãi qua các số nguyên không âm, vòng lặp phải dừng.
+Do đó lo ≤ mid < hi.
 
-Trong chứng minh tính đúng, ta còn cần bất biến: nếu mục tiêu có trong mảng thì nó vẫn nằm trong đoạn từ **lo** đến **hi** ở đầu mỗi lần lặp. Hàm biến thiên chứng minh đoạn tìm kiếm không thể bị thu nhỏ vô hạn; bất biến giải thích vì sao việc loại bỏ một nửa đoạn không làm mất đáp án. Hai lập luận đảm nhiệm hai vai trò khác nhau.
+Có hai trường hợp:
 
-## 6. Ví dụ: thuật toán Euclid tìm ước chung lớn nhất
+- Nếu A[mid] < x, cập nhật lo = mid + 1. Độ dài mới là hi - (mid + 1), nhỏ hơn hi - lo vì mid ≥ lo.
+- Nếu A[mid] ≥ x, cập nhật hi = mid. Độ dài mới là mid - lo, nhỏ hơn hi - lo vì mid < hi.
 
-Thuật toán Euclid lặp phép chia có dư:
+Trong cả hai trường hợp, V giảm nghiêm ngặt và vẫn không âm. Vòng lặp kết thúc.
 
-~~~python
-def gcd(a, b):
+Ở đây, hàm biến thiên là độ dài vùng tìm kiếm, không phải giá trị của A[mid]. Giá trị phần tử có thể tăng hoặc giảm tùy dữ liệu; điều ta cần chứng minh là vùng tìm kiếm luôn nhỏ đi.
+
+**Tính đúng cần chứng minh riêng:** Với mảng đã sắp xếp, có thể dùng bất biến: mọi chỉ số i < lo đều có A[i] < x, và mọi chỉ số i ≥ hi đều có A[i] ≥ x. Hai cập nhật duy trì bất biến này. Khi lo = hi, ta xác định được vị trí đầu tiên có thể chứa giá trị lớn hơn hoặc bằng x; nếu lo < n và A[lo] = x thì đó là vị trí xuất hiện đầu tiên, nếu không thì x không có trong mảng. Hàm biến thiên không chứng minh bất biến này; nó chỉ bảo đảm vòng lặp không chạy mãi.
+
+## 6. Ví dụ 3: Thuật toán Euclid tìm ước chung lớn nhất
+
+Thuật toán Euclid dùng phép chia có dư:
+
     while b != 0:
-        a, b = b, a % b
-    return a
-~~~
+        r = a % b
+        a = b
+        b = r
 
-Giả sử \(a \geq 0\) và \(b \geq 0\). Chọn:
+Giả sử a và b là số nguyên không âm, và phép chia có dư được xác định với b dương. Nếu b bằng 0 ngay từ đầu, vòng lặp không chạy.
 
-\[
-V(a,b) = b
-\]
+Khi điều kiện b khác 0 đúng, b là số nguyên dương. Chọn hàm biến thiên:
 
-Khi điều kiện lặp đúng, \(b>0\), do đó \(V\) là số nguyên dương. Theo phép chia có dư, tồn tại \(q,r\) sao cho:
+    V(a, b) = b
 
-\[
-a = qb + r,\qquad 0 \leq r < b
-\]
+Theo tính chất phép chia có dư:
 
-Sau cập nhật, giá trị mới của biến **b** là \(r=a\bmod b\). Vì \(0\leq r<b\), hàm biến thiên giảm nghiêm ngặt. Nếu \(r=0\), điều kiện lặp sai và thuật toán kết thúc; nếu \(r>0\), vòng lặp tiếp tục với một giá trị nhỏ hơn.
+    0 <= a % b < b
 
-Vì \(b\) là số nguyên không âm và giảm qua mỗi lần lặp tiếp diễn, thuật toán dừng.
+Sau một lượt, giá trị b mới là r = a % b. Vì vậy:
 
-Để chứng minh kết quả trả về là ước chung lớn nhất, ta dùng một bất biến khác:
+    V(a mới, b mới) = r < b = V(a cũ, b cũ)
 
-\[
-\gcd(a,b) = \gcd(a_{\text{ban đầu}},b_{\text{ban đầu}})
-\]
+V là số nguyên không âm và giảm nghiêm ngặt ở mỗi lượt. Vòng lặp phải kết thúc khi b bằng 0.
 
-Phép biến đổi \((a,b)\mapsto(b,a\bmod b)\) bảo toàn ước chung lớn nhất. Khi vòng lặp dừng, \(b=0\), và \(\gcd(a,0)=a\) với \(a\geq0\). Như vậy, hàm biến thiên chứng minh thuật toán kết thúc, còn bất biến chứng minh kết quả cuối cùng đúng.
+Lưu ý rằng giá trị a mới có thể lớn hơn hoặc nhỏ hơn a cũ; điều đó không ảnh hưởng đến chứng minh. Ta chỉ cần một đại lượng đủ để chứng minh tiến trình không thể kéo dài vô hạn.
 
-## 7. Khi một biến có thể tăng: thứ tự từ điển
+Chứng minh này chỉ thiết lập tính kết thúc. Để chứng minh thuật toán trả về ước chung lớn nhất, cần thêm tính chất gcd(a, b) = gcd(b, a mod b), tức mỗi bước giữ nguyên ước chung lớn nhất. Kết hợp bất biến đó với điều kiện dừng b = 0 mới cho kết quả cần thiết.
 
-Một hàm biến thiên đơn giản có thể không phù hợp nếu một phần của trạng thái tăng lên trong một số nhánh. Ví dụ:
+## 7. Vòng lặp lồng nhau và hàm biến thiên nhiều thành phần
 
-~~~python
-def process(x, y, M):
-    while x > 0:
-        if y > 0:
-            y -= 1
+Với vòng lặp lồng nhau, một lượt của vòng ngoài có thể thực hiện nhiều lượt của vòng trong. Ta cần chứng minh vòng trong kết thúc trước, rồi chứng minh vòng ngoài tiến triển.
+
+Xét:
+
+    i = 0
+    while i < n:
+        j = 0
+        while j < m:
+            process(i, j)
+            j = j + 1
+        i = i + 1
+
+Giả sử n, m là số nguyên không âm hữu hạn và mỗi lần gọi process(i, j) kết thúc.
+
+**Vòng trong:** Khi i cố định, chọn:
+
+    V_inner(j) = m - j
+
+Nếu j < m, V_inner là số nguyên dương. Mỗi lượt tăng j lên 1 nên V_inner giảm đúng 1. Vòng trong kết thúc sau tối đa m lượt.
+
+**Vòng ngoài:** Sau khi vòng trong kết thúc, lệnh i = i + 1 được thực hiện. Chọn:
+
+    V_outer(i) = n - i
+
+Khi điều kiện i < n đúng, V_outer là số nguyên dương. Sau một lượt ngoài hoàn chỉnh, i tăng 1 nên V_outer giảm 1. Vì vòng trong đã được chứng minh kết thúc, mỗi lượt ngoài hoàn chỉnh cũng kết thúc. Vòng ngoài do đó kết thúc.
+
+Nếu n và m đều dương, tổng số lần gọi process là n nhân m, nên số lượt thân trong là O(nm). Hàm biến thiên giúp chứng minh kết thúc; việc đếm số lần gọi giúp phân tích thời gian.
+
+### 7.1. Khi một biến được đặt lại
+
+Có những vòng lặp mà một biến giảm trong một giai đoạn rồi được đặt lại ở giai đoạn kế tiếp. Khi đó, chỉ nhìn biến thứ hai sẽ thấy nó tăng trở lại và không còn là hàm biến thiên cho toàn bộ tiến trình.
+
+Ta có thể dùng một bộ gồm nhiều thành phần, sắp theo thứ tự từ điển. Ví dụ, xét trạng thái hai số nguyên không âm i, j:
+
+    while i > 0 or j > 0:
+        if j > 0:
+            j = j - 1
         else:
-            x -= 1
-            y = M
-~~~
+            i = i - 1
+            j = M
 
-Giả sử ban đầu \(x\geq0\), \(0\leq y\leq M\), và \(M\) là số nguyên không âm cố định. Biến **y** giảm cho đến 0, sau đó được đặt lại thành **M**. Vì vậy, chỉ dùng **y** làm hàm biến thiên sẽ không đúng: nó tăng trở lại sau khi **x** giảm.
+Giả sử M là hằng số nguyên không âm. Chọn bộ biến thiên:
 
-Ta dùng cặp:
+    V(i, j) = (i, j)
 
-\[
-V(x,y) = (x,y)
-\]
+So sánh hai bộ theo thứ tự từ điển: bộ thứ nhất nhỏ hơn nếu thành phần đầu nhỏ hơn; nếu thành phần đầu bằng nhau thì so sánh thành phần thứ hai.
 
-và so sánh theo **thứ tự từ điển**. Theo thứ tự này, cặp mới nhỏ hơn cặp cũ nếu:
+- Nếu j > 0, i giữ nguyên và j giảm 1. Bộ biến thiên giảm.
+- Nếu j = 0, điều kiện vòng lặp cho biết i > 0. Lệnh làm i giảm 1; j có thể tăng lên M, nhưng thành phần đầu đã giảm nên bộ mới nhỏ hơn theo thứ tự từ điển.
 
-- Thành phần thứ nhất giảm; hoặc
-- Thành phần thứ nhất giữ nguyên và thành phần thứ hai giảm.
+Cả hai thành phần đều thuộc số tự nhiên. Thứ tự từ điển trên một bộ hữu hạn các số tự nhiên là thứ tự tốt, nên không thể có chuỗi bộ giảm nghiêm ngặt vô hạn. Vòng lặp kết thúc.
 
-Khi **y > 0**, chương trình giữ nguyên **x** và giảm **y**, nên cặp giảm. Khi **y == 0**, chương trình giảm **x** một đơn vị rồi đặt **y = M**; dù thành phần thứ hai tăng, thành phần thứ nhất đã giảm nên cặp vẫn nhỏ hơn theo thứ tự từ điển.
+Cách làm này hữu ích khi thuật toán có nhiều giai đoạn hoặc bộ đếm trong được khởi tạo lại. Thành phần ưu tiên cao hơn phải giảm khi chuyển sang giai đoạn sau; các thành phần phía sau được phép tăng khi thành phần ưu tiên cao hơn giảm.
 
-Cả hai thành phần luôn là số nguyên không âm. Thứ tự từ điển trên các cặp số nguyên không âm không có chuỗi giảm nghiêm ngặt vô hạn: **x** chỉ có thể giảm hữu hạn lần, và trong mỗi giai đoạn **x** giữ nguyên, **y** cũng chỉ có thể giảm hữu hạn lần. Vì vậy vòng lặp dừng.
+## 8. Duyệt một cấu trúc hữu hạn
 
-Cách lập luận này hữu ích cho vòng lặp lồng nhau, thuật toán xử lý nhiều giai đoạn hoặc chương trình có một biến được đặt lại sau khi hoàn thành một phần công việc. Với nhiều thành phần, ta có thể dùng bộ \(k\) giá trị và so sánh từ trái sang phải theo cùng nguyên tắc.
+Một số vòng lặp không có biến đếm rõ ràng. Ta vẫn có thể chứng minh kết thúc bằng cách đo số đối tượng chưa xử lý.
 
-## 8. Vì sao miền giá trị phải có thứ tự tốt?
+Giả sử một thuật toán xử lý mỗi đỉnh trong tập đỉnh có thể đi tới từ đỉnh bắt đầu, và mỗi đỉnh chỉ được đưa vào hàng đợi một lần. Đặt:
 
-Điều kiện “giảm” tự nó chưa đủ. Ta cần một miền không cho phép giảm vô hạn.
+    V = số đỉnh có thể đi tới nhưng chưa được xử lý
 
-Chẳng hạn, dãy số thực dương:
+Tập đỉnh là hữu hạn. Mỗi lượt lấy một đỉnh mới ra xử lý, nên số đỉnh chưa xử lý giảm ít nhất 1. Việc thêm các đỉnh lân cận mới vào hàng đợi không làm tăng số đỉnh chưa xử lý trong toàn bộ tập đỉnh có thể đi tới; nó chỉ thay đổi thứ tự xử lý. Vì vậy, sau hữu hạn lượt, không còn đỉnh nào cần xử lý và hàng đợi rỗng.
 
-\[
-1,\ \frac12,\ \frac14,\ \frac18,\ \ldots
-\]
+Trong một cài đặt duyệt đồ thị, cần bảo đảm mỗi đỉnh chỉ được đưa vào hàng đợi một lần, thường bằng cách đánh dấu đã thăm ngay khi đưa vào hàng đợi. Nếu có thể đưa một đỉnh vào hàng đợi vô hạn lần hoặc dữ liệu có vô hạn đỉnh, lập luận trên không còn áp dụng trực tiếp.
 
-giảm nghiêm ngặt mãi mà vẫn luôn lớn hơn 0. Vì vậy, nếu một vòng lặp chỉ làm giảm một biến thực dương bằng cách chia đôi, lập luận “biến luôn dương và luôn giảm” chưa chứng minh được vòng lặp dừng.
+Ví dụ này cho thấy hàm biến thiên không nhất thiết phải là một biến số trong mã nguồn. Nó có thể là kích thước của một tập hợp được định nghĩa từ trạng thái thuật toán.
 
-Ngược lại, không tồn tại dãy số nguyên không âm giảm nghiêm ngặt vô hạn. Nếu bắt đầu từ \(k\), sau nhiều nhất \(k\) lần giảm ít nhất một đơn vị, giá trị không thể tiếp tục giảm mà vẫn không âm.
+## 9. Các lỗi thường gặp khi chứng minh kết thúc
 
-Các miền thường dùng trong chứng minh dừng gồm:
+### 9.1. Chỉ nói một biến thay đổi
 
-- Số nguyên không âm \(\mathbb{N}_0\).
-- Tập hữu hạn với một thứ tự phù hợp.
-- Bộ hữu hạn các số nguyên không âm được so sánh theo thứ tự từ điển.
-- Các cấu trúc toán học có thứ tự tốt khác, khi bài toán cần mô hình phức tạp hơn.
+Một biến có thể thay đổi nhưng không tiến gần điều kiện dừng. Nó có thể tăng không giới hạn hoặc dao động. Cần chứng minh một đại lượng cụ thể giảm nghiêm ngặt trong một miền giá trị phù hợp.
 
-Trong các bài toán lập trình cơ bản, số nguyên không âm và cặp số nguyên không âm thường đã đủ.
+### 9.2. Không chứng minh cận dưới
 
-## 9. Những lỗi thường gặp khi chứng minh tính dừng
+Nếu V giảm nhưng không có cận dưới, ta chưa loại trừ được chuỗi giảm vô hạn. Chẳng hạn, các số nguyên âm có thể giảm mãi. Hãy chứng minh V luôn thuộc số tự nhiên hoặc một tập hợp có thứ tự tốt khác.
 
-**Chỉ chứng minh biến không tăng.** Nếu biến giữ nguyên ở một nhánh, vòng lặp vẫn có thể chạy mãi. Cần chứng minh giảm nghiêm ngặt ở mỗi lần lặp tiếp diễn.
+### 9.3. Chỉ kiểm tra một nhánh
 
-**Không nêu miền giá trị.** Một đại lượng giảm trong số thực dương vẫn có thể tạo chuỗi vô hạn. Hãy nêu rõ hàm nhận giá trị trong \(\mathbb{N}_0\), tập hữu hạn hoặc một miền có thứ tự tốt khác.
+Nếu thân vòng lặp có nhiều nhánh, phải kiểm tra tất cả nhánh có thể quay lại đầu vòng lặp. Một nhánh không làm V giảm có thể tạo ra chuỗi thực thi vô hạn dù các nhánh khác luôn tiến triển.
 
-**Không chứng minh giá trị bị chặn dưới.** Nếu biến có thể trở thành số âm mà vòng lặp vẫn tiếp tục, việc giảm không đảm bảo dừng. Cần dùng tiền điều kiện và bất biến để chứng minh miền giá trị hợp lệ.
+### 9.4. Quên trường hợp biên
 
-**Bỏ sót một nhánh cập nhật.** Một nhánh có thể làm giảm biến, nhánh khác lại giữ nguyên hoặc tăng nó. Phải xét tất cả đường đi có thể xảy ra trong thân vòng lặp.
+Cần xét điều kiện lặp sai ngay từ đầu, giá trị nhỏ nhất của biến và trường hợp chỉ còn một đơn vị công việc. Với tìm kiếm nhị phân, đoạn có độ dài 1 là trường hợp dễ làm sai công thức giữa và gây lặp lại cùng trạng thái.
 
-**Quên trường hợp biên.** Với **n = 0**, đoạn tìm kiếm rỗng hoặc biến đã ở giới hạn, điều kiện lặp có thể sai ngay từ đầu. Cần kiểm tra cả trường hợp vòng lặp không chạy lần nào.
+### 9.5. Bỏ qua vòng lặp con hoặc lời gọi hàm
 
-**Nhầm hàm biến thiên với số lần lặp chính xác.** Hàm biến thiên thường chứng minh rằng số lần lặp hữu hạn. Muốn có cận thời gian chặt, ta còn phải phân tích mức giảm và quan hệ giữa giá trị ban đầu với số lần lặp.
+Nếu thân vòng lặp chứa một vòng lặp con không kết thúc, hàm biến thiên của vòng ngoài không thể chứng minh toàn bộ chương trình kết thúc. Hãy chứng minh từng phần lồng nhau hoặc dùng một bộ biến thiên phản ánh toàn bộ trạng thái điều khiển.
 
-**Không xét thân vòng lặp.** Nếu mỗi lần lặp gọi một hàm có thể không kết thúc, việc biến thiên giảm tại đầu vòng lặp không đủ chứng minh toàn bộ chương trình dừng. Cần chứng minh các thao tác trong thân vòng lặp cũng kết thúc.
+### 9.6. Dùng đại lượng thực giảm dần mà không có cận rời rạc
 
-## 10. Hàm biến thiên và phân tích độ phức tạp
+Một đại lượng dương giảm dần không nhất thiết chạm 0 sau hữu hạn bước. Dãy 1, 1/2, 1/4, ... là phản ví dụ. Nếu dùng số thực, cần chứng minh thêm một bước giảm tối thiểu cố định, một số bước hữu hạn hoặc một cấu trúc thứ tự tốt phù hợp.
 
-Hàm biến thiên có thể cung cấp cận trên cho số lần lặp, nhưng mục tiêu chứng minh dừng và mục tiêu phân tích thời gian không hoàn toàn giống nhau.
+### 9.7. Bỏ qua tràn số và ngữ nghĩa máy
 
-Nếu \(V\) là số nguyên không âm và mỗi lần lặp làm nó giảm ít nhất một đơn vị, số lần lặp không vượt quá giá trị ban đầu \(V_0\). Đây là một cận trên hợp lệ. Tuy nhiên, cận này có thể chưa chặt.
+Lập luận toán học có thể giả định số nguyên không giới hạn, trong khi chương trình chạy trên kiểu số nguyên có độ rộng cố định. Phép cộng có thể tràn, phép trừ có thể quay vòng hoặc gây lỗi tùy ngôn ngữ. Khi đó, giá trị trong chương trình không còn tuân theo phép tính toán học đã dùng trong chứng minh.
 
-Xét vòng lặp:
+Ví dụ, một bộ đếm giảm từ 0 trên kiểu số nguyên không dấu có thể quay về giá trị rất lớn thay vì trở thành số âm. Nếu vòng lặp dựa vào việc bộ đếm chạm 0, cần kiểm tra điều kiện trước khi giảm và chứng minh theo đúng ngữ nghĩa kiểu dữ liệu.
 
-~~~python
-while n > 0:
-    n //= 2
-~~~
+### 9.8. Nhầm kết thúc với hiệu quả
 
-Chọn \(V(n)=n\). Với \(n>0\), ta có:
+Hàm biến thiên giảm nghiêm ngặt chứng minh không có vô hạn lượt, nhưng chưa chắc cho một cận thời gian hữu ích. Một vòng lặp có thể giảm V từ một giá trị rất lớn từng đơn vị một; nó chắc chắn kết thúc nhưng vẫn có thể rất chậm.
 
-\[
-0 \leq \left\lfloor \frac n2 \right\rfloor < n
-\]
+## 10. Từ hàm biến thiên đến cận số lượt lặp
 
-Vì thế, hàm biến thiên giảm nghiêm ngặt và vòng lặp dừng. Cận đơn giản \(n_0\) lần lặp là đúng nhưng khá lỏng. Quan sát rằng mỗi lần chia đôi số nguyên dương làm giảm số bit biểu diễn đi khoảng một bit, ta suy ra số lần lặp là \(\Theta(\log n_0)\).
+Hàm biến thiên có thể cung cấp một cận trên số lượt lặp nếu ta biết mức giảm tối thiểu.
 
-Điều này cho thấy cùng một vòng lặp có thể được phân tích theo hai mức:
+Giả sử:
 
-- **Chứng minh dừng:** chỉ cần một hàm biến thiên phù hợp để loại trừ khả năng lặp vô hạn.
-- **Phân tích thời gian:** cần định lượng số lần lặp và chi phí mỗi lần lặp để tìm cận như \(O(n)\), \(O(\log n)\) hoặc một dạng khác.
+- V ban đầu bằng V₀, là số nguyên không âm.
+- Mỗi lượt làm V giảm ít nhất 1.
+- V không thể nhỏ hơn 0.
 
-Khi viết lời giải, nên tách hai kết luận: vì sao vòng lặp chắc chắn dừng, và nó cần bao nhiêu công việc theo kích thước đầu vào.
+Khi đó số lượt lặp không vượt quá V₀. Đây là cận trên đơn giản cho số lượt, chưa nhất thiết là cận chặt cho thời gian chạy.
 
-## 11. Quy trình lập chứng minh dừng
+Nếu mỗi lượt thực hiện nhiều thao tác, cần nhân số lượt với chi phí mỗi lượt hoặc phân tích chi phí từng lượt. Nếu chi phí mỗi lượt phụ thuộc dữ liệu, không thể mặc định mỗi lượt là O(1).
 
-Có thể dùng quy trình sau cho một vòng lặp mới:
+### 10.1. Ví dụ giảm một nửa
 
-1. Ghi rõ tiền điều kiện và miền đầu vào. Những giả định như \(n\geq0\), mảng hữu hạn hoặc mẫu số dương thường quyết định việc chọn hàm biến thiên.
-2. Xác định trạng thái tại đầu mỗi lần lặp và điều kiện tiếp tục.
-3. Tìm đại lượng phản ánh phần công việc còn lại, khoảng cách đến biên hoặc kích thước miền trạng thái.
-4. Chọn miền có thứ tự tốt cho đại lượng đó, thường là số nguyên không âm.
-5. Chứng minh giá trị hợp lệ ở mọi lần kiểm tra điều kiện mà vòng lặp còn tiếp tục.
-6. Xét từng nhánh của thân vòng lặp và chứng minh giá trị giảm nghiêm ngặt nếu chương trình quay lại đầu vòng lặp.
-7. Xác nhận thân vòng lặp và các lời gọi bên trong cũng kết thúc.
-8. Kết luận không thể có vô hạn lần lặp vì điều đó đòi hỏi một chuỗi giảm nghiêm ngặt vô hạn trong miền có thứ tự tốt.
+Xét:
 
-Một trình bày ngắn gọn nhưng đầy đủ thường có dạng: “Chọn \(V(s)=\ldots\). Theo bất biến \(I\) và điều kiện lặp \(B\), \(V(s)\) là số nguyên không âm. Với mỗi nhánh của thân vòng lặp, nếu vòng lặp tiếp tục thì \(V\) giảm nghiêm ngặt. Do \(\mathbb{N}_0\) không có chuỗi giảm nghiêm ngặt vô hạn và thân vòng lặp kết thúc, vòng lặp dừng.”
+    while n > 0:
+        n = n // 2
 
-## 12. Tự kiểm tra
+Với n là số nguyên không âm, chọn V(n) = n. Khi n > 0:
 
-**Câu 1.** Với vòng lặp **while i < n: i += 1**, giả sử ban đầu \(0\leq i\leq n\). Hãy chọn một hàm biến thiên và chứng minh nó giảm.
+    0 <= floor(n / 2) < n
 
-**Gợi ý:** Chọn \(V=n-i\). Khi điều kiện đúng, \(V>0\); sau mỗi lần lặp, \(V'=n-(i+1)=V-1\geq0\).
+V giảm nghiêm ngặt nên vòng lặp kết thúc. Nhưng cận V₀ = n chỉ cho biết số lượt không vượt quá n, chưa phản ánh chính xác tốc độ giảm.
 
-**Câu 2.** Vì sao câu “biến **x** luôn dương và giảm sau mỗi lần lặp” chưa đủ để chứng minh vòng lặp dừng?
+Vì mỗi lượt chia đôi n, sau k lượt giá trị không vượt quá n ban đầu chia cho 2 mũ k, lấy phần nguyên theo quy tắc phép chia. Số lượt cần thiết có bậc O(log n). Như vậy, một hàm biến thiên có thể chứng minh kết thúc, còn phân tích tốc độ giảm giúp suy ra cận số lượt tốt hơn.
 
-**Gợi ý:** Nếu **x** là số thực, nó có thể nhận dãy giá trị \(1, 1/2, 1/4,\ldots\) mà vẫn dương. Cần một miền có thứ tự tốt, chẳng hạn số nguyên không âm.
+### 10.2. Hàm biến thiên và độ phức tạp thời gian
 
-**Câu 3.** Trong thuật toán Euclid, vì sao có thể chọn **b** làm hàm biến thiên?
+Cần phân biệt ba mức lập luận:
 
-**Gợi ý:** Khi vòng lặp tiếp tục thì \(b>0\). Sau phép cập nhật, **b** mới là \(a\bmod b\), thỏa \(0\leq a\bmod b<b\).
+1. **Kết thúc:** không có chuỗi thực thi vô hạn.
+2. **Cận số lượt:** có giới hạn số lần thân vòng lặp được thực hiện.
+3. **Cận thời gian:** có giới hạn tổng chi phí các thao tác trong những lượt đó.
 
-**Câu 4.** Một vòng lặp có hai nhánh: nhánh thứ nhất giảm **y**, nhánh thứ hai giảm **x** rồi đặt lại **y** về một hằng số. Vì sao cặp \((x,y)\) theo thứ tự từ điển có thể là hàm biến thiên phù hợp?
+Một chứng minh kết thúc định tính có thể chỉ cho biết vòng lặp hữu hạn mà không cho cận thực dụng. Để phân tích hiệu quả, ta cần định lượng giá trị ban đầu, mức giảm, chi phí mỗi lượt và các chi phí chuẩn bị hoặc I/O có liên quan.
 
-**Gợi ý:** Ở nhánh thứ nhất, **x** giữ nguyên và **y** giảm. Ở nhánh thứ hai, **x** giảm nên cặp giảm theo thứ tự từ điển dù **y** tăng trở lại.
+## 11. Liên hệ với đệ quy
 
-**Câu 5.** Hàm biến thiên \(V(n)=n\) chứng minh vòng lặp chia đôi **n** dừng. Vì sao nó chưa cho ngay cận thời gian chặt?
+Ý tưởng hàm biến thiên cũng dùng để chứng minh thủ tục đệ quy kết thúc. Thay vì đo trạng thái ở đầu vòng lặp, ta đo kích thước bài toán trong mỗi lời gọi.
 
-**Gợi ý:** Mỗi lần chia đôi giảm **n** theo tỷ lệ, nên số lần lặp tăng theo \(\log n\), không phải theo \(n\). Hàm biến thiên chứng minh dừng; cần phân tích mức giảm để suy ra cận chặt.
+Ví dụ, thủ tục tính giai thừa theo n có trường hợp cơ sở n = 0 và lời gọi tiếp theo dùng n - 1. Với n là số nguyên không âm, chọn V(n) = n. Mỗi lời gọi đệ quy làm V giảm 1 và cuối cùng đạt 0.
 
+Với thuật toán đệ quy trên cây, kích thước cây con có thể là hàm biến thiên. Với thuật toán chia để trị, kích thước từng bài toán con thường nhỏ hơn bài toán hiện tại; tuy nhiên, nếu có nhiều nhánh đệ quy, cần chứng minh mọi nhánh đều kết thúc. Để phân tích thời gian, ta còn cần lập hệ thức truy hồi mô tả tổng chi phí của các lời gọi.
+
+Không phải cứ đối số thay đổi là đệ quy sẽ kết thúc. Nếu một lời gọi tạo ra lời gọi mới với kích thước bằng hoặc lớn hơn mà không có cơ chế khác bảo đảm tiến triển, chuỗi gọi có thể vô hạn.
+
+## 12. Bài tập tự kiểm tra
+
+### Bài 1: Chọn hàm biến thiên
+
+Vòng lặp có điều kiện i < n, bắt đầu từ i = 0 và mỗi lượt tăng i lên 2. Giả sử n là số nguyên không âm. Hãy chọn một hàm biến thiên và chứng minh vòng lặp kết thúc.
+
+**Đáp án tham khảo:** Có thể chọn V(i) = max(0, n - i). Khi điều kiện i < n đúng, V dương. Mỗi lượt tăng i thêm 2, nên V giảm ít nhất 1 cho đến khi điều kiện sai. V luôn không âm và không thể giảm vô hạn.
+
+### Bài 2: Phát hiện lập luận thiếu
+
+Một người chứng minh vòng lặp kết thúc bằng câu: “Biến x giảm sau mỗi lượt, do đó vòng lặp dừng.” Vì sao lập luận này chưa đủ?
+
+**Đáp án tham khảo:** Chưa xác định miền giá trị và cận dưới của x. Nếu x là số nguyên có thể âm vô hạn trong mô hình toán học, nó có thể giảm mãi. Nếu x là số thực dương, nó có thể giảm theo dãy 1, 1/2, 1/4, ... mà không chạm 0. Cần một hàm biến thiên trên tập hợp có thứ tự tốt và chứng minh giảm nghiêm ngặt.
+
+### Bài 3: Phân tích nhánh
+
+Xét vòng lặp với i là số nguyên không âm:
+
+    while i > 0:
+        if condition:
+            i = i - 1
+        else:
+            i = i
+
+Vòng lặp có chắc chắn kết thúc không?
+
+**Đáp án tham khảo:** Không. Chọn V(i) = i thì nhánh thứ nhất giảm V, nhưng nhánh thứ hai giữ nguyên V. Nếu condition luôn sai, vòng lặp không tiến triển và chạy vô hạn. Muốn chứng minh kết thúc, phải loại trừ đường thực thi lặp lại nhánh thứ hai vô hạn hoặc thay đổi thuật toán để mọi nhánh tiếp tục đều làm giảm hàm biến thiên.
+
+### Bài 4: Vòng lặp lồng nhau
+
+Một vòng lặp ngoài chạy i từ 0 đến n - 1. Mỗi lượt ngoài, vòng lặp trong chạy j từ 0 đến m - 1. Hãy nêu hai hàm biến thiên có thể dùng và cận số lần chạy thân trong.
+
+**Đáp án tham khảo:** Với vòng trong, dùng V_inner = m - j; với vòng ngoài, dùng V_outer = n - i. Vòng trong có tối đa m lượt trong mỗi lượt ngoài; vòng ngoài có n lượt. Tổng số lượt thân trong là n nhân m, tức O(nm).
+
+### Bài 5: Chứng minh kết thúc và phân tích thời gian
+
+Vòng lặp liên tục chia n cho 2 lấy phần nguyên cho đến khi n bằng 0. Hàm V(n) = n chứng minh điều gì? Cần thêm lập luận nào để có cận O(log n)?
+
+**Đáp án tham khảo:** V chứng minh kết thúc vì là số nguyên không âm và giảm nghiêm ngặt khi n > 0. Để có cận O(log n), cần dùng tính chất mỗi lượt giảm n ít nhất theo tỷ lệ một nửa; sau k lượt, n không vượt quá giá trị ban đầu chia cho 2 mũ k. Từ đó suy ra số lượt tỷ lệ với logarit của n ban đầu.
+
+## 13. Kết nối với chứng minh tính đúng toàn phần
+
+Khi chứng minh một vòng lặp giải đúng bài toán, hãy tổ chức lập luận thành hai phần riêng:
+
+- **Bất biến vòng lặp:** xác định điều gì luôn đúng ở đầu mỗi lượt và vì sao khi vòng lặp dừng, điều đó dẫn đến kết quả cần thiết.
+- **Hàm biến thiên:** xác định một đại lượng trong tập hợp có thứ tự tốt và chứng minh nó giảm nghiêm ngặt sau mỗi lượt tiếp tục.
+
+Bất biến giải thích vì sao kết quả đúng. Hàm biến thiên giải thích vì sao quá trình không thể kéo dài vô hạn. Cả hai phải dựa trên điều kiện trước và mô hình thực thi đã nêu.
+
+Khi chuyển từ chứng minh sang phân tích hiệu quả, hãy dùng thêm thông tin định lượng: giá trị ban đầu của hàm biến thiên, mức giảm tối thiểu, số thao tác trong mỗi lượt và chi phí truy cập dữ liệu. Một hàm biến thiên tốt có thể vừa làm rõ tiến độ vừa gợi ý cận số lượt, nhưng kết luận về độ phức tạp cần được chứng minh riêng.
+
+## 14. Ghi nhớ
+
+Một vòng lặp kết thúc khi không thể tiếp tục tạo ra vô hạn trạng thái đầu lượt. Hàm biến thiên giúp chứng minh điều đó bằng cách ánh xạ trạng thái vào một tập hợp có thứ tự tốt, thường là số tự nhiên, rồi chứng minh giá trị giảm nghiêm ngặt sau mỗi lượt tiếp tục.
+
+Khi viết chứng minh, hãy chỉ rõ hàm, miền giá trị, cận dưới, mức giảm ở mọi nhánh và giả định rằng thân mỗi lượt tự hoàn thành. Sau đó mới kết luận vòng lặp kết thúc. Cuối cùng, kết hợp chứng minh kết thúc với bất biến vòng lặp để thiết lập tính đúng toàn phần; phân tích thêm mức giảm và chi phí từng lượt để đánh giá hiệu quả thực hiện.

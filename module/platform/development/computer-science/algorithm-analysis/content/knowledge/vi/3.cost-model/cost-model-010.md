@@ -1,267 +1,374 @@
 # Phân biệt số phép toán lý thuyết với thời gian đồng hồ
 
-Khi đánh giá một thuật toán, ta thường gặp hai loại kết quả: số phép toán được phân tích bằng toán học và số giây đo được khi chương trình chạy. Hai kết quả này liên quan với nhau nhưng không đồng nhất. **Số phép toán lý thuyết** mô tả lượng công việc theo một mô hình tính toán đã chọn; **thời gian đồng hồ** (*wall-clock time* hay *elapsed time*) đo khoảng thời gian thực tế trôi qua từ lúc bắt đầu đến lúc kết thúc một tác vụ.
+Khi phân tích một thuật toán, ta thường đếm số phép toán mà nó thực hiện theo kích thước đầu vào. Khi chạy chương trình, ta lại quan sát thời gian đồng hồ đã trôi qua từ lúc bắt đầu đến lúc kết thúc. Hai đại lượng này có liên quan, nhưng không giống nhau.
 
-Trong module `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, ta dùng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi và mô hình chi phí để dự đoán cách lượng công việc tăng theo kích thước đầu vào. Ta cũng dùng đo thực nghiệm để kiểm tra hiệu năng trên máy thật. Muốn diễn giải đúng kết quả, cần phân biệt điều mô hình lý thuyết cho biết với điều đồng hồ đo được.
+**Số phép toán lý thuyết** mô tả lượng công việc theo một mô hình tính toán đã chọn. **Thời gian đồng hồ (wall-clock time)** là thời gian thực tế người dùng phải chờ trong một lần chạy cụ thể, chịu ảnh hưởng của phần cứng, hệ điều hành, trình biên dịch, dữ liệu và môi trường thực thi. Đếm phép toán giúp hiểu cách chi phí tăng khi đầu vào lớn dần; đo thời gian giúp biết một chương trình cụ thể hoạt động ra sao trên một hệ thống cụ thể.
 
-## 1. Hai đại lượng trả lời hai câu hỏi khác nhau
+Bài học thuộc chương **Mô hình tính chi phí** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Để đánh giá giải pháp theo quy mô đầu vào, cần kết hợp mô hình chi phí trừu tượng với phép đo có kiểm soát.
 
-Số phép toán lý thuyết trả lời câu hỏi: **Thuật toán phải thực hiện bao nhiêu đơn vị công việc theo mô hình đã chọn khi đầu vào có kích thước `n`?** Thời gian đồng hồ trả lời câu hỏi: **Người dùng phải chờ bao lâu để tác vụ hoàn thành trên môi trường đang chạy?**
+## Mục tiêu học tập
 
-| Khía cạnh | Số phép toán lý thuyết | Thời gian đồng hồ |
-|---|---|---|
-| Đơn vị | Phép so sánh, phép cộng, lần truy cập, thao tác từ máy... | Giây, mili giây, micro giây hoặc nano giây |
-| Cách thu được | Phân tích thuật toán theo mô hình chi phí | Đo khi chương trình chạy |
-| Phụ thuộc chính | Thuật toán, kích thước và loại đầu vào, mô hình phép toán | Thuật toán, dữ liệu, phần cứng, hệ điều hành, tải hệ thống và môi trường chạy |
-| Mục đích | Hiểu xu hướng tăng trưởng và so sánh về mặt thuật toán | Đánh giá độ trễ thực tế trong một môi trường cụ thể |
-| Khả năng khái quát | Có thể áp dụng cho nhiều máy nếu giả định mô hình phù hợp | Kết quả gắn với cấu hình và điều kiện đo |
+Sau bài học, bạn có thể:
 
-Một thuật toán có thể thực hiện ít phép toán hơn nhưng mất nhiều thời gian hơn trên một máy cụ thể. Ngược lại, thuật toán có nhiều phép toán hơn vẫn có thể chạy nhanh hơn nhờ truy cập bộ nhớ tuần tự, lệnh được tối ưu tốt hoặc tận dụng song song. Vì vậy, không nên xem số phép toán là số giây, cũng không nên dùng một lần đo để thay thế phân tích độ phức tạp.
+- Phân biệt số phép toán, độ phức tạp tiệm cận, thời gian CPU và thời gian đồng hồ.
+- Giải thích các giả định của mô hình RAM khi đếm thao tác.
+- Xác định vì sao cùng một lớp độ phức tạp có thể cho thời gian chạy khác nhau.
+- Nhận biết ảnh hưởng của hằng số, cache, bộ nhớ, I/O, trình biên dịch và hệ điều hành.
+- Thiết kế phép đo thực nghiệm có thể lặp lại và so sánh công bằng.
+- Kết hợp kết quả lý thuyết và kết quả đo để lựa chọn thuật toán.
 
-## 2. Số phép toán lý thuyết được xác định như thế nào?
+## 1. Hai câu hỏi khác nhau
 
-Để đếm phép toán, trước hết phải chọn mô hình tính toán. Mô hình quy định những thao tác nào được xem là cơ bản và chi phí của chúng. Ví dụ, trong một mô hình RAM hoặc word-RAM, ta có thể xem phép so sánh hai số nguyên vừa trong một từ, phép cộng một từ và truy cập một ô nhớ là những thao tác có chi phí hằng số.
+Khi nghiên cứu một thuật toán, ta có thể đặt hai câu hỏi:
 
-Với thuật toán `A` và đầu vào `x`, ký hiệu `C_A(x)` là số thao tác được đếm theo mô hình. Nếu kích thước đầu vào là `n`, ta có thể quan tâm đến:
+1. **Khối lượng công việc tăng thế nào khi đầu vào lớn lên?** Đây là câu hỏi của phân tích lý thuyết. Ta chọn một mô hình tính toán, xác định thao tác cơ bản và đếm số lần thực hiện.
+2. **Chương trình mất bao lâu trên máy đang chạy?** Đây là câu hỏi của đo thực nghiệm. Ta đo thời gian đã trôi qua trong một môi trường cụ thể.
 
-- **Trường hợp tốt nhất:** số thao tác ít nhất trên các đầu vào hợp lệ có kích thước `n`.
-- **Trường hợp xấu nhất:** số thao tác nhiều nhất trên các đầu vào hợp lệ có kích thước `n`.
-- **Trường hợp trung bình:** số thao tác kỳ vọng theo một phân phối đầu vào được nêu rõ.
-- **Trường hợp khấu hao:** chi phí trung bình trên một chuỗi thao tác, được chứng minh bằng phân tích khấu hao.
+Ví dụ, một thuật toán quét mảng \(n\) phần tử có thể thực hiện khoảng \(n\) lần kiểm tra. Ta mô tả số lần kiểm tra là \(\Theta(n)\). Nhưng kết luận đó không nói rằng chương trình sẽ chạy trong \(n\) mili giây, cũng không cho biết chính xác nó nhanh hơn chương trình khác bao nhiêu lần.
 
-Ví dụ, tìm kiếm tuyến tính trong mảng có `n` phần tử có thể dừng ngay ở phần tử đầu tiên hoặc phải kiểm tra toàn bộ mảng. Nếu phần tử cần tìm luôn có mặt và vị trí của nó phân bố đều, số phép so sánh kỳ vọng là `(n + 1)/2`. Nếu phần tử không có mặt, thuật toán thực hiện `n` phép so sánh. Phân phối đầu vào và điều kiện của bài toán làm thay đổi kết quả phân tích.
-
-### 2.1. Đếm phép toán không có nghĩa là đếm dòng mã
-
-Một dòng mã có thể tương ứng với nhiều thao tác cơ bản; nhiều dòng mã cũng có thể được trình biên dịch kết hợp hoặc loại bỏ. Chẳng hạn:
-
-```text
-for i = 0 to n - 1:
-    total = total + A[i]
-```
-
-Trong một mô hình đơn giản, mỗi vòng lặp có thể được phân tích thành một lần đọc phần tử, một phép cộng, một số phép gán, tăng chỉ số và kiểm tra điều kiện. Tổng số thao tác có dạng `a n + b`, với các hằng số phụ thuộc quy ước đếm. Vì vậy, thời gian theo mô hình là `Θ(n)`.
-
-Khi chuyển sang mã máy, trình biên dịch có thể dùng thanh ghi, vector hóa nhiều phần tử, gộp lệnh hoặc thay đổi cách lặp. Số dòng mã, số thao tác trừu tượng và số lệnh máy là ba cách mô tả khác nhau.
-
-### 2.2. Mô hình đơn vị và mô hình chi phí có trọng số
-
-Mô hình đơn vị gán cùng một chi phí cho mọi thao tác cơ bản. Cách này đơn giản và thường đủ để xác định bậc tăng trưởng. Tuy nhiên, trên một hệ thống thật, đọc một phần tử trong cache, đọc từ RAM và đọc từ đĩa có chi phí rất khác nhau.
-
-Một mô hình chi phí có trọng số có thể biểu diễn tổng chi phí như:
+Một mô hình đơn giản có thể viết:
 
 \[
-C(n)=\sum_{i=1}^{m} c_i f_i(n),
+C_A(n) = \text{số thao tác mà thuật toán } A \text{ thực hiện}
 \]
 
-trong đó `f_i(n)` là số lần thực hiện thao tác loại `i`, còn `c_i` là chi phí gán cho mỗi thao tác loại đó. Nếu tất cả `c_i` là hằng số dương độc lập với `n`, mô hình có thể giữ nguyên bậc tiệm cận so với tổng số thao tác. Nhưng các hằng số khác nhau vẫn có thể tạo ra chênh lệch lớn khi triển khai.
-
-Nếu một thao tác như đọc đĩa có chi phí thay đổi theo kích thước dữ liệu hoặc trạng thái hệ thống, không thể luôn gói nó thành một hằng số duy nhất. Khi đó cần mô hình I/O, mô hình cache hoặc một mô hình chi tiết hơn.
-
-## 3. Thời gian đồng hồ là gì?
-
-**Thời gian đồng hồ** là khoảng thời gian thực trôi qua giữa hai mốc đo. Nếu một tác vụ bắt đầu tại `t_start` và kết thúc tại `t_end`, thời gian trôi qua là:
+Trong khi thời gian đồng hồ của một lần chạy có thể ký hiệu:
 
 \[
-T_{elapsed}=t_{end}-t_{start}.
+W_A(x, E) = t_{\mathrm{end}} - t_{\mathrm{start}}
 \]
 
-Đại lượng này bao gồm thời gian CPU thực thi, thời gian chờ I/O, thời gian chờ khóa hoặc tài nguyên, thời gian bị hệ điều hành tạm dừng để chạy tác vụ khác và những khoảng chờ khác nằm trong phạm vi đo.
+Ở đây \(x\) là đầu vào cụ thể và \(E\) là môi trường thực thi, gồm máy tính, phần mềm, cấu hình và trạng thái hệ thống. \(C_A(n)\) thường là hàm lý thuyết theo kích thước đầu vào; \(W_A(x,E)\) là kết quả đo của một lần chạy cụ thể.
 
-Đối với người dùng, wall-clock time thường gần với trải nghiệm chờ đợi. Một yêu cầu đọc dữ liệu từ mạng có thể chỉ dùng ít CPU nhưng vẫn mất vài trăm mili giây do độ trễ mạng. Một tác vụ tính toán có thể dùng CPU liên tục và có wall-clock time gần với CPU time.
+## 2. Đếm phép toán trong mô hình lý thuyết
 
-### 3.1. Wall-clock time và CPU time
+### Chọn thao tác cơ bản
 
-Hai khái niệm thường bị nhầm lẫn:
+Phân tích thuật toán thường đếm những thao tác như:
 
-- **Wall-clock time:** Khoảng thời gian thực trôi qua từ đầu đến cuối tác vụ.
-- **CPU time:** Tổng thời gian bộ xử lý đã dành để thực thi mã của tiến trình hoặc luồng được đo, theo định nghĩa của hệ điều hành và công cụ.
+- Phép gán hoặc cập nhật biến.
+- Phép so sánh.
+- Phép cộng, trừ, nhân hoặc chia.
+- Truy cập một phần tử của mảng.
+- Đọc hoặc ghi một trường dữ liệu.
+- Gọi một thao tác trên cấu trúc dữ liệu.
 
-Với tác vụ một luồng chạy liên tục trên một lõi, CPU time có thể gần với wall-clock time. Nếu tác vụ chờ mạng hoặc đĩa, wall-clock time có thể lớn hơn CPU time nhiều. Với chương trình đa luồng chạy đồng thời trên nhiều lõi, tổng CPU time có thể lớn hơn wall-clock time.
+Không phải bài toán nào cũng cần đếm mọi thao tác. Ta chọn thao tác phù hợp với câu hỏi đang nghiên cứu. Khi phân tích tìm kiếm, số phép so sánh thường là thước đo dễ hiểu. Khi phân tích sắp xếp bằng so sánh, số phép so sánh và số lần di chuyển phần tử có thể được xét riêng. Với thuật toán xử lý tệp lớn, số lần truyền khối I/O có thể quan trọng hơn số phép cộng.
 
-Ví dụ, một tác vụ mất `2` giây theo đồng hồ, trong đó tiến trình dùng CPU `0,4` giây và chờ I/O khoảng thời gian còn lại. Một tác vụ song song khác có thể hoàn tất trong `2` giây nhưng tổng CPU time của các luồng cộng lại là `6` giây vì nhiều lõi cùng làm việc.
+Một phân tích tốt nêu rõ đang đếm thao tác nào. Cụm từ “thuật toán có \(n\) phép toán” có thể gây hiểu nhầm nếu thực ra ta chỉ đếm số lần lặp hoặc số phép so sánh.
 
-### 3.2. Thời gian CPU không phải số chu kỳ cố định
+### Mô hình RAM
 
-CPU time đo thời gian bộ xử lý dành cho tiến trình, còn số chu kỳ CPU (*cycles*) là một đại lượng khác. Tốc độ xung nhịp, thay đổi tần số, trạng thái tiết kiệm điện, tranh chấp tài nguyên và loại lệnh ảnh hưởng đến quan hệ giữa chu kỳ và thời gian.
+Mô hình RAM (Random Access Machine) là một mô hình trừu tượng thường dùng để phân tích thuật toán tuần tự. Trong mô hình đơn giản, ta giả định:
 
-Một phép toán trừu tượng có thể được biên dịch thành một hoặc nhiều lệnh máy; một lệnh máy có thể cần nhiều chu kỳ hoặc được thực hiện chồng lấp với lệnh khác. Vì vậy, không thể lấy số phép toán lý thuyết rồi chia cho một tần số CPU danh nghĩa để có thời gian chạy chính xác.
+- Máy có một tập thanh ghi hoặc ô nhớ có thể truy cập theo địa chỉ.
+- Các thao tác cơ bản trên một từ máy, như cộng, so sánh hoặc đọc một ô nhớ, có chi phí hằng số.
+- Các thao tác được thực hiện tuần tự, mỗi bước thực hiện một thao tác cơ bản.
+- Chi phí của một thuật toán được ước lượng bằng tổng số thao tác cơ bản.
 
-## 4. Những yếu tố làm thời gian thực khác với số phép toán
+Giả định chi phí hằng số giúp ta tập trung vào cách số thao tác tăng theo đầu vào. Đây là một mô hình, không phải mô tả chính xác mọi chi tiết của CPU hiện đại.
 
-Thời gian đồng hồ chịu ảnh hưởng của nhiều yếu tố mà mô hình đếm thao tác đơn giản thường không mô tả.
+Đặc biệt, giả định một số nguyên vừa trong một từ máy có thể không phù hợp với số nguyên có hàng triệu bit. Phép cộng hai số nguyên rất lớn cần thời gian phụ thuộc vào số bit của chúng. Khi độ dài biểu diễn dữ liệu là yếu tố quan trọng, cần dùng phân tích theo bit hoặc một mô hình chi tiết hơn.
 
-### 4.1. Phần cứng và kiến trúc bộ xử lý
+### Đếm theo từng loại thao tác
 
-- **Tần số và trạng thái CPU:** Bộ xử lý có thể tăng hoặc giảm tần số tùy tải, nhiệt độ và giới hạn năng lượng.
-- **Pipeline và thực thi ngoài thứ tự:** CPU có thể chồng lấp hoặc sắp xếp lại các lệnh khi điều kiện cho phép.
-- **Vector hóa:** Một lệnh SIMD có thể xử lý nhiều phần tử cùng lúc.
-- **Số lõi:** Các phần độc lập có thể chạy đồng thời nếu thuật toán và môi trường hỗ trợ.
-- **Cache và băng thông bộ nhớ:** Truy cập dữ liệu tuần tự thường có đặc tính khác truy cập ngẫu nhiên; cache miss có thể làm tác vụ chậm đáng kể.
-- **Phân nhánh:** Dự đoán nhánh sai có thể làm mất công việc đã thực hiện trong pipeline.
+Nếu thuật toán dùng nhiều loại thao tác, có thể lập bảng số lần thực hiện:
 
-### 4.2. Hệ điều hành và môi trường thực thi
+| Loại thao tác | Số lần thực hiện | Chi phí đơn vị trong mô hình |
+| --- | ---: | ---: |
+| Gán biến | \(N_a(n)\) | 1 |
+| So sánh | \(N_c(n)\) | 1 |
+| Truy cập mảng | \(N_m(n)\) | 1 |
+| Phép toán số học | \(N_r(n)\) | 1 |
 
-Hệ điều hành quyết định khi nào tiến trình được cấp CPU, quản lý bộ nhớ ảo, xử lý ngắt và điều phối I/O. Máy đang chạy nhiều tác vụ có thể làm một chương trình bị gián đoạn dù số phép toán của chương trình không thay đổi.
-
-Môi trường thực thi cũng có ảnh hưởng: trình biên dịch và mức tối ưu hóa, thư viện, runtime, bộ thu gom rác, trình thông dịch hoặc JIT compiler. Với chương trình JIT, các lần chạy đầu có thể bao gồm chi phí biên dịch hoặc khởi động, còn những lần chạy sau dùng mã đã được tối ưu.
-
-### 4.3. Dữ liệu và trạng thái hệ thống
-
-Hai đầu vào có cùng kích thước `n` vẫn có thể có thời gian khác nhau vì cấu trúc dữ liệu khác nhau. Ví dụ, tìm kiếm tuyến tính có thể kết thúc sớm nếu phần tử nằm đầu mảng; sắp xếp có thể xử lý nhanh hơn trên dữ liệu gần có thứ tự tùy thuật toán; dữ liệu đã nằm trong cache có thể được đọc nhanh hơn dữ liệu chưa được nạp.
-
-Thời gian còn phụ thuộc trạng thái hệ thống tại thời điểm đo: dữ liệu đã nằm trong cache hệ thống hay chưa, ổ đĩa đang bận hay không, mạng có độ trễ cao hay thấp, bộ nhớ có bị áp lực hay không.
-
-## 5. Quan hệ giữa số phép toán và thời gian đồng hồ
-
-Trong một mô hình đơn giản, nếu mỗi thao tác có chi phí trung bình `c` và thuật toán thực hiện `C(n)` thao tác, ta có thể hình dung:
+Trong mô hình gán cùng chi phí đơn vị, tổng số thao tác là:
 
 \[
-T(n)\approx c\cdot C(n).
+C_A(n) = N_a(n) + N_c(n) + N_m(n) + N_r(n)
 \]
 
-Đây là cách diễn giải gần đúng, không phải công thức dự đoán thời gian chính xác trên phần cứng hiện đại. `c` có thể thay đổi theo loại thao tác, vị trí dữ liệu, mức độ song song và trạng thái máy. Một mô hình có trọng số chi tiết hơn dùng tổng `\sum_i c_i f_i(n)`.
-
-Phân tích tiệm cận thường tập trung vào tốc độ tăng trưởng khi `n` lớn. Thời gian thực ở kích thước nhỏ còn chịu ảnh hưởng mạnh của hằng số, chi phí khởi tạo, cấp phát bộ nhớ và cách triển khai.
-
-### 5.1. Vì sao thuật toán có bậc tốt hơn chưa chắc chạy nhanh hơn với mọi đầu vào?
-
-Giả sử thuật toán A có thời gian `T_A(n)=100n` và thuật toán B có thời gian `T_B(n)=n^2`, với đơn vị chi phí giả định như nhau. B có bậc tăng trưởng xấu hơn, nhưng khi `n` còn nhỏ, B có thể thực hiện ít thao tác hơn A. Điểm giao thỏa mãn:
+Ta cũng có thể dùng mô hình có trọng số:
 
 \[
-100n=n^2\quad\Longrightarrow\quad n=100.
+C_A(n) = \sum_i c_i N_i(n)
 \]
 
-Với `n < 100`, mô hình đơn giản này cho B ít thao tác hơn; với `n > 100`, A ít thao tác hơn. Trên máy thật, hằng số và cách truy cập dữ liệu có thể làm điểm giao thay đổi.
+trong đó \(c_i\) là trọng số quy ước cho loại thao tác thứ \(i\). Trọng số giúp mô hình phản ánh tốt hơn một số khác biệt, nhưng vẫn là giả định trừu tượng nếu chưa được hiệu chỉnh bằng dữ liệu của hệ thống thực tế.
 
-Điều này không làm mất ý nghĩa của phân tích tiệm cận. Phân tích cho biết xu hướng khi quy mô tăng lớn; benchmark cho biết hiệu năng trong miền kích thước và môi trường cụ thể.
+### Ví dụ: một vòng lặp
 
-### 5.2. Một số phép toán có chi phí không tương đương
+~~~text
+SUM(A, n):
+    total = 0
+    for i = 0 to n - 1:
+        total = total + A[i]
+    return total
+~~~
 
-Xét hai thuật toán đều có `O(n)` thao tác ở mức đếm thô. Một thuật toán quét mảng tuần tự; thuật toán kia thực hiện `n` lần truy cập ngẫu nhiên vào những vị trí cách xa nhau. Số lần truy cập có thể cùng là `n`, nhưng thuật toán thứ hai có thể chịu nhiều cache miss hơn.
+Thân vòng lặp chạy \(n\) lần. Mỗi lần có một lần truy cập phần tử, một phép cộng và một phép gán. Nếu tính cả khởi tạo và trả về, số thao tác có dạng:
 
-Tương tự, `n` phép cộng số nguyên một từ không có chi phí như `n` phép nhân ma trận lớn, `n` lần đọc đĩa hoặc `n` yêu cầu mạng. Khi các loại thao tác có chi phí chênh lệch đáng kể, cần chọn mô hình có trọng số hoặc mô hình chuyên biệt.
+\[
+C(n) = c_0 + c_1 n
+\]
 
-## 6. Đo thời gian thực nghiệm đúng cách
+với \(c_0,c_1\) là các hằng số phụ thuộc quy ước đếm. Vì vậy:
 
-Đo thời gian giúp trả lời thuật toán chạy nhanh đến đâu trong một môi trường xác định. Một kết quả đáng tin cậy cần kiểm soát điều kiện đo và mô tả đủ thông tin để người khác có thể lặp lại.
+\[
+C(n) \in \Theta(n)
+\]
 
-### 6.1. Chọn đồng hồ phù hợp
+Ta không cần biết chính xác từng hằng số để kết luận tốc độ tăng là tuyến tính. Nhưng nếu muốn dự đoán thời gian cho một kích thước cụ thể, các hằng số có thể quan trọng.
 
-Để đo khoảng thời gian, nên dùng đồng hồ đơn điệu có độ phân giải cao (*monotonic high-resolution timer*). Đồng hồ đơn điệu không nhảy lùi hoặc tiến bất thường do đồng bộ giờ hệ thống. Trong Python, `time.perf_counter()` hoặc `time.perf_counter_ns()` thường phù hợp để đo wall-clock duration.
+## 3. Độ phức tạp tiệm cận không phải thời gian tính bằng giây
 
-Không nên lấy hai lần đọc thời gian lịch như `datetime.now()` để benchmark chính xác: thời gian hệ thống có thể được điều chỉnh, và độ phân giải có thể không phù hợp. Nếu cần đo CPU time của tiến trình trong Python, có thể dùng `time.process_time()` hoặc `time.process_time_ns()`; hàm này không tính thời gian chờ ngủ hoặc I/O theo cách wall-clock đo.
+Ký pháp \(O\), \(\Omega\) và \(\Theta\) mô tả quan hệ tăng trưởng của hàm chi phí khi kích thước đầu vào đủ lớn:
 
-Ví dụ đo một hàm bằng thời gian đồng hồ:
+- \(O(f(n))\): cận trên tiệm cận.
+- \(\Omega(f(n))\): cận dưới tiệm cận.
+- \(\Theta(f(n))\): cận trên và cận dưới cùng bậc, tức cận chặt.
 
-```python
-import statistics
-import time
+Ví dụ:
 
-def benchmark(fn, repeats=9):
-    # Làm nóng mã và dữ liệu trước khi lấy mẫu.
-    fn()
-    fn()
-    samples = []
+\[
+T_1(n) = 5n + 20
+\qquad
+T_2(n) = 100n + 3
+\]
 
-    for _ in range(repeats):
-        start = time.perf_counter_ns()
-        fn()
-        elapsed = time.perf_counter_ns() - start
-        samples.append(elapsed)
+Cả hai đều thuộc \(\Theta(n)\), nhưng hệ số và chi phí cố định khác nhau. Nếu \(n\) còn nhỏ, \(T_1\) có thể ít thao tác hơn. Nếu một thao tác trong thuật toán thứ nhất thực tế đắt hơn nhiều, thời gian đo có thể cho kết quả khác với phép đếm đơn giản.
 
-    return statistics.median(samples)
-```
+Ký pháp tiệm cận thường bỏ qua:
 
-Hàm trên trả về trung vị của các mẫu tính bằng nano giây. Nó chỉ là khung đo cơ bản: `fn` cần thực hiện cùng một lượng công việc ở mỗi lần gọi; việc tạo dữ liệu đầu vào, dọn dẹp hoặc ghi kết quả cần được đặt trong hay ngoài vùng đo một cách có chủ đích.
+- Hệ số hằng số.
+- Các thành phần bậc thấp hơn.
+- Chi phí khởi động hoặc chuẩn bị cố định.
+- Khác biệt về chi phí giữa các loại thao tác.
+- Đặc điểm của một bộ xử lý, hệ điều hành hoặc trình biên dịch cụ thể.
 
-### 6.2. Kiểm soát các yếu tố gây nhiễu
+Do đó, \(\Theta(n)\) không có nghĩa hai chương trình chạy nhanh như nhau. Nó chỉ cho biết hai hàm chi phí có cùng tốc độ tăng tiệm cận theo biến \(n\) trong mô hình đã chọn.
 
-Khi so sánh hai cách cài đặt, hãy:
+### So sánh các lớp tăng trưởng
 
-1. Dùng cùng máy, hệ điều hành, phiên bản runtime và cấu hình tối ưu hóa.
-2. Dùng cùng bộ dữ liệu hoặc các bộ dữ liệu có đặc điểm tương đương.
-3. Tách thời gian khởi tạo, nạp dữ liệu và biên dịch khỏi phần cần đo nếu chúng không thuộc tác vụ đang nghiên cứu.
-4. Làm nóng chương trình khi có JIT hoặc cache, đồng thời xác định rõ đang đo trạng thái nóng hay lạnh.
-5. Chạy lặp lại nhiều lần và báo cáo trung vị, phân vị hoặc độ phân tán thay vì chỉ chọn mẫu nhanh nhất.
-6. Hạn chế tác vụ nền và ghi lại điều kiện tải hệ thống.
-7. Kiểm tra kết quả đầu ra để chắc rằng hai chương trình thực sự làm cùng một công việc.
+| Lớp chi phí | Ví dụ | Khi tăng gấp đôi \(n\), xu hướng tiệm cận |
+| --- | --- | --- |
+| \(\Theta(1)\) | Truy cập một ô mảng | Gần như không đổi |
+| \(\Theta(\log n)\) | Tìm kiếm nhị phân | Tăng thêm một lượng nhỏ |
+| \(\Theta(n)\) | Quét toàn bộ mảng | Gần gấp đôi |
+| \(\Theta(n\log n)\) | Merge sort | Tăng hơn gấp đôi một chút |
+| \(\Theta(n^2)\) | Xét mọi cặp phần tử | Gần gấp bốn |
 
-Không phải benchmark nào cũng nên loại bỏ chi phí khởi động hoặc cache lạnh. Nếu người dùng thường chạy chương trình đúng một lần, chi phí khởi động là một phần của trải nghiệm và nên được đo riêng hoặc đưa vào tổng thời gian. Cách đo phải khớp với câu hỏi cần trả lời.
+Đây là xu hướng của hàm chi phí ở quy mô đủ lớn. Thời gian đồng hồ có thể chưa thể hiện rõ xu hướng đó trên dữ liệu nhỏ vì chi phí cố định, cache và nhiễu đo có thể chiếm tỷ trọng lớn.
 
-### 6.3. Báo cáo kết quả có thể diễn giải
+## 4. Thời gian đồng hồ và thời gian CPU
 
-Một báo cáo benchmark nên ghi:
+### Thời gian đồng hồ
 
-- Thuật toán và phiên bản cài đặt.
-- Kích thước, cấu trúc và cách tạo dữ liệu đầu vào.
-- Phần cứng, hệ điều hành, runtime và cờ biên dịch quan trọng.
-- Phạm vi bắt đầu và kết thúc của phép đo.
-- Số lần lặp, cách làm nóng và thống kê được báo cáo.
-- Đơn vị thời gian và mức độ biến thiên giữa các lần chạy.
-- Tình trạng kiểm tra tính đúng đắn của kết quả.
+Thời gian đồng hồ là khoảng thời gian thực tế giữa hai mốc bắt đầu và kết thúc. Đây là thời gian người dùng chờ một thao tác hoàn thành. Nếu chương trình đợi ổ đĩa, mạng hoặc một tiến trình khác, thời gian chờ vẫn được tính.
 
-Nếu chỉ ghi “thuật toán chạy trong 0,2 giây”, người đọc không biết đó là một lần chạy hay trung vị, có tính thời gian đọc tệp hay không, và chạy trên kích thước đầu vào nào.
+Khi đo chương trình, nên dùng đồng hồ đơn điệu (monotonic clock) hoặc bộ đếm thời gian chuyên dụng của môi trường benchmark. Đồng hồ đơn điệu phù hợp để đo khoảng thời gian vì không bị thay đổi lùi hoặc tiến do đồng bộ giờ hệ thống.
 
-## 7. Độ trễ, thông lượng và thời gian CPU
+### Thời gian CPU
 
-Ngoài wall-clock time, hệ thống thường cần phân biệt thêm các đại lượng:
+Thời gian CPU đo lượng thời gian bộ xử lý đã dành để thực thi chương trình hoặc tiến trình. Nó có thể khác thời gian đồng hồ:
 
-- **Độ trễ (latency):** Thời gian từ lúc một yêu cầu được gửi đến lúc có kết quả tương ứng. Độ trễ thường được đo cho từng yêu cầu hoặc theo phân vị như p50, p95, p99.
-- **Thông lượng (throughput):** Số lượng yêu cầu hoặc đơn vị công việc hoàn thành trong một đơn vị thời gian, ví dụ yêu cầu mỗi giây.
-- **CPU time:** Lượng thời gian CPU thực thi cho tiến trình hoặc luồng được đo.
-- **Thời gian đồng hồ:** Khoảng thời gian thực trôi qua trong phạm vi đo.
+- Nếu chương trình chờ I/O trong khi CPU làm việc khác, thời gian đồng hồ tăng nhưng CPU time của chương trình có thể tăng rất ít.
+- Nếu nhiều luồng chạy song song trên nhiều lõi, tổng CPU time cộng dồn của các luồng có thể lớn hơn thời gian đồng hồ.
+- Nếu tiến trình bị hệ điều hành tạm dừng để nhường CPU cho tiến trình khác, thời gian đồng hồ vẫn trôi qua.
 
-Một hệ thống có thể tăng thông lượng bằng cách xử lý nhiều yêu cầu song song nhưng làm độ trễ của một số yêu cầu tăng do tranh chấp tài nguyên. Vì vậy, chỉ đo thời gian trung bình có thể bỏ sót trải nghiệm của những yêu cầu chậm nhất.
+Vì vậy, khi báo cáo kết quả, hãy ghi rõ đang đo elapsed time, CPU time, thời gian xử lý một yêu cầu hay thông lượng của nhiều yêu cầu.
 
-Với thuật toán song song, tổng công việc (*work*) và độ sâu (*depth* hoặc *span*) là các đại lượng lý thuyết quan trọng. Tổng công việc gần với lượng phép toán phải thực hiện; độ sâu mô tả chuỗi phụ thuộc dài nhất. Wall-clock time còn phụ thuộc số bộ xử lý, chi phí tạo luồng, đồng bộ và giao tiếp. Tăng số lõi không bảo đảm thời gian giảm theo cùng tỷ lệ.
+### Mô hình thời gian thực tế
 
-## 8. Ví dụ so sánh phân tích và đo thực nghiệm
+Một cách hình dung đơn giản là:
 
-Giả sử cần tìm một khóa trong mảng đã sắp xếp. Ta so sánh tìm kiếm tuyến tính và tìm kiếm nhị phân:
+\[
+W \approx
+\text{thời gian tính toán}
++ \text{thời gian chờ bộ nhớ}
++ \text{thời gian I/O}
++ \text{chi phí hệ thống}
+\]
 
-| Thuật toán | Số phép so sánh trong trường hợp xấu nhất | Độ phức tạp thời gian theo mô hình |
-|---|---:|---|
-| Tìm kiếm tuyến tính | Tối đa `n` | `O(n)` |
-| Tìm kiếm nhị phân | `O(log n)` | `O(log n)` |
+Các thành phần này có thể chồng lấp khi chương trình dùng bất đồng bộ hoặc song song, nên không phải lúc nào cũng cộng trực tiếp được. Công thức chỉ nhấn mạnh rằng thời gian đồng hồ phụ thuộc nhiều yếu tố ngoài số phép toán trừu tượng.
 
-Phân tích cho biết tìm kiếm nhị phân tăng chậm hơn theo `n`, với điều kiện mảng đã sắp xếp và truy cập phần tử có chi phí phù hợp với mô hình. Tuy nhiên, nếu mảng rất nhỏ, chi phí điều khiển vòng lặp, tính chỉ số hoặc nhánh có thể khiến hai cách chạy gần nhau. Nếu dữ liệu chưa sắp xếp và phải sắp xếp trước, chi phí tiền xử lý cũng cần được tính vào bài toán tổng thể.
+## 5. Vì sao một phép toán không luôn có cùng thời gian thực tế?
 
-Một benchmark có thể đo riêng:
+Trong mô hình lý thuyết, ta có thể xem nhiều thao tác là có chi phí hằng số. Trên máy tính thật, chi phí của chúng có thể khác nhau đáng kể.
 
-- Thời gian tìm kiếm trên mảng đã được chuẩn bị sẵn.
-- Thời gian bao gồm cả việc sắp xếp dữ liệu.
-- Tổng thời gian của nhiều truy vấn trên cùng một mảng.
+### Bộ xử lý và tập lệnh
 
-Ba phép đo trả lời ba câu hỏi khác nhau. Nếu có nhiều truy vấn trên cùng dữ liệu, chi phí sắp xếp một lần có thể được phân bổ qua các truy vấn. Nếu chỉ có một truy vấn, tiền xử lý có thể chiếm phần lớn tổng thời gian.
+Phép cộng số nguyên nhỏ, phép chia, phép toán dấu phẩy động, phép mã hóa hoặc lời gọi hàm không nhất thiết có cùng độ trễ. Bộ xử lý cũng có thể thực hiện nhiều lệnh cùng lúc nếu chúng độc lập, dùng pipeline hoặc vector hóa.
 
-## 9. Cách kết hợp phân tích lý thuyết và thực nghiệm
+Một trình biên dịch tối ưu có thể loại bỏ phép tính không ảnh hưởng đến kết quả, gộp nhiều thao tác, thay vòng lặp bằng lệnh vector hoặc sắp xếp lại lệnh trong giới hạn cho phép. Vì thế, số thao tác trong mã nguồn không nhất thiết bằng số lệnh máy được thực thi.
 
-Một quy trình đánh giá có thể tiến hành theo các bước:
+### Phân cấp bộ nhớ và cache
 
-1. **Xác định đặc tả:** Nêu rõ đầu vào hợp lệ, đầu ra, trường hợp biên và quy mô cần hỗ trợ.
-2. **Chọn mô hình:** Xác định thao tác cơ bản, đơn vị chi phí, giả định về từ máy, bộ nhớ hoặc I/O.
-3. **Phân tích:** Đếm thao tác, lập hệ thức truy hồi nếu cần, xác định trường hợp tốt nhất, xấu nhất hoặc trung bình.
-4. **Dự đoán xu hướng:** Dùng `O`, `Θ`, `Ω` để mô tả tốc độ tăng trưởng và xác định kích thước mà thuật toán có thể gặp giới hạn.
-5. **Thiết kế benchmark:** Chọn dữ liệu đại diện, môi trường đo và phạm vi thời gian phù hợp với câu hỏi.
-6. **Đo và báo cáo:** Lặp lại phép đo, dùng thống kê thích hợp và ghi lại điều kiện thực nghiệm.
-7. **Giải thích chênh lệch:** Xem xét hằng số, cache, I/O, song song, trình biên dịch, runtime và sự khác biệt giữa dữ liệu thử nghiệm với giả định lý thuyết.
+CPU truy cập dữ liệu nằm trong thanh ghi, cache và RAM với chi phí khác nhau. Truy cập tuần tự vào một mảng liên tục thường tận dụng cache và khả năng đọc trước của phần cứng. Truy cập các nút rời rạc trong danh sách liên kết có thể gây nhiều lần chờ bộ nhớ.
 
-Nếu kết quả đo khác xa dự đoán, hãy kiểm tra mô hình và phạm vi đo trước khi kết luận phân tích sai. Có thể mô hình đã bỏ qua một chi phí chi phối thực tế, chương trình đang đo một thao tác khác với dự định, hoặc dữ liệu chưa đại diện cho trường hợp cần hỗ trợ.
+Hai thuật toán cùng thực hiện số lần truy cập logic tuyến tính có thể có thời gian khác nhau do tính cục bộ dữ liệu. Đây là một lý do khiến cấu trúc dữ liệu và cách bố trí bộ nhớ ảnh hưởng đến hiệu năng.
 
-## 10. Những nhầm lẫn thường gặp
+### Dự đoán nhánh và luồng điều khiển
 
-- **Đồng nhất `O(n)` với một số giây cụ thể:** Ký pháp tiệm cận mô tả tăng trưởng, không chỉ định tốc độ phần cứng.
-- **Coi một phép toán trừu tượng bằng một lệnh máy:** Trình biên dịch và kiến trúc có thể ánh xạ khác nhau.
-- **Chỉ đo một lần:** Một lần chạy có thể chịu ảnh hưởng của tải nền, cache hoặc lịch điều phối.
-- **Dùng thời gian CPU thay cho thời gian người dùng chờ:** CPU time không bao gồm mọi khoảng chờ.
-- **Chỉ báo cáo trung bình:** Trung bình có thể che khuất đuôi phân phối độ trễ.
-- **So sánh các chương trình làm lượng công việc khác nhau:** Cần kiểm tra đầu ra và phạm vi tác vụ.
-- **Bỏ qua tiền xử lý:** Sắp xếp, nạp dữ liệu hoặc biên dịch có thể là phần quan trọng của tác vụ tổng thể.
-- **Cho rằng thuật toán có bậc tốt hơn luôn thắng ở mọi kích thước:** Hằng số và chi phí cố định có thể quyết định ở kích thước nhỏ.
+CPU có thể dự đoán kết quả của câu lệnh rẽ nhánh để tiếp tục thực thi trước. Nếu dự đoán sai, một phần công việc đã thực hiện có thể phải loại bỏ và pipeline cần được nạp lại. Một vòng lặp có điều kiện dễ dự đoán có thể nhanh hơn vòng lặp có mẫu nhánh khó dự đoán, dù số lần lặp tương tự.
 
-## 11. Kết luận
+### Hệ điều hành và môi trường chạy
 
-Số phép toán lý thuyết là kết quả phân tích theo một mô hình tính toán; thời gian đồng hồ là khoảng thời gian thực tế trôi qua khi chạy chương trình trong một môi trường cụ thể. CPU time đo phần thời gian bộ xử lý dành cho tiến trình, còn wall-clock time còn bao gồm thời gian chờ và gián đoạn. Các đại lượng này bổ sung cho nhau nhưng không thể thay thế lẫn nhau.
+Thời gian đo còn chịu ảnh hưởng của:
 
-Phân tích lý thuyết giúp hiểu thuật toán tăng chi phí thế nào khi đầu vào lớn lên. Đo thực nghiệm cho biết chương trình hoạt động ra sao trên phần cứng và dữ liệu cụ thể. Để đánh giá đáng tin cậy, hãy công bố mô hình và giả định, chọn đúng loại đồng hồ, kiểm soát điều kiện benchmark, đo lặp lại và giải thích chênh lệch bằng những chi phí mà mô hình trừu tượng có thể chưa bao quát.
+- Tiến trình khác tranh chấp CPU, RAM, băng thông bộ nhớ hoặc thiết bị I/O.
+- Lập lịch luồng và chuyển ngữ cảnh.
+- Cấp phát và thu hồi bộ nhớ.
+- Bộ gom rác của môi trường chạy nếu có.
+- Biên dịch tại thời điểm chạy (JIT), tải thư viện và khởi tạo runtime.
+- Chế độ tiết kiệm điện, giới hạn nhiệt và thay đổi tần số CPU.
+
+### I/O và mạng
+
+Đọc dữ liệu từ RAM, SSD, ổ đĩa từ hoặc dịch vụ mạng có độ trễ rất khác nhau. Một thuật toán có ít phép tính nhưng thực hiện nhiều truy cập mạng tuần tự có thể chậm hơn thuật toán tính toán nhiều hơn nhưng giữ dữ liệu trong bộ nhớ.
+
+Nếu dữ liệu lớn hơn RAM, số lần đọc và ghi khối dữ liệu trở thành một phần quan trọng của mô hình chi phí. Trong trường hợp đó, đếm phép cộng hoặc phép so sánh đơn thuần chưa đủ để dự đoán thời gian.
+
+## 6. Ví dụ: cùng lớp tiệm cận nhưng thời gian chạy khác nhau
+
+### Quét mảng và duyệt danh sách liên kết
+
+Cả hai cách duyệt \(n\) phần tử đều có thể thực hiện \(\Theta(n)\) bước:
+
+- Mảng lưu phần tử liên tiếp trong bộ nhớ. Khi quét tuần tự, CPU thường tận dụng tốt cache và đọc trước.
+- Danh sách liên kết lưu mỗi nút ở một vị trí có thể rời rạc. Muốn đến nút tiếp theo, chương trình phải đọc con trỏ của nút hiện tại; các lần truy cập có thể gây cache miss.
+
+Về số phần tử cần thăm, cả hai đều tuyến tính. Về thời gian đồng hồ, cách quét mảng thường có lợi thế nhờ tính cục bộ bộ nhớ. Đây là khác biệt về chi phí thực tế của thao tác truy cập, không phải khác biệt về lớp tiệm cận.
+
+### Thuật toán có chi phí chuẩn bị
+
+Giả sử cần tìm một phần tử trong một tập dữ liệu:
+
+- Quét tuyến tính không cần chuẩn bị, mỗi truy vấn tốn \(O(n)\).
+- Xây dựng bảng băm cần thời gian và bộ nhớ chuẩn bị, sau đó truy vấn có thời gian kỳ vọng gần \(O(1)\) trong những giả định phù hợp.
+
+Nếu chỉ có một truy vấn, thời gian xây dựng bảng băm có thể lớn hơn phần tiết kiệm được. Nếu có hàng nghìn truy vấn trên dữ liệu ít thay đổi, chi phí chuẩn bị có thể được phân bổ trên nhiều truy vấn.
+
+Ta cần xác định đơn vị công việc đang so sánh: một truy vấn đơn lẻ hay toàn bộ vòng đời gồm chuẩn bị, truy vấn và cập nhật. Đếm phép toán phải bao gồm đúng các giai đoạn thuộc phạm vi đo.
+
+## 7. Ví dụ: thuật toán tiệm cận tốt hơn chưa chắc nhanh hơn trên dữ liệu nhỏ
+
+Insertion sort có thời gian xấu nhất \(\Theta(n^2)\), nhưng cài đặt đơn giản và ít chi phí phụ. Merge sort có thời gian \(\Theta(n\log n)\), nhưng cần chia bài toán, gọi đệ quy hoặc quản lý vùng nhớ tạm.
+
+Với \(n\) nhỏ, chi phí cố định và hằng số của merge sort có thể khiến nó chạy lâu hơn insertion sort. Khi \(n\) tăng đủ lớn, thành phần bậc hai của insertion sort thường trở nên chi phối và merge sort có lợi thế.
+
+Đây là lý do nhiều thư viện sắp xếp sử dụng thuật toán lai: dùng insertion sort cho các đoạn nhỏ và một thuật toán chia để trị hoặc thuật toán khác cho phần lớn dữ liệu. Ngưỡng chuyển đổi phụ thuộc ngôn ngữ, phần cứng và cài đặt, nên thường được xác định bằng đo thực nghiệm.
+
+| Tiêu chí | Insertion sort | Merge sort |
+| --- | --- | --- |
+| Thời gian xấu nhất | \(\Theta(n^2)\) | \(\Theta(n\log n)\) |
+| Bộ nhớ phụ điển hình | \(O(1)\) | \(O(n)\) với cách cài đặt phổ biến |
+| Chi phí cố định | Thấp | Cao hơn do chia và trộn |
+| Dữ liệu nhỏ | Có thể rất hiệu quả | Chi phí phụ có thể đáng kể |
+| Dữ liệu lớn | Thường tăng chi phí nhanh | Có lợi thế tiệm cận |
+
+Không nên rút ra một ngưỡng cụ thể chỉ từ bảng độ phức tạp. Ngưỡng thực tế phải được đo trên môi trường và dữ liệu mục tiêu.
+
+## 8. Đo thời gian đồng hồ một cách có trách nhiệm
+
+Một benchmark hữu ích cần mô tả rõ điều kiện đo. Quy trình sau giúp giảm sai lệch:
+
+1. **Xác định câu hỏi:** đo thời gian một truy vấn, toàn bộ tác vụ, thông lượng hay độ trễ ở phân vị cao?
+2. **Chọn đầu vào:** dùng nhiều kích thước và nhiều dạng dữ liệu, bao gồm trường hợp thường gặp và trường hợp biên.
+3. **Xác định phạm vi:** quyết định có tính thời gian đọc dữ liệu, khởi tạo cấu trúc, cấp phát bộ nhớ và ghi kết quả hay không.
+4. **Giữ môi trường nhất quán:** cùng máy, phiên bản chương trình, trình biên dịch, cấu hình và điều kiện chạy khi so sánh.
+5. **Làm nóng khi cần:** với JIT, cache hoặc runtime có giai đoạn khởi tạo, chạy một số vòng làm nóng trước khi lấy mẫu.
+6. **Đo bằng đồng hồ phù hợp:** dùng bộ đếm thời gian đơn điệu, có độ phân giải phù hợp với tác vụ.
+7. **Lặp lại nhiều lần:** thu thập nhiều mẫu và báo cáo trung vị, phân vị hoặc khoảng biến thiên.
+8. **Giảm nhiễu:** tránh chạy tác vụ nặng khác đồng thời, giữ nguồn điện và chế độ hiệu năng ổn định nếu có thể.
+9. **Kiểm tra kết quả:** bảo đảm chương trình thật sự thực hiện công việc cần đo và kết quả không bị tối ưu loại bỏ.
+10. **Công bố điều kiện:** ghi rõ phần cứng, phần mềm, kích thước đầu vào, số lần chạy và cách tổng hợp số liệu.
+
+### Đo latency và throughput
+
+Hai chỉ số thường dùng trong hệ thống phục vụ yêu cầu là:
+
+- **Latency (độ trễ):** thời gian từ khi một yêu cầu bắt đầu đến khi yêu cầu đó hoàn thành.
+- **Throughput (thông lượng):** số yêu cầu hoặc đơn vị công việc hoàn thành trong một đơn vị thời gian.
+
+Một hệ thống có thể tăng throughput bằng cách xử lý nhiều yêu cầu song song nhưng làm latency của một số yêu cầu tăng do tranh chấp tài nguyên. Khi đánh giá, phải chọn chỉ số phù hợp với mục tiêu sử dụng.
+
+### Trung vị và phân vị
+
+Thời gian chạy có thể biến động giữa các lần đo. Trung bình số học nhạy với một số lần chạy bất thường. Trung vị cho biết mẫu ở giữa sau khi sắp xếp; phân vị 95 (p95) là ngưỡng mà khoảng 95% mẫu không vượt qua. Với dịch vụ trực tuyến, p95 hoặc p99 thường quan trọng vì người dùng chịu ảnh hưởng từ các yêu cầu chậm ở đuôi phân phối.
+
+Không có một thống kê phù hợp cho mọi câu hỏi. Báo cáo nên nêu cách tổng hợp, số lượng mẫu và độ biến thiên, thay vì chỉ đưa ra một con số đẹp nhất.
+
+## 9. Phân tích và benchmark bổ sung cho nhau
+
+Phân tích lý thuyết và đo thực nghiệm trả lời những câu hỏi khác nhau:
+
+| Phân tích lý thuyết | Đo thực nghiệm |
+| --- | --- |
+| Mô tả tốc độ tăng theo kích thước đầu vào | Đo thời gian trên một môi trường cụ thể |
+| Có thể lập luận cho đầu vào lớn mà chưa cần chạy hết | Chỉ quan sát các đầu vào và lần chạy đã thử |
+| Giúp phát hiện thuật toán tăng quá nhanh | Giúp đánh giá hằng số, cache, I/O và chi phí hệ thống |
+| Phụ thuộc mô hình tính toán và giả định | Phụ thuộc phần cứng, phần mềm, dữ liệu và điều kiện đo |
+| Không dự đoán chính xác mili giây | Không chứng minh cận tiệm cận hay độ khó của bài toán |
+
+Ví dụ, nếu phép đo cho thấy thời gian gần gấp đôi khi \(n\) tăng gấp đôi, đó là dấu hiệu phù hợp với tăng trưởng tuyến tính trong vùng dữ liệu đã đo. Nhưng nó không chứng minh thuật toán có độ phức tạp \(\Theta(n)\). Một thuật toán bậc hai có thể trông gần tuyến tính trên một khoảng \(n\) nhỏ do chi phí cố định chi phối.
+
+Ngược lại, nếu lý thuyết dự đoán \(O(n\log n)\) nhưng benchmark chậm, hãy kiểm tra hằng số, số lần cấp phát, cache miss, truy cập ngẫu nhiên, I/O, tranh chấp luồng và cách cài đặt. Kết quả đo bất thường có thể chỉ ra một nút thắt mà mô hình trừu tượng chưa tính đến.
+
+## 10. Ví dụ phân tích và đo một phép tìm kiếm
+
+Giả sử cần tìm giá trị \(x\) trong mảng có \(n\) phần tử.
+
+### Phân tích số phép so sánh
+
+Với tìm kiếm tuyến tính:
+
+- Nếu \(x\) ở đầu mảng, có thể chỉ cần một phép so sánh.
+- Nếu \(x\) ở cuối hoặc không tồn tại, cần đến \(n\) phép so sánh.
+- Thời gian xấu nhất là \(\Theta(n)\).
+
+Với tìm kiếm nhị phân trên mảng đã sắp xếp:
+
+- Mỗi phép so sánh loại bỏ khoảng một nửa miền còn lại.
+- Số phép so sánh tối đa tăng theo \(\log_2 n\).
+- Thời gian xấu nhất là \(O(\log n)\).
+
+Về mặt số phép so sánh, tìm kiếm nhị phân có tốc độ tăng tốt hơn khi \(n\) lớn. Tuy nhiên, hai thuật toán có tiền điều kiện khác nhau: tìm kiếm nhị phân cần dữ liệu có thứ tự.
+
+### Đo thời gian đồng hồ
+
+Để so sánh công bằng, cần tách thời gian sắp xếp mảng khỏi thời gian truy vấn nếu câu hỏi chỉ là tốc độ tìm kiếm trên mảng đã chuẩn bị. Nếu hệ thống thực tế phải nhận mảng chưa sắp xếp rồi mới tìm, thời gian sắp xếp phải được tính vào tổng chi phí.
+
+Với \(n\) nhỏ, tìm kiếm tuyến tính có thể nhanh vì truy cập tuần tự và ít nhánh phức tạp. Với \(n\) lớn, số phép so sánh của nó tăng tuyến tính, trong khi tìm kiếm nhị phân tăng logarit. Thời gian đo cho biết điểm chuyển đổi trên hệ thống đang xét; phân tích tiệm cận giải thích vì sao tìm kiếm nhị phân có lợi thế khi quy mô tăng.
+
+## 11. Những nhầm lẫn thường gặp
+
+- **Đồng nhất một phép toán lý thuyết với một chu kỳ CPU:** mô hình RAM quy ước chi phí, còn CPU hiện đại có pipeline, cache, vector hóa và độ trễ khác nhau giữa các thao tác.
+- **Cho rằng \(\Theta(n)\) nghĩa là chạy trong \(n\) giây:** ký pháp tiệm cận mô tả tốc độ tăng, không phải đơn vị thời gian.
+- **So sánh hai thuật toán chỉ bằng Big-O:** hằng số, chi phí cố định, bộ nhớ và tính cục bộ dữ liệu có thể quyết định kết quả trên quy mô thực tế.
+- **Bỏ qua chi phí chuẩn bị:** cấu trúc chỉ mục hoặc dữ liệu đã sắp xếp có thể giúp truy vấn nhanh nhưng cần tính chi phí xây dựng và cập nhật.
+- **Đo một lần rồi kết luận:** một lần chạy có thể bị ảnh hưởng bởi cache, tiến trình nền hoặc khởi động runtime.
+- **Chỉ đo thời gian CPU:** nếu chương trình chờ I/O hoặc mạng, thời gian đồng hồ có thể quan trọng hơn.
+- **Chỉ đo thời gian đồng hồ:** khi nghiên cứu tính toán song song, CPU time, số bộ xử lý và mức sử dụng tài nguyên cũng có thể cần thiết.
+- **Dùng benchmark để chứng minh độ phức tạp:** benchmark cung cấp bằng chứng thực nghiệm cho các trường hợp đã thử, không thay thế chứng minh toán học.
+- **Đo phần khác với điều người dùng trải nghiệm:** nếu người dùng phải chờ cả đọc dữ liệu, xử lý và ghi kết quả, chỉ đo vòng lặp lõi sẽ không phản ánh độ trễ đầu cuối.
+
+## 12. Quy trình đánh giá một thuật toán trong thực tế
+
+Khi cần đánh giá một giải pháp, hãy kết hợp hai góc nhìn theo trình tự:
+
+1. Mô tả bài toán, đầu vào hợp lệ và kích thước đầu vào.
+2. Chứng minh thuật toán trả kết quả đúng và kết thúc.
+3. Chọn mô hình tính toán phù hợp với môi trường: RAM, theo bit, I/O hoặc song song.
+4. Xác định thao tác cơ bản và đếm số lần thực hiện.
+5. Rút gọn hàm chi phí và nêu rõ cận tiệm cận, trường hợp đang xét.
+6. Phân tích bộ nhớ và những tài nguyên có thể trở thành nút thắt.
+7. Thiết kế benchmark với dữ liệu đại diện và phạm vi đo rõ ràng.
+8. Lặp lại phép đo, báo cáo thống kê và điều kiện thực nghiệm.
+9. Đối chiếu kết quả với mô hình, giải thích chênh lệch bằng hằng số hoặc đặc điểm hệ thống.
+10. Chọn thuật toán dựa trên cả quy mô dự kiến, yêu cầu tài nguyên và mục tiêu vận hành.
+
+## Kết luận
+
+Số phép toán lý thuyết cho biết lượng công việc của thuật toán theo một mô hình tính toán. Thời gian đồng hồ cho biết người dùng phải chờ bao lâu trong một lần chạy trên môi trường cụ thể. Ký pháp tiệm cận giúp so sánh tốc độ tăng khi đầu vào lớn dần; benchmark giúp hiểu hằng số, chi phí hệ thống và hiệu năng của một cài đặt thực tế.
+
+Không nên dùng một đại lượng để thay thế đại lượng kia. Một thuật toán có lớp tiệm cận tốt vẫn có thể chậm trên dữ liệu nhỏ do chi phí cố định; hai thuật toán cùng lớp tiệm cận vẫn có thể khác nhau đáng kể do cache, I/O và cách cài đặt. Phân tích đúng mô hình, đo đúng phạm vi và công bố điều kiện thực nghiệm giúp ta đưa ra lựa chọn có cơ sở cho quy mô đầu vào và môi trường triển khai cụ thể.

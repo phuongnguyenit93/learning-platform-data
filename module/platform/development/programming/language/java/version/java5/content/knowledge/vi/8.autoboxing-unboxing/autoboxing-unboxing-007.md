@@ -1,451 +1,331 @@
 # Phối hợp boxing, unboxing và mở rộng kiểu nguyên thủy
 
-## 1. Khái niệm: các phép chuyển đổi khác nhau
+## 1. Vì sao cần hiểu thứ tự chuyển đổi?
 
-Xét ba loại chuyển đổi:
+Java 5 đưa vào **autoboxing** và **auto-unboxing**, cho phép trình biên dịch tự chuyển giữa kiểu nguyên thủy (`int`, `long`, `double`...) và lớp bao tương ứng (`Integer`, `Long`, `Double`...). Khi kết hợp với **mở rộng kiểu nguyên thủy** (*widening primitive conversion*), các dòng mã trông gần giống nhau có thể biên dịch khác nhau, chọn phương thức overload khác nhau hoặc phát sinh lỗi lúc chạy.
 
-| Loại | Ví dụ | Điều thay đổi |
+Kiến thức này vẫn thiết thực khi làm việc với generic collections, API nhận `Number`, các biểu thức số, phép so sánh, dữ liệu nullable và tối ưu hiệu năng trong Java hiện đại.
+
+Sau bài học, bạn cần:
+
+- Xác định được kiểu thực sự của một biểu thức sau boxing, unboxing và widening.
+- Phân biệt chuỗi chuyển đổi **được phép** với chuỗi **không được phép** ở phép gán và lời gọi phương thức.
+- Giải thích được ảnh hưởng đến overload, phép toán số, tràn số và `NullPointerException`.
+- Chọn kiểu nguyên thủy hoặc wrapper phù hợp với hợp đồng dữ liệu và hiệu năng.
+
+## 2. Ba phép chuyển đổi nền tảng
+
+### 2.1. Boxing và unboxing
+
+**Boxing** chuyển giá trị nguyên thủy thành tham chiếu đến wrapper tương ứng; **unboxing** lấy giá trị nguyên thủy từ wrapper đó.
+
+| Kiểu nguyên thủy | Wrapper | Ví dụ |
 | --- | --- | --- |
-| Boxing | `int -> Integer` | Giá trị nguyên thủy đi qua lớp bao tương ứng |
-| Unboxing | `Integer -> int` | Lấy giá trị nguyên thủy từ lớp bao |
-| Mở rộng kiểu nguyên thủy | `int -> long` | Giá trị được biểu diễn qua một kiểu nguyên thủy rộng hơn được ngôn ngữ cho phép |
-
-Còn một phép khác cần phân biệt: **mở rộng kiểu tham chiếu**, chẳng hạn `Integer -> Number` hoặc `Integer -> Object`. Phép này dùng một đối tượng qua kiểu cha, không đổi lớp thực tế của đối tượng.
-
-Java cho phép một số phép kết hợp trong những ngữ cảnh cụ thể. Nó không tự tìm mọi đường đi có thể tưởng tượng để biến giá trị sang kiểu đích.
-
-```java
-// Minh họa trong một phương thức.
-int primitive = 7;
-Integer boxed = primitive;
-long widened = boxed;
-```
-
-Câu lệnh cuối kết hợp `Integer -> int -> long`: unboxing trước, rồi mở rộng nguyên thủy.
-
-Ngược lại, `Long value = primitive;` không tự thực hiện `int -> long -> Long` trong một phép gán như vậy.
-
-Các quy tắc trong bài vẫn áp dụng trong Java hiện đại. Chương trình thực hành dùng Java 17 trở lên.
-
-## 2. Vì sao cần theo dõi cả kiểu và ngữ cảnh?
-
-Những câu lệnh nhìn gần giống nhau có thể có kết quả biên dịch khác nhau:
+| `boolean` | `Boolean` | `Boolean ready = true;` |
+| `byte` | `Byte` | `Byte level = (byte) 2;` |
+| `short` | `Short` | `Short level = (short) 2;` |
+| `char` | `Character` | `Character letter = 'A';` |
+| `int` | `Integer` | `Integer count = 12;` |
+| `long` | `Long` | `Long id = 12L;` |
+| `float` | `Float` | `Float ratio = 1.5f;` |
+| `double` | `Double` | `Double amount = 1.5;` |
 
 ```java
-// Minh họa trong một phương thức.
-long a = 1;
-Integer b = 1;
-Number c = 1;
+int primitive = 42;
+Integer boxed = primitive;  // boxing: int -> Integer
+int restored = boxed;       // unboxing: Integer -> int
+
+// Về mặt giá trị, tương đương với:
+Integer explicitBox = Integer.valueOf(primitive);
+int explicitUnbox = explicitBox.intValue();
 ```
 
-Cả ba hợp lệ nhưng đi qua các bước khác nhau:
+Wrapper là đối tượng **bất biến** (*immutable*) và có thể chứa tham chiếu `null`. Trái lại, biến nguyên thủy không thể nhận `null`. Auto-unboxing một wrapper đang là `null` sẽ ném `NullPointerException`.
 
-- `a`: mở rộng `int -> long`.
-- `b`: boxing `int -> Integer`.
-- `c`: boxing `int -> Integer`, rồi mở rộng tham chiếu `Integer -> Number`.
+### 2.2. Mở rộng kiểu nguyên thủy
 
-Nếu thay dòng cuối bằng `Long c = 1;`, nó không còn hợp lệ. `Long` không phải kiểu cha của `Integer`; đây không phải mở rộng tham chiếu.
-
-Để phân tích một câu lệnh:
-
-1. Xác định kiểu của biểu thức nguồn.
-2. Xác định kiểu mà vị trí nhận yêu cầu.
-3. Phân biệt chuyển đổi giá trị nguyên thủy với chuyển đổi cách nhìn tham chiếu.
-4. Xét chuỗi chuyển đổi được phép trong phép gán, lời gọi hoặc biểu thức đang dùng.
-
-## 3. Mở rộng kiểu nguyên thủy không phải quan hệ kế thừa lớp bao
-
-Các hướng mở rộng số nguyên thủy thông dụng:
-
-| Kiểu nguồn | Có thể mở rộng sang |
-| --- | --- |
-| `byte` | `short`, `int`, `long`, `float`, `double` |
-| `short` | `int`, `long`, `float`, `double` |
-| `char` | `int`, `long`, `float`, `double` |
-| `int` | `long`, `float`, `double` |
-| `long` | `float`, `double` |
-| `float` | `double` |
-
-`boolean` không tham gia các chuyển đổi số này. `byte -> char` hoặc `char -> short` cũng không phải mở rộng ngầm định chỉ vì cùng có liên quan đến các giá trị nhỏ.
-
-Với lớp bao, không có chuỗi kế thừa `Integer -> Long -> Double`. Các lớp này biểu diễn những kiểu khác nhau; việc cùng liên quan đến `Number` không cho phép gán tham chiếu tùy ý giữa chúng.
-
-Đây là lý do “số nguyên có thể mở rộng sang long” không kéo theo “Integer có thể dùng trực tiếp ở mọi nơi cần Long”.
-
-## 4. Boxing rồi mở rộng tham chiếu
-
-Java cho phép:
-
-```java
-// Minh họa trong một phương thức.
-int value = 7;
-
-Number number = value;
-Object object = value;
-```
-
-Luồng chuyển đổi:
+Widening cho phép chuyển sang kiểu nguyên thủy có miền biểu diễn rộng hơn theo các nhánh hợp lệ:
 
 ```text
-int --boxing--> Integer --mở rộng tham chiếu--> Number
-int --boxing--> Integer --mở rộng tham chiếu--> Object
+byte -> short -> int -> long -> float -> double
+char --------> int -> long -> float -> double
 ```
 
-Trong cả hai trường hợp, lớp bao thực tế là `Integer`. Một biến kiểu `Number` không làm Java lựa chọn ngẫu nhiên `Long` hoặc `Double` để boxing một `int`.
-
-Ngược lại:
+Sơ đồ thể hiện các đường đi chính; một kiểu có thể mở rộng trực tiếp đến nhiều kiểu nằm về phía sau trên nhánh của nó. Chẳng hạn `byte -> long` và `char -> double` đều hợp lệ. `boolean` không tham gia chuyển đổi số; `byte` và `char` không tự động chuyển đổi qua lại.
 
 ```java
-// Minh họa lỗi; không biên dịch.
-Long value = 7;
+byte small = 7;
+long widened = small; // byte -> long
+double decimal = widened; // long -> double
 ```
 
-Boxing trực tiếp một `int` cho ra kiểu `Integer`; nó không tương thích với kiểu tham chiếu `Long`.
-
-Nếu giá trị cần được boxing thành `Long`, tạo một biểu thức nguyên thủy kiểu `long` trước:
+**Mở rộng kiểu không đồng nghĩa luôn giữ nguyên độ chính xác.** `int -> float` và `long -> double` có thể làm tròn, dù không gây tràn theo nghĩa chuyển sang giá trị ngoài miền của kiểu đích.
 
 ```java
-// Minh họa trong một phương thức.
-Long first = 7L;
-
-int value = 7;
-Long second = (long) value;
+long original = 9007199254740993L; // 2^53 + 1
+double rounded = original;         // làm tròn thành 9007199254740992
+boolean lostPrecision = (long) rounded != original; // true
 ```
 
-`7L` đã có kiểu `long`. Ở dòng cuối, biểu thức ép kiểu tạo kết quả `long`; phép gán bên ngoài mới boxing kết quả đó thành `Long`.
+### 2.3. Không phải chuỗi chuyển đổi nào cũng được Java tự ghép
 
-## 5. Unboxing rồi mở rộng kiểu nguyên thủy
-
-Đây là một chuỗi thường gặp và hợp lệ:
-
-```java
-// Minh họa trong một phương thức.
-Integer boxed = 7;
-
-long asLong = boxed;
-double asDouble = boxed;
-```
-
-Luồng tương ứng:
+Điều dễ nhầm nhất là Java **cho phép unboxing rồi widening primitive**, nhưng **không tự thực hiện widening primitive rồi boxing** khi gán hoặc truyền đối số:
 
 ```text
-Integer --unboxing--> int --mở rộng nguyên thủy--> long
-Integer --unboxing--> int --mở rộng nguyên thủy--> double
+Integer -> int -> long           HỢP LỆ: unboxing, sau đó widening primitive
+int -> Integer -> Number         HỢP LỆ: boxing, sau đó widening reference
+int -> long -> Long              KHÔNG tự động: widening primitive rồi boxing
+Integer -> int -> long -> Long   KHÔNG tự động: unboxing, widening, rồi boxing
 ```
 
-Unboxing lấy đúng kiểu nguyên thủy gắn với lớp bao trước. `Integer` được unboxing thành `int`, không phải trực tiếp “unboxing thành Long”.
+`Number` là lớp cha của các wrapper số như `Integer`, `Long`, `Double`; chuyển `Integer -> Number` là **mở rộng tham chiếu** (*widening reference*), khác với `int -> long`.
 
-Các ví dụ khác:
+## 3. Quy tắc phối hợp trong phép gán
+
+Xét các ví dụ độc lập:
 
 ```java
-// Minh họa trong một phương thức.
-Byte small = Byte.valueOf((byte) 1);
-int number = small;
+byte raw = 7;
+Byte boxedByte = raw;       // byte -> Byte: boxing
+long a = boxedByte;        // Byte -> byte -> long: unboxing + widening
+Number b = raw;            // byte -> Byte -> Number: boxing + widening reference
+Object c = 7;              // int -> Integer -> Object: boxing + widening reference
 
-Character letter = Character.valueOf('A');
-int code = letter;
+Integer boxedInt = 7;
+long d = boxedInt;         // Integer -> int -> long
+
+Long correct1 = 7L;        // long -> Long
+Long correct2 = (long) raw;// byte -> long tường minh, sau đó boxing
 ```
 
-`Byte -> byte -> int` và `Character -> char -> int` đều phù hợp với các hướng mở rộng được phép.
-
-Chiều thu hẹp không tự được thêm vào chuỗi:
+Các phép gán sau **không biên dịch**, dù giá trị số có vẻ vừa với kiểu đích:
 
 ```java
-// Minh họa lỗi; không biên dịch.
-Integer boxed = 7;
-short narrowed = boxed;
+// Long wrong1 = 7;        // int -> long -> Long không được ghép ngầm
+// Integer wrong2 = raw;   // byte -> int -> Integer không được ghép ngầm
+// Long wrong3 = boxedInt; // Integer -> int -> long -> Long không được ghép ngầm
 ```
 
-Sau unboxing, `int -> short` là thu hẹp, không phải mở rộng. Nếu thuật toán thật sự cần thu hẹp, phải viết và kiểm tra chính sách về phạm vi/mất dữ liệu rõ ràng; không dùng một phép ép kiểu chỉ để làm lỗi biến mất.
-
-## 6. Không tự thêm bước boxing lần nữa vào cùng phép gán
-
-Câu lệnh sau không hợp lệ:
+Khi thật sự cần `Long` từ `Integer`, chuyển rõ ràng qua kiểu `long`:
 
 ```java
-// Minh họa lỗi; không biên dịch.
 Integer source = 7;
-Long target = source;
+Long target = (long) source; // unboxing -> widening; kết quả long được boxing
 ```
 
-Không có chuyển đổi tham chiếu `Integer -> Long`, và phép gán này cũng không tự nối chuỗi:
+Phép ép `(long) source` vẫn có thể ném `NullPointerException` nếu `source == null`.
 
-```text
-Integer -> int -> long -> Long
-```
+### Trường hợp đặc biệt: hằng số nguyên trong phép gán
 
-Muốn có giá trị `Long`, có thể viết rõ ranh giới giữa các bước:
+Phép gán cho `Byte`, `Short` và `Character` có ngoại lệ: một **biểu thức hằng số tại thời điểm biên dịch** kiểu `byte`, `short`, `char` hoặc `int` có thể được thu hẹp về kiểu nguyên thủy đích nếu giá trị biểu diễn được, rồi được boxing.
 
 ```java
-// Minh họa trong một phương thức.
-Integer source = 7;
+Byte smallest = 127;     // int constant -> byte -> Byte: hợp lệ
+Short code = 1000;       // int constant -> short -> Short: hợp lệ
+Character letter = 65;   // int constant -> char -> Character: 'A'
 
-long widened = source;  // Unboxing rồi mở rộng nguyên thủy.
-Long target = widened;  // Boxing một biểu thức đã có kiểu long.
+// Byte outside = 128;  // lỗi: ngoài miền byte (-128..127)
+
+int variable = 1;
+// Byte fromVariable = variable; // lỗi: biến int không phải hằng số biên dịch
 ```
 
-Hoặc dùng một biểu thức tạo giá trị `long` trước bước gán:
+**Ngoại lệ này dành cho phép gán**, không áp dụng để tự thu hẹp literal khi gọi phương thức:
 
 ```java
-// Minh họa trong một phương thức có source kiểu Integer.
-Long target = (long) source;
-```
-
-Đây không phải phép ép tham chiếu biến đối tượng `Integer` thành đối tượng `Long`. Biểu thức ép kiểu xử lý giá trị nguyên thủy, rồi kết quả được boxing ở phép gán bên ngoài.
-
-Một phương thức chuyển đổi số như `source.longValue()` cũng tạo một kết quả `long` tường minh trước khi boxing nếu gán cho `Long`. Việc này vẫn cần `source` khác `null`.
-
-## 7. Biểu thức có thể tạo kiểu nguyên thủy mới trước khi boxing
-
-Cần phân biệt “chuỗi ngầm định bị cấm trong một ngữ cảnh” với một biểu thức có các bước tính toán riêng.
-
-Ví dụ:
-
-```java
-// Minh họa trong một phương thức.
-Integer source = 7;
-Long result = source + 0L;
-```
-
-Đoạn này hợp lệ:
-
-1. Phép cộng lấy giá trị nguyên thủy từ `source`.
-2. Toán hạng `0L` có kiểu `long`; phép tính số áp dụng quy tắc thăng hạng thích hợp và có kết quả `long`.
-3. Phép gán boxing kết quả `long` thành `Long`.
-
-Điều đó không khiến `Long result = source;` trở nên hợp lệ. Ở hai câu lệnh, biểu thức nguồn của phép gán không có cùng kiểu.
-
-Không khuyến khích cộng `0L` chỉ để giấu ý định chuyển kiểu. Biến trung gian có tên hoặc bước chuyển đổi tường minh thường dễ đọc hơn. Ví dụ này nhằm làm rõ các ranh giới ngữ cảnh.
-
-Tương tự, cộng hai giá trị `Byte` hoặc `Short` không có nghĩa kết quả tự giữ kiểu nhỏ ấy. Phép toán số có quy tắc thăng hạng riêng; luôn xác định kiểu kết quả biểu thức trước khi xét bước gán sang lớp bao.
-
-## 8. Lời gọi phương thức và lựa chọn overload
-
-Một tham số nguyên thủy `long` có thể nhận một `Integer` bằng unboxing rồi mở rộng:
-
-```java
-// Phương thức minh họa, đặt bên trong một lớp.
-static long acceptLongPrimitive(long value) {
-    return value;
-}
-```
-
-```java
-// Minh họa trong một phương thức.
-Integer boxed = 7;
-long result = acceptLongPrimitive(boxed);
-```
-
-Nhưng một tham số lớp bao `Long` không tự nhận một `Integer` bằng chuỗi unboxing–mở rộng–boxing.
-
-Khi có overload:
-
-```java
-// Các phương thức minh họa trong cùng một lớp.
-static String choose(long value) {
-    return "long";
+static void receive(Byte value) {
+    System.out.println(value);
 }
 
-static String choose(Integer value) {
-    return "Integer";
-}
+// receive(1);            // lỗi biên dịch: int không tự thu hẹp rồi boxing sang Byte
+receive((byte) 1);        // hợp lệ: byte -> Byte
 ```
 
-Kết quả:
+## 4. Biểu thức số: unboxing, promotion, phép toán, rồi mới gán
 
-| Lời gọi | Overload được chọn trong ví dụ |
-| --- | --- |
-| `choose(1)` | `choose(long)` |
-| `choose(Integer.valueOf(1))` | `choose(Integer)` |
-
-Với đối số `int`, mở rộng sang `long` đã làm một ứng viên áp dụng ở giai đoạn chưa cần boxing. Java không tiếp tục coi boxing sang `Integer` là một cách tốt hơn để thay thế lựa chọn của giai đoạn ấy.
-
-Với đối số đã có kiểu `Integer`, overload `Integer` nhận đúng kiểu mà không cần unboxing; chuyển sang `long` cần unboxing rồi mở rộng.
-
-Đây là cách phân tích theo giai đoạn của overload, không phải một luật “mọi chuyển đổi nguyên thủy luôn thắng mọi lớp bao” trong mọi nhóm phương thức.
-
-### Ngữ cảnh gán có ngoại lệ hằng số riêng
-
-`Byte b = 1;` có thể hợp lệ vì phép gán cho phép thu hẹp một hằng số nguyên biểu diễn được rồi boxing trong trường hợp quy định. Đó không phải mở rộng nguyên thủy và không có nghĩa mọi lời gọi nhận `Byte` đều nhận literal `int` như vậy.
-
-Đừng dùng ngoại lệ này để suy ra rằng `Long b = 1;` phải hợp lệ; chúng là các chuỗi chuyển đổi khác nhau.
-
-## 9. Number không tự unboxing thành một kiểu số tùy ý
+Trong các phép toán số như `+`, `-`, `*`, `/` và so sánh số, wrapper thích hợp được unbox; sau đó Java áp dụng **binary numeric promotion** để xác định kiểu toán hạng và kiểu kết quả. Kết quả phép toán có thể tiếp tục được widening hoặc boxing tùy nơi gán.
 
 ```java
-// Minh họa lỗi; không biên dịch.
-Number number = Integer.valueOf(7);
-long value = number;
+Integer left = 10;
+Long right = 20L;
+
+long total = left + right;
+// left -> int; right -> long; int được nâng lên long; kết quả là long (30)
+
+Integer first = 2;
+Integer second = 3;
+Integer boxedSum = first + second;
+// unbox hai Integer -> cộng int -> boxing kết quả int thành Integer
 ```
 
-Biểu thức `number` có kiểu `Number`, không phải một trong các lớp bao cụ thể để áp dụng bước unboxing phù hợp ở đây.
-
-Nếu hợp đồng là lấy giá trị `long` từ bất kỳ đối tượng `Number` nào, gọi API chuyển đổi số tường minh:
+Với `byte`, `short` và `char`, phép toán số thông thường trước hết nâng toán hạng lên ít nhất `int`:
 
 ```java
-// Minh họa trong một phương thức có number khác null.
-long value = number.longValue();
+Byte a = 1;
+Byte b = 2;
+int sum = a + b;          // kết quả là int
+// Byte wrong = a + b;    // lỗi: kết quả int không tự thu hẹp về Byte
 ```
 
-Đây là lời gọi phương thức theo hợp đồng `Number`, không phải việc trình biên dịch tự chọn lớp bao dựa vào đối tượng thực tế. Nếu số ban đầu có phần lẻ hoặc nằm ngoài phạm vi kiểu đích, cần kiểm tra quy tắc chuyển đổi của loại số cụ thể.
-
-Tương tự, một biến `Object` đang giữ `Integer` không được tự gán sang mọi kiểu nguyên thủy chỉ vì người viết biết dữ liệu bên trong. Đừng dùng ép tham chiếu thiếu kiểm chứng để thay cho một hợp đồng kiểu rõ ràng.
-
-## 10. Hai rủi ro runtime: null và độ chính xác
-
-### Unboxing null xảy ra trước bước mở rộng
+### Bẫy tràn số trước khi mở rộng
 
 ```java
-// Minh họa lỗi khi chạy.
-Integer missing = null;
-long value = missing;
+Integer max = Integer.MAX_VALUE;
+Integer one = 1;
+
+long wrong = max + one;          // -2147483648: phép cộng int đã tràn
+long correct = (long) max + one; // 2147483648: mở rộng trước khi cộng
 ```
 
-Không có một `int` để mở rộng sang `long`. Chuyển đích sang kiểu rộng hơn không tránh được `NullPointerException`.
+Điểm quyết định là **kiểu của phép toán**, không phải kiểu biến nhận kết quả. Ở biểu thức `max + one`, hai `Integer` được unbox thành `int`, phép cộng xảy ra theo kiểu `int`, rồi kết quả đã tràn mới được mở rộng sang `long`. Ép toán hạng đầu sang `long` khiến phép cộng được thực hiện theo kiểu `long`.
 
-### Mở rộng không luôn giữ mọi chữ số chính xác
+## 5. Overload ưu tiên cách gọi không cần boxing
 
-`int -> long` giữ được toàn bộ giá trị `int`. Nhưng một số chuyển đổi sang số dấu phẩy động có thể mất độ chính xác, dù được phân loại là mở rộng.
-
-```java
-// Minh họa trong một phương thức.
-Integer exact = 16_777_217;
-float rounded = exact;
-int observed = (int) rounded;
-```
-
-`exact` được unboxing thành `int`, rồi mở rộng sang `float`. Giá trị `16_777_217` không được biểu diễn chính xác ở dạng `float` trong trường hợp này; `observed` là `16_777_216`.
-
-Boxing/unboxing không tự tạo thêm độ chính xác cho phép chuyển nguyên thủy phía sau. Khi dữ liệu yêu cầu giữ chính xác số nguyên lớn hoặc phần thập phân theo quy tắc nghiệp vụ, phải chọn mô hình số phù hợp và kiểm tra phạm vi.
-
-## 11. Chương trình đầy đủ
-
-Lưu vào `ConversionCompositionDemo.java`:
+Java xét các phương thức overload theo nhiều giai đoạn. Trước hết, trình biên dịch tìm lời gọi áp dụng được bằng chuyển đổi kiểu không cần boxing/unboxing, bao gồm widening primitive. Chỉ khi giai đoạn này không tìm được phương thức phù hợp, Java mới xét thêm boxing/unboxing. Bởi vậy, widening primitive có thể được chọn trước boxing.
 
 ```java
-public class ConversionCompositionDemo {
-    static String choose(long value) {
+public class OverloadExample {
+    static String select(long value) {
         return "long";
     }
 
-    static String choose(Integer value) {
+    static String select(Integer value) {
         return "Integer";
     }
 
-    static long acceptLongPrimitive(long value) {
-        return value;
-    }
-
     public static void main(String[] args) {
-        int primitive = 7;
-        long widenedPrimitive = primitive;
-        System.out.println("primitive=" + widenedPrimitive);
-
-        Integer boxed = primitive;
-        Number number = boxed;
-        Object object = primitive;
-        System.out.println("boxedKinds="
-                + number.getClass().getSimpleName() + "/"
-                + object.getClass().getSimpleName());
-
-        long widenedFromBox = boxed;
-        System.out.println("unboxed=" + widenedFromBox);
-
-        Long directLong = 7L;
-        System.out.println("wrapper=" + directLong);
-
-        long intermediate = boxed;
-        Long twoSteps = intermediate;
-        System.out.println("twoSteps=" + twoSteps);
-
-        Long fromCast = (long) boxed;
-        System.out.println("cast=" + fromCast);
-
-        Long fromArithmetic = boxed + 0L;
-        System.out.println("arithmetic=" + fromArithmetic);
-
-        Character letter = 'A';
-        int code = letter;
-        System.out.println("charCode=" + code);
-
-        System.out.println(choose(1));
-        System.out.println(choose(Integer.valueOf(1)));
-
-        System.out.println("parameter=" + acceptLongPrimitive(boxed));
-
-        Integer exact = 16_777_217;
-        float rounded = exact;
-        System.out.println("rounded=" + (int) rounded);
-
-        Integer missing = null;
-        try {
-            long value = missing;
-            System.out.println(value);
-        } catch (NullPointerException ex) {
-            System.out.println("null cannot unbox");
-        }
+        System.out.println(select(5));                 // long
+        System.out.println(select(Integer.valueOf(5))); // Integer
     }
 }
 ```
 
-Biên dịch và chạy:
+- `select(5)`: đối số là `int`. `int -> long` áp dụng ngay ở giai đoạn đầu nên chọn `select(long)`, dù `int -> Integer` cũng có thể boxing ở giai đoạn sau.
+- `select(Integer.valueOf(5))`: đối số đã là `Integer`, nên phương thức nhận `Integer` khớp trực tiếp.
 
-```shell
-javac --release 17 -encoding UTF-8 ConversionCompositionDemo.java
-java ConversionCompositionDemo
+Tương tự, một phương thức chỉ nhận `long` vẫn có thể nhận đối số `Integer` thông qua `Integer -> int -> long`; một phương thức chỉ nhận `Number` vẫn có thể nhận literal `5` thông qua `int -> Integer -> Number`. Đây là các chuyển đổi hợp lệ trong ngữ cảnh lời gọi phương thức.
+
+Đừng dự đoán overload chỉ dựa trên việc phương thức nào có tên wrapper trông “gần” với đối số. Hãy xác định **kiểu biểu thức ban đầu** và **giai đoạn chuyển đổi được phép**. Khi thiết kế API mới, nên tránh overload chỉ khác nhau giữa primitive và wrapper nếu không thật sự cần.
+
+## 6. Những rủi ro thời gian chạy và lỗi ngữ nghĩa
+
+### 6.1. Unboxing `null`
+
+```java
+Integer possibleCount = null;
+// int count = possibleCount; // biên dịch được, chạy sẽ ném NullPointerException
+// long total = possibleCount; // cũng NPE: unbox trước rồi mới widening
+
+int safeCount = possibleCount != null ? possibleCount : 0;
 ```
 
-Stdout chính xác:
+Biểu thức điều kiện `?:` cũng có thể tạo ngữ cảnh chuyển đổi số và unboxing:
 
-```text
-primitive=7
-boxedKinds=Integer/Integer
-unboxed=7
-wrapper=7
-twoSteps=7
-cast=7
-arithmetic=7
-charCode=65
-long
-Integer
-parameter=7
-rounded=16777216
-null cannot unbox
+```java
+Integer cached = null;
+boolean useDefault = false;
+
+// long selected = useDefault ? 0L : cached;
+// Với useDefault == false, nhánh cached được chọn rồi unbox -> NPE.
 ```
 
-Các dòng `twoSteps`, `cast` và `arithmetic` cho cùng giá trị nhưng không đi qua cùng một cấu trúc biểu thức. Chúng minh họa vì sao cần xác định kiểu tại từng ranh giới thay vì chỉ nhìn giá trị cuối.
+Mỗi nhánh chỉ được đánh giá khi được chọn, nhưng kiểu của cả biểu thức điều kiện vẫn tuân theo quy tắc kiểu của Java. Không nên xem `?:` là cách tự động chống `null`.
 
-Ví dụ bắt `NullPointerException` chỉ để tiếp tục quan sát trong chương trình học. Trong ứng dụng, nên kiểm tra và xử lý dữ liệu thiếu theo hợp đồng trước khi chuyển sang kiểu nguyên thủy.
+Khi đọc từ collection, cần kiểm tra khả năng thiếu khóa hoặc giá trị `null` trước khi unbox:
 
-## 12. Tự kiểm tra và cách tránh lỗi
+```java
+import java.util.HashMap;
+import java.util.Map;
 
-Khi gặp một chuyển đổi khó hiểu, viết ra chuỗi kiểu cụ thể, rồi kiểm tra ngữ cảnh cho từng mũi tên.
+Map<String, Integer> counts = new HashMap<>();
+Integer stored = counts.get("success"); // null nếu chưa có khóa
+int safe = stored != null ? stored : 0;
+counts.put("success", safe + 1);
+```
 
-| Câu lệnh | Hợp lệ? | Chuỗi chính |
+`getOrDefault(key, 0)` tiện khi **khóa không tồn tại**, nhưng nếu map cho phép khóa ánh xạ đến `null` và khóa đó đang tồn tại, kết quả vẫn có thể là `null`; unboxing vẫn có thể ném NPE.
+
+### 6.2. `==` giữa wrapper khác `==` với primitive
+
+```java
+Integer x = 1000;
+Integer y = 1000;
+
+boolean sameReference = x == y; // so sánh tham chiếu, không dùng để so giá trị
+boolean sameValue = x.equals(y); // true: hai Integer có cùng giá trị
+boolean numericCompare = x == 1000; // true: x được unbox thành int
+```
+
+Wrapper có thể được tái sử dụng qua cơ chế cache, vì vậy kết quả `x == y` không nên được dùng để kết luận giá trị số có bằng nhau. Với wrapper có khả năng `null`, `x == 1000` cũng có nguy cơ NPE. Khi so sánh giá trị, dùng `equals` sau khi kiểm tra `null` hoặc chuẩn hóa về primitive nếu đã bảo đảm không null.
+
+`equals` của wrapper phân biệt **loại wrapper**:
+
+```java
+Integer intValue = 10;
+Long longValue = 10L;
+boolean equal = intValue.equals(longValue); // false: Integer khác Long
+```
+
+Hệ quả thực tế là `Map<Long, String>` lưu khóa `1L` sẽ không tìm thấy khóa đó bằng `map.get(1)`: số `1` được boxing thành `Integer`, khác `Long` theo `equals`.
+
+## 7. Cách áp dụng trong Java hiện đại
+
+| Tình huống | Lựa chọn phù hợp | Lý do |
 | --- | --- | --- |
-| `Number n = 1;` | Có | `int -> Integer -> Number` |
-| `Integer i = 1; long n = i;` | Có nếu i khác null khi chạy | `Integer -> int -> long` |
-| `Long n = 1;` | Không | Không tự mở rộng rồi boxing ở phép gán này |
-| `Integer i = 1; Long n = i;` | Không | Không tự unboxing–mở rộng–boxing |
-| `Integer i = 1; Long n = (long) i;` | Có nếu i khác null khi chạy | Biểu thức cast tạo `long`, rồi gán boxing |
-| `Number n = 1; long x = n;` | Không | Không tự chọn unboxing từ kiểu `Number` |
+| Đếm, tính tổng, vòng lặp nhiều phép toán số | `int`, `long`, `double`... | Tránh nullable ngoài ý muốn và giảm chi phí wrapper trên đường xử lý nóng. |
+| Trường dữ liệu có thể chưa được cung cấp | `Integer`, `Long`... nếu hợp đồng thực sự cần `null` | Phân biệt “chưa có” với giá trị `0`; kiểm tra trước khi unbox. |
+| Generic collections như `List<Integer>`, `Map<String, Long>` | Wrapper tương ứng | Generics không nhận trực tiếp `int`, `long` làm type argument. |
+| Xử lý luồng số lớn không cần `null` | Mảng primitive, `IntStream`, `LongStream`, `DoubleStream` | Các stream chuyên biệt (từ Java 8) giúp tránh nhiều thao tác boxing trong pipeline. |
+| Giao tiếp giữa nhiều độ rộng số | Chuyển kiểu rõ ràng tại ranh giới | Dễ nhận ra mất độ chính xác, tràn số hoặc thay đổi kiểu wrapper. |
 
-Bài tập:
+Ví dụ, khi tính tổng một tập số nguyên:
 
-1. Giải thích sự khác nhau giữa mở rộng `int -> long` và mở rộng tham chiếu `Integer -> Number`.
-2. Dự đoán tính hợp lệ của `Object x = 1;`, `Double y = 1;` và `Double z = 1.0;`.
-3. Viết cách chuyển một `Integer` khác `null` sang `Long` bằng biến trung gian, không ép tham chiếu giữa hai lớp bao.
-4. Vì sao `Long x = i + 0L;` hợp lệ nhưng `Long x = i;` không hợp lệ khi `i` là `Integer`?
-5. Nếu thay `i` bằng `null`, những cách chuyển giá trị nào trong bài sẽ cần chính sách xử lý thiếu trước?
-6. Đổi đối số của `choose` từ `int` sang `Integer` và giải thích overload được chọn theo giai đoạn.
-7. Vì sao tên “mở rộng” không đủ để khẳng định mọi giá trị số nguyên vẫn chính xác sau khi đi qua `float`?
+```java
+import java.util.stream.IntStream;
 
-Tránh các lỗi như coi mọi lớp bao số là có thể gán qua lại, cho rằng mở rộng tránh được unboxing `null`, hoặc dùng một biểu thức tính toán khó đọc chỉ để lách lỗi chuyển kiểu.
+int total = IntStream.of(2, 4, 6, 8).sum(); // xử lý primitive int
+```
 
-## Tài liệu đối chiếu
+Khi API yêu cầu `List<Integer>`, boxing vẫn là một cơ chế đúng và hữu ích. Wrapper có chi phí quản lý tham chiếu và *có thể* tạo thêm đối tượng; JVM/JIT có khả năng tối ưu một số trường hợp, nên không mặc định rằng mỗi lần boxing đều cấp phát đối tượng mới. Chỉ tối ưu khi có nhu cầu thực tế và số liệu đo hiệu năng.
 
-- [Java Language Specification — Widening Primitive Conversion (§5.1.2)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.2): hướng mở rộng và các trường hợp mất độ chính xác.
-- [Java Language Specification — Boxing và Unboxing (§5.1.7–§5.1.8)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.7): cặp nguyên thủy/lớp bao.
-- [Java Language Specification — Assignment Contexts (§5.2)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.2): các chuỗi chuyển đổi trong phép gán.
-- [Java Language Specification — Invocation Contexts (§5.3)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.3): chuyển đổi khi truyền đối số.
-- [Java Language Specification — Method Applicability (§15.12.2)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.2): các giai đoạn chọn overload.
+**Quy trình kiểm tra một biểu thức có nhiều chuyển đổi:**
+
+1. Xác định kiểu khai báo của từng biến/literal (`5` là `int`, `5L` là `long`).
+2. Xác định ngữ cảnh: phép gán, gọi phương thức hay phép toán số.
+3. Với phép toán, kiểm tra unboxing và numeric promotion **trước** khi xét kiểu biến nhận kết quả.
+4. Kiểm tra chuỗi chuyển đổi có được ngữ cảnh đó cho phép; không giả định `widening primitive -> boxing` là tự động.
+5. Xét `null`, tràn số, mất độ chính xác và kiểu wrapper cuối cùng.
+
+## 8. Tự kiểm tra
+
+Dự đoán **biên dịch hay không** cho từng dòng độc lập, nếu biên dịch thì nêu kiểu chuyển đổi và kết quả. Đoạn mã sau có chủ ý chứa dòng sai để luyện nhận diện lỗi:
+
+```java
+Integer a = 4;
+long p = a;                  // (1)
+Long q = 4;                  // (2)
+Long r = (long) a;           // (3)
+Number s = 4;               // (4)
+Byte t = 100;               // (5)
+
+Integer high = Integer.MAX_VALUE;
+long u = high + 1;          // (6)
+long v = (long) high + 1;   // (7)
+```
+
+### Đáp án và giải thích
+
+- **(1)** Hợp lệ: `Integer -> int -> long`; `p = 4`.
+- **(2)** Không biên dịch: literal `4` là `int`; không tự ghép `int -> long -> Long`.
+- **(3)** Hợp lệ: ép `a` thành `long` (unboxing + widening), rồi boxing thành `Long`; `r = 4L`.
+- **(4)** Hợp lệ: `int -> Integer -> Number`; đối tượng thực tế là `Integer`.
+- **(5)** Hợp lệ: hằng `int` có giá trị trong miền `byte`; thu hẹp rồi boxing thành `Byte`.
+- **(6)** Hợp lệ nhưng tràn theo `int`; `u = -2147483648L`.
+- **(7)** Hợp lệ và cộng theo `long`; `v = 2147483648L`.
+
+## 9. Tài liệu đối chiếu
+
+- [Java Language Specification — §5.1.2 Widening Primitive Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.2).
+- [Java Language Specification — §5.1.7 Boxing Conversion và §5.1.8 Unboxing Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.7).
+- [Java Language Specification — §5.2 Assignment Contexts và §5.3 Invocation Contexts](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.2).
+- [Java Language Specification — §15.12.2 Compile-Time Step 2: Determine Method Signature](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.2).

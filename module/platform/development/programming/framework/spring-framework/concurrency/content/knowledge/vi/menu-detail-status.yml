@@ -4,44 +4,13 @@ menu:
   childs:
   - slug: overview-001
     title: 'Đồng thời trong Spring: mục đích và các tình huống sử dụng'
-    status: WRITTEN
+    status: ""
     difficult: BASIC
-    focus: Lợi ích, tình huống và giới hạn tài nguyên. Định vị nhu cầu concurrency.
-    problemSolved: Concurrency không mặc nhiên tăng tốc.
-    mechanism: API I/O và @Async MVC.
-    applicationValue: Chọn mô hình theo workload và độ tin cậy.
-    summary: |
-      # 0. Định hướng học tập
-
-      ## 1. Mục đích của bài học
-
-      **Đồng thời trong Spring: mục đích và các tình huống sử dụng**
-
-      Concurrency trong Spring xuất hiện vì nhiều request, thao tác I/O, job nền và việc định kỳ có thể cùng tồn tại. Bài học giúp đánh giá nhu cầu thực trước khi thêm thread hay annotation: lúc nào việc chồng lấp I/O hữu ích, khi nào tác vụ nền phải có độ bền, và giới hạn pool, hàng đợi, downstream ảnh hưởng hiệu quả ra sao.
-
-      Đây là bức tranh định hướng toàn chương; các công cụ Spring được giới thiệu theo nhu cầu sử dụng để tránh đồng nhất `@Async` với non-blocking I/O hoặc xem nhiều thread là cách tăng tốc mặc định.
-
-      ## 2. Những câu hỏi người học phải tự trả lời được
-
-      ### Bản chất và động cơ concurrency
-
-      1. Concurrency khác parallelism, asynchrony và non-blocking ở những khía cạnh nào?
-      2. Vì sao hai cuộc gọi I/O độc lập có thể được chồng lấp thời gian chờ nhưng latency không nhất thiết giảm đúng như phép cộng lý tưởng?
-      3. Khi nào chuyển một việc ngắn sang task nền chỉ làm tăng chi phí điều phối?
-
-      ### Lựa chọn cơ chế và giới hạn
-
-      1. Trong các tình huống gửi thông báo, xuất báo cáo và đồng bộ theo lịch, yêu cầu độ bền và thời điểm nhận kết quả làm thay đổi thiết kế ra sao?
-      2. Trước khi tăng số worker, cần đo những giới hạn nào ở executor, database và dịch vụ phụ thuộc?
-      3. Vì sao `@Async` thường không làm lệnh JDBC blocking trở thành non-blocking?
-
-      ## 3. Sau khi học xong, người học phải đạt được điều gì?
-
-      | Năng lực | Kết quả mong đợi |
-      | --- | --- |
-      | Phân loại nhu cầu đồng thời | Gắn từng tình huống I/O, CPU, job nền và lịch định kỳ với mục tiêu thực thi phù hợp, giải thích lý do. |
-      | Chọn công cụ ở mức kiến trúc | Đề xuất executor, `@Async`, `@Scheduled` hoặc queue bền vững theo nhu cầu và mức bảo đảm. |
-      | Đánh giá tải và rủi ro | Nêu được queue saturation, shared state, lỗi, shutdown, transaction và metric cần đo trước khi triển khai. |
+    focus: ''
+    problemSolved: ''
+    mechanism: ''
+    applicationValue: ''
+    summary: ''
   - slug: overview-002
     title: Phân biệt đồng bộ, bất đồng bộ, song song và lập lịch
     status: WRITTEN
@@ -515,48 +484,13 @@ menu:
       | Xác định phạm vi | Phân biệt khóa một JVM với transaction/conditional update trên dữ liệu nhiều replica. |
   - slug: thread-fundamentals-005
     title: Quan hệ happens-before khi gửi tác vụ và nhận kết quả
-    status: WRITTEN
+    status: ""
     difficult: ADVANCED
-    focus: Công bố bộ nhớ qua task.
-    problemSolved: HB không làm counter++ atomic.
-    mechanism: ExecutorService submit/get. Dự đoán output 42 theo HB.
-    applicationValue: Công bố kết quả từ TaskExecutor.
-    summary: |
-      # 0. Định hướng học tập
-
-      ## 1. Mục đích của bài học
-
-      **Quan hệ happens-before khi gửi tác vụ và nhận kết quả**
-
-      Tập trung vào hợp đồng công bố bộ nhớ khi nộp task và tiêu thụ kết quả: ghi trước `execute/submit` happens-before thực thi task; ghi trong task happens-before hành động sau `Future.get`. Người học phải biết nối hai cạnh theo tính bắc cầu, đồng thời không nhầm hoàn tất một future với an toàn của những task còn cạnh tranh dữ liệu.
-
-      ## 2. Những câu hỏi người học phải tự trả lời được
-
-      ### Hai cạnh happens-before
-
-      1. Ghi input trước `Executor.execute/ExecutorService.submit` được task quan sát nhờ quan hệ nào?
-      2. `submit` trả về có chứng minh task xong chưa, và vì sao `Future.get` là mốc tiêu thụ kết quả?
-      3. Nếu task B được submit sau `writer.get`, làm sao chứng minh B nhìn thấy output của task A?
-
-      ### Giới hạn và lỗi
-
-      1. Ghi mutable input sau submit hoặc đọc output ngay sau `execute` có thể sai ra sao?
-      2. Vì sao gọi `get` cho mọi Future không làm hai thao tác `counter++` chạy đồng thời trở thành atomic?
-      3. Khi timeout, `ExecutionException` hoặc cancellation xảy ra, caller có thể kết luận điều gì về kết quả?
-
-      ### Ứng dụng Spring
-
-      1. Spring `AsyncTaskExecutor.submit` và `@Async` đi qua proxy áp dụng ranh giới submit/nhận future thế nào?
-
-      ## 3. Sau khi học xong, người học phải đạt được điều gì?
-
-      | Năng lực | Kết quả mong đợi |
-      | --- | --- |
-      | Chứng minh công bố | Vẽ hai cạnh submit→task và task→`Future.get` trên timeline. |
-      | Dự đoán kết quả | Giải thích ví dụ `SharedState` trả 42 không cần volatile khi các cạnh HB đầy đủ. |
-      | Nhận diện đọc sớm | Sửa đoạn `execute` rồi đọc field ngay bằng cơ chế lấy kết quả/chờ đúng. |
-      | Phân tích đồng thời | Chứng minh `Future.get` không thay thế atomic update giữa hai worker. |
-      | Áp dụng Spring | Xác định vị trí proxy, executor, future và exception trong luồng `@Async`. |
+    focus: ''
+    problemSolved: ''
+    mechanism: ''
+    applicationValue: ''
+    summary: ''
   - slug: thread-fundamentals-006
     title: Khóa, biến atomic và cấu trúc dữ liệu đồng thời
     status: WRITTEN
@@ -604,49 +538,13 @@ menu:
       | Chọn công cụ | So sánh `LongAdder`, read-write lock và DB transaction theo ranh giới nhất quán. |
   - slug: thread-fundamentals-007
     title: Chờ tài nguyên khác với sử dụng CPU
-    status: WRITTEN
+    status: ""
     difficult: INTERMEDIATE
-    focus: CPU và thời gian chờ.
-    problemSolved: CPU thấp không có nghĩa app khỏe.
-    mechanism: ThreadMXBean, Thread.State, Little's Law. Busy loop so với sleep.
-    applicationValue: Chọn executor dựa trên bottleneck.
-    summary: |
-      # 0. Định hướng học tập
-
-      ## 1. Mục đích của bài học
-
-      **Chờ tài nguyên khác với sử dụng CPU**
-
-      Đọc đúng số liệu hiệu năng: request lâu không nhất thiết CPU bận; thread có thể chờ DB, network, lock hoặc queue. Thông qua wall-clock/CPU time, `Thread.State`, `ThreadMXBean`, ví dụ Spring MVC/WebFlux và virtual threads, bài học giúp chẩn đoán bottleneck trước khi tuning executor, thay vì tăng số luồng theo trực giác.
-
-      ## 2. Những câu hỏi người học phải tự trả lời được
-
-      ### CPU time, wall time và trạng thái
-
-      1. Vì sao request 420 ms có thể chỉ sử dụng khoảng 40 ms CPU?
-      2. `RUNNABLE` khác `BLOCKED`/`WAITING` ở ý nghĩa gì và vì sao thread dump đơn lẻ chưa đủ kết luận?
-      3. Thí nghiệm `ThreadMXBean` giữa busy loop và `sleep` cho thấy điều gì, đâu là giới hạn đo đạc?
-
-      ### Mô hình I/O trong Spring
-
-      1. Trong Spring MVC và `@Async`, blocking JDBC/HTTP giữ thread nào, và chuyển executor có làm I/O nonblocking không?
-      2. WebFlux event loop, `boundedElastic` và virtual threads phân biệt ra sao khi xử lý blocking I/O?
-      3. Vì sao virtual threads không bỏ qua giới hạn kết nối DB hoặc tăng lõi CPU?
-
-      ### Đo và dự toán tải
-
-      1. Từ `L=λ×W`, làm sao suy ra số request trung bình đang chờ với 200 req/s và 250 ms latency?
-      2. Khi CPU thấp nhưng p99 tăng, bạn sẽ thu thập thread dumps, tracing và pool metrics theo thứ tự nào?
-
-      ## 3. Sau khi học xong, người học phải đạt được điều gì?
-
-      | Năng lực | Kết quả mong đợi |
-      | --- | --- |
-      | Phân rã thời gian | So sánh CPU time và wall-clock để xác định pha tính/chờ. |
-      | Đọc thread dump | Diễn giải thread state kèm stack và lock owner trước khi chẩn đoán. |
-      | Chọn mô hình I/O | Phân biệt MVC blocking, Reactor nonblocking, boundedElastic và virtual-thread execution. |
-      | Ước lượng concurrency | Áp dụng Little's Law cho thời gian chờ và nêu giả định trạng thái ổn định. |
-      | Thiết kế kiểm chứng | Đo p95/p99, queue, connection pool, timeout và CPU quota trước/sau thay đổi. |
+    focus: ''
+    problemSolved: ''
+    mechanism: ''
+    applicationValue: ''
+    summary: ''
   - slug: thread-fundamentals-008
     title: Deadlock, cạn luồng và giới hạn của việc tăng số luồng
     status: WRITTEN
@@ -1766,10 +1664,10 @@ menu:
     title: Khai báo ThreadPoolTaskExecutor thành bean do container quản lý
     status: WRITTEN
     difficult: BASIC
-    focus: Bean và lifecycle.
-    problemSolved: Ai sở hữu executor?. Initialize hai lần.
-    mechanism: Bean và DI.
-    applicationValue: Ai sở hữu executor?. Bean và DI.
+    focus: Khai báo ThreadPoolTaskExecutor thành Spring @Bean, inject qua DI/@Qualifier và giao vòng đời khởi tạo, shutdown cho container.
+    problemSolved: Tránh tạo pool thủ công theo từng request, quên shutdown() gây rò rỉ thread, gọi initialize() trùng hoặc tự đóng pool dùng chung.
+    mechanism: ThreadPoolTaskExecutor bọc ThreadPoolExecutor và triển khai InitializingBean, DisposableBean cùng SmartLifecycle để Spring tự initialize() và destroy().
+    applicationValue: Cung cấp mẫu chuẩn quản lý pool tập trung trong một JVM, kết hợp @Qualifier, @Async("beanName") và chính sách chờ khi đóng context.
     summary: |
       # 0. Định hướng học tập
 
@@ -1805,10 +1703,10 @@ menu:
     title: corePoolSize và maxPoolSize
     status: WRITTEN
     difficult: BASIC
-    focus: Hai ngưỡng worker.
-    problemSolved: Pool tạo bao nhiêu worker?. Nhầm max và throughput.
-    mechanism: Lập bảng 7 task.
-    applicationValue: Pool tạo bao nhiêu worker?. Lập bảng 7 task.
+    focus: Phân biệt ngưỡng worker lõi (corePoolSize) và trần mở rộng (maxPoolSize) khi đọc cùng queueCapacity.
+    problemSolved: Lý giải vì sao đặt maxPoolSize lớn nhưng pool vẫn giữ số worker thấp, tránh nhầm maxPoolSize với throughput hay corePoolSize với số thread tạo sẵn.
+    mechanism: Sau khi đạt corePoolSize, ThreadPoolExecutor ưu tiên xếp hàng vào queue rồi mới mở thêm worker tới maxPoolSize khi queue không nhận thêm.
+    applicationValue: Giúp dự đoán số worker thực tế dưới tải và cân chỉnh corePoolSize/maxPoolSize theo CPU, I/O và giới hạn kết nối downstream.
     summary: |
       # 0. Định hướng học tập
 
@@ -1844,10 +1742,10 @@ menu:
     title: queueCapacity và lựa chọn hàng đợi nội bộ
     status: WRITTEN
     difficult: INTERMEDIATE
-    focus: Queue internals.
-    problemSolved: Task chờ ở đâu?. Queue dài và latency.
-    mechanism: Thử hai loại queue.
-    applicationValue: Task chờ ở đâu?. Thử hai loại queue.
+    focus: Cách queueCapacity quyết định kiểu hàng đợi nội bộ của ThreadPoolTaskExecutor (LinkedBlockingQueue vs SynchronousQueue) và độ trễ xếp hàng.
+    problemSolved: Phân biệt hàng đợi đệm tác vụ chờ với bàn giao trực tiếp, tránh hiểu nhầm getQueueSize() == 0 là rảnh hay dùng setQueueCapacity để đổi queue runtime.
+    mechanism: queueCapacity dương tạo LinkedBlockingQueue có dung lượng cố định lúc khởi tạo; queueCapacity bằng 0 hoặc âm tạo SynchronousQueue không lưu backlog.
+    applicationValue: Cân bằng giữa khả năng hấp thụ burst ngắn bằng ngân sách chờ và phát hiện quá tải sớm, kết hợp backpressure khi bộ nhớ hạn chế.
     summary: |
       # 0. Định hướng học tập
 
@@ -1883,10 +1781,10 @@ menu:
     title: 'Thứ tự nhận tác vụ: tạo luồng cơ bản, xếp hàng, mở rộng rồi từ chối'
     status: WRITTEN
     difficult: INTERMEDIATE
-    focus: Admission algorithm.
-    problemSolved: Vì sao task bị reject?. Nhầm FIFO completion.
-    mechanism: Theo dõi 4 bước.
-    applicationValue: Vì sao task bị reject?. Theo dõi 4 bước.
+    focus: Thuật toán tiếp nhận tác vụ bốn bước của ThreadPoolExecutor, nhánh kiểm tra trạng thái shutdown và bốn chính sách từ chối.
+    problemSolved: Xác định chính xác khi nào task chạy ngay, xếp hàng hay bị reject (TaskRejectedException), và vì sao thứ tự bắt đầu hay hoàn tất không theo FIFO.
+    mechanism: Kiểm tra poolSize dưới corePoolSize, gọi workQueue.offer, xác nhận lại trạng thái không shutdown, mở rộng tới maxPoolSize rồi gọi RejectedExecutionHandler.
+    applicationValue: Chẩn đoán pool bão hòa, ngăn starvation do task cha chờ task con trên cùng pool và chọn policy từ chối an toàn cho caller.
     summary: |
       # 0. Định hướng học tập
 
@@ -1922,10 +1820,10 @@ menu:
     title: Vì sao hàng đợi không giới hạn làm maxPoolSize khó phát huy tác dụng
     status: WRITTEN
     difficult: INTERMEDIATE
-    focus: Queue gần vô hạn.
-    problemSolved: Vì sao max không tăng?. Backlog che quá tải.
-    mechanism: So sánh ba queue.
-    applicationValue: Vì sao max không tăng?. So sánh ba queue.
+    focus: Hệ quả của hàng đợi gần như vô hạn (Integer.MAX_VALUE) làm nhánh mở rộng lên maxPoolSize bị vô hiệu và che giấu backlog.
+    problemSolved: Chẩn đoán tình trạng poolSize kẹt ở corePoolSize, rejectedCount gần 0 nhưng queueSize, bộ nhớ heap và độ trễ p95/p99 tăng liên tục.
+    mechanism: Vì LinkedBlockingQueue(Integer.MAX_VALUE) liên tục nhận task qua offer() thành công, điều kiện queue từ chối để tạo non-core worker gần như không xảy ra.
+    applicationValue: Định hướng thay queue mặc định quá lớn bằng queue hữu hạn gắn với SLO, backlog giới hạn, khả năng downstream và chính sách reject rõ ràng.
     summary: |
       # 0. Định hướng học tập
 
@@ -1961,10 +1859,10 @@ menu:
     title: queueCapacity bằng 0 và chuyển giao trực tiếp
     status: WRITTEN
     difficult: INTERMEDIATE
-    focus: Direct handoff.
-    problemSolved: Queue=0 nhận task ra sao?. Thread quá nhiều.
-    mechanism: Latch thử saturation.
-    applicationValue: Queue=0 nhận task ra sao?. Latch thử saturation.
+    focus: Hành vi bàn giao trực tiếp của queueCapacity bằng 0 qua SynchronousQueue, phân biệt với mô hình tạo thread mới cho từng task.
+    problemSolved: Tránh hiểu nhầm queueCapacity bằng 0 luôn từ chối hoặc tạo thread mới mỗi lần gọi, và tránh dùng maxPoolSize quá lớn gây cạn native thread/DB.
+    mechanism: SynchronousQueue.offer() chỉ thành công khi có worker rảnh đang chờ nhận; nếu không, pool mở rộng ngay đến maxPoolSize hoặc kích hoạt rejection.
+    applicationValue: Phù hợp khi ưu tiên không tích tụ backlog trong RAM, mở rộng concurrency sớm và phát hiện bão hòa nhanh qua activeCount và số lần reject.
     summary: |
       # 0. Định hướng học tập
 
@@ -2000,10 +1898,10 @@ menu:
     title: keepAliveSeconds và allowCoreThreadTimeOut
     status: WRITTEN
     difficult: INTERMEDIATE
-    focus: Idle timeout.
-    problemSolved: Khi nào worker hết hạn?. Nhầm idle với task timeout.
-    mechanism: Đo core timeout.
-    applicationValue: Khi nào worker hết hạn?. Đo core timeout.
+    focus: Cơ chế thu hồi worker nhàn rỗi bằng keepAliveSeconds và mở rộng phạm vi thu hồi sang core worker qua allowCoreThreadTimeOut.
+    problemSolved: Phân biệt thời gian rảnh chờ việc với timeout của task đang chạy, đồng thời tránh lỗi cấu hình keepAliveSeconds bằng 0 khi bật core timeout.
+    mechanism: Worker vượt corePoolSize rút lui sau keepAliveSeconds rảnh; bật allowCoreThreadTimeOut(true) với keepAliveTime dương cho phép cả core worker giảm về 0.
+    applicationValue: Cân đối giữa giữ worker nóng để giảm độ trễ ở tải đều và tiết kiệm bộ nhớ stack khi dịch vụ nhàn rỗi kéo dài, tránh thread churn.
     summary: |
       # 0. Định hướng học tập
 
@@ -2039,10 +1937,10 @@ menu:
     title: Khởi động trước luồng cơ bản bằng prestartAllCoreThreads
     status: WRITTEN
     difficult: INTERMEDIATE
-    focus: Prestart core.
-    problemSolved: Prestart có ý nghĩa gì?. Nhầm prestart/warm-up.
-    mechanism: Kiểm giá trị prestart.
-    applicationValue: Prestart có ý nghĩa gì?. Kiểm giá trị prestart.
+    focus: Tạo sẵn các core worker trước khi có tải qua ThreadPoolExecutor.prestartAllCoreThreads() và setPrestartAllCoreThreads(true) của Spring.
+    problemSolved: Tránh nhầm prestart core thread với warm-up JIT/cache/DB, nhầm với maximumPoolSize hoặc coi poolSize dương là readiness toàn hệ thống.
+    mechanism: Spring gọi prestartAllCoreThreads() lúc initialize executor để tạo các core worker còn thiếu đứng chờ việc, trả về số worker thực sự được khởi động.
+    applicationValue: Giảm chi phí cấp phát thread cho đợt tác vụ đầu tiên sau startup trên các dịch vụ có core cố định và nhạy cảm độ trễ khởi đầu.
     summary: |
       # 0. Định hướng học tập
 
@@ -2078,10 +1976,10 @@ menu:
     title: Đặt tên luồng bằng threadNamePrefix hoặc ThreadFactory
     status: WRITTEN
     difficult: INTERMEDIATE
-    focus: Thread naming.
-    problemSolved: Thread nào chạy task?. Rò ngữ cảnh qua thread name.
-    mechanism: Thử tên 4 pool.
-    applicationValue: Thread nào chạy task?. Thử tên 4 pool.
+    focus: Quy ước đặt tên luồng qua setThreadNamePrefix và tùy chỉnh ThreadFactory để phân biệt pool trong log và thread dump.
+    problemSolved: Truy vết nguồn thực thi giữa executor, @Async và @Scheduled, đồng thời ngăn rò rỉ ngữ cảnh qua tên thread khi worker được tái sử dụng.
+    mechanism: threadNamePrefix gắn tiền tố cố định khi Spring tạo worker mới; ThreadFactory dùng bộ đếm AtomicInteger trả Thread chưa start() với thuộc tính tùy chỉnh.
+    applicationValue: Rút ngắn thời gian khoanh vùng sự cố trên jcmd Thread.print và log đa pool, kết hợp MDC/correlation ID thay cho gán dữ liệu request vào tên thread.
     summary: |
       # 0. Định hướng học tập
 
@@ -2117,10 +2015,10 @@ menu:
     title: Phân biệt giá trị mặc định của Framework với cấu hình do ứng dụng cung cấp
     status: WRITTEN
     difficult: ADVANCED
-    focus: Nguồn default.
-    problemSolved: Cấu hình nào hiệu lực?. Nhầm class default với Boot.
-    mechanism: Đọc getter Boot.
-    applicationValue: Cấu hình nào hiệu lực?. Đọc getter Boot.
+    focus: Phân tầng nguồn cấu hình hiệu lực gồm mặc định của class Spring, cơ chế chọn bean annotation, auto-configuration Spring Boot và bean tùy chỉnh.
+    problemSolved: Giải quyết mâu thuẫn khi đổi spring.task.execution.* nhưng pool không đổi, nhầm mặc định core=1 của class với core=8 của Boot hoặc nhầm tên bean.
+    mechanism: '@EnableAsync ưu tiên AsyncConfigurer, một TaskExecutor duy nhất hoặc tên taskExecutor trước fallback SimpleAsyncTaskExecutor; bean tự khai báo làm Boot auto-config lùi lại.'
+    applicationValue: Cung cấp quy trình kiểm chứng cấu hình thực tế đang chạy theo đúng phiên bản Spring, Boot, profiles và chế độ Java 21 virtual threads.
     summary: |
       # 0. Định hướng học tập
 
@@ -2438,7 +2336,7 @@ menu:
 
       ### Wiring và kiểm chứng hai cách khai báo
 
-      1. Cùng một WorkService có thể nhận TaskExecutor từ @Bean hoặc từ <constructor-arg> của XML bằng cách nào?
+      1. Cùng một WorkService có thể nhận TaskExecutor từ @Bean hoặc từ phần tử constructor-arg của XML bằng cách nào?
       2. Vì sao cần tránh vừa import XML vừa khai báo Java bean trùng id trong cùng context?
       3. Điều gì xảy ra khi @Async gọi nội bộ this.method() dù executor bean đã tồn tại?
       4. Làm sao kiểm tra bean và cấu hình shutdown mà không mặc định việc đã submit sẽ hoàn tất?
@@ -2983,10 +2881,10 @@ menu:
     title: Gửi Runnable không có kết quả bằng execute()
     status: WRITTEN
     difficult: BASIC
-    focus: Giao tác vụ ra sao?.
-    problemSolved: execute trả void là đã xử lý.
-    mechanism: Executor.execute, TaskExecutor.
-    applicationValue: Chạy trực tiếp, qua pool và xử lý rejection. Nền tảng gửi việc.
+    focus: Hợp đồng gửi tác vụ không trả giá trị qua Executor.execute và Spring TaskExecutor.
+    problemSolved: Tránh hiểu nhầm execute() trả void đồng nghĩa tác vụ luôn chạy nền và đã hoàn tất thành công.
+    mechanism: Runnable.run() tách khỏi chính sách thực thi của Executor/ThreadPoolTaskExecutor (đồng bộ trên caller, xếp hàng chờ worker hoặc từ chối qua TaskRejectedException).
+    applicationValue: Chọn đúng khi giao việc độc lập không cần kết quả trả về; thiết kế kênh quan sát lỗi/hoàn tất và bảo vệ trạng thái bean khi cần.
     summary: |-
       # 0. Định hướng học tập
 
@@ -3023,10 +2921,10 @@ menu:
     title: Gửi Runnable hoặc Callable qua submit()
     status: WRITTEN
     difficult: INTERMEDIATE
-    focus: Nhận handle và kết quả thế nào?.
-    problemSolved: submit trả Future là có kết quả.
-    mechanism: AsyncTaskExecutor.submit, Callable.
-    applicationValue: Lấy giá trị từ Callable và null từ Runnable. Kênh theo dõi kết quả.
+    focus: Gửi Runnable hoặc Callable qua AsyncTaskExecutor.submit() để nhận Future theo dõi hoàn tất và kết quả.
+    problemSolved: Khắc phục hạn chế không có handle theo dõi của execute(), đồng thời tránh nhầm submit(Runnable) trả về giá trị hay ép kiểu TaskExecutor.
+    mechanism: submit(Runnable) trả Future cho giá trị null khi thành công; submit(Callable) trả Future mang kết quả hoặc bọc lỗi vào ExecutionException.
+    applicationValue: Lấy kết quả có kiểu, tách lỗi nộp TaskRejectedException khỏi ExecutionException và nhận diện nguy cơ chặn request thread hoặc starvation deadlock.
     summary: |-
       # 0. Định hướng học tập
 
@@ -3064,10 +2962,10 @@ menu:
     title: Nhận kết quả, kiểm tra hoàn tất và nhận biết hủy qua Future
     status: WRITTEN
     difficult: INTERMEDIATE
-    focus: Task đã xong hay bị hủy?.
-    problemSolved: isDone đồng nghĩa success.
-    mechanism: Future.isDone, get, cancel.
-    applicationValue: Test task queued bị cancel. Diễn giải trạng thái task.
+    focus: Đọc bốn trạng thái của Future (pending, success, failure, cancelled) và hợp đồng hủy hợp tác.
+    problemSolved: Ngăn nhầm lẫn isDone() == true là thành công hoặc cancel(true) tự động dừng thread và hoàn tác side effect.
+    mechanism: isDone() phản ánh mọi trạng thái kết thúc; isCancelled() và CancellationException báo hiệu đã hủy; get() thiết lập quan hệ happens-before để đọc kết quả an toàn.
+    applicationValue: Phân loại đúng kết quả cuối, tránh busy-spin trên isDone() và đánh giá đúng giới hạn của cancel(false/true) khi tác vụ có giao dịch hoặc gọi I/O.
     summary: |-
       # 0. Định hướng học tập
 
@@ -3105,10 +3003,10 @@ menu:
     title: get() có giới hạn thời gian chờ
     status: WRITTEN
     difficult: INTERMEDIATE
-    focus: Caller được chờ bao lâu?.
-    problemSolved: Timeout hủy task.
-    mechanism: get(timeout), deadline, orTimeout.
-    applicationValue: Latch để timeout rồi lấy kết quả. Quản lý ngân sách chờ.
+    focus: Giới hạn thời gian caller chờ kết quả qua Future.get(timeout, unit) và quản lý ngân sách deadline.
+    problemSolved: Tránh đứng chờ vô hạn khi gọi get() và loại bỏ hiểu sai rằng TimeoutException tự hủy tác vụ đang chạy.
+    mechanism: get(timeout, unit) chỉ giới hạn một lần chờ của caller; kết hợp đồng hồ đơn điệu System.nanoTime() cho deadline chung và phân biệt với orTimeout/timeout I/O.
+    applicationValue: Kiểm soát thời hạn chờ cho API/caller, chia ngân sách chờ qua nhiều Future và quyết định fallback, tiếp tục nền hay hủy hợp tác sau timeout.
     summary: |-
       # 0. Định hướng học tập
 
@@ -3146,10 +3044,10 @@ menu:
     title: Khác biệt đường truyền ngoại lệ giữa execute() và submit()
     status: WRITTEN
     difficult: ADVANCED
-    focus: Lỗi tới đâu?.
-    problemSolved: afterExecute null là không lỗi.
-    mechanism: FutureTask, TaskDecorator, afterExecute, AsyncUncaughtExceptionHandler.
-    applicationValue: Đọc cause từ Future và observer đúng. Phát hiện và xử lý lỗi.
+    focus: Đường đi khác nhau của ngoại lệ khi gửi và khi chạy giữa execute(Runnable), submit(...) và @Async.
+    problemSolved: Phát hiện lỗi bị ẩn trong FutureTask khi bỏ quên Future, khi afterExecute nhận Throwable == null hoặc TaskDecorator không bắt được lỗi.
+    mechanism: execute(Runnable) thô đưa lỗi chưa bắt tới UncaughtExceptionHandler/afterExecute; submit(...) bọc task trong FutureTask giữ cause cho Future.get(); @Async void đi qua AsyncUncaughtExceptionHandler.
+    applicationValue: Tách lỗi nộp việc khỏi lỗi thực thi, tránh bỏ sót ngoại lệ trong Spring ThreadPoolTaskExecutor/@Async và chọn đúng điểm ghi nhận lỗi.
     summary: |-
       # 0. Định hướng học tập
 
@@ -3188,10 +3086,10 @@ menu:
     title: Thời điểm gửi tác vụ khác với thời điểm bắt đầu chạy
     status: WRITTEN
     difficult: INTERMEDIATE
-    focus: Vì sao gửi rồi mà chưa chạy?.
-    problemSolved: submit đồng nghĩa start.
-    mechanism: ThreadPoolTaskExecutor, nanoTime, latch.
-    applicationValue: Đo queue wait và execution time. Hiểu lịch chạy và tải.
+    focus: Phân tách các mốc thời gian t_submit, t_accept, t_return, t_start và t_finish trong vòng đời thực thi.
+    problemSolved: Tránh đồng nhất thời điểm submit trả về (hoặc nhận Future) với lúc worker bắt đầu chạy và bỏ sót thời gian chờ queue khi đo SLA.
+    mechanism: ThreadPoolExecutor ưu tiên worker lõi tới corePoolSize, đưa vào queue tới queueCapacity rồi mới mở tới maxPoolSize; dùng TaskDecorator và System.nanoTime() đo queue wait riêng với run duration.
+    applicationValue: Đo đúng độ trễ end-to-end của @Async/pool, chẩn đoán backlog hàng đợi và không suy diễn thứ tự start/finish từ thứ tự submit.
     summary: |-
       # 0. Định hướng học tập
 
@@ -3229,10 +3127,10 @@ menu:
     title: Chụp dữ liệu đầu vào phù hợp trước khi chuyển sang luồng khác
     status: WRITTEN
     difficult: ADVANCED
-    focus: Worker sẽ đọc dữ liệu phiên bản nào?.
-    problemSolved: final reference là immutable.
-    mechanism: List.copyOf, immutable record, @Async.
-    applicationValue: Copy input rồi sửa nguồn, kiểm tra snapshot. Bảo đảm đầu vào có nghĩa.
+    focus: Tạo bản chụp dữ liệu bất biến đủ dùng ở ranh giới trước khi chuyển tác vụ sang luồng khác.
+    problemSolved: Ngăn worker đọc nhầm dữ liệu bị caller sửa sau submit hoặc chạm phải HttpServletRequest, EntityManager và ThreadLocal đã hết hiệu lực.
+    mechanism: Tách capture tham chiếu effectively final khỏi tính bất biến; chuyển sang immutable record/DTO kèm List.copyOf, copy sâu phần tử mutable và copy mảng phòng vệ.
+    applicationValue: Chọn đúng giữa chụp snapshot theo thời điểm submit hay chỉ truyền ID để tải lại theo nghiệp vụ, bảo đảm cô lập dữ liệu và an toàn bộ nhớ.
     summary: |-
       # 0. Định hướng học tập
 
@@ -3271,10 +3169,10 @@ menu:
     title: Không đồng nhất tác vụ đã được nhận với nghiệp vụ đã hoàn thành
     status: WRITTEN
     difficult: ADVANCED
-    focus: Khi nào nghiệp vụ thật sự thành công?.
-    problemSolved: Accepted đồng nghĩa completed.
-    mechanism: 202, jobId, status, outbox, idempotency.
-    applicationValue: Thiết kế job-status API và kiểm chứng sau commit. Bảo đảm thông báo outcome có chứng cứ.
+    focus: Phân biệt ranh giới tiếp nhận tác vụ (accepted/202), hoàn tất kỹ thuật (Future done) và hoàn thành nghiệp vụ có bằng chứng.
+    problemSolved: Tránh thông báo thành công sớm ngay khi execute/submit không ném lỗi hoặc khi transaction chưa commit, side effect chưa được kiểm chứng.
+    mechanism: Tách các trạng thái ACCEPTED, QUEUED, RUNNING, SUCCEEDED, FAILED; kết hợp DB commit, transactional outbox, idempotency key và cập nhật trạng thái có điều kiện.
+    applicationValue: Thiết kế job-status API trung thực với HTTP 202, chống mất hoặc nhân đôi tác vụ khi crash/retry và đo lường riêng throughput hoàn thành thực sự.
     summary: |-
       # 0. Định hướng học tập
 
@@ -4051,7 +3949,7 @@ menu:
       ### Hợp đồng của void và Spring proxy
 
       1. Vì sao một method Java trả `void` vẫn chạy đồng bộ nếu không có cơ chế dispatch?
-      2. Khi nào `@Async void` thích hợp, và khi nào `CompletableFuture<Void>` cho caller hợp đồng tốt hơn?
+      2. Khi nào `@Async void` thích hợp, và khi nào `CompletableFuture` kiểu `Void` cho caller hợp đồng tốt hơn?
 
       ### Trạng thái, lỗi và độ bền
 
@@ -4082,7 +3980,7 @@ menu:
 
       **Future cho phép chờ kết quả hoặc nhận lỗi khi công việc kết thúc**
 
-      `Future<T>` là handle để đợi, lấy giá trị, quan sát exception và yêu cầu hủy phép tính đã được submit. Bài học giúp lựa chọn điểm chờ có timeout, diễn giải chính xác trạng thái và tránh nhầm lỗi worker với lỗi lúc executor không tiếp nhận task.
+      `Future` là handle để đợi, lấy giá trị, quan sát exception và yêu cầu hủy phép tính đã được submit. Bài học giúp lựa chọn điểm chờ có timeout, diễn giải chính xác trạng thái và tránh nhầm lỗi worker với lỗi lúc executor không tiếp nhận task.
 
       ## 2. Những câu hỏi người học phải tự trả lời được
 
@@ -4245,12 +4143,12 @@ menu:
       ### Return type
 
       1. Vì sao `@Async String load()` không được Spring async proxy hỗ trợ theo cách thông thường?
-      2. `Future<T>`, `CompletableFuture<T>`, `void` khác `CompletionStage<T>` khai báo trực tiếp ở điểm nào?
+      2. `Future`, `CompletableFuture`, `void` khác `CompletionStage` khai báo trực tiếp ở điểm nào?
       3. Vì sao method trả String vẫn có thể trông như hoạt động khi self-invocation bỏ qua proxy?
 
       ### Áp dụng vào service và HTTP
 
-      1. Làm sao đổi method trả DTO trực tiếp thành `CompletableFuture<DTO>` và cập nhật tất cả caller?
+      1. Làm sao đổi method trả DTO trực tiếp thành `CompletableFuture` bọc DTO và cập nhật tất cả caller?
       2. Vì sao gọi join ngay trong Servlet controller vẫn có thể giữ thread chờ?
       3. Khi nào trả Future cho MVC và khi nào thiết kế HTTP 202 cùng job ID/trạng thái?
 
@@ -4261,7 +4159,7 @@ menu:
       | Kiểm tra chữ ký | Phân loại method @Async trả void, Future, CompletableFuture, DTO, primitive, Optional và CompletionStage. |
       | Sửa service/caller | Thay chữ ký sai bằng Future có kiểu và xử lý completion/error ở caller. |
       | Kiểm chứng proxy | Dùng Spring context và lời gọi từ bean khác để phát hiện return type invalid hoặc self-invocation. |
-      | Thiết kế response | So sánh CompletableFuture<ResponseEntity> với ResponseEntity thuần và điểm chờ HTTP thực tế. |
+      | Thiết kế response | So sánh CompletableFuture bọc ResponseEntity với ResponseEntity thuần và điểm chờ HTTP thực tế. |
   - slug: async-results-007
     title: Trả về dữ liệu độc lập với tài nguyên đã đóng
     status: WRITTEN
@@ -4364,7 +4262,7 @@ menu:
 
       ### Kiểu dữ liệu và completion
 
-      1. Callback trả giá trị `U` và callback trả `CompletionStage<U>` khác nhau ở kiểu future cuối như thế nào?
+      1. Callback trả giá trị `U` và callback trả `CompletionStage` của `U` khác nhau ở kiểu future cuối như thế nào?
       2. Tại sao `thenApply(user -> fetchOrdersAsync(user.id()))` có thể tạo future lồng nhau, còn `thenCompose` cho kết quả phẳng?
       3. Điều gì xảy ra khi upstream thất bại, callback ném lỗi hoặc inner stage hoàn tất ngoại lệ?
 
@@ -4383,7 +4281,7 @@ menu:
 
       | Năng lực | Kết quả mong đợi |
       | --- | --- |
-      | Chọn API theo callback | Nêu chính xác kiểu `CompletableFuture<U>` khi callback trả U hoặc trả stage U. |
+      | Chọn API theo callback | Nêu chính xác kiểu `CompletableFuture` của U khi callback trả U hoặc trả stage U. |
       | Nối dependency không blocking | Triển khai `thenCompose` cho tác vụ phụ thuộc và tránh `join` trong callback. |
       | Phân tích lỗi | Dự đoán trạng thái của future cuối khi stage đầu hoặc stage trong lỗi. |
       | Kiểm thử flatten | Tạo future thủ công và kiểm tra completion trước và sau `complete` mà không dùng sleep. |
@@ -4428,7 +4326,7 @@ menu:
       | Năng lực | Kết quả mong đợi |
       | --- | --- |
       | Xác định hai nguồn độc lập | Phân tích đúng lúc có thể khởi động A và B mà không phụ thuộc kết quả nhau. |
-      | Tổ hợp có kiểu | Tạo DTO từ hai `CompletableFuture<T>` và `CompletableFuture<U>` với `thenCombine`. |
+      | Tổ hợp có kiểu | Tạo DTO từ hai `CompletableFuture` của T và U với `thenCombine`. |
       | Xử lý failure | Kiểm thử lỗi ở nguồn và trong combiner, tránh báo thành công giả. |
       | Đánh giá scheduling | Giải thích non-Async combiner có thể inline và chọn executor khi cần. |
   - slug: completable-future-composition-003
@@ -4436,7 +4334,7 @@ menu:
     status: WRITTEN
     difficult: INTERMEDIATE
     focus: N nhánh đợi đủ.
-    problemSolved: Nhầm Void là List. List<T> hay DTO.
+    problemSolved: Nhầm Void là List. Danh sách cùng kiểu hay DTO.
     mechanism: N nhánh đợi đủ. Test sequence generic.
     applicationValue: Barrier Void.
     summary: |
@@ -4446,19 +4344,19 @@ menu:
 
       **allOf() chờ nhiều công việc và cách thu kết quả có kiểu**
 
-      `allOf` là barrier chờ nhiều Future, không phải container kết quả. Bài học giữ danh sách Future có generic type, thu `List<T>` theo thứ tự đầu vào, tạo record cho nhiều kiểu khác nhau và quyết định hợp đồng all-or-nothing hay partial success.
+      `allOf` là barrier chờ nhiều Future, không phải container kết quả. Bài học giữ danh sách Future có generic type, thu danh sách kết quả cùng kiểu theo thứ tự đầu vào, tạo record cho nhiều kiểu khác nhau và quyết định hợp đồng all-or-nothing hay partial success.
 
       ## 2. Những câu hỏi người học phải tự trả lời được
 
       ### Barrier và kiểu dữ liệu
 
-      1. Vì sao `allOf` trả `CompletableFuture<Void>` và giá trị từng công việc nằm ở đâu?
+      1. Vì sao `allOf` trả `CompletableFuture` kiểu `Void` và giá trị từng công việc nằm ở đâu?
       2. Vì sao sau barrier thành công có thể gọi `join()` từng input mà không còn đợi thêm?
       3. Nếu B hoàn tất trước A, `sequence(List.of(A, B))` nên trả danh sách theo thứ tự nào?
 
       ### Các dạng đầu vào
 
-      1. Với nhiều Future cùng kiểu, bạn hiện thực `sequence(List<CompletableFuture<T>>)` có type-safety ra sao?
+      1. Với nhiều Future cùng kiểu, bạn hiện thực `sequence` nhận danh sách các `CompletableFuture` cùng kiểu có type-safety ra sao?
       2. Nếu Future trả User, Balance và Inventory khác kiểu, cách tạo `Dashboard` nào tránh `Object[]` cast?
       3. Đầu vào rỗng, có null, một nguồn lỗi hoặc không bao giờ hoàn tất gây những hậu quả nào?
 
@@ -4534,14 +4432,14 @@ menu:
 
       **thenAccept() và thenRun() cho bước không có kết quả**
 
-      Bước cuối của một pipeline có thể chỉ nhận dữ liệu để audit hoặc báo completion mà không tạo U. `thenAccept` nhận T còn `thenRun` không nhận T; cả hai sinh `CompletableFuture<Void>` vẫn có nghĩa vụ theo dõi success hoặc exception.
+      Bước cuối của một pipeline có thể chỉ nhận dữ liệu để audit hoặc báo completion mà không tạo U. `thenAccept` nhận T còn `thenRun` không nhận T; cả hai sinh `CompletableFuture` kiểu `Void` vẫn có nghĩa vụ theo dõi success hoặc exception.
 
       ## 2. Những câu hỏi người học phải tự trả lời được
 
       ### Cơ chế Consumer và Runnable
 
       1. Callback của `thenAccept` nhận T khác callback `thenRun` thế nào?
-      2. Vì sao `CompletableFuture<Void>` vẫn chứa trạng thái lỗi và cần theo dõi?
+      2. Vì sao `CompletableFuture` kiểu `Void` vẫn chứa trạng thái lỗi và cần theo dõi?
       3. Nếu cần biến Order thành ID để xử lý tiếp, bạn phải dùng `thenApply` hay `thenAccept`?
 
       ### Dependency và side effect
@@ -4889,7 +4787,7 @@ menu:
 
       1. Vì sao try/catch tại caller không nhận lỗi target của `@Async void` sau khi executor đã nhận task?
       2. Handler khác gì với việc `@Async` bị từ chối lúc submit hoặc self-invocation bỏ qua proxy?
-      3. Nếu đổi thành `CompletableFuture<Void>`, caller có thêm khả năng quan sát trạng thái gì?
+      3. Nếu đổi thành `CompletableFuture` kiểu `Void`, caller có thêm khả năng quan sát trạng thái gì?
 
       ### Dữ liệu và kiểm thử handler
 
@@ -5089,7 +4987,7 @@ menu:
 
       1. Vì sao một `FutureTask.run()` có thể trả bình thường dù `Callable.call()` ném `IllegalArgumentException`?
       2. Đường `execute(rawRunnable)` và `submit(Callable)` khác nhau thế nào khi decorator có try/catch?
-      3. Tại sao `r instanceof Future<?>` không được bảo đảm nếu decorator đã tạo Runnable wrapper?
+      3. Tại sao phép kiểm tra `r instanceof Future` không được bảo đảm nếu decorator đã tạo Runnable wrapper?
 
       ### Quan sát lỗi và context
 
@@ -6152,7 +6050,7 @@ menu:
       1. Truyền một managed entity reference khác truyền ID hoặc snapshot immutable về lifetime, lazy association và trạng thái nhìn thấy thế nào?
       2. Trong tình huống order đổi từ CREATED sang CANCELLED trước khi worker chạy, ID re-fetch và snapshot tại event có thể đưa ra hai kết quả nào?
       3. Khi nào ID+expectedVersion hoặc hybrid ID/version/snapshot cần thiết để không ghi đè dữ liệu mới?
-      4. Vì sao record chứa `List<MutableLine>` và `List.copyOf` chưa bảo đảm deep immutability?
+      4. Vì sao record chứa `List` phần tử `MutableLine` và `List.copyOf` chưa bảo đảm deep immutability?
 
       ### Transaction, tính đúng đắn và kiểm thử
 
@@ -6887,41 +6785,37 @@ menu:
       | Đánh giá độ bền | Phân biệt managed executor với job store/cluster coordination và nêu yêu cầu bổ sung cho retry/idempotency. |
   - slug: scheduler-selection-006
     title: SimpleAsyncTaskScheduler tách cơ chế kích hoạt với cách chạy tác vụ
-    status: WRITTEN
+    status: ""
     difficult: INTERMEDIATE
-    focus: SimpleAsyncTaskScheduler tách cơ chế kích hoạt với cách chạy tác vụ.
-    problemSolved: Một trigger thread và callback handoff. Virtual threads không sửa fixed-delay callback.
-    mechanism: SimpleAsyncTaskScheduler, virtual threads, target executor. VirtualThread demo, setTargetTaskExecutor.
-    applicationValue: Chọn thread-per-task/virtual thread đúng nhu cầu. Trigger, handoff, execution time.
-    summary: |-
-      Phân biệt thread chuyên tính thời điểm kích hoạt với thread thực thi tác vụ của SimpleAsyncTaskScheduler (Spring 6.1+). Giải thích cơ chế thread-per-task, lựa chọn virtual threads trên Java 21, cấu hình target executor, giới hạn đồng thời và tính chất hand-off thay vì cam kết hoàn thành nghiệp vụ.
+    focus: ''
+    problemSolved: ''
+    mechanism: ''
+    applicationValue: ''
+    summary: ''
   - slug: scheduler-selection-007
     title: Giới hạn fixed-delay chạy trên luồng scheduler của SimpleAsyncTaskScheduler
-    status: WRITTEN
+    status: ""
     difficult: ADVANCED
-    focus: Giới hạn fixed-delay chạy trên luồng scheduler của SimpleAsyncTaskScheduler.
-    problemSolved: Fixed-delay chiếm scheduler thread chung. Đổi fixedRate có thể đổi nghĩa nghiệp vụ.
-    mechanism: SimpleAsyncTaskScheduler fixed-delay, latch. Hai fixed-delay tasks dùng chung scheduler thread.
-    applicationValue: Tránh head-of-line blocking. Semantics completion và concurrency pitfall.
-    summary: |-
-      Giải thích vì sao fixed-delay của SimpleAsyncTaskScheduler phải chạy trên scheduler thread duy nhất để giữ đúng khoảng nghỉ tính từ lúc callback hoàn tất. Phân biệt fixed-delay với fixed-rate/cron, nhận diện head-of-line blocking và chọn cấu trúc scheduler phù hợp.
+    focus: ''
+    problemSolved: ''
+    mechanism: ''
+    applicationValue: ''
+    summary: ''
   - slug: scheduler-selection-008
     title: Tách bộ lập lịch khỏi nhóm luồng xử lý khi cần kiểm soát hai loại tải
-    status: WRITTEN
+    status: ""
     difficult: ADVANCED
-    focus: Tách bộ lập lịch khỏi nhóm luồng xử lý khi cần kiểm soát hai loại tải.
-    problemSolved: Timer và worker tranh hai loại tải. Offload có thể tạo backlog/overlap.
-    mechanism: ThreadPoolTaskScheduler + ThreadPoolTaskExecutor. Hai pool và latch đo dispatch.
-    applicationValue: Cô lập và hạn chế tải nghiệp vụ. Backpressure, single-flight, isolation.
-    summary: |-
-      Thiết kế scheduler chịu trách nhiệm trigger và worker pool chịu trách nhiệm xử lý nghiệp vụ; phân biệt độ trễ kích hoạt với độ trễ thực thi. Đề xuất executor có giới hạn queue, rejection, timeout, single-flight và chỉ số vận hành để tránh backlog và chồng lấn tác vụ.
+    focus: ''
+    problemSolved: ''
+    mechanism: ''
+    applicationValue: ''
+    summary: ''
   - slug: scheduler-selection-009
     title: Chọn cách theo dõi hoàn tất theo hợp đồng của từng scheduler
-    status: WRITTEN
+    status: ""
     difficult: ADVANCED
-    focus: Chọn cách theo dõi hoàn tất theo hợp đồng của từng scheduler.
-    problemSolved: Đã schedule khác callback/job hoàn tất. isDone không chứng minh business success.
-    mechanism: ScheduledFuture, TriggerContext, job status. One-shot, periodic, handoff, per-tick results.
-    applicationValue: Quan sát kết quả thật theo từng lượt. Phân tầng completion contract.
-    summary: |-
-      Phân biệt scheduled/triggered, handed-off, worker-completed và business-committed. Giải thích cách ScheduledFuture hoạt động với one-shot, periodic và SimpleAsyncTaskScheduler; thiết kế trạng thái job riêng nếu callback được chuyển sang executor và cần bằng chứng hoàn thành nghiệp vụ.
+    focus: ''
+    problemSolved: ''
+    mechanism: ''
+    applicationValue: ''
+    summary: ''

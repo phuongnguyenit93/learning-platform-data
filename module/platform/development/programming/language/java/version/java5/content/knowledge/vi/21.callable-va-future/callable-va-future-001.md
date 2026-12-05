@@ -1,296 +1,635 @@
 # Callable<V>, giá trị trả về và ngoại lệ của tác vụ
 
-## 1. Callable giải quyết vấn đề gì?
+## 1. Vì sao cần Callable và Future?
 
-Một công việc chạy độc lập thường cần cho nơi gọi biết **kết quả là gì** hoặc **vì sao không tạo được kết quả**. Chẳng hạn, tác vụ đọc cấu hình phải trả nội dung đã đọc; tác vụ tính tổng phải trả một con số. Chỉ giao một khối lệnh không trả dữ liệu sẽ khiến chương trình phải tự tạo thêm cách trao đổi kết quả và lỗi.
+Trong ứng dụng đa luồng, một tác vụ thường cần làm nhiều hơn việc thực hiện một hành động rồi kết thúc. Tác vụ có thể phải **trả kết quả**, báo lỗi, bị hủy hoặc cần được chờ trong một khoảng thời gian nhất định.
 
-`Callable<V>` biểu diễn công việc có thể trả một kết quả kiểu `V` và có thể ném ngoại lệ. Nó là một giao diện hàm (functional interface), nên có thể được cài đặt bằng lớp, lambda hoặc tham chiếu phương thức.
+`Runnable` chỉ có phương thức `run()` trả về `void`. Từ Java 5, `Callable<V>` bổ sung một hợp đồng tác vụ có kiểu kết quả `V` và cho phép khai báo ngoại lệ checked. Khi gửi `Callable` vào `ExecutorService`, phương thức `submit` trả về `Future<V>` để theo dõi kết quả đó.
 
-Hợp đồng cốt lõi:
+Ba thành phần có trách nhiệm riêng:
 
-```java
-V call() throws Exception;
-```
+- **`Callable<V>`** mô tả công việc và kiểu dữ liệu kết quả.
+- **`ExecutorService`** tiếp nhận và quyết định nơi, thời điểm thực thi công việc.
+- **`Future<V>`** đại diện cho kết quả sẽ có, cho phép chờ, kiểm tra trạng thái hoặc yêu cầu hủy.
 
-`V` là kiểu của **kết quả**, không phải kiểu luồng hay kiểu ngoại lệ. `call()` không có tham số; dữ liệu đầu vào có thể được truyền qua hàm tạo của lớp cài đặt hoặc được lambda giữ từ phạm vi bao quanh. [Hợp đồng Callable](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Callable.html).
-
-Ba thành phần cần phân biệt trong chương này:
-
-```text
-Callable<V>       mô tả công việc tạo ra V
-ExecutorService   tiếp nhận và tổ chức thực thi công việc
-Future<V>         đại diện cho việc hoàn thành/kết quả của một lần giao việc
-```
-
-Callable tự nó không tạo luồng. Gọi `task.call()` là lời gọi phương thức thông thường trên chính luồng gọi. Muốn giao việc cho executor, thường dùng `submit(task)` rồi nhận Future. Đây đều là API còn áp dụng trong Java hiện nay; ví dụ chính tương thích Java 17 trở lên.
-
-## 2. Kiểu kết quả V và quy tắc trả giá trị
-
-Các khai báo sau minh họa bên trong một phương thức đã import `java.util.concurrent.Callable`:
+Ví dụ ngắn:
 
 ```java
-Callable<Integer> total = () -> 6 * 7;
-Callable<String> title = () -> "Java concurrency";
-Callable<Boolean> valid = () -> true;
-Callable<Void> noData = () -> {
-    return null;
-};
-```
-
-- `Callable<Integer>` trả `Integer`; biểu thức số nguyên được đóng gói tự động khi cần.
-- Không viết `Callable<int>` vì tham số kiểu generic là kiểu tham chiếu, không phải kiểu nguyên thủy.
-- `Callable<Void>` biểu diễn tác vụ không có dữ liệu kết quả hữu ích. Khác `void`, `Void` là một kiểu tham chiếu; cách trả thông thường là `null`.
-- Kết quả có thể là một đối tượng miền nghiệp vụ, danh sách hoặc một cấu trúc bất biến, không chỉ là số/chuỗi.
-
-Nếu `call()` kết thúc bình thường, nó phải đáp ứng hợp đồng trả về. Với lambda có khối lệnh, các nhánh có thể hoàn thành bình thường phải trả giá trị phù hợp; một nhánh ném ngoại lệ không cần trả thêm giá trị.
-
-### null có nghĩa là lỗi không?
-
-Không. Một Callable có thể hoàn thành bình thường với kết quả `null`. Khi đó Future tương ứng cũng có thể trả `null` từ `get()`.
-
-Nếu `null` không được phép trong hợp đồng nghiệp vụ, cần xác định điều đó ở thiết kế tác vụ, kiểm tra đầu ra hoặc dùng một mô hình kết quả rõ nghĩa. Không mặc định diễn giải `null` vừa là “không tìm thấy”, vừa là “thất bại”, vừa là “không có dữ liệu”. Những ý nghĩa lẫn nhau làm nơi gọi khó xử lý chính xác.
-
-Cũng cần tránh mở hộp một kết quả có thể null:
-
-```java
-Callable<Integer> maybeNull = () -> null;
-Integer result = maybeNull.call();
-// int primitive = result; // sẽ ném NullPointerException nếu thực hiện
-```
-
-Đoạn trên cần phương thức bao quanh xử lý/khai báo `Exception`; dòng gây lỗi được giữ dưới dạng chú thích để không vô tình chạy.
-
-## 3. Callable so với Runnable
-
-| Tiêu chí | `Runnable` | `Callable<V>` |
-|---|---|---|
-| Phương thức chức năng | `void run()` | `V call() throws Exception` |
-| Trả dữ liệu từ tác vụ | Không qua `run()` | Có, theo kiểu `V` |
-| Ném ngoại lệ được kiểm tra ra ngoài | Không được khai báo thêm vào hợp đồng `run()` | Được phép theo hợp đồng `call()` |
-| Dùng trực tiếp với `Thread` | `Thread` nhận Runnable | Không có hàm tạo Thread nhận Callable trực tiếp |
-| Giao cho ExecutorService | `submit(Runnable)` | `submit(Callable<V>)` |
-
-Runnable vẫn có thể ném ngoại lệ không được kiểm tra như `IllegalArgumentException`. Câu “Runnable không ném được ngoại lệ” là không chính xác; điểm khác biệt là hợp đồng không khai báo ngoại lệ được kiểm tra (checked exception).
-
-Ngược lại, chọn Callable không có nghĩa tác vụ nhất thiết phải thất bại hoặc luôn phải khai báo một ngoại lệ ở mọi lớp cài đặt. Phương thức cài đặt có thể khai báo phạm vi ngoại lệ hẹp hơn, hoặc không khai báo ngoại lệ được kiểm tra nào.
-
-## 4. Dữ liệu đầu vào khi call() không nhận tham số
-
-Một lớp có thể lưu dữ liệu cần tính toán trong trường bất biến:
-
-```java
-final class SumTask implements Callable<Integer> {
-    private final int left;
-    private final int right;
-
-    SumTask(int left, int right) {
-        this.left = left;
-        this.right = right;
-    }
-
+Callable<Integer> calculate = new Callable<Integer>() {
     @Override
-    public Integer call() {
-        return Math.addExact(left, right);
+    public Integer call() throws Exception {
+        return 20 + 22;
     }
+};
+
+ExecutorService executor = Executors.newSingleThreadExecutor();
+Future<Integer> future = executor.submit(calculate);
+
+try {
+    Integer result = future.get();
+    System.out.println(result); // 42
+} finally {
+    executor.shutdown();
 }
 ```
 
-Đây là lớp minh họa cần import `Callable`; không có `main`. `Math.addExact` báo `ArithmeticException` nếu cộng vượt miền giá trị của `int`, thay vì âm thầm cho kết quả tràn số. `call()` ở lớp này không cần khai báo `throws Exception` vì không phát sinh ngoại lệ được kiểm tra.
+Trong ví dụ, `submit` không trực tiếp trả về số `42`; nó trả về một `Future<Integer>`. Khi gọi `get()`, chương trình chờ tác vụ hoàn tất và nhận giá trị `Integer`.
 
-Với lambda, có thể giữ các biến cục bộ là `final` hoặc không bị gán lại (effectively final):
+Các API này được giới thiệu từ Java 5 và vẫn là nền tảng hữu ích trong Java hiện đại, kể cả khi ứng dụng sử dụng thread pool, virtual threads hoặc các API bất đồng bộ cấp cao hơn.
 
-```java
-int left = 20;
-int right = 22;
-Callable<Integer> task = () -> Math.addExact(left, right);
-```
+## 2. Hợp đồng của Callable<V>
 
-Giữ một tham chiếu không làm đối tượng được tham chiếu trở thành bất biến. Nếu lambda giữ một danh sách rồi luồng khác sửa danh sách đó khi tác vụ chạy, vẫn phải thiết kế đồng bộ hoặc tạo bản sao đầu vào phù hợp. Tránh coi việc “đã đưa vào Callable” là một cơ chế sao chép dữ liệu tự động.
-
-## 5. Hai cách gọi có hai đường đi ngoại lệ
-
-### 5.1. Gọi trực tiếp call()
+`Callable<V>` thuộc `java.util.concurrent` và có một phương thức:
 
 ```java
-Callable<String> task = () -> {
-    throw new java.io.IOException("data unavailable");
-};
-String text = task.call();
+public interface Callable<V> {
+    V call() throws Exception;
+}
 ```
 
-Đây là đoạn minh họa cần xử lý/khai báo `Exception` ở phương thức bao quanh. Nó chạy ngay trên luồng gọi. Nếu tác vụ ném `IOException`, ngoại lệ truyền trực tiếp qua lời gọi `call()`, không tự được bọc thành `ExecutionException`.
+Hai điểm khác biệt quan trọng so với `Runnable`:
 
-Khi biến có kiểu `Callable<String>`, hợp đồng tĩnh của `call()` vẫn là `throws Exception`, kể cả lambda cụ thể chỉ ném `IOException`. Cần bắt hoặc khai báo đủ phạm vi theo kiểu được dùng tại nơi gọi; không dựa vào việc nhìn nội dung lambda để bỏ qua kiểm tra của trình biên dịch.
+1. `call()` trả về một giá trị kiểu `V`; `V` có thể là bất kỳ kiểu tham chiếu nào phù hợp với generic.
+2. `call()` khai báo `throws Exception`, vì vậy phần triển khai có thể ném ngoại lệ checked như `IOException`, `SQLException` hoặc `InterruptedException`.
 
-### 5.2. Giao Callable cho executor
-
-```java
-Future<String> future = pool.submit(task);
-String text = future.get();
-```
-
-Ở đây `pool` là `ExecutorService` đã tồn tại. `submit` trả `Future<String>`, không trả ngay nội dung chuỗi. Sau khi tác vụ thành công, `get()` trả kết quả; nếu chưa hoàn thành, `get()` có thể chờ. [ExecutorService.submit(Callable)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html#submit(java.util.concurrent.Callable)).
-
-Nếu tác vụ thất bại, Future giữ thông tin thất bại và `get()` báo bằng `ExecutionException`. Lấy `getCause()` để phân biệt nguyên nhân như lỗi dữ liệu, lỗi I/O hay lỗi lập trình. Việc đặt tên một biến là `future` không khiến nơi gọi tự biết lỗi: phải thực sự quan sát kết quả hoặc có đường giám sát rõ ràng khác.
-
-`try/catch` chỉ bọc `pool.submit(task)` không đủ bắt lỗi tính toán xảy ra sau đó ở luồng thực thi. Tuy nhiên, `submit` bản thân vẫn có thể báo lỗi ngay khi giao việc, chẳng hạn executor không nhận tác vụ với chính sách từ chối mặc định. **Lỗi giao việc và lỗi chạy việc xảy ra ở hai thời điểm khác nhau.**
-
-## 6. Chương trình đầy đủ: giá trị thành công và lỗi được kiểm tra
-
-Lưu thành `CallableResultDemo.java`. Bài thử dùng phép tính thuần không có trạng thái thay đổi và một tác vụ ném `IOException` có chủ đích; không phụ thuộc tệp hoặc mạng thực tế.
+Ví dụ tác vụ đọc dữ liệu:
 
 ```java
 import java.io.IOException;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutionException;
+
+final class ReadReport implements Callable<String> {
+    private final String reportId;
+
+    ReadReport(String reportId) {
+        this.reportId = reportId;
+    }
+
+    @Override
+    public String call() throws IOException {
+        if (reportId == null || reportId.length() == 0) {
+            throw new IOException("Report ID is missing");
+        }
+
+        return "Report: " + reportId;
+    }
+}
+```
+
+`Callable<String>` nghĩa là khi chạy thành công, `call()` trả về một `String`. Nếu có lỗi, phương thức có thể ném ngoại lệ. Kiểu `V` mô tả **kết quả khi thành công**, không phải kiểu ngoại lệ.
+
+### 2.1. Callable không tự tạo luồng
+
+Tạo một đối tượng `Callable` chỉ mới mô tả tác vụ:
+
+```java
+Callable<Long> task = new Callable<Long>() {
+    @Override
+    public Long call() {
+        return System.currentTimeMillis();
+    }
+};
+```
+
+Chưa có công việc nào chạy chỉ vì biến `task` được tạo. Muốn thực thi, cần một cơ chế nhận tác vụ, thường là `ExecutorService.submit(task)`, hoặc bọc nó trong `FutureTask` rồi đưa cho một `Executor`.
+
+Cách tách biệt này giúp có thể kiểm thử phần tính toán riêng, đồng thời thay đổi executor theo nhu cầu vận hành.
+
+## 3. Callable so với Runnable
+
+| Đặc điểm | `Runnable` | `Callable<V>` |
+| --- | --- | --- |
+| Phương thức | `run()` | `call()` |
+| Giá trị trả về | `void` | `V` |
+| Khai báo checked exception | Không thể khai báo checked exception trong chữ ký `run()` | Có thể khai báo `throws Exception` |
+| Gửi qua `ExecutorService` | `execute` hoặc `submit` | `submit` |
+| Future | `submit(Runnable)` trả `Future<?>` | `submit(Callable<V>)` trả `Future<V>` |
+
+Dùng `Runnable` khi tác vụ chủ yếu thực hiện side effect và không cần trả dữ liệu trực tiếp. Dùng `Callable<V>` khi cần kết quả có kiểu, hoặc muốn để lỗi checked đi qua hợp đồng tác vụ.
+
+Ví dụ `Runnable` có thể vẫn được gửi bằng `submit`:
+
+```java
+Future<?> completed = executor.submit(new Runnable() {
+    @Override
+    public void run() {
+        System.out.println("Index rebuilt");
+    }
+});
+```
+
+Khi tác vụ `Runnable` hoàn tất bình thường, `completed.get()` trả về `null`. Future vẫn hữu ích để biết tác vụ đã xong, bị hủy hay thất bại.
+
+## 4. Gửi Callable bằng ExecutorService.submit
+
+`ExecutorService` có overload:
+
+```java
+<T> Future<T> submit(Callable<T> task);
+```
+
+Nó tiếp nhận một `Callable<T>` và trả về `Future<T>` đại diện cho kết quả. Ví dụ đầy đủ:
+
+```java
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 
-public class CallableResultDemo {
+public class CallableSubmitDemo {
     public static void main(String[] args) throws Exception {
-        Callable<Integer> calculation = () -> Math.addExact(20, 22);
-        Callable<String> failingRead = () -> {
-            throw new IOException("data unavailable");
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+
+        Callable<Integer> sumTask = new Callable<Integer>() {
+            @Override
+            public Integer call() {
+                int total = 0;
+                for (int value = 1; value <= 10; value++) {
+                    total += value;
+                }
+                return total;
+            }
         };
 
-        System.out.println("direct result: " + calculation.call());
         try {
-            failingRead.call();
-            throw new AssertionError("Expected IOException");
-        } catch (IOException ex) {
-            System.out.println("direct exception: "
-                    + ex.getClass().getSimpleName());
-        }
-
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        try {
-            Future<Integer> value = pool.submit(calculation);
-            Future<String> failure = pool.submit(failingRead);
-            System.out.println("future result: "
-                    + value.get(10, TimeUnit.SECONDS));
-
-            try {
-                failure.get(10, TimeUnit.SECONDS);
-                throw new AssertionError("Expected ExecutionException");
-            } catch (ExecutionException ex) {
-                Throwable cause = ex.getCause();
-                System.out.println("future exception: "
-                        + cause.getClass().getSimpleName());
-                System.out.println("future cause message: "
-                        + cause.getMessage());
-            }
-
-            Callable<Void> noData = () -> null;
-            Future<Void> completion = pool.submit(noData);
-            System.out.println("Void result: "
-                    + completion.get(10, TimeUnit.SECONDS));
+            Future<Integer> result = executor.submit(sumTask);
+            System.out.println(result.get()); // 55
         } finally {
-            shutdown(pool);
-        }
-    }
-
-    private static void shutdown(ExecutorService pool) {
-        pool.shutdown();
-        try {
-            if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                pool.shutdownNow();
-                if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("Executor did not terminate");
-                }
-            }
-        } catch (InterruptedException ex) {
-            pool.shutdownNow();
-            Thread.currentThread().interrupt();
+            executor.shutdown();
         }
     }
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+`submit` thường trả về trước khi tác vụ hoàn tất. Executor có thể bắt đầu task ngay, xếp task vào hàng đợi hoặc chờ worker sẵn sàng; mã gọi không nên dựa vào một thứ tự thực thi cụ thể nếu hợp đồng không quy định.
 
-```shell
-javac --release 17 CallableResultDemo.java
-java CallableResultDemo
+Nếu executor đã shutdown hoặc không thể nhận thêm task, việc gửi có thể bị từ chối bằng `RejectedExecutionException`. Đây là lỗi **ở bước tiếp nhận task**, khác với ngoại lệ do `call()` ném ra sau khi task đã được nhận.
+
+## 5. Future<V> đại diện cho kết quả chưa sẵn sàng
+
+`Future<V>` là một handle cho kết quả tính toán có thể hoàn tất trong tương lai. Nó không nhất thiết chứa ngay một giá trị; ban đầu tác vụ có thể chưa bắt đầu hoặc vẫn đang chạy.
+
+Các phương thức chính:
+
+| Phương thức | Ý nghĩa |
+| --- | --- |
+| `get()` | Chờ đến khi có kết quả; trả `V` hoặc ném ngoại lệ |
+| `get(timeout, unit)` | Chờ tối đa thời gian chỉ định |
+| `isDone()` | Kiểm tra tác vụ đã kết thúc hay chưa |
+| `isCancelled()` | Kiểm tra tác vụ đã bị hủy hay chưa |
+| `cancel(mayInterruptIfRunning)` | Yêu cầu hủy tác vụ |
+
+`isDone()` trả `true` khi task hoàn tất bình thường, hoàn tất do lỗi hoặc đã bị hủy. Vì vậy, `isDone()` không có nghĩa là kết quả thành công.
+
+`Future` cũng không cung cấp một API chuẩn để đọc phần trăm tiến độ. Nếu cần progress, phải thiết kế kênh trạng thái riêng, chẳng hạn callback, event, counter đồng bộ hoặc một đối tượng tiến độ an toàn luồng.
+
+## 6. get(): nhận kết quả và xử lý ngoại lệ
+
+`Future.get()` có chữ ký về cơ bản:
+
+```java
+V get() throws InterruptedException, ExecutionException;
 ```
 
-Stdout khi chương trình hoàn thành bình thường:
+Có ba tình huống chính:
+
+- **Thành công:** trả về giá trị `V` do `call()` trả về.
+- **Tác vụ thất bại:** ném `ExecutionException`, nguyên nhân gốc có thể lấy bằng `getCause()`.
+- **Luồng đang chờ bị interrupt:** ném `InterruptedException`.
+
+Ví dụ:
+
+```java
+import java.util.concurrent.*;
+
+public class FutureGetDemo {
+    public static void main(String[] args) {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+
+        try {
+            Future<String> future = executor.submit(() -> "completed");
+
+            try {
+                String value = future.get();
+                System.out.println(value);
+            } catch (ExecutionException ex) {
+                Throwable cause = ex.getCause();
+                System.err.println("Task failed: " + cause);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                System.err.println("Waiting thread interrupted");
+            }
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+Lambda trong ví dụ cần Java 8+. Với cú pháp Java 5, có thể thay bằng lớp ẩn danh:
+
+```java
+Callable<String> task = new Callable<String>() {
+    @Override
+    public String call() {
+        return "completed";
+    }
+};
+Future<String> future = executor.submit(task);
+```
+
+### 6.1. Vì sao lỗi của call() xuất hiện trong ExecutionException?
+
+`call()` chạy trong worker thread, không chạy trực tiếp trên luồng gọi `get()`. Vì vậy, ngoại lệ do task ném ra được lưu trong trạng thái Future. Khi luồng gọi lấy kết quả, `get()` ném `ExecutionException` để báo rằng phép tính thất bại.
+
+Ví dụ:
+
+```java
+Callable<Integer> task = new Callable<Integer>() {
+    @Override
+    public Integer call() throws Exception {
+        throw new java.io.IOException("Cannot read source");
+    }
+};
+
+Future<Integer> future = executor.submit(task);
+
+try {
+    Integer result = future.get();
+} catch (ExecutionException ex) {
+    Throwable cause = ex.getCause();
+
+    if (cause instanceof java.io.IOException) {
+        System.err.println("I/O error: " + cause.getMessage());
+    } else {
+        System.err.println("Unexpected task error: " + cause);
+    }
+}
+```
+
+Không nên chỉ log `ExecutionException` mà bỏ qua cause nếu cần điều tra lỗi nghiệp vụ. Hãy phân loại nguyên nhân gốc và quyết định retry, báo lỗi hoặc dùng giá trị thay thế theo chính sách ứng dụng.
+
+Ngoại lệ phát sinh khi executor **không nhận task** (ví dụ `RejectedExecutionException`) không phải là lỗi nằm trong kết quả `Future`; nó xảy ra ngay ở lời gọi gửi task.
+
+### 6.2. Callable trả về null vẫn là thành công
+
+`V` có thể là kiểu tham chiếu và `call()` có thể trả về `null`:
+
+```java
+Callable<String> noValue = new Callable<String>() {
+    @Override
+    public String call() {
+        return null;
+    }
+};
+
+Future<String> future = executor.submit(noValue);
+String result = future.get(); // null, nhưng task đã hoàn tất bình thường
+```
+
+Vì vậy, không dùng `get() == null` để suy ra task chưa xong hoặc thất bại. Dùng `isDone()` để kiểm tra trạng thái, và thiết kế kiểu kết quả/hợp đồng để phân biệt “không có dữ liệu” với “lỗi” nếu nghiệp vụ cần.
+
+## 7. Phân loại các ngoại lệ liên quan đến Future
+
+Các ngoại lệ thường gặp khi làm việc với `Future`:
+
+| Ngoại lệ | Xảy ra khi | Cách xử lý |
+| --- | --- | --- |
+| `InterruptedException` | Luồng đang chờ `get` hoặc thao tác chờ bị interrupt | Dừng chờ hoặc xử lý theo chính sách; thường khôi phục cờ interrupt nếu không tiếp tục truyền ngoại lệ |
+| `ExecutionException` | Task kết thúc do lỗi | Kiểm tra `getCause()`, phân loại nguyên nhân |
+| `TimeoutException` | Hết thời gian chờ trong `get(timeout, unit)` | Quyết định tiếp tục chờ, hủy task hoặc trả trạng thái timeout |
+| `CancellationException` | Gọi `get()` trên Future đã bị hủy | Xử lý như kết quả không còn khả dụng |
+| `RejectedExecutionException` | Executor từ chối nhận task | Xử lý ngay tại bước `submit`/gửi task |
+
+Ví dụ bắt các tình huống của `get`:
+
+```java
+try {
+    String value = future.get(2, TimeUnit.SECONDS);
+    System.out.println(value);
+} catch (TimeoutException ex) {
+    System.out.println("Task chưa có kết quả trong 2 giây");
+} catch (ExecutionException ex) {
+    System.err.println("Task failed: " + ex.getCause());
+} catch (CancellationException ex) {
+    System.out.println("Task đã bị hủy");
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+    System.out.println("Luồng chờ bị interrupt");
+}
+```
+
+`CancellationException` là ngoại lệ unchecked. Nó có thể xảy ra khi Future đã bị hủy trước lúc gọi `get`, nên nếu ứng dụng cho phép hủy task, cần tính đến tình huống này.
+
+## 8. Timeout chỉ giới hạn thời gian chờ
+
+`get(timeout, unit)` cho phép luồng gọi chờ kết quả trong thời hạn. Khi hết hạn, nó ném `TimeoutException`; **task không tự động bị dừng**.
+
+```java
+import java.util.concurrent.*;
+
+public class FutureTimeoutDemo {
+    public static void main(String[] args) {
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+
+        try {
+            Future<String> future = executor.submit(() -> {
+                Thread.sleep(1000);
+                return "done";
+            });
+
+            try {
+                System.out.println(future.get(100, TimeUnit.MILLISECONDS));
+            } catch (TimeoutException ex) {
+                System.out.println("Chưa có kết quả đúng hạn");
+                future.cancel(true); // Yêu cầu hủy và interrupt nếu đang chạy
+            } catch (ExecutionException ex) {
+                System.err.println(ex.getCause());
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        } finally {
+            executor.shutdown();
+        }
+    }
+}
+```
+
+Trong ví dụ, timeout sau 100 ms chỉ kết thúc **lần chờ hiện tại**. Lời gọi `cancel(true)` là một quyết định riêng nhằm yêu cầu hủy task.
+
+Nếu không gọi `cancel`, task có thể tiếp tục chạy và hoàn tất sau đó. Nếu gọi `cancel`, task có thể vẫn chạy một thời gian nếu không phản hồi interrupt.
+
+## 9. Hủy tác vụ và cơ chế interrupt
+
+`Future.cancel(boolean mayInterruptIfRunning)` yêu cầu hủy computation:
+
+- Nếu task chưa bắt đầu và hủy thành công, task sẽ không được chạy.
+- Nếu task đang chạy, `mayInterruptIfRunning=true` cho phép gửi interrupt đến luồng đang thực thi.
+- Nếu task đã hoàn tất hoặc không thể hủy, phương thức trả về `false`.
+- Nếu hủy thành công, `get()` sẽ ném `CancellationException`.
+
+**Interrupt là tín hiệu hợp tác, không phải lệnh cưỡng bức kết thúc thread.** Task phải phản hồi tín hiệu này hoặc gọi API có thể bị interrupt.
+
+Ví dụ tác vụ chạy lâu có thể dừng hợp tác:
+
+```java
+Callable<Integer> scanTask = new Callable<Integer>() {
+    @Override
+    public Integer call() throws InterruptedException {
+        int processed = 0;
+
+        while (processed < 1_000_000) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedException("Scan cancelled");
+            }
+
+            // Xử lý một phần công việc
+            processed++;
+        }
+
+        return processed;
+    }
+};
+```
+
+Nếu task gọi `Thread.sleep`, `wait` hoặc thao tác interruptible khác, nó có thể nhận `InterruptedException`. Khi đã xử lý xong và muốn truyền tín hiệu lên tầng gọi, có thể ném ngoại lệ đó tiếp vì `Callable.call()` cho phép `throws Exception`.
+
+Nếu bắt `InterruptedException` nhưng không truyền tiếp, hãy cân nhắc khôi phục trạng thái:
+
+```java
+try {
+    performInterruptibleWork();
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+    return;
+}
+```
+
+Không viết task bỏ qua interrupt trong vòng lặp vô hạn; điều đó làm cho yêu cầu hủy khó có hiệu lực và có thể khiến executor không kết thúc đúng hạn.
+
+## 10. Các overload submit và giá trị Future
+
+`ExecutorService` có ba dạng `submit` thường gặp:
+
+| Chữ ký | Giá trị Future |
+| --- | --- |
+| `submit(Callable<T> task)` | Kết quả `T` do `call()` trả về |
+| `submit(Runnable task)` | `Future<?>`; `get()` trả `null` khi task hoàn tất bình thường |
+| `submit(Runnable task, T result)` | `Future<T>`; `get()` trả giá trị `result` đã truyền nếu task hoàn tất bình thường |
+
+Ví dụ overload nhận kết quả định trước:
+
+```java
+Runnable writeLog = new Runnable() {
+    @Override
+    public void run() {
+        System.out.println("Log written");
+    }
+};
+
+Future<String> future = executor.submit(writeLog, "OK");
+System.out.println(future.get()); // OK
+```
+
+Ở đây `Runnable` không tự trả về `"OK"`. Giá trị Future là đối số `result` do caller cung cấp, được trả về khi Runnable hoàn tất bình thường.
+
+Nếu Runnable thất bại, Future vẫn ghi nhận lỗi và `get()` ném `ExecutionException`, không trả giá trị `result`.
+
+## 11. Future và nhóm tác vụ: invokeAll, invokeAny
+
+Khi cần gửi nhiều `Callable`, `ExecutorService` có thể thực hiện nhóm tác vụ.
+
+### 11.1. invokeAll: chờ tất cả tác vụ
+
+`invokeAll` nhận một collection các Callable và trả danh sách Future tương ứng. Phương thức chỉ trả về khi tất cả task hoàn tất hoặc bị hủy; thứ tự Future trong danh sách tương ứng với thứ tự các task đầu vào.
+
+```java
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.*;
+
+ExecutorService executor = Executors.newFixedThreadPool(3);
+
+List<Callable<Integer>> tasks = Arrays.asList(
+        () -> 10,
+        () -> 20,
+        () -> 30
+);
+
+try {
+    List<Future<Integer>> results = executor.invokeAll(tasks);
+
+    for (Future<Integer> result : results) {
+        System.out.println(result.get());
+    }
+} finally {
+    executor.shutdown();
+}
+```
+
+Lambda trong ví dụ cần Java 8+. Với Java 5, có thể thay từng lambda bằng một lớp ẩn danh `Callable<Integer>`.
+
+`invokeAll` cũng có overload nhận timeout. Nếu hết thời hạn trước khi mọi task hoàn tất, các task chưa hoàn tất sẽ bị hủy theo hợp đồng API. Nếu luồng gọi bị interrupt, các task chưa hoàn tất cũng được hủy.
+
+### 11.2. invokeAny: lấy kết quả thành công đầu tiên
+
+`invokeAny` trả kết quả của **một task hoàn tất thành công** trong nhóm; các task còn lại chưa hoàn tất sẽ bị hủy khi phương thức trả về.
+
+```java
+List<Callable<String>> replicas = Arrays.asList(
+        () -> queryReplica("replica-A"),
+        () -> queryReplica("replica-B"),
+        () -> queryReplica("replica-C")
+);
+
+String response = executor.invokeAny(replicas);
+```
+
+Đoạn mã là minh họa, giả định `queryReplica` đã được định nghĩa. `invokeAny` hữu ích khi có nhiều nguồn thay thế và chỉ cần một kết quả thành công.
+
+Nếu tất cả task đều thất bại, phương thức ném `ExecutionException`. Overload có timeout có thể ném `TimeoutException`; việc chờ bị interrupt có thể ném `InterruptedException`.
+
+Không dùng `invokeAny` nếu nghiệp vụ cần tổng hợp **mọi kết quả**; khi đó `invokeAll` hoặc một cơ chế tổng hợp phù hợp hơn.
+
+## 12. Memory consistency giữa submit, call và get
+
+Executor và Future không chỉ là API điều phối. Chúng còn có bảo đảm bộ nhớ được quy định trong Java concurrency API:
+
+- Các hành động trong luồng trước khi submit task vào `ExecutorService` happens-before các hành động của task.
+- Các hành động trong task happens-before việc lấy kết quả thành công thông qua `Future.get()`.
+
+Có thể hình dung:
 
 ```text
-direct result: 42
-direct exception: IOException
-future result: 42
-future exception: IOException
-future cause message: data unavailable
-Void result: null
+Luồng gửi task                         Luồng worker
+---------------                        ------------
+Tạo Request
+Gán request.id
+submit(callable)  -------------------> call()
+                                       Đọc request.id
+                                       Tính kết quả
+                                       Hoàn tất task
+        <----------------------------- Future.get()
+Nhận kết quả
 ```
 
-Đọc kết quả theo hợp đồng:
+Ví dụ:
 
-1. `calculation.call()` tính trên luồng `main` và trả trực tiếp `42`.
-2. `failingRead.call()` truyền trực tiếp `IOException` đến khối bắt ngoại lệ ở `main`.
-3. `pool.submit(calculation)` tạo một lần thực thi khác, trả Future rồi nhận `42` bằng `get()`.
-4. Lỗi của tác vụ đã giao được `get()` báo qua `ExecutionException`; chương trình in **nguyên nhân**, nên dòng tương ứng ghi `IOException`.
-5. `Callable<Void>` thành công với `null`; không có ngoại lệ đồng nghĩa kết quả đó là kết quả bình thường theo hợp đồng tác vụ.
+```java
+final class Request {
+    final String id;
 
-Chương trình chủ động dùng lại hai Callable không có trạng thái thay đổi. Mỗi lần gọi/giao việc vẫn thực hiện lại công việc; không có bộ nhớ đệm kết quả tự động. Các dòng kết quả đều do luồng `main` in sau điểm quan sát tương ứng, nên không phụ thuộc thứ tự các luồng thực thi in ra console.
+    Request(String id) {
+        this.id = id;
+    }
+}
 
-## 7. Phân loại lỗi khi lấy kết quả
+Request request = new Request("REQ-100");
 
-| Hiện tượng | Nguồn của trạng thái/lỗi | Cách hiểu |
-|---|---|---|
-| `get()` trả `V` | Tác vụ kết thúc bình thường | Có kết quả theo hợp đồng, kể cả null nếu được phép |
-| `ExecutionException` | Tác vụ ném lỗi | Xem `getCause()` để xử lý nguyên nhân |
-| `InterruptedException` | Luồng đang chờ kết quả bị ngắt | Không tự kết luận Callable đã bị ngắt hoặc thất bại |
-| `CancellationException` | Future bị hủy | Không có kết quả bình thường để lấy |
-| `TimeoutException` ở `get(timeout, unit)` | Nơi gọi chờ quá hạn | Tác vụ có thể vẫn tiếp tục chạy |
+Future<String> future = executor.submit(new Callable<String>() {
+    @Override
+    public String call() {
+        return "processed-" + request.id;
+    }
+});
 
-`ExecutionException` là lớp bọc tại ranh giới lấy kết quả. Lỗi gốc vẫn có ý nghĩa riêng; nên giữ nguyên chuỗi nguyên nhân khi chuyển thành lỗi của tầng ứng dụng, thay vì chỉ ghi một chuỗi chung rồi làm mất thông tin chẩn đoán. [ExecutionException](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutionException.html).
+String result = future.get();
+System.out.println(result); // processed-REQ-100
+```
 
-Nếu Callable ném `InterruptedException` vì chính tác vụ bị ngắt và không tự xử lý, đó là **lỗi của lần thực thi tác vụ**, có thể được quan sát dưới nguyên nhân của `ExecutionException` nếu Future không được chuyển sang trạng thái hủy. Nó khác với `InterruptedException` do `get()` ném khi luồng đang chờ bị ngắt. Nếu Future đã bị hủy, quan sát qua `get()` thường là `CancellationException` theo hợp đồng hủy.
+Các thao tác khởi tạo `request` trước `submit` được công bố cho task theo hợp đồng ExecutorService. Việc task tạo kết quả trước khi hoàn tất được công bố cho luồng nhận kết quả qua `get()`.
 
-Với Callable chạy trong FutureTask thông thường, ngoại lệ không được kiểm tra như `IllegalStateException` cũng có thể được báo qua `ExecutionException` khi lấy kết quả. Không suy luận rằng chỉ ngoại lệ được kiểm tra mới đi qua Future.
+Tuy nhiên, nếu luồng gửi tiếp tục sửa `request` sau `submit` trong khi worker đọc, quan hệ trên không tự đồng bộ các thao tác sửa sau đó. Dùng dữ liệu đầu vào bất biến, snapshot hoặc cơ chế đồng bộ riêng.
 
-## 8. Đừng biến thất bại thành một giá trị thành công mơ hồ
+## 13. Future có phải là CompletableFuture không?
 
-Giả sử tác vụ đọc dữ liệu bắt mọi `Exception` rồi `return ""`. Khi đó Future có thể hoàn thành bình thường với chuỗi rỗng, dù nguyên nhân thực tế là không đọc được dữ liệu. Nơi gọi không còn phân biệt được “nội dung thật sự rỗng” với “đọc thất bại”.
+`Future<V>` là hợp đồng theo dõi một computation và lấy kết quả. Từ Java 8, `CompletableFuture<V>` bổ sung khả năng hoàn tất thủ công, nối chuỗi xử lý và kết hợp nhiều computation thông qua `CompletionStage`.
 
-Có ba lựa chọn tùy hợp đồng nghiệp vụ:
+Ví dụ Java 8+:
 
-- Để ngoại lệ thích hợp truyền ra, cho nơi gọi xử lý qua Future.
-- Chuyển thành ngoại lệ miền nghiệp vụ có thông điệp rõ ràng, đồng thời giữ nguyên nguyên nhân.
-- Trả một kiểu kết quả có các trạng thái rõ ràng nếu thất bại đó thực sự là kết quả nghiệp vụ dự kiến.
+```java
+import java.util.concurrent.CompletableFuture;
 
-Không chọn giá trị giả như `-1` hoặc `null` chỉ để hết lỗi biên dịch. Nếu một giá trị đặc biệt là một phần hợp đồng, phải mô tả rõ và bảo đảm nơi gọi xử lý nó. Với tác vụ truy cập tài nguyên, dùng cơ chế đóng tài nguyên phù hợp kể cả khi tác vụ ném lỗi.
+CompletableFuture<Integer> calculation =
+        CompletableFuture.supplyAsync(() -> 20 + 22);
 
-Bản thân `throws Exception` cũng không có nghĩa nên bắt rộng và bỏ qua mọi lỗi. Nó cho tác vụ khả năng báo thất bại; thiết kế ứng dụng vẫn cần quyết định mức nào chịu trách nhiệm xử lý và mức nào chỉ truyền lỗi tiếp.
+CompletableFuture<String> message =
+        calculation.thenApply(value -> "Result: " + value);
 
-## 9. Kết quả không tự trở thành bản sao an toàn
+System.out.println(message.join()); // Result: 42
+```
 
-Nếu Callable trả một danh sách có thể thay đổi, `Future.get()` trả tham chiếu kết quả, không tự tạo bản sao sâu. Quan hệ đồng bộ của Future giúp công việc đã thực hiện trước khi hoàn thành được quan sát đúng sau khi nhận kết quả, nhưng không bảo vệ các lần sửa tiếp theo từ nhiều luồng. [Future và tính nhất quán bộ nhớ](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html).
+`CompletableFuture` triển khai `Future` và `CompletionStage`, phù hợp khi cần xây dựng pipeline bất đồng bộ. `Callable` vẫn hữu ích khi công việc được mô tả bằng `call()` và được submit vào `ExecutorService`.
 
-Một cách dễ quản lý là để tác vụ xây dựng kết quả trong dữ liệu riêng, rồi công bố một kết quả bất biến hoặc chuyển quyền sở hữu rõ ràng. Tránh vừa trả một đối tượng cho nơi gọi vừa tiếp tục cho luồng khác sửa nó mà không có hợp đồng đồng bộ.
+Không nên thay thế mọi `Future` bằng `CompletableFuture` chỉ vì API mới hơn. Chọn theo nhu cầu:
 
-Tương tự, dùng một đối tượng Callable cho nhiều lần `submit` không tự bảo đảm an toàn luồng. Nếu `call()` tăng một trường đếm không được bảo vệ hoặc sử dụng tài nguyên không cho phép truy cập đồng thời, các lần thực thi có thể tranh chấp. Khi không cần chia sẻ trạng thái, tạo mỗi tác vụ với đầu vào độc lập thường dễ hiểu hơn.
+- Một task, một kết quả và cách chờ đơn giản: `Callable` + `Future`.
+- Nhiều bước xử lý phụ thuộc kết quả trước, kết hợp nhiều nguồn hoặc xử lý hoàn tất theo chuỗi: cân nhắc `CompletableFuture`.
+- Cần kiểm soát executor: cả hai mô hình đều có thể nhận executor phù hợp ở các API tương ứng.
 
-## 10. Lỗi thường gặp và tự kiểm tra
+## 14. Thiết kế Callable tốt và xử lý ngoại lệ đúng tầng
 
-| Lỗi | Cách sửa mô hình hiểu |
-|---|---|
-| Khai báo Callable rồi cho rằng nó đang chạy nền | Callable chỉ mô tả công việc; chọn cách thực thi riêng |
-| Viết `Callable<int>` | Dùng `Callable<Integer>` |
-| Tưởng `Callable<Void>` không cần return khi hoàn thành bình thường | Dùng `return null` theo hợp đồng |
-| Bắt IOException trực tiếp chỉ quanh `Future.get()` | Bắt ExecutionException rồi kiểm tra nguyên nhân |
-| Bỏ Future của tác vụ có thể thất bại | Xác định đường quan sát kết quả/lỗi |
-| Cho rằng timeout đồng nghĩa tác vụ đã bị hủy | Timeout giới hạn việc chờ; hủy là thao tác/chính sách riêng |
-| Gửi nhiều lần cùng Callable có trạng thái rồi cho rằng tự an toàn | Thiết kế trạng thái, đồng bộ và tài nguyên cho các lần chạy |
+Một `Callable` nên tập trung vào **một đơn vị công việc có kết quả rõ ràng**. Hãy đưa dữ liệu đầu vào qua constructor hoặc tham số được đóng gói, và tránh phụ thuộc vào trạng thái mutable dùng chung không có đồng bộ.
 
-Tự kiểm tra:
+Các nguyên tắc:
 
-1. `Callable<String>` trả `null` có tự trở thành thất bại không? **Không**, trừ khi mã tác vụ/hợp đồng ứng dụng chủ động kiểm tra và báo lỗi.
-2. `call()` ném `IOException`; gọi trực tiếp và gọi qua `submit` khác nhau ở đâu? **Gọi trực tiếp nhận IOException theo lời gọi phương thức; qua Future, lấy kết quả thất bại bằng get() nhận ExecutionException với nguyên nhân là IOException.**
-3. Một Callable luôn trả `42` có cần khai báo `throws Exception` trong phương thức cài đặt không? **Không.** Nhưng nơi gọi qua kiểu Callable vẫn phải tôn trọng chữ ký của giao diện.
-4. `Future<Integer>` có phải chính số nguyên kết quả không? **Không.** Nó đại diện cho một lần thực thi và cần được quan sát theo trạng thái/kết quả.
+1. **Kiểu kết quả rõ ràng:** dùng `Callable<Report>` nếu kết quả là báo cáo, `Callable<Integer>` nếu là số đếm.
+2. **Ngoại lệ có ý nghĩa:** ném ngoại lệ mô tả lỗi thực sự; đừng nuốt lỗi rồi trả về một giá trị giả nếu caller cần phân biệt thất bại.
+3. **Xử lý cause ở tầng gọi:** tầng gọi `get()` phân loại `ExecutionException.getCause()` và quyết định retry, báo lỗi hoặc fallback.
+4. **Không biến lỗi thành null tùy tiện:** `null` có thể là kết quả hợp lệ; dùng kiểu kết quả hoặc hợp đồng riêng để diễn đạt trường hợp không có dữ liệu.
+5. **Tôn trọng interrupt:** task dài hoặc có thao tác chờ nên phản hồi tín hiệu hủy.
+6. **Quản lý executor đúng chủ sở hữu:** thành phần tạo executor chịu trách nhiệm shutdown; thành phần chỉ nhận executor được chia sẻ không tự đóng nó nếu không được giao quyền.
+7. **Không chờ kết quả trên luồng không phù hợp:** `get()` có thể block; tránh gọi trên event loop hoặc luồng phục vụ request nếu độ trễ không cho phép.
 
-Thực hành: trong chương trình đầy đủ, thay `failingRead` bằng `throw new IllegalArgumentException("invalid input")`. Sửa khối bắt lỗi của lời gọi trực tiếp cho phù hợp, rồi so sánh nguyên nhân lấy từ Future. Sau đó cho tác vụ trả một chuỗi hợp lệ và sửa kiểm tra thành công tương ứng. Dự đoán trước mỗi thay đổi sẽ ảnh hưởng đến đường trả giá trị hay đường ném ngoại lệ.
+### 14.1. Khi nào retry?
+
+Retry là chính sách nghiệp vụ, không phải tính năng tự động của Future. Nếu `call()` thất bại do lỗi tạm thời, caller có thể tạo task mới và submit lại, nhưng cần:
+
+- Phân biệt lỗi tạm thời với lỗi vĩnh viễn.
+- Giới hạn số lần retry và tổng thời gian.
+- Dùng backoff phù hợp, tránh retry đồng loạt gây quá tải.
+- Bảo đảm thao tác có tính idempotent hoặc có khóa chống thực hiện trùng.
+- Không retry `CancellationException` hoặc lỗi cấu hình một cách vô điều kiện.
+
+Mỗi lần `submit` tạo một Future mới đại diện cho lần chạy đó; Future đã thất bại không tự chạy lại.
+
+## 15. Những lỗi thường gặp
+
+| Sai lầm | Hậu quả | Cách xử lý |
+| --- | --- | --- |
+| Nghĩ tạo Callable là task tự chạy | Chỉ tạo mô tả công việc, chưa có executor thực thi | Gửi qua `ExecutorService.submit` |
+| Mong `submit(Callable)` trả trực tiếp kết quả | Nhận về `Future<V>`, không phải `V` | Gọi `get()` khi cần kết quả |
+| Bắt ngoại lệ nghiệp vụ trực tiếp quanh `submit` | Lỗi trong `call()` thường được lưu vào Future | Bắt `ExecutionException` khi lấy kết quả |
+| Bỏ qua `ExecutionException.getCause()` | Mất nguyên nhân gốc | Phân loại và ghi nhận cause |
+| Cho rằng timeout tự dừng task | Task có thể tiếp tục chạy | Gọi `cancel` nếu chính sách yêu cầu, viết task phản hồi interrupt |
+| Cho rằng `cancel(true)` cưỡng bức kết thúc thread | Interrupt chỉ là tín hiệu hợp tác | Kiểm tra interrupt và thoát đúng cách |
+| Dùng `get() == null` để kiểm tra task chưa xong | Callable có thể trả null hợp lệ; Runnable submit cũng trả null khi thành công | Dùng `isDone` và hợp đồng kết quả |
+| Không xử lý `InterruptedException` đúng cách | Mất tín hiệu interrupt | Truyền tiếp hoặc khôi phục cờ interrupt |
+| Submit rồi get ngay từng task | Làm các tác vụ bị chờ tuần tự | Gửi nhóm task trước, thu kết quả sau |
+| Quên shutdown executor | Worker có thể giữ ứng dụng tiếp tục chạy | Đóng executor theo quyền sở hữu |
+| Retry mọi lỗi không giới hạn | Gây quá tải hoặc lặp side effect | Phân loại lỗi, giới hạn retry và dùng idempotency |
+
+## 16. Bài tập thực hành
+
+**Bài tập 1 — Callable trả kết quả.** Viết `Callable<Integer>` tính tổng các số từ 1 đến 100. Gửi qua `ExecutorService`, nhận `Future<Integer>` và in kết quả. Giải thích vì sao kiểu Future là `Integer`.
+
+**Bài tập 2 — Ngoại lệ checked.** Viết `Callable<String>` đọc một đường dẫn và ném `IOException` khi đường dẫn rỗng. Khi gọi `get()`, bắt `ExecutionException`, lấy cause và xử lý trường hợp `IOException`.
+
+**Bài tập 3 — Timeout và hủy.** Viết task ngủ trong một khoảng thời gian, gọi `get(100, TimeUnit.MILLISECONDS)`, bắt `TimeoutException`, rồi thử `cancel(true)`. Quan sát task phản hồi interrupt như thế nào.
+
+**Bài tập 4 — Phân biệt lỗi submit và lỗi call.** Cấu hình executor đã shutdown rồi thử submit task để quan sát `RejectedExecutionException`. Sau đó dùng executor hoạt động và gửi Callable ném ngoại lệ để quan sát `ExecutionException` tại `get()`.
+
+**Bài tập 5 — Runnable có Future.** Gửi một `Runnable` bằng `submit`, lấy `Future<?>` và gọi `get()`. Vì sao kết quả bình thường là `null`? Thử overload `submit(Runnable, result)` để nhận một giá trị định trước.
+
+**Bài tập 6 — Nhóm tác vụ.** Tạo ba Callable trả về ba số khác nhau. Dùng `invokeAll` để lấy mọi kết quả; sau đó dùng `invokeAny` để lấy một kết quả thành công. Giải thích khác biệt về mục tiêu và vòng đời các task còn lại.
+
+## 17. Ghi nhớ
+
+- **`Callable<V>`** mô tả một tác vụ có kết quả kiểu `V`; `call()` có thể khai báo `throws Exception`.
+- **`ExecutorService.submit(Callable<V>)`** trả `Future<V>`; kết quả chỉ được lấy khi gọi `get()`.
+- Nếu `call()` thất bại, `get()` ném `ExecutionException`; dùng `getCause()` để tìm ngoại lệ gốc. `InterruptedException`, `TimeoutException` và `CancellationException` biểu diễn các tình huống khác nhau.
+- Timeout giới hạn thời gian chờ; hủy task là thao tác riêng. `cancel(true)` yêu cầu interrupt, không cưỡng bức dừng mã đang chạy.
+- `submit(Runnable)` vẫn trả Future để theo dõi hoàn tất/lỗi; kết quả thành công là `null`. Overload nhận `result` trả lại giá trị đã cung cấp.
+- Executor/Future có bảo đảm memory consistency cho các hành động trước submit và trước khi lấy kết quả thành công qua `get()`; các lần sửa mutable sau đó vẫn cần đồng bộ riêng.
+- Dùng `invokeAll` khi cần kết quả của mọi task, `invokeAny` khi chỉ cần một kết quả thành công; cân nhắc `CompletableFuture` cho pipeline bất đồng bộ phức tạp hơn.
+

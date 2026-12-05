@@ -774,7 +774,7 @@ Có thể theo dõi thời gian procedure, số lần gọi, số lỗi theo nh�
 ## 15. Tài liệu tham khảo
 
 - [Spring Data JPA — Stored Procedures](https://docs.spring.io/spring-data/jpa/reference/jpa/stored-procedures.html)
-- [Jakarta Persistence — StoredProcedureQuery API](https://jakarta.ee/specifications/persistence/4.0/apidocs/jakarta.persistence/jakarta/persistence/storedprocedurequery)
+- [Jakarta Persistence — StoredProcedureQuery API](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/storedprocedurequery)
 - [Jakarta Persistence — NamedStoredProcedureQuery](https://jakarta.ee/specifications/platform/9/apidocs/jakarta/persistence/namedstoredprocedurequery)
 
 ## Kết luận

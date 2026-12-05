@@ -1,414 +1,502 @@
-# Hợp đồng Queue và các cách tổ chức thứ tự phần tử
+# Hợp đồng `Queue` và các cách tổ chức thứ tự phần tử trong Java
 
-## 1. Queue mô tả việc chờ xử lý, không mặc định một thứ tự duy nhất
+`Queue<E>` là giao diện của Java Collections dành cho cấu trúc có thao tác **đưa phần tử vào hàng đợi, xem phần tử đầu và lấy phần tử đầu ra**. Điểm quan trọng là hợp đồng `Queue` **không mặc định bắt mọi triển khai tuân theo FIFO** (vào trước, ra trước). Cách xác định phần tử đầu phụ thuộc vào triển khai: có hàng đợi FIFO, hàng đợi ưu tiên và các hàng đợi dùng trong môi trường đồng thời.
 
-`Queue<E>` là một interface thuộc Java Collections Framework, dùng để chứa các phần tử đang chờ được xử lý. Hợp đồng cốt lõi gồm ba việc:
+Bài thuộc chương **Queue và PriorityQueue** của module `JAVA_VERSION_JAVA5`. Giao diện `Queue` và `PriorityQueue` xuất hiện từ Java 5 và vẫn thiết thực trong Java hiện đại. Nội dung tập trung vào hợp đồng API, các quy tắc thứ tự còn được sử dụng hiện nay, cách chọn triển khai phù hợp và những lỗi dễ gặp trong mã thực tế.
 
-1. Thêm một phần tử.
-2. Lấy và loại bỏ phần tử tiếp theo.
-3. Xem phần tử tiếp theo nhưng giữ nguyên nó trong hàng đợi.
+## 1. Tư duy đúng về hàng đợi
 
-**Đầu hàng đợi (head)** là phần tử mà `poll()` hoặc `remove()` sẽ lấy ra. “Đầu” là khái niệm theo chính sách chọn phần tử của hàng đợi, không bắt buộc là phần tử được thêm sớm nhất.
-
-Đây là điểm dễ nhầm: nhiều hàng đợi dùng FIFO, nhưng **interface `Queue` không buộc mọi cách triển khai phải FIFO**. Hàng đợi ưu tiên và hàng đợi LIFO vẫn có thể đáp ứng hợp đồng `Queue`.
-
-Nếu thay lớp triển khai sau một biến `Queue<E>`, các tên phương thức giữ nguyên nhưng thứ tự xử lý có thể đổi. Vì vậy, phải đọc cả hợp đồng interface lẫn chính sách thứ tự của lớp hoặc bộ điều hợp đang dùng. [Tài liệu Queue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Queue.html) nêu rõ sự phân biệt này.
-
-Bài dùng API còn áp dụng hiện nay, với mã Java 17+.
-
-## 2. Sáu phương thức cốt lõi và hai cách báo không thành công
-
-| Mục đích | Dạng dùng ngoại lệ | Dạng trả giá trị đặc biệt |
-|---|---|---|
-| Thêm phần tử | `add(e)` | `offer(e)` |
-| Lấy và loại bỏ đầu hàng đợi | `remove()` | `poll()` |
-| Xem đầu, không loại bỏ | `element()` | `peek()` |
-
-Cần hiểu giá trị đặc biệt trong đúng tình huống:
-
-- Khi hàng đợi rỗng, `poll()` và `peek()` trả về `null`.
-- Khi hàng đợi rỗng, `remove()` và `element()` ném `NoSuchElementException`.
-- Với hàng đợi bị giới hạn sức chứa, nếu hiện tại không còn chỗ, `offer(e)` trả về `false`, còn `add(e)` ném `IllegalStateException`.
-- Khi thêm thành công, `offer(e)` và `add(e)` trả về `true`.
-
-`peek()`/`element()` không lấy phần tử ra, nên gọi chúng nhiều lần trong một hàng đợi không thay đổi sẽ quan sát cùng đầu hàng đợi. `poll()`/`remove()` thay đổi cấu trúc bằng cách loại bỏ phần tử trả về.
-
-### Offer không phải phương thức “không bao giờ ném ngoại lệ”
-
-`false` chủ yếu phục vụ tình huống không thể nhận phần tử vì hạn chế sức chứa. Một phần tử vi phạm quy tắc vẫn có thể gây ngoại lệ, chẳng hạn:
-
-- `null` trong một hàng đợi cấm null: `NullPointerException`.
-- Phần tử không đáp ứng yêu cầu so sánh của hàng đợi ưu tiên: có thể gây `ClassCastException`.
-- Các hạn chế riêng khác do cách triển khai công bố.
-
-Đừng bắt mọi ngoại lệ rồi đổi thành `false`; như vậy sẽ làm lẫn việc hàng đợi đầy với dữ liệu đầu vào không hợp lệ.
-
-### Phân biệt remove() và remove(Object)
-
-`Queue` kế thừa các thao tác từ `Collection`, nên còn có `remove(Object)`:
-
-```java
-queue.remove();       // Lấy và loại bỏ đầu; trả về phần tử.
-queue.remove(target); // Tìm và loại bỏ một phần tử phù hợp; trả boolean.
-```
-
-Hai lời gọi không có cùng hợp đồng. Với `Queue<Integer>`, `remove(10)` tìm giá trị 10 qua phương thức `remove(Object)`; nó không có nghĩa “xóa phần tử ở vị trí chỉ số 10”. `Queue` không cung cấp mô hình truy cập theo chỉ số như `List`.
-
-## 3. Những chính sách chọn đầu hàng đợi thường gặp
-
-Giả sử lần lượt thêm các giá trị 30, 10, 20:
-
-| Chính sách | Phần tử được xử lý trước | Thứ tự lấy hết |
-|---|---|---|
-| FIFO: vào trước, ra trước | Phần tử được thêm sớm nhất | 30, 10, 20 |
-| Ưu tiên nhỏ trước | Phần tử nhỏ nhất theo quy tắc so sánh | 10, 20, 30 |
-| Ưu tiên lớn trước | Phần tử được xếp trước theo comparator đảo thứ tự | 30, 20, 10 |
-| LIFO: vào sau, ra trước | Phần tử vừa được thêm gần nhất | 20, 10, 30 |
-
-### FIFO
-
-Với `ArrayDeque` được dùng qua các thao tác `Queue`, thêm vào đuôi và lấy từ đầu tạo thành FIFO:
+Hãy hình dung ba công việc được đưa vào hệ thống lần lượt là A, B, C:
 
 ```text
-offer(30), offer(10), offer(20)
+Thứ tự gửi đến:       A -> B -> C
 
-đầu → [30, 10, 20] ← đuôi
-poll() lấy 30
+FIFO:                A -> B -> C
+Ưu tiên theo độ gấp:  B -> C -> A    (nếu B gấp nhất, rồi đến C)
 ```
 
-`ArrayDeque` là một deque có thể thao tác ở hai đầu. Trong ví dụ FIFO, ta chỉ sử dụng góc nhìn và các thao tác của `Queue`. Nếu một tham chiếu khác đồng thời gọi `addFirst(...)` trên cùng deque, đó là một luồng thao tác khác phải được tính đến khi phân tích thứ tự.
+Với FIFO, **phần tử được thêm trước sẽ được lấy ra trước**. Với hàng đợi ưu tiên, **phần tử đứng đầu là phần tử được đánh giá có mức ưu tiên cao nhất theo quy tắc so sánh của hệ thống**, bất kể nó được thêm khi nào. Trong `PriorityQueue` của Java, “đứng đầu” có nghĩa là **phần tử nhỏ nhất theo comparator**; để coi số lớn là ưu tiên cao, phải cấu hình comparator thích hợp.
 
-### Hàng đợi ưu tiên
+Phân biệt các khái niệm:
 
-`PriorityQueue` xác định đầu dựa trên thứ tự tự nhiên hoặc `Comparator` được cung cấp. Theo quy tắc so sánh đang dùng, phần tử nhỏ nhất nằm ở đầu.
+| Thuật ngữ | Ý nghĩa |
+| --- | --- |
+| **Head (đầu hàng đợi)** | Phần tử mà lệnh xem hoặc lấy ra tiếp theo sẽ tác động đến |
+| **Tail (cuối hàng đợi)** | Vị trí khái niệm nơi phần tử mới được thêm vào trong FIFO |
+| **FIFO** | Vào trước, ra trước; thường dùng cho công việc theo thứ tự nhận |
+| **Priority order** | Lấy phần tử theo mức ưu tiên do `Comparable` hoặc `Comparator` xác định |
+| **Iteration order** | Thứ tự khi dùng `for-each` hoặc `iterator()`, có thể **khác** thứ tự lấy bằng `poll()` |
 
-Với số nguyên và thứ tự tự nhiên, 10 được lấy trước dù 30 được thêm trước. Với comparator đảo thứ tự, số lớn được xếp trước theo quy tắc mới.
+API `Queue` quan tâm đến phần tử đầu. Cách lưu trữ bên trong, cũng như việc phần tử đầu được xác định ra sao, do lớp triển khai quyết định.
 
-“Số ưu tiên lớn hơn thì chạy trước” là quy ước nghiệp vụ cần cấu hình, không phải mặc định của mọi `PriorityQueue`. Phải diễn đạt nó bằng comparator phù hợp. [Tài liệu PriorityQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/PriorityQueue.html) mô tả rõ cách chọn đầu và cách xử lý phần tử ngang mức ưu tiên.
+## 2. Hợp đồng sáu thao tác cơ bản của `Queue<E>`
 
-### LIFO
+`Queue<E>` mở rộng `Collection<E>` và quy định ba nhóm thao tác. Mỗi nhóm có hai phiên bản: một phiên bản **ném ngoại lệ khi thao tác không thành công theo điều kiện hàng đợi**, phiên bản còn lại **trả giá trị đặc biệt**.
 
-LIFO lấy phần tử thêm gần nhất trước. Trong Java, có thể dùng `Deque` cho thao tác ngăn xếp, hoặc dùng `Collections.asLifoQueue(deque)` để nhìn một deque như một `Queue` theo LIFO.
+| Nhóm | Ném ngoại lệ khi không thành công | Trả kết quả đặc biệt khi không thành công |
+| --- | --- | --- |
+| Thêm vào hàng đợi | `add(e)` | `offer(e)` |
+| Lấy và loại bỏ phần tử đầu | `remove()` | `poll()` |
+| Chỉ xem phần tử đầu | `element()` | `peek()` |
 
-Bộ điều hợp này làm rõ rằng cùng lời gọi `offer` và `poll` không bảo đảm FIFO khi đối tượng thực tế có chính sách khác.
+### 2.1. Thêm phần tử: `add` và `offer`
 
-## 4. Chương trình so sánh thứ tự
+```java
+Queue<String> queue = new ArrayDeque<>();
 
-Lưu tệp `QueueOrderDemo.java`:
+boolean addedA = queue.add("A");   // true nếu thành công
+boolean addedB = queue.offer("B"); // true nếu thành công
+```
+
+- `add(e)` thêm phần tử và trả về `true` nếu thành công; với hàng đợi có giới hạn sức chứa, nếu hết chỗ, nó thường ném `IllegalStateException`.
+- `offer(e)` thử thêm và trả về `false` khi hàng đợi không còn chỗ theo cơ chế thông thường của một triển khai có giới hạn; các lỗi khác như phần tử không hợp lệ vẫn có thể ném ngoại lệ.
+- Với `ArrayDeque` và `PriorityQueue`, sức chứa mở rộng khi cần, nên `offer` thường trả `true` khi thêm hợp lệ, trừ các tình huống hết tài nguyên.
+
+**Lưu ý:** `offer` không có nghĩa là “đợi đến lúc có chỗ”. Nếu cần thao tác chờ hoặc có thời hạn, đó là trách nhiệm của `BlockingQueue` với `put` hoặc `offer(e, timeout, unit)`.
+
+### 2.2. Lấy phần tử: `remove` và `poll`
+
+```java
+Queue<String> queue = new ArrayDeque<>();
+
+System.out.println(queue.poll()); // null: đang rỗng
+queue.offer("A");
+System.out.println(queue.remove()); // A
+
+// queue.remove(); // NoSuchElementException: đang rỗng
+```
+
+Cả hai đều **xóa phần tử đầu** nếu tồn tại. Khi rỗng:
+
+- `remove()` ném `NoSuchElementException`.
+- `poll()` trả `null`.
+
+Đây là phiên bản **không có đối số**. Nó khác với `remove(Object o)` được kế thừa từ `Collection`, vốn tìm và xóa một phần tử khớp giá trị. Nhầm hai overload này có thể khiến code xóa sai phần tử.
+
+### 2.3. Chỉ xem phần tử: `element` và `peek`
+
+```java
+Queue<String> queue = new ArrayDeque<>();
+queue.offer("A");
+
+System.out.println(queue.peek());    // A
+System.out.println(queue.element()); // A
+System.out.println(queue.size());    // 1: chưa lấy phần tử ra
+```
+
+Hai phương thức **không loại bỏ phần tử đầu**. Khi rỗng, `element()` ném `NoSuchElementException` còn `peek()` trả `null`.
+
+Quy tắc thực dụng: nếu hàng đợi rỗng là **tình huống hợp lệ**, `poll` và `peek` thường tự nhiên hơn; nếu hàng đợi **bắt buộc phải có dữ liệu** theo bất biến nghiệp vụ, `remove` và `element` giúp phát hiện giả định bị vi phạm.
+
+## 3. Ví dụ FIFO bằng `ArrayDeque`
+
+`ArrayDeque` là lựa chọn thường dùng cho hàng đợi **trong một luồng hoặc được quản lý đồng bộ từ bên ngoài**. Nó triển khai `Deque`, một giao diện mở rộng `Queue` và hỗ trợ thao tác ở cả hai đầu.
+
+**Ví dụ chạy độc lập:**
 
 ```java
 import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Queue;
+
+public class FifoDemo {
+    public static void main(String[] args) {
+        Queue<String> jobs = new ArrayDeque<>();
+
+        jobs.offer("A");
+        jobs.offer("B");
+        jobs.offer("C");
+
+        System.out.println(jobs.peek()); // A
+
+        while (!jobs.isEmpty()) {
+            System.out.println(jobs.poll());
+        }
+        // A
+        // B
+        // C
+
+        System.out.println(jobs.poll()); // null
+    }
+}
+```
+
+Ở đây, lời gọi `offer` thêm lần lượt A, B, C, còn `poll` trả chúng theo thứ tự đã thêm. Chương trình dùng kiểu biến `Queue<String>`, nhờ đó mã tiêu thụ thể hiện **hợp đồng cần thiết** thay vì phụ thuộc trực tiếp vào toàn bộ API `ArrayDeque`.
+
+`ArrayDeque` **không được đồng bộ hóa**, không nhận phần tử `null`, và có chi phí thêm/lấy tại hai đầu trung bình rất thấp. Nó được bổ sung sau Java 5 nhưng vẫn là một lựa chọn phù hợp trong Java hiện đại cho FIFO hoặc cấu trúc `Deque`.
+
+## 4. `PriorityQueue`: phần tử đầu do quan hệ so sánh quyết định
+
+`PriorityQueue<E>` thực hiện hàng đợi ưu tiên, được tổ chức bên trong bằng **heap**. Theo thứ tự tự nhiên, phần tử đầu là phần tử **nhỏ nhất**. Điều này khác với trực giác “số càng lớn càng ưu tiên”.
+
+**Ví dụ đơn giản:**
+
+```java
+import java.util.PriorityQueue;
+import java.util.Queue;
+
+public class PriorityQueueDemo {
+    public static void main(String[] args) {
+        Queue<Integer> priorities = new PriorityQueue<>();
+
+        priorities.offer(30);
+        priorities.offer(10);
+        priorities.offer(20);
+
+        System.out.println(priorities.peek()); // 10
+        System.out.println(priorities.poll()); // 10
+        System.out.println(priorities.poll()); // 20
+        System.out.println(priorities.poll()); // 30
+    }
+}
+```
+
+Kết quả `10, 20, 30` đến từ **natural ordering** của `Integer`, không phụ thuộc thứ tự thêm `30, 10, 20`.
+
+Nếu muốn **giá trị lớn nhất được lấy trước**, cung cấp comparator đảo chiều:
+
+```java
 import java.util.Comparator;
+import java.util.PriorityQueue;
+import java.util.Queue;
+
+Queue<Integer> highestFirst =
+    new PriorityQueue<>(Comparator.reverseOrder());
+
+highestFirst.offer(30);
+highestFirst.offer(10);
+highestFirst.offer(20);
+
+System.out.println(highestFirst.poll()); // 30
+System.out.println(highestFirst.poll()); // 20
+System.out.println(highestFirst.poll()); // 10
+```
+
+Nhớ rằng `PriorityQueue` không được đồng bộ hóa và **không có cam kết FIFO giữa các phần tử có cùng độ ưu tiên**.
+
+## 5. Natural ordering và `Comparator`
+
+`PriorityQueue` phải biết cách so sánh phần tử để chọn head. Có hai lựa chọn:
+
+1. **Natural ordering:** phần tử triển khai `Comparable`, như `Integer` và `String`; nếu không truyền comparator, các phần tử cần có khả năng so sánh tương thích với nhau.
+2. **Custom ordering:** truyền một `Comparator<E>` để diễn đạt ưu tiên nghiệp vụ, không cần ép đối tượng nghiệp vụ triển khai `Comparable`.
+
+Một bảng so sánh:
+
+| Thiết lập | Phần tử được lấy trước |
+| --- | --- |
+| `new PriorityQueue<Integer>()` | Số nhỏ hơn |
+| `new PriorityQueue<>(Comparator.reverseOrder())` | Số lớn hơn |
+| `Comparator.comparingInt(Task::priority)` | Task có `priority` nhỏ hơn |
+| `Comparator.comparingInt(Task::priority).reversed()` | Task có `priority` lớn hơn |
+
+Với comparator, **“ưu tiên cao” là quy tắc do ứng dụng định nghĩa**. Java chỉ yêu cầu quan hệ so sánh để xác định phần tử đứng đầu.
+
+### Ví dụ nghiệp vụ: xử lý yêu cầu theo mức ưu tiên
+
+Ví dụ sau quy ước `priority` càng nhỏ càng cần xử lý sớm:
+
+```java
+import java.util.Comparator;
+import java.util.PriorityQueue;
+import java.util.Queue;
+
+public class TicketScheduler {
+    static final class Ticket {
+        final String id;
+        final int priority;
+
+        Ticket(String id, int priority) {
+            this.id = id;
+            this.priority = priority;
+        }
+    }
+
+    public static void main(String[] args) {
+        Queue<Ticket> pending = new PriorityQueue<>(
+            Comparator.comparingInt(ticket -> ticket.priority)
+        );
+
+        pending.offer(new Ticket("normal", 3));
+        pending.offer(new Ticket("urgent", 1));
+        pending.offer(new Ticket("high", 2));
+
+        while (!pending.isEmpty()) {
+            System.out.println(pending.poll().id);
+        }
+        // urgent
+        // high
+        // normal
+    }
+}
+```
+
+Nên dùng `Comparator.comparingInt(...)` hoặc `Integer.compare(a, b)` thay vì phép trừ `a.priority - b.priority`: phép trừ có thể **tràn số nguyên** và làm sai thứ tự khi hai giá trị gần hai đầu miền `int`.
+
+Nếu không có comparator và các phần tử không triển khai `Comparable` phù hợp, thao tác thêm phần tử có thể phát sinh `ClassCastException`. Trộn những kiểu không thể so sánh với nhau cũng có thể dẫn đến lỗi.
+
+## 6. Thứ tự lấy ra không phải thứ tự duyệt
+
+Một nhầm lẫn thường gặp là cho rằng `PriorityQueue` lưu các phần tử thành **danh sách đã sắp xếp hoàn toàn**. Bên trong nó là heap, nên chỉ bảo đảm **head** là phần tử cực tiểu theo comparator. Do đó:
+
+- `peek()` cho biết phần tử có mức ưu tiên đứng đầu.
+- Các lần `poll()` liên tiếp trả phần tử theo thứ tự ưu tiên.
+- `iterator()`, `for-each`, `toString()` và `toArray()` **không được bảo đảm trả ra thứ tự ưu tiên đã sắp xếp**.
+
+**Ví dụ đúng để lấy bản danh sách theo thứ tự ưu tiên:**
+
+```java
+import java.util.ArrayList;
 import java.util.List;
 import java.util.PriorityQueue;
-import java.util.Queue;
 
-public class QueueOrderDemo {
-    static <E> List<E> drain(Queue<E> queue) {
-        List<E> result = new ArrayList<>();
-        E next;
-        while ((next = queue.poll()) != null) {
-            result.add(next);
-        }
-        return result;
-    }
+PriorityQueue<Integer> original = new PriorityQueue<>();
+original.offer(40);
+original.offer(10);
+original.offer(30);
+original.offer(20);
 
-    static void show(String label, Queue<Integer> queue) {
-        queue.offer(30);
-        queue.offer(10);
-        queue.offer(20);
-        System.out.println(label + "=" + drain(queue));
-    }
+PriorityQueue<Integer> copy = new PriorityQueue<>(original);
+List<Integer> sortedByPriority = new ArrayList<>();
 
-    public static void main(String[] args) {
-        show("FIFO", new ArrayDeque<>());
-        show("MIN", new PriorityQueue<>());
-        show("MAX", new PriorityQueue<>(Comparator.reverseOrder()));
-        show("LIFO", Collections.asLifoQueue(new ArrayDeque<>()));
-    }
+while (!copy.isEmpty()) {
+    sortedByPriority.add(copy.poll());
 }
+
+System.out.println(sortedByPriority); // [10, 20, 30, 40]
+System.out.println(original.size());  // 4: dữ liệu gốc còn nguyên
 ```
 
-Biên dịch và chạy:
+Vì chỉ đọc từ bản sao, `original` vẫn giữ nguyên. Nếu chỉ muốn sắp xếp một lần và không cần thao tác hàng đợi, đôi khi **sắp xếp một `List`** bằng `sort` phù hợp hơn. Chọn `PriorityQueue` khi cần **liên tục thêm công việc mới và lấy công việc ưu tiên kế tiếp**.
 
-```shell
-javac --release 17 -Xlint:all -Werror QueueOrderDemo.java
-java QueueOrderDemo
-```
+## 7. Khi độ ưu tiên bằng nhau: không có FIFO mặc định
 
-Stdout:
+Giả sử hai công việc đều có `priority = 1`. Nếu comparator trả về `0` khi so sánh chúng, `PriorityQueue` **không cam kết giữ thứ tự chúng được thêm**. Điều này có thể gây lỗi nghiệp vụ khi yêu cầu: "cùng độ ưu tiên thì công việc đến trước được thực hiện trước".
 
-```text
-FIFO=[30, 10, 20]
-MIN=[10, 20, 30]
-MAX=[30, 20, 10]
-LIFO=[20, 10, 30]
-```
+Để có thứ tự xác định, dùng một tiêu chí phụ được giữ cố định, ví dụ **số thứ tự nhận công việc**.
 
-Hàm `show` dùng chung interface `Queue<Integer>`; sự khác nhau đến từ đối tượng được truyền vào.
-
-Hàm `drain` liên tục gọi `poll()` để quan sát **thứ tự lấy ra**. Nó làm rỗng hàng đợi. Tên hàm và kết quả trả về thể hiện rõ đây là thao tác tiêu thụ dữ liệu, không phải xem nhanh nội dung mà giữ nguyên hàng đợi.
-
-Vòng lặp dừng khi `poll()` trả null. Cách viết này phù hợp với những hàng đợi trong ví dụ vì chúng không chứa phần tử null. Nếu tự chọn một cách triển khai cho phép null, phải xem lại giả định ấy.
-
-### Không thay poll bằng iterator rồi kết luận thứ tự xử lý
-
-Không có một quy tắc chung rằng vòng `for`, `iterator()`, `toArray()` hoặc `toString()` của mọi `Queue` sẽ hiển thị theo thứ tự các lần `poll()`.
-
-Đặc biệt, iterator của `PriorityQueue` không bảo đảm duyệt theo thứ tự ưu tiên. Việc một lần in tình cờ trông có thứ tự không trở thành hợp đồng API.
-
-Khi muốn lấy ra theo ưu tiên, dùng các thao tác ở đầu hàng đợi. Nếu cần giữ nguyên dữ liệu, có thể tạo một bản sao phù hợp rồi lấy dần từ bản sao, hoặc sắp xếp một bản chụp theo đúng comparator; không mặc định rằng mọi kiểu sao chép đều giữ lại comparator mà không kiểm tra constructor/API đang dùng.
-
-## 5. Chương trình kiểm chứng hợp đồng thao tác
-
-Lưu tệp `QueueContractDemo.java`:
-
-```java
-import java.util.ArrayDeque;
-import java.util.NoSuchElementException;
-import java.util.Queue;
-import java.util.concurrent.ArrayBlockingQueue;
-
-public class QueueContractDemo {
-    public static void main(String[] args) {
-        Queue<String> queue = new ArrayDeque<>();
-        System.out.println("peek empty=" + queue.peek());
-        System.out.println("poll empty=" + queue.poll());
-        try {
-            queue.element();
-        } catch (NoSuchElementException ex) {
-            System.out.println("element empty: NoSuchElementException");
-        }
-        try {
-            queue.remove();
-        } catch (NoSuchElementException ex) {
-            System.out.println("remove empty: NoSuchElementException");
-        }
-
-        System.out.println("offer A=" + queue.offer("A"));
-        System.out.println("add B=" + queue.add("B"));
-        System.out.println("peek=" + queue.peek() + ", size=" + queue.size());
-        System.out.println("remove=" + queue.remove() + ", size=" + queue.size());
-        System.out.println("poll=" + queue.poll() + ", size=" + queue.size());
-
-        Queue<Integer> bounded = new ArrayBlockingQueue<>(2);
-        System.out.println("bounded offer 1=" + bounded.offer(1));
-        System.out.println("bounded offer 2=" + bounded.offer(2));
-        System.out.println("bounded offer 3=" + bounded.offer(3));
-        try {
-            bounded.add(3);
-        } catch (IllegalStateException ex) {
-            System.out.println("bounded add 3: IllegalStateException");
-        }
-        System.out.println("bounded head=" + bounded.peek());
-
-        try {
-            queue.offer(null);
-        } catch (NullPointerException ex) {
-            System.out.println("offer null: NullPointerException");
-        }
-    }
-}
-```
-
-Biên dịch và chạy:
-
-```shell
-javac --release 17 -Xlint:all -Werror QueueContractDemo.java
-java QueueContractDemo
-```
-
-Stdout:
-
-```text
-peek empty=null
-poll empty=null
-element empty: NoSuchElementException
-remove empty: NoSuchElementException
-offer A=true
-add B=true
-peek=A, size=2
-remove=A, size=1
-poll=B, size=0
-bounded offer 1=true
-bounded offer 2=true
-bounded offer 3=false
-bounded add 3: IllegalStateException
-bounded head=1
-offer null: NullPointerException
-```
-
-### Nhóm hàng đợi rỗng
-
-Bốn dòng đầu xác minh hai cách báo rỗng:
-
-- `peek` và `poll` trả null.
-- `element` và `remove` ném ngoại lệ.
-
-Không phải “thấy null thì có lỗi” trong mọi trường hợp. Null là một phần của hợp đồng các phương thức trả giá trị đặc biệt.
-
-### Nhóm xem và lấy
-
-Sau khi thêm A rồi B vào FIFO:
-
-- `peek` trả A nhưng kích thước vẫn là 2.
-- `remove` lấy A và kích thước còn 1.
-- `poll` lấy B và kích thước còn 0.
-
-Các lời gọi khác tên vẫn cùng tuân theo chính sách chọn đầu của đối tượng.
-
-### Nhóm giới hạn sức chứa
-
-`ArrayBlockingQueue<>(2)` tạo một hàng đợi sức chứa 2. Ví dụ chỉ sử dụng nó để quan sát `add`/`offer`; không tạo luồng và không dùng thao tác chờ.
-
-Sau khi nhận 1 và 2:
-
-- `offer(3)` trả false.
-- `add(3)` ném `IllegalStateException`.
-- Đầu vẫn là 1; hai lần thêm không thành công không đưa 3 vào hàng đợi.
-
-`offer` trong ví dụ không tự chờ đến lúc có chỗ trống. Các phương thức chờ của lập trình đồng thời thuộc hợp đồng bổ sung như `BlockingQueue`, không nằm trong sáu phương thức cốt lõi của `Queue`.
-
-### Nhóm null
-
-`ArrayDeque` cấm null, nên `offer(null)` ném `NullPointerException`. Điều này cũng chứng minh rằng dạng “trả giá trị đặc biệt” không phải lời hứa loại bỏ mọi ngoại lệ.
-
-## 6. Sức chứa và thứ tự là hai trục độc lập
-
-Không suy ra đặc điểm sức chứa chỉ từ tên chính sách thứ tự:
-
-- FIFO có thể dùng cấu trúc tăng kích thước khi cần, hoặc một cấu trúc có sức chứa cố định.
-- Hàng đợi ưu tiên không tự đồng nghĩa với “chỉ chứa tối đa N phần tử”.
-- Tính an toàn luồng cũng là một đặc điểm khác, không được suy ra từ FIFO hay ưu tiên.
-
-Ví dụ, `new PriorityQueue<>(10)` đặt sức chứa ban đầu của cấu trúc bên trong, không đặt một giới hạn cứng rằng phần tử thứ 11 phải bị từ chối. `PriorityQueue` tăng sức chứa khi cần theo hợp đồng của nó.
-
-Tương tự, `ArrayDeque` tăng kích thước khi cần và không phải hàng đợi có sức chứa cố định theo con số truyền vào constructor. “Không có giới hạn cố định do API đặt” vẫn không có nghĩa tài nguyên bộ nhớ là vô hạn.
-
-[Tài liệu ArrayDeque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayDeque.html) công bố rõ khả năng tăng kích thước, cấm null và việc lớp này không tự đồng bộ hóa.
-
-Interface `Queue` tự nó cũng không bảo đảm tính an toàn luồng, tính nguyên tử của chuỗi nhiều thao tác hoặc cơ chế chờ. Chọn cách triển khai theo toàn bộ yêu cầu, không chỉ nhìn tên phương thức.
-
-## 7. Ngang mức ưu tiên không tự thành FIFO
-
-Nếu hai phần tử được comparator xem là ngang nhau, `PriorityQueue` không bảo đảm giữ thứ tự thêm giữa chúng. Đây không phải cấu trúc sắp xếp ổn định mặc định.
-
-Nếu nghiệp vụ cần “ưu tiên cao trước; cùng ưu tiên thì đến trước xử lý trước”, hãy đưa cả thứ tự đến vào comparator. Phải có dữ liệu mô tả thứ tự đến; không yêu cầu hàng đợi đoán thông tin không được lưu.
-
-Lưu tệp `JobOrderDemo.java`:
+**Ví dụ với tie-breaker:**
 
 ```java
 import java.util.Comparator;
 import java.util.PriorityQueue;
 import java.util.Queue;
 
-public class JobOrderDemo {
-    record Job(String name, int priority, long sequence) {
+public class StablePriorityDemo {
+    static final class Task {
+        final String name;
+        final int priority;
+        final long sequence;
+
+        Task(String name, int priority, long sequence) {
+            this.name = name;
+            this.priority = priority;
+            this.sequence = sequence;
+        }
     }
 
     public static void main(String[] args) {
-        Comparator<Job> order = Comparator.comparingInt(Job::priority)
-                .reversed()
-                .thenComparingLong(Job::sequence);
-        Queue<Job> jobs = new PriorityQueue<>(order);
-        jobs.offer(new Job("low", 1, 1));
-        jobs.offer(new Job("urgent-first", 5, 2));
-        jobs.offer(new Job("urgent-second", 5, 3));
+        Queue<Task> tasks = new PriorityQueue<>(
+            Comparator.comparingInt((Task t) -> t.priority)
+                .thenComparingLong(t -> t.sequence)
+        );
 
-        Job job;
-        while ((job = jobs.poll()) != null) {
-            System.out.println(job.name());
+        tasks.offer(new Task("A", 2, 0));
+        tasks.offer(new Task("B", 1, 1));
+        tasks.offer(new Task("C", 1, 2));
+        tasks.offer(new Task("D", 2, 3));
+
+        while (!tasks.isEmpty()) {
+            System.out.println(tasks.poll().name);
         }
+        // B
+        // C
+        // A
+        // D
     }
 }
 ```
 
-Chạy:
+Comparator trên tạo thứ tự **độ ưu tiên tăng dần, sau đó sequence tăng dần**. Miễn là mỗi công việc được cấp `sequence` duy nhất, cố định và phản ánh đúng thứ tự nhận, cách lấy ra được xác định rõ. Trong hệ thống đa luồng, việc cấp sequence phải được phối hợp, chẳng hạn dùng `AtomicLong.getAndIncrement()`; việc gán sequence cần thống nhất với thời điểm hệ thống coi là “đã nhận công việc”.
 
-```shell
-javac --release 17 -Xlint:all -Werror JobOrderDemo.java
-java JobOrderDemo
+**Không sửa khóa sắp xếp khi phần tử còn nằm trong `PriorityQueue`.** Nếu thay đổi `priority` sau khi đã thêm, heap không tự động sắp xếp lại phần tử theo giá trị mới. Nên thiết kế các thuộc tính dùng để so sánh là bất biến; nếu cần đổi mức ưu tiên, hãy xóa phần tử cũ rồi thêm lại bản cập nhật, có cân nhắc chi phí và tính nhất quán.
+
+## 8. Chọn triển khai phù hợp với quy tắc thứ tự và môi trường chạy
+
+Các lớp dưới đây còn được sử dụng trong Java hiện đại:
+
+| Triển khai | Thứ tự lấy phần tử | An toàn cho truy cập đồng thời? | Tình huống phù hợp |
+| --- | --- | --- | --- |
+| `ArrayDeque` | FIFO khi dùng `offer`/`poll` qua `Queue` | Không | Hàng đợi đơn giản trong một luồng |
+| `PriorityQueue` | Theo natural ordering hoặc comparator | Không | Bộ lập lịch ưu tiên trong một luồng |
+| `ConcurrentLinkedQueue` | FIFO | Có | Nhiều luồng thêm/lấy, không cần chờ phần tử mới |
+| `ArrayBlockingQueue` | FIFO | Có | Producer–consumer với **sức chứa cố định** và cơ chế chờ |
+| `LinkedBlockingQueue` | FIFO | Có | Producer–consumer; nên cân nhắc giới hạn sức chứa rõ ràng |
+| `PriorityBlockingQueue` | Theo natural ordering hoặc comparator | Có | Nhiều luồng lấy công việc theo ưu tiên, có thể chờ khi rỗng |
+
+`ArrayDeque` được bổ sung ở Java 6, còn các API concurrent trên nằm trong `java.util.concurrent`. Chúng đều còn hữu dụng hiện nay, nhưng không có một triển khai “tốt nhất” cho mọi trường hợp.
+
+**Lưu ý:** `PriorityBlockingQueue` là hàng đợi ưu tiên **không giới hạn dung lượng theo một capacity cố định**; mức `initialCapacity` chỉ là sức chứa ban đầu, không phải giới hạn cứng. `put` không chờ vì hàng đợi đầy theo nghĩa của bounded queue, nhưng `take` có thể chờ khi hàng đợi rỗng. Nếu cần **giới hạn số công việc đang chờ** để tránh dùng quá nhiều bộ nhớ, hãy thiết kế cơ chế backpressure riêng hoặc chọn một `BlockingQueue` có sức chứa giới hạn thích hợp.
+
+## 9. `Queue` và `Deque`: hai đầu không đồng nghĩa hai thứ tự ưu tiên
+
+`Deque<E>` là giao diện **hàng đợi hai đầu**, hỗ trợ thêm, xem và xóa ở đầu hoặc cuối. Nó có thể dùng làm:
+
+- FIFO bằng `offerLast(e)` và `pollFirst()`.
+- LIFO (stack) bằng `push(e)` và `pop()` hoặc `offerFirst(e)` và `pollFirst()`.
+
+Ví dụ:
+
+```java
+import java.util.ArrayDeque;
+import java.util.Deque;
+
+Deque<String> steps = new ArrayDeque<>();
+steps.push("first");
+steps.push("second");
+
+System.out.println(steps.pop()); // second
+System.out.println(steps.pop()); // first
 ```
 
-Kết quả:
+Đó là **LIFO**, không phải thứ tự ưu tiên do comparator. Khi thiết kế API, dùng `Queue` nếu chỉ cần thao tác với head; dùng `Deque` nếu có nhu cầu chủ đích thao tác cả hai đầu.
 
-```text
-urgent-first
-urgent-second
-low
+## 10. Queue trong lập trình đồng thời: `poll` không phải `take`
+
+Một hàng đợi thường được dùng để trao đổi công việc giữa luồng sản xuất (*producer*) và luồng xử lý (*consumer*). Khi một luồng gọi `poll()` và hàng đợi đang rỗng, nó **trả về ngay `null`**, không đợi công việc mới.
+
+Với `BlockingQueue`, các phương thức mở rộng giúp diễn đạt hành vi chờ:
+
+| Nhu cầu | API | Khi chưa thực hiện được |
+| --- | --- | --- |
+| Thử thêm ngay | `offer(e)` | Trả `false` nếu bounded queue đầy |
+| Thêm và đợi có chỗ | `put(e)` | Chờ đến khi có chỗ hoặc bị interrupt |
+| Thử lấy ngay | `poll()` | Trả `null` nếu rỗng |
+| Lấy và đợi có phần tử | `take()` | Chờ đến khi có phần tử hoặc bị interrupt |
+| Thử thêm/lấy trong thời hạn | `offer(e, timeout, unit)` / `poll(timeout, unit)` | Chờ có giới hạn rồi trả kết quả đặc biệt nếu hết thời gian |
+
+**Ví dụ producer–consumer tối giản, có giới hạn:**
+
+```java
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+
+public class ProducerConsumerDemo {
+    public static void main(String[] args)
+            throws InterruptedException {
+        BlockingQueue<String> jobs = new ArrayBlockingQueue<>(2);
+
+        Thread producer = new Thread(() -> {
+            try {
+                jobs.put("one");
+                jobs.put("two");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        producer.start();
+        System.out.println(jobs.take()); // one
+        System.out.println(jobs.take()); // two
+        producer.join();
+    }
+}
 ```
 
-Trong ví dụ:
+Trong đoạn này, `put` và `take` phối hợp an toàn giữa hai luồng, còn `ArrayBlockingQueue<>(2)` giới hạn số phần tử có thể nằm trong hàng đợi. Đó là **FIFO có chờ**, không phải hàng đợi ưu tiên. Khi chương trình thật cần dừng worker, phải có cơ chế hoàn thành hoặc hủy công việc rõ ràng thay vì để `take()` chờ vô hạn.
 
-1. `priority` lớn hơn được xếp trước nhờ `reversed()`.
-2. Khi `priority` bằng nhau, `sequence` nhỏ hơn được xếp trước.
-3. Ba công việc có giá trị thứ tự được cấp rõ ràng; đây là thí nghiệm một luồng.
+**Đừng chia sẻ một `PriorityQueue` thông thường rồi gọi `offer`/`poll` đồng thời từ nhiều luồng** mà không có đồng bộ hóa; nó không phải cấu trúc thread-safe. Nếu cần thứ tự ưu tiên trong producer–consumer, xem xét `PriorityBlockingQueue` và chính sách giới hạn tải, tie-breaker, dừng xử lý tương ứng.
 
-Ở hệ thống có nhiều bên thêm dữ liệu, cách cấp `sequence` và chính sách hòa khi vẫn trùng giá trị phải được thiết kế riêng. `PriorityQueue` không tự giải quyết việc đó.
+## 11. Hiệu năng và chi phí cần biết
 
-Các trường dùng để so sánh trong ví dụ là thành phần của record, không thay đổi sau khi tạo. Đừng thay đổi thuộc tính quyết định thứ tự của một đối tượng khi nó đang nằm trong hàng đợi ưu tiên rồi kỳ vọng cấu trúc tự sắp lại. Nếu cần đổi ưu tiên, phải thiết kế thao tác cập nhật phù hợp, chẳng hạn loại bỏ rồi thêm lại theo quy tắc đã xác định.
+Đối với `PriorityQueue` dựa trên heap:
 
-## 8. Những giới hạn hợp đồng dễ bỏ sót
+| Thao tác | Độ phức tạp thường được bảo đảm |
+| --- | --- |
+| `offer(e)` / `add(e)` | `O(log n)` |
+| `poll()` / `remove()` (không đối số) | `O(log n)` |
+| `peek()` / `element()` | `O(1)` |
+| `contains(o)` | `O(n)` |
+| `remove(Object o)` | `O(n)` |
 
-### Không nên đưa null vào Queue
+Với `ArrayDeque`, các thao tác thêm và loại bỏ ở hai đầu có chi phí `O(1)` trung bình hoặc khấu hao. Bởi vậy, nếu nghiệp vụ cần FIFO và không có quy tắc ưu tiên, `ArrayDeque` thường đơn giản và ít tốn thao tác sắp xếp hơn.
 
-Dù một vài cách triển khai có thể cho phép null, dùng null làm phần tử khiến khó phân biệt “lấy được dữ liệu null” với “hàng đợi đã rỗng” khi dùng `poll()`.
+Các độ phức tạp trên phản ánh hành vi cấu trúc dữ liệu; thời gian thực tế còn phụ thuộc vào comparator, cấp phát bộ nhớ và kích thước dữ liệu. Nếu comparator đắt đỏ hoặc đọc trạng thái bên ngoài có thể thay đổi, chi phí và tính đúng đắn đều bị ảnh hưởng.
 
-Nên dùng đối tượng biểu diễn trạng thái hoặc một kiểu dữ liệu có ý nghĩa cụ thể nếu nghiệp vụ cần mô tả dữ liệu thiếu. Đừng dùng null làm dấu kết thúc xử lý trong một hàng đợi cấm null.
+## 12. Các lỗi thường gặp và cách tránh
 
-### Queue có thể giữ phần tử trùng
+| Lỗi | Vì sao sai | Cách xử lý |
+| --- | --- | --- |
+| Cho rằng mọi `Queue` đều FIFO | `PriorityQueue` chọn theo comparator | Đọc hợp đồng triển khai, xác định head |
+| Cho rằng `PriorityQueue` lấy số lớn trước | Natural ordering thường lấy số nhỏ nhất | Dùng `Comparator.reverseOrder()` nếu cần |
+| Duyệt `PriorityQueue` rồi kỳ vọng kết quả đã sắp xếp | Iterator không cam kết thứ tự ưu tiên | Sao chép rồi `poll`, hoặc sắp xếp một list |
+| Cho rằng các phần tử có cùng ưu tiên được xử lý FIFO | Không có cam kết ổn định | Thêm tie-breaker theo sequence |
+| Thay đổi `priority` của đối tượng đang trong heap | Heap không tự điều chỉnh sau khi trường thay đổi | Dùng trường bất biến hoặc xóa rồi thêm lại |
+| Dùng `peek` để nhận công việc rồi quên `poll` | `peek` không xóa phần tử | Dùng `poll` nếu muốn lấy ra |
+| Gọi `remove()` trên queue rỗng | Ném `NoSuchElementException` | Dùng `poll` nếu rỗng là bình thường |
+| Thêm `null` vào `ArrayDeque`/`PriorityQueue` | Các triển khai này không nhận `null` | Dùng dữ liệu hợp lệ; biểu diễn “không có việc” bằng queue rỗng |
+| Coi `offer` là thao tác chờ | `offer` thường trả ngay | Dùng `BlockingQueue.put` khi cần chờ có chỗ |
+| Dùng `PriorityQueue` chung giữa nhiều luồng không khóa | Không thread-safe | Dùng `PriorityBlockingQueue` hoặc đồng bộ phù hợp |
+| So sánh bằng `a.priority - b.priority` | Có thể tràn số nguyên | Dùng `Integer.compare` hoặc `Comparator.comparingInt` |
+| Tưởng `PriorityBlockingQueue` là hàng đợi có giới hạn | Nó không có giới hạn capacity cứng | Thiết kế backpressure/cơ chế giới hạn công việc |
 
-`Queue` không phải `Set`. Hai phần tử bằng nhau hoặc có cùng độ ưu tiên không tự bị gộp thành một. Với `PriorityQueue`, ngang nhau theo comparator không có nghĩa “phần tử thứ hai bị bỏ qua”.
+### Vì sao `null` thường không phù hợp?
 
-### Xem trước rồi lấy không phải một thao tác duy nhất
+`poll()` và `peek()` dùng `null` để báo hàng đợi rỗng. Vì vậy, nhiều triển khai Queue được dùng phổ biến (trong đó có `ArrayDeque`, `PriorityQueue`, các concurrent queue thông dụng) **không cho thêm null**. Hợp đồng của `Queue` có thể có những triển khai cho phép null, nhưng sử dụng null làm phần tử khiến khó phân biệt “rỗng” với “phần tử null”. Nên biểu diễn kết quả không có công việc bằng hàng đợi rỗng hoặc một kiểu giá trị nghiệp vụ rõ ràng.
 
-Trong một luồng với hàng đợi không bị tác động ở nơi khác, `peek()` rồi `poll()` thường đọc và lấy cùng phần tử đầu. Trong mã có nhiều luồng hoặc nhiều tham chiếu cùng sửa dữ liệu, phần tử có thể đã thay đổi giữa hai lời gọi. Không suy ra bảo đảm nguyên tử từ việc dùng interface `Queue`.
+## 13. Bài thực hành: dự đoán thứ tự và chọn API
 
-Trong phạm vi một vòng tiêu thụ, thường nên xử lý trực tiếp kết quả `poll()` như các ví dụ thay vì kiểm tra `isEmpty()` rồi giả định lần lấy tiếp theo chắc chắn thành công.
+### Bài 1: FIFO hay ưu tiên?
 
-### Chọn lớp triển khai là một phần của thiết kế
+```java
+Queue<Integer> fifo = new ArrayDeque<>();
+Queue<Integer> priority = new PriorityQueue<>();
 
-| Nhu cầu trong các ví dụ | Lựa chọn minh họa |
-|---|---|
-| FIFO một luồng, tăng kích thước khi cần | `ArrayDeque` qua thao tác `Queue` |
-| Lấy theo thứ tự ưu tiên | `PriorityQueue` với thứ tự tự nhiên hoặc comparator |
-| LIFO qua cùng interface Queue | `Collections.asLifoQueue(new ArrayDeque<>())` |
-| Quan sát việc từ chối khi đầy | `ArrayBlockingQueue` với sức chứa cố định |
+for (int value : new int[]{8, 3, 5}) {
+    fifo.offer(value);
+    priority.offer(value);
+}
 
-Bảng này là ánh xạ cho các tình huống đã kiểm chứng, không phải kết luận rằng chỉ có một lớp đáp ứng mỗi nhu cầu.
+System.out.println(fifo.poll());
+System.out.println(priority.poll());
+```
 
-## 9. Tự kiểm tra
+**Đáp án:** dòng đầu in `8` vì FIFO lấy phần tử thêm đầu tiên; dòng sau in `3` vì `PriorityQueue<Integer>` dùng thứ tự tự nhiên tăng dần.
 
-### Câu 1
+### Bài 2: Khi rỗng
 
-Thêm lần lượt 8, 3, 5 vào một biến có kiểu `Queue<Integer>`. Có thể kết luận `poll()` trả 8 chỉ từ kiểu biến không?
+Cho `Queue<String> q = new ArrayDeque<>();`. Dự đoán `q.peek()`, `q.element()`, `q.poll()` và `q.remove()`.
 
-**Đáp án:** Không. Cần biết đối tượng thực tế và chính sách thứ tự. FIFO trả 8; `PriorityQueue` dùng thứ tự tự nhiên trả 3.
+**Đáp án:** `peek()` và `poll()` trả `null`; `element()` và `remove()` ném `NoSuchElementException`.
 
-### Câu 2
+### Bài 3: Hai công việc cùng ưu tiên
 
-`peek()` trả phần tử đầu rồi kích thước giảm 1: phát biểu này đúng không?
+```java
+Comparator<Ticket> byPriority =
+    Comparator.comparingInt(ticket -> ticket.priority);
+```
 
-**Đáp án:** Sai. `peek()` chỉ xem, không loại bỏ. `poll()` mới lấy và loại bỏ đầu.
+Giả sử thêm `A(priority=1)`, `B(priority=1)`, `C(priority=2)`. Có thể khẳng định A luôn ra trước B hay không?
 
-### Câu 3
+**Đáp án:** không. Comparator trên coi A và B có cùng mức ưu tiên và `PriorityQueue` không cam kết FIFO trong trường hợp hòa. Muốn bảo đảm thứ tự, bổ sung `sequence` theo thứ tự nhận và dùng `thenComparingLong` như ví dụ mục 7.
 
-`offer(e)` trả false có nghĩa phần tử bị trùng không?
+### Bài 4: Chọn cấu trúc
 
-**Đáp án:** Không theo hợp đồng chung của `Queue`. Trong ví dụ sức chứa cố định, nó có nghĩa không còn chỗ. Không mang cách hiểu về tập hợp sang hàng đợi.
+Ứng dụng có ba nhu cầu:
 
-### Câu 4
+1. Xử lý file theo thứ tự nhận trong một luồng.
+2. Lấy lỗi có mức nghiêm trọng cao nhất để xử lý trong một luồng.
+3. Một luồng đọc công việc và nhiều luồng khác liên tục gửi việc, giới hạn tối đa 100 công việc đang đợi.
 
-Có thể dùng kết quả `PriorityQueue.toString()` làm bằng chứng rằng các lần xử lý sẽ theo thứ tự được in không?
+**Gợi ý:** `ArrayDeque` cho yêu cầu 1; `PriorityQueue` với comparator đúng chiều cho yêu cầu 2; `ArrayBlockingQueue<>(100)` cho yêu cầu 3. Nếu yêu cầu 3 đồng thời cần ưu tiên, phải thiết kế thêm cách phối hợp **giới hạn dung lượng và thứ tự ưu tiên**; `PriorityBlockingQueue` một mình không tạo giới hạn dung lượng cứng.
 
-**Đáp án:** Không. Cần kiểm tra thứ tự các lần lấy ở đầu; thứ tự duyệt không được bảo đảm là thứ tự ưu tiên.
+## 14. Quy tắc áp dụng trong Java hiện đại
 
-### Câu 5
+1. Xem `Queue` là **hợp đồng thao tác với head**, không tự suy ra FIFO nếu chưa biết triển khai.
+2. Nắm rõ ba cặp thao tác: `add/offer`, `remove/poll` và `element/peek`; lựa chọn theo cách hệ thống xử lý thất bại hoặc queue rỗng.
+3. Dùng `ArrayDeque` cho FIFO đơn giản trong một luồng; dùng `PriorityQueue` khi muốn **liên tục thêm dữ liệu và lấy phần tử có ưu tiên cao nhất** theo quy tắc so sánh.
+4. Với `PriorityQueue`, thứ tự tự nhiên đưa phần tử **nhỏ nhất** lên đầu; dùng comparator rõ ràng nếu độ ưu tiên nghiệp vụ khác.
+5. Không dựa vào thứ tự `iterator()` hoặc `toString()` của `PriorityQueue`. Muốn dữ liệu theo thứ tự ưu tiên, hãy lấy bằng `poll()`, tốt nhất trên một bản sao nếu cần giữ queue gốc.
+6. Nếu cần ổn định giữa các phần tử cùng ưu tiên, thêm khóa phụ cố định như `sequence`. Tránh sửa trường dùng để so sánh khi phần tử đã được thêm.
+7. Chọn `ConcurrentLinkedQueue`, `BlockingQueue` hoặc `PriorityBlockingQueue` khi cần chia sẻ giữa các luồng. Cân nhắc giới hạn tải, thời gian chờ và việc kết thúc worker theo yêu cầu hệ thống.
 
-Muốn cùng độ ưu tiên thì xử lý theo thứ tự đến, chỉ dùng `Comparator.comparingInt(Job::priority)` đã đủ chưa?
-
-**Đáp án:** Chưa. Comparator còn cần tiêu chí phụ mô tả thứ tự đến, và dữ liệu thứ tự ấy phải được cấp theo hợp đồng của hệ thống.
-
-Khi thiết kế một hàng đợi, hãy xác định **phần tử nào là đầu → chính sách thứ tự → cách báo rỗng/đầy → quy tắc dữ liệu → sức chứa → yêu cầu đồng thời**. Sáu phương thức của `Queue` là giao diện thao tác chung; chính sách chọn đầu quyết định phần tử nào được xử lý tiếp theo.
+Hiểu đúng **hợp đồng `Queue`** và **quy tắc sắp thứ tự của từng triển khai** giúp tránh các lỗi xử lý sai công việc, hiểu sai phần tử đầu và thiết kế hàng đợi không phù hợp với môi trường đồng thời. Những nguyên tắc này vẫn là nền tảng thực tế của Java Collections ngày nay.

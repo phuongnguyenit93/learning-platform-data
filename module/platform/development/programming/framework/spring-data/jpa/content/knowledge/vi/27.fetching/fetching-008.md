@@ -451,7 +451,7 @@ DTO projection thường phù hợp với:
 - Truy vấn có join nhưng không cần cập nhật entity.
 - Use case cần kiểm soát chính xác cột và tránh materialize entity đầy đủ.
 
-Nếu cần phân trang, method có thể trả Page<DTO>, nhưng phải bảo đảm count query phù hợp với logic join/filter.
+Nếu cần phân trang, method có thể trả `Page<DTO>`, nhưng phải bảo đảm count query phù hợp với logic join/filter.
 
 ## 9. N+1 và cách batch fetching giúp giảm truy vấn
 

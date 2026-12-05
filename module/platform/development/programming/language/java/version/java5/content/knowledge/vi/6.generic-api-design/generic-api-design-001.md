@@ -1,198 +1,395 @@
 # Mô hình hóa quan hệ kiểu thay cho ép kiểu tại nơi sử dụng
 
-## 1. Mục tiêu: API giữ điều gì mà nơi gọi đang phải đoán?
+> **Chương:** Thiết kế API generic  
+> **Phạm vi:** Dùng generics xuất hiện từ Java 5 để biểu diễn mối liên hệ giữa kiểu dữ liệu đầu vào, đầu ra và các đối tượng cộng tác ngay trong hợp đồng API. Các nguyên tắc này tiếp tục thiết thực khi sử dụng Collections, factory, repository và các API Java hiện đại.
 
-Một API trả về `Object` thường buộc nơi gọi phải biết thêm một quy ước ngoài chữ ký:
+## 1. Vấn đề: API trả về `Object` đẩy trách nhiệm kiểm tra cho người gọi
 
-```java
-Object value = cache.get("P-01");
-Product product = (Product) value;
-```
-
-Đây là đoạn minh họa, giả sử `cache.get` có kiểu trả về `Object` và `Product` là một lớp nghiệp vụ.
-
-Phép cast khẳng định rằng giá trị lúc chạy phù hợp với `Product`; nó không chứng minh nơi ghi dữ liệu đã luôn tuân thủ quy ước. Nếu API cho phép gắn một chuỗi vào cùng khóa, lỗi chỉ xuất hiện khi nơi gọi chuyển kiểu.
-
-Một thiết kế tổng quát có thể đưa quy ước đó vào hợp đồng:
+Giả sử một API lấy dữ liệu theo mã định danh:
 
 ```java
-Store<String, Product> products = new Store<>();
-products.put("P-01", new Product("P-01", 7));
-
-Optional<Product> result = products.find("P-01");
+interface Storage {
+    Object find(String id);
+}
 ```
 
-Giờ quan hệ được mô tả bằng kiểu:
-
-```text
-Store<K, V>
-    put nhận K và V
-    find nhận K
-    find trả Optional<V>
-```
-
-Với một kho cụ thể, `K = String` và `V = Product`. Nơi gọi không cần tự cast từ `Object`.
-
-Đích của thiết kế API tổng quát không phải thêm thật nhiều dấu `<...>`. Đó là **đặt tên và giữ các quan hệ kiểu mà thuật toán thực sự có thể bảo đảm**. Các cơ chế này vẫn áp dụng trên Java hiện đại; ví dụ hoàn chỉnh dùng Java 17+.
-
-## 2. Một tham số kiểu cần đại diện cho một quan hệ có thật
-
-Xét một hộp có trạng thái:
+Mã gọi phải tự ép kiểu:
 
 ```java
-class Box<T> {
-    private T value;
+User user = (User) storage.find("u-42");
+```
 
-    void set(T value) {
+Điều này có ba vấn đề:
+
+1. **Chữ ký không diễn tả hợp đồng kiểu.** Nhìn vào `find(String)`, trình biên dịch chỉ biết kết quả là `Object`.
+2. **Người gọi phải đoán đúng kiểu.** Một giá trị không phải `User` vẫn có thể được trả về mà compiler không ngăn được.
+3. **Lỗi dễ xuất hiện muộn.** Nếu dữ liệu thực tế không phù hợp, phép cast có thể ném `ClassCastException` khi chạy.
+
+Mã có thể không chứa cast tường minh nhưng vẫn thiếu an toàn kiểu nếu API tự tuyên bố một kiểu bất kỳ mà không có ràng buộc từ đầu vào. Mục tiêu thiết kế là **đưa quan hệ kiểu có thật vào chữ ký**, sao cho compiler kiểm tra được phần lớn các phép gán và lời gọi.
+
+Một hướng cải thiện là đặt kiểu đối tượng vào hợp đồng lưu trữ:
+
+```java
+interface Repository<ID, E> {
+    void save(ID id, E entity);
+    E findById(ID id);
+}
+```
+
+Khi người dùng khai báo `Repository<String, User>`, compiler biết `findById(String)` trả về `User`; không cần `(User)` ở phía gọi.
+
+Hai tham số kiểu `ID` và `E` diễn đạt hai quan hệ riêng:
+
+- `ID` nối kiểu khóa ở `save` với tham số tìm kiếm ở `findById`.
+- `E` nối kiểu thực thể ở `save` với kết quả `findById`.
+
+Sự liên kết này mới là giá trị chính của generics trong thiết kế API.
+
+## 2. Tham số kiểu có tên biểu diễn một mối quan hệ
+
+So sánh hai chữ ký:
+
+```java
+Object first(List<?> values);
+```
+
+và
+
+```java
+<T> T first(List<T> values);
+```
+
+Cả hai đều có thể đọc phần tử đầu tiên của danh sách. Tuy nhiên:
+
+- Chữ ký thứ nhất nói: “Nhận một danh sách có kiểu phần tử chưa biết; chỉ bảo đảm kết quả là `Object`.”
+- Chữ ký thứ hai nói: “Có một kiểu `T` chung giữa phần tử của danh sách và giá trị trả về.”
+
+Với cách thứ hai:
+
+```java
+static <T> T first(List<T> values) {
+    if (values.isEmpty()) {
+        throw new IllegalArgumentException("Danh sách rỗng");
+    }
+    return values.get(0);
+}
+
+String firstName = first(Arrays.asList("Lan", "Minh"));
+Integer firstScore = first(Arrays.asList(90, 95));
+```
+
+Compiler suy luận `T = String` cho lời gọi đầu và `T = Integer` cho lời gọi sau. Người gọi không phải ép kiểu.
+
+Dấu `<T>` đứng trước kiểu trả về là **khai báo tham số kiểu của phương thức**; `T` ở `List<T>` và `T` ở kiểu trả về là những vị trí dùng **cùng một** tham số đã khai báo. Không nên hiểu `T` là “tự do thay thành kiểu bất kỳ ở từng vị trí”.
+
+### Ba câu hỏi để xác định quan hệ kiểu
+
+Trước khi viết chữ ký, cần trả lời:
+
+1. **Kiểu nào phải giống nhau?** Ví dụ, phần tử của danh sách đầu vào và giá trị trả về đều là `T`.
+2. **Kiểu nào độc lập?** Ví dụ, hàm chuyển đổi có kiểu nguồn `S` và kiểu đích `R`; hai kiểu này không buộc phải bằng nhau.
+3. **Kiểu nào có ràng buộc?** Ví dụ, phép so sánh cần kiểu có hỗ trợ `Comparable`, không thể thao tác tùy ý trên một `Object`.
+
+Nếu không có quan hệ nào cần diễn đạt, một wildcard như `Collection<?>` có thể đơn giản và rõ hơn việc khai báo thêm `<T>`.
+
+## 3. Đặt tham số kiểu đúng nơi: lớp, interface hay phương thức?
+
+### 3.1. Quan hệ tồn tại suốt vòng đời đối tượng: generic class/interface
+
+```java
+interface Repository<ID, E> {
+    void save(ID id, E entity);
+    E findById(ID id);
+}
+```
+
+Một triển khai có thể dùng:
+
+```java
+final class MapRepository<ID, E> implements Repository<ID, E> {
+    private final Map<ID, E> data = new HashMap<ID, E>();
+
+    @Override
+    public void save(ID id, E entity) {
+        data.put(id, entity);
+    }
+
+    @Override
+    public E findById(ID id) {
+        return data.get(id);
+    }
+}
+```
+
+Ví dụ:
+
+```java
+Repository<Long, User> users = new MapRepository<Long, User>();
+users.save(42L, new User("Lan"));
+
+User user = users.findById(42L);   // Compiler biết kiểu User
+// users.save(42L, "không phải User"); // Lỗi biên dịch
+```
+
+`User` ở đây là kiểu nghiệp vụ do ứng dụng định nghĩa. Quan hệ `Long → User` là một phần hợp đồng của **một đối tượng repository cụ thể**. Vì vậy `ID` và `E` phù hợp để khai báo ở cấp interface/lớp.
+
+Một điểm cần thiết kế riêng: khi không tìm thấy, `findById` ở ví dụ này trả `null`. Trên Java hiện đại, trả `Optional<E>` có thể diễn đạt trường hợp không có kết quả rõ hơn. `Optional` xuất hiện từ Java 8; nguyên tắc quan hệ kiểu `E` vẫn bắt nguồn từ Java 5.
+
+### 3.2. Quan hệ chỉ áp dụng trong một lời gọi: generic method
+
+```java
+static <T> T choose(boolean selectFirst, T first, T second) {
+    return selectFirst ? first : second;
+}
+```
+
+`T` của phương thức này độc lập ở mỗi lời gọi:
+
+```java
+String selected = choose(true, "A", "B");
+Integer winner = choose(false, 10, 20);
+```
+
+Khi đối số thuộc nhiều kiểu không có một kiểu cụ thể chung theo ý định, compiler có thể suy luận một kiểu cha chung như `Object`. Generics không tự khẳng định hai đối số cùng là `String` chỉ vì ta muốn vậy. Hợp đồng kiểu phải thể hiện đúng ràng buộc nghiệp vụ.
+
+### 3.3. Generic static factory
+
+Phương thức `static` không thể sử dụng tham số kiểu do lớp bao ngoài khai báo, nhưng có thể tự khai báo tham số kiểu:
+
+```java
+final class Box<T> {
+    private final T value;
+
+    private Box(T value) {
         this.value = value;
     }
 
-    T get() {
+    public static <U> Box<U> of(U value) {
+        return new Box<U>(value);
+    }
+
+    public T get() {
         return value;
+    }
+}
+
+Box<String> text = Box.of("Java");
+Box<Integer> number = Box.of(7);
+```
+
+`U` nối đối số của `of(U)` với tham số hóa của đối tượng `Box<U>` được trả về. `T` là tham số kiểu của từng `Box<T>`, còn `U` thuộc riêng phương thức `of`. Việc suy luận kiểu giúp mã gọi gọn mà vẫn kiểm tra được quan hệ.
+
+## 4. Mô hình hóa quan hệ giữa nhiều tham số với wildcard
+
+Khi cần **di chuyển dữ liệu** từ một collection sang collection khác, chữ ký `void copy(List<Object>, List<Object>)` có phạm vi rất hạn chế: nó không nhận `List<Integer>` dù `Integer` là con của `Object`.
+
+Generics của Java bất biến: `List<Integer>` không phải `List<Number>`, cũng không phải `List<Object>`. Để diễn đạt quan hệ “nguồn cung cấp những giá trị kiểu `T`, đích có thể nhận `T`”, hãy dùng:
+
+```java
+static <T> void copy(
+        List<? extends T> source,
+        List<? super T> target) {
+    for (T item : source) {
+        target.add(item);
     }
 }
 ```
 
-Ở đây `T` nối ba vị trí:
-
-- Kiểu dữ liệu được lưu trong trường.
-- Kiểu giá trị được truyền vào `set`.
-- Kiểu kết quả được lấy ra bằng `get`.
-
-Với `Box<Product>`, trình biên dịch kiểm tra việc ghi và cho nơi đọc nhận `Product`. Cast ở nơi sử dụng biến mất vì quan hệ đã được bảo vệ ở nơi xây dựng và cập nhật trạng thái.
-
-Không nên hiểu `T` là “bất kỳ kiểu nào ở bất kỳ thời điểm nào”. Với một `Box<Product>`, kiểu phần tử đã được cố định trong hợp đồng của tham chiếu đó. Muốn một hộp nhận nhiều loại dữ liệu không liên hệ, đó là một thiết kế khác cần mô hình hóa riêng.
-
-### 2.1. Tham số kiểu của lớp và của phương thức
-
-Dùng tham số kiểu trên lớp khi nhiều thao tác của cùng đối tượng cần chia sẻ quan hệ kiểu:
+Cách gọi:
 
 ```java
-class Store<K, V> {
-    // Các thao tác của một kho cùng dùng K và V.
-}
+List<Integer> integers = Arrays.asList(1, 2, 3);
+List<Number> numbers = new ArrayList<Number>();
+
+copy(integers, numbers); // Hợp lệ: Integer là Number
 ```
 
-Dùng tham số kiểu trên phương thức khi quan hệ chỉ tồn tại trong một lần gọi:
+Giải thích:
+
+- `T` đặt tên cho kiểu dữ liệu được chuyển.
+- `? extends T` ở **nguồn** cho phép đọc phần tử như `T`, kể cả khi danh sách thực chứa một kiểu con của `T`.
+- `? super T` ở **đích** cho phép thêm giá trị `T`, kể cả khi danh sách đích được tham số hóa bởi một kiểu cha của `T`.
+- Không có cast ở bên gọi và không có cast unchecked trong phương thức.
+
+Đây là ứng dụng của nguyên tắc **PECS — Producer Extends, Consumer Super**. Nó hữu ích khi biến thể kiểu là một phần của hợp đồng; không cần nhồi wildcard vào mọi chữ ký.
+
+### Bảng chọn dạng tham số
+
+| Nhu cầu của API | Dạng thường phù hợp | Quan hệ biểu diễn |
+|---|---|---|
+| Chỉ đếm, in hoặc quan sát collection bất kỳ | `Collection<?>` | Không cần biết kiểu phần tử |
+| Lấy phần tử và trả lại đúng kiểu | `<T> T first(List<T>)` | Đầu vào và kết quả có cùng `T` |
+| Đọc phần tử dưới dạng `Number` | `List<? extends Number>` | Kiểu phần tử là một subtype của `Number` |
+| Thêm `Integer` vào danh sách có thể nhận nó | `List<? super Integer>` | Đích là consumer của `Integer` |
+| Chuyển dữ liệu giữa hai danh sách liên quan | `<T> copy(List<? extends T>, List<? super T>)` | Cùng kiểu dữ liệu `T` nối nguồn và đích |
+| Chuyển từ kiểu nguồn sang kiểu đích khác | `<S, R>` với bộ chuyển đổi có kiểu | Kết quả kiểu `R` do hàm chuyển đổi quyết định |
+
+Không nên chỉ thay mọi `Object` thành `T` một cách cơ học. Điều quan trọng là tham số kiểu xuất hiện tại **những vị trí thực sự cần ràng buộc với nhau**.
+
+## 5. Mô hình hóa phép biến đổi dữ liệu: hai kiểu độc lập `S` và `R`
+
+Trong một API ánh xạ danh sách, kiểu phần tử đầu vào và đầu ra có thể khác nhau. Ví dụ chuyển danh sách ID `Integer` thành nhãn `String`.
+
+Một chữ ký thiếu thông tin:
 
 ```java
-static <S, T> List<T> mapAll(
+List<Object> transform(List<Object> source);
+```
+
+Người gọi phải tự ép kiểu kết quả và không thể truyền trực tiếp `List<Integer>` vì tính bất biến của generic.
+
+Trên Java hiện đại, `Function<T, R>` và lambda (xuất hiện từ Java 8) cung cấp một cách diễn đạt rõ:
+
+```java
+static <S, R> List<R> transform(
         List<? extends S> source,
-        Function<? super S, ? extends T> mapper) {
-    List<T> result = new ArrayList<>();
-    for (S value : source) {
-        result.add(mapper.apply(value));
+        Function<? super S, ? extends R> mapper) {
+
+    List<R> result = new ArrayList<R>();
+    for (S item : source) {
+        result.add(mapper.apply(item));
     }
     return result;
 }
 ```
 
-Các đoạn này cần import kiểu tương ứng từ `java.util` và `java.util.function`.
-
-`S` nối dữ liệu nguồn với đầu vào của phép biến đổi; `T` nối đầu ra của phép biến đổi với phần tử danh sách kết quả. Mỗi lần gọi có thể sử dụng một cặp kiểu khác nhau, không cần một đối tượng `Mapper<S, T>` có trạng thái nếu thuật toán không yêu cầu.
-
-## 3. Khi có nhiều vai trò, dùng nhiều tham số kiểu
-
-Một API kiểu:
+Ví dụ gọi:
 
 ```java
-interface Repository<T> {
-    T find(T id);
+List<Integer> ids = Arrays.asList(10, 20, 30);
+List<String> labels = transform(ids, id -> "ID-" + id);
+```
+
+Đọc chữ ký từ trái sang phải:
+
+- `S` là kiểu nguồn được phương thức xử lý.
+- `R` là kiểu đích do `mapper` tạo ra.
+- `source` cung cấp các phần tử có thể đọc như `S`.
+- `mapper` chấp nhận `S` (hoặc kiểu cha của nó) và trả `R` (hoặc kiểu con của nó).
+- Kết quả là `List<R>`; bên gọi biết chính xác đây là `List<String>` trong ví dụ.
+
+Quan hệ kiểu này được compiler duy trì từ dữ liệu đầu vào **qua hàm biến đổi** đến dữ liệu trả về, nên không cần `(List<String>)` hay ép kiểu các phần tử tại nơi sử dụng.
+
+Nếu chỉ viết Java 5 mà chưa có `Function`, vẫn có thể khai báo interface generic `Mapper<S, R>` với phương thức `R apply(S value)`. Sự khác nhau là API tiện ích trong thư viện, còn nguyên tắc type parameter `S`/`R` đã có từ Java 5.
+
+## 6. Bound diễn đạt khả năng cần thiết của kiểu `T`
+
+Không phải mọi `T` đều đáp ứng một thao tác như so sánh, tính tổng hoặc trích xuất mã định danh.
+
+Ví dụ thiết kế một phương thức tìm phần tử lớn nhất. Chữ ký `<T> T maximum(List<T>)` không đủ để gọi `compareTo` trên `T`. Cần khai báo ràng buộc:
+
+```java
+static <T extends Comparable<? super T>>
+T maximum(List<? extends T> values) {
+    if (values.isEmpty()) {
+        throw new IllegalArgumentException("Danh sách rỗng");
+    }
+
+    T best = values.get(0);
+    for (T candidate : values) {
+        if (candidate.compareTo(best) > 0) {
+            best = candidate;
+        }
+    }
+    return best;
 }
 ```
 
-đang hứa rằng mã định danh và thực thể có cùng một kiểu. Điều này thường sai với một kho sản phẩm có mã `String` và thực thể `Product`.
-
-Mô hình phù hợp hơn có hai vai trò riêng:
+Ví dụ:
 
 ```java
-interface Repository<ID, E> {
-    Optional<E> find(ID id);
-    void save(ID id, E entity);
+Integer largest = maximum(Arrays.asList(3, 9, 5));
+String lastAlphabetically = maximum(Arrays.asList("A", "C", "B"));
+```
+
+Ở đây:
+
+- `T extends Comparable<? super T>` yêu cầu `T` có thể được so sánh qua một `Comparable` phù hợp với `T` hoặc kiểu cha của nó.
+- `List<? extends T>` cho phép nguồn cung cấp các phần tử có thể đọc như `T`.
+- Kết quả `T` giữ quan hệ với kiểu phần tử đầu vào, giúp bên gọi nhận `Integer` hoặc `String`.
+
+Dạng `Comparable<? super T>` linh hoạt hơn `Comparable<T>` khi lớp triển khai khả năng so sánh ở một kiểu cha có ý nghĩa. Những bound nên mô tả **khả năng thuật toán cần**, tránh yêu cầu một kiểu con cụ thể khi chỉ cần interface.
+
+Với dữ liệu có `null`, phương thức trên cần thêm hợp đồng rõ ràng: từ chối `null` hoặc định nghĩa thứ tự. Generic bound không tự quyết định chính sách `null`. Đồng thời, `Comparable` chỉ bảo đảm có phép so sánh; nó không bảo đảm quan hệ so sánh của mọi lớp đều đúng về mặt nghiệp vụ.
+
+## 7. Đừng tạo “an toàn kiểu giả” bằng một tham số kiểu chỉ xuất hiện ở kết quả
+
+Xem API dễ gây hiểu lầm:
+
+```java
+// Chữ ký nguy hiểm nếu không có cơ chế xác minh kiểu phù hợp:
+static <T> T load(String key);
+```
+
+Người gọi có thể viết:
+
+```java
+String name = load("user-age");
+Integer age = load("user-age");
+```
+
+Cả hai lời gọi có thể được compiler suy luận `T` theo **kiểu kết quả mong đợi**, dù chúng truy cập cùng một khóa. Nếu `load` thực sự chỉ lấy `Object` từ một kho dữ liệu rồi ép unchecked sang `T`, chữ ký này **không chứng minh** giá trị tương ứng với kiểu yêu cầu.
+
+Một triển khai sai thường trông như:
+
+```java
+@SuppressWarnings("unchecked")
+static <T> T unsafeLoad(Map<String, Object> store, String key) {
+    return (T) store.get(key); // Cast unchecked không kiểm tra được T ở đây.
 }
 ```
 
-`ID` và `E` không cần có quan hệ kế thừa. Chúng cần được dùng nhất quán theo hai vai trò khác nhau.
+Chương trình có thể biên dịch nhưng thất bại tại vị trí sử dụng với `ClassCastException`. Hãy lưu ý `@SuppressWarnings("unchecked")` chỉ ẩn cảnh báo, không xác thực dữ liệu.
 
-Với khai báo:
+**Các phương án tốt hơn:**
 
-```java
-Repository<String, Product> products;
-```
+1. Nếu kho dữ liệu có **một kiểu phần tử thống nhất**, đặt `T` trên chính kho hoặc repository, như `Repository<ID, E>`.
+2. Nếu kết quả phụ thuộc vào một cơ chế chuyển đổi, truyền `Function<String, T>` hoặc parser có kiểu; quan hệ `T` được gắn với bộ chuyển đổi.
+3. Nếu dữ liệu có sẵn là `Object` và cần kiểm tra một **lớp runtime cụ thể**, truyền `Class<T>` vào API và gọi `Class.cast`.
+4. Nếu một container lưu nhiều kiểu theo khóa, thiết kế **khóa có mang thông tin kiểu** và kiểm tra tính nhất quán tại biên lưu/truy xuất, thay vì chỉ tự tuyên bố `<T> T get(String)`.
 
-chữ ký tương ứng là `find(String)` trả `Optional<Product>`, còn `save` nhận mã chuỗi và thực thể sản phẩm.
+Một nguyên tắc hữu ích: hãy tìm xem `T` của kết quả được **ràng buộc bởi dữ liệu, đối số hoặc hợp đồng nào**. Nếu không có cơ sở ấy, chữ ký generic có thể chỉ che giấu một phép cast không an toàn.
 
-### 3.1. Kiểu bảo đảm đến đâu?
+## 8. Khi thật sự cần kiểu runtime: `Class<T>` và type erasure
 
-Thiết kế trên chặn sai kiểu như truyền một số nguyên làm mã khi API yêu cầu `String`. Nó chưa tự bảo đảm rằng chuỗi là mã sản phẩm hợp lệ hoặc mã trong đối tượng bằng mã ở đối số.
+Generics của Java sử dụng *type erasure*. `List<String>` và `List<Integer>` không tạo hai lớp `List` khác nhau tại runtime. Vì thế, chỉ có `T` trong chữ ký không giúp kiểm tra giá trị runtime thuộc lớp nào.
 
-Nếu những quan hệ nghiệp vụ đó quan trọng, có thể dùng kiểu định danh riêng, kiểm tra trong thao tác lưu hoặc chọn API lấy mã trực tiếp từ thực thể. Không nên tuyên bố rằng generics tự xác thực mọi dữ liệu.
-
-Ví dụ, hai mã đều dùng `String` như mã người dùng và mã đơn hàng vẫn có thể bị dùng nhầm. Một kiểu `ProductId` hoặc `OrderId` riêng có thể diễn đạt sự khác nhau đó rõ hơn.
-
-## 4. Dùng wildcard để mở phạm vi mà vẫn giữ quan hệ
-
-Chữ ký `mapAll` ở mục 2 không bắt mọi đối số kiểu phải trùng khít:
+Khi cần kiểm tra một kiểu có thể biểu diễn bằng `Class`, một API có thể nhận type token:
 
 ```java
-<S, T> List<T> mapAll(
-        List<? extends S> source,
-        Function<? super S, ? extends T> mapper)
+static <T> T requireType(Object value, Class<T> expectedType) {
+    return expectedType.cast(value);
+}
 ```
 
-Cách đọc:
-
-1. Nguồn cung cấp các giá trị dùng được như `S`.
-2. Hàm xử lý nhận được `S`, nên có thể nhận cả một kiểu cha của `S`.
-3. Hàm xử lý cung cấp kết quả dùng được như `T`.
-4. Phương thức gom các kết quả đó thành `List<T>`.
-
-Wildcard điều chỉnh phạm vi từng vị trí; các tên `S` và `T` vẫn giữ liên hệ giữa các vị trí.
-
-Nếu thay mọi thứ bằng `List<?>`, `Function<?, ?>` và `List<?>`, ta đã che các kiểu mà chưa biểu đạt được cách nối đầu ra nguồn với đầu vào hàm. Hai dấu hỏi độc lập không bảo đảm cùng một kiểu.
-
-Ở chiều ngược lại, không nên trả `Object` chỉ để chấp nhận nhiều loại kết quả. `List<T>` giữ quan hệ với kết quả của `mapper` mà vẫn tổng quát.
-
-## 5. “Thêm <T> vào hàm trả Object” chưa tạo hợp đồng an toàn
-
-Một API đọc dữ liệu tùy ý theo khóa chuỗi không thể bảo đảm một kiểu kết quả bất kỳ chỉ bằng chữ ký:
+Ví dụ:
 
 ```java
-// Chữ ký đáng nghi nếu bên trong chỉ đọc một Object theo chuỗi:
-<T> T read(String key)
+Object value = "Java";
+
+String text = requireType(value, String.class); // Hợp lệ
+// Integer count = requireType(value, Integer.class);
+// Biên dịch được nhưng ClassCastException khi chạy.
 ```
 
-Nếu một nơi viết:
+Quan hệ `T` xuất hiện ở cả `Class<T>` đầu vào và `T` đầu ra. `Class.cast` thực hiện kiểm tra runtime với lớp do bên gọi truyền, nên không cần unchecked cast do người lập trình viết.
 
-```java
-Product product = read("same-key");
-```
+Điều này có giới hạn:
 
-còn nơi khác viết:
+- `String.class` hoặc `User.class` biểu diễn được một lớp cụ thể.
+- Không có `List<String>.class`: `Class<List>` không thể kiểm tra từng phần tử của `List<String>`.
+- `Class.cast` không biến đổi dữ liệu. Nó chỉ kiểm tra giá trị có tương thích với kiểu runtime được yêu cầu hay không.
+- Nếu cần chuyển chuỗi JSON thành một cấu trúc generic phức tạp, phải dùng API có mô hình kiểu thích hợp và bộ giải mã thực sự áp dụng hợp đồng đó. Một `Class<T>` đơn lẻ có thể không đủ.
 
-```java
-String text = read("same-key");
-```
+**Chọn cơ chế theo nhu cầu:** generic type parameter biểu diễn quan hệ để compiler kiểm tra; `Class<T>` bổ sung một kiểm tra runtime khi cần. Hai cơ chế phối hợp nhưng không thay thế hoàn toàn cho nhau.
 
-thì `T` có thể được suy luận từ kiểu đích khác nhau. Chữ ký không cung cấp bằng chứng rằng giá trị được lưu phù hợp với cả hai yêu cầu.
+## 9. Ví dụ hoàn chỉnh: repository, copy, transform, maximum và runtime check
 
-Nếu phần cài đặt chỉ dùng `(T) value` và thêm `@SuppressWarnings("unchecked")`, cast đã được giấu vào thư viện; quan hệ kiểu chưa được bảo vệ.
-
-Điểm cần kiểm tra là: **T được bảo đảm từ nguồn nào?**
-
-- Trạng thái của đối tượng đã mang `T`, như `Box<T>`?
-- Một tham số đầu vào giữ quan hệ, như `List<T>`?
-- Một hàm được truyền vào cung cấp `T`, như `Supplier<? extends T>`?
-- Một bộ giải mã hoặc đối tượng mô tả kiểu có hợp đồng trả `T`?
-
-Không phải mọi kiểu `T` chỉ xuất hiện ở đầu ra đều sai. Chẳng hạn, một phương thức tạo danh sách rỗng `<T> List<T> empty()` không cần lấy phần tử tùy ý rồi khẳng định nó có kiểu `T`. Hãy đánh giá theo cách phương thức tạo hoặc thu nhận giá trị, không dùng một quy tắc đếm số lần xuất hiện của tên kiểu.
-
-## 6. Chương trình hoàn chỉnh: kho có kiểu và phép biến đổi có quan hệ
-
-Lưu thành `TypedApiDemo.java`:
+Tạo tệp `GenericApiDesignDemo.java`. Ví dụ dưới đây dùng cơ chế generics xuất hiện từ Java 5 và những API còn phổ biến trên JDK hiện đại. `Optional`, `Function` và lambda được bổ sung ở Java 8; cú pháp diamond `<>` có từ Java 7.
 
 ```java
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -200,192 +397,316 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 
-public class TypedApiDemo {
-    record Product(String sku, int stock) {
-        Product {
-            Objects.requireNonNull(sku, "sku");
-            if (stock < 0) {
-                throw new IllegalArgumentException("stock must be non-negative");
-            }
+public final class GenericApiDesignDemo {
+
+    static final class User {
+        private final String name;
+
+        User(String name) {
+            this.name = name;
+        }
+
+        String name() {
+            return name;
         }
     }
 
-    static final class Store<K, V> {
-        private final Map<K, V> values = new HashMap<>();
+    interface Repository<ID, E> {
+        void save(ID id, E entity);
+        Optional<E> findById(ID id);
+    }
 
-        void put(K key, V value) {
-            values.put(
-                    Objects.requireNonNull(key, "key"),
-                    Objects.requireNonNull(value, "value"));
+    static final class MapRepository<ID, E> implements Repository<ID, E> {
+        private final Map<ID, E> entries = new HashMap<>();
+
+        @Override
+        public void save(ID id, E entity) {
+            entries.put(
+                    Objects.requireNonNull(id),
+                    Objects.requireNonNull(entity));
         }
 
-        Optional<V> find(K key) {
-            Objects.requireNonNull(key, "key");
-            return Optional.ofNullable(values.get(key));
+        @Override
+        public Optional<E> findById(ID id) {
+            return Optional.ofNullable(entries.get(
+                    Objects.requireNonNull(id)));
         }
     }
 
-    static <S, T> List<T> mapAll(
+    static <T> T first(List<T> values) {
+        if (values.isEmpty()) {
+            throw new IllegalArgumentException("Danh sách rỗng");
+        }
+        return values.get(0);
+    }
+
+    static <T> void copy(
+            List<? extends T> source,
+            List<? super T> target) {
+        for (T element : source) {
+            target.add(element);
+        }
+    }
+
+    static <S, R> List<R> transform(
             List<? extends S> source,
-            Function<? super S, ? extends T> mapper) {
-        Objects.requireNonNull(source, "source");
-        Objects.requireNonNull(mapper, "mapper");
-
-        List<T> result = new ArrayList<>();
-        for (S value : source) {
-            result.add(mapper.apply(value));
+            Function<? super S, ? extends R> mapper) {
+        List<R> result = new ArrayList<>();
+        for (S element : source) {
+            result.add(mapper.apply(element));
         }
         return result;
     }
 
+    static <T extends Comparable<? super T>>
+    T maximum(List<? extends T> values) {
+        if (values.isEmpty()) {
+            throw new IllegalArgumentException("Danh sách rỗng");
+        }
+
+        T best = values.get(0);
+        for (T candidate : values) {
+            if (candidate.compareTo(best) > 0) {
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    static <T> T requireType(Object value, Class<T> expectedType) {
+        return expectedType.cast(value);
+    }
+
     public static void main(String[] args) {
-        Store<String, Product> products = new Store<>();
-        Product keyboard = new Product("P-01", 7);
-        Product mouse = new Product("P-02", 12);
+        Repository<Long, User> users = new MapRepository<>();
+        users.save(7L, new User("Mai"));
 
-        products.put(keyboard.sku(), keyboard);
-        products.put(mouse.sku(), mouse);
+        User user = users.findById(7L).orElseThrow(
+                () -> new IllegalStateException("Không tìm thấy"));
+        System.out.println("user = " + user.name());
 
-        Product found = products.find("P-01").orElseThrow();
-        List<Product> selected = List.of(found, mouse);
-        List<String> skus = mapAll(selected, Product::sku);
-        List<Integer> stocks = mapAll(selected, Product::stock);
+        List<Integer> ids = Arrays.asList(7, 9);
+        List<Number> numbers = new ArrayList<>();
+        copy(ids, numbers);
+        System.out.println("numbers = " + numbers);
 
-        System.out.println("found = " + found.sku());
-        System.out.println("stock = " + found.stock());
-        System.out.println("skus = " + skus);
-        System.out.println("stocks = " + stocks);
-        System.out.println("missing = " + products.find("P-99").isEmpty());
+        List<String> labels = transform(ids, id -> "ID-" + id);
+        System.out.println("labels = " + labels);
+        System.out.println("first = " + first(labels));
+        System.out.println("max = " + maximum(ids));
 
-        // Các dòng sau cố ý để comment vì không biên dịch:
-        // products.put("P-03", "not a product");
-        // products.find(123);
-        // String wrong = products.find("P-01").orElseThrow();
+        User checked = requireType(user, User.class);
+        System.out.println("checked = " + checked.name());
     }
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
-
-```shell
-javac --release 17 -Xlint:all TypedApiDemo.java
-java TypedApiDemo
-```
-
-Stdout chính xác:
+Kết quả mong đợi:
 
 ```text
-found = P-01
-stock = 7
-skus = [P-01, P-02]
-stocks = [7, 12]
-missing = true
+user = Mai
+numbers = [7, 9]
+labels = [ID-7, ID-9]
+first = ID-7
+max = 9
+checked = Mai
 ```
 
-Những quan hệ được chương trình bảo vệ:
+Từng quan hệ kiểu xuất hiện rõ trong mã:
 
-| Quan hệ | Nơi mô hình hóa |
-| --- | --- |
-| Khóa lưu và khóa tìm có cùng kiểu `K` | `Store<K, V>`, `put(K, V)`, `find(K)` |
-| Giá trị lưu và kết quả đọc cùng kiểu `V` | `Map<K, V>`, `Optional<V>` |
-| Phần tử nguồn phù hợp với đầu vào hàm | `S`, `? extends S`, `? super S` |
-| Kết quả hàm phù hợp với phần tử danh sách trả về | `T`, `? extends T`, `List<T>` |
+| Thành phần | Quan hệ do chữ ký đảm bảo |
+|---|---|
+| `Repository<ID, E>` | Kiểu ID của khóa và kiểu E của thực thể nhất quán qua các phương thức |
+| `Optional<E> findById(ID)` | Kết quả khi có dữ liệu là E; trường hợp không có được biểu diễn bằng Optional |
+| `<T> T first(List<T>)` | Kiểu phần tử của danh sách được giữ ở kết quả |
+| `<T> copy(List<? extends T>, List<? super T>)` | Kiểu phần tử ở nguồn có thể thêm vào đích |
+| `<S, R> List<R> transform(..., Function<? super S, ? extends R>)` | Bộ chuyển đổi quyết định kiểu kết quả R |
+| `<T extends Comparable<? super T>> T maximum(...)` | T có năng lực so sánh phù hợp; kết quả vẫn là T |
+| `<T> T requireType(Object, Class<T>)` | Runtime kiểm tra lớp tương ứng với T qua type token |
 
-Không có cast ở nơi sử dụng và cũng không có cast không được kiểm tra trong phần cài đặt này. `Optional` mô tả việc có thể không tìm thấy; nó không thay thế tham số kiểu `V`, mà bổ sung hợp đồng vắng mặt cho kết quả.
+Ví dụ không có ép kiểu thủ công tại nơi gọi. Trình biên dịch giữ quan hệ kiểu qua các phương thức; `Class.cast` chỉ dùng tại ranh giới thật sự yêu cầu xác nhận kiểu runtime.
 
-`Store` không nhận khóa hoặc giá trị `null`; quyết định đó giúp `Optional.empty()` biểu thị việc không có ánh xạ. `mapAll` trong ví dụ vẫn cho phép hàm trả `null`; nếu ứng dụng cấm kết quả đó, cần nêu rõ và kiểm tra riêng. Generics không tự cung cấp chính sách `null`.
+**Giới hạn ví dụ:** `MapRepository` minh họa quan hệ kiểu, không phải một kho dữ liệu đồng thời hoặc hệ thống lưu trữ bền vững. Trong mã production, cần chính sách xử lý đồng thời, vòng đời dữ liệu và lỗi phù hợp. Các yếu tố đó độc lập với việc thiết kế generic type parameters.
 
-## 7. Khi ranh giới dữ liệu thật sự là động
+## 10. Những thiết kế thường gây mất an toàn kiểu
 
-Một tập hợp chứa nhiều loại giá trị dưới các khóa khác nhau có thể cần một mô hình khác với `Store<K, V>` đồng nhất.
-
-Ví dụ một kho dịch vụ tra theo lớp:
+### 10.1. Trả về `Object` rồi yêu cầu tất cả caller ép kiểu
 
 ```java
-final class Services {
-    private final Map<Class<?>, Object> values = new HashMap<>();
+Object getValue(String id); // Caller phải đoán kiểu.
+```
 
-    <T> void register(Class<T> type, T value) {
-        Objects.requireNonNull(type, "type");
-        Objects.requireNonNull(value, "value");
-        values.put(type, type.cast(value));
-    }
+**Cải thiện:** đưa kiểu dữ liệu vào interface/lớp như `Repository<ID, E>`, hoặc vào tham số có thể kiểm tra như `Class<T>` khi dữ liệu không cùng một kiểu.
 
-    <T> Optional<T> find(Class<T> type) {
-        Objects.requireNonNull(type, "type");
-        Object value = values.get(type);
-        return Optional.ofNullable(type.cast(value));
-    }
+### 10.2. Trả về generic `T` mà không có nguồn bảo đảm kiểu
+
+```java
+<T> T get(String id); // Không cho thấy T gắn với khóa id như thế nào.
+```
+
+**Cải thiện:** xác định quan hệ kiểu thật sự: container đồng nhất `Store<T>`, khóa kiểu hóa `Key<T>`, parser/factory có kiểu hoặc `Class<T>` có kiểm tra runtime.
+
+### 10.3. Lạm dụng `List<Object>` để nhận danh sách mọi kiểu
+
+```java
+void print(List<Object> values);
+```
+
+`List<String>` không thể truyền trực tiếp cho phương thức này. Nếu chỉ cần đọc hoặc in mọi danh sách, `List<?>` phù hợp hơn. Nếu cần giữ kiểu phần tử ở kết quả, dùng `<T>`; nếu cần đọc kiểu cha hoặc ghi kiểu con, dùng bounded wildcard.
+
+### 10.4. Trả về wildcard khi caller cần giữ kiểu cụ thể
+
+```java
+List<?> convert(List<String> source);
+```
+
+Nếu thực tế đầu ra luôn là `List<Integer>`, hãy khai báo `List<Integer>`. Nếu đầu ra do một hàm chuyển đổi quyết định, dùng `<S, R> List<R> transform(...)`. Trả về `List<?>` hợp lệ nhưng làm caller mất thông tin kiểu cần thiết.
+
+### 10.5. Đặt quá nhiều type parameter không mang quan hệ
+
+```java
+static <T> int count(Collection<T> values) {
+    return values.size();
 }
 ```
 
-Đây là đoạn lớp minh họa, cần các import `Map`, `HashMap`, `Objects`, `Optional` như ví dụ chính.
-
-Nơi gọi:
+Phương thức này hợp lệ, nhưng `T` không nối với kết quả hay ràng buộc nào khác. Chữ ký sau rõ ý định hơn:
 
 ```java
-Services services = new Services();
-services.register(String.class, "configured");
-
-String value = services.find(String.class).orElseThrow();
+static int count(Collection<?> values) {
+    return values.size();
+}
 ```
 
-`Class<T>` nối khóa tra cứu với kiểu kết quả. `Class.cast` thực hiện kiểm tra lúc chạy dựa trên lớp thật, thay vì một cast sang biến kiểu không được kiểm tra.
+Đây là quy tắc thiết kế hữu ích, **không phải** quy tắc cú pháp bắt buộc: đôi khi một tham số kiểu xuất hiện ở một vị trí vẫn có ích nếu tham gia bound, ràng buộc suy luận hoặc hợp đồng API khác.
 
-Map bên trong không tự diễn đạt đầy đủ quan hệ “khóa lớp nào thì giá trị thuộc lớp đó” bằng `Map<Class<?>, Object>`. Phần cài đặt phải bảo vệ bất biến này: giữ map private, kiểm soát mọi đường ghi và kiểm tra tại ranh giới. Nơi gọi nhận lại một hợp đồng rõ ràng.
+### 10.6. Tưởng generic tự xác thực dữ liệu sau type erasure
 
-Giới hạn của mẫu này:
+```java
+// Không thể kiểm tra trực tiếp mọi phần tử bằng:
+ // value instanceof List<String>
+```
 
-- Mỗi khóa lớp lưu một giá trị; muốn nhiều dịch vụ cùng lớp cần thiết kế khóa khác.
-- `Class<T>` đơn giản không phân biệt `List<String>` với `List<Integer>`.
-- Mẫu không biến mọi dữ liệu động thành an toàn tĩnh hoàn toàn; nó tập trung kiểm tra runtime vào ranh giới đã xác định.
+Generic argument thường không còn là một kiểu runtime có thể kiểm tra đầy đủ. Tránh dùng raw type/unchecked cast để che giấu thiếu sót của hợp đồng dữ liệu. Nếu cần xác minh một danh sách nhập từ bên ngoài, kiểm tra hoặc giải mã từng phần tử theo kiểu mà ứng dụng mong đợi.
 
-Với dữ liệu từ JSON, cơ sở dữ liệu hoặc mạng, cũng cần một bước giải mã/xác thực có hợp đồng rõ ràng. `<T>` không tự kiểm tra cấu trúc dữ liệu ngoài chương trình.
+## 11. Chiến lược thiết kế API generic từng bước
 
-## 8. Cách refactor một API có nhiều cast
+Khi định nghĩa một API mới, có thể làm theo quy trình:
 
-### Bước 1: tìm quy ước đang bị lặp ở nơi gọi
+1. **Viết hợp đồng nghiệp vụ bằng lời.** Ví dụ: “Tìm một thực thể bằng ID”, “Chuyển các phần tử nguồn thành phần tử đích”, “Chép phần tử từ nguồn sang đích tương thích”.
+2. **Đặt tên các kiểu độc lập.** Ví dụ `ID` và `E` cho repository, `S` và `R` cho phép biến đổi.
+3. **Dùng cùng một tên ở những vị trí phải liên kết.** `E` xuất hiện ở `save(E)` và `findById(...): E`; `R` xuất hiện ở đầu ra mapper và danh sách kết quả.
+4. **Chỉ thêm bound khi thuật toán đòi hỏi.** Ví dụ `Comparable<? super T>` cho phép so sánh; không cần ép mọi `T` kế thừa một class nghiệp vụ cụ thể.
+5. **Dùng wildcard ở ranh giới đọc/ghi khi hữu ích.** `? extends T` ở nguồn và `? super T` ở đích thể hiện quan hệ biến thể một cách kiểm tra được.
+6. **Xác định nhu cầu runtime riêng.** `Class<T>`/parser/factory hữu ích khi phải kiểm tra hoặc tạo dữ liệu lúc chạy; chỉ viết `<T>` không tự mang runtime type token.
+7. **Thử gọi API bằng các kiểu khác nhau.** Nếu `List<Integer>`, `List<Number>`, `Repository<Long, User>` hoạt động đúng theo hợp đồng và compiler từ chối sự kết hợp sai, thiết kế có cơ sở tốt.
 
-Ví dụ: mọi kết quả của một kho đều bị cast sang `Product`; hoặc kiểu kết quả của một phép chuyển đổi luôn phụ thuộc vào hàm được truyền vào.
+Lưu ý: generic không tự giải quyết các lỗi khác như `null`, thứ tự, quyền truy cập, tính đồng thời và dữ liệu đầu vào không hợp lệ. Những thuộc tính này cần hợp đồng và kiểm tra riêng, bên cạnh quan hệ kiểu.
 
-Nếu những cast đó diễn đạt cùng một quan hệ ổn định, quan hệ có thể thuộc về chữ ký API.
+## 12. Bài tập thực hành và đáp án gợi ý
 
-### Bước 2: đặt tên cho các vai trò độc lập
+### Bài 1 — Loại bỏ cast ở repository
 
-Một kiểu phần tử dùng `T`; khóa và giá trị có thể dùng `K, V`; đầu vào và đầu ra phép biến đổi có thể dùng `S, T`.
+Cho:
 
-Không dùng cùng một tên kiểu cho hai vai trò không bắt buộc giống nhau. Cũng không thêm nhiều tên khác nhau khi thuật toán thực sự đòi cùng một kiểu.
+```java
+interface Repository {
+    void save(Object id, Object entity);
+    Object find(Object id);
+}
+```
 
-### Bước 3: bảo vệ từ nơi tạo và ghi dữ liệu
+Hãy khai báo lại interface bằng hai tham số kiểu, để một `Repository<Long, User>` chỉ nhận khóa `Long` và thực thể `User`, đồng thời `find` trả `User`.
 
-Một hàm đọc trả `V` chỉ đáng tin khi dữ liệu được tạo hoặc ghi theo hợp đồng tương ứng. Giữ cấu trúc nội bộ đúng kiểu và tránh để một đường ghi `Object` phá vỡ quy ước.
+**Đáp án gợi ý:**
 
-### Bước 4: nới phạm vi bằng wildcard ở nơi cần
+```java
+interface Repository<ID, E> {
+    void save(ID id, E entity);
+    E find(ID id);
+}
+```
 
-Nếu một tham số chỉ cung cấp giá trị, cân nhắc `extends`; nếu nó nhận giá trị, cân nhắc `super`. Giữ kiểu trả về thuận tiện khi phần cài đặt có thể bảo đảm kiểu đó.
+Compiler sẽ từ chối việc `save` nhận một kiểu thực thể không tương thích với `E` mà repository đã khai báo.
 
-### Bước 5: kiểm tra cả cách dùng đúng lẫn cách dùng sai
+### Bài 2 — Phân biệt `?` và `T`
 
-Một thiết kế tốt cần cho phép trường hợp hợp lệ mà không cast và chặn trường hợp sai ngay khi biên dịch. Ví dụ chính có cả hai loại: chương trình chạy thành công và ba dòng sai kiểu được đánh dấu rõ.
+Chọn chữ ký phù hợp:
 
-Nếu phải thêm cast không được kiểm tra chỉ để phần cài đặt “qua được compiler”, hãy kiểm tra xem chữ ký có đang hứa điều mà dữ liệu nội bộ không bảo đảm hay không.
+- Một phương thức nhận danh sách bất kỳ và trả độ dài.
+- Một phương thức nhận danh sách có kiểu phần tử `T` và trả phần tử cuối cùng cùng kiểu đó.
 
-## 9. Giữ đúng giới hạn của hợp đồng kiểu
+**Đáp án gợi ý:**
 
-Generics kiểm tra quan hệ kiểu trong mã nguồn; xóa kiểu không làm các quan hệ đó vô ích. Trình biên dịch vẫn kiểm tra lời gọi và có thể sinh cast trong bytecode tại vị trí cần thiết.
+```java
+static int size(List<?> values) {
+    return values.size();
+}
 
-Điều API loại bỏ là các khẳng định kiểu thủ công, lặp lại và dễ sai ở nơi sử dụng. Nó không có nghĩa:
+static <T> T last(List<T> values) {
+    if (values.isEmpty()) {
+        throw new IllegalArgumentException("Danh sách rỗng");
+    }
+    return values.get(values.size() - 1);
+}
+```
 
-- Mọi cast đều biến mất khỏi bytecode.
-- Dữ liệu đã đúng quy tắc nghiệp vụ.
-- Đối tượng trở thành bất biến hoặc an toàn cho nhiều luồng.
-- `null` hay dữ liệu bên ngoài đã được xác thực.
+Trong `size` không cần mang kiểu phần tử đến kết quả; trong `last`, `T` nối đầu vào với đầu ra.
 
-Một chữ ký nên được đọc thành một lời hứa cụ thể: “giá trị đọc ra có kiểu tương ứng với giá trị được phép ghi vào”, hoặc “kết quả có kiểu mà bộ chuyển đổi cung cấp”. Nếu không đọc được lời hứa đó từ các quan hệ đầu vào, trạng thái và đầu ra, việc thêm tham số kiểu có thể chỉ đang che một cast.
+### Bài 3 — Thiết kế hàm chuyển đổi có hai kiểu
 
-## Tài liệu đối chiếu
+Hãy viết phương thức nhận `List<Integer>` và một hàm chuyển `Integer` thành `String`, trả về `List<String>` mà không cast tại caller. Sau đó mở rộng chữ ký để hỗ trợ nguồn `S` và đích `R` bất kỳ.
 
-- [Oracle — Generic Types](https://docs.oracle.com/javase/tutorial/java/generics/types.html): dùng tham số kiểu để giữ quan hệ giữa dữ liệu lưu, đầu vào và đầu ra.
-- [Oracle — Generic Methods](https://docs.oracle.com/javase/tutorial/java/generics/methods.html): phạm vi tham số kiểu của một phương thức.
-- [Java Function API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html): quan hệ kiểu đầu vào–đầu ra của hàm chuyển đổi.
-- [Java Class.cast API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#cast(java.lang.Object)): kiểm tra chuyển kiểu bằng thông tin lớp lúc chạy.
+**Gợi ý:** Dùng `<S, R>` và `Function<? super S, ? extends R>` như mục 5. Thử:
+
+```java
+List<Integer> ids = Arrays.asList(2, 4, 6);
+List<String> labels = transform(ids, id -> "#" + id);
+```
+
+### Bài 4 — Chữ ký generic có thật sự an toàn?
+
+Phân tích:
+
+```java
+static <T> T fromStore(String key) {
+    // Giả sử dữ liệu thực lấy từ Map<String, Object>.
+    throw new UnsupportedOperationException();
+}
+```
+
+Liệu `String text = fromStore("age")` có chứng minh giá trị là `String` không? **Không.** Kết quả được suy luận từ ngữ cảnh nhưng chữ ký không đưa ra một ràng buộc hoặc kiểm tra runtime nào bảo đảm dữ liệu mang đúng kiểu đó. Thiết kế lại bằng repository đồng nhất, khóa có kiểu hoặc token `Class<T>` kèm xác minh.
+
+### Bài 5 — Quan hệ kiểu và giới hạn ghi
+
+Giải thích vì sao:
+
+```java
+List<Integer> source = Arrays.asList(1, 2);
+List<Number> target = new ArrayList<Number>();
+copy(source, target); // Hợp lệ với copy(List<? extends T>, List<? super T>)
+```
+
+Nhưng phép gán sau không hợp lệ:
+
+```java
+// List<Number> wrong = source;
+```
+
+**Đáp án:** `List<Integer>` không phải subtype của `List<Number>` do generics invariant. Phương thức `copy` không cần coi hai danh sách là cùng một kiểu; nó mô tả quan hệ đọc từ nguồn kiểu con và ghi vào đích kiểu cha bằng wildcard có bound.
+
+## 13. Những điều cần ghi nhớ
+
+- Mục tiêu của thiết kế generic là **biểu diễn quan hệ kiểu có thật trong chữ ký API**, để compiler kiểm tra đầu vào, đầu ra và các đối tượng cộng tác.
+- Dùng generic class/interface khi quan hệ kiểu kéo dài suốt vòng đời đối tượng; dùng generic method khi quan hệ chỉ thuộc một lời gọi.
+- `<T>` có tên khi cần nối nhiều vị trí kiểu; `?` phù hợp khi mã không cần biết hoặc giữ lại tên kiểu. Wildcard có bound giúp diễn đạt quan hệ producer/consumer.
+- `<S, R>` mô tả phép biến đổi từ kiểu nguồn sang kiểu đích. Bound như `<T extends Comparable<? super T>>` mô tả năng lực thuật toán cần.
+- Một kết quả `<T> T` **không tự tạo an toàn kiểu** nếu không có dữ liệu hoặc kiểm tra nào ràng buộc `T`. Khi cần xác minh runtime, dùng `Class<T>` hoặc công cụ giải mã phù hợp.
+- Các cơ chế generics có từ Java 5 vẫn là nền tảng của Java hiện đại. Những API bổ sung sau đó như `Optional` và `Function` giúp thể hiện hợp đồng dữ liệu rõ ràng hơn mà không thay đổi các quy tắc kiểu cốt lõi.
+
+### Tài liệu tham khảo
+
+- [Java Language Specification — Parameterized Types và Type Arguments (mục 4.5)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5).
+- [Java Language Specification — Type Parameters (mục 4.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4).
+- [Java Language Specification — Generic Methods (mục 8.4.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4) và [Type Inference (chương 18)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html).
+- [Java API — `Collections`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html), [`Function<T, R>`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Function.html) và [`Class<T>.cast()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#cast(java.lang.Object)).

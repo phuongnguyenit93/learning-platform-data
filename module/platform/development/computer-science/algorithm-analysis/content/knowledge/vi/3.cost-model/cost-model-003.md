@@ -1,263 +1,580 @@
-# Mô hình word-RAM và giới hạn kích thước từ máy
+# Mô hình tính chi phí
 
-Khi phân tích thời gian và bộ nhớ của một thuật toán, ta cần xác định một phép toán cơ bản tốn bao nhiêu chi phí. Cùng một đoạn mã có thể được đánh giá rất khác nhau tùy theo mô hình tính toán: mô hình có thể xem phép cộng số nguyên là một thao tác đơn vị, hoặc tính chi phí theo số bit phải xử lý. **Mô hình word-RAM** (*word Random Access Machine*) là một mô hình phổ biến để phân tích thuật toán trên máy tính có bộ nhớ truy cập ngẫu nhiên và dữ liệu được xử lý theo từng từ máy.
+## Mô hình word-RAM và giới hạn kích thước từ máy
 
-Trong module `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, mô hình chi phí là nền tảng để phân tích thời gian, bộ nhớ, ký pháp tiệm cận, hệ thức truy hồi, chi phí I/O và kết quả đo thực nghiệm. Mô hình word-RAM giúp ta ước lượng số thao tác trên các giá trị có kích thước phù hợp với một từ máy. Tuy nhiên, mọi kết luận đều phụ thuộc vào độ rộng từ và tập phép toán được mô hình cho phép.
+Khi phân tích thuật toán, ta cần một mô hình để xác định thao tác nào được tính là một đơn vị công việc, thao tác nào phải tốn nhiều bước và dữ liệu có thể biểu diễn đến đâu. Mô hình word-RAM (Random Access Machine với từ máy) là một mô hình phổ biến để phân tích thuật toán trên máy tính hiện đại. Mô hình này xem bộ nhớ là một tập các ô có thể truy cập trực tiếp, mỗi ô chứa một từ gồm một số bit cố định theo tham số của mô hình.
 
-## 1. Vì sao cần mô hình tính chi phí?
+Mô hình word-RAM giúp giải thích vì sao nhiều phép toán trên số nguyên máy, phép truy cập mảng và thao tác bit được xem là thời gian hằng số. Tuy nhiên, giả định đó chỉ đúng khi dữ liệu và kết quả của phép toán vừa trong một từ máy, đồng thời phép toán thuộc tập lệnh nguyên thủy mà mô hình cho phép. Khi số nguyên lớn hơn một từ, địa chỉ vượt quá phạm vi biểu diễn hoặc phép tính có thể tràn, ta phải tính thêm chi phí hoặc điều chỉnh mô hình.
 
-Đếm số dòng lệnh hoặc số câu lệnh trong chương trình thường không phản ánh đúng lượng công việc. Một câu lệnh có thể thực hiện một phép cộng đơn giản, trong khi câu lệnh khác có thể nhân hai số nguyên rất lớn hoặc duyệt qua hàng triệu phần tử.
+Bài học thuộc chương **Mô hình tính chi phí** của module COMPUTER_SCIENCE_ALGORITHM_ANALYSIS. Module nghiên cứu tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, phân tích vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xem xét cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm. Mô hình word-RAM là một nền tảng để hiểu chi phí của thao tác trên dữ liệu số và giới hạn vật lý của biểu diễn.
 
-Mô hình tính chi phí quy định:
+Sau bài học, người học có thể:
 
-- Máy tính trừu tượng có những thành phần nào, chẳng hạn thanh ghi và bộ nhớ.
-- Những phép toán nào được xem là thao tác cơ bản.
-- Mỗi thao tác cơ bản có chi phí bao nhiêu.
-- Dữ liệu được biểu diễn và truy cập như thế nào.
+- Giải thích từ máy và mô hình word-RAM.
+- Nêu những thao tác thường được tính là một bước trong một biến thể word-RAM cụ thể.
+- Liên hệ độ dài từ máy với kích thước đầu vào và không gian địa chỉ.
+- Xác định khi nào số nguyên, chỉ số hoặc kết quả phép tính không còn vừa trong một từ.
+- Phân biệt chi phí theo thao tác từ máy với chi phí theo bit.
+- Phân tích ví dụ số nguyên nhiều từ, mảng, bộ bit và phép tính có nguy cơ tràn.
+- Chọn giả định mô hình phù hợp và ghi rõ giới hạn của kết luận độ phức tạp.
 
-Sau khi chọn mô hình, ta có thể đếm số thao tác theo kích thước đầu vào rồi dùng ký pháp tiệm cận để mô tả tốc độ tăng trưởng. Một mô hình phù hợp cần đủ đơn giản để phân tích, đồng thời giữ lại những đặc điểm quan trọng đối với loại thuật toán đang xét.
+## 1. Từ máy là gì?
 
-Ví dụ, nếu thuật toán tìm kiếm trên một mảng gồm `n` số nguyên mà mỗi số vừa trong một từ máy, ta có thể đếm số lần đọc phần tử, so sánh và cập nhật chỉ số. Nếu mỗi số có hàng triệu bit, giả định mỗi phép so sánh tốn một thao tác sẽ che khuất phần lớn chi phí thực tế.
+Máy tính xử lý dữ liệu ở dạng bit. Một **từ máy** (machine word) là một nhóm bit có độ dài w mà kiến trúc hoặc mô hình trừu tượng xem là đơn vị dữ liệu cơ bản cho nhiều thao tác của bộ xử lý.
 
-## 2. Mô hình word-RAM là gì?
-
-Word-RAM mô tả một máy tính trừu tượng có bộ nhớ gồm các ô, mỗi ô chứa một **từ máy** (*machine word*) rộng `w` bit. Các ô được đánh địa chỉ và có thể được truy cập trực tiếp. Mô hình thường giả định một số thao tác trên một từ máy được thực hiện trong thời gian hằng số.
-
-Các thành phần chính gồm:
-
-- **Từ máy:** Đơn vị dữ liệu có độ rộng `w` bit.
-- **Bộ nhớ truy cập ngẫu nhiên:** Một ô nhớ có thể được đọc hoặc ghi bằng địa chỉ của nó với chi phí hằng số trong mô hình.
-- **Phép toán trên từ:** Các phép toán số học, so sánh, logic bit hoặc dịch bit được quy định trong biến thể mô hình đang dùng.
-- **Thanh ghi và biến:** Mỗi giá trị đang xử lý thường chiếm một hoặc một số hữu hạn từ máy.
-
-Một thuật toán Word-RAM thường được phân tích bằng số thao tác trên từ máy và số từ bộ nhớ sử dụng. Nếu thuật toán thực hiện `T(n)` thao tác cơ bản trên đầu vào kích thước `n`, ta gọi `T(n)` là thời gian chạy theo mô hình word-RAM. Nếu thuật toán dùng `S(n)` ô nhớ, bộ nhớ phụ là `S(n)` từ máy.
-
-### 2.1. Những thao tác thường được tính là đơn vị
-
-Tùy biến thể, tập thao tác cơ bản có thể gồm:
-
-| Nhóm thao tác | Ví dụ | Cách tính thường gặp |
-|---|---|---|
-| Số học | Cộng, trừ, nhân, chia, chia lấy dư | Một thao tác nếu toán hạng và kết quả nằm trong một từ, khi phép toán thuộc tập được hỗ trợ |
-| So sánh | `=`, `<`, `≤`, `>` | Một thao tác trên các từ |
-| Logic bit | AND, OR, XOR, NOT | Một thao tác trên các từ |
-| Dịch bit | Dịch trái hoặc phải | Một thao tác trong các biến thể cho phép |
-| Truy cập bộ nhớ | Đọc hoặc ghi một ô theo địa chỉ | Một thao tác ngẫu nhiên |
-| Điều khiển | Rẽ nhánh, gán, tăng chỉ số | Thường được tính là hằng số |
-
-Không có một danh sách duy nhất áp dụng cho mọi định nghĩa word-RAM. Một số biến thể cho phép nhân hoặc chia trong tập thao tác đơn vị; biến thể khác giới hạn tập phép toán. Vì vậy, khi trích dẫn hoặc sử dụng kết quả phân tích, cần nêu rõ mô hình đã giả định những thao tác nào.
-
-### 2.2. Truy cập ngẫu nhiên không có nghĩa là mọi truy cập đều giống nhau trên máy thật
-
-Trong mô hình, đọc ô nhớ theo địa chỉ được tính là `O(1)`, dù địa chỉ đó ở gần hay xa ô vừa truy cập. Máy tính thực tế có nhiều tầng bộ nhớ: thanh ghi, cache, RAM và thiết bị lưu trữ. Truy cập cache có thể nhanh hơn truy cập RAM; truy cập dữ liệu trên đĩa hoặc qua mạng có chi phí khác hẳn.
-
-Word-RAM trừu tượng hóa những khác biệt này để tập trung vào số thao tác. Khi thuật toán chịu ảnh hưởng lớn bởi cache miss, truyền dữ liệu hoặc truy cập đĩa, cần dùng thêm mô hình cache hoặc mô hình I/O để phân tích phù hợp hơn.
-
-## 3. Độ rộng từ máy `w` bit
-
-Một từ máy có `w` bit nên có `2^w` mẫu bit khác nhau. Nếu diễn giải theo số nguyên không dấu, một từ có thể biểu diễn các giá trị:
+Nếu một từ có w bit, nó có thể biểu diễn \(2^w\) mẫu bit khác nhau. Với số nguyên không dấu, miền giá trị thường là:
 
 \[
-0,1,\ldots,2^w-1.
+0 \le x \le 2^w-1
 \]
 
-Nếu dùng biểu diễn số nguyên có dấu theo bù hai, miền giá trị thông thường là:
+Với số nguyên có dấu theo biểu diễn bù hai, miền giá trị là:
 
 \[
--2^{w-1},\ldots,2^{w-1}-1.
+-2^{w-1} \le x \le 2^{w-1}-1
 \]
 
-Độ rộng `w` quyết định những giá trị nào có thể được lưu trong một từ, chỉ số nào có thể dùng làm địa chỉ và phép toán nào có thể thực hiện trực tiếp trên một từ.
+Ví dụ, nếu w = 8:
 
-### 3.1. Giới hạn biểu diễn số nguyên
+- Số nguyên không dấu biểu diễn được từ 0 đến 255.
+- Số nguyên có dấu bù hai biểu diễn được từ -128 đến 127.
 
-Để lưu một số nguyên không âm không vượt quá `U` trong một từ không dấu, cần:
+Một từ máy không nhất thiết tương ứng với một kiểu dữ liệu duy nhất trong mọi ngôn ngữ. Một kiến trúc có thể có thanh ghi nguyên 64 bit, nhưng kiểu số nguyên trong ngôn ngữ có thể có kích thước khác tùy nền tảng. Con trỏ, địa chỉ bộ nhớ và số nguyên cũng có thể có độ rộng khác nhau. Vì vậy, khi phân tích, cần nói rõ đang dùng từ máy của mô hình trừu tượng hay một kiểu dữ liệu cụ thể của máy thực.
+
+Độ dài từ máy w được đo bằng bit. Khi w tăng, một từ có thể chứa số lớn hơn và mã hóa được nhiều trạng thái hơn. Tuy nhiên, thao tác trên một từ rộng hơn có thể có chi phí vật lý khác trên các kiến trúc khác nhau. Word-RAM trừu tượng hóa chi phí đó bằng quy ước đơn vị của mô hình.
+
+## 2. Mô hình word-RAM
+
+Word-RAM là mô hình máy truy cập ngẫu nhiên trong đó:
+
+1. Bộ nhớ gồm các ô có thể truy cập theo địa chỉ.
+2. Mỗi ô chứa một từ w bit.
+3. Địa chỉ của một ô có thể được biểu diễn trong một từ.
+4. Các phép toán nguyên thủy được mô hình quy định trên một hoặc một số từ có chi phí đơn vị.
+5. Truy cập một ô nhớ theo địa chỉ được tính là một thao tác có chi phí hằng số.
+
+Một biến thể word-RAM thường xem các thao tác sau là O(1), nếu toán hạng và kết quả vừa trong số từ được quy định:
+
+- Đọc hoặc ghi một từ nhớ.
+- Cộng, trừ và so sánh số nguyên máy.
+- Các phép logic và bit như AND, OR, XOR, NOT.
+- Dịch bit sang trái hoặc phải trong giới hạn hợp lệ.
+- Một số biến thể còn tính phép nhân, chia, chia lấy dư hoặc các phép toán khác là O(1).
+
+Tập thao tác nguyên thủy không hoàn toàn giống nhau trong mọi tài liệu. Có mô hình cho phép phép nhân trong thời gian hằng số, có mô hình hạn chế phép toán này hoặc đặt điều kiện khác. Vì thế, một phân tích cần nêu rõ tập lệnh được giả định.
+
+### 2.1. Truy cập ngẫu nhiên có nghĩa gì?
+
+Trong word-RAM, truy cập ngẫu nhiên nghĩa là chương trình có thể chọn một địa chỉ và đọc hoặc ghi ô tương ứng với chi phí hằng số, không cần duyệt qua các ô nằm trước địa chỉ đó.
+
+Ví dụ, nếu A là mảng gồm n từ:
+
+    x = A[i]
+
+thì phép lấy A[i] được xem là O(1), miễn là địa chỉ được tính hợp lệ và thao tác đọc một từ thuộc mô hình.
+
+Điều này khác với việc tìm phần tử thứ i trong một danh sách liên kết đơn. Để đến nút thứ i, chương trình thường phải đi qua i liên kết, nên chi phí là O(i) trong trường hợp đó. Cùng một yêu cầu truy cập theo vị trí nhưng cấu trúc dữ liệu và mô hình truy cập làm thay đổi chi phí.
+
+### 2.2. Chi phí đơn vị có điều kiện
+
+Giả sử phép cộng hai số nguyên được xem là một thao tác O(1). Điều đó có nghĩa hai toán hạng và kết quả được biểu diễn trong số từ mà mô hình cho phép. Nếu mỗi số có hàng triệu bit, phép cộng không còn là một phép cộng từ đơn lẻ.
+
+Tương tự, phép so sánh hai khóa 64 bit có thể là một thao tác máy đơn. So sánh hai số nguyên có độ dài hàng nghìn bit phải xem xét nhiều từ hoặc nhiều bit.
+
+Do đó, câu “phép cộng là O(1)” luôn ngầm chứa giả định về kích thước toán hạng và tập thao tác của mô hình.
+
+## 3. Chọn độ dài từ theo kích thước đầu vào
+
+Trong phân tích tiệm cận, w thường không được xem là một hằng số độc lập với kích thước đầu vào. Một giả định phổ biến là:
 
 \[
-2^w-1\ge U
-\quad\Longleftrightarrow\quad
-w\ge \lceil\log_2(U+1)\rceil.
+w = \Theta(\log n)
 \]
 
-Ví dụ, để biểu diễn mọi số nguyên từ `0` đến `1.000.000`, cần ít nhất `20` bit vì `2^19 < 1.000.001 ≤ 2^20`.
+trong đó n là kích thước đầu vào theo một quy ước cụ thể, chẳng hạn số phần tử hoặc số ô dữ liệu cần địa chỉ hóa.
 
-Với số nguyên có dấu, phải tính cả bit dấu và miền biểu diễn cụ thể. Nếu cần biểu diễn mọi số trong đoạn `[-M, M]` bằng bù hai, một điều kiện đủ là:
+Lý do quan trọng là một từ phải đủ bit để biểu diễn địa chỉ của các ô nhớ. Nếu cần phân biệt n địa chỉ, cần ít nhất:
 
 \[
-w\ge 1+\lceil\log_2(M+1)\rceil.
+w \ge \lceil \log_2 n \rceil
 \]
 
-Nếu một giá trị cần nhiều hơn `w` bit, nó phải được lưu bằng nhiều từ máy hoặc một cấu trúc dữ liệu khác. Khi đó, thao tác trên giá trị ấy có thể cần nhiều thao tác từ máy.
+bit, bỏ qua một số khác biệt nhỏ về việc đánh địa chỉ từ 0 hay từ 1 và về đơn vị địa chỉ. Khi n tăng theo cấp số nhân, số bit cần cho một địa chỉ chỉ tăng tuyến tính theo log n.
 
-### 3.2. Giới hạn đánh địa chỉ bộ nhớ
+Ví dụ:
 
-Nếu địa chỉ bộ nhớ được biểu diễn bằng một từ `w` bit, có tối đa `2^w` địa chỉ khác nhau trong mô hình. Để đánh địa chỉ `n` ô nhớ, cần:
+| Số vị trí cần đánh địa chỉ | Số bit tối thiểu để mã hóa địa chỉ |
+|---:|---:|
+| 16 | 4 |
+| 256 | 8 |
+| 1.024 | 10 |
+| 1.048.576 | 20 |
+| Khoảng một tỷ | 30 |
+
+Bảng này minh họa số bit cần để mã hóa số lượng vị trí. Hệ thống thực tế có thể dành một số mẫu địa chỉ cho mục đích đặc biệt hoặc giới hạn không gian địa chỉ khả dụng.
+
+### 3.1. Vì sao thường dùng w = Theta(log n)?
+
+Nếu w quá nhỏ so với log n, một từ không thể chứa địa chỉ cho toàn bộ vùng nhớ có n ô. Nếu w lớn hơn nhiều so với log n, mô hình vẫn có thể hợp lệ nhưng một từ có thể chứa lượng thông tin lớn hơn mức cần thiết để địa chỉ hóa đầu vào.
+
+Giả định w = Theta(log n) tạo ra một mô hình cân bằng thường dùng trong lý thuyết thuật toán:
+
+- Một từ đủ chứa địa chỉ của một vị trí trong đầu vào có kích thước đa thức theo n.
+- Các số có giá trị đa thức theo n có thể vừa trong một từ nếu số bit của chúng là O(log n).
+- Một số thao tác trên một từ được tính là O(1).
+- Dữ liệu có số bit lớn hơn O(log n) phải được biểu diễn bằng nhiều từ hoặc được phân tích bằng mô hình chi tiết hơn.
+
+Không phải bài toán nào cũng có w = Theta(log n). Nếu đầu vào chứa các số rất lớn, độ dài biểu diễn của giá trị có thể là một tham số độc lập. Khi đó nên dùng thêm b để chỉ số bit của một toán hạng và biểu diễn độ phức tạp theo n, b hoặc w tùy bài toán.
+
+### 3.2. Một từ có thể chứa những gì?
+
+Với w = Theta(log n), một từ có thể chứa một số nguyên có giá trị cỡ đa thức theo n. Chẳng hạn, nếu n là số phần tử và mỗi phần tử có giá trị không vượt quá \(n^c\), với c là hằng số, số bit cần để biểu diễn giá trị là:
 
 \[
-n\le 2^w
-\quad\Longleftrightarrow\quad
-w\ge \lceil\log_2 n\rceil.
+\lceil \log_2(n^c+1) \rceil = O(\log n)
 \]
 
-Đây là một lý do quan trọng khiến các phân tích word-RAM thường giả định:
+Vì vậy, giá trị đó có thể vừa trong một từ khi w được chọn đủ lớn theo hằng số c.
+
+Ngược lại, một số nguyên có b bit với b lớn hơn nhiều so với w không thể nằm gọn trong một từ. Ta cần nhiều từ để lưu số đó và phải tính chi phí xử lý chúng.
+
+## 4. Không gian địa chỉ và giới hạn truy cập bộ nhớ
+
+Một từ w bit có \(2^w\) mẫu bit. Nếu mỗi mẫu có thể dùng làm địa chỉ cho một ô, mô hình có thể đánh địa chỉ tối đa \(2^w\) ô. Đây là giới hạn lý thuyết của không gian địa chỉ trong mô hình đơn giản.
+
+Nếu dữ liệu gồm n phần tử và mỗi phần tử chiếm c từ, tổng số ô nhớ cần dùng là c n. Để địa chỉ hóa vùng này, độ dài từ phải thỏa mãn xấp xỉ:
 
 \[
-w=\Omega(\log n),
+2^w \ge c n
 \]
 
-trong đó `n` là kích thước đầu vào được đo theo số từ hoặc số phần tử cần đánh địa chỉ. Một giả định phổ biến hơn trong phân tích thuật toán là `w = Θ(log n)`: từ máy đủ rộng để chứa địa chỉ và các giá trị có kích thước đa thức theo `n`, nhưng không tăng nhanh hơn mức cần thiết.
-
-Giả định này giúp mô hình hóa máy có thể lưu trữ và truy cập toàn bộ đầu vào. Nếu `w` nhỏ hơn `log₂ n`, một địa chỉ đơn từ không đủ để phân biệt tất cả `n` ô nhớ; khi đó cần thay đổi cách biểu diễn địa chỉ hoặc mô hình.
-
-### 3.3. Từ máy lý thuyết và từ máy phần cứng
-
-Trong máy tính phổ thông, độ rộng từ thường gắn với kiến trúc và kiểu dữ liệu nền tảng, ví dụ `32` hoặc `64` bit. Trong phân tích tiệm cận, `w` có thể được xem là một tham số thay đổi theo kích thước bài toán.
-
-Hai cách nhìn này phục vụ hai mục tiêu khác nhau:
-
-| Khía cạnh | Word-RAM lý thuyết | Phần cứng thực tế |
-|---|---|---|
-| Độ rộng từ | Thường là tham số `w`, hay giả định `Θ(log n)` | Thường cố định theo kiến trúc |
-| Dung lượng địa chỉ | Mô hình hóa bằng `2^w` địa chỉ | Phụ thuộc không gian địa chỉ và hệ điều hành |
-| Chi phí thao tác | Theo quy tắc trừu tượng, thường là đơn vị | Phụ thuộc lệnh, vi kiến trúc và dữ liệu |
-| Bộ nhớ | Thường đo bằng số từ | Có giới hạn dung lượng, cache và băng thông |
-
-Không nên suy ra rằng máy 64 bit có thể cấp phát hoặc truy cập mọi địa chỉ trong không gian lý thuyết `2^64` byte. Phần cứng, hệ điều hành, cấu hình tiến trình và dung lượng bộ nhớ vật lý đều đặt ra những giới hạn riêng.
-
-## 4. Vì sao giả định kích thước từ ảnh hưởng đến kết quả phân tích?
-
-Khi `w = Θ(log n)`, một từ máy có thể chứa chỉ số của một phần tử trong đầu vào kích thước `n`, cũng như các số nguyên có giá trị đa thức theo `n` nếu hằng số trong giới hạn phù hợp. Do đó, nhiều thao tác trên chỉ số và khóa có thể được tính là hằng số.
-
-Tuy nhiên, nếu dữ liệu có độ dài `b` bit lớn hơn `w`, không thể mặc nhiên tính mọi phép toán trên dữ liệu đó là `O(1)`. Số từ cần để biểu diễn một giá trị `b` bit xấp xỉ:
+hay:
 
 \[
-k=\left\lceil\frac{b}{w}\right\rceil.
+w \ge \lceil \log_2(cn) \rceil
 \]
 
-Khi `b` lớn hơn `w`, phép đọc, so sánh hoặc số học có thể phải xử lý nhiều từ. Mô hình word-RAM vì vậy cần được dùng cùng với giả định rõ ràng về độ dài các giá trị.
+Vì c là hằng số, điều kiện này vẫn có bậc \(\Theta(\log n)\).
 
-### 4.1. Độ phức tạp theo số từ và theo số bit
+Cần phân biệt **khả năng biểu diễn địa chỉ** với **khả năng cấp phát bộ nhớ thực tế**. Một hệ thống có không gian địa chỉ lý thuyết lớn không có nghĩa máy đang có đủ RAM để cấp phát tất cả các ô đó. Word-RAM thường không mô hình hóa trực tiếp dung lượng RAM vật lý, hệ điều hành, phân mảnh bộ nhớ hay giới hạn tiến trình.
 
-Hai cách đo phổ biến là:
+### 4.1. Chỉ số mảng và địa chỉ
 
-- **Độ phức tạp theo từ:** Đếm số thao tác trên các từ máy và số từ bộ nhớ.
-- **Độ phức tạp theo bit:** Đếm số thao tác bit hoặc số bit bộ nhớ cần thiết.
-
-Nếu thuật toán dùng `S(n)` từ và mỗi từ rộng `w` bit, lượng dữ liệu bộ nhớ tương ứng là:
+Với mảng A gồm n phần tử, chỉ số hợp lệ thường là:
 
 \[
-S_{bit}(n)=S(n)\cdot w\quad\text{bit}.
+0,1,\ldots,n-1
 \]
 
-Đây là lượng bit của các từ đã cấp phát; cấu trúc thực tế có thể còn cần bit phụ cho căn chỉnh, metadata hoặc quản lý bộ nhớ.
+Chỉ số i cần đủ bit để biểu diễn các giá trị trong phạm vi này. Nếu w đủ lớn, i có thể nằm trong một từ.
 
-Nếu `w = Θ(log n)`, một thuật toán dùng `O(n)` từ có thể tương ứng với `O(n log n)` bit. Vì thế, phát biểu “bộ nhớ `O(n)`” cần nêu đơn vị đang dùng: số từ hay số bit.
+Địa chỉ byte của phần tử A[i] có thể được tính theo dạng:
 
-### 4.2. Ví dụ phép cộng số nguyên lớn
+\[
+address(A[i]) = base(A) + i \times size
+\]
 
-Giả sử hai số nguyên có `b` bit và được lưu thành `k = ⌈b/w⌉` từ. Phép cộng phải đi qua các từ để cộng từng phần và truyền bit nhớ (*carry*). Trong cách cộng thông thường, số thao tác từ máy là `O(k)`, tương ứng với `O(⌈b/w⌉)`.
+trong đó size là số byte của một phần tử. Trong word-RAM, phép tính địa chỉ này thường được trừu tượng hóa thành thao tác có chi phí hằng số, nếu địa chỉ và các phép toán trung gian vừa trong phạm vi mô hình.
 
-Nếu `b ≤ w`, cả hai số vừa trong một từ và phép cộng có thể được tính là một thao tác trong mô hình word-RAM chuẩn có hỗ trợ phép cộng. Nếu `b` tăng theo kích thước đầu vào, chi phí không còn là hằng số theo `b`.
+Nếu i hoặc tích i * size vượt quá miền biểu diễn của kiểu địa chỉ, phép tính có thể tràn và tạo địa chỉ sai. Đó là lỗi tính đúng đắn và an toàn bộ nhớ, không đơn thuần là một khác biệt nhỏ về thời gian chạy.
 
-Tương tự, phép nhân hai số `b` bit không thể mặc nhiên tính là một thao tác đơn vị khi chúng chiếm nhiều từ. Với phép nhân kiểu phổ thông trên `k` từ, số phép toán từ có thể là `O(k^2)`. Các thuật toán nhân nhanh có thể cải thiện cận này, nhưng vẫn phải tính theo độ dài dữ liệu và mô hình phép toán đã chọn.
+### 4.2. Cận không gian địa chỉ không phải cận dữ liệu
 
-## 5. Tràn số và ngữ nghĩa phép toán
+Một từ có thể đủ rộng để biểu diễn địa chỉ của n phần tử, nhưng không nhất thiết đủ rộng để biểu diễn tổng của tất cả giá trị trong mảng.
 
-Một từ chỉ chứa được hữu hạn bit. Khi kết quả phép toán vượt miền biểu diễn, hệ thống có thể xử lý theo những quy tắc khác nhau tùy ngôn ngữ, kiểu dữ liệu và kiến trúc:
+Ví dụ, mảng có n phần tử, mỗi phần tử là số nguyên không dấu không vượt quá U. Tổng lớn nhất là nU. Để lưu tổng này trong một từ không dấu, cần:
 
-- Số học không dấu có thể được định nghĩa theo modulo `2^w` trong nhiều môi trường.
-- Một số ngôn ngữ hoặc kiểu số có dấu có thể quy định hành vi tràn khác nhau; không nên giả định mọi nền tảng đều tự động quay vòng.
-- Một số thư viện dùng số nguyên độ dài tùy ý, tự động mở rộng sang nhiều từ.
-- Một số môi trường có thể báo lỗi hoặc yêu cầu lập trình viên kiểm tra trước phép tính.
+\[
+w \ge \lceil \log_2(nU+1) \rceil
+\]
 
-Ví dụ, nếu một bộ đếm không dấu `w` bit được tính theo modulo `2^w`, sau giá trị `2^w - 1`, phép tăng thêm một cho kết quả `0`. Điều đó có thể làm sai điều kiện dừng hoặc chỉ số mảng nếu thuật toán không dự liệu.
+Điều kiện địa chỉ hóa có thể chỉ yêu cầu w >= ceil(log2 n), trong khi điều kiện lưu tổng có thể cần nhiều bit hơn nếu U lớn.
 
-Khi chứng minh tính đúng đắn, cần bảo đảm mọi phép tính nằm trong miền biểu diễn đã giả định, hoặc mô tả chính xác hành vi tràn và chứng minh thuật toán vẫn đúng dưới hành vi đó. Khi phân tích chi phí, nếu dùng số nguyên nhiều từ, cần tính cả số thao tác phụ thuộc vào số từ.
+Khi phân tích một thuật toán, hãy xét riêng số bit cần cho địa chỉ, chỉ số, từng phần tử, bộ đếm và kết quả trung gian.
 
-## 6. Ví dụ phân tích theo mô hình word-RAM
+## 5. Giới hạn biểu diễn và tràn số
 
-### 6.1. Tính tổng một mảng số nguyên một từ
+Một từ có độ dài hữu hạn nên chỉ biểu diễn được một miền giá trị hữu hạn. Khi phép tính tạo ra kết quả nằm ngoài miền đó, hành vi phụ thuộc vào kiểu số và ngôn ngữ.
 
-Cho mảng `A` có `n` phần tử, mỗi phần tử vừa trong một từ máy. Giả sử tổng cũng nằm trong miền biểu diễn của một từ.
+Với số nguyên không dấu w bit, phép cộng trong một số mô hình có thể được hiểu theo modulo \(2^w\):
 
-```text
-ARRAY-SUM(A, n):
-    total = 0
+\[
+x+y \pmod {2^w}
+\]
+
+Ví dụ, với w = 8, phép cộng 250 + 10 theo modulo 256 cho kết quả 4. Đây là phép cuộn vòng của số không dấu trong mô hình tương ứng.
+
+Với số nguyên có dấu, không nên mặc định mọi ngôn ngữ đều xử lý tràn giống nhau. Một số ngôn ngữ quy định hành vi tràn có dấu, một số có thể coi đó là hành vi không xác định hoặc phát sinh ngoại lệ trong những chế độ nhất định. Phân tích cần tuân theo ngữ nghĩa của ngôn ngữ đang xét.
+
+### 5.1. Tràn trong bộ đếm vòng lặp
+
+Xét:
+
+    for (i = 0; i <= limit; i++) {
+        process(i);
+    }
+
+Nếu limit bằng giá trị lớn nhất của kiểu số nguyên có dấu, phép tăng i ở lượt cuối có thể gây tràn. Khi đó giả định rằng i sẽ trở thành một số lớn hơn limit có thể không đúng theo ngữ nghĩa máy.
+
+Một cách thiết kế an toàn là dùng kiểu đủ rộng, kiểm tra điều kiện trước phép tăng hoặc thay đổi cách biểu diễn cận để tránh phép toán vượt miền. Cách phù hợp phụ thuộc vào ngôn ngữ và yêu cầu hiệu năng.
+
+### 5.2. Tràn trong phép nhân kích thước
+
+Xét cấp phát mảng có n phần tử, mỗi phần tử chiếm size byte:
+
+    bytes = n * size
+    allocate(bytes)
+
+Nếu phép nhân n * size tràn kiểu số nguyên, chương trình có thể yêu cầu cấp phát vùng nhỏ hơn cần thiết. Sau đó, thao tác ghi mảng có nguy cơ vượt biên.
+
+Để đặc tả thao tác cấp phát, cần yêu cầu tích nằm trong miền biểu diễn và trong giới hạn bộ nhớ được hệ thống cho phép. Nếu n và size là số nguyên không âm, điều kiện kiểm tra có thể viết trước phép nhân dưới dạng:
+
+\[
+n \le \left\lfloor \frac{MAX}{size} \right\rfloor
+\]
+
+với size > 0 và MAX là giá trị lớn nhất của kiểu dùng để lưu số byte.
+
+Đây là ví dụ cho thấy mô hình word-RAM hỗ trợ phân tích thao tác, nhưng việc cài đặt thực tế còn cần xét giới hạn kiểu số và lỗi cấp phát.
+
+## 6. Dữ liệu lớn hơn một từ
+
+Khi một giá trị có b bit và b > w, ta có thể chia nó thành nhiều phần, mỗi phần chứa tối đa w bit. Những phần này thường được gọi là limb hoặc chữ số theo cơ số \(2^w\).
+
+Số từ cần để lưu giá trị là:
+
+\[
+k = \left\lceil \frac{b}{w} \right\rceil
+\]
+
+Ví dụ, một số nguyên 256 bit được lưu trên máy có từ 64 bit cần:
+
+\[
+k = \left\lceil \frac{256}{64} \right\rceil = 4
+\]
+
+từ máy.
+
+### 6.1. Cộng hai số nhiều từ
+
+Giả sử hai số không dấu có k từ, lưu theo thứ tự từ thấp đến cao. Phép cộng bắt đầu từ từ thấp nhất, cộng hai từ cùng vị trí và bit nhớ từ bước trước, sau đó truyền bit nhớ sang từ tiếp theo.
+
+Pseudocode:
+
+    carry = 0
+    for j = 0 to k - 1:
+        sum = a[j] + b[j] + carry
+        result[j] = low_word(sum)
+        carry = high_carry(sum)
+
+Mỗi lượt xử lý một số từ và thực hiện số thao tác hằng số trong mô hình. Có k lượt nên phép cộng nhiều từ có chi phí:
+
+\[
+T(k)=\Theta(k)
+=\Theta\left(\left\lceil \frac{b}{w}\right\rceil\right)
+\]
+
+Kết quả có thể cần thêm một từ nếu có bit nhớ cuối cùng. Vì vậy, bộ nhớ lưu kết quả cũng tỷ lệ với số từ.
+
+### 6.2. So sánh hai số nhiều từ
+
+Để so sánh hai số không dấu cùng độ dài, có thể duyệt từ có trọng số cao nhất về thấp nhất. Vị trí khác nhau đầu tiên quyết định số nào lớn hơn.
+
+Trong trường hợp xấu nhất, mọi từ đều bằng nhau hoặc chỉ khác ở từ cuối cùng được xét, nên chi phí là:
+
+\[
+T(k)=O(k)
+\]
+
+Nếu hai số khác ngay ở từ cao nhất, thuật toán có thể dừng sớm. Tuy nhiên, phân tích trường hợp xấu nhất vẫn là O(k).
+
+### 6.3. Nhân số nhiều từ
+
+Phép nhân phổ thông của hai số gồm k từ có thể nhân từng cặp từ rồi cộng các tích vào vị trí kết quả thích hợp. Có khoảng k bình phương cặp từ, vì vậy thuật toán nhân kiểu phổ thông có chi phí:
+
+\[
+T(k)=O(k^2)
+\]
+
+Có các thuật toán nhân nhanh hơn cho số rất lớn, nhưng chúng cần mô hình và phân tích riêng. Điểm cốt lõi là phép nhân hai số một từ có thể là O(1) trong word-RAM, trong khi phép nhân hai số nhiều từ không mặc nhiên là O(1).
+
+## 7. Chi phí theo từ và chi phí theo bit
+
+Một thuật toán có thể được phân tích bằng số thao tác word-RAM hoặc bằng số thao tác trên bit. Hai thước đo này trả lời các câu hỏi khác nhau.
+
+- **Chi phí theo từ:** đếm số thao tác trên các từ w bit theo tập lệnh nguyên thủy của word-RAM.
+- **Chi phí theo bit:** đếm công việc ở mức bit, thường quan trọng khi độ dài số nguyên là một phần đáng kể của đầu vào.
+
+Nếu một thuật toán xử lý n số nguyên, mỗi số vừa trong một từ, quét mảng một lần cần O(n) lần đọc từ theo word-RAM. Nếu mỗi số có b bit và cần xử lý toàn bộ biểu diễn, kích thước đầu vào theo bit xấp xỉ nb bit. Chi phí theo bit phải phản ánh công việc trên những bit đó.
+
+Không có một hệ số chuyển đổi duy nhất áp dụng cho mọi thuật toán. Một phép AND giữa hai từ có thể xử lý w bit cùng lúc bằng một lệnh máy; trong khi cộng hai số b bit có thể phải truyền bit nhớ qua nhiều vị trí. Vì vậy, cần xem loại thao tác và cách triển khai để chuyển từ số thao tác từ sang số thao tác bit.
+
+### 7.1. Khi nào hai mô hình cho cùng bậc?
+
+Nếu w là hằng số cố định trong môi trường triển khai, một phép toán trên từ xử lý tối đa một số bit cố định. Khi đó, số thao tác từ và số thao tác bit thường chỉ khác nhau bởi một hệ số hằng số đối với những thao tác phù hợp.
+
+Trong phân tích tiệm cận word-RAM, w thường tăng theo log n. Khi đó, một thao tác từ có thể xử lý \(\Theta(\log n)\) bit. Tính toán ở mức từ có thể khai thác song song ở cấp bit, nên không thể đơn giản thay mỗi thao tác từ bằng đúng một thao tác bit.
+
+Nếu cần phân tích độ phức tạp của số nguyên lớn, hãy giữ b hoặc k như một tham số. Ví dụ, phép cộng hai số b bit bằng biểu diễn nhiều từ có chi phí O(ceil(b/w)) thao tác từ và O(b) công việc bit theo cách cộng tuần tự thông thường.
+
+### 7.2. Độ dài đầu vào phải được đo đúng
+
+Một số nguyên có giá trị rất lớn không nhất thiết có đầu vào ngắn. Nếu số nguyên được nhập dưới dạng nhị phân với b bit, chỉ riêng việc đọc biểu diễn đã cần \(\Omega(b)\) thao tác bit trong mô hình đọc từng bit.
+
+Nếu phân tích chỉ theo số lượng phần tử n mà bỏ qua độ dài b của từng phần tử, kết luận có thể không phản ánh kích thước thực của đầu vào. Với dữ liệu số lớn, nên phân biệt:
+
+- n: số lượng phần tử.
+- b: số bit của mỗi giá trị hoặc độ dài bit tối đa.
+- w: số bit trong một từ máy.
+- k = ceil(b/w): số từ cần cho một giá trị.
+
+## 8. Ví dụ phân tích theo word-RAM
+
+### 8.1. Quét một mảng số nguyên máy
+
+    sum = 0
     for i = 0 to n - 1:
-        total = total + A[i]
-    return total
-```
+        sum = sum + A[i]
 
-Mỗi vòng lặp thực hiện một lần đọc `A[i]`, một phép cộng, một số phép gán hoặc tăng chỉ số và một lần kiểm tra điều kiện. Mỗi thao tác có chi phí hằng số trong mô hình, và vòng lặp chạy `n` lần. Do đó:
+Giả sử mỗi phần tử vừa trong một từ, tổng cũng không tràn và phép đọc, cộng, tăng chỉ số đều thuộc tập thao tác hằng số của word-RAM.
 
-\[
-T(n)=\Theta(n)\text{ thao tác từ}.
-\]
-
-Thuật toán chỉ cần một số cố định biến phụ, nên dùng `Θ(1)` từ bộ nhớ phụ, ngoài `n` từ lưu mảng đầu vào. Nếu tổng có thể vượt quá một từ, giả định về bộ tích lũy không còn đúng; cần dùng nhiều từ hoặc chứng minh giới hạn giá trị đủ nhỏ.
-
-### 6.2. Tìm kiếm nhị phân
-
-Với mảng đã sắp xếp gồm `n` khóa, mỗi khóa vừa trong một từ và các chỉ số cũng vừa trong một từ, tìm kiếm nhị phân thực hiện `O(log n)` vòng lặp. Mỗi vòng có một số cố định phép tính chỉ số, so sánh và truy cập mảng. Theo word-RAM:
+Vòng lặp chạy n lượt. Mỗi lượt có một số thao tác hằng số, nên:
 
 \[
-T(n)=O(\log n)\text{ thao tác từ}.
+T(n)=\Theta(n)
 \]
 
-Nếu mỗi khóa có `b` bit và cần `k = ⌈b/w⌉` từ, phép so sánh hai khóa có thể tốn `O(k)` thao tác từ. Khi đó, cận thời gian tổng quát trở thành `O(k log n)` nếu các thao tác khác vẫn tốn hằng số. Ví dụ này cho thấy kích thước từ của khóa có thể làm thay đổi kết quả phân tích.
+Nếu cần bộ nhớ phụ ngoài mảng đầu vào, biến sum và i mỗi biến chiếm một số từ cố định. Do đó, bộ nhớ phụ là O(1) từ.
 
-### 6.3. Lưu trữ một dãy số nguyên lớn
+Nếu tổng có thể cần b bit lớn hơn w, bộ tích lũy phải dùng nhiều từ. Khi đó chi phí cộng mỗi lượt có thể là O(ceil(b/w)) từ trong trường hợp tổng có độ dài b bit, và tổng chi phí cần được tính lại theo độ dài của tổng trung gian.
 
-Giả sử cần lưu `n` số nguyên, mỗi số có tối đa `b` bit. Mỗi số cần `⌈b/w⌉` từ, do đó lượng bộ nhớ dữ liệu là:
+### 8.2. Bộ bit biểu diễn n cờ
+
+Giả sử cần lưu n giá trị Boolean. Cách đơn giản dùng một từ hoặc một byte cho mỗi cờ sẽ cần O(n) đơn vị lưu trữ. Nếu đóng gói w cờ vào một từ, số từ cần là:
 
 \[
-S(n,b)=\Theta\left(n\left\lceil\frac{b}{w}\right\rceil\right)\text{ từ}.
+\left\lceil \frac{n}{w} \right\rceil
 \]
 
-Nếu `b ≤ w`, mỗi số dùng một từ và dãy cần `Θ(n)` từ. Nếu `b` lớn hơn nhiều so với `w`, bộ nhớ tăng theo số từ cần để biểu diễn từng số. Chỉ ghi `O(n)` từ trong trường hợp thứ hai sẽ đánh giá thiếu dung lượng.
+Một phép AND, OR hoặc XOR trên một từ có thể cập nhật tối đa w cờ cùng lúc trong word-RAM. Ví dụ, để đảo trạng thái một nhóm cờ, ta XOR từ dữ liệu với một mặt nạ bit.
 
-## 7. Khi nào word-RAM là mô hình phù hợp?
+Nếu cần duyệt toàn bộ n cờ bằng cách xử lý từng bit riêng lẻ, số thao tác vẫn có thể là O(n). Nếu thuật toán xử lý cả từ bằng thao tác bit, số thao tác từ có thể giảm còn O(ceil(n/w)) cho một lượt xử lý theo khối, tùy yêu cầu kết quả và tập thao tác có sẵn.
 
-Word-RAM hữu ích khi thuật toán chủ yếu thao tác trên số nguyên, chỉ số, con trỏ, khóa hoặc bitset có kích thước không vượt quá một số từ máy nhỏ. Nó đặc biệt phù hợp với nhiều cấu trúc dữ liệu và thuật toán trên mảng, cây, đồ thị có nhãn hoặc chỉ số vừa trong từ.
+Đây là một dạng song song hóa ở cấp bit: một lệnh từ tác động lên nhiều bit độc lập. Lợi ích này chỉ xuất hiện khi cách mã hóa và phép toán cho phép xử lý theo khối.
 
-Nên cân nhắc mô hình khác hoặc bổ sung phân tích khi:
+### 8.3. Kiểm tra số có vừa trong một từ
 
-| Tình huống | Mô hình hoặc phân tích bổ sung | Lý do |
+Một số không dấu x vừa trong w bit khi:
+
+\[
+0 \le x < 2^w
+\]
+
+Nếu x được lưu bằng nhiều từ, kiểm tra nó có vừa một từ hay không có thể thực hiện bằng cách kiểm tra mọi từ cao hơn từ thấp nhất có bằng 0 không. Với k từ, chi phí trường hợp xấu nhất là O(k).
+
+### 8.4. Tính tổng các giá trị lớn
+
+Có n số nguyên không âm, mỗi số tối đa U. Tổng tối đa là nU. Nếu chỉ dùng một từ không dấu, cần bảo đảm:
+
+\[
+nU \le 2^w-1
+\]
+
+Nếu điều kiện này không đúng, có thể xảy ra tràn. Có ba hướng xử lý:
+
+1. Chọn kiểu số hoặc w đủ lớn để chứa tổng.
+2. Dùng biểu diễn nhiều từ cho biến tích lũy.
+3. Nếu bài toán chỉ cần một kết quả modulo M, đặc tả rõ phép tính modulo M và chứng minh thuật toán phù hợp với yêu cầu đó.
+
+Không nên âm thầm bỏ qua tràn số vì kết quả sau tràn có thể khác hẳn kết quả toán học.
+
+## 9. Ảnh hưởng của word-RAM đến ký pháp độ phức tạp
+
+Khi viết O(n), cần nói rõ n đo cái gì và một bước tính là gì. Trong word-RAM, O(n) thường có nghĩa là O(n) thao tác trên từ, với các giả định về w và tập lệnh đã nêu.
+
+Nếu thuật toán xử lý n phần tử, mỗi phần tử chiếm một từ, một lượt quét mảng thường là O(n) thao tác từ. Nếu mỗi phần tử là số nguyên b bit và b lớn hơn w, một lượt quét có thể vẫn đọc O(n ceil(b/w)) từ, chưa tính chi phí xử lý nội dung mỗi số.
+
+Có thể giữ cả n và w trong biểu thức:
+
+\[
+T(n,w)
+\]
+
+hoặc giữ n và b:
+
+\[
+T(n,b,w)
+\]
+
+Sau đó mới thay w = Theta(log n), nếu giả định đó phù hợp với bài toán. Cách này tránh che khuất chi phí phụ thuộc độ dài từ.
+
+### 9.1. Ví dụ về cùng một thao tác nhưng khác mô hình
+
+| Công việc | Word-RAM, toán hạng vừa một từ | Biểu diễn nhiều từ |
 |---|---|---|
-| Số nguyên có hàng nghìn hoặc hàng triệu bit | Mô hình bit hoặc phân tích số học nhiều độ chính xác | Chi phí phụ thuộc vào độ dài bit |
-| Dữ liệu lớn hơn RAM | Mô hình I/O hoặc mô hình ngoài bộ nhớ | Số lần truyền khối dữ liệu là chi phí chính |
-| Truy cập bộ nhớ có tính cục bộ quan trọng | Mô hình cache hoặc phân tích cache miss | Truy cập tuần tự và ngẫu nhiên có chi phí khác nhau |
-| Thuật toán chạy song song | Mô hình work-depth hoặc mô hình song song phù hợp | Cần xét tổng công việc và độ sâu thực thi |
-| Cần dự đoán thời gian chạy trên thiết bị cụ thể | Đo thực nghiệm và phân tích phần cứng | Tần số, cache, băng thông và trình biên dịch ảnh hưởng kết quả |
+| Đọc một số nguyên | O(1) từ | O(ceil(b/w)) từ để đọc toàn bộ số |
+| Cộng hai số | O(1) từ nếu kết quả vừa một từ | O(ceil(b/w)) từ với phép cộng tuần tự |
+| So sánh hai số | O(1) từ | O(ceil(b/w)) từ trong trường hợp xấu nhất |
+| Đọc A[i] | O(1) nếu địa chỉ hợp lệ và vừa từ | Có thể cần nhiều lần đọc nếu phần tử chiếm nhiều từ |
+| AND hai từ | O(1) thao tác từ | Phải xét cách xử lý toàn bộ chuỗi từ |
 
-Word-RAM không phải mô hình sai khi bỏ qua cache hoặc I/O; nó trả lời một câu hỏi trừu tượng hơn. Nếu câu hỏi nghiên cứu tập trung vào chi phí mà mô hình bỏ qua, cần bổ sung mô hình tương ứng thay vì diễn giải `O(1)` như thời gian thực tế cố định.
+Bảng này giả định biểu diễn nhiều từ theo các khối w bit và thao tác tuần tự thông thường. Các thuật toán chuyên biệt hoặc phần cứng hỗ trợ vector có thể thay đổi chi phí.
 
-## 8. Cách chọn và công bố giả định của mô hình
+### 9.2. Ghi rõ mô hình trong lời giải
 
-Khi phân tích một thuật toán bằng word-RAM, hãy nêu rõ các giả định sau:
+Một phân tích có thể ghi:
 
-1. **Kích thước đầu vào:** `n` đo số phần tử, số từ, số đỉnh, số cạnh hay đại lượng nào khác?
-2. **Độ rộng từ:** `w` là bao nhiêu hoặc tăng theo `n` như thế nào? Có giả định `w = Θ(log n)` không?
-3. **Biểu diễn dữ liệu:** Mỗi khóa, chỉ số và bộ tích lũy chiếm một từ hay nhiều từ?
-4. **Tập thao tác đơn vị:** Phép cộng, nhân, chia, so sánh, dịch bit và truy cập bộ nhớ nào được tính là `O(1)`?
-5. **Ngữ nghĩa số học:** Phép toán là chính xác trong miền biểu diễn, theo modulo hay dùng số nguyên nhiều độ chính xác?
-6. **Đơn vị bộ nhớ:** Kết quả đo bằng từ hay bit? Có tính bộ nhớ đầu vào hay chỉ bộ nhớ phụ?
-7. **Chi phí bị trừu tượng hóa:** Cache miss, truyền khối I/O, đồng bộ hoặc giao tiếp mạng có cần phân tích riêng không?
+“Ta dùng word-RAM với từ w = Theta(log n) bit. Phép đọc/ghi từ, cộng, so sánh và các phép toán bit trên một từ có chi phí O(1). Mỗi phần tử đầu vào và các chỉ số đều vừa trong một từ.”
 
-Một mô tả ngắn nhưng rõ có thể là: “Ta dùng word-RAM với từ `w = Θ(log n)` bit; phép cộng, so sánh và truy cập một ô nhớ có chi phí đơn vị; mọi khóa và chỉ số đều vừa trong một từ; không xét chi phí cache và I/O.” Khi giả định này không đúng với dữ liệu thực tế, cần điều chỉnh mô hình hoặc bổ sung phân tích.
+Từ phát biểu đó, người đọc biết vì sao một vòng lặp quét n phần tử có chi phí O(n), và biết kết luận không trực tiếp áp dụng cho các số nguyên có độ dài tùy ý.
 
-## 9. Những nhầm lẫn thường gặp
+Nếu phép nhân hoặc chia được dùng như một thao tác O(1), cần nêu rõ chúng thuộc tập lệnh giả định. Nếu không, hãy phân tích theo thuật toán thực hiện phép toán đó.
 
-- **Coi mọi số nguyên đều vừa trong một từ:** Chỉ đúng khi giới hạn giá trị và độ rộng `w` bảo đảm điều đó.
-- **Coi mọi phép nhân luôn có chi phí hằng số:** Điều này phụ thuộc vào tập phép toán của mô hình và độ dài toán hạng.
-- **Nhầm số từ với số bit:** `S` từ rộng `w` bit chứa `S·w` bit dữ liệu.
-- **Cho rằng địa chỉ có thể lớn tùy ý:** Địa chỉ một từ `w` bit chỉ phân biệt tối đa `2^w` vị trí.
-- **Bỏ qua tràn số:** Kết quả vượt miền biểu diễn có thể làm thay đổi hành vi thuật toán.
-- **Đồng nhất word-RAM với tốc độ máy thật:** Mô hình không tự động phản ánh cache, RAM, ổ đĩa, hệ điều hành hoặc vi kiến trúc.
-- **Không nêu biến thể word-RAM:** Kết quả có thể thay đổi nếu tập phép toán đơn vị khác nhau.
+## 10. Word-RAM và máy tính thực tế
 
-## 10. Kết luận
+Word-RAM là mô hình lý thuyết, không phải bản sao đầy đủ của một bộ xử lý cụ thể. Mô hình đơn giản hóa nhiều yếu tố để làm nổi bật cấu trúc thuật toán.
 
-Word-RAM xem bộ nhớ như một dãy ô có thể truy cập trực tiếp, mỗi ô chứa một từ `w` bit, và tính một số thao tác trên từ là chi phí đơn vị. Độ rộng từ giới hạn miền giá trị có thể biểu diễn và số vị trí có thể đánh địa chỉ. Vì vậy, giả định về `w`, cách lưu dữ liệu và tập phép toán cơ bản ảnh hưởng trực tiếp đến phân tích thời gian và bộ nhớ.
+Một số yếu tố thường không được mô hình hóa chi tiết:
 
-Khi dữ liệu vừa trong một từ, nhiều phép toán có thể được xem là hằng số trong mô hình. Khi giá trị lớn hơn `w` bit, cần tính số từ cần thiết và chi phí xử lý nhiều từ; với dữ liệu ngoài RAM hoặc chịu ảnh hưởng của cache, cần bổ sung mô hình I/O hoặc cache. Một phân tích tốt luôn công bố rõ các giả định đó để người đọc biết kết luận áp dụng trong phạm vi nào.
+- Bộ nhớ đệm nhiều cấp và xác suất trúng cache.
+- Độ trễ truy cập RAM, băng thông bộ nhớ và tính cục bộ.
+- Hệ thống phân trang, bộ nhớ ảo và lỗi trang.
+- Chi phí I/O với ổ đĩa hoặc mạng.
+- Khác biệt về thông lượng giữa phép cộng, phép nhân và phép chia trên phần cứng.
+- Thực thi song song, pipeline và dự đoán nhánh.
+
+Vì vậy, hai thuật toán có cùng độ phức tạp word-RAM có thể có thời gian thực tế khác nhau đáng kể. Ví dụ, một thuật toán truy cập mảng tuần tự có thể tận dụng cache tốt hơn thuật toán nhảy ngẫu nhiên giữa nhiều vị trí, dù cả hai thực hiện cùng số thao tác truy cập theo mô hình trừu tượng.
+
+Khi mục tiêu là chứng minh bậc tăng trưởng, word-RAM là công cụ hữu ích. Khi mục tiêu là dự đoán thời gian chạy thực tế, cần bổ sung mô hình bộ nhớ, phép đo thực nghiệm và đặc điểm phần cứng.
+
+### 10.1. Từ mô hình đến đo thực nghiệm
+
+Để kiểm tra một thuật toán trên máy thật, có thể:
+
+1. Xác định kiểu dữ liệu và độ rộng từ được dùng.
+2. Kiểm tra giới hạn biểu diễn của chỉ số, bộ đếm và kết quả trung gian.
+3. Tăng kích thước đầu vào theo nhiều mức.
+4. Đo thời gian với dữ liệu đại diện cho miền đầu vào hợp lệ.
+5. Theo dõi bộ nhớ, cache miss hoặc I/O nếu các yếu tố đó quan trọng.
+6. So sánh xu hướng thực nghiệm với dự đoán từ mô hình.
+
+Nếu số đo khác dự đoán, hãy kiểm tra xem chi phí nào chưa được mô hình tính đến, chẳng hạn truy cập bộ nhớ không liên tục, cấp phát nhiều lần hoặc số nguyên vượt một từ.
+
+## 11. Chọn mô hình phù hợp với bài toán
+
+Không có một mô hình chi phí duy nhất phù hợp với mọi thuật toán. Lựa chọn mô hình phụ thuộc vào kiểu dữ liệu, kích thước đầu vào và câu hỏi cần trả lời.
+
+| Tình huống | Mô hình hoặc tham số nên chú ý |
+|---|---|
+| Mảng số nguyên máy, chỉ số vừa trong một từ | Word-RAM |
+| Số nguyên có độ dài bit tùy ý | Mô hình bit hoặc số từ k |
+| Chuỗi bit, mặt nạ và thao tác theo khối | Word-RAM có phép toán bit |
+| Dữ liệu lớn hơn RAM, đọc theo khối | Mô hình I/O ngoài |
+| Truy cập bộ nhớ phụ thuộc cache | Mô hình cache hoặc đo thực nghiệm |
+| Nhiều bộ xử lý cùng làm việc | Mô hình song song với thời gian và tổng công việc |
+
+Khi chọn word-RAM, cần ghi rõ:
+
+- w được xem là hằng số hay là hàm của n.
+- Mỗi từ lưu được những loại dữ liệu nào.
+- Tập thao tác nguyên thủy được tính O(1).
+- Phép tính có thể tràn hay không và ngữ nghĩa tràn là gì.
+- Đầu vào có thể chứa số lớn hơn một từ hay không.
+- Bộ nhớ được đo bằng số từ hay số bit.
+
+Các giả định này giúp kết luận độ phức tạp có thể kiểm tra và tái sử dụng.
+
+## 12. Những lỗi thường gặp
+
+1. **Coi mọi số nguyên đều vừa trong một từ.** Số nguyên có độ dài tùy ý cần nhiều từ, và phép toán có thể tốn nhiều bước.
+2. **Nói mọi phép toán số học đều O(1).** Chỉ các thao tác được mô hình quy định và có toán hạng phù hợp mới được tính như vậy.
+3. **Quên độ dài từ khi n tăng.** Trong phân tích word-RAM, w thường được liên hệ với log n để đủ biểu diễn địa chỉ.
+4. **Nhầm không gian địa chỉ với dung lượng RAM thực tế.** Có thể biểu diễn địa chỉ mà không có đủ bộ nhớ vật lý để cấp phát.
+5. **Bỏ qua tràn số.** Phép cộng hoặc nhân có thể tạo kết quả sai hay hành vi khác với số học nguyên không giới hạn.
+6. **Đếm bộ nhớ theo phần tử nhưng không xét số từ mỗi phần tử.** Một phần tử b bit có thể cần ceil(b/w) từ.
+7. **Đồng nhất word-RAM với thời gian chạy thực tế.** Cache, I/O, phân trang và phần cứng có thể ảnh hưởng lớn đến hiệu năng.
+8. **Không ghi rõ mô hình.** Kết luận O(n) sẽ khó diễn giải nếu không biết n là số phần tử hay số bit, và một bước là thao tác gì.
+
+## 13. Bài tập tự kiểm tra
+
+### Bài 1: Tính số từ cần lưu một số
+
+Một số nguyên có 192 bit được lưu trên mô hình có từ 64 bit. Cần bao nhiêu từ?
+
+**Đáp án:**
+
+\[
+k = \left\lceil \frac{192}{64} \right\rceil = 3
+\]
+
+Cần 3 từ.
+
+### Bài 2: Độ dài từ để đánh địa chỉ
+
+Một cấu trúc cần đánh địa chỉ 1.024 ô nhớ. Bỏ qua địa chỉ dành riêng, cần ít nhất bao nhiêu bit để mã hóa một địa chỉ?
+
+**Đáp án:**
+
+\[
+w \ge \lceil \log_2 1024 \rceil = 10
+\]
+
+Cần ít nhất 10 bit.
+
+### Bài 3: Kiểm tra khả năng chứa tổng
+
+Có 100 số nguyên không dấu, mỗi số không vượt quá 1.000. Cần bao nhiêu bit không dấu để chứa tổng lớn nhất?
+
+**Đáp án:**
+
+Tổng lớn nhất là:
+
+\[
+100 \times 1000 = 100.000
+\]
+
+Số bit tối thiểu:
+
+\[
+w = \lceil \log_2(100.000+1) \rceil = 17
+\]
+
+Vì \(2^{16}=65.536\) chưa đủ và \(2^{17}=131.072\) đủ lớn, cần 17 bit.
+
+### Bài 4: Chi phí cộng số nhiều từ
+
+Hai số không dấu đều có b bit, biểu diễn bằng các từ w bit. Phép cộng tuần tự cần bao nhiêu thao tác từ theo trường hợp xấu nhất?
+
+**Đáp án:**
+
+Mỗi lượt cộng xử lý một cặp từ và bit nhớ. Có:
+
+\[
+k = \lceil b/w \rceil
+\]
+
+từ, nên chi phí là O(ceil(b/w)) thao tác từ.
+
+### Bài 5: Phân biệt giả định mô hình
+
+Một lời giải nói rằng thuật toán thực hiện n phép nhân và vì vậy chạy O(n). Điều kiện nào cần được làm rõ?
+
+**Đáp án:**
+
+Cần nói rõ phép nhân thuộc tập thao tác nguyên thủy có chi phí O(1) của word-RAM và hai toán hạng cùng kết quả vừa trong số từ cho phép. Nếu các toán hạng là số nhiều từ, phải tính chi phí nhân theo độ dài biểu diễn.
+
+## 14. Quy trình phân tích một thuật toán bằng word-RAM
+
+Khi bắt đầu phân tích, hãy thực hiện lần lượt:
+
+1. Xác định tham số kích thước đầu vào: số phần tử n, số bit b hoặc các tham số miền giá trị khác.
+2. Chọn độ dài từ w và giải thích quan hệ giữa w với n hoặc b.
+3. Xác định phần tử, chỉ số, địa chỉ và kết quả trung gian có vừa một từ không.
+4. Liệt kê tập thao tác được tính là O(1) trong mô hình.
+5. Kiểm tra khả năng tràn số và tính hợp lệ của địa chỉ.
+6. Đếm số thao tác từ, số từ lưu trữ và chi phí của giá trị nhiều từ.
+7. Nếu cần, chuyển sang phân tích bit, I/O, cache hoặc đo thực nghiệm.
+8. Ghi rõ giới hạn của kết luận và những giả định phụ thuộc kiến trúc.
+
+Mô hình word-RAM cung cấp một cách nhất quán để phân tích thuật toán thao tác trên dữ liệu có kích thước phù hợp với từ máy. Giới hạn độ dài từ nhắc ta rằng phép toán hằng số luôn có phạm vi áp dụng. Khi dữ liệu vượt phạm vi đó, cần tính chi phí theo số từ hoặc số bit, đồng thời kiểm tra tính đúng đắn của phép biểu diễn và các kết quả trung gian.
+

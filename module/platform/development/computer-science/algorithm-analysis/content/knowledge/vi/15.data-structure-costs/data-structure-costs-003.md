@@ -1,266 +1,109 @@
 # Ngăn xếp, hàng đợi và deque trên các cách cài đặt
 
-Ngăn xếp (*stack*), hàng đợi (*queue*) và hàng đợi hai đầu (*deque*, viết tắt của *double-ended queue*) là các kiểu dữ liệu trừu tượng mô tả thứ tự thêm và lấy phần tử. Cùng một kiểu dữ liệu có thể được cài đặt bằng mảng, mảng động, bộ đệm vòng hoặc danh sách liên kết. Các cách cài đặt đều có thể đáp ứng cùng giao diện, nhưng chi phí thao tác, giới hạn dung lượng và mức sử dụng bộ nhớ khác nhau.
+## Mục tiêu học tập
 
-Trong module `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, ta đánh giá thuật toán bằng số thao tác theo kích thước đầu vào, đồng thời xét bộ nhớ và chi phí thực thi. Bài học này so sánh các cách cài đặt stack, queue và deque; phân biệt cận xấu nhất với chi phí khấu hao; và chỉ ra cách chọn cấu trúc phù hợp với thao tác mà thuật toán cần.
+Sau bài học này, bạn có thể:
 
-## 1. Ba kiểu dữ liệu trừu tượng
+- Phân biệt ngăn xếp (stack), hàng đợi (queue) và hàng đợi hai đầu (deque) theo quy tắc truy cập phần tử.
+- Mô tả các thao tác thêm, lấy và xem phần tử ở từng đầu cấu trúc.
+- So sánh cách cài đặt bằng mảng động, bộ đệm vòng và danh sách liên kết.
+- Phân tích thời gian xấu nhất, thời gian khấu hao và bộ nhớ của các thao tác.
+- Giải thích vì sao xóa đầu mảng thường tốn \(O(n)\), trong khi dịch chỉ số trong bộ đệm vòng chỉ tốn \(O(1)\).
+- Hiểu chi phí mở rộng mảng động và chứng minh thao tác thêm cuối có thời gian khấu hao \(O(1)\).
+- Chọn cấu trúc phù hợp với mẫu truy cập, giới hạn dung lượng và yêu cầu hiệu năng.
+- Nhận biết ảnh hưởng của cấp phát nút, con trỏ, tính cục bộ bộ nhớ và đồng bộ trong chương trình đa luồng.
 
-Một kiểu dữ liệu trừu tượng (*abstract data type*, ADT) quy định hành vi quan sát được của cấu trúc, không bắt buộc một cách lưu trữ cụ thể.
+## 1. Cấu trúc dữ liệu trừu tượng và cách cài đặt
 
-### 1.1. Ngăn xếp: vào sau, ra trước
+Stack, queue và deque là các kiểu dữ liệu trừu tượng (ADT). ADT mô tả những thao tác mà người dùng được phép thực hiện và ý nghĩa của chúng. Cách lưu dữ liệu bên trong là một quyết định cài đặt.
 
-Stack tuân theo nguyên tắc LIFO (*Last In, First Out*): phần tử được thêm gần nhất sẽ được lấy ra trước.
+Ba cấu trúc khác nhau chủ yếu ở vị trí được phép thêm và lấy phần tử:
 
-Các thao tác thường gặp:
+- **Stack (ngăn xếp):** thêm và lấy ở cùng một đầu, tuân theo LIFO (Last In, First Out). Phần tử được thêm gần nhất sẽ được lấy ra trước.
+- **Queue (hàng đợi):** thêm ở cuối và lấy ở đầu, tuân theo FIFO (First In, First Out). Phần tử đến trước được lấy ra trước.
+- **Deque (double-ended queue):** cho phép thêm và lấy ở cả đầu trước lẫn đầu sau.
 
-- `push(x)`: thêm `x` lên đỉnh.
-- `pop()`: lấy và loại bỏ phần tử ở đỉnh.
-- `top()` hoặc `peek()`: đọc phần tử ở đỉnh mà không loại bỏ.
-- `isEmpty()`: kiểm tra stack có rỗng không.
-- `size()`: trả về số phần tử hiện có.
+Một ADT có thể có nhiều cách cài đặt. Stack có thể dùng mảng động hoặc danh sách liên kết. Queue có thể dùng bộ đệm vòng hoặc danh sách liên kết có con trỏ đầu và cuối. Deque thường dùng mảng vòng hoặc danh sách liên kết kép.
 
-Ví dụ, sau `push(A)`, `push(B)`, `push(C)`, ba lần `pop()` lần lượt trả về `C`, `B`, `A`.
+Khi phân tích độ phức tạp, cần ghi rõ cách cài đặt. Câu nói “thêm vào queue là \(O(1)\)” chỉ đúng khi cấu trúc được thiết kế để thêm cuối trong thời gian hằng số, chẳng hạn queue dùng bộ đệm vòng hoặc danh sách liên kết có con trỏ cuối. Nếu dùng mảng thường và mỗi lần xóa đầu phải dịch toàn bộ phần tử còn lại, thao tác lấy đầu là \(O(n)\).
 
-### 1.2. Hàng đợi: vào trước, ra trước
+## 2. Ngăn xếp: LIFO và các thao tác cơ bản
 
-Queue tuân theo nguyên tắc FIFO (*First In, First Out*): phần tử được thêm sớm nhất sẽ được lấy ra trước.
+Stack chỉ cho phép truy cập phần tử ở đỉnh (top). Các thao tác phổ biến:
 
-Các thao tác:
+- **push(x):** thêm \(x\) lên đỉnh.
+- **pop():** lấy và loại bỏ phần tử ở đỉnh.
+- **top() hoặc peek():** xem phần tử ở đỉnh nhưng không loại bỏ.
+- **isEmpty():** kiểm tra stack có rỗng không.
+- **size():** trả về số phần tử.
 
-- `enqueue(x)`: thêm `x` vào cuối hàng đợi.
-- `dequeue()`: lấy và loại bỏ phần tử ở đầu.
-- `front()` hoặc `peek()`: đọc phần tử đầu mà không loại bỏ.
-- `isEmpty()` và `size()`: kiểm tra trạng thái và kích thước.
+Ví dụ, lần lượt push A, push B, push C thì các phần tử nằm theo thứ tự từ đáy lên đỉnh là A, B, C. Ba lần pop trả về C, B, A.
 
-Ví dụ, sau `enqueue(A)`, `enqueue(B)`, `enqueue(C)`, ba lần `dequeue()` trả về `A`, `B`, `C`.
+Stack thường xuất hiện trong:
 
-### 1.3. Deque: thêm và lấy ở cả hai đầu
+- Ngăn xếp lời gọi hàm và xử lý đệ quy.
+- Kiểm tra dấu ngoặc và phân tích biểu thức.
+- Duyệt đồ thị theo chiều sâu (DFS).
+- Quay lui và lưu các lựa chọn cần hoàn tác.
+- Bộ nhớ tạm cho thuật toán cần xử lý phần tử theo thứ tự ngược.
 
-Deque cho phép thêm và loại bỏ phần tử ở cả đầu trước và đầu sau:
+### Bất biến của stack
 
-- `push_front(x)`: thêm `x` vào đầu.
-- `push_back(x)`: thêm `x` vào cuối.
-- `pop_front()`: lấy và loại bỏ phần tử ở đầu.
-- `pop_back()`: lấy và loại bỏ phần tử ở cuối.
-- `front()` và `back()`: đọc hai đầu.
+Một cài đặt stack đúng cần bảo đảm:
 
-Deque có thể được dùng như stack bằng cách chỉ thao tác ở một đầu, như queue bằng cách thêm ở một đầu và lấy ở đầu kia, hoặc như một cấu trúc độc lập khi cần thao tác hai đầu.
+1. Chỉ phần tử ở đỉnh được lấy hoặc xem.
+2. Sau push, phần tử mới trở thành đỉnh.
+3. Sau pop, phần tử ngay dưới trở thành đỉnh mới.
+4. Không đọc hoặc lấy phần tử khi stack rỗng.
+5. Số phần tử luôn nằm trong giới hạn dung lượng của cấu trúc.
 
-## 2. Chi phí thao tác cần đo
+Các bất biến này giúp kiểm tra cả tính đúng đắn lẫn chi phí thao tác.
 
-Khi so sánh cách cài đặt, cần xác định rõ chi phí của từng thao tác:
+## 3. Cài đặt stack bằng mảng động
 
-- **Thời gian:** số bước truy cập, cập nhật, dịch chuyển hoặc cấp phát.
-- **Bộ nhớ:** số ô mảng, số nút và con trỏ, dung lượng dự phòng.
-- **Cận xấu nhất:** chi phí lớn nhất của một thao tác riêng lẻ.
-- **Chi phí khấu hao (*amortized cost*):** chi phí trung bình trên một chuỗi thao tác, kể cả những lần hiếm khi phải làm nhiều việc.
+Mảng động lưu các phần tử liên tiếp trong bộ nhớ và duy trì hai đại lượng:
 
-Ví dụ, `push` trên mảng động thường có chi phí khấu hao `O(1)`, nhưng một lần push làm mảng tăng dung lượng có thể phải sao chép `Θ(n)` phần tử. Hai phát biểu này không mâu thuẫn: một phát biểu nói về một thao tác cụ thể, phát biểu kia nói về tổng chi phí trên cả chuỗi thao tác.
+- **size:** số phần tử hiện có.
+- **capacity:** số ô đã cấp phát.
 
-Trong các bảng dưới đây, `n` là số phần tử hiện có và `C` là dung lượng đã cấp phát. Các thao tác được xét trong mô hình RAM, nơi truy cập một ô mảng hoặc cập nhật một số lượng cố định con trỏ có chi phí `Θ(1)`.
+Các phần tử hợp lệ nằm trong đoạn chỉ số từ 0 đến size - 1. Đỉnh stack nằm ở vị trí size - 1.
 
-## 3. Cài đặt stack bằng mảng
-
-Stack có thể dùng một mảng `A` và biến `size` cho biết số phần tử đang lưu. Các phần tử hợp lệ nằm trong đoạn chỉ số từ `0` đến `size-1`; đỉnh stack là `A[size-1]` khi stack không rỗng.
-
-```text
+~~~text
 push(x):
     if size == capacity:
-        báo đầy hoặc mở rộng mảng
-    A[size] = x
+        grow()
+    data[size] = x
     size = size + 1
 
 pop():
     if size == 0:
-        báo stack rỗng
+        report empty
     size = size - 1
-    return A[size]
+    return data[size]
 
 top():
     if size == 0:
-        báo stack rỗng
-    return A[size - 1]
-```
+        report empty
+    return data[size - 1]
+~~~
 
-### 3.1. Mảng có dung lượng cố định
+Nếu còn chỗ, push chỉ ghi vào ô kế tiếp và tăng size, nên tốn \(O(1)\). Nếu mảng đầy, grow phải cấp phát vùng lớn hơn và sao chép các phần tử hiện có. Lần push đó có thể tốn \(O(n)\).
 
-Nếu mảng đã được cấp phát đủ chỗ và không cần mở rộng:
+Vì việc mở rộng không xảy ra ở mọi lần push, ta phân tích thêm chi phí khấu hao ở phần sau. Với chiến lược tăng capacity theo cấp số nhân, push có thời gian khấu hao \(O(1)\), dù thời gian xấu nhất của một lần push riêng lẻ vẫn là \(O(n)\).
 
-- `push`: `Θ(1)` worst-case khi còn chỗ.
-- `pop`: `Θ(1)` worst-case.
-- `top`: `Θ(1)` worst-case.
-- `isEmpty`, `size`: `Θ(1)`.
+Pop và top chỉ truy cập hoặc giảm size ở cuối mảng, nên tốn \(O(1)\) nếu không thực hiện thu nhỏ mảng. Nếu cài đặt tự động shrink khi mảng quá thưa, một lần pop có thể phải sao chép \(O(n)\) phần tử; chính sách ngưỡng phù hợp giúp chi phí khấu hao vẫn là \(O(1)\).
 
-Khi đầy, cài đặt phải từ chối `push`, báo lỗi hoặc dùng chính sách khác đã được đặc tả. Stack cố định có bộ nhớ `Θ(C)` và phù hợp khi giới hạn số phần tử được biết trước.
+### Dung lượng và bộ nhớ
 
-### 3.2. Mảng động
+Nếu stack có \(n\) phần tử và capacity \(C\), bộ nhớ mảng là \(O(C)\), với \(C\geq n\). Khi capacity chỉ lớn hơn size một hệ số hằng số, bộ nhớ vẫn là \(O(n)\). Tuy nhiên, có thể tồn tại phần dung lượng chưa sử dụng do cấp phát dư.
 
-Mảng động tự tăng dung lượng khi đầy. Một chiến lược phổ biến là nhân đôi dung lượng:
+Ưu điểm của mảng động là các phần tử nằm liên tiếp, ít overhead cho từng phần tử và thường có tính cục bộ bộ nhớ tốt. Nhược điểm là việc mở rộng phải sao chép dữ liệu và có thể cần một vùng nhớ mới đủ lớn trong lúc vùng cũ vẫn chưa được giải phóng.
 
-```text
-push(x):
-    if size == capacity:
-        new_capacity = max(1, 2 * capacity)
-        B = new array[new_capacity]
-        copy A[0 .. size - 1] into B
-        A = B
-        capacity = new_capacity
+## 4. Cài đặt stack bằng danh sách liên kết đơn
 
-    A[size] = x
-    size = size + 1
-```
+Danh sách liên kết đơn gồm các nút. Mỗi nút chứa giá trị và một con trỏ đến nút kế tiếp. Stack có thể dùng con trỏ head trỏ đến đỉnh.
 
-Nếu không phải mở rộng, `push` chỉ ghi một ô. Khi mở rộng, thao tác phải cấp phát mảng mới và sao chép `n` phần tử, nên có chi phí `Θ(n)` worst-case. Tuy nhiên, trên `m` lần push liên tiếp, tổng số phần tử được sao chép là:
-
-\[
-1+2+4+\cdots+2^k < 2m,
-\]
-
-vì dung lượng tăng theo cấp số nhân và lần mở rộng cuối cùng không vượt quá bậc `m`. Cộng thêm `m` lần ghi phần tử, tổng công việc là `O(m)`. Do đó, chi phí khấu hao của một lần `push` là `O(1)`.
-
-`pop` và `top` vẫn là `Θ(1)` nếu không tự động thu nhỏ mảng. Nếu có thu nhỏ, cần chọn ngưỡng hợp lý để tránh liên tục mở rộng rồi thu nhỏ khi kích thước dao động quanh một ngưỡng.
-
-## 4. Cài đặt queue bằng mảng
-
-Một cách đơn giản là lưu các phần tử trong mảng và sau mỗi `dequeue`, dịch toàn bộ phần tử còn lại sang trái. Cách này đúng về mặt thứ tự nhưng thao tác lấy đầu có thể phải dịch `n-1` phần tử:
-
-\[
-C_{dequeue}(n)=\Theta(n).
-\]
-
-Nếu thực hiện `n` lần dequeue trên queue có `n` phần tử, tổng số lần dịch chuyển có thể là:
-
-\[
-(n-1)+(n-2)+\cdots+1=\Theta(n^2).
-\]
-
-Ta có thể loại bỏ chi phí dịch chuyển bằng cách dùng **bộ đệm vòng** (*circular buffer*).
-
-### 4.1. Bộ đệm vòng
-
-Bộ đệm vòng dùng mảng `A` dung lượng `C`, chỉ số `head` trỏ đến phần tử đầu và biến `size` đếm số phần tử. Phần tử thứ `i` theo thứ tự queue nằm tại:
-
-\[
-A[(head+i)\bmod C].
-\]
-
-Vị trí thêm mới ở cuối là:
-
-\[
-tail=(head+size)\bmod C.
-\]
-
-Mã giả cho queue có dung lượng cố định:
-
-```text
-enqueue(x):
-    if size == capacity:
-        báo queue đầy
-    tail = (head + size) mod capacity
-    A[tail] = x
-    size = size + 1
-
-dequeue():
-    if size == 0:
-        báo queue rỗng
-    x = A[head]
-    head = (head + 1) mod capacity
-    size = size - 1
-    return x
-```
-
-Mỗi thao tác chỉ cập nhật một số biến và một ô mảng, nên `enqueue`, `dequeue`, `front` đều là `Θ(1)` worst-case khi queue chưa đầy hoặc rỗng. Không cần dịch chuyển phần tử.
-
-### 4.2. Phân biệt rỗng và đầy
-
-Nếu chỉ dùng hai chỉ số `head` và `tail` mà không có biến đếm, trạng thái `head == tail` có thể biểu diễn cả queue rỗng lẫn queue đầy tùy quy ước. Có thể giải quyết bằng một trong các cách:
-
-- Lưu thêm `size` để phân biệt `size=0` và `size=C`.
-- Dành riêng một ô trống, khi đó dung lượng sử dụng tối đa là `C-1`.
-- Dùng một cờ `full` riêng.
-
-Dùng `size` giúp biểu diễn đầy đủ `C` phần tử trong mảng và làm điều kiện dễ đọc. Cần bảo đảm `capacity>0` trước khi thực hiện phép modulo.
-
-### 4.3. Queue vòng có mở rộng
-
-Khi bộ đệm vòng đầy, có thể tăng dung lượng theo cấp số nhân. Để sao chép đúng thứ tự logic, không thể luôn sao chép nguyên mảng từ chỉ số `0` đến `C-1`, vì dữ liệu có thể đã quấn qua cuối mảng. Thay vào đó, sao chép lần lượt `size` phần tử theo thứ tự queue:
-
-```text
-grow():
-    new_capacity = max(1, 2 * capacity)
-    B = new array[new_capacity]
-
-    for i = 0 .. size - 1:
-        B[i] = A[(head + i) mod capacity]
-
-    A = B
-    capacity = new_capacity
-    head = 0
-```
-
-Sau khi mở rộng, phần tử đầu nằm tại `B[0]`, các phần tử tiếp theo nằm liên tiếp. `enqueue` có chi phí `Θ(n)` ở lần phải mở rộng, nhưng `O(1)` khấu hao trên một chuỗi thao tác với chiến lược nhân đôi dung lượng. `dequeue` và `front` vẫn `Θ(1)`.
-
-## 5. Cài đặt deque bằng bộ đệm vòng
-
-Deque cần thêm và lấy ở cả hai đầu. Bộ đệm vòng hỗ trợ các thao tác này mà không phải dịch chuyển phần tử.
-
-Với `head` trỏ đến phần tử đầu, `size` là số phần tử và dung lượng `C`:
-
-- Vị trí đầu: `head`.
-- Vị trí cuối: `(head + size - 1) mod C` khi `size>0`.
-- Vị trí thêm cuối: `(head + size) mod C`.
-- Vị trí thêm đầu: `(head - 1 + C) mod C`.
-
-Khi `push_front` hoặc `push_back` gặp deque đầy, có thể gọi `grow()` như bộ đệm vòng ở mục trước: cấp phát mảng lớn hơn, sao chép `size` phần tử theo thứ tự logic bắt đầu từ `head`, rồi đặt `head=0`. Sau bước này, phép tính chỉ số của cả hai thao tác thêm dùng dung lượng mới.
-
-Mã giả khi còn dung lượng:
-
-```text
-push_front(x):
-    if size == capacity:
-        grow()
-    head = (head - 1 + capacity) mod capacity
-    A[head] = x
-    size = size + 1
-
-push_back(x):
-    if size == capacity:
-        grow()
-    index = (head + size) mod capacity
-    A[index] = x
-    size = size + 1
-
-pop_front():
-    if size == 0:
-        báo deque rỗng
-    x = A[head]
-    head = (head + 1) mod capacity
-    size = size - 1
-    return x
-
-pop_back():
-    if size == 0:
-        báo deque rỗng
-    index = (head + size - 1) mod capacity
-    x = A[index]
-    size = size - 1
-    return x
-```
-
-Với bộ đệm cố định, bốn thao tác thêm/lấy đều là `Θ(1)` worst-case khi điều kiện đầy/rỗng được xử lý. Với bộ đệm động tăng theo cấp số nhân, các thao tác thêm có thể tốn `Θ(n)` ở một lần mở rộng nhưng có chi phí `O(1)` khấu hao; các thao tác lấy vẫn `Θ(1)` nếu không thu nhỏ.
-
-Nếu deque động cũng thu nhỏ khi ít phần tử, có thể thu nhỏ dung lượng khi `size≤C/4` và đặt dung lượng mới khoảng `max(C_min,C/2)`, với `C_min≥1` là dung lượng tối thiểu. Khoảng cách giữa ngưỡng tăng và ngưỡng giảm tránh việc một vài thao tác xen kẽ làm cấu trúc liên tục sao chép mảng. Phân tích khấu hao cần tính cả tăng và giảm dung lượng.
-
-## 6. Cài đặt bằng danh sách liên kết
-
-Danh sách liên kết lưu mỗi phần tử trong một nút riêng. Nút thường chứa giá trị và một hoặc nhiều con trỏ đến nút khác. Không cần một vùng mảng liên tục; cấu trúc có thể tăng hoặc giảm từng nút.
-
-### 6.1. Stack bằng danh sách liên kết đơn
-
-Với danh sách liên kết đơn, mỗi nút có `value` và `next`. Con trỏ `head` trỏ đến nút đầu tiên. Ta dùng đầu danh sách làm đỉnh stack:
-
-```text
+~~~text
 push(x):
     node = new Node(x)
     node.next = head
@@ -268,39 +111,183 @@ push(x):
 
 pop():
     if head == null:
-        báo stack rỗng
-    x = head.value
-    old = head
+        report empty
+    node = head
+    result = node.value
     head = head.next
-    release old
-    return x
+    node.next = null
+    reclaim(node)
+    return result
 
 top():
     if head == null:
-        báo stack rỗng
+        report empty
     return head.value
-```
+~~~
 
-Mỗi thao tác chỉ thay đổi một số con trỏ ở đầu danh sách:
+Push tạo một nút mới và nối nó vào đầu danh sách. Pop bỏ nút đầu và cập nhật head. Cả hai thao tác chỉ cập nhật một số con trỏ, nên phần công việc cấu trúc là \(O(1)\). Top cũng là \(O(1)\).
 
-- `push`: `Θ(1)` worst-case, không cần mở rộng mảng.
-- `pop`: `Θ(1)` worst-case.
-- `top`: `Θ(1)` worst-case.
-- Bộ nhớ: `Θ(n)` nút.
+Trong pseudocode, reclaim biểu thị việc trả nút đã tách khỏi danh sách về bộ cấp phát hoặc để runtime thu hồi khi nút không còn tham chiếu. Giá trị cần trả được lưu trước khi thu hồi nút.
 
-Các cận thao tác giả định cấp phát hoặc giải phóng một nút có chi phí hằng số trong mô hình đang dùng. Mỗi nút còn cần con trỏ `next` và chi phí cấp phát/quản lý. Vì vậy, dù bậc bộ nhớ vẫn là `Θ(n)`, hệ số thực tế thường lớn hơn mảng lưu liên tục.
+Bộ nhớ cho \(n\) nút là \(O(n)\), nhưng mỗi nút cần thêm con trỏ và metadata cấp phát. So với mảng, danh sách thường có overhead bộ nhớ lớn hơn và các nút có thể nằm rải rác, làm giảm tính cục bộ cache CPU.
 
-### 6.2. Queue bằng danh sách liên kết đơn
+Danh sách liên kết không cần cấp phát lại toàn bộ khi số phần tử tăng. Tuy nhiên, tạo và hủy từng nút có chi phí allocator, có thể làm hiệu năng thực tế kém hơn mảng dù cận thao tác đều là \(O(1)\).
 
-Queue có thể dùng hai con trỏ `head` và `tail`:
+## 5. Hàng đợi: FIFO và các thao tác cơ bản
 
-- `head` trỏ đến phần tử đầu sẽ được lấy tiếp theo.
-- `tail` trỏ đến phần tử cuối cùng vừa được thêm.
+Queue có hai đầu với vai trò khác nhau:
 
-```text
+- **front:** đầu lấy phần tử.
+- **back hoặc rear:** đầu thêm phần tử.
+
+Các thao tác phổ biến:
+
+- **enqueue(x):** thêm \(x\) vào cuối queue.
+- **dequeue():** lấy và loại bỏ phần tử ở đầu queue.
+- **front():** xem phần tử đầu mà không loại bỏ.
+- **isEmpty():** kiểm tra queue có rỗng không.
+- **size():** trả về số phần tử.
+
+Ví dụ, enqueue A, enqueue B, enqueue C tạo thứ tự lấy ra A, B, C.
+
+Queue thường được dùng trong:
+
+- BFS và duyệt theo từng lớp.
+- Lập lịch tác vụ theo thứ tự đến.
+- Hàng đợi thông điệp và sự kiện.
+- Bộ đệm producer-consumer.
+- Mô phỏng hệ thống phục vụ khách hoặc xử lý yêu cầu.
+
+### Bất biến của queue
+
+Queue đúng cần bảo đảm:
+
+1. enqueue thêm phần tử sau phần tử hiện đang ở cuối.
+2. dequeue lấy phần tử lâu nhất còn trong queue.
+3. front luôn chỉ đến phần tử sẽ được lấy tiếp theo.
+4. Khi queue rỗng, cả front và back phải được xử lý theo quy tắc nhất quán.
+5. Mỗi phần tử được enqueue và chưa dequeue phải xuất hiện đúng một lần trong cấu trúc.
+
+## 6. Vì sao mảng thường không phải cài đặt queue tốt?
+
+Có thể lưu queue trong một mảng và dùng vị trí đầu. Tuy nhiên, nếu mỗi lần dequeue xóa phần tử đầu bằng cách dịch tất cả phần tử còn lại sang trái:
+
+~~~text
+dequeue():
+    if size == 0:
+        report empty
+    result = data[0]
+    for i = 1 .. size - 1:
+        data[i - 1] = data[i]
+    size = size - 1
+    return result
+~~~
+
+Một lần dequeue phải dịch tối đa \(n-1\) phần tử, nên tốn \(O(n)\). Nếu thực hiện \(n\) lần dequeue liên tiếp, tổng công việc có thể là:
+
+\[
+(n-1)+(n-2)+\cdots+1=\Theta(n^2).
+\]
+
+Đây là chi phí không cần thiết do cách biểu diễn. Queue chỉ cần biết phần tử đầu ở đâu; không cần đưa nó về chỉ số 0 sau mỗi lần lấy.
+
+Một cách tốt hơn là giữ chỉ số đầu và cuối, cho phép chúng di chuyển trong mảng. Khi đạt cuối vùng nhớ, chỉ số quay lại đầu mảng. Cách này tạo thành bộ đệm vòng.
+
+## 7. Queue bằng bộ đệm vòng
+
+Bộ đệm vòng (circular buffer hoặc ring buffer) dùng một mảng có capacity \(C\), cùng hai đại lượng:
+
+- **head:** chỉ số của phần tử đầu queue.
+- **size:** số phần tử hiện có.
+
+Vị trí phần tử thứ \(j\), tính từ đầu queue, là:
+
+\[
+index(j)=(head+j)\bmod C.
+\]
+
+Vì chỉ số được lấy modulo \(C\), vùng nhớ được xem như một vòng tròn. Khi đi qua ô cuối cùng, thao tác tiếp theo quay về ô đầu tiên.
+
+Để enqueue:
+
+1. Kiểm tra queue còn chỗ.
+2. Tính vị trí cuối là \((head+size)\bmod C\).
+3. Ghi phần tử vào vị trí đó.
+4. Tăng size.
+
+Để dequeue:
+
+1. Kiểm tra queue không rỗng.
+2. Lấy phần tử tại head.
+3. Tăng head theo modulo capacity.
+4. Giảm size.
+
+~~~text
+enqueue(x):
+    if size == capacity:
+        handle full buffer
+    tail = (head + size) mod capacity
+    data[tail] = x
+    size = size + 1
+
+dequeue():
+    if size == 0:
+        report empty
+    result = data[head]
+    head = (head + 1) mod capacity
+    size = size - 1
+    return result
+
+front():
+    if size == 0:
+        report empty
+    return data[head]
+~~~
+
+Mỗi thao tác chỉ tính một vài chỉ số và đọc hoặc ghi một ô, nên tốn \(O(1)\) khi capacity đã có sẵn và không cần mở rộng.
+
+### Phân biệt rỗng và đầy
+
+Nếu chỉ dùng head và tail, một số cách cài đặt có thể khó phân biệt queue rỗng với queue đầy khi hai chỉ số bằng nhau. Có ba cách phổ biến:
+
+- Lưu thêm size.
+- Dành riêng một ô trống để phân biệt hai trạng thái.
+- Dùng một cờ riêng báo đầy hoặc rỗng.
+
+Cách dùng head và size dễ mô tả:
+
+- Rỗng khi size = 0.
+- Đầy khi size = capacity.
+- Vị trí cuối khi thêm là \((head+size)\bmod capacity\).
+
+Cần xác định rõ quy ước này và dùng nhất quán ở mọi thao tác.
+
+## 8. Queue vòng cố định và queue vòng có thể mở rộng
+
+Một ring buffer cố định có capacity đặt trước. Enqueue khi đầy phải chọn một chính sách:
+
+- Từ chối phần tử mới và báo lỗi.
+- Chờ đến khi có chỗ, trong hệ thống đồng bộ.
+- Ghi đè phần tử cũ nhất, nếu ngữ nghĩa ứng dụng cho phép.
+
+Không được tự ý ghi đè trong queue FIFO thông thường, vì hành động đó làm mất dữ liệu chưa được lấy.
+
+Queue vòng có thể mở rộng sẽ cấp phát mảng lớn hơn khi đầy, sau đó sao chép các phần tử theo đúng thứ tự logic vào vùng mới. Nếu tăng capacity theo cấp số nhân, enqueue có thời gian khấu hao \(O(1)\). Một lần mở rộng riêng lẻ vẫn có thể tốn \(O(n)\).
+
+Khi sao chép, phải đặt phần tử đầu ở chỉ số 0 của mảng mới và giữ nguyên thứ tự từ front đến back. Không thể sao chép nguyên mảng cũ theo chỉ số vật lý nếu queue đã quấn qua cuối mảng.
+
+## 9. Queue bằng danh sách liên kết có head và tail
+
+Queue có thể dùng danh sách liên kết đơn với hai con trỏ:
+
+- head trỏ đến nút đầu tiên, sẽ được dequeue.
+- tail trỏ đến nút cuối cùng, nơi enqueue thêm nút mới.
+
+~~~text
 enqueue(x):
     node = new Node(x)
     node.next = null
+
     if tail == null:
         head = node
         tail = node
@@ -310,240 +297,451 @@ enqueue(x):
 
 dequeue():
     if head == null:
-        báo queue rỗng
-    x = head.value
-    old = head
+        report empty
+
+    node = head
     head = head.next
+    node.next = null
+
     if head == null:
         tail = null
-    release old
-    return x
-```
 
-Với cả `head` và `tail`, `enqueue` và `dequeue` đều là `Θ(1)` worst-case. Nếu chỉ giữ `head` mà không giữ `tail`, thao tác thêm cuối phải duyệt danh sách và tốn `Θ(n)`. Các cận này giả định cấp phát/giải phóng một nút có chi phí hằng số; bộ cấp phát trong một môi trường cụ thể có thể ảnh hưởng thời gian thực nghiệm.
+    result = node.value
+    reclaim(node)
+    return result
+~~~
 
-Điều kiện cập nhật `tail=null` khi lấy phần tử cuối cùng rất quan trọng. Nếu bỏ qua, `tail` có thể trỏ đến một nút đã bị loại bỏ và thao tác enqueue sau đó sẽ làm hỏng cấu trúc.
+Enqueue nối nút vào tail, dequeue bỏ nút ở head. Cả hai đều chỉ cập nhật một số con trỏ, nên thời gian cấu trúc là \(O(1)\).
 
-### 6.3. Deque bằng danh sách liên kết kép
+Sau khi lấy giá trị, nút đã tách cần được trả về bộ cấp phát hoặc để runtime thu hồi. Với môi trường quản lý bộ nhớ thủ công, bỏ qua bước này có thể làm rò rỉ bộ nhớ.
 
-Mỗi nút của danh sách liên kết kép có hai con trỏ `prev` và `next`. Cấu trúc giữ `head` và `tail`, do đó có thể thêm hoặc loại bỏ nút ở cả hai đầu mà không cần tìm nút đứng trước.
+Trường hợp đặc biệt quan trọng là queue chỉ có một nút. Sau dequeue, head trở thành null và tail cũng phải được đặt về null. Nếu quên cập nhật tail, lần enqueue tiếp theo có thể nối vào một nút đã bị loại khỏi queue.
 
-| Thao tác | Cách thực hiện | Chi phí |
+Bộ nhớ là \(O(n)\), cộng overhead của mỗi nút. Danh sách phù hợp khi kích thước queue biến động mạnh hoặc không muốn sao chép khi tăng dung lượng. Mảng vòng thường có lợi hơn về locality và overhead nếu biết giới hạn dung lượng hợp lý.
+
+## 10. Deque: thêm và lấy ở cả hai đầu
+
+Deque cho phép thực hiện bốn thao tác chính:
+
+- **pushFront(x):** thêm \(x\) vào đầu trước.
+- **pushBack(x):** thêm \(x\) vào đầu sau.
+- **popFront():** lấy phần tử ở đầu trước.
+- **popBack():** lấy phần tử ở đầu sau.
+
+Ngoài ra thường có:
+
+- **front():** xem phần tử đầu trước.
+- **back():** xem phần tử đầu sau.
+- **size() và isEmpty().**
+
+Deque tổng quát hơn stack và queue:
+
+- Stack có thể được mô phỏng bằng deque nhưng chỉ dùng một đầu.
+- Queue có thể được mô phỏng bằng deque, thêm ở sau và lấy ở trước.
+- Deque cho phép hai phía cùng thêm hoặc lấy, nên hữu ích trong thuật toán cửa sổ trượt, BFS 0-1 và lập lịch hai đầu.
+
+### Bất biến của deque
+
+Deque cần giữ thứ tự logic từ front đến back. Mọi thao tác ở một đầu không được làm thay đổi thứ tự tương đối của các phần tử còn lại. Khi chỉ có một phần tử, front và back cùng trỏ đến phần tử đó. Khi rỗng, cả hai thao tác xem hoặc lấy phải báo trạng thái rỗng theo giao diện đã định nghĩa.
+
+## 11. Deque bằng mảng vòng
+
+Mảng vòng là cách cài đặt deque phổ biến. Duy trì:
+
+- Mảng data có capacity ô.
+- head là chỉ số vật lý của phần tử đầu.
+- size là số phần tử đang lưu.
+
+Phần tử ở vị trí logic \(j\) nằm tại:
+
+\[
+(head+j)\bmod capacity,
+\qquad 0\leq j<size.
+\]
+
+Để thêm vào đầu:
+
+\[
+head'=(head-1+capacity)\bmod capacity.
+\]
+
+Sau đó ghi giá trị vào data[head'] và tăng size.
+
+Để thêm vào cuối, ghi tại:
+
+\[
+(head+size)\bmod capacity.
+\]
+
+Khi xóa đầu, tăng head theo modulo capacity và giảm size. Khi xóa cuối, chỉ giảm size; phần tử cuối cũ nằm tại:
+
+\[
+(head+size-1)\bmod capacity.
+\]
+
+~~~text
+pushFront(x):
+    ensureSpace()
+    head = (head - 1 + capacity) mod capacity
+    data[head] = x
+    size = size + 1
+
+pushBack(x):
+    ensureSpace()
+    tail = (head + size) mod capacity
+    data[tail] = x
+    size = size + 1
+
+popFront():
+    if size == 0:
+        report empty
+    result = data[head]
+    head = (head + 1) mod capacity
+    size = size - 1
+    return result
+
+popBack():
+    if size == 0:
+        report empty
+    tail = (head + size - 1) mod capacity
+    result = data[tail]
+    size = size - 1
+    return result
+~~~
+
+Nếu mảng còn chỗ, cả bốn thao tác đều tốn \(O(1)\). Nếu cần mở rộng và sao chép, một thao tác thêm có thể tốn \(O(n)\), nhưng với tăng capacity theo cấp số nhân, thời gian khấu hao vẫn là \(O(1)\).
+
+Khi mở rộng, phải sao chép theo thứ tự logic. Nếu phần tử đang quấn qua cuối mảng, thao tác sao chép trực tiếp từ data[0] đến data[size-1] sẽ sai. Cách an toàn là với mỗi chỉ số logic \(j\), sao chép từ data[(head+j) mod capacity] sang mảng mới tại vị trí \(j\), rồi đặt head = 0.
+
+## 12. Deque bằng danh sách liên kết kép
+
+Danh sách liên kết kép có mỗi nút chứa:
+
+- Giá trị.
+- Con trỏ prev đến nút trước.
+- Con trỏ next đến nút sau.
+
+Deque giữ head và tail. Thêm hoặc lấy ở đầu nào cũng chỉ cần cập nhật một số liên kết.
+
+~~~text
+pushFront(x):
+    node = new Node(x)
+    node.prev = null
+    node.next = head
+
+    if head != null:
+        head.prev = node
+    else:
+        tail = node
+
+    head = node
+
+pushBack(x):
+    node = new Node(x)
+    node.next = null
+    node.prev = tail
+
+    if tail != null:
+        tail.next = node
+    else:
+        head = node
+
+    tail = node
+
+popFront():
+    if head == null:
+        report empty
+    node = head
+    result = node.value
+    head = node.next
+    if head != null:
+        head.prev = null
+    else:
+        tail = null
+    node.next = null
+    reclaim(node)
+    return result
+
+popBack():
+    if tail == null:
+        report empty
+    node = tail
+    result = node.value
+    tail = node.prev
+    if tail != null:
+        tail.next = null
+    else:
+        head = null
+    node.prev = null
+    reclaim(node)
+    return result
+~~~
+
+Các cập nhật liên kết ở hai đầu có thời gian \(O(1)\). Bộ nhớ là \(O(n)\), nhưng mỗi nút cần hai con trỏ thay vì một. Danh sách kép phù hợp khi cần chèn và xóa ở cả hai đầu mà không di chuyển phần tử.
+
+Pseudocode dùng reclaim để biểu thị việc thu hồi nút đã tách. Trong runtime có garbage collection, nút trở thành ứng viên thu gom khi không còn tham chiếu; trong mô hình thủ công, cần giải phóng đúng theo quy tắc sở hữu.
+
+Nếu chỉ dùng danh sách liên kết đơn, xóa ở cuối thường cần tìm nút đứng trước tail, nên tốn \(O(n)\), trừ khi có cấu trúc bổ sung để truy cập nút trước. Đây là lý do deque dùng danh sách kép khi cần thao tác đối xứng ở hai đầu.
+
+## 13. So sánh độ phức tạp các thao tác
+
+Bảng dưới đây dùng các giả định:
+
+- Mảng động tăng capacity theo cấp số nhân.
+- Ring buffer có thể mở rộng khi đầy.
+- Danh sách liên kết có các con trỏ đầu/cuối cần thiết.
+- Các giá trị phần tử có kích thước hằng số.
+- Chi phí cấp phát một nút được xem là \(O(1)\) cho mô hình thao tác cấu trúc; chi phí allocator thực tế có thể khác.
+- Với thao tác lấy, worst-case trong bảng giả định không tự động shrink mảng; nếu có shrink, lần lấy kích hoạt thu nhỏ có thể tốn \(O(n)\).
+
+| Cấu trúc và cài đặt | Thao tác | Thời gian khấu hao | Thời gian xấu nhất một lần |
+|---|---|---:|---:|
+| Stack bằng mảng động | push | \(O(1)\) | \(O(n)\) khi mở rộng |
+| Stack bằng mảng động | pop, top | \(O(1)\) | \(O(1)\), nếu không shrink |
+| Stack bằng danh sách đơn | push, pop, top | \(O(1)\) | \(O(1)\) cho cập nhật nút |
+| Queue bằng mảng thường có dịch | enqueue cuối | \(O(1)\) | \(O(n)\) khi mở rộng |
+| Queue bằng mảng thường có dịch | dequeue đầu | \(O(n)\) | \(O(n)\) |
+| Queue bằng ring buffer động | enqueue | \(O(1)\) | \(O(n)\) khi mở rộng |
+| Queue bằng ring buffer động | dequeue, front | \(O(1)\) | \(O(1)\), nếu không shrink |
+| Queue bằng danh sách head/tail | enqueue, dequeue, front | \(O(1)\) | \(O(1)\) cho cập nhật nút |
+| Deque bằng mảng vòng động | pushFront, pushBack | \(O(1)\) | \(O(n)\) khi mở rộng |
+| Deque bằng mảng vòng động | popFront, popBack | \(O(1)\) | \(O(1)\), nếu không shrink |
+| Deque bằng danh sách kép | thêm/lấy ở hai đầu | \(O(1)\) | \(O(1)\) cho cập nhật nút |
+
+Các thao tác xem phần tử ở đầu hoặc cuối thường là \(O(1)\) nếu cài đặt có con trỏ hoặc chỉ số tương ứng. Kiểm tra rỗng và lấy size cũng thường là \(O(1)\) nếu size được lưu sẵn.
+
+Nếu danh sách liên kết không lưu tail, enqueue cuối có thể cần duyệt toàn danh sách và tốn \(O(n)\). Nếu deque không có con trỏ prev, popBack có thể tốn \(O(n)\). Vì vậy, không nên ghi độ phức tạp chỉ theo tên ADT mà bỏ qua các trường và con trỏ mà cài đặt duy trì.
+
+## 14. Chi phí khấu hao của mảng động
+
+Mảng động có thể phải sao chép toàn bộ phần tử khi hết capacity. Nếu capacity tăng thêm đúng một ô mỗi lần, chuỗi thao tác thêm \(n\) phần tử có thể cần:
+
+\[
+1+2+\cdots+(n-1)=\Theta(n^2)
+\]
+
+phép sao chép. Vì vậy, chiến lược tăng theo cấp số nhân rất quan trọng.
+
+Giả sử capacity ban đầu là 1 và mỗi lần đầy thì tăng gấp đôi:
+
+\[
+1,2,4,8,\ldots,2^k.
+\]
+
+Sau khi thêm \(n\) phần tử, số lần mở rộng là \(O(\log n)\). Tổng số phần tử được sao chép qua tất cả lần mở rộng bị chặn bởi:
+
+\[
+1+2+4+\cdots+2^{k-1}
+=2^k-1
+=O(n),
+\]
+
+vì \(2^k\) là capacity cuối và nhỏ hơn một hằng số nhân với \(n\).
+
+Ngoài các lần sao chép, mỗi push thực hiện một thao tác ghi. Với \(n\) lần push, tổng số thao tác ghi cơ bản là \(n\). Tổng công việc là \(O(n)\), nên chi phí trung bình khấu hao cho một push là \(O(1)\).
+
+### Ví dụ với 9 lần thêm
+
+Giả sử capacity tăng gấp đôi từ 1:
+
+| Số phần tử trước khi thêm | Capacity trước | Hành động |
+|---:|---:|---|
+| 0 | 1 | Ghi trực tiếp |
+| 1 | 1 | Mở rộng lên 2, sao chép 1 phần tử |
+| 2 | 2 | Mở rộng lên 4, sao chép 2 phần tử |
+| 4 | 4 | Mở rộng lên 8, sao chép 4 phần tử |
+| 8 | 8 | Mở rộng lên 16, sao chép 8 phần tử |
+
+Chỉ một số lần push gây sao chép, nhưng mỗi lần đó có chi phí lớn. Phân tích khấu hao chia tổng chi phí của cả chuỗi thao tác cho số thao tác, thay vì lấy lần đắt nhất làm đại diện.
+
+### Vì sao không phải mọi thao tác push đều là \(O(1)\) worst-case?
+
+Một lần push đúng lúc mảng đầy phải cấp phát vùng mới và sao chép \(n\) phần tử, nên riêng thao tác đó là \(O(n)\). Kết quả khấu hao \(O(1)\) chỉ nói rằng tổng chi phí của một chuỗi \(n\) lần push là \(O(n)\), không đảm bảo từng thao tác đều có thời gian hằng số.
+
+## 15. Chi phí khấu hao khi thu nhỏ mảng
+
+Nếu mảng vừa đầy một nửa đã shrink hoặc shrink mỗi khi size giảm một ô, chương trình có thể liên tục mở rộng rồi thu nhỏ, gây sao chép nhiều lần.
+
+Một chính sách phổ biến là:
+
+- Grow khi size = capacity.
+- Shrink khi size nhỏ hơn hoặc bằng một phần tư capacity.
+- Khi shrink, giảm capacity còn một nửa, nhưng không nhỏ hơn dung lượng tối thiểu.
+
+Ngưỡng một phần tư tạo khoảng cách giữa điều kiện grow và shrink. Sau khi mở rộng gấp đôi, cần nhiều lần xóa mới có thể chạm ngưỡng shrink; sau khi shrink một nửa, cần nhiều lần thêm mới chạm ngưỡng grow. Khoảng cách này tránh việc hai thao tác sao chép lớn xảy ra sát nhau liên tục.
+
+Với chính sách ngưỡng phù hợp, push và pop trên mảng động có thể có chi phí khấu hao \(O(1)\). Tuy nhiên, một thao tác riêng lẻ vẫn có thể tốn \(O(n)\) khi xảy ra grow hoặc shrink.
+
+Nếu ứng dụng cần độ trễ từng thao tác có giới hạn chặt, chẳng hạn xử lý thời gian thực, chi phí khấu hao trung bình chưa chắc đủ. Có thể cần cấu trúc có capacity cố định, cấp phát trước hoặc cấu trúc hỗ trợ tăng trưởng mà không sao chép toàn bộ.
+
+## 16. Bộ nhớ và tính cục bộ dữ liệu
+
+Hai cài đặt có cùng độ phức tạp tiệm cận vẫn có thể khác đáng kể về bộ nhớ và thời gian thực tế.
+
+### Mảng động và mảng vòng
+
+- Phần tử được lưu liên tiếp.
+- Không cần con trỏ riêng cho từng phần tử.
+- Truy cập tuần tự có tính cục bộ cache tốt.
+- Capacity có thể lớn hơn size nên có vùng trống.
+- Khi mở rộng, cần vùng mới và sao chép phần tử.
+
+### Danh sách liên kết
+
+- Mỗi nút có thêm một hoặc nhiều con trỏ.
+- Nút có thể nằm rải rác trong heap.
+- Duyệt tuần tự phải theo con trỏ, khó tận dụng prefetch và cache line.
+- Thêm hoặc xóa ở đầu/cuối không cần di chuyển các phần tử khác.
+- Cấp phát từng nút có thể tạo overhead và phân mảnh.
+
+Với phần tử nhỏ và số lượng lớn, overhead con trỏ có thể chiếm tỷ lệ đáng kể. Với phần tử lớn hoặc thao tác chèn/xóa thường xuyên ở nhiều vị trí, lợi ích tránh sao chép có thể bù cho overhead đó.
+
+Không thể kết luận mảng luôn nhanh hơn danh sách hoặc ngược lại chỉ từ Big-O. Cần xem kích thước phần tử, tần suất mở rộng, mẫu truy cập và allocator của môi trường chạy.
+
+## 17. Trường hợp biên và lỗi cài đặt
+
+Một số lỗi thường gặp khi cài stack, queue hoặc deque:
+
+- **Pop hoặc dequeue khi rỗng:** phải báo lỗi, trả trạng thái thất bại hoặc dùng giá trị sentinel có quy ước rõ ràng.
+- **Nhầm full với empty trong ring buffer:** cần size, cờ hoặc một ô dự phòng.
+- **Quên cập nhật tail khi queue trở thành rỗng:** enqueue tiếp theo có thể nối sai.
+- **Quên cập nhật cả head và tail khi deque xóa phần tử cuối:** cấu trúc có thể giữ con trỏ cũ.
+- **Dùng modulo với capacity bằng 0:** phải cấp phát capacity ban đầu dương hoặc xử lý riêng.
+- **Quên xử lý wrap-around khi mở rộng:** phải sao chép theo thứ tự logic.
+- **Dùng sai chiều duyệt khi cuộn mảng:** có thể đọc giá trị vừa cập nhật và vô tình biến 0/1 knapsack thành bài toán cho phép lấy lại vật phẩm.
+- **Để capacity tăng tràn số nguyên:** cần giới hạn kích thước và kiểm tra trước khi nhân đôi.
+- **Giữ tham chiếu đến phần tử đã loại bỏ:** trong môi trường có GC, cần xóa tham chiếu nếu không muốn đối tượng tiếp tục sống; trong quản lý thủ công, phải giải phóng theo quy tắc sở hữu.
+- **Giả định thao tác đồng thời an toàn:** cấu trúc thông thường không tự động thread-safe.
+
+Các trường hợp biên nên được kiểm tra bằng trạng thái rỗng, một phần tử, đầy capacity, wrap-around, mở rộng và thu nhỏ.
+
+## 18. Cấu trúc dữ liệu trong thuật toán và hệ thống thực tế
+
+Lựa chọn cấu trúc ảnh hưởng trực tiếp đến tổng chi phí của thuật toán.
+
+### BFS dùng queue
+
+BFS cần lấy đỉnh được phát hiện sớm nhất và thêm các đỉnh mới vào cuối. Queue với enqueue và dequeue \(O(1)\) giúp thời gian BFS đạt \(O(V+E)\) khi dùng danh sách kề và các thao tác đánh dấu đã thăm có chi phí hằng số.
+
+Nếu dùng mảng thường và dịch toàn bộ phần tử sau mỗi dequeue, tổng chi phí queue có thể tăng lên đáng kể, làm mất cận mong muốn.
+
+### DFS lặp dùng stack
+
+DFS có thể dùng stack để lưu các đỉnh hoặc trạng thái cần xử lý. Push và pop ở cùng một đầu phù hợp với LIFO. Stack bằng mảng động thường đơn giản và có locality tốt; danh sách liên kết hữu ích khi muốn thêm/xóa đầu mà không cần capacity liên tục.
+
+### Cửa sổ trượt dùng deque
+
+Trong bài toán tìm giá trị lớn nhất hoặc nhỏ nhất của mỗi cửa sổ độ dài \(k\), deque có thể lưu chỉ số ứng viên theo thứ tự đơn điệu. Khi cửa sổ dịch:
+
+- Loại chỉ số đã nằm ngoài cửa sổ ở đầu trước.
+- Loại các ứng viên kém hơn ở đầu sau.
+- Thêm chỉ số mới ở cuối.
+
+Mỗi chỉ số được thêm và loại khỏi deque tối đa một lần, nên tổng thời gian là \(O(n)\), dù số thao tác trong một lần lặp có thể nhiều hơn một.
+
+### BFS 0-1 dùng deque
+
+Với đồ thị có trọng số cạnh chỉ là 0 hoặc 1, khi đi qua cạnh trọng số 0, trạng thái mới có thể được thêm vào đầu deque; với cạnh trọng số 1, thêm vào cuối. Cách dùng hai đầu này hỗ trợ xử lý theo thứ tự khoảng cách phù hợp và cho thuật toán có thời gian \(O(V+E)\) với biểu diễn đồ thị thích hợp.
+
+Các ví dụ cho thấy hiệu quả thuật toán không chỉ phụ thuộc số phép toán trong công thức mà còn phụ thuộc việc cấu trúc dữ liệu hỗ trợ thao tác cần thiết với chi phí nào.
+
+## 19. Queue và deque trong môi trường đồng thời
+
+Trong hệ thống nhiều luồng, queue thường được dùng để chuyển công việc giữa producer và consumer. Tuy nhiên, cấu trúc queue thông thường không tự động an toàn khi nhiều luồng cùng cập nhật.
+
+Một cài đặt đồng bộ có thể dùng mutex hoặc khóa để bảo vệ các thao tác. Khi đó, thời gian thao tác không chỉ gồm cập nhật chỉ số hoặc con trỏ mà còn có chi phí lấy khóa, chờ khóa và tranh chấp.
+
+Một số queue lock-free hoặc wait-free có thể giảm chờ trong một số mô hình, nhưng thiết kế phức tạp hơn. Phải phân tích số thao tác nguyên tử, cơ chế xử lý bộ nhớ và điều kiện tiến triển (progress guarantee) thay vì mặc định mọi thao tác đều có thời gian hằng số thực tế.
+
+Với ring buffer dùng một producer và một consumer, có thể thiết kế chuyên biệt để giảm đồng bộ. Nhưng nếu có nhiều producer hoặc nhiều consumer, cần cơ chế phối hợp bổ sung để tránh ghi đè, đọc trùng hoặc quan sát trạng thái chưa nhất quán.
+
+## 20. Chọn cách cài đặt phù hợp
+
+| Nhu cầu | Cách cài đặt thường phù hợp | Lý do |
 |---|---|---|
-| `push_front` | Nối nút mới trước `head` | `Θ(1)` |
-| `pop_front` | Bỏ `head`, cập nhật `head.prev` | `Θ(1)` |
-| `push_back` | Nối nút mới sau `tail` | `Θ(1)` |
-| `pop_back` | Bỏ `tail`, cập nhật `tail.prev` | `Θ(1)` |
-| `front`, `back` | Đọc giá trị ở hai đầu | `Θ(1)` |
+| Stack tổng quát, truy cập đỉnh | Mảng động | Push khấu hao \(O(1)\), locality tốt |
+| Stack thay đổi kích thước, cần thêm/xóa đầu | Danh sách liên kết đơn | Push/pop ở head \(O(1)\) |
+| Queue có giới hạn dung lượng rõ | Ring buffer cố định | Enqueue/dequeue \(O(1)\), không sao chép |
+| Queue có kích thước biến động | Ring buffer động | Hai đầu \(O(1)\) khấu hao |
+| Queue cần cấp phát từng phần tử | Danh sách đơn có head/tail | Enqueue/dequeue \(O(1)\) |
+| Deque tổng quát, ưu tiên locality | Mảng vòng động | Thao tác hai đầu khấu hao \(O(1)\) |
+| Deque cần nút ổn định và chèn/xóa hai đầu | Danh sách liên kết kép | Cập nhật hai đầu \(O(1)\) |
 
-Khi danh sách chỉ có một nút, xóa nút đó phải đưa cả `head` và `tail` về trạng thái rỗng. Có thể dùng nút lính canh (*sentinel*) ở hai đầu để giảm số nhánh xử lý trường hợp biên.
+Để lựa chọn, hãy xem:
 
-### 6.4. Vì sao danh sách đơn không thuận tiện cho deque?
+1. Có biết trước giới hạn số phần tử không?
+2. Có cần thêm/xóa ở một đầu hay cả hai đầu?
+3. Có yêu cầu độ trễ worst-case hay chỉ cần tổng thời gian tốt?
+4. Phần tử nhỏ hay lớn?
+5. Bộ nhớ có giới hạn chặt không?
+6. Cấu trúc có được truy cập từ nhiều luồng không?
+7. Có cần giữ tham chiếu hoặc địa chỉ phần tử ổn định sau khi thêm phần tử mới không?
 
-Danh sách liên kết đơn cho phép thêm hoặc bỏ ở đầu trong `Θ(1)`. Nếu có `tail`, thêm cuối cũng `Θ(1)`, nhưng bỏ phần tử cuối cần tìm nút đứng ngay trước `tail`. Không có con trỏ `prev`, ta phải duyệt từ `head`, nên `pop_back` là `Θ(n)`.
+Nếu chỉ cần stack hoặc queue thông thường, một mảng động hoặc ring buffer thường là lựa chọn gọn. Nếu cần thao tác ở cả hai đầu và không muốn di chuyển phần tử, dùng deque bằng mảng vòng hoặc danh sách kép tùy yêu cầu locality và cấp phát.
 
-Danh sách liên kết kép bổ sung con trỏ `prev` để bỏ nút cuối trong `Θ(1)`, đổi lại mỗi nút cần thêm một con trỏ và các thao tác nối phải cập nhật cả hai chiều.
+## 21. Quy trình phân tích chi phí
 
-## 7. Queue cài đặt bằng hai stack
+Khi đánh giá một cài đặt stack, queue hoặc deque, hãy làm theo các bước:
 
-Một queue FIFO cũng có thể được mô phỏng bằng hai stack LIFO:
+1. **Liệt kê thao tác:** push, pop, enqueue, dequeue, thêm/lấy hai đầu, xem đầu và kiểm tra size.
+2. **Xác định vị trí dữ liệu:** đầu mảng, cuối mảng, head, tail hoặc các chỉ số vòng.
+3. **Đếm số phần tử bị di chuyển:** nếu một thao tác phải dịch hoặc sao chép \(n\) phần tử, chi phí là \(O(n)\).
+4. **Tách thao tác thường và thao tác mở rộng:** ghi riêng chi phí bình thường và chi phí khi cấp phát lại.
+5. **Phân tích khấu hao:** cộng tổng số phần tử sao chép qua một chuỗi thao tác rồi chia cho số thao tác.
+6. **Đếm bộ nhớ:** payload, capacity dư, con trỏ, metadata và vùng tạm trong lúc mở rộng.
+7. **Xem trường hợp biên:** rỗng, một phần tử, đầy, wrap-around, grow và shrink.
+8. **Xem locality:** dữ liệu liên tục hay phân tán; allocator có thể tạo overhead nào?
+9. **Xem đồng thời:** có khóa, thao tác nguyên tử hoặc tranh chấp không?
+10. **Nêu giả định:** capacity ban đầu, hệ số tăng, chính sách shrink, kiểu phần tử và mô hình cấp phát.
 
-- `inStack` nhận mọi phần tử mới bằng `push`.
-- `outStack` cung cấp phần tử đầu queue bằng `pop`.
-- Khi `outStack` rỗng, chuyển toàn bộ phần tử từ `inStack` sang `outStack`.
+Kết quả nên trình bày cả độ phức tạp của từng thao tác và tổng chi phí của chuỗi thao tác khi có mở rộng.
 
-```text
-enqueue(x):
-    inStack.push(x)
+## 22. Những lỗi thường gặp
 
-dequeue():
-    if outStack.isEmpty():
-        while not inStack.isEmpty():
-            outStack.push(inStack.pop())
+- **Gọi mọi thao tác queue là \(O(1)\).** Queue dùng mảng thường và dịch đầu có dequeue \(O(n)\).
+- **Nhầm thời gian khấu hao với worst-case.** Push mảng động có thể tốn \(O(n)\) ở lần mở rộng.
+- **Không nêu hệ số tăng capacity.** Chiến lược tăng từng ô có thể làm tổng sao chép thành \(\Theta(n^2)\).
+- **Dùng ring buffer nhưng không xác định cách phân biệt đầy và rỗng.**
+- **Sao chép sai thứ tự khi ring buffer đã wrap-around.**
+- **Dùng danh sách đơn cho deque nhưng vẫn tuyên bố popBack \(O(1)\).** Nếu không có con trỏ predecessor, phải duyệt tìm nút trước tail.
+- **Quên trường hợp chỉ còn một nút.** Khi xóa nút cuối cùng, head và tail đều phải được cập nhật.
+- **Bỏ qua overhead của danh sách liên kết.** Con trỏ và cấp phát nút chiếm bộ nhớ.
+- **Chỉ so sánh Big-O.** Cache locality và allocator có thể làm hiệu năng thực tế khác đáng kể.
+- **Cho rằng cấu trúc dùng chung là thread-safe.** Cần đồng bộ hoặc một thiết kế chuyên biệt.
+- **Không kiểm tra tràn chỉ số hoặc capacity.** Tăng gấp đôi và phép modulo cần xử lý giới hạn kiểu số.
 
-    if outStack.isEmpty():
-        báo queue rỗng
+## 23. Tự kiểm tra
 
-    return outStack.pop()
+### Câu 1
 
-front():
-    if outStack.isEmpty():
-        while not inStack.isEmpty():
-            outStack.push(inStack.pop())
-    if outStack.isEmpty():
-        báo queue rỗng
-    return outStack.top()
-```
+Stack tuân theo quy tắc nào? Nếu lần lượt push A, B, C thì ba lần pop trả về thứ tự nào?
 
-Ví dụ, enqueue `A`, `B`, `C` khiến `inStack` chứa thứ tự đỉnh là `C`, `B`, `A`. Khi chuyển sang `outStack`, thứ tự trở thành đỉnh `A`, rồi `B`, `C`, đúng với FIFO.
+**Đáp án:** Stack tuân theo LIFO. Thứ tự pop là C, B, A.
 
-Một lần `dequeue` hoặc `front` có thể phải chuyển `n` phần tử nếu `outStack` đang rỗng, nên chi phí worst-case của một thao tác riêng lẻ là `Θ(n)`. Nhưng mỗi phần tử:
+### Câu 2
 
-1. Được push vào `inStack` đúng một lần.
-2. Được chuyển từ `inStack` sang `outStack` tối đa một lần.
-3. Được pop khỏi `outStack` đúng một lần khi bị lấy khỏi queue.
+Vì sao dequeue đầu trong mảng thường có thể tốn \(O(n)\)?
 
-Trên một chuỗi `m` thao tác, tổng số lần push/pop do các phần tử tạo ra là `O(m)`. Vì vậy, tổng thời gian là `O(m)` và chi phí khấu hao mỗi thao tác queue là `O(1)`. Cần giữ quy tắc chỉ chuyển khi `outStack` rỗng; nếu chuyển mỗi lần dequeue, thứ tự và chi phí sẽ không còn như phân tích trên.
+**Đáp án:** Nếu cài đặt giữ phần tử đầu ở chỉ số 0, sau khi lấy phần tử phải dịch tối đa \(n-1\) phần tử còn lại sang trái. Dùng chỉ số head hoặc ring buffer tránh việc dịch này.
 
-## 8. Bảng so sánh thời gian thao tác
+### Câu 3
 
-Bảng sau giả sử mảng có đủ chỗ hoặc đã cấp phát; với mảng động, cột ghi rõ chi phí khấu hao. Các thao tác lỗi do rỗng hoặc đầy được xử lý riêng theo giao diện.
+Một mảng động tăng capacity gấp đôi khi đầy. Vì sao \(n\) lần push có tổng chi phí \(O(n)\)?
 
-| Cấu trúc và cách cài đặt | Thao tác thêm | Thao tác lấy | Đọc đầu/đỉnh |
-|---|---|---|---|
-| Stack, mảng cố định | `push`: `Θ(1)` worst-case | `pop`: `Θ(1)` worst-case | `top`: `Θ(1)` |
-| Stack, mảng động | `push`: `O(1)` khấu hao, `O(n)` worst-case | `pop`: `Θ(1)` nếu không thu nhỏ | `top`: `Θ(1)` |
-| Stack, danh sách đơn tại head | `push`: `Θ(1)` | `pop`: `Θ(1)` | `top`: `Θ(1)` |
-| Queue, mảng dịch phần tử | `enqueue`: `Θ(1)` nếu có chỗ (khấu hao `O(1)` với mảng động) | `dequeue`: `Θ(n)` | `front`: `Θ(1)` |
-| Queue, bộ đệm vòng cố định | `enqueue`: `Θ(1)` | `dequeue`: `Θ(1)` | `front`: `Θ(1)` |
-| Queue, bộ đệm vòng động | `enqueue`: `O(1)` khấu hao, `O(n)` worst-case | `dequeue`: `Θ(1)` nếu không thu nhỏ | `front`: `Θ(1)` |
-| Queue, danh sách đơn có head/tail | `enqueue`: `Θ(1)` | `dequeue`: `Θ(1)` | `front`: `Θ(1)` |
-| Queue, hai stack | `enqueue`: `Θ(1)` | `O(1)` khấu hao, `O(n)` worst-case | `O(1)` khấu hao, `O(n)` worst-case nếu cần chuyển stack |
-| Deque, bộ đệm vòng cố định | Hai đầu: `Θ(1)` | Hai đầu: `Θ(1)` | `front/back`: `Θ(1)` |
-| Deque, bộ đệm vòng động | Hai đầu: `O(1)` khấu hao | Hai đầu: `Θ(1)` nếu không thu nhỏ | `front/back`: `Θ(1)` |
-| Deque, danh sách kép | Hai đầu: `Θ(1)` | Hai đầu: `Θ(1)` | `front/back`: `Θ(1)` |
+**Đáp án:** Các lần mở rộng sao chép lần lượt khoảng \(1,2,4,\ldots\) phần tử. Tổng cấp số nhân này là \(O(n)\); cộng thêm \(n\) lần ghi, tổng là \(O(n)\), nên mỗi push có chi phí khấu hao \(O(1)\).
 
-Không có một cách cài đặt tốt nhất cho mọi tình huống. Mảng vòng thường cho locality tốt và ít chi phí quản lý nút; danh sách liên kết không cần vùng liên tục và tăng giảm dung lượng theo từng phần tử; hai stack là một cách xây dựng queue hữu ích khi đã có sẵn stack.
+### Câu 4
 
-## 9. So sánh bộ nhớ và chi phí thực thi
+Muốn cài deque bằng danh sách liên kết với thao tác thêm và lấy ở cả hai đầu \(O(1)\), nên dùng loại danh sách nào?
 
-### 9.1. Mảng và mảng vòng
+**Đáp án:** Danh sách liên kết kép có head và tail. Con trỏ prev cho phép xóa ở cuối mà không phải duyệt tìm nút đứng trước.
 
-Mảng lưu các phần tử trong vùng nhớ liên tục. Với `C` ô đã cấp phát, bộ nhớ là `Θ(C)`. Ưu điểm:
+### Câu 5
 
-- Truy cập theo chỉ số nhanh.
-- Dữ liệu liên tục thường tận dụng cache CPU tốt hơn.
-- Ít metadata cho mỗi phần tử.
-- Có thể giảm số lần cấp phát nếu cấp trước dung lượng phù hợp.
+Với ring buffer lưu head và size, vị trí vật lý của phần tử logic thứ \(j\) là gì?
 
-Nhược điểm là cần một vùng nhớ liên tục đủ lớn và có thể lãng phí phần dung lượng chưa dùng. Mảng động còn cần vùng mới tạm thời trong lúc mở rộng, vì mảng cũ và mảng mới có thể cùng tồn tại trong lúc sao chép.
+**Đáp án:** \((head+j)\bmod capacity\), với \(0\leq j<size\).
 
-### 9.2. Danh sách liên kết
+## Kết luận
 
-Danh sách có `n` nút cần `Θ(n)` bộ nhớ, nhưng mỗi nút còn chứa con trỏ và metadata. Ưu điểm:
-
-- Thêm/bỏ nút ở vị trí đã biết có chi phí hằng số.
-- Không cần cấp phát một vùng liên tục lớn.
-- Dung lượng tăng giảm theo số phần tử đang lưu.
-
-Nhược điểm:
-
-- Mỗi nút cần thêm một hoặc hai con trỏ.
-- Cấp phát và giải phóng từng nút có thể tốn chi phí đáng kể.
-- Duyệt phải đi theo con trỏ, khó tận dụng locality như mảng.
-- Phân mảnh bộ nhớ có thể làm hiệu năng thực tế giảm.
-
-### 9.3. Dung lượng dự phòng
-
-Mảng động thường có `C≥n`, nên bộ nhớ theo dung lượng là `Θ(C)`. Ngay sau một lần mở rộng theo cấp số nhân, `C` bị chặn bởi một hằng số nhân với số phần tử. Tuy nhiên, nếu chỉ tăng mà không thu nhỏ, sau nhiều thao tác pop, `C` có thể lớn hơn nhiều so với số phần tử hiện tại; lúc đó nó vẫn phản ánh kích thước cực đại trước đây. Nếu có chính sách thu nhỏ với ngưỡng tách biệt, dung lượng có thể được giữ cùng bậc với số phần tử hiện tại. Mảng vòng động cũng có thể giữ phần dung lượng dự phòng để giảm số lần mở rộng.
-
-| Cách cài đặt | Bộ nhớ lưu trữ | Phần phụ trội chính |
-|---|---|---|
-| Mảng cố định dung lượng `C` | `Θ(C)` | Có thể còn nhiều ô chưa dùng |
-| Mảng động tăng theo cấp số nhân | `Θ(C)` | Dự phòng dung lượng; trong lúc mở rộng có thể tạm giữ cả mảng cũ và mới |
-| Danh sách liên kết đơn `n` nút | `Θ(n)` | Một con trỏ liên kết và metadata mỗi nút |
-| Danh sách liên kết kép `n` nút | `Θ(n)` | Hai con trỏ liên kết và metadata mỗi nút |
-| Queue bằng hai stack | `Θ(n)` | Hai vùng stack; tổng số phần tử vẫn là `n` |
-
-Với danh sách liên kết, số nút thường bằng đúng số phần tử đang lưu, nhưng mỗi nút có overhead con trỏ. Vì thế, so sánh bộ nhớ thực tế cần tính cả số byte mỗi phần tử, metadata và cơ chế cấp phát của môi trường.
-
-## 10. Các bất biến giúp cài đặt đúng
-
-Một cài đặt tốt cần duy trì bất biến (*invariant*) sau mỗi thao tác công khai.
-
-### 10.1. Bất biến của stack bằng mảng
-
-- `0≤size≤capacity`.
-- Các phần tử stack đang lưu nằm đúng trong `A[0..size-1]`.
-- Nếu `size>0`, đỉnh là `A[size-1]`.
-- `pop` không được giảm `size` khi `size=0`.
-- `push` không được ghi ngoài dung lượng.
-
-### 10.2. Bất biến của queue vòng
-
-- `0≤size≤capacity` và `capacity>0` khi thực hiện phép modulo.
-- Nếu `size>0`, phần tử đầu nằm tại `A[head]`.
-- Phần tử thứ `i` theo thứ tự queue nằm tại `A[(head+i) mod capacity]`.
-- Vị trí thêm cuối là `(head+size) mod capacity`.
-- Khi `size=0`, queue rỗng; khi `size=capacity`, queue đầy.
-
-### 10.3. Bất biến của danh sách liên kết
-
-- Queue rỗng khi `head=null` và `tail=null`.
-- Nếu queue không rỗng, `head` và `tail` đều khác `null`.
-- Với queue đơn, `tail.next=null`.
-- Khi bỏ nút cuối, phải cập nhật cả `head` và `tail`.
-- Với danh sách kép, nếu `x.next=y` thì `y.prev=x` và ngược lại.
-
-Những bất biến này giúp kiểm tra các trường hợp biên như thêm phần tử đầu tiên, xóa phần tử cuối cùng, quấn chỉ số qua cuối mảng và mở rộng bộ đệm.
-
-## 11. Lựa chọn theo bài toán
-
-### 11.1. Dùng stack
-
-Stack phù hợp khi cần xử lý theo thứ tự ngược với thứ tự phát sinh:
-
-- Ngăn xếp lời gọi và đệ quy.
-- Duyệt DFS.
-- Kiểm tra dấu ngoặc và phân tích biểu thức.
-- Thuật toán quay lui cần lưu trạng thái đường đi.
-
-Nếu số phần tử tối đa biết trước hoặc cần locality tốt, mảng là lựa chọn tự nhiên. Nếu kích thước thay đổi khó dự đoán và muốn thao tác ở đầu mà không mở rộng mảng, danh sách liên kết có thể phù hợp.
-
-### 11.2. Dùng queue
-
-Queue phù hợp khi xử lý theo thứ tự đến:
-
-- Duyệt BFS.
-- Lập lịch công việc theo FIFO.
-- Bộ đệm sự kiện hoặc thông điệp.
-- Mô phỏng hàng chờ.
-
-Queue vòng là lựa chọn hiệu quả khi cần một bộ đệm có dung lượng cố định hoặc giới hạn rõ ràng. Queue vòng động phù hợp khi kích thước thay đổi. Danh sách đơn có `head` và `tail` phù hợp khi cần thêm/bỏ liên tục và không cần truy cập ngẫu nhiên.
-
-### 11.3. Dùng deque
-
-Deque phù hợp khi thuật toán cần thao tác ở cả hai đầu:
-
-- Cửa sổ trượt (*sliding window*) và hàng đợi đơn điệu.
-- BFS 0-1, nơi cạnh trọng số `0` thêm trạng thái vào đầu còn cạnh trọng số `1` thêm vào cuối.
-- Kiểm tra palindrome bằng cách so sánh hai đầu.
-- Bộ đệm cần loại bỏ phần tử cũ ở đầu và thêm phần tử mới ở cuối.
-
-Bộ đệm vòng hoặc danh sách kép đều hỗ trợ thao tác hai đầu trong thời gian hằng số (khấu hao với mở rộng mảng). Cần chọn dựa trên dung lượng, locality, chi phí cấp phát và nhu cầu giữ con trỏ đến nút.
-
-## 12. Những lỗi thường gặp khi phân tích
-
-- **Dùng mảng queue và dịch phần tử mỗi lần dequeue:** Một thao tác có thể tốn `Θ(n)`, làm tổng thời gian tăng lên `Θ(n²)` trên chuỗi lấy hết phần tử.
-- **Nhầm worst-case với amortized:** Một lần mở rộng mảng động có thể tốn `Θ(n)` dù push có chi phí khấu hao `O(1)`.
-- **Quên con trỏ tail của queue liên kết:** Nếu chỉ có head, enqueue ở cuối phải duyệt `Θ(n)`.
-- **Dùng danh sách đơn cho pop_back:** Không có con trỏ ngược nên phải tìm nút trước tail.
-- **Không phân biệt queue đầy và rỗng trong bộ đệm vòng:** Cần `size`, cờ `full` hoặc dành một ô trống.
-- **Sao chép sai thứ tự khi mở rộng buffer vòng:** Phải sao chép theo thứ tự logic bắt đầu từ `head`.
-- **Không cập nhật tail khi xóa nút cuối:** Cấu trúc liên kết có thể bị hỏng.
-- **Không kiểm tra underflow/overflow:** `pop` trên cấu trúc rỗng hoặc `push` vào mảng đầy có thể gây lỗi.
-- **Cho rằng mọi deque cần danh sách kép:** Bộ đệm vòng cũng hỗ trợ hai đầu với locality tốt.
-- **Chỉ so sánh số phép toán:** Cấp phát nút, con trỏ, locality và dung lượng dự phòng ảnh hưởng hiệu năng thực tế.
-- **Chuyển hai stack ở mọi dequeue:** Chỉ chuyển khi stack đầu ra rỗng để bảo đảm FIFO và phân tích khấu hao `O(1)`.
-
-## 13. Quy trình phân tích một cài đặt
-
-Khi đánh giá stack, queue hoặc deque trong một thuật toán, hãy thực hiện:
-
-1. Xác định chính xác tập thao tác mà thuật toán gọi.
-2. Đếm số lần gọi mỗi thao tác theo kích thước đầu vào.
-3. Chọn cách cài đặt và ghi rõ giới hạn dung lượng.
-4. Phân tích chi phí worst-case của từng thao tác riêng lẻ.
-5. Nếu có mở rộng hoặc chuyển dữ liệu, tính tổng chi phí trên một chuỗi thao tác để suy ra chi phí khấu hao.
-6. Cộng chi phí từng loại thao tác theo số lần xuất hiện.
-7. Tính bộ nhớ theo số phần tử, dung lượng mảng, nút và metadata.
-8. Kiểm tra bất biến và các trường hợp rỗng, một phần tử, đầy, quấn vòng và mở rộng.
-9. Nêu các giả định của mô hình RAM và những yếu tố triển khai có thể ảnh hưởng hằng số.
-
-Ví dụ, BFS trên đồ thị có `V` đỉnh và `E` cạnh có thể đưa mỗi đỉnh vào queue tối đa một lần nếu đánh dấu khi phát hiện. Nếu mỗi enqueue/dequeue là `O(1)` khấu hao hoặc worst-case, phần thao tác queue là `O(V)`, còn duyệt danh sách kề là `O(V+E)`. Dùng queue mảng dịch phần tử có thể khiến dequeue tốn `O(V)` và thêm tối đa `O(V²)` chi phí dịch chuyển, làm cận tổng thành `O(E+V²)`; với đồ thị thưa, đây có thể là bước lùi so với `O(V+E)`. Dùng queue vòng hoặc danh sách liên kết với head/tail giữ được cận `O(V+E)`.
-
-## 14. Kết luận
-
-Stack, queue và deque quy định thứ tự thêm/lấy phần tử; mảng, bộ đệm vòng và danh sách liên kết là những cách cài đặt có đặc tính chi phí khác nhau. Stack thường cài đặt hiệu quả bằng mảng hoặc danh sách đơn. Queue nên dùng bộ đệm vòng hoặc danh sách đơn có cả `head` và `tail` để thêm cuối và lấy đầu trong `Θ(1)`. Deque cần thao tác hai đầu có thể dùng bộ đệm vòng hoặc danh sách kép.
-
-Khi mảng động tăng dung lượng theo cấp số nhân, một thao tác thêm có thể tốn `Θ(n)` worst-case nhưng có chi phí `O(1)` khấu hao. Queue dùng hai stack cũng có chi phí dequeue `O(n)` worst-case nhưng `O(1)` khấu hao trên chuỗi thao tác. Phân tích đúng cần ghi rõ loại cận đang dùng, đếm số lần gọi từng thao tác và tính cả bộ nhớ, cấp phát, dịch chuyển, con trỏ cùng các bất biến bảo đảm thứ tự phần tử.
+Stack, queue và deque khác nhau ở quy tắc truy cập: stack dùng một đầu theo LIFO, queue thêm cuối lấy đầu theo FIFO, còn deque hỗ trợ cả hai đầu. Mảng động phù hợp với stack và có thể hỗ trợ thao tác hai đầu thông qua ring buffer; danh sách liên kết hỗ trợ cập nhật đầu/cuối bằng con trỏ nhưng tốn thêm bộ nhớ và có locality kém hơn. Queue bằng mảng thường có thể mất \(O(n)\) cho mỗi lần xóa đầu, trong khi ring buffer giữ thao tác này ở \(O(1)\). Với mảng động tăng theo cấp số nhân, thao tác thêm có chi phí khấu hao \(O(1)\), dù một lần mở rộng riêng lẻ vẫn tốn \(O(n)\). Phân tích đúng phải nêu cách cài đặt, các thao tác được hỗ trợ, chi phí worst-case và khấu hao, bộ nhớ phụ và các trường hợp biên.

@@ -635,7 +635,7 @@ JPA/Hibernate schema generation giúp dựng hoặc kiểm tra cấu trúc từ 
 ## Tài liệu tham khảo
 
 - [Spring Boot — SQL Databases and JPA Schema Creation](https://docs.spring.io/spring-boot/reference/data/sql.html)
-- [Spring Boot — Database Initialization and Migration Tools](https://docs.spring.io/spring-boot/4.2-SNAPSHOT/how-to/data-initialization.html)
+- [Spring Boot — Database Initialization and Migration Tools](https://docs.spring.io/spring-boot/3.5/how-to/data-initialization.html)
 - [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/)
 - [Redgate Flyway — Migrations](https://documentation.red-gate.com/flyway/flyway-concepts/migrations)
 - [Redgate Flyway — Versioned Migrations](https://documentation.red-gate.com/flyway/flyway-concepts/migrations/versioned-migrations)

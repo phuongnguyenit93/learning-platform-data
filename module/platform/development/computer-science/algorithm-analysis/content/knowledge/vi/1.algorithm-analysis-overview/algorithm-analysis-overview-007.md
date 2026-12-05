@@ -1,146 +1,371 @@
 # Vì sao cùng một kết quả có thể đạt được với chi phí rất khác nhau
 
-Hai chương trình có thể nhận cùng dữ liệu, trả về cùng một kết quả và đều đúng, nhưng lượng thời gian, bộ nhớ hoặc hoạt động trao đổi dữ liệu mà chúng cần lại khác nhau rất xa. Khi dữ liệu chỉ có vài phần tử, khác biệt ấy thường khó nhận ra. Khi số phần tử tăng lên hàng triệu hoặc hàng tỷ, cách giải quyết ban đầu có thể trở nên quá chậm, chiếm quá nhiều bộ nhớ hoặc không còn đáp ứng được yêu cầu vận hành.
+## Mục tiêu học tập
 
-Đó là lý do cần phân tích thuật toán. Tính đúng đắn cho biết một thuật toán có giải quyết đúng bài toán hay không; phân tích chi phí cho biết nó cần bao nhiêu tài nguyên để làm việc đó và chi phí thay đổi thế nào khi đầu vào lớn dần. Hai câu hỏi này bổ sung cho nhau: một thuật toán nhanh nhưng sai không có giá trị, còn một thuật toán đúng nhưng vượt quá giới hạn tài nguyên cũng có thể không sử dụng được.
+Sau bài học này, bạn có thể:
 
-Trong mô-đun `COMPUTER_SCIENCE_ALGORITHM_ANALYSIS`, người học phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất. Nội dung còn kết hợp cận dưới, độ khó, thuật toán song song, chi phí I/O và đo thực nghiệm để đánh giá giải pháp theo quy mô đầu vào. Bài học mở đầu này giải thích vì sao cần nhìn vào chi phí khi so sánh những thuật toán cùng tạo ra một kết quả.
+- Giải thích sự khác nhau giữa kết quả cần đạt được và cách thuật toán tạo ra kết quả đó.
+- So sánh hai thuật toán cùng giải một bài toán bằng mô hình chi phí phù hợp.
+- Phân tích ảnh hưởng của kích thước, cấu trúc đầu vào, điều kiện ban đầu và số lần truy vấn đến chi phí.
+- Nhận biết các đánh đổi giữa thời gian, bộ nhớ và I/O.
+- Phân biệt chi phí tốt nhất, xấu nhất, trung bình, chi phí khấu hao và chi phí của thuật toán ngẫu nhiên.
+- Lựa chọn cách giải dựa trên yêu cầu đúng đắn, quy mô dữ liệu và giới hạn tài nguyên.
 
-## 1. Kết quả giống nhau không có nghĩa là chi phí giống nhau
+## 1. Kết quả giống nhau không có nghĩa cách thực hiện giống nhau
 
-Thuật toán là một quy trình hữu hạn, xác định cách biến đầu vào thành đầu ra để giải quyết một bài toán. Với cùng một bài toán, có thể tồn tại nhiều thuật toán khác nhau. Chúng có thể khác nhau ở:
+Một bài toán thường được mô tả bằng **đặc tả**: đầu vào được phép là gì, kết quả đầu ra phải thỏa điều kiện nào và những ràng buộc nào cần được giữ. Đặc tả cho biết thế nào là một lời giải đúng. Nó không bắt buộc thuật toán phải thực hiện theo một trình tự duy nhất.
 
-- Số phép so sánh, phép tính hoặc lần truy cập dữ liệu.
-- Lượng bộ nhớ cần dùng trong khi chạy.
-- Số lần đọc và ghi dữ liệu giữa các tầng lưu trữ.
-- Khả năng thực hiện đồng thời và chi phí đồng bộ giữa các tác vụ.
-- Điều kiện đầu vào mà thuật toán yêu cầu, chẳng hạn dữ liệu phải được sắp xếp trước.
+Ví dụ, với một dãy số, yêu cầu tìm giá trị lớn nhất chỉ đòi hỏi trả về phần tử có giá trị lớn nhất trong dãy. Ta có thể duyệt dãy một lần để giữ lại giá trị lớn nhất đã gặp. Ta cũng có thể sắp xếp toàn bộ dãy rồi lấy phần tử cuối. Nếu cả hai cách xử lý đúng cùng một miền đầu vào và trả về cùng kết quả theo đặc tả, chúng đều là lời giải đúng. Tuy nhiên, cách thứ hai thực hiện thêm rất nhiều công việc không cần thiết nếu mục tiêu chỉ là tìm cực đại.
 
-Vì vậy, so sánh thuật toán cần bắt đầu bằng việc xác định chính xác bài toán và điều kiện của nó. Hai lời giải chỉ có thể được xem là tương đương khi chúng phải đáp ứng cùng yêu cầu về đầu ra, trường hợp biên và các ràng buộc. Nếu một lời giải giả định dữ liệu đã được sắp xếp còn lời giải kia chấp nhận dữ liệu bất kỳ, chi phí chuẩn bị dữ liệu cũng phải được tính đến.
+Cần phân biệt ba khái niệm:
 
-Hãy xét bài toán kiểm tra xem một giá trị `x` có xuất hiện trong danh sách `A` hay không. Cả hai thuật toán sau đều có thể trả về `True` hoặc `False`, nhưng chúng khai thác cấu trúc dữ liệu theo những cách khác nhau.
+- **Bài toán** xác định điều cần tính hoặc quyết định.
+- **Thuật toán** mô tả một quy trình hữu hạn để giải bài toán.
+- **Chi phí** đo lượng tài nguyên thuật toán sử dụng khi chạy quy trình đó.
 
-## 2. Ví dụ: tìm kiếm tuyến tính và tìm kiếm nhị phân
+Nhiều thuật toán có thể giải cùng một bài toán. Ngay cả khi dùng cùng một thuật toán, các đầu vào khác nhau cũng có thể dẫn đến số bước thực hiện khác nhau. Vì vậy, để đánh giá một lời giải, ta cần xét cả cách giải và loại đầu vào mà lời giải sẽ xử lý.
 
-### Tìm kiếm tuyến tính
+Phân tích thuật toán nghiên cứu tính đúng đắn và chi phí theo quy mô đầu vào. Nó giúp trả lời các câu hỏi như: thuật toán có luôn trả về kết quả đúng không, thời gian tăng nhanh đến đâu khi dữ liệu lớn lên, cần bao nhiêu bộ nhớ, và có giới hạn nào mà mọi thuật toán cho bài toán đó đều phải chịu?
 
-Tìm kiếm tuyến tính kiểm tra lần lượt từng phần tử cho đến khi tìm thấy `x` hoặc đã đi hết danh sách.
+## 2. Cùng tìm giá trị lớn nhất, hai lượng công việc khác nhau
 
-```python
-def linear_contains(A, x):
-    for value in A:
-        if value == x:
-            return True
-    return False
-```
+Xét bài toán: cho một dãy gồm \(n\) số, hãy trả về giá trị lớn nhất. Giả sử \(n \geq 1\).
 
-Nếu phần tử cần tìm nằm ở đầu danh sách, thuật toán chỉ cần một phép so sánh. Nếu nó nằm ở cuối danh sách hoặc không xuất hiện, thuật toán có thể phải kiểm tra cả `n` phần tử, trong đó `n` là số phần tử của danh sách. Do đó, số phép so sánh tăng tuyến tính theo kích thước đầu vào. Thuật toán dùng thêm một lượng bộ nhớ cố định, không phụ thuộc vào `n`.
+### Cách 1: duyệt một lần
 
-### Tìm kiếm nhị phân
+Ta giữ một biến **maxValue**, ban đầu bằng phần tử đầu tiên. Mỗi phần tử tiếp theo được so sánh với giá trị đang giữ; nếu lớn hơn, ta cập nhật biến.
 
-Nếu danh sách đã được sắp xếp theo thứ tự tăng dần, ta có thể dùng tìm kiếm nhị phân. Thay vì kiểm tra lần lượt, thuật toán so sánh `x` với phần tử ở giữa khoảng đang xét rồi loại bỏ một nửa khoảng không thể chứa kết quả.
+~~~text
+MAX-ONE-PASS(A):
+    maxValue = A[0]
+    for i = 1 to length(A) - 1:
+        if A[i] > maxValue:
+            maxValue = A[i]
+    return maxValue
+~~~
 
-```python
-def binary_contains(A, x):
-    left, right = 0, len(A) - 1
+Thuật toán thực hiện đúng \(n-1\) phép so sánh giữa các phần tử. Mỗi phần tử được xét một lần, nên thời gian là \(\Theta(n)\). Nếu chỉ tính bộ nhớ phụ, thuật toán dùng một số biến cố định, tức \(\Theta(1)\).
 
-    while left <= right:
-        mid = (left + right) // 2
-        if A[mid] == x:
-            return True
-        if A[mid] < x:
-            left = mid + 1
-        else:
-            right = mid - 1
+### Cách 2: sắp xếp rồi lấy phần tử cuối
 
-    return False
-```
+Ta sắp xếp dãy theo thứ tự tăng dần, sau đó trả về phần tử cuối.
 
-Mỗi lần lặp, khoảng tìm kiếm còn lại có kích thước xấp xỉ một nửa trước đó. Sau khoảng `log₂(n)` lần chia đôi, khoảng tìm kiếm chỉ còn tối đa một phần tử. Vì thế, số phép so sánh tăng theo logarit của `n`. Phiên bản lặp ở trên cũng chỉ dùng một lượng bộ nhớ phụ cố định.
+~~~text
+MAX-BY-SORT(A):
+    sort A in ascending order
+    return A[length(A) - 1]
+~~~
 
-| Tiêu chí | Tìm kiếm tuyến tính | Tìm kiếm nhị phân |
-|---|---|---|
-| Điều kiện dữ liệu | Không cần sắp xếp | Phải được sắp xếp theo cùng thứ tự so sánh |
-| Số phép so sánh trong trường hợp xấu nhất | Tối đa `n` | Tỷ lệ với `log₂(n)` |
-| Thời gian tiệm cận | `O(n)` | `O(log n)` |
-| Bộ nhớ phụ của phiên bản lặp | `O(1)` | `O(1)` |
+Với một thuật toán sắp xếp so sánh hiệu quả thông dụng, thời gian thường là \(\Theta(n \log n)\). Thuật toán đã giải một bài toán lớn hơn yêu cầu: nó xác định thứ tự tương đối của mọi cặp phần tử cần thiết cho việc sắp xếp, trong khi bài toán cực đại chỉ cần xác định một phần tử không nhỏ hơn phần tử nào khác.
 
-Với một triệu phần tử, tìm kiếm tuyến tính có thể cần đến một triệu phép so sánh trong trường hợp xấu nhất, trong khi tìm kiếm nhị phân chỉ cần khoảng hai mươi bước chia đôi. Cả hai vẫn giải quyết cùng câu hỏi kiểm tra sự tồn tại của `x`.
+| Tiêu chí | Duyệt một lần | Sắp xếp rồi lấy cuối |
+|---|---:|---:|
+| Kết quả | Giá trị lớn nhất | Giá trị lớn nhất |
+| Thời gian điển hình | \(\Theta(n)\) | \(\Theta(n \log n)\) |
+| Bộ nhớ phụ | \(\Theta(1)\) nếu cập nhật tại chỗ bằng biến | Phụ thuộc thuật toán sắp xếp |
+| Công việc cần thiết | So sánh để tìm cực đại | Sắp thứ tự toàn bộ dãy |
 
-Tuy nhiên, tìm kiếm nhị phân có điều kiện quan trọng: dữ liệu phải được sắp xếp. Nếu danh sách ban đầu chưa được sắp xếp và chỉ cần thực hiện một lần tìm kiếm, chi phí sắp xếp có thể lớn hơn phần tiết kiệm được. Nếu dữ liệu đã có thứ tự, hoặc cần thực hiện nhiều truy vấn trên cùng một danh sách, chi phí chuẩn bị có thể được chia sẻ cho nhiều lần tìm kiếm.
+Với đầu vào lớn, chênh lệch giữa \(n\) và \(n \log n\) ngày càng rõ. Chẳng hạn, khi \(n\) tăng gấp đôi, số bước của cách duyệt một lần tăng xấp xỉ gấp đôi; số bước của cách sắp xếp tăng xấp xỉ hơn gấp đôi một chút, theo hệ số \(\frac{2n\log(2n)}{n\log n}\).
 
-Giả sử cần tìm `q` giá trị trên cùng một danh sách có `n` phần tử. Nếu quét tuyến tính cho mỗi truy vấn, tổng số phép kiểm tra trong trường hợp xấu nhất tỷ lệ với `q × n`. Nếu phải sắp xếp trước rồi tìm kiếm nhị phân, tổng chi phí có dạng `O(n log n + q log n)`. Biểu thức này giúp đặt chi phí chuẩn bị cạnh chi phí truy vấn, thay vì chỉ nhìn vào tốc độ của một thao tác riêng lẻ.
+Trong mô hình so sánh, tìm cực đại cần ít nhất \(n-1\) phép so sánh: mỗi phần tử không phải cực đại phải thua ít nhất một phép so sánh để bị loại khỏi khả năng là cực đại. Do đó, thuật toán duyệt một lần đạt cận dưới tiệm cận tối ưu \(\Theta(n)\) cho mô hình này. Sắp xếp toàn bộ dãy để tìm một giá trị cực đại đã làm nhiều công việc hơn mức cần thiết.
 
-## 3. Kích thước đầu vào và cách đếm chi phí
+Bài học quan trọng là: **hãy xác định chính xác đầu ra cần có trước khi chọn lượng công việc phải thực hiện**. Một thuật toán giải một bài toán tổng quát hơn có thể đúng, nhưng thường phải trả chi phí cao hơn.
 
-Muốn biết chi phí thay đổi ra sao, trước hết cần xác định kích thước đầu vào. Với danh sách, kích thước thường là số phần tử `n`. Với đồ thị, có thể cần xét cả số đỉnh `V` và số cạnh `E`. Với dữ liệu số rất lớn, số bit dùng để biểu diễn giá trị cũng có thể quan trọng.
+## 3. Cấu trúc đầu vào có thể làm thay đổi chi phí
 
-Phân tích thuật toán thường chọn một mô hình chi phí đơn giản, chẳng hạn đếm số phép so sánh hoặc số phép toán cơ bản. Ta quan tâm đến cách số phép toán tăng theo kích thước đầu vào hơn là gắn ngay mỗi phép toán với một số mili giây cụ thể. Cách làm này giúp so sánh thuật toán mà không phụ thuộc hoàn toàn vào một máy tính, ngôn ngữ lập trình hoặc môi trường chạy cụ thể.
+Kích thước \(n\) là một thước đo quan trọng, nhưng không phải lúc nào cũng mô tả hết đầu vào. Hai đầu vào cùng có \(n\) phần tử vẫn có thể làm thuật toán đi qua các nhánh khác nhau hoặc dừng ở những thời điểm khác nhau.
 
-Mô hình vẫn cần phù hợp với bài toán. Nếu dữ liệu nằm trên đĩa hoặc được truyền qua mạng, số lần đọc, ghi hay truyền khối dữ liệu có thể quan trọng hơn số phép cộng. Nếu chương trình xử lý nhiều tác vụ đồng thời, thời gian chờ, đồng bộ và giao tiếp giữa các tác vụ cũng cần được tính đến. Một phép toán được xem là đơn vị cơ bản trong mô hình này không nhất thiết có cùng thời gian thực hiện trong mọi hệ thống.
+### Ví dụ: tìm kiếm tuyến tính
 
-## 4. Trường hợp tốt, trung bình và xấu nhất
+Giả sử ta tìm một giá trị trong mảng bằng cách kiểm tra từ trái sang phải và dừng ngay khi tìm thấy.
 
-Với cùng một thuật toán, số thao tác có thể thay đổi theo cách dữ liệu được sắp xếp hoặc theo vị trí của kết quả. Phân tích thường phân biệt ba góc nhìn:
+- Nếu giá trị nằm ở vị trí đầu tiên, chỉ cần một phép so sánh.
+- Nếu giá trị nằm ở vị trí cuối, cần \(n\) phép so sánh.
+- Nếu giá trị không xuất hiện, cũng cần \(n\) phép so sánh.
 
-- **Trường hợp tốt nhất**: lượng công việc ít nhất mà thuật toán cần thực hiện với đầu vào có kích thước đang xét.
-- **Trường hợp xấu nhất**: lượng công việc lớn nhất mà thuật toán có thể cần thực hiện với đầu vào có kích thước đó.
-- **Trường hợp trung bình**: lượng công việc kỳ vọng theo một phân phối đầu vào đã xác định.
+Với cùng kích thước \(n\), chi phí trên đầu vào cụ thể phụ thuộc vào vị trí xuất hiện hoặc việc giá trị có xuất hiện hay không. Trường hợp tốt nhất là \(\Theta(1)\), trường hợp xấu nhất là \(\Theta(n)\).
 
-Trong tìm kiếm tuyến tính, nếu `x` nằm ở phần tử đầu tiên thì chỉ cần một phép so sánh; nếu `x` nằm cuối danh sách hoặc không có trong danh sách thì có thể cần `n` phép so sánh. Nếu giả sử `x` chắc chắn có trong danh sách và mọi vị trí đều có xác suất như nhau, số phép so sánh trung bình là `(n + 1) / 2`. Thay đổi giả định về phân phối đầu vào có thể làm thay đổi kết quả phân tích trung bình.
+Nếu phần tử chắc chắn xuất hiện và vị trí của nó phân phối đều trên \(n\) vị trí, số phép so sánh trung bình là
 
-Ba góc nhìn này trả lời những câu hỏi khác nhau. Trường hợp xấu nhất hữu ích khi cần giới hạn chi phí tối đa; trường hợp trung bình hữu ích khi có mô hình đáng tin cậy về dữ liệu thường gặp; trường hợp tốt nhất cho biết một giới hạn thuận lợi nhưng hiếm khi đủ để dự đoán hiệu năng thực tế. Khi đọc một kết quả phân tích, cần kiểm tra nó đang mô tả trường hợp nào và dựa trên giả định gì.
+\[
+\frac{1}{n}\sum_{j=1}^{n}j
+=\frac{n+1}{2}
+=\Theta(n).
+\]
 
-## 5. Vì sao dùng ký pháp tiệm cận?
+Kết quả trung bình này phụ thuộc vào giả định phân phối đều và giả định phần tử luôn xuất hiện. Nếu dữ liệu có xác suất không chứa phần tử cần tìm, hoặc các vị trí không đồng xác suất, kỳ vọng sẽ khác.
 
-Khi kích thước đầu vào tăng, điều quan trọng thường là tốc độ tăng của chi phí. Ký pháp tiệm cận mô tả xu hướng này bằng cách tập trung vào các thành phần tăng nhanh nhất và bỏ qua những yếu tố không chi phối hành vi khi `n` đủ lớn.
+### Ví dụ: sắp xếp chèn và số nghịch thế
 
-- `O(f(n))` mô tả một cận trên tiệm cận: từ một kích thước đủ lớn, chi phí không tăng nhanh hơn một hằng số nhân với `f(n)`.
-- `Ω(f(n))` mô tả một cận dưới tiệm cận: từ một kích thước đủ lớn, chi phí ít nhất ở mức một hằng số nhân với `f(n)`.
-- `Θ(f(n))` mô tả cận chặt khi cả cận trên và cận dưới đều cùng bậc tăng trưởng `f(n)`.
+Sắp xếp chèn (insertion sort) xử lý một dãy bằng cách lần lượt chèn từng phần tử vào phần đã được sắp xếp. Chi phí phụ thuộc vào mức độ lộn xộn của đầu vào.
 
-Một số lớp tăng trưởng thường gặp:
+Số nghịch thế của dãy \(A\) là
 
-| Lớp | Ý nghĩa trực quan | Ví dụ điển hình |
-|---|---|---|
-| `O(1)` | Không tăng theo kích thước đầu vào | Truy cập một phần tử mảng theo chỉ số trong mô hình truy cập ngẫu nhiên |
-| `O(log n)` | Tăng chậm khi kích thước tăng theo cấp số nhân | Tìm kiếm nhị phân |
-| `O(n)` | Tăng tỷ lệ với số phần tử | Duyệt một danh sách |
-| `O(n log n)` | Thường gặp ở thuật toán sắp xếp hiệu quả dựa trên so sánh | Merge sort, heapsort |
-| `O(n²)` | Tăng theo bình phương kích thước | Hai vòng lặp lồng nhau cùng duyệt `n` phần tử |
-| `O(2ⁿ)` | Tăng theo hàm mũ; nhanh chóng trở nên rất lớn | Duyệt mọi tập con của `n` phần tử |
+\[
+\operatorname{Inv}(A)
+=\left|\{(i,j)\mid i<j,\ A[i]>A[j]\}\right|.
+\]
 
-Chẳng hạn, khi `n` tăng từ một nghìn lên một triệu, một thuật toán tuyến tính tăng số thao tác theo khoảng một nghìn lần. Một thuật toán bậc hai tăng theo khoảng một triệu lần. Một thuật toán logarit chỉ tăng thêm khoảng mười lần số bước vì `log₂(1.000)` xấp xỉ 10 và `log₂(1.000.000)` xấp xỉ 20.
+Một nghịch thế là một cặp phần tử đang đứng sai thứ tự tương đối. Với cách cài đặt sắp xếp chèn chuẩn, số lần dịch phần tử liên hệ trực tiếp với số nghịch thế; tổng thời gian có dạng
 
-Ký pháp `O` không tự động có nghĩa là “trường hợp xấu nhất”; nó biểu thị một loại cận. Ta có thể nói về cận `O` của thời gian trung bình hoặc cận `O` của thời gian xấu nhất, miễn là nêu rõ đại lượng đang được phân tích. Tương tự, ký pháp tiệm cận không cho biết trực tiếp thời gian chạy tuyệt đối. Hằng số ẩn, chi phí khởi tạo, trình biên dịch, bộ nhớ đệm và đặc điểm phần cứng vẫn có thể ảnh hưởng đáng kể ở kích thước đầu vào thực tế.
+\[
+T(A)=\Theta(n+\operatorname{Inv}(A)).
+\]
 
-## 6. Thời gian không phải tài nguyên duy nhất
+- Dãy đã tăng dần không có nghịch thế, nên thời gian là \(\Theta(n)\).
+- Dãy giảm dần có \(n(n-1)/2\) nghịch thế, nên thời gian là \(\Theta(n^2)\).
+- Dãy gần tăng dần có ít nghịch thế, nên sắp xếp chèn có thể xử lý nhanh hơn nhiều so với cận xấu nhất.
 
-Hai thuật toán có cùng bậc thời gian vẫn có thể khác nhau về bộ nhớ. Merge sort thường cần thêm bộ nhớ tỷ lệ với `n` để trộn các dãy đã sắp xếp. Heapsort có thể sắp xếp tại chỗ với lượng bộ nhớ phụ cố định. Nếu bộ nhớ bị giới hạn, khác biệt này có thể quyết định thuật toán nào phù hợp.
+Điều này giải thích vì sao cùng một thuật toán có thể rất phù hợp với dữ liệu gần được sắp xếp nhưng không phù hợp với dữ liệu đảo thứ tự hoàn toàn.
 
-Ngoài thời gian và bộ nhớ, một số bài toán cần quan tâm đến chi phí I/O, tức số lần đọc và ghi dữ liệu giữa các tầng lưu trữ. Đọc tuần tự một khối lớn thường có đặc điểm chi phí khác với việc truy cập ngẫu nhiên nhiều vị trí trên đĩa. Với thuật toán song song, cần xem xét số công việc tổng cộng, thời gian thực hiện trên nhiều bộ xử lý, chi phí chia việc, giao tiếp và đồng bộ. Tăng số bộ xử lý không bảo đảm thời gian luôn giảm tương ứng.
+## 4. Điều kiện ban đầu và chi phí chuẩn bị dữ liệu
 
-Việc chọn thuật toán vì thế là một quyết định theo ràng buộc. Một giải pháp dùng ít thời gian hơn nhưng cần quá nhiều bộ nhớ có thể không phù hợp với thiết bị giới hạn tài nguyên. Một giải pháp có ít phép tính hơn nhưng tạo ra nhiều lần truy cập dữ liệu ngẫu nhiên có thể chậm trong môi trường lưu trữ cụ thể. Cần xác định tài nguyên nào đang giới hạn hệ thống trước khi kết luận giải pháp nào tốt hơn.
+Một thuật toán nhanh thường dựa vào một điều kiện nào đó của đầu vào. Nếu điều kiện ấy chưa có sẵn, ta có thể phải trả chi phí để tạo ra nó.
 
-## 7. Phân tích lý thuyết và đo thực nghiệm bổ sung cho nhau
+### Tìm kiếm tuyến tính và tìm kiếm nhị phân
 
-Phân tích lý thuyết giúp dự đoán xu hướng khi kích thước đầu vào thay đổi và giải thích vì sao thuật toán có thể mở rộng tốt hoặc kém. Đo thực nghiệm cho biết chương trình thực tế chạy ra sao trong một môi trường cụ thể. Hai cách tiếp cận trả lời hai câu hỏi khác nhau và nên được dùng cùng nhau.
+Tìm kiếm tuyến tính có thể xử lý một mảng chưa sắp xếp và cần tối đa \(\Theta(n)\) phép so sánh cho một truy vấn.
 
-Khi đo, cần dùng các bộ dữ liệu đại diện, thử nhiều kích thước đầu vào, lặp lại phép đo và giữ điều kiện so sánh nhất quán. Cần ghi rõ việc đo có bao gồm đọc dữ liệu, khởi tạo cấu trúc, sắp xếp trước hay ghi kết quả hay không. Một phép đo đơn lẻ trên một đầu vào nhỏ có thể che khuất xu hướng tăng trưởng hoặc bị ảnh hưởng bởi nhiễu của môi trường chạy.
+Tìm kiếm nhị phân (binary search) cần mảng đã được sắp xếp. Mỗi bước so sánh với phần tử ở giữa rồi loại bỏ khoảng một nửa phạm vi còn lại, vì vậy thời gian là \(\Theta(\log n)\).
 
-Nếu kết quả thực nghiệm khác với dự đoán, đó là tín hiệu cần kiểm tra mô hình chi phí và cách triển khai. Có thể thuật toán có hằng số lớn, truy cập bộ nhớ kém, chịu chi phí I/O, hoặc dữ liệu thử nghiệm chưa đại diện. Ngược lại, một phép đo nhanh trên bộ dữ liệu nhỏ không chứng minh thuật toán sẽ tiếp tục nhanh khi dữ liệu lớn hơn.
+Nếu mảng đã được sắp xếp từ trước, tìm kiếm nhị phân có lợi thế rõ ràng. Nhưng nếu dữ liệu ban đầu chưa có thứ tự và ta chỉ tìm một lần, cần tính cả thời gian sắp xếp:
 
-## 8. Cách đánh giá hai lời giải cho cùng một bài toán
+\[
+T_{\text{sort-and-search}}(n)
+=\Theta(n\log n)+\Theta(\log n)
+=\Theta(n\log n).
+\]
 
-Khi so sánh hai thuật toán, có thể lần lượt đặt ra các câu hỏi sau:
+Trong trường hợp chỉ có một truy vấn, duyệt tuyến tính \(\Theta(n)\) thường rẻ hơn việc sắp xếp rồi tìm kiếm.
 
-1. **Chúng có giải cùng một bài toán không?** Kiểm tra đầu ra, trường hợp biên và các điều kiện đầu vào.
-2. **Kích thước đầu vào được đo bằng gì?** Xác định `n`, số đỉnh và cạnh, số truy vấn, hoặc độ dài biểu diễn dữ liệu tùy bài toán.
-3. **Chi phí nào cần quan tâm?** Chọn thời gian, bộ nhớ, I/O, giao tiếp hoặc một tổ hợp các tài nguyên.
-4. **Chi phí thay đổi theo đầu vào ra sao?** Đếm thao tác, phân tích vòng lặp hoặc hệ thức truy hồi, rồi dùng ký pháp tiệm cận khi phù hợp.
-5. **Giả định nào ảnh hưởng đến kết quả?** Làm rõ trường hợp tốt, trung bình hay xấu nhất, phân phối xác suất và chi phí tiền xử lý.
-6. **Kết quả có phù hợp với môi trường sử dụng không?** Đối chiếu phân tích với đo thực nghiệm trên dữ liệu và phần cứng đại diện.
+### Nhiều truy vấn trên cùng một dữ liệu
 
-Các câu hỏi này cũng dẫn tới những chủ đề tiếp theo của phân tích thuật toán. Vòng lặp và hệ thức truy hồi giúp đếm công việc; phân tích khấu hao đánh giá chi phí trung bình trên một chuỗi thao tác; xác suất hỗ trợ phân tích dữ liệu ngẫu nhiên; cận dưới cho biết giới hạn mà mọi thuật toán trong một mô hình phải đối mặt; lý thuyết độ khó phân loại những bài toán có mức độ thách thức khác nhau. Phân tích song song và chi phí I/O mở rộng cách nhìn từ số phép tính sang cách thuật toán sử dụng toàn bộ hệ thống.
+Giả sử có \(q\) truy vấn tìm kiếm trên cùng một mảng chưa sắp xếp. Có hai chiến lược:
 
-Khi gặp hai chương trình cùng trả về một kết quả, hãy hỏi chúng cần bao nhiêu tài nguyên, với loại đầu vào nào và dưới những giả định nào. Câu trả lời cho những câu hỏi đó mới cho phép đánh giá liệu một lời giải có phù hợp khi quy mô dữ liệu và yêu cầu vận hành thay đổi hay không.
+1. Mỗi truy vấn duyệt tuyến tính: tổng chi phí xấu nhất \(O(qn)\).
+2. Sắp xếp một lần, sau đó dùng tìm kiếm nhị phân: tổng chi phí \(O(n\log n+q\log n)\), chưa kể chi phí cập nhật nếu dữ liệu thay đổi.
+
+Khi số truy vấn đủ lớn, chi phí chuẩn bị dữ liệu được chia sẻ cho nhiều truy vấn và chiến lược thứ hai có thể tiết kiệm thời gian tổng thể. Với các hệ số ẩn và giả định mô hình đơn giản, điểm hòa vốn thường ở quy mô số truy vấn cỡ \(\log n\); trong ứng dụng thực tế cần đo hoặc tính thêm chi phí xây dựng cấu trúc, bộ nhớ và cập nhật.
+
+Đây là một ví dụ về **tiền xử lý**: trả chi phí một lần để làm cho các thao tác sau rẻ hơn. Khi đánh giá thuật toán trong hệ thống thực, phải tính tổng vòng đời sử dụng dữ liệu thay vì chỉ so sánh thời gian của một thao tác riêng lẻ.
+
+## 5. Cùng kết quả nhưng thuật toán có thể lặp lại công việc khác nhau
+
+Một ví dụ điển hình là tính số Fibonacci thứ \(n\), với
+
+\[
+F(0)=0,\qquad F(1)=1,\qquad
+F(n)=F(n-1)+F(n-2)\quad (n\geq 2).
+\]
+
+### Đệ quy trực tiếp
+
+~~~text
+FIB-RECURSIVE(n):
+    if n <= 1:
+        return n
+    return FIB-RECURSIVE(n - 1)
+         + FIB-RECURSIVE(n - 2)
+~~~
+
+Cách này thể hiện trực tiếp định nghĩa toán học, nhưng nhiều lời gọi tính lại cùng một giá trị. Chẳng hạn, để tính \(F(5)\), cả nhánh tính \(F(4)\) và nhánh tính \(F(3)\) đều cần tính \(F(3)\) hoặc các giá trị nhỏ hơn đã xuất hiện ở nhánh khác.
+
+Số lời gọi thỏa mãn một hệ thức truy hồi tăng theo hàm mũ, với thời gian \(\Theta(\varphi^n)\) trong đó \(\varphi=(1+\sqrt{5})/2\). Độ sâu ngăn xếp là \(O(n)\).
+
+### Quy hoạch động có ghi nhớ
+
+Ta lưu kết quả của mỗi giá trị đã tính. Khi một giá trị được yêu cầu lần nữa, ta trả về kết quả đã lưu.
+
+~~~text
+FIB-MEMO(n):
+    tạo bảng memo
+    nếu n <= 1:
+        return n
+    nếu memo[n] đã có:
+        return memo[n]
+    memo[n] = FIB-MEMO(n - 1) + FIB-MEMO(n - 2)
+    return memo[n]
+~~~
+
+Mỗi giá trị từ \(0\) đến \(n\) chỉ được tính một lần. Vì vậy, số phép cộng là \(O(n)\), thời gian trong mô hình phép toán số nguyên đơn vị là \(O(n)\), và bộ nhớ cho bảng cùng ngăn xếp là \(O(n)\).
+
+### Cách lặp với bộ nhớ hằng
+
+Ta chỉ cần giữ hai giá trị Fibonacci liền trước:
+
+~~~text
+FIB-ITERATIVE(n):
+    if n <= 1:
+        return n
+    previous = 0
+    current = 1
+    for i = 2 to n:
+        next = previous + current
+        previous = current
+        current = next
+    return current
+~~~
+
+Cách lặp cũng cần \(O(n)\) phép cộng trong mô hình số nguyên đơn vị, nhưng chỉ dùng \(O(1)\) biến phụ. Cả ba cách đều trả về cùng \(F(n)\), song chênh lệch thời gian và bộ nhớ rất lớn.
+
+**Lưu ý về mô hình số học:** phân tích \(O(n)\) phép cộng ở trên giả định mỗi phép cộng số nguyên có chi phí hằng số, như trong mô hình số nguyên máy có độ rộng cố định phù hợp. Số Fibonacci thứ \(n\) có \(\Theta(n)\) bit. Nếu tính chi phí theo bit với số nguyên độ dài tùy ý, mỗi phép cộng có thể tốn \(O(n)\) bit thao tác ở bước cuối; tổng chi phí của cách lặp đơn giản có thể là \(O(n^2)\) bit thao tác. Vì vậy, một kết quả phân tích cần nói rõ đơn vị chi phí.
+
+Ví dụ Fibonacci cho thấy việc tránh tính lặp lại có thể cải thiện thời gian từ hàm mũ xuống tuyến tính. Sau đó, thay bảng ghi nhớ bằng một số biến có thể giảm bộ nhớ phụ từ tuyến tính xuống hằng số mà vẫn giữ thời gian tuyến tính.
+
+## 6. Chi phí là một véc-tơ tài nguyên, không chỉ là thời gian
+
+Khi nói một thuật toán nhanh hơn, ta thường đang so sánh thời gian chạy. Nhưng một giải pháp còn tiêu thụ nhiều loại tài nguyên:
+
+- **Thời gian:** số phép toán hoặc thời gian chạy.
+- **Bộ nhớ:** lượng bộ nhớ phụ cần dùng, có thể đo theo số phần tử, số từ máy hoặc số bit.
+- **I/O:** số lần đọc và ghi, số khối dữ liệu truyền giữa bộ nhớ chính và thiết bị lưu trữ.
+- **Giao tiếp và đồng bộ:** chi phí trao đổi dữ liệu, chờ đợi và phối hợp trong thuật toán song song.
+
+Ta có thể mô tả chi phí của thuật toán \(A\) trên đầu vào \(x\) bằng một bộ đại lượng:
+
+\[
+C_A(x)=\big(T_A(x),S_A(x),IO_A(x)\big),
+\]
+
+trong đó \(T\) là thời gian, \(S\) là bộ nhớ phụ và \(IO\) là chi phí vào/ra theo mô hình đã chọn.
+
+Một thuật toán có thể nhanh hơn nhưng dùng nhiều bộ nhớ hơn. Ví dụ, bảng băm có thể giúp tra cứu nhanh với bộ nhớ bổ sung; một thuật toán sắp xếp tại chỗ có thể tiết kiệm bộ nhớ nhưng có thời gian khác với thuật toán dùng bộ đệm. Không có một lựa chọn tốt nhất cho mọi mục tiêu nếu các tài nguyên bị giới hạn khác nhau.
+
+### Khi dữ liệu lớn hơn bộ nhớ chính
+
+Nếu dữ liệu nằm trên đĩa hoặc thiết bị lưu trữ ngoài, số lần đọc/ghi khối có thể quan trọng hơn số phép toán CPU. Một thuật toán quét tuần tự dữ liệu có thể thực hiện nhiều phép so sánh nhưng tận dụng truy cập tuần tự hiệu quả. Một thuật toán nhảy đến nhiều vị trí rời rạc có thể dùng ít phép so sánh hơn nhưng gây nhiều lần đọc khối đắt đỏ.
+
+Do đó, khi xử lý dữ liệu lớn, nên hỏi:
+
+- Dữ liệu có vừa trong bộ nhớ chính không?
+- Thuật toán đọc dữ liệu tuần tự hay truy cập ngẫu nhiên?
+- Có thể sắp xếp hoặc gom nhóm để giảm số lần I/O không?
+- Chi phí ghi kết quả trung gian có đáng kể không?
+
+Mô hình RAM phù hợp để phân tích nhiều thuật toán trong bộ nhớ, nhưng không luôn mô tả tốt các chương trình bị giới hạn bởi I/O. Chọn đúng mô hình chi phí là bước thiết yếu trước khi kết luận thuật toán nào tốt hơn.
+
+### Khi có thể dùng nhiều bộ xử lý
+
+Thuật toán song song có thể rút ngắn thời gian bằng cách phân chia công việc. Tuy nhiên, thời gian chạy còn phụ thuộc số bộ xử lý, phần công việc có thể song song, độ dài đường găng, giao tiếp và đồng bộ.
+
+Gọi \(W\) là tổng công việc và \(D\) là độ dài đường găng. Trên \(p\) bộ xử lý, thời gian song song \(T_p\) có các cận dưới cơ bản:
+
+\[
+T_p\geq \max\left(\frac{W}{p},D\right).
+\]
+
+Nếu phần lớn công việc không thể song song hóa, tăng số bộ xử lý không làm thời gian giảm tương ứng. Một thuật toán có tổng công việc lớn hơn đôi khi vẫn có thời gian chạy ngắn hơn nhờ khả năng song song tốt hơn, nhưng phải tính đến chi phí tạo tác vụ và trao đổi dữ liệu.
+
+## 7. Loại bảo đảm quyết định ý nghĩa của con số chi phí
+
+Một con số chi phí chỉ có ý nghĩa khi biết nó mô tả trường hợp nào.
+
+Với \(I_n\) là tập đầu vào hợp lệ có kích thước \(n\), ta có thể định nghĩa:
+
+- **Tốt nhất:** \(T_{\mathrm{best}}(n)=\min_{x\in I_n}T_A(x)\).
+- **Xấu nhất:** \(T_{\mathrm{worst}}(n)=\max_{x\in I_n}T_A(x)\).
+- **Trung bình:** \(T_{\mathrm{avg}}(n)=\mathbb{E}_{x\sim D_n}[T_A(x)]\), trong đó \(D_n\) là phân phối đầu vào đã xác định.
+
+Với chi phí không âm và phân phối nằm trên \(I_n\),
+
+\[
+T_{\mathrm{best}}(n)
+\leq T_{\mathrm{avg}}(n)
+\leq T_{\mathrm{worst}}(n).
+\]
+
+Phân tích xấu nhất đưa ra giới hạn cho mọi đầu vào có cùng kích thước. Phân tích trung bình mô tả kỳ vọng dưới một phân phối cụ thể; không được nói “trung bình” mà bỏ qua giả định dữ liệu được chọn như thế nào.
+
+Với thuật toán ngẫu nhiên, ngay cả khi giữ nguyên đầu vào \(x\), các lần chạy có thể khác nhau. Khi đó cần phân biệt kỳ vọng theo ngẫu nhiên của thuật toán trên đầu vào cố định, trường hợp xấu nhất theo đầu vào của thời gian kỳ vọng, và kỳ vọng theo cả phân phối dữ liệu lẫn ngẫu nhiên nội bộ.
+
+Phân tích khấu hao cũng có ý nghĩa riêng. Nó giới hạn chi phí trung bình trên mỗi thao tác trong một chuỗi thao tác, mà không cần giả định các thao tác được chọn ngẫu nhiên. Không nên nhầm bảo đảm khấu hao với kỳ vọng xác suất.
+
+## 8. Ký pháp tiệm cận giúp so sánh khi quy mô tăng
+
+Khi kích thước đầu vào lớn, ta thường quan tâm tốc độ tăng của chi phí hơn là thời gian chính xác trên một máy cụ thể.
+
+- \(O(g(n))\) biểu diễn cận trên tiệm cận.
+- \(\Omega(g(n))\) biểu diễn cận dưới tiệm cận.
+- \(\Theta(g(n))\) biểu diễn cận trên và cận dưới cùng bậc.
+
+Ví dụ, nếu một thuật toán có thời gian \(\Theta(n)\), khi kích thước tăng gấp đôi, thời gian tăng theo tỷ lệ tuyến tính trong mô hình tiệm cận. Với thời gian \(\Theta(n^2)\), kích thước tăng gấp đôi làm chi phí tăng xấp xỉ bốn lần. Với \(\Theta(n\log n)\), mức tăng nằm giữa hai trường hợp này.
+
+Ký pháp tiệm cận bỏ qua hằng số nhân và các số hạng bậc thấp. Do đó, nó không đảm bảo thuật toán có bậc tăng thấp hơn sẽ luôn nhanh hơn ở mọi kích thước nhỏ. Một thuật toán \(1000n\) có thể chậm hơn \(n^2\) khi \(n\) còn nhỏ; khi \(n\) đủ lớn, xu hướng tăng mới quyết định ưu thế.
+
+Khi so sánh hai giải pháp, nên kết hợp:
+
+1. Phân tích tiệm cận để hiểu hành vi khi dữ liệu tăng.
+2. Phân tích hằng số và chi phí khởi tạo để hiểu kích thước thực tế.
+3. Đo thực nghiệm trên dữ liệu đại diện để kiểm tra giả định mô hình.
+4. Đánh giá bộ nhớ, I/O và các giới hạn vận hành khác.
+
+## 9. Cận dưới cho biết có thể cải thiện đến đâu
+
+Nếu một thuật toán đang tốn nhiều thời gian, ta có thể tìm cách giảm số bước. Nhưng một số bài toán có cận dưới vốn dĩ đã cao trong mô hình tính toán đang xét.
+
+Cận dưới của bài toán là giới hạn chi phí mà mọi thuật toán giải bài toán đó đều phải chịu, dưới các giả định của mô hình. Chẳng hạn, tìm cực đại trong mô hình so sánh cần ít nhất \(n-1\) phép so sánh. Thuật toán duyệt một lần dùng \(n-1\) phép so sánh, nên đạt cận dưới này.
+
+Với sắp xếp so sánh, có \(n!\) thứ tự có thể có của \(n\) phần tử phân biệt. Một cây quyết định nhị phân cần đủ lá để phân biệt các thứ tự đó, dẫn đến cận dưới \(\Omega(n\log n)\) phép so sánh. Một thuật toán sắp xếp so sánh có thời gian \(O(n\log n)\) vì thế là tối ưu tiệm cận trong mô hình so sánh.
+
+Cận dưới phụ thuộc vào mô hình. Nếu khóa là số nguyên trong miền đủ nhỏ và thuật toán khai thác cấu trúc miền khóa, có thể có thuật toán sắp xếp không dựa trên so sánh với chi phí khác. Vì vậy, khi nói một bài toán có cận dưới nào, phải nêu mô hình và các giả định liên quan.
+
+## 10. Cách chọn giữa nhiều thuật toán cùng cho kết quả
+
+Khi có nhiều lời giải đúng, hãy đánh giá theo trình tự:
+
+1. **Đặc tả và tính đúng đắn:** các lời giải có xử lý cùng miền đầu vào và đáp ứng đầy đủ yêu cầu không? Có bảo toàn thứ tự, xử lý trùng lặp và trường hợp biên đúng không?
+2. **Kích thước đầu vào:** dữ liệu có bao nhiêu phần tử, bao nhiêu bit, bao nhiêu đỉnh/cạnh, hay có nhiều tham số cần giữ riêng?
+3. **Cấu trúc dữ liệu:** dữ liệu đã được sắp xếp, có nhiều giá trị lặp, gần có thứ tự, thưa hay dày, nằm trong RAM hay trên đĩa?
+4. **Số lần sử dụng:** thao tác chỉ chạy một lần hay được lặp lại trên cùng dữ liệu? Có thể tiền xử lý để giảm chi phí truy vấn không?
+5. **Mô hình tài nguyên:** giới hạn nào quan trọng nhất — thời gian, bộ nhớ, I/O, năng lượng, giao tiếp hay độ trễ?
+6. **Loại bảo đảm:** cần giới hạn xấu nhất cho mọi đầu vào, hiệu năng kỳ vọng theo dữ liệu thực tế, hay bảo đảm xác suất?
+7. **Cận dưới:** có thể cải thiện bậc tăng hay thuật toán đã đạt giới hạn của bài toán trong mô hình đang dùng?
+8. **Đo thực nghiệm:** kiểm tra trên dữ liệu đại diện, đo nhiều lần, ghi rõ môi trường và tránh kết luận từ một mẫu quá nhỏ.
+
+Không nên tối ưu một con số riêng lẻ khi yêu cầu hệ thống còn nhiều ràng buộc. Một giải pháp có thời gian thấp nhất nhưng vượt giới hạn bộ nhớ vẫn không phải lời giải khả dụng. Ngược lại, một thuật toán dùng thêm bộ nhớ để giảm độ trễ có thể là lựa chọn tốt nếu bộ nhớ còn dư và truy vấn diễn ra thường xuyên.
+
+## 11. Các lỗi thường gặp
+
+- **Chỉ nhìn vào kết quả đầu ra.** Cùng kết quả không cho biết thuật toán đã thực hiện bao nhiêu công việc.
+- **So sánh thuật toán mà bỏ qua điều kiện đầu vào.** Tìm kiếm nhị phân chỉ áp dụng trực tiếp khi dữ liệu đã có thứ tự phù hợp.
+- **Bỏ qua chi phí tiền xử lý.** Một chỉ mục giúp truy vấn nhanh nhưng phải được xây dựng và cập nhật.
+- **Chỉ đo thời gian, bỏ qua bộ nhớ và I/O.** Nút thắt tài nguyên có thể nằm ngoài CPU.
+- **Đồng nhất chi phí trung bình với khấu hao.** Kỳ vọng xác suất cần phân phối; khấu hao xét chuỗi thao tác.
+- **Coi ký pháp tiệm cận là thời gian chạy chính xác.** Hằng số, chi phí khởi tạo và phần cứng ảnh hưởng đến kích thước thực tế.
+- **Tối ưu trước khi xác nhận tính đúng đắn.** Một thuật toán nhanh nhưng vi phạm đặc tả không giải quyết được bài toán.
+
+## 12. Tự kiểm tra
+
+### Câu 1
+
+Hai thuật toán đều tìm giá trị lớn nhất trong mảng \(n\) phần tử. Một thuật toán duyệt một lần, thuật toán kia sắp xếp rồi lấy phần tử cuối. Vì sao thuật toán thứ nhất thường hiệu quả hơn?
+
+**Đáp án:** Bài toán chỉ cần xác định phần tử lớn nhất. Duyệt một lần cần \(n-1\) phép so sánh và thời gian \(\Theta(n)\). Sắp xếp xác định thứ tự của toàn bộ dãy, thường cần \(\Theta(n\log n)\) phép so sánh trong mô hình sắp xếp so sánh.
+
+### Câu 2
+
+Tìm kiếm nhị phân có thời gian \(O(\log n)\). Vì sao chưa chắc nó là lựa chọn rẻ nhất khi chỉ có một truy vấn trên mảng chưa sắp xếp?
+
+**Đáp án:** Tìm kiếm nhị phân yêu cầu dữ liệu đã sắp xếp. Nếu phải sắp xếp trước, tổng chi phí là \(O(n\log n)\), trong khi tìm kiếm tuyến tính trên mảng chưa sắp xếp chỉ cần \(O(n)\).
+
+### Câu 3
+
+Vì sao cách đệ quy trực tiếp tính Fibonacci có thể chậm hơn rất nhiều so với cách quy hoạch động dù cùng trả về \(F(n)\)?
+
+**Đáp án:** Đệ quy trực tiếp tính lặp lại nhiều giá trị con. Quy hoạch động lưu kết quả để mỗi giá trị chỉ tính một lần, giảm số phép toán từ hàm mũ xuống tuyến tính trong mô hình phép cộng số nguyên đơn vị.
+
+### Câu 4
+
+Một thuật toán dùng nhiều bộ nhớ hơn nhưng giảm đáng kể thời gian truy vấn. Khi nào lựa chọn này hợp lý?
+
+**Đáp án:** Khi bộ nhớ còn trong giới hạn, truy vấn đủ thường xuyên và tổng lợi ích về độ trễ lớn hơn chi phí xây dựng, lưu trữ và cập nhật cấu trúc bổ sung.
+
+### Câu 5
+
+Một benchmark cho thấy thuật toán A nhanh hơn thuật toán B trên một bộ dữ liệu. Có thể kết luận A luôn tốt hơn B không?
+
+**Đáp án:** Không. Kết quả chỉ phản ánh dữ liệu, kích thước, phân phối, môi trường và phương pháp đo đã dùng. Cần phân tích độ phức tạp, kiểm tra các trường hợp khác và đo trên dữ liệu đại diện cho ứng dụng mục tiêu.
+
+## Kết luận
+
+Cùng một bài toán và cùng một kết quả đầu ra có thể được tạo ra bằng nhiều thuật toán với lượng công việc rất khác nhau. Khác biệt đến từ số bước cần thiết, cấu trúc đầu vào, điều kiện ban đầu, số lần truy vấn và cách thuật toán sử dụng thời gian, bộ nhớ, I/O hoặc khả năng song song. Phân tích thuật toán giúp mô tả những khác biệt đó bằng hàm chi phí, ký pháp tiệm cận, cận dưới và các loại bảo đảm phù hợp. Một lựa chọn tốt phải vừa đúng theo đặc tả, vừa phù hợp với quy mô dữ liệu và giới hạn tài nguyên của môi trường sử dụng.

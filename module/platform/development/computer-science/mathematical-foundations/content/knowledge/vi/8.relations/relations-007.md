@@ -1,481 +1,571 @@
 # Quan hệ tương đương và các lớp tương đương
 
-Nhiều bài toán cần xem những đối tượng khác nhau là cùng một loại theo một tiêu chí. Hai số nguyên có thể khác giá trị nhưng có cùng số dư khi chia cho 3. Hai chuỗi có thể khác nội dung nhưng có cùng độ dài. Tiêu chí “cùng loại” có thể được mô hình hóa bằng quan hệ tương đương.
+Trong toán học và khoa học máy tính, nhiều đối tượng khác nhau có thể được xem là giống nhau theo một tiêu chí nhất định. Hai số nguyên có thể được xem là tương đương nếu chúng có cùng số dư khi chia cho 5. Hai chuỗi có thể được xem là tương đương nếu chúng có cùng độ dài. Hai đỉnh của một đồ thị vô hướng có thể được xem là tương đương nếu tồn tại đường đi nối chúng.
 
-Quan hệ tương đương chia miền thành những nhóm không chồng lấn, gọi là các lớp tương đương. Mọi đối tượng thuộc đúng một lớp; hai lớp có phần tử chung thì thực ra là cùng một lớp.
+Những tiêu chí “giống nhau theo một cách xác định” thường được mô hình hóa bằng **quan hệ tương đương** (equivalence relation). Quan hệ này gom các đối tượng thành những nhóm, trong đó mọi phần tử cùng nhóm tương đương với nhau. Mỗi nhóm như vậy được gọi là **lớp tương đương** (equivalence class).
 
-Bài học thuộc chương **Quan hệ**, phát triển cách chuyển từ điều kiện trên từng cặp sang cấu trúc phân nhóm của toàn miền, đồng thời làm rõ vai trò của khóa nhóm và phần tử đại diện trong khoa học máy tính.
+Quan hệ tương đương giúp ta thay một tập hợp nhiều đối tượng bằng tập hợp các nhóm đối tượng khi những khác biệt bên trong mỗi nhóm không ảnh hưởng đến bài toán. Ý tưởng này xuất hiện trong số học modulo, phân loại dữ liệu, thành phần liên thông của đồ thị, chuẩn hóa biểu diễn và xây dựng các cấu trúc thương.
 
-## 1. Định nghĩa quan hệ tương đương
+Bài học thuộc module COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS, hướng đến việc dùng cấu trúc toán học để mô hình hóa dữ liệu, quan hệ và các vấn đề trong khoa học máy tính.
 
-Cho \(R\subseteq A\times A\). Quan hệ \(R\) là một **quan hệ tương đương trên \(A\)** nếu có đủ ba tính chất:
+## Mục tiêu học tập
 
-### Phản xạ
+Sau bài học, người học có thể:
+
+- Phát biểu định nghĩa quan hệ tương đương trên một tập hợp.
+- Kiểm tra ba tính chất phản xạ, đối xứng và bắc cầu.
+- Phân biệt quan hệ tương đương với những quan hệ chỉ thỏa một hoặc hai trong ba tính chất.
+- Xác định lớp tương đương của một phần tử và giải thích ý nghĩa của nó.
+- Chứng minh hai phần tử tương đương khi và chỉ khi chúng có cùng lớp tương đương.
+- Giải thích vì sao các lớp tương đương tạo thành một phân hoạch của tập ban đầu.
+- Xây dựng tập thương và hiểu cách nó gom các phần tử theo một tiêu chí.
+- Áp dụng quan hệ tương đương vào đồng dư modulo, chuỗi và đồ thị.
+
+## 1. Quan hệ trên một tập hợp
+
+Cho tập hợp A. Một **quan hệ hai ngôi** R trên A là một tập con của tích Descartes \(A\times A\). Nếu cặp có thứ tự \((a,b)\) thuộc R, ta viết \(aRb\), nghĩa là a có quan hệ R với b.
+
+Ví dụ, trên tập số nguyên:
+
+- Quan hệ “nhỏ hơn” có các cặp \((a,b)\) sao cho \(a<b\).
+- Quan hệ “chia hết” có thể được viết \(a\mid b\), nghĩa là tồn tại số nguyên k sao cho \(b=ak\).
+- Quan hệ “có cùng số dư khi chia cho 3” có thể được viết \(a\sim b\) nếu \(3\mid(a-b)\).
+
+Một quan hệ cần được xét trên một tập xác định cụ thể. Cùng một quy tắc có thể có tính chất khác nhau tùy miền. Chẳng hạn, quan hệ chia hết trên số nguyên dương có cách diễn giải khác với khi mở rộng sang toàn bộ số nguyên.
+
+Để nhận diện quan hệ tương đương, ta kiểm tra ba tính chất: phản xạ, đối xứng và bắc cầu.
+
+## 2. Ba tính chất của quan hệ tương đương
+
+Một quan hệ R trên tập A là quan hệ tương đương nếu đồng thời thỏa ba điều kiện sau.
+
+### 2.1. Tính phản xạ
+
+R có tính **phản xạ** (reflexive) nếu mọi phần tử đều có quan hệ với chính nó:
 
 \[
-\forall a\in A,\ aRa.
+\forall a\in A,\quad aRa
 \]
 
-Mỗi đối tượng tương đương với chính nó.
+Ví dụ, quan hệ “có cùng độ dài” trên tập các chuỗi là phản xạ vì mỗi chuỗi có cùng độ dài với chính nó.
 
-### Đối xứng
+Tính phản xạ diễn đạt rằng mỗi đối tượng phải thuộc cùng nhóm với chính nó. Nếu có một phần tử không thỏa quan hệ với chính nó, quan hệ đó không thể là quan hệ tương đương theo định nghĩa đang xét.
+
+### 2.2. Tính đối xứng
+
+R có tính **đối xứng** (symmetric) nếu quan hệ theo chiều này kéo theo quan hệ theo chiều ngược lại:
 
 \[
-\forall a,b\in A,\ aRb\rightarrow bRa.
+\forall a,b\in A,\quad aRb\rightarrow bRa
 \]
 
-Nếu \(a\) tương đương với \(b\), thì \(b\) tương đương với \(a\).
+Ví dụ, nếu a có cùng số dư với b khi chia cho 5 thì b cũng có cùng số dư với a.
 
-### Bắc cầu
+Đối xứng không có nghĩa hai đối tượng bằng nhau. Nó chỉ nói rằng tiêu chí tương đương không ưu tiên hướng từ đối tượng thứ nhất sang đối tượng thứ hai.
+
+### 2.3. Tính bắc cầu
+
+R có tính **bắc cầu** (transitive) nếu quan hệ giữa a và b, cùng quan hệ giữa b và c, kéo theo quan hệ giữa a và c:
 
 \[
-\forall a,b,c\in A,
-\bigl(aRb\land bRc\bigr)\rightarrow aRc.
+\forall a,b,c\in A,\quad
+(aRb\land bRc)\rightarrow aRc
 \]
 
-Nếu \(a\) cùng loại với \(b\), và \(b\) cùng loại với \(c\), thì \(a\) phải cùng loại với \(c\).
+Ví dụ, nếu a có cùng độ dài với b và b có cùng độ dài với c thì a có cùng độ dài với c.
 
-Thường dùng ký hiệu \(a\sim b\) thay cho \(aRb\) khi đã biết quan hệ đang xét là tương đương.
+Tính bắc cầu cho phép kết hợp các quan hệ từng cặp để suy ra quan hệ giữa hai đầu mút. Đây là tính chất quan trọng khi gom nhiều đối tượng thành một nhóm nhất quán.
 
-Cần kiểm tra cả ba tính chất trên đúng miền. Một tên gọi mang ý nghĩa gần gũi như “giống nhau” chưa tự bảo đảm ba điều kiện này.
+### 2.4. Định nghĩa đầy đủ
 
-## 2. Ví dụ nền tảng: Cùng giá trị của một khóa
+Quan hệ R trên A là quan hệ tương đương khi và chỉ khi:
 
-Cho một hàm \(f:A\rightarrow K\), gán cho mỗi đối tượng một khóa đã xác định. Định nghĩa:
+\[
+\begin{aligned}
+&\text{Phản xạ: } &&\forall a\in A,\ aRa\\
+&\text{Đối xứng: } &&\forall a,b\in A,\ aRb\rightarrow bRa\\
+&\text{Bắc cầu: } &&\forall a,b,c\in A,\\
+&&&(aRb\land bRc)\rightarrow aRc
+\end{aligned}
+\]
+
+Ta thường dùng ký hiệu \(\sim\) thay cho R để nhấn mạnh đây là quan hệ tương đương. Khi đó, \(a\sim b\) được đọc là “a tương đương với b”.
+
+## 3. Kiểm tra một quan hệ có phải quan hệ tương đương không
+
+Khi cần kiểm tra một quan hệ, hãy tách ba điều kiện thành ba câu hỏi độc lập:
+
+1. Mọi phần tử có quan hệ với chính nó không?
+2. Nếu a có quan hệ với b thì b có quan hệ với a không?
+3. Nếu a có quan hệ với b và b có quan hệ với c thì a có quan hệ với c không?
+
+Chỉ cần một điều kiện thất bại là quan hệ không phải quan hệ tương đương.
+
+### 3.1. Ví dụ: quan hệ bằng nhau
+
+Trên tập số thực, xét quan hệ \(a\sim b\) khi và chỉ khi \(a=b\).
+
+- Phản xạ: \(a=a\) với mọi a.
+- Đối xứng: nếu \(a=b\) thì \(b=a\).
+- Bắc cầu: nếu \(a=b\) và \(b=c\) thì \(a=c\).
+
+Vì thỏa cả ba điều kiện, quan hệ bằng nhau là quan hệ tương đương. Đây là ví dụ đơn giản nhất: mỗi lớp tương đương chỉ chứa đúng một phần tử.
+
+### 3.2. Ví dụ: quan hệ nhỏ hơn hoặc bằng
+
+Trên tập số nguyên, xét \(aRb\) khi \(a\leq b\).
+
+- Phản xạ: \(a\leq a\), nên quan hệ phản xạ.
+- Bắc cầu: nếu \(a\leq b\) và \(b\leq c\), thì \(a\leq c\), nên quan hệ bắc cầu.
+- Đối xứng: không đúng. Chẳng hạn \(2\leq5\), nhưng \(5\leq2\) sai.
+
+Quan hệ này không phải quan hệ tương đương vì thiếu tính đối xứng. Ví dụ cho thấy chỉ có phản xạ và bắc cầu vẫn chưa đủ.
+
+### 3.3. Ví dụ: có ít nhất một phần tử chung
+
+Trên tập các tập con của \(\{1,2,3\}\), xét A R B nếu \(A\cap B\ne\varnothing\).
+
+Quan hệ này đối xứng vì \(A\cap B=B\cap A\), nhưng không phản xạ với tập rỗng. Nó cũng không bắc cầu nói chung. Chẳng hạn:
+
+\[
+A=\{1\},\quad B=\{1,2\},\quad C=\{2\}
+\]
+
+Ta có A R B và B R C, nhưng A không R C vì \(A\cap C=\varnothing\).
+
+Đây là ví dụ hữu ích để tránh suy luận rằng một quan hệ có vẻ “liên quan” hoặc “gần giống” thì tự động tạo thành các nhóm tương đương.
+
+## 4. Lớp tương đương
+
+Cho quan hệ tương đương \(\sim\) trên tập A. Với mỗi phần tử \(a\in A\), **lớp tương đương của a** là tập tất cả phần tử trong A tương đương với a:
+
+\[
+[a]=\{x\in A\mid x\sim a\}
+\]
+
+Ký hiệu có thể được viết rõ hơn là \([a]_{\sim}\) khi có nhiều quan hệ khác nhau trong cùng bài toán.
+
+Vì quan hệ có tính phản xạ, \(a\sim a\), nên:
+
+\[
+a\in[a]
+\]
+
+Do đó, lớp tương đương của một phần tử luôn không rỗng.
+
+### 4.1. Ví dụ lớp tương đương theo số dư modulo 3
+
+Trên tập số nguyên \(\mathbb Z\), định nghĩa:
+
+\[
+a\sim b\quad\Longleftrightarrow\quad 3\mid(a-b)
+\]
+
+Nghĩa là a và b tương đương nếu hiệu của chúng chia hết cho 3, hay nói cách khác chúng có cùng số dư khi chia cho 3.
+
+Lớp của 0:
+
+\[
+[0]=\{\ldots,-6,-3,0,3,6,9,\ldots\}
+\]
+
+Lớp của 1:
+
+\[
+[1]=\{\ldots,-5,-2,1,4,7,10,\ldots\}
+\]
+
+Lớp của 2:
+
+\[
+[2]=\{\ldots,-4,-1,2,5,8,11,\ldots\}
+\]
+
+Mọi số nguyên thuộc đúng một trong ba lớp này. Chẳng hạn:
+
+\[
+[7]=[1],\qquad [-4]=[2],\qquad [12]=[0]
+\]
+
+Vì 7 và 1 có cùng số dư khi chia cho 3, chúng đại diện cho cùng một lớp tương đương. Trong trường hợp này, lớp tương đương gom vô hạn số nguyên thành ba nhóm theo phần dư.
+
+### 4.2. Ví dụ lớp tương đương theo độ dài chuỗi
+
+Gọi \(\Sigma^*\) là tập tất cả chuỗi hữu hạn trên bảng chữ cái \(\Sigma\). Định nghĩa:
+
+\[
+x\sim y\quad\Longleftrightarrow\quad |x|=|y|
+\]
+
+Trong đó \(|x|\) là độ dài chuỗi x.
+
+Lớp của chuỗi rỗng \(\varepsilon\) gồm duy nhất chuỗi rỗng. Lớp của chuỗi bất kỳ có độ dài 2 gồm tất cả chuỗi dài 2 trên bảng chữ cái đã chọn. Ví dụ, nếu \(\Sigma=\{a,b\}\), lớp độ dài 2 là:
+
+\[
+\{aa,ab,ba,bb\}
+\]
+
+Tiêu chí này bỏ qua nội dung ký tự và chỉ giữ lại thông tin độ dài. Nó phù hợp nếu bài toán chỉ quan tâm số ký tự, nhưng không phù hợp nếu nội dung chuỗi cần được phân biệt.
+
+## 5. Các lớp tương đương có tính chất gì?
+
+Lớp tương đương không phải là một tập con tùy ý. Ba tính chất của quan hệ tương đương bảo đảm các lớp có cấu trúc rất chặt chẽ.
+
+### 5.1. Mọi phần tử thuộc lớp của chính nó
+
+Với mọi \(a\in A\), tính phản xạ cho \(a\sim a\). Theo định nghĩa lớp tương đương:
+
+\[
+a\in[a]
+\]
+
+Vì vậy, hợp của tất cả các lớp tương đương phủ toàn bộ A.
+
+### 5.2. Hai phần tử tương đương có cùng lớp
+
+Nếu \(a\sim b\), thì:
+
+\[
+[a]=[b]
+\]
+
+**Chứng minh.** Lấy một phần tử tùy ý \(x\in[a]\). Theo định nghĩa, \(x\sim a\). Vì \(a\sim b\) và quan hệ có tính bắc cầu, suy ra \(x\sim b\). Do đó \(x\in[b]\), nên \([a]\subseteq[b]\).
+
+Theo tính đối xứng, từ \(a\sim b\) suy ra \(b\sim a\). Lập luận tương tự cho \([b]\subseteq[a]\). Hai tập con bao hàm lẫn nhau nên \([a]=[b]\). \(\square\)
+
+Chiều ngược lại cũng đúng. Nếu \([a]=[b]\), tính phản xạ cho biết \(a\in[a]\). Do hai lớp bằng nhau, \(a\in[b]\). Theo định nghĩa của lớp [b], suy ra \(a\sim b\). Vì vậy:
+
+\[
+a\sim b\quad\Longleftrightarrow\quad[a]=[b]
+\]
+
+### 5.3. Hai lớp tương đương hoặc bằng nhau hoặc rời nhau
+
+Với mọi \(a,b\in A\), ta có:
+
+\[
+[a]=[b]\quad\text{hoặc}\quad[a]\cap[b]=\varnothing
+\]
+
+**Chứng minh.** Giả sử hai lớp có phần tử chung x. Khi đó:
+
+\[
+x\in[a]\quad\text{và}\quad x\in[b]
+\]
+
+Theo định nghĩa:
+
+\[
+x\sim a\quad\text{và}\quad x\sim b
+\]
+
+Từ tính đối xứng, \(a\sim x\). Kết hợp với \(x\sim b\) và tính bắc cầu, ta được \(a\sim b\). Theo tính chất ở mục trước, \([a]=[b]\).
+
+Vậy nếu hai lớp không bằng nhau thì chúng không thể có phần tử chung; chúng phải rời nhau. \(\square\)
+
+Tính chất này giải thích vì sao một đối tượng không thể thuộc hai lớp tương đương khác nhau. Nếu một phần tử xuất hiện trong hai lớp, hai lớp đó thực ra là cùng một tập.
+
+## 6. Phân hoạch và tập thương
+
+### 6.1. Phân hoạch của một tập hợp
+
+Một **phân hoạch** (partition) của tập A là một họ các tập con không rỗng thỏa hai điều kiện:
+
+1. Các tập con đôi một rời nhau.
+2. Hợp của tất cả tập con bằng A.
+
+Các tập con trong phân hoạch được gọi là các khối (blocks) của phân hoạch.
+
+Với quan hệ tương đương trên A, họ tất cả các lớp tương đương:
+
+\[
+A/{\sim}=\{[a]\mid a\in A\}
+\]
+
+tạo thành một phân hoạch của A. Ở đây, ký hiệu \(A/{\sim}\) là **tập thương** (quotient set).
+
+Ta đã có đủ lý do:
+
+- Mỗi lớp không rỗng vì \(a\in[a]\).
+- Mọi phần tử thuộc lớp của chính nó, nên hợp các lớp bằng A.
+- Hai lớp hoặc bằng nhau hoặc rời nhau, nên các lớp phân biệt đôi một rời nhau.
+
+Do đó, các lớp tương đương chia A thành những nhóm không chồng lấn và không bỏ sót phần tử nào.
+
+### 6.2. Tập thương là gì?
+
+Tập thương \(A/{\sim}\) không chứa trực tiếp từng đối tượng riêng lẻ như A. Các phần tử của nó là những lớp tương đương. Mỗi lớp được xem như một đối tượng đại diện cho toàn bộ nhóm.
+
+Ví dụ, quan hệ đồng dư modulo 3 trên \(\mathbb Z\) tạo ra tập thương:
+
+\[
+\mathbb Z/{\sim}=\{[0],[1],[2]\}
+\]
+
+Tập số nguyên là vô hạn, nhưng tập thương chỉ có ba phần tử. Khi làm việc modulo 3, ta quan tâm số dư chứ không cần phân biệt tất cả số nguyên có cùng số dư.
+
+### 6.3. Phần tử đại diện của một lớp
+
+Một phần tử a được gọi là đại diện của lớp [a]. Mọi phần tử trong cùng lớp đều có thể làm đại diện cho lớp đó.
+
+Trong ví dụ modulo 3:
+
+\[
+[1]=[4]=[7]=[-2]
+\]
+
+Các số 1, 4, 7 và -2 khác nhau, nhưng đều đại diện cho cùng một lớp. Việc chọn một đại diện thuận tiện có thể giúp tính toán hoặc lưu trữ đơn giản hơn.
+
+Tuy nhiên, cần phân biệt lớp tương đương với phần tử đại diện. Lớp [1] là một tập vô hạn các số nguyên, còn 1 chỉ là một phần tử thuộc tập đó.
+
+### 6.4. Tương ứng giữa quan hệ tương đương và phân hoạch
+
+Không chỉ quan hệ tương đương tạo ra phân hoạch. Chiều ngược lại cũng đúng: từ một phân hoạch của A, ta có thể định nghĩa quan hệ “nằm trong cùng một khối”.
+
+Giả sử \(\mathcal P\) là một phân hoạch của A. Định nghĩa:
 
 \[
 a\sim b
 \quad\Longleftrightarrow\quad
-f(a)=f(b).
+\text{a và b nằm trong cùng một khối của }\mathcal P
 \]
 
-Đây là quan hệ tương đương:
+Khi đó:
 
-- Phản xạ vì \(f(a)=f(a)\).
-- Đối xứng vì từ \(f(a)=f(b)\) suy ra \(f(b)=f(a)\).
-- Bắc cầu vì \(f(a)=f(b)\) và \(f(b)=f(c)\) suy ra \(f(a)=f(c)\).
+- Phản xạ: mỗi phần tử nằm trong cùng khối với chính nó.
+- Đối xứng: nếu a và b nằm trong cùng khối thì b và a cũng nằm trong cùng khối.
+- Bắc cầu: nếu a, b cùng khối và b, c cùng khối, do các khối trong phân hoạch rời nhau nên hai khối đó phải là một; vì vậy a, c cùng khối.
 
-Ví dụ, lấy \(f(s)\) là độ dài chuỗi \(s\). Hai chuỗi tương đương khi có cùng độ dài.
+Quan hệ được định nghĩa là quan hệ tương đương. Các lớp tương đương chính là các khối của phân hoạch ban đầu.
 
-Với miền:
+Vì vậy, có một tương ứng hai chiều:
 
 \[
-A=\{\texttt{""},\texttt{"a"},\texttt{"b"},
-\texttt{"aa"},\texttt{"ab"},\texttt{"bbb"}\},
+\boxed{\text{Quan hệ tương đương}\ \longleftrightarrow\ \text{Phân hoạch}}
 \]
 
-các nhóm theo khóa độ dài là:
+Mỗi quan hệ tương đương xác định duy nhất một phân hoạch; mỗi phân hoạch xác định duy nhất một quan hệ tương đương theo tiêu chí cùng khối. Đây là cách nhìn quan trọng trong toán rời rạc: mô tả nhóm bằng một quan hệ hoặc mô tả nhóm trực tiếp bằng các khối đều có thể biểu diễn cùng một cấu trúc.
 
-| Khóa độ dài | Các chuỗi trong nhóm |
-|---|---|
-| 0 | `""` |
-| 1 | `"a"`, `"b"` |
-| 2 | `"aa"`, `"ab"` |
-| 3 | `"bbb"` |
+## 7. Chứng minh quan hệ đồng dư modulo là quan hệ tương đương
 
-Tiêu chí tương đương phụ thuộc vào \(f\). Nhóm theo độ dài và nhóm theo nội dung sau một phép chuẩn hóa có thể tạo những nhóm khác nhau. Phải xác định khóa phù hợp với điều bài toán muốn xem là cùng loại.
-
-## 3. Một quan hệ gần giống có thể không tương đương
-
-Trên \(\mathbb R\), định nghĩa:
+Cho số nguyên dương m. Trên tập số nguyên, định nghĩa:
 
 \[
-x\approx y\quad\Longleftrightarrow\quad |x-y|\le1.
-\]
-
-Quan hệ này phản xạ và đối xứng. Nhưng:
-
-\[
-0\approx1,
-\qquad 1\approx2,
-\qquad 0\not\approx2.
-\]
-
-Vì thiếu bắc cầu, nó không phải quan hệ tương đương.
-
-Nếu gom tất cả các đối tượng nối nhau bằng những bước “gần nhau” vào một nhóm, ta đang tạo một quy tắc nhóm khác: có thể có một chuỗi liên hệ qua các đối tượng trung gian. Điều đó không giữ nguyên ý nghĩa “mọi cặp trong nhóm cách nhau không quá 1”.
-
-Một ví dụ khác là quan hệ \(\le\) trên số nguyên. Nó phản xạ và bắc cầu nhưng không đối xứng, nên cũng không phải quan hệ tương đương.
-
-## 4. Định nghĩa lớp tương đương
-
-Cho \(R\) là quan hệ tương đương trên \(A\), và \(a\in A\). **Lớp tương đương của \(a\)** là:
-
-\[
-\boxed{[a]_R=\{x\in A:xRa\}.}
-\]
-
-Nếu quan hệ đã rõ, viết gọn \([a]\).
-
-Do đối xứng, có thể viết tương đương \([a]=\{x\in A:aRx\}\). Tuy nhiên, khi chứng minh vẫn nên giữ một định nghĩa nhất quán để theo dõi hướng suy luận.
-
-Với ví dụ chuỗi cùng độ dài:
-
-\[
-[\texttt{"a"}]=\{\texttt{"a"},\texttt{"b"}\},
-\]
-
-\[
-[\texttt{"aa"}]=\{\texttt{"aa"},\texttt{"ab"}\}.
-\]
-
-Lớp chứa đúng các đối tượng trong miền \(A\) tương đương với đại diện. Nếu miền chỉ có sáu chuỗi đã liệt kê, những chuỗi khác không tự thuộc lớp, dù chúng có cùng độ dài.
-
-### Mỗi lớp không rỗng
-
-Vì \(aRa\), ta có:
-
-\[
-a\in[a].
-\]
-
-Do đó lớp của một phần tử trong miền luôn không rỗng. Chữ \(a\) là một phần tử, còn \([a]\) là một tập gồm các phần tử; không được đồng nhất hai vai trò đó.
-
-## 5. Hai phần tử tương đương khi và chỉ khi có cùng lớp
-
-**Định lý.** Với \(a,b\in A\):
-
-\[
-\boxed{aRb\quad\Longleftrightarrow\quad[a]=[b].}
-\]
-
-### Chiều thuận
-
-Giả sử \(aRb\). Ta chứng minh hai bao hàm.
-
-Nếu \(x\in[a]\), thì \(xRa\). Kết hợp \(aRb\) và tính bắc cầu, suy ra \(xRb\), nên \(x\in[b]\). Vậy \([a]\subseteq[b]\).
-
-Ngược lại, nếu \(x\in[b]\), thì \(xRb\). Từ \(aRb\), tính đối xứng cho \(bRa\). Do đó \(xRa\), nên \(x\in[a]\). Vậy \([b]\subseteq[a]\).
-
-Suy ra hai lớp bằng nhau.
-
-### Chiều ngược
-
-Giả sử \([a]=[b]\). Do phản xạ, \(a\in[a]\). Vì hai lớp bằng nhau, \(a\in[b]\), tức \(aRb\). \(\square\)
-
-Định lý cho thấy nhiều phần tử có thể là đại diện của cùng một lớp. Đổi đại diện trong lớp không làm thay đổi tập phần tử của lớp đó.
-
-## 6. Hai lớp hoặc bằng nhau, hoặc rời nhau
-
-Giả sử \([a]\cap[b]\ne\varnothing\). Chọn \(z\) thuộc giao. Khi đó:
-
-\[
-zRa,
-\qquad zRb.
-\]
-
-Từ \(zRa\), đối xứng cho \(aRz\). Kết hợp \(aRz\) và \(zRb\), bắc cầu cho \(aRb\). Theo định lý trước:
-
-\[
-[a]=[b].
-\]
-
-Vậy:
-
-\[
-\boxed{[a]\cap[b]\ne\varnothing
-\quad\Longleftrightarrow\quad[a]=[b].}
-\]
-
-Chiều từ phải sang trái còn dùng việc lớp không rỗng.
-
-Đặc biệt, hai lớp khác nhau không thể chồng lấn một phần. Chúng phải rời nhau hoàn toàn. Nếu trong một cách phân nhóm ta thấy một đối tượng nằm ở hai nhóm khác nhau có phần tử không giống nhau, các nhóm đó chưa phải những lớp tương đương của cùng một quan hệ tương đương.
-
-## 7. Tập thương
-
-Tập gồm các lớp tương đương được gọi là **tập thương**:
-
-\[
-\boxed{A/R=\{[a]_R:a\in A\}.}
-\]
-
-Mỗi phần tử của \(A/R\) là một tập con của \(A\).
-
-Trong ví dụ chuỗi:
-
-\[
-A/R=
-\bigl\{
-\{\texttt{""}\},
-\{\texttt{"a"},\texttt{"b"}\},
-\{\texttt{"aa"},\texttt{"ab"}\},
-\{\texttt{"bbb"}\}
-\bigr\}.
-\]
-
-Tập thương có bốn phần tử, không phải sáu. Khi cho \(a\) chạy qua mọi chuỗi, một số lớp được mô tả lặp lại, nhưng tập hợp chỉ giữ mỗi lớp một lần.
-
-Với quan hệ sinh bởi khóa \(f\), mỗi lớp ứng với một giá trị khóa thực sự xuất hiện. Một khóa trong \(K\) không được đối tượng nào nhận không tạo một lớp rỗng trong tập thương.
-
-### Đại diện không phải bản thân lớp
-
-Có thể dùng `"a"` để đặt tên cho lớp \([\texttt{"a"}]\), nhưng lớp đó vẫn là \(\{\texttt{"a"},\texttt{"b"}\}\), không phải chỉ chuỗi `"a"`.
-
-Việc chọn một đại diện cụ thể là một quyết định thêm. Quan hệ tương đương tự nó không chỉ định phần tử nào phải được chọn làm đại diện chuẩn.
-
-## 8. Ví dụ số học: Đồng dư modulo m
-
-Cho số nguyên \(m\ge1\). Trên \(\mathbb Z\), định nghĩa:
-
-\[
-a\equiv b\pmod m
+a\sim_m b
 \quad\Longleftrightarrow\quad
-m\mid(a-b).
+m\mid(a-b)
 \]
 
-Nghĩa là \(a,b\) có cùng số dư không âm khi chia cho \(m\).
+Ta sẽ chứng minh \(\sim_m\) là quan hệ tương đương.
 
-### Kiểm tra ba tính chất
-
-- Phản xạ: \(a-a=0=m\cdot0\).
-- Đối xứng: nếu \(a-b=mk\), thì \(b-a=m(-k)\).
-- Bắc cầu: nếu \(a-b=mk\) và \(b-c=mt\), thì \(a-c=m(k+t)\).
-
-Các hệ số đều là số nguyên, nên quan hệ là tương đương.
-
-Lớp của \(r\) có dạng:
+**Phản xạ.** Với mọi số nguyên a:
 
 \[
-[r]=\{r+km:k\in\mathbb Z\}.
+a-a=0=m\cdot0
 \]
 
-Với \(m=3\):
+Do đó \(m\mid(a-a)\), suy ra \(a\sim_m a\).
+
+**Đối xứng.** Giả sử \(a\sim_m b\). Khi đó tồn tại \(k\in\mathbb Z\) sao cho:
 
 \[
-[0]=\{\ldots,-6,-3,0,3,6,\ldots\},
+a-b=mk
 \]
+
+Suy ra:
 
 \[
-[1]=\{\ldots,-5,-2,1,4,7,\ldots\},
+b-a=m(-k)
 \]
+
+Vì \(-k\) vẫn là số nguyên, \(m\mid(b-a)\), nên \(b\sim_m a\).
+
+**Bắc cầu.** Giả sử \(a\sim_m b\) và \(b\sim_m c\). Khi đó tồn tại \(k,l\in\mathbb Z\) sao cho:
 
 \[
-[2]=\{\ldots,-4,-1,2,5,8,\ldots\}.
+a-b=mk,\qquad b-c=ml
 \]
 
-Định lý chia có dư bảo đảm mỗi số nguyên thuộc đúng một trong ba lớp. Vì thế:
+Cộng hai đẳng thức:
 
 \[
-\mathbb Z/R=\{[0],[1],[2]\}.
+a-c=m(k+l)
 \]
 
-Có vô hạn số nguyên nhưng chỉ có ba lớp theo quan hệ này. Chẳng hạn:
+Vì \(k+l\) là số nguyên, \(m\mid(a-c)\), nên \(a\sim_m c\).
+
+Quan hệ thỏa cả ba tính chất, do đó là quan hệ tương đương.
+
+Theo định lý chia Euclid, mỗi số nguyên có đúng một số dư trong \(\{0,1,\ldots,m-1\}\) khi chia cho m. Vì vậy, các lớp tương đương chính là các nhóm số nguyên có cùng số dư và tập thương có đúng m lớp:
 
 \[
-[1]=[4]=[-2].
+\mathbb Z/{\sim_m}
+=\{[0],[1],\ldots,[m-1]\}
 \]
 
-Tổng quát, modulo \(m\) có đúng \(m\) lớp, với các đại diện thường chọn là \(0,1,\ldots,m-1\). Khi \(m=1\), chỉ có một lớp là toàn bộ \(\mathbb Z\).
+Kết quả này là nền tảng của số học modulo, được dùng trong số học máy tính, cấu trúc dữ liệu vòng, đồng hồ, mã hóa và nhiều thuật toán.
 
-## 9. Quan hệ tương đương tạo một phân hoạch
+## 8. Ứng dụng trong khoa học máy tính
 
-Một **phân hoạch** \(\mathcal P\) của \(A\) là một họ các tập thỏa:
+Quan hệ tương đương hữu ích khi hệ thống cần xem nhiều biểu diễn khác nhau là cùng một đối tượng theo một tiêu chí được xác định rõ.
 
-1. Mỗi khối \(C\in\mathcal P\) không rỗng.
-2. Hợp của các khối bằng \(A\).
-3. Hai khối khác nhau rời nhau.
+### 8.1. Thành phần liên thông trong đồ thị vô hướng
 
-Các lớp tương đương tạo một phân hoạch:
+Cho đồ thị vô hướng \(G=(V,E)\). Định nghĩa \(u\sim v\) nếu tồn tại một đường đi nối u với v. Đây là quan hệ tương đương trên tập đỉnh V:
 
-- Mỗi \([a]\) không rỗng vì chứa \(a\).
-- Mỗi \(a\in A\) thuộc \([a]\), nên các lớp phủ hết \(A\).
-- Hai lớp khác nhau rời nhau theo định lý đã chứng minh.
+- Phản xạ: mỗi đỉnh có đường đi độ dài 0 đến chính nó.
+- Đối xứng: nếu có đường đi từ u đến v thì đảo ngược đường đi sẽ có đường từ v đến u vì đồ thị vô hướng.
+- Bắc cầu: nếu có đường từ u đến v và từ v đến w, ghép hai đường đi sẽ tạo đường từ u đến w.
 
-Mỗi đối tượng do đó thuộc đúng một lớp. Một lớp có thể có một phần tử, hữu hạn nhiều phần tử hoặc vô hạn phần tử, tùy miền và quan hệ.
+Các lớp tương đương chính là **thành phần liên thông** của đồ thị. Mỗi đỉnh thuộc đúng một thành phần. Thuật toán DFS, BFS hoặc cấu trúc Disjoint Set Union (Union-Find) có thể được dùng để xác định hoặc quản lý các nhóm này.
 
-### Chiều ngược: Phân hoạch tạo quan hệ tương đương
+Trong đồ thị có hướng, quan hệ “có đường đi từ u đến v” nói chung không đối xứng, nên không phải quan hệ tương đương. Nếu muốn phân nhóm đỉnh trong đồ thị có hướng, cần chọn tiêu chí phù hợp, chẳng hạn quan hệ thuộc cùng một thành phần liên thông mạnh.
 
-Cho một phân hoạch \(\mathcal P\) của \(A\). Định nghĩa:
+### 8.2. Gom chuỗi theo độ dài
+
+Nếu ứng dụng chỉ cần phân loại chuỗi theo độ dài, ta có thể dùng quan hệ:
 
 \[
-a\sim b
-\quad\Longleftrightarrow\quad
-\exists C\in\mathcal P,\ a\in C\land b\in C.
+x\sim y\Longleftrightarrow |x|=|y|
 \]
 
-Quan hệ này:
+Mỗi lớp là tập tất cả chuỗi có cùng độ dài. Khi lưu nhóm hoặc thống kê, có thể dùng độ dài làm khóa đại diện cho lớp.
 
-- Phản xạ vì mỗi \(a\) thuộc một khối.
-- Đối xứng vì “cùng thuộc một khối” không phụ thuộc thứ tự.
-- Bắc cầu vì nếu \(a,b\) cùng thuộc khối \(C\), còn \(b,c\) cùng thuộc khối \(D\), thì \(b\in C\cap D\). Các khối phân hoạch không thể giao nhau khi khác nhau, nên \(C=D\), từ đó \(a,c\) cùng một khối.
+Điều này chỉ hợp lệ khi mọi thao tác sau đó thực sự không cần nội dung ký tự. Nếu hai chuỗi cùng độ dài nhưng mang ý nghĩa khác nhau trong nghiệp vụ, gom chúng thành một lớp có thể làm mất thông tin cần thiết.
 
-Các lớp của quan hệ này chính là các khối của phân hoạch. Vì vậy, mô tả theo cặp tương đương và mô tả theo các khối là hai cách nhìn của cùng một cấu trúc.
+### 8.3. Chuẩn hóa và so sánh dữ liệu
 
-## 10. Đọc cấu trúc lớp trong ma trận và đồ thị
+Một số hệ thống muốn xem các biểu diễn khác nhau là tương đương sau khi chuẩn hóa. Ví dụ, nếu quy tắc nghiệp vụ bỏ qua khoảng trắng ở hai đầu chuỗi, ta có thể so sánh kết quả sau khi loại bỏ khoảng trắng đầu và cuối.
 
-Với quan hệ tương đương trên một miền hữu hạn, các phần tử trong cùng lớp có quan hệ với nhau theo mọi cặp có thứ tự, kể cả cặp tự thân. Giữa hai lớp khác nhau không có cặp nào thuộc quan hệ.
-
-Ví dụ, với:
+Để tạo quan hệ tương đương rõ ràng, hãy xác định một hàm chuẩn hóa \(N\) và định nghĩa:
 
 \[
-A=\{a,b,c,d\},
-\qquad \mathcal P=\{\{a,c\},\{b,d\}\},
+x\sim y\quad\Longleftrightarrow\quad N(x)=N(y)
 \]
 
-ma trận theo thứ tự \(a,b,c,d\) là:
+Quan hệ này luôn phản xạ, đối xứng và bắc cầu nếu N là một hàm xác định trên miền đang xét:
 
-\[
-\begin{pmatrix}
-1&0&1&0\\
-0&1&0&1\\
-1&0&1&0\\
-0&1&0&1
-\end{pmatrix}.
-\]
+- \(N(x)=N(x)\).
+- Nếu \(N(x)=N(y)\) thì \(N(y)=N(x)\).
+- Nếu \(N(x)=N(y)\) và \(N(y)=N(z)\) thì \(N(x)=N(z)\).
 
-Nếu đổi thứ tự thành \(a,c,b,d\), ma trận có hai khối toàn 1 trên đường chéo và các ô ngoài khối bằng 0:
+Các lớp tương đương gồm những đầu vào có cùng dạng chuẩn hóa. Hệ thống có thể lưu hoặc so sánh giá trị chuẩn hóa thay vì mọi biến thể đầu vào.
 
-\[
-\begin{pmatrix}
-1&1&0&0\\
-1&1&0&0\\
-0&0&1&1\\
-0&0&1&1
-\end{pmatrix}.
-\]
+Phải chọn quy tắc chuẩn hóa theo yêu cầu thực tế. Chẳng hạn, việc bỏ dấu tiếng Việt, chuyển chữ thường hoặc loại bỏ ký tự có thể làm hai chuỗi khác nghĩa trở thành cùng một lớp nếu nghiệp vụ không cho phép điều đó.
 
-Trong đồ thị có hướng, mỗi lớp là một nhóm mà mọi đỉnh nối đến mọi đỉnh trong nhóm, có đủ khuyên; không có cạnh giữa các nhóm.
+### 8.4. Union-Find và các lớp tương đương động
 
-Nếu các lớp hữu hạn có kích thước \(n_1,\ldots,n_k\), thì:
+Disjoint Set Union (DSU), còn gọi là Union-Find, quản lý một phân hoạch của tập phần tử:
 
-\[
-|A|=n_1+\cdots+n_k,
-\]
+- MakeSet(x): tạo một tập ban đầu chỉ chứa x.
+- Find(x): tìm đại diện của lớp chứa x.
+- Union(x,y): hợp nhất hai lớp chứa x và y.
 
-và:
+DSU thường được dùng trong thuật toán Kruskal để kiểm tra hai đỉnh đã thuộc cùng thành phần liên thông hay chưa. Nếu hai đỉnh đã cùng lớp, thêm cạnh giữa chúng sẽ tạo chu trình trong rừng đang xây dựng; nếu khác lớp, ta có thể hợp nhất hai thành phần.
 
-\[
-|R|=n_1^2+\cdots+n_k^2,
-\]
+Các thao tác Union thay đổi phân hoạch theo thời gian. Ở mỗi thời điểm, quan hệ “cùng thuộc một tập DSU” là quan hệ tương đương trên các phần tử đang được quản lý.
 
-vì một lớp \(n_i\) phần tử tạo \(n_i^2\) cặp có thứ tự. Trong ví dụ hai lớp kích thước 2, quan hệ có \(4+4=8\) cặp.
+Khi cài đặt, đại diện do Find trả về chỉ là một cách nhận diện lớp. Hai đại diện khác nhau có thể thay đổi sau phép Union; điều quan trọng là quan hệ cùng lớp, không phải giá trị cụ thể của đại diện.
 
-## 11. Dùng đại diện: Điều kiện độc lập với cách chọn
+### 8.5. Tương đương giữa trạng thái
 
-Giả sử muốn định nghĩa một giá trị trên lớp bằng công thức:
+Trong mô hình hệ thống, hai trạng thái có thể được xem là tương đương nếu chúng không thể phân biệt theo một tập quan sát hoặc hành vi đang quan tâm. Chẳng hạn, hai trạng thái có thể có dữ liệu nội bộ khác nhau nhưng cho cùng kết quả đối với mọi truy vấn được phép.
 
-\[
-F([a])=g(a).
-\]
+Nếu tiêu chí “không thể phân biệt” được định nghĩa sao cho phản xạ, đối xứng và bắc cầu, ta có thể tạo các lớp trạng thái tương đương. Mô hình rút gọn chỉ cần giữ một đại diện cho mỗi lớp, giúp giảm số trạng thái cần xem xét.
 
-Vì một lớp có nhiều đại diện, cần chứng minh:
+Trong lý thuyết ôtômát, các trạng thái tương đương theo hành vi đối với mọi chuỗi đầu vào có thể được gộp khi xây dựng ôtômát tối thiểu. Việc gộp chỉ hợp lệ khi quan hệ tương đương được định nghĩa và chứng minh đúng theo ngữ nghĩa chấp nhận của ôtômát.
 
-\[
-aRb\rightarrow g(a)=g(b).
-\]
+## 9. Phân biệt quan hệ tương đương với các quan hệ gần giống
 
-Nếu không, cùng một lớp có thể bị gán hai giá trị khác nhau tùy phần tử được chọn để viết tên lớp. Khi đó \(F\) chưa được định nghĩa tốt.
+Tên gọi và trực giác có thể khiến ta nhầm một quan hệ phân nhóm với quan hệ tương đương. Hãy kiểm tra từng tính chất thay vì dựa vào cách gọi.
 
-### Ví dụ đúng
+| Quan hệ | Phản xạ | Đối xứng | Bắc cầu | Tương đương? |
+|---|---|---|---|---|
+| Bằng nhau | Có | Có | Có | Có |
+| Cùng số dư modulo m | Có | Có | Có | Có |
+| Nhỏ hơn hoặc bằng | Có | Không | Có | Không |
+| Nhỏ hơn | Không | Không | Có | Không |
+| Cùng độ dài chuỗi | Có | Có | Có | Có |
+| Có ít nhất một phần tử chung | Không luôn đúng | Có | Không luôn đúng | Không |
 
-Với quan hệ chuỗi cùng độ dài, gán cho lớp giá trị độ dài là hợp lệ. Mọi đại diện trong lớp có cùng độ dài theo định nghĩa.
+Một số khái niệm khác có hai trong ba tính chất hoặc có các điều kiện gần giống quan hệ tương đương:
 
-### Ví dụ không hợp lệ
+- **Quan hệ thứ tự bộ phận** thường có tính phản xạ, phản đối xứng và bắc cầu.
+- **Quan hệ thứ tự nghiêm ngặt** thường có tính bất phản xạ và bắc cầu.
+- **Quan hệ tương đương** có phản xạ, đối xứng và bắc cầu.
 
-Với quan hệ đồng dư modulo 3, thử đặt \(F([a])\) bằng tính chẵn lẻ của \(a\). Ta có \([0]=[3]\), nhưng 0 chẵn và 3 lẻ. Công thức cho hai giá trị khác nhau trên cùng một lớp, nên không hợp lệ.
+Không nên nhầm tính đối xứng với tính phản đối xứng. Đối xứng nói rằng \(aRb\) kéo theo \(bRa\). Phản đối xứng nói rằng nếu cả \(aRb\) và \(bRa\) đúng thì a phải bằng b. Đây là hai điều kiện khác nhau.
 
-Cũng không thể định nghĩa \(F([a])=a\) như một số nguyên mà không quy định đại diện chuẩn: \([1]=[4]\), nhưng 1 khác 4.
+## 10. Quy trình xây dựng và sử dụng lớp tương đương
 
-Một quy tắc chọn đại diện chuẩn, chẳng hạn số dư trong \(\{0,1,2\}\), là thông tin bổ sung làm cho cách biểu diễn trở nên xác định.
+Khi cần gom các đối tượng theo một tiêu chí, hãy thực hiện:
 
-## 12. Liên hệ với phân nhóm và cấu trúc dữ liệu
+1. **Xác định tập nền A.** Ghi rõ những đối tượng nào được xét.
+2. **Định nghĩa tiêu chí tương đương.** Viết rõ điều kiện \(a\sim b\), tránh chỉ dùng mô tả mơ hồ như “giống nhau”.
+3. **Kiểm tra phản xạ, đối xứng và bắc cầu.** Nếu thiếu một tính chất, tiêu chí chưa tạo ra quan hệ tương đương.
+4. **Tìm lớp của một phần tử.** Dùng định nghĩa \([a]=\{x\in A\mid x\sim a\}\).
+5. **Xác định các lớp khác nhau.** Chứng minh hai lớp bằng nhau hoặc rời nhau.
+6. **Lập tập thương.** Thu thập tất cả các lớp tương đương phân biệt.
+7. **Kiểm tra thông tin bị gom.** Xác định những khác biệt nào được bỏ qua và liệu chúng có ảnh hưởng đến mục tiêu ứng dụng không.
 
-Khi nhóm dữ liệu theo một khóa \(f\), hai đối tượng cùng nhóm đúng khi khóa bằng nhau. Các nhóm không rỗng là các lớp tương đương theo khóa đó.
+Ví dụ, khi gom số nguyên theo số dư modulo m, tập nền là \(\mathbb Z\), tiêu chí là m chia hết hiệu hai số, và tập thương có m lớp. Khi gom chuỗi theo độ dài, tập nền là \(\Sigma^*\), tiêu chí là hai độ dài bằng nhau, và mỗi lớp ứng với một độ dài có thể có.
 
-Nếu đầu vào là các yêu cầu “hai phần tử này phải cùng nhóm”, có thể duy trì một phân hoạch và hợp hai khối khi xuất hiện một yêu cầu mới. Cấu trúc thường gọi là *union–find* hỗ trợ cách quản lý các nhóm như vậy.
+## 11. Những lỗi thường gặp
 
-Về mặt ý nghĩa, khi hợp các nhóm, mọi phần tử trong hai nhóm được xem là cùng lớp. Nếu biết \(a\) phải cùng lớp với \(b\), rồi \(b\) phải cùng lớp với \(c\), tính bắc cầu cũng đặt \(a,c\) cùng lớp.
+**Chỉ kiểm tra hai tính chất.** Quan hệ phải thỏa cả phản xạ, đối xứng và bắc cầu. Thiếu bất kỳ tính chất nào cũng không phải quan hệ tương đương.
 
-Điều này phù hợp khi các cặp đầu vào thật sự là ràng buộc tương đương. Nếu cặp đầu vào chỉ mô tả một quan hệ gần nhau không bắc cầu, việc gom theo chuỗi liên hệ sẽ tạo một quan hệ mới và cần được hiểu theo quy tắc mới đó.
+**Quên miền xác định.** Một quan hệ cần được xét trên tập A cụ thể. Không thể kết luận đầy đủ nếu chưa biết các biến lấy giá trị từ đâu.
 
-Đại diện được một cấu trúc dữ liệu chọn để quản lý khối cũng không tự mang ý nghĩa là phần tử nhỏ nhất hoặc tên chuẩn của cả nhóm. Muốn có tính chất như vậy, cần định nghĩa và duy trì thêm.
+**Nhầm lớp tương đương với phần tử đại diện.** [a] là tập tất cả phần tử tương đương với a; a chỉ là một phần tử trong lớp.
 
-## 13. Các trường hợp biên
+**Cho rằng hai lớp có thể giao nhau một phần.** Với quan hệ tương đương, hai lớp hoặc bằng nhau hoàn toàn hoặc rời nhau. Nếu có phần tử chung, hai lớp phải trùng nhau.
 
-### Quan hệ bằng nhau
+**Liệt kê vài phần tử rồi cho rằng đã xác định cả lớp.** Ví dụ lớp modulo 3 là vô hạn. Cần mô tả bằng điều kiện tổng quát như \(3\mid(x-a)\), không chỉ ghi vài số đầu.
 
-Quan hệ \(aRb\) khi và chỉ khi \(a=b\) là tương đương. Mỗi lớp là một tập một phần tử, nên tập thương có một lớp cho mỗi phần tử ban đầu.
+**Nhầm tập thương với tập nền.** A chứa các đối tượng ban đầu; \(A/{\sim}\) chứa các lớp tương đương. Các phần tử của tập thương là tập con của A.
 
-### Quan hệ toàn phần theo nghĩa chứa mọi cặp
+**Gộp dữ liệu theo tiêu chí không phù hợp.** Hai chuỗi cùng độ dài không nhất thiết có cùng nội dung hoặc ý nghĩa. Một lớp chỉ giữ lại thông tin mà tiêu chí tương đương đã chọn.
 
-Quan hệ \(R=A\times A\) là tương đương. Nếu \(A\ne\varnothing\), mọi phần tử cùng nằm trong một lớp là \(A\), nên:
+**Nhầm đối xứng với phản đối xứng.** Đây là hai tính chất khác nhau và thường xuất hiện trong hai loại quan hệ khác nhau.
 
-\[
-A/R=\{A\}.
-\]
+## 12. Bài tập tự kiểm tra
 
-### Miền rỗng
+### Bài 1: Kiểm tra ba tính chất
 
-Trên \(A=\varnothing\), quan hệ duy nhất là \(R=\varnothing\). Ba tính chất đều đúng vì không có phần tử nào vi phạm. Tập thương là \(\varnothing\), bởi không có phần tử nào để lấy lớp.
+Trên tập số nguyên, định nghĩa \(a\sim b\) khi \(a-b\) là số chẵn. Đây có phải quan hệ tương đương không?
 
-Có thể xem họ rỗng là phân hoạch của tập rỗng: nó không có khối rỗng nào và hợp của họ là rỗng. Không tạo thêm một lớp rỗng vào tập thương, vì các lớp luôn được sinh từ phần tử của miền.
+**Đáp án:** Có. \(a-a=0\) là số chẵn nên phản xạ. Nếu a-b chẵn thì b-a là số đối của một số chẵn, cũng chẵn, nên đối xứng. Nếu a-b và b-c đều chẵn thì \(a-c=(a-b)+(b-c)\) chẵn, nên bắc cầu.
 
-## 14. Những lỗi thường gặp
+### Bài 2: Tìm lớp tương đương
 
-### Chỉ kiểm tra phản xạ và đối xứng
+Với quan hệ đồng dư modulo 4 trên số nguyên, hãy mô tả lớp [2].
 
-Một quan hệ có thể thỏa cả hai nhưng thiếu bắc cầu, như quan hệ cách nhau không quá 1. Khi đó những nhóm “các phần tử liên quan đến một đại diện” có thể chồng lấn mà không bằng nhau.
+**Đáp án:** \([2]=\{x\in\mathbb Z\mid 4\mid(x-2)\}\), tức là tất cả số nguyên có dạng \(4k+2\), với \(k\in\mathbb Z\): ..., -6, -2, 2, 6, 10, ...
 
-### Nhầm phần tử với lớp
+### Bài 3: So sánh hai lớp
 
-\(a\) là một đối tượng của \(A\); \([a]\) là một tập con của \(A\); \(A/R\) là tập các lớp. Cần giữ đúng mức phần tử khi đếm hoặc dùng quan hệ thuộc.
+Với quan hệ đồng dư modulo 5, hãy xác định [1] và [6] bằng nhau hay rời nhau.
 
-### Cho rằng mỗi phần tử tạo một lớp khác nhau
+**Đáp án:** Chúng bằng nhau vì \(6-1=5\) chia hết cho 5, nên \(1\sim_5 6\). Theo tính chất hai phần tử tương đương có cùng lớp tương đương, suy ra \([1]=[6]\).
 
-Nếu \(aRb\), hai tên \([a],[b]\) chỉ cùng một lớp. Tập thương không giữ bản sao cho mỗi cách đặt tên.
+### Bài 4: Tìm lỗi trong một quan hệ
 
-### Quên miền của lớp
+Trên số nguyên, xét quan hệ \(aRb\) khi \(a\leq b\). Vì sao R không tạo ra các lớp tương đương?
 
-Lớp chỉ thu thập phần tử trong miền đã chọn. Cùng tiêu chí độ dài nhưng thay tập chuỗi đầu vào có thể thay các phần tử của lớp.
+**Đáp án:** R phản xạ và bắc cầu nhưng không đối xứng. Chẳng hạn \(2R5\) đúng nhưng \(5R2\) sai. Vì thiếu tính đối xứng, R không phải quan hệ tương đương.
 
-### Coi phần tử đại diện là duy nhất
+### Bài 5: Ứng dụng đồ thị
 
-Quan hệ xác định lớp, không mặc nhiên chỉ định một đại diện chuẩn. Mọi quy tắc chọn đại diện cần được nêu riêng.
+Trong một đồ thị vô hướng, quan hệ “hai đỉnh có đường đi nối chúng” tạo ra cấu trúc gì?
 
-### Định nghĩa trên lớp mà không kiểm tra đại diện
+**Đáp án:** Đây là quan hệ tương đương trên tập đỉnh. Các lớp tương đương chính là các thành phần liên thông.
 
-Nếu công thức thay đổi khi đổi \(a\) sang một \(b\) tương đương, nó chưa cho một giá trị xác định trên tập thương.
+### Bài 6: Từ phân hoạch tạo quan hệ
 
-## 15. Bài tập có lời giải
+Cho phân hoạch \(A=\{1,2,3,4,5,6\}\) với các khối \(\{1,2\}\), \(\{3,4,5\}\) và \(\{6\}\). Hãy mô tả quan hệ tương đương tương ứng.
 
-### Bài 1: Cùng tính chẵn lẻ
+**Đáp án:** \(a\sim b\) khi a và b nằm trong cùng một khối. Các cặp thuộc quan hệ gồm mọi cặp có thứ tự trong từng khối: \(\{1,2\}\times\{1,2\}\), \(\{3,4,5\}\times\{3,4,5\}\) và \(\{6\}\times\{6\}\).
 
-Trên \(\mathbb Z\), định nghĩa \(a\sim b\) nếu \(a,b\) có cùng tính chẵn lẻ. Các lớp là gì?
+## Kết luận
 
-**Lời giải:** Có hai lớp: tập số nguyên chẵn và tập số nguyên lẻ. Đây là quan hệ đồng dư modulo 2, nên phản xạ, đối xứng và bắc cầu. Mỗi số nguyên thuộc đúng một lớp.
-
-### Bài 2: Cùng lớp modulo 3
-
-Các lớp \([-1]\), \([2]\), \([5]\) có khác nhau không khi xét modulo 3?
-
-**Lời giải:** Không. Hiệu giữa mỗi cặp số chia hết cho 3, nên chúng tương đương và có cùng lớp. Các ký hiệu đó là ba tên đại diện cho cùng một phần tử của tập thương.
-
-### Bài 3: Thiếu bắc cầu
-
-Trên \(A=\{1,2,3\}\), quan hệ chứa mọi cặp tự thân cùng \((1,2),(2,1),(2,3),(3,2)\). Nó có phải tương đương không?
-
-**Lời giải:** Không. Nó phản xạ và đối xứng nhưng có \(1R2\), \(2R3\) mà thiếu \(1R3\). Muốn cả ba phần tử cùng một lớp tương đương, còn phải có \((1,3)\) và \((3,1)\).
-
-### Bài 4: Từ phân hoạch sang quan hệ
-
-Cho phân hoạch \(\{\{1,3,5\},\{2,4\}\}\) của \(A=\{1,2,3,4,5\}\). Quan hệ cùng khối có bao nhiêu cặp?
-
-**Lời giải:** Khối ba phần tử tạo \(3^2=9\) cặp, khối hai phần tử tạo \(2^2=4\) cặp. Tổng cộng 13 cặp. Tập thương có hai phần tử là hai khối.
-
-### Bài 5: Hai lớp có giao
-
-Biết \([a]\cap[b]\) chứa một phần tử \(z\). Có thể hai lớp chỉ giao nhau ở riêng \(z\) và còn có những phần riêng khác không?
-
-**Lời giải:** Không đối với lớp của một quan hệ tương đương. Từ \(zRa,zRb\), suy ra \(aRb\), nên \([a]=[b]\). Hai lớp hoặc hoàn toàn bằng nhau, hoặc rời nhau.
-
-### Bài 6: Công thức trên tập thương
-
-Với quan hệ chuỗi cùng độ dài, có thể gán cho mỗi lớp ký tự đầu của một đại diện tùy ý không?
-
-**Lời giải:** Không nói chung. Lớp chứa `"a"` và `"b"` có các đại diện với ký tự đầu khác nhau. Ngoài ra, lớp chuỗi rỗng không có ký tự đầu. Cần một quy tắc có miền xác định phù hợp và không thay đổi khi đổi đại diện.
-
-## 16. Cách sử dụng quan hệ tương đương trong mô hình
-
-Trước hết, xác định điều gì làm hai đối tượng được xem là cùng loại và chứng minh đủ phản xạ, đối xứng, bắc cầu. Sau đó lập lớp, nhận ra các tên lớp trùng nhau và mô tả tập thương như một tập các nhóm rời nhau phủ hết miền.
-
-Nếu chọn đại diện hoặc tính một giá trị từ đại diện, hãy kiểm tra kết quả có độc lập với cách chọn hay không. Những bước này giữ cho việc phân nhóm dựa trên một cấu trúc toán học nhất quán và làm rõ thông tin nào được giữ lại khi chuyển từ đối tượng riêng lẻ sang lớp tương đương.
+Quan hệ tương đương là quan hệ phản xạ, đối xứng và bắc cầu. Nó chia tập nền thành các lớp tương đương không rỗng, phủ toàn bộ tập và đôi một rời nhau nếu xem các lớp phân biệt. Tập hợp các lớp tạo thành tập thương, trong đó mỗi lớp đại diện cho một nhóm đối tượng có cùng đặc tính theo tiêu chí đã chọn. Tư duy này cho phép mô hình hóa số học modulo, thành phần liên thông, nhóm chuỗi và các trạng thái có thể gộp trong khoa học máy tính. Khi sử dụng, cần xác định rõ miền và tiêu chí tương đương để bảo đảm việc gom nhóm giữ đúng thông tin mà bài toán cần.

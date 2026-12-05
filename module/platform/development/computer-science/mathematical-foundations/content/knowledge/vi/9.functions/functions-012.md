@@ -1,501 +1,405 @@
 # Phân biệt một hàm toán học với chương trình tính hàm đó
 
-Hàm toán học mô tả đầu vào nào tương ứng với đầu ra nào. Chương trình mô tả một quá trình thực hiện: đọc biểu diễn đầu vào, chạy các lệnh, dùng tài nguyên và có thể tạo kết quả hoặc không kết thúc.
+Trong toán học, hàm số mô tả một ánh xạ xác định đầu ra duy nhất cho mỗi đầu vào thuộc miền xác định. Trong lập trình, ta viết chương trình để nhận dữ liệu, thực hiện các bước tính toán và tạo kết quả. Hai khái niệm có liên quan chặt chẽ, nhưng không đồng nhất: hàm toán học là đặc tả về quan hệ đầu vào–đầu ra, còn chương trình là một quy trình thực thi trên máy tính.
 
-Hai chương trình khác nhau có thể tính cùng một hàm. Một chương trình có tên là “hàm” trong ngôn ngữ lập trình cũng có thể đọc trạng thái ngoài, thay đổi dữ liệu hoặc chạy mãi, nên chưa chắc trực tiếp là một hàm toán học toàn phần trên các tham số được viết ra.
+Phân biệt hai khái niệm giúp ta đặc tả yêu cầu chính xác, kiểm tra chương trình có tính đúng đắn hay không, nhận diện trường hợp tràn số hoặc sai số làm tròn, và phân tích chi phí tính toán. Một chương trình chỉ được xem là cài đặt đúng một hàm toán học khi nó thực hiện đúng ánh xạ đã đặc tả trên miền đầu vào được quy định, với cách biểu diễn và điều kiện thực thi phù hợp.
 
-Phân biệt hai mức này giúp viết đặc tả chính xác, chứng minh tính đúng đắn và phân tích chi phí mà không nhầm giá trị kết quả với thời gian tính kết quả.
+## 1. Hàm toán học là gì?
 
-## 1. Hàm toán học là một quy tắc tương ứng
+Một hàm toán học \(f:A\rightarrow B\) là ánh xạ gán cho mỗi phần tử \(x\in A\) đúng một phần tử \(f(x)\in B\). Ba thành phần cần xác định là:
 
-Một hàm toàn phần:
-
-$$
-f:A\to B
-$$
-
-gán cho mỗi $x\in A$ đúng một giá trị $f(x)\in B$.
-
-Có thể mô tả hàm bằng đồ thị:
-
-$$
-F=\{(x,f(x))\mid x\in A\}\subseteq A\times B,
-$$
-
-với điều kiện:
-
-$$
-\forall x\in A\;\exists!y\in B:\quad(x,y)\in F.
-$$
-
-Định nghĩa này nói về sự tương ứng, chưa quy định:
-
-- Dùng công thức, bảng tra hay vòng lặp nào.
-- Cần bao nhiêu bước để tìm đầu ra.
-- Dùng bao nhiêu bộ nhớ.
-- Có chương trình tổng quát nào tính được mọi giá trị hay không.
+- **Miền xác định** \(A\): tập các đầu vào hợp lệ.
+- **Đối miền** \(B\): tập chứa các đầu ra được phép.
+- **Quy tắc ánh xạ** \(f\): quy định đầu ra tương ứng với từng đầu vào.
 
 Ví dụ:
 
-$$
-f:\mathbb N\to\mathbb N,
-\qquad
-f(n)=\frac{n(n+1)}2,
-$$
+\[
+f:\mathbb Z\rightarrow\mathbb Z,\qquad f(x)=x^2.
+\]
 
-với $\mathbb N=\{0,1,2,\ldots\}$, xác định rõ một giá trị cho mỗi $n$. Nó chưa chọn một cài đặt duy nhất.
+Với mỗi số nguyên \(x\), hàm trả về đúng một số nguyên \(x^2\). Ta có \(f(3)=9\), \(f(-3)=9\), \(f(0)=0\).
 
-## 2. Chương trình là một quá trình thực hiện
+Hàm toán học được xác định bởi ánh xạ đầu vào–đầu ra. Ta không cần biết phép tính được thực hiện bằng bao nhiêu phép cộng, dùng vòng lặp hay dùng bảng tra cứu. Nếu hai cách tính cho cùng đầu ra trên mọi đầu vào thuộc miền, chúng biểu diễn cùng một hàm toán học.
 
-Một chương trình bao gồm những thao tác như:
+### 1.1. Hàm toàn phần và hàm bộ phận
 
-- Gán giá trị cho biến.
-- Rẽ nhánh theo điều kiện.
-- Lặp hoặc gọi đệ quy.
-- Đọc và ghi dữ liệu.
-- Trả kết quả hoặc phát sinh một hành vi khác đã được mô hình hóa.
+Một hàm \(f:A\rightarrow B\) theo định nghĩa thông thường phải có giá trị cho mọi phần tử \(x\in A\). Khi đó, \(f\) là hàm **toàn phần** trên \(A\).
 
-Để nói chương trình $C$ tính hàm $f$, cần nối hành vi của $C$ với sự tương ứng của $f$.
+Ví dụ, phép cộng:
 
-Trong mô hình đơn giản với biểu diễn đầu vào và đầu ra chính xác, yêu cầu là:
+\[
+add:\mathbb Z\times\mathbb Z\rightarrow\mathbb Z,\qquad
+add(a,b)=a+b
+\]
 
-$$
-\forall x\in A:\quad
-C\text{ kết thúc trên }x
-\text{ và trả }f(x).
-$$
+là hàm toàn phần vì tổng của hai số nguyên luôn là số nguyên.
 
-Đó là yêu cầu đúng toàn phần trên miền $A$.
+Một quy tắc có thể không xác định trên một số đầu vào. Chẳng hạn phép chia:
 
-Nếu chỉ biết “khi $C$ kết thúc thì nó trả $f(x)$”, ta mới có bảo đảm đúng bộ phận. Có thể còn đầu vào mà chương trình chạy mãi.
+\[
+q(a,b)=\frac ab
+\]
 
-### Tên gọi trong ngôn ngữ lập trình
+không xác định khi \(b=0\). Nếu miền dự kiến là \(\mathbb Z\times\mathbb Z\), đây không phải hàm toàn phần trên miền đó. Có thể mô hình hóa nó như một hàm bộ phận (partial function), hoặc giới hạn miền thành:
 
-Một khai báo được gọi là `function` hoặc `method` là một cấu trúc cú pháp của ngôn ngữ. Tên gọi đó không tự bảo đảm nó thuần túy, kết thúc trên mọi đầu vào hoặc khớp với một đặc tả toán học đã chọn.
+\[
+q:(\mathbb Z\times(\mathbb Z\setminus\{0\}))\rightarrow\mathbb Q.
+\]
 
-Muốn đưa nó vào mô hình hàm, phải xác định đầy đủ đầu vào, đầu ra và hành vi được quan sát.
+Việc nêu miền xác định giúp phân biệt một trường hợp đầu vào không hợp lệ với một lỗi trong chương trình.
 
-## 3. Hai chương trình có thể tính cùng một hàm
+### 1.2. Một đầu vào phải có đúng một đầu ra
 
-Xét hàm:
+Một quan hệ bất kỳ có thể gán một đầu vào với nhiều đầu ra hoặc không có đầu ra. Hàm toán học không cho phép điều đó trên miền xác định: mỗi đầu vào phải có đúng một kết quả.
 
-$$
-f(n)=\frac{n(n+1)}2
-$$
+Ví dụ, quy tắc “với \(x\), chọn một số \(y\) sao cho \(y^2=x\)” không xác định duy nhất \(y\) khi \(x>0\), vì có hai nghiệm \(\sqrt{x}\) và \(-\sqrt{x}\). Để có một hàm, ta phải bổ sung quy ước, chẳng hạn chọn căn bậc hai không âm:
 
-trên số tự nhiên.
+\[
+sqrt:[0,\infty)\rightarrow[0,\infty),\qquad
+sqrt(x)=\text{căn bậc hai không âm của }x.
+\]
 
-### 3.1. Chương trình cộng dần
+Chương trình cũng cần có quy tắc xử lý rõ ràng để mỗi lần thực thi với cùng đầu vào hợp lệ cho kết quả phù hợp với đặc tả.
 
-Dùng phép toán số nguyên chính xác:
+## 2. Chương trình là một quy trình thực thi
 
-```text
-triangularByLoop(n):
-    require n is a nonnegative integer
+Chương trình là một mô tả hữu hạn các lệnh mà máy tính thực hiện. Khi chạy, chương trình có thể:
 
-    total = 0
-    i = 0
+- Đọc và kiểm tra đầu vào.
+- Lưu dữ liệu vào biến hoặc cấu trúc dữ liệu.
+- Thực hiện phép toán, rẽ nhánh và lặp.
+- Gọi hàm hoặc tương tác với hệ thống khác.
+- Ghi kết quả, thay đổi trạng thái hoặc phát sinh lỗi.
 
-    while i < n:
-        i = i + 1
-        total = total + i
+Ví dụ, một chương trình tính bình phương số nguyên có thể được viết:
 
-    return total
-```
+~~~java
+static long square(long x) {
+    return x * x;
+}
+~~~
 
-### 3.2. Chương trình dùng công thức
+Đoạn mã mô tả cách thực hiện phép nhân trên kiểu long. Trong khi đó, hàm toán học \(f(x)=x^2\) trên \(\mathbb Z\) dùng số nguyên toán học không bị giới hạn bởi số bit. Hai mô tả chỉ trùng nhau trên những đầu vào mà phép nhân trong kiểu long biểu diễn đúng kết quả toán học.
 
-```text
-triangularByFormula(n):
-    require n is a nonnegative integer
-    return n * (n + 1) / 2
-```
+Chương trình có thể được xem là một cách cài đặt hàm nếu đáp ứng các điều kiện phù hợp về đầu vào, đầu ra, kết thúc và tính đúng. Nhưng không phải chương trình nào cũng chỉ là phép tính một hàm thuần: chương trình có thể thay đổi trạng thái, ghi tệp, gửi yêu cầu mạng hoặc phụ thuộc vào dữ liệu bên ngoài.
 
-Tích $n(n+1)$ luôn chẵn vì có một trong hai số nguyên liên tiếp là chẵn, nên phép chia 2 cho kết quả nguyên.
+## 3. Đặc tả toán học và cài đặt
 
-Hai chương trình khác về cách thực hiện. Nếu được chứng minh đúng trên cùng miền và cùng mô hình phép toán, chúng có cùng sự tương ứng đầu vào–đầu ra, tức tính cùng một hàm.
-
-Điều đó không nói chúng có cùng thời gian chạy, bộ nhớ hoặc các hành vi quan sát khác ngoài giá trị trả về.
-
-## 4. Chứng minh chương trình cộng dần tính đúng hàm
-
-Một vài kết quả tại $n=0,1,2$ chưa đủ. Ta cần lập luận cho một đầu vào $n\in\mathbb N$ tùy ý.
-
-Chọn bất biến tại đầu vòng lặp:
-
-$$
-0\le i\le n,
-\qquad
- total=\frac{i(i+1)}2.
-$$
-
-### 4.1. Khởi tạo
-
-Ban đầu $i=0$, `total = 0`, nên:
-
-$$
-total=0=\frac{0\cdot1}{2}.
-$$
-
-Bất biến đúng.
-
-### 4.2. Duy trì
-
-Giả sử trước lượt tiếp theo $i=k<n$ và:
-
-$$
-total=\frac{k(k+1)}2.
-$$
-
-Sau hai lệnh:
-
-$$
-i'=k+1,
-$$
-
-$$
-\begin{aligned}
-total'
-&=\frac{k(k+1)}2+(k+1)\\
-&=\frac{(k+1)(k+2)}2.
-\end{aligned}
-$$
-
-Vì $k<n$, ta có $i'=k+1\le n$. Bất biến được duy trì.
-
-### 4.3. Kết thúc và hậu điều kiện
-
-Đại lượng $n-i$ là số nguyên không âm và giảm đúng 1 mỗi lượt. Do đó vòng lặp kết thúc.
-
-Khi thoát, bất biến cùng điều kiện $i\not<n$ cho $i=n$. Vậy:
-
-$$
-total=\frac{n(n+1)}2=f(n).
-$$
-
-Chứng minh đã nối các lệnh của chương trình với định nghĩa hàm: chương trình kết thúc và tạo đúng giá trị cho mọi đầu vào hợp lệ.
-
-## 5. Giá trị của hàm khác với chi phí tính hàm
-
-Hàm:
-
-$$
-f(n)=\frac{n(n+1)}2
-$$
-
-có giá trị tăng theo bậc hai của $n$. Nhưng điều đó không có nghĩa mọi chương trình tính $f$ đều mất thời gian bậc hai.
-
-- Chương trình cộng dần thực hiện $n$ lượt lặp.
-- Chương trình công thức dùng một số lượng cố định phép toán số học.
-
-Nếu dùng mô hình coi mỗi phép toán số học là một đơn vị chi phí, chương trình thứ nhất có thời gian $\Theta(n)$ còn chương trình thứ hai dùng $O(1)$ phép toán.
-
-Với số nguyên có độ dài tùy ý, một phép nhân không có chi phí độc lập với số bit của toán hạng. Khi đó phải xét kích thước biểu diễn và chi phí số học; không thể tự coi công thức là thời gian hằng số trong mọi mô hình.
-
-Cần tách ba đối tượng:
-
-| Đối tượng | Ý nghĩa |
-|---|---|
-| $f(n)$ | Giá trị toán học cần trả |
-| $T_C(n)$ | Chi phí của chương trình $C$ theo thước đo đã chọn |
-| Kích thước mã hóa của $n$ | Số ký hiệu hoặc bit dùng để biểu diễn đầu vào |
-
-Cùng một hàm kết quả có thể có nhiều thuật toán với chi phí khác nhau. Phân tích tăng trưởng của đầu ra và phân tích thời gian thực thi là hai công việc riêng.
-
-## 6. Biểu diễn dữ liệu là cầu nối giữa hàm và chương trình
-
-Máy tính nhận các biểu diễn như chuỗi, dãy byte hoặc giá trị kiểu máy. Đặc tả toán học có thể nói về số nguyên, cây hoặc đồ thị trừu tượng.
+Khi nói chương trình \(P\) tính hàm \(f:A\rightarrow B\), ta cần liên hệ biểu diễn dữ liệu của máy với các đối tượng toán học.
 
 Giả sử:
 
-- $E_A$ là tập biểu diễn đầu vào hợp lệ.
-- $decode_A:E_A\to A$ giải thích mỗi biểu diễn thành đối tượng toán học.
-- $E_B$ là tập biểu diễn đầu ra hợp lệ.
-- $decode_B:E_B\to B$ giải thích kết quả.
+- \(encode_A\) chuyển đầu vào toán học \(x\in A\) thành biểu diễn máy.
+- \(P\) chạy trên biểu diễn đó và tạo ra kết quả máy \(r\).
+- \(decode_B\) diễn giải kết quả máy thành một giá trị thuộc \(B\).
 
-Để chương trình $C$ tính hàm $f$ trên các đối tượng được biểu diễn, cần:
+Điều kiện đúng về đầu ra có thể viết:
 
-$$
-\forall s\in E_A:\quad
-C(s)\text{ kết thúc, }C(s)\in E_B,
-$$
+\[
+decode_B(P(encode_A(x)))=f(x)
+\]
 
-và:
+với mọi đầu vào hợp lệ \(x\in A\), đồng thời chương trình phải kết thúc thành công theo hợp đồng đã đặt ra.
 
-$$
-decode_B(C(s))=f(decode_A(s)).
-$$
+Trong thực tế, không phải lúc nào cũng cần định nghĩa riêng hai hàm encode/decode. Tuy nhiên, cách nhìn này giúp nhận ra rằng dữ liệu trong máy là biểu diễn của đối tượng toán học, và phép tính trên biểu diễn phải tương ứng với phép tính được đặc tả.
 
-Nếu muốn bao phủ toàn miền $A$, cũng phải có biểu diễn hợp lệ cho mọi đối tượng của $A$ đang được yêu cầu.
+### 3.1. Bảng so sánh
 
-### 6.1. Nhiều biểu diễn có thể cùng một giá trị
+| Khía cạnh | Hàm toán học | Chương trình tính hàm |
+|---|---|---|
+| Bản chất | Ánh xạ giữa các tập hợp | Quy trình gồm các lệnh thực thi |
+| Đầu vào | Phần tử của miền xác định | Giá trị được mã hóa bằng kiểu dữ liệu |
+| Đầu ra | Một phần tử của đối miền | Giá trị trả về, kết quả hoặc trạng thái lỗi |
+| Thời gian | Không phải thành phần của định nghĩa | Có thời gian chạy và tài nguyên tiêu thụ |
+| Kết thúc | Hàm toàn phần đã có giá trị cho mọi đầu vào miền | Chương trình có thể không kết thúc |
+| Độ chính xác | Theo quy tắc toán học | Phụ thuộc kiểu dữ liệu và cách cài đặt |
+| Tác dụng phụ | Không được mô tả bởi ánh xạ đơn thuần | Có thể thay đổi trạng thái hoặc môi trường |
+| Cách kiểm chứng | Chứng minh tính chất của ánh xạ | Chứng minh chương trình phù hợp đặc tả và kiểm thử triển khai |
 
-Chuỗi `"7"` và `"007"` có thể cùng biểu diễn số nguyên 7. Một chương trình tính hàm trên giá trị số phải được đặc tả rõ về các biểu diễn được chấp nhận và ý nghĩa của chúng.
+## 4. Ví dụ: cùng một hàm toán học, nhiều chương trình
 
-Nếu đầu ra được chuẩn hóa thành `"7"`, giá trị số có thể đúng dù chuỗi không giữ nguyên định dạng đầu vào.
+Xét hàm:
 
-### 6.2. Kiểu dữ liệu không tự là toàn bộ miền toán học
+\[
+f:\mathbb N\rightarrow\mathbb N,\qquad f(n)=1+2+\cdots+n
+\]
 
-Kiểu `int` của Java có miền hữu hạn. Nó không chứa mọi số nguyên toán học.
+với quy ước \(\mathbb N=\{0,1,2,\ldots\}\). Ta có công thức:
 
-Một chương trình nhận `int` chỉ có thể trực tiếp nhận các giá trị của miền kiểu đó. Muốn nói nó tính một hàm trên toàn $\mathbb N$, phải có cách biểu diễn khác phù hợp với miền không bị chặn trong mô hình tính toán đang xét.
+\[
+f(n)=\frac{n(n+1)}2.
+\]
 
-## 7. Công thức đúng có thể được cài đặt sai do số học kiểu máy
+Có thể tính hàm bằng vòng lặp:
 
-Với số nguyên toán học:
-
-$$
-\frac{n(n+1)}2
-$$
-
-là công thức đúng. Nhưng cài đặt Java:
-
-```java
-int result = n * (n + 1) / 2;
-```
-
-có thể tràn ở phép nhân trước khi chia.
-
-Tại $n=50.000$:
-
-$$
-n(n+1)=2.500.050.000,
-$$
-
-vượt giá trị lớn nhất của `int`, trong khi:
-
-$$
-\frac{n(n+1)}2=1.250.025.000
-$$
-
-vẫn nằm trong miền `int`.
-
-Vì vậy không thể chỉ nhìn kết quả toán học cuối cùng vừa kiểu dữ liệu rồi kết luận mọi phép tính trung gian đều hợp lệ theo mô hình số nguyên không bị chặn.
-
-### Một cài đặt cho miền đầu vào int không âm
-
-```java
-static long triangular(int n) {
+~~~java
+static long sumLoop(int n) {
     if (n < 0) {
-        throw new IllegalArgumentException("n must be nonnegative");
+        throw new IllegalArgumentException("n must be non-negative");
+    }
+    long sum = 0;
+    for (long i = 1; i <= n; i++) {
+        sum += i;
+    }
+    return sum;
+}
+~~~
+
+Hoặc dùng công thức đóng:
+
+~~~java
+static long sumFormula(int n) {
+    if (n < 0) {
+        throw new IllegalArgumentException("n must be non-negative");
     }
     long value = n;
     return value * (value + 1) / 2;
 }
-```
+~~~
 
-Ở đây, phép chuyển sang `long` xảy ra trước cả phép cộng và nhân.
+Trong hai ví dụ này, miền đầu vào được giới hạn ở các số nguyên từ 0 đến giá trị lớn nhất của kiểu int. Biến lặp dùng kiểu long để tránh tràn ở bước tăng sau khi \(i\) đạt giá trị int lớn nhất; biến trung gian của công thức cũng dùng long. Trên miền này, tổng lớn nhất vẫn nằm trong miền long.
 
-Với $0\le n\le2^{31}-1$, tích lớn nhất không vượt:
+Ở mức toán học, cả hai cách đều nhằm tính cùng hàm \(f\). Nhưng để kết luận hai chương trình tương đương, phải xét:
 
-$$
-(2^{31}-1)2^{31}<2^{63}-1,
-$$
+- Chúng nhận cùng miền đầu vào hay không.
+- Cả hai có kết thúc trên mọi đầu vào được phép không.
+- Phép tính trung gian có tràn số hay không.
+- Kết quả trả về có đúng bằng \(f(n)\) không.
 
-nên các phép tính trung gian trong đoạn mã này nằm trong miền `long`.
+Vòng lặp thực hiện \(n\) lần cộng, trong khi công thức đóng dùng số phép toán cố định. Tuy nhiên, công thức đóng vẫn có thể sai nếu phép nhân \(n(n+1)\) tràn kiểu số trước khi chia cho 2. Thuật toán có ít bước hơn không tự động đồng nghĩa với việc cài đặt đúng trên mọi giá trị biểu diễn.
 
-Chương trình tính đúng **hạn chế của hàm** trên miền đầu vào `int` không âm. Nó không mở rộng kiểu đầu vào thành mọi số tự nhiên chỉ vì dùng kiểu lớn hơn ở bước tính.
+## 5. Miền toán học có thể lớn hơn miền kiểu dữ liệu
 
-## 8. Chương trình không kết thúc và hàm bộ phận
+Trong toán học, \(\mathbb Z\) chứa vô hạn số nguyên. Một kiểu số nguyên máy tính thông thường chỉ biểu diễn một miền hữu hạn.
 
-Một hàm bộ phận:
+Ví dụ, số nguyên có dấu 64 bit thường có miền:
 
-$$
-f:A\rightharpoonup B
-$$
+\[
+-2^{63}\le x\le 2^{63}-1.
+\]
 
-chỉ được xác định trên một tập con của $A$. Với mỗi đầu vào nơi nó được xác định, vẫn có đúng một đầu ra.
+Vì vậy, hàm toán học:
 
-Một chương trình xác định có thể được mô hình hóa bằng hàm bộ phận: đầu vào mà chương trình kết thúc cho một giá trị, còn đầu vào mà nó không kết thúc chưa có giá trị theo cách mô hình đó.
+\[
+f:\mathbb Z\rightarrow\mathbb Z,\qquad f(x)=x+1
+\]
 
-### Ví dụ tìm căn nguyên bằng thử dần
+được xác định với mọi số nguyên. Nhưng chương trình dùng kiểu số nguyên 64 bit không thể biểu diễn kết quả \(2^{63}\) khi đầu vào là \(2^{63}-1\).
 
-Dùng số nguyên toán học:
+Tùy ngôn ngữ và kiểu dữ liệu, phép toán vượt miền có thể tràn theo quy tắc của kiểu, ném ngoại lệ hoặc có hành vi khác. Do đó, không thể mặc định chương trình tính chính xác phép cộng trên toàn bộ \(\mathbb Z\).
 
-```text
-integerRoot(n):
-    require n is a nonnegative integer
-    x = 0
+Có ba cách xử lý phổ biến:
 
-    while x * x != n:
-        x = x + 1
+1. Giới hạn miền đầu vào bằng tiền điều kiện để mọi kết quả đều nằm trong miền biểu diễn.
+2. Dùng kiểu số có miền lớn hơn hoặc số nguyên độ dài tùy ý.
+3. Định nghĩa rõ hành vi khi kết quả vượt miền, ví dụ báo lỗi hoặc trả về trạng thái thất bại.
 
-    return x
-```
+Mỗi lựa chọn tạo ra một hợp đồng chương trình khác nhau. Phải ghi rõ hợp đồng thay vì ngầm giả định kiểu dữ liệu máy có cùng miền với đối tượng toán học.
 
-- Với $n=9$, chương trình đến $x=3$ và trả 3.
-- Với $n=2$, không có số nguyên không âm nào có bình phương bằng 2, nên chương trình tăng $x$ mãi.
+## 6. Số thực toán học và số dấu phẩy động
 
-Nếu kết thúc, kết quả đúng là một căn nguyên không âm. Nhưng chương trình không tính một hàm toàn phần trên mọi số tự nhiên theo đặc tả “luôn trả kết quả”.
+Tập số thực \(\mathbb R\) chứa vô hạn giá trị, trong đó có nhiều số không thể biểu diễn chính xác bằng một chuỗi bit hữu hạn theo định dạng dấu phẩy động cố định. Chương trình thường dùng kiểu dấu phẩy động để lưu các giá trị xấp xỉ.
 
-Có thể xem nó tính hàm bộ phận có miền xác định là các số chính phương không âm. Hoặc có thể sửa đặc tả để trả một kiểu kết quả biểu diễn cả “không có căn nguyên”, rồi thiết kế thuật toán luôn kết thúc cho đặc tả mới.
+Ví dụ, số thập phân \(0.1\) không có biểu diễn nhị phân hữu hạn. Vì vậy, giá trị được lưu có thể gần \(0.1\), nhưng không bằng chính xác số thực \(1/10\).
 
-Không được tự dùng chương trình trên như một phép tính sàn căn bậc hai: với 2, nó không trả 1 mà không kết thúc.
+Nếu hàm toán học là:
 
-## 9. Trạng thái ngoài có thể là một phần đầu vào bị ẩn
+\[
+f(x)=x^2,
+\]
 
-Xét một chương trình có biến trạng thái `counter`:
+chương trình dấu phẩy động thường tính một giá trị \(\widehat f(x)\) gần với \(f(x)\), chịu ảnh hưởng của sai số biểu diễn và làm tròn ở các phép toán trung gian.
 
-```text
-nextId():
-    counter = counter + 1
-    return counter
-```
+Khi đó, yêu cầu phù hợp có thể là một giới hạn sai số:
 
-Hai lần gọi không có tham số tường minh vẫn có thể trả 1 rồi 2. Nếu chỉ nhìn danh sách tham số rỗng, nó không giống một hàm toán học từ một đầu vào duy nhất đến một giá trị cố định.
+\[
+|\widehat f(x)-f(x)|\le\varepsilon
+\]
 
-Nhưng khi đưa trạng thái vào mô hình, ta có thể viết:
+trên miền đầu vào đã xác định, với \(\varepsilon\) là mức sai số cho phép. Đây là đặc tả xấp xỉ, khác với yêu cầu bằng chính xác.
 
-$$
-Next:\mathbb N\to\mathbb N\times\mathbb N,
-$$
+Vì thế, khi kiểm tra chương trình số học, không nên mặc định so sánh dấu phẩy động bằng phép bằng tuyệt đối. Cần chọn tiêu chí sai số tuyệt đối, sai số tương đối hoặc một tiêu chuẩn phù hợp với bài toán.
 
-$$
-Next(c)=(c+1,c+1),
-$$
+## 7. Chương trình có thể không kết thúc
 
-trong đó thành phần thứ nhất là giá trị trả về, thành phần thứ hai là trạng thái bộ đếm mới.
+Một hàm toàn phần \(f:A\rightarrow B\) gán một giá trị cho mọi \(x\in A\). Để chương trình thực hiện đúng hàm toàn phần đó, chương trình phải kết thúc và tạo ra kết quả tương ứng trên mọi đầu vào hợp lệ.
 
-Chương trình vẫn được mô tả bằng một hàm xác định khi đầu vào được mở rộng đầy đủ trong mô hình này.
+Ví dụ, đoạn mã sau không kết thúc với mọi đầu vào:
 
-### Dữ liệu thời gian, ngẫu nhiên và môi trường
+~~~text
+compute(n):
+    while true:
+        doSomething()
+~~~
 
-Nếu chương trình đọc đồng hồ, nguồn ngẫu nhiên hoặc dữ liệu ngoài, các yếu tố đó ảnh hưởng kết quả. Có thể mô hình hóa chúng thành đầu vào hoặc trạng thái bổ sung, hoặc dùng một quan hệ biểu diễn nhiều kết quả được phép.
+Nó không thể cài đặt một hàm toàn phần từ đầu vào \(n\) sang một kết quả hữu hạn, vì không bao giờ trả về.
 
-Điều cần tránh là bỏ các yếu tố ảnh hưởng kết quả rồi yêu cầu cùng tham số tường minh luôn cho cùng giá trị như một hàm thuần túy.
+Một chương trình có thể:
 
-### Cùng giá trị trả về chưa chắc cùng toàn bộ hành vi
+- **Kết thúc thành công:** trả về một kết quả.
+- **Báo lỗi:** từ chối đầu vào hoặc phát hiện tình huống không hỗ trợ.
+- **Không kết thúc:** chạy vô hạn hoặc bị kẹt trong vòng lặp.
+- **Bị dừng từ bên ngoài:** ví dụ hết thời gian hoặc bị hủy.
 
-Hai chương trình có thể cùng trả $2x$, nhưng một chương trình còn ghi nhật ký hoặc sửa trạng thái ngoài. Nếu mô hình quan sát chỉ gồm giá trị trả về, chúng tính cùng hàm giá trị. Nếu còn quan sát nhật ký và trạng thái, hành vi của chúng khác nhau.
+Các trường hợp này cần được phân biệt trong đặc tả. Nếu hàm toán học chỉ được định nghĩa trên miền con, chương trình có thể từ chối đầu vào ngoài miền, nhưng phải kiểm tra và báo lỗi theo cách đã quy định.
 
-Muốn thay thế một chương trình bằng chương trình khác, phải xác định những hành vi nào là một phần của đặc tả.
+### 7.1. Tính đúng từng phần và tính đúng toàn phần
 
-## 10. Tính gần đúng cần một đặc tả khác tính chính xác
+Trong logic chương trình, bộ ba Hoare:
 
-Hàm toán học có thể dùng số thực chính xác, còn chương trình dùng số dấu phẩy động với quy tắc làm tròn.
+\[
+\{P\}\ C\ \{Q\}
+\]
 
-Nếu yêu cầu đầu ra $r$ gần $f(x)$, có thể viết một điều kiện như:
+được đọc là: nếu tiền điều kiện \(P\) đúng trước khi chạy chương trình \(C\), và \(C\) kết thúc, thì hậu điều kiện \(Q\) đúng sau khi chạy.
 
-$$
-|r-f(x)|\le\varepsilon,
-$$
+Đây thường là cách phát biểu **tính đúng từng phần**: khi chương trình kết thúc, kết quả thỏa hậu điều kiện. Nó không tự chứng minh chương trình sẽ kết thúc.
 
-với miền đầu vào và sai số cho phép được nêu rõ.
+**Tính đúng toàn phần** cần cả hai:
 
-Điều kiện này có thể cho phép nhiều giá trị $r$ cho cùng $x$, nên ở mức đặc tả nó là một quan hệ đầu vào–đầu ra. Một cài đặt cụ thể có thể chọn một kết quả theo quy tắc xác định.
+1. Tính đúng từng phần: nếu kết thúc thì kết quả đúng.
+2. Tính kết thúc: chương trình kết thúc với mọi đầu vào thỏa tiền điều kiện.
 
-Nếu muốn mô tả chính xác phép tính kiểu máy như một hàm toán học, có thể định nghĩa hàm trên các biểu diễn kiểu máy với quy tắc làm tròn và các kết quả đặc biệt được chỉ rõ. Đó là mô hình khác với phép toán số thực chính xác ban đầu.
+Nếu muốn chứng minh chương trình tính hàm \(f\), ta có thể đặt:
 
-Chứng minh một công thức trên $\mathbb R$ không tự giải quyết sai số của một cài đặt gần đúng. Cần nối mô hình tính toán với điều kiện sai số trong đặc tả.
+\[
+P:\ x\in A,\qquad Q:\ result=f(x).
+\]
 
-## 11. Không phải mọi hàm toán học đều có chương trình tính tổng quát
+Sau đó chứng minh chương trình kết thúc và hậu điều kiện đúng. Với kiểu dữ liệu hữu hạn, cần thêm điều kiện rằng kết quả được biểu diễn chính xác hoặc thỏa tiêu chuẩn xấp xỉ đã quy định.
 
-Một hàm có thể được định nghĩa rõ ràng nhưng không tồn tại chương trình luôn kết thúc và tính đúng mọi giá trị của nó.
+## 8. Tác dụng phụ và trạng thái chương trình
 
-Một ví dụ nền tảng là hàm quyết định dừng trong một mô hình chương trình tổng quát. Mã hóa chương trình thành dữ liệu, rồi đặt:
+Một hàm toán học chỉ mô tả đầu vào và đầu ra. Cùng một đầu vào luôn có cùng một đầu ra theo ánh xạ đã định nghĩa. Một chương trình có thể còn thay đổi trạng thái bên ngoài:
 
-$$
-H(p,x)=
+- Ghi dữ liệu vào tệp.
+- Cập nhật cơ sở dữ liệu.
+- Thay đổi biến toàn cục.
+- Gửi thông điệp qua mạng.
+- Đọc đồng hồ hệ thống hoặc dữ liệu ngẫu nhiên.
+
+Ví dụ, một thủ tục nhận số dư tài khoản rồi cập nhật số dư mới không chỉ trả về một giá trị; nó còn thay đổi trạng thái tài khoản. Mô hình toán học phù hợp hơn có thể là hàm trên trạng thái:
+
+\[
+T:S\times I\rightarrow S\times O,
+\]
+
+trong đó \(S\) là tập trạng thái, \(I\) là tập đầu vào, \(O\) là tập đầu ra. Hàm chuyển trạng thái \(T\) mô tả cả trạng thái mới và kết quả.
+
+Nếu chương trình đọc dữ liệu ngẫu nhiên hoặc phụ thuộc vào môi trường, cùng một đầu vào tường minh có thể tạo ra nhiều kết quả. Khi đó, một hàm toán học đơn giản \(f:A\rightarrow B\) có thể chưa đủ để mô tả; ta cần bổ sung trạng thái, tham số môi trường hoặc mô hình xác suất.
+
+### 8.1. Hàm thuần trong lập trình
+
+Một hàm thuần (pure function) thường có hai đặc điểm:
+
+- Kết quả chỉ phụ thuộc vào các đối số đầu vào.
+- Việc gọi hàm không tạo tác dụng phụ quan sát được.
+
+Hàm thuần gần với mô hình hàm toán học hơn, nên dễ suy luận, kiểm thử và thay thế lời gọi bằng kết quả đã tính. Tuy nhiên, một hàm thuần trong chương trình vẫn phải chịu giới hạn của kiểu dữ liệu, ngoại lệ và việc kết thúc.
+
+## 9. Tính hiệu quả không nằm trong định nghĩa hàm
+
+Hai chương trình có thể tính cùng một hàm toán học nhưng có chi phí rất khác nhau. Ví dụ, tính tổng \(1+\cdots+n\) bằng vòng lặp cần \(O(n)\) phép cộng; dùng công thức đóng cần số phép toán cố định, tức \(O(1)\) phép toán số học trong mô hình chi phí đơn giản.
+
+Hàm toán học không quy định:
+
+- Chương trình cần bao nhiêu thời gian.
+- Chương trình dùng bao nhiêu bộ nhớ.
+- Chương trình có dùng đệ quy hay vòng lặp.
+- Chương trình có tận dụng bộ nhớ đệm hoặc tính toán song song.
+
+Đó là các thuộc tính của thuật toán và cài đặt. Khi đánh giá chương trình, ta cần xem xét đồng thời:
+
+1. **Tính đúng:** đầu ra có phù hợp đặc tả không?
+2. **Tính kết thúc:** chương trình có dừng trên mọi đầu vào được cam kết không?
+3. **Hiệu quả:** thời gian và bộ nhớ có đáp ứng yêu cầu không?
+4. **Tính vận hành:** chương trình có xử lý lỗi, tài nguyên và trạng thái theo hợp đồng không?
+
+Một chương trình chậm vẫn có thể tính đúng hàm. Một chương trình rất nhanh vẫn có thể sai nếu trả kết quả không đúng hoặc không xử lý đủ miền đầu vào.
+
+## 10. Quy trình xác định chương trình có tính đúng một hàm hay không
+
+Khi xem xét một cài đặt, hãy đi theo các bước:
+
+1. **Viết đặc tả hàm:** nêu rõ \(f:A\rightarrow B\), công thức hoặc quy tắc ánh xạ.
+2. **Xác định miền đầu vào thực tế:** kiểu dữ liệu cho phép giá trị nào, có tiền điều kiện hay giới hạn nào?
+3. **Xác định biểu diễn:** cách mã hóa đầu vào và diễn giải đầu ra thành giá trị toán học.
+4. **Đọc luồng thực thi:** xét nhánh, vòng lặp, đệ quy, ngoại lệ và tác dụng phụ.
+5. **Kiểm tra kết thúc:** chứng minh hoặc xác định điều kiện để chương trình dừng.
+6. **Kiểm tra hậu điều kiện:** chứng minh kết quả trả về bằng \(f(x)\), hoặc thỏa giới hạn sai số đã quy định.
+7. **Kiểm tra biên:** thử đầu vào nhỏ nhất, lớn nhất, rỗng, ngoài miền và trường hợp dễ tràn hoặc chia cho 0.
+8. **Phân tích hiệu quả:** đánh giá thời gian và bộ nhớ trên miền đầu vào dự kiến.
+
+Các bước này tách biệt câu hỏi “chương trình có tính đúng hàm không?” với câu hỏi “chương trình có chạy hiệu quả không?”.
+
+## 11. Ví dụ phân tích: hàm giá trị tuyệt đối
+
+Xét hàm toán học:
+
+\[
+abs:\mathbb Z\rightarrow\mathbb N,\qquad
+abs(x)=
 \begin{cases}
-1,&\text{chương trình có mã }p\text{ dừng khi nhận }x,\\
-0,&\text{chương trình đó không dừng khi nhận }x.
+x,&x\ge0,\\
+-x,&x<0.
 \end{cases}
-$$
+\]
 
-Về mặt toán học cổ điển, mỗi cặp chương trình và đầu vào thuộc miền mô hình có một trong hai trường hợp. Nhưng không có chương trình quyết định $H$ đúng cho mọi cặp và luôn kết thúc.
+Một cài đặt dùng số nguyên có dấu:
 
-### Ý tưởng phản chứng
+~~~java
+static long abs(long x) {
+    return x >= 0 ? x : -x;
+}
+~~~
 
-Giả sử có chương trình `H` luôn trả đúng 0 hoặc 1 như trên. Ta tạo chương trình `D` nhận một mã chương trình làm dữ liệu:
+Với phần lớn giá trị long, chương trình trả về giá trị tuyệt đối mong muốn. Nhưng giá trị nhỏ nhất của kiểu số nguyên có dấu 64 bit là \(-2^{63}\), còn \(2^{63}\) không biểu diễn được bằng kiểu long. Vì vậy, phép đổi dấu giá trị nhỏ nhất không thể cho kết quả toán học chính xác trong cùng kiểu.
 
-```text
-D(p):
-    if H(p, p) == 1:
-        loop forever
-    else:
-        halt
-```
+Để cài đặt đúng trên toàn bộ miền kiểu long, cần chọn một hợp đồng khác, ví dụ:
 
-Gọi $d$ là mã của chính `D` và xét `D(d)`:
+- Từ chối giá trị nhỏ nhất và báo tràn.
+- Trả kết quả bằng một kiểu có miền lớn hơn.
+- Dùng số nguyên độ dài tùy ý.
 
-- Nếu `H(d, d)` trả 1, nó dự đoán `D(d)` dừng. Nhưng nhánh của `D` lại chạy mãi.
-- Nếu `H(d, d)` trả 0, nó dự đoán `D(d)` không dừng. Nhưng nhánh còn lại của `D` lại dừng.
+Hàm toán học abs trên \(\mathbb Z\) vẫn được định nghĩa đầy đủ. Vấn đề nằm ở giới hạn biểu diễn của chương trình.
 
-Cả hai trường hợp đều mâu thuẫn. Vì vậy không có chương trình `H` tổng quát đáp ứng giả sử.
+## 12. Những lỗi thường gặp
 
-Ví dụ này phân biệt **được xác định như một hàm** với **tính được bằng chương trình luôn kết thúc**.
-
-Ngược lại, trên các tập hữu hạn được mã hóa rõ ràng, một bảng tra đầy đủ có thể tính một hàm đã cho. Khả năng có chương trình, độ lớn của chương trình và tính hiệu quả thực tế vẫn là những câu hỏi cần tách riêng.
-
-## 12. Các mức câu hỏi cần phân biệt
-
-| Câu hỏi | Nội dung cần xác lập |
-|---|---|
-| Hàm có được định nghĩa tốt không? | Mỗi đầu vào thuộc miền có đúng một đầu ra thuộc tập đích |
-| Chương trình trả đúng khi kết thúc không? | Tính đúng bộ phận theo đặc tả |
-| Chương trình có kết thúc trên mọi đầu vào hợp lệ không? | Bằng chứng kết thúc |
-| Chương trình có tính đúng hàm trên miền yêu cầu không? | Biểu diễn phù hợp, kết thúc và kết quả đúng |
-| Chương trình có hiệu quả không? | Chi phí theo mô hình và kích thước đầu vào |
-| Hai chương trình có thay thế được không? | Những hành vi được quan sát và đặc tả tương ứng |
-
-Một kết quả ở một hàng không tự giải quyết mọi hàng khác. Chẳng hạn, tìm được công thức không tự bảo đảm cài đặt không tràn; chạy nhanh không tự bảo đảm trả đúng; có mô tả hàm không tự bảo đảm có chương trình tổng quát tính nó.
-
-## 13. Những lỗi thường gặp
-
-| Lỗi | Vấn đề | Cách sửa |
+| Lỗi | Vì sao sai | Cách khắc phục |
 |---|---|---|
-| Đồng nhất công thức với một thuật toán duy nhất | Có nhiều cách tính cùng sự tương ứng | Tách đặc tả hàm khỏi cài đặt |
-| Lấy tốc độ tăng của $f(n)$ làm thời gian chạy | Giá trị đầu ra khác số bước thực hiện | Định nghĩa riêng hàm chi phí của chương trình |
-| Chứng minh bằng số nguyên không bị chặn rồi áp ngay cho kiểu máy | Phép toán trung gian có thể khác | Kiểm tra miền kiểu và quy tắc số học |
-| Có kết quả đúng ở các lần dừng rồi kết luận toàn phần | Có thể còn đầu vào không kết thúc | Chứng minh kết thúc trên toàn miền hợp lệ |
-| Bỏ trạng thái và môi trường khỏi đầu vào | Cùng tham số có thể tạo hành vi khác | Mở rộng mô hình hoặc dùng quan hệ kết quả phù hợp |
-| Khôi phục giá trị rồi khẳng định giữ nguyên biểu diễn | Có thể mất định dạng hoặc thông tin khác | Nêu rõ đối tượng được bảo toàn |
-| Coi mọi hàm được định nghĩa đều tính được tổng quát | Có các hàm không tính được theo mô hình chương trình | Tách định nghĩa toán học khỏi tính được |
-| Thử nhiều đầu vào để chứng minh hai chương trình bằng nhau | Chưa bao phủ toàn miền | Dùng lập luận tổng quát hoặc kiểm tra đầy đủ một miền hữu hạn |
+| Xem công thức toán học là thuật toán | Công thức không mô tả thứ tự lệnh hay chi phí | Tách đặc tả hàm khỏi cách tính |
+| Giả sử chương trình luôn kết thúc | Vòng lặp hoặc đệ quy có thể chạy vô hạn | Chứng minh điều kiện dừng |
+| Cho rằng kiểu số nguyên giống \(\mathbb Z\) | Kiểu máy có miền hữu hạn | Xác định miền biểu diễn và xử lý tràn |
+| Coi số dấu phẩy động là số thực chính xác | Giá trị thường được lưu xấp xỉ | Đặt tiêu chuẩn sai số |
+| Chỉ kiểm tra một vài ví dụ | Kiểm thử không thay thế chứng minh trên toàn miền | Kết hợp kiểm thử với lập luận đúng đắn |
+| Bỏ qua tiền điều kiện | Chương trình có thể nhận đầu vào ngoài miền hàm | Đặc tả và kiểm tra đầu vào |
+| Bỏ qua tác dụng phụ | Chương trình có thể thay đổi trạng thái ngoài giá trị trả về | Mô hình hóa trạng thái và hiệu ứng |
+| Đồng nhất tốc độ với tính đúng | Chương trình nhanh vẫn có thể sai | Kiểm tra hậu điều kiện trước khi đánh giá hiệu năng |
 
-## 14. Bài tập tự kiểm tra
+## 13. Bài tập tự kiểm tra
 
-### Bài 1: Cùng hàm, khác cách tính
+**Câu 1.** Nêu ba thành phần cần xác định khi định nghĩa một hàm toán học \(f:A\rightarrow B\).
 
-Trên số tự nhiên, một chương trình tính $n^2$ bằng phép nhân; chương trình khác cộng $n$ vào bộ đếm đúng $n$ lần. Nếu cả hai kết thúc và dùng số nguyên chính xác, chúng có tính cùng một hàm không? Có bắt buộc cùng số bước không?
+**Câu 2.** Vì sao chương trình dùng kiểu số nguyên 64 bit không thể được xem là cài đặt phép cộng trên toàn bộ \(\mathbb Z\)?
 
-**Gợi ý đáp án:** có thể tính cùng hàm $f(n)=n^2$, nhưng không có cùng số phép toán. Trong mô hình đơn vị, một cách dùng một phép nhân còn cách kia dùng $n$ phép cộng.
+**Câu 3.** Một chương trình có bộ ba Hoare \(\{P\}\ C\ \{Q\}\) đúng theo nghĩa đúng từng phần. Có thể kết luận chương trình luôn kết thúc không? Giải thích.
 
-### Bài 2: Tìm căn nguyên
+**Câu 4.** Phân biệt yêu cầu chương trình trả chính xác \(f(x)\) với yêu cầu trả xấp xỉ \(\widehat f(x)\) sao cho \(|\widehat f(x)-f(x)|\le\varepsilon\).
 
-Vì sao chương trình thử $x=0,1,2,\ldots$ đến khi $x^2=n$ không tính một hàm toàn phần trên mọi số tự nhiên?
+**Câu 5.** Vì sao chương trình cập nhật số dư tài khoản cần mô hình trạng thái thay vì chỉ mô tả bằng một hàm từ số tiền giao dịch sang số tiền?
 
-**Gợi ý đáp án:** với số không chính phương như 2, không có $x$ phù hợp nên chương trình không kết thúc. Nó có thể được mô hình hóa là hàm bộ phận trên miền các số chính phương.
+**Câu 6.** Hai chương trình có thể khác nhau về thời gian chạy nhưng vẫn tính cùng một hàm toán học không? Nêu ví dụ.
 
-### Bài 3: Đầu vào ẩn
+### Gợi ý đáp án
 
-Hàm `nextId()` không nhận tham số nhưng mỗi lần gọi trả một số mới. Cần bổ sung gì để mô hình hóa nó như một hàm xác định?
+1. Miền xác định \(A\), đối miền \(B\), và quy tắc ánh xạ \(f\).
+2. Vì \(\mathbb Z\) vô hạn, còn kiểu 64 bit chỉ biểu diễn một miền hữu hạn; một số phép cộng có kết quả vượt miền.
+3. Không. Đúng từng phần chỉ đảm bảo hậu điều kiện nếu chương trình kết thúc; cần chứng minh riêng tính kết thúc để có đúng toàn phần.
+4. Yêu cầu chính xác đòi hỏi kết quả bằng đúng giá trị toán học; yêu cầu xấp xỉ cho phép sai khác nhưng phải nằm trong giới hạn \(\varepsilon\).
+5. Vì kết quả cập nhật phụ thuộc số dư trước đó và chương trình làm thay đổi trạng thái tài khoản. Có thể mô hình hóa bằng hàm chuyển trạng thái.
+6. Có. Tính tổng \(1+\cdots+n\) bằng vòng lặp và bằng công thức đóng đều tính cùng hàm, nhưng số phép toán khác nhau.
 
-**Gợi ý đáp án:** đưa trạng thái bộ đếm vào đầu vào và trạng thái mới vào đầu ra. Trong mô hình đơn giản, $c\mapsto(c+1,c+1)$.
+## Kết luận
 
-### Bài 4: Công thức đúng, cài đặt sai
-
-Vì sao việc $n(n+1)/2$ nằm trong miền `int` chưa đủ để dùng trực tiếp phép tính `n * (n + 1) / 2` bằng `int`?
-
-**Gợi ý đáp án:** phép nhân được thực hiện trước phép chia, nên giá trị trung gian có thể vượt miền `int`. Cần chọn thứ tự và kiểu tính bảo đảm các bước trung gian phù hợp với chứng minh.
-
-### Bài 5: Một hàm được định nghĩa nhưng không tính được tổng quát
-
-Hàm quyết định dừng được định nghĩa bằng hai trường hợp dừng và không dừng. Vì sao điều đó chưa cung cấp một thuật toán quyết định luôn kết thúc?
-
-**Gợi ý đáp án:** mô tả hai trường hợp cho biết giá trị cần có, nhưng chưa cho quy trình xác định trường hợp. Lập luận chéo cho thấy không có quy trình tổng quát đúng và luôn kết thúc cho mọi chương trình, đầu vào trong mô hình đã xét.
-
-## 15. Quy trình nối đặc tả toán học với chương trình
-
-Có thể thực hiện theo thứ tự:
-
-1. Ghi miền, tập đích và ý nghĩa $f(x)$.
-2. Xác định các biểu diễn đầu vào, đầu ra hợp lệ.
-3. Nêu trạng thái và tác động ngoài nào thuộc phạm vi quan sát.
-4. Chọn thuật toán cụ thể để tạo kết quả.
-5. Chứng minh kết quả khớp với hàm khi chương trình kết thúc.
-6. Chứng minh kết thúc trên mọi đầu vào được yêu cầu.
-7. Đối chiếu phép toán thực thi, miền kiểu và sai số nếu có.
-8. Phân tích chi phí bằng một thước đo tách khỏi giá trị hàm.
-
-Hàm toán học xác định mối tương ứng cần đạt. Chương trình là một cách thực hiện mối tương ứng đó trong một mô hình tính toán cụ thể. Giữ rõ hai mức giúp biết điều gì đã được đặc tả, điều gì đã được chứng minh và những chi phí nào thuộc về cách cài đặt.
+Hàm toán học là đặc tả ánh xạ giữa miền xác định và đối miền; chương trình là quy trình thực thi nhằm hiện thực hóa ánh xạ đó trên các biểu diễn hữu hạn. Để kết luận chương trình tính đúng một hàm, cần xác định miền đầu vào, bảo đảm chương trình kết thúc, kiểm tra đầu ra tương ứng với đặc tả và xử lý giới hạn biểu diễn. Các yếu tố như thời gian chạy, bộ nhớ, tác dụng phụ và sai số số học thuộc về thuật toán và cài đặt. Phân biệt rõ hai mức mô tả giúp ta thiết kế, chứng minh và kiểm thử phần mềm chính xác hơn.

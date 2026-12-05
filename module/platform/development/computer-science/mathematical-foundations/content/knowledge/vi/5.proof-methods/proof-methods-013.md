@@ -1,508 +1,297 @@
 # Nhận diện lập luận vòng quanh, thiếu giả thiết và suy diễn sai
 
-Một kết luận đúng vẫn có thể đi kèm một chứng minh sai. Ngược lại, một chuỗi suy diễn hợp lệ chỉ bảo đảm kết luận khi các tiền đề của nó được chấp nhận. Vì vậy, kiểm tra chứng minh cần xem cả thông tin đầu vào lẫn từng bước đi đến kết luận.
+Một chứng minh toán học hoặc lập luận về chương trình chỉ có giá trị khi kết luận thực sự được bảo đảm bởi các giả thiết đã nêu. Một lập luận có thể nghe hợp lý, dùng nhiều ký hiệu hoặc chứa những câu đúng riêng lẻ nhưng vẫn không chứng minh được điều cần chứng minh. Ba nhóm lỗi thường gặp là **lập luận vòng quanh**, **thiếu giả thiết** và **suy diễn sai**.
 
-Bài học thuộc chương **Phương pháp chứng minh**, trong nền tảng toán học cho khoa học máy tính. Mục tiêu là nhận diện ba nhóm vấn đề thường gặp: dùng chính kết luận làm cơ sở, thực hiện một bước khi chưa đủ điều kiện và áp dụng sai quy tắc suy diễn. Các ví dụ từ số học, tập hợp và đặc tả chương trình giúp xây dựng thói quen lập luận rõ ràng về tính đúng đắn.
+Nhận diện các lỗi này giúp ta đánh giá một chứng minh, đọc đặc tả, tìm phản ví dụ và kiểm tra tính đúng đắn của thuật toán. Trong khoa học máy tính, một kết luận sai có thể xuất phát từ việc dùng định lý ngoài phạm vi áp dụng, bỏ qua giới hạn kiểu dữ liệu hoặc suy ra tính chất của toàn bộ đầu vào từ một vài trường hợp thử nghiệm.
 
-## 1. Kiểm tra kết luận và kiểm tra lập luận là hai việc khác nhau
+## 1. Khi nào một lập luận được xem là hợp lệ?
 
-Một lập luận có dạng:
+Một lập luận gồm các tiền đề (giả thiết) và một kết luận. Lập luận là **hợp lệ về mặt logic** nếu không có cách gán giá trị chân lý nào làm tất cả tiền đề đúng nhưng kết luận sai.
+
+Ký hiệu:
 
 \[
-P_1,P_2,\ldots,P_k\;\therefore\;C.
+P_1,P_2,\ldots,P_n\models Q
 \]
 
-Lập luận **hợp lệ** nếu không có tình huống nào làm tất cả tiền đề \(P_1,\ldots,P_k\) đúng mà kết luận \(C\) sai.
+nghĩa là trong mọi cách diễn giải mà tất cả `P₁, P₂, ..., Pₙ` đều đúng, `Q` cũng đúng. Ký hiệu này diễn tả quan hệ hệ quả logic giữa các tiền đề và kết luận.
 
-Để dùng lập luận như một chứng minh cho bài toán, còn cần các tiền đề có cơ sở: là giả thiết được cho, định nghĩa, tiên đề hoặc kết quả đã được chứng minh.
+Ví dụ, quy tắc suy luận:
 
-| Câu hỏi | Điều đang được kiểm tra |
-|---|---|
-| Các tiền đề có được phép sử dụng không? | Cơ sở của lập luận |
-| Kết luận có theo từ các tiền đề không? | Tính hợp lệ của suy diễn |
-| Có chứng minh đúng phát biểu được yêu cầu không? | Sự phù hợp với mục tiêu |
+\[
+P\rightarrow Q,\quad P\quad\therefore Q
+\]
 
-Một kết luận tình cờ đúng không sửa được một bước suy diễn sai. Ví dụ, từ “\(2\) chẵn” suy ra “mọi số nguyên chẵn” là sai; từ “\(2\) chẵn” suy ra “\(4\) chẵn” cũng chưa có cơ sở nếu chỉ dùng tiền đề ấy, dù bản thân câu “\(4\) chẵn” đúng.
+là hợp lệ. Nếu “nếu một số chia hết cho 4 thì nó chia hết cho 2” và “số đó chia hết cho 4” đều đúng, ta được phép kết luận số đó chia hết cho 2. Đây là quy tắc *modus ponens*.
 
-Muốn chứng minh \(4\) chẵn, có thể dùng lý do độc lập: \(4=2\cdot2\), với \(2\in\mathbb Z\).
+Một lập luận **đúng đắn** (*sound*) cần thỏa mãn cả hai điều kiện:
 
-## 2. Lập luận vòng quanh: kết luận đã được dùng như tiền đề
+- Hình thức suy luận hợp lệ.
+- Tất cả tiền đề thực sự đúng trong miền và hoàn cảnh đang xét.
 
-Lập luận vòng quanh xảy ra khi điều đang cần chứng minh được dùng trực tiếp hoặc gián tiếp để bảo đảm cho chính nó, mà không có cơ sở độc lập.
+Một hình thức suy luận có thể hợp lệ nhưng áp dụng với tiền đề sai thì không tạo ra kết luận đáng tin cậy. Ngược lại, một kết luận tình cờ đúng không làm cho cách suy luận sai trở thành hợp lệ.
 
-### 2.1. Vòng quanh trực tiếp
+## 2. Lập luận vòng quanh là gì?
 
-Muốn chứng minh \(A=B\), một bài viết nói:
-
-```text
-Vì A = B nên A ⊆ B.
-Vì A = B nên B ⊆ A.
-Do đó A = B.
-```
-
-Hai bước bao hàm đều đúng nếu đã biết \(A=B\). Nhưng \(A=B\) chính là điều đang cần chứng minh, chưa phải một giả thiết được phép dùng. Lập luận chỉ cho thấy nếu đẳng thức đúng thì nó đúng.
-
-Cách sửa là chứng minh từng chiều bao hàm từ các định nghĩa và giả thiết ban đầu:
-
-```text
-Lấy x tùy ý và giả sử x ∈ A.
-Từ giả thiết ban đầu, suy ra x ∈ B.
-Vậy A ⊆ B.
-
-Lấy x tùy ý và giả sử x ∈ B.
-Từ giả thiết ban đầu, suy ra x ∈ A.
-Vậy B ⊆ A, nên A = B.
-```
-
-### 2.2. Vòng quanh qua nhiều bổ đề
-
-Một vòng phụ thuộc có thể bị che trong các tên gọi:
-
-```text
-Định lý T được chứng minh bằng Bổ đề L.
-Bổ đề L được chứng minh bằng Định lý T.
-```
-
-Nếu chưa có chứng minh độc lập cho ít nhất một cơ sở cần thiết, đổi tên kết quả không loại bỏ vòng quanh.
-
-Để kiểm tra, hãy hỏi từng câu “vì sao?” và lần theo nguồn của kết quả được viện dẫn. Nếu quay lại chính điều cần chứng minh trước khi chạm đến giả thiết hoặc kết quả đã được thiết lập độc lập, chứng minh có lỗ hổng.
-
-### 2.3. Chứng minh hai chiều không tự chứng minh một vế
-
-Từ \(P\to Q\) và \(Q\to P\), ta chứng minh được \(P\iff Q\). Điều đó chưa chứng minh \(P\) đúng hoặc \(Q\) đúng.
-
-Hai mệnh đề cùng sai vẫn có thể tương đương. Chẳng hạn, với giá trị cố định \(n=1\), hai câu “\(n=0\)” và “\(n^2=0\)” đều sai, dù phép tương đương giữa chúng đúng trên miền số nguyên.
-
-Một chuỗi tương đương chỉ hoàn thành chứng minh mục tiêu khi nó nối mục tiêu với một điều đã biết đúng.
-
-## 3. Giả thiết tạm không đồng nghĩa với lập luận vòng quanh
-
-Không phải cứ thấy câu “giả sử” là có lỗi. Cần xem giả thiết đó được dùng để chứng minh loại mệnh đề nào và có được giải phóng đúng cách không.
-
-### 3.1. Chứng minh mệnh đề kéo theo
-
-Để chứng minh \(P\to Q\), ta được giả sử \(P\), suy ra \(Q\), rồi kết luận \(P\to Q\). Kết quả cuối không khẳng định \(Q\) đúng vô điều kiện.
+Lập luận vòng quanh (*circular reasoning*, còn gọi là ngụy biện cầu xin tiền đề) xảy ra khi người lập luận dùng chính kết luận cần chứng minh, hoặc một phát biểu tương đương với kết luận, làm căn cứ cho lập luận mà không chứng minh độc lập phát biểu đó.
 
 Ví dụ:
 
-\[
-n\text{ chẵn}\to n^2\text{ chẵn}.
-\]
+> Thuật toán này đúng vì nó luôn trả về kết quả đúng.
 
-Ta được giả sử \(n\) chẵn. Việc dùng giả thiết này không vòng quanh, vì mục tiêu là mối liên hệ kéo theo, còn kết luận \(n^2\) chẵn chưa được giả sử.
+Nếu “luôn trả về kết quả đúng” chính là điều cần chứng minh, câu trên chỉ lặp lại kết luận dưới dạng lý do. Nó không đưa ra bất biến, lập luận về từng bước hoặc một định lý nào bảo đảm tính đúng đắn.
 
-### 3.2. Chứng minh phản chứng
+Một ví dụ hình thức hơn:
 
-Trong logic cổ điển, để chứng minh \(Q\), có thể giả sử \(\neg Q\), suy ra mâu thuẫn, rồi giải phóng giả thiết \(\neg Q\). Đây là một quy tắc suy diễn hợp lệ, không phải dùng \(Q\) để chứng minh \(Q\).
+```text
+Điều cần chứng minh: Q
 
-### 3.3. Quy nạp không vòng quanh khi phụ thuộc đi về trường hợp nhỏ hơn
+Giả thiết được dùng: Q đúng
+Suy ra: Q đúng
+```
 
-Trong quy nạp trên số tự nhiên, bước quy nạp có thể giả sử \(P(k)\) để chứng minh \(P(k+1)\). Cùng với trường hợp cơ sở, quy tắc này cho phép kết luận phổ dụng.
+Kết luận không được suy ra từ một cơ sở độc lập; nó đã được giả định ngay từ đầu.
 
-Điểm khác biệt là giả thiết quy nạp áp dụng cho trường hợp trước theo một thứ tự có cơ sở. Nếu đang chứng minh \(P(k+1)\) mà tự dùng chính \(P(k+1)\), đó vẫn là lỗi.
+### Vòng quanh có thể bị che giấu như thế nào?
 
-Do đó, cần kiểm tra **vai trò và phạm vi của giả thiết**, thay vì cấm mọi giả thiết tạm hoặc mọi tham chiếu đến một mệnh đề có cùng dạng.
+Lỗi này không phải lúc nào cũng lặp nguyên văn kết luận. Nó có thể xuất hiện khi:
 
-## 4. Thiếu giả thiết: phép biến đổi chỉ đúng khi có điều kiện
+- Dùng một định lý chỉ đúng nếu kết luận đang xét đã đúng, nhưng không chứng minh điều kiện đó.
+- Dùng hai mệnh đề làm căn cứ cho nhau theo một vòng khép kín mà không có điểm xuất phát đã được xác lập.
+- Định nghĩa một thuật toán là “thuật toán trả về đáp án đúng”, rồi dùng định nghĩa đó để khẳng định thuật toán đúng.
+- Dùng chính tính chất cần chứng minh làm bất biến, nhưng không chứng minh bất biến đúng lúc khởi tạo và được bảo toàn qua mỗi bước.
 
-Nhiều chứng minh sai ở một thao tác đại số có vẻ quen thuộc nhưng chưa được bảo đảm điều kiện.
+Ví dụ về bất biến vòng lặp: ta muốn chứng minh sau vòng lặp, biến `sum` bằng tổng các phần tử đã duyệt. Nếu chỉ nói “bất biến đúng vì sau mỗi vòng lặp nó vẫn đúng”, ta chưa chứng minh gì. Cần kiểm tra riêng:
 
-### 4.1. Chia cho một biểu thức có thể bằng \(0\)
+1. **Khởi tạo:** bất biến đúng trước lần lặp đầu tiên.
+2. **Bảo toàn:** nếu bất biến đúng trước một lần lặp và điều kiện lặp cho phép tiếp tục, thân vòng lặp giữ bất biến đúng sau lần lặp đó.
+3. **Kết thúc:** khi vòng lặp dừng, bất biến kết hợp với điều kiện dừng suy ra hậu điều kiện cần chứng minh.
 
-Xét chuỗi sau với \(a=b=1\):
+Ba bước này tạo ra căn cứ độc lập cho kết luận, tránh dùng kết luận làm tiền đề.
 
-\[
-a=b,
-\]
+## 3. Phân biệt lập luận vòng quanh với suy luận đúng có dùng kết luận trung gian
 
-\[
-a^2=ab,
-\]
+Không phải mọi lần nhắc lại một mệnh đề đều là lập luận vòng quanh. Trong một chứng minh dài, ta có thể chứng minh một bổ đề rồi sử dụng bổ đề đó ở bước sau. Điều quan trọng là bổ đề phải được chứng minh bằng các giả thiết hoặc kết quả đã có cơ sở.
 
-\[
-a^2-b^2=ab-b^2,
-\]
+Ví dụ hợp lệ:
 
-\[
-(a-b)(a+b)=b(a-b).
-\]
+1. Từ định nghĩa số chẵn, nếu `n = 2k` thì `n` chia hết cho 2.
+2. Ta chứng minh `n² = 2(2k²)` khi `n = 2k`.
+3. Vì `2k²` là số nguyên, `n²` chia hết cho 2.
 
-Đến đây các đẳng thức vẫn đúng. Nếu “khử \(a-b\)” hai vế, sẽ có:
+Kết luận được xây dựng từ định nghĩa và phép biến đổi đại số. Đây không phải vòng quanh vì không giả sử trước điều cần chứng minh.
 
-\[
-a+b=b,
-\]
+Ngược lại, nếu một chứng minh viết “`n²` chẵn vì `n` chẵn” trong khi mục tiêu là chứng minh “`n²` chẵn thì `n` chẵn”, thì nó đã dùng điều ngược lại với mục tiêu mà chưa giải thích vì sao điều đó đúng. Phát biểu “n chẵn thì n² chẵn” là một chiều kéo theo khác, không thể tự động thay thế chiều cần chứng minh.
 
-rồi thay \(a=b=1\) để nhận \(2=1\).
+## 4. Thiếu giả thiết và giả thiết ẩn
 
-Bước khử là sai vì \(a-b=0\). Quy tắc:
-
-\[
-cx=cy\Longrightarrow x=y
-\]
-
-trên số thực cần điều kiện \(c\ne0\). Trong ví dụ, chính giả thiết ban đầu bảo đảm điều kiện ấy không được đáp ứng.
-
-### 4.2. Nhân bất đẳng thức mà không kiểm tra dấu
-
-Từ \(a<b\), chỉ được suy ra \(ac<bc\) khi \(c>0\). Nếu \(c<0\), chiều phải đổi:
-
-\[
-ac>bc.
-\]
-
-Ví dụ, \(1<2\), nhưng nhân với \(-1\) cho \(-1>-2\), không phải \(-1<-2\).
-
-### 4.3. Đồng nhất \(\sqrt{x^2}\) với \(x\)
-
-Với \(x\in\mathbb R\):
-
-\[
-\sqrt{x^2}=|x|.
-\]
-
-Để thay bằng \(x\), cần \(x\ge0\). Nếu \(x=-3\), ta có \(\sqrt{x^2}=3\ne-3\).
-
-Các điều kiện về miền, dấu, tính khác \(0\) và sự tồn tại đều là thông tin toán học. Không thể bỏ chúng chỉ vì phép biến đổi quen thuộc.
-
-## 5. Tập rỗng làm lộ giả thiết tồn tại bị dùng ngầm
-
-Xét suy luận:
-
-\[
-\forall x\in D\;P(x)
-\quad\therefore\quad
-\exists x\in D\;P(x).
-\]
-
-Suy luận này cần \(D\ne\varnothing\). Nếu \(D=\varnothing\), tiền đề phổ dụng đúng còn kết luận tồn tại sai.
-
-Lỗi thường được che trong câu:
-
-> Lấy một phần tử \(d\in D\). Vì mọi phần tử thỏa \(P\), nên \(P(d)\).
-
-Việc lấy \(d\) là hợp lệ khi đã có cơ sở rằng \(D\) có phần tử. Nó không được bảo đảm chỉ từ phát biểu phổ dụng.
-
-Tương tự, muốn nói \(m\) là phần tử lớn nhất của \(D\), phải có cả:
-
-\[
-m\in D
-\qquad\text{và}\qquad
-\forall x\in D\;(x\le m).
-\]
-
-Chỉ có điều kiện thứ hai không đủ. Khi \(D\) rỗng, mọi số thực đều thỏa điều kiện cận trên, nhưng tập không có phần tử lớn nhất.
-
-## 6. Hai mẫu suy diễn sai rất phổ biến
-
-### 6.1. Khẳng định hệ quả
-
-Mẫu sai:
-
-\[
-P\to Q,
-\qquad Q
-\quad\therefore\quad P.
-\]
+Một mệnh đề toán học luôn được phát biểu trong một phạm vi nhất định. Giả thiết có thể quy định miền của biến, tính chất của đối tượng hoặc điều kiện áp dụng định lý. Nếu bỏ qua một điều kiện quan trọng, kết luận có thể không còn đúng.
 
 Ví dụ:
 
-```text
-Nếu một số chia hết cho 4 thì số đó chẵn.
-Số 6 chẵn.
-Vậy số 6 chia hết cho 4.
-```
+> Nếu `n² = 4` thì `n = 2`.
 
-Hai tiền đề đúng nhưng kết luận sai. Kết luận \(Q\) có thể được bảo đảm bởi nhiều nguyên nhân; biết \(Q\) không đủ khẳng định riêng \(P\).
-
-Quy tắc đúng gần giống nó là modus ponens:
+Phát biểu này sai nếu `n` là số nguyên bất kỳ, vì `n = -2` cũng thỏa `n² = 4`. Muốn kết luận `n = 2`, cần bổ sung giả thiết `n ≥ 0`:
 
 \[
-P\to Q,
-\qquad P
-\quad\therefore\quad Q.
+n\in\mathbb{Z},\quad n\ge 0,\quad n^2=4\quad\Rightarrow\quad n=2.
 \]
 
-### 6.2. Phủ định tiền đề
+Giả thiết `n ≥ 0` không phải chi tiết phụ. Nó loại bỏ nghiệm âm và làm cho kết luận được bảo đảm.
 
-Mẫu sai:
+### Các loại giả thiết thường bị bỏ sót
+
+| Loại giả thiết | Ví dụ điều kiện cần nêu | Hệ quả nếu bỏ qua |
+|---|---|---|
+| Miền xác định | `n` là số nguyên | Một tính chất về chẵn lẻ có thể không có nghĩa trên số thực |
+| Dấu hoặc thứ tự | `x ≥ 0` | Có thể chọn nhầm nghiệm hoặc áp dụng sai bất đẳng thức |
+| Khác 0 | `b ≠ 0` khi chia cho `b` | Có phép chia không xác định |
+| Tính hữu hạn | Tập hoặc dãy có hữu hạn phần tử | Tổng, vòng lặp hoặc phép quy nạp có thể không áp dụng như dự định |
+| Tính độc lập/duy nhất | Mỗi khóa ánh xạ tới đúng một giá trị | Có thể suy ra sai về hàm hoặc ánh xạ |
+| Điều kiện định lý | Ma trận khả nghịch, đồ thị liên thông, số nguyên tố... | Dùng kết quả ngoài phạm vi của định lý |
+| Giới hạn biểu diễn | Không tràn số, giá trị nằm trong miền kiểu | Chứng minh trên số học lý tưởng không khớp chương trình |
+
+Khi đọc một chứng minh, hãy đánh dấu mọi phép chia, căn bậc hai, phép biến đổi bất đẳng thức, phép đổi thứ tự lượng từ và lần áp dụng định lý. Mỗi thao tác có thể đòi hỏi một điều kiện riêng.
+
+## 5. Ví dụ về thiếu giả thiết trong biến đổi đại số
+
+Xét lập luận:
 
 \[
-P\to Q,
-\qquad\neg P
-\quad\therefore\quad\neg Q.
+ab=ac\quad\Rightarrow\quad b=c.
 \]
+
+Lập luận này chưa đúng nếu không có giả thiết `a ≠ 0`. Nếu `a = 0`, hai vế đều bằng 0 với mọi `b` và `c`. Chẳng hạn `a = 0`, `b = 2`, `c = 5` thì `ab = ac` nhưng `b ≠ c`.
+
+Phát biểu chính xác là:
+
+\[
+ab=ac\quad\land\quad a\ne 0\quad\Rightarrow\quad b=c.
+\]
+
+Từ `ab = ac`, chuyển vế được `a(b-c)=0`. Vì tích bằng 0 trong số thực hoặc số nguyên nên `a = 0` hoặc `b-c = 0`. Khi có thêm `a ≠ 0`, ta loại trường hợp đầu và suy ra `b = c`.
+
+Đây là ví dụ điển hình của việc một phép biến đổi tưởng như quen thuộc nhưng thực chất cần giả thiết. “Chia hai vế cho `a`” chỉ hợp lệ khi `a` khác 0.
+
+## 6. Suy diễn sai: hình thức lập luận không bảo đảm kết luận
+
+Suy diễn sai (*invalid inference*) xảy ra khi kết luận không được bảo đảm bởi các tiền đề. Có thể kiểm tra tính không hợp lệ bằng cách tìm một phản ví dụ: một cách gán hoặc tình huống mà tất cả tiền đề đúng nhưng kết luận sai.
+
+### Khẳng định hệ quả
+
+Hình thức sai:
+
+\[
+P\rightarrow Q,\quad Q\quad\therefore P.
+\]
+
+Biết `P` dẫn đến `Q` và `Q` đã xảy ra không chứng minh `P` là nguyên nhân hoặc điều kiện đã xảy ra. Có thể có một con đường khác làm `Q` đúng.
 
 Ví dụ:
 
-```text
-Nếu một số chia hết cho 4 thì số đó chẵn.
-Số 6 không chia hết cho 4.
-Vậy số 6 không chẵn.
-```
+- Nếu trời mưa thì đường ướt.
+- Đường đang ướt.
+- Kết luận: trời mưa.
 
-Kết luận lại sai. Không đáp ứng một điều kiện đủ không có nghĩa là thuộc tính kết quả không thể xảy ra.
+Kết luận không được bảo đảm; đường có thể ướt vì được tưới nước.
 
-Quy tắc đúng là modus tollens:
+### Phủ định tiền đề
 
-\[
-P\to Q,
-\qquad\neg Q
-\quad\therefore\quad\neg P.
-\]
-
-Ví dụ, nếu một số không chẵn, nó không thể chia hết cho \(4\).
-
-### 6.3. Cách bác bỏ bằng giá trị chân lý
-
-Cả hai mẫu sai đều có thể bị bác bỏ bằng cách gán \(P\) sai và \(Q\) đúng. Khi đó \(P\to Q\) đúng, các tiền đề bổ sung của từng mẫu đúng, nhưng kết luận tương ứng sai.
-
-Đây là một phản mô hình: tất cả tiền đề đúng trong khi kết luận sai.
-
-## 7. Đảo chiều kéo theo và nhầm điều kiện cần, đủ
-
-Nếu đã có:
+Hình thức sai:
 
 \[
-P\to Q,
+P\rightarrow Q,\quad \neg P\quad\therefore\neg Q.
 \]
 
-thì \(P\) là điều kiện đủ cho \(Q\), còn \(Q\) là điều kiện cần cho \(P\).
+Việc `P` không xảy ra không loại trừ khả năng `Q` đúng vì một lý do khác. Ví dụ, trời không mưa nhưng đường vẫn có thể ướt do hệ thống tưới tự động.
 
-Không được tự đổi thành \(Q\to P\). Muốn có tương đương \(P\iff Q\), phải chứng minh thêm chiều ngược lại.
+### Đảo chiều kéo theo
 
-Ví dụ:
+Từ `P → Q` không thể tự suy ra `Q → P`. Ví dụ, nếu một số nguyên chia hết cho 4 thì nó chia hết cho 2; chiều ngược lại sai vì số 6 chia hết cho 2 nhưng không chia hết cho 4.
 
-\[
-A=B\Longrightarrow A\subseteq B
-\]
+### Khái quát hóa từ quá ít trường hợp
 
-đúng. Nhưng:
+Quan sát một vài ví dụ đúng không chứng minh mệnh đề đúng với mọi đối tượng. Nếu phát biểu là `∀x P(x)`, chỉ cần một phản ví dụ để bác bỏ, nhưng cần chứng minh tổng quát để xác nhận.
 
-\[
-A\subseteq B\Longrightarrow A=B
-\]
+Ví dụ, thử `n = 1, 2, 3, 4` đều cho thấy `n² ≥ n`, nhưng từ bốn trường hợp này chưa thể kết luận bất đẳng thức đúng với mọi số thực. Thực tế, với `n = 0.5`, ta có `n² = 0.25 < 0.5`.
 
-sai. Chọn \(A=\{1\}\), \(B=\{1,2\}\): có bao hàm nhưng không có đẳng thức.
+### Nhầm tương quan với quan hệ nhân quả
 
-Một cách kiểm tra nhanh là hỏi: điều kiện đang dùng có đủ mạnh để loại mọi trường hợp phản ví dụ cho kết luận không?
+Hai đại lượng cùng thay đổi không tự chứng minh đại lượng này gây ra đại lượng kia. Có thể tồn tại yếu tố thứ ba ảnh hưởng đến cả hai. Đây là lỗi suy luận về nguyên nhân, khác với việc chứng minh một kéo theo hình thức. Muốn lập luận nhân quả, cần mô hình và bằng chứng phù hợp, không chỉ một bảng dữ liệu tương quan.
 
-## 8. Suy từ một điều đúng về mỗi đối tượng sang một đối tượng chung
+## 7. Dùng phản ví dụ để kiểm tra suy luận
 
-Xét:
+Để bác bỏ một lập luận, hãy tìm một tình huống đáp ứng tất cả tiền đề nhưng làm kết luận sai. Với các công thức Boolean, có thể liệt kê bảng chân trị.
 
-\[
-\forall x\in X\;\exists y\in Y\;R(x,y).
-\]
+Ví dụ với dạng khẳng định hệ quả `P → Q, Q ∴ P`:
 
-Phát biểu cho phép \(y\) phụ thuộc vào \(x\). Nó không tự kéo theo:
+| `P` | `Q` | `P → Q` | Tiền đề `Q` | Kết luận `P` |
+|---|---|---|---|---|
+| Sai | Đúng | Đúng | Đúng | Sai |
 
-\[
-\exists y\in Y\;\forall x\in X\;R(x,y).
-\]
+Ở dòng này, cả hai tiền đề đều đúng nhưng kết luận sai. Vì vậy hình thức suy luận không hợp lệ.
 
-Ví dụ, với mỗi số tự nhiên \(x\), có số \(y=x+1\) lớn hơn nó. Nhưng không có một số tự nhiên \(y\) lớn hơn mọi số tự nhiên.
+Với mệnh đề tổng quát trên một miền, phản ví dụ cần nằm trong đúng miền đó. Nếu giả thiết nói `x` là số nguyên dương, không thể dùng `x = -1` để bác bỏ kết luận. Ngược lại, nếu miền được nêu là toàn bộ số nguyên, `x = -1` hoàn toàn có thể là phản ví dụ hợp lệ.
 
-Lỗi trong một chứng minh thường có dạng:
+Một quy trình tìm phản ví dụ hiệu quả:
 
-```text
-Lấy x tùy ý.
-Chọn y phù hợp với x.
-Vì x tùy ý nên y này phù hợp với mọi x.
-```
+1. Viết lại tiền đề và kết luận bằng ký hiệu rõ ràng.
+2. Xác định điều kiện để từng tiền đề đúng.
+3. Xác định điều kiện làm kết luận sai.
+4. Tìm giá trị hoặc trạng thái thỏa đồng thời các điều kiện đó.
+5. Kiểm tra giá trị có nằm trong miền xác định và thỏa mọi giả thiết ban đầu không.
 
-Câu cuối bỏ qua việc lựa chọn \(y\) đang phụ thuộc vào \(x\). “Tùy ý” không xóa sự phụ thuộc của nhân chứng.
+Nếu không tìm được phản ví dụ, điều đó chưa tự chứng minh lập luận hợp lệ, trừ khi ta đã có một chứng minh tổng quát hoặc đã xét hết miền hữu hạn.
 
-### 8.1. Hai nhân chứng tồn tại không tự trùng nhau
+## 8. Lỗi suy luận trong chứng minh thuật toán
 
-Từ:
+Các lỗi logic thường xuất hiện khi lập luận về chương trình. Cần kiểm tra cả giả thiết toán học và điều kiện thực thi.
 
-\[
-\exists x\;P(x),
-\qquad
-\exists x\;Q(x),
-\]
+### Suy ra tính đúng từ vài ca kiểm thử
 
-không được suy ra:
+Giả sử thuật toán sắp xếp chạy đúng với mười mảng thử nghiệm. Điều đó chỉ cho thấy mười lần chạy ấy cho kết quả đúng. Nó không chứng minh thuật toán đúng với mọi độ dài, mọi giá trị và mọi mẫu dữ liệu.
 
-\[
-\exists x\;(P(x)\land Q(x)).
-\]
+Để chứng minh thuật toán sắp xếp, thường cần xác lập ít nhất hai tính chất:
 
-Có thể có một máy nhanh và một máy có nhiều bộ nhớ, nhưng không máy nào có cả hai thuộc tính.
+- **Thứ tự:** mảng kết quả không giảm, ví dụ `a[i] ≤ a[i+1]` với mọi chỉ số kề hợp lệ.
+- **Bảo toàn phần tử:** kết quả chứa đúng các phần tử đầu vào, kể cả số lần xuất hiện của từng giá trị.
 
-Nếu mở các chứng minh con, dùng các tên mới riêng cho hai nhân chứng. Không tự đồng nhất chúng trước khi có lý do bảo đảm chúng là cùng đối tượng.
+Chỉ chứng minh thứ tự là chưa đủ: thuật toán trả về mảng rỗng sẽ có thứ tự không giảm nhưng đã làm mất toàn bộ dữ liệu. Chỉ chứng minh bảo toàn phần tử cũng chưa đủ: giữ nguyên mảng đầu vào bảo toàn phần tử nhưng có thể chưa sắp xếp.
 
-## 9. Một phép biến đổi một chiều không phải phép tương đương
+### Dùng bất biến mà chưa chứng minh
 
-Từ \(x=1\), ta có thể bình phương để suy ra \(x^2=1\). Nhưng từ \(x^2=1\), không được suy ra riêng \(x=1\), vì \(x=-1\) cũng thỏa phương trình bình phương.
+Một bất biến vòng lặp phải được chứng minh qua ba giai đoạn: khởi tạo, bảo toàn và kết thúc. Nếu bỏ qua khởi tạo hoặc chỉ khẳng định thân vòng lặp “duy trì bất biến” mà không phân tích cập nhật, chứng minh còn thiếu.
 
-Vì vậy, chuỗi:
+Ví dụ, khi tính tổng tiền tố của mảng, có thể chọn bất biến: sau khi xử lý `i` phần tử đầu, `sum` bằng tổng `a[0]` đến `a[i-1]`. Cần chứng minh:
 
-```text
-Muốn chứng minh x = 1.
-Bình phương điều đó thì x² = 1.
-Ta biết x² = 1.
-Vậy x = 1.
-```
+- Ban đầu `i = 0`, `sum = 0`, đúng bằng tổng rỗng theo quy ước.
+- Mỗi bước cộng `a[i]` và tăng `i` lên 1, nên bất biến tiếp tục đúng.
+- Khi `i = n`, bất biến cho biết `sum` bằng tổng toàn bộ mảng.
 
-là sai nếu không có thêm điều kiện như \(x\ge0\).
+Nếu chương trình dùng kiểu số hữu hạn, còn cần bảo đảm tổng trung gian không tràn hoặc có quy tắc số học phù hợp.
 
-Điều đã biết chỉ là một điều kiện cần cho mục tiêu, chưa đủ cho mục tiêu.
+### Bỏ qua tiền điều kiện của hàm
 
-### 9.1. Suy nghĩ ngược được phép, nhưng phải kiểm tra chiều
+Một hàm tìm kiếm nhị phân chỉ có thể dựa vào thứ tự của mảng nếu mảng đã được sắp xếp theo cùng quy tắc so sánh. Nếu bỏ qua tiền điều kiện này, việc suy luận rằng phần tử bị loại khỏi nửa mảng không thể chứa khóa cần tìm sẽ không còn được bảo đảm.
 
-Khi tìm ý tưởng, có thể bắt đầu từ mục tiêu và xem nó dẫn đến dạng nào dễ xử lý. Để trình bày thành chứng minh, cần:
+Đặc tả cần nêu rõ:
 
-- Chứng minh các bước là tương đương và nối đến một điều đã biết đúng; hoặc
-- Viết lại chuỗi theo chiều từ giả thiết đến kết luận bằng các suy ra hợp lệ.
+- Tiền điều kiện: dữ liệu đầu vào có tính chất gì?
+- Hậu điều kiện: điều gì phải đúng sau khi hàm kết thúc?
+- Điều kiện kết thúc: vì sao thuật toán dừng?
+- Miền dữ liệu: kiểu số, kích thước và giá trị đặc biệt nào được phép?
 
-Ví dụ, với số thực \(a,b\):
+## 9. Phân biệt lỗi logic và lỗi dữ liệu/biểu diễn
 
-\[
-a^2+b^2\ge2ab
-\iff
-(a-b)^2\ge0.
-\]
+Một chương trình có thể sai vì lập luận thuật toán không hợp lệ, hoặc vì giả thiết toán học không khớp với cách dữ liệu được biểu diễn.
 
-Mọi bước ở đây đều đảo được, và vế phải đã biết đúng. Do đó, chuỗi tương đương này có thể hoàn thành chứng minh.
+Ví dụ, chứng minh trên tập số nguyên `ℤ` có thể dùng tính chất rằng mọi số nguyên dương đều có một số nguyên kế tiếp. Khi cài đặt bằng kiểu số nguyên có giới hạn, phép tăng giá trị lớn nhất có thể tràn. Lập luận toán học vẫn đúng trên `ℤ`, nhưng chương trình đã không thực hiện cùng phép toán trên cùng miền.
 
-Vấn đề không nằm ở vị trí viết mục tiêu trên giấy, mà nằm ở việc hướng suy ra đã được bảo đảm hay chưa.
+Tương tự, `double` chỉ biểu diễn hữu hạn các giá trị dấu phẩy động. So sánh trực tiếp hai kết quả tính toán với `==` có thể không phản ánh đẳng thức trên số thực chính xác. Nếu chứng minh dựa vào số học thực, cần nêu cách xử lý sai số hoặc chọn biểu diễn chính xác phù hợp.
 
-## 10. Kiểm thử nhiều ví dụ không tự chứng minh mọi trường hợp
+Khi rà soát một kết luận về chương trình, hãy tách ba câu hỏi:
 
-Giả sử một hàm trả kết quả đúng trên \(100\) đầu vào. Kết quả đó không tự cho:
+1. **Lập luận có hợp lệ không?** Kết luận có thực sự theo sau từ các tiền đề?
+2. **Tiền đề có đúng không?** Các giả thiết có phản ánh đầu vào và trạng thái thực tế?
+3. **Biểu diễn có bảo toàn mô hình không?** Kiểu dữ liệu và phép toán có giữ được các tính chất đã dùng trong chứng minh?
 
-\[
-\forall i\in Inputs\;Correct(i)
-\]
+## 10. Quy trình rà soát một chứng minh
 
-khi miền đầu vào còn nhiều trường hợp chưa xét.
+Khi đọc hoặc viết chứng minh, có thể dùng quy trình sau:
 
-Một phản ví dụ hợp lệ đủ bác bỏ phát biểu phổ dụng. Nhưng không tìm thấy phản ví dụ trong phạm vi kiểm tra chỉ bảo đảm rằng các trường hợp đã kiểm tra không làm phát biểu thất bại.
-
-Có thể chứng minh bằng kiểm tra đầy đủ khi miền hữu hạn đã được xác định và mọi trường hợp thực sự được bao phủ. Khi dùng cách này, phải nêu rõ vì sao danh sách trường hợp là đầy đủ; không được thay “mọi” bằng “nhiều”.
-
-## 11. Thiếu một phần của đặc tả: đầu ra sắp xếp chưa đủ
-
-Một thuật toán sắp xếp đúng thường cần đáp ứng ít nhất hai điều kiện:
-
-1. Đầu ra có thứ tự không giảm.
-2. Đầu ra chứa đúng các phần tử của đầu vào với đúng số lần xuất hiện.
-
-Điều kiện thứ hai có thể diễn đạt bằng việc hai dãy có cùng đa tập phần tử, tức cùng giá trị và cùng số lần lặp của từng giá trị.
-
-Xét hàm:
-
-```text
-function sort_values(input):
-    return []
-```
-
-Dãy rỗng luôn có thứ tự không giảm, vì không có cặp kề nhau vi phạm. Nếu chỉ chứng minh đầu ra có thứ tự rồi kết luận thuật toán sắp xếp đúng, ta đã bỏ sót yêu cầu bảo toàn dữ liệu.
-
-Với đầu vào `[2, 1]`, hàm trả `[]`. Điều kiện thứ tự đúng nhưng điều kiện giữ nguyên các phần tử sai.
-
-Đây là lỗi suy từ một phần của hậu điều kiện sang toàn bộ hậu điều kiện. Để sửa, cần viết đủ đặc tả:
-
-\[
-Sorted(output)
-\land
-SameMultiset(input,output).
-\]
-
-Sau đó chứng minh từng thành phần. Đặt tên một điều kiện là `Correct` không làm nó tự mang đầy đủ nội dung đúng đắn; định nghĩa phải được nêu rõ.
-
-## 12. Cách kiểm tra một chứng minh theo từng dòng
-
-Một quy trình thực hành:
-
-1. **Chép lại mục tiêu.** Giữ nguyên miền, lượng từ, giả thiết và kết luận.
-2. **Liệt kê cơ sở được phép dùng.** Tách giả thiết chung, định nghĩa, kết quả đã biết và giả thiết tạm.
-3. **Đánh dấu mỗi bước suy ra.** Ghi bước đó dùng dòng nào và quy tắc nào.
-4. **Kiểm tra điều kiện phụ.** Có cần khác \(0\), không âm, không rỗng, thuộc miền hoặc tên nhân chứng mới không?
-5. **Theo dõi phạm vi giả thiết.** Sau khi đóng chứng minh con, điều gì còn được giữ lại?
-6. **Theo dõi sự phụ thuộc.** Nhân chứng hoặc hằng số có thay đổi theo biến mà nó phải độc lập không?
-7. **Tìm dòng sai đầu tiên.** Các dòng sau có thể sai do kế thừa lỗi, nên sửa từ điểm bắt đầu hỏng.
-8. **Thử phản mô hình.** Có thể làm mọi giả thiết đúng mà kết luận sai không?
-
-Có thể dùng một bảng nhỏ khi chứng minh dài:
-
-| Dòng | Khẳng định | Cơ sở | Điều kiện cần |
-|---|---|---|---|
-| 1 | \(a=b\) | Giả thiết | \(a,b\in\mathbb R\) |
-| 2 | \((a-b)(a+b)=b(a-b)\) | Biến đổi từ dòng 1 | Các phép tính trên số thực |
-| 3 | \(a+b=b\) | Khử \(a-b\) | \(a-b\ne0\) |
-
-Bảng làm lộ rằng điều kiện ở dòng 3 không được đáp ứng khi đã có \(a=b\).
-
-## 13. Sửa lập luận theo đúng loại lỗi
-
-| Loại lỗi | Hướng sửa |
-|---|---|
-| Dùng kết luận làm cơ sở | Tìm chuỗi suy ra từ giả thiết hoặc kết quả độc lập |
-| Viện dẫn bổ đề có vòng phụ thuộc | Chứng minh bổ đề bằng cơ sở khác hoặc tổ chức lại thứ tự chứng minh |
-| Thiếu điều kiện của phép biến đổi | Bổ sung điều kiện vào phát biểu nếu phù hợp, hoặc đổi cách lập luận |
-| Đảo chiều kéo theo | Chứng minh thêm chiều ngược hoặc giữ đúng kết luận một chiều |
-| Đồng nhất các nhân chứng | Giữ tên và phạm vi riêng; bổ sung điều kiện nếu cần chúng trùng nhau |
-| Đổi thứ tự lượng từ | Theo dõi nhân chứng được phép phụ thuộc vào biến nào |
-| Chỉ chứng minh một phần đặc tả | Viết đầy đủ hậu điều kiện và chứng minh từng phần |
-| Khái quát từ ví dụ | Chứng minh cho đối tượng tùy ý hoặc kiểm tra đầy đủ miền hữu hạn |
-
-Thêm một giả thiết có thể làm một phát biểu mới đúng, nhưng nó cũng thay đổi nội dung bài toán. Sau khi sửa, cần phát biểu lại rõ ràng và kiểm tra rằng phiên bản mới đáp ứng yêu cầu cần giải quyết.
-
-## 14. Bài tập có lời giải
-
-### Bài 1: Chỉ ra dòng sai đầu tiên
-
-Cho \(a=b=2\). Một lập luận từ \((a-b)(a+b)=b(a-b)\) suy ra \(a+b=b\). Lỗi ở đâu?
-
-**Lời giải:** bước khử \(a-b\) không hợp lệ vì \(a-b=0\). Đẳng thức trước đó chỉ là \(0=0\), không cung cấp đẳng thức giữa các thừa số còn lại.
-
-### Bài 2: Nhận diện mẫu suy diễn
-
-“Những số chia hết cho \(6\) đều chia hết cho \(3\). Số \(9\) chia hết cho \(3\). Vậy \(9\) chia hết cho \(6\).”
-
-**Lời giải:** khẳng định hệ quả: \(P\to Q,Q\therefore P\). Hai tiền đề đúng nhưng kết luận sai. Tính chia hết cho \(3\) không đủ bảo đảm tính chia hết cho \(6\).
-
-### Bài 3: Thiếu giả thiết về dấu
-
-Một chứng minh dùng \(\sqrt{x^2}=x\) với \(x\in\mathbb R\). Cần sửa thế nào?
-
-**Lời giải:** dùng \(\sqrt{x^2}=|x|\), hoặc bổ sung điều kiện \(x\ge0\) nếu bài toán cho phép. Phản ví dụ \(x=-1\) cho thấy đẳng thức ban đầu không đúng trên toàn bộ số thực.
-
-### Bài 4: Có vòng quanh không?
-
-Để chứng minh \(P\to Q\), ta giả sử \(P\), suy ra \(Q\), rồi kết luận \(P\to Q\). Việc giả sử \(P\) có phải vòng quanh không?
-
-**Lời giải:** không. Đó là cách chứng minh mệnh đề kéo theo. Giả thiết tạm \(P\) được giải phóng ở kết luận \(P\to Q\); ta không kết luận \(Q\) đúng vô điều kiện.
-
-### Bài 5: Hai tài nguyên tồn tại
-
-“Có máy hỗ trợ GPU. Có máy đủ bộ nhớ. Vậy có máy vừa hỗ trợ GPU vừa đủ bộ nhớ.” Điều gì chưa được bảo đảm?
-
-**Lời giải:** hai mệnh đề tồn tại có thể có hai nhân chứng khác nhau. Có thể một máy có GPU nhưng thiếu bộ nhớ, máy kia đủ bộ nhớ nhưng không có GPU. Cần thông tin rằng cùng một máy có cả hai thuộc tính.
-
-### Bài 6: Thiếu một thành phần của hậu điều kiện
-
-Một hàm sắp xếp luôn trả dãy chỉ chứa phần tử nhỏ nhất của đầu vào không rỗng. Người viết chứng minh đầu ra có thứ tự nên kết luận hàm đúng. Lỗi gì xảy ra?
-
-**Lời giải:** chỉ chứng minh thứ tự, chưa chứng minh bảo toàn đa tập phần tử. Với đầu vào `[3, 1, 2]`, đầu ra `[1]` có thứ tự nhưng làm mất dữ liệu. Hậu điều kiện của sắp xếp chưa được chứng minh đầy đủ.
-
-### Bài 7: Tìm giả thiết không rỗng
-
-“Mọi tệp trong thư mục đều đã kiểm tra. Lấy một tệp trong đó, suy ra có tệp đã kiểm tra.” Điều kiện nào còn thiếu?
-
-**Lời giải:** thư mục phải có ít nhất một tệp. Khi thư mục rỗng, tiền đề phổ dụng đúng nhưng không có tệp để chọn và kết luận tồn tại sai.
-
-### Bài 8: Kiểm tra chiều biến đổi
-
-Biết \(x^2=4\), một người kết luận \(x=2\) vì “bình phương \(2\) bằng \(4\)”. Kết luận đã đủ cơ sở chưa?
-
-**Lời giải:** chưa. Trên số thực, \(x=-2\) cũng thỏa \(x^2=4\). Cần kết luận \(x\in\{-2,2\}\), hoặc có thêm điều kiện như \(x\ge0\) để chọn \(x=2\).
-
-## 15. Thói quen giúp lập luận đáng tin cậy
-
-Hãy phân biệt điều được cho, điều đang giả sử tạm và điều đang cần chứng minh. Với mỗi bước quan trọng, nêu nguồn và điều kiện áp dụng. Khi nghi ngờ một suy diễn, thử tìm tình huống làm toàn bộ tiền đề đúng nhưng kết luận sai.
-
-Một chứng minh tốt không chỉ dẫn đến đáp án đúng mà còn cho thấy vì sao kết luận bắt buộc theo từ giả thiết. Thói quen kiểm tra phạm vi, miền, dấu, nhân chứng và chiều suy ra giúp phát hiện lỗi trong cả bài toán toán học lẫn lập luận về chương trình.
+1. **Tách mục tiêu:** viết rõ điều cần chứng minh, các tiền đề và miền xác định.
+2. **Đánh dấu giả thiết:** ghi lại mọi điều kiện như khác 0, không âm, hữu hạn, liên thông, sắp xếp hoặc khả nghịch.
+3. **Kiểm tra từng bước:** xác định quy tắc suy luận hoặc định lý được dùng ở mỗi chuyển đổi.
+4. **Tìm vòng quanh:** xem có bước nào đã giả sử kết luận hoặc dùng một bổ đề chưa được chứng minh tương đương với kết luận không.
+5. **Tìm phản ví dụ:** thử xây dựng trường hợp mọi tiền đề đúng nhưng kết luận sai.
+6. **Kiểm tra điều kiện áp dụng:** đối chiếu miền và giả thiết của định lý với tình huống đang xét.
+7. **Kiểm tra cài đặt:** nếu kết luận áp dụng cho chương trình, xét kiểu dữ liệu, trạng thái, lỗi ngoại lệ và điều kiện kết thúc.
+8. **Viết lại chỗ thiếu:** bổ sung giả thiết hợp lệ nếu đó là điều kiện thực sự của bài toán; nếu không thể bổ sung, sửa hoặc bác bỏ kết luận.
+
+Không được tự thêm giả thiết chỉ để làm cho kết luận mong muốn trở thành đúng mà không nói rõ. Nếu một điều kiện không có trong đề bài hoặc hợp đồng phần mềm, cần chỉ ra rằng kết luận hiện tại chưa được chứng minh.
+
+## 11. Tự kiểm tra
+
+1. Một người nói: “Thuật toán đúng vì nó thực hiện đúng đặc tả; đặc tả đúng vì thuật toán thực hiện nó.” Lập luận có vấn đề gì?
+2. Phát biểu “nếu `x² = 9` thì `x = 3`” thiếu giả thiết nào nếu `x` là số thực?
+3. Vì sao từ `ab = ac` không thể luôn suy ra `b = c`?
+4. Cho `P → Q` và `Q`. Có thể kết luận `P` không? Hãy đưa ra một cách gán phản ví dụ.
+5. Cho `P → Q` và `¬P`. Có thể kết luận `¬Q` không? Vì sao?
+6. Một thuật toán sắp xếp trả về mảng tăng dần nhưng toàn bộ phần tử đã bị xóa. Tính chất nào đúng và tính chất nào sai?
+7. Vì sao kiểm thử nhiều đầu vào không tự chứng minh thuật toán đúng với mọi đầu vào?
+8. Khi dùng tìm kiếm nhị phân, giả thiết nào về đầu vào là thiết yếu?
+
+**Gợi ý trả lời:**
+
+1. Đây là lập luận vòng quanh: thuật toán và đặc tả được dùng để xác nhận lẫn nhau mà không có căn cứ độc lập chứng minh một trong hai.
+2. Cần thêm `x ≥ 0`; nếu không, `x = -3` cũng thỏa `x² = 9`.
+3. Cần `a ≠ 0`. Nếu `a = 0`, đẳng thức đúng với mọi `b`, `c`.
+4. Không. Chọn `P = false`, `Q = true`; khi đó `P → Q` và `Q` đúng nhưng `P` sai.
+5. Không. Khi `P` sai, `Q` vẫn có thể đúng; đây là lỗi phủ định tiền đề.
+6. Thứ tự không giảm có thể đúng một cách rỗng, nhưng tính chất bảo toàn phần tử sai.
+7. Kiểm thử chỉ xét hữu hạn trường hợp; miền đầu vào có thể lớn hoặc vô hạn và còn nhiều trạng thái chưa được thử.
+8. Mảng phải được sắp xếp theo cùng thứ tự và quy tắc so sánh mà thuật toán tìm kiếm sử dụng.
+
+## Kết luận
+
+Một lập luận đáng tin cậy phải bắt đầu từ các giả thiết được nêu rõ và dùng những bước suy luận hợp lệ để đi đến kết luận. Lập luận vòng quanh giả định điều cần chứng minh; thiếu giả thiết làm kết luận vượt quá phạm vi được bảo đảm; suy diễn sai dùng hình thức không hợp lệ hoặc khái quát quá mức. Khi rà soát, hãy xác định miền, kiểm tra điều kiện áp dụng của từng phép biến đổi, tìm phản ví dụ và đối chiếu giả định toán học với dữ liệu thực tế. Những thói quen này giúp chứng minh chặt chẽ hơn và giảm lỗi khi thiết kế, phân tích thuật toán.

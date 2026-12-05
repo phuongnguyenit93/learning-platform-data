@@ -27,7 +27,7 @@ Các interface nền tảng thường gặp:
 
 Spring Data cho phép định nghĩa interface chỉ kế thừa marker `Repository` và khai báo chính xác những chữ ký phương thức cần công khai. Các chữ ký phù hợp với thao tác nền tảng được định tuyến tới repository base implementation; query method mới được phân tích theo tên hoặc annotation.
 
-## 2. Chọn lọc phương thức trực tiếp bằng Repository<T, ID>
+## 2. Chọn lọc phương thức trực tiếp bằng `Repository<T, ID>`
 
 `Repository<T, ID>` chỉ mang thông tin về kiểu domain và kiểu khóa chính. Nó không tự công khai toàn bộ CRUD. Ta có thể sao chép chữ ký những phương thức cần dùng từ các interface CRUD vào interface riêng.
 

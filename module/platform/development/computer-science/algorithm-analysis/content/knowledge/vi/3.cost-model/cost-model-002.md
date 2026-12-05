@@ -1,270 +1,359 @@
 # Mô hình máy truy cập ngẫu nhiên (RAM) và giả định về bộ nhớ
 
-Để phân tích thời gian và bộ nhớ của một thuật toán, trước hết cần xác định ta đang tính chi phí trên một mô hình máy tính nào. Cùng một đoạn chương trình có thể được đánh giá theo số phép toán, số bit cần xử lý, số lần truy cập bộ nhớ chính hoặc số khối dữ liệu phải đọc từ thiết bị lưu trữ. Mỗi mô hình trả lời một câu hỏi khác nhau.
+Khi nói một thuật toán chạy trong \(O(n)\), ta đang đếm một đại lượng nào đó: số phép toán, số lần truy cập bộ nhớ, số bit được xử lý hay thời gian thực tế. Để các kết quả phân tích có thể so sánh, cần thống nhất một mô hình tính toán và quy tắc tính chi phí. Mô hình máy truy cập ngẫu nhiên (Random Access Machine — RAM) là mô hình trừu tượng thường dùng để phân tích thời gian và bộ nhớ của thuật toán tuần tự.
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, mô hình máy truy cập ngẫu nhiên (Random Access Machine, viết tắt là RAM) là điểm khởi đầu để mô tả chi phí thuật toán. Mô hình này giúp ta tập trung vào cấu trúc tính toán: chương trình thực hiện những thao tác nào, mỗi thao tác được tính bao nhiêu chi phí, và thuật toán cần bao nhiêu ô nhớ. Để dùng kết quả đúng cách, người học phải hiểu rõ các giả định về bộ nhớ, kích thước từ máy, phép toán và cách biểu diễn đầu vào.
+RAM giúp ta tập trung vào cấu trúc thuật toán thay vì phụ thuộc vào một bộ xử lý, hệ điều hành hoặc ngôn ngữ lập trình cụ thể. Tuy vậy, mọi kết luận dựa trên RAM đều phụ thuộc vào các giả định về thao tác cơ bản, kích thước từ máy, số học và cách truy cập bộ nhớ. Nếu các giả định không phù hợp với dữ liệu hoặc hệ thống đang xét, số phép toán RAM có thể không phản ánh đúng chi phí thực tế.
 
-## 1. Vì sao cần một mô hình tính chi phí?
+## 1. Mục tiêu học tập
 
-Một chương trình chạy trên máy thật chịu ảnh hưởng của bộ xử lý, bộ nhớ đệm, RAM, thiết bị lưu trữ, hệ điều hành, trình biên dịch và dữ liệu đầu vào. Nếu chỉ đo thời gian chạy, ta biết chương trình mất bao lâu trong một lần thử cụ thể, nhưng khó giải thích phần chi phí nào tăng theo kích thước đầu vào và khó so sánh công bằng giữa các thuật toán.
+Sau bài học, bạn có thể:
 
-Mô hình tính chi phí trừu tượng hóa phần cứng thành một tập giả định có thể phân tích. Thay vì dự đoán chính xác số giây, ta đếm các thao tác cơ bản và lượng bộ nhớ mà thuật toán sử dụng. Sau đó, ta biểu diễn chi phí theo kích thước đầu vào, thường bằng ký pháp tiệm cận.
+- Giải thích RAM là mô hình tính toán trừu tượng và nêu các thành phần cơ bản của mô hình.
+- Hiểu giả định truy cập ngẫu nhiên và chi phí hằng số của thao tác cơ bản.
+- Phân biệt mô hình chi phí đơn vị, mô hình chi phí theo độ dài toán hạng và mô hình word RAM.
+- Xác định khi nào phép toán số học có thể được xem là \(O(1)\), và khi nào phải tính theo số bit.
+- Phân biệt thời gian chạy, bộ nhớ phụ trợ, bộ nhớ đỉnh và số lần truy cập bộ nhớ.
+- Nhận biết giới hạn của RAM khi phân tích cache, I/O, dữ liệu lớn và các hệ thống song song.
+- Trình bày rõ giả định của mô hình trước khi đưa ra kết luận độ phức tạp.
 
-Ví dụ, khi duyệt một mảng có \(n\) phần tử, ta có thể đếm số lần đọc phần tử. Khi tìm kiếm nhị phân, ta đếm số lần truy cập phần tử giữa và số lần so sánh. Mô hình RAM cho phép coi một lần đọc một ô nhớ và một phép so sánh trên một từ máy là các thao tác có chi phí hằng số theo giả định của mô hình.
+## 2. Vì sao cần một mô hình tính toán?
 
-Một mô hình tốt cần đủ đơn giản để lập luận, đồng thời phải nêu rõ điều gì được tính và điều gì bị bỏ qua. Nếu dữ liệu rất lớn, số lần đọc từ đĩa có thể quan trọng hơn số phép cộng. Nếu số nguyên có hàng triệu bit, chi phí xử lý từng bit không thể được xem như một thao tác hằng số. Khi đó, cần dùng mô hình phù hợp hơn.
+Một chương trình thực thi trên máy thật gồm nhiều thành phần: bộ xử lý, thanh ghi, bộ nhớ chính, bộ nhớ đệm, thiết bị lưu trữ, hệ điều hành và trình biên dịch. Cùng một thuật toán có thể có thời gian chạy khác nhau khi thay đổi bộ xử lý, kích thước cache, tốc độ bộ nhớ, cách bố trí dữ liệu hoặc cách biên dịch.
 
-## 2. Máy RAM trừu tượng gồm những gì?
+Nếu chỉ đo thời gian bằng giây, rất khó rút ra một kết luận tổng quát về tốc độ tăng trưởng theo kích thước đầu vào. Thay vào đó, phân tích thuật toán thường xây dựng một mô hình tính toán, quy định những thao tác nào được phép và mỗi thao tác tốn bao nhiêu đơn vị chi phí.
 
-Có thể hình dung máy RAM như một bộ xử lý thực hiện chương trình, một số thanh ghi và một vùng nhớ gồm các ô có địa chỉ. Bộ xử lý đọc dữ liệu từ ô nhớ, thực hiện phép toán, rồi ghi kết quả trở lại thanh ghi hoặc bộ nhớ.
+Một mô hình tốt cần đủ đơn giản để suy luận, nhưng cũng cần giữ lại những đặc điểm quan trọng của bài toán. Mô hình RAM thường phù hợp khi muốn phân tích thuật toán tuần tự xử lý dữ liệu trong bộ nhớ chính và khi các thao tác trên một từ máy có thể được xem là thao tác cơ bản.
 
-~~~mermaid
-flowchart LR
-    I["Đầu vào"] --> M["Bộ nhớ gồm các ô có địa chỉ"]
-    M <-->|"đọc / ghi"| C["Bộ xử lý và thanh ghi"]
-    C --> O["Đầu ra"]
-    P["Chương trình và bộ đếm lệnh"] --> C
-~~~
+Ví dụ, khi phân tích việc duyệt một mảng \(n\) phần tử, ta thường muốn biết số lần đọc phần tử tăng tuyến tính theo \(n\). Không cần biết bộ xử lý cụ thể là loại nào để nhận ra rằng thuật toán phải truy cập từng phần tử. RAM cung cấp một cách đếm thống nhất cho kiểu phân tích đó.
 
-Các thành phần chính:
+## 3. RAM là gì?
 
-- **Bộ xử lý trừu tượng:** thực hiện các lệnh của thuật toán như cộng, trừ, so sánh, rẽ nhánh và truy cập bộ nhớ.
-- **Thanh ghi:** lưu một số giá trị đang được xử lý. Mô hình thường giả định số thanh ghi hữu hạn và mỗi thanh ghi chứa một từ máy.
-- **Bộ nhớ có địa chỉ:** được xem như một dãy ô nhớ. Mỗi ô có một địa chỉ để chương trình đọc hoặc ghi.
-- **Chương trình:** là chuỗi lệnh được thực thi theo thứ tự, có thể thay đổi luồng điều khiển bằng rẽ nhánh và lặp.
-- **Đầu vào và đầu ra:** dữ liệu của bài toán được đặt trong bộ nhớ hoặc được chuyển qua các thao tác vào/ra theo quy ước của mô hình.
+RAM trong lý thuyết thuật toán là một máy tính trừu tượng có bộ xử lý thực hiện một chuỗi lệnh và một bộ nhớ gồm các ô có địa chỉ. Có thể hình dung mô hình gồm:
 
-Điểm cốt lõi của RAM là khả năng truy cập trực tiếp: chương trình có thể chọn một ô nhớ theo địa chỉ và mô hình tính chi phí cho thao tác đó như một thao tác cơ bản. Thời gian truy cập không phụ thuộc vào việc ô nhớ nằm ở đầu hay cuối dãy địa chỉ. Đây là giả định trừu tượng, giúp phân tích mảng và các cấu trúc truy cập theo chỉ số.
+- **Bộ xử lý:** thực hiện lệnh, điều khiển luồng chương trình và duy trì trạng thái tính toán.
+- **Thanh ghi:** lưu một số giá trị tạm thời như biến, chỉ số, địa chỉ hoặc kết quả trung gian.
+- **Bộ nhớ truy cập theo địa chỉ:** lưu dữ liệu tại các ô nhớ; thuật toán có thể yêu cầu đọc hoặc ghi một ô bằng địa chỉ của nó.
+- **Tập lệnh cơ bản:** quy định các phép toán được thực hiện và chi phí của chúng.
 
-Tên gọi RAM không có nghĩa mô hình là bản mô phỏng chính xác của thanh RAM vật lý. RAM trong phân tích thuật toán là một máy tính lý tưởng hóa, được định nghĩa bởi các quy tắc chi phí.
+Tên “truy cập ngẫu nhiên” nói đến khả năng truy cập trực tiếp một ô nhớ theo địa chỉ. Trong mô hình cơ bản, đọc ô nhớ có địa chỉ \(i\) có chi phí như đọc ô nhớ có địa chỉ \(j\), miễn là cả hai địa chỉ hợp lệ. Chi phí không tăng theo khoảng cách giữa hai địa chỉ.
 
-## 3. Các giả định cơ bản của mô hình RAM
+Điều này khác với thiết bị lưu trữ tuần tự, nơi muốn đọc một vùng dữ liệu có thể phải đi qua dữ liệu nằm trước nó. RAM trừu tượng hóa bộ nhớ thành một không gian địa chỉ có thể truy cập trực tiếp.
 
-Một phân tích chỉ có ý nghĩa khi người đọc biết những thao tác nào được xem là cơ bản. Mô hình RAM cổ điển thường dùng các giả định sau:
+### 3.1. Một bước tính toán
 
-| Thành phần | Giả định thường dùng | Ý nghĩa khi phân tích |
-|---|---|---|
-| Truy cập bộ nhớ | Đọc hoặc ghi một ô theo địa chỉ có chi phí hằng số | Truy cập phần tử mảng theo chỉ số được tính là \(O(1)\) |
-| Thanh ghi và ô nhớ | Mỗi vị trí lưu được một giá trị theo đơn vị của mô hình | Cần xác định giá trị có vừa trong một ô hay phải chiếm nhiều ô |
-| Phép toán cơ bản | Các phép toán thuộc tập lệnh được chọn có chi phí hằng số | Cộng, so sánh, gán và phép toán logic thường được đếm theo đơn vị |
-| Rẽ nhánh | Kiểm tra điều kiện và chuyển đến lệnh tiếp theo có chi phí hằng số | Có thể đếm số lần kiểm tra điều kiện trong vòng lặp |
-| Thực thi tuần tự | Mỗi lệnh được thực hiện theo thứ tự trừ khi có lệnh điều khiển luồng | Có thể cộng chi phí các lệnh để ước lượng tổng thời gian |
-| Dung lượng bộ nhớ | Vùng nhớ trừu tượng đủ lớn cho bài toán đang xét | Phân tích tập trung vào số ô cần dùng thay vì dung lượng vật lý cụ thể |
+Trong mô hình RAM đơn giản, mỗi lệnh cơ bản được tính là một bước. Một lệnh có thể là:
 
-Đây là các giả định của một mô hình phân tích, không phải thuộc tính bắt buộc của mọi máy tính. Khi dùng mô hình, cần nói rõ tập lệnh cơ bản. Chẳng hạn, một mô hình có thể tính phép cộng và so sánh là hằng số, nhưng cách xử lý số nguyên độ dài tùy ý sẽ cần mô hình khác.
+- Đọc một ô nhớ vào thanh ghi.
+- Ghi giá trị từ thanh ghi vào một ô nhớ.
+- Cộng, trừ hoặc so sánh hai giá trị thuộc phạm vi mô hình cho phép.
+- Tính địa chỉ hoặc chỉ số.
+- Thực hiện phép kiểm tra điều kiện và chuyển luồng điều khiển.
+- Tăng hoặc giảm một biến đếm.
 
-### Truy cập ngẫu nhiên có nghĩa gì?
+Một chương trình được xem như chuỗi các bước như vậy. Nếu chương trình thực hiện \(k(n)\) bước trên đầu vào kích thước \(n\), thời gian RAM của nó là \(T(n)=\Theta(k(n))\), theo quy ước mỗi bước cơ bản có chi phí đơn vị.
 
-Truy cập ngẫu nhiên nghĩa là có thể đọc hoặc ghi trực tiếp một ô theo địa chỉ mà không phải đi qua tất cả các ô đứng trước nó. Nếu \(A\) là một mảng, truy cập **A[i]** được xem là \(O(1)\) trong mô hình RAM, với điều kiện địa chỉ hợp lệ và phép tính địa chỉ nằm trong phạm vi các thao tác cơ bản.
+Trong một số tài liệu, lệnh được mô tả ở mức chi tiết khác nhau. Chẳng hạn, phép gán và phép cộng có thể được tính riêng, hoặc một lệnh máy có thể bao gồm nhiều thao tác vi mô. Điều quan trọng là phải dùng một quy ước nhất quán khi so sánh các thuật toán.
 
-Điều này khác với việc tìm một phần tử theo giá trị. Nếu chưa có chỉ mục hay cấu trúc phụ trợ, muốn tìm một giá trị bất kỳ trong mảng chưa sắp xếp, thuật toán thường phải kiểm tra lần lượt các phần tử và có thể cần \(O(n)\) lần truy cập.
+### 3.2. Truy cập bộ nhớ trực tiếp
 
-### Chi phí hằng số không có nghĩa là mọi lệnh tốn bằng nhau trên máy thật
+Một đặc điểm quan trọng của RAM là truy cập theo địa chỉ có chi phí \(O(1)\). Với mảng \(A\), biểu thức \(A[i]\) được mô hình hóa bằng cách tính địa chỉ ô nhớ tương ứng và đọc ô đó. Phép tính địa chỉ và thao tác đọc được xem là hằng số trong mô hình cơ bản.
 
-Trong mô hình, một phép đọc, một phép cộng hoặc một phép so sánh có thể được tính là một đơn vị. Máy thật có thể thực hiện chúng với độ trễ khác nhau. Phân tích tiệm cận thường chấp nhận sự đơn giản hóa này vì mục tiêu là hiểu xu hướng tăng trưởng khi đầu vào lớn lên, không phải dự báo chính xác thời gian chạy.
-
-## 4. Đơn vị dữ liệu và kích thước từ máy
-
-Giả định về kích thước mỗi ô nhớ quyết định cách ta đếm cả thời gian lẫn bộ nhớ. Trong mô hình từ máy (word-RAM), bộ nhớ được chia thành các từ, mỗi từ có \(w\) bit. Một từ có thể lưu một số nguyên hoặc một địa chỉ nằm trong phạm vi biểu diễn của nó.
-
-Nếu thuật toán cần đánh địa chỉ \(n\) ô nhớ, từ máy phải có đủ bit để biểu diễn địa chỉ của các ô đó. Vì vậy, một giả định phổ biến là:
+Ví dụ:
 
 \[
-w \geq \lceil \log_2 n \rceil
+x=A[17]
 \]
 
-Trong nhiều phân tích, người ta chọn \(w = \Theta(\log n)\) để mỗi từ đủ lớn cho địa chỉ và các giá trị có kích thước tương ứng với đầu vào. Tuy nhiên, đây là lựa chọn mô hình, không phải quy luật cho mọi bài toán. Nếu đầu vào chứa số nguyên lớn hơn một từ, giá trị đó cần nhiều từ hoặc phải chuyển sang mô hình đếm theo bit.
+có chi phí \(O(1)\) nếu chỉ xét một lần truy cập ô nhớ và địa chỉ hợp lệ. Điều này không có nghĩa toàn bộ thao tác tìm kiếm phần tử có giá trị \(x\) trong mảng cũng là \(O(1)\). Nếu chưa biết chỉ số của phần tử, thuật toán có thể phải kiểm tra nhiều ô.
 
-### RAM đơn vị và word-RAM
+Truy cập ngẫu nhiên cũng không có nghĩa các lần truy cập thực tế luôn nhanh như nhau. Trên máy thật, truy cập dữ liệu đã nằm trong cache thường nhanh hơn truy cập phải lấy từ bộ nhớ chính. RAM cơ bản bỏ qua khác biệt này.
 
-Hai cách diễn đạt thường gặp có liên quan nhưng cần phân biệt:
+## 4. Mô hình chi phí đơn vị
 
-- **RAM đơn vị (unit-cost RAM):** coi mỗi phép toán cơ bản là một đơn vị chi phí. Trong cách hiểu cổ điển, một ô có thể được xem là chứa một số nguyên trừu tượng; vì thế phép toán trên số nguyên lớn đôi khi cũng bị tính là hằng số.
-- **Word-RAM:** giới hạn giá trị được thao tác trực tiếp trong một từ có \(w\) bit. Các phép toán trên một hoặc một số hữu hạn từ, nếu thuộc tập lệnh được mô hình cho phép, được tính là hằng số. Giá trị lớn hơn một từ phải được biểu diễn bằng nhiều từ và xử lý qua nhiều thao tác.
+Mô hình chi phí đơn vị (unit-cost RAM) gán chi phí hằng số cho mỗi thao tác cơ bản. Một số phép toán thường được tính \(O(1)\) trong mô hình này là:
 
-Word-RAM thường gần với cách lập luận về máy tính hiện đại hơn, nhưng vẫn là mô hình trừu tượng. Tập lệnh được tính là hằng số có thể khác nhau giữa các tài liệu. Vì vậy, khi một kết quả phụ thuộc vào phép nhân, chia, dịch bit hoặc thao tác đặc biệt, cần nêu rõ mô hình có bao gồm phép toán đó hay không.
+| Thao tác | Chi phí mô hình cơ bản |
+|---|---:|
+| Đọc hoặc ghi một ô nhớ | \(O(1)\) |
+| Gán một giá trị vào biến | \(O(1)\) |
+| Cộng hoặc trừ hai toán hạng hợp lệ | \(O(1)\) |
+| So sánh hai giá trị hợp lệ | \(O(1)\) |
+| Kiểm tra điều kiện và rẽ nhánh | \(O(1)\) |
+| Truy cập phần tử mảng theo chỉ số | \(O(1)\) |
+| Tăng một biến đếm | \(O(1)\) |
 
-## 5. Đếm thời gian và bộ nhớ theo RAM
+Từ bảng này, một vòng lặp thực hiện \(n\) lần và mỗi vòng có số thao tác hằng số sẽ có thời gian \(O(n)\). Hai vòng lặp lồng nhau, mỗi vòng chạy \(n\) lần, thường có thời gian \(O(n^2)\), nếu phần thân mỗi lần lặp có chi phí hằng số.
 
-### Thời gian chạy
+### 4.1. Ví dụ: tính tổng mảng
 
-Trong RAM, thời gian thường được ước lượng bằng số thao tác cơ bản mà thuật toán thực hiện. Nếu thao tác thứ \(i\) xuất hiện \(f_i(n)\) lần và có chi phí \(c_i\), tổng chi phí có thể viết:
+Xét thuật toán tính tổng các phần tử của mảng \(A\) có \(n\) phần tử:
 
-\[
-T(n) = \sum_i c_i f_i(n)
-\]
-
-Nếu mỗi \(c_i\) là hằng số và tập thao tác là hữu hạn, phân tích tiệm cận tập trung vào tốc độ tăng trưởng của tổng số thao tác. Chẳng hạn, vòng lặp thực hiện \(n\) lần và mỗi lượt có số thao tác hằng số sẽ có thời gian \(\Theta(n)\).
-
-Ví dụ duyệt một mảng:
-
-~~~python
-def sum_array(values):
+~~~text
+SUM(A, n):
     total = 0
-    for value in values:
-        total += value
+    for i = 0 to n - 1:
+        total = total + A[i]
     return total
 ~~~
 
-Với mảng gồm \(n\) phần tử, thuật toán đọc mỗi phần tử một lần và thực hiện một số phép toán hằng số cho mỗi lượt. Theo mô hình RAM, thời gian là \(\Theta(n)\). Biến tổng và biến lặp chiếm số từ nhớ hằng số, nên bộ nhớ phụ là \(\Theta(1)\) từ máy, nếu mỗi phần tử và tổng đều vừa trong một từ.
+Trong mô hình RAM cơ bản:
 
-Kết luận về bộ nhớ cần nói rõ đơn vị. Nếu số phần tử trong mảng đầu vào không được tính là bộ nhớ phụ, thuật toán trên chỉ cần một lượng bộ nhớ phụ hằng số. Nếu tính cả đầu vào được lưu trong RAM, riêng mảng đã chiếm \(\Theta(n)\) từ.
+- Khởi tạo biến tổng và chỉ số cần số thao tác hằng số.
+- Mỗi vòng lặp đọc một phần tử, cộng vào biến tổng, cập nhật chỉ số và kiểm tra điều kiện; số thao tác cho mỗi vòng là hằng số.
+- Vòng lặp chạy \(n\) lần.
+- Trả về kết quả cần số thao tác hằng số.
 
-### Truy cập phần tử và tìm kiếm nhị phân
-
-Với mảng đã sắp xếp, tìm kiếm nhị phân liên tục thu hẹp đoạn tìm kiếm còn một nửa. Mỗi lượt cần truy cập phần tử giữa và thực hiện một số phép so sánh hằng số. Vì số lần thu hẹp là logarit theo \(n\), thời gian là \(O(\log n)\) theo mô hình RAM.
-
-~~~python
-def binary_search(values, target):
-    left, right = 0, len(values) - 1
-
-    while left <= right:
-        middle = (left + right) // 2
-        if values[middle] == target:
-            return middle
-        if values[middle] < target:
-            left = middle + 1
-        else:
-            right = middle - 1
-
-    return -1
-~~~
-
-Phân tích này dựa trên hai điều kiện: mảng đã được sắp xếp và truy cập theo chỉ số có chi phí hằng số. Bộ nhớ phụ của cách cài đặt lặp là \(O(1)\) từ máy. Nếu dùng phiên bản đệ quy, cần tính thêm không gian ngăn xếp lời gọi.
-
-## 6. Đếm bộ nhớ: ô nhớ, từ máy và bit
-
-Khi báo cáo độ phức tạp không gian, cần nêu đơn vị đang đếm. Có ít nhất ba cách nhìn thường gặp:
-
-1. **Số ô hoặc số từ nhớ:** phù hợp với mô hình RAM và word-RAM.
-2. **Số bit:** phù hợp khi kích thước biểu diễn của dữ liệu có ảnh hưởng đáng kể.
-3. **Bộ nhớ phụ:** lượng bộ nhớ thuật toán cần thêm ngoài vùng lưu đầu vào, theo quy ước của bài toán.
-
-Nếu một thuật toán dùng \(s(n)\) từ, mỗi từ có \(w\) bit, lượng bộ nhớ tương ứng là khoảng:
+Vì vậy:
 
 \[
-s(n) \cdot w \text{ bit}
+T(n)=c_0+c_1n=\Theta(n)
 \]
 
-Với \(w = \Theta(\log n)\), dùng \(O(n)\) từ tương ứng với \(O(n\log n)\) bit. Hai kết quả này không mâu thuẫn; chúng dùng đơn vị khác nhau.
+với các hằng số \(c_0,c_1>0\) phụ thuộc cách đếm lệnh.
 
-Ví dụ, một mảng băm chứa tối đa \(n\) khóa, mỗi khóa vừa trong một từ, thường cần \(O(n)\) từ cho các khóa và cấu trúc phụ trợ. Nếu mỗi khóa là số nguyên \(b\) bit và \(b\) lớn hơn \(w\), riêng phần lưu khóa có thể cần \(O(nb)\) bit, tương đương \(O(nb/w)\) từ, chưa kể chi phí siêu dữ liệu và vùng trống của bảng.
+Thuật toán dùng một số biến phụ cố định, không phụ thuộc \(n\), nên bộ nhớ phụ trợ là \(O(1)\) từ nếu không tính mảng đầu vào. Nếu tính cả vùng nhớ chứa đầu vào, tổng bộ nhớ được cấp phát cho mảng và biến phụ là \(O(n)\) từ.
 
-### Bộ nhớ đầu vào và bộ nhớ phụ
+### 4.2. Ví dụ: truy cập và tìm kiếm
 
-Có hai quy ước báo cáo thường gặp:
+Hai nhiệm vụ sau có chi phí khác nhau:
 
-- **Tổng không gian:** tính cả vùng lưu đầu vào và mọi vùng nhớ mà thuật toán dùng.
-- **Không gian phụ:** chỉ tính phần bộ nhớ bổ sung do thuật toán tạo ra, không tính vùng chứa đầu vào ban đầu.
+- Đọc phần tử đã biết chỉ số \(i\): \(A[i]\), chi phí \(O(1)\).
+- Tìm phần tử có giá trị \(x\) khi chưa biết vị trí: có thể cần quét \(n\) phần tử, chi phí xấu nhất \(O(n)\).
 
-Khi so sánh hai lời giải, cần dùng cùng một quy ước. Một thuật toán sắp xếp tại chỗ có thể dùng \(O(1)\) hoặc \(O(\log n)\) bộ nhớ phụ tùy cách cài đặt, trong khi một thuật toán tạo mảng kết quả mới cần thêm \(O(n)\) từ. Cả hai vẫn phải có vùng nhớ chứa dữ liệu đầu vào nếu đầu vào được giữ trong bộ nhớ.
+Không nên suy luận rằng “mảng truy cập ngẫu nhiên nên tìm kiếm trong mảng là \(O(1)\)”. Truy cập ngẫu nhiên chỉ cho biết chi phí đọc một vị trí đã xác định. Nó không cho biết làm thế nào tìm ra vị trí chứa giá trị cần tìm.
 
-## 7. Khi giả định một phép toán là hằng số không còn phù hợp
+## 5. Kích thước toán hạng và giới hạn của giả định chi phí đơn vị
 
-Mô hình RAM đơn giản có thể che khuất chi phí của dữ liệu có kích thước thay đổi. Đặc biệt, cần thận trọng với số nguyên lớn, chuỗi dài và dữ liệu có cấu trúc phức tạp.
+Một câu hỏi quan trọng là: mỗi ô nhớ lưu được loại giá trị nào? Nếu một ô chứa số nguyên có hàng triệu bit, liệu cộng hai số đó vẫn chỉ tốn một bước?
 
-### Số nguyên lớn và độ phức tạp theo bit
+Trong mô hình chi phí đơn vị thuần túy, có thể giả định mọi phép toán cơ bản trên toán hạng hợp lệ đều tốn \(O(1)\), bất kể giá trị lớn đến đâu. Cách nhìn này tiện lợi về mặt toán học nhưng có thể không phản ánh chi phí của số nguyên độ dài tùy ý trên máy thật.
 
-Giả sử đầu vào là một số nguyên có \(b\) bit. Nếu mô hình tính phép cộng trên một số nguyên tùy ý là một thao tác, chi phí cộng sẽ là \(O(1)\). Nhưng trong cách biểu diễn nhị phân thông thường, phép cộng hai số \(b\) bit cần xử lý qua các bit và có thời gian \(O(b)\).
+Trên phần cứng, thanh ghi có kích thước hữu hạn. Một số nguyên vượt quá kích thước từ máy phải được biểu diễn bằng nhiều từ. Cộng, nhân, so sánh hoặc dịch chuyển các số nhiều từ thường cần nhiều thao tác hơn.
 
-Tương tự, nhân hai số nguyên lớn có chi phí phụ thuộc thuật toán nhân được sử dụng. Nhân theo cách phổ thông cần \(O(b^2)\) thao tác bit. Vì vậy, khi độ dài số nguyên tăng theo đầu vào, phân tích theo bit có thể khác đáng kể với phân tích RAM đơn vị.
+### 5.1. Mô hình chi phí theo độ dài (logarithmic-cost)
 
-Ví dụ: nếu thuật toán cộng \(n\) số nguyên, mỗi số có tối đa \(b\) bit, thì:
+Mô hình chi phí theo độ dài toán hạng tính đến số bit cần để biểu diễn dữ liệu. Nếu một số nguyên có \(b\) bit, các phép toán trên số đó có thể có chi phí phụ thuộc \(b\).
 
-- Theo RAM đơn vị với giả định mỗi phép cộng là hằng số, thời gian có thể được mô tả là \(O(n)\).
-- Theo mô hình bit, mỗi phép cộng có thể cần \(O(b)\) thao tác bit, nên tổng chi phí là \(O(nb)\) trong trường hợp các giá trị và kết quả đều có độ dài cỡ \(b\). Nếu tổng có thể tăng lên đến \(b+\lceil\log_2 n\rceil\) bit, cần dùng độ dài bit của tổng trong phân tích chính xác hơn.
+Ví dụ, cộng hai số nguyên không âm có tối đa \(b\) bit cần xử lý các bit từ thấp lên cao và có thể truyền bit nhớ qua toàn bộ độ dài. Thuật toán cộng nhị phân cơ bản có thời gian \(O(b)\) bit. Vì vậy, không thể luôn xem phép cộng hai số nguyên độ dài tùy ý là \(O(1)\).
 
-Đừng nhầm số lượng phần tử với độ dài biểu diễn. Một đầu vào chỉ có một số nguyên nhưng số đó có thể chứa rất nhiều bit.
+Đối với phép nhân số nguyên, chi phí còn phụ thuộc thuật toán nhân được sử dụng. Nhân kiểu phổ thông hai số có \(b\) bit thường cần \(O(b^2)\) phép toán bit; các thuật toán nhanh hơn có thể giảm bậc này. Kết luận chính là phải chỉ rõ đơn vị chi phí: một phép nhân trên từ máy hay số phép toán bit để nhân hai số nguyên dài.
 
-### Phép toán trên chuỗi và cấu trúc dữ liệu
+### 5.2. Vì sao cách chọn mô hình làm thay đổi kết quả?
 
-So sánh hai chuỗi không nhất thiết là \(O(1)\). Nếu mỗi chuỗi dài tối đa \(L\) ký tự, phép so sánh có thể cần \(O(L)\) thời gian trong trường hợp xấu. Tương tự, sao chép một mảng \(n\) phần tử thường cần \(O(n)\) thao tác, dù lời gọi hàm có thể chỉ chiếm một dòng mã.
+Giả sử thuật toán tính tổng \(n\) số nguyên, mỗi số có tối đa \(b\) bit.
 
-Một mô hình chi phí hữu ích phải đếm công việc thực sự theo kích thước đối tượng được xử lý, không chỉ đếm số câu lệnh ở cấp ngôn ngữ lập trình.
+- Nếu mỗi số vừa trong một từ máy và phép cộng trên từ được tính \(O(1)\), thời gian là \(O(n)\) thao tác từ.
+- Nếu phải xử lý từng bit và số có độ dài \(b\), phép đọc và cộng có thể cần \(O(b)\) thao tác bit cho mỗi phần tử, nên cận đơn giản là \(O(nb)\) thao tác bit.
+- Nếu kết quả trung gian tăng độ dài theo \(n\), cần tính cả số bit của tổng; không nên mặc định kết quả luôn vừa trong một từ.
 
-## 8. RAM không mô tả đầy đủ hệ thống bộ nhớ vật lý
+Một thuật toán có thể là tuyến tính theo số phần tử nhưng không tuyến tính theo tổng số bit của đầu vào. Điều này đặc biệt quan trọng khi dữ liệu chứa số nguyên lớn, số hữu tỉ, số học chính xác hoặc chuỗi mã hóa dài.
 
-Máy tính thực có nhiều tầng lưu trữ với dung lượng và độ trễ khác nhau:
+## 6. Word RAM và kích thước từ máy
 
-- Thanh ghi nằm gần bộ xử lý và thường có độ trễ thấp.
-- Bộ nhớ đệm (cache) giữ dữ liệu được truy cập thường xuyên hoặc gần đây.
-- RAM chính có dung lượng lớn hơn cache nhưng độ trễ truy cập thường cao hơn.
-- SSD và ổ đĩa cung cấp dung lượng lưu trữ lâu dài, nhưng truy cập thường chậm hơn nhiều so với RAM.
+Word RAM là mô hình thường dùng để phân tích thuật toán trên dữ liệu máy tính hiện đại. Bộ nhớ được chia thành các từ (word), mỗi từ chứa \(w\) bit. Các phép toán cơ bản trên một hoặc một số cố định từ máy được tính là \(O(1)\).
 
-Mô hình RAM cơ bản coi các lần truy cập ô nhớ có cùng chi phí. Nó không trực tiếp mô tả cache hit, cache miss, độ trễ truy cập RAM hay chi phí đọc dữ liệu từ đĩa.
+Một từ \(w\) bit có thể biểu diễn \(2^w\) mẫu bit khác nhau. Vì vậy, nếu cần đánh địa chỉ \(M\) ô nhớ, kích thước từ phải đủ để biểu diễn địa chỉ, tức là:
 
-Điều này giải thích vì sao hai thuật toán có cùng độ phức tạp tiệm cận có thể chạy khác nhau trên máy thật. Một thuật toán duyệt tuần tự mảng thường tận dụng tính cục bộ không gian tốt hơn một thuật toán nhảy đến các vị trí rời rạc. Mô hình RAM cơ bản có thể đếm số lần truy cập tương tự, nhưng cache của bộ xử lý có thể tạo ra chênh lệch lớn về thời gian.
+\[
+w\ge\lceil\log_2 M\rceil.
+\]
 
-### Khi nào cần mô hình khác?
+Trong nhiều phân tích, ta giả sử \(w=\Theta(\log n)\) khi \(n\) là quy mô dữ liệu hoặc giới hạn số ô nhớ có thể đánh địa chỉ. Nếu giá trị dữ liệu nằm trong miền \([0,U)\), cần thêm điều kiện từ đủ rộng để biểu diễn giá trị, thường là \(w\ge\lceil\log_2 U\rceil\), hoặc dữ liệu được lưu qua nhiều từ.
 
-| Tình huống | Mô hình nên cân nhắc | Đại lượng quan tâm |
-|---|---|---|
-| Dữ liệu và phép toán vừa trong từ máy | RAM hoặc word-RAM | Số thao tác và số từ nhớ |
-| Số nguyên, chuỗi hoặc khóa có độ dài lớn | Mô hình độ phức tạp theo bit | Số thao tác trên bit và số bit lưu trữ |
-| Dữ liệu lớn hơn RAM, phải đọc theo khối từ đĩa | Mô hình I/O hoặc external-memory | Số lần truyền khối giữa bộ nhớ trong và ngoài |
-| Hiệu năng phụ thuộc cache | Mô hình cache-aware hoặc cache-oblivious | Cache miss và tính cục bộ truy cập |
-| Thuật toán chạy trên nhiều bộ xử lý | Mô hình song song | Tổng công việc, đường găng và chi phí phối hợp |
-| Cần biết thời gian trên một thiết bị cụ thể | Đo thực nghiệm | Thời gian, bộ nhớ và đặc điểm môi trường chạy |
+### 6.1. Những phép toán nào được tính hằng số?
 
-Trong mô hình I/O, dữ liệu thường được truyền theo khối gồm \(B\) phần tử giữa bộ nhớ trong có dung lượng \(M\) và bộ nhớ ngoài. Khi đó, số lần truyền khối có thể là đại lượng quan trọng hơn số phép toán RAM. Ví dụ, thuật toán sắp xếp dữ liệu lớn cần tối ưu số lượt đọc và ghi khối để tránh truy cập đĩa quá nhiều.
+Trong word RAM, các phép toán thường được tính \(O(1)\) gồm:
 
-Các mô hình này bổ sung cho nhau. RAM giúp phân tích cấu trúc thao tác cơ bản; mô hình I/O giúp đánh giá luồng dữ liệu lớn; đo thực nghiệm cho biết hiệu năng trong môi trường cụ thể.
+- Đọc và ghi một từ tại địa chỉ hợp lệ.
+- Cộng, trừ, so sánh các số nguyên nằm trong một từ.
+- Các phép toán bit như AND, OR, XOR, dịch bit và kiểm tra bit.
+- Một số phép toán nhân hoặc chia trên từ, tùy tập lệnh của mô hình.
 
-## 9. Cách chọn và trình bày mô hình trong một bài phân tích
+Định nghĩa word RAM cần nêu rõ tập phép toán được hỗ trợ. Chẳng hạn, nếu phép chia nguyên không được đưa vào tập lệnh cơ bản thì không thể tự động tính nó là \(O(1)\). Các thuật toán khác nhau có thể dùng những biến thể word RAM khác nhau.
 
-Trước khi tính độ phức tạp, hãy xác định các điểm sau:
+Các phép toán trên số có độ dài lớn hơn một từ phải được phân tích theo số từ cần xử lý. Nếu một số có \(b\) bit và \(w\) bit mỗi từ, biểu diễn của nó cần \(\lceil b/w\rceil\) từ. Một phép toán quét toàn bộ biểu diễn thường cần ít nhất số bước tỷ lệ với số từ đó.
 
-1. **Kích thước đầu vào là gì?** Có thể là số phần tử \(n\), số đỉnh và cạnh của đồ thị, số bit \(b\), độ dài chuỗi \(L\), hoặc nhiều tham số cùng lúc.
-2. **Đơn vị dữ liệu là gì?** Một phần tử có vừa trong một từ máy không? Địa chỉ và chỉ số có vừa trong từ không?
-3. **Những thao tác nào được xem là cơ bản?** Có thể là đọc/ghi một từ, cộng, so sánh, phép toán logic hoặc truy cập một phần tử.
-4. **Mỗi thao tác có chi phí nào?** Nếu dữ liệu có độ dài thay đổi, không nên tự động xem mọi phép toán trên nó là hằng số.
-5. **Bộ nhớ được đo theo đơn vị nào?** Số từ, số bit, tổng không gian hay bộ nhớ phụ?
-6. **Dữ liệu có nằm hoàn toàn trong RAM không?** Nếu phải truyền khối từ đĩa, cần thêm mô hình I/O.
-7. **Mục tiêu là phân tích hay dự đoán hiệu năng thật?** Phân tích tiệm cận cho xu hướng; benchmark cho số đo trên phần cứng và dữ liệu cụ thể.
+### 6.2. Tràn số và biểu diễn số nguyên
 
-Một cách trình bày rõ ràng có thể viết như sau:
+Số nguyên \(w\) bit có thể được diễn giải theo kiểu không dấu hoặc có dấu. Khi kết quả vượt miền biểu diễn, phép cộng có thể tràn và quay vòng theo modulo \(2^w\), hoặc chương trình có thể báo lỗi tùy ngôn ngữ và kiểu dữ liệu.
 
-> Ta dùng mô hình word-RAM, trong đó mỗi từ có \(w\) bit, truy cập một từ và các phép toán số học cơ bản trên giá trị vừa trong một từ có chi phí hằng số. Kích thước đầu vào là \(n\) phần tử, mỗi phần tử vừa trong một từ. Độ phức tạp thời gian được tính theo số thao tác trên từ; bộ nhớ phụ được tính theo số từ, không bao gồm mảng đầu vào.
+Trong chứng minh thuật toán, phải bảo đảm các giá trị trung gian nằm trong miền biểu diễn nếu muốn dùng phép toán từ máy. Nếu thuật toán cần số nguyên chính xác lớn tùy ý, cần dùng biểu diễn nhiều từ và tính chi phí theo độ dài.
 
-Nếu bài toán sử dụng số nguyên lớn hơn một từ hoặc dữ liệu không nằm hoàn toàn trong RAM, cần bổ sung giả định hoặc chuyển sang mô hình phù hợp. Nêu mô hình ngay từ đầu giúp người đọc hiểu vì sao một phép toán được tính là hằng số và kết quả có thể áp dụng trong phạm vi nào.
+Ví dụ, phép tính chỉ số cộng một thường được xem là \(O(1)\) trong word RAM. Nhưng tính \(2^n\) dưới dạng số nguyên chính xác có \(n+1\) bit không thể được đánh giá đầy đủ chỉ bằng một phép dịch bit nếu kết quả phải được ghi ra dưới dạng nhiều từ hoặc nhiều bit.
 
-## 10. Những nhầm lẫn thường gặp
+## 7. Giả định về bộ nhớ và cách tính không gian
 
-- **Coi RAM là bản sao chính xác của phần cứng:** RAM phân tích thuật toán là mô hình trừu tượng, không phản ánh trực tiếp cache, tốc độ RAM vật lý hay thiết bị lưu trữ.
-- **Cho rằng truy cập ngẫu nhiên nghĩa là tìm kiếm giá trị mất \(O(1)\):** truy cập một địa chỉ đã biết là hằng số; tìm một giá trị chưa có chỉ mục vẫn có thể cần duyệt nhiều phần tử.
-- **Mặc định mọi phép toán số học đều có chi phí hằng số:** giả định này chỉ phù hợp khi toán hạng vừa trong đơn vị dữ liệu của mô hình và phép toán thuộc tập lệnh được chọn.
-- **Không nói rõ kích thước từ:** nếu một phần tử cần nhiều từ để biểu diễn, số lần đọc và ghi có thể tăng theo độ dài dữ liệu.
-- **Trộn số từ với số bit:** \(O(n)\) từ không đồng nghĩa \(O(n)\) bit; cần nhân với số bit mỗi từ để đổi đơn vị.
-- **Không phân biệt bộ nhớ đầu vào và bộ nhớ phụ:** hai báo cáo có thể khác nhau chỉ vì dùng quy ước đếm khác nhau.
-- **Dùng RAM để giải thích mọi nút thắt hiệu năng:** dữ liệu ngoài bộ nhớ, cache miss hoặc giao tiếp giữa bộ xử lý có thể đòi hỏi mô hình bổ sung.
+Mô hình RAM cũng cần quy định cách đếm bộ nhớ. Thông thường, mỗi ô nhớ hoặc mỗi từ máy chiếm một đơn vị không gian. Thuật toán sử dụng bao nhiêu ô nhớ đồng thời là một cách đo dung lượng cần thiết.
 
-## 11. Tự kiểm tra cách áp dụng mô hình
+Một số khái niệm cần phân biệt:
 
-**Tình huống 1.** Một thuật toán duyệt mảng \(n\) số nguyên, mỗi số vừa trong một từ máy, đúng một lần. Theo word-RAM, thời gian là bao nhiêu?
+- **Bộ nhớ đầu vào:** vùng chứa dữ liệu được cung cấp cho thuật toán.
+- **Bộ nhớ phụ trợ (auxiliary space):** vùng nhớ thêm mà thuật toán sử dụng ngoài đầu vào, theo quy ước của bài toán.
+- **Bộ nhớ đỉnh (peak space):** lượng bộ nhớ đồng thời được sử dụng lớn nhất trong quá trình thực thi.
+- **Bộ nhớ tích lũy được cấp phát:** tổng kích thước các vùng nhớ từng được cấp phát trong toàn bộ quá trình; đại lượng này khác bộ nhớ đỉnh nếu vùng nhớ cũ được giải phóng.
 
-Đáp án: \(\Theta(n)\), vì mỗi phần tử được đọc và xử lý với số thao tác hằng số.
+Khi nói thuật toán dùng \(O(1)\) bộ nhớ phụ trợ, thường có nghĩa nó chỉ cần một lượng hằng số từ ngoài dữ liệu đầu vào. Nếu thuật toán tạo một mảng phụ dài \(n\), bộ nhớ phụ trợ là \(O(n)\) từ.
 
-**Tình huống 2.** Một thuật toán dùng một mảng phụ có \(n\) phần tử, mỗi phần tử chiếm một từ \(w\) bit. Bộ nhớ phụ tính theo từ và theo bit là bao nhiêu?
+### 7.1. Bộ nhớ của lời gọi đệ quy
 
-Đáp án: \(\Theta(n)\) từ và \(\Theta(nw)\) bit. Nếu \(w=\Theta(\log n)\), lượng bộ nhớ là \(\Theta(n\log n)\) bit.
+Mỗi lời gọi đệ quy thường cần một khung ngăn xếp để lưu tham số, biến cục bộ và vị trí tiếp tục sau khi lời gọi con trả về. Nếu độ sâu đệ quy là \(d(n)\) và mỗi khung có kích thước hằng số từ, bộ nhớ ngăn xếp là \(O(d(n))\) từ.
 
-**Tình huống 3.** Một phép cộng hai số nguyên có \(b\) bit được tính là \(O(1)\) hay \(O(b)\)?
+Ví dụ, tìm kiếm nhị phân đệ quy có độ sâu \(O(\log n)\), nên ngăn xếp cần \(O(\log n)\) từ. Phiên bản lặp có thể dùng \(O(1)\) từ phụ trợ nếu chỉ giữ một vài chỉ số và biến tạm.
 
-Đáp án: tùy mô hình. RAM đơn vị có thể tính là \(O(1)\) nếu phép cộng được quy ước là thao tác cơ bản trên số nguyên trừu tượng. Mô hình bit tính chi phí theo số bit và phép cộng thông thường cần \(O(b)\) thao tác bit.
+Cần phân biệt số lượng lời gọi được tạo ra với số khung ngăn xếp tồn tại đồng thời. Một cây đệ quy có thể chứa nhiều nút nhưng chương trình tuần tự chỉ giữ một đường đi lời gọi đang hoạt động tại một thời điểm, nếu các nhánh được xử lý lần lượt.
 
-**Tình huống 4.** Thuật toán đọc tuần tự một tệp lớn hơn RAM. Chỉ phân tích số phép toán RAM đã đủ chưa?
+### 7.2. Ví dụ: bộ nhớ của hai cách tính tổng
 
-Đáp án: chưa đủ nếu mục tiêu là đánh giá chi phí đọc dữ liệu. Cần xét số khối truyền giữa bộ nhớ trong và ngoài bằng mô hình I/O.
+Cách tính tổng bằng vòng lặp:
 
-**Tình huống 5.** Hai thuật toán đều có thời gian \(\Theta(n)\), nhưng một thuật toán truy cập mảng tuần tự còn thuật toán kia truy cập các vị trí rời rạc. Chúng có chắc chắn chạy nhanh như nhau trên máy thật không?
+~~~text
+SUM-ITERATIVE(A, n):
+    total = 0
+    for i = 0 to n - 1:
+        total = total + A[i]
+    return total
+~~~
 
-Đáp án: không. Mô hình RAM cơ bản có thể xem mỗi truy cập là hằng số, nhưng cache và tính cục bộ dữ liệu có thể làm thời gian thực tế khác nhau.
+Cách đệ quy:
 
-## 12. Kết nối mô hình RAM với mục tiêu phân tích thuật toán
+~~~text
+SUM-RECURSIVE(A, n):
+    if n == 0:
+        return 0
+    return A[n - 1] + SUM-RECURSIVE(A, n - 1)
+~~~
 
-Mô hình RAM cung cấp điểm xuất phát thống nhất để đếm thao tác và ô nhớ. Khi hiểu rõ giả định về truy cập ngẫu nhiên, kích thước từ và chi phí lệnh, người học có thể giải thích vì sao truy cập mảng theo chỉ số là hằng số, vì sao duyệt mảng là tuyến tính và vì sao bộ nhớ phụ phải được báo cáo cùng đơn vị.
+Cách lặp cần một số biến phụ cố định, nên dùng \(O(1)\) từ phụ trợ.
 
-Kết quả phân tích chỉ đáng tin khi mô hình phù hợp với dữ liệu và câu hỏi đang đặt ra. Với dữ liệu có kích thước từ cố định, word-RAM thường hữu ích. Với số nguyên hoặc chuỗi dài, cần xét chi phí theo bit. Với dữ liệu lớn hơn RAM, cần tính chi phí I/O. Với hệ thống cụ thể, cần đo thực nghiệm để quan sát tác động của cache, phần cứng và môi trường chạy.
+Cách đệ quy tạo độ sâu \(n\). Nếu mỗi khung lời gọi có kích thước hằng số, bộ nhớ ngăn xếp là \(O(n)\) từ. Hai cách có thể cùng thực hiện \(O(n)\) công việc nhưng có nhu cầu bộ nhớ phụ trợ khác nhau.
 
-Thói quen quan trọng là luôn công bố giả định trước khi kết luận. Khi mô hình, đơn vị đo và kích thước đầu vào được nêu rõ, kết quả về thời gian và bộ nhớ sẽ có thể kiểm tra, so sánh và áp dụng đúng phạm vi.
+## 8. Những gì RAM cơ bản không mô hình hóa
 
+RAM cơ bản là một mô hình hữu ích, nhưng nó không phản ánh đầy đủ mọi chi phí của máy tính hiện đại.
+
+### 8.1. Cache và tính cục bộ
+
+Bộ xử lý thường có nhiều tầng bộ nhớ đệm (cache). Dữ liệu được truy cập gần nhau về thời gian hoặc địa chỉ có thể được giữ trong cache, giúp những lần truy cập tiếp theo nhanh hơn. Ngược lại, truy cập dữ liệu không có trong cache có thể phải chờ lấy từ bộ nhớ chính.
+
+RAM cơ bản xem mọi lần truy cập ô nhớ hợp lệ có chi phí bằng nhau, nên không thể biểu diễn trực tiếp:
+
+- Cache hit và cache miss.
+- Kích thước dòng cache.
+- Chi phí chuyển dữ liệu giữa các tầng bộ nhớ.
+- Tác động của bố trí dữ liệu liên tục hoặc rời rạc.
+- Hiệu quả của tiền nạp dữ liệu (prefetching).
+
+Hai thuật toán có cùng số phép toán RAM có thể có thời gian thực tế khác nhau vì một thuật toán truy cập tuần tự còn thuật toán kia truy cập bộ nhớ rời rạc.
+
+### 8.2. Mô hình I/O và dữ liệu ngoài bộ nhớ
+
+Khi dữ liệu lớn hơn bộ nhớ chính, thuật toán phải trao đổi dữ liệu với ổ đĩa hoặc thiết bị lưu trữ. Trong mô hình I/O, chi phí thường được đo bằng số lần truyền khối dữ liệu giữa bộ nhớ ngoài và bộ nhớ trong.
+
+Một mô hình phổ biến dùng:
+
+- \(M\): số phần tử hoặc từ có thể chứa trong bộ nhớ trong.
+- \(B\): số phần tử trong một khối truyền.
+- Một lần đọc hoặc ghi một khối được tính là một thao tác I/O.
+
+Trong mô hình này, đọc tuần tự \(n\) phần tử có thể cần \(\Theta(n/B)\) lần truyền khối khi dữ liệu được bố trí liên tục và bộ nhớ trong đủ để xử lý từng khối. Một thuật toán có ít phép tính CPU nhưng phải truy cập đĩa ngẫu nhiên nhiều lần có thể chậm hơn đáng kể.
+
+Vì vậy, khi dữ liệu lớn và chi phí I/O chi phối, cần dùng mô hình I/O hoặc mô hình ngoài bộ nhớ thay vì chỉ đếm bước RAM.
+
+### 8.3. Song song và đồng thời
+
+RAM cơ bản mô tả một bộ xử lý thực hiện một chuỗi lệnh tuần tự. Nó không trực tiếp mô hình hóa nhiều lõi cùng làm việc, đồng bộ, tranh chấp bộ nhớ hoặc truyền thông giữa các bộ xử lý.
+
+Với thuật toán song song, cần phân biệt:
+
+- **Work:** tổng số thao tác mà tất cả bộ xử lý thực hiện.
+- **Span (critical-path length):** độ dài đường phụ thuộc dài nhất, tức số bước tối thiểu theo chuỗi tuần tự phụ thuộc.
+- **Thời gian song song:** phụ thuộc work, span, số bộ xử lý và mô hình truyền thông.
+
+Một thuật toán có work thấp chưa chắc có span thấp. Vì vậy, kết quả RAM tuần tự không đủ để kết luận hiệu năng song song.
+
+## 9. Chọn mô hình phù hợp với câu hỏi
+
+Không có mô hình chi phí nào tốt nhất cho mọi tình huống. Hãy chọn mô hình dựa trên tài nguyên chi phối và dạng dữ liệu đang xử lý.
+
+| Câu hỏi cần trả lời | Mô hình hoặc cách tính phù hợp |
+|---|---|
+| Đếm số thao tác cơ bản trên dữ liệu từ máy | RAM hoặc word RAM |
+| Xử lý số nguyên có độ dài lớn tùy ý | Mô hình chi phí theo bit hoặc độ dài toán hạng |
+| Đánh giá truy cập cache và bố trí dữ liệu | Mô hình cache hoặc phân tích thực nghiệm có kiểm soát |
+| Xử lý dữ liệu lớn hơn bộ nhớ chính | Mô hình I/O hoặc ngoài bộ nhớ |
+| Đánh giá nhiều bộ xử lý | Mô hình tính toán song song, work và span |
+| So sánh thời gian thực tế trên thiết bị cụ thể | Đo benchmark, cùng với mô tả môi trường |
+
+Trong thực tế, có thể dùng nhiều mô hình cho cùng một thuật toán. Ví dụ, với phép sắp xếp, ta có thể phân tích số phép so sánh trong RAM, số lần truy cập khối trong mô hình I/O và thời gian đo trên một máy thật. Mỗi kết quả trả lời một câu hỏi khác nhau.
+
+## 10. Quy trình phân tích chi phí theo RAM
+
+Khi phân tích một thuật toán, có thể làm theo các bước sau:
+
+1. **Xác định kích thước đầu vào.** \(n\) là số phần tử, số ký tự, số bit, số đỉnh hay một đại lượng khác? Nếu có nhiều tham số, ghi riêng từng tham số.
+2. **Chọn mô hình.** Dùng RAM đơn vị, word RAM, chi phí theo bit, I/O hay mô hình song song?
+3. **Liệt kê thao tác cơ bản.** Nêu rõ thao tác đọc, ghi, so sánh, số học và điều khiển nào được tính hằng số.
+4. **Kiểm tra kích thước toán hạng.** Các số có vừa trong một từ không? Có thể tràn số không? Phép toán có phải xử lý số bit tăng theo đầu vào không?
+5. **Đếm số lần thực hiện.** Phân tích vòng lặp, nhánh, lời gọi đệ quy và các thao tác trên cấu trúc dữ liệu.
+6. **Tính bộ nhớ.** Ghi riêng bộ nhớ đầu vào, bộ nhớ phụ trợ và bộ nhớ đỉnh theo đơn vị từ hoặc bit.
+7. **Nêu giới hạn của mô hình.** Nếu cache, I/O hoặc song song có thể chi phối, giải thích vì sao kết quả RAM chưa mô tả toàn bộ chi phí.
+
+Một kết luận rõ ràng có thể viết:
+
+> Trong word RAM với từ \(w=\Theta(\log n)\) bit, giả sử mỗi phần tử của mảng vừa trong một từ và phép đọc, ghi, cộng, so sánh trên từ có chi phí hằng số, thuật toán tính tổng mảng dùng \(\Theta(n)\) thời gian và \(O(1)\) từ bộ nhớ phụ trợ.
+
+Câu này cho biết mô hình, kích thước từ, các giả định về thao tác, tài nguyên được đo và kết quả. Nếu phần tử là số nguyên nhiều từ, cần điều chỉnh phân tích.
+
+## 11. Những lỗi thường gặp
+
+- **Coi RAM là một máy tính vật lý cụ thể.** RAM trong phân tích thuật toán là mô hình trừu tượng, không mô tả đầy đủ cache, hệ điều hành hay tốc độ phần cứng.
+- **Cho rằng mọi phép toán số học luôn tốn \(O(1)\).** Điều này chỉ đúng theo giả định toán hạng thuộc phạm vi thao tác cơ bản, thường là một từ máy.
+- **Nhầm truy cập mảng \(O(1)\) với tìm kiếm mảng \(O(1)\).** Đọc một vị trí đã biết có chi phí hằng số; tìm vị trí chứa một giá trị có thể cần nhiều lần đọc.
+- **Bỏ qua kích thước từ.** Nếu không nêu số bit của một từ và miền giá trị, ta có thể vô tình giả định địa chỉ hoặc số nguyên lớn vừa trong một từ.
+- **Đánh đồng số phần tử với kích thước bit.** Một mảng \(n\) số, mỗi số \(b\) bit, có tổng dữ liệu đầu vào cỡ \(nb\) bit.
+- **Nhầm tổng số lời gọi với bộ nhớ ngăn xếp.** Bộ nhớ ngăn xếp phụ thuộc số lời gọi tồn tại đồng thời, thường liên quan đến độ sâu đệ quy.
+- **Gộp bộ nhớ đầu vào và bộ nhớ phụ trợ.** Khi báo cáo \(O(1)\) bộ nhớ phụ trợ, phải nói rõ không tính vùng chứa đầu vào.
+- **Bỏ qua I/O và cache.** Một thuật toán ít phép toán RAM vẫn có thể chậm nếu phải truyền nhiều khối dữ liệu hoặc gây nhiều cache miss.
+- **Dùng kết quả tuần tự để kết luận về song song.** Cần phân tích work, span, số bộ xử lý và chi phí giao tiếp.
+- **Không nêu giả định khi so sánh thuật toán.** Hai kết quả chỉ so sánh trực tiếp được khi dùng mô hình, đầu vào và đơn vị chi phí tương thích.
+
+## 12. Bài tập tự kiểm tra
+
+### Bài 1: Đọc một phần tử hay tìm một giá trị?
+
+Cho mảng \(A\) có \(n\) phần tử. Hỏi chi phí RAM của hai thao tác sau:
+
+1. Đọc \(A[25]\), giả sử chỉ số hợp lệ.
+2. Tìm xem giá trị \(x\) có xuất hiện trong mảng hay không bằng cách quét từ đầu.
+
+**Lời giải.** Thao tác thứ nhất truy cập một địa chỉ đã biết nên có chi phí \(O(1)\). Thao tác thứ hai có thể phải kiểm tra cả \(n\) phần tử, nên thời gian xấu nhất là \(O(n)\).
+
+### Bài 2: Tổng số nguyên dài
+
+Một mảng có \(n\) số nguyên, mỗi số có tối đa \(b\) bit. Vì sao kết luận thời gian \(O(n)\) cần nêu mô hình?
+
+**Lời giải.** Trong word RAM, nếu mỗi số vừa trong một từ và cộng hai từ có chi phí hằng số, thời gian có thể là \(O(n)\) thao tác từ. Nếu phải tính chi phí theo bit, đọc và cộng số dài \(b\) bit có thể cần \(O(b)\) thao tác bit cho mỗi phần tử, dẫn đến cận đơn giản \(O(nb)\). Kích thước của tổng trung gian cũng cần được xét.
+
+### Bài 3: Tìm kiếm nhị phân
+
+Tìm kiếm nhị phân trên mảng đã sắp xếp có \(n\) phần tử. Mỗi vòng lặp thực hiện một số thao tác RAM hằng số và giảm khoảng tìm kiếm còn khoảng một nửa. Hãy xác định thời gian và bộ nhớ phụ trợ của phiên bản lặp.
+
+**Lời giải.** Sau \(k\) vòng, kích thước khoảng tìm kiếm không vượt quá \(n/2^k\). Cần \(O(\log n)\) vòng để khoảng còn tối đa một phần tử, nên thời gian là \(O(\log n)\). Phiên bản lặp chỉ giữ một số chỉ số và biến tạm, nên dùng \(O(1)\) từ phụ trợ.
+
+### Bài 4: Độ sâu đệ quy và bộ nhớ
+
+Một thuật toán đệ quy có độ sâu tối đa \(n\), mỗi khung ngăn xếp chứa số lượng từ hằng số. Bộ nhớ ngăn xếp có bậc nào?
+
+**Lời giải.** Có tối đa \(n\) khung tồn tại đồng thời trên đường gọi sâu nhất. Mỗi khung dùng \(O(1)\) từ, nên bộ nhớ ngăn xếp là \(O(n)\) từ.
+
+### Bài 5: Khi nào RAM chưa đủ?
+
+Một thuật toán xử lý tệp dữ liệu lớn hơn bộ nhớ chính và thực hiện nhiều lần đọc các khối nằm ở vị trí rời rạc. Vì sao chỉ đếm số phép toán RAM có thể chưa đủ?
+
+**Lời giải.** RAM cơ bản xem truy cập ô nhớ có chi phí hằng số và không phân biệt cache hit, cache miss hoặc truy cập đĩa. Với dữ liệu ngoài bộ nhớ, số lần truyền khối giữa bộ nhớ trong và bộ nhớ ngoài có thể chi phối thời gian. Nên dùng mô hình I/O hoặc mô hình ngoài bộ nhớ để đếm số lần đọc và ghi khối.
+
+## 13. Kết luận
+
+Mô hình RAM cung cấp một máy tính trừu tượng để đếm các thao tác cơ bản và phân tích thời gian, bộ nhớ của thuật toán tuần tự. Giả định quan trọng của RAM cơ bản là truy cập trực tiếp một ô nhớ và thực hiện một thao tác cơ bản có chi phí hằng số.
+
+Kết quả chỉ đáng tin cậy khi các giả định phù hợp với dữ liệu. Nếu số nguyên có độ dài tùy ý, cần tính chi phí theo bit hoặc theo số từ. Nếu cache, I/O hoặc nhiều bộ xử lý chi phối hiệu năng, cần dùng mô hình tương ứng. Khi trình bày độ phức tạp, hãy nêu rõ kích thước đầu vào, mô hình tính toán, tập thao tác cơ bản và cách đếm bộ nhớ để người đọc hiểu chính xác điều gì đã được bảo đảm.

@@ -1,366 +1,414 @@
 # Những kết luận không thể suy ra chỉ từ một giá trị trung bình
 
-Một báo cáo có thể cho biết thuật toán mất trung bình 10 mili giây, xử lý trung bình 500 phần tử mỗi giây hoặc cần trung bình 20 phép so sánh cho mỗi đầu vào. Những con số này hữu ích, nhưng chúng không tự nói lên thời gian chạy lớn nhất, độ trễ của 1% trường hợp chậm nhất, mức biến động giữa các lần chạy hay bảo đảm cho từng đầu vào.
+Một thuật toán có thời gian chạy trung bình 10 mili giây không có nghĩa mọi lần chạy đều hoàn tất trong 10 mili giây. Có thể phần lớn lần chạy chỉ mất vài mili giây nhưng một số ít lần chạy kéo dài hàng giây. Ngược lại, nhiều lần chạy có thời gian gần như nhau cũng có thể tạo ra cùng một giá trị trung bình. Chỉ biết trung bình, ta chưa biết phân phối chi phí, độ biến động, các trường hợp hiếm hoặc mức bảo đảm cho từng lần chạy.
 
-Trong phân tích thuật toán, từ “trung bình” còn có nhiều nghĩa: trung bình trên một tập dữ liệu, kỳ vọng theo phân phối đầu vào, trung bình qua nhiều lần chạy và chi phí khấu hao trên một chuỗi thao tác. Các đại lượng này trả lời những câu hỏi khác nhau. Muốn đưa ra kết luận đúng, cần xác định rõ đang lấy trung bình trên đối tượng nào, theo phân phối nào và dùng nó để chứng minh loại bảo đảm nào.
+Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, việc đánh giá tính đúng đắn và tài nguyên của thuật toán cần phân biệt cận xấu nhất, trung bình theo phân phối đầu vào, kỳ vọng theo lựa chọn ngẫu nhiên, bảo đảm xác suất cao và chi phí khấu hao. Bài học này tập trung vào những điều không thể kết luận chỉ từ một giá trị trung bình, cách dùng thêm thông tin về phương sai và đuôi phân phối, cùng cách phát biểu bảo đảm sao cho người đọc biết chính xác điều gì được bảo đảm và trong điều kiện nào.
 
-## 1. Một giá trị trung bình mô tả điều gì?
+## 1. Trung bình chỉ là một đặc trưng của phân phối
 
-Gọi \(X\) là đại lượng đang đo, chẳng hạn thời gian chạy, số phép so sánh, lượng bộ nhớ hoặc độ trễ của một yêu cầu. Với \(m\) quan sát \(x_1,\ldots,x_m\), trung bình số học là:
-
-\[
-\bar{x}=\frac{1}{m}\sum_{i=1}^{m}x_i
-\]
-
-Giá trị này mô tả mức trung bình của chính tập quan sát đã lấy. Nếu xem \(X\) là biến ngẫu nhiên theo một phân phối xác định, kỳ vọng là:
+Gọi \(X\) là một biến ngẫu nhiên biểu diễn chi phí của một lần chạy. \(X\) có thể là thời gian, số phép so sánh, số byte cấp phát hoặc số lần truy cập đĩa. Giá trị trung bình (kỳ vọng) của \(X\) là:
 
 \[
-\mathbb{E}[X]=\sum_x x\,\Pr(X=x)
+\mu=\mathbb E[X].
 \]
 
-với biến rời rạc; biến liên tục dùng tích phân tương ứng.
+Nếu \(X\) nhận các giá trị \(x_1,\ldots,x_m\) với xác suất tương ứng \(p_1,\ldots,p_m\), thì:
 
-Hai khái niệm có liên hệ nhưng không đồng nhất:
+\[
+\mathbb E[X]=\sum_{i=1}^{m}p_i x_i,
+\qquad \sum_{i=1}^{m}p_i=1.
+\]
 
-- Trung bình mẫu được tính từ một tập quan sát hữu hạn.
-- Kỳ vọng là đại lượng của một mô hình xác suất hoặc phân phối được giả định.
-- Trung bình mẫu có thể được dùng để ước lượng kỳ vọng, nhưng độ chính xác phụ thuộc cách lấy mẫu, số mẫu và độ biến động.
+Kỳ vọng là một giá trị tóm tắt có ích, nhưng nó không mô tả đầy đủ phân phối. Nhiều phân phối khác nhau có thể có cùng kỳ vọng. Chúng vẫn có thể khác nhau về:
 
-Một giá trị trung bình không mô tả toàn bộ phân phối. Nhiều tập dữ liệu có hình dạng rất khác nhau vẫn có thể có cùng trung bình.
+- Mức độ tập trung quanh trung bình.
+- Trung vị và các phân vị như p90, p95, p99.
+- Giá trị lớn nhất có thể xảy ra.
+- Xác suất vượt một ngưỡng thời gian hoặc bộ nhớ.
+- Mức độ thường xuyên và độ nghiêm trọng của các trường hợp hiếm.
 
-## 2. Cùng trung bình nhưng hành vi rất khác nhau
+Vì vậy, câu “thời gian trung bình là 10 ms” chỉ cung cấp một thông tin về tổng thể hoặc mẫu đo. Nó chưa trả lời một yêu cầu vận hành như “99% yêu cầu phải hoàn thành trong 50 ms” hay “không lần chạy nào được dùng quá 1 GB RAM”.
 
-Xét hai hệ thống xử lý 1.000 yêu cầu:
+## 2. Hai phân phối có cùng trung bình nhưng hành vi khác nhau
 
-| Hệ thống | Thời gian của các yêu cầu | Trung bình |
+Xét ba hệ thống xử lý một yêu cầu. Thời gian được đo bằng mili giây.
+
+| Hệ thống | Phân phối thời gian | Trung bình |
 |---|---|---:|
-| A | Mỗi yêu cầu mất 10 ms | 10 ms |
-| B | 999 yêu cầu mất 1 ms; một yêu cầu mất 9.001 ms | 10 ms |
+| A | Mọi yêu cầu đều mất 10 ms | 10 ms |
+| B | 90% yêu cầu mất 0 ms, 10% mất 100 ms | 10 ms |
+| C | 99,5% yêu cầu mất 0 ms, 0,5% mất 2.000 ms | 10 ms |
 
-Hai hệ thống có cùng thời gian trung bình. Tuy nhiên, hệ thống A có thời gian ổn định trong ví dụ này, còn hệ thống B có một yêu cầu rất chậm.
+Ba hệ thống có cùng trung bình, nhưng trải nghiệm rất khác:
 
-Từ trung bình 10 ms, ta không thể kết luận:
+- A có thời gian ổn định, ít biến động.
+- B có một nhóm yêu cầu chậm rõ rệt.
+- C phần lớn yêu cầu rất nhanh, nhưng đôi khi xuất hiện độ trễ rất lớn.
 
-- Mọi yêu cầu đều hoàn thành trong 10 ms.
-- Yêu cầu chậm nhất mất không quá 10 ms.
-- Độ lệch chuẩn nhỏ.
-- Không có ngoại lệ hoặc đuôi phân phối dài.
-- Một tỷ lệ cụ thể của yêu cầu hoàn thành trước một ngưỡng thời gian, nếu chưa có thêm thông tin.
+Nếu chỉ báo cáo trung bình 10 ms, người vận hành không thể phân biệt ba tình huống này. Đối với hệ thống tương tác, độ trễ p99 hoặc xác suất vượt ngưỡng có thể quan trọng hơn trung bình.
 
-Trung bình vẫn có ý nghĩa: tổng thời gian của 1.000 yêu cầu trong ví dụ bằng 10.000 ms. Nhưng nó không thể thay thế mô tả về từng yêu cầu hoặc phần đuôi của phân phối.
+Ví dụ cũng cho thấy không thể suy ra giá trị lớn nhất từ trung bình. Với một trung bình cố định \(\mu>0\), ta có thể đặt một xác suất rất nhỏ \(p\) cho một chi phí lớn \(\mu/p\), còn phần lớn trường hợp có chi phí bằng 0. Trung bình vẫn là \(\mu\), trong khi giá trị lớn nhất tăng tùy ý khi \(p\) giảm.
 
-## 3. Không thể suy ra thời gian xấu nhất từ trung bình
+## 3. Những kết luận không thể suy ra chỉ từ trung bình
 
-Thời gian xấu nhất của thuật toán trên tập đầu vào \(I_n\) có kích thước \(n\) là:
+Nếu chỉ biết \(\mathbb E[X]=\mu\), nói chung ta không thể kết luận:
 
-\[
-T_{\max}(n)=\max_{x\in I_n}T(x)
-\]
+1. **Mọi lần chạy đều có chi phí không quá \(\mu\).** Trung bình không phải giới hạn trên cho từng quan sát.
+2. **Trung vị bằng \(\mu\).** Phân phối có thể lệch mạnh; trung vị có thể nhỏ hơn hoặc lớn hơn trung bình.
+3. **Phần lớn lần chạy nằm gần \(\mu\).** Muốn nói “gần” cần định nghĩa khoảng và có thông tin về độ phân tán.
+4. **Phân vị p95 hoặc p99 có giá trị cụ thể.** Các phân vị phụ thuộc hình dạng của đuôi phân phối.
+5. **Giá trị xấu nhất bị chặn bởi một hằng số đã biết.** Một phân phối có kỳ vọng hữu hạn vẫn có thể có hỗ trợ rất lớn hoặc không bị chặn.
+6. **Xác suất vượt thời hạn là nhỏ.** Trung bình đơn lẻ không đủ để chứng minh một mức SLA cụ thể, dù có thể suy ra một cận tổng quát bằng bất đẳng thức Markov.
+7. **Phương sai hoặc độ lệch chuẩn có giá trị cụ thể.** Nhiều phân phối cùng trung bình có độ biến động khác nhau.
+8. **Thuật toán có độ phức tạp \(O(f(n))\) trong mọi trường hợp.** Kỳ vọng theo một phân phối không tự tạo ra cận cho mọi đầu vào hoặc mọi lựa chọn ngẫu nhiên.
+9. **Hành vi ở kích thước khác có cùng quy luật.** Một giá trị trung bình tại một kích thước \(n\) không xác định cách chi phí tăng khi \(n\) thay đổi.
 
-Trong khi đó, thời gian trung bình theo phân phối \(D_n\) là:
+Các kết luận trên cần thêm giả định, dữ liệu hoặc chứng minh. Khi thiếu chúng, phải giữ nguyên mức độ không chắc chắn thay vì biến trung bình thành một bảo đảm mạnh hơn.
 
-\[
-\mathbb{E}_{x\sim D_n}[T(x)]
-\]
+## 4. Phân biệt các loại trung bình và kỳ vọng
 
-Hai đại lượng khác nhau. Kỳ vọng phụ thuộc vào xác suất của từng đầu vào; cực đại chỉ quan tâm đầu vào đắt nhất trong miền đang xét.
+Trong phân tích thuật toán, từ “trung bình” có thể chỉ những phép lấy trung bình khác nhau. Cần xác định nguồn ngẫu nhiên trước khi diễn giải kết quả.
 
-Ví dụ, giả sử 99,9% đầu vào cần \(n\) thao tác và 0,1% đầu vào cần \(n^2\) thao tác. Kỳ vọng theo phân phối đó là:
+### 4.1. Trung bình theo phân phối đầu vào
 
-\[
-0{,}999n+0{,}001n^2
-\]
-
-Với một số quy mô \(n\), thành phần tuyến tính có thể chi phối giá trị trung bình. Nhưng trường hợp xấu nhất vẫn là \(\Theta(n^2)\). Khi \(n\) tăng đủ lớn, ngay cả một tỷ lệ nhỏ của trường hợp bậc hai cũng có thể ảnh hưởng mạnh đến kỳ vọng.
-
-Một thuật toán có thời gian trung bình nhỏ vẫn có thể có một số đầu vào khiến nó chạy rất lâu. Muốn chứng minh giới hạn cho mọi đầu vào, cần phân tích trường hợp xấu nhất hoặc một loại bảo đảm khác áp dụng trực tiếp cho từng đầu vào.
-
-## 4. Không thể suy ra phân vị, trung vị hoặc độ biến động
-
-Các thống kê sau mô tả những khía cạnh khác nhau của dữ liệu:
-
-- **Trung vị (median):** giá trị ở giữa khi sắp xếp các quan sát.
-- **Phân vị thứ 90, 95 hoặc 99:** ngưỡng mà một tỷ lệ quan sát nằm ở hoặc dưới ngưỡng đó, theo quy ước tính phân vị được chọn.
-- **Giá trị lớn nhất:** quan sát lớn nhất trong mẫu hoặc cận lớn nhất đã chứng minh.
-- **Phương sai và độ lệch chuẩn:** đo mức phân tán quanh trung bình.
-- **Phân phối:** mô tả xác suất hoặc tần suất trên các khoảng giá trị.
-
-Một trung bình duy nhất không xác định được các đại lượng này. Ví dụ ở phần trước, hai hệ thống cùng trung bình 10 ms nhưng trung vị và độ trễ lớn nhất rất khác nhau.
-
-Nếu yêu cầu vận hành là “99% yêu cầu hoàn thành trong 100 ms”, chỉ báo cáo trung bình 10 ms là chưa đủ. Cần đo hoặc chứng minh trực tiếp tỷ lệ yêu cầu vượt 100 ms, đồng thời nêu rõ tập yêu cầu và khoảng thời gian quan sát.
-
-## 5. Trung bình không tạo ra bảo đảm cho từng trường hợp
-
-Một phát biểu như:
-
-> Thuật toán xử lý trung bình không quá 100 phép toán.
-
-không tương đương với:
-
-> Mọi lần chạy đều dùng không quá 100 phép toán.
-
-Phát biểu đầu là nhận xét về trung bình trên một tập hoặc một phân phối. Phát biểu sau là cận cho từng lần chạy trong miền đầu vào được xét.
-
-Nếu một ứng dụng có giới hạn cứng, chẳng hạn mỗi yêu cầu phải hoàn tất trước một thời hạn, trung bình không đủ để chứng minh giới hạn đó. Cần một cận xấu nhất, một cận xác suất với mức tin cậy được nêu rõ, hoặc một cơ chế kiểm soát thời gian và xử lý khi vượt ngưỡng.
-
-Tương tự, trung bình bộ nhớ thấp không chứng minh mọi lần chạy đều nằm dưới giới hạn RAM. Một số đầu vào có thể tạo ra cấu trúc dữ liệu lớn hơn nhiều so với mức trung bình.
-
-## 6. Điều gì có thể suy ra từ kỳ vọng?
-
-Nếu \(X\) là biến ngẫu nhiên không âm và biết chính xác kỳ vọng \(\mathbb{E}[X]=\mu\), ta có thể dùng bất đẳng thức Markov:
+Với một thuật toán xác định \(A\), cùng một đầu vào luôn tạo ra cùng một đường thực thi. Gọi \(D_n\) là phân phối trên các đầu vào hợp lệ có kích thước \(n\). Thời gian trung bình theo đầu vào là:
 
 \[
-\Pr(X\geq t)\leq\frac{\mu}{t}
-\qquad(t>0)
+T_{\mathrm{avg}}(n)
+=\mathbb E_{X\sim D_n}[T_A(X)].
 \]
 
-Đây là một cận trên cho xác suất vượt ngưỡng. Nó không cho biết xác suất chính xác, cũng không xác định hình dạng phân phối.
+Giá trị này phụ thuộc vào \(D_n\). Nếu giả sử mọi hoán vị đều đồng xác suất, kết quả có thể khác với trường hợp dữ liệu gần như đã sắp xếp hoặc dữ liệu có nhiều khóa trùng.
 
-Ví dụ, nếu thời gian chạy không âm và kỳ vọng là 10 ms, thì:
+Do đó, phát biểu “thời gian trung bình là \(\Theta(n\log n)\)” phải đi kèm phân phối hoặc mô hình đầu vào đủ rõ để người khác hiểu kỳ vọng được tính trên tập nào.
+
+### 4.2. Kỳ vọng theo ngẫu nhiên nội bộ của thuật toán
+
+Với thuật toán ngẫu nhiên, một đầu vào cố định có thể dẫn đến nhiều đường thực thi khác nhau. Gọi \(R\) là các lựa chọn ngẫu nhiên nội bộ. Với đầu vào \(x\), thời gian kỳ vọng là:
 
 \[
-\Pr(X\geq100\text{ ms})\leq\frac{10}{100}=0{,}1
+\mathbb E_R[T_A(x,R)].
 \]
 
-Theo cận này, tỷ lệ trường hợp mất ít nhất 100 ms không vượt quá 10%. Cận khá lỏng: phân phối thực tế có thể không có trường hợp nào chậm đến 100 ms, hoặc có một tỷ lệ nhỏ gần với giới hạn trên.
+Ví dụ, Quick Sort ngẫu nhiên chọn pivot ngẫu nhiên. Với một đầu vào cố định gồm các khóa phân biệt, kỳ vọng theo các lựa chọn pivot có thể là \(\Theta(n\log n)\), nhưng vẫn có lựa chọn pivot tạo ra thời gian \(\Theta(n^2)\).
 
-Không thể từ cùng kỳ vọng 10 ms suy ra 99,9% trường hợp dưới 20 ms. Markov chỉ cho cận phù hợp với ngưỡng và tỷ lệ tương ứng; muốn có bảo đảm đuôi mạnh hơn cần thêm giả định hoặc thông tin như phương sai, phân phối, tính độc lập hay một cận trên cho từng quan sát.
+Kỳ vọng này không phải trung bình trên các đầu vào. Nó giữ nguyên đầu vào và lấy trung bình trên các lựa chọn ngẫu nhiên của thuật toán.
 
-## 7. Trung bình trường hợp (average-case) phụ thuộc phân phối đầu vào
+### 4.3. Kỳ vọng đồng thời trên đầu vào và thuật toán
 
-Trong phân tích thuật toán, thời gian trung bình thường được định nghĩa theo một phân phối đầu vào:
+Nếu cả dữ liệu đầu vào và thuật toán đều ngẫu nhiên, ta có:
 
 \[
-\mathbb{E}[T(n)]
-=\sum_{x\in I_n}\Pr(x)\,T(x)
+\mathbb E_{X\sim D_n,R}[T_A(X,R)].
 \]
 
-Nếu thay đổi phân phối \(\Pr(x)\), kết quả trung bình có thể thay đổi dù thuật toán không đổi.
+Để diễn giải đúng, phải nêu cả phân phối \(D_n\) và cách thuật toán tạo ra \(R\). Nếu chỉ ghi “expected \(O(n\log n)\)” mà không xác định nguồn ngẫu nhiên, người đọc có thể hiểu nhầm phạm vi bảo đảm.
 
-Ví dụ, một thuật toán tìm kiếm có thể dừng sớm khi phần tử cần tìm nằm gần đầu danh sách. Nếu phần tử thường nằm ở vị trí đầu, số phép so sánh trung bình nhỏ. Nếu vị trí xuất hiện đồng đều, số phép so sánh trung bình khác. Nếu phần tử thường không có trong danh sách, thuật toán có thể phải duyệt hết.
+## 5. Trung bình mẫu không phải kỳ vọng đã biết
 
-Vì vậy, một kết luận average-case cần nói rõ:
-
-- Miền đầu vào hợp lệ.
-- Phân phối hoặc giả định về cách đầu vào được chọn.
-- Đại lượng được lấy trung bình.
-- Cách xử lý trường hợp không có lời giải hoặc đầu vào đặc biệt.
-
-Nếu không nêu phân phối, cụm từ “thời gian trung bình” có thể không đủ chính xác để tái lập hoặc kiểm chứng.
-
-## 8. Trung bình của các lần chạy không nhất thiết là average-case complexity
-
-Giả sử ta chạy cùng một đầu vào 100 lần và lấy thời gian trung bình. Phép đo đó phản ánh biến động giữa các lần chạy trên cùng đầu vào, có thể do:
-
-- Lập lịch của hệ điều hành.
-- Tải CPU và các tiến trình khác.
-- Cache nóng hoặc lạnh.
-- JIT, biên dịch hoặc khởi tạo thư viện.
-- Trạng thái mạng và thiết bị lưu trữ.
-- Thu gom rác hoặc cấp phát bộ nhớ.
-
-Đây không phải là trung bình trên mọi đầu vào có kích thước \(n\). Để ước lượng average-case complexity, cần lấy mẫu đầu vào theo phân phối mục tiêu, không chỉ lặp lại một đầu vào.
-
-Ngược lại, nếu thuật toán có yếu tố ngẫu nhiên bên trong, chạy nhiều lần trên cùng đầu vào có thể giúp ước lượng kỳ vọng theo các lựa chọn ngẫu nhiên. Khi đó cần phân biệt kỳ vọng trên ngẫu nhiên của thuật toán với kỳ vọng trên phân phối đầu vào; đôi khi cả hai cùng tồn tại.
-
-## 9. Không thể suy ra độ phức tạp tiệm cận từ một trung bình đo được
-
-Một phép đo trung bình tại một kích thước \(n\) không đủ để xác định thuật toán là \(O(n)\), \(O(n\log n)\) hay \(O(n^2)\). Nhiều hàm có thể nhận cùng giá trị tại một điểm nhưng tăng rất khác khi \(n\) lớn hơn.
-
-Ngay cả khi có trung bình ở vài kích thước, kết quả đo vẫn chưa phải chứng minh tiệm cận. Muốn lập luận về độ phức tạp, cần:
-
-1. Xây dựng mô hình số thao tác hoặc tài nguyên theo \(n\).
-2. Chứng minh cận trên và/hoặc cận dưới.
-3. Nêu rõ trường hợp đang phân tích: xấu nhất, trung bình, tốt nhất hay khấu hao.
-4. Nếu dùng thực nghiệm, đo trên nhiều kích thước và kiểm soát điều kiện để kiểm tra mô hình.
-
-Benchmark hỗ trợ đánh giá mô hình và phát hiện chi phí thực tế, nhưng không tự chứng minh một cận tiệm cận cho mọi đầu vào.
-
-## 10. Trung bình của chuỗi thao tác khác với trung bình xác suất
-
-Phân tích khấu hao (amortized analysis) cũng thường dùng từ “trung bình”, nhưng không yêu cầu phân phối xác suất.
-
-Giả sử một cấu trúc dữ liệu thực hiện \(m\) thao tác với tổng chi phí:
+Trong thực nghiệm, ta thường chạy chương trình \(m\) lần và tính trung bình mẫu:
 
 \[
-\sum_{i=1}^{m}c_i=O(m)
+\overline X=\frac1m\sum_{i=1}^{m}X_i.
 \]
 
-Ta có thể nói chi phí khấu hao trung bình trên mỗi thao tác là \(O(1)\). Điều đó có nghĩa tổng chi phí của mọi chuỗi thao tác độ dài \(m\) được chặn bởi \(O(m)\), theo mô hình phân tích đã chứng minh.
+Đây là thống kê tính từ các lần đo đã thu thập. Nó là một ước lượng cho kỳ vọng của tổng thể nếu mẫu được lấy theo một quy trình phù hợp. Nó không tự động bằng kỳ vọng thật.
 
-Nó không có nghĩa từng thao tác đều tốn \(O(1)\). Một thao tác riêng lẻ vẫn có thể tốn \(O(n)\), miễn là các thao tác rẻ khác trong chuỗi bù lại để tổng chi phí được giữ trong cận.
+Ví dụ, đo 100 yêu cầu và thấy trung bình 10 ms không chứng minh rằng các yêu cầu trong tương lai cũng có kỳ vọng đúng 10 ms. Mẫu có thể chưa gặp một sự kiện hiếm, chẳng hạn truy vấn phải đọc dữ liệu từ đĩa hoặc yêu cầu kích hoạt một nhánh xử lý rất tốn kém.
 
-### Ví dụ: thêm phần tử vào mảng động
+Độ tin cậy của ước lượng phụ thuộc vào:
 
-Một mảng động thường tăng dung lượng khi vùng chứa hiện tại đầy. Hầu hết thao tác thêm phần tử chỉ ghi vào ô kế tiếp và tốn \(O(1)\). Khi cần mở rộng, cấu trúc có thể cấp phát vùng lớn hơn và sao chép \(n\) phần tử, khiến một lần thêm tốn \(O(n)\).
+- Cách chọn mẫu và mức độ đại diện của dữ liệu.
+- Số lần chạy.
+- Tính độc lập hoặc phụ thuộc giữa các phép đo.
+- Mức ổn định của hệ thống trong quá trình đo.
+- Phân phối có đuôi dài hoặc sự kiện hiếm hay không.
 
-Nếu dung lượng được nhân đôi mỗi lần mở rộng, tổng số phần tử phải sao chép trong \(m\) lần thêm bị chặn bởi một cấp số nhân ngược:
+Một phép đo trung bình nên đi kèm số mẫu, cách tạo đầu vào, thời gian thu thập, cách xử lý warm-up, và độ biến động. Nếu các lần đo bị phụ thuộc do cache, kết nối dùng chung hoặc tải nền, không thể mặc nhiên xem chúng là các mẫu độc lập.
+
+## 6. Phương sai và độ lệch chuẩn bổ sung thông tin gì?
+
+Phương sai đo mức độ phân tán quanh kỳ vọng:
 
 \[
-1+2+4+\cdots+2^k=O(m)
+\operatorname{Var}(X)
+=\mathbb E[(X-\mu)^2],
+\qquad \mu=\mathbb E[X].
 \]
 
-Do đó, tổng chi phí của \(m\) thao tác thêm là \(O(m)\), và chi phí khấu hao mỗi thao tác là \(O(1)\). Nhưng thao tác mở rộng riêng lẻ vẫn có chi phí tuyến tính.
-
-Đây là bảo đảm trên tổng chi phí của chuỗi thao tác, không phải một kỳ vọng xác suất trên các lần thêm.
-
-## 11. Trung bình kỳ vọng của thuật toán ngẫu nhiên
-
-Thuật toán ngẫu nhiên có thể đưa ra bảo đảm kỳ vọng về thời gian, nhưng kỳ vọng vẫn không phải cận cho mọi lần chạy.
-
-Ví dụ, Quicksort ngẫu nhiên chọn pivot bằng một lựa chọn ngẫu nhiên phù hợp. Với mọi đầu vào cố định, kỳ vọng theo các lựa chọn pivot thường là:
+Độ lệch chuẩn là căn bậc hai của phương sai:
 
 \[
-\mathbb{E}[T(n)]=O(n\log n)
+\sigma=\sqrt{\operatorname{Var}(X)}.
 \]
 
-Tuy nhiên, một chuỗi lựa chọn pivot bất lợi vẫn có thể tạo phân hoạch lệch liên tục và thời gian \(O(n^2)\). Bảo đảm kỳ vọng nói rằng trung bình theo ngẫu nhiên của thuật toán có bậc \(O(n\log n)\); nó không loại trừ mọi lần chạy chậm.
+Nếu phương sai nhỏ, các giá trị thường tập trung hơn quanh trung bình theo thước đo bình phương. Nếu phương sai lớn, chi phí có thể biến động mạnh hơn.
 
-Khi báo cáo thuật toán ngẫu nhiên, cần nêu biến ngẫu nhiên nào được lấy trung bình:
+Tuy nhiên, phương sai cũng không mô tả toàn bộ phân phối. Hai phân phối có thể cùng trung bình và phương sai nhưng khác nhau về hình dạng đuôi. Khi yêu cầu vận hành quan tâm đến những sự kiện cực hiếm, có thể cần phân tích đuôi hoặc dùng một cận xác suất phù hợp.
 
-- Ngẫu nhiên nội bộ của thuật toán, với đầu vào cố định.
-- Phân phối đầu vào, với thuật toán cố định.
-- Cả đầu vào và lựa chọn ngẫu nhiên.
+### 6.1. Bất đẳng thức Chebyshev
 
-Không nên viết “trung bình \(O(n\log n)\)” mà bỏ qua nguồn ngẫu nhiên nếu điều đó làm thay đổi cách hiểu của bảo đảm.
-
-## 12. Trung bình trên nhóm dữ liệu có thể che khuất khác biệt
-
-Giả sử một hệ thống nhận hai loại đầu vào:
-
-- Loại A thường được xử lý nhanh.
-- Loại B có cấu trúc phức tạp và thường chậm hơn.
-
-Trung bình chung phụ thuộc tỷ lệ A và B. Nếu tỷ lệ đầu vào loại A tăng, thời gian trung bình có thể giảm dù hiệu năng của từng loại không thay đổi. Nếu tỷ lệ B tăng, trung bình có thể tăng mà không có thay đổi nào trong thuật toán.
-
-Vì vậy, khi so sánh hai phiên bản thuật toán hoặc hai hệ thống, cần bảo đảm phân phối đầu vào tương đương hoặc báo cáo kết quả theo từng nhóm. Nếu chỉ so sánh một trung bình chung, thay đổi thành phần dữ liệu có thể bị hiểu nhầm là cải thiện hoặc suy giảm hiệu năng.
-
-Một cách báo cáo tốt là đưa ra:
-
-- Số lượng mẫu của từng nhóm.
-- Trung bình hoặc trung vị trong từng nhóm.
-- Phân vị cao nếu độ trễ đuôi quan trọng.
-- Trung bình chung và tỷ trọng mỗi nhóm.
-
-## 13. Trung bình số học và trung bình của tỷ lệ không thể tùy tiện thay thế
-
-Khi đánh giá hiệu năng, đôi khi ta so sánh tỷ lệ tăng tốc giữa nhiều bài kiểm tra. Trung bình số học của các tỷ lệ không luôn giống tỷ lệ của các thời gian trung bình.
-
-Giả sử hai bài kiểm tra có thời gian cơ sở \(B_i\) và thời gian mới \(N_i\). Tỷ lệ tăng tốc từng bài là:
+Nếu \(X\) có kỳ vọng \(\mu\) và phương sai hữu hạn \(\sigma^2\), thì với mọi \(t>0\):
 
 \[
-S_i=\frac{B_i}{N_i}
+\Pr(|X-\mu|\ge t)\le\frac{\sigma^2}{t^2}.
 \]
 
-Trung bình số học:
+Đây là cận tổng quát: xác suất lệch khỏi trung bình ít nhất \(t\) không vượt quá phương sai chia cho \(t^2\). Cận có thể lỏng, nhưng không đòi hỏi phân phối phải chuẩn.
+
+Ví dụ, nếu độ lệch chuẩn thời gian chạy là 2 ms, thì với \(t=10\) ms:
 
 \[
-\frac{1}{m}\sum_{i=1}^{m}S_i
+\Pr(|X-\mu|\ge10)\le\frac{2^2}{10^2}=0.04.
 \]
 
-đặt trọng số bằng nhau cho từng bài kiểm tra. Trong khi đó, tỷ lệ giữa tổng thời gian:
+Ta chỉ có thể kết luận xác suất lệch ít nhất 10 ms không quá 4% theo điều kiện áp dụng. Không thể khẳng định xác suất đúng bằng 4%, và cũng không thể suy ra từ phương sai rằng phân phối có dạng hình chuông.
+
+## 7. Bất đẳng thức Markov: điều có thể suy ra từ trung bình
+
+Chi phí thuật toán thường là biến ngẫu nhiên không âm. Với \(X\ge0\) và \(a>0\), bất đẳng thức Markov cho:
 
 \[
-\frac{\sum_i B_i}{\sum_i N_i}
+\Pr(X\ge a)\le\frac{\mathbb E[X]}{a}.
 \]
 
-đặt trọng số theo thời gian của từng bài. Hai cách trả lời hai câu hỏi khác nhau và có thể cho kết luận khác nhau.
+Đây là một trong số ít kết luận về xác suất vượt ngưỡng có thể suy ra chỉ từ trung bình và tính không âm.
 
-Vì vậy, khi công bố một con số “tăng tốc trung bình”, phải nêu cách tổng hợp. Không nên chọn công thức chỉ vì nó cho kết quả đẹp hơn.
+Ví dụ, giả sử thời gian chạy không âm và:
 
-## 14. Dùng trung bình đúng cách trong báo cáo hiệu năng
+\[
+\mathbb E[X]\le10\text{ ms}.
+\]
 
-Một báo cáo có thể kết hợp nhiều thống kê thay vì dựa vào một giá trị duy nhất:
+Khi chọn ngưỡng \(a=100\) ms:
 
-| Câu hỏi | Đại lượng nên báo cáo |
-|---|---|
-| Tổng công việc kỳ vọng là bao nhiêu? | Kỳ vọng hoặc trung bình mẫu, kèm phân phối và cách lấy mẫu |
-| Trường hợp xấu nhất tốn bao nhiêu? | Cận worst-case đã chứng minh |
-| Phần lớn yêu cầu hoàn thành trong bao lâu? | Phân vị như p50, p90, p95, p99 |
-| Thời gian có biến động mạnh không? | Phương sai, độ lệch chuẩn hoặc khoảng phân bố |
-| Có thao tác riêng lẻ rất đắt không? | Chi phí khấu hao và cận worst-case của một thao tác |
-| Thuật toán tăng trưởng ra sao theo \(n\)? | Mô hình lý thuyết và benchmark trên nhiều kích thước |
-| Kết quả có ổn định giữa các nhóm dữ liệu không? | Thống kê tách theo nhóm đầu vào |
+\[
+\Pr(X\ge100\text{ ms})\le\frac{10}{100}=0.1.
+\]
 
-Khi dùng trung bình mẫu để ước lượng kỳ vọng, nên nêu số lượng mẫu, cách chọn mẫu, điều kiện chạy và độ không chắc chắn của ước lượng. Nếu dữ liệu có đuôi dài, một vài ngoại lệ có thể làm trung bình thay đổi mạnh; nếu loại ngoại lệ, cần nêu tiêu chí loại và lý do.
+Vì vậy, xác suất một lần chạy mất ít nhất 100 ms không quá 10%. Cận này không nói xác suất là 10%; xác suất thực tế có thể thấp hơn nhiều.
 
-## 15. Ví dụ phân biệt các loại phát biểu
+### 7.1. Đổi từ cận kỳ vọng sang cận xác suất yếu
 
-Các câu dưới đây có ý nghĩa khác nhau:
+Nếu:
 
-| Phát biểu | Loại kết luận | Điều cần có |
+\[
+\mathbb E[X]\le c f(n),
+\]
+
+thì với mọi \(\delta>0\), Markov cho:
+
+\[
+\Pr\left(X\ge\frac{c f(n)}{\delta}\right)\le\delta.
+\]
+
+Do đó, với xác suất ít nhất \(1-\delta\), chi phí nhỏ hơn ngưỡng \(c f(n)/\delta\). Đây là một bảo đảm xác suất suy ra từ kỳ vọng, nhưng ngưỡng tăng lên theo \(1/\delta\). Muốn xác suất lỗi rất nhỏ, ta phải chấp nhận ngưỡng lớn hơn.
+
+Điều này cho thấy:
+
+- Kỳ vọng \(O(f(n))\) không tự động có nghĩa chi phí là \(O(f(n))\) với xác suất 99%.
+- Nó có thể cho một cận xác suất ở ngưỡng \(O(f(n)/\delta)\), nếu kỳ vọng được chặn đồng đều như giả thiết.
+- Cận Markov có thể khá lỏng; muốn có đuôi tốt hơn cần thêm cấu trúc phân phối hoặc giả định độc lập.
+
+## 8. Bất đẳng thức Chernoff và giả định về độc lập
+
+Trong một số thuật toán, đại lượng cần phân tích là tổng của nhiều biến ngẫu nhiên độc lập, chẳng hạn tổng các biến Bernoulli:
+
+\[
+X=X_1+\cdots+X_m,
+\]
+
+trong đó mỗi \(X_i\in\{0,1\}\), các biến độc lập và \(\mu=\mathbb E[X]\). Khi có các điều kiện này, bất đẳng thức Chernoff cho cận đuôi mạnh hơn Markov.
+
+Với \(\delta>0\), một dạng cận trên thường dùng là:
+
+\[
+\Pr(X\ge(1+\delta)\mu)
+\le
+\left(\frac{e^\delta}{(1+\delta)^{1+\delta}}\right)^\mu.
+\]
+
+Với \(0<\delta<1\), một dạng cận dưới là:
+
+\[
+\Pr(X\le(1-\delta)\mu)
+\le e^{-\delta^2\mu/2}.
+\]
+
+Các cận này giảm nhanh theo \(\mu\) trong những điều kiện phù hợp. Nhưng không được dùng chúng chỉ vì đã biết trung bình. Tính độc lập và miền giá trị của các biến thành phần là những giả định quan trọng.
+
+Ví dụ, nếu các lần thử phụ thuộc mạnh vào nhau, tổng có thể dao động khác xa trường hợp độc lập. Khi không chứng minh được giả định, cần dùng một công cụ khác hoặc nêu rõ giới hạn của kết luận.
+
+## 9. Phân vị và độ trễ đuôi
+
+Phân vị p là một ngưỡng mà ít nhất tỷ lệ \(p\) quan sát không vượt qua ngưỡng đó theo quy ước tính phân vị được sử dụng. Trong vận hành hệ thống, người ta thường báo:
+
+- **p50:** trung vị; một nửa quan sát nằm ở hoặc dưới ngưỡng này.
+- **p90:** 90% quan sát nằm ở hoặc dưới ngưỡng này.
+- **p95:** 95% quan sát nằm ở hoặc dưới ngưỡng này.
+- **p99:** 99% quan sát nằm ở hoặc dưới ngưỡng này.
+
+Nếu p99 là 200 ms, điều đó có nghĩa khoảng 99% quan sát không vượt 200 ms trong tập dữ liệu và theo cách tính phân vị đã chọn; khoảng 1% còn lại có thể chậm hơn. Đây là mô tả phân phối quan sát, không phải cận tuyệt đối cho mọi yêu cầu trong tương lai.
+
+### 9.1. Trung bình và p99 có thể kể hai câu chuyện khác nhau
+
+Hệ thống C ở ví dụ trước có trung bình 10 ms nhưng 0,5% yêu cầu mất 2.000 ms. Trung bình nhỏ không cho thấy độ trễ đuôi lớn này. Một báo cáo vận hành nên kết hợp:
+
+- Trung bình để theo dõi tổng chi phí kỳ vọng.
+- p50 để hiểu trường hợp điển hình.
+- p95 hoặc p99 để hiểu phần đuôi.
+- Tỷ lệ vượt ngưỡng SLA để đánh giá mục tiêu dịch vụ.
+- Số lượng mẫu và khoảng thời gian đo để đánh giá độ tin cậy.
+
+Khi số mẫu quá ít, p99 có thể không ổn định vì chỉ dựa vào một vài quan sát ở cuối phân phối. Cần đủ dữ liệu và quy trình lấy mẫu phù hợp.
+
+### 9.2. Phân vị không phải giá trị lớn nhất
+
+Ngay cả khi p99 được xác định chính xác, vẫn còn khoảng 1% quan sát có thể lớn hơn. Nếu yêu cầu là “không có lần chạy nào vượt 1 giây”, p99 không đủ để chứng minh yêu cầu đó. Cần cận xấu nhất hoặc một cơ chế giới hạn tài nguyên có bảo đảm.
+
+## 10. Ví dụ trong phân tích thuật toán
+
+### 10.1. Bảng băm
+
+Với hệ số tải được kiểm soát và giả định hàm băm phân phối tốt, tra cứu trong bảng băm thường có thời gian kỳ vọng \(O(1)\). Điều đó không có nghĩa mọi lần tra cứu đều thực hiện số phép so sánh hằng số.
+
+Nếu nhiều khóa va chạm vào cùng một vị trí, một lần tra cứu có thể phải kiểm tra một chuỗi dài gồm \(n\) khóa. Vì vậy, thời gian xấu nhất có thể là \(\Theta(n)\), trong khi kỳ vọng theo mô hình băm phù hợp vẫn là \(O(1)\).
+
+Từ kỳ vọng \(O(1)\), ta không thể suy ra cận xấu nhất \(O(1)\), cũng không thể khẳng định p99 luôn là một số phép so sánh cố định nếu chưa có cận xác suất và giả định cụ thể về hàm băm.
+
+### 10.2. Quick Sort ngẫu nhiên
+
+Quick Sort ngẫu nhiên có kỳ vọng số phép so sánh \(\Theta(n\log n)\) trên một đầu vào cố định gồm các khóa phân biệt, khi pivot được chọn ngẫu nhiên theo mô hình thích hợp. Tuy nhiên, một chuỗi lựa chọn pivot bất lợi có thể tạo ra thời gian \(\Theta(n^2)\).
+
+Do đó:
+
+- Kỳ vọng mô tả trung bình trên các lựa chọn ngẫu nhiên.
+- Cận xấu nhất mô tả đường thực thi bất lợi nhất.
+- Một bảo đảm xác suất cao cần nêu xác suất thất bại và ngưỡng thời gian tương ứng.
+
+Không thể thay câu “kỳ vọng là \(\Theta(n\log n)\)” bằng câu “mọi lần chạy đều là \(O(n\log n)\)”.
+
+### 10.3. Mảng động và chi phí khấu hao
+
+Khi mảng động đầy, việc cấp phát mảng mới và sao chép phần tử có thể làm một thao tác thêm tốn \(O(n)\). Nhưng nếu dung lượng tăng gấp đôi mỗi lần đầy, tổng số phần tử được sao chép qua \(m\) thao tác thêm bị chặn bởi một cấp số nhân có tổng \(O(m)\). Vì vậy, chi phí khấu hao mỗi thao tác là \(O(1)\).
+
+Chi phí khấu hao không phải kỳ vọng xác suất. Nó là một bảo đảm về tổng chi phí trên mọi chuỗi thao tác hợp lệ theo mô hình phân tích. Một thao tác riêng lẻ vẫn có thể đắt. Nếu chỉ biết chi phí khấu hao trung bình mà không hiểu định nghĩa và phạm vi chuỗi thao tác, không thể kết luận từng thao tác đều có cận hằng số.
+
+## 11. Cận xác suất cao cần phát biểu thế nào?
+
+Một phát biểu xác suất cao phải nêu rõ:
+
+1. Biến ngẫu nhiên nào đang được xét.
+2. Nguồn ngẫu nhiên là đầu vào, thuật toán hay cả hai.
+3. Ngưỡng chi phí cần bảo đảm.
+4. Xác suất bảo đảm hoặc xác suất thất bại.
+5. Bảo đảm đúng với một đầu vào cố định, mọi đầu vào hay theo một phân phối đầu vào.
+
+Ví dụ, một phát biểu rõ ràng có dạng:
+
+\[
+\forall x\in\mathcal I_n,\quad
+\Pr_R\left(T_A(x,R)\le c f(n)\right)
+\ge1-\delta(n).
+\]
+
+Đọc theo lời: với mọi đầu vào hợp lệ \(x\) có kích thước \(n\), xác suất theo lựa chọn ngẫu nhiên nội bộ \(R\) để thời gian không vượt \(c f(n)\) ít nhất là \(1-\delta(n)\).
+
+Phát biểu này mạnh hơn kỳ vọng \(O(f(n))\) ở chỗ nó trực tiếp giới hạn xác suất vượt một ngưỡng cụ thể. Nhưng nó vẫn cho phép một xác suất nhỏ \(\delta(n)\) xảy ra thời gian lớn hơn ngưỡng. Nếu cần bảo đảm tuyệt đối, phải dùng một cận đúng cho mọi đường thực thi hoặc cơ chế giới hạn cứng.
+
+## 12. Dữ liệu thực nghiệm không tự chứng minh bảo đảm lý thuyết
+
+Giả sử ta chạy một thuật toán một triệu lần và không lần nào vượt 100 ms. Điều đó là bằng chứng thực nghiệm hữu ích cho workload đã thử, nhưng không chứng minh xác suất vượt 100 ms bằng 0. Có thể sự kiện hiếm chưa xuất hiện trong mẫu.
+
+Nếu các quan sát độc lập và cùng phân phối, có thể dùng thống kê để ước lượng xác suất hoặc khoảng tin cậy. Tuy nhiên, phải nêu giả định và phương pháp. Một quy tắc thực dụng là không báo p99 từ vài chục mẫu rồi xem nó như bảo đảm chắc chắn; phân vị đuôi cần số mẫu đủ lớn.
+
+Với các quan sát độc lập, bị chặn trong đoạn \([a,b]\), bất đẳng thức Hoeffding cho trung bình mẫu:
+
+\[
+\Pr(|\overline X-\mu|\ge\varepsilon)
+\le
+2\exp\left(-\frac{2m\varepsilon^2}{(b-a)^2}\right).
+\]
+
+Ở đây \(m\) là số mẫu, \(\mu\) là kỳ vọng thật và \(\overline X\) là trung bình mẫu. Công thức cho thấy số mẫu lớn hơn giúp giảm xác suất sai lệch quá \(\varepsilon\), nhưng cần dữ liệu độc lập và có giới hạn đã biết. Nếu thời gian chạy có đuôi không bị chặn, không thể áp dụng trực tiếp dạng Hoeffding này.
+
+Thực nghiệm nên được dùng để kiểm tra mô hình, ước lượng hằng số và quan sát phân phối. Chứng minh lý thuyết vẫn cần thiết nếu yêu cầu là bảo đảm cho mọi đầu vào hoặc mọi lần chạy.
+
+## 13. Chọn loại bảo đảm phù hợp với yêu cầu
+
+Không có một loại bảo đảm duy nhất phù hợp với mọi bài toán. Hãy bắt đầu từ điều người dùng hoặc hệ thống cần:
+
+| Yêu cầu | Loại phân tích phù hợp | Điều cần ghi rõ |
 |---|---|---|
-| “Trên tập 1.000 đầu vào đã đo, thời gian trung bình là 10 ms.” | Mô tả mẫu | Tập mẫu và cách đo |
-| “Theo phân phối \(D\), thời gian kỳ vọng là \(O(n\log n)\).” | Average-case hoặc expected time | Phân phối \(D\) và chứng minh kỳ vọng |
-| “Mọi đầu vào kích thước \(n\) đều được xử lý trong \(O(n^2)\).” | Worst-case upper bound | Chứng minh cho mọi đầu vào hợp lệ |
-| “Tổng chi phí của mọi chuỗi \(m\) thao tác là \(O(m)\).” | Amortized bound | Chứng minh tổng chi phí trên chuỗi |
-| “Ít nhất 99% lần chạy hoàn tất trong 100 ms.” | Bảo đảm phân vị/xác suất | Phân phối, mô hình hoặc dữ liệu thống kê đủ tin cậy |
+| Không đầu vào hợp lệ nào vượt giới hạn | Cận xấu nhất | Miền đầu vào, mô hình chi phí và cận cho mọi trường hợp |
+| Muốn biết chi phí điển hình theo workload | Trung bình theo đầu vào | Phân phối đầu vào |
+| Thuật toán có lựa chọn ngẫu nhiên | Kỳ vọng theo thuật toán | Đầu vào cố định và phân phối lựa chọn ngẫu nhiên |
+| Muốn giới hạn xác suất vượt ngưỡng | Bảo đảm xác suất cao | Ngưỡng, xác suất thất bại và phạm vi đầu vào |
+| Muốn bảo đảm chi phí trên chuỗi thao tác | Phân tích khấu hao | Mọi chuỗi thao tác nào được xét và tổng chi phí |
+| Muốn biết hành vi trên hệ thống đang chạy | Đo thực nghiệm | Workload, số mẫu, phân vị và điều kiện đo |
 
-Không thể thay thế một dòng bằng dòng khác chỉ vì chúng đều có chữ “trung bình” hoặc đều là số thời gian.
+Ví dụ, hệ thống thanh toán có thời hạn phản hồi và yêu cầu độ tin cậy cao có thể cần cả cận xấu nhất cho một số bước quan trọng lẫn thống kê p99 cho vận hành. Một thuật toán tìm kiếm ngoại tuyến có thể ưu tiên thời gian trung bình nếu phân phối truy vấn đã được hiểu rõ. Một cấu trúc dữ liệu có thao tác đắt theo từng thời điểm có thể được đánh giá bằng khấu hao nếu ứng dụng thực hiện một chuỗi thao tác.
 
-## 16. Quy trình kiểm tra một kết luận dựa trên trung bình
+## 14. Mẫu báo cáo một kết quả trung bình có trách nhiệm
 
-Khi đọc một báo cáo hoặc tự viết kết luận về hiệu năng, hãy kiểm tra:
+Thay vì viết:
 
-1. **Đại lượng nào được lấy trung bình?** Thời gian, số phép toán, bộ nhớ, số yêu cầu hay tỷ lệ tăng tốc?
-2. **Trung bình trên đối tượng nào?** Các đầu vào khác nhau, nhiều lần chạy cùng đầu vào, người dùng, thao tác hay trạng thái ngẫu nhiên?
-3. **Phân phối nào được giả định?** Nếu là average-case, phân phối có được nêu rõ và phù hợp với ứng dụng không?
-4. **Có thông tin về phân tán không?** Trung vị, phân vị, độ lệch chuẩn, khoảng tin cậy hoặc tỷ lệ ngoại lệ.
-5. **Kết luận muốn đưa ra thuộc loại nào?** Kỳ vọng, worst-case, amortized hay một giới hạn xác suất?
-6. **Dữ liệu có đại diện không?** Cỡ mẫu và cách lấy mẫu có bao phủ các trường hợp quan trọng không?
-7. **Có thay đổi thành phần đầu vào không?** So sánh có cùng tỷ trọng nhóm dữ liệu và điều kiện thực thi không?
-8. **Có thể chứng minh cận cần thiết không?** Nếu yêu cầu bảo đảm cho mọi đầu vào, cần lập luận lý thuyết chứ không chỉ dựa vào trung bình đo được.
+> Thời gian trung bình của thuật toán là 10 ms, vì vậy thuật toán đáp ứng giới hạn 50 ms.
 
-Nếu chưa trả lời được những câu hỏi này, hãy giới hạn kết luận ở đúng phạm vi dữ liệu đã quan sát.
+Hãy ghi:
 
-## 17. Những lỗi thường gặp
+> Trên workload được mô tả, đo \(m\) lần cho trung bình mẫu 10 ms, p50 là ... ms, p95 là ... ms và p99 là ... ms. Các phép đo được thực hiện trong điều kiện ... . Kết quả này mô tả mẫu workload đã thử; nó chưa chứng minh cận xấu nhất 50 ms cho mọi đầu vào. Để đưa ra bảo đảm xác suất hoặc bảo đảm tuyệt đối, cần thêm phân tích về phân phối hoặc cận chi phí.
 
-**Dùng trung bình để khẳng định cận xấu nhất.** Một vài trường hợp rất chậm có thể bị che khuất bởi số lượng lớn trường hợp nhanh.
+Một báo cáo hoàn chỉnh nên nêu:
 
-**Dùng trung bình để khẳng định p95 hoặc p99.** Phân vị phụ thuộc hình dạng phân phối, không được xác định bởi trung bình.
+- Đại lượng đo và đơn vị.
+- Kích thước đầu vào và workload.
+- Loại trung bình hoặc kỳ vọng.
+- Số mẫu và cách chọn mẫu.
+- Phương sai hoặc độ lệch chuẩn nếu phù hợp.
+- Các phân vị và tỷ lệ vượt ngưỡng.
+- Giả định độc lập, giới hạn giá trị hoặc phân phối nếu dùng bất đẳng thức xác suất.
+- Cận xấu nhất hoặc điều kiện thất bại nếu yêu cầu bảo đảm mạnh.
 
-**Gọi trung bình của nhiều lần chạy cùng một đầu vào là average-case complexity.** Phép đo đó chủ yếu phản ánh biến động giữa các lần chạy trên đầu vào ấy.
+## 15. Những lỗi thường gặp
 
-**Nhầm amortized với expected.** Amortized analysis chặn tổng chi phí trên chuỗi thao tác; expected analysis lấy kỳ vọng theo một phân phối xác suất.
+- **Xem trung bình là giới hạn cho mỗi lần chạy.** Một số lần chạy có thể vượt trung bình rất xa.
+- **Suy ra trung vị từ kỳ vọng.** Phân phối lệch có thể khiến trung vị khác xa trung bình.
+- **Bỏ qua đuôi phân phối.** Sự kiện hiếm có thể chi phối p99, SLA hoặc độ tin cậy.
+- **Đồng nhất trung bình theo đầu vào với kỳ vọng theo thuật toán.** Cần xác định nguồn ngẫu nhiên.
+- **Đồng nhất trung bình mẫu với kỳ vọng tổng thể.** Mẫu hữu hạn chỉ tạo ước lượng và có sai số.
+- **Dùng Chernoff khi chưa chứng minh độc lập.** Cận Chernoff cần các giả định cụ thể về biến thành phần.
+- **Dùng Markov như thể đó là xác suất chính xác.** Markov chỉ cho cận trên, thường có thể lỏng.
+- **Xem p99 là cận tuyệt đối.** Một phần nhỏ quan sát vẫn có thể vượt p99.
+- **Nhầm chi phí khấu hao với kỳ vọng xác suất.** Khấu hao phân tích tổng chi phí của chuỗi thao tác, không cần phân phối ngẫu nhiên.
+- **Khẳng định độ phức tạp chỉ từ một giá trị trung bình.** Một điểm trung bình không xác định hàm tăng trưởng theo \(n\).
 
-**Bỏ qua phân phối đầu vào.** Average-case có thể thay đổi khi phân phối thay đổi, dù thuật toán không đổi.
+## 16. Tự kiểm tra
 
-**Chỉ báo cáo một trung bình chung cho dữ liệu không đồng nhất.** Thành phần nhóm thay đổi có thể làm trung bình thay đổi và che giấu hiệu năng từng nhóm.
+**Câu 1.** Hai thuật toán đều có thời gian trung bình 10 ms. Có thể kết luận p99 của chúng bằng nhau không?
 
-**Suy ra độ phức tạp tiệm cận từ một vài phép đo.** Benchmark kiểm tra thực nghiệm, còn chứng minh tiệm cận cần mô hình và lập luận toán học.
+**Đáp án:** Không. Cùng kỳ vọng có thể đi kèm các phân phối và đuôi khác nhau.
 
-**Không nêu cách tổng hợp tỷ lệ.** Trung bình số học của các tỷ lệ và tỷ lệ của tổng có trọng số khác nhau.
+**Câu 2.** Nếu \(X\ge0\) và \(\mathbb E[X]\le10\) ms, Markov cho cận nào với ngưỡng 100 ms?
 
-## 18. Bài tập tự kiểm tra
+**Đáp án:** \(\Pr(X\ge100\text{ ms})\le10/100=0.1\), tức không quá 10%.
 
-**Bài 1.** Một tập 100 lần chạy có thời gian trung bình 5 ms. Có thể kết luận mọi lần chạy không quá 5 ms không?
+**Câu 3.** Biết kỳ vọng thời gian là \(O(n\log n)\) có chứng minh mọi lần chạy đều \(O(n\log n)\) không?
 
-Đáp án: Không. Trung bình không phải giá trị lớn nhất; một hoặc nhiều lần chạy có thể chậm hơn 5 ms.
+**Đáp án:** Không. Kỳ vọng lấy trung bình trên ngẫu nhiên; vẫn có thể tồn tại các lần chạy hiếm có chi phí lớn hơn.
 
-**Bài 2.** Hai hệ thống cùng có độ trễ trung bình 10 ms. Có thể kết luận p99 của chúng giống nhau không?
+**Câu 4.** Khi nào có thể dùng bất đẳng thức Chebyshev?
 
-Đáp án: Không. Cùng trung bình có thể đi kèm phân phối và phần đuôi rất khác nhau.
+**Đáp án:** Khi biết kỳ vọng và phương sai hữu hạn của biến ngẫu nhiên; nó chặn xác suất lệch khỏi trung bình một khoảng cho trước.
 
-**Bài 3.** Một cấu trúc dữ liệu có tổng chi phí \(O(m)\) cho mọi chuỗi \(m\) thao tác. Có thể kết luận mỗi thao tác đều \(O(1)\) trong trường hợp xấu nhất không?
+**Câu 5.** Phân tích khấu hao có cần giả định đầu vào được chọn ngẫu nhiên không?
 
-Đáp án: Không. Kết luận đúng là chi phí khấu hao trung bình \(O(1)\) trên chuỗi; một thao tác riêng lẻ vẫn có thể tốn \(O(m)\) hoặc phụ thuộc kích thước cấu trúc.
+**Đáp án:** Không. Nó chứng minh cận tổng chi phí trên một chuỗi thao tác, thường áp dụng cho mọi chuỗi hợp lệ.
 
-**Bài 4.** Thời gian chạy là biến ngẫu nhiên không âm với kỳ vọng 20 ms. Dùng Markov, cận trên cho xác suất thời gian ít nhất 200 ms là bao nhiêu?
+**Câu 6.** Một triệu lần đo không có lần nào vượt 100 ms có chứng minh mọi lần chạy tương lai dưới 100 ms không?
 
-Đáp án:
+**Đáp án:** Không. Mẫu hữu hạn không loại trừ sự kiện hiếm; cần cận lý thuyết hoặc một bảo đảm xác suất với giả định và mức tin cậy được nêu rõ.
 
-\[
-\Pr(X\geq200)\leq\frac{20}{200}=0{,}1
-\]
+---
 
-Tức không quá 10%. Đây là cận trên, không phải xác suất chính xác.
-
-**Bài 5.** Vì sao phải nêu phân phối đầu vào khi báo cáo average-case?
-
-Đáp án: Vì kỳ vọng thời gian là tổng có trọng số theo xác suất đầu vào. Thay đổi phân phối có thể thay đổi kết quả trung bình dù thuật toán giữ nguyên.
-
-## 19. Kết luận
-
-Một giá trị trung bình chỉ mô tả mức trung bình theo tập quan sát hoặc phân phối đã chọn. Từ nó, ta không thể tự suy ra thời gian xấu nhất, phân vị cao, độ biến động, xác suất ngoại lệ chính xác hay bảo đảm cho từng đầu vào. Muốn dùng kỳ vọng để lập một cận xác suất, cần nêu điều kiện và áp dụng bất đẳng thức phù hợp; chẳng hạn Markov cho một cận đuôi đơn giản với biến không âm.
-
-Trong phân tích thuật toán, cần phân biệt average-case theo phân phối đầu vào, expected time theo ngẫu nhiên của thuật toán và amortized cost trên chuỗi thao tác. Báo cáo đáng tin cậy phải nêu rõ đại lượng, tập dữ liệu, phân phối, cách lấy mẫu và loại bảo đảm đang được khẳng định. Trung bình là một thông tin hữu ích, nhưng chỉ đủ để hỗ trợ những kết luận phù hợp với chính định nghĩa của nó.
+Giá trị trung bình hữu ích để tóm tắt chi phí kỳ vọng, nhưng không mô tả toàn bộ hành vi của thuật toán. Nó không tự xác định trường hợp xấu nhất, phân vị đuôi, phương sai, xác suất vượt hạn hoặc độ phức tạp theo kích thước đầu vào. Khi đưa ra kết luận, hãy nêu rõ nguồn ngẫu nhiên, phân phối, loại bảo đảm và giả định được dùng; nếu cần giới hạn đuôi, hãy bổ sung phương sai, bất đẳng thức xác suất, phân vị hoặc cận xấu nhất thích hợp.

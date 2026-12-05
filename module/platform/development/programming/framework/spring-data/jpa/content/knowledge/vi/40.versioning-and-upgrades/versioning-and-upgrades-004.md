@@ -68,7 +68,7 @@ Nếu ID không tồn tại, provider thường có thể trả proxy trước r
 
 | Tiêu chí | getReferenceById(id) | findById(id) |
 |---|---|---|
-| Kiểu trả về | Entity reference | Optional<Entity> |
+| Kiểu trả về | Entity reference | `Optional<Entity>` |
 | Mục đích | Có reference để thiết lập quan hệ hoặc thao tác tiếp | Tìm và xác nhận entity |
 | Đọc database | Có thể trì hoãn cho tới khi cần dữ liệu | Thường truy vấn ngay nếu chưa có trong persistence context |
 | Không tồn tại | Có thể ném EntityNotFoundException khi reference được khởi tạo; provider có thể báo sớm | Trả Optional.empty() |
@@ -348,7 +348,7 @@ Code thay thế:
 customerRepository.deleteAllInBatch(customers);
 ~~~
 
-deleteInBatch(Iterable<T>) đã deprecated; API reference hướng tới deleteAllInBatch(Iterable<T>).
+`deleteInBatch(Iterable<T>)` đã deprecated; API reference hướng tới `deleteAllInBatch(Iterable<T>)`.
 
 Cả hai đều mang semantics bulk delete. deleteAllInBatch(customers) tạo một bulk query cho tập entity được cung cấp; không có nghĩa là Spring gọi EntityManager.remove() lần lượt cho từng Customer.
 

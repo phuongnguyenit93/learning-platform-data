@@ -1,472 +1,322 @@
 # Đặc tả phép biến đổi dữ liệu bằng hàm
 
-Đặc tả một phép biến đổi dữ liệu bằng hàm nghĩa là xác định chính xác đầu vào được chấp nhận, đầu ra được phép và quy tắc nối hai phía. Một đặc tả tốt còn cho biết các trường hợp không hợp lệ được xử lý thế nào, thông tin nào được giữ và những tính chất nào cài đặt phải bảo đảm.
+Trong module **Computer Science Mathematical Foundations**, hàm số cung cấp mô hình toán học để mô tả cách một giá trị đầu vào được ánh xạ thành một giá trị đầu ra. Khi xây dựng chương trình xử lý dữ liệu, ta cần nói rõ hàm nhận loại dữ liệu nào, chấp nhận những giá trị nào, trả về kết quả gì và phải bảo toàn những tính chất nào. **Đặc tả phép biến đổi dữ liệu bằng hàm** giúp chuyển yêu cầu nghiệp vụ thành một ánh xạ có miền xác định, đối miền, điều kiện và kết quả có thể kiểm tra.
 
-Ví dụ, “chuẩn hóa mã hàng” chưa đủ rõ nếu chưa nói ký tự nào bị bỏ, chữ nào được đổi, mã rỗng có hợp lệ không và hai mã khác nhau có thể trở thành cùng một kết quả hay không.
+## 1. Mô hình phép biến đổi bằng hàm
 
-Bài học thuộc chương **Hàm số**, dùng miền, đối miền, tập ảnh và hợp thành để mô tả phép xử lý dữ liệu theo cách có thể kiểm tra và chứng minh.
-
-## 1. Các thành phần của một đặc tả hàm
-
-Một khai báo cơ bản là:
-
-\[
-F:A\rightarrow B.
-\]
-
-Cần làm rõ:
-
-- **Miền \(A\):** loại dữ liệu và những điều kiện mà đầu vào phải thỏa.
-- **Đối miền \(B\):** cấu trúc kết quả, gồm cả kết quả lỗi nếu được mô hình hóa.
-- **Quy tắc gán:** mỗi đầu vào nhận giá trị nào.
-- **Tính chất cần giữ:** các quan hệ giữa đầu vào và đầu ra.
-- **Giả thiết mô hình:** dữ liệu tham chiếu, tham số cấu hình, thời điểm hoặc trạng thái liên quan.
-
-Hàm toàn phần trên \(A\) phải có đúng một đầu ra trong \(B\) cho mọi \(a\in A\). Nếu một trường hợp của \(A\) chưa có kết quả được chỉ định, đặc tả chưa xác định một hàm toàn phần trên miền đó.
-
-Một bảng kiểu dữ liệu mới mô tả được các hình dạng có thể biểu diễn; các điều kiện nghiệp vụ thường còn cần được viết riêng.
-
-## 2. Miền dữ liệu có thể là tập các bản ghi
-
-Giả sử một dòng hàng đầu vào có hai trường:
+Một hàm `f` từ tập `D` sang tập `C` được ký hiệu:
 
 ```text
-(codeRaw, quantity)
+f: D → C
 ```
 
-Ta mô hình hóa:
+Trong đó:
 
-\[
-Raw=Strings\times\mathbb Z.
-\]
+- `D` là **miền xác định** (domain): tập các đầu vào mà hàm được định nghĩa.
+- `C` là **đối miền** (codomain): tập giá trị mà kết quả được quy định sẽ thuộc về.
+- Với mỗi `x ∈ D`, hàm gán đúng một giá trị `f(x) ∈ C`.
 
-Mỗi đầu vào \(x=(s,q)\) là một bộ có thứ tự, với \(s\) là chuỗi và \(q\) là số nguyên.
+Điều kiện “đúng một giá trị” là điểm quan trọng: cùng một đầu vào không thể cho hai đầu ra khác nhau trong cùng một hàm toán học. Nhiều đầu vào khác nhau có thể cho cùng một đầu ra.
 
-Đầu ra thành công cần có mã chuẩn và số lượng dương:
+Ví dụ, phép đổi nhiệt độ từ độ C sang độ F có thể mô tả:
 
-\[
-Valid=Code\times\mathbb Z_{>0}.
-\]
+```text
+f: ℝ → ℝ
+f(c) = 9c/5 + 32
+```
 
-Việc dùng một đầu ra là một bản ghi không vi phạm điều kiện “đúng một đầu ra”. Hàm trả một bộ duy nhất, trong bộ có nhiều trường.
+Với mỗi giá trị Celsius `c`, hàm trả về đúng một giá trị Fahrenheit. Ở đây cả miền xác định và đối miền đều là tập số thực.
 
-Miền dùng số nguyên toán học để tập trung vào ý nghĩa phép biến đổi. Một cài đặt với kiểu số hữu hạn cần nêu thêm giới hạn biểu diễn hoặc quy tắc kiểm tra tương ứng.
+Trong phần mềm, một phép biến đổi dữ liệu thường nhận một bản ghi, một đối tượng hoặc một cấu trúc dữ liệu và trả về một giá trị đã chuyển đổi. Có thể mô hình hóa nó bằng hàm từ tập các bản ghi đầu vào sang tập các bản ghi đầu ra.
 
-## 3. Ví dụ xuyên suốt: Chuẩn hóa và kiểm tra một dòng hàng
+## 2. Xác định miền và đối miền
 
-Ta chọn những quy tắc cụ thể sau cho mô hình ví dụ:
+Đặc tả tốt phải nêu rõ miền và đối miền, thay vì chỉ mô tả chung rằng hàm “xử lý dữ liệu”.
 
-1. Bỏ ký tự khoảng trắng thông thường `U+0020` ở hai đầu mã.
-2. Đổi các chữ thường ASCII `a` đến `z` thành `A` đến `Z`.
-3. Các ký tự khác được giữ nguyên ở bước chuẩn hóa.
-4. Mã hợp lệ phải dài từ 1 đến 8 ký tự và chỉ chứa `A` đến `Z` hoặc `0` đến `9`.
-5. Số lượng phải là số nguyên dương.
+Ví dụ, xét phép tính giá sau giảm giá. Ta dùng số nguyên biểu diễn tiền theo đơn vị xu để tránh sai số số thực trong phép tính tiền:
 
-Các quy tắc này là lựa chọn của ví dụ, cần được thay bằng quy tắc nghiệp vụ cụ thể khi áp dụng vào hệ thống khác.
+```text
+D = {(p, d) ∈ ℤ × ℤ | p ≥ 0 và 0 ≤ d ≤ 100}
+C = ℤ≥0
 
-Đặt:
+discount: D → C
+discount(p, d) = floor(p × (100 - d) / 100)
+```
 
-\[
-N:Strings\rightarrow Strings
-\]
+`p` là giá ban đầu theo xu, `d` là phần trăm giảm giá nguyên từ `0` đến `100`. Đối miền là các số nguyên không âm.
 
-là hàm thực hiện hai thao tác bỏ khoảng trắng đầu–cuối và đổi chữ ASCII đã nêu.
+Ví dụ với `p = 10_001` xu và `d = 15`, kết quả là:
 
-Đặt:
+```text
+floor(10_001 × 85 / 100) = 8_500 xu
+```
 
-\[
-Code=\{s\in Strings:
-1\le|s|\le8\land
-\text{mọi ký tự của }s\text{ thuộc }A\!\text{–}\!Z\text{ hoặc }0\!\text{–}\!9\}.
-\]
+Đặc tả cũng quy định rõ cách làm tròn xuống. Nếu nghiệp vụ yêu cầu làm tròn gần nhất hoặc một quy tắc tiền tệ khác, phải thay đổi công thức và ghi rõ quy tắc đó.
 
-Ở đây \(|s|\) là độ dài chuỗi theo các ký tự đang được dùng trong mô hình. Với chuỗi hợp lệ chỉ gồm ASCII, điều kiện này không phụ thuộc các cách mã hóa nhiều đơn vị của ký tự ngoài ASCII.
+### 2.1. Miền xác định không nhất thiết là mọi giá trị của kiểu dữ liệu
+
+Một hàm trong chương trình có thể nhận tham số kiểu `int`, nhưng không phải mọi số nguyên đều là đầu vào hợp lệ. Chẳng hạn, phần trăm giảm giá có kiểu `int` nhưng chỉ chấp nhận từ `0` đến `100`.
+
+Vì vậy cần phân biệt:
+
+- **Kiểu dữ liệu của tham số:** giới hạn biểu diễn do ngôn ngữ lập trình quy định.
+- **Miền hợp lệ theo đặc tả:** tập con các giá trị thỏa điều kiện nghiệp vụ.
+
+Viết rõ miền hợp lệ giúp tránh hiểu nhầm rằng hàm phải xử lý mọi giá trị mà kiểu dữ liệu có thể biểu diễn.
+
+## 3. Đặc tả bằng tiền điều kiện và hậu điều kiện
+
+Một phép biến đổi có thể được mô tả bằng cặp điều kiện:
+
+- **Tiền điều kiện** `P(x)`: điều kiện đầu vào phải thỏa trước khi gọi hàm.
+- **Hậu điều kiện** `Q(x, y)`: điều kiện kết quả `y` phải thỏa sau khi hàm xử lý đầu vào `x` thành công.
+
+Ta có thể viết hợp đồng của hàm dưới dạng:
+
+```text
+{P(x)}  y = f(x)  {Q(x, y)}
+```
+
+Đối với hàm giảm giá ở trên:
+
+```text
+P(p, d): p ≥ 0 và 0 ≤ d ≤ 100
+Q(p, d, y):
+    y = floor(p × (100 - d) / 100)
+    và 0 ≤ y ≤ p
+```
+
+Tiền điều kiện xác định những đầu vào được phép. Hậu điều kiện vừa mô tả chính xác công thức, vừa nêu một tính chất có thể kiểm tra của kết quả.
+
+### 3.1. Hậu điều kiện nên đủ cụ thể
+
+Phát biểu “hàm trả về giá sau giảm giá” chưa đủ để kiểm tra tính đúng. Ta cần biết:
+
+- Phần trăm giảm được hiểu theo đơn vị nào.
+- Giá đầu vào và đầu ra dùng đơn vị gì.
+- Kết quả được làm tròn theo quy tắc nào.
+- Có cho phép giá âm hoặc mức giảm ngoài khoảng `0` đến `100` không.
+
+Càng nêu rõ những điểm có thể gây nhiều cách hiểu, đặc tả càng hữu ích cho người cài đặt và người kiểm thử.
+
+## 4. Hàm toàn phần, hàm bộ phận và xử lý đầu vào sai
+
+**Hàm toàn phần** trên miền `D` là hàm có kết quả được xác định cho mọi phần tử thuộc `D`.
+
+```text
+∀x ∈ D, tồn tại duy nhất y ∈ C sao cho f(x) = y
+```
+
+**Hàm bộ phận** chỉ được xác định trên một phần của tập đầu vào dự kiến. Ví dụ, phép chia `f(a, b) = a / b` trên số thực không xác định khi `b = 0`.
+
+Trong thiết kế phần mềm, có hai cách phổ biến để xử lý đầu vào ngoài miền:
+
+1. Quy định rõ hàm chỉ được gọi khi tiền điều kiện đúng; vi phạm tiền điều kiện là lỗi của bên gọi.
+2. Mở rộng kiểu đầu ra để biểu diễn trường hợp thất bại, chẳng hạn `Option`, `Maybe`, `Result` hoặc `Either`.
+
+Ví dụ, thay vì mô tả phép chia là hàm không xác định khi mẫu số bằng `0`, ta có thể đặc tả một hàm toàn phần:
+
+```text
+safeDivide: ℝ × ℝ → Result(ℝ, DivisionError)
+
+safeDivide(a, b) =
+    Ok(a / b),       nếu b ≠ 0
+    Error(DivisionError), nếu b = 0
+```
+
+Trong mô hình này, mọi cặp số thực đều có một kết quả thuộc kiểu `Result`. Hàm không che giấu trường hợp lỗi và không cần giả định mẫu số luôn khác `0`.
+
+## 5. Tính xác định và tính thuần
+
+Đặc tả còn có thể quy định cách hàm phụ thuộc vào đầu vào và trạng thái bên ngoài.
+
+**Tính xác định (deterministic):** cùng một đầu vào trong cùng điều kiện thực thi luôn tạo ra cùng một đầu ra. Hàm toán học vốn có tính chất này; chương trình sử dụng thời gian hiện tại, số ngẫu nhiên hoặc dữ liệu bên ngoài cần ghi rõ những giá trị đó là đầu vào hoặc trạng thái môi trường.
+
+**Hàm thuần (pure function):** kết quả chỉ phụ thuộc vào các tham số đầu vào và hàm không gây tác dụng phụ quan sát được. Hàm thuần không sửa dữ liệu bên ngoài, không ghi file, không gửi mạng và không thay đổi trạng thái dùng chung.
+
+Ví dụ, phép tính giảm giá theo `p` và `d` là hàm thuần nếu chỉ tính và trả về kết quả. Một hàm vừa tính giá vừa ghi giao dịch vào cơ sở dữ liệu có thêm tác dụng phụ; nên đặc tả riêng phần tính toán và phần lưu dữ liệu để mỗi trách nhiệm dễ kiểm tra.
+
+## 6. Bảo toàn tính chất của dữ liệu
+
+Một phép biến đổi thường phải giữ lại một số tính chất của đầu vào hoặc tạo ra một cấu trúc đầu ra hợp lệ. Những tính chất này có thể được viết thành điều kiện trong hậu điều kiện.
+
+Ví dụ, hàm chuẩn hóa mã định danh theo một quy ước cụ thể:
+
+```text
+normalize: Identifier → Identifier
+```
+
+Gọi `CanonicalIdentifier` là tập con của `Identifier` gồm các mã đã ở dạng chuẩn. Nếu quy ước là loại bỏ khoảng trắng ở hai đầu và chuyển chữ cái ASCII thành chữ thường, ta có thể đặc tả rằng đầu ra luôn thuộc `CanonicalIdentifier`:
+
+- Kết quả không chứa khoảng trắng ASCII ở đầu hoặc cuối.
+- Các chữ cái ASCII trong kết quả đều là chữ thường.
+- Các ký tự ở giữa được giữ nguyên theo quy tắc đã nêu.
+- Chuẩn hóa hai lần không làm thay đổi kết quả: `normalize(normalize(x)) = normalize(x)`.
+
+Thuộc tính cuối được gọi là **lũy đẳng (idempotence)**. Vì `CanonicalIdentifier ⊆ Identifier`, kết quả của lần gọi đầu vẫn là đầu vào hợp lệ cho lần gọi tiếp theo. Tính chất này thường hữu ích với các phép chuẩn hóa: áp dụng một lần hay nhiều lần đều cho cùng kết quả. Đặc tả phải định nghĩa chính xác `Identifier` và cách xử lý Unicode nếu chương trình hỗ trợ nhiều bảng chữ cái; không nên tự suy ra quy tắc từ tên hàm.
+
+### 6.1. Một số tính chất có thể đặc tả
+
+| Tính chất | Biểu thức minh họa | Ý nghĩa |
+|---|---|---|
+| Miền đầu ra | `f(x) ∈ C` | Kết quả luôn thuộc đối miền |
+| Bảo toàn thứ tự | `x₁ ≤ x₂ ⇒ f(x₁) ≤ f(x₂)` | Đầu vào tăng thì đầu ra không giảm |
+| Lũy đẳng | `f(f(x)) = f(x)` | Áp dụng lại không đổi kết quả |
+| Bảo toàn khóa | `key(f(x)) = key(x)` | Phép biến đổi không làm đổi khóa |
+| Bảo toàn số lượng | `|f(X)| = |X|` | Số phần tử được giữ nguyên, khi điều kiện phù hợp |
+
+Không phải phép biến đổi nào cũng cần các tính chất này. Chỉ đưa vào đặc tả những yêu cầu thực sự thuộc nghiệp vụ hoặc mục tiêu toán học của bài toán.
+
+## 7. Biến đổi một tập hoặc một danh sách dữ liệu
+
+Khi áp dụng một hàm `f` cho từng phần tử của tập `X`, ta nhận được ảnh của tập qua hàm:
+
+```text
+f[X] = {f(x) | x ∈ X}
+```
+
+Đây là tập các kết quả khác nhau. Nếu hai đầu vào cho cùng đầu ra, tập kết quả chỉ chứa giá trị đó một lần.
+
+Với danh sách, phép `map` giữ thứ tự và số lượng phần tử theo vị trí:
+
+```text
+map(f, [x₁, x₂, ..., xₙ])
+= [f(x₁), f(x₂), ..., f(xₙ)]
+```
 
 Ví dụ:
 
-\[
-N(\texttt{" ab12 "})=\texttt{"AB12"}.
-\]
-
-Còn \(N(\texttt{"ab-12"})=\texttt{"AB-12"}\), nhưng kết quả đó không thuộc \(Code\), vì có dấu gạch nối.
-
-Chuẩn hóa và kiểm tra hợp lệ là hai công việc khác nhau. Bước chuẩn hóa trong ví dụ không tự sửa mọi ký tự không được phép.
-
-## 4. Đặc tả trên miền đầu vào hợp lệ
-
-Nếu chỉ xử lý thành công các dòng thỏa điều kiện, đặt:
-
-\[
-D=\{(s,q)\in Raw:N(s)\in Code\land q>0\}.
-\]
-
-Hàm thành công là:
-
-\[
-\boxed{T:D\rightarrow Valid,
-\qquad T(s,q)=(N(s),q).}
-\]
-
-Các cam kết của \(T\):
-
-- Mã đầu ra đúng bằng \(N(s)\).
-- Số lượng đầu ra bằng số lượng đầu vào.
-- Mã đầu ra thuộc \(Code\).
-- Số lượng đầu ra dương.
-
-Hai điều cuối được bảo đảm từ định nghĩa miền \(D\). Với mỗi đầu vào trong \(D\), công thức tạo đúng một bản ghi thuộc \(Valid\).
-
-Đặc tả này không chỉ định kết quả cho \(Raw\setminus D\). Nếu chương trình phải nhận mọi dòng thuộc \(Raw\), cần một mô hình kết quả rộng hơn hoặc một hành vi bổ sung rõ ràng.
-
-## 5. Đặc tả kết quả lỗi bằng các giá trị có nhãn
-
-Cho tập mã lỗi:
-
-\[
-E=\{BAD\_CODE,BAD\_QUANTITY\}.
-\]
-
-Ta muốn báo tất cả điều kiện lỗi bị vi phạm, nên định nghĩa tập lỗi của đầu vào:
-
-\[
-Errors(s,q)=E_c(s)\cup E_q(q),
-\]
-
-trong đó:
-
-\[
-E_c(s)=
-\begin{cases}
-\varnothing & \text{nếu }N(s)\in Code,\\
-\{BAD\_CODE\} & \text{nếu }N(s)\notin Code,
-\end{cases}
-\]
-
-\[
-E_q(q)=
-\begin{cases}
-\varnothing & \text{nếu }q>0,\\
-\{BAD\_QUANTITY\} & \text{nếu }q\le0.
-\end{cases}
-\]
-
-Đối miền kết quả được chọn là:
-
-\[
-Result=
-\bigl(\{OK\}\times Valid\bigr)
-\cup
-\bigl(\{ERROR\}\times(\mathcal P(E)\setminus\{\varnothing\})\bigr).
-\]
-
-Nhãn \(OK\) và \(ERROR\) phân biệt hai loại kết quả. Một kết quả lỗi chứa một tập lỗi không rỗng.
-
-Định nghĩa hàm toàn phần:
-
-\[
-\boxed{F:Raw\rightarrow Result,}
-\]
-
-\[
-F(s,q)=
-\begin{cases}
-(OK,(N(s),q)) & \text{nếu }Errors(s,q)=\varnothing,\\
-(ERROR,Errors(s,q)) & \text{nếu }Errors(s,q)\ne\varnothing.
-\end{cases}
-\]
-
-Hai điều kiện rời nhau và phủ mọi đầu vào. Mỗi nhánh tạo đúng một kết quả có kiểu phù hợp.
-
-Việc chọn báo toàn bộ lỗi là một phần của đặc tả. Nếu muốn chỉ báo lỗi đầu tiên, phải quy định thêm thứ tự ưu tiên; nếu không, hai cài đặt có thể đưa kết quả khác nhau mà đều có vẻ hợp lý.
-
-## 6. Bảng kiểm tra ý nghĩa của đặc tả
-
-| Đầu vào | Mã sau chuẩn hóa | Kết quả |
-|---|---|---|
-| `(" ab12 ", 2)` | `"AB12"` | `OK("AB12", 2)` |
-| `("AB12", 2)` | `"AB12"` | `OK("AB12", 2)` |
-| `("ab12", 0)` | `"AB12"` | `ERROR({BAD_QUANTITY})` |
-| `("ab-12", 3)` | `"AB-12"` | `ERROR({BAD_CODE})` |
-| `("  ", -1)` | `""` | `ERROR({BAD_CODE, BAD_QUANTITY})` |
-
-Ký hiệu trong bảng viết gọn các bộ có nhãn ở định nghĩa.
-
-Bảng làm rõ một số trường hợp và giúp phát hiện chỗ hiểu khác nhau. Chứng minh tổng quát vẫn cần dựa trên các điều kiện của hàm, không chỉ dựa vào những ví dụ đã thử.
-
-## 7. Đặc tả bằng tiền điều kiện và hậu điều kiện
-
-Một cách viết khác là dùng:
-
-\[
-Pre(x)
-\]
-
-cho điều kiện đầu vào và:
-
-\[
-Post(x,y)
-\]
-
-cho điều kiện kết quả \(y\) phải thỏa đối với \(x\).
-
-Với hàm thành công \(T\), có thể đặt:
-
-\[
-Pre(s,q):\quad N(s)\in Code\land q>0,
-\]
-
-và, với \(y=(c,r)\):
-
-\[
-Post((s,q),(c,r)):\quad c=N(s)\land r=q.
-\]
-
-Nếu muốn điều kiện \(Post\) tự xác định một hàm duy nhất trên miền hợp lệ, cần:
-
-\[
-\forall x\in D,\exists!y\in Valid,\ Post(x,y).
-\]
-
-Tồn tại bảo đảm có kết quả; duy nhất bảo đảm quy tắc không cho nhiều giá trị cạnh tranh.
-
-### Một hậu điều kiện có thể chỉ mô tả các kết quả được phép
-
-Điều kiện \(y\ge x\) trên số nguyên không xác định một đầu ra duy nhất. Các lựa chọn \(y=x\), \(y=x+1\) và nhiều giá trị khác đều đáp ứng.
-
-Một đặc tả quan hệ như vậy vẫn có thể hữu ích: một cài đặt xác định chọn một kết quả được phép. Nhưng không nên gọi riêng điều kiện ấy là định nghĩa đầy đủ của một hàm duy nhất.
-
-Ví dụ, “sắp xếp bản ghi theo độ ưu tiên” có thể để nhiều thứ tự hợp lệ giữa các bản ghi cùng ưu tiên. Nếu kết quả phải xác định duy nhất, cần thêm quy tắc như giữ thứ tự ban đầu khi bằng khóa hoặc dùng một khóa phụ đã chỉ rõ.
-
-## 8. Các nghĩa vụ để chứng minh một cài đặt đúng
-
-Với hàm \(F\) trong ví dụ, một cài đặt cần đáp ứng:
-
-### Bao phủ đầu vào
-
-Mọi \((s,q)\in Raw\) đi đến đúng một nhánh trả kết quả, không bỏ sót chuỗi rỗng, số lượng 0 hoặc số lượng âm.
-
-### Chuẩn hóa đúng quy tắc
-
-Chỉ bỏ ký tự khoảng trắng đã quy định ở hai đầu và đổi các chữ ASCII tương ứng. Khoảng trắng ở giữa không bị tự loại nếu đặc tả không yêu cầu.
-
-### Kiểm tra đúng điều kiện
-
-Mã phải có độ dài và tập ký tự hợp lệ. Số lượng phải dương. Tập lỗi chứa đúng các lỗi bị vi phạm, không thiếu hoặc thêm mã lỗi ngoài quy tắc.
-
-### Bảo toàn trường cần giữ
-
-Trong kết quả thành công, số lượng vẫn bằng đầu vào. Một cài đặt làm tròn, giới hạn hoặc tự đổi số lượng là một phép biến đổi khác nếu những hành vi đó chưa có trong đặc tả.
-
-### Kết thúc và kiểu kết quả
-
-Chương trình phải kết thúc trên miền cam kết và tạo giá trị thuộc \(Result\). Dừng bằng một lỗi thực thi chưa được mô hình hóa không đồng nghĩa trả một kết quả \(ERROR\) theo đặc tả.
-
-Các nghĩa vụ này nối công thức toán học với hành vi chương trình thực tế.
-
-## 9. Hợp thành các bước biến đổi
-
-Trong mô hình ví dụ, có thể tách:
-
-1. Chuẩn hóa mã bằng \(N\).
-2. Tính các điều kiện lỗi.
-3. Tạo bản ghi thành công hoặc kết quả lỗi có nhãn.
-
-Khi ghép các hàm, đầu ra của bước trước phải thuộc miền của bước sau.
-
-Nếu một bước tiếp theo chỉ nhận \(Valid\), không thể đưa trực tiếp mọi phần tử của \(Result\) vào nó, vì \(Result\) còn chứa các giá trị lỗi.
-
-Một cách đặc tả là nâng bước xử lý \(g:Valid\rightarrow B\) thành một hàm trên kết quả có nhãn:
-
-```text
-nếu đầu vào là OK(v):
-    trả OK(g(v))
-nếu đầu vào là ERROR(errors):
-    trả ERROR(errors)
+```java
+List<Integer> doubled = values.stream()
+    .map(x -> 2 * x)
+    .toList();
 ```
 
-Khi đó đối miền cũng phải phản ánh kết quả thành công thuộc \(B\) hoặc tập lỗi. Việc giữ lỗi hay chuyển đổi lỗi đều cần là một phần của quy tắc, thay vì để bước sau nhận một giá trị ngoài miền.
+Đặc tả của phép biến đổi này có thể nói: danh sách đầu ra có cùng độ dài với đầu vào; phần tử ở vị trí `i` bằng hai lần phần tử đầu vào ở vị trí `i`; thứ tự phần tử được giữ nguyên.
 
-Nếu mọi bước chỉ được xét trên miền thành công, có thể dùng hợp thành thông thường sau khi đã chứng minh đầu ra trung gian hợp lệ.
+### 7.1. Phân biệt `map`, `filter` và `reduce`
 
-## 10. Chuẩn hóa và tính lũy đẳng
+Ba phép xử lý danh sách thường được kết hợp, nhưng có ý nghĩa khác nhau:
 
-Một phép chuẩn hóa thường được kỳ vọng không thay đổi kết quả nếu áp dụng lại:
+- `map(f)`: biến đổi từng phần tử bằng một hàm `f`.
+- `filter(P)`: giữ lại các phần tử thỏa vị từ `P`.
+- `reduce` hoặc `fold`: kết hợp các phần tử thành một kết quả bằng một phép gộp.
 
-\[
-\boxed{N(N(s))=N(s).}
-\]
+Ví dụ, từ danh sách điểm số, có thể dùng `filter` để giữ điểm hợp lệ, `map` để đổi thang điểm, rồi `reduce` để tính tổng. Mỗi bước có một đặc tả riêng; kết hợp chúng giúp xác định rõ luồng biến đổi dữ liệu.
 
-Tính chất này được gọi là **lũy đẳng**.
+## 8. Hợp thành các phép biến đổi
 
-Trong ví dụ:
+Cho hai hàm:
 
-- Sau lần đầu, mã không còn ký tự khoảng trắng thông thường ở hai đầu.
-- Việc đổi chữ ASCII thường thành chữ hoa không tạo khoảng trắng mới.
-- Những chữ đã đổi thành hoa không đổi thêm ở lần sau.
+```text
+f: A → B
+g: B → C
+```
 
-Vì vậy lần thứ hai không tạo thay đổi, nên \(N\) lũy đẳng.
+Ta có thể hợp thành chúng thành hàm:
 
-Không phải mọi hàm biến đổi đều lũy đẳng. Chẳng hạn, \(f(n)=n+1\) có \(f(f(n))=n+2\), khác \(f(n)\).
+```text
+g ∘ f: A → C
+(g ∘ f)(x) = g(f(x))
+```
 
-Cũng không được viết \(F(F(x))\) nếu kiểu kết quả của \(F\) không thuộc miền đầu vào của chính nó. Trong ví dụ, \(F\) nhận một dòng thô nhưng trả một kết quả có nhãn; muốn áp dụng lại phải định nghĩa rõ bước chuyển kiểu.
+Thứ tự thực hiện là `f` trước, sau đó `g`. Miền đầu ra của `f` phải phù hợp với miền đầu vào của `g`.
 
-## 11. Mất thông tin và khả năng khôi phục
+Ví dụ, một quy trình nhập dữ liệu có thể gồm:
 
-Chuẩn hóa có thể đưa hai đầu vào khác nhau về cùng kết quả:
+1. `parse`: chuyển chuỗi thành cấu trúc dữ liệu có kiểu.
+2. `validate`: kiểm tra các trường bắt buộc và ràng buộc miền.
+3. `transform`: chuyển dữ liệu hợp lệ sang mô hình nội bộ.
 
-\[
-N(\texttt{"ab12"})=N(\texttt{" AB12 "})=\texttt{"AB12"}.
-\]
+Nếu mỗi hàm có miền và đối miền rõ ràng, ta kiểm tra được các đầu ra của bước trước có thể đưa vào bước sau hay không. Với hàm trả về `Result`, bước tiếp theo cần xử lý cả trường hợp thành công và lỗi.
 
-Từ kết quả chuẩn không thể biết duy nhất chuỗi ban đầu dùng chữ thường hay chữ hoa, có khoảng trắng hay không. Hàm \(N\) không đơn ánh.
+Phép hợp thành có tính kết hợp:
 
-Nếu yêu cầu khôi phục đúng đầu vào cũ từ đầu ra, cần một hàm giải mã \(D\) thỏa:
+```text
+h ∘ (g ∘ f) = (h ∘ g) ∘ f
+```
 
-\[
-D\circ E=id_A
-\]
+với điều kiện các miền và đối miền tương thích. Tính chất này cho phép nhóm các bước biến đổi mà không làm thay đổi hàm tổng thể.
 
-với \(E:A\rightarrow B\) là phép mã hóa. Điều đó buộc \(E\) đơn ánh: nếu \(E(x)=E(y)\), áp dụng \(D\) cho hai vế sẽ cho \(x=y\).
+## 9. Ví dụ đặc tả đầy đủ bằng mã
 
-Vì vậy, một bước chuẩn hóa làm mất thông tin không tự có hàm ngược khôi phục nguyên văn. Nếu cần dữ liệu gốc, phải giữ nó như một phần của kết quả hoặc một thành phần dữ liệu riêng theo mô hình.
+Xét phép biến đổi giá sau giảm giá, với đầu vào là số xu và phần trăm nguyên. Một phiên bản Java có thể biểu diễn rõ hợp đồng bằng kiểm tra đầu vào:
 
-Cùng mã chuẩn cũng chưa tự có nghĩa hai bản ghi là cùng một thực thể. Mô hình cần nói rõ mã chuẩn là khóa nhận diện hay chỉ là một thuộc tính đã được làm đồng nhất định dạng.
+```java
+long discountedPrice(long priceCents, int percent) {
+    if (priceCents < 0 || percent < 0 || percent > 100) {
+        throw new IllegalArgumentException("Invalid price or discount");
+    }
+    return priceCents * (100L - percent) / 100L;
+}
+```
 
-## 12. Nâng phép biến đổi lên nhiều bản ghi
+Đặc tả toán học tương ứng:
 
-Từ hàm trên một dòng chưa tự suy ra cách xử lý một tập hoặc danh sách dòng. Cần chọn cấu trúc của đầu vào tổng thể.
+```text
+Đầu vào:
+    priceCents ∈ ℤ, priceCents ≥ 0
+    percent ∈ ℤ, 0 ≤ percent ≤ 100
 
-### Dãy hoặc danh sách
+Đầu ra:
+    result ∈ ℤ
+    result = floor(priceCents × (100 - percent) / 100)
+    0 ≤ result ≤ priceCents
+```
 
-Với dãy \((x_1,\ldots,x_n)\), áp dụng theo từng phần tử cho:
+Trong mã trên, phép nhân dùng `long`; nếu giá trị có thể lớn đến mức tích `priceCents × (100 - percent)` vượt giới hạn `long`, cần bổ sung tiền điều kiện về giới hạn hoặc dùng kiểu số lớn/chiến lược tính toán tránh tràn. Đặc tả toán học trên số nguyên không tự động bảo đảm mọi phép tính máy đều không tràn.
 
-\[
-(F(x_1),\ldots,F(x_n)).
-\]
+Ví dụ này cho thấy đặc tả cần xét cả mô hình toán học lẫn giới hạn biểu diễn của môi trường cài đặt.
 
-Đặc tả này giữ số vị trí và thứ tự. Hai dòng cùng kết quả vẫn có hai vị trí trong dãy đầu ra.
+## 10. Đặc tả hàm bằng bảng
 
-### Tập hợp
+Với một hàm xử lý dữ liệu, bảng sau giúp người đọc nhanh chóng xác định hợp đồng:
 
-Với tập hữu hạn \(X\subseteq Raw\), tập ảnh là:
+| Thành phần | Câu hỏi cần trả lời | Ví dụ với hàm giảm giá |
+|---|---|---|
+| Tên và mục đích | Hàm thực hiện việc gì? | Tính giá sau giảm |
+| Đầu vào | Có tham số nào? | `priceCents`, `percent` |
+| Miền hợp lệ | Giá trị nào được chấp nhận? | `priceCents ≥ 0`, `0 ≤ percent ≤ 100` |
+| Đối miền | Kết quả thuộc kiểu/tập nào? | Số nguyên không âm |
+| Hậu điều kiện | Kết quả phải thỏa điều gì? | Công thức làm tròn xuống và `result ≤ priceCents` |
+| Lỗi | Khi đầu vào sai thì sao? | Ném lỗi hoặc trả `Result` lỗi |
+| Tác dụng phụ | Có sửa trạng thái bên ngoài không? | Không, nếu là hàm thuần |
 
-\[
-F(X)=\{F(x):x\in X\}.
-\]
+Không phải mọi hàm đều cần bảng dài như vậy. Với phép biến đổi đơn giản, một định nghĩa toán học và một câu về miền đầu vào có thể đủ; với nghiệp vụ phức tạp, bảng giúp tránh bỏ sót điều kiện.
 
-Nếu hai đầu vào cho cùng đầu ra, tập kết quả chỉ giữ giá trị đó một lần. Do đó số phần tử có thể giảm.
+## 11. Kiểm tra một đặc tả
 
-Ví dụ, chuẩn hóa dãy `("a", " A ")` cho dãy `("A", "A")`, còn ảnh của tập \(\{\texttt{"a"},\texttt{" A "}\}\) là tập \(\{\texttt{"A"}\}\).
+Trước khi cài đặt hoặc đánh giá hàm, hãy kiểm tra các điểm sau:
 
-### Tổng hợp theo khóa
-
-Nếu các dòng cùng mã chuẩn phải được ghép và cộng số lượng, cần định nghĩa một hàm tổng hợp riêng. Chuyển thành tập rồi loại kết quả trùng không tự thực hiện phép cộng và có thể làm mất ý nghĩa số lượng.
-
-Với một lô có dòng lỗi, cũng cần quyết định trả kết quả cho từng dòng, từ chối cả lô hoặc một quy tắc khác. Hàm trên từng dòng chưa tự quy định chính sách của toàn lô.
-
-## 13. Tham số ẩn và trạng thái ngoài dữ liệu
-
-Một phép biến đổi có thể phụ thuộc bảng tra cứu hoặc cấu hình. Nếu kết quả thay đổi theo cấu hình, nên đưa thông tin đó vào mô hình:
-
-\[
-G:Raw\times Config\rightarrow Result.
-\]
-
-Cùng dòng đầu vào nhưng khác cấu hình có thể cho kết quả khác nhau mà vẫn là một hàm xác định trên cặp đầu vào đầy đủ.
-
-Nếu phép xử lý còn cập nhật trạng thái hệ thống, có thể dùng dạng:
-
-\[
-H:S\times A\rightarrow S\times B.
-\]
-
-Một đầu vào gồm trạng thái cũ và dữ liệu; một đầu ra gồm trạng thái mới và kết quả. Cách viết này làm rõ tác dụng phụ thay vì chỉ mô tả giá trị được trả về.
-
-Nếu mô hình cho phép nhiều kết quả kế tiếp từ cùng một trạng thái và dữ liệu, một quan hệ chuyển có thể phù hợp hơn một hàm xác định. Chọn mô hình phải theo thông tin và mức độ xác định thực sự được yêu cầu.
-
-## 14. Các tính chất nên được nêu riêng
-
-Ngoài công thức đầu ra, một đặc tả có thể cần những cam kết như:
-
-| Tính chất | Dạng câu hỏi |
-|---|---|
-| Bảo toàn dữ liệu | Trường nào phải giữ nguyên? |
-| Bao phủ miền | Mọi đầu vào hợp đồng có kết quả không? |
-| Xác định | Cùng đầu vào đầy đủ có cùng kết quả không? |
-| Lũy đẳng | Áp dụng lại có giữ kết quả không? |
-| Khôi phục | Có đủ thông tin để dựng lại đầu vào không? |
-| Bảo toàn thứ tự | Vị trí tương đối trong dãy có được giữ không? |
-| Bảo toàn số lượng | Số bản ghi hoặc tổng lượng có giữ theo quy tắc nào? |
-| Tính hợp lệ | Mọi kết quả thành công có thỏa ràng buộc đầu ra không? |
-
-Không cần yêu cầu mọi tính chất cho mọi phép biến đổi. Chỉ chọn những điều thuộc mục tiêu, rồi phát biểu đủ chính xác để kiểm tra. Ví dụ, chuẩn hóa định dạng có thể được phép mất thông tin chữ hoa–thường nhưng vẫn phải giữ số lượng hàng.
-
-## 15. Những lỗi thường gặp
-
-### Chỉ đưa ví dụ mà không có quy tắc chung
-
-Một vài dòng mẫu chưa xác định cách xử lý mọi chuỗi, biên độ dài hoặc giá trị số lượng. Cần miền và điều kiện tổng quát.
-
-### Gọi một hậu điều kiện yếu là định nghĩa đầy đủ
-
-Một điều kiện cho nhiều kết quả được phép chưa chỉ định một hàm duy nhất. Có thể giữ nó như đặc tả quan hệ hoặc bổ sung quy tắc chọn kết quả.
-
-### Ngầm sửa dữ liệu ngoài yêu cầu
-
-Bỏ khoảng trắng giữa mã, thay ký tự lạ hoặc ép số lượng âm thành 0 đều là quy tắc cần được ghi nếu muốn thực hiện. Không thể coi mọi cách làm dữ liệu “đẹp hơn” là cùng một hàm.
-
-### Đổi cấu trúc đầu vào mà không xét số lần xuất hiện
-
-Dãy, tập và đa tập giữ những thông tin khác nhau. Tập ảnh có thể gộp kết quả trùng; một phép xử lý theo vị trí trong dãy thì giữ chúng.
-
-### Quên đối miền chứa lỗi
-
-Một bước chỉ nhận dữ liệu hợp lệ không tự nhận được giá trị lỗi. Cần nhánh xử lý hoặc một hàm đã được mở rộng miền phù hợp.
-
-### Muốn khôi phục sau một bước không đơn ánh
-
-Nếu hai đầu vào khác nhau cho cùng kết quả và không giữ thông tin phụ, không có cách chọn duy nhất đầu vào gốc chỉ từ kết quả đó.
-
-## 16. Bài tập có lời giải
-
-### Bài 1: Đọc quy tắc chuẩn hóa
-
-Theo ví dụ, đầu vào `(" a-1 ", 2)` cho kết quả gì?
-
-**Lời giải:** Mã chuẩn là `"A-1"`. Dấu gạch nối được giữ ở bước chuẩn hóa nhưng không thuộc tập ký tự hợp lệ, nên kết quả là `ERROR({BAD_CODE})`. Số lượng 2 hợp lệ.
-
-### Bài 2: Nhiều lỗi
-
-Đầu vào `("  ", 0)` có những lỗi nào?
-
-**Lời giải:** Mã chuẩn rỗng nên có `BAD_CODE`; số lượng không dương nên có `BAD_QUANTITY`. Theo chính sách báo toàn bộ lỗi, kết quả chứa cả hai mã.
-
-### Bài 3: Hậu điều kiện có duy nhất không?
-
-Trên số nguyên, điều kiện \(Post(x,y):y>x\) có định nghĩa duy nhất một hàm không?
-
-**Lời giải:** Không. Với mỗi \(x\), có nhiều \(y\) thỏa điều kiện. Có thể chọn hàm cụ thể \(f(x)=x+1\) làm một cài đặt đáp ứng điều kiện, nhưng điều kiện không bắt buộc lựa chọn đó.
-
-### Bài 4: Tập và dãy
-
-Hai mã thô khác nhau cùng chuẩn hóa thành `"A"`. Khi xử lý dãy hai mã và khi lấy ảnh của tập hai mã, số kết quả có giống nhau không?
-
-**Lời giải:** Dãy giữ hai vị trí, nên có hai giá trị `"A"`. Tập ảnh chỉ có một phần tử `"A"`. Phải chọn cấu trúc theo thông tin cần giữ.
-
-### Bài 5: Khôi phục dữ liệu gốc
-
-Vì sao chỉ từ mã chuẩn `"AB12"` không khôi phục duy nhất được chuỗi thô trong ví dụ?
-
-**Lời giải:** Nhiều chuỗi như `"ab12"`, `"AB12"` và `" AB12 "` có cùng mã chuẩn. Hàm chuẩn hóa không đơn ánh. Muốn khôi phục nguyên văn phải giữ thêm thông tin đầu vào.
-
-### Bài 6: Ghép bước xử lý
-
-Cho \(F:Raw\rightarrow Result\) và \(g:Valid\rightarrow B\). Vì sao không thể mặc nhiên viết \(g\circ F\) trên toàn \(Raw\)?
-
-**Lời giải:** Đầu ra \(F\) là giá trị có nhãn và có thể là lỗi, không phải một phần tử trực tiếp của \(Valid\). Cần lấy nhánh `OK` để gọi \(g\), xử lý nhánh `ERROR` theo quy tắc rõ ràng hoặc định nghĩa một hàm trên toàn bộ kiểu kết quả.
-
-## 17. Viết đặc tả trước khi chọn cài đặt
-
-Hãy ghi rõ miền, cấu trúc đầu ra, quy tắc biến đổi, chính sách lỗi và các tính chất cần giữ. Sau đó mới chọn cách biểu diễn và thuật toán để thực hiện những cam kết đó.
-
-Một đặc tả bằng hàm có giá trị khi người đọc có thể xác định kết quả cho mọi đầu vào thuộc hợp đồng, biết thông tin nào bị mất và biết các bước xử lý tiếp theo được phép nhận gì. Khi các điểm này rõ ràng, việc kiểm tra cài đặt và lập luận tính đúng đắn có một mục tiêu cụ thể để đối chiếu.
+1. **Miền xác định rõ ràng:** có nêu mọi ràng buộc của đầu vào không?
+2. **Đối miền rõ ràng:** kết quả thuộc kiểu hoặc tập giá trị nào?
+3. **Tính duy nhất:** mỗi đầu vào hợp lệ có đúng một kết quả theo đặc tả không?
+4. **Hậu điều kiện có thể kiểm tra:** có mô tả kết quả bằng công thức hoặc tính chất cụ thể không?
+5. **Trường hợp biên:** đầu vào rỗng, bằng `0`, ở giới hạn hoặc có giá trị cực lớn được xử lý thế nào?
+6. **Lỗi được mô hình hóa:** hàm từ chối đầu vào sai hay trả về kiểu kết quả có thể chứa lỗi?
+7. **Tác dụng phụ:** hàm có sửa dữ liệu gốc hoặc trạng thái bên ngoài không?
+8. **Tính tương thích khi hợp thành:** đầu ra của bước trước có thuộc miền đầu vào bước sau không?
+
+## 12. Những lỗi thường gặp
+
+1. **Chỉ nêu kiểu dữ liệu mà không nêu miền hợp lệ:** kiểu `int` không nói phần trăm giảm phải nằm trong `0..100`.
+2. **Không phân biệt miền và đối miền:** miền mô tả đầu vào; đối miền mô tả nơi kết quả được phép thuộc về.
+3. **Đặc tả mơ hồ về làm tròn và đơn vị:** tiền, thời gian và kích thước cần đơn vị cùng quy tắc làm tròn rõ ràng.
+4. **Bỏ qua trường hợp lỗi:** nếu phép toán không xác định trên một số đầu vào, cần giới hạn miền hoặc mở rộng kiểu kết quả.
+5. **Cho rằng hàm trong chương trình luôn thuần:** hàm có thể đọc đồng hồ, truy cập mạng hoặc thay đổi trạng thái; phải ghi rõ nếu điều đó ảnh hưởng kết quả.
+6. **Đặc tả hậu điều kiện quá yếu:** nói “trả về dữ liệu đã xử lý” không đủ để xác nhận kết quả đúng.
+7. **Bỏ qua tràn số và giới hạn biểu diễn:** công thức đúng trên số nguyên toán học có thể không đúng với số nguyên máy.
+8. **Hợp thành hàm không tương thích:** kiểu đầu ra của hàm trước phải phù hợp với miền của hàm sau.
+
+## 13. Tự kiểm tra
+
+1. Trong ký hiệu `f: D → C`, `D` và `C` có ý nghĩa gì? Đáp án: `D` là miền xác định, `C` là đối miền.
+2. Tại sao một hàm phải gán đúng một đầu ra cho mỗi đầu vào trong miền? Vì đó là điều kiện để quan hệ ánh xạ là một hàm.
+3. Tiền điều kiện và hậu điều kiện khác nhau thế nào? Tiền điều kiện ràng buộc đầu vào; hậu điều kiện mô tả kết quả khi xử lý thành công.
+4. Làm thế nào biểu diễn đầu vào không hợp lệ mà không để hàm bộ phận? Có thể mở rộng đối miền bằng `Option` hoặc `Result` để mọi đầu vào đều có kết quả được mô tả.
+5. Hàm thuần có đặc điểm gì? Kết quả chỉ phụ thuộc tham số và hàm không tạo tác dụng phụ quan sát được.
+6. `map` khác `filter` thế nào? `map` biến đổi từng phần tử; `filter` chọn phần tử thỏa điều kiện.
+7. Khi hợp thành `g ∘ f`, hàm nào chạy trước? `f` chạy trước, rồi đến `g`.
+8. Vì sao cần xét tràn số khi chuyển đặc tả toán học thành mã? Vì kiểu số máy có giới hạn biểu diễn, nên phép tính có thể vượt miền dù công thức toán học vẫn xác định.
+
+Đặc tả phép biến đổi dữ liệu bằng hàm bắt đầu từ việc xác định chính xác đầu vào và đầu ra, sau đó bổ sung tiền điều kiện, hậu điều kiện và các tính chất cần bảo toàn. Khi mỗi bước biến đổi có hợp đồng rõ ràng, ta có thể cài đặt, kiểm thử, chứng minh và hợp thành chúng thành một quy trình xử lý dữ liệu đáng tin cậy.

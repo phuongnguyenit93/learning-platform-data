@@ -1,403 +1,635 @@
 # Vai trò của Java 5 trong nền tảng ngôn ngữ và thư viện Java
 
-## 1. Học Java 5 để hiểu Java đang viết hôm nay
+> **Phạm vi:** Java 5 (J2SE 5.0) đã đặt nền móng cho cách viết Java có kiểu dữ liệu rõ ràng, dễ bảo trì và an toàn hơn khi lập trình đồng thời. Bài này tập trung vào **những cơ chế còn thiết thực trong Java hiện đại**: generics, enum, annotation, vòng lặp for-each, boxing/unboxing, varargs, Collections Framework, Executor/Future, khóa, atomic và Java Memory Model (JMM). Những ví dụ sử dụng cú pháp Java hiện đại khi phù hợp; phần nào ra đời sau Java 5 sẽ được chỉ rõ.
 
-Java 5 là một cột mốc hình thành nhiều cách viết Java vẫn xuất hiện trong ứng dụng hiện đại. Khi đọc `List<String>`, một enum trạng thái, annotation trên lớp hoặc `ExecutorService` thực thi tác vụ, người học đang sử dụng những nền tảng được đưa vào hoặc được định hình mạnh ở giai đoạn này.
+## 1. Mục tiêu học tập
 
-Giá trị của việc học nằm ở **các khái niệm còn hiện hành**, không phải ở việc quay lại môi trường chạy cũ. Bài sử dụng JDK hiện đại và ví dụ Java 17+ để quan sát những nền tảng đó.
+Sau bài này, bạn có thể:
 
-Có thể nhìn đóng góp của Java 5 qua ba hướng:
+1. Giải thích vì sao Java 5 là bước ngoặt về hệ thống kiểu, API thư viện và lập trình đồng thời.
+2. Dùng generics, wildcard, enum, annotation, for-each, boxing và varargs đúng ngữ cảnh.
+3. Chọn các cấu trúc dữ liệu và tiện ích từ thư viện Java phù hợp với nhu cầu thực tế.
+4. Tổ chức công việc đồng thời bằng `ExecutorService`, `Callable`, `Future` và hiểu giới hạn của chúng.
+5. Phân biệt `synchronized`, `Lock`, kiểu atomic và các quan hệ *happens-before* trong Java Memory Model.
+6. Nhận ra ranh giới giữa **nền tảng xuất hiện ở Java 5** và **cách sử dụng đã được cải tiến ở các phiên bản sau**.
 
-| Hướng | Vấn đề được giải quyết | Dấu vết trong Java hiện đại |
-| --- | --- | --- |
-| Hợp đồng kiểu rõ hơn | Phát hiện truyền và lấy dữ liệu sai kiểu sớm hơn | Generics, enum |
-| Biểu đạt ý định gọn hơn | Giảm mã lặp nhưng giữ mô hình có kiểu | Enhanced for, autoboxing, varargs, static import |
-| Cơ chế và thư viện dùng lại | Có mô hình chuẩn cho metadata và thực thi đồng thời | Annotation, `java.util.concurrent`, mô hình bộ nhớ |
+## 2. Java 5 thay đổi điều gì?
 
-Không phải mọi tính năng hiện đại đều có từ Java 5. Lambda, Stream, record, suy luận kiểu biến cục bộ và virtual thread thuộc những bước phát triển sau. Hiểu nền tảng giúp thấy cách chúng kết hợp, thay vì gom tất cả thành một “phong cách Java mới” không có ranh giới khái niệm.
+Java 5 được phát hành năm 2004 với tên J2SE 5.0. Trước và sau mốc này, Java vẫn có lớp, giao diện, đa hình, ngoại lệ và collections. Điểm khác biệt lớn là Java 5 bổ sung một số công cụ giúp trình biên dịch kiểm tra lỗi sớm hơn, làm API biểu đạt ý định rõ hơn và chuẩn hóa việc quản lý nhiều luồng.
 
-## 2. Java 5 là một lớp nền, không phải toàn bộ nền tảng Java
+| Nền tảng | Được đưa vào hoặc thay đổi quan trọng từ Java 5 | Vì sao vẫn cần trong Java hiện đại |
+|---|---|---|
+| **Generics** | Kiểu tham số hóa, phương thức generic, wildcard | Kiểm tra kiểu lúc biên dịch; là cơ sở của collections và vô số API |
+| **Enhanced for** | Cú pháp `for (T x : source)`, giao diện `Iterable` | Duyệt mảng, collection dễ đọc và giảm lỗi chỉ số |
+| **Enum** | Kiểu liệt kê có ngữ nghĩa và hành vi | Biểu diễn tập giá trị hữu hạn an toàn hơn chuỗi/hằng số rời |
+| **Annotation** | Metadata gắn với mã nguồn, khai báo và xử lý annotation | Hỗ trợ trình biên dịch, kiểm thử, thư viện/framework và xử lý lúc build/runtime |
+| **Autoboxing / unboxing** | Chuyển đổi tự động giữa primitive và wrapper | Giúp dùng giá trị số/boolean trong generics, nhưng cần hiểu `null` và chi phí |
+| **Varargs** | Tham số có độ dài biến đổi `T...` | Thiết kế API gọn cho số lượng đối số thay đổi |
+| **Collections Framework** | Bổ sung generics, `Queue`, `PriorityQueue`, `EnumSet`, `EnumMap` | Dùng cấu trúc dữ liệu có kiểu rõ ràng và đúng mục đích |
+| **`java.util.concurrent`** | Executor, Future, concurrent collections, lock, atomic, đồng bộ hóa cấp cao | Nền tảng của xử lý tác vụ, chia sẻ dữ liệu và phối hợp luồng |
+| **Java Memory Model** | Cập nhật quy tắc bộ nhớ theo JSR 133 | Giải thích *visibility*, *ordering*, *synchronization* và tính đúng đắn khi đồng thời |
+| **API tiện ích** | `StringBuilder`, `Formatter`, `String.format`, `Scanner` | Vẫn hữu ích khi xây dựng chuỗi, định dạng hoặc đọc dữ liệu đầu vào |
 
-Ngôn ngữ và thư viện có trách nhiệm khác nhau:
+**Phân biệt lịch sử với cách dùng hiện nay:** cú pháp diamond `new ArrayList<>()` đến từ Java 7; lambda, Stream, `CompletableFuture`, `removeIf` đến từ Java 8; `List.of` đến từ Java 9; `var` cho biến cục bộ đến từ Java 10; virtual threads được chuẩn hóa ở Java 21. Chúng có thể kết hợp với nền tảng Java 5, nhưng không phải tính năng do Java 5 giới thiệu.
 
-- **Ngôn ngữ** định nghĩa cú pháp và quy tắc như tham số kiểu, enum, annotation, boxing hoặc vòng lặp mở rộng.
-- **Trình biên dịch** kiểm tra và chuyển mã nguồn theo các quy tắc đó.
-- **JVM** thực thi mã lớp và tuân thủ mô hình thực thi/bộ nhớ.
-- **Thư viện** cung cấp các lớp và hợp đồng như `List`, `Callable`, `Future` và `ExecutorService`.
+## 3. Generics: làm cho kiểu dữ liệu trở thành một phần của hợp đồng API
 
-Ví dụ `List<String>` không chỉ là một chuỗi có dấu ngoặc nhọn góc. Nó kết hợp cơ chế generics của ngôn ngữ với thiết kế tham số kiểu của thư viện Collection.
+### 3.1. Kiểu tham số hóa và kiểm tra lúc biên dịch
 
-Tương tự, annotation có cú pháp chuẩn nhưng tác dụng còn phụ thuộc bên đọc nó. Một annotation của công cụ kiểm tra, một annotation được framework đọc lúc chạy và `@Override` không cùng hoạt động theo một cách duy nhất.
+Generics cho phép biểu đạt “danh sách chứa `String`”, “map từ mã tới số lượng”, hoặc “tác vụ trả về `Integer`” ngay trong chữ ký kiểu:
 
-Bản tổng hợp [các cải tiến ngôn ngữ của Oracle](https://docs.oracle.com/javase/8/docs/technotes/guides/language/enhancements.html) đặt generics, enhanced for, boxing, enum, varargs và static import trong mốc Java 5. Điều còn quan trọng ở hiện tại là nắm hợp đồng sử dụng của từng cơ chế trong mã đang viết.
+~~~java
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 
-## 3. Generics: nền tảng của API có kiểu
+List<String> emails = new ArrayList<>();
+emails.add("dev@example.com");
+// emails.add(123); // Lỗi biên dịch: phần tử phải là String
 
-### 3.1. Hợp đồng kiểu đi cùng dữ liệu
+Map<String, Integer> inventory = new HashMap<>();
+inventory.put("book", 12);
+Integer quantity = inventory.get("book");
+~~~
 
-`List<String>` nói rằng danh sách được sử dụng với phần tử kiểu `String`. Khi lấy phần tử qua API đúng kiểu, trình biên dịch biết kết quả là `String`.
+Lợi ích chính là **phát hiện lỗi kiểu sớm**, tự ghi lại hợp đồng dữ liệu trong API và giảm việc ép kiểu thủ công. `List<String>` không có nghĩa là JVM tạo một lớp riêng cho danh sách chuỗi.
 
-```java
-List<String> names = new ArrayList<>();
-names.add("An");
+### 3.2. Type erasure và những điều cần nhớ
 
-String firstName = names.get(0);
-// names.add(42); // Khong bien dich: int khong phu hop voi String.
-```
+Java triển khai generics chủ yếu bằng *type erasure*: thông tin kiểu được kiểm tra khi biên dịch, còn nhiều kiểu tham số được xóa/chuyển về kiểu giới hạn tương ứng trong mã thực thi. Vì vậy:
 
-Đoạn minh họa cần import `java.util.List` và `java.util.ArrayList`. Diamond `<>` ở vế tạo đối tượng là cú pháp bổ sung sau Java 5; nền tảng ở đây là việc tham số hóa `List` bằng kiểu phần tử.
+- Không thể viết `new T()` chỉ dựa trên tham số kiểu `T`; hãy truyền nhà máy tạo đối tượng hoặc `Supplier<T>` khi cần.
+- Không thể viết `new List<String>[10]` vì mảng và generics có quy tắc kiểu khác nhau; thông thường dùng `List<List<String>>`.
+- Không thể kiểm tra `value instanceof List<String>`; có thể kiểm tra `value instanceof List<?>` rồi kiểm tra phần tử nếu cần.
+- Tránh sử dụng **raw type** như `List` không có tham số kiểu trong mã mới: nó bỏ qua một phần kiểm tra kiểu và có thể dẫn tới `ClassCastException`.
+- Generics không nhận primitive làm tham số: dùng `List<Integer>`, không phải `List<int>`.
 
-Vai trò lớn hơn của generics không chỉ là bỏ một phép ép kiểu. Nó cho phép API diễn tả mối liên hệ:
+*Type erasure* không đồng nghĩa mọi thông tin generics biến mất khỏi mọi loại metadata: một số chữ ký generic vẫn có thể được đọc qua reflection. Điều không có là việc JVM phân biệt `List<String>` và `List<Integer>` như hai lớp runtime riêng biệt.
 
-- `List<T>` lưu và trả phần tử theo `T`.
-- `Map<K, V>` liên hệ khóa với giá trị.
-- `Callable<V>` mô tả tác vụ trả `V`.
-- `Future<V>` mô tả kết quả có thể lấy được dưới kiểu `V`.
-- Một phương thức `<T>` có thể giữ quan hệ kiểu giữa tham số đầu vào và kết quả.
+### 3.3. Wildcard, bất biến kiểu và nguyên tắc PECS
 
-Trong Java hiện đại, `Optional<T>`, `Stream<T>` hoặc nhiều API framework tiếp tục dựa trên cùng nền tảng tham số kiểu. Chúng không làm generics trở nên thừa; chúng dùng generics để công bố hợp đồng của chính mình.
+`List<Integer>` **không phải** là kiểu con của `List<Number>`. Nếu điều đó được cho phép, mã có thể thêm `Double` vào danh sách vốn chỉ nhận `Integer`.
 
-### 3.2. An toàn kiểu không có nghĩa mọi lỗi biến mất
+Hai wildcard thường gặp:
 
-[Đặc tả kiểu của Java hiện hành](https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html) vẫn mô tả tham số kiểu và cơ chế xóa kiểu. Người học cần nhận ra một số giới hạn còn áp dụng:
+| Kiểu | Có thể làm gì an toàn? | Mục đích |
+|---|---|---|
+| `List<? extends Number>` | Đọc phần tử dưới dạng `Number`; không thêm `Integer`/`Double` mới | **Producer**: nguồn cung cấp dữ liệu |
+| `List<? super Integer>` | Thêm `Integer`; đọc ra dưới dạng `Object` nếu chưa biết kiểu chính xác | **Consumer**: nơi nhận dữ liệu |
 
-- `List<Integer>` không phải kiểu con của `List<Number>`.
-- Không dùng trực tiếp kiểu nguyên thủy như `List<int>`; phải dùng kiểu tham chiếu thích hợp.
-- Một số thông tin kiểu tổng quát không được biểu diễn đầy đủ ở thời điểm chạy như trong mã nguồn.
-- Ép kiểu không được kiểm tra hoặc dữ liệu vi phạm hợp đồng có thể làm mất bảo đảm ban đầu.
+Đó là nguyên tắc **PECS — Producer Extends, Consumer Super**. Ví dụ phương thức sao chép bằng cách *thêm* vào danh sách đích:
 
-Không giải quyết một lỗi kiểu bằng cách chuyển API mới sang raw type rồi bỏ qua cảnh báo. Đối với mã được thiết kế mới, hãy giữ tham số kiểu và tìm đúng quan hệ giữa đầu vào/đầu ra. Wildcard và giới hạn kiểu là công cụ để biểu đạt quan hệ đó, không chỉ là cú pháp để làm trình biên dịch im lặng.
+~~~java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
-Trong phạm vi bài tổng quan, điều cần đạt là đọc được chữ ký và hiểu generics bảo vệ điều gì. Các quy tắc chi tiết của wildcard và xóa kiểu nên được học theo một chủ đề chuyên sâu.
+public class GenericCopyExample {
+    static <T> void appendAll(
+            List<? super T> destination,
+            Iterable<? extends T> source) {
+        for (T item : source) {
+            destination.add(item);
+        }
+    }
 
-## 4. Enum: mô hình hóa một tập lựa chọn hữu hạn
-
-Một trạng thái công việc có thể là `NEW` hoặc `COMPLETED`:
-
-```java
-enum RunState {
-    NEW, COMPLETED
+    public static void main(String[] args) {
+        List<Integer> inputs = Arrays.asList(1, 2, 3);
+        List<Number> numbers = new ArrayList<>();
+        appendAll(numbers, inputs);
+        System.out.println(numbers); // [1, 2, 3]
+    }
 }
-```
+~~~
 
-Tham số kiểu `RunState` rõ hơn một `int` hoặc `String` không có ràng buộc. Người gọi không thể truyền tùy tiện `"DONEE"` vào tham số yêu cầu `RunState` mà không qua một bước chuyển đổi có kiểm tra.
+**Khi nào dùng?** Dùng `T` khi cần liên hệ kiểu dữ liệu giữa tham số, đầu vào và kết quả. Dùng `? extends T` cho nguồn chỉ đọc theo hướng API; `? super T` cho đích nhận giá trị. Tránh thêm wildcard vào mọi chữ ký nếu nó không giúp biểu đạt hợp đồng.
 
-Enum trong Java còn có thể có trường và phương thức. Vì vậy, nó phù hợp cho những tập lựa chọn có ý nghĩa và hành vi liên quan, không chỉ là một nhóm số.
+## 4. Enhanced for và `Iterable`: duyệt dữ liệu theo ý nghĩa
 
-Trong thư viện hiện hành, `DayOfWeek`, `Month` và `TimeUnit` là các ví dụ dễ nhận thấy của cách mô hình này. Những API đó giúp mã đọc được ý nghĩa trực tiếp thay vì dựa vào các số khó nhớ.
+Vòng lặp for-each hoạt động với **mảng** và các đối tượng triển khai `Iterable`. Nó diễn đạt “xử lý từng phần tử” mà không buộc người đọc tập trung vào chỉ số:
 
-Cần giữ những ranh giới:
+~~~java
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 
-- Enum phù hợp với tập giá trị được định nghĩa trong mã; không nhất thiết phù hợp với danh mục do người dùng thêm tùy ý lúc chạy.
-- `ordinal()` là vị trí khai báo, không phải mã nghiệp vụ bền vững để lưu trao đổi.
-- Nếu cần mã dữ liệu ổn định, hãy có một hợp đồng mã rõ ràng thay vì phụ thuộc vào thứ tự enum.
-- Thêm một hằng mới có thể yêu cầu xem lại các nhánh xử lý, ánh xạ hoặc giao thức; an toàn kiểu không tự quyết định nghiệp vụ cho giá trị mới.
-
-Bài dùng enum trạng thái để thể hiện vai trò kiểu. Nó không biến hai hằng `NEW`/`COMPLETED` thành một hệ thống quản lý chuyển trạng thái hoàn chỉnh.
-
-## 5. Annotation: metadata có bên diễn giải
-
-Annotation là dữ liệu mô tả được gắn vào các vị trí hợp lệ của chương trình. Nó có thể được trình biên dịch, công cụ hoặc mã lúc chạy đọc và xử lý.
-
-[Đặc tả annotation trong Java](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html#jls-9.6) vẫn là một phần của ngôn ngữ hiện hành. Các câu hỏi phải làm rõ khi gặp một annotation là:
-
-1. Nó được phép gắn ở đâu?
-2. Nó tồn tại đến giai đoạn nào?
-3. Ai đọc nó?
-4. Bên đọc làm gì với giá trị được khai báo?
-
-Ví dụ `@Override` giúp trình biên dịch kiểm tra ý định ghi đè/thực hiện phương thức theo quy tắc hiện hành. Một annotation tự viết với `RetentionPolicy.RUNTIME` có thể được đọc qua reflection, nhưng **không tự sinh hành vi** nếu không có bên đọc.
-
-Chương trình bên dưới khai báo `@LearningTopic` và chủ động gọi `getAnnotation` để lấy tên chủ đề. Nếu bỏ lời gọi đọc, annotation đó không tự in thông báo hoặc thay cách các tác vụ thực thi.
-
-Hiểu điều này hữu ích khi học framework: annotation cấu hình không phải một “lệnh ma thuật” tự có hiệu lực chỉ vì bắt đầu bằng `@`. Phải có cơ chế của framework, công cụ biên dịch hoặc thành phần tương ứng nhận diện nó.
-
-Cũng cần phân biệt các phần mở rộng sau này, như annotation trên vị trí sử dụng kiểu hoặc annotation lặp lại, với nền tảng annotation ban đầu. Bài chỉ dùng cơ chế còn áp dụng và không yêu cầu công cụ xử lý annotation cũ.
-
-## 6. Các tiện ích cú pháp giảm lặp nhưng không bỏ quy tắc
-
-### 6.1. Enhanced for thể hiện ý định duyệt
-
-```java
+List<String> names = Arrays.asList("An", "Bình", "Chi");
 for (String name : names) {
     System.out.println(name);
 }
-```
 
-Vòng lặp mở rộng phù hợp khi cần xử lý từng phần tử của mảng hoặc đối tượng `Iterable` và không cần chỉ số.
+int[] scores = {8, 9, 10};
+for (int score : scores) {
+    System.out.println(score);
+}
 
-Nó không làm mọi tập hợp an toàn khi bị sửa trong lúc duyệt và cũng không biến xử lý thành song song. Nếu cần vị trí, cập nhật theo chỉ số hoặc loại phần tử bằng cơ chế duyệt phù hợp, hãy chọn cấu trúc khác theo hợp đồng của tập hợp.
+// Duyệt map qua tập các entry:
+for (Map.Entry<String, Integer> entry : Map.of("a", 1, "b", 2).entrySet()) {
+    System.out.println(entry.getKey() + "=" + entry.getValue());
+}
+~~~
 
-Stream không làm vòng lặp này lỗi thời. Một vòng lặp có thể là cách rõ nhất cho thao tác tuần tự ngắn, còn Stream phù hợp khi mô hình xử lý dữ liệu và tính kết hợp của các bước đem lại lợi ích cụ thể.
+`Map.of` trong ví dụ là API Java 9; cấu trúc `for-each` và `Map.Entry` được dùng độc lập với API tạo map.
 
-### 6.2. Autoboxing/unboxing nối kiểu nguyên thủy và wrapper
+**Giới hạn cần nhớ:** for-each không trực tiếp cung cấp chỉ số. Tránh thay đổi cấu trúc collection (như xóa phần tử khỏi `ArrayList`) bằng `list.remove(...)` trong lúc đang for-each vì thường gây `ConcurrentModificationException`. Nếu mục đích là lọc, `list.removeIf(predicate)` (Java 8+) thường rõ ràng hơn; nếu cần kiểm soát từng bước, dùng `Iterator` và `Iterator.remove()`. For-each không tự biến thao tác trên collection thành thread-safe.
 
-`Integer` có thể được tạo tự động từ `int` khi cần một đối tượng; một `Integer` có thể được mở hộp thành `int` khi tham gia phép tính thích hợp.
+## 5. Enum: mô hình hóa tập trạng thái hữu hạn
 
-Trong ví dụ, `Callable<Integer>` trả về một biến `int` qua boxing; kết quả `Integer` được cộng vào `int total` qua unboxing.
+`enum` là một kiểu có các hằng số được định nghĩa trước. Khác với chuỗi ký tự dùng làm mã trạng thái, compiler biết đâu là giá trị hợp lệ; một enum còn có trường, constructor, phương thức và có thể thực thi giao diện.
 
-Các điểm cần giữ:
+~~~java
+public enum OrderStatus {
+    NEW("Mới tạo"),
+    PAID("Đã thanh toán"),
+    SHIPPED("Đã giao vận");
 
-- Wrapper có thể là `null`; mở hộp `null` gây `NullPointerException`.
-- `==` giữa hai tham chiếu wrapper có thể so danh tính đối tượng, không phải điều người viết muốn khi so giá trị.
-- Boxing không miễn phí về thiết kế và có thể có chi phí; với xử lý số lượng lớn, cần chọn cấu trúc phù hợp.
-- Tự động chuyển đổi không có nghĩa kiểu nguyên thủy và kiểu tham chiếu đã trở thành cùng một kiểu.
+    private final String displayName;
 
-Các giới hạn này vẫn xuất hiện trong collection, API có kiểu tổng quát và mã hiện đại. Không nên chỉ học boxing như một cách viết ngắn hơn rồi bỏ qua ngữ nghĩa.
+    OrderStatus(String displayName) {
+        this.displayName = displayName;
+    }
 
-### 6.3. Varargs cho số đối số thay đổi
+    public String displayName() {
+        return displayName;
+    }
+}
 
-```java
-SumTask(int... values)
-```
+// Dùng:
+OrderStatus status = OrderStatus.PAID;
+System.out.println(status.displayName());
+~~~
 
-cho phép gọi `new SumTask(1, 2, 3)`. Bên trong, `values` là một mảng `int[]`.
+Khi lưu tập các enum, hai cấu trúc chuyên dụng vẫn rất hữu ích:
 
-Đây là cơ chế gọi hàm thuận tiện, không phải một danh sách tự tăng kích thước hoặc một API vô hạn tài nguyên. Khi người gọi đưa một mảng có sẵn vào, hiện thực cần quyết định có giữ tham chiếu và cho phép thay đổi ngoài ý muốn hay không.
+~~~java
+import java.util.EnumMap;
+import java.util.EnumSet;
 
-`SumTask` trong chương trình sao chép mảng bằng `clone`. Nhờ đó, nội dung tác vụ không bị thay đổi nếu nơi tạo tác vụ sửa mảng đầu vào sau này.
+enum Permission { READ, WRITE, DELETE }
 
-Varargs kết hợp với tham số kiểu có các rủi ro riêng về mảng và thông tin kiểu. Không áp dụng các annotation bỏ cảnh báo một cách máy móc; đó là phần cần xét riêng khi thiết kế API generic varargs.
+EnumSet<Permission> allowed = EnumSet.of(Permission.READ, Permission.WRITE);
+boolean canWrite = allowed.contains(Permission.WRITE);
 
-### 6.4. Static import giúp đọc mã khi dùng có chọn lọc
+EnumMap<Permission, String> descriptions = new EnumMap<>(Permission.class);
+descriptions.put(Permission.READ, "Được xem");
+descriptions.put(Permission.WRITE, "Được sửa");
+~~~
 
-```java
-import static java.util.concurrent.TimeUnit.SECONDS;
-```
+`EnumSet` biểu diễn tập giá trị enum, `EnumMap` ánh xạ từ khóa enum tới giá trị. Chúng cho hợp đồng kiểu rõ ràng và thường hiệu quả hơn khi sử dụng cấu trúc tổng quát với khóa enum.
 
-cho phép viết `future.get(5, SECONDS)`. Tên đơn vị vẫn dễ thấy ở lời gọi.
+**Ứng dụng:** trạng thái nghiệp vụ, quyền, loại sự kiện, cấp độ ưu tiên hoặc tập lựa chọn đóng. Không dùng enum cho danh mục thay đổi liên tục theo dữ liệu trong cơ sở dữ liệu hoặc cấu hình.
 
-Static import không làm giá trị đó thành biến cục bộ hoặc thay cơ chế liên kết kiểu. Nếu nhập quá nhiều thành viên có tên chung như `get`, `max` hoặc `value` từ nhiều lớp, mã có thể khó truy nguồn hơn. Chỉ dùng khi sự ngắn gọn giúp người đọc, không phải để xóa mọi tên lớp khỏi mã.
+## 6. Annotation: metadata có cấu trúc
 
-## 7. Thư viện đồng thời: tác vụ và quản lý thực thi
+Annotation mô tả thêm thông tin gắn với lớp, phương thức, trường, tham số... Các annotation phổ biến như `@Override`, `@Deprecated` và `@SuppressWarnings` phục vụ mục đích khác nhau:
 
-Java 5 đánh dấu việc đưa nhiều công cụ đồng thời cấp cao vào thư viện chuẩn. [java.util.concurrent hiện hành](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html) tiếp tục cung cấp các hợp đồng cốt lõi:
+- `@Override` yêu cầu compiler kiểm tra phương thức thực sự ghi đè/triển khai theo quy tắc ngôn ngữ hiện hành.
+- `@Deprecated` đánh dấu API không còn được khuyến khích cho mã mới; cần xem tài liệu để chọn API thay thế.
+- `@SuppressWarnings` tắt cảnh báo cụ thể trong phạm vi nhỏ có lý do; không nên dùng để che lỗi kiểu.
 
-| Thành phần | Vai trò |
-| --- | --- |
-| `Executor` | Nhận công việc để thực thi |
-| `ExecutorService` | Quản lý gửi tác vụ và vòng đời dịch vụ thực thi |
-| `Callable<V>` | Tác vụ có kết quả kiểu `V` và có thể báo lỗi |
-| `Future<V>` | Đại diện kết quả của một tác vụ đã gửi |
-| `BlockingQueue` | Hàng đợi phối hợp theo hợp đồng chờ phù hợp |
-| `ConcurrentHashMap` | Bản đồ có các thao tác được thiết kế cho truy cập đồng thời |
-| Các lớp atomic và lock | Cơ chế cập nhật/phối hợp có bảo đảm riêng |
+Có thể khai báo annotation riêng bằng `@interface`, điều chỉnh nơi được gắn bằng `@Target` và độ lưu giữ bằng `@Retention`:
 
-Vai trò của lớp nền này là tách câu hỏi “tác vụ làm gì?” khỏi “ai thực thi, quản lý và lấy kết quả thế nào?”.
-
-Tuy vậy, dùng một collection concurrent không làm mọi chuỗi thao tác nghiệp vụ tự trở nên nguyên tử. Dùng `Future` cũng không làm chờ kết quả hết tốn thời gian. Cần hiểu hợp đồng của thao tác cụ thể, xử lý lỗi, ngắt và vòng đời tài nguyên.
-
-Các mô hình mới hơn như `CompletableFuture` hoặc virtual thread bổ sung lựa chọn, nhưng không xóa các câu hỏi về kết quả, hủy, chia sẻ trạng thái và giới hạn tài nguyên. Chúng phải được học theo đúng cơ chế riêng, không được coi là có sẵn từ Java 5.
-
-## 8. Mô hình bộ nhớ: nền của suy luận đồng thời
-
-Một chương trình nhiều luồng phải trả lời không chỉ “ai chạy trước” mà còn “một luồng được bảo đảm nhìn thấy cập nhật nào của luồng khác”.
-
-[Mô hình bộ nhớ Java hiện hành](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html) quy định các quan hệ bảo đảm như happens-before. Đây là lớp nền cho việc hiểu `synchronized`, `volatile`, trường `final` và các công cụ đồng thời chuẩn.
-
-Một số phân biệt vẫn quan trọng:
-
-- Khả năng nhìn thấy cập nhật không đồng nhất với tính nguyên tử của một chuỗi thao tác.
-- `volatile` không tự làm `count++` thành một thao tác nguyên tử.
-- `final` trên một tham chiếu không làm toàn bộ đối tượng được tham chiếu trở thành bất biến.
-- Dùng thư viện đồng thời đúng hợp đồng thường giúp diễn đạt bảo đảm rõ hơn tự suy luận từ tốc độ hoặc thứ tự in ra màn hình.
-
-Bài không trình bày lại toàn bộ mô hình bộ nhớ. Vai trò cần nhận ra là các tính năng thư viện hiện đại dựa vào bảo đảm thực thi có quy định, không dựa vào giả định “chạy trên máy tôi luôn như vậy”.
-
-## 9. Chương trình Java 17+ kết nối các nền tảng
-
-Lưu thành `Java5FoundationDemo.java`:
-
-```java
+~~~java
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+
+@Retention(RetentionPolicy.RUNTIME)
+@Target(ElementType.METHOD)
+@interface Audited {
+    String action();
+}
+
+final class PaymentService {
+    @Audited(action = "complete-payment")
+    void complete() {
+        // Thực thi nghiệp vụ.
+    }
+}
+~~~
+
+**Điểm then chốt:** việc gắn `@Audited` **không tự động ghi audit log**. Cần một thành phần đọc annotation (ví dụ qua reflection, annotation processor hoặc cơ chế của framework) rồi thực thi hành vi tương ứng. `RetentionPolicy.SOURCE` chỉ tồn tại trong nguồn; `CLASS` có trong class file nhưng mặc định không sẵn cho reflection runtime; `RUNTIME` cho phép đọc bằng reflection. Chọn thời điểm xử lý phù hợp với mục tiêu của annotation.
+
+## 7. Autoboxing, unboxing và varargs: cú pháp gọn nhưng có chi phí
+
+### 7.1. Primitive và wrapper
+
+Java 5 cho phép chuyển đổi tự động giữa kiểu primitive và lớp wrapper tương ứng, chẳng hạn `int` ↔ `Integer`, `long` ↔ `Long`, `boolean` ↔ `Boolean`:
+
+~~~java
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
+
+List<Integer> scores = new ArrayList<>();
+scores.add(10);              // Boxing: int -> Integer
+int first = scores.get(0);   // Unboxing: Integer -> int
+
+Integer optionalCount = null;
+// int count = optionalCount; // Ném NullPointerException khi unboxing.
+~~~
+
+Các quy tắc thực tế:
+
+1. **Primitive** phù hợp cho dữ liệu luôn có giá trị và tính toán số học thường xuyên. **Wrapper** dùng khi API cần object, generics hoặc cần đại diện cho giá trị không có bằng `null`.
+2. So sánh giá trị wrapper bằng `equals` (sau khi xử lý `null` thích hợp), tránh dùng `==` để suy ra hai giá trị số có bằng nhau hay không vì `==` trên hai object kiểm tra đồng nhất tham chiếu.
+3. Trong vòng lặp lớn, boxing/unboxing có thể sinh object, tăng cấp phát hoặc ảnh hưởng hiệu năng; chọn kiểu dựa trên đặc điểm dữ liệu và đo đạc khi cần.
+4. Unboxing một wrapper bằng `null` gây `NullPointerException` kể cả khi cú pháp không thể hiện lời gọi phương thức nào.
+
+### 7.2. Varargs: tham số số lượng biến đổi
+
+Varargs giúp khai báo phương thức nhận số lượng đối số thay đổi. Tham số varargs phải đứng **cuối danh sách tham số**, và bên trong phương thức nó là một mảng:
+
+~~~java
+public class TotalExample {
+    static long total(int... amounts) {
+        long sum = 0;
+        for (int amount : amounts) {
+            sum += amount;
+        }
+        return sum;
+    }
+
+    public static void main(String[] args) {
+        System.out.println(total());          // 0
+        System.out.println(total(10, 20, 30)); // 60
+        int[] batch = {7, 8};
+        System.out.println(total(batch));      // 15
+    }
+}
+~~~
+
+Varargs hữu ích cho API tiện ích, định dạng, logging và thao tác có số đối số ít/biến thiên. Tránh lạm dụng nếu số lượng và cấu trúc dữ liệu đã là một `Collection` rõ ràng. Đặc biệt, varargs mang kiểu generic có thể tạo rủi ro *heap pollution*; nên tránh thao tác không an toàn với mảng varargs kiểu tham số hóa.
+
+### 7.3. Static import
+
+`import static` cũng xuất hiện trong Java 5. Nó giúp gọi hằng số hoặc phương thức static thường dùng mà không lặp tên lớp, ví dụ `import static java.lang.Math.max;` rồi gọi `max(a, b)`. Chỉ dùng khi tên vẫn rõ nguồn gốc; việc nhập quá nhiều tên static có thể làm code khó đọc.
+
+## 8. Collections Framework: một hợp đồng kiểu xuyên suốt
+
+Java 5 đã **bổ sung generics cho các API collection sẵn có** và giới thiệu thêm một số cấu trúc. Quan trọng là hiểu chọn cấu trúc theo ngữ nghĩa, không chỉ chọn theo thói quen:
+
+| Nhu cầu | API phù hợp | Lưu ý |
+|---|---|---|
+| Danh sách theo thứ tự, truy cập bằng chỉ số | `List<E>`, thường là `ArrayList<E>` | Giữ thứ tự, cho phép phần tử trùng |
+| Tập giá trị không trùng | `Set<E>`, thường là `HashSet<E>` | Không dựa vào thứ tự duyệt của `HashSet` |
+| Tra cứu theo khóa | `Map<K,V>`, thường là `HashMap<K,V>` | `Map` không kế thừa `Collection` |
+| Hàng đợi xử lý theo thứ tự ưu tiên | `Queue<E>`, `PriorityQueue<E>` | `PriorityQueue` dựa trên ưu tiên, không đảm bảo thứ tự FIFO thường |
+| Tập phần tử là enum | `EnumSet<E>` | Tối ưu cho miền giá trị enum |
+| Bảng tra có khóa là enum | `EnumMap<K,V>` | Khóa phải thuộc cùng một kiểu enum |
+| Luồng công việc có nhu cầu chờ/phối hợp | `BlockingQueue<E>` | Thuộc `java.util.concurrent`; có các thao tác chờ hoặc giới hạn dung lượng |
+| Map được truy cập từ nhiều luồng | `ConcurrentHashMap<K,V>` | Hỗ trợ thao tác đồng thời; không chấp nhận khóa/giá trị `null` |
+
+Các interface như `List`, `Set`, `Map` vẫn là nền tảng thiết kế API. Khi khai báo biến, tham số hoặc kiểu trả về, ưu tiên **interface thích hợp** nếu không cần đặc tính của implementation:
+
+~~~java
+import java.util.ArrayList;
+import java.util.List;
+
+List<String> tasks = new ArrayList<>();
+tasks.add("review");
+tasks.add("build");
+~~~
+
+Tính bất biến của dữ liệu là một quyết định riêng: khai báo biến `final` không khiến đối tượng `List` trở thành immutable. Các API như `List.of` (Java 9+) tạo collection không cho phép sửa; `Collections.unmodifiableList` cung cấp **view không cho sửa qua view**, nhưng dữ liệu nền vẫn có thể thay đổi nếu bên khác giữ tham chiếu tới collection gốc.
+
+Ngoài collections, `StringBuilder` vẫn là lựa chọn cơ bản khi nối nhiều chuỗi trong cùng một luồng; `String.format`/`Formatter` hữu dụng để định dạng; `Scanner` phù hợp cho đầu vào dạng token đơn giản. Chọn chúng theo mục đích hiện tại, không cần học các mẫu lập trình đã lỗi thời chỉ vì chúng tồn tại cùng thời Java 5.
+
+## 9. `ExecutorService`, `Callable`, `Future`: tổ chức công việc đồng thời
+
+### 9.1. Tách “tác vụ” khỏi “luồng thực thi”
+
+`Executor` biểu đạt nơi nhận công việc; `ExecutorService` bổ sung quản lý vòng đời, nộp tác vụ và nhận kết quả:
+
+- `Runnable` biểu diễn tác vụ không trả về giá trị.
+- `Callable<V>` biểu diễn tác vụ trả về `V` và có thể ném ngoại lệ.
+- `submit` gửi tác vụ và thường trả về `Future<V>`.
+- `Future.get()` đợi kết quả; bản có timeout giới hạn thời gian đợi.
+- `cancel(true)` yêu cầu hủy và cho phép ngắt luồng thực thi nếu phù hợp; **không bảo đảm** tác vụ sẽ dừng ngay.
+- `shutdown()` ngừng nhận việc mới và cho phép việc đã nhận tiếp tục; **không tự đợi** tất cả tác vụ kết thúc.
+
+~~~java
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
-import static java.util.concurrent.TimeUnit.SECONDS;
+public class FutureExample {
+    public static void main(String[] args) {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        Future<Integer> result = pool.submit(() -> 21 * 2);
+        // Lambda ở trên có từ Java 8; ExecutorService/Future có từ Java 5.
 
-@Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.TYPE)
-@interface LearningTopic {
-    String value();
-}
-
-@LearningTopic("type-safe tasks")
-public class Java5FoundationDemo {
-    enum RunState {
-        NEW, COMPLETED
-    }
-
-    static final class SumTask implements Callable<Integer> {
-        private final int[] values;
-
-        SumTask(int... values) {
-            this.values = values.clone();
-        }
-
-        @Override
-        public Integer call() {
-            int total = 0;
-            for (int value : values) {
-                total += value;
-            }
-            return total;
-        }
-    }
-
-    static <T> T first(List<T> values) {
-        if (values.isEmpty()) {
-            throw new IllegalArgumentException("Empty list");
-        }
-        return values.get(0);
-    }
-
-    public static void main(String[] args) throws Exception {
-        List<Callable<Integer>> tasks = List.of(
-                new SumTask(1, 2, 3),
-                new SumTask(4, 5));
-
-        LearningTopic topic = Java5FoundationDemo.class
-                .getAnnotation(LearningTopic.class);
-        System.out.println("annotation = " + topic.value());
-        System.out.println("task count = " + tasks.size());
-
-        RunState state = RunState.NEW;
-        System.out.println("before = " + state);
-
-        ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
-            List<Future<Integer>> futures = new ArrayList<>();
-            for (Callable<Integer> task : tasks) {
-                futures.add(executor.submit(task));
-            }
-
-            List<Integer> results = new ArrayList<>();
-            int total = 0;
-            for (Future<Integer> future : futures) {
-                Integer result = future.get(5, SECONDS);
-                results.add(result);
-                total += result;
-            }
-
-            state = RunState.COMPLETED;
-            System.out.println("results = " + results);
-            System.out.println("first result = " + first(results));
-            System.out.println("total = " + total);
-            System.out.println("after = " + state);
+            int answer = result.get(2, TimeUnit.SECONDS);
+            System.out.println(answer); // 42
+        } catch (TimeoutException e) {
+            result.cancel(true);
+            System.err.println("Tác vụ vượt thời gian chờ");
+        } catch (InterruptedException e) {
+            result.cancel(true);
+            Thread.currentThread().interrupt(); // Khôi phục cờ interrupt.
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Tác vụ thất bại", e.getCause());
         } finally {
-            executor.shutdownNow();
+            pool.shutdown();
         }
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+Trong mã thực tế, cần chọn chính sách chờ kết thúc, dừng tác vụ và ghi nhận lỗi phù hợp. `Future.get` là lời gọi blocking; không nên đợi vô hạn một tác vụ có thể treo. `Executors.newFixedThreadPool` tiện để minh họa nhưng dùng hàng đợi tác vụ không giới hạn theo mặc định; hệ thống nhận tải không kiểm soát nên cân nhắc `ThreadPoolExecutor` với hàng đợi có giới hạn và chính sách từ chối phù hợp.
 
-```shell
-javac --release 17 -Xlint:unchecked Java5FoundationDemo.java
-java Java5FoundationDemo
-```
+### 9.2. Từ Java 5 đến mô hình đồng thời hiện đại
 
-Stdout:
+Java 5 cung cấp **hợp đồng nền tảng** về tác vụ, kết quả, hủy và quản lý vòng đời. Các phiên bản sau đưa ra cách tổ chức khác:
 
-```text
-annotation = type-safe tasks
-task count = 2
-before = NEW
-results = [6, 9]
-first result = 6
-total = 15
-after = COMPLETED
-```
+| Tình huống | Công cụ có thể chọn hôm nay | Mối liên hệ với Java 5 |
+|---|---|---|
+| Vài tác vụ nền, cần kết quả blocking | `ExecutorService` + `Future` | Mô hình cơ bản từ Java 5 |
+| Cần ghép chuỗi kết quả bất đồng bộ | `CompletableFuture` (Java 8+) | Mở rộng tư duy nhận kết quả từ tác vụ |
+| Nhiều tác vụ I/O blocking độc lập | Virtual threads (Java 21+) khi phù hợp | Vẫn dựa trên nền tảng tác vụ và đồng bộ hóa của Java |
+| Cần bảo vệ dữ liệu chung | `synchronized`, `Lock`, atomic, concurrent collections | JMM và thư viện đồng thời vẫn quyết định tính đúng đắn |
 
-Mã được kiểm chứng trên JDK hiện đại. Nó không được viết để chạy trên JDK 5: `List.of` và diamond là các tiện ích được bổ sung sau. Chúng được dùng để trình bày ngắn gọn trong ngữ cảnh hiện nay, còn những quan hệ kiểu và cơ chế chính là chủ đề của bài.
+Không có một API tối ưu cho mọi trường hợp. Chọn theo mức độ blocking, giới hạn tài nguyên, cơ chế hủy, nhu cầu phối hợp kết quả và khả năng vận hành.
 
-### 9.1. Các phần phối hợp thế nào?
+## 10. Các công cụ đồng thời vẫn quan trọng
 
-1. `LearningTopic` gắn metadata vào lớp; `getAnnotation` là bên đọc cụ thể.
-2. `RunState` biểu diễn trạng thái bằng enum.
-3. `SumTask` nhận varargs, giữ bản sao của mảng và thực hiện một `Callable<Integer>`.
-4. Enhanced for duyệt các số và các tác vụ.
-5. `List<Callable<Integer>>` và `List<Future<Integer>>` giữ hợp đồng kiểu trên đường gửi và lấy kết quả.
-6. `Future.get` trả `Integer`; boxing/unboxing nối kết quả đó với phép cộng số nguyên.
-7. Static import giúp nêu đơn vị `SECONDS` trong lời gọi có giới hạn chờ.
+### 10.1. `ReentrantLock`: khóa tường minh
 
-Kết quả được lấy theo thứ tự danh sách `futures`, là thứ tự gửi tác vụ trong ví dụ. Điều đó không chứng minh các luồng đã hoàn thành theo thứ tự đó. Chương trình không in từ các tác vụ nên stdout không phụ thuộc thứ tự xen kẽ của hai luồng.
+`ReentrantLock` cung cấp các khả năng như `tryLock`, khóa có timeout hoặc khóa có thể chờ theo hướng ngắt được. Khi dùng `lock()`, luôn giải phóng trong `finally`:
 
-### 9.2. Vòng đời thực thi và phạm vi ví dụ
+~~~java
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 
-Ví dụ chỉ gửi hai tác vụ nhỏ đã biết trước. `finally` yêu cầu dừng dịch vụ thực thi dù đường xử lý thành công hay báo lỗi.
+final class Balance {
+    private final Lock lock = new ReentrantLock();
+    private long amount;
 
-Thời hạn `5` giây áp dụng cho mỗi lần gọi `get`, không phải một thời hạn chung cho toàn bộ chương trình. Đây không phải bảo đảm thời gian thực.
+    void deposit(long value) {
+        if (value < 0) {
+            throw new IllegalArgumentException("value phải không âm");
+        }
+        lock.lock();
+        try {
+            amount += value;
+        } finally {
+            lock.unlock();
+        }
+    }
 
-`newFixedThreadPool` trong ví dụ không phải đề xuất chung cho một dịch vụ nhận lượng công việc không giới hạn. Trong hệ thống thật, cần thiết kế giới hạn hàng chờ, tải, chính sách từ chối, hủy và dừng tài nguyên theo nhu cầu. `shutdownNow` là yêu cầu ngắt/dừng theo hợp đồng, không ép một tác vụ bất kỳ chắc chắn dừng tức thì.
+    long current() {
+        lock.lock();
+        try {
+            return amount;
+        } finally {
+            lock.unlock();
+        }
+    }
+}
+~~~
 
-Mẫu nhỏ giúp thấy các nền tảng phối hợp, không thay thế một thiết kế hệ thống thực thi tác vụ hoàn chỉnh.
+`synchronized` vẫn là lựa chọn tốt khi cần bảo vệ một đoạn mã ngắn, đơn giản; `Lock` phù hợp khi cần khả năng kiểm soát bổ sung. Cả hai chỉ có tác dụng nếu **mọi đường truy cập tới trạng thái chung** đều tuân thủ cùng quy ước đồng bộ hóa.
 
-## 10. Phân biệt nền tảng với bổ sung về sau
+### 10.2. Atomic: cập nhật một biến mà không cần khóa tường minh
 
-| Thành phần gặp trong mã hiện đại | Nền tảng liên quan | Điều không nên suy nhầm |
-| --- | --- | --- |
-| `List<String>` | Generics | Diamond không phải cú pháp gốc của Java 5 |
-| Một lambda truyền cho tác vụ | Giao diện tác vụ + cơ chế hàm của phiên bản sau | Lambda không có từ Java 5 |
-| `Stream<T>` | Generics và mô hình xử lý dữ liệu về sau | Stream không thay thế toàn bộ vòng lặp |
-| Annotation framework | Metadata và bên xử lý | Không phải annotation nào cũng tự có tác dụng |
-| Record chứa enum và danh sách | Cơ chế record về sau kết hợp các kiểu nền | Record không phải thành phần của Java 5 |
-| Virtual thread gửi công việc qua API thực thi | Công cụ thực thi mới kết hợp hợp đồng tác vụ | Không phải mọi vấn đề đồng thời đã biến mất |
-| `var` suy luận một kiểu generic | Suy luận kiểu biến cục bộ về sau | `var` không làm Java trở thành ngôn ngữ không có kiểu |
+Các kiểu trong `java.util.concurrent.atomic` (ví dụ `AtomicInteger`, `AtomicLong`, `AtomicReference`) cung cấp thao tác atomic và các phương thức như `compareAndSet`:
 
-Học theo cách này tránh hai thái cực: coi mọi tính năng cũ đều không còn giá trị hoặc coi mọi công cụ hiện đại đã có nguyên vẹn từ Java 5.
+~~~java
+import java.util.concurrent.atomic.AtomicInteger;
 
-Một tính năng có lịch sử lâu không tự trở thành lỗi thời. Tiêu chí dùng là hợp đồng hiện hành, mức phù hợp của mô hình và cách viết đúng trong môi trường đang triển khai.
+final class Counter {
+    private final AtomicInteger completed = new AtomicInteger();
 
-## 11. Cách áp dụng vào việc học và đọc dự án
+    void markCompleted() {
+        completed.incrementAndGet();
+    }
 
-Có thể theo thứ tự:
+    int completedCount() {
+        return completed.get();
+    }
+}
+~~~
 
-1. Đọc generics trong chữ ký thư viện: đầu vào nào liên quan đến kiểu kết quả nào?
-2. Nhận diện enum đang mô hình hóa tập lựa chọn gì.
-3. Với annotation, tìm bên đọc hoặc kiểm tra nó.
-4. Đọc enhanced for, boxing và varargs như các cơ chế có quy tắc cụ thể.
-5. Xem tác vụ được gửi đi đâu, kết quả/lỗi được lấy ở đâu và ai chịu trách nhiệm dừng dịch vụ thực thi.
-6. Khi có trạng thái chia sẻ, tìm bảo đảm đồng bộ thay vì dựa vào thứ tự quan sát tình cờ.
+`AtomicInteger.incrementAndGet()` là một thao tác cập nhật atomic, khác với phép `count++` trên biến `volatile`. Tuy nhiên, **nhiều thao tác atomic riêng lẻ không tự động tạo thành một giao dịch atomic**. Nếu cần giữ bất biến giữa nhiều trường, hãy thiết kế khóa, đối tượng bất biến, hoặc cơ chế đồng bộ hóa thích hợp.
 
-Không cần viết một framework nhỏ để chứng minh đã hiểu annotation, cũng không cần đưa đa luồng vào mọi ví dụ generics. Hãy chọn vấn đề phù hợp rồi dùng cơ chế tương ứng.
+### 10.3. Concurrent collections và tiện ích phối hợp
 
-Trong một lần đọc mã, nếu nhìn thấy cảnh báo kiểu bị bỏ qua, wrapper có thể `null` hoặc executor không có chủ sở hữu vòng đời rõ, đó là những điểm cần điều tra về hợp đồng hiện tại. Chúng không được giải quyết chỉ bằng việc dự án dùng một JDK mới hơn.
+- `ConcurrentHashMap` phù hợp cho nhiều luồng cập nhật/đọc map; các phương thức kết hợp như `compute` hoặc `computeIfAbsent` (API được bổ sung về sau) hỗ trợ các thao tác theo khóa. Không giả định chuỗi `containsKey` rồi `put` riêng rẽ là một thao tác atomic.
+- `BlockingQueue` hỗ trợ hàng đợi producer–consumer. Loại có giới hạn dung lượng như `ArrayBlockingQueue` giúp thể hiện *backpressure*: producer có thể phải đợi khi hàng đợi đầy.
+- `CountDownLatch` cho một hoặc nhiều luồng đợi một tập sự kiện hoàn tất; latch dùng một lần.
+- `Semaphore` giới hạn số lượt truy cập đồng thời vào tài nguyên.
+- `CyclicBarrier` phối hợp một nhóm luồng gặp nhau ở một mốc; chỉ nên dùng khi bài toán thực sự cần đồng bộ theo vòng.
+- `CopyOnWriteArrayList` phù hợp với tập dữ liệu ít ghi, đọc nhiều; mỗi lần ghi có chi phí sao chép cấu trúc nền.
 
-## 12. Những hiểu nhầm thường gặp
+Đừng dùng concurrent collection như một cách thay thế toàn bộ thiết kế đồng thời: tính an toàn của **một lời gọi** không mặc nhiên đảm bảo tính atomic của **cả quy trình nghiệp vụ**.
 
-| Hiểu nhầm | Cách hiểu phù hợp |
-| --- | --- |
-| Học Java 5 nghĩa là phải dùng môi trường chạy cũ | Có thể học các nền tảng còn hiện hành trên JDK hiện đại |
-| Generics chỉ để không cần ép kiểu | Nó diễn tả quan hệ kiểu của API |
-| Enum chỉ là nhóm số nguyên | Nó là một kiểu có tập hằng và có thể có hành vi |
-| Annotation luôn tự chạy một chức năng | Phải có bên diễn giải theo hợp đồng |
-| Enhanced for luôn tốt hơn mọi vòng lặp | Nó phù hợp khi cần duyệt từng phần tử mà không cần chỉ số đặc biệt |
-| Boxing làm nguyên thủy và wrapper giống hệt nhau | Vẫn có khác biệt về `null`, danh tính và chi phí |
-| Varargs là một danh sách linh hoạt | Tham số được xử lý như mảng |
-| Concurrent collection làm mọi quy trình nguyên tử | Chỉ các bảo đảm được công bố của thao tác mới áp dụng |
-| JDK mới khiến không cần hiểu mô hình bộ nhớ | Mã chia sẻ trạng thái vẫn cần bảo đảm đồng bộ |
-| Lambda, Stream và record đều có từ Java 5 | Chúng là các bổ sung khác, dùng cùng nhiều nền tảng trước đó |
+## 11. Java Memory Model (JMM): lý do các thao tác đồng thời đúng hoặc sai
 
-## 13. Tự kiểm chứng và thực hành
+JMM định nghĩa cách các luồng quan sát đọc/ghi dữ liệu chung, bao gồm tính **hiển thị (visibility)**, **thứ tự (ordering)** và các bảo đảm khi đồng bộ hóa. Bản sửa đổi từ Java 5 (JSR 133) là nền tảng để hiểu hành vi đồng thời của Java hiện đại.
 
-1. Trong ví dụ, chỉ ra các quan hệ kiểu từ `Callable<Integer>` đến `Future<Integer>` và `List<Integer>`. Nếu đổi kết quả tác vụ thành `String`, những chữ ký nào phải thay?
-2. Viết một đoạn cố thêm sai kiểu vào `List<String>` và quan sát lỗi biên dịch. Không dùng ép kiểu không được kiểm tra để làm nó qua.
-3. Thêm một trạng thái enum và xem những nơi nào thực sự cần xử lý giá trị mới. Phân biệt có một hằng với đã thiết kế xong luồng chuyển trạng thái.
-4. Bỏ dòng đọc `LearningTopic` trong ví dụ. Giải thích vì sao annotation vẫn có thể tồn tại nhưng không tự in kết quả.
-5. Thay một kết quả `Integer` bằng `null` trong một thí nghiệm riêng. Xác định điểm unboxing có thể gây lỗi, rồi chọn hợp đồng dữ liệu phù hợp.
-6. Tạo một mảng `int[]` rồi truyền vào `SumTask`; sửa mảng gốc trước khi chạy. Giải thích vai trò của bản sao trong constructor.
-7. Cho hai tác vụ có thời gian hoàn thành khác nhau nhưng vẫn lấy `Future` theo thứ tự gửi. Phân biệt thứ tự lấy kết quả với thứ tự hoàn thành.
-8. Tìm một API hiện đại có kiểu `<T>` hoặc annotation và mô tả lớp nền nào giúp nó biểu đạt hợp đồng.
-9. Với một đoạn mã dùng `volatile int count` và `count++` từ nhiều luồng, giải thích vì sao từ khóa `volatile` chưa đủ cho tính nguyên tử.
-10. Đánh dấu trong chương trình phần nào bắt nguồn từ các nền tảng Java 5 và phần tiện ích nào được bổ sung về sau. Không cần sửa mã thành phong cách của môi trường cũ.
+### 11.1. *Happens-before* là gì?
 
-Nắm vai trò của Java 5 giúp người học đọc Java hiện đại theo các cơ chế có quan hệ: kiểu dữ liệu bảo vệ hợp đồng, cú pháp giảm lặp, metadata cần bên xử lý và thư viện đồng thời dựa trên bảo đảm thực thi. Những nền tảng này tiếp tục hữu ích khi làm việc trên các phiên bản Java hiện nay.
+Khi một hành động A *happens-before* B, các hiệu ứng bộ nhớ của A được bảo đảm hiển thị cho B theo quy tắc JMM. Đây là **quan hệ bảo đảm về thứ tự và hiển thị**, không đơn thuần là nhận xét “A có vẻ chạy trước B theo thời gian”.
+
+Các quan hệ quan trọng:
+
+| Cơ chế | Bảo đảm cần ghi nhớ |
+|---|---|
+| Thứ tự trong cùng luồng | Các hành động theo thứ tự chương trình tạo quan hệ happens-before |
+| `synchronized` | Mở khóa monitor happens-before lần khóa tiếp theo trên cùng monitor |
+| `Lock` | Cơ chế lock/unlock có hiệu ứng bộ nhớ tương đương quy tắc khóa |
+| `volatile` | Ghi volatile happens-before lần đọc volatile kế tiếp trên cùng biến theo thứ tự đồng bộ hóa |
+| `Thread.start()` | Hành động trước việc start được nhìn thấy theo bảo đảm của luồng được khởi động |
+| `Thread.join()` thành công | Hành động trong luồng đã kết thúc happens-before phần tiếp tục sau join |
+| `ExecutorService` và `Future` | Hành động trước khi nộp tác vụ happens-before tác vụ; hành động của tác vụ happens-before phần xử lý sau khi nhận kết quả qua `Future.get()` |
+| Trường `final` | Có quy tắc khởi tạo/hiển thị đặc biệt khi đối tượng được xây dựng đúng, không để `this` thoát trong constructor |
+
+Quan hệ *happens-before* có tính bắc cầu: nếu A happens-before B và B happens-before C thì A happens-before C.
+
+### 11.2. `volatile` giải quyết visibility, không thay thế mọi dạng atomicity
+
+~~~java
+final class WorkerFlag {
+    private volatile boolean running = true;
+
+    void stop() {
+        running = false;
+    }
+
+    void doWork() {
+        while (running) {
+            performOneUnit();
+        }
+    }
+
+    private void performOneUnit() {
+        // Một đơn vị công việc không chặn vô hạn.
+    }
+}
+~~~
+
+Trong ví dụ này, `volatile` giúp luồng chạy `doWork()` thấy thay đổi của cờ `running`. Nếu công việc có thể block lâu, cần thêm cơ chế ngắt/hủy phù hợp; kiểm tra cờ không tự đánh thức một lời gọi đang chờ I/O hoặc khóa.
+
+So sánh:
+
+~~~java
+private volatile int count;
+
+void increment() {
+    count++; // KHÔNG atomic: gồm đọc, cộng và ghi.
+}
+~~~
+
+Muốn nhiều luồng tăng biến đếm an toàn, dùng `AtomicInteger.incrementAndGet()` hoặc bảo vệ toàn bộ thao tác bằng `synchronized`/`Lock`. Dùng `volatile` cho một tham chiếu cũng **không** tự làm tất cả trường có thể thay đổi bên trong đối tượng được tham chiếu trở nên thread-safe.
+
+### 11.3. Tại sao race condition nguy hiểm?
+
+Hai luồng cùng sửa một biến không được bảo vệ có thể ghi đè cập nhật của nhau hoặc nhìn thấy trạng thái không nhất quán. Một bài toán đúng trong thử nghiệm ít luồng vẫn có thể sai khi chạy thật vì thứ tự thực thi và tối ưu hóa có thể khác.
+
+Để xử lý dữ liệu chung, hãy chọn một chiến lược rõ ràng:
+
+1. **Không chia sẻ trạng thái mutable** nếu không cần: truyền dữ liệu bất biến hoặc kết quả qua lời gọi/tác vụ.
+2. **Một biến độc lập:** cân nhắc kiểu atomic.
+3. **Nhiều trường có bất biến chung:** sử dụng cùng một khóa hoặc cấu trúc dữ liệu có thao tác phù hợp.
+4. **Trao đổi giữa producer/consumer:** dùng `BlockingQueue` hoặc cơ chế trao đổi đã được đồng bộ hóa.
+5. **Kết quả của một tác vụ:** dùng `Future.get` và xử lý timeout, hủy, ngoại lệ, ngắt.
+
+## 12. Ví dụ tổng hợp: thống kê tác vụ bằng các nền tảng Java 5
+
+Ví dụ sau kết hợp **generic collection**, **enum**, **for-each**, **`EnumMap`**, **`ExecutorService`**, **`Future`** và **`AtomicInteger`. Nó dùng lambda và diamond để có cú pháp gọn trên Java hiện đại (lambda thuộc Java 8; diamond thuộc Java 7).
+
+~~~java
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class Java5FoundationsDemo {
+    enum Priority { NORMAL, HIGH }
+
+    static final class Job {
+        final String id;
+        final Priority priority;
+
+        Job(String id, Priority priority) {
+            this.id = id;
+            this.priority = priority;
+        }
+    }
+
+    public static void main(String[] args) {
+        List<Job> jobs = Arrays.asList(
+                new Job("J01", Priority.NORMAL),
+                new Job("J02", Priority.HIGH),
+                new Job("J03", Priority.HIGH)
+        );
+
+        Map<Priority, Integer> byPriority = new EnumMap<>(Priority.class);
+        for (Job job : jobs) {
+            Integer previous = byPriority.get(job.priority);
+            byPriority.put(job.priority, previous == null ? 1 : previous + 1);
+        }
+
+        AtomicInteger completed = new AtomicInteger();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<Future<String>> outcomes = new ArrayList<>();
+
+        try {
+            for (Job job : jobs) {
+                outcomes.add(pool.submit(() -> {
+                    // Trong thực tế: thực hiện công việc của job.
+                    completed.incrementAndGet();
+                    return job.id + " (" + job.priority + ")";
+                }));
+            }
+
+            for (Future<String> outcome : outcomes) {
+                System.out.println("Done: " + outcome.get());
+            }
+            System.out.println("Counts: " + byPriority);
+            System.out.println("Completed: " + completed.get());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            for (Future<String> outcome : outcomes) {
+                outcome.cancel(true);
+            }
+        } catch (ExecutionException e) {
+            for (Future<String> outcome : outcomes) {
+                outcome.cancel(true);
+            }
+            throw new IllegalStateException("Job failed", e.getCause());
+        } finally {
+            pool.shutdown();
+        }
+    }
+}
+~~~
+
+Đọc ví dụ theo các tầng:
+
+- `List<Job>` cho phép compiler kiểm tra kiểu tác vụ; không cần ép kiểu khi duyệt.
+- `Priority` đảm bảo chỉ có các mức ưu tiên đã định nghĩa; `EnumMap` diễn đạt rõ loại khóa.
+- `for-each` áp dụng cho danh sách đầu vào và danh sách `Future`.
+- `ExecutorService` nhận việc; `Future<String>` mô tả kết quả có kiểu.
+- `AtomicInteger` đảm bảo các lần tăng bộ đếm từ các luồng khác nhau không làm mất cập nhật.
+- `Future.get()` chờ đến khi từng tác vụ tương ứng xong; thứ tự in kết quả đi theo danh sách `Future` chứ không nhất thiết là thứ tự hoàn thành thực tế của các tác vụ.
+
+Ở đây, `byPriority` được xây dựng trên **một luồng** trước khi nộp công việc nên không cần cơ chế đồng bộ hóa riêng. Nếu nhiều luồng cùng cập nhật map, phải thiết kế lại quyền sở hữu dữ liệu hoặc chọn cấu trúc và thao tác đồng thời thích hợp. Ví dụ có tập tác vụ hữu hạn; đối với hệ thống phục vụ yêu cầu liên tục, cần bổ sung giới hạn tải, xử lý timeout, giám sát và chính sách đóng tài nguyên.
+
+## 13. Chọn gì trong Java hiện đại?
+
+| Khi bạn cần | Lựa chọn thường hợp lý | Sai lầm cần tránh |
+|---|---|---|
+| API nhận/trả về collection có kiểu | Generics với `List<T>`, `Map<K,V>`, wildcard khi cần | Raw type, ép kiểu không kiểm soát |
+| Tập trạng thái đóng | `enum`, `EnumSet`, `EnumMap` | Chuỗi tùy ý làm trạng thái ở mọi nơi |
+| Metadata cho công cụ/framework | Annotation với retention/target đúng | Nghĩ rằng gắn annotation tự sinh hành vi |
+| Duyệt từng phần tử | For-each | Sửa cấu trúc list trực tiếp khi đang duyệt |
+| Dữ liệu số trong generic collection | Wrapper với xử lý `null` rõ ràng | Unboxing `null` hoặc so sánh object bằng `==` |
+| API số lượng đối số linh hoạt | Varargs ở vị trí hợp lý | Lạm dụng varargs generic thiếu an toàn |
+| Chạy tác vụ hữu hạn, cần kết quả | `ExecutorService` + `Callable`/`Future` | Không giới hạn hàng đợi, không xử lý hủy/ngắt |
+| Chia sẻ một biến đếm | `AtomicInteger`/`AtomicLong` | Dùng `volatile count++` |
+| Bảo toàn nhiều thao tác liên quan | `synchronized` hoặc `Lock` | Giả định các thao tác atomic riêng lẻ tạo giao dịch |
+| Trao đổi việc giữa nhiều luồng | `BlockingQueue` hoặc abstraction cấp cao hơn | Tự xây hàng đợi bằng thao tác đọc/ghi thiếu đồng bộ |
+| Cần xác minh dữ liệu đã được công bố an toàn | Lập luận theo JMM và *happens-before* | Dựa vào “chạy thử thấy đúng” |
+
+Đừng nhầm “tính năng cũ” với “kiến thức không còn phù hợp”. Generics, enum, annotation và JMM vẫn là một phần của ngôn ngữ và nền tảng thư viện Java đang được sử dụng. Những API mới hơn thường **xây trên** các hợp đồng này hoặc giúp biểu đạt cùng ý tưởng ở mức trừu tượng cao hơn.
+
+## 14. Bài tập vận dụng
+
+**Bài tập 1 — Thiết kế dữ liệu có kiểu.** Tạo enum `TicketStatus` gồm `OPEN`, `IN_PROGRESS`, `DONE`. Dùng `List<Ticket>` để lưu yêu cầu, `EnumMap<TicketStatus, Integer>` để đếm theo trạng thái và for-each để duyệt. Giải thích vì sao `Map<String, Object>` làm giảm khả năng kiểm tra kiểu của compiler.
+
+**Bài tập 2 — PECS.** Viết phương thức generic thêm các giá trị từ `List<Integer>` vào `List<Number>` mà không ép kiểu thô. Tự giải thích vai trò của `? extends` và `? super` trong chữ ký phương thức.
+
+**Bài tập 3 — Chạy tác vụ đồng thời.** Nộp ba `Callable<Integer>` vào `ExecutorService`, đọc kết quả qua `Future<Integer>` với timeout và luôn gọi `shutdown()`. Xử lý `InterruptedException` bằng cách khôi phục interrupt flag; xử lý `ExecutionException` theo nguyên nhân gốc.
+
+**Bài tập 4 — Phân tích lỗi đa luồng.** Một lớp có `volatile int value` và phương thức `value++` được gọi đồng thời bởi nhiều luồng. Giải thích vì sao kết quả có thể thiếu lượt tăng; sửa bằng `AtomicInteger` hoặc khóa và lập luận theo JMM.
+
+### Câu hỏi tự kiểm tra
+
+1. Vì sao `List<Integer>` không thể gán trực tiếp vào biến `List<Number>`?
+2. Khi nào nên chọn enum thay vì chuỗi?
+3. Annotation có tự thực thi logic không? Cần thành phần nào để xử lý nó?
+4. `Future.get()` có thể chặn luồng trong tình huống nào? Điều gì xảy ra nếu tác vụ ném ngoại lệ?
+5. Tại sao `volatile` không làm `count++` trở thành atomic?
+6. Hành động nào tạo quan hệ happens-before giữa tác vụ nộp vào executor và luồng đọc kết quả?
+
+## 15. Những điểm cần ghi nhớ
+
+**Java 5 tạo nền tảng lâu dài cho Java hiện đại ở ba lớp:**
+
+1. **Ngôn ngữ và kiểu dữ liệu:** generics, enum, annotation, for-each, boxing và varargs giúp diễn đạt hợp đồng chương trình rõ hơn.
+2. **Thư viện và tác vụ:** collections có kiểu, queue, `ExecutorService`/`Future`, lock và atomic cung cấp các cấu trúc có thể tái sử dụng.
+3. **Tính đúng đắn khi đồng thời:** Java Memory Model và quan hệ *happens-before* giải thích khi nào dữ liệu có thể được quan sát an toàn giữa các luồng.
+
+Nắm các cơ chế này giúp đọc hiểu cả mã Java lâu năm lẫn mã Java mới. Hãy học sâu hợp đồng kiểu, tính an toàn và phạm vi sử dụng của từng cơ chế, sau đó sử dụng cú pháp và API mới hơn khi chúng giải quyết bài toán tốt hơn.

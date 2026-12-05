@@ -878,9 +878,9 @@ Không log toàn bộ entity payload hoặc dữ liệu cá nhân chỉ để ch
 
 ## 18. Tài liệu tham khảo
 
-- [Jakarta Persistence 3.2 — Optimistic Locking](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html) — version attributes, merge, version checks và yêu cầu rollback khi optimistic lock thất bại.
-- [Jakarta Persistence — Version API](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/version) — annotation `@Version` và kiểu dữ liệu version được hỗ trợ.
-- [Hibernate ORM 8 — Locking](https://docs.hibernate.org/orm/8.0/userguide/html_single/#locking) — versioned optimistic locking, lock modes, bulk update/delete và stale state.
+- [Jakarta Persistence 3.1 — Optimistic Locking](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html) — version attributes, merge, version checks và yêu cầu rollback khi optimistic lock thất bại.
+- [Jakarta Persistence 3.1 — Version API](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/version) — annotation `@Version` và kiểu dữ liệu version được hỗ trợ.
+- [Hibernate ORM 6 — Locking](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#locking) — versioned optimistic locking, lock modes, bulk update/delete và stale state.
 - [Spring Data JPA — Locking](https://docs.spring.io/spring-data/jpa/reference/jpa/locking.html) — dùng `@Lock` để đặt LockModeType cho query method và CRUD method.
 - [Spring Framework — DAO Support and Exception Translation](https://docs.spring.io/spring-framework/reference/data-access/dao.html) — chuyển exception JPA/Hibernate sang hệ thống `DataAccessException` của Spring.
 - [Spring Framework — ObjectOptimisticLockingFailureException](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/ObjectOptimisticLockingFailureException.html) — exception Spring cung cấp thông tin entity và identifier khi optimistic locking thất bại.

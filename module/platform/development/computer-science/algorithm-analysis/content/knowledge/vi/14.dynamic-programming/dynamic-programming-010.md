@@ -1,471 +1,801 @@
 # Chi phí khôi phục lời giải bên cạnh chỉ tính giá trị tối ưu
 
-Quy hoạch động (Dynamic Programming, DP) thường được giới thiệu như một cách tính giá trị tối ưu bằng cách giải các trạng thái con và lưu kết quả để tránh tính lặp. Nhưng trong nhiều bài toán, biết giá trị tối ưu vẫn chưa đủ. Ta còn cần biết **lựa chọn cụ thể nào tạo ra giá trị đó**: những món hàng nào được chọn, chuỗi con nào là lời giải, đường đi đi qua các đỉnh nào, hoặc các công việc được phân công ra sao.
+Quy hoạch động thường được giới thiệu qua việc tính một giá trị tối ưu: chi phí nhỏ nhất, lợi nhuận lớn nhất, độ dài dài nhất hoặc số cách hợp lệ. Nhưng trong nhiều bài toán thực tế, chỉ biết giá trị tối ưu là chưa đủ. Ta còn cần biết phải chọn những công việc nào, đi qua những đỉnh nào, ghép các đoạn ra sao hoặc thực hiện chuỗi quyết định nào để đạt được giá trị đó. Việc dựng lại một phương án cụ thể từ bảng quy hoạch động được gọi là **khôi phục lời giải** (solution reconstruction).
 
-Hai nhiệm vụ này có chi phí khác nhau:
+Khôi phục lời giải có chi phí thời gian và bộ nhớ riêng. Ta có thể lưu lại quyết định tốt nhất ở mỗi trạng thái, giữ bảng giá trị để truy vết ngược, hoặc tính lại một phần trạng thái khi cần. Mỗi cách tạo ra một đánh đổi khác nhau giữa bộ nhớ lưu trữ, thời gian tính lại và độ dài đầu ra.
 
-- **Tính giá trị tối ưu:** tính \(OPT\), chẳng hạn tổng giá trị lớn nhất hoặc chi phí nhỏ nhất.
-- **Khôi phục lời giải:** truy vết các quyết định để tạo ra một cấu hình cụ thể đạt \(OPT\).
+Bài học này thuộc chương **Quy hoạch động** của module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module phân tích tính đúng đắn, thời gian và bộ nhớ bằng ký pháp tiệm cận, vòng lặp, hệ thức truy hồi, phân tích khấu hao và xác suất; đồng thời xét cận dưới, độ khó, thuật toán song song, chi phí vào/ra và đo thực nghiệm. Bài học tập trung phân biệt chi phí tính giá trị tối ưu với chi phí khôi phục phương án, cách lưu quyết định và truy vết, cùng các phương án giảm bộ nhớ khi không thể giữ toàn bộ bảng.
 
-Phần khôi phục thường rẻ hơn phần tính DP, nhưng không phải lúc nào cũng miễn phí. Nó có thể cần bảng quyết định hoặc con trỏ tiền nhiệm, thêm bộ nhớ, thêm lượt duyệt, hoặc thậm chí tính lại các trạng thái đã bỏ đi khi tối ưu bộ nhớ. Vì vậy, khi phân tích thuật toán, cần ghi riêng thời gian và bộ nhớ của hai giai đoạn.
+## 1. Giá trị tối ưu và lời giải cụ thể là hai đầu ra khác nhau
 
-## 1. Giá trị tối ưu và lời giải tối ưu là hai đầu ra khác nhau
-
-Giả sử một bài toán có các lời giải khả thi \(S\), mỗi lời giải có giá trị \(value(S)\). Bài toán tối đa hóa tìm:
+Xét một bài toán tối ưu. Với mỗi trạng thái \(s\), quy hoạch động tính một giá trị:
 
 \[
-OPT=\max_{S\in\mathcal{F}} value(S)
+V(s)=\text{giá trị tối ưu của bài toán con tại trạng thái }s.
 \]
 
-trong đó \(\mathcal{F}\) là tập lời giải khả thi.
+Giá trị này có thể là:
 
-Một thuật toán DP có thể chỉ trả về số \(OPT\). Nhưng ứng dụng thường cần một lời giải \(S^*\) sao cho:
+- Chi phí nhỏ nhất để đi từ một điểm đến trạng thái \(s\).
+- Lợi nhuận lớn nhất có thể đạt được với một số tài nguyên cho trước.
+- Độ dài của dãy con chung dài nhất.
+- Số phép toán ít nhất để biến đổi một chuỗi thành chuỗi khác.
+- Giá trị lớn nhất của một phương án chia để trị hoặc một lịch công việc.
+
+Nhưng giá trị \(V(s)\) thường không cho biết trực tiếp lựa chọn nào tạo ra nó. Nếu một trạng thái có nhiều phương án chuyển tiếp, ta cần xác định ít nhất một phương án đạt cực trị:
 
 \[
-S^*\in\mathcal{F}
-\quad\text{và}\quad
-value(S^*)=OPT
+\operatorname{choice}(s)
+\in\arg\min_{a\in A(s)} C(s,a)
 \]
+
+hoặc:
+
+\[
+\operatorname{choice}(s)
+\in\arg\max_{a\in A(s)} C(s,a),
+\]
+
+trong đó \(A(s)\) là tập lựa chọn hợp lệ từ trạng thái \(s\), còn \(C(s,a)\) là giá trị ứng viên khi chọn hành động \(a\), bao gồm giá trị của các trạng thái con.
+
+**Tính giá trị tối ưu** trả lời câu hỏi: kết quả tốt nhất là bao nhiêu?
+
+**Khôi phục lời giải** trả lời câu hỏi: cần chọn những gì để đạt kết quả đó?
+
+Ví dụ, một thuật toán ba lô có thể tính được tổng giá trị lớn nhất là 42. Để sử dụng kết quả, ta còn cần biết những món đồ nào tạo ra tổng giá trị 42 và tổng trọng lượng không vượt sức chứa.
+
+## 2. Mô hình trạng thái và quyết định
+
+Một quy hoạch động thường có bốn thành phần:
+
+1. **Trạng thái:** mô tả đầy đủ phần thông tin cần thiết để giải bài toán con.
+2. **Giá trị DP:** giá trị tối ưu gắn với trạng thái.
+3. **Chuyển trạng thái:** các hành động hoặc trạng thái con có thể được chọn.
+4. **Điều kiện cơ sở:** trạng thái có lời giải trực tiếp, không cần phân rã tiếp.
+
+Để khôi phục lời giải, ta bổ sung thông tin về quyết định đã tạo ra giá trị tối ưu. Có thể lưu:
+
+- Hành động được chọn tại trạng thái.
+- Chỉ số của trạng thái cha hoặc trạng thái con được chọn.
+- Điểm chia tối ưu, chẳng hạn vị trí \(k\) chia một đoạn thành hai đoạn.
+- Một mã lựa chọn đủ để tái tạo bước tiếp theo.
+
+Thông tin này thường được gọi là **bảng quyết định**, **bảng truy vết**, **mảng cha** hoặc **con trỏ tiền nhiệm** (parent/predecessor).
+
+Không nhất thiết phải lưu toàn bộ lời giải tại mỗi trạng thái. Ta chỉ cần lưu đủ thông tin để đi tiếp đến những trạng thái nhỏ hơn và cuối cùng tạo được phương án hoàn chỉnh.
+
+## 3. Quy trình khôi phục lời giải
+
+Một quy trình phổ biến gồm hai giai đoạn.
+
+**Giai đoạn tính DP:**
+
+- Tính giá trị tối ưu cho các trạng thái theo thứ tự phụ thuộc.
+- Khi xét các lựa chọn, xác định lựa chọn nào đạt giá trị tối ưu.
+- Lưu lựa chọn đó hoặc giữ đủ bảng giá trị để xác định lại lựa chọn sau này.
+
+**Giai đoạn truy vết:**
+
+- Bắt đầu từ trạng thái biểu diễn bài toán gốc hoặc trạng thái kết thúc tối ưu.
+- Đọc quyết định đã lưu ở trạng thái hiện tại.
+- Ghi nhận hành động hoặc phần tử được chọn.
+- Chuyển đến trạng thái con tương ứng.
+- Lặp lại cho đến khi gặp trạng thái cơ sở.
+- Đảo thứ tự kết quả nếu truy vết đi từ cuối về đầu.
+
+Mã giả tổng quát:
+
+~~~text
+compute_dp():
+    for state in dependency_order:
+        best_value = initial_value
+        best_choice = NONE
+
+        for action in valid_actions(state):
+            candidate = value_of(action, state)
+            if candidate improves best_value:
+                best_value = candidate
+                best_choice = action
+
+        dp[state] = best_value
+        choice[state] = best_choice
+
+reconstruct(start_state):
+    result = empty_sequence
+    state = start_state
+
+    while state is not a base state:
+        action = choice[state]
+        append action to result
+        state = next_state(state, action)
+
+    return result
+~~~
+
+Trong một số bài toán, truy vết bắt đầu từ trạng thái cuối cùng, chẳng hạn \(dp[n][W]\), rồi đi ngược về trạng thái cơ sở. Trong bài toán đường đi, ta thường bắt đầu từ đích và lần theo mảng cha về nguồn.
+
+Hướng truy vết phụ thuộc cách định nghĩa trạng thái và chuyển trạng thái. Điều quan trọng là mỗi bước phải theo đúng một quyết định tối ưu đã được chứng minh trong giai đoạn tính DP.
+
+## 4. Chi phí bổ sung khi lưu quyết định
+
+Giả sử có \(S\) trạng thái DP. Nếu mỗi trạng thái lưu một quyết định có kích thước hằng số, bảng quyết định cần:
+
+\[
+O(S)
+\]
+
+bộ nhớ bổ sung.
+
+Nếu bảng giá trị DP cũng cần \(O(S)\), tổng bộ nhớ thường vẫn là \(O(S)\) theo bậc tiệm cận, nhưng hằng số có thể tăng đáng kể do phải giữ cả giá trị và quyết định.
 
 Ví dụ:
 
-| Bài toán | Giá trị DP có thể trả về | Lời giải cần khôi phục |
-|---|---|---|
-| Ba lô 0/1 | Tổng giá trị lớn nhất | Danh sách món hàng được chọn |
-| Dãy con chung dài nhất (LCS) | Độ dài LCS | Chính chuỗi con chung |
-| Đường đi ngắn nhất | Khoảng cách nhỏ nhất | Danh sách đỉnh trên đường đi |
-| Lập lịch | Tổng lợi ích lớn nhất hoặc độ trễ nhỏ nhất | Các công việc và thứ tự thực hiện |
-| Cắt thanh | Doanh thu tối đa | Các độ dài đoạn được cắt |
+| Thành phần | Dung lượng |
+|---|---:|
+| Bảng giá trị DP | \(O(S)\) |
+| Một lựa chọn cho mỗi trạng thái | \(O(S)\) |
+| Bộ đệm lưu lời giải được dựng | \(O(L)\) |
+| Ngăn xếp truy vết đệ quy, nếu dùng | \(O(H)\) |
 
-Nếu yêu cầu chỉ là giá trị, không cần trả chi phí để dựng một cấu hình không được sử dụng. Nếu yêu cầu đầu ra là một lời giải cụ thể, phân tích chỉ phần điền bảng DP là chưa đầy đủ.
+Ở đây \(L\) là số bước hoặc số phần tử của lời giải đầu ra, còn \(H\) là độ sâu của thủ tục truy vết đệ quy. Không phải bài toán nào cũng cần cả bốn vùng nhớ; cần nêu rõ vùng nào được tính là bộ nhớ phụ.
 
-## 2. Mô hình hai giai đoạn
-
-Gọi:
-
-- \(N\): số trạng thái DP được tính.
-- \(E\): tổng số chuyển tiếp được xét giữa các trạng thái.
-- \(L\): độ dài hoặc kích thước biểu diễn của lời giải được xuất ra.
-- \(C_{\text{DP}}\): thời gian tính các giá trị tối ưu.
-- \(C_{\text{recon}}\): thời gian khôi phục lời giải.
-
-Tổng thời gian là:
+Thời gian khôi phục thường phụ thuộc số quyết định được lần theo. Nếu mỗi bước truy vết có chi phí \(O(1)\) và lời giải gồm \(L\) bước:
 
 \[
-T_{\text{total}}=C_{\text{DP}}+C_{\text{recon}}+C_{\text{output}}
+T_{\mathrm{reconstruct}}=O(L).
 \]
 
-Nếu mỗi trạng thái được xử lý một lần và mỗi chuyển tiếp được xét trong thời gian hằng số, chi phí DP thường là:
+Nếu cần tạo chuỗi, danh sách hoặc cấu trúc kết quả có \(L\) phần tử, riêng việc ghi đầu ra đã cần \(\Omega(L)\) thời gian. Do đó, cận \(O(L)\) là tối ưu theo kích thước đầu ra khi mỗi phần tử được tạo trong thời gian hằng số.
+
+## 5. Lưu lựa chọn tốt nhất hay tính lại từ bảng giá trị?
+
+Có hai cách phổ biến để truy vết.
+
+### 5.1. Lưu lựa chọn ngay khi tính trạng thái
+
+Khi tìm được giá trị tốt nhất cho trạng thái \(s\), lưu lựa chọn tương ứng:
+
+~~~text
+if candidate < best:
+    best = candidate
+    choice[state] = action
+~~~
+
+Ưu điểm:
+
+- Truy vết nhanh vì mỗi trạng thái có sẵn lựa chọn.
+- Không phải đánh giá lại các chuyển trạng thái.
+- Có thể chỉ cần giữ bảng quyết định nếu bảng giá trị không còn cần sau khi tính xong, tùy thuật toán.
+
+Chi phí:
+
+- Cần bộ nhớ cho lựa chọn ở các trạng thái.
+- Nếu số lựa chọn lớn hoặc mỗi lựa chọn cần dữ liệu dài, dung lượng lưu có thể không còn là hằng số mỗi trạng thái.
+- Phải xử lý nhất quán trường hợp nhiều lựa chọn cùng đạt tối ưu.
+
+### 5.2. Tính lại quyết định khi truy vết
+
+Nếu vẫn giữ bảng giá trị DP, có thể xem lại các lựa chọn hợp lệ và tìm lựa chọn thỏa phương trình truy hồi:
+
+~~~text
+reconstruct(state):
+    while state is not base:
+        for action in valid_actions(state):
+            if candidate_value(action, state) == dp[state]:
+                choose action
+                state = next_state(state, action)
+                break
+~~~
+
+Ưu điểm:
+
+- Không cần lưu riêng một bảng quyết định.
+- Có thể tiết kiệm bộ nhớ nếu bảng DP vốn đã được giữ.
+
+Nhược điểm:
+
+- Phải kiểm tra lại các lựa chọn ở mỗi trạng thái truy vết.
+- Cần bảo đảm phép so sánh đúng, nhất là khi giá trị là số thực.
+- Nếu bảng DP đã bị nén hoặc xóa, có thể không đủ thông tin để kiểm tra lựa chọn.
+
+Gọi \(d(s)\) là số lựa chọn cần kiểm tra ở trạng thái \(s\). Nếu truy vết đi qua tập trạng thái \(P\), thời gian tìm lại quyết định có cận:
 
 \[
-C_{\text{DP}}=O(N+E)
+O\left(\sum_{s\in P}d(s)\right).
 \]
 
-Khôi phục lời giải phụ thuộc cách lưu quyết định:
+Nếu số lựa chọn mỗi trạng thái bị chặn bởi hằng số, chi phí này là \(O(L)\). Nếu mỗi trạng thái có rất nhiều lựa chọn, việc quét lại có thể đáng kể hơn.
 
-- Nếu mỗi bước đi theo một con trỏ tiền nhiệm, chi phí thường \(O(L)\).
-- Nếu mỗi bước phải kiểm tra tối đa \(d\) chuyển tiếp, chi phí có thể \(O(Ld)\).
-- Nếu phải quét lại nhiều trạng thái hoặc tính lại các bảng con, chi phí có thể lớn hơn đáng kể.
+## 6. Ví dụ 1: khôi phục tập món đồ trong bài toán ba lô 0/1
 
-Việc ghi ra \(L\) phần tử cần ít nhất \(\Omega(L)\) thời gian trong mô hình mỗi phần tử được xuất bằng một thao tác. Do đó, ngay cả khi truy vết rất đơn giản, không thể xuất một lời giải dài \(L\) trong thời gian nhỏ hơn bậc \(L\).
-
-Về bộ nhớ, cần tách:
-
-\[
-S_{\text{total}}=
-S_{\text{DP}}+
-S_{\text{decision}}+
-S_{\text{reconstruction}}+
-S_{\text{output}}
-\]
-
-Một số vùng có thể dùng chung hoặc được giải phóng trước khi tạo vùng khác, nên khi tính bộ nhớ đỉnh cần xét vùng nào cùng tồn tại tại một thời điểm.
-
-## 3. Các chiến lược khôi phục lời giải
-
-Có bốn chiến lược phổ biến.
-
-### Lưu toàn bộ bảng giá trị rồi truy vết ngược
-
-Ta giữ bảng DP đủ lâu để từ trạng thái cuối lần theo các trạng thái trước đó. Ở mỗi bước, so sánh giá trị hiện tại với các trạng thái tiền nhiệm để xác định quyết định đã tạo ra nó.
-
-- Ưu điểm: không cần bảng quyết định riêng nếu chuyển tiếp có thể suy ra từ các giá trị.
-- Chi phí: phải giữ bảng DP; truy vết có thể cần kiểm tra các chuyển tiếp.
-- Phù hợp: bảng không quá lớn và mỗi trạng thái có ít tiền nhiệm.
-
-### Lưu quyết định hoặc con trỏ tiền nhiệm
-
-Trong lúc tính DP, lưu lựa chọn đã tạo ra giá trị tối ưu của từng trạng thái. Sau khi hoàn tất, bắt đầu từ trạng thái đích và lần theo các quyết định.
-
-- Ưu điểm: truy vết nhanh và ít phải suy luận lại.
-- Chi phí: thêm bộ nhớ cho bảng quyết định hoặc con trỏ.
-- Phù hợp: cần khôi phục thường xuyên, muốn truy vết đơn giản hoặc bảng giá trị đã được nén.
-
-### Tính lại các trạng thái cần thiết
-
-Không lưu toàn bộ quyết định. Khi cần khôi phục, tính lại một phần DP để biết lựa chọn trước đó.
-
-- Ưu điểm: giảm bộ nhớ lưu lâu dài.
-- Chi phí: thời gian tính lại có thể tăng đáng kể.
-- Phù hợp: bộ nhớ là giới hạn chính và có thể chấp nhận thời gian bổ sung.
-
-### Chia để trị hoặc lưu mốc trung gian
-
-Lưu một số hàng, cột hoặc trạng thái tại các mốc. Khi truy vết, tính lại từng đoạn giữa hai mốc. Một số thuật toán như Hirschberg chia bài toán khôi phục thành các bài toán con để giảm bộ nhớ.
-
-- Ưu điểm: cân bằng giữa bộ nhớ và thời gian tính lại.
-- Chi phí: thuật toán và chứng minh phức tạp hơn.
-- Phù hợp: bảng DP đầy đủ quá lớn, nhưng vẫn cần dựng lời giải.
-
-## 4. Ví dụ 1: Ba lô 0/1 — từ giá trị tối ưu đến danh sách món hàng
-
-Có \(n\) món hàng. Món \(i\) có trọng lượng \(w_i\) và giá trị \(v_i\). Ba lô có sức chứa \(W\). Mỗi món được chọn tối đa một lần.
+Cho \(n\) món đồ. Món \(i\) có trọng lượng \(w_i\) và giá trị \(v_i\). Ba lô có sức chứa \(W\). Mỗi món chỉ được chọn tối đa một lần.
 
 Đặt:
 
 \[
-DP[i][c]
+dp[i][c]
+=\text{giá trị lớn nhất dùng các món }1,\ldots,i
+\text{ với sức chứa }c.
 \]
 
-là giá trị lớn nhất có thể đạt được khi xét \(i\) món đầu tiên với sức chứa \(c\).
-
-Công thức:
+Với trọng lượng và giá trị không âm, truy hồi là:
 
 \[
-DP[i][c]=
+dp[i][c]=
 \begin{cases}
-DP[i-1][c], & w_i>c\\
-\max(DP[i-1][c],DP[i-1][c-w_i]+v_i), & w_i\leq c
+dp[i-1][c], & w_i>c,\\
+\max(dp[i-1][c],\ dp[i-1][c-w_i]+v_i), & w_i\leq c.
 \end{cases}
 \]
 
 Điều kiện cơ sở:
 
 \[
-DP[0][c]=0
+dp[0][c]=0.
 \]
 
-Có \(O(nW)\) trạng thái, mỗi trạng thái tính trong \(O(1)\), nên:
+Ta tính bảng theo \(i\) tăng dần và \(c\) từ 0 đến \(W\). Có \(O(nW)\) trạng thái, mỗi trạng thái xét tối đa hai lựa chọn, nên:
 
 \[
-T_{\text{DP}}=O(nW)
+T_{\mathrm{value}}=O(nW).
 \]
 
-Bảng đầy đủ cần \(O(nW)\) ô nhớ.
+### 6.1. Khôi phục bằng cách so sánh hai lựa chọn
 
-### Khôi phục bằng cách so sánh hai hàng
+Sau khi tính xong, giá trị tối ưu là \(dp[n][W]\). Bắt đầu từ \(i=n\), \(c=W\):
 
-Sau khi tính \(DP[n][W]\), bắt đầu từ \(i=n\), \(c=W\). Với mỗi món:
+~~~text
+selected = empty list
+i = n
+c = W
 
-- Nếu \(DP[i][c]=DP[i-1][c]\), có thể bỏ món \(i\) và giảm \(i\).
-- Nếu giá trị khác nhau, lựa chọn tối ưu hiện tại cần món \(i\); ghi nhận món đó, giảm sức chứa \(c\) đi \(w_i\), rồi giảm \(i\).
+while i > 0:
+    if dp[i][c] == dp[i - 1][c]:
+        # Có thể bỏ món i mà vẫn giữ giá trị tối ưu
+        i = i - 1
+    else:
+        # Món i được chọn trong phương án tối ưu đã xác định
+        append i to selected
+        c = c - w[i]
+        i = i - 1
 
-Pseudocode:
-
-~~~python
-def reconstruct_knapsack(dp, weights, n, capacity):
-    chosen = []
-
-    for i in range(n, 0, -1):
-        if dp[i][capacity] == dp[i - 1][capacity]:
-            continue
-
-        chosen.append(i - 1)
-        capacity -= weights[i - 1]
-
-    chosen.reverse()
-    return chosen
+reverse(selected)
 ~~~
 
-Mỗi bước giảm \(i\) đi 1, nên có tối đa \(n\) bước. Khôi phục tốn \(O(n)\) thời gian và \(O(k)\) bộ nhớ cho danh sách \(k\) món được chọn (không tính vùng lưu bảng DP đã có).
+Khi hai lựa chọn cùng đạt giá trị tối ưu, điều kiện bằng nhau ở trên chọn bỏ món \(i\). Đây là một cách phá hòa hợp lệ; kết quả có thể khác một phương án tối ưu khác nhưng vẫn đạt giá trị tối ưu.
 
-### Ví dụ cụ thể
-
-Có ba món:
-
-| Món | Trọng lượng | Giá trị |
-|---:|---:|---:|
-| 1 | 2 | 3 |
-| 2 | 3 | 4 |
-| 3 | 4 | 5 |
-
-Sức chứa \(W=5\). Lời giải tối ưu chọn món 1 và món 2, có tổng trọng lượng 5 và tổng giá trị 7.
-
-Khi truy vết từ \(DP[3][5]=7\):
-
-1. \(DP[3][5]=DP[2][5]=7\), bỏ món 3.
-2. \(DP[2][5]=7\neq DP[1][5]=3\), chọn món 2, sức chứa còn 2.
-3. \(DP[1][2]=3\neq DP[0][2]=0\), chọn món 1, sức chứa còn 0.
-
-Kết quả khôi phục là \(\{1,2\}\), có giá trị 7.
-
-Nếu hai lựa chọn cùng đạt giá trị tối ưu, phép so sánh bằng nhau cho phép bỏ món hiện tại và vẫn giữ được một lời giải tối ưu. Nếu muốn một quy tắc chọn cụ thể trong các lời giải đồng hạng, cần xác định tie-breaking rõ ràng.
-
-### Lưu bảng quyết định riêng
-
-Thay vì giữ toàn bộ bảng giá trị, có thể lưu một bit **take[i][c]** cho biết trạng thái \((i,c)\) có chọn món \(i\) hay không. Khi truy vết:
-
-- Nếu bit là 1, ghi nhận món \(i\) và giảm sức chứa.
-- Nếu bit là 0, bỏ qua món.
-- Sau mỗi bước, giảm \(i\).
-
-Bảng bit có \(O(nW)\) bit, trong khi bảng giá trị có \(O(nW)\) số nguyên. Cách này hữu ích khi giá trị DP có kích thước lớn hoặc bảng giá trị chỉ được dùng trong lúc tính.
-
-## 5. Tối ưu bộ nhớ DP có thể làm khôi phục khó hơn
-
-Với ba lô 0/1, có thể nén bảng hai chiều thành mảng một chiều:
+Mỗi vòng lặp giảm \(i\) một đơn vị, nên có tối đa \(n\) bước:
 
 \[
-dp[c]=\text{giá trị tốt nhất với sức chứa }c
+T_{\mathrm{reconstruct}}=O(n).
 \]
 
-Cập nhật sức chứa theo thứ tự giảm:
+Đảo danh sách đã chọn tốn \(O(k)\), trong đó \(k\leq n\), nên tổng thời gian khôi phục vẫn là \(O(n)\). Nếu phải xuất danh sách \(k\) món, thời gian ghi đầu ra cũng là \(O(k)\).
 
-~~~python
-dp = [0] * (W + 1)
+### 6.2. Lưu bảng quyết định
 
-for i in range(n):
-    for c in range(W, weights[i] - 1, -1):
-        dp[c] = max(dp[c], dp[c - weights[i]] + values[i])
-~~~
-
-Duyệt \(c\) giảm bảo đảm mỗi món chỉ được dùng một lần. Bộ nhớ giá trị giảm từ \(O(nW)\) xuống \(O(W)\).
-
-Nhưng sau khi hoàn tất, mảng **dp** chỉ còn hàng cuối cùng. Các giá trị của hàng trước đã bị ghi đè. Không thể dùng trực tiếp phép so sánh \(DP[i][c]\) với \(DP[i-1][c]\) vì hàng trước không còn tồn tại.
-
-Có ba lựa chọn:
-
-1. **Giữ bảng quyết định:** lưu một bit cho mỗi cặp \((i,c)\), trong khi vẫn dùng mảng giá trị một chiều. Thời gian DP vẫn \(O(nW)\), bộ nhớ là \(O(W)\) số giá trị cộng \(O(nW)\) bit quyết định.
-2. **Tính lại các tiền tố:** khi truy vết món \(i\), tính lại DP cho \(i-1\) món để so sánh. Cách đơn giản này có thể tốn \(O(W\sum_{i=1}^{n}i)=O(n^2W)\) thời gian, nhưng chỉ cần \(O(W)\) bộ nhớ giá trị tại một thời điểm.
-3. **Dùng chia để trị hoặc checkpoint:** lưu một số mốc của DP, rồi tính lại từng đoạn để khôi phục. Cách này giảm phần quyết định phải lưu và giới hạn lượng tính lại, nhưng cần thiết kế riêng cho bài toán.
-
-Ví dụ này cho thấy tối ưu bộ nhớ của giai đoạn tính giá trị có thể làm mất thông tin cần cho giai đoạn dựng lời giải. Không thể kết luận toàn bộ thuật toán dùng \(O(W)\) bộ nhớ nếu sau đó vẫn cần một bảng quyết định \(O(nW)\) bit.
-
-## 6. Ví dụ 2: LCS — truy vết trên bảng và Hirschberg
-
-Cho hai chuỗi \(X\) có độ dài \(m\), \(Y\) có độ dài \(n\). Dãy con chung dài nhất (Longest Common Subsequence, LCS) là dãy ký tự xuất hiện theo đúng thứ tự trong cả hai chuỗi, không nhất thiết liên tiếp.
-
-Đặt \(DP[i][j]\) là độ dài LCS của hai tiền tố \(X[0:i]\) và \(Y[0:j]\).
+Thay vì so sánh lại các giá trị, ta có thể lưu:
 
 \[
-DP[i][j]=
+take[i][c]=
 \begin{cases}
-0, & i=0\text{ hoặc }j=0\\
-DP[i-1][j-1]+1, & X[i-1]=Y[j-1]\\
-\max(DP[i-1][j],DP[i][j-1]), & X[i-1]\neq Y[j-1]
+1,&\text{nếu chọn món }i\text{ trong phương án tối ưu},\\
+0,&\text{nếu bỏ món }i.
 \end{cases}
 \]
 
-Có \(O(mn)\) trạng thái, nên tính độ dài LCS mất \(O(mn)\) thời gian và bảng đầy đủ dùng \(O(mn)\) bộ nhớ.
+Khi tính:
 
-### Khôi phục bằng truy vết ngược
+~~~text
+skip = dp[i - 1][c]
+take_value = -infinity
+if w[i] <= c:
+    take_value = dp[i - 1][c - w[i]] + v[i]
 
-Bắt đầu tại \((m,n)\):
+if take_value > skip:
+    dp[i][c] = take_value
+    take[i][c] = true
+else:
+    dp[i][c] = skip
+    take[i][c] = false
+~~~
 
-- Nếu \(X[i-1]=Y[j-1]\), ký tự này thuộc một LCS; ghi lại nó rồi đi đến \((i-1,j-1)\).
-- Nếu hai ký tự khác nhau và \(DP[i-1][j]\geq DP[i][j-1]\), đi lên \((i-1,j)\).
-- Ngược lại, đi sang trái \((i,j-1)\).
+Khi truy vết, đọc mảng take; nếu đúng thì thêm món \(i\) và giảm sức chứa đi \(w_i\). Sau đó giảm \(i\) trong mọi trường hợp.
+
+Bảng take có \(O(nW)\) ô, mỗi ô chỉ cần một bit hoặc một đơn vị lưu trữ tương ứng. Chi phí tính giá trị vẫn là \(O(nW)\), thời gian khôi phục là \(O(n)\), còn bộ nhớ tăng thêm \(O(nW)\).
+
+### 6.3. Nếu chỉ dùng mảng một chiều thì sao?
+
+Để tính giá trị ba lô 0/1, ta có thể dùng mảng:
+
+\[
+dp[c],\qquad 0\leq c\leq W,
+\]
+
+và duyệt \(c\) giảm dần cho từng món. Bộ nhớ giá trị giảm từ \(O(nW)\) xuống \(O(W)\).
+
+Nhưng sau khi cập nhật xong một món, mảng một chiều không còn giữ riêng các hàng \(dp[i-1][c]\). Vì vậy, không thể dùng cách truy vết hai chiều ở trên nếu không lưu thêm thông tin.
+
+Các lựa chọn gồm:
+
+- Lưu bảng quyết định take, vẫn tốn \(O(nW)\) bộ nhớ cho truy vết.
+- Giữ lại các hàng DP cần thiết, làm bộ nhớ lớn hơn cách chỉ lưu một hàng.
+- Tính lại các đoạn của DP trong lúc truy vết, đổi thời gian lấy bộ nhớ.
+- Dùng kỹ thuật chia để trị hoặc checkpoint nếu bài toán và cấu trúc truy hồi hỗ trợ.
+
+Điểm quan trọng: tối ưu bộ nhớ cho **giá trị** không tự động giữ lại đủ thông tin để khôi phục **lời giải**.
+
+## 7. Ví dụ 2: khôi phục dãy con chung dài nhất (LCS)
+
+Cho hai chuỗi \(X\) độ dài \(m\) và \(Y\) độ dài \(n\). LCS là dãy con chung có độ dài lớn nhất; các ký tự trong dãy con giữ nguyên thứ tự nhưng không nhất thiết liên tiếp.
+
+Đặt:
+
+\[
+dp[i][j]=LCS(X[1..i],Y[1..j]).
+\]
+
+Truy hồi:
+
+\[
+dp[i][j]=
+\begin{cases}
+dp[i-1][j-1]+1,&X_i=Y_j,\\
+\max(dp[i-1][j],dp[i][j-1]),&X_i\ne Y_j.
+\end{cases}
+\]
+
+Điều kiện cơ sở:
+
+\[
+dp[0][j]=dp[i][0]=0.
+\]
+
+Có \(O(mn)\) trạng thái, mỗi trạng thái tính trong \(O(1)\), nên thời gian tính độ dài LCS là \(O(mn)\). Giá trị tối ưu là \(dp[m][n]\).
+
+### 7.1. Truy vết từ ô cuối
+
+Bắt đầu tại \((i,j)=(m,n)\):
+
+- Nếu \(X_i=Y_j\), ký tự đó thuộc một LCS tối ưu; ghi nhận nó rồi chuyển đến \((i-1,j-1)\).
+- Nếu \(X_i\ne Y_j\), so sánh \(dp[i-1][j]\) và \(dp[i][j-1]\). Đi về ô có giá trị lớn hơn.
+- Nếu hai ô bằng nhau, có thể chọn một trong hai hướng; cả hai đều có thể dẫn đến một LCS tối ưu.
 - Dừng khi \(i=0\) hoặc \(j=0\).
 
-Các ký tự được thu thập theo chiều ngược, nên cần đảo lại trước khi trả về.
+Mã giả:
 
-Mỗi bước giảm ít nhất một chỉ số. Vì vậy, số bước truy vết không vượt quá \(m+n\), và:
+~~~text
+i = m
+j = n
+answer = empty sequence
 
-\[
-T_{\text{recon}}=O(m+n)
-\]
+while i > 0 and j > 0:
+    if X[i] == Y[j]:
+        append X[i] to answer
+        i = i - 1
+        j = j - 1
+    else if dp[i - 1][j] > dp[i][j - 1]:
+        i = i - 1
+    else:
+        j = j - 1
 
-Lời giải đầu ra có độ dài không vượt quá \(\min(m,n)\). Nếu chỉ cần độ dài, có thể nén DP xuống \(O(\min(m,n))\) bộ nhớ bằng hai hàng. Nhưng hai hàng cuối không đủ để truy vết trực tiếp toàn bộ đường đi trong bảng.
+reverse(answer)
+~~~
 
-### Hirschberg: khôi phục với bộ nhớ tuyến tính
-
-Thuật toán Hirschberg khôi phục một LCS mà không cần giữ toàn bộ bảng \(m\times n\):
-
-1. Chia chuỗi \(X\) thành hai nửa \(X_L\), \(X_R\).
-2. Dùng DP hai hàng để tính độ dài LCS giữa \(X_L\) và mọi tiền tố của \(Y\).
-3. Tính tương tự độ dài LCS giữa \(X_R\) và mọi hậu tố của \(Y\).
-4. Chọn vị trí chia \(j\) sao cho tổng hai độ dài đạt cực đại.
-5. Đệ quy khôi phục LCS của hai cặp đoạn con tương ứng.
-6. Ghép hai kết quả.
-
-Mỗi mức thực hiện lượng công việc tuyến tính theo kích thước hai chuỗi con ở mức đó; tổng thời gian vẫn là \(O(mn)\). Bộ nhớ phụ có thể giảm xuống \(O(\min(m,n))\) cho các hàng DP và phần quản lý đệ quy, không tính chuỗi đầu ra. Hằng số thời gian và độ phức tạp cài đặt cao hơn so với cách giữ bảng đầy đủ.
-
-Đây là một ví dụ rõ ràng về việc thay đổi chiến lược khôi phục để đổi thời gian và bộ nhớ.
-
-## 7. Lưu con trỏ tiền nhiệm trong bài toán đường đi
-
-Trong nhiều bài toán đường đi, mỗi trạng thái biểu diễn một đỉnh hoặc một cặp trạng thái. Khi tìm được một giá trị tốt hơn cho đỉnh \(v\) qua đỉnh \(u\), ta lưu:
+Mỗi bước giảm ít nhất một chỉ số, nên có không quá \(m+n\) bước:
 
 \[
-parent[v]=u
+T_{\mathrm{reconstruct}}=O(m+n).
 \]
 
-Ví dụ, trong thuật toán đường đi ngắn nhất trên đồ thị có trọng số không âm, khi cập nhật:
+Độ dài LCS không vượt quá \(\min(m,n)\), do đó việc lưu và đảo kết quả tốn \(O(\min(m,n))\) bộ nhớ. Tổng thời gian tính giá trị và khôi phục vẫn là \(O(mn)\), nhưng khôi phục có bậc nhỏ hơn phần tính bảng khi \(m,n\) lớn.
+
+### 7.2. Nếu chỉ lưu hai hàng để tính độ dài
+
+Ta có thể tính LCS length bằng hai hàng DP liên tiếp, dùng \(O(\min(m,n))\) bộ nhớ thay vì \(O(mn)\). Tuy nhiên, khi chỉ còn hai hàng cuối, các ô cũ cần cho truy vết đã bị ghi đè.
+
+Muốn khôi phục dãy con, có thể:
+
+- Giữ toàn bộ bảng dp.
+- Lưu thêm quyết định hoặc thông tin cần thiết cho từng ô.
+- Dùng thuật toán chia để trị như Hirschberg: tính các hàng tiến và lùi để tìm điểm chia tối ưu, rồi đệ quy khôi phục hai nửa.
+
+Hirschberg khôi phục được một LCS với thời gian \(O(mn)\) và bộ nhớ phụ tuyến tính theo độ dài chuỗi ngắn hơn, ngoài vùng lưu đầu ra và chi phí ngăn xếp đệ quy. Kỹ thuật này tiết kiệm bộ nhớ bảng nhưng cần tính lại các hàng DP ở những bài toán con.
+
+## 8. Ví dụ 3: khôi phục cách đặt ngoặc tối ưu trong nhân chuỗi ma trận
+
+Cho \(n\) ma trận \(A_1,\ldots,A_n\), trong đó kích thước tương thích để nhân theo thứ tự. Phép nhân ma trận có tính kết hợp, nên nhiều cách đặt ngoặc cho cùng một tích có thể có chi phí khác nhau.
+
+Đặt:
 
 \[
-dist[v]>dist[u]+w(u,v)
+m[i][j]=\text{chi phí nhân tối thiểu cho }A_i\cdots A_j.
 \]
 
-ta đặt:
+Nếu kích thước các ma trận được mô tả bởi \(p_0,p_1,\ldots,p_n\), truy hồi là:
+
+\[
+m[i][j]=
+\min_{i\leq k<j}
+\left(
+m[i][k]+m[k+1][j]+p_{i-1}p_kp_j
+\right).
+\]
+
+Điều kiện cơ sở:
+
+\[
+m[i][i]=0.
+\]
+
+Ta lưu thêm:
+
+\[
+split[i][j]
+=\text{vị trí }k\text{ đạt chi phí nhỏ nhất}.
+\]
+
+Khi khôi phục, dùng split để dựng cây biểu thức:
+
+~~~text
+build(i, j):
+    if i == j:
+        return "A" + i
+
+    k = split[i][j]
+    left = build(i, k)
+    right = build(k + 1, j)
+    return "(" + left + " x " + right + ")"
+~~~
+
+Việc tính bảng có \(O(n^2)\) trạng thái và mỗi trạng thái thử \(O(n)\) điểm chia:
+
+\[
+T_{\mathrm{value}}=O(n^3).
+\]
+
+Bảng split có \(O(n^2)\) phần tử. Cây biểu thức cuối có \(n\) lá và \(n-1\) nút nhân, nên dựng cây hoặc chuỗi đặt ngoặc cần \(O(n)\) thời gian nếu mỗi nút được tạo trong thời gian hằng số và đầu ra được nối bằng cấu trúc phù hợp.
+
+Ví dụ này minh họa rằng quyết định cần lưu không nhất thiết là một hành động đơn giản như chọn/bỏ. Nó có thể là một điểm chia, một cạnh cha hoặc một chỉ số chuyển trạng thái.
+
+## 9. Khôi phục đường đi ngắn nhất trong đồ thị có hướng không chu trình
+
+Một bài toán đường đi cũng có thể được biểu diễn bằng quy hoạch động. Với đồ thị có hướng không chu trình (DAG), ta có thể duyệt các đỉnh theo thứ tự topo. Đặt:
+
+\[
+dist[v]=\text{độ dài đường đi ngắn nhất từ nguồn }s\text{ đến }v.
+\]
+
+Khi xét cạnh \(u\to v\) có trọng số \(w(u,v)\), nếu:
+
+\[
+dist[u]+w(u,v)<dist[v],
+\]
+
+ta cập nhật:
 
 \[
 dist[v]=dist[u]+w(u,v),
-\qquad parent[v]=u
+\qquad parent[v]=u.
 \]
 
-Sau khi tìm được khoảng cách đến đích \(t\), lần theo **parent[t]**, **parent[parent[t]]**, ... cho đến nguồn \(s\), rồi đảo thứ tự danh sách.
+Mảng parent lưu đỉnh đứng ngay trước \(v\) trên đường đi tốt nhất được ghi nhận.
 
-Nếu có \(V\) đỉnh:
+Sau khi xử lý các đỉnh theo thứ tự topo, nếu đích \(t\) có đường đi, truy vết:
 
-- Mảng **dist** cần \(O(V)\) bộ nhớ.
-- Mảng **parent** cần thêm \(O(V)\) bộ nhớ.
-- Truy vết một đường đi dài \(L\) cần \(O(L)\) thời gian.
-- Xuất đường đi cũng cần \(O(L)\) thời gian.
+~~~text
+path = empty list
+v = t
 
-Việc lưu một con trỏ tiền nhiệm cho mỗi đỉnh thường không làm thay đổi bậc thời gian của thuật toán tìm đường, nhưng làm tăng bộ nhớ thêm \(O(V)\). Nếu chỉ cần khoảng cách, có thể bỏ mảng **parent**.
+while v != NONE:
+    append v to path
+    if v == s:
+        break
+    v = parent[v]
 
-Nếu có nhiều đường đi cùng khoảng cách tối ưu, cập nhật **parent** chỉ lưu một lựa chọn. Muốn lưu tất cả đường đi tối ưu, phải giữ tập tiền nhiệm và việc liệt kê kết quả có thể tốn thời gian theo số lượng đường đi; số đường đi tối ưu có thể rất lớn, thậm chí tăng theo hàm mũ.
+reverse(path)
+~~~
 
-## 8. Khôi phục một lời giải hay tất cả lời giải tối ưu?
+Nếu đường đi có \(L\) đỉnh, thời gian truy vết là \(O(L)\), còn mảng cha dùng \(O(V)\) bộ nhớ cho \(V\) đỉnh. Thời gian tính khoảng cách bằng duyệt topo và xét cạnh là \(O(V+E)\), với \(E\) là số cạnh.
 
-Một trạng thái DP có thể có nhiều lựa chọn cùng đạt giá trị tối ưu.
+Đồ thị DAG bảo đảm các cạnh đi theo thứ tự topo nên đường truy vết không tạo chu trình. Với bài toán có chu trình, cần thiết kế quy tắc cập nhật cha để bảo đảm chuỗi cha kết thúc và không tạo vòng lặp.
 
-Ví dụ:
+## 10. Công thức chi phí tổng quát
+
+Gọi:
+
+- \(S\): số trạng thái được tính.
+- \(E\): tổng số chuyển trạng thái được xét trong giai đoạn tính DP.
+- \(P\): tập trạng thái được đi qua khi khôi phục một lời giải.
+- \(d(s)\): số lựa chọn phải kiểm tra tại trạng thái \(s\) nếu không lưu sẵn quyết định.
+- \(L\): kích thước đầu ra được tạo.
+
+Nếu mỗi trạng thái được tính bằng cách xét mọi chuyển tiếp và mỗi chuyển tiếp có chi phí hằng số:
 
 \[
-DP[s]=\max(DP[p_1]+w_1,\ DP[p_2]+w_2)
+T_{\mathrm{DP}}=O(S+E).
 \]
 
-Nếu hai vế bằng nhau, có ít nhất hai tiền nhiệm tối ưu. Có ba yêu cầu khác nhau:
-
-- **Một lời giải tối ưu bất kỳ:** chỉ cần lưu một lựa chọn đạt tối ưu.
-- **Một lời giải tối ưu theo quy tắc:** cần tie-breaking nhất quán, ví dụ ưu tiên chỉ số nhỏ hơn hoặc ưu tiên không chọn phần tử hiện tại.
-- **Tất cả lời giải tối ưu:** phải lưu hoặc tái tạo mọi nhánh đồng hạng, rồi liệt kê các kết hợp.
-
-Yêu cầu cuối có thể làm chi phí đầu ra rất lớn. Nếu có \(K\) lời giải cần xuất, thời gian ít nhất là \(\Omega(\text{kích thước tổng của }K\text{ lời giải})\). Không thể gộp chi phí này vào chi phí khôi phục một lời giải duy nhất.
-
-Cần phân biệt việc đếm số lời giải tối ưu với việc liệt kê chúng. Trong nhiều bài toán có cấu trúc DP phù hợp, có thể đếm số cách mà không cần dựng từng lời giải; chi phí cụ thể còn phụ thuộc số trạng thái và kích thước các số đếm. Liệt kê toàn bộ vẫn có thể mất thời gian theo cấp số mũ nếu số kết quả rất lớn.
-
-## 9. Bộ nhớ quyết định: số bit cần lưu
-
-Nếu mỗi trạng thái có tối đa \(d\) lựa chọn, với \(d\geq2\), để ghi một lựa chọn ta cần khoảng:
+Nếu lưu quyết định tốt nhất cho mỗi trạng thái và mỗi bước truy vết tốn \(O(1)\):
 
 \[
-\lceil\log_2 d\rceil
+T_{\mathrm{reconstruct}}=O(|P|+L).
 \]
 
-bit, giả sử các lựa chọn được mã hóa bằng một chỉ số.
-
-Với \(N\) trạng thái, lưu một quyết định cho mỗi trạng thái cần:
+Trong nhiều bài toán, mỗi bước truy vết tạo một phần tử đầu ra, nên \(|P|=O(L)\), và có thể viết:
 
 \[
-O(N\log d)\text{ bit}
+T_{\mathrm{reconstruct}}=O(L).
 \]
 
-Nếu \(d=1\), không cần lưu lựa chọn vì chỉ có một chuyển tiếp. Nếu \(d\) là hằng số lớn hơn 1, bộ nhớ quyết định là \(O(N)\) bit. Trong thực tế, cài đặt có thể dùng một byte hoặc một số nguyên cho mỗi trạng thái nên lượng bộ nhớ vật lý lớn hơn biểu diễn bit tối thiểu.
+Nếu không lưu quyết định mà phải quét các lựa chọn để tìm lại:
 
-Nếu mỗi trạng thái cần lưu một mã tiền nhiệm trong tập \(N\) trạng thái, một mã cần \(O(\log N)\) bit; tổng cộng \(O(N\log N)\) bit. Nhưng nếu cấu trúc trạng thái có thể biểu diễn tiền nhiệm bằng một số chỉ số nhỏ hoặc phép biến đổi cố định, chi phí có thể thấp hơn.
+\[
+T_{\mathrm{reconstruct}}
+=O\left(\sum_{s\in P}d(s)+L\right).
+\]
 
-Khi báo cáo bộ nhớ, hãy nói rõ đang đếm số ô, số byte hay số bit. Không nên so sánh trực tiếp \(O(N)\) số nguyên với \(O(N)\) bit như thể chúng có cùng lượng bộ nhớ.
+Bộ nhớ bổ sung khi lưu một lựa chọn có kích thước hằng số cho mỗi trạng thái là \(O(S)\). Nếu một trạng thái cần lưu danh sách nhiều lựa chọn, dung lượng phụ thuộc tổng số lựa chọn được giữ.
 
-## 10. Đổi thời gian lấy bộ nhớ: lưu, tính lại hay checkpoint?
+Tổng thời gian:
 
-Có thể hình dung ba điểm lựa chọn:
+\[
+T_{\mathrm{total}}
+=T_{\mathrm{DP}}+T_{\mathrm{reconstruct}}.
+\]
 
-| Chiến lược | Bộ nhớ lưu quyết định | Thời gian khôi phục | Khi phù hợp |
-|---|---:|---:|---|
-| Lưu mọi quyết định | \(O(N)\) mục hoặc số bit tương ứng | Thường \(O(L)\) | Muốn truy vết nhanh, bộ nhớ đủ |
-| Tính lại từ đầu/tiền tố | Ít hoặc không lưu quyết định | Có thể tăng nhiều lần | Bộ nhớ rất hạn chế, thời gian dư |
-| Checkpoint theo khối | Ít hơn lưu toàn bộ | Có thêm thời gian tính lại | Muốn cân bằng hai tài nguyên |
+Nếu \(T_{\mathrm{DP}}\) lớn hơn nhiều \(L\), phần khôi phục có thể không đổi bậc thời gian tổng. Dù vậy, nó vẫn cần được tính và có thể làm tăng đáng kể bộ nhớ.
 
-Với checkpoint, giả sử chia \(n\) bước thành các khối dài \(B\). Ta lưu trạng thái DP ở mỗi ranh giới khối, nên có khoảng \(n/B\) checkpoint. Khi khôi phục một khối, ta nạp checkpoint đầu khối và tính lại các bước bên trong để tái tạo quyết định.
+## 11. Đầu ra có thể quyết định cận dưới
 
-Nếu mỗi checkpoint có kích thước \(S\), bộ nhớ checkpoint là khoảng \(O((n/B)S)\). Bộ nhớ tạm để tính lại một khối phụ thuộc số trạng thái cần giữ trong khối. Việc chọn \(B\) tạo ra đánh đổi: khối nhỏ cần nhiều checkpoint hơn nhưng ít tính lại hơn; khối lớn giảm checkpoint nhưng cần tái tính nhiều hơn.
+Giả sử thuật toán phải trả về một dãy gồm \(L\) phần tử. Trong mô hình mỗi lần ghi một phần tử tốn \(O(1)\), riêng việc tạo đầu ra cần:
 
-Checkpointing thường gặp trong tối ưu hóa bộ nhớ cho thuật toán chuỗi, mô phỏng, tính gradient và các quy trình có trạng thái tuần tự. Cách áp dụng cụ thể phụ thuộc việc một trạng thái có thể được tái tạo từ checkpoint hay không.
+\[
+\Omega(L)
+\]
 
-## 11. Không gian đầu ra và không gian phụ
+thời gian.
 
-Khi nói thuật toán khôi phục dùng \(O(L)\) bộ nhớ, cần hỏi vùng lưu lời giải có được tính là bộ nhớ phụ không.
+Do đó, một thủ tục khôi phục \(O(L)\) là tối ưu theo kích thước đầu ra. Không thể kỳ vọng khôi phục một đường đi dài \(L\) trong thời gian \(o(L)\) nếu phải xuất từng đỉnh.
 
-- **Không gian đầu ra:** vùng chứa lời giải được trả về, thường có kích thước \(O(L)\).
-- **Không gian phụ:** bộ nhớ dùng trong quá trình tính toán ngoài đầu vào và đầu ra, theo quy ước của bài phân tích.
-- **Bộ nhớ đỉnh:** tổng lượng bộ nhớ cùng tồn tại, bao gồm bảng DP, quyết định, ngăn xếp và đầu ra nếu tất cả cùng được giữ.
+Nếu chỉ cần giá trị tối ưu, thuật toán có thể không cần tạo đầu ra dài. Ví dụ, tính độ dài LCS chỉ trả về một số nguyên; khôi phục chuỗi LCS phải tạo tối đa \(\min(m,n)\) ký tự.
 
-Ví dụ, truy vết một đường đi bằng mảng **parent** có thể chỉ cần \(O(1)\) biến phụ ngoài danh sách kết quả. Nhưng nếu danh sách kết quả được tính vào bộ nhớ sử dụng, nó vẫn cần \(O(L)\) phần tử.
+Khi so sánh hai thuật toán, cần thống nhất yêu cầu đầu ra. Một thuật toán trả về giá trị tối ưu và một thuật toán trả về cả phương án không thực hiện cùng một nhiệm vụ.
 
-Một thuật toán có thể khôi phục bằng cách ghi trực tiếp vào bộ đệm đầu ra, giảm nhu cầu tạo danh sách trung gian. Tuy nhiên, bộ đệm đầu ra vẫn chiếm dung lượng theo kích thước kết quả.
+## 12. Lưu một quyết định hay lưu toàn bộ lời giải tại mỗi trạng thái?
 
-## 12. Lỗi thường gặp khi phân tích chi phí khôi phục
+Một cách cài đặt dễ viết nhưng có thể tốn kém là lưu toàn bộ phương án tốt nhất trong mỗi ô DP. Ví dụ, tại mỗi trạng thái ba lô, ta sao chép danh sách món đồ đang chọn để tạo danh sách mới.
 
-**Chỉ báo cáo thời gian điền bảng DP.** Nếu đầu ra cần danh sách lựa chọn, đường đi hoặc chuỗi, phải tính thêm truy vết và xuất kết quả.
+Nếu có \(S\) trạng thái và mỗi lời giải trung gian dài tối đa \(L\), cách lưu bản sao có thể tốn đến:
 
-**Cho rằng truy vết luôn miễn phí.** Mỗi bước có thể cần tìm tiền nhiệm hoặc kiểm tra nhiều chuyển tiếp; chi phí phụ thuộc cấu trúc trạng thái.
+\[
+O(SL)
+\]
 
-**Nén bộ nhớ nhưng vẫn kỳ vọng truy vết từ bảng đã xóa.** DP một chiều có thể mất các giá trị trung gian cần cho quyết định. Cần lưu lựa chọn hoặc có kế hoạch tính lại.
+bộ nhớ, và thời gian sao chép cũng có thể tăng tương ứng.
 
-**Lưu toàn bộ trạng thái mà không cần thiết.** Nếu mỗi trạng thái chỉ cần một bit lựa chọn, có thể không cần giữ thêm một bảng số nguyên thứ hai.
+Thông thường nên lưu một mã quyết định hoặc một con trỏ đến trạng thái trước đó:
 
-**Không xác định tie-breaking.** Nhiều lựa chọn cùng tối ưu có thể tạo ra các lời giải khác nhau. Nếu yêu cầu đầu ra có quy tắc, phải mã hóa quy tắc đó.
+~~~text
+choice[state] = selected_action
+~~~
 
-**Nhầm một lời giải với tất cả lời giải.** Liệt kê mọi lời giải tối ưu có thể có chi phí đầu ra theo hàm mũ.
+hoặc:
 
-**Bỏ qua kích thước đầu ra.** Một lời giải gồm \(L\) phần tử cần ít nhất \(\Omega(L)\) thao tác để tạo và xuất.
+~~~text
+parent[state] = predecessor_state
+~~~
 
-**Tính trùng bộ nhớ.** Bảng DP, bảng quyết định và dữ liệu đầu ra có thể được giải phóng ở các thời điểm khác nhau; phải tính bộ nhớ cùng tồn tại khi tìm bộ nhớ đỉnh.
+Sau khi DP hoàn tất, chỉ dựng lời giải một lần bằng cách lần theo các con trỏ. Cách này thường giảm bộ nhớ từ lưu nhiều bản sao lời giải xuống \(O(S)\) cho bảng quyết định, cộng \(O(L)\) cho đầu ra.
 
-## 13. Quy trình phân tích một thuật toán DP có khôi phục lời giải
+Nếu trạng thái có thể có nhiều tiền nhiệm tối ưu và yêu cầu chỉ cần **một** lời giải, lưu một tiền nhiệm đủ. Nếu cần **tất cả** lời giải tối ưu, phải lưu hoặc tái tạo toàn bộ các nhánh tối ưu; số lời giải có thể tăng theo hàm mũ.
 
-Khi mô tả thuật toán, hãy làm rõ các bước:
+## 13. Xử lý nhiều phương án cùng tối ưu
 
-1. Xác định trạng thái và giá trị tối ưu mà mỗi trạng thái lưu.
-2. Ghi công thức chuyển và số chuyển tiếp được xét.
-3. Tính thời gian và bộ nhớ của giai đoạn điền DP.
-4. Xác định thông tin cần để biết lựa chọn tối ưu: bảng giá trị, bit quyết định hay con trỏ tiền nhiệm.
-5. Chọn cách khôi phục: truy vết, lưu lựa chọn, tính lại, checkpoint hoặc chia để trị.
-6. Đếm số bước truy vết và số chuyển tiếp phải kiểm tra.
-7. Tính kích thước lời giải \(L\) và chi phí xuất.
-8. Tính bộ nhớ quyết định, bộ nhớ tạm, ngăn xếp và đầu ra.
-9. Nêu cách xử lý nhiều lời giải đồng hạng.
-10. Nếu nén DP, xác minh thông tin còn lại có đủ để khôi phục hoặc mô tả chính xác phần tính lại.
+Một trạng thái có thể có nhiều lựa chọn đạt cùng giá trị tối ưu. Ví dụ:
 
-Một bảng kết quả phân tích nên trình bày riêng:
+\[
+dp[s]=\min(dp[s_1]+c_1,\ dp[s_2]+c_2).
+\]
 
-| Thành phần | Thời gian | Bộ nhớ |
-|---|---|---|
-| Tính giá trị DP | \(T_{\text{DP}}\) | \(S_{\text{DP}}\) |
-| Lưu quyết định/tiền nhiệm | Thường cộng vào lúc cập nhật | \(S_{\text{decision}}\) |
-| Khôi phục | \(T_{\text{recon}}\) | \(S_{\text{recon}}\) |
-| Xuất lời giải | \(\Omega(L)\) | \(S_{\text{output}}\) |
-| Toàn bộ | Tổng các giai đoạn | Bộ nhớ đỉnh theo thời điểm cùng tồn tại |
+Nếu hai vế bằng nhau, cả hai chuyển tiếp đều hợp lệ trong một lời giải tối ưu.
 
-## 14. Tự kiểm tra
+Có ba yêu cầu thường gặp:
 
-**Câu 1.** Vì sao tính được giá trị tối ưu của bài toán ba lô chưa đồng nghĩa với việc đã có danh sách món hàng được chọn?
+1. **Trả về bất kỳ một lời giải tối ưu:** lưu một lựa chọn đạt tối ưu; nếu hòa, chọn theo một quy tắc cố định.
+2. **Trả về lời giải tối ưu theo tiêu chí phụ:** bổ sung quy tắc phá hòa, chẳng hạn ít phần tử hơn, thứ tự từ điển nhỏ hơn hoặc ưu tiên một hành động.
+3. **Liệt kê mọi lời giải tối ưu:** lưu hoặc tái tạo tất cả chuyển tiếp đạt tối ưu và duyệt toàn bộ đồ thị các lựa chọn tối ưu.
 
-**Gợi ý:** Giá trị tối ưu chỉ là một số. Muốn có danh sách món hàng, cần biết quyết định chọn/bỏ ở các trạng thái trên đường truy vết.
+Trường hợp thứ ba có thể có đầu ra rất lớn. Nếu có \(K\) lời giải, thời gian liệt kê ít nhất là \(\Omega(K)\), chưa kể kích thước của từng lời giải. Một bảng quyết định chỉ giữ một lựa chọn không đáp ứng yêu cầu liệt kê tất cả.
 
-**Câu 2.** Với bảng DP ba lô \(DP[i][c]\), có thể khôi phục một lời giải trong bao nhiêu thời gian?
+Khi có số thực, so sánh bằng chính xác có thể không phù hợp do sai số dấu phẩy động. Có thể cần số học chính xác, số nguyên đã co giãn, hoặc một ngưỡng sai số được xác định rõ. Quy tắc so sánh trong truy vết phải nhất quán với quy tắc dùng khi tính DP.
 
-**Gợi ý:** Nếu mỗi bước so sánh hai hàng và giảm \(i\) một đơn vị, có tối đa \(n\) bước, nên \(O(n)\) ngoài chi phí xuất kết quả.
+## 14. Giảm bộ nhớ bằng truy vết chia để trị
 
-**Câu 3.** Vì sao nén bảng ba lô thành một chiều có thể làm mất khả năng truy vết?
+Một số bài toán có thể khôi phục lời giải mà không giữ toàn bộ bảng DP. Ý tưởng chung:
 
-**Gợi ý:** Các hàng trước bị ghi đè. Muốn khôi phục cần lưu bit quyết định, giữ thêm thông tin hoặc tính lại.
+1. Chia bài toán ban đầu thành hai phần.
+2. Tính thông tin DP từ đầu đến một đường biên.
+3. Tính thông tin DP từ cuối về đường biên đó.
+4. Kết hợp hai kết quả để xác định điểm chia nằm trên một lời giải tối ưu.
+5. Đệ quy khôi phục lời giải ở hai phần.
 
-**Câu 4.** Bảng LCS đầy đủ cần bao nhiêu thời gian và bộ nhớ để tính độ dài? Truy vết cần bao nhiêu thời gian?
+Hirschberg cho LCS là ví dụ. Thay vì giữ toàn bộ bảng \(m\times n\), thuật toán dùng các hàng DP tiến và lùi để tìm vị trí chia. Sau đó giải hai bài toán con. Thời gian vẫn \(O(mn)\), nhưng bộ nhớ phụ giảm xuống tuyến tính theo chiều dài chuỗi ngắn hơn, ngoài đầu ra và ngăn xếp đệ quy.
 
-**Gợi ý:** Tính bảng là \(O(mn)\) thời gian và \(O(mn)\) bộ nhớ; truy vết đi qua tối đa \(m+n\) bước, nên \(O(m+n)\).
+Kỹ thuật này có ích khi:
 
-**Câu 5.** Lưu mảng **parent** trong bài toán đường đi ngắn nhất có tác dụng gì và tốn thêm bao nhiêu bộ nhớ?
+- Bảng DP hai chiều quá lớn để giữ trong RAM.
+- Công thức có thể tính giá trị trên một đường biên với bộ nhớ nhỏ.
+- Có thể tìm điểm chia tối ưu bằng cách kết hợp kết quả từ hai phía.
 
-**Gợi ý:** Nó lưu tiền nhiệm để dựng lại đường đi; thường tốn \(O(V)\) bộ nhớ cho \(V\) đỉnh.
+Không phải mọi bài toán DP đều có phép chia phù hợp. Muốn áp dụng, cần chứng minh điểm chia được chọn nằm trên ít nhất một lời giải tối ưu.
 
-**Câu 6.** Vì sao liệt kê tất cả lời giải tối ưu có thể tốn thời gian theo hàm mũ dù tính giá trị tối ưu chỉ tốn đa thức?
+## 15. Checkpoint và tính lại một phần
 
-**Gợi ý:** Số lời giải đồng hạng có thể rất lớn. Chỉ riêng việc xuất \(K\) lời giải đã cần thời gian tỷ lệ với tổng kích thước đầu ra.
+Một phương án khác là lưu các mốc thay vì lưu quyết định ở mọi trạng thái. Ví dụ, trong DP theo từng lớp:
 
-**Câu 7.** Checkpointing tạo ra đánh đổi nào?
+- Lưu bảng giá trị tại một số lớp cách nhau \(q\) bước.
+- Khi cần khôi phục một đoạn, tính lại các lớp ở giữa từ checkpoint gần nhất.
+- Dựng quyết định trong đoạn đó rồi tiếp tục sang đoạn trước.
 
-**Gợi ý:** Lưu ít mốc hơn giảm bộ nhớ nhưng phải tính lại nhiều hơn khi khôi phục; lưu nhiều mốc tăng bộ nhớ nhưng giảm công việc tính lại.
+Nếu số lớp là \(n\), lưu một checkpoint mỗi \(q\) lớp có thể giảm số bảng phải giữ, nhưng cần thêm thời gian tính lại. Chi phí chính xác phụ thuộc kích thước mỗi lớp, số checkpoint và số lần tái tính.
 
+Đánh đổi tổng quát:
+
+| Cách làm | Bộ nhớ quyết định | Thời gian khôi phục |
+|---|---:|---:|
+| Lưu quyết định mọi trạng thái | \(O(S)\) | Thường \(O(L)\) |
+| Giữ bảng giá trị và suy ra lựa chọn | Không cần bảng quyết định riêng | Có thêm chi phí quét lựa chọn |
+| Checkpoint và tính lại | Thấp hơn lưu mọi trạng thái, tùy khoảng cách checkpoint | Tăng do tính lại |
+| Chia để trị khôi phục | Có thể giảm bộ nhớ bảng | Thường cần tính lại các phần DP |
+
+Không có một lựa chọn luôn tốt nhất. Cần cân nhắc giới hạn RAM, thời gian cho phép, chi phí truy cập dữ liệu và độ phức tạp của việc chứng minh khôi phục đúng.
+
+## 16. Tính đúng đắn của thủ tục khôi phục
+
+Một thủ tục khôi phục đúng cần bảo đảm ba thuộc tính.
+
+**Quyết định tối ưu:** với mỗi trạng thái được truy vết, quyết định lưu phải đạt giá trị tối ưu theo phương trình truy hồi của trạng thái đó.
+
+**Tiến triển:** sau mỗi bước, thủ tục phải chuyển đến trạng thái nhỏ hơn theo một thứ tự tốt, hoặc tiến về một trạng thái cơ sở. Điều này bảo đảm quá trình kết thúc.
+
+**Tính nhất quán:** các quyết định liên tiếp phải tạo thành một phương án hợp lệ. Ví dụ, trong ba lô 0/1, khi chọn món \(i\), trạng thái tiếp theo phải giảm sức chứa và giảm chỉ số món; không được chọn lại cùng món.
+
+Có thể chứng minh bằng quy nạp theo trạng thái:
+
+1. Ở trạng thái cơ sở, lời giải rỗng hoặc lời giải trực tiếp là hợp lệ và tối ưu.
+2. Giả sử thủ tục khôi phục đúng cho các trạng thái con nhỏ hơn.
+3. Quyết định lưu tại trạng thái hiện tại đạt tối ưu theo truy hồi.
+4. Ghép quyết định đó với lời giải tối ưu đã khôi phục từ trạng thái con tạo ra một lời giải hợp lệ, có giá trị đúng bằng giá trị DP.
+
+Vì vậy lời giải được dựng là tối ưu.
+
+## 17. Bảo đảm truy vết kết thúc
+
+Một lỗi nghiêm trọng là bảng cha hoặc bảng quyết định tạo thành chu trình. Khi đó truy vết có thể lặp vô hạn.
+
+Để tránh lỗi:
+
+- Thiết kế chuyển trạng thái sao cho mỗi bước giảm một chỉ số, giảm kích thước bài toán hoặc đi theo thứ tự topo.
+- Không cập nhật tiền nhiệm theo cách tạo chu trình trong đồ thị trạng thái.
+- Xác định rõ trạng thái cơ sở và điều kiện dừng của vòng truy vết.
+- Có thể đặt giới hạn số bước theo số trạng thái hoặc số lớp làm kiểm tra phòng vệ trong chương trình thực tế.
+
+Trong DP theo thứ tự chỉ số, ví dụ \(dp[i][j]\) phụ thuộc vào các ô có chỉ số nhỏ hơn, truy vết thường giảm \(i\), \(j\) hoặc cả hai. Trong DAG, truy vết theo parent đi ngược thứ tự topo nên không thể quay lại một đỉnh đã đứng sau chính nó.
+
+Nếu nhiều lựa chọn cùng tối ưu, mọi lựa chọn được lưu phải vẫn tiến về trạng thái nhỏ hơn. Không được chọn một chuyển tiếp chỉ vì giá trị bằng nhau nếu chuyển tiếp đó không bảo đảm kết thúc.
+
+## 18. Chi phí I/O và lưu quyết định ngoài bộ nhớ
+
+Khi số trạng thái rất lớn, bảng quyết định có thể không vừa RAM. Khi đó, chi phí lưu và đọc quyết định có thể trở thành một phần đáng kể của thời gian.
+
+Nếu mỗi bản ghi quyết định có kích thước \(r\) byte và có \(S\) trạng thái, dung lượng thô là:
+
+\[
+S\cdot r\text{ byte}.
+\]
+
+Nếu dữ liệu được đọc theo khối kích thước \(B\), số lần đọc khối tối thiểu phụ thuộc cách bố trí và thứ tự truy vết. Truy vết ngược có thể đọc các ô theo thứ tự không tuần tự, gây nhiều lần truy cập ngẫu nhiên.
+
+Một số cách giảm chi phí:
+
+- Lưu quyết định ở dạng mã nhỏ, chẳng hạn một bit cho chọn/bỏ hoặc vài bit cho hướng đi.
+- Bố trí các quyết định theo thứ tự truy vết thường dùng.
+- Gom dữ liệu theo khối và giữ các khối gần nhau trong bộ đệm.
+- Dùng checkpoint để giảm lượng dữ liệu phải ghi và đọc.
+- Cân nhắc tính lại khi chi phí CPU thấp hơn chi phí I/O ngẫu nhiên.
+
+Mô hình RAM có thể xem truy cập một ô là \(O(1)\), nhưng mô hình I/O phải tính số khối đọc/ghi. Hai mô hình trả lời hai câu hỏi hiệu năng khác nhau.
+
+## 19. Đo thực nghiệm chi phí khôi phục
+
+Khi đánh giá một cài đặt DP, nên đo riêng giai đoạn tính giá trị và giai đoạn khôi phục:
+
+- Thời gian xây dựng bảng giá trị.
+- Thời gian tạo bảng quyết định.
+- Thời gian truy vết.
+- Số trạng thái được đi qua khi khôi phục.
+- Độ dài đầu ra.
+- Bộ nhớ cực đại của bảng giá trị, bảng quyết định và vùng kết quả.
+- Số byte đọc/ghi nếu quyết định được lưu ngoài RAM.
+
+Nên chạy nhiều kích thước đầu vào và ghi nhận xu hướng. Ví dụ, nếu số trạng thái tăng gấp bốn khi mỗi chiều tăng gấp đôi, thời gian tính bảng \(O(mn)\) có thể tăng gần bốn lần; trong khi độ dài đường truy vết chỉ tăng theo \(m+n\).
+
+Đo đạc có thể bị ảnh hưởng bởi cấp phát bộ nhớ, cache, bộ thu gom rác, cách nối chuỗi và lưu trữ đầu ra. Nếu nối chuỗi bằng cách tạo bản sao mới ở mỗi bước, tổng chi phí có thể cao hơn tuyến tính. Dùng bộ đệm hoặc cấu trúc danh sách rồi chuyển đổi một lần giúp phản ánh gần hơn chi phí \(O(L)\) dự kiến.
+
+## 20. Bảng tổng hợp các ví dụ
+
+| Bài toán | Chi phí tính giá trị | Thông tin khôi phục | Thời gian khôi phục điển hình |
+|---|---:|---|---:|
+| Ba lô 0/1 | \(O(nW)\) | Bảng DP hoặc quyết định chọn/bỏ | \(O(n)\) |
+| LCS | \(O(mn)\) | Bảng DP hoặc hướng truy vết | \(O(m+n)\) |
+| Nhân chuỗi ma trận | \(O(n^3)\) | Điểm chia split[i][j] | \(O(n)\) để dựng cây/đặt ngoặc |
+| Đường đi ngắn nhất trên DAG | \(O(V+E)\) | Mảng tiền nhiệm parent | \(O(L)\) |
+
+Các cận trên giả định mỗi lần đọc quyết định hoặc tiền nhiệm có chi phí hằng số và đầu ra được tạo hiệu quả. Bộ nhớ bảng DP và quyết định phải được cộng riêng.
+
+## 21. Quy trình lựa chọn cách khôi phục
+
+Khi thiết kế một thuật toán quy hoạch động, hãy thực hiện theo trình tự:
+
+1. **Xác định đầu ra:** bài toán chỉ cần giá trị tối ưu, một lời giải tối ưu hay tất cả lời giải tối ưu?
+2. **Xác định trạng thái kết thúc:** ô DP hoặc trạng thái nào biểu diễn bài toán gốc?
+3. **Xác định quyết định tối ưu:** mỗi trạng thái cần lưu hành động, tiền nhiệm hay điểm chia nào?
+4. **Chọn cách lưu:** lưu quyết định riêng, suy ra từ bảng giá trị, hoặc dùng checkpoint/chia để trị.
+5. **Kiểm tra tiến triển:** mỗi bước truy vết phải tiến về trạng thái cơ sở.
+6. **Tính thời gian khôi phục:** đếm số trạng thái được đi qua, số lựa chọn phải quét và chi phí tạo đầu ra.
+7. **Tính bộ nhớ:** cộng bảng DP, bảng quyết định, vùng kết quả và stack truy vết.
+8. **Xử lý trường hợp hòa:** xác định cần một phương án bất kỳ, phương án theo tiêu chí phụ hay toàn bộ phương án.
+9. **Kiểm tra tính đúng đắn:** chứng minh các quyết định lưu đạt tối ưu và ghép thành phương án hợp lệ.
+10. **Đo khi cần:** đo riêng thời gian tính bảng, truy vết, cấp phát và I/O.
+
+## 22. Những lỗi thường gặp
+
+- **Cho rằng giá trị tối ưu chính là lời giải:** một con số như chi phí nhỏ nhất không chỉ ra chuỗi hành động đạt được nó.
+- **Lưu toàn bộ lời giải ở mọi trạng thái:** sao chép danh sách hoặc chuỗi trong mỗi ô có thể làm bộ nhớ và thời gian tăng rất lớn.
+- **Nén bảng DP rồi vẫn mong truy vết trực tiếp:** các hàng hoặc trạng thái cũ có thể đã bị ghi đè.
+- **Không lưu quyết định và cũng không giữ đủ giá trị:** khi đó không thể xác định lại bước tối ưu.
+- **Bỏ qua trường hợp hòa:** một lựa chọn bất kỳ có thể đủ cho một lời giải tối ưu, nhưng không đủ nếu yêu cầu liệt kê tất cả hoặc ưu tiên tiêu chí phụ.
+- **Đếm thiếu chi phí đầu ra:** tạo \(L\) phần tử cần ít nhất \(\Omega(L)\) thời gian trong mô hình thông thường.
+- **Dùng phép so sánh số thực không nhất quán:** truy vết có thể không nhận ra chuyển tiếp đã tạo giá trị DP do sai số.
+- **Tạo chu trình trong bảng tiền nhiệm:** truy vết không kết thúc nếu các con trỏ quay lại trạng thái đã đi qua.
+- **Nhầm thời gian khôi phục với thời gian tính DP:** hai giai đoạn có số trạng thái và chi phí khác nhau.
+- **Không tính I/O:** bảng quyết định lớn có thể làm truy vết bị giới hạn bởi đọc/ghi thay vì số phép toán CPU.
+
+## 23. Tự kiểm tra
+
+**Câu 1.** Tính giá trị tối ưu khác khôi phục lời giải ở điểm nào?
+
+**Đáp án:** Tính giá trị tối ưu tìm ra con số tốt nhất của bài toán; khôi phục lời giải dựng lại các hành động, phần tử hoặc đường đi tạo ra con số đó.
+
+**Câu 2.** Nếu có \(S\) trạng thái và mỗi trạng thái lưu một lựa chọn kích thước hằng số, bảng quyết định cần bao nhiêu bộ nhớ?
+
+**Đáp án:** \(O(S)\), vì mỗi trạng thái lưu một lượng thông tin hằng số.
+
+**Câu 3.** Nếu lời giải có \(L\) bước và mỗi bước truy vết mất \(O(1)\), thời gian khôi phục là bao nhiêu?
+
+**Đáp án:** \(O(L)\), chưa kể chi phí đầu ra nếu đầu ra có cấu trúc khác cần chuyển đổi.
+
+**Câu 4.** Trong ba lô 0/1, tại sao khi truy vết phải giảm chỉ số món \(i\) sau mỗi bước?
+
+**Đáp án:** Vì trạng thái \(dp[i][c]\) chỉ xét các món từ 1 đến \(i\). Giảm \(i\) bảo đảm không xét lại món đã quyết định và cuối cùng đến hàng cơ sở.
+
+**Câu 5.** Vì sao hai hàng DP đủ tính độ dài LCS nhưng không đủ để truy vết trực tiếp một LCS?
+
+**Đáp án:** Hai hàng chỉ giữ giá trị cần cho lần tính kế tiếp; các ô ở những hàng cũ đã bị ghi đè, trong khi truy vết cần biết hướng đi qua bảng trước đó.
+
+**Câu 6.** Nếu nhiều chuyển tiếp cùng đạt giá trị tối ưu và chỉ cần một lời giải tối ưu, phải làm gì?
+
+**Đáp án:** Có thể lưu một chuyển tiếp đạt tối ưu theo quy tắc phá hòa cố định. Nếu cần tất cả lời giải, phải giữ hoặc tái tạo tất cả chuyển tiếp tối ưu.
+
+**Câu 7.** Khi nào lưu quyết định riêng có lợi hơn suy ra quyết định từ bảng DP?
+
+**Đáp án:** Khi việc quét lại nhiều lựa chọn tốn kém hoặc bảng giá trị sẽ bị giải phóng; lưu quyết định giúp truy vết nhanh và trực tiếp, đổi lại cần bộ nhớ bổ sung.
+
+**Câu 8.** Tại sao thủ tục truy vết phải bảo đảm mỗi bước tiến về trạng thái cơ sở?
+
+**Đáp án:** Để tránh lặp vô hạn hoặc chu trình trong bảng tiền nhiệm, đồng thời chứng minh lời giải được dựng hoàn tất.
+
+## Kết luận
+
+Quy hoạch động có thể tính được giá trị tối ưu mà chưa tạo ra phương án cụ thể. Muốn khôi phục lời giải, ta cần lưu quyết định, tiền nhiệm hoặc giữ đủ bảng giá trị để suy ra chuyển tiếp tối ưu khi truy vết. Nếu có \(S\) trạng thái và mỗi trạng thái lưu một quyết định hằng số, bộ nhớ quyết định là \(O(S)\); nếu lời giải có \(L\) bước, truy vết thường tốn \(O(L)\) thời gian khi mỗi bước được xác định trong \(O(1)\). Bài toán ba lô, LCS, nhân chuỗi ma trận và đường đi ngắn nhất cho thấy cách lưu thông tin khác nhau tùy cấu trúc trạng thái. Khi cần giảm bộ nhớ, có thể dùng tính lại, checkpoint hoặc chia để trị, nhưng phải tính phần thời gian bổ sung. Luôn phân biệt thời gian tính giá trị, thời gian khôi phục, bộ nhớ bảng và chi phí tạo đầu ra để đánh giá đầy đủ thuật toán.

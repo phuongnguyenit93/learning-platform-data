@@ -1,458 +1,654 @@
 # Kiểu của biến vòng lặp và chuyển đổi kiểu phần tử
 
-## 1. Biến `for-each` nhận một giá trị mới ở mỗi lượt
+## 1. Vì sao kiểu của biến `for-each` quan trọng?
+
+**Enhanced for** (thường gọi là **for-each**) được đưa vào Java 5 để duyệt từng phần tử của **mảng** hoặc một đối tượng có kiểu triển khai `Iterable`. Mỗi lượt lặp, một phần tử được lấy từ nguồn và gán cho **biến vòng lặp**. Kiểu của biến này quyết định phép gán có hợp lệ hay không, có phát sinh **boxing/unboxing**, có bị mất khả năng truy cập phương thức đặc thù của subtype hay không và có thể ném lỗi gì khi chạy.
+
+```java
+int[] values = {1, 2, 3};
+
+for (long value : values) {
+    System.out.println(value);
+}
+```
+
+Đoạn mã trên hợp lệ dù mảng có phần tử kiểu `int` còn biến vòng lặp là `long`: Java thực hiện **widening primitive conversion** (mở rộng kiểu nguyên thủy) từ `int` sang `long` tại mỗi lượt. Nhưng nếu biến là `short`, mã không biên dịch vì không có phép thu hẹp `int` sang `short` tự động trong ngữ cảnh này.
+
+**Mục tiêu bài học:** Đọc đúng `for (Type item : source)`; xác định kiểu phần tử tĩnh của `source`; phân biệt các phép chuyển đổi hợp lệ đối với mảng, `Iterable<E>` và wildcard; nhận biết chi phí boxing/unboxing, `NullPointerException` và những giới hạn thực tế của biến vòng lặp. Các quy tắc từ Java 5 này vẫn được áp dụng trong các JDK hiện đại.
+
+## 2. Cú pháp, nguồn dữ liệu và kiểu phần tử
 
 Cú pháp cơ bản:
 
 ```java
-for (ElementType element : source) {
-    System.out.println(element);
+for (ElementType element : expression) {
+    // Sử dụng element trong từng lượt.
 }
 ```
 
-Ở mỗi lượt, một phần tử tiếp theo của mảng hoặc đối tượng `Iterable` được dùng để khởi tạo biến cục bộ `element`.
-
-Cần xác định hai điều riêng:
-
-1. Kiểu phần tử mà biểu thức `source` cung cấp theo khai báo tĩnh.
-2. Kiểu của biến vòng lặp và các chuyển đổi được phép từ phần tử sang biến đó.
-
-Ví dụ:
+Có thể khai báo biến vòng lặp với `final` nếu không muốn thay đổi giá trị của biến:
 
 ```java
-List<String> names = List.of("Lan", "Minh");
-for (CharSequence name : names) {
-    System.out.println(name.length());
+for (final String name : names) {
+    System.out.println(name);
 }
 ```
 
-Nguồn cung cấp `String`, còn biến vòng lặp có kiểu `CharSequence`. Đây là mở rộng kiểu tham chiếu hợp lệ vì `String` thực hiện `CharSequence`.
+Trong Java 5, biểu thức sau dấu `:` phải có kiểu **mảng** hoặc tương thích với **`java.lang.Iterable`**. `Iterable<E>` là giao diện generic được bổ sung cùng enhanced for; `Collection<E>`, `List<E>` và `Set<E>` đều là nguồn thường gặp. Một `Iterator<E>` riêng lẻ **không** phải nguồn trực tiếp cho enhanced for, vì `Iterator` không nhất thiết triển khai `Iterable`.
 
-Vòng lặp không tự nhìn từng đối tượng để chọn lại kiểu khai báo cho biến. Kiểu của biến đã được xác định khi biên dịch; ở lượt khác nhau, giá trị có thể khác nhưng các thao tác được phép vẫn dựa trên kiểu đó.
+| Biểu thức nguồn | Kiểu phần tử tĩnh mà trình biên dịch biết | Ví dụ biến phù hợp |
+| --- | --- | --- |
+| `int[]` | `int` | `int`, `long`, `double`, `Integer` |
+| `String[]` | `String` | `String`, `CharSequence`, `Object` |
+| `List<Integer>` | `Integer` | `Integer`, `Number`, `Object`, `int`, `long` |
+| `Iterable<String>` | `String` | `String`, `CharSequence`, `Object` |
+| `List<? extends Number>` | Một kiểu chưa biết, là `Number` hoặc subtype | `Number`, `Object` |
+| `List<? super Integer>` | Một kiểu chưa biết, là `Integer` hoặc supertype | `Object` |
+| `List<?>` | Một kiểu chưa biết | `Object` |
 
-Quy tắc chính thức nằm trong [JLS §14.14.2 về enhanced for](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2). Bài dùng các ví dụ còn áp dụng trong Java hiện đại, chạy được từ Java 17.
+Kiểu phần tử được xét từ **kiểu tĩnh của biểu thức nguồn**, không phải chỉ từ lớp của một đối tượng bất kỳ đang được chứa bên trong. Biến vòng lặp có thể có kiểu **rộng hơn** kiểu phần tử nếu Java cho phép chuyển đổi an toàn. Nó không mặc nhiên được phép có kiểu **hẹp hơn** chỉ vì dữ liệu thực tế lúc chạy đang có các đối tượng thuộc kiểu đó.
 
-## 2. Giữ nguyên kiểu hoặc mở rộng kiểu tham chiếu
+### `Iterable` và `Map` có gì khác?
 
-Với một `List<String>`, các kiểu biến sau đều phù hợp:
+Một `Map<K, V>` không trực tiếp triển khai `Iterable`; muốn duyệt cặp khóa/giá trị, lấy `entrySet()`:
 
 ```java
-for (String value : names) {
-    System.out.println(value.toUpperCase());
-}
+import java.util.HashMap;
+import java.util.Map;
 
-for (CharSequence value : names) {
-    System.out.println(value.length());
-}
+Map<String, Integer> counts = new HashMap<String, Integer>();
+counts.put("A", 2);
+counts.put("B", 4);
 
-for (Object value : names) {
-    System.out.println(value);
+for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+    String key = entry.getKey();
+    Integer count = entry.getValue();
+    System.out.println(key + ": " + count);
 }
 ```
 
-Lựa chọn kiểu ảnh hưởng những phương thức có thể gọi trong thân vòng lặp. Qua biến `Object`, không gọi trực tiếp được `length()` của chuỗi, dù đối tượng hiện tại thực tế là `String`.
+Trong ví dụ này, mỗi phần tử của `entrySet()` có kiểu `Map.Entry<String, Integer>`. Kiểu `Map.Entry<K, V>` là kiểu của biến vòng lặp; `String` và `Integer` là đối số generic của chính entry.
 
-Ngược lại, không tự thu hẹp từ kiểu nguồn rộng xuống kiểu con:
+## 3. Nguyên tắc chuyển đổi ở mỗi lượt lặp
+
+Hãy hình dung enhanced for tương đương về mặt ý nghĩa với việc:
+
+1. Lấy một phần tử từ mảng hoặc qua `Iterator.next()`.
+2. **Gán** phần tử đó vào biến có kiểu đã khai báo sau `for (`.
+3. Thực thi thân vòng lặp với biến ấy.
+
+Do đó, muốn một vòng lặp hợp lệ, cần có **phép chuyển đổi được Java chấp nhận trong ngữ cảnh gán** từ kiểu phần tử nguồn sang kiểu biến vòng lặp. Các trường hợp có ích nhất:
+
+| Phép chuyển đổi | Ví dụ trong enhanced for | Có hợp lệ? |
+| --- | --- | --- |
+| Cùng kiểu (*identity*) | `int` → `int`, `String` → `String` | Có |
+| Mở rộng kiểu nguyên thủy (*widening primitive*) | `int` → `long`, `char` → `int` | Có |
+| Mở rộng kiểu tham chiếu (*widening reference*) | `Integer` → `Number`, `String` → `CharSequence` | Có |
+| Boxing | `int` → `Integer` | Có |
+| Boxing rồi mở rộng tham chiếu | `int` → `Number` | Có |
+| Unboxing | `Integer` → `int` | Có; phần tử `null` gây `NullPointerException` |
+| Unboxing rồi mở rộng nguyên thủy | `Integer` → `long` | Có; phần tử `null` cũng gây lỗi |
+| Thu hẹp nguyên thủy | `long` → `int` | Không tự động |
+| Thu hẹp tham chiếu | `Number` → `Integer` | Không tự động |
+| Mở rộng nguyên thủy rồi boxing | `int` → `Long` | Không tự động |
+| Unboxing kiểu không phải wrapper thích hợp | `Number` → `int` | Không |
+
+Các dòng sai trong bảng là lỗi **biên dịch** nếu không có chuyển đổi tường minh hợp lệ. Không nên thay đổi kiểu biến vòng lặp bằng cách đoán từ **giá trị** như “các số đều nhỏ nên có thể là `short`”.
+
+Điều này là một ứng dụng của **assignment conversion** trong Java, gồm widening, boxing, unboxing và một số chuỗi chuyển đổi hợp lệ. Java không tự động cho phép mọi chuỗi nhiều bước có vẻ “hợp lý”.
+
+## 4. Với mảng nguyên thủy: biến cùng kiểu, rộng hơn hoặc wrapper
+
+Mảng primitive chứa trực tiếp giá trị nguyên thủy nên enhanced for có thể đọc và chuyển đổi mỗi giá trị theo quy tắc gán.
 
 ```java
-List<Number> numbers = List.of(1, 2);
-// for (Integer value : numbers) { } // Lỗi biên dịch.
-```
+public final class PrimitiveArrayLoop {
+    public static void main(String[] args) {
+        int[] data = {10, 20, 30};
 
-Khai báo `List<Number>` cho phép có nhiều loại `Number`, như `Double`. Việc dữ liệu mẫu hiện đang có hai số nguyên không đổi hợp đồng tĩnh của nguồn.
+        for (int value : data) { // int -> int
+            System.out.println("int: " + value);
+        }
 
-Nếu cần xử lý một kiểu con có điều kiện, hãy đọc bằng kiểu được bảo đảm rồi kiểm tra:
+        for (long value : data) { // int -> long: widening
+            System.out.println("long: " + value);
+        }
 
-```java
-for (Number value : numbers) {
-    if (value instanceof Integer integer) {
-        System.out.println(integer);
+        for (Integer value : data) { // int -> Integer: boxing
+            System.out.println("Integer: " + value);
+        }
+
+        for (Number value : data) { // int -> Integer -> Number
+            System.out.println("Number: " + value.doubleValue());
+        }
     }
 }
 ```
 
-Đây là lựa chọn xử lý từng giá trị rõ ràng trong thân vòng lặp, khác với việc yêu cầu biến vòng lặp tự thu hẹp kiểu một cách không an toàn.
+Trong trường hợp cuối, `int` được boxing thành `Integer`, sau đó widening reference để dùng dưới kiểu `Number`. Đây là **chuyển đổi của giá trị phần tử** trong mỗi lượt lặp; mảng ban đầu vẫn có kiểu `int[]`.
 
-## 3. Kiểu nguyên thủy có thể được mở rộng
-
-Với mảng `int[]`:
+Các khai báo sau không hợp lệ:
 
 ```java
-int[] counts = {1, 2, 3};
+long[] measures = {100L, 200L};
+// for (int measure : measures) { } // Sai: long -> int là narrowing.
 
-for (long count : counts) {
-    System.out.println(count);
-}
-```
-
-Mỗi giá trị `int` được mở rộng sang `long` trước khi thân vòng lặp sử dụng biến `count`.
-
-Các chuyển đổi mở rộng nguyên thủy phù hợp khác cũng có thể dùng, chẳng hạn `int → double`. Tuy nhiên, mở rộng kiểu không luôn đồng nghĩa giữ được mọi chữ số chính xác: chuyển một `int` đủ lớn sang `float` có thể làm tròn.
-
-Không có thu hẹp nguyên thủy ngầm định chỉ vì các phần tử mẫu đang nhỏ:
-
-```java
 int[] counts = {1, 2};
-// for (byte count : counts) { } // Lỗi biên dịch.
+// for (Long count : counts) { }     // Sai: int -> Long không phải
+//                                 // phép gán tự động được hỗ trợ.
 ```
 
-Các phần tử của mảng không trở thành những hằng số có thể tự thu hẹp chỉ vì mảng được khởi tạo bằng các literal nhỏ. Nếu nghiệp vụ thật sự yêu cầu `byte`, cần quyết định cách kiểm tra miền giá trị và chuyển đổi một cách tường minh trong thân vòng lặp.
+Một tình huống khác: `char` có thể mở rộng sang `int` để đọc mã đơn vị UTF-16 của ký tự:
 
 ```java
-for (int count : counts) {
-    if (count < Byte.MIN_VALUE || count > Byte.MAX_VALUE) {
-        throw new IllegalArgumentException("Value is outside byte range");
-    }
-    byte small = (byte) count;
-    System.out.println(small);
+char[] letters = {'A', 'B'};
+for (int codeUnit : letters) {
+    System.out.println(codeUnit); // 65, 66
 }
 ```
 
-Không tự thêm cast mà bỏ qua hệ quả mất dữ liệu; kiểm tra miền là một phần của quyết định chuyển đổi.
+Ví dụ chỉ minh họa quy tắc widening của `char`. Mỗi `char` là **một đơn vị mã UTF-16**, không mặc nhiên tương ứng với toàn bộ một Unicode code point; nếu xử lý ký tự ngoài Basic Multilingual Plane, cần dùng API duyệt code point thích hợp.
 
-## 4. Boxing và unboxing ở biến vòng lặp
+## 5. Với `Iterable<E>`: kiểu `E` quyết định việc đọc
 
-### Từ nguyên thủy sang wrapper
-
-```java
-int[] counts = {1, 2};
-for (Integer count : counts) {
-    System.out.println(count);
-}
-```
-
-Mỗi giá trị `int` được boxing sang `Integer`. Cũng có thể dùng `Number` hoặc `Object` khi chuỗi chuyển đổi boxing rồi mở rộng tham chiếu phù hợp.
-
-Không được giả định boxing luôn cấp phát một đối tượng wrapper mới; cách tái sử dụng wrapper không phải ý nghĩa của kiểu biến vòng lặp.
-
-### Từ wrapper sang nguyên thủy
-
-```java
-List<Integer> counts = List.of(1, 2);
-for (int count : counts) {
-    System.out.println(count);
-}
-```
-
-Mỗi `Integer` được unboxing để lấy `int`.
-
-Có thể kết hợp unboxing rồi mở rộng nguyên thủy:
-
-```java
-for (long count : counts) {
-    System.out.println(count);
-}
-```
-
-Luồng giá trị là `Integer → int → long`.
-
-### Không phải mọi chuỗi chuyển đổi số đều được tự động ghép
-
-```java
-int[] counts = {1, 2};
-// for (Long count : counts) { } // Lỗi: không tự ghép int → long → Long.
-
-List<Long> totals = List.of(1L, 2L);
-// for (int total : totals) { } // Lỗi: long → int là thu hẹp.
-```
-
-Đừng hiểu `for-each` như một bộ chuyển đổi số tùy ý. Các quy tắc boxing, unboxing và chuyển đổi nguyên thủy vẫn có giới hạn.
-
-Tương tự, một biến kiểu `Number` không tự có phép unboxing trực tiếp thành `int`:
-
-```java
-List<Number> mixed = List.of(1, 2.5);
-// for (int value : mixed) { } // Lỗi biên dịch.
-
-for (Number value : mixed) {
-    int converted = value.intValue();
-    System.out.println(converted);
-}
-```
-
-Ở đoạn hợp lệ, `intValue()` là một lời gọi chuyển đổi do người viết chọn; nó có thể bỏ phần thập phân hoặc mất thông tin theo kiểu số cụ thể. Nó không có cùng ý nghĩa với việc chứng minh mọi phần tử vốn là `Integer`.
-
-Các phép chuyển đổi liên quan được đặc tả trong [JLS Chương 5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html).
-
-## 5. Wildcard giới hạn kiểu có thể dùng để đọc
-
-Xét các nguồn:
-
-```java
-List<? extends Number> upper = List.of(1, 2);
-List<?> unknown = List.of("A", "B");
-List<? super Integer> lower = new ArrayList<Number>();
-```
-
-Các lựa chọn thực tế:
-
-| Kiểu tĩnh của nguồn | Kiểu biến đọc được bảo đảm |
-| --- | --- |
-| `List<Integer>` | `Integer`, `Number`, `Object`; hoặc kiểu nguyên thủy qua unboxing phù hợp |
-| `List<? extends Number>` | `Number` hoặc `Object` |
-| `List<?>` | `Object` |
-| `List<? super Integer>` | `Object` |
-
-`? super Integer` giúp ghi `Integer` vào nguồn khi đối tượng hỗ trợ, nhưng không bảo đảm đọc ra `Integer`. Một `List<Object>` phù hợp với kiểu này có thể chứa cả chuỗi.
-
-```java
-for (Number value : upper) {
-    System.out.println(value.doubleValue());
-}
-
-for (Object value : unknown) {
-    System.out.println(value);
-}
-
-// for (Integer value : upper) { } // Không biết upper chứa kiểu Number cụ thể nào.
-// for (String value : unknown) { } // Không biết phần tử là String.
-// for (Integer value : lower) { }  // Cận dưới không phải bảo đảm đọc Integer.
-```
-
-Nguồn `upper` ở ví dụ có dữ liệu số nguyên không làm biến vòng lặp được phép tự chọn `Integer`. Phần quyết định là kiểu tĩnh của biểu thức đang được duyệt.
-
-## 6. `var` suy luận từ kiểu phần tử được cung cấp
-
-Có thể dùng `var` ở đầu vòng lặp:
-
-```java
-for (var value : List.of(1, 2)) {
-    System.out.println(value);
-}
-```
-
-Trong các trường hợp thông dụng:
-
-| Nguồn | Kiểu biến `var` |
-| --- | --- |
-| `int[]` | `int` |
-| `Integer[]` | `Integer` |
-| `List<Integer>` | `Integer` |
-| `List<? extends Number>` | `Number` |
-| `List<?>` | `Object` |
-| `List<? super Integer>` | `Object` |
-
-`var` không có nghĩa biến thay đổi kiểu theo từng phần tử. Trình biên dịch vẫn chọn một kiểu tĩnh; với các biến kiểu capture, quy tắc suy luận giữ kiểu phù hợp có thể dùng trong thân vòng lặp.
-
-Hai trường hợp dễ nhầm:
-
-```java
-for (var value : new int[]{1}) {
-    // value là int, không phải Integer.
-    System.out.println(value + 1);
-}
-
-for (var value : List.of(1)) {
-    // value là Integer; phép cộng phía dưới sẽ unboxing khi cần.
-    System.out.println(value + 1);
-}
-```
-
-Kết quả số giống nhau không có nghĩa hai biến mang cùng kiểu. Nếu cần hiểu một lời gọi overload hoặc lý do có unboxing, phải biết nguồn tĩnh của `var`.
-
-Trong chương trình đầy đủ, các overload `kind(...)` giúp quan sát kiểu tĩnh mà trình biên dịch lựa chọn, không chỉ nhìn lớp thực tế của một đối tượng.
-
-## 7. Lỗi khi chạy có thể xảy ra trước khi vào thân vòng lặp
-
-### Phần tử wrapper là `null`
-
-```java
-List<Integer> values = Arrays.asList(1, null, 3);
-for (int value : values) {
-    System.out.println(value);
-}
-```
-
-Lượt đầu in `1`. Khi lấy phần tử thứ hai, unboxing `null` thành `int` gây `NullPointerException` trước khi thân vòng lặp được thực hiện cho phần tử đó.
-
-Đổi biến thành `Integer` tránh unboxing ngay tại bước nhận phần tử:
-
-```java
-for (Integer value : values) {
-    if (value == null) {
-        continue;
-    }
-    System.out.println(value);
-}
-```
-
-Đây là cách chủ động xử lý theo hợp đồng. Không nên thay `null` bằng `0` một cách tùy ý nếu nghiệp vụ phân biệt “không có giá trị” với “giá trị bằng không”.
-
-### Bản thân nguồn là `null`
-
-Một mảng hoặc `Iterable` có giá trị `null` làm vòng lặp thất bại khi bắt đầu truy cập nguồn. Điều đó khác với collection rỗng: nguồn rỗng hợp lệ chỉ khiến thân vòng lặp không chạy lần nào.
-
-### Dữ liệu generic đã bị làm sai kiểu
-
-Khi duyệt `Iterable` generic, mã được sinh có thể có cast để dùng kết quả `Iterator.next()` như kiểu nguồn yêu cầu. Nếu hợp đồng kiểu đã bị phá vỡ ở nơi khác, lỗi `ClassCastException` có thể xuất hiện khi nhận phần tử, dù dòng `for-each` không viết cast tường minh.
-
-Không dùng cast unchecked để “sửa” kiểu biến vòng lặp. Hãy sửa nguồn làm mất an toàn kiểu hoặc xác thực dữ liệu trước khi sử dụng theo kiểu cụ thể.
-
-Quy tắc unboxing, bao gồm trường hợp `null`, có trong [JLS §5.1.8](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.8).
-
-## 8. Biến vòng lặp không phải một bí danh của ô chứa phần tử
-
-Với mảng nguyên thủy:
-
-```java
-int[] values = {1, 2};
-for (int value : values) {
-    value = 99;
-}
-```
-
-Mảng vẫn chứa `1` và `2`. Phép gán chỉ thay giá trị của biến cục bộ trong lượt hiện tại, không ghi vào ô mảng tương ứng.
-
-Với phần tử tham chiếu, biến nhận một bản sao của tham chiếu. Vì vậy phải phân biệt:
-
-- Gán biến sang một đối tượng khác: không tự thay phần tử trong nguồn.
-- Gọi phương thức sửa trạng thái trên đối tượng mà tham chiếu đang trỏ tới: có thể làm đối tượng được chia sẻ thay đổi.
-
-Ví dụ:
-
-```java
-List<StringBuilder> values = List.of(new StringBuilder("A"));
-for (StringBuilder value : values) {
-    value.append("B");
-}
-System.out.println(values); // [AB]
-```
-
-Danh sách không cho thay cấu trúc không có nghĩa các đối tượng phần tử đều bất biến. Đây là hệ quả của việc nhận tham chiếu, không phải `for-each` cung cấp quyền thay thế phần tử trong collection.
-
-## 9. Chương trình hoàn chỉnh
-
-Lưu vào `ForEachVariableTypesDemo.java`, dùng Java 17 trở lên:
+`Iterable<E>` cung cấp `Iterator<E>`. Khi duyệt `List<Integer>`, kiểu phần tử tĩnh là `Integer`; khi duyệt `List<String>`, kiểu phần tử là `String`.
 
 ```java
 import java.util.Arrays;
 import java.util.List;
 
-public class ForEachVariableTypesDemo {
-    static String kind(int value) { return "int"; }
-    static String kind(Integer value) { return "Integer"; }
-    static String kind(Number value) { return "Number"; }
-    static String kind(Object value) { return "Object"; }
-
+public final class IterableTypes {
     public static void main(String[] args) {
-        int[] primitiveValues = {1, 2};
-        long arraySum = 0;
-        for (long value : primitiveValues) {
-            arraySum += value;
-        }
-        int boxedSum = 0;
-        for (Integer value : primitiveValues) {
-            boxedSum += value;
-        }
-        System.out.println("array widening sum = " + arraySum);
-        System.out.println("array boxing sum = " + boxedSum);
+        List<Integer> numbers = Arrays.asList(1, 2, 3);
 
-        List<Integer> wrappers = List.of(3, 4);
-        long listSum = 0;
-        for (long value : wrappers) {
-            listSum += value;
-        }
-        System.out.println("unbox then widen sum = " + listSum);
-
-        String[] names = {"Lan", "Minh"};
-        int lengthSum = 0;
-        for (CharSequence name : names) {
-            lengthSum += name.length();
-        }
-        System.out.println("reference widening lengths = " + lengthSum);
-
-        for (var value : new int[]{5}) {
-            System.out.println("var from int[] = " + kind(value));
-        }
-        for (var value : List.of(5)) {
-            System.out.println("var from List<Integer> = " + kind(value));
-        }
-        List<? extends Number> upperBounded = List.of(5);
-        for (var value : upperBounded) {
-            System.out.println("var from extends Number = " + kind(value));
-        }
-        List<?> unknown = List.of(5);
-        for (var value : unknown) {
-            System.out.println("var from List<?> = " + kind(value));
+        for (Integer n : numbers) { // Integer -> Integer
+            System.out.println(n);
         }
 
-        int enteredBodies = 0;
-        try {
-            for (int value : Arrays.asList(1, null, 3)) {
-                enteredBodies++;
-            }
-        } catch (NullPointerException ex) {
-            System.out.println("unboxing NPE after body count = " + enteredBodies);
+        for (Number n : numbers) { // Integer -> Number
+            System.out.println(n.doubleValue());
         }
 
-        for (int value : primitiveValues) {
-            value = 99;
+        for (Object n : numbers) { // Integer -> Object
+            System.out.println(n);
         }
-        System.out.println("array after local assignment = " + Arrays.toString(primitiveValues));
 
-        List<StringBuilder> builders = List.of(new StringBuilder("A"));
-        for (StringBuilder builder : builders) {
-            builder.append("B");
+        for (int n : numbers) { // Integer -> int: unboxing
+            System.out.println(n * 2);
         }
-        System.out.println("shared object = " + builders);
+
+        for (long n : numbers) { // Integer -> int -> long
+            System.out.println(n + 10L);
+        }
     }
 }
 ```
 
-Biên dịch và chạy:
+Không có yêu cầu biến vòng lặp phải **bằng đúng** `E`. Biến `Number` và `Object` ở ví dụ trên hợp lệ nhờ widening reference; biến `int` hoặc `long` hợp lệ nhờ unboxing thích hợp.
 
-```shell
-javac --release 17 -Xlint:all -Werror -encoding UTF-8 ForEachVariableTypesDemo.java
-java ForEachVariableTypesDemo
+### Tại sao `List<Integer>` duyệt bằng biến `Number` được, nhưng không gán cho `List<Number>`?
+
+Hai phép kiểm tra là khác nhau:
+
+```java
+List<Integer> numbers = Arrays.asList(1, 2);
+
+// Không hợp lệ: generics là invariant.
+// List<Number> other = numbers;
+
+// Hợp lệ: MỖI PHẦN TỬ Integer có thể được gán cho Number.
+for (Number value : numbers) {
+    System.out.println(value.intValue());
+}
 ```
 
-Kết quả chuẩn:
+Phép gán `List<Integer>` → `List<Number>` sẽ cho phép thêm `Double` vào danh sách `Integer`, nên Java từ chối. Enhanced for chỉ **lấy một `Integer` ra rồi dùng như `Number`**; nó không tạo quyền thêm `Number` vào list.
 
-```text
-array widening sum = 3
-array boxing sum = 3
-unbox then widen sum = 7
-reference widening lengths = 7
-var from int[] = int
-var from List<Integer> = Integer
-var from extends Number = Number
-var from List<?> = Object
-unboxing NPE after body count = 1
-array after local assignment = [1, 2]
-shared object = [AB]
+### Biến vòng lặp có kiểu hẹp hơn phần tử tĩnh thì sao?
+
+```java
+List<Number> values = Arrays.<Number>asList(
+        Integer.valueOf(1), Double.valueOf(2.5));
+
+// Không biên dịch: Number -> Integer cần narrowing reference.
+// for (Integer number : values) { }
+
+for (Number number : values) {
+    System.out.println(number.doubleValue());
+}
 ```
 
-Các overload `kind` được lựa chọn khi biên dịch theo kiểu biểu thức `value`. Chúng cho thấy kiểu suy luận của biến; không phải một thuật toán dùng `getClass()` để đoán lại kiểu generic lúc chạy.
+Dù list trên có một phần tử `Integer`, phần tử còn lại là `Double`. Quan trọng hơn, **ngay cả list chỉ chứa `Integer` tại thời điểm chạy**, kiểu tĩnh `List<Number>` cũng không cho phép suy luận toàn bộ phần tử là `Integer`.
 
-Dòng đếm thân vòng lặp cho thấy phần tử `null` gây lỗi ở bước unboxing: chỉ thân vòng lặp của phần tử đầu đã được thực hiện. Hai dòng cuối phân biệt việc gán lại biến cục bộ với việc sửa đối tượng được chia sẻ.
+## 6. Boxing, unboxing và giá trị `null`
 
-## 10. Cách chọn kiểu biến phù hợp
+Boxing/unboxing là tính năng Java 5 nhưng vẫn có chi phí và rủi ro khi dùng collection wrapper.
 
-1. Đọc kiểu tĩnh của mảng hoặc `Iterable` nguồn trước khi viết thân vòng lặp.
-2. Dùng kiểu phần tử cụ thể khi cần các thao tác của kiểu đó và nguồn bảo đảm được.
-3. Dùng kiểu cha khi chỉ cần giao diện chung; đừng thu hẹp vì dữ liệu mẫu tình cờ cùng một lớp.
-4. Với số, xác định rõ có boxing, unboxing, mở rộng hoặc chuyển đổi tường minh nào xảy ra.
-5. Nếu nguồn có thể chứa `null`, chọn biến wrapper/tham chiếu và xử lý theo hợp đồng trước khi unboxing.
-6. Dùng `var` khi kiểu từ nguồn đủ rõ với người đọc; nhớ rằng wildcard có thể khiến kiểu suy luận rộng hơn những đối tượng đang quan sát.
+```java
+import java.util.Arrays;
+import java.util.List;
 
-## 11. Tự kiểm tra
+List<Integer> values = Arrays.asList(1, 2, 3);
 
-**Câu 1.** Với `List<Integer> values`, `for (long value : values)` có hợp lệ không?
+int total = 0;
+for (int value : values) { // Mỗi phần tử Integer được unbox thành int.
+    total += value;
+}
+System.out.println(total); // 6
+```
 
-Có. `Integer` được unboxing thành `int`, rồi mở rộng thành `long`.
+Kiểu `List<Integer>` chỉ cam kết phần tử là **`Integer` hoặc `null`** (nếu collection cho phép), không bảo đảm mọi phần tử đều khác null. Khi duyệt với biến nguyên thủy, `null` sẽ gây lỗi tại bước unboxing:
 
-**Câu 2.** Với `int[] values`, vì sao `for (Long value : values)` không tương đương trường hợp trên?
+```java
+List<Integer> values = Arrays.asList(1, null, 3);
 
-Nó đòi chuỗi `int → long → Long`, không phải chuỗi unboxing rồi mở rộng. Java không tự ghép chuỗi chuyển đổi đó để khởi tạo biến vòng lặp.
+// Có thể ném NullPointerException ở phần tử thứ hai:
+// for (int value : values) {
+//     System.out.println(value);
+// }
 
-**Câu 3.** `var` khi duyệt `List<?>` có tự chọn `String` nếu mọi phần tử hiện tại đều là chuỗi không?
+// Duyệt bằng wrapper rồi chủ động xử lý null:
+for (Integer value : values) {
+    if (value != null) {
+        System.out.println(value.intValue());
+    }
+}
+```
 
-Không. Trong trường hợp này biến có kiểu `Object`, theo thông tin tĩnh nguồn cung cấp.
+Với biến vòng lặp tham chiếu `Integer`, bản thân phép gán `null` là hợp lệ; khi gọi `intValue()` mới cần kiểm tra. Với biến `int`, Java phải unbox ngay trước khi đi vào thân vòng lặp, nên **một lệnh `if (value == null)` trong thân lặp không thể cứu được trường hợp ấy**: biến `int` không thể là `null` và lỗi đã xảy ra.
 
-**Câu 4.** Gán `value = 99` trong vòng lặp qua `int[]` có đổi phần tử mảng không?
+**Chọn kiểu theo dữ liệu:**
 
-Không. Nó chỉ gán biến cục bộ. Muốn ghi lại ô mảng, cần thao tác với vị trí nguồn phù hợp.
+- Nếu nguồn là `int[]` và bạn chỉ cần tính toán số học, dùng `int` hoặc kiểu nguyên thủy phù hợp để tránh boxing không cần thiết.
+- Nếu nguồn là `List<Integer>` và chắc chắn không chứa `null` theo hợp đồng API, biến `int` có thể thuận tiện; vẫn có unboxing.
+- Nếu dữ liệu có thể chứa `null`, dùng `Integer` và xử lý nó một cách tường minh.
+- Khi biến `Integer` được dùng dưới kiểu `Number`, không có unboxing tự động chỉ vì biến vòng lặp khai báo `Number`; unboxing chỉ xảy ra khi ngữ cảnh thật sự cần giá trị primitive.
 
-**Câu 5.** Một `Integer` bằng `null` gây lỗi ở đâu khi biến vòng lặp là `int`?
+Ngoài ra, `List<int>` không hợp lệ vì generic type arguments phải là kiểu tham chiếu. Mảng nguyên thủy như `int[]` vẫn hỗ trợ for-each trực tiếp và thường phù hợp với bài toán thao tác nhiều giá trị primitive.
 
-Ở bước unboxing khi khởi tạo biến của lượt đó, trước khi thân vòng lặp xử lý phần tử tương ứng.
+## 7. Wildcard thay đổi kiểu phần tử được bảo đảm
+
+Điều này thường gặp khi thiết kế phương thức nhận collection từ nhiều lớp con.
+
+### `? extends Number` — đọc dưới kiểu `Number`
+
+```java
+import java.util.Arrays;
+import java.util.List;
+
+public static double sum(Iterable<? extends Number> source) {
+    double total = 0.0;
+
+    for (Number number : source) {
+        if (number == null) {
+            throw new IllegalArgumentException("Không chấp nhận null");
+        }
+        total += number.doubleValue();
+    }
+    return total;
+}
+
+// Ví dụ lời gọi trong một phương thức:
+List<Integer> ints = Arrays.asList(1, 2, 3);
+List<Double> doubles = Arrays.asList(0.5, 1.5);
+
+System.out.println(sum(ints));    // 6.0
+System.out.println(sum(doubles)); // 2.0
+```
+
+Chữ ký `Iterable<? extends Number>` chấp nhận nguồn có phần tử `Number` hoặc subtype của nó. Trong thân vòng lặp, mỗi phần tử có thể đọc dưới kiểu `Number`. Không được viết `for (Integer n : source)` vì kiểu ẩn có thể là `Double`.
+
+Ví dụ dùng `double` để minh họa số học; với tiền tệ hoặc các yêu cầu độ chính xác thập phân cụ thể, hãy chọn mô hình số thích hợp (chẳng hạn `BigDecimal`).
+
+### `? super Integer` — đọc an toàn dưới kiểu `Object`
+
+```java
+List<? super Integer> target = new java.util.ArrayList<Number>();
+target.add(Integer.valueOf(7)); // Hợp lệ: đích nhận Integer.
+
+for (Object value : target) {
+    System.out.println(value);
+}
+
+// Không biên dịch: phần tử có thể được lưu dưới kiểu Number hoặc Object.
+// for (Integer value : target) { }
+```
+
+Vì wildcard `? super Integer` có thể đại diện cho `Integer`, `Number` hoặc `Object`, Java chỉ bảo đảm rằng phần tử đọc ra gán được cho `Object`. Việc list hiện thời chỉ chứa một `Integer` không thay đổi quy tắc ấy.
+
+### `List<?>` — chỉ chắc chắn đọc được `Object`
+
+```java
+List<?> items = Arrays.asList("A", "B");
+
+for (Object item : items) {
+    System.out.println(item);
+}
+
+// Không biên dịch vì kiểu tĩnh của phần tử là một kiểu ẩn:
+// for (String item : items) { }
+```
+
+| Kiểu nguồn | Biến vòng lặp nên dùng | Lý do |
+| --- | --- | --- |
+| `List<Integer>` | `Integer`, `Number`, `Object`, `int` hoặc `long` | Biết phần tử là `Integer`. |
+| `List<? extends Number>` | `Number` hoặc `Object` | Chỉ biết giới hạn trên. |
+| `List<? super Integer>` | `Object` | Chỉ biết phần tử có một kiểu cha chưa xác định của `Integer`. |
+| `List<?>` | `Object` | Không biết giới hạn trên cụ thể ngoài `Object`. |
+
+**Không nhầm hai bước:** Wildcard quyết định **kiểu phần tử tĩnh mà `Iterable` cung cấp**; còn kiểu biến vòng lặp quyết định **chuyển đổi nào được phép** từ kiểu phần tử đó. Đây là lý do cần nhìn cả `source` lẫn `ElementType` trước khi kết luận.
+
+## 8. Type erasure và việc lấy phần tử từ `Iterator`
+
+Với `Iterable<E>`, enhanced for về mặt ý nghĩa sử dụng `iterator()`, `hasNext()` và `next()`. Ví dụ:
+
+```java
+List<String> names = Arrays.asList("An", "Bình");
+
+for (String name : names) {
+    System.out.println(name);
+}
+```
+
+Để hình dung luồng duyệt, có thể viết tương đương:
+
+```java
+java.util.Iterator<String> it = names.iterator();
+while (it.hasNext()) {
+    String name = it.next();
+    System.out.println(name);
+}
+```
+
+Generic type `String` giúp trình biên dịch bảo vệ phép gán. Dưới cơ chế **type erasure** của Java 5, bytecode có thể cần các thao tác chuyển kiểu được trình biên dịch chèn vào lúc lấy đối tượng từ iterator. Nếu một collection bị làm hỏng hợp đồng kiểu qua mã không an toàn hoặc các thao tác unchecked, lúc duyệt có thể phát sinh `ClassCastException`.
+
+Không nên kết luận rằng “for-each tự động ép mọi `Object` thành `String`”. Ví dụ, một `List<Object>` **không thể** được duyệt bằng `for (String x : list)` chỉ vì các phần tử đang tình cờ là chuỗi:
+
+```java
+List<Object> mixed = Arrays.<Object>asList("A", "B");
+
+// Lỗi biên dịch: Object không tự chuyển thành String.
+// for (String s : mixed) { }
+
+for (Object element : mixed) {
+    System.out.println(element);
+}
+```
+
+Nếu thật sự cần xử lý riêng `String` trong tập đối tượng hỗn hợp, hãy kiểm tra kiểu cụ thể rồi mới ép kiểu:
+
+```java
+for (Object element : mixed) {
+    if (element instanceof String) {
+        String text = (String) element;
+        System.out.println(text.length());
+    }
+}
+```
+
+Đây là cú pháp hoạt động từ Java 5; các dạng **pattern matching cho `instanceof`** được chuẩn hóa ở Java 16 giúp viết gọn hơn trên JDK mới nhưng không làm thay đổi nguyên tắc chuyển đổi kiểu khi duyệt.
+
+## 9. Thay đổi biến vòng lặp có thay đổi phần tử gốc không?
+
+**Không.** Biến enhanced for là biến cục bộ nhận **bản sao của giá trị phần tử** ở lượt đó. Với primitive, đó là bản sao giá trị; với reference type, đó là bản sao **tham chiếu** trỏ tới đối tượng.
+
+### 9.1. Đổi giá trị biến không cập nhật mảng
+
+```java
+int[] data = {1, 2, 3};
+
+for (int value : data) {
+    value *= 10; // Chỉ đổi biến cục bộ value.
+}
+
+System.out.println(java.util.Arrays.toString(data)); // [1, 2, 3]
+```
+
+Muốn cập nhật từng ô của mảng, dùng index:
+
+```java
+for (int i = 0; i < data.length; i++) {
+    data[i] *= 10;
+}
+System.out.println(java.util.Arrays.toString(data)); // [10, 20, 30]
+```
+
+### 9.2. Gán lại biến tham chiếu không thay danh sách
+
+```java
+List<String> names = new java.util.ArrayList<String>();
+names.add("an");
+names.add("binh");
+
+for (String name : names) {
+    name = name.toUpperCase(); // Gán lại biến cục bộ, list không đổi.
+}
+System.out.println(names); // [an, binh]
+```
+
+Nếu cần thay toàn bộ giá trị của phần tử trong `List`, hãy dùng API cập nhật theo vị trí phù hợp hoặc cách biến đổi tạo list mới. `List.replaceAll` được bổ sung ở **Java 8**, nên không phải cú pháp hay API của Java 5.
+
+### 9.3. Nhưng vẫn có thể sửa **trạng thái của đối tượng** được tham chiếu
+
+```java
+List<StringBuilder> builders =
+        new java.util.ArrayList<StringBuilder>();
+builders.add(new StringBuilder("A"));
+builders.add(new StringBuilder("B"));
+
+for (StringBuilder builder : builders) {
+    builder.append("!"); // Sửa chính đối tượng mà phần tử tham chiếu tới.
+}
+
+System.out.println(builders); // [A!, B!]
+```
+
+Điều này khác với `builder = new StringBuilder("X")`, vốn chỉ thay đổi biến cục bộ. Vì thế, từ **“for-each là chỉ đọc”** cần được hiểu chính xác: biến vòng lặp không cung cấp trực tiếp vị trí để gán lại phần tử, nhưng nó có thể tham chiếu đến đối tượng có trạng thái sửa được.
+
+## 10. Các lỗi biên dịch và lỗi runtime thường gặp
+
+| Tình huống | Lỗi hoặc kết quả | Cách xử lý |
+| --- | --- | --- |
+| `for (short x : intArray)` | Lỗi biên dịch: primitive narrowing | Dùng `int`/`long` hoặc chuyển đổi tường minh khi có kiểm tra phạm vi. |
+| `for (Integer x : List<Number>)` | Lỗi biên dịch: narrowing reference | Duyệt bằng `Number`; kiểm tra runtime nếu thật sự cần subtype cụ thể. |
+| `for (int x : List<Number>)` | Lỗi biên dịch: `Number` không phải wrapper có thể unbox trực tiếp | Dùng `Number` rồi gọi phương thức chuyển đổi phù hợp. |
+| `for (Long x : intArray)` | Lỗi biên dịch: chuỗi int → long → Long không được tự gộp | Dùng `long` hoặc boxing tường minh sau chuyển đổi. |
+| `for (int x : listOfNullableInteger)` | `NullPointerException` khi gặp `null` | Dùng biến `Integer` và kiểm tra null trước khi unbox. |
+| `for (String x : List<?>)` | Lỗi biên dịch: phần tử chỉ chắc chắn là `Object` | Dùng `Object`, nếu cần thì kiểm tra kiểu cụ thể. |
+| Duyệt một nguồn mảng/`Iterable` có giá trị `null` | `NullPointerException` trước khi duyệt phần tử | Kiểm tra nguồn trước vòng lặp. |
+| Sửa cấu trúc `ArrayList` qua `list.add/remove` ngay khi duyệt | Có thể ném `ConcurrentModificationException` | Dùng `Iterator.remove`, thuật toán hai lượt hoặc API phù hợp. |
+
+### Chú ý khi collection thay đổi trong lúc duyệt
+
+Ví dụ sai về cách sửa cấu trúc `ArrayList`:
+
+```java
+List<String> names = new java.util.ArrayList<String>();
+names.add("A");
+names.add("B");
+
+// Không nên sửa trực tiếp cấu trúc list đang được duyệt như sau:
+// for (String name : names) {
+//     names.remove(name);
+// }
+```
+
+`ArrayList` sử dụng iterator có cơ chế **fail-fast** khi phát hiện sửa đổi cấu trúc không thông qua iterator; việc phát hiện là **best effort**, không phải bảo đảm tuyệt đối trong mọi thời điểm. Khi cần xóa phần tử trong lúc duyệt, có thể dùng iterator tường minh:
+
+```java
+java.util.Iterator<String> iterator = names.iterator();
+while (iterator.hasNext()) {
+    String name = iterator.next();
+    if ("A".equals(name)) {
+        iterator.remove();
+    }
+}
+```
+
+Trên Java 8+, `Collection.removeIf` là lựa chọn ngắn gọn khi bài toán đúng là xóa theo điều kiện. Phần này là giới hạn của **cơ chế duyệt và cập nhật collection**, không phải bản thân việc đặt kiểu `String` hay `Object` cho biến vòng lặp.
+
+## 11. Đọc gần đúng cách enhanced for được thực thi
+
+Enhanced for không tạo một “kiểu danh sách mới”. Với **mảng**, trình biên dịch tổ chức duyệt theo **chỉ số**; với **`Iterable`**, nó duyệt qua **`Iterator`**. Hai ví dụ diễn giải:
+
+### Mảng
+
+```java
+int[] values = {3, 4};
+
+for (long n : values) {
+    System.out.println(n);
+}
+
+// Minh họa tương đương về ý nghĩa:
+for (int i = 0; i < values.length; i++) {
+    long n = values[i]; // int -> long.
+    System.out.println(n);
+}
+```
+
+### `Iterable`
+
+```java
+List<Integer> values = Arrays.asList(3, 4);
+
+for (long n : values) {
+    System.out.println(n);
+}
+
+// Minh họa tương đương về ý nghĩa:
+for (java.util.Iterator<Integer> it = values.iterator();
+        it.hasNext();) {
+    long n = it.next(); // Integer -> int -> long.
+    System.out.println(n);
+}
+```
+
+Đây là **minh họa ý nghĩa**, không phải lời khẳng định compiler giữ nguyên tên biến trung gian hoặc thứ tự mọi chi tiết nội bộ như bản mã viết tay. Quy tắc quan trọng là có một phép lấy phần tử và một bước chuyển đổi để gán vào biến vòng lặp ở mỗi lượt.
+
+**Về hiệu năng:** Duyệt `int[]` với biến `int` tránh việc boxing từng phần tử. Duyệt `List<Integer>` bằng biến `int` cần unboxing; nếu dữ liệu lớn và code chạy thường xuyên, hãy cân nhắc cấu trúc dữ liệu và đo hiệu năng thực tế. Không mặc định enhanced for luôn nhanh hơn hoặc luôn chậm hơn vòng `for` có chỉ số: hiệu năng phụ thuộc collection, iterator, JIT và việc truy cập dữ liệu.
+
+## 12. Bài tập thực hành và lời giải
+
+### Bài 1 — Chọn kiểu biến đúng
+
+Cho:
+
+```java
+int[] counts = {2, 4, 6};
+```
+
+Xác định lệnh nào hợp lệ:
+
+| Lệnh | Kết quả |
+| --- | --- |
+| `for (int x : counts) { }` | Đúng: identity. |
+| `for (long x : counts) { }` | Đúng: widening primitive. |
+| `for (Integer x : counts) { }` | Đúng: boxing. |
+| `for (Number x : counts) { }` | Đúng: boxing rồi widening reference. |
+| `for (short x : counts) { }` | Sai: cần narrowing primitive. |
+| `for (Long x : counts) { }` | Sai: không tự động widening primitive rồi boxing. |
+
+### Bài 2 — Dự đoán lỗi do `null`
+
+```java
+List<Integer> values = Arrays.asList(5, null, 7);
+
+for (int value : values) {
+    System.out.println(value);
+}
+```
+
+**Đáp án:** In `5` rồi ném `NullPointerException` khi lấy phần tử thứ hai vì unboxing `null` thành `int`. Nếu muốn bỏ qua giá trị thiếu:
+
+```java
+for (Integer value : values) {
+    if (value != null) {
+        System.out.println(value);
+    }
+}
+```
+
+### Bài 3 — Chọn biến khi có wildcard
+
+Cho:
+
+```java
+List<? extends Number> source = Arrays.asList(1, 2, 3);
+List<? super Integer> destination =
+        new java.util.ArrayList<Number>();
+```
+
+**Đáp án:** Duyệt `source` bằng `Number` và `destination` bằng `Object`.
+
+```java
+for (Number number : source) {
+    destination.add(Integer.valueOf(number.intValue()));
+}
+
+for (Object item : destination) {
+    System.out.println(item);
+}
+```
+
+Việc chuyển qua `intValue()` trong ví dụ là **quyết định xử lý dữ liệu tường minh**, có thể làm mất phần thập phân nếu `source` chứa `Double`. Nếu muốn sao chép đúng phần tử mà không đổi giá trị, hãy thiết kế generic method với `List<? extends T>` cho nguồn và `List<? super T>` cho đích; đích trong ví dụ này chỉ nhận `Integer` nên không được thêm một `Number` bất kỳ.
+
+### Bài 4 — Viết phương thức duyệt nhiều loại số
+
+Yêu cầu: duyệt `Iterable` chứa các subtype của `Number`, trả về tổng số phần tử, không cần cast.
+
+```java
+public static int countNumbers(Iterable<? extends Number> numbers) {
+    int count = 0;
+    for (Number number : numbers) {
+        count++;
+    }
+    return count;
+}
+```
+
+Chữ ký cho phép truyền `List<Integer>`, `List<Double>` hoặc `List<Number>`. Vì chỉ cần đếm và không dùng thao tác của `Number`, một chữ ký đơn giản hơn thực tế là `Iterable<?>` với biến `Object`; điều đó phản ánh nguyên tắc **không ràng buộc kiểu chặt hơn nhu cầu**.
+
+### Bài 5 — Biến vòng lặp và giá trị gốc
+
+```java
+String[] words = {"a", "b"};
+for (String word : words) {
+    word = word + "!";
+}
+System.out.println(java.util.Arrays.toString(words));
+```
+
+**Đáp án:** `[a, b]`. Việc gán lại `word` chỉ thay biến cục bộ. Để đổi phần tử trong mảng, dùng chỉ số và gán `words[i] = ...`.
+
+### Câu hỏi tự kiểm tra
+
+1. **Có thể duyệt `List<Integer>` bằng biến `long` không?** Có: `Integer` được unbox thành `int` rồi widening thành `long`.
+2. **Có thể duyệt `int[]` bằng biến `Long` không?** Không bằng chuyển đổi ngầm định; `int` không tự widening rồi boxing thành `Long`.
+3. **`for (Number n : List<Integer>)` có làm danh sách thành `List<Number>` không?** Không; chỉ mỗi phần tử đọc được dùng dưới kiểu `Number`.
+4. **`for (Integer n : List<? extends Number>)` có hợp lệ không?** Không, vì kiểu phần tử thực tế có thể là `Double`.
+5. **Khi nào `NullPointerException` xảy ra với `List<Integer>`?** Khi phần tử `null` bị unbox vào biến primitive như `int`.
+6. **Thay `n` bên trong `for (int n : array)` có thay phần tử trong mảng không?** Không.
+7. **`Map<K,V>` có duyệt trực tiếp bằng enhanced for không?** Không; thường dùng `entrySet()`, `keySet()` hoặc `values()`.
+8. **Enhanced for và `Iterable.forEach` có cùng mốc Java không?** Không; cú pháp enhanced for thuộc Java 5, phương thức `Iterable.forEach` và lambda thuộc Java 8.
+
+## 13. Áp dụng trong Java hiện đại
+
+Khi review một vòng lặp `for (Type element : source)`, hãy kiểm tra ba điểm theo thứ tự:
+
+1. **Nguồn cung cấp kiểu gì?** Mảng nguyên thủy, mảng tham chiếu, `Iterable<E>` hay `Iterable<? extends T>`? Biểu thức nguồn có thể là `null` không?
+2. **Biến vòng lặp đòi kiểu gì?** Có phép gán hợp lệ giữa kiểu phần tử và kiểu biến đó không? Có boxing/unboxing hoặc khả năng mất thông tin do ép kiểu tường minh không?
+3. **Thân vòng lặp làm gì?** Chỉ đọc, sửa đối tượng được tham chiếu, hay muốn sửa vị trí phần tử? Có thể gặp `null` hoặc sửa cấu trúc collection trong lúc duyệt không?
+
+Những nguyên tắc này không thay đổi vì dự án chuyển sang JDK mới. Trên Java 10+, có thể khai báo `for (var element : source)` để suy luận kiểu biến cục bộ; trên Java 8+ có `Iterable.forEach`, lambda và Stream. Đây là những lựa chọn cú pháp/API được thêm **sau Java 5**. Khai báo kiểu tường minh trong enhanced for vẫn rất hữu ích khi muốn trình bày chính xác quan hệ chuyển đổi hoặc xử lý dữ liệu nullable.
+
+**Ghi nhớ:** Biến enhanced for nhận một phần tử theo kiểu được compiler kiểm tra; phép chuyển đổi có thể là widening, boxing, unboxing hoặc tổ hợp được Java cho phép. Suy luận từ **kiểu tĩnh của nguồn** rồi mới chọn **kiểu của biến vòng lặp** sẽ giúp tránh lỗi biên dịch, `NullPointerException` và hiểu nhầm về khả năng thay đổi dữ liệu.
+
+## Tài liệu tham khảo
+
+1. [Java Language Specification — Mục 14.14.2: The enhanced for Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.14.2): quy tắc kiểu nguồn, biến vòng lặp và cách dịch enhanced for đối với mảng/Iterable.
+2. [Java Language Specification — Mục 5.2: Assignment Contexts](https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.2): các chuyển đổi được phép khi gán một giá trị.
+3. [Java Language Specification — Mục 5.1.7: Boxing Conversion](https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.1.7) và [Mục 5.1.8: Unboxing Conversion](https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html#jls-5.1.8): boxing, unboxing và hệ quả khi giá trị `null`.
+4. [Oracle Java Tutorials — The for Statement](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/for.html): cú pháp vòng lặp enhanced for và điểm khác với vòng lặp cổ điển.
+5. [Javadoc — Iterable](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Iterable.html) và [Iterator](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Iterator.html): hợp đồng các API duyệt phần tử.
+6. [Oracle Java Tutorials — Wildcards and Subtyping](https://docs.oracle.com/javase/tutorial/java/generics/subtyping.html): ý nghĩa kiểu phần tử khi nguồn dùng wildcard.

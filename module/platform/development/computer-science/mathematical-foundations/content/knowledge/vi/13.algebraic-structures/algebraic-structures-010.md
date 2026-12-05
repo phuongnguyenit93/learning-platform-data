@@ -1,644 +1,544 @@
 # Cấu trúc tích và cách kết hợp các mô hình đại số
 
-Một trạng thái thường có nhiều thành phần: tổng và số lượng, vị trí và hướng, hoặc nhiều bộ đếm cùng mô tả một tập dữ liệu. Nếu mỗi thành phần đã có một mô hình đại số, ta có thể hỏi liệu có cách kết hợp chúng thành một mô hình chung mà các luật vẫn đúng hay không.
+Trong nhiều bài toán, một đối tượng có nhiều thành phần và mỗi thành phần tuân theo một quy tắc đại số riêng. Ví dụ, một trạng thái chương trình có thể gồm bộ đếm, tập quyền và trạng thái kết nối; một điểm trong không gian có nhiều tọa độ; một bản ghi dữ liệu kết hợp nhiều trường. **Cấu trúc tích** cung cấp cách ghép các cấu trúc thành một cấu trúc mới trên các bộ giá trị.
 
-Cấu trúc tích trả lời câu hỏi ấy bằng cách đặt các phần tử vào một bộ và thực hiện phép toán theo từng tọa độ. Tuy nhiên, cách xây dựng này chỉ mô tả đúng những phép kết hợp thật sự độc lập theo tọa độ. Khi có ràng buộc hoặc tương tác giữa các thành phần, cần kiểm tra thêm thay vì mặc nhiên dùng tích trực tiếp.
+Ý tưởng cốt lõi là lấy tích Descartes của các tập nền và định nghĩa phép toán theo từng tọa độ. Nhờ vậy, các tính chất như kết hợp, phần tử đơn vị, phần tử nghịch đảo và các luật của dàn có thể được kế thừa từ từng thành phần. Bài học trình bày cách xây dựng tích của các cấu trúc đại số, những tính chất được bảo toàn, các giới hạn cần chú ý và ứng dụng khi kết hợp các mô hình trong khoa học máy tính.
 
-## 1. Từ tích Descartes đến cấu trúc tích
+## 1. Từ tích Descartes đến cấu trúc đại số
 
-Với hai tập $A,B$, tích Descartes là
+Cho hai tập hợp \(A\) và \(B\). Tích Descartes của chúng là:
 
-$$
-A\times B=\{(a,b)\mid a\in A,\ b\in B\}.
-$$
+\[
+A\times B=\{(a,b)\mid a\in A,\ b\in B\}
+\]
 
-Hai cặp bằng nhau khi và chỉ khi từng tọa độ bằng nhau:
+Mỗi phần tử của tích là một cặp có thứ tự. Với nhiều tập:
 
-$$
-(a,b)=(a',b')\quad\Longleftrightarrow\quad a=a'\text{ và }b=b'.
-$$
+\[
+A_1\times A_2\times\cdots\times A_n
+\]
 
-Tích khác hợp: phần tử của $A\times B$ là một cặp, không phải một phần tử tùy chọn từ $A$ hoặc $B$.
+mỗi phần tử là một bộ \((a_1,a_2,\ldots,a_n)\), trong đó \(a_i\in A_i\).
 
-Nếu $A,B$ hữu hạn thì
+Nếu mỗi tập \(A_i\) đi kèm các phép toán, ta có thể định nghĩa phép toán trên tích bằng cách áp dụng phép toán tương ứng cho từng thành phần. Cách xây dựng này được gọi là **tích trực tiếp** (direct product) của các cấu trúc.
 
-$$
-|A\times B|=|A|\,|B|.
-$$
+Ví dụ, trên \(\mathbb{Z}\times\mathbb{Z}\), định nghĩa phép cộng:
 
-Để có một cấu trúc đại số trên tích, cần định nghĩa thêm các phép toán. Bản thân việc đặt hai giá trị vào một cặp chưa quyết định cách cộng, nhân hay gộp chúng.
+\[
+(a,b)+(c,d)=(a+c,b+d)
+\]
 
-## 2. Phép toán theo từng tọa độ
+Ta cộng tọa độ thứ nhất với tọa độ thứ nhất, và tọa độ thứ hai với tọa độ thứ hai. Phần tử \((3,5)\) cộng với \((2,7)\) cho:
 
-Giả sử $A$ có phép toán $\star_A$ và $B$ có phép toán $\star_B$. Ta định nghĩa trên $A\times B$:
+\[
+(3,5)+(2,7)=(5,12)
+\]
 
-$$
-\boxed{
-(a,b)\star(a',b')
-=(a\star_A a',\ b\star_B b').
-}
-$$
+Đây là cách cộng vector quen thuộc, nhưng cũng là ví dụ cơ bản về tích của hai cấu trúc đại số.
 
-Tọa độ thứ nhất chỉ kết hợp hai thành phần thuộc $A$; tọa độ thứ hai chỉ kết hợp hai thành phần thuộc $B$.
+## 2. Định nghĩa phép toán theo từng tọa độ
 
-Ví dụ, kết hợp phép cộng số nguyên với phép nối chuỗi:
+Giả sử có hai cấu trúc cùng loại với các tập nền \(A\), \(B\) và phép toán hai ngôi lần lượt là \(\star_A\), \(\star_B\). Ta định nghĩa phép toán trên \(A\times B\):
 
-$$
-(n,s)\star(m,t)=(n+m,st).
-$$
+\[
+(a_1,b_1)\star(a_2,b_2)
+=(a_1\star_A a_2,\ b_1\star_B b_2)
+\]
 
-Khi đó
+Đối với \(n\) cấu trúc:
 
-$$
-(3,\texttt{"ab"})\star(5,\texttt{"c"})
-=(8,\texttt{"abc"}).
-$$
+\[
+(a_1,\ldots,a_n)\star(b_1,\ldots,b_n)
+=(a_1\star_1 b_1,\ldots,a_n\star_n b_n)
+\]
 
-Hai phép toán thành phần không cần có cùng tên hay cùng ý nghĩa. Chúng cần phù hợp với kiểu cấu trúc đang xây dựng. Ở đây cả hai đều là phép toán của monoid.
+Điều kiện quan trọng là các phép toán phải có kiểu phù hợp: kết quả ở tọa độ \(i\) phải thuộc tập \(A_i\). Khi từng phép toán đóng trên tập tương ứng, phép toán tích cũng đóng trên tích Descartes.
 
-Nếu cấu trúc có nhiều phép toán, như cộng và nhân trong một vành, thì từng phép toán phải được định nghĩa theo tọa độ với đúng phép toán tương ứng.
+Nếu cấu trúc có phần tử đơn vị \(e_i\), phần tử đơn vị của tích là bộ:
 
-## 3. Tích các nửa nhóm và monoid
+\[
+e=(e_1,e_2,\ldots,e_n)
+\]
 
-### 3.1. Tính đóng
+Nếu có phép nghịch đảo, ta lấy nghịch đảo theo từng tọa độ:
 
-Nếu $\star_A:A\times A\to A$ và $\star_B:B\times B\to B$, kết quả
+\[
+(a_1,\ldots,a_n)^{-1}
+=(a_1^{-1},\ldots,a_n^{-1})
+\]
 
-$$
-(a\star_A a',b\star_B b')
-$$
+Với phép toán một ngôi hoặc hằng số được đưa vào chữ ký đại số, ta cũng định nghĩa chúng theo từng thành phần.
 
-vẫn thuộc $A\times B$. Vì vậy phép toán tích là một phép toán đóng.
+## 3. Tích của các nửa nhóm và vị nhóm
 
-### 3.2. Tính kết hợp
+### Tích của nửa nhóm
 
-Giả sử cả hai phép toán thành phần kết hợp. Với ba phần tử $(a,b),(a',b'),(a'',b'')$, ta có
+Một **nửa nhóm** (semigroup) là tập hợp khác rỗng cùng phép toán hai ngôi đóng và có tính kết hợp:
 
-$$
-\begin{aligned}
-\big((a,b)\star(a',b')\big)\star(a'',b'')
-&=((a\star_A a')\star_A a'',\ (b\star_B b')\star_B b'')\\
-&=(a\star_A(a'\star_A a''),\ b\star_B(b'\star_B b''))\\
-&=(a,b)\star\big((a',b')\star(a'',b'')\big).
-\end{aligned}
-$$
+\[
+(a\star b)\star c=a\star(b\star c)
+\]
+
+Nếu \(A\) và \(B\) là hai nửa nhóm, phép toán tích trên \(A\times B\) cũng có tính kết hợp. Thật vậy:
+
+\[
+((a,b)\star(c,d))\star(e,f)
+\]
+
+\[
+=(a\star_A c,\ b\star_B d)\star(e,f)
+\]
+
+\[
+=( (a\star_A c)\star_A e,\ (b\star_B d)\star_B f)
+\]
+
+Do từng phép toán thành phần có tính kết hợp, biểu thức này bằng:
+
+\[
+(a\star_A(c\star_A e),\ b\star_B(d\star_B f))
+\]
+
+và chính là:
+
+\[
+(a,b)\star((c,d)\star(e,f))
+\]
 
 Vậy tích của hai nửa nhóm là một nửa nhóm.
 
-Đây là một mẫu chứng minh thường dùng: hai bộ bằng nhau nếu mọi tọa độ tương ứng bằng nhau, nên một luật đại số trên tích được chứng minh bằng luật trên từng thành phần.
+### Tích của vị nhóm
 
-### 3.3. Phần tử đơn vị
+Một **vị nhóm** (monoid) là nửa nhóm có phần tử đơn vị \(e\), thỏa:
 
-Nếu $e_A,e_B$ là các đơn vị hai phía, thì
+\[
+e\star a=a\star e=a
+\]
 
-$$
-e=(e_A,e_B)
-$$
+Nếu \(A,B\) là hai vị nhóm với phần tử đơn vị \(e_A,e_B\), thì \(A\times B\) là vị nhóm có phần tử đơn vị:
 
-là đơn vị của phép toán tích:
+\[
+(e_A,e_B)
+\]
 
-$$
-(e_A,e_B)\star(a,b)=(a,b)=(a,b)\star(e_A,e_B).
-$$
+Ví dụ, xét:
 
-Do đó tích của hai monoid là một monoid.
+- \((\mathbb{N}_0,+,0)\): số tự nhiên không âm với phép cộng và đơn vị 0.
+- \((\mathbb{N}_0,\times,1)\): số tự nhiên không âm với phép nhân và đơn vị 1.
 
-Với ví dụ cộng và nối chuỗi, đơn vị là
+Trên \(\mathbb{N}_0\times\mathbb{N}_0\), định nghĩa phép toán:
 
-$$
-(0,\varepsilon),
-$$
+\[
+(a,b)\diamond(c,d)=(a+c,b\cdot d)
+\]
 
-trong đó $\varepsilon$ là chuỗi rỗng.
+Phép toán thứ nhất dùng cộng, phép toán thứ hai dùng nhân. Đây là tích của hai vị nhóm, có phần tử đơn vị \((0,1)\).
 
-### 3.4. Giao hoán không tự xuất hiện
+Ta kiểm tra:
 
-Nếu cả hai phép toán thành phần giao hoán, phép toán tích cũng giao hoán. Nhưng nếu một thành phần không giao hoán, toàn bộ tích nói chung cũng không giao hoán.
+\[
+(a,b)\diamond(0,1)=(a+0,b\cdot1)=(a,b)
+\]
+
+và chiều còn lại cũng cho kết quả như vậy.
+
+## 4. Tích của các nhóm
+
+Một **nhóm** (group) là vị nhóm mà mọi phần tử đều có phần tử nghịch đảo. Nếu \(G\) và \(H\) là hai nhóm, tích trực tiếp:
+
+\[
+G\times H
+\]
+
+với phép toán theo từng tọa độ cũng là một nhóm.
+
+Nếu ký hiệu phép toán bằng \(\cdot\), ta có:
+
+- Phép toán đóng vì \(g_1g_2\in G\) và \(h_1h_2\in H\).
+- Phép toán kết hợp vì nó kết hợp ở từng tọa độ.
+- Phần tử đơn vị là \((e_G,e_H)\).
+- Nghịch đảo của \((g,h)\) là \((g^{-1},h^{-1})\).
+
+Nếu cả \(G\) và \(H\) giao hoán thì tích cũng giao hoán. Nếu ít nhất một thành phần không giao hoán, tích nói chung không giao hoán.
+
+### Ví dụ: tích hai nhóm cộng modulo
+
+Ký hiệu \(\mathbb{Z}_n\) là tập các lớp dư modulo \(n\) với phép cộng modulo \(n\). Xét:
+
+\[
+\mathbb{Z}_2\times\mathbb{Z}_3
+\]
+
+Phần tử là các cặp:
+
+\[
+(0,0),(0,1),(0,2),(1,0),(1,1),(1,2)
+\]
+
+Phép cộng được thực hiện riêng theo từng modulo:
+
+\[
+(a,b)+(c,d)=((a+c)\bmod2,\ (b+d)\bmod3)
+\]
 
 Ví dụ:
 
-$$
-(1,\texttt{"a"})\star(2,\texttt{"b"})=(3,\texttt{"ab"}),
-$$
+\[
+(1,2)+(1,2)=(0,1)
+\]
 
-$$
-(2,\texttt{"b"})\star(1,\texttt{"a"})=(3,\texttt{"ba"}).
-$$
+vì \(1+1\equiv0\pmod2\) và \(2+2\equiv1\pmod3\).
 
-Tọa độ số bằng nhau không làm hai cặp bằng nhau khi tọa độ chuỗi khác nhau.
+Phần tử đơn vị là \((0,0)\). Nghịch đảo cộng của \((1,2)\) là \((1,1)\), vì:
 
-## 4. Tích các nhóm
+\[
+(1,2)+(1,1)=(0,0)
+\]
 
-Nếu $G,H$ là nhóm, ta dùng phép toán theo tọa độ như trên. Đơn vị là $(e_G,e_H)$ và nghịch đảo là
+Nhóm này có 6 phần tử. Phần tử \((1,1)\) sinh ra toàn bộ nhóm khi cộng lặp:
 
-$$
-\boxed{(g,h)^{-1}=(g^{-1},h^{-1}).}
-$$
+\[
+(0,0),(1,1),(0,2),(1,0),(0,1),(1,2)
+\]
 
-Thật vậy,
+Do đó nhóm tích này là nhóm cyclic, đẳng cấu với \(\mathbb{Z}_6\).
 
-$$
-(g,h)(g^{-1},h^{-1})=(e_G,e_H),
-$$
+### Tích không phải lúc nào cũng là nhóm cyclic
 
-và đẳng thức tương tự đúng ở phía còn lại.
+Xét \(\mathbb{Z}_2\times\mathbb{Z}_2\). Mọi phần tử khác đơn vị đều có bậc 2:
 
-Vì vậy $G\times H$ là một nhóm, gọi là **tích trực tiếp** của hai nhóm. Nếu cả hai nhóm giao hoán thì tích cũng giao hoán.
+\[
+(1,0)+(1,0)=(0,0)
+\]
 
-### 4.1. Ví dụ: hai đồng hồ độc lập
+\[
+(0,1)+(0,1)=(0,0)
+\]
 
-Xét các nhóm cộng $\mathbb Z/2\mathbb Z$ và $\mathbb Z/3\mathbb Z$. Một trạng thái là cặp
+\[
+(1,1)+(1,1)=(0,0)
+\]
 
-$$
-(a,b),\qquad a\in\{0,1\},\ b\in\{0,1,2\}.
-$$
+Không có phần tử bậc 4, nên không thể có một phần tử sinh ra cả bốn phần tử bằng cách cộng lặp. Vì vậy \(\mathbb{Z}_2\times\mathbb{Z}_2\) không cyclic và không đẳng cấu với \(\mathbb{Z}_4\).
 
-Cộng trạng thái theo từng môđun:
+## 5. Tích của vành và các phép toán số học
 
-$$
-(a,b)+(c,d)=((a+c)\bmod2,\ (b+d)\bmod3).
-$$
+Một **vành** có hai phép toán cộng và nhân, thỏa các luật thích hợp: phép cộng tạo thành nhóm abel, phép nhân có tính kết hợp, và phép nhân phân phối đối với phép cộng.
+
+Với hai vành \(R,S\), định nghĩa trên \(R\times S\):
+
+\[
+(r_1,s_1)+(r_2,s_2)
+=(r_1+r_2,\ s_1+s_2)
+\]
+
+\[
+(r_1,s_1)\cdot(r_2,s_2)
+=(r_1r_2,\ s_1s_2)
+\]
+
+Các luật vành được thỏa mãn theo từng tọa độ. Nếu mỗi vành có đơn vị nhân, đơn vị nhân của tích là \((1_R,1_S)\); phần tử không là \((0_R,0_S)\).
+
+### Tích của hai vành số nguyên
+
+Trên \(\mathbb{Z}\times\mathbb{Z}\), cộng và nhân theo từng tọa độ:
+
+\[
+(a,b)+(c,d)=(a+c,b+d)
+\]
+
+\[
+(a,b)(c,d)=(ac,bd)
+\]
 
 Ví dụ:
 
-$$
-(1,2)+(1,2)=(0,1).
-$$
+\[
+(2,3)(4,5)=(8,15)
+\]
 
-Hai tọa độ có quy tắc quay vòng riêng. Tích mô hình hóa trạng thái đồng thời của cả hai.
+Phần tử không là \((0,0)\), đơn vị nhân là \((1,1)\).
 
-### 4.2. Cùng số phần tử chưa đủ để cùng cấu trúc
+### Tích của hai trường không nhất thiết là trường
 
-Nhóm $\mathbb Z/4\mathbb Z$ và nhóm
+Đây là điểm quan trọng khi kết hợp các cấu trúc. Nếu \(R,S\) là hai trường, vành \(R\times S\) có các phần tử khác 0 nhưng không khả nghịch.
 
-$$
-(\mathbb Z/2\mathbb Z)\times(\mathbb Z/2\mathbb Z)
-$$
+Chẳng hạn:
 
-đều có $4$ phần tử, nhưng không đẳng cấu.
+\[
+(1,0)\ne(0,0),\qquad(0,1)\ne(0,0)
+\]
 
-Trong nhóm tích, mọi phần tử $x$ đều thỏa $x+x=0$. Trong $\mathbb Z/4\mathbb Z$, phần tử $1$ lại có $1+1=2\ne0$.
+nhưng:
 
-Một phép đổi tên bảo toàn phép cộng phải giữ tính chất này, nên không thể có đẳng cấu giữa hai nhóm. Kích thước của tập nền không xác định toàn bộ cấu trúc đại số.
+\[
+(1,0)(0,1)=(0,0)
+\]
 
-## 5. Tích các vành và vì sao tích các trường không còn là trường
+Hai phần tử khác 0 có tích bằng 0, nên \(R\times S\) có ước của 0 và không phải miền nguyên, do đó cũng không phải trường.
 
-Với hai vành $R,S$, định nghĩa hai phép toán:
+Vì thế, không phải mọi tính chất đặc biệt của từng thành phần đều được bảo toàn trong tích. Cần kiểm tra đúng định nghĩa của cấu trúc đích thay vì chỉ suy luận rằng “các thành phần đều có tính chất đó”.
 
-$$
-(r,s)+(r',s')=(r+r',s+s'),
-$$
+## 6. Tích của poset và dàn
 
-$$
-(r,s)(r',s')=(rr',ss').
-$$
+Nếu \((P,\preceq_P)\) và \((Q,\preceq_Q)\) là hai tập được sắp thứ tự bộ phận, ta định nghĩa thứ tự tích trên \(P\times Q\):
 
-Các luật cộng, nhân và phân phối được kiểm tra theo từng tọa độ, nên $R\times S$ là một vành. Nếu hai vành có đơn vị nhân, đơn vị của tích là $(1_R,1_S)$.
+\[
+(p_1,q_1)\preceq(p_2,q_2)
+\]
 
-### 5.1. Một trở ngại cho cấu trúc trường
+khi và chỉ khi:
 
-Giả sử $F,K$ là hai trường. Trong vành tích, hai phần tử
+\[
+p_1\preceq_Pp_2\land q_1\preceq_Qq_2
+\]
 
-$$
-u=(1,0),\qquad v=(0,1)
-$$
+Đây là thứ tự theo từng tọa độ. Nó phản xạ, phản đối xứng và bắc cầu vì các quan hệ thành phần đều có ba tính chất đó.
 
-đều khác phần tử không $(0,0)$, nhưng
+### Tích của dàn
 
-$$
-uv=(0,0).
-$$
+Một **dàn** (lattice) là poset trong đó mọi cặp phần tử \(x,y\) có:
 
-Vậy vành tích có ước của $0$ khác $0$, nên không thể là trường.
+- Cận dưới lớn nhất (meet), ký hiệu \(x\wedge y\).
+- Cận trên nhỏ nhất (join), ký hiệu \(x\vee y\).
 
-Do đó:
+Nếu \(P,Q\) là các dàn, tích \(P\times Q\) cũng là dàn với:
 
-> Tích của hai trường là một vành, nhưng không phải một trường theo phép toán theo tọa độ.
+\[
+(p_1,q_1)\wedge(p_2,q_2)
+=(p_1\wedge_Pp_2,\ q_1\wedge_Qq_2)
+\]
 
-Ví dụ, $\mathbb F_2\times\mathbb F_2$ có $4$ phần tử nhưng không phải trường $\mathbb F_4$.
+\[
+(p_1,q_1)\vee(p_2,q_2)
+=(p_1\vee_Pp_2,\ q_1\vee_Qq_2)
+\]
 
-### 5.2. Phần tử nào khả nghịch trong vành tích?
+Các luật giao hoán, kết hợp, lũy đẳng và hấp thụ được giữ theo từng tọa độ.
 
-Một cặp $(r,s)$ khả nghịch khi và chỉ khi từng tọa độ khả nghịch. Nếu có nghịch đảo $(u,v)$ thì
+Ví dụ, tập lũy thừa \(\mathcal{P}(U)\) với quan hệ bao hàm là một dàn:
 
-$$
-ru=1_R,\qquad sv=1_S.
-$$
+- Meet là giao tập hợp.
+- Join là hợp tập hợp.
 
-Ngược lại, nếu có $r^{-1},s^{-1}$ thì $(r^{-1},s^{-1})$ là nghịch đảo của cặp.
+Tích \(\mathcal{P}(U)\times\mathcal{P}(V)\) có meet và join theo từng thành phần:
 
-Với tích hai trường, điều này nghĩa là **cả hai tọa độ đều phải khác $0$**. Một cặp khác $(0,0)$ vẫn có thể không khả nghịch nếu một tọa độ bằng $0$.
+\[
+(X_1,Y_1)\wedge(X_2,Y_2)
+=(X_1\cap X_2,\ Y_1\cap Y_2)
+\]
 
-Đây là lý do yêu cầu “mọi phần tử khác $0$ có nghịch đảo” không được bảo toàn bởi phép lấy tích.
+\[
+(X_1,Y_1)\vee(X_2,Y_2)
+=(X_1\cup X_2,\ Y_1\cup Y_2)
+\]
 
-## 6. Tích của các không gian vectơ
+## 7. Phép chiếu và cách tách cấu trúc tích
 
-Giả sử $V,W$ là không gian vectơ trên **cùng một trường** $F$. Trên $V\times W$, đặt
+Từ tích \(A\times B\), ta có hai hàm chiếu:
 
-$$
-(v,w)+(v',w')=(v+v',w+w'),
-$$
+\[
+\pi_A:A\times B\to A,\qquad \pi_A(a,b)=a
+\]
 
-và với $\lambda\in F$,
+\[
+\pi_B:A\times B\to B,\qquad \pi_B(a,b)=b
+\]
 
-$$
-\lambda(v,w)=(\lambda v,\lambda w).
-$$
+Phép chiếu lấy ra một thành phần của bộ. Khi các thành phần là cấu trúc đại số và phép toán tích được định nghĩa theo từng tọa độ, các phép chiếu bảo toàn phép toán tương ứng. Vì vậy chúng là các **đồng cấu** (homomorphism) trong những cấu trúc phù hợp.
 
-Các tiên đề không gian vectơ được kiểm tra theo tọa độ. Vectơ không là $(0_V,0_W)$.
+Ví dụ với nhóm cộng:
 
-Nếu $V,W$ hữu hạn chiều thì
+\[
+\pi_A((a,b)+(c,d))
+=\pi_A(a+c,b+d)=a+c
+\]
 
-$$
-\dim(V\times W)=\dim V+\dim W.
-$$
+và:
 
-Nếu $v_1,\ldots,v_r$ là cơ sở của $V$ và $w_1,\ldots,w_s$ là cơ sở của $W$, một cơ sở của tích là
+\[
+\pi_A(a,b)+\pi_A(c,d)=a+c
+\]
 
-$$
-(v_1,0),\ldots,(v_r,0),(0,w_1),\ldots,(0,w_s).
-$$
+Hai kết quả bằng nhau, nên phép chiếu bảo toàn phép cộng. Tương tự cho \(\pi_B\).
 
-Ví dụ, $\mathbb R^2\times\mathbb R^3$ có thể được nhận diện với $\mathbb R^5$ bằng cách nối các tọa độ.
+### Kết hợp hai mô hình qua một đầu vào chung
 
-Điều kiện dùng cùng trường vô hướng có vai trò thiết yếu. Nếu hai mô hình dùng những trường khác nhau, phải xác định rõ một miền vô hướng chung và cách nó tác động trước khi áp dụng định nghĩa này.
+Giả sử \(X\) là một cấu trúc đại số và có hai đồng cấu:
 
-## 7. Tích của các dàn
+\[
+f:X\to A,\qquad g:X\to B
+\]
 
-Giả sử $L_1,L_2$ là các dàn. Trên tích, định nghĩa thứ tự theo tọa độ:
+Ta có thể tạo hàm:
 
-$$
-(x_1,x_2)\preceq(y_1,y_2)
-\quad\Longleftrightarrow\quad
-x_1\preceq_1 y_1\text{ và }x_2\preceq_2 y_2.
-$$
+\[
+h:X\to A\times B,\qquad h(x)=(f(x),g(x))
+\]
 
-Các phép lấy cận dưới lớn nhất và cận trên nhỏ nhất là
+Hàm \(h\) cũng là đồng cấu vì phép toán được thực hiện theo từng tọa độ:
 
-$$
-(x_1,x_2)\wedge(y_1,y_2)
-=(x_1\wedge_1y_1,x_2\wedge_2y_2),
-$$
+\[
+h(x\star y)=(f(x\star y),g(x\star y))
+\]
 
-$$
-(x_1,x_2)\vee(y_1,y_2)
-=(x_1\vee_1y_1,x_2\vee_2y_2).
-$$
+\[
+=(f(x)\star_Af(y),g(x)\star_Bg(y))
+=h(x)\star h(y)
+\]
 
-Nếu các dàn có đáy và đỉnh, tích có đáy $(\bot_1,\bot_2)$ và đỉnh $(\top_1,\top_2)$.
+Cách kết hợp này cho phép một mô hình duy nhất cung cấp đồng thời hai góc nhìn hoặc hai kết quả có cấu trúc.
 
-Ngay cả khi mỗi thành phần là một chuỗi có thứ tự toàn phần, thứ tự tích vẫn có thể chỉ là thứ tự bộ phận. Trong $\{0,1\}\times\{0,1\}$, hai phần tử $(0,1)$ và $(1,0)$ không so sánh được.
+## 8. Phân biệt tích, hợp và thứ tự từ điển
 
-Cấu trúc này thích hợp khi một trạng thái có nhiều chiều thông tin và ta chỉ coi trạng thái này không lớn hơn trạng thái kia khi điều đó đúng trên mọi chiều.
+Các thao tác sau không nên nhầm lẫn:
 
-## 8. Phép chiếu và các ánh xạ bảo toàn cấu trúc
+- **Tích Descartes:** tạo các bộ bằng cách chọn một phần tử từ mỗi tập.
+- **Hợp tập hợp:** gom phần tử thuộc ít nhất một tập, không tạo bộ.
+- **Tích đại số:** dùng tích Descartes làm tập nền và định nghĩa phép toán theo từng tọa độ.
+- **Thứ tự từ điển:** so sánh các bộ theo thành phần khác nhau đầu tiên; đây không phải thứ tự tích theo từng tọa độ.
 
-Hai phép chiếu là
+Ví dụ trên \(\mathbb{N}_0^2\), thứ tự tích cho:
 
-$$
-\pi_A:A\times B\to A,\qquad\pi_A(a,b)=a,
-$$
+\[
+(1,3)\npreceq(2,2)
+\]
 
-$$
-\pi_B:A\times B\to B,\qquad\pi_B(a,b)=b.
-$$
+vì thành phần thứ hai \(3\le2\) sai. Theo thứ tự từ điển, ta vẫn có:
 
-Với monoid tích, phép chiếu bảo toàn phép toán:
+\[
+(1,3)<_{\mathrm{lex}}(2,2)
+\]
 
-$$
-\pi_A\big((a,b)\star(a',b')\big)
-=a\star_Aa'
-=\pi_A(a,b)\star_A\pi_A(a',b').
-$$
+vì thành phần đầu tiên \(1<2\). Hai quan hệ so sánh có mục đích khác nhau và có thể cho kết luận khác nhau.
 
-Nó cũng đưa đơn vị $(e_A,e_B)$ về $e_A$. Vì vậy phép chiếu là một đồng cấu monoid. Lập luận tương tự áp dụng cho các cấu trúc khác với những phép toán tương ứng.
+## 9. Ứng dụng trong khoa học máy tính
 
-Phép chiếu thường làm mất thông tin. Hai cặp $(a,b)$ và $(a,b')$ có cùng ảnh qua $\pi_A$, dù chúng có thể khác nhau. Bảo toàn phép toán không có nghĩa là có thể khôi phục toàn bộ đầu vào.
+### Trạng thái chương trình gồm nhiều thành phần
 
-### 8.1. Ghép hai đồng cấu cùng nguồn
+Một trạng thái hệ thống có thể được mô hình hóa bằng tích:
 
-Giả sử $X,A,B$ là monoid và có các đồng cấu
+\[
+State=Counter\times PermissionSet\times ConnectionState
+\]
 
-$$
-f:X\to A,\qquad g:X\to B.
-$$
+Một trạng thái cụ thể là:
 
-Định nghĩa
+\[
+(counter,\ permissions,\ connection)
+\]
 
-$$
-h:X\to A\times B,\qquad h(x)=(f(x),g(x)).
-$$
+Tách trạng thái thành các thành phần giúp đặc tả từng khía cạnh độc lập. Nếu các phép cập nhật không tương tác, ta có thể định nghĩa phép chuyển theo từng thành phần. Nếu có phụ thuộc giữa các thành phần, trạng thái vẫn là bộ tích nhưng quy tắc chuyển phải mô tả rõ sự phối hợp; không được mặc định mọi cập nhật đều độc lập.
 
-Khi ấy
+### Vector và dữ liệu nhiều trường
 
-$$
-\begin{aligned}
-h(x\star_Xy)
-&=(f(x\star_Xy),g(x\star_Xy))\\
-&=(f(x)\star_Af(y),g(x)\star_Bg(y))\\
-&=h(x)\star h(y).
-\end{aligned}
-$$
+Vector \(n\) chiều là phần tử của tích:
 
-Đơn vị cũng được bảo toàn. Hơn nữa,
+\[
+\mathbb{R}^n=
+\underbrace{\mathbb{R}\times\cdots\times\mathbb{R}}_{n\text{ lần}}
+\]
 
-$$
-\pi_A\circ h=f,\qquad\pi_B\circ h=g.
-$$
+Phép cộng vector và phép nhân vô hướng được thực hiện theo tọa độ. Trong chương trình, tuple hoặc record cũng biểu diễn một phần tử của tích các kiểu dữ liệu:
 
-Ánh xạ $h$ là duy nhất có hai tính chất chiếu này: từng tọa độ của $h(x)$ đã bị xác định bởi $f(x)$ và $g(x)$.
+~~~text
+UserState = (isActive, role, retryCount)
+~~~
 
-Ý nghĩa thực tế là ta có thể kết hợp hai phép phân tích bảo toàn cấu trúc trên cùng đầu vào thành một phép phân tích trả về một cặp, mà không phải chứng minh lại toàn bộ luật từ đầu.
+Nếu ba trường thuộc các tập Boolean, Role và Natural, tập trạng thái có thể được mô hình hóa bằng:
 
-## 9. Ví dụ thiết kế: tổng, số lượng và giá trị lớn nhất
+\[
+Boolean\times Role\times\mathbb{N}_0
+\]
 
-Với một dãy số nguyên, cần giữ đồng thời:
+Mô hình toán học này làm rõ miền giá trị hợp lệ của từng trường và toàn bộ trạng thái.
 
-$$
-(s,n,m),
-$$
+### Tích của máy trạng thái
 
-trong đó $s$ là tổng, $n$ là số phần tử và $m$ là giá trị lớn nhất.
+Hai máy trạng thái có thể được kết hợp thành một máy có trạng thái là cặp \((s_1,s_2)\). Mỗi bước chuyển của hệ thống kết hợp có thể:
 
-Chọn các monoid thành phần:
+- Chỉ cập nhật thành phần thứ nhất.
+- Chỉ cập nhật thành phần thứ hai.
+- Đồng bộ cập nhật cả hai thành phần.
 
-- $(\mathbb Z,+,0)$ cho tổng.
-- $(\mathbb N_0,+,0)$ cho số lượng.
-- $(\mathbb Z\cup\{-\infty\},\max,-\infty)$ cho giá trị lớn nhất.
+Định nghĩa chính xác tập chuyển trạng thái quyết định hành vi của hệ thống kết hợp. Cấu trúc tích cung cấp không gian trạng thái; quy tắc chuyển mô tả cách các thành phần tương tác.
 
-Trạng thái tích có phép gộp
+### Kết hợp nhiều tiêu chí hoặc phép tính
 
-$$
-(s_1,n_1,m_1)\star(s_2,n_2,m_2)
-=(s_1+s_2,n_1+n_2,\max(m_1,m_2)).
-$$
+Một hàm có thể trả về bộ kết quả:
 
-Đơn vị là
+\[
+Analyze:Input\to Complexity\times Memory\times Status
+\]
 
-$$
-(0,0,-\infty).
-$$
+Đầu ra gồm độ phức tạp, bộ nhớ và trạng thái phân tích. Mỗi trường có miền giá trị riêng, còn toàn bộ kết quả là một giá trị trong tích các miền đó. Cách mô hình hóa này hỗ trợ thiết kế API, hợp đồng kiểu và kiểm tra kết quả.
 
-Một giá trị dữ liệu $x$ được chuyển thành trạng thái $(x,1,x)$.
+## 10. Quy trình xây dựng cấu trúc tích
 
-### Ví dụ gộp theo khối
+Khi kết hợp nhiều mô hình đại số, hãy thực hiện:
 
-Khối $A=[2,5]$ có trạng thái $(7,2,5)$. Khối $B=[-1,4,3]$ có trạng thái $(6,3,4)$.
+1. **Xác định tập nền:** liệt kê các tập \(A_1,\ldots,A_n\) và kiểu phần tử của từng tập.
+2. **Xác định chữ ký đại số:** ghi rõ phép toán, hằng số và phép toán một ngôi có trong từng thành phần.
+3. **Kiểm tra tính tương thích:** các thành phần phải có cùng dạng chữ ký hoặc có cách ghép phép toán được xác định rõ.
+4. **Tạo tập tích:** dùng các bộ có một thành phần từ mỗi tập nền.
+5. **Định nghĩa theo tọa độ:** áp dụng phép toán của thành phần \(i\) lên tọa độ \(i\).
+6. **Xác định phần tử đặc biệt:** ghép các đơn vị, phần tử không hoặc phần tử cực trị theo từng tọa độ khi cấu trúc yêu cầu.
+7. **Kiểm tra các tiên đề:** chứng minh đóng, kết hợp, giao hoán, phân phối, nghịch đảo hoặc các luật dàn tùy cấu trúc.
+8. **Kiểm tra tính chất không được bảo toàn:** không suy luận rằng tích giữ mọi tính chất mạnh của từng thành phần; ví dụ tích hai trường không phải trường.
+9. **Xác định tương tác giữa thành phần:** nếu mô hình có phụ thuộc chéo, mô tả riêng quy tắc phối hợp thay vì giả định cập nhật độc lập.
 
-Gộp hai khối:
+## 11. Những lỗi thường gặp
 
-$$
-(7,2,5)\star(6,3,4)=(13,5,5).
-$$
+- **Chỉ lấy tích tập hợp mà chưa định nghĩa phép toán:** tích Descartes tự nó chưa phải cấu trúc đại số.
+- **Dùng sai phép toán ở một tọa độ:** phép toán phải phù hợp với tập nền của tọa độ đó.
+- **Quên phần tử đơn vị của tích:** với các vị nhóm, đơn vị phải là bộ gồm đơn vị của từng thành phần.
+- **Cho rằng tích của nhóm luôn cyclic:** \(\mathbb{Z}_2\times\mathbb{Z}_2\) là ví dụ không cyclic.
+- **Cho rằng tích của trường luôn là trường:** tích của hai trường không tầm thường có ước của 0.
+- **Nhầm phép chiếu với phép nhúng:** phép chiếu lấy một thành phần; phép nhúng đưa một thành phần vào tích bằng cách cố định các tọa độ khác theo quy tắc phù hợp.
+- **Nhầm thứ tự tích với thứ tự từ điển:** một quan hệ yêu cầu mọi tọa độ cùng thỏa; quan hệ kia ưu tiên tọa độ đầu tiên khác nhau.
+- **Giả định các thành phần hệ thống độc lập:** tập trạng thái có thể là tích, nhưng chuyển trạng thái vẫn có thể có phụ thuộc chéo.
+- **Không kiểm tra chữ ký:** các phép toán thành phần không tương thích thì không thể ghép theo cách đã nêu.
 
-Ta thu được tổng $13$, số lượng $5$, lớn nhất $5$. Nếu cần trung bình, tính $13/5$ sau bước gộp.
+## 12. Tự kiểm tra
 
-Phép gộp kết hợp vì từng thành phần kết hợp. Khối rỗng được xử lý bằng đơn vị tích. Khi dùng số nguyên toán học chính xác, các luật này đúng độc lập với cách chia khối.
+**Bài 1.** Nếu \(G,H\) là hai nhóm với đơn vị lần lượt \(e_G,e_H\), phần tử đơn vị của \(G\times H\) là gì?
 
-Tích đầy đủ cũng chứa những bộ không nhất thiết là thống kê hợp lệ của một dãy, chẳng hạn một bộ có số lượng $0$ nhưng tổng khác $0$. Nếu chương trình giới hạn miền vào các trạng thái thực sự hợp lệ, cần kiểm tra miền ấy đóng dưới phép gộp và có chứa đơn vị.
+Là \((e_G,e_H)\), vì phép toán được thực hiện theo từng tọa độ.
 
-## 10. Ràng buộc giữa các tọa độ cần được chứng minh bảo toàn
+**Bài 2.** Trong \(\mathbb{Z}_2\times\mathbb{Z}_3\), tính \((1,2)+(1,2)\).
 
-Giả sử một trạng thái đếm yêu cầu
+\[
+(1,2)+(1,2)=((1+1)\bmod2,(2+2)\bmod3)=(0,1)
+\]
 
-$$
-(s,f,t),\qquad t=s+f,
-$$
+**Bài 3.** Vì sao \(\mathbb{Z}_2\times\mathbb{Z}_2\) không cyclic?
 
-trong đó $s,f,t$ lần lượt là số lần thành công, thất bại và tổng số lần xử lý.
+Mọi phần tử khác \((0,0)\) đều có bậc 2. Không có phần tử bậc 4 để sinh toàn bộ nhóm gồm bốn phần tử.
 
-Tập trạng thái hợp lệ là
+**Bài 4.** Tại sao tích của hai trường không tầm thường không phải trường?
 
-$$
-C=\{(s,f,t)\in\mathbb N_0^3\mid t=s+f\}.
-$$
+Vì \((1,0)\) và \((0,1)\) đều khác phần tử không nhưng tích của chúng là \((0,0)\). Do đó tích có ước của 0 và không phải trường.
 
-### 10.1. Cộng theo tọa độ giữ đúng ràng buộc
+**Bài 5.** Phép meet và join trong tích của hai dàn được tính như thế nào?
 
-Nếu $t_1=s_1+f_1$ và $t_2=s_2+f_2$, thì
+Tính theo từng tọa độ:
 
-$$
-t_1+t_2=(s_1+s_2)+(f_1+f_2).
-$$
+\[
+(p_1,q_1)\wedge(p_2,q_2)
+=(p_1\wedge p_2,q_1\wedge q_2)
+\]
 
-Vậy cộng từng tọa độ giữ kết quả trong $C$. Đơn vị $(0,0,0)$ cũng thuộc $C$, nên $C$ là một monoid con của monoid cộng $\mathbb N_0^3$.
+\[
+(p_1,q_1)\vee(p_2,q_2)
+=(p_1\vee p_2,q_1\vee q_2)
+\]
 
-### 10.2. Một tích hợp lệ về đại số có thể sai với miền nghiệp vụ
+**Bài 6.** Tập trạng thái của một hệ thống gồm trạng thái mạng \(N\), người dùng \(U\) và bộ đếm \(C\) có thể viết như thế nào?
 
-Nếu hai tọa độ đầu được cộng nhưng tọa độ tổng lại lấy `max`, ta đang dùng phép toán
+\[
+State=N\times U\times C
+\]
 
-$$
-(s_1,f_1,t_1)\star(s_2,f_2,t_2)
-=(s_1+s_2,f_1+f_2,\max(t_1,t_2)).
-$$
+Mỗi trạng thái là bộ \((n,u,c)\). Quy tắc chuyển cần chỉ rõ thành phần nào thay đổi và các phụ thuộc giữa chúng.
 
-Đây vẫn là một phép toán monoid trên toàn bộ $\mathbb N_0^3$, do cộng và `max` đều tạo monoid phù hợp. Nhưng nó không đóng trên $C$:
-
-$$
-(1,0,1)\star(0,1,1)=(1,1,1),
-$$
-
-trong khi tổng đúng phải bằng $2$.
-
-Tính kết hợp và sự tồn tại đơn vị không tự chứng minh một mô hình phản ánh đúng quan hệ giữa các thành phần. Các bất biến của bài toán phải được kiểm tra riêng.
-
-### 10.3. Hạn chế miền có thể làm mất nghịch đảo
-
-Trong nhóm cộng $\mathbb Z^2$, xét tập con
-
-$$
-D=\{(x,y)\mid x\le y\}.
-$$
-
-Tập này đóng dưới cộng và chứa $(0,0)$, nên là một monoid. Nhưng nghịch đảo của $(0,1)$ là $(0,-1)$, không thuộc $D$.
-
-Vì vậy $D$ không là nhóm với phép toán thừa hưởng. Khi giới hạn tích vào một tập con, cần kiểm tra mọi tính chất cần dùng, đặc biệt là tính đóng đối với nghịch đảo.
-
-## 11. Khi các thành phần tương tác: phép hợp thành affine
-
-Không phải mọi mô hình có hai tham số đều dùng phép toán độc lập theo tọa độ.
-
-Xét các hàm trên số thực
-
-$$
-T_{a,b}(x)=ax+b,\qquad a\ne0.
-$$
-
-Mỗi hàm được mô tả bằng cặp $(a,b)$. Nhưng hợp thành hai hàm cho
-
-$$
-T_{a,b}(T_{c,d}(x))
-=a(cx+d)+b
-=(ac)x+(ad+b).
-$$
-
-Do đó phép toán trên các cặp phải là
-
-$$
-\boxed{(a,b)\star(c,d)=(ac,ad+b).}
-$$
-
-Tọa độ thứ hai phụ thuộc cả $a$ lẫn $d$, nên đây không phải phép toán tích trực tiếp $(ac,b+d)$.
-
-Ví dụ:
-
-$$
-T_{2,1}\circ T_{3,4}=T_{6,9}.
-$$
-
-Gộp độc lập bằng $(ac,b+d)$ sẽ cho $T_{6,5}$, sai với phép hợp thành.
-
-Phép toán đúng có tính kết hợp vì phép hợp thành hàm kết hợp. Đơn vị là $(1,0)$ và nghịch đảo là
-
-$$
-(a,b)^{-1}=(a^{-1},-a^{-1}b).
-$$
-
-Ví dụ này chỉ ra cách lựa chọn mô hình: nếu một thành phần làm biến đổi tác động của thành phần kia, cần suy ra phép toán từ ngữ nghĩa thực tế. Hình dạng dữ liệu là một cặp không đủ để kết luận cấu trúc là tích trực tiếp.
-
-## 12. Một cách tách mô hình: định lý số dư Trung Hoa
-
-Với hai môđun nguyên tố cùng nhau $m,n$, ánh xạ
-
-$$
-\varphi:\mathbb Z/(mn)\mathbb Z
-\longrightarrow
-(\mathbb Z/m\mathbb Z)\times(\mathbb Z/n\mathbb Z),
-$$
-
-$$
-\varphi([x]_{mn})=([x]_m,[x]_n)
-$$
-
-là một đẳng cấu vành. Nó bảo toàn cộng, nhân và có thể đảo ngược.
-
-Với $m=2,n=3$, lớp của $x$ theo môđun $6$ tương ứng với hai số dư $(a,b)$. Có thể khôi phục bằng
-
-$$
-x\equiv3a+4b\pmod6,
-$$
-
-vì $3$ có cặp số dư $(1,0)$ và $4$ có cặp số dư $(0,1)$.
-
-Ví dụ, $(a,b)=(1,2)$ cho
-
-$$
-x\equiv3+8=11\equiv5\pmod6.
-$$
-
-Cấu trúc tích ở đây cho phép thay một phép tính theo môđun $6$ bằng hai phép tính theo môđun $2$ và $3$, rồi ghép kết quả.
-
-Điều kiện nguyên tố cùng nhau không thể bỏ qua. Với hai môđun đều bằng $2$, các cặp số dư của cùng một số nguyên chỉ có thể là $(0,0)$ hoặc $(1,1)$, không thể là $(0,1)$. Ánh xạ lấy hai số dư khi ấy không phủ toàn bộ tích.
-
-## 13. Nhiều thành phần và cách nhóm các tích
-
-Xây dựng theo tọa độ mở rộng trực tiếp cho
-
-$$
-A_1\times\cdots\times A_k.
-$$
-
-Đơn vị là bộ các đơn vị, nghịch đảo nhóm là bộ các nghịch đảo, và các phép toán được thực hiện tại từng vị trí.
-
-Hai tập $(A\times B)\times C$ và $A\times(B\times C)$ có phần tử được đặt ngoặc khác nhau. Ánh xạ
-
-$$
-((a,b),c)\longmapsto(a,(b,c))
-$$
-
-là một song ánh bảo toàn các phép toán tích. Vì thế ta thường nhận diện chúng bằng cùng bộ ba $(a,b,c)$ sau khi nói rõ quy ước.
-
-Tương tự, đổi thứ tự các thừa số có một đẳng cấu tự nhiên:
-
-$$
-(a,b)\longmapsto(b,a).
-$$
-
-Điều này không nói rằng phép toán bên trong $A$ hoặc $B$ giao hoán. Nó chỉ đổi vị trí hai loại thành phần và chuyển sang cấu trúc tích có thứ tự thừa số tương ứng.
-
-Với các tập hữu hạn:
-
-$$
-|A_1\times\cdots\times A_k|=\prod_{i=1}^k|A_i|.
-$$
-
-Nếu mỗi thành phần có hai trạng thái, tích có $2^k$ trạng thái. Một trạng thái chỉ cần lưu $k$ tọa độ, nhưng liệt kê toàn bộ không gian trạng thái vẫn có thể tốn chi phí tăng theo hàm mũ.
-
-## 14. Những gì được bảo toàn và những gì cần kiểm tra lại
-
-| Cấu trúc thành phần | Kết quả của phép toán theo tọa độ |
-|---|---|
-| Các nửa nhóm | Nửa nhóm |
-| Các monoid | Monoid, với đơn vị là bộ các đơn vị |
-| Các nhóm | Nhóm, nghịch đảo theo tọa độ |
-| Các nhóm giao hoán | Nhóm giao hoán |
-| Các vành | Vành |
-| Hai trường | Vành có ước của $0$, không là trường |
-| Các không gian vectơ trên cùng trường | Không gian vectơ |
-| Các dàn | Dàn với thứ tự, meet và join theo tọa độ |
-
-Bảng này nói về tích đầy đủ với các phép toán đã nêu. Nếu thêm điều kiện liên kết các tọa độ hoặc thay đổi quy tắc gộp, phải kiểm tra lại tính đóng và các luật cần thiết.
-
-Về chi phí, một phép gộp bộ $k$ thành phần cần thực hiện các phép gộp thành phần. Nếu chúng có chi phí $C_1,\ldots,C_k$, chi phí số học tổng là khoảng tổng các chi phí đó, cộng chi phí tạo hoặc cập nhật bộ kết quả. Tính hợp lệ đại số không làm các phép toán thành phần trở thành miễn phí.
-
-## 15. Bài tập tự kiểm tra
-
-### Bài 1: Tìm đơn vị tích
-
-Trên $\mathbb Z\times\mathcal P(U)$, định nghĩa
-
-$$
-(n,A)\star(m,B)=(n+m,A\cup B).
-$$
-
-Đây có là monoid không? Tìm đơn vị.
-
-**Lời giải:** Có. Cộng số nguyên và hợp tập hợp đều kết hợp, đóng và có đơn vị. Đơn vị tích là $(0,\varnothing)$.
-
-### Bài 2: Tìm nghịch đảo nhóm
-
-Trong nhóm cộng $(\mathbb Z/5\mathbb Z)\times(\mathbb Z/7\mathbb Z)$, tìm nghịch đảo của $(2,3)$.
-
-**Lời giải:** Nghịch đảo là $(-2,-3)=(3,4)$ với các tọa độ tính theo môđun tương ứng.
-
-### Bài 3: Bác bỏ tính trường
-
-Chứng minh $\mathbb F_3\times\mathbb F_5$ không phải trường.
-
-**Lời giải:** Hai phần tử $(1,0)$ và $(0,1)$ đều khác $(0,0)$ nhưng tích bằng $(0,0)$. Do có ước của $0$ khác $0$, cấu trúc không là trường.
-
-### Bài 4: Kiểm tra ràng buộc
-
-Tập $C=\{(s,f,t)\in\mathbb N_0^3\mid t=s+f\}$ có đóng dưới phép cộng theo tọa độ không?
-
-**Lời giải:** Có, vì tổng hai đẳng thức $t_i=s_i+f_i$ cho đẳng thức tương ứng ở bộ tổng. Tập chứa đơn vị $(0,0,0)$ nên là một monoid con.
-
-### Bài 5: Phân biệt tích với tương tác
-
-Hợp thành $T_{3,2}(x)=3x+2$ sau $T_{2,5}(x)=2x+5$ cho tham số nào?
-
-**Lời giải:**
-
-$$
-T_{3,2}(T_{2,5}(x))=3(2x+5)+2=6x+17.
-$$
-
-Cặp đúng là $(6,17)$, không phải $(6,7)$ của phép gộp độc lập các độ dịch.
-
-### Bài 6: Phép chiếu có đảo ngược được không?
-
-Cho $\pi_1:\mathbb Z^2\to\mathbb Z$, $\pi_1(x,y)=x$. Nó bảo toàn cộng không? Có phải đẳng cấu không?
-
-**Lời giải:** Nó bảo toàn cộng và đơn vị, nên là đồng cấu nhóm cộng. Nhưng không đơn ánh, vì $(1,0)$ và $(1,2)$ có cùng ảnh. Vì vậy không phải đẳng cấu.
-
-### Bài 7: Cùng kích thước có đủ không?
-
-Có thể dùng số lượng phần tử để kết luận $\mathbb Z/4\mathbb Z$ và $(\mathbb Z/2\mathbb Z)^2$ là cùng một nhóm sau khi đổi tên không?
-
-**Lời giải:** Không. Mọi phần tử của nhóm tích cộng với chính nó đều bằng $0$, trong khi lớp $1$ của $\mathbb Z/4\mathbb Z$ không có tính chất ấy. Phép đổi tên bảo toàn phép toán không thể xóa sự khác biệt này.
-
-## 16. Cách chọn cấu trúc tích cho một bài toán
-
-Hãy bắt đầu bằng cách ghi rõ từng miền thành phần và từng phép toán cần bảo toàn. Nếu các thành phần kết hợp độc lập, phép toán theo tọa độ cho phép ghép các chứng minh nhỏ thành một chứng minh chung. Các phép chiếu và cách ghép đồng cấu giải thích vì sao có thể đồng thời tính nhiều thông tin trên cùng đầu vào.
-
-Sau đó cần kiểm tra các ràng buộc giữa các tọa độ và ngữ nghĩa thực tế của phép kết hợp. Một tích có thể đúng về luật đại số nhưng chứa trạng thái không phù hợp với bài toán; một mô hình có hai tham số cũng có thể cần phép toán tương tác như hợp thành affine. Phân biệt các trường hợp ấy giúp kết hợp mô hình chính xác và biết rõ tính chất nào tiếp tục được sử dụng ở cấp độ toàn hệ thống.
+Cấu trúc tích cho phép kết hợp nhiều tập và phép toán thành một mô hình thống nhất bằng cách xử lý từng tọa độ. Nó giúp xây dựng vector, tuple, trạng thái hệ thống và các cấu trúc đại số lớn hơn, đồng thời cung cấp cách kiểm tra có hệ thống những tính chất được kế thừa và những tính chất cần xem xét riêng.

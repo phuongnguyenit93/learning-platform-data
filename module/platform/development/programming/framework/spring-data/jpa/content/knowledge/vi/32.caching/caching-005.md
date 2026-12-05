@@ -686,6 +686,6 @@ Tài liệu tham khảo chính thức:
 - Spring Framework — Cache annotations (`@Cacheable`, `@CacheEvict`): https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html
 - Spring Framework — Transaction-bound events (`@TransactionalEventListener`): https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html
 - Spring Data JPA — Modifying queries: https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html
-- Jakarta Persistence 3.2 — `Cache` API: https://javadoc.io/static/jakarta.persistence/jakarta.persistence-api/3.2.0/jakarta.persistence/jakarta/persistence/Cache.html
-- Hibernate ORM User Guide — Caching và quản lý cached data: https://docs.hibernate.org/orm/7.2/userguide/html_single/#caching
-- Hibernate ORM — `org.hibernate.Cache` API: https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/Cache.html
+- Jakarta Persistence 3.1 — `Cache` API: https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/Cache.html
+- Hibernate ORM 6.6 User Guide — Caching và quản lý cached data: https://docs.hibernate.org/orm/6.6/userguide/html_single/#caching
+- Hibernate ORM 6.6 — `org.hibernate.Cache` API: https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Cache.html

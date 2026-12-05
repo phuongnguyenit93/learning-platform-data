@@ -1,227 +1,441 @@
 # Phân biệt incrementAndGet với getAndIncrement
 
-## 1. Cả hai đều tăng nguyên tử, khác ở kết quả trả về
+## 1. Cùng tăng một đơn vị, nhưng trả về hai giá trị khác nhau
 
-`incrementAndGet()` và `getAndIncrement()` là hai phương thức của `AtomicInteger` và `AtomicLong`. Cả hai đều cộng 1 vào giá trị đang quản lý bằng một thao tác nguyên tử. Khác biệt quan trọng là **lấy giá trị trước hay sau lần tăng của chính lời gọi đó**.
+`AtomicInteger` cung cấp hai phương thức tăng giá trị rất dễ nhầm:
 
-Giả sử bộ đếm hiện tại là `n`, chưa xét tràn số:
+- `incrementAndGet()` tăng giá trị hiện tại lên một rồi trả về **giá trị mới**.
+- `getAndIncrement()` trả về **giá trị hiện tại trước khi tăng**, sau đó tăng giá trị lên một.
 
-| Phương thức | Giá trị trả về | Giá trị lưu sau phép tăng |
-| --- | --- | --- |
-| `getAndIncrement()` | `n` | `n + 1` |
-| `incrementAndGet()` | `n + 1` | `n + 1` |
+Nếu giá trị ban đầu là 10:
 
-Với hai bộ đếm độc lập cùng bắt đầu bằng 5:
+| Phương thức | Giá trị được lưu sau lời gọi | Giá trị trả về |
+| --- | ---: | ---: |
+| `incrementAndGet()` | 11 | 11 |
+| `getAndIncrement()` | 11 | 10 |
 
-```java
-AtomicInteger a = new AtomicInteger(5);
-int first = a.getAndIncrement(); // first = 5; a lưu 6.
+Cả hai đều thực hiện phép tăng một cách atomic. Khác biệt nằm ở kết quả mà caller nhận được, không phải ở giá trị cuối cùng của biến.
 
-AtomicInteger b = new AtomicInteger(5);
-int second = b.incrementAndGet(); // second = 6; b lưu 6.
-```
+Có thể ghi nhớ theo cách gần với toán tử trên biến số nguyên thông thường:
 
-Cách nhớ: `getAndIncrement` lấy giá trị cũ để trả rồi tăng; `incrementAndGet` tăng rồi trả giá trị mới. Đây là cách giải thích kết quả API, không phải chỉ dẫn tự triển khai bằng hai lời gọi rời. Xem [AtomicInteger](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html).
+- `incrementAndGet()` có ngữ nghĩa giống *pre-increment*: tăng trước, dùng giá trị mới.
+- `getAndIncrement()` có ngữ nghĩa giống *post-increment*: dùng giá trị cũ, rồi tăng.
 
-## 2. Không ghép lại bằng get và phép cộng
+Đây là phép so sánh về ngữ nghĩa kết quả. Java không overload toán tử ++ cho đối tượng AtomicInteger; hãy gọi đúng phương thức atomic thay vì unbox giá trị ra int rồi tăng.
 
-Các đoạn sau không tương đương về đồng bộ với một phép tăng nguyên tử:
+Bài học thuộc chương Biến nguyên tử của module JAVA_VERSION_JAVA5. AtomicInteger và các thao tác tăng/giảm đã có từ Java 5 và vẫn hữu ích trong Java hiện đại khi cần cập nhật một giá trị số nguyên giữa nhiều thread.
 
-```java
-// Minh họa sai khi counter có cập nhật cạnh tranh.
-int old = counter.get();
-counter.set(old + 1);
-```
+Sau bài học, bạn có thể:
 
-Nếu hai luồng cùng đọc một giá trị, chúng có thể cùng ghi một kết quả, làm mất một lần tăng. Tương tự, cách sau tăng đúng nhưng không lấy được chắc chắn kết quả gắn với lần tăng của mình:
+- Nêu chính xác giá trị trả về và giá trị được lưu của hai phương thức.
+- Chọn phương thức đúng cho bộ đếm, sequence và cấp ID.
+- Giải thích vì sao cả hai đều atomic khi nhiều thread cùng gọi.
+- Phân biệt giá trị trả về với thứ tự in log hoặc thứ tự thread hoàn tất.
+- Dùng AtomicLong khi miền giá trị cần rộng hơn int.
+- Hiểu overflow và các giới hạn của atomic variable.
+- Nhận diện lỗi khi thay atomic operation bằng get rồi set.
+- Biết khi nào một biến atomic không đủ để bảo vệ invariant nhiều field.
 
-```java
-counter.incrementAndGet();
-int value = counter.get(); // Có thể đã có luồng khác tăng thêm.
-```
+## 2. Ví dụ nhỏ với giá trị ban đầu đã biết
 
-Nếu cần kết quả sau lần tăng, hãy nhận trực tiếp:
-
-```java
-int value = counter.incrementAndGet();
-```
-
-Nếu cần kết quả trước lần tăng, nhận từ `getAndIncrement()`. Một lời gọi cung cấp cả cập nhật và kết quả tương ứng, thay vì đọc lại dữ liệu dùng chung vào một thời điểm khác.
-
-Về kết quả trả về, có thể liên hệ `incrementAndGet()` với tiền tố `++x`, `getAndIncrement()` với hậu tố `x++`. Nhưng phép tăng một biến `int` thông thường không có bảo đảm nguyên tử của các phương thức này; sự giống nhau chỉ giúp nhớ giá trị trả về.
-
-## 3. Chọn theo ý nghĩa của bộ đếm
-
-### Bộ đếm lưu “số sẽ cấp tiếp theo”
-
-Nếu `nextId` bắt đầu bằng 100 và lần cấp đầu phải nhận 100, dùng:
-
-```java
-long id = nextId.getAndIncrement();
-```
-
-Sau lời gọi, bộ đếm chuẩn bị 101 cho lần sau. Giá trị khởi tạo là số đầu tiên muốn cấp.
-
-### Bộ đếm lưu “số đã cấp cuối cùng”
-
-Nếu `lastId` bắt đầu bằng 99 và lần cấp đầu phải nhận 100, dùng:
-
-```java
-long id = lastId.incrementAndGet();
-```
-
-Sau lời gọi, giá trị lưu và số vừa cấp đều là 100. Tên trường nên thể hiện quy ước này để tránh đổi API nhưng quên đổi giá trị khởi tạo.
-
-### Đếm số việc vừa hoàn thành
-
-Nếu số hoàn tất bắt đầu 0, `int total = completed.incrementAndGet()` cho tổng sau khi ghi nhận một việc nữa. Nếu muốn dùng số cũ làm chỉ số bắt đầu từ 0, `getAndIncrement()` có thể phù hợp hơn.
-
-Đây là lựa chọn về kết quả, không phải hai mức độ an toàn khác nhau. Nếu chỉ gọi phương thức rồi bỏ giá trị trả về, trong cùng một chuỗi thao tác cả hai đều có tác dụng tăng 1 giống nhau. Không có cơ sở chọn một phương thức vì suy đoán tên của nó “nguyên tử hơn”.
-
-## 4. Ví dụ đầy đủ: tuần tự và hai luồng
-
-Ví dụ dưới đây chạy trên JDK 17 trở lên. Phần đồng thời có hai tác vụ, mỗi tác vụ tăng ba lần. Kết quả được thu lại rồi sắp xếp để quan sát tập giá trị trả về, không suy luận từ thứ tự in của các luồng.
-
-Lưu thành `IncrementReturnDemo.java`:
-
-```java
-import java.util.TreeSet;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+~~~java
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.IntSupplier;
 
-public class IncrementReturnDemo {
-    private static int[] callThreeTimes(IntSupplier operation) {
-        int[] values = new int[3];
-        for (int i = 0; i < values.length; i++) {
-            values[i] = operation.getAsInt();
-        }
-        return values;
+public final class IncrementReturnValueDemo {
+    public static void main(String[] args) {
+        AtomicInteger first = new AtomicInteger(10);
+        int oldValue = first.getAndIncrement();
+
+        System.out.println(oldValue); // 10
+        System.out.println(first.get()); // 11
+
+        AtomicInteger second = new AtomicInteger(10);
+        int newValue = second.incrementAndGet();
+
+        System.out.println(newValue); // 11
+        System.out.println(second.get()); // 11
+    }
+}
+~~~
+
+Hai đối tượng bắt đầu từ cùng giá trị 10 và đều kết thúc ở 11. Nhưng biến `oldValue` nhận 10, còn `newValue` nhận 11.
+
+Nếu chỉ quan tâm trạng thái sau phép tăng, cả hai đều phù hợp. Nếu caller cần dùng chính kết quả của phép tăng, lựa chọn phương thức quyết định ý nghĩa của biến nhận.
+
+## 3. Diễn giải theo pre-increment và post-increment
+
+Với biến int cục bộ không chia sẻ giữa các thread:
+
+~~~java
+int value = 10;
+
+int oldValue = value++;
+// oldValue = 10, value = 11
+
+int newValue = ++value;
+// newValue = 12, value = 12
+~~~
+
+Hai toán tử trên biến int thông thường không tự tạo atomicity khi biến được chia sẻ giữa nhiều thread. Chúng chỉ giúp hình dung quy tắc lấy giá trị cũ hay mới.
+
+Với AtomicInteger, cách viết tương ứng là:
+
+~~~java
+AtomicInteger counter = new AtomicInteger(10);
+
+int old = counter.getAndIncrement(); // 10, counter thành 11
+int updated = counter.incrementAndGet(); // counter thành 12, trả 12
+~~~
+
+Không nên viết theo kiểu đọc giá trị ra rồi tăng biến cục bộ:
+
+~~~java
+int value = counter.get();
+value++;
+counter.set(value);
+~~~
+
+Nếu hai thread cùng chạy đoạn này, cả hai có thể đọc cùng giá trị rồi ghi lại cùng một kết quả. Một lần tăng bị mất. Dùng `getAndIncrement()` hoặc `incrementAndGet()` để phép đọc-sửa-ghi là một thao tác atomic.
+
+## 4. Chọn phương thức theo ý nghĩa nghiệp vụ
+
+Cách chọn đơn giản nhất là hỏi: caller cần giá trị trước hay sau khi tăng?
+
+| Nghiệp vụ | Thường chọn | Vì sao |
+| --- | --- | --- |
+| Cấp sequence bắt đầu từ 0, lấy số hiện tại làm ID rồi chuyển sang số tiếp theo | `getAndIncrement()` | Caller nhận giá trị cũ để gán cho đối tượng hiện tại |
+| Tăng số lượng rồi hiển thị số lượng mới | `incrementAndGet()` | Caller nhận count sau cập nhật |
+| Đánh số thứ tự từ 1 | `incrementAndGet()` nếu counter bắt đầu từ 0 | Lần gọi đầu trả 1 |
+| Lấy vị trí hiện tại rồi dành vị trí kế tiếp cho lần sau | `getAndIncrement()` | Lần gọi đầu trả 0 nếu khởi tạo 0 |
+| Chỉ cần tăng, không cần dùng kết quả | Cả hai đều thực hiện tăng; chọn theo cách code thể hiện rõ nhất | Có thể bỏ qua giá trị trả về |
+
+Ví dụ cấp ID:
+
+~~~java
+import java.util.concurrent.atomic.AtomicLong;
+
+public final class IdGenerator {
+    private final AtomicLong nextId = new AtomicLong(1L);
+
+    public long nextId() {
+        return nextId.getAndIncrement();
+    }
+}
+~~~
+
+Lần gọi đầu trả 1, lần tiếp theo trả 2. Sau mỗi lần gọi, `nextId` đã được tăng để dành cho lần cấp tiếp theo. Tên field `nextId` cũng giúp người đọc hiểu nó chứa ID sẽ được cấp tiếp theo.
+
+Nếu dùng `incrementAndGet()` với giá trị khởi tạo 1, lần gọi đầu sẽ trả 2. Đây không phải lỗi của API; đó là khác biệt về quy ước khởi tạo và giá trị trả về.
+
+## 5. Dùng incrementAndGet cho bộ đếm cần giá trị mới
+
+Với bộ đếm số request đã nhận, nếu muốn tăng rồi ghi nhận số lượng mới, dùng `incrementAndGet()`:
+
+~~~java
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class RequestCounter {
+    private final AtomicInteger received = new AtomicInteger();
+
+    public int recordRequest() {
+        int total = received.incrementAndGet();
+        reportTotal(total);
+        return total;
     }
 
-    private static TreeSet<Integer> collect(
-            ExecutorService pool, IntSupplier operation) throws Exception {
-        Future<int[]> first = pool.submit(() -> callThreeTimes(operation));
-        Future<int[]> second = pool.submit(() -> callThreeTimes(operation));
-        TreeSet<Integer> sorted = new TreeSet<>();
-        for (int value : first.get()) {
-            sorted.add(value);
-        }
-        for (int value : second.get()) {
-            sorted.add(value);
-        }
-        return sorted;
+    private void reportTotal(int total) {
+        System.out.println("received=" + total);
+    }
+}
+~~~
+
+Giá trị trả về là count sau phép tăng. Nếu counter bắt đầu từ 0, request đầu tiên nhận số 1.
+
+Nếu thay bằng `getAndIncrement()`, request đầu tiên sẽ nhận 0. Giá trị được lưu trong counter vẫn là 1. Vì vậy, khi hiển thị “tổng số request đã nhận”, thường cần giá trị mới.
+
+Tuy nhiên, nếu nhiều thread cùng gọi `recordRequest()`, các giá trị trả về có thể là 1, 2, 3... theo thứ tự atomic của các phép tăng, nhưng thứ tự các dòng log có thể khác thứ tự đó. Thread nhận giá trị 1 có thể bị tạm dừng trước khi log, trong khi thread nhận 2 log trước.
+
+Không nên dựa vào thứ tự xuất hiện của log để suy ra thứ tự các phép tăng.
+
+## 6. Cả hai phương thức đều atomic khi có nhiều thread
+
+Giả sử hai thread cùng gọi `getAndIncrement()` trên một AtomicInteger ban đầu bằng 5. Mỗi thao tác có một điểm tuyến tính hóa (linearization point), tại đó phép tăng được xem như xảy ra nguyên tử.
+
+Một kết quả hợp lệ:
+
+| Thread | Giá trị trả về | Giá trị sau thao tác |
+| --- | ---: | ---: |
+| Thread A | 5 | 6 |
+| Thread B | 6 | 7 |
+
+Hoặc thứ tự ngược lại:
+
+| Thread | Giá trị trả về | Giá trị sau thao tác |
+| --- | ---: | ---: |
+| Thread B | 5 | 6 |
+| Thread A | 6 | 7 |
+
+Hai thread không cùng nhận giá trị cũ 5 từ hai lần tăng thành công trên cùng AtomicInteger. Các thao tác được sắp xếp theo một thứ tự nhất quán, dù thời điểm thread bắt đầu hoặc kết thúc có thể xen kẽ.
+
+Với `incrementAndGet()`, nếu ban đầu là 5, hai giá trị trả về sẽ là 6 và 7 theo thứ tự atomic. Với `getAndIncrement()`, hai giá trị trả về sẽ là 5 và 6.
+
+Điều được bảo đảm là atomicity của thao tác trên biến đó. Nó không bảo đảm:
+
+- Thread nào bắt đầu trước sẽ nhận số nhỏ hơn.
+- Thread nào nhận số nhỏ hơn sẽ hoàn tất method trước.
+- Log hoặc side effect sau phép tăng sẽ xảy ra theo thứ tự giá trị.
+- Nhiều biến liên quan được cập nhật như một transaction.
+
+## 7. Ví dụ nhiều thread cấp sequence duy nhất
+
+Ví dụ sau cho thấy `getAndIncrement()` có thể cấp các số khác nhau cho nhiều worker. Mỗi worker chỉ lấy một sequence; phần lưu trữ kết quả được đơn giản hóa để tập trung vào phép tăng.
+
+~~~java
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class ConcurrentSequenceDemo {
+    private final AtomicInteger sequence = new AtomicInteger(100);
+
+    public int next() {
+        return sequence.getAndIncrement();
     }
 
     public static void main(String[] args) throws Exception {
-        AtomicInteger oldCounter = new AtomicInteger(5);
-        int oldResult = oldCounter.getAndIncrement();
-        System.out.println("old result=" + oldResult
-                + ", stored=" + oldCounter.get());
+        final ConcurrentSequenceDemo generator =
+                new ConcurrentSequenceDemo();
 
-        AtomicInteger newCounter = new AtomicInteger(5);
-        int newResult = newCounter.incrementAndGet();
-        System.out.println("new result=" + newResult
-                + ", stored=" + newCounter.get());
+        Runnable worker = new Runnable() {
+            public void run() {
+                int id = generator.next();
+                System.out.println(
+                        Thread.currentThread().getName() + " -> " + id);
+            }
+        };
 
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        try {
-            AtomicInteger before = new AtomicInteger();
-            TreeSet<Integer> oldValues = collect(pool, before::getAndIncrement);
-            System.out.println("old values=" + oldValues
-                    + ", stored=" + before.get());
+        Thread first = new Thread(worker, "worker-1");
+        Thread second = new Thread(worker, "worker-2");
+        Thread third = new Thread(worker, "worker-3");
 
-            AtomicInteger after = new AtomicInteger();
-            TreeSet<Integer> newValues = collect(pool, after::incrementAndGet);
-            System.out.println("new values=" + newValues
-                    + ", stored=" + after.get());
-        } finally {
-            pool.shutdownNow();
-        }
+        first.start();
+        second.start();
+        third.start();
 
-        AtomicInteger shared = new AtomicInteger();
-        int mine = shared.incrementAndGet();
-        Thread other = new Thread(() -> shared.incrementAndGet());
-        other.start();
-        other.join();
-        System.out.println("mine=" + mine + ", latest=" + shared.get());
+        first.join();
+        second.join();
+        third.join();
     }
 }
-```
+~~~
 
-Biên dịch và chạy:
+Các ID 100, 101 và 102 được cấp mỗi số đúng một lần trong lần chạy này. Dòng log có thể xuất hiện theo thứ tự khác, ví dụ worker nhận 102 in trước worker nhận 100. Điều đó không làm mất tính duy nhất của sequence.
 
-```shell
-javac IncrementReturnDemo.java
-java IncrementReturnDemo
-```
+Nếu cần lưu ID bền vững qua lần JVM restart, AtomicInteger trong bộ nhớ không đủ. Cần sequence lưu ở database, dịch vụ cấp ID hoặc cơ chế bền vững phù hợp. Atomic variable chỉ phối hợp các thread trong cùng tiến trình và cùng đối tượng.
 
-Stdout:
+## 8. Dùng AtomicLong khi cần miền giá trị lớn hơn
 
-```text
-old result=5, stored=6
-new result=6, stored=6
-old values=[0, 1, 2, 3, 4, 5], stored=6
-new values=[1, 2, 3, 4, 5, 6], stored=6
-mine=1, latest=2
-```
+`AtomicInteger` có miền giá trị 32-bit signed. Khi số lần tăng có thể vượt giới hạn int hoặc sequence cần miền rộng hơn, dùng `AtomicLong`.
 
-Hai tập giá trị khác nhau một đơn vị ở đầu và cuối, nhưng cả hai bộ đếm đều kết thúc bằng 6. Tác vụ nào nhận số nào có thể thay đổi giữa các lần chạy. `TreeSet` chỉ được sửa trong `main` sau khi lấy kết quả `Future`, không cần dùng nó như một bộ sưu tập đồng thời.
+~~~java
+import java.util.concurrent.atomic.AtomicLong;
 
-Dòng cuối minh họa điều quan trọng: biến cục bộ `mine` vẫn giữ kết quả 1 của lần tăng đầu; một luồng khác tăng tiếp nên giá trị dùng chung đã là 2. Kết quả trả về không hứa bộ đếm sẽ đứng yên cho tới khi người gọi dùng xong giá trị đó.
+public final class LongSequence {
+    private final AtomicLong sequence = new AtomicLong(1L);
 
-Chương trình chứng minh quy tắc trả kết quả và không mất phép tăng trong trường hợp này; nó không đo hiệu năng, độ công bằng hay thứ tự hoàn tất công việc.
+    public long allocate() {
+        return sequence.getAndIncrement();
+    }
 
-## 5. Hiểu đúng khi có nhiều luồng
-
-Một phép tăng nguyên tử có thể được xem như có một thời điểm hiệu lực duy nhất trong khoảng từ khi gọi đến khi trả về. `getAndIncrement()` trả giá trị ngay trước lần tăng đó; `incrementAndGet()` trả giá trị ngay sau lần tăng đó.
-
-Tuy nhiên, một lời gọi có thể bị tạm dừng trước khi người gọi nhận được quyền chạy tiếp. Trong khoảng ấy, luồng khác có thể đã thực hiện nhiều lần tăng nữa. Vì vậy, các khẳng định sau khác nhau:
-
-- “Tôi nhận số 7 từ lần tăng của mình”: có thể dựa trên giá trị trả về.
-- “Hiện tại bộ đếm chắc chắn còn là 7”: không được bảo đảm nếu vẫn có người ghi.
-- “Việc mang số 7 chắc chắn hoàn tất trước việc mang số 8”: không được suy ra từ thứ tự cấp số.
-
-Nếu mỗi lời gọi cần một số riêng, hãy giữ giá trị trả về trong biến cục bộ và dùng chính nó. Đừng lấy một số rồi dùng `counter.get()` về sau như thể đó vẫn là số được cấp cho lần gọi ban đầu.
-
-Các phương thức tương ứng của `AtomicLong` có quy tắc trả trước/sau giống nhau, chỉ khác kiểu kết quả `long`. Xem [AtomicLong](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html).
-
-## 6. Lỗi lệch một đơn vị và giới hạn nguyên tử
-
-### Khởi tạo sai so với quy ước
-
-Muốn các chỉ số 0, 1, 2… nhưng khởi tạo 0 rồi dùng `incrementAndGet()` sẽ bắt đầu từ 1. Muốn lần cấp đầu là 1 nhưng khởi tạo 1 rồi dùng `incrementAndGet()` sẽ bắt đầu từ 2. Hãy viết ra hai lần gọi đầu tiên trên giấy để kiểm tra cả giá trị trả về lẫn giá trị lưu.
-
-### Kiểm tra giới hạn rồi tăng tách rời
-
-Mã minh họa sau không bảo đảm chỉ cấp chỉ số trong giới hạn:
-
-```java
-if (index.get() < size) {
-    int assigned = index.getAndIncrement();
-    use(assigned);
+    public long incrementedCount() {
+        return sequence.incrementAndGet();
+    }
 }
-```
+~~~
 
-Nhiều luồng có thể cùng vượt qua phép kiểm tra. Sử dụng `getAndIncrement()` làm nguyên tử lần cấp số, nhưng không gộp cả phép kiểm tra `index.get() < size` vào lần cấp đó. Khi cần bảo đảm không vượt sức chứa, thiết kế một phép cập nhật có điều kiện hoặc dùng cơ chế đồng bộ bao phủ toàn bộ quyết định.
+Sự khác biệt giữa hai phương thức không thay đổi:
 
-### Nghĩ rằng tăng nguyên tử tránh tràn
+- `getAndIncrement()` trả giá trị long cũ rồi tăng.
+- `incrementAndGet()` tăng rồi trả giá trị long mới.
 
-Cả hai phương thức vẫn tuân theo phép toán của `int` hoặc `long`. Ví dụ một `AtomicInteger` tại `Integer.MAX_VALUE`:
+Việc chọn AtomicLong không làm phép tăng “an toàn hơn” theo nghĩa khác; nó chỉ mở rộng miền biểu diễn. Nếu giá trị vượt Long.MAX_VALUE, phép tăng kiểu long tràn theo quy tắc số nguyên Java và quay vòng sang giá trị âm. AtomicLong không tự ném exception khi overflow.
 
-| Phương thức | Kết quả trả về | Giá trị lưu sau đó |
+Nếu overflow không được phép trong nghiệp vụ, phải kiểm tra giới hạn và định nghĩa hành vi trước khi cấp giá trị. Một kiểm tra get rồi tăng riêng rẽ có thể race; cần thiết kế CAS loop hoặc một lock để kiểm tra và cập nhật trong cùng critical section.
+
+## 9. Giá trị trả về không phải snapshot của trạng thái ở thời điểm caller dùng nó
+
+Giả sử thread A gọi `int value = counter.incrementAndGet()` và nhận 11. Ngay sau đó thread B có thể tăng counter thành 12 trước khi A gọi `counter.get()`.
+
+Do đó:
+
+- `value` vẫn là 11, kết quả của chính phép tăng của A.
+- `counter.get()` có thể trả 12 hoặc một giá trị mới hơn nếu có thread khác tiếp tục tăng.
+- Không được giả định giá trị trả về vẫn là giá trị hiện tại của counter khi caller sử dụng nó sau đó.
+
+Tương tự, `getAndIncrement()` trả về giá trị cũ tại điểm thao tác của nó, không bảo đảm giá trị đó còn là giá trị hiện tại sau khi method trả về.
+
+Nếu nghiệp vụ cần một ảnh chụp nhất quán của nhiều biến tại cùng thời điểm, một AtomicInteger riêng lẻ không cung cấp snapshot đó. Hãy dùng lock bảo vệ toàn bộ state hoặc thiết kế một immutable state được publish atomically.
+
+## 10. Không thay atomic increment bằng get rồi set
+
+Một lỗi phổ biến là viết:
+
+~~~java
+int current = counter.get();
+counter.set(current + 1);
+~~~
+
+Đây là hai thao tác riêng biệt. Hai thread có thể cùng đọc 10, rồi cùng ghi 11. Kết quả cuối cùng là 11 dù có hai lần gọi, thay vì 12.
+
+`incrementAndGet()` và `getAndIncrement()` thực hiện cập nhật nguyên tử, thường dựa trên cơ chế compare-and-set (CAS) hoặc primitive atomic tương ứng của JVM/nền tảng. Caller không phải tự ghép get, cộng và set.
+
+Nếu cần tăng theo một giá trị khác 1, có thể dùng `addAndGet(delta)` hoặc `getAndAdd(delta)`:
+
+~~~java
+AtomicInteger total = new AtomicInteger(10);
+
+int newTotal = total.addAndGet(5); // 15
+int oldTotal = total.getAndAdd(3); // 15, total thành 18
+~~~
+
+Hai phương thức cộng cũng theo quy tắc trả về cũ/mới tương ứng. Chúng hữu ích khi cập nhật counter theo batch size hoặc số lượng item.
+
+## 11. CAS loop khi cập nhật có điều kiện
+
+Đôi khi không chỉ tăng một đơn vị. Caller cần tính giá trị mới dựa trên giá trị cũ rồi cập nhật nếu trạng thái chưa bị thread khác thay đổi. Có thể dùng `compareAndSet(expected, update)` trong vòng lặp:
+
+~~~java
+import java.util.concurrent.atomic.AtomicInteger;
+
+public final class BoundedCounter {
+    private final AtomicInteger value = new AtomicInteger();
+
+    public boolean tryIncrement(int limit) {
+        for (;;) {
+            int current = value.get();
+
+            if (current >= limit) {
+                return false;
+            }
+
+            int next = current + 1;
+            if (value.compareAndSet(current, next)) {
+                return true;
+            }
+        }
+    }
+}
+~~~
+
+CAS chỉ cập nhật nếu giá trị hiện tại vẫn bằng `current`. Nếu thread khác thay đổi trước, compareAndSet trả false và vòng lặp đọc lại trạng thái mới.
+
+Trong ví dụ, kiểm tra giới hạn và cập nhật được gắn với nhau bằng CAS loop. Nếu chỉ viết:
+
+~~~java
+if (value.get() < limit) {
+    value.incrementAndGet();
+}
+~~~
+
+nhiều thread có thể cùng thấy còn chỗ rồi cùng tăng vượt limit.
+
+CAS loop cần ngắn và không thực hiện side effect trước khi CAS thành công. Nếu gọi gửi email, ghi database hoặc tăng một counter khác trước CAS, vòng lặp retry có thể thực hiện side effect nhiều lần.
+
+## 12. Atomic variable bảo vệ một giá trị, không tự bảo vệ invariant nhiều field
+
+Ví dụ một hệ thống có `successCount` và `failureCount`. Mỗi biến dùng AtomicInteger nên từng lần tăng riêng lẻ là atomic. Nhưng nếu báo cáo cần đọc hai giá trị tại cùng một snapshot, hai lời gọi get() có thể nằm ở hai thời điểm khác nhau trong lúc thread khác cập nhật.
+
+Tương tự, thao tác chuyển tiền cần kiểm tra balance rồi giảm balance và tăng ledger count. Chỉ thay balance bằng AtomicLong không khiến toàn bộ quy trình trở thành một transaction.
+
+| Nhu cầu | AtomicInteger/AtomicLong có đủ không? |
+| --- | --- |
+| Tăng một counter độc lập | Có |
+| Cấp sequence duy nhất trong một JVM | Có, nếu không reset và không overflow theo nghiệp vụ |
+| Kiểm tra giới hạn rồi tăng cùng một giá trị | Có thể dùng CAS loop |
+| Cập nhật hai counter phải luôn khớp nhau | Không, cần lock hoặc state nguyên tử tổng hợp |
+| Đọc snapshot nhất quán của nhiều field | Không, cần giao thức đồng bộ |
+| Cập nhật object phức tạp và rollback nhiều bước | Không, cần transaction/lock phù hợp |
+
+Khi một invariant trải qua nhiều field, dùng một lock bảo vệ toàn bộ các field và mọi thao tác liên quan. Không nên đặt mỗi field trong một AtomicInteger rồi giả định tất cả cùng được cập nhật như một đơn vị.
+
+## 13. Memory visibility của atomic operation
+
+Các atomic variable trong `java.util.concurrent.atomic` cung cấp memory effects tương ứng với thao tác volatile. Một thread cập nhật atomic variable và thread khác đọc cùng biến có thể quan sát giá trị được công bố theo hợp đồng bộ nhớ của API.
+
+Tuy nhiên, visibility của một atomic variable không đồng nghĩa mọi object khác được tham chiếu hoặc mọi field liên quan tự động thread-safe. Nếu thread A cập nhật nhiều field thường rồi chỉ tăng một AtomicInteger, thread B đọc các field đó cần có quan hệ publication/synchronization phù hợp theo đúng thứ tự.
+
+Hãy dùng atomic operation cho state mà nó đại diện. Nếu atomic variable là cờ publish cho một object bất biến đã được khởi tạo đầy đủ trước khi công bố, thiết kế phải bảo đảm các thao tác ghi object xảy ra trước thao tác atomic publish và reader dùng cơ chế acquire tương ứng để đọc. Với state phức tạp, lock thường dễ diễn giải và review hơn.
+
+## 14. Overflow, reset và vòng đời counter
+
+Phép tăng trên AtomicInteger và AtomicLong tuân theo số học số nguyên có dấu của Java. Khi vượt miền biểu diễn, giá trị quay vòng; API không tự phát hiện nghiệp vụ đã dùng hết sequence.
+
+Các câu hỏi cần trả lời:
+
+- Counter có thể tăng bao nhiêu lần trong vòng đời JVM?
+- Có cho phép reset counter khi worker vẫn đang cấp số không?
+- ID có cần duy nhất qua restart hoặc giữa nhiều instance không?
+- Nếu sequence chạm giới hạn, trả lỗi, chuyển epoch hay dùng ID khác?
+- Có thread nào được phép gọi set() làm thay đổi sequence trong khi đang cấp không?
+
+Reset một counter đang được nhiều thread dùng có thể làm tái sử dụng giá trị đã cấp. Nếu ID phải duy nhất, đừng reset tùy tiện. Nếu cần cấp ID phân tán hoặc bền vững, chọn một cơ chế có phạm vi đảm bảo tương ứng.
+
+## 15. Những lỗi thường gặp
+
+| Sai lầm | Hệ quả | Cách làm đúng |
 | --- | --- | --- |
-| `getAndIncrement()` | `2147483647` | `-2147483648` |
-| `incrementAndGet()` | `-2147483648` | `-2147483648` |
+| Nhầm `getAndIncrement()` trả giá trị mới | Gán sai sequence hoặc hiển thị lệch một đơn vị | Nhớ nó trả giá trị trước khi tăng |
+| Nhầm `incrementAndGet()` trả giá trị cũ | ID đầu tiên bị lệch theo quy ước mong muốn | Nhớ nó trả giá trị sau khi tăng |
+| Dùng `get()` rồi `set(current + 1)` | Lost update khi nhiều thread cùng tăng | Dùng atomic increment hoặc CAS |
+| Dùng AtomicInteger nhưng cần miền lớn hơn int | Overflow sớm hơn dự kiến | Dùng AtomicLong và vẫn xác định chính sách overflow |
+| Nghĩ các dòng log phản ánh thứ tự increment | Log có thể xen kẽ theo lịch thread | Phân biệt thứ tự atomic với thứ tự side effect |
+| Nghĩ atomic counter làm mọi field liên quan thread-safe | Invariant nhiều field có thể bị phá vỡ | Dùng lock/state tổng hợp |
+| Nghĩ get() ngay sau increment luôn đọc đúng giá trị vừa trả | Thread khác có thể cập nhật ở giữa | Dùng giá trị trả về của chính thao tác |
+| Reset counter khi đang cấp ID | Có thể tái sử dụng ID | Định nghĩa lifecycle và uniqueness rõ |
+| CAS loop có side effect trước khi CAS thành công | Retry gây lặp side effect | Chỉ commit side effect sau CAS thành công |
+| Không kiểm tra overflow | Sequence có thể quay vòng | Kiểm tra giới hạn bằng một giao thức atomic phù hợp |
 
-Bảng dùng hai bộ đếm độc lập cùng khởi tạo ở giá trị cực đại. Nếu dùng số để nhận diện duy nhất, cần xét cả việc tràn, đặt lại bộ đếm và vòng đời tiến trình; một phép tăng nguyên tử không tự giải quyết những yêu cầu đó.
+## 16. Bài tập thực hành
 
-## 7. Tự kiểm tra nhanh
+Một hệ thống cần cấp số thứ tự cho đơn hàng trong một tiến trình. Bộ đếm bắt đầu từ 1. Mỗi request cần nhận một số duy nhất, sau đó hệ thống hiển thị số đơn hàng đã cấp.
 
-1. Bộ đếm đang là 20, gọi `getAndIncrement()` trả gì? **20**, sau phép tăng lưu 21 nếu chưa có cập nhật tiếp.
-2. Một bộ đếm khác cũng đang 20, gọi `incrementAndGet()` trả gì? **21**.
-3. Muốn cấp số đầu tiên bằng 500 bằng `getAndIncrement()`, khởi tạo bao nhiêu? **500**.
-4. Nhận 21 từ `incrementAndGet()` rồi gọi `get()` có chắc vẫn là 21? **Không**, một luồng khác có thể đã cập nhật.
-5. Hai phương thức có làm phép tăng nguyên tử như nhau không? **Có**, khác biệt cần chọn ở đây là kết quả trước hay sau lần tăng.
+~~~java
+AtomicLong orderSequence = new AtomicLong(1L);
+~~~
+
+**Câu hỏi:**
+
+1. Nên gọi `getAndIncrement()` hay `incrementAndGet()` để request đầu tiên nhận số 1?
+2. Nếu dùng `incrementAndGet()` với giá trị ban đầu 1, request đầu tiên nhận số nào?
+3. Nếu hai thread gọi cùng lúc, vì sao chúng không nhận cùng sequence từ một AtomicLong?
+4. Nếu thread nhận số 1 bị chậm trước khi log, thread nhận số 2 có thể log trước không?
+5. Nếu cần hiển thị tổng số sequence đã cấp sau mỗi request, nên lấy giá trị cũ hay mới?
+6. Nếu tiến trình restart, AtomicLong trong heap có bảo đảm ID tiếp tục từ số trước không?
+7. Nếu muốn giới hạn sequence ở một giá trị tối đa, vì sao `if (get() < max) incrementAndGet()` không an toàn?
+8. Nếu hai field phải luôn được cập nhật đồng bộ, một AtomicLong có đủ không?
+
+### Đáp án định hướng
+
+1. Dùng `getAndIncrement()`; lần gọi đầu trả 1 rồi counter chuyển thành 2.
+2. Trả 2 vì incrementAndGet tăng trước khi trả.
+3. Mỗi lần tăng là atomic và được sắp xếp tại một điểm tuyến tính hóa trên cùng đối tượng.
+4. Có. Thứ tự log không phải thứ tự atomic operation.
+5. Dùng `incrementAndGet()` nếu muốn hiển thị count mới sau khi cấp.
+6. Không. AtomicLong chỉ tồn tại trong bộ nhớ tiến trình; cần lưu sequence bền vững hoặc dùng dịch vụ cấp ID.
+7. Hai thread có thể cùng thấy giá trị nhỏ hơn max rồi cùng tăng; cần CAS loop hoặc lock.
+8. Không. Cần lock hoặc một trạng thái tổng hợp được cập nhật nguyên tử theo hợp đồng phù hợp.
+
+## 17. Checklist chọn phương thức
+
+Trước khi gọi một phép tăng atomic, hãy tự hỏi:
+
+1. **Giá trị caller cần:** giá trị trước hay sau khi tăng?
+2. **Quy ước khởi tạo:** counter bắt đầu từ 0 hay 1?
+3. **Ý nghĩa biến nhận:** sequence được cấp, count mới hay chỉ side effect tăng?
+4. **Concurrency:** mọi thread có dùng cùng một AtomicInteger/AtomicLong không?
+5. **Uniqueness:** ID cần duy nhất trong một object, một JVM hay trên nhiều instance?
+6. **Overflow:** miền int/long có đủ cho vòng đời dữ liệu không?
+7. **Reset:** có thao tác nào set lại counter khi còn thread đang dùng không?
+8. **Compound invariant:** có field khác phải thay đổi cùng counter không?
+9. **Side effect:** log, database hoặc callback có thể hoàn tất khác thứ tự atomic không?
+10. **API phù hợp:** increment, add, compareAndSet hay lock phản ánh đúng hợp đồng?
+
+`getAndIncrement()` trả giá trị cũ rồi tăng; `incrementAndGet()` tăng rồi trả giá trị mới. Cả hai đều thực hiện phép tăng atomic trên cùng biến, nên khác biệt quyết định giá trị caller sử dụng chứ không quyết định giá trị cuối cùng của counter. Hãy dùng getAndIncrement cho sequence cần lấy giá trị hiện tại, incrementAndGet cho count cần giá trị sau cập nhật, và dùng lock hoặc CAS khi nghiệp vụ cần kiểm tra giới hạn hay giữ invariant vượt ra ngoài một biến. Những nguyên tắc này vẫn áp dụng trực tiếp khi dùng AtomicInteger và AtomicLong trong Java hiện đại.

@@ -1,247 +1,865 @@
-# `DelayQueue`, `Delayed` và thời điểm phần tử được lấy
+# DelayQueue, Delayed và thời điểm phần tử được lấy
 
-## 1. Mô hình: đã nằm trong hàng nhưng chưa đến lượt được lấy
+## 1. Bài toán: thêm ngay, lấy khi đến hạn
 
-Một hàng đợi thông thường trả lời câu hỏi “có phần tử nào không?”. `DelayQueue<E extends Delayed>` còn đặt thêm điều kiện: “phần tử ở đầu đã đến hạn chưa?”. Một phần tử có thể đang nằm trong hàng, được tính vào kích thước, nhưng chưa thể được lấy bằng `take()` hoặc `poll()`.
+Một hệ thống có thể cần lưu các phần tử chỉ được xử lý sau một thời điểm: session hết hạn, thông báo đến giờ gửi, cache cần làm mới, retry đã đến hạn hoặc bản ghi cần dọn sau một khoảng thời gian.
 
-Ví dụ, sau một lần gọi dịch vụ thất bại, chương trình muốn thử lại sau một khoảng chờ. Thay vì liên tục lấy công việc ra rồi tự kiểm tra thời gian, có thể gắn mốc được phép thử lại vào công việc và đưa nó vào `DelayQueue`. Luồng xử lý gọi `take()` để nhận công việc khi đủ điều kiện.
+`DelayQueue<E extends Delayed>` là một hàng đợi chặn trong Java Collections Framework dành cho kiểu dữ liệu có thời gian trễ. Phần tử có thời điểm hết hạn sớm nhất nằm ở đầu hàng đợi. Consumer chỉ lấy được phần tử khi thời gian trễ của nó đã hết.
 
-Cần phân biệt ba sự kiện:
+Điểm quan trọng:
 
-```text
-đưa phần tử vào hàng
-        ↓
-đến hạn: phần tử đủ điều kiện được lấy
-        ↓
-luồng xử lý lấy phần tử và thực hiện công việc
-```
+- Producer có thể **thêm phần tử vào queue ngay lập tức**, dù thời điểm xử lý còn ở tương lai.
+- `poll()` chỉ lấy phần tử đã đến hạn; nếu chưa có phần tử nào đến hạn, nó trả `null`.
+- `take()` chờ cho tới khi phần tử ở đầu đến hạn.
+- `peek()` có thể nhìn thấy phần tử đầu ngay cả khi phần tử đó chưa đến hạn.
+- `DelayQueue` không tự chạy công việc; một consumer phải lấy phần tử và thực hiện hành động tương ứng.
 
-Đến hạn không có nghĩa công việc tự chạy, cũng không có nghĩa phần tử tự biến mất. `DelayQueue` là cấu trúc lưu và phối hợp lấy dữ liệu theo thời gian; nó không tự tạo luồng để thực thi hành động.
-
-Các quy tắc về phần tử đầu hàng, phần tử hết thời gian chờ và phương thức lấy được mô tả trong [Java SE `DelayQueue`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/DelayQueue.html).
-
-## 2. `Delayed`: mỗi phần tử cung cấp thời gian còn lại và thứ tự
-
-`Delayed` kế thừa `Comparable<Delayed>`. Lớp phần tử phải thực hiện hai phương thức:
-
-```java
-long getDelay(TimeUnit unit);
-int compareTo(Delayed other);
-```
-
-Vai trò của chúng khác nhau:
-
-- `getDelay(unit)` trả thời gian còn lại theo đơn vị bên gọi yêu cầu. Giá trị dương nghĩa là còn phải đợi; bằng 0 hoặc âm nghĩa là đã đến hạn.
-- `compareTo(other)` xác định thứ tự giữa các phần tử. Phần tử có mốc đến hạn sớm hơn phải đứng trước phần tử có mốc đến hạn muộn hơn.
-
-Hai phương thức phải nhất quán về thứ tự thời gian. Đây là yêu cầu của [giao diện `Delayed`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Delayed.html). Không dùng `compareTo` để xếp theo tên hoặc độ ưu tiên nghiệp vụ trong khi `getDelay` lại dựa trên một mốc thời gian khác: một phần tử chưa đến hạn có thể che khuất phần tử đã đến hạn ở phía sau nếu thứ tự bị định nghĩa sai.
-
-Cách biểu diễn thường dùng cho khoảng chờ trong cùng tiến trình:
+Ví dụ khái niệm:
 
 ```text
-deadlineNanos = mốc thời gian ban đầu + khoảng chờ
-remainingNanos = deadlineNanos - System.nanoTime()
+Thời điểm hiện tại: 10:00:00
+
+Queue:
+  session-A hết hạn 10:00:10
+  session-B hết hạn 10:00:05
+  session-C hết hạn 10:00:30
+
+Thứ tự ưu tiên:
+  session-B -> session-A -> session-C
+
+10:00:00: producer thêm cả ba phần tử
+10:00:05: consumer lấy session-B
+10:00:10: consumer lấy session-A
+10:00:30: consumer lấy session-C
 ```
 
-Mốc đến hạn được lưu một lần. Thời gian còn lại được tính lại mỗi khi `getDelay` được gọi, nhờ vậy nó giảm dần theo thời gian.
+`DelayQueue` và `Delayed` có từ Java 5, vẫn là API chuẩn trong Java hiện đại. Chúng hữu ích khi cần một hàng đợi các sự kiện có thời điểm đủ điều kiện xử lý; với lịch chạy tác vụ tổng quát, `ScheduledExecutorService` thường là abstraction phù hợp hơn.
 
-Nếu mỗi lần gọi `getDelay` lại tạo một mốc “bây giờ cộng thêm 5 giây”, thời gian còn lại sẽ liên tục bị kéo dài và phần tử có thể không bao giờ đến hạn.
+## 2. DelayQueue và Delayed là gì?
 
-## 3. Vì sao dùng `System.nanoTime()` cho khoảng chờ?
-
-`System.currentTimeMillis()` mô tả thời gian đồng hồ gắn với lịch và có thể chịu điều chỉnh đồng hồ hệ thống. Đối với yêu cầu “đợi thêm một khoảng”, `System.nanoTime()` phù hợp để tính chênh lệch thời gian trong cùng JVM.
-
-Theo [tài liệu `System.nanoTime()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime()), giá trị này có gốc tùy ý, không phải thời điểm lịch để chuyển trực tiếp thành ngày giờ. Tên đơn vị nanosecond cũng không bảo đảm đồng hồ có độ phân giải thực tế đúng một nanosecond.
-
-Vì vậy:
-
-- Dùng hiệu hai giá trị từ cùng nguồn `nanoTime()` để đo khoảng thời gian.
-- Không ghi giá trị `nanoTime()` xuống cơ sở dữ liệu rồi dùng làm thời điểm đến hạn sau khi khởi động lại tiến trình.
-- Không so sánh trực tiếp mốc `nanoTime()` của hai máy để đồng bộ lịch.
-- Với công việc phải tồn tại qua lần khởi động lại, cần lưu mốc lịch hoặc dữ liệu lập lịch thích hợp và tính lại khoảng chờ khi nạp; `DelayQueue` chỉ là phần bộ nhớ cục bộ của giải pháp.
-
-Phép toán mốc thời gian bằng `long` cần giới hạn khoảng cách giữa các mốc đủ nhỏ để tránh nhầm thứ tự khi tràn số. Ví dụ bên dưới chỉ dùng các mốc quanh cùng một thời điểm và khoảng chờ ngắn; không phải bộ lập lịch cho các mốc cách nhau hàng thế kỷ.
-
-## 4. Những phương thức dễ gây hiểu nhầm
-
-Giả sử hàng chỉ chứa một phần tử còn phải đợi và chưa có phần tử nào đến hạn:
-
-| Phương thức | Kết quả hoặc hành vi |
-| --- | --- |
-| `size()` | Vẫn tính phần tử chưa đến hạn |
-| `isEmpty()` | `false` vì hàng vẫn có phần tử |
-| `peek()` | Có thể trả phần tử đầu dù nó chưa đến hạn; không loại phần tử |
-| `poll()` | Trả `null` vì chưa có phần tử đầu đã đến hạn để lấy |
-| `take()` | Đợi đến khi có phần tử đủ điều kiện; có thể bị ngắt |
-| `poll(timeout, unit)` | Chờ phần tử đủ điều kiện trong khoảng cho phép; hết thời gian mà chưa có thì trả `null` |
-| `remove()` không đối số | Chỉ lấy phần tử đầu đã đến hạn; không có thì ném `NoSuchElementException` |
-| `remove(object)` | Có thể gỡ phần tử được chỉ định dù nó chưa đến hạn |
-| `clear()` | Gỡ cả phần tử đến hạn và chưa đến hạn |
-
-Không dùng `isEmpty()` làm điều kiện khẳng định `take()` sẽ trả ngay. Với `DelayQueue`, “đang có dữ liệu” và “đang có dữ liệu được phép lấy” là hai trạng thái khác nhau.
-
-`drainTo` chỉ chuyển các phần tử đang đủ điều kiện được lấy, không phải một cách rút hết mọi lịch hẹn tương lai. Nếu cần xóa toàn bộ, đó là yêu cầu khác với lấy các phần tử sẵn sàng.
-
-Vòng lặp qua iterator cũng không thay thế các phương thức lấy: iterator nhìn thấy cả phần tử chưa đến hạn và không bảo đảm duyệt theo thứ tự đến hạn. Đừng dựa vào thứ tự in cả collection để kiểm chứng thứ tự lấy thực tế.
-
-### Hai khoảng thời gian trong `poll(timeout, unit)`
-
-Giả sử phần tử đầu còn 10 giây mới đến hạn, còn bên gọi chỉ muốn đợi 2 giây. `poll(2, SECONDS)` có thể trả `null` khi hết khoảng chờ của bên gọi; phần tử vẫn còn trong hàng và vẫn giữ mốc đến hạn cũ.
-
-Thời hạn của `poll` không sửa thời gian chờ của phần tử. Nếu một phần tử sớm hơn được thêm trong lúc chờ, thứ tự đầu hàng có thể thay đổi và lời gọi có thể nhận phần tử đủ điều kiện đó. Các thao tác lấy hỗ trợ ngắt qua `InterruptedException`; không đồng nhất bị ngắt với hết thời gian chờ.
-
-## 5. Ví dụ Java 17+ chạy được
-
-Lưu thành `DelayQueueDemo.java`. Lớp `TimedJob` lưu mốc đến hạn bất biến. Hai phần tử dùng chung mốc gốc để thứ tự thời gian rõ ràng, kể cả khi có độ trễ giữa các câu lệnh khởi tạo.
+`Delayed` là interface mở rộng `Comparable<Delayed>`. Một phần tử triển khai interface này phải cung cấp thời gian trễ còn lại và thứ tự so sánh:
 
 ```java
-import java.util.Objects;
+public interface Delayed extends Comparable<Delayed> {
+    long getDelay(TimeUnit unit);
+}
+```
+
+`DelayQueue<E extends Delayed>` là `BlockingQueue<E>` chỉ cho phép phần tử triển khai `Delayed`:
+
+```java
 import java.util.concurrent.DelayQueue;
 import java.util.concurrent.Delayed;
+
+DelayQueue<Delayed> queue = new DelayQueue<Delayed>();
+```
+
+Mô hình trách nhiệm:
+
+| Thành phần | Trách nhiệm |
+|---|---|
+| `Delayed` implementation | Giữ deadline hoặc thời điểm hết hạn, trả thời gian còn lại và so sánh thứ tự |
+| `DelayQueue` | Sắp phần tử theo thời gian trễ, hỗ trợ producer/consumer đồng thời |
+| Producer | Tạo và đưa phần tử vào queue |
+| Consumer | Chờ, lấy phần tử đã đến hạn rồi thực hiện công việc |
+| Ứng dụng | Xử lý retry, expiration, cleanup hoặc hành động nghiệp vụ |
+
+Queue không biết “session hết hạn” hay “gửi email”. Nó chỉ biết phần tử nào đang có thời gian trễ nhỏ nhất và phần tử nào đã đủ điều kiện được lấy.
+
+## 3. getDelay(TimeUnit): thời gian còn lại đến deadline
+
+`getDelay(unit)` trả về thời gian còn lại trước khi phần tử hết delay, được biểu diễn theo đơn vị yêu cầu:
+
+```java
+long remainingMillis = delayed.getDelay(TimeUnit.MILLISECONDS);
+long remainingNanos = delayed.getDelay(TimeUnit.NANOSECONDS);
+```
+
+Quy ước:
+
+- Giá trị dương: phần tử chưa đến hạn.
+- Giá trị bằng 0: đã đến hạn hoặc thời gian còn lại nhỏ hơn độ phân giải của đơn vị được yêu cầu.
+- Giá trị âm: deadline đã qua.
+
+`DelayQueue` dùng thời gian trễ để quyết định phần tử nào được lấy. Vì vậy, `getDelay` phải phản ánh deadline thực tế và giảm dần theo thời gian.
+
+Không trả về một con số cố định lúc tạo phần tử. Nếu chỉ lưu `delayMillis = 5000` rồi luôn trả về 5000, queue sẽ nghĩ phần tử không bao giờ đến hạn.
+
+Ví dụ đúng phải tính thời gian còn lại từ deadline:
+
+```java
+public long getDelay(TimeUnit unit) {
+    long remaining = deadlineNanos - System.nanoTime();
+    return unit.convert(remaining, TimeUnit.NANOSECONDS);
+}
+```
+
+## 4. compareTo(Delayed): xác định phần tử đứng đầu
+
+`Delayed` kế thừa `Comparable<Delayed>` nên implementation phải cung cấp `compareTo`. Thứ tự này cần nhất quán với `getDelay`: phần tử có thời gian còn lại ngắn hơn phải được xếp trước.
+
+Ví dụ:
+
+```java
+public int compareTo(Delayed other) {
+    long thisDelay = getDelay(TimeUnit.NANOSECONDS);
+    long otherDelay = other.getDelay(TimeUnit.NANOSECONDS);
+
+    if (thisDelay < otherDelay) {
+        return -1;
+    }
+    if (thisDelay > otherDelay) {
+        return 1;
+    }
+    return 0;
+}
+```
+
+Nếu `thisDelay` nhỏ hơn, đối tượng hiện tại đến hạn sớm hơn nên đứng trước.
+
+Trong ứng dụng thực tế, nên có quy tắc tie-breaker nếu hai phần tử có cùng deadline và cần thứ tự xác định. Nếu không, nhiều phần tử có cùng độ trễ có thể được xem là ngang thứ tự; `DelayQueue` không hứa FIFO theo thứ tự thêm vào cho mọi phần tử bằng nhau.
+
+Một comparator sai có thể khiến queue lấy phần tử chưa đến hạn trong khi một phần tử khác đã đến hạn. Do đó, `getDelay` và `compareTo` là hai phần của cùng một hợp đồng, cần được thiết kế và kiểm thử cùng nhau.
+
+## 5. Vì sao nên dùng System.nanoTime() cho deadline?
+
+Để đo thời gian trôi qua, nên dùng `System.nanoTime()` thay vì đồng hồ lịch `System.currentTimeMillis()`.
+
+`currentTimeMillis()` biểu diễn thời gian lịch và có thể bị thay đổi bởi đồng bộ NTP, chỉnh giờ thủ công hoặc thay đổi đồng hồ hệ thống. Nếu deadline được tính bằng đồng hồ lịch, một lần chỉnh đồng hồ có thể khiến phần tử đến hạn sớm hoặc muộn ngoài dự kiến.
+
+`nanoTime()` cung cấp nguồn thời gian đơn điệu phù hợp để tính elapsed time và deadline tương đối. Giá trị trả về không phải timestamp lịch và không có ý nghĩa để hiển thị ngày giờ.
+
+Mẫu:
+
+```java
+long delayNanos = TimeUnit.SECONDS.toNanos(30);
+long deadlineNanos = System.nanoTime() + delayNanos;
+
+long remainingNanos = deadlineNanos - System.nanoTime();
+```
+
+Phép trừ giữa hai giá trị `nanoTime` là cách chuẩn để đo thời gian. Với khoảng thời gian thực tế nhỏ hơn khoảng nửa miền long (xấp xỉ 292 năm), phép tính chênh lệch vẫn hoạt động đúng kể cả khi bộ đếm nano có wrap-around.
+
+Không lưu `System.nanoTime()` vào database như một thời điểm lịch có thể dùng lại sau khi process khởi động lại. Nếu deadline cần tồn tại qua restart hoặc trao đổi giữa máy, lưu timestamp lịch/Instant phù hợp rồi chuyển thành thời lượng tương đối bằng đồng hồ đơn điệu tại runtime.
+
+## 6. Một lớp Delayed bất biến
+
+Ví dụ sau tạo một phần tử có mã và deadline. Các trường quyết định thứ tự là `final`, vì thay đổi deadline khi object đang ở trong heap có thể làm hỏng thứ tự nội bộ.
+
+```java
+import java.util.concurrent.Delayed;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
-public class DelayQueueDemo {
-    private static final class TimedJob implements Delayed {
-        private final String name;
-        private final long deadlineNanos;
+public final class ExpiringTask implements Delayed {
+    private static final AtomicLong SEQUENCE = new AtomicLong();
 
-        TimedJob(String name, long baseNanos, long delayMillis) {
-            if (delayMillis < 0 || delayMillis > TimeUnit.DAYS.toMillis(30)) {
-                throw new IllegalArgumentException("delay must be within 30 days");
-            }
-            this.name = Objects.requireNonNull(name);
-            this.deadlineNanos = baseNanos
-                    + TimeUnit.MILLISECONDS.toNanos(delayMillis);
+    private final String id;
+    private final long deadlineNanos;
+    private final long sequence;
+
+    public ExpiringTask(String id, long delay, TimeUnit unit) {
+        if (id == null || unit == null) {
+            throw new NullPointerException();
         }
 
-        @Override
-        public long getDelay(TimeUnit unit) {
-            long remaining = deadlineNanos - System.nanoTime();
-            return unit.convert(remaining, TimeUnit.NANOSECONDS);
+        long delayNanos = unit.toNanos(delay);
+        if (delayNanos < 0) {
+            delayNanos = 0;
         }
 
-        @Override
-        public int compareTo(Delayed other) {
-            if (this == other) {
-                return 0;
-            }
-            TimedJob that = (TimedJob) other;
-            long difference = this.deadlineNanos - that.deadlineNanos;
-            return Long.compare(difference, 0L);
-        }
-
-        @Override
-        public String toString() {
-            return name;
-        }
+        this.id = id;
+        this.deadlineNanos = System.nanoTime() + delayNanos;
+        this.sequence = SEQUENCE.getAndIncrement();
     }
 
-    public static void main(String[] args) throws InterruptedException {
-        DelayQueue<TimedJob> queue = new DelayQueue<>();
-        long base = System.nanoTime();
-        TimedJob ready = new TimedJob("ready", base, 0);
-        TimedJob later = new TimedJob("later", base, 150);
+    public String getId() {
+        return id;
+    }
 
-        // Cố ý thêm phần tử đến hạn muộn hơn trước.
-        queue.offer(later);
-        queue.offer(ready);
-        System.out.println("size: " + queue.size());
-        System.out.println("peek: " + queue.peek());
-        System.out.println("poll: " + queue.poll());
+    @Override
+    public long getDelay(TimeUnit unit) {
+        long remaining = deadlineNanos - System.nanoTime();
+        return unit.convert(remaining, TimeUnit.NANOSECONDS);
+    }
 
-        TimedJob taken = queue.take();
-        System.out.println("take: " + taken);
-        System.out.println("expired when taken: "
-                + (taken.getDelay(TimeUnit.NANOSECONDS) <= 0));
-        System.out.println("size after takes: " + queue.size());
-        System.out.println("poll empty: " + queue.poll());
+    @Override
+    public int compareTo(Delayed other) {
+        if (other == this) {
+            return 0;
+        }
+
+        if (other instanceof ExpiringTask) {
+            ExpiringTask that = (ExpiringTask) other;
+            long difference = deadlineNanos - that.deadlineNanos;
+
+            if (difference < 0) {
+                return -1;
+            }
+            if (difference > 0) {
+                return 1;
+            }
+
+            if (sequence < that.sequence) {
+                return -1;
+            }
+            if (sequence > that.sequence) {
+                return 1;
+            }
+            return 0;
+        }
+
+        long thisDelay = getDelay(TimeUnit.NANOSECONDS);
+        long otherDelay = other.getDelay(TimeUnit.NANOSECONDS);
+
+        if (thisDelay < otherDelay) {
+            return -1;
+        }
+        if (thisDelay > otherDelay) {
+            return 1;
+        }
+        return 0;
     }
 }
 ```
 
-Biên dịch và chạy:
+Các điểm cần chú ý:
 
-```shell
-javac --release 17 DelayQueueDemo.java
-java DelayQueueDemo
-```
+- `deadlineNanos` được tính một lần lúc tạo object.
+- `getDelay` trả về chênh lệch giữa deadline và thời gian đơn điệu hiện tại.
+- `compareTo` sắp theo deadline; nếu cùng deadline, dùng sequence để tạo thứ tự ổn định trong nhóm task cùng loại.
+- Với khoảng delay nhỏ hơn miền chênh lệch an toàn của `nanoTime`, phép trừ deadline hoạt động qua wrap-around.
+- Không thay đổi deadline hoặc sequence khi object còn nằm trong queue.
 
-Stdout:
+Ví dụ dùng `AtomicLong` để tạo sequence có từ Java 5. Nếu sequence được dùng trong một hệ thống chạy liên tục cực lâu, cần hiểu bộ đếm long có thể wrap-around; trong thực tế số lần thêm cần để xảy ra điều này rất lớn.
 
-```text
-size: 2
-peek: ready
-poll: ready
-take: later
-expired when taken: true
-size after takes: 0
-poll empty: null
-```
+## 7. Thêm phần tử: offer, put và add không chờ deadline
 
-Những điểm cần đọc từ ví dụ:
-
-1. `ready` có mốc sớm hơn `later` dù được thêm sau. Hàng đợi ưu tiên mốc đến hạn, không phải thứ tự thêm.
-2. `ready` có khoảng chờ bằng 0 nên đủ điều kiện ngay. `poll()` lấy nó ra.
-3. `take()` chỉ lấy `later` sau khi mốc của nó đã đạt đến. Nếu luồng chính đã chạy chậm đến mức vượt mốc 150 ms trước khi gọi `take`, lời gọi này có thể trả ngay; nếu chưa, nó đợi phần thời gian còn lại.
-4. Chương trình không in thời gian thực tế như một con số cố định. stdout không đòi hỏi JVM phải lập lịch đúng tại mốc 150 ms.
-5. Cuối chương trình dùng `poll()` khi trống để nhận `null`; gọi thêm `take()` lúc đó có thể chờ vô hạn vì không còn bên thêm dữ liệu.
-
-Giới hạn 30 ngày trong constructor là ràng buộc riêng của ví dụ, không phải giới hạn của API `DelayQueue`. Trong ví dụ, mọi phần tử có cùng kiểu `TimedJob`, dùng cùng mốc gốc. Phép ép kiểu trong `compareTo` phục vụ thiết kế đó; không trộn các lớp `Delayed` có quy tắc thời gian khác vào cùng hàng.
-
-## 6. Vì sao cách tính và so sánh trong ví dụ quan trọng?
-
-### Đổi đơn vị ở bước trả kết quả
-
-`getDelay` tính phần còn lại bằng nanosecond rồi dùng `unit.convert`. Không trả giá trị millisecond cố định bất kể tham số `unit`. Nếu trả sai đơn vị, hàng đợi có thể đợi sai độ dài hoặc đánh giá sai thời điểm sẵn sàng.
-
-Phép đổi từ nanosecond sang đơn vị lớn hơn có thể làm tròn về 0. Chẳng hạn còn chưa đủ một millisecond thì kết quả theo millisecond có thể bằng 0 dù kết quả theo nanosecond vẫn dương. `DelayQueue` xác định đã đến hạn dựa trên kết quả theo nanosecond; đừng tự dùng kết quả đã làm tròn để khẳng định phần tử đã đến hạn với độ chính xác cao hơn nó thể hiện.
-
-### So sánh các mốc cố định
-
-`compareTo` so sánh mốc đến hạn đã lưu, không gọi lần lượt `getDelay` trên hai đối tượng ở hai thời điểm khác nhau để tạo thứ tự dao động. Mốc sớm hơn phải luôn đứng trước mốc muộn hơn trong phạm vi thiết kế.
-
-Không viết:
+Một hiểu lầm thường gặp là `DelayQueue.offer(task)` sẽ chờ đến khi task hết delay mới nhận. Thực tế, producer đưa phần tử vào queue **ngay lập tức**, dù deadline còn xa.
 
 ```java
-return (int) (this.deadlineNanos - that.deadlineNanos);
+DelayQueue<ExpiringTask> queue =
+        new DelayQueue<ExpiringTask>();
+
+queue.offer(new ExpiringTask("session-A", 30, TimeUnit.SECONDS));
+queue.put(new ExpiringTask("session-B", 2, TimeUnit.MINUTES));
+queue.add(new ExpiringTask("session-C", 5, TimeUnit.SECONDS));
+
+System.out.println(queue.size()); // 3
 ```
 
-Đoạn trên chỉ minh họa lỗi, không phải một phương thức hoàn chỉnh. Ép hiệu `long` xuống `int` làm mất phần cao và có thể đảo dấu. Ví dụ dùng `Long.compare(difference, 0L)` để giữ dấu của hiệu trong phạm vi chênh lệch được thiết kế.
+`DelayQueue` không có capacity hữu hạn theo cấu hình thông thường, vì thế:
 
-Phép lấy hiệu cũng đòi hỏi các mốc không cách nhau quá nửa dải số `long` tính theo nanosecond, cỡ 292 năm. Với cùng mốc gốc và khoảng chờ tối đa 30 ngày trong chương trình, điều kiện này được đáp ứng. Không mở rộng ví dụ thành lịch hẹn vô hạn mà bỏ qua giả định ấy.
+- `offer(e)` thêm ngay nếu phần tử hợp lệ.
+- `put(e)` cũng thêm ngay, không chờ consumer lấy chỗ.
+- `offer(e, timeout, unit)` không cần chờ capacity như queue bounded.
+- Queue không chấp nhận `null`.
+- `remainingCapacity()` trả `Integer.MAX_VALUE` theo hợp đồng của queue không giới hạn.
 
-### Mốc bằng nhau không mặc định giữ thứ tự thêm
+`put` vẫn khai báo `InterruptedException` do nó triển khai `BlockingQueue`, nhưng thao tác thêm vào DelayQueue không chờ phần tử hết hạn và không chặn vì queue đầy.
 
-Nếu hai phần tử có cùng mốc đến hạn, `compareTo` có thể trả 0. `DelayQueue` không hứa giữ thứ tự thêm giữa những phần tử đồng hạng. Nếu ứng dụng cần thứ tự xác định khi bằng mốc, có thể thêm số thứ tự làm tiêu chí phụ, nhưng vẫn phải để mốc đến hạn là tiêu chí chính.
+**DelayQueue không tạo backpressure bằng capacity.** Nếu producer thêm nhanh hơn consumer xử lý, số phần tử chờ có thể tăng và tiêu tốn bộ nhớ. Ứng dụng cần admission control, giới hạn đầu vào hoặc chính sách dọn dẹp riêng nếu backlog phải bị giới hạn.
 
-## 7. Sửa lịch, hủy và xử lý đồng thời
+## 8. poll(): chỉ lấy phần tử đã đến hạn
 
-Không sửa trực tiếp mốc đến hạn của một đối tượng đang nằm trong hàng. Hàng đợi không tự biết trường bên trong vừa thay đổi để sắp xếp lại đúng vị trí. Ngoài vấn đề thứ tự, việc sửa không đồng bộ còn có thể tạo lỗi giữa các luồng.
+`poll()` là thao tác không chờ. Nó trả về và xóa phần tử đầu nếu phần tử đó đã hết delay; nếu queue rỗng hoặc phần tử đầu chưa đến hạn, nó trả `null`.
 
-Một thiết kế dễ kiểm soát hơn là giữ đối tượng bất biến. Khi cần đổi lịch, gỡ đối tượng cũ và thêm một đối tượng mới mang mốc mới. Tuy nhiên, hai thao tác đó không tự tạo thành một giao dịch: luồng xử lý có thể đã lấy đối tượng cũ trước khi yêu cầu gỡ đến nơi.
+```java
+ExpiringTask task = queue.poll();
 
-Nếu cần hủy chắc chắn theo yêu cầu nghiệp vụ, nên có trạng thái hoặc phiên bản của công việc được kiểm tra trước khi thực hiện, cùng cơ chế đồng bộ phù hợp. `remove(object)` thành công chỉ chứng minh phần tử đó đã được gỡ khỏi hàng tại thao tác ấy; nó không thu hồi một công việc đã được luồng khác lấy và bắt đầu chạy.
+if (task == null) {
+    System.out.println("Chưa có task nào đến hạn");
+} else {
+    processExpired(task);
+}
+```
 
-Luồng chờ ở `take()` phải có cách dừng, thường là chính sách ngắt luồng ở lớp quản lý. Khi bắt `InterruptedException`, truyền ra lớp quyết định hoặc khôi phục cờ ngắt và kết thúc vòng lặp theo thiết kế. Một “phần tử báo dừng” mang thời gian chờ xa trong tương lai sẽ không được lấy ngay, nên không thể áp dụng máy móc cách báo dừng của hàng FIFO thường.
+Điều quan trọng là `poll()` không trả phần tử đầu chỉ vì nó đang đứng đầu heap. Phần tử đầu vẫn có thể còn thời gian chờ.
 
-## 8. Không có giới hạn dung lượng và không có cam kết chạy đúng giờ
+Nếu muốn kiểm tra phần tử nào đang ở đầu, dù chưa đến hạn, dùng `peek()`. Nếu muốn đợi cho đến khi một phần tử đủ điều kiện, dùng `take()` hoặc `poll(timeout, unit)`.
 
-`DelayQueue` không đặt trần dung lượng. `remainingCapacity()` trả `Integer.MAX_VALUE`; `put` không chờ chỗ trống và thời hạn truyền cho `offer(e, timeout, unit)` không tạo một giới hạn dung lượng. Không nhầm thời hạn tiếp nhận của phương thức `offer` với khoảng trì hoãn được mã hóa trong chính phần tử.
+## 9. peek(): xem đầu queue kể cả khi chưa hết delay
 
-Nếu tốc độ thêm lịch lớn hơn tốc độ lấy và xử lý, dữ liệu có thể tích lũy trong heap. Cần giới hạn tiếp nhận ở lớp ứng dụng khi phù hợp, đo số phần tử chờ và tránh giữ dữ liệu lớn không cần thiết trong từng phần tử.
+`peek()` trả về phần tử đầu theo thứ tự ưu tiên hiện tại mà không xóa nó. Khác với `poll()`, `peek()` không yêu cầu delay đã hết.
 
-Thời điểm đến hạn chỉ là thời điểm **sớm nhất phần tử đủ điều kiện được lấy**. Luồng có thể được lập lịch muộn, đang xử lý công việc khác hoặc phải chờ tài nguyên. Có nhiều luồng xử lý cũng không bảo đảm công việc đến hạn sớm hơn sẽ hoàn thành trước.
+```java
+ExpiringTask head = queue.peek();
 
-Nếu mục tiêu là “chạy một `Runnable` sau một khoảng chờ” và muốn có sẵn cơ chế thực thi, hủy và quản lý nhóm luồng, hãy phân biệt nhu cầu đó với việc tự dùng `DelayQueue` làm cấu trúc dữ liệu. Bài này tập trung vào điều kiện lấy phần tử, không coi `DelayQueue` là một bộ lập lịch bền vững hay có độ chính xác thời gian thực.
+if (head != null) {
+    long remainingMs = head.getDelay(TimeUnit.MILLISECONDS);
+    System.out.println("Task đầu còn " + remainingMs + " ms");
+}
+```
 
-## 9. Tự kiểm tra bằng tình huống
+Ví dụ queue có task đến hạn sau 30 giây:
 
-Giả sử `A` được thêm trước, đến hạn sau 30 giây; `B` được thêm sau, đến hạn sau 10 giây; hai mốc đều tính từ cùng một thời điểm, chưa có luồng nào lấy dữ liệu.
+- `peek()` có thể trả task ngay bây giờ.
+- `poll()` trả `null` cho tới khi task hết delay.
+- `take()` chờ tới khi task đủ điều kiện.
 
-1. Ở thời điểm sau 5 giây, `size()`, `peek()` và `poll()` có thể cho thấy gì?
-2. Nếu gọi `poll(2, SECONDS)` tại thời điểm đó mà không có phần tử mới, nó có đổi mốc của `B` thành 7 giây không?
-3. Khi cả hai đã đến hạn, phần tử nào được lấy trước?
-4. Có thể dùng `remove(A)` trước mốc 30 giây để gỡ `A` không?
-5. Vì sao không nên cập nhật trực tiếp mốc thời gian của `A` khi nó vẫn nằm trong hàng?
+Do đó, `peek()` thích hợp để quan sát deadline sắp tới hoặc hiển thị thời gian còn lại, nhưng không có nghĩa task đã sẵn sàng xử lý.
 
-Gợi ý: (1) `size()` là 2; `peek()` trả `B`; `poll()` trả `null`. (2) Không, chỉ giới hạn khoảng chờ của bên gọi; mốc `B` vẫn là 10 giây. (3) `B` trước `A`, dựa trên mốc đến hạn. (4) Có thể, nếu `A` vẫn còn trong hàng và khớp đối tượng cần gỡ. (5) Cấu trúc sắp xếp không tự điều chỉnh vì trường bên trong bị sửa; nên giữ mốc bất biến và thiết kế đổi lịch có xét đến xử lý đồng thời.
+## 10. take(): chờ cho đến khi phần tử đầu đến hạn
+
+`take()` là thao tác chặn chính của DelayQueue. Nếu queue rỗng, consumer chờ phần tử được thêm. Nếu phần tử đầu chưa đến hạn, consumer chờ khoảng thời gian còn lại. Khi phần tử đến hạn, nó được lấy ra.
+
+```java
+try {
+    ExpiringTask expired = queue.take();
+    processExpired(expired);
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+}
+```
+
+Một vòng consumer đơn giản:
+
+```java
+public final class ExpirationWorker implements Runnable {
+    private final DelayQueue<ExpiringTask> queue;
+
+    public ExpirationWorker(DelayQueue<ExpiringTask> queue) {
+        this.queue = queue;
+    }
+
+    @Override
+    public void run() {
+        while (!Thread.currentThread().isInterrupted()) {
+            try {
+                ExpiringTask task = queue.take();
+                expire(task);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void expire(ExpiringTask task) {
+        System.out.println("Expire " + task.getId());
+    }
+}
+```
+
+Khi thread bị interrupt trong lúc `take` đang chờ, `take` ném `InterruptedException`. Vòng lặp khôi phục interrupt status; điều kiện vòng lặp sau đó kết thúc. Nếu có tài nguyên cần giải phóng, đặt logic cleanup trong `finally` hoặc lifecycle của worker.
+
+Không nuốt `InterruptedException` rồi tiếp tục chờ vô hạn, vì điều đó làm mất tín hiệu dừng từ ứng dụng.
+
+## 11. poll(timeout, unit): chờ có giới hạn
+
+`poll(timeout, unit)` chờ tối đa thời lượng chỉ định để lấy một phần tử đã hết delay:
+
+```java
+try {
+    ExpiringTask task =
+            queue.poll(2, TimeUnit.SECONDS);
+
+    if (task == null) {
+        System.out.println("Không có task đến hạn trong thời gian chờ");
+    } else {
+        processExpired(task);
+    }
+} catch (InterruptedException ex) {
+    Thread.currentThread().interrupt();
+}
+```
+
+Phương thức có thể trở về `null` trong hai tình huống:
+
+- Queue không có phần tử nào đến hạn trong thời gian chờ.
+- Thời gian chờ đã hết trước khi phần tử đầu đến hạn.
+
+Đây là timeout của **thao tác lấy phần tử**, không hủy hoặc xóa các phần tử đang nằm trong queue. Sau khi caller nhận `null`, các phần tử đó vẫn có thể đến hạn về sau.
+
+## 12. Bảng so sánh các thao tác
+
+| Thao tác | Có chờ không? | Có yêu cầu delay hết không? | Xóa phần tử? |
+|---|---|---|---|
+| `offer(e)` | Không | Không | Thêm |
+| `put(e)` | Không chờ capacity | Không | Thêm |
+| `poll()` | Không | Có | Có nếu đã đến hạn |
+| `peek()` | Không | Không | Không |
+| `take()` | Có | Có | Có |
+| `poll(timeout, unit)` | Có giới hạn | Có | Có nếu đến hạn trong thời gian chờ |
+| `remove(Object)` | Không | Không | Có nếu tìm thấy phần tử |
+
+Phân biệt `remove(Object)` với `poll()`:
+
+- `poll()` chỉ lấy phần tử đầu đã đến hạn.
+- `remove(object)` có thể xóa phần tử được chỉ định ngay cả khi delay của nó chưa hết.
+- `peek()` chỉ quan sát phần tử đầu, không phải phép xác nhận đã đến hạn.
+
+Với `drainTo`, queue chuyển các phần tử **đang khả dụng**, tức các phần tử đã hết delay; nó không lấy các phần tử còn đang chờ hạn.
+
+## 13. Queue được sắp xếp theo deadline, không phải thứ tự thêm
+
+`DelayQueue` dùng thứ tự do `compareTo` của phần tử `Delayed` cung cấp. Phần tử có thời gian còn lại ngắn nhất đứng đầu.
+
+Ví dụ producer thêm theo thứ tự C, A, B:
+
+```java
+queue.offer(new ExpiringTask("C", 30, TimeUnit.SECONDS));
+queue.offer(new ExpiringTask("A", 5, TimeUnit.SECONDS));
+queue.offer(new ExpiringTask("B", 15, TimeUnit.SECONDS));
+```
+
+Thứ tự đủ điều kiện lấy sẽ là A, B, C, không phải C, A, B.
+
+Sơ đồ:
+
+```text
+Producer thêm: C(30s), A(5s), B(15s)
+
+Heap ưu tiên:
+       A(5s)
+       /   \
+   C(30s)  B(15s)
+
+Khi hết hạn:
+  A -> B -> C
+```
+
+Đây là thứ tự theo deadline. Nếu hai task có deadline giống nhau, muốn FIFO thì cần sequence tie-breaker trong `compareTo`. Không nên giả định DelayQueue tự đảm bảo thứ tự thêm giữa mọi phần tử có cùng thời gian.
+
+## 14. Iterator và size không phản ánh danh sách đã đến hạn
+
+`size()` đếm **tất cả phần tử đang lưu trong queue**, bao gồm cả phần tử chưa hết delay.
+
+```java
+int allTasks = queue.size();
+ExpiringTask head = queue.peek();
+
+System.out.println("Tổng task đang lưu: " + allTasks);
+System.out.println("Task đầu còn: " +
+        (head == null ? "none" :
+         head.getDelay(TimeUnit.MILLISECONDS) + " ms"));
+```
+
+Iterator của `DelayQueue` không bảo đảm duyệt theo thứ tự ưu tiên. Không dùng vòng `for-each` để giả định các task xuất hiện theo deadline tăng dần.
+
+```java
+for (ExpiringTask task : queue) {
+    // Không được giả định vòng lặp theo thứ tự deadline.
+    inspect(task);
+}
+```
+
+Nếu cần xử lý theo deadline, dùng `take()` hoặc `poll()` lặp lại. Nếu cần một snapshot được sắp xếp để hiển thị, sao chép phần tử sang list rồi sắp xếp bằng comparator nhất quán với deadline.
+
+`remainingCapacity()` trả `Integer.MAX_VALUE`; vì queue không giới hạn, tỷ lệ sử dụng capacity không có ý nghĩa như ở `ArrayBlockingQueue`.
+
+## 15. Cập nhật deadline: không sửa khóa khi object còn trong queue
+
+Một lỗi nguy hiểm là thay đổi trường deadline của phần tử sau khi đã thêm vào DelayQueue:
+
+```java
+// Thiết kế không an toàn:
+task.setDeadlineNanos(newDeadline);
+```
+
+Queue đã sắp xếp object theo deadline cũ. Nếu deadline thay đổi mà heap không được sắp xếp lại, phần tử có thể nằm sai vị trí:
+
+- Task mới đến hạn sớm hơn nhưng vẫn nằm phía dưới.
+- Consumer chờ theo deadline cũ ở đầu queue.
+- Task đến hạn có thể bị xử lý muộn.
+- Kết quả của `compareTo` có thể không còn phù hợp với cấu trúc hiện tại.
+
+Cách đơn giản, an toàn hơn:
+
+1. Tạo phần tử mới bất biến với deadline mới.
+2. Xóa phần tử cũ khỏi queue bằng `remove(old)` nếu nó vẫn còn đó.
+3. Thêm phần tử mới bằng `offer(new)`.
+4. Dùng ID/version để bỏ qua bản ghi cũ nếu consumer đã lấy nó trước lúc xóa.
+
+Ví dụ:
+
+```java
+ExpiringTask oldTask = currentById.get("session-A");
+
+if (oldTask != null) {
+    queue.remove(oldTask);
+}
+
+ExpiringTask replacement =
+        new ExpiringTask("session-A", 60, TimeUnit.SECONDS);
+
+currentById.put("session-A", replacement);
+queue.offer(replacement);
+```
+
+Đoạn code khái niệm cần được bảo vệ bằng một giao thức đồng bộ nếu nhiều thread cùng gia hạn hoặc consumer cùng xử lý session. `remove` và `offer` không tạo thành một transaction nguyên tử.
+
+## 16. Hủy hoặc thay lịch an toàn bằng version
+
+Trong hệ thống có nhiều yêu cầu gia hạn session, một consumer có thể lấy task cũ đúng lúc producer thay deadline. Chỉ dựa vào `remove` là chưa đủ để loại bỏ race giữa thao tác lấy và thao tác cập nhật.
+
+Một chiến lược phổ biến là gắn version:
+
+```java
+final class SessionExpiry implements Delayed {
+    private final String sessionId;
+    private final long version;
+    private final long deadlineNanos;
+
+    SessionExpiry(String sessionId, long version, long delay, TimeUnit unit) {
+        this.sessionId = sessionId;
+        this.version = version;
+        this.deadlineNanos =
+                System.nanoTime() + unit.toNanos(delay);
+    }
+
+    public String getSessionId() {
+        return sessionId;
+    }
+
+    public long getVersion() {
+        return version;
+    }
+
+    @Override
+    public long getDelay(TimeUnit unit) {
+        return unit.convert(
+                deadlineNanos - System.nanoTime(),
+                TimeUnit.NANOSECONDS);
+    }
+
+    @Override
+    public int compareTo(Delayed other) {
+        long a = getDelay(TimeUnit.NANOSECONDS);
+        long b = other.getDelay(TimeUnit.NANOSECONDS);
+        if (a < b) return -1;
+        if (a > b) return 1;
+
+        if (other instanceof SessionExpiry) {
+            SessionExpiry that = (SessionExpiry) other;
+            int byId = sessionId.compareTo(that.sessionId);
+            if (byId != 0) return byId;
+            return version < that.version ? -1 :
+                    (version > that.version ? 1 : 0);
+        }
+        return 0;
+    }
+}
+```
+
+Khi consumer lấy task:
+
+```java
+SessionExpiry expiry = queue.take();
+
+Long currentVersion = versions.get(expiry.getSessionId());
+
+if (currentVersion != null
+        && currentVersion.longValue() == expiry.getVersion()) {
+    expireSession(expiry.getSessionId());
+} else {
+    // Task cũ đã được thay bằng version mới; bỏ qua.
+}
+```
+
+Version ngăn task cũ hết hạn làm ảnh hưởng trạng thái mới. Trong ứng dụng thật, cập nhật version và trạng thái session phải được đồng bộ hoặc thực hiện qua một kho dữ liệu có atomic operation phù hợp. `DelayQueue` chỉ sắp lịch, không cung cấp transaction giữa queue và map.
+
+## 17. DelayQueue không phải ScheduledExecutorService
+
+Hai API đều có khái niệm thời gian, nhưng mục tiêu khác nhau:
+
+| Tiêu chí | `DelayQueue` | `ScheduledExecutorService` |
+|---|---|---|
+| Vai trò | Hàng đợi phần tử có delay | Thực thi task theo lịch |
+| Phần tử | Phải implement `Delayed` | `Runnable` hoặc `Callable<V>` |
+| Consumer | Ứng dụng tự viết bằng `take/poll` | Executor quản lý worker |
+| Lịch lặp | Tự xây logic reschedule | Có `scheduleAtFixedRate` và `scheduleWithFixedDelay` |
+| Hủy | Xóa phần tử hoặc quản lý trạng thái/version | `ScheduledFuture.cancel` |
+| Xử lý exception | Consumer/ứng dụng tự xử lý | Future của scheduled task lưu trạng thái hoàn tất bất thường |
+| Phù hợp | Expiration queue, retry queue, deadline event | Timer tác vụ và công việc định kỳ |
+
+Nếu chỉ cần chạy một tác vụ sau 30 giây, `ScheduledExecutorService.schedule` thường đơn giản và an toàn hơn tự tạo DelayQueue cùng consumer.
+
+`DelayQueue` phù hợp hơn khi queue là một phần của mô hình dữ liệu: ứng dụng cần quản lý nhiều đối tượng hết hạn, phối hợp consumer riêng, hủy/thay deadline theo ID hoặc tích hợp một expiration pipeline.
+
+## 18. DelayQueue không cung cấp backpressure
+
+`DelayQueue` không giới hạn số phần tử bằng capacity hữu hạn. Producer có thể tiếp tục thêm task ngay cả khi consumer xử lý chậm.
+
+Điều đó có nghĩa:
+
+- `offer` không phải điểm kiểm soát tải.
+- `put` không chờ consumer lấy phần tử.
+- `remainingCapacity` không phản ánh một giới hạn thực tế của heap.
+- Queue có thể giữ nhiều object và tham chiếu tới dữ liệu liên quan.
+- Nếu task có deadline xa, chúng có thể nằm trong queue lâu và chiếm bộ nhớ.
+
+Nếu hệ thống cần giới hạn backlog, hãy đặt admission control trước khi thêm:
+
+- Giới hạn số session/lịch đang hoạt động.
+- Dùng semaphore để giới hạn số đăng ký.
+- Từ chối hoặc gộp lịch trùng theo key.
+- Xóa lịch cũ khi gia hạn hoặc khi entity kết thúc.
+- Đo queue size và đặt ngưỡng vận hành ở tầng ứng dụng.
+
+Không nên dùng `remainingCapacity()` của DelayQueue như một quota. Nó trả giá trị lớn theo hợp đồng queue không giới hạn.
+
+## 19. Consumer nhiều thread và tính an toàn đồng thời
+
+`DelayQueue` là một concurrent blocking queue: nhiều producer có thể thêm phần tử và nhiều consumer có thể chờ lấy phần tử. Các thao tác queue được đồng bộ theo hợp đồng thread-safe.
+
+Tuy nhiên, thread-safe của queue không đồng nghĩa mọi trạng thái liên quan cũng thread-safe:
+
+- Map tra cứu theo ID cần cấu trúc concurrent hoặc khóa riêng.
+- Trạng thái session cần atomic update hoặc đồng bộ.
+- Đối tượng `Delayed` nên bất biến trong khi ở queue.
+- Consumer cần idempotency nếu xử lý expiration có thể được retry.
+- Nếu nhiều consumer cùng nhận task, mỗi phần tử chỉ được lấy khỏi queue bởi một consumer, nhưng nghiệp vụ phía sau vẫn cần xử lý lỗi và tính lặp an toàn.
+
+Ví dụ consumer loop nhiều worker:
+
+```java
+public final class ExpiryConsumer implements Runnable {
+    private final DelayQueue<ExpiringTask> queue;
+
+    public ExpiryConsumer(DelayQueue<ExpiringTask> queue) {
+        this.queue = queue;
+    }
+
+    @Override
+    public void run() {
+        while (!Thread.currentThread().isInterrupted()) {
+            try {
+                ExpiringTask task = queue.take();
+                process(task);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void process(ExpiringTask task) {
+        // Xử lý idempotent; kiểm tra version/trạng thái nghiệp vụ.
+    }
+}
+```
+
+Có thể submit nhiều instance `ExpiryConsumer` vào executor. Nếu task xử lý nặng, nhiều consumer có thể tăng throughput; nhưng cần tránh làm quá tải database hoặc dịch vụ phụ thuộc.
+
+## 20. Độ phức tạp và hiệu năng
+
+`DelayQueue` trong JDK được triển khai dựa trên cấu trúc heap ưu tiên. Có thể dùng các ước lượng thực tế sau để dự đoán chi phí, nhưng đây không phải cam kết Big-O bắt buộc cho mọi implementation của interface:
+
+| Thao tác | Độ phức tạp thường gặp | Lý do |
+|---|---|---|
+| `offer/add` | `O(log n)` | Chèn vào heap và điều chỉnh vị trí |
+| `peek` | `O(1)` | Đọc phần tử đầu heap |
+| `poll` lấy phần tử đến hạn | `O(log n)` | Lấy gốc và khôi phục heap |
+| `take` | `O(log n)` cho phần lấy, cộng thời gian chờ | Chờ deadline rồi loại gốc |
+| `remove(Object)` | `O(n)` thường gặp | Tìm phần tử tùy ý trong heap rồi sửa cấu trúc |
+| `size` | `O(1)` thường gặp | Đọc số lượng phần tử |
+
+Các yếu tố khác:
+
+- `compareTo` được gọi nhiều lần khi thêm/lấy; nên rẻ và ổn định.
+- Queue có thể giữ nhiều phần tử chưa đến hạn; bộ nhớ tăng theo tổng số phần tử, không chỉ số phần tử đã đến hạn.
+- Nhiều task có cùng deadline cần tie-breaker nếu nghiệp vụ yêu cầu thứ tự xác định.
+- Consumer xử lý lâu sau khi `take` làm giảm tốc độ lấy phần tử, dù queue vẫn thread-safe.
+- Việc gọi `remove(Object)` thường xuyên để gia hạn/hủy có thể tốn kém; version/lazy invalidation có thể phù hợp hơn khi được thiết kế cẩn thận.
+
+## 21. Ví dụ hoàn chỉnh: expiration worker
+
+Ví dụ sau kết hợp DelayQueue với consumer. Task hết hạn được lấy ra rồi xử lý; producer có thể thêm deadline mới bất kỳ lúc nào.
+
+```java
+import java.util.concurrent.DelayQueue;
+import java.util.concurrent.Delayed;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+final class SessionExpiry implements Delayed {
+    private static final AtomicLong SEQUENCE = new AtomicLong();
+
+    private final String sessionId;
+    private final long deadlineNanos;
+    private final long sequence;
+
+    SessionExpiry(String sessionId, long delay, TimeUnit unit) {
+        this.sessionId = sessionId;
+        long nanos = unit.toNanos(delay);
+        if (nanos < 0) {
+            nanos = 0;
+        }
+        this.deadlineNanos = System.nanoTime() + nanos;
+        this.sequence = SEQUENCE.getAndIncrement();
+    }
+
+    String getSessionId() {
+        return sessionId;
+    }
+
+    @Override
+    public long getDelay(TimeUnit unit) {
+        return unit.convert(
+                deadlineNanos - System.nanoTime(),
+                TimeUnit.NANOSECONDS);
+    }
+
+    @Override
+    public int compareTo(Delayed other) {
+        if (other == this) {
+            return 0;
+        }
+
+        if (other instanceof SessionExpiry) {
+            SessionExpiry that = (SessionExpiry) other;
+            long diff = deadlineNanos - that.deadlineNanos;
+
+            if (diff < 0) return -1;
+            if (diff > 0) return 1;
+
+            if (sequence < that.sequence) return -1;
+            if (sequence > that.sequence) return 1;
+            return 0;
+        }
+
+        long a = getDelay(TimeUnit.NANOSECONDS);
+        long b = other.getDelay(TimeUnit.NANOSECONDS);
+        return a < b ? -1 : (a > b ? 1 : 0);
+    }
+}
+
+public final class SessionExpiryDemo {
+    public static void main(String[] args) {
+        final DelayQueue<SessionExpiry> queue =
+                new DelayQueue<SessionExpiry>();
+
+        Thread consumer = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                while (!Thread.currentThread().isInterrupted()) {
+                    try {
+                        SessionExpiry expiry = queue.take();
+                        System.out.println(
+                                "Expire session " + expiry.getSessionId());
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+        }, "session-expiry-worker");
+
+        consumer.start();
+
+        boolean interrupted = false;
+        try {
+            queue.offer(new SessionExpiry(
+                    "session-A", 10, TimeUnit.SECONDS));
+            queue.offer(new SessionExpiry(
+                    "session-B", 3, TimeUnit.SECONDS));
+            queue.offer(new SessionExpiry(
+                    "session-C", 7, TimeUnit.SECONDS));
+
+            // Chờ ví dụ chạy qua các deadline.
+            Thread.sleep(12000);
+        } catch (InterruptedException ex) {
+            interrupted = true;
+        } finally {
+            consumer.interrupt();
+            try {
+                consumer.join();
+            } catch (InterruptedException ex) {
+                interrupted = true;
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+}
+```
+
+Kết quả xử lý dự kiến theo deadline: session-B, session-C, session-A. Thời điểm thực tế có thể muộn hơn deadline do lịch thread và thời gian xử lý; DelayQueue chỉ bảo đảm không lấy phần tử trước khi delay hết theo hợp đồng.
+
+Ví dụ minh họa cần thêm lifecycle thật trong ứng dụng: giữ tham chiếu tới consumer thread, interrupt và join khi đóng service; nếu consumer gọi tài nguyên bên ngoài, xử lý cleanup và lỗi riêng.
+
+## 22. Các lỗi thường gặp
+
+| Lỗi | Hậu quả | Cách xử lý |
+|---|---|---|
+| Nghĩ `offer` đợi tới deadline | Producer bị hiểu sai về semantics | Offer thêm ngay; consumer mới chờ |
+| Dùng `poll()` để chờ phần tử đến hạn | Nhận null khi chưa đến hạn | Dùng `take()` hoặc `poll(timeout)` |
+| Nghĩ `peek()` chỉ trả phần tử đã hết hạn | Hiểu sai thời điểm xử lý | Peek trả head kể cả khi chưa đến hạn |
+| Trả delay cố định | Task không bao giờ hoặc đến hạn sai | Tính remaining từ deadline |
+| Dùng currentTimeMillis cho thời lượng | Bị ảnh hưởng bởi thay đổi clock | Dùng nanoTime cho deadline tương đối |
+| Thay deadline khi object còn trong heap | Heap order bị hỏng | Remove/reinsert hoặc dùng version |
+| Nghĩ iterator theo deadline | Xử lý sai thứ tự | Dùng take/poll; iterator không đảm bảo thứ tự |
+| Nghĩ size chỉ đếm task đến hạn | Đánh giá sai backlog | Size đếm cả task chưa đến hạn |
+| Nghĩ DelayQueue có capacity giới hạn | Backlog có thể tăng vô hạn | Admission control ở tầng ứng dụng |
+| Nghĩ DelayQueue tự thực thi task | Không có consumer nên task nằm mãi | Viết consumer hoặc dùng ScheduledExecutorService |
+| Bỏ qua interrupt trong take | Worker khó dừng khi shutdown | Khôi phục interrupt và thoát vòng lặp |
+| Comparator không nhất quán với getDelay | Phần tử có thể được lấy sai thứ tự | Kiểm thử cả deadline và compareTo |
+
+## 23. Bài thực hành
+
+**Bối cảnh:** Một dịch vụ quản lý session cần tự động xử lý session hết hạn. Session có thể được gia hạn trước deadline, và nhiều consumer cùng xử lý expiration.
+
+### Bài A — Xây dựng Delayed implementation
+
+1. Tạo class `SessionExpiry implements Delayed`.
+2. Lưu session ID và deadline được tính bằng `System.nanoTime()`.
+3. Cài `getDelay(TimeUnit)` và `compareTo(Delayed)`.
+4. Thêm ba phần tử với delay 2, 5 và 1 giây.
+5. Xác minh thứ tự `take` theo deadline.
+
+### Bài B — So sánh poll, peek và take
+
+1. Thêm một task có delay 3 giây.
+2. Gọi `peek` ngay sau khi thêm và ghi nhận phần tử vẫn quan sát được.
+3. Gọi `poll` ngay và kiểm tra có thể nhận `null`.
+4. Gọi `take` và đo thời gian chờ.
+5. Gọi `poll(1, SECONDS)` với task có delay dài hơn và giải thích kết quả null.
+
+### Bài C — Gia hạn session
+
+1. Thêm task hết hạn sau 5 giây.
+2. Sau 2 giây, thay deadline thành 10 giây tính từ lúc gia hạn.
+3. Dùng remove/reinsert hoặc version để task cũ không xóa session mới.
+4. Tạo tình huống consumer lấy task cũ đồng thời với producer gia hạn.
+5. Đề xuất đồng bộ trạng thái session để xử lý race.
+
+### Bài D — Nhiều consumer
+
+1. Tạo hai hoặc nhiều consumer gọi `take` trên cùng DelayQueue.
+2. Thêm nhiều task có deadline khác nhau.
+3. Xác minh một phần tử chỉ được lấy khỏi queue một lần.
+4. Thử interrupt consumer khi queue rỗng và khi đang chờ deadline.
+5. Thiết kế cleanup và shutdown của worker.
+
+### Bài E — So sánh với ScheduledExecutorService
+
+Viết cùng một yêu cầu “xóa session sau 30 giây” bằng `DelayQueue` và `ScheduledExecutorService.schedule`. So sánh:
+
+- Phần nào phải tự quản lý với DelayQueue?
+- API nào phù hợp khi chỉ cần thực thi một lần?
+- Cách nào phù hợp khi cần tra cứu/hủy/thay deadline theo ID?
+- Cả hai xử lý cancellation và lifecycle ra sao?
+
+**Tiêu chí hoàn thành:** giải thích đúng semantics của `offer`/`poll`/`peek`/`take`, cài được Delayed theo deadline đơn điệu, giữ compareTo nhất quán, xử lý gia hạn/hủy an toàn và biết khi nào nên dùng scheduler cấp cao hơn.
+
+## 24. Ghi nhớ trọng tâm
+
+- `Delayed` mở rộng `Comparable<Delayed>`; `getDelay(unit)` trả thời gian còn lại và `compareTo` xác định deadline ưu tiên.
+- `DelayQueue` là `BlockingQueue` không giới hạn chứa các phần tử `Delayed`; producer thêm phần tử ngay cả khi deadline còn ở tương lai.
+- `poll()` chỉ lấy phần tử đã đến hạn; `take()` chờ đến khi có phần tử hết hạn; `poll(timeout)` chờ có giới hạn.
+- `peek()` có thể trả phần tử đầu dù nó chưa hết delay; `size()` đếm tất cả phần tử, không chỉ phần tử đến hạn.
+- Thứ tự dựa trên deadline, không phải thứ tự thêm; iterator không bảo đảm duyệt theo deadline.
+- Dùng `System.nanoTime()` để tính deadline tương đối; không dùng timestamp đơn điệu làm thời gian lịch lưu qua restart.
+- Giữ deadline và khóa so sánh bất biến khi object nằm trong queue; cập nhật bằng remove/reinsert hoặc versioning.
+- `cancel` hoặc gia hạn không tự tạo transaction với map trạng thái nghiệp vụ; cần đồng bộ và idempotency riêng.
+- DelayQueue không giới hạn backlog và không cung cấp backpressure; cần admission control ở tầng ứng dụng.
+- DelayQueue chỉ lưu và phát hành phần tử đến hạn; consumer phải tự thực thi công việc.
+- Với lịch tác vụ thông thường, ưu tiên đánh giá `ScheduledExecutorService`; dùng DelayQueue khi cần mô hình hàng đợi expiration/deadline riêng.
+
+### Tài liệu tham khảo chuẩn
+
+- [Java SE API — DelayQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/DelayQueue.html)
+- [Java SE API — Delayed](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Delayed.html)
+- [Java SE API — BlockingQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html)
+- [Java SE API — ScheduledExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html)
+- [Java SE API — System.nanoTime()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#nanoTime())
+- [Java SE API — TimeUnit](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/TimeUnit.html)

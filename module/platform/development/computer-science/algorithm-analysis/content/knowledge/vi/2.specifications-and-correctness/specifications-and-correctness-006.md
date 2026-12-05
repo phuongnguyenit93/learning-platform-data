@@ -1,258 +1,446 @@
 # Quy nạp để chứng minh tính đúng của thuật toán đệ quy
 
-Thuật toán đệ quy giải một bài toán bằng cách gọi lại chính nó trên một hoặc nhiều bài toán con. Cách thiết kế này thường làm chương trình ngắn gọn, nhưng cũng đặt ra một câu hỏi quan trọng: vì sao kết quả của các lời gọi đệ quy kết hợp lại luôn là đáp án đúng cho bài toán ban đầu?
+*Chương: Đặc tả và tính đúng*
 
-**Quy nạp toán học** cung cấp một cách chứng minh tự nhiên cho câu hỏi đó. Ta chứng minh các trường hợp nhỏ nhất là đúng, sau đó chứng minh rằng nếu thuật toán đúng với những bài toán con nhỏ hơn thì bước xử lý hiện tại cũng tạo ra kết quả đúng. Khi mọi lời gọi đệ quy đều đi đến các trường hợp cơ sở, lập luận này bao phủ toàn bộ miền đầu vào hợp lệ.
+Một thuật toán đệ quy giải quyết bài toán bằng cách đưa bài toán về một hoặc nhiều bài toán nhỏ hơn, gọi lại chính nó trên các bài toán đó rồi kết hợp kết quả. Cách viết này thường ngắn gọn, nhưng để kết luận thuật toán đúng, ta phải chứng minh rằng mọi lời gọi đều nhận dữ liệu hợp lệ, các trường hợp cơ sở trả kết quả chính xác và bước đệ quy bảo toàn điều cần chứng minh.
 
-Trong module COMPUTER_SCIENCE_ALGORITHM_ANALYSIS, kỹ thuật này nối đặc tả và tính đúng với cách thuật toán phân rã đầu vào. Nó cũng giúp phân biệt chứng minh tính đúng với phân tích thời gian: cả hai đều xét cấu trúc đệ quy, nhưng trả lời hai câu hỏi khác nhau.
+Quy nạp toán học là công cụ tự nhiên cho công việc này. Ý tưởng cốt lõi là chứng minh mệnh đề đúng ở trường hợp nhỏ nhất, sau đó chứng minh rằng nếu mệnh đề đúng với những trường hợp nhỏ hơn thì nó cũng đúng với trường hợp đang xét. Khi ghép lập luận quy nạp với một đại lượng giảm nghiêm ngặt trong mỗi lời gọi, ta có thể chứng minh cả kết quả lẫn việc thuật toán kết thúc.
 
-## 1. Vì sao quy nạp phù hợp với thuật toán đệ quy?
+Bài học này thuộc module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**. Module xem xét tính đúng đắn cùng với thời gian và bộ nhớ của thuật toán, sử dụng đặc tả, ký pháp tiệm cận, hệ thức truy hồi, phân tích khấu hao và xác suất, đồng thời đánh giá cận dưới, độ khó, xử lý song song, chi phí I/O và đo thực nghiệm. Trong bài này, trọng tâm là lập luận hình thức để biết một thuật toán đệ quy có thực hiện đúng đặc tả hay không trước khi phân tích hiệu năng của nó.
 
-Giả sử thuật toán giải bài toán có kích thước đầu vào là một số nguyên không âm \(n\). Khi xử lý đầu vào kích thước \(n\), thuật toán có thể gọi chính nó trên các đầu vào nhỏ hơn, chẳng hạn kích thước \(n-1\), \(n/2\), hoặc hai phần có kích thước gần \(n/2\).
+## 1. Đặc tả bài toán là điểm bắt đầu của chứng minh
 
-Ta muốn chứng minh mệnh đề:
+Không thể chứng minh một thuật toán đúng nếu chưa nói rõ nó phải làm gì. Một đặc tả cơ bản gồm:
+
+- **Tiền điều kiện (precondition):** điều kiện phải đúng đối với dữ liệu trước khi thuật toán chạy.
+- **Hậu điều kiện (postcondition):** điều kiện kết quả phải thỏa mãn khi thuật toán kết thúc.
+- **Kết quả được phép:** với bài toán có nhiều đáp án hợp lệ, cần nói rõ thuật toán được phép trả về đáp án nào.
+
+Ta có thể viết đặc tả dưới dạng bộ ba Hoare:
 
 \[
-P(n): \text{Thuật toán trả về kết quả thỏa mãn đặc tả với mọi đầu vào hợp lệ có kích thước } n.
+\{P\}\ A\ \{Q\}
 \]
 
-Quy nạp toán học có hai phần chính:
+Trong đó \(P\) là tiền điều kiện, \(A\) là thuật toán và \(Q\) là hậu điều kiện. Cách viết này có nghĩa: nếu \(P\) đúng trước khi chạy \(A\), và \(A\) kết thúc, thì \(Q\) đúng sau khi chạy.
 
-1. **Cơ sở quy nạp:** chứng minh \(P(n)\) đúng tại một hoặc nhiều kích thước nhỏ nhất mà thuật toán xử lý trực tiếp.
-2. **Bước quy nạp:** giả sử mệnh đề đúng cho các kích thước nhỏ hơn thích hợp, rồi chứng minh \(P(n)\) đúng.
+Ví dụ, đặc tả hàm tính giai thừa có thể là:
 
-Với quy nạp mạnh, ở bước thứ hai ta được giả sử \(P(k)\) đúng với mọi \(k<n\), thay vì chỉ giả sử đúng tại \(n-1\). Đây là dạng thường hữu ích cho thuật toán có thể chia bài toán thành các phần con với kích thước khác nhau.
+- Tiền điều kiện: \(n\) là số nguyên không âm.
+- Hậu điều kiện: hàm trả về \(n!\), với \(0!=1\) và \(n!=n(n-1)!\) khi \(n>0\).
 
-Điểm quan trọng là mệnh đề \(P(n)\) phải mô tả đúng điều cần chứng minh. Nếu đặc tả yêu cầu thuật toán trả về một dãy đã sắp xếp chứa đúng các phần tử ban đầu, thì chỉ chứng minh dãy đầu ra có thứ tự tăng dần là chưa đủ. Ta còn phải chứng minh không mất, không thêm và không thay đổi phần tử.
+Đặc tả hàm tìm kiếm trong mảng tăng dần có thể là:
 
-## 2. Khung chứng minh cho một thuật toán đệ quy
+- Tiền điều kiện: mảng \(a\) đã được sắp xếp không giảm; hai chỉ số \(lo\) và \(hi\) thỏa \(0\le lo\le hi\le |a|\).
+- Hậu điều kiện: trả về một chỉ số \(i\) trong đoạn đang xét sao cho \(a[i]=x\), nếu có phần tử phù hợp; trả về \(-1\) khi không có phần tử bằng \(x\) trong đoạn.
 
-Có thể tổ chức một chứng minh theo trình tự sau.
+Đặc tả phải phù hợp với phạm vi của lời gọi. Nếu hàm đệ quy chỉ xử lý một đoạn con, hậu điều kiện cần nói về đoạn con đó, không tự động khẳng định điều gì về toàn bộ mảng.
 
-### Bước 1: Nêu đặc tả và miền đầu vào
+## 2. Quy nạp toán học và cách dùng trong lập trình
 
-Xác định rõ đầu vào nào được xem là hợp lệ, kết quả cần có tính chất gì và các điều kiện tiên quyết là gì. Một đặc tả thường có:
+Quy nạp toán học chứng minh một mệnh đề \(P(n)\) cho mọi số nguyên \(n\) từ một giá trị bắt đầu \(n_0\).
 
-- **Tiền điều kiện:** điều kiện mà đầu vào phải thỏa mãn trước khi gọi thuật toán.
-- **Hậu điều kiện:** tính chất mà đầu ra phải thỏa mãn khi thuật toán kết thúc.
+### 2.1. Quy nạp đơn
 
-Chẳng hạn, với tìm kiếm nhị phân, tiền điều kiện quan trọng là dãy đầu vào đã được sắp xếp. Nếu bỏ qua điều kiện này, ta không thể sử dụng thứ tự của dãy để loại bỏ một nửa vùng tìm kiếm.
+Một chứng minh quy nạp đơn có hai phần:
 
-### Bước 2: Chọn đại lượng quy nạp
+1. **Cơ sở quy nạp:** chứng minh \(P(n_0)\) đúng.
+2. **Bước quy nạp:** với một \(k\ge n_0\) tùy ý, giả sử \(P(k)\) đúng và chứng minh \(P(k+1)\) đúng.
 
-Chọn một đại lượng nguyên không âm đo kích thước hoặc mức độ tiến triển của bài toán. Đại lượng này thường là:
+Khi cả hai phần được chứng minh, suy ra \(P(n)\) đúng với mọi \(n\ge n_0\).
 
-- Số phần tử của dãy.
-- Độ dài đoạn đang xét.
-- Số đỉnh hoặc số cạnh còn lại.
-- Số chữ số còn phải xử lý.
-- Một đại lượng khác giảm nghiêm ngặt sau mỗi lời gọi đệ quy.
+Giả thiết \(P(k)\) trong bước quy nạp được gọi là **giả thiết quy nạp**. Ta được phép dùng nó để chứng minh trường hợp kế tiếp, nhưng không được giả định luôn điều cần chứng minh cho \(k+1\).
 
-Đại lượng được chọn phải phù hợp với cách thuật toán thu nhỏ bài toán. Nếu thuật toán gọi đệ quy trên các đoạn có độ dài khác nhau, quy nạp mạnh thường giúp diễn đạt giả thiết thuận tiện hơn.
+### 2.2. Quy nạp mạnh
 
-### Bước 3: Chứng minh các trường hợp cơ sở
+Trong quy nạp mạnh, để chứng minh \(P(n)\), ta giả sử \(P(j)\) đúng với mọi \(j\) thỏa \(n_0\le j<n\), rồi chứng minh \(P(n)\). Cơ sở quy nạp có thể cần nhiều trường hợp, tùy vào cách thuật toán giảm kích thước bài toán.
 
-Xét tất cả nhánh mà thuật toán không tiếp tục gọi đệ quy. Chứng minh rằng mỗi nhánh trả về kết quả đúng theo đặc tả.
+Quy nạp mạnh hữu ích khi một lời gọi đệ quy có thể chuyển từ \(n\) đến nhiều kích thước nhỏ hơn, không nhất thiết chỉ đến \(n-1\). Ví dụ, một hàm có thể gọi với \(n-2\) và \(n-3\); để chứng minh kết quả tại \(n\), ta cần biết các trường hợp nhỏ hơn tương ứng đều đúng.
 
-Không nên chỉ kiểm tra một trường hợp cơ sở nếu mã có nhiều nhánh kết thúc. Ví dụ, một thuật toán xử lý riêng dãy rỗng và dãy chỉ có một phần tử thì cả hai trường hợp đều cần được xét.
+Quy nạp đơn và quy nạp mạnh có sức mạnh logic tương đương trong phạm vi số nguyên không âm, nhưng cách trình bày khác nhau có thể làm một chứng minh dễ đọc hơn.
 
-### Bước 4: Phát biểu giả thiết quy nạp
+### 2.3. Chọn mệnh đề quy nạp
 
-Giả sử thuật toán đã được chứng minh đúng với mọi bài toán con có đại lượng quy nạp nhỏ hơn \(n\), trong phạm vi mà lời gọi đệ quy có thể tạo ra.
+Mệnh đề \(P(n)\) phải mô tả chính xác điều ta muốn chứng minh về lời gọi có kích thước \(n\). Một mệnh đề quá yếu có thể không đủ để suy ra hậu điều kiện ở bước kết hợp; một mệnh đề quá mạnh có thể sai dù thuật toán vẫn đúng.
 
-Giả thiết này phải tương ứng với điều mà thuật toán thực sự gọi. Nếu thuật toán chia bài toán thành hai phần, ta cần áp dụng giả thiết cho cả hai phần. Nếu các phần có kích thước \(a\) và \(b\), phải chỉ ra \(a<n\) và \(b<n\).
+Ví dụ, với hàm tính tổng \(n\) phần tử đầu tiên của mảng, mệnh đề phù hợp là:
 
-Giả thiết quy nạp không có nghĩa là ta được phép giả định kết quả của toàn bộ bài toán kích thước \(n\) đã đúng. Nó chỉ cho phép sử dụng tính đúng của các bài toán nhỏ hơn đã nằm trong phạm vi chứng minh.
+\[
+P(n):\quad sum(a,n)=\sum_{i=0}^{n-1}a[i]
+\]
 
-### Bước 5: Chứng minh bước kết hợp
+Mệnh đề này nói về đúng phần đầu có \(n\) phần tử. Nó cho phép ta dùng kết quả của lời gọi với \(n-1\) để chứng minh kết quả với \(n\).
 
-Xét một đầu vào hợp lệ có kích thước \(n\). Dựa trên cấu trúc thuật toán:
+## 3. Khuôn mẫu chứng minh thuật toán đệ quy
 
-1. Thuật toán phân rã đầu vào thành một hoặc nhiều bài toán con.
-2. Các bài toán con đều nhỏ hơn bài toán hiện tại và vẫn thỏa mãn tiền điều kiện tương ứng.
-3. Theo giả thiết quy nạp, mỗi lời gọi đệ quy trả về kết quả đúng cho bài toán con của nó.
-4. Bước xử lý hiện tại kết hợp các kết quả con theo cách bảo toàn các tính chất của đặc tả.
-5. Kết quả cuối cùng thỏa mãn hậu điều kiện của bài toán kích thước \(n\).
+Với một hàm đệ quy nhận tham số kích thước \(n\), có thể tổ chức chứng minh theo trình tự sau.
 
-Nếu bước kết hợp sử dụng một hàm phụ, ta phải có căn cứ rằng hàm phụ đáp ứng đặc tả của nó. Có thể chứng minh hàm phụ riêng hoặc sử dụng một bổ đề đã được chứng minh.
+**Bước 1 — Phát biểu đặc tả.** Nêu tiền điều kiện, hậu điều kiện, miền giá trị của tham số và ý nghĩa của kết quả trả về.
 
-### Bước 6: Kết luận cho mọi kích thước
+**Bước 2 — Chọn mệnh đề quy nạp.** Đặt \(P(n)\) là phát biểu rằng lời gọi với kích thước \(n\), khi thỏa tiền điều kiện, trả về kết quả thỏa hậu điều kiện.
 
-Sau khi cơ sở quy nạp và bước quy nạp đều đúng, nguyên lý quy nạp cho phép kết luận \(P(n)\) đúng với mọi kích thước trong miền đã xác định.
+**Bước 3 — Chứng minh các trường hợp cơ sở.** Kiểm tra từng nhánh không gọi đệ quy. Đối chiếu trực tiếp kết quả trả về với đặc tả.
 
-Cần chú ý rằng chứng minh quy nạp về tính đúng và chứng minh thuật toán kết thúc là hai nghĩa vụ có liên hệ nhưng không hoàn toàn giống nhau. Với tính đúng từng phần, ta chứng minh rằng nếu thuật toán kết thúc thì kết quả đáp ứng đặc tả. Để có tính đúng toàn phần, ta còn phải chứng minh thuật toán chắc chắn kết thúc.
+**Bước 4 — Nêu giả thiết quy nạp.** Giả sử các lời gọi trên những kích thước nhỏ hơn thích hợp đều đúng. Nếu chỉ có một lời gọi \(n-1\), quy nạp đơn thường đủ; nếu có nhiều kích thước nhỏ hơn, dùng quy nạp mạnh.
 
-## 3. Ví dụ: chứng minh tìm kiếm nhị phân bằng quy nạp
+**Bước 5 — Kiểm tra lời gọi đệ quy.** Chứng minh đối số của mỗi lời gọi thỏa tiền điều kiện và có kích thước thuộc phạm vi giả thiết quy nạp.
 
-Xét một dãy \(A\) được sắp xếp tăng dần không giảm và một giá trị cần tìm \(x\). Thuật toán tìm kiếm nhị phân trả về chỉ số của một phần tử bằng \(x\), hoặc trả về \(-1\) nếu không tồn tại phần tử như vậy.
+**Bước 6 — Chứng minh bước kết hợp.** Dùng kết quả đúng từ các lời gọi con và logic của phần còn lại để suy ra hậu điều kiện cho bài toán hiện tại.
 
-Phiên bản đệ quy dưới đây xét đoạn đóng từ chỉ số \(lo\) đến \(hi\). Khi gọi lần đầu, ta truyền \(lo=0\) và \(hi=|A|-1\).
+**Bước 7 — Chứng minh kết thúc.** Chọn một đại lượng nguyên không âm, thường gọi là hàm biến thiên hoặc thước đo (measure), rồi chứng minh nó giảm nghiêm ngặt trong mỗi lời gọi đệ quy. Một dãy số nguyên không âm giảm nghiêm ngặt không thể kéo dài vô hạn.
+
+Hai phần cuối có vai trò khác nhau: bước kết hợp chứng minh kết quả đúng nếu lời gọi kết thúc; thước đo giảm chứng minh lời gọi không tiếp tục vô hạn.
+
+## 4. Tính đúng từng phần và tính đúng toàn phần
+
+Trong chứng minh chương trình, cần phân biệt hai thuộc tính:
+
+- **Tính đúng từng phần (partial correctness):** nếu thuật toán kết thúc trên đầu vào thỏa tiền điều kiện thì kết quả thỏa hậu điều kiện.
+- **Tính đúng toàn phần (total correctness):** thuật toán kết thúc trên mọi đầu vào thỏa tiền điều kiện và kết quả khi kết thúc thỏa hậu điều kiện.
+
+Quy nạp trên kích thước đầu vào thường được dùng để chứng minh tính đúng từng phần. Để có tính đúng toàn phần, cần thêm lập luận kết thúc, chẳng hạn chứng minh tham số đệ quy giảm về một trường hợp cơ sở.
+
+Một hàm có thể tính đúng mỗi khi nó trả về nhưng vẫn không phải thuật toán đúng toàn phần nếu có đầu vào khiến nó đệ quy mãi. Ngược lại, một hàm luôn kết thúc nhưng trả về kết quả sai cũng không đúng. Vì vậy, không được gộp hai yêu cầu này thành một bước kiểm tra.
+
+## 5. Ví dụ 1: Chứng minh hàm tính giai thừa
+
+Xét hàm:
 
 ~~~python
-def binary_search(a, x, lo, hi):
-    if lo > hi:
-        return -1
-
-    mid = (lo + hi) // 2
-
-    if a[mid] == x:
-        return mid
-    if x < a[mid]:
-        return binary_search(a, x, lo, mid - 1)
-    return binary_search(a, x, mid + 1, hi)
-
-
-# Lời gọi ban đầu:
-# binary_search(a, x, 0, len(a) - 1)
+def giai_thua(n):
+    if n == 0:
+        return 1
+    return n * giai_thua(n - 1)
 ~~~
 
 ### Đặc tả
 
-Tiền điều kiện:
+- Tiền điều kiện: \(n\in\mathbb{N}\), tức \(n\ge 0\).
+- Hậu điều kiện: hàm trả về \(n!\).
+- Định nghĩa toán học: \(0!=1\); với \(n>0\), \(n!=n(n-1)!\).
 
-- Dãy \(A\) được sắp xếp theo thứ tự không giảm.
-- Đoạn đang xét nằm trong dãy; lời gọi ban đầu sử dụng đoạn từ \(0\) đến \(|A|-1\). Đoạn rỗng được biểu diễn bằng \(lo>hi\).
+### Chứng minh bằng quy nạp
 
-Hậu điều kiện:
+Đặt \(P(n)\): lời gọi **giai_thua(n)** trả về \(n!\).
 
-- Nếu có chỉ số \(j\) trong đoạn đang xét sao cho \(A[j]=x\), thuật toán trả về một chỉ số hợp lệ có giá trị bằng \(x\).
-- Nếu không có phần tử nào bằng \(x\) trong đoạn đang xét, thuật toán trả về \(-1\).
+**Cơ sở \(n=0\).** Khi \(n=0\), hàm đi vào nhánh cơ sở và trả về \(1\). Theo định nghĩa, \(0!=1\). Do đó \(P(0)\) đúng.
 
-Ta chứng minh mệnh đề \(P(n)\): với mọi dãy đã sắp xếp và mọi giá trị \(x\), lời gọi tìm kiếm trên một đoạn hợp lệ có độ dài \(n\) trả về kết quả thỏa mãn đặc tả trên đoạn đó.
+**Bước quy nạp.** Giả sử \(P(k)\) đúng với một số nguyên \(k\ge0\), nghĩa là lời gọi **giai_thua(k)** trả về \(k!\). Xét đầu vào \(k+1\). Vì \(k+1>0\), hàm trả về:
+
+\[
+(k+1)\cdot giai\_thua(k)
+=(k+1)\cdot k!
+=(k+1)!
+\]
+
+Đẳng thức cuối đúng theo định nghĩa giai thừa. Vì vậy \(P(k+1)\) đúng.
+
+Theo quy nạp, hàm trả về \(n!\) với mọi \(n\ge0\), miễn là lời gọi kết thúc.
+
+### Chứng minh kết thúc
+
+Chọn thước đo \(m(n)=n\). Với \(n>0\), lời gọi tiếp theo nhận \(n-1\), là số nguyên không âm nhỏ hơn \(n\). Sau hữu hạn lần giảm, tham số đạt \(0\) và hàm dừng ở nhánh cơ sở. Vì vậy hàm kết thúc trên mọi đầu vào thỏa tiền điều kiện.
+
+Ta đã chứng minh cả kết quả lẫn sự kết thúc, nên hàm đúng toàn phần theo đặc tả đã nêu.
+
+### Điều gì xảy ra nếu thiếu điều kiện đầu vào?
+
+Nếu cho phép \(n<0\), lời gọi \(n-1\) tiếp tục làm giá trị âm nhỏ hơn và không bao giờ đạt \(0\). Lập luận kết thúc không còn đúng. Đây là lý do tiền điều kiện không phải phần trang trí: nó xác định miền đầu vào mà chứng minh có hiệu lực.
+
+## 6. Ví dụ 2: Chứng minh hàm tính tổng tiền tố mảng
+
+Xét hàm trả về tổng của \(n\) phần tử đầu tiên trong mảng:
+
+~~~python
+def tong_tien_to(a, n):
+    if n == 0:
+        return 0
+    return tong_tien_to(a, n - 1) + a[n - 1]
+~~~
+
+### Đặc tả
+
+- Tiền điều kiện: \(a\) là một mảng có thể đọc; \(0\le n\le |a|\).
+- Hậu điều kiện: kết quả bằng tổng các phần tử có chỉ số từ \(0\) đến \(n-1\).
+
+\[
+P(n):\quad tong\_tien\_to(a,n)
+=\sum_{i=0}^{n-1}a[i]
+\]
+
+Với \(n=0\), tổng rỗng được quy ước bằng \(0\).
+
+### Chứng minh
+
+**Cơ sở \(n=0\).** Hàm trả về \(0\). Tổng của đoạn rỗng cũng bằng \(0\), nên \(P(0)\) đúng.
+
+**Bước quy nạp.** Giả sử \(P(k)\) đúng với \(0\le k<|a|\). Xét \(n=k+1\). Vì \(n>0\), hàm gọi **tong_tien_to(a, k)** rồi cộng thêm \(a[k]\). Theo giả thiết quy nạp:
+
+\[
+\begin{aligned}
+tong\_tien\_to(a,k+1)
+&=tong\_tien\_to(a,k)+a[k]\\
+&=\sum_{i=0}^{k-1}a[i]+a[k]\\
+&=\sum_{i=0}^{k}a[i]
+\end{aligned}
+\]
+
+Đó chính là tổng của \(k+1\) phần tử đầu tiên. Do đó \(P(k+1)\) đúng.
+
+**Kết thúc.** Thước đo \(m(n)=n\) giảm từ \(n\) xuống \(n-1\), luôn không âm trong miền tiền điều kiện. Sau hữu hạn lần gọi, \(n=0\). Vậy hàm đúng toàn phần.
+
+Ví dụ này còn cho thấy vì sao phải kiểm tra chỉ số: trong nhánh đệ quy, \(n>0\) và \(n\le |a|\), nên \(0\le n-1<|a|\). Phần tử \(a[n-1]\) luôn nằm trong mảng.
+
+## 7. Ví dụ 3: Chứng minh tìm kiếm nhị phân đệ quy
+
+Tìm kiếm nhị phân tận dụng tính chất mảng đã sắp xếp để loại bỏ một nửa khoảng tìm kiếm sau mỗi bước. Để tránh nhầm lẫn ở hai đầu đoạn, ta biểu diễn khoảng bằng đoạn nửa mở \([lo,hi)\): có chứa chỉ số \(lo\), nhưng không chứa \(hi\).
+
+~~~python
+def tim_nhi_phan(a, x, lo, hi):
+    if lo == hi:
+        return -1
+
+    mid = (lo + hi) // 2
+    if a[mid] == x:
+        return mid
+    if a[mid] < x:
+        return tim_nhi_phan(a, x, mid + 1, hi)
+    return tim_nhi_phan(a, x, lo, mid)
+~~~
+
+### Đặc tả
+
+- Tiền điều kiện: \(a\) được sắp xếp không giảm; \(0\le lo\le hi\le |a|\).
+- Hậu điều kiện: nếu hàm trả về \(r\ne-1\), thì \(lo\le r<hi\) và \(a[r]=x\); nếu hàm trả về \(-1\), không có chỉ số \(i\) trong \([lo,hi)\) thỏa \(a[i]=x\).
+- Nếu có nhiều phần tử bằng \(x\), bất kỳ chỉ số phù hợp nào trong đoạn đều được chấp nhận.
+
+Đặt \(P(n)\) là phát biểu hàm trả về kết quả thỏa hậu điều kiện khi đoạn tìm kiếm có độ dài \(n=hi-lo\), với tiền điều kiện đã cho.
 
 ### Cơ sở quy nạp
 
-Khi \(n=0\), đoạn tìm kiếm rỗng, tức \(lo>hi\). Không có phần tử nào trong đoạn bằng \(x\). Thuật toán đi vào nhánh đầu tiên và trả về \(-1\), đúng với hậu điều kiện.
-
-Vì vậy, \(P(0)\) đúng.
-
-### Giả thiết quy nạp
-
-Giả sử \(P(k)\) đúng với mọi \(k<n\). Nói cách khác, thuật toán tìm kiếm trả về kết quả đúng trên mọi đoạn hợp lệ có độ dài nhỏ hơn \(n\).
+Khi \(n=0\), ta có \(lo=hi\), nên đoạn tìm kiếm rỗng. Không có chỉ số nào trong đoạn có giá trị \(x\). Hàm trả về \(-1\), đúng với hậu điều kiện. Vì vậy \(P(0)\) đúng.
 
 ### Bước quy nạp
 
-Xét đoạn hiện tại có độ dài \(n>0\). Khi đó \(lo\le hi\), nên thuật toán tính được chỉ số giữa:
+Giả sử \(P(j)\) đúng với mọi độ dài \(j<n\). Xét một đoạn có độ dài \(n>0\). Khi đó \(lo<hi\), nên:
 
 \[
-mid=\left\lfloor\frac{lo+hi}{2}\right\rfloor.
+lo\le mid=\left\lfloor\frac{lo+hi}{2}\right\rfloor<hi
 \]
+
+Hàm đọc được \(a[mid]\) vì chỉ số giữa nằm trong đoạn hợp lệ.
 
 Có ba trường hợp:
 
-**Trường hợp 1: \(A[mid]=x\).**
+**Trường hợp 1: \(a[mid]=x\).** Hàm trả về \(mid\). Ta đã biết \(lo\le mid<hi\) và \(a[mid]=x\), nên hậu điều kiện đúng.
 
-Thuật toán trả về \(mid\). Vì phần tử tại chỉ số này đúng bằng \(x\), chỉ số trả về hợp lệ và hậu điều kiện được thỏa mãn.
+**Trường hợp 2: \(a[mid]<x\).** Vì mảng không giảm, mọi chỉ số \(i\le mid\) đều có \(a[i]\le a[mid]<x\). Do đó không thể có đáp án ở phần từ \(lo\) đến \(mid\). Nếu có phần tử bằng \(x\) trong đoạn ban đầu, nó phải nằm trong đoạn \([mid+1,hi)\). Hàm gọi đệ quy trên đúng đoạn này.
 
-**Trường hợp 2: \(x<A[mid]\).**
-
-Vì dãy được sắp xếp không giảm, mọi phần tử ở vị trí lớn hơn \(mid\) đều có giá trị ít nhất bằng \(A[mid]\), do đó đều lớn hơn \(x\). Không thể có đáp án ở nửa bên phải.
-
-Nếu \(x\) xuất hiện trong đoạn hiện tại thì nó phải xuất hiện trong đoạn bên trái từ \(lo\) đến \(mid-1\). Thuật toán gọi đệ quy trên đoạn này. Độ dài đoạn mới nhỏ hơn \(n\), nên theo giả thiết quy nạp, lời gọi đệ quy trả về đúng một chỉ số chứa \(x\), hoặc \(-1\) nếu không có \(x\) trong đoạn trái. Vì nửa phải đã được loại trừ hợp lệ, kết quả đó cũng đúng cho đoạn ban đầu.
-
-**Trường hợp 3: \(x>A[mid]\).**
-
-Lập luận đối xứng: mọi phần tử ở vị trí nhỏ hơn \(mid\) đều không lớn hơn \(A[mid]\), nên không thể bằng \(x\). Nếu \(x\) xuất hiện thì nó phải nằm trong đoạn từ \(mid+1\) đến \(hi\).
-
-Thuật toán gọi đệ quy trên đoạn phải. Độ dài đoạn mới nhỏ hơn \(n\), nên theo giả thiết quy nạp, lời gọi trả về đúng kết quả cho đoạn đó. Vì nửa trái đã được loại trừ, kết quả cũng đúng cho đoạn ban đầu.
-
-Cả ba trường hợp đều cho thấy \(P(n)\) đúng. Theo nguyên lý quy nạp, thuật toán tìm kiếm nhị phân đáp ứng đặc tả với mọi đoạn đầu vào hợp lệ.
-
-### Vì sao thuật toán kết thúc?
-
-Mỗi lần không trả về ngay, thuật toán loại bỏ phần tử giữa và chỉ gọi đệ quy trên một nửa còn lại. Độ dài đoạn mới là số nguyên không âm và nhỏ hơn nghiêm ngặt độ dài đoạn cũ. Độ dài không thể giảm mãi mà vẫn không âm, nên cuối cùng đoạn sẽ rỗng hoặc thuật toán tìm thấy \(x\).
-
-Lập luận này chứng minh tính kết thúc. Nó cũng giải thích vì sao độ sâu đệ quy là \(O(\log n)\), nhưng kết luận về thời gian chạy cần thêm phân tích số phép toán ở mỗi mức. Chứng minh quy nạp về tính đúng tự nó chưa phải là phân tích đầy đủ hiệu quả.
-
-## 4. Ví dụ: chứng minh Merge Sort bằng quy nạp mạnh
-
-Merge Sort sắp xếp một dãy bằng cách chia dãy thành hai nửa, sắp xếp đệ quy từng nửa rồi trộn hai nửa đã sắp xếp thành một dãy có thứ tự.
-
-Ta chứng minh mệnh đề \(P(n)\):
-
-> Với mọi dãy đầu vào có \(n\) phần tử, Merge Sort trả về một dãy được sắp xếp không giảm và chứa đúng các phần tử của dãy đầu vào, kể cả số lần xuất hiện của từng phần tử.
-
-Mệnh đề bao gồm cả hai yêu cầu: **thứ tự đúng** và **bảo toàn dữ liệu**.
-
-### Cơ sở quy nạp
-
-Nếu \(n=0\) hoặc \(n=1\), dãy đã ở trạng thái được sắp xếp. Thuật toán trả về dãy đó mà không cần chia tiếp. Dãy đầu ra có thứ tự không giảm và giữ nguyên toàn bộ phần tử, nên \(P(0)\) và \(P(1)\) đúng.
-
-### Giả thiết quy nạp mạnh
-
-Giả sử \(P(k)\) đúng với mọi số nguyên \(k<n\). Nghĩa là Merge Sort sắp xếp đúng và bảo toàn phần tử với mọi dãy có kích thước nhỏ hơn \(n\).
-
-### Bước quy nạp
-
-Xét dãy đầu vào \(A\) có \(n>1\) phần tử. Thuật toán chia \(A\) thành hai dãy con \(L\) và \(R\), sao cho:
+Độ dài đoạn mới là:
 
 \[
-|L|+|R|=n,\qquad |L|<n,\qquad |R|<n.
+hi-(mid+1)<hi-lo=n
 \]
 
-Theo giả thiết quy nạp, lời gọi Merge Sort trên \(L\) trả về dãy \(L'\) đã sắp xếp và chứa đúng các phần tử của \(L\). Tương tự, lời gọi trên \(R\) trả về dãy \(R'\) đã sắp xếp và chứa đúng các phần tử của \(R\).
+Đoạn mới vẫn nằm trong mảng và vẫn có thứ tự không giảm. Theo giả thiết quy nạp, lời gọi con trả về một chỉ số hợp lệ nếu có đáp án trong đoạn mới, và trả về \(-1\) nếu không có. Vì phần bị loại không thể chứa \(x\), kết quả đó cũng đúng cho đoạn ban đầu.
 
-Tiếp theo, thao tác Merge nhận hai dãy đã sắp xếp và tạo ra một dãy kết quả. Ta cần dùng bổ đề về Merge:
+**Trường hợp 3: \(a[mid]>x\).** Vì mảng không giảm, mọi chỉ số \(i\ge mid\) đều có \(a[i]\ge a[mid]>x\). Không thể có đáp án tại hoặc bên phải \(mid\). Nếu có đáp án trong đoạn ban đầu, nó phải nằm trong \([lo,mid)\). Hàm gọi đệ quy trên đoạn này.
 
-- Dãy kết quả được sắp xếp không giảm.
-- Dãy kết quả chứa đúng hợp các phần tử của hai dãy đầu vào, kể cả số lần xuất hiện.
+Độ dài đoạn mới là:
 
-Bổ đề này có thể được chứng minh bằng cách quan sát rằng ở mỗi bước, Merge chọn phần tử nhỏ hơn trong hai phần tử đầu tiên chưa được lấy ra. Do mỗi dãy nguồn đã được sắp xếp, phần tử được chọn là phần tử nhỏ nhất còn lại trong cả hai dãy. Khi một dãy đã hết, các phần tử còn lại của dãy kia được nối tiếp theo đúng thứ tự.
+\[
+mid-lo<hi-lo=n
+\]
 
-Vì \(L'\) và \(R'\) lần lượt bảo toàn phần tử của \(L\) và \(R\), kết quả Merge bảo toàn phần tử của cả hai dãy, tức toàn bộ phần tử của \(A\). Bổ đề cũng đảm bảo kết quả có thứ tự không giảm. Do đó \(P(n)\) đúng.
+Đoạn mới vẫn hợp lệ và được sắp xếp. Theo giả thiết quy nạp, kết quả của lời gọi con thỏa hậu điều kiện cho đoạn mới. Vì phần bị loại không thể chứa \(x\), kết quả cũng đúng cho đoạn ban đầu.
 
-Theo quy nạp mạnh, Merge Sort trả về một dãy được sắp xếp và bảo toàn dữ liệu với mọi kích thước đầu vào.
+Ba trường hợp bao phủ mọi khả năng so sánh giữa \(a[mid]\) và \(x\). Do đó \(P(n)\) đúng. Theo quy nạp mạnh, hàm trả kết quả đúng với mọi đoạn hợp lệ.
 
-Ví dụ này cho thấy chứng minh tính đúng của thuật toán đệ quy thường cần kết hợp hai thành phần: giả thiết quy nạp cho các lời gọi con và một lập luận riêng cho thao tác kết hợp. Nếu chỉ chứng minh hai nửa đã được sắp xếp mà không chứng minh thao tác Merge bảo toàn phần tử, chứng minh vẫn còn thiếu.
+### Chứng minh kết thúc
 
-## 5. Chứng minh tính đúng và chứng minh kết thúc
+Chọn thước đo \(m=hi-lo\). Khi \(m=0\), hàm dừng. Khi \(m>0\), lời gọi tiếp theo nhận một đoạn ngắn hơn nghiêm ngặt, như đã chứng minh trong hai trường hợp đệ quy. Độ dài luôn là số nguyên không âm, nên không thể giảm mãi. Hàm kết thúc.
 
-Một chứng minh quy nạp có thể xác lập rằng kết quả của thuật toán là đúng khi các lời gọi đệ quy trả về. Tuy nhiên, để kết luận thuật toán luôn hoàn thành, ta cần chứng minh không có chuỗi lời gọi đệ quy vô hạn.
+Vì vậy, tìm kiếm nhị phân đệ quy đúng toàn phần theo đặc tả. Chứng minh này cũng giải thích vì sao phải dùng đúng đoạn nửa mở ở cả hai lời gọi: nếu thay đổi một đầu mút sai, ta có thể bỏ sót phần tử hoặc tạo lời gọi có cùng độ dài, làm hỏng tính đúng hoặc lập luận kết thúc.
 
-Một cách thường dùng là chọn **hàm biến thiên** (variant): một đại lượng nguyên không âm gắn với trạng thái hiện tại và giảm nghiêm ngặt sau mỗi lời gọi đệ quy. Vì không có chuỗi giảm nghiêm ngặt vô hạn trong tập số nguyên không âm, thuật toán phải đi đến trường hợp cơ sở.
+## 8. Quy nạp mạnh cho đệ quy có nhiều lời gọi con
+
+Một hàm có thể gọi đệ quy trên nhiều kích thước nhỏ hơn. Ví dụ, số Fibonacci được định nghĩa:
+
+\[
+F(0)=0,\quad F(1)=1,\quad
+F(n)=F(n-1)+F(n-2)\quad(n\ge2)
+\]
+
+Hàm tương ứng:
+
+~~~python
+def fibonacci(n):
+    if n == 0:
+        return 0
+    if n == 1:
+        return 1
+    return fibonacci(n - 1) + fibonacci(n - 2)
+~~~
+
+Đặt \(P(n)\): **fibonacci(n)** trả về \(F(n)\).
+
+- Cơ sở: với \(n=0\), hàm trả \(0=F(0)\); với \(n=1\), hàm trả \(1=F(1)\).
+- Giả thiết quy nạp mạnh: giả sử \(P(j)\) đúng với mọi \(0\le j<n\).
+- Bước quy nạp: với \(n\ge2\), cả \(n-1\) và \(n-2\) đều nhỏ hơn \(n\). Theo giả thiết, hai lời gọi trả về \(F(n-1)\) và \(F(n-2)\). Hàm cộng chúng, thu được \(F(n)\) theo định nghĩa.
+
+Để chứng minh kết thúc, dùng thước đo \(n\). Khi \(n\ge2\), cả hai lời gọi đều có đối số nhỏ hơn \(n\) và không âm. Các nhánh cuối cùng đạt \(0\) hoặc \(1\), vì thế hàm kết thúc.
+
+Đây là chứng minh tính đúng, không phải chứng minh hiệu năng tốt. Hàm trên gọi lại nhiều bài toán con giống nhau, nên thời gian chạy có thể tăng rất nhanh. Quy nạp chứng minh kết quả trả về là Fibonacci; nó không tự chứng minh thuật toán có thời gian hoặc bộ nhớ tối ưu. Có thể cải thiện hiệu năng bằng cách lưu kết quả đã tính hoặc dùng vòng lặp, nhưng đó là một câu hỏi phân tích khác.
+
+## 9. Quy nạp trên cấu trúc dữ liệu đệ quy
+
+Không phải lúc nào kích thước bài toán cũng là một số nguyên đơn giản như \(n\). Khi thuật toán đệ quy xử lý cây, danh sách liên kết hoặc biểu thức lồng nhau, ta có thể dùng **quy nạp cấu trúc**.
+
+Một cây nhị phân thường được định nghĩa đệ quy:
+
+- Cây rỗng là một cây.
+- Một nút cùng với cây con trái và cây con phải là một cây.
+
+Để chứng minh một thuộc tính \(P(T)\) cho mọi cây nhị phân:
+
+1. Chứng minh \(P(T)\) đúng với cây rỗng.
+2. Giả sử \(P(L)\) và \(P(R)\) đúng cho hai cây con trái và phải.
+3. Chứng minh \(P(T)\) đúng khi tạo cây mới có gốc và hai cây con \(L,R\).
+
+Ví dụ, hàm đếm số nút có thể được định nghĩa:
+
+~~~python
+def dem_nut(root):
+    if root is None:
+        return 0
+    return 1 + dem_nut(root.left) + dem_nut(root.right)
+~~~
+
+Mệnh đề cần chứng minh là hàm trả về số nút trong cây. Với cây rỗng, hàm trả \(0\), đúng với số nút. Với cây không rỗng, giả sử hai lời gọi trên cây con trả về đúng số nút tương ứng. Cây hiện tại có một nút gốc, nên tổng số nút bằng \(1\) cộng số nút cây trái và số nút cây phải. Hàm trả đúng giá trị đó.
+
+Để chứng minh kết thúc, dùng số nút của cây làm thước đo. Mỗi cây con có ít nút hơn cây không rỗng ban đầu. Vì số nút là số nguyên không âm, các lời gọi cuối cùng đến cây rỗng.
+
+Quy nạp cấu trúc phù hợp khi hình dạng dữ liệu được xác định bằng các quy tắc xây dựng đệ quy. Nó tránh việc cố ép một cấu trúc phức tạp thành một tham số không phản ánh trực tiếp cách bài toán được chia nhỏ.
+
+## 10. Chứng minh tính đúng của hàm đệ quy phụ trợ
+
+Một thuật toán có thể gồm hàm chính và một hoặc nhiều hàm phụ trợ. Khi đó, nên chứng minh hợp đồng của hàm phụ trợ trước, rồi dùng hợp đồng ấy trong chứng minh hàm chính.
+
+Ví dụ, một hàm sắp xếp có thể gọi hàm trộn hai đoạn đã sắp xếp. Có thể chia chứng minh thành:
+
+- Chứng minh hàm trộn nhận hai dãy đã sắp xếp và tạo ra một dãy đã sắp xếp chứa đúng các phần tử của cả hai dãy.
+- Chứng minh hai lời gọi đệ quy sắp xếp đúng hai nửa của đầu vào.
+- Dùng tính đúng của hàm trộn để suy ra đoạn hiện tại được sắp xếp và giữ nguyên tập phần tử.
+- Chứng minh kích thước các nửa nhỏ hơn đoạn ban đầu và các trường hợp cơ sở xử lý đoạn có không quá một phần tử.
+
+Cách phân rã này làm rõ ranh giới giữa các chứng minh. Không nên dùng câu “hàm trộn hoạt động đúng” nếu tính đúng của nó chưa được thiết lập hoặc được nêu thành một giả thiết có căn cứ.
+
+Nếu hai hàm gọi lẫn nhau, có thể cần chứng minh đồng thời một nhóm mệnh đề. Khi đó, phải nêu rõ các hợp đồng tương ứng và chứng minh mỗi lời gọi chỉ dựa vào những thuộc tính đã được giả định hợp lệ trong lập luận quy nạp chung.
+
+## 11. Hàm biến thiên và quan hệ với hệ thức truy hồi
+
+Trong phân tích thuật toán, hệ thức truy hồi thường mô tả thời gian hoặc số phép toán, chẳng hạn:
+
+\[
+T(n)=T(n-1)+O(1)
+\]
+
+hoặc:
+
+\[
+T(n)=2T(n/2)+O(n)
+\]
+
+Đây là mô hình chi phí. Nó không thay thế chứng minh tính đúng. Một thuật toán có thể có hệ thức thời gian đẹp nhưng tính toán sai; một thuật toán đúng có thể rất chậm.
+
+Để chứng minh kết thúc, ta thường dùng một **hàm biến thiên** \(m(x)\) trên trạng thái \(x\), thỏa mãn:
+
+1. \(m(x)\) là số nguyên không âm với mọi trạng thái hợp lệ.
+2. Mỗi lần gọi đệ quy, giá trị \(m\) của trạng thái mới nhỏ hơn nghiêm ngặt giá trị hiện tại.
+3. Khi trạng thái đạt một giá trị cơ sở, thuật toán không gọi đệ quy nữa.
 
 Ví dụ:
 
-- Với tìm kiếm nhị phân, hàm biến thiên là độ dài đoạn tìm kiếm.
-- Với giai thừa đệ quy, hàm biến thiên là \(n\), giảm từ \(n\) xuống \(n-1\).
-- Với thuật toán Euclid, có thể chọn số dư hoặc một đại lượng tương ứng giảm qua các lần chia lấy dư.
-
-Cần kiểm tra hai điều: mọi lời gọi đệ quy đều làm giảm hàm biến thiên và mọi trạng thái đạt được đều có thể tiếp tục theo quy tắc đã định cho đến trường hợp cơ sở. Nếu một nhánh gọi lại với cùng kích thước hoặc kích thước lớn hơn, lập luận giảm nghiêm ngặt không áp dụng được.
-
-Trong thực hành chứng minh, có thể trình bày riêng:
-
-1. **Tính đúng từng phần:** nếu thuật toán kết thúc, đầu ra thỏa mãn đặc tả.
-2. **Tính kết thúc:** mọi lần thực thi trên đầu vào hợp lệ đều kết thúc.
-3. **Tính đúng toàn phần:** kết hợp hai kết quả trên.
-
-Cách tách này giúp tránh bỏ sót trường hợp thuật toán tính đúng khi trả về nhưng có một nhánh không bao giờ trả về.
-
-## 6. Những lỗi thường gặp khi dùng quy nạp
-
-| Lỗi trong chứng minh | Vì sao chưa đủ? | Cách khắc phục |
+| Thuật toán | Thước đo có thể chọn | Vì sao giảm? |
 |---|---|---|
-| Chỉ kiểm tra vài kích thước đầu vào. | Ví dụ nhỏ không chứng minh được mệnh đề với mọi kích thước. | Nêu cơ sở và chứng minh bước quy nạp tổng quát. |
-| Giả thiết quy nạp nói rằng thuật toán đúng với chính đầu vào đang xét. | Đây là giả định vòng tròn, không chứng minh được điều gì mới. | Chỉ giả sử tính đúng ở các bài toán con nhỏ hơn. |
-| Chỉ chứng minh một lời gọi con đúng. | Thuật toán có thể có nhiều lời gọi đệ quy, và mỗi kết quả đều ảnh hưởng đến đầu ra. | Xét tất cả lời gọi và chỉ ra kích thước của từng bài toán con nhỏ hơn. |
-| Chỉ chứng minh thứ tự đầu ra. | Đầu ra có thể được sắp xếp nhưng thiếu hoặc thừa phần tử. | Bám sát toàn bộ hậu điều kiện, gồm cả bảo toàn dữ liệu nếu đặc tả yêu cầu. |
-| Bỏ qua hàm kết hợp. | Kết quả con đúng chưa đảm bảo bước kết hợp tạo ra kết quả đúng. | Phát biểu và chứng minh bổ đề cho thao tác kết hợp. |
-| Cho rằng có trường hợp cơ sở là đủ để thuật toán kết thúc. | Một nhánh đệ quy có thể không bao giờ tiến đến trường hợp cơ sở. | Chứng minh một đại lượng nguyên không âm giảm nghiêm ngặt qua mọi lời gọi. |
-| Nhầm giả thiết quy nạp với kiểm thử. | Giả thiết quy nạp là một phần của lập luận toán học tổng quát, không phải kết quả chạy thử. | Viết rõ mệnh đề \(P(n)\), miền đúng và cách dùng giả thiết ở bước quy nạp. |
+| Giai thừa đệ quy | \(n\) | Lời gọi mới dùng \(n-1\) |
+| Tổng tiền tố mảng | \(n\) | Lời gọi mới xử lý ít hơn một phần tử |
+| Tìm kiếm nhị phân | \(hi-lo\) | Mỗi lời gọi giữ một nửa nhỏ hơn của đoạn |
+| Đếm nút cây | Số nút trong cây con | Mỗi cây con nhỏ hơn cây hiện tại |
+| Fibonacci đệ quy | \(n\) | Các lời gọi dùng \(n-1\) và \(n-2\) |
 
-## 7. Liên hệ với phân tích hiệu quả thuật toán
+Không nhất thiết phải chọn đúng kích thước dữ liệu làm thước đo. Điều cần thiết là thước đo có cận dưới, giảm nghiêm ngặt ở mỗi bước đệ quy và không thể giảm vô hạn.
 
-Sau khi chứng minh thuật toán đệ quy đúng và kết thúc, ta có thể phân tích chi phí bằng hệ thức truy hồi. Ví dụ, Merge Sort chia đầu vào thành hai nửa, thực hiện hai lời gọi đệ quy và trộn trong thời gian tuyến tính. Mô hình thời gian thường được viết:
+## 12. Các lỗi thường gặp khi viết chứng minh
 
-\[
-T(n)=2T(n/2)+O(n).
-\]
+| Lỗi | Vì sao không hợp lệ | Cách sửa |
+|---|---|---|
+| Chỉ kiểm tra vài đầu vào nhỏ | Ví dụ chạy thử không chứng minh mọi đầu vào | Dùng cơ sở và bước quy nạp theo kích thước tổng quát |
+| Dùng điều cần chứng minh làm giả thiết | Lập luận vòng tròn, không tạo được bước suy diễn | Chỉ giả sử các trường hợp nhỏ hơn theo đúng giả thiết quy nạp |
+| Quên kiểm tra tiền điều kiện của lời gọi con | Lời gọi có thể nhận dữ liệu ngoài miền đặc tả | Chứng minh mọi đối số đệ quy vẫn hợp lệ |
+| Chỉ chứng minh kết quả, bỏ qua kết thúc | Hàm có thể đệ quy vô hạn | Bổ sung thước đo nguyên không âm giảm nghiêm ngặt |
+| Chỉ chứng minh kết thúc | Hàm có thể dừng nhưng trả kết quả sai | Chứng minh hậu điều kiện ở cơ sở và bước quy nạp |
+| Bỏ qua một nhánh điều kiện | Một đường thực thi có thể sai mà chứng minh không phát hiện | Liệt kê đầy đủ các trường hợp và chứng minh từng trường hợp |
+| Chọn mệnh đề quá yếu | Giả thiết không đủ để suy ra hậu điều kiện ở bước kết hợp | Bổ sung thông tin cần thiết vào mệnh đề quy nạp |
+| Nhầm tổng số lời gọi với độ sâu đệ quy | Hai đại lượng mô tả các khía cạnh khác nhau | Phân tích riêng cây lời gọi và số lời gọi đang hoạt động |
+| Nhầm chứng minh đúng với chứng minh nhanh | Tính đúng không cho biết chi phí chạy | Sau khi chứng minh đúng, phân tích thời gian và không gian riêng |
 
-Hệ thức này mô tả cách thời gian chạy tăng theo kích thước đầu vào. Nó không thay thế chứng minh rằng hai nửa được sắp xếp đúng và thao tác trộn tạo ra dãy đúng. Hai phân tích bổ sung cho nhau:
+Một lỗi phổ biến trong tìm kiếm nhị phân là không làm rõ khoảng đóng hay nửa mở. Nếu đoạn được định nghĩa là \([lo,hi)\), nhánh trái và phải phải tạo ra các đoạn con tương ứng mà không bỏ sót hoặc lặp vô hạn. Viết rõ bất biến về biên giúp tránh lỗi lệch một đơn vị.
 
-- **Chứng minh tính đúng:** kết quả có thỏa mãn đặc tả không?
-- **Chứng minh kết thúc:** mọi lời gọi có đi đến trường hợp cơ sở không?
-- **Phân tích hiệu quả:** cần bao nhiêu thời gian và bộ nhớ khi \(n\) tăng?
+## 13. Mẫu trình bày một chứng minh hoàn chỉnh
 
-Một thuật toán có thể đúng nhưng chậm; một hệ thức truy hồi được giải chính xác cũng không thể biến thuật toán sai thành đúng. Vì vậy, hãy hoàn tất lập luận về đặc tả và tính đúng trước khi dùng kết quả phân tích độ phức tạp để đánh giá chất lượng thực hiện.
+Khi viết lời giải hoặc tài liệu kỹ thuật, có thể dùng cấu trúc sau:
 
-Khi chứng minh một thuật toán đệ quy, hãy bắt đầu từ mệnh đề đầu ra cần đúng, chọn đại lượng quy nạp phù hợp với cách chia bài toán, kiểm tra từng trường hợp cơ sở, rồi dùng giả thiết quy nạp cho tất cả lời gọi con. Cuối cùng, chứng minh bước kết hợp bảo toàn đặc tả và chứng minh các lời gọi tiến đến trường hợp cơ sở.
+**Định lý.** Phát biểu chính xác hàm hoặc thuật toán thỏa đặc tả nào và trên miền đầu vào nào.
+
+**Mệnh đề quy nạp.** Định nghĩa \(P(n)\), hoặc \(P(T)\) nếu quy nạp trên cấu trúc.
+
+**Cơ sở.** Liệt kê từng trường hợp cơ sở, kết quả thuật toán và đối chiếu với đặc tả.
+
+**Giả thiết quy nạp.** Nêu rõ những trường hợp nhỏ hơn nào được giả sử đúng.
+
+**Bước quy nạp.** Phân tích từng nhánh của thuật toán. Với mỗi lời gọi con, kiểm tra tiền điều kiện, áp dụng giả thiết quy nạp, rồi suy ra hậu điều kiện cho lời gọi hiện tại.
+
+**Kết thúc.** Chọn thước đo, chứng minh tính không âm và sự giảm nghiêm ngặt, xác định trường hợp dừng.
+
+**Kết luận.** Kết hợp tính đúng từng phần với kết thúc để kết luận tính đúng toàn phần.
+
+Khi một hàm có nhiều tham số, mệnh đề quy nạp có thể được phát biểu theo một đại lượng tổng hợp như độ dài đoạn, số nút cây hoặc tổng kích thước các phần dữ liệu. Cần bảo đảm mọi lời gọi con đều làm đại lượng đó giảm. Nếu một tham số giảm nhưng tham số khác tăng, không thể chỉ nhìn tham số thứ nhất rồi kết luận.
+
+## 14. Bài tập tự kiểm tra
+
+### Bài 1 — Chọn mệnh đề quy nạp
+
+Một hàm nhận mảng \(a\) và số \(n\), trả về phần tử lớn nhất trong \(n\) phần tử đầu tiên. Với \(n>1\), hàm gọi chính nó trên \(n-1\) phần tử rồi so sánh kết quả với \(a[n-1]\). Hãy viết mệnh đề quy nạp phù hợp.
+
+**Đáp án gợi ý:** \(P(n)\): với \(1\le n\le |a|\), hàm trả về một giá trị bằng phần tử lớn nhất trong tập \(\{a[0],\ldots,a[n-1]\}\). Cần có trường hợp cơ sở \(n=1\), trả về \(a[0]\). Ở bước quy nạp, lấy giá trị lớn hơn giữa cực đại của \(n-1\) phần tử đầu và phần tử thứ \(n\).
+
+### Bài 2 — Tìm lỗi trong chứng minh
+
+Một người viết: “Với \(n=0\), hàm trả về đúng. Giả sử hàm đúng với \(n\), vậy hàm đúng với \(n+1\) vì chương trình gọi đệ quy.” Chứng minh này còn thiếu điều gì?
+
+**Đáp án gợi ý:** Câu “vì chương trình gọi đệ quy” chưa chứng minh kết quả. Cần chỉ ra đối số lời gọi là trường hợp nhỏ hơn hợp lệ, áp dụng giả thiết quy nạp cho kết quả lời gọi con, rồi chứng minh phép tính hoặc bước kết hợp tạo ra đúng hậu điều kiện ở \(n+1\). Cũng cần chứng minh lời gọi kết thúc.
+
+### Bài 3 — Chọn thước đo
+
+Một hàm xử lý cây nhị phân bằng cách gọi đệ quy trên cây con trái và cây con phải. Hãy nêu một thước đo chứng minh kết thúc.
+
+**Đáp án gợi ý:** Chọn số nút của cây hiện tại. Với cây không rỗng, mỗi cây con có ít nút hơn cây ban đầu. Số nút là số nguyên không âm và cây rỗng là trường hợp cơ sở.
+
+### Bài 4 — Quy nạp mạnh
+
+Một hàm tính \(G(n)\) với hai trường hợp cơ sở \(G(0)\), \(G(1)\), còn khi \(n\ge2\) thì gọi \(G(n-1)\) và \(G(n-2)\). Nên dùng giả thiết quy nạp nào?
+
+**Đáp án gợi ý:** Quy nạp mạnh thuận tiện: giả sử \(G(j)\) đúng với mọi \(0\le j<n\), rồi dùng hai trường hợp \(n-1\) và \(n-2\) để chứng minh trường hợp \(n\).
+
+### Bài 5 — Tính đúng và hiệu năng
+
+Một hàm Fibonacci đệ quy không lưu kết quả trung gian. Chứng minh quy nạp cho biết điều gì và không cho biết điều gì?
+
+**Đáp án gợi ý:** Chứng minh quy nạp xác nhận hàm trả về đúng số Fibonacci theo định nghĩa. Nó không tự cho biết thời gian chạy hoặc bộ nhớ tối ưu. Muốn đánh giá hiệu năng, cần phân tích số lời gọi, hệ thức thời gian và độ sâu ngăn xếp riêng.
+
+## 15. Kết luận
+
+Quy nạp biến cấu trúc đệ quy của chương trình thành một lập luận có thể kiểm tra: trường hợp cơ sở đúng, các lời gọi nhỏ hơn thỏa đặc tả và bước kết hợp đưa kết quả về đúng yêu cầu của bài toán hiện tại. Quy nạp đơn phù hợp khi kích thước giảm từng đơn vị; quy nạp mạnh thuận tiện khi có nhiều lời gọi trên các kích thước nhỏ hơn; quy nạp cấu trúc phù hợp với cây và dữ liệu được xây dựng đệ quy.
+
+Để chứng minh thuật toán đệ quy đúng toàn phần, cần hai kết quả riêng: tính đúng từng phần và sự kết thúc. Một mệnh đề quy nạp chứng minh kết quả, còn một thước đo nguyên không âm giảm nghiêm ngặt chứng minh các lời gọi không thể kéo dài vô hạn. Sau khi xác lập tính đúng, ta mới có cơ sở đáng tin cậy để phân tích thời gian, bộ nhớ và khả năng mở rộng của thuật toán.

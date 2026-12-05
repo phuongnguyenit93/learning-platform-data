@@ -1,702 +1,622 @@
 # Tập hợp, logic mệnh đề và đại số Boolean nhìn chung một cấu trúc
 
-“Học viên thuộc nhóm A và nhóm B”, “hai điều kiện cùng đúng” và “hai bit cùng bằng 1” có cách diễn đạt khác nhau nhưng cùng một quy luật kết hợp. Hợp tập hợp tương ứng với OR, giao tương ứng với AND, còn phần bù tương ứng với NOT khi đã xác định tập nền.
+Trong chương **Đại số Boolean**, bài học này chỉ ra rằng phép toán trên tập hợp, phép kết nối trong logic mệnh đề và phép toán Boolean đều tuân theo cùng một hệ luật đại số. Hợp, giao và phần bù của tập hợp tương ứng với OR, AND và NOT của mệnh đề; các giá trị rỗng/toàn phần tương ứng với sai/đúng. Nhìn ba miền qua cùng một cấu trúc giúp ta chứng minh đẳng thức bằng một bộ quy tắc thống nhất và nhận ra nền tảng toán học của mạch logic, truy vấn dữ liệu và điều kiện trong chương trình.
 
-**Đại số Boolean** diễn đạt những quy luật chung đó mà không phụ thuộc vào việc các phần tử là tập hợp, giá trị chân trị hay điều kiện logic. Nhìn thấy cấu trúc chung giúp chuyển một bài toán giữa các cách biểu diễn, dùng lại chứng minh và thiết kế thao tác dữ liệu phù hợp trong chương trình.
+Bài học thuộc mô-đun `COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS`. Mô-đun xây nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh, quy nạp và toán rời rạc; đồng thời rèn khả năng lập luận về tính đúng đắn, phân tích tăng trưởng thuật toán và mô hình hóa vấn đề bằng ký hiệu, cấu trúc toán học. Đại số Boolean kết nối trực tiếp các chủ đề này: nó cung cấp ngôn ngữ để mô tả điều kiện, rút gọn biểu thức logic, thiết kế mạch số và suy luận về tập dữ liệu.
 
-Điều quan trọng là giữ rõ các đối tượng đang so sánh: một tập hợp không phải một giá trị chân trị đơn lẻ; một công thức logic cũng không phải chính tập các cách gán làm nó đúng. Chúng liên hệ với nhau qua những ánh xạ bảo toàn phép toán.
+Sau bài học, người học có thể:
 
-## 1. Bảng tương ứng cơ bản
+- Nhận diện các phép toán tương ứng giữa đại số tập hợp, logic mệnh đề và đại số Boolean.
+- Phát biểu các tiên đề và luật cơ bản của đại số Boolean.
+- Biểu diễn một tập hợp bằng hàm đặc trưng và giải thích vì sao các phép toán tập hợp trở thành phép toán Boolean theo từng phần tử.
+- Biểu diễn công thức mệnh đề bằng hàm Boolean trên các phép gán chân trị.
+- Giải thích quan hệ giữa tương đương logic và đẳng thức trong đại số Boolean.
+- Chuyển đổi và chứng minh đẳng thức trong ba cách biểu diễn.
+- Hiểu thứ tự Boolean tương ứng với bao hàm tập hợp và quan hệ kéo theo logic.
+- Áp dụng các luật Boolean vào mạch logic, điều kiện chương trình và truy vấn dữ liệu.
 
-Cho tập nền cố định \(U\), các tập con \(A,B\subseteq U\), và hai điều kiện \(p,q\).
+## 1. Ba miền biểu diễn, một kiểu cấu trúc
 
-| Ý tưởng | Tập hợp | Logic mệnh đề | Đại số Boolean |
-|---|---|---|---|
-| Cùng thỏa | \(A\cap B\) | \(p\land q\) | \(a\wedge b\) |
-| Thỏa ít nhất một | \(A\cup B\) | \(p\lor q\) | \(a\vee b\) |
-| Không thỏa | \(U\setminus A\) | \(\neg p\) | \(\neg a\) |
-| Không có trường hợp nào | \(\varnothing\) | Sai | \(0\) |
-| Mọi trường hợp | \(U\) | Đúng | \(1\) |
+Ta thường gặp ba loại đối tượng:
 
-OR ở đây là “hoặc” bao hàm: cho phép cả hai cùng đúng. Vì thế nó tương ứng với hợp tập hợp, không phải hiệu đối xứng.
+1. **Tập hợp:** một tập con `A` của tập nền `U`, được thao tác bằng hợp, giao và phần bù.
+2. **Mệnh đề:** một phát biểu có giá trị đúng hoặc sai, được kết hợp bằng OR, AND và NOT.
+3. **Giá trị Boolean:** phần tử của tập `{0,1}`, được thao tác bằng các phép OR, AND và phép phủ định.
 
-Ký hiệu phần bù:
+Các đối tượng này có cách diễn giải khác nhau, nhưng cấu trúc phép toán của chúng giống nhau:
 
-\[
-A^c=U\setminus A.
-\]
+| Đại số tập hợp trên `U` | Logic mệnh đề | Đại số Boolean |
+|---|---|---|
+| Hợp `A ∪ B` | `P ∨ Q` (hoặc) | `a ∨ b` |
+| Giao `A ∩ B` | `P ∧ Q` (và) | `a ∧ b` |
+| Phần bù `U \ A` | `¬P` (không) | `¬a` hoặc `a'` |
+| Tập rỗng `∅` | Mệnh đề sai `⊥` | `0` |
+| Tập nền `U` | Mệnh đề đúng `⊤` | `1` |
+| Bao hàm `A ⊆ B` | Kéo theo ngữ nghĩa `P ⇒ Q` | Thứ tự `a ≤ b` |
 
-Mọi phần bù trong một phép biến đổi phải dùng cùng tập nền. Nếu thay tập nền, phần bù có thể thay đổi dù tập \(A\) giữ nguyên.
+Sự tương ứng không chỉ là cách đặt tên. Các phép toán thỏa cùng những luật như giao hoán, kết hợp, phân phối, phần tử đơn vị, phần bù và De Morgan. Vì vậy một chứng minh hợp lệ trong đại số Boolean có thể được diễn giải thành chứng minh tập hợp hoặc chứng minh tương đương logic.
 
-## 2. Vì sao giao và AND có cùng hành vi?
+## 2. Đại số Boolean là gì?
 
-Với một phần tử \(u\in U\), mệnh đề:
-
-\[
-u\in A\cap B
-\]
-
-đúng khi và chỉ khi cả \(u\in A\) và \(u\in B\) đều đúng:
-
-\[
-u\in A\cap B
-\iff(u\in A)\land(u\in B).
-\]
-
-Tương tự:
-
-\[
-u\in A\cup B
-\iff(u\in A)\lor(u\in B),
-\]
-
-\[
-u\in A^c\iff\neg(u\in A),
-\]
-
-trong đó luôn xét \(u\in U\).
-
-Như vậy, ở mỗi điểm của tập nền, các phép toán tập hợp hoạt động đúng như các phép toán chân trị.
-
-### 2.1. Hàm đặc trưng làm mối liên hệ chính xác
-
-Định nghĩa:
-
-\[
-\chi_A:U\to\{0,1\},
-\qquad
-\chi_A(u)=
-\begin{cases}
-1,&u\in A,\\
-0,&u\notin A.
-\end{cases}
-\]
-
-Ta có:
-
-\[
-\chi_{A\cap B}(u)=\chi_A(u)\land\chi_B(u),
-\]
-
-\[
-\chi_{A\cup B}(u)=\chi_A(u)\lor\chi_B(u),
-\]
-
-\[
-\chi_{A^c}(u)=\neg\chi_A(u).
-\]
-
-Mỗi tập con có đúng một hàm đặc trưng. Ngược lại, mỗi hàm \(g:U\to\{0,1\}\) xác định tập \(\{u\in U\mid g(u)=1\}\).
-
-Vì vậy, tập lũy thừa \(\mathcal P(U)\) và tập các hàm \(U\to\{0,1\}\), với phép toán thực hiện tại từng điểm, là hai cách biểu diễn tương đương về cấu trúc Boolean.
-
-### 2.2. Vì sao phải xét từng phần tử?
-
-Hai tập bằng nhau khi và chỉ khi chúng có cùng hàm đặc trưng:
-
-\[
-A=B
-\iff\forall u\in U:\chi_A(u)=\chi_B(u).
-\]
-
-Do đó, một đẳng thức chân trị đúng cho mọi giá trị đầu vào có thể được áp dụng tại mọi \(u\) để suy ra đẳng thức tập hợp.
-
-Đây là một phương pháp chứng minh, không chỉ là sự giống nhau về ký hiệu.
-
-## 3. Đại số Boolean trừu tượng
-
-Một đại số Boolean có thể được mô tả bởi:
+Một **đại số Boolean** là cấu trúc:
 
 \[
 (B,\vee,\wedge,\neg,0,1),
 \]
 
-trong đó \(\vee\) và \(\wedge\) tuân theo các luật của một dàn phân phối có đáy \(0\), đỉnh \(1\), và mỗi phần tử có phần bù.
+trong đó `B` là tập phần tử, `∨` và `∧` là hai phép toán hai ngôi, `¬` là phép toán một ngôi, còn `0` và `1` là hai phần tử đặc biệt. Các phép toán thỏa các luật cơ bản sau với mọi `a,b,c∈B`.
 
-Những luật chính gồm:
-
-| Luật | Dạng thứ nhất | Dạng đối ngẫu |
-|---|---|---|
-| Giao hoán | \(a\vee b=b\vee a\) | \(a\wedge b=b\wedge a\) |
-| Kết hợp | \((a\vee b)\vee c=a\vee(b\vee c)\) | \((a\wedge b)\wedge c=a\wedge(b\wedge c)\) |
-| Hấp thụ | \(a\vee(a\wedge b)=a\) | \(a\wedge(a\vee b)=a\) |
-| Phân phối | \(a\wedge(b\vee c)=(a\wedge b)\vee(a\wedge c)\) | \(a\vee(b\wedge c)=(a\vee b)\wedge(a\vee c)\) |
-| Trung hòa | \(a\vee0=a\) | \(a\wedge1=a\) |
-| Phần bù | \(a\vee\neg a=1\) | \(a\wedge\neg a=0\) |
-
-Từ các luật này suy ra các đẳng thức quen thuộc như:
+**Giao hoán:**
 
 \[
-a\vee a=a,\qquad a\wedge a=a,
+a\vee b=b\vee a,\qquad a\wedge b=b\wedge a.
+\]
+
+**Kết hợp:**
+
+\[
+(a\vee b)\vee c=a\vee(b\vee c),
 \]
 
 \[
-\neg\neg a=a,
+(a\wedge b)\wedge c=a\wedge(b\wedge c).
 \]
 
-và hai luật De Morgan.
-
-### 3.1. Hai mô hình khác kích thước nhưng cùng luật
-
-Đại số hai giá trị \(\{0,1\}\) là một ví dụ. Tập lũy thừa \(\mathcal P(U)\) với hợp, giao, phần bù cũng là một ví dụ.
-
-Nếu \(U\) có \(k\) phần tử, \(\mathcal P(U)\) có \(2^k\) phần tử. Nó thường không chỉ có hai phần tử như đại số chân trị cơ bản. Các luật giống nhau không có nghĩa mọi mô hình đều là cùng một tập hoặc có cùng số lượng phần tử.
-
-## 4. Chuyển một luật giữa tập hợp và logic
-
-### 4.1. Luật phân phối
-
-Trong logic:
+**Phân phối:**
 
 \[
-p\land(q\lor r)
-\equiv(p\land q)\lor(p\land r).
+a\wedge(b\vee c)=(a\wedge b)\vee(a\wedge c),
 \]
-
-Trong tập hợp:
 
 \[
-A\cap(B\cup C)
-=(A\cap B)\cup(A\cap C).
+a\vee(b\wedge c)=(a\vee b)\wedge(a\vee c).
 \]
 
-Chứng minh tập hợp bằng phần tử:
+**Phần tử đơn vị:**
+
+\[
+a\vee0=a,\qquad a\wedge1=a.
+\]
+
+Các đẳng thức biên đối ngẫu cũng đúng:
+
+\[
+a\vee1=1,\qquad a\wedge0=0.
+\]
+
+**Phần bù:**
+
+\[
+a\vee\neg a=1,\qquad a\wedge\neg a=0.
+\]
+
+Các luật trên dẫn đến những đẳng thức quen thuộc khác:
+
+**Lũy đẳng:**
+
+\[
+a\vee a=a,\qquad a\wedge a=a.
+\]
+
+**Hấp thụ:**
+
+\[
+a\vee(a\wedge b)=a,
+\qquad a\wedge(a\vee b)=a.
+\]
+
+**Phần bù của 0 và 1:**
+
+\[
+\neg0=1,\qquad\neg1=0.
+\]
+
+**Phủ định kép:**
+
+\[
+\neg(\neg a)=a.
+\]
+
+Một đại số Boolean có thể được định nghĩa tương đương như một dàn phân phối có phần tử nhỏ nhất, phần tử lớn nhất và phần bù cho mỗi phần tử. Trong cách tiếp cận này, `∨` là phép lấy cận trên bé nhất và `∧` là phép lấy cận dưới lớn nhất theo thứ tự của dàn.
+
+## 3. Đại số tập hợp là một đại số Boolean
+
+Cho tập nền `U`. Xét tập lũy thừa:
+
+\[
+\mathcal P(U)=\{A\mid A\subseteq U\},
+\]
+
+tức tập gồm tất cả tập con của `U`. Trên `P(U)`, định nghĩa:
+
+- `A ∨ B := A ∪ B`.
+- `A ∧ B := A ∩ B`.
+- `¬A := U \ A`.
+- `0 := ∅` và `1 := U`.
+
+Với các định nghĩa này, `(P(U),∪,∩, A ↦ U \ A,∅,U)` là một đại số Boolean.
+
+Chẳng hạn, luật phân phối của giao đối với hợp là:
+
+\[
+A\cap(B\cup C)=(A\cap B)\cup(A\cap C).
+\]
+
+Luật phần bù thể hiện qua:
+
+\[
+A\cup(U\setminus A)=U,
+\]
+
+\[
+A\cap(U\setminus A)=\varnothing.
+\]
+
+Luật De Morgan cho tập hợp:
+
+\[
+U\setminus(A\cup B)
+=(U\setminus A)\cap(U\setminus B),
+\]
+
+\[
+U\setminus(A\cap B)
+=(U\setminus A)\cup(U\setminus B).
+\]
+
+Các luật này đúng vì một phần tử không thuộc hợp khi và chỉ khi nó không thuộc cả hai tập; một phần tử không thuộc giao khi và chỉ khi nó không thuộc ít nhất một trong hai tập.
+
+### Ví dụ
+
+Cho `U={1,2,3,4,5}`, `A={1,2,4}` và `B={2,3,4}`. Khi đó:
+
+\[
+A\cup B=\{1,2,3,4\},
+\]
+
+\[
+A\cap B=\{2,4\},
+\]
+
+\[
+U\setminus A=\{3,5\}.
+\]
+
+Tập rỗng đóng vai trò `0`, tập nền đóng vai trò `1`; phép hợp giống OR, phép giao giống AND và phần bù giống NOT.
+
+## 4. Hàm đặc trưng: cầu nối từ tập hợp sang Boolean
+
+Cho `A⊆U`. **Hàm đặc trưng** của `A` là hàm:
+
+\[
+\chi_A:U\to\{0,1\}
+\]
+
+được định nghĩa:
+
+\[
+\chi_A(x)=
+\begin{cases}
+1,&x\in A,\\
+0,&x\notin A.
+\end{cases}
+\]
+
+Mỗi tập con của `U` tương ứng với đúng một hàm đặc trưng; ngược lại, mỗi hàm từ `U` vào `{0,1}` xác định một tập gồm các phần tử được gán giá trị 1. Do đó có một song ánh giữa `P(U)` và tập các hàm `U→{0,1}`.
+
+Các phép toán tập hợp trở thành phép toán Boolean theo từng phần tử:
+
+\[
+\chi_{A\cup B}(x)
+=\chi_A(x)\vee\chi_B(x),
+\]
+
+\[
+\chi_{A\cap B}(x)
+=\chi_A(x)\wedge\chi_B(x),
+\]
+
+\[
+\chi_{U\setminus A}(x)
+=\neg\chi_A(x).
+\]
+
+Vì vậy, phép tương ứng `A ↦ χ_A` bảo toàn các phép toán. Đây là một **đẳng cấu đại số Boolean** giữa đại số tập hợp `P(U)` và đại số các hàm Boolean trên `U`, trong đó các phép toán trên hàm được áp dụng theo từng đầu vào.
+
+### Ví dụ kiểm tra tại một phần tử
+
+Với `x∈U`, mệnh đề `x∈A∪B` đúng khi ít nhất một trong hai mệnh đề `x∈A`, `x∈B` đúng. Bởi vậy:
+
+\[
+\chi_{A\cup B}(x)
+=\chi_A(x)\vee\chi_B(x).
+\]
+
+Nếu `x` thuộc cả `A` và `B`, hai giá trị bên phải là `1∨1=1`. Nếu `x` không thuộc tập nào, kết quả là `0∨0=0`. Các trường hợp còn lại cũng khớp với định nghĩa hợp.
+
+## 5. Logic mệnh đề và các phép toán Boolean
+
+Trong logic mệnh đề cổ điển, mỗi mệnh đề có một trong hai giá trị chân trị:
+
+\[
+\mathbb B=\{0,1\},
+\]
+
+trong đó `0` biểu thị sai và `1` biểu thị đúng. Các phép kết nối cơ bản được diễn giải như sau:
+
+- `P ∧ Q` đúng khi cả `P` và `Q` đều đúng.
+- `P ∨ Q` đúng khi ít nhất một trong `P`, `Q` đúng (OR bao hàm).
+- `¬P` đúng khi `P` sai.
+
+Bảng chân trị:
+
+| `P` | `Q` | `P ∧ Q` | `P ∨ Q` | `¬P` |
+|---:|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 | 1 |
+| 0 | 1 | 0 | 1 | 1 |
+| 1 | 0 | 0 | 1 | 0 |
+| 1 | 1 | 1 | 1 | 0 |
+
+Các phép này chính là AND, OR và NOT trên `{0,1}`. Nếu viết `a∧b` là giá trị nhỏ hơn của hai bit và `a∨b` là giá trị lớn hơn, ta có:
+
+\[
+a\wedge b=\min(a,b),\qquad
+a\vee b=\max(a,b).
+\]
+
+Đại số Boolean hai phần tử là mô hình chân trị của logic mệnh đề cổ điển.
+
+## 6. Công thức mệnh đề như hàm Boolean
+
+Một **phép gán chân trị** cho tập biến mệnh đề `V={p₁,...,pₙ}` là hàm:
+
+\[
+v:V\to\{0,1\}.
+\]
+
+Mỗi công thức `φ` được đánh giá dưới một phép gán thành giá trị `v(φ)∈{0,1}`. Vì vậy công thức xác định một hàm Boolean:
+
+\[
+\widehat\varphi:\{0,1\}^n\to\{0,1\}.
+\]
+
+Ví dụ với `φ=(p∧q)∨¬p`, giá trị đầu ra được tính bằng cách áp dụng AND, OR, NOT cho từng phép gán của `p,q`.
+
+| `p` | `q` | `p ∧ q` | `¬p` | `(p ∧ q) ∨ ¬p` |
+|---:|---:|---:|---:|---:|
+| 0 | 0 | 0 | 1 | 1 |
+| 0 | 1 | 0 | 1 | 1 |
+| 1 | 0 | 0 | 0 | 0 |
+| 1 | 1 | 1 | 0 | 1 |
+
+Hai công thức được gọi là **tương đương logic** nếu chúng có cùng giá trị chân trị với mọi phép gán:
+
+\[
+\varphi\equiv\psi
+\quad\Longleftrightarrow\quad
+\forall v,\;v(\varphi)=v(\psi).
+\]
+
+Do đó, khi xem các công thức tương đương logic là cùng một phần tử, các phép AND, OR và NOT tạo thành một đại số Boolean. Phép toán trên lớp tương đương được xác định tốt vì thay một công thức bằng công thức tương đương không làm thay đổi bảng chân trị của kết quả.
+
+Với một tập hữu hạn `n` biến, mỗi hàm Boolean có thể biểu diễn bằng một công thức mệnh đề, chẳng hạn dạng tuyển chuẩn (DNF). Vì vậy đại số các công thức theo tương đương logic tương ứng với đại số các hàm Boolean trên `n` biến.
+
+## 7. Tập các phép gán thỏa mãn: cầu nối giữa logic và tập hợp
+
+Cho `Ω` là tập tất cả phép gán chân trị cho một tập biến mệnh đề cố định. Với công thức `φ`, định nghĩa tập các phép gán làm cho công thức đúng:
+
+\[
+Sat(\varphi)=\{v\in\Omega\mid v(\varphi)=1\}.
+\]
+
+Ta gọi đây là **tập thỏa mãn** của `φ`. Các phép kết nối logic biến thành phép toán tập hợp:
+
+\[
+Sat(\varphi\vee\psi)
+=Sat(\varphi)\cup Sat(\psi),
+\]
+
+\[
+Sat(\varphi\wedge\psi)
+=Sat(\varphi)\cap Sat(\psi),
+\]
+
+\[
+Sat(\neg\varphi)
+=\Omega\setminus Sat(\varphi).
+\]
+
+Mệnh đề sai có tập thỏa mãn rỗng; mệnh đề đúng có tập thỏa mãn là toàn bộ `Ω`:
+
+\[
+Sat(\bot)=\varnothing,\qquad Sat(\top)=\Omega.
+\]
+
+Vì thế logic mệnh đề có thể được diễn giải như đại số tập hợp trên không gian các phép gán. Hai công thức tương đương logic khi và chỉ khi tập thỏa mãn của chúng bằng nhau.
+
+**Lưu ý:** với tập biến hữu hạn, mọi tập con của `Ω` đều có thể mô tả bằng một công thức mệnh đề (chẳng hạn lấy OR của các phép gán tương ứng). Với tập biến vô hạn nhưng công thức luôn hữu hạn, không phải mọi tập con của không gian phép gán đều nhất thiết là tập thỏa mãn của một công thức hữu hạn. Tuy vậy, các tập thỏa mãn vẫn đóng dưới hợp, giao và phần bù.
+
+## 8. Tương ứng giữa các luật đại số
+
+Các luật trong ba miền có cùng dạng. Bảng sau đặt chúng cạnh nhau:
+
+| Luật | Tập hợp | Logic | Boolean |
+|---|---|---|---|
+| Giao hoán | `A∪B=B∪A` | `P∨Q≡Q∨P` | `a∨b=b∨a` |
+| Giao hoán | `A∩B=B∩A` | `P∧Q≡Q∧P` | `a∧b=b∧a` |
+| Kết hợp | `(A∪B)∪C=A∪(B∪C)` | `(P∨Q)∨R≡P∨(Q∨R)` | `(a∨b)∨c=a∨(b∨c)` |
+| Phân phối | `A∩(B∪C)=(A∩B)∪(A∩C)` | `P∧(Q∨R)≡(P∧Q)∨(P∧R)` | `a∧(b∨c)=(a∧b)∨(a∧c)` |
+| Phần bù | `A∪Aᶜ=U` | `P∨¬P≡⊤` | `a∨¬a=1` |
+| Phần bù | `A∩Aᶜ=∅` | `P∧¬P≡⊥` | `a∧¬a=0` |
+| De Morgan | `(A∪B)ᶜ=Aᶜ∩Bᶜ` | `¬(P∨Q)≡¬P∧¬Q` | `¬(a∨b)=¬a∧¬b` |
+
+Để chuyển một chứng minh từ miền này sang miền khác, ta thay các phép toán theo bảng tương ứng và giữ nguyên cấu trúc suy luận. Chẳng hạn, chứng minh luật De Morgan cho tập hợp cũng có thể được hiểu là chứng minh luật De Morgan cho logic mệnh đề.
+
+## 9. Bao hàm tập hợp, kéo theo logic và thứ tự Boolean
+
+Trong đại số tập hợp:
+
+\[
+A\subseteq B
+\quad\Longleftrightarrow\quad
+A\cap B=A.
+\]
+
+Trong đại số Boolean tổng quát, định nghĩa thứ tự:
+
+\[
+a\le b\quad\Longleftrightarrow\quad a\wedge b=a.
+\]
+
+Tương đương, `a≤b` khi `a∨b=b`. Đây là thứ tự bộ phận trên đại số Boolean.
+
+Trong logic mệnh đề, quan hệ kéo theo ngữ nghĩa được định nghĩa:
+
+\[
+\varphi\models\psi
+\]
+
+nếu mọi phép gán làm `φ` đúng đều làm `ψ` đúng. Theo tập thỏa mãn:
+
+\[
+\varphi\models\psi
+\quad\Longleftrightarrow\quad
+Sat(\varphi)\subseteq Sat(\psi).
+\]
+
+Theo đại số Boolean của các lớp công thức:
+
+\[
+[\varphi]\le[\psi]
+\quad\Longleftrightarrow\quad
+[\varphi]\wedge[\psi]=[\varphi].
+\]
+
+Điều này tương đương với việc `φ∧ψ` tương đương `φ`, hay `φ⇒ψ` là hằng đúng. Như vậy, bao hàm tập hợp và kéo theo logic đều là biểu hiện của cùng một thứ tự đại số.
+
+### Ví dụ
+
+Gọi `A` là tập người dùng có quyền quản trị và `B` là tập người dùng có quyền truy cập hệ thống. Nếu mọi quản trị viên đều có quyền truy cập, thì `A⊆B`. Trong logic, điều này tương ứng với:
+
+\[
+Admin(x)\Rightarrow CanAccess(x)
+\]
+
+đúng với mọi người dùng `x`. Trong đại số Boolean, điều kiện tương ứng là:
+
+\[
+admin\wedge access=admin.
+\]
+
+## 10. Chứng minh đẳng thức bằng luật Boolean
+
+Khi hai biểu thức thuộc cùng một đại số Boolean, có thể chứng minh chúng bằng cách biến đổi một vế thành vế kia theo các luật đã biết.
+
+Ví dụ, chứng minh:
+
+\[
+a\vee(a\wedge b)=a.
+\]
+
+Đây là luật hấp thụ. Có thể suy ra bằng phân phối và phần tử đơn vị:
 
 \[
 \begin{aligned}
-u\in A\cap(B\cup C)
-&\iff(u\in A)\land\bigl((u\in B)\lor(u\in C)\bigr)\\
-&\iff\bigl((u\in A)\land(u\in B)\bigr)
-\lor\bigl((u\in A)\land(u\in C)\bigr)\\
-&\iff u\in(A\cap B)\cup(A\cap C).
+a\vee(a\wedge b)
+&=(a\wedge1)\vee(a\wedge b)\\
+&=a\wedge(1\vee b)\\
+&=a\wedge1\\
+&=a.
 \end{aligned}
 \]
 
-Vì tương đương đúng với mọi \(u\in U\), hai tập bằng nhau.
-
-### 4.2. De Morgan
-
-Logic cho:
-
-\[
-\neg(p\lor q)\equiv\neg p\land\neg q.
-\]
-
-Tập hợp tương ứng:
-
-\[
-(A\cup B)^c=A^c\cap B^c.
-\]
-
-Một phần tử không thuộc hợp khi và chỉ khi nó không thuộc tập nào trong hai tập.
-
-Luật còn lại:
-
-\[
-(A\cap B)^c=A^c\cup B^c
-\]
-
-tương ứng với \(\neg(p\land q)\equiv\neg p\lor\neg q\).
-
-### 4.3. Hấp thụ
-
-\[
-p\lor(p\land q)\equiv p
-\]
-
-tương ứng với:
+Trong tập hợp, đẳng thức tương ứng là:
 
 \[
 A\cup(A\cap B)=A.
 \]
 
-Tập \(A\cap B\) đã nằm trong \(A\), nên thêm nó vào hợp không tạo phần tử mới. Cách giải thích bằng bao hàm cũng giúp hiểu vì sao điều kiện logic bổ sung bị dư thừa.
-
-## 5. Từ công thức logic đến tập các mô hình
-
-Một công thức không chỉ đúng hoặc sai một lần; giá trị của nó phụ thuộc cách gán cho các biến.
-
-Xét hữu hạn biến \(p_1,\ldots,p_n\), và tập:
+Trong logic:
 
 \[
-\Omega=\{0,1\}^n,
+P\vee(P\wedge Q)\equiv P.
 \]
 
-gồm mọi cách gán giá trị. Với công thức \(\varphi\), định nghĩa tập mô hình:
+Một chứng minh duy nhất đã xác lập ba kết quả nhờ cùng luật đại số.
 
-\[
-M(\varphi)=\{v\in\Omega\mid v(\varphi)=1\}.
-\]
+### Dùng bảng chân trị
 
-Mỗi phần tử của \(\Omega\) là một cách gán đầy đủ, không phải một biến mệnh đề riêng lẻ.
+Với đại số Boolean hai phần tử, có thể kiểm tra một đẳng thức bằng cách lập bảng chân trị cho mọi tổ hợp đầu vào. Ví dụ với luật hấp thụ:
 
-Ta có:
-
-\[
-M(\varphi\land\psi)=M(\varphi)\cap M(\psi),
-\]
-
-\[
-M(\varphi\lor\psi)=M(\varphi)\cup M(\psi),
-\]
-
-\[
-M(\neg\varphi)=\Omega\setminus M(\varphi).
-\]
-
-Đồng thời:
-
-\[
-M(\text{Đúng})=\Omega,
-\qquad M(\text{Sai})=\varnothing.
-\]
-
-Đây là một ánh xạ bảo toàn các phép toán Boolean từ công thức sang tập hợp.
-
-### 5.1. Ví dụ với hai biến
-
-Viết \(00,01,10,11\) cho các giá trị của \((p,q)\). Ta có:
-
-\[
-\Omega=\{00,01,10,11\},
-\]
-
-\[
-M(p)=\{10,11\},
-\qquad M(q)=\{01,11\}.
-\]
-
-Do đó:
-
-\[
-M(p\land q)=\{11\},
-\]
-
-\[
-M(p\lor q)=\{01,10,11\},
-\]
-
-\[
-M(\neg p)=\{00,01\}.
-\]
-
-Hằng đúng là toàn bộ bốn cách gán; hằng sai là tập rỗng.
-
-## 6. Tương đương logic là bằng nhau của tập mô hình
-
-Hai công thức tương đương logic khi chúng cùng đúng, cùng sai ở mọi cách gán:
-
-\[
-\varphi\equiv\psi
-\iff M(\varphi)=M(\psi).
-\]
-
-Ví dụ \(p\) và \(p\land\text{Đúng}\) có cú pháp khác nhau, nhưng cùng tập mô hình.
-
-Nếu xét công thức như các chuỗi ký hiệu, chúng chưa bằng nhau theo nghĩa cú pháp. Muốn có đúng một cấu trúc đại số tương ứng với hành vi chân trị, ta gom các công thức tương đương vào cùng một lớp:
-
-\[
-[\varphi]=\{\psi\mid\psi\equiv\varphi\}.
-\]
-
-Các phép AND, OR, NOT trên lớp được xác định tốt vì thay công thức bởi công thức tương đương không làm đổi kết quả logic.
-
-Ánh xạ:
-
-\[
-[\varphi]\longmapsto M(\varphi)
-\]
-
-lúc này đơn ánh: hai lớp khác nhau phải có tập mô hình khác nhau.
-
-### 6.1. Với hữu hạn biến, mọi tập mô hình đều biểu diễn được
-
-Mỗi cách gán \(v\in\Omega\) có thể mô tả bằng một hội của các literal: dùng \(p_i\) nếu \(v(p_i)=1\), dùng \(\neg p_i\) nếu \(v(p_i)=0\).
-
-Hội đó đúng ở đúng một cách gán. Lấy OR các hội ứng với một tập con \(S\subseteq\Omega\) cho công thức có tập mô hình đúng bằng \(S\). Trường hợp rỗng dùng hằng sai.
-
-Do đó, với số biến hữu hạn, các lớp công thức theo tương đương logic tạo đại số Boolean đẳng cấu với:
-
-\[
-\mathcal P(\Omega).
-\]
-
-Giả thiết hữu hạn có ý nghĩa: lập luận dựng công thức trên dùng một OR hữu hạn các hội. Không nên tự mở rộng kết luận “mọi tập con đều biểu diễn được” sang vô hạn biến với chỉ công thức hữu hạn mà không kiểm tra lại.
-
-### 6.2. Đếm các hàm khác nhau
-
-Có \(2^n\) cách gán cho \(n\) biến, nên có:
-
-\[
-2^{2^n}
-\]
-
-tập con của \(\Omega\), tương ứng số hàm chân trị khác nhau.
-
-Với hai biến, có bốn cách gán nhưng có \(2^4=16\) hàm Boolean khác nhau. Số cách gán và số lớp công thức tương đương là hai số khác nhau.
-
-## 7. Bao hàm tập hợp và kéo theo logic
-
-Đại số Boolean mang một thứ tự tự nhiên:
-
-\[
-a\leq b
-\iff a\wedge b=a.
-\]
-
-Tương đương:
-
-\[
-a\leq b\iff a\vee b=b.
-\]
-
-Trong mô hình tập hợp:
-
-\[
-A\leq B\iff A\cap B=A\iff A\subseteq B.
-\]
-
-Trong mô hình công thức:
-
-\[
-[\varphi]\leq[\psi]
-\iff M(\varphi)\subseteq M(\psi).
-\]
-
-Điều này có nghĩa mọi cách gán làm \(\varphi\) đúng cũng làm \(\psi\) đúng, viết:
-
-\[
-\varphi\models\psi.
-\]
-
-Đó là quan hệ hệ quả logic.
-
-### 7.1. Kéo theo là một công thức; hệ quả là một quan hệ
-
-Công thức kéo theo:
-
-\[
-\varphi\to\psi
-\equiv\neg\varphi\lor\psi
-\]
-
-có tập mô hình:
-
-\[
-M(\varphi\to\psi)
-=M(\varphi)^c\cup M(\psi).
-\]
-
-Ta có:
-
-\[
-\varphi\models\psi
-\iff M(\varphi\to\psi)=\Omega.
-\]
-
-Tương tự, với tập hợp:
-
-\[
-A\subseteq B
-\iff A^c\cup B=U.
-\]
-
-Vì vậy công thức kéo theo không đồng nhất với một phép kiểm tra bao hàm cụ thể. Nó tạo điều kiện đúng ở từng cách gán; hệ quả logic yêu cầu điều kiện đó đúng ở mọi cách gán.
-
-### 7.2. Tương đương và hai chiều bao hàm
-
-\[
-\varphi\equiv\psi
-\iff\varphi\models\psi\text{ và }\psi\models\varphi
-\]
-
-tương ứng với:
-
-\[
-A=B\iff A\subseteq B\text{ và }B\subseteq A.
-\]
-
-Đây cũng giải thích vì sao cần gom công thức tương đương thành lớp nếu muốn hệ quả logic trở thành một thứ tự bộ phận: trên các chuỗi công thức khác cú pháp, hai chiều hệ quả chưa làm chúng thành cùng một chuỗi.
-
-## 8. Những phép toán khác trong cùng bảng tương ứng
-
-### 8.1. Hiệu tập hợp
-
-\[
-A\setminus B=A\cap B^c
-\]
-
-tương ứng với điều kiện:
-
-\[
-p\land\neg q.
-\]
-
-“Không thuộc \(B\)” phải được kết hợp với việc thuộc \(A\); chỉ lấy \(B^c\) sẽ bao gồm cả những phần tử ngoài \(A\).
-
-### 8.2. XOR và hiệu đối xứng
-
-Hiệu đối xứng:
-
-\[
-A\mathbin{\triangle}B
-=(A\setminus B)\cup(B\setminus A)
-\]
-
-chứa các phần tử thuộc đúng một trong hai tập. Nó tương ứng với XOR:
-
-\[
-p\oplus q
-\equiv(p\land\neg q)\lor(\neg p\land q).
-\]
-
-Một phần tử thuộc cả \(A,B\) nằm trong \(A\cup B\), nhưng không nằm trong \(A\triangle B\). Hợp và hiệu đối xứng chỉ trùng nhau khi \(A,B\) rời nhau.
-
-### 8.3. Điều kiện hai giá trị giống nhau
-
-Công thức \(p\leftrightarrow q\) đúng khi cả hai cùng đúng hoặc cùng sai. Tập tương ứng là:
-
-\[
-(A\cap B)\cup(A^c\cap B^c)
-=U\setminus(A\triangle B).
-\]
-
-Tập này bằng \(U\) khi và chỉ khi \(A=B\). Tương tự, công thức tương đương là hằng đúng khi và chỉ khi hai công thức thành phần tương đương logic.
-
-## 9. Ví dụ thống nhất trên một tập số
-
-Cho:
-
-\[
-U=\{1,2,3,4,5,6\},
-\]
-
-\[
-A=\{2,4,6\}\quad\text{(số chẵn)},
-\]
-
-\[
-B=\{3,6\}\quad\text{(chia hết cho }3\text{)},
-\]
-
-\[
-C=\{4,5,6\}\quad\text{(lớn hơn }3\text{)}.
-\]
-
-Cần chọn các số chẵn thỏa ít nhất một trong hai điều kiện còn lại:
-
-\[
-D=A\cap(B\cup C).
-\]
-
-Tính trực tiếp:
-
-\[
-B\cup C=\{3,4,5,6\},
-\qquad D=\{4,6\}.
-\]
-
-Dùng phân phối:
-
-\[
-D=(A\cap B)\cup(A\cap C)
-=\{6\}\cup\{4,6\}=\{4,6\}.
-\]
-
-Đặt các vị từ \(p(u),q(u),r(u)\) tương ứng ba tập. Điều kiện chọn là:
-
-\[
-p(u)\land(q(u)\lor r(u)).
-\]
-
-| \(u\) | \(u\in A\) | \(u\in B\) | \(u\in C\) | Được chọn? |
+| `a` | `b` | `a ∧ b` | `a ∨ (a ∧ b)` | `a` |
 |---:|---:|---:|---:|---:|
-| 1 | 0 | 0 | 0 | 0 |
-| 2 | 1 | 0 | 0 | 0 |
-| 3 | 0 | 1 | 0 | 0 |
-| 4 | 1 | 0 | 1 | 1 |
-| 5 | 0 | 0 | 1 | 0 |
-| 6 | 1 | 1 | 1 | 1 |
+| 0 | 0 | 0 | 0 | 0 |
+| 0 | 1 | 0 | 0 | 0 |
+| 1 | 0 | 0 | 1 | 1 |
+| 1 | 1 | 1 | 1 | 1 |
 
-Bảng này kiểm tra ví dụ cụ thể trên \(U\). Chứng minh đẳng thức phân phối tổng quát vẫn dựa vào mọi kiểu giá trị chân trị hoặc một chuỗi luật Boolean, không chỉ sáu phần tử của ví dụ.
+Hai cột cuối giống nhau trong mọi trường hợp nên đẳng thức đúng trong đại số Boolean hai phần tử. Với một đại số Boolean bất kỳ, bảng chân trị hai phần tử không thay thế chứng minh đại số tổng quát; khi đó cần dùng các tiên đề hoặc một mô hình thích hợp.
 
-## 10. Minh họa bằng Java
+## 11. Các phép logic khác được xây dựng từ AND, OR và NOT
 
-Các phép toán tập hợp dưới đây tạo tập mới, giữ nguyên các tập đầu vào.
+Nhiều phép kết nối thường dùng có thể biểu diễn qua ba phép cơ bản:
 
-```java
-import java.util.HashSet;
-import java.util.Set;
-import java.util.TreeSet;
+**Kéo theo:**
 
-public class BooleanSetStructure {
-    static <T> Set<T> union(Set<T> a, Set<T> b) {
-        Set<T> result = new HashSet<>(a);
-        result.addAll(b);
-        return result;
-    }
+\[
+P\Rightarrow Q\equiv\neg P\vee Q.
+\]
 
-    static <T> Set<T> intersection(Set<T> a, Set<T> b) {
-        Set<T> result = new HashSet<>(a);
-        result.retainAll(b);
-        return result;
-    }
+**Tương đương hai chiều:**
 
-    static <T> Set<T> complement(Set<T> universe, Set<T> a) {
-        if (!universe.containsAll(a)) {
-            throw new IllegalArgumentException("Set outside universe");
-        }
-        Set<T> result = new HashSet<>(universe);
-        result.removeAll(a);
-        return result;
-    }
+\[
+P\Leftrightarrow Q
+\equiv(P\wedge Q)\vee(\neg P\wedge\neg Q).
+\]
 
-    public static void main(String[] args) {
-        Set<Integer> universe = Set.of(1, 2, 3, 4, 5, 6);
-        Set<Integer> a = Set.of(2, 4, 6);
-        Set<Integer> b = Set.of(3, 6);
-        Set<Integer> c = Set.of(4, 5, 6);
+**XOR (hoặc loại trừ):**
 
-        Set<Integer> left = intersection(a, union(b, c));
-        Set<Integer> right = union(
-            intersection(a, b), intersection(a, c)
-        );
-        System.out.println(new TreeSet<>(left)); // [4, 6]
-        System.out.println(left.equals(right)); // true
+\[
+P\oplus Q
+\equiv(P\wedge\neg Q)\vee(\neg P\wedge Q).
+\]
 
-        Set<Integer> deMorganLeft = complement(universe, union(a, b));
-        Set<Integer> deMorganRight = intersection(
-            complement(universe, a), complement(universe, b)
-        );
-        System.out.println(new TreeSet<>(deMorganLeft)); // [1, 5]
-        System.out.println(deMorganLeft.equals(deMorganRight)); // true
+Trong đại số tập hợp, các phép tương ứng có thể được định nghĩa bằng hợp, giao và phần bù. Chẳng hạn hiệu tập hợp:
 
-        for (int value : universe) {
-            boolean selected = a.contains(value)
-                && (b.contains(value) || c.contains(value));
-            if (selected != left.contains(value)) {
-                throw new AssertionError("Representation mismatch");
-            }
-        }
-    }
-}
+\[
+A\setminus B=A\cap B^c.
+\]
+
+Phép XOR trên tập hợp (hiệu đối xứng) là:
+
+\[
+A\triangle B=(A\setminus B)\cup(B\setminus A).
+\]
+
+Trong đại số Boolean, các biểu thức tương ứng được xây từ `∨`, `∧` và `¬`. Điều này cho thấy ba phép toán cơ bản đủ để biểu diễn nhiều phép toán khác.
+
+## 12. Ứng dụng trong mạch logic số
+
+Một mạch logic tổ hợp nhận các bit đầu vào và tạo bit đầu ra theo một hàm Boolean. Các cổng cơ bản tương ứng với các phép toán:
+
+```mermaid
+flowchart LR
+    A[Đầu vào a] --> AND[AND]
+    B[Đầu vào b] --> AND
+    AND --> O1[1 khi a và b đều bằng 1]
+    C[Đầu vào a] --> OR[OR]
+    D[Đầu vào b] --> OR
+    OR --> O2[1 khi ít nhất một đầu vào bằng 1]
+    E[Đầu vào a] --> NOT[NOT]
+    NOT --> O3[Đảo 0 thành 1 và 1 thành 0]
 ```
 
-Đoạn mã giả định các tập khác `null`. Phép `contains` ở mỗi phần tử đóng vai trò hàm đặc trưng; `&&`, `||`, `!` là các phép toán chân trị tương ứng. Tập nền được truyền rõ cho phép lấy phần bù.
-
-Một phép tính ví dụ không thay thế chứng minh luật tổng quát, nhưng giúp kiểm tra rằng cách biểu diễn cụ thể phù hợp mô hình và không làm thay đổi ngoài ý muốn các tập đầu vào.
-
-## 11. Bitmask là một cách biểu diễn của cùng cấu trúc
-
-Khi \(U=\{u_0,\ldots,u_{k-1}\}\) hữu hạn, dùng bit \(i\) để biểu diễn việc \(u_i\) thuộc tập hay không. Ta có:
+Ví dụ hàm Boolean:
 
 \[
-A\cup B\longleftrightarrow\text{OR theo bit},
+F(a,b,c)=(a\wedge b)\vee(\neg a\wedge c).
 \]
 
-\[
-A\cap B\longleftrightarrow\text{AND theo bit},
-\]
+Biểu thức này chọn `b` khi `a=1`, và chọn `c` khi `a=0`. Nó chính là hàm của một bộ chọn hai ngả (multiplexer) với tín hiệu chọn `a`.
 
-\[
-A\triangle B\longleftrightarrow\text{XOR theo bit}.
-\]
+| `a` | `b` | `c` | `a∧b` | `¬a∧c` | `F` |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 | 0 | 0 |
+| 0 | 0 | 1 | 0 | 1 | 1 |
+| 0 | 1 | 0 | 0 | 0 | 0 |
+| 0 | 1 | 1 | 0 | 1 | 1 |
+| 1 | 0 | 0 | 0 | 0 | 0 |
+| 1 | 0 | 1 | 0 | 0 | 0 |
+| 1 | 1 | 0 | 1 | 0 | 1 |
+| 1 | 1 | 1 | 1 | 0 | 1 |
 
-Phần bù phải giới hạn trong các bit thuộc tập nền. Với tập nền có sáu phần tử:
+Đại số Boolean cho phép rút gọn biểu thức để giảm số cổng, độ sâu mạch hoặc chi phí triển khai mà vẫn giữ nguyên hàm đầu vào-đầu ra.
 
-```java
-int all = 0b111111;
-int maskA = 0b101010; // các phần tử 2, 4, 6
-int complementA = (~maskA) & all;
-// 0b010101: các phần tử 1, 3, 5
+## 13. Ứng dụng trong điều kiện chương trình và truy vấn dữ liệu
+
+Các biểu thức điều kiện trong chương trình thường là biểu thức Boolean. Ví dụ:
+
+```text
+can_access = is_admin OR (is_owner AND is_active)
 ```
 
-Chỉ dùng `~maskA` sẽ lật cả các bit cao nằm ngoài sáu vị trí có ý nghĩa. Mặt nạ `all` biểu diễn tập nền \(U\), nên phép AND cuối giữ đúng phần bù tương đối.
+Biểu thức có cùng cấu trúc với:
 
-Như vậy, mặt nạ giới hạn không phải một chi tiết tách rời toán học: nó hiện thực hóa chính điều kiện “phần bù trong tập nền nào”.
+\[
+Admin\vee(Owner\wedge Active).
+\]
 
-## 12. Tách rõ cú pháp, ngữ nghĩa và biểu diễn
+Nếu một quy tắc nghiệp vụ được biểu diễn bằng nhiều điều kiện, các luật Boolean giúp rút gọn hoặc chứng minh hai phiên bản điều kiện tương đương. Việc rút gọn cần giữ nguyên miền giá trị và ngữ nghĩa của từng biến.
 
-Có ba tầng dễ bị trộn lẫn:
+Trong truy vấn tập hợp, điều kiện `WHERE` thường kết hợp bằng `AND`, `OR`, `NOT`. Ở mô hình logic hai giá trị, các phép này tương ứng trực tiếp với giao, hợp và phần bù của tập bản ghi thỏa điều kiện.
 
-| Tầng | Ví dụ | Khi nào hai đối tượng được coi như nhau? |
-|---|---|---|
-| Cú pháp | \(p\), \(p\land\text{Đúng}\) | Cùng cách viết hoặc cùng cây cú pháp nếu xét đẳng thức cú pháp |
-| Ngữ nghĩa | Hai hàm chân trị của các công thức | Trùng kết quả ở mọi cách gán |
-| Biểu diễn tập hợp | Hai tập mô hình | Có đúng cùng các cách gán làm công thức đúng |
+Ví dụ, gọi `A` là tập bản ghi thỏa `status = 'ACTIVE'`, `B` là tập bản ghi có `score >= 80`. Tập bản ghi thỏa cả hai điều kiện là `A∩B`; tập thỏa ít nhất một điều kiện là `A∪B`.
 
-Tại một cách gán cụ thể \(v\), phép đánh giá \(\varphi\mapsto v(\varphi)\) bảo toàn AND, OR, NOT và đưa công thức về \(\{0,1\}\). Nhưng nó làm mất nhiều thông tin: \(p\) và \(q\) có thể cùng đúng tại \(v\) mà không tương đương logic.
+**Khác biệt cần lưu ý:** SQL có giá trị `NULL` và logic ba giá trị (`TRUE`, `FALSE`, `UNKNOWN`) trong nhiều biểu thức. Vì thế các luật Boolean cổ điển không thể áp dụng máy móc cho mọi biểu thức SQL có `NULL`. Chẳng hạn, `NOT UNKNOWN` vẫn là `UNKNOWN`, không phải `TRUE`. Muốn dùng các đẳng thức Boolean trong truy vấn thực tế, cần xét rõ cách xử lý `NULL` và ngữ nghĩa của điều kiện.
 
-Muốn chứng minh tương đương, phải xét tất cả cách gán, tức cả hàm chân trị hoặc cả tập mô hình. Một lần chạy chương trình chỉ tương ứng với những giá trị đã được đánh giá trong lần chạy ấy.
+## 14. Đại số Boolean, dàn và cấu trúc thứ tự
 
-Ngoài ra, các luật trong bài dùng logic cổ điển hai giá trị. Nếu một hệ thống còn có giá trị “chưa biết” hoặc cách xử lý đặc biệt, cần kiểm tra lại luật theo ngữ nghĩa đó thay vì tự coi nó là cùng đại số hai giá trị.
+Đại số Boolean cũng là một dàn phân phối có phần tử nhỏ nhất `0`, phần tử lớn nhất `1` và phần bù. Thứ tự được định nghĩa:
 
-## 13. Những nhầm lẫn thường gặp
+\[
+a\le b\quad\Longleftrightarrow\quad a\wedge b=a.
+\]
 
-| Nhầm lẫn | Cách hiểu đúng |
-|---|---|
-| Một tập hợp chính là một bit | Một tập tương ứng với cả hàm đặc trưng trên tập nền |
-| Hợp tương ứng XOR | Hợp tương ứng OR; hiệu đối xứng mới tương ứng XOR |
-| Phần bù không cần tập nền | Phần bù là \(U\setminus A\), phụ thuộc \(U\) |
-| Cùng giá trị ở một cách gán là tương đương | Cần cùng giá trị ở mọi cách gán |
-| Công thức tương đương phải có cùng cú pháp | Chúng có thể khác cách viết nhưng cùng lớp ngữ nghĩa |
-| Hai biến chỉ có bốn hàm Boolean | Có bốn cách gán và mười sáu hàm khác nhau |
-| \(\varphi\to\psi\) và \(\varphi\models\psi\) là cùng loại đối tượng | Một bên là công thức, một bên là quan hệ hệ quả logic |
-| `~mask` luôn là phần bù tập hợp cần tìm | Cần giới hạn các bit theo tập nền |
-| Mọi tập con của không gian gán vô hạn đều có công thức hữu hạn | Kết luận biểu diễn mọi tập con đã chứng minh ở đây dùng hữu hạn biến |
+Theo thứ tự này:
 
-## 14. Bài tập tự kiểm tra
+- `a∧b` là cận dưới lớn nhất của `a,b`.
+- `a∨b` là cận trên bé nhất của `a,b`.
+- `0` là phần tử nhỏ nhất và `1` là phần tử lớn nhất.
+- Phần bù `¬a` thỏa `a∧¬a=0` và `a∨¬a=1`.
 
-### Bài 1. Chuyển ký hiệu
+Trong `P(U)`, thứ tự này chính là bao hàm `A⊆B`. Trong logic, nó tương ứng với kéo theo ngữ nghĩa. Như vậy đại số Boolean đồng thời là một cấu trúc đại số và một cấu trúc thứ tự.
 
-Viết công thức logic tương ứng với \((A\cup B)\cap C^c\).
+Không phải mọi dàn đều là đại số Boolean. Một dàn Boolean phải phân phối và mỗi phần tử phải có phần bù. Chẳng hạn dàn các tập con của một tập nền là Boolean; dàn các tập con đóng dưới một phép toán nào đó có thể không có phần bù trong chính dàn đó.
 
-**Đáp án:** \((p\lor q)\land\neg r\), với các mệnh đề thành viên tương ứng \(A,B,C\).
+## 15. Những điểm không nên đồng nhất máy móc
 
-### Bài 2. Dùng De Morgan
+Ba miền có cùng cấu trúc đại số cơ bản, nhưng đối tượng và cách diễn giải vẫn khác nhau:
 
-Biến đổi \(U\setminus(A\cap B)\) theo các phần bù của \(A,B\).
+| Điểm phân biệt | Tập hợp | Logic mệnh đề | Giá trị Boolean |
+|---|---|---|---|
+| Phần tử | Tập con của `U` | Công thức hoặc lớp tương đương logic | Bit `0` hoặc `1` |
+| Đơn vị `0` | `∅` | Mệnh đề sai | Bit 0 |
+| Đơn vị `1` | `U` | Mệnh đề đúng | Bit 1 |
+| Phép bù | Các phần tử trong `U` không thuộc tập | Phủ định chân trị | Đảo bit |
+| Ngữ nghĩa | Thành viên của tập | Giá trị dưới phép gán | Giá trị nhị phân |
 
-**Đáp án:** \(A^c\cup B^c\).
+Một tập hợp cụ thể không phải là một mệnh đề, và một công thức chưa được gán giá trị không nhất thiết đã là bit 0 hoặc 1. Sự tương ứng được xây dựng qua hàm đặc trưng hoặc qua tập phép gán thỏa mãn.
 
-### Bài 3. Tập mô hình
+Ngoài ra, đại số Boolean có thể có nhiều hơn hai phần tử. `{0,1}` chỉ là đại số Boolean hai phần tử, còn `P(U)` có `2^{|U|}` phần tử nếu `U` hữu hạn. Cùng các luật đại số có thể mô tả những cấu trúc có kích thước khác nhau.
 
-Với \(\Omega=\{00,01,10,11\}\) cho hai biến \(p,q\), tìm \(M(p\land\neg q)\).
+## 16. Quy trình chuyển đổi và chứng minh
 
-**Đáp án:** \(\{10\}\), vì chỉ cách gán \(p=1,q=0\) làm công thức đúng.
+Khi gặp một bài toán về tập hợp, logic hoặc biểu thức Boolean, hãy làm theo:
 
-### Bài 4. Bao hàm và hệ quả
+1. **Xác định miền:** tập nền `U`, tập biến mệnh đề hoặc tập giá trị Boolean đang xét.
+2. **Nhận diện phép toán:** xác định OR/AND/NOT tương ứng với hợp/giao/phần bù hay các phép `∨/∧/¬`.
+3. **Chọn cách biểu diễn:** dùng phần tử thuộc tập, bảng chân trị, hàm đặc trưng hoặc các phần tử của đại số Boolean.
+4. **Chuyển biểu thức:** thay các phép toán theo bảng tương ứng, giữ nguyên dấu ngoặc và cấu trúc.
+5. **Chứng minh:** dùng tiên đề Boolean, lập bảng chân trị (khi phù hợp) hoặc xét một phần tử/phép gán tùy ý.
+6. **Kiểm tra ngữ nghĩa:** xác định có dùng logic cổ điển hai giá trị hay có yếu tố như `NULL`, giá trị thiếu hoặc logic nhiều giá trị.
+7. **Diễn giải lại:** chuyển kết quả về miền ban đầu để giải thích ý nghĩa.
 
-Giải thích vì sao \(p\land q\models p\).
+Trước khi kết luận, hãy tự hỏi:
 
-**Lời giải:** Mọi cách gán làm cả \(p,q\) đúng đều làm \(p\) đúng. Tương ứng, \(M(p\land q)\subseteq M(p)\), giống \(A\cap B\subseteq A\).
+- Tập nền hoặc tập biến đã được xác định chưa?
+- `0` và `1` đang đại diện cho đối tượng nào?
+- Phép OR đang dùng là OR bao hàm hay một phép XOR riêng?
+- Hai công thức tương đương trên mọi phép gán hay chỉ trên một số trường hợp?
+- Phép toán có được áp dụng trong đại số Boolean cổ điển hay trong hệ logic nhiều giá trị?
+- Kết luận có giữ đúng ý nghĩa của tập hợp hoặc điều kiện chương trình ban đầu không?
 
-### Bài 5. Số hàm khác nhau
+## 17. Ghi nhớ
 
-Với ba biến mệnh đề, có bao nhiêu cách gán và bao nhiêu hàm Boolean khác nhau?
-
-**Đáp án:** Có \(2^3=8\) cách gán và \(2^8=256\) hàm Boolean.
-
-### Bài 6. OR và XOR
-
-Cho \(A=\{1,2\}\), \(B=\{2,3\}\). Tìm \(A\cup B\) và \(A\triangle B\).
-
-**Đáp án:** \(A\cup B=\{1,2,3\}\), còn \(A\triangle B=\{1,3\}\). Phần tử \(2\) thuộc cả hai tập nên bị loại khỏi hiệu đối xứng.
-
-### Bài 7. Phụ thuộc tập nền
-
-Với \(A=\{1\}\), phần bù trong \(U_1=\{1,2\}\) và trong \(U_2=\{1,2,3\}\) có giống nhau không?
-
-**Đáp án:** Không. Lần lượt là \(\{2\}\) và \(\{2,3\}\). Tập nền là một phần của phép lấy phần bù.
-
-### Bài 8. Phân biệt một lần đánh giá và tương đương
-
-Ở cách gán \(p=q=1\), hai công thức \(p,q\) cùng đúng. Có thể suy ra \(p\equiv q\) không?
-
-**Đáp án:** Không. Cách gán \(p=1,q=0\) cho kết quả khác nhau, nên chúng không tương đương logic.
-
-## 15. Các mốc cần nắm
-
-Tập hợp, giá trị chân trị và các lớp công thức theo tương đương logic có thể mang cùng các phép toán Boolean. Hàm đặc trưng nối tập hợp với tính toán từng bit; tập mô hình nối công thức với tập các cách gán. Những ánh xạ này bảo toàn AND, OR, NOT và các hằng.
-
-Bao hàm tập hợp tương ứng với hệ quả logic, còn bằng nhau của tập mô hình tương ứng với tương đương logic. Khi sử dụng trong chương trình, cần giữ rõ tập nền, loại phép toán và sự khác nhau giữa một biểu thức cú pháp với hành vi của nó trên toàn bộ đầu vào. Nhờ đó, một định luật được hiểu đúng trong một mô hình có thể được chuyển chính xác sang mô hình khác.
+- Đại số tập hợp, logic mệnh đề cổ điển và đại số Boolean dùng cùng cấu trúc phép toán: hợp/OR/`∨`, giao/AND/`∧`, phần bù/NOT/`¬`.
+- Tập rỗng, mệnh đề sai và `0` là các phần tử tương ứng; tập nền, mệnh đề đúng và `1` cũng tương ứng.
+- Tập lũy thừa `P(U)` là một đại số Boolean; hàm đặc trưng biến mỗi tập thành hàm Boolean trên `U` và bảo toàn phép toán.
+- Công thức mệnh đề xác định hàm Boolean trên các phép gán; các công thức tương đương logic có cùng hàm chân trị.
+- Tập phép gán thỏa mãn biến OR thành hợp, AND thành giao và NOT thành phần bù.
+- Bao hàm tập hợp, kéo theo logic và thứ tự Boolean là những cách biểu diễn cùng một quan hệ thứ tự.
+- Luật Boolean có thể dùng để chứng minh đẳng thức tập hợp, tương đương logic và rút gọn mạch số.
+- Khi áp dụng vào SQL, cần chú ý `NULL` và logic ba giá trị; không phải mọi luật hai giá trị đều dùng nguyên xi.

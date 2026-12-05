@@ -1,138 +1,48 @@
 # Biên dịch và thực hành các kiến thức Java 5 trên JDK còn được hỗ trợ
 
-## 1. Học tính năng bắt đầu từ Java 5 không có nghĩa phải dùng JDK 5
+> **Chương:** Java 5 trong Java hiện đại  
+> **Phạm vi:** Bài thực hành các tính năng xuất hiện từ Java 5 và tiếp tục hữu ích khi phát triển Java hiện nay: generics, enum, annotation, for-each, autoboxing/unboxing, varargs, Collections, Executor/Future, lock, atomic và Java Memory Model.  
+> **Nguyên tắc:** Dùng JDK đang được duy trì; chỉ học cú pháp, API và cách làm vẫn phù hợp. Không cần cài hoặc chạy JDK 5.
 
-Các kiến thức như generics, enum, annotation, boxing/unboxing, vòng lặp nâng cao, varargs và static import vẫn được dùng trong mã Java hiện đại. Có thể học cơ chế của chúng trên một JDK đang được duy trì.
+## 1. Mục tiêu và môi trường
 
-Cần tách ba câu hỏi:
+Sau bài học, bạn có thể:
 
-1. Tính năng ngôn ngữ đang học là gì?
-2. Công cụ `javac` đang chạy thuộc JDK nào?
-3. Mã được biên dịch để dùng phiên bản Java nào?
+1. Kiểm tra phiên bản JDK thực sự được dùng để biên dịch và chạy.
+2. Phân biệt **phiên bản JDK đang chạy**, **mức tương thích khi biên dịch** và **thời điểm một tính năng được giới thiệu**.
+3. Biên dịch, chạy hai chương trình hoàn chỉnh dùng các kiến thức nền tảng từ Java 5.
+4. Đọc cảnh báo trình biên dịch và tránh các lỗi thường gặp với generic, boxing, varargs và lập trình đa luồng.
+5. Hiểu vì sao `volatile`, `AtomicInteger`, `ReentrantLock` và `Future.get()` phục vụ các nhu cầu đồng bộ khác nhau.
 
-Bài này chọn **Java 21 làm mức biên dịch và chạy chính**. Mục tiêu là dùng những kiến thức gắn với Java 5 trong một chương trình hiện đại có thể kiểm chứng, không tái tạo môi trường runtime cũ.
+### Chọn JDK
 
-Với môi trường học mới, chọn bản cập nhật đang được nhà phân phối duy trì trong dòng JDK phù hợp. Không suy ra “còn được hỗ trợ” chỉ từ nhãn LTS hoặc từ việc một bộ cài vẫn tải được. Các nhà phân phối công bố thời hạn và điều kiện khác nhau; chẳng hạn [lộ trình Microsoft Build of OpenJDK](https://learn.microsoft.com/en-us/java/openjdk/support) công bố lịch cho các dòng 21 và 25, còn [lộ trình Oracle Java SE](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) có phạm vi hỗ trợ riêng của Oracle.
+Tại thời điểm biên soạn (tháng 12/2026), **JDK 21 LTS** hoặc **JDK 25 LTS** là những lựa chọn phù hợp để thực hành, với điều kiện dùng bản phân phối còn được nhà cung cấp cập nhật bản vá. Ví dụ bên dưới dùng các API tiêu chuẩn hiện diện trên cả hai phiên bản. Chu kỳ hỗ trợ, điều khoản phân phối và thời hạn cập nhật có thể khác nhau theo nhà cung cấp; kiểm tra lại trước khi triển khai sản phẩm.
 
-Không cần hạ mức biên dịch xuống Java 5 để học các tính năng này. Việc một nguồn mã tương thích lịch sử với trình biên dịch Java 5 là một mục tiêu khác, không thuộc bài thực hành này.
+Mở Terminal, PowerShell hoặc Command Prompt:
 
-## 2. Kiểm tra công cụ thực sự đang được dùng
-
-Chạy trong terminal:
-
-```shell
+```text
 java -version
 javac -version
 ```
 
-Cần quan sát:
+Cả hai phải thực thi được và nên trỏ đến **cùng bộ JDK chủ đích**. Nếu máy có nhiều bản Java, kiểm tra `JAVA_HOME` và `PATH`; riêng Windows có thể dùng `where java` và `where javac`, còn macOS/Linux dùng `which java` và `which javac`.
 
-- Có cả `java` để chạy và `javac` để biên dịch không?
-- Hai lệnh có đang trỏ tới JDK dự định sử dụng không?
-- Phiên bản cập nhật có phù hợp chính sách duy trì của môi trường không?
+**Điểm phân biệt quan trọng:**
 
-Một máy có thể cài nhiều JDK. IDE dùng JDK 21 nhưng terminal lại gọi JDK khác là tình huống hoàn toàn có thể xảy ra. `JAVA_HOME`, thứ tự `PATH`, cấu hình IDE và công cụ build là các nơi cần đối chiếu; không chỉ nhìn một màn hình cài đặt rồi kết luận mọi lệnh đều dùng cùng JDK.
+| Khái niệm | Ý nghĩa trong bài |
+| --- | --- |
+| Java 5 | Mốc lịch sử của các tính năng/API đang học; không phải JDK cần cài. |
+| JDK 21/25 | Bộ công cụ hiện đại dùng để `javac` và `java` thực thi. |
+| `--release 8` | Yêu cầu trình biên dịch dùng cú pháp, API chuẩn và định dạng class tương thích Java 8; bài tập chủ ý chỉ dùng các tính năng có từ Java 5. |
+| `--release 5` | Không phải mục tiêu hợp lệ trên JDK hiện đại được chọn; đừng dùng nó để thử học Java 5. |
 
-Trên PowerShell, có thể xem đường dẫn được chọn:
+`javac --release` hỗ trợ một tập phiên bản cũ có giới hạn, được công bố bằng `javac --help` của JDK đang cài. Trên JDK 21/25, `--release 8` là mốc thực hành hữu dụng vì Java 8 vẫn bao gồm các tính năng Java 5. **Biên dịch được với `--release 8` không có nghĩa đã kiểm thử trên JVM Java 8**, và càng không có nghĩa chương trình có thể chạy trên JVM Java 5.
 
-```powershell
-Get-Command java, javac | Select-Object Name, Source
-```
+## 2. Bài thực hành A: cú pháp Java 5 vẫn dùng hằng ngày
 
-Nếu đường dẫn chứa khoảng trắng hoặc có nhiều bộ cài, có thể gọi trực tiếp công cụ từ JDK đã chọn bằng cú pháp phù hợp shell. Không cần thay đổi cấu hình hệ thống chỉ để chạy một ví dụ độc lập nếu đã xác định được bộ công cụ cần dùng.
-
-Bài sử dụng JDK đầy đủ. Không chỉ có runtime mà thiếu compiler.
-
-## 3. Hiểu javac, java và tệp đầu ra
-
-Luồng biên dịch tường minh:
-
-```text
-Java5OnModernJdk.java
-        ↓ javac
-Các tệp .class trong thư mục out
-        ↓ java -cp out Java5OnModernJdk
-Chạy main và kiểm tra kết quả
-```
-
-- Tệp `.java` chứa mã nguồn.
-- `javac` kiểm tra nguồn và tạo các tệp lớp.
-- `java` khởi chạy chương trình từ lớp đã biên dịch.
-- Class path cho biết nơi tìm các lớp và tài nguyên liên quan.
-
-Tên tệp phải khớp với lớp `public` của ví dụ. Khi chạy lớp đã biên dịch, dùng tên lớp, không thêm `.class`.
-
-Phương thức bắt đầu của bài dùng dạng quen thuộc:
+Tạo tệp **`Java5Essentials.java`** (UTF-8) với nội dung hoàn chỉnh sau:
 
 ```java
-public static void main(String[] args)
-```
-
-Cách chạy hai bước được chọn để nhìn rõ lỗi xảy ra ở bước biên dịch hay bước chạy. Các tiện ích chạy mã nguồn khác không làm hai khái niệm ấy trở thành một. Xem quy tắc công cụ tại [javac](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html) và [java](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html).
-
-## 4. Chọn --release theo nền tảng đích hiện tại
-
-Lệnh chính của bài:
-
-```shell
-javac --release 21 -encoding UTF-8 -Xlint:all -Werror -d out Java5OnModernJdk.java
-```
-
-Ý nghĩa:
-
-| Tùy chọn | Mục đích |
-| --- | --- |
-| `--release 21` | Dùng quy tắc ngôn ngữ, mức lớp đầu ra và API nền tảng tương ứng với Java 21 mà compiler hỗ trợ |
-| `-encoding UTF-8` | Đọc mã nguồn theo UTF-8 |
-| `-Xlint:all` | Bật các nhóm cảnh báo lint của compiler |
-| `-Werror` | Cho lần biên dịch thất bại nếu có cảnh báo |
-| `-d out` | Đặt lớp biên dịch vào thư mục đầu ra riêng |
-
-`--release` hữu ích khi dùng một compiler mới hơn nhưng muốn giữ mức nền tảng đích được chỉ định. Các mức release hợp lệ tùy compiler; dùng `javac --help` để xem, không tự giả định mọi compiler hiện đại hỗ trợ mọi release trong lịch sử.
-
-Không dùng `--source`/`--target` như cách thay thế đầy đủ cho kiểm soát API nền tảng của `--release`. Chỉ tạo bytecode ở một mức không tự ngăn nguồn gọi API mới hơn nếu môi trường biên dịch vẫn nhìn thấy chúng.
-
-`--release 21` cũng **không giới hạn nguồn chỉ được dùng tính năng xuất hiện ở Java 5**. Nó cho phép những gì thuộc mức Java 21; việc bài đang tập trung vào nhóm tính năng nào là phạm vi học tập, không phải một chế độ compiler lịch sử.
-
-Ví dụ không dùng preview, nên không cần `--enable-preview`.
-
-## 5. Một bài thực hành kết hợp các tính năng còn sử dụng
-
-Bài toán:
-
-- Giữ ba điểm số 80, 55, 90 trong danh sách có kiểu.
-- Duyệt và tính tổng.
-- Dùng enum biểu diễn kết quả thay cho chuỗi tùy ý.
-- Dùng một generic method lấy phần tử đầu.
-- Dùng varargs để cộng một số lượng số nguyên tùy ý.
-- Dùng static import cho một hàm toán.
-- Gắn annotation có thể đọc lúc chạy.
-- Kiểm tra các kết quả đã dự đoán.
-
-Bảng nhận diện:
-
-| Thành phần trong mã | Kiến thức được thực hành |
-| --- | --- |
-| `List<Integer>` | Generics ràng buộc kiểu phần tử |
-| `scores.add(80)` | Boxing từ `int` sang `Integer` |
-| `total += score` | Unboxing khi dùng phần tử trong phép tính |
-| `for (Integer score : scores)` | Vòng lặp nâng cao |
-| `enum Result` | Tập giá trị được đặt tên và kiểm tra kiểu |
-| `<T> T first(List<T> values)` | Phương thức tổng quát |
-| `sum(int... values)` | Tham số varargs |
-| `import static java.lang.Math.max` | Static import |
-| `@PracticeInfo` | Metadata gắn vào lớp |
-| `@Retention(RUNTIME)` | Cho metadata tồn tại để đọc lúc chạy |
-
-Mục đích là nhận diện cơ chế và có bằng chứng chạy, chưa thay thế bài chuyên sâu của từng tính năng. Ví dụ không dùng collection không khai báo kiểu, không tắt cảnh báo và không dùng API đã bị loại bỏ.
-
-## 6. Mã hoàn chỉnh
-
-Lưu vào `Java5OnModernJdk.java`:
-
-```java
-import static java.lang.Math.max;
-
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -140,224 +50,291 @@ import java.lang.annotation.Target;
 import java.util.ArrayList;
 import java.util.List;
 
-@Retention(RetentionPolicy.RUNTIME)
-@Target(ElementType.TYPE)
-@interface PracticeInfo {
-    String value();
-}
+public class Java5Essentials {
 
-@PracticeInfo("java5-on-current-jdk")
-public class Java5OnModernJdk {
-    enum Result {
-        PASS, RETRY
+    enum Level {
+        BASIC, ADVANCED
     }
 
-    private static int checks;
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.METHOD)
+    @interface ExerciseNote {
+        String value();
+    }
 
-    private static void check(boolean condition, String message) {
-        if (!condition) {
-            throw new AssertionError(message);
+    static final class Box<T> {
+        private final T value;
+
+        Box(T value) {
+            this.value = value;
         }
-        checks++;
-    }
 
-    private static <T> T first(List<T> values) {
-        if (values.isEmpty()) {
-            throw new IllegalArgumentException("values must not be empty");
+        T get() {
+            return value;
         }
-        return values.get(0);
+
+        @Override
+        public String toString() {
+            return "Box[" + value + "]";
+        }
     }
 
-    private static int sum(int... values) {
+    @ExerciseNote("Tong cac so")
+    static int sum(int... numbers) {
         int total = 0;
-        for (int value : values) {
-            total += value;
+        for (int number : numbers) {
+            total += number;
         }
         return total;
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws NoSuchMethodException {
         List<Integer> scores = new ArrayList<Integer>();
-        scores.add(80);
-        scores.add(55);
-        scores.add(90);
+        scores.add(10);                 // int -> Integer: autoboxing
+        scores.add(20);
+        Integer boxed = 30;             // autoboxing
+        scores.add(boxed);
 
         int total = 0;
-        for (Integer score : scores) {
-            total += score;
+        for (Integer score : scores) {  // for-each trên collection
+            total += score;             // Integer -> int: unboxing
         }
 
-        Result result = total >= 180 ? Result.PASS : Result.RETRY;
-        PracticeInfo info =
-                Java5OnModernJdk.class.getAnnotation(PracticeInfo.class);
-        check(scores.size() == 3, "Generic list size");
-        check(first(scores) == 80, "Generic method and unboxing");
-        check(total == 225, "Enhanced loop total");
-        check(sum(1, 2, 3) == 6, "Varargs with values");
-        check(sum() == 0, "Varargs with zero values");
-        check(max(80, 55) == 80, "Static import");
-        check(result == Result.PASS, "Enum value");
-        check(info != null && info.value().equals("java5-on-current-jdk"),
-                "Runtime annotation");
+        Box<Level> selection = new Box<Level>(Level.ADVANCED);
+        int unboxed = boxed;            // unboxing
 
-        System.out.println("scores=" + scores);
-        System.out.println("first=" + first(scores));
-        System.out.println("total=" + total);
-        System.out.println("result=" + result);
-        System.out.println("sum=" + sum(1, 2, 3));
-        System.out.println("max=" + max(80, 55));
-        System.out.println("annotation=" + info.value());
-        System.out.println("PASS checks=" + checks);
+        ExerciseNote note = Java5Essentials.class
+                .getDeclaredMethod("sum", int[].class)
+                .getAnnotation(ExerciseNote.class);
+
+        System.out.println("Tong (for-each) = " + total);
+        System.out.println("Tong (varargs) = " + sum(10, 20, 30));
+        System.out.println("Gia tri Box<Level> = " + selection);
+        System.out.println("Unboxing = " + unboxed);
+        System.out.println("Annotation = " + note.value());
     }
 }
 ```
 
-`PracticeInfo` là annotation interface phụ trợ cùng tệp; lớp `public` vẫn là `Java5OnModernJdk`. Compiler có thể tạo nhiều tệp `.class` từ một tệp nguồn, kể cả kiểu enum lồng trong lớp. Cần giữ toàn bộ đầu ra cần thiết trong class path, không chỉ chép riêng một tệp lớp chính rồi bỏ các kiểu phụ.
+### Phân tích theo tính năng
 
-Annotation không tự làm tổng điểm thay đổi. Nó là metadata; trong ví dụ, mã gọi `getAnnotation` để đọc giá trị. `@Retention(RUNTIME)` thể hiện chính sách cần cho phép đọc lúc chạy. Cú pháp và các quy tắc annotation được mô tả tại [JLS, chương Interfaces](https://docs.oracle.com/javase/specs/jls/se21/html/jls-9.html).
+| Tính năng từ Java 5 | Chỗ xuất hiện trong bài | Lợi ích và quy tắc hiện nay |
+| --- | --- | --- |
+| **Generics** | `Box<T>`, `Box<Level>`, `List<Integer>` | Trình biên dịch kiểm tra kiểu, giảm ép kiểu khi lấy dữ liệu. Tránh dùng *raw type* như `List` không có tham số kiểu. |
+| **Enum** | `Level.BASIC`, `Level.ADVANCED` | Biểu diễn một tập giá trị cố định an toàn kiểu. Không dùng `ordinal()` làm mã lưu trữ lâu dài vì thứ tự khai báo có thể thay đổi. |
+| **Annotation** | `@Override`, `@ExerciseNote` | Gắn thông tin cho trình biên dịch, công cụ hoặc runtime. Chỉ annotation có `@Retention(RUNTIME)` mới có thể được truy vấn qua reflection lúc chạy. |
+| **Enhanced for** | `for (Integer score : scores)` | Duyệt phần tử của mảng hoặc `Iterable` ngắn gọn; không tự ý thay đổi cấu trúc `ArrayList` đang duyệt. |
+| **Autoboxing/unboxing** | `scores.add(10)`, `int unboxed = boxed` | Tự chuyển `int` và `Integer` khi cần; vẫn có thể phát sinh `NullPointerException` khi unbox một `Integer` bằng `null`. |
+| **Varargs** | `sum(int... numbers)` | Gọi `sum(10, 20, 30)`; trong thân hàm, `numbers` là một mảng `int[]`. |
 
-## 7. Biên dịch và chạy đúng hai bước
+Trong ví dụ, `Box<T>` là một kiểu generic *do bài tập tự định nghĩa*. Generics Java sử dụng **type erasure**: `Box<String>` và `Box<Integer>` không biến thành hai lớp runtime riêng; vì vậy không thể kiểm tra `instanceof List<String>`. Để viết phương thức chấp nhận nhiều kiểu, dùng tham số kiểu hoặc wildcard có ràng buộc thích hợp, thay vì ép kiểu không kiểm soát.
 
-Tại thư mục chứa mã nguồn, dùng các lệnh:
+`Integer` có thể bằng `null`, còn `int` thì không. Khi cần so sánh **giá trị** của hai đối tượng `Integer`, dùng `equals()` hoặc unbox có kiểm tra `null`; đừng dựa vào `==` giữa các wrapper. Với varargs chứa kiểu generic, cần quan tâm cảnh báo *heap pollution*; bài tập dùng `int...` để không tạo trường hợp đó.
 
-```shell
-javac --release 21 -encoding UTF-8 -Xlint:all -Werror -d out Java5OnModernJdk.java
-java -cp out Java5OnModernJdk
-```
+## 3. Bài thực hành B: Executor, Future, lock và atomic
 
-Chỉ chạy lệnh thứ hai khi biên dịch thành công. Nếu terminal vẫn có các tệp lớp từ lần trước, chạy sau một lần biên dịch thất bại có thể vô tình thực thi mã cũ; cần quan sát kết quả compiler thay vì chỉ nhìn stdout của một lệnh sau đó.
+Java 5 cung cấp nhiều API của `java.util.concurrent` vẫn dùng trong phần mềm hiện đại. Bài sau gửi các công việc tính bình phương vào một thread pool, đồng thời đếm số công việc hoàn thành bằng hai cơ chế độc lập: `AtomicInteger` và `ReentrantLock`.
 
-Stdout mong đợi:
-
-```text
-scores=[80, 55, 90]
-first=80
-total=225
-result=PASS
-sum=6
-max=80
-annotation=java5-on-current-jdk
-PASS checks=8
-```
-
-Hàm `check` chủ động ném `AssertionError` nếu kết quả sai, nên không cần cờ `-ea`. Tám lần kiểm tra xác nhận kích thước danh sách, kết quả generic method, tổng vòng lặp, varargs có/không có đối số, static import, enum và annotation.
-
-Cần phân biệt dòng `result=PASS` của bài toán tổng điểm với dòng `PASS checks=8` của các ca kiểm tra. Chúng có hai vai trò khác nhau.
-
-### Vì sao first(scores) == 80 không phải lỗi so tham chiếu?
-
-Trong biểu thức này, một vế là `Integer` còn vế kia là `int`; phép so kích hoạt unboxing và so số nguyên. Đây không phải quy tắc “mọi hai Integer đều có thể so giá trị bằng ==”.
-
-Nếu so hai tham chiếu wrapper để kiểm tra giá trị, phải chọn phép so phù hợp và xử lý `null` theo hợp đồng. Các quy tắc boxing/unboxing nằm trong [JLS, chương Conversions and Contexts](https://docs.oracle.com/javase/specs/jls/se21/html/jls-5.html).
-
-## 8. Thử âm: an toàn kiểu phải được compiler chứng minh
-
-Một bài thực hành tốt có cả trường hợp cố ý bị từ chối. Lưu đoạn sau thành tệp riêng `WrongType.java`:
+Tạo tệp **`Java5ConcurrencyLab.java`** trong cùng thư mục:
 
 ```java
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 
-public class WrongType {
-    public static void main(String[] args) {
-        List<Integer> scores = new ArrayList<Integer>();
-        scores.add("not an integer");
+public class Java5ConcurrencyLab {
+
+    static final class LockedCounter {
+        private final ReentrantLock lock = new ReentrantLock();
+        private int value;
+
+        void increment() {
+            lock.lock();
+            try {
+                value++;
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        int get() {
+            lock.lock();
+            try {
+                return value;
+            } finally {
+                lock.unlock();
+            }
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        final AtomicInteger atomicCount = new AtomicInteger();
+        final LockedCounter lockedCount = new LockedCounter();
+
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        List<Future<Integer>> results = new ArrayList<Future<Integer>>();
+
+        try {
+            for (int i = 1; i <= 6; i++) {
+                final int number = i;
+
+                Future<Integer> result = pool.submit(new Callable<Integer>() {
+                    @Override
+                    public Integer call() {
+                        atomicCount.incrementAndGet();
+                        lockedCount.increment();
+                        return number * number;
+                    }
+                });
+
+                results.add(result);
+            }
+
+            int sumOfSquares = 0;
+            for (Future<Integer> result : results) {
+                sumOfSquares += result.get();
+            }
+
+            System.out.println("Tong binh phuong = " + sumOfSquares);
+            System.out.println("Atomic counter = " + atomicCount.get());
+            System.out.println("Locked counter = " + lockedCount.get());
+        } finally {
+            pool.shutdown();
+        }
     }
 }
 ```
 
-Chạy riêng:
+**Vì sao kết quả không phụ thuộc thứ tự các luồng?** Mỗi công việc tính bình phương của một số cố định; vòng lặp tổng hợp kết quả theo danh sách `Future`, bất kể công việc nào hoàn tất trước. Cả hai bộ đếm sử dụng đồng bộ đúng nên cùng tăng đúng sáu lần. `Future.get()` đợi công việc hoàn thành và chuyển giá trị trả về hoặc lỗi sang luồng gọi.
 
-```shell
-javac --release 21 -encoding UTF-8 -d out-negative WrongType.java
+`ExecutorService` quản lý công việc và vòng đời các luồng. `submit(Callable<T>)` trả về `Future<T>`; `get()` có thể chặn, ném `ExecutionException` khi công việc lỗi, hoặc `InterruptedException` khi luồng chờ bị ngắt. Đối với hệ thống thực tế, cân nhắc `get(timeout, unit)`, xử lý hủy công việc, bảo toàn cờ ngắt khi bắt `InterruptedException` và đóng executor trong mọi nhánh. Ở đây `finally` luôn gọi `shutdown()`; cách này ngừng nhận công việc mới, **không đợi** các công việc đang chạy kết thúc. Bài tập đã gọi `get()` cho từng công việc trước khi in kết quả.
+
+Khi xử lý tải lớn, thread pool và hàng đợi cần giới hạn, có chính sách từ chối và theo dõi tài nguyên phù hợp. `Executors.newFixedThreadPool(...)` thuận tiện để học, nhưng sử dụng hàng đợi không giới hạn kích thước; không nên mặc định dùng cấu hình này cho mọi hệ thống sản xuất.
+
+### Phân biệt các cơ chế đồng bộ
+
+| Công cụ | Đảm bảo chính | Dùng khi |
+| --- | --- | --- |
+| `volatile` | Hiển thị giá trị giữa các luồng và thiết lập quan hệ *happens-before* theo quy tắc Java Memory Model. | Cờ trạng thái đơn giản được đọc/ghi độc lập. |
+| `AtomicInteger` | Các phép như `incrementAndGet()` cập nhật nguyên tử, không làm mất lượt tăng vì tranh chấp. | Bộ đếm hoặc trạng thái đơn giản được hỗ trợ bởi thao tác atomic. |
+| `ReentrantLock` | Loại trừ tương hỗ cho một **khối thao tác**, kèm bảo đảm hiển thị bộ nhớ khi lock/unlock. | Phải bảo vệ nhiều bước và bất biến chung. Luôn giải phóng trong `finally`. |
+| `Future<T>` | Đại diện kết quả tác vụ, hỗ trợ chờ, kiểm tra trạng thái và hủy. | Lấy kết quả hoặc lỗi của tác vụ bất đồng bộ. |
+| `ConcurrentHashMap` / `BlockingQueue` | Cấu trúc dữ liệu đồng thời chuyên dụng. | Chia sẻ dữ liệu hoặc truyền công việc giữa luồng thay vì tự khóa `HashMap`/`ArrayList` tùy tiện. |
+
+Ví dụ một cờ dừng có khả năng quan sát giữa các luồng:
+
+```java
+final class StopSignal {
+    private volatile boolean stopRequested;
+
+    void requestStop() {
+        stopRequested = true;
+    }
+
+    boolean isStopRequested() {
+        return stopRequested;
+    }
+}
 ```
 
-**Kết quả mong đợi: biên dịch thất bại**, vì không thể thêm `String` vào `List<Integer>`. Nội dung thông báo và cách trình bày chẩn đoán có thể khác giữa compiler hoặc ngôn ngữ hiển thị; tiêu chí là lỗi không tương thích kiểu được phát hiện.
+Đây là **cờ tín hiệu**, không phải bộ đếm. `volatile int count` với `count++` vẫn không an toàn: phép tăng gồm đọc, tính và ghi nên hai luồng có thể ghi đè kết quả của nhau. Dùng `AtomicInteger.incrementAndGet()` hoặc khóa phù hợp. Với một luồng thực sự đang chờ tác vụ, các cơ chế như ngắt, `Future.cancel(true)` hoặc primitive đồng bộ thường phù hợp hơn vòng lặp kiểm tra cờ liên tục.
 
-Không cố chạy `WrongType` như một chương trình hợp lệ. Không đưa tệp cố ý sai này vào lần biên dịch của bài chính rồi kết luận ví dụ chính hỏng.
+### Java Memory Model còn quan trọng ra sao?
 
-Cũng không sửa bằng cách bỏ kiểu phần tử hoặc thêm `@SuppressWarnings`. Điều đang cần chứng minh chính là compiler ngăn dữ liệu không phù hợp.
+Các quy tắc được củng cố từ Java 5 (JSR 133) tiếp tục quyết định khi nào một luồng nhìn thấy thay đổi của luồng khác. Quan hệ **happens-before** biểu đạt thứ tự và khả năng quan sát được đảm bảo, không đồng nghĩa mọi tác vụ chạy theo một lịch cố định:
 
-Sau phép thử âm, giữ hoặc xóa tệp theo cách tổ chức bài tập; nếu giữ, nên đặt riêng những bài được thiết kế để không biên dịch.
+- Ghi vào trường `volatile` xảy ra *happens-before* thao tác đọc tiếp theo trên chính trường đó theo quy tắc mô hình bộ nhớ.
+- Nhả khóa (`unlock`) xảy ra *happens-before* lần lấy thành công cùng khóa về sau.
+- Các thao tác trước khi gửi một công việc vào `ExecutorService` được nhìn thấy bởi công việc đó theo bảo đảm API; các thao tác trong công việc xảy ra *happens-before* những thao tác sau `Future.get()` thành công tại luồng nhận.
 
-## 9. Kiểm tra hành vi lúc chạy, không chỉ cú pháp
+Vì thế, không cần thêm `volatile` cho hai bộ đếm trong bài thực hành: `AtomicInteger` và `ReentrantLock` đã cung cấp đồng bộ phù hợp.
 
-Sau khi bản gốc chạy đúng, thay **một yếu tố mỗi lần** rồi dự đoán kết quả:
+## 4. Biên dịch và chạy trên JDK hiện đại
 
-| Thay đổi | Dự đoán cần kiểm chứng |
-| --- | --- |
-| Thêm điểm 40 | size = 4, total = 265; điều chỉnh ca mong đợi tương ứng |
-| Đổi ngưỡng kết quả từ 180 thành 230 | Với tổng 225, result = RETRY |
-| Gọi `sum()` | Tổng bằng 0 |
-| Gọi `sum(new int[] {4, 5})` | Tổng bằng 9 |
-| Gọi `first` với danh sách rỗng | `IllegalArgumentException` theo hợp đồng hàm |
-| Bỏ `RetentionPolicy.RUNTIME` theo chính sách khác | Không còn được giả định đọc annotation lúc chạy như bản gốc |
-| Chèn `null` vào danh sách điểm rồi tính tổng | Unboxing có thể gây `NullPointerException`; cần quyết định hợp đồng dữ liệu |
+Đặt **hai tệp `.java`** ở cùng một thư mục và chạy các lệnh từ thư mục đó. Các lệnh bên dưới có thể dùng trong PowerShell, Command Prompt và shell trên macOS/Linux.
 
-Một lần compiler chấp nhận không chứng minh mọi đầu vào đều an toàn. Generics ràng buộc kiểu phần tử nhưng không tự loại bỏ mọi `null`, không bảo đảm danh sách không rỗng và không quyết định chính sách điểm hợp lệ.
+```shell
+mkdir out
+javac -encoding UTF-8 --release 8 -Xlint:all -d out Java5Essentials.java Java5ConcurrencyLab.java
+java -cp out Java5Essentials
+java -cp out Java5ConcurrencyLab
+```
 
-Khi cố ý tạo ca lỗi lúc chạy, hãy bắt đúng loại lỗi trong một kiểm tra riêng hoặc quan sát chương trình thất bại có chủ đích. Đừng bắt mọi `Exception` rồi in PASS mà không xác nhận điều gì đã xảy ra.
+Nếu thư mục `out` đã tồn tại, bỏ qua lệnh `mkdir out`. Tùy cấu hình terminal, hiển thị tiếng Việt có dấu có thể cần đặt mã hóa UTF-8 cho giao diện; các chuỗi in ra trong hai ví dụ chỉ dùng ASCII để dễ đối chiếu.
 
-## 10. IDE và công cụ build phải dùng cùng ý định biên dịch
+**Kết quả dự kiến của bài A:**
 
-Sau khi chạy được bằng terminal, có thể đưa bài vào IDE hoặc công cụ build. Cần đồng bộ ba phần:
+```text
+Tong (for-each) = 60
+Tong (varargs) = 60
+Gia tri Box<Level> = Box[ADVANCED]
+Unboxing = 30
+Annotation = Tong cac so
+```
 
-1. JDK dùng cho công cụ biên dịch.
-2. Mức ngôn ngữ/API đích.
-3. JVM dùng để chạy hoặc kiểm thử.
+**Kết quả dự kiến của bài B:**
 
-Một IDE có thể hiển thị mã không lỗi trong khi công cụ build dùng cấu hình khác. Ngược lại, terminal có thể biên dịch đúng nhưng nút Run của IDE chọn runtime không phù hợp.
+```text
+Tong binh phuong = 91
+Atomic counter = 6
+Locked counter = 6
+```
 
-Nếu dùng Gradle, phân biệt JVM chạy Gradle với Java toolchain dùng biên dịch/kiểm thử và mức release đầu ra. Với dự án có quy ước sẵn, làm theo cấu hình hiện hành của dự án; không thêm một cấu hình riêng chỉ để ghi “Java 5” trong bài học.
+Thứ tự thực thi *bên trong* thread pool có thể khác nhau, nhưng các dòng và giá trị trên vẫn cố định theo cách chương trình tập hợp kết quả.
 
-Ví dụ độc lập này không cần plugin ngoài, không cần tạo dự án Spring và không cần bật tính năng tự sinh của một repository lớn. Có thể hoàn thành toàn bộ kiểm chứng bằng JDK được chọn.
+### Đọc đầu ra của trình biên dịch
 
-`--release` không hạ cấp thư viện bên ngoài, không kiểm tra mọi phụ thuộc native và không tự chạy chương trình trên runtime đích. Khi có thư viện thật, cần kiểm tra cả các phụ thuộc và chạy thử trên môi trường được triển khai.
+- `-encoding UTF-8`: đọc source ở mã hóa UTF-8 để tránh lỗi ký tự trên máy có cấu hình khác.
+- `--release 8`: biên dịch theo API/cú pháp Java 8 và sinh class tương ứng, dù `javac` đang chạy trên JDK 21/25. Vì chương trình chỉ dùng cú pháp và API cốt lõi từ Java 5, đây là cách kiểm tra có tính thực dụng trên JDK đang được duy trì.
+- `-Xlint:all`: hiện cảnh báo có ích như dùng raw generic, ép kiểu không kiểm tra, API đã bị deprecate hoặc vấn đề varargs. Không tắt cảnh báo hàng loạt để tạo bản build “sạch”.
+- `-d out`: đưa tệp `.class` vào thư mục `out`.
+- `-cp out`: cho JVM tìm thấy lớp đã biên dịch khi chạy.
 
-## 11. Chẩn đoán các lỗi môi trường thường gặp
+Có thể kiểm tra cấp bytecode của chương trình:
 
-| Dấu hiệu | Hướng kiểm tra |
-| --- | --- |
-| Không tìm thấy `javac` | JDK đã được cài và đường dẫn compiler có đúng không? |
-| `java -version` khác dự định | Xem đường dẫn lệnh, `PATH` và cấu hình terminal |
-| `release version 21 not supported` | Compiler đang dùng quá cũ hoặc không phải bộ dự định; kiểm tra `javac -version` |
-| Lớp public phải nằm trong tệp khác | Đổi đúng tên tệp hoặc tên lớp theo ví dụ |
-| Không tìm thấy lớp chính | Đang dùng đúng thư mục, class path và tên lớp chưa? |
-| `UnsupportedClassVersionError` | Runtime đang chạy không hỗ trợ mức lớp đã biên dịch |
-| Mã sửa nhưng stdout không đổi | Lần biên dịch mới có thành công không, hay đang chạy lớp cũ? |
-| Cảnh báo làm build thất bại | Đọc cảnh báo do `-Werror`, sửa nguyên nhân thay vì tắt hàng loạt |
-| Không tìm thấy annotation khi chạy | Kiểm tra retention và việc giữ các lớp phụ trợ cần thiết |
-| Chạy chính thành công nhưng biên dịch tất cả thất bại | Có vô tình đưa tệp thử âm vào cùng tập nguồn không? |
+```shell
+javap -verbose -classpath out Java5Essentials
+```
 
-Không giải quyết lỗi class path bằng cách di chuyển tệp ngẫu nhiên cho đến khi chạy. Hãy xác định compiler ghi lớp ở đâu và launcher đang tìm lớp ở đâu.
+Trong đầu ra tìm `major version: 52`, tương ứng **Java 8 class file**. Tính năng `enum`, generic hay annotation có nguồn gốc Java 5 vẫn hoạt động ở định dạng class mới hơn. Nếu ứng dụng chỉ chạy trên JDK hiện tại, có thể bỏ `--release 8` để biên dịch theo mức mặc định của JDK đó; còn nếu phải hỗ trợ một runtime cụ thể, chọn `--release` tương ứng và kiểm thử trực tiếp trên runtime ấy.
 
-Không dùng các tùy chọn cũ không còn được compiler hỗ trợ để ép mô phỏng một runtime lịch sử. Đích của bài là kiến thức còn được dùng và một chu trình biên dịch/chạy hiện đại có thể tái lập.
+### Lỗi thường gặp và hướng xử lý
 
-## 12. Tiêu chí hoàn thành bài thực hành
+| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| --- | --- | --- |
+| Không tìm thấy `javac` | Mới có runtime hoặc `PATH` chưa trỏ đúng JDK. | Cài JDK được duy trì; sửa `JAVA_HOME`/`PATH` rồi kiểm tra lại phiên bản. |
+| `error: release version 5 not supported` | JDK hiện tại không còn biên dịch nhắm tới Java 5. | Dùng `--release 8` cho bài tập hoặc mức hỗ trợ phù hợp với runtime sản phẩm; không quay lại dùng JDK 5. |
+| `UnsupportedClassVersionError` | Runtime chạy cũ hơn định dạng class được tạo. | Kiểm tra `java -version` và cấu hình `--release`; dùng runtime tương thích. |
+| `unchecked` hoặc `rawtypes` | Raw generic, cast thiếu bảo đảm kiểu. | Khai báo đầy đủ kiểu; xem lại API và nguồn dữ liệu trước khi cân nhắc `@SuppressWarnings` phạm vi hẹp. |
+| `NullPointerException` ở chỗ dùng `Integer` | Tự unbox giá trị `null` thành `int`. | Kiểm tra `null` hoặc thiết kế kiểu dữ liệu có giá trị hợp lệ rõ ràng. |
+| Chương trình không kết thúc sau khi dùng thread pool | Quên quản lý vòng đời `ExecutorService`. | Gọi `shutdown()`/`awaitTermination(...)`, xử lý timeout, ngắt và hủy tùy yêu cầu. |
+| Tổng đếm sai khi chạy đa luồng | Dùng `count++` trên biến chia sẻ thiếu đồng bộ. | Dùng `AtomicInteger`, khóa, hoặc cấu trúc đồng thời phù hợp. |
 
-Một lượt thực hành được xem là có bằng chứng khi:
+## 5. Bài tập tự làm và tiêu chí kiểm tra
 
-- Đã xác định rõ `java` và `javac` được dùng.
-- Compiler và runtime thuộc dòng JDK được chọn; trạng thái duy trì được đối chiếu với nhà phân phối.
-- Mã chính biên dịch thành công với mức release đã công bố, không cảnh báo bị bỏ qua.
-- Chương trình chạy và khớp stdout cùng tám kiểm tra.
-- Tệp thử âm bị compiler từ chối đúng lý do.
-- Người học giải thích được mỗi tính năng đang thể hiện ở dòng nào.
-- Không nhầm tính năng có nguồn gốc ở Java 5 với việc yêu cầu cài môi trường cũ.
-- Nếu thay dữ liệu, kết quả mong đợi được cập nhật từ phân tích bài toán trước khi chạy.
+1. Thêm `Level.INTERMEDIATE` rồi tạo `Box<Level>` mới. Kiểm tra rằng không thể gán `Box<Level>` vào biến `Box<String>`.
+2. Viết phương thức `average(int... values)` có xử lý rõ ràng khi mảng rỗng; thử với 0, 1 và nhiều tham số.
+3. Đổi bài B thành tính **tổng lập phương của 1 đến 6**; giữ hai bộ đếm cùng giá trị 6. Kết quả tổng cần là **441**.
+4. Thêm `get(5, TimeUnit.SECONDS)` cho `Future` và xác định cần xử lý những ngoại lệ nào khi timeout, công việc thất bại hoặc luồng bị ngắt.
+5. Chủ động tạo một ví dụ `Integer nullable = null; int value = nullable;` để quan sát lỗi unboxing, sau đó sửa bằng cách kiểm tra giá trị hoặc tránh cho wrapper ở trạng thái `null`.
 
-Không cần một bảng phiên bản dài để bắt đầu. Điều quan trọng là có môi trường hiện hành, phạm vi bài rõ và chu trình thử thành công/thất bại có chủ đích.
+Bạn hoàn thành bài khi: hai lớp biên dịch bằng JDK 21/25 với `--release 8`; kết quả khớp phần 4; giải thích được vì sao `--release 8` khác “dùng JDK 8”; phân biệt được `volatile` với cập nhật nguyên tử; và hiểu tại sao `ExecutorService` cần được đóng dù tác vụ đã gửi xong.
 
-## 13. Bài tập tiếp theo
+## 6. Áp dụng kiến thức Java 5 trong dự án hôm nay
 
-1. **Tách `PracticeInfo` thành tệp riêng.** Biên dịch cả hai nguồn trong cùng lệnh và giữ đúng class path. Stdout không đổi.
+Hãy **giữ** generics, enum, annotation, for-each, boxing có kiểm soát, varargs với kiểu an toàn, cùng `java.util.concurrent` và Java Memory Model như kiến thức nền. Trong code hiện đại, các tiện ích ra đời sau Java 5 như diamond operator, lambda, streams, records, virtual threads hoặc try-with-resources có thể làm code ngắn và phù hợp hơn khi dự án cho phép; riêng bài này chủ ý dùng những API/cú pháp có nguồn gốc Java 5 để thấy nền tảng vẫn còn giá trị.
 
-2. **Thêm một generic method lấy phần tử cuối.** Công bố hành vi với danh sách rỗng; không trả `null` âm thầm nếu hợp đồng yêu cầu báo lỗi.
+Đừng chọn JDK 5, API cũ bị ngừng duy trì hoặc cơ chế triển khai đã lỗi thời chỉ để tái tạo môi trường quá khứ. Khi đánh giá một API cho dự án thực tế, luôn đối chiếu tài liệu của **phiên bản JDK đang sử dụng**, trạng thái deprecation và khuyến nghị hiện hành.
 
-3. **Thêm một giá trị enum mới.** Cập nhật một quy tắc sử dụng nó và kiểm tra hành vi, thay vì chỉ in tên enum.
+### Tài liệu chính thức để tra cứu
 
-4. **Tạo hai ca compile-fail khác nhau.** Một ca truyền sai kiểu vào generic method, một ca gọi sai số lượng/kiểu tham số. Giữ chúng tách khỏi nguồn chạy thành công.
-
-5. **Chạy cùng bài bằng một JDK hiện đại khác có hỗ trợ `--release 21`.** Giữ mức đích và stdout. Sau đó giải thích vì sao điều này kiểm tra công cụ mới chạy bài, không chứng minh đã kiểm thử trên mọi runtime hay mọi thư viện có thể có.
-
-Học các kiến thức Java 5 còn hữu ích có thể đi cùng công cụ đang được duy trì. Giữ rõ mức biên dịch, môi trường chạy và kết quả mong đợi sẽ giúp tập trung vào cơ chế của tính năng thay vì các vấn đề của một nền tảng cũ.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — xác minh dòng JDK và thời hạn hỗ trợ theo chính sách Oracle; không suy diễn chính sách này cho mọi nhà cung cấp.
+- [`javac` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — `--release`, `-Xlint`, `-d` và giới hạn mức biên dịch.
+- [`java.util.concurrent` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/package-summary.html) — các đảm bảo *happens-before* và các công cụ đồng thời.
+- [`ExecutorService` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html) — `submit`, `Future`, `shutdown`, `awaitTermination` và vòng đời executor.
+- [Java Language Specification, chương 17](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html) — luồng, đồng bộ và Java Memory Model.

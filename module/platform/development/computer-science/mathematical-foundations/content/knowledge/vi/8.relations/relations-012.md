@@ -1,574 +1,425 @@
 # Mô hình hóa sự phụ thuộc, kết nối và quyền truy cập
 
-Các câu “tác vụ này cần tác vụ kia”, “máy này đi tới máy kia” và “người này được đọc tài liệu đó” đều mô tả liên hệ giữa các đối tượng. Tuy nhiên, chúng có miền, hướng và quy tắc suy ra khác nhau.
+Trong hệ thống phần mềm, các đối tượng hiếm khi tồn tại độc lập. Một mô-đun cần mô-đun khác trước khi có thể biên dịch; hai máy chủ có thể được nối với nhau qua mạng; một người dùng được cấp quyền thông qua vai trò. Những tình huống này đều có thể mô hình hóa bằng **quan hệ** giữa các tập đối tượng. Khi chọn đúng tập nguồn, tập đích và chiều của quan hệ, ta có thể dùng đồ thị, ma trận và phép hợp thành để phân tích phụ thuộc, khả năng kết nối và quyền hiệu lực.
 
-Logic quan hệ giúp chuyển những câu đó thành một mô hình có thể kiểm tra:
+Bài học này thuộc module **COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS**, xây dựng nền tảng toán học cho khoa học máy tính qua logic, tập hợp, quan hệ, hàm, chứng minh và toán rời rạc. Mô hình hóa các quan hệ giúp mô tả cấu trúc của hệ thống, tìm đường đi, sắp xếp thứ tự thực hiện và xác định những quyền mà một người dùng có thể sử dụng.
 
-- Đối tượng nào tham gia và giữ vai trò gì?
-- Liên hệ được ghi trực tiếp hay suy ra qua nhiều bước?
-- Những tính chất nào được yêu cầu?
-- Có thể dùng mô hình để trả lời truy vấn nào?
+## 1. Mô hình chung bằng quan hệ
 
-Bài học xây dựng ba mô hình: phụ thuộc tác vụ, kết nối có hướng và quyền truy cập qua vai trò. Mục tiêu là giữ đúng ý nghĩa của từng quan hệ khi ghép chúng vào một hệ thống.
+Cho hai tập \(A\) và \(B\). Một quan hệ hai ngôi từ \(A\) đến \(B\) là tập con của tích Descartes:
 
-## 1. Bắt đầu từ miền và cách đọc một cặp
-
-Một quan hệ hai ngôi từ $A$ đến $B$ là:
-
-$$
+\[
 R\subseteq A\times B.
-$$
+\]
 
-Cặp $(a,b)\in R$ phải được đọc theo một câu đã định nghĩa. Tên quan hệ một mình thường chưa đủ làm rõ hướng.
+Mỗi cặp \((a,b)\in R\) biểu diễn một liên kết từ đối tượng \(a\) đến đối tượng \(b\). Nếu \(A=B\), quan hệ được gọi là quan hệ trên \(A\). Tùy bài toán, cặp có thứ tự có thể biểu diễn “phụ thuộc vào”, “nối tới”, “theo dõi”, “được cấp quyền” hoặc “chuyển sang”.
 
-| Quan hệ | Cách đọc |
+Trước khi lập mô hình, cần trả lời ba câu hỏi:
+
+1. Những loại đối tượng nào tham gia? Chúng thuộc tập nào?
+2. Một cặp \((a,b)\) có nghĩa chính xác là gì?
+3. Chiều của cặp được quy ước ra sao?
+
+Chiều rất quan trọng. Nếu \((x,y)\) có nghĩa “\(x\) phụ thuộc vào \(y\)”, thì cạnh có thể được vẽ từ \(x\) đến \(y\). Nếu muốn đồ thị chỉ theo chiều thực hiện, ta thường vẽ từ đối tượng tiên quyết \(y\) đến đối tượng phụ thuộc \(x\). Cả hai quy ước đều có thể dùng, nhưng phải công bố và giữ nhất quán.
+
+## 2. Mô hình hóa sự phụ thuộc bằng đồ thị có hướng
+
+Một quan hệ phụ thuộc thường được biểu diễn bằng đồ thị có hướng \(G=(V,E)\):
+
+- \(V\) là tập các thành phần, công việc hoặc mô-đun.
+- \(E\subseteq V\times V\) là tập các cung phụ thuộc.
+- Trong bài học này, quy ước \(u\to v\) nghĩa là **\(u\) phải được hoàn thành trước \(v\)**.
+
+Ví dụ một ứng dụng có các công việc:
+
+- \(D\): chuẩn bị cơ sở dữ liệu.
+- \(A\): xây dựng API.
+- \(U\): xây dựng giao diện.
+- \(T\): kiểm thử tích hợp.
+
+Các quan hệ phụ thuộc:
+
+\[
+E=\{(D,A),(A,U),(A,T),(D,T)\}.
+\]
+
+Nghĩa là cơ sở dữ liệu phải sẵn sàng trước API; API phải sẵn sàng trước giao diện và kiểm thử tích hợp; cơ sở dữ liệu cũng là điều kiện tiên quyết trực tiếp của kiểm thử tích hợp.
+
+Danh sách cung thể hiện quan hệ trực tiếp. Nếu có đường đi \(D\to A\to U\), ta kết luận \(D\) cũng phải hoàn thành trước \(U\), dù \((D,U)\) không nhất thiết thuộc tập cung trực tiếp.
+
+### Phụ thuộc trực tiếp và phụ thuộc gián tiếp
+
+- **Phụ thuộc trực tiếp:** có cung \((u,v)\in E\), tức \(u\) được khai báo là điều kiện tiên quyết trực tiếp của \(v\).
+- **Phụ thuộc gián tiếp:** tồn tại đường đi từ \(u\) đến \(v\) gồm nhiều cung.
+
+Quan hệ “có đường đi từ \(u\) đến \(v\)” là quan hệ đạt tới (reachability). Bao đóng bắc cầu của \(E\) biểu diễn tất cả cặp có đường đi gồm ít nhất một cung. Nếu muốn tính cả đường đi độ dài \(0\), tức mỗi đỉnh đạt tới chính nó, ta dùng bao đóng phản xạ – bắc cầu.
+
+Phân biệt hai loại phụ thuộc này giúp tránh hiểu nhầm rằng mọi cặp đạt tới đều là một liên kết được khai báo trực tiếp.
+
+## 3. Đồ thị không chu trình và thứ tự thực hiện
+
+Nếu quan hệ phụ thuộc không cho phép vòng lặp, đồ thị phải là **đồ thị có hướng không chu trình** (DAG – Directed Acyclic Graph). Trong DAG, không có đường đi có hướng nào bắt đầu và kết thúc tại cùng một đỉnh với ít nhất một cung.
+
+Một thứ tự tuyến tính của các đỉnh được gọi là **thứ tự topo** nếu với mọi cung \(u\to v\), đỉnh \(u\) xuất hiện trước \(v\). Thứ tự này cho phép lập lịch các công việc mà không vi phạm phụ thuộc.
+
+Với ví dụ \(D,A,U,T\), một thứ tự topo hợp lệ là:
+
+\[
+D,\ A,\ U,\ T.
+\]
+
+Một thứ tự khác cũng có thể hợp lệ:
+
+\[
+D,\ A,\ T,\ U.
+\]
+
+Vì \(U\) và \(T\) cùng phụ thuộc vào \(A\), thứ tự giữa hai công việc này không bị ràng buộc bởi các cung đã cho.
+
+### Thuật toán sắp xếp topo Kahn
+
+Thuật toán Kahn dùng bậc vào (indegree), tức số cung đi vào mỗi đỉnh:
+
+1. Tính bậc vào của mọi đỉnh.
+2. Đưa các đỉnh có bậc vào bằng \(0\) vào hàng đợi.
+3. Lấy một đỉnh ra, thêm nó vào thứ tự kết quả.
+4. Với mỗi cung đi từ đỉnh vừa lấy ra đến đỉnh kề, giảm bậc vào của đỉnh kề đi \(1\). Nếu bậc vào trở thành \(0\), đưa đỉnh đó vào hàng đợi.
+5. Lặp đến khi hàng đợi rỗng.
+
+~~~text
+topologicalSort(V, E):
+    indegree[v] := 0 for each v in V
+    for each edge (u, v) in E:
+        indegree[v] := indegree[v] + 1
+
+    ready := queue of all v with indegree[v] = 0
+    order := empty list
+
+    while ready is not empty:
+        u := ready.removeFront()
+        order.append(u)
+
+        for each v in outgoingNeighbors(u):
+            indegree[v] := indegree[v] - 1
+            if indegree[v] = 0:
+                ready.addBack(v)
+
+    if length(order) < length(V):
+        report "dependency cycle"
+    else:
+        return order
+~~~
+
+Với biểu diễn danh sách kề, thuật toán chạy trong \(O(|V|+|E|)\): mỗi đỉnh được đưa ra khỏi hàng đợi nhiều nhất một lần và mỗi cung được xử lý một lần. Nếu kết quả chứa ít đỉnh hơn \(|V|\), phần còn lại có chu trình phụ thuộc nên không thể tạo thứ tự topo cho toàn bộ đồ thị.
+
+### Chu trình phụ thuộc
+
+Giả sử có các cung:
+
+\[
+A\to B,\quad B\to C,\quad C\to A.
+\]
+
+Khi đó \(A\) cần \(B\), \(B\) cần \(C\), còn \(C\) lại cần \(A\). Không có đỉnh nào có thể bắt đầu theo các ràng buộc này. Chu trình thường chỉ ra một đặc tả phụ thuộc không hợp lệ hoặc một nhóm công việc cần được thiết kế lại.
+
+Trong một số mô hình, chu trình có thể mang ý nghĩa hợp lệ, chẳng hạn liên kết hai chiều hoặc quan hệ tương hỗ. Tuy nhiên, với quan hệ tiên quyết yêu cầu thứ tự thực hiện, chu trình ngăn cản việc lập lịch topo.
+
+## 4. Mô hình hóa kết nối bằng đồ thị
+
+Trong mạng máy tính, mạng giao thông hoặc mạng cộng tác, ta quan tâm đối tượng nào có thể liên lạc hoặc đi tới đối tượng nào. Mỗi đối tượng là một đỉnh; liên kết giữa hai đối tượng là một cạnh hoặc cung.
+
+### Kết nối vô hướng
+
+Nếu liên kết hai chiều, ta dùng đồ thị vô hướng \(G=(V,E)\), trong đó mỗi cạnh là một cặp không có thứ tự \(\{u,v\}\). Quan hệ kề có tính đối xứng:
+
+\[
+\{u,v\}\in E\iff\{v,u\}\in E.
+\]
+
+Hai đỉnh \(u,v\) được gọi là liên thông nếu tồn tại một đường đi nối chúng. Đồ thị là liên thông nếu mọi cặp đỉnh đều liên thông. Nếu đồ thị không liên thông, nó được chia thành các **thành phần liên thông** cực đại.
+
+Ví dụ:
+
+\[
+V=\{A,B,C,D,E\},\quad
+E=\{\{A,B\},\{B,C\},\{D,E\}\}.
+\]
+
+Đồ thị có hai thành phần liên thông: \(\{A,B,C\}\) và \(\{D,E\}\). Trong thành phần đầu, \(A\) và \(C\) liên thông qua đường đi \(A-B-C\), dù không có cạnh trực tiếp giữa chúng.
+
+### Kết nối có hướng
+
+Nếu liên kết có chiều, chẳng hạn một máy chủ gửi dữ liệu đến máy chủ khác hoặc một tài khoản theo dõi tài khoản khác, ta dùng đồ thị có hướng. Khi đó cần phân biệt:
+
+- **Liên thông yếu:** đồ thị trở thành liên thông nếu bỏ hướng các cung.
+- **Liên thông mạnh:** với mọi cặp đỉnh \(u,v\), có đường đi có hướng từ \(u\) đến \(v\) và từ \(v\) đến \(u\).
+
+Một đồ thị có hướng có thể liên thông yếu nhưng không liên thông mạnh. Ví dụ các cung \(A\to B\) và \(B\to C\) tạo một đồ thị liên thông yếu, nhưng không có đường đi có hướng từ \(C\) về \(A\).
+
+### Tìm thành phần liên thông bằng BFS hoặc DFS
+
+Với đồ thị vô hướng, có thể tìm các thành phần liên thông bằng cách duyệt BFS hoặc DFS:
+
+~~~text
+components(G):
+    mark every vertex as unvisited
+    result := empty list
+
+    for each vertex s in V:
+        if s is unvisited:
+            component := BFS_or_DFS(G, s)
+            mark all visited vertices
+            result.append(component)
+
+    return result
+~~~
+
+Mỗi lần bắt đầu từ một đỉnh chưa thăm, thuật toán tìm toàn bộ đỉnh có thể đi tới từ đỉnh đó. Khi quá trình duyệt kết thúc, ta đã thu được một thành phần liên thông. Với danh sách kề, toàn bộ quá trình có độ phức tạp \(O(|V|+|E|)\).
+
+Đối với đồ thị có hướng, BFS/DFS từ một đỉnh chỉ tìm các đỉnh đạt tới theo chiều cung. Để tìm thành phần liên thông mạnh, cần thuật toán chuyên biệt như Kosaraju hoặc Tarjan.
+
+## 5. Mô hình hóa quyền truy cập bằng quan hệ
+
+Hệ thống phân quyền thường có ít nhất ba loại đối tượng:
+
+- \(U\): tập người dùng.
+- \(R\): tập vai trò.
+- \(P\): tập quyền hoặc hành động được phép.
+
+Thay vì gán mọi quyền trực tiếp cho từng người dùng, ta có thể mô hình hóa hai quan hệ:
+
+\[
+Assigned\subseteq U\times R
+\]
+
+trong đó \((u,r)\in Assigned\) nghĩa là người dùng \(u\) được gán vai trò \(r\), và:
+
+\[
+Grants\subseteq R\times P
+\]
+
+trong đó \((r,p)\in Grants\) nghĩa là vai trò \(r\) có quyền \(p\).
+
+Người dùng \(u\) có quyền hiệu lực \(p\) nếu tồn tại ít nhất một vai trò \(r\) mà người dùng được gán và vai trò đó cấp quyền:
+
+\[
+(u,p)\in Effective
+\iff
+\exists r\in R:
+(u,r)\in Assigned\land(r,p)\in Grants.
+\]
+
+Do đó, quan hệ quyền hiệu lực là hợp thành:
+
+\[
+Effective=Grants\circ Assigned.
+\]
+
+Phép hợp thành giúp kết hợp hai quan hệ qua tập trung gian \(R\). Điều kiện tồn tại vai trò trung gian chính là phép OR trên các khả năng và phép AND trên hai liên kết cần thiết.
+
+### Ví dụ phân quyền theo vai trò
+
+Cho:
+
+\[
+U=\{An,Binh,Chi\},
+\quad
+R=\{Reader,Editor,Admin\},
+\]
+
+\[
+P=\{View,Edit,Manage\}.
+\]
+
+Quan hệ gán vai trò:
+
+| Người dùng | Vai trò |
 |---|---|
-| $Requires(x,y)$ | Tác vụ $x$ cần tác vụ $y$ hoàn thành trước |
-| $Link(x,y)$ | Có thể chuyển tiếp trực tiếp từ nút $x$ sang nút $y$ trong ngữ cảnh đang xét |
-| $UserRole(u,r)$ | Người dùng $u$ được gán vai trò $r$ |
-| $RolePermission(r,a,o)$ | Vai trò $r$ có quyền thực hiện hành động $a$ trên đối tượng $o$ |
+| An | Reader |
+| Bình | Reader, Editor |
+| Chi | Admin |
 
-Quan hệ cuối có ba ngôi. Các vị trí không thể tự đổi chỗ: người dùng, vai trò, hành động và tài nguyên là những miền khác nhau.
+Quan hệ cấp quyền:
 
-Trước khi vẽ đồ thị hoặc viết bảng, nên ghi một câu cụ thể cho một cặp hoặc bộ mẫu. Cách đó giúp phát hiện hướng bị đảo và thành phần ngữ cảnh còn thiếu.
-
-## 2. Mô hình phụ thuộc giữa các tác vụ
-
-Cho tập tác vụ:
-
-$$
-T=\{Compile,Test,Package,Deploy\}.
-$$
-
-Định nghĩa:
-
-$$
-D\subseteq T\times T,
-$$
-
-trong đó $D(x,y)$ nghĩa là $x$ phụ thuộc trực tiếp vào $y$.
-
-Giả sử:
-
-$$
-\begin{aligned}
-D=\{& (Test,Compile),\\
-& (Package,Compile),\\
-& (Deploy,Test),\\
-& (Deploy,Package)\}.
-\end{aligned}
-$$
-
-Mũi tên trong mô hình này đi từ tác vụ phụ thuộc sang tác vụ tiên quyết:
-
-```text
-Deploy -> Test    -> Compile
-       -> Package -> Compile
-```
-
-### 2.1. Hướng cạnh khác với thứ tự thực hiện
-
-Vì $D(Test,Compile)$, `Compile` phải hoàn thành trước `Test`.
-
-Một thứ tự hợp lệ là:
-
-```text
-Compile, Test, Package, Deploy
-```
-
-Cũng có thể đổi chỗ `Test` và `Package` vì mô hình không đặt phụ thuộc trực tiếp hay gián tiếp giữa hai tác vụ đó.
-
-Nếu dùng một thuật toán sắp xếp tôpô với quy ước cạnh đi từ tác vụ trước sang tác vụ sau, cần biểu diễn bằng quan hệ đảo của $D$. Quy ước mũi tên phải khớp với quy ước của thuật toán.
-
-### 2.2. Phụ thuộc trực tiếp không cần bắc cầu
-
-Quan hệ $D$ có thể chỉ lưu những yêu cầu trực tiếp. Không bắt buộc thêm $(Deploy,Compile)$ vào dữ liệu gốc.
-
-Nhưng `Deploy` vẫn cần `Compile` qua chuỗi:
-
-$$
-Deploy\to Test\to Compile.
-$$
-
-Phụ thuộc qua một hoặc nhiều bước được biểu diễn bằng bao đóng bắc cầu:
-
-$$
-D^+.
-$$
-
-Ta có:
-
-$$
-D^+(Deploy,Compile).
-$$
-
-Quan hệ trực tiếp và quan hệ suy ra trả lời hai câu hỏi khác nhau, nên có thể được giữ tách biệt trong mô hình dữ liệu.
-
-## 3. Những truy vấn khác nhau trên cùng đồ thị phụ thuộc
-
-### 3.1. Tác vụ này cần những gì?
-
-Các tiên quyết trực tiếp hoặc gián tiếp của tác vụ $x$ là:
-
-$$
-Prerequisites(x)=\{y\in T\mid D^+(x,y)\}.
-$$
-
-Trong ví dụ:
-
-$$
-Prerequisites(Deploy)=\{Test,Package,Compile\}.
-$$
-
-### 3.2. Thay đổi một tác vụ có thể ảnh hưởng những gì?
-
-Những tác vụ phụ thuộc vào $y$ là:
-
-$$
-Affected(y)=\{x\in T\mid D^+(x,y)\}.
-$$
-
-Với `Compile`:
-
-$$
-Affected(Compile)=\{Test,Package,Deploy\}.
-$$
-
-Hai truy vấn đi theo hai vai trò khác nhau của cùng quan hệ. Nếu đảo nhầm hướng, hệ thống có thể trả các tiên quyết thay vì các đối tượng bị ảnh hưởng.
-
-Từ “có thể ảnh hưởng” ở đây nghĩa là có đường phụ thuộc trong mô hình. Việc thay đổi thực tế có làm một kết quả khác đi hay không còn tùy ý nghĩa cụ thể của tác vụ và dữ liệu.
-
-### 3.3. Khi nào một tác vụ sẵn sàng?
-
-Gọi $Done\subseteq T$ là tập tác vụ đã hoàn thành. Một điều kiện sẵn sàng là:
-
-$$
-Ready(x,Done)
-\equiv
-x\notin Done
-\land
-\forall y\in T\;(D(x,y)\rightarrow y\in Done).
-$$
-
-Tác vụ chưa hoàn thành và mọi tiên quyết trực tiếp đã hoàn thành thì được chọn tiếp.
-
-Nếu quá trình luôn chỉ hoàn thành tác vụ theo quy tắc này từ trạng thái ban đầu hợp lệ, những tiên quyết gián tiếp cũng đã được xử lý qua các bước trước.
-
-## 4. Chu trình và khả năng lập lịch
-
-Nếu mỗi tiên quyết phải hoàn thành nghiêm ngặt trước tác vụ phụ thuộc, chu trình tạo ra yêu cầu không thể thỏa theo thứ tự tuyến tính.
-
-Ví dụ:
-
-$$
-D(A,B),\qquad D(B,C),\qquad D(C,A).
-$$
-
-Muốn hoàn thành A phải có B; muốn có B phải có C; muốn có C lại phải có A.
-
-Một tiêu chuẩn phát hiện chu trình là:
-
-$$
-\exists x\in T:\quad D^+(x,x).
-$$
-
-Dấu cộng yêu cầu ít nhất một bước. Nếu dùng $D^*$, mọi tác vụ đều đạt được chính nó trong 0 bước, nên đường chéo không còn phân biệt chu trình.
-
-### Phản đối xứng một mình chưa đủ
-
-Quan hệ ba cạnh trong ví dụ không có cặp ngược trực tiếp giữa hai tác vụ khác nhau. Nó vẫn có chu trình dài ba.
-
-Do đó không thể thay điều kiện không chu trình bằng điều kiện phản đối xứng của quan hệ phụ thuộc trực tiếp.
-
-Yêu cầu cấm chu trình phụ thuộc vào ý nghĩa mô hình. Với loại phụ thuộc “phải hoàn thành trước” đang xét, chu trình là vi phạm. Những mô hình khác có thể cho phép nhóm đối tượng phụ thuộc lẫn nhau và cần một ngữ nghĩa xử lý riêng.
-
-## 5. Mô hình kết nối giữa các nút
-
-Cho tập nút $N$ và quan hệ:
-
-$$
-L\subseteq N\times N.
-$$
-
-Định nghĩa $L(x,y)$ là “có thể chuyển tiếp trực tiếp từ $x$ sang $y$ trong ngữ cảnh đã cố định”. Ta giả sử các nút trung gian có thể tiếp tục chuyển tiếp theo chính quy tắc của mô hình.
-
-Ví dụ:
-
-$$
-N=\{Laptop,Gateway,Server\},
-$$
-
-$$
-L=\{(Laptop,Gateway),(Gateway,Server),(Server,Gateway)\}.
-$$
-
-Khi đó:
-
-- Laptop nối trực tiếp tới Gateway.
-- Laptop đi tới Server qua Gateway.
-- Chưa có đường từ Server về Laptop vì không có cạnh từ Gateway về Laptop.
-
-### 5.1. Kết nối trực tiếp và khả năng đi tới
-
-Quan hệ trực tiếp là $L$. Khả năng đi tới qua ít nhất một bước là:
-
-$$
-Reachable=L^+.
-$$
-
-Vì có $Laptop\to Gateway\to Server$:
-
-$$
-Reachable(Laptop,Server)
-$$
-
-đúng, dù $L(Laptop,Server)$ sai.
-
-Nếu muốn tính cả việc một nút ở ngay tại chính nó, dùng $L^*$.
-
-### 5.2. Có hướng và hai chiều
-
-Không thể tự suy ra $L(y,x)$ từ $L(x,y)$ nếu mô hình cho phép liên kết một chiều.
-
-Nếu yêu cầu là xét kết nối khi bỏ hướng cạnh, có thể dùng:
-
-$$
-L\cup L^{-1}.
-$$
-
-Nhưng đó là một quan hệ được diễn giải khác với chuyển tiếp có hướng ban đầu.
-
-Một liên kết vật lý, một đường chuyển tiếp mạng và một phiên giao tiếp ứng dụng cũng không phải cùng một quan hệ. Mô hình cần nói rõ đang xét lớp liên hệ nào.
-
-## 6. Ngữ cảnh của kết nối phải được giữ nhất quán
-
-Một cạnh có thể phụ thuộc vào giao thức, loại lưu lượng hoặc thời điểm. Nếu bỏ những thành phần đó quá sớm, việc ghép các cạnh có thể tạo kết luận không hợp lệ.
-
-Giả sử có hai loại truyền $p_1,p_2$:
-
-$$
-L_{p_1}=\{(A,B)\},
-$$
-
-$$
-L_{p_2}=\{(B,C)\}.
-$$
-
-Nếu gộp các cạnh vào một quan hệ duy nhất, ta thấy chuỗi $A\to B\to C$.
-
-Nhưng nếu một lần truyền phải giữ cùng loại $p$ qua mọi bước, không có loại nào trong ví dụ đi được từ A đến C. Cạnh đầu và cạnh sau thuộc hai ngữ cảnh không tương thích.
-
-Về công thức, không thể mặc nhiên thay:
-
-$$
-\bigcup_p (L_p)^+
-$$
-
-bằng:
-
-$$
-\left(\bigcup_p L_p\right)^+.
-$$
-
-Vế thứ hai cho phép ghép các cạnh thuộc những giá trị $p$ khác nhau.
-
-Có thể giữ ngữ cảnh bằng quan hệ nhiều ngôi $Link(x,y,p)$, hoặc tính trên từng quan hệ $L_p$ riêng.
-
-Điều tương tự xảy ra với thời gian: các cạnh tồn tại ở những thời điểm khác nhau không tự tạo một đường có sẵn tại cùng một thời điểm. Nếu bài toán cho phép di chuyển theo thời gian, cần định nghĩa rõ các bước thời gian được ghép thế nào.
-
-## 7. Mô hình quyền truy cập qua vai trò
-
-Cho các tập:
-
-- $U$: người dùng.
-- $R$: vai trò.
-- $A$: hành động.
-- $O$: tài nguyên.
-
-Dùng hai quan hệ:
-
-$$
-UserRole\subseteq U\times R,
-$$
-
-$$
-RolePermission\subseteq R\times A\times O.
-$$
-
-Quyền được suy ra trực tiếp qua vai trò:
-
-$$
-\begin{aligned}
-Allow(u,a,o)\leftrightarrow\exists r\in R:\quad
-&UserRole(u,r)\\
-&\land RolePermission(r,a,o).
-\end{aligned}
-$$
-
-Một người có quyền nếu có ít nhất một vai trò được gán cung cấp quyền đó.
-
-Có thể xem mỗi cặp $(a,o)$ là một đối tượng quyền trong miền $A\times O$. Khi đó, việc suy ra quyền là ghép quan hệ người dùng–vai trò với quan hệ vai trò–quyền.
-
-Không cần hoặc được phép ghép hai quan hệ chỉ vì chúng đều có dạng cặp. Miền ở vị trí nối phải khớp về vai trò và ý nghĩa.
-
-## 8. Kế thừa vai trò và bao đóng phản xạ bắc cầu
-
-Giả sử có quan hệ:
-
-$$
-H\subseteq R\times R,
-$$
-
-với cách đọc:
-
-$$
-H(r,s):\quad r\text{ kế thừa quyền từ }s.
-$$
-
-Ví dụ:
-
-$$
-H=\{(Editor,Reader),(Admin,Editor)\}.
-$$
-
-Quyền trực tiếp trên tài liệu $d_1$:
-
-| Vai trò | Hành động | Tài nguyên |
-|---|---|---|
-| Reader | read | $d_1$ |
-| Editor | edit | $d_1$ |
-| Admin | delete | $d_1$ |
-
-Ta muốn mỗi vai trò có cả quyền trực tiếp của chính nó và quyền từ các vai trò được kế thừa. Vì vậy dùng $H^*$:
-
-$$
-\begin{aligned}
-EffectiveAllow(u,a,o)
-\leftrightarrow\exists r,s\in R:\quad
-&UserRole(u,r)\\
-&\land H^*(r,s)\\
-&\land RolePermission(s,a,o).
-\end{aligned}
-$$
-
-### 8.1. Vì sao cần đường đi 0 bước?
-
-$H^*(r,r)$ luôn đúng, nên quyền trực tiếp của vai trò $r$ được tính vào kết quả.
-
-Nếu chỉ dùng $H^+$ và vai trò không có chu trình kế thừa về chính nó, các quyền trực tiếp của chính vai trò có thể bị bỏ sót.
-
-### 8.2. Ví dụ người dùng
-
-Giả sử:
-
-$$
-UserRole(An,Editor),
-$$
-
-$$
-UserRole(Bình,Reader),
-$$
-
-$$
-UserRole(Chi,Admin).
-$$
-
-Các hành động hiệu lực trên $d_1$ là:
-
-| Người dùng | Vai trò được gán | Hành động được suy ra |
-|---|---|---|
-| An | Editor | read, edit |
-| Bình | Reader | read |
-| Chi | Admin | read, edit, delete |
-
-Quan hệ kế thừa có hướng. Reader không tự nhận quyền edit chỉ vì Editor kế thừa từ Reader.
-
-### 8.3. Chu trình vai trò cần được giải thích
-
-Nếu hai vai trò kế thừa lẫn nhau qua chuỗi, chúng có thể nhận cùng một tập quyền suy ra trong mô hình này.
-
-Nếu đặc tả yêu cầu hệ phân cấp nghiêm ngặt giữa các vai trò khác nhau, cần cấm chu trình của quan hệ kế thừa trực tiếp. Khi đó $H^*$ là một quan hệ thứ tự bộ phận: phản xạ, bắc cầu và phản đối xứng.
-
-Mô hình phải nói rõ có chấp nhận vai trò kế thừa lẫn nhau hay không, thay vì mặc nhiên suy từ tên “phân cấp”.
-
-## 9. Cho phép và từ chối là các thành phần chính sách riêng
-
-Có quyền suy ra từ vai trò chưa nhất thiết là quyết định cuối nếu chính sách còn có điều kiện từ chối.
-
-Giả sử thêm:
-
-$$
-Deny\subseteq U\times A\times O.
-$$
-
-Chọn quy tắc cho ví dụ:
-
-> Chỉ cho phép khi có quyền hiệu lực và không có điều kiện từ chối trực tiếp tương ứng.
-
-Công thức:
-
-$$
-Authorized(u,a,o)
-\equiv
-EffectiveAllow(u,a,o)\land\neg Deny(u,a,o).
-$$
-
-Nếu An có quyền edit $d_1$ qua Editor nhưng đồng thời có:
-
-$$
-Deny(An,edit,d_1),
-$$
-
-thì quyết định cuối cho hành động đó là không cho phép.
-
-Đây là quy tắc kết hợp được lựa chọn cho mô hình ví dụ. Các chính sách có thể có điều kiện và thứ tự ưu tiên khác; công thức cuối phải phản ánh đúng quy tắc đã được đặc tả.
-
-Trong mô hình này, dữ liệu chính sách được xem là đầy đủ tại thời điểm đánh giá. Sự vắng mặt của quyền cho phép không tự được biến thành một quyền mới qua suy đoán.
-
-### Quyền sử dụng không đồng nghĩa quyền cấp lại
-
-Từ $Authorized(u,read,o)$ không thể tự suy ra $u$ được gán quyền read cho người khác. Quyền sử dụng và quyền quản lý hoặc ủy quyền là những quan hệ khác nhau, cần được mô hình hóa bằng các hành động và điều kiện thích hợp.
-
-## 10. Một truy vấn minh họa quyền hiệu lực
-
-Giả sử có các bảng:
-
-- `user_roles(user_id, role_id)`.
-- `role_permissions(role_id, action_code, resource_id)`.
-- `role_closure(senior_role, inherited_role)` biểu diễn $H^*$, có cả các cặp vai trò với chính nó.
-- `denies(user_id, action_code, resource_id)`.
-
-Với các cột dùng để so sánh có giá trị xác định, truy vấn cho một người dùng có thể là:
-
-```sql
-SELECT DISTINCT
-       ur.user_id,
-       rp.action_code,
-       rp.resource_id
-FROM user_roles AS ur
-JOIN role_closure AS hc
-  ON hc.senior_role = ur.role_id
-JOIN role_permissions AS rp
-  ON rp.role_id = hc.inherited_role
-WHERE ur.user_id = :user_id
-  AND NOT EXISTS (
-      SELECT 1
-      FROM denies AS d
-      WHERE d.user_id = ur.user_id
-        AND d.action_code = rp.action_code
-        AND d.resource_id = rp.resource_id
-  );
-```
-
-`:user_id` biểu diễn một tham số của truy vấn ví dụ.
-
-Các phép nối tương ứng với các biến vai trò được lượng từ tồn tại trong công thức. `DISTINCT` biểu diễn việc một quyền chỉ cần xuất hiện một lần trong tập kết quả, dù có thể được cung cấp qua nhiều vai trò.
-
-Quan hệ `role_closure` phải phản ánh đúng dữ liệu kế thừa ở thời điểm đánh giá. Nếu dữ liệu gốc thay đổi, quan hệ suy ra dùng cho quyết định cũng phải phù hợp với trạng thái chính sách đang xét.
-
-## 11. Kết nối và quyền truy cập trả lời những câu hỏi khác nhau
-
-Một nút có thể đi tới máy chủ lưu tài nguyên nhưng người dùng không có quyền đọc tài nguyên đó. Ngược lại, một người có quyền theo chính sách nhưng dịch vụ đang không sẵn sàng hoặc không có đường kết nối phù hợp.
-
-Có thể mô hình hóa riêng:
-
-$$
-NetworkReachable(endpoint,host),
-$$
-
-$$
-Authorized(user,action,resource),
-$$
-
-$$
-ServiceReady(resource).
-$$
-
-Một đặc tả hệ thống có thể kết hợp chúng thành điều kiện thực hiện thao tác. Việc các điều kiện đó là cần, đủ hay còn phải kết hợp điều kiện khác phải do đặc tả quyết định.
-
-Không nên dùng bằng chứng về một quan hệ để tự kết luận quan hệ khác. Một đường đi trong đồ thị kết nối không phải chứng cứ quyền truy cập; một vai trò có quyền cũng không phải chứng cứ đường truyền đang tồn tại.
-
-Giữ các miền và quan hệ riêng giúp chỉ ra đúng nguyên nhân khi một thao tác chưa thực hiện được.
-
-## 12. Đối chiếu các tính chất cần thiết
-
-| Quan hệ | Những điểm cần kiểm tra |
+| Vai trò | Quyền |
 |---|---|
-| Phụ thuộc trực tiếp | Hướng từ phụ thuộc đến tiên quyết; có cấm tự phụ thuộc và chu trình không |
-| Phụ thuộc qua nhiều bước | Bao đóng bắc cầu; có tính chính tác vụ hiện tại không |
-| Kết nối trực tiếp | Một chiều hay hai chiều; ngữ cảnh chuyển tiếp nào |
-| Khả năng đi tới | Có được ghép các cạnh cùng ngữ cảnh; dùng $L^+$ hay $L^*$ |
-| Gán vai trò | Đúng miền người dùng và vai trò; một người có thể có những vai trò nào |
-| Kế thừa vai trò | Hướng kế thừa; cách xử lý chu trình; bao đóng gồm quyền của chính vai trò |
-| Quyết định quyền cuối | Cách kết hợp quyền suy ra, từ chối và các điều kiện chính sách khác |
+| Reader | View |
+| Editor | View, Edit |
+| Admin | View, Edit, Manage |
 
-Không có một bộ tính chất chung phù hợp cho mọi quan hệ. Chẳng hạn, quan hệ kết nối trực tiếp hai chiều có thể đối xứng nhưng không bắc cầu: A nối B và B nối C không tự tạo liên kết trực tiếp A nối C.
+Từ hai quan hệ trên, ta suy ra:
 
-Trong khi đó, khả năng đi tới qua chuỗi là bắc cầu theo định nghĩa, khi ngữ cảnh và quy tắc chuyển tiếp được giữ nhất quán.
+| Người dùng | Quyền hiệu lực |
+|---|---|
+| An | View |
+| Bình | View, Edit |
+| Chi | View, Edit, Manage |
 
-## 13. Những lỗi thường gặp
+Bình có quyền View vì cả hai vai trò Reader và Editor đều cấp quyền này. Trong quan hệ hiệu lực, một cặp \((Binh,View)\) chỉ cần xuất hiện một lần dù có nhiều vai trò cùng cấp quyền.
 
-| Lỗi | Hậu quả | Cách sửa |
-|---|---|---|
-| Đảo hướng cạnh phụ thuộc | Trả tác vụ tiên quyết khi cần tìm đối tượng bị ảnh hưởng hoặc ngược lại | Ghi câu đọc chính xác cho một cặp mẫu |
-| Coi trực tiếp và gián tiếp là cùng dữ liệu | Khó giải thích nguồn của liên hệ | Giữ quan hệ gốc và định nghĩa bao đóng suy ra |
-| Dùng phản đối xứng để kết luận không chu trình | Bỏ sót chu trình dài | Kiểm tra $R^+(x,x)$ hoặc dùng thuật toán phát hiện chu trình phù hợp |
-| Tự thêm cạnh ngược cho kết nối có hướng | Suy ra đường truyền không được mô hình cho phép | Chỉ dùng đối xứng khi đúng ý nghĩa bài toán |
-| Ghép các cạnh khác giao thức hoặc thời điểm | Tạo đường không hợp lệ trong ngữ cảnh yêu cầu | Giữ các thuộc tính ngữ cảnh trong quan hệ |
-| Dùng $H^+$ cho mọi quyền kế thừa mà quên quyền trực tiếp | Có thể bỏ quyền của chính vai trò | Dùng $H^*$ hoặc kết hợp rõ quyền trực tiếp |
-| Có quyền qua vai trò rồi bỏ qua quy tắc từ chối | Quyết định cuối khác chính sách đã chọn | Viết công thức kết hợp đầy đủ |
-| Đồng nhất quyền dùng với quyền cấp lại | Tự suy ra một loại quyền khác | Mô hình hóa hành động quản lý quyền riêng |
-| Dùng kết nối làm bằng chứng được phép truy cập | Nhầm điều kiện mạng với điều kiện chính sách | Đánh giá đúng từng quan hệ rồi kết hợp theo đặc tả |
+## 6. Quyền hiệu lực bằng ma trận Boolean
 
-## 14. Bài tập tự kiểm tra
+Khi các tập \(U,R,P\) hữu hạn và có thứ tự, ta có thể biểu diễn hai quan hệ bằng ma trận:
 
-### Bài 1: Truy vấn tác động thay đổi
+- \(M_A\): ma trận gán vai trò, kích thước \(|U|\times|R|\).
+- \(M_G\): ma trận cấp quyền, kích thước \(|R|\times|P|\).
 
-Với quy ước $D(x,y)$ nghĩa là $x$ cần $y$, khi `Compile` thay đổi, cần tìm các $x$ thỏa $D^+(Compile,x)$ hay $D^+(x,Compile)$?
+Ma trận quyền hiệu lực được tính bằng tích Boolean:
 
-**Gợi ý đáp án:** $D^+(x,Compile)$. Đó là những tác vụ phụ thuộc trực tiếp hoặc gián tiếp vào `Compile`.
+\[
+(M_E)_{ik}
+=\bigvee_{j=1}^{|R|}
+\big((M_A)_{ij}\land(M_G)_{jk}\big).
+\]
 
-### Bài 2: Kết nối qua hai bước
+Ô \((i,k)\) bằng \(1\) nếu tồn tại ít nhất một vai trò \(j\) được gán cho người dùng \(i\) và cấp quyền \(k\). Phép AND kết hợp hai liên kết qua vai trò; phép OR kiểm tra xem có vai trò phù hợp nào không.
 
-Nếu $L(A,B)$ và $L(B,C)$, có luôn có $L(A,C)$ không? Có $L^+(A,C)$ không?
+Với thứ tự người dùng \((An,Binh,Chi)\), vai trò \((Reader,Editor,Admin)\), ma trận gán vai trò là:
 
-**Gợi ý đáp án:** không nhất thiết có liên kết trực tiếp $L(A,C)$. Có $L^+(A,C)$ theo mô hình chuỗi, với giả thiết các bước chuyển tiếp cùng ngữ cảnh và được ghép hợp lệ.
+\[
+M_A=
+\begin{bmatrix}
+1&0&0\\
+1&1&0\\
+0&0&1
+\end{bmatrix}.
+\]
 
-### Bài 3: Quyền trực tiếp của vai trò
+Theo thứ tự quyền \((View,Edit,Manage)\), ma trận cấp quyền là:
 
-Vì sao công thức quyền hiệu lực dùng $H^*$ thay vì chỉ $H^+$?
+\[
+M_G=
+\begin{bmatrix}
+1&0&0\\
+1&1&0\\
+1&1&1
+\end{bmatrix}.
+\]
 
-**Gợi ý đáp án:** $H^*$ có cặp $(r,r)$, giúp tính cả quyền trực tiếp được gán cho chính vai trò $r$. $H^+$ không tự chứa cặp đó khi không có chu trình.
+Kết quả:
 
-### Bài 4: Quy tắc từ chối của ví dụ
+\[
+M_E=M_A\odot M_G=
+\begin{bmatrix}
+1&0&0\\
+1&1&0\\
+1&1&1
+\end{bmatrix},
+\]
 
-An có quyền edit $d_1$ qua vai trò, nhưng $Deny(An,edit,d_1)$ đúng. Theo công thức trong bài, An có được edit $d_1$ không?
+trong đó \(\odot\) là phép nhân Boolean. Mỗi hàng của \(M_E\) cho biết tập quyền hiệu lực của một người dùng.
 
-**Gợi ý đáp án:** không. $Authorized$ yêu cầu đồng thời có quyền hiệu lực và không có điều kiện từ chối tương ứng.
+## 7. Biểu diễn quyền bằng đồ thị hai phía và đồ thị nhiều tầng
 
-### Bài 5: Chu trình phụ thuộc ba tác vụ
+Quan hệ gán vai trò \(Assigned\subseteq U\times R\) có thể được vẽ thành đồ thị hai phía với nhóm đỉnh người dùng và nhóm đỉnh vai trò. Quan hệ \(Grants\subseteq R\times P\) là một đồ thị hai phía khác giữa vai trò và quyền.
 
-Quan hệ gồm $A\to B$, $B\to C$, $C\to A$ có cặp ngược trực tiếp không? Có thể lập lịch để mọi tiên quyết hoàn thành nghiêm ngặt trước tác vụ phụ thuộc không?
+Ghép hai lớp quan hệ thành đồ thị nhiều tầng:
 
-**Gợi ý đáp án:** không có cặp ngược trực tiếp, nhưng có chu trình ba bước. Không có thứ tự hoàn thành đáp ứng đồng thời các yêu cầu trước sau đó.
+~~~text
+Người dùng        Vai trò             Quyền
 
-### Bài 6: Ngữ cảnh bị mất
+An  --------->  Reader  ---------->  View
 
-Chỉ có $A\to B$ cho loại truyền $p_1$ và $B\to C$ cho loại truyền $p_2$. Có đủ để kết luận tồn tại đường A đến C giữ nguyên một loại truyền không?
+Binh -------->  Reader  ---------->  View
+  \---------->  Editor  ---------->  View
+                         \-------->  Edit
 
-**Gợi ý đáp án:** chưa. Hai cạnh thuộc hai loại khác nhau. Cần có cùng một giá trị ngữ cảnh hỗ trợ toàn bộ chuỗi, hoặc có quy tắc chuyển đổi loại truyền được mô hình hóa rõ.
+Chi --------->  Admin   ---------->  View
+                         \-------->  Edit
+                         \-------->  Manage
+~~~
 
-## 15. Quy trình xây dựng một mô hình quan hệ ứng dụng
+Một đường đi từ người dùng đến quyền qua một vai trò cho biết quyền đó có hiệu lực theo mô hình đã định nghĩa. Cách nhìn nhiều tầng làm rõ quyền được kế thừa thông qua vai trò nào và giúp truy vết lý do một quyền xuất hiện.
 
-Có thể thực hiện theo thứ tự:
+Nếu hệ thống có thêm quan hệ vai trò kế thừa, chẳng hạn Admin kế thừa quyền của Editor, ta có thể thêm một lớp quan hệ giữa các vai trò. Khi đó cần xác định rõ chiều kế thừa và quy tắc tính bao đóng trước khi tính quyền hiệu lực; không nên tự suy ra quyền kế thừa chỉ từ tên vai trò.
 
-1. Xác định các miền đối tượng và vai trò của từng vị trí.
-2. Ghi chính xác ý nghĩa một cặp hoặc một bộ thuộc quan hệ.
-3. Phân biệt liên hệ trực tiếp với liên hệ suy ra.
-4. Chọn đúng bao đóng và quy ước có tính đường đi 0 bước hay không.
-5. Nêu các ràng buộc về hướng, chu trình, tồn tại và duy nhất.
-6. Giữ những thuộc tính ngữ cảnh cần thiết cho việc ghép quan hệ.
-7. Viết các truy vấn bằng lượng từ hoặc phép nối có miền khớp nhau.
-8. Đối chiếu kết quả với các ví dụ biên và những trường hợp dễ đảo hướng.
+## 8. Truy vấn quan hệ trong cơ sở dữ liệu
 
-Quan hệ giúp thống nhất cách mô tả phụ thuộc, kết nối và quyền truy cập, nhưng ý nghĩa của từng liên hệ vẫn phải được xác định riêng. Khi giữ đúng miền, hướng và ngữ cảnh, các phép hợp thành và bao đóng trở thành công cụ chính xác để suy ra những thông tin mà dữ liệu trực tiếp chưa ghi rõ.
+Hai quan hệ gán vai trò và cấp quyền có thể được lưu bằng hai bảng liên kết:
+
+~~~sql
+CREATE TABLE user_role (
+    user_id BIGINT NOT NULL,
+    role_id BIGINT NOT NULL,
+    PRIMARY KEY (user_id, role_id)
+);
+
+CREATE TABLE role_permission (
+    role_id BIGINT NOT NULL,
+    permission_code VARCHAR(100) NOT NULL,
+    PRIMARY KEY (role_id, permission_code)
+);
+~~~
+
+Quyền hiệu lực của một người dùng có thể được truy vấn bằng phép nối:
+
+~~~sql
+SELECT DISTINCT rp.permission_code
+FROM user_role AS ur
+JOIN role_permission AS rp
+  ON rp.role_id = ur.role_id
+WHERE ur.user_id = :user_id;
+~~~
+
+Phép JOIN tìm vai trò chung giữa hai quan hệ; DISTINCT loại các quyền trùng khi nhiều vai trò cấp cùng một quyền. Truy vấn này là cách triển khai quan hệ hợp thành trong mô hình quan hệ của cơ sở dữ liệu.
+
+Ví dụ trên chỉ mô tả quyền được cấp. Một hệ thống thực tế có thể có quy tắc từ chối rõ ràng, thời hạn quyền, phạm vi tài nguyên hoặc điều kiện theo ngữ cảnh. Khi thêm các quy tắc đó, phải mở rộng mô hình và xác định ưu tiên giữa cấp quyền và từ chối; không thể giả định rằng phép hợp thành đơn giản đã bao phủ mọi chính sách.
+
+## 9. Kết hợp ba mô hình trong một hệ thống
+
+Một nền tảng phần mềm có thể đồng thời chứa cả ba loại quan hệ:
+
+| Nhu cầu | Đối tượng | Quan hệ phù hợp | Câu hỏi có thể trả lời |
+|---|---|---|---|
+| Phụ thuộc | Mô-đun hoặc công việc | Đồ thị có hướng | Thành phần nào phải hoàn thành trước? Có chu trình không? |
+| Kết nối | Máy chủ, nút mạng hoặc địa điểm | Đồ thị vô hướng hoặc có hướng | Hai nút có đường đi không? Mạng có thành phần rời không? |
+| Quyền truy cập | Người dùng, vai trò, quyền | Quan hệ hai phía và hợp thành | Người dùng nào có quyền nào? Quyền đến từ vai trò nào? |
+
+Các mô hình có thể cùng tồn tại nhưng không nên gộp thành một quan hệ duy nhất nếu ý nghĩa của các cặp khác nhau. Ví dụ, cạnh “API phụ thuộc Database” không cùng ngữ nghĩa với cạnh “An được gán Reader”. Tách tập đỉnh và quan hệ theo ý nghĩa giúp tránh suy luận sai giữa các miền.
+
+## 10. Quy trình xây dựng và phân tích mô hình
+
+Khi chuyển một tình huống thực tế thành mô hình quan hệ, có thể áp dụng các bước:
+
+1. Xác định các loại đối tượng và tạo tập cho từng loại.
+2. Viết định nghĩa rõ ràng cho một cặp thuộc quan hệ.
+3. Chọn chiều của cặp hoặc quy ước cạnh; ghi rõ ý nghĩa của mũi tên.
+4. Liệt kê các cặp trực tiếp, sau đó chọn biểu diễn bằng danh sách kề, ma trận hoặc bảng.
+5. Xác định câu hỏi cần trả lời: thứ tự, đường đi, thành phần liên thông hay quyền hiệu lực.
+6. Dùng thuật toán phù hợp: sắp xếp topo cho DAG, BFS/DFS cho khả năng đạt tới, hoặc hợp thành quan hệ để kết hợp các lớp quyền.
+7. Kiểm tra trường hợp biên: nút cô lập, tập rỗng, chu trình, người dùng chưa có vai trò hoặc vai trò chưa cấp quyền.
+8. Đối chiếu kết quả với định nghĩa ban đầu để bảo đảm chiều và ngữ nghĩa không bị đảo.
+
+## 11. Những nhầm lẫn thường gặp
+
+- **Đảo chiều phụ thuộc:** nếu cung được quy ước từ điều kiện tiên quyết đến công việc cần thực hiện, \(u\to v\) nghĩa là làm \(u\) trước \(v\). Đảo chiều sẽ làm thứ tự topo sai ý nghĩa.
+- **Nhầm phụ thuộc trực tiếp với gián tiếp:** có đường đi không có nghĩa là có cung trực tiếp.
+- **Coi mọi đồ thị có hướng là DAG:** chỉ đồ thị không có chu trình có hướng mới có thứ tự topo.
+- **Nhầm liên thông yếu với liên thông mạnh:** bỏ hướng cung có thể tạo một đồ thị liên thông, nhưng không bảo đảm có đường đi có hướng theo cả hai chiều.
+- **Coi liên kết là hai chiều:** trong mạng theo dõi hoặc luồng dữ liệu, \(u\to v\) không tự động suy ra \(v\to u\).
+- **Cộng quyền sai cách:** quyền hiệu lực trong mô hình nhiều vai trò cần xét sự tồn tại của vai trò trung gian. Nếu cùng một quyền được cấp qua nhiều vai trò, tập quyền kết quả chỉ chứa quyền đó một lần.
+- **Không xác định chính sách từ chối:** mô hình hợp thành cấp quyền chưa tự mô tả cách xử lý các quy tắc từ chối hoặc điều kiện ngữ cảnh.
+
+## 12. Bài tập tự kiểm tra
+
+**Bài 1.** Một dự án có các công việc \(A,B,C,D\), với các phụ thuộc \(A\to B\), \(A\to C\), \(B\to D\), \(C\to D\). Hãy nêu một thứ tự topo hợp lệ.
+
+**Bài 2.** Thêm cung \(D\to A\) vào đồ thị ở Bài 1. Đồ thị còn thứ tự topo không? Giải thích.
+
+**Bài 3.** Một mạng vô hướng có các cạnh \(\{1,2\}\), \(\{2,3\}\), \(\{4,5\}\). Hãy xác định các thành phần liên thông.
+
+**Bài 4.** Một đồ thị có hướng có các cung \(A\to B\) và \(B\to C\). Đồ thị có liên thông yếu không? Có liên thông mạnh không?
+
+**Bài 5.** Có hai người dùng \(An,Binh\), hai vai trò \(Reader,Editor\), và hai quyền \(View,Edit\). An được gán Reader; Bình được gán cả Reader và Editor. Reader cấp View, Editor cấp View và Edit. Hãy xác định quyền hiệu lực của mỗi người dùng.
+
+### Đáp án gợi ý
+
+1. \(A,B,C,D\) là một thứ tự topo hợp lệ. \(A,C,B,D\) cũng hợp lệ vì \(B\) và \(C\) đều chỉ yêu cầu \(A\) hoàn thành trước.
+2. Không. Các cung tạo chu trình \(A\to B\to D\to A\), đồng thời có chu trình \(A\to C\to D\to A\). Không thể có thứ tự tuyến tính thỏa mọi cung.
+3. Có hai thành phần liên thông: \(\{1,2,3\}\) và \(\{4,5\}\).
+4. Đồ thị liên thông yếu vì bỏ hướng ta có đường nối cả ba đỉnh. Nó không liên thông mạnh vì không có đường có hướng từ \(C\) về \(A\).
+5. An có quyền View. Bình có quyền View và Edit; View chỉ xuất hiện một lần trong tập quyền hiệu lực dù được cấp bởi hai vai trò.
+
+## Kết luận
+
+Quan hệ cung cấp một mô hình thống nhất để mô tả sự phụ thuộc, kết nối và quyền truy cập. Đồ thị có hướng giúp biểu diễn chiều phụ thuộc và phát hiện chu trình; đồ thị vô hướng và các thuật toán duyệt giúp phân tích thành phần liên thông; quan hệ giữa người dùng, vai trò và quyền có thể kết hợp bằng phép hợp thành để tính quyền hiệu lực. Khi xác định rõ tập đối tượng, ý nghĩa cặp và chiều liên kết, ta có thể chuyển tình huống thực tế thành cấu trúc toán học có thể kiểm tra và xử lý bằng thuật toán.

@@ -588,7 +588,7 @@ WHERE p.id = :id
   AND p.stock >= :amount
 ~~~
 
-Điều kiện **p.stock >= :amount** giúp tránh giảm số lượng xuống dưới 0 trong câu lệnh cập nhật này. Tuy nhiên, nếu nhiều transaction đồng thời thao tác trên cùng bản ghi, cần đánh giá transaction isolation, khóa và chính sách retry phù hợp.
+Điều kiện `p.stock >= :amount` giúp tránh giảm số lượng xuống dưới 0 trong câu lệnh cập nhật này. Tuy nhiên, nếu nhiều transaction đồng thời thao tác trên cùng bản ghi, cần đánh giá transaction isolation, khóa và chính sách retry phù hợp.
 
 Không đưa chuỗi JPQL được ghép từ input người dùng vào **@Query**. Hãy dùng named parameter để bind giá trị. Tên entity, property và cấu trúc câu lệnh nên được cố định trong mã nguồn.
 
@@ -829,5 +829,5 @@ JPQL bulk UPDATE, DELETE và **@Modifying** là công cụ hiệu quả cho thao
 
 - [Spring Data JPA — JPA Query Methods: Modifying Queries and Derived Deletes](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html)
 - [Spring Data JPA — Transactionality and Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html)
-- [Spring Data JPA — @Modifying API](https://docs.spring.io/spring-data/jpa/reference/4.0/api/java/org/springframework/data/jpa/repository/Modifying.html)
-- [Jakarta Persistence 3.2 — Section 4.11: Bulk Update and Delete Operations](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html)
+- [Spring Data JPA 3.5 — Modifying Queries](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html#jpa.modifying-queries)
+- [Jakarta Persistence 3.1 Specification — Bulk Update and Delete Operations](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1.html)

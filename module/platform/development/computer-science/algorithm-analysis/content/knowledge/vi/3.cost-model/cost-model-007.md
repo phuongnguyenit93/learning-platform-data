@@ -1,269 +1,247 @@
 # Đọc đầu vào, ghi đầu ra và chi phí không thể bỏ qua
 
-Một thuật toán có thể thực hiện rất ít phép tính nhưng chương trình vẫn chạy chậm vì phải đọc một tệp lớn, phân tích cú pháp nhiều bản ghi hoặc ghi ra lượng kết quả khổng lồ. Ngược lại, một thuật toán dùng nhiều phép tính có thể chạy nhanh nếu dữ liệu nằm sẵn trong bộ nhớ và các thao tác được tổ chức tốt. Vì vậy, khi xây dựng mô hình tính chi phí, cần xác định rõ cả công việc xử lý dữ liệu lẫn chi phí đưa dữ liệu vào và đưa kết quả ra khỏi chương trình.
+Khi phân tích một thuật toán, ta thường tập trung vào số phép so sánh, phép cộng hoặc số lần lặp. Nhưng một chương trình thực tế còn phải nhận dữ liệu, chuyển dữ liệu thành dạng mà thuật toán hiểu được, tạo kết quả và gửi kết quả đến nơi cần dùng. Với tệp lớn, cơ sở dữ liệu hoặc dịch vụ mạng, thời gian đọc và ghi có thể chiếm phần lớn thời gian chạy.
 
-Trong module **COMPUTER_SCIENCE_ALGORITHM_ANALYSIS**, ta đánh giá tính đúng đắn, thời gian và bộ nhớ của thuật toán theo quy mô đầu vào. Các mô hình trừu tượng giúp so sánh mức tăng trưởng, còn chi phí vào/ra (I/O) và phép đo thực nghiệm giúp giải thích hành vi của chương trình trên hệ thống thật. Bài này tập trung vào việc đọc đầu vào, chuyển đổi dữ liệu, ghi đầu ra và những cận chi phí phát sinh từ các thao tác đó.
+Vì vậy, mô hình chi phí cần chỉ rõ dữ liệu đầu vào và đầu ra được tính như thế nào. Có những bài toán buộc thuật toán phải đọc một lượng dữ liệu nhất định để phân biệt các trường hợp đầu vào; cũng có những bài toán buộc phải ghi ra một lượng kết quả nhất định. Đây là các cận dưới phát sinh từ yêu cầu của bài toán, không thể loại bỏ chỉ bằng cách tối ưu vòng lặp tính toán.
 
-## 1. Ranh giới của phép phân tích chi phí
+Bài học thuộc chương **Mô hình tính chi phí** của học phần phân tích tính đúng đắn, thời gian và bộ nhớ của thuật toán. Sau bài học, người học có thể:
 
-Trước khi đếm thao tác, hãy xác định chương trình bắt đầu và kết thúc ở đâu trong phép đo. Với một chương trình xử lý tệp, toàn bộ luồng công việc có thể gồm:
+- Phân biệt chi phí tính toán với chi phí đọc, phân tích cú pháp, ghi và truyền dữ liệu.
+- Xác định kích thước đầu vào và đầu ra theo số phần tử, số từ, số byte hoặc số khối.
+- Giải thích khi nào việc đọc toàn bộ đầu vào hoặc ghi toàn bộ đầu ra tạo ra cận dưới.
+- Dùng mô hình I/O để ước lượng số lần truyền khối giữa bộ nhớ trong và thiết bị lưu trữ.
+- Phân tích thuật toán theo kích thước đầu vào và kích thước kết quả, nhất là với thuật toán xuất dữ liệu.
+- Chọn cách đo phù hợp khi triển khai theo luồng, có bộ đệm hoặc có nhiều giai đoạn xử lý.
 
-```mermaid
-flowchart TD
-    A[Nhận dữ liệu từ tệp, bàn phím hoặc mạng] --> B[Đọc byte vào bộ đệm]
-    B --> C[Giải mã và phân tích cú pháp]
-    C --> D[Chuyển đổi thành cấu trúc dữ liệu]
-    D --> E[Thực hiện thuật toán]
-    E --> F[Tạo và định dạng kết quả]
-    F --> G[Ghi kết quả qua bộ đệm]
-    G --> H[Đẩy dữ liệu đến tệp, thiết bị hoặc mạng]
-```
+## 1. Một chương trình làm nhiều việc hơn phép tính chính
 
-Ta có thể biểu diễn gần đúng thời gian đầu cuối như sau:
+Một chương trình xử lý tệp văn bản thường thực hiện các công việc sau:
+
+1. Đọc byte từ tệp hoặc thiết bị.
+2. Giải mã byte thành ký tự theo bảng mã.
+3. Tách ký tự thành dòng, trường hoặc bản ghi.
+4. Chuyển dữ liệu văn bản thành giá trị có kiểu, kiểm tra tính hợp lệ.
+5. Thực hiện thuật toán trên dữ liệu đã đọc.
+6. Chuyển kết quả thành dạng có thể lưu hoặc truyền.
+7. Ghi dữ liệu ra tệp, thiết bị hoặc kết nối mạng.
+
+Nếu chỉ đếm phép toán ở bước 5, ta đang phân tích một phần của chương trình. Cách phân tích đó vẫn hữu ích khi mục tiêu là so sánh lõi thuật toán và đầu vào đã được giả định nằm sẵn trong bộ nhớ. Tuy nhiên, nó không nhất thiết dự đoán đúng thời gian của toàn bộ ứng dụng.
+
+Hãy xét một chương trình đọc một triệu số từ tệp, tính tổng rồi in một số duy nhất. Phần cộng có đúng một phép cộng cho mỗi số sau số đầu tiên. Nhưng trước khi cộng, chương trình phải lấy dữ liệu từ tệp và chuyển các ký tự thành số; sau đó phải ghi kết quả. Nếu tệp nằm trên thiết bị lưu trữ chậm hoặc định dạng đầu vào phức tạp, những công việc này có thể chi phối thời gian.
+
+Một mô hình tổng quát có thể tách chi phí thành:
 
 \[
-T_{\text{total}} \approx
-T_{\text{read}} + T_{\text{parse}} + T_{\text{compute}} +
-T_{\text{format}} + T_{\text{write}}.
+T_{\text{tổng}} =
+T_{\text{đọc}}+
+T_{\text{phân tích}}+
+T_{\text{tính}}+
+T_{\text{mã hóa}}+
+T_{\text{ghi}}
 \]
 
-Đây là cách phân rã để suy nghĩ và đo lường. Trong hệ thống có I/O bất đồng bộ, bộ đệm hoặc xử lý song song, một số công việc có thể chồng lấp nên thời gian thực tế không nhất thiết bằng tổng số học của từng thành phần. Tuy nhiên, mô hình này nhắc ta không bỏ quên các giai đoạn ngoài phần tính toán chính.
+Biểu thức này mô tả trường hợp các giai đoạn được thực hiện tuần tự. Nếu đọc, tính và ghi được chồng lấp bằng pipeline hoặc chạy song song, thời gian tường có thể gần với thời gian của giai đoạn chậm nhất cộng chi phí khởi động và kết thúc, thay vì tổng đơn giản của mọi thời lượng. Vì thế, khi dùng công thức cần nói rõ cách thực thi.
 
-Nếu chỉ đo một hàm xử lý trên mảng đã nằm trong RAM, phép đo không bao gồm thời gian đọc tệp hay phân tích cú pháp. Đó có thể là phép đo phù hợp khi nghiên cứu riêng thuật toán, nhưng không đại diện cho thời gian người dùng chờ khi chạy toàn bộ chương trình. Mỗi kết quả đo cần nêu rõ ranh giới này.
+## 2. Đo kích thước đầu vào và đầu ra
 
-## 2. Kích thước đầu vào cần đo bằng gì?
+Ký hiệu \(n\) thường biểu thị số phần tử đầu vào, nhưng số phần tử không luôn phản ánh lượng dữ liệu cần truyền. Một bản ghi có thể chỉ gồm một số nguyên nhỏ, hoặc có thể chứa một đoạn văn bản dài hàng nghìn ký tự. Vì vậy, cần chọn tham số phù hợp với biểu diễn dữ liệu.
 
-Ký hiệu `n` thường được dùng cho số phần tử đầu vào, nhưng số phần tử không phải lúc nào cũng phản ánh đầy đủ chi phí đọc và phân tích dữ liệu. Cần chọn đơn vị phù hợp với dạng dữ liệu:
-
-| Đại lượng | Ý nghĩa | Khi nào hữu ích |
+| Tham số | Đơn vị | Dùng khi |
 |---|---|---|
-| `n` bản ghi hoặc phần tử | Số đơn vị logic mà thuật toán xử lý | Mảng số, danh sách giao dịch, đỉnh hoặc cạnh đồ thị |
-| `S` byte | Kích thước dữ liệu được mã hóa | Tệp văn bản, JSON, dữ liệu mạng, bản ghi có độ dài khác nhau |
-| `L` ký tự hoặc token | Số ký tự hay token cần phân tích | Bộ phân tích cú pháp, văn bản, mã nguồn |
-| `m` đơn vị đầu ra | Số kết quả cần tạo | Danh sách kết quả, bản ghi được lọc, đường đi |
-| `B` phần tử hoặc byte mỗi khối | Kích thước một lần truyền dữ liệu theo mô hình I/O | Tệp lớn, cơ sở dữ liệu, bộ nhớ ngoài |
+| \(n\) | Phần tử hoặc bản ghi | Mỗi phần tử có kích thước tương đối cố định |
+| \(N\) | Byte | Dữ liệu có độ dài biến đổi hoặc cần đo lượng truyền |
+| \(w\) | Từ máy | Mô hình RAM hoặc I/O tính theo từ |
+| \(B\) | Phần tử hoặc byte trong một khối | Phân tích truyền dữ liệu theo khối |
+| \(m\) | Phần tử đầu ra | Kết quả gồm một tập phần tử cần xuất |
+| \(M_{\text{out}}\) | Byte đầu ra | Kết quả có kích thước mã hóa biến đổi |
 
-Ví dụ, hai tệp có cùng một triệu bản ghi nhưng một tệp chứa số nguyên ngắn, tệp kia chứa chuỗi JSON dài có thể có số byte và chi phí phân tích rất khác nhau. Khi dữ liệu có độ dài biến thiên, nên báo cáo cả số bản ghi và kích thước byte.
+Nên phân biệt kích thước logic và kích thước vật lý. Ví dụ, một tệp có \(n\) bản ghi có thể chiếm \(N\) byte; sau khi nén, nó chỉ còn \(N_c\) byte. Thuật toán có thể phải đọc \(N_c\) byte từ thiết bị, giải nén thành dữ liệu logic tương ứng với \(N\) byte, rồi xử lý \(n\) bản ghi. Chi phí truyền, giải nén và xử lý có các tham số khác nhau.
 
-## 3. Chi phí đọc đầu vào
+Kích thước đầu ra cũng cần được mô tả riêng. Một thuật toán có thể nhận \(n\) phần tử nhưng chỉ trả một giá trị, hoặc trả về toàn bộ \(n\) phần tử, hoặc trả về \(m\) kết quả phù hợp với điều kiện lọc. Ký hiệu \(T(n)\) đôi khi che khuất sự khác biệt này; trong bài toán phụ thuộc đầu ra, dùng \(T(n,m)\) hoặc \(T(n,M_{\text{out}})\) sẽ rõ hơn.
 
-Đọc đầu vào không chỉ là lấy dữ liệu từ thiết bị lưu trữ. Một chương trình thường phải đưa byte vào bộ đệm, tách trường, giải mã ký tự, kiểm tra định dạng và chuyển văn bản thành kiểu dữ liệu mà thuật toán sử dụng.
+## 3. Khi nào phải đọc đầu vào?
 
-### 3.1. Đọc byte và chi phí truyền dữ liệu
+Một thuật toán không phải lúc nào cũng cần đọc mọi phần tử. Nếu yêu cầu chỉ hỏi phần tử đầu tiên, nó có thể dừng sau một lần truy cập. Nếu dữ liệu đã có chỉ mục hoặc tóm tắt được xây dựng trước, một truy vấn có thể chỉ đọc một phần nhỏ dữ liệu. Nhưng khi câu trả lời có thể thay đổi theo bất kỳ phần tử nào chưa được kiểm tra, thuật toán phải thu thập đủ thông tin để loại trừ khả năng đó.
 
-Nếu cần đọc toàn bộ một đầu vào có kích thước `S` byte, lượng dữ liệu phải được chuyển vào chương trình là `S` byte. Trong trường hợp không có bản sao hay chỉ mục giúp bỏ qua dữ liệu, thời gian đọc tăng theo lượng byte cần truyền và đặc tính của thiết bị hoặc kết nối.
+### 3.1. Cận dưới do phải quan sát dữ liệu
 
-Đọc tuần tự thường tận dụng được bộ đệm và khả năng truyền theo khối. Đọc ngẫu nhiên ở nhiều vị trí có thể phát sinh nhiều lần định vị hoặc yêu cầu I/O riêng, đặc biệt khi dữ liệu nằm trên thiết bị có độ trễ truy cập lớn. Vì vậy, cùng một lượng byte nhưng thứ tự truy cập khác nhau có thể tạo ra thời gian rất khác nhau.
+Xét bài toán tìm giá trị lớn nhất trong một mảng gồm \(n\) số không có thứ tự. Nếu thuật toán chưa đọc một phần tử nào đó, ta có thể tạo hai đầu vào giống hệt nhau ở mọi vị trí đã đọc nhưng khác nhau tại vị trí chưa đọc: một đầu vào đặt giá trị nhỏ ở đó, đầu vào còn lại đặt giá trị lớn hơn mọi giá trị đã thấy. Hai đầu vào cho kết quả cực đại khác nhau, trong khi thuật toán chưa có thông tin để phân biệt chúng.
 
-### 3.2. Phân tích cú pháp và chuyển đổi kiểu
+Do đó, trong mô hình truy cập đầu vào theo từng phần tử và không có thông tin phụ trợ, thuật toán tìm cực đại chính xác phải kiểm tra mọi phần tử trong trường hợp xấu nhất. Nó cần ít nhất \(\Omega(n)\) lần đọc hoặc quan sát phần tử. Với phép so sánh, cũng cần ít nhất \(n-1\) phép so sánh để xác định phần tử lớn nhất trong mô hình so sánh.
 
-Giả sử đầu vào là các số nguyên được viết dưới dạng văn bản. Chương trình cần xác định ranh giới token, kiểm tra token hợp lệ và chuyển từng chuỗi byte thành số nguyên. Những bước này tiêu tốn CPU và có thể cần bộ nhớ tạm.
+Lập luận này thường được gọi là lập luận đối kháng: nếu thuật toán bỏ qua một vị trí, ta chọn giá trị ở vị trí đó sao cho câu trả lời bị thay đổi mà thuật toán không phát hiện. Cận dưới xuất phát từ thông tin mà bài toán yêu cầu, không phụ thuộc cách viết vòng lặp.
 
-Một cách đọc nhanh trong Python là:
+Không được áp dụng cận \(\Omega(n)\) cho mọi truy vấn một cách máy móc. Với tìm kiếm một giá trị trong mảng không có thứ tự, trường hợp tốt nhất có thể dừng ngay ở phần tử đầu tiên; nhưng trường hợp xấu nhất vẫn phải xem xét đến \(n\) phần tử. Nếu có bảng băm hoặc chỉ mục được xây dựng từ trước, truy vấn có thể không cần quét toàn bộ mảng. Khi đó phải tính cả chi phí xây dựng và lưu trữ chỉ mục nếu chúng thuộc phạm vi đánh giá.
 
-```python
-import sys
+### 3.2. Đọc toàn bộ dữ liệu và xử lý theo luồng
 
-data = sys.stdin.buffer.read().split()
-values = [int(token) for token in data]
-```
+Với bài toán cần tổng, trung bình, cực đại hoặc đếm số bản ghi thỏa điều kiện, nếu mỗi bản ghi có thể ảnh hưởng đến kết quả thì thường phải đọc toàn bộ dữ liệu. Có thể xử lý tuần tự và chỉ giữ một số biến tích lũy, thay vì nạp toàn bộ tệp vào RAM.
 
-Cách này đơn giản và có thể hiệu quả với đầu vào vừa phải. Tuy nhiên, `read()` giữ toàn bộ byte đầu vào trong bộ nhớ; `split()` tạo các token; danh sách `values` lại giữ các số đã chuyển đổi. Đỉnh bộ nhớ có thể lớn hơn nhiều lần kích thước tệp. Phân tích thời gian chỉ đếm số phép tính của thuật toán sau bước này sẽ bỏ sót một phần đáng kể công việc và bộ nhớ.
+Ví dụ, để tính tổng \(n\) số, thuật toán có thể giữ biến tổng hiện tại và đọc từng số một. Bộ nhớ phụ chỉ cần \(O(1)\) từ máy (bỏ qua bộ đệm I/O cố định), nhưng lượng dữ liệu phải đọc vẫn là \(\Theta(n)\) phần tử. Tiết kiệm bộ nhớ không làm biến mất chi phí đọc đầu vào.
 
-Nếu đầu vào lớn, có thể đọc và xử lý từng dòng để giới hạn dữ liệu tạm:
+Luồng dữ liệu cũng có thể vô hạn. Trong trường hợp đó, chương trình có thể tiếp tục xử lý từng phần tử và cập nhật kết quả tạm thời, nhưng không thể tuyên bố đã tính tổng của toàn bộ luồng nếu luồng không có tín hiệu kết thúc hoặc một điều kiện dừng hữu hạn.
 
-```python
-import sys
+## 4. Chi phí ghi đầu ra và cận dưới theo kích thước kết quả
 
-def main():
-    first_line = sys.stdin.buffer.readline()
-    if not first_line:
-        return
+Nếu yêu cầu bài toán là xuất rõ ràng \(m\) phần tử, chương trình phải tạo và ghi ít nhất lượng thông tin tương ứng với \(m\) phần tử. Trong mô hình mỗi phần tử đầu ra chiếm một số từ cố định, chi phí xuất kết quả có cận dưới \(\Omega(m)\) từ. Nếu đầu ra được mã hóa thành \(M_{\text{out}}\) byte, ít nhất phải phát ra \(M_{\text{out}}\) byte theo giao diện đầu ra đã chọn.
 
-    n = int(first_line)
-    total = 0
-    for _ in range(n):
-        line = sys.stdin.buffer.readline()
-        total += int(line)
+Ví dụ, một thuật toán nhận danh sách gồm \(n\) số và phải in tất cả số theo thứ tự tăng dần. Ngay cả khi phần tính toán có thể tạo ra thứ tự trong ít thao tác hơn, nó vẫn phải xuất \(n\) số. Vì vậy, thời gian toàn bộ có cận dưới tuyến tính theo kích thước đầu ra.
 
-    sys.stdout.write(f"{total}\n")
+Đây là lý do nhiều thuật toán được mô tả theo **độ phức tạp phụ thuộc đầu ra**. Nếu cần tìm tất cả \(m\) lần xuất hiện của một mẫu trong văn bản dài \(n\), một thuật toán phải mất ít nhất \(\Omega(m)\) thời gian chỉ để báo cáo \(m\) vị trí, ngay cả khi việc tìm các vị trí đó rất hiệu quả. Thường ta biểu diễn chi phí dạng \(O(f(n)+m)\), trong đó \(f(n)\) là công việc tìm kiếm và \(m\) là số kết quả cần xuất.
 
-if __name__ == "__main__":
-    main()
-```
-
-Ví dụ này giả định số lượng phần tử nằm trên dòng đầu và mỗi số nằm trên một dòng riêng. Nó chỉ giữ một dòng và biến tích lũy ngoài bộ đệm I/O, nên bộ nhớ phụ trợ của logic xử lý là `O(1)` nếu độ dài mỗi dòng bị chặn. Nếu dữ liệu có nhiều token trên một dòng hoặc bản ghi rất dài, cần chọn chiến lược đọc phù hợp với định dạng thực tế.
-
-### 3.3. Đọc tất cả hay xử lý theo luồng?
-
-| Cách đọc | Ưu điểm | Chi phí cần lưu ý |
-|---|---|---|
-| Đọc toàn bộ rồi phân tích | Mã ngắn, truy cập dữ liệu dễ dàng, có thể giảm số lần gọi đọc | Bộ nhớ thường tỷ lệ với toàn bộ đầu vào và các bản sao trung gian |
-| Đọc từng dòng hoặc từng khối | Giới hạn bộ nhớ, có thể bắt đầu xử lý sớm | Cần xử lý trạng thái giữa các khối và tuân thủ định dạng dữ liệu |
-| Đọc ngẫu nhiên theo vị trí | Hữu ích khi chỉ cần một phần dữ liệu và có chỉ mục | Có thể phát sinh nhiều lần I/O nhỏ, chi phí định vị và cache miss |
-
-Xử lý theo luồng phù hợp khi có thể tính kết quả từ trạng thái tóm tắt. Ví dụ, tính tổng, đếm số bản ghi hoặc tìm giá trị lớn nhất có thể cập nhật một biến sau mỗi phần tử. Một số bài toán cần truy cập lại dữ liệu hoặc sắp xếp toàn bộ bản ghi có thể cần bộ nhớ ngoài, tệp tạm hoặc cấu trúc dữ liệu hỗ trợ truy cập nhiều lượt.
-
-## 4. Chi phí ghi đầu ra
-
-Sau khi tính xong, chương trình còn phải chuyển kết quả thành dạng có thể lưu trữ hoặc truyền đi. Nếu kết quả là số nguyên, việc định dạng thành chuỗi cũng có chi phí. Nếu kết quả là danh sách lớn, lượng byte cần ghi có thể trở thành phần tốn thời gian nhất.
-
-Giả sử đầu ra có `L` byte. Dù thuật toán tính ra kết quả rất nhanh, chương trình vẫn phải tạo và chuyển `L` byte đến đích nếu hợp đồng đầu ra yêu cầu đầy đủ nội dung đó. Vì vậy, chi phí ghi có cận dưới tỷ lệ với kích thước đầu ra. Trong mô hình xử lý theo khối, cần ít nhất `⌈L/B⌉` lần truyền khối nếu `L > 0`.
-
-Ví dụ, nếu thuật toán lọc một triệu bản ghi và phải in tất cả bản ghi được giữ lại, thời gian tạo kết quả và ghi dữ liệu có thể lớn hơn thời gian kiểm tra điều kiện lọc. Nếu chỉ cần trả về số lượng bản ghi thỏa mãn, đầu ra có thể chỉ là một số nguyên ngắn; cận dưới ghi đầu ra lúc đó nhỏ hơn nhiều.
-
-### 4.1. Bộ đệm đầu ra
-
-Ghi từng ký tự hoặc gọi thao tác ghi nhỏ liên tục có thể tạo nhiều chi phí gọi hàm hoặc hệ thống. Bộ đệm gom các phần nhỏ thành khối lớn hơn, giảm số lần chuyển dữ liệu. Nhiều thư viện chuẩn đã tự động đệm đầu ra, nhưng gọi `flush` sau mỗi dòng có thể làm mất lợi ích đó.
-
-Trong Python, có thể ghi tuần tự:
-
-```python
-import sys
-
-for result in results:
-    sys.stdout.write(f"{result}\n")
-```
-
-Hoặc gom kết quả rồi ghi một lần:
-
-```python
-output = "\n".join(map(str, results))
-sys.stdout.write(output + "\n")
-```
-
-Cách thứ hai có thể giảm chi phí gọi ghi, nhưng chuỗi đầu ra hoàn chỉnh cần thêm bộ nhớ tỷ lệ với kích thước kết quả. Với lượng dữ liệu lớn, có thể ghi theo từng nhóm có kích thước giới hạn để cân bằng số lần ghi và bộ nhớ tạm.
-
-### 4.2. Kích thước đầu ra là một phần của bài toán
-
-Khi mô tả độ phức tạp, cần phân biệt số kết quả logic và số byte sau khi định dạng. Một số nguyên nhỏ chỉ cần ít byte, trong khi một số nguyên lớn có thể cần nhiều chữ số; chuỗi Unicode có thể chiếm số byte khác số ký tự; định dạng JSON còn thêm dấu ngoặc, dấu phẩy và tên trường.
-
-Nếu bài toán yêu cầu xuất `m` bản ghi, thời gian tạo và ghi đầu ra ít nhất phải tỷ lệ với tổng độ dài biểu diễn của các bản ghi đó. Nếu chỉ yêu cầu một giá trị tổng hợp, không nên tự tạo toàn bộ danh sách trung gian khi không cần thiết.
+Không phải mọi đầu ra có \(m\) mục đều cần \(m\) đơn vị dữ liệu vật lý. Nếu giao diện cho phép biểu diễn nén, một dãy lặp lại có thể được mô tả bằng một giá trị và số lần lặp. Khi ấy, cận dưới phải dựa trên kích thước của biểu diễn đầu ra bắt buộc, không dựa đơn thuần vào số mục logic. Hãy nêu rõ định dạng kết quả mà bài toán yêu cầu.
 
 ## 5. Mô hình I/O theo khối
 
-Mô hình RAM thường giả định dữ liệu đã nằm trong bộ nhớ chính và một lần truy cập ô nhớ có chi phí hằng số. Giả định này hữu ích để phân tích thuật toán, nhưng không mô tả đầy đủ tình huống dữ liệu lớn hơn RAM. Với tệp lớn hoặc cơ sở dữ liệu, ta có thể dùng **mô hình I/O** (còn gọi là mô hình bộ nhớ ngoài).
+Khi dữ liệu lớn hơn bộ nhớ chính, chi phí truyền dữ liệu giữa bộ nhớ trong và thiết bị lưu trữ thường quan trọng hơn số phép toán CPU. Mô hình I/O theo khối (còn gọi là mô hình bộ nhớ ngoài) mô tả việc truyền dữ liệu giữa hai mức lưu trữ:
 
-Mô hình này dùng hai tham số:
+- Bộ nhớ trong có dung lượng giới hạn \(M\) phần tử hoặc từ.
+- Mỗi lần truyền giữa bộ nhớ trong và bộ nhớ ngoài chuyển một khối gồm tối đa \(B\) phần tử.
+- Một lần đọc hoặc ghi một khối được tính là một phép I/O.
 
-- `M`: dung lượng bộ nhớ chính có thể dùng, đo bằng số phần tử hoặc số từ dữ liệu.
-- `B`: số phần tử được chuyển trong một khối giữa bộ nhớ chính và bộ nhớ ngoài.
-
-Một lần đọc hoặc ghi một khối được tính là một phép truyền I/O. Phân tích tập trung vào số lần truyền khối, bởi một lần truy cập thiết bị thường có chi phí đáng kể và hệ thống thường chuyển dữ liệu theo khối.
-
-### 5.1. Quét tuần tự
-
-Với `n` phần tử được lưu liên tiếp, quét tuần tự cần đọc xấp xỉ `n/B` khối. Bỏ qua hằng số làm tròn ở đầu và cuối, số phép truyền I/O là:
+Nếu có \(N\) phần tử được lưu liên tục, việc đọc tuần tự toàn bộ dữ liệu cần:
 
 \[
-\operatorname{Scan}(n) = \Theta\left(1 + \frac{n}{B}\right).
+\left\lceil\frac{N}{B}\right\rceil
 \]
 
-Nếu thuật toán đọc toàn bộ `n` phần tử rồi ghi toàn bộ `n` phần tử, số phép truyền khối có bậc `\Theta(n/B)` cho lượt đọc và lượt ghi. Khi `B` lớn, một lần truyền khối đưa nhiều phần tử vào bộ nhớ, nên số phép I/O nhỏ hơn số phần tử.
+lần đọc khối khi \(N>0\); nếu \(N=0\), không cần lần đọc nào. Vì vậy, với \(N>0\), số phép I/O là \(\Theta(1+N/B)\). Nếu cả đọc và ghi một lượng dữ liệu cùng cỡ \(N\), số phép I/O tuần tự vẫn có bậc \(\Theta(1+N/B)\), với hằng số phản ánh hai lượt truyền.
 
-### 5.2. Truy cập ngẫu nhiên
-
-Nếu mỗi lần cần một phần tử ở một khối khác nhau, thuật toán có thể cần gần một phép I/O cho mỗi lần truy cập trong trường hợp xấu. Bộ nhớ đệm có thể giữ lại những khối đã đọc và giảm số lần truyền thực tế nếu truy cập lặp lại có tính cục bộ. Vì vậy, số lần truy cập logic và số lần truyền khối không nhất thiết bằng nhau.
-
-### 5.3. Sắp xếp dữ liệu lớn hơn bộ nhớ chính
-
-Khi toàn bộ dữ liệu không vừa RAM, thuật toán sắp xếp ngoài thường đọc từng đoạn vừa bộ nhớ, sắp xếp đoạn đó, ghi thành các dãy đã sắp xếp rồi trộn nhiều dãy theo từng lượt. Trong mô hình I/O chuẩn, với giả định bộ nhớ đủ chứa ít nhất một số khối và thao tác trộn được tổ chức phù hợp, số phép truyền khối có bậc:
+Ví dụ, nếu mỗi khối chứa 4.096 bản ghi và tệp có 1.000.000 bản ghi, số khối đọc là:
 
 \[
-\Theta\left(\frac{n}{B}\left(1 +
-\log_{M/B}\frac{n}{B}\right)\right).
+\left\lceil\frac{1.000.000}{4.096}\right\rceil=245
 \]
 
-Biểu thức này mô tả chi phí I/O của sắp xếp ngoài trong mô hình lý tưởng hóa; chi tiết triển khai, kích thước bản ghi, bộ đệm, tệp tạm và phần cứng có thể ảnh hưởng hằng số và hiệu năng thực tế. Nó cho thấy việc tận dụng mỗi lần truyền để xử lý cả khối dữ liệu là yếu tố quan trọng.
+Thuật toán vẫn xử lý một triệu bản ghi, nhưng thiết bị có thể truyền chúng qua khoảng 245 lần I/O theo khối. Hai số đo mô tả hai cấp độ khác nhau: số phần tử được xử lý và số lần truyền khối.
 
-## 6. Cận dưới do phải đọc và ghi dữ liệu
+### 5.1. Quét tuần tự và truy cập ngẫu nhiên
 
-Một số chi phí không thể loại bỏ bằng cách tối ưu vòng lặp, bởi chúng xuất phát từ yêu cầu của bài toán.
+Quét tuần tự tận dụng việc các phần tử liên tiếp nằm trong cùng hoặc các khối kế tiếp. Nếu dữ liệu được bố trí liên tục, đọc \(N\) phần tử có chi phí xấp xỉ \(N/B\) lần I/O.
 
-### 6.1. Cận dưới đọc đầu vào
+Truy cập ngẫu nhiên có thể cần một lần I/O cho mỗi khối được truy cập. Nếu mỗi lần truy cập rơi vào một khối khác nhau, đọc \(k\) phần tử có thể cần đến \(k\) lần I/O, ngay cả khi \(k\) nhỏ hơn nhiều so với tổng số phần tử. Vì vậy, hai thuật toán có cùng số lần truy cập logic vẫn có thể có chi phí I/O rất khác nhau tùy mẫu truy cập.
 
-Giả sử đầu vào gồm `n` giá trị độc lập và bất kỳ giá trị nào cũng có thể làm thay đổi câu trả lời. Nếu không có chỉ mục, bản tóm tắt đã tính trước hoặc thông tin bổ sung cho phép bỏ qua dữ liệu, thuật toán phải kiểm tra mọi giá trị trong trường hợp xấu nhất. Trong mô hình RAM, điều này tạo cận dưới `Ω(n)` lần kiểm tra. Trong mô hình I/O tuần tự, đọc `n` phần tử đòi hỏi `Ω(1 + n/B)` phép truyền khối.
+### 5.2. Vai trò của bộ nhớ trong
 
-Ví dụ, để tìm giá trị lớn nhất trong một dãy chưa có thông tin bổ sung, nếu bỏ qua một phần tử thì phần tử đó có thể lớn hơn tất cả phần tử đã xem. Do đó thuật toán phải xem mọi phần tử; đồng thời cần ít nhất `n - 1` phép so sánh để xác định cực đại trong mô hình so sánh.
+Dung lượng bộ nhớ trong \(M\) ảnh hưởng đến khả năng gom nhiều thao tác thành một lượt quét, sắp xếp trong bộ nhớ hoặc xử lý theo các lô. Nếu toàn bộ dữ liệu vừa trong RAM, thuật toán có thể chỉ cần đọc đầu vào một lần, sau đó thực hiện phần lớn công việc trong bộ nhớ. Nếu dữ liệu lớn hơn RAM, thuật toán có thể cần nhiều lượt đọc/ghi trung gian.
 
-### 6.2. Cận dưới ghi đầu ra
+Mô hình I/O không thay thế mô hình RAM. Một phân tích đầy đủ có thể báo cáo cả số phép toán CPU và số phép I/O. Với ứng dụng bị giới hạn bởi thiết bị lưu trữ, số phép I/O thường là chỉ số quyết định hơn.
 
-Nếu đầu ra bắt buộc chứa `L` byte, hệ thống phải ghi hoặc truyền `L` byte đó. Vì vậy, thời gian và số phép truyền dữ liệu có cận dưới theo kích thước đầu ra. Một thuật toán có thể giảm thời gian tính toán, nhưng không thể xuất đầy đủ một danh sách lớn trong thời gian nhỏ hơn mức cần thiết để tạo và chuyển chính danh sách đó.
+## 6. Ví dụ: lọc bản ghi từ một tệp lớn
 
-Không phải bài toán nào cũng cần đọc hoặc xuất toàn bộ dữ liệu. Nếu đầu vào có chỉ mục phù hợp, có thể truy vấn một vùng nhỏ. Nếu đầu ra chỉ là một số đếm, không cần xuất từng bản ghi. Cận dưới luôn phụ thuộc vào đặc tả và giả định về thông tin sẵn có.
+Giả sử tệp có \(n\) bản ghi, mỗi bản ghi chiếm trung bình \(s\) byte. Ta cần xuất mọi bản ghi thỏa một điều kiện, và có \(m\) bản ghi phù hợp. Thuật toán quét tuần tự:
 
-## 7. Ví dụ: tìm giá trị lớn nhất trong tệp
+~~~text
+Filter(input, output):
+    while còn_bản_ghi(input):
+        record = đọc_bản_ghi(input)
+        if predicate(record):
+            ghi_bản_ghi(output, record)
+~~~
 
-Giả sử một tệp chứa `n` số nguyên, mỗi số nằm trên một dòng. Cần tìm giá trị lớn nhất và chỉ xuất một số.
+Giả sử mỗi lần kiểm tra điều kiện tốn \(O(1)\), bản ghi có kích thước cố định, và kết quả được ghi tường minh. Khi đó:
 
-```python
-import sys
+- Số bản ghi phải đọc: \(n\).
+- Số lần kiểm tra điều kiện: \(n\).
+- Số bản ghi phải ghi: \(m\).
+- Số byte đầu vào xấp xỉ \(ns\); số byte đầu ra xấp xỉ \(ms\).
 
-def main():
-    first = sys.stdin.buffer.readline()
-    if not first:
-        return
+Trong mô hình RAM, phần xử lý và sao chép bản ghi có chi phí \(O(n+m)=O(n)\), vì \(m\leq n\). Trong mô hình I/O với khối đọc chứa \(B_{\text{in}}\) bản ghi và khối ghi chứa \(B_{\text{out}}\) bản ghi, số phép I/O tuần tự có dạng:
 
-    maximum = int(first)
-    for line in sys.stdin.buffer:
-        value = int(line)
-        if value > maximum:
-            maximum = value
+\[
+O\left(
+1+\frac{n}{B_{\text{in}}}
++\frac{m}{B_{\text{out}}}
+\right)
+\]
 
-    sys.stdout.write(f"{maximum}\n")
+Khi \(n>0\), việc quét toàn bộ tệp tạo cận dưới \(\Omega(n/B_{\text{in}})\) lần đọc khối. Nếu phải ghi đủ \(m\) bản ghi, đầu ra tạo thêm cận dưới \(\Omega(m/B_{\text{out}})\) lần ghi khối khi \(m>0\). Các cận này dựa trên giả định đọc và ghi tuần tự theo khối.
 
-if __name__ == "__main__":
-    main()
-```
+Nếu chỉ có 10 bản ghi phù hợp trong một tệp một triệu bản ghi, thuật toán vẫn phải quét một triệu bản ghi khi không có chỉ mục hay thông tin phụ trợ. Số bản ghi đầu ra nhỏ giúp giảm chi phí ghi, nhưng không giảm lượng đầu vào cần đọc trong thiết kế quét tuần tự.
 
-Đoạn mã giả định tệp không rỗng. Nếu bài toán cho phép tệp rỗng, đặc tả cần quy định kết quả tương ứng, chẳng hạn báo không có dữ liệu.
+Nếu điều kiện lọc chỉ phụ thuộc vào một trường có chỉ mục, một truy vấn có thể truy cập trực tiếp những vùng liên quan và tránh quét toàn bộ tệp. Tuy nhiên, khi so sánh hai phương án, cần tính chi phí tạo, cập nhật và lưu chỉ mục, cũng như chi phí truy cập ngẫu nhiên.
 
-Với tệp không rỗng, chương trình đọc từng dòng, chuyển đổi thành số nguyên và cập nhật biến `maximum`. Nó không cần lưu toàn bộ dãy trong RAM. Nếu mỗi dòng có độ dài bị chặn, bộ nhớ phụ trợ của thuật toán là `O(1)` ngoài bộ đệm đọc và một số đối tượng tạm. Số lần so sánh trong trường hợp xấu nhất là `n - 1`, nên phần tính toán là `Θ(n)`.
+## 7. Chi phí phân tích cú pháp và mã hóa
 
-Tuy nhiên, chương trình vẫn phải đọc toàn bộ dữ liệu vì bất kỳ số nào chưa đọc cũng có thể là số lớn nhất. Nếu tệp có `S` byte, chi phí truyền dữ liệu đầu vào tỷ lệ với `S`; chi phí phân tích cú pháp cũng tăng theo số ký tự cần chuyển đổi. Đầu ra chỉ là một số nên lượng dữ liệu ghi rất nhỏ so với đầu vào. Ví dụ này cho thấy đọc đầu vào có thể chi phối chi phí dù thuật toán chỉ giữ một biến cực đại.
+Đọc byte không đồng nghĩa dữ liệu đã sẵn sàng cho thuật toán. Đầu vào dạng CSV, JSON, XML hoặc văn bản có thể yêu cầu:
 
-## 8. Tối ưu I/O mà vẫn giữ đúng đặc tả
+- Tìm ranh giới dòng, trường và dấu phân cách.
+- Giải mã ký tự nhiều byte.
+- Chuyển chuỗi thành số hoặc kiểu dữ liệu có cấu trúc.
+- Kiểm tra cú pháp, kiểu, miền giá trị và ràng buộc.
+- Cấp phát đối tượng hoặc cấu trúc dữ liệu để lưu kết quả phân tích.
 
-Khi chương trình bị giới hạn bởi I/O, có thể xem xét một số hướng sau:
+Các bước này có chi phí CPU và bộ nhớ. Với dữ liệu văn bản có tổng \(N\) byte, một bộ phân tích cú pháp phải đọc các byte liên quan; nhiều bộ phân tích có thời gian tuyến tính theo \(N\) nếu mỗi byte được xử lý số lần hằng số. Tuy nhiên, chi phí cấp phát, xử lý chuỗi dài, kiểm tra số lớn hoặc xây dựng cây đối tượng có thể làm hằng số và lượng bộ nhớ tăng đáng kể.
 
-- **Đọc tuần tự và theo khối:** tận dụng bộ đệm lớn, giảm truy cập rời rạc và hạn chế các lần gọi đọc nhỏ.
-- **Xử lý ngay khi đọc:** cập nhật trạng thái tóm tắt nếu bài toán cho phép, tránh giữ toàn bộ đầu vào.
-- **Chỉ phân tích trường cần thiết:** tránh giải mã hoặc chuyển đổi dữ liệu không tham gia vào kết quả.
-- **Dùng định dạng phù hợp:** định dạng nhị phân có thể giảm số byte và chi phí phân tích so với văn bản trong một số hệ thống, nhưng cần cân nhắc khả năng tương thích và tính dễ kiểm tra.
-- **Ghi theo bộ đệm:** gom kết quả thành nhóm hợp lý, hạn chế flush sau mỗi bản ghi.
-- **Giảm lượng đầu ra khi đặc tả cho phép:** xuất kết quả tổng hợp hoặc chỉ các trường cần thiết, nhưng không được lược bỏ nội dung mà hợp đồng đầu ra yêu cầu.
-- **Tận dụng chỉ mục hoặc tiền xử lý:** nếu nhiều truy vấn lặp lại trên cùng dữ liệu, xây dựng chỉ mục có thể giảm lượng dữ liệu phải đọc cho mỗi truy vấn; cần tính cả chi phí tạo và cập nhật chỉ mục.
+Chiều ngược lại, khi ghi dữ liệu, chương trình có thể phải chuyển giá trị nội bộ thành văn bản, mã hóa ký tự, thêm dấu phân cách, dấu ngoặc hoặc thông tin định dạng. Định dạng đẹp, nén và mã hóa có thể tăng chi phí CPU dù số byte cuối cùng giảm.
 
-Mọi tối ưu cần được kiểm tra về tính đúng đắn. Chẳng hạn, xử lý theo luồng phải giữ trạng thái đủ để kết quả giống với xử lý toàn bộ; đổi sang định dạng nhị phân phải bảo đảm cách mã hóa, thứ tự byte và kiểu dữ liệu được hiểu nhất quán.
+Do đó, với ứng dụng xử lý dữ liệu, có thể đo riêng:
 
-## 9. Đo chi phí đầu cuối và diễn giải kết quả
-
-Để biết I/O có thực sự là nút thắt hay không, hãy đo cả thời gian toàn chương trình và các thành phần chính. Một phép thử hữu ích có thể ghi nhận:
-
-| Chỉ số | Điều cần mô tả |
+| Giai đoạn | Đại lượng có thể đo |
 |---|---|
-| Thời gian đầu cuối | Từ lúc bắt đầu nhận đầu vào đến khi kết quả được ghi xong theo ranh giới đã chọn |
-| Thời gian phân tích | Đọc byte, tách token, giải mã và chuyển đổi kiểu |
-| Thời gian tính toán | Phần thực hiện logic thuật toán trên dữ liệu đã chuẩn bị |
-| Thời gian ghi | Định dạng và ghi kết quả; xác định có tính thời gian flush hay không |
-| Lượng dữ liệu đọc/ghi | Số byte, số bản ghi và kích thước đầu ra |
-| Bộ nhớ đỉnh | Bao gồm byte đầu vào, token, cấu trúc dữ liệu và bộ đệm đầu ra |
+| Đọc | Byte, bản ghi hoặc khối đã đọc |
+| Phân tích cú pháp | Byte đã phân tích, số trường, số đối tượng tạo ra |
+| Tính toán | Phép toán cơ bản hoặc số bước |
+| Mã hóa | Số phần tử và byte được tạo |
+| Ghi | Byte, bản ghi hoặc khối đã ghi |
 
-Nên thử nhiều kích thước đầu vào và nhiều dạng dữ liệu. Một tệp có ít bản ghi dài có thể tạo chi phí phân tích khác tệp có nhiều bản ghi ngắn. Đo lặp lại trong môi trường được kiểm soát, ghi lại thiết bị lưu trữ, cache, hệ điều hành và phiên bản chương trình. Nếu dữ liệu đã nằm trong cache hệ thống ở lần chạy sau, thời gian đọc có thể khác lần chạy đầu; cần nói rõ đang đo trạng thái lạnh hay ấm.
+Việc tách các giai đoạn giúp xác định nút thắt. Nếu CPU dành phần lớn thời gian cho phân tích cú pháp, tối ưu phép cộng trong lõi thuật toán có thể không tạo ra thay đổi đáng kể cho thời gian toàn chương trình.
 
-Khi so sánh hai thuật toán, nên báo cáo cả phép đo phần lõi và phép đo đầu cuối nếu cả hai đều có ý nghĩa. Phép đo phần lõi giúp hiểu hiệu quả tính toán; phép đo đầu cuối phản ánh trải nghiệm thực tế. Nếu đầu vào và đầu ra giống nhau, phần I/O có thể làm giảm chênh lệch giữa hai thuật toán hoặc thậm chí khiến thứ tự hiệu năng quan sát được khác dự đoán từ độ phức tạp tính toán.
+## 8. Bộ đệm, luồng dữ liệu và độ trễ
 
-## 10. Quy trình xây dựng mô hình chi phí đầy đủ
+Bộ đệm gom nhiều thao tác đọc hoặc ghi nhỏ thành những lần truyền lớn hơn. Ví dụ, thay vì gửi từng byte qua hệ điều hành, thư viện có thể gom dữ liệu vào một vùng nhớ rồi ghi cả khối. Cách này giảm số lời gọi hệ thống và tận dụng truyền tuần tự.
 
-Khi phân tích một chương trình xử lý dữ liệu, hãy lần lượt xác định:
+Bộ đệm thay đổi cách thực hiện I/O, nhưng không xóa lượng dữ liệu phải truyền. Nếu đầu ra có \(N\) byte thì cuối cùng vẫn phải chuyển \(N\) byte qua giao diện đầu ra, trừ khi định dạng hoặc yêu cầu kết quả thay đổi. Bộ đệm chủ yếu giảm chi phí cố định của từng lần gọi và giúp thiết bị hoạt động hiệu quả hơn.
 
-1. **Đầu vào và đầu ra:** dữ liệu đến từ đâu, có bao nhiêu bản ghi và byte, kết quả phải chứa gì?
-2. **Ranh giới đo:** thời gian bắt đầu từ lúc mở tệp, nhận byte, hay khi dữ liệu đã nằm trong RAM? Kết thúc khi tạo chuỗi kết quả hay khi dữ liệu được đẩy đến đích?
-3. **Mô hình tính toán:** dùng mô hình RAM để đếm thao tác CPU, mô hình I/O để đếm truyền khối, hoặc kết hợp cả hai?
-4. **Chi phí đọc và phân tích:** có bao nhiêu byte phải đọc, token phải tách và giá trị phải chuyển đổi?
-5. **Chi phí thuật toán:** số phép so sánh, cập nhật, truy cập bộ nhớ và lượng bộ nhớ phụ trợ là bao nhiêu?
-6. **Chi phí tạo và ghi đầu ra:** có bao nhiêu kết quả, dài bao nhiêu byte, cần bộ đệm hay lưu toàn bộ kết quả?
-7. **Cận dưới:** bài toán bắt buộc phải xem bao nhiêu dữ liệu và phải tạo bao nhiêu đầu ra?
-8. **Kiểm chứng thực nghiệm:** đo các thành phần và toàn bộ chương trình trên dữ liệu đại diện.
+Đối với thiết bị hoặc dịch vụ mạng, cần phân biệt **độ trễ** và **băng thông**:
 
-Một mô hình chi phí tốt làm rõ đơn vị đo và giả định. Nếu phân tích trên mảng đã nằm trong RAM, hãy nói rõ I/O đã được loại khỏi ranh giới đo. Nếu xử lý tệp lớn, cần tính cả byte đọc, byte ghi và số lần truyền khối. Khi đó, ta có thể nhận ra giới hạn đến từ thuật toán, từ cách tổ chức I/O hay từ chính lượng thông tin mà bài toán yêu cầu xử lý.
+- Độ trễ là thời gian chờ cho một yêu cầu hoặc một lần truyền bắt đầu có kết quả.
+- Băng thông là lượng dữ liệu có thể truyền trong một đơn vị thời gian.
+
+Nếu truyền \(N\) byte qua một kết nối có băng thông hữu hiệu \(R\) byte/giây, thời gian truyền lý tưởng không thể nhỏ hơn khoảng \(N/R\), chưa tính độ trễ, giao thức, tắc nghẽn và xử lý hai đầu. Nhiều lần gửi các gói nhỏ có thể tốn nhiều thời gian hơn một số ít lần gửi gói lớn vì phải trả độ trễ lặp lại.
+
+Với pipeline có các giai đoạn đọc, tính và ghi, nhiều giai đoạn có thể hoạt động đồng thời trên các lô dữ liệu khác nhau. Sau khi pipeline đầy, tốc độ xử lý dài hạn thường bị giới hạn bởi giai đoạn có thông lượng thấp nhất. Tuy nhiên, thời gian hoàn thành một lô đơn lẻ còn bao gồm thời gian đi qua các giai đoạn và thời gian khởi động, kết thúc pipeline.
+
+## 9. Đọc và ghi có thể tạo ra cận dưới nào?
+
+Khi lập luận về cận dưới, hãy bắt đầu từ đặc tả và mô hình truy cập:
+
+**Cận dưới đọc đầu vào.** Nếu mỗi phần tử đều có thể làm thay đổi câu trả lời và không có chỉ mục, bản tóm tắt hoặc thông tin phụ trợ đáng tin cậy, thuật toán có thể phải quan sát mọi phần tử. Khi đó có cận \(\Omega(n)\) lần đọc phần tử, hoặc \(\Omega(N/B)\) lần đọc khối trong mô hình I/O tuần tự.
+
+**Cận dưới ghi đầu ra.** Nếu yêu cầu phải xuất \(m\) phần tử tường minh, thuật toán cần ít nhất \(\Omega(m)\) thao tác xuất phần tử hoặc \(\Omega(M_{\text{out}})\) byte truyền theo định dạng đã quy định. Cận này vẫn tồn tại ngay cả khi tính toán kết quả gần như miễn phí.
+
+**Cận dưới truyền dữ liệu.** Với một khối dữ liệu gồm \(N\) byte cần được chuyển qua một giao diện có băng thông hữu hạn \(R\), thời gian truyền không thể nhỏ hơn \(N/R\) trong mô hình truyền liên tục lý tưởng. Nếu có \(k\) yêu cầu độc lập, mỗi yêu cầu chịu độ trễ \(L\), chi phí độ trễ có thể tạo thành thành phần cỡ \(kL\), tùy khả năng chồng lấp.
+
+Các cận dưới này có thể cộng hoặc kết hợp theo mô hình thực thi. Nếu đọc và ghi bắt buộc diễn ra tuần tự, cả hai giai đoạn đều góp vào thời gian. Nếu phần cứng cho phép chồng lấp, cận thời gian tường có thể bị chi phối bởi giai đoạn chậm hơn. Không được cộng hai cận thời gian độc lập một cách máy móc khi các giai đoạn có thể chạy đồng thời.
+
+## 10. Cách báo cáo chi phí rõ ràng
+
+Một báo cáo phân tích thuật toán xử lý dữ liệu nên nêu:
+
+1. Đầu vào có bao nhiêu phần tử, bản ghi hoặc byte; có kích thước cố định hay biến đổi?
+2. Thuật toán phải đọc tất cả dữ liệu hay có thể dừng sớm hoặc truy cập qua chỉ mục?
+3. Đầu ra có bao nhiêu phần tử và bao nhiêu byte; có cần xuất tường minh từng phần tử không?
+4. Mô hình đang dùng là RAM, mô hình bit, mô hình I/O theo khối hay mô hình mạng?
+5. Chi phí phân tích cú pháp, mã hóa, cấp phát và truyền dữ liệu được tính ở đâu?
+6. Đọc, tính và ghi được thực hiện tuần tự hay có thể chồng lấp?
+7. Cận dưới nào đến từ yêu cầu bắt buộc của bài toán?
+
+Ví dụ, thay vì chỉ viết “thuật toán chạy trong \(O(n)\)”, có thể báo cáo: “Thuật toán quét tuần tự \(n\) bản ghi, thực hiện \(O(1)\) công việc trên mỗi bản ghi và xuất \(m\) bản ghi phù hợp. Thời gian CPU là \(O(n+m)\); số I/O tuần tự là \(O(1+n/B_{\text{in}}+m/B_{\text{out}})\). Không có chỉ mục nên trong trường hợp tổng quát phải đọc toàn bộ \(n\) bản ghi.” Cách mô tả này giúp người đọc biết chính xác chi phí nào đã được tính.
+
+## 11. Bài tập tự luyện
+
+**Bài 1.** Một chương trình đọc tệp gồm \(n\) số nguyên, tính giá trị lớn nhất và chỉ in ra một số. Giả sử tệp không có chỉ mục và mọi số đều có thể là giá trị lớn nhất. Hãy nêu cận dưới về số phần tử cần đọc và số phần tử đầu ra.
+
+**Gợi ý đáp án:** Trong trường hợp tổng quát, phải đọc đủ \(n\) số vì bất kỳ số chưa đọc nào cũng có thể lớn hơn các số đã thấy. Cận dưới đọc là \(\Omega(n)\) phần tử. Chỉ có một giá trị cực đại cần in, nên phần xuất kết quả cần \(\Omega(1)\) phần tử đầu ra. Nếu số nguyên có độ dài biến đổi, cần xét thêm số byte.
+
+**Bài 2.** Một chương trình lọc \(n\) bản ghi và xuất \(m\) bản ghi phù hợp. Mỗi khối đọc chứa \(B_{\text{in}}\) bản ghi, mỗi khối ghi chứa \(B_{\text{out}}\) bản ghi. Hãy viết biểu thức cận trên cho số phép I/O khi đọc và ghi tuần tự.
+
+**Gợi ý đáp án:** Số lần đọc là \(O(1+n/B_{\text{in}})\), số lần ghi là \(O(1+m/B_{\text{out}})\) khi xét riêng trường hợp có dữ liệu. Tổng số phép I/O có dạng \(O(1+n/B_{\text{in}}+m/B_{\text{out}})\). Nếu đầu vào hoặc đầu ra rỗng, phần tương ứng bằng 0; các số hạng hằng số được hiểu theo cách xử lý tệp rỗng.
+
+**Bài 3.** Một chương trình gửi 10.000 thông điệp nhỏ qua mạng. Vì sao gom chúng thành các lô có thể giảm thời gian, dù tổng số byte không đổi?
+
+**Gợi ý đáp án:** Gửi từng thông điệp có thể phải chịu độ trễ và chi phí giao thức cho từng lần gửi. Gom nhiều thông điệp thành một lô làm giảm số lần yêu cầu, nhờ đó giảm phần chi phí cố định và tận dụng băng thông tốt hơn. Tổng số byte vẫn phải truyền, nên phần thời gian do băng thông hữu hạn không tự biến mất.
+
+## Kết luận
+
+Đọc đầu vào và ghi đầu ra là những phần của chi phí thuật toán khi phạm vi phân tích bao gồm toàn bộ luồng dữ liệu. Nếu câu trả lời phụ thuộc vào mọi phần tử, việc quan sát dữ liệu tạo ra cận dưới đọc; nếu phải xuất một kết quả tường minh, kích thước kết quả tạo ra cận dưới ghi. Mô hình RAM, mô hình I/O theo khối và mô hình truyền mạng đo các tài nguyên khác nhau. Khi nêu rõ kích thước đầu vào, kích thước đầu ra, giả định truy cập và cách các giai đoạn được thực thi, ta có thể đánh giá đúng giới hạn của thuật toán và nhận ra phần chi phí thực sự cần tối ưu.
